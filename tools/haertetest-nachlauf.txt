@@ -1,0 +1,10 @@
+h01 83.6 nicht fertig 84.6/5 82.5/9 84.4/6 83.6/1 79.6/3
+h09 90.9 nicht fertig 90.9/1 88.3/3 87.1/1 87.7/1
+h13 82.8 nicht fertig 85.7/4 85.7/4 82.8/0
+h22 91.7 bestellfertig 91.7/0
+h23 75.2 nicht fertig 71.9/6 74.1/7 74.6/3 71.3/8 75.2/3
+h25 89.3 nicht fertig 89.3/0
+h30 95.2 nicht fertig 95.2/1 95.3/1 93.7/5 93.6/2
+h31 92.5 bestellfertig 86.8/1 92.5/0
+h33 81.9 fast fertig 77.3/7 77.6/0 81.9/0
+h34 79.4 nicht fertig 86.4/2 87/1 79.4/0

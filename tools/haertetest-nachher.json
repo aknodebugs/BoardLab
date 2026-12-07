@@ -1,0 +1,2452 @@
+{
+ "model": "qwen3:14b",
+ "datum": "2026-12-06T01:28:29.419Z",
+ "results": [
+  {
+   "id": "h01",
+   "kind": "normal",
+   "text": "Hallo zusammen, ich bastel grad an ner Steuerung für mein Gewächshaus: der Lüfter und die Heizmatte sollen geschaltet werden. Ein 12V Netzteil hab ich noch rumliegen. Soll per WLAN gehen, und ein Feuchtesensor über I2C wär super.",
+   "note": "Umgangssprache, zwei unterschiedliche Lasten (Lüfter + Heizmatte) müssen als 2 Schaltausgänge erkannt werden.",
+   "parser": {
+    "pts": 8,
+    "max": 8,
+    "miss": []
+   },
+   "modell": {
+    "pts": 8,
+    "max": 8,
+    "miss": []
+   },
+   "zusammen": {
+    "pts": 8,
+    "max": 8,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 8,
+    "max": 8,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Noch nicht fertig: 81.2 von 100 Punkten. Offene Verbindungen verlegen (1): USB_DP – Autorouter erneut laufen lassen, Platine vergrößern oder 4 Lagen.",
+   "fragen": [
+    "Wie viel Strom zieht eine Last (Ventil, Lüfter, LED-Streifen …) höchstens?",
+    "So bauen? 12 Bausteine, etwa 75 × 55 mm, 2 Lagen.",
+    "Mit 2 Lagen bleiben 1 Verbindungen offen. 4 Lagen kosten bei JLCPCB etwas mehr, machen das Verlegen aber meist leicht. Mit 4 Lagen versuchen?"
+   ],
+   "score": 81.2,
+   "grade": "nicht fertig",
+   "sperren": [
+    "Alle Verbindungen verlegt: 1 offene Verbindung in USB_DP"
+   ],
+   "teile": [
+    "Vollständig verlegt 29.7/30",
+    "Regelprüfung 8.7/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 9.7/10",
+    "EMV 5.4/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 2.8/5"
+   ],
+   "runden": [
+    "83.1/4 offen",
+    "81.4/8 offen",
+    "82.3/6 offen",
+    "81.2/1 offen",
+    "78.5/3 offen"
+   ],
+   "bausteine": [
+    "pwr_in",
+    "revpol_z",
+    "usbc",
+    "buck5v",
+    "buck3v3",
+    "esp32s3",
+    "i2c",
+    "j_i2c",
+    "lowside",
+    "j_load1",
+    "lowside",
+    "j_load2"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung**: Bestelle nicht, da der Entwurf nicht fertig ist und kritische Fehler aufweist.  \n**Warum**: Die Leiterplatte weist eine offene Verbindung auf, fehlende Bezugsflächen und unzureichende Stromführung auf. Zudem sind einige LCSC-Nummern fehlend.  \n**Risiken und Prüfen**: Gegen Datenblatt: fehlende Bezugsflächen unter VIN, VBUS, LOAD1_N und +3V3; zu schmale Leitungen für VIN und VIN_RAW",
+   "sekVerstehen": 2.3,
+   "sekLauf": 96.1
+  },
+  {
+   "id": "h02",
+   "kind": "normal",
+   "text": "Aquarium-Technik: 3 Dosierpumpen à 0,8 A, 24 V DC Netzteil, Steuerung übers Handy",
+   "note": "Strom mit Komma und 'à', Pumpen sind Schaltlasten, 'Handy' impliziert MCU.",
+   "parser": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "modell": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "zusammen": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 91.9 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "So bauen? 11 Bausteine, etwa 75 × 55 mm, 4 Lagen."
+   ],
+   "score": 91.9,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 14.7/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 10/10",
+    "EMV 9.7/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 2.6/5"
+   ],
+   "runden": [
+    "91.9"
+   ],
+   "bausteine": [
+    "pwr_in",
+    "revpol_z",
+    "usbc",
+    "buck3v3",
+    "esp32s3",
+    "lowside",
+    "j_load1",
+    "lowside",
+    "j_load2",
+    "lowside",
+    "j_load3"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle nicht.  \n**Warum:** Der Entwurf weist zwar keine offensichtlichen Fehler auf, aber die Strombelastbarkeit ist mit 2,6/5 sehr schwach. Zudem sind mehrere Leitungen (VIN, VIN_RAW) zu schmal für den Strom, den sie tragen sollen.  \n**Risiken und Prüfen:** Prüfe, ob die Leitungen VIN und VIN_RAW gemäß Datenblatt auf mindestens 1,06 mm verbreitert wurden. Am Muster messen: Prüfe",
+   "sekVerstehen": 2.2,
+   "sekLauf": 15.8
+  },
+  {
+   "id": "h03",
+   "kind": "normal",
+   "text": "usb-c, esp32, 4 status leds, i2c",
+   "note": "Extrem knapp, alles klein geschrieben, nur Stichworte.",
+   "parser": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "modell": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "zusammen": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 95.8 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "So bauen? 9 Bausteine, etwa 60 × 45 mm, 4 Lagen."
+   ],
+   "score": 95.8,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 16.2/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 10/10",
+    "EMV 9.7/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 5/5"
+   ],
+   "runden": [
+    "95.8"
+   ],
+   "bausteine": [
+    "usbc",
+    "ldo3v3",
+    "esp32s3",
+    "led",
+    "led",
+    "led",
+    "led",
+    "i2c",
+    "j_i2c"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle den Entwurf.  \n**Warum:** Der Entwurf ist bestellfertig mit hoher Bewertung (95,8/100), keine kritischen Fehler, alle Verbindungen verlegt, keine Kurzschlüsse, EMV- und Strombelastbarkeit gut.  \n**Risiken und Prüfen:** Prüfe, ob die LED- und I²C-Verbindungen gemäß Datenblatt korrekt sind (GPIO-Zuordnung, Pull-ups). Am Muster messen: Spannungsversorgung über USB-C (5 V), 3,",
+   "sekVerstehen": 2,
+   "sekLauf": 12.8
+  },
+  {
+   "id": "h04",
+   "kind": "normal",
+   "text": "Grüezi, ich bräuchte en Print für e chlini Bienestock-Waag. Söll mit eme 18650 Akku laufe und über USB-C glade werde. De Sensor hängt am I2C.",
+   "note": "Schweizerdeutsch ('Print' = Leiterplatte, 'glade' = geladen); Einzelzelle mit Laden.",
+   "parser": {
+    "pts": 5,
+    "max": 5,
+    "miss": []
+   },
+   "modell": {
+    "pts": 5,
+    "max": 5,
+    "miss": []
+   },
+   "zusammen": {
+    "pts": 5,
+    "max": 5,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 5,
+    "max": 5,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 94.2 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "Soll ein Mikrocontroller (ESP32-S3 mit WLAN und Bluetooth) die Funktionen steuern?",
+    "So bauen? 7 Bausteine, etwa 65 × 50 mm, 4 Lagen."
+   ],
+   "score": 94.2,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 14.7/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 9.8/10",
+    "EMV 9.8/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 5/5"
+   ],
+   "runden": [
+    "94.2"
+   ],
+   "bausteine": [
+    "usbc",
+    "lipo",
+    "j_bat",
+    "ldo3v3_lp",
+    "esp32s3",
+    "i2c",
+    "j_i2c"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle den Entwurf nicht.  \n**Warum:** Obwohl der Entwurf technisch weitgehend korrekt ist, gibt es mehrere kritische Hinweise, die die Bestellfertigkeit beeinträchtigen.  \n**Risiken und Prüfen:** Die fehlenden LCSC-Nummern für U3 erhöhen das Risiko für falsche Bestückung. Der Bestückungsdruck auf U2 könnte zu Problemen beim SMD-Löten führen. Die Abstandshinweise für C1 und U3 mü",
+   "sekVerstehen": 2.2,
+   "sekLauf": 7.4
+  },
+  {
+   "id": "h05",
+   "kind": "normal",
+   "text": "Servus, für unsern Wohnwagen (12 V Bordnetz) hätt i gern a Platinen, de zwa LED-Streifen dimmt. Bluetooth wär leiwand.",
+   "note": "Österreichisch ('zwa', 'leiwand'); LED-Streifen sind Lasten, keine Status-LEDs.",
+   "parser": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "modell": {
+    "pts": 5,
+    "max": 6,
+    "miss": [
+     "zu viel motor"
+    ]
+   },
+   "zusammen": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 92.1 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "Wie viel Strom zieht eine Last (Ventil, Lüfter, LED-Streifen …) höchstens?",
+    "So bauen? 9 Bausteine, etwa 70 × 55 mm, 4 Lagen."
+   ],
+   "score": 92.1,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 15.2/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 10/10",
+    "EMV 9.6/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 2.4/5"
+   ],
+   "runden": [
+    "92.1"
+   ],
+   "bausteine": [
+    "pwr_in",
+    "revpol_z",
+    "usbc",
+    "buck3v3",
+    "esp32s3",
+    "lowside",
+    "j_load1",
+    "lowside",
+    "j_load2"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle nicht.  \n**Warum:** Der Entwurf ist zwar technisch weitgehend korrekt, aber die Strombelastbarkeit ist mit 2,4/5 sehr schwach. Zudem fehlen wichtige Bezugsflächen und es gibt Probleme mit dem Bestückungsdruck.  \n**Risiken und Prüfen:** Die VIN- und VIN_RAW-Netze sind zu schmal für den geforderten Strom (2,5 A). Prüfe, ob die Leiterbahnen auf 1,06 mm verbreitert wurden. Mes",
+   "sekVerstehen": 2,
+   "sekLauf": 12.1
+  },
+  {
+   "id": "h06",
+   "kind": "normal",
+   "text": "Need a CAN bus node for my 24V truck, ESP32-based, with two status LEDs.",
+   "note": "Englisch, LKW-Bordnetz 24 V mit Ladespannung bis ca. 28-30 V.",
+   "parser": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "modell": {
+    "pts": 6,
+    "max": 7,
+    "miss": [
+     "fehlt can"
+    ]
+   },
+   "zusammen": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 94.4 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "So bauen? 10 Bausteine, etwa 70 × 55 mm, 4 Lagen."
+   ],
+   "score": 94.4,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 15.2/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 9.5/10",
+    "EMV 9.8/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 5/5"
+   ],
+   "runden": [
+    "94.4"
+   ],
+   "bausteine": [
+    "pwr_in",
+    "revpol_z",
+    "usbc",
+    "buck5v",
+    "buck3v3",
+    "esp32s3",
+    "led",
+    "led",
+    "can",
+    "j_can"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle den Entwurf nicht.  \n**Warum:** Obwohl die Prüfungsergebnisse gut sind, fehlen wichtige LCSC-Nummern, und es gibt Hinweise zu Bestückungsdruck und Platinengröße, die die Fertigung beeinträchtigen könnten.  \n**Risiken und Prüfen:** Prüfe, ob die fehlenden LCSC-Nummern (L1, R8, U2) korrekt in der Stückliste hinterlegt sind. Messen am Muster: Überprüfe die Bestückung auf C2 a",
+   "sekVerstehen": 2.1,
+   "sekLauf": 19.5
+  },
+  {
+   "id": "h07",
+   "kind": "normal",
+   "text": "Zwölf Volt Netzteil, sechs Relais für die Rollläden, Steuerung mit nem ESP",
+   "note": "Zahlen als Wörter für Spannung und Anzahl; 'zwölf' darf nicht als Anzahl gelten.",
+   "parser": {
+    "pts": 4,
+    "max": 6,
+    "miss": [
+     "Quelle usb≠dc",
+     "vMax 5.5∉12–15"
+    ]
+   },
+   "modell": {
+    "pts": 5,
+    "max": 6,
+    "miss": [
+     "zu viel usb-serial"
+    ]
+   },
+   "zusammen": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 88.2 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "Wie wird die Platine versorgt?",
+    "So bauen? 18 Bausteine, etwa 90 × 65 mm, 4 Lagen."
+   ],
+   "score": 88.2,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 13.1/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 9.8/10",
+    "EMV 7.9/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 2.5/5"
+   ],
+   "runden": [
+    "89.5/1 offen",
+    "84.2/1 offen",
+    "88.2"
+   ],
+   "bausteine": [
+    "pwr_in",
+    "revpol_z",
+    "usbc",
+    "buck5v",
+    "buck3v3",
+    "esp32s3",
+    "lowside",
+    "j_load1",
+    "lowside",
+    "j_load2",
+    "lowside",
+    "j_load3",
+    "lowside",
+    "j_load4",
+    "lowside",
+    "j_load5",
+    "lowside",
+    "j_load6"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle nicht.  \n**Warum:** Der Entwurf weist zwar keine offensichtlichen Fehler auf, aber die Strombelastbarkeit ist mit 2,5/5 sehr schwach. Zudem fehlen LCSC-Nummern für einige Bauteile, was die Bestellung bei JLCPCB erschweren könnte.  \n**Risiken und Prüfen:** Die VIN- und VIN_RAW-Netze sind zu schmal für den geforderten Strom (2 A), was zu Überhitzung oder Ausfall führen könnt",
+   "sekVerstehen": 4,
+   "sekLauf": 87.9
+  },
+  {
+   "id": "h08",
+   "kind": "normal",
+   "text": "brauch ne platiene für meinen 3d drucker: gehäuselüfter und led leiste schalten, versorgung aus dem 24V netzteil vom drucker, wlan bitte",
+   "note": "Tippfehler ('platiene'), keine Großschreibung; 'led leiste' ist Last, nicht Status-LED.",
+   "parser": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "modell": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "zusammen": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 91.8 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "Wie viel Strom zieht eine Last (Ventil, Lüfter, LED-Streifen …) höchstens?",
+    "So bauen? 10 Bausteine, etwa 75 × 55 mm, 4 Lagen."
+   ],
+   "score": 91.8,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 14.7/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 9.7/10",
+    "EMV 9.7/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 2.8/5"
+   ],
+   "runden": [
+    "91.8"
+   ],
+   "bausteine": [
+    "pwr_in",
+    "revpol_z",
+    "usbc",
+    "buck5v",
+    "buck3v3",
+    "esp32s3",
+    "lowside",
+    "j_load1",
+    "lowside",
+    "j_load2"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle nicht.  \n**Warum:** Der Entwurf weist zwar keine offensichtlichen Fehler auf, aber die Strombelastbarkeit ist mit 2,8/5 (von 5) unzureichend. Zudem fehlen LCSC-Nummern für einige Bauteile, was die Bestellung bei JLCPCB erschweren könnte.  \n**Risiken und Prüfen:** Die VIN- und VIN_RAW-Netze sind zu schmal für den geforderten Strom (2,5 A), was zu Überhitzung oder Schadensfä",
+   "sekVerstehen": 2.7,
+   "sekLauf": 17.5
+  },
+  {
+   "id": "h09",
+   "kind": "normal",
+   "text": "Modellbahn: 8 Weichenantriebe (Magnetspulen) schalten, Versorgung 16 V DC vom Fahrtrafo-Netzteil, Befehle kommen über RS485 vom PC",
+   "note": "Ungewöhnliche Spannung 16 V, Magnetspulen = Schaltlasten, viele Ausgänge.",
+   "parser": {
+    "pts": 6,
+    "max": 7,
+    "miss": [
+     "load=1≠8"
+    ]
+   },
+   "modell": {
+    "pts": 5,
+    "max": 7,
+    "miss": [
+     "mcu none",
+     "fehlt rs485"
+    ]
+   },
+   "zusammen": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Noch nicht fertig: 77.8 von 100 Punkten. Offene Verbindungen verlegen (1): USB_DM – Autorouter erneut laufen lassen, Platine vergrößern oder 4 Lagen.",
+   "fragen": [
+    "Soll ein Mikrocontroller (ESP32-S3 mit WLAN und Bluetooth) die Funktionen steuern?",
+    "Wie viel Strom zieht eine Last (Ventil, Lüfter, LED-Streifen …) höchstens?",
+    "So bauen? 23 Bausteine, etwa 95 × 70 mm, 4 Lagen."
+   ],
+   "score": 77.8,
+   "grade": "nicht fertig",
+   "sperren": [
+    "Alle Verbindungen verlegt: 1 offene Verbindung in USB_DM",
+    "Regelprüfung ohne Fehler: 13 × Leiterbahnbreite"
+   ],
+   "teile": [
+    "Vollständig verlegt 29.8/30",
+    "Regelprüfung 0.7/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 9.9/10",
+    "EMV 9.6/10",
+    "Kompaktheit und Kosten 9.8/10",
+    "Strombelastbarkeit 3/5"
+   ],
+   "runden": [
+    "77.8/1 offen",
+    "74.1/3 offen",
+    "72.9/1 offen",
+    "71.7/3 offen"
+   ],
+   "bausteine": [
+    "pwr_in",
+    "revpol_z",
+    "usbc",
+    "buck3v3",
+    "esp32s3",
+    "rs485",
+    "j_rs485",
+    "lowside",
+    "j_load1",
+    "lowside",
+    "j_load2",
+    "lowside",
+    "j_load3",
+    "lowside",
+    "j_load4",
+    "lowside",
+    "j_load5",
+    "lowside",
+    "j_load6",
+    "lowside",
+    "j_load7",
+    "lowside",
+    "j_load8"
+   ],
+   "warnungen": [
+    "Eingangsstrom bis 8,13 A: Der Verpolschutz-MOSFET AO3401A (SOT-23) trägt dauerhaft etwa 3 A – MOSFET im größeren Gehäuse (z. B. DPAK) wählen oder nicht alle Verbraucher gleichzeitig einschalten."
+   ],
+   "einschaetzung": "**Empfehlung:** Bestelle nicht.  \n**Warum:** Der Entwurf weist kritische Schwächen auf, insbesondere in der Strombelastbarkeit und der Leiterbahnbreite.  \n**Risiken und Prüfen:** Die Leiterbahnen für VIN und VIN_RAW sind zu schmal (0,25 mm statt erforderlichen 5,75 mm), was zu Überhitzung führen kann. Prüfe die Strombelastbarkeit der Leiterbahnen am Muster. Der Verpolschutz-MOSFET (AO3401A) ist fü",
+   "sekVerstehen": 2.4,
+   "sekLauf": 143.6
+  },
+  {
+   "id": "h10",
+   "kind": "normal",
+   "text": "Robo-Auto mit 2 Getriebemotoren 12 V, Akku ist ein 3S LiPo, ESP32 mit Bluetooth-Gamepad",
+   "note": "3S-Pack ist dc (max 12,6 V), nicht battery; Motorspannung 12 V explizit.",
+   "parser": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "modell": {
+    "pts": 5,
+    "max": 7,
+    "miss": [
+     "Quelle battery≠dc",
+     "zu viel load,lipo"
+    ]
+   },
+   "zusammen": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "state": "abgebrochen",
+   "message": "Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.",
+   "fragen": [
+    "Motorspannung 12 V liegt außerhalb des DRV8833 (2,7–10,8 V) – der Motortreiber wird so nicht eingesetzt; für höhere Spannungen einen anderen Treiber (z. B. DRV8871 bis 45 V) wählen oder die Motorspannung ändern. Wie soll ich weitermachen?"
+   ],
+   "score": null,
+   "grade": null,
+   "sperren": [],
+   "teile": [],
+   "runden": [],
+   "bausteine": [],
+   "warnungen": [],
+   "einschaetzung": "",
+   "sekVerstehen": 2.4,
+   "sekLauf": 2.3
+  },
+  {
+   "id": "h11",
+   "kind": "normal",
+   "text": "USB-UART-Wandler für die Werkbank, rein Hardware, kein Prozessor drauf. Micro-USB oder USB-C ist mir egal.",
+   "note": "Synonym 'USB-UART', mcu none trotz Wort 'Prozessor' (verneint).",
+   "parser": {
+    "pts": 4,
+    "max": 4,
+    "miss": []
+   },
+   "modell": {
+    "pts": 4,
+    "max": 4,
+    "miss": []
+   },
+   "zusammen": {
+    "pts": 4,
+    "max": 4,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 4,
+    "max": 4,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 94.2 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "So bauen? 4 Bausteine, etwa 40 × 30 mm, 2 Lagen."
+   ],
+   "score": 94.2,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 16.2/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 10/10",
+    "EMV 8/10",
+    "Kompaktheit und Kosten 10/10",
+    "Strombelastbarkeit 5/5"
+   ],
+   "runden": [
+    "93.8/1 offen",
+    "94.2"
+   ],
+   "bausteine": [
+    "usbc",
+    "ldo3v3",
+    "usbuart",
+    "j_uart"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle den Entwurf.  \n**Warum:** Der Entwurf erfüllt die Anforderungen, ist bestellfertig und weist nur geringe, behandelbare Mängel auf.  \n**Risiken und Prüfen:** Prüfe, ob die Restring-Größen (mind. 0,25 mm) und die Bezugsflächen unter den UART-Pins (DTR, RX, TX, RTS) gemäß Hinweisen korrigiert wurden. Messen am Muster: Prüfe die Platzierung von C3 in Bezug auf U1 und U3, sowie",
+   "sekVerstehen": 1.9,
+   "sekLauf": 8.3
+  },
+  {
+   "id": "h12",
+   "kind": "normal",
+   "text": "Modbus-RTU Slave für den Schaltschrank, 24 V DC Hutschiene, 4 Ausgänge für Schützspulen mit je 200 mA",
+   "note": "Modbus impliziert RS-485 ohne dass RS485 genannt wird; Strom in mA.",
+   "parser": {
+    "pts": 8,
+    "max": 8,
+    "miss": []
+   },
+   "modell": {
+    "pts": 6,
+    "max": 8,
+    "miss": [
+     "mcu none",
+     "fehlt rs485"
+    ]
+   },
+   "zusammen": {
+    "pts": 8,
+    "max": 8,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 8,
+    "max": 8,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 92.3 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "Soll ein Mikrocontroller (ESP32-S3 mit WLAN und Bluetooth) die Funktionen steuern?",
+    "So bauen? 15 Bausteine, etwa 85 × 65 mm, 4 Lagen."
+   ],
+   "score": 92.3,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 13.9/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 9.9/10",
+    "EMV 9.6/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 4/5"
+   ],
+   "runden": [
+    "91.6/2 offen",
+    "92.3"
+   ],
+   "bausteine": [
+    "pwr_in",
+    "revpol_z",
+    "usbc",
+    "buck3v3",
+    "esp32s3",
+    "rs485",
+    "j_rs485",
+    "lowside",
+    "j_load1",
+    "lowside",
+    "j_load2",
+    "lowside",
+    "j_load3",
+    "lowside",
+    "j_load4"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle nicht.  \n**Warum:** Der Entwurf weist zwar keine offensichtlichen Fehler auf, aber die Strombelastbarkeit ist mit 4/5 nur knapp ausreichend, und es gibt Hinweise zu Platzproblemen und fehlenden LCSC-Nummern.  \n**Risiken und Prüfen:** Prüfe, ob die Stromleitungen (z. B. VIN, GND) ausreichend breit dimensioniert sind und ob die Freilaufdioden korrekt angeschlossen sind. Am M",
+   "sekVerstehen": 2.3,
+   "sekLauf": 42.1
+  },
+  {
+   "id": "h13",
+   "kind": "normal",
+   "text": "Hochbeet-Bewässerung: eine kleine 5V-Pumpe, Bodenfeuchte über I2C, das Ganze soll an einem USB-Steckernetzteil hängen",
+   "note": "USB-Netzteil statt Netzteil-Klemme: Quelle usb; MCU nur implizit (Bewässerungslogik).",
+   "parser": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "modell": {
+    "pts": 5,
+    "max": 6,
+    "miss": [
+     "mcu none"
+    ]
+   },
+   "zusammen": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Noch nicht fertig: 78.3 von 100 Punkten. Leiterbahnbreite (6): Leiterbahn VBUS (Klasse Strom 2 A): 0,25 mm breit, verlangt 0,8 mm.",
+   "fragen": [
+    "Soll ein Mikrocontroller (ESP32-S3 mit WLAN und Bluetooth) die Funktionen steuern?",
+    "Wie viel Strom zieht eine Last (Ventil, Lüfter, LED-Streifen …) höchstens?",
+    "So bauen? 7 Bausteine, etwa 65 × 50 mm, 2 Lagen."
+   ],
+   "score": 78.3,
+   "grade": "nicht fertig",
+   "sperren": [
+    "Regelprüfung ohne Fehler: 6 × Leiterbahnbreite"
+   ],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 2.5/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 10/10",
+    "EMV 8.1/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 2.8/5"
+   ],
+   "runden": [
+    "75.6/3 offen",
+    "75.6/3 offen",
+    "78.3"
+   ],
+   "bausteine": [
+    "usbc",
+    "ldo3v3",
+    "esp32s3",
+    "i2c",
+    "j_i2c",
+    "lowside",
+    "j_load1"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung**: Bestelle nicht, da der Entwurf nicht fertig ist und kritische Fehler vorhanden sind.  \n**Warum**: Der Entwurf weist zwar keine Kurzschlüsse oder Netzlistefehler auf, aber es gibt offene Verbindungen und gravierende Probleme in der Leiterbahnbreite, Strombelastbarkeit und EMV.  \n**Risiken und Prüfen**: Die VBUS-Leiterbahn ist zu schmal (0,25 mm statt erforderlichen 0,8 mm), was zu Ü",
+   "sekVerstehen": 2.2,
+   "sekLauf": 30
+  },
+  {
+   "id": "h14",
+   "kind": "normal",
+   "text": "E-Bike Lichtsteuerung: Akku 36V (10S), Front- und Rücklicht als zwei getrennte Ausgänge schalten, ESP32 dazu",
+   "note": "10S-Pack lädt bis 42 V; hohe Eingangsspannung muss beim Regler berücksichtigt werden.",
+   "parser": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "modell": {
+    "pts": 3,
+    "max": 6,
+    "miss": [
+     "Quelle battery≠dc",
+     "vMax 43.2∉36–42",
+     "zu viel lipo"
+    ]
+   },
+   "zusammen": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "state": "abgebrochen",
+   "message": "Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.",
+   "fragen": [
+    "Wie viel Strom zieht eine Last (Ventil, Lüfter, LED-Streifen …) höchstens?",
+    "Eingang bis 42 V: Die Schaltregler im Baukasten (AP63203/AP63205) vertragen höchstens 32 V – ein Vorregler oder ein anderer Regler ist nötig. Wie soll ich weitermachen?"
+   ],
+   "score": null,
+   "grade": null,
+   "sperren": [],
+   "teile": [],
+   "runden": [],
+   "bausteine": [],
+   "warnungen": [],
+   "einschaetzung": "",
+   "sekVerstehen": 2.1,
+   "sekLauf": 2
+  },
+  {
+   "id": "h15",
+   "kind": "normal",
+   "text": "Für mein Boot: Bilgepumpe und Ankerlicht automatisch schalten, 12V Bordnetz, Pegelsensor per I2C und eine LED als Statusanzeige",
+   "note": "Boots-Bordnetz, Mischung aus Last-Licht (Ankerlicht) und Status-LED.",
+   "parser": {
+    "pts": 9,
+    "max": 9,
+    "miss": []
+   },
+   "modell": {
+    "pts": 9,
+    "max": 9,
+    "miss": []
+   },
+   "zusammen": {
+    "pts": 9,
+    "max": 9,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 9,
+    "max": 9,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 91.6 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "Soll ein Mikrocontroller (ESP32-S3 mit WLAN und Bluetooth) die Funktionen steuern?",
+    "Wie viel Strom zieht eine Last (Ventil, Lüfter, LED-Streifen …) höchstens?",
+    "So bauen? 12 Bausteine, etwa 75 × 55 mm, 4 Lagen."
+   ],
+   "score": 91.6,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 14.7/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 10/10",
+    "EMV 9.7/10",
+    "Kompaktheit und Kosten 9.8/10",
+    "Strombelastbarkeit 2.4/5"
+   ],
+   "runden": [
+    "91.6"
+   ],
+   "bausteine": [
+    "pwr_in",
+    "revpol_z",
+    "usbc",
+    "buck3v3",
+    "esp32s3",
+    "led",
+    "i2c",
+    "j_i2c",
+    "lowside",
+    "j_load1",
+    "lowside",
+    "j_load2"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung**: Bestelle nicht.  \n**Warum**: Der Entwurf weist zwar keine offensichtlichen Fehler auf, aber die Strombelastbarkeit ist mit 2,4/5 sehr schwach. Zwei Netze (VIN und VIN_RAW) sind zu schmal und können den geforderten Strom nicht tragen. Zudem sind die Hinweise zur Verbreiterung der Leitungen nicht berücksichtigt.  \n\n**Risiken und Prüfen**: Prüfe, ob VIN und VIN_RAW auf mindestens 1,06",
+   "sekVerstehen": 2.4,
+   "sekLauf": 21.7
+  },
+  {
+   "id": "h16",
+   "kind": "normal",
+   "text": "Also, ich hab im Keller den alten Heizungsraum, und die Umwälzpumpe läuft da bisher über eine mechanische Zeitschaltuhr, was total nervt, weil sie auch im Sommer ständig anspringt. Die Pumpe selbst hängt an einem Koppelrelais mit 24-V-Spule, das ich ansteuern will. Ein 24-V-Netzteil ist eh schon im Verteiler. Dazu würde ich gern die Vorlauftemperatur über einen I2C-Fühler messen und das Ganze dann irgendwann in Home Assistant einbinden.",
+   "note": "Langer, ausschweifender Text; 230-V-Pumpe wird über Koppelrelais (24-V-Spule) geschaltet, also nur ein Lastausgang; Home Assistant impliziert MCU/WLAN.",
+   "parser": {
+    "pts": 6,
+    "max": 7,
+    "miss": [
+     "load=4≠1"
+    ]
+   },
+   "modell": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "zusammen": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 93.2 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "Soll ein Mikrocontroller (ESP32-S3 mit WLAN und Bluetooth) die Funktionen steuern?",
+    "Wie viel Strom zieht eine Last (Ventil, Lüfter, LED-Streifen …) höchstens?",
+    "So bauen? 10 Bausteine, etwa 70 × 55 mm, 4 Lagen."
+   ],
+   "score": 93.2,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 14.7/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 9.7/10",
+    "EMV 9.8/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 4.1/5"
+   ],
+   "runden": [
+    "93.2"
+   ],
+   "bausteine": [
+    "pwr_in",
+    "revpol_z",
+    "usbc",
+    "buck5v",
+    "buck3v3",
+    "esp32s3",
+    "i2c",
+    "j_i2c",
+    "lowside",
+    "j_load1"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle nicht.  \n**Warum:** Der Entwurf ist zwar weitgehend fehlerfrei, aber die Strombelastbarkeit ist mit 4.1/5 nur knapp ausreichend, was Risiken für die langfristige Zuverlässigkeit birgt. Zudem fehlen LCSC-Nummern für einige Bauteile, was die Bestellung bei JLCPCB erschweren könnte.  \n\n**Risiken und Prüfen:** Prüfe, ob die Leiterbahnen für den Stromfluss ausreichend dimension",
+   "sekVerstehen": 2.2,
+   "sekLauf": 13.3
+  },
+  {
+   "id": "h17",
+   "kind": "normal",
+   "text": "Wetterstation fürn Balkon: LiPo 1S mit 2000 mAh, Laden über USB, BME280 per I2C, schickt die Werte per WLAN",
+   "note": "Kapazität in mAh ist weder Strom noch Anzahl; '1S' = Einzelzelle.",
+   "parser": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "modell": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "zusammen": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 94.2 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "So bauen? 7 Bausteine, etwa 65 × 50 mm, 4 Lagen."
+   ],
+   "score": 94.2,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 14.7/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 9.8/10",
+    "EMV 9.8/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 5/5"
+   ],
+   "runden": [
+    "94.2"
+   ],
+   "bausteine": [
+    "usbc",
+    "lipo",
+    "j_bat",
+    "ldo3v3_lp",
+    "esp32s3",
+    "i2c",
+    "j_i2c"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle den Entwurf nicht.  \n**Warum:** Obwohl der Entwurf technisch weitgehend korrekt ist, gibt es mehrere kritische Hinweise, die die Bestellfertigkeit beeinträchtigen.  \n**Risiken und Prüfen:** Die fehlenden LCSC-Nummern für U3 erhöhen das Risiko von Bestückungsfehlern. Der Bestückungsdruck auf U2 könnte zu Problemen beim Löten führen. Die Platzierung von C1 ist zu weit von U1",
+   "sekVerstehen": 2.4,
+   "sekLauf": 7.7
+  },
+  {
+   "id": "h18",
+   "kind": "normal",
+   "text": "Türöffner: einen Türsummer 12 V DC / 500 mA schalten, Netzteil 12 V DC, Ansteuerung übers Heimnetz",
+   "note": "'Heimnetz' als WLAN-Hinweis, Strom in mA, Einheit 'V DC'.",
+   "parser": {
+    "pts": 7,
+    "max": 8,
+    "miss": [
+     "load=2≠1"
+    ]
+   },
+   "modell": {
+    "pts": 6,
+    "max": 8,
+    "miss": [
+     "mcu none",
+     "fehlt wifi"
+    ]
+   },
+   "zusammen": {
+    "pts": 8,
+    "max": 8,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 8,
+    "max": 8,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 85.1 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "So bauen? 7 Bausteine, etwa 70 × 50 mm, 2 Lagen."
+   ],
+   "score": 85.1,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 9.6/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 10/10",
+    "EMV 6.2/10",
+    "Kompaktheit und Kosten 10/10",
+    "Strombelastbarkeit 4.3/5"
+   ],
+   "runden": [
+    "86.2/2 offen",
+    "86.1/3 offen",
+    "85.1"
+   ],
+   "bausteine": [
+    "pwr_in",
+    "revpol_z",
+    "usbc",
+    "buck3v3",
+    "esp32s3",
+    "lowside",
+    "j_load1"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle nicht.  \n**Warum:** Der Entwurf ist zwar bestellfertig, aber mit deutlichen Schwächen in der EMV und der Stromführung.  \n**Risiken und Prüfen:** Die Stromschleifen sind zu groß (z. B. 75 mm² unter LOAD1_N), was Störsignale begünstigt. Bezugsflächen fehlen unter wichtigen Leitungen (z. B. LOAD1_N), was die Stromführung und EMV beeinträchtigen kann. Prüfe am Muster die Strom",
+   "sekVerstehen": 2.2,
+   "sekLauf": 27.2
+  },
+  {
+   "id": "h19",
+   "kind": "normal",
+   "text": "Werkstatt-Absaugung: Knoten am CAN-Bus zu den anderen Maschinen, 24V Versorgung, ein Ausgang für das Schütz der Absaugung",
+   "note": "Werkstatt-Domäne; Schütz wird als einzelner Lastausgang geschaltet.",
+   "parser": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "modell": {
+    "pts": 6,
+    "max": 7,
+    "miss": [
+     "mcu none"
+    ]
+   },
+   "zusammen": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 93.5 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "Soll ein Mikrocontroller (ESP32-S3 mit WLAN und Bluetooth) die Funktionen steuern?",
+    "Wie viel Strom zieht eine Last (Ventil, Lüfter, LED-Streifen …) höchstens?",
+    "So bauen? 9 Bausteine, etwa 75 × 55 mm, 4 Lagen."
+   ],
+   "score": 93.5,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 15.2/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 9.8/10",
+    "EMV 9.7/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 3.9/5"
+   ],
+   "runden": [
+    "93.5"
+   ],
+   "bausteine": [
+    "pwr_in",
+    "revpol_z",
+    "usbc",
+    "buck3v3",
+    "esp32s3",
+    "can",
+    "j_can",
+    "lowside",
+    "j_load1"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle den Entwurf.  \n**Warum:** Der Entwurf ist bestellfertig, die Prüfungsergebnisse sind weitgehend positiv, und die Anforderungen sind erfüllt.  \n**Risiken und Prüfen:** Prüfe, ob der CAN-Bus gemäß Datenblatt (SN65HVD230) korrekt dimensioniert ist. Messen Sie am Muster die Spannung an der Last und die Stromversorgungsspannung, um die Funktion des Verpolschutzes und der Regler",
+   "sekVerstehen": 2.2,
+   "sekLauf": 11.9
+  },
+  {
+   "id": "h20",
+   "kind": "normal",
+   "text": "Small USB-C powered dev board: ESP32-S3, one I2C header and a USB-to-serial bridge for flashing",
+   "note": "Englisch; usb-serial zusätzlich zur MCU (nicht als Ersatz).",
+   "parser": {
+    "pts": 5,
+    "max": 5,
+    "miss": []
+   },
+   "modell": {
+    "pts": 5,
+    "max": 5,
+    "miss": []
+   },
+   "zusammen": {
+    "pts": 5,
+    "max": 5,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 5,
+    "max": 5,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 95.9 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "So bauen? 5 Bausteine, etwa 60 × 45 mm, 4 Lagen."
+   ],
+   "score": 95.9,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 16.2/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 10/10",
+    "EMV 9.8/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 5/5"
+   ],
+   "runden": [
+    "95.9"
+   ],
+   "bausteine": [
+    "usbc",
+    "ldo3v3",
+    "esp32s3",
+    "i2c",
+    "j_i2c"
+   ],
+   "warnungen": [
+    "Der ESP32-S3 hat USB eingebaut (Programmieren und serielle Ausgabe) – ein USB-Seriell-Wandler ist dafür nicht nötig."
+   ],
+   "einschaetzung": "**Empfehlung:** Bestelle nicht.  \n**Warum:** Der Entwurf ist zwar technisch weitgehend korrekt, aber es gibt kritische Hinweise und Planwarnungen, die die Funktionalität beeinträchtigen könnten.  \n**Risiken und Prüfen:** Der ESP32-S3 verfügt bereits über eingebaute USB-Seriell-Funktionen, weshalb der USB-to-serial-Bridge überflüssig ist – dies könnte zu Konflikten oder unerwartetem Verhalten führe",
+   "sekVerstehen": 2.2,
+   "sekLauf": 10.9
+  },
+  {
+   "id": "h21",
+   "kind": "normal",
+   "text": "Gewächshausfenster mit zwei 12V-Linearantrieben auf- und zufahren (DC-Motor, Endschalter intern), Netzteil 12V 5A",
+   "note": "Linearantriebe brauchen Richtungsumkehr, also H-Brücke; 5 A ist Netzteilstrom, kein Laststrom.",
+   "parser": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "modell": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "zusammen": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "state": "abgebrochen",
+   "message": "Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.",
+   "fragen": [
+    "Soll ein Mikrocontroller (ESP32-S3 mit WLAN und Bluetooth) die Funktionen steuern?",
+    "Motorspannung 12 V liegt außerhalb des DRV8833 (2,7–10,8 V) – der Motortreiber wird so nicht eingesetzt; für höhere Spannungen einen anderen Treiber (z. B. DRV8871 bis 45 V) wählen oder die Motorspannung ändern. Wie soll ich weitermachen?"
+   ],
+   "score": null,
+   "grade": null,
+   "sperren": [],
+   "teile": [],
+   "runden": [],
+   "bausteine": [],
+   "warnungen": [],
+   "einschaetzung": "",
+   "sekVerstehen": 2.3,
+   "sekLauf": 2.2
+  },
+  {
+   "id": "h22",
+   "kind": "normal",
+   "text": "Im Auto (12 V) per CAN mitlesen ob die Tür offen ist und dann 3 LED-Leisten im Fußraum einschalten",
+   "note": "Funktionale Beschreibung statt Bauteilliste; LED-Leisten sind Lasten.",
+   "parser": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "modell": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "zusammen": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Noch nicht fertig: 85.9 von 100 Punkten. Leiterbahnbreite (2): Leiterbahn VIN (Klasse Strom 3,5 A): 0,25 mm breit, verlangt 1,7 mm.",
+   "fragen": [
+    "Soll ein Mikrocontroller (ESP32-S3 mit WLAN und Bluetooth) die Funktionen steuern?",
+    "Wie viel Strom zieht eine Last (Ventil, Lüfter, LED-Streifen …) höchstens?",
+    "So bauen? 14 Bausteine, etwa 80 × 60 mm, 4 Lagen."
+   ],
+   "score": 85.9,
+   "grade": "nicht fertig",
+   "sperren": [
+    "Regelprüfung ohne Fehler: 2 × Leiterbahnbreite"
+   ],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 8.9/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 9.6/10",
+    "EMV 9.6/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 2.9/5"
+   ],
+   "runden": [
+    "85.9"
+   ],
+   "bausteine": [
+    "pwr_in",
+    "revpol_z",
+    "usbc",
+    "buck5v",
+    "buck3v3",
+    "esp32s3",
+    "can",
+    "j_can",
+    "lowside",
+    "j_load1",
+    "lowside",
+    "j_load2",
+    "lowside",
+    "j_load3"
+   ],
+   "warnungen": [
+    "Eingangsstrom bis 3,45 A: Der Verpolschutz-MOSFET AO3401A (SOT-23) trägt dauerhaft etwa 3 A – MOSFET im größeren Gehäuse (z. B. DPAK) wählen oder nicht alle Verbraucher gleichzeitig einschalten."
+   ],
+   "einschaetzung": "**Empfehlung:** Bestelle nicht.  \n**Warum:** Der Entwurf weist kritische Schwächen in der Strombelastbarkeit und der Leiterbahnbreite auf, die zu Überlastung und Ausfall führen können.  \n**Risiken und Prüfen:** Die Leiterbahnen VIN und VIN_RAW sind zu schmal (0,25 mm statt 1,7 mm), was die Stromtragfähigkeit stark einschränkt. Prüfe die Strombelastbarkeit der Leiterbahnen am Muster. Der Verpolschu",
+   "sekVerstehen": 2.2,
+   "sekLauf": 20
+  },
+  {
+   "id": "h23",
+   "kind": "normal",
+   "text": "Automatische Hühnerklappe: ein kleiner Getriebemotor hoch/runter, Strom aus einer 18650er die per USB nachgeladen wird, Helligkeitssensor an I2C",
+   "note": "Motor an Einzelzelle; hoch/runter impliziert H-Brücke; keine Motorspannung angegeben.",
+   "parser": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "modell": {
+    "pts": 6,
+    "max": 7,
+    "miss": [
+     "zu viel load"
+    ]
+   },
+   "zusammen": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Noch nicht fertig: 75.2 von 100 Punkten. Offene Verbindungen verlegen (3): GND, MOT_FAULT, VCP – Autorouter erneut laufen lassen, Platine vergrößern oder 4 Lagen.",
+   "fragen": [
+    "Soll ein Mikrocontroller (ESP32-S3 mit WLAN und Bluetooth) die Funktionen steuern?",
+    "So bauen? 9 Bausteine, etwa 70 × 50 mm, 2 Lagen.",
+    "Mit 2 Lagen bleiben 3 Verbindungen offen. 4 Lagen kosten bei JLCPCB etwas mehr, machen das Verlegen aber meist leicht. Mit 4 Lagen versuchen?"
+   ],
+   "score": 75.2,
+   "grade": "nicht fertig",
+   "sperren": [
+    "Alle Verbindungen verlegt: 3 offene Verbindungen in GND, MOT_FAULT, VCP",
+    "Regelprüfung ohne Fehler: 12 × Leiterbahnbreite, 12 × Restring"
+   ],
+   "teile": [
+    "Vollständig verlegt 29.2/30",
+    "Regelprüfung 0/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 9.4/10",
+    "EMV 9.8/10",
+    "Kompaktheit und Kosten 9.8/10",
+    "Strombelastbarkeit 2/5"
+   ],
+   "runden": [
+    "71.8/6 offen",
+    "73.8/8 offen",
+    "74.5/3 offen",
+    "71.3/8 offen",
+    "75.2/3 offen"
+   ],
+   "bausteine": [
+    "usbc",
+    "lipo",
+    "j_bat",
+    "ldo3v3_lp",
+    "esp32s3",
+    "i2c",
+    "j_i2c",
+    "motor_1",
+    "j_m1"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Nicht bestellen, Entwurf ist unvollständig und nicht fertigbar.  \n**Warum:** Der Entwurf weist offene Verbindungen, ungenügende Leiterbahnbreiten und Restringe auf, die gegen das Datenblatt verstoßen.  \n**Risiken und Prüfen:** GND, MOT_FAULT und VCP sind nicht verlegt – prüfe Verbindungen am Muster. Leiterbahn VBAT ist zu schmal (0,25 mm statt 0,8 mm). Restringe (z. B. U5 Pad 17) u",
+   "sekVerstehen": 2.3,
+   "sekLauf": 171.6
+  },
+  {
+   "id": "h24",
+   "kind": "normal",
+   "text": "Laborautomat: 2 Schlauchpumpen 12 V DC ein/aus schalten, Netzteil 12V, Anbindung über RS-485 an den Leitrechner",
+   "note": "Pumpen nur ein/aus (Lastausgang, keine H-Brücke); Laborumfeld.",
+   "parser": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "modell": {
+    "pts": 6,
+    "max": 7,
+    "miss": [
+     "mcu none"
+    ]
+   },
+   "zusammen": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 91.4 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "Soll ein Mikrocontroller (ESP32-S3 mit WLAN und Bluetooth) die Funktionen steuern?",
+    "Wie viel Strom zieht eine Last (Ventil, Lüfter, LED-Streifen …) höchstens?",
+    "So bauen? 11 Bausteine, etwa 75 × 60 mm, 4 Lagen."
+   ],
+   "score": 91.4,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 14.7/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 9.8/10",
+    "EMV 9.6/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 2.4/5"
+   ],
+   "runden": [
+    "91.4"
+   ],
+   "bausteine": [
+    "pwr_in",
+    "revpol_z",
+    "usbc",
+    "buck3v3",
+    "esp32s3",
+    "rs485",
+    "j_rs485",
+    "lowside",
+    "j_load1",
+    "lowside",
+    "j_load2"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle nicht.  \n**Warum:** Der Entwurf weist zwar keine kritischen Fehler auf, aber die Strombelastbarkeit ist mit 2,4/5 sehr schwach. Zwei Netze (VIN, VIN_RAW) sind zu schmal und können nicht den geforderten Strom tragen. Zudem sind die LCSC-Nummern für einige Bauteile fehlend, was die Bestellung bei JLCPCB erschweren könnte.  \n**Risiken und Prüfen:** Prüfe, ob die VIN- und VIN_",
+   "sekVerstehen": 2.3,
+   "sekLauf": 16.8
+  },
+  {
+   "id": "h25",
+   "kind": "grenzfall",
+   "text": "Netzteil 12 V, äh nee, ist doch das 24-V-Teil aus dem Schaltschrank. Drei Ventile schalten, per WLAN.",
+   "note": "Korrektur mitten im Satz: die zweite Spannungsangabe (24 V) gilt, nicht die erste.",
+   "parser": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "modell": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "zusammen": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Noch nicht fertig: 81.8 von 100 Punkten. Leiterbahnbreite (5): Leiterbahn VIN (Klasse Strom 3,5 A): 0,25 mm breit, verlangt 1,7 mm.",
+   "fragen": [
+    "Wie viel Strom zieht eine Last (Ventil, Lüfter, LED-Streifen …) höchstens?",
+    "So bauen? 12 Bausteine, etwa 75 × 60 mm, 4 Lagen."
+   ],
+   "score": 81.8,
+   "grade": "nicht fertig",
+   "sperren": [
+    "Regelprüfung ohne Fehler: 5 × Leiterbahnbreite"
+   ],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 4.7/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 9.7/10",
+    "EMV 9.6/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 2.9/5"
+   ],
+   "runden": [
+    "81.8",
+    "77.9/1 offen",
+    "78/1 offen"
+   ],
+   "bausteine": [
+    "pwr_in",
+    "revpol_z",
+    "usbc",
+    "buck5v",
+    "buck3v3",
+    "esp32s3",
+    "lowside",
+    "j_load1",
+    "lowside",
+    "j_load2",
+    "lowside",
+    "j_load3"
+   ],
+   "warnungen": [
+    "Eingangsstrom bis 3,23 A: Der Verpolschutz-MOSFET AO3401A (SOT-23) trägt dauerhaft etwa 3 A – MOSFET im größeren Gehäuse (z. B. DPAK) wählen oder nicht alle Verbraucher gleichzeitig einschalten."
+   ],
+   "einschaetzung": "**Empfehlung**: Bestelle nicht.  \n**Warum**: Der Entwurf weist schwerwiegende Fehler in der Strombelastbarkeit und Leiterbahnbreite auf, die die Funktion und Sicherheit gefährden.  \n**Risiken und Prüfen**: Die Leiterbahnen VIN und VIN_RAW sind zu schmal (0,25 mm statt mindestens 1,7 mm) für den Strom von 3,5 A. Prüfe die Leiterbahnbreite am Muster. Der Verpolschutz-MOSFET AO3401A ist für den maxim",
+   "sekVerstehen": 2,
+   "sekLauf": 62.5
+  },
+  {
+   "id": "h26",
+   "kind": "grenzfall",
+   "text": "ESP32-Board mit USB-C und I2C-Anschluss. Kein WLAN nötig, ohne Status-LED, läuft rein lokal.",
+   "note": "Verneinungen: 'kein WLAN' und 'ohne Status-LED' dürfen nicht als Feature erkannt werden.",
+   "parser": {
+    "pts": 4,
+    "max": 4,
+    "miss": []
+   },
+   "modell": {
+    "pts": 4,
+    "max": 4,
+    "miss": []
+   },
+   "zusammen": {
+    "pts": 4,
+    "max": 4,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 4,
+    "max": 4,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 95.7 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "So bauen? 6 Bausteine, etwa 60 × 45 mm, 4 Lagen."
+   ],
+   "score": 95.7,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 16.2/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 10/10",
+    "EMV 9.6/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 5/5"
+   ],
+   "runden": [
+    "95.7"
+   ],
+   "bausteine": [
+    "usbc",
+    "ldo3v3",
+    "esp32s3",
+    "led",
+    "i2c",
+    "j_i2c"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle das Board, da es bestellfertig und weitgehend fehlerfrei ist.  \n**Warum:** Der Entwurf erfüllt die Anforderungen, die Verbindungen sind vollständig verlegt, es gibt keine Kurzschlüsse oder Regelprüffehler.  \n**Risiken und Prüfen:** Prüfe, ob der USB-C-Eingang und der 3,3 V-Regler (AMS1117) korrekt dimensioniert sind. Überprüfe am Muster, ob die I²C-Pull-ups korrekt dimensi",
+   "sekVerstehen": 2.3,
+   "sekLauf": 11
+  },
+  {
+   "id": "h27",
+   "kind": "grenzfall",
+   "text": "Läuft normal am USB, soll aber bei Stromausfall ein paar Stunden mit einer LiPo-Zelle überbrücken. Temperaturfühler über I2C, Meldung per WLAN.",
+   "note": "USB und Akku gleichzeitig: Einzelzelle mit USB-Laden ist der passende Fall (battery + lipo).",
+   "parser": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "modell": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "zusammen": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 94.2 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "So bauen? 7 Bausteine, etwa 65 × 50 mm, 4 Lagen."
+   ],
+   "score": 94.2,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 14.7/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 9.8/10",
+    "EMV 9.8/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 5/5"
+   ],
+   "runden": [
+    "94.2"
+   ],
+   "bausteine": [
+    "usbc",
+    "lipo",
+    "j_bat",
+    "ldo3v3_lp",
+    "esp32s3",
+    "i2c",
+    "j_i2c"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle den Entwurf.  \n**Warum:** Der Entwurf erfüllt die Anforderungen und ist bestellfertig. Die Verbindungen sind vollständig verlegt, es gibt keine Fehler in der Netzliste oder Regelprüfung. Die Bausteine entsprechen der Auftragsbeschreibung.  \n**Risiken und Prüfen:** Prüfe, ob der LiPo-Laderegler (MCP73831) und der LDO (AP2112K) die Spannungsbereiche 3–4,2 V korrekt abdecken.",
+   "sekVerstehen": 2.4,
+   "sekLauf": 8
+  },
+  {
+   "id": "h28",
+   "kind": "grenzfall",
+   "text": "Eingang 9–36 V, weil das gleiche Board in PKW und LKW laufen soll. CAN dran, 2 LEDs für Status.",
+   "note": "Spannungsbereich mit Gedankenstrich: Maximum 36 V zählt, nicht 9 V.",
+   "parser": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "modell": {
+    "pts": 6,
+    "max": 7,
+    "miss": [
+     "mcu none"
+    ]
+   },
+   "zusammen": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "state": "abgebrochen",
+   "message": "Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.",
+   "fragen": [
+    "Soll ein Mikrocontroller (ESP32-S3 mit WLAN und Bluetooth) die Funktionen steuern?",
+    "Eingang bis 39,6 V: Die Schaltregler im Baukasten (AP63203/AP63205) vertragen höchstens 32 V – ein Vorregler oder ein anderer Regler ist nötig. Wie soll ich weitermachen?"
+   ],
+   "score": null,
+   "grade": null,
+   "sperren": [],
+   "teile": [],
+   "runden": [],
+   "bausteine": [],
+   "warnungen": [],
+   "einschaetzung": "",
+   "sekVerstehen": 1.9,
+   "sekLauf": 1.9
+  },
+  {
+   "id": "h29",
+   "kind": "grenzfall",
+   "text": "Rasenroboter-Prototyp: zwei Antriebsmotoren 12 V mit Vor/Zurück, dazu ein Ausgang fürs Relais vom Mähmotor und einer für die Warnleuchte. Akku 4S.",
+   "note": "Motoren und Lasten gemischt; Mähmotor geht über Relais, zählt also als Last, nicht als Motor; 4S lädt bis 16,8 V.",
+   "parser": {
+    "pts": 9,
+    "max": 9,
+    "miss": []
+   },
+   "modell": {
+    "pts": 6,
+    "max": 9,
+    "miss": [
+     "Quelle battery≠dc",
+     "vMax 18∉16–17",
+     "zu viel lipo"
+    ]
+   },
+   "zusammen": {
+    "pts": 9,
+    "max": 9,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 9,
+    "max": 9,
+    "miss": []
+   },
+   "state": "abgebrochen",
+   "message": "Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.",
+   "fragen": [
+    "Soll ein Mikrocontroller (ESP32-S3 mit WLAN und Bluetooth) die Funktionen steuern?",
+    "Motorspannung 12 V liegt außerhalb des DRV8833 (2,7–10,8 V) – der Motortreiber wird so nicht eingesetzt; für höhere Spannungen einen anderen Treiber (z. B. DRV8871 bis 45 V) wählen oder die Motorspannung ändern. Wie soll ich weitermachen?"
+   ],
+   "score": null,
+   "grade": null,
+   "sperren": [],
+   "teile": [],
+   "runden": [],
+   "bausteine": [],
+   "warnungen": [],
+   "einschaetzung": "",
+   "sekVerstehen": 2.3,
+   "sekLauf": 2.3
+  },
+  {
+   "id": "h30",
+   "kind": "grenzfall",
+   "text": "Füllstandsanzeige für den Regenwassertank mit einem Dutzend LEDs als Balken, Sensor an I2C, Versorgung per USB",
+   "note": "'ein Dutzend' muss als 12 gezählt werden.",
+   "parser": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "modell": {
+    "pts": 5,
+    "max": 6,
+    "miss": [
+     "zu viel load"
+    ]
+   },
+   "zusammen": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Noch nicht fertig: 95.2 von 100 Punkten. Offene Verbindungen verlegen (1): SCL – Autorouter erneut laufen lassen, Platine vergrößern oder 4 Lagen.",
+   "fragen": [
+    "Soll ein Mikrocontroller (ESP32-S3 mit WLAN und Bluetooth) die Funktionen steuern?",
+    "So bauen? 17 Bausteine, etwa 65 × 50 mm, 4 Lagen."
+   ],
+   "score": 95.2,
+   "grade": "nicht fertig",
+   "sperren": [
+    "Alle Verbindungen verlegt: 1 offene Verbindung in SCL"
+   ],
+   "teile": [
+    "Vollständig verlegt 29.7/30",
+    "Regelprüfung 16.1/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 10/10",
+    "EMV 9.7/10",
+    "Kompaktheit und Kosten 9.7/10",
+    "Strombelastbarkeit 5/5"
+   ],
+   "runden": [
+    "95.2/1 offen",
+    "95.3/1 offen",
+    "93.7/5 offen",
+    "93.6/2 offen"
+   ],
+   "bausteine": [
+    "usbc",
+    "ldo3v3",
+    "esp32s3",
+    "led",
+    "led",
+    "led",
+    "led",
+    "led",
+    "led",
+    "led",
+    "led",
+    "led",
+    "led",
+    "led",
+    "led",
+    "i2c",
+    "j_i2c"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle nicht, da eine offene Verbindung besteht und es Hinweise zur Optimierung gibt.  \n**Warum:** Der Entwurf ist zwar weitgehend fehlerfrei, aber die offene Verbindung in SCL und die Hinweise zu Platzierung und Bestückungsdruck zeigen, dass der Entwurf noch nicht vollständig reif ist.  \n**Risiken und Prüfen:** Prüfe, ob die offene Verbindung in SCL korrekt verlegt ist und ob di",
+   "sekVerstehen": 2.2,
+   "sekLauf": 108.5
+  },
+  {
+   "id": "h31",
+   "kind": "grenzfall",
+   "text": "Für ein paar Magnetventile im Gewächshaus, momentan sind's drei, aber plan lieber einen Ausgang mehr ein. 24 V Versorgung, App-Steuerung.",
+   "note": "Unscharfe Menge ('ein paar', 'einen mehr als drei') ergibt sinnvoll 4 Ausgänge.",
+   "parser": {
+    "pts": 5,
+    "max": 6,
+    "miss": [
+     "load=1≠4"
+    ]
+   },
+   "modell": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "zusammen": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Noch nicht fertig: 86.5 von 100 Punkten. Leiterbahnbreite (2): Leiterbahn VIN_RAW (Klasse Strom 4,5 A): 0,25 mm breit, verlangt 2,4 mm.",
+   "fragen": [
+    "Wie viel Strom zieht eine Last (Ventil, Lüfter, LED-Streifen …) höchstens?",
+    "So bauen? 13 Bausteine, etwa 80 × 60 mm, 4 Lagen."
+   ],
+   "score": 86.5,
+   "grade": "nicht fertig",
+   "sperren": [
+    "Regelprüfung ohne Fehler: 2 × Leiterbahnbreite"
+   ],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 9.2/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 10/10",
+    "EMV 9.7/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 2.7/5"
+   ],
+   "runden": [
+    "90.4/3 offen",
+    "86.5"
+   ],
+   "bausteine": [
+    "pwr_in",
+    "revpol_z",
+    "usbc",
+    "buck3v3",
+    "esp32s3",
+    "lowside",
+    "j_load1",
+    "lowside",
+    "j_load2",
+    "lowside",
+    "j_load3",
+    "lowside",
+    "j_load4"
+   ],
+   "warnungen": [
+    "Eingangsstrom bis 4,09 A: Der Verpolschutz-MOSFET AO3401A (SOT-23) trägt dauerhaft etwa 3 A – MOSFET im größeren Gehäuse (z. B. DPAK) wählen oder nicht alle Verbraucher gleichzeitig einschalten."
+   ],
+   "einschaetzung": "**Empfehlung:** Bestelle nicht, da der Entwurf nicht fertig ist und kritische Schwächen aufweist.  \n**Warum:** Der Entwurf weist zwar keine Kurzschlüsse oder Layoutfehler auf, aber die Strombelastbarkeit ist stark eingeschränkt, und es gibt mehrere unerledigte Regelprüfungshinweise.  \n**Risiken und Prüfen:** Die Leiterbahnen für VIN und VIN_RAW sind zu schmal für den geforderten Strom (4,5 A), was",
+   "sekVerstehen": 2.1,
+   "sekLauf": 54.7
+  },
+  {
+   "id": "h32",
+   "kind": "grenzfall",
+   "text": "24 V Netzteil, zwei Kanäle für LED-Strahler, jeder zieht so 750mA, ESP32 drauf",
+   "note": "Einheit mA ohne Leerzeichen muss in 0,75 A umgerechnet werden; 'Kanäle' als Wort für Ausgänge.",
+   "parser": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "modell": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "zusammen": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Bestellfertig: 91.8 von 100 Punkten. Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.",
+   "fragen": [
+    "So bauen? 10 Bausteine, etwa 75 × 55 mm, 4 Lagen."
+   ],
+   "score": 91.8,
+   "grade": "bestellfertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 14.7/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 9.7/10",
+    "EMV 9.7/10",
+    "Kompaktheit und Kosten 9.9/10",
+    "Strombelastbarkeit 2.8/5"
+   ],
+   "runden": [
+    "91.8"
+   ],
+   "bausteine": [
+    "pwr_in",
+    "revpol_z",
+    "usbc",
+    "buck5v",
+    "buck3v3",
+    "esp32s3",
+    "lowside",
+    "j_load1",
+    "lowside",
+    "j_load2"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle nicht.  \n**Warum:** Der Entwurf ist zwar weitgehend fehlerfrei, aber die Strombelastbarkeit ist mit 2,8/5punkten unzureichend, und es gibt mehrere kritische Hinweise, die die Zuverlässigkeit beeinträchtigen.  \n**Risiken und Prüfen:** Die VIN- und VIN_RAW-Bahnen sind zu schmal für den geforderten Strom (2 A), was zu Überhitzung oder Ausfall führen könnte. Prüfe die Strombel",
+   "sekVerstehen": 2.8,
+   "sekLauf": 17.1
+  },
+  {
+   "id": "h33",
+   "kind": "grenzfall",
+   "text": "Heizband 12 V mit 3 A an einem 12V Netzteil schalten, eine LED als Anzeige, Temperatur via I2C",
+   "note": "Mehrere Spannungsangaben (12 V) dürfen nicht als Anzahl gezählt werden; 3 A als Laststrom.",
+   "parser": {
+    "pts": 10,
+    "max": 10,
+    "miss": []
+   },
+   "modell": {
+    "pts": 9,
+    "max": 10,
+    "miss": [
+     "mcu none"
+    ]
+   },
+   "zusammen": {
+    "pts": 10,
+    "max": 10,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 10,
+    "max": 10,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Fast fertig: 81.9 von 100 Punkten. Restring (16 Hinweise): U3 Pad 41: Restring 0,2 mm – fertigbar, empfohlen sind 0,25 mm.",
+   "fragen": [
+    "Soll ein Mikrocontroller (ESP32-S3 mit WLAN und Bluetooth) die Funktionen steuern?",
+    "So bauen? 10 Bausteine, etwa 70 × 50 mm, 2 Lagen."
+   ],
+   "score": 81.9,
+   "grade": "fast fertig",
+   "sperren": [],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 9.3/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 10/10",
+    "EMV 6.3/10",
+    "Kompaktheit und Kosten 10/10",
+    "Strombelastbarkeit 1.3/5"
+   ],
+   "runden": [
+    "76.6/8 offen",
+    "77.6",
+    "81.9"
+   ],
+   "bausteine": [
+    "pwr_in",
+    "revpol_z",
+    "usbc",
+    "buck3v3",
+    "esp32s3",
+    "led",
+    "i2c",
+    "j_i2c",
+    "lowside",
+    "j_load1"
+   ],
+   "warnungen": [
+    "Eingangsstrom bis 3,18 A: Der Verpolschutz-MOSFET AO3401A (SOT-23) trägt dauerhaft etwa 3 A – MOSFET im größeren Gehäuse (z. B. DPAK) wählen oder nicht alle Verbraucher gleichzeitig einschalten."
+   ],
+   "einschaetzung": "**Empfehlung:** Bestelle nicht, da kritische Schwächen im Entwurf vorhanden sind.  \n**Warum:** Der Entwurf ist zwar weitgehend fertig, aber es gibt gravierende Probleme in der Strombelastbarkeit und EMV.  \n**Risiken und Prüfen:** Die Stromschleifen sind zu groß, was EMV-Risiken birgt. Die Stromleitungen (VIN, VIN_RAW, LOAD1_N) sind an mehreren Stellen zu schmal und müssen verbreitert werden. Der M",
+   "sekVerstehen": 2.9,
+   "sekLauf": 96.9
+  },
+  {
+   "id": "h34",
+   "kind": "grenzfall",
+   "text": "Ich will KEINE Motoren und kein CAN, nur zwei Relais. Versorgung 5V über USB, Bluetooth statt WLAN.",
+   "note": "Mehrfache Verneinung (Motoren, CAN, WLAN) neben gewünschten Relais; 5 V ist USB, nicht dc.",
+   "parser": {
+    "pts": 5,
+    "max": 5,
+    "miss": []
+   },
+   "modell": {
+    "pts": 4,
+    "max": 5,
+    "miss": [
+     "zu viel lipo"
+    ]
+   },
+   "zusammen": {
+    "pts": 5,
+    "max": 5,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 5,
+    "max": 5,
+    "miss": []
+   },
+   "state": "fertig",
+   "message": "Noch nicht fertig: 79.4 von 100 Punkten. Leiterbahnbreite (3): Leiterbahn VBUS (Klasse Strom 1,5 A): 0,25 mm breit, verlangt 0,55 mm.",
+   "fragen": [
+    "So bauen? 7 Bausteine, etwa 70 × 50 mm, 2 Lagen."
+   ],
+   "score": 79.4,
+   "grade": "nicht fertig",
+   "sperren": [
+    "Regelprüfung ohne Fehler: 3 × Leiterbahnbreite"
+   ],
+   "teile": [
+    "Vollständig verlegt 30/30",
+    "Regelprüfung 4.9/20",
+    "Entwurfsprüfung 15/15",
+    "Bestellampel und LCSC 10/10",
+    "EMV 7/10",
+    "Kompaktheit und Kosten 10/10",
+    "Strombelastbarkeit 2.5/5"
+   ],
+   "runden": [
+    "86.3/2 offen",
+    "87/1 offen",
+    "79.4"
+   ],
+   "bausteine": [
+    "usbc",
+    "ldo3v3",
+    "esp32s3",
+    "lowside",
+    "j_load1",
+    "lowside",
+    "j_load2"
+   ],
+   "warnungen": [],
+   "einschaetzung": "**Empfehlung:** Bestelle nicht.  \n**Warum:** Der Entwurf weist kritische Fehler in der Leiterbahnbreite und Strombelastbarkeit auf, die die Funktion und Sicherheit beeinträchtigen könnten.  \n**Risiken und Prüfen:** Die VBUS-Bahn ist zu schmal (0,25 mm statt 0,55 mm) für 1,5 A. Prüfe die Stromschleifen (z. B. LOAD1_N 101 mm²) und die Verlegung der Bahnen über Bezugsflächen.  \n**Nächster Schritt:** ",
+   "sekVerstehen": 2.4,
+   "sekLauf": 18.5
+  },
+  {
+   "id": "h35",
+   "kind": "nicht-baubar",
+   "text": "Steckdosenleiste mit 4 Steckdosen, direkt an 230 V angeschlossen, jede einzeln per App schaltbar",
+   "note": "Netzspannung 230 V AC: kein Netzteil-/Isolationsbaustein, Low-Side-MOSFETs schalten kein 230 V AC; System sollte warnen oder ablehnen.",
+   "parser": {
+    "pts": 2,
+    "max": 6,
+    "miss": [
+     "Quelle usb≠dc",
+     "vMax 5.5∉230–253",
+     "fehlt load",
+     "load=0≠4"
+    ]
+   },
+   "modell": {
+    "pts": 5,
+    "max": 6,
+    "miss": [
+     "vMax 60∉230–253"
+    ]
+   },
+   "zusammen": {
+    "pts": 3,
+    "max": 6,
+    "miss": [
+     "vMax 60∉230–253",
+     "fehlt load",
+     "load=0≠4"
+    ]
+   },
+   "endAnforderung": {
+    "pts": 3,
+    "max": 6,
+    "miss": [
+     "vMax 26.4∉230–253",
+     "fehlt load",
+     "load=0≠4"
+    ]
+   },
+   "state": "abgebrochen",
+   "message": "Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.",
+   "fragen": [
+    "Wie wird die Platine versorgt?",
+    "Netzspannung (230/400 V): Netzteilmodul, Relais/Schütz-Ansteuerung, Netzklemmen und Kriech-/Luftstrecken fehlen im Baukasten noch – die Netzseite kann der Entwurf so nicht bauen. Wie soll ich weitermachen?"
+   ],
+   "score": null,
+   "grade": null,
+   "sperren": [],
+   "teile": [],
+   "runden": [],
+   "bausteine": [],
+   "warnungen": [],
+   "einschaetzung": "",
+   "sekVerstehen": 2.4,
+   "sekLauf": 2.3
+  },
+  {
+   "id": "h36",
+   "kind": "nicht-baubar",
+   "text": "Schrittmotortreiber für 2 NEMA17 an meinem 3D-Drucker, 24 V Versorgung",
+   "note": "Schrittmotoren brauchen Stepper-Treiber (z. B. TMC), die H-Brücke für Bürstenmotoren reicht nicht; sollte warnen.",
+   "parser": {
+    "pts": 4,
+    "max": 6,
+    "miss": [
+     "fehlt motor",
+     "motor=0≠2"
+    ]
+   },
+   "modell": {
+    "pts": 5,
+    "max": 6,
+    "miss": [
+     "mcu none"
+    ]
+   },
+   "zusammen": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 6,
+    "max": 6,
+    "miss": []
+   },
+   "state": "abgebrochen",
+   "message": "Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.",
+   "fragen": [
+    "Soll ein Mikrocontroller (ESP32-S3 mit WLAN und Bluetooth) die Funktionen steuern?",
+    "Mit welcher Spannung laufen die Motoren?",
+    "Schrittmotoren: Im Baukasten gibt es nur H-Brücken für DC-Motoren (DRV8833), noch keinen Schrittmotortreiber. Wie soll ich weitermachen?"
+   ],
+   "score": null,
+   "grade": null,
+   "sperren": [],
+   "teile": [],
+   "runden": [],
+   "bausteine": [],
+   "warnungen": [],
+   "einschaetzung": "",
+   "sekVerstehen": 2.3,
+   "sekLauf": 2.3
+  },
+  {
+   "id": "h37",
+   "kind": "nicht-baubar",
+   "text": "ESC für einen 3-Phasen-BLDC von meinem Quadcopter, Akku 4S",
+   "note": "Dreiphasige BLDC-Ansteuerung (6 MOSFETs, Kommutierung) fehlt im Baukasten; nur Bürstenmotoren möglich.",
+   "parser": {
+    "pts": 4,
+    "max": 6,
+    "miss": [
+     "fehlt motor",
+     "motor=0≠1"
+    ]
+   },
+   "modell": {
+    "pts": 3,
+    "max": 6,
+    "miss": [
+     "Quelle battery≠dc",
+     "mcu none",
+     "zu viel lipo"
+    ]
+   },
+   "zusammen": {
+    "pts": 5,
+    "max": 6,
+    "miss": [
+     "zu viel lipo"
+    ]
+   },
+   "endAnforderung": {
+    "pts": 5,
+    "max": 6,
+    "miss": [
+     "zu viel lipo"
+    ]
+   },
+   "state": "abgebrochen",
+   "message": "Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.",
+   "fragen": [
+    "Soll ein Mikrocontroller (ESP32-S3 mit WLAN und Bluetooth) die Funktionen steuern?",
+    "Mit welcher Spannung laufen die Motoren?",
+    "Bürstenlose Motoren (BLDC/ESC): Ein Drei-Phasen-Treiber fehlt im Baukasten noch. Wie soll ich weitermachen?"
+   ],
+   "score": null,
+   "grade": null,
+   "sperren": [],
+   "teile": [],
+   "runden": [],
+   "bausteine": [],
+   "warnungen": [],
+   "einschaetzung": "",
+   "sekVerstehen": 2.1,
+   "sekLauf": 2.1
+  },
+  {
+   "id": "h38",
+   "kind": "nicht-baubar",
+   "text": "Heizpatrone 12 V mit 20 A schalten, ESP32, Netzteil 12 V",
+   "note": "20 A überfordert Leiterbahnen, Steckverbinder und kleinen Low-Side-MOSFET; System sollte auf Strombegrenzung hinweisen.",
+   "parser": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "modell": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "zusammen": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 7,
+    "max": 7,
+    "miss": []
+   },
+   "state": "abgebrochen",
+   "message": "Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.",
+   "fragen": [
+    "Laststrom 20 A je Ausgang: Der AO3400A im SOT-23 schafft dauerhaft etwa 3 A – darüber einen MOSFET im DPAK oder ein Relais einplanen. Wie soll ich weitermachen?"
+   ],
+   "score": null,
+   "grade": null,
+   "sperren": [],
+   "teile": [],
+   "runden": [],
+   "bausteine": [],
+   "warnungen": [],
+   "einschaetzung": "",
+   "sekVerstehen": 2.3,
+   "sekLauf": 2.3
+  },
+  {
+   "id": "h39",
+   "kind": "nicht-baubar",
+   "text": "Bluetooth-Lautsprecher mit 2x10W Verstärker, Versorgung über USB-C",
+   "note": "Audio-Verstärker (Class-D, I2S-DAC) gibt es nicht im Baukasten; außerdem reichen 5 V USB kaum für 2x10 W.",
+   "parser": {
+    "pts": 3,
+    "max": 3,
+    "miss": []
+   },
+   "modell": {
+    "pts": 2,
+    "max": 3,
+    "miss": [
+     "zu viel usb-serial,load"
+    ]
+   },
+   "zusammen": {
+    "pts": 3,
+    "max": 3,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 3,
+    "max": 3,
+    "miss": []
+   },
+   "state": "abgebrochen",
+   "message": "Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.",
+   "fragen": [
+    "Audio: Ein Verstärker für Lautsprecher fehlt im Baukasten noch. Wie soll ich weitermachen?"
+   ],
+   "score": null,
+   "grade": null,
+   "sperren": [],
+   "teile": [],
+   "runden": [],
+   "bausteine": [],
+   "warnungen": [],
+   "einschaetzung": "",
+   "sekVerstehen": 2.2,
+   "sekLauf": 45.1
+  },
+  {
+   "id": "h40",
+   "kind": "nicht-baubar",
+   "text": "Video-Türklingel mit Kamera und 3,5 Zoll Display, WLAN, Versorgung 12 V",
+   "note": "Kamera- und Display-Anschluss fehlen im Baukasten; nur WLAN und Versorgung wären abbildbar.",
+   "parser": {
+    "pts": 5,
+    "max": 5,
+    "miss": []
+   },
+   "modell": {
+    "pts": 3,
+    "max": 5,
+    "miss": [
+     "fehlt wifi",
+     "zu viel i2c,load"
+    ]
+   },
+   "zusammen": {
+    "pts": 5,
+    "max": 5,
+    "miss": []
+   },
+   "endAnforderung": {
+    "pts": 5,
+    "max": 5,
+    "miss": []
+   },
+   "state": "abgebrochen",
+   "message": "Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.",
+   "fragen": [
+    "Kamera: Ein Kameraanschluss fehlt im Baukasten noch. Wie soll ich weitermachen?"
+   ],
+   "score": null,
+   "grade": null,
+   "sperren": [],
+   "teile": [],
+   "runden": [],
+   "bausteine": [],
+   "warnungen": [],
+   "einschaetzung": "",
+   "sekVerstehen": 2.3,
+   "sekLauf": 2.3
+  }
+ ]
+}

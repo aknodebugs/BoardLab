@@ -1,0 +1,42 @@
+h01 [normal] fertig 92.3 bestellfertig | Verständnis P 8/8 M 8/8 Z 8/8 | 21.4 s
+h02 [normal] fertig 92.4 bestellfertig | Verständnis P 7/7 M 7/7 Z 7/7 | 17.4 s
+h03 [normal] fertig 95.8 bestellfertig | Verständnis P 6/6 M 6/6 Z 6/6 | 15.3 s
+h04 [normal] fertig 93.6 bestellfertig | Verständnis P 5/5 M 5/5 Z 5/5 | 8.5 s
+h05 [normal] fertig 90.3 bestellfertig | Verständnis P 6/6 M 5/6 Z 6/6 | 35.3 s
+h06 [normal] fertig 94.8 bestellfertig | Verständnis P 7/7 M 6/7 Z 7/7 | 16.6 s
+h07 [normal] fertig 90 bestellfertig | Verständnis P 4/6 M 5/6 Z 6/6 | 21.1 s
+h08 [normal] fertig 88.5 nicht fertig | Verständnis P 7/7 M 7/7 Z 7/7 | 71.6 s
+h09 [normal] fertig 90.1 bestellfertig | Verständnis P 6/7 M 5/7 Z 7/7 | 34.5 s
+h10 [normal] abgebrochen –  | Verständnis P 7/7 M 5/7 Z 7/7 | 2.2 s | Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.
+h11 [normal] fertig 94.9 bestellfertig | Verständnis P 4/4 M 4/4 Z 4/4 | 6.5 s
+h12 [normal] fertig 92.3 bestellfertig | Verständnis P 8/8 M 6/8 Z 8/8 | 48.5 s
+h13 [normal] fertig 84.2 nicht fertig | Verständnis P 6/6 M 5/6 Z 6/6 | 40.2 s
+h14 [normal] abgebrochen –  | Verständnis P 6/6 M 3/6 Z 6/6 | 2.3 s | Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.
+h15 [normal] fertig 90.8 bestellfertig | Verständnis P 9/9 M 9/9 Z 9/9 | 20.1 s
+h16 [normal] fertig 90.1 bestellfertig | Verständnis P 6/7 M 7/7 Z 7/7 | 41.5 s
+h17 [normal] fertig 93.6 bestellfertig | Verständnis P 6/6 M 6/6 Z 6/6 | 8.1 s
+h18 [normal] fertig 87.1 bestellfertig | Verständnis P 7/8 M 6/8 Z 8/8 | 15.7 s
+h19 [normal] fertig 93.4 bestellfertig | Verständnis P 7/7 M 6/7 Z 7/7 | 13.3 s
+h20 [normal] fertig 95.7 bestellfertig | Verständnis P 5/5 M 5/5 Z 5/5 | 10.1 s
+h21 [normal] abgebrochen –  | Verständnis P 7/7 M 7/7 Z 7/7 | 2.2 s | Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.
+h22 [normal] fertig 91.1 bestellfertig | Verständnis P 7/7 M 7/7 Z 7/7 | 20.4 s
+h23 [normal] fertig 75 nicht fertig | Verständnis P 7/7 M 6/7 Z 7/7 | 190.3 s
+h24 [normal] fertig 91.4 bestellfertig | Verständnis P 7/7 M 6/7 Z 7/7 | 24.1 s
+h25 [grenzfall] fertig 92.3 bestellfertig | Verständnis P 7/7 M 7/7 Z 7/7 | 35.5 s
+h26 [grenzfall] fertig 95.7 bestellfertig | Verständnis P 4/4 M 4/4 Z 4/4 | 9.8 s
+h27 [grenzfall] fertig 93.6 bestellfertig | Verständnis P 6/6 M 6/6 Z 6/6 | 8.5 s
+h28 [grenzfall] abgebrochen –  | Verständnis P 7/7 M 6/7 Z 7/7 | 1.8 s | Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.
+h29 [grenzfall] abgebrochen –  | Verständnis P 9/9 M 5/9 Z 9/9 | 2.1 s | Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.
+h30 [grenzfall] fertig 95.8 bestellfertig | Verständnis P 6/6 M 5/6 Z 6/6 | 60.8 s
+h31 [grenzfall] fertig 92.1 bestellfertig | Verständnis P 5/6 M 6/6 Z 6/6 | 16.6 s
+h32 [grenzfall] fertig 88.5 nicht fertig | Verständnis P 7/7 M 7/7 Z 7/7 | 69.5 s
+h33 [grenzfall] fertig 82.8 fast fertig | Verständnis P 10/10 M 9/10 Z 10/10 | 47.2 s
+h34 [grenzfall] fertig 87.5 bestellfertig | Verständnis P 5/5 M 4/5 Z 5/5 | 25.9 s
+h35 [nicht-baubar] abgebrochen –  | Verständnis P 2/6 M 5/6 Z 3/6 (vMax 60∉230–253; fehlt load; load=0≠4) | 2 s | Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.
+h36 [nicht-baubar] abgebrochen –  | Verständnis P 4/6 M 5/6 Z 6/6 | 2.1 s | Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.
+h37 [nicht-baubar] abgebrochen –  | Verständnis P 4/6 M 3/6 Z 5/6 (zu viel lipo) | 1.9 s | Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.
+h38 [nicht-baubar] abgebrochen –  | Verständnis P 7/7 M 7/7 Z 7/7 | 2 s | Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.
+h39 [nicht-baubar] abgebrochen –  | Verständnis P 3/3 M 2/3 Z 3/3 | 2 s | Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.
+h40 [nicht-baubar] abgebrochen –  | Verständnis P 5/5 M 3/5 Z 5/5 | 2.1 s | Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.
+
+fertig in 18 min

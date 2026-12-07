@@ -1,0 +1,810 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Board, Vec2 } from '@core/model'
+import { importBoard } from '@core/importBoard'
+import { demoKicadPcb } from '@core/demo'
+import { classify } from '@core/packages'
+import { defaultThermalSettings, type ThermalResult, type ThermalSettings } from '@core/thermal/solver'
+import { resolvePart, suggestHeatsink, heatsinkById, type PartLibrary, type ResolvedPart } from '@core/parts/resolve'
+import { Viewer, type StepMeshData } from './three/viewer'
+import { defaultTransform, deleteModel, libModelKey, libraryPlacements, loadLibrary, saveModel, type LibraryModel, type ModelTransform } from './modelLibrary'
+import { MASKS, type BoardStyle, type MaskColor } from './three/paint'
+import { turboCss } from './three/colormap'
+import { backupClear, backupRead, backupWrite, backupWriteStrict, chatApi, initialBoardFile, onLiveRequest, openBoardFile, saveFile, updateApi, type Backup } from './platform'
+import { UpdateChip, UpdateDialog } from './updateDialog'
+import type { UpdateStatus } from '../../update/types'
+import { AssistantPanel, type AssistantHandle } from './assistantPanel'
+import { LayoutEditor } from './layoutView'
+import { isPowerDef } from '@core/schematic/schematic'
+import { loadProject, saveProject } from '@core/edit/project'
+import { boardStep, modelPlacement, rotZYX, type StepInstance } from '@core/export/step'
+import { inflate } from 'pako'
+import { SchematicEditor, type PlacingSymbol } from './schematicView'
+import { emptyBoard } from '@core/schematic/toBoard'
+import { NewProjectDialog } from './layerDialog'
+import { CalcPanel, lastCalcTab, type CalcPreset, type CalcTab } from './calcPanel'
+import { ViewPanel, ThermalPanel, ChecksPanel, BomPanel } from './panels'
+import { CurrentPanel, netList, defaultTerminals } from './currentPanel'
+import { EmcPanel, paintEmc } from './emcPanel'
+import { paintNet } from './netPanel'
+import { netIndexByName } from '@core/edit/netOverview'
+import { colorsOnly, netRules, rulesOf } from '@core/rules'
+import { MeasurePanel, type Probe, type ScopeData } from './measurePanel'
+import { buildCircuit, emptyConfig, type BuiltCircuit, type CircuitConfig } from '@core/circuit/build'
+import type { FirmwareRun } from '@core/firmware/cosim'
+import { transpile } from '@core/firmware/transpile'
+import { simChecks } from '@core/circuit/measure'
+import { analyzeEmc, type EmcResult } from '@core/emc/analyze'
+import { KICAD_3D_DIR, kicadModelRel, kicadPlacements, previewBoard, type LibFootprint } from '@core/library/kicadLib'
+import { easyedaKey, easyedaPlacements, isEasyedaModel } from '@core/library/online'
+import { LibraryBrowser } from './libraryPanel'
+import { HelpView } from './help/HelpView'
+import { TourOverlay } from './help/Tour'
+import { tourById } from './help/tours'
+import { contextTopic } from './help/context'
+import { CommandPalette, type Command } from './commandPalette'
+import { defaultCurrentSettings, type CurrentResult, type CurrentSettings, type CurrentTerminal } from '@core/current/solver'
+
+export type Tab = 'view' | 'schematic' | 'layout' | 'measure' | 'thermal' | 'current' | 'emc' | 'checks' | 'bom'
+/** Linke Leiste: die Arbeitsschritte in der Reihenfolge, in der eine Platine entsteht. */
+const STEPS: { group: string; items: [Tab, string, string][] }[] = [
+  { group: 'Entwurf', items: [['schematic', 'Schaltplan', 'Schaltung zeichnen'], ['layout', 'Layout', 'Platzieren und verlegen'], ['view', 'Ansicht', 'Bestückt in 3D']] },
+  { group: 'Prüfen und simulieren', items: [['checks', 'Prüfung', 'Fertigung und Entwurf'], ['measure', 'Messen', 'Oszilloskop, Multimeter'], ['thermal', 'Thermik', 'Erwärmung im Betrieb'], ['current', 'Strom', 'Stromdichte, Spannungsabfall'], ['emc', 'EMV', 'Rückstrom, Schleifen']] },
+  { group: 'Fertigen', items: [['bom', 'Stückliste & Export', 'Gerber, Bestellung']] }
+]
+const TAB_LABEL = Object.fromEntries(STEPS.flatMap(g => g.items.map(([k, l]) => [k, l]))) as Record<Tab, string>
+const TAB_HELP: Record<Tab, string> = { view: 'view', schematic: 'sch-basics', layout: 'layout', measure: 'measure', thermal: 'thermal', current: 'current', emc: 'emc', checks: 'checks', bom: 'bom-order' }
+const NO_FINDINGS: import('@core/checks').Finding[] = []
+const DEMO_POWER: Record<string, number> = { Q1: 1.2, Q2: 1.2, R1: 0.9, U2: 0.7, U1: 0.15, U3: 0.1, D3: 0.3 }
+const fmt = (v: number, d = 1) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d })
+
+/** Unterscheiden sich zwei Stände nur in Netz-/Klassenfarben? Dann bleiben Rechenergebnisse gültig. */
+const viewOnly = (a: Board, b: Board) =>
+  a.rules !== b.rules && (Object.keys({ ...a, ...b }) as (keyof Board)[]).every(k => k === 'rules' || a[k] === b[k]) && colorsOnly(rulesOf(a), rulesOf(b))
+
+export function App() {
+  const host = useRef<HTMLDivElement>(null)
+  const viewer = useRef<Viewer>()
+  const worker = useRef<Worker>()
+  const [board, setBoard] = useState<Board | null>(null)
+  const [error, setError] = useState('')
+  const [tab, setTab] = useState<Tab>('view')
+  const [probe, setProbe] = useState('')
+  const [spot, setSpot] = useState<{ at?: Vec2; ref?: string; n: number } | null>(null)
+  /** In der Netzübersicht hervorgehobenes Netz (Name wie in board.nets); gilt im Layout und in der 3D-Ansicht */
+  const [netFocus, setNetFocus] = useState('')
+  const [style, setStyle] = useState<BoardStyle>({ mask: 'green', finish: 'enig' })
+  const [showParts, setShowParts] = useState(true)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [powers, setPowers] = useState<Record<string, number>>({})
+  const [settings, setSettings] = useState<ThermalSettings>(defaultThermalSettings)
+  const [result, setResult] = useState<ThermalResult | null>(null)
+  const [progress, setProgress] = useState<number | null>(null)
+  const [frame, setFrame] = useState(0)
+  const [steady, setSteady] = useState(true)
+  const [playing, setPlaying] = useState(false)
+  const [opacity, setOpacity] = useState(0.86)
+  const [drag, setDrag] = useState(false)
+  const [libOpen, setLibOpen] = useState(false)
+  // Rechner (Schublade rechts); Bibliothek und Rechner schließen sich gegenseitig
+  const [calc, setCalc] = useState<CalcTab | null>(null)
+  const [calcPreset, setCalcPreset] = useState<CalcPreset | null>(null)
+  useEffect(() => { if (libOpen) setCalc(null) }, [libOpen])
+  // Vorschau eines Bibliotheksteils: die zuvor geladene Platine bleibt zum Zurückkehren erhalten
+  const [back, setBack] = useState<Board | null>(null)
+  const backRef = useRef<Board | null>(null)
+  backRef.current = back
+  const [preview, setPreview] = useState(false)
+  // Layout-Editor: frühere und rückgängig gemachte Stände der Platine
+  const [past, setPast] = useState<Board[]>([])
+  const [future, setFuture] = useState<Board[]>([])
+  const [viewRev, setViewRev] = useState(0)
+  const [placing, setPlacing] = useState<LibFootprint | null>(null)
+  // Schaltplan: Symbol am Mauszeiger; Bauteil, das gerade einen Footprint aus der Bibliothek bekommt
+  const [placingSym, setPlacingSym] = useState<PlacingSymbol | null>(null)
+  const [fpFor, setFpFor] = useState<string | null>(null)
+  const shownBoard = useRef<Board | null>(null)
+  // Hilfe (F1) und geführtes Tutorial
+  const [help, setHelp] = useState<string | null>(null)
+  const [tour, setTour] = useState<string | null>(null)
+  const [palette, setPalette] = useState(false)
+  const ctx = useRef({ tab, board: false, lib: false, help: false })
+  ctx.current = { tab, board: !!board, lib: libOpen, help: help !== null }
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.key === 'F1') {
+        e.preventDefault(); e.stopPropagation()
+        const c = ctx.current
+        setHelp(c.help ? null : contextTopic(c.tab, c.board, c.lib))
+      } else if (e.key === 'Escape' && ctx.current.help) { e.preventDefault(); e.stopPropagation(); setHelp(null) }
+      else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); e.stopPropagation(); setPalette(p => !p) }
+    }
+    window.addEventListener('keydown', on, true)
+    return () => window.removeEventListener('keydown', on, true)
+  }, [])
+  const readJson = <T,>(k: string, d: T): T => { try { return JSON.parse(localStorage.getItem(k) ?? '') as T } catch { return d } }
+  const [lib, setLib] = useState<PartLibrary>(() => readJson('boardlab:parts', {}))
+  const [sinks, setSinks] = useState<Record<string, string>>({})
+  const [baseline, setBaseline] = useState<ThermalResult | null>(null)
+  // Stromfluss
+  const curWorker = useRef<Worker>()
+  const [curNet, setCurNet] = useState('')
+  const [curTerms, setCurTerms] = useState<Record<string, CurrentTerminal[]>>({})
+  const [curSettings, setCurSettings] = useState<CurrentSettings>(defaultCurrentSettings)
+  const [curResult, setCurResult] = useState<CurrentResult | null>(null)
+  const [curProgress, setCurProgress] = useState<number | null>(null)
+  const [curMode, setCurMode] = useState<'j' | 'v'>('j')
+  const [curFlow, setCurFlow] = useState(true)
+  const [joule, setJoule] = useState(true)
+  const [stepMeshes, setStepMeshes] = useState<Map<string, StepMeshData[]>>(new Map())
+  const stepSrc = useRef(new Map<string, { data: Uint8Array; compressed: boolean; norm?: [number, number, number]; shift?: [number, number, number] }>())
+  const [modelStatus, setModelStatus] = useState('')
+  const [realModels, setRealModels] = useState(true)
+  const [modelLib, setModelLib] = useState<Record<string, LibraryModel>>({})
+  useEffect(() => { loadLibrary().then(setModelLib) }, [])
+  // nur Dateiwechsel lösen neues Einlesen aus, nicht das Verschieben/Drehen eines Modells
+  const libSig = Object.values(modelLib).map(m => `${m.key}|${m.file}|${m.bytes.length}`).sort().join(';')
+  const assignModel = useCallback(async (footprint: string, file: File | null, tf?: ModelTransform) => {
+    const key = libModelKey(footprint)
+    if (!file && !tf) { await deleteModel(key); setModelLib(l => { const n = { ...l }; delete n[key]; return n }); return }
+    const cur = modelLib[key]
+    const m: LibraryModel = { key, file: file ? file.name : cur.file, bytes: file ? new Uint8Array(await file.arrayBuffer()) : cur.bytes, tf: tf ?? cur?.tf ?? defaultTransform() }
+    await saveModel(m); setModelLib(l => ({ ...l, [key]: m }))
+  }, [modelLib])
+  const [emc, setEmc] = useState<EmcResult | null>(null)
+  const [emcNet, setEmcNet] = useState<number | null>(null)
+  // Messen / Schaltungssimulation
+  const simWorker = useRef<Worker>()
+  const liveBuf = useRef<{ t: Float32Array; v: Float32Array[]; i: Float32Array[]; p: Float32Array }[]>([])
+  const keepLive = useRef(false)
+  const [simCfg, setSimCfg] = useState<CircuitConfig>(emptyConfig())
+  const [simData, setSimData] = useState<ScopeData | null>(null)
+  const [simPower, setSimPower] = useState<Record<string, number> | null>(null)
+  const [simRunning, setSimRunning] = useState(false)
+  const [simLive, setSimLive] = useState(false)
+  const [simFailed, setSimFailed] = useState(0)
+  const [windowMs, setWindowMs] = useState(20)
+  const [probes, setProbes] = useState<Probe[]>([])
+  const [red, setRed] = useState('')
+  const [black, setBlack] = useState('')
+  const nextProbe = useRef<'red' | 'black'>('red')
+  const [fwSrc, setFwSrc] = useState('')
+  const [fwOn, setFwOn] = useState(false)
+  const [serial, setSerial] = useState<string[]>([])
+  const [fwError, setFwError] = useState('')
+  const [nsCal, setNsCal] = useState<number | undefined>(() => readJson<number | undefined>('boardlab:nsCurrent', undefined))
+
+  const pkgs = useMemo(() => board ? new Map(board.footprints.map(f => [f.ref, classify(f)])) : new Map(), [board])
+  const resolveAll = useCallback((s: Record<string, string>) => {
+    const m = new Map<string, ResolvedPart>()
+    if (board) for (const f of board.footprints) { const pk = pkgs.get(f.ref); if (f.ref && pk) m.set(f.ref, resolvePart(f, pk, lib, s[f.ref])) }
+    return m
+  }, [board, pkgs, lib])
+  const resolved = useMemo(() => resolveAll(sinks), [resolveAll, sinks])
+  useEffect(() => { localStorage.setItem('boardlab:parts', JSON.stringify(lib)) }, [lib])
+  useEffect(() => { if (board) localStorage.setItem('boardlab:sinks:' + board.name, JSON.stringify(sinks)) }, [sinks, board])
+
+  useEffect(() => {
+    const v = new Viewer(host.current!)
+    v.onSelect = ref => handlers.current.select(ref)
+    v.onPickNet = net => handlers.current.pick(net)
+    viewer.current = v
+    ;(window as unknown as { __viewer: Viewer }).__viewer = v
+    return () => v.dispose()
+  }, [])
+
+  /** Stand, der dem zuletzt geöffneten bzw. gespeicherten entspricht – alles andere ist ungespeichert */
+  const [clean, setClean] = useState<Board | null>(null)
+  /** Während einer Bibliotheks-Vorschau: gespeicherter Stand des geparkten Projekts – bleibt es ungespeichert, wird es weiter gesichert */
+  const [backClean, setBackClean] = useState<Board | null>(null)
+  const [backup, setBackup] = useState<Backup | null>(null)
+  /** zählt jedes übernommene Projekt hoch: Editoren und Dialoge starten dann frisch, auch bei gleichem Platinennamen */
+  const [proj, setProj] = useState(0)
+  useEffect(() => { void backupRead().then(setBackup) }, [])
+  const adopt = useCallback((b: Board, presetPower?: Record<string, number>) => {
+    {
+      setClean(b); setProj(p => p + 1)
+      setError(''); setResult(null); setSelected(null); setFrame(0); setPlaying(false)
+      let pw = presetPower ?? {}
+      if (!presetPower) try { pw = JSON.parse(localStorage.getItem('boardlab:power:' + b.name) ?? '{}') } catch { /* leer */ }
+      setPowers(pw)
+      setSinks(presetPower ? {} : readJson('boardlab:sinks:' + b.name, {}))
+      setBaseline(null)
+      simWorker.current?.terminate(); setSimLive(false); setSimRunning(false); setSimData(null); setSimPower(null); setProbes([]); setRed(''); setBlack('')
+      setSimCfg({ ...emptyConfig(), ...readJson<Partial<CircuitConfig>>('boardlab:sim:' + b.name, {}) })
+      const fw = readJson<{ src: string; on: boolean }>('boardlab:fw:' + b.name, { src: '', on: false })
+      setFwSrc(fw.src); setFwOn(fw.on); setSerial([]); setFwError('')
+      setCurResult(null); setCurNet(''); setEmc(null); setEmcNet(null); setCurTerms(readJson('boardlab:current:' + b.name, {}))
+      setPast([]); setFuture([]); setNetFocus('')
+      setBoard(b)
+    }
+  }, [])
+  const load = useCallback((name: string, bytes: Uint8Array, presetPower?: Record<string, number>) => {
+    try { adopt(importBoard(name, bytes), presetPower); setPreview(false); setBack(null); setLibOpen(false) } catch (e) { setError((e as Error).message) }
+  }, [adopt])
+  const showLibPart = useCallback((lf: LibFootprint) => {
+    if (!preview) {
+      setBack(board); setBackClean(clean)
+      // Die Sicherung wenige Sekunden nach der letzten Änderung entfällt mit der Vorschau – Ungespeichertes gleich sichern
+      if (board && board !== clean) void backupWrite(board.name, saveProject(board))
+    }
+    adopt(previewBoard(lf), {}); setPreview(true); setLibOpen(false); setTab('view')
+  }, [adopt, board, clean, preview])
+  // Zurück zum Projekt: ungespeichert bleibt ungespeichert (adopt allein hielte es für gespeichert)
+  const goBack = useCallback(() => { if (back) { adopt(back); setClean(backClean) } else setBoard(null); setPreview(false); setBack(null) }, [adopt, back, backClean])
+
+  // Im Layout-Reiter wird die 3D-Ansicht nicht bei jedem Schritt neu aufgebaut, sondern erst beim Verlassen
+  const inLayout = tab === 'layout' || tab === 'schematic'
+  useEffect(() => {
+    if (!board || inLayout || shownBoard.current === board) return
+    shownBoard.current = board; viewer.current?.setBoard(board, style); setViewRev(r => r + 1)
+  }, [board, inLayout]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (board) viewer.current?.setStyle(style) }, [style]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Welche Modelle gebraucht werden, ändert sich beim Verschieben oder Verdrahten nicht – dann auch nichts neu einlesen
+  const modelSig = useMemo(() => board ? [board.name, ...(board.models3d ?? []).map(m => m.key), ...board.footprints.map(f => f.ref + '|' + f.lib + '|' + (f.models[0]?.path ?? ''))].join(';') : '', [board])
+  // Echte 3D-Modelle: eingebettete STEP-Dateien im Hintergrund einlesen
+  useEffect(() => {
+    setStepMeshes(new Map()); setModelStatus('')
+    const emb = board?.models3d ? [...new Set(board.models3d.map(m => m.key))].filter(k => board.stepData?.[k]) : []
+    const own = board ? [...new Set(board.footprints.map(f => libModelKey(f.lib)))].filter(k => modelLib[k]) : []
+    if (!board) return
+    // Modelle aus der KiCad-Bibliothek für Bauteile, die weder ein eigenes noch ein eingebettetes Modell haben
+    const taken = new Set<string | undefined>([...(board.models3d ?? []).map(m => m.ref), ...board.footprints.filter(f => modelLib[libModelKey(f.lib)]).map(f => f.ref)])
+    const kic = [...new Set(board.footprints.filter(f => f.ref && !taken.has(f.ref)).map(f => kicadModelRel(f.models[0]?.path ?? '')).filter(Boolean))]
+    // Modelle von EasyEDA (Bauteile aus der Online-Bibliothek), je Drehung einmal
+    const ee = new Map(board.footprints.filter(f => f.ref && !taken.has(f.ref) && isEasyedaModel(f.models[0]?.path)).map(f => [easyedaKey(f.models[0]), f.models[0]]))
+    if (!emb.length && !own.length && !kic.length && !ee.size) return
+    let dead = false, w: Worker | undefined
+    ;(async () => {
+      const fetched = [...await Promise.all(kic.map(async rel => {
+        try { const r = await fetch(`/lib/${KICAD_3D_DIR}/${rel.split('/').map(encodeURIComponent).join('/')}.step`); return r.ok ? { key: 'kicad:' + rel, data: new Uint8Array(await r.arrayBuffer()), compressed: false } : null } catch { return null }
+      })), ...await Promise.all([...ee].map(async ([key, m]) => {
+        try { const r = await fetch('/ext/model?uuid=' + m.path.slice(8)); return r.ok ? { key, data: new Uint8Array(await r.arrayBuffer()), compressed: false, norm: m.rotate } : null } catch { return null }
+      }))].flatMap(m => m ? [m] : [])
+      if (dead) return
+      const models = [...emb.map(k => ({ key: k, data: board.stepData![k], compressed: true })), ...own.map(k => ({ key: 'lib:' + k, data: modelLib[k].bytes, compressed: false })), ...fetched]
+      if (!models.length) return
+      // Für den STEP-Export: Rohdaten behalten
+      stepSrc.current = new Map(models.map(m => [m.key, { data: m.data, compressed: m.compressed, norm: (m as { norm?: [number, number, number] }).norm }]))
+      w = new Worker(new URL('./stepWorker.ts', import.meta.url), { type: 'module' })
+      const got = new Map<string, StepMeshData[]>()
+      let failed = 0
+      const src = fetched.length === models.length ? 'aus der Bibliothek' : fetched.length ? `(${fetched.length} aus der Bibliothek)` : 'aus der Datei'
+      setModelStatus(`Lese 3D-Modelle … 0 von ${models.length}`)
+      w.onmessage = (e: MessageEvent) => {
+        if (e.data.type === 'model') {
+          if (e.data.meshes) { got.set(e.data.key, e.data.meshes); const src = stepSrc.current.get(e.data.key); if (src && e.data.shift) src.shift = e.data.shift } else failed++
+          setStepMeshes(new Map(got))
+          setModelStatus(`Lese 3D-Modelle … ${got.size + failed} von ${models.length}`)
+        } else if (e.data.type === 'done') { setModelStatus(failed ? `${got.size} 3D-Modelle geladen, ${failed} nicht lesbar` : `${got.size} 3D-Modelle ${src}`); w?.terminate() }
+        else if (e.data.type === 'error') { setModelStatus('3D-Modelle konnten nicht gelesen werden: ' + e.data.message); w?.terminate() }
+      }
+      w.postMessage({ models })
+    })()
+    return () => { dead = true; w?.terminate() }
+  }, [modelSig, libSig]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Platzierungen: eigene Modelle haben Vorrang vor eingebetteten, diese vor der KiCad-Bibliothek und alle vor den generierten Bauteilen
+  const placements = useMemo(() => {
+    if (!board) return []
+    const own = libraryPlacements(board, modelLib), refs = new Set(own.map(p => p.ref))
+    const emb = (board.models3d ?? []).filter(m => !m.ref || !refs.has(m.ref))
+    const skip = new Set([...own, ...emb].map(p => p.ref).filter((r): r is string => !!r))
+    return [...emb, ...own, ...kicadPlacements(board, k => stepMeshes.has(k), skip), ...easyedaPlacements(board, k => stepMeshes.has(k), skip)]
+  }, [board, modelLib, stepMeshes])
+  // nicht bestückte Bauteile zeigt die 3D-Ansicht ohne Modell (wie die erzeugten Körper); der STEP-Export bleibt vollständig
+  const dnpRefs = useMemo(() => new Set((board?.footprints ?? []).filter(f => f.dnp && f.ref).map(f => f.ref)), [board])
+  useEffect(() => { if (board) viewer.current?.setModels(placements.filter(p => !p.ref || !dnpRefs.has(p.ref)), stepMeshes) }, [stepMeshes, board, placements, viewRev, dnpRefs])
+  /** Platine mit allen Bauteilen als STEP (für Fusion 360 & Co.): geladene 3D-Modelle werden eingebettet, der Rest als Ersatzkörper. */
+  const exportStep = useCallback(async (withModels: boolean) => {
+    if (!board) return ''
+    const models: Record<string, string> = {}, instances: StepInstance[] = []
+    if (withModels && realModels) for (const pl of placements) {
+      const src = stepSrc.current.get(pl.key)
+      if (!src || !pl.ref || !stepMeshes.has(pl.key)) continue
+      if (!(pl.key in models)) models[pl.key] = new TextDecoder('latin1').decode(src.compressed ? inflate(src.data) : src.data)
+      const norm = src.norm ? { r: rotZYX(...src.norm), t: (src.shift ?? [0, 0, 0]).map(v => -v) as [number, number, number] } : undefined
+      instances.push({ ref: pl.ref, key: pl.key, name: pl.name, place: modelPlacement(pl, board.thickness, norm) })
+    }
+    const r = boardStep(board, { models, instances })
+    // als Datei-URL (Bytes 1:1, ohne BOM) – eingebettete Modelle dürfen Latin-1-Zeichen enthalten
+    const bytes = new Uint8Array(r.text.length)
+    for (let i = 0; i < r.text.length; i++) bytes[i] = r.text.charCodeAt(i) & 255
+    let bin = ''
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+    if (!await saveFile(`${board.name}.step`, 'data:application/step;base64,' + btoa(bin), true)) return ''
+    return `Gespeichert: ${board.name}.step – Platine mit ${r.holes} Bohrungen/Ausschnitten, ${r.embedded} echte 3D-Modelle, ${r.boxes} Ersatzkörper.${r.skipped.length ? ' ' + r.skipped.join('; ') + '.' : ''}`
+  }, [board, placements, stepMeshes, realModels])
+  useEffect(() => { viewer.current?.setRealModels(realModels) }, [realModels, board, stepMeshes, viewRev])
+  const curShown = tab === 'current' && !!curResult && curResult.net === curNet
+  const emcShown = tab === 'emc' && !!emc
+  useEffect(() => { viewer.current?.setPartsVisible(showParts && !curShown && !emcShown) }, [showParts, board, curShown, emcShown, viewRev])
+  useEffect(() => {
+    const v = viewer.current
+    if (!v) return
+    const fi = tab === 'view' && board && netFocus ? netIndexByName(board, netFocus) : 0
+    if (emcShown && board && emc) v.setCanvasOverlay(paintEmc(board, emc, 'top', emcNet), paintEmc(board, emc, 'bottom', emcNet))
+    else if (board && fi > 0) { const col = netRules(board)[fi]?.color ?? '#ffd24a'; v.setCanvasOverlay(paintNet(board, fi, 'top', col), paintNet(board, fi, 'bottom', col)) }
+    else v.setCanvasOverlay(null, null)
+  }, [emcShown, emc, emcNet, board, tab, netFocus, viewRev])
+  // ---------- Messen ----------
+  const fw = useMemo(() => fwSrc.trim() ? transpile(fwSrc) : null, [fwSrc])
+  const fwActive = fwOn && !!fw && fw.errors.length === 0
+  const circuit = useMemo((): { b: BuiltCircuit | null; err: string } => {
+    if (!board) return { b: null, err: '' }
+    try { return { b: buildCircuit(board, pkgs, lib, simCfg, fwActive), err: '' } } catch (e) { return { b: null, err: (e as Error).message } }
+  }, [board, pkgs, lib, simCfg, fwActive])
+  // Steckverbinder mit eingestellter Einspeisung bekommen ihren Gegenstecker samt Kabeln
+  useEffect(() => {
+    const s = new Set<string>()
+    for (const x of circuit.b?.ext ?? []) if (x.applied.role === 'source') x.refs.forEach(r => s.add(r))
+    viewer.current?.setPlugged(s)
+  }, [circuit.b, board])
+  useEffect(() => { if (board) localStorage.setItem('boardlab:fw:' + board.name, JSON.stringify({ src: fwSrc, on: fwOn })) }, [fwSrc, fwOn, board])
+  useEffect(() => { if (board) localStorage.setItem('boardlab:sim:' + board.name, JSON.stringify(simCfg)) }, [simCfg, board])
+  // Messspitzen vorbelegen: rot an die höchste Versorgung, schwarz an Masse
+  useEffect(() => {
+    const b = circuit.b
+    if (!b || red) return
+    setBlack(b.ground)
+    setRed(b.ext.find(x => x.applied.role === 'source')?.net ?? [...b.netNode.keys()].find(n => /^\+|^V/i.test(n)) ?? b.ground)
+  }, [circuit.b, red])
+  /** Kanäle vorbelegen: die Netze mit der größten Schwankung, sonst die höchsten Spannungen. */
+  const autoProbes = useCallback((d: ScopeData, b: BuiltCircuit) => {
+    const rank = [...b.netNode].filter(([n]) => !n.startsWith('~')).map(([n, k]) => { let lo = Infinity, hi = -Infinity; for (const v of d.v[k]) { if (v < lo) lo = v; if (v > hi) hi = v } return { n, pp: hi - lo, hi } })
+    // benannte Netze (OUT1, PWM1 …) vor automatisch nummerierten ($1N33, NetR3_1)
+    const named = (n: string) => /^\$|^Net|^N\$/i.test(n) ? 0 : 1
+    const moving = rank.filter(r => r.pp > 0.05).sort((a, b2) => named(b2.n) - named(a.n) || b2.pp - a.pp)
+    setProbes((moving.length ? moving : rank.sort((a, b2) => b2.hi - a.hi)).slice(0, 3).map(r => ({ kind: 'net' as const, id: r.n })))
+  }, [])
+  const simMsg = useCallback(() => ({ board, pkgs, lib, cfg: simCfg, js: fwActive ? fw!.js : undefined }), [board, pkgs, lib, simCfg, fwActive, fw])
+  const runSnap = useCallback(() => {
+    if (!board || !circuit.b) return
+    simWorker.current?.terminate()
+    const w = new Worker(new URL('./thermalWorker.ts', import.meta.url), { type: 'module' })
+    simWorker.current = w
+    setSimRunning(true)
+    const b = circuit.b
+    w.onmessage = (e: MessageEvent) => {
+      if (e.data.type === 'done') {
+        const r = e.data.res as FirmwareRun
+        setSerial(r.serial); setFwError(r.fwError)
+        const d = { t: r.result.t, v: r.result.v, i: r.result.i }
+        setSimData(d); setSimPower(r.power); setSimFailed(r.result.failed); setSimRunning(false); w.terminate()
+        setProbes(p => { if (!p.length) autoProbes(d, b); return p })
+      } else if (e.data.type === 'error') { setError('Simulation fehlgeschlagen: ' + e.data.message); setSimRunning(false); w.terminate() }
+    }
+    w.postMessage({ kind: 'circuit', ...simMsg(), duration: windowMs / 1000 })
+  }, [board, circuit.b, simMsg, windowMs, autoProbes])
+  const startLive = useCallback(() => {
+    if (!board || !circuit.b) return
+    simWorker.current?.terminate()
+    const w = new Worker(new URL('./thermalWorker.ts', import.meta.url), { type: 'module' })
+    simWorker.current = w
+    liveBuf.current = []
+    const b = circuit.b, win = windowMs / 1000
+    w.onmessage = (e: MessageEvent) => {
+      if (e.data.type === 'error') { setError('Simulation fehlgeschlagen: ' + e.data.message); setSimLive(false); w.terminate(); return }
+      if (e.data.type !== 'live') return
+      const buf = liveBuf.current
+      buf.push(e.data)
+      const tEnd = e.data.t[e.data.t.length - 1]
+      while (buf.length > 1 && buf[0].t[buf[0].t.length - 1] < tEnd - win) buf.shift()
+      const n = buf.reduce((s, c) => s + c.t.length, 0)
+      const cat = (pick: (c: typeof buf[number]) => Float32Array) => { const out = new Float32Array(n); let o = 0; for (const c of buf) { out.set(pick(c), o); o += c.t.length } return out }
+      const d: ScopeData = { t: cat(c => c.t), v: e.data.v.map((_: Float32Array, k: number) => cat(c => c.v[k])), i: e.data.i.map((_: Float32Array, k: number) => cat(c => c.i[k])) }
+      const pw: Record<string, number> = {}
+      for (const p of b.parts) { let s = 0; for (const el of p.elems) for (const c of buf) s += c.p[el] / buf.length * (p.lossFactor ?? 1); if (s > 1e-6) pw[p.ref] = s }
+      setSimData(d); setSimPower(pw); setSimFailed(e.data.failed)
+      if (e.data.serial?.length) setSerial(s => [...s, ...e.data.serial].slice(-200))
+      if (e.data.fwError) setFwError(e.data.fwError)
+      setProbes(p => { if (!p.length && buf.length > 3) autoProbes(d, b); return p })
+    }
+    setSerial([]); setFwError('')
+    w.postMessage({ kind: 'live', ...simMsg(), window: win })
+    setSimLive(true)
+  }, [board, circuit.b, simMsg, windowMs, autoProbes])
+  const toggleLive = useCallback(() => { if (simLive) { simWorker.current?.terminate(); setSimLive(false) } else startLive() }, [simLive, startLive])
+  // Einstellungen während der laufenden Aufnahme geändert → Aufnahme mit den neuen Werten neu starten (Taster schalten ohne Neustart)
+  useEffect(() => { if (!simLive) return; if (keepLive.current) { keepLive.current = false; return } startLive() }, [simCfg, fwActive, fw]) // eslint-disable-line react-hooks/exhaustive-deps
+  const toggleSwitch = useCallback((ref: string) => {
+    const closed = !simCfg.closed[ref]
+    if (simLive) { keepLive.current = true; simWorker.current?.postMessage({ kind: 'live-switch', ref, closed }) }
+    setSimCfg(c => ({ ...c, closed: { ...c.closed, [ref]: closed } }))
+  }, [simCfg, simLive])
+  const simFindings = useMemo(() => board && circuit.b && simData && simPower ? simChecks(board, pkgs, lib, circuit.b, simData.i, simPower) : NO_FINDINGS, [board, pkgs, lib, circuit.b, simData, simPower])
+  const applyPowers = useCallback(() => {
+    if (!simPower) return
+    const next = { ...powers }
+    for (const [ref, p] of Object.entries(simPower)) if (p >= 0.001) next[ref] = Math.round(p * 1000) / 1000
+    setPowers(next); setTab('thermal')
+  }, [simPower, powers])
+  // Klicks in der 3D-Ansicht: Taster umschalten, Messspitzen setzen
+  const handlers = useRef({ select: (_: string | null) => {}, pick: (_: string) => {} })
+  handlers.current.select = ref => { setSelected(ref); if (ref && tab === 'measure' && circuit.b?.switches.includes(ref)) toggleSwitch(ref) }
+  handlers.current.pick = net => {
+    // Ansicht: ist ein Netz hervorgehoben, wechselt ein Klick auf Kupfer zu dessen Netz (derselbe Klick hebt auf)
+    if (tab === 'view') { if (netFocus) setNetFocus(f => f === net ? '' : net); return }
+    if (tab !== 'measure' || !circuit.b || !(net === circuit.b.ground || circuit.b.netNode.has(net))) return
+    if (nextProbe.current === 'red') { setRed(net); nextProbe.current = 'black' } else { setBlack(net); nextProbe.current = 'red' }
+  }
+
+  const runEmc = useCallback(() => { if (!board) return; try { setEmc(analyzeEmc(board)); setEmcNet(null) } catch (e) { setError('EMV-Analyse fehlgeschlagen: ' + (e as Error).message) } }, [board])
+  useEffect(() => { viewer.current?.setCurrent(curShown ? curResult : null, curMode, curFlow) }, [curShown, curResult, curMode, curFlow, board, viewRev])
+  useEffect(() => { if (board) localStorage.setItem('boardlab:current:' + board.name, JSON.stringify(curTerms)) }, [curTerms, board])
+  useEffect(() => {
+    const m = new Map<string, { size: [number, number, number]; fits: string }>()
+    for (const [ref, id] of Object.entries(sinks)) { const h = heatsinkById(id); if (h && resolved.get(ref)?.sinkFits) m.set(ref, h) }
+    viewer.current?.setHeatsinks(m)
+  }, [sinks, board, viewRev]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { viewer.current?.select(selected) }, [selected, board, sinks, viewRev])
+  useEffect(() => { if (board) localStorage.setItem('boardlab:power:' + board.name, JSON.stringify(powers)) }, [powers, board])
+
+  // Farbskala und aktuelles Temperaturbild
+  const scale = useMemo(() => {
+    if (!result) return { lo: 25, hi: 100 }
+    const pj = Math.max(...result.parts.map(p => p.steadyJunction), result.tMax)
+    return { lo: Math.floor(result.ambientEff), hi: Math.ceil(Math.max(pj, result.ambientEff + 10) / 5) * 5 }
+  }, [result])
+  useEffect(() => {
+    const v = viewer.current
+    if (!v) return
+    if (!result || tab !== 'thermal') { v.setThermal(null, null, null); return }
+    const field = steady ? result.steady : result.frames[frame]
+    const temps = new Map(result.parts.map(p => [p.ref, steady ? p.steadyJunction : p.junction[frame]]))
+    v.setThermal(result, field, temps, scale.lo, scale.hi, opacity)
+  }, [result, tab, frame, steady, scale, opacity, sinks])
+
+  useEffect(() => {
+    if (!playing || !result) return
+    const n = result.frames.length
+    const id = setInterval(() => setFrame(f => { if (f + 1 >= n) { setPlaying(false); return f } return f + 1 }), 70)
+    return () => clearInterval(id)
+  }, [playing, result])
+
+  const runThermal = useCallback((sinkOverride?: Record<string, string>) => {
+    if (!board) return
+    const rs = sinkOverride ? resolveAll(sinkOverride) : resolved
+    worker.current?.terminate()
+    const w = new Worker(new URL('./thermalWorker.ts', import.meta.url), { type: 'module' })
+    worker.current = w
+    setProgress(0)
+    w.onmessage = (e: MessageEvent) => {
+      if (e.data.type === 'progress') setProgress(e.data.f)
+      else if (e.data.type === 'done') { setResult(e.data.res); setProgress(null); setSteady(false); setFrame(0); setPlaying(true); w.terminate() }
+      else { setError('Simulation fehlgeschlagen: ' + e.data.message); setProgress(null); w.terminate() }
+    }
+    w.postMessage({
+      board, settings,
+      heatMaps: joule && curResult ? [{ ox: curResult.ox, oy: curResult.oy, dx: curResult.dx, nx: curResult.nx, ny: curResult.ny, data: curResult.heat }] : [],
+      powers: Object.entries(powers).filter(([, p]) => p > 0).map(([ref, power]) => {
+        const r = rs.get(ref)
+        return r ? { ref, power, rb: r.rb, ra: Number.isFinite(r.ra) ? r.ra : undefined, tMax: r.tMax } : { ref, power }
+      })
+    })
+  }, [board, powers, settings, resolved, resolveAll, joule, curResult])
+
+  const runCurrent = useCallback(() => {
+    if (!board || !curNet) return
+    curWorker.current?.terminate()
+    const w = new Worker(new URL('./thermalWorker.ts', import.meta.url), { type: 'module' })
+    curWorker.current = w
+    setCurProgress(0)
+    w.onmessage = (e: MessageEvent) => {
+      if (e.data.type === 'progress') setCurProgress(e.data.f)
+      else if (e.data.type === 'done') {
+        const r = e.data.res as CurrentResult
+        setCurResult(r); setCurProgress(null); w.terminate()
+        if (r.cells > 2000 && r.iterations > 20) { const ns = r.ms * 1e6 / (r.cells * r.iterations); setNsCal(ns); localStorage.setItem('boardlab:nsCurrent', JSON.stringify(ns)) }
+      } else { setError('Stromberechnung fehlgeschlagen: ' + e.data.message); setCurProgress(null); w.terminate() }
+    }
+    w.postMessage({ kind: 'current', board, net: curNet, terminals: curTerms[curNet] ?? [], settings: { ...curSettings, outerCopperOz: settings.outerCopperOz } })
+  }, [board, curNet, curTerms, curSettings, settings.outerCopperOz])
+  const pickNet = useCallback((n: string) => {
+    setCurNet(n)
+    if (board && n && !curTerms[n]) { const pads = netList(board).find(x => x.name === n)?.pads ?? []; setCurTerms(t => ({ ...t, [n]: defaultTerminals(pads) })) }
+  }, [board, curTerms])
+
+  /** Für zu heiße Bauteile den kleinsten ausreichenden Kühlkörper einsetzen und neu rechnen. */
+  const suggest = useCallback((): number => {
+    if (!result) return 0
+    const next = { ...sinks }
+    let n = 0
+    for (const p of result.parts) {
+      const r = resolved.get(p.ref)
+      if (!r || p.steadyJunction <= p.tMax - 20) continue
+      const s = suggestHeatsink(r, p.power, result.ambientEff, p.steadyBoard)
+      if (s && s.sink.id !== sinks[p.ref] && (!r.sink || s.sink.rth < r.sink.rth)) { next[p.ref] = s.sink.id; n++ }
+    }
+    if (n) { if (!baseline) setBaseline(result); setSinks(next); runThermal(next) }
+    return n
+  }, [result, sinks, resolved, baseline, runThermal])
+
+  // ---------- Layout-Editor ----------
+  /** Übernimmt einen bearbeiteten Stand. Rechenergebnisse gelten für die alte Platine und werden verworfen. */
+  const dropResults = useCallback(() => {
+    worker.current?.terminate(); curWorker.current?.terminate(); simWorker.current?.terminate()
+    setResult(null); setBaseline(null); setProgress(null); setPlaying(false); setFrame(0); setCurResult(null); setCurProgress(null); setEmc(null); setEmcNet(null)
+    setSimLive(false); setSimRunning(false); setSimData(null); setSimPower(null)
+  }, [])
+  /** o.view: reine Anzeigeänderung (z. B. Netzfarben) – Rechenergebnisse bleiben stehen */
+  const editBoard = useCallback((next: Board, o?: { view?: boolean }) => {
+    if (!board || next === board) return
+    setPast(p => [...p.slice(-199), board]); setFuture([]); if (!o?.view) dropResults(); setBoard(next)
+  }, [board, dropResults])
+  const undo = useCallback(() => {
+    if (!board || !past.length) return
+    const to = past[past.length - 1]
+    setFuture(f => [board, ...f]); setPast(past.slice(0, -1)); if (!viewOnly(board, to)) dropResults(); setBoard(to)
+  }, [board, past, dropResults])
+  const redo = useCallback(() => {
+    if (!board || !future.length) return
+    setPast(p => [...p, board]); setFuture(future.slice(1)); if (!viewOnly(board, future[0])) dropResults(); setBoard(future[0])
+  }, [board, future, dropResults])
+  const saveBoard = useCallback(async () => {
+    if (!board) return
+    const ok = await saveFile(board.name.replace(/\.(boardlab|kicad_pcb|pcbdoc|epro2|epru|json|zip)$/i, '') + '.boardlab', saveProject(board))
+    if (!ok) return
+    setClean(board); setBackup(null)
+    // Lief das Speichern noch, als eine Bibliotheks-Vorschau aufging: das geparkte Projekt ist damit ebenfalls gespeichert
+    if (backRef.current === board) setBackClean(board)
+    // Ist noch ein anderer Stand ungespeichert (inzwischen weiter bearbeitet oder hinter der Vorschau geparkt), bleibt
+    // dessen Sicherung – sonst wäre sie bis zur nächsten Änderung weg
+    const other = dirtyBoard.current
+    if (other && other !== board) void backupWrite(other.name, saveProject(other)); else void backupClear()
+  }, [board])
+  // Automatische Sicherung: wenige Sekunden nach der letzten Änderung, und noch einmal beim Schließen
+  const dirty = !!board && !preview && board !== clean
+  const dirtyBoard = useRef<Board | null>(null)
+  // auch das hinter einer Bibliotheks-Vorschau geparkte Projekt – das Update und das Schließen sichern es sonst nicht
+  dirtyBoard.current = dirty ? board : preview && back && back !== backClean ? back : null
+  useEffect(() => {
+    if (!dirty || !board) return
+    const t = window.setTimeout(() => { void backupWrite(board.name, saveProject(board)) }, 4000)
+    return () => window.clearTimeout(t)
+  }, [board, dirty])
+  useEffect(() => {
+    const flush = () => { const b = dirtyBoard.current; if (b) void backupWrite(b.name, saveProject(b)) }
+    window.addEventListener('pagehide', flush); window.addEventListener('beforeunload', flush)
+    return () => { window.removeEventListener('pagehide', flush); window.removeEventListener('beforeunload', flush) }
+  }, [])
+  // Update von GitHub: Stand vom Hauptprozess; bei neuer Version öffnet sich die Meldung einmal von selbst
+  const [upd, setUpd] = useState<UpdateStatus | null>(null)
+  const [updOpen, setUpdOpen] = useState(false)
+  const updShown = useRef('')
+  useEffect(() => {
+    if (!updateApi) return
+    const take = (s: UpdateStatus) => {
+      setUpd(s)
+      const key = s.justUpdated ? 'neu:' + s.justUpdated.to : s.failed ? 'fehl:' + s.failed.to
+        : s.phase === 'available' && s.offer && s.skipped !== s.offer.version ? 'da:' + s.offer.version : ''
+      if (key && updShown.current !== key) { updShown.current = key; setUpdOpen(true) }
+    }
+    void updateApi.status().then(take)
+    const off = updateApi.onChange(take)
+    // Vor dem Neustart: Ungespeichertes in die Sicherung schreiben (danach bietet die Startseite es zum Wiederherstellen an)
+    const offFlush = updateApi.onFlush(async () => {
+      const b = dirtyBoard.current
+      if (!b) return 'clean'
+      // Scheitert das Sichern (Platte voll, Datei gesperrt), hält das Update an – sonst wäre die Arbeit nach dem Neustart weg
+      try { await backupWriteStrict(b.name, saveProject(b)); return 'saved' } catch { return 'failed' }
+    })
+    return () => { off(); offFlush() }
+  }, [])
+  const restoreBackup = () => {
+    if (!backup) return
+    try { adopt(loadProject(backup.text)); setClean(null); setPreview(false); setBack(null); setLibOpen(false); setBackup(null) } catch (e) { setError('Die Sicherung ließ sich nicht lesen: ' + (e as Error).message) }
+  }
+  /** Neuer Entwurf: leere Platine, Einstieg über den Schaltplan. */
+  const [newDlg, setNewDlg] = useState(false)
+  const newProject = () => setNewDlg(true)
+  const createProject = (b: Board) => { setNewDlg(false); adopt(b, {}); setPreview(false); setBack(null); setLibOpen(false); setTab('schematic') }
+
+  // Assistent: Claude arbeitet über die Live-Brücke am offenen Projekt. Jede Änderung ist ein Rückgängig-Schritt.
+  const liveRef = useRef({ board, preview, version: 0 })
+  if (liveRef.current.board !== board || liveRef.current.preview !== preview) liveRef.current = { board, preview, version: liveRef.current.version + 1 }
+  const liveApply = useRef<(next: Board, fresh: boolean, tool?: string) => number>(() => 0)
+  liveApply.current = (next, fresh, tool) => {
+    const L = liveRef.current, cur = L.board && !L.preview ? L.board : null
+    // Netzfarben sind reine Anzeige: Rechenergebnisse bleiben stehen (die Brücke liefert eine Kopie, daher über das Werkzeug)
+    const look = !!cur && (tool === 'set_net_color' || tool === 'set_net_class') && colorsOnly(rulesOf(cur), rulesOf(next))
+    if (cur) { setPast(p => [...p.slice(-199), cur]); setFuture([]); if (!look) dropResults(); setBoard(next) }
+    else {
+      // Während einer Bibliotheks-Vorschau: das geparkte Projekt bleibt mit Strg+Z erreichbar (wie sonst auch)
+      const parked = L.preview ? back : null
+      adopt(next, {}); if (parked) setPast([parked]); setPreview(false); setBack(null)
+    }
+    if (fresh || !cur) { setLibOpen(false); setTab('schematic') }
+    liveRef.current = { board: next, preview: false, version: L.version + 1 }
+    return liveRef.current.version
+  }
+  useEffect(() => onLiveRequest(req => {
+    const L = liveRef.current
+    if (req.op === 'get') return req.have === L.version ? { version: L.version } : { version: L.version, board: L.board && !L.preview ? L.board : null }
+    return liveApply.current(req.board as Board, req.fresh, req.tool)
+  }), [])
+  const [narrow, setNarrow] = useState(() => localStorage.getItem('boardlab:rail') === 'narrow')
+  const [chatBig, setChatBig] = useState(false)
+  const assistant = useRef<AssistantHandle | null>(null)
+  const [wish, setWish] = useState('')
+  const askAssistant = (t: string) => { if (!t.trim()) return; setChatBig(true); assistant.current?.ask(t); setWish('') }
+  const stepNote = (k: Tab, fallback: string) => {
+    if (!board || preview) return fallback
+    if (k === 'schematic') { const sc = board.schematic, n = new Set(sc?.symbols.filter(y => !isPowerDef(sc.defs[y.def])).map(y => y.ref)).size; return n ? `${n} Bauteil${n === 1 ? '' : 'e'}` : 'Noch leer' }
+    if (k === 'layout') return `${board.footprints.filter(f => f.ref).length} Bauteile · ${board.tracks.length} Bahnen`
+    return fallback
+  }
+  const chatContext = board ? `Projekt „${board.name}“, Schritt „${TAB_LABEL[tab]}“${selected ? `, gewähltes Bauteil ${selected}` : ''}` : 'kein Projekt geöffnet'
+
+  const onDrop = async (e: React.DragEvent) => {
+    e.preventDefault(); setDrag(false)
+    const f = e.dataTransfer.files[0]
+    if (f) load(f.name, new Uint8Array(await f.arrayBuffer()))
+  }
+  const open = async () => { const r = await openBoardFile(); if (r) load(r.name, r.bytes) }
+  const demo = () => load('Demo Motortreiber.kicad_pcb', new TextEncoder().encode(demoKicadPcb()), DEMO_POWER)
+  useEffect(() => { initialBoardFile().then(r => { if (r) load(r.name, r.bytes) }) }, [load])
+  useEffect(() => { if (modelStatus) console.info('[BoardLab] ' + modelStatus) }, [modelStatus])
+  // Entwicklung: Datei direkt per URL laden (?file=/pfad im Dev-Server)
+  useEffect(() => {
+    const u = new URLSearchParams(location.search).get('file')
+    if (u) fetch(u).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error('Datei nicht gefunden: ' + u))).then(b => load(u.split('/').pop()!, new Uint8Array(b))).catch(e => setError(e.message))
+  }, [load])
+  const shot = () => { const v = viewer.current; if (v && board) saveFile(`${board.name}.png`, v.screenshot(), true) }
+
+  const W = board ? board.bbox.maxX - board.bbox.minX : 0, H = board ? board.bbox.maxY - board.bbox.minY : 0
+  const curTime = result ? result.times[frame] : 0
+  const curMax = useMemo(() => {
+    if (!result) return 0
+    const f = steady ? result.steady : result.frames[frame]
+    let m = -Infinity
+    for (let i = 0; i < f.length; i++) if (result.inside[i] && f[i] > m) m = f[i]
+    return m
+  }, [result, frame, steady])
+
+  return (
+    <div className={narrow ? 'app narrow' : 'app'} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
+      <header>
+        <div className="brand"><span className="logo" />BoardLab</div>
+        <button onClick={open}>Öffnen…</button>
+        <button onClick={newProject} title="Neuen Entwurf mit Schaltplan und leerer Platine beginnen">Neu</button>
+        <button className="ghost" onClick={demo}>Demo-Platine</button>
+        <button className={libOpen ? 'on' : ''} onClick={() => setLibOpen(o => !o)} data-help="library">Bibliothek</button>
+        <button className={calc ? 'on' : ''} data-help="calc" title="Rechner: Leiterbahnbreite, Via, Impedanz, Abstand, E-Reihen, Spannungsteiler" onClick={() => { setLibOpen(false); setCalcPreset(null); setCalc(c => c ? null : lastCalcTab()) }}>Rechner</button>
+        {preview && <button className="ghost" onClick={goBack}>{back ? `← Zurück zu ${back.name}` : 'Vorschau schließen'}</button>}
+        {board && <div className="boardname" title={board.name}>{board.name}{dirty && <i className="dirty" title="Ungespeicherte Änderungen – Strg+S speichert. Bis dahin läuft eine Sicherung im Hintergrund mit." />}<small>{preview ? 'Vorschau aus der Bibliothek · ' : ''}{fmt(W)} × {fmt(H)} mm · {board.copperLayers.length} Lagen · {board.footprints.filter(f => f.ref).length} Bauteile</small></div>}
+        <span className="grow" />
+        <UpdateChip s={upd} onClick={() => setUpdOpen(true)} />
+        <button className={help !== null ? 'helpbtn on' : 'helpbtn'} data-help="help" title="Hilfe zu dieser Stelle (F1)" onClick={() => setHelp(h => h !== null ? null : contextTopic(tab, !!board, libOpen))}>Hilfe</button>
+      </header>
+
+      <div className="body">
+      <nav className="rail">
+        <div className="steps">
+          {STEPS.map((g, gi) => <div key={g.group} className="stepgrp">
+            <div className="grp">{g.group}{gi === 0 && <button className="mini" title={narrow ? 'Leiste breit zeigen' : 'Leiste schmal machen (mehr Platz für die Platine)'} onClick={() => { setNarrow(!narrow); localStorage.setItem('boardlab:rail', narrow ? 'wide' : 'narrow') }}>{narrow ? '»' : '«'}</button>}</div>
+            {g.items.map(([k, l, note]) => { const n = STEPS.slice(0, gi).reduce((c, x) => c + x.items.length, 0) + g.items.findIndex(x => x[0] === k) + 1
+              return <button key={k} className={tab === k ? 'step on' : 'step'} disabled={!board} onClick={() => setTab(k)} data-help={TAB_HELP[k]} data-label={l} title={narrow ? l : undefined}><i>{n}</i><span><b>{l}</b><small>{stepNote(k, note)}</small></span></button> })}
+          </div>)}
+        </div>
+        {narrow && !chatBig ? <button className="assistbtn" title="Assistent öffnen" data-help="assistant" onClick={() => setChatBig(true)}>✦</button> : null}
+        <div className={narrow && !chatBig ? 'assistwrap hidden' : 'assistwrap'}><AssistantPanel context={chatContext} big={chatBig} setBig={setChatBig} handle={h => { assistant.current = h }} /></div>
+      </nav>
+
+      <main>
+        <section className="stage">
+          <div className="canvas" ref={host} data-help={board ? TAB_HELP[tab] : 'start'} />
+          {!board && (
+            <div className="empty" data-help="start">
+              <div className="card">
+                <h1>Platine ansehen, prüfen, simulieren</h1>
+                <p>Datei hierher ziehen oder öffnen. Die Platine wird bestückt in 3D dargestellt, auf Fertigbarkeit geprüft und thermisch simuliert – bevor du bestellst.</p>
+                {backup && <div className="advice restore" data-help="backup">
+                  <b>Nicht gespeicherte Arbeit gefunden</b>
+                  <div>{backup.name} · Stand {new Date(backup.time).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}</div>
+                  <div className="row"><button className="primary" onClick={restoreBackup}>Wiederherstellen</button><button onClick={() => { setBackup(null); void backupClear() }}>Verwerfen</button></div>
+                </div>}
+                <div className="row"><button className="primary" onClick={open}>Platine öffnen…</button><button onClick={newProject}>Neuer Entwurf</button><button onClick={demo}>Demo-Platine laden</button></div>
+                {chatApi && <div className="wish">
+                  <textarea rows={2} value={wish} placeholder="Oder beschreiben, was gebaut werden soll – z. B. „Dimmer für einen 12-V-LED-Streifen bis 3 A mit Hohlbuchse“" onChange={e => setWish(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); askAssistant(wish) } }} />
+                  <button className="primary" disabled={!wish.trim()} onClick={() => askAssistant(wish)}>Bauen lassen</button>
+                </div>}
+                <ul className="formats"><li className="ok">KiCad <code>.kicad_pcb</code></li><li className="ok">Altium Designer <code>.PcbDoc</code></li><li className="ok">EasyEDA Pro <code>.epro2</code> und Standard <code>.json</code></li><li className="ok">BoardLab-Projekt <code>.boardlab</code></li><li>EasyEDA Pro <code>.epro</code> – in Arbeit</li></ul>
+              </div>
+            </div>
+          )}
+          {newDlg && <NewProjectDialog make={emptyBoard} onCreate={createProject} onClose={() => setNewDlg(false)} />}
+          {updOpen && upd && updateApi && <UpdateDialog api={updateApi} s={upd} onClose={() => setUpdOpen(false)} />}
+          {error && <div className="toast" onClick={() => setError('')}>{error}</div>}
+          {drag && <div className="dropping">Datei hier ablegen</div>}
+          {board && (
+            <div className="viewbar">
+              <button onClick={() => viewer.current?.view('iso')}>3D</button>
+              <button onClick={() => viewer.current?.view('top')}>Oben</button>
+              <button onClick={() => viewer.current?.view('bottom')}>Unten</button>
+              <button onClick={() => viewer.current?.view('front')}>Flach</button>
+              <span className="sep" />
+              <label className="check"><input type="checkbox" checked={showParts} onChange={e => setShowParts(e.target.checked)} />Bauteile</label>
+              <span className="sep" />
+              {tab === 'view' && netFocus && netIndexByName(board, netFocus) > 0 && <><button className="on" data-help="layout-nets" title="Hervorhebung aufheben" onClick={() => setNetFocus('')}>Netz {netFocus.replace(/^\//, '')} ✕</button><span className="sep" /></>}
+              <button onClick={shot} title="Bild speichern">Bild</button>
+            </div>
+          )}
+          {board && curShown && curResult && (
+            <div className="legend">
+              <div className="bar" style={{ background: `linear-gradient(to top, ${Array.from({ length: 12 }, (_, i) => turboCss(0.04 + 0.96 * i / 11)).join(',')})` }} />
+              <div className="ticks">{[1, 0.75, 0.5, 0.25, 0].map(t => <span key={t}>{curMode === 'j' ? `${Math.round(curResult.maxJ * Math.pow(t, 1 / 0.6))} A/mm²` : `${Math.round(curResult.maxDrop * t * 1000)} mV`}</span>)}</div>
+            </div>
+          )}
+          {board && tab === 'thermal' && result && (
+            <>
+              <div className="legend">
+                <div className="bar" style={{ background: `linear-gradient(to top, ${Array.from({ length: 12 }, (_, i) => turboCss(i / 11)).join(',')})` }} />
+                <div className="ticks">{[1, 0.75, 0.5, 0.25, 0].map(t => <span key={t}>{Math.round(scale.lo + (scale.hi - scale.lo) * t)} °C</span>)}</div>
+              </div>
+              <div className="timeline">
+                <button className="play" onClick={() => { if (steady) setSteady(false); if (frame >= result.frames.length - 1) setFrame(0); setPlaying(p => !p) }}>{playing ? '❚❚' : '▶'}</button>
+                <input type="range" min={0} max={result.frames.length - 1} value={frame} disabled={steady} onChange={e => { setPlaying(false); setFrame(+e.target.value) }} />
+                <div className="time">{steady ? 'stationär' : curTime >= 60 ? `${Math.floor(curTime / 60)} min ${Math.round(curTime % 60)} s` : `${Math.round(curTime)} s`}</div>
+                <div className="tmax">max. {fmt(curMax)} °C</div>
+                <label className="check"><input type="checkbox" checked={steady} onChange={e => { setSteady(e.target.checked); setPlaying(false) }} />Endzustand</label>
+                <label className="check op">Deckkraft<input type="range" min={0.2} max={1} step={0.02} value={opacity} onChange={e => setOpacity(+e.target.value)} /></label>
+              </div>
+            </>
+          )}
+        </section>
+
+        {board && (
+          <aside data-help={TAB_HELP[tab]}>
+            {tab === 'view' && <ViewPanel board={board} pkgs={pkgs} style={style} setStyle={setStyle} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} placements={placements} exportStep={exportStep} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
+            {tab === 'thermal' && <ThermalPanel board={board} pkgs={pkgs} powers={powers} setPowers={setPowers} settings={settings} setSettings={setSettings}
+              result={result} progress={progress} run={() => runThermal()} selected={selected} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }}
+              resolved={resolved} lib={lib} setLib={setLib} sinks={sinks} setSinks={setSinks} baseline={baseline} suggest={suggest} clearBaseline={() => setBaseline(null)} copperHeat={joule && curResult ? curResult.power : 0} />}
+            {tab === 'current' && <CurrentPanel board={board} net={curNet} setNet={pickNet} terminals={curTerms[curNet] ?? []} setTerminals={t => setCurTerms({ ...curTerms, [curNet]: t })}
+              settings={curSettings} setSettings={setCurSettings} result={curResult} progress={curProgress} run={runCurrent}
+              mode={curMode} setMode={setCurMode} flow={curFlow} setFlow={setCurFlow} joule={joule} setJoule={setJoule} nsCal={nsCal} />}
+            {tab === 'measure' && <MeasurePanel built={circuit.b} buildError={circuit.err} data={simData} live={simLive} running={simRunning} runSnap={runSnap} toggleLive={toggleLive}
+              windowMs={windowMs} setWindowMs={setWindowMs} cfg={simCfg} setCfg={setSimCfg} probes={probes} setProbes={setProbes} red={red} black={black} setRed={setRed} setBlack={setBlack}
+              selected={selected} toggleSwitch={toggleSwitch} power={simPower} applyPowers={applyPowers} findings={simFindings} simTime={simData ? simData.t[simData.t.length - 1] : 0} failed={simFailed}
+              fwSrc={fwSrc} setFwSrc={setFwSrc} fwOn={fwOn} setFwOn={setFwOn} fw={fw} fwActive={fwActive} serial={serial} fwError={fwError} />}
+            {tab === 'emc' && <EmcPanel board={board} result={emc} run={runEmc} selNet={emcNet} setSelNet={setEmcNet} />}
+            {tab === 'checks' && <ChecksPanel board={board} result={result} pkgs={pkgs} lib={lib} powers={powers} extra={emc?.findings ?? NO_FINDINGS} onShow={f => { setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
+            {tab === 'bom' && <BomPanel key={proj} board={board} go={setTab} onChange={editBoard} />}
+          </aside>
+        )}
+      </main>
+      </div>
+      {tab === 'layout' && board && <LayoutEditor key={board.name + '|' + proj} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveBoard}
+        placing={placing} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} goSchematic={() => setTab('schematic')}
+        netFocus={netFocus} onNetFocus={setNetFocus} goView={() => setTab('view')}
+        openCalc={(t, p) => { setLibOpen(false); setCalcPreset(p ?? null); setCalc(t) }} />}
+      {tab === 'schematic' && board && <SchematicEditor key={board.name + '|' + proj} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveBoard}
+        placing={placingSym} onPlaced={() => setPlacingSym(null)} openLibrary={() => { setFpFor(null); setLibOpen(true) }} pickFootprint={ref => { setFpFor(ref); setLibOpen(true) }} goLayout={() => setTab('layout')} probe={probe} onProbe={setProbe} />}
+      {libOpen && <LibraryBrowser onClose={() => { setLibOpen(false); setFpFor(null) }} onPreview={showLibPart} onPlace={board && !preview ? lf => { setPlacing(lf); setLibOpen(false); setTab('layout') } : undefined}
+        onPlaceSymbol={board && !preview ? p => { setPlacingSym(p); setLibOpen(false); setTab('schematic') } : undefined}
+        pickFor={fpFor ?? undefined} onPickFootprint={id => {
+          const s = board?.schematic
+          if (board && s && fpFor) editBoard({ ...board, schematic: { ...s, symbols: s.symbols.map(y => y.ref === fpFor ? { ...y, footprint: id } : y) } })
+          setLibOpen(false); setFpFor(null)
+        }} />}
+      {calc && <CalcPanel board={preview ? null : board} onChange={editBoard} undo={undo} canUndo={past.length > 0} tab={calc} setTab={setCalc} preset={calcPreset} onClose={() => { setCalc(null); setCalcPreset(null) }} />}
+      {palette && <CommandPalette onClose={() => setPalette(false)} onHelp={id => setHelp(id)} onAsk={chatApi ? askAssistant : undefined} commands={[
+        ...STEPS.flatMap(g => g.items.map(([k, l, d]): Command => ({ id: 'tab:' + k, label: l, group: 'Schritt', hint: d + ' ' + g.group, run: () => setTab(k) }))),
+        { id: 'open', label: 'Öffnen …', group: 'Datei', hint: 'KiCad Altium EasyEDA laden', run: () => void open() },
+        { id: 'new', label: 'Neuer Entwurf', group: 'Datei', hint: 'neu leer projekt', run: newProject },
+        { id: 'demo', label: 'Demo-Platine laden', group: 'Datei', hint: 'beispiel motortreiber', run: demo },
+        ...(board ? [{ id: 'save', label: 'Projekt speichern', group: 'Datei', keys: 'Strg+S', hint: 'sichern boardlab', run: () => void saveBoard() }] : []),
+        ...(past.length ? [{ id: 'undo', label: 'Rückgängig', group: 'Bearbeiten', keys: 'Strg+Z', hint: 'zurück undo', run: undo }] : []),
+        ...(future.length ? [{ id: 'redo', label: 'Wiederherstellen', group: 'Bearbeiten', keys: 'Strg+Y', hint: 'redo vor', run: redo }] : []),
+        { id: 'lib', label: 'Bibliothek', group: 'Werkzeug', hint: 'bauteile symbole footprints suchen', run: () => setLibOpen(true) },
+        { id: 'calc', label: 'Rechner', group: 'Werkzeug', hint: 'leiterbahnbreite via impedanz abstand e-reihe spannungsteiler', run: () => { setLibOpen(false); setCalcPreset(null); setCalc(lastCalcTab()) } },
+        ...(chatApi ? [{ id: 'chat', label: 'Assistent groß öffnen', group: 'Assistent', hint: 'chat ki claude lokal', run: () => setChatBig(true) }] : []),
+        { id: 'rail', label: narrow ? 'Schrittleiste breit zeigen' : 'Schrittleiste schmal machen', group: 'Ansicht', hint: 'leiste platz', run: () => { setNarrow(!narrow); localStorage.setItem('boardlab:rail', narrow ? 'wide' : 'narrow') } },
+        { id: 'help', label: 'Hilfe zu dieser Stelle', group: 'Hilfe', keys: 'F1', hint: 'anleitung', run: () => setHelp(contextTopic(tab, !!board, libOpen)) }
+      ]} />}
+      {help !== null && <HelpView topic={help} onTopic={setHelp} onClose={() => setHelp(null)} startTour={id => { setHelp(null); setTour(id) }} />}
+      {tour && tourById(tour) && <TourOverlay key={tour} tour={tourById(tour)!} onEnd={() => setTour(null)} />}
+    </div>
+  )
+}
+
+export { fmt, MASKS }
+export type { MaskColor }

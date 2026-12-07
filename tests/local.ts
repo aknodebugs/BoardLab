@@ -1,0 +1,172 @@
+// Lokaler Assistent (Ollama, LM Studio, llama.cpp …) – ohne laufenden Server, mit nachgebildeten Antworten:
+//   npx tsx tests/local.ts
+// Echter Probelauf gegen einen lokalen Server: npx tsx tools/local-smoke.ts [modell] ["Auftrag"]
+import { callsInText, isLocalUrl, localServers, parseChoice, probeLocal, runLocalChat, slimSchema, step, thinkFor, wireMessages, type Message, type ToolRunner } from '../src/assistant/local'
+import type { ChatEvent } from '../src/assistant/claude'
+import { hardwareLine, isIntegrated, recommend, vendorOf, type Hardware } from '../src/assistant/hardware'
+import { pullProgress } from '../src/assistant/ollamaSetup'
+
+let failed = 0
+const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
+
+/** Nachgebildeter Server: Antworten je Adresse, bei Chat-Anfragen der Reihe nach. */
+function fakeFetch(routes: Record<string, unknown>, chats: string[][] = []) {
+  const sent: { url: string; body: Record<string, unknown> }[] = []
+  const f = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input)
+    if (init?.method === 'POST') {
+      sent.push({ url, body: JSON.parse(String(init.body)) })
+      const chunks = chats.shift() ?? []
+      const enc = new TextEncoder()
+      return new Response(new ReadableStream({ start(c) { for (const ch of chunks) c.enqueue(enc.encode(ch)); c.close() } }), { status: 200 })
+    }
+    const hit = Object.entries(routes).find(([k]) => url.startsWith(k))
+    if (!hit) throw new TypeError('fetch failed')
+    return new Response(JSON.stringify(hit[1]), { status: 200 })
+  }) as typeof fetch
+  return { f, sent }
+}
+const nd = (o: unknown) => JSON.stringify(o) + '\n'
+const sse = (o: unknown) => 'data: ' + JSON.stringify(o) + '\n\n'
+
+console.log('Adressen')
+{
+  ok(localServers().map(s => s.id).join() === 'ollama,lmstudio,llamacpp,jan', 'Ollama, LM Studio, llama.cpp, Jan bekannt')
+  ok(localServers('http://192.168.178.20:11434/').some(s => s.id === 'custom' && s.kind === 'ollama' && s.base === 'http://192.168.178.20:11434'), 'eigener Server im Heimnetz (Port 11434 → Ollama)')
+  ok(localServers('http://10.0.0.5:8000/v1').find(s => s.id === 'custom')?.kind === 'openai', 'eigener OpenAI-kompatibler Server, /v1 wird abgeschnitten')
+  ok(!localServers('https://api.example.com').some(s => s.id === 'custom'), 'Server im Internet wird nicht angenommen')
+  ok(isLocalUrl('http://localhost:1234') && isLocalUrl('http://[::1]:8080') && isLocalUrl('http://172.20.1.1') && isLocalUrl('http://pc.local:11434') && isLocalUrl('http://100.101.5.6:11434'), 'lokal: localhost, ::1, 172.16/12, .local, Tailscale')
+  ok(!isLocalUrl('http://8.8.8.8') && !isLocalUrl('http://172.32.0.1') && !isLocalUrl('ftp://127.0.0.1') && !isLocalUrl('kaputt'), 'nicht lokal: öffentliche Adressen, falsches Protokoll, Unsinn')
+  ok(JSON.stringify(parseChoice('local:ollama:qwen3:14b')) === '{"server":"ollama","model":"qwen3:14b"}' && parseChoice('opus') === null, 'Modellwahl „local:ollama:qwen3:14b" (Doppelpunkt im Modellnamen bleibt)')
+}
+
+console.log('Server finden')
+{
+  const { f } = fakeFetch({
+    'http://127.0.0.1:11434/api/tags': { models: [
+      { name: 'qwen3:14b', size: 9e9, details: { parameter_size: '14.8B' }, capabilities: ['completion', 'tools'] },
+      { name: 'nomic-embed-text:latest', capabilities: ['embedding'] },
+      { name: 'dolphin3:latest', capabilities: ['completion'] }] },
+    'http://127.0.0.1:1234/v1/models': { data: [{ id: 'openai/gpt-oss-20b' }, { id: 'text-embedding-nomic' }] }
+  })
+  const r = await probeLocal(undefined, f)
+  ok(r.map(x => x.server.id).join() === 'ollama,lmstudio', 'antwortende Server: Ollama und LM Studio (andere still übergangen)')
+  const ol = r[0].models
+  ok(ol.length === 2 && !ol.some(m => /embed/.test(m.name)), 'Einbettungsmodell fällt weg')
+  ok(ol[0].tools === true && ol[0].params === '14.8B' && ol[1].tools === false, 'Werkzeug-Fähigkeit aus Ollamas capabilities')
+  ok(r[1].models.length === 1 && r[1].models[0].tools === true, 'LM Studio: gpt-oss als werkzeugfähig erkannt (Namensmuster)')
+}
+
+console.log('Nachrichten und Schemata')
+{
+  const msgs: Message[] = [{ role: 'user', content: 'x' }, { role: 'assistant', content: '', calls: [{ id: 'a1', name: 'run_drc', args: { limit: 3 } }] }, { role: 'tool', id: 'a1', name: 'run_drc', content: '{}' }]
+  const o = wireMessages('ollama', msgs) as Record<string, unknown>[], a = wireMessages('openai', msgs) as Record<string, unknown>[]
+  ok(JSON.stringify(o[1]) === '{"role":"assistant","content":"","tool_calls":[{"function":{"name":"run_drc","arguments":{"limit":3}}}]}' && (o[2] as { tool_name?: string }).tool_name === 'run_drc', 'Ollama: Argumente als Objekt, Antwort mit tool_name')
+  ok(JSON.stringify(a[1]) === '{"role":"assistant","content":null,"tool_calls":[{"id":"a1","type":"function","function":{"name":"run_drc","arguments":"{\\"limit\\":3}"}}]}' && (a[2] as { tool_call_id?: string }).tool_call_id === 'a1', 'OpenAI: Argumente als Text, Antwort mit tool_call_id')
+  const sl = slimSchema({ $schema: 'x', type: 'object', additionalProperties: false, properties: { a: { type: 'object', additionalProperties: false } } })
+  ok(JSON.stringify(sl) === '{"type":"object","properties":{"a":{"type":"object"}}}', 'Schema: $schema und additionalProperties entfernt')
+  ok(JSON.stringify(thinkFor('qwen3:14b')) === '{"think":false}' && JSON.stringify(thinkFor('gpt-oss:20b')) === '{"think":"low"}' && JSON.stringify(thinkFor('llama3.2')) === '{}', 'Nachdenken: Qwen3 aus, gpt-oss niedrig, andere ohne Schalter')
+}
+
+console.log('Werkzeugaufruf als Text (kleine Modelle)')
+{
+  const names = new Set(['run_drc', 'list_nets'])
+  const a = callsInText('<tool_call>\n{"name": "run_drc", "arguments": {"limit": 5}}\n</tool_call>', names)
+  ok(a.calls.length === 1 && a.calls[0].args.limit === 5 && a.rest === '', '<tool_call>…</tool_call>')
+  const b = callsInText('Ich prüfe:\n```json\n{"name":"list_nets","parameters":{"name":"GND"}}\n```', names)
+  ok(b.calls[0]?.name === 'list_nets' && b.calls[0].args.name === 'GND' && b.rest === 'Ich prüfe:', '```json …``` mit parameters, Text davor bleibt')
+  ok(callsInText('{"name":"rm_rf","arguments":{}}', names).calls.length === 0, 'unbekannter Name wird nicht ausgeführt')
+  ok(callsInText('Die Platine ist {gut}.', names).calls.length === 0, 'normaler Text bleibt Text')
+}
+
+console.log('Ein Schritt: Ollama (NDJSON) und OpenAI (SSE)')
+{
+  const server = localServers()[0]
+  const { f, sent } = fakeFetch({}, [[
+    nd({ message: { content: 'Ich <think>geheim' } }), nd({ message: { content: ' weiter</think>schaue nach.' } }),
+    nd({ message: { content: '', tool_calls: [{ function: { name: 'run_drc', arguments: { limit: 2 } } }] } }), nd({ done: true })]])
+  let shown = ''
+  const t = await step({ server, model: 'qwen3:14b', messages: [{ role: 'user', content: 'x' }], tools: [], context: 16384, signal: new AbortController().signal, f, onText: s => { shown += s } })
+  ok(shown === 'Ich schaue nach.' && t.text === shown, `Denkblock ausgeblendet: „${shown}"`)
+  ok(t.calls.length === 1 && t.calls[0].name === 'run_drc' && t.calls[0].args.limit === 2, 'Werkzeugaufruf erkannt')
+  ok(sent[0].url.endsWith('/api/chat') && (sent[0].body.options as { num_ctx: number }).num_ctx === 16384 && sent[0].body.think === false, 'Ollama: /api/chat, Kontext 16384, Nachdenken aus')
+
+  const lm = localServers()[1]
+  const o = fakeFetch({}, [[
+    sse({ choices: [{ delta: { content: 'Moment' } }] }),
+    sse({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', function: { name: 'list_', arguments: '{"na' } }] } }] }),
+    sse({ choices: [{ delta: { tool_calls: [{ index: 0, function: { name: 'nets', arguments: 'me":"GND"}' } }] } }] }),
+    'data: [DONE]\n\n']])
+  const u = await step({ server: lm, model: 'gpt-oss', messages: [], tools: [], context: 8192, signal: new AbortController().signal, f: o.f, onText: () => undefined })
+  ok(u.text === 'Moment' && u.calls[0]?.id === 'call_1' && u.calls[0].name === 'list_nets' && u.calls[0].args.name === 'GND', 'OpenAI: Aufruf aus Stücken zusammengesetzt')
+  ok(o.sent[0].url.endsWith('/v1/chat/completions'), 'OpenAI: /v1/chat/completions')
+}
+
+console.log('Ganzer Auftrag')
+{
+  const server = localServers()[0]
+  const calls: string[] = []
+  const runner: ToolRunner = {
+    list: async () => [{ name: 'run_drc', description: 'Regelprüfung', inputSchema: { type: 'object', properties: {} } }],
+    call: async (name, args) => { calls.push(name + JSON.stringify(args)); return { ok: true, text: '{"errors":0}' } }
+  }
+  const { f, sent } = fakeFetch({}, [
+    [nd({ message: { content: '', tool_calls: [{ function: { name: 'run_drc', arguments: {} } }] } })],
+    [nd({ message: { content: 'Keine Fehler.' } })]
+  ])
+  const ev: ChatEvent[] = [], history: Message[] = []
+  await runLocalChat({ server, model: 'qwen3:14b', prompt: 'Prüfe', system: 'SYS', runner, history, f }, e => ev.push(e)).done
+  ok(calls.join() === 'run_drc{}', 'Werkzeug ausgeführt')
+  ok(ev.map(e => e.type).join() === 'start,tool,tool_result,text,done', 'Ereignisse: start, tool, tool_result, text, done')
+  ok(history.map(m => m.role).join() === 'system,user,assistant,tool,assistant', 'Verlauf: system, user, assistant, tool, assistant')
+  ok(((sent[1].body.messages as { role: string }[]).at(-1))?.role === 'tool', 'zweiter Schritt bekommt das Werkzeugergebnis')
+  const d = ev.at(-1) as { type: string; ok?: boolean; turns?: number }
+  ok(d.type === 'done' && d.ok === true && d.turns === 2, 'fertig nach 2 Schritten')
+
+  // Fortsetzen: Systemprompt nicht doppelt
+  const g = fakeFetch({}, [[nd({ message: { content: 'Gern.' } })]])
+  await runLocalChat({ server, model: 'qwen3:14b', prompt: 'Danke', system: 'SYS', runner, history, f: g.f }, () => undefined).done
+  ok(history.filter(m => m.role === 'system').length === 1 && history.at(-1)?.content === 'Gern.', 'Fortsetzen hängt an, ohne zweiten Systemprompt')
+
+  // Schleife: dreimal derselbe Aufruf → Hinweis, dann Schluss
+  const same = nd({ message: { content: '', tool_calls: [{ function: { name: 'run_drc', arguments: {} } }] } })
+  const h = fakeFetch({}, [[same], [same], [same], [nd({ message: { content: 'Fertig.' } })]])
+  const hist2: Message[] = []
+  await runLocalChat({ server, model: 'm', prompt: 'x', system: 'S', runner, history: hist2, f: h.f }, () => undefined).done
+  ok(hist2.some(m => m.role === 'user' && /mehrfach wiederholt/.test(m.content)), 'Wiederholung erkannt, Modell wird zum Abschluss gebeten')
+
+  // Server weg
+  const ev3: ChatEvent[] = []
+  await runLocalChat({ server, model: 'm', prompt: 'x', system: 'S', runner, history: [], f: (async () => { throw new TypeError('fetch failed') }) as typeof fetch }, e => ev3.push(e)).done
+  ok(ev3.some(e => e.type === 'error' && /Ollama antwortet nicht/.test(e.text)), 'Server aus: verständliche Meldung')
+}
+
+console.log('Rechner und Empfehlung')
+{
+  const base: Hardware = { os: 'windows', cpu: 'x', cores: 16, ramGB: 32, freeRamGB: 20, gpus: [], unified: false, diskFreeGB: 500 }
+  const pick = (hw: Hardware) => recommend(hw).find(r => r.recommended)?.model
+  const g = (name: string, vramGB: number) => ({ name, vramGB, vendor: vendorOf(name), integrated: isIntegrated(name, vramGB) })
+  ok(pick({ ...base, gpus: [g('NVIDIA GeForce RTX 5080', 15.9), g('AMD Radeon(TM) Graphics', 2)] }) === 'gpt-oss:20b', 'RTX 5080 (16 GB) → gpt-oss 20B; Prozessorgrafik zählt nicht')
+  ok(pick({ ...base, gpus: [g('NVIDIA GeForce RTX 4070', 12)] }) === 'qwen3:14b', 'RTX 4070 (12 GB) → Qwen3 14B')
+  ok(pick({ ...base, gpus: [g('NVIDIA GeForce RTX 4060 Laptop GPU', 8)] }) === 'qwen3:8b', 'Laptop RTX 4060 (8 GB) → Qwen3 8B')
+  ok(pick({ ...base, ramGB: 16, gpus: [g('Intel(R) Iris(R) Xe Graphics', 0.1)] }) === 'qwen3:4b', 'Laptop ohne Grafikkarte, 16 GB → Qwen3 4B (Prozessor)')
+  ok(pick({ ...base, os: 'mac', ramGB: 32, unified: true, gpus: [{ name: 'Apple M3 Pro', vramGB: 32, vendor: 'apple', integrated: false }] }) === 'gpt-oss:20b', 'Mac M3 Pro 32 GB (gemeinsamer Speicher) → gpt-oss 20B')
+  ok(pick({ ...base, os: 'mac', ramGB: 16, unified: true, gpus: [{ name: 'Apple M2', vramGB: 16, vendor: 'apple', integrated: false }] }) === 'qwen3:8b', 'MacBook Air 16 GB → Qwen3 8B')
+  const full = recommend({ ...base, diskFreeGB: 8, gpus: [g('NVIDIA GeForce RTX 5080', 15.9)] })
+  ok(!!full.find(r => r.model === 'gpt-oss:20b')?.note && full.find(r => r.recommended)?.model === 'qwen3:8b', 'Platte fast voll (8 GB): großes Modell mit Hinweis, Empfehlung weicht aus')
+  ok(isIntegrated('Intel(R) Arc(TM) Graphics', 0.1) && !isIntegrated('Intel(R) Arc(TM) A770 Graphics', 16), 'Intel Arc im Prozessor vs. Arc-Grafikkarte')
+  ok(hardwareLine({ ...base, gpus: [g('NVIDIA GeForce RTX 5080', 15.9)] }).startsWith('NVIDIA GeForce RTX 5080 mit 15,9 GB Grafikspeicher'), 'Zeile mit deutschem Komma: ' + hardwareLine({ ...base, gpus: [g('NVIDIA GeForce RTX 5080', 15.9)] }))
+}
+
+console.log('Modell laden: Fortschritt')
+{
+  const layers = new Map<string, { total: number; done: number }>()
+  ok(pullProgress(layers, { status: 'pulling manifest' }) === undefined, 'vor den Schichten: kein Anteil')
+  pullProgress(layers, { digest: 'a', total: 800, completed: 400 })
+  const p = pullProgress(layers, { digest: 'b', total: 200, completed: 0 })
+  ok(p === 0.4, `zwei Schichten 400/800 und 0/200 → 40 % (${p})`)
+  ok(pullProgress(layers, { digest: 'b', total: 200, completed: 200 }) === 0.6, 'zweite Schicht fertig → 60 %')
+}
+
+console.log(failed ? `\n${failed} FEHLER` : '\nLokaler Assistent: alles in Ordnung')
+if (failed) process.exit(1)

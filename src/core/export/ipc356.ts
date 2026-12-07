@@ -1,0 +1,126 @@
+// Netzliste für den elektrischen Test (Flying Probe / Adapter) nach IPC-D-356A.
+// Feste Spalten (1-basiert), 80 Zeichen je Zeile:
+//   1–3   Satzart: 317 = Durchsteck-Pad/Via (gebohrt), 327 = SMD-Pad, 999 = Dateiende; P = Parameter, C = Kommentar
+//   4–17  Netzname (max. 14 Zeichen; längere über Alias NNAMEn mit P-Satz, unverbundene Pads „N/C")
+//  21–26  Bezeichner (Vias: „VIA")      27 '-'      28–31 Pin      32 'M' = Mittelpunkt eines Netzes (Via)
+//  33–37  Bohrung „D" + 4 Ziffern       38 P/U = durchkontaktiert / nicht durchkontaktiert
+//  39–41  Zugang „A" + 2 Ziffern: 00 = beide Seiten, 01 = oben, n = unterste Kupferlage
+//  42–49  „X" + Vorzeichen + 6 Ziffern  50–57 „Y" + Vorzeichen + 6 Ziffern (y nach oben wie im Gerber)
+//  58–62  Breite „X" + 4 Ziffern        63–67 Höhe „Y" + 4 Ziffern       68–71 Drehung „R" + 3 Ziffern (Grad)
+//  73–74  Lötstopp „S" + Ziffer: 0 = beide Seiten frei, 1 = oben abgedeckt, 2 = unten abgedeckt, 3 = beide abgedeckt
+// Einheiten: „UNITS CUST 1" = metrisch, Koordinaten und Maße in 0,001 mm (CUST 0 wäre Zoll in 0,0001";
+// das schreibt z. B. KiCad). Mit 4 Ziffern sind Pad- und Bohrmaße in mm auf 9,999 mm begrenzt – größere werden gekappt.
+import type { Board, Pad } from '../model'
+
+export interface Ipc356Options { units?: 'mm' | 'inch'; job?: string; date?: Date }
+
+export interface Ipc356Record {
+  type: string; net: string; ref: string; pin: string; mid: boolean
+  drill?: number; plated?: boolean; access: number
+  x: number; y: number; w: number; h: number; rot: number; mask: number
+}
+
+const ascii = (s: string) => s.normalize('NFKD').replace(/[^\x21-\x7e]/g, '_')
+
+/** Netzname gemäß IPC-356: unverbunden → N/C, Leerzeichen und Sonderzeichen → '_'. */
+function netName(board: Board, net: number): string {
+  const n = board.nets[net] ?? ''
+  if (!net || !n || /^unconnected-/i.test(n)) return 'N/C'
+  return ascii(n)
+}
+
+export function exportIpc356(board: Board, opts: Ipc356Options = {}): string {
+  const mm = (opts.units ?? 'inch') === 'mm'
+  // Board-mm → Ganzzahl in Dateieinheit
+  const u = (v: number) => Math.round(mm ? v * 1000 : v / 25.4 * 10000)
+  const coord = (c: 'X' | 'Y', v: number) => { const n = Math.min(999999, Math.abs(u(v))); return c + (v < 0 && n ? '-' : '+') + String(n).padStart(6, '0') }
+  const size = (c: string, v: number) => c + String(Math.min(9999, Math.max(0, u(v)))).padStart(4, '0')
+  const L = board.copperLayers, nCu = L.length
+
+  // Netznamen: bis 14 Zeichen direkt, längere über Alias
+  const alias = new Map<string, string>()
+  const nameOf = (net: number) => {
+    const n = netName(board, net)
+    if (n.length <= 14) return n
+    let a = alias.get(n)
+    if (!a) { a = 'NNAME' + (alias.size + 1); alias.set(n, a) }
+    return a
+  }
+
+  const recs: string[] = []
+  const rec = (r: Omit<Ipc356Record, 'x' | 'y' | 'w' | 'h'> & { at: { x: number; y: number }; size: { x: number; y: number } }) => {
+    let s = r.type.padEnd(3).slice(0, 3)
+    s += r.net.padEnd(14).slice(0, 14)
+    s += '   '
+    s += ascii(r.ref).padEnd(6).slice(0, 6)
+    s += r.pin ? '-' : ' '
+    s += ascii(r.pin).padEnd(4).slice(0, 4)
+    s += r.mid ? 'M' : ' '
+    s += r.drill !== undefined ? size('D', r.drill) + (r.plated ? 'P' : 'U') : '      '
+    s += 'A' + String(r.access).padStart(2, '0')
+    s += coord('X', r.at.x) + coord('Y', -r.at.y)
+    s += size('X', r.size.x) + size('Y', r.size.y)
+    s += 'R' + String(Math.round(((r.rot % 360) + 360) % 360) % 360).padStart(3, '0')
+    s += ' S' + r.mask
+    recs.push(s.padEnd(80))
+  }
+  const maskOf = (top: boolean, bottom: boolean) => (top ? 0 : 1) | (bottom ? 0 : 2)
+
+  for (const f of board.footprints) for (const p of f.pads as Pad[]) {
+    const top = p.layers.includes('F.Mask'), bottom = p.layers.includes('B.Mask')
+    if (p.drill) {
+      const d = Math.min(p.drill.d, p.drill.w ?? p.drill.d)
+      const np = p.type === 'np_thru'
+      const sz = np ? { x: Math.max(d, p.size.x), y: Math.max(d, p.size.y) } : p.size
+      rec({ type: '317', net: np ? 'N/C' : nameOf(p.net), ref: f.ref || 'NOREF', pin: p.num, mid: false, drill: d, plated: !np, access: 0, at: p.at, size: sz, rot: p.rot, mask: maskOf(top, bottom) })
+    } else {
+      const li = L.findIndex(l => p.layers.includes(l))
+      const access = li < 0 ? (p.layers.some(l => l.startsWith('B.')) ? nCu : 1) : li + 1
+      rec({ type: '327', net: nameOf(p.net), ref: f.ref || 'NOREF', pin: p.num, mid: false, access, at: p.at, size: p.size, rot: p.rot, mask: maskOf(top, bottom) })
+    }
+  }
+  for (const v of board.vias) {
+    rec({ type: '317', net: nameOf(v.net), ref: 'VIA', pin: '', mid: true, drill: v.drill, plated: true, access: 0, at: v.at, size: { x: v.d, y: v.d }, rot: 0, mask: maskOf(v.tentTop === false, v.tentBottom === false) })
+  }
+
+  const job = ascii(opts.job ?? board.name).slice(0, 60)
+  const date = (opts.date ?? new Date()).toISOString().replace(/\.\d+Z$/, 'Z')
+  const head = [
+    'C  IPC-D-356A netlist generated by BoardLab',
+    `C  Board: ${job}`,
+    `C  Created: ${date}`,
+    `C  Units: ${mm ? 'millimeters, 0.001 mm resolution' : 'inches, 0.0001 in resolution'}`,
+    `P  JOB   ${job}`,
+    'P  CODE  00',
+    `P  UNITS CUST ${mm ? 1 : 0}`,
+    'P  DIM   N',
+    'P  VER   IPC-D-356A',
+    'P  IMAGE PRIMARY',
+    ...[...alias].map(([full, a]) => `P  ${a.padEnd(14)}${full}`),
+    'C'
+  ]
+  return [...head.map(s => s.padEnd(80).slice(0, 80).trimEnd()), ...recs.map(s => s.trimEnd()), '999', ''].join('\n')
+}
+
+/** IPC-D-356A-Datei einlesen (Testsätze 317/327) – für Gegenprüfung und Tests. */
+export function readIpc356(text: string): { records: Ipc356Record[]; units: 'mm' | 'inch'; aliases: Map<string, string>; end: boolean } {
+  const lines = text.split(/\r?\n/)
+  const units = lines.some(l => /^P\s+UNITS\s+CUST\s+1/.test(l)) ? 'mm' : 'inch'
+  const k = units === 'mm' ? 1 / 1000 : 25.4 / 10000
+  const aliases = new Map<string, string>()
+  const records: Ipc356Record[] = []
+  for (const l of lines) {
+    const pm = l.match(/^P\s+(NNAME\d+)\s+(\S+)/)
+    if (pm) { aliases.set(pm[1], pm[2]); continue }
+    if (!/^3[12]7/.test(l)) continue
+    const c = (a: number, b: number) => l.slice(a - 1, b)
+    const num = (s: string) => Number(s.replace(/^[A-Z]/, ''))
+    const drill = c(33, 33) === 'D' ? num(c(33, 37)) * k : undefined
+    records.push({
+      type: c(1, 3), net: c(4, 17).trim(), ref: c(21, 26).trim(), pin: c(28, 31).trim(), mid: c(32, 32) === 'M',
+      drill, plated: drill !== undefined ? c(38, 38) === 'P' : undefined, access: num(c(39, 41)),
+      x: num(c(42, 49)) * k, y: -num(c(50, 57)) * k, w: num(c(58, 62)) * k, h: num(c(63, 67)) * k, rot: num(c(68, 71)), mask: num(c(73, 74))
+    })
+  }
+  return { records, units, aliases, end: lines.some(l => l.trim() === '999') }
+}

@@ -1,0 +1,232 @@
+// Längenabgleich und Differenzpaare: Längen je Netz messen, Gruppen und Paare gegen ihre Toleranz prüfen und zu kurze
+// Netze mit Mäandern verlängern – nur dort, wo der Mäander den Regelabstand zu fremdem Kupfer hält.
+import type { Board, Track, Vec2 } from '../model'
+import { arcPoints } from '../geom'
+import { netRules, pattern, rulesOf, type DesignRules, type DiffPair, type LengthGroup } from '../rules'
+import { buildRouteGrid, pathFree } from './pathfind'
+import { meanderForLength, meanderPoints, pathLength, type MeanderOptions } from './routeTools'
+
+const len = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y)
+const plain = (n: string) => n.replace(/^\//, '')
+export const trackLen = (t: Track) => t.m ? pathLength(arcPoints(t.a, t.m, t.b, 0.05)) : len(t.a, t.b)
+
+export interface NetLength { tracks: number; vias: number; total: number; pads: number; /** Bahnlänge je Kupferlage (ohne Vias) */ byLayer: Record<string, number> }
+/**
+ * Länge je Netz (Index wie board.nets): Summe aller Leiterbahnstücke, dazu je Via die Platinendicke (der Weg durch die
+ * Bohrung). Bei Netzen mit mehr als zwei Anschlüssen ist das die Gesamtlänge aller Äste, nicht ein einzelner Weg.
+ */
+export function netLengths(board: Board): NetLength[] {
+  const out: NetLength[] = board.nets.map(() => ({ tracks: 0, vias: 0, total: 0, pads: 0, byLayer: {} }))
+  for (const t of board.tracks) { const o = out[t.net]; if (o) { const l = trackLen(t); o.tracks += l; o.byLayer[t.layer] = (o.byLayer[t.layer] ?? 0) + l } }
+  for (const v of board.vias) if (out[v.net]) out[v.net].vias++
+  for (const f of board.footprints) for (const p of f.pads) if (p.net && out[p.net] && p.type !== 'np_thru') out[p.net].pads++
+  for (const o of out) o.total = o.tracks + o.vias * (board.thickness || 1.6)
+  return out
+}
+
+/** Netze, die zu den Mustern passen (Namen oder * als Platzhalter). */
+export function netsMatching(board: Board, pats: string[]): number[] {
+  const res = pats.filter(p => p.trim()).map(pattern)
+  return board.nets.map((n, i) => ({ n: plain(n), i })).filter(x => x.i > 0 && x.n && res.some(r => r.test(x.n))).map(x => x.i)
+}
+const netIndex = (board: Board, name: string) => { const k = plain(name).toLowerCase(); return board.nets.findIndex((n, i) => i > 0 && plain(n).toLowerCase() === k) }
+
+export type LengthState = 'ok' | 'short' | 'long' | 'open'
+export interface LengthItem { net: number; name: string; length: number; vias: number; pads: number; delta: number; state: LengthState }
+export interface GroupReport { group: LengthGroup; target: number; items: LengthItem[]; ok: boolean }
+export interface PairReport { pair: DiffPair; p: LengthItem | null; n: LengthItem | null; skew: number; ok: boolean; missing?: string }
+export interface LengthReport { groups: GroupReport[]; pairs: PairReport[] }
+
+/**
+ * Prüft Längengruppen und Differenzpaare. `open`: Netze mit offenen Verbindungen – ihre Länge ist noch nicht endgültig.
+ * Ziel einer Gruppe ist die feste Vorgabe oder sonst das längste Netz der Gruppe.
+ */
+export function lengthReport(board: Board, rules: DesignRules = rulesOf(board), open: Set<number> = new Set()): LengthReport {
+  const L = netLengths(board)
+  const item = (net: number, target: number, tol: number): LengthItem => {
+    const l = L[net], delta = l.total - target
+    const state: LengthState = open.has(net) || l.tracks === 0 ? 'open' : delta < -tol - 1e-9 ? 'short' : delta > tol + 1e-9 ? 'long' : 'ok'
+    return { net, name: plain(board.nets[net]), length: l.total, vias: l.vias, pads: l.pads, delta, state }
+  }
+  const groups = (rules.lengthGroups ?? []).map(g => {
+    const nets = netsMatching(board, g.nets)
+    const routed = nets.filter(n => L[n].tracks > 0)
+    const target = g.target && g.target > 0 ? g.target : routed.length ? Math.max(...routed.map(n => L[n].total)) : 0
+    const items = nets.map(n => item(n, target, g.tol)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+    return { group: g, target, items, ok: items.length > 0 && items.every(i => i.state === 'ok') }
+  })
+  const pairs = (rules.diffPairs ?? []).map(pr => {
+    const ip = netIndex(board, pr.p), iN = netIndex(board, pr.n)
+    if (ip < 0 || iN < 0) return { pair: pr, p: null, n: null, skew: 0, ok: false, missing: `Netz ${ip < 0 ? pr.p : pr.n} gibt es auf der Platine nicht` }
+    const target = Math.max(L[ip].total, L[iN].total)
+    const p = item(ip, target, pr.skew), n = item(iN, target, pr.skew)
+    const skew = Math.abs(L[ip].total - L[iN].total)
+    return { pair: pr, p, n, skew, ok: p.state !== 'open' && n.state !== 'open' && skew <= pr.skew + 1e-9 }
+  })
+  return { groups, pairs }
+}
+
+/** Stelle, an der ein Netz im Layout gezeigt wird: Mitte seines längsten Leiterbahnstücks. */
+export function netSpot(board: Board, net: number): Vec2 {
+  let best: Track | null = null, bl = -1
+  for (const t of board.tracks) if (t.net === net) { const l = len(t.a, t.b); if (l > bl) { bl = l; best = t } }
+  if (best) return { x: (best.a.x + best.b.x) / 2, y: (best.a.y + best.b.y) / 2 }
+  for (const f of board.footprints) for (const p of f.pads) if (p.net === net) return p.at
+  return { x: (board.bbox.minX + board.bbox.maxX) / 2, y: (board.bbox.minY + board.bbox.maxY) / 2 }
+}
+
+// ---------- Differenzpaare erkennen ----------
+
+/** Endungen, an denen Paare zu erkennen sind: positiv, negativ */
+const PAIR_ENDS: [string, string][] = [['_P', '_N'], ['_DP', '_DM'], ['DP', 'DM'], ['D+', 'D-'], ['+', '-'], ['_H', '_L'], ['H', 'L'], ['P', 'N']]
+
+/** Schlägt Differenzpaare aus den Netznamen vor (USB_DP/USB_DM, D+/D−, CANH/CANL, LVDS_P/LVDS_N …). */
+export function suggestPairs(board: Board, rules: DesignRules = rulesOf(board)): DiffPair[] {
+  const names = new Map(board.nets.map((n, i) => [plain(n).toUpperCase(), i] as const).filter(([n, i]) => i > 0 && n))
+  const taken = new Set<number>([...(rules.diffPairs ?? []).flatMap(p => [netIndex(board, p.p), netIndex(board, p.n)])])
+  const out: DiffPair[] = []
+  for (const [up, i] of names) {
+    if (taken.has(i)) continue
+    for (const [ep, en] of PAIR_ENDS) {
+      if (!up.endsWith(ep) || up.length < ep.length) continue
+      const base = up.slice(0, -ep.length)
+      // „D+" nur allein oder nach Trennzeichen/USB (sonst wäre LED+ ein „D+"), „H"/„L" nur bei CAN
+      if (ep === 'D+' && base && !/([_\-.]|USB)$/.test(base)) continue
+      if (ep === 'H' && !base.endsWith('CAN')) continue
+      if (!base && ep !== 'D+') continue
+      // „P"/„N" allein nur nach Trennzeichen oder Ziffer (TX0P/TX0N, LVDS-P), sonst passt es auf zu viel
+      if (ep === 'P' && !/[_\-.\d]$/.test(base)) continue
+      const j = names.get(base + en)
+      if (j === undefined || taken.has(j)) continue
+      const name = base.replace(/[_\-.]+$/, '') || (ep === 'D+' ? 'D' : plain(board.nets[i]))
+      out.push({ name, p: plain(board.nets[i]), n: plain(board.nets[j]), gap: Math.max(0.15, rules.clearance), skew: 0.25 })
+      taken.add(i); taken.add(j)
+      break
+    }
+  }
+  return out
+}
+
+/** Paar, zu dem das Netz gehört, und das Partnernetz. */
+export function pairOf(board: Board, rules: DesignRules, net: number): { pair: DiffPair; partner: number; positive: boolean } | null {
+  for (const pair of rules.diffPairs ?? []) {
+    const ip = netIndex(board, pair.p), iN = netIndex(board, pair.n)
+    if (ip === net && iN > 0) return { pair, partner: iN, positive: true }
+    if (iN === net && ip > 0) return { pair, partner: ip, positive: false }
+  }
+  return null
+}
+
+/** Nächstes Pad (oder Via) des Partnernetzes in der Nähe – Startpunkt der zweiten Bahn beim gemeinsamen Verlegen. */
+export function partnerStart(board: Board, partner: number, near: Vec2, layer: string, reach = 4): Vec2 | null {
+  let best: Vec2 | null = null, bd = reach
+  for (const f of board.footprints) for (const p of f.pads) {
+    if (p.net !== partner || p.type === 'np_thru') continue
+    if (p.type !== 'thru' && !p.layers.includes(layer) && !p.layers.includes('*.Cu')) continue
+    const d = len(p.at, near); if (d < bd) { bd = d; best = p.at }
+  }
+  for (const v of board.vias) if (v.net === partner) { const d = len(v.at, near); if (d < bd) { bd = d; best = v.at } }
+  return best
+}
+
+// ---------- Angleichen ----------
+
+export interface TuneOptions {
+  /** größter Ausschlag zur Seite (mm) */
+  maxAmp: number
+  /** Schenkelabstand Mitte zu Mitte; leer = 3 × Bahnbreite, mindestens Breite + Regelabstand */
+  pitch?: number
+  sides?: MeanderOptions['sides']
+  chamfer?: boolean
+}
+export interface TuneResult { board: Board; before: number; after: number; reached: boolean; meanders: number; reason?: string }
+
+/**
+ * Verlängert das Netz auf `target` (Gesamtlänge wie in netLengths), indem gerade Leiterbahnstücke durch Mäander ersetzt
+ * werden – längste Stücke zuerst. Jeder Mäander wird gegen fremdes Kupfer und die Kante geprüft; passt er nicht, wird
+ * der Ausschlag verkleinert oder die andere Seite versucht. Reicht der Platz nicht, bleibt der Rest offen (reached=false).
+ */
+export function tuneNet(board: Board, net: number, target: number, o: TuneOptions): TuneResult {
+  const rules = rulesOf(board), clr = netRules(board, rules)[net]?.clearance ?? rules.clearance
+  const before = netLengths(board)[net]?.total ?? 0
+  let need = target - before
+  if (need <= 0.005) return { board, before, after: before, reached: true, meanders: 0 }
+  const own = board.tracks.map((t, i) => ({ t, i })).filter(x => x.t.net === net && !x.t.m)
+  if (!own.length) return { board, before, after: before, reached: false, meanders: 0, reason: 'Das Netz hat noch keine geraden Leiterbahnstücke.' }
+  const w = Math.max(...own.map(x => x.t.w))
+  const pitch = o.pitch && o.pitch > 0 ? o.pitch : Math.max(w + clr, w * 3)
+  const grid = buildRouteGrid(board, net, w)
+  const cands = own.filter(x => len(x.t.a, x.t.b) >= pitch * 2.5).sort((a, b) => len(b.t.a, b.t.b) - len(a.t.a, a.t.b))
+  if (!cands.length) return { board, before, after: before, reached: false, meanders: 0, reason: `Kein gerades Stück ist lang genug für einen Mäander (mindestens ${(pitch * 2.5).toFixed(2).replace('.', ',')} mm).` }
+  const repl = new Map<number, Vec2[]>()
+  for (const { t, i } of cands) {
+    if (need <= 0.005) break
+    const L0 = len(t.a, t.b)
+    let best: { pts: Vec2[]; gain: number } | null = null
+    for (const sides of o.sides ? [o.sides] : (['both', 'left', 'right'] as const)) {
+      const base: MeanderOptions = { amp: 0, pitch, sides, chamfer: o.chamfer ?? true }
+      // Ausschlag schrittweise verkleinern, bis der Mäander frei liegt
+      for (let cap = o.maxAmp; cap >= Math.max(w, pitch / 2); cap *= 0.75) {
+        const fit = meanderForLength(t.a, t.b, base, L0 + need, cap)
+        if (fit.amp <= 0) break
+        const pts = meanderPoints(t.a, t.b, { ...base, amp: fit.amp })
+        if (pts.length <= 2) break
+        if (pathFree(grid, t.layer, pts)) { const gain = pathLength(pts) - L0; if (!best || gain > best.gain) best = { pts, gain }; break }
+      }
+      if (best && best.gain >= need - 0.005) break
+    }
+    if (best && best.gain > 0.01) { repl.set(i, best.pts); need -= best.gain }
+  }
+  if (!repl.size) return { board, before, after: before, reached: false, meanders: 0, reason: 'Neben den Leiterbahnen ist kein Platz für einen Mäander – Ausschlag erhöhen oder die Bahn mit mehr Abstand neu verlegen.' }
+  const tracks: Track[] = []
+  board.tracks.forEach((t, i) => { const p = repl.get(i); if (!p) tracks.push(t); else for (let k = 1; k < p.length; k++) tracks.push({ ...t, a: p[k - 1], b: p[k], m: undefined }) })
+  const next = { ...board, tracks, edited: true }
+  const after = netLengths(next)[net].total
+  return { board: next, before, after, reached: need <= 0.005 + 1e-9 || after >= target - 0.005, meanders: repl.size, reason: need > 0.01 ? `Es fehlen noch ${need.toFixed(2).replace('.', ',')} mm – mehr Platz oder größerer Ausschlag nötig.` : undefined }
+}
+
+export interface MatchResult { board: Board; tuned: { net: number; name: string; before: number; after: number; reached: boolean; reason?: string }[]; tooLong: string[] }
+
+/**
+ * Gleicht alle Gruppen und Paare an: zu kurze Netze werden auf das Ziel verlängert (bei Paaren das kürzere auf das
+ * längere). Zu lange Netze lassen sich nicht automatisch kürzen – sie werden zurückgemeldet.
+ */
+export function matchLengths(board: Board, o: TuneOptions, only?: { group?: string; pair?: string }): MatchResult {
+  const tuned: MatchResult['tuned'] = [], tooLong: string[] = []
+  let b = board
+  const fix = (net: number, target: number) => {
+    const r = tuneNet(b, net, target, o)
+    if (r.meanders) b = r.board
+    tuned.push({ net, name: plain(board.nets[net]), before: r.before, after: r.after, reached: r.reached, reason: r.reason })
+  }
+  const rules = rulesOf(board)
+  for (const g of rules.lengthGroups ?? []) {
+    if (only && only.group !== g.name) continue
+    const rep = lengthReport(b, rulesOf(b)).groups.find(x => x.group.name === g.name)
+    if (!rep) continue
+    // auf die Mitte des Toleranzfensters zielen, wenn das Ziel das längste Netz ist – sonst genau aufs Ziel
+    for (const it of rep.items) {
+      if (it.state === 'short') fix(it.net, rep.target - Math.min(g.tol / 2, 0.05))
+      else if (it.state === 'long') tooLong.push(`${it.name} (${g.name}) ist ${it.delta.toFixed(2).replace('.', ',')} mm zu lang`)
+    }
+  }
+  for (const pr of rules.diffPairs ?? []) {
+    if (only && only.pair !== pr.name) continue
+    const rep = lengthReport(b, rulesOf(b)).pairs.find(x => x.pair.name === pr.name)
+    if (!rep?.p || !rep.n || rep.ok || rep.p.state === 'open' || rep.n.state === 'open') continue
+    const short = rep.p.length < rep.n.length ? rep.p : rep.n
+    fix(short.net, Math.max(rep.p.length, rep.n.length) - Math.min(pr.skew / 2, 0.02))
+  }
+  return { board: b, tuned, tooLong }
+}
+
+/** Längengruppe setzen (gleichnamige wird ersetzt; leere Netzliste entfernt sie). */
+export function setLengthGroup(rules: DesignRules, g: LengthGroup, old = g.name): DesignRules {
+  const rest = (rules.lengthGroups ?? []).filter(x => x.name !== old && x.name !== g.name)
+  return { ...rules, lengthGroups: g.nets.some(n => n.trim()) ? [...rest, g] : rest }
+}
+/** Differenzpaar setzen (gleichnamiges wird ersetzt); null entfernt es. */
+export function setDiffPair(rules: DesignRules, p: DiffPair | null, old?: string): DesignRules {
+  const rest = (rules.diffPairs ?? []).filter(x => x.name !== old && x.name !== p?.name)
+  return { ...rules, diffPairs: p ? [...rest, p] : rest }
+}

@@ -1,0 +1,796 @@
+// Arbeitslogik des MCP-Servers: ein geöffnetes Projekt im Speicher und die Werkzeuge darauf.
+// Ohne MCP-Abhängigkeit, damit sich alles direkt testen lässt. Koordinaten in mm.
+import { applyRenumber, renumberPlan } from '../core/schematic/annotate'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
+import { coerceRequirements, openQuestions, parseRequirements, validateRequirements, type Requirements } from '../core/design/requirements'
+import { decisionText, planDesign, type DesignPlan } from '../core/design/plan'
+import { applySuggestions, fmtCost, resolvePick, suggest } from '../core/design/suggest'
+import { buildFromPlan, planSymbols } from '../core/design/build'
+import { autoPlace } from '../core/design/place'
+import { scoreDesign } from '../core/design/score'
+import { fabPackage } from '../core/export/fabPackage'
+import { ipc2221Width } from '../core/checks'
+import { fileURLToPath } from 'node:url'
+import type { Board, Footprint, Vec2 } from '../core/model'
+import { importBoard } from '../core/importBoard'
+import { saveProject } from '../core/edit/project'
+import { checkLayout } from '../core/edit/copper'
+import { refillZones } from '../core/edit/pour'
+import { runDrc, drcSummary, type DrcKind } from '../core/drc'
+import { designReview } from '../core/review/review'
+import { REVIEW_TASK, datasheetParts, reviewBrief } from '../core/review/brief'
+import { fabById, fabOf, ownNetColor, rulesOf, pattern, setNetColor, FAB_PROFILES, type DesignRules } from '../core/rules'
+import { filterNets, netIndexByName, netOverview, sortNets, type NetState } from '../core/edit/netOverview'
+import { addNet, addTracks, addVia, moveFootprint, rotateFootprint } from '../core/edit/edit'
+import {
+  fpFromRow, fpPath, mergeExtends, parseKicadFootprint, parseKicadSymbols, searchable, searchLib, symFromRow, symPath,
+  type FpEntry, type FpRow, type LibIndexFile, type LibSymbol, type Searchable, type SymEntry, type SymRow
+} from '../core/library/kicadLib'
+import {
+  addLabel, addPower, addSymbol, addWires, buildNetlist, emptySchematic, isPowerDef, patchSymbol, pinEnd, powerKey, removeSchItems, renameSymbol,
+  symbolBox, symbolPins, toSheet, toggleNc, snapGrid, type Schematic, type SchPick, type SchSymbol
+} from '../core/schematic/schematic'
+import { emptyBoard, isRectBoard, setBoardRect, syncToBoard } from '../core/schematic/toBoard'
+import { BLOCKS, blockById, blockPorts, blockSymbols, insertBlock } from '../core/schematic/blocks'
+import { addPlanes, planLayers, recommendLayers, setLayerCount, suggestPlanes } from '../core/edit/layers'
+import { routeAll } from '../core/edit/routeAll'
+import { netRules } from '../core/rules'
+import { defaultSettingsFile } from '../net/ext'
+import { findGrundbibliothek, hasLibraryIndex, isGrundbibliothek } from '../net/grundbibliothek'
+import { boardOnlyRefs } from '../core/edit/edit'
+import { isFiducial } from '../core/model'
+import { applyTestPoint, testPointFootprint, testPointPlan, tpLibId, TP_SIZES } from '../core/edit/testpoints'
+import { applyFiducials, fiducialFootprint, fiducialPlan, FID_LIB_ID } from '../core/edit/fiducials'
+import { calcClearance, calcImpedance, calcResistors, calcTrace, setDiffPairTool, setNetCurrentTool, setStackupTool, type CalcClearanceArgs, type CalcImpedanceArgs, type CalcResistorsArgs, type CalcTraceArgs, type SetDiffPairArgs, type SetNetCurrentArgs, type SetStackupArgs } from './calc'
+import { stackupOf } from '../core/stackup'
+import { applyFieldEdits, changeText, fieldLabel, groupRows, partRows, planFieldEdits, planLines, positionCount, type FieldEdit, type FieldKey, type PartRow } from '../core/schematic/fields'
+import { lcscOf } from '../core/export/jlc'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const r2 = (v: number) => Math.round(v * 100) / 100
+const natural = (a: string, b: string) => a.localeCompare(b, 'de', { numeric: true })
+const POWER_NET = /^(A|D|P)?GND\d*$|^VSS$|^[+-]\d+V\d*$|^V(CC|DD|EE|BUS|IN|BAT|SYS)$|^\+?\d+V\d*$/i
+/** Netzname ohne führendes '/' und ohne Groß/klein – „SDA" und „/sda" meinen dasselbe KiCad-Netz */
+const bare = (n: string) => n.replace(/^\//, '').toUpperCase()
+
+let appLibrary = ''
+/**
+ * Nur die Desktop-Anwendung: der Ordner, den der Hauptprozess gefunden oder der Nutzer gewählt hat (src/main/index.ts).
+ * Der Assistent (live.ts) arbeitet im selben Prozess mit dieser Sitzung und nimmt so immer denselben Ordner wie das Fenster.
+ */
+export function setAppLibraryDir(dir: string) { appLibrary = dir }
+
+/**
+ * Bibliotheksordner wie in der Anwendung: BOARDLAB_LIB, sonst der gemerkte Ordner, sonst neben dem Projekt – und wenn dort
+ * keine volle Bibliothek liegt, die mitgelieferte Grundbibliothek. In der Desktop-Anwendung gilt stattdessen der Ordner
+ * des Hauptprozesses (setAppLibraryDir). Die Parameter sind nur für Tests (andere Einstellungsdatei, anderer Ort „neben dem Projekt").
+ */
+export function libraryDir(o: { settingsFile?: string; near?: string } = {}): string {
+  if (appLibrary) return appLibrary
+  if (process.env.BOARDLAB_LIB) return resolve(process.env.BOARDLAB_LIB)
+  try { const s = JSON.parse(readFileSync(o.settingsFile ?? defaultSettingsFile(), 'utf8').replace(/^﻿/, '')); if (typeof s.libraryDir === 'string' && existsSync(s.libraryDir)) return s.libraryDir } catch { /* keine Einstellungen */ }
+  const near = o.near ?? resolve(here, '../../..', 'BoardLab-Bibliothek')
+  if (hasLibraryIndex(near)) return near
+  // Quelltext liegt unter src/mcp, gebündelt unter out/main – beide zwei Ebenen unter dem Projektordner
+  return findGrundbibliothek(resolve(here, '../..')) || near
+}
+
+/** Zusatz zu „gibt es nicht", solange nur die mitgelieferte Grundbibliothek eingerichtet ist. */
+const GRUND_TEXT = 'Eingerichtet ist nur die Grundbibliothek von BoardLab (die Teile der Bausteine) – für alle KiCad-Bauteile in BoardLab im Bibliotheksfenster den Ordner der vollen Bibliothek wählen.'
+const grundNote = () => isGrundbibliothek(libraryDir()) ? ' ' + GRUND_TEXT : ''
+/** Hinweis im Suchergebnis: ein leeres oder dünnes Ergebnis heißt bei der Grundbibliothek nicht „gibt es nicht". */
+const grundSearchNote = () => isGrundbibliothek(libraryDir())
+  ? { note: 'Gesucht wurde nur in der Grundbibliothek; fehlt ein Bauteil, steht es meist in der vollen KiCad-Bibliothek. ' + GRUND_TEXT }
+  : {}
+
+export class Session {
+  board: Board | null = null
+  file = ''
+  private idx?: { dir: string; sym: Searchable<SymEntry>; fp: Searchable<FpEntry> }
+
+  // ---------- Bibliothek ----------
+  private index() {
+    // neu lesen, wenn inzwischen ein anderer Ordner gilt (in der App: „Bibliotheksordner wählen" während der Assistent läuft)
+    const root = libraryDir()
+    if (this.idx?.dir === root) return this.idx
+    const dir = join(root, 'index')
+    if (!existsSync(join(dir, 'symbols.json'))) throw new Error(`Bauteilbibliothek nicht gefunden (gesucht in ${root}). Ordner über BOARDLAB_LIB angeben oder in BoardLab im Bibliotheksfenster wählen.`)
+    const sym = (JSON.parse(readFileSync(join(dir, 'symbols.json'), 'utf8')) as LibIndexFile<SymRow>).items.map(symFromRow)
+    const fp = (JSON.parse(readFileSync(join(dir, 'footprints.json'), 'utf8')) as LibIndexFile<FpRow>).items.map(fpFromRow)
+    return this.idx = { dir: root, sym: searchable(sym, e => `${e.descr} ${e.keywords} ${e.footprint}`), fp: searchable(fp, e => `${e.descr} ${e.tags}`) }
+  }
+  private symEntry(id: string): SymEntry {
+    const [lib, name] = id.split(':')
+    const e = this.index().sym.items.find(x => x.lib === lib && x.name === name)
+    if (!e) throw new Error(`Symbol ${id} gibt es in der Bibliothek nicht. Mit search_library (kind "symbol") suchen; die Kennung hat die Form "Bibliothek:Name", z. B. "Device:R".${grundNote()}`)
+    return e
+  }
+  private loadSymbol(id: string): LibSymbol {
+    const read = (e: SymEntry) => parseKicadSymbols(readFileSync(join(libraryDir(), symPath(e)), 'utf8')).find(s => s.name === e.name)
+    const e = this.symEntry(id)
+    let s = read(e)
+    if (!s) throw new Error(`Symbol ${id} steht im Index, aber nicht in der Bibliotheksdatei.`)
+    if (s.extends) { const p = read(this.symEntry(e.lib + ':' + s.extends)); if (p) s = mergeExtends(s, p) }
+    return s
+  }
+  private loadFootprint(id: string): Footprint | null {
+    const [lib, name] = id.split(':')
+    if (!lib || !name) return null
+    const f = join(libraryDir(), fpPath(lib, name))
+    return existsSync(f) ? parseKicadFootprint(readFileSync(f, 'utf8'), lib).footprint : null
+  }
+  searchLibrary(a: { query: string; kind: 'symbol' | 'footprint'; limit?: number }) {
+    const n = Math.max(1, Math.min(50, a.limit ?? 15))
+    if (a.kind === 'footprint') { const r = searchLib<FpEntry>(this.index().fp, a.query, n); return { total: r.total, hits: r.hits.map(e => ({ id: `${e.lib}:${e.name}`, description: e.descr, pads: e.pads, mounting: e.tht ? 'THT' : 'SMD' })), ...grundSearchNote() } }
+    const r = searchLib<SymEntry>(this.index().sym, a.query, n)
+    return { total: r.total, hits: r.hits.map(e => ({ id: `${e.lib}:${e.name}`, description: e.descr, pins: e.pins, footprint: e.footprint || null, datasheet: e.datasheet || null })), ...grundSearchNote() }
+  }
+  getSymbol(a: { id: string }) {
+    const e = this.symEntry(a.id), s = this.loadSymbol(a.id)
+    return {
+      id: a.id, description: e.descr, reference: s.props.Reference, footprint: e.footprint || null, footprint_filters: s.props.ki_fp_filters || null, datasheet: e.datasheet || null, units: s.units,
+      pins: [...s.pins].sort((x, y) => natural(x.num, y.num)).map(p => ({ number: p.num, name: p.name === '~' ? '' : p.name, type: p.type, ...(s.units > 1 ? { unit: p.unit } : {}), ...(p.hidden ? { hidden: true } : {}) }))
+    }
+  }
+  getFootprint(a: { id: string }) {
+    const f = this.loadFootprint(a.id)
+    if (!f) throw new Error(`Footprint ${a.id} gibt es in der Bibliothek nicht. Mit search_library (kind "footprint") suchen.${grundNote()}`)
+    return { id: a.id, mounting: f.tht ? 'THT' : 'SMD', pads: f.pads.map(p => ({ number: p.num, type: p.type, x: r2(p.at.x), y: r2(p.at.y), width: r2(p.size.x), height: r2(p.size.y), ...(p.drill ? { drill: p.drill.d } : {}) })) }
+  }
+
+  // ---------- Projekt ----------
+  private need(): Board {
+    if (!this.board) throw new Error('Es ist kein Projekt geöffnet. Zuerst open_project oder new_project aufrufen.')
+    return this.board
+  }
+  private sch(): Schematic { return this.need().schematic ?? emptySchematic() }
+  private setSch(s: Schematic) { this.board = { ...this.need(), schematic: s } }
+  newProject(a: { name: string; width?: number; height?: number; layers?: number }) {
+    this.board = emptyBoard(a.name, a.width ?? 80, a.height ?? 60); this.file = ''
+    if (a.layers && a.layers !== 2) { const r = setLayerCount(this.board, { n: a.layers }); if (!r.ok) throw new Error(r.why); this.board = r.board }
+    return this.summary()
+  }
+  /** Lagenzahl ändern (oder nur vorab ansehen) */
+  setLayers(a: { count: number; remove?: string[]; content?: 'move' | 'reroute' | 'delete'; planes?: string[]; preview?: boolean }) {
+    const b = this.need()
+    const plan = planLayers(b, { n: a.count, remove: a.remove })
+    if (!plan.ok) throw new Error(plan.why)
+    const recommendation = recommendLayers(b)
+    if (a.preview) return { from: plan.from, to: plan.to, added: plan.added, removed: plan.removed, on_removed_layers: plan.use, suggested_planes: plan.planes, price_5_boards_usd: plan.price, recommendation }
+    const how = a.content ?? 'move'
+    const r = setLayerCount(b, { n: a.count, remove: a.remove, dispose: how === 'move' ? 'move' : 'delete', planes: a.planes })
+    if (!r.ok) throw new Error(r.why)
+    let nb = r.board, open = 0
+    if (how !== 'delete' && r.reroute.length) { const nr = netRules(nb); const rr = routeAll(nb, { width: n => nr[n]?.trackWidth ?? 0.25, via: { d: 0.6, drill: 0.3 }, nets: r.reroute, passes: 2 }); nb = rr.board; open = rr.open }
+    this.board = nb
+    return { layers: nb.copperLayers, moved: r.moved, deleted: r.deleted, vias_removed: r.viasRemoved, rerouted_nets: how !== 'delete' ? r.reroute.map(n => nb.nets[n]) : [], open_after_reroute: open, nets_left_open: how === 'delete' ? r.reroute.map(n => nb.nets[n]) : [], price_5_boards_usd: plan.price.after, planes: (nb.pours ?? []).filter(p => /^In\d/.test(p.layer)).map(p => `${p.layer}: ${nb.nets[p.net]}`) }
+  }
+  /** Flächen auf freien Innenlagen anlegen (z. B. nach sync_to_board) */
+  addInnerPlanes(a: { planes?: { layer: string; net: string }[] }) {
+    const b = this.need(), list = a.planes ?? suggestPlanes(b)
+    if (!list.length) return { added: [], hint: 'Keine freie Innenlage oder kein GND-/Versorgungsnetz gefunden.' }
+    this.board = addPlanes(b, list)
+    return { added: list.map(p => `${p.layer}: ${p.net}`) }
+  }
+  openProject(a: { path: string }) {
+    const p = resolve(a.path)
+    if (!existsSync(p)) throw new Error(`Datei nicht gefunden: ${p}`)
+    this.board = importBoard(basename(p), new Uint8Array(readFileSync(p))); this.file = p
+    return this.summary()
+  }
+  saveProject(a: { path?: string }) {
+    const b = this.need()
+    let p = a.path ? resolve(a.path) : this.file
+    if (!p) throw new Error('Für ein neues Projekt ist beim ersten Speichern ein Pfad nötig (path).')
+    if (!/\.boardlab$/i.test(p)) p = p.replace(/\.(kicad_pcb|pcbdoc|epro2|epru|json|zip)$/i, '') + '.boardlab' // Originaldateien werden nie überschrieben
+    writeFileSync(p, saveProject(b)); this.file = p
+    return { saved: p, hint: 'In BoardLab über „Öffnen…" laden (oder Doppelklick auf die Datei).' }
+  }
+  summary() {
+    const b = this.need(), s = this.sch(), lay = checkLayout(b, rulesOf(b).clearance), nl = buildNetlist(s)
+    return {
+      name: b.name, file: this.file || null, source: b.source,
+      board: { width: r2(b.bbox.maxX - b.bbox.minX), height: r2(b.bbox.maxY - b.bbox.minY), origin: { x: r2(b.bbox.minX), y: r2(b.bbox.minY) }, rectangular: isRectBoard(b), layers: b.copperLayers, components: b.footprints.filter(f => f.ref).length, nets: b.nets.length - 1, tracks: b.tracks.length, vias: b.vias.length },
+      layout_check: { open_connections: lay.airwires.length, shorts: lay.clashes.filter(c => c.short).length, clearance_violations: lay.clashes.filter(c => !c.short).length },
+      schematic: { parts: nl.parts.length, nets: nl.nets.filter(n => n.pins.length > 1).length, errors: nl.issues.filter(i => i.level === 'error').length, warnings: nl.issues.filter(i => i.level === 'warn').length }
+    }
+  }
+
+  // ---------- Platine ----------
+  private netName(n: number) { const b = this.need(); return n ? b.nets[n] || `Netz ${n}` : '' }
+  private fpIndex(ref: string) {
+    const i = this.need().footprints.findIndex(f => f.ref === ref)
+    if (i < 0) throw new Error(`Bauteil ${ref} liegt nicht auf der Platine. Vorhandene Bezeichner liefert list_components.`)
+    return i
+  }
+  listComponents(a: { ref?: string }) {
+    const b = this.need()
+    const fps = b.footprints.filter(f => f.ref && (!a.ref || f.ref === a.ref))
+    if (a.ref && !fps.length) this.fpIndex(a.ref)
+    const inside = (f: Footprint) => f.at.x >= b.bbox.minX && f.at.x <= b.bbox.maxX && f.at.y >= b.bbox.minY && f.at.y <= b.bbox.maxY
+    return fps.sort((x, y) => natural(x.ref, y.ref)).map(f => ({
+      ref: f.ref, value: f.value, footprint: f.lib, x: r2(f.at.x), y: r2(f.at.y), rotation: ((Math.round(f.rot) % 360) + 360) % 360, side: f.side, ...(inside(f) ? {} : { outside_board: true }),
+      ...(f.role ? { role: f.role === 'test' ? 'test_point' : 'fiducial' } : {}),
+      ...(lcscOf(f.props) ? { lcsc: lcscOf(f.props) } : {}), ...(f.dnp ? { dnp: true } : {}),
+      ...(a.ref || fps.length <= 40 ? { pads: f.pads.filter(p => p.num).map(p => ({ number: p.num, net: this.netName(p.net), x: r2(p.at.x), y: r2(p.at.y) })) } : {})
+    }))
+  }
+  listNets(a: { name?: string }) {
+    const b = this.need(), pins = new Map<number, string[]>()
+    for (const f of b.footprints) for (const p of f.pads) if (p.net && f.ref) { const l = pins.get(p.net) ?? []; l.push(f.ref + '.' + p.num); pins.set(p.net, l) }
+    return [...pins].map(([n, l]) => ({ name: this.netName(n), pins: [...new Set(l)].sort(natural) })).filter(n => !a.name || bare(n.name) === bare(a.name)).sort((x, y) => natural(x.name, y.name))
+  }
+  /** Netzübersicht wie in der App; „offen" aus denselben Luftlinien wie check_layout und run_drc.
+   *  Namen wie auf der Platine (KiCad-Netze des Hauptblatts mit '/'), damit sie in set_net_color, add_track usw. passen. */
+  netOverview(a: { name?: string; net_class?: string; status?: NetState; sort?: 'name' | 'length' | 'vias' | 'pads' | 'open'; limit?: number }) {
+    const b = this.need(), rules = rulesOf(b), lim = a.limit ?? 100
+    const rows = netOverview(b, checkLayout(b).airwires, rules).filter(r => !a.name || pattern(a.name).test(r.name))
+    const list = sortNets(filterNets(rows, { cls: a.net_class ?? null, state: a.status ?? 'all' }), a.sort ?? 'name', !!a.sort && a.sort !== 'name')
+    const round = (o: Record<string, number>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, r2(v)]))
+    return {
+      total: list.length,
+      nets: list.slice(0, lim).map(r => ({
+        name: this.netName(r.net), class: r.cls, color: r.color ?? null, pads: r.pads, length_mm: r2(r.tracks), by_layer: round(r.byLayer), vias: r.vias, total_mm: r2(r.total),
+        open: r.open, open_length_mm: r2(r.openLen), planes: r.planes, status: r.state, ...(r.nc ? { intentional: true } : {})
+      })),
+      ...(list.length > lim ? { not_shown: list.length - lim } : {})
+    }
+  }
+  checkLayout(a: { clearance?: number }) {
+    const c = checkLayout(this.need(), a.clearance ?? rulesOf(this.need()).clearance)
+    return {
+      open_connections: c.airwires.slice(0, 100).map(w => ({ net: this.netName(w.net), from: { x: r2(w.a.x), y: r2(w.a.y) }, to: { x: r2(w.b.x), y: r2(w.b.y) }, length: r2(Math.hypot(w.a.x - w.b.x, w.a.y - w.b.y)) })),
+      open_total: c.airwires.length,
+      problems: c.clashes.slice(0, 100).map(k => ({ kind: k.short ? 'short' : 'clearance', gap: r2(k.gap), what: k.what, layer: k.layer, at: { x: r2(k.at.x), y: r2(k.at.y) } })),
+      problems_total: c.clashes.length
+    }
+  }
+  private commit(b: Board) { this.board = b.pours?.length && b !== this.board ? refillZones(b).board : b }
+  /** Bauteil setzen: absolut (x, y), relativ (dx, dy) oder nur drehen – fehlende Angaben behalten die bisherige Lage. */
+  moveComponent(a: { ref: string; x?: number; y?: number; dx?: number; dy?: number; rotation?: number }) {
+    const i = this.fpIndex(a.ref)
+    let b = this.need()
+    const f = b.footprints[i]
+    const to = { x: (a.x ?? f.at.x) + (a.dx ?? 0), y: (a.y ?? f.at.y) + (a.dy ?? 0) }
+    if (to.x !== f.at.x || to.y !== f.at.y) b = moveFootprint(b, i, { x: to.x - f.at.x, y: to.y - f.at.y })
+    if (a.rotation !== undefined) b = rotateFootprint(b, i, a.rotation - b.footprints[i].rot)
+    this.commit(b)
+    return this.listComponents({ ref: a.ref })[0]
+  }
+// ---------- Prüfen auf einen Blick, Zwischenstände ----------
+  /** Alle Prüfungen auf einmal, knapp: Layout, Regelprüfung, Schaltplan, Entwurfsprüfung – mit den wichtigsten Stellen. */
+  runChecks(a: { limit?: number }) {
+    const b = this.need(), lim = a.limit ?? 5
+    const lay = checkLayout(b, rulesOf(b).clearance), drc = runDrc(b), nl = buildNetlist(this.sch())
+    const review = designReview(b), errs = review.filter(f => f.severity === 'error'), warns = review.filter(f => f.severity === 'warn')
+    const top = drc.violations.filter(v => v.severity === 'error').slice(0, lim)
+    const verdict = drc.errors || errs.length || lay.airwires.length ? 'nicht bestellfertig' : drc.warnings || warns.length ? 'bestellfertig mit Hinweisen' : 'bestellfertig'
+    return {
+      verdict,
+      layout: { open_connections: lay.airwires.length, shorts: lay.clashes.filter(k => k.short).length, clearance: lay.clashes.filter(k => !k.short).length },
+      drc: { errors: drc.errors, warnings: drc.warnings, summary: drcSummary(drc), first_errors: top.map(v => ({ kind: v.kind, text: v.text, at: { x: r2(v.at.x), y: r2(v.at.y) } })) },
+      schematic: { parts: nl.parts.length, errors: nl.issues.filter(i => i.level === 'error').length, warnings: nl.issues.filter(i => i.level !== 'error').length, first: nl.issues.slice(0, lim).map(i => i.text) },
+      review: { errors: errs.length, warnings: warns.length, first: [...errs, ...warns].slice(0, lim).map(f => f.title) },
+      next: verdict === 'bestellfertig' ? 'Nichts zu tun.' : 'Einzelheiten: run_drc, check_layout, schematic_netlist, design_review.'
+    }
+  }
+  private snaps = new Map<string, { board: Board; at: number }>()
+  /** Zwischenstand merken, zurückholen, auflisten oder löschen – zum Ausprobieren ohne Risiko. */
+  snapshot(a: { action: 'save' | 'restore' | 'list' | 'delete'; name?: string }) {
+    const name = (a.name ?? 'vorher').trim() || 'vorher'
+    if (a.action === 'list') return { snapshots: [...this.snaps].map(([n, x]) => ({ name: n, seconds_ago: Math.round((Date.now() - x.at) / 1000) })) }
+    if (a.action === 'save') { if (this.snaps.size >= 20 && !this.snaps.has(name)) this.snaps.delete(this.snaps.keys().next().value!); this.snaps.set(name, { board: this.need(), at: Date.now() }); return { saved: name, count: this.snaps.size } }
+    const x = this.snaps.get(name)
+    if (!x) throw new Error(`Zwischenstand „${name}" gibt es nicht. Vorhanden: ${[...this.snaps.keys()].join(', ') || 'keiner'}`)
+    if (a.action === 'delete') { this.snaps.delete(name); return { deleted: name } }
+    this.board = x.board
+    return { restored: name, summary: this.summary() }
+  }
+
+  // ---------- Entwurfsprüfung ----------
+  designReview(a: { brief?: boolean }) {
+    const b = this.need()
+    return {
+      findings: designReview(b).map(f => ({ severity: f.severity, rule: f.rule, title: f.title, detail: f.detail, source: f.source, parts: f.refs })),
+      datasheets: datasheetParts(b).map(p => ({ ...p, hint: 'Datenblatt über die LCSC-Nummer' })),
+      ...(a.brief === false ? {} : { task: REVIEW_TASK, circuit: reviewBrief(b) })
+    }
+  }
+
+  // ---------- Regeln und Regelprüfung ----------
+  runDrc(a: { kind?: string; limit?: number }) {
+    const r = runDrc(this.need()), lim = a.limit ?? 60
+    const list = r.violations.filter(v => !a.kind || v.kind === a.kind)
+    return {
+      fab: r.fab.name, errors: r.errors, warnings: r.warnings, summary: drcSummary(r),
+      violations: list.slice(0, lim).map(v => ({ kind: v.kind as DrcKind, severity: v.severity, text: v.text, at: { x: r2(v.at.x), y: r2(v.at.y) }, ...(v.layer ? { layer: v.layer } : {}) })),
+      ...(list.length > lim ? { not_shown: list.length - lim } : {})
+    }
+  }
+  getRules() {
+    const b = this.need(), r = rulesOf(b), f = fabOf(r, b)
+    return { rules: r, fab_limits: f, profiles: FAB_PROFILES.map(p => ({ id: p.id, name: p.name })), stackup: stackupOf(b) }
+  }
+  setRules(a: { fab?: string; clearance?: number; track_width?: number; via_drill?: number; via_diameter?: number; edge?: number }) {
+    const b = this.need(), r = rulesOf(b)
+    if (a.fab && !fabById(a.fab)) throw new Error(`Fertigungsprofil ${a.fab} gibt es nicht. Vorhanden: ${FAB_PROFILES.map(p => p.id).join(', ')}`)
+    const next: DesignRules = { ...r, fab: a.fab ?? r.fab, clearance: a.clearance ?? r.clearance, trackWidth: a.track_width ?? r.trackWidth, viaDrill: a.via_drill ?? r.viaDrill, viaDia: a.via_diameter ?? r.viaDia, edge: a.edge ?? r.edge }
+    this.board = { ...b, rules: next }
+    return this.getRules().rules
+  }
+  setNetClass(a: { name: string; nets?: string[]; clearance?: number; inner_clearance?: number; track_width?: number; current?: number; via_drill?: number; via_diameter?: number; color?: string; remove?: boolean }) {
+    const b = this.need(), r = rulesOf(b), i = r.classes.findIndex(c => c.name.toUpperCase() === a.name.toUpperCase())
+    if (a.remove) { if (i < 0) throw new Error(`Netzklasse ${a.name} gibt es nicht.`); this.board = { ...b, rules: { ...r, classes: r.classes.filter((_, k) => k !== i) } }; return this.getRules().rules }
+    if (i < 0 && !a.nets?.length) throw new Error('Eine neue Netzklasse braucht Netze (nets), z. B. ["+5V", "GND"] oder Muster wie "V*".')
+    const old = i >= 0 ? r.classes[i] : { name: a.name, nets: [] }
+    const c = { ...old, nets: a.nets ?? old.nets, clearance: a.clearance ?? old.clearance, inner: a.inner_clearance ?? old.inner, trackWidth: a.track_width ?? old.trackWidth, current: a.current ?? old.current, viaDrill: a.via_drill ?? old.viaDrill, viaDia: a.via_diameter ?? old.viaDia, color: a.color === '' ? undefined : a.color?.toLowerCase() ?? old.color }
+    this.board = { ...b, rules: { ...r, classes: i >= 0 ? r.classes.map((k, x) => x === i ? c : k) : [...r.classes, c] } }
+    const known = new Set(b.nets.map(bare))
+    const unknown = c.nets.filter(n => !n.includes('*') && !known.has(bare(n)))
+    // die erste passende Klasse gilt: Netze nennen, die eine weiter oben stehende Klasse festhält
+    const nr = netRules(this.board!), pats = c.nets.filter(n => n.trim()).map(pattern)
+    const held = b.nets.filter((n, k) => k > 0 && nr[k].cls !== c.name && pats.some(re => re.test(n.replace(/^\//, '')))).map(n => `${n} (${nr[b.nets.indexOf(n)].cls})`)
+    const notes = [...(unknown.length ? ['Diese Netze gibt es auf der Platine (noch) nicht: ' + unknown.join(', ')] : []), ...(held.length ? ['Diese Netze hält eine weiter oben stehende Klasse fest: ' + held.join(', ')] : [])]
+    return { class: c, ...(notes.length ? { note: notes.join(' ') } : {}) }
+  }
+  /** Farbe eines Netzes im Layout; "" entfernt sie (dann gilt wieder die Klassenfarbe). */
+  setNetColor(a: { net: string; color: string }) {
+    const b = this.need(), i = this.net(a.net), rules = setNetColor(rulesOf(b), b.nets[i], a.color || undefined)
+    this.board = { ...b, rules }
+    const nr = netRules(this.board, rules)[i], fromClass = !!nr?.color && !ownNetColor(rules, b.nets[i])
+    return { net: b.nets[i], color: nr?.color ?? null, ...(fromClass ? { note: `Farbe aus der Netzklasse ${nr.cls}` } : {}) }
+  }
+
+  // ---------- Rechner (Logik in calc.ts; lesen nur, außer set_stackup, set_diff_pair und set_net_current) ----------
+  calcTrace(a: CalcTraceArgs) { return calcTrace(this.board, a) }
+  calcImpedance(a: CalcImpedanceArgs) { return calcImpedance(this.board, a) }
+  calcClearance(a: CalcClearanceArgs) { return calcClearance(a) }
+  calcResistors(a: CalcResistorsArgs) { return calcResistors(a) }
+  setStackup(a: SetStackupArgs) { const r = setStackupTool(this.need(), a); if (r.board) this.board = r.board; return r.out }
+  setDiffPair(a: SetDiffPairArgs) { const r = setDiffPairTool(this.need(), a); this.board = r.board; return r.out }
+  setNetCurrent(a: SetNetCurrentArgs) { const r = setNetCurrentTool(this.need(), a); this.board = r.board; return r.out }
+  setBoardSize(a: { width: number; height: number }) {
+    const b = this.need()
+    if (!isRectBoard(b)) throw new Error('Die Platine hat keinen rechteckigen Umriss – die Größe lässt sich nur bei einfachen Rechtecken setzen.')
+    this.board = setBoardRect(b, a.width, a.height)
+    return this.summary().board
+  }
+  private layer(l: string) {
+    const b = this.need(), map: Record<string, string> = { top: b.copperLayers[0], bottom: b.copperLayers[b.copperLayers.length - 1] }
+    const r = map[l.toLowerCase()] ?? l
+    if (!b.copperLayers.includes(r)) throw new Error(`Lage ${l} gibt es nicht. Möglich: top, bottom oder ${b.copperLayers.join(', ')}.`)
+    return r
+  }
+  private net(name: string) {
+    const b = this.need(), k0 = b.nets.findIndex((n, k) => k > 0 && n.toUpperCase() === name.toUpperCase())
+    // sonst ohne führendes '/': „SDA" findet das KiCad-Netz „/SDA"
+    const i = k0 > 0 ? k0 : netIndexByName(b, name) || -1
+    if (i < 0) throw new Error(`Netz ${name} gibt es auf der Platine nicht. Vorhandene Netze liefert list_nets.`)
+    return i
+  }
+  addTrack(a: { net: string; layer: string; points: { x: number; y: number }[]; width?: number }) {
+    if (a.points.length < 2) throw new Error('Eine Leiterbahn braucht mindestens zwei Punkte.')
+    const net = this.net(a.net), layer = this.layer(a.layer), w = a.width ?? 0.25
+    this.commit(addTracks(this.need(), a.points.slice(1).map((p, i) => ({ layer, a: a.points[i], b: p, w, net }))))
+    return { added_segments: a.points.length - 1, check: this.summary().layout_check }
+  }
+  addVia(a: { net: string; x: number; y: number; diameter?: number; drill?: number }) {
+    this.commit(addVia(this.need(), { at: { x: a.x, y: a.y }, d: a.diameter ?? 0.6, drill: a.drill ?? 0.3, net: this.net(a.net) }))
+    return { check: this.summary().layout_check }
+  }
+  /** Prüfpunkt an einem Netz: Vorschläge (preview) oder setzen (choice = Index aus der Vorschau, sonst der beste). */
+  addTestPoint(a: { net: string; side?: 'auto' | 'top' | 'bottom'; size?: number; near?: { x: number; y: number }; choice?: number; preview?: boolean }) {
+    const b = this.need(), net = this.net(a.net)
+    const d = a.size ?? 1
+    if (!(TP_SIZES as readonly number[]).includes(d)) throw new Error(`Größe ${d} mm gibt es nicht. Möglich: ${TP_SIZES.join(', ')} mm.`)
+    const plan = testPointPlan(b, net, { d, side: a.side ?? 'auto', near: a.near })
+    const candidates = plan.spots.map((s, i) => ({ index: i, x: r2(s.at.x), y: r2(s.at.y), side: s.side, layer: s.layer, kind: s.how === 'stub' ? 'stub' : s.how, text: s.text }))
+    if (a.preview) return { ref: plan.ref, net: plan.netName, candidates, notes: plan.notes }
+    const pick = a.choice ?? 0
+    if (!plan.spots[pick]) throw new Error(plan.spots.length ? `Vorschlag ${pick} gibt es nicht (0 bis ${plan.spots.length - 1}).` : plan.notes.join(' ') || 'Kein freier Platz für einen Prüfpunkt.')
+    const s = plan.spots[pick]
+    this.commit(applyTestPoint(b, plan, this.loadFootprint(tpLibId(d)) ?? testPointFootprint(d), pick))
+    return { ref: plan.ref, net: plan.netName, x: r2(s.at.x), y: r2(s.at.y), side: s.side, layer: s.layer, kind: s.how, text: s.text, notes: plan.notes, check: this.summary().layout_check }
+  }
+  /** Passermarken je bestückter Seite: Vorschlag (preview) oder setzen. */
+  addFiducials(a: { count?: number; preview?: boolean }) {
+    const b = this.need(), plan = fiducialPlan(b, { count: a.count ?? 3 })
+    const items = plan.items.map(i => ({ x: r2(i.at.x), y: r2(i.at.y), side: i.side, corner: i.corner }))
+    if (a.preview || !plan.items.length) return { fiducials: items, notes: plan.notes, ...(a.preview ? {} : { added: 0 }) }
+    const before = new Set(b.footprints.map(f => f.ref))
+    this.commit(applyFiducials(b, plan, this.loadFootprint(FID_LIB_ID) ?? fiducialFootprint()))
+    return { added: plan.items.length, refs: this.need().footprints.map(f => f.ref).filter(r => !before.has(r)), fiducials: items, notes: plan.notes, check: this.summary().layout_check }
+  }
+
+  // ---------- Schaltplan ----------
+  private symIndex(ref: string): number[] {
+    const s = this.sch(), i = s.symbols.map((y, k) => y.ref === ref ? k : -1).filter(k => k >= 0)
+    if (!i.length) throw new Error(`Bauteil ${ref} gibt es im Schaltplan nicht. Vorhanden: ${[...new Set(s.symbols.filter(y => !isPowerDef(s.defs[y.def])).map(y => y.ref))].sort(natural).join(', ') || '(leer)'}`)
+    return i
+  }
+  /** Freie Stelle für ein Symbol mit diesem Umriss (relativ zum Einfügepunkt), zeilenweise von links oben. */
+  private freeSpot(box: [number, number, number, number]): Vec2 {
+    const s = this.sch(), m = 10.16
+    const taken = s.symbols.map(y => symbolBox(s, y))
+    for (let y = 30.48; y < 2000; y += 5.08) for (let x = 30.48; x < 280; x += 5.08) {
+      const a = [x + box[0] - m, y + box[1] - m, x + box[2] + m, y + box[3] + m]
+      if (!taken.some(t => a[0] < t[2] && a[2] > t[0] && a[1] < t[3] && a[3] > t[1])) return snapGrid({ x, y })
+    }
+    return { x: 30.48, y: 30.48 }
+  }
+  /** Prüfpunkte und Passermarken stehen nur auf der Platine – ihren Bezeichner bekommt kein Schaltplan-Bauteil. */
+  private notBoardOnly(ref: string) {
+    if (!boardOnlyRefs(this.need()).includes(ref)) return
+    const f = this.need().footprints.find(x => x.ref === ref)
+    throw new Error(`Bezeichner ${ref} gehört ${f && isFiducial(f) ? 'einer Passermarke' : 'einem Prüfpunkt'} auf der Platine. Anderen Bezeichner wählen oder ref weglassen (wird dann frei vergeben).`)
+  }
+  schematicAddPart(a: { symbol: string; value?: string; footprint?: string; ref?: string }) {
+    const def = this.loadSymbol(a.symbol)
+    if (a.footprint && !this.loadFootprint(a.footprint)) throw new Error(`Footprint ${a.footprint} gibt es in der Bibliothek nicht. Mit search_library (kind "footprint") suchen.${grundNote()}`)
+    if (a.ref && this.sch().symbols.some(y => y.ref === a.ref)) throw new Error(`Bezeichner ${a.ref} ist schon vergeben.`)
+    if (a.ref) this.notBoardOnly(a.ref)
+    let ref = a.ref
+    for (let unit = 1; unit <= def.units; unit++) {
+      const probe: SchSymbol = { def: a.symbol, ref: '', value: '', footprint: '', at: { x: 0, y: 0 }, rot: 0, mirror: false, unit }
+      const at = this.freeSpot(symbolBox({ ...emptySchematic(), defs: { [a.symbol]: def } }, probe))
+      const s = addSymbol(this.sch(), a.symbol, def, at, { unit, ref, value: a.value, footprint: a.footprint, taken: boardOnlyRefs(this.need()) })
+      ref = s.symbols[s.symbols.length - 1].ref
+      this.setSch(s)
+    }
+    const y = this.sch().symbols.find(q => q.ref === ref)!
+    return {
+      ref, value: y.value, footprint: y.footprint || null, ...(y.footprint ? {} : { note: 'Noch kein Footprint – mit schematic_set_part zuweisen, sonst kann das Bauteil nicht auf die Platine.' }),
+      pins: [...def.pins].sort((p, q) => natural(p.num, q.num)).map(p => ({ number: p.num, name: p.name === '~' ? '' : p.name, type: p.type }))
+    }
+  }
+  /** Pin „R1.2" → Punkt auf dem Blatt und Richtung vom Körper weg. */
+  private pin(spec: string): { ref: string; num: string; at: Vec2; dir: Vec2 } {
+    const m = /^(.+)[.:]([^.:]+)$/.exec(spec.trim())
+    if (!m) throw new Error(`Pin-Angabe "${spec}" nicht verstanden. Form: "R1.2" (Bezeichner.Pinnummer).`)
+    const s = this.sch()
+    for (const i of this.symIndex(m[1])) {
+      const y = s.symbols[i], q = symbolPins(s, y).find(p => p.pin.num === m[2])
+      if (!q) continue
+      const e = toSheet(y, pinEnd(q.pin)), dx = Math.sign(Math.round((q.at.x - e.x) * 100)), dy = Math.sign(Math.round((q.at.y - e.y) * 100))
+      return { ref: m[1], num: m[2], at: q.at, dir: dx || dy ? { x: dx, y: dy } : { x: 0, y: -1 } }
+    }
+    const def = s.defs[s.symbols[this.symIndex(m[1])[0]].def]
+    throw new Error(`${m[1]} hat keinen Pin ${m[2]}. Pins: ${def.pins.map(p => p.num + (p.name && p.name !== '~' ? '=' + p.name : '')).join(', ')}`)
+  }
+  /** Stichleitungen, Netznamen und Versorgungssymbole an diesem Pin (so wie schematic_connect sie anlegt). */
+  private stubs(at: Vec2): SchPick[] {
+    const s = this.sch(), eq = (a: Vec2, b: Vec2) => Math.abs(a.x - b.x) < 0.02 && Math.abs(a.y - b.y) < 0.02
+    const pts = [at], picks: SchPick[] = []
+    s.wires.forEach((w, i) => { if (eq(w.a, at)) { picks.push({ k: 'wire', i }); pts.push(w.b) } else if (eq(w.b, at)) { picks.push({ k: 'wire', i }); pts.push(w.a) } })
+    s.labels.forEach((l, i) => { if (pts.some(p => eq(p, l.at))) picks.push({ k: 'label', i }) })
+    s.symbols.forEach((y, i) => { if (isPowerDef(s.defs[y.def]) && pts.some(p => eq(p, y.at))) picks.push({ k: 'sym', i }) })
+    return picks
+  }
+  schematicConnect(a: { net?: string; pins: string[] }) {
+    if (!a.pins.length) throw new Error('Mindestens ein Pin ist nötig.')
+    const pins = a.pins.map(p => this.pin(p))
+    const before = buildNetlist(this.sch())
+    const existing = [...new Set(pins.map(p => before.pinNet.get(p.ref + ':' + p.num)).filter(Boolean))] as string[]
+    const name = (a.net ?? existing.find(n => !n.startsWith('Net-(')) ?? `N_${pins[0].ref}_${pins[0].num}`).trim()
+    if (!name) throw new Error('Der Netzname darf nicht leer sein.')
+    const skipped: string[] = []
+    for (const p of pins) {
+      const cur = before.pinNet.get(p.ref + ':' + p.num)
+      if (cur && cur.toUpperCase() === name.toUpperCase()) { skipped.push(`${p.ref}.${p.num} (schon an ${name})`); continue }
+      if (cur && !cur.startsWith('Net-(')) throw new Error(`${p.ref}.${p.num} hängt schon am Netz ${cur}. Erst mit schematic_disconnect lösen – oder ist wirklich gemeint, ${cur} und ${name} zu verbinden? Dann denselben Netznamen verwenden.`)
+      const end = { x: r2(p.at.x + p.dir.x * 2.54), y: r2(p.at.y + p.dir.y * 2.54) }
+      let s = addWires(this.sch(), [p.at, end])
+      if (POWER_NET.test(name)) {
+        // Symbol so drehen, dass es vom Pin weg zeigt (Masse zeigt von Haus aus nach unten, Versorgung nach oben)
+        let n = powerKey(name) === 'power:GND' ? { x: 0, y: 1 } : { x: 0, y: -1 }, rot = 0
+        while ((n.x !== p.dir.x || n.y !== p.dir.y) && rot < 360) { n = { x: n.y, y: -n.x }; rot += 90 }
+        s = addPower(s, name, end, rot % 360)
+      } else s = addLabel(s, end, name)
+      this.setSch(s)
+    }
+    const nl = buildNetlist(this.sch()), net = nl.nets.find(n => n.name.toUpperCase() === name.toUpperCase())
+    return { net: name, pins: net?.pins.map(p => p.ref + '.' + p.num) ?? [], ...(skipped.length ? { unchanged: skipped } : {}) }
+  }
+  schematicDisconnect(a: { pins: string[] }) {
+    let n = 0
+    for (const spec of a.pins) { const picks = this.stubs(this.pin(spec).at); n += picks.length; this.setSch(removeSchItems(this.sch(), picks)) }
+    return { removed_items: n, nets: this.schematicNetlist().nets }
+  }
+  schematicMarkUnconnected(a: { pins: string[] }) {
+    for (const spec of a.pins) { const p = this.pin(spec), s = this.sch(); if (!s.nc.some(q => Math.abs(q.x - p.at.x) < 0.02 && Math.abs(q.y - p.at.y) < 0.02)) this.setSch(toggleNc(s, p.at)) }
+    return { marked: a.pins, warnings: buildNetlist(this.sch()).issues.length }
+  }
+  schematicSetPart(a: { ref: string; value?: string; footprint?: string; new_ref?: string }) {
+    // Bauteil nur auf der Platine (z. B. eingelesene KiCad-Platine ohne Schaltplan): Wert/Footprint dort ändern
+    if (!a.new_ref && !this.sch().symbols.some(y => y.ref === a.ref) && this.board?.footprints.some(f => f.ref === a.ref))
+      return { ...this.setPartFields({ refs: [a.ref], ...(a.value !== undefined ? { value: a.value } : {}), ...(a.footprint !== undefined ? { footprint: a.footprint } : {}) }), note: `${a.ref} steht nur auf der Platine – dort geändert.` }
+    const idx = this.symIndex(a.ref)
+    if (a.footprint && !this.loadFootprint(a.footprint)) throw new Error(`Footprint ${a.footprint} gibt es in der Bibliothek nicht. Mit search_library (kind "footprint") suchen.${grundNote()}`)
+    if (a.new_ref && a.new_ref !== a.ref && this.sch().symbols.some(y => y.ref === a.new_ref)) throw new Error(`Bezeichner ${a.new_ref} ist schon vergeben.`)
+    if (a.new_ref && a.new_ref !== a.ref) this.notBoardOnly(a.new_ref)
+    let s = this.sch()
+    for (const i of idx) s = patchSymbol(s, i, { ...(a.value !== undefined ? { value: a.value } : {}), ...(a.footprint !== undefined ? { footprint: a.footprint } : {}) })
+    if (a.new_ref) s = renameSymbol(s, idx[0], a.new_ref)
+    this.setSch(s)
+    const y = s.symbols[idx[0]]
+    return { ref: y.ref, value: y.value, footprint: y.footprint || null }
+  }
+  // ---------- Bauteiltabelle ----------
+  /** Alle Bauteile aus Schaltplan und Platine mit ihren Feldern – wie die Bauteiltabelle der App. */
+  partsTable(a: { group?: boolean }) {
+    const rows = partRows(this.need()), groups = groupRows(rows)
+    const flag = (r: PartRow, k: FieldKey) => k === 'dnp' ? { schematic: r.sch.dnp === '1', board: r.pcb.dnp === '1' } : { schematic: r.sch[k] ?? '', board: r.pcb[k] ?? '' }
+    // Positionen wie die Stückliste; ohne LCSC-Nummer wie die Bestellampel (SMD auf der Platine, Nummer am Footprint fehlt)
+    const head = { count: rows.length, positions: positionCount(rows), dnp: rows.filter(r => r.dnp).map(r => r.ref), smd_without_lcsc: rows.filter(r => r.kind === 'smd' && !r.pcb.lcsc).map(r => r.ref) }
+    const side = (r: PartRow) => Object.fromEntries((Object.entries(r.oneSided) as [FieldKey, 'sch' | 'pcb'][]).map(([k, s]) => [k.startsWith('prop:') ? k.slice(5) : k, s === 'sch' ? 'only_schematic' : 'only_board']))
+    if (a.group) return {
+      ...head, groups: groups.map(g => {
+        const r = g.rows[0]
+        return { refs: g.refs, count: g.refs.length, value: r.value, footprint: r.footprint || null, ...(r.lcsc ? { lcsc: r.lcsc } : {}), ...(r.mpn ? { mpn: r.mpn } : {}), ...(r.dnp ? { dnp: true } : {}), ...(g.mixed.length ? { mixed: g.mixed.map(fieldLabel) } : {}) }
+      })
+    }
+    return {
+      ...head, parts: rows.map(r => ({
+        ref: r.ref, value: r.value, footprint: r.footprint || null, ...(r.lcsc ? { lcsc: r.lcsc } : {}), ...(r.mpn ? { mpn: r.mpn } : {}), ...(r.manufacturer ? { manufacturer: r.manufacturer } : {}),
+        ...(r.dnp ? { dnp: true } : {}), ...(Object.keys(r.props).length ? { fields: r.props } : {}),
+        ...(r.inSch ? {} : { only_on_board: true }), ...(r.onBoard ? {} : { only_in_schematic: true }), ...(r.dupRef ? { duplicate_ref: true } : {}),
+        ...(r.conflicts.length ? { schematic_differs_from_board: Object.fromEntries(r.conflicts.map(k => [k.startsWith('prop:') ? k.slice(5) : k, flag(r, k)])) } : {}),
+        ...(Object.keys(r.oneSided).length ? { one_sided: side(r) } : {})
+      }))
+    }
+  }
+  /** Felder vieler Bauteile auf einmal setzen – Schaltplan und Platine zugleich, ein Schritt. */
+  setPartFields(a: { refs: string[]; value?: string; footprint?: string; lcsc?: string; mpn?: string; manufacturer?: string; dnp?: boolean; fields?: Record<string, string>; preview?: boolean }) {
+    const b = this.need()
+    const known = new Set(partRows(b).map(r => r.ref)), unknown = a.refs.filter(r => !known.has(r.trim()))
+    if (unknown.length) throw new Error(`${unknown.join(', ')} gibt es weder im Schaltplan noch auf der Platine. Vorhandene Bezeichner liefert parts_table.`)
+    const edits: FieldEdit[] = []
+    const add = (field: FieldKey, value: string | boolean | undefined) => { if (value !== undefined) edits.push({ refs: a.refs, field, value }) }
+    add('value', a.value); add('footprint', a.footprint); add('lcsc', a.lcsc); add('mpn', a.mpn); add('manufacturer', a.manufacturer); add('dnp', a.dnp)
+    for (const [k, v] of Object.entries(a.fields ?? {})) add(`prop:${k}`, v)
+    if (!edits.length) throw new Error('Nichts zu setzen – value, footprint, lcsc, mpn, manufacturer, dnp oder fields angeben.')
+    const fps = new Map<string, Footprint>()
+    const id = a.footprint?.trim()
+    if (id) {
+      const f = this.loadFootprint(id)
+      if (!f) throw new Error(`Footprint ${id} gibt es in der KiCad-Bibliothek nicht – LCSC- und eigene Footprints lassen sich nur in der Bauteiltabelle der App tauschen. Mit search_library (kind "footprint") suchen.${grundNote()}`)
+      fps.set(id, f)
+    }
+    const plan = planFieldEdits(b, edits, fps)
+    if (plan.invalid.length) throw new Error([...new Set(plan.invalid.map(i => i.why))].join('; ') + '.')
+    const out = {
+      summary: planLines(plan), changes: plan.changes.map(changeText),
+      completed_on_other_side: plan.heals.map(h => `${h.ref}: ${fieldLabel(h.field)} ${h.side === 'sch' ? 'im Schaltplan' : 'auf der Platine'}`),
+      ...(plan.swaps.length ? { footprint_swaps: plan.swaps.map(w => ({ ref: w.ref, from: w.from, to: w.to, tracks_attached: w.tracks, ...(w.padsWithoutNet.length ? { pads_without_net: w.padsWithoutNet } : {}) })) } : {})
+    }
+    if (a.preview) return { preview: true, ...out }
+    const r = applyFieldEdits(b, plan, fps)
+    if (plan.swaps.length) this.commit(r.board); else this.board = r.board
+    return { applied: r.applied, ...out, ...(r.notes.length ? { notes: r.notes } : {}), ...(plan.swaps.some(w => w.tracks) ? { hint: 'An getauschten Bauformen hängen Leiterbahnen – mit check_layout bzw. run_drc prüfen.' } : {}) }
+  }
+  schematicRemovePart(a: { ref: string }) {
+    const s0 = this.sch()
+    const picks: SchPick[] = []
+    for (const i of this.symIndex(a.ref)) { picks.push({ k: 'sym', i }); for (const p of symbolPins(s0, s0.symbols[i])) picks.push(...this.stubs(p.at)) }
+    const uniq = picks.filter((p, i) => picks.findIndex(q => q.k === p.k && q.i === p.i) === i)
+    this.setSch(removeSchItems(s0, uniq))
+    return { removed: a.ref, note: this.board!.footprints.some(f => f.ref === a.ref) ? `${a.ref} liegt weiterhin auf der Platine – dort bleibt es, bis es im Layout gelöscht wird.` : undefined }
+  }
+  schematicNetlist() {
+    const nl = buildNetlist(this.sch())
+    return {
+      parts: nl.parts.map(p => ({ ref: p.ref, value: p.value, symbol: p.def, footprint: p.footprint || null })),
+      nets: nl.nets.filter(n => n.pins.length > 1 || n.named).map(n => ({ name: n.name, pins: n.pins.map(p => p.ref + '.' + p.num + (p.name && p.name !== '~' ? `(${p.name})` : '')) })),
+      issues: nl.issues.map(i => ({ level: i.level, text: i.text }))
+    }
+  }
+  syncToBoard() {
+    const b = this.need(), nl = buildNetlist(this.sch())
+    if (!nl.parts.length) throw new Error('Der Schaltplan ist leer – erst mit schematic_add_part Bauteile anlegen.')
+    const fps = new Map<string, Footprint>()
+    for (const p of nl.parts) if (p.footprint && !fps.has(p.footprint) && !b.footprints.some(f => f.ref === p.ref)) { const f = this.loadFootprint(p.footprint); if (f) fps.set(p.footprint, f) }
+    const r = syncToBoard(b, nl, fps)
+    this.commit(r.board)
+    return {
+      placed: r.placed, pads_changed: r.padsChanged, missing_footprint: r.missing, pins_without_pad: r.noPad, only_on_board: r.extra.length, different_footprint_on_board: r.otherFootprint,
+      ...(r.placed.length ? { note: 'Neue Bauteile liegen rechts neben der Platine (outside_board). Mit move_component an ihren Platz setzen.' } : {}),
+      check: this.summary().layout_check
+    }
+  }
+  // ---------- Bausteine und automatisches Verlegen ----------
+  listBlocks() {
+    return BLOCKS.map(b => ({ id: b.id, title: b.title, description: b.descr, parts: b.parts.length, ports: blockPorts(b).map(n => ({ net: n.name, kind: n.kind, ...(n.descr ? { purpose: n.descr } : {}) })), notes: b.notes }))
+  }
+  renumberRefs(a: { order?: 'rows' | 'columns'; preview?: boolean }) {
+    const plan = renumberPlan(this.sch(), { order: a.order ?? 'rows' })
+    if (!a.preview && plan.changes.length) this.board = applyRenumber({ ...this.need(), schematic: this.sch() }, plan)
+    return { parts: plan.parts, changed: plan.changes.length, applied: !a.preview && plan.changes.length > 0, changes: plan.changes.map(c => `${c.from} → ${c.to}`) }
+  }
+  placeBlock(a: { id: string; rename?: Record<string, string> }) {
+    this.need()
+    const blk = blockById(a.id)
+    if (!blk) throw new Error(`Baustein ${a.id} gibt es nicht. Vorhandene Kennungen liefert list_blocks.`)
+    const defs = new Map(blockSymbols(blk).map(id => [id, this.loadSymbol(id)] as const))
+    const r = insertBlock(this.sch(), blk, defs, a.rename ?? {})
+    this.setSch(r.sch)
+    return { block: blk.title, parts: r.refs, nets: r.nets, notes: blk.notes, next: 'Mit sync_to_board auf die Platine übernehmen.' }
+  }
+  /** Alle offenen Verbindungen verlegen – wie „Alle verlegen" in der App. */
+  routeAll(a: { nets?: string[]; passes?: number }) {
+    const b = this.need(), nr = netRules(b), rules = rulesOf(b)
+    const ids = a.nets?.map(n => this.net(n))
+    const outside = b.footprints.filter(f => f.ref && (f.at.x < b.bbox.minX || f.at.x > b.bbox.maxX || f.at.y < b.bbox.minY || f.at.y > b.bbox.maxY)).map(f => f.ref)
+    if (outside.length) throw new Error(`Diese Bauteile liegen noch neben der Platine: ${outside.slice(0, 20).join(', ')}. Erst mit move_component setzen, dann verlegen.`)
+    const before = checkLayout(b).airwires.length
+    const r = routeAll(b, { width: n => nr[n]?.trackWidth ?? rules.trackWidth, via: { d: rules.viaDia, drill: rules.viaDrill }, nets: ids, passes: a.passes ?? 3 })
+    this.commit(r.board)
+    const left = checkLayout(this.need()).airwires
+    return { open_before: before, open_after: left.length, passes: r.passes, pads_connected_to_planes: r.fanout, seconds: r2(r.ms / 1000), still_open: [...new Set(left.map(w => this.netName(w.net)))].slice(0, 30) }
+  }
+  /** Legt ein Netz auf der Platine an (für Leiterbahnen ohne Schaltplan). */
+  addBoardNet(a: { name: string }) { const r = addNet(this.need(), a.name); this.board = r.board; return { net: this.netName(r.net) } }
+
+  // ---------- Autonomer Entwurf (Stufe 4) ----------
+  // Das Sprachmodell versteht den Auftrag und begründet; Schaltung, Platzierung, Routing und Bewertung macht geprüfter Code.
+  plan: DesignPlan | null = null
+  /** In suggest_design gewählte Ergänzungen je Wunsch (summary) – plan_design stellt sie nicht in Frage. */
+  private chosen = new Map<string, Set<string>>()
+  /** Schlüssel des Wunsches – so, wie requirements den Satz zurückbringen (gekürzt auf 500 Zeichen). */
+  private wishKey = (r: Requirements) => r.summary.trim().slice(0, 500)
+  /** Anforderungen aus Text und/oder Objekt: Objekt geht vor, der Stichwort-Parser füllt den Rest. */
+  requirementsOf(a: { text?: string; requirements?: unknown }): { req: Requirements; known: string[] } {
+    const parsed = parseRequirements(String(a.text ?? (a.requirements as { summary?: string } | undefined)?.summary ?? ''))
+    if (!a.requirements) return parsed
+    const req = coerceRequirements(a.requirements, parsed.req)
+    return { req, known: [...new Set([...parsed.known, ...Object.keys(a.requirements as object)])] }
+  }
+  /**
+   * Mitdenken: passende Ergänzungen mit Begründung, Mehrwert und Mehrkosten; mit pick/drop gleich übernehmen. pick nennt, was
+   * dazukommen soll – ausdrücklich Gewünschtes (asked) bleibt von selbst, weg kommt es nur über drop.
+   */
+  suggestDesign(a: { text?: string; requirements?: unknown; pick?: string[]; drop?: string[] }) {
+    if (!a.text && !a.requirements) throw new Error('Was soll die Platine können? text oder requirements angeben.')
+    const { req } = this.requirementsOf(a)
+    const res = suggest(req, String(a.text ?? req.summary))
+    const list = res.list.map(s => ({ id: s.id, title: s.title, group: s.group, recommended: s.recommended, asked: !!s.asked, buildable: s.kind !== 'hint', ...(s.requires ? { requires: s.requires } : {}), why: s.why, value: s.value, skip: s.skip, cost: fmtCost(s.cost), cost_detail: s.cost.detail }))
+    if (!a.pick && !a.drop) return { suggestions: list, next: 'Dem Nutzer mit ask_user anbieten (Mehrwert und Mehrkosten nennen; die Kosten lassen sich addieren, requires kommt mit), dann suggest_design mit pick (neu gewählte ids) und drop (abgewählte, auch ausdrücklich gewünschte) aufrufen – das liefert die ergänzten Anforderungen für plan_design/build_design.' }
+    const known = new Set(res.list.map(s => s.id)), want = (a.pick ?? []).map(String), drop = (a.drop ?? []).map(String)
+    const pick = resolvePick(res.list, want, drop), out = applySuggestions(req, res.list, pick)
+    // die Wahl des Nutzers merken (je Wunsch): plan_design stellt sie nicht erneut in Frage (questioned_extras). Was hier zur
+    // Wahl stand und nicht gewählt ist, gilt nicht mehr als gewählt.
+    const key = this.wishKey(out)
+    this.chosen.set(key, new Set([...(this.chosen.get(key) ?? [])].filter(id => !known.has(id)).concat(pick)))
+    // was sich gegenüber den Anforderungen ändert – damit nichts still verschwindet
+    const has = (r: typeof req, id: string) => !!(r.extras as string[] | undefined)?.includes(id) || (r.features as string[]).includes(id) || !!r.todo?.some(t => t.split(' ')[0] === id)
+    const named = (ids: string[]) => ids.map(id => `${id} (${res.list.find(s => s.id === id)?.title ?? id})`)
+    return {
+      requirements: out,
+      picked: pick,
+      added: named(res.list.filter(s => !has(req, s.id) && has(out, s.id)).map(s => s.id)),
+      removed: named(res.list.filter(s => has(req, s.id) && !has(out, s.id)).map(s => s.id)),
+      kept_asked: res.list.filter(s => s.asked && pick.includes(s.id)).map(s => s.id),
+      ...([...want, ...drop].some(id => !known.has(id)) ? { unknown_ids: [...want, ...drop].filter(id => !known.has(id)) } : {}),
+      next: 'plan_design mit diesen requirements aufrufen.'
+    }
+  }
+  planDesign(a: { text?: string; requirements?: unknown }) {
+    if (!a.text && !a.requirements) throw new Error('Was soll die Platine können? text (in Worten) oder requirements angeben.')
+    const { req, known } = this.requirementsOf(a)
+    const plan = this.plan = planDesign(req)
+    const sug = suggest(req, String(a.text ?? req.summary)).list
+    // steht in den Anforderungen, gilt aber nicht als gewünscht (z. B. der einfache Vorverstärker aus „LNA" bei 1 GHz) –
+    // build_design würde es bauen; vorher klären, suggest_design mit drop nimmt es heraus. Nur auf dem Weg vom Text
+    // (plan_design → build_design ohne suggest_design): requirements allein kommen aus suggest_design und enthalten schon die
+    // Wahl des Nutzers; was er dort gewählt hat, bleibt auch neben text unbeanstandet.
+    const has = (id: string) => !!(req.extras as string[] | undefined)?.includes(id) || (req.features as string[]).includes(id)
+    const chosen = this.chosen.get(this.wishKey(req))
+    const questioned = !a.text ? [] : sug.filter(s => !s.asked && s.kind !== 'hint' && has(s.id) && !chosen?.has(s.id)).map(s => ({ id: s.id, title: s.title, why: s.why }))
+    return {
+      requirements: req,
+      open_questions: openQuestions(req, known),
+      problems: validateRequirements(req),
+      blocking: plan.blocking ?? [],
+      blocks: plan.blocks.map(b => ({ id: b.block.id, title: b.block.title, rename: b.rename, why: b.why })),
+      gpio: plan.gpio,
+      decisions: plan.decisions.map(decisionText),
+      board: plan.board, net_currents: plan.netCurrents, warnings: plan.warnings,
+      suggestions: sug.filter(s => !s.asked).map(s => ({ id: s.id, title: s.title, recommended: s.recommended, ...(s.requires ? { requires: s.requires } : {}), why: s.why, cost: fmtCost(s.cost) })),
+      // schon gewünscht (bleibt bei suggest_design mit pick erhalten, außer es steht in drop)
+      asked_extras: sug.filter(s => s.asked).map(s => s.id),
+      ...(questioned.length ? { questioned_extras: questioned } : {}),
+      next: (questioned.length ? `Achtung: ${questioned.map(q => q.id).join(', ')} steht in den Anforderungen, passt aber nicht zum Wunsch (questioned_extras) – vor build_design mit dem Nutzer klären und mit suggest_design (drop) herausnehmen. ` : '') + 'Offene Fragen mit ask_user klären; passende Ergänzungen (suggestions, Details mit suggest_design) mit Mehrwert und Mehrkosten anbieten; die Auswahl mit suggest_design (pick = neu gewählte, drop = abgewählte) übernehmen, dann plan_design mit den gelieferten requirements und build_design.'
+    }
+  }
+  /** Ganzen Entwurf aufbauen: neues Projekt, Schaltplan aus Bausteinen, Platine, Platzierung, Masseflächen, Netzklassen für Ströme. */
+  buildDesign(a: { text?: string; requirements?: unknown; route?: boolean }) {
+    const plan = a.text || a.requirements ? planDesign(this.requirementsOf(a).req) : this.plan
+    if (!plan) throw new Error('Kein Plan – erst plan_design aufrufen oder text/requirements angeben.')
+    if (plan.blocking?.length) throw new Error('Der Plan hat offene Probleme, die eine Entscheidung brauchen: ' + plan.blocking.join(' | '))
+    this.plan = plan
+    this.newProject({ name: plan.req.name || 'Entwurf', width: plan.board.w, height: plan.board.h, layers: plan.board.layers })
+    const defs = new Map(planSymbols(plan).map(id => [id, this.loadSymbol(id)] as const))
+    const built = buildFromPlan(this.sch(), plan, defs)
+    this.setSch(built.sch)
+    const errors = built.issues.filter(i => i.level === 'error')
+    if (errors.length) throw new Error('Schaltplan fehlerhaft: ' + errors.slice(0, 5).map(i => i.text).join(' | '))
+    const sync = this.syncToBoard()
+    if (sync.missing_footprint.length) throw new Error('Footprints fehlen in der Bibliothek: ' + sync.missing_footprint.map(m => `${m.ref} (${m.footprint})`).join(', '))
+    // 4 Lagen und ein Netz, das eine sehr breite Bahn bräuchte (z. B. 4,5 A Eingang → 2,4 mm): es bekommt die zweite
+    // Innenlage als Fläche, statt als schmale Bahn zu enden. GND bleibt auf In1.Cu direkt unter den Signalen.
+    const four = this.need().copperLayers.length >= 4
+    const heavy = four ? Object.entries(plan.netCurrents).filter(([n, a]) => bare(n) !== 'GND' && this.need().nets.some(x => bare(x) === bare(n)) && ipc2221Width(a, 0.035) > 1)
+      .sort((x, y) => y[1] - x[1])[0]?.[0] : undefined
+    this.netClassesFor(plan, heavy)
+    const placed = this.autoPlace({})
+    // 4 Lagen: GND auf beiden Innenlagen, Signale außen – jede Signallage hat eine Bezugsfläche direkt daneben (EMV)
+    const ground = this.need().nets.find(n => bare(n) === 'GND'), power = heavy && this.need().nets.find(n => bare(n) === bare(heavy))
+    if (ground) this.board = addPlanes(this.need(), four ? [{ layer: 'In1.Cu', net: ground }, { layer: 'In2.Cu', net: power || ground }] : [{ layer: 'B.Cu', net: ground }, { layer: 'F.Cu', net: ground }])
+    const routed = a.route === false ? null : this.routeAll({})
+    return {
+      name: this.need().name, parts: this.need().footprints.filter(f => f.ref).length,
+      blocks: plan.blocks.map(b => b.block.title), schematic_warnings: built.issues.filter(i => i.level !== 'error').map(i => i.text),
+      board: { width: placed.width, height: placed.height, layers: this.need().copperLayers.length }, edges: placed.edges,
+      ...(routed ? { routing: { open_after: routed.open_after, still_open: routed.still_open, seconds: routed.seconds } } : {}),
+      next: 'score_design zeigt, wie gut der Entwurf ist und was fehlt.'
+    }
+  }
+  /** Netzklassen aus den Strömen des Plans: Breite nach IPC-2221 (10 K Erwärmung, 35 µm außen), mindestens 0,25 mm. */
+  private netClassesFor(plan: DesignPlan, plane?: string) {
+    const by = new Map<number, string[]>()
+    const have = new Set(this.need().nets.map(bare))
+    for (const [net, amps] of Object.entries(plan.netCurrents)) {
+      // GND bekommt eine Fläche (2 Lagen: beide Seiten, 4 Lagen: Innenlagen) – der Strom fließt dort, die kurzen
+      // Anbindungen der Pads an die Fläche brauchen keine Strombreite
+      if (amps < 0.3 || !have.has(bare(net)) || bare(net) === 'GND' || (plane && bare(net) === bare(plane))) continue
+      const step = Math.ceil(amps * 2) / 2
+      by.set(step, [...(by.get(step) ?? []), net])
+    }
+    for (const [amps, nets] of [...by].sort((x, y) => y[0] - x[0])) {
+      // Untergrenze 0,25 mm: so schmal darf auch der Rest eines Leistungsnetzes werden, ohne gegen die Klasse zu verstoßen
+      const w = Math.max(0.25, Math.ceil(ipc2221Width(amps, 0.035) * 20) / 20)
+      this.setNetClass({ name: `Strom ${String(amps).replace('.', ',')} A`, nets, track_width: w, current: amps })
+    }
+  }
+  /** Bauteile automatisch platzieren: Gruppen der Bausteine bleiben zusammen, Steckverbinder an die Kante, Platine passend. */
+  autoPlace(a: { gap?: number; margin?: number; fit?: boolean; seed?: number; aspect?: number; keep_routes?: boolean }) {
+    let b = this.need()
+    if (!a.keep_routes && (b.tracks.length || b.vias.length)) b = { ...b, tracks: [], vias: [], edited: true }
+    const r = autoPlace(b, { gap: a.gap, margin: a.margin, fit: a.fit ?? true, seed: a.seed, aspect: a.aspect })
+    this.commit(r.board)
+    return { width: r2(r.w), height: r2(r.h), groups: r.groups.length, edges: r.groups.filter(g => g.edge).map(g => `${g.refs[0]}: ${g.edge}`), outside: r.outside, ...(a.keep_routes ? {} : { note: 'Vorhandene Leiterbahnen wurden entfernt – danach route_all.' }) }
+  }
+  /** Kupferfläche über die ganze Platine auf einer Lage (z. B. GND unten). */
+  addPour(a: { layer: string; net: string }) {
+    const b = this.need(), layer = /^top$/i.test(a.layer) ? 'F.Cu' : /^bottom$/i.test(a.layer) ? 'B.Cu' : a.layer
+    if (!b.copperLayers.includes(layer)) throw new Error(`Kupferlage ${a.layer} gibt es nicht. Vorhanden: ${b.copperLayers.join(', ')}`)
+    const net = b.nets.find(n => bare(n) === bare(a.net))
+    if (!net) throw new Error(`Netz ${a.net} gibt es auf der Platine nicht.`)
+    this.board = addPlanes(b, [{ layer, net }])
+    return { added: `${layer}: ${net}`, pours: (this.board.pours ?? []).length, hint: 'Vor route_all anlegen, damit die Pads dieses Netzes an die Fläche angebunden werden.' }
+  }
+  /** Gesamtbewertung 0–100 mit harten Sperren und den wichtigsten Verbesserungen. */
+  scoreDesign(a: { qty?: number }) {
+    const s = scoreDesign(this.need(), { qty: a.qty ?? this.plan?.req.qty })
+    return { score: s.score, grade: s.grade, gates: s.gates, parts: s.parts.map(p => ({ part: p.label, points: p.points, max: p.max, detail: p.detail })), hints: s.hints, facts: s.facts }
+  }
+  /** Fertigungsdaten (Gerber, Bohrdaten, IPC-356, Stückliste, Bestückungsliste) als ZIP in einen Ordner, dazu Projekt und Bericht. */
+  async exportFab(a: { folder?: string; qty?: number; report?: string }) {
+    const b = this.need(), safe = (b.name || 'Entwurf').replace(/[^\w.-]+/g, '_')
+    const day = new Date().toISOString().slice(0, 10)
+    const dir = resolve(a.folder ?? join(homedir(), 'Documents', 'BoardLab', `${safe}-${day}`))
+    const pkg = await fabPackage(b, { qty: a.qty ?? this.plan?.req.qty })
+    mkdirSync(dir, { recursive: true })
+    const zip = join(dir, `${safe}_Fertigung.zip`), proj = join(dir, `${safe}.boardlab`)
+    writeFileSync(zip, pkg.zip)
+    writeFileSync(proj, saveProject(pkg.board ?? b))
+    if (a.report) writeFileSync(join(dir, 'Bericht.md'), a.report)
+    return {
+      ok: pkg.ok, folder: dir, zip, project: proj, files: pkg.files.length, blockers: pkg.blockers,
+      checks_failed: pkg.checks.filter(c => !c.ok).map(c => `${c.file}: ${c.detail}`),
+      order: { level: pkg.order.level, items: pkg.order.items.filter(i => i.level !== 'ok').slice(0, 8).map(i => `${i.title}: ${i.detail}`) },
+      price_usd: { boards: pkg.price.board.usd, assembly: pkg.price.assembly?.usd ?? null, qty: pkg.price.qty }
+    }
+  }
+}

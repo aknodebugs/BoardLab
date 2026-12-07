@@ -1,0 +1,233 @@
+// Dateizugriff: in Electron über den Hauptprozess, im Browser über Datei-Dialog/Download.
+import type { UpdateSettings, UpdateStatus } from '../../update/types'
+import type { Suggestion } from '../../core/design/suggest'
+import { docTracker } from '../../assistant/entwurf'
+/** Automatische Sicherung: der letzte ungespeicherte Stand eines Projekts */
+export interface Backup { name: string; time: number; text: string }
+interface Api {
+  openBoard(): Promise<{ name: string; path: string; bytes: Uint8Array } | null>
+  saveFile(name: string, content: string, isDataUrl?: boolean): Promise<boolean>
+  initialBoard?(): Promise<{ name: string; path: string; bytes: Uint8Array } | null>
+  openDatasheet?(code: string): Promise<string>
+  libraryInfo?(): Promise<LibraryInfo>
+  chooseLibrary?(): Promise<LibraryInfo | null>
+  backup?: { write(name: string, text: string): Promise<void>; read(): Promise<Backup | null>; clear(): Promise<void> }
+  chat?: ChatApi
+  live?: { onRequest(cb: (req: LiveRequest) => void): () => void; reply(id: number, payload: unknown): void }
+  update?: UpdateApi
+}
+/** Update von GitHub (nur in der Desktop-Anwendung) */
+export interface UpdateApi {
+  status(): Promise<UpdateStatus>
+  check(): Promise<UpdateStatus>
+  start(when: 'now' | 'quit'): Promise<UpdateStatus>
+  cancel(): Promise<UpdateStatus>
+  skip(version: string): Promise<UpdateStatus>
+  unskip(): Promise<UpdateStatus>
+  install(): Promise<UpdateStatus>
+  seen(): Promise<UpdateStatus>
+  runInstaller(): Promise<string>
+  settings(): Promise<UpdateSettings>
+  setSettings(p: { auto?: boolean; prerelease?: boolean; token?: string | null }): Promise<{ settings: UpdateSettings; error?: string }>
+  onChange(cb: (s: UpdateStatus) => void): () => void
+  onFlush(cb: () => Promise<'saved' | 'clean' | 'failed'>): () => void
+}
+/** Stand von Claude Code auf diesem Rechner */
+export interface LocalModelInfo { server: string; name: string; label: string; size?: number; params?: string; tools?: boolean }
+/** Lokaler Modellserver (Ollama, LM Studio, llama.cpp, Jan …), der gerade antwortet */
+export interface LocalServerInfo { id: string; name: string; base: string; models: LocalModelInfo[] }
+export interface ChatStatus { found: boolean; path?: string; loggedIn?: boolean; subscription?: boolean; method?: string; plan?: string; error?: string; local?: LocalServerInfo[] }
+export type ChatEvent =
+  | { type: 'start'; session: string; model: string }
+  | { type: 'text'; text: string }
+  | { type: 'tool'; id: string; name: string; input: unknown }
+  | { type: 'tool_result'; id: string; ok: boolean; text: string }
+  | { type: 'done'; ok: boolean; text: string; session?: string; turns?: number; seconds?: number }
+  | { type: 'error'; text: string; login?: boolean }
+  | { type: 'ask'; id: string; question: string; options: string[] }
+/** Rechner und Empfehlung für die lokale KI (aus src/assistant/hardware.ts) */
+export interface LocalInfo {
+  hw: { os: string; cpu: string; cores: number; ramGB: number; gpus: { name: string; vramGB: number; integrated: boolean }[]; unified: boolean; diskFreeGB?: number }
+  line: string
+  recs: { model: string; title: string; sizeGB: number; why: string; fit: 'gpu' | 'mixed' | 'cpu' | 'no'; speed: string; recommended: boolean; note?: string }[]
+  ollama: { installed: boolean; running: boolean; version?: string; models: string[]; canInstall: boolean }
+}
+export interface SetupProgress { step: 'check' | 'download' | 'verify' | 'install' | 'start' | 'pull' | 'test' | 'done' | 'error'; text: string; pct?: number; detail?: string }
+/** Einlernen eines lokalen Modells (siehe src/assistant/tune.ts); key = "server:modell" */
+export interface TuneSettings { think: boolean; temperature: number; profile: 'voll' | 'kompakt'; examples: boolean }
+export interface TuneTask { id: string; title: string; ok: boolean; why?: string; seconds: number; calls: string[] }
+export interface TuneVariant { label: string; settings: TuneSettings; ok: number; total: number; seconds: number; tasks: TuneTask[] }
+export interface Tuning { model: string; settings: TuneSettings; examples: string[]; ok: number; total: number; seconds: number; baseline: { ok: number; seconds: number }; at: string; hardware?: string }
+export interface TuneProgress {
+  key: string; model: string; state: 'läuft' | 'fertig' | 'abgebrochen' | 'fehler'
+  variant: number; variants: number; variantLabel: string; task: number; tasks: number; taskTitle: string
+  done: number; total: number; elapsed: number; eta: number | null
+  best?: { label: string; ok: number; total: number; seconds: number }
+  results: TuneVariant[]; message?: string; tuning?: Tuning
+}
+/** Wissensbasis (siehe src/assistant/knowledge.ts, learn.ts) */
+export type LearnMode = 'kurz' | 'gruendlich' | 'dauer'
+export interface LearnItem { q: string; doc: string; ok: boolean; learned?: boolean; why?: string; seconds: number }
+export interface LearnState { model: string; k: number; ok: number; total: number; first: { ok: number; total: number }; rounds: number; seconds: number; pack: string; at: string; weak: string[] }
+export interface LearnProgress {
+  key: string; model: string; mode: LearnMode; state: 'läuft' | 'fertig' | 'abgebrochen' | 'fehler'; phase: string; round: number
+  done: number; total: number; elapsed: number; eta: number | null; first: { ok: number; total: number }; ok: number; learnedNow: number; anchors: number
+  recent: LearnItem[]; message?: string; result?: LearnState
+}
+export interface WissenStats { grund: { docs: number; chunks: number }; hilfe: { docs: number; chunks: number }; eigen: { docs: number; chunks: number }; korrektur: { docs: number; chunks: number }; chunks: number; vectors: number; anchors: number; embedModel: string | null }
+export interface WissenState {
+  stats: WissenStats; embedAvailable: boolean | null; embedModel: string
+  own: { id: string; title: string; source: 'eigen' | 'korrektur'; at: string; chunks: number }[]
+  pack: { version: string; docs: number; quiz: number }
+  learned: Record<string, LearnState & { outdated: boolean; fresh: number }>
+  running: LearnProgress | null; last: LearnProgress | null
+}
+export interface WissenHit { title: string; source: string; text: string; score: number }
+/** Autonomer Entwurf (siehe src/assistant/entwurf.ts) */
+export type EntwurfPhaseState = 'offen' | 'läuft' | 'fertig' | 'fehler' | 'übersprungen'
+export interface EntwurfScore { score: number; grade: string; gates: { ok: boolean; title: string; detail: string }[]; parts: { part: string; points: number; max: number; detail: string }[]; hints: string[]; facts: Record<string, number> }
+export interface EntwurfProgress {
+  state: 'läuft' | 'fertig' | 'abgebrochen' | 'fehler'
+  phases: { id: string; title: string; state: EntwurfPhaseState; detail?: string }[]
+  log: { kind: 'info' | 'entscheidung' | 'frage' | 'antwort' | 'warnung'; text: string }[]
+  plan?: { blocks: { id: string; title: string; why: string }[]; gpio: { signal: string; pin: string; why: string }[]; decisions: string[]; board: { w: number; h: number; layers: number }; warnings: string[] }
+  score?: EntwurfScore
+  rounds: { n: number; what: string; score: number; open: number; kept: boolean }[]
+  assessment?: string; folder?: string; message?: string; seconds: number
+  text?: string; suggest?: { list: Suggestion[]; picked: string[]; ideas: string[] }; revisable?: boolean; approved?: boolean
+}
+/** Auswahl beim Mitdenken: Ergänzungen mit Begründung und Mehrkosten (Antwort als JSON {pick, other}) */
+export interface EntwurfChoose { items: Suggestion[]; ideas: string[]; qty: number }
+export interface EntwurfAsk { id: string; question: string; options: string[]; choose?: EntwurfChoose }
+export interface ChatApi {
+  entwurfStart(text: string, choice: string, folder?: string): Promise<{ ok: boolean; error?: string }>
+  entwurfAnswer(id: string, text: string): Promise<void>
+  entwurfStop(): Promise<void>
+  entwurfNote?(text: string): Promise<boolean>
+  /** Nachtrag nach dem Ende: Änderung in den fertigen Entwurf einarbeiten */
+  entwurfRevise?(note: string, choice: string): Promise<{ ok: boolean; error?: string }>
+  entwurfOpen?(): Promise<string>
+  /** revisable: es gibt einen fertigen Entwurf, und sein Projekt ist noch offen (sonst entwirft ein Nachtrag neu) */
+  entwurfState(): Promise<{ running: boolean; last: EntwurfProgress | null; ask: EntwurfAsk | null; revisable?: boolean } | null>
+  onEntwurfProgress(cb: (p: EntwurfProgress) => void): () => void
+  onEntwurfAsk(cb: (a: EntwurfAsk) => void): () => void
+  wissenState(): Promise<WissenState>
+  wissenLearn(choice: string, mode: LearnMode): Promise<{ ok: boolean; error?: string }>
+  wissenStop(): Promise<void>
+  wissenAdd(title: string, text: string): Promise<{ ok: boolean; id?: string; chunks?: number; error?: string }>
+  wissenCorrect(question: string, answer: string, correction: string): Promise<{ ok: boolean; error?: string }>
+  wissenRemove(id: string): Promise<void>
+  wissenSearch(q: string): Promise<WissenHit[]>
+  wissenForget(model: string): Promise<void>
+  wissenPullEmbed(): Promise<{ ok: boolean; error?: string }>
+  onWissenProgress(cb: (p: LearnProgress) => void): () => void
+  onWissenPull(cb: (p: SetupProgress) => void): () => void
+  localInfo(): Promise<LocalInfo>
+  localSetup(model: string): Promise<{ ok: boolean; error?: string; tokensPerSec?: number }>
+  localCancel(): Promise<void>
+  onLocalProgress(cb: (p: SetupProgress) => void): () => void
+  tune(choice: string): Promise<{ ok: boolean; error?: string }>
+  tuneStop(): Promise<void>
+  tuneState(): Promise<{ running: TuneProgress | null; last: TuneProgress | null; saved: Record<string, Tuning> }>
+  tuneForget(key: string): Promise<void>
+  onTuneProgress(cb: (p: TuneProgress) => void): () => void
+  status(): Promise<ChatStatus>
+  login(): Promise<boolean>
+  send(text: string, resume?: string, model?: string): Promise<boolean>
+  stop(): Promise<void>
+  onEvent(cb: (ev: ChatEvent) => void): () => void
+  /** Antwort auf eine Rückfrage (ask_user) */
+  answer(id: string, text: string): Promise<void>
+}
+/** Anfrage des Assistenten an das offene Projekt: Stand holen oder neuen Stand übernehmen. */
+export type LiveRequest = { id: number; op: 'get'; have: number } | { id: number; op: 'set'; board: unknown; tool: string; fresh: boolean }
+/** grund: der Ordner ist die mitgelieferte Grundbibliothek (nur die Teile der Bausteine) */
+export interface LibraryInfo { dir: string; found: boolean; grund?: boolean }
+/** Datei, mit der das Programm gestartet wurde (nur in der Desktop-Anwendung). */
+export const initialBoardFile = async () => (await api?.initialBoard?.()) ?? null
+const api = (window as unknown as { boardlab?: Api }).boardlab
+
+export async function openBoardFile(): Promise<{ name: string; bytes: Uint8Array } | null> {
+  if (api) return api.openBoard()
+  return new Promise(resolve => {
+    const inp = document.createElement('input')
+    inp.type = 'file'; inp.accept = '.kicad_pcb,.PcbDoc,.pcbdoc,.epro2,.epru,.json,.zip,.boardlab'
+    inp.onchange = async () => { const f = inp.files?.[0]; resolve(f ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : null) }
+    inp.click()
+  })
+}
+
+export async function saveFile(name: string, content: string, isDataUrl = false) {
+  if (api) return api.saveFile(name, content, isDataUrl)
+  const a = document.createElement('a')
+  a.href = isDataUrl ? content : URL.createObjectURL(new Blob(['﻿' + content], { type: 'text/csv;charset=utf-8' }))
+  a.download = name; a.click()
+  return true
+}
+
+/** Datenblatt eines LCSC-Bauteils: wird einmal in den Bibliotheksordner geladen und dann lokal geöffnet. Rückgabe: Fehlertext oder leer. */
+export async function openDatasheet(code: string): Promise<string> {
+  if (api?.openDatasheet) return api.openDatasheet(code)
+  window.open('/ext/datasheet?code=' + encodeURIComponent(code), '_blank')
+  return ''
+}
+
+/** Ordner der Bauteilbibliothek (nur in der Desktop-Anwendung bekannt und änderbar). */
+export const libraryInfo = async (): Promise<LibraryInfo | null> => (await api?.libraryInfo?.()) ?? null
+export const canChooseLibrary = !!api?.chooseLibrary
+export const chooseLibrary = async (): Promise<LibraryInfo | null> => (await api?.chooseLibrary?.()) ?? null
+
+/** Update von GitHub (nur in der Desktop-Anwendung). */
+export const updateApi: UpdateApi | null = api?.update ?? null
+
+/** Assistent (nur in der Desktop-Anwendung): Gespräch über Claude Code mit dem Abo des Nutzers. */
+export const chatApi: ChatApi | null = api?.chat ?? null
+/**
+ * Kennung des offenen Dokuments für den Assistenten: Die Antwort auf „get" trägt sie als doc mit. Sie bleibt beim
+ * Bearbeiten gleich und wechselt beim Laden, bei einem neuen Projekt und wenn ein Werkzeug das ganze Projekt ersetzt
+ * (build_design aus dem Chat) – so erkennt der Hauptprozess, ob an einem fertigen Entwurf noch weitergearbeitet werden
+ * darf (der Name allein unterscheidet gleich benannte Entwürfe nicht).
+ */
+const docs = docTracker()
+function withDoc(req: LiveRequest, res: unknown): unknown {
+  if (req.op === 'set') {
+    if (req.board && typeof req.board === 'object') docs.applied(req.board, { tool: req.tool, fresh: req.fresh })
+    return res
+  }
+  const r = res as { version: number; board?: object | null } | null
+  if (!r || typeof r !== 'object') return res
+  if (r.board === null) { docs.hidden(); return res }
+  return r.board && typeof r.board === 'object' ? { ...r, doc: docs.seen(r.board) } : res
+}
+/** Der Assistent fragt nach dem offenen Projekt bzw. gibt eine Änderung zurück. Liefert eine Funktion zum Abmelden. */
+export const onLiveRequest = (handle: (req: LiveRequest) => unknown): (() => void) =>
+  api?.live ? api.live.onRequest(req => api.live!.reply(req.id, withDoc(req, handle(req)))) : () => undefined
+
+// ---------- Automatische Sicherung ----------
+// Desktop: Datei im Benutzerordner der Anwendung. Browser: IndexedDB (der Speicher für große Daten).
+function idb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    // eigene Datenbank: „boardlab" gehört der 3D-Modellbibliothek (modelLibrary.ts) und hat andere Tabellen
+    const r = indexedDB.open('boardlab-sicherung', 1)
+    r.onupgradeneeded = () => r.result.createObjectStore('backup')
+    r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error)
+  })
+}
+const idbRun = async <T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
+  const db = await idb()
+  try { return await new Promise<T>((resolve, reject) => { const q = run(db.transaction('backup', mode).objectStore('backup')); q.onsuccess = () => resolve(q.result); q.onerror = () => reject(q.error) }) } finally { db.close() }
+}
+export async function backupWrite(name: string, text: string): Promise<void> {
+  try { await backupWriteStrict(name, text) } catch { /* Sicherung ist Zugabe: ein voller Speicher darf die Arbeit nicht stören */ }
+}
+/** Wie backupWrite, meldet aber Fehler – vor einem Update muss klar sein, ob die Sicherung wirklich geschrieben wurde. */
+export async function backupWriteStrict(name: string, text: string): Promise<void> {
+  if (api?.backup) await api.backup.write(name, text)
+  else if (!api) await idbRun('readwrite', s => s.put({ name, time: Date.now(), text } satisfies Backup, 'last'))
+}
+export async function backupRead(): Promise<Backup | null> {
+  try { return api?.backup ? await api.backup.read() : api ? null : (await idbRun<Backup | undefined>('readonly', s => s.get('last'))) ?? null } catch { return null }
+}
+export async function backupClear(): Promise<void> {
+  try { if (api?.backup) await api.backup.clear(); else if (!api) await idbRun('readwrite', s => s.delete('last')) } catch { /* nichts zu tun */ }
+}

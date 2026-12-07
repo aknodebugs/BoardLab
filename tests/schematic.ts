@@ -1,0 +1,143 @@
+// Schaltplan-Kern prüfen:  npx tsx tests/schematic.ts [Bibliotheksordner]
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parseKicadFootprint, parseKicadSymbols, type LibSymbol } from '../src/core/library/kicadLib'
+import {
+  addLabel, addPower, addSymbol, addWires, buildNetlist, emptySchematic, mirrorSymbol, moveItems, pickSchAt, removeSchItems, renameSymbol,
+  rotateSymbol, snapSch, symbolPins, toggleNc, toSheet, type Schematic
+} from '../src/core/schematic/schematic'
+import { emptyBoard, isRectBoard, setBoardRect, syncToBoard } from '../src/core/schematic/toBoard'
+import { checkLayout } from '../src/core/edit/copper'
+import { loadProject, saveProject } from '../src/core/edit/project'
+
+let failed = 0
+const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
+
+// Widerstand wie in der KiCad-Bibliothek: Pin 1 oben, Pin 2 unten
+const R: LibSymbol = {
+  name: 'R', extends: '', props: { Reference: 'R', Value: 'R' }, units: 1,
+  shapes: [{ unit: 0, t: 'rect', a: { x: -1.016, y: -2.54 }, b: { x: 1.016, y: 2.54 }, fill: 'none' }],
+  pins: [
+    { num: '1', name: '~', type: 'passive', at: { x: 0, y: 3.81 }, rot: 270, len: 1.27, unit: 1, hidden: false },
+    { num: '2', name: '~', type: 'passive', at: { x: 0, y: -3.81 }, rot: 90, len: 1.27, unit: 1, hidden: false }
+  ]
+}
+const pinAt = (s: Schematic, ref: string, num: string) => symbolPins(s, s.symbols.find(y => y.ref === ref)!).find(p => p.pin.num === num)!.at
+
+console.log('Geometrie')
+const p0 = toSheet({ at: { x: 10, y: 10 }, rot: 0, mirror: false }, { x: 0, y: 3.81 })
+ok(p0.x === 10 && p0.y === 6.19, 'y der Symbolzeichnung zeigt nach oben → auf dem Blatt nach oben = kleineres y')
+const p90 = toSheet({ at: { x: 10, y: 10 }, rot: 90, mirror: false }, { x: 0, y: 3.81 })
+ok(p90.x === 6.19 && p90.y === 10, '90° gegen den Uhrzeigersinn: Pin 1 liegt links')
+const pm = toSheet({ at: { x: 0, y: 0 }, rot: 0, mirror: true }, { x: 2, y: 1 })
+ok(pm.x === -2 && pm.y === -1, 'Spiegeln tauscht links und rechts')
+
+console.log('Schaltplan aufbauen')
+let s = emptySchematic()
+s = addSymbol(s, 'Device:R', R, { x: 20.32, y: 10.16 }, { rot: 90, footprint: 'T:R_0603' })
+s = addSymbol(s, 'Device:R', R, { x: 40.64, y: 10.16 }, { rot: 90, footprint: 'T:R_0603' })
+s = addSymbol(s, 'Device:R', R, { x: 30.48, y: 24.13 }, { footprint: 'T:R_0603' })
+s = addSymbol(s, 'Device:R', R, { x: 60.96, y: 10.16 }, { footprint: 'T:R_0603' })
+ok(s.symbols.map(y => y.ref).join() === 'R1,R2,R3,R4' && Object.keys(s.defs).length === 1, 'Bezeichner laufen hoch, die Zeichnung liegt nur einmal im Plan')
+ok(pinAt(s, 'R1', '2').x === 24.13 && pinAt(s, 'R3', '1').y === 20.32, 'Pins liegen auf dem Raster')
+s = addWires(s, [pinAt(s, 'R1', '2'), pinAt(s, 'R2', '1')])                  // R1.2 – R2.1
+s = addWires(s, [{ x: 30.48, y: 10.16 }, pinAt(s, 'R3', '1')])               // T-Abzweig nach unten zu R3.1
+s = addWires(s, [{ x: 25.4, y: 15.24 }, { x: 35.56, y: 15.24 }])             // kreuzt den Abzweig, ohne Anschluss
+s = addLabel(s, pinAt(s, 'R1', '1'), 'VIN')
+s = addLabel(s, pinAt(s, 'R4', '1'), 'VIN')
+s = addPower(s, 'GND', pinAt(s, 'R2', '2'))
+s = addPower(s, 'GND', pinAt(s, 'R3', '2'))
+let nl = buildNetlist(s)
+const net = (n: string) => nl.nets.find(x => x.name === n)?.pins.map(p => p.ref + ':' + p.num).join() ?? '–'
+ok(net('VIN') === 'R1:1,R4:1', 'gleich benannte Beschriftungen verbinden über das Blatt: ' + net('VIN'))
+ok(net('GND') === 'R2:2,R3:2', 'Masse-Symbole bilden ein Netz: ' + net('GND'))
+ok(net('Net-(R1-2)') === 'R1:2,R2:1,R3:1', 'T-Abzweig verbindet, Netz ohne Namen heißt nach dem ersten Pin: ' + net('Net-(R1-2)'))
+ok(nl.wireNet[2] === -1 && nl.issues.filter(i => i.text === 'Draht ohne Anschluss').length === 1, 'kreuzender Draht ist nicht verbunden und wird gemeldet')
+ok(nl.issues.some(i => /R4 Pin 2 .*nicht angeschlossen/.test(i.text)), 'offener Pin wird gemeldet')
+ok(nl.parts.length === 4 && !nl.parts.some(p => p.ref.startsWith('#')), 'Stückliste ohne Versorgungssymbole')
+s = toggleNc(s, pinAt(s, 'R4', '2'))
+nl = buildNetlist(s)
+ok(!nl.issues.some(i => /R4 Pin 2/.test(i.text)), 'Marke „nicht angeschlossen" nimmt die Meldung weg')
+ok(nl.pinNet.get('R4:2') === '' && nl.pinNet.get('R1:1') === 'VIN', 'Netz je Pin')
+
+console.log('Bearbeiten')
+const moved = moveItems(s, [{ k: 'sym', i: 2 }], { x: 5.08, y: 2.54 })
+ok(net('Net-(R1-2)') === buildNetlist(moved).nets.find(x => x.name === 'Net-(R1-2)')?.pins.map(p => p.ref + ':' + p.num).join(), 'beim Verschieben geht das Drahtende mit, das Netz bleibt')
+ok(buildNetlist(moved).nets.find(x => x.name === 'GND')?.pins.length === 2, 'ein Masse-Symbol direkt am Pin geht mit')
+const rot = rotateSymbol(s, 3), mir = mirrorSymbol(s, 3)
+ok(rot.symbols[3].rot === 90 && mir.symbols[3].mirror && s.symbols[3].rot === 0, 'Drehen und Spiegeln lassen das Original unverändert')
+ok(renameSymbol(s, 3, 'R9').symbols[3].ref === 'R9', 'Bezeichner ändern')
+ok(buildNetlist(renameSymbol(s, 3, 'R1')).issues.some(i => i.level === 'error' && /doppelt/.test(i.text)), 'doppelter Bezeichner ist ein Fehler')
+const pk = pickSchAt(s, { x: 27, y: 10.2 }, 0.5)
+ok(pk?.k === 'wire' && pk.i === 0, 'Klick auf den Draht trifft den Draht')
+ok(pickSchAt(s, { x: 20.32, y: 10.9 }, 0.5)?.k === 'sym', 'Klick auf den Körper trifft das Symbol')
+ok(snapSch(s, { x: 24.4, y: 10.4 }, 1)?.kind === 'pin' && snapSch(s, { x: 28, y: 10.3 }, 1)?.kind === 'wire', 'Fangen: Pin vor Draht')
+const cut = removeSchItems(s, [{ k: 'wire', i: 0 }])
+ok(buildNetlist(cut).pinNet.get('R1:2') === '' && s.wires.length === cut.wires.length + 1, 'Draht löschen trennt das Netz')
+ok(Object.keys(removeSchItems(s, s.symbols.map((_, i) => ({ k: 'sym' as const, i }))).defs).length === 0, 'unbenutzte Zeichnungen verschwinden aus dem Plan')
+
+console.log('Mehrteilige Bauteile und verdeckte Versorgungspins')
+const OP: LibSymbol = {
+  name: 'Dual', extends: '', props: { Reference: 'U', Value: 'Dual' }, units: 2, shapes: [],
+  pins: [
+    { num: '1', name: 'OUT', type: 'output', at: { x: 5.08, y: 0 }, rot: 180, len: 2.54, unit: 1, hidden: false },
+    { num: '7', name: 'OUT', type: 'output', at: { x: 5.08, y: 0 }, rot: 180, len: 2.54, unit: 2, hidden: false },
+    { num: '4', name: 'GND', type: 'power_in', at: { x: 0, y: -5.08 }, rot: 90, len: 2.54, unit: 0, hidden: true }
+  ]
+}
+let m = addSymbol(emptySchematic(), 'X:Dual', OP, { x: 0, y: 0 })
+m = addSymbol(m, 'X:Dual', OP, { x: 0, y: 20.32 }, { unit: 2, ref: 'U1' })
+m = addWires(m, [{ x: 5.08, y: 0 }, { x: 5.08, y: 20.32 }])
+m = addPower(m, 'GND', { x: 50.8, y: 50.8 })
+const mn = buildNetlist(m)
+ok(mn.parts.length === 1 && !mn.issues.some(i => /doppelt/.test(i.text)), 'zwei Teile, ein Bauteil')
+ok(mn.pinNet.get('U1:4') === 'GND', 'verdeckter Versorgungspin hängt am Netz seines Namens')
+ok(mn.issues.some(i => /zwei Ausgänge/.test(i.text)), 'zwei Ausgänge auf einem Netz werden gemeldet')
+
+console.log('Übernahme auf die Platine')
+const fp = parseKicadFootprint(`(footprint "R_0603" (layer "F.Cu")
+  (fp_text reference "REF**" (at 0 -1.2) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
+  (pad "1" smd rect (at -0.8 0) (size 0.8 0.9) (layers "F.Cu" "F.Mask"))
+  (pad "2" smd rect (at 0.8 0) (size 0.8 0.9) (layers "F.Cu" "F.Mask")))`, 'T').footprint
+const lib = new Map([[fp.lib, fp]])
+ok(fp.lib === 'T:R_0603', 'Footprint-Kennung ' + fp.lib)
+const empty = emptyBoard('Test', 40, 30)
+ok(isRectBoard(empty) && setBoardRect(empty, 50, 20).bbox.maxX === 50, 'leere Platine, Größe änderbar')
+const r1 = syncToBoard(empty, nl, lib)
+const padNet = (b: typeof empty, ref: string, num: string) => b.nets[b.footprints.find(f => f.ref === ref)!.pads.find(p => p.num === num)!.net]
+ok(r1.placed.join() === 'R1,R2,R3,R4' && r1.missing.length === 0, 'vier Bauteile gesetzt')
+ok(r1.board.footprints.every(f => f.at.x > 40), 'neue Bauteile liegen rechts neben der Platine')
+ok(padNet(r1.board, 'R1', '1') === 'VIN' && padNet(r1.board, 'R2', '2') === 'GND' && padNet(r1.board, 'R3', '1') === 'Net-(R1-2)' && padNet(r1.board, 'R4', '2') === '', 'Pads tragen die Netze des Schaltplans')
+const lay = checkLayout(r1.board)
+ok(lay.airwires.length === 4, `die Platine zeigt die offenen Verbindungen als Luftlinien: ${lay.airwires.length}`)
+const r2 = syncToBoard(r1.board, nl, lib)
+ok(r2.placed.length === 0 && r2.padsChanged === 0 && r2.board === r1.board, 'erneutes Übernehmen ändert nichts')
+const r3 = syncToBoard(r1.board, buildNetlist(cut), lib)
+ok(r3.padsChanged === 3 && padNet(r3.board, 'R1', '2') === '' && padNet(r3.board, 'R1', '1') === 'VIN' && r3.board.footprints[0].at.x === r1.board.footprints[0].at.x, 'Änderung im Schaltplan ändert nur die betroffenen Pads, Bauteile bleiben liegen')
+const r4 = syncToBoard(empty, nl, new Map())
+ok(r4.missing.length === 4 && r4.board === empty, 'ohne Footprint wird nichts gesetzt, aber gemeldet')
+
+console.log('Projektdatei')
+const back = loadProject(saveProject({ ...r1.board, schematic: s }))
+ok(JSON.stringify(back.schematic) === JSON.stringify(s) && buildNetlist(back.schematic!).nets.length === nl.nets.length, 'Schaltplan wird mit dem Projekt gespeichert und wieder gelesen')
+
+// Echte Bibliothek, falls vorhanden
+const libDir = process.argv[2] ?? join(process.cwd(), '..', 'BoardLab-Bibliothek')
+const symFile = [join(libDir, 'kicad-symbols-master', 'Device.kicad_sym'), join(libDir, 'kicad-symbols-master', 'Device.kicad_symdir', 'R.kicad_sym')].find(existsSync)
+if (symFile) {
+  console.log('KiCad-Bibliothek')
+  const real = parseKicadSymbols(readFileSync(symFile, 'utf8')).find(x => x.name === 'R')!
+  let k = addSymbol(emptySchematic(), 'Device:R', real, { x: 25.4, y: 25.4 }, { footprint: 'Resistor_SMD:R_0603_1608Metric' })
+  k = addSymbol(k, 'Device:R', real, { x: 25.4, y: 33.02 })
+  const kn = buildNetlist(k)
+  ok(k.symbols[0].ref === 'R1' && kn.nets.some(n => n.pins.length === 2), `Device:R – zwei übereinander gesetzte Widerstände berühren sich an den Pins (${kn.nets.map(n => n.pins.length).join('/')})`)
+  const fpFile = join(libDir, 'kicad-footprints-master', 'Resistor_SMD.pretty', 'R_0603_1608Metric.kicad_mod')
+  if (existsSync(fpFile)) {
+    const f = parseKicadFootprint(readFileSync(fpFile, 'utf8'), 'Resistor_SMD').footprint
+    const r = syncToBoard(emptyBoard('K'), kn, new Map([[f.lib, f]]))
+    ok(r.placed.join() === 'R1' && r.missing.length === 1 && r.noPad.length === 0, 'echter Footprint wird gesetzt, Pin- und Padnummern passen')
+  }
+} else console.log('(KiCad-Bibliothek nicht gefunden – Teil übersprungen)')
+
+console.log(failed ? `\n${failed} Fehler` : '\nAlle Schaltplan-Tests bestanden')
+process.exit(failed ? 1 : 0)

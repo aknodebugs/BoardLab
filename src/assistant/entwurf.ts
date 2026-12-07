@@ -1,0 +1,889 @@
+// Autonomer Entwurf (Stufe 4): vom Satz „Was soll die Platine können?" bis zu den Fertigungsdaten.
+// Die Phasen laufen über dieselben Werkzeuge wie der Chat (live: jede Änderung erscheint in der App und ist
+// rückgängig zu machen). Das Sprachmodell versteht nur den Auftrag und schreibt am Ende die Einschätzung –
+// Schaltung, Platzierung, Routing und Bewertung sind geprüfter Code, damit auch kleine lokale Modelle ans Ziel kommen.
+// Gefragt wird nur, was wirklich beim Nutzer liegt: fehlende Pflichtangaben, Widersprüche, die Freigabe des Plans
+// und Mehrkosten (4 Lagen).
+import type { ToolRunner } from './local'
+import { applyAnswer, coerceRequirements, defaultRequirements, openQuestions, parseRequirements, validateRequirements, type Requirements } from '../core/design/requirements'
+import { applySuggestions, costOf, fmtCost, mergeModel, parseChoice, suggest, suggestPrompt, suggestSchema, type Suggestion } from '../core/design/suggest'
+import { coerceRevision, diffRequirements, EXTRA_NAMES, FEATURE_NAMES, REVISE_SCHEMA, reviseRequirements, revisePrompt, supplyText } from '../core/design/revise'
+
+export type PhaseId = 'anforderungen' | 'ergaenzungen' | 'architektur' | 'schaltplan' | 'verlegen' | 'bewerten' | 'verbessern' | 'freigabe'
+export const PHASES: { id: PhaseId; title: string }[] = [
+  { id: 'anforderungen', title: 'Anforderungen klären' },
+  { id: 'ergaenzungen', title: 'Mitdenken: Ergänzungen' },
+  { id: 'architektur', title: 'Architektur und Bauteile' },
+  { id: 'schaltplan', title: 'Schaltplan und Platzierung' },
+  { id: 'verlegen', title: 'Verlegen' },
+  { id: 'bewerten', title: 'Bewerten' },
+  { id: 'verbessern', title: 'Selbst verbessern' },
+  { id: 'freigabe', title: 'Fertigungsdaten und Bericht' }
+]
+export type PhaseState = 'offen' | 'läuft' | 'fertig' | 'fehler' | 'übersprungen'
+export interface LogLine { kind: 'info' | 'entscheidung' | 'frage' | 'antwort' | 'warnung'; text: string }
+export interface ScoreView { score: number; grade: string; gates: { ok: boolean; title: string; detail: string }[]; parts: { part: string; points: number; max: number; detail: string }[]; hints: string[]; facts: Record<string, number> }
+export interface PlanView { blocks: { id: string; title: string; why: string }[]; gpio: { signal: string; pin: string; why: string }[]; decisions: string[]; board: { w: number; h: number; layers: number }; warnings: string[] }
+export interface RoundView { n: number; what: string; score: number; open: number; kept: boolean }
+export interface EntwurfProgress {
+  state: 'läuft' | 'fertig' | 'abgebrochen' | 'fehler'
+  phases: { id: PhaseId; title: string; state: PhaseState; detail?: string }[]
+  log: LogLine[]
+  req?: Requirements
+  plan?: PlanView
+  score?: ScoreView
+  rounds: RoundView[]
+  assessment?: string
+  folder?: string
+  message?: string
+  seconds: number
+  /** der Auftrag (für Nachträge nach dem Ende) */
+  text?: string
+  /** sicher bekannte Felder der Anforderungen (für Nachträge: nicht noch einmal fragen) */
+  known?: string[]
+  /** Ergänzungen, die schon angeboten wurden (bei Nachträgen nicht noch einmal), die Auswahl und Ideen des Modells */
+  suggest?: { list: Suggestion[]; picked: string[]; ideas: string[] }
+  /** nach dem Ende: Nachträge lassen sich einarbeiten (Anforderungen stehen fest) */
+  revisable?: boolean
+  /** der Plan wurde freigegeben („So bauen") – nur dann bauen Nachträge ohne erneute Freigabe */
+  approved?: boolean
+}
+/** Auswahl-Rückfrage: angehakte Ergänzungen; Antwort als JSON {pick: string[], other: string} oder Text („Empfohlene übernehmen"). */
+export interface ChooseSpec { items: Suggestion[]; ideas: string[]; qty: number }
+
+export interface EntwurfDeps {
+  tools: ToolRunner
+  /** Rückfrage an den Nutzer; Antwort als Text (Vorschlag oder frei) */
+  ask: (question: string, options: string[], choose?: ChooseSpec) => Promise<string>
+  /** Sprachmodell: Auftrag → Anforderungen als JSON (optional; ohne liest der Stichwort-Parser) */
+  understand?: (text: string) => Promise<unknown>
+  /** Sprachmodell: Aufgabe mit JSON-Schema → JSON (Empfehlungen beim Mitdenken, Deutung von Nachträgen; optional) */
+  json?: (prompt: string, schema: object) => Promise<unknown>
+  /** Sprachmodell: Einschätzung des Ergebnisses als Text (optional) */
+  assess?: (prompt: string) => Promise<string>
+  signal: AbortSignal
+  now?: () => number
+  /** Nachträge des Nutzers seit dem letzten Abruf („doch 24 V", „noch eine LED") – werden übernommen, ab der Architektur wird neu geplant */
+  notes?: () => string[]
+}
+class Restart extends Error {}
+export interface EntwurfOptions {
+  text: string
+  /** Zielordner der Fertigungsdaten (Standard: Dokumente/BoardLab/<Name>-<Datum>) */
+  folder?: string
+  /** höchstens so viele Verbesserungsrunden */
+  maxRounds?: number
+  /** Plan vor dem Bauen bestätigen lassen (Standard ja) */
+  confirmPlan?: boolean
+  /** Ergänzungen vorschlagen (Standard ja) */
+  suggest?: boolean
+  /** Nachtrag zu einem fertigen Entwurf: dessen Stand, die Änderung wird eingearbeitet, ab „Mitdenken" geht es neu */
+  resume?: { last: EntwurfProgress; note: string }
+}
+
+/** Felder, die der Stichwort-Parser sicher erkannt hat, gehen der Deutung des Modells vor (Regex irrt seltener als ein kleines Modell). */
+export function mergeRequirements(llm: Requirements, parsed: Requirements, known: string[]): Requirements {
+  // Funktionen: Hat der Parser welche erkannt, gelten nur seine (Modelle dichten gern USB-Seriell oder I²C dazu);
+  // findet er keine, übernimmt das Modell – Fehlendes ergänzt der Nutzer bei der Freigabe des Plans.
+  const not = new Set(known.filter(k => k.startsWith('not:')).map(k => k.slice(4)))
+  const features = (parsed.features.length ? parsed.features : [...new Set(llm.features)]).filter(f => !not.has(f))
+  const r: Requirements = { ...llm, power: { ...llm.power }, counts: { ...llm.counts }, board: { ...llm.board }, features }
+  for (const k of known) {
+    if (k === 'power') r.power = { ...parsed.power }
+    else if (k === 'board') r.board = { ...parsed.board }
+    else if (k.startsWith('counts.')) { const c = k.slice(7) as keyof Requirements['counts']; (r.counts as Record<string, number | undefined>)[c] = parsed.counts[c] }
+    else if (k === 'features') continue
+    else if (k in parsed) (r as unknown as Record<string, unknown>)[k] = (parsed as unknown as Record<string, unknown>)[k]
+  }
+  // Mikrocontroller: kleine Modelle setzen gern „none", obwohl CAN, Motoren oder Lasten eine Steuerung brauchen –
+  // ohne ausdrückliches „ohne Mikrocontroller" (dann kennt es der Parser) gilt seine Voreinstellung
+  if (!known.includes('mcu')) r.mcu = parsed.mcu
+  // Anzahl nur für Funktionen, die es gibt; was im Baukasten fehlt, erkennt der Parser
+  for (const k of ['led', 'load', 'motor'] as const) if (!features.includes(k)) r.counts[k] = 0
+  if (parsed.missing?.length) r.missing = [...parsed.missing]; else delete r.missing
+  r.summary = parsed.summary || llm.summary
+  return r
+}
+
+/** Steckt die Ergänzung in diesen Anforderungen? „Gewählt" heißt: wird gebaut bzw. ist vorgemerkt – nicht, was einmal angehakt war. */
+export function isChosen(id: string, r: Requirements): boolean {
+  if (id === 'led' || id === 'i2c') return r.features.includes(id)
+  if (id.startsWith('hint:')) return !!r.todo?.some(t => t.split(' ')[0] === id)
+  return !!(r.extras as string[] | undefined)?.includes(id)
+}
+const requiresOf = (s: Suggestion): string[] => (s as { requires?: string[] }).requires ?? []
+/** Auswahl samt allem, was sie voraussetzt (Vorverstärker → Signaleingang), soweit es zur Wahl steht. */
+export function withRequires(ids: Iterable<string>, items: Suggestion[]): string[] {
+  const on = new Set(ids), todo = [...on]
+  while (todo.length) {
+    const id = todo.pop(), s = items.find(x => x.id === id)
+    for (const r of s ? requiresOf(s) : []) if (!on.has(r) && items.some(x => x.id === r)) { on.add(r); todo.push(r) }
+  }
+  return items.filter(s => on.has(s.id)).map(s => s.id)
+}
+/** Auswahl ohne diese Ergänzung und ohne alles, was auf ihr aufbaut (Signaleingang weg → Vorverstärker und Buchse auch). */
+export function withoutDependents(ids: Iterable<string>, id: string, items: Suggestion[]): string[] {
+  const on = new Set(ids), todo = [id]
+  on.delete(id)
+  while (todo.length) {
+    const gone = todo.pop()!
+    for (const s of items) if (on.has(s.id) && requiresOf(s).includes(gone)) { on.delete(s.id); todo.push(s.id) }
+  }
+  return items.filter(s => on.has(s.id)).map(s => s.id)
+}
+/**
+ * Notbehelf, wenn die Oberfläche keine Dokumentkennung mitliefert: Herkunft und Name. Entwürfe heißen oft gleich
+ * („ESP32 Steuerung"), daher gilt sonst die Kennung aus docTracker. '' = keins offen.
+ */
+export const projectKey = (b: { name: string; source?: string } | null | undefined): string => b ? `${b.source ?? ''}:${b.name}` : ''
+/** Kennung des offenen Projekts aus der Antwort der Oberfläche auf „get"; undefined = unbekannt (unverändert oder verdeckt, z. B. Bibliotheks-Vorschau). */
+export function projectOfLive(r: { board?: { name: string; source?: string } | null; doc?: unknown } | null | undefined): string | undefined {
+  if (!r?.board) return undefined
+  return typeof r.doc === 'string' && r.doc ? 'doc:' + r.doc : projectKey(r.board)
+}
+/**
+ * Ist inzwischen ein anderes Projekt offen als beim Ende des Entwurfs? Nur eine bekannte, andere Kennung zählt – ein
+ * verdecktes Projekt (Vorschau aus der Bibliothek) oder ein unveränderter Stand machen den Entwurf nicht ungültig.
+ * recorded '' = damals war keins offen: dann ist jedes jetzt sichtbare Projekt ein anderes.
+ */
+export const projectChanged = (recorded: string | undefined, now: string | undefined): boolean => recorded !== undefined && now !== undefined && now !== recorded
+
+/** Teile eines Stands, die beim Bearbeiten als dieselben Objekte bleiben, wenn sie nicht selbst geändert werden. */
+const LINEAGE_LISTS = ['footprints', 'tracks', 'vias', 'zones', 'pours', 'texts', 'graphics'] as const
+const SCHEMATIC_LISTS = ['symbols', 'wires', 'labels'] as const
+function lineageParts(board: object): object[] {
+  const b = board as Record<string, unknown>, out: object[] = []
+  const take = (v: unknown) => { if (Array.isArray(v)) for (const x of v) if (x && typeof x === 'object') out.push(x) }
+  for (const k of LINEAGE_LISTS) take(b[k])
+  const sc = b.schematic as Record<string, unknown> | undefined
+  if (sc && typeof sc === 'object') for (const k of SCHEMATIC_LISTS) take(sc[k])
+  return out
+}
+/**
+ * Werkzeuge, die das offene Projekt als Ganzes ersetzen: Ihr Ergebnis ist ein anderes Dokument, auch wenn es gleich
+ * heißt (der Chat baut mit build_design einen neuen Entwurf – ein fertiger Entwurf darf danach nicht darüber neu gebaut
+ * werden). Der eigene build_design des Entwurfs schadet nicht: Der Hauptprozess merkt sich die Kennung erst nach dem Lauf.
+ */
+export const REPLACING_TOOLS: ReadonlySet<string> = new Set(['new_project', 'build_design'])
+/** Ersetzt dieser Stand eines Werkzeugs das offene Projekt (neues Dokument)? */
+export const replacesProject = (info: { tool?: string; fresh?: boolean }): boolean => !!info.fresh || (!!info.tool && REPLACING_TOOLS.has(info.tool))
+/**
+ * Kennung des in der Oberfläche offenen Dokuments (für den Assistenten): bleibt beim Bearbeiten gleich, wechselt beim
+ * Laden einer Datei, bei einem neuen Projekt und wenn ein ganz anderer Stand übernommen wird. Erkannt wird die
+ * Abstammung: Bearbeiten ersetzt nur die geänderten Teile, die übrigen Bauteile, Leiterbahnen und Schaltplan-Symbole
+ * bleiben dieselben Objekte – eine geladene Datei oder ein neues Projekt teilt keins davon. Stände der Werkzeuge
+ * (Kopien über die Brücke) gelten als Bearbeitung des offenen Dokuments, außer bei einem Werkzeug, das das Projekt
+ * ersetzt (REPLACING_TOOLS), oder wenn gerade keins zu sehen war (dann übernimmt die Oberfläche sie als neues).
+ */
+export function docTracker(prefix = Math.random().toString(36).slice(2, 8)) {
+  let n = 0, known = new WeakSet<object>(), blank = false
+  const fresh = () => { n++; known = new WeakSet<object>() }
+  const remember = (board: object) => { known.add(board); for (const x of lineageParts(board)) known.add(x) }
+  const id = () => `${prefix}-${n}`
+  return {
+    /** Stand aus der Oberfläche (Antwort auf „get"): dieselbe Kennung, wenn er vom bisherigen abstammt */
+    seen(board: object): string {
+      if (!n || !(known.has(board) || lineageParts(board).some(x => known.has(x)))) fresh()
+      blank = false; remember(board)
+      return id()
+    },
+    /** kein Projekt zu sehen (Vorschau aus der Bibliothek oder noch keins geladen) */
+    hidden() { blank = true },
+    /** Stand eines Werkzeugs („set"): tool = Name des Werkzeugs, fresh = neues Projekt (true allein: neues Dokument) */
+    applied(board: object, how: boolean | { tool?: string; fresh?: boolean }): string {
+      if ((typeof how === 'boolean' ? how : replacesProject(how)) || blank || !n) fresh()
+      blank = false; remember(board)
+      return id()
+    }
+  }
+}
+
+const ALL_KNOWN = ['name', 'power', 'mcu', 'features', 'rails', 'counts.led', 'counts.load', 'counts.motor', 'loadCurrent', 'motorVoltage', 'board', 'qty']
+/** Felder (wie in known), deren Wert sich zwischen a und b geändert hat – eine bestätigte Änderung ist danach bekannt. */
+export function changedFields(a: Requirements, b: Requirements): string[] {
+  const at = (r: Requirements, k: string): unknown => k.split('.').reduce<unknown>((o, x) => (o as Record<string, unknown> | undefined)?.[x], r)
+  return ALL_KNOWN.filter(k => k !== 'name' && at(b, k) !== undefined && JSON.stringify(at(a, k)) !== JSON.stringify(at(b, k)))
+}
+/**
+ * Anforderungen für plan_design und build_design: vollständig, und ohne dass das Werkzeug den Auftragssatz (summary)
+ * noch einmal liest – sonst kämen per Nachtrag entfernte Ergänzungen und „fehlt im Baukasten"-Einträge aus dem Satz
+ * zurück („ohne Display", „ohne Taster"). Leerer text = es gilt nur requirements.
+ */
+export const designArgs = (r: Requirements) => ({ text: '', requirements: { ...r, extras: r.extras ?? [], missing: r.missing ?? [] } })
+
+const NB = '(?![\\wäöüß])'
+const AP = "['’]?"
+/** Objekt hinter „bau"/„mach": der Entwurf selbst („bau es", „mach die Platine") – längere zuerst */
+const OBJ = 'den plan|den entwurf|die platine|das board|die schaltung|das ganze|das ding|es|das|ihn|sie'
+/** Lob in einer Zustimmung („sieht super aus", „klingt gut", „finde ich prima") */
+const GOOD = '(?:(?:sehr|echt|richtig|wirklich|ganz|total) )?(?:gut|super|prima|toll|klasse|perfekt|top|schön|ok(?:ay|ey)?|vernünftig|sinnvoll|stimmig|plausibel|ordentlich|sauber|solide|gelungen|stark|spitze|bestens|großartig|hervorragend|ausgezeichnet|wunderbar|genial|brauchbar|vielversprechend|richtig|korrekt|in ordnung|fein)'
+/**
+ * Bewertung („sieht gut aus", „das hört sich gut an", „wirkt ordentlich", „klingt für mich sinnvoll"): [Subjekt] Verb der
+ * Wahrnehmung, Gradwörter, Lob, [aus|an] – allgemein statt jeder Wendung einzeln; was danach steht, prüft der Aufrufer
+ */
+const EVAL_PHRASE = `(?:(?:das|es|alles|dies|damit|so) )?(?:sieht|sehen|schaut|schauen|hört sich|hören sich|klingt|klingen|wirkt|wirken|liest sich|fühlt sich)(?: (?:alles|soweit|so|insgesamt|doch|wirklich|echt|ja|eigentlich|mir|für mich))* ${GOOD}(?: (?:aus|an))?`
+/** Zustimmungswörter („Ja", „ok", „passt", „so bauen", „Ja, so ändern", „sieht gut aus", „alles gut", „korrekt", „ist gut", „na klar", „klar doch" …) */
+const YES_ALTS = `ja(?:wohl| doch)?|jo|jup|jep|yes|yep|yup|okay|okey|ok|o\\.\\s?k\\.?|passt(?: so| alles)?|gut(?: so)?|sehr gut|genau(?: so)?|(?:na |aber )?klar(?: doch)?|(?:na |aber )?sicher(?: doch)?|logo|logisch|auf jeden fall|unbedingt|richtig(?: so)?|stimmt(?: so)?|korrekt|exakt|absolut|natürlich|einverstanden|bestätigt|freigegeben|prima|super|perfekt|top|toll|wunderbar|spitze|(?:sehr )?schön|fein|cool|gerne?(?: doch)?|alles (?:klar|gut|richtig|korrekt|ok(?:ay|ey)?|in ordnung|bestens|prima|super|perfekt|top|fein|passt)|in ordnung|geht (?:klar|in ordnung)|ist (?:(?:schon|so|alles) )?(?:gut|ok(?:ay|ey)?|in ordnung|richtig|korrekt|recht)(?: so)?|${EVAL_PHRASE}|(?:(?:das|es) )?gefällt mir|(?:(?:das|es) )?(?:macht|ergibt) sinn|(?:ich )?stimme zu|(?:(?:damit|so|da) )?(?:(?:ich )?bin|bin ich)(?: (?:damit|so|voll|völlig|ganz|sehr))* (?:einverstanden|zufrieden|dafür)|(?:(?:damit|da|so|das) )?kann ich(?: (?:gut|sehr gut|damit))* leben|(?:(?:das|so) )?nehme ich(?: so)?|(?:das )?war${AP}s|das wars|gute arbeit|gib(?: (?:es|das|ihn|sie))? frei|freigabe(?: erteilt| gegeben)?|tu(?:e|${AP}s)? (?:es|das)|finde ich ${GOOD}|das (?:ist )?(?:gut|ok|okay|richtig|korrekt|in ordnung)|das (?:passt|stimmt)|so (?:ist es|passt es|passt das)(?: gut| richtig)?|so (?:bauen|machen|ändern|übernehmen|umsetzen|lassen)|(?:lass|belass)(?: es| das| alles)? so|(?:das |es )?(?:kann|darf|soll) so bleiben|mach${AP}s? (?:weiter|los|schon)|weiter so|(?:los|auf) geht${AP}s|bau(?:e|${AP}s)?(?: (?:${OBJ}|so))?|mach(?:e|${AP}s)?(?: (?:${OBJ}|so))?|los|weiter|sure|go ahead|do it|build it|looks good|sounds good|great|alright|all right|correct`
+/**
+ * Freigabe-Verben („bauen", „umsetzen", „leg los", „fang an", „machen wir so", „kannst du so bauen", „du kannst loslegen") –
+ * nur als Zustimmung, wenn sie für sich stehen: „machen wir 2 Motoren" oder „bauen mit 12 V" ist eine Änderung, keine Freigabe.
+ */
+const ACT_ALTS = `bauen|umsetzen|starten|start|loslegen|anfangen|beginnen|einbauen|übernehmen|machen|erstellen|freigeben|weitermachen|fortfahren|go|leg(?:e|t)?(?: (?:mal|jetzt|schon|ruhig|gerne?|einfach|bitte))? los|fang(?:e|t)?(?: (?:mal|jetzt|schon|ruhig|gerne?|einfach|bitte|damit))? an|(?:legen|fangen) wir (?:los|an)|lass(?: uns)? (?:loslegen|anfangen|starten|bauen)|(?:so )?(?:machen|bauen|nehmen) wir(?:${AP}s| es| das)?(?: so)?|(?:(?:kannst|könntest|darfst) du|du (?:kannst|könntest|darfst))(?: (?:es|das|so|gerne?|jetzt|ruhig|bitte|dann|einfach|gleich|sofort|direkt|schon|mal|nun|also))* (?:bauen|machen|umsetzen|starten|anfangen|loslegen|beginnen|weitermachen|fortfahren|freigeben)\\??`
+/** Füllwörter um eine Zustimmung („Ja bitte", „passt so, danke", „bitte so bauen") */
+const FILLER_ALTS = 'bitte(?: schön| sehr)?|danke(?: schön| sehr)?|vielen dank|gerne?|so|mal|einfach|dann|also|ja|genau|jetzt|ruhig|gleich|sofort|direkt|schon|nun'
+const ACT_END = `(?=\\s*(?:$|[,.;:!–—-])|\\s+(?:und|${FILLER_ALTS}|${YES_ALTS}|${ACT_ALTS})${NB})`
+const YES_HEAD = new RegExp(`^(?:(?:${YES_ALTS})${NB}|(?:${ACT_ALTS})${NB}${ACT_END})`, 'i')
+const FILLER = new RegExp(`^(?:${FILLER_ALTS})${NB}`, 'i')
+/** „und" zwischen zwei Zustimmungen („ok und danke", „ja und bitte bauen") */
+const AND_YES = new RegExp(`^(?:und|&)\\s+(?=(?:${YES_ALTS}|${ACT_ALTS}|${FILLER_ALTS})${NB})`, 'i')
+/** Verb vorn, das ein Objekt oder eine Angabe nach sich zieht: „mach es schöner", „bau es kompakt" – was folgt, gehört dazu */
+const VERB_HEAD = new RegExp(`^(?:bau(?:e|${AP}s)?|mach(?:e|${AP}s)?)(?: (?:${OBJ}))?$`, 'i')
+/** Ablehnung vorn („Nein", „nee", „passt nicht", „falsch") – danach kann die eigentliche Änderung stehen */
+const NO_HEAD = new RegExp(`^(?:nein|nee|nö|no|nope|falsch|passt nicht|stimmt nicht|so nicht|lieber nicht|nicht ganz)${NB}`, 'i')
+const NOT_AFTER = new RegExp(`^(?:nicht|nein|doch nicht)${NB}`, 'i')
+const SEP = /^[\s,.;:!–—-]+/
+export interface ReplyParts {
+  yes: boolean; no: boolean; rest: string
+  /**
+   * der Rest hängt ohne Satzzeichen an einem Verb der Zustimmung („mach es schöner", „bau mir das") – er gehört zum Verb:
+   * Bestätigungswörter („mir das", „so wie geplant") geben frei, eine Angabe dazu („schöner", „gut") ist ein Wunsch
+   */
+  bound?: boolean
+}
+/**
+ * Kopf einer freien Antwort auf eine Ja/Nein-Rückfrage: yes = beginnt mit Zustimmung, no = mit Ablehnung, rest = was
+ * danach steht (ohne Füllwörter). „Nein, noch 2 Motoren mit 9 V" → no, rest „noch 2 Motoren mit 9 V"; „passt nicht" → no.
+ */
+export function replyParts(text: string): ReplyParts {
+  let t = text.trim(), yes = false, no = false, bound = false, punct = false
+  const cut = (re: RegExp): string | undefined => {
+    const m = re.exec(t); if (!m) return undefined
+    t = t.slice(m[0].length)
+    const s = SEP.exec(t)?.[0] ?? ''
+    t = t.slice(s.length); punct = /\S/.test(s)
+    return m[0]
+  }
+  const yesHead = (): boolean => {
+    const h = cut(YES_HEAD)
+    if (h === undefined) return false
+    bound = VERB_HEAD.test(h.trim()) && !punct
+    return true
+  }
+  /** weitere Zustimmung oder ein Füllwort; nach „mach es" ohne Satzzeichen nur Füllwörter („mach es bitte so") */
+  const more = (): boolean => {
+    if (!bound && yesHead()) return true
+    if (cut(FILLER) === undefined) return false
+    if (punct) bound = false
+    return true
+  }
+  if (cut(NO_HEAD) !== undefined) no = true
+  else {
+    // Füllwörter vor der Zustimmung („bitte so bauen", „dann bauen") – sonst bleibt der Text, wie er war
+    const start = t
+    for (let i = 0; i < 3 && !YES_HEAD.test(t) && cut(FILLER) !== undefined; i++) { /* Füllwörter vorn */ }
+    if (yesHead()) {
+      yes = true
+      for (let i = 0; i < 8; i++) {
+        const save = t
+        if (!bound) cut(AND_YES)
+        if (!more()) { t = save; break }
+      }
+      // „passt so nicht", „ok, nein" – die Zustimmung ist keine
+      if (cut(NOT_AFTER) !== undefined) { yes = false; no = true }
+    } else t = start
+  }
+  const rest = t.replace(/[\s.!]+$/, '')
+  return { yes, no, rest, ...(yes && rest && bound ? { bound: true } : {}) }
+}
+/**
+ * Klingt der Rest nach einem anderen Wunsch als der bloßen Zustimmung? Gegensatz und Verneinung („aber", „nicht",
+ * „anders", „ohne"), Zusatz („noch", „mit", „mehr"), Vergleich („größer", „schöner") oder eine Frage.
+ */
+const CHANGE_HINT = new RegExp(`(?<![\\wäöüß])(?:aber|sondern|(?:an)?statt|stattdessen|lieber|doch|ander(?:s|e[mnrs]?)|falsch|nicht|nichts|nein|nee|kein(?:e[mnrs]?)?|ohne|noch|und|mit|plus|zusätzlich\\w*|außerdem|extra|mehr|weniger|dazu|hinzu\\w*|ergänz\\w*|weg|raus|entfern\\w*|streich\\w*|lösch\\w*|ersetz\\w*|(?:aus)?tausch\\w*|wechsel\\w*|umstell\\w*|verschieb\\w*|vergrößer\\w*|verkleiner\\w*|verbesser\\w*|optimier\\w*|erhöh\\w*|reduzier\\w*|(?:größ|klein|bess|schön|hübsch|billig|günstig|teur|kompakt|breit|schmal|dick|dünn|höh|niedrig|läng|kürz|stärk|schwäch|schnell|langsam|leis|laut|hell|dunkl|robust|flach|leicht|schwer|einfach|sicher|eng)er\\w*|but|not|no|without|instead|rather|different|other|more|less|with|and|plus|add|remove|delete|drop|bigger|smaller|larger|better|cheaper)${NB}|[−→]|(?:^|\\s)[-–](?=[\\wäöüß\\d])|\\?`, 'i')
+/** an „So bauen?" ist auch ein bloßes „ändern" ein Wunsch (an „Passt das?" bestätigt „Ja, bitte ändern" die Deutung) */
+const PLAN_CHANGE = new RegExp(`(?<![\\wäöüß])(?:änder\\w*|anpass\\w*|korrigier\\w*|überarbeit\\w*|change|adjust|modify)${NB}`, 'i')
+/** Wörter eines Rests, klein und ohne Satzzeichen; Bindestrich und Schrägstrich trennen („Status-LEDs" → status, leds; „ESP32-C3" → esp32, c3) */
+const restWords = (s: string): string[] => s.toLowerCase().split(/[^\p{L}\p{N}²³]+/u).filter(Boolean)
+/**
+ * Bestätigungswörter: Fürwörter und der Entwurf selbst, das Gemeinte, Hilfs- und Freigabeverben, „wie geplant",
+ * Höflichkeit – sie nennen nichts, was anders sein soll („Ja, das meinte ich", „bau mir das", „mach es so wie geplant").
+ */
+const ACK_WORD = new RegExp(`^(?:${[
+  'das|dass|es|ich|wir|du|mir|mich|uns|dir|dich|euch|man|ihn|sie|ihr|den|die|der|dem|des|dies\\w*|mein\\w*|unser\\w*|so|genau(?:so)?|alles?|ganz|ganze[nmrs]?|plan|entwurf|vorschlag|platine|board|schaltung|ding',
+  'meinte?n?|gemeint|wollte[nt]?|will|wollen|gewollt|möchte[nt]?|wünsche|gewünscht|gedacht|vorgestellt|hatte|habe|hab|haben|hat|soll(?:te)?n?|sollst|kann|kannst|können|könnte[nst]?|darf|darfst|dürfen|muss|musst|müssen|wird|werden|würde[nst]?|sein|ist|sind|war|wäre|bleibt|bleiben|lass|lasse|lassen|belassen|gelassen',
+  'damit|stimmt|stimmen|stimme|bin|bist|zufrieden|dafür|was|soweit|reicht|reichen|genügt|genügen|passt|passen|verstanden|einverstanden|bestätigt|freigegeben',
+  'übernehmen|übernimm|übernommen|einbauen|starte|erstelle|tu|tue|baue?n?|umsetzen|setze?|um|mache?n?|starten|start|anfangen|fang|beginnen|loslegen|leg|los|erstellen|fertig|fertigstellen|nehmen|nehme|nimm|gebaut|umgesetzt|erstellt|weiter|weitermachen|freigeben',
+  'wie|geplant|vorgeschlagen|besprochen|beschrieben|gezeigt|angezeigt|dargestellt|gesagt|vorgesehen|oben|eben|gerade',
+  'danke|dank|vielen|bitte|gerne?|mal|einfach|dann|also|ja|jetzt|ruhig|gleich|sofort|direkt|schon|nun|halt|auch|für|bei|an|auf|zu|von|vom|zum|in|im|am'
+].join('|')})$`)
+/** Lob („Ja, das meinte ich, super") – nicht hinter „mach es"/„bau es": „mach es gut" ist eine Angabe zum Verb, ein Wunsch */
+const EVAL_WORD = /^(?:gut|richtig|korrekt|super|prima|perfekt|toll|klasse|top|fein|schön|ok|okay|okey|exakt|bestens|wunderbar|spitze|cool|ordnung|sauber|großartig|hervorragend|ausgezeichnet|sinnvoll|vernünftig|plausibel|logisch|klar|sicher|sehr|echt|wirklich|great|fine|good|nice|perfect)$/
+/** „ändern" bestätigt an „Passt das?" die Deutung („Ja, bitte ändern") */
+const CHANGE_VERB_WORD = /^(?:änder\w*|anpass\w*|korrigier\w*|überarbeit\w*|change|adjust|modify)$/
+/** Zahlen, Zahlwörter und Einheiten – was sie bedeuten, prüft der Abgleich der erkannten Angaben mit base */
+const NUM_WORD = /^(?:\d+(?:x\d+)?(?:v|a|ma|mah|ah|w|mm|cm|s|p|x)?|ein[esmnr]?|eins|zwei|zwo|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|v|volt|a|ma|mah|ah|w|watt|mm|cm|x|stück|stk|pcs|lagen?|lagig|kanal|kanäle|fach|je|pro|per)$/
+/** „ein Relais", „eine LED": eine Anzahl, die der Parser nicht immer als sicher meldet */
+const WEAK_COUNT = /(?<![\wäöüß])(?:ein[esmnr]?|eins)(?![\wäöüß])/i
+/** Strom ausdrücklich angegeben („je 1 A", „500 mA") – sonst ist der Relais-Strom des Parsers nur eine Annahme */
+const AMP_GIVEN = /\d\s*(?:ma|a|amp\w*)(?![a-zäöüß])/i
+/** Wortstamm zum Vergleich: ohne Umlautpunkte und Endung („LEDs" = „LED", „Motoren" = „Motor", „Lastausgänge" = „Lastausgang") */
+function stem(w: string): string {
+  const f = w.toLowerCase().replace(/ä/g, 'a').replace(/ö/g, 'o').replace(/ü/g, 'u').replace(/ß/g, 'ss')
+  return f.length > 3 ? f.replace(/(?:ern|en|er|es|e|n|s)$/, '') : f
+}
+/** Wörter des Plans: Auftragssatz, Beschreibung der Anforderungen, Versorgung, Namen der Funktionen und Ergänzungen */
+function planWords(r: Requirements): Set<string> {
+  const t = [r.summary, describe(r), supplyText(r.power), ...r.features.map(f => FEATURE_NAMES[f]), ...(r.extras ?? []).map(e => EXTRA_NAMES[e])].join(' ')
+  return new Set(restWords(t).map(stem))
+}
+/** Subjekt vor einer Zustimmung im Rest („das sieht gut aus", „ich bin einverstanden", „für mich passt das") */
+const SUBJECT = /^(?:(?:das|dies|es|ich|wir|so|alles|für mich|mir|uns|damit)\s+)+/i
+/**
+ * freundliche Zeichen („:D", „;)", „xD", „=)") – sie nennen nichts; ihre Buchstaben sind keine Wörter des Rests. Vom Kopf
+ * („ok :D") bleibt oft nur „D" übrig, weil der Doppelpunkt trennt – ein Rest, der so beginnt, zählt mit.
+ */
+const SMILEY = /(?<![\p{L}\p{N}])(?:[:;=]-?[)\]D}pP3]+|[xX]-?D+|^-?[DpP]+)(?![\p{L}\p{N}-])/gu
+/** Ablehnung als Zeichen („👎", „❌", „:("; vom Kopf bleibt oft nur „(" übrig, der Doppelpunkt trennt) – ein Rest daraus ist keine Zustimmung */
+const NEG_SIGN = /👎|❌|✖|✗|☹|🙁|😞|😕|😟|😠|😡|:-?\(|:-?\/|:-?\[|^-?[(/[]/u
+/**
+ * Bestätigt der Rest nur, ohne etwas zu nennen („das meinte ich", „bitte übernehmen", „mir das", „so wie geplant")?
+ * plan = Antwort an „So bauen?" (dort ist „ändern" ein Wunsch); bound = Rest hängt an „mach es"/„bau es" (Lob ist dann ein Wunsch).
+ */
+function acknowledges(rest: string, plan: boolean, bound: boolean): boolean {
+  if (rest.includes('?')) return false
+  const ws = restWords(rest.replace(SMILEY, ' '))
+  // nur Zeichen ohne Buchstaben und Ziffern („👍", „:)", „!!") – wie ein leerer Rest; Ablehnung („👎", „:(") nicht
+  if (!ws.length) return !NEG_SIGN.test(rest)
+  if (ws.every(w => ACK_WORD.test(w) || (!bound && EVAL_WORD.test(w)) || (!plan && CHANGE_VERB_WORD.test(w)))) return true
+  // eine Zustimmung im Rest, mit Subjekt davor („das sieht gut aus", „das klingt gut", „ich bin einverstanden"): dieselbe
+  // Regel wie vorn, und was danach steht, muss wieder nur bestätigen – nicht hinter „mach es" („mach es gut" ist ein Wunsch)
+  if (bound) return false
+  const r = replyParts(rest.replace(SUBJECT, ''))
+  return r.yes && !r.no && (!r.rest || acknowledges(r.rest, plan, !!r.bound))
+}
+/**
+ * Stimmt, was der Parser im Rest erkennt, mit base überein? Mindestens eine Angabe muss er erkennen, und jede wiederholt
+ * base („2 Relais", „die 24 V", „eine LED" zur Deutung „+ 1 Status-LED") – „ein Relais" bei zwei Relais oder „je 3 A" bei
+ * 1 A ist ein Wunsch.
+ */
+function agrees(base: Requirements, rest: string): boolean {
+  const p = parseRequirements(rest), q = p.req, facts = p.known.filter(k => k !== 'name')
+  if (!facts.length) return false
+  const near = (a: number, b: number) => Math.abs(a - b) <= 0.05
+  const within = <T>(a: readonly T[] | undefined, b: readonly T[] | undefined) => (a ?? []).every(x => (b ?? []).includes(x))
+  const same = facts.every(k => {
+    if (k.startsWith('not:')) return !(base.features as string[]).includes(k.slice(4))
+    if (k.startsWith('counts.')) { const c = k.slice(7) as keyof Requirements['counts']; return (q.counts[c] ?? 0) === (base.counts[c] ?? 0) }
+    switch (k) {
+      case 'power': return q.power.source === base.power.source && near(q.power.vMin, base.power.vMin) && near(q.power.vMax, base.power.vMax)
+      case 'mcu': return q.mcu === base.mcu
+      case 'features': return within(q.features, base.features)
+      case 'extras': return within(q.extras, base.extras)
+      case 'rails': return within(q.rails, base.rails)
+      case 'loadCurrent': return !AMP_GIVEN.test(rest) || q.loadCurrent === base.loadCurrent
+      case 'motorVoltage': return q.motorVoltage === base.motorVoltage
+      case 'board': return (q.board.w === undefined || q.board.w === base.board.w) && (q.board.h === undefined || q.board.h === base.board.h) && (q.board.layers === undefined || q.board.layers === (base.board.layers ?? 2))
+      case 'qty': return q.qty === base.qty
+      default: return false
+    }
+  })
+  if (!same || !within(q.missing, base.missing)) return false
+  // „ein Relais": die Anzahl gilt auch, wo der Parser sie nicht als sicher meldet
+  return !WEAK_COUNT.test(rest) || (['led', 'load', 'motor'] as const).every(c => !q.features.includes(c) || q.counts[c] === base.counts[c])
+}
+/**
+ * Trägt jede Zahl im Rest zu dem bei, was der Parser erkennt? Fällt sie weg und das Erkannte bleibt gleich, steht sie für
+ * etwas, das der Parser nicht versteht („Relais auf 1", „motor_1") – dann ist der Rest keine sichere Wiederholung.
+ * „ein/eine" ist meist Artikel und zählt hier nicht (die Anzahl prüft agrees).
+ */
+const NUM_TOKEN = /(?<![\p{L}\p{N}])(?:\d+(?:[.,]\d+)?|(?:zwei|zwo|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf)(?!\p{L}))/giu
+function numbersExplained(base: Requirements, rest: string): boolean {
+  // summary/name geben nur den Text wieder und zählen nicht als Erkanntes
+  const sig = (t: string) => { const p = parseRequirements(t); return JSON.stringify([p.known, { ...p.req, summary: '', name: '' }]) }
+  const full = sig(rest)
+  // eine Spannung, die der Plan schon hat, ist erklärt, auch wenn der Parser sie aus der Quelle ableitet („USB-C 5 V")
+  const planVolt = (m: RegExpMatchArray) => {
+    const v = Number(m[0].replace(',', '.'))
+    return /^\s*(?:v|volt)(?![a-zäöüß])/i.test(rest.slice((m.index ?? 0) + m[0].length)) && v >= base.power.vMin - 0.05 && v <= base.power.vMax + 0.05
+  }
+  return [...rest.matchAll(NUM_TOKEN)].every(m => planVolt(m) || sig(rest.slice(0, m.index) + ' ' + rest.slice((m.index ?? 0) + m[0].length)) !== full)
+}
+/**
+ * Wiederholt der Rest den Plan („2 Relais reichen", „die 24 V passen", „eine LED" zur Deutung „+ 1 Status-LED")? Das
+ * Erkannte stimmt mit base überein (agrees), und jedes andere Wort ist ein Bestätigungswort, eine Zahl oder Einheit oder ein
+ * Wort des Plans. „ESP32-C3" oder „2 Relais, Gehäuse" nennen etwas, das nicht im Plan steht – ein Wunsch.
+ */
+function restatesPlan(base: Requirements, rest: string, bound: boolean): boolean {
+  if (!agrees(base, rest) || !numbersExplained(base, rest)) return false
+  const plan = planWords(base)
+  return restWords(rest).every(w => ACK_WORD.test(w) || (!bound && EVAL_WORD.test(w)) || NUM_WORD.test(w) || plan.has(stem(w)))
+}
+/**
+ * Ist die Antwort eine bloße Zustimmung zu base („So bauen", „Ja, bitte bauen", „Ja, das meinte ich", „bau mir das",
+ * „Ja, eine LED" zur Deutung „+ 1 Status-LED")? Ja, wenn sie mit einer Zustimmung beginnt und der Rest nur bestätigt
+ * (Bestätigungswörter) oder den Plan wiederholt. Jeder andere Rest ist ein Wunsch, auch wenn ihn die Regeln nicht
+ * verstehen („Ja, Verpolschutz", „Ja, je 3 A", „ja, aber anders", „mach es schöner") – er geht den üblichen Weg (Regeln,
+ * Modell, Rückfrage) und wird nie still übergangen. Ohne base zählt nur, was bloß bestätigt. plan = Antwort an „So bauen?"
+ * (dort ist auch „ändern" ein Wunsch).
+ */
+export function confirmsOnly(reply: string | ReplyParts, base?: Requirements, plan = false): boolean {
+  const r = typeof reply === 'string' ? replyParts(reply) : reply
+  if (!r.yes) return false
+  if (!r.rest) return true
+  if (acknowledges(r.rest, plan, !!r.bound)) return true
+  if (!base || CHANGE_HINT.test(r.rest) || (plan && PLAN_CHANGE.test(r.rest))) return false
+  return restatesPlan(base, r.rest, !!r.bound)
+}
+/**
+ * Gibt die Antwort an „So bauen?" den Plan frei? Bloße Zustimmung („So bauen", „ja bitte", „passt so, danke", „Ja, bitte
+ * bauen", „leg los", „du kannst loslegen", „bau mir das"); mit req auch, wenn der Rest den Plan wiederholt („Ja, 2 Relais
+ * reichen"). Steht danach ein Wunsch („ja, aber ohne LEDs", „mach es kleiner", „Ja, Verpolschutz"), ist sie keine
+ * Freigabe – lieber noch einmal nachfragen, als etwas zu bauen, das so nicht gemeint war.
+ */
+export function approvesPlan(text: string, req?: Requirements): boolean {
+  return confirmsOnly(text, req, true)
+}
+const IMPROVE: { what: string; args: Record<string, unknown> }[] = [
+  { what: 'mehr Abstand zwischen den Gruppen', args: { gap: 2.5 } },
+  { what: 'noch mehr Abstand und breiterer Rand', args: { gap: 3.5, margin: 4 } },
+  { what: 'andere Anordnung, quadratischer', args: { gap: 2.5, seed: 7, aspect: 1 } },
+  { what: 'andere Anordnung, gestreckt', args: { gap: 3, seed: 13, aspect: 1.8 } }
+]
+
+export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: EntwurfProgress) => void): Promise<EntwurfProgress> {
+  const now = d.now ?? Date.now, t0 = now()
+  const last = o.resume ? JSON.parse(JSON.stringify(o.resume.last)) as EntwurfProgress : undefined
+  // Freigabe gilt für Nachträge nur, wenn der Plan des Vorgängers freigegeben war (nicht bei „Abbrechen" an „So bauen?" oder blockiertem Plan)
+  const approvedBefore = !!last && (last.approved === true || last.state === 'fertig')
+  // Nachtrag: Anforderungen, Auswahl und Log des fertigen Entwurfs weiterführen, alles ab „Mitdenken" neu. Ordner und
+  // Bewertung beschreiben die Platine, bis build_design sie ersetzt – bricht der Nachtrag vorher ab (blockierter Plan,
+  // „Abbrechen" an der Freigabe), bleiben sie gültig.
+  const p: EntwurfProgress = last
+    ? { state: 'läuft', phases: PHASES.map(x => ({ ...x, state: 'offen' as PhaseState })), log: last.log, rounds: [], seconds: 0, text: last.text ?? o.text, ...(last.req ? { req: last.req } : {}), ...(last.known ? { known: last.known } : {}), ...(last.suggest ? { suggest: last.suggest } : {}), ...(approvedBefore ? { approved: true } : {}), ...(last.folder ? { folder: last.folder } : {}), ...(last.score ? { score: last.score } : {}) }
+    : { state: 'läuft', phases: PHASES.map(x => ({ ...x, state: 'offen' as PhaseState })), log: [], rounds: [], seconds: 0, text: o.text }
+  /** build_design wurde aufgerufen: die Platine des Vorgängers (Ordner, Bewertung) gilt nicht mehr */
+  let rebuilt = false
+  /** Abgeleitetes aus dem Arbeitsstand: sicher bekannte Felder und welche Ergänzungen tatsächlich drin sind (nach Nachträgen, „Sonstiges", Änderungen) */
+  const mirror = () => {
+    if (!req) return
+    p.known = [...known]
+    if (p.suggest) p.suggest.picked = p.suggest.list.filter(s => isChosen(s.id, req)).map(s => s.id)
+  }
+  const send = () => { mirror(); p.seconds = Math.round((now() - t0) / 1000); emit(JSON.parse(JSON.stringify(p)) as EntwurfProgress) }
+  const log = (text: string, kind: LogLine['kind'] = 'info') => { p.log.push({ kind, text }); if (p.log.length > 200) p.log.splice(0, p.log.length - 200); send() }
+  const phase = (id: PhaseId, state: PhaseState, detail?: string) => { const x = p.phases.find(y => y.id === id)!; x.state = state; if (detail !== undefined) x.detail = detail; send() }
+  const stop = () => { if (d.signal.aborted) throw new Error('abgebrochen') }
+  let req!: Requirements, known: string[] = []
+  /** Was der Nutzer in freiem Text sicher angegeben hat, gilt als bekannt – Nachträge fragen es nicht noch einmal ab. */
+  const learn = (text: string) => { if (text.trim()) known = [...new Set([...known, ...parseRequirements(text).known.filter(k => k !== 'name')])] }
+  /** Nachträge übernehmen; true, wenn welche da waren */
+  const takeNotes = () => {
+    const ns = (d.notes?.() ?? []).map(x => x.trim()).filter(Boolean)
+    for (const n of ns) {
+      log('Nachtrag: ' + n, 'antwort')
+      const next = reviseRequirements(req, n), diff = diffRequirements(req, next)
+      req = next; learn(n)
+      log(diff.length ? 'Änderung: ' + diff.join(' · ') : 'Im Nachtrag habe ich nichts erkannt, was den Plan ändert.')
+    }
+    if (ns.length) p.req = req
+    return ns.length > 0
+  }
+  const call = async <T>(name: string, args: Record<string, unknown> = {}): Promise<T> => {
+    stop()
+    if (current !== 'anforderungen' && takeNotes()) throw new Restart()
+    // ab hier wird die Platine ersetzt: Ordner und Bewertung des Vorgängers gelten nicht mehr
+    if (name === 'build_design') { rebuilt = true; delete p.folder; delete p.score }
+    const r = await d.tools.call(name, args)
+    if (!r.ok) throw new Error(`${name}: ${r.text}`)
+    try { return JSON.parse(r.text) as T } catch { return r.text as unknown as T }
+  }
+  const ask = async (q: string, options: string[]) => { stop(); log(q, 'frage'); const a = (await d.ask(q, options)).trim(); stop(); log(a || '(keine Antwort)', 'antwort'); return a }
+  let current: PhaseId = 'anforderungen'
+
+  try {
+    // ---------- 1 Anforderungen ----------
+    phase(current, 'läuft')
+    let before: Requirements | undefined
+    if (o.resume) {
+      // Nachtrag zum fertigen Entwurf: Anforderungen stehen, die Änderung wird eingearbeitet
+      req = last!.req ?? parseRequirements(o.text).req; known = last!.known ?? ALL_KNOWN
+      before = req
+      log('— Nachtrag zum fertigen Entwurf —')
+      if (!(await revise(o.resume.note))) {
+        const same: EntwurfProgress = { ...last!, log: p.log, revisable: true, message: 'Nichts geändert – der Entwurf bleibt, wie er war.' }
+        emit(same)
+        return same
+      }
+    } else {
+    const parsed = parseRequirements(o.text)
+    req = parsed.req; known = parsed.known
+    if (d.understand) {
+      log('Das Sprachmodell liest den Auftrag …')
+      try {
+        const raw = await d.understand(o.text)
+        stop()
+        req = mergeRequirements(coerceRequirements(raw, parsed.req), parsed.req, parsed.known)
+      } catch (e) {
+        if (d.signal.aborted) throw e
+        log(`Das Modell hat den Auftrag nicht sauber geliefert (${(e as Error).message.slice(0, 120)}) – ich lese ihn selbst nach Stichworten.`, 'warnung')
+      }
+    }
+    }
+    for (let i = 0; i < 6; i++) {
+      const qs = openQuestions(req, known)
+      if (!qs.length) break
+      const q = qs[0]
+      req = applyAnswer(req, q.field, await ask(q.question, q.options))
+      known = [...new Set([...known, q.field])]
+      takeNotes()
+    }
+    takeNotes()
+    for (const w of validateRequirements(req)) log(w, 'warnung')
+    p.req = req; p.known = known
+    phase(current, 'fertig', describe(req))
+
+    // ---------- 2 Mitdenken: passende Ergänzungen mit Mehrwert und Mehrkosten ----------
+    current = 'ergaenzungen'
+    if (o.suggest === false) phase(current, 'übersprungen')
+    else await mitdenken(before)
+
+    for (let attempt = 0; ; attempt++) {
+    try {
+    // ---------- 2 Architektur ----------
+    current = 'architektur'; phase(current, 'läuft')
+    type Plan = PlanView & { blocking?: string[]; open_questions: { field: string; question: string; options: string[] }[]; problems: string[] }
+    let plan = await call<Plan>('plan_design', designArgs(req))
+    // Freigabe: Der Nutzer sieht den baubaren Plan und gibt ihn frei (bei Nachträgen zu einem freigegebenen Entwurf nicht
+    // noch einmal) – auch, wenn er erst blockiert war. Freie Antworten am blockierten Plan und an „So bauen?" gelten wie
+    // ein Nachtrag (auch „ohne …"). Was nicht zu verstehen ist, ist weder Freigabe noch Änderung: noch einmal fragen.
+    let needOk = o.confirmPlan !== false && !approvedBefore, blockedAsks = 0, okAsks = 0
+    for (;;) {
+      const block = plan.blocking ?? []
+      if (block.length) {
+        if (blockedAsks++ >= 4) break
+        const a = await ask(`${block[0]} Wie soll ich weitermachen?`, ['Anforderung ändern …', 'Abbrechen'])
+        if (/^abbrech/i.test(a)) throw new Error('abgebrochen')
+        const change = /^anforderung ändern/i.test(a) ? await ask('Was soll anders sein? (z. B. „Motoren mit 9 V“ oder „ohne Motor“)', []) : a
+        if (!(await planChange(change))) continue
+      } else if (needOk) {
+        if (okAsks++ >= 3) throw new Error('Nicht freigegeben: Die Antworten auf „So bauen?" habe ich nicht verstanden – gebaut wird nichts.')
+        showPlan(plan)
+        const a = await ask(`So bauen? ${plan.blocks.length} Bausteine, etwa ${plan.board.w} × ${plan.board.h} mm, ${plan.board.layers} Lagen.`, ['So bauen', 'Abbrechen'])
+        if (/^abbrech/i.test(a)) throw new Error('abgebrochen')
+        // Freigabe auch mit einem Rest, der nichts ändert („Ja, bitte bauen", „Ja, kannst du so bauen") – nie zum Modell
+        if (approvesPlan(a, req)) break
+        if (!(await planChange(a))) continue
+        // Änderung statt Freigabe („ohne Status-LEDs"): der geänderte Plan wird ohne weitere Rückfrage gebaut
+        needOk = false
+      } else break
+      // geänderte Anforderungen: neu planen, der neue Plan wird gezeigt
+      p.req = req; p.plan = undefined
+      plan = await call<Plan>('plan_design', designArgs(req))
+    }
+    if (plan.blocking?.length) throw new Error('Der Plan lässt sich so nicht bauen: ' + plan.blocking.join(' | '))
+    p.approved = true
+    showPlan(plan)
+    phase(current, 'fertig', `${plan.blocks.length} Bausteine, ${plan.gpio.length} Signale am ESP32`)
+
+    // ---------- 3 Schaltplan und Platzierung ----------
+    current = 'schaltplan'; phase(current, 'läuft')
+    const built = await call<{ parts: number; board: { width: number; height: number; layers: number }; edges: string[]; schematic_warnings: string[] }>('build_design', { ...designArgs(req), route: false })
+    for (const w of built.schematic_warnings.slice(0, 5)) log('Schaltplan: ' + w, 'warnung')
+    phase(current, 'fertig', `${built.parts} Bauteile auf ${built.board.width} × ${built.board.height} mm, ${built.board.layers} Lagen`)
+
+    // ---------- 4 Verlegen ----------
+    current = 'verlegen'; phase(current, 'läuft')
+    let routed = await call<{ open_after: number; still_open: string[]; seconds: number }>('route_all', {})
+    phase(current, routed.open_after ? 'fertig' : 'fertig', routed.open_after ? `${routed.open_after} Verbindungen offen (${routed.still_open.slice(0, 4).join(', ')})` : `alles verlegt in ${routed.seconds} s`)
+
+    // ---------- 5 Bewerten ----------
+    current = 'bewerten'; phase(current, 'läuft')
+    let score = p.score = await call<ScoreView>('score_design', { qty: req.qty })
+    p.rounds.push({ n: 0, what: 'erster Entwurf', score: score.score, open: score.facts.openConnections ?? routed.open_after, kept: true })
+    await call('snapshot', { action: 'save', name: 'entwurf-beste' })
+    phase(current, 'fertig', `${score.score} Punkte – ${score.grade}`)
+
+    // ---------- 6 Verbessern ----------
+    current = 'verbessern'; phase(current, 'läuft')
+    let best = score.score, bestOpen = score.facts.openConnections ?? 0, layers = built.board.layers
+    const max = o.maxRounds ?? 4
+    for (const v of IMPROVE.slice(0, max)) {
+      if (score.grade === 'bestellfertig' || (bestOpen === 0 && best >= 85)) break
+      if (bestOpen === 0 && p.rounds.length > 2) break   // verlegt und zwei Versuche ohne Sprung: gut genug
+      stop()
+      log(`Runde ${p.rounds.length}: ${v.what} …`)
+      await call('auto_place', v.args)
+      routed = await call('route_all', {})
+      score = await call<ScoreView>('score_design', { qty: req.qty })
+      const better = better_(score, best, bestOpen)
+      p.rounds.push({ n: p.rounds.length, what: v.what, score: score.score, open: score.facts.openConnections ?? routed.open_after, kept: better })
+      if (better) { best = score.score; bestOpen = score.facts.openConnections ?? 0; p.score = score; await call('snapshot', { action: 'save', name: 'entwurf-beste' }) }
+      send()
+    }
+    if (bestOpen > 0 && layers === 2) {
+      await call('snapshot', { action: 'restore', name: 'entwurf-beste' })
+      const a = await ask(`Mit 2 Lagen bleiben ${bestOpen} Verbindungen offen. 4 Lagen kosten bei JLCPCB etwas mehr, machen das Verlegen aber meist leicht. Mit 4 Lagen versuchen?`, ['Ja, 4 Lagen versuchen', 'Nein, bei 2 Lagen bleiben'])
+      if (/^ja|4 lagen versuchen/i.test(a)) {
+        await call('set_layers', { count: 4, content: 'reroute' })
+        await call('auto_place', { gap: 2 })
+        routed = await call('route_all', {})
+        score = await call<ScoreView>('score_design', { qty: req.qty })
+        const better = better_(score, best, bestOpen)
+        p.rounds.push({ n: p.rounds.length, what: '4 Lagen mit Innenlagen für GND und Versorgung', score: score.score, open: score.facts.openConnections ?? routed.open_after, kept: better })
+        if (better) { best = score.score; bestOpen = score.facts.openConnections ?? 0; layers = 4; p.score = score; await call('snapshot', { action: 'save', name: 'entwurf-beste' }) }
+      }
+    }
+    // immer mit dem besten Stand weiter
+    await call('snapshot', { action: 'restore', name: 'entwurf-beste' })
+    score = p.score = await call<ScoreView>('score_design', { qty: req.qty })
+    phase(current, 'fertig', p.rounds.length > 1 ? `${p.rounds.length - 1} Varianten probiert, beste: ${score.score} Punkte` : 'nichts zu verbessern')
+
+    // ---------- 7 Freigabe ----------
+    current = 'freigabe'; phase(current, 'läuft')
+    if (d.assess) {
+      log('Das Sprachmodell schreibt die Einschätzung …')
+      try { p.assessment = (await d.assess(assessPrompt(req, p.plan!, score))).trim(); stop() }
+      catch (e) { if (d.signal.aborted) throw e; log('Keine Einschätzung vom Modell: ' + (e as Error).message.slice(0, 120), 'warnung') }
+    }
+    const fab = await call<{ ok: boolean; folder: string; blockers: string[]; checks_failed: string[]; order: { level: string; items: string[] }; price_usd: { boards: number; assembly: number | null; qty: number } }>('export_fab', { ...(o.folder ? { folder: o.folder } : {}), qty: req.qty, report: report(req, p.plan!, score, p.rounds, p.assessment, p.suggest) })
+    p.folder = fab.folder
+    for (const b of fab.blockers) log('Fertigung gesperrt: ' + b, 'warnung')
+    for (const c of fab.checks_failed) log('Gegenprobe der Fertigungsdaten: ' + c, 'warnung')
+    phase(current, fab.ok ? 'fertig' : 'fehler', fab.ok ? `Fertigungsdaten geprüft, ${fab.price_usd.qty} Platinen etwa ${fab.price_usd.boards} $${fab.price_usd.assembly ? ` + Bestückung ${fab.price_usd.assembly} $` : ''}` : 'Fertigungsdaten noch nicht freigegeben')
+    p.state = 'fertig'; p.revisable = true
+    p.message = `${score.grade === 'bestellfertig' ? 'Bestellfertig' : score.grade === 'fast fertig' ? 'Fast fertig' : 'Noch nicht fertig'}: ${score.score} von 100 Punkten. ${score.grade === 'bestellfertig' ? 'Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.' : score.hints[0] ?? ''}`
+    send()
+    return p
+    } catch (e) {
+      if (!(e instanceof Restart) || attempt >= 8) throw e
+      // Nachtrag: ab der Architektur neu – Plan, Runden und Bewertung des alten Stands gelten nicht mehr; Anforderungen und
+      // Mitdenken bleiben erledigt (Mitdenken läuft nicht noch einmal). Der neue Plan braucht wieder eine Freigabe.
+      // (vor dem ersten build_design eines Nachtrags beschreibt die Bewertung noch die unveränderte Platine)
+      p.plan = undefined; p.rounds = []; p.assessment = undefined
+      if (rebuilt) delete p.score
+      if (!approvedBefore) delete p.approved
+      const from = PHASES.findIndex(x => x.id === 'architektur')
+      for (const x of p.phases) if (PHASES.findIndex(y => y.id === x.id) >= from) { x.state = 'offen'; delete x.detail }
+      const a = p.phases.find(x => x.id === 'anforderungen')!; a.detail = describe(req)
+      log('Nachtrag übernommen – ich plane ab der Architektur neu.')
+    }
+    }
+  } catch (e) {
+    const aborted = d.signal.aborted || (e as Error).message === 'abgebrochen'
+    if (last && (current === 'anforderungen' || current === 'ergaenzungen')) {
+      // Nachtrag abgebrochen, bevor etwas neu gebaut wurde: Platine und Fertigungsdaten sind unverändert – der fertige
+      // Entwurf bleibt, wie er war, samt Ordner, und lässt sich weiter ändern
+      const why = aborted ? 'Abgebrochen' : `Nicht eingearbeitet (${(e as Error).message.slice(0, 160)})`
+      p.log.push({ kind: aborted ? 'info' : 'warnung', text: `${why} – der Nachtrag ist verworfen, der Entwurf bleibt, wie er war.` })
+      if (p.log.length > 200) p.log.splice(0, p.log.length - 200)
+      const keep: EntwurfProgress = { ...last, log: p.log, revisable: true, message: `${why} – der Nachtrag ist verworfen, der Entwurf bleibt, wie er war.` }
+      emit(JSON.parse(JSON.stringify(keep)) as EntwurfProgress)
+      return keep
+    }
+    phase(current, 'fehler')
+    p.state = aborted ? 'abgebrochen' : 'fehler'
+    // stehen die Anforderungen, lässt sich mit einem Nachtrag weitermachen (z. B. „ohne Motor", wenn der Plan blockiert)
+    p.revisable = !!p.req && current !== 'anforderungen'
+    p.message = aborted ? 'Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.' : (e as Error).message
+    send()
+    return p
+  }
+
+  /**
+   * Freie Antwort in der Architektur (am blockierten Plan oder an „So bauen?") einarbeiten – mit denselben Regeln wie
+   * ein Nachtrag, die auch entfernen („ohne Status-LEDs", „ohne Display"). true = geändert, false = nichts erkannt.
+   */
+  async function planChange(text: string): Promise<boolean> {
+    const t = text.trim()
+    if (!t) return false
+    const r = replyParts(t)
+    // bloße Zustimmung (auch „Ja, bitte bauen" am blockierten Plan) ist keine Änderung – und geht nicht als Wunsch ans Modell
+    let change = r.no ? r.rest : confirmsOnly(r, req, true) ? '' : t
+    if (!change) {
+      // bloßes „Nein" (oder „ok" am blockierten Plan): nachfragen, was anders sein soll
+      const a = await ask('Was soll anders sein? (z. B. „noch zwei Taster", „doch 24 V", „ohne Status-LED", „mit Eingangsschutz")', ['Nichts ändern', 'Abbrechen'])
+      if (/^abbrech/i.test(a)) throw new Error('abgebrochen')
+      const r2 = replyParts(a)
+      if (!a || /^nichts/i.test(a) || (r2.no && !r2.rest) || confirmsOnly(r2, req, true)) return false
+      // „Ja, Verpolschutz" auf „Was soll anders sein?": das „Ja" ist nur Einleitung, der Rest ist die Änderung
+      // („mach es schöner" bleibt ganz – der Rest gehört zum Verb)
+      change = r2.no || (r2.yes && !r2.bound) ? r2.rest : a
+    }
+    return revise(change, true)
+  }
+
+  /**
+   * Nachtrag einarbeiten: Regeln zuerst, sonst deutet das Modell (mit Bestätigung), sonst nachfragen. true = geändert.
+   * plan = freie Antwort in der Architektur (kein eigener Nachtrag; „Abbrechen" in der Rückfrage bricht den Entwurf ab).
+   */
+  async function revise(note: string, plan = false): Promise<boolean> {
+    const was = req
+    if (!plan) log('Nachtrag: ' + note, 'antwort')
+    let next = reviseRequirements(req, note), diff = diffRequirements(req, next)
+    /** Text, aus dem die Änderung stammt (Nachtrag oder Antwort auf eine Rückfrage); confirmed = Deutung des Modells bestätigt */
+    let from = note, confirmed = false
+    if (!diff.length && d.json) {
+      log(`Das Sprachmodell deutet ${plan ? 'die Antwort' : 'den Nachtrag'} …`)
+      try {
+        // eigenes Schema: nur damit kann das Modell Ergänzungen (extras), Taster/Eingänge und „fehlt im Baukasten" ausgeben
+        const cand = coerceRevision(await d.json(revisePrompt(req, note), REVISE_SCHEMA), req)
+        stop()
+        const dd = diffRequirements(req, cand)
+        if (dd.length) {
+          const a = await ask(`Ich verstehe ${plan ? 'das' : 'den Nachtrag'} so: ${dd.join(' · ')}. Passt das?`, ['Ja, so ändern', 'Nein'])
+          const r = replyParts(a)
+          if (r.yes) {
+            // „Ja, und noch eine LED": was nach der Zustimmung steht, kommt dazu. Ein Rest ohne Änderung und ohne anderen
+            // Wunsch („Ja, das meinte ich", „Ja, bitte übernehmen", „Ja, eine LED") bestätigt; „ja, aber anders" bestätigt nichts
+            const more = r.rest ? reviseRequirements(cand, r.rest) : cand
+            if (diffRequirements(cand, more).length) { next = more; diff = diffRequirements(req, more); confirmed = true; from = r.rest }
+            else if (confirmsOnly(r, cand)) { next = cand; diff = dd; confirmed = true }
+          } else if (r.rest || (!r.no && a)) {
+            // nur ein bloßes „Nein" lehnt ab – „Nein, noch 2 Motoren mit 9 V" oder eine eigene Antwort gilt statt der Deutung
+            const t = r.no ? r.rest : a
+            next = reviseRequirements(req, t); diff = diffRequirements(req, next); from = t
+          }
+        }
+      } catch (e) {
+        if (d.signal.aborted) throw e
+        log(`Das Modell konnte ${plan ? 'die Antwort' : 'den Nachtrag'} nicht deuten (${(e as Error).message.slice(0, 120)}).`, 'warnung')
+      }
+    }
+    // in der Architektur nur einmal nachhaken – danach steht die Frage zum Plan ohnehin wieder da
+    for (let i = 0; !diff.length && i < (plan ? 1 : 2); i++) {
+      const a = await ask(`In „${note}" habe ich nichts erkannt, was ich am Entwurf ändern kann. Was soll anders sein? (z. B. „noch zwei Taster", „doch 24 V", „ohne Status-LED", „mit Eingangsschutz")`, plan ? ['Nichts ändern', 'Abbrechen'] : ['Nichts ändern'])
+      if (plan && /^abbrech/i.test(a)) throw new Error('abgebrochen')
+      const r = replyParts(a)
+      if (!a || /^(nichts|abbrech)/i.test(a) || (r.no && !r.rest)) break
+      const t = r.no ? r.rest : a
+      next = reviseRequirements(req, t); diff = diffRequirements(req, next); from = t
+    }
+    if (!diff.length) return false
+    req = next
+    // bekannt ist, was der Nutzer angegeben hat – auch in der Antwort auf die Rückfrage – und was er an der Deutung des
+    // Modells bestätigt hat (sonst fragt die Runde danach z. B. die Motorspannung noch einmal ab und überschreibt sie)
+    learn(note)
+    if (from !== note) learn(from)
+    if (confirmed) known = [...new Set([...known, ...changedFields(was, req)])]
+    log('Änderung: ' + diff.join(' · '))
+    try {
+      const c = costOf(was, req)
+      if (c.parts || Math.abs(c.perBoard) > 0.004) log(`Stückliste: ${c.detail || 'gleich viele Bauteile'} – ${fmtCost(c)}.`)
+    } catch { /* Kosten nur zur Info */ }
+    p.req = req
+    return true
+  }
+
+  /** Passende Ergänzungen vorschlagen (Regeln, auf Wunsch mit Empfehlung des Modells) und die Auswahl übernehmen. */
+  async function mitdenken(was?: Requirements) {
+    phase('ergaenzungen', 'läuft')
+    const prev = p.suggest, shown = new Set(prev?.list.map(s => s.id) ?? [])
+    const text = o.resume ? `${p.text ?? o.text}\nNachtrag: ${o.resume.note}` : o.text
+    // schon einmal angeboten und nicht genommen: das Modell empfiehlt es nicht noch einmal
+    const declined = prev ? prev.list.filter(s => !isChosen(s.id, req)).map(s => s.id) : []
+    let res = suggest(req, text)
+    if (d.json) {
+      log('Das Sprachmodell denkt mit …')
+      try { const sp = suggestPrompt(text, req); res = mergeModel(res, await d.json(sp.prompt, suggestSchema(sp.ids)), req, declined); stop() }
+      catch (e) { if (d.signal.aborted) throw e; log(`Keine Empfehlung vom Modell (${(e as Error).message.slice(0, 100)}) – es gelten die festen Regeln.`, 'warnung') }
+    }
+    // bei Nachträgen nur Neues anbieten – was schon einmal zur Wahl stand, bleibt, wie es entschieden wurde. Ausnahme:
+    // eine noch nicht eingebaute Voraussetzung von Neuem (Signaleingang für den neuen Vorverstärker) steht wieder dabei,
+    // denn die Kosten des Neuen sind nur sein Zuwachs darüber – ohne sie fehlten ihre Kosten in Auswahl, Summe und
+    // Protokoll. Vorbelegt ist sie nur, wenn etwas Empfohlenes sie braucht.
+    let list = res.list
+    if (was) {
+      const neu = res.list.filter(s => !shown.has(s.id))
+      const need = new Set(withRequires(neu.map(s => s.id), res.list))
+      const recNeed = new Set(withRequires(neu.filter(s => s.recommended).map(s => s.id), res.list))
+      list = res.list.filter(s => !shown.has(s.id) || (need.has(s.id) && !isChosen(s.id, req)))
+        .map(s => shown.has(s.id) ? { ...s, recommended: recNeed.has(s.id) } : s)
+    }
+    if (!list.length) { phase('ergaenzungen', 'fertig', was ? 'nichts Neues dazu' : 'keine passenden Ergänzungen'); return }
+    const q = was ? 'Ich habe weiter mitgedacht – zu deiner Änderung passen diese Ergänzungen. Welche soll ich einbauen?' : 'Ich habe mitgedacht: Diese Ergänzungen passen zu deinem Gerät. Welche soll ich einbauen?'
+    stop(); log(q, 'frage')
+    const a = (await d.ask(q, ['Empfohlene übernehmen', 'Ohne Ergänzungen'], { items: list, ideas: res.ideas, qty: req.qty })).trim()
+    stop()
+    const c = parseChoice(a, list)
+    if (c.cancel) throw new Error('abgebrochen')
+    // was eine gewählte Ergänzung voraussetzt, kommt mit (die Kosten der abhängigen sind nur ihr Zuwachs)
+    req = applySuggestions(req, list, withRequires(c.pick, list), c.other)
+    if (c.other) learn(c.other)
+    // gezählt wird, was danach tatsächlich drin ist – samt Voraussetzungen und dem, was „Sonstiges" dazu oder weg nimmt
+    const got = list.filter(s => isChosen(s.id, req)), built = got.filter(s => s.kind !== 'hint'), hints = got.filter(s => s.kind === 'hint')
+    const per = built.reduce((x, s) => x + s.cost.perBoard, 0), one = built.reduce((x, s) => x + s.cost.oneTime, 0)
+    log((got.length ? 'Gewählt: ' + got.map(s => s.title).join(', ') : 'Keine Ergänzungen') + (c.other ? ` · Sonstiges: ${c.other}` : ''), 'antwort')
+    if (built.length) log(`Zusammen etwa +${usd(per)} $ je Platine${one ? ` und einmalig ${usd(one)} $ Rüstgebühr` : ''} – bei ${req.qty} Stück rund ${usd(per * req.qty + one)} $.`)
+    if (hints.length) log(`Vorgemerkt für den Bericht (noch ohne Baustein): ${hints.map(s => s.title).join(', ')}`)
+    for (const i of res.ideas) log('Idee des Sprachmodells (ungeprüft): ' + i)
+    const all = [...(prev?.list ?? []).filter(s => !list.some(l => l.id === s.id)), ...list]
+    p.suggest = { list: all, picked: all.filter(s => isChosen(s.id, req)).map(s => s.id), ideas: res.ideas.length ? res.ideas : prev?.ideas ?? [] }
+    for (const w of validateRequirements(req)) log(w, 'warnung')
+    p.req = req
+    phase('ergaenzungen', 'fertig', got.length ? `${built.length} eingebaut${hints.length ? `, ${hints.length} vorgemerkt` : ''}${built.length ? `, etwa +${usd(per)} $ je Platine` : ''}` : 'ohne Ergänzungen')
+  }
+
+  function showPlan(plan: PlanView) {
+    if (p.plan) return
+    p.plan = { blocks: plan.blocks, gpio: plan.gpio, decisions: plan.decisions, board: plan.board, warnings: plan.warnings }
+    for (const dcs of plan.decisions) log(dcs, 'entscheidung')
+    for (const w of plan.warnings) log(w, 'warnung')
+  }
+}
+
+/** Besser = weniger offene Verbindungen, sonst mehr Punkte. */
+function better_(s: ScoreView, best: number, bestOpen: number) {
+  const open = s.facts.openConnections ?? 0
+  return open < bestOpen || (open === bestOpen && s.score > best + 0.5)
+}
+
+export function describe(r: Requirements): string {
+  const src = r.power.source === 'usb' ? 'USB-C 5 V' : r.power.source === 'battery' ? `Li-Ion-Zelle ${r.power.vMin}–${r.power.vMax} V` : `Netzteil ${r.power.vMin}–${r.power.vMax} V`
+  const f = r.features.map(x => x === 'led' ? `${r.counts.led} LED` : x === 'load' ? `${r.counts.load} Lastausgang` : x === 'motor' ? `${r.counts.motor} Motor` : x).join(', ')
+  const x = (r.extras ?? []).map(e => e === 'button' ? `${r.counts.button ?? 1} Taster` : e === 'inputs' ? `${r.counts.input ?? 4} Optokoppler-Eingänge` : EXTRA_NAMES[e]).join(', ')
+  return `${src}${r.mcu === 'esp32s3' ? ', ESP32-S3' : ''}${f ? ', ' + f : ''}${x ? ', ' + x : ''}`
+}
+const usd = (v: number) => (Math.round(v * 100) / 100).toFixed(2).replace('.', ',')
+
+export function assessPrompt(r: Requirements, plan: PlanView, s: ScoreView): string {
+  return [
+    'Du bist Prüfingenieur für Leiterplatten. Bewerte den folgenden automatisch erzeugten Entwurf ehrlich und knapp auf Deutsch (höchstens 200 Wörter), sprich den Nutzer mit „du" an.',
+    'Gliederung: **Empfehlung** (bestellen oder nicht, ein Satz), **Warum**, **Risiken und Prüfen** (konkret: was gegen Datenblatt, was am Muster messen), **Nächster Schritt**.',
+    'Erfinde keine Messwerte und keine Bauteilnummern; nutze nur die Angaben unten.',
+    '',
+    `Auftrag: ${r.summary}`,
+    `Anforderungen: ${describe(r)}`,
+    `Bausteine: ${plan.blocks.map(b => b.title).join('; ')}`,
+    `GPIO: ${plan.gpio.map(g => `${g.signal}=${g.pin}`).join(', ') || 'keine'}`,
+    `Bewertung: ${s.score}/100, ${s.grade}`,
+    `Sperren: ${s.gates.map(g => `${g.ok ? 'ok' : 'OFFEN'} ${g.title}: ${g.detail}`).join('; ')}`,
+    `Teilpunkte: ${s.parts.map(x => `${x.part} ${x.points}/${x.max} (${x.detail})`).join('; ')}`,
+    `Hinweise: ${s.hints.join('; ') || 'keine'}`,
+    `Planwarnungen: ${plan.warnings.join('; ') || 'keine'}`
+  ].join('\n')
+}
+
+export function report(r: Requirements, plan: PlanView, s: ScoreView, rounds: RoundView[], assessment?: string, sug?: EntwurfProgress['suggest']): string {
+  const L: string[] = []
+  const cell = (t: string) => t.replace(/\|/g, '/').replace(/\n/g, ' ')
+  L.push(`# ${r.name || 'Entwurf'} – Entwurfsbericht`, '', `> ${r.summary}`, '', `Erstellt von BoardLab (autonomer Entwurf). **${s.score} von 100 Punkten – ${s.grade}.**`, '')
+  if (assessment) L.push('## Einschätzung', '', assessment, '')
+  L.push('## Anforderungen', '', `- ${describe(r)}`, `- Stückzahl für den Preis: ${r.qty}`, '')
+  if (sug?.list.length) L.push('## Mitgedacht: Ergänzungen', '', 'Vorgeschlagen vom Entwurf, Mehrkosten je Platine aus den JLC-Preisen der Bauteile (ohne Leiterplatte; Hinweise ohne Baustein als Richtwert).', '',
+    '| Ergänzung | gewählt | Mehrkosten | Warum | Bringt | Weglassen, wenn |', '|---|---|---|---|---|---|',
+    ...sug.list.map(x => `| ${cell(x.title)} | ${isChosen(x.id, r) ? (x.kind === 'hint' ? 'vorgemerkt' : 'ja') : 'nein'} | ${cell(fmtCost(x.cost))} | ${cell(x.why)} | ${cell(x.value)} | ${cell(x.skip)} |`), '')
+  if (r.todo?.length) L.push('### Vorgemerkt (noch ohne Baustein – von Hand ergänzen)', '', ...r.todo.map(t => `- ${t.replace(/^hint:\S+\s/, '')}`), '')
+  if (sug?.ideas.length) L.push('### Weitere Ideen des Sprachmodells (ungeprüft)', '', ...sug.ideas.map(i => `- ${i}`), '')
+  L.push('## Architektur', '', '| Baustein | Warum |', '|---|---|', ...plan.blocks.map(b => `| ${b.title} | ${b.why.replace(/\|/g, '/')} |`), '')
+  if (plan.gpio.length) L.push('### GPIO-Belegung', '', '| Signal | Pin | Warum |', '|---|---|---|', ...plan.gpio.map(g => `| ${g.signal} | ${g.pin} | ${g.why.replace(/\|/g, '/')} |`), '')
+  L.push('## Entscheidungen', '', ...plan.decisions.flatMap(x => [x, '']))
+  if (plan.warnings.length) L.push('## Warnungen aus der Planung', '', ...plan.warnings.map(w => `- ${w}`), '')
+  L.push('## Bewertung', '', '| Teil | Punkte | Befund |', '|---|---|---|', ...s.parts.map(x => `| ${x.part} | ${x.points} / ${x.max} | ${x.detail.replace(/\|/g, '/')} |`), '')
+  L.push('### Sperren', '', ...s.gates.map(g => `- ${g.ok ? '✓' : '✗'} ${g.title}: ${g.detail}`), '')
+  if (s.hints.length) L.push('### Was noch besser ginge', '', ...s.hints.map(h => `- ${h}`), '')
+  if (rounds.length > 1) L.push('## Verbesserungsrunden', '', '| Runde | Versuch | Punkte | offen | behalten |', '|---|---|---|---|---|', ...rounds.map(x => `| ${x.n} | ${x.what} | ${x.score} | ${x.open} | ${x.kept ? 'ja' : 'nein'} |`), '')
+  L.push('## Vor dem Bestellen', '', '- Pinbelegung, Footprints und Werte gegen die Datenblätter prüfen (die Bausteine folgen den Datenblatt-Grundschaltungen, ersetzen die Prüfung aber nicht).', '- Bestellampel in BoardLab ansehen (Lagerbestand und Preise der Bauteile).', '- Erstes Muster messen: Versorgungsspannungen, Ruhestrom, Temperatur der Regler.', '')
+  return L.join('\n')
+}
+
+export { defaultRequirements, ALL_KNOWN }

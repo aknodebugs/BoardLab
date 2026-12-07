@@ -1,0 +1,31 @@
+BoardLab
+Copyright (c) 2026 aknodebugs. Alle Rechte vorbehalten.
+
+Der Quellcode, die Dokumentation und die Bilder in diesem Repository sind urheberrechtlich geschützt.
+
+Erlaubt ist ohne weitere Nachfrage:
+- den Quellcode und die Dokumentation anzusehen und zu lesen,
+- das Repository zu klonen bzw. herunterzuladen und dafür lokale Kopien anzulegen,
+- das Programm zu installieren, auszuprobieren und zu begutachten, auch in Lehre, Ausbildung und Prüfung,
+- den Code dafür lokal zu bauen und auszuführen,
+- das Repository auf GitHub zu forken, soweit die Nutzungsbedingungen von GitHub das vorsehen,
+- kurze Auszüge mit Quellenangabe in Lehre, Ausbildung und Prüfung zu zeigen und zu besprechen.
+
+Nicht erlaubt ohne schriftliche Zustimmung des Rechteinhabers:
+- den Code oder Teile davon darüber hinaus zu vervielfältigen, zu veröffentlichen oder weiterzugeben,
+- ihn zu verändern und die Änderungen weiterzugeben,
+- ihn in eigenen oder fremden Produkten zu verwenden, kommerziell oder nicht.
+
+Die Software wird, soweit gesetzlich zulässig, ohne jede Gewähr bereitgestellt. Insbesondere wird, soweit
+gesetzlich zulässig, keine Haftung für Fertigungsdaten, Bestellungen oder Schäden übernommen, die aus ihrer
+Nutzung entstehen. Erzeugte Fertigungsdaten sind vor einer Bestellung selbst zu prüfen.
+
+Inhalte Dritter behalten ihre eigenen Lizenzen:
+- resources/grundbibliothek: Auszug aus den KiCad-Bibliotheken, CC-BY-SA 4.0 mit Ausnahme (siehe die
+  Lizenzdateien in diesem Ordner).
+- Abhängigkeiten aus npm: jeweils eigene Lizenz, siehe package.json und package-lock.json; die im Installer
+  enthaltenen sind in resources/THIRD-PARTY-NOTICES.txt aufgeführt.
+
+Was mit BoardLab entworfen wird (Platinen, Schaltpläne, Fertigungsdaten), gehört dem, der es entwirft.
+
+Anfragen: über https://github.com/aknodebugs/BoardLab/issues

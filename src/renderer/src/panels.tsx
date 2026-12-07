@@ -1,0 +1,588 @@
+import { AssemblyPreview, OrderLight } from './orderPanel'
+import { useEffect, useMemo, useState } from 'react'
+import type { Board, Footprint, Model3D } from '@core/model'
+import { libModelKey, type LibraryModel, type ModelTransform } from './modelLibrary'
+import type { PkgInfo } from '@core/packages'
+import { HEATSINKS, partRails, railVoltage, type PartLibrary, type PartOverride, type ResolvedPart } from '@core/parts/resolve'
+import { partChecks } from '@core/parts/partChecks'
+import type { ThermalResult, ThermalSettings } from '@core/thermal/solver'
+import { runChecks, netStats, type Finding } from '@core/checks'
+import { designReview, REVIEW_RULES } from '@core/review/review'
+import { ReviewBrief } from './aiReview'
+import { bomLines, jlcBomCsv, jlcCplCsv } from '@core/export/jlc'
+import { bomPriceSource, noteLcscAnswer, onSortiment, priceBom, priceGaps, sortimentLoader, type LcscAnswers, type PriceSource, type Sortiment } from '@core/export/bomPrice'
+import { JLC_PRICES } from '@core/export/price'
+import { api, lcscPart } from './partSource'
+import { exportKicadPcb, exportKicadReport } from '@core/kicad/exportPcb'
+import { MASKS, type BoardStyle, type MaskColor } from './three/paint'
+import { saveFile } from './platform'
+import { FabExport } from './fabPanel'
+import { fmt, refSort } from './util'
+import { useFiducialProposal } from './fiducialProposal'
+import { refillZones } from '@core/edit/pour'
+import { FieldTable, type FieldFilter } from './fieldTable'
+import type { FieldKey } from '@core/schematic/fields'
+
+type Pkgs = Map<string, PkgInfo>
+const COLORS = ['#4cc2ff', '#ff7a59', '#7ee081', '#ffd166', '#c792ea', '#f78fb3']
+
+// ---------------------------------------------------------------- Ansicht
+export function ViewPanel({ board, pkgs, style, setStyle, selected, setSelected, resolved, lib, setLib, modelStatus, realModels, setRealModels, modelLib, assignModel, placements, exportStep }: {
+  modelStatus: string; realModels: boolean; setRealModels: (b: boolean) => void
+  modelLib: Record<string, LibraryModel>; assignModel: (footprint: string, file: File | null, tf?: ModelTransform) => void; placements: Model3D[]
+  exportStep: (withModels: boolean) => Promise<string>
+  board: Board; pkgs: Pkgs; style: BoardStyle; setStyle: (s: BoardStyle) => void; selected: string | null; setSelected: (r: string | null) => void
+  resolved: Map<string, ResolvedPart>; lib: PartLibrary; setLib: (l: PartLibrary) => void
+}) {
+  const [q, setQ] = useState('')
+  const [stepMsg, setStepMsg] = useState('')
+  const [stepBusy, setStepBusy] = useState(false)
+  useEffect(() => setStepMsg(''), [board])
+  const parts = useMemo(() => board.footprints.filter(f => f.ref).sort((a, b) => refSort(a.ref, b.ref)), [board])
+  const shown = parts.filter(f => !q || (f.ref + ' ' + f.value + ' ' + f.lib).toLowerCase().includes(q.toLowerCase()))
+  const sel = parts.find(f => f.ref === selected)
+  const pk = sel && pkgs.get(sel.ref)
+  return (
+    <>
+      <h2>Darstellung</h2>
+      <div className="field"><span>Lötstopplack</span>
+        <div className="swatches">{(Object.keys(MASKS) as MaskColor[]).map(k =>
+          <button key={k} title={MASKS[k].label} className={style.mask === k ? 'sw on' : 'sw'} style={{ background: MASKS[k].cu }} onClick={() => setStyle({ ...style, mask: k })} />)}</div>
+      </div>
+      <div className="field"><span>Oberfläche</span>
+        <div className="seg">
+          <button className={style.finish === 'enig' ? 'on' : ''} onClick={() => setStyle({ ...style, finish: 'enig' })}>ENIG (Gold)</button>
+          <button className={style.finish === 'hasl' ? 'on' : ''} onClick={() => setStyle({ ...style, finish: 'hasl' })}>HASL (Zinn)</button>
+        </div>
+      </div>
+
+      <label className="check line"><input type="checkbox" checked={realModels} onChange={e => setRealModels(e.target.checked)} />Echte 3D-Modelle verwenden</label>
+      <p className="hint">{modelStatus || (board.models3d?.length ? '' : 'Diese Datei enthält keine eingebetteten 3D-Modelle – die Bauteile werden aus Gehäusetyp und Pads erzeugt.')}</p>
+
+      <h2>Für die Gehäusekonstruktion</h2>
+      <div className="row" data-help="step-export">
+        <button className="primary" disabled={stepBusy} onClick={async () => { setStepBusy(true); setStepMsg(''); try { setStepMsg(await exportStep(true)) } catch (e) { setStepMsg('STEP-Export fehlgeschlagen: ' + (e as Error).message) } finally { setStepBusy(false) } }}>{stepBusy ? 'Erzeuge STEP …' : 'Als STEP speichern (Fusion 360)'}</button>
+      </div>
+      <p className="hint">{stepMsg || 'Platine als exakter Körper mit allen Bohrungen und Ausschnitten, jedes Bauteil als eigene Komponente – mit dem echten 3D-Modell, sobald eines geladen ist, sonst als Quader in Gehäusegröße. In Fusion: Datei → Hochladen bzw. Einfügen → In aktuelles Design einfügen. Oberseite der Platine liegt bei z = 0.'}</p>
+
+      <h2>Platine</h2>
+      <dl className="kv">
+        <dt>Größe</dt><dd>{fmt(board.bbox.maxX - board.bbox.minX, 2)} × {fmt(board.bbox.maxY - board.bbox.minY, 2)} mm</dd>
+        <dt>Dicke</dt><dd>{fmt(board.thickness, 2)} mm</dd>
+        <dt>Kupferlagen</dt><dd>{board.copperLayers.length} ({board.copperLayers.map(l => `${Math.round((board.copperThickness[l] ?? 0.035) * 1000)} µm`).join(' / ')})</dd>
+        <dt>Leiterbahnen</dt><dd>{board.tracks.length} Segmente · {board.vias.length} Vias</dd>
+        <dt>Netze</dt><dd>{board.nets.length - 1}</dd>
+      </dl>
+
+      {sel && pk && (
+        <>
+          <h2>Auswahl</h2>
+          <div className="selcard">
+            <div className="big">{sel.ref}<small>{sel.value}</small></div>
+            <dl className="kv">
+              <dt>Typ</dt><dd>{pk.label}</dd>
+              <dt>Footprint</dt><dd className="wrap">{sel.lib.split(':').pop()}</dd>
+              <dt>Körper</dt><dd>{fmt(pk.l)} × {fmt(pk.w)} × {fmt(pk.h)} mm</dd>
+              <dt>Lage</dt><dd>{sel.side === 'top' ? 'Oberseite' : 'Unterseite'}, {sel.rot}°</dd>
+              <dt>Anschlüsse</dt><dd className="wrap">{sel.pads.filter(p => p.num).slice(0, 14).map(p => `${p.num}:${board.nets[p.net] || '–'}`).join('  ')}{sel.pads.length > 14 ? ' …' : ''}</dd>
+            </dl>
+          </div>
+          {(() => {
+            const own = modelLib[libModelKey(sel.lib)], emb = placements.find(p => p.ref === sel.ref && !p.key.startsWith('lib:'))
+            const tf = own?.tf
+            const T = (label: string, k: keyof ModelTransform, unit: string, step: number) => (
+              <label className="field" key={k}><span>{label}</span><div className="num"><input type="number" step={step} value={tf![k]} onChange={e => assignModel(sel.lib, null, { ...tf!, [k]: +e.target.value })} /><em>{unit}</em></div></label>)
+            return (
+              <div className="selcard part">
+                <div className="big">3D-Modell<small>{own ? own.file : emb ? emb.name : 'aus Gehäusetyp erzeugt'}</small><span className={`chip ${own ? 'ok' : emb ? 'info' : 'warn'}`}>{own ? 'eigene Bibliothek' : emb ? 'aus der Datei' : 'generiert'}</span></div>
+                <div className="row">
+                  <label className="filebtn">STEP-Datei zuweisen …<input type="file" accept=".step,.stp,.STEP,.STP" onChange={e => { const f = e.target.files?.[0]; if (f) assignModel(sel.lib, f); e.target.value = '' }} /></label>
+                  {own && <button onClick={() => assignModel(sel.lib, null)}>Entfernen</button>}
+                </div>
+                {own && <>
+                  <h3>Lage des Modells</h3>
+                  <div className="two">{T('Drehung X', 'rx', '°', 90)}{T('Versatz X', 'dx', 'mm', 0.1)}{T('Drehung Y', 'ry', '°', 90)}{T('Versatz Y', 'dy', 'mm', 0.1)}{T('Drehung Z', 'rz', '°', 90)}{T('Höhe', 'dz', 'mm', 0.1)}</div>
+                </>}
+                <p className="hint">Das Modell gilt für alle Bauteile mit dem Footprint „{sel.lib.split(':').pop()}" – auch auf anderen Platinen – und bleibt gespeichert. Der Nullpunkt des Modells liegt auf dem Nullpunkt des Footprints, z zeigt nach oben.</p>
+              </div>
+            )
+          })()}
+          {resolved.get(sel.ref) && pk.kind !== 'none' && <PartCard board={board} f={sel} r={resolved.get(sel.ref)!} lib={lib} setLib={setLib} />}
+        </>
+      )}
+
+      <h2>Bauteile <small>{parts.length}</small></h2>
+      <input className="search" placeholder="Suchen (Bezeichner, Wert, Footprint)…" value={q} onChange={e => setQ(e.target.value)} />
+      <div className="list">
+        {shown.slice(0, 400).map(f => (
+          <button key={f.ref + f.at.x + f.at.y} className={f.ref === selected ? 'item on' : 'item'} onClick={() => setSelected(f.ref)}>
+            <b>{f.ref}</b><span>{f.value}</span><i>{pkgs.get(f.ref)?.label}</i>
+          </button>
+        ))}
+      </div>
+    </>
+  )
+}
+
+// ---------------------------------------------------------------- Thermik
+function NumField({ label, value, unit, onChange, step = 1, min }: { label: string; value: number; unit?: string; onChange: (v: number) => void; step?: number; min?: number }) {
+  return <label className="field"><span>{label}</span><div className="num"><input type="number" value={value} step={step} min={min} onChange={e => onChange(+e.target.value)} />{unit && <em>{unit}</em>}</div></label>
+}
+
+type CalcMode = 'i2r' | 'ldo' | 'sw' | 'vf'
+interface CalcInit { mode: CalcMode; a: number; b: number; c: number; hint?: string }
+function PowerCalc({ onApply, init }: { onApply: (w: number) => void; init?: CalcInit }) {
+  const [mode, setMode] = useState<CalcMode>(init?.mode ?? 'i2r')
+  const [a, setA] = useState(init?.a ?? 5), [b, setB] = useState(init?.b ?? 10), [c, setC] = useState(init?.c ?? 3.3)
+  // Schaltregler/Netzteil: Verlust = Ausgangsleistung · (1/η − 1)
+  const p = mode === 'i2r' ? a * a * b / 1000 : mode === 'ldo' ? Math.max(0, b - c) * a : mode === 'vf' ? a * b : a * b * (100 / Math.max(1, c) - 1)
+  return (
+    <div className="calc">
+      <div className="seg small">
+        <button className={mode === 'i2r' ? 'on' : ''} onClick={() => { setMode('i2r'); setA(5); setB(10) }}>I²·R</button>
+        <button className={mode === 'vf' ? 'on' : ''} onClick={() => { setMode('vf'); setA(1); setB(0.6) }}>Diode</button>
+        <button className={mode === 'ldo' ? 'on' : ''} onClick={() => { setMode('ldo'); setA(0.1); setB(12); setC(3.3) }}>Linearregler</button>
+        <button className={mode === 'sw' ? 'on' : ''} onClick={() => { setMode('sw'); setA(1); setB(5); setC(90) }}>Schaltregler</button>
+      </div>
+      <div className="calcrow">
+        {mode === 'i2r' && <><NumField label="Strom" value={a} unit="A" step={0.1} onChange={setA} /><NumField label="Widerstand" value={b} unit="mΩ" step={1} onChange={setB} /></>}
+        {mode === 'vf' && <><NumField label="Strom (Mittelwert)" value={a} unit="A" step={0.1} onChange={setA} /><NumField label="Flussspannung" value={b} unit="V" step={0.05} onChange={setB} /></>}
+        {mode === 'ldo' && <><NumField label="Strom" value={a} unit="A" step={0.01} onChange={setA} /><NumField label="Eingang" value={b} unit="V" step={0.1} onChange={setB} /><NumField label="Ausgang" value={c} unit="V" step={0.1} onChange={setC} /></>}
+        {mode === 'sw' && <><NumField label="Ausgangsstrom" value={a} unit="A" step={0.1} onChange={setA} /><NumField label="Ausgangsspannung" value={b} unit="V" step={0.1} onChange={setB} /><NumField label="Wirkungsgrad" value={c} unit="%" step={1} onChange={setC} /></>}
+      </div>
+      {init?.hint && mode === init.mode && <p className="hint">{init.hint}</p>}
+      <button className="primary" onClick={() => onApply(Math.round(p * 1000) / 1000)}>{fmt(p, 3)} W übernehmen</button>
+    </div>
+  )
+}
+
+const SRC_LABEL = { eigene: 'eigene Werte', eingebaut: 'Datenbank', 'geschätzt': 'Schätzung' } as const
+const SRC_CLS = { eigene: 'ok', eingebaut: 'info', 'geschätzt': 'warn' } as const
+
+/** Datenblattwerte, Wärmepfad, Kühlkörper und Leistungsrechner für ein Bauteil. */
+export function PartCard({ board, f, r, lib, setLib, sinkId, setSink, onPower }: {
+  board: Board; f: Footprint; r: ResolvedPart; lib: PartLibrary; setLib: (l: PartLibrary) => void
+  sinkId?: string; setSink?: (id: string | undefined) => void; onPower?: (w: number) => void
+}) {
+  const d = r.data
+  const own = lib[r.key] ?? {}
+  const upd = (patch: PartOverride) => {
+    const next: PartOverride = { ...own, ...patch }
+    for (const k of Object.keys(next) as (keyof PartOverride)[]) if (next[k] === undefined || next[k] === '' || (typeof next[k] === 'number' && !Number.isFinite(next[k] as number))) delete next[k]
+    const l = { ...lib }
+    if (Object.keys(next).length) l[r.key] = next; else delete l[r.key]
+    setLib(l)
+  }
+  const E = (label: string, k: keyof PartOverride, value: number | undefined, unit: string) => (
+    <label className="field" key={k}><span>{label}{own[k] !== undefined && <i className="dot" title="eigener Wert" />}</span>
+      <div className="num"><input type="number" step="any" value={value !== undefined && Number.isFinite(value) ? Math.round(value * 100) / 100 : ''} placeholder="–" disabled={!r.key}
+        onChange={e => upd({ [k]: e.target.value === '' ? undefined : +e.target.value } as PartOverride)} /><em>{unit}</em></div></label>
+  )
+  const rails = partRails(board, f)
+  const specs: string[] = []
+  if (d?.cls === 'mosfet') specs.push(`${d.channel}-Kanal`, `${d.vdsMax} V`, `${d.idMax} A`, `Rds(on) ${d.rdsOn} mΩ bei ${d.vgsDrive} V`)
+  if (d?.cls === 'bjt') specs.push(`${d.polarity}`, `Uce ${d.vceMax} V`, `Ic ${d.icMax} A`, `Ptot ${d.ptot} W`)
+  if (d?.cls === 'diode') specs.push(`Ur ${d.vrrm} V`, `If ${d.ifMax} A`, `Uf ${d.vf} V`)
+  if (d?.cls === 'ldo') specs.push(`Uein max. ${d.vinMax} V`, `Iaus ${d.ioutMax} A`, `Dropout ${d.dropout} V`)
+  if (d?.cls === 'switcher' || d?.cls === 'psu') specs.push(...(d.vinMax ? [`Uein max. ${d.vinMax} V`] : []), ...(d.ioutMax ? [`Iaus ${d.ioutMax} A`] : []), `Wirkungsgrad ${Math.round((d.efficiency ?? 0) * 100)} %`)
+  if (d?.vccMax) specs.push(`Ucc max. ${d.vccMax} V`)
+  if (r.ratedPower) specs.push(`Nennleistung ${fmt(r.ratedPower, 3)} W`)
+  if (r.ratedVoltage) specs.push(`Spannungsfestigkeit ${r.ratedVoltage} V`)
+  if (rails.nets.length) specs.push(`an ${rails.nets.join(', ')}`)
+
+  const other = rails.nets.map(n => railVoltage(n)!).filter(v => v > 0 && v !== rails.max).sort((a, b) => b - a)[0]
+  const init: CalcInit | undefined =
+    d?.cls === 'mosfet' && d.rdsOn ? { mode: 'i2r', a: 1, b: Math.round(d.rdsOn * 1.5 * 10) / 10, c: 0, hint: `Rds(on) ${d.rdsOn} mΩ × 1,5 für die heiße Sperrschicht. Bei PWM zusätzlich Schaltverluste.` }
+      : d?.cls === 'ldo' ? { mode: 'ldo', a: 0.1, b: rails.max ?? 12, c: d.vout ?? other ?? 3.3 }
+        : d?.cls === 'switcher' || d?.cls === 'psu' ? { mode: 'sw', a: 1, b: other ?? rails.max ?? 5, c: Math.round((d.efficiency ?? 0.9) * 100), hint: 'Verlust = Ausgangsleistung × (1/Wirkungsgrad − 1).' }
+          : d?.cls === 'diode' ? { mode: 'vf', a: 1, b: d.vf ?? 0.7, c: 0 }
+            : r.cls === 'resistor' ? { mode: 'i2r', a: 0.1, b: 1000, c: 0 } : undefined
+  const q = encodeURIComponent(d?.mpn && d.mpn !== f.value && !/x/.test(d.mpn) ? d.mpn : f.value)
+  const sinks = r.sinkFits ? HEATSINKS.filter(h => h.fits === r.sinkFits) : []
+
+  return (
+    <div className="selcard part">
+      <div className="big">{f.ref}<small>{d?.mpn && d.mpn !== f.value ? `${f.value} → ${d.mpn}` : f.value}</small><span className={`chip ${SRC_CLS[r.source]}`}>{SRC_LABEL[r.source]}</span></div>
+      {d?.desc && <div className="desc">{d.desc}</div>}
+      {specs.length > 0 && <div className="specs">{specs.map(s => <span key={s}>{s}</span>)}</div>}
+      {d?.note && <p className="hint">{d.note}</p>}
+
+      <h3>Wärme</h3>
+      <div className="field"><span>Kühlung über</span>
+        <div className="seg">
+          <button className={r.path === 'board' ? 'on' : ''} onClick={() => upd({ path: 'board' })}>Platine</button>
+          <button className={r.path === 'air' ? 'on' : ''} onClick={() => upd({ path: 'air' })}>Luft</button>
+        </div>
+      </div>
+      {r.path === 'air' ? E('RθJA (Sperrschicht → Luft)', 'rthJA', r.rthJA, 'K/W') : E('Rθ Sperrschicht → Platine', 'rthJB', r.rb, 'K/W')}
+      {E('RθJC (Sperrschicht → Gehäuse)', 'rthJC', r.rthJC, 'K/W')}
+      {E('Tj max', 'tjMax', r.tMax, '°C')}
+      {(d?.cls === 'mosfet' || own.rdsOn !== undefined) && E('Rds(on)', 'rdsOn', d?.rdsOn, 'mΩ')}
+      {setSink && sinks.length > 0 && (
+        <label className="field"><span>Kühlkörper</span>
+          <select value={sinkId ?? ''} onChange={e => setSink(e.target.value || undefined)}>
+            <option value="">ohne</option>
+            {sinks.map(h => <option key={h.id} value={h.id}>{h.name.replace(/^TO-220 |^SMD-|^Klebe/, '')} · {h.rth} K/W</option>)}
+          </select></label>
+      )}
+      <p className="hint">Gerechnet wird {r.thermalNote}.{r.source === 'eingebaut' ? ' Werte aus der eingebauten Datenbank – am Datenblatt gegenprüfen.' : r.source === 'geschätzt' ? ' Kein Datenblatteintrag gefunden: Werte hier eintragen, sie gelten dann für alle Bauteile dieses Typs.' : ''}</p>
+      {Object.keys(own).length > 0 && <button className="link" onClick={() => { const l = { ...lib }; delete l[r.key]; setLib(l) }}>Eigene Werte zurücksetzen</button>}
+
+      <h3>Datenblatt</h3>
+      {own.datasheetUrl && /^https?:\/\//.test(own.datasheetUrl) && <a className="btn primary" href={own.datasheetUrl} target="_blank" rel="noreferrer">Datenblatt öffnen</a>}
+      <input className="search" placeholder="Link zum Datenblatt (PDF) hier einfügen…" value={own.datasheetUrl ?? ''} disabled={!r.key} onChange={e => upd({ datasheetUrl: e.target.value.trim() || undefined })} />
+      <div className="links">Suchen bei
+        <a href={`https://www.lcsc.com/search?q=${q}`} target="_blank" rel="noreferrer">LCSC</a>
+        <a href={`https://www.digikey.de/de/products/result?keywords=${q}`} target="_blank" rel="noreferrer">DigiKey</a>
+        <a href={`https://www.mouser.de/c/?q=${q}`} target="_blank" rel="noreferrer">Mouser</a>
+        <a href={`https://www.google.com/search?q=${q}+datasheet+filetype%3Apdf`} target="_blank" rel="noreferrer">Web (PDF)</a>
+      </div>
+
+      {onPower && <>
+        <h3>Verlustleistung berechnen</h3>
+        {d?.pTyp !== undefined && <button className="wide" onClick={() => onPower(d.pTyp!)}>Typischer Wert: {fmt(d.pTyp, 2)} W übernehmen</button>}
+        <PowerCalc key={f.ref} init={init} onApply={onPower} />
+      </>}
+    </div>
+  )
+}
+
+function Compare({ before, after }: { before: ThermalResult; after: ThermalResult }) {
+  const rows = after.parts.map(a => ({ a, b: before.parts.find(p => p.ref === a.ref) })).filter(r => r.b).sort((x, y) => (y.b!.steadyJunction - y.a.steadyJunction) - (x.b!.steadyJunction - x.a.steadyJunction))
+  return (
+    <table className="tbl">
+      <thead><tr><th>Bauteil</th><th>vorher</th><th>nachher</th><th>Änderung</th><th /></tr></thead>
+      <tbody>{rows.map(({ a, b }) => { const dT = a.steadyJunction - b!.steadyJunction; const s = statusOf(a.steadyJunction, a.tMax); return (
+        <tr key={a.ref}><td><b>{a.ref}</b></td><td>{fmt(b!.steadyJunction, 0)} °C</td><td>{fmt(a.steadyJunction, 0)} °C</td>
+          <td className={dT < -0.5 ? 'good' : dT > 0.5 ? 'bad' : ''}>{dT > 0 ? '+' : ''}{fmt(dT, 0)} °C</td><td><span className={`chip ${s.cls}`}>{s.text}</span></td></tr>) })}
+        <tr><td><b>Platine max.</b></td><td>{fmt(before.steadyMax, 0)} °C</td><td>{fmt(after.steadyMax, 0)} °C</td><td className={after.steadyMax < before.steadyMax - 0.5 ? 'good' : ''}>{fmt(after.steadyMax - before.steadyMax, 0)} °C</td><td /></tr>
+      </tbody>
+    </table>
+  )
+}
+
+function Chart({ result }: { result: ThermalResult }) {
+  const top = [...result.parts].sort((a, b) => b.steadyJunction - a.steadyJunction).slice(0, 6)
+  if (!top.length) return null
+  const w = 328, h = 150, l = 34, r = 6, t = 8, b = 20
+  const tEnd = result.times[result.times.length - 1]
+  const lo = Math.floor(result.ambientEff / 5) * 5, hi = Math.ceil(Math.max(...top.map(p => Math.max(...p.junction))) / 10) * 10 + 5
+  const X = (s: number) => l + (w - l - r) * s / tEnd, Y = (v: number) => t + (h - t - b) * (1 - (v - lo) / (hi - lo))
+  const ticks = Array.from({ length: 5 }, (_, i) => lo + (hi - lo) * i / 4)
+  return (
+    <div className="chart">
+      <svg viewBox={`0 0 ${w} ${h}`}>
+        {ticks.map(v => <g key={v}><line x1={l} x2={w - r} y1={Y(v)} y2={Y(v)} className="grid" /><text x={l - 5} y={Y(v) + 3} textAnchor="end">{Math.round(v)}</text></g>)}
+        {[0, 0.25, 0.5, 0.75, 1].map(f => <text key={f} x={X(tEnd * f)} y={h - 5} textAnchor="middle">{tEnd * f >= 120 ? `${Math.round(tEnd * f / 60)} min` : `${Math.round(tEnd * f)} s`}</text>)}
+        {top.map((p, i) => <polyline key={p.ref} fill="none" stroke={COLORS[i]} strokeWidth="1.6" points={Array.from(p.junction, (v, k) => `${X(result.times[k]).toFixed(1)},${Y(v).toFixed(1)}`).join(' ')} />)}
+      </svg>
+      <div className="chartlegend">{top.map((p, i) => <span key={p.ref}><i style={{ background: COLORS[i] }} />{p.ref}</span>)}</div>
+    </div>
+  )
+}
+
+const statusOf = (tj: number, tMax: number): { cls: string; text: string } =>
+  tj > tMax ? { cls: 'error', text: 'zu heiß' } : tj > tMax - 20 ? { cls: 'warn', text: 'grenzwertig' } : tj > 70 ? { cls: 'info', text: 'warm' } : { cls: 'ok', text: 'ok' }
+
+export function ThermalPanel({ board, pkgs, powers, setPowers, settings, setSettings, result, progress, run, selected, setSelected, resolved, lib, setLib, sinks, setSinks, baseline, suggest, clearBaseline, copperHeat }: {
+  board: Board; pkgs: Pkgs; powers: Record<string, number>; setPowers: (p: Record<string, number>) => void
+  settings: ThermalSettings; setSettings: (s: ThermalSettings) => void; result: ThermalResult | null; progress: number | null; run: () => void
+  selected: string | null; setSelected: (r: string | null) => void
+  resolved: Map<string, ResolvedPart>; lib: PartLibrary; setLib: (l: PartLibrary) => void
+  sinks: Record<string, string>; setSinks: (s: Record<string, string>) => void
+  baseline: ThermalResult | null; suggest: () => number; clearBaseline: () => void; copperHeat: number
+}) {
+  const [noSink, setNoSink] = useState(false)
+  const selF = selected ? board.footprints.find(f => f.ref === selected) : undefined
+  const selR = selected ? resolved.get(selected) : undefined
+  const [q, setQ] = useState('')
+  const [all, setAll] = useState(false)
+  const set = (patch: Partial<ThermalSettings>) => setSettings({ ...settings, ...patch })
+  const prio = (ref: string) => { const p = ref.match(/^[A-Za-z]+/)?.[0].toUpperCase() ?? ''; return ['U', 'Q', 'IC', 'T', 'D', 'L', 'R', 'LED'].indexOf(p) }
+  const parts = useMemo(() => board.footprints.filter(f => f.ref && pkgs.get(f.ref)?.kind !== 'none')
+    .sort((a, b) => { const pa = prio(a.ref), pb = prio(b.ref); return (pa < 0 ? 99 : pa) - (pb < 0 ? 99 : pb) || refSort(a.ref, b.ref) }), [board, pkgs])
+  const total = Object.values(powers).reduce((s, v) => s + (v > 0 ? v : 0), 0)
+  const shown = parts.filter(f => (all || q || powers[f.ref] > 0 || prio(f.ref) >= 0 && prio(f.ref) <= 3 || f.ref === selected) && (!q || (f.ref + ' ' + f.value).toLowerCase().includes(q.toLowerCase())))
+  const hot = result ? [...result.parts].sort((a, b) => b.steadyJunction - a.steadyJunction) : []
+  const worst = hot[0]
+
+  return (
+    <>
+      <h2>Umgebung</h2>
+      <NumField label="Umgebungstemperatur" value={settings.ambient} unit="°C" onChange={v => set({ ambient: v })} />
+      <div className="field"><span>Kühlung</span>
+        <div className="seg">
+          <button className={settings.cooling === 'natural' ? 'on' : ''} onClick={() => set({ cooling: 'natural' })}>Freie Konvektion</button>
+          <button className={settings.cooling === 'forced' ? 'on' : ''} onClick={() => set({ cooling: 'forced' })}>Lüfter</button>
+        </div>
+      </div>
+      {settings.cooling === 'forced' && <NumField label="Luftgeschwindigkeit" value={settings.airSpeed} unit="m/s" step={0.5} min={0.1} onChange={v => set({ airSpeed: v })} />}
+      <div className="field"><span>Einbaulage</span>
+        <div className="seg">
+          <button className={settings.orientation === 'horizontal' ? 'on' : ''} onClick={() => set({ orientation: 'horizontal' })}>liegend</button>
+          <button className={settings.orientation === 'vertical' ? 'on' : ''} onClick={() => set({ orientation: 'vertical' })}>stehend</button>
+        </div>
+      </div>
+      <label className="check line"><input type="checkbox" checked={settings.enclosure} onChange={e => set({ enclosure: e.target.checked })} />Im geschlossenen Gehäuse</label>
+      {settings.enclosure && <div className="two"><NumField label="Wandabstand" value={settings.enclosureMargin} unit="mm" onChange={v => set({ enclosureMargin: v })} /><NumField label="Innenhöhe" value={settings.enclosureHeight} unit="mm" onChange={v => set({ enclosureHeight: v })} /></div>}
+      <div className="two">
+        <div className="field"><span>Kupfer außen</span>
+          <div className="seg">
+            {[undefined, 1, 2].map(o => <button key={String(o)} className={settings.outerCopperOz === o ? 'on' : ''} onClick={() => set({ outerCopperOz: o })}>{o ? `${o} oz` : 'Datei'}</button>)}
+          </div>
+        </div>
+        <NumField label="Dauer" value={settings.duration / 60} unit="min" step={1} min={1} onChange={v => set({ duration: Math.max(10, v * 60) })} />
+      </div>
+
+      <h2>Verlustleistung <small>Σ {fmt(total, 2)} W</small></h2>
+      <p className="hint">Trage ein, wie viel Leistung jedes Bauteil in Wärme umsetzt. Bauteil anklicken für den Rechner.</p>
+      <input className="search" placeholder="Bauteil suchen…" value={q} onChange={e => setQ(e.target.value)} />
+      <div className="list power">
+        {shown.slice(0, 300).map(f => (
+          <div key={f.ref + f.at.x} className={f.ref === selected ? 'item on' : 'item'} onClick={() => setSelected(f.ref)}>
+            <b>{f.ref}</b><span>{f.value}</span>
+            <div className="num"><input type="number" min={0} step={0.05} value={powers[f.ref] ?? ''} placeholder="0" onClick={e => e.stopPropagation()}
+              onChange={e => { const n = { ...powers }; const v = parseFloat(e.target.value); if (v > 0) n[f.ref] = v; else delete n[f.ref]; setPowers(n) }} /><em>W</em></div>
+          </div>
+        ))}
+      </div>
+      {!all && !q && shown.length < parts.length && <button className="link" onClick={() => setAll(true)}>Alle {parts.length} Bauteile anzeigen</button>}
+      {selected && selF && selR && pkgs.get(selected)!.kind !== 'none' && (
+        <PartCard board={board} f={selF} r={selR} lib={lib} setLib={setLib} sinkId={sinks[selected]}
+          setSink={id => { const n = { ...sinks }; if (id) n[selected] = id; else delete n[selected]; setSinks(n) }}
+          onPower={w => setPowers({ ...powers, [selected]: w })} />
+      )}
+
+      <button className="primary run" disabled={progress !== null || total + copperHeat <= 0} onClick={run}>
+        {progress !== null ? `Simuliere… ${Math.round(progress * 100)} %` : total + copperHeat <= 0 ? 'Erst Verlustleistung eintragen' : 'Simulation starten'}
+      </button>
+      {progress !== null && <div className="progress"><i style={{ width: `${progress * 100}%` }} /></div>}
+      {copperHeat > 0 && <p className="hint">Eingerechnet: {fmt(copperHeat, 2)} W Stromwärme der Leiterbahnen aus dem Schritt „Strom".</p>}
+      {progress === null && total + copperHeat > 0 && (() => {
+        // Laufzeitschätzung: Zellen × Zeitschritte, kalibriert am letzten Lauf auf diesem Rechner
+        const W = board.bbox.maxX - board.bbox.minX + 1, H = board.bbox.maxY - board.bbox.minY + 1
+        const dx = Math.max(0.25, Math.sqrt(W * H / settings.maxCells))
+        const steps = settings.frames * Math.max(1, Math.ceil(settings.duration / settings.frames / 0.5)) + 160
+        const cells = W * H / (dx * dx)
+        const ns = result ? result.ms * 1e6 / (result.nx * result.ny * steps) : 45
+        const est = cells * steps * Math.min(200, Math.max(10, ns)) * 1e-9 + 0.4
+        return <p className="hint">Geschätzte Rechenzeit: {est < 2 ? 'unter 2 Sekunden' : est < 90 ? `ca. ${Math.round(est)} Sekunden` : `ca. ${Math.round(est / 60)} Minuten`} · rund {Math.round(cells).toLocaleString('de-DE')} Zellen. Gerechnet wird lokal auf diesem Rechner.</p>
+      })()}
+
+      {result && (
+        <>
+          <h2>Ergebnis <small>{result.nx}×{result.ny} Zellen · {fmt(result.ms / 1000)} s</small></h2>
+          <div className="cards">
+            <div className={`stat ${worst ? statusOf(worst.steadyJunction, worst.tMax).cls : ''}`}><b>{fmt(worst?.steadyJunction ?? result.steadyMax, 0)} °C</b><span>heißestes Bauteil{worst ? ` (${worst.ref})` : ''}</span></div>
+            <div className="stat"><b>{fmt(result.steadyMax, 0)} °C</b><span>Platine max.</span></div>
+            <div className="stat"><b>{fmt(result.totalPower, 2)} W</b><span>Verlustleistung{result.copperPower > 0.0005 ? `, davon ${fmt(result.copperPower, 2)} W Leiterbahnen` : ''}</span></div>
+          </div>
+          {settings.enclosure && <p className="hint">Innenluft im Gehäuse: {fmt(result.ambientEff)} °C (außen {fmt(settings.ambient, 0)} °C)</p>}
+          <Chart result={result} />
+          <table className="tbl">
+            <thead><tr><th>Bauteil</th><th>W</th><th>Platine</th><th>Sperrschicht</th><th /></tr></thead>
+            <tbody>{hot.map(p => { const s = statusOf(p.steadyJunction, p.tMax); return (
+              <tr key={p.ref} onClick={() => setSelected(p.ref)} className={p.ref === selected ? 'on' : ''}>
+                <td><b>{p.ref}</b></td><td>{fmt(p.power, 2)}</td><td>{fmt(p.steadyBoard, 0)} °C</td><td>{fmt(p.steadyJunction, 0)} °C</td><td><span className={`chip ${s.cls}`}>{s.text}</span></td>
+              </tr>) })}</tbody>
+          </table>
+          {(() => {
+            const critical = hot.filter(p => p.steadyJunction > p.tMax - 20)
+            if (!critical.length) return null
+            const fixable = critical.filter(p => resolved.get(p.ref)?.sinkFits)
+            return (
+              <div className="advice">
+                <b>{critical.length} Bauteil(e) zu heiß oder grenzwertig</b>
+                {critical.map(p => <div key={p.ref}>{p.ref}: {fmt(p.steadyJunction, 0)} °C bei Grenze {p.tMax} °C – muss um {fmt(Math.max(0, p.steadyJunction - (p.tMax - 20)), 0)} °C kühler werden{sinks[p.ref] ? ' (Kühlkörper bereits gesetzt)' : ''}.</div>)}
+                {fixable.length > 0 && <button className="primary wide" disabled={progress !== null} onClick={() => setNoSink(suggest() === 0)}>Kühlkörper vorschlagen, einsetzen und neu rechnen</button>}
+                {noSink && <div>Kein größerer Kühlkörper in der Auswahl – hier helfen nur Lüfter, weniger Verlustleistung oder ein anderes Bauteil.</div>}
+                {critical.length > fixable.length && <div>Für {critical.filter(p => !resolved.get(p.ref)?.sinkFits).map(p => p.ref).join(', ')} passt kein Kühlkörper: mehr Kupferfläche mit Wärme-Vias, 2-oz-Kupfer oder Lüfter oben umschalten und neu simulieren.</div>}
+              </div>
+            )
+          })()}
+          {baseline && (
+            <>
+              <h2>Vorher / Nachher <button className="link" onClick={clearBaseline}>Vergleich schließen</button></h2>
+              <Compare before={baseline} after={result} />
+              <p className="hint">Eingesetzt: {Object.entries(sinks).map(([ref, id]) => `${ref}: ${HEATSINKS.find(h => h.id === id)?.name ?? id}`).join(' · ') || 'keine Kühlkörper'}. Kühlkörper lassen sich je Bauteil in der Bauteilkarte ändern oder entfernen.</p>
+            </>
+          )}
+          <p className="hint">Sperrschichttemperatur aus Datenblatt- bzw. eigenen Werten je Bauteil (Quelle in der Bauteilkarte). Stehende Bauteile kühlen über RθJA an der Luft, SMD-Bauteile über die Platine. Endzustand = eingeschwungen nach langer Laufzeit.</p>
+        </>
+      )}
+    </>
+  )
+}
+
+// ---------------------------------------------------------------- Prüfung
+const SEV: Record<Finding['severity'], string> = { error: 'Fehler', warn: 'Warnung', info: 'Hinweis', ok: 'In Ordnung' }
+export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow }: { board: Board; result: ThermalResult | null; pkgs: Pkgs; lib: PartLibrary; powers: Record<string, number>; extra: Finding[]; onShow?(f: Finding): void }) {
+  const findings = useMemo(() => {
+    const f = [...extra.filter(x => x.severity !== 'ok'), ...designReview(board), ...partChecks(board, pkgs, lib, powers), ...runChecks(board)]
+    if (!f.some(x => x.category === 'Schaltung')) f.push({ severity: 'ok', category: 'Schaltung', title: 'Schaltungsregeln ohne Befund', detail: 'Geprüft: ' + REVIEW_RULES.join(', ') + '.' })
+    if (result) for (const p of result.parts) {
+      if (p.steadyJunction > p.tMax) f.unshift({ severity: 'error', category: 'Thermik', title: `${p.ref} wird zu heiß: ${fmt(p.steadyJunction, 0)} °C`, detail: `Grenze ${p.tMax} °C bei ${fmt(p.power, 2)} W. Kühlkörper, mehr Kupfer oder Lüfter nötig.` })
+      else if (p.steadyJunction > p.tMax - 20) f.unshift({ severity: 'warn', category: 'Thermik', title: `${p.ref} ist thermisch grenzwertig: ${fmt(p.steadyJunction, 0)} °C`, detail: `Nur ${fmt(p.tMax - p.steadyJunction, 0)} °C Reserve bis ${p.tMax} °C.` })
+    }
+    const order = { error: 0, warn: 1, info: 2, ok: 3 }
+    return f.sort((a, b) => order[a.severity] - order[b.severity])
+  }, [board, result, pkgs, lib, powers, extra])
+  const nets = useMemo(() => netStats(board).filter(n => Number.isFinite(n.minWidth)).sort((a, b) => Number(b.power) - Number(a.power) || a.minWidth - b.minWidth), [board])
+  const count = (s: Finding['severity']) => findings.filter(f => f.severity === s).length
+  // Befunde mit Ort: Klick zeigt die Stelle im Layout, F8 springt zum nächsten
+  const where = (f: Finding) => !!onShow && (!!f.at || !!f.refs?.some(r => board.footprints.some(p => p.ref === r)))
+  const [cur, setCur] = useState(-1)
+  const show = (i: number) => { setCur(i); onShow?.(findings[i]) }
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.key !== 'F8' || !onShow) return
+      const idx = findings.map((f, i) => where(f) ? i : -1).filter(i => i >= 0)
+      if (!idx.length) return
+      e.preventDefault()
+      const next = e.shiftKey ? [...idx].reverse().find(i => i < cur) ?? idx[idx.length - 1] : idx.find(i => i > cur) ?? idx[0]
+      show(next)
+    }
+    window.addEventListener('keydown', on)
+    return () => window.removeEventListener('keydown', on)
+  })
+  return (
+    <>
+      <h2>Prüfergebnis</h2>
+      <div className="cards">
+        <div className={`stat ${count('error') ? 'error' : 'ok'}`}><b>{count('error')}</b><span>Fehler</span></div>
+        <div className={`stat ${count('warn') ? 'warn' : 'ok'}`}><b>{count('warn')}</b><span>Warnungen</span></div>
+        <div className="stat"><b>{count('info')}</b><span>Hinweise</span></div>
+      </div>
+      {!extra.length && <p className="hint">EMV-Befunde fehlen noch – im Schritt „EMV" analysieren, dann erscheinen sie hier.</p>}
+      {!result && <p className="hint">Thermische Prüfung fehlt noch – im Schritt „Thermik" simulieren, dann erscheinen Überhitzungen hier.</p>}
+      <div className="findings">
+        {findings.map((f, i) => (
+          <div key={i} className={`finding ${f.severity}${where(f) ? ' jump' : ''}${cur === i ? ' cur' : ''}`} onClick={where(f) ? () => show(i) : undefined} title={where(f) ? 'Klick zeigt die Stelle im Layout (F8: nächster Befund)' : undefined} data-help={(f as { rule?: string }).rule?.startsWith('esp32') ? 'check-esp32' : (f as { rule?: string }).rule === 'voltages' ? 'check-voltages' : undefined}>
+            <div className="fhead"><span className={`chip ${f.severity}`}>{SEV[f.severity]}</span><em>{f.category}</em></div>
+            <b>{f.title}</b><p>{f.detail}</p>{f.source && <p className="fsource">Quelle: {f.source}</p>}
+          </div>
+        ))}
+      </div>
+      <ReviewBrief board={board} />
+      <h2>Netze und Strombelastbarkeit</h2>
+      <p className="hint">Dauerstrom, den die schmalste Leiterbahn des Netzes bei +10 °C Erwärmung trägt (IPC-2221). Kupferflächen sind nicht eingerechnet.</p>
+      <table className="tbl">
+        <thead><tr><th>Netz</th><th>schmalste</th><th>max. Strom</th><th>Länge</th></tr></thead>
+        <tbody>{nets.slice(0, 200).map(n => (
+          <tr key={n.net}><td><b>{n.name || '–'}</b>{n.power && <span className="chip info">Versorgung</span>}</td><td>{fmt(n.minWidth, 2)} mm</td><td>{fmt(n.maxCurrent, 2)} A</td><td>{fmt(n.length, 0)} mm</td></tr>
+        ))}</tbody>
+      </table>
+      <p className="hint">Bauteilprüfung: Datenblatt-Grenzwerte gegen die Spannungen der Versorgungsnetze (aus Netznamen wie +12V, 3V3) – erkennt u. a. zu knappe Spannungsfestigkeit, überlastete Widerstände und falsch herum beschaltete N-/P-Kanal-MOSFETs. Signalpegel und Ströme prüft erst die Schaltungssimulation.</p>
+    </>
+  )
+}
+
+// ---------------------------------------------------------------- Stückliste
+/** JLC-Sortiment der Bibliothek (offline, mit Lagerbestand): letzter Stand sofort, beim Öffnen der Stückliste neu geladen */
+const sortiment = sortimentLoader(() => api<unknown>('/ext/jlc/stock'))
+const JLC_LABEL = { basic: 'Basic', preferred: 'Preferred', extended: 'Extended' } as const
+const JLC_TITLE = {
+  basic: 'JLCPCB-Grundsortiment (Basic) – keine Rüstgebühr',
+  preferred: 'JLCPCB Preferred Extended – bei Economic-Bestückung keine Rüstgebühr',
+  extended: `Nicht im Basic-/Preferred-Sortiment von JLCPCB (Extended) – einmalig ${JLC_PRICES.extendedFee} $ Rüstgebühr je Teil`
+} as const
+const FROM_LABEL = { tabelle: 'Preistabelle BoardLab', sortiment: 'JLC-Sortiment der Bibliothek', online: 'LCSC online' } as const
+const NOT_AT_LCSC = 'LCSC liefert zu dieser Nummer keinen Katalogeintrag – Tippfehler oder abgekündigt? So bestückt JLCPCB das Teil nicht; keine Rüstgebühr in der Summe.'
+
+export function BomPanel({ board, go, onChange }: { board: Board; go?(tab: 'layout'): void; onChange?(b: Board): void }) {
+  const lines = useMemo(() => bomLines(board), [board])
+  const kicad = useMemo(() => exportKicadReport(board), [board])
+  const missing = lines.filter(l => !l.lcsc).length
+  const count = lines.reduce((s, l) => s + l.refs.length, 0)
+  const fid = useFiducialProposal(board, b => onChange?.(b.pours?.length ? refillZones(b).board : b))
+  // Bauteiltabelle: aus der Bestellampel (Nummern nachtragen) oder über „Bearbeiten …" an der Stückliste
+  const [dlg, setDlg] = useState<{ select?: string[]; focus?: FieldKey; filter?: FieldFilter; at: 'order' | 'bom' } | null>(null)
+  const [done, setDone] = useState<{ text: string; at: 'order' | 'bom' } | null>(null)
+  const dnp = board.footprints.filter(f => f.dnp && f.ref).length
+  const open = (d: NonNullable<typeof dlg>) => { setDone(null); setDlg(d) }
+  // Preise: Stückpreis je Position (Staffel für die Bestellmenge), Summe je Position, je Platine und für die Bestellung
+  const [boards, setBoards] = useState(5)
+  const [stock, setStock] = useState<Sortiment | null>(() => sortiment.last() ?? null)
+  const [stockState, setStockState] = useState<'lädt' | 'da' | 'fehlt'>(() => sortiment.last() ? 'da' : 'lädt')
+  const [online, setOnline] = useState<Map<string, PriceSource>>(() => new Map())
+  // LCSC hat geantwortet, nennt aber keinen Preis (leere Staffel oder gar kein Katalogeintrag) – nicht erneut abfragen
+  const [noData, setNoData] = useState<ReadonlySet<string>>(() => new Set())
+  // davon: LCSC kennt die Nummer gar nicht (Tippfehler, abgekündigt) – nicht bestückbar, also auch nicht Extended
+  const [notAtLcsc, setNotAtLcsc] = useState<ReadonlySet<string>>(() => new Set())
+  const [priceBusy, setPriceBusy] = useState('')
+  useEffect(() => {
+    let on = true
+    const load = (again = false) => void sortiment.load(again).then(s => { if (on) { setStock(s); setStockState('da') } })
+      .catch(() => { if (on) setStockState(sortiment.last() ? 'da' : 'fehlt') /* ohne Sortiment: eingebaute Tabelle und online */ })
+    load()
+    // „Jetzt aktualisieren" im Reiter LCSC kann laufen, während die Stückliste offen ist (Bibliothek als Überlagerung)
+    const off = onSortiment(window, () => load(true))
+    return () => { on = false; off() }
+  }, [])
+  // JLC-Sortiment vor Tabelle vor LCSC online; was im geladenen Sortiment fehlt, ist Extended
+  const price = useMemo(() => priceBom(lines, boards, code => bomPriceSource(code, { sortiment: stock, online, notAtLcsc })), [lines, boards, stock, online, notAtLcsc])
+  // Hinweise aus den berechneten Positionen: zu fragen, ohne Preisangabe bei LCSC, bei LCSC unbekannt – je Nummer genau einer
+  const { ask: noPrice, lcscEmpty, lcscUnknown } = priceGaps(price, noData)
+  const fetchOnline = async () => {
+    const a: LcscAnswers = { online: new Map(online), noData: new Set(noData), notAtLcsc: new Set(notAtLcsc) }
+    let failed = 0
+    for (let i = 0; i < noPrice.length; i++) {
+      setPriceBusy(`Frage LCSC ab … ${i + 1} / ${noPrice.length}`)
+      // Kennen LCSC und EasyEDA die Nummer ausdrücklich nicht, kommt part = null zurück (kein Fehler) → bei LCSC unbekannt
+      try { noteLcscAnswer(a, noPrice[i], (await lcscPart(noPrice[i])).part) } catch { failed++ }
+    }
+    // Gescheitert heißt: keine verwertbare Antwort (Netz, Server) – die Nummer bleibt offen und lässt sich erneut abfragen
+    setOnline(a.online); setNoData(a.noData); setNotAtLcsc(a.notAtLcsc); setPriceBusy(failed ? `${failed} Abfrage${failed === 1 ? '' : 'n'} ohne Antwort – Verbindung prüfen und erneut abfragen.` : '')
+  }
+  const usd = (v: number | undefined, d = 2) => v === undefined ? '–' : fmt(v, d) + ' $'
+  const unitFmt = (v: number) => usd(v, v < 0.1 ? 4 : v < 1 ? 3 : 2)
+  return (
+    <>
+      {dlg && onChange && <FieldTable board={board} select={dlg.select} focus={dlg.focus} filter={dlg.filter} onClose={() => setDlg(null)}
+        onApply={(b, text) => { onChange(b); setDone({ text, at: dlg.at }); setDlg(null) }} />}
+      {done?.at === 'order' && <p className="hint ok">{done.text}</p>}
+      <div data-help="bom-order"><OrderLight board={board} go={go} onChange={onChange} suggestFiducials={onChange ? fid.suggest : undefined} editFields={onChange ? refs => open({ select: refs, filter: 'nolcsc', focus: 'lcsc', at: 'order' }) : undefined} /></div>
+      <div data-help="bom-assembly"><AssemblyPreview board={board} onChange={onChange} fid={onChange ? fid : undefined} /></div>
+      <div data-help="bom-fab"><FabExport board={board} /></div>
+      <h2>Einzeldateien</h2>
+      <div className="row">
+        <button onClick={() => saveFile(`${board.name}_BOM_JLC.csv`, jlcBomCsv(board))}>BOM (CSV)</button>
+        <button onClick={() => saveFile(`${board.name}_CPL_JLC.csv`, jlcCplCsv(board))}>Bestückung / CPL (CSV)</button>
+        <button onClick={() => saveFile(board.name + '.kicad_pcb', exportKicadPcb(board))} title={[...kicad.approximated.map(s => 'angenähert: ' + s), ...kicad.missing.map(s => 'fehlt: ' + s)].join('\n') || 'Alles wird übernommen.'}>Als KiCad-Platine speichern (.kicad_pcb)</button>
+      </div>
+      <p className="hint">KiCad-Platine: {kicad.written.length} übernommen, {kicad.approximated.length} angenähert, {kicad.missing.length} fehlt (Einzelheiten am Knopf).</p>
+      {missing > 0 && <p className="hint">{missing} Position(en) haben noch keine LCSC-Teilenummer.</p>}
+      <h2>Stückliste <small>{count} Bauteile · {lines.length} Positionen{onChange && <> · <button className="link" data-help="sch-fields" onClick={() => open({ at: 'bom' })} title="Werte, Footprints, LCSC-Nummern und ‚nicht bestücken' in der Bauteiltabelle bearbeiten">Bearbeiten …</button></>}</small></h2>
+      {done?.at === 'bom' && <p className="hint ok">{done.text}</p>}
+      <div className="bomsum" data-help="bom-prices">
+        <div><span>Bauteile je Platine</span><b>{usd(price.perBoard)}</b></div>
+        <div><span>Bestellung</span><b>{usd(price.order)}</b><small>{price.boards} Platinen · Staffelpreise</small></div>
+        {price.extended > 0 && <div><span>Rüstgebühr</span><b>{usd(price.extendedFee)}</b><small>{price.extended} Extended-Teil{price.extended === 1 ? '' : 'e'}, einmalig</small></div>}
+        <div><span>Summe Bauteile</span><b className="big">{usd(price.order + price.extendedFee)}</b><small>ohne Leiterplatte und Bestückung</small></div>
+        <label className="field inline"><span>Preise für</span><select value={boards} onChange={e => setBoards(+e.target.value)}>{[1, 2, 5, 10, 20, 30, 50, 100, 250, 500, 1000].map(n => <option key={n} value={n}>{n} Platine{n === 1 ? '' : 'n'}</option>)}</select></label>
+      </div>
+      {(price.unpriced > 0 || price.noCode > 0 || price.short > 0 || price.unknownClass > 0 || priceBusy) && <p className="hint">
+        {price.unpriced > 0 && <>{price.unpriced} Position{price.unpriced === 1 ? '' : 'en'} ohne Preis{noPrice.length > 0 && <> – <button className="link" disabled={priceBusy.startsWith('Frage')} onClick={() => void fetchOnline()}>bei LCSC online abfragen</button></>}. </>}
+        {lcscEmpty.length > 0 && <>{lcscEmpty.length} Teil{lcscEmpty.length === 1 ? '' : 'e'} ohne Preisangabe bei LCSC ({lcscEmpty.slice(0, 6).join(', ')}{lcscEmpty.length > 6 ? ' …' : ''}). </>}
+        {lcscUnknown.length > 0 && <span className="warn">{lcscUnknown.length} Nummer{lcscUnknown.length === 1 ? '' : 'n'} bei LCSC unbekannt ({lcscUnknown.slice(0, 6).join(', ')}{lcscUnknown.length > 6 ? ' …' : ''}) – Tippfehler oder abgekündigt? So bestückt JLCPCB {lcscUnknown.length === 1 ? 'das Teil' : 'diese Teile'} nicht; ohne Preis und Rüstgebühr in der Summe.{onChange && <> <button className="link" data-help="sch-fields" onClick={() => open({ select: price.lines.filter(l => lcscUnknown.includes(l.lcsc)).flatMap(l => l.refs), focus: 'lcsc', at: 'bom' })}>Nummer korrigieren …</button></>} </span>}
+        {price.noCode > 0 && <>{price.noCode} ohne LCSC-Nummer (nicht in der Summe). </>}
+        {price.unknownClass > 0 && <>{price.unknownClass} Teil{price.unknownClass === 1 ? '' : 'e'} mit unbekannter JLC-Klasse ({stockState === 'lädt' ? 'JLC-Sortiment wird geladen' : 'JLC-Sortiment nicht verfügbar'}) – als Extended kämen je {usd(JLC_PRICES.extendedFee)} Rüstgebühr dazu, nicht in der Summe. </>}
+        {price.short > 0 && <span className="warn">{price.short} Teil{price.short === 1 ? '' : 'e'} mit zu wenig Lagerbestand für {price.boards} Platinen. </span>}
+        {priceBusy}
+      </p>}
+      <table className="tbl bom">
+        <thead><tr><th>Anz.</th><th>Bauteil</th><th className="pr">Stückpreis</th><th className="pr">je Platine</th><th className="pr">Bestellung</th></tr></thead>
+        <tbody>{price.lines.map((l, i) => (
+          <tr key={i}><td>{l.perBoard}</td>
+            <td><b>{l.value || '–'}</b> <span className="refs">{l.refs.join(', ')}</span><div className="sub">{l.footprint}</div>
+              <div className="lc">{l.lcsc ? <span className="code">{l.lcsc}</span> : <span className="chip warn">LCSC fehlt</span>}{l.jlc && <span className={'jlc ' + l.jlc} title={JLC_TITLE[l.jlc]}>{JLC_LABEL[l.jlc]}</span>}{l.notAtLcsc && <span className="chip warn" title={NOT_AT_LCSC}>unbekannt bei LCSC</span>}</div></td>
+            <td className="pr" title={l.from ? `${FROM_LABEL[l.from]}${l.asOf ? ` (Stand ${l.asOf})` : ''}${l.stock !== undefined ? ` · Lager ${l.stock}` : ''}` : ''}>{l.unit !== undefined ? <>{unitFmt(l.unit)}<div className="sub">ab {l.tier} St.</div></> : l.lcsc ? <span className="sub">kein Preis</span> : '–'}</td>
+            <td className="pr">{l.lineBoard !== undefined ? <><b>{usd(l.lineBoard)}</b>{l.perBoard > 1 && <div className="sub">{l.perBoard} × {unitFmt(l.unit!)}</div>}</> : '–'}</td>
+            <td className="pr">{l.lineOrder !== undefined ? <>{usd(l.lineOrder)}<div className={'sub' + (l.short ? ' warn' : '')} title={l.codeOrder > l.order ? `Dieselbe LCSC-Nummer steht auf mehreren Positionen – Staffel und Lagerbestand gelten für ${l.codeOrder} Stück` : undefined}>{l.order} St.{l.codeOrder > l.order ? ` · Teil gesamt ${l.codeOrder}` : ''}{l.short ? ` · Lager ${l.stock}` : ''}</div></> : '–'}</td></tr>
+        ))}</tbody>
+        <tfoot><tr><td>{count}</td><td colSpan={2}><b>Summe</b><div className="sub">{price.priced} von {lines.length} Positionen mit Preis</div></td><td className="pr"><b>{usd(price.perBoard)}</b></td><td className="pr"><b>{usd(price.order)}</b><div className="sub">{price.boards} Platinen</div></td></tr></tfoot>
+      </table>
+      {dnp > 0 && <p className="hint">{dnp === 1 ? "1 Bauteil ist als ‚nicht bestücken' markiert und fehlt" : `${dnp} Bauteile sind als ‚nicht bestücken' markiert und fehlen`} in BOM und Bestückungsliste.</p>}
+    </>
+  )
+}

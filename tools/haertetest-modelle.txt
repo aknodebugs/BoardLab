@@ -1,0 +1,8 @@
+qwen3:14b: Parser 246/260, Modell 228/260, zusammen 256/260
+  häufigste Abweichungen (zusammen): vMax ×1, fehlt load ×1, load=# ×1, zu viel lipo ×1
+qwen2.5:7b: Parser 246/260, Modell 199/260, zusammen 254/260; 1.4 s je Auftrag
+  häufigste Abweichungen (zusammen): load=# ×2, vMax ×1, fehlt load ×1, zu viel load ×1, zu viel lipo ×1
+gpt-oss:20b: Parser 246/260, Modell 215/260, zusammen 253/260; 3.5 s je Auftrag
+  häufigste Abweichungen (zusammen): zu viel load ×2, vMax ×1, fehlt load ×1, load=# ×1, fehlt motor ×1, motor=# ×1
+dolphin3:latest: Parser 246/260, Modell 182/260, zusammen 252/260; 1.7 s je Auftrag
+  häufigste Abweichungen (zusammen): load=# ×4, vMax ×1, fehlt load ×1, zu viel load ×1, zu viel load#lipo ×1

@@ -1,0 +1,179 @@
+// Kupferflächen neu füllen: aus Umriss und Regeln jeder Fläche (Board.pours) wird die Füllung (Board.zones) berechnet.
+// Ablauf je Fläche: Umriss auf die Platine beschneiden → eigene Pads freistellen und über Stege anschließen (Wärmefallen)
+// → fremdes Kupfer samt Abstand ausstanzen → zu schmale Stege entfernen → Inseln ohne Anschluss ans eigene Netz entfernen.
+import ClipperLib from 'clipper-lib'
+import type { Board, Pad, Pour, Shape, Vec2, Zone } from '../model'
+import { add, arcPoints, circlePoints, padPolygon, rotate } from '../geom'
+import { netRules } from '../rules'
+import { textStrokes } from '../export/strokeFont'
+
+type Pt = { X: number; Y: number }
+type Path = Pt[]
+/* eslint-disable @typescript-eslint/no-explicit-any */
+const CL = ClipperLib as any
+const S = 1e4 // 1 Einheit = 0,1 µm
+
+const toP = (pts: Vec2[]): Path => { const p = pts.map(q => ({ X: Math.round(q.x * S), Y: Math.round(q.y * S) })); if (!CL.Clipper.Orientation(p)) p.reverse(); return p }
+const fromP = (p: Path): Vec2[] => p.map(q => ({ x: q.X / S, y: q.Y / S }))
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
+const circle = (c: Vec2, r: number) => circlePoints(c, r, clamp(Math.ceil(2 * Math.PI * r / 0.12), 12, 72))
+function capsule(a: Vec2, b: Vec2, r: number): Vec2[] {
+  if (Math.hypot(a.x - b.x, a.y - b.y) < 1e-6) return circle(a, r)
+  const ang = Math.atan2(b.y - a.y, b.x - a.x), n = clamp(Math.ceil(Math.PI * r / 0.12), 6, 36), pts: Vec2[] = []
+  for (let i = 0; i <= n; i++) { const t = ang + Math.PI / 2 + Math.PI * i / n; pts.push({ x: a.x + r * Math.cos(t), y: a.y + r * Math.sin(t) }) }
+  for (let i = 0; i <= n; i++) { const t = ang - Math.PI / 2 + Math.PI * i / n; pts.push({ x: b.x + r * Math.cos(t), y: b.y + r * Math.sin(t) }) }
+  return pts
+}
+function bool(type: 'union' | 'diff' | 'inter', subj: Path[], clip: Path[] = []): Path[] {
+  if (type === 'diff' && !clip.length) return subj
+  const c = new CL.Clipper()
+  c.AddPaths(subj, CL.PolyType.ptSubject, true)
+  if (clip.length) c.AddPaths(clip, CL.PolyType.ptClip, true)
+  const out = new CL.Paths()
+  c.Execute(type === 'union' ? CL.ClipType.ctUnion : type === 'diff' ? CL.ClipType.ctDifference : CL.ClipType.ctIntersection, out, CL.PolyFillType.pftNonZero, CL.PolyFillType.pftNonZero)
+  return out
+}
+function offset(paths: Path[], d: number): Path[] {
+  if (!paths.length || Math.abs(d) < 1e-6) return paths
+  const co = new CL.ClipperOffset(2, 0.004 * S)
+  co.AddPaths(paths, CL.JoinType.jtRound, CL.EndType.etClosedPolygon)
+  const out = new CL.Paths()
+  co.Execute(out, d * S)
+  return out
+}
+const area = (paths: Path[]) => paths.reduce((s, p) => s + CL.Clipper.Area(p), 0) / (S * S)
+
+/** Kupfer einer Grafik, um grow aufgeweitet. Gefüllte Vielecke kommen roh zurück und werden vom Aufrufer aufgeweitet. */
+function shapeCopper(s: Shape, grow: number, out: Path[], raw: Path[]) {
+  const r = s.w / 2 + grow
+  const line = (pts: Vec2[], closed = false) => { for (let i = closed ? 0 : 1; i < pts.length; i++) out.push(toP(capsule(pts[(i + pts.length - 1) % pts.length], pts[i], r))) }
+  if (s.t === 'line') line([s.a, s.b])
+  else if (s.t === 'arc') line(arcPoints(s.a, s.m, s.b, 0.15))
+  else if (s.t === 'circle') { if (s.fill) out.push(toP(circle(s.c, s.r + r))); else line(circlePoints(s.c, s.r, 48), true) }
+  else if (s.fill) raw.push(toP(s.pts)); else line(s.pts, true)
+}
+
+/** Stege einer Wärmefalle: vier Rechtecke von der Pad-Mitte nach außen, entlang der Pad-Achsen. */
+function spokes(p: Pad, gap: number, width: number): Vec2[][] {
+  const out: Vec2[][] = []
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const len = (dx ? p.size.x : p.size.y) / 2 + gap + width, w = Math.min(width, (dx ? p.size.y : p.size.x)) / 2
+    const local = dx ? [{ x: 0, y: -w }, { x: dx * len, y: -w }, { x: dx * len, y: w }, { x: 0, y: w }] : [{ x: -w, y: 0 }, { x: w, y: 0 }, { x: w, y: dy * len }, { x: -w, y: dy * len }]
+    out.push(local.map(q => add(rotate(q, p.rot), p.at)))
+  }
+  return out
+}
+
+export interface RefillResult { board: Board; pours: number; islandsRemoved: number; ms: number }
+
+/** Berechnet alle Kupferflächen mit Vorgabe neu. Füllungen ohne Vorgabe (freie Kupferformen) bleiben unverändert. */
+export function refillZones(board: Board): RefillResult {
+  const t0 = Date.now(), nr = netRules(board)
+  const pours = board.pours ?? []
+  if (!pours.length) return { board, pours: 0, islandsRemoved: 0, ms: 0 }
+  const fixed = board.zones.filter(z => z.pour === undefined)
+  const order = pours.map((_, i) => i).sort((a, b) => pours[b].priority - pours[a].priority || a - b)
+  const done: { pour: Pour; paths: Path[] }[] = []
+  const zones: Zone[] = []
+  let islandsRemoved = 0
+  const edgeAreas = new Map<number, Path[]>()
+  const boardArea = (edge: number): Path[] | null => {
+    if (!board.outline.length) return null
+    let a = edgeAreas.get(edge)
+    if (!a) { a = bool('diff', offset([toP(board.outline[0])], -edge), offset(board.outline.slice(1).map(toP), edge)); edgeAreas.set(edge, a) }
+    return a
+  }
+
+  for (const idx of order) {
+    const pour = pours[idx], L = pour.layer
+    if (pour.outline.length < 3) continue
+    const foreign = (net: number) => !pour.net || net !== pour.net
+    // Nie enger als die Regeln der Platine: gilt für ein Netz (oder das der Fläche) ein größerer Abstand, zählt der – mit etwas Luft für die Rundung von Bögen
+    const ruleClr = (net: number) => Math.max(nr[net]?.clearance ?? 0, nr[pour.net]?.clearance ?? 0)
+    const clr = (net: number) => { const own = pour.netClearance?.[net] ?? pour.clearance, need = ruleClr(net); return need > own - 0.004 ? Math.max(own, need + 0.004) : own }
+    const obstacles: Path[] = [], own: Path[] = [], gaps: Path[] = [], bridges: Path[] = []
+    const rawByClr = new Map<number, Path[]>()
+    const raw = (c: number) => { let a = rawByClr.get(c); if (!a) rawByClr.set(c, a = []); return a }
+
+    for (const t of board.tracks) {
+      if (t.layer !== L) continue
+      const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.15) : [t.a, t.b], f = foreign(t.net), r = t.w / 2 + (f ? clr(t.net) : 0)
+      for (let k = 1; k < pts.length; k++) (f ? obstacles : own).push(toP(capsule(pts[k - 1], pts[k], r)))
+    }
+    for (const v of board.vias) { const f = foreign(v.net); (f ? obstacles : own).push(toP(circle(v.at, v.d / 2 + (f ? clr(v.net) : 0)))) }
+    for (const fp of board.footprints) {
+      for (const p of fp.pads) {
+        if (p.type === 'np_thru') { obstacles.push(toP(circle(p.at, (p.drill?.d ?? Math.max(p.size.x, p.size.y)) / 2 + pour.clearance))); continue }
+        if (!p.layers.includes(L)) continue
+        if (foreign(p.net)) { obstacles.push(toP(padPolygon(p.at, p.size, p.rot, p.shape, p.rratio, Math.max(clr(p.net), p.clearance ?? 0)))); continue }
+        own.push(toP(padPolygon(p.at, p.size, p.rot, p.shape, p.rratio)))
+        if (pour.connect === 'relief') { gaps.push(toP(padPolygon(p.at, p.size, p.rot, p.shape, p.rratio, pour.thermalGap))); for (const s of spokes(p, pour.thermalGap, pour.spokeWidth)) bridges.push(toP(s)) }
+        else if (pour.connect === 'none') gaps.push(toP(padPolygon(p.at, p.size, p.rot, p.shape, p.rratio, pour.clearance)))
+      }
+      for (const g of fp.graphics) if (g.layer === L) shapeCopper(g.shape, pour.clearance, obstacles, raw(pour.clearance))
+    }
+    for (const g of board.graphics) if (g.layer === L) shapeCopper(g.shape, pour.clearance, obstacles, raw(pour.clearance))
+    for (const t of [...board.texts, ...board.footprints.flatMap(f => f.texts)]) {
+      if (t.layer !== L) continue
+      const st = textStrokes(t)
+      for (const l of st.lines) for (let k = 1; k < l.length; k++) obstacles.push(toP(capsule(l[k - 1], l[k], st.width / 2 + pour.clearance)))
+    }
+    for (const z of fixed) {
+      if (z.layer !== L || !z.filled) continue
+      if (foreign(z.net)) raw(clr(z.net)).push(...z.polys.map(toP)); else own.push(...z.polys.map(toP))
+    }
+    for (const d of done) {
+      if (d.pour.layer !== L) continue
+      if (foreign(d.pour.net)) raw(clr(d.pour.net)).push(...d.paths); else { obstacles.push(...d.paths); own.push(...d.paths) }
+    }
+    for (const [c, paths] of rawByClr) obstacles.push(...offset(bool('union', paths), c))
+
+    let fill: Path[] = [toP(pour.outline)]
+    const ba = boardArea(pour.edgeClearance)
+    if (ba) fill = bool('inter', fill, ba)
+    fill = bool('diff', fill, (board.pourCutouts ?? []).filter(c => c.layer === L || c.layer === '*').map(c => toP(c.poly)))
+    const region = fill
+    if (gaps.length) { fill = bool('diff', fill, gaps); fill = bool('union', [...fill, ...bool('inter', bridges, region)]) }
+    fill = bool('diff', fill, obstacles)
+    if (pour.minWidth > 0) fill = offset(offset(fill, -pour.minWidth / 2), pour.minWidth / 2)
+
+    // Inseln: Außenkontur mit ihren Löchern; behalten wird, was das eigene Netz berührt
+    const c = new CL.Clipper(), tree = new CL.PolyTree()
+    c.AddPaths(fill, CL.PolyType.ptSubject, true)
+    c.Execute(CL.ClipType.ctUnion, tree, CL.PolyFillType.pftNonZero, CL.PolyFillType.pftNonZero)
+    const polys: Vec2[][] = [], holes: Vec2[][][] = [], kept: Path[] = []
+    const walk = (node: any) => {
+      for (const ch of node.Childs()) {
+        if (ch.IsHole()) { walk(ch); continue }
+        const hs: Path[] = ch.Childs().map((h: any) => h.Contour())
+        const island: Path[] = [ch.Contour(), ...hs]
+        if (Math.abs(area(island)) < 0.01) { islandsRemoved++; for (const h of ch.Childs()) walk(h); continue }
+        if (pour.net && pour.removeIslands && area(bool('inter', island, own)) < 1e-4) islandsRemoved++
+        else { polys.push(fromP(ch.Contour())); holes.push(hs.map(fromP)); kept.push(...island) }
+        for (const h of ch.Childs()) walk(h)
+      }
+    }
+    walk(tree)
+    done.push({ pour, paths: kept })
+    if (polys.length) zones.push({ layer: L, net: pour.net, polys, holes, filled: true, pour: idx })
+  }
+  return { board: { ...board, zones: [...fixed, ...zones] }, pours: order.length, islandsRemoved, ms: Date.now() - t0 }
+}
+
+/** Kupferflächen einer Lage als bereinigte Pfade (Löcher abgezogen). */
+function zonePaths(board: Board, layer: string, onlyPours: boolean): Path[] {
+  let out: Path[] = []
+  for (const z of board.zones) {
+    if (z.layer !== layer || !z.filled || (onlyPours && z.pour === undefined)) continue
+    z.polys.forEach((p, i) => { out = bool('union', [...out, ...bool('diff', [toP(p)], (z.holes?.[i] ?? []).map(toP))]) })
+  }
+  return out
+}
+export interface FillCompare { layer: string; before: number; after: number; common: number }
+/** Vergleicht die gegossenen Flächen zweier Stände je Lage (Flächen in mm²). */
+export function compareFills(a: Board, b: Board): FillCompare[] {
+  return a.copperLayers.map(layer => {
+    const pa = zonePaths(a, layer, true), pb = zonePaths(b, layer, true)
+    return { layer, before: area(pa), after: area(pb), common: pa.length && pb.length ? area(bool('inter', pa, pb)) : 0 }
+  }).filter(c => c.before > 0 || c.after > 0)
+}

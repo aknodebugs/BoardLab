@@ -1,0 +1,113 @@
+// Live-Brücke: der BoardLab-MCP-Server läuft in der App und arbeitet am offenen Projekt.
+// Er lauscht nur auf 127.0.0.1, auf einem zufälligen Port, und verlangt einen Einmal-Schlüssel, den nur der von
+// BoardLab gestartete Assistent kennt. Vor jedem Werkzeug wird der Stand aus der Oberfläche geholt, nach jeder
+// Änderung zurückgegeben – ein Werkzeug nach dem anderen, damit sich nichts überholt.
+import { createServer, type IncomingMessage, type Server } from 'node:http'
+import { randomBytes } from 'node:crypto'
+import type { AddressInfo } from 'node:net'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
+import type { Board } from '../core/model'
+import { Session } from '../mcp/session'
+import { INSTRUCTIONS, registerTools } from '../mcp/tools'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import type { ToolDef, ToolRunner } from './local'
+
+/** Verbindung zur Oberfläche, in der das Projekt geöffnet ist. */
+export interface LiveBridge {
+  /** Aktueller Stand. board fehlt, wenn sich seit Version `have` nichts geändert hat; null = kein Projekt offen. */
+  get(have: number): Promise<{ version: number; board?: Board | null }>
+  /** Neuen Stand übernehmen (ein Rückgängig-Schritt). fresh = ganz neues Projekt. Liefert die neue Version. */
+  set(board: Board, info: { tool: string; fresh: boolean }): Promise<number>
+  /** Rückfrage an den Nutzer im Chatfenster (ask_user) */
+  ask?(question: string, options: string[]): Promise<string>
+  /** Wissensbasis durchsuchen (search_knowledge) */
+  knowledge?(query: string): Promise<{ title: string; source: string; text: string }[]>
+}
+
+export interface LiveServer { url: string; token: string; port: number; close: () => Promise<void> }
+
+const readBody = (req: IncomingMessage) => new Promise<string>((resolve, reject) => {
+  let s = ''
+  req.setEncoding('utf8'); req.on('data', d => { s += d; if (s.length > 64e6) reject(new Error('zu groß')) }); req.on('end', () => resolve(s)); req.on('error', reject)
+})
+
+export async function startLiveServer(bridge: LiveBridge): Promise<LiveServer> {
+  const token = randomBytes(24).toString('hex')
+  const session = new Session()
+  let have = -1
+  let queue: Promise<unknown> = Promise.resolve()
+  const around = <T>(name: string, changes: boolean, run: () => T): Promise<T> => {
+    const job = queue.then(async () => {
+      const cur = await bridge.get(have)
+      if (cur.board !== undefined) session.board = cur.board
+      have = cur.version
+      const before = session.board
+      const out = run()
+      if (changes && session.board && session.board !== before) have = await bridge.set(session.board, { tool: name, fresh: name === 'new_project' })
+      return out
+    })
+    queue = job.catch(() => undefined)
+    return job
+  }
+
+  const http: Server = createServer(async (req, res) => {
+    try {
+      if (req.headers.authorization !== 'Bearer ' + token) { res.writeHead(401, { 'Content-Type': 'text/plain' }).end('Nicht erlaubt'); return }
+      if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST', 'Content-Type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null })); return }
+      const body = JSON.parse(await readBody(req))
+      // zustandslos: je Anfrage ein Server über derselben Sitzung
+      const server = new McpServer({ name: 'boardlab', version: '0.1.0' }, { instructions: INSTRUCTIONS(true) })
+      registerTools(server, session, { live: true, around, ...(bridge.ask ? { ask: bridge.ask } : {}), ...(bridge.knowledge ? { knowledge: bridge.knowledge } : {}) })
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
+      res.on('close', () => { void transport.close(); void server.close() })
+      await server.connect(transport)
+      await transport.handleRequest(req, res, body)
+    } catch (e) {
+      if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32603, message: (e as Error).message }, id: null }))
+    }
+  })
+  await new Promise<void>((resolve, reject) => { http.once('error', reject); http.listen(0, '127.0.0.1', () => resolve()) })
+  const port = (http.address() as AddressInfo).port
+  return { url: `http://127.0.0.1:${port}/mcp`, token, port, close: () => new Promise<void>(r => http.close(() => r())) }
+}
+
+/** Inhalt der MCP-Konfigurationsdatei für Claude Code. */
+export const mcpConfigFor = (s: Pick<LiveServer, 'url' | 'token'>) => JSON.stringify({ mcpServers: { boardlab: { type: 'http', url: s.url, headers: { Authorization: 'Bearer ' + s.token } } } })
+
+/** Rolle des Assistenten – wird an den Systemprompt von Claude Code angehängt. */
+export const ASSISTANT_PROMPT = [
+  'Du bist der Assistent in BoardLab, einem Programm zum Entwerfen und Prüfen von Leiterplatten. Der Nutzer schreibt dir aus dem Chatfenster der App.',
+  'Du hast nur die BoardLab-Werkzeuge (mcp__boardlab__…). Sie arbeiten direkt am Projekt, das in der App geöffnet ist: Jede Änderung erscheint sofort und ist dort ein Rückgängig-Schritt (Strg+Z). Dateien, Shell und Internet stehen dir nicht zur Verfügung.',
+  'Arbeitsweise: Zuerst project_summary lesen. Bei größeren Aufträgen kurz sagen, was du vorhast, dann Schritt für Schritt bauen. Fertige Bausteine (list_blocks, place_block) der Einzelverdrahtung vorziehen. Nach Änderungen prüfen (schematic_netlist, check_layout, run_drc) und Fehler selbst beheben, soweit möglich.',
+  'Änderungswünsche („noch eine LED", „Leiterbahn breiter", „Taster an IO5") führst du mit den Werkzeugen aus und prüfst sie danach – nicht nur beschreiben, was man tun könnte. Nur bei echten Fragen antwortest du, ohne etwas zu ändern. Denk dabei mit: Passt zur Änderung eine sinnvolle Ergänzung (Schutz, Messung, Bedienung), schlag sie mit Mehrwert und ungefähren Mehrkosten vor (suggest_design).',
+  'Regeln: Leiterbahnen nur waagerecht, senkrecht oder im 45°-Winkel. Nichts erfinden: Pinbelegungen und Werte nur aus get_symbol/get_footprint oder vom Nutzer. Was du nicht sicher weißt (z. B. Datenblattwerte), als offen benennen statt zu raten. Kein neues Projekt anlegen, wenn der Nutzer am offenen Projekt arbeiten will.',
+  'Fachfragen (Bauteile, Funktionsweise, Layout, Fertigung): erst search_knowledge fragen – dort steht geprüftes Fachwissen, eigene Unterlagen und Korrekturen des Nutzers (Korrekturen haben Vorrang). Bei Entscheidungsfragen gegliedert antworten: **Empfehlung:**, **Warum:**, **Alternativen:**, **Risiken und Prüfen:**, **Nächster Schritt:**.',
+  'Antworte auf Deutsch, kurz und in einfachen Worten, ohne Markdown-Tabellen. Am Ende in zwei, drei Sätzen: was jetzt anders ist, was die Prüfung sagt und was noch offen ist.'
+].join('\n')
+
+/** Werkzeuge der Live-Brücke für den lokalen Assistenten: derselbe Weg wie bei Claude Code (MCP über HTTP). */
+export async function liveToolRunner(s: Pick<LiveServer, 'url' | 'token'>): Promise<ToolRunner & { close: () => Promise<void> }> {
+  const client = new Client({ name: 'boardlab-lokal', version: '0.1.0' })
+  await client.connect(new StreamableHTTPClientTransport(new URL(s.url), { requestInit: { headers: { Authorization: 'Bearer ' + s.token } } }))
+  let defs: ToolDef[] | null = null
+  return {
+    list: async () => defs ??= (await client.listTools()).tools.map(t => ({ name: t.name, ...(t.description ? { description: t.description } : {}), inputSchema: t.inputSchema as Record<string, unknown> })),
+    call: async (name, args) => {
+      try {
+        const r = await client.callTool({ name, arguments: args })
+        const text = ((r.content ?? []) as { type: string; text?: string }[]).map(c => c.text ?? '').join('\n')
+        return { ok: !r.isError, text }
+      } catch (e) { return { ok: false, text: (e as Error).message } }
+    },
+    close: () => client.close()
+  }
+}
+
+/** Rolle für lokale Modelle: wie bei Claude, dazu die Hinweise des Servers (die Claude Code von selbst bekommt). */
+export const LOCAL_PROMPT = () => [
+  ASSISTANT_PROMPT.replace(' (mcp__boardlab__…)', ''),
+  INSTRUCTIONS(true),
+  'Rufe Werkzeuge immer über die Werkzeug-Schnittstelle auf, nie als Text. Rate keine Werkzeugnamen.'
+].join('\n')

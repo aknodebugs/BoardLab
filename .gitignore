@@ -1,0 +1,13 @@
+node_modules/
+out/
+dist/
+*.log
+src/renderer/public/_dev/
+release/
+
+# lokale Einstellungen und Editor
+.claude/settings.local.json
+.vscode/
+*.tmp
+
+tools/.msys*

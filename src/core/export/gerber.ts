@@ -1,0 +1,213 @@
+// Fertigungsdaten: Gerber RS-274X (mit X2-Attributen) je Lage und Excellon-Bohrdaten.
+// Koordinaten in mm mit 6 Nachkommastellen, y nach oben (Board-y wird negiert).
+// Kupferflächen mit Aussparungen werden als dunkle Fläche plus helle Aussparungen geschrieben
+// (Polarität), danach folgen Leiterbahnen, Vias und Pads – so stimmt das Bild unabhängig von Überlappungen.
+import type { Board, Pad, Shape, TextItem, Vec2 } from '../model'
+import { arcPoints, circlePoints, padPolygon, rotate } from '../geom'
+import { textStrokes } from './strokeFont'
+import { checkLayout } from '../edit/copper'
+import { pasteApertures } from './paste'
+import { exportIpc356 } from './ipc356'
+import { BOARDLAB_VERSION, exportGbrJob, isoDate } from './gbrjob'
+
+export interface FabFile { name: string; content: string; role: string }
+export interface FabOptions {
+  maskExpansion: number; baseName?: string
+  /** Lotpasten-Rand je Seite in mm (negativ = kleiner als das Pad), Standard 0 */
+  pasteMargin?: number
+  /** Zeitstempel für X2 (TF.CreationDate), Netzliste und Jobdatei; Standard: jetzt */
+  date?: Date
+  /** IPC-D-356A-Netzliste und Gerber-Jobdatei weglassen (nur Gerber und Bohrdaten) */
+  gerberOnly?: boolean
+}
+export const defaultFabOptions: FabOptions = { maskExpansion: 0.05 }
+export const IPC356_ROLE = 'Prüfnetzliste (IPC-D-356A)'
+export const GBRJOB_ROLE = 'Gerber-Jobdatei'
+
+const co = (v: number) => String(Math.round(v * 1e6))
+const fx = (v: number) => (Math.round(v * 1e6) / 1e6).toFixed(6)
+
+class Gerber {
+  private body: string[] = []
+  private aps = new Map<string, number>()
+  private cur = 0
+  private dark = true
+  /** attrs: weitere Dateiattribute (TF.CreationDate, TF.SameCoordinates …) */
+  constructor(private fileFunction: string, private positive = true, private attrs: string[] = []) {}
+  private ap(def: string): void {
+    let d = this.aps.get(def)
+    if (!d) { d = 10 + this.aps.size; this.aps.set(def, d) }
+    if (d !== this.cur) { this.body.push(`D${d}*`); this.cur = d }
+  }
+  private xy(p: Vec2) { return `X${co(p.x)}Y${co(-p.y)}` }
+  polarity(dark: boolean) { if (dark !== this.dark) { this.body.push(dark ? '%LPD*%' : '%LPC*%'); this.dark = dark } }
+  /** Linienzug mit runder Blende. */
+  stroke(pts: Vec2[], w: number, close = false) {
+    if (pts.length < 1) return
+    this.ap(`C,${fx(Math.max(w, 0.01))}`)
+    this.body.push(`${this.xy(pts[0])}D02*`)
+    if (pts.length === 1) { this.body.push(`${this.xy(pts[0])}D01*`); return }
+    for (let i = 1; i < pts.length; i++) this.body.push(`${this.xy(pts[i])}D01*`)
+    if (close) this.body.push(`${this.xy(pts[0])}D01*`)
+  }
+  circle(c: Vec2, d: number) { if (d > 0) { this.ap(`C,${fx(d)}`); this.body.push(`${this.xy(c)}D03*`) } }
+  rect(c: Vec2, w: number, h: number) { if (w > 0 && h > 0) { this.ap(`R,${fx(w)}X${fx(h)}`); this.body.push(`${this.xy(c)}D03*`) } }
+  oval(c: Vec2, w: number, h: number) { if (w > 0 && h > 0) { this.ap(`O,${fx(w)}X${fx(h)}`); this.body.push(`${this.xy(c)}D03*`) } }
+  region(pts: Vec2[]) {
+    if (pts.length < 3) return
+    this.body.push('G36*', `${this.xy(pts[0])}D02*`)
+    for (let i = 1; i < pts.length; i++) this.body.push(`${this.xy(pts[i])}D01*`)
+    this.body.push(`${this.xy(pts[0])}D01*`, 'G37*')
+  }
+  /** Pad mit optionaler Aufweitung (Lötstopp). Einfache Formen als Blitz, gedrehte/abgerundete als Fläche. */
+  pad(p: Pad, grow = 0) {
+    const w = p.size.x + 2 * grow, h = p.size.y + 2 * grow
+    if (w <= 0 || h <= 0) return
+    const r = ((p.rot % 180) + 180) % 180, ortho = Math.abs(r) < 0.01 || Math.abs(r - 90) < 0.01 || Math.abs(r - 180) < 0.01
+    const swap = Math.abs(r - 90) < 0.01
+    if (p.shape === 'circle' && Math.abs(p.size.x - p.size.y) < 1e-6) this.circle(p.at, w)
+    else if (p.shape === 'rect' && ortho) this.rect(p.at, swap ? h : w, swap ? w : h)
+    else if (p.shape === 'oval' && ortho) this.oval(p.at, swap ? h : w, swap ? w : h)
+    else this.region(padPolygon(p.at, p.size, p.rot, p.shape, p.rratio, grow))
+  }
+  shape(s: Shape, minW = 0.1) {
+    const w = s.w > 0 ? s.w : minW
+    if (s.t === 'line') this.stroke([s.a, s.b], w)
+    else if (s.t === 'arc') this.stroke(arcPoints(s.a, s.m, s.b, 0.05), w)
+    else if (s.t === 'circle') { if (s.fill) this.circle(s.c, 2 * s.r + (s.w > 0 ? s.w : 0)); else this.stroke(circlePoints(s.c, s.r, 72), w, true) }
+    else { if (s.fill) this.region(s.pts); if (s.w > 0 || !s.fill) this.stroke(s.pts, w, true) }
+  }
+  text(t: TextItem) { const { lines, width } = textStrokes(t); for (const l of lines) this.stroke(l, width) }
+  toString(): string {
+    const head = [`%TF.GenerationSoftware,BoardLab,BoardLab,${BOARDLAB_VERSION}*%`, ...this.attrs.map(a => `%${a}*%`), `%TF.FileFunction,${this.fileFunction}*%`, `%TF.FilePolarity,${this.positive ? 'Positive' : 'Negative'}*%`, '%FSLAX46Y46*%', '%MOMM*%', '%LPD*%', 'G01*', 'G75*']
+    const ads = [...this.aps].map(([def, d]) => `%ADD${d}${def}*%`)
+    return [...head, ...ads, ...this.body, 'M02*', ''].join('\n')
+  }
+}
+
+/** Gründe, aus denen ein Export falsche Platinen ergeben würde. Leere Liste = Export zulässig. */
+export function fabBlockers(board: Board): string[] {
+  const out: string[] = []
+  if (board.zones.some(z => !z.filled && z.layer.endsWith('.Cu'))) out.push('Mindestens eine Kupferfläche ist in der Quelldatei nicht gefüllt. Der Export würde sie als Vollfläche schreiben und damit Kurzschlüsse erzeugen. In KiCad alle Zonen füllen (B) und speichern.')
+  if (board.copperLayers.some(l => l.startsWith('InPlane'))) out.push('Die Platine nutzt Versorgungsebenen (Internal Planes), deren Freistellungen nicht eingelesen werden. Diese Lagen können nicht korrekt exportiert werden.')
+  if (board.warnings.some(w => /Kontur|Board-Form/.test(w))) out.push('Die Platinenkontur wurde nur geschätzt oder von einer Hilfslage übernommen: ' + board.warnings.find(w => /Kontur|Board-Form/.test(w)))
+  if (!board.outline.length) out.push('Keine Platinenkontur vorhanden.')
+  if (board.edited) {
+    const shorts = checkLayout(board, 0.05).clashes.filter(c => c.short)
+    if (shorts.length) out.push(shorts.length + ' Kurzschluss-Stelle(n) nach Änderungen im Layout, z. B. ' + shorts[0].what + '. Im Reiter Layout beheben (dort lassen sich auch die Kupferflächen neu füllen).')
+  }
+  return out
+}
+
+/** Exporteinstellungen der Platine: Lötstopp-Aufweitung aus der Quelldatei, sonst 0,05 mm. */
+export const fabOptionsFor = (board: Board): FabOptions => ({ maskExpansion: board.maskExpansion ?? defaultFabOptions.maskExpansion })
+
+export function exportGerbers(board: Board, opts: FabOptions = fabOptionsFor(board)): FabFile[] {
+  const base = (opts.baseName ?? board.name).replace(/[^\w.-]+/g, '_')
+  const files: FabFile[] = []
+  const pads = board.footprints.flatMap(f => f.pads)
+  const L = board.copperLayers
+  const date = opts.date ?? new Date()
+  // X2: alle Dateien eines Pakets teilen dasselbe Koordinatensystem (TF.SameCoordinates) und denselben Zeitstempel
+  const attrs = [`TF.CreationDate,${isoDate(date)}`, 'TF.SameCoordinates,Original']
+  class G extends Gerber { constructor(fn: string, positive = true) { super(fn, positive, attrs) } }
+
+  // ---------- Kupfer ----------
+  L.forEach((layer, i) => {
+    const side = i === 0 ? 'Top' : i === L.length - 1 ? 'Bot' : 'Inr'
+    const g = new G(`Copper,L${i + 1},${side}`)
+    for (const z of board.zones) if (z.layer === layer) z.polys.forEach((p, k) => {
+      g.polarity(true); g.region(p)
+      const holes = z.holes?.[k] ?? []
+      if (holes.length) { g.polarity(false); for (const h of holes) g.region(h) }
+    })
+    g.polarity(true)
+    for (const gr of board.graphics) if (gr.layer === layer) g.shape(gr.shape)
+    for (const f of board.footprints) for (const gr of f.graphics) if (gr.layer === layer) g.shape(gr.shape)
+    for (const t of board.tracks) if (t.layer === layer) g.stroke(t.m ? arcPoints(t.a, t.m, t.b, 0.05) : [t.a, t.b], t.w)
+    for (const v of board.vias) g.circle(v.at, v.d)
+    for (const p of pads) if (p.type !== 'np_thru' && p.layers.includes(layer)) g.pad(p)
+    for (const t of board.texts) if (t.layer === layer) g.text(t)
+    for (const f of board.footprints) for (const t of f.texts) if (t.layer === layer) g.text(t)
+    files.push({ name: `${base}.${i === 0 ? 'GTL' : i === L.length - 1 ? 'GBL' : 'G' + i}`, content: g.toString(), role: i === 0 ? 'Kupfer oben' : i === L.length - 1 ? 'Kupfer unten' : `Kupfer innen ${i}` })
+  })
+
+  // ---------- Lötstopp, Paste, Bestückungsdruck ----------
+  const pasteAps = pasteApertures(board, { pasteMargin: opts.pasteMargin })
+  for (const [pre, sideName, top] of [['F', 'Top', true], ['B', 'Bot', false]] as const) {
+    const mask = new G(`Soldermask,${sideName}`, false)
+    for (const p of pads) if (p.layers.includes(`${pre}.Mask`)) {
+      if (p.type === 'np_thru' && p.drill) mask.circle(p.at, Math.max(p.size.x, p.drill.d) + 2 * opts.maskExpansion)
+      else mask.pad(p, p.maskGrow ?? opts.maskExpansion)
+    }
+    // nicht abgedeckte Vias bekommen eine Öffnung
+    for (const v of board.vias) if ((top ? v.tentTop : v.tentBottom) === false) mask.circle(v.at, v.d + 2 * opts.maskExpansion)
+    for (const gr of board.graphics) if (gr.layer === `${pre}.Mask`) mask.shape(gr.shape)
+    for (const f of board.footprints) for (const gr of f.graphics) if (gr.layer === `${pre}.Mask`) mask.shape(gr.shape)
+    files.push({ name: `${base}.${top ? 'GTS' : 'GBS'}`, content: mask.toString(), role: `Lötstopp ${top ? 'oben' : 'unten'}` })
+
+    // Schablone: Paste-Regeln (Rand, Fenstergitter auf Wärmepads, nichts auf Passermarken/Prüfpunkten/DNP) in paste.ts
+    const paste = new G(`Paste,${sideName}`)
+    let nPaste = 0
+    for (const a of pasteAps) if (a.side === pre) for (const ap of a.apertures) { paste.pad(ap); nPaste++ }
+    if (nPaste) files.push({ name: `${base}.${top ? 'GTP' : 'GBP'}`, content: paste.toString(), role: `Lotpaste ${top ? 'oben' : 'unten'}` })
+
+    const silk = new G(`Legend,${sideName}`)
+    for (const gr of board.graphics) if (gr.layer === `${pre}.SilkS`) silk.shape(gr.shape, 0.12)
+    for (const f of board.footprints) for (const gr of f.graphics) if (gr.layer === `${pre}.SilkS`) silk.shape(gr.shape, 0.12)
+    for (const t of board.texts) if (t.layer === `${pre}.SilkS`) silk.text(t)
+    for (const f of board.footprints) for (const t of f.texts) if (t.layer === `${pre}.SilkS`) silk.text(t)
+    files.push({ name: `${base}.${top ? 'GTO' : 'GBO'}`, content: silk.toString(), role: `Bestückungsdruck ${top ? 'oben' : 'unten'}` })
+  }
+
+  // ---------- Kontur ----------
+  const edge = new G('Profile,NP')
+  for (const loop of board.outline) edge.stroke(loop, 0.1, true)
+  files.push({ name: `${base}.GKO`, content: edge.toString(), role: 'Platinenkontur' })
+
+  // ---------- Bohrdaten ----------
+  files.push({ name: `${base}-PTH.DRL`, content: excellon(board, true), role: 'Bohrungen durchkontaktiert' })
+  if (pads.some(p => p.type === 'np_thru' && p.drill)) files.push({ name: `${base}-NPTH.DRL`, content: excellon(board, false), role: 'Bohrungen nicht durchkontaktiert' })
+  if (opts.gerberOnly) return files
+
+  // ---------- Prüfnetzliste und Jobdatei ----------
+  files.push({ name: `${base}.ipc`, content: exportIpc356(board, { date, job: base }), role: IPC356_ROLE })
+  files.push({ name: `${base}.gbrjob`, content: exportGbrJob(board, files, { date }), role: GBRJOB_ROLE })
+  return files
+}
+
+export interface DrillHit { at: Vec2; d: number; slotTo?: Vec2 }
+/** Alle Bohrungen der Platine (für Export und Prüfung). */
+export function drillHits(board: Board, plated: boolean): DrillHit[] {
+  const hits: DrillHit[] = []
+  if (plated) for (const v of board.vias) if (v.drill > 0) hits.push({ at: v.at, d: v.drill })
+  for (const f of board.footprints) for (const p of f.pads) {
+    if (!p.drill || (p.type === 'np_thru') === plated) continue
+    const d = p.drill.d, w = p.drill.w ?? d
+    if (Math.abs(d - w) < 1e-6) { hits.push({ at: p.at, d }); continue }
+    // Langloch: Werkzeug = kurze Seite, Fräsweg entlang der langen Seite
+    const short = Math.min(d, w), half = (Math.max(d, w) - short) / 2
+    const dir = rotate(d >= w ? { x: 1, y: 0 } : { x: 0, y: 1 }, p.rot)
+    hits.push({ at: { x: p.at.x - dir.x * half, y: p.at.y - dir.y * half }, d: short, slotTo: { x: p.at.x + dir.x * half, y: p.at.y + dir.y * half } })
+  }
+  return hits
+}
+
+function excellon(board: Board, plated: boolean): string {
+  const hits = drillHits(board, plated)
+  const sizes = [...new Set(hits.map(h => h.d.toFixed(3)))].sort((a, b) => +a - +b)
+  const xy = (p: Vec2) => `X${p.x.toFixed(3)}Y${(-p.y).toFixed(3)}`
+  const out = ['M48', `; DRILL file BoardLab 0.2 – ${plated ? 'PLATED' : 'NON_PLATED'}`, '; FORMAT={-:-/ absolute / metric / decimal}', `; #@! TF.FileFunction,${plated ? 'Plated' : 'NonPlated'},1,${board.copperLayers.length},${plated ? 'PTH' : 'NPTH'}`, 'FMAT,2', 'METRIC']
+  sizes.forEach((s, i) => out.push(`T${i + 1}C${s}`))
+  out.push('%', 'G90', 'G05')
+  sizes.forEach((s, i) => {
+    out.push(`T${i + 1}`)
+    for (const h of hits) {
+      if (h.d.toFixed(3) !== s) continue
+      if (h.slotTo) out.push(`G00${xy(h.at)}`, 'M15', `G01${xy(h.slotTo)}`, 'M16', 'G05')
+      else out.push(xy(h.at))
+    }
+  })
+  out.push('T0', 'M30', '')
+  return out.join('\n')
+}

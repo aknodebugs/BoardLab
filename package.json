@@ -1,0 +1,51 @@
+{
+  "name": "boardlab",
+  "version": "0.5.0",
+  "description": "BoardLab – Platinen ansehen, prüfen und simulieren",
+  "author": "aknodebugs",
+  "license": "SEE LICENSE IN LICENSE",
+  "private": true,
+  "main": "./out/main/index.js",
+  "type": "module",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "web": "vite --config vite.web.config.ts",
+    "mcp": "node --import tsx src/mcp/server.ts",
+    "dist": "electron-vite build && node tools/dist.mjs",
+    "release": "tsx tools/release.ts",
+    "test": "tsx tests/run.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "help:shots": "electron tools/help-shots.cjs"
+  },
+  "dependencies": {
+    "cfb": "^1.2.2",
+    "clipper-lib": "^6.4.2",
+    "jszip": "^3.10.1",
+    "occt-import-js": "^0.0.23",
+    "fflate": "^0.8.3",
+    "pako": "^3.0.3",
+    "pdfjs-dist": "^4.10.38",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@types/clipper-lib": "^6.4.0",
+    "@types/node": "^22.10.0",
+    "@types/pako": "^2.0.4",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@types/three": "^0.170.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8",
+    "electron-vite": "^2.3.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^5.4.11",
+    "zod": "^4.6.7"
+  }
+}
