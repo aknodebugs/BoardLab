@@ -11,6 +11,13 @@ import { buildPart } from './parts'
 import { turbo } from './colormap'
 
 interface PartEntry { f: Footprint; pk: PkgInfo; group: THREE.Group; center: Vec2; alt?: THREE.Group }
+/** Wärmekarte des Gehäuses (Gehäuse-Lage, mm, °C) */
+export interface CaseHeatView {
+  min: [number, number, number]; max: [number, number, number]
+  faces: Record<'top' | 'bottom' | 'front' | 'back' | 'left' | 'right', number>
+  spots: { x: number; y: number; z: number; r: number; t: number }[]
+  lo: number; hi: number
+}
 export interface StepMeshData { position: Float32Array; normal?: Float32Array; index: Uint32Array; color: [number, number, number]; groups: { start: number; count: number; color: [number, number, number] }[] }
 
 export class Viewer {
@@ -754,7 +761,37 @@ export class Viewer {
     const see = opacity < 0.99
     const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(color), roughness: 0.62, metalness: 0.02, flatShading: true, transparent: see, opacity, depthWrite: !see, side: see ? THREE.DoubleSide : THREE.FrontSide })
     const mesh = new THREE.Mesh(geo, mat); mesh.castShadow = !see; mesh.receiveShadow = !see
+    mesh.userData.baseColor = color
     return mesh
+  }
+  // Wärmekarte auf dem Gehäuse: Temperatur je Fläche, zu den Kanten hin gemischt, dazu heiße Stellen (Dome, Wand über Bauteilen)
+  private caseHeat: CaseHeatView | null = null
+  setCaseHeat(h: CaseHeatView | null) {
+    this.caseHeat = h
+    for (const c of this.caseItems.filter(x => !x.ghost)) this.paintCase(c.mesh)
+    this.dirty = true
+  }
+  private paintCase(mesh: THREE.Mesh) {
+    const mat = mesh.material as THREE.MeshStandardMaterial, geo = mesh.geometry, h = this.caseHeat
+    if (!h) {
+      if (geo.getAttribute('color')) { geo.deleteAttribute('color'); mat.vertexColors = false; mat.color.set(mesh.userData.baseColor ?? '#888888'); mat.needsUpdate = true }
+      return
+    }
+    const pos = geo.getAttribute('position'), n = pos.count, col = new Float32Array(n * 3)
+    const [x0, y0, z0] = h.min, [x1, y1, z1] = h.max, span = Math.max(1e-6, h.hi - h.lo), c = new THREE.Color()
+    for (let i = 0; i < n; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
+      const d: [number, number][] = [[z1 - z, h.faces.top], [z - z0, h.faces.bottom], [y - y0, h.faces.front], [y1 - y, h.faces.back], [x - x0, h.faces.left], [x1 - x, h.faces.right]]
+      let sw = 0, st = 0
+      for (const [dist, t] of d) { const w = Math.exp(-Math.max(0, dist) / 3); sw += w; st += w * t }
+      let t = st / sw
+      for (const s of h.spots) { const r2 = ((x - s.x) ** 2 + (y - s.y) ** 2 + (z - s.z) ** 2) / (s.r * s.r); if (r2 < 9 && s.t > t) t += (s.t - t) * Math.exp(-r2) }
+      const [r, g, b] = turbo((t - h.lo) / span)
+      c.setRGB(r, g, b, THREE.SRGBColorSpace)
+      col[3 * i] = c.r; col[3 * i + 1] = c.g; col[3 * i + 2] = c.b
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
+    mat.vertexColors = true; mat.color.set(0xffffff); mat.needsUpdate = true
   }
   /** Gehäuseteile zeigen; mode: geschlossen, offen (Deckel um lift angehoben) oder Platine (Gehäuse durchsichtig) */
   setCase(parts: { id: string; color: string; withLid: boolean; mesh: { position: Float32Array; index: Uint32Array } }[] | null, mode: 'closed' | 'open' | 'board' = 'closed', lift = 0) {
@@ -765,6 +802,7 @@ export class Viewer {
       const mesh = this.caseMesh(p.mesh, p.color, mode === 'board' ? 0.22 : 1)
       if (mode === 'open' && p.withLid) mesh.position.z = lift
       mesh.userData.caseId = p.id
+      if (this.caseHeat) this.paintCase(mesh)
       this.caseGroup.add(mesh); this.caseItems.push({ id: p.id, mesh, withLid: p.withLid, ghost: false })
     }
     this.dirty = true

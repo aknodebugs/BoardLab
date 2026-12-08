@@ -9,11 +9,13 @@ import { buildTestPiece } from '@core/case/testPiece'
 import { meshHits, placePoints, type Placement } from '@core/case/collide'
 import { deriveCase } from '@core/case/derive'
 import { normalizeCase, type CaseSettings } from '@core/case/types'
+import { caseHeat, type CaseGeo, type HeatPart } from '@core/case/heat'
 
 export type CaseJob =
   | { kind: 'case'; id: number; board: Board; settings: CaseSettings; powers: Record<string, number>; addons: AddonMesh[] }
   | { kind: '3mf' | 'stl'; id: number; board: Board; settings: CaseSettings; powers: Record<string, number>; addons: AddonMesh[]; part?: string; title: string }
   | { kind: 'test'; id: number; board: Board; settings: CaseSettings; as: '3mf' | 'stl' }
+  | { kind: 'heat'; id: number; board: Board; settings: CaseSettings; geo: CaseGeo; parts: HeatPart[] }
   | { kind: 'collide'; id: number; board: Board; settings: CaseSettings; mesh: { position: Float32Array; index: Uint32Array }; place: Placement }
 
 const buffers = (parts: CasePart[]) => parts.flatMap(p => [p.mesh.position.buffer, p.mesh.index.buffer])
@@ -36,6 +38,10 @@ self.onmessage = async (e: MessageEvent<CaseJob>) => {
       const t = buildTestPiece(w, job.board, normalizeCase(job.settings))
       const bytes = job.as === '3mf' ? export3mf([t.part], 'Passstück') : exportStl(t.part)
       post({ type: 'file', id: job.id, bytes, info: t.info }, [bytes.buffer])
+    } else if (job.kind === 'heat') {
+      // Wärme im Gehäuse: Knotennetz + Platinen-Thermik (rechnet hier, nicht im Fenster)
+      const r = caseHeat(job.board, normalizeCase(job.settings), job.geo, job.parts)
+      post({ type: 'heat', id: job.id, result: r }, r.board ? [r.board.field.buffer] : [])
     } else if (job.kind === 'collide') {
       const d = deriveCase(job.board, normalizeCase(job.settings))
       const pos = placePoints(job.mesh.position, job.place)

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { deflate } from 'pako'
 import type { Board } from '@core/model'
-import { normalizeCase, FACE_LABEL, START_NOTES, type CaseAddon, type CaseFace, type CaseSettings, type CaseText, type CaseVent, type OpeningOverride } from '@core/case/types'
+import { normalizeCase, FACE_LABEL, START_NOTES, CASE_MATERIAL_IDS, type CaseAddon, type CaseFace, type CaseSettings, type CaseText, type CaseVent, type OpeningOverride, type FanSize, type FanSpeed } from '@core/case/types'
 import { INSERTS, INSERT_EXTRA, SCREWS, SCREW_ORIGIN, FDM, FOOT, TAPPING, insertById, fmtMm } from '@core/case/tables'
 import type { CaseResult } from '@core/case/studio'
 import type { CaseCheck } from '@core/case/checks'
@@ -11,10 +11,13 @@ import { caseBomCsv, type CaseBomLine } from '@core/case/bom'
 import { placePoints } from '@core/case/collide'
 import { safeName } from '@core/case/export'
 import type { Viewer, StepMeshData } from './three/viewer'
+import type { ThermalResult } from '@core/thermal/solver'
+import { fanCurve, SPEED_LABEL, type CaseHeatResult, type HeatPart } from '@core/case/heat'
+import { HeatPanel } from './caseHeatPanel'
 import { saveFile } from './platform'
 
 export type CaseMode = 'closed' | 'open' | 'board'
-type Sel = { kind: 'board' | 'holes' | 'tallest' | 'shell' | 'lid' | 'dome' | 'openings' | 'opening' | 'vents' | 'fan' | 'text' | 'feet' | 'tabs' | 'din' | 'addon' | 'foreign' | 'output'; key?: string }
+type Sel = { kind: 'board' | 'holes' | 'tallest' | 'shell' | 'lid' | 'dome' | 'openings' | 'opening' | 'vents' | 'fan' | 'text' | 'feet' | 'tabs' | 'din' | 'addon' | 'foreign' | 'output' | 'heat'; key?: string }
 interface Mesh { position: Float32Array; index: Uint32Array }
 
 const fmt = (v: number, d = 1) => v.toLocaleString('de-DE', { minimumFractionDigits: 0, maximumFractionDigits: d })
@@ -67,9 +70,13 @@ export interface CaseStudioProps {
   editBoard: (b: Board, o?: { view?: boolean }) => void
   onNotice: (s: string) => void
   goThermal: () => void
+  /** Wärmepfade und Grenztemperatur je Bauteil aus der Bauteilbibliothek (für die Gehäuse-Wärme) */
+  partInfo?: Record<string, { rb?: number; ra?: number; tMax?: number; tMaxSrc?: string }>
+  /** Leistungen eintragen, wenn sie fehlen (dieselben wie im Schritt Thermik) */
+  setPowers?: (p: Record<string, number>) => void
 }
 
-export function useCaseStudio({ board, active, viewer, viewRev, powers, editBoard, onNotice, goThermal }: CaseStudioProps) {
+export function useCaseStudio({ board, active, viewer, viewRev, powers, editBoard, onNotice, goThermal, partInfo, setPowers }: CaseStudioProps) {
   const s = useMemo(() => normalizeCase(board.case), [board.case])
   const set = useCallback((patch: Partial<CaseSettings>, extra?: Partial<Board>) => editBoard({ ...board, ...extra, case: { ...s, ...patch } }, { view: true }), [board, s, editBoard])
   const [res, setRes] = useState<CaseResult | null>(null)
@@ -136,6 +143,34 @@ export function useCaseStudio({ board, active, viewer, viewRev, powers, editBoar
     }, 250)
     return () => clearTimeout(t)
   }, [active, s.foreign, foreignMesh]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Wärme im Gehäuse: nach jeder Gehäuse-Rechnung im Worker (Knotennetz + Platinen-Thermik)
+  const [heat, setHeat] = useState<CaseHeatResult | null>(null)
+  const [heatBusy, setHeatBusy] = useState(false)
+  const [heatErr, setHeatErr] = useState('')
+  const heatParts = useMemo<HeatPart[]>(() => Object.entries(powers).filter(([, p]) => p > 0).map(([ref, power]) => ({ ref, power, ...(partInfo?.[ref] ?? {}) })), [powers, partInfo])
+  useEffect(() => {
+    if (!active || !res) return
+    const t = setTimeout(() => {
+      setHeatBusy(true)
+      const geo = { size: res.size, bounds: res.bounds, faces: res.faces, levels: res.levels, domes: res.domes, boxes: res.boxes, ventSuggest: res.ventSuggest }
+      ask<{ result: CaseHeatResult }>({ kind: 'heat', board: { ...board, stepData: undefined }, settings: s, geo, parts: heatParts })
+        .then(d => { setHeat(d.result); setHeatErr(''); setHeatBusy(false) })
+        .catch(e => { setHeatErr('Wärmerechnung: ' + (e as Error).message); setHeatBusy(false) })
+    }, 350)
+    return () => clearTimeout(t)
+  }, [active, res, heatParts]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Wärmekarte im 3D-Bild, solange „Wärme im Gehäuse" gewählt ist
+  const showHeat = active && sel.kind === 'heat' && !!heat && heat.totalPower > 0
+  useEffect(() => {
+    const v = viewer
+    if (!v || !active) return
+    if (!showHeat || !heat || !res) { v.setCaseHeat(null); v.setThermal(null, null, null); return }
+    const { lo, hi } = heat.scale
+    v.setCaseHeat({ min: res.bounds.min, max: res.bounds.max, faces: Object.fromEntries(Object.entries(heat.faces).map(([f, x]) => [f, (x.in + x.out) / 2])) as Record<CaseFace, number>, spots: heat.spots, lo, hi })
+    if (heat.board) v.setThermal(heat.board as unknown as ThermalResult, heat.board.field, new Map(heat.parts.map(p => [p.ref, p.t])), lo, hi, 0.9)
+  }, [viewer, active, showHeat, heat, res, viewRev, mode]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { viewer?.setCaseHeat(null) }, [viewer])
 
   // Anzeige in der Hauptansicht
   const placingAddon = placing ? s.addons.find(a => a.id === placing) : undefined
@@ -231,6 +266,12 @@ export function useCaseStudio({ board, active, viewer, viewRev, powers, editBoar
       {res?.openings.map(o => item({ kind: 'opening', key: o.key }, `${o.ref} ${o.what === 'terminal-top' ? 'Schrauben' : ''}`, `${o.label}${o.kind === 'side' ? ' · Seite' : ' · Deckel'}${o.mode === 'pipe' ? ' · Lichtleiter' : o.mode === 'cap' ? ' · Kappe' : ''}`, <Switch on={o.on} onChange={on => setOv(o.key, { on })} />, o.on ? '' : 'off'))}
       {item({ kind: 'vents' }, 'Lüftungsschlitze', s.ventsOn ? `${s.vents.length} Reihe(n)` : 'aus', <Switch on={s.ventsOn} onChange={on => set({ ventsOn: on, vents: on && !s.vents.length && res ? res.ventSuggest : s.vents })} />)}
       {item({ kind: 'fan' }, 'Lüfter', s.fan?.on ? `${s.fan.size} mm · ${FACE_LABEL[s.fan.face]}` : 'aus', <Switch on={!!s.fan?.on} onChange={on => set({ fan: { size: 30, face: 'back', u: 0, v: 0, ...s.fan, on } })} />)}
+      {(() => {
+        const bad = heat?.checks.filter(c => c.level === 'error').length ?? 0, warn = heat?.checks.filter(c => c.level === 'warn').length ?? 0
+        const sub = !heat ? 'rechnet …' : heat.totalPower <= 0 ? 'Leistung fehlt' : `Innenluft ${fmt(heat.air, 0)} °C${bad ? ` · ${bad} Fehler` : warn ? ` · ${warn} Hinweis${warn > 1 ? 'e' : ''}` : ''}`
+        return <div key="heat" className={'cfeat' + (sel.kind === 'heat' ? ' on' : '') + (bad ? ' heaterr' : warn ? ' heatwarn' : '')} onClick={() => { setSel({ kind: 'heat' }); if (mode === 'closed') setMode('open') }}>
+          <span className="cl">Wärme im Gehäuse<small>{sub}</small></span></div>
+      })()}
       {s.texts.map(t => item({ kind: 'text', key: t.id }, `Text „${t.text}"`, `${FACE_LABEL[t.face]} · ${t.mode === 'raised' ? 'erhaben' : 'vertieft'}${t.separate ? ' · eigener Körper' : ''}`))}
       <div className="cfeat add" onClick={() => { const t: CaseText = { id: newId('t'), text: board.name.slice(0, 16) || 'BoardLab', face: 'top', u: 0, v: 0, size: 6, rot: 0, depth: 0.6, mode: 'engraved', separate: false }; set({ texts: [...s.texts, t] }); setSel({ kind: 'text', key: t.id }) }}>+ Beschriftung</div>
       {item({ kind: 'feet' }, 'Gummifuß-Mulden', s.feet.on ? '4 × Ø 7,9 mm' : 'aus', <Switch on={s.feet.on} onChange={on => set({ feet: { ...s.feet, on } })} />)}
@@ -292,7 +333,7 @@ export function useCaseStudio({ board, active, viewer, viewRev, powers, editBoar
       <Num label="Luft über Bauteilen" value={s.airTop} step={0.5} onChange={v => set({ airTop: v })} note={startNote('airTop')} />
       <Num label="Luft unter der Platine" value={s.airBottom} step={0.5} onChange={v => set({ airBottom: v })} note={startNote('airBottom')} />
       <Num label="Beinchen-Überstand" value={s.pinLength} step={0.1} onChange={v => set({ pinLength: v })} note={startNote('pinLength')} />
-      <label className="field"><span>Material</span><select value={s.material} onChange={e => set({ material: e.target.value as CaseSettings['material'] })}>{['PLA', 'PETG', 'ABS', 'ASA'].map(m => <option key={m}>{m}</option>)}</select></label>
+      <label className="field"><span>Material</span><select value={s.material} onChange={e => set({ material: e.target.value as CaseSettings['material'] })}>{CASE_MATERIAL_IDS.map(m => <option key={m}>{m}</option>)}</select></label>
       <div className="field"><span>Farben</span><span className="row" style={{ gap: 6 }}><input type="color" value={s.colors.base} title="Unterschale" onChange={e => set({ colors: { ...s.colors, base: e.target.value } })} /><input type="color" value={s.colors.lid} title="Deckel" onChange={e => set({ colors: { ...s.colors, lid: e.target.value } })} /><input type="color" value={s.colors.accent} title="Schrift, Kappen" onChange={e => set({ colors: { ...s.colors, accent: e.target.value } })} /></span></div>
       <p className="hint">Startwerte für FDM mit 0,4-mm-Düse ({FDM.origin.note.replace(/^FDM mit 0,4-mm-Düse: /, '')}). Mit dem Passstück unter „Ausgabe" am eigenen Drucker prüfen.</p>
     </>; break
@@ -334,14 +375,25 @@ export function useCaseStudio({ board, active, viewer, viewRev, powers, editBoar
       <button onClick={() => { const v: CaseVent = { id: newId('v'), face: 'top', u: 0, v: 0, n: 5, w: 1.6, l: 14, pitch: 3.6, along: 'u' }; set({ ventsOn: true, vents: [...s.vents, v] }) }}>+ Schlitzreihe</button>
       <p className="hint">Schlitze im Deckel drucken stützenfrei (Deckel liegt umgedreht); Seitenschlitze bis ca. 2 mm Breite überbrückt der Drucker. Die Wirkung auf die Temperatur rechnet später die Gehäuse-Thermik.</p>
     </>; break
+    case 'heat': detail = <HeatPanel s={s} set={set} res={res} heat={heat} busy={heatBusy} err={heatErr} powers={powers} setPowers={setPowers} goThermal={goThermal} />; break
     case 'fan': detail = <>
       <label className="check line"><input type="checkbox" checked={!!s.fan?.on} onChange={e => set({ fan: { size: 30, face: 'back', u: 0, v: 0, ...s.fan, on: e.target.checked } })} />Lüfter-Ausschnitt</label>
       {s.fan && <>
-        <label className="field"><span>Baugröße</span><select value={s.fan.size} onChange={e => set({ fan: { ...s.fan!, size: +e.target.value as 25 | 30 | 40 } })}>{[25, 30, 40].map(n => <option key={n} value={n}>{n} × {n} mm</option>)}</select></label>
+        <label className="field"><span>Baugröße</span><select value={s.fan.size} onChange={e => set({ fan: { ...s.fan!, size: +e.target.value as FanSize } })}>{[25, 30, 40, 50, 60].map(n => <option key={n} value={n}>{n} × {n} mm</option>)}</select></label>
         {faceSel(s.fan.face, f => set({ fan: { ...s.fan!, face: f } }))}
         <Num label="Lage u" value={s.fan.u} step={1} onChange={v => set({ fan: { ...s.fan!, u: v } })} />
         <Num label="Lage v" value={s.fan.v} step={1} onChange={v => set({ fan: { ...s.fan!, v: v } })} />
-        <p className="hint">Runder Ausschnitt und vier Schraublöcher im üblichen Lochabstand (25 mm: 20, 30 mm: 24, 40 mm: 32 mm). Luftmenge und Wirkung folgen mit der Gehäuse-Thermik.</p>
+        <div className="field"><span>Richtung</span><Seg value={s.fan.dir ?? 'out'} options={[['out', 'bläst hinaus'], ['in', 'bläst hinein']]} onChange={d => set({ fan: { ...s.fan!, dir: d } })} /></div>
+        <div className="field"><span>Spannung</span><Seg value={String(s.fan.volt ?? 12) as '5' | '12' | '24'} options={[['5', '5 V'], ['12', '12 V'], ['24', '24 V']]} onChange={v => set({ fan: { ...s.fan!, volt: +v as 5 | 12 | 24 } })} /></div>
+        <div className="field"><span>Drehzahl</span><Seg value={s.fan.speed ?? 'normal'} options={(['low', 'normal', 'high'] as FanSpeed[]).map(k => [k, SPEED_LABEL[k]] as [FanSpeed, string])} onChange={v => set({ fan: { ...s.fan!, speed: v } })} /></div>
+        <label className="check line"><input type="checkbox" checked={!!s.fan.own} onChange={e => { const c = fanCurve({ ...s.fan!, own: undefined }); set({ fan: { ...s.fan!, own: e.target.checked ? { q: Math.round(c.qMax * 10) / 10, p: Math.round(c.pMax * 10) / 10, pel: Math.round(c.pel * 100) / 100 } : undefined } }) }} />Werte aus dem Datenblatt eintragen</label>
+        {s.fan.own && <>
+          <Num label="Volumenstrom max." unit="m³/h" value={s.fan.own.q} step={0.5} onChange={v => set({ fan: { ...s.fan!, own: { ...s.fan!.own!, q: Math.max(0.1, v) } } })} />
+          <Num label="Druck max." unit="Pa" value={s.fan.own.p} step={1} onChange={v => set({ fan: { ...s.fan!, own: { ...s.fan!.own!, p: Math.max(0.1, v) } } })} note="1 mmH₂O = 9,81 Pa; 1 inH₂O = 249 Pa" />
+          <Num label="Leistung" unit="W" value={s.fan.own.pel ?? 0} step={0.05} onChange={v => set({ fan: { ...s.fan!, own: { ...s.fan!.own!, pel: Math.max(0, v) } } })} />
+        </>}
+        {(() => { const c = fanCurve(s.fan!); return <p className="hint">Kennlinie{c.estimate ? ' (Schätzung)' : ''}: Q_max {fmt(c.qMax, 1)} m³/h, p_max {fmt(c.pMax, 1)} Pa, {fmt(c.pel, 2)} W – {c.src}. Linear zwischen beiden Punkten angenommen. Arbeitspunkt und Wirkung unter „Wärme im Gehäuse".</p> })()}
+        <p className="hint">Runder Ausschnitt und vier Schraublöcher im üblichen Lochabstand (25 mm: 20, 30 mm: 24, 40 mm: 32, 50 mm: 40, 60 mm: 50 mm; Lochdurchmesser bei 50/60 mm Startwert 4,3 mm – am Datenblatt prüfen).</p>
       </>}
     </>; break
     case 'text': {

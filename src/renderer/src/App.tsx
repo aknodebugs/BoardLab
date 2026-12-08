@@ -489,7 +489,10 @@ export function App() {
     if (nextProbe.current === 'red') { setRed(net); nextProbe.current = 'black' } else { setBlack(net); nextProbe.current = 'red' }
   }
 
-  const caseStudio = useCaseStudio({ board: board ?? EMPTY_BOARD, active: tab === 'case' && !!board, viewer: viewer.current, viewRev, powers, editBoard: (b, o) => editBoardRef.current(b, o), onNotice: setError, goThermal: () => setTab('thermal') })
+  // Wärmepfade und Grenztemperatur je Bauteil für die Wärme im Gehäuse (Quelle der Grenze sichtbar machen)
+  const casePartInfo = useMemo(() => Object.fromEntries([...resolved].map(([ref, r]) => [ref, { rb: r.rb, ...(Number.isFinite(r.ra) ? { ra: r.ra } : {}), tMax: r.tMax,
+    tMaxSrc: r.data?.tjMax !== undefined ? (r.source === 'eigene' ? 'eigene Bauteilbibliothek' : 'eingebaute Bauteildaten (Datenblatt)') : 'Schätzwert der Bauform' }])), [resolved])
+  const caseStudio = useCaseStudio({ board: board ?? EMPTY_BOARD, active: tab === 'case' && !!board, viewer: viewer.current, viewRev, powers, editBoard: (b, o) => editBoardRef.current(b, o), onNotice: setError, goThermal: () => setTab('thermal'), partInfo: casePartInfo, setPowers })
   const runEmc = useCallback(() => { if (!board) return; try { setEmc(analyzeEmc(board)); setEmcNet(null) } catch (e) { setError('EMV-Analyse fehlgeschlagen: ' + (e as Error).message) } }, [board])
   useEffect(() => { viewer.current?.setCurrent(curShown ? curResult : null, curMode, curFlow) }, [curShown, curResult, curMode, curFlow, board, viewRev])
   useEffect(() => { if (board) localStorage.setItem('boardlab:current:' + board.name, JSON.stringify(curTerms)) }, [curTerms, board])

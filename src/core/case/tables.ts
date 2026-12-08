@@ -77,14 +77,14 @@ export const FDM = {
 }
 
 /** Dichte gängiger Filamente in g/cm³ (typische Datenblattwerte) für die Gewichtsschätzung */
-export const DENSITY: Record<string, number> = { PLA: 1.24, PETG: 1.27, ABS: 1.04, ASA: 1.07 }
-/** Dauergebrauchstemperatur grob (°C) – für die spätere Gehäuse-Thermik; Schätzwerte */
-export const MATERIAL_TMAX: Record<string, number> = { PLA: 50, PETG: 70, ABS: 85, ASA: 85 }
+export const DENSITY: Record<string, number> = { PLA: 1.24, PETG: 1.27, ABS: 1.04, ASA: 1.07, PC: 1.20 }
+// Wärmekennwerte der Materialien (Wärmeleitfähigkeit, Erweichung) mit Quellen: heat.ts, CASE_MATERIALS
 
 /** Hutschiene TS 35 × 7,5 nach EN 60715 */
 export const DIN_RAIL = { width: 35, height: 7.5, flange: 1.0, origin: { src: 'quelle', note: 'Hutschiene TS 35 × 7,5 nach EN 60715; Clip-Maße selbst sind Startwerte' } as Origin }
 
-/** Lüfter: Rahmenmaß → Lochabstand der Befestigungsschrauben (übliche Baugrößen) */
-export const FANS: Record<number, { holes: number; screw: number }> = { 25: { holes: 20, screw: 2.9 }, 30: { holes: 24, screw: 3.2 }, 40: { holes: 32, screw: 3.4 } }
+/** Lüfter: Rahmenmaß → Lochabstand der Befestigungsschrauben (übliche Baugrößen; Lochdurchmesser 50/60 mm als Startwert,
+ *  am Datenblatt des Lüfters prüfen). Kennlinien: heat.ts, FAN_TABLE */
+export const FANS: Record<number, { holes: number; screw: number }> = { 25: { holes: 20, screw: 2.9 }, 30: { holes: 24, screw: 3.2 }, 40: { holes: 32, screw: 3.4 }, 50: { holes: 40, screw: 4.3 }, 60: { holes: 50, screw: 4.3 } }
 
 export const fmtMm = (v: number) => v.toLocaleString('de-DE', { maximumFractionDigits: 2 })

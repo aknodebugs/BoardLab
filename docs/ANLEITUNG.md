@@ -624,11 +624,38 @@ Unter **Befestigungslöcher → Dome** steht die Tabelle der Einsätze. Bohrung,
 
 #### Merkmale hinzufügen
 
-- **Lüftungsschlitze:** schlägt Reihen über warmen Bauteilen vor (aus der Thermik, sonst aus den Gehäusen der Leistungsbauteile). **Lüfter:** Ausschnitt mit Schraublöchern für 25, 30 oder 40 mm.
+- **Lüftungsschlitze:** schlägt Reihen über warmen Bauteilen vor (aus der Thermik, sonst aus den Gehäusen der Leistungsbauteile). **Lüfter:** Ausschnitt mit Schraublöchern für 25, 30, 40, 50 oder 60 mm, mit Richtung, Spannung, Drehzahlklasse oder eigenen Datenblattwerten.
 - **Beschriftung:** Strichschrift erhaben oder vertieft, wahlweise als eigener Körper für den Mehrfarbdruck.
 - **Gummifuß-Mulden**, **Wandlaschen** zum Anschrauben, **Clip für Hutschiene TS 35** (eigenes Teil), **Zugentlastung** unter Klemmen.
 - **Anbauteil aus STEP:** laden, mit „Fläche anklicken" auf eine Gehäusefläche setzen, verschieben, in 90°-Schritten drehen; vereinigt oder als eigenes Teil. Kollisionen mit Platine und Bauteilen erscheinen unter „Prüfungen".
 - **Eigenes Gehäuse (STEP) prüfen:** ein fertiges Gehäuse über die Platine legen; Bauteile, die es schneiden, werden rot markiert.
+
+#### Wärme im Gehäuse
+
+![Wärme im Gehäuse: Ergebnis, Vergleich und Wärmekarte](img/gehaeuse-waerme.jpg)
+*Wärme im Gehäuse: Ergebnis, Vergleich und Wärmekarte*
+
+**1** Merkmal „Wärme im Gehäuse" mit Innenlufttemperatur · **2** Wärmekarte: Platine aus der Platinen-Thermik, Gehäuse je Fläche mit heißen Stellen an Domen · **3** Ergebnissatz · **4** Vergleich geschlossen / mit Schlitzen / mit Lüfter
+
+BoardLab schätzt, wie warm es im geschlossenen Gehäuse wird – mit einem einfachen, nachvollziehbaren Wärmenetz statt einer Strömungssimulation. Die Leistung je Bauteil kommt aus dem Schritt **Thermik** (bzw. der Strom-/Lastrechnung, „Leistungen übernehmen"); fehlt sie, fragt die Tafel danach, statt zu raten.
+
+1. Merkmal **Wärme im Gehäuse** anklicken. Die Ansicht springt auf „Offen" und färbt Platine und Gehäuse nach Temperatur.
+2. **Betriebsfall** wählen: Volllast (Leistungen aus der Thermik) oder typisch (eigener Wert je Bauteil; fehlende Werte werden erfragt und bis dahin mit Volllast gerechnet).
+3. **Umgebung** einstellen: 25 °C (Raum) oder 40 °C (Schaltschrank) oder eigener Wert. **Material** wählen – PLA, PETG, ABS, ASA, PC mit Wärmeleitfähigkeit und Erweichung samt Quelle.
+4. Oben steht der **Ergebnissatz**, darunter der **Vergleich** geschlossen / mit Schlitzen / mit Lüfter (Vorschläge, wenn noch nichts gesetzt ist), die Temperaturen jedes warmen Bauteils mit seiner Grenze, die Wand- und Deckeltemperaturen und die Lüftung.
+5. Unter **Vorschläge** steht, wie viel Öffnungsfläche für das **Ziel Innenluft** nötig ist und welcher Lüfter reicht.
+
+- **Wärmeweg:** Bauteil → Platine (vorhandene Platinen-Thermik, Innenluft statt Umgebung) → Innenluft → Wand innen → Leitung durch den Kunststoff → Wand außen → Umgebung (freie Konvektion je Fläche und Lage, Strahlung mit ε = 0,9). Dazu Strahlung der Platine an Deckel und Boden, Leitung über die Dome zum Boden und ein direkter Weg Bauteil → Wand bei höchstens 5 mm Luftspalt.
+- **Schlitze:** Kamineffekt Q = Cd·A*·√(2·g·H·ΔT/Ti) mit wirksamer Fläche aus Zu- und Abluft, Höhenunterschied und Ausflusszahl 0,6 (Annahme, einstellbar). Schlitze nur auf einer Höhe bringen kaum etwas – Zuluft unten, Abluft oben.
+- **Lüfter:** Kennlinie linear zwischen Q_max und p_max. Ohne Datenblatt aus einer Tabelle je Baugröße (25–60 mm, je ein belegter Lüfter, andere Drehzahlklassen über die Ähnlichkeitsgesetze geschätzt); mit Datenblatt eigene Werte. Der Arbeitspunkt ergibt sich mit dem Widerstand der übrigen Öffnungen. Warnungen bei Kurzschluss-Strömung (Schlitze direkt neben dem Lüfter), Lüfter ohne Zu-/Abluft und zu kleinen Öffnungen.
+- **Erweichung:** Warnung, wenn Wand, Deckel oder ein Dom näher als der eingestellte Abstand (Standard 15 K) an die Erweichung kommt (kleinerer Wert aus Glasübergang und HDT bei 0,45 MPa). Der Domkopf liegt an der Platine und wird so warm wie sie an der Stelle – oft die heißeste Kunststoffstelle.
+
+![Gehäuse, Lüftung und Prüfungen](img/gehaeuse-waerme-details.jpg)
+*Gehäuse, Lüftung und Prüfungen*
+
+**1** Wände innen/außen, Wärme je Fläche, heiße Stellen (Dome an der Platine) · **2** Lüftung: Durchsatz mit Formel bzw. Lüfter-Arbeitspunkt · **3** Prüfungen: Erweichung, Bauteilgrenzen, Lüftungsfehler
+
+> ⚠️ **Achtung:** Die Rechnung ist grob (Größenordnung ±20–30 % auf die Erwärmung): stationärer Endzustand, gut durchmischte Innenluft, Gehäuse frei stehend mit dem Deckel oben, Wände massiv (Füllgrad einstellbar), sonst dicht. Alle Annahmen stehen aufklappbar unter **Annahmen**, alle Kennwerte mit Quelle unter **Kennwerte und Quellen**. Für Grenzfälle am fertigen Gerät nachmessen.
 
 #### Ausgabe
 

@@ -27,6 +27,8 @@ export interface ThermalSettings {
   frames: number
   maxCells: number
   outerCopperOz?: number          // überschreibt die Kupferdicke der Außenlagen
+  /** Faktor auf die Konvektion (z. B. 0,7 für eingeschlossene Luft); ohne Angabe 1 bzw. 0,7 bei enclosure */
+  convScale?: number
 }
 export const defaultThermalSettings: ThermalSettings = {
   ambient: 25, cooling: 'natural', airSpeed: 1, orientation: 'horizontal',
@@ -192,13 +194,13 @@ export function simulateThermal(
   const bw = (board.bbox.maxX - board.bbox.minX) * 1e-3, bh = (board.bbox.maxY - board.bbox.minY) * 1e-3
   const L = Math.max(0.01, Math.min(bw, bh))
   let Ta = s.ambient
-  let convScale = 1
+  let convScale = s.convScale ?? 1
   if (s.enclosure) {
     const m = s.enclosureMargin * 1e-3, eh = s.enclosureHeight * 1e-3
     const ew = bw + 2 * m, el = bh + 2 * m
     const Aenc = 2 * (ew * el + ew * eh + el * eh)
     Ta = s.ambient + totalPower / (10 * Aenc) // Gehäuseaußenwand: ~10 W/m²K (Konvektion + Strahlung)
-    convScale = 0.7                            // eingeschlossene Luft zirkuliert schlechter
+    convScale = s.convScale ?? 0.7             // eingeschlossene Luft zirkuliert schlechter
   }
   const TaK = Ta + 273.15
   const hForced = 3.86 * Math.sqrt(Math.max(0.05, s.airSpeed) / L) // laminare Plattenströmung, je Seite

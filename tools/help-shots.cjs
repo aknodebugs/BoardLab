@@ -166,6 +166,18 @@ const SHOTS = {
     await click('Platine', 'aside', 1500);
     const f = all('.casefeat .cfeat').find(e => e.textContent.startsWith('Dom ')); f.dispatchEvent(new MouseEvent("click", { bubbles: true })); await sleep(1500);
     return { 1: box([f]), 2: q('.stage .canvas'), 3: q('aside .cdetail') }`,
+  'gehaeuse-waerme': `
+    await loadDemo(); await tab('Gehäuse'); await sleep(4000);
+    const f = all('.casefeat .cfeat').find(e => e.textContent.startsWith('Wärme im Gehäuse')); f.dispatchEvent(new MouseEvent("click", { bubbles: true })); await sleep(5000);
+    const h = all('aside .cheat h3').find(x => x.textContent.startsWith('Vergleich')); document.querySelector('main > aside').scrollTop = 0; f.scrollIntoView({ block: 'center' }); await sleep(600);
+    return { 1: box([f]), 2: q('.stage .canvas'), 3: q('aside .heatsent'), 4: box([h, document.querySelector('aside .heatcmp')]) }`,
+  'gehaeuse-waerme-details': `
+    await loadDemo(); await tab('Gehäuse'); await sleep(4000);
+    const f = all('.casefeat .cfeat').find(e => e.textContent.startsWith('Wärme im Gehäuse')); f.dispatchEvent(new MouseEvent("click", { bubbles: true })); await sleep(5000);
+    const hs = t => all('aside .cheat h3').find(x => x.textContent.startsWith(t));
+    const sec = t => { const h = hs(t); const els = [h]; for (let n = h.nextElementSibling; n && n.tagName !== 'H3' && n.tagName !== 'DETAILS'; n = n.nextElementSibling) els.push(n); return els };
+    hs('Gehäuse').scrollIntoView({ block: 'start' }); await sleep(500);
+    return { 1: box(sec('Gehäuse')), 2: box(sec('Lüftung')), 3: box(sec('Prüfungen')) }`,
   'layout-view': `
     await loadDemo(); await tab('Layout'); await sleep(600);
     await click('⟳ 90°', '.viewbar', 400); await click('Einpassen', '.viewbar', 300);

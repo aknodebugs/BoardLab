@@ -1011,3 +1011,17 @@ aside > h3:first-child { border-top: none; padding-top: 4px; margin-top: 12px; }
 .cchecks li { padding: 6px 0; border-bottom: 1px solid #1c212b; font-size: 12.5px; line-height: 1.45; }
 .cchecks li div { color: var(--dim); }
 .cchecks .chip { margin-left: 0; }
+/* Wärme im Gehäuse */
+.cfeat.heaterr .cl small { color: var(--error); } .cfeat.heatwarn .cl small { color: var(--warn); }
+.cheat h3 { margin: 12px 0 4px; font-size: 13px; }
+.heatsent { font-size: 13.5px; font-weight: 600; line-height: 1.45; margin: 2px 0 8px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 12%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.cheat .tbl td .sub, .cheat .tbl td.sub { color: var(--dim); font-size: 11px; }
+.cheat .tbl tr.cur td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.cheat .tbl td.bad { color: var(--error); font-weight: 600; } .cheat .tbl td.warnc { color: var(--warn); }
+.cheat .tdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
+.cheat .tnum { width: 64px; }
+.cbox.ask { border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+.heatlegend { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--dim); margin: 6px 0; }
+.heatlegend i { flex: 1; height: 8px; border-radius: 4px; }
+.heatlist { margin: 4px 0 8px; padding-left: 18px; font-size: 12.5px; line-height: 1.45; } .heatlist li { margin-bottom: 4px; }
+.heatdet { margin: 8px 0; } .heatdet summary { cursor: pointer; color: var(--accent); font-size: 12.5px; }
