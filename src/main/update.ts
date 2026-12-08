@@ -142,8 +142,10 @@ async function runCheck(manual: boolean): Promise<UpdateStatus> {
   if (updating()) return status
   set({ phase: 'checking', error: undefined })
   log(manual ? 'Suche nach Updates …' : 'Suche beim Start nach Updates …')
-  let { token, auth } = await resolveToken()
+  // Kein await vor dem try: wirft resolveToken, bliebe die Phase sonst für immer auf 'checking'
+  let token: string | undefined, auth: Awaited<ReturnType<typeof resolveToken>>['auth'] = 'none'
   try {
+    ;({ token, auth } = await resolveToken())
     let releases
     try { releases = await listReleases(feedWith(token)) } catch (e) {
       // Ein abgelaufener Schlüssel aus Umgebung/gh soll ein öffentliches Repository nicht blockieren
