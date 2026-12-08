@@ -56,7 +56,8 @@ const STEPS: { group: string; items: [Tab, string, string][] }[] = [
 const TAB_LABEL = Object.fromEntries(STEPS.flatMap(g => g.items.map(([k, l]) => [k, l]))) as Record<Tab, string>
 const TAB_HELP: Record<Tab, string> = { view: 'view', schematic: 'sch-basics', layout: 'layout', measure: 'measure', thermal: 'thermal', current: 'current', emc: 'emc', checks: 'checks', bom: 'bom-order' }
 const NO_FINDINGS: import('@core/checks').Finding[] = []
-const DEMO_POWER: Record<string, number> = { Q1: 1.2, Q2: 1.2, R1: 0.9, U2: 0.7, U1: 0.15, U3: 0.1, D3: 0.3 }
+const DEMO_FILE = 'Demo Motortreiber.kicad_pcb'
+const DEMO_POWER: Record<string, number> ={ Q1: 1.2, Q2: 1.2, R1: 0.9, U2: 0.7, U1: 0.15, U3: 0.1, D3: 0.3 }
 const fmt = (v: number, d = 1) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d })
 /** Hinweis zu einer fremden Sperre: wer die Datei seit wann offen hat */
 const lockText = (l: ProjectLock) => {
@@ -769,7 +770,45 @@ export function App() {
     if (f) load(f.name, new Uint8Array(await f.arrayBuffer()))
   }
   const open = async () => { const r = await openBoardFile(); if (r) load(r.name, r.bytes, undefined, r.path) }
-  const demo = () => load('Demo Motortreiber.kicad_pcb', new TextEncoder().encode(demoKicadPcb()), DEMO_POWER)
+  const demo = () => load(DEMO_FILE, new TextEncoder().encode(demoKicadPcb()), DEMO_POWER)
+
+  // Tutorial mit Demo-Platine: das offene Projekt (auch ein ungespeichertes) wird geparkt und beim Beenden zurückgeholt
+  const tourStash = useRef<{ board: Board; clean: Board | null; filePath: string | null; tab: Tab; past: Board[]; future: Board[]; edges: typeof docEdges.current } | null>(null)
+  const tourDemo = useRef<Board | null>(null)
+  const startTour = (id: string) => {
+    const t = tourById(id)
+    setHelp(null)
+    if (!t) return
+    if (t.demo) {
+      // Während einer Bibliotheks-Vorschau ist das eigentliche Projekt das geparkte
+      const own = preview ? back : board, ownClean = preview ? backClean : clean
+      const unsaved = !!own && own !== ownClean
+      if (own && unsaved && !window.confirm(`Das Tutorial lädt die Demo-Platine.\n\n„${own.name}“ hat ungespeicherte Änderungen. Sie gehen nicht verloren: BoardLab legt das Projekt beiseite (und sichert es) und öffnet es beim Beenden des Tutorials wieder.\n\nTutorial starten?`)) return
+      if (own && unsaved) void backupWrite(own.name, saveProject(own))
+      tourStash.current = own ? { board: own, clean: ownClean, filePath: filePathRef.current, tab, past, future, edges: docEdges.current } : null
+      try {
+        const d = importBoard(DEMO_FILE, new TextEncoder().encode(demoKicadPcb()))
+        adopt(d, DEMO_POWER); setPreview(false); setBack(null); setLibOpen(false); attach(null)
+        tourDemo.current = d
+      } catch (e) { setError((e as Error).message); tourStash.current = null; return }
+    } else { tourStash.current = null; tourDemo.current = null }
+    setTour(id)
+  }
+  const endTour = () => {
+    setTour(null)
+    const s = tourStash.current, d = tourDemo.current
+    tourStash.current = null; tourDemo.current = null
+    if (!s) return
+    // Hat der Nutzer während des Tutorials ein anderes Projekt geöffnet, nicht ungefragt schließen
+    const onDemo = !!board && !!d && board.name === d.name && !preview
+    if (!onDemo && board && !window.confirm(`Zurück zu „${s.board.name}“?\n\nDas jetzt offene Projekt „${board.name}“ wird dabei geschlossen${board !== clean ? ' – seine ungespeicherten Änderungen bleiben nur in der Sicherung' : ''}.`)) {
+      if (board !== clean) void backupWrite(board.name, saveProject(board))
+      return
+    }
+    if (!onDemo && board && board !== clean) void backupWrite(board.name, saveProject(board))
+    adopt(s.board); setClean(s.clean); setPast(s.past); setFuture(s.future); docEdges.current = s.edges
+    setPreview(false); setBack(null); attach(s.filePath); setTab(s.tab)
+  }
   useEffect(() => { initialBoardFile().then(r => { if (r) load(r.name, r.bytes, undefined, r.path) }) }, [load])
   useEffect(() => { if (modelStatus) console.info('[BoardLab] ' + modelStatus) }, [modelStatus])
   // Entwicklung: Datei direkt per URL laden (?file=/pfad im Dev-Server)
@@ -939,8 +978,8 @@ export function App() {
         <div>{lockText(lock)}</div>
         <div className="row" style={{ marginTop: 8 }}><button onClick={() => void saveBoard(true)} title="Eigenen Stand als neue Datei speichern (Strg+Umschalt+S)">Speichern unter …</button><button onClick={() => setLockHidden(true)}>Ausblenden</button></div>
       </div>}
-      {help !== null && <HelpView topic={help} onTopic={setHelp} onClose={() => setHelp(null)} startTour={id => { setHelp(null); setTour(id) }} />}
-      {tour && tourById(tour) && <TourOverlay key={tour} tour={tourById(tour)!} onEnd={() => setTour(null)} />}
+      {help !== null && <HelpView topic={help} onTopic={setHelp} onClose={() => setHelp(null)} startTour={startTour} />}
+      {tour && tourById(tour) && <TourOverlay key={tour} tour={tourById(tour)!} onEnd={endTour} onTab={k => { if (board) setTab(k) }} />}
     </div>
   )
 }

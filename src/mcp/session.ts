@@ -46,6 +46,7 @@ import { emptyBoard, isRectBoard, setBoardRect, syncToBoard } from '../core/sche
 import { BLOCKS, blockById, blockPorts, blockSymbols, insertBlock } from '../core/schematic/blocks'
 import { addPlanes, planLayers, recommendLayers, setLayerCount, suggestPlanes } from '../core/edit/layers'
 import { routeAll } from '../core/edit/routeAll'
+import { liftRings } from '../core/edit/rings'
 import { netRules } from '../core/rules'
 import { defaultSettingsFile } from '../net/ext'
 import { findGrundbibliothek, hasLibraryIndex, isGrundbibliothek } from '../net/grundbibliothek'
@@ -1016,6 +1017,10 @@ export class Session {
     // Einspeiseklemme auf beiden Lagen zusammen nicht
     const thick = !!stage && ipc2221Width(stage.busAmps, 0.035) > THICK_FROM
     if (thick) this.board = { ...this.need(), copperThickness: { ...this.need().copperThickness, 'F.Cu': 0.07, 'B.Cu': 0.07 } }
+    // 2 oz verlangt mehr Restring an Durchsteckpads (JLCPCB 0,254 mm): zu knappe Pads (für 1 oz gezeichnet) bekommen
+    // etwas mehr Kupfer um die Bohrung – vor dem Platzieren, damit Abstände und Verlegung schon mit der neuen Größe rechnen
+    const lifted = thick ? liftRings(this.need(), fabOf(rulesOf(this.need()), this.need())) : null
+    if (lifted?.changed.length) this.board = lifted.board
     const heavy = four ? Object.entries(plan.netCurrents).filter(([n, a]) => bare(n) !== 'GND' && !stageNets.has(bare(n)) && this.need().nets.some(x => bare(x) === bare(n)) && ipc2221Width(a, 0.035) > 1)
       .sort((x, y) => y[1] - x[1])[0]?.[0] : undefined
     this.netClassesFor(plan, heavy, stageNets)
@@ -1048,7 +1053,8 @@ export class Session {
       board: { width: placed.width, height: placed.height, layers: this.need().copperLayers.length }, edges: placed.edges,
       ...(routed ? { routing: { open_after: routed.open_after, still_open: routed.still_open, seconds: routed.seconds } } : {}),
       ...(powerRep ? { power: powerRep } : {}),
-      ...(thick ? { copper: '70 µm Kupfer (2 oz) auf beiden Lagen – beim Bestellen so angeben; mit 35 µm trüge die Zuleitung den Strom nicht.' } : {}),
+      ...(thick ? { copper: '70 µm Kupfer (2 oz) auf beiden Lagen – beim Bestellen so angeben; mit 35 µm trüge die Zuleitung den Strom nicht.'
+        + (lifted?.changed.length ? ` Restring für 2 oz (JLCPCB: 0,254 mm) angehoben: ${[...new Set(lifted.changed.map(c => `${c.ref} Pad ${c.pad} ${String(+c.from.toFixed(3)).replace('.', ',')} → ${String(+c.to.toFixed(3)).replace('.', ',')} mm`))].join(', ')} – Kupfer um die Bohrung vergrößert, Bohrung unverändert.` : '') } : {}),
       coverage: coverage(plan.req, plan.blocks.map(b => b.block.id), this.planDropped),
       next: 'score_design bewertet die Layout-Qualität (nicht, ob der Wunsch erfüllt ist – das steht in coverage; offene Punkte dem Nutzer nennen).'
     }

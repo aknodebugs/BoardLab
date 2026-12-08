@@ -33,6 +33,21 @@ const EPS = 0.002
 const ANGLE_TOL = 0.5
 const mm = (v: number, d = 3) => v.toFixed(d).replace(/\.?0+$/, '').replace('.', ',') || '0'
 
+/** Größte Bohrung, die als Via im Pad gilt (JLCPCB füllt Via-in-Pad bis 0,5 mm Bohrung). */
+export const PAD_VIA_MAX_DRILL = 0.5
+/**
+ * Wärmevia im Footprint: ein kleines, rundes Durchsteckpad ohne Bauteilbein, das in einem SMD-Pad desselben Bauteils
+ * mit derselben Nummer liegt (z. B. die Vias im Massepad 41 des ESP32-S3-WROOM-1). Für den Hersteller ist das ein Via:
+ * JLCPCB nennt für Vias nur Bohrung und Durchmesser (Durchmesser ≥ Bohrung + 0,1 mm), der Restring für Durchsteckpads
+ * (bei 2 oz 0,254 mm) gilt für Bohrungen, in die ein Bauteilbein gelötet wird. Solche Bohrungen prüft die DRC daher
+ * mit den Via-Grenzen.
+ */
+export function isPadVia(f: Footprint, p: Pad): boolean {
+  if (p.type !== 'thru' || !p.drill || p.drill.w !== undefined && Math.abs(p.drill.w - p.drill.d) > 1e-6 || p.drill.d > PAD_VIA_MAX_DRILL + 1e-6) return false
+  return f.pads.some(q => q !== p && q.type === 'smd' && q.num === p.num && q.net === p.net && q.size.x * q.size.y > p.size.x * p.size.y
+    && pointInPoly(p.at.x, p.at.y, padPolygon(q.at, q.size, q.rot, q.shape, q.rratio)))
+}
+
 /** Raster über Strecken: liefert zu einem Rechteck die Strecken in der Nähe. */
 class SegGrid {
   private cells = new Map<number, number[]>()
@@ -201,6 +216,14 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
     for (const p of f.pads) {
       if (!p.drill) continue
       const d = Math.min(p.drill.d, p.drill.w ?? p.drill.d), who = `${fpName(f)} ${p.type === 'np_thru' ? 'Bohrung' : 'Pad ' + (p.num || '?')}`
+      if (isPadVia(f, p)) {
+        // Wärmevia im Pad: Grenzen wie ein Via (Bohrung, Restring), Abstände wie ein Via
+        const vw = `${who} (Via im Pad)`, ring = (Math.min(p.size.x, p.size.y) - d) / 2
+        holes.push({ at: p.at, r: d / 2, kind: 'via', net: p.net, who: vw })
+        if (d < fab.viaDrill - EPS) out.push({ kind: 'via', severity: 'error', text: `${vw}: Bohrung ${mm(d)} mm, Minimum ${mm(fab.viaDrill)} mm`, at: p.at, value: d, limit: fab.viaDrill })
+        if (ring < fab.viaRing - EPS) out.push({ kind: 'ring', severity: 'error', text: `${vw}: Restring ${mm(ring)} mm, Minimum ${mm(fab.viaRing)} mm`, at: p.at, value: ring, limit: fab.viaRing })
+        continue
+      }
       holes.push({ at: p.at, r: d / 2, kind: p.type === 'np_thru' ? 'npth' : 'pth', net: p.net, who })
       const min = p.type === 'np_thru' ? fab.npthMin : fab.drillMin
       if (d < min - EPS) out.push({ kind: 'drill', severity: 'error', text: `${who}: ${p.type === 'np_thru' ? 'Bohrung ohne Kupfer' : 'Bohrung'} ${mm(d)} mm, Minimum ${mm(min)} mm`, at: p.at, value: d, limit: min })
@@ -208,7 +231,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       if (p.type === 'thru') {
         const hw = p.drill.w ?? p.drill.d
         const val = Math.min(Math.max(p.size.x, p.size.y) - Math.max(p.drill.d, hw), Math.min(p.size.x, p.size.y) - Math.min(p.drill.d, hw)) / 2
-        if (val < fab.pthRing - EPS) out.push({ kind: 'ring', severity: 'error', text: `${who}: Restring ${mm(val)} mm, Minimum ${mm(fab.pthRing)} mm`, at: p.at, value: val, limit: fab.pthRing })
+        if (val < fab.pthRing - EPS) out.push({ kind: 'ring', severity: 'error', text: `${who}: Restring ${mm(val)} mm, Minimum ${mm(fab.pthRing)} mm${fab.copperOz >= 2 ? ' (bei 2 oz Kupfer) – Pad um die Bohrung vergrößern oder 1 oz wählen' : ''}`, at: p.at, value: val, limit: fab.pthRing })
         else if (val < fab.pthRingGood - EPS) out.push({ kind: 'ring', severity: 'warn', text: `${who}: Restring ${mm(val)} mm – fertigbar, empfohlen sind ${mm(fab.pthRingGood)} mm`, at: p.at, value: val, limit: fab.pthRingGood })
       }
     }

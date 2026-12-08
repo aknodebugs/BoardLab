@@ -227,8 +227,9 @@ export const TOPICS: HelpTopic[] = [
     body: [
       { list: ['**F1** öffnet die Hilfe zu dem Bereich, über dem die Maus steht – z. B. über „Strom je Leiterbahn" im Layout oder über der Bestellampel.', 'Ist ein Werkzeug gewählt (Leiterbahn, Draht …) oder ein Bauteil markiert, zeigt F1 über der Arbeitsfläche das Thema dazu.', 'Links stehen alle Themen, darüber die **Suche**.', '**Esc** oder F1 schließt die Hilfe wieder.'] },
       { h: 'Tutorials' },
-      { p: 'Ein Tutorial läuft in der echten App. Ein heller Rahmen mit Pfeil zeigt das Bedienelement, ein Kärtchen erklärt den Schritt. **Du klickst selbst** – sobald der Schritt erledigt ist, geht es von allein weiter. „Tutorial beenden" bricht jederzeit ab.' },
-      { tip: 'Ein Tutorial verändert nur, was du selbst anklickst. Für die Übungen wird die Demo-Platine oder ein neuer Entwurf verwendet – vorher speichern, wenn gerade eine eigene Platine offen ist.' }
+      { p: 'Ein Tutorial läuft in der echten App. Ein heller Rahmen mit Pfeil zeigt das Bedienelement, ein Kärtchen daneben erklärt den Schritt. Wo etwas zu tun ist, **klickst du selbst** – sobald der Schritt erledigt ist, geht es von allein weiter. „Tutorial beenden" bricht jederzeit ab.' },
+      { p: '**Erste Schritte** lädt die Demo-Platine selbst und wechselt in jedem Schritt in die passende Ansicht: Ansicht in 3D, Schaltplan, Layout, Prüfung, Thermik, Strom, Stückliste & Export und der Assistent. Ein offenes Projekt wird dafür beiseitegelegt – hat es ungespeicherte Änderungen, fragt BoardLab vorher und sichert es – und kommt beim Beenden des Tutorials zurück.' },
+      { tip: 'Die übrigen Tutorials arbeiten mit der Demo-Platine oder einem neuen Entwurf, den du selbst öffnest – dafür vorher speichern, wenn gerade eine eigene Platine offen ist.' }
     ],
     see: ['start', 'shortcuts']
   },

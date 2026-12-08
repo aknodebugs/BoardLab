@@ -4,13 +4,19 @@
 export interface TourStep {
   title: string; text: string
   /** Bedienelement, auf das gezeigt wird (null = nichts hervorheben) */
-  find?: () => Element | null
+  find?: () => Element | Element[] | null
   /** Schritt gilt als erledigt, sobald das wahr ist (wird laufend geprüft) */
   done?: () => boolean
   /** true: kein Klick nötig, „Weiter" führt zum nächsten Schritt */
   info?: boolean
+  /** Arbeitsschritt, in den das Tutorial zu Beginn dieses Schritts selbst wechselt (Schlüssel wie in der linken Leiste) */
+  tab?: 'view' | 'schematic' | 'layout' | 'measure' | 'thermal' | 'current' | 'emc' | 'checks' | 'bom'
 }
-export interface Tour { id: string; title: string; summary: string; minutes: number; steps: TourStep[] }
+export interface Tour {
+  id: string; title: string; summary: string; minutes: number; steps: TourStep[]
+  /** Tutorial lädt zu Beginn die Demo-Platine; ein offenes Projekt wird geparkt und beim Beenden zurückgeholt */
+  demo?: boolean
+}
 
 const all = (sel: string, root: ParentNode = document) => [...root.querySelectorAll<HTMLElement>(sel)]
 const shown = (e: Element | null | undefined): e is HTMLElement => !!e && (e as HTMLElement).getClientRects().length > 0
@@ -21,24 +27,29 @@ const tabOn = (label: string) => () => !!tab(label)()?.classList.contains('on')
 const sel = (s: string) => () => all(s).find(shown) ?? null
 const asideHas = (re: RegExp) => () => all('aside').some(a => shown(a) && re.test(a.textContent ?? ''))
 const hasBoard = () => !(tab('Layout')() as HTMLButtonElement | null)?.disabled
+/** Abschnitt der Seitenleiste: Überschrift und die Zeile darunter, in einem Rahmen */
+const section = (heading: string) => () => { const h = sel(heading)(); return h ? [h, ...(h.nextElementSibling ? [h.nextElementSibling] : [])] : null }
+/** Knöpfe von – bis in einer Leiste, in einem Rahmen */
+const buttons = (scope: string, from: string, to: string) => () => { const a = btn(from, scope)(), b = btn(to, scope)(); return a && b ? [a, b] : a }
 const details = (title: string) => () => all('aside details').find(d => shown(d) && d.querySelector('summary')?.textContent?.startsWith(title)) ?? null
 
 export const TOURS: Tour[] = [
   {
-    id: 'first', title: 'Erste Schritte', summary: 'Demo-Platine laden, die Schritte kennenlernen, Prüfung und Bestellampel ansehen.', minutes: 3,
+    id: 'first', title: 'Erste Schritte', summary: 'Lädt die Demo-Platine und zeigt jeden Arbeitsschritt: Schaltplan, Layout, 3D, Prüfung, Thermik, Strom, Bestellung und den Assistenten.', minutes: 4, demo: true,
     steps: [
-      { title: 'Willkommen', info: true, text: 'Dieses Tutorial zeigt dir die wichtigsten Bereiche von BoardLab. Ein heller Rahmen zeigt, wohin du klicken sollst – geklickt wird von dir. Los geht es mit „Weiter".' },
-      { title: 'Demo-Platine laden', text: 'Klicke auf **Demo-Platine**. Sie ist eine kleine Motorsteuerung, fertig verlegt und ohne Regelverstoß – mit den Werkzeugen von BoardLab gebaut.', find: btn('Demo-Platine', 'header'), done: hasBoard },
-      { title: 'Die 3D-Ansicht', info: true, text: 'Das ist deine Platine, bestückt in 3D. **Linke Maustaste** dreht, **rechte** verschiebt, das **Mausrad** zoomt. Probiere es aus und klicke auf ein Bauteil – rechts erscheinen seine Daten.', find: sel('.stage .canvas') },
-      { title: 'Die Schritte', info: true, text: 'Links stehen die Arbeitsschritte in der Reihenfolge, in der eine Platine entsteht: vom Schaltplan über das Layout und die Prüfungen bis zum Export. Die Seitenleiste rechts gehört immer zum gewählten Schritt. Darunter sitzt der Assistent.', find: sel('nav.rail .steps') },
-      { title: 'Zur Prüfung', text: 'Klicke links auf den Schritt **Prüfung**.', find: tab('Prüfung'), done: tabOn('Prüfung') },
-      { title: 'Alle Befunde', info: true, text: 'Hier steht alles, was an der Platine auffällt – mit Stufe und einer Erklärung, was zu tun ist. Rot muss vor der Bestellung weg; Hinweise sind Empfehlungen.', find: sel('main > aside') },
-      { title: 'Ins Layout', text: 'Klicke links auf den Schritt **Layout**.', find: tab('Layout'), done: tabOn('Layout') },
-      { title: 'Die Werkzeuge', info: true, text: 'Oben die Werkzeuge: **Auswahl** verschiebt Bauteile, **Leiterbahn** verlegt, **Fläche** zeichnet Kupferflächen. Die Zeile ganz unten sagt immer, was das Werkzeug gerade erwartet.', find: sel('.layoutview .viewbar') },
-      { title: 'Regelprüfung', info: true, text: 'Rechts läuft die Regelprüfung ständig mit. Klappe eine Zeile auf und klicke einen Eintrag an – die Ansicht springt zur Stelle.', find: sel('.layoutview aside [data-help="layout-drc"]') },
-      { title: 'Zur Bestellung', text: 'Klicke auf **Stückliste & Export**.', find: tab('Stückliste & Export'), done: tabOn('Stückliste & Export') },
-      { title: 'Die Bestellampel', info: true, text: 'Die Ampel sagt, ob die Platine so zu JLCPCB kann. Darunter jeder offene Punkt – und weiter unten Preisschätzung, Bestückungsvorschau und die Fertigungsdaten.', find: sel('.orderlight') },
-      { title: 'Hilfe mit F1', info: true, text: 'Geschafft. Merke dir **F1**: Die Hilfe öffnet sich immer zu dem Bereich, über dem die Maus gerade steht. Weitere Tutorials findest du in der Hilfe unter „Tutorials".', find: btn('Hilfe', 'header') }
+      { title: 'Willkommen', info: true, tab: 'view', text: 'Für das Tutorial ist die **Demo-Platine** geladen: eine kleine Motorsteuerung, fertig verlegt. Jeder Schritt wechselt selbst in die passende Ansicht – du liest, probierst aus und gehst mit „Weiter“ voran. Ein vorher offenes Projekt ist nur geparkt und kommt beim Beenden zurück.', find: sel('header .boardname') },
+      { title: 'Die Arbeitsschritte', info: true, tab: 'view', text: 'Links stehen die Schritte in der Reihenfolge, in der eine Platine entsteht: **Entwurf**, **Prüfen und simulieren**, **Fertigen**. Die Seitenleiste rechts gehört immer zum gewählten Schritt.', find: sel('nav.rail .steps') },
+      { title: 'Ansicht in 3D', info: true, tab: 'view', text: 'Die Platine bestückt in 3D. **Links ziehen** dreht, **rechts ziehen** verschiebt, das **Mausrad** zoomt. Diese Knöpfe stellen feste Blickrichtungen ein. Klickst du ein Bauteil an, stehen rechts seine Daten.', find: sel('main .stage > .viewbar') },
+      { title: 'Schaltplan', info: true, tab: 'schematic', text: 'Hier entsteht die Schaltung. Die Demo kommt aus einer reinen Platinendatei und hat **keinen Schaltplan** – deshalb ist die Fläche leer. Im eigenen Entwurf setzt du mit **Bauteil …** einzelne Teile und mit **Baustein …** fertige Teilschaltungen ein, etwa einen USB-C-Eingang.', find: btn('Baustein', '.layoutview .viewbar') },
+      { title: 'Layout', info: true, tab: 'layout', text: 'Im Layout liegen Bauteile und Leiterbahnen. **Auswahl** verschiebt, **Leiterbahn** verlegt in 0°, 45° und 90°, **Fläche** zeichnet Kupferflächen. Die Zeile ganz unten sagt, was das Werkzeug gerade erwartet.', find: buttons('.layoutview .viewbar', 'Auswahl', 'Fläche') },
+      { title: 'Regelprüfung', info: true, tab: 'layout', text: 'Die Regelprüfung läuft ständig mit – gegen die Grenzen von JLCPCB. Die Demo ist ohne Verstoß. Findet sie etwas, springt ein Klick auf den Eintrag zur Stelle.', find: section('.layoutview aside h3[data-help="layout-drc"]') },
+      { title: 'Prüfung', info: true, tab: 'checks', text: 'Hier steht alles, was auffällt: Fertigung, Strom, Wärme, EMV und Schaltung. **Fehler** müssen vor der Bestellung weg, Warnungen und Hinweise sind Empfehlungen. Auch die Demo hat noch offene Punkte, etwa die CC-Pins der USB-Buchse – unter jedem Befund steht, was zu tun ist.', find: sel('main > aside .cards') },
+      { title: 'Thermik', tab: 'thermal', text: 'Wie warm wird die Platine im Betrieb? Die Verlustleistungen der Demo sind schon eingetragen. Klicke auf **Simulation starten** – danach färbt sich die Platine nach Temperatur.', find: btn('Simulation starten', 'main > aside'), done: () => !!sel('main .stage .timeline')() },
+      { title: 'Temperatur ablesen', info: true, tab: 'thermal', text: 'Die Farben zeigen die Temperatur, die Skala steht links oben. Hier unten läuft die Erwärmung über die Zeit ab (▶ spielt sie erneut), daneben der höchste Wert. Mit Haken bei **Endzustand** siehst du den Dauerbetrieb. Noch kein Ergebnis? Dann zuerst **Simulation starten**.', find: () => sel('main .stage .timeline')() ?? btn('Simulation starten', 'main > aside')() },
+      { title: 'Strom', info: true, tab: 'current', text: 'Hier siehst du Stromdichte und Spannungsabfall im Kupfer. Wähle ein Netz, zum Beispiel **+12V**, und lege dann fest, wo der Strom hinein- und wieder herausfließt.', find: sel('main > aside select') },
+      { title: 'Stückliste & Export', info: true, tab: 'bom', text: 'Die **Bestellampel** sagt, ob die Platine so zu JLCPCB kann. Darunter folgen die offenen Punkte, die Bestückungsvorschau, die Fertigungsdaten (Gerber, Bohrdaten, BOM, CPL) und die Stückliste mit Preisen.', find: sel('main > aside .orderlight') },
+      { title: 'Neuer Entwurf mit dem Assistenten', info: true, tab: 'view', text: 'Der **Assistent** baut ganze Platinen (in der installierten App, mit Claude-Abo oder lokaler KI): Mit **Neue Platine entwerfen …** beschreibst du den Wunsch in eigenen Worten, z. B. „ESP32 schaltet 4 Lampen je 2 A gegen Plus, 24 V“. Er fragt nach, wählt den Controller (ESP32-S3, -C3, ESP32, ESP8266, Pico, ATmega328P), schaltet Lasten gegen Masse oder Plus und zeigt vor dem Bauen den Plan mit dem **Versorgungsbaum** – woher jede Spannung kommt.', find: () => sel('nav.rail .aentwurf')() ?? sel('nav.rail .assistwrap')() ?? sel('nav.rail .assistbtn')() },
+      { title: 'Hilfe mit F1', info: true, text: 'Geschafft. **F1** öffnet die Hilfe immer zu der Stelle, über der die Maus steht. Weitere Tutorials findest du in der Hilfe unter „Tutorials“. Mit **Fertig** kommt ein vorher offenes Projekt zurück, sonst bleibt die Demo offen.', find: btn('Hilfe', 'header') }
     ]
   },
   {

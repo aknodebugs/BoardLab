@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { Tour } from './tours'
+import type { Tour, TourStep } from './tours'
 import { rich } from './rich'
 
 interface Box { x: number; y: number; w: number; h: number }
 const PAD = 6
+/** Ziel(e) eines Schritts als Liste (find darf ein Element oder mehrere liefern) */
+const targets = (s: TourStep): Element[] => { const f = s.find?.() ?? null; return !f ? [] : Array.isArray(f) ? f.filter(Boolean) : [f] }
 /** Liegt das Element innerhalb seines scrollbaren Elternteils sichtbar? */
 function visibleIn(el: Element): boolean {
   const r = el.getBoundingClientRect()
@@ -19,7 +21,7 @@ function visibleIn(el: Element): boolean {
  * Führt durch ein Tutorial: hebt das Bedienelement des Schritts hervor und zeigt daneben die Erklärung.
  * Die App bleibt voll bedienbar – der Nutzer klickt selbst; der Schritt schaltet weiter, sobald er erledigt ist.
  */
-export function TourOverlay({ tour, onEnd }: { tour: Tour; onEnd(done: boolean): void }) {
+export function TourOverlay({ tour, onEnd, onTab }: { tour: Tour; onEnd(done: boolean): void; /** in den Arbeitsschritt des Tutorialschritts wechseln */ onTab?(tab: NonNullable<TourStep['tab']>): void }) {
   const [i, setI] = useState(0)
   const [box, setBox] = useState<Box | null>(null)
   const [lost, setLost] = useState(false)
@@ -29,16 +31,24 @@ export function TourOverlay({ tour, onEnd }: { tour: Tour; onEnd(done: boolean):
   const next = () => { if (last) onEnd(true); else setI(i + 1) }
   const nextRef = useRef(next); nextRef.current = next
 
+  // Jeder Schritt stellt selbst die passende Ansicht ein – auch beim Zurückblättern
+  const onTabRef = useRef(onTab); onTabRef.current = onTab
+  useEffect(() => { if (step.tab) onTabRef.current?.(step.tab) }, [i, tour]) // eslint-disable-line react-hooks/exhaustive-deps
+
   // Ziel verfolgen (es kann sich bewegen oder erst erscheinen) und prüfen, ob der Schritt erledigt ist
   useEffect(() => {
     let missing = 0, finished = false, scrolled = false
     const since = performance.now()
     const tick = () => {
-      const el = step.find?.() ?? null
-      if (el) {
+      const els = targets(step)
+      if (els.length) {
+        const el = els[0]
         // liegt das Ziel außerhalb des sichtbaren Bereichs (z. B. weit unten in der Seitenleiste), einmal hinscrollen
         if (!scrolled) { scrolled = true; const q = el.getBoundingClientRect(); if (q.bottom > window.innerHeight || q.top < 0 || !visibleIn(el)) el.scrollIntoView({ block: 'center' }) }
-        const r = el.getBoundingClientRect()
+        // mehrere Elemente (z. B. Überschrift und Inhalt): ein Rahmen um alle
+        const rs = els.map(e => e.getBoundingClientRect())
+        const x0 = Math.min(...rs.map(q => q.left)), y0 = Math.min(...rs.map(q => q.top)), x1 = Math.max(...rs.map(q => q.right)), y1 = Math.max(...rs.map(q => q.bottom))
+        const r = { left: x0, top: y0, width: x1 - x0, height: y1 - y0 }
         missing = 0; setLost(false)
         setBox(b => b && Math.abs(b.x - r.left) < 0.5 && Math.abs(b.y - r.top) < 0.5 && Math.abs(b.w - r.width) < 0.5 && Math.abs(b.h - r.height) < 0.5 ? b : { x: r.left, y: r.top, w: r.width, h: r.height })
       } else { setBox(null); if (step.find && ++missing > 25) setLost(true) }
@@ -54,7 +64,7 @@ export function TourOverlay({ tour, onEnd }: { tour: Tour; onEnd(done: boolean):
   // Klick auf das Ziel schaltet weiter, wenn der Schritt keine eigene Bedingung hat
   useEffect(() => {
     if (step.done || step.info) return
-    const on = (e: MouseEvent) => { const el = step.find?.(); if (el && e.target instanceof Node && el.contains(e.target)) setTimeout(() => nextRef.current(), 250) }
+    const on = (e: MouseEvent) => { const t = e.target; if (t instanceof Node && targets(step).some(el => el.contains(t))) setTimeout(() => nextRef.current(), 250) }
     document.addEventListener('click', on, true)
     return () => document.removeEventListener('click', on, true)
   }, [i, tour]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -68,15 +78,22 @@ export function TourOverlay({ tour, onEnd }: { tour: Tour; onEnd(done: boolean):
       setPos(box ? { left: Math.max(12, Math.min(W - cw - 12, box.x + box.w / 2 - cw / 2)), top: Math.max(12, Math.min(H - ch - 12, box.y + box.h - ch - 70)), side: 'none' } : { left: (W - cw) / 2, top: (H - ch) / 2, side: 'none' })
       return
     }
-    const room = { below: H - (box.y + box.h), above: box.y, right: W - (box.x + box.w), left: box.x }
-    const fits = { below: room.below > ch + gap + 8, above: room.above > ch + gap + 8, left: room.left > cw + gap + 8, right: room.right > cw + gap + 8 }
-    const side = fits.below ? 'below' : fits.left ? 'left' : fits.right ? 'right' : fits.above ? 'above' : 'below'
+    // Seite mit genug Platz bevorzugen (unten, links, rechts, oben); passt keine ganz, die Lage, die das Ziel am
+    // wenigsten verdeckt – das Kärtchen soll nie über dem markierten Element liegen
     const cx = box.x + box.w / 2, cy = box.y + box.h / 2
     const clampX = (v: number) => Math.max(12, Math.min(W - cw - 12, v)), clampY = (v: number) => Math.max(12, Math.min(H - ch - 12, v))
-    setPos(side === 'below' ? { left: clampX(cx - cw / 2), top: clampY(box.y + box.h + gap), side }
-      : side === 'above' ? { left: clampX(cx - cw / 2), top: clampY(box.y - ch - gap), side }
-      : side === 'left' ? { left: clampX(box.x - cw - gap), top: clampY(cy - ch / 2), side }
-      : { left: clampX(box.x + box.w + gap), top: clampY(cy - ch / 2), side })
+    const at = {
+      below: { left: clampX(cx - cw / 2), top: clampY(box.y + box.h + gap) },
+      left: { left: clampX(box.x - cw - gap), top: clampY(cy - ch / 2) },
+      right: { left: clampX(box.x + box.w + gap), top: clampY(cy - ch / 2) },
+      above: { left: clampX(cx - cw / 2), top: clampY(box.y - ch - gap) }
+    }
+    const b0 = { x: box.x - PAD, y: box.y - PAD, w: box.w + 2 * PAD, h: box.h + 2 * PAD }
+    const cover = (p: { left: number; top: number }) => Math.max(0, Math.min(p.left + cw, b0.x + b0.w) - Math.max(p.left, b0.x)) * Math.max(0, Math.min(p.top + ch, b0.y + b0.h) - Math.max(p.top, b0.y))
+    // Ziel in der rechten Seitenleiste: lieber links daneben, dann bleibt der Inhalt darunter lesbar
+    const order = cx > W * 0.6 ? ['left', 'below', 'right', 'above'] as const : ['below', 'left', 'right', 'above'] as const
+    const side = order.find(k => cover(at[k]) === 0) ?? [...order].sort((a, b) => cover(at[a]) - cover(at[b]))[0]
+    setPos({ ...at[side], side })
   }, [box, i, lost])
 
   const b = box && { x: box.x - PAD, y: box.y - PAD, w: box.w + 2 * PAD, h: box.h + 2 * PAD }

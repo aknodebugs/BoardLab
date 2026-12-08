@@ -10,7 +10,9 @@ import { ipc2221Width } from '../src/core/checks'
 import { trackLoads } from '../src/core/current/ampacity'
 import { findPowerStage, powerPaths, POUR_FROM, TAP_WIDTH } from '../src/core/design/powerStage'
 import { scoreDesign } from '../src/core/design/score'
-import { runDrc } from '../src/core/drc'
+import { isPadVia, runDrc } from '../src/core/drc'
+import { liftRings, padRing } from '../src/core/edit/rings'
+import { FAB_PROFILES } from '../src/core/rules'
 import { checkLayout } from '../src/core/edit/copper'
 import { pointInPoly } from '../src/core/geom'
 import type { Board, Vec2 } from '../src/core/model'
@@ -139,6 +141,33 @@ let lowSize = ''
   ok(st.channels.every(c => fp(b, c.q).pads.filter(p => b.nets[p.net] === 'GND').every(p => gz(p.at))) && gz(fp(b, 'J1').pads.find(p => b.nets[p.net] === 'GND')!.at), 'jedes Source-Pad und der Massepin der Einspeisung sitzen in der Massefläche (keine Stichleitung, kein einzelnes Via)')
   ok(r.routing.open_after === 0 && e.length === 0 && r.power!.ok && powerPaths(b, st).every(p => p.ok), `verlegt, Regelprüfung ohne Fehler, Strompfade breit genug${e.length ? ' – ' + e[0].text : ''}: ${r.power!.paths.slice(0, 2).join('; ')}`)
   lowSize = `${r.board.width}×${r.board.height}`
+}
+
+console.log('6 × 3 A Minus geschaltet mit ESP32-S3: 70 µm Kupfer, Wärmevias im Modul, USB-C-Schirmlaschen')
+{
+  const { r, b } = build('ESP32 schaltet 6 Heizungen je 3 A, Minus schalten, 24 V')
+  const d = runDrc(b), e = d.violations.filter(v => v.severity === 'error')
+  ok(b.copperThickness['F.Cu'] === 0.07 && d.fab.id === 'jlc-2l-2oz' && d.fab.pthRing === 0.254, `70 µm Kupfer, Profil ${d.fab.id}, Restring Durchsteckpad ${d.fab.pthRing} mm (JLCPCB, 2 oz)`)
+  // Vias im Massepad des Moduls: geprüft wie Vias (Bohrung ≥ 0,15 mm, Ring ≥ 0,05 mm), nicht wie Bauteilbohrungen
+  const mod = b.footprints.find(f => /ESP32-S3-WROOM/.test(f.lib))!
+  const pv = mod.pads.filter(p => isPadVia(mod, p))
+  ok(pv.length === 12 && pv.every(p => p.drill!.d === 0.2 && p.size.x === 0.6) && !mod.pads.some(p => p.type === 'thru' && !isPadVia(mod, p)), `${mod.ref}: 12 Vias im Pad 41 (0,6/0,2 mm) erkannt und unverändert`)
+  const modMsgs = d.violations.filter(v => (v.kind === 'ring' || v.kind === 'via' || v.kind === 'drill') && v.text.startsWith(mod.ref + ' '))
+  ok(!modMsgs.length, `keine Restring-, Via- oder Bohrungsmeldung am Modul${modMsgs.length ? ': ' + modMsgs[0].text : ''}`)
+  // Schirmlaschen der USB-C-Buchse: Kupfer um die Bohrung auf ≥ 0,254 mm Ring vergrößert, Bohrung wie im Datenblatt
+  const usb = b.footprints.find(f => /USB_C/.test(f.lib))!, sh = usb.pads.filter(p => p.num === 'SH')
+  ok(sh.length === 4 && sh.every(p => padRing(p) >= 0.254 && p.drill!.d === 0.6 && [1.2, 1.7].includes(p.drill!.w!)) && /Restring für 2 oz/.test(r.copper ?? ''), `USB-C-Schirmlaschen: Ring ${sh.map(p => padRing(p).toFixed(3)).join('/')} mm, Bohrung unverändert, im Bericht genannt`)
+  ok(r.routing.open_after === 0 && e.length === 0, `verlegt, Regelprüfung ohne Fehler${e.length ? ' – ' + e.length + ': ' + e[0].text : ''}`)
+  const sc = scoreDesign(b)
+  ok(sc.grade === 'bestellfertig', `Bewertung ${sc.score} (${sc.grade})${sc.grade !== 'bestellfertig' ? ': ' + sc.gates.filter(g => !g.ok).map(g => g.title).join(', ') : ''}`)
+}
+{
+  // Gegenprobe ohne Anheben: dieselben Laschen mit 0,2 mm Ring sind bei 2 oz ein Fehler, bei 1 oz nur ein Hinweis
+  const f = { ref: 'J9', lib: 'x', pads: [{ num: 'SH', type: 'thru', shape: 'oval', size: { x: 1, y: 2.1 }, drill: { d: 0.6, w: 1.7 }, at: { x: 0, y: 0 }, local: { x: 0, y: 0 }, rot: 0, rratio: 0, layers: ['F.Cu', 'B.Cu'], net: 1 }] } as unknown as Board['footprints'][number]
+  const fab2 = FAB_PROFILES.find(p => p.id === 'jlc-2l-2oz')!
+  const lifted = liftRings({ footprints: [f] } as unknown as Board, fab2)
+  ok(Math.abs(padRing(f.pads[0]) - 0.2) < 1e-9 && lifted.changed.length === 1 && lifted.board.footprints[0].pads[0].size.x === 1.11 && lifted.board.footprints[0].pads[0].size.y === 2.21, 'Ring 0,2 mm → Pad 1,11 × 2,21 mm (Ring 0,255 mm)')
+  ok(liftRings(lifted.board, fab2).changed.length === 0 && liftRings({ footprints: [f] } as unknown as Board, FAB_PROFILES.find(p => p.id === 'jlc-2l-1oz')!).changed.length === 0, 'reicht der Ring schon (oder 1 oz): nichts geändert')
 }
 
 console.log('Kontrolle: Entwurf ohne hohe Ströme bleibt, wie er war')
