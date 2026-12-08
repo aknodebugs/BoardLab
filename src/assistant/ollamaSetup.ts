@@ -2,13 +2,16 @@
 // Der Installer kommt nur von ollama.com und wird vor dem Start auf die Signatur von Ollama geprüft (Windows/macOS).
 // Alles läuft im Benutzerkonto, ohne Administratorrechte.
 import { execFile, spawn } from 'node:child_process'
-import { createWriteStream, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, rmSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
 export const OLLAMA = 'http://127.0.0.1:11434'
+export const OLLAMA_DOWNLOAD = 'https://ollama.com/download'
+/** Ausweg, wenn die automatische Installation scheitert: BoardLab erkennt ein von Hand installiertes Ollama selbst. */
+export const MANUAL_HINT = `Ausweg: Ollama selbst von ${OLLAMA_DOWNLOAD} installieren (normaler Installer, ohne Administratorrechte) und hier erneut „Einrichten" klicken – BoardLab erkennt es dann und lädt nur noch das Modell.`
 const WIN = process.platform === 'win32', MAC = process.platform === 'darwin'
 
 export interface SetupProgress {
@@ -20,8 +23,11 @@ export interface SetupProgress {
 }
 export type Emit = (p: SetupProgress) => void
 
-const run = (cmd: string, args: string[], ms = 15000) => new Promise<{ code: number; out: string }>(resolve => {
-  execFile(cmd, args, { timeout: ms, windowsHide: true }, (e, out, err) => resolve({ code: e ? ((e as { code?: number }).code ?? 1) : 0, out: String(out ?? '') + String(err ?? '') }))
+const run = (cmd: string, args: string[], ms = 15000) => new Promise<{ code: number; out: string; timedOut: boolean }>(resolve => {
+  execFile(cmd, args, { timeout: ms, windowsHide: true }, (e, out, err) => resolve({
+    code: e ? ((e as { code?: number }).code ?? 1) : 0, out: String(out ?? '') + String(err ?? ''),
+    timedOut: !!e && !!(e as { killed?: boolean }).killed
+  }))
 })
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
@@ -64,27 +70,61 @@ export async function startOllama(emit: Emit, f: typeof fetch = fetch): Promise<
   return false
 }
 
-/** Datei mit Fortschritt laden (folgt Weiterleitungen, z. B. zu GitHub). */
-async function download(url: string, file: string, emit: Emit, signal: AbortSignal) {
-  const r = await fetch(url, { signal, redirect: 'follow' })
-  if (!r.ok || !r.body) throw new Error(`Download fehlgeschlagen (${r.status})`)
-  const total = Number(r.headers.get('content-length') ?? 0)
-  let got = 0, last = 0
-  const src = Readable.fromWeb(r.body as never)
-  src.on('data', (c: Buffer) => {
-    got += c.length
-    const now = Date.now()
-    if (now - last > 250) { last = now; emit({ step: 'download', text: 'Ollama wird heruntergeladen …', ...(total ? { pct: got / total } : {}), detail: `${(got / 1e6).toFixed(0)}${total ? ' / ' + (total / 1e6).toFixed(0) : ''} MB` }) }
-  })
-  await pipeline(src, createWriteStream(file), { signal })
+/** Gesamtgröße aus „Content-Range: bytes a-b/gesamt" (Antwort 206) bzw. „Content-Length" (200). */
+export function totalSize(status: number, headers: { get(n: string): string | null }, offset: number): number {
+  if (status === 206) { const m = /\/(\d+)\s*$/.exec(headers.get('content-range') ?? ''); if (m) return Number(m[1]) }
+  const len = Number(headers.get('content-length') ?? 0)
+  return len ? len + (status === 206 ? offset : 0) : 0
+}
+
+/**
+ * Datei mit Fortschritt laden (folgt Weiterleitungen, z. B. zu GitHub). Der Ollama-Installer ist rund 2 GB groß:
+ * Bricht die Verbindung ab, wird bis zu fünfmal dort fortgesetzt, wo die Datei aufhört (Range); am Ende muss die Größe stimmen.
+ */
+export async function download(url: string, file: string, emit: Emit, signal: AbortSignal, f: typeof fetch = fetch, pauseMs = 2000) {
+  rmSync(file, { force: true })
+  let total = 0
+  const have = () => existsSync(file) ? statSync(file).size : 0
+  for (let attempt = 1; ; attempt++) {
+    const offset = have()
+    try {
+      const r = await f(url, { signal, redirect: 'follow', ...(offset ? { headers: { Range: `bytes=${offset}-` } } : {}) })
+      if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) throw Object.assign(new Error(`Download fehlgeschlagen (${r.status})`), { fatal: true })
+      if (!r.ok || !r.body) throw new Error(`Download fehlgeschlagen (${r.status})`)
+      // Server ignoriert die Range-Anfrage (200 statt 206): von vorn
+      const resume = offset > 0 && r.status === 206
+      total = totalSize(r.status, r.headers, resume ? offset : 0) || total
+      let got = resume ? offset : 0, last = 0
+      const src = Readable.fromWeb(r.body as never)
+      src.on('data', (c: Buffer) => {
+        got += c.length
+        const now = Date.now()
+        if (now - last > 250) { last = now; emit({ step: 'download', text: 'Ollama wird heruntergeladen …', ...(total ? { pct: got / total } : {}), detail: `${(got / 1e6).toFixed(0)}${total ? ' / ' + (total / 1e6).toFixed(0) : ''} MB` }) }
+      })
+      await pipeline(src, createWriteStream(file, { flags: resume ? 'a' : 'w' }), { signal })
+      const size = have()
+      if (total && size !== total) throw new Error(`Datei unvollständig (${(size / 1e6).toFixed(0)} von ${(total / 1e6).toFixed(0)} MB)`)
+      return
+    } catch (e) {
+      if (signal.aborted) throw e
+      const msg = (e as Error).message
+      if ((e as { fatal?: boolean }).fatal || attempt >= 6) {
+        throw new Error(`Der Download von Ollama ist abgebrochen (${(have() / 1e6).toFixed(0)}${total ? ' von ' + (total / 1e6).toFixed(0) : ''} MB): ${msg}`)
+      }
+      emit({ step: 'download', text: `Verbindung unterbrochen – Download wird fortgesetzt (Versuch ${attempt + 1} von 6) …`, ...(total ? { pct: have() / total } : {}), detail: msg })
+      await sleep(pauseMs * attempt)
+    }
+  }
 }
 
 /** Signatur prüfen: unter Windows Authenticode von „Ollama", unter macOS gültige Apple-Signatur. */
-export async function verifySigned(file: string): Promise<{ ok: boolean; who: string }> {
+export async function verifySigned(file: string): Promise<{ ok: boolean; who: string; timedOut?: boolean }> {
   if (WIN) {
     const ps = `$s = Get-AuthenticodeSignature -LiteralPath '${file.replace(/'/g, "''")}'; "$($s.Status)|$($s.SignerCertificate.Subject)"`
-    const r = (await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps])).out.trim()
-    const [status, subject = ''] = r.split('|')
+    // Für die Signatur liest Windows die ganze Datei (~2 GB), der Virenscanner prüft sie zugleich: das kann Minuten dauern
+    const res = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], 10 * 60_000)
+    if (res.timedOut) return { ok: false, who: '', timedOut: true }
+    const [status, subject = ''] = res.out.trim().split('|')
     return { ok: status === 'Valid' && /Ollama/i.test(subject), who: subject.replace(/^CN=([^,]+).*$/, '$1') || status }
   }
   if (MAC) {
@@ -101,8 +141,9 @@ export async function installOllama(emit: Emit, signal: AbortSignal): Promise<vo
   if (WIN) {
     const file = join(dir, 'OllamaSetup.exe')
     await download('https://ollama.com/download/OllamaSetup.exe', file, emit, signal)
-    emit({ step: 'verify', text: 'Signatur wird geprüft …' })
+    emit({ step: 'verify', text: 'Signatur wird geprüft …', detail: 'Windows und der Virenscanner lesen dafür die ganze Datei – das kann einige Minuten dauern.' })
     const sig = await verifySigned(file)
+    if (sig.timedOut) { rmSync(file, { force: true }); throw new Error('Die Signaturprüfung des Installers hat länger als 10 Minuten gedauert und wurde abgebrochen.') }
     if (!sig.ok) { rmSync(file, { force: true }); throw new Error(`Der Installer ist nicht von Ollama signiert (${sig.who || 'keine Signatur'}) – abgebrochen.`) }
     emit({ step: 'install', text: 'Ollama wird installiert …', detail: 'signiert von ' + sig.who })
     // Inno-Setup ohne Fenster; installiert nach %LOCALAPPDATA%\Programs\Ollama, ohne Administratorrechte
@@ -176,7 +217,12 @@ export async function testModel(model: string, signal: AbortSignal, f: typeof fe
 export async function setupLocalAi(model: string, emit: Emit, signal: AbortSignal): Promise<{ tokensPerSec: number }> {
   emit({ step: 'check', text: 'Ollama wird gesucht …' })
   if (!(await ollamaVersion())) {
-    if (!ollamaPaths().exe) await installOllama(emit, signal)
+    if (!ollamaPaths().exe) {
+      try { await installOllama(emit, signal) } catch (e) {
+        if (signal.aborted) throw e
+        throw new Error(`${(e as Error).message}\n\n${MANUAL_HINT}`)
+      }
+    }
     if (!(await startOllama(emit))) throw new Error('Ollama ist installiert, startet aber nicht. Einmal von Hand starten (Startmenü „Ollama") und erneut versuchen.')
   }
   // schon vorhanden: nichts laden – so klappt es auch offline (Ollama würde sonst beim Server nachfragen)

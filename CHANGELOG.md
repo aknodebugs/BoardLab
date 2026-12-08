@@ -3,6 +3,12 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.7.1
+
+### Behoben
+- **Lokale KI einrichten:** Der rund 2 GB große Ollama-Installer wird nach einem Verbindungsabbruch fortgesetzt statt neu begonnen, und am Ende wird die Größe geprüft. Die Signaturprüfung darf jetzt bis zu 10 Minuten dauern (Windows und der Virenscanner lesen dafür die ganze Datei); vorher brach sie nach 15 Sekunden ab und meldete fälschlich „nicht signiert“. Scheitert die automatische Installation, zeigt BoardLab den Weg über ollama.com/download – ein von Hand installiertes Ollama wird erkannt.
+- **Update-Suche:** bleibt nicht mehr endlos bei „Suche nach Updates …“ stehen, wenn der Zugangsschlüssel nicht gelesen werden kann.
+
 ## 0.7.0
 
 Weniger Warten, sichereres Speichern, ehrlichere Entwürfe.

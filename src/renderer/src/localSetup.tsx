@@ -75,7 +75,7 @@ export function LocalSetupDialog({ onClose, onReady }: { onClose: () => void; on
         {prog?.pct !== undefined && prog.step !== 'done' && <div className="lsbar"><i style={{ width: `${Math.round(prog.pct * 100)}%` }} /></div>}
       </div>}
       {done && <div className="advice ok"><b>Fertig – die lokale KI läuft.</b>{done.model}{done.tps ? ` antwortet mit etwa ${done.tps} Token je Sekunde` : ''}. Im Chatfenster ist jetzt „Lokal" gewählt; umschalten kannst du jederzeit oben im Assistenten.</div>}
-      {err && <div className="advice err"><b>Das hat nicht geklappt</b>{err}</div>}
+      {err && <div className="advice err" style={{ whiteSpace: 'pre-line' }}><b>Das hat nicht geklappt</b>{err}{/ollama\.com\/download/.test(err) && <div><a href="https://ollama.com/download" target="_blank" rel="noreferrer">ollama.com/download öffnen</a></div>}</div>}
 
       <div className="dlgbtns">
         {done ? <button className="primary" onClick={() => { onReady(done.model); onClose() }}>Loslegen</button> : <>
