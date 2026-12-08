@@ -50,6 +50,18 @@ Weniger Warten, sichereres Speichern, ehrlichere Entwürfe.
 - **Dialog:** Nach einem fertigen Entwurf steht über dem unteren Feld „Änderung an diesem Entwurf“; für eine andere Platine gibt es den Knopf **Neuer Auftrag …**. Nach Abbruch oder Fehler startet **Auftrag erneut starten** denselben Auftrag noch einmal.
 - **Härtetest Auftragsverständnis** (40 unbekannte Aufträge): zusammengeführt 256 → 258 von 260 Prüfpunkten; keiner der 40 Aufträge hält fälschlich an.
 
+### Entwurfsprüfung: Bauteil-Physik
+Neue Regeln in der Kategorie „Schaltung“. Sie melden nur, was sich aus Wert, Footprint, Feldern, Pin-Namen und Netzspannungen sicher ableiten lässt; jede nennt ihre Quelle, Schätzungen stehen als „Richtwert“ im Text.
+- **MLCC unter Gleichspannung:** wirksame Kapazität von X5R/X7R/X6S/X7S/X7T in 0402–1210 ab 100 nF bei der anliegenden Spannung, nach einem an Murata- und AVX-Kennlinien angepassten Modell (Richtwert). Unter 50 % Warnung am Regler, sonst Hinweis, jeweils mit Wert für die nächstgrößere Bauform. Dielektrikum aus Wert, Feldern oder Teilenummer (Murata, Samsung, TDK); fehlt es, wird X5R angenommen und genannt.
+- **Rückspeisung über Schutzdioden:** IC an einer schaltbaren Versorgung (Regler mit getriebenem EN, P-Kanal-High-Side-Schalter), dessen Pins ein dauerversorgter Baustein treibt oder ein Pull-up an die Dauerversorgung zieht – mit oberer Stromgrenze U/R.
+- **Logikpegel:** Ausgang, dessen Versorgung unter VIH des Empfängers liegt (z. B. 3,3 V an 74HC bei 5 V), und Eingänge über VCC + 0,5 V. Nur für Empfänger mit Datenblattschwellen: 74HC/HCT/AHC/AHCT/LVC, CMOS 4000B, ATmega328P-Familie.
+- **ESP32-ADC-Bereich:** Spannungsteiler an ADC-Pins von ESP32, -S3 und -C3 gegen den nutzbaren Bereich der höchsten Dämpfung (ESP-IDF: 2,45 / 3,1 / 2,5 V), mit Vorschlag für den unteren Widerstand.
+- **Strapping beim Reset:** Pulls über einen Serienwiderstand (Gate-Vorwiderstand plus Ableitwiderstand) zählen mit; Pull-up und Pull-down am selben Pin werden als Teiler gegen 0,75/0,25 · VDD bewertet statt pauschal als Fehler.
+- **0-Ω-Brücken und Widerstandslast:** Nennstrom der Brücke je Bauform und Verlustleistung U²/R bzw. I²·R gegen die Nennleistung (Yageo RC_L), Auslastung über 50 % als Richtwert-Warnung.
+- **Schottky-Sperrstrom:** Schottky an hochohmigem MOSFET-Gate-Knoten (Warnung) oder mit der Kathode am Akku (Hinweis), Temperaturanstieg als Richtwert.
+- **Tantal am Stecker:** MnO2-Tantal direkt hinter einer Buchse ohne Polymer-Kennung und mit mehr als 50 % der Nennspannung (KEMET, AVX).
+- Hilfe: neues Thema „Bauteil-Physik“, ESP32-Thema ergänzt. Tests: `tests/physics.ts`.
+
 ### Verbessert
 - **Regelprüfung rund 8× schneller:** Auf einer großen Altium-Platine sinkt die Prüfung von 820 auf etwa 100 ms, die Demo-Platine liegt bei 20 ms. Das Ergebnis ist dasselbe. Das Neu-Verlegen einer großen Platine dauert 17 statt 25 s.
 - **Dialoge hängen am Fenster:** Solange „Öffnen“ oder „Speichern unter …“ offen ist, lässt sich BoardLab nicht nebenher bedienen – so kann währenddessen kein anderes Projekt geöffnet werden.

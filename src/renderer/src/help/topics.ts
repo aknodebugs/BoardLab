@@ -837,7 +837,7 @@ export const TOPICS: HelpTopic[] = [
       { list: ['**Fertigung** – Ergebnis der Regelprüfung, Platinengröße.', '**Strom** – Versorgungsnetze mit schmalen Engstellen.', '**Wärme** – Bauteile über ihrer Grenztemperatur (nach einer Thermik-Rechnung).', '**EMV** – Befunde aus der EMV-Analyse.', '**Schaltung** – Entwurfsprüfung mit Quelle, u. a. die **Anschlussbelegung**: Passt die Pin-Reihenfolge des Schaltplansymbols zum Bauteil laut Datenblatt (z. B. AO3400 im SOT-23 = Gate, Source, Drain)? Eine falsche Belegung sperrt die Bestellung.'] },
       { tip: 'Die einzelnen Stellen der Regelprüfung stehen im Layout, wo man sie anklicken kann.' }
     ],
-    see: ['check-voltages', 'check-esp32', 'layout-drc', 'thermal', 'emc', 'bom-order']
+    see: ['check-voltages', 'check-esp32', 'check-physics', 'layout-drc', 'thermal', 'emc', 'bom-order']
   },
   {
     id: 'check-voltages', title: 'Spannungen durch die Schaltung verfolgen', group: 'Prüfen und Simulieren',
@@ -855,10 +855,28 @@ export const TOPICS: HelpTopic[] = [
     summary: 'Strapping-Pins, Flash-Pins, reine Eingänge, ADC2 mit WLAN, USB-Pins und Pegel über 3,6 V – für ESP32, -S2, -S3, -C3 und -C6.',
     body: [
       { p: 'Sitzt ein ESP32 oder ein ESP32-Modul auf der Platine, prüft BoardLab jede Beschaltung gegen das Espressif-Datenblatt. Die Pin-Namen kommen aus dem Schaltplan; ohne Schaltplan gelten die Pad-Tabellen von ESP32-WROOM-32/-32E, ESP32-S3-WROOM-1 und ESP32-C3-WROOM-02.' },
-      { list: ['**Strapping-Pins** bestimmen beim Einschalten Startart und Flash-Spannung. Fehler etwa: Pull-up an **GPIO12** (ESP32 – Flash bekommt 1,8 V, Modul startet nicht), Pull-up an **GPIO45/46** (S3), fester Pull-down an **GPIO0** oder **GPIO9** (C3). Ein BOOT-Taster nach GND ist in Ordnung.', '**Flash-/PSRAM-Pins** (ESP32: GPIO6–11 bzw. SD0–SD3/CMD/CLK am Modul, S3 mit Octal-PSRAM: GPIO35–37) dürfen nicht beschaltet sein.', '**Nur Eingang**: GPIO34–39 beim ESP32 können keine LED und keinen Transistor treiben und haben keine internen Pull-ups.', '**ADC2** liefert bei aktivem WLAN keine Messwerte – Hinweis, wenn ein Mess-Netz (ADC, VBAT, NTC, Poti …) an ADC2 hängt.', '**Pegel**: Liegt an einem GPIO mehr als 3,6 V (z. B. 5-V-Signal ohne Teiler), ist das ein Fehler. Die Spannung kommt aus der Spannungsverfolgung.', '**EN** braucht 10 kΩ nach 3,3 V und 1 µF nach GND, die **Versorgung** 3,0–3,6 V.'] },
+      { list: ['**Strapping-Pins** bestimmen beim Einschalten Startart und Flash-Spannung. Fehler etwa: Pull-up an **GPIO12** (ESP32 – Flash bekommt 1,8 V, Modul startet nicht), Pull-up an **GPIO45/46** (S3), fester Pull-down an **GPIO0** oder **GPIO9** (C3). Ein BOOT-Taster nach GND ist in Ordnung.', '**Flash-/PSRAM-Pins** (ESP32: GPIO6–11 bzw. SD0–SD3/CMD/CLK am Modul, S3 mit Octal-PSRAM: GPIO35–37) dürfen nicht beschaltet sein.', '**Nur Eingang**: GPIO34–39 beim ESP32 können keine LED und keinen Transistor treiben und haben keine internen Pull-ups.', '**ADC2** liefert bei aktivem WLAN keine Messwerte – Hinweis, wenn ein Mess-Netz (ADC, VBAT, NTC, Poti …) an ADC2 hängt.', '**Pegel**: Liegt an einem GPIO mehr als 3,6 V (z. B. 5-V-Signal ohne Teiler), ist das ein Fehler. Die Spannung kommt aus der Spannungsverfolgung.', '**EN** braucht 10 kΩ nach 3,3 V und 1 µF nach GND, die **Versorgung** 3,0–3,6 V.', '**Strapping beim Reset**: Zählt auch Pulls über einen Serienwiderstand (z. B. Gate-Vorwiderstand plus 10-kΩ-Ableitwiderstand eines MOSFETs an GPIO8 des C3). Hängen Pull-up und Pull-down zugleich am Pin, rechnet BoardLab den Teiler aus und vergleicht mit den Schwellen 0,75 · VDD (High) und 0,25 · VDD (Low) – dazwischen ist der Startmodus Zufall.', '**ADC-Bereich**: Liegt an einem ADC-Pin ein Spannungsteiler, wird seine Höchstspannung gegen den nutzbaren Bereich der höchsten Dämpfung geprüft (ESP32 2,45 V, ESP32-S3 3,1 V, ESP32-C3 2,5 V laut ESP-IDF-Dokumentation). Darüber wird der Messwert nichtlinear und sättigt; die Meldung schlägt einen passenden unteren Widerstand vor.'] },
       { tip: 'Jede Meldung nennt das zuständige Datenblatt-Kapitel, damit sich der Befund nachprüfen lässt.' }
     ],
-    see: ['check-voltages', 'checks']
+    see: ['check-voltages', 'checks', 'check-physics']
+  },
+  {
+    id: 'check-physics', title: 'Bauteil-Physik: was der Schaltplan nicht zeigt', group: 'Prüfen und Simulieren',
+    summary: 'Keramikkondensatoren unter Gleichspannung, Rückspeisung über Schutzdioden, Logikpegel, 0-Ω-Brücken, Widerstandslast, Schottky-Sperrstrom und Tantal am Stecker.',
+    body: [
+      { p: 'Diese Regeln laufen in der Entwurfsprüfung mit (Kategorie **Schaltung**). Sie melden nur, was sich aus Wert, Footprint, Feldern (z. B. Hersteller-Teilenummer), Pin-Namen und den hergeleiteten Netzspannungen sicher ableiten lässt – fehlt etwas, wird die Stelle übersprungen. Jede Meldung nennt ihre Quelle; Schätzungen stehen als **Richtwert** im Text.' },
+      { list: [
+        '**Keramikkondensatoren (MLCC) unter Gleichspannung**: X5R/X7R verlieren Kapazität, je kleiner das Gehäuse und je höher Kapazität und Spannung, desto mehr. Gerechnet wird ein Richtwert aus einem an Murata- und AVX-Kennlinien angepassten Modell (Bauform 0402–1210, ab 100 nF). Bleiben unter 50 %, gibt es eine **Warnung** am Reglerein- oder -ausgang, sonst einen Hinweis. Das Dielektrikum kommt aus Wert, Feldern oder Teilenummer (Murata GRM…R6/R7, Samsung CL…A/B, TDK C…X5R); fehlt es, wird X5R angenommen und das steht dabei. C0G/NP0 verliert nichts.',
+        '**Rückspeisung über Schutzdioden**: Ein IC hängt nur an einer schaltbaren Versorgung (Regler mit vom Controller getriebenem EN, P-Kanal-MOSFET mit getriebenem Gate), aber an seinen Pins treibt ein dauerhaft versorgter Baustein oder zieht ein Pull-up an die Dauerversorgung. Im Aus-Zustand fließt dann Strom über die Eingangsdioden in die abgeschaltete Schiene. Braucht Pin-Namen aus dem Schaltplan.',
+        '**Logikpegel**: Ein Ausgang kann nie höher liegen als seine Versorgung. Liegt die unter der Eingangsschwelle VIH des Empfängers, wird High nicht sicher erkannt (z. B. 3,3-V-Controller an 74HC bei 5 V: VIH 3,5 V). Geprüft werden nur Empfänger mit bekannten Schwellen: 74HC, 74HCT, 74AHC, 74AHCT, 74LVC, CMOS 4000B und ATmega328P-Familie; umgekehrt auch Eingänge, die höchstens VCC + 0,5 V vertragen.',
+        '**0-Ω-Brücken**: Nennstrom je Bauform nach Yageo RC (0402/0603: 1 A, 0805/1206: 2 A) gegen den Netzstrom – nur wenn für beide Netze ein Strom angegeben ist (am Netz oder über die Netzklasse).',
+        '**Widerstandslast**: P = U²/R, wenn beide Netze eine bekannte Spannung haben, sonst P = I²·R aus dem Netzstrom; gegen die Nennleistung der Bauform bei 70 °C. Über 100 % Fehler, über 50 % Warnung (Richtwert für Dauerbetrieb).',
+        '**Schottky-Sperrstrom**: Schottky-Dioden an einem hochohmigen MOSFET-Gate-Knoten (Selbsthaltung) oder mit der Kathode am Akku. Der Sperrstrom steigt mit der Temperatur stark (Richtwert: Verdopplung alle 10 K); den genauen Wert aus dem Datenblatt nachrechnen.',
+        '**Tantal am Stecker**: MnO2-Tantal direkt hinter einer Buchse ohne Polymer-Kennung und mit mehr als 50 % der Nennspannung – beim Einstecken droht ein Kurzschluss-Ausfall (KEMET, AVX).'
+      ] },
+      { tip: 'Eine Warnung zur MLCC-Kapazität ist ein Richtwert. Für die genaue Zahl die Teilenummer beim Hersteller nachschlagen (Murata SimSurfing, TDK SEAT, Samsung) und dort die Gleichspannungskennlinie ablesen.' }
+    ],
+    see: ['checks', 'check-voltages', 'check-esp32']
   },
   {
     id: 'measure', title: 'Messen: Schaltung simulieren', group: 'Prüfen und Simulieren',

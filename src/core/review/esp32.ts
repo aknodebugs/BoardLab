@@ -117,8 +117,21 @@ const RULES: Record<EspChip, ChipRules> = {
   }
 }
 
+/** Nutzbarer ADC-Eingangsbereich je Dämpfung. Quelle: Espressif ESP-IDF v4.4 Programmierhandbuch, Kapitel „ADC",
+ *  Tabelle „ADC Attenuation – Measurable input voltage range" je Chip (ESP32: auch „suggested range").
+ *  Oberhalb der höchsten Stufe ist die Kennlinie nicht mehr spezifiziert: Der Messwert wird nichtlinear und sättigt. */
+const ADC: Partial<Record<EspChip, { pins: number[]; max: number; atten: string; ranges: string }>> = {
+  esp32: { pins: [32, 33, 34, 35, 36, 37, 38, 39, 0, 2, 4, 12, 13, 14, 15, 25, 26, 27], max: 2.45, atten: '11 dB', ranges: '0 dB: 100–950 mV, 2,5 dB: 100–1250 mV, 6 dB: 150–1750 mV, 11 dB: 150–2450 mV' },
+  esp32s3: { pins: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20], max: 3.1, atten: '12 dB', ranges: '0 dB: 0–950 mV, 2,5 dB: 0–1250 mV, 6 dB: 0–1750 mV, 12 dB: 0–3100 mV' },
+  esp32c3: { pins: [0, 1, 2, 3, 4, 5], max: 2.5, atten: '12 dB', ranges: '0 dB: 0–750 mV, 2,5 dB: 0–1050 mV, 6 dB: 0–1300 mV, 12 dB: 0–2500 mV' }
+}
+const ADC_SRC = 'Espressif ESP-IDF v4.4 Programmierhandbuch, „ADC": Tabelle „Measurable input voltage range" je Dämpfung'
+/** Eingangsschwellen der GPIOs: VIH min. 0,75 · VDD, VIL max. 0,25 · VDD (Espressif-Datenblätter ESP32/-S3/-C3, „DC Characteristics"). */
+const VIH = 0.75, VIL = 0.25
+
 const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
 const de = (v: number, d = 1) => v.toFixed(d).replace('.', ',')
+const fmtOhm = (o: number) => o >= 1e6 ? `${de(o / 1e6, 2)} MΩ` : o >= 1e3 ? `${+(o / 1e3).toFixed(2)} kΩ`.replace(".", ",") : `${de(o, 0)} Ω`
 
 export function esp32Rules(board: Board, volts: Map<number, NetVoltage>): EspFinding[] {
   const out: EspFinding[] = []
@@ -140,7 +153,8 @@ export function esp32Rules(board: Board, volts: Map<number, NetVoltage>): EspFin
     const chip = espChip(f)
     if (!chip) continue
     const R = RULES[chip]
-    const add = (severity: Finding['severity'], rule: string, title: string, detail: string, at?: Vec2, refs: string[] = []) => out.push({ severity, category: 'Schaltung', rule, title: `${f.ref}: ${title}`, detail, source: R.src, refs: [f.ref, ...refs], at: at ?? f.at })
+    const STRAP_SRC = `${R.src}; Eingangsschwellen VIH ≥ 0,75 · VDD, VIL ≤ 0,25 · VDD (Datenblatt, „DC Characteristics")`
+    const add = (severity: Finding['severity'], rule: string, title: string, detail: string, at?: Vec2, refs: string[] = [], source = R.src) => out.push({ severity, category: 'Schaltung', rule, title: `${f.ref}: ${title}`, detail, source, refs: [f.ref, ...refs], at: at ?? f.at })
     // Pinnamen: Schaltplan > Modultabelle
     const names = new Map<string, string>()
     for (const s of board.schematic?.symbols.filter(s => s.ref === f.ref) ?? []) { const d = board.schematic!.defs[s.def]; if (d) for (const p of unitPins(d, s.unit)) names.set(p.num, p.name) }
@@ -148,6 +162,9 @@ export function esp32Rules(board: Board, volts: Map<number, NetVoltage>): EspFin
     if (!names.size) { out.push({ severity: 'info', category: 'Schaltung', rule: 'esp32', title: `${f.ref}: ${R.name}-Pinregeln nicht geprüft`, detail: 'Ohne Schaltplan-Pinnamen und ohne bekanntes Modul lässt sich nicht zuordnen, welcher Pad welcher GPIO ist.', source: R.src, refs: [f.ref], at: f.at }); continue }
     let checked = 0
     const supply: number[] = []
+    // Versorgung vorab (für Schwellen der Strapping-Pins); ohne Angabe 3,3 V
+    const vdd = f.pads.map(p => { const nm = names.get(p.num); return nm && p.net && /^(VDD|3V3|VCC|VDD3P3\w*)$/i.test(nm) ? v(p.net) : undefined }).find(x => x !== undefined && x > 0) ?? 3.3
+    const ohm = (r: Footprint) => parseOhm(r.value) ?? 1e9
     for (const pad of f.pads) {
       const nm = names.get(pad.num); if (!nm || !pad.net) continue
       const g = gpioOf(nm, chip), net = pad.net, nn = nets[net] ?? ''
@@ -166,12 +183,42 @@ export function esp32Rules(board: Board, volts: Map<number, NetVoltage>): EspFin
       const st = R.strap[g]
       if (st) {
         const up = resTo(net, isPlus), down = resTo(net, isGnd)
-        const directGnd = isGnd(net), directPlus = isPlus(net)
-        if (st.pullupBad && (directPlus || up.some(r => (parseOhm(r.value) ?? 1e9) < 100e3))) add('error', 'esp32-strap', `Strapping-Pin ${nm} nach Plus gezogen`, st.why + (up.length ? ` Pull-up: ${up.map(r => r.ref).join(', ')}.` : ''), pad.at, up.map(r => r.ref))
+        // Spannung aus einem Teiler zählt nicht als feste Schiene – das sind die Pulls selbst
+        const directGnd = isGnd(net), directPlus = isPlus(net) && !/^Teiler /.test(volts.get(net)?.how ?? '')
+        // Pull über einen Serienwiderstand ≤ 1 kΩ, z. B. Gate-Vorwiderstand + Ableitwiderstand eines MOSFETs
+        const indirect = (test: (m: number) => boolean) => (onNet.get(net) ?? []).filter(x => prefix(x.f) === 'R' && ohm(x.f) <= 1000)
+          .flatMap(x => x.f.pads.filter(q => q.net && q.net !== net).flatMap(q => resTo(q.net, test).filter(r => r !== x.f).map(r => ({ via: x.f, r, ohm: ohm(x.f) + ohm(r) }))))
+        const upI = up.length || directPlus ? [] : indirect(isPlus), downI = down.length || directGnd ? [] : indirect(isGnd)
+        const par = (rs: number[]) => rs.length ? 1 / rs.reduce((s, r) => s + 1 / r, 0) : undefined
+        const ru = par([...up.map(ohm), ...upI.map(x => x.ohm)]), rd = par([...down.map(ohm), ...downI.map(x => x.ohm)])
+        const pullRefs = [...up, ...down, ...upI.flatMap(x => [x.via, x.r]), ...downI.flatMap(x => [x.via, x.r])].map(r => r.ref)
+        if (st.need !== 'any' && !directGnd && !directPlus && ru !== undefined && rd !== undefined && ru < 1e6 && rd < 1e6) {
+          // Pull-up und Pull-down zugleich: Pegel beim Reset = Teiler (interne Pulls des Chips vernachlässigt)
+          const vup = Math.max(vdd, ...[...up, ...upI.map(x => x.r)].flatMap(r => r.pads.map(q => v(q.net) ?? 0))) , vpin = vup * rd / (ru + rd)
+          const lvl = `Pull-up ${fmtOhm(ru)} und Pull-down ${fmtOhm(rd)} ergeben beim Reset etwa ${de(vpin, 2)} V; High gilt ab ${de(VIH * vdd, 2)} V, Low bis ${de(VIL * vdd, 2)} V.`
+          const wrong = st.need === 'high' ? vpin <= VIL * vdd : vpin >= VIH * vdd
+          const undef = vpin > VIL * vdd && vpin < VIH * vdd
+          if (wrong) add('error', 'esp32-strap', `Strapping-Pin ${nm} liest beim Reset ${st.need === 'high' ? 'Low' : 'High'}`, `${st.why} ${lvl} Abhilfe: den Widerstand auf der falschen Seite entfernen oder deutlich hochohmiger machen.`, pad.at, pullRefs, STRAP_SRC)
+          else if (undef) add('warn', 'esp32-strap', `Strapping-Pin ${nm} beim Reset undefiniert`, `${st.why} ${lvl} Dazwischen ist der Pegel nicht festgelegt – der Chip startet mal so, mal so. Abhilfe: Verhältnis der Widerstände so wählen, dass der Pin sicher ${st.need === 'high' ? 'über' : 'unter'} der Schwelle liegt.`, pad.at, pullRefs, STRAP_SRC)
+        }
+        else if (st.pullupBad && !up.length && upI.some(x => x.ohm < 100e3)) add('error', 'esp32-strap', `Strapping-Pin ${nm} über ${upI[0].via.ref} nach Plus gezogen`, `${st.why} ${upI[0].r.ref} (${upI[0].r.value}) zieht über ${upI[0].via.ref} nach Plus – beim Reset wirkt das wie ein Pull-up. Abhilfe: Widerstand an einen anderen GPIO legen oder auf ≥ 100 kΩ erhöhen.`, pad.at, pullRefs)
+        else if (st.pulldownBad && !down.length && downI.some(x => x.ohm < 100e3)) add('error', 'esp32-strap', `Strapping-Pin ${nm} über ${downI[0].via.ref} nach Masse gezogen`, `${st.why} ${downI[0].r.ref} (${downI[0].r.value}) zieht über ${downI[0].via.ref} nach GND (z. B. Ableitwiderstand eines MOSFET-Gates) – beim Reset wirkt das wie ein Pull-down. Abhilfe: Last an einen anderen GPIO legen oder den Ableitwiderstand auf ≥ 100 kΩ erhöhen.`, pad.at, pullRefs)
+        else if (st.pullupBad && (directPlus || up.some(r => (parseOhm(r.value) ?? 1e9) < 100e3))) add('error', 'esp32-strap', `Strapping-Pin ${nm} nach Plus gezogen`, st.why + (up.length ? ` Pull-up: ${up.map(r => r.ref).join(', ')}.` : ''), pad.at, up.map(r => r.ref))
         else if (st.pulldownBad && (directGnd || down.some(r => (parseOhm(r.value) ?? 1e9) < 100e3))) add('error', 'esp32-strap', `Strapping-Pin ${nm} nach Masse gezogen`, st.why + (down.length ? ` Pull-down: ${down.map(r => r.ref).join(', ')}.` : ''), pad.at, down.map(r => r.ref))
         else if (st.need === 'high' && st.pulldownBad && ledLoad(net)) add('warn', 'esp32-strap', `LED an Strapping-Pin ${nm}`, `${st.why} Eine LED nach GND zieht den Pin beim Start womöglich unter die Schwelle.`, pad.at)
         else if (st.need === 'low' && st.pullupBad && ledLoad(net) && viaR(net).some(isPlus)) add('warn', 'esp32-strap', `LED nach Plus an Strapping-Pin ${nm}`, st.why, pad.at)
         else if (!(g === 0 && switchToGnd(net)) && !(chip === 'esp32c3' && g === 9 && switchToGnd(net)) && (onNet.get(net)?.length ?? 0) > 1) add('info', 'esp32-strap', `${nm} ist ein Strapping-Pin`, `${st.why} Beschaltung so wählen, dass der Pegel beim Einschalten stimmt.`, pad.at)
+      }
+      // ADC-Fenster: Spannungsteiler an einem ADC-Pin gegen den nutzbaren Bereich der höchsten Dämpfung
+      const adc = ADC[chip], nv = volts.get(net)
+      if (adc && adc.pins.includes(g) && !st && nv && /^Teiler /.test(nv.how) && vv !== undefined && vv > 0 && vv <= 3.6) {
+        const [rt, rb] = (nv.refs ?? []).map(r => board.footprints.find(x => x.ref === r)).map(x => x ? parseOhm(x.value) : undefined)
+        if (vv > adc.max) {
+          // Vorschlag: unterer Widerstand für Höchstspannung = 90 % der Bereichsgrenze (10 % Reserve für Toleranzen – Richtwert)
+          let tip = ''
+          if (rt && rb) { const vs = vv * (rt + rb) / rb, target = 0.9 * adc.max; if (vs > target) tip = ` Z. B. ${nv.refs![1]} auf etwa ${fmtOhm(rt * target / (vs - target))} verkleinern (Höchstspannung dann ≈ ${de(target, 2)} V, 10 % Reserve als Richtwert).` }
+          add('warn', 'esp32-adc', `${nm}: Teiler liefert bis ${de(vv, 2)} V – ADC-Bereich endet bei ${de(adc.max, 2)} V`, `${nn} wird über ${nv.how} auf bis zu ${de(vv, 2)} V gebracht. Der ${R.name}-ADC misst auch bei höchster Dämpfung (${adc.atten}) nur bis ${de(adc.max, 2)} V; darüber ist die Kennlinie nicht spezifiziert, der Wert wird nichtlinear und sättigt – die obersten Messwerte fehlen.${tip} Bereiche je Dämpfung: ${adc.ranges}.`, pad.at, nv.refs, ADC_SRC)
+        } else add('ok', 'esp32-adc', `${nm}: Teiler bis ${de(vv, 2)} V passt in den ADC-Bereich`, `Höchstspannung an ${nn} (${nv.how}) liegt unter ${de(adc.max, 2)} V (Dämpfung ${adc.atten}). Bereiche je Dämpfung: ${adc.ranges}. Für beste Genauigkeit die kleinste Dämpfung wählen, deren Bereich die Höchstspannung noch abdeckt.`, pad.at, nv.refs, ADC_SRC)
       }
       if (R.flash.includes(g)) add('error', 'esp32-flash', `${nm} gehört zum Flash/PSRAM`, `GPIO${g} ist beim ${R.name} für den SPI-Flash bzw. PSRAM reserviert und darf nicht beschaltet werden.`, pad.at)
       if (chip === 'esp32s3' && [35, 36, 37].includes(g) && /R8|R16|R2V|N\d+R\d/i.test(f.value)) add('error', 'esp32-flash', `${nm} vom Octal-PSRAM belegt`, `Beim ${f.value} (Octal-PSRAM) sind GPIO35–37 intern belegt.`, pad.at)
