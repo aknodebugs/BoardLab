@@ -156,7 +156,9 @@ export function importEasyedaProText(text: string, name: string): Board {
     if (o.type !== 'COMPONENT') continue
     const a = attrs.get(o.id) ?? [], av = (k: string) => str(a.find(x => x.key === k)?.value)
     const fpDoc = byId.get(av('Footprint')), dev = byId.get(av('Device'))
-    const devMeta = dev?.objs.find(x => x.type === 'META')?.d ?? {}, da = (devMeta.attributes ?? {}) as Rec
+    const devMeta = dev?.objs.find(x => x.type === 'META')?.d ?? {}
+    // Angaben am platzierten Bauteil (z. B. „Add into BOM: no") gehen denen des Bauteiltyps vor
+    const da = { ...((devMeta.attributes ?? {}) as Rec), ...((o.d.attrs ?? {}) as Rec) } as Rec
     const back = L(o.d.layerId) === 'B.Cu'; if (back) bottomParts++
     const at = P(o.d.x, o.d.y), rot = ((num(o.d.angle) % 360) + 360) % 360
     // Bauteil-lokal (mil, y oben) → Platine: unten gespiegelt an der y-Achse des Bauteils
@@ -168,11 +170,13 @@ export function importEasyedaProText(text: string, name: string): Board {
     if (str(da.Manufacturer)) props.Manufacturer = str(da.Manufacturer)
     if (str(da.Datasheet)) props.Datasheet = str(da.Datasheet)
     if (str(da['JLCPCB Part Class'])) props['JLCPCB Part Class'] = str(da['JLCPCB Part Class'])
-    const value = av('Value') || str(da.Value) || str(da['LCSC Part Name']) || str(devMeta.title)
+    // Wert: eigener Wert, sonst Bauteilname bzw. Hersteller-Teilenummer – die LCSC-Bezeichnung ist oft eine chinesische Beschreibung
+    const value = av('Value') || str(da.Value) || str(devMeta.title) || str(da['Manufacturer Part']) || str(da['LCSC Part Name'])
     const f: Footprint = {
       ref: av('Designator'), value, lib: fpName ? 'EasyEDA:' + fpName : '', at, rot, side: back ? 'bottom' : 'top',
       pads: [], graphics: [], localGraphics: [], texts: [], models: [], props,
-      dnp: /^no$/i.test(str(da['Convert to PCB'])), excludeFromBom: /^no$/i.test(str(da['Add into BOM'])), excludeFromPos: false, tht: false
+      // Nicht in der Stückliste heißt bei EasyEDA: wird nicht bestückt – also auch nicht in der fertigen Platine (3D, Bestückung)
+      dnp: /^no$/i.test(str(da['Convert to PCB'])) || /^no$/i.test(str(da['Add into BOM'])), excludeFromBom: /^no$/i.test(str(da['Add into BOM'])), excludeFromPos: false, tht: false
     }
     const pn = padNets.get(o.id)
     const side = (l: string) => back ? flip(l) : l

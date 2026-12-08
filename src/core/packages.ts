@@ -47,7 +47,8 @@ const CHIP_H: [number, number][] = [[0.7, 0.3], [1.2, 0.35], [1.8, 0.45], [2.3, 
 export function classify(f: Footprint): PkgInfo {
   const pk = classifyRaw(f)
   // Höhe aus den Quelldaten hat Vorrang vor der Schätzung
-  if (pk.kind === 'none' || pk.kind === 'header' || pk.kind === 'socket') return pk
+  // USB: „H7.45" o. Ä. im EasyEDA-Namen ist ein Einbaumaß, nicht die Höhe der Buchse
+  if (pk.kind === 'none' || pk.kind === 'header' || pk.kind === 'socket' || pk.kind === 'usb') return pk
   const nameH = +(f.lib.toUpperCase().match(/[-_ ]H(\d+(?:\.\d+)?)(?:$|[-_ ])/)?.[1] ?? 0)
   const h = f.height && f.height > 0.2 ? f.height : nameH
   if (h > 0.2 && h < 60) pk.h = Math.round(h * 100) / 100
@@ -71,10 +72,15 @@ function classifyRaw(f: Footprint): PkgInfo {
   let body: BB = hasFab ? fab : bbOK(mech) ? mech : bbOK(silk) ? silk
     : bbOK(crt) ? { minX: crt.minX + 0.25, minY: crt.minY + 0.25, maxX: crt.maxX - 0.25, maxY: crt.maxY - 0.25 } : pbb
   if (!bbOK(body)) body = { minX: -0.5, minY: -0.5, maxX: 0.5, maxY: 0.5 }
-  // Maße im Footprint-Namen (EasyEDA/LCSC-Stil: L22.0-W10.0, BD8.0)
-  if (!hasFab) {
+  // Maße im Footprint-Namen (EasyEDA/LCSC-Stil: L22.0-W10.0, BD8.0). Bei EasyEDA enthält die Bauteilkontur auch die
+  // Pin-1-Markierung und liegt dadurch schief – dort gelten die Namensmaße, mittig über den Pads.
+  const easyName = lib === 'EASYEDA' && pads.length >= 2 && /(?:^|[-_ ])L\d+(?:\.\d+)?-W\d+(?:\.\d+)?/.test(name)
+  let nameBody = false
+  if (!hasFab || easyName) {
     const mL = name.match(/(?:^|[-_ ])L(\d+(?:\.\d+)?)-W(\d+(?:\.\d+)?)/), mBD = name.match(/BD(\d+(?:\.\d+)?)/)
-    const cx = (body.minX + body.maxX) / 2, cy = (body.minY + body.maxY) / 2
+    const cx = easyName && bbOK(pbb) ? (pbb.minX + pbb.maxX) / 2 : (body.minX + body.maxX) / 2
+    const cy = easyName && bbOK(pbb) ? (pbb.minY + pbb.maxY) / 2 : (body.minY + body.maxY) / 2
+    nameBody = easyName && !!(mL || mBD)
     if (mBD) { const r = +mBD[1] / 2; body = { minX: cx - r, maxX: cx + r, minY: cy - r, maxY: cy + r } }
     else if (mL) {
       const a = Math.max(+mL[1], +mL[2]), b = Math.min(+mL[1], +mL[2])
@@ -125,7 +131,7 @@ function classifyRaw(f: Footprint): PkgInfo {
     const hChip = CHIP_H.find(e => long <= e[0])![1]
     const th = 150 / Math.sqrt(area(b))
     if (has(/CP_ELEC|ELEC|_CAN|CAP_ALU/)) return mk('elecSMD', Math.max(4, Math.min(12, long * 0.95)), 20, 'Elko SMD', b)
-    if (has(/TANTAL|CP_EIA|:CP_/)) return mk('tantal', Math.max(1.2, long * 0.45), th, 'Tantal', b)
+    if (has(/TANTAL|CP_EIA|:CP_|CASE-[A-EV]_\d{4}/)) return mk('tantal', Math.max(1.2, long * 0.45), th, 'Tantal', b)
     if (has(/\bLED|LED_/) || refPrefix === 'LED') return mk('chipLED', Math.max(0.5, hChip), th * 1.5, 'LED', b)
     if (has(/SOD|SMA|SMB|SMC|DIODE|:D_|MELF|DO-2/) || refPrefix === 'D') return mk('diode', Math.max(0.9, long * 0.42), th, 'Diode', b)
     if (has(/CRYSTAL|XTAL|RESONATOR/) || refPrefix === 'Y' || refPrefix === 'X') return mk('crystalSMD', Math.max(0.8, long * 0.25), 80, 'Quarz', b)
@@ -138,7 +144,7 @@ function classifyRaw(f: Footprint): PkgInfo {
 
   // --- Module, Steckverbinder, Spezialfälle über den Namen ---
   const fullV = full + ' ' + f.value.toUpperCase()
-  if (/ESP32|ESP-|ESP8266|WROOM|WROVER|RF_MODULE|NRF5|RAK\d|MODULE|PICO_W|RP2040_ZERO|SUPERMINI|DEVKIT|ARDUINO|NANO|D1_MINI/.test(fullV) && pads.length > 8) return mk('module', thru.length ? 6 : 3.1, 15, 'Modul')
+  if (/ESP32|ESP-|ESP8266|WROOM|WROVER|RF_MODULE|WIFIM|WIFI_?MOD|NRF5|RAK\d|MODULE|PICO_W|RP2040_ZERO|SUPERMINI|DEVKIT|ARDUINO|NANO|D1_MINI/.test(fullV) && pads.length > 8) return mk('module', thru.length ? 6 : 3.1, 15, 'Modul')
   if (thru.length === 2 && smd.length === 0) {
     if (has(/\bLED|LED[-_]/) || refPrefix === 'LED') { const d = Math.max(3, Math.min(10, Math.min(body.maxX - body.minX, body.maxY - body.minY))); return mk('ledTHT', d * 1.75, 150, 'LED', body) }
     if (has(/FUSE/) || refPrefix === 'F') return mk('fuseTHT', Math.max(6, Math.min(body.maxX - body.minX, body.maxY - body.minY) * 0.75), 40, 'Sicherung', body)
@@ -173,8 +179,9 @@ function classifyRaw(f: Footprint): PkgInfo {
   if (smd.length >= 3) {
     const outside = smd.filter(p => p.local.x < body.minX - 0.05 || p.local.x > body.maxX + 0.05 || p.local.y < body.minY - 0.05 || p.local.y > body.maxY + 0.05).length
     let b = body
-    const leaded = bbOK(fab) ? outside >= smd.length * 0.5 : !has(/QFN|DFN|LGA|SON|MLF|LLC|VSON|WSON|UDFN|LFCSP/)
-    if (!bbOK(fab) && leaded) {
+    const known = bbOK(fab) || nameBody
+    const leaded = known ? outside >= smd.length * 0.5 : !has(/QFN|DFN|LGA|SON|MLF|LLC|VSON|WSON|UDFN|LFCSP/)
+    if (!known && leaded) {
       // Körper zwischen den Pad-Reihen schätzen
       const xs = smd.map(p => p.local.x), ys = smd.map(p => p.local.y)
       const spanX = Math.max(...xs) - Math.min(...xs), spanY = Math.max(...ys) - Math.min(...ys)

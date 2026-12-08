@@ -7,6 +7,7 @@ import { basename, join } from 'node:path'
 import { BOARD_EXTENSIONS, importBoard } from '../src/core/importBoard'
 import { importEasyedaProText, pathLoops } from '../src/core/easyeda/importPro'
 import { checkLayout } from '../src/core/edit/copper'
+import { classify } from '../src/core/packages'
 import { runDrc } from '../src/core/drc'
 
 let failed = 0
@@ -60,7 +61,12 @@ const text = [
   line('LINE', 'l1', { layerId: 1, netName: 'OUT', startX: 300, startY: -280, endX: 700, endY: -200, width: 10 }),
   line('LINE', 'l2', { layerId: 3, netName: '', startX: 0, startY: 0, endX: 100, endY: 0, width: 6 }),
   line('VIA', 'v1', { netName: 'VCC', centerX: 500, centerY: -100, holeDiameter: 12, viaDiameter: 24 }),
-  line('STRING', 's1', { layerId: 3, x: 100, y: -450, text: 'Rev A', fontSize: 60, strokeWidth: 6, angle: 0 })
+  line('STRING', 's1', { layerId: 3, x: 100, y: -450, text: 'Rev A', fontSize: 60, strokeWidth: 6, angle: 0 }),
+  // am Bauteil aus der Stückliste genommen (EasyEDA: Attribut am platzierten Bauteil), der Bauteiltyp selbst steht drin
+  line('COMPONENT', 'c3', { layerId: 1, x: 800, y: -400, angle: 0, attrs: { 'Add into BOM': 'no' } }),
+  line('ATTR', 'c3a', { parentId: 'c3', key: 'Footprint', value: 'fp1' }),
+  line('ATTR', 'c3b', { parentId: 'c3', key: 'Designator', value: 'R2' }),
+  line('ATTR', 'c3c', { parentId: 'c3', key: 'Device', value: 'dev1' })
 ].join('\n')
 const b = importEasyedaProText(text, 'Klein')
 ok(b.source === 'easyeda' && b.copperLayers.join() === 'F.Cu,B.Cu' && b.nets.includes('VCC') && b.nets.includes('OUT'), 'zwei Kupferlagen (ungenutzte Innenlage ausgelassen), Netze gelesen')
@@ -73,6 +79,18 @@ ok(b.nets[r1.pads[0].net] === 'VCC' && b.nets[r1.pads[1].net] === 'OUT' && b.net
 ok(j1.tht && j1.pads[0].type === 'thru' && near(j1.pads[0].drill!.d, 1.016) && j1.pads[1].shape === 'oval' && near(j1.pads[1].drill!.d, 0.762) && near(j1.pads[1].drill!.w!, 1.524) && j1.pads[0].layers.includes('B.Cu'), 'bedrahtete Pads mit Bohrung und Langloch')
 ok(b.tracks.length === 1 && b.tracks[0].layer === 'F.Cu' && near(b.tracks[0].w, 0.254) && b.nets[b.tracks[0].net] === 'OUT' && b.vias.length === 1 && near(b.vias[0].d, 0.6096) && near(b.vias[0].drill, 0.3048), 'Leiterbahn und Via')
 ok(b.graphics.some(g => g.layer === 'F.SilkS') && r1.graphics.some(g => g.layer === 'F.SilkS') && b.texts.some(t => t.text === 'Rev A') && r1.texts.some(t => t.text === 'R1'), 'Bestückungsdruck: Linien, Text und Bezeichner')
+// EasyEDA-Kontur mit Pin-1-Punkt liegt schief: Körper nach den Namensmaßen, mittig über den Pads, mit Beinen (Gull-Wing)
+{
+  const pad = (n: number, x: number, y: number) => ({ ...r1.pads[0], num: String(n), local: { x, y }, at: { x, y }, rot: 0, size: { x: 1.0, y: 0.6 } })
+  const sot: typeof r1 = { ...r1, ref: 'U3', lib: 'EasyEDA:SOT-23-6_L2.9-W1.6-P0.95-LS2.8-BR', value: 'BQ21040DBVR', rot: 0,
+    pads: [pad(1, -1.3, -0.95), pad(2, -1.3, 0), pad(3, -1.3, 0.95), pad(4, 1.3, 0.95), pad(5, 1.3, 0), pad(6, 1.3, -0.95)],
+    localGraphics: [{ layer: 'F.Fab', shape: { t: 'poly', pts: [{ x: -0.8, y: -1.45 }, { x: 0.8, y: -1.45 }, { x: 0.8, y: 1.45 }, { x: -0.8, y: 1.45 }], w: 0.1, fill: false } },
+      { layer: 'F.Fab', shape: { t: 'circle', c: { x: -1.9, y: -1.45 }, r: 0.3, w: 0.1, fill: true } }] }
+  const k = classify(sot)
+  ok(k.kind === 'gullwing' && near(k.cx, 0) && near(k.cy, 0) && near(k.l, 1.6) && near(k.w, 2.9), `SOT-23-6 aus EasyEDA: Körper 1,6 × 2,9 mittig mit Beinen (${k.kind}, Mitte ${k.cx.toFixed(2)}/${k.cy.toFixed(2)})`)
+}
+const r2 = b.footprints.find(f => f.ref === 'R2')
+ok(!!r2 && r2.excludeFromBom && r2.dnp && !r1.dnp && !r1.excludeFromBom, '„Add into BOM: no" am platzierten Bauteil: nicht in der Stückliste und nicht bestückt (auch nicht in 3D)')
 ok(!!b.rules && near(b.rules!.trackWidth, 0.254) && near(b.rules!.clearance, 0.2032) && near(b.rules!.viaDia, 0.61, 0.01) && near(b.rules!.viaDrill, 0.305, 0.01), 'Regeln aus der Datei (Breite, Abstand, Via)')
 let msg = ''; try { importEasyedaProText(line('DOCHEAD', '', { docType: 'SCH_PAGE', uuid: 'x' }), 'x') } catch (e) { msg = (e as Error).message }
 ok(/keine Platine/.test(msg), 'Projekt ohne Platine wird verständlich abgelehnt')

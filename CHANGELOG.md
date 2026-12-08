@@ -6,6 +6,8 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 ## 0.7.1
 
 ### Behoben
+- **EasyEDA-Import: nicht bestückte Teile:** Was in EasyEDA am Bauteil mit „Add into BOM: no“ aus der Stückliste genommen ist, gilt jetzt als nicht bestückt – es fehlt in Stückliste, Bestückungsdaten und in der 3D-Ansicht der fertigen Platine (nur Pads und Bohrungen bleiben). Bisher wurde nur die Angabe am Bauteiltyp gelesen.
+- **EasyEDA-Import: 3D-Körper:** Kleine Gehäuse wie SOT-23 saßen schief über den Pads (ungleich lange Beine) oder wurden als QFN ohne Beine gezeigt, weil die EasyEDA-Kontur die Pin-1-Markierung enthält. Jetzt gelten die Maße aus dem Footprint-Namen, mittig über den Pads. WiFi-Module erscheinen als Modul mit Abschirmblech, Tantal-Gehäuse (CASE-A…E) als Tantal, USB-Buchsen nicht mehr 7 mm hoch. Auf dem Bauteil steht die Teilenummer statt der chinesischen LCSC-Beschreibung.
 - **Lokale KI einrichten:** Der rund 2 GB große Ollama-Installer wird nach einem Verbindungsabbruch fortgesetzt statt neu begonnen, und am Ende wird die Größe geprüft. Die Signaturprüfung darf jetzt bis zu 10 Minuten dauern (Windows und der Virenscanner lesen dafür die ganze Datei); vorher brach sie nach 15 Sekunden ab und meldete fälschlich „nicht signiert“. Scheitert die automatische Installation, zeigt BoardLab den Weg über ollama.com/download – ein von Hand installiertes Ollama wird erkannt.
 - **Update-Suche:** bleibt nicht mehr endlos bei „Suche nach Updates …“ stehen, wenn der Zugangsschlüssel nicht gelesen werden kann.
 
