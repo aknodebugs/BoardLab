@@ -8,6 +8,17 @@ import { importEasyedaArchive, importEasyedaStdText, isEasyedaStd } from './easy
 
 export const BOARD_EXTENSIONS = ['kicad_pcb', 'PcbDoc', 'epro2', 'epru', 'eprj', 'eprj2', 'eprj3', 'json', 'zip', 'boardlab']
 
+type ProjectManifest = { name?: string, format?: string, profile?: { pcbs?: Record<string, { title?: string } | undefined> } }
+
+/** Projektbeschreibung von EasyEDA Pro (.eprj3, JSON mit „profile" und „format": „folder") – enthält keine Platinendaten. */
+function easyedaProjectManifest(bytes: Uint8Array, head: string): ProjectManifest | null {
+  if (!/^\s*\{/.test(head) || !/"(owner_uuid|cbb_project|profile)"/.test(head)) return null
+  try {
+    const j = JSON.parse(new TextDecoder('utf-8').decode(bytes)) as ProjectManifest & Record<string, unknown>
+    return j && typeof j === 'object' && j.profile && typeof j.profile === 'object' && ('pcbs' in j.profile || 'schematics' in j.profile) ? j : null
+  } catch { return null }
+}
+
 export function importBoard(fileName: string, bytes: Uint8Array): Board {
   // UTF-8-BOM (EF BB BF) vorne abschneiden: BoardLab speichert Projekte mit BOM, andere Editoren tun es auch –
   // sonst erkennt die Formatprüfung am Dateianfang (latin1) die Datei nicht
@@ -18,6 +29,11 @@ export function importBoard(fileName: string, bytes: Uint8Array): Board {
   if (isZip(bytes)) return importEasyedaArchive(bytes, name)
   if (isEasyedaPro(head)) return importEasyedaPro(bytes, name)
   if (isSqlite(head)) throw new Error('Das ist die Arbeitsdatei von EasyEDA Pro (.eprj/.eprj2/.eprj3, eine Datenbank). Bitte in EasyEDA Pro über „Datei → Projekt speichern unter (lokal)" eine .epro2 erzeugen oder eine Sicherung aus dem Ordner „Dokumente\\EasyEDA-Pro\\projects\\<Projekt>_backup" öffnen.')
+  const manifest = easyedaProjectManifest(bytes, head)
+  if (manifest) {
+    const pcbs = Object.values(manifest.profile?.pcbs ?? {}).map(p => p?.title).filter(Boolean)
+    throw new Error(`Das ist nur die Projektbeschreibung eines EasyEDA-Pro-Projekts („${manifest.name ?? name}"${pcbs.length ? `, Platine: ${pcbs.join(', ')}` : ''}). Schaltplan und Platine liegen nicht in dieser Datei, sondern im Projektordner. Bitte in EasyEDA Pro über „Datei → Exportieren → EasyEDA Pro" eine .epro2 erzeugen und die öffnen.`)
+  }
   if (!isProject(head) && isEasyedaStd(head)) return importEasyedaStdText(new TextDecoder('utf-8').decode(bytes), name)
   if (isProject(head)) return loadProject(new TextDecoder('utf-8').decode(bytes))
   if (/^\s*\(kicad_pcb/.test(head)) return importKicadPcb(new TextDecoder('utf-8').decode(bytes), name)

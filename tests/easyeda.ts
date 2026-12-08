@@ -75,8 +75,11 @@ let msg = ''; try { importEasyedaProText(line('DOCHEAD', '', { docType: 'SCH_PAG
 ok(/keine Platine/.test(msg), 'Projekt ohne Platine wird verständlich abgelehnt')
 msg = ''; try { importBoard('x.eprj', new TextEncoder().encode('SQLite format 3\0....')) } catch (e) { msg = (e as Error).message }
 ok(/Arbeitsdatei von EasyEDA Pro/.test(msg), 'Datenbankdatei (.eprj) wird erklärt statt mit Formatfehler abgewiesen')
-msg = ''; try { importBoard('x.eprj3', new TextEncoder().encode('SQLite format 3\0....')) } catch (e) { msg = (e as Error).message }
-ok(/\.eprj3/.test(msg), 'Datenbankdatei (.eprj3) wird erklärt')
+// .eprj3 von EasyEDA Pro 3: nur eine JSON-Projektbeschreibung („format": „folder"), Daten liegen im Projektordner
+const manifest = JSON.stringify({ name: 'Testprojekt', owner_uuid: 'x', cbb_project: 0, boards: [], format: 'folder',
+  profile: { boards: { b1: { uuid: 'b1', title: 'Haupt' } }, schematics: {}, sheets: {}, pcbs: { p1: { uuid: 'p1', title: 'PCB1', board: 'b1' } } } }, null, 2)
+msg = ''; try { importBoard('x.eprj3', new TextEncoder().encode(manifest)) } catch (e) { msg = (e as Error).message }
+ok(/Projektbeschreibung eines EasyEDA-Pro-Projekts/.test(msg) && /Testprojekt/.test(msg) && /PCB1/.test(msg) && /\.epro2/.test(msg), 'Projektbeschreibung (.eprj3) wird erkannt und erklärt')
 ok(BOARD_EXTENSIONS.includes('eprj3'), '.eprj3 ist als Dateityp eingetragen')
 
 for (const file of process.argv.slice(2)) {
