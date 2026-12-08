@@ -1,0 +1,432 @@
+// Leistungsteil (Entwurf): hohe Ströme sauber führen. Aus Netzen, Strömen und Bausteingruppen wird die Leistungsstufe
+// erkannt – eine Einspeiseklemme, eine Stromschiene und je Kanal ein Schalter mit seiner Lastklemme – und als eigene Zone
+// an einer Kante angeordnet:
+//
+//   Plus geschaltet (high):  Steuerteil je Kanal            Minus geschaltet (low):  Steuerteil je Kanal
+//                            ═══ Schiene (oben, F.Cu) ═══                             Schalter
+//                            Schalter   ║ Zuleitung                                   Klemmen ══ Schiene (unten, B.Cu) ══
+//                            Klemmen    Einspeisung  Klemmen                          (Einspeisung in derselben Reihe)
+//
+// Die Einspeisung sitzt in der Mitte der Reihe: Nach links und rechts fließt nur je die Hälfte des Stroms. Schiene und
+// Ausgänge werden Kupferflächen (Pour.firm) statt Leiterbahnen – fremde Bahnen schneiden sie nicht. powerPaths misst
+// danach die freie Kupferbreite jedes Strompfads und vergleicht sie mit IPC-2221 (10 K, Außenlage).
+// Rein: gleiche Platine = gleiches Ergebnis. Die Lage auf der Platine bestimmt autoPlace (PlaceJoin).
+import type { Board, Footprint, Pour, Vec2, Via } from '../model'
+import { footprintBox, moveFootprint, newPour, removePour, rotateFootprint } from '../edit/edit'
+import { padPolygon, rotate } from '../geom'
+import { freeWidth, freeWidthNet, refillZones } from '../edit/pour'
+import { ipc2221Width } from '../checks'
+import { netCurrents, viaCurrent } from '../current/ampacity'
+import { isConnector, mouthOf, placeBoxOf, placeGroups, type PlaceJoin, type Side } from './place'
+
+/** Ab dieser Strombreite (mm, 35 µm außen, 10 K) wird ein Netz als Fläche geführt statt als Leiterbahn. */
+export const POUR_FROM = 3
+/** Breite der Abgriffe eines Flächen-Netzes (Pull-up, Messung, Logikversorgung) in mm */
+export const TAP_WIDTH = 0.4
+/** Verbindungs-Vias zwischen den beiden Lagen der Zuleitung */
+export const STAGE_VIA = { d: 1.0, drill: 0.5 }
+/** Schraubklemmen (Bohrung ab 1,2 mm) werden an Masseflächen voll angebunden */
+export const SOLID_DRILL = 1.2
+
+export interface StageChannel { /** Gruppe des Schalters */ sw: string; /** Gruppe der Lastklemme */ term: string; /** Ausgangsnetz */ out: number; amps: number; /** Bezeichner des Schalters (FET) */ q: string }
+export interface PowerStage {
+  /** high: der Schalter liegt in der Schiene (Plus geschaltet); low: die Schiene geht an die Klemmen, geschaltet wird das Minus */
+  side: 'high' | 'low'
+  bus: number; busAmps: number
+  /** Gruppe und Bezeichner der Einspeiseklemme */
+  input: string; inputRef: string
+  channels: StageChannel[]
+  /** Pufferkondensator der Schiene (Elko zwischen Schiene und Masse): Gruppe und Bezeichner – er sitzt am Ende der Schiene */
+  cap?: { group: string; ref: string }
+}
+export interface PowerPath { name: string; net: string; layer: string; amps: number; /** nötige und vorhandene Kupferbreite in mm */ need: number; have: number; ok: boolean }
+
+type Box = [number, number, number, number]
+const GND_RE = /^\/?(GND\w*|[AD]GND|PGND|VSS\w*|0V)$/i
+const r2 = (v: number) => Math.round(v * 100) / 100
+const natural = (a: string, b: string) => a.localeCompare(b, 'de', { numeric: true })
+
+/**
+ * Leistungsstufe erkennen: Schiene = Netz mit dem größten Strom, das als Leiterbahn breiter als POUR_FROM sein müsste und
+ * an einer Klemme hängt; Kanal = Stromnetz (ab 1 A), das genau eine Klemme mit einem Schalter verbindet. amps: Strom je
+ * Netz (Index), sonst aus Netzklassen und Netzströmen der Platine.
+ */
+export function findPowerStage(board: Board, amps?: Map<number, number>): PowerStage | null {
+  const cur = amps ?? new Map([...netCurrents(board)].map(([n, c]) => [n, c.current] as const))
+  if (!cur.size) return null
+  const fpBy = new Map(board.footprints.filter(f => f.ref).map(f => [f.ref, f] as const))
+  const gs = [...placeGroups(board)].map(([id, refs]) => {
+    const fps = refs.map(r => fpBy.get(r)).filter((f): f is Footprint => !!f)
+    return { id, fps, conn: fps.some(isConnector), nets: new Set(fps.flatMap(f => f.pads.map(p => p.net)).filter(n => n > 0)) }
+  })
+  const heavy = [...cur].filter(([n, a]) => a >= 1 && n > 0 && !GND_RE.test(board.nets[n] ?? '')).sort((x, y) => y[1] - x[1] || x[0] - y[0])
+  const padArea = (f: Footprint, net: number) => f.pads.reduce((s, p) => s + (p.net === net ? p.size.x * p.size.y : 0), 0)
+  for (const [bus, busAmps] of heavy) {
+    if (ipc2221Width(busAmps, 0.035) <= POUR_FROM) break
+    const found: (StageChannel & { side: 'high' | 'low' })[] = []
+    for (const [out, a] of heavy) {
+      if (out === bus) continue
+      const terms = gs.filter(g => g.conn && g.nets.has(out)), sws = gs.filter(g => !g.conn && g.nets.has(out))
+      if (terms.length !== 1 || !sws.length) continue
+      // Schalter: das Bauteil mit der größten Pad-Fläche am Ausgang (Kühlfahne des FET)
+      let best: { id: string; f: Footprint; ar: number } | null = null
+      // (ein Transistor – Bezeichner Q… – geht vor: die Freilaufdiode im SMA-Gehäuse hat größere Pads als ein SOT-23)
+      for (const g of sws) for (const f of g.fps) { const ar = padArea(f, out) + (/^Q\d/.test(f.ref) ? 1e6 : 0); if (ar > 0 && (!best || ar > best.ar + 1e-9)) best = { id: g.id, f, ar } }
+      if (!best) continue
+      const side = best.f.pads.some(p => p.net === bus) ? 'high' : terms[0].nets.has(bus) ? 'low' : null
+      if (!side || found.some(c => c.term === terms[0].id || c.q === best!.f.ref)) continue
+      found.push({ sw: best.id, term: terms[0].id, out, amps: a, q: best.f.ref, side })
+    }
+    if (!found.length) continue
+    const side = found.filter(c => c.side === 'high').length >= found.length / 2 ? 'high' : 'low'
+    const channels = found.filter(c => c.side === side).map(({ side: _s, ...c }) => c).sort((x, y) => natural(board.nets[x.out], board.nets[y.out]))
+    const inputs = gs.filter(g => g.conn && g.nets.has(bus) && !channels.some(c => c.term === g.id))
+      .map(g => ({ g, f: g.fps.filter(isConnector).sort((x, y) => padArea(y, bus) - padArea(x, bus))[0] })).filter(x => x.f && padArea(x.f, bus) > 0)
+      .sort((x, y) => padArea(y.f, bus) - padArea(x.f, bus))
+    if (!inputs.length) continue
+    // Pufferkondensator: einzelner Elko (CP_…) zwischen Schiene und Masse in einer eigenen Gruppe
+    const capG = gs.find(g => !g.conn && g.fps.length === 1 && /:CP_/i.test(g.fps[0].props.FootprintId ?? g.fps[0].lib) && g.fps[0].pads.some(p => p.net === bus) && g.fps[0].pads.every(p => p.net === bus || GND_RE.test(board.nets[p.net] ?? '')))
+    return { side, bus, busAmps, input: inputs[0].g.id, inputRef: inputs[0].f.ref, channels, ...(capG ? { cap: { group: capG.id, ref: capG.fps[0].ref } } : {}) }
+  }
+  return null
+}
+
+// ── Rahmen: gerechnet wird so, als läge die Kante mit den Klemmen unten (y wächst zur Kante) ──
+function frame(side: Side): { toL: (p: Vec2) => Vec2; toB: (p: Vec2) => Vec2 } {
+  if (side === 'top') return { toL: p => ({ x: -p.x, y: -p.y }), toB: p => ({ x: -p.x, y: -p.y }) }
+  if (side === 'left') return { toL: p => ({ x: p.y, y: -p.x }), toB: p => ({ x: -p.y, y: p.x }) }
+  if (side === 'right') return { toL: p => ({ x: -p.y, y: p.x }), toB: p => ({ x: p.y, y: -p.x }) }
+  return { toL: p => p, toB: p => p }
+}
+const boxOfPts = (pts: Vec2[]): Box => [Math.min(...pts.map(p => p.x)), Math.min(...pts.map(p => p.y)), Math.max(...pts.map(p => p.x)), Math.max(...pts.map(p => p.y))]
+const unite = (bs: Box[]): Box => [Math.min(...bs.map(b => b[0])), Math.min(...bs.map(b => b[1])), Math.max(...bs.map(b => b[2])), Math.max(...bs.map(b => b[3]))]
+const padPoly = (p: Footprint['pads'][number]) => padPolygon(p.at, p.size, p.rot, p.shape, p.rratio)
+const thick = (b: Board, layer: string) => b.copperThickness[layer] ?? 0.035
+/** nötige Kupferbreite (mm) nach IPC-2221, Außenlage, 10 K */
+export const stageNeed = (b: Board, layer: string, amps: number) => ipc2221Width(amps, thick(b, layer), 10, true)
+
+interface Geo {
+  side: Side; toL: (p: Vec2) => Vec2; toB: (p: Vec2) => Vec2
+  /** Pads in Rahmenkoordinaten */
+  inPads: Box[]; chBus: Box[][]; chOutQ: Box[][]; chOutT: Box[][]
+  /** Spalte je Kanal: Schalter und Klemme zusammen (so breit darf die Ausgangsfläche werden) */
+  chCol: Box[]
+  /** Strom links und rechts der Einspeisung, Kanäle je Seite (Index) */
+  left: number; right: number; leftCh: number[]; rightCh: number[]
+  /** Schiene */
+  band: Box
+  /** Zuleitung von der Einspeisung zur Schiene (nur high) */
+  trunk?: Box
+  /** Mitte der Schiene über der Zuleitung bzw. an der Einspeisung */
+  jun: Vec2
+  /** Masse-Rückweg: Netz, Massepads der Einspeisung und je Kanal (low: Source des Schalters, high: Massepin der Lastklemme) */
+  gnd?: number; gndIn: Box[]; chGnd: Box[][]
+  /** nur low: Massefläche oben über den Source-Pads (gband) mit Zuleitung zur Einspeisung (gtrunk), Mitte darüber (gjun) */
+  gband?: Box; gtrunk?: Box; gjun?: Vec2
+}
+
+function stageGeo(b: Board, st: PowerStage): Geo | null {
+  const by = new Map(b.footprints.filter(f => f.ref).map(f => [f.ref, f] as const))
+  const groups = placeGroups(b)
+  const fin = by.get(st.inputRef)
+  if (!fin) return null
+  const side = mouthOf(fin) ?? 'bottom', { toL, toB } = frame(side)
+  const lbox = (pts: Vec2[]) => boxOfPts(pts.map(toL))
+  const pads = (fps: (Footprint | undefined)[], net: number) => fps.flatMap(f => f ? f.pads.filter(p => p.net === net && p.type !== 'np_thru').map(p => lbox(padPoly(p))) : [])
+  const fpsOf = (id: string) => (groups.get(id) ?? []).map(r => by.get(r))
+  const inPads = pads([fin], st.bus)
+  if (!inPads.length) return null
+  const chOutQ = st.channels.map(c => pads([by.get(c.q)], c.out)), chOutT = st.channels.map(c => pads(fpsOf(c.term), c.out))
+  const chBus = st.channels.map(c => st.side === 'high' ? pads([by.get(c.q)], st.bus) : pads(fpsOf(c.term), st.bus))
+  if (chBus.some(x => !x.length) || chOutQ.some(x => !x.length) || chOutT.some(x => !x.length)) return null
+  const chCol = st.channels.map(c => unite([lbox(boxCorners(footprintBox(by.get(c.q)!))), ...fpsOf(c.term).filter((f): f is Footprint => !!f).map(f => lbox(boxCorners(placeBoxOf(f))))]))
+  const cx = (bs: Box[]) => { const u = unite(bs); return (u[0] + u[2]) / 2 }
+  const cy = (bs: Box[]) => bs.reduce((s, q) => s + (q[1] + q[3]) / 2, 0) / bs.length
+  const xin = cx(inPads)
+  const leftCh = st.channels.map((_, k) => k).filter(k => cx(chBus[k]) < xin), rightCh = st.channels.map((_, k) => k).filter(k => cx(chBus[k]) >= xin)
+  const sum = (ks: number[]) => ks.reduce((s, k) => s + st.channels[k].amps, 0)
+  const left = sum(leftCh), right = sum(rightCh), most = Math.max(left, right)
+  const all = unite(chBus.flat())
+  // Masse-Rückweg: derselbe Strom fließt über Masse zur Einspeisung zurück
+  const gndPad = fin.pads.find(p => p.net > 0 && p.net !== st.bus && GND_RE.test(b.nets[p.net] ?? ''))
+  const gnd = gndPad?.net
+  const gndIn = gnd === undefined ? [] : pads([fin], gnd)
+  const chGnd = gnd === undefined ? [] : st.channels.map(c => st.side === 'high' ? pads(fpsOf(c.term), gnd) : pads([by.get(c.q)], gnd))
+  const G = gnd !== undefined && gndIn.length && chGnd.every(x => x.length) ? { gnd, gndIn, chGnd } : { gndIn: [] as Box[], chGnd: [] as Box[][] }
+  // Plus-Pad des Pufferkondensators: Die Schiene reicht bis darüber (er sitzt an ihrem Ende)
+  const capP = st.cap ? pads([by.get(st.cap.ref)], st.bus) : []
+  const capU = capP.length ? unite(capP) : null
+  if (st.side === 'high') {
+    // Schiene über den Anschlüssen der Schalter: die Pads liegen zur Hälfte darin; 1,5 mm Zuschlag für die Kerben der
+    // Nachbarpins (halbes Gate-Pad samt Abstand)
+    const yb = cy(chBus.flat()), H = Math.max(3, Math.ceil((stageNeed(b, 'F.Cu', most) + 1.5) * 10) / 10)
+    const inU = unite(inPads), body = lbox(boxCorners(placeBoxOf(fin)))
+    const tx0 = Math.max(inU[0] - 3.2, body[0] + 0.2), tx1 = Math.min(inU[2] + 3.2, body[2] - 0.2)
+    const trunk: Box = [tx0, yb - H, tx1, inU[3] + 0.6]
+    const band: Box = [Math.min(all[0], tx0, capU ? capU[0] - 0.3 : Infinity) - 0.8, yb - H, Math.max(all[2] + 0.8, tx1 + 0.8, capU ? capU[2] + 0.3 : -Infinity), yb]
+    return { side, toL, toB, inPads, chBus, chOutQ, chOutT, chCol, left, right, leftCh, rightCh, band, trunk, jun: { x: (tx0 + tx1) / 2, y: yb - H / 2 }, ...G }
+  }
+  // Schiene auf der Unterseite über die Reihe der Klemmenstifte. Die Stifte der geschalteten Ausgänge stanzen Löcher
+  // hinein – die nötige Breite liegt deshalb als durchgehender Streifen ganz hinter der Stiftreihe (zur Platinenmitte),
+  // die Stifte selbst sitzen im Rand der Schiene
+  const u = unite([...chBus.flat(), ...inPads]), yPin = cy([...chBus.flat(), ...inPads]), half = (u[3] - u[1]) / 2
+  const strip = Math.max(2, Math.ceil((stageNeed(b, 'B.Cu', most) + 0.3) * 10) / 10)
+  // (bis unter das Plus-Pad des Pufferkondensators samt Platz für dessen Verbindungs-Vias daneben)
+  const band: Box = [Math.min(u[0] - 1, capU ? capU[0] - 0.3 : Infinity), yPin - half - 0.3 - strip, Math.max(u[2] + 1, capU ? capU[2] + 2 : -Infinity), yPin + half + 0.3]
+  // Masse oben: Fläche über den Source-Pads der Schalter (wie die Schiene beim Plus-Schalten) mit Zuleitung zum Massepin
+  // der Einspeisung – der Rückstrom aller Lasten fließt hier, nicht über Stichleitungen und einzelne Vias
+  let gcu: { gband: Box; gtrunk: Box; gjun: Vec2 } | undefined
+  if (G.gnd !== undefined) {
+    const src = G.chGnd.flat(), ys = cy(src), sa = unite(src)
+    const H = Math.max(2.5, Math.ceil((stageNeed(b, 'F.Cu', most) + 1.5) * 10) / 10)
+    const inU = unite([...inPads, ...G.gndIn]), body = lbox(boxCorners(placeBoxOf(fin)))
+    const tx0 = Math.max(inU[0] - 3.2, body[0] + 0.2), tx1 = Math.min(inU[2] + 3.2, body[2] - 0.2)
+    gcu = { gtrunk: [tx0, ys - H, tx1, inU[3] + 0.6], gband: [Math.min(sa[0], tx0) - 0.8, ys - H, Math.max(sa[2], tx1) + 0.8, ys], gjun: { x: (tx0 + tx1) / 2, y: ys - H / 2 } }
+  }
+  return { side, toL, toB, inPads, chBus, chOutQ, chOutT, chCol, left, right, leftCh, rightCh, band, jun: { x: xin, y: yPin }, ...G, ...gcu }
+}
+const boxCorners = (x: Box): Vec2[] => [{ x: x[0], y: x[1] }, { x: x[2], y: x[1] }, { x: x[2], y: x[3] }, { x: x[0], y: x[3] }]
+
+/**
+ * Leistungsteil anordnen (Klemmen unten in einer Reihe, Einspeisung in der Mitte, Schalter davor, Steuerteil dahinter).
+ * Legt nur die Lage der Bauteile zueinander fest; join sagt autoPlace, dass sie als ein Kantenteil gesetzt werden.
+ */
+export function arrangePowerStage(board: Board, st: PowerStage, o: { gap?: number; side?: Side } = {}): { board: Board; join: PlaceJoin } {
+  let b = board
+  const gap = o.gap ?? 1, tight = 0.8
+  const groups = placeGroups(board)
+  const fi = (ref: string) => b.footprints.findIndex(f => f.ref === ref)
+  const fisOf = (id: string) => (groups.get(id) ?? []).map(fi).filter(i => i >= 0)
+  const boxU = (fis: number[]) => unite(fis.map(i => placeBoxOf(b.footprints[i])))
+  const turn = (fis: number[], deg: number) => {
+    const u = unite(fis.map(i => footprintBox(b.footprints[i]))), c = { x: (u[0] + u[2]) / 2, y: (u[1] + u[3]) / 2 }
+    for (const i of fis) {
+      const at = b.footprints[i].at, r = rotate({ x: at.x - c.x, y: at.y - c.y }, deg)
+      b = rotateFootprint(b, i, deg)
+      b = moveFootprint(b, i, { x: c.x + r.x - at.x, y: c.y + r.y - at.y })
+    }
+  }
+  const shift = (fis: number[], d: Vec2) => { for (const i of fis) b = moveFootprint(b, i, d) }
+  const padC = (fis: number[], keep: (net: number) => boolean): Vec2 | null => {
+    const ps = fis.flatMap(i => b.footprints[i].pads.filter(p => p.net > 0 && p.type !== 'np_thru' && keep(p.net)))
+    return ps.length ? { x: ps.reduce((s, p) => s + p.at.x, 0) / ps.length, y: ps.reduce((s, p) => s + p.at.y, 0) / ps.length } : null
+  }
+  /** die beste von vier Drehungen einstellen (höchste Wertung; bei Gleichstand die kleinere Drehung) */
+  const bestTurn = (fis: number[], score: () => number) => {
+    let best = 0, bs = -Infinity
+    for (let k = 0; k < 4; k++) { if (k) turn(fis, 90); const s = score(); if (s > bs + 1e-6) { bs = s; best = k } }
+    turn(fis, 90)
+    for (let k = 0; k < best; k++) turn(fis, 90)
+  }
+  const faceDown = (fis: number[]) => { const a = fis.find(i => isConnector(b.footprints[i])); if (a !== undefined) bestTurn(fis, () => mouthOf(b.footprints[a]) === 'bottom' ? 1 : 0) }
+
+  // 1. je Kanal: Klemme an die Kante, Schalter mit dem Ausgang zur Klemme davor
+  const cols: { fis: number[]; k: number }[] = []
+  st.channels.forEach((ch, k) => {
+    const tf = fisOf(ch.term), qi = fi(ch.q)
+    faceDown(tf)
+    let tb = boxU(tf)
+    shift(tf, { x: -tb[0], y: -tb[3] })
+    bestTurn([qi], () => { const o1 = padC([qi], n => n === ch.out), o2 = padC([qi], n => n !== ch.out); return o1 && o2 ? o1.y - o2.y : 0 })
+    tb = boxU(tf)
+    const tp = padC(tf, n => n === ch.out)!, qp = padC([qi], n => n === ch.out)!, qb = footprintBox(b.footprints[qi])
+    shift([qi], { x: tp.x - qp.x, y: tb[1] - tight - qb[3] })
+    cols.push({ fis: [...tf, qi], k })
+  })
+  const inF = fisOf(st.input)
+  faceDown(inF)
+  { const ib = boxU(inF); shift(inF, { x: -ib[0], y: -ib[3] }) }
+  const m = Math.floor(st.channels.length / 2)
+  const order = [...cols.slice(0, m), { fis: inF, k: -1 }, ...cols.slice(m)]
+  const pack = () => { let x = 0; for (const c of order) { const u = boxU(c.fis); shift(c.fis, { x: x - u[0], y: 0 }); x += u[2] - u[0] + gap } }
+  pack()
+
+  // 2. Steuerteil je Kanal hinter die Schiene (high) bzw. hinter den Schalter (low): schmalste Drehung, Gate-Seite zum Schalter
+  const g = stageGeo(b, st)
+  for (const c of cols) {
+    const ch = st.channels[c.k], qi = fi(ch.q), cf = fisOf(ch.sw).filter(i => i !== qi)
+    if (!cf.length) continue
+    const qNets = new Set(b.footprints[qi].pads.map(p => p.net).filter(n => n > 0 && n !== ch.out && n !== st.bus && !GND_RE.test(b.nets[n] ?? '')))
+    bestTurn(cf, () => { const u = boxU(cf), gc = padC(cf, n => qNets.has(n)); return -Math.round((u[2] - u[0]) * 10) * 100 + (gc ? gc.y - (u[1] + u[3]) / 2 : 0) })
+    const u = boxU(cf), col = boxU(c.fis)
+    const top = g && st.side === 'high' ? g.band[1] - 1 : g?.gband ? g.gband[1] - 1 : footprintBox(b.footprints[qi])[1] - tight
+    shift(cf, { x: (col[0] + col[2]) / 2 - (u[0] + u[2]) / 2, y: top - u[3] })
+    c.fis.push(...cf)
+  }
+  pack()
+
+  // 2b. Pufferkondensator ans Ende der Schiene: Plus-Pad in der Schiene (high: seitlich daneben, Plus zur Schiene;
+  //     low: Plus-Pad über dem Streifen der Schiene unten, Masse-Pad zur Platinenmitte)
+  if (st.cap && fi(st.cap.ref) >= 0) {
+    const ci = fi(st.cap.ref), gc = stageGeo(b, { ...st, cap: undefined })
+    if (gc) {
+      const high = st.side === 'high'
+      bestTurn([ci], () => { const p1 = padC([ci], n => n === st.bus), p2 = padC([ci], n => n !== st.bus); return p1 && p2 ? (high ? p2.x - p1.x : p1.y - p2.y) : 0 })
+      const allB = boxU(order.flatMap(c => c.fis)), cb = boxU([ci]), p1 = padC([ci], n => n === st.bus)!
+      const yc = high ? (gc.band[1] + gc.band[3]) / 2 : gc.band[1] + (gc.band[3] - gc.band[1] - (unite(gc.inPads)[3] - unite(gc.inPads)[1]) - 0.6) / 2
+      shift([ci], { x: allB[2] + gap - cb[0], y: yc - p1.y })
+      order.push({ fis: [ci], k: -2 })
+    }
+  }
+
+  // 3. frei zu haltende Zone: von der Kante bis über die Schiene (dort entstehen die Flächen)
+  const g2 = stageGeo(b, st), all = boxU(order.flatMap(c => c.fis))
+  const reserve: Box[] = g2 && st.side === 'high' ? [[all[0], g2.band[1] - 0.3, all[2], all[3]]] : g2?.gband ? [[all[0], g2.gband[1] - 0.3, all[2], all[3]]] : []
+  return { board: b, join: { groups: [st.input, ...st.channels.flatMap(c => [c.term, c.sw]), ...(st.cap ? [st.cap.group] : [])], reserve, ...(o.side ? { side: o.side } : {}) } }
+}
+
+/** Leistungsflächen und ihre Verbindungs-Vias entfernen (vor dem Neuplatzieren). */
+export function clearPowerCopper(board: Board): Board {
+  let b = board
+  const nets = new Set((b.pours ?? []).filter(p => p.firm).map(p => p.net))
+  if (!nets.size) return b
+  for (let i = (b.pours ?? []).length - 1; i >= 0; i--) if (b.pours![i].firm) b = removePour(b, i)
+  return { ...b, vias: b.vias.filter(v => !(v.stitch && nets.has(v.net))) }
+}
+/** Masseflächen: Schraubklemmen voll anbinden (die Stege einer Wärmefalle wären für den Rückstrom die Engstelle). */
+export function solidTerminals(board: Board): Board {
+  if (!board.pours?.some(p => !p.firm && GND_RE.test(board.nets[p.net] ?? '') && p.connect === 'relief' && p.solidDrill === undefined)) return board
+  return { ...board, pours: board.pours.map(p => !p.firm && GND_RE.test(board.nets[p.net] ?? '') && p.connect === 'relief' && p.solidDrill === undefined ? { ...p, solidDrill: SOLID_DRILL } : p) }
+}
+
+/**
+ * Kupferflächen des Leistungsteils anlegen und füllen: Schiene, Zuleitung auf beiden Lagen mit Verbindungs-Vias, je Kanal
+ * die Fläche vom Schalter zur Klemme. Vorhandene Leistungsflächen werden ersetzt. Erwartet die Anordnung aus
+ * arrangePowerStage (beliebig gedreht – die Kante ergibt sich aus der Steckseite der Einspeiseklemme).
+ */
+export function powerCopper(board: Board, st: PowerStage): Board {
+  let b = solidTerminals(clearPowerCopper(board))
+  const g = stageGeo(b, st)
+  if (!g) return b
+  const mk = (layer: string, net: number, pts: Vec2[], priority: number): Pour => ({ ...newPour(b, layer, net, pts.map(g.toB)), connect: 'solid', minWidth: 0.3, priority, firm: true })
+  const pours: Pour[] = []
+  st.channels.forEach((c, k) => {
+    // so breit wie die Spalte des Kanals: Die Fläche ist zugleich Kühlfläche des Schalters (Kühlfahne = Ausgang)
+    const u = unite([...g.chOutQ[k], ...g.chOutT[k]]), col = g.chCol[k]
+    pours.push(mk('F.Cu', c.out, boxCorners([Math.min(u[0] - 0.4, col[0] + 0.2), u[1], Math.max(u[2] + 0.4, col[2] - 0.2), u[3] + 0.3]), 12))
+  })
+  const vias: Via[] = []
+  if (st.side === 'high' && g.trunk) {
+    const [x0, y0, x1, y1] = g.band, t = g.trunk
+    // Schiene mit Zuleitung als ein Vieleck (T-Form): zwei Flächen desselben Netzes gälten nicht als verbunden
+    pours.push(mk('F.Cu', st.bus, [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: t[2], y: y1 }, { x: t[2], y: t[3] }, { x: t[0], y: t[3] }, { x: t[0], y: y1 }, { x: x0, y: y1 }], 11))
+    pours.push(mk('B.Cu', st.bus, boxCorners(t), 11))
+    // Verbindungs-Vias dort, wo die Zuleitung in die Schiene mündet: die Unterseite trägt etwa den halben Strom
+    const need = Math.ceil(st.busAmps / 2 / viaCurrent(STAGE_VIA.drill) * 1.3), pitch = 1.6
+    const nx = Math.max(1, Math.floor((t[2] - t[0] - 2) / pitch) + 1), ny = Math.max(1, Math.floor((y1 - y0 - 1.8) / pitch) + 1)
+    const sx = (t[0] + t[2]) / 2 - (nx - 1) * pitch / 2, sy = (y0 + y1) / 2 - (ny - 1) * pitch / 2
+    const spots: Vec2[] = []
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) spots.push({ x: sx + i * pitch, y: sy + j * pitch })
+    // von der Mitte nach außen, höchstens das Doppelte des Nötigen
+    spots.sort((p, q) => Math.abs(p.x - g.jun.x) + Math.abs(p.y - g.jun.y) - Math.abs(q.x - g.jun.x) - Math.abs(q.y - g.jun.y))
+    for (const p of spots.slice(0, Math.max(need, Math.min(spots.length, need * 2)))) { const at = g.toB(p); vias.push({ at: { x: r2(at.x), y: r2(at.y) }, d: STAGE_VIA.d, drill: STAGE_VIA.drill, net: st.bus, stitch: true }) }
+  } else {
+    pours.push(mk('B.Cu', st.bus, boxCorners(g.band), 11))
+    // Pufferkondensator: sein Plus-Pad liegt oben, die Schiene unten – kleine Fläche oben um das Pad mit Verbindungs-Vias
+    const capF = st.cap ? b.footprints.find(f => f.ref === st.cap!.ref) : undefined
+    const cp = capF ? capF.pads.filter(p => p.net === st.bus).map(p => boxOfPts(padPoly(p).map(g.toL))) : []
+    if (cp.length) {
+      const u = unite(cp), ym = (u[1] + u[3]) / 2
+      pours.push(mk('F.Cu', st.bus, boxCorners([u[0] - 0.2, u[1] - 0.2, u[2] + 1.7, u[3] + 0.2]), 12))
+      for (const dy of [-0.8, 0.8]) { const at = g.toB({ x: u[2] + 0.9, y: ym + dy }); vias.push({ at: { x: r2(at.x), y: r2(at.y) }, d: STAGE_VIA.d, drill: STAGE_VIA.drill, net: st.bus, stitch: true }) }
+    }
+    if (g.gnd !== undefined && g.gband && g.gtrunk) {
+      const [x0, y0, x1, y1] = g.gband, t = g.gtrunk
+      pours.push(mk('F.Cu', g.gnd, [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: t[2], y: y1 }, { x: t[2], y: t[3] }, { x: t[0], y: t[3] }, { x: t[0], y: y1 }, { x: x0, y: y1 }], 11))
+    }
+  }
+  b = { ...b, pours: [...(b.pours ?? []), ...pours], vias: [...b.vias, ...vias], edited: true }
+  return refillZones(b).board
+}
+
+/**
+ * Strompfade des Leistungsteils nachmessen: freie Kupferbreite je Abschnitt gegen die nötige Breite nach IPC-2221
+ * (10 K, Außenlage, Kupferdicke der Platine). Die Zuleitung zählt beide Lagen; die Unterseite nur so weit, wie die
+ * Verbindungs-Vias tragen.
+ */
+export function powerPaths(board: Board, st: PowerStage): PowerPath[] {
+  const g = stageGeo(board, st)
+  if (!g) return []
+  const by = new Map(board.footprints.filter(f => f.ref).map(f => [f.ref, f] as const))
+  const copper = (net: number, layer: string) => {
+    const polys: Vec2[][] = [], holes: Vec2[][] = []
+    for (const z of board.zones) if (z.net === net && z.layer === layer && z.filled) z.polys.forEach((p, i) => { polys.push(p); holes.push(...(z.holes?.[i] ?? [])) })
+    for (const f of board.footprints) for (const p of f.pads) if (p.net === net && p.type !== 'np_thru' && (p.type === 'thru' || p.layers.includes(layer))) polys.push(padPoly(p))
+    return { polys, holes }
+  }
+  const rect = (x: Box) => boxCorners(x).map(g.toB)
+  const dot = (p: Vec2) => rect([p.x - 0.05, p.y - 0.05, p.x + 0.05, p.y + 0.05])
+  const name = (n: number) => board.nets[n] ?? ''
+  const out: PowerPath[] = []
+  const add = (label: string, net: number, layer: string, amps: number, have: number) => {
+    const need = stageNeed(board, layer, amps)
+    out.push({ name: label, net: name(net), layer, amps: r2(amps), need: r2(need), have: r2(have), ok: have >= need - 0.05 })
+  }
+  const busLayer = st.side === 'high' ? 'F.Cu' : 'B.Cu', C = copper(st.bus, busLayer)
+  const inP = g.inPads.map(rect), jun = [dot(g.jun)]
+  if (st.side === 'high') {
+    const B = copper(st.bus, 'B.Cu')
+    const wF = freeWidth(C.polys, C.holes, inP, jun), wB = freeWidth(B.polys, B.holes, inP, jun)
+    const viaCap = board.vias.filter(v => v.net === st.bus && v.stitch).reduce((s, v) => s + viaCurrent(v.drill), 0)
+    const wBeff = Math.min(wB, viaCap > 0 ? ipc2221Width(viaCap, thick(board, 'B.Cu'), 10, true) : 0)
+    add('Einspeisung → Schiene (beide Lagen)', st.bus, 'F.Cu', st.busAmps, wF + wBeff)
+  }
+  const from = st.side === 'high' ? jun : inP
+  for (const [label, ks, amps] of [['Schiene links', g.leftCh, g.left], ['Schiene rechts', g.rightCh, g.right]] as const) {
+    if (!ks.length) continue
+    // bis zum äußersten Kanal dieser Seite muss der Strom der ganzen Seite durch
+    const far = [...ks].sort((p, q) => Math.abs(g.chBus[q][0][0] - g.jun.x) - Math.abs(g.chBus[p][0][0] - g.jun.x))[0]
+    add(label, st.bus, busLayer, amps, freeWidth(C.polys, C.holes, from, g.chBus[far].map(rect)))
+    // die übrigen Kanäle der Seite nur melden, wenn ihr Anschluss an die Schiene den eigenen Strom nicht trägt
+    for (const k of ks) if (k !== far) {
+      const w = freeWidth(C.polys, C.holes, from, g.chBus[k].map(rect))
+      if (w < stageNeed(board, busLayer, st.channels[k].amps) - 0.05) add(`Schiene → ${st.channels[k].q}`, st.bus, busLayer, st.channels[k].amps, w)
+    }
+  }
+  st.channels.forEach((c, k) => {
+    const O = copper(c.out, 'F.Cu')
+    add(`${by.get(c.q)?.ref ?? c.q} → Klemme`, c.out, 'F.Cu', c.amps, freeWidth(O.polys, O.holes, g.chOutQ[k].map(rect), g.chOutT[k].map(rect)))
+  })
+  // Masse-Rückweg: derselbe Strom muss zur Einspeisung zurück. low: über die Massefläche oben (Source → Einspeisung);
+  // high: über die Massefläche unten (Massepin der Lastklemme → Massepin der Einspeisung). Gemessen wird nur, wo es
+  // schon Massekupfer gibt (die Flächen über die ganze Platine entstehen erst nach dem Platzieren).
+  if (g.gnd !== undefined) {
+    const gl = st.side === 'high' ? 'B.Cu' : 'F.Cu', gp = copper(g.gnd, gl).polys.slice(board.zones.filter(z => z.net === g.gnd && z.layer === gl && z.filled).reduce((s, z) => s + z.polys.length, 0))
+    // gemessen wird höchstens bis zum 2,5-Fachen der nötigen Breite (mindestens 6 mm): Mehr Kupfer ändert das Urteil
+    // nicht, und die Massefläche über die ganze Platine zu schrumpfen ist teuer
+    const gw = (from: Vec2[][], to: Vec2[][], amps: number) => freeWidthNet(board, g.gnd!, gl, gp, from, to, Math.max(6, Math.ceil(stageNeed(board, gl, amps) * 2.5)))
+    if (board.zones.some(z => z.net === g.gnd && z.layer === gl && z.filled)) {
+      const gIn = g.gndIn.map(rect)
+      let gFrom = gIn
+      if (st.side === 'low' && g.gjun) {
+        gFrom = [dot(g.gjun)]
+        add('Masse → Einspeisung', g.gnd, gl, st.busAmps, gw(gIn, gFrom, st.busAmps))
+      }
+      const cxb = (bs: Box[]) => { const u = unite(bs); return (u[0] + u[2]) / 2 }
+      const gx = st.side === 'low' && g.gjun ? g.gjun.x : cxb(g.gndIn)
+      for (const [label, ks, amps] of [['Masse links', g.leftCh, g.left], ['Masse rechts', g.rightCh, g.right]] as const) {
+        if (!ks.length) continue
+        const far = [...ks].sort((p, q) => Math.abs(cxb(g.chGnd[q]) - gx) - Math.abs(cxb(g.chGnd[p]) - gx))[0]
+        add(label, g.gnd, gl, amps, gw(gFrom, g.chGnd[far].map(rect), amps))
+        for (const k of ks) if (k !== far) {
+          const w = gw(gFrom, g.chGnd[k].map(rect), st.channels[k].amps)
+          if (w < stageNeed(board, gl, st.channels[k].amps) - 0.05) add(`Masse → ${st.channels[k].q}`, g.gnd, gl, st.channels[k].amps, w)
+        }
+      }
+    }
+  }
+  return out
+}
+
+/** Kupferfläche am Ausgang jedes Schalters in cm² (oben, samt Kühlfahne) – sie führt seine Verlustwärme ab. */
+export function stageCooling(board: Board, st: PowerStage): { ref: string; cm2: number }[] {
+  const area = (p: Vec2[]) => Math.abs(p.reduce((s, q, i) => { const n = p[(i + 1) % p.length]; return s + q.x * n.y - n.x * q.y }, 0)) / 2
+  return st.channels.map(c => {
+    let mm2 = 0
+    for (const z of board.zones) if (z.net === c.out && z.layer === 'F.Cu' && z.filled) z.polys.forEach((p, i) => { mm2 += area(p) - (z.holes?.[i] ?? []).reduce((s, h) => s + area(h), 0) })
+    return { ref: c.q, cm2: Math.round(mm2) / 100 }
+  })
+}
+
+/** Kurztext zu einem Strompfad, z. B. „Schiene links (VIN_RAW): 12,3 A braucht 4,8 mm, vorhanden 5,6 mm". */
+export const pathText = (p: PowerPath) => `${p.name} (${p.net}): ${String(p.amps).replace('.', ',')} A braucht ${p.need.toFixed(1).replace('.', ',')} mm, vorhanden ${p.have.toFixed(1).replace('.', ',')} mm`

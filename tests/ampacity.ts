@@ -40,6 +40,12 @@ ok(loads[0] === vin && vin.level === 'weak' && vin.weak.length === 1 && b.tracks
 ok(vin.tight.length === 1 && b.tracks[vin.tight[0]].w === 0.9, `0,9 mm ist knapp (braucht ${vin.needOuter.toFixed(2)} mm)`)
 ok(vin.minWidth === 0.25 && vin.minCap < 1 && !!vin.at && Math.abs(vin.at.x - 17.5) < 1e-9, `schmalste Stelle trägt ${vin.minCap.toFixed(2)} A`)
 ok(vm.level === 'tight' && vm.weak.length === 0 && vm.weakVias.length === 1, 'VMOT: Bahnen reichen, das einzelne Via ist der Engpass')
+{
+  // Einschnürung direkt am Pad (1 mm ab der Padmitte): knapp, nicht zu schmal – und nicht die „schmalste Stelle"
+  const nb: Board = { ...b, tracks: [...b.tracks, { a: { x: 5, y: 5 }, b: { x: 5, y: 6 }, w: rulesOf(b).trackWidth, layer: 'F.Cu', net: 1 }] }
+  const v2 = trackLoads(nb).find(n => n.name === 'VIN')!
+  ok(v2.weak.length === 1 && v2.tight.includes(nb.tracks.length - 1) && v2.minWidth === 0.25, `Hals am Pad gilt als knapp, schmalste Stelle bleibt das 0,25-mm-Stück (${v2.minWidth} mm)`)
+}
 ok(orderCheck(b).items.some(i => /zu schmal für den Strom/.test(i.title) && /VIN/.test(i.title) && i.level === 'warn'), 'Bestellampel nennt das Netz')
 ok(trackLoads(b, 30).find(n => n.name === 'VIN')!.needOuter < vin.needOuter, 'mehr erlaubte Erwärmung → schmaler')
 const wide = widenWeak(b)

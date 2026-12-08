@@ -121,7 +121,9 @@ export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: 
     if (viaBlocked && via && p.drill) disc(viaBlocked, base, p.at, (p.drill.d + via.drill) / 2 + 0.3 + margin)
   }
   for (const z of board.zones) {
-    if (z.net === net || !z.filled || z.pour !== undefined) continue
+    // gegossene Flächen werden nach dem Verlegen neu gefüllt – außer Leistungsflächen (firm): Sie tragen den Strom und
+    // dürfen von fremden Bahnen nicht zerschnitten werden
+    if (z.net === net || !z.filled || (z.pour !== undefined && !board.pours?.[z.pour]?.firm)) continue
     const l = li(z.layer); if (l < 0) continue
     const c = clr(z.net)
     z.polys.forEach((pl, i) => {

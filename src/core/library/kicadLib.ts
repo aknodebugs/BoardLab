@@ -101,6 +101,19 @@ const xy = (e: SExpr[] | undefined): Vec2 => ({ x: num(e?.[1]), y: num(e?.[2]) }
 const fillOf = (e: SExpr[]) => str(child(child(e, 'fill') ?? [], 'type')?.[1], 'none')
 const hidden = (e: SExpr[]) => hasAtom(e, 'hide') || (!!child(e, 'hide') && str(child(e, 'hide')![1]) !== 'no')
 
+/** Pin-Nummer aus der Datei → einzelne Nummern: „[1,15,38,39]" und „[3-6,A1-A3]" (zusammengefasste Pins, KiCad 9) werden aufgelöst, alles andere bleibt. */
+export function expandPinNumbers(n: string): string[] {
+  const m = /^\[(.+)\]$/.exec(n.trim())
+  if (!m) return [n]
+  const out: string[] = []
+  for (const part of m[1].split(',').map(s => s.trim()).filter(Boolean)) {
+    const r = /^([A-Za-z]*)(\d+)\s*-\s*([A-Za-z]*)(\d+)$/.exec(part)
+    if (r && r[1] === r[3] && +r[4] >= +r[2] && +r[4] - +r[2] < 500) for (let k = +r[2]; k <= +r[4]; k++) out.push(r[1] + k)
+    else out.push(part)
+  }
+  return out.length ? out : [n]
+}
+
 /** Liest eine .kicad_sym-Datei (ein oder mehrere Symbole). Koordinaten wie in der Datei: y nach oben. */
 export function parseKicadSymbols(text: string): LibSymbol[] {
   const root = parseSExpr(text)[0]
@@ -130,7 +143,10 @@ export function parseKicadSymbols(text: string): LibSymbol[] {
         } else if (h === 'text') shapes.push({ unit, t: 'text', at: xy(child(c, 'at')), text: str(c[1]), size: num(child(child(child(c, 'effects') ?? [], 'font') ?? [], 'size')?.[1], 1.27) })
         else if (h === 'pin') {
           const at = child(c, 'at')
-          pins.push({ num: str(child(c, 'number')?.[1]), name: str(child(c, 'name')?.[1]), type: str(c[1]), at: xy(at), rot: num(at?.[3]), len: num(child(c, 'length')?.[1]), unit, hidden: hidden(c) })
+          // KiCad 9 fasst gleichnamige Pins als einen zusammen: Nummer „[1,15,38,39]" (auch Bereiche „[3-6]") – hier wieder
+          // einzelne Pins am selben Punkt, damit jedes Pad sein Netz bekommt; nur der erste bleibt sichtbar
+          const base = { name: str(child(c, 'name')?.[1]), type: str(c[1]), at: xy(at), rot: num(at?.[3]), len: num(child(c, 'length')?.[1]), unit }
+          expandPinNumbers(str(child(c, 'number')?.[1])).forEach((n, k) => pins.push({ num: n, ...base, hidden: k > 0 || hidden(c) }))
         }
       }
     }

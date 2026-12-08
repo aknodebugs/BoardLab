@@ -232,7 +232,7 @@ export const dielText = (d: Dielectric) => `${d.kind === 'core' ? 'Kern' : 'Prep
 export function impedanceOrderHint(b: Board, rules: DesignRules): { level: 'info'; title: string; detail: string; go: 'layout' } | null {
   const n = b.copperLayers.length
   if (n !== 4 && n !== 6) return null
-  const used = !!b.stackup || (rules.diffPairs ?? []).some(p => p.width) || rules.classes.some(c => /^(Impedanz|Paar)/i.test(c.name))
+  const used = !!b.stackup || (rules.diffPairs ?? []).some(p => p.width) || rules.classes.some(c => /^(Impedanz|Paar)\b/i.test(c.name))
   if (!used) return null
   const st = stackupOf(b)
   if (st.id.startsWith('JLC')) return { level: 'info', title: `Lagenaufbau ${st.id}`, detail: `Lagenaufbau beim Bestellen: ${st.id} wählen und Impedanzkontrolle ankreuzen – die Breiten sind dafür gerechnet.${st.assumed ? ' (Angenommen, weil kein Aufbau gewählt ist – im Rechner unter Impedanz festlegen.)' : ''}`, go: 'layout' }

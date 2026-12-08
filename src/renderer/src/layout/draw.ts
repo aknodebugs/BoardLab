@@ -4,7 +4,7 @@ import { arcPoints } from '@core/geom'
 import type { DrcResult } from '@core/drc'
 import type { NetLoad } from '@core/current/ampacity'
 import { boardCornerAt, filletCorner } from '@core/edit/fillet'
-import { footprintBox, moveItems, snapAt, type Pick } from '@core/edit/edit'
+import { moveItems, snapAt, type Pick } from '@core/edit/edit'
 import { bundleRoutes, type BundleStart } from '@core/edit/routeTools'
 import { neckedTracks } from '@core/edit/neck'
 import { toScreen, viewMatrix, type View } from '../viewXform'
@@ -14,6 +14,7 @@ import type { useSketch } from '../sketchMode'
 import { BG, FLASH_MS, layerColor, polyPath, shapePath, type Bundle, type Geo, type Ptr, type Route, type Tool } from './geo'
 import type { RouteTools } from './routing'
 import type { Flash } from './useFlash'
+import { bodyBox } from './pick'
 
 /** Alles, was das Zeichnen braucht: Werte des laufenden Renderdurchgangs und die Refs der Ansicht (zur Zeichenzeit gelesen) */
 export interface DrawState {
@@ -147,7 +148,7 @@ export function drawLayout(s: DrawState) {
     if (p.k === 'track') { const t = board.tracks[p.i]; const path = new Path2D(); shapePath(path, t.m ? { t: 'arc', a: t.a, m: t.m, b: t.b, w: t.w } : { t: 'line', a: t.a, b: t.b, w: t.w }); ctx.lineWidth = Math.max(t.w, 2 * px); ctx.globalAlpha = 0.9; ctx.stroke(path); ctx.globalAlpha = 1 }
     else if (p.k === 'via') { const q = board.vias[p.i]; ctx.lineWidth = 2 * px; ctx.beginPath(); ctx.arc(q.at.x, q.at.y, q.d / 2 + 2 * px, 0, Math.PI * 2); ctx.stroke() }
     else {
-      const f = board.footprints[p.i], [x0, y0, x1, y1] = footprintBox(f)
+      const f = board.footprints[p.i], [x0, y0, x1, y1] = bodyBox(f)
       ctx.save()
       if (dd) ctx.translate(dd.x, dd.y)
       ctx.globalAlpha = 0.45; ctx.fill(geo.fps[p.i]); ctx.globalAlpha = 1
@@ -247,7 +248,7 @@ export function drawLayout(s: DrawState) {
     for (const i of fl.tracks) { const t = board.tracks[i]; if (!t) continue; ctx.lineWidth = t.w + (3 + 5 * k) * px; ctx.beginPath(); (t.m ? arcPoints(t.a, t.m, t.b, 0.2) : [t.a, t.b]).forEach((q, j) => j ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke() }
     ctx.lineWidth = (2 + 2 * k) * px
     for (const i of fl.vias) { const q = board.vias[i]; if (q) { ctx.beginPath(); ctx.arc(q.at.x, q.at.y, q.d / 2 + (3 + 5 * k) * px, 0, Math.PI * 2); ctx.stroke() } }
-    for (const i of fl.fps) { const f = board.footprints[i]; if (!f) continue; const [x0, y0, x1, y1] = footprintBox(f), g = (3 + 6 * k) * px; ctx.strokeRect(x0 - g, y0 - g, x1 - x0 + 2 * g, y1 - y0 + 2 * g) }
+    for (const i of fl.fps) { const f = board.footprints[i]; if (!f) continue; const [x0, y0, x1, y1] = bodyBox(f), g = (3 + 6 * k) * px; ctx.strokeRect(x0 - g, y0 - g, x1 - x0 + 2 * g, y1 - y0 + 2 * g) }
     for (const b of fl.boxes) { const g = (3 + 6 * k) * px; ctx.strokeRect(b.minX - g, b.minY - g, b.maxX - b.minX + 2 * g, b.maxY - b.minY + 2 * g) }
     if (fl.at) { ctx.strokeStyle = '#ffd24a'; ctx.shadowColor = '#ffd24a'; for (const rr of [8, 16]) { ctx.beginPath(); ctx.arc(fl.at.x, fl.at.y, (rr + 14 * ((age / 700) % 1)) * px, 0, Math.PI * 2); ctx.stroke() } }
     ctx.restore()

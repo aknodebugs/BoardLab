@@ -165,7 +165,7 @@ Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol 
 
 - Das **Sprachmodell** versteht den Auftrag, stellt Fragen und schreibt am Ende eine Einschätzung. Es setzt keine Koordinaten und keine Leiterbahnen.
 - Ein **Stichwort-Parser** prüft, was das Modell verstanden hat: Spannungen, Anzahlen und Funktionen, die eindeutig im Text stehen, gehen vor. So dichtet auch ein kleines Modell nichts dazu.
-- **Geprüfter BoardLab-Code** wählt die Bausteine (Versorgung, Verpolschutz, Regler, ESP32-S3, CAN, RS-485, Lastausgänge, Motortreiber, Steckverbinder), verteilt die GPIOs, platziert (Stecker an die Kante, Antenne nach außen mit Sperrfläche), legt GND-Flächen an, verlegt nur in 0°/45°/90° und berechnet Bahnbreiten aus den Strömen.
+- **Geprüfter BoardLab-Code** wählt die Bausteine (Versorgung, Verpolschutz, Regler, Controller, CAN, RS-485, Lastausgänge, Motortreiber, Steckverbinder), verteilt die GPIOs, platziert (Stecker an die Kante, Antenne nach außen mit Sperrfläche), legt GND-Flächen an, verlegt nur in 0°/45°/90° und berechnet Bahnbreiten aus den Strömen.
 
 #### Selbstbewertung: Layout-Qualität und Auftrag
 
@@ -185,8 +185,8 @@ Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol 
 
 #### Was der Entwurf baut – und was er meldet
 
-- **Baut:** ESP32-S3 oder eine reine Versorgungsplatine ohne Controller (z. B. „5-V-Regler von 12 V“), Versorgung mit Verpolschutz, 3,3 V und 5 V, LEDs, Lastausgänge, DC-Motortreiber, CAN, RS-485, I²C-Stecker für Sensoren, Taster, Optokoppler-Eingänge, Signaleingang.
-- **Meldet statt still zu bauen:** SD-Karte, Ethernet, Solar, E-Paper, andere Mikrocontroller (STM32, ATmega/Arduino, RP2040 …), ein Raspberry Pi als Steuerung, Aufsteckplatinen (Shield, HAT), NE555 und Transistorstufen, LoRa, GPS, RFID/NFC, Audio, Netzspannung und andere Punkte, die der Baukasten nicht kann. Der Entwurf hält dann an: **Anforderung ändern …**, **Abbrechen** oder **Ohne das weiterbauen** – der Punkt steht danach als „nicht umgesetzt“ im Bericht.
+- **Baut:** ESP32-S3, ESP32-C3, ESP32 (WROOM-32E), ESP8266, Raspberry Pi Pico/Pico W, ATmega328P oder eine reine Versorgungsplatine ohne Controller (z. B. „5-V-Regler von 12 V“), Versorgung mit Verpolschutz, 3,3 V und 5 V, LEDs, Lastausgänge (gegen Masse oder Plus schalten, auch PWM-Dimmer mit mehreren Ampere je Kanal), DC-Motortreiber, CAN, RS-485, I²C-Stecker für Sensoren, Taster, Optokoppler-Eingänge, Signaleingang.
+- **Meldet statt still zu bauen:** SD-Karte, Ethernet, Solar, E-Paper, Mikrocontroller außerhalb des Baukastens (STM32, Arduino-Steckmodule, ATtiny, RP2350 …), ein Raspberry Pi als Steuerung, Aufsteckplatinen (Shield, HAT), NE555 und Transistorstufen, LoRa, GPS, RFID/NFC, Audio, Netzspannung und andere Punkte, die der Baukasten nicht kann. Der Entwurf hält dann an: **Anforderung ändern …**, **Abbrechen** oder **Ohne das weiterbauen** – der Punkt steht danach als „nicht umgesetzt“ im Bericht.
 - Fehlen mehrere Punkte, lassen sie sich einzeln oder mit **Ohne alle … Punkte weiterbauen** auf einmal weglassen. Als nicht umgesetzt bleibt nur stehen, was so weggelassen wurde; wer den Wunsch per Änderung zurücknimmt („ohne Display“), bekommt wieder volle Abdeckung.
 - Ein Raspberry Pi oder Arduino als Verbraucher („5 V für den Raspberry Pi“) ist kein Hindernis – gemeldet wird er nur, wenn er die Steuerung auf der Platine sein soll.
 - Sagt der Auftrag nicht, ob ein Mikrocontroller gebraucht wird, fragt der Assistent nach, statt still einen ESP32 einzusetzen.

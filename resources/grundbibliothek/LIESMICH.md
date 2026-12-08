@@ -2,7 +2,7 @@
 
 Diese Bibliothek liefert BoardLab im Installer mit, damit „Neue Platine entwerfen", die Bausteine, Prüfpunkte und
 Passermarken ohne weiteren Download funktionieren. Sie enthält nur die Teile, die BoardLab selbst verwendet:
-177 Symbole und 61 Footprints (die volle Bibliothek hat 22.933 Symbole und 15.471 Footprints).
+191 Symbole und 76 Footprints (die volle Bibliothek hat 22.933 Symbole und 15.471 Footprints).
 3D-Modelle sind nicht enthalten – die 3D-Ansicht zeigt dafür vereinfachte Gehäuse.
 
 Die Ordnerstruktur und der Suchindex (`index/symbols.json`, `index/footprints.json`) entsprechen der vollen

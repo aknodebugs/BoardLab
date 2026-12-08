@@ -6,6 +6,7 @@
 import type { Board, Vec2 } from '../model'
 import { ipc2221Current, ipc2221Width } from '../checks'
 import { rulesOf, type DesignRules } from '../rules'
+import { neckSegments } from '../drc'
 
 /** Reserve, unter der ein Stück als „knapp" gilt (trägt weniger als 1,25 × Netzstrom). */
 export const TIGHT = 1.25
@@ -26,6 +27,9 @@ export interface NetLoad {
   /** Vias, die einzeln weniger tragen als den Netzstrom (Indizes in board.vias) */
   weakVias: number[]; viaCap: number
   at?: Vec2
+  /** Das Netz hat eine Leistungsfläche (Pour.firm): Sie trägt den Strom, Leiterbahnen und Vias sind Abgriffe und werden hier
+   *  nicht bewertet. Ob die Fläche reicht, prüft design/powerStage.ts (powerPaths). */
+  area?: boolean
 }
 
 const clean = (n: string) => n.replace(/^\//, '')
@@ -65,15 +69,22 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
       minWidth: Infinity, minCap: Infinity, level: 'ok', weak: [], tight: [], weakLen: 0, weakVias: [], viaCap: Infinity
     })
   }
+  for (const p of board.pours ?? []) if (p.firm) { const n = out.get(p.net); if (n) n.area = true }
+  // Einschnürungen direkt am Pad (kurze schmale Stücke ab der Padmitte, wie sie Router und Editor an kleinen Pads anlegen):
+  // Breiter geht es am Pad oft nicht, und auf so kurzer Strecke führt das Pad die Wärme ab. Sie gelten als knapp, nicht
+  // als zu schmal – sonst zeigte „schmalste Stelle" auf den Hals am SOT-23-Pad statt auf das echte Nadelöhr.
+  const needOf = (t: Board['tracks'][number]) => { const n = out.get(t.net); return n && !n.area ? ipc2221Width(n.current, thick(board, t.layer), dT, isOuter(board, t.layer)) : 0 }
+  const necks = out.size ? neckSegments(board, rules.trackWidth, needOf) : new Set<number>()
   board.tracks.forEach((t, i) => {
-    const n = out.get(t.net); if (!n) return
+    const n = out.get(t.net); if (!n || n.area) return
     const cap = ipc2221Current(t.w, thick(board, t.layer), dT, isOuter(board, t.layer))
+    if (necks.has(i)) { if (cap < n.current * TIGHT) n.tight.push(i); return }
     if (cap < n.minCap) { n.minCap = cap; n.minWidth = t.w; n.at = { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 } }
     if (cap < n.current - 1e-9) { n.weak.push(i); n.weakLen += trackLen(t) }
     else if (cap < n.current * TIGHT) n.tight.push(i)
   })
   board.vias.forEach((v, i) => {
-    const n = out.get(v.net); if (!n) return
+    const n = out.get(v.net); if (!n || n.area) return
     const cap = viaCurrent(v.drill, dT)
     n.viaCap = Math.min(n.viaCap, cap)
     if (cap < n.current - 1e-9) n.weakVias.push(i)

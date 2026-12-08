@@ -14,7 +14,9 @@ const all = new Map(j.data.componentPageInfo.list.map(p => [p.componentCode, p])
 
 const blocks = [...BLOCKS, protectBlock(24, 1), vsenseBlock(5), pwrledBlock(), buttonBlock(), signalBlock(), preampBlock(), smaBlock(), inputBlock(24), inputBlock(12), busProtectBlock()]
 const codes = new Set<string>([...blocks.flatMap(b => b.parts.map(p => p.lcsc ?? '')), ...TVS_SMAJ.map(t => t[2]), ...R0603.map(r => r[1]),
-  'C17936', 'C17944', 'C15849', 'C15850', 'C14663', 'C19077408', 'C25819'].filter(Boolean))
+  'C17936', 'C17944', 'C15849', 'C15850', 'C14663', 'C19077408', 'C25819',
+  // Lastschalter aus loads.ts: Freilaufdioden SS34/SS54, Gate-Widerstand 22 Ω
+  'C8678', 'C22452', 'C23345'].filter(Boolean))
 const rows: string[] = [], missing: string[] = []
 for (const c of [...codes].sort((a, b) => +a.slice(1) - +b.slice(1))) {
   const p = all.get(c)

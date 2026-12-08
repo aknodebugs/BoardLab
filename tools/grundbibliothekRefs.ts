@@ -11,6 +11,8 @@ import { BLOCKS, type CircuitBlock } from '../src/core/schematic/blocks'
 import { connectorBlock, planDesign } from '../src/core/design/plan'
 import { busProtectBlock, buttonBlock, inputBlock, preampBlock, protectBlock, pwrledBlock, signalBlock, smaBlock, TVS_SMAJ, vsenseBlock } from '../src/core/design/extras'
 import { EXTRAS, FEATURES, normalizeRequirements, defaultRequirements, type Extra, type Feature, type PowerSource, type Requirements } from '../src/core/design/requirements'
+import { availableControllers } from '../src/core/design/controllers'
+import { highSideDesign, highsideBlock, lowsideBlock, TERMINALS } from '../src/core/design/loads'
 import { TP_SIZES, tpLibId } from '../src/core/edit/testpoints'
 import { FID_LIB_ID } from '../src/core/edit/fiducials'
 import { demoKicadPcb } from '../src/core/demo'
@@ -60,7 +62,7 @@ const PLACE_REFERENCE = [
 /** "Bibliothek:Name" in Anführungszeichen; Bibliotheksnamen der KiCad-Bibliotheken beginnen groß oder mit einer Ziffer, dazu „power". */
 const LIB_ID = /['"`]((?:[A-Z0-9][\w.-]*|power):[^\s'"`$]+)['"`]/g
 
-/** Anforderungen in vielen Kombinationen: jede Versorgung × mit/ohne Mikrocontroller × Funktionen und Ergänzungen. */
+/** Anforderungen in vielen Kombinationen: jede Versorgung × jeder baubare Mikrocontroller und ohne × Funktionen und Ergänzungen. */
 function requirementSweep(): Requirements[] {
   const powers: { source: PowerSource; vMin: number; vMax: number }[] = [
     { source: 'usb', vMin: 4.75, vMax: 5.25 }, { source: 'dc', vMin: 10.8, vMax: 13.2 }, { source: 'dc', vMin: 21.6, vMax: 26.4 },
@@ -69,7 +71,7 @@ function requirementSweep(): Requirements[] {
   const featureSets: Feature[][] = [[], ...FEATURES.map(f => [f]), [...FEATURES], ['can', 'load'], ['rs485', 'motor', 'led'], ['usb-serial', 'i2c']]
   const extraSets: Extra[][] = [[], ...EXTRAS.map(x => [x]), [...EXTRAS], ['signal', 'sma'], ['signal', 'preamp'], ['protect', 'vsense', 'pwrled', 'button', 'inputs']]
   const out: Requirements[] = []
-  for (const power of powers) for (const mcu of ['esp32s3', 'none'] as const) for (const features of featureSets) for (const extras of extraSets) {
+  for (const power of powers) for (const mcu of [...availableControllers().map(c => c.id), 'none']) for (const features of featureSets) for (const extras of extraSets) {
     for (const motor of features.includes('motor') ? [1, 2, 4] : [0]) {
       const base = defaultRequirements('Grundbibliothek')
       out.push(normalizeRequirements({
@@ -96,6 +98,13 @@ export function collectRefs(): Refs {
     const nets = Array.from({ length: n }, (_, i) => `N${i + 1}`)
     fromBlock(connectorBlock('t', 't', 'terminal', nets), `Schraubklemme ${n}-polig (plan.ts)`)
     fromBlock(connectorBlock('h', 'h', 'header', nets), `Stiftleiste ${n}-polig (plan.ts)`)
+    // Klemme für große Ströme (MKDS 3): Lastausgänge und Eingang über 13,5 A
+    fromBlock(connectorBlock('t', 't', 'terminal', nets, [], TERMINALS[TERMINALS.length - 1].amps), `Schraubklemme ${n}-polig für großen Strom (plan.ts)`)
+  }
+  // Lastschalter in allen Varianten: Low-Side mit/ohne Diode, High-Side mit Gate-Treiber (PWM), mit Pegelwandler, mit Z-Diode
+  for (const amps of [0.5, 2, 5]) for (const kind of ['inductive', 'resistive'] as const) {
+    fromBlock(lowsideBlock(Math.min(amps, 3), kind), 'Lastschalter Low-Side (loads.ts)')
+    for (const [v, pwm] of [[12, true], [12, false], [24, false]] as const) fromBlock(highsideBlock(highSideDesign(v * 0.9, v * 1.1, amps, pwm), amps, kind), 'Lastschalter High-Side (loads.ts)')
   }
   const volts = [...new Set([...TVS_SMAJ.map(t => t[0]), ...TVS_SMAJ.map(t => t[0] + 0.5)])].concat([3.3, 4.2, 40, 60])
   for (const v of volts) for (const a of [0.1, 0.5, 1, 2, 2.5, 4, 8]) fromBlock(protectBlock(v, a), 'Eingangsschutz (extras.ts)')

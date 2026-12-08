@@ -3,8 +3,11 @@
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { KICAD_SYM_DIR, fpPath, mergeExtends, parseKicadFootprint, parseKicadSymbols, type LibSymbol } from '../src/core/library/kicadLib'
-import { applyAnswer, coerceRequirements, coverage, coverageGaps, defaultRequirements, mergeMissing, openQuestions, parseRequirements, REQUIREMENTS_SCHEMA, validateRequirements, wantsSensor, type Requirements } from '../src/core/design/requirements'
-import { connectorBlock, decisionText, planDesign, SAFE_GPIO, type DesignPlan } from '../src/core/design/plan'
+import { applyAnswer, applyAnswerEx, blockQuestion, coerceRequirements, coverage, coverageGaps, defaultRequirements, LOAD_SWITCH, mergeMissing, openQuestions, parseRequirements, REQUIREMENTS_SCHEMA, validateRequirements, wantsSensor, type Requirements } from '../src/core/design/requirements'
+import { connectorBlock, decisionText, planDesign, SAFE_GPIO, vsenseDesign, type DesignPlan } from '../src/core/design/plan'
+import { flybackDiode, highSideDesign, highSideMaxAmps, loadKind, PFET, pfetRth, terminalFor } from '../src/core/design/loads'
+import { supplyRails } from '../src/core/design/supply'
+import { availableControllers, controllerById } from '../src/core/design/controllers'
 import { buildFromPlan, planFootprints, planSymbols } from '../src/core/design/build'
 import { buildNetlist, emptySchematic } from '../src/core/schematic/schematic'
 import { emptyBoard, syncToBoard } from '../src/core/schematic/toBoard'
@@ -199,6 +202,11 @@ if (!existsSync(join(lib, KICAD_SYM_DIR))) {
     ['ein Motor, 6 V', p1m.req],
     ['Motor extern 6 V, 24 V Eingang', p6m.req],
     ['Motor 12 V (Treiber weggelassen), 24 V Eingang', p12m.req],
+    // Arbeitspaket C: High-Side-Schalter in allen Varianten und Low-Side ohne Freilaufdiode
+    ['4 × High-Side mit Gate-Treiber (PWM, 6 A), 12 V', parseRequirements('ESP32 dimmt 4 LED-Stränge je 6 A per PWM, gemeinsame Masse, 12 V').req],
+    ['4 × High-Side mit Pegelwandler und Freilaufdiode (Ventile 2 A), 12 V', parseRequirements('ESP32 schaltet 4 Magnetventile 12 V je 2 A, Plus schalten').req],
+    ['2 × High-Side mit Z-Diode (Lampen 4 A), 24 V', parseRequirements('ESP32 schaltet 2 Lampen 24 V je 4 A, High-Side').req],
+    ['2 × Low-Side ohne Freilaufdiode (LED-Streifen 2 A), 12 V', parseRequirements('ESP32 dimmt 2 LED-Streifen 12 V je 2 A per PWM, Minus schalten').req],
     ['ohne Mikrocontroller, USB-Seriell', applyAnswer(parseRequirements('USB-Seriell-Adapter mit 2 LEDs, USB versorgt').req, 'mcu', 'Nein')],
     // Schaltungsfunde: Eingangsschutz ohne PTC (Klemme direkt auf VIN_RAW), Signaleingang mit Vorverstärker, Busschutz
     ['Eingangsschutz ohne PTC (3,3 A), 2 Motoren 8 V', { ...defaultRequirements('ptc'), name: 'PTC', power: { source: 'dc', vMin: 7.2, vMax: 8.8 }, features: ['motor'], counts: { led: 0, load: 0, motor: 2 }, motorVoltage: 8, extras: ['protect'] }],
@@ -431,11 +439,24 @@ console.log('Ehrlichkeit: fehlt im Baukasten, Versorgungsplatine, Abdeckung')
     ['Datenlogger mit SD-Karte, ESP32', 'SD-Karte'], ['ESP32 mit microSD-Slot', 'SD-Karte'], ['Logger mit TF-Karte', 'SD-Karte'],
     ['ESP32 mit Ethernet, 12 V', 'Ethernet/LAN'], ['Steuerung mit LAN-Anschluss (RJ45)', 'Ethernet/LAN'],
     ['Sensor mit Solarzelle und Akku', 'Solar'], ['Anzeige mit E-Paper-Display', 'E-Paper'], ['Namensschild mit E-Ink', 'E-Paper'],
-    ['STM32-Entwicklungsboard, USB-C', 'Anderer Mikrocontroller'], ['Shield für den Arduino Nano mit 2 Relais', 'Aufsteckplatine (Shield, HAT)'], ['Steuerung mit Arduino Nano und 2 Relais', 'Anderer Mikrocontroller'], ['ATtiny85 Blinker', 'Anderer Mikrocontroller'], ['RP2040 mit USB', 'Anderer Mikrocontroller'],
+    ['Shield für den Arduino Nano mit 2 Relais', 'Aufsteckplatine (Shield, HAT)'],
     ['Blinker mit NE555', 'Timer- und Logikschaltungen (NE555, Kippstufen, Logik-ICs)'], ['astabiler Multivibrator, 9 V', 'Timer- und Logikschaltungen (NE555, Kippstufen, Logik-ICs)'],
     ['Wechselblinker mit zwei Transistoren', 'Transistorstufen'], ['ESP32 mit LoRa, USB-C', 'LoRa'], ['Tracker mit GPS und Akku', 'GPS'], ['Türöffner mit RFID-Leser und Relais', 'RFID/NFC']
   ]
   for (const [t, want] of hit) ok(miss(t).includes(want), `fehlt im Baukasten erkannt: „${t}" → ${want} (${miss(t).join(', ') || '–'})`)
+  // Ein anderer Mikrocontroller ist kein „fehlt"-Satz mehr: Das Feld mcu trägt ihn (Katalog), die Prüfung hält den Plan an
+  // und nennt die echte Auswahl – so lässt sich die Sperre mit einer Antwort auflösen, statt für immer im Text zu stecken
+  for (const [t, id] of [['STM32-Entwicklungsboard, USB-C', 'stm32'], ['Steuerung mit Arduino Nano und 2 Relais', 'arduino'], ['ATtiny85 Blinker', 'attiny']] as const) {
+    const pr = parseRequirements(t), blk = planDesign(pr.req).blocking
+    ok(pr.req.mcu === id && pr.known.includes('mcu') && !pr.req.missing?.length && blk.some(b => b.startsWith('Mikrocontroller ') && /Verfügbar: ESP32-S3/.test(b)), `anderer Controller erkannt und ehrlich blockiert: „${t}" → ${pr.req.mcu} (${blk.map(b => b.slice(0, 40)).join(' | ') || '–'})`)
+    ok(openQuestions(pr.req, pr.known).some(q => q.field === 'mcuAlt' && q.options.includes('ESP32-S3 stattdessen') && q.options.includes('Ohne Mikrocontroller')), `… mit Rückfrage und echten Alternativen: „${t}"`)
+  }
+  // Arbeitspaket B: Diese Controller gibt es jetzt als Baustein – erkannt, ohne Controller-Sperre und ohne Ersatzfrage
+  for (const [t, id] of [['RP2040 mit USB', 'pico'], ['Dimmer mit ESP8266, 12 V', 'esp8266'], ['Wetterstation mit ESP-12F und I2C', 'esp8266'], ['Sensor mit ESP32-C3, USB-C', 'esp32c3'], ['Platine mit ESP32-WROOM-32E und 4 Tastern, USB-C', 'esp32wroom32'], ['Pico W mit 2 LEDs, USB', 'picow'], ['Steuerung mit ATmega328P und 2 Relais, 12 V', 'atmega328']] as const) {
+    const pr = parseRequirements(t), pl = planDesign(pr.req)
+    ok(pr.req.mcu === id && pr.known.includes('mcu') && !pr.req.missing?.length && !pl.blocking.some(b => b.startsWith('Mikrocontroller ')) && pl.blocks.some(b => b.block.id === id), `Controller aus dem Katalog baubar: „${t}" → ${pr.req.mcu} (${pl.blocking.map(b => b.slice(0, 40)).join(' | ') || 'keine Sperre'})`)
+    ok(!openQuestions(pr.req, pr.known).some(q => q.field === 'mcuAlt'), `… ohne Ersatzfrage: „${t}"`)
+  }
   ok(miss('Anzeige mit E-Paper-Display').join() === 'E-Paper', 'E-Paper-Display: ein Eintrag, nicht zusätzlich „Display"')
   const clean = ['ESP32 Logger ohne SD-Karte, USB-C', 'ESP32 mit CAN, kein Display, 12 V', 'kein STM32, sondern ESP32 mit 2 LEDs', 'ESP32 mit WLAN und 2 Relais, 12 V', 'Ethernet brauche ich nicht, WLAN reicht, ESP32',
     'ESP32 mit 555 mA Laststrom am Relais, 12 V', 'Relais über den ESP32 schalten, Planung für 2 Kanäle', 'ESP32 Steuerung mit CAN und 2 Relais, 24 V Versorgung', 'Wetterstation mit BME280 per I2C, WLAN, LiPo', 'ohne GPS und ohne LoRa, nur WLAN, ESP32']
@@ -607,9 +628,250 @@ console.log('Ehrlichkeit: fehlt im Baukasten, Versorgungsplatine, Abdeckung')
   const rp = flow('Spannungsregler 12 V auf 5 V für Raspberry Pi')
   ok(rp.plan.blocking.length === 0 && rp.ids.join() === 'pwr_in,revpol_z,buck5v,j_out' && rp.cov.complete, `5 V für den Raspberry Pi: baubar (${rp.ids.join(', ')})`)
   ok(!P('Relaisplatine für Arduino Uno, 12 V').known.includes('mcu'), 'Zielgerät „für Arduino" entscheidet den Mikrocontroller nicht (wird gefragt)')
-  ok(lbl('Platine mit Raspberry Pi Pico und 2 LEDs') === 'Anderer Mikrocontroller' && lbl('Programmieradapter für ATmega328') === 'Anderer Mikrocontroller' && lbl('Platine mit Raspberry Pi und 2 Relais') === 'Raspberry Pi' && lbl('HAT für den Raspberry Pi mit 2 Relais') === 'Aufsteckplatine (Shield, HAT)',
-    `Gegenprobe: Controller auf der Platine, Baustein als Ziel, Raspberry Pi als Steuerung und Aufsteckplatine halten an (${[lbl('Platine mit Raspberry Pi Pico und 2 LEDs'), lbl('Programmieradapter für ATmega328'), lbl('Platine mit Raspberry Pi und 2 Relais'), lbl('HAT für den Raspberry Pi mit 2 Relais')].join(' / ')})`)
+  // der Controller auf der Platine steht jetzt im Feld mcu (Katalog) und hält über die Prüfung an, nicht mehr als „fehlt"-Satz
+  const mcuOf = (t: string) => P(t).req.mcu
+  ok(mcuOf('Platine mit Raspberry Pi Pico und 2 LEDs') === 'pico' && mcuOf('Programmieradapter für ATmega328') === 'atmega328' && mcuOf('Platine mit STM32 und 2 LEDs') === 'stm32' && lbl('Platine mit Raspberry Pi und 2 Relais') === 'Raspberry Pi' && lbl('HAT für den Raspberry Pi mit 2 Relais') === 'Aufsteckplatine (Shield, HAT)'
+    && !planDesign(P('Platine mit Raspberry Pi Pico und 2 LEDs').req).blocking.some(b => b.startsWith('Mikrocontroller ')) && planDesign(P('Platine mit STM32 und 2 LEDs').req).blocking.some(b => b.startsWith('Mikrocontroller ')),
+    `Gegenprobe: Controller auf der Platine steht im Feld mcu (Pico baubar, STM32 hält an), Raspberry Pi als Steuerung und Aufsteckplatine halten an (${[mcuOf('Platine mit Raspberry Pi Pico und 2 LEDs'), mcuOf('Programmieradapter für ATmega328'), lbl('Platine mit Raspberry Pi und 2 Relais'), lbl('HAT für den Raspberry Pi mit 2 Relais')].join(' / ')})`)
   ok(!P('Die Platine hat für jeden Kanal ein Relais, ESP32, 12 V').req.missing, 'Gegenprobe: „hat für" als Verb ist keine Aufsteckplatine')
+}
+
+console.log('Dimmer, Schaltseite, PWM, Controller-Wahl und eigene Antworten')
+{
+  // Seit Arbeitspaket C gibt es den High-Side-Schalter (LOAD_SWITCH.high = true). Die Abläufe „Schaltseite/Strom nicht baubar →
+  // Rückfrage, Wunsch bleibt vermerkt" gelten weiter für einen Baukasten ohne diesen Baustein und werden hier mit
+  // ausgeschaltetem Schalter geprüft; was der Dimmer-Auftrag jetzt wirklich ergibt, steht im Abschnitt darunter.
+  LOAD_SWITCH.high = false
+  const P = (t: string) => parseRequirements(t)
+  // Rückmeldung des Nutzers: Der Auftrag wird vollständig verstanden – Controller, 4 Kanäle, 6 A, Plus schalten, PWM, 12 V DC
+  const T = 'pwm dimmer per esp8266, 4 unabhängige kanäle, max 6A pro strang. eine gemeinsame masse, 12V dc'
+  const d = P(T)
+  ok(d.req.mcu === 'esp8266' && d.req.features.join() === 'load' && d.req.counts.load === 4 && d.req.loadCurrent === 6 && d.req.switchSide === 'high' && d.req.pwm === true
+    && d.req.power.source === 'dc' && d.req.power.vMin === 10.8 && d.req.power.vMax === 13.2 && !d.req.missing,
+    `Dimmer-Auftrag ganz verstanden (${d.req.mcu}, ${d.req.counts.load} × ${d.req.loadCurrent} A, ${d.req.switchSide}, pwm ${d.req.pwm}, ${d.req.power.vMin}–${d.req.power.vMax} V)`)
+  ok(['mcu', 'counts.load', 'loadCurrent', 'switchSide', 'pwm', 'power'].every(k => d.known.includes(k)), 'alle Angaben gelten als bekannt – die Stromfrage „bis 3 A" kommt nicht mehr')
+  const dq = openQuestions(d.req, d.known)
+  // seit Arbeitspaket B gibt es den ESP8266 als Baustein: Es bleiben nur die beiden Sperren zur Last
+  ok(dq.map(q => q.field).join() === 'switchSideAlt' && !dq.some(q => q.field === 'loadCurrent'), `Rückfragen nur zu dem, was nicht baubar ist (${dq.map(q => q.field).join(', ')})`)
+  const dblk = planDesign(d.req).blocking
+  ok(dblk.length === 2 && !dblk.some(b => b.startsWith('Mikrocontroller ')) && dblk.some(b => b.startsWith('Laststrom 6 A')) && dblk.some(b => b.startsWith('Plus schalten')), `ehrlich blockiert: 6 A, High-Side – der ESP8266 selbst ist baubar (${dblk.map(b => b.slice(0, 24)).join(' | ')})`)
+  // derselbe Auftrag mit einem Controller, den es weiterhin nicht gibt: drei Sperren, Ersatzfrage mit der echten Auswahl
+  const ds = P(T.replace('esp8266', 'stm32'))
+  const sq = openQuestions(ds.req, ds.known), sblk = planDesign(ds.req).blocking
+  ok(ds.req.mcu === 'stm32' && sq.map(q => q.field).join() === 'mcuAlt,switchSideAlt' && sblk.length === 3 && sblk.some(b => b.startsWith('Mikrocontroller STM32') && /Verfügbar: ESP32-S3, .*ESP8266.*ATmega328P/.test(b)),
+    `nicht baubarer Controller (STM32): ehrlich blockiert, Auswahl nennt die echten Bausteine (${sblk.map(b => b.slice(0, 24)).join(' | ')})`)
+  ok(sq.find(q => q.field === 'mcuAlt')!.options.includes('ESP8266 stattdessen') && sq.find(q => q.field === 'mcuAlt')!.options.includes('ATmega328P stattdessen'), 'Ersatzfrage bietet alle baubaren Controller an')
+  ok(!dblk.some(b => /STM32|ATmega|RP2040/.test(b)), 'Sperrsätze nennen keine Controller, die es nicht gibt, als wären sie eine Auswahl')
+
+  // weitere Formulierungen: [Text, Lasten, Strom, Schaltseite, PWM]
+  const cases: [string, number, number | undefined, 'low' | 'high' | undefined, boolean][] = [
+    ['4-Kanal-Dimmer für LED-Streifen, je 2 A, 24 V Netzteil, ESP32', 4, 2, undefined, true],
+    ['LED-Dimmer mit 3 Strängen je 1,5 A, 12 V, WLAN', 3, 1.5, undefined, true],
+    ['Dimmer für 2 LED-Stränge bis 2 A, gemeinsames Plus, 24 V', 2, 2, 'low', true],
+    ['ESP32 schaltet 4 Ventile high-side mit P-Kanal-MOSFET, 24 V, je 0,5 A', 4, 0.5, 'high', false],
+    ['6 PWM-Ausgänge je 500 mA für LED-Leisten, 12 V, ESP32', 6, 0.5, undefined, true],
+    ['Lüftersteuerung mit PWM, 2 Lüfter 12 V je 0,3 A, ESP32', 2, 0.3, undefined, true],
+    ['ESP32, 3 Lasten, Plus geschaltet, max. 1 A pro Kanal, 12 V', 3, 1, 'high', false],
+    ['RGB-Controller ESP32 3 Kanäle low-side N-Kanal je 2A 12V', 3, 2, 'low', false],
+    ['Dimmer mit Wemos D1 mini, 2 Kanäle, 5 A pro Kanal, 12 V DC', 2, 5, undefined, true],
+    ['ESP32 mit 2 Relais, 24 V', 2, 0.2, undefined, false],
+    ['ESP32 mit 3 Status-LEDs und LED-Dimmer 2 Kanäle je 1 A, 12 V', 2, 1, undefined, true]
+  ]
+  for (const [t, n, a, side, pwm] of cases) {
+    const r = P(t).req
+    ok(r.counts.load === n && r.loadCurrent === a && r.switchSide === side && !!r.pwm === pwm, `„${t}" → ${r.counts.load} Lasten, ${r.loadCurrent ?? '–'} A, ${r.switchSide ?? 'ohne Angabe'}, PWM ${!!r.pwm}`)
+  }
+  ok(P('LED-Dimmer mit 3 Strängen je 1,5 A, 12 V, WLAN').req.counts.led === 0 && P('ESP32 mit 3 Status-LEDs und LED-Dimmer 2 Kanäle je 1 A, 12 V').req.counts.led === 3, '„LED-Dimmer"/„LED-Stränge" sind keine Status-LEDs; echte Status-LEDs daneben zählen')
+  ok(!P('ESP32 mit CAN und 2 LEDs, 24 V').req.pwm && P('ESP32 mit CAN und 2 LEDs, 24 V').req.switchSide === undefined && !P('Motorsteuerung 2 DC-Motoren 6 V mit PWM, ESP32').req.features.includes('load'), 'Gegenprobe: ohne Last weder Schaltseite noch PWM-Lastausgang')
+  ok(P('kein STM32, lieber ESP32, 2 LEDs, USB').req.mcu === 'esp32s3' && P('ESP32-S3 mit 2 LEDs, USB').req.mcu === 'esp32s3' && P('Platine mit ESP32-WROOM-32E und 4 Tastern, USB-C').req.mcu === 'esp32wroom32' && P('ESP32 mit UART zum Arduino Nano, USB-C').req.mcu === 'esp32s3',
+    'Controller: Verneintes und Zielgeräte zählen nicht, „ESP32" allgemein bleibt die Vorgabe, WROOM-32E ist ein eigener Controller')
+
+  // Antworten: Controller wählbar, eigene Antwort wird gelesen, Unverständliches ehrlich gemeldet
+  const a1 = applyAnswerEx(ds.req, 'mcuAlt', 'ESP32-S3 stattdessen')
+  ok(a1.understood && a1.req.mcu === 'esp32s3' && a1.req.mcuWish === 'stm32', 'Ersatzfrage: „ESP32-S3 stattdessen" übernommen, der Wunsch STM32 bleibt vermerkt')
+  const a2 = applyAnswerEx(ds.req, 'mcuAlt', 'STM32')
+  ok(!a2.understood && a2.req.mcu === 'stm32' && /STM32 gibt es im Baukasten noch nicht.*ESP32-S3/.test(a2.note ?? ''), `eigene Antwort „STM32": nicht still ersetzt, ehrlich gemeldet (${a2.note})`)
+  const a2b = applyAnswerEx(ds.req, 'mcuAlt', 'ESP8266'), a2c = applyAnswerEx(ds.req, 'mcuAlt', 'Raspberry Pi Pico W stattdessen')
+  ok(a2b.understood && a2b.req.mcu === 'esp8266' && a2b.req.mcuWish === 'stm32' && a2c.understood && a2c.req.mcu === 'picow', 'eigene Antwort „ESP8266" und die Auswahl „Raspberry Pi Pico W stattdessen" werden übernommen')
+  const a3 = applyAnswerEx(ds.req, 'mcuAlt', 'Ohne Mikrocontroller')
+  ok(a3.understood && a3.req.mcu === 'none' && a3.req.mcuWish === 'stm32', '„Ohne Mikrocontroller" übernommen')
+  const a4 = applyAnswerEx(ds.req, 'mcuAlt', 'nimm halt irgendwas')
+  ok(!a4.understood && a4.req.mcu === 'stm32' && /kenne ich nicht als Mikrocontroller/.test(a4.note ?? ''), 'unverständliche Antwort: nichts geändert, mit Begründung')
+  const noMcu = P('Platine mit 2 Relais, 24 V')
+  const a5 = applyAnswerEx(noMcu.req, 'mcu', 'stm32')
+  ok(a5.understood && a5.req.mcu === 'stm32' && /noch nicht/.test(a5.note ?? '') && openQuestions(a5.req, [...noMcu.known, 'mcu']).some(q => q.field === 'mcuAlt'), 'Frage nach dem Mikrocontroller, eigene Antwort „stm32": übernommen als Wunsch, danach Ersatzfrage statt stillem ESP32-S3')
+  const a6 = applyAnswerEx(noMcu.req, 'mcu', 'esp8266')
+  ok(a6.understood && a6.req.mcu === 'esp8266' && !a6.note && !openQuestions(a6.req, [...noMcu.known, 'mcu']).some(q => q.field === 'mcuAlt'), 'eigene Antwort „esp8266": baubar, ohne Ersatzfrage')
+  ok(applyAnswerEx(noMcu.req, 'mcu', 'Ja, ESP32-S3').req.mcu === 'esp32s3' && applyAnswerEx(noMcu.req, 'mcu', 'kein ESP8266, nimm den ESP32-S3').req.mcu === 'esp32s3' && applyAnswerEx(noMcu.req, 'mcu', 'Nein').req.mcu === 'none', 'Mikrocontroller: Ja / verneinter anderer / Nein')
+  const s1 = applyAnswerEx(d.req, 'switchSideAlt', 'Ja, Minus schalten (Low-Side)'), s2 = applyAnswerEx(d.req, 'switchSideAlt', 'Nein, es muss Plus sein (nicht baubar)'), s3 = applyAnswerEx(d.req, 'switchSideAlt', 'N-Channel MOSFET (DPAK)')
+  ok(s1.understood && s1.req.switchSide === 'low' && s1.req.switchWish === 'high' && s2.understood && s2.req.switchSide === 'high' && s3.understood && s3.req.switchSide === 'low', 'Schaltseite: Ja → Low-Side (Wunsch bleibt vermerkt), Nein → bleibt Plus, eigene Antwort „N-Channel MOSFET" → Low-Side')
+  const c1 = applyAnswerEx(d.req, 'loadCurrent', 'bis 3 A'), c2 = applyAnswerEx(d.req, 'loadCurrent', 'weiß nicht')
+  ok(c1.understood && c1.req.loadCurrent === 3 && c1.req.loadCurrentWish === 6 && !c2.understood && c2.req.loadCurrent === 6, 'Strom: „bis 3 A" übernommen (6 A bleiben als Wunsch vermerkt), „weiß nicht" ändert nichts')
+  // alles entschieden: baubar, und die Abdeckung sagt ehrlich, was vom Wunsch nicht umgesetzt ist
+  let r = ds.req
+  for (const [f, a] of [['mcuAlt', 'ESP32-S3 stattdessen'], ['switchSideAlt', 'Ja, Minus schalten (Low-Side)'], ['loadCurrent', 'bis 3 A']] as const) r = applyAnswerEx(r, f, a).req
+  const pl = planDesign(r), cov = coverage(r, pl.blocks.map(b => b.block.id))
+  ok(pl.blocking.length === 0 && pl.blocks.filter(b => b.block.id === 'lowside').length === 4 && !cov.complete && cov.open.some(o => /STM32.*ersetzt durch ESP32-S3/.test(o)) && cov.open.some(o => /High-Side/.test(o)) && cov.open.some(o => /^6 A je Lastausgang/.test(o)),
+    `nach drei Entscheidungen baubar; Abdeckung nennt die ersetzten Wünsche (${cov.text})`)
+  // der Auftrag des Nutzers mit dem ESP8266: nach zwei Entscheidungen baubar, die vier PWM-Ausgänge liegen auf PWM-fähigen Pins
+  let r8 = d.req
+  for (const [f, a] of [['switchSideAlt', 'Ja, Minus schalten (Low-Side)'], ['loadCurrent', 'bis 3 A']] as const) r8 = applyAnswerEx(r8, f, a).req
+  const p8 = planDesign(r8), c8 = coverage(r8, p8.blocks.map(b => b.block.id)), g8 = p8.decisions.find(x => x.topic === 'GPIO-Belegung')?.choice ?? ''
+  ok(p8.blocking.length === 0 && p8.blocks.some(b => b.block.id === 'esp8266') && p8.blocks.filter(b => b.block.id === 'lowside').length === 4 && !c8.open.some(o => /ersetzt durch/.test(o)) && g8 === 'LOAD1 → GPIO4, LOAD2 → GPIO5, LOAD3 → GPIO12, LOAD4 → GPIO13',
+    `Dimmer mit dem gewünschten ESP8266 baubar, kein Ersatz-Controller (${g8})`)
+  ok(validateRequirements(r).some(w => w.startsWith('PWM-Dimmen')), 'PWM: Hinweis, dass Schaltverluste nicht nachgerechnet sind')
+  // Rückfrage zur Sperre mit echten Alternativen
+  const bq = sblk.map(b => blockQuestion(ds.req, b))
+  ok(bq.every(q => !!q) && bq.map(q => q!.field).sort().join() === 'loadCurrent,mcuAlt,switchSideAlt' && bq.find(q => q!.field === 'loadCurrent')!.options[0] === 'bis 3 A', 'jede der drei Sperren hat eine Rückfrage mit Antworten, die wirklich baubar sind')
+  ok(dblk.map(b => blockQuestion(d.req, b)?.field).sort().join() === 'loadCurrent,switchSideAlt', 'ESP8266-Auftrag: zwei Sperren, zwei Rückfragen')
+  // Modell-JSON: Controller-Kennung aus dem Katalog, Schaltseite und PWM bleiben erhalten
+  const co = coerceRequirements({ mcu: 'ESP-12F', switchSide: 'high', pwm: true, features: ['load'], counts: { led: 0, load: 2, motor: 0 } }, defaultRequirements('x'))
+  ok(co.mcu === 'esp8266' && co.switchSide === 'high' && co.pwm === true && coerceRequirements({ mcu: 'esp32' }, defaultRequirements('x')).mcu === 'esp32s3' && coerceRequirements({ mcu: 'quatsch' }, defaultRequirements('x')).mcu === 'esp32s3', 'coerce: „ESP-12F" → esp8266, „esp32" → Vorgabe, Unbekanntes → Vorgabe')
+  const en = (REQUIREMENTS_SCHEMA as { properties: { mcu: { enum: string[] } } }).properties.mcu.enum
+  ok(en.includes('esp32s3') && en.includes('esp8266') && en.includes('none'), 'Schema: mcu ist eine Kennung aus dem Katalog')
+  // alte Projekte/Anforderungen ('esp32s3' | 'none') bleiben gültig
+  ok(planDesign({ ...defaultRequirements('alt'), mcu: 'esp32s3' }).blocking.length === 0 && planDesign({ ...defaultRequirements('alt'), mcu: 'none', rails: [5], power: { source: 'dc', vMin: 10.8, vMax: 13.2 } }).blocking.length === 0, 'bisherige Werte esp32s3/none planen wie zuvor')
+  // Schaltseite wird gefragt, sobald es beide Bausteine gibt (Schalter LOAD_SWITCH.high – hier nur die Frage geprüft)
+  LOAD_SWITCH.high = true
+  const both = P('ESP32 mit 2 Ventilen je 1 A, 24 V')
+  ok(openQuestions(both.req, both.known).some(q => q.field === 'switchSide' && q.options.length === 2) && !openQuestions(d.req, d.known).some(q => q.field === 'switchSideAlt'), 'mit High-Side-Baustein: Schaltseite wird gefragt, wenn der Auftrag sie nicht nennt; ein genannter Wunsch wird nicht mehr in Frage gestellt')
+}
+
+// ---------- Arbeitspaket C: High-Side/PWM-Lastausgang, Versorgungsbaum, Spannungsteiler, Wechselspannung ----------
+console.log('High-Side-Lastausgang, Versorgungsbaum, Spannungsteiler, Wechselspannung')
+{
+  LOAD_SWITCH.high = true
+  const P = (t: string) => parseRequirements(t)
+  // der Auftrag des Nutzers: ohne Rückfrage und ohne Sperre baubar – ESP8266, 4 × High-Side mit PWM, 6 A je Ausgang
+  const d = P('pwm dimmer per esp8266, 4 unabhängige kanäle, max 6A pro strang. eine gemeinsame masse, 12V dc')
+  const dp = planDesign(d.req), dl = dp.decisions.find(x => x.topic === 'Lastausgänge')!
+  ok(openQuestions(d.req, d.known).length === 0 && dp.blocking.length === 0 && dp.blocks.filter(b => b.block.id === 'highside').length === 4 && has(dp, 'esp8266') && !has(dp, 'lowside'),
+    `Dimmer-Auftrag: keine Rückfrage, keine Sperre, 4 High-Side-Schalter am ESP8266 (${dp.blocking.join(' | ') || 'baubar'})`)
+  ok(coverage(d.req, dp.blocks.map(b => b.block.id)).complete, 'Dimmer-Auftrag ganz abgedeckt (kein ersetzter Wunsch)')
+  // Auslegung nachgerechnet: 6² A² × 8,1 mΩ × 1,5 = 0,437 W Leitverlust; Erwärmung = Verlust × Wärmewiderstand für die Kühlfläche des Layouts
+  // (rund 1,5 cm² → 75 K/W angenommen statt 50 K/W auf 6,5 cm² – das Layout legt keine 6,5 cm² an)
+  const hd = highSideDesign(10.8, 13.2, 6, true)
+  ok(hd.kind === 'driver' && Math.abs(hd.rds - 0.0081) < 1e-9 && Math.abs(hd.pCond - 36 * 0.0081 * 1.5) < 1e-9 && Math.abs(hd.dT - hd.pTot * pfetRth()) < 1e-9 && pfetRth() === 75 && pfetRth(6.45) === PFET.rthJA && pfetRth(0.3) === 80 && hd.pSw > 0 && hd.pSw < hd.pCond && hd.dT < 40 && hd.fMax >= 1000 && !hd.problems.length,
+    `6 A an 12 V mit PWM: RDS(on) 8,1 mΩ, ${hd.pCond.toFixed(3)} W Leit- + ${hd.pSw.toFixed(3)} W Schaltverlust, ${hd.dT.toFixed(1)} K, PWM bis ${hd.fMax} Hz`)
+  ok(/SUD50P04-08/.test(dl.choice) && /MCP1415/.test(dl.choice) && /Freilaufdiode SS54 \(wegen PWM/.test(dl.choice) && /Pufferkondensator 220µF\/25V an VIN_RAW/.test(dl.choice) && /75 K\/W \(Annahme/.test(dl.why) && /8,1 mΩ/.test(dl.why) && /= 0,44 W Leitverlust/.test(dl.why) && /Schaltverlust bei 1000 Hz/.test(dl.why) && /K über die Umgebung/.test(dl.why) && /Hz sinnvoll/.test(dl.why) && /ESP8266/.test(dl.why),
+    'Entscheidung „Lastausgänge" nennt MOSFET, Treiber, Freilaufdiode und Pufferkondensator (PWM), RDS(on), Verlustleistung, Erwärmung, PWM-Grenze und den PWM-Hinweis des Controllers')
+  // PWM: Pufferkondensator an der Lastversorgung; ehrlich, dass er vor dem Verpolschutz sitzt und ein Richtwert ist;
+  // die Versorgungs-Entscheidung sagt, dass der Verpolschutz hier nur die Logik schützt
+  const capB = dp.blocks.find(b => b.block.id === 'loadcap'), supD = dp.decisions.find(x => x.topic === 'Versorgung')!
+  ok(!!capB && capB.rename.V_LOAD === 'VIN_RAW' && capB.block.parts[0].value === '220µF/25V' && dl.risks.some(t => /Pufferkondensator/.test(t) && /Richtwert/.test(t) && /vor dem Verpolschutz/.test(t) && /keine geprüfte LCSC-Nummer/.test(t))
+    && /schützt hier nur die Logik/.test(supD.choice) && supD.risks.some(t => /vor dem Verpolschutz/.test(t)),
+    'Pufferkondensator 220 µF/25 V an VIN_RAW (Richtwert, vor dem Verpolschutz – ehrlich benannt); Versorgung: Verpolschutz schützt nur die Logik')
+  ok(dl.risks.some(t => /keine geprüfte LCSC-Nummer/.test(t) && /nicht gegen das Datenblatt geprüft/.test(t)) && dl.risks.some(t => /vor dem Verpolschutz/.test(t)) && dp.warnings.some(t => /vor dem Verpolschutz/.test(t)) && dp.warnings.some(t => /^Große Ströme: VIN_RAW bis 24,5 A/.test(t)),
+    'ehrlich: fehlende LCSC-Nummern, ungeprüfte Treiberwerte, Lasten vor dem Verpolschutz, 24,5 A brauchen Kupferflächen')
+  const hb = dp.blocks.find(b => b.block.id === 'highside')!
+  ok(hb.block.parts.some(p => p.key === 'Q' && p.value === 'SUD50P04-08' && /TO-252/.test(p.footprint)) && hb.block.parts.some(p => p.key === 'U' && p.value === 'MCP1415') && hb.block.parts.some(p => p.key === 'D' && p.value === 'SS54')
+    && hb.rename.V_LOAD === 'VIN_RAW' && hb.rename.V_DRV === 'VIN' && hb.rename.LOAD_P === 'LOAD1_P',
+    'Baustein: P-MOSFET im TO-252 mit Gate-Treiber, Freilaufdiode auch bei LED-Last (PWM: Abschaltspitze der Zuleitung); Last vor, Treiber hinter dem Verpolschutz')
+  ok(dp.netCurrents.VIN_RAW === 24.5 && dp.netCurrents.VIN === 0.5 && dp.netCurrents.LOAD1_P === 6 && dp.netCurrents.GND === 24.5, `Strombilanz: 4 × 6 A + Logik am Eingang, nur die Logik hinter dem Verpolschutz (${JSON.stringify(dp.netCurrents)})`)
+  const jin = dp.blocks.find(b => b.block.id === 'pwr_in')!.block, jl = dp.blocks.find(b => b.block.id === 'j_load1')!.block
+  ok(/MKDS-3-4-5\.08/.test(jin.parts[0].footprint) && jin.nets.find(n => n.name === 'GND')!.pins.length === 2 && /MKDS-1,5-2-5\.08/.test(jl.parts[0].footprint) && jl.nets.map(n => n.name).join() === 'LOAD1_P,GND',
+    'Klemmen nach Strom: Eingang 24,5 A über MKDS 3 mit doppeltem Plus und doppelter Masse, Last 6 A über MKDS 1,5 (geschaltetes Plus / Masse)')
+  ok(terminalFor(6).series === 'MKDS-1,5' && terminalFor(13.5).series === 'MKDS-1,5' && terminalFor(14).series === 'MKDS-3' && terminalFor(30).series === 'MKDS-3', 'terminalFor: bis 13,5 A MKDS 1,5, darüber MKDS 3')
+  ok(dp.gpio.filter(g => /^LOAD\d$/.test(g.signal)).length === 4, 'vier PWM-Signale auf Pins des ESP8266 gelegt')
+  // Versorgungsbaum: Quelle → Schienen → Verbraucher, mit Bereich, Strom und Herkunft
+  const tree = dp.supply, rails = supplyRails(tree)
+  ok(/Schraubklemme: 10,8–13,2 V Gleichspannung \(Nennwert 12 V\)/.test(tree.source) && /Angenommen ist Gleichspannung/.test(tree.source) && rails.map(r => r.net).join() === 'VIN_RAW,VIN,+3V3'
+    && rails[0].amps === 24.5 && /Verpolschutz/.test(rails[1].from) && /AP63203 aus VIN/.test(rails[2].from) && rails[2].vMin === 3.3 && rails[2].users.some(u => /ESP8266/.test(u)) && tree.lines.length === 4,
+    `Versorgungsbaum: ${tree.lines.slice(1).map(l => l.trim().split(' – ')[0]).join(' → ')}`)
+  const tu = planDesign(P('USB-C betriebene LED-Anzeige mit ESP32 und I2C Sensor').req).supply
+  ok(/^USB: 5 V Gleichspannung/.test(tu.source) && supplyRails(tu).some(r => r.net === 'VBUS') && supplyRails(tu).some(r => r.net === '+3V3' && /aus (VBUS|\+5V)/.test(r.from)), 'Versorgungsbaum bei USB: VBUS → 3,3 V')
+  // High-Side ohne PWM: NPN-Pegelwandler; induktive Last bekommt die Freilaufdiode nach Strom; über 16 V mit Z-Diode
+  const v = planDesign(P('ESP32 schaltet 4 Magnetventile 12 V je 2 A, Plus schalten').req), vb = v.blocks.find(b => b.block.id === 'highside')!.block
+  ok(v.blocking.length === 0 && vb.parts.some(p => p.key === 'T' && p.value === 'MMBT3904') && !vb.parts.some(p => p.key === 'U') && vb.parts.some(p => p.key === 'D' && p.value === 'SS34' && p.lcsc === 'C8678'),
+    'Ventile (induktiv, 2 A) am Plus geschaltet: NPN-Pegelwandler, Freilaufdiode SS34')
+  const l24 = planDesign(P('ESP32 schaltet 2 Lampen 24 V je 4 A, High-Side').req), lb = l24.blocks.find(b => b.block.id === 'highside')!.block
+  ok(l24.blocking.length === 0 && lb.parts.some(p => p.key === 'DZ' && p.value === 'BZT52C10') && lb.parts.some(p => p.key === 'R4' && /1206/.test(p.footprint)) && !lb.parts.some(p => p.key === 'D'),
+    '24 V, Lampen: Z-Diode 10 V am Gate (UGS ±20 V), Vorwiderstand 1206, keine Freilaufdiode')
+  // PWM am High-Side-Schalter über 16 V: ehrlich gesperrt (Gate-Treiber bis 18 V), mit Begründung
+  const p24 = planDesign(P('ESP32 dimmt 2 LED-Streifen 24 V je 2 A per PWM, gemeinsame Masse').req)
+  ok(p24.blocking.some(b => /^Plus schalten \(High-Side\): PWM am High-Side-Schalter geht nur bis 16 V/.test(b)), `PWM + High-Side an 24 V: gesperrt mit Grund (${p24.blocking.map(b => b.slice(0, 60)).join(' | ')})`)
+  // Grenzen aus der Erwärmung gerechnet, nicht geschätzt
+  const m12 = highSideMaxAmps(10.8, 13.2, false), m12p = highSideMaxAmps(10.8, 13.2, true)
+  ok(m12 >= 6 && m12 <= 8 && m12p >= 6 && m12p <= m12 && highSideDesign(10.8, 13.2, m12 + 0.5, false).dT > 40 && highSideMaxAmps(3, 4.2, false) === 0, `Grenzstrom High-Side an 12 V: ${m12} A, mit PWM ${m12p} A (40 K Erwärmung); an 3–4,2 V gar nicht`)
+  const big = planDesign({ ...d.req, loadCurrent: 12 })
+  ok(big.blocking.some(b => /^Laststrom 12 A je Ausgang/.test(b) && /höchstens/.test(b)), '12 A je Ausgang: gesperrt mit dem gerechneten Höchstwert')
+  // Low-Side: Freilaufdiode nur bei induktiver oder unbekannter Last
+  ok(loadKind('4 LED-Streifen dimmen') === 'resistive' && loadKind('2 Relais und LED-Streifen') === 'inductive' && loadKind('3 Lastausgänge') === 'unknown' && loadKind('Pumpe 12 V') === 'inductive', 'Lastart aus dem Text: LED ohmsch, Relais/Pumpe induktiv, sonst unbekannt')
+  ok(flybackDiode(0.5).type === 'SS14' && flybackDiode(2).type === 'SS34' && flybackDiode(4).type === 'SS54', 'Freilaufdiode nach Strom: SS14 bis 1 A, SS34 bis 3 A, SS54 darüber')
+  const led = planDesign(P('ESP32 dimmt 2 LED-Streifen 12 V je 1 A per PWM, Minus schalten').req), rel = planDesign(P('ESP32 mit 2 Relais, 24 V').req)
+  const ledOn = planDesign(P('ESP32 schaltet 2 LED-Streifen 12 V je 1 A, Minus schalten').req)
+  ok(ledOn.blocks.filter(b => b.block.id === 'lowside').length === 2 && ledOn.blocks.filter(b => b.block.id === 'lowside').every(b => !b.block.parts.some(p => p.key === 'D')) && !ledOn.blocks.some(b => b.block.id === 'loadcap')
+    && rel.blocks.filter(b => b.block.id === 'lowside').every(b => b.block.parts.some(p => p.key === 'D' && p.value === 'SS14')),
+    'Low-Side: LED-Streifen nur geschaltet ohne Freilaufdiode und ohne Pufferkondensator, Relais mit SS14')
+  // mit PWM bekommt auch die ohmsche Last eine Freilaufdiode (Zuleitungsinduktivität) und die Lastversorgung einen Elko
+  const ledDec = led.decisions.find(x => x.topic === 'Lastausgänge')!
+  ok(led.blocks.filter(b => b.block.id === 'lowside').every(b => b.block.parts.some(p => p.key === 'D' && p.value === 'SS14')) && led.blocks.filter(b => b.block.id === 'loadcap').length === 1
+    && /wegen PWM/.test(ledDec.choice) && /Pufferkondensator/.test(ledDec.choice) && /Abschaltspitze der Zuleitung/.test(ledDec.why) && !/entstehen nur/.test(ledDec.why),
+    'Low-Side mit PWM: LED-Streifen mit Freilaufdiode SS14 und Pufferkondensator; Text ohne „nur"')
+  // Spannungsteiler: aus der echten Eingangsspannung (höchster Wert + 15 %) und der Grenze des Analogeingangs gerechnet
+  for (const mcu of ['esp32s3', 'esp8266']) for (const [source, vMin, vMax] of [['usb', 4.75, 5.25], ['dc', 10.8, 13.2], ['dc', 21.6, 26.4]] as const) {
+    const req: Requirements = { ...defaultRequirements('teiler'), mcu, power: { source, vMin, vMax }, extras: ['vsense'] }
+    const pl = planDesign(req), vs = pl.blocks.find(b => b.block.id === 'vsense')!, dec = pl.decisions.find(x => x.topic === 'Spannungsmessung')!, vd = vsenseDesign(req)
+    const kOhm = (s: string) => { const m = /^([\d.]+)(k?)(\d*)$/.exec(s)!; return m[2] ? +(m[1] + '.' + (m[3] || '0')) * 1000 : +m[1] }
+    const rs = vs.block.parts.filter(p => p.symbol === 'Device:R').map(p => kOhm(p.value)).sort((a, b) => b - a)
+    const lim = Math.min(2.5, controllerById(mcu)!.spec!.adc.vMax), pin = vMax * 1.15 * rs[1] / (rs[0] + rs[1])
+    ok(rs.length === 2 && rs[0] === vd.r1 && rs[1] === vd.r2 && pin <= lim + 1e-9 && pin > lim * 0.5 && vs.rename.VMEAS === vd.net && vd.net === (source === 'usb' ? 'VBUS' : 'VIN')
+      && dec.why.includes(`Gemessen wird ${vd.net}`) && dec.why.includes(`Ausgelegt ist der Teiler auf ${String(Math.round(vMax * 1.15 * 10) / 10).replace('.', ',')} V`) && /R1 = 100 kΩ/.test(dec.why) && /Am Pin liegen damit/.test(dec.why),
+      `Teiler ${mcu} an ${vMin}–${vMax} V: 100 kΩ / ${rs[1]} Ω → ${pin.toFixed(2)} V am Pin bei ${(vMax * 1.15).toFixed(1)} V (Grenze ${lim} V), misst ${vd.net}`)
+  }
+  // Wechselspannung am Eingang: erkannt, nachgefragt, nie still als Gleichspannung gebaut
+  const ac = P('Dimmer mit ESP32, 2 Kanäle je 1 A, 12 V AC vom Klingeltrafo')
+  const aq = openQuestions(ac.req, ac.known), ap = planDesign(ac.req)
+  ok(ac.req.acInput === 12 && aq.some(q => q.field === 'acSupply' && q.options.length === 4) && ap.blocking.some(b => /^Wechselspannung am Eingang \(12 V AC\)/.test(b) && /rund 15,57 V/.test(b)),
+    `„12 V AC vom Klingeltrafo": Wechselspannung erkannt, Rückfrage, Plan hält an (${ap.blocking.map(b => b.slice(0, 40)).join(' | ')})`)
+  ok(blockQuestion(ac.req, ap.blocking.find(b => b.startsWith('Wechselspannung'))!)?.field === 'acSupply', 'die Sperre hat ihre Rückfrage')
+  const a1 = applyAnswerEx(ac.req, 'acSupply', 'Externes Netzteil 24 V DC'), a2 = applyAnswerEx(ac.req, 'acSupply', 'Es ist Gleichspannung (kein Trafo)'), a3 = applyAnswerEx(ac.req, 'acSupply', 'keine Ahnung')
+  ok(a1.understood && a1.req.acInput === undefined && a1.req.power.source === 'dc' && a1.req.power.vMax >= 24 && !planDesign(a1.req).blocking.some(b => /Wechselspannung/.test(b)) && (a1.req.todo ?? []).some(t => /Netzteil extern/.test(t))
+    && a2.understood && a2.req.acInput === undefined && a2.req.power.vMax === ac.req.power.vMax && !a3.understood && a3.req.acInput === 12,
+    'Antworten: externes Netzteil 24 V DC übernommen (vorgemerkt), „ist Gleichspannung" hebt die Sperre auf, „keine Ahnung" ändert nichts')
+  ok(P('ESP32 mit 2 Relais, 24 V DC').req.acInput === undefined && P('ESP32 mit 2 LEDs, 12 V Netzteil').req.acInput === undefined && P('Sensor am Halogentrafo, ESP32').req.acInput === 0, 'Gegenprobe: Gleichspannung und Netzteil lösen nichts aus; „Trafo" ohne Zahl fragt nach')
+  ok(!!planDesign(P('Steckdosenleiste mit 4 Steckdosen an 230 V, per App schaltbar').req).blocking.some(b => /^Netzspannung/.test(b)), 'Netzspannung bleibt gesperrt (kein stilles Ausweichen auf ein Netzteil)')
+}
+
+console.log('Nachtrag: Controller, eigene Antworten, Ausgänge, Motorstrom, Taster (Fehler aus dem Nachtlauf)')
+{
+  const R = (t: string) => parseRequirements(t), blk = (t: string) => planDesign(R(t).req).blocking
+  // Controller im Auftragstext: Schreibweisen mit Leerzeichen, Kurzformen – nie stillschweigend der Standard
+  ok(R('esp32 c3 mit 2 relais 12V').req.mcu === 'esp32c3' && R('dimmer mit esp 8266, 2 kanäle 12V 1A').req.mcu === 'esp8266' && R('atmega 328 mit 2 relais 12V').req.mcu === 'atmega328' && R('esp32 wroom mit 2 relais 12V').req.mcu === 'esp32wroom32',
+    'Controller mit Leerzeichen geschrieben (esp32 c3, esp 8266, atmega 328, esp32 wroom) werden erkannt')
+  const ard = R('arduino mit 2 relais 12V')
+  ok(ard.req.mcu !== 'esp32s3' && (blk('arduino mit 2 relais 12V').length > 0 || openQuestions(ard.req, ard.known).some(q => /mcu/.test(q.field))), '„arduino" ohne Typ: Rückfrage oder Sperre statt stillschweigend ESP32-S3')
+  // eigene Antwort auf die Controller-Frage
+  const base = R('steuerung mit 2 relais 24V').req
+  const A = (ans: string, field = 'mcu', req = base) => applyAnswerEx(req, field, ans)
+  ok(A('nimm den esp 8266').req.mcu === 'esp8266' && A('kein esp32 sondern esp8266').req.mcu === 'esp8266' && A('kein esp32, lieber esp 8266').req.mcu === 'esp8266' && A('Pico').req.mcu === 'pico' && A('pico w').req.mcu === 'picow' && A('esp 32 c3').req.mcu === 'esp32c3',
+    'eigene Antworten: „nimm den esp 8266", „kein esp32 sondern esp8266", „Pico", „pico w", „esp 32 c3" werden richtig gelesen')
+  ok(!A('kein esp32').understood && !A('blabla').understood, '„kein esp32" und Unverständliches gelten als nicht verstanden (keine stille Vorgabe)')
+  const stm = R('steuerung mit stm32 und 2 relais 24V').req, keep = applyAnswerEx(stm, 'mcuAlt', 'Bei STM32 bleiben (nicht baubar)')
+  ok(/bleibst bei|wird nichts gebaut/.test(keep.note ?? '') && applyAnswerEx(stm, 'mcuAlt', 'ESP8266 stattdessen').req.mcu === 'esp8266', '„Bei STM32 bleiben": klare Auskunft; „ESP8266 stattdessen" wechselt')
+  // Schaltseite aus eigener Antwort
+  const lamp = R('esp32 schaltet 4 lampen je 2 A, 12 V').req, S = (ans: string) => applyAnswerEx(lamp, 'switchSide', ans).req.switchSide
+  ok(S('gemeinsamer plus') === 'low' && S('gemeinsame masse') === 'high' && S('nicht minus, sondern plus') === 'high' && S('plus, nicht minus') === 'high' && S('Minus schalten (Low-Side)') === 'low' && S('Plus schalten (High-Side)') === 'high',
+    'Schaltseite: „gemeinsamer Plus" = Minus schalten, „gemeinsame Masse" = Plus schalten, Verneinungen richtig')
+  // „2 Ausgänge je 1 A" sind Lastausgänge – nicht stillschweigend weggelassen; analoge Ausgänge und Reglerausgang nicht
+  const o1 = R('ESP32-C3 mit 2 Ausgängen je 1 A, 12 V').req, o2 = R('ESP32 mit 4 Schaltausgängen 2 A, 24 V').req
+  ok(o1.features.includes('load') && o1.counts.load === 2 && o1.loadCurrent === 1 && o2.features.includes('load') && o2.counts.load === 4 && o2.loadCurrent === 2, '„2 Ausgänge je 1 A" / „4 Schaltausgänge 2 A" werden Lastausgänge mit Strom')
+  ok(R('ESP32 mit 1 Lastausgang 3 A für eine Pumpe, 12 V').req.counts.load === 1, '„1 Lastausgang für eine Pumpe" ist eine Last, nicht zwei')
+  // Motorstrom: 6 A je Motor sprengt den DRV8833 – gesperrt; „9 V DC" ist die Versorgung, nicht die Motorspannung
+  const m6 = R('ESP32-S3 mit 2 Motoren je 6 A, 9 V DC')
+  ok(m6.req.motorCurrent === 6 && m6.req.power.source === 'dc' && blk('ESP32-S3 mit 2 Motoren je 6 A, 9 V DC').some(b => /^Motorstrom 6 A je Motor/.test(b) && /DRV8833/.test(b) && /1,5 A/.test(b)), '2 Motoren je 6 A: gesperrt mit Begründung (DRV8833 bis 1,5 A), 9 V DC als Versorgung gelesen')
+  ok(!blk('ESP32 mit 2 Motoren je 1 A, 9 V DC').some(b => /^Motorstrom/.test(b)), '2 Motoren je 1 A: keine Motorstrom-Sperre')
+  // mehr Taster als der Baukasten kann: nicht stillschweigend gekürzt
+  const t6 = planDesign(R('ESP32, 12V DC, 6 Taster').req)
+  ok(t6.blocking.some(b => /6 Taster|Taster/.test(b)) || (R('ESP32, 12V DC, 6 Taster').req.missing ?? []).some(m => /Taster/.test(m)), '6 Taster: als nicht umsetzbar gemeldet statt auf 4 gekürzt')
+  ok((R('ESP8266 misst die Eingangsspannung, 12V DC, 1 LED').req.extras ?? []).includes('vsense'), '„misst die Eingangsspannung" wird als Spannungsmessung erkannt')
+  // ATmega328P: 16 MHz ab rund 3,8 V (nicht 4,5 V)
+  const at = availableControllers().find(c => c.id === 'atmega328')!
+  ok(!/4,5 V/.test(at.spec!.why) && /3,8 V/.test(at.spec!.why), 'ATmega328P: 16 MHz „ab rund 3,8 V" (früher fälschlich 4,5 V)')
+  // Low-Side über der Grenze: kein „nur … mW"
+  const big3 = planDesign({ ...R('ESP32 schaltet 2 Heizungen je 5 A, 12 V, Minus schalten').req })
+  const d3 = big3.decisions.find(x => x.topic === 'Lastausgänge')
+  ok(!d3 || (!/entstehen nur/.test(d3.why) && /zu viel für das SOT-23/.test(d3.why)), 'Low-Side mit 5 A: Text nennt die Überschreitung statt „nur 1250 mW"')
 }
 
 console.log(failed ? `\n${failed} FEHLER` : '\nEntwurf: alles in Ordnung')

@@ -99,7 +99,7 @@ export interface EntwurfProgress {
   state: 'läuft' | 'fertig' | 'abgebrochen' | 'fehler'
   phases: { id: string; title: string; state: EntwurfPhaseState; detail?: string }[]
   log: { kind: 'info' | 'entscheidung' | 'frage' | 'antwort' | 'warnung'; text: string }[]
-  plan?: { blocks: { id: string; title: string; why: string }[]; gpio: { signal: string; pin: string; why: string }[]; decisions: string[]; board: { w: number; h: number; layers: number }; warnings: string[] }
+  plan?: { blocks: { id: string; title: string; why: string }[]; gpio: { signal: string; pin: string; why: string }[]; decisions: string[]; board: { w: number; h: number; layers: number }; warnings: string[]; supply?: string[] }
   score?: EntwurfScore
   rounds: { n: number; what: string; score: number; open: number; kept: boolean }[]
   assessment?: string; folder?: string; message?: string; seconds: number

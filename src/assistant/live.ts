@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { Board } from '../core/model'
-import { Session } from '../mcp/session'
+import { Session, type SessionMemo } from '../mcp/session'
 import { INSTRUCTIONS, registerTools } from '../mcp/tools'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -20,6 +20,8 @@ export interface LiveBridge {
   get(have: number): Promise<{ version: number; board?: Board | null }>
   /** Neuen Stand übernehmen (ein Rückgängig-Schritt). fresh = ganz neues Projekt. Liefert die neue Version. */
   set(board: Board, info: { tool: string; fresh: boolean }): Promise<number>
+  /** Gedächtnis der Sitzung nach jedem Werkzeugaufruf (überlebt den Neustart des Arbeits-Threads, siehe liveHost.ts) */
+  memo?(m: SessionMemo): void
   /** Rückfrage an den Nutzer im Chatfenster (ask_user) */
   ask?(question: string, options: string[]): Promise<string>
   /** Wissensbasis durchsuchen (search_knowledge) */
@@ -33,9 +35,10 @@ const readBody = (req: IncomingMessage) => new Promise<string>((resolve, reject)
   req.setEncoding('utf8'); req.on('data', d => { s += d; if (s.length > 64e6) reject(new Error('zu groß')) }); req.on('end', () => resolve(s)); req.on('error', reject)
 })
 
-export async function startLiveServer(bridge: LiveBridge): Promise<LiveServer> {
+export async function startLiveServer(bridge: LiveBridge, o: { memo?: SessionMemo | null } = {}): Promise<LiveServer> {
   const token = randomBytes(24).toString('hex')
   const session = new Session()
+  session.importMemo(o.memo)
   let have = -1
   let queue: Promise<unknown> = Promise.resolve()
   const around = <T>(name: string, changes: boolean, run: () => T): Promise<T> => {
@@ -44,7 +47,8 @@ export async function startLiveServer(bridge: LiveBridge): Promise<LiveServer> {
       if (cur.board !== undefined) session.board = cur.board
       have = cur.version
       const before = session.board
-      const out = run()
+      let out: T
+      try { out = run() } finally { try { bridge.memo?.(session.exportMemo()) } catch { /* Gedächtnis ist Zugabe */ } }
       if (changes && session.board && session.board !== before) have = await bridge.set(session.board, { tool: name, fresh: name === 'new_project' })
       return out
     })
@@ -83,6 +87,7 @@ export const ASSISTANT_PROMPT = [
   'Arbeitsweise: Zuerst project_summary lesen. Bei größeren Aufträgen kurz sagen, was du vorhast, dann Schritt für Schritt bauen. Fertige Bausteine (list_blocks, place_block) der Einzelverdrahtung vorziehen. Nach Änderungen prüfen (schematic_netlist, check_layout, run_drc) und Fehler selbst beheben, soweit möglich.',
   'Änderungswünsche („noch eine LED", „Leiterbahn breiter", „Taster an IO5") führst du mit den Werkzeugen aus und prüfst sie danach – nicht nur beschreiben, was man tun könnte. Nur bei echten Fragen antwortest du, ohne etwas zu ändern. Denk dabei mit: Passt zur Änderung eine sinnvolle Ergänzung (Schutz, Messung, Bedienung), schlag sie mit Mehrwert und ungefähren Mehrkosten vor (suggest_design).',
   'Regeln: Leiterbahnen nur waagerecht, senkrecht oder im 45°-Winkel. Nichts erfinden: Pinbelegungen und Werte nur aus get_symbol/get_footprint oder vom Nutzer. Was du nicht sicher weißt (z. B. Datenblattwerte), als offen benennen statt zu raten. Kein neues Projekt anlegen, wenn der Nutzer am offenen Projekt arbeiten will.',
+  'Neue Platine aus einem Wunsch: plan_design mit dem Satz des Nutzers (unverändert als text). Ist blocking nicht leer oder stehen open_questions da, ist der Plan nicht baubar: jede Frage mit ask_user stellen (question, options und field aus open_questions übernehmen), dann plan_design erneut aufrufen. Die Antwort des Nutzers gilt – auch eine eigene, die nicht unter den Vorschlägen steht; dieselbe Frage nicht noch einmal stellen. build_design erst, wenn buildable true ist, und nie mehrfach mit denselben Angaben. Was BoardLab bauen kann (Mikrocontroller, Lastausgänge, Grenzwerte), steht in list_capabilities: nur das anbieten, keine Bauteile oder Controller aus dem Gedächtnis nennen. Geht etwas nicht, sag es klar und nenne die echten Alternativen.',
   'Fachfragen (Bauteile, Funktionsweise, Layout, Fertigung): erst search_knowledge fragen – dort steht geprüftes Fachwissen, eigene Unterlagen und Korrekturen des Nutzers (Korrekturen haben Vorrang). Bei Entscheidungsfragen gegliedert antworten: **Empfehlung:**, **Warum:**, **Alternativen:**, **Risiken und Prüfen:**, **Nächster Schritt:**.',
   'Antworte auf Deutsch, kurz und in einfachen Worten, ohne Markdown-Tabellen. Am Ende in zwei, drei Sätzen: was jetzt anders ist, was die Prüfung sagt und was noch offen ist.'
 ].join('\n')

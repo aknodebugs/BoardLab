@@ -15,6 +15,8 @@ import { analyzeEmc, type EmcResult, type DecapInfo } from '../emc/analyze'
 import { railVoltage } from '../parts/resolve'
 import { isPlane } from '../stackup'
 import { trackLoads } from '../current/ampacity'
+import { findPowerStage, pathText, powerPaths, stageCooling } from './powerStage'
+import { DT_MAX, pfetRth } from './loads'
 import { netStats } from '../checks'
 
 export interface ScorePart { key: string; label: string; points: number; max: number; detail: string }
@@ -115,7 +117,7 @@ export function scoreEmc(board: Board, open: number, o: { maxTracks?: number; an
   return { emc, status, points, detail, hints }
 }
 
-export function scoreDesign(board: Board, o: { qty?: number } = {}): DesignScore {
+export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High-Side-Schalter (W) aus dem Plan – dann wird die Erwärmung mit der wirklichen Kühlfläche geprüft */ switchLoss?: number } = {}): DesignScore {
   const qty = o.qty ?? 5
   const gates: DesignScore['gates'] = []
   const parts: ScorePart[] = []
@@ -168,6 +170,23 @@ export function scoreDesign(board: Board, o: { qty?: number } = {}): DesignScore
 
   gates.push({ ok: blockers.length === 0, title: 'Fertigungsdaten erzeugbar', detail: blockers.length ? blockers[0] : 'Gerber und Bohrdaten möglich' })
   for (const b of blockers) hint(100, 'Fertigung gesperrt: ' + b)
+
+  // Leistungsteil (nur Platinen mit Leistungsflächen): Jeder Strompfad muss die nötige Kupferbreite haben – die
+  // Regelprüfung misst Flächen nicht, und zu wenig Kupfer bei 10 A und mehr wird heiß
+  const stage = board.pours?.some(p => p.firm) ? findPowerStage(board) : null
+  const paths = stage ? powerPaths(board, stage) : []
+  if (stage) {
+    const bad = paths.filter(p => !p.ok)
+    gates.push({ ok: bad.length === 0, title: 'Leistungsflächen tragen den Strom', detail: bad.length ? list(bad.map(pathText), 3) : `${paths.length} Strompfade breit genug (IPC-2221, 10 K, ${Math.round((board.copperThickness['F.Cu'] ?? 0.035) * 1000)} µm Kupfer)` })
+    for (const p of bad.slice(0, 3)) hint(100, `Strompfad zu schmal: ${pathText(p)} – Fläche verbreitern, 70 µm Kupfer wählen oder den Strom verringern.`)
+    // Erwärmung der Plus-Schalter mit der Kühlfläche, die das Layout wirklich angelegt hat (Verlust aus dem Plan)
+    if (stage.side === 'high' && o.switchLoss) {
+      const cool = stageCooling(board, stage).map(c => ({ ...c, dT: o.switchLoss! * pfetRth(c.cm2) })), hot = cool.filter(c => c.dT > DT_MAX + 0.5)
+      const worst = [...cool].sort((a, b) => b.dT - a.dT)[0]
+      gates.push({ ok: hot.length === 0, title: 'Schalter bleiben kühl genug', detail: worst ? `${worst.ref}: ${de(worst.cm2)} cm² Kühlfläche, ${de(o.switchLoss, 2)} W → rund ${de(worst.dT, 0)} K (zugelassen ${DT_MAX} K; Wärmewiderstand für kleine Flächen angenommen)` : 'keine Schalter' })
+      if (hot.length) hint(100, `Schalter zu warm: ${list(hot.map(c => `${c.ref} rund ${de(c.dT, 0)} K bei ${de(c.cm2)} cm²`), 3)} – Ausgangsfläche vergrößern (mehr Abstand, größere Platine), Strom verringern oder Kühlkörper vorsehen.`)
+    }
+  }
 
   // ---------- Punkte ----------
   // 1 Vollständig verlegt (30): Anteil geschlossener Verbindungen
@@ -238,14 +257,25 @@ export function scoreDesign(board: Board, o: { qty?: number } = {}): DesignScore
   const weak = loads.filter(l => l.level === 'weak'), tight = loads.filter(l => l.level === 'tight')
   const curPts = (loads.length ? 5 * clamp01(1 - (weak.length + 0.3 * tight.length) / loads.length) : 5) * routedW
   parts.push({ key: 'current', label: 'Strombelastbarkeit', max: 5, points: curPts, detail: loads.length ? `${loads.length} Netze mit Stromangabe, ${weak.length} zu schmal, ${tight.length} knapp` : 'keine Stromangaben – nichts zu prüfen' })
-  for (const l of weak.slice(0, 3)) hint(5 / loads.length, `${clean(l.name)} soll ${de(l.current)} A tragen, schmalste Stelle ${de(l.minWidth, 2)} mm trägt ${de(l.minCap)} A – auf ${de(l.needOuter, 2)} mm verbreitern (widenWeak).`)
+  for (const l of weak.slice(0, 3)) hint(5 / loads.length + 10, `${clean(l.name)} soll ${de(l.current)} A tragen, schmalste Stelle ${de(l.minWidth, 2)} mm${l.at ? ` (x ${de(l.at.x)}, y ${de(l.at.y)})` : ''} trägt ${de(l.minCap)} A – auf ${de(l.needOuter, 2)} mm verbreitern (widenWeak); solange bleibt die Platine „fast fertig".`)
+
+  // Vias im Strompfad: Ein Via, das den Strom seines Netzes nicht trägt, sperrt (ab 1 A – darunter bleibt es ein Hinweis
+  // über die Punkte). Die Sperre erscheint nur, wenn es so ein Via gibt.
+  const viaBad = loads.filter(l => l.weakVias.length && l.current >= 1 && !l.area)
+  if (viaBad.length) {
+    const at = (l: typeof loads[number]) => { const v = board.vias[l.weakVias[0]]; return `${clean(l.name)}: ${l.weakVias.length} Via${l.weakVias.length === 1 ? '' : 's'} (Bohrung ${de(v.drill, 2)} mm bei x ${de(v.at.x)}, y ${de(v.at.y)}) für ${de(l.current)} A, trägt ${de(l.viaCap)} A` }
+    gates.push({ ok: false, title: 'Vias tragen den Strom', detail: list(viaBad.map(at), 3) })
+    for (const l of viaBad.slice(0, 3)) hint(100, `Via zu klein für den Strom – ${at(l)}: größeres Via setzen (Bohrung bis 1,0 mm), mehrere Vias nebeneinander oder das Netz auf einer Lage führen.`)
+  }
 
   // ---------- Ergebnis ----------
   for (const p of parts) p.points = r1(p.points)
   // Summe der gerundeten Teile, damit Anzeige und Gesamtwert exakt übereinstimmen
   const score = r1(parts.reduce((s, p) => s + p.points, 0))
   const free = gates.every(g => g.ok)
-  const grade: DesignScore['grade'] = free && score >= 85 ? 'bestellfertig' : free ? 'fast fertig' : 'nicht fertig'
+  // Ein Netz mit Bahnstücken, die seinen Strom nicht tragen, ist nicht bestellfertig – höchstens „fast fertig" (keine
+  // Sperre: Gerechnet wird mit dem vollen Netzstrom in jedem Stück, an Abzweigen ist das strenger als nötig)
+  const grade: DesignScore['grade'] = free && score >= 85 && !weak.length ? 'bestellfertig' : free ? 'fast fertig' : 'nicht fertig'
 
   const facts: Record<string, number> = {
     connections, openConnections: open, shorts: nShort,

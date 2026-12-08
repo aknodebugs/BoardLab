@@ -60,8 +60,9 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
   const [msg, setMsg] = useState('')
   useEffect(() => {
     if (!probe) return
-    const i = sch.symbols.findIndex(y => y.ref === probe)
-    if (i < 0 || (sel.length === 1 && sel[0].k === 'sym' && sch.symbols[sel[0].i]?.ref === probe)) return
+    const ref = probe.split('\u0000')[0]
+    const i = sch.symbols.findIndex(y => y.ref === ref)
+    if (i < 0 || (sel.length === 1 && sel[0].k === 'sym' && sch.symbols[sel[0].i]?.ref === ref)) return
     setSel([{ k: 'sym', i }]); const at = sch.symbols[i].at
     const t = setTimeout(() => { view.current = { ...view.current, x: at.x, y: at.y, s: Math.max(view.current.s, 12) }; drawRef.current() }, 30)
     return () => clearTimeout(t)

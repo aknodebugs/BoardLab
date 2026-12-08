@@ -276,8 +276,8 @@ export function runLocalChat(o: LocalChatOptions, emit: (e: ChatEvent) => void):
           emit({ type: 'tool', id, name: c.name, input: c.args })
           const r = names.has(c.name) ? await o.runner.call(c.name, c.args) : { ok: false, text: `Werkzeug ${c.name} gibt es nicht. Verfügbar: ${[...names].join(', ')}` }
           emit({ type: 'tool_result', id, ok: r.ok, text: r.text.slice(0, 4000) })
-          // lange Ergebnisse kürzen, damit der Kontext kleiner Modelle reicht
-          o.history.push({ role: 'tool', id: c.id, name: c.name, content: r.text.length > 6000 ? r.text.slice(0, 6000) + '\n… (gekürzt)' : r.text })
+          // lange Ergebnisse kürzen, damit der Kontext kleiner Modelle reicht – das Wichtige (Sperren, Rückfragen, nächster Schritt) bleibt
+          o.history.push({ role: 'tool', id: c.id, name: c.name, content: clipResult(r.text) })
         }
       }
       end({ type: 'done', ok: true, text: turns >= max ? `Nach ${max} Schritten angehalten – mit „weiter" geht es weiter.` : '', session: 'lokal', turns: turns + 1, seconds: Math.round((Date.now() - t0) / 100) / 10 })
@@ -288,6 +288,30 @@ export function runLocalChat(o: LocalChatOptions, emit: (e: ChatEvent) => void):
     }
   })()
   return { stop: () => { if (!finished) { end({ type: 'done', ok: false, text: 'Angehalten.', session: 'lokal' }); ctl.abort() } }, done }
+}
+
+/** Felder eines Werkzeugergebnisses, die ein Modell auf jeden Fall lesen muss – sie stehen nach dem Kürzen vorn. */
+const KEY_FIELDS = ['buildable', 'blocking', 'open_questions', 'answers_applied', 'answers_not_understood', 'notes', 'next', 'problems', 'coverage', 'still_open', 'errors', 'verdict']
+/**
+ * Werkzeugergebnis für den Kontext kürzen (Vorgabe 12 000 Zeichen): JSON wird ohne Einrückung und mit den wichtigen
+ * Feldern zuerst ausgegeben, erst dann abgeschnitten – so gehen Sperren, Rückfragen und „next" nie verloren. Was fehlt,
+ * steht am Ende als Liste der gekürzten Felder.
+ */
+export function clipResult(text: string, max = 12000): string {
+  if (text.length <= max) return text
+  let obj: unknown
+  try { obj = JSON.parse(text) } catch { return text.slice(0, max) + '\n… (gekürzt)' }
+  const compact = JSON.stringify(obj)
+  if (compact.length <= max) return compact
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return compact.slice(0, max) + '\n… (gekürzt; mit engeren Angaben erneut aufrufen)'
+  const o = obj as Record<string, unknown>, keys = [...KEY_FIELDS.filter(k => k in o), ...Object.keys(o).filter(k => !KEY_FIELDS.includes(k))]
+  const out: Record<string, unknown> = {}, cut: string[] = []
+  let used = 2
+  for (const k of keys) {
+    const part = JSON.stringify(o[k]) ?? 'null', len = k.length + part.length + 4
+    if (used + len <= max - 200 || (KEY_FIELDS.includes(k) && used + len <= max * 1.5)) { out[k] = o[k]; used += len } else cut.push(k)
+  }
+  return JSON.stringify(cut.length ? { ...out, gekuerzt: `Aus Platzgründen fehlen die Felder: ${cut.join(', ')}.` } : out)
 }
 
 /** Werkzeugprofil „kompakt": was lokale Modelle für Aufträge am offenen Projekt meist brauchen – weniger Text im Kontext. */

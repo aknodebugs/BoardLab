@@ -4,11 +4,21 @@ import { applyRenumber, renumberPlan } from '../core/schematic/annotate'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { coerceRequirements, coverage, openQuestions, parseRequirements, validateRequirements, type Requirements } from '../core/design/requirements'
+import { applyAnswerEx, blockQuestion, BUTTON_MAX, checkRequirements, coerceRequirements, controllerInText, coverage, INPUT_MAX, keepsUnbuildable, LIMITS, LOAD_SWITCH, missingLabel, namedSwitchSide, openQuestions, parseRequirements, validateRequirements, type Question, type Requirements } from '../core/design/requirements'
+import { availableControllers, availableText, CONTROLLERS, controllerFromValue, controllerShort, findController, gpioTable, type ControllerSpec } from '../core/design/controllers'
+const PROG_TEXT: Record<ControllerSpec['prog'], string> = {
+  usb: 'USB im Chip (USB-C-Buchse an D+/D−, kein Wandler nötig)',
+  uart: 'serieller Bootloader über UART0 – Stiftleiste (GND, TX, RX, Reset, BOOT) für einen USB-Seriell-Adapter mit 3,3-V-Pegel',
+  module: 'USB-Buchse auf dem Modul (Bootloader per BOOTSEL)',
+  isp: 'ISP-Stecker 2×3 (Programmer, z. B. USBasp); serieller Bootloader nur, wenn er vorher aufgespielt wurde'
+}
 import { decisionText, planDesign, type DesignPlan } from '../core/design/plan'
+import { DT_MAX, GATE_DRIVER, HIGHSIDE_PWM_VMAX, HIGHSIDE_VMAX, HIGHSIDE_VMIN, highSideDesign, highSideMaxAmps, PFET, pfetRth } from '../core/design/loads'
 import { applySuggestions, fmtCost, resolvePick, suggest } from '../core/design/suggest'
 import { buildFromPlan, planSymbols } from '../core/design/build'
 import { autoPlace } from '../core/design/place'
+import { netCurrents, viaCurrent } from '../core/current/ampacity'
+import { arrangePowerStage, clearPowerCopper, findPowerStage, pathText, powerCopper, powerPaths, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import { scoreDesign } from '../core/design/score'
 import { fabPackage } from '../core/export/fabPackage'
 import { ipc2221Width } from '../core/checks'
@@ -49,11 +59,26 @@ import { applyFieldEdits, changeText, fieldLabel, groupRows, partRows, planField
 import { lcscOf } from '../core/export/jlc'
 
 const here = dirname(fileURLToPath(import.meta.url))
+/**
+ * Eingaben von plan_design/build_design/suggest_design: Wunsch in Worten, Anforderungen als Objekt, Antworten des Nutzers
+ * auf Rückfragen (Feld aus open_questions → Antwort) und „fehlt im Baukasten"-Punkte, die bewusst wegbleiben.
+ */
+export interface DesignArgs { text?: string; requirements?: unknown; answers?: Record<string, string>; drop_missing?: string[] }
 const r2 = (v: number) => Math.round(v * 100) / 100
 const natural = (a: string, b: string) => a.localeCompare(b, 'de', { numeric: true })
 const POWER_NET = /^(A|D|P)?GND\d*$|^VSS$|^[+-]\d+V\d*$|^V(CC|DD|EE|BUS|IN|BAT|SYS)$|^\+?\d+V\d*$/i
 /** Netzname ohne führendes '/' und ohne Groß/klein – „SDA" und „/sda" meinen dasselbe KiCad-Netz */
 const bare = (n: string) => n.replace(/^\//, '').toUpperCase()
+/** Braucht die Stromschiene mit 35 µm Kupfer mehr als diese Breite (mm), baut build_design mit 70 µm (2 oz). */
+const THICK_FROM = 12
+/** Kupferflächen, deren Umriss die alte Platinenkontur war (Masse über die ganze Platine), auf die neue Kontur setzen. */
+function followOutline(before: Board, after: Board): Board {
+  const o0 = before.outline[0], o1 = after.outline[0]
+  if (!o0 || !o1 || !after.pours?.length) return after
+  const same = (a: Vec2[], b: Vec2[]) => a.length === b.length && a.every((p, i) => Math.abs(p.x - b[i].x) < 1e-6 && Math.abs(p.y - b[i].y) < 1e-6)
+  if (same(o0, o1) || !after.pours.some(p => same(p.outline, o0))) return after
+  return { ...after, pours: after.pours.map(p => same(p.outline, o0) ? { ...p, outline: o1 } : p) }
+}
 
 let appLibrary = ''
 /**
@@ -85,6 +110,8 @@ const grundSearchNote = () => isGrundbibliothek(libraryDir())
   ? { note: 'Gesucht wurde nur in der Grundbibliothek; fehlt ein Bauteil, steht es meist in der vollen KiCad-Bibliothek. ' + GRUND_TEXT }
   : {}
 
+/** Gedächtnis einer Sitzung für den Neustart des Arbeits-Threads (Session.exportMemo/importMemo); reine Daten (Map/Set). */
+export interface SessionMemo { lastWish: string; lastArgs: unknown; decisions: Map<string, { answers: Map<string, string>; dropped: Set<string> }>; chosen: Map<string, Set<string>> }
 export class Session {
   board: Board | null = null
   file = ''
@@ -148,7 +175,7 @@ export class Session {
   private sch(): Schematic { return this.need().schematic ?? emptySchematic() }
   private setSch(s: Schematic) { this.board = { ...this.need(), schematic: s } }
   newProject(a: { name: string; width?: number; height?: number; layers?: number }) {
-    this.board = emptyBoard(a.name, a.width ?? 80, a.height ?? 60); this.file = ''; this.built = null
+    this.board = emptyBoard(a.name, a.width ?? 80, a.height ?? 60); this.file = ''; this.built = null; this.planFor = null
     if (a.layers && a.layers !== 2) { const r = setLayerCount(this.board, { n: a.layers }); if (!r.ok) throw new Error(r.why); this.board = r.board }
     return this.summary()
   }
@@ -177,7 +204,7 @@ export class Session {
   openProject(a: { path: string }) {
     const p = resolve(a.path)
     if (!existsSync(p)) throw new Error(`Datei nicht gefunden: ${p}`)
-    this.board = importBoard(basename(p), new Uint8Array(readFileSync(p))); this.file = p; this.built = null
+    this.board = importBoard(basename(p), new Uint8Array(readFileSync(p))); this.file = p; this.built = null; this.planFor = null
     return this.summary()
   }
   saveProject(a: { path?: string }) {
@@ -600,8 +627,66 @@ export class Session {
     }
   }
   // ---------- Bausteine und automatisches Verlegen ----------
-  listBlocks() {
-    return BLOCKS.map(b => ({ id: b.id, title: b.title, description: b.descr, parts: b.parts.length, ports: blockPorts(b).map(n => ({ net: n.name, kind: n.kind, ...(n.descr ? { purpose: n.descr } : {}) })), notes: b.notes }))
+  /**
+   * Bausteine auflisten. Standard kompakt (Kennung, Titel, Beschreibung, Anschlussnetze) – die volle Liste mit Zweck je
+   * Anschluss und allen Hinweisen ist für kleine Modelle zu lang und wurde im Kontext abgeschnitten. detail: true liefert
+   * sie ganz, id nur einen Baustein (dann immer ausführlich).
+   */
+  listBlocks(a: { detail?: boolean; id?: string } = {}) {
+    const full = (b: typeof BLOCKS[number]) => ({ id: b.id, title: b.title, description: b.descr, parts: b.parts.length, ports: blockPorts(b).map(n => ({ net: n.name, kind: n.kind, ...(n.descr ? { purpose: n.descr } : {}) })), notes: b.notes })
+    if (a.id) {
+      const b = blockById(a.id)
+      if (!b) throw new Error(`Baustein ${a.id} gibt es nicht. Vorhandene Kennungen: ${BLOCKS.map(x => x.id).join(', ')}`)
+      return [full(b)]
+    }
+    if (a.detail) return BLOCKS.map(full)
+    return BLOCKS.map(b => ({ id: b.id, title: b.title, description: b.descr, ports: blockPorts(b).map(n => n.name) }))
+  }
+  /**
+   * Was der Baukasten wirklich kann – die eine Quelle für das Sprachmodell: Controller (mit und ohne Baustein), Bausteine,
+   * Grenzwerte und was nicht geht. Kurz gehalten, damit es ganz in den Kontext kleiner Modelle passt.
+   */
+  listCapabilities(a: { controller?: string } = {}) {
+    const de = (v: number) => String(v).replace('.', ',')
+    if (a.controller) {
+      // ein Controller ausführlich: Pinbelegung mit Fähigkeiten, fest belegte Pins mit Grund – aus dem Katalog, nicht aus dem Gedächtnis
+      const c = controllerFromValue(a.controller), sp = c?.spec
+      if (!c || !sp || !c.available) throw new Error(`Controller „${a.controller}" gibt es im Baukasten nicht. Verfügbar: ${availableText()}.`)
+      return {
+        id: c.id, name: c.name, symbol: sp.symbol, footprint: sp.footprint, source: sp.source,
+        supply: sp.supply === 'module' ? `Steckmodul mit eigenem Regler: speist +3V3 selbst (höchstens ${de(sp.iPeak)} A für die Platine), braucht 5 V an VSYS oder USB` : `3,3-V-Schiene der Platine (mindestens ${de(sp.vMin)} V, Spitze ${de(sp.iPeak)} A)`,
+        programming: PROG_TEXT[sp.prog], adc: sp.adc.text, can: sp.can, pwm: sp.pwm || 'auf allen als pwm markierten Pins', counter: sp.count,
+        pins: gpioTable(c.id).map(p => `${p.pin}: ${p.free ? 'frei' : 'fest'} – ${p.can}${p.note ? ` (${p.note})` : ''}`),
+        risks: sp.risks
+      }
+    }
+    return {
+      controllers_available: availableControllers().map(c => ({ id: c.id, name: c.name, radio: c.radio || 'kein Funk', usb: !!c.usb, ...(c.spec ? { free_pins: c.spec.free.length, adc_pins: c.spec.free.filter(p => p.caps.includes('adc')).length, can: c.spec.can, prog: c.spec.prog } : {}) })),
+      controller_details: 'list_capabilities mit controller (Kennung) liefert die Pinbelegung mit Fähigkeiten, Programmierweg und Grenzen dieses Controllers.',
+      controllers_not_available: CONTROLLERS.filter(c => !c.available).map(c => c.short),
+      controller_rule: 'Nur controllers_available lässt sich bauen. Nennt der Nutzer einen anderen, das ehrlich sagen und ihn entscheiden lassen – nie still ersetzen und keinen Controller als verfügbar nennen, der hier nicht unter controllers_available steht.',
+      supply: [`USB-C 5 V (höchstens ${de(LIMITS.usbA)} A)`, `Gleichspannung über Klemme bis ${de(Math.min(LIMITS.buck3v3[1], LIMITS.revpolVds))} V`, 'eine Li-Ion-Zelle mit Laderegler', 'keine Netzspannung (230 V) und keine Wechselspannung auf der Platine'],
+      rails: ['3,3 V', '5 V'],
+      load_outputs: {
+        switch: LOAD_SWITCH.high ? 'Minus schalten (Low-Side, N-MOSFET) oder Plus schalten (High-Side, P-MOSFET; für Lasten an gemeinsamer Masse)' : 'nur Minus schalten (Low-Side, N-MOSFET AO3400A; die Lasten hängen gemeinsam an Plus) – Plus schalten (High-Side, P-Kanal) gibt es noch nicht',
+        max_current_a: LIMITS.lowsideA,
+        max_voltage_v: LIMITS.revpolVds,
+        ...(LOAD_SWITCH.high ? {
+          low_side: `N-MOSFET AO3400A (SOT-23), bis ${de(LIMITS.lowsideA)} A je Ausgang; die Lasten hängen gemeinsam an Plus`,
+          high_side: `P-MOSFET ${PFET.type} (TO-252), Lasten an gemeinsamer Masse; Strom je Ausgang aus Erwärmung gerechnet: bei 12 V bis ${de(highSideMaxAmps(10.8, 13.2, false))} A (mit PWM ${de(highSideMaxAmps(10.8, 13.2, true))} A), bei 24 V bis ${de(highSideMaxAmps(21.6, 26.4, false))} A; Eingang ${de(HIGHSIDE_VMIN)}–${de(HIGHSIDE_VMAX)} V`,
+          pwm: `Low-Side direkt vom GPIO; High-Side mit Gate-Treiber ${GATE_DRIVER.type} (nur bis ${de(HIGHSIDE_PWM_VMAX)} V Eingang), Schaltverluste und höchste sinnvolle Frequenz stehen in der Entscheidung „Lastausgänge"`,
+          flyback: 'Freilaufdiode nur bei induktiver oder unbekannter Last (SS14/SS34/SS54 nach Strom), bei LED/Lampe/Heizung entfällt sie',
+          no_lcsc: `${PFET.type} und ${GATE_DRIVER.type} haben keine geprüfte LCSC-Nummer`
+        } : { pwm: 'möglich (direkt vom GPIO, ohne Gate-Treiber; Schaltverluste nicht nachgerechnet)' })
+      },
+      supply_tree: 'plan_design liefert unter supply, woher jede Spannung kommt (Quelle → Schutz → Regler → Schienen → Verbraucher). Wechselspannung (Trafo, „12 V AC") wird erkannt und nachgefragt – gebaut wird nur für Gleichspannung.',
+      motors: `DC-Motoren über DRV8833, ${de(LIMITS.drv8833[0])}–${de(LIMITS.drv8833[1])} V, höchstens 4 Motoren; keine Schrittmotoren, kein BLDC`,
+      features: { wifi: 'WLAN/Bluetooth (im Controller)', 'usb-serial': 'USB-Seriell', can: 'CAN-Bus', rs485: 'RS-485', i2c: 'I²C-Stecker für Sensoren', motor: 'DC-Motortreiber', led: 'Status-LED', load: 'Lastausgang', lipo: 'Li-Ion-Laderegler', crystal: 'Quarz' },
+      extras: { protect: 'Sicherung und TVS am Eingang', vsense: 'Eingangsspannung messen (Spannungsteiler am ADC)', pwrled: 'Betriebs-LED', button: `Taster (bis ${BUTTON_MAX})`, signal: 'Signaleingang mit Schmitt-Trigger', preamp: 'Vorverstärker', sma: 'SMA-Buchse', inputs: `Optokoppler-Eingänge (bis ${INPUT_MAX})`, busprotect: 'TVS an CAN/RS-485' },
+      blocks: BLOCKS.map(b => `${b.id}: ${b.title}`),
+      not_buildable: ['Netzspannung 230/400 V', 'Schrittmotoren', 'BLDC', 'Audio-Verstärker', 'Kamera', 'Display (außer I²C-OLED am I²C-Stecker)', 'analoge Ein-/Ausgänge 0–10 V / 4–20 mA', 'SD-Karte', 'Ethernet', 'Solar-Laderegler', 'LoRa', 'GPS', 'RFID/NFC', 'andere Ausgangsspannungen als 3,3 V und 5 V'],
+      next: 'Für eine ganze Platine: plan_design mit dem Wunsch des Nutzers. Steht dort etwas in blocking oder open_questions, den Nutzer mit ask_user fragen (field mitgeben) und plan_design mit answers erneut aufrufen.'
+    }
   }
   renumberRefs(a: { order?: 'rows' | 'columns'; preview?: boolean }) {
     const plan = renumberPlan(this.sch(), { order: a.order ?? 'rows' })
@@ -624,7 +709,18 @@ export class Session {
     const outside = b.footprints.filter(f => f.ref && (f.at.x < b.bbox.minX || f.at.x > b.bbox.maxX || f.at.y < b.bbox.minY || f.at.y > b.bbox.maxY)).map(f => f.ref)
     if (outside.length) throw new Error(`Diese Bauteile liegen noch neben der Platine: ${outside.slice(0, 20).join(', ')}. Erst mit move_component setzen, dann verlegen.`)
     const before = checkLayout(b).airwires.length
-    const r = routeAll(b, { width: n => nr[n]?.trackWidth ?? rules.trackWidth, via: { d: rules.viaDia, drill: rules.viaDrill }, nets: ids, passes: a.passes ?? 3 })
+    // Netze mit Stromangabe: Trägt das Standard-Via den Strom nicht, bekommt das Netz ein größeres (Bohrung bis 1,0 mm) –
+    // sonst flösse der Laststrom durch ein einzelnes 0,3-mm-Via. Flächennetze (Masse, Leistungsflächen) sind ausgenommen.
+    const cur = netCurrents(b), planeNets = new Set((b.pours ?? []).map(p => p.net))
+    const viaFor = (n: number) => {
+      const c = cur.get(n)?.current ?? 0
+      if (!c || planeNets.has(n) || viaCurrent(rules.viaDrill) >= c) return undefined
+      const drill = [0.4, 0.5, 0.6, 0.8, 1.0].find(d => d > rules.viaDrill && viaCurrent(d) >= c) ?? 1.0
+      return { d: Math.max(rules.viaDia, r2(drill + 0.5)), drill }
+    }
+    // trägt auch das größte Via (1,0 mm) den Strom nicht, wird das Netz möglichst auf einer Lage geführt
+    const layerFirst = (n: number) => { const c = cur.get(n)?.current ?? 0; return c > 0 && !planeNets.has(n) && viaCurrent(1.0) < c }
+    const r = routeAll(b, { width: n => nr[n]?.trackWidth ?? rules.trackWidth, via: { d: rules.viaDia, drill: rules.viaDrill }, viaFor, layerFirst, nets: ids, passes: a.passes ?? 3 })
     this.commit(r.board)
     const left = checkLayout(this.need()).airwires
     return { open_before: before, open_after: left.length, passes: r.passes, pads_connected_to_planes: r.fanout, seconds: r2(r.ms / 1000), still_open: [...new Set(left.map(w => this.netName(w.net)))].slice(0, 30) }
@@ -641,22 +737,167 @@ export class Session {
    * alten Auftrags gehören nicht zu einer fremden Platine.
    */
   private built: DesignPlan | null = null
+  /** Plan, aus dem gerade gebaut wird (schon vor dem Verlegen bekannt – für die Kühlrechnung der Schalter) */
+  private planFor: DesignPlan | null = null
+  /** Verlustleistung je High-Side-Schalter (W) aus dem Plan der Platine; undefined = kein solcher Plan */
+  private switchLoss(): number | undefined {
+    const r = (this.planFor ?? this.built)?.req
+    if (!r || !r.features.includes('load') || r.switchSide !== 'high') return undefined
+    return highSideDesign(r.power.vMin, r.power.vMax, r.loadCurrent ?? 0.5, !!r.pwm).pTot
+  }
+  /** Leistungsteil nachmessen: Strompfade (Kupferbreite) und – bei Plus-Schaltern – die Erwärmung mit der wirklichen Kühlfläche. */
+  private powerInfo(stage: NonNullable<ReturnType<typeof findPowerStage>>, edge?: string) {
+    const paths = powerPaths(this.need(), stage), de = (v: number, d = 1) => v.toFixed(d).replace('.', ',')
+    const loss = stage.side === 'high' ? this.switchLoss() : undefined
+    const cool = stage.side === 'high' ? stageCooling(this.need(), stage).map(c => { const rth = pfetRth(c.cm2); return { ...c, rth, dT: loss === undefined ? undefined : loss * rth } }) : []
+    const hot = cool.filter(c => c.dT !== undefined && c.dT > DT_MAX + 0.5)
+    return {
+      switching: stage.side === 'high' ? 'Plus (High-Side)' : 'Minus (Low-Side)', rail: this.netName(stage.bus), amps: stage.busAmps, channels: stage.channels.length, edge,
+      copper_um: Math.round((this.need().copperThickness['F.Cu'] ?? 0.035) * 1000), paths: paths.map(pathText), ok: paths.every(p => p.ok) && !hot.length,
+      // ehrlich zur Kühlung: nachgerechnet mit der Fläche, die das Layout wirklich angelegt hat
+      ...(cool.length ? {
+        cooling: `Kühlfläche je Schalter (Ausgangsfläche oben): ${cool.map(c => `${c.ref} ${de(c.cm2)} cm² → rund ${c.rth} K/W${c.dT !== undefined ? `, bei ${de(loss!, 2)} W rund ${de(c.dT, 0)} K` : ''}`).join('; ')}. ` +
+          (loss === undefined ? 'Ohne Plan ist die Verlustleistung nicht bekannt – die Erwärmung ist nicht nachgerechnet.' : hot.length ? `Zugelassen sind ${DT_MAX} K: ${hot.map(c => c.ref).join(', ')} ${hot.length === 1 ? 'wird' : 'werden'} zu warm – Ausgangsfläche vergrößern (mehr Abstand zwischen den Kanälen, größere Platine), Strom verringern oder Kühlkörper vorsehen.` : `Zugelassen sind ${DT_MAX} K – eingehalten.`) +
+          ` Der Wärmewiderstand für Flächen unter 6,5 cm² ist eine Annahme (Datenblatt: ${PFET.rthJA} K/W auf 6,5 cm²) – bei Dauerlast nahe dem Höchststrom nachmessen.`,
+        cooling_ok: !hot.length
+      } : {})
+    }
+  }
+  /** „fehlt im Baukasten"-Punkte, die der Nutzer für den geplanten bzw. gebauten Entwurf bewusst weggelassen hat (bleiben in der Abdeckung offen) */
+  private planDropped: string[] = []
+  private builtDropped: string[] = []
   /** In suggest_design gewählte Ergänzungen je Wunsch (summary) – plan_design stellt sie nicht in Frage. */
   private chosen = new Map<string, Set<string>>()
   /** Schlüssel des Wunsches – so, wie requirements den Satz zurückbringen (gekürzt auf 500 Zeichen). */
   private wishKey = (r: Requirements) => r.summary.trim().slice(0, 500)
   /** Anforderungen aus Text und/oder Objekt: Objekt geht vor, der Stichwort-Parser füllt den Rest. */
-  requirementsOf(a: { text?: string; requirements?: unknown }): { req: Requirements; known: string[] } {
-    const parsed = parseRequirements(String(a.text ?? (a.requirements as { summary?: string } | undefined)?.summary ?? ''))
-    if (!a.requirements) return parsed
-    const req = coerceRequirements(a.requirements, parsed.req)
-    return { req, known: [...new Set([...parsed.known, ...Object.keys(a.requirements as object)])] }
+  requirementsOf(a: DesignArgs): { req: Requirements; known: string[]; dropped: string[]; answered: string[]; notUnderstood: { field: string; answer: string; why: string }[]; notes: string[]; kept: string[] } {
+    const own = String(a.text ?? (a.requirements as { summary?: string } | undefined)?.summary ?? '')
+    // requirements ohne text und ohne summary (kleine Modelle lassen beides gern weg): Der zuletzt geplante Wunsch gilt
+    // weiter – sonst liefe der Schutz gegen stilles Ersetzen ins Leere. Nicht bei text: '' (strikter Modus, siehe unten).
+    const strict = a.text === ''
+    const text = own || (!strict && a.requirements ? String(this.lastArgs?.text || this.lastWish || '') : '')
+    const parsed = parseRequirements(text)
+    let req = parsed.req, known = parsed.known
+    const notes: string[] = []
+    if (a.requirements) {
+      req = coerceRequirements(a.requirements, parsed.req)
+      known = [...new Set([...parsed.known, ...Object.keys(a.requirements as object)])]
+    }
+    // Entscheidungen des Nutzers zu diesem Wunsch: Antworten auf Rückfragen und bewusst Weggelassenes. Sie werden gemerkt,
+    // damit ein zweiter Aufruf mit demselben Wunschtext die Sperre nicht wieder aus dem Text erzeugt. text: '' heißt
+    // „nur requirements zählen" (Entwurfsablauf der App, der die Entscheidungen selbst führt) – dann gilt nichts Gemerktes.
+    const key = this.wishKey(req) || this.lastWish
+    const dec = strict ? { answers: new Map<string, string>(), dropped: new Set<string>() } : this.decisionsFor(key)
+    for (const [f, v] of Object.entries(a.answers ?? {})) if (typeof v === 'string' && v.trim()) { dec.answers.delete(f); dec.answers.set(f, v.trim()) }
+    if (a.requirements) {
+      // Der Wunsch nennt ausdrücklich Controller, Laststrom oder Schaltseite, das Objekt etwas anderes – und der Nutzer hat
+      // das nicht entschieden (keine gemerkte Antwort, kein ersetzter Wunsch vermerkt): Der Text gilt. Sonst würde ein
+      // Modell den Controller still austauschen, 6 A zu 3 A machen oder Minus statt Plus schalten.
+      const o = a.requirements as Record<string, unknown>, fix: Record<string, unknown> = {}
+      const decided = (...fs: string[]) => fs.some(f => dec.answers.has(f))
+      const de = (v: number | undefined) => String(v).replace('.', ',')
+      const named = controllerInText(text)
+      if (named && req.mcu !== named && req.mcuWish !== named) {
+        notes.push(`Im Wunsch steht ${controllerShort(named)}; mcu "${req.mcu}" aus requirements wurde nicht übernommen. Einen anderen Controller entscheidet der Nutzer (ask_user, dann answers {"mcuAlt": "<seine Antwort>"}).`)
+        fix.mcu = named
+      }
+      if (o.loadCurrent !== undefined && parsed.known.includes('loadCurrent') && req.loadCurrent !== parsed.req.loadCurrent && req.loadCurrentWish === undefined && !decided('loadCurrent')) {
+        notes.push(`Im Wunsch stehen ${de(parsed.req.loadCurrent)} A je Lastausgang; loadCurrent ${de(req.loadCurrent)} aus requirements wurde nicht übernommen. Einen anderen Strom entscheidet der Nutzer (ask_user, dann answers {"loadCurrent": "<seine Antwort>"}).`)
+        fix.loadCurrent = parsed.req.loadCurrent
+      }
+      if (o.switchSide !== undefined && parsed.known.includes('switchSide') && req.switchSide !== parsed.req.switchSide && req.switchWish === undefined && !decided('switchSide', 'switchSideAlt')) {
+        notes.push(`Im Wunsch steht „${parsed.req.switchSide === 'high' ? 'Plus schalten (High-Side, Lasten an gemeinsamer Masse)' : 'Minus schalten (Low-Side)'}"; switchSide "${req.switchSide}" aus requirements wurde nicht übernommen. Die Schaltseite entscheidet der Nutzer (ask_user, dann answers {"switchSide": "<seine Antwort>"}).`)
+        fix.switchSide = parsed.req.switchSide
+      }
+      if (Object.keys(fix).length) req = coerceRequirements({ ...o, ...fix }, parsed.req)
+    }
+    const answered: string[] = [], notUnderstood: { field: string; answer: string; why: string }[] = []
+    for (const [field, answer] of [...dec.answers]) {
+      const res = applyAnswerEx(req, field, answer)
+      if (res.understood) { req = res.req; known = [...new Set([...known, field])]; answered.push(`${field}: ${answer}`); if (res.note) notes.push(res.note) }
+      else { dec.answers.delete(field); notUnderstood.push({ field, answer, why: res.note ?? 'nicht verstanden' }) }
+    }
+    // „fehlt im Baukasten" bewusst weglassen: nach dem Stichwort vor dem Doppelpunkt („Display", „SD-Karte")
+    for (const d of a.drop_missing ?? []) if (typeof d === 'string' && d.trim()) dec.dropped.add(d.trim().toLowerCase())
+    const gone = (m: string) => [...dec.dropped].some(d => missingLabel(m).toLowerCase().includes(d) || d.includes(missingLabel(m).toLowerCase()))
+    const dropped = (req.missing ?? []).filter(gone)
+    if (dropped.length) { const rest = req.missing!.filter(m => !gone(m)); req = { ...req, missing: rest }; if (!rest.length) delete req.missing }
+    if (!strict && key) this.lastWish = key
+    // bewusst bei etwas nicht Baubarem geblieben („Bei STM32 bleiben (nicht baubar)"): Diese Frage wird nicht noch einmal gestellt
+    const kept = [...dec.answers].filter(([, v]) => keepsUnbuildable(v)).map(([f]) => f)
+    return { req, known, dropped, answered, notUnderstood, notes, kept }
+  }
+  /** Offene Rückfrage des letzten plan_design zu einem Feld – ask_user nimmt Frage und Antwortvorschläge von hier. */
+  questionFor(field: string | undefined): Question | undefined { return field ? this.lastQuestions.find(q => q.field === field) : undefined }
+  /**
+   * Gedächtnis des Entwurfs (Wunsch, Angaben des letzten plan_design, Antworten und Entscheidungen des Nutzers) als reine
+   * Daten: Der Arbeits-Thread des Assistenten wird bei „Anhalten"/„Abbrechen" beendet und neu gestartet – die neue Sitzung
+   * übernimmt es, damit Plan und Antworten nicht verloren sind (build_design ohne Angaben rechnet den Plan daraus neu).
+   */
+  exportMemo(): SessionMemo { return { lastWish: this.lastWish, lastArgs: this.lastArgs, decisions: this.decisions, chosen: this.chosen } }
+  importMemo(m: SessionMemo | undefined | null) {
+    if (!m) return
+    this.lastWish = m.lastWish ?? ''; this.lastArgs = (m.lastArgs as DesignArgs | null) ?? null
+    if (m.decisions instanceof Map) this.decisions = m.decisions
+    if (m.chosen instanceof Map) this.chosen = m.chosen
+  }
+  /** Gemerkte Entscheidungen je Wunsch (siehe requirementsOf). */
+  private decisions = new Map<string, { answers: Map<string, string>; dropped: Set<string> }>()
+  private decisionsFor(key: string) {
+    let d = this.decisions.get(key)
+    if (!d) { d = { answers: new Map(), dropped: new Set() }; this.decisions.set(key, d) }
+    return d
+  }
+  /** Wunsch und offene Rückfragen des letzten plan_design – ask_user ordnet die Antwort des Nutzers darüber zu. */
+  private lastWish = ''
+  private lastQuestions: Question[] = []
+  private lastArgs: DesignArgs | null = null
+  /**
+   * Antwort des Nutzers aus ask_user festhalten: field nennt die Frage (aus open_questions); ohne field wird die Frage über
+   * ihren Wortlaut oder – wenn eindeutig – über den Inhalt der Antwort zugeordnet. Die Antwort gilt dann beim nächsten
+   * plan_design/build_design von selbst; das Modell muss sie nicht noch einmal richtig weiterreichen. Liefert einen Satz
+   * für das Modell (übernommen / nicht verstanden / nicht zugeordnet), '' wenn es nichts zuzuordnen gibt.
+   */
+  recordAnswer(a: { field?: string; question?: string; answer: string }): string {
+    const answer = String(a.answer ?? '').trim(), qs = this.lastQuestions
+    if (!answer || !this.plan || !qs.length) return ''
+    const t = answer.toLowerCase(), q = String(a.question ?? '').trim()
+    let field = a.field && qs.some(x => x.field === a.field) ? a.field : qs.find(x => x.question === q)?.field
+    if (!field) {
+      // über den Inhalt: zuerst, was die Antwort selbst nennt (Controller, Schaltseite, Strom), sonst das Thema der Frage –
+      // jeweils nur, wenn genau eine offene Frage passt
+      const byAnswer = qs.filter(x => {
+        if (x.field === 'mcu' || x.field === 'mcuAlt') return !!findController(t) || /ohne\s+(?:mikro)?controller/.test(t)
+        if (x.field === 'switchSide' || x.field === 'switchSideAlt') return !!namedSwitchSide(t)
+        if (x.field === 'loadCurrent') return /\d\s*(?:m?a|ampere)\b/.test(t)
+        return false
+      })
+      const byQuestion = qs.filter(x => {
+        if (x.field === 'mcu' || x.field === 'mcuAlt') return /mikro-?controller|controller|\bmcu\b|prozessor/i.test(q)
+        if (x.field === 'switchSide' || x.field === 'switchSideAlt') return /high|low|\bplus\b|\bminus\b|\bseite|mosfet/i.test(q)
+        if (x.field === 'loadCurrent') return /strom|ampere/i.test(q)
+        if (x.field === 'power') return /versorg|speis|netzteil|eingangsspannung/i.test(q)
+        if (x.field === 'motorVoltage') return /motor/i.test(q)
+        return false
+      })
+      field = byAnswer.length === 1 ? byAnswer[0].field : byQuestion.length === 1 ? byQuestion[0].field : undefined
+    }
+    if (!field) return 'BoardLab konnte diese Antwort keiner offenen Frage aus plan_design zuordnen. Gehört sie zu einer Frage aus open_questions, gib sie mit plan_design über answers {"<field>": "<Antwort>"} zurück.'
+    const res = applyAnswerEx(this.plan.req, field, answer)
+    if (!res.understood) return `BoardLab hat die Antwort zur Frage "${field}" nicht übernommen: ${res.note ?? 'nicht verstanden'} Sag das dem Nutzer ehrlich und frag noch einmal – nichts raten.`
+    const dec = this.decisionsFor(this.lastWish)
+    dec.answers.delete(field); dec.answers.set(field, answer)
+    // bewusst beim nicht Baubaren geblieben: Das ist eine Entscheidung, keine offene Frage – ehrlich beenden statt erneut planen
+    if (keepsUnbuildable(answer) && checkRequirements(res.req).some(i => i.blocking))
+      return `Der Nutzer bleibt bei seiner Wahl („${answer.slice(0, 80)}") – das kann BoardLab nicht bauen.${res.note ? ' ' + res.note : ''} Den Entwurf hier beenden: nichts bauen, plan_design/build_design nicht erneut aufrufen und diese Frage nicht noch einmal stellen. Dem Nutzer ehrlich sagen, dass der Baustein fehlt (verfügbare Controller: ${availableText()}).`
+    return `BoardLab hat die Antwort zur Frage "${field}" übernommen; sie gilt beim nächsten plan_design/build_design von selbst.${res.note ? ' Hinweis: ' + res.note : ''} Jetzt plan_design erneut aufrufen (derselbe text).`
   }
   /**
    * Mitdenken: passende Ergänzungen mit Begründung, Mehrwert und Mehrkosten; mit pick/drop gleich übernehmen. pick nennt, was
    * dazukommen soll – ausdrücklich Gewünschtes (asked) bleibt von selbst, weg kommt es nur über drop.
    */
-  suggestDesign(a: { text?: string; requirements?: unknown; pick?: string[]; drop?: string[] }) {
+  suggestDesign(a: DesignArgs & { pick?: string[]; drop?: string[] }) {
     if (!a.text && !a.requirements) throw new Error('Was soll die Platine können? text oder requirements angeben.')
     const { req } = this.requirementsOf(a)
     const res = suggest(req, String(a.text ?? req.summary))
@@ -681,10 +922,22 @@ export class Session {
       next: 'plan_design mit diesen requirements aufrufen.'
     }
   }
-  planDesign(a: { text?: string; requirements?: unknown }) {
+  planDesign(a: DesignArgs) {
+    // nur Antworten nachgereicht (answers ohne text): der zuletzt geplante Wunsch gilt weiter
+    if (!a.text && !a.requirements && this.lastArgs && (a.answers || a.drop_missing)) a = { ...this.lastArgs, ...a }
     if (!a.text && !a.requirements) throw new Error('Was soll die Platine können? text (in Worten) oder requirements angeben.')
-    const { req, known } = this.requirementsOf(a)
+    const { req, known, dropped, answered, notUnderstood, notes, kept } = this.requirementsOf(a)
     const plan = this.plan = planDesign(req)
+    this.planDropped = dropped
+    this.lastArgs = { ...(a.text !== undefined ? { text: a.text } : {}), ...(a.requirements ? { requirements: a.requirements } : {}) }
+    const blocking = plan.blocking ?? []
+    // Rückfragen: die Pflichtfragen und – für jede Sperre, die sich mit einer klaren Wahl auflösen lässt – die Frage dazu
+    const questions = openQuestions(req, known)
+    // (nicht für eine Sperre, bei der der Nutzer ausdrücklich geblieben ist – die Frage käme sonst endlos wieder)
+    for (const b of blocking) { const q = blockQuestion(req, b); if (q && !kept.includes(q.field) && !questions.some(x => x.field === q.field)) questions.push(q) }
+    this.lastQuestions = questions
+    const keptBlock = blocking.length > 0 && kept.some(f => blocking.some(b => blockQuestion(req, b)?.field === f))
+    const missingBlocks = blocking.filter(b => req.missing?.includes(b)).map(missingLabel)
     const sug = suggest(req, String(a.text ?? req.summary)).list
     // steht in den Anforderungen, gilt aber nicht als gewünscht (z. B. der einfache Vorverstärker aus „LNA" bei 1 GHz) –
     // build_design würde es bauen; vorher klären, suggest_design mit drop nimmt es heraus. Nur auf dem Weg vom Text
@@ -693,30 +946,56 @@ export class Session {
     const has = (id: string) => !!(req.extras as string[] | undefined)?.includes(id) || (req.features as string[]).includes(id)
     const chosen = this.chosen.get(this.wishKey(req))
     const questioned = !a.text ? [] : sug.filter(s => !s.asked && s.kind !== 'hint' && has(s.id) && !chosen?.has(s.id)).map(s => ({ id: s.id, title: s.title, why: s.why }))
+    const ask = `Jede Frage aus open_questions dem Nutzer mit ask_user stellen (question und options übernehmen, field mitgeben) – die Antwort gilt, auch eine eigene. Danach plan_design erneut aufrufen (derselbe text); Antworten, die ask_user nicht selbst übernommen hat, über answers {"<field>": "<Antwort>"} mitgeben.`
     return {
+      // das Wichtige zuerst: lange Ergebnisse werden für kleine Modelle gekürzt
+      buildable: blocking.length === 0,
+      blocking,
+      open_questions: questions,
+      ...(answered.length ? { answers_applied: answered } : {}),
+      ...(notUnderstood.length ? { answers_not_understood: notUnderstood } : {}),
+      ...(notes.length ? { notes } : {}),
+      ...(dropped.length ? { dropped_missing: dropped.map(missingLabel) } : {}),
+      next: (questioned.length ? `Achtung: ${questioned.map(q => q.id).join(', ')} steht in den Anforderungen, passt aber nicht zum Wunsch (questioned_extras) – vor build_design mit dem Nutzer klären und mit suggest_design (drop) herausnehmen. ` : '')
+        + (keptBlock
+          ? `NICHT baubar, und der Nutzer hat entschieden, dabei zu bleiben (${kept.join(', ')}). Nicht noch einmal fragen und nicht bauen: Den Entwurf beenden und dem Nutzer ehrlich sagen, was fehlt (blocking). Will er doch etwas anderes, nennt er es von sich aus – dann plan_design mit answers. `
+          : blocking.length
+          ? `NICHT baubar – build_design scheitert, solange blocking nicht leer ist. ${ask}${missingBlocks.length ? ` Was im Baukasten fehlt (${missingBlocks.join(', ')}): den Nutzer fragen, ob ohne diesen Punkt gebaut werden soll – wenn ja, plan_design mit drop_missing ${JSON.stringify(missingBlocks)}.` : ''} Nichts raten; was es gibt, steht in list_capabilities.`
+          : (questions.length ? ask + ' ' : '') + 'Passende Ergänzungen (suggestions, Details mit suggest_design) mit Mehrwert und Mehrkosten anbieten; die Auswahl mit suggest_design (pick = neu gewählte, drop = abgewählte) übernehmen, dann plan_design mit den gelieferten requirements und build_design.'),
       requirements: req,
-      open_questions: openQuestions(req, known),
       problems: validateRequirements(req),
-      blocking: plan.blocking ?? [],
       // Auftragserfüllung: was vom Wunsch im Plan steckt (done) und was nicht (open) – die Punkte von score_design bewerten nur das Layout
-      coverage: coverage(req, plan.blocks.map(b => b.block.id)),
+      coverage: coverage(req, plan.blocks.map(b => b.block.id), dropped),
       blocks: plan.blocks.map(b => ({ id: b.block.id, title: b.block.title, rename: b.rename, why: b.why })),
       gpio: plan.gpio,
       decisions: plan.decisions.map(decisionText),
+      // Versorgungsbaum: woher jede Spannung kommt – so dem Nutzer erklären, nichts dazuerfinden
+      supply: plan.supply.lines,
       board: plan.board, net_currents: plan.netCurrents, warnings: plan.warnings,
       suggestions: sug.filter(s => !s.asked).map(s => ({ id: s.id, title: s.title, recommended: s.recommended, ...(s.requires ? { requires: s.requires } : {}), why: s.why, cost: fmtCost(s.cost) })),
       // schon gewünscht (bleibt bei suggest_design mit pick erhalten, außer es steht in drop)
       asked_extras: sug.filter(s => s.asked).map(s => s.id),
-      ...(questioned.length ? { questioned_extras: questioned } : {}),
-      next: (questioned.length ? `Achtung: ${questioned.map(q => q.id).join(', ')} steht in den Anforderungen, passt aber nicht zum Wunsch (questioned_extras) – vor build_design mit dem Nutzer klären und mit suggest_design (drop) herausnehmen. ` : '') + 'Offene Fragen mit ask_user klären; passende Ergänzungen (suggestions, Details mit suggest_design) mit Mehrwert und Mehrkosten anbieten; die Auswahl mit suggest_design (pick = neu gewählte, drop = abgewählte) übernehmen, dann plan_design mit den gelieferten requirements und build_design.'
+      ...(questioned.length ? { questioned_extras: questioned } : {})
     }
   }
   /** Ganzen Entwurf aufbauen: neues Projekt, Schaltplan aus Bausteinen, Platine, Platzierung, Masseflächen, Netzklassen für Ströme. */
-  buildDesign(a: { text?: string; requirements?: unknown; route?: boolean }) {
-    const plan = a.text || a.requirements ? planDesign(this.requirementsOf(a).req) : this.plan
-    if (!plan) throw new Error('Kein Plan – erst plan_design aufrufen oder text/requirements angeben.')
-    if (plan.blocking?.length) throw new Error('Der Plan hat offene Probleme, die eine Entscheidung brauchen: ' + plan.blocking.join(' | '))
+  buildDesign(a: DesignArgs & { route?: boolean }) {
+    // ohne Angaben gilt der letzte plan_design – neu gerechnet, damit Antworten des Nutzers seitdem (ask_user) zählen
+    const args: DesignArgs | null = a.text || a.requirements ? a : this.lastArgs ? { ...this.lastArgs, ...(a.answers ? { answers: a.answers } : {}), ...(a.drop_missing ? { drop_missing: a.drop_missing } : {}) } : null
+    const got = args ? this.requirementsOf(args) : null
+    const plan = got ? planDesign(got.req) : this.plan
+    if (!plan) throw new Error('Kein Plan – erst plan_design mit dem Wunsch des Nutzers (text) aufrufen oder text/requirements angeben. Wurde gerade abgebrochen oder angehalten, ist die Sitzung neu gestartet: Plan und Zwischenstände von vorher sind dann weg.')
+    if (plan.blocking?.length) {
+      const kept = got?.kept ?? []
+      const qs = plan.blocking.map(b => blockQuestion(plan.req, b)).filter((q): q is Question => !!q && !kept.includes(q.field))
+      if (kept.length && plan.blocking.some(b => kept.includes(blockQuestion(plan.req, b)?.field ?? '')))
+        throw new Error('Nicht gebaut – der Nutzer hat entschieden, bei etwas zu bleiben, das der Baukasten nicht kann: ' + plan.blocking.join(' | ') + ' — Nicht erneut aufrufen und nicht noch einmal fragen; dem Nutzer ehrlich sagen, dass damit nichts gebaut wird.')
+      throw new Error('Nicht gebaut – der Plan hat offene Punkte, die der Nutzer entscheiden muss: ' + plan.blocking.join(' | ')
+        + ' — Nicht noch einmal unverändert aufrufen. ' + (qs.length ? `Den Nutzer mit ask_user fragen (${qs.map(q => `field "${q.field}": ${q.options.join(' / ')}`).join('; ')}) und danach build_design erneut aufrufen. ` : 'Den Nutzer mit ask_user entscheiden lassen und die Änderung über requirements oder drop_missing zurückgeben. ')
+        + `Verfügbare Controller: ${availableText()}. Was der Baukasten kann, zeigt list_capabilities.`)
+    }
     this.plan = plan
+    if (got) this.planDropped = got.dropped
     this.newProject({ name: plan.req.name || 'Entwurf', width: plan.board.w, height: plan.board.h, layers: plan.board.layers })
     const defs = new Map(planSymbols(plan).map(id => [id, this.loadSymbol(id)] as const))
     const built = buildFromPlan(this.sch(), plan, defs)
@@ -728,49 +1007,94 @@ export class Session {
     // 4 Lagen und ein Netz, das eine sehr breite Bahn bräuchte (z. B. 4,5 A Eingang → 2,4 mm): es bekommt die zweite
     // Innenlage als Fläche, statt als schmale Bahn zu enden. GND bleibt auf In1.Cu direkt unter den Signalen.
     const four = this.need().copperLayers.length >= 4
-    const heavy = four ? Object.entries(plan.netCurrents).filter(([n, a]) => bare(n) !== 'GND' && this.need().nets.some(x => bare(x) === bare(n)) && ipc2221Width(a, 0.035) > 1)
+    // Leistungsteil: Netze, die als Leiterbahn zu breit würden (Schiene, Lastausgänge), werden Flächen in einer eigenen Zone
+    const amps = new Map<number, number>()
+    for (const [n, x] of Object.entries(plan.netCurrents)) { const i = this.need().nets.findIndex(y => bare(y) === bare(n)); if (i > 0) amps.set(i, x) }
+    const stage = findPowerStage(this.need(), amps)
+    const stageNets = new Set(stage ? [stage.bus, ...stage.channels.map(c => c.out)].map(i => bare(this.need().nets[i])) : [])
+    // 70 µm Kupfer (2 oz), wenn die Schiene mit 35 µm breiter als 12 mm sein müsste – so viel Platz hat die Zuleitung von der
+    // Einspeiseklemme auf beiden Lagen zusammen nicht
+    const thick = !!stage && ipc2221Width(stage.busAmps, 0.035) > THICK_FROM
+    if (thick) this.board = { ...this.need(), copperThickness: { ...this.need().copperThickness, 'F.Cu': 0.07, 'B.Cu': 0.07 } }
+    const heavy = four ? Object.entries(plan.netCurrents).filter(([n, a]) => bare(n) !== 'GND' && !stageNets.has(bare(n)) && this.need().nets.some(x => bare(x) === bare(n)) && ipc2221Width(a, 0.035) > 1)
       .sort((x, y) => y[1] - x[1])[0]?.[0] : undefined
-    this.netClassesFor(plan, heavy)
-    const placed = this.autoPlace({})
+    this.netClassesFor(plan, heavy, stageNets)
+    this.planFor = plan
+    let placed = this.autoPlace({})
     // 4 Lagen: GND auf beiden Innenlagen, Signale außen – jede Signallage hat eine Bezugsfläche direkt daneben (EMV)
     const ground = this.need().nets.find(n => bare(n) === 'GND'), power = heavy && this.need().nets.find(n => bare(n) === bare(heavy))
     if (ground) this.board = addPlanes(this.need(), four ? [{ layer: 'In1.Cu', net: ground }, { layer: 'In2.Cu', net: power || ground }] : [{ layer: 'B.Cu', net: ground }, { layer: 'F.Cu', net: ground }])
-    const routed = a.route === false ? null : this.routeAll({})
+    // Schraubklemmen voll an die Massefläche: der Rückstrom der Lasten fließt dort
+    if (stage) this.commit(solidTerminals(this.need()))
+    let routed = a.route === false ? null : this.routeAll({})
+    // bleibt etwas offen: einmal mit mehr Abstand neu platzieren und verlegen, das bessere Ergebnis behalten –
+    // eine einfache Platine soll nicht mit einer offenen Verbindung abgeliefert werden
+    if (routed && routed.open_after > 0) {
+      const keep = { board: this.board, placed, routed }
+      try {
+        const p2 = this.autoPlace({ gap: 2.5 })
+        const r2 = this.routeAll({})
+        if (r2.open_after < routed.open_after) { placed = p2; routed = r2 } else this.board = keep.board
+      } catch { this.board = keep.board }
+    }
+    // Leistungsteil nach dem Verlegen noch einmal messen: Masseflächen und Leiterbahnen stehen erst jetzt
+    const stage2 = placed.power ? findPowerStage(this.need()) : null
+    const powerRep = placed.power && stage2 ? this.powerInfo(stage2, placed.power.edge) : placed.power
     // erst jetzt gilt die Platine als aus diesem Plan gebaut (newProject oben hat den alten Stand zurückgesetzt)
-    this.built = plan
+    this.built = plan; this.builtDropped = this.planDropped
     return {
       name: this.need().name, parts: this.need().footprints.filter(f => f.ref).length,
       blocks: plan.blocks.map(b => b.block.title), schematic_warnings: built.issues.filter(i => i.level !== 'error').map(i => i.text),
       board: { width: placed.width, height: placed.height, layers: this.need().copperLayers.length }, edges: placed.edges,
       ...(routed ? { routing: { open_after: routed.open_after, still_open: routed.still_open, seconds: routed.seconds } } : {}),
-      coverage: coverage(plan.req, plan.blocks.map(b => b.block.id)),
+      ...(powerRep ? { power: powerRep } : {}),
+      ...(thick ? { copper: '70 µm Kupfer (2 oz) auf beiden Lagen – beim Bestellen so angeben; mit 35 µm trüge die Zuleitung den Strom nicht.' } : {}),
+      coverage: coverage(plan.req, plan.blocks.map(b => b.block.id), this.planDropped),
       next: 'score_design bewertet die Layout-Qualität (nicht, ob der Wunsch erfüllt ist – das steht in coverage; offene Punkte dem Nutzer nennen).'
     }
   }
   /** Netzklassen aus den Strömen des Plans: Breite nach IPC-2221 (10 K Erwärmung, 35 µm außen), mindestens 0,25 mm. */
-  private netClassesFor(plan: DesignPlan, plane?: string) {
-    const by = new Map<number, string[]>()
+  private netClassesFor(plan: DesignPlan, plane?: string, areas: Set<string> = new Set()) {
+    const by = new Map<string, { amps: number; area: boolean; nets: string[] }>()
     const have = new Set(this.need().nets.map(bare))
     for (const [net, amps] of Object.entries(plan.netCurrents)) {
       // GND bekommt eine Fläche (2 Lagen: beide Seiten, 4 Lagen: Innenlagen) – der Strom fließt dort, die kurzen
       // Anbindungen der Pads an die Fläche brauchen keine Strombreite
       if (amps < 0.3 || !have.has(bare(net)) || bare(net) === 'GND' || (plane && bare(net) === bare(plane))) continue
-      const step = Math.ceil(amps * 2) / 2
-      by.set(step, [...(by.get(step) ?? []), net])
+      const step = Math.ceil(amps * 2) / 2, area = areas.has(bare(net)), key = `${step}|${area}`
+      by.set(key, { amps: step, area, nets: [...(by.get(key)?.nets ?? []), net] })
     }
-    for (const [amps, nets] of [...by].sort((x, y) => y[0] - x[0])) {
-      // Untergrenze 0,25 mm: so schmal darf auch der Rest eines Leistungsnetzes werden, ohne gegen die Klasse zu verstoßen
-      const w = Math.max(0.25, Math.ceil(ipc2221Width(amps, 0.035) * 20) / 20)
-      this.setNetClass({ name: `Strom ${String(amps).replace('.', ',')} A`, nets, track_width: w, current: amps })
+    const cu = this.need().copperThickness['F.Cu'] ?? 0.035
+    for (const { amps, area, nets } of [...by.values()].sort((x, y) => y.amps - x.amps || +y.area - +x.area)) {
+      // Untergrenze 0,25 mm: so schmal darf auch der Rest eines Leistungsnetzes werden, ohne gegen die Klasse zu verstoßen.
+      // Netze des Leistungsteils führt eine Kupferfläche (powerStage.ts): Die Klasse nennt den Strom, ihre Mindestbreite
+      // gilt nur für die Abgriffe (Pull-up, Logikversorgung) – ob die Fläche den Strom trägt, misst powerPaths.
+      const w = area ? TAP_WIDTH : Math.max(0.25, Math.ceil(ipc2221Width(amps, cu) * 20) / 20)
+      this.setNetClass({ name: `Strom ${String(amps).replace('.', ',')} A${area ? ' (Fläche)' : ''}`, nets, track_width: w, current: amps })
     }
   }
-  /** Bauteile automatisch platzieren: Gruppen der Bausteine bleiben zusammen, Steckverbinder an die Kante, Platine passend. */
-  autoPlace(a: { gap?: number; margin?: number; fit?: boolean; seed?: number; aspect?: number; keep_routes?: boolean }) {
+  /**
+   * Bauteile automatisch platzieren: Gruppen der Bausteine bleiben zusammen, Steckverbinder an die Kante, Platine passend.
+   * Hat die Platine einen Leistungsteil (Netze mit Stromangabe, die als Leiterbahn zu breit würden), wird er als eigene Zone
+   * an eine Kante gesetzt und bekommt Kupferflächen statt Leiterbahnen (power: false schaltet das ab).
+   */
+  autoPlace(a: { gap?: number; margin?: number; fit?: boolean; seed?: number; aspect?: number; keep_routes?: boolean; power?: boolean; power_edge?: string }) {
     let b = this.need()
     if (!a.keep_routes && (b.tracks.length || b.vias.length)) b = { ...b, tracks: [], vias: [], edited: true }
-    const r = autoPlace(b, { gap: a.gap, margin: a.margin, fit: a.fit ?? true, seed: a.seed, aspect: a.aspect })
-    this.commit(r.board)
-    return { width: r2(r.w), height: r2(r.h), groups: r.groups.length, edges: r.groups.filter(g => g.edge).map(g => `${g.refs[0]}: ${g.edge}`), outside: r.outside, ...(a.keep_routes ? {} : { note: 'Vorhandene Leiterbahnen wurden entfernt – danach route_all.' }) }
+    const hadFirm = !!b.pours?.some(p => p.firm)
+    b = clearPowerCopper(b)
+    const stage = a.power === false ? null : findPowerStage(b)
+    const side = a.power_edge && ['left', 'right', 'bottom', 'top'].includes(a.power_edge) ? a.power_edge as 'left' | 'right' | 'bottom' | 'top' : undefined
+    const arr = stage ? arrangePowerStage(b, stage, { side }) : null
+    const r = autoPlace(arr?.board ?? b, { gap: a.gap, margin: a.margin, fit: a.fit ?? true, seed: a.seed, aspect: a.aspect, ...(arr ? { join: [arr.join] } : {}) })
+    // Flächen, die die ganze Platine bedeckten (Masse), folgen dem neuen Umriss
+    const nb = followOutline(b, r.board)
+    this.commit(stage ? powerCopper(nb, stage) : hadFirm ? refillZones(nb).board : nb)
+    return {
+      width: r2(r.w), height: r2(r.h), groups: r.groups.length, edges: r.groups.filter(g => g.edge).map(g => `${g.refs[0]}: ${g.edge}`), outside: r.outside,
+      ...(stage ? { power: this.powerInfo(stage, r.groups.find(g => g.id === stage.input)?.edge) } : {}),
+      ...(a.keep_routes ? {} : { note: 'Vorhandene Leiterbahnen wurden entfernt – danach route_all.' })
+    }
   }
   /** Kupferfläche über die ganze Platine auf einer Lage (z. B. GND unten). */
   addPour(a: { layer: string; net: string }) {
@@ -783,10 +1107,10 @@ export class Session {
   }
   /** Gesamtbewertung 0–100 mit harten Sperren und den wichtigsten Verbesserungen. */
   scoreDesign(a: { qty?: number }) {
-    const s = scoreDesign(this.need(), { qty: a.qty ?? this.built?.req.qty })
+    const s = scoreDesign(this.need(), { qty: a.qty ?? this.built?.req.qty, switchLoss: this.switchLoss() })
     // Auftragserfüllung neben der Note: die Punkte bewerten nur das Layout, nicht, ob der Wunsch erfüllt ist
     // (nur für die Platine, die build_design aus diesem Plan gebaut hat – nicht für eine geöffnete oder eine Planvariante)
-    const cov = this.built ? coverage(this.built.req, this.built.blocks.map(b => b.block.id)) : undefined
+    const cov = this.built ? coverage(this.built.req, this.built.blocks.map(b => b.block.id), this.builtDropped) : undefined
     return { score: s.score, grade: s.grade, coverage: cov?.text, gates: s.gates, parts: s.parts.map(p => ({ part: p.label, points: p.points, max: p.max, detail: p.detail })), hints: s.hints, facts: s.facts }
   }
   /** Fertigungsdaten (Gerber, Bohrdaten, IPC-356, Stückliste, Bestückungsliste) als ZIP in einen Ordner, dazu Projekt und Bericht. */

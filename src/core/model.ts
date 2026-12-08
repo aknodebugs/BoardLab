@@ -41,6 +41,11 @@ export interface Pour {
   priority: number                        // höher = wird zuerst gefüllt
   /** aus einer Skizze erzeugt (Lage#Feature) – Umriss folgt der Skizze */
   sketch?: string
+  /** Leistungsfläche (Strompfad): Leiterbahnen und Vias fremder Netze halten Abstand zur Füllung, statt sie zu zerschneiden;
+   *  Leiterbahnen des eigenen Netzes gelten als Abgriffe (die Fläche trägt den Strom). */
+  firm?: boolean
+  /** Durchsteckpads ab dieser Bohrung (mm) voll anbinden, auch bei connect 'relief' – Schraubklemmen, die Strom tragen */
+  solidDrill?: number
 }
 export type PadShape = 'rect' | 'roundrect' | 'circle' | 'oval' | 'custom'
 export interface Pad {

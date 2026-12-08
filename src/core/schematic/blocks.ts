@@ -128,6 +128,156 @@ export const BLOCKS: CircuitBlock[] = [
     ]
   },
   {
+    id: 'esp32wroom32', title: 'ESP32-WROOM-32E Grundbeschaltung', descr: 'Modul ESP32-WROOM-32E mit Stützkondensatoren, Reset-Glied, Boot- und Reset-Taster; programmiert wird über UART0.',
+    parts: [
+      // ohne LCSC-Nummer: Die Bestellnummer hängt an der Flash-Größe (N4/N8/N16) und ist nicht gegen das Sortiment geprüft
+      { key: 'U', symbol: 'RF_Module:ESP32-WROOM-32E', value: 'ESP32-WROOM-32E', footprint: 'RF_Module:ESP32-WROOM-32E', at: [0, 0], board: [0, 0, 0] },
+      { key: 'R1', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-14, 0], board: [-12, 2.2, 90] },
+      { key: 'C1', symbol: 'Device:C', value: '1µF', footprint: C6, lcsc: 'C15849', at: [-18, 0], board: [-12, 5.5, 90] },
+      { key: 'C2', symbol: 'Device:C', value: '10µF', footprint: C8, lcsc: 'C15850', at: [-22, 0], board: [-12, -4.4, 90] },
+      { key: 'C3', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-26, 0], board: [-12, -1.1, 90] },
+      { key: 'R2', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-30, 0], board: [-12, 8.8, 90] },
+      { key: 'SW1', symbol: 'Switch:SW_Push', value: 'RESET', footprint: 'Button_Switch_SMD:SW_SPST_B3U-1000P', lcsc: 'C231329', at: [-16, 8], board: [-17, 3, 90] },
+      { key: 'SW2', symbol: 'Switch:SW_Push', value: 'BOOT', footprint: 'Button_Switch_SMD:SW_SPST_B3U-1000P', lcsc: 'C231329', at: [-26, 8], board: [-17, 9, 90] }
+    ],
+    nets: [
+      { name: '+3V3', kind: 'power', pins: ['U.VDD', 'R1.1', 'R2.1', 'C2.1', 'C3.1'], descr: '3,0–3,6 V, mindestens 0,5 A' },
+      { name: 'GND', kind: 'power', pins: ['U.GND', 'C1.2', 'C2.2', 'C3.2', 'SW1.2', 'SW2.2'] },
+      { name: 'MCU_TX', kind: 'port', pins: ['U.TXD0/IO1'], descr: 'UART0 TX des Moduls → RX des Programmieradapters' },
+      { name: 'MCU_RX', kind: 'port', pins: ['U.RXD0/IO3'], descr: 'UART0 RX des Moduls ← TX des Programmieradapters' },
+      { name: 'MCU_RST', kind: 'port', pins: ['U.EN', 'R1.2', 'C1.1', 'SW1.1'], descr: 'EN: Low = Reset' },
+      { name: 'MCU_BOOT', kind: 'port', pins: ['U.IO0', 'R2.2', 'SW2.1'], descr: 'IO0: Low beim Reset = Download' }
+    ],
+    notes: [
+      'Die Antenne muss über die Platinenkante ragen oder Kupfer auf allen Lagen unter ihr frei bleiben (Sperrfläche laut Datenblatt).',
+      'Die Stützkondensatoren dicht an den VDD-Pin; das Modul zieht beim Senden kurz bis 0,5 A.',
+      'IO0, IO2, IO5, IO12 und IO15 legen beim Start die Betriebsart fest – IO12 darf beim Start nicht High sein (Flash-Spannung).',
+      'Programmieren über UART0 (3,3-V-Pegel): BOOT halten, RESET kurz drücken. IO34, IO35, SENSOR_VP und SENSOR_VN sind reine Eingänge.'
+    ]
+  },
+  {
+    id: 'esp32c3', title: 'ESP32-C3 Grundbeschaltung', descr: 'Modul ESP32-C3-WROOM-02 mit Stützkondensatoren, Reset-Glied, Pull-ups an den Strapping-Pins, Boot- und Reset-Taster und USB direkt am Modul.',
+    parts: [
+      // ohne LCSC-Nummer: hängt an der Flash-Größe (N4/H4) und ist nicht gegen das Sortiment geprüft
+      { key: 'U', symbol: 'RF_Module:ESP32-C3-WROOM-02', value: 'ESP32-C3-WROOM-02', footprint: 'RF_Module:ESP32-C3-WROOM-02', at: [0, 0], board: [0, 0, 0] },
+      { key: 'R1', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-14, 0], board: [-12, 1.9, 90] },
+      { key: 'C1', symbol: 'Device:C', value: '1µF', footprint: C6, lcsc: 'C15849', at: [-18, 0], board: [-12, 5.2, 90] },
+      { key: 'C2', symbol: 'Device:C', value: '10µF', footprint: C8, lcsc: 'C15850', at: [-22, 0], board: [-12, -4.8, 90] },
+      { key: 'C3', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-26, 0], board: [-12, -1.4, 90] },
+      { key: 'R2', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-30, 0], board: [12, 3.6, 90] },
+      { key: 'R3', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-34, 0], board: [12, -3.3, 90] },
+      { key: 'R4', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-38, 0], board: [12, 0.2, 90] },
+      { key: 'SW1', symbol: 'Switch:SW_Push', value: 'RESET', footprint: 'Button_Switch_SMD:SW_SPST_B3U-1000P', lcsc: 'C231329', at: [-16, 8], board: [-17, 2.5, 90] },
+      { key: 'SW2', symbol: 'Switch:SW_Push', value: 'BOOT', footprint: 'Button_Switch_SMD:SW_SPST_B3U-1000P', lcsc: 'C231329', at: [-26, 8], board: [17, 2, 90] }
+    ],
+    nets: [
+      { name: '+3V3', kind: 'power', pins: ['U.3V3', 'R1.1', 'R2.1', 'R3.1', 'R4.1', 'C2.1', 'C3.1'], descr: '3,0–3,6 V, mindestens 0,5 A' },
+      { name: 'GND', kind: 'power', pins: ['U.GND', 'C1.2', 'C2.2', 'C3.2', 'SW1.2', 'SW2.2'] },
+      { name: 'USB_DP', kind: 'port', pins: ['U.IO19'], descr: 'D+ (IO19)' },
+      { name: 'USB_DM', kind: 'port', pins: ['U.IO18'], descr: 'D− (IO18)' },
+      { name: 'ESP_EN', kind: 'local', pins: ['U.EN', 'R1.2', 'C1.1', 'SW1.1'] },
+      { name: 'ESP_BOOT', kind: 'local', pins: ['U.IO9', 'R2.2', 'SW2.1'] },
+      { name: 'ESP_IO2', kind: 'local', pins: ['U.IO2', 'R3.2'] },
+      { name: 'ESP_IO8', kind: 'local', pins: ['U.IO8', 'R4.2'] }
+    ],
+    notes: [
+      'Die Antenne muss über die Platinenkante ragen oder Kupfer auf allen Lagen unter ihr frei bleiben (Sperrfläche laut Datenblatt).',
+      'Die Stützkondensatoren dicht an den 3V3-Pin; das Modul zieht beim Senden kurz bis 0,5 A.',
+      'IO2, IO8 und IO9 legen beim Start die Betriebsart fest: IO2 und IO8 liegen über 10 kΩ an 3,3 V, IO9 am BOOT-Taster.',
+      'Programmieren über USB: BOOT halten, RESET kurz drücken. IO18/IO19 sind damit belegt.'
+    ]
+  },
+  {
+    id: 'esp8266', title: 'ESP8266 Grundbeschaltung (ESP-12F)', descr: 'Modul ESP-12F mit Stützkondensatoren, Pull-ups an EN, RST, GPIO0 und GPIO2, Pull-down an GPIO15, Boot- und Reset-Taster; programmiert wird über UART0.',
+    parts: [
+      // ohne LCSC-Nummer: nicht gegen das Sortiment geprüft
+      { key: 'U', symbol: 'RF_Module:ESP-12F', value: 'ESP-12F', footprint: 'RF_Module:ESP-12E', at: [0, 0], board: [0, 0, 0] },
+      { key: 'R1', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-14, 0], board: [-11.5, 1.7, 90] },
+      { key: 'R2', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-18, 0], board: [-11.5, 5.1, 90] },
+      { key: 'C1', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-22, 0], board: [-11.5, 8.5, 90] },
+      { key: 'C2', symbol: 'Device:C', value: '10µF', footprint: C8, lcsc: 'C15850', at: [-26, 0], board: [-11.5, -5.2, 90] },
+      { key: 'C3', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-30, 0], board: [-11.5, -1.7, 90] },
+      { key: 'R3', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-34, 0], board: [11.5, 5.1, 90] },
+      { key: 'R4', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-38, 0], board: [11.5, 1.7, 90] },
+      { key: 'R5', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-42, 0], board: [11.5, 8.5, 90] },
+      { key: 'SW1', symbol: 'Switch:SW_Push', value: 'RESET', footprint: 'Button_Switch_SMD:SW_SPST_B3U-1000P', lcsc: 'C231329', at: [-18, 8], board: [-16.5, 4, 90] },
+      { key: 'SW2', symbol: 'Switch:SW_Push', value: 'BOOT', footprint: 'Button_Switch_SMD:SW_SPST_B3U-1000P', lcsc: 'C231329', at: [-34, 8], board: [16.5, 5, 90] }
+    ],
+    nets: [
+      { name: '+3V3', kind: 'power', pins: ['U.VCC', 'R1.1', 'R2.1', 'R3.1', 'R4.1', 'C2.1', 'C3.1'], descr: '3,0–3,6 V, mindestens 0,5 A' },
+      { name: 'GND', kind: 'power', pins: ['U.GND', 'R5.2', 'C1.2', 'C2.2', 'C3.2', 'SW1.2', 'SW2.2'] },
+      { name: 'MCU_TX', kind: 'port', pins: ['U.GPIO1/TXD'], descr: 'UART0 TX des Moduls → RX des Programmieradapters' },
+      { name: 'MCU_RX', kind: 'port', pins: ['U.GPIO3/RXD'], descr: 'UART0 RX des Moduls ← TX des Programmieradapters' },
+      { name: 'MCU_RST', kind: 'port', pins: ['U.~{RST}', 'R2.2', 'C1.1', 'SW1.1'], descr: 'RST: Low = Reset' },
+      { name: 'MCU_BOOT', kind: 'port', pins: ['U.GPIO0', 'R3.2', 'SW2.1'], descr: 'GPIO0: Low beim Reset = Programmieren' },
+      { name: 'ESP_EN', kind: 'local', pins: ['U.EN', 'R1.2'] },
+      { name: 'ESP_IO2', kind: 'local', pins: ['U.GPIO2', 'R4.2'] },
+      { name: 'ESP_IO15', kind: 'local', pins: ['U.GPIO15', 'R5.1'] }
+    ],
+    nc: ['U.CS0', 'U.MISO', 'U.GPIO9', 'U.GPIO10', 'U.MOSI', 'U.SCLK'],
+    notes: [
+      'Die Antenne muss über die Platinenkante ragen oder Kupfer auf allen Lagen unter ihr frei bleiben.',
+      'Die Stützkondensatoren dicht an den VCC-Pin; das Modul zieht beim Senden kurz bis rund 0,5 A.',
+      'Startart: GPIO0 und GPIO2 High, GPIO15 Low (Widerstände im Baustein). Die Pins CS0, MISO, GPIO9, GPIO10, MOSI und SCLK hängen am Flash und bleiben offen.',
+      'Programmieren über UART0 (3,3-V-Pegel): BOOT halten, RESET kurz drücken. Der Analogeingang ADC verträgt nur 0 bis 1,0 V.'
+    ]
+  },
+  ...(['pico', 'picow'] as const).map((id): CircuitBlock => ({
+    id, title: `Raspberry Pi Pico${id === 'picow' ? ' W' : ''} (Steckmodul)`, descr: `Raspberry Pi Pico${id === 'picow' ? ' W' : ''} auf Buchsenleisten mit RESET-Taster an RUN; das Modul bringt Regler, Quarz, Flash und Micro-USB mit.`,
+    parts: [
+      // Steckmodul: wird von Hand gesteckt, keine LCSC-Nummer
+      { key: 'U', symbol: `MCU_Module:RaspberryPi_Pico${id === 'picow' ? '_W' : ''}`, value: `Raspberry Pi Pico${id === 'picow' ? ' W' : ''}`, footprint: 'Module:RaspberryPi_Pico_Common_THT', at: [0, 0], board: [0, 0, 0] },
+      { key: 'SW1', symbol: 'Switch:SW_Push', value: 'RESET', footprint: 'Button_Switch_SMD:SW_SPST_B3U-1000P', lcsc: 'C231329', at: [-20, 8], board: [23.5, 25.4, 90] }
+    ],
+    nets: [
+      { name: '+3V3', kind: 'power', pins: ['U.3V3'], descr: '3,3 V aus dem Regler des Moduls, für die Platine höchstens 300 mA' },
+      { name: 'GND', kind: 'power', pins: ['U.GND', 'SW1.2'] },
+      { name: 'VSYS', kind: 'port', pins: ['U.VSYS'], descr: 'Versorgung des Moduls 1,8–5,5 V' },
+      { name: 'VBUS', kind: 'power', pins: ['U.VBUS'], descr: '5 V von der Micro-USB-Buchse des Moduls' },
+      { name: 'PICO_RUN', kind: 'local', pins: ['U.RUN', 'SW1.1'] }
+    ],
+    nc: ['U.3V3_EN', 'U.ADC_VREF', 'U.AGND'],
+    notes: [
+      'Das Modul sitzt auf zwei 20-poligen Buchsenleisten (Raster 2,54 mm, Reihenabstand 17,78 mm); die USB-Buchse zeigt zur Platinenkante.',
+      'Der 3,3-V-Ausgang des Moduls versorgt die Platine mit höchstens rund 300 mA. Die GPIOs vertragen nur 3,3 V.',
+      'VSYS (1,8–5,5 V) speist das Modul von der Platine; über eine Schottky-Diode, damit USB und Platine gleichzeitig angeschlossen sein dürfen.',
+      'AGND ist auf dem Modul mit Masse verbunden und bleibt hier offen.'
+    ]
+  })),
+  {
+    id: 'atmega328', title: 'ATmega328P Grundbeschaltung (3,3 V, 8 MHz)', descr: 'ATmega328P-AU im TQFP-32 mit Stützkondensatoren, 8-MHz-Quarz, Reset-Pull-up, RESET-Taster und 6-poligem ISP-Stecker.',
+    parts: [
+      // ohne LCSC-Nummer am Controller: nicht gegen das Sortiment geprüft
+      { key: 'U', symbol: 'MCU_Microchip_ATmega:ATmega328P-A', value: 'ATmega328P-AU', footprint: 'Package_QFP:TQFP-32_7x7mm_P0.8mm', at: [0, 0], board: [0, 0, 0] },
+      { key: 'C1', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-14, -10], board: [-7.6, -2.2, 90] },
+      { key: 'C2', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-18, -10], board: [7.6, 2.2, 90] },
+      { key: 'C3', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-22, -10], board: [7.6, -2.2, 90] },
+      { key: 'Y', symbol: 'Device:Crystal_GND24', value: '8MHz', footprint: 'Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm', lcsc: 'C2682775', at: [-20, 4], board: [-9, 2.6, 0] },
+      { key: 'C4', symbol: 'Device:C', value: '18p', footprint: C6, lcsc: 'C1647', at: [-26, 8], board: [-12.8, 2.6, 90] },
+      { key: 'C5', symbol: 'Device:C', value: '18p', footprint: C6, lcsc: 'C1647', at: [-14, 8], board: [-9, 6, 0] },
+      { key: 'R1', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-26, -10], board: [-2, -7.6, 0] },
+      { key: 'SW1', symbol: 'Switch:SW_Push', value: 'RESET', footprint: 'Button_Switch_SMD:SW_SPST_B3U-1000P', lcsc: 'C231329', at: [-32, -2], board: [3.5, -8.5, 0] },
+      { key: 'J', symbol: 'Connector:AVR-ISP-6', value: 'ISP', footprint: 'Connector_PinHeader_2.54mm:PinHeader_2x03_P2.54mm_Vertical', at: [20, 0], board: [10.6, -3, 0] }
+    ],
+    nets: [
+      { name: '+3V3', kind: 'power', pins: ['U.VCC', 'U.AVCC', 'C1.1', 'C2.1', 'R1.1', 'J.VCC'], descr: '3,3 V (2,7–5,5 V bei 8 MHz)' },
+      { name: 'GND', kind: 'power', pins: ['U.GND', 'C1.2', 'C2.2', 'C3.2', 'C4.2', 'C5.2', 'Y.G', 'SW1.2', 'J.GND'] },
+      { name: 'AVR_AREF', kind: 'local', pins: ['U.AREF', 'C3.1'] },
+      { name: 'AVR_XTAL1', kind: 'local', pins: ['U.XTAL1/PB6', 'Y.1', 'C4.1'] },
+      { name: 'AVR_XTAL2', kind: 'local', pins: ['U.XTAL2/PB7', 'Y.3', 'C5.1'] },
+      { name: 'AVR_RESET', kind: 'local', pins: ['U.~{RESET}/PC6', 'R1.2', 'SW1.1', 'J.~{RST}'] },
+      { name: 'ISP_MOSI', kind: 'local', pins: ['U.PB3', 'J.MOSI'] },
+      { name: 'ISP_MISO', kind: 'local', pins: ['U.PB4', 'J.MISO'] },
+      { name: 'ISP_SCK', kind: 'local', pins: ['U.PB5', 'J.SCK'] }
+    ],
+    notes: [
+      'Betrieb an 3,3 V mit 8 MHz (wie Arduino Pro Mini 3,3 V); 16 MHz sind laut Datenblatt erst ab rund 3,8 V zulässig (bei 3,3 V höchstens rund 13 MHz).',
+      'Ab Werk läuft der Chip mit dem internen Oszillator (1 MHz): die Fuses über ISP einmal auf den externen Quarz stellen.',
+      'ISP-Stecker 2 × 3 (1 MISO, 2 VCC, 3 SCK, 4 MOSI, 5 RESET, 6 GND): Programmiergerät auf 3,3 V stellen.',
+      'Je 100 nF dicht an VCC und AVCC, 100 nF an AREF; Quarz und Lastkondensatoren dicht an XTAL1/XTAL2, darunter Masse.'
+    ]
+  },
+  {
     id: 'led', title: 'Status-LED', descr: 'LED mit Vorwiderstand gegen Masse, geschaltet von einem Signal mit 3,3 V.',
     parts: [
       { key: 'R', symbol: 'Device:R', value: '1k', footprint: R, lcsc: 'C21190', at: [0, 0], board: [0, 0, 0] },
@@ -293,7 +443,7 @@ export const BLOCKS: CircuitBlock[] = [
     ]
   },
   {
-    id: 'can', title: 'CAN-Bus 3,3 V (SN65HVD230)', descr: 'CAN-Transceiver für 3,3-V-Mikrocontroller (ESP32-TWAI, STM32-CAN) mit zuschaltbarem 120-Ω-Abschluss.',
+    id: 'can', title: 'CAN-Bus 3,3 V (SN65HVD230)', descr: 'CAN-Transceiver für 3,3-V-Mikrocontroller mit CAN-Controller (z. B. TWAI des ESP32-S3) mit zuschaltbarem 120-Ω-Abschluss.',
     parts: [
       { key: 'U', symbol: 'Interface_CAN_LIN:SN65HVD230', value: 'SN65HVD230', footprint: 'Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', lcsc: 'C12084', at: [0, 0], board: [0, 0, 0] },
       { key: 'C', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-10, 2], board: [-4.6, 0, 90] },

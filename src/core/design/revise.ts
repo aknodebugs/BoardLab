@@ -12,6 +12,7 @@ import {
   applyAnswer, BUTTON_MAX, coerceRequirements, EXTRAS, INPUT_MAX, LIION_FULL, normalizeRequirements, parseRequirements, REQUIREMENTS_SCHEMA,
   type Extra, type Feature, type Requirements
 } from './requirements'
+import { controllerShort, isAvailable } from './controllers'
 
 type CountKey = keyof Requirements['counts']
 const COUNT_KEYS: CountKey[] = ['led', 'load', 'motor', 'input', 'button']
@@ -642,7 +643,13 @@ function applySeg(r: Requirements, seg: Seg, ctx?: Ctx): Requirements {
     for (const f of p.req.features) if (f !== 'lipo' || CHARGE.test(text) || (powered && out.power.source === 'battery')) out.features = addTo(out.features, f)
     for (const e of p.req.extras ?? []) out.extras = addTo(out.extras, e)
     for (const m of p.req.missing ?? []) out.missing = addTo(out.missing, m)
-    if (p.known.includes('mcu')) out.mcu = p.req.mcu
+    if (p.known.includes('mcu')) {
+      // ein gewünschter Controller ohne Baustein, der im Nachtrag ersetzt wird, bleibt als nicht umgesetzter Wunsch vermerkt
+      if (before.mcu !== 'none' && !isAvailable(before.mcu) && p.req.mcu !== before.mcu) out.mcuWish = before.mcuWish ?? before.mcu
+      out.mcu = p.req.mcu
+    }
+    if (p.known.includes('switchSide') && p.req.switchSide) out.switchSide = p.req.switchSide
+    if (p.known.includes('pwm')) out.pwm = true
   }
   // Anzahlen
   for (const ck of COUNT_KEYS) {
@@ -748,7 +755,10 @@ export function diffRequirements(a: Requirements, b: Requirements): string[] {
   const out: string[] = []
   if (a.power.source !== b.power.source || Math.abs(a.power.vMax - b.power.vMax) > 0.05 || Math.abs(a.power.vMin - b.power.vMin) > 0.05) out.push(`Versorgung: ${supplyText(a.power)} → ${supplyText(b.power)}`)
   if (railText(a) !== railText(b)) out.push(`Spannungen auf der Platine: ${railText(a)} → ${railText(b)}`)
-  if (a.mcu !== b.mcu) out.push(b.mcu === 'esp32s3' ? '+ ESP32-S3' : '− ESP32-S3 (ohne Mikrocontroller)')
+  if (a.mcu !== b.mcu) out.push(b.mcu === 'none' ? `− ${controllerShort(a.mcu)} (ohne Mikrocontroller)` : a.mcu === 'none' ? `+ ${controllerShort(b.mcu)}` : `Mikrocontroller: ${controllerShort(a.mcu)} → ${controllerShort(b.mcu)}${isAvailable(b.mcu) ? '' : ' (noch nicht baubar)'}`)
+  const side = (r: Requirements) => (r.switchSide ?? 'low') === 'high' ? 'Plus (High-Side)' : 'Minus (Low-Side)'
+  if (b.features.includes('load') && a.features.includes('load') && (a.switchSide ?? 'low') !== (b.switchSide ?? 'low')) out.push(`Lasten schalten: ${side(a)} → ${side(b)}`)
+  if (!!a.pwm !== !!b.pwm && b.features.includes('load')) out.push(b.pwm ? '+ PWM-Dimmen der Lastausgänge' : '− PWM-Dimmen')
   const n = (r: Requirements, k: Feature | Extra) => { const c = COUNT_KEYS.find(x => COUNT_FEATURE[x] === k); const v = c ? r.counts[c] ?? 0 : 0; return v > 0 ? `${v} ` : '' }
   for (const f of b.features) if (!a.features.includes(f)) out.push(`+ ${n(b, f)}${FEATURE_NAMES[f]}`)
   for (const f of a.features) if (!b.features.includes(f)) out.push(`− ${FEATURE_NAMES[f]}`)

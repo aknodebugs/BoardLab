@@ -18,6 +18,10 @@ export interface RouteAllOptions {
   /** Breite je Netz (mm) */
   width: (net: number) => number
   via: { d: number; drill: number }
+  /** Via je Netz (Netze mit Stromangabe bekommen ein Via, das den Strom trägt); ohne Angabe gilt via */
+  viaFor?: (net: number) => { d: number; drill: number } | undefined
+  /** Netze, deren Strom auch das größte Via nicht trägt: erst ohne Lagenwechsel verlegen, nur der Rest bekommt Vias */
+  layerFirst?: (net: number) => boolean
   /** so oft höchstens neu verlegen, wenn etwas offen bleibt (Standard 3) */
   passes?: number
   /** nur diese Netze (Standard: alle mit offenen Verbindungen) */
@@ -59,10 +63,16 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
   // z. B. nach build_design oder auto_place). Ist schon verlegt, bleibt eine vorher verbundene Fläche, wie sie ist: Sie wird
   // nur nachgebessert, wo das Verlegen sie aufbricht – sonst bekäme ein fertiges Masse-Pad ungefragt Via und Stichleitung.
   // Scheitert das Nachbessern, wird das Netz ab dem nächsten Durchgang doch zuerst angebunden (siehe promoted).
-  const fresh = !board.vias.length && !board.tracks.some(t => board.copperLayers.includes(t.layer))
+  // (Verbindungs-Vias einer Leistungsfläche setzt schon die Platzierung – sie zählen nicht als „verlegt")
+  const fresh = !board.vias.some(v => !v.stitch) && !board.tracks.some(t => board.copperLayers.includes(t.layer))
   const nets = targets.length && !o.nets && fresh ? [...new Set([...targets, ...pourNets])] : targets
   const guard = targets.length ? pourNets.filter(n => !nets.includes(n)) : []
-  const planes = new Set([...board.zones, ...(board.pours ?? [])].map(z => z.net).filter(n => nets.includes(n)))
+  // Leistungsflächen (firm) liegen nur dort, wo der Strom fließt: Ihre übrigen Pads (Abgriffe) bekommen Leiterbahnen wie
+  // jedes andere Netz – kein Via je Pad zu einer Fläche, die es dort gar nicht gibt
+  // (ein Netz mit Leistungsfläche UND gewöhnlicher Fläche – Masse beim Leistungsteil – bleibt ein Flächennetz)
+  const softNets = new Set((board.pours ?? []).filter(p => !p.firm).map(p => p.net))
+  const firmNets = new Set((board.pours ?? []).filter(p => p.firm && !softNets.has(p.net)).map(p => p.net))
+  const planes = new Set([...board.zones.filter(z => z.pour === undefined || !board.pours?.[z.pour]?.firm), ...(board.pours ?? []).filter(p => !p.firm)].map(z => z.net).filter(n => nets.includes(n) && !firmNets.has(n)))
   const pw = o.powerWidth ?? 0.8
   const power = nets.filter(n => !planes.has(n) && o.width(n) >= pw).sort((a, b) => o.width(b) - o.width(a))
   const count = new Map<number, number>(); for (const a of open0) count.set(a.net, (count.get(a.net) ?? 0) + 1)
@@ -98,13 +108,22 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
     let b = refillZones(withBones ? esc.board : board).board, fan = 0
     const steps = power.length + ord.length + 1
     let k = 0
-    for (const n of power) { if (!step(name(n), steps - k++)) break; const r = autoRouteNet(b, n, { w: o.width(n), via: o.via }); b = r.board }
+    for (const n of power) {
+      if (!step(name(n), steps - k++)) break
+      const via = o.viaFor?.(n) ?? o.via
+      // trägt kein Via den Strom: zuerst auf einer Lage, was dann noch offen ist, mit Via
+      if (o.layerFirst?.(n)) b = autoRouteNet(b, n, { w: o.width(n), via, vias: false }).board
+      b = autoRouteNet(b, n, { w: o.width(n), via }).board
+    }
     for (const s of ord) {
       if (!step(s === '#fan' ? 'Pads an Flächen anbinden' : s.replace('~', ''), steps - k++)) break
       if (s === '#fan') { for (const p of new Set([...planes, ...promoted])) { const r = fanoutPads(b, p, { w: Math.min(o.width(p), 0.4), via: o.via }); b = r.board; fan += r.added } continue }
       const n = byName.get(s.replace('~', '')); if (n === undefined) continue
       // schmal nur als Notbehelf: wo die Sollbreite Platz hat, wird die schmal gefundene Bahn breit (full)
-      for (const w of s.endsWith('~') ? narrow(0.25) : narrow(o.width(n))) { const r = autoRouteNet(b, n, { w, via: o.via, full: o.width(n) }); b = r.board; if (!r.open) break }
+      for (const w of s.endsWith('~') ? narrow(0.25) : narrow(o.width(n))) {
+        if (o.layerFirst?.(n)) { const r1 = autoRouteNet(b, n, { w, via: o.viaFor?.(n) ?? o.via, full: o.width(n), vias: false }); b = r1.board; if (!r1.open) break }
+        const r = autoRouteNet(b, n, { w, via: o.viaFor?.(n) ?? o.via, full: o.width(n) }); b = r.board; if (!r.open) break
+      }
     }
     // gestoppt: nur noch aufräumen und füllen, kein Nachbessern der Flächen mehr
     const cut = halted || !step('Flächen füllen und anbinden', 1)

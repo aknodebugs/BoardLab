@@ -5,8 +5,13 @@
 // Gefragt wird nur, was wirklich beim Nutzer liegt: fehlende Pflichtangaben, Widersprüche, die Freigabe des Plans
 // und Mehrkosten (4 Lagen).
 import type { ToolRunner } from './local'
-import { applyAnswer, coerceRequirements, coverage, coverageGaps, defaultRequirements, mergeMissing, missingLabel, normalizeRequirements, statesMcu, withdrawsMissing, openQuestions, parseRequirements, validateRequirements, type Coverage, type Feature, type Requirements } from '../core/design/requirements'
+import { applyAnswerEx, blockQuestion, checkRequirements, coerceRequirements, coverage, coverageGaps, defaultRequirements, keepsUnbuildable, mergeMissing, missingLabel, normalizeRequirements, statesMcu, withdrawsMissing, openQuestions, parseRequirements, validateRequirements, type Coverage, type Feature, type Requirements } from '../core/design/requirements'
 import { applySuggestions, costOf, fmtCost, mergeModel, parseChoice, suggest, suggestPrompt, suggestSchema, type Suggestion } from '../core/design/suggest'
+import { availableControllers, controllerById, controllerShort, isAvailable } from '../core/design/controllers'
+
+/** Schlusssatz, wenn der Nutzer bewusst bei etwas bleibt, das der Baukasten nicht bauen kann – ehrlich, ohne weitere Rückfrage. */
+const stayText = (req: Requirements, note?: string): string =>
+  `Nichts gebaut: ${note ?? 'Du bleibst bei einer Wahl, die der Baukasten nicht bauen kann.'} ${checkRequirements(req).filter(x => x.blocking).map(x => x.text).join(' | ')} Soll doch mit etwas anderem gebaut werden, den Auftrag mit dieser Angabe neu starten oder als Nachtrag schreiben.`
 import { coerceRevision, diffRequirements, EXTRA_NAMES, FEATURE_NAMES, REVISE_SCHEMA, reviseRequirements, revisePrompt, supplyText } from '../core/design/revise'
 
 export type PhaseId = 'anforderungen' | 'ergaenzungen' | 'architektur' | 'schaltplan' | 'verlegen' | 'bewerten' | 'verbessern' | 'freigabe'
@@ -23,7 +28,7 @@ export const PHASES: { id: PhaseId; title: string }[] = [
 export type PhaseState = 'offen' | 'läuft' | 'fertig' | 'fehler' | 'übersprungen'
 export interface LogLine { kind: 'info' | 'entscheidung' | 'frage' | 'antwort' | 'warnung'; text: string }
 export interface ScoreView { score: number; grade: string; gates: { ok: boolean; title: string; detail: string }[]; parts: { part: string; points: number; max: number; detail: string }[]; hints: string[]; facts: Record<string, number> }
-export interface PlanView { blocks: { id: string; title: string; why: string }[]; gpio: { signal: string; pin: string; why: string }[]; decisions: string[]; board: { w: number; h: number; layers: number }; warnings: string[] }
+export interface PlanView { blocks: { id: string; title: string; why: string }[]; gpio: { signal: string; pin: string; why: string }[]; decisions: string[]; board: { w: number; h: number; layers: number }; warnings: string[]; /** Versorgungsbaum als eingerückte Zeilen (woher jede Spannung kommt) */ supply?: string[] }
 export interface RoundView { n: number; what: string; score: number; open: number; kept: boolean }
 export interface EntwurfProgress {
   state: 'läuft' | 'fertig' | 'abgebrochen' | 'fehler'
@@ -149,7 +154,7 @@ const featureHinted = (f: Feature, text: string): boolean => FEATURE_HINT[f].tes
 export function modelOnlyFeatures(llm: Requirements, merged: Requirements, known: string[]): Feature[] {
   const not = new Set(known.filter(k => k.startsWith('not:')).map(k => k.slice(4)))
   // Status-LED und I²C-Anschluss bietet gleich danach das Mitdenken zum Anhaken an – dafür keine eigene Frage
-  const builtIn: Feature[] = [...(merged.mcu === 'esp32s3' ? ['usb-serial', 'crystal', 'wifi'] as Feature[] : []), 'led', 'i2c']
+  const mc = controllerById(merged.mcu), builtIn: Feature[] = [...(mc?.available ? [...(mc.usb ? ['usb-serial'] : []), 'crystal', ...(mc.radio ? ['wifi'] : [])] as Feature[] : []), 'led', 'i2c']
   return [...new Set(llm.features)].filter(f => !merged.features.includes(f) && !not.has(f) && !builtIn.includes(f))
 }
 const FEATURE_ASK: Record<Feature, string> = { wifi: 'WLAN/Bluetooth', 'usb-serial': 'USB-Seriell-Wandler', can: 'CAN-Bus', rs485: 'RS-485', i2c: 'I²C-Anschluss für Sensoren', motor: 'DC-Motortreiber', led: 'Status-LED', load: 'Lastausgang', lipo: 'Li-Ion-Laderegler', crystal: 'Quarz' }
@@ -430,6 +435,8 @@ function agrees(base: Requirements, rest: string): boolean {
       case 'extras': return within(q.extras, base.extras)
       case 'rails': return within(q.rails, base.rails)
       case 'loadCurrent': return !AMP_GIVEN.test(rest) || q.loadCurrent === base.loadCurrent
+      case 'switchSide': return (q.switchSide ?? 'low') === (base.switchSide ?? 'low')
+      case 'pwm': return !!base.pwm
       case 'motorVoltage': return q.motorVoltage === base.motorVoltage
       case 'board': return (q.board.w === undefined || q.board.w === base.board.w) && (q.board.h === undefined || q.board.h === base.board.h) && (q.board.layers === undefined || q.board.layers === (base.board.layers ?? 2))
       case 'qty': return q.qty === base.qty
@@ -495,8 +502,10 @@ export function approvesPlan(text: string, req?: Requirements): boolean {
 const IMPROVE: { what: string; args: Record<string, unknown> }[] = [
   { what: 'mehr Abstand zwischen den Gruppen', args: { gap: 2.5 } },
   { what: 'noch mehr Abstand und breiterer Rand', args: { gap: 3.5, margin: 4 } },
-  { what: 'andere Anordnung, quadratischer', args: { gap: 2.5, seed: 7, aspect: 1 } },
-  { what: 'andere Anordnung, gestreckt', args: { gap: 3, seed: 13, aspect: 1.8 } }
+  // power_edge wirkt nur auf Platinen mit Leistungsteil (hohe Ströme): er kommt an eine andere Kante – eine wirklich andere
+  // Anordnung, nicht nur andere Abstände
+  { what: 'andere Anordnung, quadratischer', args: { gap: 2.5, seed: 7, aspect: 1, power_edge: 'left' } },
+  { what: 'andere Anordnung, gestreckt', args: { gap: 3, seed: 13, aspect: 1.8, power_edge: 'bottom' } }
 ]
 
 export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: EntwurfProgress) => void): Promise<EntwurfProgress> {
@@ -560,6 +569,10 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
   }
   const ask = async (q: string, options: string[]) => { stop(); log(q, 'frage'); const a = (await d.ask(q, options)).trim(); stop(); log(a || '(keine Antwort)', 'antwort'); return a }
   let current: PhaseId = 'anforderungen'
+  /** die Pflichtfragen sind durch, die Anforderungen stehen (auch wenn danach noch eine Sperre zu entscheiden ist) */
+  let reqReady = false
+  /** vergebliche Rückfragen an Sperren vor dem Mitdenken – zählen bei der Grenze in der Architektur mit */
+  let blockIdle = 0
 
   try {
     // ---------- 1 Anforderungen ----------
@@ -605,25 +618,55 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
       }
     }
     }
-    for (let i = 0; i < 6; i++) {
+    // Pflichtfragen. Eine eigene Antwort wird gelesen; verstehe ich sie nicht, sage ich das und frage einmal nach, statt
+    // still mit der Vorgabe weiterzumachen. Bleibt sie unverständlich, gilt die Vorgabe – ausdrücklich im Protokoll.
+    const retried = new Set<string>()
+    for (let i = 0; i < 10; i++) {
       const qs = openQuestions(req, known)
       if (!qs.length) break
       const q = qs[0]
-      req = applyAnswer(req, q.field, await ask(q.question, q.options))
+      const a = await ask(q.question, q.options)
+      const res = applyAnswerEx(req, q.field, a)
+      if (!res.understood && a && !retried.has(q.field)) {
+        retried.add(q.field)
+        log(`${res.note ?? `Die Antwort „${a.slice(0, 80)}" habe ich nicht verstanden.`} Ich frage noch einmal.`, 'warnung')
+        continue
+      }
+      // Der Mikrocontroller ist eine Pflichtentscheidung: Zweimal nicht verstanden heißt nicht „dann eben die Vorgabe" –
+      // ohne Wahl des Nutzers wird kein Controller gebaut (sonst stünde am Ende ein ESP32-S3 da, den niemand gewählt hat)
+      if (!res.understood && a && (q.field === 'mcu' || q.field === 'mcuAlt'))
+        throw new Error(`Den Mikrocontroller habe ich aus den Antworten nicht herauslesen können („${a.slice(0, 60)}") – ohne diese Entscheidung baue ich nichts. Im Baukasten: ${availableControllers().map(c => c.short).join(', ')} oder „ohne Mikrocontroller". Den Auftrag bitte mit dem gewünschten Controller noch einmal starten.`)
+      // bewusst beim nicht Baubaren geblieben („Bei STM32 bleiben"): eine Entscheidung – ehrlich beenden, nicht weiterfragen
+      if (res.understood && keepsUnbuildable(a) && checkRequirements(res.req).some(x => x.blocking)) throw new Error(stayText(res.req, res.note))
+      if (!res.understood && a) log(`${res.note ?? `Auch „${a.slice(0, 80)}" habe ich nicht verstanden.`} Es bleibt beim bisherigen Stand – das lässt sich als Nachtrag ändern.`, 'warnung')
+      else if (res.note) log(res.note, 'warnung')
+      req = res.req
       known = [...new Set([...known, q.field])]
       takeNotes()
     }
     takeNotes()
+    // Was sich so nicht bauen lässt (Controller ohne Baustein, Plus schalten, zu viel Strom, „fehlt im Baukasten"), kommt
+    // VOR dem Mitdenken auf den Tisch: erst entscheiden, dann Ergänzungen – nicht umgekehrt. (Bei einem Nachtrag zum
+    // fertigen Entwurf bleibt es beim bisherigen Ablauf: Der geänderte Plan hält in der Architektur an.)
+    p.req = req; p.known = known; reqReady = true
+    for (let i = 0; !o.resume && i < 8; i++) {
+      const block = checkRequirements(req).filter(x => x.blocking).map(x => x.text)
+      if (!block.length) break
+      // zwei Antworten ohne Wirkung: nicht endlos fragen – der Plan hält in der Architektur ohnehin an
+      if ((await resolveBlock(block)) === 'unchanged' && ++blockIdle >= 2) break
+      p.req = req
+    }
     for (const w of validateRequirements(req)) log(w, 'warnung')
     // nichts erkannt, was der Baukasten kennt: das sagen, statt still die Grundplatine zu bauen
     if (!o.resume && !req.features.length && !req.extras?.length && !req.missing?.length && !(req.mcu === 'none' && req.rails.length))
-      log(`Im Auftrag habe ich keine Funktion erkannt, die der Baukasten kennt – gebaut würde nur die Grundplatine (Versorgung${req.mcu === 'esp32s3' ? ' und ESP32-S3' : ''}). Beschreib genauer, was die Platine tun soll (Nachtrag), oder brich ab.`, 'warnung')
+      log(`Im Auftrag habe ich keine Funktion erkannt, die der Baukasten kennt – gebaut würde nur die Grundplatine (Versorgung${isAvailable(req.mcu) ? ' und ' + controllerShort(req.mcu) : ''}). Beschreib genauer, was die Platine tun soll (Nachtrag), oder brich ab.`, 'warnung')
     p.req = req; p.known = known
     phase(current, 'fertig', describe(req))
 
     // ---------- 2 Mitdenken: passende Ergänzungen mit Mehrwert und Mehrkosten ----------
     current = 'ergaenzungen'
-    if (o.suggest === false) phase(current, 'übersprungen')
+    // solange eine Sperre offen ist, werden keine Ergänzungen angeboten – erst muss sich überhaupt etwas bauen lassen
+    if (o.suggest === false || (!o.resume && checkRequirements(req).some(x => x.blocking))) phase(current, 'übersprungen')
     else await mitdenken(before)
 
     for (let attempt = 0; ; attempt++) {
@@ -635,34 +678,15 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     // Freigabe: Der Nutzer sieht den baubaren Plan und gibt ihn frei (bei Nachträgen zu einem freigegebenen Entwurf nicht
     // noch einmal) – auch, wenn er erst blockiert war. Freie Antworten am blockierten Plan und an „So bauen?" gelten wie
     // ein Nachtrag (auch „ohne …"). Was nicht zu verstehen ist, ist weder Freigabe noch Änderung: noch einmal fragen.
-    let needOk = o.confirmPlan !== false && !approvedBefore, blockedAsks = 0, okAsks = 0
+    let needOk = o.confirmPlan !== false && !approvedBefore, blockedAsks = attempt === 0 ? blockIdle : 0, okAsks = 0
     for (;;) {
       const block = plan.blocking ?? []
       if (block.length) {
         if (blockedAsks++ >= 4) break
-        // „fehlt im Baukasten": Der Nutzer kann ausdrücklich ohne diesen Punkt weiterbauen – er bleibt dann als nicht
-        // umgesetzt in Abdeckung und Bericht stehen (auch Einträge des Modells, die keine Regel entfernen könnte).
-        // Bei mehreren solchen Punkten geht es auch in einem Schritt; das Weglassen zählt nicht als vergebliche Rückfrage
-        // (die Liste wird mit jedem Mal kürzer).
-        const isMissing = !!req.missing?.includes(block[0])
-        const others = isMissing ? block.filter(m => req.missing!.includes(m)) : []
-        const dropAll = `Ohne alle ${others.length} Punkte weiterbauen`
-        const a = await ask(`${block[0]}${others.length > 1 ? ` (dazu fehlen im Baukasten: ${others.slice(1).map(missingLabel).join(', ')})` : ''} Wie soll ich weitermachen?`,
-          isMissing ? ['Anforderung ändern …', 'Ohne das weiterbauen', ...(others.length > 1 ? [dropAll] : []), 'Abbrechen'] : ['Anforderung ändern …', 'Abbrechen'])
-        if (/^abbrech/i.test(a)) throw new Error('abgebrochen')
-        const all = isMissing && others.length > 1 && /^ohne alle\b/i.test(a)
-        if (all || (isMissing && /^ohne das weiterbauen/i.test(a))) {
-          const gone = all ? others : [block[0]]
-          const rest = req.missing!.filter(m => !gone.includes(m))
-          req = { ...req, missing: rest }
-          if (!rest.length) delete req.missing
-          for (const m of gone) droppedMissing.add(m)
-          blockedAsks--
-          log(`Weggelassen: ${gone.map(missingLabel).join(', ')} – steht in der Abdeckung und im Bericht als nicht umgesetzt.`)
-        } else {
-        const change = /^anforderung ändern/i.test(a) ? await ask('Was soll anders sein? (z. B. „Motoren mit 9 V“ oder „ohne Motor“)', []) : a
-        if (!(await planChange(change))) continue
-        }
+        const r = await resolveBlock(block)
+        // das Weglassen zählt nicht als vergebliche Rückfrage (die Liste wird mit jedem Mal kürzer)
+        if (r === 'dropped') blockedAsks--
+        if (r === 'unchanged') continue
       } else if (needOk) {
         if (okAsks++ >= 3) throw new Error('Nicht freigegeben: Die Antworten auf „So bauen?" habe ich nicht verstanden – gebaut wird nichts.')
         showPlan(plan)
@@ -681,7 +705,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     if (plan.blocking?.length) throw new Error('Der Plan lässt sich so nicht bauen: ' + plan.blocking.join(' | '))
     p.approved = true
     showPlan(plan)
-    phase(current, 'fertig', `${plan.blocks.length} Bausteine, ${plan.gpio.length} Signale am ESP32`)
+    phase(current, 'fertig', `${plan.blocks.length} Bausteine${req.mcu === 'none' ? '' : `, ${plan.gpio.length} Signale am ${controllerShort(req.mcu)}`}`)
 
     // ---------- 3 Schaltplan und Platzierung ----------
     current = 'schaltplan'; phase(current, 'läuft')
@@ -699,7 +723,9 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     let score = p.score = await call<ScoreView>('score_design', { qty: req.qty })
     p.rounds.push({ n: 0, what: 'erster Entwurf', score: score.score, open: score.facts.openConnections ?? routed.open_after, kept: true })
     await call('snapshot', { action: 'save', name: 'entwurf-beste' })
-    phase(current, 'fertig', `${score.score} Punkte – ${score.grade}`)
+    // die Punkte bewerten nur das Layout – ist der Auftrag nicht ganz abgedeckt, steht das gleich daneben
+    mirror()
+    phase(current, 'fertig', gradeLine(score, p.coverage))
 
     // ---------- 6 Verbessern ----------
     current = 'verbessern'; phase(current, 'läuft')
@@ -783,10 +809,61 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     phase(current, 'fehler')
     p.state = aborted ? 'abgebrochen' : 'fehler'
     // stehen die Anforderungen, lässt sich mit einem Nachtrag weitermachen (z. B. „ohne Motor", wenn der Plan blockiert)
-    p.revisable = !!p.req && current !== 'anforderungen'
+    p.revisable = !!p.req && (current !== 'anforderungen' || reqReady)
     p.message = aborted ? 'Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.' : (e as Error).message
     send()
     return p
+  }
+
+  /**
+   * Einen blockierenden Befund vorlegen und entscheiden lassen (vor dem Mitdenken und am blockierten Plan):
+   * – lässt er sich mit einer klaren Wahl auflösen (Controller ohne Baustein, Plus schalten, zu viel Strom), stehen die
+   *   echten Alternativen als Antworten da (blockQuestion); eine eigene Antwort wird gelesen und sonst wie eine Änderung behandelt;
+   * – „fehlt im Baukasten": Der Nutzer kann ausdrücklich ohne diesen Punkt weiterbauen – er bleibt dann als nicht umgesetzt
+   *   in Abdeckung und Bericht stehen (auch Einträge des Modells, die keine Regel entfernen könnte); bei mehreren geht es
+   *   auch in einem Schritt.
+   * changed = Anforderungen geändert, dropped = Punkt weggelassen, unchanged = nichts verstanden oder nichts geändert.
+   */
+  async function resolveBlock(block: string[]): Promise<'changed' | 'dropped' | 'unchanged'> {
+    const bq = blockQuestion(req, block[0])
+    if (bq) {
+      const a = await ask(`${bq.question}${block.length > 1 ? ` (Außerdem offen: ${block.slice(1).map(missingLabel).join(', ')}.)` : ''}`, [...bq.options, 'Anforderung ändern …', 'Abbrechen'])
+      if (/^abbrech/i.test(a)) throw new Error('abgebrochen')
+      if (!/^anforderung ändern/i.test(a)) {
+        const was = req, res = applyAnswerEx(req, bq.field, a)
+        // „Bei STM32 bleiben", „es muss Plus sein (nicht baubar)": bewusste Entscheidung – ehrlich beenden statt erneut fragen
+        if (res.understood && keepsUnbuildable(a) && checkRequirements(res.req).some(x => x.blocking)) throw new Error(stayText(res.req, res.note))
+        const diff = res.understood ? diffRequirements(was, res.req) : []
+        if (diff.length) {
+          req = res.req; known = [...new Set([...known, bq.field])]; p.req = req
+          log('Änderung: ' + diff.join(' · '))
+          return 'changed'
+        }
+        if (res.note) log(res.note, 'warnung')
+        // keine der Antworten: wie eine freie Änderung lesen („ohne Lasten", „doch 2 A")
+        return (await planChange(a)) ? 'changed' : 'unchanged'
+      }
+      const change = await ask('Was soll anders sein? (z. B. „Motoren mit 9 V“ oder „ohne Motor“)', [])
+      return (await planChange(change)) ? 'changed' : 'unchanged'
+    }
+    const isMissing = !!req.missing?.includes(block[0])
+    const others = isMissing ? block.filter(m => req.missing!.includes(m)) : []
+    const dropAll = `Ohne alle ${others.length} Punkte weiterbauen`
+    const a = await ask(`${block[0]}${others.length > 1 ? ` (dazu fehlen im Baukasten: ${others.slice(1).map(missingLabel).join(', ')})` : ''} Wie soll ich weitermachen?`,
+      isMissing ? ['Anforderung ändern …', 'Ohne das weiterbauen', ...(others.length > 1 ? [dropAll] : []), 'Abbrechen'] : ['Anforderung ändern …', 'Abbrechen'])
+    if (/^abbrech/i.test(a)) throw new Error('abgebrochen')
+    const all = isMissing && others.length > 1 && /^ohne alle\b/i.test(a)
+    if (all || (isMissing && /^ohne das weiterbauen/i.test(a))) {
+      const gone = all ? others : [block[0]]
+      const rest = req.missing!.filter(m => !gone.includes(m))
+      req = { ...req, missing: rest }
+      if (!rest.length) delete req.missing
+      for (const m of gone) droppedMissing.add(m)
+      log(`Weggelassen: ${gone.map(missingLabel).join(', ')} – steht in der Abdeckung und im Bericht als nicht umgesetzt.`)
+      return 'dropped'
+    }
+    const change = /^anforderung ändern/i.test(a) ? await ask('Was soll anders sein? (z. B. „Motoren mit 9 V“ oder „ohne Motor“)', []) : a
+    return (await planChange(change)) ? 'changed' : 'unchanged'
   }
 
   /**
@@ -933,7 +1010,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
 
   function showPlan(plan: PlanView) {
     if (p.plan) return
-    p.plan = { blocks: plan.blocks, gpio: plan.gpio, decisions: plan.decisions, board: plan.board, warnings: plan.warnings }
+    p.plan = { blocks: plan.blocks, gpio: plan.gpio, decisions: plan.decisions, board: plan.board, warnings: plan.warnings, ...(plan.supply?.length ? { supply: plan.supply } : {}) }
     for (const dcs of plan.decisions) log(dcs, 'entscheidung')
     for (const w of plan.warnings) log(w, 'warnung')
     mirror()
@@ -951,6 +1028,15 @@ export function finalMessage(score: Pick<ScoreView, 'score' | 'grade' | 'hints'>
   return `${g}: Layout-Qualität ${score.score} von 100 Punkten. ${tail}`.trim()
 }
 
+/**
+ * Zeile der Phase „Bewerten": „87 Punkte – bestellfertig" nur bei ganz abgedecktem Auftrag; sonst ehrlich getrennt nach
+ * Layout und Auftrag („87 Punkte – Layout bestellfertig, Auftrag teilweise (3 von 4)").
+ */
+export function gradeLine(score: Pick<ScoreView, 'score' | 'grade'>, cov?: Pick<Coverage, 'complete' | 'covered' | 'total'>): string {
+  if (cov && !cov.complete) return `${score.score} Punkte – Layout ${score.grade}, Auftrag teilweise (${cov.covered} von ${cov.total})`
+  return `${score.score} Punkte – ${score.grade}`
+}
+
 /** Besser = weniger offene Verbindungen, sonst mehr Punkte. */
 function better_(s: ScoreView, best: number, bestOpen: number) {
   const open = s.facts.openConnections ?? 0
@@ -959,9 +1045,10 @@ function better_(s: ScoreView, best: number, bestOpen: number) {
 
 export function describe(r: Requirements): string {
   const src = r.power.source === 'usb' ? 'USB-C 5 V' : r.power.source === 'battery' ? `Li-Ion-Zelle ${r.power.vMin}–${r.power.vMax} V` : `Netzteil ${r.power.vMin}–${r.power.vMax} V`
-  const f = r.features.map(x => x === 'led' ? `${r.counts.led} LED` : x === 'load' ? `${r.counts.load} Lastausgang` : x === 'motor' ? `${r.counts.motor} Motor` : x).join(', ')
+  const load = `${r.counts.load} Lastausgang${r.loadCurrent ? ` je ${String(r.loadCurrent).replace('.', ',')} A` : ''}${r.switchSide === 'high' ? ', Plus geschaltet (High-Side)' : ''}${r.pwm ? ', PWM' : ''}`
+  const f = r.features.map(x => x === 'led' ? `${r.counts.led} LED` : x === 'load' ? load : x === 'motor' ? `${r.counts.motor} Motor` : x).join(', ')
   const x = (r.extras ?? []).map(e => e === 'button' ? `${r.counts.button ?? 1} Taster` : e === 'inputs' ? `${r.counts.input ?? 4} Optokoppler-Eingänge` : EXTRA_NAMES[e]).join(', ')
-  return `${src}${r.mcu === 'esp32s3' ? ', ESP32-S3' : ''}${f ? ', ' + f : ''}${x ? ', ' + x : ''}`
+  return `${src}${r.mcu === 'none' ? '' : ', ' + controllerShort(r.mcu)}${f ? ', ' + f : ''}${x ? ', ' + x : ''}`
 }
 const usd = (v: number) => (Math.round(v * 100) / 100).toFixed(2).replace('.', ',')
 
@@ -999,6 +1086,8 @@ export function report(r: Requirements, plan: PlanView, s: ScoreView, rounds: Ro
   if (sug?.ideas.length) L.push('### Weitere Ideen des Sprachmodells (ungeprüft)', '', ...sug.ideas.map(i => `- ${i}`), '')
   L.push('## Architektur', '', '| Baustein | Warum |', '|---|---|', ...plan.blocks.map(b => `| ${b.title} | ${b.why.replace(/\|/g, '/')} |`), '')
   if (plan.gpio.length) L.push('### GPIO-Belegung', '', '| Signal | Pin | Warum |', '|---|---|---|', ...plan.gpio.map(g => `| ${g.signal} | ${g.pin} | ${g.why.replace(/\|/g, '/')} |`), '')
+  // Versorgungsbaum: woher jede Spannung kommt – Einrückung als verschachtelte Liste
+  if (plan.supply?.length) L.push('## Versorgung: woher die Spannungen kommen', '', ...plan.supply.map(t => { const n = t.length - t.trimStart().length; return ' '.repeat(n) + '- ' + t.trim() }), '')
   L.push('## Entscheidungen', '', ...plan.decisions.flatMap(x => [x, '']))
   if (plan.warnings.length) L.push('## Warnungen aus der Planung', '', ...plan.warnings.map(w => `- ${w}`), '')
   L.push('## Layout-Qualität', '', '| Teil | Punkte | Befund |', '|---|---|---|', ...s.parts.map(x => `| ${x.part} | ${x.points} / ${x.max} | ${x.detail.replace(/\|/g, '/')} |`), '')

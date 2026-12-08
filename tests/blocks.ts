@@ -9,9 +9,11 @@ import { footprintBox } from '../src/core/edit/edit'
 import { bomLines, lcscOf } from '../src/core/export/jlc'
 import { assemblyKind } from '../src/core/export/order'
 import { JLC_PART_PRICES } from '../src/core/design/prices.gen'
+import { highSideDesign, highsideBlock, LOAD_CAPS, loadCapBlock, lowsideBlock } from '../src/core/design/loads'
 import { busProtectBlock, buttonBlock, inputBlock, preampBlock, protectBlock, pwrledBlock, signalBlock, smaBlock, vsenseBlock } from '../src/core/design/extras'
 import { planDesign } from '../src/core/design/plan'
 import { parseRequirements } from '../src/core/design/requirements'
+import { availableControllers } from '../src/core/design/controllers'
 import { buildFromPlan, planFootprints, planSymbols } from '../src/core/design/build'
 import { parseEasyeda, parseLcscPart } from '../src/core/library/online'
 import type { Footprint } from '../src/core/model'
@@ -35,14 +37,30 @@ function loadSym(id: string): LibSymbol {
 }
 const loadFp = (id: string): Footprint | null => { const [l, n] = id.split(':'), f = join(lib, fpPath(l, n)); return existsSync(f) ? parseKicadFootprint(readFileSync(f, 'utf8'), l).footprint : null }
 
-for (const block of BLOCKS) {
+// Lastschalter aus loads.ts (Arbeitspaket C) in allen Varianten: Low-Side ohne Diode und mit SS34, High-Side mit Gate-Treiber
+// (PWM), mit NPN-Pegelwandler, mit Z-Diode über 16 V – jeweils ohne und mit Freilaufdiode (SS34, SS54)
+const LOAD_BLOCKS: CircuitBlock[] = [
+  lowsideBlock(2, 'resistive'), lowsideBlock(2, 'inductive'),
+  highsideBlock(highSideDesign(10.8, 13.2, 6, true), 6, 'resistive'), highsideBlock(highSideDesign(10.8, 13.2, 2, true), 2, 'inductive'),
+  highsideBlock(highSideDesign(10.8, 13.2, 4, false), 4, 'inductive'), highsideBlock(highSideDesign(21.6, 26.4, 4, false), 4, 'resistive'), highsideBlock(highSideDesign(28, 32, 2, false), 2, 'inductive')
+]
+
+// Bausteine aus extras.ts und der Pufferkondensator: dieselbe Prüfung (Schaltplan, Footprints, Anordnung ohne Überlappung) –
+// der Optokoppler-Eingang lag früher mit R2, D und R3 auf den Pads des Optokopplers (Kurzschluss +3V3 ↔ GND)
+const EXTRA_BLOCKS: CircuitBlock[] = [inputBlock(24), inputBlock(12), protectBlock(24, 1), vsenseBlock(5), pwrledBlock(), buttonBlock(), signalBlock(), preampBlock(), smaBlock(), busProtectBlock(), loadCapBlock(LOAD_CAPS[0])]
+
+for (const block of [...BLOCKS, ...LOAD_BLOCKS, ...EXTRA_BLOCKS]) {
   console.log(`${block.title}`)
   const defs = new Map(blockSymbols(block).map(id => [id, loadSym(id)]))
   const r = insertBlock(emptySchematic(), block, defs)
   const nl = buildNetlist(r.sch)
   ok(nl.parts.length === block.parts.length && nl.issues.filter(i => i.level === 'error').length === 0, `${nl.parts.length} Bauteile, keine Fehler im Schaltplan` + nl.issues.filter(i => i.level === 'error').map(i => ' · ' + i.text).join(''))
   // erwartbar: freie Anschlüsse nach außen (ein Pin am Netz), unbenutzte GPIOs des Moduls – und ein Baustein allein hat noch keine Quelle und keinen Treiber für seine Steuereingänge
-  const warn = nl.issues.filter(i => i.level === 'warn').map(i => i.text).filter(t => !/hat nur einen Anschluss/.test(t) && !/ohne Quelle|keine Quelle|nur Eingänge/.test(t) && !(block.id === 'esp32s3' && /^U1 Pin .* \((IO\d+|RXD0|TXD0)\) ist nicht angeschlossen/.test(t)))
+  // (Controller-Bausteine: die frei vergebbaren und die bewusst offenen Pins laut Katalog – der Entwurf markiert sie als offen)
+  const mcuSpec = availableControllers().find(c => c.block === block.id)?.spec
+  const spare = new Set([...(mcuSpec?.free.map(p => p.pin) ?? []), ...(mcuSpec?.open ?? [])])
+  const sparePin = (t: string) => { const m = /^[UA]1 Pin \S+ \((.+)\) ist nicht angeschlossen/.exec(t); return !!m && spare.has(m[1]) }
+  const warn = nl.issues.filter(i => i.level === 'warn').map(i => i.text).filter(t => !/hat nur einen Anschluss/.test(t) && !/ohne Quelle|keine Quelle|nur Eingänge/.test(t) && !sparePin(t))
   ok(warn.length === 0, 'keine unerwarteten Warnungen (offene Pins, fehlende Footprints)' + (warn.length ? ': ' + warn.slice(0, 4).join(' · ') : ''))
   ok(block.nets.every(n => nl.nets.some(x => x.name === r.nets[n.name])), 'alle Netze vorhanden: ' + block.nets.map(n => `${n.name}(${nl.nets.find(x => x.name === r.nets[n.name])?.pins.length ?? 0})`).join(' '))
   // Footprints: vorhanden, und jeder angeschlossene Pin hat ein Pad
@@ -103,13 +121,23 @@ console.log('LCSC-Nummern der Bausteine')
     ['CAN-Knoten 24 V mit 5 V', 'CAN-Knoten mit ESP32, 24 V Netzteil, 5 V Ausgang']
   ]
   const plans = CASES.map(([title, text]) => ({ title, plan: planDesign(parseRequirements(text).req) }))
-  const all: CircuitBlock[] = [...BLOCKS, protectBlock(24, 1), vsenseBlock(5), pwrledBlock(), buttonBlock(), signalBlock(), preampBlock(), smaBlock(), inputBlock(24), inputBlock(12), busProtectBlock(), ...plans.flatMap(c => c.plan.blocks.map(x => x.block))]
+  const all: CircuitBlock[] = [...BLOCKS, ...LOAD_BLOCKS, protectBlock(24, 1), vsenseBlock(5), pwrledBlock(), buttonBlock(), signalBlock(), preampBlock(), smaBlock(), inputBlock(24), inputBlock(12), busProtectBlock(), ...plans.flatMap(c => c.plan.blocks.map(x => x.block))]
   // je Baustein, Bauteil, Wert und Nummer einmal – dieselbe Ergänzung kommt in mehreren Plänen vor
   const uses = new Map<string, { b: CircuitBlock; p: BlockPart }>()
   for (const b of all) for (const p of b.parts) uses.set(`${b.id}.${p.key}|${p.value}|${p.lcsc ?? ''}`, { b, p })
   // Bewusst ohne Nummer, mit Grund
   const NO_LCSC: Record<string, string> = {
-    'protect.F': 'PTC-Sicherung: Typ nach Halte-/Auslösestrom und Spannung des Entwurfs wählen, im JLC-Sortiment gibt es keine 1812-PTC'
+    'protect.F': 'PTC-Sicherung: Typ nach Halte-/Auslösestrom und Spannung des Entwurfs wählen, im JLC-Sortiment gibt es keine 1812-PTC',
+    // Controller der Runde „Controller-Bibliothek": Bestellnummern hängen an der Variante (Flash-Größe) und sind nicht gegen
+    // das JLC-Sortiment bzw. online/parts geprüft – bewusst leer statt aus dem Gedächtnis eingetragen (offener Punkt)
+    'esp8266.U': 'ESP-12F: Nummer nicht gegen das Sortiment geprüft',
+    'esp32wroom32.U': 'ESP32-WROOM-32E: Nummer je Flash-Größe, nicht geprüft',
+    'esp32c3.U': 'ESP32-C3-WROOM-02: Nummer je Flash-Größe, nicht geprüft',
+    'atmega328.U': 'ATmega328P-AU: Nummer nicht gegen das Sortiment geprüft',
+    // High-Side-Schalter (Arbeitspaket C): Im JLC-Sortiment der Bibliothek gibt es keinen MOSFET im TO-252 und keinen
+    // Gate-Treiber – bewusst leer statt geraten; der Plan nennt das als Risiko
+    'highside.Q': 'SUD50P04-08 (TO-252): nicht im JLC-Sortiment der Bibliothek',
+    'highside.U': 'MCP1415 (SOT-23-5): nicht im JLC-Sortiment der Bibliothek'
   }
   const isSmd = (f: Footprint | null) => !!f && !f.tht && f.pads.some(p => p.type === 'smd')
   const missing = [...uses.values()].filter(({ b, p }) => !p.lcsc && !NO_LCSC[`${b.id}.${p.key}`] && isSmd(loadFp(p.footprint))).map(({ b, p }) => `${b.id}.${p.key} (${p.value})`)
@@ -236,7 +264,8 @@ console.log('LCSC-Nummern der Bausteine')
         const note = b.notes.join(' '), stray = de(/Cstreu ≈ (\d+(?:,\d+)?) pF/.exec(note)?.[1] ?? '3'), said = /CL = (\d+(?:,\d+)?) pF/.exec(note)
         if (!Number.isFinite(cl)) out.push(`${id}: Lastkapazität CL unbekannt (${k.descr})`)
         else {
-          for (const q of b.parts.filter(q => q.symbol === 'Device:C')) {
+          // Lastkondensatoren = Kondensatoren an den Anschlüssen des Quarzes (nicht die Stützkondensatoren desselben Bausteins)
+          for (const q of b.parts.filter(q => q.symbol === 'Device:C' && b.nets.some(n => n.kind !== 'power' && n.pins.some(x => x.startsWith(p.key + '.')) && n.pins.some(x => x.startsWith(q.key + '.'))))) {
             const c = (ownValue(q.value) ?? 0) * 1e12
             if (Math.abs(c - 2 * (cl - stray)) > 2) out.push(`${b.id}.${q.key} ${q.value}: passt nicht zu CL = ${cl} pF des Quarzes (2 × (${cl} − ${stray}) pF = ${2 * (cl - stray)} pF)`)
           }

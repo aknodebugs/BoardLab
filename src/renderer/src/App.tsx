@@ -77,7 +77,11 @@ export function App() {
   const [board, setBoard] = useState<Board | null>(null)
   const [error, setError] = useState('')
   const [tab, setTab] = useState<Tab>('view')
-  const [probe, setProbe] = useState('')
+  // Bauteil, das die andere Ansicht zeigen soll: „Bezeichner␀Zähler" – der Zähler macht jede Anforderung neu, sonst ließe
+  // sich dasselbe Bauteil kein zweites Mal holen (gleicher Zustand = kein Effekt)
+  const [probe, setProbeKey] = useState('')
+  const probeN = useRef(0)
+  const setProbe = useCallback((ref: string) => setProbeKey(`${ref}\u0000${++probeN.current}`), [])
   const [spot, setSpot] = useState<{ at?: Vec2; ref?: string; n: number } | null>(null)
   /** In der Netzübersicht hervorgehobenes Netz (Name wie in board.nets); gilt im Layout und in der 3D-Ansicht */
   const [netFocus, setNetFocus] = useState('')

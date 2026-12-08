@@ -162,12 +162,15 @@ const padHit = (f: Footprint, p: Vec2, layers: Set<string> | null) => f.pads.fin
   && pointInPoly(p.x, p.y, padPolygon(pd.at, pd.size, pd.rot, pd.shape, pd.rratio)))
 
 /** Umriss eines Bauteils (Pads und Grafik) als Rechteck – zum Anklicken und Hervorheben. */
-export function footprintBox(f: Footprint): [number, number, number, number] {
+export function footprintBox(f: Footprint): [number, number, number, number] { return fpBox(f, /SilkS|Fab|CrtYd/) }
+/** Körper und Pads eines Bauteils (Fab-Umriss), ohne Hof und Bestückungsdruck */
+export function bodyBox(f: Footprint): [number, number, number, number] { return fpBox(f, /Fab/) }
+function fpBox(f: Footprint, layers: RegExp): [number, number, number, number] {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
   const ext = (p: Vec2) => { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y }
   for (const p of f.pads) for (const q of padPolygon(p.at, p.size, p.rot, p.shape, p.rratio)) ext(q)
   for (const g of f.graphics) {
-    if (!/SilkS|Fab|CrtYd/.test(g.layer)) continue
+    if (!layers.test(g.layer)) continue
     const s = g.shape
     if (s.t === 'line') { ext(s.a); ext(s.b) } else if (s.t === 'arc') { ext(s.a); ext(s.m); ext(s.b) }
     else if (s.t === 'circle') { ext({ x: s.c.x - s.r, y: s.c.y - s.r }); ext({ x: s.c.x + s.r, y: s.c.y + s.r }) } else s.pts.forEach(ext)
@@ -281,7 +284,9 @@ export function picksInRect(b: Board, p: Vec2, q: Vec2, visible: Set<string>): P
   const x0 = Math.min(p.x, q.x), x1 = Math.max(p.x, q.x), y0 = Math.min(p.y, q.y), y1 = Math.max(p.y, q.y)
   const inside = (v: Vec2, r = 0) => v.x - r >= x0 && v.x + r <= x1 && v.y - r >= y0 && v.y + r <= y1
   const out: Pick[] = []
-  b.footprints.forEach((f, i) => { const [a, c, d, e] = footprintBox(f); if (a >= x0 && d <= x1 && c >= y0 && e <= y1) out.push({ k: 'fp', i }) })
+  // Bauteile nach Körper und Pads (Fab-Umriss), nicht nach Hof und Bestückungsdruck: Die ragen bei Klemmen und Modulen
+  // weit hinaus, und ein Rahmen um das sichtbare Bauteil wählte es dann nicht
+  b.footprints.forEach((f, i) => { const [a, c, d, e] = bodyBox(f); if (a >= x0 && d <= x1 && c >= y0 && e <= y1) out.push({ k: 'fp', i }) })
   b.tracks.forEach((t, i) => { if (visible.has(t.layer) && inside(t.a) && inside(t.b) && (!t.m || inside(t.m))) out.push({ k: 'track', i }) })
   b.vias.forEach((v, i) => { if (inside(v.at, v.d / 2)) out.push({ k: 'via', i }) })
   return out

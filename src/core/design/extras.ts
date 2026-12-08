@@ -120,9 +120,12 @@ export function pickDivider(vFull: number, vAdc = 2.5): { r1: number; r2: number
   const [r2, lcsc] = opts.length ? opts[opts.length - 1] : R0603.find(([v]) => v === 1000)!
   return { r1, r2, lcsc, ratio: r2 / (r1 + r2) }
 }
-/** Eingangsspannung am ADC: Teiler 100 kΩ / R2 und 100 nF. vMax = höchste Spannung am gemessenen Netz. */
-export function vsenseBlock(vMax: number): CircuitBlock {
-  const vFull = vMax * 1.15, d = pickDivider(vFull)
+/**
+ * Eingangsspannung am ADC: Teiler 100 kΩ / R2 und 100 nF. vMax = höchste Spannung am gemessenen Netz.
+ * adc: Analogeingang eines anderen Controllers als des ESP32-S3 – höchste Spannung am Pin (vAdc), Name und Messbereich als Text.
+ */
+export function vsenseBlock(vMax: number, adc?: { vAdc: number; name: string; range: string }): CircuitBlock {
+  const vFull = vMax * 1.15, d = pickDivider(vFull, adc?.vAdc ?? 2.5)
   return {
     id: 'vsense', title: 'Spannungsmessung (Teiler an einen ADC-Eingang)',
     descr: `Spannungsteiler 100 kΩ / ${ohm(d.r2)}Ω mit 100 nF: ${de(vMax)} V am Eingang ergeben ${de(vMax * d.ratio, 2)} V am ADC.`,
@@ -133,13 +136,15 @@ export function vsenseBlock(vMax: number): CircuitBlock {
     ],
     nets: [
       { name: 'VMEAS', kind: 'power', pins: ['R1.1'], descr: 'gemessene Spannung' },
-      { name: 'SENSE', kind: 'port', pins: ['R1.2', 'R2.1', 'C.1'], descr: 'zum ADC-Pin (ADC1)' },
+      { name: 'SENSE', kind: 'port', pins: ['R1.2', 'R2.1', 'C.1'], descr: adc ? 'zum Analogeingang' : 'zum ADC-Pin (ADC1)' },
       { name: 'GND', kind: 'power', pins: ['R2.2', 'C.2'] }
     ],
     notes: [
-      `Teilerverhältnis ${de(d.ratio, 4)}: Spannung = ADC-Wert × ${de(1 / d.ratio, 2)}. Bis ${de(vFull)} V bleibt der ADC unter 2,5 V (ESP32-S3 mit 12 dB Dämpfung misst bis rund 3,1 V).`,
+      adc ? `Teilerverhältnis ${de(d.ratio, 4)}: Spannung = ADC-Wert × ${de(1 / d.ratio, 2)}. Bis ${de(vFull)} V bleibt der Pin unter ${de(adc.vAdc)} V (${adc.name}: ${adc.range}).`
+        : `Teilerverhältnis ${de(d.ratio, 4)}: Spannung = ADC-Wert × ${de(1 / d.ratio, 2)}. Bis ${de(vFull)} V bleibt der ADC unter 2,5 V (ESP32-S3 mit 12 dB Dämpfung misst bis rund 3,1 V).`,
       `Ruhestrom des Teilers ${de(vMax / (d.r1 + d.r2) * 1e6, 0)} µA – im Akkubetrieb merklich, bei Bedarf über einen MOSFET abschaltbar machen.`,
-      'Der ADC des ESP32-S3 ist ohne Abgleich auf etwa ±2–5 % genau; die Firmware sollte die Werkskalibrierung (esp_adc_cal) nutzen.'
+      adc ? `Der Analogeingang des ${adc.name} ist ohne Abgleich nur einige Prozent genau – für genaue Werte einmal gegen ein Messgerät abgleichen.`
+        : 'Der ADC des ESP32-S3 ist ohne Abgleich auf etwa ±2–5 % genau; die Firmware sollte die Werkskalibrierung (esp_adc_cal) nutzen.'
     ]
   }
 }
@@ -308,7 +313,7 @@ export function preampBlock(): CircuitBlock {
       { key: 'R1', symbol: 'Device:R', value: ohm(AMP.rIn), footprint: R, lcsc: lcscR(AMP.rIn), at: [5, 0], rot: 90, board: [2.6, 0, 0] },
       { key: 'R2', symbol: 'Device:R', value: ohm(AMP.r2), footprint: R, lcsc: lcscR(AMP.r2), at: [9, -5], board: [5, -2.2, 90] },
       { key: 'R3', symbol: 'Device:R', value: ohm(AMP.r3), footprint: R, lcsc: lcscR(AMP.r3), at: [9, 5], board: [5, 2.2, 90] },
-      { key: 'D', symbol: 'Diode:BAV99', value: 'BAV99', footprint: 'Package_TO_SOT_SMD:SOT-23', lcsc: 'C2500', at: [13, 5], board: [7.4, 2.4, 90] },
+      { key: 'D', symbol: 'Diode:BAV99', value: 'BAV99', footprint: 'Package_TO_SOT_SMD:SOT-23', lcsc: 'C2500', at: [13, 5], board: [7.4, 3.6, 90] },   // 3,6 statt 2,4: sonst liegt ein Pad der BAV99 auf dem Basis-/Emitter-Pad des Transistors
       { key: 'Q', symbol: 'Transistor_BJT:MMBT3904', value: 'MMBT3904', footprint: 'Package_TO_SOT_SMD:SOT-23', lcsc: 'C20526', at: [18, 0], board: [9.5, 0, 0] },
       { key: 'R4', symbol: 'Device:R', value: ohm(AMP.rc), footprint: R, lcsc: lcscR(AMP.rc), at: [21, -6], board: [12, -2.2, 90] },
       // 47 Ω steht nicht in R0603 (dort ab 100 Ω) – LCSC-Nummer wie bisher von Hand
@@ -364,11 +369,13 @@ export function inputBlock(volts: 12 | 24): CircuitBlock {
     id: 'input', title: `Eingang ${volts} V (Optokoppler LTV-817S)`,
     descr: `Galvanisch getrennter Eingang für ${volts}-V-Signale: Vorwiderstand ${r1.v}Ω (1206), Schwelle über 1 kΩ, Verpolschutz 1N4148W, Ausgang mit Pull-up – aktiv = Low.`,
     parts: [
-      { key: 'R1', symbol: 'Device:R', value: r1.v, footprint: R12, lcsc: r1.lcsc, at: [0, 0], rot: 90, board: [0, 0, 0] },
-      { key: 'R2', symbol: 'Device:R', value: '1k', footprint: R, lcsc: 'C21190', at: [5, 4], board: [3.4, 2.6, 90] },
-      { key: 'D', symbol: 'Diode:1N4148W', value: '1N4148W', footprint: 'Diode_SMD:D_SOD-123', lcsc: 'C81598', at: [8, 4], rot: 90, board: [3.4, -2.6, 90] },
+      { key: 'R1', symbol: 'Device:R', value: r1.v, footprint: R12, lcsc: r1.lcsc, at: [0, 0], rot: 90, board: [-4.8, 0, 90] },
+      // Lage auf der Platine: alles links neben bzw. rechts neben den Pad-Reihen des Optokopplers (x = 8 ± 4,77 mm) –
+      // früher lagen R2, D und R3 auf dessen Pads (Kurzschluss +3V3 ↔ GND über R3)
+      { key: 'R2', symbol: 'Device:R', value: '1k', footprint: R, lcsc: 'C21190', at: [5, 4], board: [-0.8, 2.2, 0] },
+      { key: 'D', symbol: 'Diode:1N4148W', value: '1N4148W', footprint: 'Diode_SMD:D_SOD-123', lcsc: 'C81598', at: [8, 4], rot: 90, board: [-0.8, -2.2, 0] },
       { key: 'U', symbol: 'Isolator:LTV-817S', value: 'LTV-817S', footprint: 'Package_DIP:SMDIP-4_W9.53mm', lcsc: 'C109227', at: [14, 0], board: [8, 0, 0] },
-      { key: 'R3', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [20, -4], board: [13, 0, 90] }
+      { key: 'R3', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [20, -4], board: [15.8, 0, 90] }
     ],
     nets: [
       { name: 'DI_IN', kind: 'port', pins: ['R1.1'], descr: `Signal ${volts} V von außen` },

@@ -107,6 +107,8 @@ export function refillZones(board: Board): RefillResult {
         if (!p.layers.includes(L)) continue
         if (foreign(p.net)) { obstacles.push(toP(padPolygon(p.at, p.size, p.rot, p.shape, p.rratio, Math.max(clr(p.net), p.clearance ?? 0)))); continue }
         own.push(toP(padPolygon(p.at, p.size, p.rot, p.shape, p.rratio)))
+        // Klemmen, die Strom tragen, voll anbinden: Die Stege einer Wärmefalle wären dort die Engstelle
+        if (pour.connect === 'relief' && pour.solidDrill && p.drill && p.drill.d >= pour.solidDrill - 1e-6) continue
         if (pour.connect === 'relief') { gaps.push(toP(padPolygon(p.at, p.size, p.rot, p.shape, p.rratio, pour.thermalGap))); for (const s of spokes(p, pour.thermalGap, pour.spokeWidth)) bridges.push(toP(s)) }
         else if (pour.connect === 'none') gaps.push(toP(padPolygon(p.at, p.size, p.rot, p.shape, p.rratio, pour.clearance)))
       }
@@ -158,6 +160,64 @@ export function refillZones(board: Board): RefillResult {
     if (polys.length) zones.push({ layer: L, net: pour.net, polys, holes, filled: true, pour: idx })
   }
   return { board: { ...board, zones: [...fixed, ...zones] }, pours: order.length, islandsRemoved, ms: Date.now() - t0 }
+}
+
+/**
+ * Freie Kupferbreite zwischen zwei Anschlüssen: die größte Breite w, mit der ein Streifen durch das Kupfer (Vielecke
+ * minus Löcher) von `from` nach `to` passt. Gerechnet über Schrumpfen: Bleibt nach dem Abtragen von w/2 ringsum ein
+ * zusammenhängendes Stück, das beide Anschlüsse bis auf w/2 erreicht, passt der Streifen. Am Anschluss selbst (Pad
+ * schmaler als der Streifen) zählt die Einschnürung nicht – sie gibt das Bauteil vor. 0 = nicht verbunden.
+ */
+export function freeWidth(copper: Vec2[][], holes: Vec2[][], from: Vec2[][], to: Vec2[][], max = 40): number {
+  if (!copper.length || !from.length || !to.length) return 0
+  return freeWidthOf(bool('diff', bool('union', copper.filter(p => p.length >= 3).map(toP)), holes.filter(p => p.length >= 3).map(toP)), from, to, max)
+}
+/**
+ * Wie freeWidth, aber über alle gefüllten Flächen eines Netzes auf einer Lage zusammen (jede Fläche mit ihren eigenen
+ * Löchern – eine Fläche darf im Loch einer anderen desselben Netzes liegen), dazu die Pads des Netzes (`extra`).
+ */
+export function freeWidthNet(board: Board, net: number, layer: string, extra: Vec2[][], from: Vec2[][], to: Vec2[][], max = 40): number {
+  if (!from.length || !to.length) return 0
+  let base: Path[] = extra.filter(p => p.length >= 3).map(toP)
+  for (const z of board.zones) {
+    if (z.net !== net || z.layer !== layer || !z.filled) continue
+    z.polys.forEach((p, i) => { base = [...base, ...bool('diff', [toP(p)], (z.holes?.[i] ?? []).map(toP))] })
+  }
+  if (!base.length) return 0
+  // nur die Umgebung der beiden Anschlüsse zählt (60 mm ringsum) – eine Massefläche über die ganze Platine mit allen
+  // Aussparungen zu schrumpfen kostet sonst Sekunden je Messung
+  const pts = [...from, ...to].flat(), m = 60
+  const x0 = Math.min(...pts.map(q => q.x)) - m, y0 = Math.min(...pts.map(q => q.y)) - m, x1 = Math.max(...pts.map(q => q.x)) + m, y1 = Math.max(...pts.map(q => q.y)) + m
+  return freeWidthOf(bool('inter', bool('union', base), [toP([{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }])]), from, to, max)
+}
+function freeWidthOf(base: Path[], from: Vec2[][], to: Vec2[][], max: number): number {
+  const A = bool('union', from.map(toP)), B = bool('union', to.map(toP))
+  const fits = (w: number): boolean => {
+    const er = offset(base, -w / 2)
+    if (!er.length) return false
+    const ga = offset(A, w / 2 + 0.03), gb = offset(B, w / 2 + 0.03)
+    const c = new CL.Clipper(), tree = new CL.PolyTree()
+    c.AddPaths(er, CL.PolyType.ptSubject, true)
+    c.Execute(CL.ClipType.ctUnion, tree, CL.PolyFillType.pftNonZero, CL.PolyFillType.pftNonZero)
+    let hit = false
+    const walk = (node: any) => {
+      for (const ch of node.Childs()) {
+        if (hit) return
+        if (!ch.IsHole()) {
+          const island: Path[] = [ch.Contour(), ...ch.Childs().map((h: any) => h.Contour())]
+          if (Math.abs(area(bool('inter', island, ga))) > 1e-6 && Math.abs(area(bool('inter', island, gb))) > 1e-6) { hit = true; return }
+        }
+        walk(ch)
+      }
+    }
+    walk(tree)
+    return hit
+  }
+  let lo = 0.02, hi = max
+  if (!fits(lo)) return 0
+  if (fits(hi)) return hi
+  for (let i = 0; i < 12; i++) { const m = (lo + hi) / 2; if (fits(m)) lo = m; else hi = m }
+  return Math.round(lo * 100) / 100
 }
 
 /** Kupferflächen einer Lage als bereinigte Pfade (Löcher abgezogen). */

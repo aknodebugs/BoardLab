@@ -4,7 +4,8 @@ import { app, ipcMain, shell, type BrowserWindow } from 'electron'
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { authStatus, findClaude, openLogin, runChat, type ChatEvent } from '../assistant/claude'
-import { ASSISTANT_PROMPT, LOCAL_PROMPT, liveToolRunner, mcpConfigFor, startLiveServer, type LiveBridge, type LiveServer } from '../assistant/live'
+import { ASSISTANT_PROMPT, LOCAL_PROMPT, liveToolRunner, mcpConfigFor, type LiveBridge } from '../assistant/live'
+import { startLiveWorker, type LiveHost } from './liveHost'
 import { localServers, parseChoice, probeLocal, runLocalChat, type Message } from '../assistant/local'
 import { detectHardware, hardwareLine, recommend } from '../assistant/hardware'
 import { ollamaState, setupLocalAi } from '../assistant/ollamaSetup'
@@ -17,7 +18,32 @@ type EntwurfAskState = { id: string; question: string; options: string[]; choose
 import { claudeJsonPrompt, claudeUnderstandPrompt, localAssess, localJson, localUnderstand, parseJsonLoose } from '../assistant/entwurfModel'
 
 export function setupAssistant(getWin: () => BrowserWindow | null, readSettings: () => Record<string, unknown>) {
-  let live: LiveServer | null = null
+  // Live-Brücke: läuft in einem Arbeits-Thread (liveHost.ts), damit lange Rechnungen der Werkzeuge (Verlegen, Platzieren,
+  // Bewerten …) den Hauptprozess nicht blockieren – sonst zeigt Windows „Keine Rückmeldung" und „Abbrechen" kommt nicht an.
+  let live: LiveHost | null = null
+  let liveStarting: Promise<LiveHost> | null = null
+  const liveServer = (): Promise<LiveHost> => {
+    if (live) return Promise.resolve(live)
+    return liveStarting ??= startLiveWorker(bridge).then(h => {
+      live = h
+      // endet der Thread (Abbruch, Absturz), startet der nächste Auftrag einen frischen
+      void h.exited.then(() => { if (live === h) live = null })
+      return h
+    }).finally(() => { liveStarting = null })
+  }
+  /**
+   * Nach „Abbrechen"/„Anhalten": Rechnet der Arbeits-Thread noch an einem Werkzeug, wird er beendet – die Rechnung wäre
+   * sonst erst nach Sekunden bis Minuten fertig und hielte alles Folgende auf. Der Stand in der Oberfläche bleibt, wie er
+   * vor dem abgebrochenen Werkzeug war; gemerkte Zwischenstände (snapshot) der Sitzung gehen dabei verloren. Nicht,
+   * solange noch jemand anderes die Brücke benutzt (keep). sure = der Aufrufer weiß, dass gerade ein Werkzeug läuft:
+   * dann ohne Nachfragen beim Thread sofort beenden (ein gleich danach gestarteter Auftrag bekommt einen frischen Thread
+   * und muss nicht hinter der alten Rechnung warten).
+   */
+  const haltWork = async (keep: () => boolean, sure = false) => {
+    const h = live
+    if (!h || !h.threaded || keep()) return
+    if (sure || (await h.busy() && live === h && !keep())) { if (live === h) live = null; await h.close().catch(() => undefined) }
+  }
   let run: { stop: () => void } | null = null
   let seq = 0
   const waiting = new Map<number, (v: unknown) => void>()
@@ -91,10 +117,9 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
       const server = localServers(localUrl()).find(x => x.id === pick.server)
       if (!server) return false
       run?.stop()
-      live ??= await startLiveServer(bridge)
       const key = server.id + ':' + pick.model
       if (!resume || key !== localKey) { localHistory = []; localKey = key }
-      const runner = await liveToolRunner(live)
+      const runner = await liveToolRunner(await liveServer())
       const ctx = Number(readSettings().localContext)
       const t = applyTuning(tunings()[key], LOCAL_PROMPT(), runner, String(text))
       // Wissensbasis: passende Abschnitte und bei Entscheidungsfragen die Gliederung gleich mitgeben
@@ -102,22 +127,26 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
       const prompt = [found, isDecision(String(text)) ? DECISION_FORMAT : '', (found || isDecision(String(text)) ? 'Frage bzw. Auftrag des Nutzers:\n' : '') + String(text)].filter(Boolean).join('\n\n')
       const r = runLocalChat({ server, model: pick.model, prompt, system: t.system, runner: t.runner, history: localHistory, ...(t.think !== undefined ? { think: t.think } : {}), ...(t.temperature !== undefined ? { temperature: t.temperature } : {}), ...(t.only ? { only: t.only } : {}), ...(ctx >= 4096 ? { context: ctx } : {}) }, emit)
       run = r
-      void r.done.finally(() => { void runner.close(); if (run === r) run = null })
+      void r.done.finally(() => { void runner.close().catch(() => undefined); if (run === r) run = null })
       return true
     }
     const e = exe()
     if (!e) return false
     run?.stop()
-    live ??= await startLiveServer(bridge)
+    const host = await liveServer()
     mkdirSync(dir, { recursive: true })
     const mcpConfig = join(dir, 'mcp.json'), systemFile = join(dir, 'system.txt')
-    writeFileSync(mcpConfig, mcpConfigFor(live)); writeFileSync(systemFile, ASSISTANT_PROMPT)
+    writeFileSync(mcpConfig, mcpConfigFor(host)); writeFileSync(systemFile, ASSISTANT_PROMPT)
     const r = runChat({ exe: e, prompt: String(text), mcpConfig, systemFile, cwd: dir, ...(resume ? { resume } : {}), ...(model && /^[a-z0-9.-]+$/i.test(model) ? { model } : {}) }, emit)
     run = r
     void r.done.then(() => { if (run === r) run = null })
     return true
   })
-  ipcMain.handle('chat:stop', () => { answerAll('(Gespräch angehalten)'); run?.stop(); run = null })
+  ipcMain.handle('chat:stop', () => {
+    answerAll('(Gespräch angehalten)'); run?.stop(); run = null
+    // ein noch rechnendes Werkzeug des Gesprächs beenden – außer ein Entwurf oder ein neues Gespräch benutzt die Brücke
+    void haltWork(() => !!run || (!!entwurf && !entwurf.ctl.signal.aborted))
+  })
 
   // Lokale KI einrichten: Rechner prüfen, Empfehlung, Ollama + Modell mit einem Klick
   let setup: AbortController | null = null
@@ -214,8 +243,16 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     if (!resume) entwurfDone = null
     const ctl = new AbortController(), job = entwurf = { ctl, last: null as EntwurfProgress | null, ask: null as EntwurfAskState | null, notes: [] as string[] }
     const send = (ch: string, v: unknown) => { const w = getWin(); if (w && !w.isDestroyed()) w.webContents.send(ch, v) }
-    live ??= await startLiveServer(bridge)
-    const runner = await liveToolRunner(live)
+    const inner = await liveToolRunner(await liveServer())
+    // „Abbrechen" wirkt sofort: ein laufendes Werkzeug wird nicht abgewartet (der Arbeits-Thread wird dann beendet, s. u.)
+    const aborted = new Promise<{ ok: boolean; text: string }>(resolve => ctl.signal.addEventListener('abort', () => resolve({ ok: false, text: 'abgebrochen' }), { once: true }))
+    let pending = 0   // Werkzeuge dieses Entwurfs, die gerade im Arbeits-Thread laufen
+    const runner = { ...inner, call: (name: string, args: Record<string, unknown>) => {
+      if (ctl.signal.aborted) return Promise.resolve({ ok: false, text: 'abgebrochen' })
+      pending++
+      return Promise.race([inner.call(name, args).finally(() => { pending-- }), aborted])
+    } }
+    ctl.signal.addEventListener('abort', () => { void haltWork(() => !!run || (!!entwurf && entwurf !== job && !entwurf.ctl.signal.aborted), pending > 0) }, { once: true })
     const pick = parseChoice(choice), server = pick && localServers(localUrl()).find(x => x.id === pick.server)
     const claude = choice === 'claude' && !!exe()
     const understand = server ? (t: string) => localUnderstand({ server, model: pick!.model, text: t, signal: ctl.signal })
@@ -240,7 +277,7 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
         const project = open ? open.project ?? lastProject ?? '' : lastProject
         entwurfDone = { pr, ...(project !== undefined ? { project } : {}), ...(open?.project ? { version: open.version } : {}) }
       })
-      .finally(() => { void runner.close(); if (entwurf === job) ctl.abort() })
+      .finally(() => { void runner.close().catch(() => undefined); if (entwurf === job) ctl.abort() })
     return { ok: true }
   }
   ipcMain.handle('entwurf:start', async (_e, text: string, choice: string, folder?: string) => {
@@ -267,7 +304,7 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     return { running, last: entwurf.last, ask: entwurf.ask, revisable }
   })
   app.on('before-quit', () => {
-    run?.stop(); tuning?.ctl.abort(); entwurf?.ctl.abort(); void live?.close()
+    run?.stop(); tuning?.ctl.abort(); entwurf?.ctl.abort(); void live?.close().catch(() => undefined)
     try { rmSync(join(dir, 'mcp.json'), { force: true }) } catch { /* nur Aufräumen */ }
   })
 }

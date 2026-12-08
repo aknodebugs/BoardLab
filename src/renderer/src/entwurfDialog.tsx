@@ -170,6 +170,9 @@ Nachtrag: ${n}`
         {prog.plan && prog.plan.gpio.length > 0 && <details className="egpio"><summary>GPIO-Belegung ({prog.plan.gpio.length})</summary>
           <table><tbody>{prog.plan.gpio.map(g => <tr key={g.signal}><td>{g.signal}</td><td>{g.pin}</td><td>{g.why}</td></tr>)}</tbody></table>
         </details>}
+        {prog.plan?.supply && prog.plan.supply.length > 0 && <details className="egpio" data-entwurf-supply><summary>Versorgung: woher die Spannungen kommen</summary>
+          {prog.plan.supply.map((t, i) => <div key={i} className="small" style={{ paddingLeft: (t.length - t.trimStart().length) * 8, margin: '3px 0' }}>{t.trim()}</div>)}
+        </details>}
         {s && <div className="escore">
           <div className={'ebig ' + (s.grade === 'bestellfertig' ? (cov && !cov.complete ? 'mid' : 'ok') : s.grade === 'fast fertig' ? 'mid' : 'bad')} title="Bewertet nur das Layout (verlegt, Regeln, EMV, Bestellbarkeit) – nicht, ob der Auftrag erfüllt ist."><b>{fmt(s.score)}</b><span>Layout-Qualität<br />von 100 · Layout {s.grade}</span></div>
           <div className="eparts">{s.parts.map(x => <div key={x.part} title={x.detail}><span>{x.part}</span><i><em style={{ width: `${Math.round(x.points / Math.max(0.01, x.max) * 100)}%` }} /></i><small>{fmt(x.points)}/{x.max}</small></div>)}</div>
@@ -189,8 +192,7 @@ Nachtrag: ${n}`
 
       <div className="dlgbtns">
         {prog?.folder && !running && <button className="left" onClick={() => void chatApi!.entwurfOpen?.()}>Ordner mit Fertigungsdaten öffnen</button>}
-        {running ? <button onClick={() => void chatApi!.entwurfStop()}>Abbrechen</button>
-          : prog && !ask ? <button onClick={newOrder}>Neuer Auftrag</button> : null}
+        {running && <button onClick={() => void chatApi!.entwurfStop()}>Abbrechen</button>}
         {again && <button data-entwurf-again title="Denselben Auftrag unverändert noch einmal starten" onClick={() => { const t = prog!.text!; setText(t); void start(t) }}>Auftrag erneut starten</button>}
         {!running && (!prog || ask === null) && !prog && <button className="primary" disabled={!text.trim()} onClick={() => void start()}>Entwerfen</button>}
         <button onClick={onClose}>{running ? 'Im Hintergrund weiter' : 'Schließen'}</button>

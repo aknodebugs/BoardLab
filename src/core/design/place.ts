@@ -10,11 +10,17 @@ import { footprintBox, moveFootprint, rotateFootprint } from '../edit/edit'
 import { padPolygon, pointInPoly, rotate } from '../geom'
 import { setBoardRect } from '../schematic/toBoard'
 
-export interface PlaceOptions { gap?: number; margin?: number; fit?: boolean; aspect?: number; seed?: number }
+/**
+ * Mehrere Gruppen als ein starres Kantenteil setzen (Leistungsteil: Klemmen in einer Reihe, Schalter davor – die Lage
+ * zueinander hat powerStage.ts vorher festgelegt). reserve: Rechtecke in Platinenkoordinaten, die zum Teil gehören und
+ * frei bleiben (dort entstehen die Leistungsflächen); side: nur an diese Kante.
+ */
+export interface PlaceJoin { groups: string[]; reserve?: [number, number, number, number][]; side?: 'top' | 'right' | 'bottom' | 'left' }
+export interface PlaceOptions { gap?: number; margin?: number; fit?: boolean; aspect?: number; seed?: number; join?: PlaceJoin[] }
 export interface PlaceResult { board: Board; w: number; h: number; groups: { id: string; refs: string[]; x: number; y: number; edge?: string }[]; outside: string[] }
 
 type Box = [number, number, number, number]
-type Side = 'top' | 'right' | 'bottom' | 'left'
+export type Side = 'top' | 'right' | 'bottom' | 'left'
 const SIDES: Side[] = ['top', 'right', 'bottom', 'left']
 
 /**
@@ -38,13 +44,14 @@ export function placeGroups(board: Board): Map<string, string[]> {
 
 // ── Bauteilarten ──
 const fpId = (f: Footprint) => f.props.FootprintId ?? f.lib
-const isConnector = (f: Footprint) => /^J(?!P)/i.test(f.ref) || /Connector|TerminalBlock|USB/i.test(fpId(f))
+// Steckmodule mit eigener USB-Buchse (Raspberry Pi Pico) zählen wie ein Steckverbinder: die Buchse gehört an die Kante
+export const isConnector = (f: Footprint) => /^J(?!P)/i.test(f.ref) || /Connector|TerminalBlock|USB/i.test(fpId(f)) || /^Module:RaspberryPi_Pico/i.test(fpId(f))
 const fpName = (f: Footprint) => { const id = fpId(f); return id.slice(id.indexOf(':') + 1) }
 /** Funkmodul mit Leiterplattenantenne: die Antenne gehört an die Kante (Datenblatt Espressif: Kupfer unter ihr frei).
  *  Die „U"-Varianten (…-1U, -32U, -32UE, -02U) haben einen Antennenstecker statt der Leiterplattenantenne. */
 const isAntenna = (f: Footprint) => /^RF_Module:/i.test(fpId(f)) && /ESP32|ESP-|WROOM|WROVER/i.test(fpId(f)) && !/\dUE?$/i.test(fpName(f))
 // Stromkette links → rechts: Eingang, Schutz, Regler, MCU, Peripherie (Kennung des Bausteins vor dem Doppelpunkt)
-const RANK: Record<string, number> = { usbc: 0, pwr_in: 0, lipo: 1, revpol: 1, buck5v: 2, buck3v3: 3, ldo3v3: 3, esp32s3: 4 }
+const RANK: Record<string, number> = { usbc: 0, pwr_in: 0, lipo: 1, revpol: 1, buck5v: 2, buck3v3: 3, ldo3v3: 3, vsys_feed: 3, esp32s3: 4, esp32wroom32: 4, esp32c3: 4, esp8266: 4, pico: 4, picow: 4, atmega328: 4 }
 const POWER_IN = /^(VBUS|VIN|V_IN|VCC_IN|PWR_IN|\+?VBAT|BAT\+?|VBATT)$/i
 
 const shapeBox = (s: Shape, e: (p: Vec2) => void) => {
@@ -72,19 +79,23 @@ const sideVal = (b: Box, s: Side) => s === 'left' ? b[0] : s === 'top' ? b[1] : 
  *   Würth 6941xx301002 nach unten (+y; Gehäuse lang nach +y, Querlinie der Front bei y≈10,2). Übrige: Überstand-Regel.
  * - RF_Module ESP32 mit Leiterplattenantenne: Antenne oben (−y), Fab-Körper reicht dort über die Pads hinaus
  *   (S3-WROOM-1: Antennenfeld y −12,75…−6,75, Sperrzone des Footprints bei y<−6,75).
+ * - RF_Module ESP-12E/ESP-12F/ESP-07 (ESP8266): Antenne oben (−y); Fab-Körper y −12…12, Pads erst ab y −3,5.
+ * - Module:RaspberryPi_Pico_*: Micro-USB-Buchse oben (−y, über Pin 1/40; Fab-Körper reicht bis y −2,67 bei Pin 1 = 0).
  */
-const MATING: { re: RegExp; side: Side | null }[] = [
+const MATING: { re: RegExp; side: Side | null; /** Bibliothek, für die der Eintrag gilt (Vorgabe bei „top“: RF_Module) */ lib?: RegExp }[] = [
   { re: /^TerminalBlock_Phoenix_MKDS/i, side: 'bottom' },
   { re: /^USB_C_Receptacle_(GCT_USB4115|G-Switch_GT-USB-7051|JAE_DX07S024WJ)/i, side: null },
   { re: /^USB_C_Receptacle_/i, side: 'bottom' },
   { re: /^BarrelJack_(Horizontal|Kycon_KLDX|SwitchcraftConxall_RAPC10U)/i, side: 'left' },
   { re: /^BarrelJack_(CUI_PJ-063AH|CUI_PJ-102AH|GCT_DCJ200|Wuerth_6941xx301002)/i, side: 'bottom' },
-  { re: /^ESP32-.*(?<!\dUE?)$/i, side: 'top' }
+  { re: /^ESP32-.*(?<!\dUE?)$/i, side: 'top' },
+  { re: /^ESP-(?:12[EFS]?|07S?)$/i, side: 'top' },
+  { re: /^RaspberryPi_Pico/i, side: 'top', lib: /^Module:/i }
 ]
 /** Eintrag der Tabelle (undefined = kein Eintrag, null = ausdrücklich keine Steckseite) */
 export function matingSide(f: Footprint): Side | null | undefined {
   const id = fpId(f), name = fpName(f)
-  for (const m of MATING) if (m.re.test(name) && (m.side !== 'top' || /^RF_Module:/i.test(id))) return m.side
+  for (const m of MATING) if (m.re.test(name) && (m.lib ? m.lib.test(id) : m.side !== 'top' || /^RF_Module:/i.test(id))) return m.side
   return undefined
 }
 /** Spiegelt der Footprint (Unterseite)? Aus einem Pad ermittelt: at = f.at + rotate(local mit/ohne Spiegelung, rot). */
@@ -111,7 +122,7 @@ function boardSide(f: Footprint, s: Side): Side {
  * Steckseite: zuerst die Tabelle MATING; ohne Eintrag die Regel „der Körper (Fab-Lage) ragt dort am weitesten über die
  * Pads hinaus". Ohne klaren Überstand (Stiftleiste) keine.
  */
-function mouthOf(f: Footprint): Side | undefined {
+export function mouthOf(f: Footprint): Side | undefined {
   const t = matingSide(f)
   if (t !== undefined) return t === null ? undefined : boardSide(f, t)
   const body = fabBox(f) ?? footprintBox(f), pads = padsBox(f)
@@ -133,6 +144,17 @@ export function placeBoxOf(f: Footprint): Box {
   return placeBox(f, isAntenna(f) || isConnector(f) ? mouthOf(f) : undefined)
 }
 
+/**
+ * Sperrfläche unter der Antenne des Raspberry Pi Pico W (Modulende gegenüber der USB-Buchse) in Platinenkoordinaten.
+ * Das Vieleck stammt aus dem KiCad-Footprint Module:RaspberryPi_Pico_Common_THT (Zone „Antenna Copper Keep Out") –
+ * nicht geschätzt. Der Pico ohne Funk hat keine Antenne (gleicher Footprint, unterschieden am Wert des Bauteils).
+ */
+const PICO_W_KEEP: [number, number][] = [[6.49, 49.12], [1.79, 45.47], [1.79, 41.13], [15.99, 41.13], [15.99, 45.47], [11.29, 49.12], [11.29, 50.13], [6.49, 50.13]]
+export function picoAntennaArea(f: Footprint): Vec2[] | null {
+  if (!/^Module:RaspberryPi_Pico/i.test(fpId(f)) || !/pico[ _-]?w\b/i.test(f.value)) return null
+  const mir = mirrored(f)
+  return PICO_W_KEEP.map(([x, y]) => { const q = toBoard(f, { x, y }, mir); return { x: r3(q.x), y: r3(q.y) } })
+}
 /**
  * Antennenfeld eines Funkmoduls in Platinenkoordinaten (Viereck), oder null. Lokal: Fab-Körper von der Antennenseite
  * (oben, −y) bis zur Trennlinie Antenne/Abschirmung (waagrechte Fab-Linie über fast die ganze Breite, außerhalb der Pads);
@@ -178,11 +200,11 @@ interface Variant {
   moves: Vec2[]
   mouth?: Side
 }
-interface Group { id: string; refs: string[]; fis: number[]; anchor: number; edge: boolean; antenna: boolean; rank: number; vars: Variant[]; nets: number[]; area: number }
+interface Group { id: string; refs: string[]; fis: number[]; anchor: number; edge: boolean; antenna: boolean; rank: number; vars: Variant[]; nets: number[]; area: number; /** nur an diese Kante (zusammengefasstes Leistungsteil) */ side?: Side }
 interface Pl { g: number; v: number; x: number; y: number; side?: Side }
 
 /** Gruppe starr um ihre Mitte drehen; Pads, Platzbedarf und Steckseite aus der gedrehten Geometrie. */
-function makeVariant(board: Board, fis: number[], deg: number, anchor: number, c: Vec2): Variant {
+function makeVariant(board: Board, fis: number[], deg: number, anchor: number, c: Vec2, reserve: Box[] = []): Variant {
   let mb: Board = { ...board, footprints: fis.map(i => board.footprints[i]), models3d: undefined }
   const moves0: Vec2[] = []
   fis.forEach((_, k) => {
@@ -192,7 +214,17 @@ function makeVariant(board: Board, fis: number[], deg: number, anchor: number, c
     mb = moveFootprint(mb, k, d); moves0.push(d)
   })
   const mouth = anchor >= 0 ? mouthOf(mb.footprints[anchor]) : undefined
-  const abs = mb.footprints.map((f, k) => placeBox(f, k === anchor ? mouth : undefined))
+  // in einem zusammengefassten Teil (reserve) zeigen alle Steckverbinder zur selben Kante: jeder nur bis zum Körper
+  const abs = mb.footprints.map((f, k) => placeBox(f, k === anchor || (reserve.length && isConnector(f) && mouthOf(f) === mouth) ? mouth : undefined))
+  // frei zu haltende Rechtecke drehen mit, ragen aber nie über die Bauteile hinaus (die Kante bestimmen die Klemmen)
+  if (reserve.length) {
+    const hull: Box = [Math.min(...abs.map(b => b[0])), Math.min(...abs.map(b => b[1])), Math.max(...abs.map(b => b[2])), Math.max(...abs.map(b => b[3]))]
+    for (const r of reserve) {
+      const p = rotate({ x: r[0] - c.x, y: r[1] - c.y }, deg), q = rotate({ x: r[2] - c.x, y: r[3] - c.y }, deg)
+      const bx: Box = [Math.max(hull[0], c.x + Math.min(p.x, q.x)), Math.max(hull[1], c.y + Math.min(p.y, q.y)), Math.min(hull[2], c.x + Math.max(p.x, q.x)), Math.min(hull[3], c.y + Math.max(p.y, q.y))]
+      if (bx[2] > bx[0] && bx[3] > bx[1]) abs.push(bx)
+    }
+  }
   let ux = Math.min(...abs.map(b => b[0])), uy = Math.min(...abs.map(b => b[1]))
   // Ursprung so wählen, dass das erste Bauteil auf dem Raster landet
   const a0 = mb.footprints[0].at
@@ -234,9 +266,20 @@ export function autoPlace(board: Board, o: PlaceOptions = {}): PlaceResult {
 
   // ── Gruppen und ihre Lagen (Drehungen) ──
   const groups: Group[] = []
-  for (const [id, refs] of placeGroups(board)) {
+  // zusammengefasste Gruppen (join): die erste genannte Gruppe gibt Kennung und Platz in der Reihenfolge
+  const raw = placeGroups(board), joined = new Map<string, PlaceJoin>(), list: [string, string[]][] = []
+  for (const j of o.join ?? []) {
+    const ids = j.groups.filter(id => raw.has(id))
+    if (ids.length < 2) continue
+    joined.set(ids[0], j)
+    raw.set(ids[0], ids.flatMap(id => raw.get(id)!))
+    for (const id of ids.slice(1)) raw.delete(id)
+  }
+  for (const e of raw) list.push(e)
+  for (const [id, refs] of list) {
     const fis = refs.flatMap(r => byRef.get(r) ?? [])
     if (!fis.length) continue
+    const join = joined.get(id)
     const fps = fis.map(i => board.footprints[i])
     let anchor = fps.findIndex(isAntenna)
     const antenna = anchor >= 0
@@ -245,13 +288,13 @@ export function autoPlace(board: Board, o: PlaceOptions = {}): PlaceResult {
     const bx = fps.map(footprintBox)
     const c = { x: (Math.min(...bx.map(b => b[0])) + Math.max(...bx.map(b => b[2]))) / 2, y: (Math.min(...bx.map(b => b[1])) + Math.max(...bx.map(b => b[3]))) / 2 }
     // innen höchstens 90° (die Anordnung des Bausteins bleibt erkennbar); an der Kante alle vier, damit die Steckseite nach außen zeigt
-    const vars = (edge ? [0, 90, 180, 270] : [0, 90]).map(d => makeVariant(board, fis, d, anchor, c))
+    const vars = (edge ? [0, 90, 180, 270] : [0, 90]).map(d => makeVariant(board, fis, d, anchor, c, join?.reserve))
     const nets = [...new Set(vars[0].pads.map(p => p.net))]
     const block = id.includes(':') ? id.slice(0, id.indexOf(':')) : ''
     let rank = RANK[block] ?? 5
     if (!(block in RANK) && edge && !antenna && nets.some(n => POWER_IN.test(board.nets[n] ?? ''))) rank = 0
     const u = vars[0].u
-    groups.push({ id, refs, fis, anchor, edge, antenna, rank, vars, nets, area: (u[2] - u[0]) * (u[3] - u[1]) })
+    groups.push({ id, refs, fis, anchor, edge, antenna, rank, vars, nets, area: (u[2] - u[0]) * (u[3] - u[1]), ...(join?.side && edge ? { side: join.side } : {}) })
   }
   if (!groups.length) return { board, w: bb0.maxX - bb0.minX, h: bb0.maxY - bb0.minY, groups: [], outside: [] }
   const hasAntenna = groups.some(g => g.antenna)
@@ -366,13 +409,13 @@ export function autoPlace(board: Board, o: PlaceOptions = {}): PlaceResult {
     if (!pls.length) {
       let v = 0
       if (g.antenna) v = Math.max(0, g.vars.findIndex(x => x.mouth === 'top'))
-      else if (g.edge) { const k = g.vars.findIndex(x => x.mouth === 'left'); v = k >= 0 ? k : g.vars.findIndex(x => x.u[3] - x.u[1] >= x.u[2] - x.u[0] - 1e-6) }
-      push({ g: gi, v: Math.max(0, v), x: 0, y: 0, ...(g.edge ? { side: g.antenna ? 'top' : 'left' } : {}) })
+      else if (g.edge) { const k = g.vars.findIndex(x => x.mouth === (g.side ?? 'left')); v = k >= 0 ? k : g.vars.findIndex(x => x.u[3] - x.u[1] >= x.u[2] - x.u[0] - 1e-6) }
+      push({ g: gi, v: Math.max(0, v), x: 0, y: 0, ...(g.edge ? { side: g.antenna ? 'top' : g.side ?? 'left' } : {}) })
     } else {
       const R = rectOf(pls), boxes = pls.flatMap(absBoxes), tg = target(pls, g)
       if (g.edge) {
         // Kantenteil: Steckseite nach außen, an die heutige Kante, entlang der Kante an Nachbarn oder Ziel ausgerichtet
-        const sides: Side[] = g.antenna ? ['top'] : hasAntenna ? ['left', 'right', 'bottom'] : SIDES
+        const sides: Side[] = g.antenna ? ['top'] : g.side && !(hasAntenna && g.side === 'top') ? [g.side] : hasAntenna ? ['left', 'right', 'bottom'] : SIDES
         for (const s of sides) {
           const withMouth = g.vars.some(v => v.mouth)
           for (let vi = 0; vi < g.vars.length; vi++) {
@@ -491,7 +534,7 @@ export function autoPlace(board: Board, o: PlaceOptions = {}): PlaceResult {
     return p.side === 'left' || p.side === 'right' ? { ...q, x: q.x + d } : { ...q, y: q.y + d }
   })
   // alte Sperrbereiche dieser Funktion (Antennenfeld an der bisherigen Lage) erkennen, bevor die Module wandern
-  const oldKeep = groups.filter(g => g.antenna).map(g => antennaArea(board.footprints[g.fis[g.anchor]])).filter((a): a is Vec2[] => !!a)
+  const oldKeep = [...groups.filter(g => g.antenna).map(g => antennaArea(board.footprints[g.fis[g.anchor]])), ...board.footprints.map(picoAntennaArea)].filter((a): a is Vec2[] => !!a)
   let b = board
   for (const p of pls) {
     const g = groups[p.g], v = g.vars[p.v]
@@ -523,7 +566,7 @@ export function autoPlace(board: Board, o: PlaceOptions = {}): PlaceResult {
   }
   // Sperrbereich unter der Antenne auf allen Kupferlagen (keine Fläche, keine Bahnen/Vias – Datenblatt Espressif)
   const same = (a: Vec2[], c: Vec2[]) => a.length === c.length && a.every((p, k) => Math.abs(p.x - c[k].x) < 1e-3 && Math.abs(p.y - c[k].y) < 1e-3)
-  const keep = groups.filter(g => g.antenna).map(g => antennaArea(b.footprints[g.fis[g.anchor]])).filter((a): a is Vec2[] => !!a)
+  const keep = [...groups.filter(g => g.antenna).map(g => antennaArea(b.footprints[g.fis[g.anchor]])), ...b.footprints.map(picoAntennaArea)].filter((a): a is Vec2[] => !!a)
   if (keep.length || oldKeep.length) {
     const rest = (b.pourCutouts ?? []).filter(c => !(c.keepout && c.layer === '*' && !c.sketch && oldKeep.some(k => same(k, c.poly))))
     const cut = [...rest, ...keep.map(poly => ({ layer: '*', poly, keepout: true }))]
@@ -535,6 +578,7 @@ export function autoPlace(board: Board, o: PlaceOptions = {}): PlaceResult {
   for (const p of pls) {
     const g = groups[p.g], v = g.vars[p.v]
     v.boxes.forEach((bx, k) => {
+      if (k >= g.fis.length) return   // frei gehaltenes Rechteck eines zusammengefassten Teils, kein Bauteil
       if (!boxInOutline([bx[0] + p.x, bx[1] + p.y, bx[2] + p.x, bx[3] + p.y], b.outline)) outside.push(board.footprints[g.fis[k]].ref)
     })
   }

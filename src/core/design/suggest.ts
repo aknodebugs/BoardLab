@@ -3,10 +3,11 @@
 // passt zu welcher Art Gerät); ein Sprachmodell darf aus denselben Kandidaten weitere empfehlen und Ideen nennen, aber
 // keine Bausteine erfinden. Die Kosten kommen aus dem Unterschied der beiden Pläne (mit und ohne Ergänzung) und den
 // JLC-Preisen der Bibliothek – also aus genau den Bauteilen, die gebaut würden.
-import { fpArea, planDesign } from './plan'
+import { fpArea, planDesign, vsenseDesign } from './plan'
 import { preampGain, PTC_MARGIN, PTC_MAX, signalSensitivity } from './extras'
 import { applyAnswer, EXTRAS, type Extra, type Requirements } from './requirements'
 import { reviseRequirements } from './revise'
+import { controllerShort, isAvailable } from './controllers'
 import { JLC_PART_PRICES } from './prices.gen'
 import { JLC_PRICES } from '../export/price'
 
@@ -615,13 +616,13 @@ function protectCard(ptc?: boolean): { title: string; value: string } {
 
 /** Alle Ergänzungen, die zu diesen Anforderungen überhaupt passen (baubar oder als Hinweis). */
 function candidates(req: Requirements): Cand[] {
-  const mcu = req.mcu === 'esp32s3', f = new Set(req.features), dc = req.power.source === 'dc'
+  const mcu = isAvailable(req.mcu), f = new Set(req.features), dc = req.power.source === 'dc'
   const c: Cand[] = []
   // ob eine PTC passt, hängt am Eingangsstrom – build() setzt die Karte nach dem Plan (protectCard)
   if (dc) c.push({ id: 'protect', kind: 'extra', ...protectCard(), group: 'Schutz', apply: withExtra('protect'),
     skip: 'Wenn ein abgesichertes Labornetzteil direkt daneben steht und die Leitungen kurz sind.' })
   if (mcu) c.push({ id: 'vsense', kind: 'extra', title: req.power.source === 'battery' ? 'Akkustand messen (Spannungsteiler am ADC)' : 'Versorgungsspannung messen (Spannungsteiler am ADC)', group: 'Messen', apply: withExtra('vsense'),
-    value: req.power.source === 'battery' ? 'Die Firmware kennt den Ladezustand, kann warnen und rechtzeitig schlafen gehen – bevor die Zelle tiefentladen wird oder der ESP32 im Brownout hängt.' : 'Unterspannung, ein schwaches Netzteil oder Einbrüche beim Schalten erkennen und melden (z. B. in der App) – hilft enorm bei der Fehlersuche im Feld.',
+    value: (req.power.source === 'battery' ? 'Die Firmware kennt den Ladezustand, kann warnen und rechtzeitig schlafen gehen – bevor die Zelle tiefentladen wird oder der ESP32 im Brownout hängt.' : 'Unterspannung, ein schwaches Netzteil oder Einbrüche beim Schalten erkennen und melden (z. B. in der App) – hilft enorm bei der Fehlersuche im Feld.') + ' ' + vsenseDesign(req).text,
     skip: 'Wenn die Versorgung fest und zuverlässig ist und niemand die Spannung sehen will.' })
   if (req.rails.includes(3.3) || mcu) c.push({ id: 'pwrled', kind: 'extra', title: 'Betriebs-LED an 3,3 V', group: 'Bedienung', apply: withExtra('pwrled'),
     value: 'Auf einen Blick sehen, ob Spannung anliegt – bei der Inbetriebnahme und der Fehlersuche vor Ort.',
@@ -919,7 +920,7 @@ export function suggestPrompt(text: string, req: Requirements): { prompt: string
       'ideas: höchstens 3 weitere kurze Ideen (je ein Satz), die nicht in der Liste stehen und für dieses Gerät wichtig wären (z. B. Gehäuse, Normen, Sensoren) – keine erfundenen Bauteilnummern.',
       '',
       `Auftrag: ${text}`,
-      `Erkannt: Versorgung ${req.power.source} ${req.power.vMin}–${req.power.vMax} V, ${req.mcu === 'esp32s3' ? 'ESP32-S3' : 'ohne Mikrocontroller'}, Funktionen: ${req.features.join(', ') || 'keine'}${req.extras?.length ? ', Ergänzungen: ' + req.extras.join(', ') : ''}`,
+      `Erkannt: Versorgung ${req.power.source} ${req.power.vMin}–${req.power.vMax} V, ${req.mcu === 'none' ? 'ohne Mikrocontroller' : controllerShort(req.mcu)}, Funktionen: ${req.features.join(', ') || 'keine'}${req.extras?.length ? ', Ergänzungen: ' + req.extras.join(', ') : ''}`,
       '',
       'Liste:',
       ...lines,

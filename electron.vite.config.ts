@@ -9,7 +9,12 @@ const alias = { '@core': resolve(__dirname, 'src/core') }
 export default defineConfig({
   // Der Installer liefert kein node_modules mit: alles, was der Hauptprozess braucht (MCP-Server des Assistenten
   // samt Platinen-Kern mit cfb, fflate, clipper-lib …), wird eingebunden – nur Electron selbst bleibt außen.
-  main: { plugins: [externalizeDepsPlugin({ exclude: Object.keys(pkg.dependencies ?? {}) })], resolve: { alias } },
+  // Zwei Einstiegspunkte: index (Hauptprozess) und liveWorker (Arbeits-Thread des Assistenten, src/main/liveHost.ts
+  // startet ihn als out/main/liveWorker.js) – die schwere Rechnung der Werkzeuge blockiert so das Fenster nicht.
+  main: {
+    plugins: [externalizeDepsPlugin({ exclude: Object.keys(pkg.dependencies ?? {}) })], resolve: { alias },
+    build: { lib: { entry: { index: resolve(__dirname, 'src/main/index.ts'), liveWorker: resolve(__dirname, 'src/main/liveWorker.ts') } } }
+  },
   preload: {
     plugins: [externalizeDepsPlugin()],
     build: { rollupOptions: { output: { format: 'cjs', entryFileNames: '[name].cjs' } } }

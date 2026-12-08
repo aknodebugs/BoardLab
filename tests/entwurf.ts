@@ -8,7 +8,7 @@ import { Session } from '../src/mcp/session'
 import { sessionRunner } from '../src/assistant/tune'
 import { approvesPlan, changedFields, confirmsOnly, designArgs, docTracker, finalMessage, isChosen, mergeRequirements, modelOnlyFeatures, projectChanged, projectKey, projectOfLive, REPLACING_TOOLS, replacesProject, replyParts, report, runEntwurf, withoutDependents, withRequires, type ChooseSpec, type EntwurfOptions, type EntwurfProgress } from '../src/assistant/entwurf'
 import { claudeJsonPrompt, parseJsonLoose } from '../src/assistant/entwurfModel'
-import { coerceRequirements, parseRequirements, type Requirements } from '../src/core/design/requirements'
+import { coerceRequirements, LOAD_SWITCH, parseRequirements, type Requirements } from '../src/core/design/requirements'
 import { applySuggestions, costOf, type Suggestion } from '../src/core/design/suggest'
 import { REVISE_SCHEMA, revisePrompt, reviseRequirements } from '../src/core/design/revise'
 import type { ToolRunner } from '../src/assistant/local'
@@ -293,7 +293,8 @@ const usdIn = (t: string) => { const m = /\+(\d+),(\d\d) \$ je Platine/.exec(t);
   // blockierter Plan: „ohne Display" entfernt den Eintrag, der Plan ist baubar und wird erst nach Freigabe gebaut
   const disp = 'ESP32 mit OLED-Display und 2 LEDs, USB-C'
   const g1 = await runFast(disp, at(/weitermachen/, 'Anforderung ändern …', { 'Was soll anders': 'ohne Display' }))
-  ok(g1.p.state === 'fertig' && !g1.p.req?.missing?.length && !!g1.plans[0]?.blocking?.length && !g1.plans.at(-1)?.blocking?.length && g1.asked.some(q => /So bauen/.test(q)) && g1.calls.includes('build_design'), `blockiert, „ohne Display": nicht mehr blockiert, nach Freigabe gebaut (${g1.p.state}: ${g1.asked.map(q => q.slice(0, 20)).join(' | ')})`)
+  // die Sperre kommt jetzt vor dem Mitdenken auf den Tisch (aus der Prüfung der Anforderungen) – geplant wird erst danach
+  ok(g1.p.state === 'fertig' && !g1.p.req?.missing?.length && g1.asked.findIndex(q => /weitermachen/.test(q)) < g1.asked.findIndex(q => /mitgedacht/.test(q)) && !g1.plans.at(-1)?.blocking?.length && g1.asked.some(q => /So bauen/.test(q)) && g1.calls.includes('build_design'), `blockiert, „ohne Display": nicht mehr blockiert, nach Freigabe gebaut (${g1.p.state}: ${g1.asked.map(q => q.slice(0, 20)).join(' | ')})`)
   const g2 = await runFast(disp, at(/weitermachen/, 'ohne Display'))
   ok(g2.p.state === 'fertig' && g2.calls.includes('build_design'), 'blockiert, freie Antwort „ohne Display" direkt: gebaut')
   // der zurückgenommene Wunsch ist kein offener Punkt: volle Abdeckung, „Bestellfertig"
@@ -724,6 +725,63 @@ if (lauf1) {
   const txt = report(parseRequirements('USB-C LED').req, { blocks: [{ id: 'usbc', title: 'USB-C', why: 'a|b' }], gpio: [], decisions: ['**X**'], board: { w: 30, h: 20, layers: 2 }, warnings: [] },
     { score: 50, grade: 'fast fertig', gates: [{ ok: true, title: 'g', detail: 'd' }], parts: [{ part: 'p', points: 5, max: 10, detail: 'x|y' }], hints: [], facts: {} }, [{ n: 0, what: 'erster', score: 50, open: 0, kept: true }])
   ok(/\| USB-C \| a\/b \|/.test(txt) && !/x\|y/.test(txt), 'Bericht: Tabellen ohne kaputte Spalten')
+}
+
+{
+  // Rückmeldung des Nutzers (Dimmer mit ESP8266, 4 × 6 A, gemeinsame Masse): Der Controller ist wählbar, die eigene Antwort
+  // wird gelesen (und ehrlich abgelehnt, wenn sie nicht baubar ist), Sperren kommen VOR dem Mitdenken, und „bestellfertig"
+  // steht nicht allein da, wenn der Auftrag nur teilweise umgesetzt ist.
+  const { gradeLine, describe } = await import('../src/assistant/entwurf')
+  // Seit Arbeitspaket C ist der High-Side-Schalter baubar; der Ablauf „nicht baubar → Rückfrage → Ersatz" wird hier mit
+  // ausgeschaltetem Baustein geprüft (LOAD_SWITCH.high), der echte Dimmer-Lauf mit High-Side steht am Ende des Blocks.
+  LOAD_SWITCH.high = false
+  // Seit es den ESP8266 als Baustein gibt (Arbeitspaket B), läuft der Ablauf „Controller nicht baubar" mit dem STM32;
+  // der Auftrag des Nutzers mit dem ESP8266 (T8) wird darunter mit dem gewünschten Controller gebaut.
+  const T8 = 'pwm dimmer per esp8266, 4 unabhängige kanäle, max 6A pro strang. eine gemeinsame masse, 12V dc'
+  const T = T8.replace('esp8266', 'stm32')
+  let mcuAsks = 0
+  const r = await runFast(T, (q, o, c) => c ? 'Ohne Ergänzungen'
+    : /Für den gewünschten Mikrocontroller/.test(q) ? (mcuAsks++ ? 'ESP32-S3 stattdessen' : 'STM32')
+    : /Soll ich stattdessen Minus schalten/.test(q) ? 'Ja, Minus schalten (Low-Side)'
+    : /schafft der Lastschalter/.test(q) ? 'bis 3 A'
+    : /So bauen/.test(q) ? 'So bauen' : o[0])
+  const at = (re: RegExp) => r.asked.findIndex(q => re.test(q)), think = at(/mitgedacht/)
+  ok(r.p.state === 'fertig' && r.p.req?.mcu === 'esp32s3' && r.p.req?.mcuWish === 'stm32' && r.p.req?.switchSide === 'low' && r.p.req?.loadCurrent === 3 && r.p.req?.counts.load === 4 && r.p.req?.pwm === true,
+    `Dimmer-Auftrag: nach den Entscheidungen gebaut (${r.p.state}; ${r.p.req ? describe(r.p.req) : '–'}; ${r.p.message ?? ''})`)
+  ok(mcuAsks === 2 && r.p.log.some(l => l.kind === 'warnung' && /STM32 gibt es im Baukasten noch nicht.*Ich frage noch einmal/.test(l.text)), 'eigene Antwort „STM32": gelesen, ehrlich abgelehnt und noch einmal gefragt – nicht still der ESP32-S3')
+  ok(r.asked.some(q => /Für den gewünschten Mikrocontroller STM32/.test(q)) && !r.asked.some(q => /Wie viel Strom zieht eine Last/.test(q)), 'Controller-Frage nennt den gewünschten STM32; die Stromfrage „bis 3 A" kommt nicht (6 A stehen im Auftrag)')
+  ok(think > 0 && r.asked.length === 6 && at(/Für den gewünschten Mikrocontroller/) < think && at(/Soll ich stattdessen Minus schalten/) < think && at(/schafft der Lastschalter/) < think && !r.plans.some(x => x.blocking?.length),
+    `alle Sperren vor dem Mitdenken entschieden, kein blockierter Plan (${r.asked.map(q => q.slice(0, 18)).join(' | ')})`)
+  const bew = r.p.phases.find(x => x.id === 'bewerten')?.detail ?? ''
+  ok(/^90 Punkte – Layout bestellfertig, Auftrag teilweise \(\d von \d\)$/.test(bew) && /^Layout bestellfertig, Auftrag nur teilweise/.test(r.p.message ?? '') && r.p.coverage?.complete === false, `Phase „Bewerten" ehrlich: ${bew}`)
+  ok(gradeLine({ score: 87, grade: 'bestellfertig' }, { complete: true, covered: 4, total: 4 }) === '87 Punkte – bestellfertig' && gradeLine({ score: 87, grade: 'bestellfertig' }) === '87 Punkte – bestellfertig'
+    && gradeLine({ score: 87, grade: 'bestellfertig' }, { complete: false, covered: 3, total: 4 }) === '87 Punkte – Layout bestellfertig, Auftrag teilweise (3 von 4)', 'gradeLine: „bestellfertig" allein nur bei ganz abgedecktem Auftrag')
+  ok(/Mikrocontroller STM32 \(fehlt im Baukasten, ersetzt durch ESP32-S3\)/.test(r.reports[0] ?? '') && /6 A je Lastausgang/.test(r.reports[0] ?? ''), 'Bericht nennt die ersetzten Wünsche unter Auftragserfüllung')
+  // der Auftrag des Nutzers: Der ESP8266 wird gebaut, keine Controller-Frage, kein Ersatz
+  const r8 = await runFast(T8, (q, o, c) => c ? 'Ohne Ergänzungen'
+    : /Soll ich stattdessen Minus schalten/.test(q) ? 'Ja, Minus schalten (Low-Side)'
+    : /schafft der Lastschalter/.test(q) ? 'bis 3 A'
+    : /So bauen/.test(q) ? 'So bauen' : o[0])
+  ok(r8.p.state === 'fertig' && r8.p.req?.mcu === 'esp8266' && !r8.p.req?.mcuWish && r8.p.req?.counts.load === 4 && !r8.asked.some(q => /Für den gewünschten Mikrocontroller/.test(q)) && !/ersetzt durch/.test(r8.reports[0] ?? '') && /Layout bestellfertig/.test(r8.p.message ?? ''),
+    `Dimmer mit dem gewünschten ESP8266 gebaut, ohne Controller-Frage (${r8.p.state}; ${r8.p.req ? describe(r8.p.req) : '–'}; ${r8.p.message ?? ''})`)
+  // Abbrechen an der Sperre vor dem Mitdenken: nichts gebaut, Nachtrag möglich
+  const ab = await runFast(T, (q, o) => /Für den gewünschten Mikrocontroller/.test(q) ? 'Ohne Mikrocontroller' : /Soll ich stattdessen|schafft der Lastschalter|weitermachen/.test(q) ? 'Abbrechen' : o[0])
+  ok(ab.p.state === 'abgebrochen' && ab.p.revisable === true && !ab.calls.includes('build_design') && !ab.asked.some(q => /mitgedacht/.test(q)), 'Abbrechen an einer Sperre: vor dem Mitdenken beendet, Nachtrag möglich')
+  // unverständliche Antwort auf eine Pflichtfrage: einmal nachgefragt, dann gilt die verständliche
+  let pw = 0
+  const un = await runFast('ESP32 mit 2 LEDs', (q, o, c) => c ? 'Ohne Ergänzungen' : /Wie wird die Platine versorgt/.test(q) ? (pw++ ? 'Netzteil 12 V' : 'keine Ahnung') : /So bauen/.test(q) ? 'So bauen' : o[0])
+  ok(un.p.state === 'fertig' && pw === 2 && un.p.req?.power.source === 'dc' && un.p.log.some(l => l.kind === 'warnung' && /keine Ahnung.*Ich frage noch einmal/.test(l.text)), 'unverständliche Antwort auf „Wie wird die Platine versorgt?": gesagt und noch einmal gefragt')
+  // Arbeitspaket C: Mit dem High-Side-Baustein wird der Auftrag des Nutzers so gebaut, wie er dasteht – ESP8266, Plus
+  // geschaltet, 6 A je Ausgang, ohne Rückfrage zu Schaltseite oder Strom; der Bericht erklärt Versorgung und Verlustleistung.
+  LOAD_SWITCH.high = true
+  const rh = await runFast(T8, (q, o, c) => c ? 'Ohne Ergänzungen' : /So bauen/.test(q) ? 'So bauen' : o[0])
+  const rep = rh.reports[0] ?? ''
+  ok(rh.p.state === 'fertig' && rh.p.req?.mcu === 'esp8266' && rh.p.req?.switchSide === 'high' && rh.p.req?.loadCurrent === 6 && rh.p.req?.counts.load === 4 && rh.p.coverage?.complete === true
+    && !rh.asked.some(q => /Minus schalten|schafft der|Wie viel Strom/.test(q)) && rh.plans.some(x => x.blocks.filter(b => b.id === 'highside').length === 4),
+    `Dimmer mit High-Side gebaut wie bestellt, ohne Rückfrage zu Schaltseite/Strom (${rh.p.state}; ${rh.p.req ? describe(rh.p.req) : '–'}; ${rh.p.message ?? ''})`)
+  ok(/## Versorgung: woher die Spannungen kommen/.test(rep) && /- Quelle – Schraubklemme: 10,8–13,2 V Gleichspannung/.test(rep) && /  - VIN: 10,8–13,2 V/.test(rep) && /SUD50P04-08/.test(rep) && /0,44 W Leitverlust/.test(rep) && /Große Ströme: VIN_RAW bis 24,5 A/.test(rep),
+    'Bericht: Versorgungsbaum, MOSFET mit gerechneter Verlustleistung und der ehrliche Hinweis auf die Kupferflächen für 24,5 A')
+  ok(!!rh.p.plan?.supply?.length, 'Versorgungsbaum steht im Fortschritt (Anzeige im Entwurfsdialog)')
 }
 
 console.log(fails ? `\n${fails} FEHLER` : '\nEntwurf: alles in Ordnung')

@@ -7,7 +7,7 @@ import { AutoRouter } from './routePanel'
 import { refillZones } from '@core/edit/pour'
 import { refPrefixFor, type LibFootprint } from '@core/library/kicadLib'
 import { cornerInfo } from '@core/edit/fillet'
-import { addCutout, addPour, flipFootprint, insertOutlinePoint, moveItems, moveOutlinePoint, newPour, outlineAt, picksInRect, pourAt, removeOutlinePoint, removePour, setOutline, addNet, nextRef, placeFootprint, setPadNet, addTracks, addVia, corner45, pickAt, removeItems, rotateFootprint, samePick, snapAt, trackPath, trackRun, usualVia, usualWidth, adoptNet, freeNetName, type Pick } from '@core/edit/edit'
+import { addCutout, addPour, flipFootprint, insertOutlinePoint, moveItems, moveOutlinePoint, newPour, outlineAt, picksInRect, pourAt, removeOutlinePoint, removePour, setOutline, addNet, nextRef, placeFootprint, setPadNet, addTracks, addVia, corner45, removeItems, rotateFootprint, samePick, snapAt, trackPath, trackRun, usualVia, usualWidth, adoptNet, freeNetName, type Pick } from '@core/edit/edit'
 import { bundleRoutes, meanderTrack, routesToTracks, type BundleStart, type MeanderOptions } from '@core/edit/routeTools'
 import { colorsOnly, netRules, rulesOf } from '@core/rules'
 import { netIndexByName, netOnly } from '@core/edit/netOverview'
@@ -33,6 +33,7 @@ import { drawLayout } from './layout/draw'
 import { routeTools, type RoutePath, type ViaPlan } from './layout/routing'
 import { useRouteJob } from './layout/useRouteJob'
 import { useFlash } from './layout/useFlash'
+import { pickHit } from './layout/pick'
 import { viewFit } from './layout/viewFit'
 import { toolHint } from './layout/hints'
 import { r3 } from './layout/fields'
@@ -48,6 +49,13 @@ import { PourPanel } from './layout/panels/pours'
 export { layerColor }
 
 /** Layout-Editor: 2D-Ansicht der Platine mit Auswahl, Verschieben, Leiterbahnen und Vias. */
+/**
+ * Schon verarbeitete Hinweise von außen. Der Editor wird bei jedem Wechsel auf „Layout“ neu aufgebaut, die Hinweise
+ * (zuletzt gewähltes Bauteil, zuletzt gezeigte Fundstelle) bleiben in der Anwendung aber stehen – ohne dieses Gedächtnis
+ * würde bei jedem Öffnen wieder dasselbe Bauteil gewählt, herangeholt und aufleuchten.
+ */
+const seen = { probe: '', self: '', spot: 0 }
+
 export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, onSave, onSaveAs, savePath, onNotice, placing, onPlaced, openLibrary, probe, onProbe, goSchematic, netFocus, onNetFocus, goView, openCalc, spot }: {
   /** „Speichern unter …" (Knopf nur, wenn gesetzt) und die Datei, in die „Projekt speichern" schreibt (für den Tooltip) */
   onSaveAs?: () => void; savePath?: string | null
@@ -88,6 +96,8 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   const [width, setWidth] = useState(0)
   const [viaSize, setViaSize] = useState(() => usualVia(board))
   const [sel, setSel] = useState<Pick[]>([])
+  /** Die nächste Auswahl leuchtet nicht auf (aus dem Schaltplan mitgebracht) */
+  const quiet = useRef(false)
   const [route, setRoute] = useState<Route | null>(null)
   /** Paralleles Verlegen: gesammelte Startpunkte und der Weg der Bündelmitte */
   const [bundle, setBundle] = useState<Bundle | null>(null)
@@ -157,15 +167,23 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   const geo = useMemo(() => buildGeo(board, netCols), [board, netCols])
   const hiGeo = useMemo(() => hi > 0 ? buildGeo(netOnly(board, hi), netCols) : null, [board, hi, netCols])
   useEffect(() => {
-    if (!probe) return
-    const i = board.footprints.findIndex(f => f.ref === probe)
+    if (!probe || probe === seen.probe) return
+    seen.probe = probe
+    // probe = „Bezeichner␀Zähler" (App.tsx); die eigene Auswahl (unten gemeldet) kommt hier zurück und wird übergangen
+    const ref = probe.split('\u0000')[0]
+    if (ref === seen.self) { seen.self = ''; return }
+    seen.self = ''
+    const i = board.footprints.findIndex(f => f.ref === ref)
     if (i < 0 || (sel.length === 1 && sel[0].k === 'fp' && sel[0].i === i)) return
+    // Aus dem Schaltplan mitgebrachte Auswahl: wählen und zeigen, aber nicht aufleuchten
+    quiet.current = true
     setSel([{ k: 'fp', i }]); setTool('select'); const f = board.footprints[i]
     const t = setTimeout(() => { view.current = { ...view.current, x: f.at.x, y: f.at.y, s: Math.max(view.current.s, 14) }; requestDraw() }, 30)
     return () => clearTimeout(t)
   }, [probe]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!spot) return
+    if (!spot || spot.n === seen.spot) return
+    seen.spot = spot.n
     const i = spot.ref ? board.footprints.findIndex(f => f.ref === spot.ref) : -1
     if (i >= 0) { setSel([{ k: 'fp', i }]); setTool('select') }
     const p = spot.at ?? (i >= 0 ? board.footprints[i].at : null)
@@ -538,7 +556,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
       else ptr.current = { ...base, mode: 'pan' }
       return
     }
-    const pk = pickAt(board, p, 4 / view.current.s, visible, active)
+    const pk = pickHit(board, p, 4 / view.current.s, visible, active)
     if (!pk) { ptr.current = { ...base, mode: 'box', empty: true }; return }
     setSelPour(-1)
     if (!e.shiftKey) labs.clear()
@@ -588,7 +606,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
     if (tool === 'outline' && !fillet.on) { const p = toWorld(e), o = outlineAt(board, p, 6 / view.current.s); if (o?.edge) commit(insertOutlinePoint(board, o.i, snapG(p))); return }
     if (tool !== 'select') return
     if (labs.dbl(toWorld(e))) return
-    const pk = pickAt(board, toWorld(e), 4 / view.current.s, visible, active)
+    const pk = pickHit(board, toWorld(e), 4 / view.current.s, visible, active)
     if (pk?.k === 'track') setSel(trackRun(board, pk.i).map(i => ({ k: 'track' as const, i })))
   }
 
@@ -604,12 +622,13 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   const selKey = picks.map(p => p.k + p.i).join(',')
   useEffect(() => {
     if (!picks.length || picks.length > 400) return
+    if (quiet.current) { quiet.current = false; return }
     flash({ tracks: picks.filter(p => p.k === 'track').map(p => p.i), vias: picks.filter(p => p.k === 'via').map(p => p.i), fps: picks.filter(p => p.k === 'fp').map(p => p.i) })
   }, [selKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const labKey = labs.sel.map(l => JSON.stringify(l)).join(',')
   useEffect(() => { if (labs.sel.length) flash({ boxes: labs.sel.map(l => labelBox(board, l)).filter((b): b is NonNullable<typeof b> => !!b) }) }, [labKey]) // eslint-disable-line react-hooks/exhaustive-deps
   // Auswahl eines einzelnen Bauteils merken, damit der Schaltplan es beim Wechsel zeigt
-  useEffect(() => { if (fp?.ref) onProbe?.(fp.ref) }, [fp?.ref]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (fp?.ref) { seen.self = fp.ref; onProbe?.(fp.ref) } }, [fp?.ref]) // eslint-disable-line react-hooks/exhaustive-deps
   const netName = (n: number) => board.nets[n] || (n ? `Netz ${n}` : 'kein Netz')
   const netOptions = useMemo(() => board.nets.map((n, i) => ({ n: n || `Netz ${i}`, i })).filter(x => x.i > 0).sort((a, b) => a.n.localeCompare(b.n, undefined, { numeric: true })).map(x => <option key={x.i} value={x.i}>{x.n}</option>), [board.nets])
   const tps = useTestpoints({ board, onChange, apply: b => b.pours?.length ? refill(b) : onChange(b), setMsg, focus, select: i => { setSel([{ k: 'fp', i }]); setTool('select') },

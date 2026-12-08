@@ -1,7 +1,7 @@
 // Lokaler Assistent (Ollama, LM Studio, llama.cpp …) – ohne laufenden Server, mit nachgebildeten Antworten:
 //   npx tsx tests/local.ts
 // Echter Probelauf gegen einen lokalen Server: npx tsx tools/local-smoke.ts [modell] ["Auftrag"]
-import { callsInText, isLocalUrl, localServers, parseChoice, probeLocal, runLocalChat, slimSchema, step, thinkFor, wireMessages, type Message, type ToolRunner } from '../src/assistant/local'
+import { callsInText, clipResult, isLocalUrl, localServers, parseChoice, probeLocal, runLocalChat, slimSchema, step, thinkFor, wireMessages, type Message, type ToolRunner } from '../src/assistant/local'
 import type { ChatEvent } from '../src/assistant/claude'
 import { hardwareLine, isIntegrated, recommend, vendorOf, type Hardware } from '../src/assistant/hardware'
 import { pullProgress } from '../src/assistant/ollamaSetup'
@@ -166,6 +166,23 @@ console.log('Modell laden: Fortschritt')
   const p = pullProgress(layers, { digest: 'b', total: 200, completed: 0 })
   ok(p === 0.4, `zwei Schichten 400/800 und 0/200 → 40 % (${p})`)
   ok(pullProgress(layers, { digest: 'b', total: 200, completed: 200 }) === 0.6, 'zweite Schicht fertig → 60 %')
+}
+
+console.log('Werkzeugergebnisse kürzen')
+{
+  // lange Ergebnisse (plan_design, list_blocks) wurden nach 6000 Zeichen abgeschnitten – „next" und halbe Listen fehlten.
+  // Jetzt: wichtige Felder zuerst, erst dann kürzen, und sagen, was fehlt.
+  const big = { requirements: { name: 'x', summary: 'y'.repeat(400) }, blocks: Array.from({ length: 120 }, (_, i) => ({ id: 'b' + i, why: 'weil '.repeat(30) })), decisions: Array.from({ length: 30 }, () => 'd'.repeat(300)), blocking: ['Mikrocontroller ESP8266: fehlt'], open_questions: [{ field: 'mcuAlt', question: 'Womit?', options: ['ESP32-S3 stattdessen'] }], next: 'Den Nutzer fragen.' }
+  const text = JSON.stringify(big, null, 1)
+  const c = clipResult(text, 4000)
+  const o = JSON.parse(c) as Record<string, unknown>
+  ok(text.length > 20000 && c.length <= 4000 && Object.keys(o)[0] === 'blocking' && Array.isArray(o.open_questions) && o.next === 'Den Nutzer fragen.', `gekürzt auf ${c.length} Zeichen: blocking, open_questions und next bleiben und stehen vorn`)
+  ok(typeof o.gekuerzt === 'string' && /blocks/.test(o.gekuerzt as string) && !('blocks' in o), 'was fehlt, ist benannt (kein stiller Schnitt mitten im JSON)')
+  ok(clipResult('kurz') === 'kurz' && clipResult(JSON.stringify({ a: 1 }, null, 1)) === JSON.stringify({ a: 1 }, null, 1), 'kurze Ergebnisse bleiben unverändert')
+  const plain = clipResult('x'.repeat(20000), 5000)
+  ok(plain.length < 5100 && /gekürzt/.test(plain), 'Text ohne JSON: abgeschnitten mit Hinweis')
+  const arr = clipResult(JSON.stringify(Array.from({ length: 500 }, (_, i) => ({ id: i, t: 'abc' })), null, 4), 12000)
+  ok(Array.isArray(JSON.parse(arr)) && JSON.parse(arr).length === 500, 'eingerücktes JSON, das ohne Einrückung passt, bleibt vollständig')
 }
 
 console.log(failed ? `\n${failed} FEHLER` : '\nLokaler Assistent: alles in Ordnung')
