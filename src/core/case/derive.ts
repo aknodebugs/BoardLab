@@ -1,0 +1,273 @@
+// Was das Gehäuse aus der Platine ableitet – rein rechnend, ohne Geometrie-Bibliothek:
+// Bauteilkörper als Quader, Befestigungslöcher, Höhen, Öffnungen für Stecker/LEDs/Taster, Schrauben.
+// Koordinaten („Gehäuse-Lage"): X = Platinen-x, Y = −Platinen-y, Z nach oben, Z = 0 auf der Platinenoberseite –
+// rechtshändig wie STEP und 3MF, gleich der Lage der 3D-Modelle in der Ansicht.
+import type { Board, Footprint, Vec2 } from '../model'
+import { classify, type PkgInfo, type PkgKind } from '../packages'
+import { rotate, add, polyArea, pointInPoly } from '../geom'
+import { DEFAULT_INSERT, INSERTS, INSERT_EXTRA, SCREWS, SCREW_LENGTHS, TAPPING, insertById, type InsertType } from './tables'
+import type { CaseSettings, OpeningOverride } from './types'
+
+export type Thread = 'M2' | 'M2.5' | 'M3'
+
+/** Bauteilkörper als gedrehter Quader in Gehäuse-Lage */
+export interface PartBox {
+  ref: string; kind: PkgKind; label: string; value: string
+  /** Mitte, Drehung (Grad, gegen den Uhrzeigersinn), halbe Länge/Breite */
+  c: Vec2; rot: number; hl: number; hw: number
+  z0: number; z1: number; side: 'top' | 'bottom'
+}
+export interface MountHole {
+  key: string; ref?: string; at: Vec2; drill: number
+  /** größtes Gewinde, dessen Schraube durch das Loch passt (ISO 273 fein) */
+  thread?: Thread
+  on: boolean
+}
+export type OpeningKind = 'side' | 'top'
+export interface Opening {
+  key: string; ref: string; kind: OpeningKind
+  what: 'usb' | 'jack' | 'rj45' | 'card' | 'connector' | 'terminal' | 'terminal-top' | 'header' | 'switch' | 'led'
+  label: string; on: boolean; clearance: number
+  mode?: 'hole' | 'pipe' | 'pass' | 'cap'
+  strain?: boolean
+  /** Seitenöffnung: Mittelpunkt auf der Bauteilachse, Richtung nach außen, Breite (längs der Wand), z-Bereich */
+  c: Vec2; n?: Vec2; t?: Vec2; width?: number; z0: number; z1: number
+  /** Deckelöffnung: Rechteck (gedreht) oder Kreis (d) */
+  hl?: number; hw?: number; rot?: number; d?: number
+  /** Oberkante des Bauteils (Lichtleiter/Tastenkappe beginnen darüber) */
+  partTop: number
+}
+
+export interface Levels {
+  T: number
+  /** Unterkante außen, Bodenoberseite, Trennung, Deckel innen, Deckel außen */
+  z0: number; floorTop: number; split: number; lidInner: number; zTop: number
+  topParts: number; bottomParts: number; tallest?: string
+}
+
+export interface Screw { thread: Thread; length: number; norm: string; count: number; use: string; ok: boolean; note: string }
+
+export interface Derived {
+  boxes: PartBox[]
+  holes: MountHole[]
+  openings: Opening[]
+  levels: Levels
+  /** Platinenumriss in Gehäuse-Lage (außen, gegen den Uhrzeigersinn) */
+  outline: Vec2[]
+  /** Einsatz bzw. Kernloch der Platinendome */
+  mount: { mode: CaseSettings['mount']; insert?: InsertType; hole: number; depth: number; thread: Thread; domeR: number }
+  /** Einsatz der Deckelsäulen */
+  lidInsert: InsertType
+  hot: { ref: string; c: Vec2; power: number }[]
+  warnings: string[]
+}
+
+const de = (v: number) => v.toLocaleString('de-DE', { maximumFractionDigits: 1 })
+const toFrame = (p: Vec2): Vec2 => ({ x: p.x, y: -p.y })
+
+export function partBox(f: Footprint, pk: PkgInfo, T: number): PartBox {
+  const c = add(rotate({ x: pk.cx, y: pk.cy }, f.rot), f.at)
+  const bottom = f.side === 'bottom'
+  return {
+    ref: f.ref, kind: pk.kind, label: pk.label, value: f.value, c: toFrame(c), rot: f.rot, hl: pk.l / 2, hw: pk.w / 2,
+    z0: bottom ? -T - pk.h : 0, z1: bottom ? -T : pk.h, side: bottom ? 'bottom' : 'top'
+  }
+}
+/** Ecken eines Bauteilquaders (Gehäuse-Lage) */
+export function boxCorners(b: { c: Vec2; rot: number; hl: number; hw: number }, grow = 0): Vec2[] {
+  const a = b.rot * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), l = b.hl + grow, w = b.hw + grow
+  return [[-l, -w], [l, -w], [l, w], [-l, w]].map(([u, v]) => ({ x: b.c.x + u * ca - v * sa, y: b.c.y + u * sa + v * ca }))
+}
+/** Abstand eines Punkts zum Quader in der Ebene (0 = innen) */
+export function distToBox(p: Vec2, b: { c: Vec2; rot: number; hl: number; hw: number }): number {
+  const a = -b.rot * Math.PI / 180, dx = p.x - b.c.x, dy = p.y - b.c.y
+  const u = Math.abs(dx * Math.cos(a) - dy * Math.sin(a)), v = Math.abs(dx * Math.sin(a) + dy * Math.cos(a))
+  return Math.hypot(Math.max(0, u - b.hl), Math.max(0, v - b.hw))
+}
+
+function threadFor(drill: number): Thread | undefined {
+  if (drill >= SCREWS.M3.fine - 1e-6) return 'M3'
+  if (drill >= SCREWS['M2.5'].fine - 1e-6) return 'M2.5'
+  if (drill >= SCREWS.M2.fine - 1e-6) return 'M2'
+  return undefined
+}
+
+/** Befestigungslöcher: Footprints ohne Körper mit Bohrung (MountingHole, H1 …) und runde Ausschnitte im Umriss */
+export function mountHoles(board: Board, s: CaseSettings): MountHole[] {
+  const out: MountHole[] = []
+  for (const f of board.footprints) {
+    const isMh = /MOUNTINGHOLE|MOUNTING_HOLE/i.test(f.lib) || /^(H|MH)\d+$/i.test(f.ref)
+    if (!isMh) continue
+    const pad = f.pads.filter(p => p.drill && p.drill.d >= 1.5 && (p.drill.w ?? p.drill.d) === p.drill.d).sort((a, b) => b.drill!.d - a.drill!.d)[0]
+    if (!pad) continue
+    const key = f.ref || `H@${f.at.x.toFixed(2)},${f.at.y.toFixed(2)}`
+    out.push({ key, ref: f.ref || undefined, at: toFrame(pad.at), drill: pad.drill!.d, thread: threadFor(pad.drill!.d), on: s.domes[key]?.on !== false })
+  }
+  // runde Ausschnitte im Platinenumriss (gezeichnete Bohrungen)
+  for (const loop of board.outline.slice(1)) {
+    if (loop.length < 8) continue
+    const cx = loop.reduce((a, p) => a + p.x, 0) / loop.length, cy = loop.reduce((a, p) => a + p.y, 0) / loop.length
+    const rs = loop.map(p => Math.hypot(p.x - cx, p.y - cy)), r = rs.reduce((a, v) => a + v, 0) / rs.length
+    if (Math.max(...rs) - Math.min(...rs) > 0.08 * r || r < 1 || r > 3.5) continue
+    const at = toFrame({ x: cx, y: cy })
+    if (out.some(h => Math.hypot(h.at.x - at.x, h.at.y - at.y) < 0.5)) continue
+    const key = `O@${cx.toFixed(2)},${cy.toFixed(2)}`
+    out.push({ key, at, drill: 2 * r, thread: threadFor(2 * r), on: s.domes[key]?.on !== false })
+  }
+  return out
+}
+
+/** Nächste Kante des Platinenumrisses zu einem Quader: Abstand und Außennormale */
+function nearestEdge(outline: Vec2[], corners: Vec2[], c: Vec2): { dist: number; n: Vec2; t: Vec2 } {
+  let best = { dist: Infinity, n: { x: 0, y: -1 }, t: { x: 1, y: 0 } }
+  const ccw = polyArea(outline) > 0
+  for (let i = 0; i < outline.length; i++) {
+    const a = outline[i], b = outline[(i + 1) % outline.length]
+    const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy)
+    if (L < 1e-6) continue
+    const t = { x: dx / L, y: dy / L }
+    const n = ccw ? { x: t.y, y: -t.x } : { x: -t.y, y: t.x }
+    // Abstand: kleinster Abstand der Ecken bzw. Mitte zur Kante (Ecken außerhalb zählen negativ)
+    const along = (c.x - a.x) * t.x + (c.y - a.y) * t.y
+    if (along < -2 || along > L + 2) continue
+    let d = Infinity
+    for (const p of [...corners, c]) d = Math.min(d, -((p.x - a.x) * n.x + (p.y - a.y) * n.y))
+    if (d < best.dist) best = { dist: d, n, t }
+  }
+  return best
+}
+
+const SIDE_KINDS: Partial<Record<PkgKind, Opening['what']>> = { usb: 'usb', jack: 'jack', rj45: 'rj45', sdcard: 'card', connector: 'connector', xt: 'connector', terminal: 'terminal' }
+
+function netLabel(board: Board, f: Footprint): string {
+  const names = [...new Set(f.pads.map(p => board.nets[p.net] ?? '').filter(n => n && !/^(Net-|unconnected|\$)/i.test(n)).map(n => n.replace(/^\//, '')))]
+  return names.slice(0, 3).join('/')
+}
+
+export function deriveCase(board: Board, s: CaseSettings, powers: Record<string, number> = {}): Derived {
+  const T = board.thickness || 1.6
+  const warnings: string[] = []
+  const outline = (board.outline[0] ?? []).map(toFrame)
+  if (polyArea(outline) < 0) outline.reverse()
+  const boxes: PartBox[] = []
+  const pks = new Map<string, PkgInfo>()
+  for (const f of board.footprints) {
+    if (f.dnp || !f.ref) continue
+    const pk = classify(f)
+    if (pk.kind === 'none' || pk.h <= 0) continue
+    pks.set(f.ref, pk)
+    boxes.push(partBox(f, pk, T))
+  }
+  // Höhen
+  const top = boxes.filter(b => b.side === 'top'), bot = boxes.filter(b => b.side === 'bottom')
+  const tallestB = top.reduce<PartBox | undefined>((m, b) => !m || b.z1 > m.z1 ? b : m, undefined)
+  const topParts = tallestB?.z1 ?? 0
+  const bottomParts = bot.reduce((m, b) => Math.max(m, -T - b.z0), 0)
+  const tht = board.footprints.some(f => !f.dnp && f.side === 'top' && f.pads.some(p => p.type === 'thru'))
+  const holes = mountHoles(board, s)
+
+  // Platinenschrauben: Einsatz passend zum kleinsten Loch (oder eingestellt)
+  const active = holes.filter(h => h.on && h.thread)
+  const order: Thread[] = ['M2', 'M2.5', 'M3']
+  const thread: Thread = active.length ? active.map(h => h.thread!).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0] : 'M3'
+  let insert = s.insert ? insertById(s.insert) : undefined
+  if (insert && order.indexOf(insert.thread) > order.indexOf(thread)) { warnings.push(`Einsatz ${insert.label} ist zu groß für das kleinste Befestigungsloch – ${thread} wird verwendet.`); insert = undefined }
+  insert ??= insertById(DEFAULT_INSERT[thread])!
+  const mThread = s.mount === 'insert' ? insert.thread : thread
+  const sc = SCREWS[mThread]
+  const mount = s.mount === 'insert'
+    ? { mode: s.mount, insert, hole: insert.hole, depth: insert.length + INSERT_EXTRA.pocket, thread: mThread, domeR: insert.hole / 2 + Math.max(s.domeWall, insert.minWall) }
+    : s.mount === 'tapping'
+      ? { mode: s.mount, hole: TAPPING.pilot(sc.d), depth: TAPPING.depth(sc.d) + 1, thread: mThread, domeR: TAPPING.pilot(sc.d) / 2 + s.domeWall }
+      : { mode: s.mount, hole: 0, depth: 0, thread: mThread, domeR: 0 }
+  const lidInsert = insertById(s.lidInsert) ?? INSERTS.find(i => i.id === DEFAULT_INSERT.M3)!
+
+  // Bodenabstand: Bauteile/Beinchen unten + Luft, und genug Dom für die Bohrung
+  const under = Math.max(bottomParts, tht ? s.pinLength : 0)
+  const needDome = mount.depth > 0 && active.length ? mount.depth + INSERT_EXTRA.floorBelow - s.floor : 0
+  const hb = Math.max(under + s.airBottom, needDome, 2)
+  const floorTop = -T - hb, z0 = floorTop - s.floor
+  const head = s.mount !== 'none' && active.length ? sc.headH + 0.5 : 0
+  const lidInner = Math.max(topParts + s.airTop, head, 2)
+  const zTop = lidInner + s.top
+  const split = Math.min(Math.max(s.split, floorTop + 2), lidInner - 1)
+
+  // Öffnungen
+  const openings: Opening[] = []
+  const ov = (key: string): OpeningOverride => s.openings[key] ?? {}
+  for (const f of board.footprints) {
+    const pk = pks.get(f.ref)
+    if (!pk) continue
+    const b = boxes.find(x => x.ref === f.ref)!
+    const corners = boxCorners(b)
+    const edge = nearestEdge(outline, corners, b.c)
+    const atEdge = edge.dist <= (pk.kind === 'terminal' ? 4 : 2.5)
+    const what = SIDE_KINDS[pk.kind]
+    const label0 = (k: string) => ov(k).label ?? ((pk.kind === 'terminal' ? netLabel(board, f) : '') || f.value || f.ref)
+    if (what && atEdge) {
+      const key = f.ref, c = ov(key).clearance ?? s.openingClearance
+      // Breite längs der Wand: Projektion der Ecken auf die Kantenrichtung
+      const ts = corners.map(p => (p.x - b.c.x) * edge.t.x + (p.y - b.c.y) * edge.t.y)
+      const mid = (Math.min(...ts) + Math.max(...ts)) / 2
+      openings.push({
+        key, ref: f.ref, kind: 'side', what, label: label0(key), on: ov(key).on !== false, clearance: c, strain: what === 'terminal' ? ov(key).strain === true : undefined,
+        c: { x: b.c.x + edge.t.x * mid, y: b.c.y + edge.t.y * mid }, n: edge.n, t: edge.t, width: Math.max(...ts) - Math.min(...ts) + 2 * c,
+        z0: b.z0 - c, z1: b.z1 + c, partTop: b.z1
+      })
+      if (what === 'terminal' && b.side === 'top') {
+        const k2 = f.ref + ':oben', c2 = ov(k2).clearance ?? s.openingClearance
+        openings.push({ key: k2, ref: f.ref, kind: 'top', what: 'terminal-top', label: (ov(k2).label ?? label0(key)), on: ov(k2).on === true, clearance: c2, c: b.c, hl: b.hl + c2, hw: b.hw + c2, rot: b.rot, z0: b.z1 + 0.2, z1: zTop + 1, partTop: b.z1 })
+      }
+      continue
+    }
+    if (b.side !== 'top') continue
+    if ((pk.kind === 'header' || pk.kind === 'socket') && atEdge) {
+      const key = f.ref, c = ov(key).clearance ?? s.openingClearance
+      openings.push({ key, ref: f.ref, kind: 'top', what: 'header', label: label0(key), on: ov(key).on !== false, clearance: c, c: b.c, hl: b.hl + c, hw: b.hw + c, rot: b.rot, z0: b.z1 + 0.2, z1: zTop + 1, partTop: b.z1 })
+    } else if (pk.kind === 'switch') {
+      const key = f.ref, c = ov(key).clearance ?? s.openingClearance, mode = ov(key).mode === 'pass' ? 'pass' : 'cap'
+      const act = Math.min(7, Math.max(2.5, Math.min(b.hl, b.hw) * 2 * 0.5))
+      const shaft = Math.min(10, Math.max(3, Math.min(b.hl, b.hw) * 2 * 0.7))
+      openings.push({ key, ref: f.ref, kind: 'top', what: 'switch', label: label0(key), on: ov(key).on !== false, clearance: c, mode, c: b.c, d: mode === 'cap' ? shaft + 0.4 : act + 2 * c, z0: b.z1 + 0.2, z1: zTop + 1, partTop: b.z1 })
+    } else if (pk.kind === 'chipLED' || pk.kind === 'ledTHT' || pk.kind === 'led5050') {
+      const key = f.ref, c = ov(key).clearance ?? 0.15, mode = ov(key).mode === 'pipe' ? 'pipe' : 'hole'
+      const d = pk.kind === 'ledTHT' ? Math.min(b.hl, b.hw) * 2 + 2 * c : mode === 'pipe' ? Math.min(5, Math.max(2, Math.min(b.hl, b.hw) * 2 + 0.6)) + 0.3 : 3
+      openings.push({ key, ref: f.ref, kind: 'top', what: 'led', label: label0(key), on: ov(key).on !== false, clearance: c, mode, c: b.c, d, z0: b.z1 + 0.2, z1: zTop + 1, partTop: b.z1 })
+    }
+  }
+
+  // heiße Bauteile: Leistung aus der Thermik oder Leistungsbauformen
+  const hot: Derived['hot'] = []
+  for (const b of boxes) {
+    const p = powers[b.ref] ?? 0
+    const powerKind = b.kind === 'to220' || b.kind === 'dpak' || b.kind === 'relay' || /Netzteil|SOT-?223/i.test(b.label)
+    if (p >= 0.25 || (!Object.keys(powers).length && powerKind)) hot.push({ ref: b.ref, c: b.c, power: p || 1 })
+  }
+  if (!outline.length) warnings.push('Die Platine hat keinen Umriss.')
+  return {
+    boxes, holes, openings, outline, mount, lidInsert, hot, warnings,
+    levels: { T, z0, floorTop, split, lidInner, zTop, topParts, bottomParts, tallest: tallestB?.ref }
+  }
+}
+
+/** Längster Normlänge-Vorschlag: höchstens max, mindestens min */
+export function pickLength(min: number, max: number): number | undefined {
+  const fit = SCREW_LENGTHS.filter(l => l <= max + 1e-6 && l >= min - 1e-6)
+  return fit.length ? fit[fit.length - 1] : undefined
+}
+
+/** Schraube durch Platine in den Einsatz: Länge = Platine + Einsatz − Luft (0,5 mm), aus den Normlängen */
+export function pcbScrew(d: Derived, count: number): Screw | undefined {
+  if (d.mount.mode === 'none' || !count) return undefined
+  const T = d.levels.T, th = d.mount.thread
+  if (d.mount.mode === 'insert') {
+    const L = d.mount.insert!.length, want = T + L - 0.5
+    const len = pickLength(T + 0.5 * L, want + INSERT_EXTRA.pocket - 0.2)
+    return { thread: th, length: len ?? Math.round(want), norm: 'ISO 4762 (Zylinderkopf)', count, use: 'Platine → Einsatz im Dom', ok: !!len, note: len ? `Platine ${de(T)} mm + Einsatz ${de(L)} mm − 0,5 mm Luft = ${de(want)} mm → Normlänge ${len} mm` : `Keine Normlänge zwischen ${de(T + 0.5 * L)} und ${de(want + INSERT_EXTRA.pocket - 0.2)} mm – kürzen oder anderen Einsatz wählen` }
+  }
+  const dd = SCREWS[th].d, want = T + TAPPING.depth(dd)
+  const len = pickLength(T + 1.5 * dd, want + 0.5)
+  return { thread: th, length: len ?? Math.round(want), norm: 'gewindeformend für Kunststoff', count, use: 'Platine → Kernloch im Dom', ok: !!len, note: `Platine ${de(T)} mm + Einschraubtiefe ≈ 2 × d = ${de(TAPPING.depth(dd))} mm` }
+}
+
+export { pointInPoly }

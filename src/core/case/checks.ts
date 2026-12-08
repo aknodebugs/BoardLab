@@ -1,0 +1,208 @@
+// Prüfungen am Gehäuse. Jede Prüfung liefert ok/Warnung/Fehler – oder „konnte nicht prüfen", wenn die Rechnung selbst
+// scheitert (dann ist das Ergebnis unbekannt, nicht schlecht).
+import type { Manifold } from 'manifold-3d'
+import type { Board, Vec2 } from '../model'
+import { distToSegment } from '../geom'
+import { boxCorners, distToBox, pcbScrew, type PartBox } from './derive'
+import { SCREWS } from './tables'
+import type { CaseBuild, CaseMesh, CasePart } from './build'
+
+export type CheckLevel = 'ok' | 'warn' | 'error' | 'unknown'
+export interface CaseCheck { id: string; level: CheckLevel; title: string; detail: string; refs?: string[] }
+
+/** Mindestmaße für FDM (Startwerte): Wand 1,2 mm (≈ 3 Linien), Boden/Decke 0,8 mm (4 Schichten) */
+export const MIN_WALL = 1.2, MIN_FLOOR = 0.8
+
+/** Jede Kante genau zweimal, in entgegengesetzter Richtung: geschlossenes, orientiertes Netz */
+export function closedMesh(m: CaseMesh): boolean {
+  const half = new Map<string, number>()
+  const ix = m.index
+  if (!ix.length) return false
+  for (let i = 0; i < ix.length; i += 3) for (let k = 0; k < 3; k++) {
+    const a = ix[i + k], b = ix[i + (k + 1) % 3], key = a + ',' + b
+    half.set(key, (half.get(key) ?? 0) + 1)
+  }
+  for (const [key, n] of half) { if (n !== 1) return false; const [a, b] = key.split(','); if (half.get(b + ',' + a) !== 1) return false }
+  return true
+}
+
+/** Punkte eines Teils in Drucklage */
+export function printTransform(print: CasePart['print']): (x: number, y: number, z: number) => [number, number, number] {
+  if (print === 'flip') return (x, y, z) => [x, -y, -z]
+  if (print === 'side') return (x, y, z) => [-z, y, x]
+  return (x, y, z) => [x, y, z]
+}
+
+/** Überhänge in Drucklage: waagerechte Unterseiten (Brücken) und schräge Unterseiten flacher als 45° */
+export function overhangs(part: CasePart): { bridge: number; slope: number } {
+  const f = printTransform(part.print), p = part.mesh.position, ix = part.mesh.index
+  const pts: [number, number, number][] = []
+  let zmin = Infinity
+  for (let i = 0; i < p.length; i += 3) { const q = f(p[i], p[i + 1], p[i + 2]); pts.push(q); if (q[2] < zmin) zmin = q[2] }
+  let bridge = 0, slope = 0
+  for (let i = 0; i < ix.length; i += 3) {
+    const a = pts[ix[i]], b = pts[ix[i + 1]], c = pts[ix[i + 2]]
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, len = Math.hypot(nx, ny, nz)
+    if (len < 1e-12) continue
+    const cz = nz / len
+    if (cz > -0.72) continue
+    if (Math.min(a[2], b[2], c[2]) < zmin + 0.25) continue // liegt auf dem Bett
+    if (cz < -0.98) bridge += len / 2; else slope += len / 2
+  }
+  return { bridge, slope }
+}
+
+/** Kupfer einer Seite im Kreis um einen Punkt (Platinen-Koordinaten) */
+function copperNear(board: Board, at: Vec2, r: number, side: 'top' | 'bottom', skipRef?: string) {
+  const pre = side === 'top' ? 'F.' : 'B.', cu = side === 'top' ? board.copperLayers[0] : board.copperLayers[board.copperLayers.length - 1]
+  const out: { what: string; net: string; exposed: boolean }[] = []
+  for (const f of board.footprints) {
+    if (f.ref && f.ref === skipRef) continue
+    for (const p of f.pads) {
+      if (Math.hypot(p.at.x - at.x, p.at.y - at.y) < 0.05) continue // das Befestigungsloch selbst
+      if (!p.layers.some(l => l === cu || l === '*.Cu' || (l.startsWith(pre) && l.endsWith('.Cu')))) continue
+      if (Math.hypot(p.at.x - at.x, p.at.y - at.y) - Math.max(p.size.x, p.size.y) / 2 < r) out.push({ what: `Pad ${f.ref}.${p.num}`, net: board.nets[p.net] ?? '', exposed: true })
+    }
+  }
+  for (const v of board.vias) if (Math.hypot(v.at.x - at.x, v.at.y - at.y) - v.d / 2 < r) out.push({ what: 'Via', net: board.nets[v.net] ?? '', exposed: side === 'top' ? v.tentTop === false : v.tentBottom === false })
+  for (const t of board.tracks) if (t.layer === cu && distToSegment(at, t.a, t.b) - t.w / 2 < r) out.push({ what: 'Leiterbahn', net: board.nets[t.net] ?? '', exposed: false })
+  return out
+}
+
+export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
+  const out: CaseCheck[] = []
+  const w = b.wasm, d = b.derived, L = d.levels
+  const run = (id: string, title: string, fn: () => Omit<CaseCheck, 'id' | 'title'> | Omit<CaseCheck, 'id' | 'title'>[]) => {
+    try { const r = fn(); for (const x of Array.isArray(r) ? r : [r]) out.push({ id, title, ...x }) }
+    catch (e) { out.push({ id, title, level: 'unknown', detail: 'konnte nicht prüfen: ' + (e as Error).message }) }
+  }
+  const fmt = (v: number, n = 2) => v.toLocaleString('de-DE', { maximumFractionDigits: n })
+
+  // 1. Körper gültig und geschlossen
+  run('solid', 'Körper gültig und geschlossen', () => b.parts.map(p => {
+    const closed = closedMesh(p.mesh)
+    const good = p.status === 'NoError' && p.volume > 0 && closed
+    return { level: good ? 'ok' : 'error', detail: `${p.name}: ${good ? `geschlossen, ${fmt(p.volume / 1000)} cm³` : `${p.status !== 'NoError' ? 'Bibliothek meldet ' + p.status : ''}${!closed ? ' Netz nicht geschlossen' : ''}${p.volume <= 0 ? ' kein Volumen' : ''}`}` } as const
+  }))
+
+  // 2. Abstand Bauteile ↔ Gehäuse (Quader aus Footprint und Höhe)
+  const boxSolid = (x: PartBox): Manifold => w.Manifold.cube([2 * x.hl, 2 * x.hw, x.z1 - x.z0], true).rotate([0, 0, x.rot]).translate([x.c.x, x.c.y, (x.z0 + x.z1) / 2])
+  run('clear', 'Abstand Bauteile ↔ Wand, Deckel, Dome', () => {
+    const solids = [{ name: 'Unterschale', m: b.solids.base }, { name: 'Deckel', m: b.solids.lid }, ...b.solids.extras.map((m, i) => ({ name: b.parts[i + 2]?.name ?? 'Zusatzteil', m }))]
+    const hits: string[] = [], tight: string[] = [], refsHit: string[] = [], refsTight: string[] = []
+    let minGap = Infinity
+    for (const x of d.boxes) {
+      const bs = boxSolid(x)
+      for (const s of solids) {
+        const inter = bs.intersect(s.m).volume()
+        if (inter > 1e-3) { hits.push(`${x.ref} ↔ ${s.name} (${fmt(inter, 1)} mm³)`); refsHit.push(x.ref); continue }
+        const g = bs.minGap(s.m, 1)
+        if (g < minGap) minGap = g
+        if (g < 0.2) { tight.push(`${x.ref} ↔ ${s.name} ${fmt(g)} mm`); refsTight.push(x.ref) }
+      }
+    }
+    const res: Omit<CaseCheck, 'id' | 'title'>[] = []
+    if (hits.length) res.push({ level: 'error', detail: `Kollision: ${hits.slice(0, 8).join('; ')}${hits.length > 8 ? ' …' : ''}`, refs: [...new Set(refsHit)] })
+    if (tight.length) res.push({ level: 'warn', detail: `knapp (< 0,2 mm): ${tight.slice(0, 8).join('; ')}`, refs: [...new Set(refsTight)] })
+    if (!res.length) res.push({ level: 'ok', detail: `${d.boxes.length} Bauteilkörper frei, kleinster Abstand ${Number.isFinite(minGap) ? fmt(Math.min(minGap, 1)) + (minGap >= 1 ? '+' : '') : '–'} mm (Bauteile als Quader aus Footprint und Höhe)` })
+    return res
+  })
+  run('pcbfit', 'Platine passt in die Schale', () => {
+    const pcb = new w.CrossSection([d.outline.map(p => [p.x, p.y] as [number, number])], 'NonZero').extrude(L.T - 0.04).translate([0, 0, -L.T + 0.02])
+    const a = pcb.intersect(b.solids.base).volume(), l = pcb.intersect(b.solids.lid).volume()
+    return a + l > 1e-3 ? { level: 'error', detail: `Platine schneidet ${a > 1e-3 ? 'Unterschale' : 'Deckel'} (${fmt(a + l, 1)} mm³)` } : { level: 'ok', detail: `Spiel ringsum ≥ ${fmt(b.cavity.length ? Math.min(...d.outline.map(p => Math.min(...b.cavity.map(c => distLoop(p, c))))) : 0)} mm` }
+  })
+
+  // 3. Platine wird gehalten
+  run('hold', 'Platine wird gehalten', () => {
+    const n = b.domes.length
+    if (d.mount.mode === 'none') return { level: 'warn', detail: 'Ohne Befestigung eingestellt – die Platine liegt lose.' }
+    if (!d.holes.length) return { level: 'warn', detail: 'Keine Befestigungslöcher gefunden (MountingHole/H1 …) – Platine liegt lose. Löcher im Layout setzen.' }
+    if (n < 2) return { level: 'warn', detail: `Nur ${n} Dom aktiv – mindestens zwei, besser drei oder vier Befestigungspunkte.` }
+    return { level: 'ok', detail: `${n} Dome mit ${d.mount.mode === 'insert' ? `Einsatz ${d.mount.insert!.label}` : 'Kernloch für gewindeformende Schraube'}` }
+  })
+
+  // 4. Wandstärken
+  run('wall', 'Wandstärke ≥ Minimum', () => {
+    const res: Omit<CaseCheck, 'id' | 'title'>[] = []
+    const settings = b.s
+    const wall = settings.wall ?? 0, fl = settings.floor ?? 0, top = settings.top ?? 0
+    const ring = wall - b.lip.t - (settings.fit ?? 0)
+    const bad: string[] = []
+    if (wall < MIN_WALL) bad.push(`Wand ${fmt(wall)} mm < ${MIN_WALL}`)
+    if (fl < MIN_FLOOR) bad.push(`Boden ${fmt(fl)} mm < ${MIN_FLOOR}`)
+    if (top < MIN_FLOOR) bad.push(`Deckel ${fmt(top)} mm < ${MIN_FLOOR}`)
+    if (ring < 0.8) bad.push(`Außenwand am Falz ${fmt(ring)} mm < 0,8`)
+    const ins = d.mount.insert
+    if (ins && d.mount.domeR - ins.hole / 2 < ins.minWall) bad.push(`Domwand ${fmt(d.mount.domeR - ins.hole / 2)} mm < Herstellerminimum ${ins.minWall}`)
+    res.push(bad.length ? { level: 'error', detail: bad.join('; ') } : { level: 'ok', detail: `Wand ${fmt(wall)} mm, Boden ${fmt(fl)} mm, Deckel ${fmt(top)} mm, Falz außen ${fmt(ring)} mm${ins ? `, Domwand ${fmt(d.mount.domeR - ins.hole / 2)} mm` : ''}` })
+    return res
+  })
+
+  // 5. Druckbarkeit grob
+  run('print', 'Druckbarkeit (Überhänge grob)', () => b.parts.map(p => {
+    const o = overhangs(p)
+    const level = o.slope > 15 || o.bridge > 400 ? 'warn' : 'ok'
+    return { level, detail: `${p.name} (${p.print === 'flip' ? 'umgedreht' : p.print === 'side' ? 'auf der Seite' : 'aufrecht'}): Brücken ${fmt(o.bridge, 0)} mm², schräge Überhänge < 45° ${fmt(o.slope, 0)} mm²${level === 'warn' ? ' – Stützen nötig oder Merkmal ändern' : ''}` } as const
+  }))
+  const raisedTop = b.s.texts.filter(t => t.face === 'top' && t.mode === 'raised')
+  if (raisedTop.length) out.push({ id: 'print', title: 'Druckbarkeit (Überhänge grob)', level: 'warn', detail: `Erhabene Schrift auf der Deckeloberseite (${raisedTop.map(t => t.text).join(', ')}): der Deckel liegt beim Druck mit der Oberseite auf dem Bett – vertieft oder als Einlage wählen.` })
+
+  // 6. Befestigung: Loch, Schraubenkopf, Dom, Länge
+  if (d.mount.mode !== 'none') {
+    run('hole', 'Platinenloch passt zur Schraube', () => d.holes.filter(h => h.on).map(h => {
+      const need = SCREWS[d.mount.thread].fine
+      return h.drill + 1e-6 >= need ? { level: 'ok', detail: `${holeName(h)}: Ø ${fmt(h.drill)} mm ≥ ${fmt(need)} mm für ${d.mount.thread}` } as const
+        : { level: 'error', detail: `${holeName(h)}: Ø ${fmt(h.drill)} mm zu klein für ${d.mount.thread} (mind. ${fmt(need)} mm nach ISO 273 fein)`, refs: h.ref ? [h.ref] : undefined } as const
+    }))
+    run('head', 'Schraubenkopf und Dom frei von Bauteilen und Kupfer', () => {
+      const res: Omit<CaseCheck, 'id' | 'title'>[] = []
+      const head = SCREWS[d.mount.thread].head / 2 + 0.3
+      for (const h of d.holes.filter(x => x.on)) {
+        const at = { x: h.at.x, y: -h.at.y }
+        const near = d.boxes.filter(x => x.side === 'top' && x.ref !== h.ref && distToBox(h.at, x) < head)
+        const nearB = d.boxes.filter(x => x.side === 'bottom' && x.ref !== h.ref && distToBox(h.at, x) < d.mount.domeR + (b.s.ribs ? 3 : 0) + 0.3)
+        const cuT = copperNear(board, at, head, 'top', h.ref), cuB = copperNear(board, at, d.mount.domeR, 'bottom', h.ref)
+        const nets = (xs: typeof cuT) => [...new Set(xs.map(x => x.net).filter(Boolean))].join(', ')
+        const name = holeName(h)
+        if (near.length) res.push({ level: 'error', detail: `${name}: Schraubenkopf (Ø ${fmt(head * 2 - 0.6)} mm) trifft ${near.map(x => x.ref).join(', ')}`, refs: near.map(x => x.ref) })
+        if (nearB.length) res.push({ level: 'error', detail: `${name}: Dom (Ø ${fmt(d.mount.domeR * 2)} mm) trifft Bauteile unten: ${nearB.map(x => x.ref).join(', ')}`, refs: nearB.map(x => x.ref) })
+        const exT = cuT.filter(x => x.exposed), exB = cuB.filter(x => x.exposed)
+        if (exT.length || exB.length) res.push({ level: 'warn', detail: `${name}: blankes Kupfer unter ${exT.length ? 'Schraubenkopf' : 'Domauflage'} (${[...exT, ...exB].map(x => x.what).slice(0, 4).join(', ')}${nets([...exT, ...exB]) ? '; Netz ' + nets([...exT, ...exB]) : ''}) – Kurzschluss über die Schraube möglich` })
+        else if (cuT.length || cuB.length) res.push({ level: 'warn', detail: `${name}: Leiterbahn/Kupfer unter Lötstopplack im Auflagebereich (${nets([...cuT, ...cuB]) || 'ohne Netz'}) – Lack isoliert nur bedingt, Abstand vergrößern` })
+      }
+      return res.length ? res : { level: 'ok', detail: `Kopf Ø ${fmt(SCREWS[d.mount.thread].head)} mm oben, Dom Ø ${fmt(d.mount.domeR * 2)} mm unten: kein Bauteil, kein Kupfer` }
+    })
+    run('screw', 'Schraubenlänge', () => {
+      const sc = pcbScrew(d, b.domes.length)
+      const res: Omit<CaseCheck, 'id' | 'title'>[] = []
+      if (sc) res.push({ level: sc.ok ? 'ok' : 'warn', detail: `Platine: ${sc.count} × ${sc.thread} × ${sc.length} ${sc.norm} – ${sc.note}` })
+      if (b.lidScrew) res.push({ level: b.lidScrew.ok ? 'ok' : 'warn', detail: `Deckel: ${b.columns.length} × ${b.lidScrew.thread} × ${b.lidScrew.length} ISO 4762 – ${b.lidScrew.note}` })
+      return res.length ? res : { level: 'ok', detail: 'keine Schrauben' }
+    })
+  }
+
+  // 7. Öffnungen decken die Stecker
+  run('open', 'Öffnungen decken die Stecker', () => {
+    const res: Omit<CaseCheck, 'id' | 'title'>[] = []
+    for (const o of d.openings.filter(x => x.on && x.kind === 'side')) {
+      const x = d.boxes.find(q => q.ref === o.ref)
+      if (!x || !o.t || !o.width) continue
+      const ts = boxCorners(x).map(p => (p.x - o.c.x) * o.t!.x + (p.y - o.c.y) * o.t!.y)
+      const covers = Math.min(...ts) >= -o.width / 2 + 0.05 && Math.max(...ts) <= o.width / 2 - 0.05 && o.z0 <= x.z0 - 0.05 && o.z1 >= x.z1 + 0.05
+      res.push(covers ? { level: 'ok', detail: `${o.ref} (${o.label}): ${fmt(o.width)} × ${fmt(o.z1 - o.z0)} mm, Spiel ${fmt(o.clearance)} mm` } : { level: 'error', detail: `${o.ref}: Öffnung kleiner als der Stecker`, refs: [o.ref] })
+    }
+    const off = d.openings.filter(x => !x.on && x.kind === 'side')
+    if (off.length) res.push({ level: 'warn', detail: `ausgeschaltet: ${off.map(x => x.ref).join(', ')} – Stecker an der Kante ohne Öffnung` , refs: off.map(x => x.ref) })
+    return res.length ? res : { level: 'ok', detail: 'keine Stecker an der Kante' }
+  })
+  return out
+}
+
+/** Anzeigename eines Befestigungslochs: Bezeichner oder Lage auf der Platine */
+export const holeName = (h: { ref?: string; at: Vec2 }) => h.ref ?? `Loch bei ${h.at.x.toLocaleString('de-DE', { maximumFractionDigits: 1 })} | ${(-h.at.y).toLocaleString('de-DE', { maximumFractionDigits: 1 })}`
+
+function distLoop(p: Vec2, loop: Vec2[]) { let m = Infinity; for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) m = Math.min(m, distToSegment(p, loop[j], loop[i])); return m }
+
+export const countChecks = (cs: CaseCheck[]) => ({ error: cs.filter(c => c.level === 'error').length, warn: cs.filter(c => c.level === 'warn').length, unknown: cs.filter(c => c.level === 'unknown').length, ok: cs.filter(c => c.level === 'ok').length })

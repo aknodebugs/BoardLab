@@ -26,6 +26,7 @@ import { NewProjectDialog } from './layerDialog'
 import { CalcPanel, lastCalcTab, type CalcPreset, type CalcTab } from './calcPanel'
 import { ViewPanel, ThermalPanel, ChecksPanel, BomPanel } from './panels'
 import { CurrentPanel, netList, defaultTerminals } from './currentPanel'
+import { useCaseStudio } from './caseStudio'
 import { EmcPanel, paintEmc } from './emcPanel'
 import { paintNet } from './netPanel'
 import { netIndexByName } from '@core/edit/netOverview'
@@ -46,16 +47,18 @@ import { contextTopic } from './help/context'
 import { CommandPalette, type Command } from './commandPalette'
 import { defaultCurrentSettings, type CurrentResult, type CurrentSettings, type CurrentTerminal } from '@core/current/solver'
 
-export type Tab = 'view' | 'schematic' | 'layout' | 'measure' | 'thermal' | 'current' | 'emc' | 'checks' | 'bom'
+export type Tab = 'view' | 'case' | 'schematic' | 'layout' | 'measure' | 'thermal' | 'current' | 'emc' | 'checks' | 'bom'
 /** Linke Leiste: die Arbeitsschritte in der Reihenfolge, in der eine Platine entsteht. */
 const STEPS: { group: string; items: [Tab, string, string][] }[] = [
-  { group: 'Entwurf', items: [['schematic', 'Schaltplan', 'Schaltung zeichnen'], ['layout', 'Layout', 'Platzieren und verlegen'], ['view', 'Ansicht', 'Bestückt in 3D']] },
+  { group: 'Entwurf', items: [['schematic', 'Schaltplan', 'Schaltung zeichnen'], ['layout', 'Layout', 'Platzieren und verlegen'], ['view', 'Ansicht', 'Bestückt in 3D'], ['case', 'Gehäuse', 'Zum Drucken, mit Öffnungen']] },
   { group: 'Prüfen und simulieren', items: [['checks', 'Prüfung', 'Fertigung und Entwurf'], ['measure', 'Messen', 'Oszilloskop, Multimeter'], ['thermal', 'Thermik', 'Erwärmung im Betrieb'], ['current', 'Strom', 'Stromdichte, Spannungsabfall'], ['emc', 'EMV', 'Rückstrom, Schleifen']] },
   { group: 'Fertigen', items: [['bom', 'Stückliste & Export', 'Gerber, Bestellung']] }
 ]
 const TAB_LABEL = Object.fromEntries(STEPS.flatMap(g => g.items.map(([k, l]) => [k, l]))) as Record<Tab, string>
-const TAB_HELP: Record<Tab, string> = { view: 'view', schematic: 'sch-basics', layout: 'layout', measure: 'measure', thermal: 'thermal', current: 'current', emc: 'emc', checks: 'checks', bom: 'bom-order' }
+const TAB_HELP: Record<Tab, string> = { view: 'view', case: 'case', schematic: 'sch-basics', layout: 'layout', measure: 'measure', thermal: 'thermal', current: 'current', emc: 'emc', checks: 'checks', bom: 'bom-order' }
 const NO_FINDINGS: import('@core/checks').Finding[] = []
+/** Platzhalter, solange keine Platine geladen ist (Hooks laufen immer) */
+const EMPTY_BOARD: Board = { name: '', source: 'boardlab', thickness: 1.6, copperLayers: [], copperThickness: {}, outline: [], bbox: { minX: 0, minY: 0, maxX: 0, maxY: 0 }, graphics: [], texts: [], tracks: [], vias: [], zones: [], footprints: [], nets: [], warnings: [] }
 const DEMO_FILE = 'Demo Motortreiber.kicad_pcb'
 const DEMO_POWER: Record<string, number> ={ Q1: 1.2, Q2: 1.2, R1: 0.9, U2: 0.7, U1: 0.15, U3: 0.1, D3: 0.3 }
 const fmt = (v: number, d = 1) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d })
@@ -68,7 +71,9 @@ const lockText = (l: ProjectLock) => {
 }
 
 /** Unterscheiden sich zwei Stände nur in Netz-/Klassenfarben? Dann bleiben Rechenergebnisse gültig. */
-const viewOnly = (a: Board, b: Board) =>
+/** Unterscheiden sich zwei Stände nur in den Gehäuse-Einstellungen (und deren STEP-Daten)? Platine und Rechnungen bleiben dann gültig. */
+const caseOnly = (a: Board, b: Board) => a !== b && (Object.keys({ ...a, ...b }) as (keyof Board)[]).every(k => k === 'case' || k === 'stepData' || a[k] === b[k])
+const viewOnly = (a: Board, b: Board) => caseOnly(a, b) ||
   a.rules !== b.rules && (Object.keys({ ...a, ...b }) as (keyof Board)[]).every(k => k === 'rules' || a[k] === b[k]) && colorsOnly(rulesOf(a), rulesOf(b))
 
 export function App() {
@@ -117,6 +122,7 @@ export function App() {
   const [placingSym, setPlacingSym] = useState<PlacingSymbol | null>(null)
   const [fpFor, setFpFor] = useState<string | null>(null)
   const shownBoard = useRef<Board | null>(null)
+  const editBoardRef = useRef<(b: Board, o?: { view?: boolean }) => void>(() => undefined)
   // Hilfe (F1) und geführtes Tutorial
   const [help, setHelp] = useState<string | null>(null)
   const [tour, setTour] = useState<string | null>(null)
@@ -290,6 +296,8 @@ export function App() {
   const inLayout = tab === 'layout' || tab === 'schematic'
   useEffect(() => {
     if (!board || inLayout || shownBoard.current === board) return
+    // nur Gehäuse geändert: 3D-Platine bleibt, Kamera auch
+    if (shownBoard.current && caseOnly(shownBoard.current, board)) { shownBoard.current = board; return }
     shownBoard.current = board; viewer.current?.setBoard(board, style); setViewRev(r => r + 1)
   }, [board, inLayout]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (board) viewer.current?.setStyle(style) }, [style]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -481,6 +489,7 @@ export function App() {
     if (nextProbe.current === 'red') { setRed(net); nextProbe.current = 'black' } else { setBlack(net); nextProbe.current = 'red' }
   }
 
+  const caseStudio = useCaseStudio({ board: board ?? EMPTY_BOARD, active: tab === 'case' && !!board, viewer: viewer.current, viewRev, powers, editBoard: (b, o) => editBoardRef.current(b, o), onNotice: setError, goThermal: () => setTab('thermal') })
   const runEmc = useCallback(() => { if (!board) return; try { setEmc(analyzeEmc(board)); setEmcNet(null) } catch (e) { setError('EMV-Analyse fehlgeschlagen: ' + (e as Error).message) } }, [board])
   useEffect(() => { viewer.current?.setCurrent(curShown ? curResult : null, curMode, curFlow) }, [curShown, curResult, curMode, curFlow, board, viewRev])
   useEffect(() => { if (board) localStorage.setItem('boardlab:current:' + board.name, JSON.stringify(curTerms)) }, [curTerms, board])
@@ -584,6 +593,7 @@ export function App() {
     if (!board || next === board) return
     setPast(p => [...p.slice(-199), board]); setFuture([]); if (!o?.view) dropResults(); setBoard(next)
   }, [board, dropResults])
+  editBoardRef.current = editBoard
   const undo = useCallback(() => {
     if (!board || !past.length) return
     const to = past[past.length - 1]
@@ -760,6 +770,7 @@ export function App() {
     if (!board || preview) return fallback
     if (k === 'schematic') { const sc = board.schematic, n = new Set(sc?.symbols.filter(y => !isPowerDef(sc.defs[y.def])).map(y => y.ref)).size; return n ? `${n} Bauteil${n === 1 ? '' : 'e'}` : 'Noch leer' }
     if (k === 'layout') return `${board.footprints.filter(f => f.ref).length} Bauteile · ${board.tracks.length} Bahnen`
+    if (k === 'case' && board.case) return caseStudio.size ? `${fmt(caseStudio.size.w, 0)} × ${fmt(caseStudio.size.d, 0)} × ${fmt(caseStudio.size.h, 0)} mm` : 'eingerichtet'
     return fallback
   }
   const chatContext = board ? `Projekt „${board.name}“, Schritt „${TAB_LABEL[tab]}“${selected ? `, gewähltes Bauteil ${selected}` : ''}` : 'kein Projekt geöffnet'
@@ -899,6 +910,8 @@ export function App() {
               <button onClick={shot} title="Bild speichern">Bild</button>
             </div>
           )}
+          {board && tab === 'case' && caseStudio.features}
+          {board && tab === 'case' && caseStudio.overlay}
           {board && curShown && curResult && (
             <div className="legend">
               <div className="bar" style={{ background: `linear-gradient(to top, ${Array.from({ length: 12 }, (_, i) => turboCss(0.04 + 0.96 * i / 11)).join(',')})` }} />
@@ -926,6 +939,7 @@ export function App() {
         {board && (
           <aside data-help={TAB_HELP[tab]}>
             {tab === 'view' && <ViewPanel board={board} pkgs={pkgs} style={style} setStyle={setStyle} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} placements={placements} exportStep={exportStep} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
+            {tab === 'case' && caseStudio.panel}
             {tab === 'thermal' && <ThermalPanel board={board} pkgs={pkgs} powers={powers} setPowers={setPowers} settings={settings} setSettings={setSettings}
               result={result} progress={progress} run={() => runThermal()} selected={selected} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }}
               resolved={resolved} lib={lib} setLib={setLib} sinks={sinks} setSinks={setSinks} baseline={baseline} suggest={suggest} clearBaseline={() => setBaseline(null)} copperHeat={joule && curResult ? curResult.power : 0} />}
@@ -938,7 +952,7 @@ export function App() {
               fwSrc={fwSrc} setFwSrc={setFwSrc} fwOn={fwOn} setFwOn={setFwOn} fw={fw} fwActive={fwActive} serial={serial} fwError={fwError} />}
             {tab === 'emc' && <EmcPanel board={board} result={emc} run={runEmc} selNet={emcNet} setSelNet={setEmcNet} />}
             {tab === 'checks' && <ChecksPanel board={board} result={result} pkgs={pkgs} lib={lib} powers={powers} extra={emc?.findings ?? NO_FINDINGS} onShow={f => { setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
-            {tab === 'bom' && <BomPanel key={proj} board={board} go={setTab} onChange={editBoard} />}
+            {tab === 'bom' && <BomPanel key={proj} board={board} go={setTab} onChange={editBoard} caseBom={caseStudio.bom} />}
           </aside>
         )}
       </main>

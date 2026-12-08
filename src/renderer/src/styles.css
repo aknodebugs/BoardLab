@@ -991,3 +991,23 @@ aside > h3:first-child { border-top: none; padding-top: 4px; margin-top: 12px; }
 .jlc.basic { color: var(--ok); border-color: #4ad38a55; }
 .jlc.preferred { color: var(--info); border-color: #6aa9ff55; }
 .jlc.extended { color: var(--warn); border-color: #f5c45155; }
+
+/* Gehäuse-Studio: Merkmalliste links in der Ansicht, Einstellungen rechts */
+.casefeat { position: absolute; left: 14px; top: 60px; bottom: 14px; width: 252px; overflow-y: auto; background: #151820e6; backdrop-filter: blur(8px); border: 1px solid var(--line); border-radius: 10px; padding: 6px; z-index: 2; }
+.casefeat .cgrp { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); padding: 8px 8px 4px; }
+.cfeat { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; cursor: pointer; }
+.cfeat:hover { background: #ffffff0d; }
+.cfeat.on { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.cfeat.off .cl { opacity: .5; }
+.cfeat .cl { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.cfeat .cl small { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cfeat.add { color: var(--accent); font-size: 12.5px; }
+.cswitch { flex: none; }
+.cdims { position: absolute; right: 14px; bottom: 14px; background: #151820d9; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font-variant-numeric: tabular-nums; font-size: 12.5px; }
+.csize { display: flex; flex-direction: column; margin: 4px 0 10px; } .csize b { font-size: 17px; } .csize small { color: var(--dim); }
+.cdetail { border-top: 1px solid var(--line); padding-top: 10px; margin-bottom: 6px; }
+.cbox { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 6px 0; }
+.cchecks { list-style: none; padding: 0; margin: 0 0 10px; }
+.cchecks li { padding: 6px 0; border-bottom: 1px solid #1c212b; font-size: 12.5px; line-height: 1.45; }
+.cchecks li div { color: var(--dim); }
+.cchecks .chip { margin-left: 0; }

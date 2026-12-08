@@ -1,0 +1,207 @@
+// Gehäuse-Studio: Maße, Dome/Bohrungen, Öffnungen, Kollisionen, geschlossene Körper, Export (3MF/STL), Speichern.
+//   npx tsx tests/case.ts
+import { unzipSync, strFromU8 } from 'fflate'
+import { importBoard } from '../src/core/importBoard'
+import { demoKicadPcb } from '../src/core/demo'
+import type { Board } from '../src/core/model'
+import { loadManifold } from '../src/core/case/manifold'
+import { buildCase, type CaseBuild } from '../src/core/case/build'
+import { checkCase, closedMesh } from '../src/core/case/checks'
+import { defaultCase, normalizeCase, type CaseSettings } from '../src/core/case/types'
+import { export3mf, exportStl } from '../src/core/case/export'
+import { caseBom } from '../src/core/case/bom'
+import { buildTestPiece } from '../src/core/case/testPiece'
+import { meshHits } from '../src/core/case/collide'
+import { computeCase } from '../src/core/case/studio'
+import { INSERTS } from '../src/core/case/tables'
+import { saveProject, loadProject } from '../src/core/edit/project'
+
+let failed = 0
+const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
+const near = (a: number, b: number, tol = 0.02) => Math.abs(a - b) <= tol
+const w = await loadManifold()
+const demo = () => importBoard('demo.kicad_pcb', new TextEncoder().encode(demoKicadPcb()))
+const build = (b: Board, s: Partial<CaseSettings> = {}) => buildCase(w, b, { ...defaultCase(), ...s })
+/** Würfel um Punkt p mit Kantenlänge a: Volumen der Überschneidung mit dem Körper */
+const filled = (m: CaseBuild['solids']['base'], p: [number, number, number], a = 0.2) => w.Manifold.cube([a, a, a], true).translate(p).intersect(m).volume()
+
+console.log('Demo-Platine: Maße und Höhen')
+const board = demo()
+const bb = board.bbox, W = bb.maxX - bb.minX, H = bb.maxY - bb.minY
+const s0 = defaultCase()
+const b0 = await build(board)
+{
+  const L = b0.derived.levels
+  ok(b0.size.w >= W + 2 * (s0.clearance + s0.wall) - 0.01 && b0.size.d >= H + 2 * (s0.clearance + s0.wall) - 0.01, `außen ${b0.size.w.toFixed(1)} × ${b0.size.d.toFixed(1)} ≥ Platine ${W} × ${H} + 2 × (Spiel + Wand)`)
+  ok(near(b0.size.h, L.zTop - L.z0), `Höhe ${b0.size.h.toFixed(1)} = Deckel außen − Unterkante`)
+  ok(L.lidInner >= L.topParts + s0.airTop - 1e-6, `Deckel innen ${L.lidInner} ≥ höchstes Bauteil ${L.topParts} (${L.tallest}) + Luft ${s0.airTop}`)
+  ok(L.floorTop <= -L.T - s0.airBottom + 1e-6, `Boden innen ${L.floorTop.toFixed(2)} ≤ Platinenunterseite − Luft`)
+  ok(near(L.zTop - L.lidInner, s0.top) && near(L.floorTop - L.z0, s0.floor), 'Deckel- und Bodenstärke wie eingestellt')
+  ok(near(s0.wall / 0.45, Math.round(s0.wall / 0.45), 1e-6), `Wand ${s0.wall} mm = ganzes Vielfaches der Linienbreite 0,45 mm`)
+}
+
+console.log('Dome und Aufnahmebohrungen')
+{
+  const d = b0.derived
+  ok(b0.domes.length === 4, `4 Dome an den Befestigungslöchern (${b0.domes.length})`)
+  const ins = d.mount.insert!
+  ok(ins.id === 'ck-m3x5.7' && ins.hole === 4.0 && ins.length === 5.7, 'M3-Loch → Einsatz M3 × 5,7 mit Bohrung Ø 4,0 mm (Herstellerangabe)')
+  const dm = b0.domes[0], T = d.levels.T
+  ok(near(dm.depth, 5.7 + 1.0), `Bohrtiefe ${dm.depth} = Einsatzlänge + 1 mm Tasche`)
+  ok(filled(b0.solids.base, [dm.at.x, dm.at.y, -T - 1]) === 0, 'Bohrung im Dom ist offen')
+  ok(filled(b0.solids.base, [dm.at.x, dm.at.y, -T - dm.depth + 0.15]) === 0, 'Tasche unter dem Einsatz ist offen')
+  ok(filled(b0.solids.base, [dm.at.x, dm.at.y, -T - dm.depth - 0.4]) > 0, 'unter der Bohrung bleibt Boden stehen')
+  ok(filled(b0.solids.base, [dm.at.x + ins.hole / 2 + 1, dm.at.y, -T - 1]) > 0, 'Domwand um die Bohrung ist Material')
+  ok(filled(b0.solids.base, [dm.at.x + ins.hole / 2 + 0.25, dm.at.y, -T - 0.08], 0.1) === 0 && filled(b0.solids.base, [dm.at.x + ins.hole / 2 + 0.25, dm.at.y, -T - 0.9], 0.1) > 0, 'Fase an der Bohrungskante (oben offen, tiefer Material)')
+  ok(dm.r - ins.hole / 2 >= ins.minWall, `Domwand ${(dm.r - ins.hole / 2).toFixed(2)} ≥ Mindestwand ${ins.minWall}`)
+  ok(INSERTS.every(i => i.hole > 0 && i.length > 0 && i.origin.note.length > 10), 'Einsatz-Tabelle: jeder Eintrag mit Herkunft')
+  const chk = checkCase(b0, board)
+  ok(chk.some(c => c.id === 'screw' && /M3 × 6/.test(c.detail)), 'Schraubenvorschlag M3 × 6 (Platine 1,6 + Einsatz 5,7 − 0,5 → Normlänge)')
+  ok(chk.filter(c => c.id === 'hole').every(c => c.level === 'ok'), 'Platinenlöcher Ø 3,2 passen zu M3')
+  // Loch zu klein für die Schraube
+  const small = demo()
+  for (const f of small.footprints) for (const p of f.pads) if (/MountingHole/.test(f.lib) && p.drill) p.drill = { d: 2.5 }
+  const bs = await build(small)
+  ok(bs.derived.mount.thread === 'M2' && bs.derived.mount.insert!.thread === 'M2', 'Loch Ø 2,5 → M2-Einsatz')
+  const bt = await build(board, { mount: 'tapping' })
+  ok(near(bt.derived.mount.hole, 2.4) && filled(bt.solids.base, [bt.domes[0].at.x, bt.domes[0].at.y, -1.6 - 1]) === 0, 'gewindeformend: Kernloch 2,4 mm (0,8 × d)')
+}
+
+console.log('Öffnungen')
+{
+  const d = b0.derived
+  const usb = d.openings.find(o => o.ref === 'J1')!
+  ok(!!usb && usb.kind === 'side' && usb.what === 'usb', 'USB-C an der Kante bekommt eine Seitenöffnung')
+  const box = d.boxes.find(x => x.ref === 'J1')!
+  // durch die Wand hindurch frei: Punkte entlang der Öffnungsrichtung
+  let free = true
+  for (let t = 0; t < 12; t += 0.25) { const p: [number, number, number] = [usb.c.x + usb.n!.x * t, usb.c.y + usb.n!.y * t, (box.z0 + box.z1) / 2]; if (filled(b0.solids.base, p, 0.1) > 0 || filled(b0.solids.lid, p, 0.1) > 0) free = false }
+  ok(free, 'Weg des Steckers durch die Wand ist frei')
+  ok(usb.width! >= 2 * box.hl + 2 * usb.clearance - 0.01 || usb.width! >= 2 * box.hw + 2 * usb.clearance - 0.01, `Öffnung ${usb.width!.toFixed(2)} mm breiter als Stecker + Spiel`)
+  ok(usb.z0 <= box.z0 - usb.clearance + 1e-6 && usb.z1 >= box.z1 + usb.clearance - 1e-6, 'Öffnung höher als Stecker + Spiel')
+  ok(d.openings.some(o => o.ref === 'D1' && o.what === 'led') && d.openings.some(o => o.ref === 'SW1' && o.what === 'switch'), 'LED und Taster bekommen Deckelöffnungen')
+  ok(b0.parts.some(p => p.id === 'cap:SW1'), 'Taster: Tastenkappe als eigenes Teil')
+  const led = d.openings.find(o => o.ref === 'D1')!
+  ok(filled(b0.solids.lid, [led.c.x, led.c.y, d.levels.zTop - 0.5]) === 0, 'Lichtloch über D1 ist offen')
+  const bp = await build(board, { openings: { D1: { mode: 'pipe' } } })
+  const pipe = bp.parts.find(p => p.id === 'pipe:D1')
+  ok(!!pipe && closedMesh(pipe.mesh), 'Lichtleiter für D1 als eigener geschlossener Körper')
+  // abschaltbar und an das Bauteil gebunden
+  const off = await build(board, { openings: { J1: { on: false, label: 'Ladebuchse' } } })
+  ok(off.derived.openings.find(o => o.ref === 'J1')!.on === false && off.derived.openings.find(o => o.ref === 'J1')!.label === 'Ladebuchse', 'Öffnung abschaltbar, Beschriftung editierbar')
+  const cOff = checkCase(off, board)
+  ok(cOff.some(c => c.id === 'open' && c.level === 'warn' && c.refs?.includes('J1')), 'ohne Öffnung meldet die Prüfung den Stecker an der Kante')
+  // Platine geändert: Bauteil verschoben, Öffnung folgt, eigene Einstellung bleibt
+  const moved = demo()
+  const j1 = moved.footprints.find(f => f.ref === 'J1')!
+  const dy = -4
+  j1.at = { x: j1.at.x, y: j1.at.y + dy }; for (const p of j1.pads) p.at = { x: p.at.x, y: p.at.y + dy }
+  const bm = await build(moved, { openings: { J1: { label: 'Ladebuchse' } } })
+  const um = bm.derived.openings.find(o => o.ref === 'J1')!
+  ok(near(um.c.y, usb.c.y - dy, 0.01) && um.label === 'Ladebuchse', 'Öffnung folgt dem verschobenen Stecker, Beschriftung bleibt')
+}
+
+console.log('Prüfungen')
+{
+  const c = checkCase(b0, board)
+  ok(c.filter(x => x.id === 'solid').every(x => x.level === 'ok'), 'alle Teile gültig und geschlossen')
+  ok(b0.parts.every(p => closedMesh(p.mesh) && p.status === 'NoError'), 'Netze geschlossen (jede Kante zweimal, gegenläufig)')
+  ok(c.filter(x => x.id === 'clear').every(x => x.level === 'ok'), 'keine Kollision Bauteile ↔ Gehäuse: ' + c.filter(x => x.id === 'clear').map(x => x.detail).join(' | '))
+  ok(c.find(x => x.id === 'pcbfit')?.level === 'ok', 'Platine passt in die Schale')
+  ok(c.find(x => x.id === 'hold')?.level === 'ok', 'Platine wird gehalten')
+  ok(c.filter(x => x.id === 'wall').every(x => x.level === 'ok'), 'Wandstärken über Minimum')
+  ok(c.filter(x => x.id === 'print').every(x => x.level === 'ok'), 'Druckbarkeit ohne Stützen: ' + c.filter(x => x.id === 'print').map(x => x.detail).join(' | '))
+  const thin = await build(board, { wall: 0.9 })
+  ok(checkCase(thin, board).some(x => x.id === 'wall' && x.level === 'error'), 'zu dünne Wand wird gemeldet')
+  // manifold.minGap: Überschneidung zählt als Abstand 0 bzw. wird über das Schnittvolumen erkannt
+  const a = w.Manifold.cube(2, true), bx = w.Manifold.cube(1, true)
+  ok(a.intersect(bx).volume() > 0.9, 'Schnittvolumen erkennt eingebettete Körper')
+}
+
+console.log('Varianten: Schnappdeckel, Beschriftung, Merkmale, nicht-rechteckige Platine')
+{
+  const sn = await build(board, { lid: 'snap' })
+  ok(sn.columns.length === 0 && sn.parts.every(p => closedMesh(p.mesh)), 'Schnappdeckel: ohne Säulen, Körper geschlossen')
+  ok(checkCase(sn, board).filter(x => x.id === 'clear').every(x => x.level === 'ok'), 'Schnappdeckel: keine Kollision')
+  ok(sn.size.w < b0.size.w, `Schnappdeckel kleiner (${sn.size.w.toFixed(1)} < ${b0.size.w.toFixed(1)} mm), da ohne Ecksäulen`)
+  const tx = await build(board, { texts: [{ id: 't1', text: 'BoardLab', face: 'top', u: 0, v: 0, size: 6, rot: 0, depth: 0.6, mode: 'engraved', separate: true }] })
+  const lidV = b0.parts.find(p => p.id === 'lid')!.volume, lidT = tx.parts.find(p => p.id === 'lid')!.volume
+  ok(lidT < lidV - 1, `vertiefte Schrift nimmt Material weg (${(lidV - lidT).toFixed(1)} mm³)`)
+  const inl = tx.parts.find(p => p.id === 'text:t1')
+  ok(!!inl && near(inl.volume, lidV - lidT, 0.5), 'Einlage für Mehrfarbdruck füllt die Vertiefung')
+  const all = await build(board, { feet: { on: true, inset: 6 }, tabs: { on: true, width: 14, hole: 4.5 }, din: { on: true }, ventsOn: true, vents: [{ id: 'v', face: 'top', u: 0, v: 0, n: 5, w: 1.6, l: 14, pitch: 3.6, along: 'u' }], fan: { on: true, size: 30, face: 'back', u: 0, v: 0 }, openings: { J5: { strain: true } } })
+  ok(all.parts.every(p => closedMesh(p.mesh) && p.status === 'NoError'), 'mit Füßen, Laschen, Hutschienen-Clip, Schlitzen, Lüfter, Zugentlastung: alle Körper geschlossen')
+  ok(all.parts.some(p => p.id === 'din') && all.solids.base.boundingBox().min[0] < b0.solids.base.boundingBox().min[0] - 5, 'Hutschienen-Clip als Teil, Laschen stehen seitlich über')
+  const noFeet = await build(board, { feet: { on: false, inset: 6 } })
+  const dv = noFeet.parts[0].volume - b0.parts[0].volume, expect = 4 * Math.PI * (7.9 / 2 + 0.25) ** 2 * 0.6
+  ok(near(dv, expect, expect * 0.05), `4 Fußmulden Ø 8,4 × 0,6 mm im Boden (${dv.toFixed(0)} ≈ ${expect.toFixed(0)} mm³)`)
+  ok(caseBom(all).some(l => /Gummifuß/.test(l.name)) && caseBom(all).some(l => /Kabelbinder/.test(l.name)), 'Stückliste: Füße und Kabelbinder')
+  ok(b0.ventSuggest.length > 0, 'Lüftungsschlitze werden über den Leistungsbauteilen vorgeschlagen')
+  // runde Platine
+  const round = importBoard('r.kicad_pcb', new TextEncoder().encode(`(kicad_pcb (version 20221018) (generator test) (general (thickness 1.6)) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (net 0 "")
+  (footprint "MountingHole:MountingHole_3.2mm_M3" (layer "F.Cu") (at 30 18) (property "Reference" "H1") (property "Value" "M3") (attr through_hole)
+    (pad "" np_thru_hole circle (at 0 0) (size 3.2 3.2) (drill 3.2) (layers "*.Cu" "*.Mask")))
+  (footprint "MountingHole:MountingHole_3.2mm_M3" (layer "F.Cu") (at 30 42) (property "Reference" "H2") (property "Value" "M3") (attr through_hole)
+    (pad "" np_thru_hole circle (at 0 0) (size 3.2 3.2) (drill 3.2) (layers "*.Cu" "*.Mask")))
+  (gr_circle (center 30 30) (end 50 30) (stroke (width 0.1) (type default)) (fill none) (layer "Edge.Cuts")))`))
+  const br = await build(round)
+  ok(br.parts.every(p => closedMesh(p.mesh)) && checkCase(br, round).find(x => x.id === 'pcbfit')?.level === 'ok', 'runde Platine: Schale folgt dem Umriss, Platine passt')
+  ok(near(br.size.w, br.size.d, 0.5), `runde Platine: Gehäuse rund (${br.size.w.toFixed(1)} × ${br.size.d.toFixed(1)})`)
+}
+
+console.log('Kollision fremder Körper (STEP-Netz)')
+{
+  const usb = b0.derived.boxes.find(x => x.ref === 'J1')!
+  const cube = w.Manifold.cube([3, 3, 3], true).translate([usb.c.x, usb.c.y, 1]).getMesh()
+  const hits = meshHits(Float32Array.from(cube.vertProperties), Uint32Array.from(cube.triVerts), b0.derived.boxes, { outline: b0.derived.outline, T: 1.6 })
+  ok(hits.some(h => h.ref === 'J1'), 'Würfel im USB-Stecker → Kollision J1')
+  const far = w.Manifold.cube([3, 3, 3], true).translate([0, 0, 80]).getMesh()
+  ok(meshHits(Float32Array.from(far.vertProperties), Uint32Array.from(far.triVerts), b0.derived.boxes).length === 0, 'Würfel weit weg → keine Kollision')
+  // Anbauteil vereinigen
+  const add = w.Manifold.cube([20, 10, 5]).translate([-10, -5, 0]).getMesh()
+  const ba = await buildCase(w, board, { ...defaultCase(), addons: [{ id: 'a', key: 'k', name: 'Adapter', face: 'bottom', u: 0, v: 0, rot: 0, merge: true }] }, { addons: [{ key: 'k', position: Float32Array.from(add.vertProperties), index: Uint32Array.from(add.triVerts) }] })
+  ok(near(ba.parts[0].volume - b0.parts[0].volume, 1000, 30), `Anbauteil unter dem Boden mit der Unterschale vereinigt (+${(ba.parts[0].volume - b0.parts[0].volume).toFixed(0)} mm³)`)
+}
+
+console.log('Export')
+{
+  const z = unzipSync(export3mf(b0.parts, 'Demo'))
+  ok(!!z['3D/3dmodel.model'] && !!z['[Content_Types].xml'] && !!z['_rels/.rels'], '3MF enthält Modell, Content-Types und Beziehungen')
+  const xml = strFromU8(z['3D/3dmodel.model'])
+  const objs = [...xml.matchAll(/<object id="(\d+)"[^>]*name="([^"]*)"/g)]
+  ok(objs.length === b0.parts.length && b0.parts.every(p => xml.includes(`name="${p.name}"`)), `3MF: ${objs.length} Objekte mit Namen`)
+  const nTri = (xml.match(/<triangle /g) ?? []).length, nVert = (xml.match(/<vertex /g) ?? []).length
+  ok(nTri === b0.parts.reduce((a, p) => a + p.mesh.index.length / 3, 0) && nVert === b0.parts.reduce((a, p) => a + p.mesh.position.length / 3, 0), `3MF: ${nTri} Dreiecke, ${nVert} Punkte wie die Teile`)
+  ok(/displaycolor="#[0-9A-F]{8}"/.test(xml) && /unit="millimeter"/.test(xml), '3MF: Farben und Millimeter')
+  const zs = [...xml.matchAll(/z="(-?[\d.]+)"/g)].map(m => +m[1])
+  ok(Math.min(...zs) >= 0, '3MF: alle Teile liegen auf der Druckplatte (z ≥ 0)')
+  const items = [...xml.matchAll(/<item [^>]*transform="([^"]+)"/g)].map(m => m[1].split(' ').map(Number))
+  ok(items.length === b0.parts.length && items.every(t => t[9] > 0 && t[10] > 0 && t[9] < 256 && t[10] < 256), '3MF: Teile auf der 256-mm-Platte verteilt')
+  const stl = exportStl(b0.parts[1])
+  ok(stl.length === 84 + 50 * b0.parts[1].mesh.index.length / 3, 'STL: binär, Größe passt zur Dreieckszahl')
+  const tx = await build(board, { texts: [{ id: 't1', text: 'A', face: 'top', u: 0, v: 0, size: 6, rot: 0, depth: 0.6, mode: 'engraved', separate: true }] })
+  const xt = strFromU8(unzipSync(export3mf(tx.parts, 'T'))['3D/3dmodel.model'])
+  ok(/<components>/.test(xt), '3MF: Schrift-Einlage als Bauteil im Deckel-Objekt (Mehrfarbdruck)')
+  const tp = buildTestPiece(w, board, defaultCase())
+  ok(closedMesh(tp.part.mesh) && tp.part.status === 'NoError' && /Ø 4 mm/.test(tp.info), 'Passstück: geschlossen, mit Einsatzbohrung – ' + tp.info)
+  const bom = caseBom(b0)
+  ok(bom.some(l => /Gewindeeinsatz/.test(l.name) && l.qty === 8) && bom.some(l => /M3 × 6/.test(l.name)) && bom.some(l => /M3 × 8/.test(l.name)), 'Stückliste: 8 Einsätze, Schrauben für Platine und Deckel')
+}
+
+console.log('Speichern und Laden')
+{
+  const b = demo()
+  b.case = { ...defaultCase(), wall: 2.7, openings: { J1: { label: 'Laden' } } }
+  const back = loadProject(saveProject(b))
+  ok(back.case?.wall === 2.7 && back.case.openings.J1.label === 'Laden', 'Gehäuse-Einstellungen werden im Projekt gespeichert')
+  const old = loadProject(saveProject(demo()))
+  ok(old.case === undefined && normalizeCase(old.case).wall === defaultCase().wall, 'altes Projekt ohne Gehäuse lädt, Startwerte greifen')
+  const broken = normalizeCase({ wall: 'x', clearance: -3, openings: [], vents: 7, lid: 'kaputt' })
+  ok(broken.wall === defaultCase().wall && broken.clearance === 0 && Array.isArray(broken.vents) && broken.lid === 'screw', 'unvollständige/kaputte Einstellungen werden aufgefüllt')
+  const r = await computeCase(b)
+  ok(r.parts.length >= 2 && r.checks.length > 5 && r.ms < 20000, `komplette Rechnung in ${r.ms} ms`)
+}
+
+console.log(failed ? `\n${failed} FEHLER` : '\nalle Gehäuse-Tests bestanden')
+process.exit(failed ? 1 : 0)

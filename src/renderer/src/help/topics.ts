@@ -278,7 +278,32 @@ export const TOPICS: HelpTopic[] = [
       { tip: 'Für die Gehäusekonstruktion zählen Höhen und Bohrungen: Die Ersatzquader nutzen die Höhe aus der Quelldatei oder dem Footprint-Namen. Bei hohen Bauteilen ohne Modell lohnt es, unter „Auswahl" ein STEP zuzuweisen.' },
       { warn: 'Vias sind nicht gebohrt (das wären tausende Flächen ohne Nutzen fürs Gehäuse). Bohrungen, die sich überschneiden oder die Kante schneiden, lässt der Export weg und nennt ihre Anzahl.' }
     ],
-    see: ['view']
+    see: ['view', 'case']
+  },
+  {
+    id: 'case', title: 'Gehäuse zum Drucken', group: 'Ansicht',
+    summary: 'Unterschale und Deckel aus der Platine ableiten, Öffnungen und Dome setzen, prüfen und als 3MF oder STL ausgeben.',
+    body: [
+      { shot: 'gehaeuse', caption: 'Der Schritt „Gehäuse"', marks: { 1: 'Merkmale: was aus der Platine kommt, was du hinzufügst, Ausgabe', 2: '3D-Ansicht des Gehäuses', 3: 'Geschlossen, Offen (Deckel abgehoben) oder Platine (Gehäuse durchsichtig)', 4: 'Prüfungen' } },
+      { steps: ['Platine laden oder entwerfen, dann Schritt **Gehäuse** wählen. BoardLab rechnet Unterschale und Deckel aus Umriss, Befestigungslöchern und Bauteilhöhen – auch bei runden oder frei geformten Platinen.', 'Links ein **Merkmal** anklicken: rechts stehen seine Einstellungen. Das Häkchen schaltet es ein oder aus.', 'Rechts unter **Prüfungen** nachsehen, ob alles passt. Grün heißt geprüft und in Ordnung, Gelb ist ein Hinweis, Rot ein Fehler, Grau „konnte nicht prüfen".', 'Unter **Ausgabe** das Gehäuse als **3MF** (alle Teile in Drucklage) oder je Teil als **STL** speichern.'] },
+      { h: 'Was aus der Platine kommt' },
+      { list: ['**Schale:** Wand 2,25 mm (5 Linien à 0,45 mm), Boden und Deckel 2 mm, 0,5 mm Spiel zur Platine, 2 mm Luft über dem höchsten Bauteil. Das sind Startwerte für FDM mit 0,4-mm-Düse – die Punkte neben den Feldern markieren sie.', '**Dome:** Jedes Befestigungsloch bekommt einen Dom. Die Platine liegt darauf, die Schraube geht von oben durch die Platine in einen Gewindeeinsatz oder als gewindeformende Schraube direkt in den Kunststoff. Rippen zum Boden sind abschaltbar.', '**Öffnungen:** USB, Hohlbuchse, RJ45, Stiftleisten und Klemmen an der Kante bekommen eine Öffnung in der Wand, LEDs ein Lichtloch oder einen Lichtleiter, Taster einen Durchbruch oder eine Tastenkappe. Jede Öffnung ist einzeln schaltbar und hat eine eigene Beschriftung.', '**Folgt der Platine:** Verschiebst du ein Bauteil im Layout, wandert seine Öffnung mit. Eigene Einstellungen bleiben am Bezeichner (z. B. J1) bzw. an der Lage des Lochs hängen und werden mit dem Projekt gespeichert.'] },
+      { shot: 'gehaeuse-offen', caption: 'Offen: Deckel abgehoben, Öffnung J4 gewählt', marks: { 1: 'gewählte Öffnung', 2: 'Unterschale mit Platine, Deckel darüber', 3: 'Einstellungen der Öffnung: an/aus, Beschriftung, Spiel' } },
+      { h: 'Deckel' },
+      { list: ['**Verschraubt:** vier Schraubsäulen in den Ecken, Deckelschrauben von oben mit Senkung für den Kopf; Einsatz oder Kernloch wie bei den Domen.', '**Schnapphaken:** Haken innen an der Deckellippe, Fenster in der Wand. Ohne Stützmaterial druckbar; Spiel des Falzes einstellbar.', 'Deckel und Unterschale greifen mit einem **Falz** ineinander; der Deckel wird umgedreht gedruckt.'] },
+      { shot: 'gehaeuse-platine', caption: 'Platine: Gehäuse durchsichtig, Dom gewählt', marks: { 1: 'gewählter Dom', 2: 'Platine im durchsichtigen Gehäuse', 3: 'Loch, Dom und Aufnahme mit Maßen' } },
+      { h: 'Gewindeeinsätze und Schrauben' },
+      { p: 'Unter **Befestigungslöcher → Dome** steht die Tabelle der Einsätze. Bohrung, Länge und Mindestwand der CNC-Kitchen-Einsätze (M2, M2,5, M3, M3 kurz) stammen aus der Maßtabelle des Herstellers; die Bohrungen für Ruthex-Einsätze sind als **Startwert** markiert. Tasche unter dem Einsatz (1 mm), Fase (0,5 mm) und Boden unter dem Dom (0,8 mm) sind ebenfalls Startwerte. Schraubenköpfe nach ISO 4762, Durchgangslöcher nach ISO 273 (fein/mittel), Schraubenlänge aus den Normlängen 3 … 30 mm.' },
+      { tip: 'Erst **Passstück drucken** (unter „Ausgabe"): ein kleines Stück mit Dom, Einsatzbohrung und dem Ausschnitt des ersten Steckers. Passt es, passt auch das Gehäuse – sonst Spiel oder Bohrung anpassen und das Passstück neu drucken.' },
+      { h: 'Prüfungen' },
+      { list: ['**Körper gültig und geschlossen** – jedes Teil ist ein dichter Volumenkörper.', '**Abstand Bauteile ↔ Wand, Deckel, Dome** – Bauteile als Quader aus Footprint und Höhe.', '**Platine passt** und **wird gehalten** – Spiel ringsum, genug Dome.', '**Wandstärke ≥ Minimum** (1,2 mm Wand, 0,8 mm Boden) und **Druckbarkeit** (Brücken und Überhänge in Drucklage, grob).', '**Loch, Kopf, Schraube** – das Platinenloch passt zur Schraube, Schraubenkopf und Dom halten Abstand zu Bauteilen und Kupfer, die Schraubenlänge reicht.', '**Öffnung frei** – ein Stecker an der Kante ohne Öffnung wird gemeldet.'] },
+      { h: 'Merkmale hinzufügen' },
+      { list: ['**Lüftungsschlitze:** schlägt Reihen über warmen Bauteilen vor (aus der Thermik, sonst aus den Gehäusen der Leistungsbauteile). **Lüfter:** Ausschnitt mit Schraublöchern für 25, 30 oder 40 mm.', '**Beschriftung:** Strichschrift erhaben oder vertieft, wahlweise als eigener Körper für den Mehrfarbdruck.', '**Gummifuß-Mulden**, **Wandlaschen** zum Anschrauben, **Clip für Hutschiene TS 35** (eigenes Teil), **Zugentlastung** unter Klemmen.', '**Anbauteil aus STEP:** laden, mit „Fläche anklicken" auf eine Gehäusefläche setzen, verschieben, in 90°-Schritten drehen; vereinigt oder als eigenes Teil. Kollisionen mit Platine und Bauteilen erscheinen unter „Prüfungen".', '**Eigenes Gehäuse (STEP) prüfen:** ein fertiges Gehäuse über die Platine legen; Bauteile, die es schneiden, werden rot markiert.'] },
+      { h: 'Ausgabe' },
+      { list: ['**3MF:** alle Teile mit Namen und Farbe, in Drucklage auf einer 256-mm-Druckplatte verteilt; Schrift-Einlagen als eigener Körper im Teil.', '**STL** je Teil.', 'In **Stückliste & Export** stehen die Gehäuseteile mit Schrauben, Einsätzen, Füßen und geschätztem Filamentgewicht.'] },
+      { warn: 'Alle Maße sind Startwerte für FDM-Drucker mit 0,4-mm-Düse. Drucker, Filament und Einstellungen streuen – das Passstück zeigt, ob Spiel und Bohrungen am eigenen Drucker passen.' }
+    ],
+    see: ['view', 'step-export', 'thermal', 'bom-order']
   },
 
   // ------------------------------------------------------------------ Schaltplan

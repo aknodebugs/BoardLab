@@ -16,6 +16,7 @@ import { api, lcscPart } from './partSource'
 import { exportKicadPcb, exportKicadReport } from '@core/kicad/exportPcb'
 import { MASKS, type BoardStyle, type MaskColor } from './three/paint'
 import { saveFile } from './platform'
+import { caseBomCsv, type CaseBomLine } from '@core/case/bom'
 import { FabExport } from './fabPanel'
 import { fmt, refSort } from './util'
 import { useFiducialProposal } from './fiducialProposal'
@@ -489,7 +490,7 @@ const JLC_TITLE = {
 const FROM_LABEL = { tabelle: 'Preistabelle BoardLab', sortiment: 'JLC-Sortiment der Bibliothek', online: 'LCSC online' } as const
 const NOT_AT_LCSC = 'LCSC liefert zu dieser Nummer keinen Katalogeintrag – Tippfehler oder abgekündigt? So bestückt JLCPCB das Teil nicht; keine Rüstgebühr in der Summe.'
 
-export function BomPanel({ board, go, onChange }: { board: Board; go?(tab: 'layout'): void; onChange?(b: Board): void }) {
+export function BomPanel({ board, go, onChange, caseBom }: { board: Board; go?(tab: 'layout'): void; onChange?(b: Board): void; caseBom?: CaseBomLine[] | null }) {
   const lines = useMemo(() => bomLines(board), [board])
   const kicad = useMemo(() => exportKicadReport(board), [board])
   const missing = lines.filter(l => !l.lcsc).length
@@ -583,6 +584,11 @@ export function BomPanel({ board, go, onChange }: { board: Board; go?(tab: 'layo
         <tfoot><tr><td>{count}</td><td colSpan={2}><b>Summe</b><div className="sub">{price.priced} von {lines.length} Positionen mit Preis</div></td><td className="pr"><b>{usd(price.perBoard)}</b></td><td className="pr"><b>{usd(price.order)}</b><div className="sub">{price.boards} Platinen</div></td></tr></tfoot>
       </table>
       {dnp > 0 && <p className="hint">{dnp === 1 ? "1 Bauteil ist als ‚nicht bestücken' markiert und fehlt" : `${dnp} Bauteile sind als ‚nicht bestücken' markiert und fehlen`} in BOM und Bestückungsliste.</p>}
+      {board.case && <div data-help="case">
+        <h2>Gehäuse-Teile <small>Mechanik, nicht für die Bestückung{caseBom && <> · <button className="link" onClick={() => void saveFile(`${board.name}_Gehaeuse_Stueckliste.csv`, caseBomCsv(caseBom))}>CSV</button></>}</small></h2>
+        {caseBom ? <table className="tbl"><tbody>{caseBom.map((l, i) => <tr key={i}><td>{l.qty}</td><td><b>{l.name}</b><div className="sub">{l.spec}</div></td><td>{l.kind === 'kauf' ? 'Kaufteil' : 'Druckteil'}</td></tr>)}</tbody></table>
+          : <p className="hint">Schrauben, Gewindeeinsätze und Füße erscheinen hier, sobald das Gehäuse im Schritt „Gehäuse" berechnet wurde.{go && <> <button className="link" onClick={() => (go as (t: string) => void)('case')}>Zum Gehäuse</button></>}</p>}
+      </div>}
     </>
   )
 }

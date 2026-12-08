@@ -153,6 +153,19 @@ const SHOTS = {
     const lab = t => all('aside label.field').find(l => shown(l) && l.textContent.startsWith(t));
     const pos = lab('Position X / Y'); pos.scrollIntoView({ block: 'center' }); await sleep(300);
     return { 1: box([pos, lab('Drehung')]), 2: box([lab('Nullpunkt')]), 3: [Math.round(s.x - 30), Math.round(s.y - 40), 60, 80] }`,
+  gehaeuse: `
+    await loadDemo(); await tab('Gehäuse'); await sleep(4000);
+    return { 1: q('.casefeat'), 2: q('.stage .canvas'), 3: box([btn('Geschlossen', 'aside'), btn('Offen', 'aside'), btn('Platine', 'aside')]), 4: q('aside .cchecks') }`,
+  'gehaeuse-offen': `
+    await loadDemo(); await tab('Gehäuse'); await sleep(4000);
+    await click('Offen', 'aside', 1500);
+    const f = all('.casefeat .cfeat').find(e => /^USB|^J\\d/.test(e.textContent) && e.textContent.includes('Seite')) ?? all('.casefeat .cfeat')[6]; f.dispatchEvent(new MouseEvent("click", { bubbles: true })); await sleep(1500);
+    return { 1: box([f]), 2: q('.stage .canvas'), 3: q('aside .cdetail') }`,
+  'gehaeuse-platine': `
+    await loadDemo(); await tab('Gehäuse'); await sleep(4000);
+    await click('Platine', 'aside', 1500);
+    const f = all('.casefeat .cfeat').find(e => e.textContent.startsWith('Dom ')); f.dispatchEvent(new MouseEvent("click", { bubbles: true })); await sleep(1500);
+    return { 1: box([f]), 2: q('.stage .canvas'), 3: q('aside .cdetail') }`,
   'layout-view': `
     await loadDemo(); await tab('Layout'); await sleep(600);
     await click('⟳ 90°', '.viewbar', 400); await click('Einpassen', '.viewbar', 300);

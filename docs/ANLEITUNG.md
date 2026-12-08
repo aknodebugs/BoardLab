@@ -6,7 +6,7 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 **Einstieg:** [Überblick: so ist BoardLab aufgebaut](#t-start) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Lokales Modell einlernen](#t-assistant-tune) · [Wissen des Assistenten: Fachwissen, eigene Unterlagen, anlernen](#t-assistant-wissen) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Automatische Sicherung und Wiederherstellen](#t-backup) · [Updates: neue Versionen von GitHub](#t-update) · [Hilfe und Tutorials benutzen](#t-help) · [Befehlspalette (Strg+K)](#t-palette) · [Tastenkürzel](#t-shortcuts)
 
-**Ansicht:** [3D-Ansicht](#t-view) · [3D-Modell für Fusion 360 & Co. (STEP)](#t-step-export)
+**Ansicht:** [3D-Ansicht](#t-view) · [3D-Modell für Fusion 360 & Co. (STEP)](#t-step-export) · [Gehäuse zum Drucken](#t-case)
 
 **Schaltplan:** [Schaltplan: Bauteile setzen und verschieben](#t-sch-basics) · [Schaltplan: verdrahten, Netze benennen, Versorgung](#t-sch-wire) · [Schaltplan-Prüfung: Pin-Arten, Versorgung, offene Pins](#t-sch-erc) · [Bezeichner neu nummerieren](#t-sch-number) · [Bauteiltabelle: Werte, Footprints, LCSC-Nummern und „nicht bestücken"](#t-sch-fields) · [Schaltplan schneller: per Text verbinden, vervielfältigen, Live-Prüfung](#t-sch-connect) · [Schaltungsbausteine einsetzen](#t-sch-blocks) · [Vom Schaltplan auf die Platine](#t-sch-sync) · [Abgleich Schaltplan ↔ Platine (Änderungsliste)](#t-sch-eco)
 
@@ -459,9 +459,11 @@ Siehe auch: [Automatische Sicherung und Wiederherstellen](#t-backup) · [Überbl
 
 #### Tutorials
 
-Ein Tutorial läuft in der echten App. Ein heller Rahmen mit Pfeil zeigt das Bedienelement, ein Kärtchen erklärt den Schritt. **Du klickst selbst** – sobald der Schritt erledigt ist, geht es von allein weiter. „Tutorial beenden" bricht jederzeit ab.
+Ein Tutorial läuft in der echten App. Ein heller Rahmen mit Pfeil zeigt das Bedienelement, ein Kärtchen daneben erklärt den Schritt. Wo etwas zu tun ist, **klickst du selbst** – sobald der Schritt erledigt ist, geht es von allein weiter. „Tutorial beenden" bricht jederzeit ab.
 
-> 💡 **Tipp:** Ein Tutorial verändert nur, was du selbst anklickst. Für die Übungen wird die Demo-Platine oder ein neuer Entwurf verwendet – vorher speichern, wenn gerade eine eigene Platine offen ist.
+**Erste Schritte** lädt die Demo-Platine selbst und wechselt in jedem Schritt in die passende Ansicht: Ansicht in 3D, Schaltplan, Layout, Prüfung, Thermik, Strom, Stückliste & Export und der Assistent. Ein offenes Projekt wird dafür beiseitegelegt – hat es ungespeicherte Änderungen, fragt BoardLab vorher und sichert es – und kommt beim Beenden des Tutorials zurück.
+
+> 💡 **Tipp:** Die übrigen Tutorials arbeiten mit der Demo-Platine oder einem neuen Entwurf, den du selbst öffnest – dafür vorher speichern, wenn gerade eine eigene Platine offen ist.
 
 Siehe auch: [Überblick: so ist BoardLab aufgebaut](#t-start) · [Tastenkürzel](#t-shortcuts)
 
@@ -565,7 +567,78 @@ Siehe auch: [Platine öffnen, neu beginnen, speichern](#t-open) · [Prüfung: al
 
 > ⚠️ **Achtung:** Vias sind nicht gebohrt (das wären tausende Flächen ohne Nutzen fürs Gehäuse). Bohrungen, die sich überschneiden oder die Kante schneiden, lässt der Export weg und nennt ihre Anzahl.
 
-Siehe auch: [3D-Ansicht](#t-view)
+Siehe auch: [3D-Ansicht](#t-view) · [Gehäuse zum Drucken](#t-case)
+
+<a id="t-case"></a>
+### Gehäuse zum Drucken
+
+*Unterschale und Deckel aus der Platine ableiten, Öffnungen und Dome setzen, prüfen und als 3MF oder STL ausgeben.*
+
+![Der Schritt „Gehäuse"](img/gehaeuse.jpg)
+*Der Schritt „Gehäuse"*
+
+**1** Merkmale: was aus der Platine kommt, was du hinzufügst, Ausgabe · **2** 3D-Ansicht des Gehäuses · **3** Geschlossen, Offen (Deckel abgehoben) oder Platine (Gehäuse durchsichtig) · **4** Prüfungen
+
+1. Platine laden oder entwerfen, dann Schritt **Gehäuse** wählen. BoardLab rechnet Unterschale und Deckel aus Umriss, Befestigungslöchern und Bauteilhöhen – auch bei runden oder frei geformten Platinen.
+2. Links ein **Merkmal** anklicken: rechts stehen seine Einstellungen. Das Häkchen schaltet es ein oder aus.
+3. Rechts unter **Prüfungen** nachsehen, ob alles passt. Grün heißt geprüft und in Ordnung, Gelb ist ein Hinweis, Rot ein Fehler, Grau „konnte nicht prüfen".
+4. Unter **Ausgabe** das Gehäuse als **3MF** (alle Teile in Drucklage) oder je Teil als **STL** speichern.
+
+#### Was aus der Platine kommt
+
+- **Schale:** Wand 2,25 mm (5 Linien à 0,45 mm), Boden und Deckel 2 mm, 0,5 mm Spiel zur Platine, 2 mm Luft über dem höchsten Bauteil. Das sind Startwerte für FDM mit 0,4-mm-Düse – die Punkte neben den Feldern markieren sie.
+- **Dome:** Jedes Befestigungsloch bekommt einen Dom. Die Platine liegt darauf, die Schraube geht von oben durch die Platine in einen Gewindeeinsatz oder als gewindeformende Schraube direkt in den Kunststoff. Rippen zum Boden sind abschaltbar.
+- **Öffnungen:** USB, Hohlbuchse, RJ45, Stiftleisten und Klemmen an der Kante bekommen eine Öffnung in der Wand, LEDs ein Lichtloch oder einen Lichtleiter, Taster einen Durchbruch oder eine Tastenkappe. Jede Öffnung ist einzeln schaltbar und hat eine eigene Beschriftung.
+- **Folgt der Platine:** Verschiebst du ein Bauteil im Layout, wandert seine Öffnung mit. Eigene Einstellungen bleiben am Bezeichner (z. B. J1) bzw. an der Lage des Lochs hängen und werden mit dem Projekt gespeichert.
+
+![Offen: Deckel abgehoben, Öffnung J4 gewählt](img/gehaeuse-offen.jpg)
+*Offen: Deckel abgehoben, Öffnung J4 gewählt*
+
+**1** gewählte Öffnung · **2** Unterschale mit Platine, Deckel darüber · **3** Einstellungen der Öffnung: an/aus, Beschriftung, Spiel
+
+#### Deckel
+
+- **Verschraubt:** vier Schraubsäulen in den Ecken, Deckelschrauben von oben mit Senkung für den Kopf; Einsatz oder Kernloch wie bei den Domen.
+- **Schnapphaken:** Haken innen an der Deckellippe, Fenster in der Wand. Ohne Stützmaterial druckbar; Spiel des Falzes einstellbar.
+- Deckel und Unterschale greifen mit einem **Falz** ineinander; der Deckel wird umgedreht gedruckt.
+
+![Platine: Gehäuse durchsichtig, Dom gewählt](img/gehaeuse-platine.jpg)
+*Platine: Gehäuse durchsichtig, Dom gewählt*
+
+**1** gewählter Dom · **2** Platine im durchsichtigen Gehäuse · **3** Loch, Dom und Aufnahme mit Maßen
+
+#### Gewindeeinsätze und Schrauben
+
+Unter **Befestigungslöcher → Dome** steht die Tabelle der Einsätze. Bohrung, Länge und Mindestwand der CNC-Kitchen-Einsätze (M2, M2,5, M3, M3 kurz) stammen aus der Maßtabelle des Herstellers; die Bohrungen für Ruthex-Einsätze sind als **Startwert** markiert. Tasche unter dem Einsatz (1 mm), Fase (0,5 mm) und Boden unter dem Dom (0,8 mm) sind ebenfalls Startwerte. Schraubenköpfe nach ISO 4762, Durchgangslöcher nach ISO 273 (fein/mittel), Schraubenlänge aus den Normlängen 3 … 30 mm.
+
+> 💡 **Tipp:** Erst **Passstück drucken** (unter „Ausgabe"): ein kleines Stück mit Dom, Einsatzbohrung und dem Ausschnitt des ersten Steckers. Passt es, passt auch das Gehäuse – sonst Spiel oder Bohrung anpassen und das Passstück neu drucken.
+
+#### Prüfungen
+
+- **Körper gültig und geschlossen** – jedes Teil ist ein dichter Volumenkörper.
+- **Abstand Bauteile ↔ Wand, Deckel, Dome** – Bauteile als Quader aus Footprint und Höhe.
+- **Platine passt** und **wird gehalten** – Spiel ringsum, genug Dome.
+- **Wandstärke ≥ Minimum** (1,2 mm Wand, 0,8 mm Boden) und **Druckbarkeit** (Brücken und Überhänge in Drucklage, grob).
+- **Loch, Kopf, Schraube** – das Platinenloch passt zur Schraube, Schraubenkopf und Dom halten Abstand zu Bauteilen und Kupfer, die Schraubenlänge reicht.
+- **Öffnung frei** – ein Stecker an der Kante ohne Öffnung wird gemeldet.
+
+#### Merkmale hinzufügen
+
+- **Lüftungsschlitze:** schlägt Reihen über warmen Bauteilen vor (aus der Thermik, sonst aus den Gehäusen der Leistungsbauteile). **Lüfter:** Ausschnitt mit Schraublöchern für 25, 30 oder 40 mm.
+- **Beschriftung:** Strichschrift erhaben oder vertieft, wahlweise als eigener Körper für den Mehrfarbdruck.
+- **Gummifuß-Mulden**, **Wandlaschen** zum Anschrauben, **Clip für Hutschiene TS 35** (eigenes Teil), **Zugentlastung** unter Klemmen.
+- **Anbauteil aus STEP:** laden, mit „Fläche anklicken" auf eine Gehäusefläche setzen, verschieben, in 90°-Schritten drehen; vereinigt oder als eigenes Teil. Kollisionen mit Platine und Bauteilen erscheinen unter „Prüfungen".
+- **Eigenes Gehäuse (STEP) prüfen:** ein fertiges Gehäuse über die Platine legen; Bauteile, die es schneiden, werden rot markiert.
+
+#### Ausgabe
+
+- **3MF:** alle Teile mit Namen und Farbe, in Drucklage auf einer 256-mm-Druckplatte verteilt; Schrift-Einlagen als eigener Körper im Teil.
+- **STL** je Teil.
+- In **Stückliste & Export** stehen die Gehäuseteile mit Schrauben, Einsätzen, Füßen und geschätztem Filamentgewicht.
+
+> ⚠️ **Achtung:** Alle Maße sind Startwerte für FDM-Drucker mit 0,4-mm-Düse. Drucker, Filament und Einstellungen streuen – das Passstück zeigt, ob Spiel und Bohrungen am eigenen Drucker passen.
+
+Siehe auch: [3D-Ansicht](#t-view) · [3D-Modell für Fusion 360 & Co. (STEP)](#t-step-export) · [Thermik: wie warm wird die Platine?](#t-thermal) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order)
 
 ## Schaltplan
 

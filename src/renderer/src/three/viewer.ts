@@ -107,6 +107,7 @@ export class Viewer {
       const r = dom.getBoundingClientRect()
       const ray = new THREE.Raycaster()
       ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera)
+      if (this.pickCase(ray)) return
       const hit = ray.intersectObjects(this.partsGroup.visible ? [this.partsGroup, this.modelsGroup] : [], true).filter(h => { let q: THREE.Object3D | null = h.object; while (q) { if (!q.visible) return false; q = q.parent } return true })[0]
       let o: THREE.Object3D | null = hit?.object ?? null
       while (o && !o.userData.ref) o = o.parent
@@ -737,6 +738,87 @@ export class Viewer {
     }
     this.labelGroup.visible = this.partsGroup.visible
     this.dirty = true
+  }
+
+  // ---------- Gehäuse (Schritt „Gehäuse") ----------
+  // Lage wie die STEP-Modelle: z nach oben, y = −Platinen-y, z = 0 auf der Platinenoberseite
+  private caseGroup = new THREE.Group()
+  private caseItems: { id: string; mesh: THREE.Mesh; withLid: boolean; ghost: boolean }[] = []
+  private caseMarks = new THREE.Group()
+  /** Klick auf eine Gehäusefläche (Punkt und Flächennormale in Gehäuse-Lage); null = aus */
+  onCasePick: ((p: [number, number, number], n: [number, number, number]) => void) | null = null
+  private caseLayer() { if (!this.caseGroup.parent) { this.root.add(this.caseGroup); this.caseGroup.rotation.x = -Math.PI / 2; this.caseGroup.add(this.caseMarks) } }
+  private caseMesh(m: { position: Float32Array; index: Uint32Array }, color: string, opacity: number) {
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(m.position, 3)); geo.setIndex(new THREE.BufferAttribute(m.index, 1)); geo.computeVertexNormals()
+    const see = opacity < 0.99
+    const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(color), roughness: 0.62, metalness: 0.02, flatShading: true, transparent: see, opacity, depthWrite: !see, side: see ? THREE.DoubleSide : THREE.FrontSide })
+    const mesh = new THREE.Mesh(geo, mat); mesh.castShadow = !see; mesh.receiveShadow = !see
+    return mesh
+  }
+  /** Gehäuseteile zeigen; mode: geschlossen, offen (Deckel um lift angehoben) oder Platine (Gehäuse durchsichtig) */
+  setCase(parts: { id: string; color: string; withLid: boolean; mesh: { position: Float32Array; index: Uint32Array } }[] | null, mode: 'closed' | 'open' | 'board' = 'closed', lift = 0) {
+    this.caseLayer()
+    for (const c of this.caseItems.filter(x => !x.ghost)) { this.caseGroup.remove(c.mesh); c.mesh.geometry.dispose(); (c.mesh.material as THREE.Material).dispose() }
+    this.caseItems = this.caseItems.filter(x => x.ghost)
+    for (const p of parts ?? []) {
+      const mesh = this.caseMesh(p.mesh, p.color, mode === 'board' ? 0.22 : 1)
+      if (mode === 'open' && p.withLid) mesh.position.z = lift
+      mesh.userData.caseId = p.id
+      this.caseGroup.add(mesh); this.caseItems.push({ id: p.id, mesh, withLid: p.withLid, ghost: false })
+    }
+    this.dirty = true
+  }
+  /** Fremdes Gehäuse / Anbauteil-Vorschau: durchsichtig, Lage schon eingerechnet */
+  setCaseGhost(items: { id: string; color: string; opacity: number; mesh: { position: Float32Array; index: Uint32Array } }[]) {
+    this.caseLayer()
+    for (const c of this.caseItems.filter(x => x.ghost)) { this.caseGroup.remove(c.mesh); c.mesh.geometry.dispose(); (c.mesh.material as THREE.Material).dispose() }
+    this.caseItems = this.caseItems.filter(x => !x.ghost)
+    for (const g of items) {
+      const mesh = this.caseMesh(g.mesh, g.color, g.opacity)
+      mesh.userData.caseId = g.id
+      this.caseGroup.add(mesh); this.caseItems.push({ id: g.id, mesh, withLid: false, ghost: true })
+    }
+    this.dirty = true
+  }
+  /** Markierte Bauteilquader (Kollision rot, Auswahl blau) */
+  setCaseMarks(boxes: { c: { x: number; y: number }; rot: number; hl: number; hw: number; z0: number; z1: number; color: string }[]) {
+    this.caseLayer()
+    for (const c of [...this.caseMarks.children]) { this.caseMarks.remove(c); const m = c as THREE.Mesh; m.geometry.dispose(); (m.material as THREE.Material).dispose() }
+    for (const b of boxes) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(2 * b.hl + 0.1, 2 * b.hw + 0.1, b.z1 - b.z0 + 0.1), new THREE.MeshBasicMaterial({ color: b.color, transparent: true, opacity: 0.45, depthWrite: false }))
+      m.position.set(b.c.x, b.c.y, (b.z0 + b.z1) / 2); m.rotation.z = b.rot * Math.PI / 180; m.renderOrder = 3
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry), new THREE.LineBasicMaterial({ color: b.color }))
+      m.add(edges)
+      this.caseMarks.add(m)
+    }
+    this.dirty = true
+  }
+  /** Gehäuse im Bild: Schrägansicht, die das ganze Gehäuse fasst */
+  /** padLeft: Breite (px) einer Tafel, die links über der Ansicht liegt – das Gehäuse rückt in den freien Teil */
+  viewCase(size: { w: number; d: number; h: number }, padLeft = 0) {
+    const r = 0.5 * Math.hypot(size.w + 10, size.d + 10, size.h * 2 + 10)
+    const cw = Math.max(50, this.el.clientWidth), free = Math.min(0.45, Math.max(0, padLeft) / cw)
+    const vh = this.camera.fov * Math.PI / 360, hh = Math.atan(Math.tan(vh) * this.camera.aspect * (1 - free))
+    const dist = r / Math.sin(Math.min(vh, hh)) * 0.95
+    const dir = new THREE.Vector3(-0.42, 0.62, 0.66).normalize()
+    // Blickziel nach links verschieben, damit die Mitte des Gehäuses in der Mitte des freien Bereichs liegt
+    const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), dir).normalize()
+    const halfW = dist * Math.tan(vh) * this.camera.aspect
+    const target = new THREE.Vector3(0, size.h * 0.15, 0).addScaledVector(right, -halfW * free)
+    this.controls.target.copy(target)
+    this.camera.position.copy(target).addScaledVector(dir, dist)
+    this.fitKind = undefined; this.camera.up.set(0, 1, 0); this.controls.update(); this.dirty = true
+  }
+  /** Treffer auf dem Gehäuse unter dem Mauszeiger (für das Setzen von Anbauteilen) */
+  private pickCase(ray: THREE.Raycaster): boolean {
+    if (!this.onCasePick || !this.caseItems.length) return false
+    const hit = ray.intersectObjects(this.caseItems.filter(x => !x.ghost).map(x => x.mesh), false)[0]
+    if (!hit || !hit.face) return false
+    const p = this.caseGroup.worldToLocal(hit.point.clone())
+    const n = hit.face.normal.clone()
+    this.onCasePick([p.x, p.y, p.z], [n.x, n.y, n.z])
+    return true
   }
 
   screenshot(): string { this.renderer.render(this.scene, this.camera); return this.renderer.domElement.toDataURL('image/png') }

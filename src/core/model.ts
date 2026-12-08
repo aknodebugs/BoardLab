@@ -132,6 +132,8 @@ export interface Board {
   sketches?: Record<string, import('./sketch/sketch').Sketch>
   /** Benutzerparameter wie in Fusion (Name, Formel), nutzbar in jeder Bemaßung */
   params?: import('./sketch/params').Param[]
+  /** Gehäuse-Einstellungen (Schritt „Gehäuse"); Abgeleitetes wird aus der Platine neu berechnet */
+  case?: import('./case/types').CaseSettings
 }
 
 export const isTop = (layer: string) => layer.startsWith('F.')
