@@ -4,7 +4,7 @@
 import { importBoard } from '../src/core/importBoard'
 import { demoKicadPcb } from '../src/core/demo'
 import { computeCase, type CaseResult } from '../src/core/case/studio'
-import { caseHeat, chimneyFlow, fanPoint, fanCurve, orificeK, singleFlow, ventOpenings, CASE_MATERIALS, softenOf, FAN_ANCHOR, type HeatPart } from '../src/core/case/heat'
+import { caseHeat, chimneyFlow, fanPoint, fanCurve, forcedH, orificeK, singleFlow, ventOpenings, CASE_MATERIALS, softenOf, FAN_ANCHOR, type HeatPart } from '../src/core/case/heat'
 import { defaultCase, normalizeCase, type CaseSettings, type CaseVent } from '../src/core/case/types'
 import { saveProject, loadProject } from '../src/core/edit/project'
 
@@ -114,6 +114,33 @@ console.log('Plausibilität des Modells (Demo-Platine, 2,7 W)')
   const pcs = heat(S({ material: 'PC' }), scale(0.3))
   ok(pcs.checks.some(c => c.level === 'ok' && /PC hält/.test(c.title)), 'PC bei 0,8 W: hält')
   ok(a.suggestions.length > 0 && a.assumptions.length >= 8, `${a.suggestions.length} Vorschläge, ${a.assumptions.length} Annahmen`)
+
+  // Lüfter an, keine Schlitze: die aktuelle Ausführung rechnet nur mit den vorhandenen Öffnungen (keine), nicht mit dem
+  // Schlitz-Vorschlag (sonst „PLA hält" bei ~30 °C statt Erweichung)
+  {
+    const sF = S({ material: 'PLA', fan: { on: true, size: 40, face: 'back', u: 0, v: 0, volt: 12, speed: 'normal', dir: 'out' } })
+    const fr0 = heat(sF), cv = fr0.variants.find(x => x.current)!
+    ok(fr0.current === 'fan' && cv.flow.aIn === 0 && cv.flow.q === 0 && !/Schlitz-Vorschlag/.test(cv.note), `Lüfter ohne Öffnung: aktuelle Ausführung ohne Vorschlagsschlitze (Zuluft ${f(cv.flow.aIn, 0)} mm², ${f(cv.flow.q, 2)} m³/h; ${cv.note})`)
+    ok(Math.abs(fr0.air - cv.air) < 1e-9 && fr0.air > fr0.variants.find(x => x.key === 'closed')!.air - 5, `Lüfter ohne Öffnung: Innenluft ${f(fr0.air, 1)} °C nicht kühler als geschlossen (${f(fr0.variants.find(x => x.key === 'closed')!.air, 1)} °C) – er rührt nur um`)
+    ok(!fr0.checks.some(c => /PLA hält/.test(c.title)) && fr0.checks.some(c => /PLA wird weich|PLA: wenig Abstand/.test(c.title)), `PLA mit Lüfter ohne Öffnung: ${fr0.checks.find(c => /PLA/.test(c.title))?.title}`)
+    const vRow = fr0.variants.find(x => x.key === 'vents')
+    ok(!vRow || (vRow.suggested && /Vorschlag/.test(vRow.note)), 'Vorschlagsschlitze nur in der Vergleichszeile und dort als Vorschlag gekennzeichnet')
+  }
+
+  // erzwungene Konvektion: Lauflänge in mm wird in m umgerechnet. h = 3,86·√(0,3 m/s / 0,08 m) = 7,475 W/(m²K)
+  ok(rel(forcedH(0.3, 80), 7.4749) < 1e-3 && forcedH(0, 80) === 0, `h_erzwungen(0,3 m/s; 80 mm) = ${f(forcedH(0.3, 80), 3)} W/(m²K) (Handrechnung 7,475; vorher mit mm gerechnet 0,236)`)
+
+  // Lüfter-Vorschlag: innen nur, wo der Lüfterkörper (Bautiefe) Platine, Bauteile und Dome frei lässt; sonst außen
+  {
+    const sug = a.fanSuggestion!
+    ok(!!sug && sug.mount === 'inside', `Lüfter-Vorschlag innen: ${sug?.size} mm, ${sug?.face}, u ${sug?.u}, v ${sug?.v}`)
+    const gs = await computeCase(board, S({ fan: sug }), { powers })
+    const fc = gs.checks.find(c => c.id === 'fan')
+    ok(fc?.level === 'ok', `vorgeschlagene Lage besteht die Prüfung „Lüfter hat innen Platz": ${fc?.detail}`)
+    const L0 = geo.levels, blk = { ref: 'BLOCK', kind: 'module', label: 'x', value: 'x', c: { x: (geo.bounds.min[0] + geo.bounds.max[0]) / 2, y: (geo.bounds.min[1] + geo.bounds.max[1]) / 2 }, rot: 0, hl: 500, hw: 500, z0: L0.floorTop, z1: L0.lidInner, side: 'top' } as CaseResult['boxes'][number]
+    const full = heat(S(), hot, { ...geo, boxes: [...geo.boxes, blk] })
+    ok(full.fanSuggestion?.mount === 'outside' && /außen/.test(full.variants.find(x => x.key === 'fan')!.note), `innen kein Platz → Vorschlag „außen aufsetzen": ${full.variants.find(x => x.key === 'fan')!.note}`)
+  }
 
   // Betriebsfall typisch
   const typ = heat(S({ heat: { ...base.heat, load: 'typical', typical: { Q1: 0.5 } } }))

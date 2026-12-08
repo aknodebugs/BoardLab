@@ -5,8 +5,8 @@ import { importBoard } from '../src/core/importBoard'
 import { demoKicadPcb } from '../src/core/demo'
 import type { Board } from '../src/core/model'
 import { loadManifold } from '../src/core/case/manifold'
-import { buildCase, type CaseBuild } from '../src/core/case/build'
-import { checkCase, closedMesh } from '../src/core/case/checks'
+import { buildCase, toMesh, type CaseBuild } from '../src/core/case/build'
+import { checkCase, closedMesh, overhangs } from '../src/core/case/checks'
 import { defaultCase, normalizeCase, type CaseSettings } from '../src/core/case/types'
 import { export3mf, exportStl } from '../src/core/case/export'
 import { caseBom } from '../src/core/case/bom'
@@ -86,6 +86,17 @@ console.log('Öffnungen')
   const bp = await build(board, { openings: { D1: { mode: 'pipe' } } })
   const pipe = bp.parts.find(p => p.id === 'pipe:D1')
   ok(!!pipe && closedMesh(pipe.mesh), 'Lichtleiter für D1 als eigener geschlossener Körper')
+  // Drucklage: Kragen sitzt oben am Schaft – Unterseite 45°, kein frei hängender Ring; Hinweis passt zur Lage
+  const cap = bp.parts.find(p => p.id === 'cap:SW1')!
+  for (const p of [pipe!, cap]) {
+    const oh = overhangs(p)
+    ok(oh.bridge + oh.slope < 0.5 && !/Kragen aufs Bett/.test(p.printNote), `${p.name} (${p.print}): frei hängend ${oh.bridge.toFixed(1)} + ${oh.slope.toFixed(1)} mm² – ${p.printNote}`)
+  }
+  ok(checkCase(bp, board).filter(x => x.id === 'print').every(x => x.level === 'ok'), 'Druckbarkeit mit Lichtleiter und Tastenkappe ok')
+  // kleiner freier Ring (Kragen ohne Schräge) an einem Zusatzteil wird gemeldet
+  const ringM = w.Manifold.cylinder(6, 1.35, 1.35, 32).add(w.Manifold.cylinder(0.8, 2.55, 2.55, 32).translate([0, 0, 4]))
+  const ring = { ...pipe!, id: 'pipe:TEST', name: 'Ring', mesh: toMesh(ringM), volume: ringM.volume() }
+  ok(checkCase({ ...bp, parts: [...bp.parts, ring] }, board).some(x => x.id === 'print' && x.level === 'warn' && /Ring/.test(x.detail)), 'freier Ring (≈ 15 mm²) an einem Lichtleiter → Warnung')
   // abschaltbar und an das Bauteil gebunden
   const off = await build(board, { openings: { J1: { on: false, label: 'Ladebuchse' } } })
   ok(off.derived.openings.find(o => o.ref === 'J1')!.on === false && off.derived.openings.find(o => o.ref === 'J1')!.label === 'Ladebuchse', 'Öffnung abschaltbar, Beschriftung editierbar')
@@ -113,6 +124,26 @@ console.log('Prüfungen')
   ok(c.filter(x => x.id === 'print').every(x => x.level === 'ok'), 'Druckbarkeit ohne Stützen: ' + c.filter(x => x.id === 'print').map(x => x.detail).join(' | '))
   const thin = await build(board, { wall: 0.9 })
   ok(checkCase(thin, board).some(x => x.id === 'wall' && x.level === 'error'), 'zu dünne Wand wird gemeldet')
+  // Deckelsäulen: Einsatzbohrung (Einsatzlänge + Tasche ab der Trennung) darf ohne Platinendome nicht durch den Boden gehen
+  for (const mount of ['insert', 'none'] as const) {
+    const bm = await build(board, { mount, feet: { on: false, inset: 6 } })
+    const L = bm.derived.levels, li = bm.derived.lidInsert, col = bm.columns[0]
+    const bottom = L.split - li.length - 1.0
+    const cf = checkCase(bm, board).find(x => x.id === 'colfloor')
+    ok(bottom - L.z0 >= 0.8 - 1e-6 && filled(bm.solids.base, [col.at.x, col.at.y, L.z0 + 0.4], 0.3) > 0 && cf?.level === 'ok', `Befestigung ${mount}: unter der Einsatzbohrung der Deckelsäule bleiben ${(bottom - L.z0).toFixed(2)} mm Boden (≥ 0,8), Prüfung: ${cf?.detail}`)
+  }
+  // Spiel 0 an Steckeröffnungen ist erlaubt; zu kleine Öffnung (negatives Spiel) wird gegen den Wanddurchgang gemeldet
+  const c0 = checkCase(await build(board, { openingClearance: 0 }), board).filter(x => x.id === 'open')
+  ok(c0.length > 0 && c0.every(x => x.level === 'ok'), 'Steckeröffnungen mit Spiel 0: ok – ' + c0.map(x => x.detail).join(' | '))
+  const cNeg = checkCase(await build(board, { openings: { J1: { clearance: -0.3 } } }), board).filter(x => x.id === 'open')
+  ok(cNeg.some(x => x.level === 'error' && x.refs?.includes('J1')) && cNeg.filter(x => !x.refs?.includes('J1')).every(x => x.level === 'ok'), 'Öffnung kleiner als der Stecker an der Wand → Fehler nur für J1')
+  // Lüfterkörper (Bautiefe) innen gegen Platine und Bauteile; außen aufgesetzt: kein Innenkörper
+  const fIn = await build(board, { fan: { on: true, size: 40, face: 'back', u: 0, v: 0 } })
+  const fcIn = checkCase(fIn, board).find(x => x.id === 'fan')
+  ok(!!fIn.solids.fan && fcIn?.level === 'error' && /Platine/.test(fcIn.detail), `Lüfter 40 mm hinten in Platinenhöhe: ${fcIn?.detail}`)
+  const fOut = await build(board, { fan: { on: true, size: 40, face: 'back', u: 0, v: 0, mount: 'outside' } })
+  const fcOut = checkCase(fOut, board).find(x => x.id === 'fan')
+  ok(!fOut.solids.fan && fcOut?.level === 'ok' && /außen/.test(fcOut.detail), `Lüfter außen aufgesetzt: ${fcOut?.detail}`)
   // manifold.minGap: Überschneidung zählt als Abstand 0 bzw. wird über das Schnittvolumen erkannt
   const a = w.Manifold.cube(2, true), bx = w.Manifold.cube(1, true)
   ok(a.intersect(bx).volume() > 0.9, 'Schnittvolumen erkennt eingebettete Körper')

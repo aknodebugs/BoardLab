@@ -46,6 +46,8 @@ export interface CaseFan {
   volt?: 5 | 12 | 24; speed?: FanSpeed
   /** bläst aus dem Gehäuse heraus (Standard) oder hinein */
   dir?: 'out' | 'in'
+  /** Lüfter innen hinter der Wand (Standard; der Körper wird gegen Platine und Bauteile geprüft) oder außen aufgesetzt */
+  mount?: 'inside' | 'outside'
   /** eigene Datenblattwerte: max. Volumenstrom m³/h, max. Druck Pa, Leistung W */
   own?: { q: number; p: number; pel?: number }
   /** älteres Feld (ungenutzt) */
@@ -182,7 +184,7 @@ function normalizeFan(f: CaseFan): CaseFan {
   return {
     ...f, on: !!f.on, size: SIZES.includes(f.size) ? f.size : 30,
     volt: f.volt === 5 || f.volt === 24 ? f.volt : 12, speed: f.speed === 'low' || f.speed === 'high' ? f.speed : 'normal',
-    dir: f.dir === 'in' ? 'in' : 'out', own
+    dir: f.dir === 'in' ? 'in' : 'out', mount: f.mount === 'outside' ? 'outside' : 'inside', own
   }
 }
 /** Wärme-Einstellungen; Projekte ohne dieses Feld (vor 0.7.0) bekommen die Startwerte */

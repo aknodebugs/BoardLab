@@ -227,9 +227,13 @@ export function App() {
   /** Während einer Bibliotheks-Vorschau: gespeicherter Stand des geparkten Projekts – bleibt es ungespeichert, wird es weiter gesichert */
   const [backClean, setBackClean] = useState<Board | null>(null)
   const [backup, setBackup] = useState<Backup | null>(null)
+  /** Beiseitegelegtes Projekt (eigener Sicherungsplatz, z. B. während des Tutorials geparkt und dann abgestürzt/geschlossen) */
+  const [parked, setParked] = useState<Backup | null>(null)
   /** zählt jedes übernommene Projekt hoch: Editoren und Dialoge starten dann frisch, auch bei gleichem Platinennamen */
   const [proj, setProj] = useState(0)
-  useEffect(() => { void backupRead().then(setBackup) }, [])
+  useEffect(() => { void backupRead().then(setBackup); void backupRead('parked').then(setParked) }, [])
+  /** docSeq der Demo-Platine eines laufenden Tutorials: die Demo wird nicht gesichert (der Platz gehört der echten Arbeit) */
+  const tourDemoDoc = useRef<number | null>(null)
   /** Datei des offenen Projekts (nur Desktop): dorthin schreibt Strg+S ohne Dialog. null: importiert, neu, Demo, Sicherung */
   const [filePath, setFilePath] = useState<string | null>(null)
   /** Fremde Sperre dieser Datei: jemand anderes hat sie offen. Strg+S fragt dann einmal nach. */
@@ -285,7 +289,7 @@ export function App() {
     if (!preview) {
       setBack(board); setBackClean(clean)
       // Die Sicherung wenige Sekunden nach der letzten Änderung entfällt mit der Vorschau – Ungespeichertes gleich sichern
-      if (board && board !== clean) void backupWrite(board.name, saveProject(board))
+      if (board && board !== clean && tourDemoDoc.current !== docSeq.current) void backupWrite(board.name, saveProject(board))
     }
     adopt(previewBoard(lf), {}); setPreview(true); setLibOpen(false); setTab('view')
   }, [adopt, board, clean, preview])
@@ -688,17 +692,25 @@ export function App() {
   saveKey.current = as => { if (board) void saveBoard(as) }
   saveAgain.current = saved => { if (board && board !== saved && !preview) void saveBoard() }
   // Automatische Sicherung: wenige Sekunden nach der letzten Änderung, und noch einmal beim Schließen
+  // Die Demo-Platine eines Tutorials wird nicht gesichert: das geparkte Projekt liegt in seinem eigenen Platz, und die
+  // Sicherung des letzten Stands soll nicht mit Demo-Änderungen überschrieben werden
+  const onTourDemo = tourDemoDoc.current !== null && tourDemoDoc.current === docSeq.current
   const dirty = !!board && !preview && board !== clean
+  const backupDirty = dirty && !onTourDemo
   const dirtyBoard = useRef<Board | null>(null)
   // auch das hinter einer Bibliotheks-Vorschau geparkte Projekt – das Update und das Schließen sichern es sonst nicht
-  dirtyBoard.current = dirty ? board : preview && back && back !== backClean ? back : null
+  dirtyBoard.current = backupDirty ? board : preview && back && back !== backClean ? back : null
   useEffect(() => {
-    if (!dirty || !board) return
+    if (!backupDirty || !board) return
     const t = window.setTimeout(() => { void backupWrite(board.name, saveProject(board)) }, 4000)
     return () => window.clearTimeout(t)
-  }, [board, dirty])
+  }, [board, backupDirty])
   useEffect(() => {
-    const flush = () => { const b = dirtyBoard.current; if (b) void backupWrite(b.name, saveProject(b)) }
+    const flush = () => {
+      const b = dirtyBoard.current; if (b) void backupWrite(b.name, saveProject(b))
+      // Tutorial läuft: das geparkte ungespeicherte Projekt (noch einmal) in seinen eigenen Platz – der nächste Start bietet es an
+      const st = tourStash.current; if (st?.parked) void backupWrite(st.board.name, saveProject(st.board), 'parked')
+    }
     window.addEventListener('pagehide', flush); window.addEventListener('beforeunload', flush)
     return () => { window.removeEventListener('pagehide', flush); window.removeEventListener('beforeunload', flush) }
   }, [])
@@ -718,16 +730,32 @@ export function App() {
     const off = updateApi.onChange(take)
     // Vor dem Neustart: Ungespeichertes in die Sicherung schreiben (danach bietet die Startseite es zum Wiederherstellen an)
     const offFlush = updateApi.onFlush(async () => {
-      const b = dirtyBoard.current
-      if (!b) return 'clean'
+      const b = dirtyBoard.current, st = tourStash.current
+      if (!b && !st?.parked) return 'clean'
       // Scheitert das Sichern (Platte voll, Datei gesperrt), hält das Update an – sonst wäre die Arbeit nach dem Neustart weg
-      try { await backupWriteStrict(b.name, saveProject(b)); return 'saved' } catch { return 'failed' }
+      try {
+        if (b) await backupWriteStrict(b.name, saveProject(b))
+        if (st?.parked) await backupWriteStrict(st.board.name, saveProject(st.board), 'parked')
+        return 'saved'
+      } catch { return 'failed' }
     })
     return () => { off(); offFlush() }
   }, [])
   const restoreBackup = () => {
     if (!backup) return
     try { adopt(loadProject(backup.text)); setClean(null); setPreview(false); setBack(null); setLibOpen(false); setBackup(null); attach(null) } catch (e) { setError('Die Sicherung ließ sich nicht lesen: ' + (e as Error).message) }
+  }
+  /** Beiseitegelegtes Projekt zurückholen: es wird zum offenen (ungespeicherten) Projekt und wandert in den Platz 'last'.
+   *  Liegt dort noch eine nicht wiederhergestellte Sicherung, rückt sie in den Platz 'parked' – nichts wird überschrieben. */
+  const restoreParked = () => {
+    if (!parked) return
+    try {
+      adopt(loadProject(parked.text)); setClean(null); setPreview(false); setBack(null); setLibOpen(false); attach(null)
+      const other = backup
+      void backupWrite(parked.name, parked.text)
+      if (other) void backupWrite(other.name, other.text, 'parked'); else void backupClear('parked')
+      setParked(other); setBackup(null)
+    } catch (e) { setError('Die Sicherung ließ sich nicht lesen: ' + (e as Error).message) }
   }
   /** Neuer Entwurf: leere Platine, Einstieg über den Schaltplan. */
   const [newDlg, setNewDlg] = useState(false)
@@ -787,7 +815,9 @@ export function App() {
   const demo = () => load(DEMO_FILE, new TextEncoder().encode(demoKicadPcb()), DEMO_POWER)
 
   // Tutorial mit Demo-Platine: das offene Projekt (auch ein ungespeichertes) wird geparkt und beim Beenden zurückgeholt
-  const tourStash = useRef<{ board: Board; clean: Board | null; filePath: string | null; tab: Tab; past: Board[]; future: Board[]; edges: typeof docEdges.current } | null>(null)
+  // Ungespeichertes geparktes Projekt: liegt im eigenen Sicherungsplatz 'parked' (parked: true). Die Auto-Sicherung sichert
+  // die Demo nicht, das Speichern löscht nur 'last'; bei Absturz/Schließen bietet der nächste Start das Projekt an.
+  const tourStash = useRef<{ board: Board; clean: Board | null; filePath: string | null; tab: Tab; past: Board[]; future: Board[]; edges: typeof docEdges.current; parked: boolean } | null>(null)
   const tourDemo = useRef<Board | null>(null)
   const startTour = (id: string) => {
     const t = tourById(id)
@@ -797,31 +827,42 @@ export function App() {
       // Während einer Bibliotheks-Vorschau ist das eigentliche Projekt das geparkte
       const own = preview ? back : board, ownClean = preview ? backClean : clean
       const unsaved = !!own && own !== ownClean
-      if (own && unsaved && !window.confirm(`Das Tutorial lädt die Demo-Platine.\n\n„${own.name}“ hat ungespeicherte Änderungen. Sie gehen nicht verloren: BoardLab legt das Projekt beiseite (und sichert es) und öffnet es beim Beenden des Tutorials wieder.\n\nTutorial starten?`)) return
-      if (own && unsaved) void backupWrite(own.name, saveProject(own))
-      tourStash.current = own ? { board: own, clean: ownClean, filePath: filePathRef.current, tab, past, future, edges: docEdges.current } : null
+      if (own && unsaved && !window.confirm(`Das Tutorial lädt die Demo-Platine.\n\n„${own.name}“ hat ungespeicherte Änderungen. Sie gehen nicht verloren: BoardLab legt das Projekt beiseite, sichert es in einem eigenen Platz und öffnet es beim Beenden des Tutorials wieder. Stürzt BoardLab ab oder wird es vorher geschlossen, bietet der nächste Start das Projekt zum Wiederherstellen an.\n\nTutorial starten?`)) return
+      if (own && unsaved) void backupWrite(own.name, saveProject(own), 'parked')
+      tourStash.current = own ? { board: own, clean: ownClean, filePath: filePathRef.current, tab, past, future, edges: docEdges.current, parked: unsaved } : null
       try {
         const d = importBoard(DEMO_FILE, new TextEncoder().encode(demoKicadPcb()))
         adopt(d, DEMO_POWER); setPreview(false); setBack(null); setLibOpen(false); attach(null)
-        tourDemo.current = d
-      } catch (e) { setError((e as Error).message); tourStash.current = null; return }
-    } else { tourStash.current = null; tourDemo.current = null }
+        tourDemo.current = d; tourDemoDoc.current = docSeq.current
+      } catch (e) {
+        setError((e as Error).message)
+        if (tourStash.current?.parked) void backupClear('parked')
+        tourStash.current = null; return
+      }
+    } else { tourStash.current = null; tourDemo.current = null; tourDemoDoc.current = null }
     setTour(id)
   }
   const endTour = () => {
     setTour(null)
     const s = tourStash.current, d = tourDemo.current
-    tourStash.current = null; tourDemo.current = null
+    tourStash.current = null; tourDemo.current = null; tourDemoDoc.current = null
     if (!s) return
     // Hat der Nutzer während des Tutorials ein anderes Projekt geöffnet, nicht ungefragt schließen
     const onDemo = !!board && !!d && board.name === d.name && !preview
-    if (!onDemo && board && !window.confirm(`Zurück zu „${s.board.name}“?\n\nDas jetzt offene Projekt „${board.name}“ wird dabei geschlossen${board !== clean ? ' – seine ungespeicherten Änderungen bleiben nur in der Sicherung' : ''}.`)) {
+    const otherDirty = !onDemo && !!board && board !== clean
+    if (!onDemo && board && !window.confirm(`Zurück zu „${s.board.name}“?\n\nDas jetzt offene Projekt „${board.name}“ wird dabei geschlossen${otherDirty ? ' – seine ungespeicherten Änderungen werden beiseitegelegt und auf der Startseite zum Wiederherstellen angeboten' : ''}.${s.parked ? `\n\nAbbrechen: „${board.name}“ bleibt offen; „${s.board.name}“ bleibt gesichert und wird auf der Startseite zum Wiederherstellen angeboten.` : ''}`)) {
       if (board !== clean) void backupWrite(board.name, saveProject(board))
+      // das geparkte Projekt bleibt im eigenen Platz und wird angeboten
+      if (s.parked) setParked({ name: s.board.name, time: Date.now(), text: saveProject(s.board) })
       return
     }
-    if (!onDemo && board && board !== clean) void backupWrite(board.name, saveProject(board))
+    // Das geschlossene, ungespeicherte Projekt rückt in den Platz 'parked' (es ist jetzt das beiseitegelegte); sonst wird
+    // der Platz frei – das zurückgeholte Projekt ist wieder offen und wird ab jetzt normal gesichert
+    if (otherDirty) { const text = saveProject(board!); void backupWrite(board!.name, text, 'parked'); setParked({ name: board!.name, time: Date.now(), text }) }
+    else if (s.parked) void backupClear('parked')
     adopt(s.board); setClean(s.clean); setPast(s.past); setFuture(s.future); docEdges.current = s.edges
     setPreview(false); setBack(null); attach(s.filePath); setTab(s.tab)
+    if (s.parked) void backupWrite(s.board.name, saveProject(s.board))
   }
   useEffect(() => { initialBoardFile().then(r => { if (r) load(r.name, r.bytes, undefined, r.path) }) }, [load])
   useEffect(() => { if (modelStatus) console.info('[BoardLab] ' + modelStatus) }, [modelStatus])
@@ -886,6 +927,11 @@ export function App() {
                   <b>Nicht gespeicherte Arbeit gefunden</b>
                   <div>{backup.name} · Stand {new Date(backup.time).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}</div>
                   <div className="row"><button className="primary" onClick={restoreBackup}>Wiederherstellen</button><button onClick={() => { setBackup(null); void backupClear() }}>Verwerfen</button></div>
+                </div>}
+                {parked && <div className="advice restore" data-help="backup">
+                  <b>Beiseitegelegtes Projekt gefunden</b>
+                  <div>{parked.name} · Stand {new Date(parked.time).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })} · ungespeichert (z. B. während eines Tutorials geparkt)</div>
+                  <div className="row"><button className="primary" onClick={restoreParked}>Wiederherstellen</button><button onClick={() => { if (window.confirm(`„${parked.name}“ endgültig verwerfen? Die ungespeicherten Änderungen sind dann weg.`)) { setParked(null); void backupClear('parked') } }}>Verwerfen</button></div>
                 </div>}
                 <div className="row"><button className="primary" onClick={open}>Platine öffnen…</button><button onClick={newProject}>Neuer Entwurf</button><button onClick={demo}>Demo-Platine laden</button></div>
                 {chatApi && <div className="wish">

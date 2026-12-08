@@ -14,6 +14,7 @@ import type { Board } from '../model'
 import { simulateThermal, defaultThermalSettings, type PartPower, type ThermalResult } from '../thermal/solver'
 import type { CaseFace, CaseFan, CaseHeat, CaseMaterial, CaseSettings, CaseVent, FanSize, FanSpeed } from './types'
 import { FACE_LABEL, normalizeHeat } from './types'
+import { fanBodyBox } from './tables'
 import type { DomeInfo, FaceFrame } from './build'
 import type { Levels, PartBox } from './derive'
 
@@ -170,6 +171,8 @@ export interface CaseHeatResult {
   assumptions: string[]
   /** fehlende Werte, nach denen die Oberfläche fragt */
   missing: { kind: 'power' | 'typical'; refs: string[]; text: string }[]
+  /** Lüfter-Vorschlag (wenn kein Lüfter eingeschaltet ist): Lage innen frei von Platine und Bauteilen, sonst außen */
+  fanSuggestion?: CaseFan
   ms: number
 }
 
@@ -214,7 +217,7 @@ interface NetIn {
   pBoard: number; gBoard: number; fRad: number; gDome: number
   parts: NetPart[]
   pAir: number; vent: Vent; cd: number
-  /** Luftgeschwindigkeit innen (Lüfter), m/s; 0 = frei */
+  /** Luftgeschwindigkeit innen (Lüfter), m/s; 0 = frei; Lauflänge der Strömung in mm */
   vIn: number; lFlow: number
   linear?: boolean
 }
@@ -228,6 +231,10 @@ interface NetOut {
 function cNat(face: CaseFace, hotBelow: boolean): number {
   if (face === 'top' || face === 'bottom') return hotBelow ? 1.32 : 0.59
   return 1.42
+}
+/** Erzwungene Konvektion, laminare Plattenströmung: h = 3,86·√(v/L), v in m/s, Lauflänge lMm in mm (wird in m umgerechnet) */
+export function forcedH(v: number, lMm: number): number {
+  return v > 0 ? 3.86 * Math.sqrt(v / Math.max(0.01, lMm * 1e-3)) : 0
 }
 function solveNet(n: NetIn): NetOut {
   const hasBoard = n.pBoard > 0 && n.gBoard > 0
@@ -279,7 +286,7 @@ function solveNet(n: NetIn): NetOut {
       for (const g of p.gaps) { const k = fi(g.face); link(iP(j), iWi(k), gapG(g, T[iP(j)], T[iWi(k)])) }
     })
     // Wände
-    const hForced = n.vIn > 0 ? 3.86 * Math.sqrt(n.vIn / Math.max(0.01, n.lFlow)) : 0
+    const hForced = forcedH(n.vIn, n.lFlow)
     n.walls.forEach((w, k) => {
       const twi = T[iWi(k)], two = T[iWo(k)]
       const dIn = n.linear ? 10 : Math.max(0.1, Math.abs(T[0] - twi)), dOut = n.linear ? 10 : Math.max(0.1, Math.abs(two - n.ta))
@@ -450,26 +457,58 @@ export function caseHeat(board: Board, s: CaseSettings, geo: CaseGeo, partsIn: H
   const curFan = s.fan?.on ? s.fan : undefined
   const current: VariantKey = curFan ? 'fan' : curOpen.length ? 'vents' : 'closed'
   const sugOpen = ventOpenings(geo.ventSuggest, geo.faces)
+  // Die aktuelle Ausführung rechnet nur mit den tatsächlich vorhandenen Öffnungen (curOpen); Vorschlagsschlitze nur in den
+  // Vergleichszeilen, die selbst Vorschläge sind.
   const ventOpen = curOpen.length ? curOpen : sugOpen
+  /** Lüfterkörper innen frei: im Innenraum, nicht in der Platinenebene, nicht in Bauteilquadern oder Domen (0,5 mm Luft) */
+  const fanInsideFree = (fan: CaseFan): boolean => {
+    const bx = fanBodyBox(fan, geo.faces[fan.face], thick(fan.face)), e = 1e-6, m = 0.5
+    if (bx.min[0] < inner.x0 - e || bx.max[0] > inner.x1 + e || bx.min[1] < inner.y0 - e || bx.max[1] > inner.y1 + e || bx.min[2] < L.floorTop - e || bx.max[2] > L.lidInner + e) return false
+    const hit = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => bx.min[0] < x1 + m && bx.max[0] > x0 - m && bx.min[1] < y1 + m && bx.max[1] > y0 - m && bx.min[2] < z1 + m && bx.max[2] > z0 - m
+    if (hit(inner.x0, inner.x1, inner.y0, inner.y1, -T, 0)) return false   // Platine füllt den Innenraum bis aufs Spiel
+    for (const b of geo.boxes) {
+      const a = b.rot * Math.PI / 180, ex = Math.abs(b.hl * Math.cos(a)) + Math.abs(b.hw * Math.sin(a)), ey = Math.abs(b.hl * Math.sin(a)) + Math.abs(b.hw * Math.cos(a))
+      if (hit(b.c.x - ex, b.c.x + ex, b.c.y - ey, b.c.y + ey, b.z0, b.z1)) return false
+    }
+    for (const dm of geo.domes) if (hit(dm.at.x - dm.r, dm.at.x + dm.r, dm.at.y - dm.r, dm.at.y + dm.r, dm.z0, dm.z1)) return false
+    return true
+  }
   const fanFor = (): CaseFan => {
     if (curFan) return curFan
-    // Vorschlag: größter Lüfter, der hinten (sonst im Deckel) Platz hat, oben an der Wand, bläst nach außen
-    const fits = (sz: number, f: CaseFace) => f === 'top' ? sz + 6 <= Math.min(w, dd) : sz + 6 <= Math.min(f === 'front' || f === 'back' ? w : dd, ho)
+    // Vorschlag: größter Lüfter, der innen Platz hat – hinten, sonst im Deckel, sonst an einer anderen Seite; bläst nach außen.
+    // Seitenwand: über der Platine (sonst darunter); Deckel: möglichst weit weg von den Zuluftschlitzen.
     const sizes: FanSize[] = [60, 50, 40, 30, 25]
-    const side = sizes.find(sz => fits(sz, 'back'))
-    if (side) return { on: true, size: side, face: 'back', u: 0, v: 0, volt: 12, speed: 'normal', dir: 'out' }
-    const top = sizes.find(sz => fits(sz, 'top')) ?? 25
-    // im Deckel möglichst weit weg von den Zuluftschlitzen
     const far = ventOpen.length ? ventOpen.reduce((a, o) => a + o.c[0] * o.area, 0) / ventOpen.reduce((a, o) => a + o.area, 0) : geo.faces.top.o[0]
+    const cz = geo.faces.front.o[2]
+    const base = { on: true, volt: 12, speed: 'normal', dir: 'out', mount: 'inside' } as const
+    for (const face of ['back', 'top', 'left', 'right', 'front'] as CaseFace[]) for (const size of sizes) {
+      const span = face === 'left' || face === 'right' ? inner.y1 - inner.y0 : inner.x1 - inner.x0
+      const um = Math.max(0, span / 2 - size / 2 - 1)
+      const us = face === 'top' ? (far > geo.faces.top.o[0] ? [-um, um, 0] : [um, -um, 0]) : [0, um, -um]
+      const vs = face === 'top' ? [0, (inner.y1 - inner.y0) / 2 - size / 2 - 1, -((inner.y1 - inner.y0) / 2 - size / 2 - 1)]
+        : [(0.5 + L.lidInner) / 2 - cz, (L.floorTop - T - 0.5) / 2 - cz, 0]
+      for (const v of vs) for (const u of us) {
+        const f: CaseFan = { ...base, size, face, u: Math.round(u), v: Math.round(v * 10) / 10 }
+        if (fanInsideFree(f)) return f
+      }
+    }
+    // innen nirgends Platz: außen aufsetzen (größter Lüfter, der auf die Rückwand bzw. den Deckel passt)
+    const fits = (sz: number, f: CaseFace) => f === 'top' ? sz + 6 <= Math.min(w, dd) : sz + 6 <= Math.min(f === 'front' || f === 'back' ? w : dd, ho)
+    const side = sizes.find(sz => fits(sz, 'back'))
+    if (side) return { ...base, mount: 'outside', size: side, face: 'back', u: 0, v: 0 }
+    const top = sizes.find(sz => fits(sz, 'top')) ?? 25
     const um = Math.max(0, w / 2 - top / 2 - 4), u = far > geo.faces.top.o[0] ? -um : um
-    return { on: true, size: top, face: 'top', u: Math.round(u), v: 0, volt: 12, speed: 'normal', dir: 'out' }
+    return { ...base, mount: 'outside', size: top, face: 'top', u: Math.round(u), v: 0 }
   }
   const fanV = fanFor()
   const runs: { key: VariantKey; label: string; suggested: boolean; note: string; r: ReturnType<typeof run> }[] = []
   runs.push({ key: 'closed', label: 'geschlossen', suggested: false, note: 'ohne Schlitze und Lüfter', r: run([], undefined) })
   if (ventOpen.length) runs.push({ key: 'vents', label: 'mit Schlitzen', suggested: !curOpen.length, note: curOpen.length ? `${curOpen.length} Reihe(n), ${de(curOpen.reduce((a, o) => a + o.area, 0), 0)} mm²` : `Vorschlag: ${sugOpen.length} Reihe(n), ${de(sugOpen.reduce((a, o) => a + o.area, 0), 0)} mm²`, r: run(ventOpen, undefined) })
-  const fanOpen = ventOpen
-  runs.push({ key: 'fan', label: 'mit Lüfter', suggested: !curFan, note: `${curFan ? '' : 'Vorschlag: '}${fanV.size} mm, ${FACE_LABEL[fanV.face]}${fanOpen.length ? `, Zuluft ${de(fanOpen.reduce((a, o) => a + o.area, 0), 0)} mm²${curOpen.length ? '' : ' (Schlitz-Vorschlag)'}` : ', ohne weitere Öffnung'}`, r: run(fanOpen, fanV) })
+  // Ist der Lüfter die aktuelle Ausführung, zählen nur die vorhandenen Öffnungen – sonst wäre z. B. ein Lüfter ohne jede
+  // Öffnung mit den Vorschlagsschlitzen gerechnet und viel zu kühl
+  const fanOpen = curFan ? curOpen : ventOpen
+  const fanWhere = fanV.mount === 'outside' ? `, außen aufgesetzt${curFan ? '' : ' (innen kein Platz)'}` : ''
+  runs.push({ key: 'fan', label: 'mit Lüfter', suggested: !curFan, note: `${curFan ? '' : 'Vorschlag: '}${fanV.size} mm, ${FACE_LABEL[fanV.face]}${fanWhere}${fanOpen.length ? `, Zuluft ${de(fanOpen.reduce((a, o) => a + o.area, 0), 0)} mm²${curOpen.length ? '' : ' (Schlitz-Vorschlag)'}` : ', ohne weitere Öffnung'}`, r: run(fanOpen, fanV) })
   const cur = runs.find(x => x.key === current) ?? runs[0]
 
   const tMaxOf = (ref: string) => parts.find(p => p.ref === ref)?.tMax ?? 125
@@ -590,7 +629,7 @@ export function caseHeat(board: Board, s: CaseSettings, geo: CaseGeo, partsIn: H
         const open = ventOpen.length ? ventOpen : mk(400)
         const sizes: FanSize[] = [25, 30, 40, 50, 60]
         const ok = sizes.map(sz => ({ sz, air: run(open, { ...fanV, size: sz, own: undefined, speed: 'normal' }).net.air })).find(x => x.air <= target)
-        if (ok) suggestions.push(`Ein Lüfter ${ok.sz} mm (Klasse „normal", geschätzte Kennlinie) reicht für ≤ ${de(target, 0)} °C (ca. ${de(ok.air, 0)} °C), blasend nach außen ${fanV.face === 'top' ? 'im Deckel' : 'oben an der Rückwand'}, Zuluft gegenüber unten – nicht direkt neben dem Lüfter.`)
+        if (ok) suggestions.push(`Ein Lüfter ${ok.sz} mm (Klasse „normal", geschätzte Kennlinie) reicht für ≤ ${de(target, 0)} °C (ca. ${de(ok.air, 0)} °C), blasend nach außen ${fanV.face === 'top' ? 'im Deckel' : `an der Wand ${FACE_LABEL[fanV.face]}`}${fanV.mount === 'outside' ? ' (außen aufgesetzt – innen ist kein Platz für den Lüfterkörper)' : ''}, Zuluft gegenüber unten – nicht direkt neben dem Lüfter.`)
       }
     }
     if (vv) {
@@ -631,7 +670,7 @@ export function caseHeat(board: Board, s: CaseSettings, geo: CaseGeo, partsIn: H
     paths: { vent: r.net.qVent, walls: FACES.reduce((a, f) => a + faces[f].q, 0), direct: r.net.qDirect, domes: r.net.qDomes },
     ...(boardOut ? { board: boardOut } : {}),
     scale: { lo: Math.floor(ta), hi: Math.ceil(hiT / 5) * 5 },
-    sentence, checks, suggestions, assumptions, missing, ms: Date.now() - t0
+    sentence, checks, suggestions, assumptions, missing, ...(curFan ? {} : { fanSuggestion: fanV }), ms: Date.now() - t0
   }
 }
 

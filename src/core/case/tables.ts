@@ -84,7 +84,22 @@ export const DENSITY: Record<string, number> = { PLA: 1.24, PETG: 1.27, ABS: 1.0
 export const DIN_RAIL = { width: 35, height: 7.5, flange: 1.0, origin: { src: 'quelle', note: 'Hutschiene TS 35 × 7,5 nach EN 60715; Clip-Maße selbst sind Startwerte' } as Origin }
 
 /** Lüfter: Rahmenmaß → Lochabstand der Befestigungsschrauben (übliche Baugrößen; Lochdurchmesser 50/60 mm als Startwert,
- *  am Datenblatt des Lüfters prüfen). Kennlinien: heat.ts, FAN_TABLE */
-export const FANS: Record<number, { holes: number; screw: number }> = { 25: { holes: 20, screw: 2.9 }, 30: { holes: 24, screw: 3.2 }, 40: { holes: 32, screw: 3.4 }, 50: { holes: 40, screw: 4.3 }, 60: { holes: 50, screw: 4.3 } }
+ *  am Datenblatt des Lüfters prüfen). Kennlinien: heat.ts, FAN_TABLE.
+ *  depth: Bautiefe der Lüfter, deren Kennlinie heat.ts verwendet (Sunon MF25100/MF30101/MF50101: 10 mm, Noctua NF-A4x10:
+ *  10 mm, NF-A6x25: 25 mm) – der Lüfterkörper belegt diese Tiefe innen hinter der Wand. */
+export const FANS: Record<number, { holes: number; screw: number; depth: number }> = { 25: { holes: 20, screw: 2.9, depth: 10 }, 30: { holes: 24, screw: 3.2, depth: 10 }, 40: { holes: 32, screw: 3.4, depth: 10 }, 50: { holes: 40, screw: 4.3, depth: 10 }, 60: { holes: 50, screw: 4.3, depth: 25 } }
+
+/** Lüfterkörper innen hinter der Wand als achsparalleler Quader (Gehäuse-Lage). Flächen sind achsparallel, daher genau.
+ *  thick: Wandstärke der Fläche. Der Körper beginnt 0,05 mm vor der Wandinnenseite (berührt sie nicht rechnerisch). */
+export function fanBodyBox(fan: { size: number; face: string; u: number; v: number }, frame: { o: number[]; u: number[]; v: number[]; n: number[] }, thick: number): { min: [number, number, number]; max: [number, number, number] } {
+  const depth = FANS[fan.size]?.depth ?? 10, h = fan.size / 2
+  const min: [number, number, number] = [Infinity, Infinity, Infinity], max: [number, number, number] = [-Infinity, -Infinity, -Infinity]
+  for (const a of [-h, h]) for (const b of [-h, h]) for (const c of [-thick - 0.05, -thick - depth]) for (let i = 0; i < 3; i++) {
+    const x = frame.o[i] + (fan.u + a) * frame.u[i] + (fan.v + b) * frame.v[i] + c * frame.n[i]
+    if (x < min[i]) min[i] = x
+    if (x > max[i]) max[i] = x
+  }
+  return { min, max }
+}
 
 export const fmtMm = (v: number) => v.toLocaleString('de-DE', { maximumFractionDigits: 2 })

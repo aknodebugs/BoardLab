@@ -15,9 +15,9 @@ contextBridge.exposeInMainWorld('boardlab', {
     saveAs: (name: string, content: string): Promise<unknown> => ipcRenderer.invoke('project:saveAs', name, content)
   },
   backup: {
-    write: (name: string, text: string): Promise<void> => ipcRenderer.invoke('backup:write', name, text),
-    read: (): Promise<{ name: string; time: number; text: string } | null> => ipcRenderer.invoke('backup:read'),
-    clear: (): Promise<void> => ipcRenderer.invoke('backup:clear')
+    write: (name: string, text: string, slot?: 'last' | 'parked'): Promise<void> => ipcRenderer.invoke('backup:write', name, text, slot),
+    read: (slot?: 'last' | 'parked'): Promise<{ name: string; time: number; text: string } | null> => ipcRenderer.invoke('backup:read', slot),
+    clear: (slot?: 'last' | 'parked'): Promise<void> => ipcRenderer.invoke('backup:clear', slot)
   },
   // Assistent: Gespräch mit Claude Code (Abo des Nutzers) und Live-Zugriff auf das offene Projekt
   chat: {

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { writeAtomic } from './atomic'
+import { clearBackup, readBackup, slotOf, writeBackup } from './backupStore'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, userInfo } from 'node:os'
 import { basename, dirname, join, normalize, resolve, sep } from 'node:path'
@@ -258,22 +259,12 @@ ipcMain.handle('file:save', async (_e, name: string, content: string, isDataUrl:
   return true
 })
 
-// Automatische Sicherung: der letzte ungespeicherte Stand, damit nach Absturz oder versehentlichem Schließen nichts fehlt
+// Automatische Sicherung: der letzte ungespeicherte Stand, damit nach Absturz oder versehentlichem Schließen nichts fehlt.
+// Eigener Platz 'parked' für ein beiseitegelegtes Projekt (Tutorial) – siehe backupStore.ts
 const backupDir = () => join(app.getPath('userData'), 'sicherung')
-ipcMain.handle('backup:write', async (_e, name: string, text: string) => {
-  const dir = backupDir(), tmp = join(dir, 'stand.tmp')
-  await mkdir(dir, { recursive: true })
-  await writeFile(tmp, String(text), 'utf8')
-  await rename(tmp, join(dir, 'stand.boardlab'))   // erst vollständig schreiben, dann tauschen: nie eine halbe Datei
-  await writeFile(join(dir, 'stand.json'), JSON.stringify({ name: String(name), time: Date.now() }), 'utf8')
-})
-ipcMain.handle('backup:read', async () => {
-  try {
-    const meta = JSON.parse(await readFile(join(backupDir(), 'stand.json'), 'utf8')) as { name: string; time: number }
-    return { name: meta.name, time: meta.time, text: await readFile(join(backupDir(), 'stand.boardlab'), 'utf8') }
-  } catch { return null }
-})
-ipcMain.handle('backup:clear', async () => { await rm(backupDir(), { recursive: true, force: true }) })
+ipcMain.handle('backup:write', async (_e, name: string, text: string, slot?: string) => { await writeBackup(backupDir(), slotOf(slot), name, text) })
+ipcMain.handle('backup:read', async (_e, slot?: string) => readBackup(backupDir(), slotOf(slot)))
+ipcMain.handle('backup:clear', async (_e, slot?: string) => { await clearBackup(backupDir(), slotOf(slot)) })
 
 app.whenReady().then(() => {
   protocol.handle('app', async req => {

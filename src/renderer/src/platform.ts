@@ -20,7 +20,7 @@ interface Api {
   openDatasheet?(code: string): Promise<string>
   libraryInfo?(): Promise<LibraryInfo>
   chooseLibrary?(): Promise<LibraryInfo | null>
-  backup?: { write(name: string, text: string): Promise<void>; read(): Promise<Backup | null>; clear(): Promise<void> }
+  backup?: { write(name: string, text: string, slot?: BackupSlot): Promise<void>; read(slot?: BackupSlot): Promise<Backup | null>; clear(slot?: BackupSlot): Promise<void> }
   chat?: ChatApi
   live?: { onRequest(cb: (req: LiveRequest) => void): () => void; reply(id: number, payload: unknown): void }
   update?: UpdateApi
@@ -248,17 +248,20 @@ const idbRun = async <T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => I
   const db = await idb()
   try { return await new Promise<T>((resolve, reject) => { const q = run(db.transaction('backup', mode).objectStore('backup')); q.onsuccess = () => resolve(q.result); q.onerror = () => reject(q.error) }) } finally { db.close() }
 }
-export async function backupWrite(name: string, text: string): Promise<void> {
-  try { await backupWriteStrict(name, text) } catch { /* Sicherung ist Zugabe: ein voller Speicher darf die Arbeit nicht stören */ }
+/** Platz der Sicherung: 'last' = letzter ungespeicherter Stand, 'parked' = beiseitegelegtes Projekt (Tutorial). Die
+ *  Auto-Sicherung und das Löschen nach dem Speichern betreffen nur 'last'. */
+export type BackupSlot = 'last' | 'parked'
+export async function backupWrite(name: string, text: string, slot: BackupSlot = 'last'): Promise<void> {
+  try { await backupWriteStrict(name, text, slot) } catch { /* Sicherung ist Zugabe: ein voller Speicher darf die Arbeit nicht stören */ }
 }
 /** Wie backupWrite, meldet aber Fehler – vor einem Update muss klar sein, ob die Sicherung wirklich geschrieben wurde. */
-export async function backupWriteStrict(name: string, text: string): Promise<void> {
-  if (api?.backup) await api.backup.write(name, text)
-  else if (!api) await idbRun('readwrite', s => s.put({ name, time: Date.now(), text } satisfies Backup, 'last'))
+export async function backupWriteStrict(name: string, text: string, slot: BackupSlot = 'last'): Promise<void> {
+  if (api?.backup) await api.backup.write(name, text, slot)
+  else if (!api) await idbRun('readwrite', s => s.put({ name, time: Date.now(), text } satisfies Backup, slot))
 }
-export async function backupRead(): Promise<Backup | null> {
-  try { return api?.backup ? await api.backup.read() : api ? null : (await idbRun<Backup | undefined>('readonly', s => s.get('last'))) ?? null } catch { return null }
+export async function backupRead(slot: BackupSlot = 'last'): Promise<Backup | null> {
+  try { return api?.backup ? await api.backup.read(slot) : api ? null : (await idbRun<Backup | undefined>('readonly', s => s.get(slot))) ?? null } catch { return null }
 }
-export async function backupClear(): Promise<void> {
-  try { if (api?.backup) await api.backup.clear(); else if (!api) await idbRun('readwrite', s => s.delete('last')) } catch { /* nichts zu tun */ }
+export async function backupClear(slot: BackupSlot = 'last'): Promise<void> {
+  try { if (api?.backup) await api.backup.clear(slot); else if (!api) await idbRun('readwrite', s => s.delete(slot)) } catch { /* nichts zu tun */ }
 }

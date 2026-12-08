@@ -4,7 +4,7 @@ import type { ManifoldToplevel, Manifold, CrossSection, Mat4, Vec2 as V2 } from 
 import type { Board, Vec2 } from '../model'
 import { distToLoop, polyArea, pointInPoly } from '../geom'
 import { textStrokes } from '../export/strokeFont'
-import { DIN_RAIL, FANS, FDM, FOOT, INSERT_EXTRA, SCREWS } from './tables'
+import { DIN_RAIL, FANS, FDM, FOOT, INSERT_EXTRA, SCREWS, fanBodyBox } from './tables'
 import { deriveCase, pickLength, type Derived, type Opening } from './derive'
 import type { CaseAddon, CaseFace, CaseSettings, CaseText, CaseVent } from './types'
 
@@ -43,7 +43,7 @@ export interface CaseBuild {
   ventSuggest: CaseVent[]
   notes: string[]
   /** Körper für die Prüfungen (nur innerhalb des Aufrufs gültig) */
-  solids: { base: Manifold; lid: Manifold; extras: Manifold[] }
+  solids: { base: Manifold; lid: Manifold; extras: Manifold[]; /** Lüfterkörper innen (nur bei innen montiertem Lüfter) */ fan?: Manifold }
   wasm: ManifoldToplevel
 }
 
@@ -275,14 +275,18 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
       if (o.what === 'led' && o.mode === 'pipe') {
         const dp = o.d - 0.3, zb = o.partTop + 0.3
         let pipe = cyl(o.c, dp / 2, zb, L.zTop + 0.4, dp / 2, 32)
-        if (free > 1.4) pipe = pipe.add(cyl(o.c, dp / 2 + 1.2, L.lidInner - 0.85, L.lidInner - 0.05, dp / 2 + 1.2, 32))
-        extras.push({ id: 'pipe:' + o.ref, name: 'Lichtleiter ' + o.ref, solid: pipe, withLid: true, print: 'up', note: 'aufrecht, Kragen aufs Bett – transparentes/naturfarbenes Filament', color: '#f4f1d0' })
+        // Kragen unter dem Deckel hält den Lichtleiter; er sitzt oben am Schaft. Unterseite als 45°-Kegel, damit das Teil
+        // aufrecht (Schaft unten auf dem Bett) ohne frei hängenden Ring druckbar ist
+        const wc = Math.min(1.2, free - 1.15)
+        if (wc >= 0.4) pipe = pipe.add(cyl(o.c, dp / 2 + wc, L.lidInner - 0.85, L.lidInner - 0.05, dp / 2 + wc, 32)).add(cyl(o.c, dp / 2, L.lidInner - 0.85 - wc, L.lidInner - 0.85 + 0.01, dp / 2 + wc + 0.01, 32))
+        extras.push({ id: 'pipe:' + o.ref, name: 'Lichtleiter ' + o.ref, solid: pipe, withLid: true, print: 'up', note: 'aufrecht, Schaftende aufs Bett (Kragen oben, Unterseite 45° – stützenfrei; kleine Auflage: Brim) – transparentes/naturfarbenes Filament', color: '#f4f1d0' })
       }
       if (o.what === 'switch' && o.mode === 'cap') {
         const ds = o.d - 0.4, zb = o.partTop + 0.2
         let cap = cyl(o.c, ds / 2, zb, L.zTop + 1.5, ds / 2, 40)
-        if (free > 1.6) cap = cap.add(cyl(o.c, ds / 2 + 1.5, L.lidInner - 1.05, L.lidInner - 0.05, ds / 2 + 1.5, 40))
-        extras.push({ id: 'cap:' + o.ref, name: 'Tastenkappe ' + o.ref, solid: cap, withLid: true, print: 'up', note: 'aufrecht, Kragen aufs Bett', color: s.colors.accent })
+        const wc = Math.min(1.5, free - 1.25)
+        if (wc >= 0.4) cap = cap.add(cyl(o.c, ds / 2 + wc, L.lidInner - 1.05, L.lidInner - 0.05, ds / 2 + wc, 40)).add(cyl(o.c, ds / 2, L.lidInner - 1.05 - wc, L.lidInner - 1.05 + 0.01, ds / 2 + wc + 0.01, 40))
+        extras.push({ id: 'cap:' + o.ref, name: 'Tastenkappe ' + o.ref, solid: cap, withLid: true, print: 'up', note: 'aufrecht, Unterseite des Schafts aufs Bett (Kragen oben, Unterseite 45° – stützenfrei)', color: s.colors.accent })
       }
     } else if (o.hl && o.hw) {
       lidCuts.push(ext(CS.square([2 * o.hl, 2 * o.hw], true).rotate(o.rot ?? 0).translate(P(o.c)), z0, z1))
@@ -303,6 +307,7 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
     bothCuts.push(slot.extrude(thick(v.face) + 1.5).translate([0, 0, -thick(v.face) - 1]).transform(faceMatrix(faces[v.face], v.u, v.v)))
   }
   // Lüfter
+  let fanBody: Manifold | undefined
   if (s.fan?.on) {
     const fd = FANS[s.fan.size]
     if (fd) {
@@ -310,6 +315,11 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
       const t = thick(s.fan.face) + 1.5
       bothCuts.push(CS.circle(s.fan.size / 2 - 1, 64).extrude(t).translate([0, 0, -t + 0.5]).transform(m))
       for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) bothCuts.push(CS.circle(fd.screw / 2, 24).translate([a * fd.holes / 2, b * fd.holes / 2]).extrude(t).translate([0, 0, -t + 0.5]).transform(m))
+      // Lüfterkörper innen hinter der Wand (für die Kollisionsprüfung); außen aufgesetzt belegt er keinen Innenraum
+      if (s.fan.mount !== 'outside') {
+        const bx = fanBodyBox(s.fan, ff, thick(s.fan.face))
+        fanBody = M.cube([bx.max[0] - bx.min[0], bx.max[1] - bx.min[1], bx.max[2] - bx.min[2]], false).translate(bx.min)
+      }
     }
   }
   // Beschriftung
@@ -398,7 +408,7 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
     s, derived: d, parts, domes, columns, size: { w: max[0] - min[0], d: max[1] - min[1], h: max[2] - min[2] }, bounds: bb, faces,
     cavity: cavity.toPolygons().map(l => l.map(unP)), outer: outer.toPolygons().map(l => l.map(unP)),
     lip: { t: lipT, h: lipH }, lidScrew, ventSuggest, notes,
-    solids: { base, lid, extras: extrasOut.map(e => e.solid) }, wasm: w
+    solids: { base, lid, extras: extrasOut.map(e => e.solid), ...(fanBody ? { fan: fanBody } : {}) }, wasm: w
   }
 }
 

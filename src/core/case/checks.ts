@@ -2,9 +2,9 @@
 // scheitert (dann ist das Ergebnis unbekannt, nicht schlecht).
 import type { Manifold } from 'manifold-3d'
 import type { Board, Vec2 } from '../model'
-import { distToSegment } from '../geom'
+import { distToSegment, pointInPoly } from '../geom'
 import { boxCorners, distToBox, pcbScrew, type PartBox } from './derive'
-import { SCREWS } from './tables'
+import { FANS, INSERT_EXTRA, SCREWS } from './tables'
 import type { CaseBuild, CaseMesh, CasePart } from './build'
 
 export type CheckLevel = 'ok' | 'warn' | 'error' | 'unknown'
@@ -108,10 +108,41 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
     if (!res.length) res.push({ level: 'ok', detail: `${d.boxes.length} Bauteilkörper frei, kleinster Abstand ${Number.isFinite(minGap) ? fmt(Math.min(minGap, 1)) + (minGap >= 1 ? '+' : '') : '–'} mm (Bauteile als Quader aus Footprint und Höhe)` })
     return res
   })
+  // 2b. Lüfterkörper (Bautiefe je Baugröße) innen gegen Platine, Bauteile, Dome und Säulen
+  if (b.s.fan?.on) run('fan', 'Lüfter hat innen Platz', () => {
+    const fan = b.s.fan!
+    if (fan.mount === 'outside') return { level: 'ok', detail: `Lüfter ${fan.size} mm außen aufgesetzt – belegt keinen Innenraum. Hinweis: außen braucht er ein Schutzgitter und eigene Schrauben/Muttern.` }
+    const body = b.solids.fan
+    if (!body) return { level: 'unknown', detail: 'konnte nicht prüfen: Lüfterbaugröße unbekannt' }
+    const hits: string[] = [], refs: string[] = []
+    const pcb = new w.CrossSection([d.outline.map(p => [p.x, p.y] as [number, number])], 'NonZero').extrude(L.T).translate([0, 0, -L.T])
+    if (body.intersect(pcb).volume() > 1e-3) hits.push('Platine')
+    for (const x of d.boxes) if (body.intersect(boxSolid(x)).volume() > 1e-3) { hits.push(x.ref); refs.push(x.ref) }
+    for (const [name, m] of [['Unterschale (Dome, Säulen)', b.solids.base], ['Deckel (Säulen)', b.solids.lid]] as const) if (body.intersect(m).volume() > 1e-3) hits.push(name)
+    const depth = FANS[fan.size]?.depth ?? 10
+    return hits.length
+      ? { level: 'error', detail: `Lüfterkörper ${fan.size} × ${fan.size} × ${depth} mm innen trifft ${hits.join(', ')} – verschieben, kleinere Baugröße oder außen aufsetzen.`, refs }
+      : { level: 'ok', detail: `Lüfterkörper ${fan.size} × ${fan.size} × ${depth} mm innen frei von Platine und Bauteilen` }
+  })
   run('pcbfit', 'Platine passt in die Schale', () => {
     const pcb = new w.CrossSection([d.outline.map(p => [p.x, p.y] as [number, number])], 'NonZero').extrude(L.T - 0.04).translate([0, 0, -L.T + 0.02])
     const a = pcb.intersect(b.solids.base).volume(), l = pcb.intersect(b.solids.lid).volume()
     return a + l > 1e-3 ? { level: 'error', detail: `Platine schneidet ${a > 1e-3 ? 'Unterschale' : 'Deckel'} (${fmt(a + l, 1)} mm³)` } : { level: 'ok', detail: `Spiel ringsum ≥ ${fmt(b.cavity.length ? Math.min(...d.outline.map(p => Math.min(...b.cavity.map(c => distLoop(p, c))))) : 0)} mm` }
+  })
+
+  // 2c. Einsatzbohrung der Deckelsäulen endet über dem Boden
+  if (b.columns.length) run('colfloor', 'Einsatzbohrung Deckelsäule lässt Boden stehen', () => {
+    const li = d.lidInsert, bottom = L.split - li.length - INSERT_EXTRA.pocket, rest = bottom - L.z0
+    const bad = b.columns.filter(c => {
+      if (rest < INSERT_EXTRA.floorBelow - 1e-6) return true
+      // tatsächlich Material unter dem Bohrungsgrund (auch Fußmulden o. Ä. zählen)
+      const hgt = INSERT_EXTRA.floorBelow - 0.1, r = li.hole / 2 - 0.05
+      const probe = w.Manifold.cylinder(hgt, r, r, 24).translate([c.at.x, c.at.y, bottom - 0.05 - hgt])
+      return probe.intersect(b.solids.base).volume() < probe.volume() * 0.98
+    })
+    return bad.length
+      ? { level: 'error', detail: `Bohrung für den Einsatz ${li.label} (${fmt(li.length + INSERT_EXTRA.pocket)} mm ab der Trennung) lässt unter ${bad.length} Säule(n) nur ${fmt(Math.max(0, rest))} mm Boden – mindestens ${fmt(INSERT_EXTRA.floorBelow)} mm nötig.` }
+      : { level: 'ok', detail: `unter der Einsatzbohrung bleiben ${fmt(rest)} mm Boden (≥ ${fmt(INSERT_EXTRA.floorBelow)} mm)` }
   })
 
   // 3. Platine wird gehalten
@@ -143,8 +174,12 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
   // 5. Druckbarkeit grob
   run('print', 'Druckbarkeit (Überhänge grob)', () => b.parts.map(p => {
     const o = overhangs(p)
-    const level = o.slope > 15 || o.bridge > 400 ? 'warn' : 'ok'
-    return { level, detail: `${p.name} (${p.print === 'flip' ? 'umgedreht' : p.print === 'side' ? 'auf der Seite' : 'aufrecht'}): Brücken ${fmt(o.bridge, 0)} mm², schräge Überhänge < 45° ${fmt(o.slope, 0)} mm²${level === 'warn' ? ' – Stützen nötig oder Merkmal ändern' : ''}` } as const
+    // Schalen: waagrechte Unterseiten sind meist Brücken zwischen Wänden (bis 400 mm² unkritisch). Kleine Drehteile und
+    // Einlagen (Lichtleiter, Tastenkappe, Schrift) haben keine zweite Auflage: jede nach unten zeigende Fläche hängt dort
+    // frei (Ring, Kragen) – schon wenige mm² brauchen Stützen.
+    const small = /^(pipe|cap|text):/.test(p.id)
+    const level = small ? (o.slope + o.bridge > 1 ? 'warn' : 'ok') : o.slope > 15 || o.bridge > 400 ? 'warn' : 'ok'
+    return { level, detail: `${p.name} (${p.print === 'flip' ? 'umgedreht' : p.print === 'side' ? 'auf der Seite' : 'aufrecht'}): ${small ? 'frei hängende Unterseiten' : 'Brücken'} ${fmt(o.bridge, 0)} mm², schräge Überhänge < 45° ${fmt(o.slope, 0)} mm²${level === 'warn' ? ' – Stützen nötig oder Merkmal ändern' : ''}` } as const
   }))
   const raisedTop = b.s.texts.filter(t => t.face === 'top' && t.mode === 'raised')
   if (raisedTop.length) out.push({ id: 'print', title: 'Druckbarkeit (Überhänge grob)', level: 'warn', detail: `Erhabene Schrift auf der Deckeloberseite (${raisedTop.map(t => t.text).join(', ')}): der Deckel liegt beim Druck mit der Oberseite auf dem Bett – vertieft oder als Einlage wählen.` })
@@ -189,9 +224,19 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
     for (const o of d.openings.filter(x => x.on && x.kind === 'side')) {
       const x = d.boxes.find(q => q.ref === o.ref)
       if (!x || !o.t || !o.width) continue
-      const ts = boxCorners(x).map(p => (p.x - o.c.x) * o.t!.x + (p.y - o.c.y) * o.t!.y)
-      const covers = Math.min(...ts) >= -o.width / 2 + 0.05 && Math.max(...ts) <= o.width / 2 - 0.05 && o.z0 <= x.z0 - 0.05 && o.z1 >= x.z1 + 0.05
-      res.push(covers ? { level: 'ok', detail: `${o.ref} (${o.label}): ${fmt(o.width)} × ${fmt(o.z1 - o.z0)} mm, Spiel ${fmt(o.clearance)} mm` } : { level: 'error', detail: `${o.ref}: Öffnung kleiner als der Stecker`, refs: [o.ref] })
+      // Stecker-Querschnitt dort, wo er in der Wand steckt: Quader (Ebene) auf den Wandstreifen [Innenseite, Außenseite]
+      // längs n beschnitten und auf die Wandrichtung t projiziert. Reicht der Stecker nicht bis zur Wand, zählt seine
+      // ganze Stirnfläche (sie muss durch die Öffnung erreichbar sein).
+      const n = o.n!, t = o.t!, sOut = leaveAt(o.c, n, b.outer), sIn = sOut - b.s.wall
+      const along = (p: Vec2) => (p.x - o.c.x) * n.x + (p.y - o.c.y) * n.y
+      let poly = clipHalf(clipHalf(boxCorners(x), p => along(p) - sIn), p => sOut - along(p))
+      if (poly.length < 2) poly = boxCorners(x)
+      const ts = poly.map(p => (p.x - o.c.x) * t.x + (p.y - o.c.y) * t.y)
+      // tatsächlicher Ausschnitt wie in build.ts: Breite um o.c, unten nicht unter die Bodenoberseite
+      const cz0 = Math.max(o.z0, L.floorTop + 0.01), e = 1e-6
+      const lack = [-o.width / 2 - Math.min(...ts), Math.max(...ts) - o.width / 2, cz0 - x.z0, x.z1 - o.z1]
+      const covers = lack.every(v => v <= e)
+      res.push(covers ? { level: 'ok', detail: `${o.ref} (${o.label}): ${fmt(o.width)} × ${fmt(o.z1 - cz0)} mm, Spiel am Wanddurchgang ≥ ${fmt(Math.max(0, -Math.max(...lack)))} mm` } : { level: 'error', detail: `${o.ref}: Öffnung kleiner als der Stecker an der Wand (fehlt bis ${fmt(Math.max(...lack))} mm)`, refs: [o.ref] })
     }
     const off = d.openings.filter(x => !x.on && x.kind === 'side')
     if (off.length) res.push({ level: 'warn', detail: `ausgeschaltet: ${off.map(x => x.ref).join(', ')} – Stecker an der Kante ohne Öffnung` , refs: off.map(x => x.ref) })
@@ -203,6 +248,23 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
 /** Anzeigename eines Befestigungslochs: Bezeichner oder Lage auf der Platine */
 export const holeName = (h: { ref?: string; at: Vec2 }) => h.ref ?? `Loch bei ${h.at.x.toLocaleString('de-DE', { maximumFractionDigits: 1 })} | ${(-h.at.y).toLocaleString('de-DE', { maximumFractionDigits: 1 })}`
 
+/** Abstand von c längs n bis zur ersten Stelle außerhalb der Konturen (hier: Außenseite der Wand) */
+function leaveAt(c: Vec2, n: Vec2, loops: Vec2[][]): number {
+  const inside = (t: number) => loops.some(l => pointInPoly(c.x + n.x * t, c.y + n.y * t, l))
+  let t = 0
+  for (; t < 200 && inside(t); t += 0.05);
+  return t
+}
+/** Polygon auf die Seite f(p) ≥ 0 beschneiden (Sutherland-Hodgman, eine Halbebene) */
+function clipHalf(poly: Vec2[], f: (p: Vec2) => number): Vec2[] {
+  const out: Vec2[] = []
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], fa = f(a), fb = f(b)
+    if (fa >= 0) out.push(a)
+    if ((fa >= 0) !== (fb >= 0)) { const k = fa / (fa - fb); out.push({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k }) }
+  }
+  return out
+}
 function distLoop(p: Vec2, loop: Vec2[]) { let m = Infinity; for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) m = Math.min(m, distToSegment(p, loop[j], loop[i])); return m }
 
 export const countChecks = (cs: CaseCheck[]) => ({ error: cs.filter(c => c.level === 'error').length, warn: cs.filter(c => c.level === 'warn').length, unknown: cs.filter(c => c.level === 'unknown').length, ok: cs.filter(c => c.level === 'ok').length })

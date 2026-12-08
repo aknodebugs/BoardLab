@@ -186,11 +186,19 @@ export function deriveCase(board: Board, s: CaseSettings, powers: Record<string,
   const under = Math.max(bottomParts, tht ? s.pinLength : 0)
   const needDome = mount.depth > 0 && active.length ? mount.depth + INSERT_EXTRA.floorBelow - s.floor : 0
   const hb = Math.max(under + s.airBottom, needDome, 2)
-  const floorTop = -T - hb, z0 = floorTop - s.floor
   const head = s.mount !== 'none' && active.length ? sc.headH + 0.5 : 0
   const lidInner = Math.max(topParts + s.airTop, head, 2)
   const zTop = lidInner + s.top
+  let floorTop = -T - hb
   const split = Math.min(Math.max(s.split, floorTop + 2), lidInner - 1)
+  // Deckelsäulen: die Einsatzbohrung reicht ab der Trennung Einsatzlänge + Tasche nach unten – darunter muss der Boden
+  // mindestens INSERT_EXTRA.floorBelow stark bleiben. Ohne Platinendome (keine Befestigung bzw. keine Löcher) ist der
+  // Boden sonst zu hoch und die Bohrung ginge durch: dann den Boden tiefer legen (Trennung bleibt, Säulen werden länger).
+  if (s.lid === 'screw') {
+    const lack = (floorTop - s.floor + INSERT_EXTRA.floorBelow) - (split - lidInsert.length - INSERT_EXTRA.pocket)
+    if (lack > 0) floorTop -= lack
+  }
+  const z0 = floorTop - s.floor
 
   // Öffnungen
   const openings: Opening[] = []
