@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PROJECT_VERSION, isProject, loadProject, migrateProject, saveProject, type ProjectDoc } from '../src/core/edit/project'
 import { emptyBoard } from '../src/core/schematic/toBoard'
+import { importBoard } from '../src/core/importBoard'
 import { LOCK_MAX_AGE, LOCK_REFRESH, acquireLock, foreignLock, judgeLock, lockFileOf, parseLock, refreshLock, releaseLock, releaseLockSync } from '../src/main/lock'
 import { TEMP_MAX_AGE, cleanTemps, tempNameOf, writeAtomic } from '../src/main/atomic'
 
@@ -169,6 +170,21 @@ try {
   ok(await cleanTemps(target, Date.now() + TEMP_MAX_AGE + 60e3) === 1 && !existsSync(otherNew), 'aufräumen: nach einer Stunde gilt auch die fremde als liegengeblieben')
   ok(await cleanTemps(join(dir, 'fehlt', 'x.boardlab')) === 0, 'aufräumen: fehlender Ordner wirft nicht')
 } finally { rmSync(dir, { recursive: true, force: true }) }
+
+// Gespeichert wird mit UTF-8-BOM (wie project:save im Hauptprozess) – Öffnen läuft über importBoard und muss das lesen
+{
+  const dir2 = mkdtempSync(join(tmpdir(), 'boardlab-bom-'))
+  try {
+    const b0 = emptyBoard('BOM-Test')
+    const file = join(dir2, 'BOM-Test.boardlab')
+    await writeAtomic(file, '﻿' + saveProject(b0))
+    const bytes = new Uint8Array(readFileSync(file))
+    ok(bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf, 'BOM: Datei beginnt mit EF BB BF')
+    let back: ReturnType<typeof importBoard> | null = null
+    try { back = importBoard('BOM-Test.boardlab', bytes) } catch (e) { ok(false, 'BOM: importBoard wirft: ' + (e as Error).message) }
+    ok(!!back && back.name === b0.name && back.copperLayers.length === b0.copperLayers.length, 'BOM: gespeichertes Projekt lässt sich wieder öffnen')
+  } finally { rmSync(dir2, { recursive: true, force: true }) }
+}
 
 console.log(failed ? `\n${failed} Fehler` : '\nProjektdatei: alles in Ordnung')
 process.exit(failed ? 1 : 0)

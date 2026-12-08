@@ -229,7 +229,35 @@ const SHOTS = {
   'sch-fields': `
     await loadDemo(); await tab('Stückliste & Export'); await sleep(900);
     await click('In der Tabelle eintragen', 'body', 1500);
-    return { 1: q('.dlg.fields h2'), 2: q('.dlg.fields .fieldhead'), 3: q('.dlg.fields .fieldbar'), 4: q('.dlg.fields .fieldscroll'), 5: q('.dlg.fields .dlgbtns') }`
+    return { 1: q('.dlg.fields h2'), 2: q('.dlg.fields .fieldhead'), 3: q('.dlg.fields .fieldbar'), 4: q('.dlg.fields .fieldscroll'), 5: q('.dlg.fields .dlgbtns') }`,
+  // Fortschrittsfenster beim Verlegen: ein echter Lauf auf der Demo-Platine ohne Leiterbahnen (FILES). Das Fenster steht nur
+  // rund 3 s – deshalb wird die Anzeige im zweiten Durchgang angehalten: Ab da kommen die Meldungen des Hintergrund-Fadens
+  // nicht mehr an und die Sekundenanzeige bleibt stehen. Gezeigt wird also der letzte echte Stand, nichts Eingetragenes.
+  'layout-routejob': `
+    for (let i = 0; i < 40 && !document.querySelector('nav.rail button.step'); i++) await sleep(250);
+    await tab('Layout'); await sleep(800);
+    const go = all('.layoutview aside button').find(b => shown(b) && /^Alle \\d+ Netze verlegen/.test(b.textContent.trim()));
+    if (!go) throw new Error('Knopf „Alle … Netze verlegen“ fehlt');
+    go.scrollIntoView({ block: 'center' }); await sleep(300);
+    const nets = window.__boardlab.board.nets, OW = window.Worker, osi = window.setInterval, ticks = [];
+    let held = false, ended = false;
+    window.setInterval = (fn, ms, ...a) => { const id = osi(fn, ms, ...a); if (ms === 500) ticks.push(id); return id };
+    window.Worker = class extends OW {
+      get onmessage() { return super.onmessage }
+      set onmessage(h) { super.onmessage = h && (e => { if (held) return; h(e); const d = e.data ?? {};
+        if (d.type === 'done' || d.type === 'error') ended = true;
+        if (d.type === 'progress' && d.p?.pass >= 2 && d.p.open >= 0 && nets.includes(d.p.step)) { held = true; ticks.forEach(clearInterval) } }) }
+    };
+    go.click();
+    for (let i = 0; i < 300 && !held && !ended; i++) await sleep(50);
+    window.Worker = OW; window.setInterval = osi;
+    if (!held) throw new Error('Der Lauf war zu Ende, bevor ein zweiter Durchgang lief');
+    // die Seite steht jetzt still: zwei Bilder abwarten, damit die Aufnahme den angehaltenen Stand zeigt und keinen älteren
+    await sleep(1200); for (let i = 0; i < 2; i++) await Promise.race([new Promise(r => requestAnimationFrame(r)), sleep(300)]); await sleep(300);
+    const d = document.querySelector('.routejob .dlg'), b = t => all('button', d).find(x => x.textContent.trim().startsWith(t));
+    // nach links erweitert: Die Nummer sitzt auf der linken oberen Ecke und verdeckte sonst den Textanfang
+    const wide = r => r && [r[0] - 18, r[1], r[2] + 18, r[3]];
+    return { 1: wide(box([d.querySelector('h2'), d.querySelector('.progress')])), 2: wide(box([d.querySelector('.rjline')])), 3: wide(box([d.querySelector('.hint')])), 4: box([b('Stoppen und behalten')]), 5: box([b('Abbrechen')]) }`
 }
 
 // Vorlauf vor einem Bild: läuft in der Seite, danach wird sie neu geladen (z. B. Arbeit ohne Speichern → Sicherung)
@@ -242,6 +270,24 @@ const PREP = {
 }
 // Bilder, die das Chatfenster im angemeldeten Zustand brauchen (tools/help-chat-stub.cjs)
 const PRELOADED = ['start', 'assistant']
+// Bilder mit eigener Platine: Die Datei liegt für die Aufnahme unter src/renderer/public/_dev (nicht eingecheckt) und wird
+// über ?file=… geladen (siehe README, „Im Browser eine Datei direkt laden“); danach wird sie wieder gelöscht.
+const FILES = {
+  // die Demo-Platine ohne Leiterbahnen, Vias und Bögen: 23 offene Netze
+  'layout-routejob': { name: 'Demo-ohne-Bahnen.kicad_pcb', text: () => fs.readFileSync(path.join(__dirname, '..', 'resources', 'demo.kicad_pcb'), 'utf8').split(/\r?\n/).filter(l => !/^\s*\((segment|via|arc) /.test(l)).join('\n') }
+}
+const DEV = path.join(__dirname, '..', 'src', 'renderer', 'public', '_dev')
+/** Legt die Platine eines Bildes ab und wartet, bis der Dev-Server sie ausliefert. Rückgabe: Adresse der Seite mit ?file=… */
+async function serveFile(f) {
+  fs.mkdirSync(DEV, { recursive: true })
+  fs.writeFileSync(path.join(DEV, f.name), f.text())
+  const u = '/_dev/' + encodeURIComponent(f.name)
+  for (let i = 0; i < 40; i++) {
+    try { if ((await (await fetch(URL + u.slice(1))).text()).startsWith('(kicad_pcb')) break } catch { /* Server noch nicht so weit */ }
+    await new Promise(r => setTimeout(r, 500))
+  }
+  return URL + '?file=' + encodeURIComponent(u)
+}
 
 // Auf manchen Rechnern (Netzlaufwerk, Fernsitzung) startet der GPU-Prozess sonst nicht
 app.commandLine.appendSwitch('no-sandbox')
@@ -265,7 +311,7 @@ app.whenReady().then(async () => {
   for (const [name, body] of Object.entries(SHOTS)) {
     if (only.length && !only.includes(name)) continue
     const win = PRELOADED.includes(name) ? chat : plain
-    await win.loadURL(URL)
+    await win.loadURL(FILES[name] ? await serveFile(FILES[name]) : URL)
     await new Promise(r => setTimeout(r, 2000))
     if (PREP[name]) {
       try { await win.webContents.executeJavaScript(`(async () => { ${HELPERS} ${PREP[name]} })()`) } catch (e) { console.error(`${name} (Vorlauf): ${e.message}`) }
@@ -300,6 +346,8 @@ app.whenReady().then(async () => {
     } catch (e) { console.error(`${name}: ${e.message}`) }
   }
   fs.writeFileSync(metaFile, JSON.stringify(meta, null, 1))
+  for (const f of Object.values(FILES)) fs.rmSync(path.join(DEV, f.name), { force: true })
+  try { fs.rmdirSync(DEV) } catch { /* nicht leer: dort liegen eigene Dateien des Entwicklers */ }
   vite?.kill()
   app.quit()
 })

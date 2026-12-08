@@ -31,6 +31,7 @@ Weniger Warten, sichereres Speichern, ehrlichere Entwürfe.
 - **Code aufgeräumt:** Der Layout-Editor ist in 16 Dateien unter `src/renderer/src/layout/` aufgeteilt (Hauptdatei 142 → 58 KB), ohne Verhaltensänderung.
 
 ### Behoben
+- **Gespeicherte Projekte ließen sich nicht wieder öffnen:** BoardLab schreibt `.boardlab`-Dateien mit UTF-8-Kennung (BOM) am Anfang, die Formaterkennung beim Öffnen übersah sie und meldete „Dieses Format wird noch nicht unterstützt“. Betroffen waren auch mit 0.6.0 gespeicherte Projekte; sie öffnen jetzt wieder. Das gilt ebenso für andere Dateien mit BOM.
 - **Regler-Auftrag wurde ESP32-Platine:** „einfacher 5-V-Spannungsregler von 12 V“ ergab eine Platine mit 4,5–5,5 V Eingang, ESP32 und LED. Jetzt entsteht eine Reglerplatine ohne Controller mit Eingang 10,8–13,2 V und Ausgangsklemme.
 - **Neuer Auftrag lief als Nachtrag:** Wer nach einem fertigen Entwurf eine andere Platine ins untere Feld schrieb, änderte damit versehentlich den alten Entwurf.
 - **Fehlender 3,3-V-Regler:** Sagte das Modell „kein Controller“ und 5 V, und der ESP32 kam doch dazu, fehlte sein 3,3-V-Regler.

@@ -169,10 +169,10 @@ Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol 
 
 #### Selbstbewertung: Layout-Qualität und Auftrag
 
-![Fertig: Bewertung, Einschätzung, Fertigungsdaten](img/assistant-entwurf.jpg)
-*Fertig: Bewertung, Einschätzung, Fertigungsdaten*
+![Fertig: Layout-Qualität, Abdeckung des Auftrags, Fertigungsdaten – hier ein Lauf ohne Sprachmodell, bei dem die gewünschte SD-Karte im Baukasten fehlt](img/assistant-entwurf.jpg)
+*Fertig: Layout-Qualität, Abdeckung des Auftrags, Fertigungsdaten – hier ein Lauf ohne Sprachmodell, bei dem die gewünschte SD-Karte im Baukasten fehlt*
 
-**1** Alle Phasen erledigt – darunter je eine Zeile, was herauskam · **2** Gesamtnote von 0 bis 100 und Stufe · **3** Die Teilnoten: verlegt, Regelprüfung, Entwurfsprüfung, Bestellampel/LCSC, EMV, Kompaktheit/Kosten, Strombelastbarkeit · **4** Einschätzung des Sprachmodells: Empfehlung, Risiken, nächster Schritt · **5** Ordner mit Gerber-ZIP, Projekt und Bericht
+**1** Alle Phasen erledigt – darunter je eine Zeile, was herauskam · **2** Layout-Qualität (0–100) und Stufe · **3** Die Teilnoten: verlegt, Regelprüfung, Entwurfsprüfung, Bestellampel/LCSC, EMV, Kompaktheit/Kosten, Strombelastbarkeit · **4** Auftrag abgedeckt: 8 von 9 – darunter, was nicht umgesetzt ist; „umgesetzt“ klappt den Rest auf · **5** Ergebnis in einem Satz: Layout bestellfertig, Auftrag nur teilweise umgesetzt. Mit Sprachmodell steht darüber dessen Einschätzung · **6** Ordner mit Gerber-ZIP, Projekt und Bericht
 
 - **Harte Sperren:** offene Verbindungen, Kurzschlüsse, Fehler der Regelprüfung, falsche Pinbelegung, Netzlistenfehler und alles, was die Fertigung ablehnt. Ist eine verletzt, ist der Entwurf nie „bestellfertig“.
 - **Layout-Qualität** (0–100) bewertet nur das Layout: verlegt, Regeln, EMV, Bestellbarkeit. Ob die Platine tut, was du beschrieben hast, zeigt daneben **Auftrag abgedeckt: x von y** mit der Liste, was umgesetzt ist und was nicht.
@@ -352,6 +352,11 @@ Siehe auch: [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Lokales
 #### Projekt auf dem Netzlaufwerk
 
 Neben einem geöffneten Projekt legt BoardLab eine kleine Sperrdatei `.~<Name>.boardlab.lock` an und löscht sie beim Schließen wieder. Öffnet jemand die Datei ein zweites Mal – auf einem anderen Rechner oder in einem zweiten BoardLab-Fenster –, erscheint unten ein Hinweis: seit wann, auf welchem Rechner und von wem sie schon geöffnet ist. Wer zuletzt speichert, überschreibt den Stand des anderen. Darum fragt Strg+S dort einmal nach; **Speichern unter …** legt stattdessen eine eigene Datei an und schlägt dafür den bisherigen Namen mit „(Kopie)“ vor. Ist das gewählte Ziel selbst anderswo geöffnet, fragt BoardLab vor dem Überschreiben. Eine fremde Sperre löscht BoardLab nie.
+
+![Dasselbe Projekt ist schon auf einem anderen Rechner geöffnet](img/open-lock.jpg)
+*Dasselbe Projekt ist schon auf einem anderen Rechner geöffnet*
+
+**1** Der Hinweis: seit wann, auf welchem Rechner und von wem die Datei geöffnet ist · **2** Speichern unter … legt den eigenen Stand als neue Datei ab · **3** Ausblenden schließt nur den Hinweis – die Sperre bleibt · **4** Solange die Sperre besteht, steht es auch hier; ein Klick holt den Hinweis zurück
 
 > 💡 **Tipp:** Solange das Projekt offen ist, frischt BoardLab seine Sperre bei jedem Speichern und etwa stündlich auf. Bleibt eine Sperre liegen (z. B. nach einem Absturz), übernimmt BoardLab sie von selbst: auf demselben Rechner sofort, von einem anderen Rechner aus erst nach 24 Stunden ohne Lebenszeichen – bis dahin erscheint dort weiter der Hinweis. Ist der Ordner schreibgeschützt, entfällt die Sperre still – Öffnen und Speichern gehen trotzdem.
 
@@ -959,6 +964,11 @@ Siehe auch: [Leiterbahnen verlegen](#t-layout-route) · [Regeln und Netzklassen]
 #### Fortschritt, Abbrechen, Stoppen und behalten
 
 **verlegen**, **Alle … Netze verlegen** und „Lagen übernehmen + neu verlegen“ rechnen im Hintergrund. Ein Fenster zeigt den Schritt, das Netz, den Durchgang und wie viele Verbindungen im bisher besten Durchgang offen blieben. Die Platine ist so lange gesperrt.
+
+![„Alle 23 Netze verlegen“ auf der Demo-Platine ohne Leiterbahnen, im zweiten Durchgang](img/layout-routejob.jpg)
+*„Alle 23 Netze verlegen“ auf der Demo-Platine ohne Leiterbahnen, im zweiten Durchgang*
+
+**1** Was gerechnet wird, darunter der Fortschritt über alle Durchgänge · **2** Schritt, gerade verlegtes Netz und die Zeit seit dem Start · **3** Durchgang und wie viele Verbindungen im bisher besten offen blieben · **4** Stoppen und behalten übernimmt den besten Zwischenstand · **5** Abbrechen (Esc) lässt die Platine, wie sie war
 
 - **Abbrechen** oder **Esc** beendet die Rechnung – die Platine bleibt unverändert.
 - **Stoppen und behalten** übernimmt den besten Zwischenstand. Der Knopf wird frei, sobald es einen gibt.

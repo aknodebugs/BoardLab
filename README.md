@@ -45,6 +45,10 @@ Die Abschnitte stehen in der Reihenfolge, in der sie entstanden sind – neueste
 
 ### Verlegen im Hintergrund, Speichern direkt in die Datei, Sperre auf dem Netzlaufwerk
 
+| Fortschrittsfenster: „Alle 23 Netze verlegen“ im zweiten Durchgang | Hinweis: Das Projekt ist schon auf einem anderen Rechner geöffnet |
+|---|---|
+| ![Fortschrittsfenster beim Verlegen mit Balken, Schritt 25 von 72, Netz BTN, Durchgang 2 von 3, bisher bester Durchgang 1 offen, Knöpfe Stoppen und behalten und Abbrechen](docs/img/layout-routejob.jpg) | ![Hinweisleiste unten: Projekt ist schon anderswo geöffnet, mit Rechner, Benutzer und Uhrzeit, Knöpfe Speichern unter und Ausblenden](docs/img/open-lock.jpg) |
+
 - **Verlegen im Hintergrund:** „Alle Netze verlegen“, „verlegen“ je Netz und „Lagen übernehmen + neu verlegen“ rechnen in einem eigenen Faden (Web Worker), die Oberfläche bleibt bedienbar. Ein Fenster zeigt Schritt, Netz, Durchgang und den bisher besten Durchgang. **Abbrechen** (Esc) lässt die Platine unverändert, **Stoppen und behalten** übernimmt den besten Zwischenstand. Die Platine ist so lange gesperrt; Hilfe, Befehlspalette, Rechner und Assistent bleiben bedienbar. Gemessen: Demo-Platine ohne Bahnen, 23 Netze, 2 Durchgänge, 3,3 s, danach keine Regelverletzung.
 - **Strg+S speichert direkt** in die geöffnete oder einmal gespeicherte `.boardlab`-Datei, **Speichern unter …** (Strg+Umschalt+S) wählt einen neuen Ort. Geschrieben wird erst in eine Zwischendatei, auf den Datenträger gezwungen und dann getauscht – bricht Netz oder Strom mittendrin ab, bleibt die alte Datei heil. Dauert das Schreiben, steht „Speichert …“ neben dem Knopf; ein weiteres Strg+S wird vorgemerkt.
 - **Sperrdatei auf dem Netzlaufwerk:** Neben dem geöffneten Projekt liegt `.~<Dateiname>.lock` mit Rechner, Benutzer und Zeit. Ist dasselbe Projekt schon auf einem anderen Rechner offen, erscheint ein Hinweis; Strg+S fragt dann nach, „Speichern unter …“ schlägt eine Kopie vor. Die Sperre warnt nur, sie verhindert nichts. Fremde Sperren werden nie gelöscht; liegengebliebene übernimmt BoardLab auf demselben Rechner sofort, von anderen Rechnern nach 24 Stunden ohne Lebenszeichen.
@@ -54,9 +58,9 @@ Mehr: [Anleitung → Offene Verbindungen fertig verlegen lassen](docs/ANLEITUNG.
 
 ### Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten – fragt nach, baut, bewertet sich selbst
 
-| Fertig: Bewertung, Einschätzung, Fertigungsdaten | Das Ergebnis im Layout (4 Lagen, GND innen) |
+| Fertig: Layout-Qualität, Abdeckung des Auftrags, Fertigungsdaten (Lauf ohne Sprachmodell, die gewünschte SD-Karte fehlt im Baukasten) | Das Ergebnis im Layout (anderer Lauf, mit lokalem Modell: 4 Lagen, GND innen) |
 |---|---|
-| ![Entwurfsfenster mit acht Phasen, Note 0–100, Teilnoten und Einschätzung des lokalen Modells](docs/img/assistant-entwurf.jpg) | ![Vom Assistenten entworfene ESP32-Platine mit CAN und zwei Lastausgängen](docs/img/assistant-entwurf-board.jpg) |
+| ![Entwurfsfenster mit acht Phasen, Layout-Qualität 87 von 100, Teilnoten und „Auftrag abgedeckt: 8 von 9“ mit der nicht umgesetzten SD-Karte](docs/img/assistant-entwurf.jpg) | ![Vom Assistenten entworfene ESP32-Platine mit CAN und zwei Lastausgängen](docs/img/assistant-entwurf-board.jpg) |
 
 - **Ein Satz genügt:** „ESP32-Steuerung mit CAN-Bus und zwei Relais-Ausgängen, 24 V von der Hutschiene, eine Status-LED“. Der Assistent fragt nach, was fehlt (z. B. die Versorgung), zeigt den Plan zur Freigabe und arbeitet dann allein bis zum Fertigungsordner: **Anforderungen → Mitdenken → Architektur → Schaltplan und Platzierung → Verlegen → Bewerten → Verbessern → Fertigungsdaten mit Bericht**.
 - **Das Sprachmodell zeichnet nicht:** Claude oder ein lokales Modell versteht den Auftrag, fragt und beurteilt. Bausteine, GPIO-Belegung, Platzierung (Stecker an die Kante, ESP32-Antenne nach außen mit Sperrfläche), Bahnbreiten aus den Strömen, GND-Flächen, Verlegen in 0°/45°/90° und die Bewertung macht geprüfter BoardLab-Code. Ein Stichwort-Parser gleicht ab, was das Modell verstanden hat – eindeutige Angaben im Text gehen vor.
@@ -559,7 +563,7 @@ Der Reiter „Layout" zeigt die Platine in 2D und lässt sie ändern. Jede Ände
 
 - **Inhalte:** `topics.ts` (Themen mit Absätzen, Schrittfolgen, Tipps, Tastentabellen und Bildern), `tours.ts` (Tutorials). Neue Bedienelemente bekommen `data-help="<Themen-Kennung>"`; in Seitenleisten genügt die Marke an der Abschnittsüberschrift (`h3`), alles darunter gehört dazu.
 - **F1:** `context.ts` sucht vom Element unter dem Mauszeiger nach außen die nächste Marke, sonst die des fokussierten Feldes, sonst das Thema des offenen Reiters. Esc oder F1 schließt.
-- **Bilder:** `npm run help:shots [Name …]` startet bei Bedarf den Web-Dev-Server, stellt je Bild die Ansicht in einem unsichtbaren Electron-Fenster her (Skript `tools/help-shots.cjs`), vermisst die markierten Elemente und legt `src/renderer/public/help/<Name>.jpg` und `shots.json` ab. Nummern, Rahmen und Pfeile zeichnet die Hilfe darüber – Legendentexte lassen sich ohne neues Bild ändern.
+- **Bilder:** `npm run help:shots [Name …]` startet bei Bedarf den Web-Dev-Server, stellt je Bild die Ansicht in einem unsichtbaren Electron-Fenster her (Skript `tools/help-shots.cjs`), vermisst die markierten Elemente und legt `src/renderer/public/help/<Name>.jpg` und `shots.json` ab. Nummern, Rahmen und Pfeile zeichnet die Hilfe darüber – Legendentexte lassen sich ohne neues Bild ändern. Bilder, die den Hauptprozess brauchen (Sperrhinweis `open-lock`, fertiger Entwurf `assistant-entwurf`), entstehen in der gebauten App: `npx tsx tools/help-shots-app.ts [Name …]`.
 - **Tutorials:** Jeder Schritt zeigt auf ein Element (`find`), gilt als erledigt, wenn `done()` wahr wird oder das Ziel angeklickt wurde; Erklärschritte (`info`) gehen mit „Weiter". Das Overlay lässt alle Klicks zur App durch; liegt das Ziel außerhalb des sichtbaren Bereichs, wird einmal hingescrollt.
 - **Prüfen:** `npx tsx tests/help.ts` – alle Marken, Verweise, Tutorials und Bildmarkierungen gehören zu vorhandenen Themen.
 

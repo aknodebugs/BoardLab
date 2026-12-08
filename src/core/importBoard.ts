@@ -9,6 +9,9 @@ import { importEasyedaArchive, importEasyedaStdText, isEasyedaStd } from './easy
 export const BOARD_EXTENSIONS = ['kicad_pcb', 'PcbDoc', 'epro2', 'epru', 'json', 'zip', 'boardlab']
 
 export function importBoard(fileName: string, bytes: Uint8Array): Board {
+  // UTF-8-BOM (EF BB BF) vorne abschneiden: BoardLab speichert Projekte mit BOM, andere Editoren tun es auch –
+  // sonst erkennt die Formatprüfung am Dateianfang (latin1) die Datei nicht
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) bytes = bytes.subarray(3)
   const name = fileName.replace(/\.(kicad_pcb|pcbdoc|boardlab|epro2|epru|json|zip)$/i, '')
   if (isAltiumPcbDoc(bytes)) return importAltiumPcbDoc(bytes, name)
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, 400))
