@@ -27,9 +27,11 @@ function intersects(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
 /** Kleinster Abstand zweier Strecken samt dem Punkt, an dem er auftritt. */
 export function segSeg(a: Vec2, b: Vec2, c: Vec2, d: Vec2): { d: number; p: Vec2 } {
   if (intersects(a, b, c, d)) return { d: 0, p: { x: (a.x + b.x + c.x + d.x) / 4, y: (a.y + b.y + c.y + d.y) / 4 } }
-  let best = distToSegment(a, c, d), p = a
-  const t = (q: Vec2, v: number) => { if (v < best) { best = v; p = q } }
-  t(b, distToSegment(b, c, d)); t(c, distToSegment(c, a, b)); t(d, distToSegment(d, a, b))
+  // ohne Hilfsfunktion: läuft in der Regelprüfung Millionen Mal
+  let best = distToSegment(a, c, d), p = a, v = distToSegment(b, c, d)
+  if (v < best) { best = v; p = b }
+  v = distToSegment(c, a, b); if (v < best) { best = v; p = c }
+  v = distToSegment(d, a, b); if (v < best) { best = v; p = d }
   return { d: best, p }
 }
 const boxOf = (pts: Vec2[], grow = 0): [number, number, number, number] => {
@@ -43,8 +45,10 @@ const inFill = (p: Vec2, o: Owner) => !!o.poly && p.x >= o.box[0] && p.x <= o.bo
 const CELL = 1 // mm
 
 /** Sammelt alle Kupferteile und findet Paare, die sich berühren (gleiches Netz) oder näher als maxGap kommen (verschiedene Netze).
- * noNet: auch Kupfer ohne Netz aufnehmen (für die DRC – es muss Abstand zu allen Netzen halten). */
-export function analyzeCopper(board: Board, maxGap: number, noNet = false, reachOf?: (net: number) => number, allPairs = false): Copper {
+ * noNet: auch Kupfer ohne Netz aufnehmen (für die DRC – es muss Abstand zu allen Netzen halten).
+ * want: nur diese Paare ausrechnen (z. B. nur solche mit einem Netzspannungsnetz) – spart bei großen Prüfabständen die
+ * meiste Zeit; die übrigen Paare fehlen dann im Ergebnis, auch die Berührungen gleicher Netze. */
+export function analyzeCopper(board: Board, maxGap: number, noNet = false, reachOf?: (net: number) => number, allPairs = false, want?: (a: Owner, b: Owner) => boolean): Copper {
   const nl = board.copperLayers.length, all = board.copperLayers.map((_, i) => i)
   const li = new Map(board.copperLayers.map((l, i) => [l, i]))
   const owners: Owner[] = []
@@ -102,24 +106,39 @@ export function analyzeCopper(board: Board, maxGap: number, noNet = false, reach
   const found = new Map<number, CopperPair>()
   // Pads desselben Bauteils: Abstände legt das Bauteil fest – aber gleiche Netze, die sich berühren oder überlappen
   // (z. B. VBUS/GND-Doppelpads der USB-C-Buchse), sind schon verbundenes Kupfer und gehören in die Verbindungsanalyse.
-  const relevant = (A: Owner, B: Owner) => allPairs || !(A.kind === 'zone' && B.kind === 'zone') && !(A.kind === 'pad' && B.kind === 'pad' && A.i === B.i && A.net !== B.net)
+  const relevant = (A: Owner, B: Owner) => (!want || want(A, B)) && (allPairs || !(A.kind === 'zone' && B.kind === 'zone') && !(A.kind === 'pad' && B.kind === 'pad' && A.i === B.i && A.net !== B.net))
   const note = (a: number, b: number, gap: number, at: Vec2, layer: number) => {
     const k = a < b ? a * N + b : b * N + a, old = found.get(k)
     if (!old || gap < old.gap) found.set(k, { a: Math.min(a, b), b: Math.max(a, b), gap, at, layer })
   }
-  for (let l = 0; l < nl; l++) for (const cell of grids[l].values()) {
-    for (let x = 0; x < cell.length; x++) {
-      const p = cell[x], oa = po[p], A = owners[oa]
-      for (let y = x + 1; y < cell.length; y++) {
-        const q = cell[y], ob = po[q]
-        if (oa === ob) continue
-        const B = owners[ob]
-        if (!relevant(A, B)) continue
-        const same = A.net === B.net, k = oa < ob ? oa * N + ob : ob * N + oa, old = found.get(k)
-        if (old && old.gap <= 0) continue
-        const s = segSeg({ x: ax[p], y: ay[p] }, { x: bx[p], y: by[p] }, { x: ax[q], y: ay[q] }, { x: bx[q], y: by[q] })
-        const gap = s.d - pr[p] - pr[q]
-        if (same ? gap <= 1e-3 : gap < (reachOf ? Math.max(reach(oa), reach(ob)) : maxGap) - 1e-6) note(oa, ob, gap, s.p, l)
+  // Hüllrechteck je Primitiv: Paare, die schon danach weiter auseinander liegen als der Prüfabstand, brauchen keine Rechnung
+  const P = po.length
+  const x0 = new Float64Array(P), y0 = new Float64Array(P), x1 = new Float64Array(P), y1 = new Float64Array(P)
+  for (let p = 0; p < P; p++) { x0[p] = Math.min(ax[p], bx[p]); x1[p] = Math.max(ax[p], bx[p]); y0[p] = Math.min(ay[p], by[p]); y1[p] = Math.max(ay[p], by[p]) }
+  // Zwei Primitive teilen sich bei großen Prüfabständen viele Zellen – jedes Paar nur einmal je Lage rechnen
+  const done = new Set<number>()
+  for (let l = 0; l < nl; l++) {
+    done.clear()
+    for (const cell of grids[l].values()) {
+      for (let x = 0; x < cell.length; x++) {
+        const p = cell[x], oa = po[p], A = owners[oa]
+        for (let y = x + 1; y < cell.length; y++) {
+          const q = cell[y], ob = po[q]
+          if (oa === ob) continue
+          const B = owners[ob]
+          if (!relevant(A, B)) continue
+          const same = A.net === B.net, k = oa < ob ? oa * N + ob : ob * N + oa, old = found.get(k)
+          if (old && old.gap <= 0) continue
+          const limit = same ? 1e-3 : (reachOf ? Math.max(reach(oa), reach(ob)) : maxGap)
+          const dx = Math.max(0, x0[q] - x1[p], x0[p] - x1[q]), dy = Math.max(0, y0[q] - y1[p], y0[p] - y1[q])
+          if (Math.hypot(dx, dy) - pr[p] - pr[q] > limit) continue
+          const pk = p < q ? p * P + q : q * P + p
+          if (done.has(pk)) continue
+          done.add(pk)
+          const s = segSeg({ x: ax[p], y: ay[p] }, { x: bx[p], y: by[p] }, { x: ax[q], y: ay[q] }, { x: bx[q], y: by[q] })
+          const gap = s.d - pr[p] - pr[q]
+          if (same ? gap <= limit : gap < limit - 1e-6) note(oa, ob, gap, s.p, l)
+        }
       }
     }
   }

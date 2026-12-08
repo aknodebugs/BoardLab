@@ -596,6 +596,12 @@ export function planDesign(req: Requirements): DesignPlan {
       add(connectorBlock(`j_ctrl${i / 7 + 1}`, 'Steuereingänge', 'header', [...part.map(s => s.signal), ...(want3 ? ['+3V3'] : []), 'GND']), 'Steuersignale nach außen (kein Mikrocontroller)')
     }
   }
+  // ohne Mikrocontroller: die geregelten Spannungen auf eine Klemme – sonst endete der Regler ohne Anschluss. Gibt es
+  // Steuersignale, liegen die 3,3 V schon auf der Stiftleiste; die +5 V des Reglers kommen trotzdem heraus.
+  if (!mcu) {
+    const outs = [...(five === '+5V' ? ['+5V'] : []), ...(want3 && !signals.length ? ['+3V3'] : [])]
+    if (outs.length && !f.has('usb-serial')) add(connectorBlock('j_out', 'Ausgang', 'terminal', [...outs, 'GND'], [`Pin${outs.length > 1 ? 's' : ''} ${outs.map((_, i) => i + 1).join(', ')} = ${outs.join(', ')}, letzter Pin = Masse.`]), `Geregelte Spannung${outs.length > 1 ? 'en' : ''} (${outs.join(', ')}) nach außen`)
+  }
   if (want3 && !mcu) currents['+3V3'] = i3
   // Eingang: Lastausgänge + Motoren am Eingang + was der 5-V-Regler (Wirkungsgrad 85 %, beim kleinsten Eingang) und die
   // 3,3-V-Erzeugung ziehen + Ladestrom. Mindestens 0,5 A, damit die Eingangsleitung den Einschaltstrom trägt.

@@ -5,7 +5,7 @@
 // Gefragt wird nur, was wirklich beim Nutzer liegt: fehlende Pflichtangaben, Widersprüche, die Freigabe des Plans
 // und Mehrkosten (4 Lagen).
 import type { ToolRunner } from './local'
-import { applyAnswer, coerceRequirements, defaultRequirements, openQuestions, parseRequirements, validateRequirements, type Requirements } from '../core/design/requirements'
+import { applyAnswer, coerceRequirements, coverage, coverageGaps, defaultRequirements, mergeMissing, missingLabel, normalizeRequirements, statesMcu, withdrawsMissing, openQuestions, parseRequirements, validateRequirements, type Coverage, type Feature, type Requirements } from '../core/design/requirements'
 import { applySuggestions, costOf, fmtCost, mergeModel, parseChoice, suggest, suggestPrompt, suggestSchema, type Suggestion } from '../core/design/suggest'
 import { coerceRevision, diffRequirements, EXTRA_NAMES, FEATURE_NAMES, REVISE_SCHEMA, reviseRequirements, revisePrompt, supplyText } from '../core/design/revise'
 
@@ -47,6 +47,10 @@ export interface EntwurfProgress {
   revisable?: boolean
   /** der Plan wurde freigegeben („So bauen") – nur dann bauen Nachträge ohne erneute Freigabe */
   approved?: boolean
+  /** Auftragserfüllung: was vom Auftrag im Plan steckt und was nicht (die Note bewertet nur das Layout) */
+  coverage?: Coverage
+  /** „fehlt im Baukasten"-Sätze, die herausgenommen wurden, um trotzdem zu bauen – bleiben als nicht umgesetzt stehen */
+  dropped?: string[]
 }
 /** Auswahl-Rückfrage: angehakte Ergänzungen; Antwort als JSON {pick: string[], other: string} oder Text („Empfohlene übernehmen"). */
 export interface ChooseSpec { items: Suggestion[]; ideas: string[]; qty: number }
@@ -83,10 +87,12 @@ export interface EntwurfOptions {
 
 /** Felder, die der Stichwort-Parser sicher erkannt hat, gehen der Deutung des Modells vor (Regex irrt seltener als ein kleines Modell). */
 export function mergeRequirements(llm: Requirements, parsed: Requirements, known: string[]): Requirements {
-  // Funktionen: Hat der Parser welche erkannt, gelten nur seine (Modelle dichten gern USB-Seriell oder I²C dazu);
-  // findet er keine, übernimmt das Modell – Fehlendes ergänzt der Nutzer bei der Freigabe des Plans.
+  // Funktionen: Hat der Parser welche erkannt, gelten seine – dazu die des Modells, für die der Auftrag einen Anhalt hat
+  // („Temperaturlogger" → I²C). Ohne Anhalt kommen sie nicht still dazu (Modelle dichten gern USB-Seriell oder I²C dazu),
+  // der Ablauf fragt nach (modelOnlyFeatures). Findet der Parser keine, übernimmt das Modell.
   const not = new Set(known.filter(k => k.startsWith('not:')).map(k => k.slice(4)))
-  const features = (parsed.features.length ? parsed.features : [...new Set(llm.features)]).filter(f => !not.has(f))
+  const hinted = llm.features.filter(f => !parsed.features.includes(f) && featureHinted(f, parsed.summary))
+  const features = (parsed.features.length ? [...parsed.features, ...hinted] : [...new Set(llm.features)]).filter(f => !not.has(f))
   const r: Requirements = { ...llm, power: { ...llm.power }, counts: { ...llm.counts }, board: { ...llm.board }, features }
   for (const k of known) {
     if (k === 'power') r.power = { ...parsed.power }
@@ -95,15 +101,58 @@ export function mergeRequirements(llm: Requirements, parsed: Requirements, known
     else if (k === 'features') continue
     else if (k in parsed) (r as unknown as Record<string, unknown>)[k] = (parsed as unknown as Record<string, unknown>)[k]
   }
-  // Mikrocontroller: kleine Modelle setzen gern „none", obwohl CAN, Motoren oder Lasten eine Steuerung brauchen –
-  // ohne ausdrückliches „ohne Mikrocontroller" (dann kennt es der Parser) gilt seine Voreinstellung
-  if (!known.includes('mcu')) r.mcu = parsed.mcu
-  // Anzahl nur für Funktionen, die es gibt; was im Baukasten fehlt, erkennt der Parser
-  for (const k of ['led', 'load', 'motor'] as const) if (!features.includes(k)) r.counts[k] = 0
-  if (parsed.missing?.length) r.missing = [...parsed.missing]; else delete r.missing
+  // Mikrocontroller: Nennt der Text keinen (dann kennt ihn der Parser nicht), bleibt ein „none" des Modells stehen –
+  // außer eine Funktion braucht die Steuerung (kleine Modelle setzen gern „none", obwohl CAN, Motoren oder Lasten sie
+  // brauchen): dann gilt die Voreinstellung, und weil das Feld unbekannt bleibt, fragt der Ablauf nach.
+  if (!known.includes('mcu')) r.mcu = llm.mcu === 'none' && !needsMcu({ ...r, extras: parsed.extras }) ? 'none' : parsed.mcu
+  // Platine (Größe, Lagen): nur, was im Text steht – Modelle setzen sonst gern 4 Lagen, die niemand verlangt hat
+  r.board = { ...parsed.board }
+  // Anzahl nur für Funktionen, die es gibt; eine Funktion des Parsers ohne Anzahl vom Modell behält seine
+  for (const k of ['led', 'load', 'motor'] as const) {
+    if (!features.includes(k)) r.counts[k] = 0
+    else if (!(r.counts[k] > 0)) r.counts[k] = parsed.counts[k]
+  }
+  // Fehlt im Baukasten: Parser und Modell zusammen (das Modell kennt „SD-Karte", „Ethernet" auch in anderen Worten)
+  const missing = mergeMissing(parsed.missing, llm.missing, parsed.summary)
+  if (missing.length) r.missing = missing; else delete r.missing
   r.summary = parsed.summary || llm.summary
-  return r
+  // abhängige Felder wieder stimmig machen (3,3 V für den Mikrocontroller, Anzahl ↔ Funktion)
+  const out = normalizeRequirements(r)
+  // Versorgung noch offen (wird nachgefragt): Aus einem geratenen „Akku" des Modells folgt noch kein Laderegler
+  if (!known.includes('power') && !features.includes('lipo')) out.features = out.features.filter(f => f !== 'lipo')
+  return out
 }
+
+/** Funktionen, die Steuersignale brauchen – mit ihnen (oder Tastern, Eingängen, Messung) ist „ohne Mikrocontroller" ein Widerspruch. */
+const MCU_FEATURES: Feature[] = ['can', 'rs485', 'i2c', 'motor', 'led', 'load', 'wifi']
+const needsMcu = (r: Pick<Requirements, 'features' | 'extras'>): boolean => r.features.some(f => MCU_FEATURES.includes(f)) || !!r.extras?.some(e => e === 'vsense' || e === 'button' || e === 'signal' || e === 'inputs')
+/** Anhalt im Auftrag für eine Funktion, die nur das Modell nennt – bewusst weit (Wortstämme), aber je Funktion fest. */
+const FEATURE_HINT: Record<Feature, RegExp> = {
+  wifi: /wlan|w-lan|wi-?fi|wireless|bluetooth|funk(?!tion)|\bapp\b|handy|smartphone|fernbedien|fernsteuer|\biot\b|cloud|mqtt|online|internet/i,
+  'usb-serial': /seriell|serial|uart|\brs-?232\b/i,
+  can: /\bcan\b|fahrzeugbus|obd/i,
+  rs485: /rs-?485|modbus|\bdmx\b/i,
+  i2c: /sensor|fühler|i2c|i²c|temperatur|feucht|luftdruck|logger|thermometer|wetter|\bco2\b|helligkeit/i,
+  motor: /motor|antrieb|roboter|fahrzeug|getriebe/i,
+  led: /\bleds?\b|led-|leuchtdiode|lauflicht|blink|statusanzeige|status-?anzeige/i,
+  load: /relais|relay|schalt|ventil|pumpe|lüfter|heiz|lampe|(?<!lauf|blink|blitz|flacker)licht|ausg[aä]ng|\blast(?:en)?\b|magnet|schütz|summer/i,
+  // Akku allein ist kein Anhalt: mehrzellige Packs sind eine Gleichspannungsquelle, die einzelne Zelle erkennt der Parser selbst
+  lipo: /laderegler|ladeschaltung|aufladen|nachladen|charger/i,
+  crystal: /quarz|crystal|oszillator/i
+}
+const featureHinted = (f: Feature, text: string): boolean => FEATURE_HINT[f].test(text)
+/**
+ * Funktionen, die nur das Modell genannt hat und die mergeRequirements nicht übernommen hat (kein Anhalt im Auftrag) –
+ * der Ablauf bietet sie als Rückfrage an, statt sie still zu verwerfen. Ohne die, die der Nutzer ausgeschlossen hat, und
+ * ohne die, die an der Platine nichts ändern (USB-Seriell, Quarz und Funk stecken im ESP32-S3-Modul).
+ */
+export function modelOnlyFeatures(llm: Requirements, merged: Requirements, known: string[]): Feature[] {
+  const not = new Set(known.filter(k => k.startsWith('not:')).map(k => k.slice(4)))
+  // Status-LED und I²C-Anschluss bietet gleich danach das Mitdenken zum Anhaken an – dafür keine eigene Frage
+  const builtIn: Feature[] = [...(merged.mcu === 'esp32s3' ? ['usb-serial', 'crystal', 'wifi'] as Feature[] : []), 'led', 'i2c']
+  return [...new Set(llm.features)].filter(f => !merged.features.includes(f) && !not.has(f) && !builtIn.includes(f))
+}
+const FEATURE_ASK: Record<Feature, string> = { wifi: 'WLAN/Bluetooth', 'usb-serial': 'USB-Seriell-Wandler', can: 'CAN-Bus', rs485: 'RS-485', i2c: 'I²C-Anschluss für Sensoren', motor: 'DC-Motortreiber', led: 'Status-LED', load: 'Lastausgang', lipo: 'Li-Ion-Laderegler', crystal: 'Quarz' }
 
 /** Steckt die Ergänzung in diesen Anforderungen? „Gewählt" heißt: wird gebaut bzw. ist vorgemerkt – nicht, was einmal angehakt war. */
 export function isChosen(id: string, r: Requirements): boolean {
@@ -459,13 +508,18 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
   // Bewertung beschreiben die Platine, bis build_design sie ersetzt – bricht der Nachtrag vorher ab (blockierter Plan,
   // „Abbrechen" an der Freigabe), bleiben sie gültig.
   const p: EntwurfProgress = last
-    ? { state: 'läuft', phases: PHASES.map(x => ({ ...x, state: 'offen' as PhaseState })), log: last.log, rounds: [], seconds: 0, text: last.text ?? o.text, ...(last.req ? { req: last.req } : {}), ...(last.known ? { known: last.known } : {}), ...(last.suggest ? { suggest: last.suggest } : {}), ...(approvedBefore ? { approved: true } : {}), ...(last.folder ? { folder: last.folder } : {}), ...(last.score ? { score: last.score } : {}) }
+    ? { state: 'läuft', phases: PHASES.map(x => ({ ...x, state: 'offen' as PhaseState })), log: last.log, rounds: [], seconds: 0, text: last.text ?? o.text, ...(last.req ? { req: last.req } : {}), ...(last.known ? { known: last.known } : {}), ...(last.suggest ? { suggest: last.suggest } : {}), ...(approvedBefore ? { approved: true } : {}), ...(last.folder ? { folder: last.folder } : {}), ...(last.score ? { score: last.score } : {}), ...(last.coverage ? { coverage: last.coverage } : {}), ...(last.dropped?.length ? { dropped: last.dropped } : {}) }
     : { state: 'läuft', phases: PHASES.map(x => ({ ...x, state: 'offen' as PhaseState })), log: [], rounds: [], seconds: 0, text: o.text }
   /** build_design wurde aufgerufen: die Platine des Vorgängers (Ordner, Bewertung) gilt nicht mehr */
   let rebuilt = false
   /** Abgeleitetes aus dem Arbeitsstand: sicher bekannte Felder und welche Ergänzungen tatsächlich drin sind (nach Nachträgen, „Sonstiges", Änderungen) */
   const mirror = () => {
     if (!req) return
+    // „fehlt im Baukasten": Nur was der Nutzer mit „Ohne das weiterbauen" herausgenommen hat, bleibt als nicht umgesetzt
+    // vermerkt – ein geänderter Auftrag („doch ohne Display") nimmt den Wunsch selbst zurück
+    const dropped = [...droppedMissing].filter(m => !req.missing?.includes(m))
+    if (dropped.length) p.dropped = dropped; else delete p.dropped
+    if (p.plan) p.coverage = coverage(req, p.plan.blocks.map(b => b.id), dropped)
     p.known = [...known]
     if (p.suggest) p.suggest.picked = p.suggest.list.filter(s => isChosen(s.id, req)).map(s => s.id)
   }
@@ -474,8 +528,15 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
   const phase = (id: PhaseId, state: PhaseState, detail?: string) => { const x = p.phases.find(y => y.id === id)!; x.state = state; if (detail !== undefined) x.detail = detail; send() }
   const stop = () => { if (d.signal.aborted) throw new Error('abgebrochen') }
   let req!: Requirements, known: string[] = []
+  /** „fehlt im Baukasten"-Sätze, die der Nutzer ausdrücklich weggelassen hat („Ohne das weiterbauen") */
+  const droppedMissing = new Set<string>(last?.dropped ?? [])
   /** Was der Nutzer in freiem Text sicher angegeben hat, gilt als bekannt – Nachträge fragen es nicht noch einmal ab. */
-  const learn = (text: string) => { if (text.trim()) known = [...new Set([...known, ...parseRequirements(text).known.filter(k => k !== 'name')])] }
+  const learn = (text: string) => {
+    if (!text.trim()) return
+    known = [...new Set([...known, ...parseRequirements(text).known.filter(k => k !== 'name' && k !== 'regulator' && !/^(?:ask|rail):/.test(k))])]
+    // ein weggelassener Punkt, den der Nutzer nun ganz zurücknimmt („ohne SD-Karte"), ist kein offener Wunsch mehr
+    for (const m of [...droppedMissing]) if (withdrawsMissing(text, m)) droppedMissing.delete(m)
+  }
   /** Nachträge übernehmen; true, wenn welche da waren */
   const takeNotes = () => {
     const ns = (d.notes?.() ?? []).map(x => x.trim()).filter(Boolean)
@@ -522,7 +583,22 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
       try {
         const raw = await d.understand(o.text)
         stop()
-        req = mergeRequirements(coerceRequirements(raw, parsed.req), parsed.req, parsed.known)
+        const co = coerceRequirements(raw, parsed.req)
+        req = mergeRequirements(co, parsed.req, parsed.known)
+        // Mikrocontroller: Hat das Modell entschieden und nichts spricht dagegen, ist die Frage geklärt; widerspricht sein
+        // „none" einer Funktion, die Steuerung braucht, bleibt das Feld offen und openQuestions fragt nach
+        // – aber nur, wenn die Antwort selbst ein gültiges mcu-Feld hat (fehlt es, steht in co nur die Vorgabe)
+        if (!known.includes('mcu') && statesMcu(raw) && req.mcu === co.mcu) known = [...known, 'mcu']
+        // Funktionen, die nur das Modell herausliest: nicht still verwerfen, sondern anbieten
+        const more = modelOnlyFeatures(co, req, parsed.known)
+        if (more.length) {
+          const a = await ask(`Das Sprachmodell liest aus dem Auftrag zusätzlich heraus: ${more.map(f => FEATURE_ASK[f]).join(', ')}. Im Text steht dazu nichts Eindeutiges – soll das mit auf die Platine?`, ['Nein, weglassen', 'Ja, einbauen'])
+          if (replyParts(a).yes) {
+            const counts = { ...req.counts }
+            for (const k of ['led', 'load', 'motor'] as const) if (more.includes(k)) counts[k] = co.counts[k]
+            req = normalizeRequirements({ ...req, features: [...req.features, ...more], counts })
+          }
+        }
       } catch (e) {
         if (d.signal.aborted) throw e
         log(`Das Modell hat den Auftrag nicht sauber geliefert (${(e as Error).message.slice(0, 120)}) – ich lese ihn selbst nach Stichworten.`, 'warnung')
@@ -539,6 +615,9 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     }
     takeNotes()
     for (const w of validateRequirements(req)) log(w, 'warnung')
+    // nichts erkannt, was der Baukasten kennt: das sagen, statt still die Grundplatine zu bauen
+    if (!o.resume && !req.features.length && !req.extras?.length && !req.missing?.length && !(req.mcu === 'none' && req.rails.length))
+      log(`Im Auftrag habe ich keine Funktion erkannt, die der Baukasten kennt – gebaut würde nur die Grundplatine (Versorgung${req.mcu === 'esp32s3' ? ' und ESP32-S3' : ''}). Beschreib genauer, was die Platine tun soll (Nachtrag), oder brich ab.`, 'warnung')
     p.req = req; p.known = known
     phase(current, 'fertig', describe(req))
 
@@ -561,10 +640,29 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
       const block = plan.blocking ?? []
       if (block.length) {
         if (blockedAsks++ >= 4) break
-        const a = await ask(`${block[0]} Wie soll ich weitermachen?`, ['Anforderung ändern …', 'Abbrechen'])
+        // „fehlt im Baukasten": Der Nutzer kann ausdrücklich ohne diesen Punkt weiterbauen – er bleibt dann als nicht
+        // umgesetzt in Abdeckung und Bericht stehen (auch Einträge des Modells, die keine Regel entfernen könnte).
+        // Bei mehreren solchen Punkten geht es auch in einem Schritt; das Weglassen zählt nicht als vergebliche Rückfrage
+        // (die Liste wird mit jedem Mal kürzer).
+        const isMissing = !!req.missing?.includes(block[0])
+        const others = isMissing ? block.filter(m => req.missing!.includes(m)) : []
+        const dropAll = `Ohne alle ${others.length} Punkte weiterbauen`
+        const a = await ask(`${block[0]}${others.length > 1 ? ` (dazu fehlen im Baukasten: ${others.slice(1).map(missingLabel).join(', ')})` : ''} Wie soll ich weitermachen?`,
+          isMissing ? ['Anforderung ändern …', 'Ohne das weiterbauen', ...(others.length > 1 ? [dropAll] : []), 'Abbrechen'] : ['Anforderung ändern …', 'Abbrechen'])
         if (/^abbrech/i.test(a)) throw new Error('abgebrochen')
+        const all = isMissing && others.length > 1 && /^ohne alle\b/i.test(a)
+        if (all || (isMissing && /^ohne das weiterbauen/i.test(a))) {
+          const gone = all ? others : [block[0]]
+          const rest = req.missing!.filter(m => !gone.includes(m))
+          req = { ...req, missing: rest }
+          if (!rest.length) delete req.missing
+          for (const m of gone) droppedMissing.add(m)
+          blockedAsks--
+          log(`Weggelassen: ${gone.map(missingLabel).join(', ')} – steht in der Abdeckung und im Bericht als nicht umgesetzt.`)
+        } else {
         const change = /^anforderung ändern/i.test(a) ? await ask('Was soll anders sein? (z. B. „Motoren mit 9 V“ oder „ohne Motor“)', []) : a
         if (!(await planChange(change))) continue
+        }
       } else if (needOk) {
         if (okAsks++ >= 3) throw new Error('Nicht freigegeben: Die Antworten auf „So bauen?" habe ich nicht verstanden – gebaut wird nichts.')
         showPlan(plan)
@@ -642,16 +740,18 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     current = 'freigabe'; phase(current, 'läuft')
     if (d.assess) {
       log('Das Sprachmodell schreibt die Einschätzung …')
-      try { p.assessment = (await d.assess(assessPrompt(req, p.plan!, score))).trim(); stop() }
+      try { p.assessment = (await d.assess(assessPrompt(req, p.plan!, score, p.coverage))).trim(); stop() }
       catch (e) { if (d.signal.aborted) throw e; log('Keine Einschätzung vom Modell: ' + (e as Error).message.slice(0, 120), 'warnung') }
     }
-    const fab = await call<{ ok: boolean; folder: string; blockers: string[]; checks_failed: string[]; order: { level: string; items: string[] }; price_usd: { boards: number; assembly: number | null; qty: number } }>('export_fab', { ...(o.folder ? { folder: o.folder } : {}), qty: req.qty, report: report(req, p.plan!, score, p.rounds, p.assessment, p.suggest) })
+    mirror()
+    const fab = await call<{ ok: boolean; folder: string; blockers: string[]; checks_failed: string[]; order: { level: string; items: string[] }; price_usd: { boards: number; assembly: number | null; qty: number } }>('export_fab', { ...(o.folder ? { folder: o.folder } : {}), qty: req.qty, report: report(req, p.plan!, score, p.rounds, p.assessment, p.suggest, p.coverage) })
     p.folder = fab.folder
     for (const b of fab.blockers) log('Fertigung gesperrt: ' + b, 'warnung')
     for (const c of fab.checks_failed) log('Gegenprobe der Fertigungsdaten: ' + c, 'warnung')
     phase(current, fab.ok ? 'fertig' : 'fehler', fab.ok ? `Fertigungsdaten geprüft, ${fab.price_usd.qty} Platinen etwa ${fab.price_usd.boards} $${fab.price_usd.assembly ? ` + Bestückung ${fab.price_usd.assembly} $` : ''}` : 'Fertigungsdaten noch nicht freigegeben')
     p.state = 'fertig'; p.revisable = true
-    p.message = `${score.grade === 'bestellfertig' ? 'Bestellfertig' : score.grade === 'fast fertig' ? 'Fast fertig' : 'Noch nicht fertig'}: ${score.score} von 100 Punkten. ${score.grade === 'bestellfertig' ? 'Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.' : score.hints[0] ?? ''}`
+    mirror()
+    p.message = finalMessage(score, p.coverage)
     send()
     return p
     } catch (e) {
@@ -720,6 +820,14 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     const was = req
     if (!plan) log('Nachtrag: ' + note, 'antwort')
     let next = reviseRequirements(req, note), diff = diffRequirements(req, next)
+    // Ein mit „Ohne das weiterbauen" weggelassener Punkt, den der Nutzer nun ganz zurücknimmt („ohne SD-Karte"): Das ändert
+    // den Auftrag, auch wenn an den Anforderungen sonst nichts anders wird – er steht dann nicht mehr als Lücke da
+    const back = [...droppedMissing].filter(m => withdrawsMissing(note, m))
+    if (back.length) {
+      for (const m of back) droppedMissing.delete(m)
+      log(`Nicht mehr gewünscht: ${back.map(missingLabel).join(', ')} – gilt nicht mehr als offener Punkt des Auftrags.`)
+      if (!diff.length) return true
+    }
     /** Text, aus dem die Änderung stammt (Nachtrag oder Antwort auf eine Rückfrage); confirmed = Deutung des Modells bestätigt */
     let from = note, confirmed = false
     if (!diff.length && d.json) {
@@ -828,7 +936,19 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     p.plan = { blocks: plan.blocks, gpio: plan.gpio, decisions: plan.decisions, board: plan.board, warnings: plan.warnings }
     for (const dcs of plan.decisions) log(dcs, 'entscheidung')
     for (const w of plan.warnings) log(w, 'warnung')
+    mirror()
+    if (p.coverage && !p.coverage.complete) log(p.coverage.text, 'warnung')
   }
+}
+
+/**
+ * Schlussmeldung: „Bestellfertig" nur, wenn der Auftrag ganz abgedeckt ist – die Punkte bewerten allein das Layout.
+ */
+export function finalMessage(score: Pick<ScoreView, 'score' | 'grade' | 'hints'>, cov?: Pick<Coverage, 'open' | 'complete'>): string {
+  const g = score.grade === 'bestellfertig' ? 'Bestellfertig' : score.grade === 'fast fertig' ? 'Fast fertig' : 'Noch nicht fertig'
+  const tail = score.grade === 'bestellfertig' ? 'Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.' : score.hints[0] ?? ''
+  if (cov && !cov.complete) return `Layout ${g.toLowerCase()}, Auftrag nur teilweise umgesetzt (fehlt: ${coverageGaps(cov)}). Layout-Qualität ${score.score} von 100 Punkten. ${tail}`.trim()
+  return `${g}: Layout-Qualität ${score.score} von 100 Punkten. ${tail}`.trim()
 }
 
 /** Besser = weniger offene Verbindungen, sonst mehr Punkte. */
@@ -845,7 +965,7 @@ export function describe(r: Requirements): string {
 }
 const usd = (v: number) => (Math.round(v * 100) / 100).toFixed(2).replace('.', ',')
 
-export function assessPrompt(r: Requirements, plan: PlanView, s: ScoreView): string {
+export function assessPrompt(r: Requirements, plan: PlanView, s: ScoreView, cov?: Coverage): string {
   return [
     'Du bist Prüfingenieur für Leiterplatten. Bewerte den folgenden automatisch erzeugten Entwurf ehrlich und knapp auf Deutsch (höchstens 200 Wörter), sprich den Nutzer mit „du" an.',
     'Gliederung: **Empfehlung** (bestellen oder nicht, ein Satz), **Warum**, **Risiken und Prüfen** (konkret: was gegen Datenblatt, was am Muster messen), **Nächster Schritt**.',
@@ -855,7 +975,8 @@ export function assessPrompt(r: Requirements, plan: PlanView, s: ScoreView): str
     `Anforderungen: ${describe(r)}`,
     `Bausteine: ${plan.blocks.map(b => b.title).join('; ')}`,
     `GPIO: ${plan.gpio.map(g => `${g.signal}=${g.pin}`).join(', ') || 'keine'}`,
-    `Bewertung: ${s.score}/100, ${s.grade}`,
+    `Layout-Qualität: ${s.score}/100, ${s.grade} (bewertet nur das Layout, nicht ob der Auftrag erfüllt ist)`,
+    ...(cov ? [cov.text] : []),
     `Sperren: ${s.gates.map(g => `${g.ok ? 'ok' : 'OFFEN'} ${g.title}: ${g.detail}`).join('; ')}`,
     `Teilpunkte: ${s.parts.map(x => `${x.part} ${x.points}/${x.max} (${x.detail})`).join('; ')}`,
     `Hinweise: ${s.hints.join('; ') || 'keine'}`,
@@ -863,10 +984,12 @@ export function assessPrompt(r: Requirements, plan: PlanView, s: ScoreView): str
   ].join('\n')
 }
 
-export function report(r: Requirements, plan: PlanView, s: ScoreView, rounds: RoundView[], assessment?: string, sug?: EntwurfProgress['suggest']): string {
+export function report(r: Requirements, plan: PlanView, s: ScoreView, rounds: RoundView[], assessment?: string, sug?: EntwurfProgress['suggest'], cov?: Coverage): string {
   const L: string[] = []
   const cell = (t: string) => t.replace(/\|/g, '/').replace(/\n/g, ' ')
-  L.push(`# ${r.name || 'Entwurf'} – Entwurfsbericht`, '', `> ${r.summary}`, '', `Erstellt von BoardLab (autonomer Entwurf). **${s.score} von 100 Punkten – ${s.grade}.**`, '')
+  L.push(`# ${r.name || 'Entwurf'} – Entwurfsbericht`, '', `> ${r.summary}`, '', `Erstellt von BoardLab (autonomer Entwurf). **Layout-Qualität: ${s.score} von 100 Punkten – ${s.grade}.**${cov ? ` **${cov.complete ? `Auftrag abgedeckt: ${cov.covered} von ${cov.total}.` : `Auftrag nur teilweise umgesetzt (${cov.covered} von ${cov.total}; fehlt: ${coverageGaps(cov)}).`}**` : ''}`, '',
+    'Die Punkte bewerten nur das Layout (verlegt, Regeln, EMV, Bestellbarkeit) – ob die Platine tut, was der Auftrag verlangt, steht unter „Auftragserfüllung".', '')
+  if (cov) L.push('## Auftragserfüllung', '', `${cov.covered} von ${cov.total} Punkten des Auftrags sind umgesetzt.`, '', ...cov.done.map(x => `- ✓ ${x}`), ...cov.open.map(x => `- ✗ ${x}`), '')
   if (assessment) L.push('## Einschätzung', '', assessment, '')
   L.push('## Anforderungen', '', `- ${describe(r)}`, `- Stückzahl für den Preis: ${r.qty}`, '')
   if (sug?.list.length) L.push('## Mitgedacht: Ergänzungen', '', 'Vorgeschlagen vom Entwurf, Mehrkosten je Platine aus den JLC-Preisen der Bauteile (ohne Leiterplatte; Hinweise ohne Baustein als Richtwert).', '',
@@ -878,7 +1001,7 @@ export function report(r: Requirements, plan: PlanView, s: ScoreView, rounds: Ro
   if (plan.gpio.length) L.push('### GPIO-Belegung', '', '| Signal | Pin | Warum |', '|---|---|---|', ...plan.gpio.map(g => `| ${g.signal} | ${g.pin} | ${g.why.replace(/\|/g, '/')} |`), '')
   L.push('## Entscheidungen', '', ...plan.decisions.flatMap(x => [x, '']))
   if (plan.warnings.length) L.push('## Warnungen aus der Planung', '', ...plan.warnings.map(w => `- ${w}`), '')
-  L.push('## Bewertung', '', '| Teil | Punkte | Befund |', '|---|---|---|', ...s.parts.map(x => `| ${x.part} | ${x.points} / ${x.max} | ${x.detail.replace(/\|/g, '/')} |`), '')
+  L.push('## Layout-Qualität', '', '| Teil | Punkte | Befund |', '|---|---|---|', ...s.parts.map(x => `| ${x.part} | ${x.points} / ${x.max} | ${x.detail.replace(/\|/g, '/')} |`), '')
   L.push('### Sperren', '', ...s.gates.map(g => `- ${g.ok ? '✓' : '✗'} ${g.title}: ${g.detail}`), '')
   if (s.hints.length) L.push('### Was noch besser ginge', '', ...s.hints.map(h => `- ${h}`), '')
   if (rounds.length > 1) L.push('## Verbesserungsrunden', '', '| Runde | Versuch | Punkte | offen | behalten |', '|---|---|---|---|---|', ...rounds.map(x => `| ${x.n} | ${x.what} | ${x.score} | ${x.open} | ${x.kept ? 'ja' : 'nein'} |`), '')
@@ -886,4 +1009,5 @@ export function report(r: Requirements, plan: PlanView, s: ScoreView, rounds: Ro
   return L.join('\n')
 }
 
-export { defaultRequirements, ALL_KNOWN }
+export { defaultRequirements, ALL_KNOWN, coverage }
+export type { Coverage }

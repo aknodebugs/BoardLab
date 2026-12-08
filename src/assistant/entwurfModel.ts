@@ -13,11 +13,13 @@ export const UNDERSTAND_PROMPT = [
   '- Nur Funktionen nennen, die im Auftrag stehen – nichts dazu erfinden (kein usb-serial oder i2c, wenn davon keine Rede ist).',
   '- power.vMin/vMax: Bereich der Eingangsspannung in Volt (Netzteil ±10 %, USB 4,5–5,5).',
   '- rails: welche Versorgungen auf der Platine gebraucht werden (3.3 für den ESP32; 5, wenn 5-V-Verbraucher genannt sind).',
-  '- mcu: "esp32s3", wenn ein Mikrocontroller, WLAN, Bluetooth, „steuern", „App" oder Firmware gemeint ist; sonst "none".',
+  '- mcu: "esp32s3", wenn ein Mikrocontroller, WLAN, Bluetooth, „steuern", „App" oder Firmware gemeint ist; sonst "none" (z. B. reiner Spannungsregler). Ein anderer Mikrocontroller (STM32, ATmega, RP2040 …) gehört in missing.',
   '- features: nur, was ausdrücklich gemeint ist. Relais, Ventile, Pumpen, Lüfter, LED-Streifen = "load"; DC-Motoren = "motor"; Sensoren mit I2C = "i2c"; Status-LEDs = "led"; USB-Seriell-Wandler = "usb-serial"; Laden eines Li-Ion-Akkus = "lipo".',
   '- counts: Anzahl LEDs, Lastausgänge und Motoren (Spannungsangaben wie „12 V" sind keine Anzahl).',
   '- loadCurrent: Strom je Lastausgang in A, wenn genannt; motorVoltage: Motorspannung in V, wenn genannt.',
   '- qty: Stückzahl, sonst 5.',
+  '- board: nur ausfüllen, wenn der Auftrag Maße oder Lagen nennt; sonst leer lassen.',
+  '- missing: was der Auftrag verlangt, der Baukasten aber nicht bauen kann – je ein kurzer Eintrag „Stichwort: Grund" (z. B. "SD-Karte: kein Kartenhalter im Baukasten", "STM32: nur ESP32-S3 im Baukasten"). Der Baukasten kann nur: ESP32-S3 (WLAN/Bluetooth, USB), Versorgung über USB-C, Klemme oder eine Li-Ion-Zelle mit Laderegler, Regler für 3,3 V und 5 V, Status-LEDs, Lastausgänge (MOSFET, bis 3 A), Treiber für DC-Motoren, CAN, RS-485, I2C-Stecker für Sensoren, Taster, Optokoppler-Eingänge, einen Signaleingang. Nicht nennen: Gehäuse, Firmware, Kabel und Sensoren, die an den I2C-Stecker passen. Fehlt nichts: [].',
   'Gib nur das JSON aus.'
 ].join('\n')
 

@@ -33,7 +33,9 @@ function Commit({ value, onCommit, placeholder }: { value: string; onCommit(v: s
 }
 
 /** Schaltplan-Editor: Bauteile setzen, verdrahten, benennen – die Netzliste geht von hier auf die Platine. */
-export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo, onSave, placing, onPlaced, openLibrary, pickFootprint, goLayout, probe, onProbe }: {
+export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo, onSave, onSaveAs, savePath, placing, onPlaced, openLibrary, pickFootprint, goLayout, probe, onProbe }: {
+  /** „Speichern unter …" (Knopf nur, wenn gesetzt) und die Datei, in die „Projekt speichern" schreibt (für den Tooltip) */
+  onSaveAs?: () => void; savePath?: string | null
   /** Bauteil, das aus dem Layout heraus gezeigt werden soll, und Rückmeldung für den Sprung ins Layout. */
   probe?: string; onProbe?(ref: string): void
   board: Board; onChange(b: Board): void; undo(): void; redo(): void; canUndo: boolean; canRedo: boolean; onSave(): void
@@ -658,7 +660,8 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
           : <div className="hint">{nl.parts.length ? `${fresh} von ${nl.parts.length} Bauteilen fehlen noch auf der Platine. ` : ''}Zeigt erst alle Unterschiede (neue und überzählige Bauteile, Werte, Bauformen, Netze) und übernimmt nur, was du auswählst – Werte und Bauformen auch von der Platine in den Schaltplan. Umbenannte Netze behalten ihr Kupfer.</div>}
         <button className="wide" onClick={goLayout}>Zum Layout</button>
 
-        <button className="primary wide" onClick={onSave} title="Strg+S">Projekt speichern (.boardlab)</button>
+        <button className="primary wide" onClick={onSave} title={savePath ? `Speichern nach ${savePath} (Strg+S)` : 'Speichern … (Strg+S)'}>Projekt speichern (.boardlab)</button>
+        {onSaveAs && <button className="wide" style={{ marginTop: 0 }} onClick={onSaveAs} title="Projekt unter neuem Namen oder an anderem Ort speichern (Strg+Umschalt+S)">Speichern unter …</button>}
         <div className="hint">Schaltplan und Platine stehen zusammen in der Projektdatei.</div>
       </aside>
     </div>

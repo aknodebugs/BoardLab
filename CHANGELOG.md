@@ -3,6 +3,43 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.7.0
+
+Weniger Warten, sichereres Speichern, ehrlichere Entwürfe.
+
+### Neu
+- **Verlegen im Hintergrund:** „Alle Netze verlegen“, „verlegen“ je Netz und „Lagen übernehmen + neu verlegen“ rechnen jetzt im Hintergrund; die Oberfläche friert nicht mehr ein. Ein Fenster zeigt Schritt, Netz, Durchgang und den bisher besten Durchgang. **Abbrechen** (auch Esc) lässt die Platine unverändert. **Stoppen und behalten** übernimmt den besten Zwischenstand, sobald es einen gibt. Die Platine ist während der Rechnung gesperrt; Hilfe, Befehlspalette, Rechner und Assistent bleiben bedienbar. Wer das Layout verlässt, bricht die Rechnung ab – die Platine bleibt unverändert, eine Meldung weist darauf hin. Gemessen: Demo-Platine ohne Bahnen, 23 Netze, 2 Durchgänge, 3,3 s, danach keine Regelverletzung.
+- **Strg+S speichert direkt:** Ein geöffnetes oder einmal gespeichertes `.boardlab`-Projekt wird ohne Dialog in seine Datei geschrieben. Der Tooltip am Speichern-Knopf zeigt, wohin. **Speichern unter …** (Strg+Umschalt+S, in der Kopfzeile und in der Seitenleiste von Schaltplan und Layout) wählt einen neuen Ort; danach speichert Strg+S dorthin.
+- **Sicher auch auf langsamen Laufwerken:** Geschrieben wird wie bisher erst in eine Zwischendatei, jetzt zusätzlich auf den Datenträger gezwungen und dann getauscht. Bricht Netz oder Strom mittendrin ab, bleibt die alte Datei heil; liegengebliebene Zwischendateien räumt das nächste Speichern weg. Dauert das Schreiben, steht neben dem Knopf „Speichert …“; ein weiteres Strg+S wird vorgemerkt und danach nachgeholt. Hängt das Laufwerk, sichert „Speichern unter …“ sofort an einen anderen Ort.
+- **Sperrdatei für Netzlaufwerke:** Neben einem geöffneten Projekt liegt eine kleine `.~<Dateiname>.lock` mit Rechner, Benutzer und Zeit; sie wird beim Speichern und stündlich aufgefrischt und beim Schließen entfernt. Ist dasselbe Projekt schon auf einem anderen Rechner offen, erscheint ein Hinweis. Strg+S fragt dann nach, „Speichern unter …“ schlägt den bisherigen Namen mit „(Kopie)“ vor und fragt, bevor es eine anderswo geöffnete Datei überschreibt. Eine fremde Sperre wird nie gelöscht. Liegengebliebene Sperren übernimmt BoardLab auf demselben Rechner sofort, von anderen Rechnern nach 24 Stunden ohne Lebenszeichen.
+- **Assistent und Dateibezug:** Ersetzt der Assistent das Projekt durch ein neues, gehört die bisherige Datei nicht mehr dazu – Strg+S fragt dann nach dem Ort, statt die alte Datei zu überschreiben. Strg+Z zurück zum alten Projekt stellt auch den Dateibezug wieder her.
+- **Projektformat mit Versionierung:** Projektdateien tragen die App-Version mit (Feld `app`), und das Laden kann ältere Formate Schritt für Schritt umstellen. Dateien aus einer neueren BoardLab-Version und beschädigte Dateien melden einen verständlichen deutschen Fehler.
+
+### Entwurf: ehrlich statt still
+- **Anhalten statt still bauen:** Wünsche außerhalb des Baukastens – SD-Karte, Ethernet, Solar, E-Paper, andere Mikrocontroller (STM32, ATmega/Arduino, RP2040 …), ein Raspberry Pi als Steuerung, Aufsteckplatinen (Shield, HAT), NE555 und Transistorstufen, LoRa, GPS, RFID/NFC – hält der Entwurf jetzt an, statt eine ESP32-Platine ohne sie zu bauen. Auch das Sprachmodell kann fehlende Punkte melden. Verneinungen („ohne SD-Karte“, „kein STM32, sondern ESP32“) schlagen nicht an.
+- **Ohne das weiterbauen:** Neue Antwort auf so eine Meldung, bei mehreren Punkten auch **Ohne alle N Punkte weiterbauen**. Als „nicht umgesetzt“ bleibt nur stehen, was so weggelassen wurde; wer den Wunsch per Änderung zurücknimmt, bekommt wieder volle Abdeckung.
+- **Auftrag abgedeckt: x von y** steht im Dialog, im Bericht und in den MCP-Ausgaben, mit der Liste, was umgesetzt ist und was nicht. Die Note heißt jetzt **Layout-Qualität**, denn sie bewertet nur das Layout. „Bestellfertig“ gibt es nur noch bei vollständig abgedecktem Auftrag, sonst z. B. „Layout bestellfertig, Auftrag nur teilweise umgesetzt (fehlt: SD-Karte)“.
+- **Kein ESP32 mehr ungefragt:** Sagt das Sprachmodell „kein Mikrocontroller“, bleibt es dabei. Ohne Modell fragt der Assistent nach, statt still einen ESP32 einzusetzen. Funktionen, die nur das Modell erkannt hat, werden übernommen, wenn der Text einen Anhalt gibt, sonst erfragt.
+- **Versorgungsplatinen ohne Controller:** „5-V-Regler von 12 V“, „Spannungsregler 5 V“ und Bereiche wie „12-24 V“ werden verstanden. Fehlt die Ausgangsspannung, fragt der Entwurf danach. Stehen 5 V im Auftrag, ohne dass klar ist, wozu, fragt er, ob die Platine eine 5-V-Versorgung bereitstellen soll.
+- **Genauer gelesen:** „Lauflicht“ und „Blinklicht“ sind LEDs, keine Lastausgänge (ohne Zahl fragt der Entwurf nach der Anzahl); „Lichtsteuerung“ und „Beleuchtung schalten“ sind Lasten. „W-LAN“ und „Wireless LAN“ gelten als WLAN, nicht als Ethernet. Ein Arduino oder Raspberry Pi als Verbraucher („5 V für den Raspberry Pi“) ist kein Hindernis. Die Lagenzahl kommt nur noch aus dem Text, nicht aus einer Schätzung des Modells.
+- **Dialog:** Nach einem fertigen Entwurf steht über dem unteren Feld „Änderung an diesem Entwurf“; für eine andere Platine gibt es den Knopf **Neuer Auftrag …**. Nach Abbruch oder Fehler startet **Auftrag erneut starten** denselben Auftrag noch einmal.
+- **Härtetest Auftragsverständnis** (40 unbekannte Aufträge): zusammengeführt 256 → 258 von 260 Prüfpunkten; keiner der 40 Aufträge hält fälschlich an.
+
+### Verbessert
+- **Regelprüfung rund 8× schneller:** Auf einer großen Altium-Platine sinkt die Prüfung von 820 auf etwa 100 ms, die Demo-Platine liegt bei 20 ms. Das Ergebnis ist dasselbe. Das Neu-Verlegen einer großen Platine dauert 17 statt 25 s.
+- **Dialoge hängen am Fenster:** Solange „Öffnen“ oder „Speichern unter …“ offen ist, lässt sich BoardLab nicht nebenher bedienen – so kann währenddessen kein anderes Projekt geöffnet werden.
+- **Code aufgeräumt:** Der Layout-Editor ist in 16 Dateien unter `src/renderer/src/layout/` aufgeteilt (Hauptdatei 142 → 58 KB), ohne Verhaltensänderung.
+
+### Behoben
+- **Regler-Auftrag wurde ESP32-Platine:** „einfacher 5-V-Spannungsregler von 12 V“ ergab eine Platine mit 4,5–5,5 V Eingang, ESP32 und LED. Jetzt entsteht eine Reglerplatine ohne Controller mit Eingang 10,8–13,2 V und Ausgangsklemme.
+- **Neuer Auftrag lief als Nachtrag:** Wer nach einem fertigen Entwurf eine andere Platine ins untere Feld schrieb, änderte damit versehentlich den alten Entwurf.
+- **Fehlender 3,3-V-Regler:** Sagte das Modell „kein Controller“ und 5 V, und der ESP32 kam doch dazu, fehlte sein 3,3-V-Regler.
+
+### Tests
+- `npm test` startet jetzt **alle** rund 75 Testdateien, je in einem eigenen Prozess, 8 gleichzeitig und mit Zeitlimit; Tests, die das Internet brauchen, nur mit `--alle`. Die schnellen Kern-Tests gibt es weiter als `npm run test:kern`, Laufzeiten misst `npm run perf`.
+- Vor jedem Release laufen Typprüfung und alle Tests; `npm run release` bricht bei einem Fehler ab.
+- GitHub Actions führt Typprüfung und Tests bei jedem Push und Pull Request aus (`.github/workflows/tests.yml`).
+
 ## 0.6.0
 
 ### Neu

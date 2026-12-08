@@ -6,9 +6,9 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Session } from '../src/mcp/session'
 import { sessionRunner } from '../src/assistant/tune'
-import { approvesPlan, changedFields, confirmsOnly, designArgs, docTracker, isChosen, mergeRequirements, projectChanged, projectKey, projectOfLive, REPLACING_TOOLS, replacesProject, replyParts, report, runEntwurf, withoutDependents, withRequires, type ChooseSpec, type EntwurfOptions, type EntwurfProgress } from '../src/assistant/entwurf'
+import { approvesPlan, changedFields, confirmsOnly, designArgs, docTracker, finalMessage, isChosen, mergeRequirements, modelOnlyFeatures, projectChanged, projectKey, projectOfLive, REPLACING_TOOLS, replacesProject, replyParts, report, runEntwurf, withoutDependents, withRequires, type ChooseSpec, type EntwurfOptions, type EntwurfProgress } from '../src/assistant/entwurf'
 import { claudeJsonPrompt, parseJsonLoose } from '../src/assistant/entwurfModel'
-import { parseRequirements, type Requirements } from '../src/core/design/requirements'
+import { coerceRequirements, parseRequirements, type Requirements } from '../src/core/design/requirements'
 import { applySuggestions, costOf, type Suggestion } from '../src/core/design/suggest'
 import { REVISE_SCHEMA, revisePrompt, reviseRequirements } from '../src/core/design/revise'
 import type { ToolRunner } from '../src/assistant/local'
@@ -46,7 +46,7 @@ async function run(text: string, answers: (q: string, o: string[], c?: ChooseSpe
 let lauf1: EntwurfProgress | undefined
 
 /** Ablauf mit vorgetäuschten Werkzeugen: Plan echt (Session), Bauen, Verlegen, Bewerten und Fertigungsdaten sofort – für die Prüfungen des Ablaufs. */
-async function runFast(text: string, answers: (q: string, o: string[], c?: ChooseSpec) => string, extra: { notes?: () => string[]; ctl?: AbortController; onCall?: (name: string) => void; json?: (p: string, schema: object) => Promise<unknown> } = {}, opts: Partial<EntwurfOptions> = {}) {
+async function runFast(text: string, answers: (q: string, o: string[], c?: ChooseSpec) => string, extra: { notes?: () => string[]; ctl?: AbortController; onCall?: (name: string) => void; json?: (p: string, schema: object) => Promise<unknown>; understand?: (t: string) => Promise<unknown> } = {}, opts: Partial<EntwurfOptions> = {}) {
   const s = new Session(), calls: string[] = [], reports: string[] = [], asked: string[] = [], chooses: ChooseSpec[] = [], plans: { blocks: { id: string }[]; blocking?: string[] }[] = []
   const j = (v: unknown) => ({ ok: true, text: JSON.stringify(v) })
   const tools: ToolRunner = {
@@ -66,7 +66,7 @@ async function runFast(text: string, answers: (q: string, o: string[], c?: Choos
     }
   }
   const ctl = extra.ctl ?? new AbortController()
-  const p = await runEntwurf({ text, maxRounds: 2, ...opts }, { tools, ask: async (q, o, c) => { asked.push(q); if (c) chooses.push(c); return answers(q, o, c) }, signal: ctl.signal, ...(extra.notes ? { notes: extra.notes } : {}), ...(extra.json ? { json: extra.json } : {}) }, () => {})
+  const p = await runEntwurf({ text, maxRounds: 2, ...opts }, { tools, ask: async (q, o, c) => { asked.push(q); if (c) chooses.push(c); return answers(q, o, c) }, signal: ctl.signal, ...(extra.notes ? { notes: extra.notes } : {}), ...(extra.json ? { json: extra.json } : {}), ...(extra.understand ? { understand: extra.understand } : {}) }, () => {})
   return { p, calls, reports, asked, chooses, plans }
 }
 /** Vorgetäuschtes Sprachmodell für d.json: deutet Nachträge mit rev (bekommt die aktuellen Anforderungen), beim Mitdenken keine Empfehlung. */
@@ -296,6 +296,9 @@ const usdIn = (t: string) => { const m = /\+(\d+),(\d\d) \$ je Platine/.exec(t);
   ok(g1.p.state === 'fertig' && !g1.p.req?.missing?.length && !!g1.plans[0]?.blocking?.length && !g1.plans.at(-1)?.blocking?.length && g1.asked.some(q => /So bauen/.test(q)) && g1.calls.includes('build_design'), `blockiert, „ohne Display": nicht mehr blockiert, nach Freigabe gebaut (${g1.p.state}: ${g1.asked.map(q => q.slice(0, 20)).join(' | ')})`)
   const g2 = await runFast(disp, at(/weitermachen/, 'ohne Display'))
   ok(g2.p.state === 'fertig' && g2.calls.includes('build_design'), 'blockiert, freie Antwort „ohne Display" direkt: gebaut')
+  // der zurückgenommene Wunsch ist kein offener Punkt: volle Abdeckung, „Bestellfertig"
+  for (const [n, g] of [['g1', g1], ['g2', g2]] as const)
+    ok(!g.p.dropped?.length && g.p.coverage?.complete === true && /^Bestellfertig:/.test(g.p.message ?? ''), `${n}: „ohne Display" nimmt den Wunsch zurück – ${g.p.coverage?.text}; ${g.p.message?.slice(0, 40)}`)
   const g3 = await runFast(disp, at(/weitermachen/, 'Anforderung ändern …', { 'Was soll anders|nichts erkannt': 'ohne Motor' }))
   ok(g3.p.state === 'fehler' && !g3.calls.includes('build_design') && /lässt sich so nicht bauen/.test(g3.p.message ?? '') && g3.asked.filter(q => /weitermachen/.test(q)).length === 4, `blockiert, „ohne Motor" (ändert nichts): bleibt blockiert, nach 4 Fragen Schluss (${g3.asked.filter(q => /weitermachen/.test(q)).length})`)
   // Antwort-Kopf: Zustimmung, Ablehnung und was danach steht
@@ -512,7 +515,7 @@ const usdIn = (t: string) => { const m = /\+(\d+),(\d\d) \$ je Platine/.exec(t);
   ok(!!p.score && (p.score.facts.openConnections ?? 99) === 0, `alles verlegt (offen: ${p.score?.facts.openConnections})`)
   ok(!!p.folder && readdirSync(p.folder).some(f => f.endsWith('_Fertigung.zip')) && readdirSync(p.folder).some(f => f.endsWith('.boardlab')) && existsSync(join(p.folder, 'Bericht.md')), 'Ordner: ZIP, Projekt, Bericht')
   const rep = p.folder ? readFileSync(join(p.folder, 'Bericht.md'), 'utf8') : ''
-  ok(/## Architektur/.test(rep) && /CAN_TX/.test(rep) && /## Bewertung/.test(rep), 'Bericht mit Architektur, GPIO und Bewertung')
+  ok(/## Architektur/.test(rep) && /CAN_TX/.test(rep) && /## Layout-Qualität/.test(rep) && /## Auftragserfüllung/.test(rep), 'Bericht mit Architektur, GPIO, Layout-Qualität und Auftragserfüllung')
   ok(r.s.board!.footprints.filter(f => f.ref).length > 20 && r.s.board!.footprints.every(f => !f.ref || (f.at.x >= r.s.board!.bbox.minX && f.at.x <= r.s.board!.bbox.maxX)), 'Bauteile auf der Platine')
   lauf1 = p
   rmSync(r.dir, { recursive: true, force: true })
@@ -566,7 +569,7 @@ if (lauf1) {
   ok(r.asked.some(q => /versorgt/i.test(q)), 'Versorgung wurde nachgefragt (Stichworte sagen nichts, Modell darf nicht raten)')
   ok(p.req?.power.source === 'usb', 'Antwort des Nutzers gilt: USB-C')
   ok(p.req?.qty === 10, 'Angabe des Modells übernommen, wo der Parser nichts wusste (Stückzahl)')
-  ok(/Bewertung: \d/.test(assessed) && p.assessment === '**Empfehlung:** Muster bestellen.', 'Einschätzung mit Bewertung im Auftrag')
+  ok(/Layout-Qualität: \d/.test(assessed) && /Auftrag abgedeckt: \d+ von \d+/.test(assessed) && p.assessment === '**Empfehlung:** Muster bestellen.', 'Einschätzung mit Layout-Qualität und Auftragserfüllung im Auftrag')
   rmSync(r.dir, { recursive: true, force: true })
 }
 
@@ -597,6 +600,123 @@ if (lauf1) {
   const r = await run('RS-485 Knoten mit ESP32 an 12 V', () => 'Abbrechen')
   ok(r.p.state === 'abgebrochen' && !r.p.folder, 'Abbrechen hält an, ohne Fertigungsdaten')
   rmSync(r.dir, { recursive: true, force: true })
+}
+
+// ---------- 3b: Ehrlichkeit – Modell nicht still überschreiben, Fehlendes nennen, Abdeckung zeigen ----------
+{
+  // Mikrocontroller: „none" des Modells bleibt, wenn der Text keinen nennt und nichts ihn braucht
+  const pr = parseRequirements('Platine für die Werkbank, 12 V Netzteil')
+  const none = mergeRequirements(coerceRequirements({ mcu: 'none', features: [], rails: [5] }, pr.req), pr.req, pr.known)
+  ok(none.mcu === 'none' && !none.rails.includes(3.3), `„none" des Modells bleibt ohne Controller-Stichwort (mcu ${none.mcu}, Schienen ${none.rails.join('/')})`)
+  const pc = parseRequirements('Knoten am CAN-Bus, 24 V')
+  const can = mergeRequirements(coerceRequirements({ mcu: 'none', features: ['can'] }, pc.req), pc.req, pc.known)
+  ok(can.mcu === 'esp32s3' && can.rails.includes(3.3) && !pc.known.includes('mcu'), '„none" trotz CAN: Voreinstellung gilt, Feld bleibt offen (wird nachgefragt), 3,3 V vorhanden')
+  const pe = parseRequirements('ESP32 mit 2 LEDs, USB-C')
+  ok(mergeRequirements(coerceRequirements({ mcu: 'none' }, pe.req), pe.req, pe.known).mcu === 'esp32s3', 'Text nennt ESP32: „none" des Modells gilt nicht')
+  // Lagen des Modells nur, wenn der Text sie nennt
+  ok(mergeRequirements(coerceRequirements({ board: { layers: 4 } }, pe.req), pe.req, pe.known).board.layers === undefined, '4 Lagen vom Modell ohne Anlass: nicht übernommen')
+  const p4 = parseRequirements('ESP32 mit 2 LEDs, USB-C, 4 Lagen')
+  ok(mergeRequirements(coerceRequirements({ board: { layers: 2 } }, p4.req), p4.req, p4.known).board.layers === 4, 'Lagen aus dem Text gelten')
+  // Funktionen nur des Modells: mit Anhalt im Text übernommen, ohne Anhalt als Rückfrage angeboten
+  const pl = parseRequirements('Temperaturlogger mit Akku')
+  const co = coerceRequirements({ mcu: 'esp32s3', features: ['i2c', 'lipo', 'motor'], counts: { led: 0, load: 0, motor: 2 } }, pl.req)
+  const ml = mergeRequirements(co, pl.req, pl.known)
+  ok(ml.features.includes('i2c') && !ml.features.includes('motor') && ml.counts.motor === 0, `Anhalt „Temperaturlogger": I²C des Modells übernommen, Motor nicht (${ml.features.join(',')})`)
+  ok(modelOnlyFeatures(co, ml, pl.known).join() === 'motor', 'Motor ohne Anhalt: steht zur Rückfrage')
+  const pn = parseRequirements('ESP32 mit 2 Relais, 12 V, ohne Status-LED')
+  const cn = coerceRequirements({ features: ['load', 'led', 'usb-serial', 'can'], counts: { led: 1, load: 0, motor: 0 } }, pn.req)
+  const mn = mergeRequirements(cn, pn.req, pn.known)
+  ok(mn.counts.load === 2 && modelOnlyFeatures(cn, mn, pn.known).join() === 'can', `ausgeschlossene (LED) und im Modul enthaltene (USB-Seriell) Funktionen werden nicht nachgefragt, Anzahl des Parsers bleibt (${modelOnlyFeatures(cn, mn, pn.known).join()}; load=${mn.counts.load})`)
+  // fehlt im Baukasten: Parser und Modell vereinigt, Vorhandenes und Unpassendes des Modells fällt weg
+  const ps = parseRequirements('ESP32 Datenlogger mit SD-Karte, USB-C')
+  const ms = mergeRequirements(coerceRequirements({ missing: ['SD-Karte: gibt es nicht', 'Echtzeituhr: kein Uhrenbaustein', 'Relais: fehlt', 'Gehäuse: nicht vorgesehen', 'GPS: kein Empfänger'] }, ps.req), ps.req, ps.known)
+  ok(ms.missing?.length === 3 && ms.missing[0].startsWith('SD-Karte: Ein Kartenhalter') && ms.missing.some(m => m.startsWith('Echtzeituhr')) && ms.missing.some(m => m.startsWith('GPS: Ein GPS')), `missing vereinigt: ${ms.missing?.map(m => m.split(':')[0]).join(', ')}`)
+
+  // Schlussmeldung: „Bestellfertig" nur bei voller Abdeckung
+  const sc = { score: 90, grade: 'bestellfertig', hints: [] }
+  ok(/^Bestellfertig: Layout-Qualität 90 von 100/.test(finalMessage(sc, { open: [], complete: true })), 'volle Abdeckung: „Bestellfertig"')
+  const fm = finalMessage(sc, { open: ['SD-Karte (fehlt im Baukasten, weggelassen)'], complete: false })
+  ok(/^Layout bestellfertig, Auftrag nur teilweise umgesetzt \(fehlt: SD-Karte\)/.test(fm) && !/^Bestellfertig/.test(fm), `Lücke im Auftrag: ${fm.slice(0, 80)}`)
+
+  // Ablauf: „SD-Karte" hält an; „Ohne das weiterbauen" baut, die Lücke bleibt in Abdeckung, Meldung und Bericht
+  const sd = 'ESP32 mit SD-Karte und 2 LEDs, USB-C'
+  const h1 = await runFast(sd, (q, o, c) => c ? 'Ohne Ergänzungen' : /weitermachen/.test(q) ? 'Abbrechen' : o[0])
+  ok(h1.p.state === 'abgebrochen' && !h1.calls.includes('build_design') && h1.asked.some(q => /^SD-Karte: .*weitermachen/.test(q)), 'SD-Karte: Plan hält an, nichts gebaut')
+  const h2 = await runFast(sd, (q, o, c) => c ? 'Ohne Ergänzungen' : /weitermachen/.test(q) ? 'Ohne das weiterbauen' : o[0])
+  ok(h2.p.state === 'fertig' && h2.calls.includes('build_design') && h2.asked.some(q => /So bauen/.test(q)) && !h2.p.req?.missing?.length && h2.p.dropped?.length === 1, `„Ohne das weiterbauen": nach Freigabe gebaut, Punkt als weggelassen vermerkt (${h2.p.state}, dropped ${h2.p.dropped?.length})`)
+  ok(!!h2.p.coverage && !h2.p.coverage.complete && h2.p.coverage.open.some(x => /^SD-Karte/.test(x)) && h2.p.coverage.done.some(x => /2 Status-LEDs/.test(x)), `Abdeckung: ${h2.p.coverage?.text}`)
+  ok(/^Layout bestellfertig, Auftrag nur teilweise umgesetzt \(fehlt: SD-Karte\)/.test(h2.p.message ?? ''), `Meldung: ${h2.p.message?.slice(0, 90)}`)
+  ok(/## Auftragserfüllung/.test(h2.reports[0] ?? '') && /✗ SD-Karte/.test(h2.reports[0] ?? '') && /Auftrag nur teilweise umgesetzt/.test(h2.reports[0] ?? ''), 'Bericht nennt die Lücke')
+  const h3 = await runFast(sd, (q, o, c) => c ? 'Ohne Ergänzungen' : o[0], {}, { resume: { last: h2.p, note: 'noch eine Status-LED' } })
+  ok(h3.p.state === 'fertig' && !!h3.p.coverage?.open.some(x => /^SD-Karte/.test(x)), 'Nachtrag danach: die weggelassene SD-Karte bleibt als nicht umgesetzt stehen')
+  const h4 = await runFast('ESP32 mit 2 LEDs, USB-C', (q, o, c) => c ? 'Ohne Ergänzungen' : o[0])
+  ok(h4.p.state === 'fertig' && h4.p.coverage?.complete === true && /^Bestellfertig:/.test(h4.p.message ?? ''), `ohne Lücke: ${h4.p.coverage?.text} – ${h4.p.message?.slice(0, 40)}`)
+  // Schlussreview 3: Nur „Ohne das weiterbauen" lässt eine Lücke stehen; nimmt ein Nachtrag den Wunsch zurück, ist sie weg
+  const h3b = await runFast(sd, (q, o, c) => c ? 'Ohne Ergänzungen' : o[0], {}, { resume: { last: h2.p, note: 'ohne SD-Karte' } })
+  ok(!h3b.p.dropped?.length && h3b.p.coverage?.complete === true, `Nachtrag „ohne SD-Karte" nach dem Weglassen: kein offener Punkt mehr (${h3b.p.coverage?.text}; ${h3b.p.message?.slice(0, 60)})`)
+  const h3c = await runFast('ESP32 mit Display und 2 Relais, 24 V', (q, o, c) => c ? 'Ohne Ergänzungen' : /weitermachen/.test(q) ? 'doch ohne Display' : o[0])
+  ok(h3c.p.state === 'fertig' && h3c.p.coverage?.complete === true && /^Bestellfertig:/.test(h3c.p.message ?? ''), `„doch ohne Display" am blockierten Plan: ${h3c.p.message?.slice(0, 60)}`)
+  const h3d = await runFast(sd, (q, o, c) => c ? 'Ohne Ergänzungen' : o[0], {}, { resume: { last: h3c.p, note: 'noch eine Status-LED' } })
+  ok(h3d.p.coverage?.complete === true, 'Nachtrag nach zurückgenommenem Wunsch: weiter voll abgedeckt')
+  // Schlussreview 9: viele fehlende Punkte – jeder einzeln weglassbar (ohne Abbruch nach vier) oder alle auf einmal
+  const many = 'ESP32 mit SD-Karte, Ethernet, GPS, Kamera, LoRa und RFID, 2 LEDs, USB-C'
+  const i1 = await runFast(many, (q, o, c) => c ? 'Ohne Ergänzungen' : /weitermachen/.test(q) ? 'Ohne das weiterbauen' : o[0])
+  ok(i1.p.state === 'fertig' && i1.asked.filter(q => /weitermachen/.test(q)).length === 6 && i1.p.dropped?.length === 6 && i1.p.coverage?.open.length === 6, `sechs fehlende Punkte einzeln weggelassen: ${i1.p.state}, ${i1.asked.filter(q => /weitermachen/.test(q)).length} Fragen, ${i1.p.dropped?.length} weggelassen (${i1.p.message?.slice(0, 60)})`)
+  const i2 = await runFast(many, (q, o, c) => c ? 'Ohne Ergänzungen' : /weitermachen/.test(q) ? o.find(x => /^Ohne alle/.test(x)) ?? 'Abbrechen' : o[0])
+  ok(i2.p.state === 'fertig' && i2.asked.filter(q => /weitermachen/.test(q)).length === 1 && i2.p.dropped?.length === 6 && /^Layout bestellfertig, Auftrag nur teilweise umgesetzt/.test(i2.p.message ?? ''), `„Ohne alle 6 Punkte weiterbauen": eine Frage, alles als nicht umgesetzt vermerkt (${i2.asked.filter(q => /weitermachen/.test(q)).length})`)
+  ok(!h2.asked.some(q => /fehlen im Baukasten:/.test(q)) && !(await runFast(sd, (q, o, c) => { if (/weitermachen/.test(q) && o.some(x => /^Ohne alle/.test(x))) throw new Error('„Ohne alle" bei nur einem Punkt'); return c ? 'Ohne Ergänzungen' : /weitermachen/.test(q) ? 'Abbrechen' : o[0] })).calls.includes('build_design'), 'Gegenprobe: bei einem einzigen Punkt gibt es kein „Ohne alle"')
+  // Schlussreview 10: Was der Auftrag verneint oder der I²C-Stecker abdeckt, bringt das Modell nicht als „fehlt" zurück
+  const pd = parseRequirements('ESP32 mit Relais, ohne Display, 12 V')
+  ok(!mergeRequirements(coerceRequirements({ missing: ['Display: kein Display im Baukasten'] }, pd.req), pd.req, pd.known).missing, 'Modell meldet „Display" trotz „ohne Display": blockiert nicht')
+  const po = parseRequirements('ESP32 mit OLED über I2C, USB-C')
+  ok(!mergeRequirements(coerceRequirements({ missing: ['OLED-Display: nicht im Baukasten'] }, po.req), po.req, po.known).missing, 'Modell meldet das I²C-OLED als fehlend: blockiert nicht')
+  const pk = parseRequirements('ESP32 mit Bildausgabe und 2 LEDs, USB-C')
+  ok(!!mergeRequirements(coerceRequirements({ missing: ['Display: kein Displayanschluss'] }, pk.req), pk.req, pk.known).missing?.some(m => m.startsWith('Display')), 'Gegenprobe: Display in anderen Worten verlangt – der Eintrag des Modells bleibt')
+  // Schlussreview 11: Eine Modell-Antwort ohne mcu-Feld ist keine Entscheidung – die Frage bleibt
+  const noMcu = 'Platine mit 2 Tastern, USB-C'
+  const j1 = await runFast(noMcu, (q, o, c) => c ? 'Ohne Ergänzungen' : /Mikrocontroller/.test(q) ? 'Nein, ohne Mikrocontroller' : o[0], { understand: async () => ({ features: [] }) })
+  ok(j1.asked.some(q => /Mikrocontroller/.test(q)) && j1.p.req?.mcu === 'none', 'Modell-Antwort ohne mcu: nach dem Mikrocontroller wird gefragt')
+  const j2 = await runFast(noMcu, (q, o, c) => c ? 'Ohne Ergänzungen' : o[0], { understand: async () => '{ "mcu": 17, "features": [] }' })
+  ok(j2.asked.some(q => /Mikrocontroller/.test(q)), 'Modell-Antwort mit unlesbarem mcu: ebenfalls gefragt')
+  const j3 = await runFast(noMcu, (q, o, c) => c ? 'Ohne Ergänzungen' : o[0], { understand: async () => ({ mcu: 'esp32s3', features: [] }) })
+  ok(!j3.asked.some(q => /Mikrocontroller/.test(q)) && j3.p.req?.mcu === 'esp32s3', 'Gegenprobe: gültiges mcu vom Modell – die Frage entfällt')
+  // Schlussreview 7: „Lauflicht" ist kein Anhalt für einen Lastausgang des Modells; die LED-Anzahl wird nachgefragt
+  const pll = parseRequirements('ESP32 Lauflicht mit 8 LEDs, 12 V')
+  const cll = coerceRequirements({ mcu: 'esp32s3', features: ['led', 'load'], counts: { led: 8, load: 1, motor: 0 } }, pll.req)
+  const mll = mergeRequirements(cll, pll.req, pll.known)
+  ok(!mll.features.includes('load') && modelOnlyFeatures(cll, mll, pll.known).join() === 'load', `Lauflicht: Lastausgang des Modells kommt nicht still dazu (${mll.features.join(',')})`)
+  const plm = parseRequirements('ESP32 mit Lauflicht aus 8 LEDs und Magnet, 12 V')
+  ok(mergeRequirements(coerceRequirements({ mcu: 'esp32s3', features: ['led', 'load'], counts: { led: 8, load: 1, motor: 0 } }, plm.req), plm.req, plm.known).features.includes('load'), 'Gegenprobe: mit echtem Anhalt („Magnet") gilt der Lastausgang des Modells')
+  const k1 = await runFast('ESP32 mit Lauflicht und 2 Relais, 12 V', (q, o, c) => c ? 'Ohne Ergänzungen' : /Wie viele LEDs/.test(q) ? '6' : o[0])
+  ok(k1.p.state === 'fertig' && k1.asked.some(q => /Wie viele LEDs/.test(q)) && k1.plans.at(-1)!.blocks.filter(b => b.id === 'led').length === 6 && k1.p.coverage?.complete === true, `Lauflicht im Ablauf: Anzahl nachgefragt, 6 LEDs gebaut (${k1.p.coverage?.text})`)
+  // Schlussreview 1: Regler ohne Ausgangsspannung – der Ablauf fragt, statt still 3,3 V zu bauen
+  const k2 = await runFast('Spannungsregler von 12 V', (q, o, c) => c ? 'Ohne Ergänzungen' : /Ausgangsspannung/.test(q) ? '5 V' : o[0])
+  ok(k2.p.state === 'fertig' && k2.asked.some(q => /Welche Ausgangsspannung/.test(q)) && k2.plans.at(-1)!.blocks.some(b => b.id === 'buck5v') && !k2.plans.at(-1)!.blocks.some(b => /3v3|esp32/.test(b.id)), `Regler ohne Ausgangsspannung: gefragt, 5 V gebaut (${k2.plans.at(-1)!.blocks.map(b => b.id).join(' ')})`)
+  // Schlussreview 12: score_design nennt nur die Abdeckung der Platine, die build_design gebaut hat
+  {
+    const s = new Session(), dir = mkdtempSync(join(tmpdir(), 'entwurf-cov-'))
+    s.buildDesign({ text: 'ESP32 mit CAN und 2 Relais, 24 V', route: false })
+    const c1 = s.scoreDesign({}).coverage
+    ok(/^Auftrag abgedeckt: 4 von 4$/.test(c1 ?? ''), `nach build_design: Abdeckung des gebauten Plans (${c1})`)
+    s.planDesign({ text: 'ESP32 mit SD-Karte und 2 LEDs, USB-C' })
+    ok(s.scoreDesign({}).coverage === c1, 'plan_design für eine Variante ändert die Abdeckung der offenen Platine nicht')
+    const file = s.saveProject({ path: join(dir, 'a.boardlab') }).saved
+    s.openProject({ path: file })
+    ok(s.scoreDesign({}).coverage === undefined, 'open_project: keine Abdeckung eines alten Auftrags')
+    s.buildDesign({ text: 'ESP32 mit 2 LEDs, USB-C', route: false })
+    ok(/3 von 3/.test(s.scoreDesign({}).coverage ?? ''), 'erneutes build_design: Abdeckung des neuen Plans')
+    s.newProject({ name: 'leer' })
+    let cov: string | undefined = 'x'
+    try { cov = s.scoreDesign({}).coverage } catch { cov = undefined }
+    ok(cov === undefined, 'new_project: keine Abdeckung eines alten Auftrags')
+    rmSync(dir, { recursive: true, force: true })
+  }
+  // Mikrocontroller kommt nicht mehr still dazu: ohne Stichwort wird gefragt, „Nein" bleibt
+  const h5 = await runFast('Platine mit 2 Tastern, USB-C', (q, o, c) => c ? 'Ohne Ergänzungen' : /Mikrocontroller/.test(q) ? 'Nein, ohne Mikrocontroller' : o[0])
+  ok(h5.asked.some(q => /Mikrocontroller/.test(q)) && h5.p.req?.mcu === 'none' && !h5.plans.at(-1)?.blocks.some(b => b.id === 'esp32s3'), 'kein Controller im Text: nachgefragt, „Nein" baut ohne ESP32')
+  // nichts erkannt: Warnung statt stiller Grundplatine
+  const h6 = await runFast('Mach mir eine schöne Platine', (q, o, c) => c ? 'Ohne Ergänzungen' : o[0])
+  ok(h6.p.log.some(l => l.kind === 'warnung' && /keine Funktion erkannt/.test(l.text)), 'nichts erkannt: Warnung „nur die Grundplatine"')
 }
 
 // ---------- 4: Bericht ohne Lauf ----------

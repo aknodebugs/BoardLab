@@ -1,0 +1,174 @@
+// Projektdatei (.boardlab): Rundlauf, Formatversionen mit Umstellung, die Sperrdatei für das Netzlaufwerk und das sichere Schreiben.
+//   npx tsx tests/project.ts
+import { mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PROJECT_VERSION, isProject, loadProject, migrateProject, saveProject, type ProjectDoc } from '../src/core/edit/project'
+import { emptyBoard } from '../src/core/schematic/toBoard'
+import { LOCK_MAX_AGE, LOCK_REFRESH, acquireLock, foreignLock, judgeLock, lockFileOf, parseLock, refreshLock, releaseLock, releaseLockSync } from '../src/main/lock'
+import { TEMP_MAX_AGE, cleanTemps, tempNameOf, writeAtomic } from '../src/main/atomic'
+
+let failed = 0
+const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
+const err = (f: () => unknown): string => { try { f(); return '' } catch (e) { return (e as Error).message } }
+
+console.log('Projektdatei')
+const step = new Uint8Array([0, 1, 2, 250, 255, 128, 7])
+const b = { ...emptyBoard('Rundlauf'), edited: true, stepData: { 'modell': step } }
+const text = saveProject(b)
+ok(isProject(text) && isProject('﻿' + text), 'die Datei wird am Anfang als Projekt erkannt (auch mit BOM)')
+const back = loadProject(text)
+ok(back.name === 'Rundlauf' && back.copperLayers.join() === b.copperLayers.join() && back.edited === true, 'Rundlauf: Name, Lagen und Felder kommen unverändert zurück')
+const u8 = back.stepData?.['modell']
+ok(u8 instanceof Uint8Array && u8.length === step.length && u8.every((v, i) => v === step[i]), 'Rundlauf: Binärdaten (Uint8Array) kommen Byte für Byte zurück')
+ok(loadProject('﻿' + text).name === 'Rundlauf', 'BOM am Anfang (so schreibt die Desktop-Anwendung) wird toleriert')
+
+// Feld „app": wird geschrieben, beim Laden übergangen
+const withApp = saveProject(b, '9.8.7')
+const raw = JSON.parse(withApp) as Record<string, unknown>
+ok(raw.app === '9.8.7' && raw.boardlab === PROJECT_VERSION && withApp.startsWith('{"boardlab":'), '„app" steht in der Datei, „boardlab" bleibt vorne')
+ok(!('app' in JSON.parse(saveProject(b))), 'ohne Angabe kein Feld „app"')
+const lb = loadProject(withApp) as unknown as Record<string, unknown>
+ok(lb.name === 'Rundlauf' && !('app' in lb), '„app" wird beim Laden übergangen (gehört nicht zur Platine)')
+ok(PROJECT_VERSION === 1, 'Formatversion bleibt 1 – ältere BoardLab-Versionen öffnen die Dateien weiter')
+
+// Fehler
+const newer = JSON.stringify({ boardlab: PROJECT_VERSION + 1, app: '99.0.0', board: JSON.parse(text).board })
+const eNewer = err(() => loadProject(newer))
+ok(/neueren BoardLab-Version/.test(eNewer) && /99\.0\.0/.test(eNewer), `Datei aus neuerer Version: verständlicher Fehler („${eNewer}")`)
+ok(/beschädigt/.test(err(() => loadProject('{"boardlab":1,'))), 'abgeschnittene Datei: „beschädigt"')
+ok(/keine BoardLab-Projektdatei/.test(err(() => loadProject('{"foo":1}'))), 'fremdes JSON: „keine BoardLab-Projektdatei"')
+ok(/keine BoardLab-Projektdatei/.test(err(() => loadProject('{"boardlab":"x","board":{}}'))), 'Version kein Zahlwert: abgelehnt')
+const partial = JSON.parse(text) as { board: Record<string, unknown> }
+delete partial.board.tracks
+const ePart = err(() => loadProject(JSON.stringify(partial)))
+ok(/unvollständig/.test(ePart) && /tracks/.test(ePart), `unvollständige Datei nennt das Feld („${ePart}")`)
+
+// Umstellungen
+console.log('Umstellung alter Dateien')
+const old: ProjectDoc = { boardlab: 0, board: { ...(JSON.parse(text).board as Record<string, unknown>), traces: [{ w: 0.3 }] } }
+delete (old.board as Record<string, unknown>).tracks
+const calls: number[] = []
+const m01 = { 0: (d: ProjectDoc): ProjectDoc => { calls.push(0); const { traces, ...rest } = d.board; return { ...d, board: { ...rest, tracks: traces } } } }
+const up = migrateProject(old, m01)
+ok(up.boardlab === 1 && Array.isArray(up.board.tracks) && !('traces' in up.board) && calls.join() === '0', 'Test-Umstellung 0 → 1 wird angewandt und setzt die Version')
+ok(loadProject(JSON.stringify(old), m01).tracks.length === 1, 'loadProject wendet die Umstellung beim Laden an')
+ok(/altes Format \(0\)/.test(err(() => loadProject(JSON.stringify(old)))), 'ohne passende Umstellung: verständlicher Fehler statt halber Platine')
+const order: string[] = []
+const chain = {
+  1: (d: ProjectDoc): ProjectDoc => { order.push('1→2'); return { ...d, board: { ...d.board, a: 1 } } },
+  2: (d: ProjectDoc): ProjectDoc => { order.push('2→3'); return { ...d, board: { ...d.board, b: (d.board.a as number) + 1 } } },
+}
+const three = migrateProject({ boardlab: 1, board: {} }, chain, 3)
+ok(three.boardlab === 3 && three.board.b === 2 && order.join(' ') === '1→2 2→3', 'künstliche Liste 1 → 2 → 3: der Reihe nach, jede sieht das Ergebnis der vorigen')
+ok(migrateProject({ boardlab: 1, board: { x: 1 } }).board.x === 1, 'aktuelle Version: nichts zu tun')
+ok(/fehlgeschlagen/.test(err(() => migrateProject({ boardlab: 0, board: {} }, { 0: () => ({ boardlab: 0 } as unknown as ProjectDoc) }))), 'kaputte Umstellung (ohne Platine): Fehler')
+
+// Sperrdatei
+console.log('Sperrdatei')
+const me = { host: 'WERKSTATT-PC', user: 'anna', pid: 4242 }
+const now = Date.UTC(2026, 11, 8, 10, 0, 0)
+const lock = (o: Partial<{ host: string; user: string; pid: number; since: number }>) => JSON.stringify({ host: 'BUERO-PC', user: 'ben', pid: 77, since: now - 3600e3, ...o })
+const alive = (pids: number[]) => (p: number) => pids.includes(p)
+ok(lockFileOf(join('X:', 'Projekte', 'Netzteil.boardlab')) === join('X:', 'Projekte', '.~Netzteil.boardlab.lock'), 'Sperrdatei liegt neben dem Projekt als .~<Name>.lock')
+ok(judgeLock(null, me, now).take, 'keine Sperre: übernehmen')
+const fresh = judgeLock(lock({}), me, now, alive([]))
+ok(!fresh.take && fresh.foreign?.host === 'BUERO-PC' && fresh.foreign.user === 'ben', 'frisch, anderer Rechner: nicht übernehmen, Rechner und Benutzer bekannt')
+ok(judgeLock(lock({ since: now - LOCK_MAX_AGE - 1000 }), me, now, alive([])).take, 'älter als 24 h: übernehmen')
+ok(judgeLock(lock({ host: 'werkstatt-pc', pid: 4242 }), me, now, alive([4242])).take, 'eigene Sperre (Rechnername ohne Groß/Klein): übernehmen')
+ok(!judgeLock(lock({ host: 'WERKSTATT-PC', pid: 5000 }), me, now, alive([5000])).take, 'gleicher Rechner, anderer laufender Prozess: nicht übernehmen')
+ok(judgeLock(lock({ host: 'WERKSTATT-PC', pid: 5000 }), me, now, alive([])).take, 'gleicher Rechner, Prozess läuft nicht mehr: übernehmen')
+ok(judgeLock('{kaputt', me, now).take && judgeLock('', me, now).take && judgeLock('{"host":"X"}', me, now).take, 'kaputter oder unvollständiger Inhalt: übernehmen')
+ok(parseLock('﻿' + lock({}))?.pid === 77, 'Inhalt mit BOM wird gelesen')
+
+const dir = mkdtempSync(join(tmpdir(), 'boardlab-sperre-'))
+try {
+  const file = join(dir, 'Netzteil.boardlab'), lf = lockFileOf(file)
+  const read = () => parseLock(readFileSync(lf, 'utf8'))
+  writeFileSync(file, '{}')
+  const a = await acquireLock(file, me, now, alive([]))
+  const content = read()
+  ok(a.held && !a.foreign && content?.host === me.host && content.user === 'anna' && content.pid === me.pid && content.since === now && content.opened === now, 'anlegen: Sperre mit host, user, pid, since, opened')
+  const other = { host: 'BUERO-PC', user: 'ben', pid: 77 }
+  const b2 = await acquireLock(file, other, now + 60e3, alive([]))
+  ok(!b2.held && b2.foreign?.host === me.host && read()?.pid === me.pid, 'zweiter Rechner: bekommt den Hinweis, die Sperre bleibt unverändert')
+  ok((await foreignLock(file, other, now + 60e3, alive([])))?.host === me.host && await foreignLock(file, me, now + 60e3, alive([])) === null, 'Rückfrage vor „Speichern unter": fremde frische Sperre wird gemeldet, die eigene nicht')
+  await releaseLock(file, other); releaseLockSync(file, other)
+  ok(existsSync(lf), 'fremde Sperre wird beim Freigeben nicht gelöscht (asynchron und synchron)')
+
+  // Auffrischen: Lebenszeichen nur in der eigenen Sperre
+  const later = now + LOCK_REFRESH
+  ok(await refreshLock(file, me, later) && read()?.since === later && read()?.opened === now && read()?.user === 'anna', 'auffrischen: eigene Sperre bekommt neues since, opened (seit wann offen) bleibt')
+  const before = readFileSync(lf, 'utf8')
+  ok(!await refreshLock(file, other, later + 5) && readFileSync(lf, 'utf8') === before, 'auffrischen: fremde Sperre (anderer Rechner) bleibt unangetastet')
+  ok(!await refreshLock(file, { ...me, pid: 4243 }, later + 5) && readFileSync(lf, 'utf8') === before, 'auffrischen: fremde Sperre (gleicher Rechner, anderer Prozess) bleibt unangetastet')
+  const longOpen = now + LOCK_MAX_AGE + 30 * 60e3
+  ok(await refreshLock(file, me, longOpen - 3600e3) && !(await acquireLock(file, other, longOpen, alive([]))).held, 'aufgefrischte Sperre: nach über 24 h offenem Projekt übernimmt ein anderer Rechner sie nicht')
+  const again = await acquireLock(file, me, longOpen, alive([]))
+  ok(again.held && read()?.since === longOpen && read()?.opened === now, 'dieselbe Datei erneut übernommen: opened bleibt')
+  writeFileSync(lf, JSON.stringify({ host: me.host, user: 'anna', pid: me.pid, since: now }))
+  ok(await refreshLock(file, me, later) && read()?.opened === now, 'auffrischen: Sperre älterer Fassung (ohne opened) bekommt opened aus since')
+
+  await releaseLock(file, me)
+  ok(!existsSync(lf), 'eigene Sperre wird freigegeben')
+  ok(!await refreshLock(file, me, later) && !existsSync(lf), 'auffrischen: ohne Sperrdatei wird keine angelegt')
+  await acquireLock(file, me, now, alive([])); releaseLockSync(file, me)
+  ok(!existsSync(lf), 'eigene Sperre wird synchron freigegeben (Beenden)')
+  writeFileSync(lf, lock({ since: now - LOCK_MAX_AGE - 1 }))
+  const c = await acquireLock(file, me, now, alive([]))
+  ok(c.held && read()?.host === me.host, 'veraltete Sperre wird übernommen')
+  writeFileSync(lf, 'Unsinn')
+  ok(!await refreshLock(file, me, later) && readFileSync(lf, 'utf8') === 'Unsinn', 'auffrischen: kaputte Sperre bleibt unangetastet')
+  ok((await acquireLock(file, me, now, alive([]))).held, 'kaputte Sperre wird übernommen')
+  const gone = join(dir, 'fehlt', 'Projekt.boardlab')
+  let threw = false
+  try {
+    const r = await acquireLock(gone, me, now)
+    ok(!r.held && !r.foreign, 'Ordner fehlt: keine Sperre, kein Hinweis')
+    ok(!await refreshLock(gone, me, now) && await foreignLock(gone, me, now) === null, 'Ordner fehlt: auffrischen und prüfen melden nichts')
+    await releaseLock(gone, me); releaseLockSync(gone, me)
+  } catch { threw = true }
+  ok(!threw, 'Fehler beim Anlegen/Auffrischen/Löschen werfen nie (Öffnen und Speichern gehen weiter)')
+
+  // Sicheres Schreiben
+  console.log('Sicheres Schreiben')
+  const target = join(dir, 'Platine.boardlab')
+  const t1 = tempNameOf(target), t2 = tempNameOf(target)
+  ok(t1 !== t2 && t1.startsWith(target + '.' + process.pid + '.') && t1.endsWith('.tmp'), 'Zwischendatei: je Schreibvorgang ein eigener Name neben dem Ziel')
+  const big = (ch: string) => ch.repeat(2_000_000)
+  const A = big('a'), B = big('b')
+  const res = await Promise.allSettled([writeAtomic(target, A), writeAtomic(target, B)])
+  const got = readFileSync(target, 'utf8')
+  ok(res.every(r => r.status === 'fulfilled'), 'zwei gleichzeitige Schreibvorgänge: keiner meldet einen Fehler')
+  ok(got === A || got === B, 'zwei gleichzeitige Schreibvorgänge: die Datei ist vollständig einer der beiden Stände')
+  ok(got === B, 'hintereinander in Aufrufreihenfolge: der zuletzt begonnene Stand steht in der Datei')
+  const many = await Promise.allSettled(Array.from({ length: 12 }, (_, i) => writeAtomic(target, String(i).repeat(50_000))))
+  ok(many.every(r => r.status === 'fulfilled') && readFileSync(target, 'utf8') === '11'.repeat(50_000), 'zwölf Schreibvorgänge auf einmal (gehaltene Taste): alle gelingen, der letzte gewinnt')
+  ok(!readdirSync(dir).some(n => n.endsWith('.tmp')), 'keine Zwischendatei bleibt liegen')
+  const bad = join(dir, 'fehlt', 'x.boardlab')
+  const mixed = await Promise.allSettled([writeAtomic(bad, 'x'), writeAtomic(target, 'gut'), writeAtomic(bad, 'y')])
+  ok(mixed[0].status === 'rejected' && mixed[2].status === 'rejected' && mixed[1].status === 'fulfilled' && readFileSync(target, 'utf8') === 'gut', 'Fehler (Ordner fehlt) trifft nur den eigenen Aufruf, andere Dateien und spätere Aufrufe laufen weiter')
+  writeFileSync(target, 'alt')
+  const dirAsFile = join(target, 'unter.boardlab')
+  ok((await Promise.allSettled([writeAtomic(dirAsFile, 'neu')]))[0].status === 'rejected' && readFileSync(target, 'utf8') === 'alt', 'schlägt das Schreiben fehl, bleibt die vorhandene Datei unverändert')
+  await writeAtomic(target, new Uint8Array([1, 2, 3]))
+  ok(readFileSync(target).length === 3, 'Binärdaten werden unverändert geschrieben')
+
+  // Liegengebliebene Zwischendateien (Abbruch, bei dem auch das Aufräumen scheiterte)
+  const mineOld = `${target}.${process.pid}.99999.tmp`          // eigener Prozess: sofort weg
+  const otherOld = `${target}.1.7.tmp`, otherNew = `${target}.1.8.tmp`   // fremder Prozess: erst nach einer Stunde
+  const neighbour = join(dir, `Andere.boardlab.${process.pid}.1.tmp`)   // gehört zu einer anderen Datei
+  const lookalike = `${target}.notiz.tmp`                              // kein Name von BoardLab
+  for (const f of [mineOld, otherOld, otherNew, neighbour, lookalike]) writeFileSync(f, 'rest')
+  const old = new Date(Date.now() - TEMP_MAX_AGE - 60e3)
+  utimesSync(otherOld, old, old)
+  await writeAtomic(target, 'neu')
+  ok(!existsSync(mineOld) && !existsSync(otherOld), 'aufräumen: eigene und über eine Stunde alte fremde Zwischendateien verschwinden beim nächsten Speichern')
+  ok(existsSync(otherNew), 'aufräumen: frische Zwischendatei eines anderen Prozesses bleibt (er schreibt vielleicht gerade)')
+  ok(existsSync(neighbour) && existsSync(lookalike) && readFileSync(target, 'utf8') === 'neu', 'aufräumen: andere Dateien im Ordner und die Projektdatei bleiben unberührt')
+  ok(await cleanTemps(target, Date.now() + TEMP_MAX_AGE + 60e3) === 1 && !existsSync(otherNew), 'aufräumen: nach einer Stunde gilt auch die fremde als liegengeblieben')
+  ok(await cleanTemps(join(dir, 'fehlt', 'x.boardlab')) === 0, 'aufräumen: fehlender Ordner wirft nicht')
+} finally { rmSync(dir, { recursive: true, force: true }) }
+
+console.log(failed ? `\n${failed} Fehler` : '\nProjektdatei: alles in Ordnung')
+process.exit(failed ? 1 : 0)

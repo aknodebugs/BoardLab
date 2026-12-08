@@ -32,7 +32,8 @@ header { display: flex; align-items: center; gap: 8px; height: var(--top); paddi
 .grow { flex: 1; }
 .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 15px; letter-spacing: .2px; margin-right: 8px; }
 .logo { width: 20px; height: 20px; border-radius: 5px; background: linear-gradient(135deg, #1c7a3c 0 55%, #d9ad45 55% 100%); box-shadow: inset 0 0 0 1px #ffffff22; }
-.boardname { display: flex; flex-direction: column; line-height: 1.2; margin-left: 10px; font-weight: 600; max-width: 380px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.boardname { display: flex; flex-direction: column; line-height: 1.2; margin-left: 10px; font-weight: 600; max-width: 380px; min-width: 0; flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+header > button { white-space: nowrap; flex: none; }
 .boardname small { color: var(--dim); font-weight: 400; font-size: 11.5px; }
 .body { flex: 1; display: flex; min-height: 0; }
 /* Linke Leiste: die Arbeitsschritte, darunter der Assistent */
@@ -79,7 +80,9 @@ h2 small { text-transform: none; letter-spacing: 0; font-weight: 400; }
 .formats li::before { content: "○ "; }
 .formats li.ok { color: var(--text); }
 .formats li.ok::before { content: "● "; color: var(--ok); }
-.toast { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); background: #3a1418; border: 1px solid #7a2a32; color: #ffd9d9; padding: 10px 16px; border-radius: 9px; max-width: 70%; cursor: pointer; z-index: 5; }
+/* fest am Fenster und über Schaltplan/Layout (z-index 15), Rechner und Assistent: Meldungen wie „Speichern fehlgeschlagen" müssen in jedem Schritt sichtbar sein */
+.toast { position: fixed; left: 50%; top: calc(var(--top) + 18px); transform: translateX(-50%); background: #3a1418; border: 1px solid #7a2a32; color: #ffd9d9; padding: 10px 16px; border-radius: 9px; max-width: 70%; cursor: pointer; z-index: 45; box-shadow: 0 10px 30px #0009; }
+.savebusy { color: var(--warn); font-size: 12.5px; white-space: nowrap; }
 .dropping { position: absolute; inset: 14px; border: 2px dashed var(--accent); border-radius: 16px; display: grid; place-items: center; font-size: 20px; background: color-mix(in srgb, var(--accent) 8%, transparent); pointer-events: none; z-index: 6; }
 
 .viewbar { position: absolute; top: 14px; left: 14px; display: flex; align-items: center; gap: 4px; background: #151820d9; backdrop-filter: blur(8px); border: 1px solid var(--line); border-radius: 10px; padding: 4px; }
@@ -543,6 +546,14 @@ kbd { display: inline-block; min-width: 18px; text-align: center; padding: 1px 6
 .dlgrow { display: flex; gap: 16px; } .dlgrow > * { flex: 1; }
 .dlgcols { display: flex; gap: 18px; align-items: center; margin: 10px 0; }
 .dlgbtns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+/* Verlegen im Hintergrund: Fortschritt; erscheint erst nach kurzer Zeit, sperrt aber sofort (kurze Rechnungen flackern nicht) */
+.dlgback.routejob { background: #0007; animation: routejob-in .15s ease-out .35s both; }
+@keyframes routejob-in { from { opacity: 0; } to { opacity: 1; } }
+.routejob .dlg { width: 460px; }
+.routejob .progress { height: 8px; border-radius: 4px; margin: 4px 0 10px; }
+.routejob .rjline { display: flex; gap: 10px; align-items: baseline; font-size: 13px; }
+.routejob .rjline span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); }
+.routejob .rjline em { margin-left: auto; color: var(--dim); font-style: normal; font-variant-numeric: tabular-nums; }
 /* Bauteiltabelle (Feldtabelle) */
 .dlg.fields { width: min(1280px, 96vw); height: 86vh; max-height: 86vh; display: flex; flex-direction: column; overflow: hidden; padding: 16px 20px; }
 .dlg.fields:focus { outline: none; }

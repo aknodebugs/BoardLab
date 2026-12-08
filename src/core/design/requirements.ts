@@ -188,6 +188,18 @@ function countBefore(t: string, key: string, how?: { word: boolean }): number | 
   return Number.isFinite(n) && n > 0 ? Math.min(n, COUNT_MAX) : undefined
 }
 
+/** Der Text beschreibt einen Spannungsregler bzw. eine reine Versorgungsplatine („5-V-Regler", „Step-down", „DC/DC"). */
+const REGULATOR_RE = /spannungsregler|festspannungsregler|längsregler|schaltregler|linearregler|\d\s*-?\s*v(?:olt)?[\s-]*regler|step-?down|abwärtswandler|abwärtsregler|spannungswandler|dc[-/]dc|versorgungsplatine|stromversorgungsplatine|netzteilplatine/
+/** Reglerwort unmittelbar vor einer Spannung („Spannungsregler 5 V", „Step-down-Regler für 5 V", „DC/DC-Wandler auf 5 V") – nur Spannungsregler, kein „Drehzahlregler". */
+const REG_BEFORE = /(?:(?<![a-zäöüß-])regler|(?:spannungs|festspannungs|fest|längs|schalt|linear|abwärts|step-?down-?)regler|step-?down(?:-?(?:wandler|converter|modul))?|abwärtswandler|spannungswandler|dc[-/]dc(?:-?(?:wandler|converter|modul))?|\bldo|\bbuck(?:-?(?:wandler|converter|regler))?|voltage\s+regulator|(?<![a-z-])regulator)s?[\s:,(-]*(?:(?:mit|für|auf|with|for|to)\s+)?(?:(?:einer|einem|eine|den|die|an?)\s+)?(?:ausgangsspannung\s+(?:von\s+)?|output\s+(?:of\s+)?)?$/
+/** Allein stehendes Reglerwort kurz vor „auf N V" („Regler auf 5 V", „heruntergeregelt auf 5 V") – ohne dass der Text eine Versorgungsplatine beschreibt. */
+const REG_NEAR = /(?<![a-zäöüß-])(?:regler|geregelt\w*|regeln|(?:he)?runter\w*|herab\w*|reduzier\w*|wandler|gewandelt|wandeln)\s+(?:[\wäöüß-]+\s+){0,2}auf\s+$/
+/** Quelle direkt hinter der Spannung („Regler mit 12 V Netzteil"): dann ist sie der Eingang, nicht der Reglerausgang. */
+const SOURCE_AFTER = /^[\s-]*(?:netzteil|steckernetzteil|versorg\w*|akku|batterie|battery|supply|bordnetz|hutschiene|eingang|input)/
+/** So weit darf das Motor-Stichwort von einer Spannung entfernt sein, damit sie als Motorspannung gilt (Zeichen). */
+const MOTOR_NEAR = 40
+/** Ergänzungen, die Steuersignale brauchen – mit ihnen ist eine Platine keine reine Versorgungsplatine. */
+const MCU_EXTRAS: Extra[] = ['vsense', 'button', 'signal', 'inputs', 'preamp', 'sma']
 const POWER_CUE = /netzteil|versorgung|versorgt|speisung|eingang|supply|input|powered|power|akku|batterie|battery|hutschiene|bordnetz|dc[- ]?buchse|stecker/gi
 const MOTOR_CUE = /[a-zäöüß-]*motor\w*/gi
 const BATTERY_RE = /akku|batterie|battery|li-?ion|li-?po|lipo|18650|zelle\b|cell\b/i
@@ -213,6 +225,8 @@ function present(t: string, src: string): boolean {
   }
   return false
 }
+/** Text wörtlich als Muster (Sonderzeichen entschärft). */
+const escRe = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** Kommt das Stichwort vor, aber nur verneint? */
 const negated = (t: string, src: string) => new RegExp(src).test(t) && !present(t, src)
 /** Betriebs-LED (Ergänzung pwrled) – zählt nicht als Status-LED. */
@@ -245,6 +259,23 @@ function hfContext(t: string): boolean {
   if (mhz.some(f => f > 10)) return true
   return !mhz.length && /(?<!(?:\bir|infrarot|ultraschall|ultrasonic|schall|audio|ton)[- ]?)empfänger|(?<!(?:\bir|infrared|ultrasonic|audio)[- ]?)receiver/.test(s)
 }
+/**
+ * Andere Mikrocontroller als der ESP32-S3 (den einzigen im Baukasten): Bausteine und fertige Controller-Platinen. Ein
+ * Raspberry Pi (ohne „Pico") ist ein Einplatinenrechner, kein Mikrocontroller – er hat einen eigenen Satz.
+ */
+const MCU_BOARD = '\\barduino[- ](?:uno|nano|mega|micro|leonardo|due|pro[- ]?mini)\\b|raspberry[- ]?pi[- ]?pico\\w*|\\bpi[- ]pico\\b|\\bteensy\\b'
+const OTHER_MCU = '\\bstm(?:32|8)\\w*|\\batmega\\w*|\\battiny\\w*|\\brp2040\\b|\\brp2350\\b|\\bnrf5\\d\\w*|\\bpic(?:1[0268]|32)\\w*|\\bsamd\\d\\w*|\\besp-?8266\\w*|\\bmsp430\\w*|' + MCU_BOARD
+const RASPI = 'raspberry[- ]?pi(?![- ]?pico)\\w*|\\braspi\\b|\\brpi\\b'
+/**
+ * Fertige Geräte als Ziel oder Verbraucher („5 V für den Raspberry Pi", „Shield für Arduino Uno", „am Raspberry Pi"): Dann
+ * soll kein anderer Controller AUF die Platine – die Nennung wird für „fehlt im Baukasten" und für die Frage nach dem
+ * Mikrocontroller gleich lang ausgeblendet. Einzelne Bausteine (STM32, ATmega …) sind nie ein Zielgerät.
+ */
+const HOST_BOARD = new RegExp(`${MCU_BOARD}|${RASPI}|\\barduino\\w*`, 'g')
+const TARGET_BEFORE = /(?:\bfür|\bfor|\ban|\bam|\bzum|\bvom|\bto)\s+(?:(?:den|einen|einem|das|ein|dem|the|an?|meinen|meinem|mein|my)\s+)?$/
+const noTarget = (t: string): string => t.replace(HOST_BOARD, (m, at: number) => TARGET_BEFORE.test(t.slice(Math.max(0, at - 24), at)) ? ' '.repeat(m.length) : m)
+/** WLAN in allen Schreibweisen („W-LAN", „Wireless LAN", „WiFi") – „LAN" darin ist kein Ethernet. */
+const WLAN = 'wlan|w-lan|wi-?fi|wireless[- ]?lan'
 /** Was der Baukasten noch nicht hat: Stichwort → Satz für den Nutzer. */
 const MISSING: [string, string][] = [
   ['\\b(?:230|400|110|120|240)\\s*-?\\s*v(?:olt)?\\b(?!\\s*dc)|\\b(?:230|400)\\s*v\\s*ac|netzspannung|steckdose|schuko|\\bmains\\b|\\bac[- ]netz|drehstrom|kraftstrom|starkstrom', 'Netzspannung (230/400 V): Netzteilmodul, Relais/Schütz-Ansteuerung, Netzklemmen und Kriech-/Luftstrecken fehlen im Baukasten noch – die Netzseite kann der Entwurf so nicht bauen.'],
@@ -255,8 +286,61 @@ const MISSING: [string, string][] = [
   ['kamera|\\bcamera\\b', 'Kamera: Ein Kameraanschluss fehlt im Baukasten noch.'],
   ['\\bdisplay\\b|\\boled\\b|\\blcd\\b|\\btft\\b|bildschirm|touchscreen', 'Display: Ein Displayanschluss fehlt im Baukasten noch (ein I²C-OLED geht über den I²C-Stecker).'],
   // Analoge Signale (0–10 V, 4–20 mA, „analoge Eingänge") sind keine Optokoppler-Eingänge – einen Baustein dafür gibt es nicht
-  [ANALOG_KEY, 'Analoge Ein-/Ausgänge (0–10 V, 4–20 mA, Analogsignale): Spannungsteiler, Schutz und Bürde dafür fehlen im Baukasten noch – die ADC-Pins des ESP32 vertragen nur 0–3,3 V.']
+  [ANALOG_KEY, 'Analoge Ein-/Ausgänge (0–10 V, 4–20 mA, Analogsignale): Spannungsteiler, Schutz und Bürde dafür fehlen im Baukasten noch – die ADC-Pins des ESP32 vertragen nur 0–3,3 V.'],
+  // Häufige Wünsche, für die es keinen Baustein gibt: nennen und anhalten, statt sie still wegzulassen. Bewusst eine feste
+  // Liste mit Wortgrenzen (kein Raten aus beliebigen Hauptwörtern); verneint („ohne SD-Karte") schlägt nichts an.
+  ['\\b(?:micro[- ]?)?sd[- ]?(?:karten?|cards?|slot|kartenslot|kartenleser|kartenhalter)\\b|\\bmicro[- ]?sd\\b|\\bsdcard\\b|\\btf[- ]?(?:karten?|cards?)\\b|speicherkarte\\w*', 'SD-Karte: Ein Kartenhalter (microSD an SPI) fehlt im Baukasten noch – Daten bleiben bisher im Flash des ESP32-S3 oder gehen über WLAN/USB hinaus.'],
+  ['\\bethernet\\b|(?<!\\bw-)(?<!wireless[ -])\\blan\\b|\\brj-?45\\b|\\bpoe\\b|netzwerkbuchse\\w*|netzwerkkabel\\w*|\\bw5500\\b|\\blan8720\\w*', 'Ethernet/LAN: PHY und RJ45-Buchse fehlen im Baukasten noch – ins Netz geht es nur über WLAN.'],
+  ['solar\\w*|photovolta\\w*|\\bpv[- ]?modul\\w*|\\bmppt\\b', 'Solar: Ein Solarladeregler fehlt im Baukasten noch – die Zelle wird nur aus 5 V (USB) geladen.'],
+  ['\\be-?paper\\b|\\be-?ink\\b', 'E-Paper: Ein Anschluss für ein E-Paper-Display (SPI) fehlt im Baukasten noch.'],
+  [OTHER_MCU, 'Anderer Mikrocontroller: Im Baukasten gibt es nur den ESP32-S3 – STM32, ATmega/Arduino, ATtiny, RP2040 und andere baut der Entwurf nicht.'],
+  // Aufsteckplatinen: Der Rechner darunter ist nur das Zielgerät – was fehlt, sind seine Steckleisten
+  ['\\bshields?\\b|aufsteckplatine\\w*|aufsteckboard\\w*|\\bp?hat\\s+(?:für|for)\\s+(?:(?:den|einen|the|a)\\s+)?(?:raspberry|raspi\\b|rpi\\b|pi\\b)', 'Aufsteckplatine (Shield, HAT): Die Steckleisten im Raster von Arduino oder Raspberry Pi fehlen im Baukasten – der Entwurf baut nur eine eigenständige Platine.'],
+  [RASPI, 'Raspberry Pi: Ein Einplatinenrechner und seine 40-polige Steckleiste fehlen im Baukasten – als Steuerung gibt es nur den ESP32-S3.'],
+  ['\\b(?:ne|lm|tlc|icm)[- ]?555\\w*|\\b555(?:er)?[- ]?(?:timer|schaltung|ic)\\b|\\btimer-?ic\\b|multivibrator\\w*|kippstufe\\w*|\\bflip-?flops?\\b|logikgatter\\w*|schieberegister\\w*', 'Timer- und Logikschaltungen (NE555, Kippstufen, Logik-ICs): Solche Bausteine fehlen im Baukasten – Zeitabläufe macht hier die Firmware des ESP32-S3.'],
+  ['transistorstufe\\w*|transistorschaltung\\w*|transistorverstärker\\w*|(?:\\d+|zwei|drei|vier)\\s+transistoren\\b|darlington\\w*', 'Transistorstufen: Diskrete Transistorschaltungen fehlen im Baukasten – Lasten schaltet der fertige Lastschalter (N-MOSFET mit Freilaufdiode).'],
+  ['\\blora(?:wan)?\\b|\\bsx12[67]\\d\\w*|\\brfm9\\d\\w*', 'LoRa: Ein LoRa-Funkmodul fehlt im Baukasten noch – Funk gibt es nur als WLAN/Bluetooth des ESP32-S3.'],
+  ['\\bgps\\b|\\bgnss\\b|\\bneo-?[678]m\\b', 'GPS: Ein GPS-/GNSS-Empfänger fehlt im Baukasten noch.'],
+  ['\\brfid\\b|\\bnfc\\b|\\brc522\\b|\\bpn532\\b', 'RFID/NFC: Ein Lesemodul fehlt im Baukasten noch.']
 ]
+/**
+ * „Fehlt im Baukasten" in einem (kleingeschriebenen) Text: found = unverneint genannt; skipped = genannt, aber bewusst
+ * nicht gemeldet (verneint, Zielgerät statt Controller, I²C-OLED am I²C-Stecker).
+ */
+function missingIn(t: string): { found: string[]; skipped: string[] } {
+  const th = noTarget(t)
+  const hit = MISSING.filter(([re]) => present(re === OTHER_MCU || re === RASPI ? th : t, re)).map(([, text]) => text)
+  // Ein I²C-OLED passt an den I²C-Stecker; ein E-Paper hat seinen eigenen Satz
+  const found = hit.filter(m => !(m.startsWith('Display') && (/i2c|i²c/.test(t) || hit.some(x => x.startsWith('E-Paper')))))
+  const skipped = MISSING.filter(([re, text]) => !found.includes(text) && new RegExp(re).test(t)).map(([, text]) => text)
+  return { found, skipped }
+}
+/** „Lauflicht", „Blinklicht": Anzeigen aus LEDs, keine geschaltete Last. */
+export const SHOW_LIGHT = '[a-zäöüß-]*(?:lauf|blink|blitz|flacker)licht\\w*'
+/** Sensor-Wunsch im Text („Temperatursensor", „BME280", „Wetterstation") – Sensoren selbst baut der Entwurf nicht, es gibt nur den I²C-Stecker. */
+const SENSOR_KEY = '[a-zäöüß-]*sensor\\w*|[a-zäöüß-]*fühler\\w*|\\bbm[ep]\\d{3}\\b|\\bsht\\d\\d\\w*|\\bds18b20\\b|\\bdht\\d\\d\\b|\\bmpu-?\\d{4}\\b|thermometer\\w*|hygrometer\\w*|barometer\\w*|temperaturlogger\\w*|datenlogger\\w*|temperatur(?:mess|erfass|überwach)\\w*|feuchtemess\\w*|wetterstation\\w*'
+/** Nennt der Text (unverneint) einen Sensor oder ein Messgerät, das einen braucht? */
+export const wantsSensor = (text: string): boolean => present(text.toLowerCase(), SENSOR_KEY)
+/** Schaltende und impulsgebende Sensoren (Näherung, Hall, Drehzahl …) – sie gehören an Optokoppler- oder Signaleingang. */
+const SWITCH_SENSOR = /näherung|hall|induktiv|kapazitiv|endlage|drehzahl|lichtschranke|reed|\bpir|bewegung|tür|fenster|impuls|schalt|durchfluss|drehgeber|sensor(?:eing[aä]ng|anschl|steck|buchse|port|schnittstelle|klemme)/
+/**
+ * Welche Art Sensor-Wunsch steht im Auftrag? bus = Messfühler (Temperatur, Feuchte …), für die es nur den I²C-Stecker gibt;
+ * input = schaltende Sensoren, ein „Sensoranschluss/-eingang" oder Sensoren, die der Text selbst an Eingänge hängt
+ * („4 Eingänge für Sensoren", „Sensor am Signaleingang") – dafür zählen auch Optokoppler- und Signaleingang.
+ */
+export function sensorWishes(text: string): { bus: boolean; input: boolean } {
+  const t = text.toLowerCase(), out = { bus: false, input: false }
+  for (const m of t.matchAll(new RegExp(SENSOR_KEY, 'g'))) {
+    const a = m.index!, b = a + m[0].length
+    if (NEG_BEFORE.test(t.slice(Math.max(0, a - 40), a)) || NEG_AFTER.test(t.slice(b, b + 50))) continue
+    const atInput = /(?:eingäng\w*|eingang\w*|inputs?)\s+(?:für|mit|von|for)\s+(?:[\wäöüß-]+\s+){0,2}$/.test(t.slice(Math.max(0, a - 50), a))
+      || /^\s+(?:am|an|auf)\s+(?:[\wäöüß-]+\s+){0,2}[\wäöüß-]*eing[aä]ng/.test(t.slice(b, b + 50))
+    if (SWITCH_SENSOR.test(m[0]) || atInput) out.input = true; else out.bus = true
+  }
+  return out
+}
+/** Stichwort eines „fehlt im Baukasten"-Satzes: der Teil vor dem Doppelpunkt („SD-Karte"), ohne Klammerzusatz. */
+export const missingLabel = (m: string): string => (m.split(':')[0] ?? m).replace(/\s*\(.*$/, '').trim().slice(0, 60) || m.slice(0, 60)
 
 /**
  * Liest die Anforderungen aus einem Satz (deutsch oder englisch). known nennt die Felder, die sicher erkannt sind –
@@ -271,9 +355,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   const f = new Set<Feature>()
   // Text für Anzahlen: „ein Dutzend" = 12, „ein paar"/„einige" ist keine Anzahl (sonst würde aus „ein" eine 1)
   const tc = t.replace(/\b(?:ein(?:em|es)?|a)\s+(dutzend|dozen)\b/g, '12').replace(/\b(?:ein|a)\s+(?:paar|bisschen|few|couple(?:\s+of)?)\b|\beinige\b|\bmehrere\b|\bseveral\b/g, 'paar')
-  const missing = MISSING.filter(([re]) => present(t, re)).map(([, text]) => text)
-  // Ein I²C-OLED passt an den I²C-Stecker
-  const miss = missing.filter(m => !(m.startsWith('Display') && /i2c|i²c/.test(t)))
+  const miss = missingIn(t).found
   if (miss.length) r.missing = miss
 
   // Name: der Anfang bis zum ersten „mit/with/für" oder Satzzeichen – kurz genug für einen Dateinamen
@@ -284,11 +366,11 @@ export function parseRequirements(text: string): { req: Requirements; known: str
 
   // Mikrocontroller
   if (/ohne\s+(mikro)?controller|ohne\s+(mcu|prozessor|µc)|kein(en)?\s+(mikro)?(controller|prozessor|mcu|µc)|rein(e)?\s+hardware|nur\s+hardware|without\s+(an?\s+)?(mcu|micro-?controller|processor)|no\s+(mcu|micro-?controller|processor)/.test(t)) { r.mcu = 'none'; known.add('mcu') }
-  else if (/esp-?32|\besp\b|mikrocontroller|micro-?controller|\bmcu\b|controller|steuerung|wlan|wi-?fi|bluetooth|\bble\b|\biot\b|firmware|arduino|handy|smartphone|\bapp\b|heimnetz/.test(t)) { r.mcu = 'esp32s3'; known.add('mcu') }
+  else if (new RegExp(`esp-?32|\\besp\\b|mikrocontroller|micro-?controller|\\bmcu\\b|controller|steuerung|${WLAN}|bluetooth|\\bble\\b|\\biot\\b|firmware|arduino|handy|smartphone|\\bapp\\b|heimnetz`).test(noTarget(t))) { r.mcu = 'esp32s3'; known.add('mcu') }
 
   // Funktionen
   // „Funk", „Funkmodul" – aber nicht „Funktion", „funktioniert", „Funktionen"
-  if (present(t, 'wlan|wi-?fi|bluetooth|\\bble\\b|\\bfunk(?!tion)|wireless|\\biot\\b|handy|smartphone|\\bapp\\b|heimnetz')) f.add('wifi')
+  if (present(t, WLAN + '|bluetooth|\\bble\\b|\\bfunk(?!tion)|wireless|\\biot\\b|handy|smartphone|\\bapp\\b|heimnetz')) f.add('wifi')
   if (present(t, 'usb[- ]?(?:(?:to|zu|auf)[- ]?)?(?:seriell|serial|uart)|ch340|ftdi|cp210|uart[- ]?(?:bridge|br[üu]cke|wandler|adapter)')) f.add('usb-serial')
   // „can" ist im Englischen ein Hilfsverb: nur großgeschrieben oder mit Bus/Transceiver/TWAI
   const canAt = [...raw.matchAll(/\bCAN\b/g)].map(m => m.index!)
@@ -307,10 +389,14 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // Jedes Stichwort mit Wortanfang: sonst träfe „loads" in „uploads", „last" in „Palast", „fan" in „infant"
   // Zusammensetzungen sind erlaubt, wo das Wort eindeutig ist („Dosierpumpe", „Gehäuselüfter", „Schützspule", „Ankerlicht")
   const LOAD_KEY = '(?:\\b(?:relais|relay|lastausg[aä]ng\\w*|lastschalter|last(en)?\\b|loads?\\b|valves?\\b|solenoids?\\b|fans?\\b|pumps?\\b|led[- ]?strips?\\b|heaters?\\b|lamps?\\b)|[a-zäöüß]*(?:ventil\\w*|l[üu]fter\\w*|pumpen?\\b|spulen?\\b|schütz\\w*|schuetz\\w*|summer\\b|strahler\\b|leuchten?\\b|heiz\\w*|lampen?\\b|licht(?:er)?\\b|t[üu]r[öo]ffner\\w*)|led[- ]?(?:streifen|leisten?|b[äa]nder|band)\\b|leuchtstreifen)'
-  if (present(t, LOAD_KEY)) {
+  // „Lauflicht", „Blinklicht" sind Anzeigen aus LEDs, keine geschaltete Last („Licht schalten", „Rücklicht" bleiben Lasten)
+  const noShow = (s: string) => s.replace(new RegExp(SHOW_LIGHT, 'g'), m => ' '.repeat(m.length))
+  const tl = noShow(t), tcl = noShow(tc)
+  // „Lichtsteuerung", „Beleuchtung" sind Lasten, zählen aber nicht als eigene Art neben den genannten Lampen
+  if (present(tl, LOAD_KEY) || present(tl, 'lichtsteuerung\w*|beleuchtung\w*')) {
     f.add('load')
     const how = { word: false }
-    const n = countBefore(tc, LOAD_KEY, how) ?? countBefore(tc, '(?:last)?ausg[aä]ng\\w*|kan[aä]le?\\b|channels?\\b|outputs?\\b', how)
+    const n = countBefore(tcl, LOAD_KEY, how) ?? countBefore(tcl, '(?:last)?ausg[aä]ng\\w*|kan[aä]le?\\b|channels?\\b|outputs?\\b', how)
     // ohne Zahl: verschiedene Lasten zählen („Bilgepumpe und Ankerlicht" = 2); „ein"/„einen" ist schwach – das Modell darf es besser wissen.
     // Die Spule eines Relais oder Schützes („Relais mit 5 V Spule", „Relaisspule", „Schützspule", „Relais mit Magnetspule",
     // „Relais (Magnetspule 12 V)", „Relais, deren Magnetspule 24 V hat", „Relais mit eigener Magnetspule") ist keine eigene Last –
@@ -318,7 +404,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     const coilOf = /relais|relay|schütz|schuetz/.test(t)
     const ownCoil = (m: RegExpMatchArray) => /spulen?$/.test(m[0]) && (/^(?:(?:relais|relay|sch(?:ü|ue)tz)[a-zäöüß-]*)?spulen?$/.test(m[0])
       || /(?:relais|relay|sch(?:ü|ue)tz)[a-zäöüß]*(?:\s+(?:mit|with)\s+|\s*\(\s*|\s*,?\s+(?:deren|dessen|whose)\s+)(?:(?:einer|eine|einem|der|die|ihrer|ihre|seiner|seine|eigener|eigenen|eigene|a|its|their|own)\s+){0,2}(?:\d+(?:[.,]\d+)?\s*-?\s*v(?:olt)?[\s-]*)?$/.test(t.slice(Math.max(0, m.index! - 40), m.index)))
-    const kinds = new Set([...t.matchAll(new RegExp(LOAD_KEY, 'g'))].filter(m => !(coilOf && ownCoil(m))).map(m => m[0])).size
+    const kinds = new Set([...tl.matchAll(new RegExp(LOAD_KEY, 'g'))].filter(m => !(coilOf && ownCoil(m))).map(m => m[0])).size
     r.counts.load = n && !(n === 1 && kinds > 1) ? n : Math.max(1, Math.min(kinds, COUNT_MAX))
     if (n && !(n === 1 && how.word)) known.add('counts.load')
     // Relaisspulen ziehen typisch 30–150 mA: dann ist die Stromfrage überflüssig
@@ -327,11 +413,13 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // Status-LEDs: ohne LED-Streifen und ohne Betriebs-LED (die ist die Ergänzung pwrled, keine Status-LED am GPIO)
   const noLed = (s: string) => s.replace(/led[- ]?(streifen|strips?|leisten?|b[äa]nder|band|strahler)/g, '').replace(PWRLED_RE, ' ')
   const leds = noLed(t), ledsC = noLed(tc)
-  if (present(leds, '\\bleds?\\b|\\bled-|leuchtdiode|status-?anzeige')) {
+  // Lauflicht/Blinklicht ohne das Wort „LED": trotzdem ein LED-Wunsch – die Anzahl steht dann nicht fest und wird nachgefragt
+  const show = present(t, SHOW_LIGHT)
+  if (present(leds, '\\bleds?\\b|\\bled-|leuchtdiode|status-?anzeige') || show) {
     f.add('led')
     const n = countBefore(ledsC, '\\bleds?\\b|\\bled-|leuchtdiode')
-    r.counts.led = n ?? (/anzeige|display|indicator/.test(leds) ? 4 : 1)
-    if (n) known.add('counts.led')
+    r.counts.led = n ?? (/lauflicht/.test(t) && show ? 8 : /anzeige|display|indicator/.test(leds) ? 4 : 1)
+    if (n) known.add('counts.led'); else if (show) known.add('ask:counts.led')
   }
   // Strom je Last: „je 2 A", „2A", „500 mA"
   for (const m of t.matchAll(/(\d+(?:[.,]\d+)?)\s*(ma|a|amp(?:ere)?)(?![a-zäöüß])/g)) {
@@ -343,17 +431,49 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // Spannungen: Eingang, Motor oder gewünschte Schiene – je nach dem nächsten Stichwort
   // Kandidaten für den Eingang sammeln; gewählt wird der mit dem nächsten Versorgungs-Stichwort, ohne Stichwort der erste
   // („LED-Streifen 12 V, Netzteil 24 V" → 24 V)
-  const vinCand: { v: number; dp: number; battery: boolean; at: number }[] = []
-  for (const m of t.matchAll(/(\d+(?:[.,]\d+)?)\s*-?\s*(?:v|volt)(?![a-zäöüß])/g)) {   // auch „6-V-Motor"
-    const v = num(m[1]), a = m.index!, b = a + m[0].length
+  const vinCand: { v: number; lo?: number; dp: number; battery: boolean; at: number }[] = []
+  const outMissing: number[] = [], railsNamed = new Set<number>()
+  /** 5 V, die weder Eingang noch Motor-/Lastspannung noch erkennbar eine Schiene sind – am Ende wird danach gefragt */
+  const loose5: { at: number; usb: boolean }[] = []
+  const VOLT = /(\d+(?:[.,]\d+)?)\s*-?\s*(?:v|volt)(?![a-zäöüß])/g
+  for (const m of t.matchAll(VOLT)) {   // auch „6-V-Motor"
+    const v = num(m[1]), b = m.index! + m[0].length
+    let a = m.index!
     if (!(v > 0 && v <= 60) || ((v === 5 || v === 10) && inSignalRange(t, a))) continue   // „0-10 V" ist ein Signalbereich, „0-24 V" nicht
+    // Bereich („12-24 V", „9 bis 36 V", „12 V bis 24 V"): eine Angabe – die untere Grenze zählt nicht für sich
+    const up = /^\s*(?:-|–|bis|to|\.{2,3}|…)\s*(\d+(?:[.,]\d+)?)\s*-?\s*v(?:olt)?(?![a-zäöüß])/.exec(t.slice(b, b + 20))
+    if (up && v >= 2.5 && num(up[1]) > v && num(up[1]) <= 60) continue
+    const rg = /(?<![\wäöüß.,])(\d+(?:[.,]\d+)?)\s*(?:v(?:olt)?)?\s*(?:-|–|bis|to|\.{2,3}|…)\s*$/.exec(t.slice(Math.max(0, a - 20), a))
+    const lo = rg && num(rg[1]) >= 2.5 && num(rg[1]) < v ? num(rg[1]) : undefined
+    if (lo !== undefined) a -= rg![0].length
     const ctx = t.slice(Math.max(0, a - 25), b + 25)
     const dp = nearest(t, POWER_CUE, a, b), dm = nearest(t, MOTOR_CUE, a, b)
-    if (dm >= 0 && (dp < 0 || dm < dp)) { r.motorVoltage = v; known.add('motorVoltage'); continue }
-    if (v >= 3 && v <= 3.6 && !BATTERY_RE.test(ctx)) { r.rails.push(3.3); continue }
-    if (v === 5 && /ausgang|schiene|rail|output|für|for|servo|ws2812|neopixel/.test(ctx) && !/usb/.test(ctx)) { r.rails.push(5); known.add('rails'); continue }
-    vinCand.push({ v, dp, battery: BATTERY_RE.test(ctx), at: b })
+    const pre = t.slice(Math.max(0, a - 48), a), post = t.slice(b, b + 24)
+    // „von 12 V", „aus 12 V", „an 12 V", „12 V Eingang", „12 V auf 5 V": der Eingang – zählt wie ein nahes Versorgungs-Stichwort
+    // (ein unmittelbar danebenstehendes „Netzteil 24 V" bleibt näher)
+    const inCue = /(?:\bvon|\baus|\ban)\s+(?:(?:einem|einer|den|dem|der)\s+)?$/.test(pre) || /^[\s-]*(?:eingang\b|eingangsspannung|input\b)/.test(post)
+      || /^\s*(?:auf|nach|to)\s+\d+(?:[.,]\d+)?\s*-?\s*v(?:olt)?(?![a-zäöüß])/.test(post)
+    // Ausgangsspannung eines Reglers: „5-V-Regler", „5 V Spannungsregler", „von 12 V auf 5 V", „Regler … auf 5 V",
+    // „Spannungsregler 5 V", „Step-down-Regler für 5 V", „geregelte 5 V" – eine Schiene, nicht der Eingang und nie die
+    // Motorspannung. Andere Spannungen als 3,3 V und 5 V kann kein Regler im Baukasten.
+    const outCue = /^[\s-]*(?:(?:fest|längs|schalt|linear|spannungs)?regler|ausgangsspannung|geregelt|stabilisiert)/.test(post)
+      || (/\bauf\s+$/.test(pre) && (/\d\s*-?\s*v(?:olt)?\s+auf\s+$/.test(pre) || REGULATOR_RE.test(t) || REG_NEAR.test(pre)))
+      || (!inCue && (/(?:geregelte\w*|stabilisierte\w*)\s+$/.test(pre) || (REG_BEFORE.test(pre) && !SOURCE_AFTER.test(post))))
+    // Motorspannung: das nächste Stichwort ist ein Motor und steht in der Nähe („6-V-Motor", „Motoren mit 9 V") – eine
+    // Regler- oder Eingangsangabe ist es nie, außer der Motor hängt ausdrücklich daran („Motoren an 6 V")
+    const motorAt = /motor(?:en|s)?\s+(?:an|mit|bei|für)\s+(?:je(?:weils)?\s+)?(?:(?:einem|einer|den|dem|der)\s+)?$/.test(pre)
+    if (!outCue && dm >= 0 && (motorAt || (!inCue && (dp < 0 || dm < dp) && dm <= MOTOR_NEAR))) { r.motorVoltage = v; known.add('motorVoltage'); continue }
+    if (outCue) {
+      if (v === 5 || (v >= 3 && v <= 3.6)) { r.rails.push(v === 5 ? 5 : 3.3); known.add('rails'); railsNamed.add(v === 5 ? 5 : 3.3) }
+      else outMissing.push(v)
+      continue
+    }
+    if (v >= 3 && v <= 3.6 && lo === undefined && !BATTERY_RE.test(ctx)) { r.rails.push(3.3); railsNamed.add(3.3); continue }
+    if (v === 5 && lo === undefined && /ausgang|schiene|rail|output|für|for|servo|ws2812|neopixel/.test(ctx) && !/usb/.test(ctx)) { r.rails.push(5); known.add('rails'); railsNamed.add(5); continue }
+    if (v === 5 && lo === undefined) loose5.push({ at: b, usb: /usb/.test(ctx) || (dp >= 0 && dp <= 4) || inCue || nearest(tl, new RegExp(LOAD_KEY, 'g'), a, b) >= 0 && nearest(tl, new RegExp(LOAD_KEY, 'g'), a, b) <= 20 || BATTERY_RE.test(ctx) })
+    vinCand.push({ v, ...(lo !== undefined ? { lo } : {}), dp: inCue ? (dp >= 0 ? Math.min(dp, 2) : 2) : dp, battery: BATTERY_RE.test(ctx), at: b })
   }
+  if (outMissing.length) r.missing = [...(r.missing ?? []), outMissingText(outMissing)]
   // Korrektur im Satz („12 V, äh nee, doch 24 V"): die verworfene Angabe zählt nicht
   for (let i = vinCand.length - 2; i >= 0; i--) {
     const between = t.slice(vinCand[i].at, vinCand[i + 1].at - 6)
@@ -361,6 +481,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   }
   const cued = vinCand.filter(c => c.dp >= 0).sort((x, y) => x.dp - y.dp)
   const pick = cued[0] ?? vinCand[0]
+  const vRange = pick?.lo !== undefined ? { lo: pick.lo, hi: pick.v } : undefined
   const vin: number | undefined = pick?.v, vinBattery = pick?.battery ?? false
   const usb = /usb/.test(t.replace(/usb[- ]?(seriell|serial|uart)/g, ''))
   const usbPower = /usb[- ]?c?[- ]?(betrieb|versorg|powered|power|speis|netzteil|stecker-?netzteil|steckernetzteil|lade|bus-?powered)|powerbank|(versorg\w*|betrieb\w*|powered|power(ed)?|speisung|strom)\s+(über|via|by|from|aus|per)\s+usb/.test(t)
@@ -373,13 +494,17 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   else if (usbPower && !/netzteil|klemme|terminal|dc[- ]?buchse|hutschiene/.test(t.replace(/usb[- ]?(?:stecker-?)?netzteil\w*|steckernetzteil/g, ''))) { r.power = range('usb', 5); known.add('power') }
   else if (vin !== undefined) {
     // „9 V Akku" ist kein Li-Ion-Einzelzelle, sondern eine Quelle wie ein Netzteil (Klemme), nur mit größerem Bereich
-    if (battery && vin <= 4.5) r.power = range('battery', vin)
+    if (vRange) r.power = { source: 'dc', vMin: r1(vRange.lo), vMax: r1(vRange.hi) }   // „12-24 V": der genannte Bereich gilt, ohne Zuschlag
+    else if (battery && vin <= 4.5) r.power = range('battery', vin)
     else if (usb && vin <= 5.5 && !/netzteil|supply|klemme|terminal|dc[- ]?buchse|hutschiene/.test(t)) r.power = range('usb', 5)
     else r.power = range('dc', vin, vinBattery || (battery && !/netzteil|supply/.test(t)))
     known.add('power')
   } else if (battery) { r.power = range('battery', 3.7); known.add('power') }
   else if (usbPower || usb) { r.power = range('usb', 5); known.add('power') }
-  if (/\b5\s*v\b/.test(t) && /(5\s*v)[^.]{0,15}(ausgang|schiene|rail|output)/.test(t)) { r.rails.push(5); known.add('rails') }
+  if (/\b5\s*v\b/.test(t) && /(5\s*v)[^.]{0,15}(ausgang|schiene|rail|output)/.test(t)) { r.rails.push(5); known.add('rails'); railsNamed.add(5) }
+  // 5 V, die neben einem höheren Eingang stehen und zu nichts gehören (kein Eingang, keine Last, kein USB): Das kann eine
+  // gewünschte 5-V-Versorgung sein – nicht still verwerfen und nicht still bauen, sondern fragen
+  if (!r.rails.includes(5) && known.has('power') && r.power.source !== 'usb' && r.power.vMin > LIMITS.ldoDirectMax && loose5.some(c => !c.usb && c.at !== pick?.at)) known.add('ask:rail5')
 
   // Platine, Lagen, Stückzahl
   const size = /(\d+(?:[.,]\d+)?)\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*mm/.exec(t)
@@ -421,10 +546,21 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   }
   if (x.size) { r.extras = [...x]; known.add('extras') }
 
+  // Reine Versorgungsplatine („5-V-Spannungsregler von 12 V"): kein Mikrocontroller, solange nichts ihn braucht und der
+  // Text keinen nennt – Sicherung, TVS und Betriebs-LED brauchen keinen. 3,3 V gibt es dann nur, wenn sie verlangt sind
+  // (oder etwas an ihnen hängt, siehe normalize); nennt der Auftrag gar keine Ausgangsspannung, fragt openQuestions danach.
+  const regulator = REGULATOR_RE.test(t)
+  const toControl = [...f].some(k => k === 'wifi' || NEEDS_MCU.includes(k)) || [...x].some(k => MCU_EXTRAS.includes(k))
+  if (regulator) known.add('regulator')
+  for (const v of railsNamed) known.add('rail:' + v)
+  if (outMissing.length) known.add('rail:other')
+  if (regulator && !toControl && !known.has('mcu')) { r.mcu = 'none'; known.add('mcu') }
+  // auch bei ausdrücklichem „ohne Mikrocontroller": die Vorgabe 3,3 V gilt für eine Versorgungsplatine nicht
+  if (regulator && r.mcu === 'none' && (railsNamed.size || outMissing.length)) r.rails = [...railsNamed]
   r.features = [...f]
   if (f.size || known.has('mcu')) known.add('features')
   // ausdrücklich nicht gewünscht: das Modell darf es nicht wieder hinzufügen
-  const NEG_KEYS: [Feature, string][] = [['wifi', 'wlan|wi-?fi|bluetooth|funk(?!tion)'], ['can', '\\bcan\\b'], ['rs485', 'rs-?485|modbus'], ['i2c', 'i2c|i²c'], ['motor', 'motor'], ['led', '\\bleds?\\b|status-?led'], ['load', 'relais|relay|ventil|pumpe|l[üu]fter'], ['usb-serial', 'usb[- ]?(?:seriell|serial|uart)'], ['lipo', 'akku|li-?ion|lipo|laden']]
+  const NEG_KEYS: [Feature, string][] = [['wifi', WLAN + '|bluetooth|funk(?!tion)'], ['can', '\\bcan\\b'], ['rs485', 'rs-?485|modbus'], ['i2c', 'i2c|i²c'], ['motor', 'motor'], ['led', '\\bleds?\\b|status-?led'], ['load', 'relais|relay|ventil|pumpe|l[üu]fter'], ['usb-serial', 'usb[- ]?(?:seriell|serial|uart)'], ['lipo', 'akku|li-?ion|lipo|laden']]
   // „ohne Betriebs-LED" verneint nicht die Status-LEDs: dafür der Text ohne Betriebs-LED und LED-Streifen
   for (const [k, re] of NEG_KEYS) if (!f.has(k) && negated(k === 'led' ? leds : t, re)) known.add('not:' + k)
   return { req: normalize(r), known: [...known] }
@@ -439,8 +575,19 @@ const inDrv = (lo: number, hi: number) => lo >= LIMITS.drv8833[0] && hi <= LIMIT
 export function openQuestions(req: Requirements, known: string[]): Question[] {
   const k = new Set(known), q: Question[] = []
   if (!k.has('power')) q.push({ field: 'power', question: 'Wie wird die Platine versorgt?', options: [...POWER_OPTIONS] })
-  if (!k.has('mcu') && req.features.some(f => NEEDS_MCU.includes(f)))
+  // Mikrocontroller: Nennt der Text keinen, wird gefragt – er kommt nicht mehr still dazu (außer der Auftrag verlangt
+  // ausdrücklich einen anderen: das hält der Plan ohnehin an)
+  if (!k.has('mcu') && (req.features.some(f => NEEDS_MCU.includes(f)) || !req.missing?.some(m => m.startsWith('Anderer Mikrocontroller'))))
     q.push({ field: 'mcu', question: 'Soll ein Mikrocontroller (ESP32-S3 mit WLAN und Bluetooth) die Funktionen steuern?', options: ['Ja, ESP32-S3', 'Nein, ohne Mikrocontroller'] })
+  // Versorgungsplatine ohne genannte Ausgangsspannung („Spannungsregler von 12 V"): fragen, statt still 3,3 V zu bauen
+  if (req.mcu === 'none' && k.has('mcu') && k.has('regulator') && !k.has('vout') && !k.has('rails') && !known.some(x => x.startsWith('rail:')))
+    q.push({ field: 'vout', question: 'Welche Ausgangsspannung soll der Regler liefern?', options: ['5 V', '3,3 V', '5 V und 3,3 V'] })
+  // 5 V stehen im Auftrag, gehören aber erkennbar zu nichts: eigene 5-V-Versorgung gewünscht?
+  if (k.has('ask:rail5') && !k.has('rail5') && !k.has('rails') && !req.rails.includes(5))
+    q.push({ field: 'rail5', question: 'Im Auftrag stehen auch 5 V. Soll die Platine eine eigene 5-V-Versorgung (Schaltregler) bereitstellen?', options: ['Ja, 5 V bereitstellen', 'Nein, nicht nötig'] })
+  // Lauflicht/Blinklicht ohne Zahl: die Anzahl der LEDs steht nicht im Auftrag
+  if (req.features.includes('led') && k.has('ask:counts.led') && !k.has('counts.led') && !k.has('counts'))
+    q.push({ field: 'counts.led', question: 'Wie viele LEDs soll die Anzeige (Lauflicht, Blinklicht) haben?', options: ['1', '4', '8', '10'] })
   // Motorspannung nur, wenn der Eingang nicht direkt zum DRV8833 passt (sonst laufen die Motoren aus dem Eingang)
   if (req.features.includes('motor') && !k.has('motorVoltage') && (!k.has('power') || !inDrv(req.power.vMin, req.power.vMax)))
     q.push({ field: 'motorVoltage', question: 'Mit welcher Spannung laufen die Motoren?', options: ['3,7 V (Li-Ion)', '5 V', '6 V', '9 V'] })
@@ -467,7 +614,23 @@ export function applyAnswer(req: Requirements, field: string, answer: string): R
     }
     case 'mcu':
       r.mcu = /^(nein|no|ohne|kein)|without|ohne\s+(mikro)?controller/.test(t) ? 'none' : /^(ja|yes|j\b|y\b)|esp|controller|mcu/.test(t) ? 'esp32s3' : r.mcu
+      // Regler-Auftrag, der erst durch die Antwort ohne Mikrocontroller bleibt: Die Vorgabe 3,3 V gilt dann nicht – es
+      // bleiben die im Auftrag genannten Schienen (was an 3,3 V hängt, bringt normalize wieder mit)
+      if (r.mcu === 'none' && req.mcu !== 'none') {
+        const named = supplyRails(req.summary)
+        if (named) r.rails = [...new Set([...named, ...req.rails.filter(x => x !== 3.3)])]
+      }
       break
+    case 'vout': {
+      // Ausgangsspannung der Versorgungsplatine: 3,3 V und 5 V gibt es, alles andere fehlt im Baukasten
+      const vs = [...t.matchAll(/(\d+(?:[.,]\d+)?)/g)].map(m => num(m[1])).filter(x => x > 0 && x <= 60)
+      if (!vs.length) break
+      r.rails = [...new Set(vs.filter(x => x === 5 || (x >= 3 && x <= 3.6)).map(x => x === 5 ? 5 : 3.3))]
+      const other = vs.filter(x => !(x === 5 || (x >= 3 && x <= 3.6)))
+      if (other.length) r.missing = [...new Set([...(req.missing ?? []), outMissingText(other)])]
+      break
+    }
+    case 'rail5': if (replyYes(t)) r.rails = [...r.rails, 5]; break
     case 'motorVoltage': if (v !== undefined && v > 0) r.motorVoltage = clamp(v, 1, 48); break
     case 'loadCurrent': if (v !== undefined && v > 0) r.loadCurrent = r2(clamp(/ma\b/.test(t) ? v / 1000 : v, 0.01, 20)); break
     case 'qty': if (v !== undefined) r.qty = clamp(Math.round(v), 1, 10000); break
@@ -481,6 +644,18 @@ export function applyAnswer(req: Requirements, field: string, answer: string): R
     default: return normalize(merge(r, a))
   }
   return normalize(r)
+}
+
+const replyYes = (t: string) => /^(?:ja|yes|j\b|y\b|ok|gern|bitte)|bereitstellen|einbauen/.test(t) && !/^(?:nein|no\b|nicht|kein)/.test(t)
+const outMissingText = (vs: number[]) => `Ausgangsspannung ${vs.map(v => String(v).replace('.', ',')).join(' V, ')} V: Im Baukasten gibt es nur Regler für 3,3 V und 5 V.`
+/**
+ * Beschreibt der Auftrag einen Spannungsregler und nennt Ausgangsspannungen? Dann die genannten Schienen (leer, wenn nur
+ * eine nicht baubare genannt ist) – sonst undefined (kein Regler-Auftrag oder keine Ausgangsspannung genannt).
+ */
+function supplyRails(summary: string): number[] | undefined {
+  const k = parseRequirements(summary).known
+  if (!k.includes('regulator') || !k.some(x => x.startsWith('rail:'))) return undefined
+  return k.filter(x => /^rail:[\d.]+$/.test(x)).map(x => Number(x.slice(5)))
 }
 
 /** Freie Antwort zu einem unbekannten Feld: was der Parser darin sicher erkennt, kommt dazu. */
@@ -591,9 +766,10 @@ export const REQUIREMENTS_SCHEMA: object = {
       type: 'object',
       properties: { w: { type: 'number' }, h: { type: 'number' }, layers: { type: 'integer', enum: [2, 4] } }
     },
-    qty: { type: 'integer', minimum: 1 }
+    qty: { type: 'integer', minimum: 1 },
+    missing: { type: 'array', items: { type: 'string' }, description: 'Gewünschtes, das der Baukasten nicht bauen kann – je ein kurzer Eintrag „Stichwort: Grund" (z. B. „SD-Karte: kein Kartenhalter im Baukasten"); sonst []' }
   },
-  required: ['name', 'summary', 'power', 'rails', 'mcu', 'features', 'counts', 'board', 'qty']
+  required: ['name', 'summary', 'power', 'rails', 'mcu', 'features', 'counts', 'board', 'qty', 'missing']
 }
 
 /** Zahl aus Zahl oder Text („24 V", „3,3") – sonst undefined. */
@@ -610,6 +786,23 @@ export function coerceMissing(v: unknown): string[] | undefined {
   return [...new Set(v.filter((x): x is string => typeof x === 'string' && !!x.trim()).map(x => x.trim().slice(0, 300)))].slice(0, 8)
 }
 
+/** Modell-Antwort als Objekt: nimmt auch einen JSON-Text (mit oder ohne ```-Zaun); was kein Objekt ist, wird {}. */
+export function rawObject(raw: unknown): Record<string, unknown> {
+  let src: unknown = raw
+  if (typeof raw === 'string') {
+    const s = raw.replace(/^[\s\S]*?```(?:json)?/i, '').replace(/```[\s\S]*$/, '')
+    const a = s.indexOf('{'), b = s.lastIndexOf('}')
+    try { src = a >= 0 && b > a ? JSON.parse(s.slice(a, b + 1)) : {} } catch { src = {} }
+  }
+  return obj(src)
+}
+const MCU_NONE = /none|kein|ohne|^no/, MCU_ESP = /esp/
+/** Hat das Modell den Mikrocontroller selbst entschieden (gültiger Wert im Feld mcu)? Ein fehlendes oder unlesbares Feld ist keine Entscheidung. */
+export function statesMcu(raw: unknown): boolean {
+  const m = rawObject(raw).mcu
+  return typeof m === 'string' && (MCU_NONE.test(m.toLowerCase()) || MCU_ESP.test(m.toLowerCase()))
+}
+
 /**
  * Säubert beliebiges Modell-JSON: unbekannte Werte fallen weg, Zahlen werden begrenzt, fehlende Felder kommen aus fallback.
  * Nimmt auch einen JSON-Text (mit oder ohne ```-Zaun).
@@ -618,13 +811,7 @@ export function coerceMissing(v: unknown): string[] | undefined {
  * deren Änderung der Nutzer bestätigt).
  */
 export function coerceRequirements(raw: unknown, fallback: Requirements, opt: { missing?: 'merge' | 'replace' } = {}): Requirements {
-  let src: unknown = raw
-  if (typeof raw === 'string') {
-    const s = raw.replace(/^[\s\S]*?```(?:json)?/i, '').replace(/```[\s\S]*$/, '')
-    const a = s.indexOf('{'), b = s.lastIndexOf('}')
-    try { src = a >= 0 && b > a ? JSON.parse(s.slice(a, b + 1)) : {} } catch { src = {} }
-  }
-  const o = obj(src), fb = fallback
+  const o = rawObject(raw), fb = fallback
   const str = (v: unknown, d: string, max: number) => typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : d
 
   const p = obj(o.power)
@@ -656,7 +843,7 @@ export function coerceRequirements(raw: unknown, fallback: Requirements, opt: { 
     summary: str(o.summary, fb.summary, 500),
     power: { source, vMin: r2(vMin), vMax: r2(vMax) },
     rails: rails.length ? rails : fb.rails,
-    mcu: /none|kein|ohne|^no/.test(mcuRaw) ? 'none' : /esp/.test(mcuRaw) ? 'esp32s3' : fb.mcu,
+    mcu: MCU_NONE.test(mcuRaw) ? 'none' : MCU_ESP.test(mcuRaw) ? 'esp32s3' : fb.mcu,
     features: [...new Set(feats)],
     counts: { led: cnt(c.led, fb.counts.led, 16), load: cnt(c.load, fb.counts.load, 8), motor: cnt(c.motor, fb.counts.motor, 4) },
     board,
@@ -677,3 +864,112 @@ export function coerceRequirements(raw: unknown, fallback: Requirements, opt: { 
   if (todo?.length) out.todo = todo
   return normalize(out)
 }
+
+// ---------- Ehrlichkeit: was fehlt, was ist abgedeckt ----------
+
+/** Was ein Modell gern als „fehlt" meldet, obwohl es nicht auf die Platine gehört oder der I²C-Stecker es abdeckt. */
+const NOT_A_BLOCK = /gehäuse|firmware|software|programm|\bapp\b|\bcode\b|norm|zertifi|\bce\b|dokumentation|kabel|netzteil|sensor|fühler|\bakku\b|batterie/i
+/**
+ * „Fehlt im Baukasten" aus Parser und Modell zusammenführen: Die Sätze des Parsers bleiben, vom Modell kommt dazu, was
+ * ein anderes Stichwort hat – kurz, höchstens vier, und nur, was der Baukasten wirklich nicht kann (meldet das Modell
+ * „Relais" oder „CAN" als fehlend, erkennt der Parser darin eine vorhandene Funktion und der Eintrag fällt weg).
+ * order = Auftragstext: Was der Parser dort gesehen und bewusst nicht gemeldet hat („ohne Display", I²C-OLED am
+ * I²C-Stecker, „für den Raspberry Pi"), bringt auch das Modell nicht zurück – kleine Modelle listen Verneintes gern mit auf.
+ */
+export function mergeMissing(parser: string[] | undefined, model: string[] | undefined, order = ''): string[] {
+  const out = [...(parser ?? [])], labels = new Set(out.map(m => missingLabel(m).toLowerCase()))
+  const ot = order.toLowerCase(), skipped = order ? missingIn(ot).skipped : []
+  let added = 0
+  for (const raw of model ?? []) {
+    const m = raw.trim().slice(0, 160), label = missingLabel(m), key = label.toLowerCase()
+    if (!m || added >= 4 || labels.has(key) || out.includes(m)) continue
+    if (NOT_A_BLOCK.test(label)) continue
+    // das Stichwort des Modells steht im Auftrag nur verneint („ohne Kamera")
+    if (ot && negated(ot, escRe(key))) continue
+    const p = parseRequirements(label)
+    // der Parser kennt das Stichwort: entweder als vorhandene Funktion/Ergänzung (dann fehlt es nicht) oder selbst als
+    // „fehlt" – dann gilt sein Satz, außer er hat das Stichwort im Auftrag gesehen und bewusst nicht gemeldet
+    if (p.req.features.length || p.req.extras?.length) continue
+    if (p.req.missing?.length) {
+      for (const c of p.req.missing) if (!out.includes(c) && !skipped.includes(c)) { out.push(c); labels.add(missingLabel(c).toLowerCase()); added++ }
+      continue
+    }
+    labels.add(key); out.push(m); added++
+  }
+  return out
+}
+
+/** Nimmt der Text einen „fehlt im Baukasten"-Punkt ausdrücklich zurück („ohne Display", „SD-Karte brauche ich nicht")? */
+export function withdrawsMissing(text: string, sentence: string): boolean {
+  const t = text.toLowerCase(), re = MISSING.find(([, x]) => x === sentence)?.[0]
+  return (!!re && negated(t, re)) || negated(t, escRe(missingLabel(sentence).toLowerCase()))
+}
+
+export interface Coverage {
+  /** umgesetzte Punkte des Auftrags */
+  done: string[]
+  /** nicht umgesetzte Punkte: fehlt im Baukasten, vom Nutzer weggelassen oder nicht im Plan */
+  open: string[]
+  covered: number; total: number; complete: boolean
+  /** „Auftrag abgedeckt: 5 von 6 – nicht umgesetzt: SD-Karte" */
+  text: string
+}
+/**
+ * Auftragserfüllung: Welche Punkte der Anforderungen stecken im Plan (Bausteine nach ihrer Kennung), welche nicht?
+ * dropped = „fehlt im Baukasten"-Sätze, die der Nutzer herausgenommen hat, um trotzdem zu bauen – sie bleiben nicht
+ * umgesetzt. Reine Funktion; die Note (score.ts) bewertet nur das Layout und weiß vom Auftrag nichts.
+ */
+export function coverage(req: Requirements, blockIds: string[], dropped: string[] = []): Coverage {
+  const done: string[] = [], open: string[] = []
+  const n = (id: string) => blockIds.filter(b => b === id).length, has = (...ids: string[]) => ids.some(id => n(id) > 0)
+  const item = (ok: boolean, label: string, why = 'nicht im Plan') => { if (ok) done.push(label); else open.push(`${label} (${why})`) }
+  const mcu = req.mcu === 'esp32s3', f = new Set(req.features), x = new Set(req.extras ?? [])
+  const src = req.power.source
+  item(src === 'usb' ? has('usbc') : src === 'dc' ? has('pwr_in') : has('j_bat', 'lipo'), src === 'usb' ? 'Versorgung über USB-C' : src === 'dc' ? 'Versorgung über Klemme' : 'Versorgung aus Li-Ion-Zelle')
+  if (mcu) item(has('esp32s3'), 'Mikrocontroller ESP32-S3')
+  // 5 V: aus dem Regler oder (bis 5,5 V Eingang) direkt vom Eingang. Ohne Mikrocontroller ist die Schiene der Zweck der
+  // Platine – ein Regler ohne Anschluss nach außen zählt dann nicht
+  if (req.rails.includes(5)) {
+    const direct = src !== 'battery' && req.power.vMax <= LIMITS.ldoDirectMax
+    if (!has('buck5v')) item(direct, '5-V-Versorgung')
+    else item(mcu || has('j_out'), '5-V-Versorgung', 'Regler im Plan, aber kein Anschluss mit +5 V nach außen')
+  }
+  if (!mcu && req.rails.includes(3.3)) item(has('ldo3v3', 'buck3v3', 'ldo3v3_lp'), '3,3-V-Versorgung')
+  if (f.has('wifi')) item(has('esp32s3'), 'WLAN/Bluetooth', 'braucht den ESP32-S3')
+  if (f.has('usb-serial')) item(mcu ? has('esp32s3') : has('usbuart'), 'USB-Seriell')
+  if (f.has('can')) item(has('can'), 'CAN-Bus')
+  if (f.has('rs485')) item(has('rs485'), 'RS-485')
+  if (f.has('i2c')) item(has('i2c'), 'I²C-Anschluss')
+  if (f.has('lipo')) item(has('lipo'), 'Li-Ion-Laderegler')
+  if (f.has('crystal')) item(mcu ? has('esp32s3') : has('crystal'), 'Quarz')
+  if (f.has('led')) { const k = n('led'); item(k >= req.counts.led, `${req.counts.led} Status-LED${req.counts.led === 1 ? '' : 's'}`, `${k} im Plan`) }
+  if (f.has('load')) { const k = n('lowside'); item(k >= req.counts.load, `${req.counts.load} Lastausg${req.counts.load === 1 ? 'ang' : 'änge'}`, `${k} im Plan`) }
+  if (f.has('motor')) { const k = 2 * n('motor') + n('motor_1'); item(k >= req.counts.motor, `${req.counts.motor} DC-Motor${req.counts.motor === 1 ? '' : 'en'}`, k ? `${k} im Plan` : 'Motortreiber nicht eingesetzt') }
+  if (x.has('protect')) item(has('protect'), 'Eingangsschutz')
+  if (x.has('vsense')) item(has('vsense'), 'Spannungsmessung')
+  if (x.has('pwrled')) item(has('pwrled'), 'Betriebs-LED')
+  if (x.has('button')) { const k = n('button'), w = req.counts.button ?? 1; item(k >= w, `${w} Taster`, `${k} im Plan`) }
+  if (x.has('signal')) item(has('signal'), 'Signaleingang')
+  if (x.has('preamp')) item(has('preamp'), 'Vorverstärker')
+  if (x.has('sma')) item(has('sma'), 'SMA-Buchse')
+  if (x.has('inputs')) { const k = n('input'), w = req.counts.input ?? 4; item(k >= w, `${w} Optokoppler-Eingänge`, `${k} im Plan`) }
+  if (x.has('busprotect')) item(has('busprotect'), 'Busschutz')
+  // Sensoren selbst baut der Entwurf nicht – es zählt, ob ein passender Anschluss im Plan steckt: Messfühler brauchen den
+  // I²C-Stecker; schaltende Sensoren und ein „Sensoreingang" sind auch mit Optokoppler- oder Signaleingang umgesetzt
+  const sw = sensorWishes(req.summary), ext = '(der Sensor selbst sitzt nicht auf der Platine)'
+  const viaI2c = f.has('i2c') && has('i2c'), viaIn = x.has('inputs') && has('input'), viaSig = x.has('signal') && has('signal')
+  const sens = new Set<string>(), gaps = new Set<string>()
+  if (sw.bus) { if (viaI2c) sens.add(`Sensor über den I²C-Stecker ${ext}`); else gaps.add('Sensor (kein passender Anschluss eingeplant – Messfühler gehen nur über den I²C-Stecker)') }
+  if (sw.input) {
+    if (viaIn || viaSig) sens.add(`Sensor ${viaIn ? 'an den Optokoppler-Eingängen' : 'am Signaleingang'} ${ext}`)
+    else if (viaI2c) sens.add(`Sensor über den I²C-Stecker ${ext}`)
+    else gaps.add('Sensor (kein Eingang eingeplant – möglich sind Optokoppler-Eingänge, der Signaleingang oder der I²C-Stecker)')
+  }
+  done.push(...sens); open.push(...gaps)
+  for (const m of req.missing ?? []) open.push(`${missingLabel(m)} (fehlt im Baukasten)`)
+  for (const m of dropped) if (!req.missing?.includes(m)) open.push(`${missingLabel(m)} (fehlt im Baukasten, weggelassen)`)
+  const total = done.length + open.length
+  return { done, open, covered: done.length, total, complete: open.length === 0, text: `Auftrag abgedeckt: ${done.length} von ${total}` + (open.length ? ` – nicht umgesetzt: ${open.join('; ')}` : '') }
+}
+/** Stichworte der offenen Punkte ohne Klammerzusatz – für kurze Meldungen („fehlt: SD-Karte, Sensor"). */
+export const coverageGaps = (c: Pick<Coverage, 'open'>): string => c.open.map(o => o.replace(/\s*\(.*$/, '')).join(', ')

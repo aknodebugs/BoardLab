@@ -4,7 +4,7 @@ import { applyRenumber, renumberPlan } from '../core/schematic/annotate'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { coerceRequirements, openQuestions, parseRequirements, validateRequirements, type Requirements } from '../core/design/requirements'
+import { coerceRequirements, coverage, openQuestions, parseRequirements, validateRequirements, type Requirements } from '../core/design/requirements'
 import { decisionText, planDesign, type DesignPlan } from '../core/design/plan'
 import { applySuggestions, fmtCost, resolvePick, suggest } from '../core/design/suggest'
 import { buildFromPlan, planSymbols } from '../core/design/build'
@@ -148,7 +148,7 @@ export class Session {
   private sch(): Schematic { return this.need().schematic ?? emptySchematic() }
   private setSch(s: Schematic) { this.board = { ...this.need(), schematic: s } }
   newProject(a: { name: string; width?: number; height?: number; layers?: number }) {
-    this.board = emptyBoard(a.name, a.width ?? 80, a.height ?? 60); this.file = ''
+    this.board = emptyBoard(a.name, a.width ?? 80, a.height ?? 60); this.file = ''; this.built = null
     if (a.layers && a.layers !== 2) { const r = setLayerCount(this.board, { n: a.layers }); if (!r.ok) throw new Error(r.why); this.board = r.board }
     return this.summary()
   }
@@ -177,7 +177,7 @@ export class Session {
   openProject(a: { path: string }) {
     const p = resolve(a.path)
     if (!existsSync(p)) throw new Error(`Datei nicht gefunden: ${p}`)
-    this.board = importBoard(basename(p), new Uint8Array(readFileSync(p))); this.file = p
+    this.board = importBoard(basename(p), new Uint8Array(readFileSync(p))); this.file = p; this.built = null
     return this.summary()
   }
   saveProject(a: { path?: string }) {
@@ -635,6 +635,12 @@ export class Session {
   // ---------- Autonomer Entwurf (Stufe 4) ----------
   // Das Sprachmodell versteht den Auftrag und begründet; Schaltung, Platzierung, Routing und Bewertung macht geprüfter Code.
   plan: DesignPlan | null = null
+  /**
+   * Der Plan, aus dem die offene Platine gebaut wurde – getrennt vom zuletzt geplanten (plan_design für eine Variante
+   * ändert die Platine nicht). new_project und open_project setzen ihn zurück: Stückzahl und Auftragserfüllung eines
+   * alten Auftrags gehören nicht zu einer fremden Platine.
+   */
+  private built: DesignPlan | null = null
   /** In suggest_design gewählte Ergänzungen je Wunsch (summary) – plan_design stellt sie nicht in Frage. */
   private chosen = new Map<string, Set<string>>()
   /** Schlüssel des Wunsches – so, wie requirements den Satz zurückbringen (gekürzt auf 500 Zeichen). */
@@ -692,6 +698,8 @@ export class Session {
       open_questions: openQuestions(req, known),
       problems: validateRequirements(req),
       blocking: plan.blocking ?? [],
+      // Auftragserfüllung: was vom Wunsch im Plan steckt (done) und was nicht (open) – die Punkte von score_design bewerten nur das Layout
+      coverage: coverage(req, plan.blocks.map(b => b.block.id)),
       blocks: plan.blocks.map(b => ({ id: b.block.id, title: b.block.title, rename: b.rename, why: b.why })),
       gpio: plan.gpio,
       decisions: plan.decisions.map(decisionText),
@@ -728,12 +736,15 @@ export class Session {
     const ground = this.need().nets.find(n => bare(n) === 'GND'), power = heavy && this.need().nets.find(n => bare(n) === bare(heavy))
     if (ground) this.board = addPlanes(this.need(), four ? [{ layer: 'In1.Cu', net: ground }, { layer: 'In2.Cu', net: power || ground }] : [{ layer: 'B.Cu', net: ground }, { layer: 'F.Cu', net: ground }])
     const routed = a.route === false ? null : this.routeAll({})
+    // erst jetzt gilt die Platine als aus diesem Plan gebaut (newProject oben hat den alten Stand zurückgesetzt)
+    this.built = plan
     return {
       name: this.need().name, parts: this.need().footprints.filter(f => f.ref).length,
       blocks: plan.blocks.map(b => b.block.title), schematic_warnings: built.issues.filter(i => i.level !== 'error').map(i => i.text),
       board: { width: placed.width, height: placed.height, layers: this.need().copperLayers.length }, edges: placed.edges,
       ...(routed ? { routing: { open_after: routed.open_after, still_open: routed.still_open, seconds: routed.seconds } } : {}),
-      next: 'score_design zeigt, wie gut der Entwurf ist und was fehlt.'
+      coverage: coverage(plan.req, plan.blocks.map(b => b.block.id)),
+      next: 'score_design bewertet die Layout-Qualität (nicht, ob der Wunsch erfüllt ist – das steht in coverage; offene Punkte dem Nutzer nennen).'
     }
   }
   /** Netzklassen aus den Strömen des Plans: Breite nach IPC-2221 (10 K Erwärmung, 35 µm außen), mindestens 0,25 mm. */
@@ -772,15 +783,18 @@ export class Session {
   }
   /** Gesamtbewertung 0–100 mit harten Sperren und den wichtigsten Verbesserungen. */
   scoreDesign(a: { qty?: number }) {
-    const s = scoreDesign(this.need(), { qty: a.qty ?? this.plan?.req.qty })
-    return { score: s.score, grade: s.grade, gates: s.gates, parts: s.parts.map(p => ({ part: p.label, points: p.points, max: p.max, detail: p.detail })), hints: s.hints, facts: s.facts }
+    const s = scoreDesign(this.need(), { qty: a.qty ?? this.built?.req.qty })
+    // Auftragserfüllung neben der Note: die Punkte bewerten nur das Layout, nicht, ob der Wunsch erfüllt ist
+    // (nur für die Platine, die build_design aus diesem Plan gebaut hat – nicht für eine geöffnete oder eine Planvariante)
+    const cov = this.built ? coverage(this.built.req, this.built.blocks.map(b => b.block.id)) : undefined
+    return { score: s.score, grade: s.grade, coverage: cov?.text, gates: s.gates, parts: s.parts.map(p => ({ part: p.label, points: p.points, max: p.max, detail: p.detail })), hints: s.hints, facts: s.facts }
   }
   /** Fertigungsdaten (Gerber, Bohrdaten, IPC-356, Stückliste, Bestückungsliste) als ZIP in einen Ordner, dazu Projekt und Bericht. */
   async exportFab(a: { folder?: string; qty?: number; report?: string }) {
     const b = this.need(), safe = (b.name || 'Entwurf').replace(/[^\w.-]+/g, '_')
     const day = new Date().toISOString().slice(0, 10)
     const dir = resolve(a.folder ?? join(homedir(), 'Documents', 'BoardLab', `${safe}-${day}`))
-    const pkg = await fabPackage(b, { qty: a.qty ?? this.plan?.req.qty })
+    const pkg = await fabPackage(b, { qty: a.qty ?? this.built?.req.qty })
     mkdirSync(dir, { recursive: true })
     const zip = join(dir, `${safe}_Fertigung.zip`), proj = join(dir, `${safe}.boardlab`)
     writeFileSync(zip, pkg.zip)

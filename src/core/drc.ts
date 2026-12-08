@@ -519,7 +519,8 @@ export function mainsChecks(board: Board): Violation[] {
   if (!mains.size) return []
   const L = MAINS_LIMITS, out: Violation[] = []
   const netName = (n: number) => board.nets[n] || 'ohne Netz'
-  const copper = analyzeCopper(board, L.creepReinforced, true, n => mains.has(n) ? L.creepReinforced : 0, true)
+  // nur Paare verschiedener Netze, von denen mindestens eines Netzspannung führt – alle anderen verwirft die Schleife unten ohnehin
+  const copper = analyzeCopper(board, L.creepReinforced, true, n => mains.has(n) ? L.creepReinforced : 0, true, (a, b) => a.net !== b.net && (mains.has(a.net) || mains.has(b.net)))
   // sicher als Kleinspannung erkennbar: Spannung aus dem Namen bis 60 V oder typische Signal-/Versorgungsnamen
   const selv = (n: number) => { const name = board.nets[n] ?? ''; const v = railVoltage(name); return (v !== undefined && v <= 60) || /^\/?(A|D|P)?GND|^\/?(VCC|VDD|VBUS|VBAT|VIN|USB|SDA|SCL|SCK|MOSI|MISO|TX|RX|LED|DATA|DIN|DOUT|GPIO|IO\d|EN\b|RST|RESET|BOOT|SWD|SWCLK|SWDIO|CAN|RS485|ADC|PWM|\+\d)/i.test(name) }
   // Frässchlitze: Ausschnitte der Platine, mindestens 1 mm breit

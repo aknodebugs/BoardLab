@@ -149,7 +149,7 @@ Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol 
 4. Vor dem Bauen zeigt er den Plan: Bausteine, Größe, Lagen. **So bauen** gibt ihn frei.
 5. Danach läuft alles selbst: Schaltplan, Platzierung, Verlegen, Bewertung, Verbesserungsrunden, Fertigungsdaten.
 6. Am Ende **Ordner mit Fertigungsdaten öffnen**: Gerber-ZIP für JLCPCB, Projektdatei und Bericht.
-7. **Nachträge nach dem Ende:** unten ins Feld schreiben, z. B. „noch zwei Taster und ohne Relais“, und **Einarbeiten**. Der Entwurf wird mit der Änderung neu gebaut, ohne erneute Freigabe; er schlägt nur noch neue Ergänzungen vor.
+7. **Nachträge nach dem Ende:** unten ins Feld schreiben, z. B. „noch zwei Taster und ohne Relais“, und **Änderung einarbeiten**. Der Entwurf wird mit der Änderung neu gebaut, ohne erneute Freigabe; er schlägt nur noch neue Ergänzungen vor. Für eine andere Platine **Neuer Auftrag …** – das untere Feld ändert immer nur den fertigen Entwurf.
 
 ![Der Auftrag in eigenen Worten](img/assistant-entwurf-start.jpg)
 *Der Auftrag in eigenen Worten*
@@ -167,7 +167,7 @@ Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol 
 - Ein **Stichwort-Parser** prüft, was das Modell verstanden hat: Spannungen, Anzahlen und Funktionen, die eindeutig im Text stehen, gehen vor. So dichtet auch ein kleines Modell nichts dazu.
 - **Geprüfter BoardLab-Code** wählt die Bausteine (Versorgung, Verpolschutz, Regler, ESP32-S3, CAN, RS-485, Lastausgänge, Motortreiber, Steckverbinder), verteilt die GPIOs, platziert (Stecker an die Kante, Antenne nach außen mit Sperrfläche), legt GND-Flächen an, verlegt nur in 0°/45°/90° und berechnet Bahnbreiten aus den Strömen.
 
-#### Selbstbewertung
+#### Selbstbewertung: Layout-Qualität und Auftrag
 
 ![Fertig: Bewertung, Einschätzung, Fertigungsdaten](img/assistant-entwurf.jpg)
 *Fertig: Bewertung, Einschätzung, Fertigungsdaten*
@@ -175,18 +175,34 @@ Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol 
 **1** Alle Phasen erledigt – darunter je eine Zeile, was herauskam · **2** Gesamtnote von 0 bis 100 und Stufe · **3** Die Teilnoten: verlegt, Regelprüfung, Entwurfsprüfung, Bestellampel/LCSC, EMV, Kompaktheit/Kosten, Strombelastbarkeit · **4** Einschätzung des Sprachmodells: Empfehlung, Risiken, nächster Schritt · **5** Ordner mit Gerber-ZIP, Projekt und Bericht
 
 - **Harte Sperren:** offene Verbindungen, Kurzschlüsse, Fehler der Regelprüfung, falsche Pinbelegung, Netzlistenfehler und alles, was die Fertigung ablehnt. Ist eine verletzt, ist der Entwurf nie „bestellfertig“.
-- **Bestellfertig** heißt: keine Sperre und mindestens 85 Punkte. Darunter heißt es „fast fertig“ oder „nicht fertig“, mit den wichtigsten Punkten zum Nachbessern.
+- **Layout-Qualität** (0–100) bewertet nur das Layout: verlegt, Regeln, EMV, Bestellbarkeit. Ob die Platine tut, was du beschrieben hast, zeigt daneben **Auftrag abgedeckt: x von y** mit der Liste, was umgesetzt ist und was nicht.
+- **Bestellfertig** heißt: keine Sperre, mindestens 85 Punkte und der Auftrag ist vollständig abgedeckt – sonst heißt es z. B. „Layout bestellfertig, Auftrag nur teilweise umgesetzt (fehlt: SD-Karte)“. Darunter heißt es „fast fertig“ oder „nicht fertig“, mit den wichtigsten Punkten zum Nachbessern.
 - **Verbessern:** Fehlt etwas, probiert der Assistent andere Abstände und Anordnungen und fragt bei Bedarf, ob 4 Lagen in Ordnung sind. Behalten wird die beste Runde.
 - Bei 4 Lagen liegt GND auf beiden Innenlagen, die Signale außen; Strompfade bleiben auf den dickeren Außenlagen.
 
 ![Das Ergebnis im Layout – jeder Schritt ist mit Strg+Z rückgängig zu machen](img/assistant-entwurf-board.jpg)
 *Das Ergebnis im Layout – jeder Schritt ist mit Strg+Z rückgängig zu machen*
 
+#### Was der Entwurf baut – und was er meldet
+
+- **Baut:** ESP32-S3 oder eine reine Versorgungsplatine ohne Controller (z. B. „5-V-Regler von 12 V“), Versorgung mit Verpolschutz, 3,3 V und 5 V, LEDs, Lastausgänge, DC-Motortreiber, CAN, RS-485, I²C-Stecker für Sensoren, Taster, Optokoppler-Eingänge, Signaleingang.
+- **Meldet statt still zu bauen:** SD-Karte, Ethernet, Solar, E-Paper, andere Mikrocontroller (STM32, ATmega/Arduino, RP2040 …), ein Raspberry Pi als Steuerung, Aufsteckplatinen (Shield, HAT), NE555 und Transistorstufen, LoRa, GPS, RFID/NFC, Audio, Netzspannung und andere Punkte, die der Baukasten nicht kann. Der Entwurf hält dann an: **Anforderung ändern …**, **Abbrechen** oder **Ohne das weiterbauen** – der Punkt steht danach als „nicht umgesetzt“ im Bericht.
+- Fehlen mehrere Punkte, lassen sie sich einzeln oder mit **Ohne alle … Punkte weiterbauen** auf einmal weglassen. Als nicht umgesetzt bleibt nur stehen, was so weggelassen wurde; wer den Wunsch per Änderung zurücknimmt („ohne Display“), bekommt wieder volle Abdeckung.
+- Ein Raspberry Pi oder Arduino als Verbraucher („5 V für den Raspberry Pi“) ist kein Hindernis – gemeldet wird er nur, wenn er die Steuerung auf der Platine sein soll.
+- Sagt der Auftrag nicht, ob ein Mikrocontroller gebraucht wird, fragt der Assistent nach, statt still einen ESP32 einzusetzen.
+
+#### Rückfragen, Abbruch, neuer Auftrag
+
+- Beschreibt der Auftrag einen Spannungsregler ohne Ausgangsspannung, fragt der Entwurf danach (5 V, 3,3 V oder beides).
+- Stehen 5 V im Auftrag, ohne dass klar ist, wozu, fragt er, ob die Platine eine 5-V-Versorgung bereitstellen soll.
+- Bei „Lauflicht“ oder „Blinklicht“ ohne Zahl fragt er nach der Anzahl der LEDs.
+- Nach Abbruch oder Fehler startet **Auftrag erneut starten** denselben Auftrag noch einmal; **Neuer Auftrag** zeigt ihn zum Ändern wieder an.
+
 #### Im Ordner
 
 - `…_Fertigung.zip` – Gerber, Bohrdaten, IPC-356-Netzliste, Lagenaufbau (gbrjob), Stückliste und Bestückungsdatei im JLCPCB-Format
 - `….boardlab` – das Projekt zum Weiterbearbeiten
-- `Bericht.md` – Anforderungen, Architektur mit Begründung, GPIO-Belegung, Bewertung, Runden und Einschätzung
+- `Bericht.md` – Anforderungen, Auftragserfüllung, Architektur mit Begründung, GPIO-Belegung, Layout-Qualität, Runden und Einschätzung
 
 > ⚠️ **Achtung:** Bestellt wird nichts. Pinbelegung, Footprints und Werte vor der Fertigung gegen die Datenblätter prüfen. Der Entwurf nutzt nur die Bausteine aus BoardLab – Relais selbst, Netzspannung oder Funkzulassung gehören nicht dazu.
 
@@ -322,7 +338,22 @@ Siehe auch: [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Lokales
 1. **Öffnen…** wählen oder die Datei ins Fenster ziehen.
 2. Die Platine erscheint in 3D im Schritt „Ansicht". Hinweise aus dem Einlesen stehen unter „Prüfung".
 3. **Neu** beginnt einen leeren Entwurf mit Schaltplan und einer Platine von 80 × 60 mm.
-4. Gespeichert wird mit **Strg+S** oder „Projekt speichern" im Schaltplan und im Layout – als eine Datei `.boardlab` mit Schaltplan und Platine.
+4. Gespeichert wird mit **Strg+S**, **Speichern** oben in der Kopfzeile oder „Projekt speichern" im Schaltplan und im Layout – als eine Datei `.boardlab` mit Schaltplan und Platine.
+
+#### Speichern und Speichern unter
+
+- Ist das Projekt aus einer `.boardlab`-Datei geöffnet oder schon einmal gespeichert, schreibt **Strg+S** ohne Nachfrage in genau diese Datei. Der Tooltip von **Speichern** zeigt, wohin.
+- Eine eingelesene KiCad-, Altium- oder EasyEDA-Platine, ein neuer Entwurf und die Demo fragen beim ersten Speichern nach Ort und Namen.
+- **Speichern unter …** (**Strg+Umschalt+S**) fragt immer – für eine Kopie oder einen neuen Stand. Danach speichert Strg+S in die neue Datei.
+- Gespeichert wird sicher: erst vollständig daneben schreiben und auf den Datenträger zwingen, dann tauschen. Bricht Netz oder Strom mittendrin ab, bleibt die alte Datei heil; liegengebliebene Zwischendateien räumt das nächste Speichern weg.
+- Dauert das Schreiben (Netzlaufwerk), steht neben Speichern **Speichert …**; ein weiteres Strg+S wird vorgemerkt und danach nachgeholt. Hängt das Laufwerk, sichert **Speichern unter …** sofort an einen anderen Ort.
+- Ersetzt der Assistent das Projekt durch ein neues, gehört die bisherige Datei nicht mehr dazu – Strg+S fragt dann nach dem Ort. Strg+Z zurück zum alten Projekt stellt auch dessen Datei wieder her.
+
+#### Projekt auf dem Netzlaufwerk
+
+Neben einem geöffneten Projekt legt BoardLab eine kleine Sperrdatei `.~<Name>.boardlab.lock` an und löscht sie beim Schließen wieder. Öffnet jemand die Datei ein zweites Mal – auf einem anderen Rechner oder in einem zweiten BoardLab-Fenster –, erscheint unten ein Hinweis: seit wann, auf welchem Rechner und von wem sie schon geöffnet ist. Wer zuletzt speichert, überschreibt den Stand des anderen. Darum fragt Strg+S dort einmal nach; **Speichern unter …** legt stattdessen eine eigene Datei an und schlägt dafür den bisherigen Namen mit „(Kopie)“ vor. Ist das gewählte Ziel selbst anderswo geöffnet, fragt BoardLab vor dem Überschreiben. Eine fremde Sperre löscht BoardLab nie.
+
+> 💡 **Tipp:** Solange das Projekt offen ist, frischt BoardLab seine Sperre bei jedem Speichern und etwa stündlich auf. Bleibt eine Sperre liegen (z. B. nach einem Absturz), übernimmt BoardLab sie von selbst: auf demselben Rechner sofort, von einem anderen Rechner aus erst nach 24 Stunden ohne Lebenszeichen – bis dahin erscheint dort weiter der Hinweis. Ist der Ordner schreibgeschützt, entfällt die Sperre still – Öffnen und Speichern gehen trotzdem.
 
 #### Lesbare Formate
 
@@ -924,6 +955,15 @@ Siehe auch: [Leiterbahnen verlegen](#t-layout-route) · [Regeln und Netzklassen]
 2. **verlegen** neben einem Netz verlegt genau dieses – auf dem kürzesten freien Weg, bei Bedarf mit Vias.
 3. **Alle … Netze verlegen** geht vor wie von Hand: breite Netze zuerst, dann die Masse-Pads an die Fläche anbinden, dann die Signale, zuletzt die Reste der Masse. Bleibt etwas offen, rücken diese Netze nach vorn und es wird bis zu dreimal neu verlegt.
 4. Was danach offen bleibt, hat keinen freien Weg: von Hand verlegen, Bauteile umstellen oder den Autorouter nehmen.
+
+#### Fortschritt, Abbrechen, Stoppen und behalten
+
+**verlegen**, **Alle … Netze verlegen** und „Lagen übernehmen + neu verlegen“ rechnen im Hintergrund. Ein Fenster zeigt den Schritt, das Netz, den Durchgang und wie viele Verbindungen im bisher besten Durchgang offen blieben. Die Platine ist so lange gesperrt.
+
+- **Abbrechen** oder **Esc** beendet die Rechnung – die Platine bleibt unverändert.
+- **Stoppen und behalten** übernimmt den besten Zwischenstand. Der Knopf wird frei, sobald es einen gibt.
+- Während der Rechnung bleiben Rechner, Assistent, Hilfe und Befehlspalette bedienbar.
+- Wer das Layout verlässt, bricht die Rechnung ab – die Platine bleibt unverändert, eine Meldung weist darauf hin.
 
 #### Pads an die Fläche anbinden
 

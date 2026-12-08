@@ -12,6 +12,7 @@ import { autoRouteNet, dropUnusedBones, escapeInterleaved, fanoutPads, stitchIsl
 import { refillZones } from './pour'
 import { neckSegments } from '../drc'
 import { rulesOf } from '../rules'
+import { usualWidth } from './edit'
 
 export interface RouteAllOptions {
   /** Breite je Netz (mm) */
@@ -26,8 +27,24 @@ export interface RouteAllOptions {
   /** Reihenfolge zum Anfangen (Schritte wie in RouteAllResult.order) */
   order?: string[]
   onPass?: (pass: number, open: number) => void
+  /** Fortschritt vor jedem Schritt (Netz, Anbinden, Füllen) und am Ende mit done = total */
+  onProgress?: (p: RouteProgress) => void
+  /** zwischen den Schritten abgefragt: true = aufhören und das bis dahin Verlegte zurückgeben (stopped) */
+  shouldStop?: () => boolean
+  /** nach jedem Durchgang, der besser ist als die bisherigen: so sähe das Ergebnis bei einem Stopp jetzt aus */
+  onSnapshot?: (r: RouteAllResult) => void
 }
-export interface RouteAllResult { board: Board; open: number; passes: number; fanout: number; ms: number; /** Reihenfolge des besten Durchgangs: Netzname, '#fan' = Anbinden, 'NAME~' = schmaler Rest eines Leistungsnetzes */ order: string[] }
+export interface RouteAllResult { board: Board; open: number; passes: number; fanout: number; ms: number; /** Reihenfolge des besten Durchgangs: Netzname, '#fan' = Anbinden, 'NAME~' = schmaler Rest eines Leistungsnetzes */ order: string[]; /** vorzeitig gestoppt (shouldStop): Zwischenstand */ stopped?: boolean }
+/** Fortschritt beim Verlegen. done/total zählen Schritte über alle Durchgänge; total wächst, wenn ein Durchgang dazukommt. */
+export interface RouteProgress {
+  done: number; total: number
+  /** laufender Durchgang (ab 1) und geplante Durchgänge */
+  pass: number; passes: number
+  /** gerade bearbeitet: Netzname oder Arbeitsschritt */
+  step: string
+  /** offene Verbindungen im besten Durchgang bisher, -1 = noch keiner fertig */
+  open: number
+}
 
 export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
   const t0 = Date.now()
@@ -67,16 +84,30 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
   const esc = escapeInterleaved(board, nets.filter(n => !planes.has(n)), { width: o.width, via: o.via })
   const involved = new Set(esc.bones.flatMap(x => [x.net, x.around]))
   let bonesOn = false, bonesTry = false, bonesTried = false
+  // Fortschritt: Schritte je Durchgang = Leistungsnetze + Reihenfolge + Abschluss (Füllen, Inseln anbinden)
+  let done = 0, halted = false, bestOpen = -1
+  /** vor jedem Schritt: fragen, ob aufgehört werden soll, und den Fortschritt melden (left = Schritte bis Ende des Durchgangs) */
+  const step = (label: string, left: number) => {
+    if (halted || o.shouldStop?.()) { halted = true; return false }
+    o.onProgress?.({ done, total: done + left + (passes - pass - 1) * (power.length + order.length + 1), pass: pass + 1, passes, step: label, open: bestOpen })
+    done++
+    return true
+  }
   const run = (ord: string[]) => {
     const withBones = bonesOn
     let b = refillZones(withBones ? esc.board : board).board, fan = 0
-    for (const n of power) { const r = autoRouteNet(b, n, { w: o.width(n), via: o.via }); b = r.board }
+    const steps = power.length + ord.length + 1
+    let k = 0
+    for (const n of power) { if (!step(name(n), steps - k++)) break; const r = autoRouteNet(b, n, { w: o.width(n), via: o.via }); b = r.board }
     for (const s of ord) {
+      if (!step(s === '#fan' ? 'Pads an Flächen anbinden' : s.replace('~', ''), steps - k++)) break
       if (s === '#fan') { for (const p of new Set([...planes, ...promoted])) { const r = fanoutPads(b, p, { w: Math.min(o.width(p), 0.4), via: o.via }); b = r.board; fan += r.added } continue }
       const n = byName.get(s.replace('~', '')); if (n === undefined) continue
       // schmal nur als Notbehelf: wo die Sollbreite Platz hat, wird die schmal gefundene Bahn breit (full)
       for (const w of s.endsWith('~') ? narrow(0.25) : narrow(o.width(n))) { const r = autoRouteNet(b, n, { w, via: o.via, full: o.width(n) }); b = r.board; if (!r.open) break }
     }
+    // gestoppt: nur noch aufräumen und füllen, kein Nachbessern der Flächen mehr
+    const cut = halted || !step('Flächen füllen und anbinden', 1)
     if (withBones) b = dropUnusedBones(b, esc.bones)
     // Flächen neu füllen, bevor geprüft wird: erst danach zeigt sich, welche Pads die Bahnen von der Fläche abgeschnitten haben
     if (hasPours) b = refillZones(b).board
@@ -91,9 +122,11 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
       for (const p of still) b = routePlane(b, p)
       if (still.length) { b = refillZones(b).board; after = checkLayout(b).airwires }
     }
-    join([...planes].filter(p => after.some(a => a.net === p)))
     const more = (n: number) => after.filter(a => a.net === n).length - (count.get(n) ?? 0)
-    join(guard.filter(n => more(n) > 0))
+    if (!cut) {
+      join([...planes].filter(p => after.some(a => a.net === p)))
+      join(guard.filter(n => more(n) > 0))
+    }
     // Nachbessern gescheitert (kein Platz für ein Via in der Insel, kein Weg für eine Bahn – die neuen Bahnen schließen das
     // Pad ein): Dann werden die Pads dieses Netzes doch zuerst angebunden ('#fan'), im nächsten Durchgang, solange die Wege
     // am Pad noch frei sind. Bereits angebundene Pads bleiben dabei, wie sie sind; eine Fläche, die das Verlegen nicht
@@ -112,8 +145,14 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
   let best: ReturnType<typeof run> | null = null, bestOrder = order, pass = 0
   let passes = Math.max(1, o.passes ?? 3)
+  const result = (r: ReturnType<typeof run>, ord: string[], n: number, stopped: boolean): RouteAllResult =>
+    ({ board: r.b, open: r.left.length, passes: n, fanout: r.fan, ms: Date.now() - t0, order: ord, ...(stopped ? { stopped } : {}) })
   for (; pass < passes; pass++) {
+    // gestoppt zwischen zwei Durchgängen: der beste bisherige bleibt
+    if (best && o.shouldStop?.()) { halted = true; break }
     const r = run(order)
+    // gestoppt mitten im Durchgang: den Zwischenstand nur nehmen, wenn noch keiner fertig ist oder er weniger offen lässt
+    if (halted) { if (!best || r.left.length < best.left.length) { best = r; bestOrder = order } pass++; break }
     // ein Flächen-Netz muss erst angebunden werden: dafür gibt es noch einen Durchgang, auch wenn sonst Schluss wäre
     if (r.newly && pass + 1 >= passes) passes = pass + 2
     // Versuch mit Dog-Bones ausgewertet: behalten nur, wenn er der beste Durchgang ist
@@ -122,7 +161,10 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
     if (toBones) { bonesOn = bonesTry = bonesTried = true; passes++ }
     o.onPass?.(pass + 1, r.left.length)
     // bester Durchgang: am wenigsten offen, bei Gleichstand die wenigsten zu schmalen Stücke
-    if (!best || r.left.length < best.left.length || (r.left.length === best.left.length && r.thin < best.thin)) { best = r; bestOrder = order }
+    if (!best || r.left.length < best.left.length || (r.left.length === best.left.length && r.thin < best.thin)) {
+      best = r; bestOrder = order; bestOpen = r.left.length
+      if (o.onSnapshot && r.left.length && pass + 1 < passes) o.onSnapshot(result(r, order, pass + 1, true))
+    }
     if (!r.left.length) { pass++; break }
     // mit Dog-Bones zuerst dieselbe Reihenfolge noch einmal – sie ändern die Lage an der Buchse, nicht die übrigen Wege
     if (toBones) continue
@@ -135,5 +177,40 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
     if (promoted.size && !o2.includes('#fan')) o2.unshift('#fan')
     order = o2
   }
-  return { board: best!.b, open: best!.left.length, passes: pass, fanout: best!.fan, ms: Date.now() - t0, order: bestOrder }
+  o.onProgress?.({ done, total: done, pass: Math.min(pass, passes), passes, step: halted ? 'gestoppt' : 'fertig', open: best!.left.length })
+  return result(best!, bestOrder, pass, halted)
 }
+
+export interface RouteNetsOptions {
+  /** Breite je Netz; darf vom bisher Verlegten abhängen (übliche Breite schon verlegter Bahnen) */
+  width: (b: Board, net: number) => number
+  via: { d: number; drill: number }
+  /** Lagenwechsel über Vias erlaubt */
+  vias: boolean
+  /** Netze mit eigener Fläche: vor dem Verlegen die Pads anbinden */
+  planes: number[]
+  onProgress?: (p: RouteProgress) => void
+  shouldStop?: () => boolean
+  /** nach jedem Netz (außer dem letzten): Zwischenstand, der sich behalten lässt */
+  onSnapshot?: (r: RouteNetsResult) => void
+}
+export interface RouteNetsResult { board: Board; routed: number; vias: number; ms: number; stopped?: boolean }
+
+/** Einzelne Netze nacheinander fertig verlegen („Netz verlegen“ im Layout-Editor): Netz mit Fläche erst anbinden, dann den Rest. */
+export function routeNets(board: Board, nets: number[], o: RouteNetsOptions): RouteNetsResult {
+  let b = board, routed = 0, vias = 0, ms = 0, i = 0, stopped = false
+  const part = (): RouteNetsResult => ({ board: b, routed, vias, ms, ...(stopped ? { stopped } : {}) })
+  for (; i < nets.length; i++) {
+    if (o.shouldStop?.()) { stopped = true; break }
+    const n = nets[i]
+    o.onProgress?.({ done: i, total: nets.length, pass: 1, passes: 1, step: board.nets[n] ?? '', open: -1 })
+    if (o.planes.includes(n)) b = fanoutPads(b, n, { w: Math.min(o.width(b, n), 0.4), via: o.via }).board
+    const r = autoRouteNet(b, n, { w: o.width(b, n), via: o.via, vias: o.vias }); b = r.board; routed += r.routed; vias += r.vias; ms += r.ms
+    if (o.onSnapshot && i + 1 < nets.length) o.onSnapshot({ ...part(), stopped: true })
+  }
+  o.onProgress?.({ done: i, total: i, pass: 1, passes: 1, step: stopped ? 'gestoppt' : 'fertig', open: -1 })
+  return part()
+}
+
+/** Breite wie im Layout-Editor: fest eingestellt (fixed > 0), sonst die übliche Breite schon verlegter Bahnen des Netzes, sonst die Regelbreite je Netz */
+export const editorWidth = (fixed: number, ruleW: number[]) => (b: Board, n: number) => fixed || (b.tracks.some(t => t.net === n) ? usualWidth(b, n) : ruleW[n])

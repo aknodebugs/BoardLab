@@ -4,6 +4,7 @@
 // 1. prüft: volle Versionsnummer, Git-Stand sauber (außer CHANGELOG.md), Zweig main und nicht hinter origin/main,
 //    gh angemeldet, Abschnitt „## 0.2.0" in CHANGELOG.md, Tag frei
 // 2. setzt die Version in package.json und package-lock.json (beim Probelauf oder Fehler vor dem Commit wieder zurück)
+// 2b. Typprüfung und alle Tests (npm test); schlägt etwas fehl, wird nichts veröffentlicht (--ohne-tests überspringt das)
 // 3. baut den Installer (npm run dist) → release/BoardLab-Setup-0.2.0.exe
 // 4. schreibt die Prüfdatei release/boardlab-update.json (Version, Datei, Größe, SHA-512)
 // 5. Commit „BoardLab 0.2.0", Tag v0.2.0, push
@@ -81,6 +82,15 @@ if (!resume) {
   }
   setVersion(pkgFile, false); setVersion(lockFile, true)
   console.log('  package.json: ' + version)
+}
+
+// ---------- 2b. Typprüfung und alle Tests – veröffentlicht wird nur ein Stand, der sie besteht
+if (!resume && !args.includes('--ohne-tests')) {
+  step('Typprüfung und alle Tests (npm run typecheck, npm test)')
+  for (const cmd of ['npm run typecheck', 'npm test']) {
+    const r = spawnSync(cmd, { cwd: root, stdio: 'inherit', shell: true })
+    if (r.status !== 0) fail(`„${cmd}" ist fehlgeschlagen – erst beheben, dann erneut veröffentlichen.`)
+  }
 }
 
 // ---------- 3. Installer bauen

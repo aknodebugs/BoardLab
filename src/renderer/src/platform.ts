@@ -4,9 +4,18 @@ import type { Suggestion } from '../../core/design/suggest'
 import { docTracker } from '../../assistant/entwurf'
 /** Automatische Sicherung: der letzte ungespeicherte Stand eines Projekts */
 export interface Backup { name: string; time: number; text: string }
+/** Sperrdatei eines Projekts, das schon jemand anderes geöffnet hat (siehe src/main/lock.ts) */
+export interface ProjectLock { host: string; user: string; pid: number; since: number; opened?: number }
+/** Geöffnete Datei; path nur in der Desktop-Anwendung */
+export interface OpenedFile { name: string; path?: string; bytes: Uint8Array }
 interface Api {
   openBoard(): Promise<{ name: string; path: string; bytes: Uint8Array } | null>
   saveFile(name: string, content: string, isDataUrl?: boolean): Promise<boolean>
+  project?: {
+    attach(path: string | null): Promise<ProjectLock | null>
+    save(path: string, content: string): Promise<boolean>
+    saveAs(name: string, content: string): Promise<{ path: string; lock: ProjectLock | null } | null>
+  }
   initialBoard?(): Promise<{ name: string; path: string; bytes: Uint8Array } | null>
   openDatasheet?(code: string): Promise<string>
   libraryInfo?(): Promise<LibraryInfo>
@@ -95,6 +104,8 @@ export interface EntwurfProgress {
   rounds: { n: number; what: string; score: number; open: number; kept: boolean }[]
   assessment?: string; folder?: string; message?: string; seconds: number
   text?: string; suggest?: { list: Suggestion[]; picked: string[]; ideas: string[] }; revisable?: boolean; approved?: boolean
+  /** Auftragserfüllung: was vom Wunsch umgesetzt ist (die Punkte bewerten nur das Layout); dropped = bewusst weggelassene Punkte */
+  coverage?: { done: string[]; open: string[]; covered: number; total: number; complete: boolean; text: string }; dropped?: string[]
 }
 /** Auswahl beim Mitdenken: Ergänzungen mit Begründung und Mehrkosten (Antwort als JSON {pick, other}) */
 export interface EntwurfChoose { items: Suggestion[]; ideas: string[]; qty: number }
@@ -147,7 +158,7 @@ export interface LibraryInfo { dir: string; found: boolean; grund?: boolean }
 export const initialBoardFile = async () => (await api?.initialBoard?.()) ?? null
 const api = (window as unknown as { boardlab?: Api }).boardlab
 
-export async function openBoardFile(): Promise<{ name: string; bytes: Uint8Array } | null> {
+export async function openBoardFile(): Promise<OpenedFile | null> {
   if (api) return api.openBoard()
   return new Promise(resolve => {
     const inp = document.createElement('input')
@@ -164,6 +175,26 @@ export async function saveFile(name: string, content: string, isDataUrl = false)
   a.download = name; a.click()
   return true
 }
+
+// ---------- Projektdatei ----------
+/** Direkt speichern (ohne Dialog) gibt es nur in der Desktop-Anwendung – im Browser ist jedes Speichern ein Download. */
+export const canSaveInPlace = !!api?.project
+/** Das offene Projekt gehört zu dieser Datei (null: keine – Import, neu, Demo). Liefert eine fremde Sperre, falls vorhanden. */
+export async function attachProject(path: string | null): Promise<ProjectLock | null> {
+  try { return (await api?.project?.attach(path)) ?? null } catch { return null }
+}
+/** Speichert in die bekannte Projektdatei; Fehler (Netz weg, kein Recht) kommen als Ausnahme. */
+export async function saveProjectFile(path: string, content: string): Promise<boolean> {
+  if (!api?.project) throw new Error('Direktes Speichern gibt es nur in der Desktop-Anwendung.')
+  return api.project.save(path, content)
+}
+/** „Speichern unter …": Rückgabe null = abgebrochen; path null im Browser (Download, kein Pfad). */
+export async function saveProjectAs(name: string, content: string): Promise<{ path: string | null; lock: ProjectLock | null } | null> {
+  if (api?.project) return api.project.saveAs(name, content)
+  return await saveFile(name, content) ? { path: null, lock: null } : null
+}
+/** Fehlermeldung aus dem Hauptprozess ohne den technischen Vorspann von Electron */
+export const ipcMessage = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/, '')
 
 /** Datenblatt eines LCSC-Bauteils: wird einmal in den Bibliotheksordner geladen und dann lokal geöffnet. Rückgabe: Fehlertext oder leer. */
 export async function openDatasheet(code: string): Promise<string> {

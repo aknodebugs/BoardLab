@@ -16,7 +16,11 @@ const here = dirname(fileURLToPath(import.meta.url))
 // ---------- Demo-Platine ----------
 const demoText = demoKicadPcb()
 mkdirSync(resolve(here, '../resources'), { recursive: true })
-writeFileSync(resolve(here, '../resources/demo.kicad_pcb'), demoText)
+{ // nur schreiben, wenn sich die Demo wirklich geändert hat – sonst ändert jeder Testlauf die Zeilenenden der eingecheckten Datei
+  const file = resolve(here, '../resources/demo.kicad_pcb'), lf = (s: string) => s.replace(/\r\n/g, '\n')
+  let old = ''; try { old = readFileSync(file, 'utf8') } catch { /* fehlt noch */ }
+  if (lf(old) !== lf(demoText)) writeFileSync(file, demoText)
+}
 const demo = importKicadPcb(demoText, 'Demo')
 console.log(`Demo: ${demo.footprints.length} Footprints, ${demo.tracks.length} Segmente, ${demo.vias.length} Vias, ${demo.zones.length} Zonen, ${demo.nets.length} Netze`)
 ok(demo.outline.length === 1 && demo.outline[0].length > 20, 'Kontur mit runden Ecken geschlossen')

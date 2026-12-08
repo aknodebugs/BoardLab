@@ -156,11 +156,11 @@ const F_TIMEBASE = /referenz|reference|zeitbasis|quarz|crystal|xtal|tcxo|ocxo/
 /** … davon ein Schwinger als Bauteil (Quarz, Quarzoszillator, TCXO): wird er gemessen, dann seine Frequenz – nicht Referenz, Zeitbasis. */
 const F_OSC = /quarz|crystal|xtal|tcxo|ocxo/
 /** Funk (WLAN 2,4 GHz, 433/868 MHz), PWM, Prozessortakt („Takt", „CPU-Takt", „Taktfrequenz", „Dual-Core" – nicht „Kontakt", „Taktsignal"). */
-const F_RADIO = /wlan|wi-?fi|bluetooth|lora|zigbee|mobilfunk|nb-?iot|funk(?!tion)|sender|transmitter|(?:^|-)(?:ble|ism|lte|gsm|band)(?:-|$)/
+const F_RADIO = /w-?lan|wi-?fi|bluetooth|lora|zigbee|mobilfunk|nb-?iot|funk(?!tion)|sender|transmitter|(?:^|-)(?:ble|ism|lte|gsm|band)(?:-|$)/
 const F_PWM = /pwm|dimm/
 const F_CLOCK = /cpu|prozessor|getaktet|taktet|(?:^|-)mcu(?:-|$)|(?:core|kern)(?:e|en)?(?:-|$)|(?:^|-)[a-z]*?(?<!kon)takt(?:e|es|en|frequenz\w*|rate\w*|ung)?(?:-|$)/
 /** Funkmodul samt Antenne oder Empfänger („WLAN-Antenne", „GPS-Empfänger") – keine HF-Messaufgabe. */
-const F_MODULE = /wlan|wi-?fi|bluetooth|lora|zigbee|mobilfunk|nb-?iot|gps|gnss|(?:^|-)(?:ble|lte|gsm|nfc)(?:-|$)/
+const F_MODULE = /w-?lan|wi-?fi|bluetooth|lora|zigbee|mobilfunk|nb-?iot|gps|gnss|(?:^|-)(?:ble|lte|gsm|nfc)(?:-|$)/
 type FClass = 'measure' | 'other' | undefined
 /** Was ein Wort über eine Frequenz daneben sagt: Messaufgabe, etwas anderes (Funk, PWM, Takt, Zeitbasis) oder nichts. */
 function fclass(w: string): FClass {
@@ -188,9 +188,9 @@ const F_OBJ_PREP = /^(?:für|von|vom|des|der|zum|zur|im|am|auf|for|of)$/
 const F_OBJ_STOP = /^(?:mit|ohne|per|via|über|durch|samt|plus|inkl\w*|with|without|over|using)$/
 /** Funkmodul als Ausstattung und der bloße Name eines Funkstandards – nie Messgegenstand („Funkmodul", „WLAN-Antenne",
  *  „LoRa-Transceiver", „Frequenzzähler für LoRa"). */
-const F_OWN_RADIO = /modul|module|chip|transceiver|antenn|^(?:wlan|wi-?fi|bluetooth|ble|lora|lorawan|zigbee|lte|gsm|nb-?iot|mobilfunk)$/
+const F_OWN_RADIO = /modul|module|chip|transceiver|antenn|^(?:w-?lan|wi-?fi|bluetooth|ble|lora|lorawan|zigbee|lte|gsm|nb-?iot|mobilfunk)$/
 /** Funkstandard im Kompositum („WLAN-Clients", „Bluetooth-Geräte", „BLE-Beacons", „LoRa-Sender"). */
-const F_STANDARD = /wlan|wi-?fi|bluetooth|lora|zigbee|mobilfunk|nb-?iot|(?:^|-)(?:ble|lte|gsm)(?:-|$)/
+const F_STANDARD = /w-?lan|wi-?fi|bluetooth|lora|zigbee|mobilfunk|nb-?iot|(?:^|-)(?:ble|lte|gsm)(?:-|$)/
 /** Funk als Verbindung oder Funkgerät im Einsatz („Funk-Gateway", „Funknetz", „Funksteckdose", „Funksensor", „Funkuhr"): Weg der Daten. */
 const F_LINK = /gateway|netz|übertrag|empfänger|steckdose|sensor|thermometer|fernbedien|kontakt|taster|schalter|klingel|melder|modem|router|repeater|bridge|brücke|verbindung|anbindung|strecke|link|schnittstelle|daten|telegramm|protokoll|wetterstation|uhr(?:en)?$/
 /**
@@ -328,7 +328,7 @@ const F_NUM = /(\d+(?:[.,]\d+)?)\s*-?\s*(ghz|mhz|khz|hz)\b/g
 const F_ITEM = /;|(?<!\d),|,(?!\d)/g
 /** Typische Funkbänder in MHz je Funkstandard – WLAN 2,4/5/6 GHz, Bluetooth 2,4 GHz, LoRa 433/868/915 MHz, Mobilfunk … */
 const F_STD_BANDS: [RegExp, [number, number][]][] = [
-  [/wlan|wi-?fi/, [[2400, 2500], [4900, 7200]]],
+  [/w-?lan|wi-?fi/, [[2400, 2500], [4900, 7200]]],
   [/bluetooth|(?:^|-)ble(?:-|$)/, [[2400, 2500]]],
   [/zigbee/, [[868, 870], [902, 928], [2400, 2500]]],
   [/lora/, [[430, 440], [862, 876], [902, 928], [2400, 2500]]],
@@ -445,13 +445,13 @@ function neutral(t: string, mode: 'measure' | 'generate' | 'rf'): string {
 }
 
 // Bedienung aus der Ferne: Gerät oder Weg (App, Handy, PC, WLAN, Netzwerk …), davor Präposition, Artikel und ein Beiwort
-const UI_MEDIUM = '(?:app|web\\w*|handy|smartphone|browser|pc|rechner|computer|laptop|tablet|telefon|wlan|wi-?fi|netzwerk|lan|internet|fernzugriff|bluetooth|cloud|server|mqtt|home ?assistant|alexa|sprach\\w*)s?\\b'
+const UI_MEDIUM = '(?:app|web\\w*|handy|smartphone|browser|pc|rechner|computer|laptop|tablet|telefon|w-?lan|wi-?fi|netzwerk|lan|internet|fernzugriff|bluetooth|cloud|server|mqtt|home ?assistant|alexa|sprach\\w*)s?\\b'
 // ein Füllwort, aber keine Aufzählung („mit WLAN und Bedienelementen" bleibt Bedienung vor Ort)
 const UI_W = '(?:(?!und\\b|oder\\b|sowie\\b|and\\b|or\\b)\\w+\\s+)'
 const UI_VIA = `(?:per|über|via|mit|vom|von|durch|aus)\\s+(?:(?:der|dem|den|das|die|ein\\w*|unser\\w*|mein\\w*|ihr\\w*|sein\\w*)\\s+)?${UI_W}?`
 const UI_REMOTE = new RegExp([
   '\\b(?:boot(?:loader)?|reset|rst|en|flash)[- ]?(?:tast|knopf|knöpf|button)\\w*', 'fernbedien\\w*', 'knopfzell\\w*',
-  '(?:app|web|handy|smartphone|browser|wlan|wi-?fi|remote|online|pc|tablet)[- ]?bedien\\w*',
+  '(?:app|web|handy|smartphone|browser|w-?lan|wi-?fi|remote|online|pc|tablet)[- ]?bedien\\w*',
   `bedien\\w*\\s+${UI_W}?${UI_VIA}${UI_MEDIUM}`, `${UI_VIA}${UI_MEDIUM}\\s+${UI_W}{0,2}bedien\\w*`
 ].join('|'), 'g')
 

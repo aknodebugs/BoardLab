@@ -9,7 +9,9 @@ import { Viewer, type StepMeshData } from './three/viewer'
 import { defaultTransform, deleteModel, libModelKey, libraryPlacements, loadLibrary, saveModel, type LibraryModel, type ModelTransform } from './modelLibrary'
 import { MASKS, type BoardStyle, type MaskColor } from './three/paint'
 import { turboCss } from './three/colormap'
-import { backupClear, backupRead, backupWrite, backupWriteStrict, chatApi, initialBoardFile, onLiveRequest, openBoardFile, saveFile, updateApi, type Backup } from './platform'
+import { attachProject, backupClear, backupRead, backupWrite, backupWriteStrict, chatApi, initialBoardFile, ipcMessage, onLiveRequest, openBoardFile, saveFile, saveProjectAs, saveProjectFile, updateApi, type Backup, type ProjectLock } from './platform'
+import { replacesProject } from '../../assistant/entwurf'
+import { version as APP_VERSION } from '../../../package.json'
 import { UpdateChip, UpdateDialog } from './updateDialog'
 import type { UpdateStatus } from '../../update/types'
 import { AssistantPanel, type AssistantHandle } from './assistantPanel'
@@ -56,6 +58,13 @@ const TAB_HELP: Record<Tab, string> = { view: 'view', schematic: 'sch-basics', l
 const NO_FINDINGS: import('@core/checks').Finding[] = []
 const DEMO_POWER: Record<string, number> = { Q1: 1.2, Q2: 1.2, R1: 0.9, U2: 0.7, U1: 0.15, U3: 0.1, D3: 0.3 }
 const fmt = (v: number, d = 1) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d })
+/** Hinweis zu einer fremden Sperre: wer die Datei seit wann offen hat */
+const lockText = (l: ProjectLock) => {
+  // opened: seit wann offen; since ist nur das letzte Lebenszeichen (ältere Sperren kennen nur since)
+  const t = new Date(l.opened ?? l.since), today = t.toDateString() === new Date().toDateString()
+  const when = today ? t.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr' : t.toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })
+  return `Diese Datei ist seit ${when} auf ${l.host}${l.user ? ` (${l.user})` : ''} geöffnet – wer zuletzt speichert, überschreibt den Stand des anderen.`
+}
 
 /** Unterscheiden sich zwei Stände nur in Netz-/Klassenfarben? Dann bleiben Rechenergebnisse gültig. */
 const viewOnly = (a: Board, b: Board) =>
@@ -107,6 +116,7 @@ export function App() {
   const [help, setHelp] = useState<string | null>(null)
   const [tour, setTour] = useState<string | null>(null)
   const [palette, setPalette] = useState(false)
+  const saveKey = useRef<(as: boolean) => void>(() => undefined)
   const ctx = useRef({ tab, board: false, lib: false, help: false })
   ctx.current = { tab, board: !!board, lib: libOpen, help: help !== null }
   useEffect(() => {
@@ -117,6 +127,15 @@ export function App() {
         setHelp(c.help ? null : contextTopic(c.tab, c.board, c.lib))
       } else if (e.key === 'Escape' && ctx.current.help) { e.preventDefault(); e.stopPropagation(); setHelp(null) }
       else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); e.stopPropagation(); setPalette(p => !p) }
+      // Strg+S speichert, Strg+Umschalt+S fragt immer nach dem Ort – überall, nicht nur in Schaltplan und Layout
+      // (hier abgefangen, damit die Editoren nicht zusätzlich speichern). In Eingabefeldern bleibt es wie dort: nichts.
+      else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+        const el = e.target as HTMLElement | null
+        if (el && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) return
+        e.preventDefault(); e.stopPropagation()
+        // gedrückt gehaltene Taste: nur der erste Anschlag speichert
+        if (!e.repeat) saveKey.current(e.shiftKey)
+      }
     }
     window.addEventListener('keydown', on, true)
     return () => window.removeEventListener('keydown', on, true)
@@ -200,6 +219,32 @@ export function App() {
   /** zählt jedes übernommene Projekt hoch: Editoren und Dialoge starten dann frisch, auch bei gleichem Platinennamen */
   const [proj, setProj] = useState(0)
   useEffect(() => { void backupRead().then(setBackup) }, [])
+  /** Datei des offenen Projekts (nur Desktop): dorthin schreibt Strg+S ohne Dialog. null: importiert, neu, Demo, Sicherung */
+  const [filePath, setFilePath] = useState<string | null>(null)
+  /** Fremde Sperre dieser Datei: jemand anderes hat sie offen. Strg+S fragt dann einmal nach. */
+  const [lock, setLock] = useState<ProjectLock | null>(null)
+  const [lockHidden, setLockHidden] = useState(false)
+  const lockConfirmed = useRef(false)
+  const attachSeq = useRef(0)
+  /** filePath ohne Verzögerung durch das Rendern – für Abläufe, die nach einem await oder mehrmals vor dem nächsten Rendern laufen */
+  const filePathRef = useRef<string | null>(null)
+  /** zählt jedes Mal hoch, wenn ein anderes Dokument offen ist (geöffnet, neu, vom Assistenten ersetzt, Rückgängig über so einen Wechsel) */
+  const docSeq = useRef(0)
+  /** Das offene Projekt gehört jetzt zu path (oder zu keiner Datei): der Hauptprozess sperrt sie bzw. gibt die alte Sperre frei */
+  const attach = useCallback((path: string | null) => {
+    const n = ++attachSeq.current
+    docSeq.current++
+    filePathRef.current = path
+    setFilePath(path); setLock(null); setLockHidden(false); lockConfirmed.current = false
+    void attachProject(path).then(l => { if (attachSeq.current === n) setLock(l) })
+  }, [])
+  /**
+   * Stellen in der Rückgängig-Liste, an denen der Assistent das Projekt durch ein anderes ersetzt hat: last ist der
+   * letzte Stand des alten, first der erste des neuen Dokuments. Dazu je Seite Datei und gespeicherter Stand – geht
+   * Strg+Z oder Strg+Y über so eine Stelle, wechselt der Dateibezug mit. Sonst schriebe Strg+S das alte Projekt in die
+   * Datei des neuen (oder umgekehrt).
+   */
+  const docEdges = useRef<{ last: Board; first: Board; fileA: string | null; cleanA: Board | null; fileB: string | null; cleanB: Board | null }[]>([])
   const adopt = useCallback((b: Board, presetPower?: Record<string, number>) => {
     {
       setClean(b); setProj(p => p + 1)
@@ -214,13 +259,17 @@ export function App() {
       const fw = readJson<{ src: string; on: boolean }>('boardlab:fw:' + b.name, { src: '', on: false })
       setFwSrc(fw.src); setFwOn(fw.on); setSerial([]); setFwError('')
       setCurResult(null); setCurNet(''); setEmc(null); setEmcNet(null); setCurTerms(readJson('boardlab:current:' + b.name, {}))
-      setPast([]); setFuture([]); setNetFocus('')
+      setPast([]); setFuture([]); setNetFocus(''); docEdges.current = []
       setBoard(b)
     }
   }, [])
-  const load = useCallback((name: string, bytes: Uint8Array, presetPower?: Record<string, number>) => {
-    try { adopt(importBoard(name, bytes), presetPower); setPreview(false); setBack(null); setLibOpen(false) } catch (e) { setError((e as Error).message) }
-  }, [adopt])
+  /** path: Datei aus dem Öffnen-Dialog bzw. Startdatei – nur eine .boardlab-Datei wird beim Speichern direkt überschrieben */
+  const load = useCallback((name: string, bytes: Uint8Array, presetPower?: Record<string, number>, path?: string) => {
+    try {
+      adopt(importBoard(name, bytes), presetPower); setPreview(false); setBack(null); setLibOpen(false)
+      attach(path && /\.boardlab$/i.test(path) ? path : null)
+    } catch (e) { setError((e as Error).message) }
+  }, [adopt, attach])
   const showLibPart = useCallback((lf: LibFootprint) => {
     if (!preview) {
       setBack(board); setBackClean(clean)
@@ -534,23 +583,92 @@ export function App() {
     if (!board || !past.length) return
     const to = past[past.length - 1]
     setFuture(f => [board, ...f]); setPast(past.slice(0, -1)); if (!viewOnly(board, to)) dropResults(); setBoard(to)
-  }, [board, past, dropResults])
+    // zurück in das Dokument vor dem Ersetzen: dessen Datei und gespeicherter Stand gelten wieder
+    const edge = docEdges.current.find(d => d.last === to && d.first === board)
+    if (edge) { edge.fileB = filePathRef.current; edge.cleanB = clean; attach(edge.fileA); setClean(edge.cleanA) }
+  }, [board, past, dropResults, clean, attach])
   const redo = useCallback(() => {
     if (!board || !future.length) return
     setPast(p => [...p, board]); setFuture(future.slice(1)); if (!viewOnly(board, future[0])) dropResults(); setBoard(future[0])
-  }, [board, future, dropResults])
-  const saveBoard = useCallback(async () => {
+    const edge = docEdges.current.find(d => d.last === board && d.first === future[0])
+    if (edge) { edge.fileA = filePathRef.current; edge.cleanA = clean; attach(edge.fileB); setClean(edge.cleanB) }
+  }, [board, future, dropResults, clean, attach])
+  /**
+   * Speichern: in die Datei des Projekts ohne Dialog; ohne Datei (Import, neu, Demo) oder mit as („Speichern unter …")
+   * mit Dialog. Eine Bibliotheks-Vorschau gehört nicht zur Datei des geparkten Projekts – sie fragt immer.
+   */
+  /**
+   * Laufende Speichervorgänge. direct: es wird gerade ohne Dialog in die Projektdatei geschrieben. dialog: ein
+   * Speichern-Dialog ist offen. again: während des direkten Schreibens kam ein weiterer Speicherwunsch – er wird
+   * danach mit dem dann aktuellen Stand nachgeholt. seq/cleanSeq: Reihenfolge, damit ein älterer, später fertiger
+   * Vorgang den Stand eines neueren nicht als „gespeichert" überschreibt.
+   */
+  const saveRun = useRef({ direct: false, dialog: false, again: false, seq: 0, cleanSeq: 0 })
+  /** sichtbar „Speichert …": das direkte Schreiben dauert (Netzlaufwerk) oder ein weiterer Wunsch ist vorgemerkt */
+  const [saveBusy, setSaveBusy] = useState(false)
+  const saveAgain = useRef<(saved: Board) => void>(() => undefined)
+  const saveBoard = useCallback(async (as?: boolean) => {
     if (!board) return
-    const ok = await saveFile(board.name.replace(/\.(boardlab|kicad_pcb|pcbdoc|epro2|epru|json|zip)$/i, '') + '.boardlab', saveProject(board))
-    if (!ok) return
-    setClean(board); setBackup(null)
-    // Lief das Speichern noch, als eine Bibliotheks-Vorschau aufging: das geparkte Projekt ist damit ebenfalls gespeichert
-    if (backRef.current === board) setBackClean(board)
-    // Ist noch ein anderer Stand ungespeichert (inzwischen weiter bearbeitet oder hinter der Vorschau geparkt), bleibt
-    // dessen Sicherung – sonst wäre sie bis zur nächsten Änderung weg
-    const other = dirtyBoard.current
-    if (other && other !== board) void backupWrite(other.name, saveProject(other)); else void backupClear()
-  }, [board])
+    const S = saveRun.current
+    const direct = !preview && as !== true && !!filePath
+    // Ein offener Dialog hängt am Fenster – weitere Wünsche (Tastenwiederholung, Befehlspalette) wären nur ein zweiter Dialog
+    if (S.dialog) return
+    // Schreibt gerade einer in die Projektdatei (langsames oder hängendes Netzlaufwerk): vormerken statt verwerfen.
+    // „Speichern unter …" wartet nicht darauf – es ist der Ausweg an einen anderen Ort.
+    if (direct && S.direct) { S.again = true; setSaveBusy(true); return }
+    if (direct && lock && !lockConfirmed.current) {
+      if (!window.confirm(lockText(lock) + '\n\nTrotzdem jetzt speichern?')) return
+      lockConfirmed.current = true
+    }
+    const text = saveProject(board, APP_VERSION)
+    const base = board.name.replace(/\.(boardlab|kicad_pcb|pcbdoc|epro2|epru|json|zip)$/i, '') + '.boardlab'
+    // Welches Dokument gespeichert wird: Nach dem Warten (Dialog, Netzlaufwerk) kann ein anderes offen sein
+    const doc = docSeq.current, n = ++S.seq
+    let busy = 0, saved = false
+    if (direct) { S.direct = true; busy = window.setTimeout(() => setSaveBusy(true), 400) } else S.dialog = true
+    try {
+      if (preview) saved = await saveFile(base, text)
+      else if (direct) saved = await saveProjectFile(filePath, text)
+      else {
+        // Hat jemand anderes die Datei offen, schlägt der Dialog eine Kopie daneben vor – nicht die gesperrte Datei selbst
+        const suggest = filePath && lock ? filePath.replace(/(\.boardlab)?$/i, ' (Kopie).boardlab') : filePath ?? base
+        const r = await saveProjectAs(suggest, text)
+        saved = !!r
+        if (r?.path) {
+          // neue Datei: ab jetzt speichert Strg+S dorthin (die Sperre hat der Hauptprozess schon gesetzt)
+          if (docSeq.current === doc) { attachSeq.current++; filePathRef.current = r.path; setFilePath(r.path); setLock(r.lock); setLockHidden(false); lockConfirmed.current = false }
+          else {
+            // Inzwischen ist ein anderes Projekt offen (z. B. vom Assistenten ersetzt): Die Datei hat den Stand des alten
+            // bekommen, gehört aber nicht zum neuen – sonst schriebe das nächste Strg+S das neue Projekt darüber.
+            // Der Hauptprozess hat die neue Datei schon gesperrt; er bekommt die Zuordnung des offenen Projekts zurück.
+            const a = ++attachSeq.current
+            void attachProject(filePathRef.current).then(l => { if (attachSeq.current === a) setLock(l) })
+          }
+        }
+      }
+    } catch (e) { setError('Speichern fehlgeschlagen: ' + ipcMessage(e) + (direct ? ' – „Speichern unter …" sichert an einen anderen Ort.' : '')) }
+    finally { if (direct) { S.direct = false; window.clearTimeout(busy); setSaveBusy(false) } else S.dialog = false }
+    const again = direct && S.again
+    if (direct) S.again = false
+    // Abgebrochen, fehlgeschlagen oder inzwischen ein anderes Dokument offen: dessen Zustand bleibt, wie er ist
+    if (!saved || docSeq.current !== doc) return
+    if (n > S.cleanSeq) {
+      S.cleanSeq = n
+      setClean(board); setBackup(null)
+      // Lief das Speichern noch, als eine Bibliotheks-Vorschau aufging: das geparkte Projekt ist damit ebenfalls gespeichert
+      if (backRef.current === board) setBackClean(board)
+      // Ist noch ein anderer Stand ungespeichert (inzwischen weiter bearbeitet oder hinter der Vorschau geparkt), bleibt
+      // dessen Sicherung – sonst wäre sie bis zur nächsten Änderung weg
+      const other = dirtyBoard.current
+      if (other && other !== board) void backupWrite(other.name, saveProject(other)); else void backupClear()
+    }
+    // vorgemerkter Wunsch: den inzwischen neueren Stand nachholen
+    if (again) saveAgain.current(board)
+  }, [board, preview, filePath, lock])
+  const saveNow = useCallback(() => void saveBoard(), [saveBoard])
+  const saveAsNow = useCallback(() => void saveBoard(true), [saveBoard])
+  saveKey.current = as => { if (board) void saveBoard(as) }
+  saveAgain.current = saved => { if (board && board !== saved && !preview) void saveBoard() }
   // Automatische Sicherung: wenige Sekunden nach der letzten Änderung, und noch einmal beim Schließen
   const dirty = !!board && !preview && board !== clean
   const dirtyBoard = useRef<Board | null>(null)
@@ -591,12 +709,12 @@ export function App() {
   }, [])
   const restoreBackup = () => {
     if (!backup) return
-    try { adopt(loadProject(backup.text)); setClean(null); setPreview(false); setBack(null); setLibOpen(false); setBackup(null) } catch (e) { setError('Die Sicherung ließ sich nicht lesen: ' + (e as Error).message) }
+    try { adopt(loadProject(backup.text)); setClean(null); setPreview(false); setBack(null); setLibOpen(false); setBackup(null); attach(null) } catch (e) { setError('Die Sicherung ließ sich nicht lesen: ' + (e as Error).message) }
   }
   /** Neuer Entwurf: leere Platine, Einstieg über den Schaltplan. */
   const [newDlg, setNewDlg] = useState(false)
   const newProject = () => setNewDlg(true)
-  const createProject = (b: Board) => { setNewDlg(false); adopt(b, {}); setPreview(false); setBack(null); setLibOpen(false); setTab('schematic') }
+  const createProject = (b: Board) => { setNewDlg(false); adopt(b, {}); setPreview(false); setBack(null); setLibOpen(false); setTab('schematic'); attach(null) }
 
   // Assistent: Claude arbeitet über die Live-Brücke am offenen Projekt. Jede Änderung ist ein Rückgängig-Schritt.
   const liveRef = useRef({ board, preview, version: 0 })
@@ -606,13 +724,20 @@ export function App() {
     const L = liveRef.current, cur = L.board && !L.preview ? L.board : null
     // Netzfarben sind reine Anzeige: Rechenergebnisse bleiben stehen (die Brücke liefert eine Kopie, daher über das Werkzeug)
     const look = !!cur && (tool === 'set_net_color' || tool === 'set_net_class') && colorsOnly(rulesOf(cur), rulesOf(next))
-    if (cur) { setPast(p => [...p.slice(-199), cur]); setFuture([]); if (!look) dropResults(); setBoard(next) }
-    else {
+    const other = !cur || replacesProject({ tool, fresh }) || tool === 'open_project'
+    // Dateibezug des bisherigen Projekts – Strg+Z über das Ersetzen hinweg stellt ihn wieder her (siehe docEdges)
+    const edge = (last: Board, cleanA: Board | null) => ({ last, first: next, fileA: filePathRef.current, cleanA, fileB: null, cleanB: null })
+    if (cur) {
+      setPast(p => [...p.slice(-199), cur]); setFuture([]); if (!look) dropResults(); setBoard(next)
+      if (other) docEdges.current = [...docEdges.current.slice(-19), edge(cur, clean)]
+    } else {
       // Während einer Bibliotheks-Vorschau: das geparkte Projekt bleibt mit Strg+Z erreichbar (wie sonst auch)
       const parked = L.preview ? back : null
-      adopt(next, {}); if (parked) setPast([parked]); setPreview(false); setBack(null)
+      adopt(next, {}); if (parked) { setPast([parked]); docEdges.current = [edge(parked, backClean)] } setPreview(false); setBack(null)
     }
     if (fresh || !cur) { setLibOpen(false); setTab('schematic') }
+    // Ein ganz anderes Projekt (neu, neu gebaut, andere Datei geöffnet) darf nicht über die Datei des bisherigen gespeichert werden
+    if (other) attach(null)
     liveRef.current = { board: next, preview: false, version: L.version + 1 }
     return liveRef.current.version
   }
@@ -639,9 +764,9 @@ export function App() {
     const f = e.dataTransfer.files[0]
     if (f) load(f.name, new Uint8Array(await f.arrayBuffer()))
   }
-  const open = async () => { const r = await openBoardFile(); if (r) load(r.name, r.bytes) }
+  const open = async () => { const r = await openBoardFile(); if (r) load(r.name, r.bytes, undefined, r.path) }
   const demo = () => load('Demo Motortreiber.kicad_pcb', new TextEncoder().encode(demoKicadPcb()), DEMO_POWER)
-  useEffect(() => { initialBoardFile().then(r => { if (r) load(r.name, r.bytes) }) }, [load])
+  useEffect(() => { initialBoardFile().then(r => { if (r) load(r.name, r.bytes, undefined, r.path) }) }, [load])
   useEffect(() => { if (modelStatus) console.info('[BoardLab] ' + modelStatus) }, [modelStatus])
   // Entwicklung: Datei direkt per URL laden (?file=/pfad im Dev-Server)
   useEffect(() => {
@@ -665,12 +790,15 @@ export function App() {
       <header>
         <div className="brand"><span className="logo" />BoardLab</div>
         <button onClick={open}>Öffnen…</button>
+        {board && !preview && <button onClick={saveNow} data-help="open" title={filePath ? `Speichert nach ${filePath} (Strg+S)` : 'Als BoardLab-Projekt speichern – fragt nach Ort und Namen (Strg+S)'}>Speichern</button>}
+        {board && !preview && saveBusy && <span className="savebusy" role="status" title={`Schreibt noch nach ${filePath ?? 'die Projektdatei'}. Ein weiteres Strg+S ist vorgemerkt und wird danach nachgeholt. Hängt das Netzlaufwerk, sichert „Speichern unter …" sofort an einen anderen Ort.`}>Speichert …</span>}
+        {board && !preview && <button onClick={() => void saveBoard(true)} data-help="open" title="Projekt unter neuem Namen oder an anderem Ort speichern (Strg+Umschalt+S)">Speichern unter …</button>}
         <button onClick={newProject} title="Neuen Entwurf mit Schaltplan und leerer Platine beginnen">Neu</button>
         <button className="ghost" onClick={demo}>Demo-Platine</button>
         <button className={libOpen ? 'on' : ''} onClick={() => setLibOpen(o => !o)} data-help="library">Bibliothek</button>
         <button className={calc ? 'on' : ''} data-help="calc" title="Rechner: Leiterbahnbreite, Via, Impedanz, Abstand, E-Reihen, Spannungsteiler" onClick={() => { setLibOpen(false); setCalcPreset(null); setCalc(c => c ? null : lastCalcTab()) }}>Rechner</button>
         {preview && <button className="ghost" onClick={goBack}>{back ? `← Zurück zu ${back.name}` : 'Vorschau schließen'}</button>}
-        {board && <div className="boardname" title={board.name}>{board.name}{dirty && <i className="dirty" title="Ungespeicherte Änderungen – Strg+S speichert. Bis dahin läuft eine Sicherung im Hintergrund mit." />}<small>{preview ? 'Vorschau aus der Bibliothek · ' : ''}{fmt(W)} × {fmt(H)} mm · {board.copperLayers.length} Lagen · {board.footprints.filter(f => f.ref).length} Bauteile</small></div>}
+        {board && <div className="boardname" title={board.name}>{board.name}{dirty && <i className="dirty" title="Ungespeicherte Änderungen – Strg+S speichert. Bis dahin läuft eine Sicherung im Hintergrund mit." />}<small>{preview ? 'Vorschau aus der Bibliothek · ' : ''}{!preview && lock ? <span title={lockText(lock)} style={{ color: 'var(--warn)', cursor: 'pointer' }} onClick={() => setLockHidden(false)}>auch auf {lock.host} geöffnet · </span> : null}{fmt(W)} × {fmt(H)} mm · {board.copperLayers.length} Lagen · {board.footprints.filter(f => f.ref).length} Bauteile</small></div>}
         <span className="grow" />
         <UpdateChip s={upd} onClick={() => setUpdOpen(true)} />
         <button className={help !== null ? 'helpbtn on' : 'helpbtn'} data-help="help" title="Hilfe zu dieser Stelle (F1)" onClick={() => setHelp(h => h !== null ? null : contextTopic(tab, !!board, libOpen))}>Hilfe</button>
@@ -772,11 +900,11 @@ export function App() {
         )}
       </main>
       </div>
-      {tab === 'layout' && board && <LayoutEditor key={board.name + '|' + proj} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveBoard}
+      {tab === 'layout' && board && <LayoutEditor key={board.name + '|' + proj} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
         placing={placing} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} goSchematic={() => setTab('schematic')}
-        netFocus={netFocus} onNetFocus={setNetFocus} goView={() => setTab('view')}
+        netFocus={netFocus} onNetFocus={setNetFocus} goView={() => setTab('view')} onNotice={setError}
         openCalc={(t, p) => { setLibOpen(false); setCalcPreset(p ?? null); setCalc(t) }} />}
-      {tab === 'schematic' && board && <SchematicEditor key={board.name + '|' + proj} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveBoard}
+      {tab === 'schematic' && board && <SchematicEditor key={board.name + '|' + proj} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
         placing={placingSym} onPlaced={() => setPlacingSym(null)} openLibrary={() => { setFpFor(null); setLibOpen(true) }} pickFootprint={ref => { setFpFor(ref); setLibOpen(true) }} goLayout={() => setTab('layout')} probe={probe} onProbe={setProbe} />}
       {libOpen && <LibraryBrowser onClose={() => { setLibOpen(false); setFpFor(null) }} onPreview={showLibPart} onPlace={board && !preview ? lf => { setPlacing(lf); setLibOpen(false); setTab('layout') } : undefined}
         onPlaceSymbol={board && !preview ? p => { setPlacingSym(p); setLibOpen(false); setTab('schematic') } : undefined}
@@ -791,7 +919,8 @@ export function App() {
         { id: 'open', label: 'Öffnen …', group: 'Datei', hint: 'KiCad Altium EasyEDA laden', run: () => void open() },
         { id: 'new', label: 'Neuer Entwurf', group: 'Datei', hint: 'neu leer projekt', run: newProject },
         { id: 'demo', label: 'Demo-Platine laden', group: 'Datei', hint: 'beispiel motortreiber', run: demo },
-        ...(board ? [{ id: 'save', label: 'Projekt speichern', group: 'Datei', keys: 'Strg+S', hint: 'sichern boardlab', run: () => void saveBoard() }] : []),
+        ...(board ? [{ id: 'save', label: 'Projekt speichern', group: 'Datei', keys: 'Strg+S', hint: 'sichern boardlab' + (filePath ? ' ' + filePath : ''), run: () => void saveBoard() },
+          { id: 'saveas', label: 'Projekt speichern unter …', group: 'Datei', keys: 'Strg+Umschalt+S', hint: 'sichern boardlab neue datei kopie', run: () => void saveBoard(true) }] : []),
         ...(past.length ? [{ id: 'undo', label: 'Rückgängig', group: 'Bearbeiten', keys: 'Strg+Z', hint: 'zurück undo', run: undo }] : []),
         ...(future.length ? [{ id: 'redo', label: 'Wiederherstellen', group: 'Bearbeiten', keys: 'Strg+Y', hint: 'redo vor', run: redo }] : []),
         { id: 'lib', label: 'Bibliothek', group: 'Werkzeug', hint: 'bauteile symbole footprints suchen', run: () => setLibOpen(true) },
@@ -800,6 +929,12 @@ export function App() {
         { id: 'rail', label: narrow ? 'Schrittleiste breit zeigen' : 'Schrittleiste schmal machen', group: 'Ansicht', hint: 'leiste platz', run: () => { setNarrow(!narrow); localStorage.setItem('boardlab:rail', narrow ? 'wide' : 'narrow') } },
         { id: 'help', label: 'Hilfe zu dieser Stelle', group: 'Hilfe', keys: 'F1', hint: 'anleitung', run: () => setHelp(contextTopic(tab, !!board, libOpen)) }
       ]} />}
+      {/* Fremde Sperre: gut sichtbar über allen Ansichten, blockiert aber nichts */}
+      {board && !preview && lock && !lockHidden && <div className="advice" role="alert" data-help="open" style={{ position: 'fixed', left: '50%', bottom: 18, transform: 'translateX(-50%)', zIndex: 40, width: 'min(680px, 80vw)', margin: 0, background: '#2a2312', borderColor: '#ffb54799', boxShadow: '0 12px 40px #000a' }}>
+        <b>Projekt ist schon anderswo geöffnet</b>
+        <div>{lockText(lock)}</div>
+        <div className="row" style={{ marginTop: 8 }}><button onClick={() => void saveBoard(true)} title="Eigenen Stand als neue Datei speichern (Strg+Umschalt+S)">Speichern unter …</button><button onClick={() => setLockHidden(true)}>Ausblenden</button></div>
+      </div>}
       {help !== null && <HelpView topic={help} onTopic={setHelp} onClose={() => setHelp(null)} startTour={id => { setHelp(null); setTour(id) }} />}
       {tour && tourById(tour) && <TourOverlay key={tour} tour={tourById(tour)!} onEnd={() => setTour(null)} />}
     </div>

@@ -3,7 +3,7 @@
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { KICAD_SYM_DIR, fpPath, mergeExtends, parseKicadFootprint, parseKicadSymbols, type LibSymbol } from '../src/core/library/kicadLib'
-import { applyAnswer, coerceRequirements, defaultRequirements, openQuestions, parseRequirements, REQUIREMENTS_SCHEMA, validateRequirements, type Requirements } from '../src/core/design/requirements'
+import { applyAnswer, coerceRequirements, coverage, coverageGaps, defaultRequirements, mergeMissing, openQuestions, parseRequirements, REQUIREMENTS_SCHEMA, validateRequirements, wantsSensor, type Requirements } from '../src/core/design/requirements'
 import { connectorBlock, decisionText, planDesign, SAFE_GPIO, type DesignPlan } from '../src/core/design/plan'
 import { buildFromPlan, planFootprints, planSymbols } from '../src/core/design/build'
 import { buildNetlist, emptySchematic } from '../src/core/schematic/schematic'
@@ -422,6 +422,194 @@ console.log('Vorverstärker: untere Grenzfrequenz')
   ok(!!inNote && Math.abs(+inNote[1] - f3) <= 0.05 * f3, `Grenzfrequenz im Text ${inNote?.[1]} Hz passt zum Modell aus den Bauteilen (${f3.toFixed(0)} Hz)`)
   ok(!/250 Hz/.test(pb.notes.join(' ') + p.decisions.map(d => d.risks.join(' ')).join(' ')), 'keine fest eingetragenen 250 Hz mehr')
   ok(/den Vorverstärker umgehen/.test(p.decisions.find(d => d.topic === 'Signaleingang')!.risks.join(' ')), 'Abhilfe für langsame Impulse nennt auch den Vorverstärker')
+}
+
+console.log('Ehrlichkeit: fehlt im Baukasten, Versorgungsplatine, Abdeckung')
+{
+  const miss = (t: string) => (parseRequirements(t).req.missing ?? []).map(m => m.split(':')[0])
+  const hit: [string, string][] = [
+    ['Datenlogger mit SD-Karte, ESP32', 'SD-Karte'], ['ESP32 mit microSD-Slot', 'SD-Karte'], ['Logger mit TF-Karte', 'SD-Karte'],
+    ['ESP32 mit Ethernet, 12 V', 'Ethernet/LAN'], ['Steuerung mit LAN-Anschluss (RJ45)', 'Ethernet/LAN'],
+    ['Sensor mit Solarzelle und Akku', 'Solar'], ['Anzeige mit E-Paper-Display', 'E-Paper'], ['Namensschild mit E-Ink', 'E-Paper'],
+    ['STM32-Entwicklungsboard, USB-C', 'Anderer Mikrocontroller'], ['Shield für den Arduino Nano mit 2 Relais', 'Aufsteckplatine (Shield, HAT)'], ['Steuerung mit Arduino Nano und 2 Relais', 'Anderer Mikrocontroller'], ['ATtiny85 Blinker', 'Anderer Mikrocontroller'], ['RP2040 mit USB', 'Anderer Mikrocontroller'],
+    ['Blinker mit NE555', 'Timer- und Logikschaltungen (NE555, Kippstufen, Logik-ICs)'], ['astabiler Multivibrator, 9 V', 'Timer- und Logikschaltungen (NE555, Kippstufen, Logik-ICs)'],
+    ['Wechselblinker mit zwei Transistoren', 'Transistorstufen'], ['ESP32 mit LoRa, USB-C', 'LoRa'], ['Tracker mit GPS und Akku', 'GPS'], ['Türöffner mit RFID-Leser und Relais', 'RFID/NFC']
+  ]
+  for (const [t, want] of hit) ok(miss(t).includes(want), `fehlt im Baukasten erkannt: „${t}" → ${want} (${miss(t).join(', ') || '–'})`)
+  ok(miss('Anzeige mit E-Paper-Display').join() === 'E-Paper', 'E-Paper-Display: ein Eintrag, nicht zusätzlich „Display"')
+  const clean = ['ESP32 Logger ohne SD-Karte, USB-C', 'ESP32 mit CAN, kein Display, 12 V', 'kein STM32, sondern ESP32 mit 2 LEDs', 'ESP32 mit WLAN und 2 Relais, 12 V', 'Ethernet brauche ich nicht, WLAN reicht, ESP32',
+    'ESP32 mit 555 mA Laststrom am Relais, 12 V', 'Relais über den ESP32 schalten, Planung für 2 Kanäle', 'ESP32 Steuerung mit CAN und 2 Relais, 24 V Versorgung', 'Wetterstation mit BME280 per I2C, WLAN, LiPo', 'ohne GPS und ohne LoRa, nur WLAN, ESP32']
+  for (const t of clean) ok(miss(t).length === 0, `nichts fehlt: „${t}" (${miss(t).join(', ') || '–'})`)
+  ok(planDesign(parseRequirements('ESP32 mit SD-Karte, USB-C').req).blocking.some(b => b.startsWith('SD-Karte')), 'SD-Karte hält den Plan an')
+
+  // Lauflicht ist keine Last; Licht, Lichtsteuerung und Beleuchtung bleiben Lasten
+  const feat = (t: string) => parseRequirements(t).req
+  ok(!feat('LED-Lauflicht mit 8 LEDs an USB-C').features.includes('load') && feat('LED-Lauflicht mit 8 LEDs an USB-C').counts.led === 8, 'Lauflicht: 8 LEDs, kein Lastausgang')
+  ok(!feat('Blinklicht mit 3 LEDs, USB').features.includes('load'), 'Blinklicht: kein Lastausgang')
+  for (const t of ['Licht schalten per WLAN, 12 V Netzteil', 'Lichtsteuerung mit ESP32, 24 V', 'Beleuchtung schalten, 12 V, ESP32', 'Front- und Rücklicht schalten, ESP32, 12 V'])
+    ok(feat(t).features.includes('load'), `Last erkannt: „${t}" (${feat(t).counts.load})`)
+  ok(feat('Lichtsteuerung für Frontlicht und Rücklicht, ESP32, 12 V').counts.load === 2, 'Lichtsteuerung zählt nicht als eigene Last neben Front- und Rücklicht')
+
+  // Spannungen: Reglerausgang ist eine Schiene, „von/aus/an … V" und „… V Eingang" der Eingang
+  const reg = parseRequirements('einfacher 5-V-Spannungsregler von 12 V')
+  ok(reg.req.power.source === 'dc' && reg.req.power.vMin < 12 && reg.req.power.vMax > 12 && reg.req.rails.join() === '5' && reg.req.mcu === 'none' && reg.known.includes('mcu'), `5-V-Regler von 12 V: Eingang ${reg.req.power.vMin}–${reg.req.power.vMax} V, Schiene ${reg.req.rails.join('/')}, mcu ${reg.req.mcu}`)
+  const rp = planDesign(reg.req)
+  ok(has(rp, 'buck5v') && has(rp, 'j_out') && !has(rp, 'esp32s3') && !has(rp, 'usbc') && !rp.blocking.length, `Versorgungsplatine: ${rp.blocks.map(b => b.block.id).join(', ')}`)
+  ok(openQuestions(reg.req, reg.known).length === 0, 'Versorgungsplatine: nichts nachzufragen')
+  const va = parseRequirements('ESP32-Platine, von 24 V auf 5 V für Servos')
+  ok(va.req.power.vMax > 24 && va.req.rails.includes(5) && va.req.mcu === 'esp32s3', `von 24 V auf 5 V: Eingang bis ${va.req.power.vMax} V, Schienen ${va.req.rails.join('/')}`)
+  ok(parseRequirements('ESP32 mit 2 LEDs, 12 V Eingang').req.power.vMax > 12 && parseRequirements('ESP32 mit 2 Relais an 12 V').req.power.source === 'dc', '„12 V Eingang" und „an 12 V" sind der Eingang')
+  ok(parseRequirements('Relais an 12 V, Netzteil 24 V, ESP32').req.power.vMax > 24, 'ein danebenstehendes „Netzteil 24 V" bleibt der Eingang')
+  ok(parseRequirements('Die Pumpe läuft auf 12 V, ESP32, Netzteil 24 V').req.power.vMax > 24 && !parseRequirements('Die Pumpe läuft auf 12 V, ESP32, Netzteil 24 V').req.missing, '„läuft auf 12 V" ist kein Reglerausgang')
+  const sd = parseRequirements('Step-down von 24 V auf 12 V')
+  ok(!!sd.req.missing?.some(m => m.startsWith('Ausgangsspannung 12 V')) && sd.req.power.vMax > 24, 'Regler auf 12 V: fehlt im Baukasten (nur 3,3 V und 5 V)')
+
+  // Mikrocontroller: ohne Stichwort wird gefragt, statt ihn still einzuplanen
+  const tl = parseRequirements('Temperaturlogger mit Akku')
+  ok(!tl.known.includes('mcu') && openQuestions(tl.req, tl.known).some(q => q.field === 'mcu'), 'kein Controller im Text: Frage nach dem Mikrocontroller')
+
+  // Schema und Zusammenführen von „fehlt"
+  const props = (REQUIREMENTS_SCHEMA as { properties: Record<string, unknown>; required: string[] })
+  ok('missing' in props.properties && props.required.includes('missing'), 'Modell-Schema hat missing')
+  const mm = mergeMissing(['SD-Karte: Parser-Satz'], ['sd-karte: nochmal', 'CAN: fehlt', 'Echtzeituhr: fehlt', 'Temperatursensor: fehlt', 'Ethernet: fehlt', 'A: 1', 'B: 2', 'C: 3', 'D: 4'])
+  ok(mm[0] === 'SD-Karte: Parser-Satz' && mm.filter(m => /^sd-karte/i.test(m)).length === 1 && !mm.some(m => /^CAN|^Temperatursensor/.test(m)) && mm.some(m => m.startsWith('Ethernet/LAN: PHY')) && mm.length === 5, `mergeMissing: ${mm.map(m => m.split(':')[0]).join(', ')}`)
+
+  // Abdeckung
+  const cr = parseRequirements('ESP32 mit CAN, 2 Relais und SD-Karte, 24 V')
+  const cp = planDesign(cr.req), cov = coverage(cr.req, cp.blocks.map(b => b.block.id))
+  ok(!cov.complete && cov.covered === 4 && cov.total === 5 && coverageGaps(cov) === 'SD-Karte' && /^Auftrag abgedeckt: 4 von 5 – nicht umgesetzt: SD-Karte/.test(cov.text), cov.text)
+  const full = parseRequirements('ESP32 mit CAN und 2 Relais, 24 V'), fc = coverage(full.req, planDesign(full.req).blocks.map(b => b.block.id))
+  ok(fc.complete && fc.covered === fc.total && fc.done.some(d => d === '2 Lastausgänge'), fc.text)
+  ok(!coverage(full.req, ['pwr_in', 'esp32s3', 'can', 'lowside']).complete && coverage(full.req, [], ['GPS: Ein Empfänger fehlt']).open.some(o => /^GPS .*weggelassen/.test(o)), 'zu wenige Bausteine im Plan und Weggelassenes zählen als nicht umgesetzt')
+  const ws = parseRequirements('Wetterstation mit BME280, WLAN, USB-C')
+  ok(wantsSensor(ws.req.summary) && !wantsSensor('ESP32 ohne Sensor, 2 LEDs') && coverage(ws.req, planDesign(ws.req).blocks.map(b => b.block.id)).open.some(o => /^Sensor/.test(o)), 'Sensor ohne I²C-Stecker: nicht umgesetzt')
+  const wi = { ...ws.req, features: [...ws.req.features, 'i2c' as const] }
+  ok(coverage(wi, planDesign(wi).blocks.map(b => b.block.id)).complete, 'Sensor mit I²C-Stecker: umgesetzt (Sensor extern)')
+}
+
+
+// ---------- Schlussreview: Regeln statt Einzelsätze (jeweils mit Gegenprobe) ----------
+{
+  const P = (t: string) => parseRequirements(t)
+  /** Auftrag lesen, Rückfragen mit ans beantworten (Feld → Antwort; ohne Antwort endet es dort), planen, Abdeckung */
+  const flow = (t: string, ans: Record<string, string> = {}) => {
+    let { req, known } = P(t)
+    const asked: string[] = []
+    for (let i = 0; i < 6; i++) {
+      const q = openQuestions(req, known)[0]
+      if (!q) break
+      asked.push(q.field)
+      if (ans[q.field] === undefined) break
+      req = applyAnswer(req, q.field, ans[q.field]); known = [...known, q.field]
+    }
+    const plan = planDesign(req), ids = plan.blocks.map(b => b.block.id)
+    return { req, known, asked, plan, ids, cov: coverage(req, ids) }
+  }
+  const lbl = (t: string) => (P(t).req.missing ?? []).map(m => m.split(':')[0]).join('|')
+
+  // 1 Ausgangsspannung hinter dem Reglerwort; Bereich als Eingang; ohne genannte Ausgangsspannung wird gefragt
+  for (const t of ['Spannungsregler 5 V 1 A', 'Linearregler 5 V aus 9 V Batterie', 'Step-Down-Regler 5V 3A von 12-24V', 'DC/DC-Wandler auf 5 V, Eingang 24 V', 'Schaltregler mit 5 V Ausgangsspannung, 12 V Netzteil', 'Festspannungsregler für 5 V an 12 V', 'Platine mit geregelten 5 V aus 12 V, Spannungsregler']) {
+    const r = P(t)
+    ok(r.req.rails.join() === '5' && r.req.mcu === 'none' && !(r.known.includes('power') && r.req.power.vMax <= 5.5), `Reglerwort vor der Spannung: 5 V sind der Ausgang – „${t}" (Schienen ${r.req.rails.join('/')}, Eingang ${r.known.includes('power') ? r.req.power.vMin + '–' + r.req.power.vMax : 'offen'})`)
+  }
+  const lr = flow('Linearregler 5 V aus 9 V Batterie')
+  ok(lr.req.power.vMax > 9 && lr.ids.includes('buck5v') && lr.ids.includes('j_out') && !lr.ids.some(i => /3v3/.test(i)), `Linearregler 5 V aus 9 V: ${lr.ids.join(', ')}`)
+  const sr = P('Step-Down-Regler 5V 3A von 12-24V').req.power
+  ok(sr.source === 'dc' && sr.vMin === 12 && sr.vMax === 24, `Bereich 12-24 V ist der Eingang (${sr.vMin}–${sr.vMax})`)
+  for (const [t, lo, hi] of [['ESP32 mit CAN, 12 V bis 24 V', 12, 24], ['ESP32 mit 2 Relais, Eingang 9–30 V', 9, 30], ['ESP32 mit 2 LEDs, 7...12V Netzteil', 7, 12]] as [string, number, number][]) {
+    const pw = P(t).req.power
+    ok(pw.vMin === lo && pw.vMax === hi, `Bereich als Eingang: „${t}" (${pw.vMin}–${pw.vMax})`)
+  }
+  // Gegenproben: kein Bereich, kein Reglerausgang
+  ok(P('ESP32 mit 2 Relais - 12 V').req.power.vMin < 12 && P('Labornetzteil 0-24 V mit ESP32').req.power.vMin > 20 && P('ESP32-12V Platine mit 2 LEDs').req.power.vMin < 12, 'Gegenprobe: „2 Relais - 12 V", „0-24 V", „ESP32-12V" sind kein Bereich')
+  const d12 = P('ESP32 mit Drehzahlregler 12 V für einen Motor')
+  ok(!d12.req.missing && !d12.req.rails.includes(5), 'Gegenprobe: „Drehzahlregler 12 V" ist kein Spannungsregler-Ausgang')
+  ok(P('Spannungsregler mit 12 V Netzteil').req.power.vMax > 12 && !P('Spannungsregler mit 12 V Netzteil').req.missing, 'Gegenprobe: „Regler mit 12 V Netzteil" – die 12 V sind der Eingang')
+  ok(/^Ausgangsspannung 12 V/.test(lbl('Spannungsregler 12 V aus 24 V')), 'Regler 12 V: Ausgang, den der Baukasten nicht hat – hält an')
+  for (const t of ['Spannungsregler von 12 V', 'Step-down-Modul, 24 V Netzteil', 'Spannungsregler mit 12 V Netzteil']) {
+    const f = flow(t)
+    ok(f.asked.join() === 'vout', `Regler ohne Ausgangsspannung: nachgefragt statt still 3,3 V – „${t}" (${f.asked.join()})`)
+  }
+  const v5 = flow('Spannungsregler von 12 V', { vout: '5 V' }), v33 = flow('Spannungsregler von 12 V', { vout: '3,3 V' }), v9 = flow('Spannungsregler von 12 V', { vout: '9 V' })
+  ok(v5.req.rails.join() === '5' && v5.ids.includes('buck5v') && !v5.ids.some(i => /3v3/.test(i)) && v33.req.rails.join() === '3.3' && !v33.ids.includes('buck5v'), `Antwort auf die Ausgangsspannung gilt: 5 V → ${v5.ids.join(' ')}; 3,3 V → ${v33.ids.join(' ')}`)
+  ok(!!v9.req.missing?.some(m => m.startsWith('Ausgangsspannung 9 V')) && v9.plan.blocking.length > 0, 'Antwort „9 V": fehlt im Baukasten, Plan hält an')
+  ok(flow('5-V-Spannungsregler von 12 V').asked.length === 0 && flow('ESP32 mit Spannungsregler, 12 V Netzteil').asked.length === 0, 'Gegenprobe: genannte Ausgangsspannung oder Mikrocontroller – keine Frage nach der Ausgangsspannung')
+
+  // 2 W-LAN ist WLAN, kein Ethernet
+  for (const t of ['ESP32 mit W-LAN und 2 Relais, 24 V', 'Steuerung mit Wireless LAN, USB-C', 'ESP32 mit Wireless-LAN und 2 LEDs']) {
+    const r = P(t)
+    ok(!r.req.missing && r.req.features.includes('wifi') && r.req.mcu === 'esp32s3', `W-LAN: WLAN, kein Ethernet – „${t}" (${lbl(t) || 'nichts fehlt'}; ${r.req.features.join(',')})`)
+  }
+  ok(P('Sensorknoten mit W-LAN').known.includes('mcu'), 'W-LAN allein nennt schon den Mikrocontroller')
+  ok(lbl('ESP32 mit LAN und W-LAN') === 'Ethernet/LAN' && lbl('ESP32 mit LAN-Buchse, 12 V') === 'Ethernet/LAN', 'Gegenprobe: echtes LAN neben W-LAN hält weiter an')
+  const nw = P('ESP32 mit 2 LEDs, ohne W-LAN, USB-C')
+  ok(!nw.req.features.includes('wifi') && nw.known.includes('not:wifi') && !nw.req.missing, '„ohne W-LAN": kein WLAN, kein Ethernet, als ausgeschlossen vermerkt')
+
+  // 4 Sensor-Wunsch: Art des Sensors entscheidet, welcher Anschluss ihn erfüllt
+  ok(flow('ESP32 mit 4 Eingängen für Näherungssensoren 24 V').cov.complete && flow('ESP32 Drehzahlmesser mit Hallsensor am Signaleingang, USB-C').cov.complete && flow('ESP32 mit 2 Optokoppler-Eingängen für Sensoren, 24 V').cov.complete, 'schaltende Sensoren an Optokoppler- oder Signaleingang: umgesetzt')
+  const ns = flow('ESP32 mit 4 Eingängen für Näherungssensoren 24 V').cov
+  ok(ns.done.some(d => /^Sensor an den Optokoppler-Eingängen/.test(d)), `Text nennt den passenden Eingang: ${ns.done.filter(d => /^Sensor/.test(d)).join()}`)
+  const tsn = flow('ESP32 mit Temperatursensor und 4 Optokoppler-Eingängen für Endschalter, 24 V').cov
+  ok(!tsn.complete && tsn.open.some(o => /^Sensor .*I²C/.test(o)), 'Gegenprobe: Temperatursensor ist mit Optokoppler-Eingängen nicht umgesetzt')
+  const hs = flow('ESP32 mit Hallsensor, USB-C').cov
+  ok(!hs.complete && hs.open.some(o => /^Sensor \(kein Eingang eingeplant/.test(o)) && !hs.open.some(o => /nur/.test(o)), `Gegenprobe: schaltender Sensor ohne Eingang bleibt offen, ohne „nur I²C" (${hs.open.join()})`)
+  ok(flow('ESP32 mit Temperatursensor über I2C, USB-C').cov.complete && !flow('ESP32 mit 2 LEDs, ohne Sensor, USB-C').cov.open.length, 'I²C-Sensor umgesetzt; „ohne Sensor" ist kein Wunsch')
+
+  // 5 Regler- und Eingangsangaben sind nie die Motorspannung
+  const m1 = P('Motorsteuerung mit 5-V-Regler von 12 V, 2 Motoren')
+  ok(m1.req.motorVoltage === undefined && m1.req.rails.includes(5) && m1.req.power.vMax > 12, `„5-V-Regler von 12 V" neben Motoren: Schiene 5 V, Eingang 12 V, Motorspannung offen (${m1.req.motorVoltage})`)
+  const m2 = P('Motortreiber für 2 Motoren, von 12 V auf 5 V')
+  ok(m2.req.motorVoltage === undefined && m2.req.rails.includes(5) && m2.req.power.vMax > 12, '„von 12 V auf 5 V" neben Motoren: keine Motorspannung')
+  const m3 = P('Motorsteuerung an 12 V mit zwei 6-V-Motoren')
+  ok(m3.req.motorVoltage === 6 && m3.req.power.vMax > 12, `„an 12 V" ist der Eingang, „6-V-Motoren" die Motorspannung (${m3.req.motorVoltage} V, Eingang bis ${m3.req.power.vMax})`)
+  // Gegenproben: echte Motorspannungen bleiben
+  ok(P('ESP32 mit 2 DC-Motoren 6 V, USB-C').req.motorVoltage === 6 && P('ESP32, 2 Motoren an 6 V, Netzteil 12 V').req.motorVoltage === 6 && P('ESP32 mit 2 Motoren mit je 9 V, Netzteil 24 V').req.motorVoltage === 9, 'Gegenprobe: „Motoren 6 V", „Motoren an 6 V", „Motoren mit je 9 V" bleiben Motorspannung')
+
+  // 6 „Regler auf 5 V" neben anderen Funktionen; lose 5 V werden nachgefragt
+  for (const t of ['ESP32 mit 2 Relais, 24 V, Regler auf 5 V', 'ESP32 mit CAN, Netzteil 24 V, heruntergeregelt auf 5 V', 'ESP32 mit 2 Relais, 24 V Netzteil, dazu geregelte 5 V'])
+    ok(P(t).req.rails.includes(5) && P(t).req.power.vMax > 24, `5-V-Wunsch neben anderen Funktionen bleibt: „${t}" (${P(t).req.rails.join('/')})`)
+  const l5 = flow('ESP32 mit CAN, Netzteil 24 V, dazu 5 V', { rail5: 'Ja, 5 V bereitstellen' }), l5n = flow('ESP32 mit CAN, Netzteil 24 V, dazu 5 V', { rail5: 'Nein, nicht nötig' })
+  ok(l5.asked.join() === 'rail5' && l5.req.rails.includes(5) && l5.ids.includes('buck5v') && !l5n.req.rails.includes(5), `lose 5 V: nachgefragt; „Ja" baut den 5-V-Regler, „Nein" nicht (${l5.asked.join()})`)
+  for (const t of ['ESP32 mit 2 Relais (5 V Spule), 24 V Netzteil', 'ESP32 mit 2 LEDs, Netzteil 5 V', 'ESP32 mit 2 LEDs, USB 5 V', 'ESP32 mit Drehzahlregler auf Motorwelle, 24 V', 'ESP32 mit Lüfter 5 V, Netzteil 12 V'])
+    ok(!openQuestions(P(t).req, P(t).known).some(q => q.field === 'rail5') && !P(t).req.rails.includes(5), `Gegenprobe: keine 5-V-Schiene und keine Frage – „${t}"`)
+
+  // 7 Lauflicht/Blinklicht ohne „LED": LED-Wunsch, Anzahl wird nachgefragt
+  const ll = flow('ESP32 mit Lauflicht und 2 Relais 12 V', { 'counts.led': '6' })
+  ok(ll.asked.join() === 'counts.led' && ll.req.counts.led === 6 && ll.req.counts.load === 2 && ll.ids.filter(i => i === 'led').length === 6 && ll.cov.done.some(d => d === '6 Status-LEDs'), `Lauflicht: LEDs, Anzahl nachgefragt (${ll.asked.join()}; ${ll.cov.text})`)
+  const bl = P('ESP32 mit Blinklicht, Netzteil 12 V')
+  ok(bl.req.features.join() === 'led' && openQuestions(bl.req, bl.known).some(q => q.field === 'counts.led'), 'Blinklicht allein: LED-Wunsch, keine Last, Anzahl offen')
+  const l8 = P('ESP32 Lauflicht mit 8 LEDs, 12 V')
+  ok(l8.req.counts.led === 8 && l8.req.features.join() === 'led' && !openQuestions(l8.req, l8.known).length, 'Gegenprobe: „Lauflicht mit 8 LEDs" – Anzahl steht da, keine Frage')
+  ok(!P('ESP32 mit 2 Relais, ohne Lauflicht, 12 V').req.features.includes('led') && P('ESP32 mit Rücklicht, 12 V').req.features.join() === 'load', 'Gegenprobe: „ohne Lauflicht" ist kein Wunsch; „Rücklicht" bleibt eine Last')
+
+  // 8 Versorgungsplatine: Schutz und Betriebs-LED brauchen keinen Controller; +5 V kommen immer an einen Anschluss
+  const fs = flow('5-V-Spannungsregler von 12 V mit Sicherung')
+  ok(fs.asked.length === 0 && fs.req.mcu === 'none' && fs.req.rails.join() === '5' && fs.ids.join() === 'pwr_in,protect,revpol_z,buck5v,j_out', `Regler mit Sicherung: reine Versorgungsplatine ohne 3,3 V (${fs.ids.join(', ')})`)
+  const fl = flow('5-V-Regler von 12 V mit einer Status-LED', { mcu: 'Nein, ohne Mikrocontroller' })
+  ok(fl.asked.join() === 'mcu' && fl.req.rails.join() === '5' && !fl.ids.some(i => /3v3/.test(i)) && fl.ids.includes('j_ctrl1') && fl.ids.includes('j_out') && fl.cov.complete, `Regler mit Status-LED, Antwort „ohne Mikrocontroller": keine 3,3 V, +5 V an der Klemme (${fl.ids.join(', ')})`)
+  const fe = flow('5-V-Regler von 12 V mit einer Status-LED, ohne Mikrocontroller')
+  ok(fe.req.rails.join() === '5' && fe.ids.includes('j_out') && /5V/.test(fe.plan.blocks.find(b => b.block.id === 'j_out')!.block.descr) && !/3V3/.test(fe.plan.blocks.find(b => b.block.id === 'j_out')!.block.descr), 'ausdrücklich ohne Mikrocontroller: die +5 V liegen auf j_out')
+  const ft = flow('5-V-Regler von 12 V mit Taster', { mcu: 'Ja, ESP32-S3' })
+  ok(ft.asked.join() === 'mcu' && ft.req.mcu === 'esp32s3' && ft.req.rails.includes(3.3) && ft.ids.includes('esp32s3'), 'Gegenprobe: Taster braucht Steuerung – es wird gefragt, „Ja" baut den ESP32 mit 3,3 V')
+  ok(!coverage(fe.req, fe.ids.filter(i => i !== 'j_out')).complete && coverage(fe.req, fe.ids.filter(i => i !== 'j_out')).open.some(o => /^5-V-Versorgung .*kein Anschluss/.test(o)), 'Abdeckung: 5-V-Regler ohne Anschluss nach außen zählt ohne Mikrocontroller nicht')
+  const led12 = flow('2 Status-LEDs ohne Mikrocontroller, 12 V Netzteil')
+  ok(led12.req.rails.includes(3.3) && !led12.ids.includes('j_out'), 'Gegenprobe: kein Regler-Auftrag – Vorgabe 3,3 V bleibt, keine Ausgangsklemme')
+
+  // 10 Modell-Eintrag gegen den Auftrag: Verneintes und bewusst Ausgenommenes kommt nicht zurück
+  ok(mergeMissing(undefined, ['Display: kein Display im Baukasten'], 'ESP32 mit Relais, ohne Display').length === 0 && mergeMissing(undefined, ['OLED-Display: nicht im Baukasten'], 'ESP32 mit OLED über I2C').length === 0, 'Modell meldet Display trotz „ohne Display" bzw. I²C-OLED: verworfen')
+  ok(mergeMissing(undefined, ['Kamera: fehlt', 'Echtzeituhr: fehlt'], 'ESP32 mit 2 LEDs, keine Kamera, keine Echtzeituhr').length === 0, 'verneinte Stichworte des Modells (auch unbekannte): verworfen')
+  const mk = mergeMissing(undefined, ['Display: fehlt', 'Ethernet: fehlt'], 'ESP32 mit Anzeige und Netzwerkanschluss per Kabel')
+  ok(mk.length === 2 && mk[0].startsWith('Display: Ein Displayanschluss') && mk[1].startsWith('Ethernet/LAN'), 'Gegenprobe: was der Auftrag in anderen Worten verlangt, bleibt (Satz des Parsers)')
+
+  // 13 Zielgerät ist kein Controller auf der Platine
+  for (const t of ['Spannungsregler 12 V auf 5 V für Raspberry Pi', 'Lüftersteuerung für den Raspberry Pi, 5 V USB', '5-V-Versorgung für einen Arduino Uno aus 12 V, Spannungsregler', 'ESP32 mit UART zum Arduino Nano, USB-C'])
+    ok(!P(t).req.missing, `Zielgerät: kein „Anderer Mikrocontroller" – „${t}" (${lbl(t)})`)
+  const rp = flow('Spannungsregler 12 V auf 5 V für Raspberry Pi')
+  ok(rp.plan.blocking.length === 0 && rp.ids.join() === 'pwr_in,revpol_z,buck5v,j_out' && rp.cov.complete, `5 V für den Raspberry Pi: baubar (${rp.ids.join(', ')})`)
+  ok(!P('Relaisplatine für Arduino Uno, 12 V').known.includes('mcu'), 'Zielgerät „für Arduino" entscheidet den Mikrocontroller nicht (wird gefragt)')
+  ok(lbl('Platine mit Raspberry Pi Pico und 2 LEDs') === 'Anderer Mikrocontroller' && lbl('Programmieradapter für ATmega328') === 'Anderer Mikrocontroller' && lbl('Platine mit Raspberry Pi und 2 Relais') === 'Raspberry Pi' && lbl('HAT für den Raspberry Pi mit 2 Relais') === 'Aufsteckplatine (Shield, HAT)',
+    `Gegenprobe: Controller auf der Platine, Baustein als Ziel, Raspberry Pi als Steuerung und Aufsteckplatine halten an (${[lbl('Platine mit Raspberry Pi Pico und 2 LEDs'), lbl('Programmieradapter für ATmega328'), lbl('Platine mit Raspberry Pi und 2 Relais'), lbl('HAT für den Raspberry Pi mit 2 Relais')].join(' / ')})`)
+  ok(!P('Die Platine hat für jeden Kanal ein Relais, ESP32, 12 V').req.missing, 'Gegenprobe: „hat für" als Verb ist keine Aufsteckplatine')
 }
 
 console.log(failed ? `\n${failed} FEHLER` : '\nEntwurf: alles in Ordnung')

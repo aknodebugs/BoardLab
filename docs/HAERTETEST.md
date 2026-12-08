@@ -72,6 +72,13 @@ der Schlussprüfung, Via zur Fläche der anderen Lage) und die Bausteine jetzt L
 und h32 (24 V, zwei Lastkanäle, Eingangsschutz, 4 Lagen): 88,5 Punkte, aber ein Leiterbahnbreiten-Fehler im 24-V-Pfad sperrt.
 Verständnis und Parser sind unverändert (256 bzw. 246 von 260).
 
+## Stand 0.7.0
+
+Verständnis zusammengeführt **258 / 260**, Parser allein unverändert 246 / 260. Neu: Wünsche, für die ein Baustein
+fehlt (SD-Karte, Ethernet, andere Mikrocontroller, NE555, LoRa, GPS …), meldet der Entwurf und hält an, statt sie
+still wegzulassen; „Auftrag abgedeckt: x von y“ zeigt neben der Layout-Qualität, was vom Wunsch gebaut wurde. Von den
+40 Aufträgen hält dabei keiner fälschlich an. Die Zahlen oben sind der Stand der jeweiligen Läufe und bleiben stehen.
+
 ## Was noch offen ist
 
 - **Motoren über 5 V** (Robo-Auto 12 V, Linearantriebe, Rasenroboter): Treiberbaustein für 12–24 V fehlt (z. B. DRV8871). Diese Läufe halten an.

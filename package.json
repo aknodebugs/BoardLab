@@ -15,7 +15,9 @@
     "mcp": "node --import tsx src/mcp/server.ts",
     "dist": "electron-vite build && node tools/dist.mjs",
     "release": "tsx tools/release.ts",
-    "test": "tsx tests/run.ts",
+    "test": "tsx tools/test-all.ts",
+    "test:kern": "tsx tests/run.ts",
+    "perf": "tsx tools/perf.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "help:shots": "electron tools/help-shots.cjs"
   },

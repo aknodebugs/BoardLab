@@ -43,6 +43,15 @@ Weiter: [Stand und Grenzen](#stand) · [Aufbau des Codes](#aufbau) · [Aus dem Q
 
 Die Abschnitte stehen in der Reihenfolge, in der sie entstanden sind – neueste zuerst.
 
+### Verlegen im Hintergrund, Speichern direkt in die Datei, Sperre auf dem Netzlaufwerk
+
+- **Verlegen im Hintergrund:** „Alle Netze verlegen“, „verlegen“ je Netz und „Lagen übernehmen + neu verlegen“ rechnen in einem eigenen Faden (Web Worker), die Oberfläche bleibt bedienbar. Ein Fenster zeigt Schritt, Netz, Durchgang und den bisher besten Durchgang. **Abbrechen** (Esc) lässt die Platine unverändert, **Stoppen und behalten** übernimmt den besten Zwischenstand. Die Platine ist so lange gesperrt; Hilfe, Befehlspalette, Rechner und Assistent bleiben bedienbar. Gemessen: Demo-Platine ohne Bahnen, 23 Netze, 2 Durchgänge, 3,3 s, danach keine Regelverletzung.
+- **Strg+S speichert direkt** in die geöffnete oder einmal gespeicherte `.boardlab`-Datei, **Speichern unter …** (Strg+Umschalt+S) wählt einen neuen Ort. Geschrieben wird erst in eine Zwischendatei, auf den Datenträger gezwungen und dann getauscht – bricht Netz oder Strom mittendrin ab, bleibt die alte Datei heil. Dauert das Schreiben, steht „Speichert …“ neben dem Knopf; ein weiteres Strg+S wird vorgemerkt.
+- **Sperrdatei auf dem Netzlaufwerk:** Neben dem geöffneten Projekt liegt `.~<Dateiname>.lock` mit Rechner, Benutzer und Zeit. Ist dasselbe Projekt schon auf einem anderen Rechner offen, erscheint ein Hinweis; Strg+S fragt dann nach, „Speichern unter …“ schlägt eine Kopie vor. Die Sperre warnt nur, sie verhindert nichts. Fremde Sperren werden nie gelöscht; liegengebliebene übernimmt BoardLab auf demselben Rechner sofort, von anderen Rechnern nach 24 Stunden ohne Lebenszeichen.
+- **Schneller:** Die Regelprüfung braucht auf einer großen Altium-Platine etwa 100 statt 820 ms (Demo-Platine 20 ms) bei gleichem Ergebnis.
+
+Mehr: [Anleitung → Offene Verbindungen fertig verlegen lassen](docs/ANLEITUNG.md#t-layout-open) · [Öffnen und Speichern](docs/ANLEITUNG.md#t-open).
+
 ### Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten – fragt nach, baut, bewertet sich selbst
 
 | Fertig: Bewertung, Einschätzung, Fertigungsdaten | Das Ergebnis im Layout (4 Lagen, GND innen) |
@@ -51,7 +60,8 @@ Die Abschnitte stehen in der Reihenfolge, in der sie entstanden sind – neueste
 
 - **Ein Satz genügt:** „ESP32-Steuerung mit CAN-Bus und zwei Relais-Ausgängen, 24 V von der Hutschiene, eine Status-LED“. Der Assistent fragt nach, was fehlt (z. B. die Versorgung), zeigt den Plan zur Freigabe und arbeitet dann allein bis zum Fertigungsordner: **Anforderungen → Mitdenken → Architektur → Schaltplan und Platzierung → Verlegen → Bewerten → Verbessern → Fertigungsdaten mit Bericht**.
 - **Das Sprachmodell zeichnet nicht:** Claude oder ein lokales Modell versteht den Auftrag, fragt und beurteilt. Bausteine, GPIO-Belegung, Platzierung (Stecker an die Kante, ESP32-Antenne nach außen mit Sperrfläche), Bahnbreiten aus den Strömen, GND-Flächen, Verlegen in 0°/45°/90° und die Bewertung macht geprüfter BoardLab-Code. Ein Stichwort-Parser gleicht ab, was das Modell verstanden hat – eindeutige Angaben im Text gehen vor.
-- **Selbstbewertung 0–100** aus Verlegung, Regelprüfung, Entwurfsprüfung, Bestellampel/LCSC, EMV, Kompaktheit/Kosten und Strombelastbarkeit, dazu harte Sperren (offen, Kurzschluss, DRC-Fehler, Pinbelegung, Netzliste, Fertigung). „Bestellfertig“ (im Sinne dieser eigenen Bewertung, keine Freigabe durch eine Fachperson) erst ab 85 Punkten ohne Sperre; sonst verbessert er in Runden und behält die beste.
+- **Layout-Qualität 0–100** aus Verlegung, Regelprüfung, Entwurfsprüfung, Bestellampel/LCSC, EMV, Kompaktheit/Kosten und Strombelastbarkeit, dazu harte Sperren (offen, Kurzschluss, DRC-Fehler, Pinbelegung, Netzliste, Fertigung). Daneben **„Auftrag abgedeckt: x von y“** – was vom Wunsch wirklich gebaut wurde. „Bestellfertig“ (im Sinne dieser eigenen Bewertung, keine Freigabe durch eine Fachperson) erst ab 85 Punkten ohne Sperre und bei vollständig abgedecktem Auftrag; sonst verbessert er in Runden und behält die beste.
+- **Ehrlich statt still:** Der Baukasten kennt ESP32-S3 (oder eine reine Versorgungsplatine), Versorgung, 3,3/5 V, LEDs, Lastausgänge, DC-Motoren, CAN, RS-485, I²C-Stecker, Taster und Optokoppler-Eingänge. Wünsche darüber hinaus (SD-Karte, Ethernet, andere Mikrocontroller, Raspberry Pi als Steuerung, Aufsteckplatinen, NE555, LoRa, GPS, Audio, Netzspannung …) meldet er und hält an, statt etwas anderes zu bauen; „Ohne das weiterbauen“ vermerkt den Punkt im Bericht als nicht umgesetzt. Fehlt eine Angabe, fragt er nach – etwa nach der Ausgangsspannung eines Reglers oder der Anzahl der LEDs eines Lauflichts – und setzt keinen ESP32 ein, den niemand verlangt hat.
 - **Im Ordner:** Gerber-ZIP für JLCPCB (Gerber, Bohrdaten, IPC-356, gbrjob, BOM/CPL), Projektdatei und `Bericht.md` mit Architektur, Begründungen, GPIO-Tabelle und Bewertung. Bestellt wird nichts.
 - **Gemessen** (RTX 5080): mit Qwen3 14B in der App 21 s vom Satz bis zum Ordner, eine Rückfrage, 92,6 von 100 Punkten. Auftragsverständnis auf den 12 Entwicklungsaufträgen: Modell allein 66/72 Prüfpunkte, mit Parser 72/72 – der Parser wurde an diesen Aufträgen entwickelt, die Zahl sagt über fremde Aufträge also wenig. Aussagekräftiger ist der [Härtetest](docs/HAERTETEST.md) mit 40 Aufträgen, die beim Entwickeln nicht bekannt waren, darunter absichtlich unklare und nicht baubare. Einschränkung: Nach dem ersten Lauf wurde auch an diesen 40 Fällen nachgebessert – die „vorher“-Zahlen sind unabhängig, die „nachher“-Zahlen nicht mehr ganz.
 - Auch über MCP nutzbar: `plan_design`, `suggest_design`, `build_design`, `auto_place`, `score_design`, `export_fab`.
@@ -242,7 +252,7 @@ git clone https://github.com/aknodebugs/BoardLab.git
 cd BoardLab
 npm ci
 npm run dev        # Desktop-App mit Neuladen bei Änderungen
-npm test           # schnelle Kern-Tests
+npm test           # alle Tests (je Datei ein Prozess, parallel)
 ```
 
 - **`BoardLab starten.bat`** doppelklicken (baut beim ersten Mal, danach direkt). Nach Code-Änderungen: `BoardLab starten.bat --build`.
@@ -251,8 +261,12 @@ npm test           # schnelle Kern-Tests
   STEP-Leser (`occt-import-js`, WebAssembly) nachladen dürfen. Prüfen lässt sich das mit `--enable-logging`:
   im Log erscheint `[BoardLab] n 3D-Modelle aus der Datei`.
 - Entwicklung im Browser (ohne Electron-Fenster): `npm run web` → http://localhost:5183
-- Kern-Tests: `npm test` (optional mit Pfaden zu `.kicad_pcb`-Dateien als Argument). Daneben gibt es rund 70 Testdateien
-  unter `tests/`, jede einzeln mit `npx tsx tests/<name>.ts` aufrufbar. Ein Teil braucht die volle Bauteilbibliothek
+- Tests: `npm test` startet alle rund 75 Testdateien unter `tests/`, je in einem eigenen Prozess, 8 gleichzeitig und mit
+  Zeitlimit (`tools/test-all.ts`; einzelne per Name: `npm test -- drc project`, Tests mit Internet nur mit `--alle`).
+  Die schnellen Kern-Tests allein: `npm run test:kern` (optional mit Pfaden zu `.kicad_pcb`-Dateien). Jede Testdatei
+  ist auch einzeln mit `npx tsx tests/<name>.ts` aufrufbar. Zeiten für Regelprüfung, Flächen und Verlegen misst
+  `npm run perf -- <Platine>`. GitHub Actions (`.github/workflows/tests.yml`) führt Typprüfung und Tests bei jedem Push
+  und Pull Request aus, `npm run release` vor dem Veröffentlichen. Ein Teil braucht die volle Bauteilbibliothek
   (`BOARDLAB_LIB`), Freerouting oder eigene Platinendateien als Argument; fehlt das, wird der jeweilige Teil mit
   Meldung übersprungen statt als Fehler gezählt. Die Belege mit den Altium-Platinen *WS2812B-Controller* und
   *Sternenhimmel V3* (siehe unten) beziehen sich auf private Dateien, die nicht im Repository liegen.
@@ -372,6 +386,8 @@ oder ohne echte Gegenstelle geprüft wurde, steht es dabei. Offene Punkte stehen
 | Firmware: Arduino-Sketch (Quelltext) läuft gekoppelt mit der Schaltung – GPIO, PWM/LEDC, delay/millis, Serial; WLAN & Co. als Leerlauf-Attrappen; serieller Monitor; GPIO-Zuordnung | fertig |
 | Neue Platine entwerfen aus einem Satz (Anforderungen, Mitdenken mit Kosten, Schaltplan, Platzierung, Verlegen, Selbstbewertung, Fertigungsordner), Nachträge nach dem Ende | fertig; auf 40 fremden Aufträgen geprüft, nicht jeder Entwurf ist bestellfertig ([Härtetest](docs/HAERTETEST.md)) |
 | Mitgelieferte Grundbibliothek (Bauteile der Bausteine und des Entwurfs) | fertig |
+| Verlegen im Hintergrund (Web Worker) mit Fortschrittsfenster, Abbrechen und „Stoppen und behalten“ (`src/renderer/src/routeWorker.ts`, Test `tests/routeall-progress.ts`) | fertig |
+| Projektdatei: Strg+S direkt in die Datei, „Speichern unter …“, sicheres Schreiben über Zwischendatei, Sperrdatei auf dem Netzlaufwerk, Formatversion mit Umstellung älterer Dateien (`src/main/atomic.ts`, `src/main/lock.ts`, `src/core/edit/project.ts`, Test `tests/project.ts`) | fertig |
 | **Offen:** Emulation fertiger Binärdateien (ESP32 .bin, AVR .hex), Interrupts, I²C/SPI/UART-Geräte, adressierbare LEDs | offen |
 | **Offen:** Schaltplan mit mehreren Blättern, Bussen und Hierarchie; Import fremder Schaltpläne (KiCad, Altium, EasyEDA); Rückweg Platine → Schaltplan | offen |
 | **Offen:** Datenblattwerte automatisch aus PDF/Distributor in Bauteildatenbank und Simulation übernehmen | offen |
@@ -399,8 +415,8 @@ immer im Code. Alle Bearbeitungsfunktionen sind rein (neue Platine statt Änderu
 | `src/assistant` | Assistent: Claude Code als Unterprozess (Abo, kein API-Schlüssel), lokale Modelle, Wissensbasis, Entwurfsablauf | `claude.ts`, `local.ts`, `live.ts`, `entwurf.ts`, `knowledge.ts` | `assistant.ts`, `local.ts`, `entwurf.ts` |
 | `src/mcp` | MCP-Server und gemeinsame Werkzeugliste für Assistent und externe KI | `session.ts`, `tools.ts`, `server.ts` | `mcp.ts` |
 | `src/net`, `src/update` | Online-Bauteilquellen; Updates aus GitHub-Releases | `ext.ts`, `core.ts` | `online.ts`, `update.ts` |
-| `src/main`, `src/preload` | Electron-Hauptprozess, Fenster, Dateizugriff | `index.ts`, `assistant.ts`, `update.ts` | – |
-| `src/renderer` | Oberfläche (React) und 3D (three.js), Hilfe mit F1 | `App.tsx`, `layoutView.tsx`, `schematicView.tsx`, `three/viewer.ts`, `help/topics.ts` | `help.ts` |
+| `src/main`, `src/preload` | Electron-Hauptprozess, Fenster, Dateizugriff | `index.ts`, `assistant.ts`, `update.ts`, `atomic.ts`, `lock.ts` | `project.ts` |
+| `src/renderer` | Oberfläche (React) und 3D (three.js), Hilfe mit F1 | `App.tsx`, `layoutView.tsx`, `layout/`, `routeWorker.ts`, `schematicView.tsx`, `three/viewer.ts`, `help/topics.ts` | `help.ts` |
 | `tools` | Skripte: Bibliothek indizieren, Demo erzeugen, Installer, Release, Hilfebilder, Härtetest | `build-library.ts`, `build-demo.ts`, `dist.mjs`, `release.ts`, `haertetest.ts` | – |
 
 Planungsnotizen aus der Entwicklung (teils überholt): [docs/entwicklung/](docs/entwicklung/).
@@ -476,7 +492,7 @@ lange dünne Netze brauchen einige Sekunden.
   In der Bibliotheksvorschau wird bei Symbolen mit mehreren Teilen nur Teil 1 gezeichnet. Platziert wird über den
   Layout-Editor („Bauteil …“) oder den Schaltplan.
 
-## Layout-Editor (`src/core/edit/`, `src/renderer/src/layoutView.tsx`)
+## Layout-Editor (`src/core/edit/`, `src/renderer/src/layoutView.tsx`, `src/renderer/src/layout/`)
 
 Der Reiter „Layout" zeigt die Platine in 2D und lässt sie ändern. Jede Änderung erzeugt einen neuen Stand der Platine (die Funktionen in `edit.ts` sind rein), Rückgängig ist eine Liste früherer Stände. Rechenergebnisse (Thermik, Strom, EMV, Messen) werden bei jeder Änderung verworfen, weil sie für die alte Platine gelten.
 
@@ -487,7 +503,7 @@ Der Reiter „Layout" zeigt die Platine in 2D und lässt sie ändern. Jede Ände
 - **Beleg fürs Füllen:** Gegen die Altium-Füllung derselben Datei deckungsgleich zu 99,6–99,7 % (WS2812B, beide Lagen) und 99,8 % (Sternenhimmel); der Regelabstand ist überall eingehalten, auch der 240-mil-Abstand zu den Netzspannungsnetzen. `npx tsx tests/pour.ts <Dateien>` gibt den Vergleich aus.
 - **Grenzen beim Füllen:** Regeln, die sich nicht allein am Netz entscheiden lassen (z. B. `InComponent('J1')`), werden vorsichtshalber mit dem größeren Abstand gerechnet – die Fläche hält dort mehr Abstand als im Original. Bögen im Umriss werden als Geraden gelesen, schraffierte Flächen und Versorgungsebenen nicht neu gefüllt, Vias immer direkt angeschlossen. Bei KiCad gilt der Abstand der Zone, Netzklassen-Abstände werden nicht ausgewertet. Flächen ohne Umriss in der Datei (freie Kupferformen) bleiben unverändert.
 - **Bauteile platzieren:** „Bauteil …" in der Werkzeugleiste (oder „Auf Platine platzieren" in der Bibliothek) hängt den Footprint an den Mauszeiger; R dreht, Klick setzt. Das Bauteil bekommt den nächsten freien Bezeichner, seine Pads haben zunächst kein Netz. Netze weist man rechts je Pad zu oder indem man eine Leiterbahn auf das Pad zieht. Bequemer kommt die Netzliste aus dem Schaltplan (siehe unten).
-- **Projektdatei `.boardlab`:** die Platine im eigenen Modell als JSON (eingebettete STEP-Modelle als Base64), dazu der Schaltplan. Die Originaldatei wird nie überschrieben; als `.kicad_pcb` (KiCad 8) speichern geht, zurück nach Altium nicht.
+- **Projektdatei `.boardlab`:** die Platine im eigenen Modell als JSON (eingebettete STEP-Modelle als Base64), dazu der Schaltplan, eine Formatversion und die BoardLab-Version, die sie geschrieben hat (`app`). Ältere Formate stellt das Laden schrittweise um, eine Datei aus einer neueren Version wird mit Meldung abgelehnt. Die Originaldatei einer eingelesenen Platine wird nie überschrieben; als `.kicad_pcb` (KiCad 8) speichern geht, zurück nach Altium nicht.
 
 ## Editor-Grundlagen, eigene Bauteile, Autorouter
 
