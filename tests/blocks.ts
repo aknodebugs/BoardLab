@@ -228,7 +228,7 @@ console.log('LCSC-Nummern der Bausteine')
     /** Befunde zu einer Nummer im Baustein b (leer = passt). soldOut sammelt Teile, die LCSC gerade nicht auf Lager hat. */
     const problems = (b: CircuitBlock, p: BlockPart, k: Known | null | undefined, soldOut: string[] = []): string[] => {
       const id = `${b.id}.${p.key} ${p.lcsc}`
-      if (k === null) return [`${id}: weder im JLC-Sortiment noch in online/parts – in BoardLab einmal abrufen (Stückliste: „bei LCSC online abfragen")`]
+      if (k === null) return [`${id}: weder im JLC-Sortiment noch in online/parts – in BoardLab einmal abrufen (die Stückliste fragt beim Öffnen automatisch online ab)`]
       if (!k) return []
       const out: string[] = [], generic = /^(Device|Connector|Switch):/.test(p.symbol)
       // Chipgröße: 0603 = 1608 metrisch usw.

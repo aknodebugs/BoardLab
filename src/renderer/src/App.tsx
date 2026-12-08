@@ -36,6 +36,7 @@ import { buildCircuit, emptyConfig, type BuiltCircuit, type CircuitConfig } from
 import type { FirmwareRun } from '@core/firmware/cosim'
 import { transpile } from '@core/firmware/transpile'
 import { simChecks } from '@core/circuit/measure'
+import { autoPowers, effectivePowers, userFromEffective } from '@core/thermal/autoPower'
 import { analyzeEmc, type EmcResult } from '@core/emc/analyze'
 import { KICAD_3D_DIR, kicadModelRel, kicadPlacements, previewBoard, type LibFootprint } from '@core/library/kicadLib'
 import { easyedaKey, easyedaPlacements, isEasyedaModel } from '@core/library/online'
@@ -477,6 +478,13 @@ export function App() {
     setSimCfg(c => ({ ...c, closed: { ...c.closed, [ref]: closed } }))
   }, [simCfg, simLive])
   const simFindings = useMemo(() => board && circuit.b && simData && simPower ? simChecks(board, pkgs, lib, circuit.b, simData.i, simPower) : NO_FINDINGS, [board, pkgs, lib, circuit.b, simData, simPower])
+  // Verlustleistung je Bauteil automatisch (Simulation vor Formel vor typischem Wert); powers bleiben die eigenen Werte
+  const autoPower = useMemo(() => {
+    if (!board) return []
+    try { return autoPowers({ board, pkgs, lib, sim: simPower, ext: simCfg.ext, ambient: settings.ambient }) } catch { return [] }
+  }, [board, pkgs, lib, simPower, simCfg.ext, settings.ambient])
+  const effPowers = useMemo(() => effectivePowers(autoPower, powers), [autoPower, powers])
+  const setEffPowers = useCallback((next: Record<string, number>) => setPowers(userFromEffective(next, autoPower, powers)), [autoPower, powers])
   const applyPowers = useCallback(() => {
     if (!simPower) return
     const next = { ...powers }
@@ -496,7 +504,7 @@ export function App() {
   // Wärmepfade und Grenztemperatur je Bauteil für die Wärme im Gehäuse (Quelle der Grenze sichtbar machen)
   const casePartInfo = useMemo(() => Object.fromEntries([...resolved].map(([ref, r]) => [ref, { rb: r.rb, ...(Number.isFinite(r.ra) ? { ra: r.ra } : {}), tMax: r.tMax,
     tMaxSrc: r.data?.tjMax !== undefined ? (r.source === 'eigene' ? 'eigene Bauteilbibliothek' : 'eingebaute Bauteildaten (Datenblatt)') : 'Schätzwert der Bauform' }])), [resolved])
-  const caseStudio = useCaseStudio({ board: board ?? EMPTY_BOARD, active: tab === 'case' && !!board, viewer: viewer.current, viewRev, powers, editBoard: (b, o) => editBoardRef.current(b, o), onNotice: setError, goThermal: () => setTab('thermal'), partInfo: casePartInfo, setPowers })
+  const caseStudio = useCaseStudio({ board: board ?? EMPTY_BOARD, active: tab === 'case' && !!board, viewer: viewer.current, viewRev, powers: effPowers, editBoard: (b, o) => editBoardRef.current(b, o), onNotice: setError, goThermal: () => setTab('thermal'), partInfo: casePartInfo, setPowers: setEffPowers })
   const runEmc = useCallback(() => { if (!board) return; try { setEmc(analyzeEmc(board)); setEmcNet(null) } catch (e) { setError('EMV-Analyse fehlgeschlagen: ' + (e as Error).message) } }, [board])
   useEffect(() => { viewer.current?.setCurrent(curShown ? curResult : null, curMode, curFlow) }, [curShown, curResult, curMode, curFlow, board, viewRev])
   useEffect(() => { if (board) localStorage.setItem('boardlab:current:' + board.name, JSON.stringify(curTerms)) }, [curTerms, board])
@@ -545,12 +553,12 @@ export function App() {
     w.postMessage({
       board, settings,
       heatMaps: joule && curResult ? [{ ox: curResult.ox, oy: curResult.oy, dx: curResult.dx, nx: curResult.nx, ny: curResult.ny, data: curResult.heat }] : [],
-      powers: Object.entries(powers).filter(([, p]) => p > 0).map(([ref, power]) => {
+      powers: Object.entries(effPowers).filter(([, p]) => p > 0).map(([ref, power]) => {
         const r = rs.get(ref)
         return r ? { ref, power, rb: r.rb, ra: Number.isFinite(r.ra) ? r.ra : undefined, tMax: r.tMax } : { ref, power }
       })
     })
-  }, [board, powers, settings, resolved, resolveAll, joule, curResult])
+  }, [board, effPowers, settings, resolved, resolveAll, joule, curResult])
 
   const runCurrent = useCallback(() => {
     if (!board || !curNet) return
@@ -989,7 +997,7 @@ export function App() {
           <aside data-help={TAB_HELP[tab]}>
             {tab === 'view' && <ViewPanel board={board} pkgs={pkgs} style={style} setStyle={setStyle} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} placements={placements} exportStep={exportStep} onChange={editBoard} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
             {tab === 'case' && caseStudio.panel}
-            {tab === 'thermal' && <ThermalPanel board={board} pkgs={pkgs} powers={powers} setPowers={setPowers} settings={settings} setSettings={setSettings}
+            {tab === 'thermal' && <ThermalPanel board={board} pkgs={pkgs} powers={powers} setPowers={setPowers} auto={autoPower} settings={settings} setSettings={setSettings}
               result={result} progress={progress} run={() => runThermal()} selected={selected} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }}
               resolved={resolved} lib={lib} setLib={setLib} sinks={sinks} setSinks={setSinks} baseline={baseline} suggest={suggest} clearBaseline={() => setBaseline(null)} copperHeat={joule && curResult ? curResult.power : 0} />}
             {tab === 'current' && <CurrentPanel board={board} net={curNet} setNet={pickNet} terminals={curTerms[curNet] ?? []} setTerminals={t => setCurTerms({ ...curTerms, [curNet]: t })}
@@ -1000,7 +1008,7 @@ export function App() {
               selected={selected} toggleSwitch={toggleSwitch} power={simPower} applyPowers={applyPowers} findings={simFindings} simTime={simData ? simData.t[simData.t.length - 1] : 0} failed={simFailed}
               fwSrc={fwSrc} setFwSrc={setFwSrc} fwOn={fwOn} setFwOn={setFwOn} fw={fw} fwActive={fwActive} serial={serial} fwError={fwError} />}
             {tab === 'emc' && <EmcPanel board={board} result={emc} run={runEmc} selNet={emcNet} setSelNet={setEmcNet} />}
-            {tab === 'checks' && <ChecksPanel board={board} result={result} pkgs={pkgs} lib={lib} powers={powers} extra={emc?.findings ?? NO_FINDINGS} onShow={f => { setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
+            {tab === 'checks' && <ChecksPanel board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onShow={f => { setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
             {tab === 'bom' && <BomPanel key={proj} board={board} go={setTab} onChange={editBoard} caseBom={caseStudio.bom} />}
           </aside>
         )}

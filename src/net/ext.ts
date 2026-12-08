@@ -10,6 +10,7 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { execFile } from 'node:child_process'
 import { mkdtemp } from 'node:fs/promises'
+import { JLC_PARTS_MAX } from '../core/export/bomPrice'
 
 export interface ExtCtx { libDir: string; settingsFile: string }
 /** Einstellungen (DigiKey-Zugang) liegen im Benutzerprofil, nicht im Bibliotheksordner. */
@@ -22,6 +23,8 @@ const JLC_SEARCH = 'https://jlcpcb.com/api/overseas-pcb-order/v1/shoppingCart/sm
 const json = (o: unknown, status = 200): ExtResponse => ({ status, type: 'application/json', body: JSON.stringify(o) })
 const fail = (message: string, status = 502): ExtResponse => json({ error: message }, status)
 const WEEK = 7 * 24 * 3600 * 1000
+/** Felder einer JLC-Teilezeile, die im Zwischenspeicher bleiben (Sortiment und Einzelabfrage) */
+const JLC_KEEP = ['componentCode', 'componentModelEn', 'componentBrandEn', 'describe', 'erpComponentName', 'componentSpecificationEn', 'componentTypeEn', 'stockCount', 'componentLibraryType', 'preferredComponentFlag', 'dataManualUrl', 'minImage', 'lcscGoodsUrl', 'firstSortName', 'secondSortName']
 
 async function cached(file: string, maxAge: number, get: () => Promise<Uint8Array>): Promise<Uint8Array> {
   try { const s = await stat(file); if (Date.now() - s.mtimeMs < maxAge) return await readFile(file) } catch { /* nicht vorhanden */ }
@@ -209,7 +212,7 @@ export async function handleExt(method: string, route: string, body: string, ctx
       const file = join(ctx.libDir, 'online', 'jlc-sortiment.json')
       if (q('refresh') === '1') await rm(file, { force: true })
       const b = await cached(file, WEEK, async () => {
-        const KEEP = ['componentCode', 'componentModelEn', 'componentBrandEn', 'describe', 'erpComponentName', 'componentSpecificationEn', 'componentTypeEn', 'stockCount', 'componentLibraryType', 'preferredComponentFlag', 'dataManualUrl', 'minImage', 'lcscGoodsUrl', 'firstSortName', 'secondSortName']
+        const KEEP = JLC_KEEP
         const list: Record<string, unknown>[] = [], seen = new Set<string>()
         for (const filter of [{ componentLibraryType: 'base' }, { preferredComponentFlag: true }]) {
           for (let page = 1; page <= 40; page++) {
@@ -232,6 +235,37 @@ export async function handleExt(method: string, route: string, body: string, ctx
         return new TextEncoder().encode(JSON.stringify({ built: new Date().toISOString(), data: { componentPageInfo: { list, total: list.length } } }))
       })
       return { status: 200, type: 'application/json', body: b }
+    }
+    if (u.pathname === '/jlc/parts') {
+      // Preise und JLC-Klasse vieler Teile auf einmal (Stückliste): eine Anfrage der Oberfläche statt einer je Teil.
+      // JLCPCB kennt keine Sammelabfrage – hier wird Nummer für Nummer gefragt, nacheinander mit Pause, und jede Antwort
+      // eine Woche zwischengespeichert. Eine Nummer, die JLCPCB nicht führt, kommt nicht in den Zwischenspeicher.
+      const codes = [...new Set(q('codes').split(',').map(c => c.trim().toUpperCase()).filter(c => /^C\d{1,12}$/.test(c)))]
+      if (!codes.length) return fail('Keine gültige LCSC-Nummer', 400)
+      if (codes.length > JLC_PARTS_MAX) return fail(`Höchstens ${JLC_PARTS_MAX} Nummern je Anfrage`, 400)
+      const list: Record<string, unknown>[] = [], missing: string[] = [], failed: string[] = []
+      let asked = false
+      for (const code of codes) {
+        const file = join(ctx.libDir, 'online', 'jlc-parts', code + '.json')
+        let none = false
+        try {
+          const b = await cached(file, WEEK, async () => {
+            if (asked) await new Promise(r => setTimeout(r, 250)) // den Server nicht bedrängen
+            asked = true
+            const raw = await get(JLC_SEARCH, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keyword: code, currentPage: 1, pageSize: 10 }) })
+            const items = (JSON.parse(text(raw)) as { data?: { componentPageInfo?: { list?: Record<string, unknown>[] } } }).data?.componentPageInfo?.list
+            if (!Array.isArray(items)) throw new Error('JLCPCB antwortet unerwartet')
+            const it = items.find(i => String(i.componentCode ?? '').toUpperCase() === code)
+            if (!it) { none = true; throw new Error(`JLCPCB führt ${code} nicht`) }
+            const o: Record<string, unknown> = {}
+            for (const k of JLC_KEEP) if (it[k] !== undefined && it[k] !== null && it[k] !== '') o[k] = it[k]
+            o.componentPrices = (Array.isArray(it.componentPrices) ? it.componentPrices as Record<string, unknown>[] : []).map(p => ({ startNumber: p.startNumber, productPrice: p.productPrice }))
+            return new TextEncoder().encode(JSON.stringify(o))
+          })
+          list.push(JSON.parse(text(b)) as Record<string, unknown>)
+        } catch { (none ? missing : failed).push(code) }
+      }
+      return json({ data: { componentPageInfo: { list, total: list.length } }, missing, failed })
     }
     if (u.pathname === '/part') {
       if (!/^C\d{1,12}$/.test(q('code'))) return fail('Ungültige LCSC-Nummer', 400)

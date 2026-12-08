@@ -28,7 +28,15 @@ export function setAliased(props: Record<string, string>, key: string, re: RegEx
 export const setLcsc = (props: Record<string, string>, code: string) => setAliased(props, 'LCSC', LCSC_KEY, code.trim().toUpperCase())
 const refSort = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
 
-export interface BomLine { value: string; refs: string[]; footprint: string; lcsc: string }
+/** JLC-Klasse, wie EasyEDA sie beim Bauteil ablegt ('JLCPCB Part Class': „Basic Part", „Preferred Part", „Extended Part"). */
+export const JLC_CLASS_KEY = /^(jlc|jlcpcb)\s*(part\s*)?class$/i
+export function jlcClassOf(props: Record<string, string>): 'basic' | 'preferred' | 'extended' | undefined {
+  const v = firstOf(props, JLC_CLASS_KEY).toLowerCase()
+  return /basic/.test(v) ? 'basic' : /prefer/.test(v) ? 'preferred' : /extend/.test(v) ? 'extended' : undefined
+}
+
+/** jlcClass: Klasse aus dem Import (Stand der Quelldatei) – gilt nur, solange das JLC-Sortiment fehlt. */
+export interface BomLine { value: string; refs: string[]; footprint: string; lcsc: string; jlcClass?: 'basic' | 'preferred' | 'extended' }
 
 export function bomLines(board: Board): BomLine[] {
   const groups = new Map<string, BomLine>()
@@ -38,7 +46,10 @@ export function bomLines(board: Board): BomLine[] {
     const lcsc = lcscOf(f.props)
     const key = `${f.value}|${fp}|${lcsc}`
     if (!groups.has(key)) groups.set(key, { value: f.value, refs: [], footprint: fp, lcsc })
-    groups.get(key)!.refs.push(f.ref)
+    const g = groups.get(key)!
+    g.refs.push(f.ref)
+    const cls = lcsc ? jlcClassOf(f.props) : undefined
+    if (cls && !g.jlcClass) g.jlcClass = cls
   }
   const lines = [...groups.values()]
   for (const l of lines) l.refs.sort(refSort)

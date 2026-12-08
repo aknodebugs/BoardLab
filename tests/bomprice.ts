@@ -5,11 +5,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFile
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { announceSortiment, bomPriceSource, noteLcscAnswer, onlinePrice, onSortiment, priceBom, priceGaps, SORTIMENT_EVENT, sortimentLoader, sortimentPrices, tablePrice, tierPrice, type LcscAnswers, type PriceSource, type Sortiment } from '../src/core/export/bomPrice'
+import { announceSortiment, bomPriceSource, codesToAsk, emptyAnswers, fetchOnlinePrices, gapReason, importClasses, JLC_CHUNK, noteLcscAnswer, onlinePrice, onSortiment, priceBom, priceGaps, SORTIMENT_EVENT, sortimentLoader, sortimentPrices, tablePrice, tierPrice, type LcscAnswers, type PriceSource, type Sortiment } from '../src/core/export/bomPrice'
 import { handleExt, partAnswer } from '../src/net/ext'
+import { bomLines, jlcClassOf, lcscOf } from '../src/core/export/jlc'
+import type { Board, Footprint } from '../src/core/model'
 import { JLC_PART_PRICES, JLC_PRICES_BUILT } from '../src/core/design/prices.gen'
 import { JLC_PRICES } from '../src/core/export/price'
-import { parseLcscPart, type OnlinePart } from '../src/core/library/online'
+import { parseJlcSearch, parseLcscPart, type OnlinePart } from '../src/core/library/online'
 
 let fails = 0
 const ok = (c: boolean, m: string) => { console.log((c ? '  ok   ' : ' FEHLER ') + m); if (!c) fails++ }
@@ -189,7 +191,7 @@ const mini = sortimentPrices(jlcJson('2026-12-10T05:00:00.000Z', [
   const bare = bomPriceSource('C7', { sortiment: s, table })
   ok(bare?.from === 'sortiment' && bare.jlc === 'basic' && bare.stock === 42 && !tierPrice(bare.prices, 1), 'ohne andere Quelle: Sortiment-Eintrag ohne Preis, Klasse bleibt')
   ok(bomPriceSource('C1', { sortiment: s, online: new Map([['C1', onlineSrc([[1, 9]])]]), table })?.from === 'sortiment', 'Sortiment mit Preis gilt weiter vor online')
-  // vor der LCSC-Abfrage ohne Preis (der Link „bei LCSC online abfragen" erscheint), danach mit Preis – der Klick wirkt
+  // vor der LCSC-Abfrage ohne Preis (die Stückliste fragt dann online ab), danach mit Preis – der Klick wirkt
   const lines = [line('C7', 2, 'R'), line('C8', 1, 'D')]
   const before = priceBom(lines, 5, code => bomPriceSource(code, { sortiment: s, table: () => undefined }))
   ok(before.unpriced === 2 && before.extended === 0 && before.unknownClass === 0, `vorher: ${before.unpriced} Positionen ohne Preis, keine Rüstgebühr`)
@@ -264,7 +266,7 @@ const mini = sortimentPrices(jlcJson('2026-12-10T05:00:00.000Z', [
   ok(!bad, `jede Nummer ohne Preis in genau einer Hinweisliste (128 Lagen)${bad ? ': ' + bad : ''}`)
   // Quelltextprüfung: die Stückliste nimmt Listen und Antworten aus diesen Funktionen, nicht aus eigenen Mengenfiltern
   const panels = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'renderer', 'src', 'panels.tsx'), 'utf8')
-  ok(/priceGaps\(price, noData\)/.test(panels) && /noteLcscAnswer\(a, /.test(panels) && !/notAtLcsc\.has\(/.test(panels), 'Stückliste: Hinweislisten aus priceGaps, LCSC-Antworten über noteLcscAnswer')
+  ok(/priceGaps\(price, answers\.noData\)/.test(panels) && /fetchOnlinePrices\(codes, answers, /.test(panels) && /gapReason\(l, answers/.test(panels) && !/notAtLcsc\.has\(/.test(panels), 'Stückliste: Hinweislisten aus priceGaps, Abfrage über fetchOnlinePrices (darin noteLcscAnswer), Grund je Position aus gapReason')
 }
 
 // ---------- Nummer, die weder LCSC noch EasyEDA kennt: Auskunft „unbekannt" statt Fehler, nicht Extended ----------
@@ -349,6 +351,100 @@ const mini = sortimentPrices(jlcJson('2026-12-10T05:00:00.000Z', [
     calls = 0
     const k5 = await part('C777777777')
     ok(k5.status === 200 && calls === 0 && !k5.json.unknown, 'frischer Stand nur mit EasyEDA-Daten: unverändert aus dem Zwischenspeicher')
+  } finally { globalThis.fetch = realFetch }
+}
+
+// ---------- Ursachen fehlender Preise (EasyEDA-Pro-Projekt mit 135 Bauteilen, 20 Positionen ohne Preis) ----------
+{
+  console.log('Ursachen fehlender Preise')
+  const fp = (ref: string, value: string, props: Record<string, string>, extra: Partial<Footprint> = {}) =>
+    ({ ref, value, lib: 'EasyEDA:SOT-23-5', props, pads: [{ num: '1', type: 'smd', net: 0 }], ...extra }) as unknown as Footprint
+  const board = { footprints: [
+    fp('U1', 'TLV62568DBVR', { LCSC: 'C163219', 'JLCPCB Part Class': 'Extended Part' }),
+    fp('U2', 'TLV62568', { LCSC: 'C163219', 'JLCPCB Part Class': 'Extended Part' }),
+    fp('R1', '10k', { 'LCSC Part #': 'c99001', 'JLCPCB Part Class': 'Basic Part' }),
+    fp('J2', 'Stecker', { LCSC: 'C9900016709', 'JLCPCB Part Class': 'Extended Part' }, { dnp: true, excludeFromBom: true }),
+    fp('M1', 'Loch', { LCSC: 'C52358689' }, { dnp: true })
+  ] } as unknown as Board
+  // 1) Nummer gelesen – auch andere Schreibweise und klein geschrieben
+  ok(lcscOf({ LCSC: 'C163219' }) === 'C163219' && lcscOf({ 'LCSC Part #': 'c99001' }) === 'C99001' && lcscOf({ 'JLCPCB Part #': 'C1' }) === 'C1', 'LCSC-Nummer aus LCSC, „LCSC Part #" und „JLCPCB Part #"')
+  // 2) Klasse aus dem Import
+  ok(jlcClassOf({ 'JLCPCB Part Class': 'Basic Part' }) === 'basic' && jlcClassOf({ 'JLCPCB Part Class': 'Extended Part' }) === 'extended' && jlcClassOf({ 'JLC Part Class': 'Preferred Part' }) === 'preferred' && jlcClassOf({}) === undefined, "'JLCPCB Part Class' wird gelesen (Basic/Preferred/Extended)")
+  const lines = bomLines(board)
+  // 3) dnp-Teile fehlen in Stückliste und Preis
+  ok(!lines.some(l => l.refs.includes('J2') || l.refs.includes('M1')) && lines.reduce((n, l) => n + l.refs.length, 0) === 3, 'nicht bestückte Teile (dnp) zählen nicht mit')
+  // 4) gleiche Nummer auf zwei Positionen (verschiedener Wert): Staffel und Preis gelten für das Teil gesamt
+  const two = lines.filter(l => l.lcsc === 'C163219')
+  const jlcSrc: PriceSource = { prices: [{ qty: 1, price: 0.5 }, { qty: 10, price: 0.3 }], jlc: 'extended', stock: 1000, from: 'jlc' }
+  const pb = priceBom(lines, 5, code => bomPriceSource(code, { sortiment: mini, jlc: new Map([['C163219', jlcSrc]]) }))
+  const t2 = pb.lines.filter(l => l.lcsc === 'C163219')
+  ok(two.length === 2 && t2.every(l => l.unit === 0.3 && l.codeOrder === 10), `getrennte Positionen derselben Nummer: beide mit Preis, Staffel für 10 Stück (${t2.map(l => l.unit).join(', ')})`)
+  ok(t2.every(l => l.from === 'jlc' && l.jlc === 'extended') && pb.extended === 2 && pb.lines.find(l => l.lcsc === 'C99001')?.jlc === 'extended', 'JLCPCB online: Preis und Klasse; Teil außerhalb des geladenen Sortiments bleibt Extended')
+  // 5) Klasse aus dem Import, wenn das Sortiment fehlt (vorher: „Klasse unbekannt", keine Rüstgebühr in der Summe)
+  const cls = importClasses(lines)
+  const noSort = priceBom(lines, 5, code => bomPriceSource(code, { sortiment: null, table: () => undefined, partClass: cls }))
+  const without = priceBom(lines, 5, code => bomPriceSource(code, { sortiment: null, table: () => undefined }))
+  ok(without.unknownClass === 2 && noSort.unknownClass === 0 && noSort.extended === 1 && noSort.lines.find(l => l.lcsc === 'C99001')?.jlc === 'basic', `ohne Sortiment: Klasse aus dem Import (unbekannt vorher ${without.unknownClass}, jetzt ${noSort.unknownClass}; Extended ${noSort.extended})`)
+  ok(priceBom(lines, 5, code => bomPriceSource(code, { sortiment: mini, partClass: cls })).lines.find(l => l.lcsc === 'C99001')?.jlc === 'extended', 'mit Sortiment gilt das Sortiment, nicht der Import')
+  ok(priceBom(lines, 5, code => bomPriceSource(code, { sortiment: null, table: () => undefined, partClass: cls, jlc: new Map([['C99001', { ...jlcSrc, jlc: 'basic' as const }]]) })).lines.find(l => l.lcsc === 'C99001')?.jlc === 'basic', 'JLCPCB online nennt die Klasse vor dem Import')
+
+  // 6) Sortiment/Tabelle kennen die Nummer nicht → automatisch und gebündelt online: JLCPCB zuerst, LCSC nur für den Rest
+  const a = emptyAnswers()
+  const before = priceBom(lines, 5, code => bomPriceSource(code, { sortiment: mini, jlc: a.jlc, online: a.online, notAtLcsc: a.notAtLcsc }))
+  const ask = codesToAsk(before, a)
+  ok(ask.slice().sort().join() === 'C163219,C99001', `ohne Preis zu fragen: ${ask.join(', ')}`)
+  const jlcCalls: string[][] = [], lcscCalls: string[] = []
+  const io = {
+    jlc: async (codes: string[]) => { jlcCalls.push(codes); return { ...jlcJson(undefined, codes.filter(c => c === 'C163219').map(c => ({ code: c, type: 'expand' as const, prices: [[1, 0.5], [10, 0.3]] as [number, number][], stock: 1000 }))), missing: codes.filter(c => c !== 'C163219'), failed: [] } },
+    lcsc: async (code: string) => { lcscCalls.push(code); return code === 'C99001' ? { source: 'lcsc' as const, code, mpn: 'R', manufacturer: '', descr: '', pkg: '', category: '', stock: 5, price: 0.002, currency: '$', prices: [{ qty: 1, price: 0.002 }], datasheet: '', image: '', url: '', params: [] } : null }
+  }
+  await fetchOnlinePrices(ask, a, io)
+  const after = priceBom(lines, 5, code => bomPriceSource(code, { sortiment: mini, jlc: a.jlc, online: a.online, notAtLcsc: a.notAtLcsc }))
+  ok(jlcCalls.length === 1 && jlcCalls[0].length === 2 && lcscCalls.join() === 'C99001', `eine gebündelte JLCPCB-Anfrage für ${jlcCalls[0]?.length} Nummern, LCSC nur für ${lcscCalls.join(', ')}`)
+  ok(after.unpriced === 0 && after.lines.find(l => l.lcsc === 'C163219')?.from === 'jlc' && after.lines.find(l => l.lcsc === 'C99001')?.from === 'online', 'danach hat jede Position mit Nummer einen Preis (JLCPCB vor LCSC)')
+  ok(codesToAsk(after, a).length === 0, 'nichts mehr zu fragen – keine Schleife')
+  // JLCPCB in Stücken: 25 Nummern → 3 Anfragen
+  const many = Array.from({ length: 25 }, (_, i) => 'C9' + i), calls: number[] = []
+  await fetchOnlinePrices(many, emptyAnswers(), { jlc: async c => { calls.push(c.length); return { data: { componentPageInfo: { list: [] } }, missing: c, failed: [] } }, lcsc: async () => null })
+  ok(calls.length === Math.ceil(25 / JLC_CHUNK) && calls.every(n => n <= JLC_CHUNK), `25 Nummern in ${calls.length} Anfragen (${calls.join('/')})`)
+
+  // 7) JLCPCB führt das Teil, der LCSC-Katalog liefert nichts (so bei C171665, C146258, C130283, C323793): nicht „unbekannt"
+  const b2 = emptyAnswers()
+  await fetchOnlinePrices(['C171665'], b2, { jlc: async () => ({ ...jlcJson(undefined, [{ code: 'C171665', type: 'expand', prices: [], stock: 0 }]), missing: [], failed: [] }), lcsc: async () => null })
+  const p2 = priceBom([line('C171665', 1, 'C')], 5, code => bomPriceSource(code, { sortiment: mini, jlc: b2.jlc, online: b2.online, notAtLcsc: b2.notAtLcsc }))
+  ok(p2.notAtLcsc === 0 && p2.lines[0].jlc === 'extended' && /keinen Preis/.test(gapReason(p2.lines[0], b2, false)), `JLCPCB ohne Preis, LCSC ohne Eintrag: Grund „${gapReason(p2.lines[0], b2, false)}", nicht „unbekannt"`)
+  // 8) Netz weg: Nummer bleibt offen, Grund je Position, keine automatische Wiederholung
+  const b3 = emptyAnswers()
+  await fetchOnlinePrices(['C5'], b3, { jlc: async () => { throw new Error('offline') }, lcsc: async () => { throw new Error('offline') } })
+  const p3 = priceBom([line('C5', 1, 'Y')], 5, code => bomPriceSource(code, { sortiment: mini, jlc: b3.jlc, online: b3.online, notAtLcsc: b3.notAtLcsc }))
+  ok(b3.failed.has('C5') && codesToAsk(p3, b3).length === 0 && codesToAsk(p3, b3, true).join() === 'C5' && /ohne Antwort/.test(gapReason(p3.lines[0], b3, false)), 'gescheitert: Grund „Abfrage ohne Antwort", erneut nur auf Klick')
+  ok(gapReason({ ...p3.lines[0], lcsc: '' }, b3, false) === 'keine LCSC-Nummer' && gapReason(p3.lines[0], emptyAnswers(), true) === 'wird abgefragt …', 'Grund ohne Nummer und während der Abfrage')
+
+  // 9) Server: /ext/jlc/parts fragt nacheinander, speichert Treffer zwischen, Fehlendes nicht
+  const ctx2 = { libDir: mkdtempSync(join(tmpdir(), 'boardlab-jlcparts-')), settingsFile: join(mkdtempSync(join(tmpdir(), 'boardlab-set-')), 'settings.json') }
+  const realFetch = globalThis.fetch
+  let n = 0, down = false
+  globalThis.fetch = (async (_: unknown, init?: RequestInit) => {
+    n++
+    if (down) throw new TypeError('fetch failed')
+    const kw = (JSON.parse(String(init?.body ?? '{}')) as { keyword?: string }).keyword ?? ''
+    const items = kw === 'C163219' ? [{ code: 'C163219', type: 'expand' as const, prices: [[1, 0.5]] as [number, number][], stock: 7 }, { code: 'C1632190', type: 'expand' as const, prices: [[1, 9]] as [number, number][], stock: 1 }] : []
+    return new Response(JSON.stringify(jlcJson(undefined, items)), { status: 200, headers: { 'content-type': 'application/json' } })
+  }) as typeof fetch
+  try {
+    const call = async (codes: string) => { const r = await handleExt('GET', '/jlc/parts?codes=' + codes, '', ctx2); return { status: r.status, j: JSON.parse(typeof r.body === 'string' ? r.body : new TextDecoder().decode(r.body)) as { missing: string[]; failed: string[]; error?: string } } }
+    const r1 = await call('C163219,C404')
+    const h1 = parseJlcSearch(r1.j).hits
+    ok(r1.status === 200 && n === 2 && h1.length === 1 && h1[0].code === 'C163219' && h1[0].prices[0].price === 0.5 && r1.j.missing.join() === 'C404', `zwei Nummern, ${n} Abfragen; nur der exakte Treffer zählt, C404 fehlt`)
+    ok(existsSync(join(ctx2.libDir, 'online', 'jlc-parts', 'C163219.json')) && !existsSync(join(ctx2.libDir, 'online', 'jlc-parts', 'C404.json')), 'Treffer zwischengespeichert, fehlende Nummer nicht')
+    n = 0
+    const r2 = await call('C163219')
+    ok(n === 0 && parseJlcSearch(r2.j).hits.length === 1, 'zweiter Abruf aus dem Zwischenspeicher, ohne Netz')
+    down = true
+    const r3 = await call('C777')
+    ok(r3.j.failed.join() === 'C777' && !r3.j.missing.length, 'ohne Netz: als gescheitert gemeldet, nicht als „führt JLCPCB nicht"')
+    const big = await call(Array.from({ length: 41 }, (_, i) => 'C' + (i + 1)).join(','))
+    ok(big.status === 400, 'mehr als 40 Nummern je Anfrage abgelehnt')
   } finally { globalThis.fetch = realFetch }
 }
 

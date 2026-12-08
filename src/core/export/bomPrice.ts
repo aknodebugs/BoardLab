@@ -16,8 +16,8 @@ export interface PriceSource {
   /** fehlt = Klasse unbekannt (JLC-Sortiment nicht geladen und Teil nicht in der Tabelle) */
   jlc?: JlcClass
   stock?: number
-  /** Herkunft des Preises: eingebaute Tabelle, JLC-Sortiment der Bibliothek oder LCSC online */
-  from?: 'tabelle' | 'sortiment' | 'online'
+  /** Herkunft des Preises: eingebaute Tabelle, JLC-Sortiment der Bibliothek, JLCPCB online (Einzelabfrage) oder LCSC online */
+  from?: 'tabelle' | 'sortiment' | 'jlc' | 'online'
   /** Stand der Preisdaten (JJJJ-MM-TT) */
   asOf?: string
   /** LCSC liefert zu der Nummer keinen Katalogeintrag (Tippfehler, abgekündigt): keine JLC-Klasse, keine Rüstgebühr */
@@ -215,7 +215,7 @@ export function noteLcscAnswer(a: LcscAnswers, code: string, part: OnlinePart | 
 
 /** Positionen ohne Preis nach dem Grund, je LCSC-Nummer einmal. */
 export interface PriceGaps {
-  /** noch nicht bei LCSC gefragt oder ohne Antwort geblieben – „bei LCSC online abfragen" */
+  /** noch nicht online gefragt oder ohne Antwort geblieben */
   ask: string[]
   /** LCSC hat geantwortet, nennt aber keinen Preis */
   lcscEmpty: string[]
@@ -242,6 +242,10 @@ export function priceGaps(p: BomPrice, noData: ReadonlySet<string>): PriceGaps {
 export interface PriceData {
   /** JLC-Sortiment der Bibliothek; null = (noch) nicht geladen */
   sortiment: Sortiment | null
+  /** Antworten von JLCPCB online zu einzelnen Nummern (/ext/jlc/parts): JLC-Staffel, Lager und aktuelle Klasse */
+  jlc?: Map<string, PriceSource>
+  /** JLC-Klasse aus dem Import (EasyEDA 'JLCPCB Part Class') – gilt nur, wenn weder Sortiment noch JLCPCB online sie nennen */
+  partClass?: (code: string) => JlcClass | undefined
   /** Antworten von LCSC online (Händlerstaffel, keine JLC-Klasse) */
   online?: Map<string, PriceSource>
   /** eingebaute Tabelle (Standard: prices.gen.ts) und ihr Stand */
@@ -253,11 +257,12 @@ export interface PriceData {
 
 /**
  * Preis und JLC-Klasse eines Teils. Reihenfolge: JLC-Sortiment (aktuelle JLC-Staffel, Lager, Klasse) vor der
- * eingebauten Tabelle vor LCSC online – ein LCSC-Händlerpreis ersetzt nie einen JLC-Preis. Nennt das Sortiment für ein
- * Teil keinen Preis, gilt der Preis aus Tabelle bzw. LCSC online, Klasse und Lager aber bleiben die des Sortiments.
- * Ist das Sortiment geladen, ist jedes Teil, das dort fehlt, bei JLCPCB weder Basic noch Preferred, also Extended
- * (einmalige Rüstgebühr) – auch ohne Preis. Ohne Sortiment bleibt die Klasse solcher Teile unbekannt. Kennt LCSC die
- * Nummer gar nicht, ist das Teil so nicht bestückbar: keine Klasse, keine Rüstgebühr, sondern notAtLcsc.
+ * eingebauten Tabelle vor JLCPCB online vor LCSC online – ein LCSC-Händlerpreis ersetzt nie einen JLC-Preis. Nennt das
+ * Sortiment für ein Teil keinen Preis, gilt der Preis aus Tabelle bzw. online, Klasse und Lager aber bleiben die des
+ * Sortiments. Die Klasse: Sortiment, sonst die Antwort von JLCPCB online (aktuell, je Teil). Ist das Sortiment geladen,
+ * ist jedes Teil, das dort fehlt, bei JLCPCB weder Basic noch Preferred, also Extended (einmalige Rüstgebühr) – auch
+ * ohne Preis. Ohne Sortiment gilt die Klasse der Tabelle bzw. aus dem Import ('JLCPCB Part Class'), sonst bleibt sie
+ * unbekannt. Kennt LCSC die Nummer gar nicht, ist das Teil so nicht bestückbar: keine Klasse, keine Rüstgebühr, sondern notAtLcsc.
  */
 export function bomPriceSource(code: string, d: PriceData): PriceSource | undefined {
   // Ein leeres Sortiment (kaputte oder fremde Datei) sagt nichts über die Klasse – sonst wäre alles Extended
@@ -265,21 +270,113 @@ export function bomPriceSource(code: string, d: PriceData): PriceSource | undefi
   const hit = s?.map.get(code)
   if (hit && tierPrice(hit.prices, 1)) return hit
   const t = (d.table ?? tablePrice)(code)
+  const j = d.jlc?.get(code)
   const o = d.online?.get(code)
+  const priced = (x: PriceSource | undefined) => !!x && !!tierPrice(x.prices, 1)
   if (hit) {
-    // Im Sortiment, aber ohne brauchbare JLC-Staffel: Preis aus der Tabelle bzw. von LCSC online; Klasse und Lager
+    // Im Sortiment, aber ohne brauchbare JLC-Staffel: Preis aus der Tabelle bzw. online; Klasse und Lager
     // bleiben die des Sortiments (JLCPCB bestückt aus dem eigenen Lager). Ohne andere Quelle: ohne Preis, mit Klasse.
-    const p = [t, o].find(x => x && tierPrice(x.prices, 1))
+    const p = [t, j, o].find(priced)
     return p ? { ...p, ...(hit.jlc ? { jlc: hit.jlc } : {}), ...(hit.stock !== undefined ? { stock: hit.stock } : {}) } : hit
   }
   if (t) {
-    // Ein Sortiment, das neuer ist als die Tabelle und das Teil nicht mehr führt: zurückgestuft auf Extended
+    // Ein Sortiment, das neuer ist als die Tabelle und das Teil nicht mehr führt: zurückgestuft auf Extended –
+    // es sei denn, JLCPCB online nennt die Klasse eben jetzt
     const newer = !!s?.built && s.built.slice(0, 10) > (d.tableBuilt ?? t.asOf ?? JLC_PRICES_BUILT)
-    return newer ? { ...t, jlc: 'extended' } : t
+    return j?.jlc ? { ...t, jlc: j.jlc } : newer ? { ...t, jlc: 'extended' } : t
   }
-  const jlc: JlcClass | undefined = s ? 'extended' : o?.jlc
-  if (o) return { ...o, ...(jlc ? { jlc } : {}) }
+  // Klasse ohne Sortiment-Eintrag: JLCPCB online, sonst Extended bei geladenem Sortiment, sonst Import bzw. LCSC
+  const imp = d.partClass?.(code)
+  const jlc: JlcClass | undefined = j?.jlc ?? (s ? 'extended' : o?.jlc ?? imp)
+  if (priced(j)) return { ...j!, ...(jlc ? { jlc } : {}) }
+  if (o) return { ...o, ...(jlc ? { jlc } : {}), ...(o.stock === undefined && j?.stock !== undefined ? { stock: j.stock } : {}) }
+  // JLCPCB führt das Teil (ohne Preis): bestückbar, also nicht „unbekannt bei LCSC"
+  if (j) return { prices: [], ...(jlc ? { jlc } : {}), ...(j.stock !== undefined ? { stock: j.stock } : {}), from: 'jlc' }
   // LCSC kennt die Nummer nicht: JLCPCB kann das Teil so nicht bestücken – nicht als Extended mit Rüstgebühr rechnen
   if (d.notAtLcsc?.has(code)) return { prices: [], notAtLcsc: true }
   return jlc ? { prices: [], jlc } : undefined
+}
+
+// ---------------------------------------------------------------- Abfrage online (gebündelt)
+
+/** Höchstzahl Nummern je Anfrage an /ext/jlc/parts (Grenze des Servers). */
+export const JLC_PARTS_MAX = 40
+/** So viele Nummern fragt die Stückliste je Anfrage – der Server fragt JLCPCB nacheinander (rund 1 s je Nummer), so bleibt der Fortschritt sichtbar. */
+export const JLC_CHUNK = 10
+
+/** Klassen aus dem Import je LCSC-Nummer (für PriceData.partClass). */
+export function importClasses(lines: BomLine[]): (code: string) => JlcClass | undefined {
+  const m = new Map<string, JlcClass>()
+  for (const l of lines) if (l.lcsc && l.jlcClass && !m.has(l.lcsc)) m.set(l.lcsc, l.jlcClass)
+  return code => m.get(code)
+}
+
+/** Alles, was die Stückliste online erfahren hat; bleibt über das Schließen der Ansicht hinaus erhalten. */
+export interface OnlineAnswers extends LcscAnswers {
+  /** JLCPCB online: Teile, die JLCPCB führt (mit Staffel, sofern genannt) */
+  jlc: Map<string, PriceSource>
+  /** bei JLCPCB schon gefragt (mit oder ohne Treffer) – nicht noch einmal */
+  jlcAsked: Set<string>
+  /** Abfrage ohne verwertbare Antwort (Netz, Server) – bleibt offen, „erneut abfragen" */
+  failed: Set<string>
+}
+export const emptyAnswers = (): OnlineAnswers => ({ jlc: new Map(), jlcAsked: new Set(), online: new Map(), noData: new Set(), notAtLcsc: new Set(), failed: new Set() })
+
+/** Zugriff nach außen: JLCPCB gebündelt (Antwort wie /ext/jlc/parts), LCSC je Nummer (wie lcscPart; null = kein Katalogeintrag). */
+export interface PriceIo {
+  jlc(codes: string[]): Promise<unknown>
+  lcsc(code: string): Promise<OnlinePart | null>
+}
+
+/**
+ * Fragt die Preise der Nummern online ab: zuerst JLCPCB gebündelt (JLC_CHUNK Nummern je Anfrage, der Server
+ * fragt nacheinander und speichert zwischen), dann LCSC einzeln nur für das, was JLCPCB nicht mit Preis kennt. Führt
+ * JLCPCB ein Teil, gilt es nie als „unbekannt bei LCSC" – auch wenn der LCSC-Katalog die Nummer nicht liefert.
+ * Ändert a und gibt es zurück; onStep meldet den Fortschritt (für die Anzeige).
+ */
+export async function fetchOnlinePrices(codes: string[], a: OnlineAnswers, io: PriceIo, onStep?: (text: string) => void): Promise<OnlineAnswers> {
+  const todo = [...new Set(codes)]
+  for (const c of todo) a.failed.delete(c)
+  const askJlc = todo.filter(c => !a.jlcAsked.has(c))
+  for (let i = 0; i < askJlc.length; i += JLC_CHUNK) {
+    const chunk = askJlc.slice(i, i + JLC_CHUNK)
+    onStep?.(`Frage JLCPCB ab … ${Math.min(i + chunk.length, askJlc.length)} / ${askJlc.length}`)
+    let r: unknown
+    try { r = await io.jlc(chunk) } catch { for (const c of chunk) a.failed.add(c); continue }
+    const hits = new Map(parseJlcSearch(r).hits.map(h => [h.code, h]))
+    const failed = new Set(Array.isArray((r as { failed?: unknown }).failed) ? (r as { failed: string[] }).failed : [])
+    for (const c of chunk) {
+      if (failed.has(c)) { a.failed.add(c); continue }
+      a.jlcAsked.add(c)
+      const h = hits.get(c)
+      if (h) a.jlc.set(c, { prices: h.prices.filter(p => p.price > 0), ...(h.jlc ? { jlc: h.jlc } : {}), stock: h.stock, from: 'jlc' })
+    }
+  }
+  const askLcsc = todo.filter(c => !a.failed.has(c) && !tierPrice(a.jlc.get(c)?.prices ?? [], 1) && !a.online.has(c) && !a.noData.has(c))
+  for (let i = 0; i < askLcsc.length; i++) {
+    const c = askLcsc[i]
+    onStep?.(`Frage LCSC ab … ${i + 1} / ${askLcsc.length}`)
+    try {
+      const part = await io.lcsc(c)
+      noteLcscAnswer(a, c, part)
+      if (!part && a.jlc.has(c)) a.notAtLcsc.delete(c)
+    } catch { a.failed.add(c) }
+  }
+  return a
+}
+
+/** Nummern, die online zu fragen sind: ohne Preis, noch nicht beantwortet und nicht gescheitert (das wiederholt nur ein Klick). */
+export function codesToAsk(p: BomPrice, a: OnlineAnswers, retry = false): string[] {
+  return [...new Set(p.lines.filter(l => l.lcsc && l.unit === undefined).map(l => l.lcsc))]
+    .filter(c => (retry || !a.failed.has(c)) && !a.notAtLcsc.has(c) && !a.noData.has(c))
+}
+
+/** Warum eine Position keinen Preis hat – je Position für die Anzeige; '' = hat einen Preis. */
+export function gapReason(l: BomPriceLine, a: OnlineAnswers, busy: boolean): string {
+  if (l.unit !== undefined) return ''
+  if (!l.lcsc) return 'keine LCSC-Nummer'
+  if (l.notAtLcsc) return 'Nummer bei LCSC und JLCPCB unbekannt'
+  if (a.failed.has(l.lcsc)) return 'Abfrage ohne Antwort – Verbindung prüfen'
+  if (a.noData.has(l.lcsc)) return a.jlc.has(l.lcsc) ? 'JLCPCB und LCSC nennen keinen Preis' : 'LCSC nennt keinen Preis, JLCPCB führt das Teil nicht'
+  return busy ? 'wird abgefragt …' : 'noch nicht abgefragt'
 }

@@ -890,9 +890,19 @@ export const TOPICS: HelpTopic[] = [
   },
   {
     id: 'thermal', title: 'Thermik: wie warm wird die Platine?', group: 'Prüfen und Simulieren',
-    summary: 'Verlustleistung je Bauteil eintragen und die Temperaturverteilung berechnen.',
+    summary: 'Verlustleistung je Bauteil – automatisch geschätzt oder eingetragen – und die Temperaturverteilung berechnen.',
     body: [
-      { steps: ['Unter **Umgebung** Temperatur und Kühlung (freie Luft, Lüfter, Gehäuse) einstellen.', 'Unter **Verlustleistung** für die warmen Bauteile Watt eintragen – oder „berechnen" nutzen (z. B. für Regler aus Ein-/Ausgangsspannung und Strom).', '**Simulation starten**. Die Platine färbt sich nach Temperatur; rechts stehen die heißesten Bauteile.', 'Nach einer Änderung zeigt **Vorher / Nachher** den Unterschied.'] },
+      { steps: ['Unter **Umgebung** Temperatur und Kühlung (freie Luft, Lüfter, Gehäuse) einstellen.', 'Unter **Verlustleistung** steht die Liste schon gefüllt (siehe unten). Werte prüfen, fehlende („offen") eintragen – in W oder, per Klick auf die Einheit, in A.', '**Simulation starten**. Die Platine färbt sich nach Temperatur; rechts stehen die heißesten Bauteile.', 'Nach einer Änderung zeigt **Vorher / Nachher** den Unterschied.'] },
+      { h: 'Automatisch vorbelegt' },
+      { list: [
+        'Jede Zeile trägt ihre Herkunft: **Simulation** (wenn im Schritt Messen simuliert wurde), **berechnet** aus der Schaltung, **typisch** aus der Bauteildatenbank oder **offen**. Alle automatischen Werte sind **geschätzt**; die Maus über der Zeile bzw. ein Klick aufs Bauteil zeigt den Rechenweg.',
+        'Formeln: Linearregler (Uein − Uaus) · I · Schaltregler/Netzteil Paus · (1/η − 1) · Widerstand U²/R, wenn beide Spannungen bekannt sind, sonst I²·R · LED und Diode Uf · I (LED-Strom aus dem Vorwiderstand) · MOSFET I² · Rds(on), mit × 1,5 für die heiße Sperrschicht, ohne Schaltverluste.',
+        'Spannungen kommen aus der Spannungsverfolgung (Netznamen, Reglerausgänge, Teiler), Ströme aus den Vorgaben je Netz im Schritt **Strom** bzw. der Netzklasse. Gerechnet wird ungünstig: der ganze Netzstrom fließt durch das Bauteil.',
+        '**offen** heißt: Strom oder Spannung sind unbekannt, oder das Bauteil hängt an einem Stecker ohne Lastvorgabe. Dann Strom im Schritt Strom vorgeben oder den Wert hier eintragen.',
+        'Ein **eigener Wert** gilt vor dem geschätzten und bleibt gespeichert (auch 0). **↺** setzt eine Zeile auf berechnet zurück, „Alle … auf berechnet zurücksetzen" alle.',
+        '**W/A** je Zeile: In Ampere rechnet BoardLab über die bekannte Spannung, den Widerstand bzw. Uf in Watt um und zeigt beides.',
+        'Liegt ein Wert über der **Grenze** aus den Datenblattwerten – Ptot, Nennleistung des Widerstands (aus dem Wert, sonst typisch für die Baugröße), RθJA · (Tj,max − Tumgebung) –, steht die Zeile rot markiert und oben eine Warnung.'
+      ] },
       { tip: 'Kupferfläche unter dem Bauteil und Vias zur Rückseite sind die wirksamsten Mittel gegen Wärme.' }
     ],
     see: ['current', 'checks']
@@ -959,7 +969,9 @@ export const TOPICS: HelpTopic[] = [
       { list: [
         '**Preistabelle BoardLab**: JLC-Preise der gängigen Teile, mit Stand – sofort da, ohne Internet.',
         '**JLC-Sortiment der Bibliothek**: wenn der Abgleich mit dem JLC-Sortiment heruntergeladen ist, auch Lagerbestand und Basic/Extended.',
-        '**LCSC online**: für Positionen ohne Preis fragt **bei LCSC online abfragen** die öffentliche Teileseite ab – kostenlos, ohne Anmeldung. Das hat Vorrang vor den gespeicherten Preisen.',
+        '**Online, automatisch**: Positionen, die Sortiment und Preistabelle nicht kennen, fragt die Stückliste beim Öffnen selbst ab – zuerst **JLCPCB** (JLC-Staffel, Lager, Klasse), gebündelt zu je 10 Nummern und Nummer für Nummer mit Pause, dann **LCSC** nur für den Rest. Kostenlos, ohne Anmeldung; Antworten bleiben eine Woche zwischengespeichert. Ein LCSC-Händlerpreis ersetzt nie einen JLC-Preis.',
+        'Bleibt eine Position ohne Preis, steht der **Grund** in der Zeile: keine LCSC-Nummer, Nummer unbekannt, JLCPCB und LCSC nennen keinen Preis oder Abfrage ohne Antwort (dann **erneut online abfragen**).',
+        'Ist das JLC-Sortiment nicht geladen, gilt die Klasse aus dem Import (EasyEDA: „JLCPCB Part Class"), bis JLCPCB online sie nennt.',
         'Die Maus über einem Stückpreis zeigt die Quelle und den Lagerbestand. **Basic** (grün), **Preferred** (blau) und **Extended** (orange) stehen unter der LCSC-Nummer.'
       ] },
       { warn: 'Positionen ohne LCSC-Nummer oder ohne Preis fehlen in der Summe; die Zeile über der Tabelle sagt, wie viele es sind. Preise ändern sich laufend, verbindlich ist der Warenkorb bei JLCPCB.' },

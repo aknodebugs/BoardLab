@@ -1,16 +1,17 @@
 import { AssemblyPreview, OrderLight } from './orderPanel'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Board, Footprint, Model3D } from '@core/model'
 import { libModelKey, type LibraryModel, type ModelTransform } from './modelLibrary'
 import type { PkgInfo } from '@core/packages'
 import { HEATSINKS, partRails, railVoltage, type PartLibrary, type PartOverride, type ResolvedPart } from '@core/parts/resolve'
 import { partChecks } from '@core/parts/partChecks'
 import type { ThermalResult, ThermalSettings } from '@core/thermal/solver'
+import { ampsFromWatts, effectivePowers, wattsFromAmps, type AutoPower } from '@core/thermal/autoPower'
 import { runChecks, netStats, type Finding } from '@core/checks'
 import { designReview, REVIEW_RULES } from '@core/review/review'
 import { ReviewBrief } from './aiReview'
 import { bomLines, jlcBomCsv, jlcCplCsv } from '@core/export/jlc'
-import { bomPriceSource, noteLcscAnswer, onSortiment, priceBom, priceGaps, sortimentLoader, type LcscAnswers, type PriceSource, type Sortiment } from '@core/export/bomPrice'
+import { bomPriceSource, codesToAsk, emptyAnswers, fetchOnlinePrices, gapReason, importClasses, onSortiment, priceBom, priceGaps, sortimentLoader, type OnlineAnswers, type Sortiment } from '@core/export/bomPrice'
 import { JLC_PRICES } from '@core/export/price'
 import { api, lcscPart } from './partSource'
 import { matchEasyedaModel } from '@core/library/online'
@@ -315,11 +316,16 @@ function Chart({ result }: { result: ThermalResult }) {
   )
 }
 
+const POWER_HOW = { simulation: 'Simulation', berechnet: 'berechnet', typisch: 'typisch', offen: 'offen' } as const
+const POWER_CLS = { simulation: 'info', berechnet: 'info', typisch: 'info', offen: 'warn' } as const
+
 const statusOf = (tj: number, tMax: number): { cls: string; text: string } =>
   tj > tMax ? { cls: 'error', text: 'zu heiß' } : tj > tMax - 20 ? { cls: 'warn', text: 'grenzwertig' } : tj > 70 ? { cls: 'info', text: 'warm' } : { cls: 'ok', text: 'ok' }
 
-export function ThermalPanel({ board, pkgs, powers, setPowers, settings, setSettings, result, progress, run, selected, setSelected, resolved, lib, setLib, sinks, setSinks, baseline, suggest, clearBaseline, copperHeat }: {
+export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, setSettings, result, progress, run, selected, setSelected, resolved, lib, setLib, sinks, setSinks, baseline, suggest, clearBaseline, copperHeat }: {
   board: Board; pkgs: Pkgs; powers: Record<string, number>; setPowers: (p: Record<string, number>) => void
+  /** automatisch geschätzte Leistungen (core/thermal/autoPower); powers sind nur die eigenen Werte */
+  auto: AutoPower[]
   settings: ThermalSettings; setSettings: (s: ThermalSettings) => void; result: ThermalResult | null; progress: number | null; run: () => void
   selected: string | null; setSelected: (r: string | null) => void
   resolved: Map<string, ResolvedPart>; lib: PartLibrary; setLib: (l: PartLibrary) => void
@@ -335,8 +341,15 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, settings, setSett
   const prio = (ref: string) => { const p = ref.match(/^[A-Za-z]+/)?.[0].toUpperCase() ?? ''; return ['U', 'Q', 'IC', 'T', 'D', 'L', 'R', 'LED'].indexOf(p) }
   const parts = useMemo(() => board.footprints.filter(f => f.ref && pkgs.get(f.ref)?.kind !== 'none')
     .sort((a, b) => { const pa = prio(a.ref), pb = prio(b.ref); return (pa < 0 ? 99 : pa) - (pb < 0 ? 99 : pb) || refSort(a.ref, b.ref) }), [board, pkgs])
-  const total = Object.values(powers).reduce((s, v) => s + (v > 0 ? v : 0), 0)
-  const shown = parts.filter(f => (all || q || powers[f.ref] > 0 || prio(f.ref) >= 0 && prio(f.ref) <= 3 || f.ref === selected) && (!q || (f.ref + ' ' + f.value).toLowerCase().includes(q.toLowerCase())))
+  // Wirksame Leistung: eigener Wert (powers, auch 0) vor dem automatisch geschätzten
+  const autoBy = useMemo(() => new Map(auto.map(a => [a.ref, a])), [auto])
+  const eff = useMemo(() => effectivePowers(auto, powers), [auto, powers])
+  const [unit, setUnit] = useState<Record<string, 'W' | 'A'>>({})
+  const total = Object.values(eff).reduce((s, v) => s + (v > 0 ? v : 0), 0)
+  const shown = parts.filter(f => (all || q || eff[f.ref] > 0 || f.ref in powers || prio(f.ref) >= 0 && prio(f.ref) <= 3 || f.ref === selected) && (!q || (f.ref + ' ' + f.value).toLowerCase().includes(q.toLowerCase())))
+  const own = Object.keys(powers).length
+  const over = auto.filter(a => a.pMax !== undefined && (eff[a.ref] ?? 0) > a.pMax)
+  const setOwn = (ref: string, w: number | undefined) => { const n = { ...powers }; if (w === undefined || !Number.isFinite(w) || w < 0) delete n[ref]; else n[ref] = Math.round(w * 1e6) / 1e6; setPowers(n) }
   const hot = result ? [...result.parts].sort((a, b) => b.steadyJunction - a.steadyJunction) : []
   const worst = hot[0]
 
@@ -369,18 +382,31 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, settings, setSett
       </div>
 
       <h2>Verlustleistung <small>Σ {fmt(total, 2)} W</small></h2>
-      <p className="hint">Trage ein, wie viel Leistung jedes Bauteil in Wärme umsetzt. Bauteil anklicken für den Rechner.</p>
+      <p className="hint">Vorbelegt aus der Schaltung – <b>geschätzt</b>: Simulation, sonst berechnet aus Netzspannungen, Stromvorgaben (Schritt „Strom") und Datenblattwerten, sonst typischer Wert. „offen" heißt: Strom oder Spannung unbekannt – Wert eintragen. Ein eigener Wert gilt vor dem geschätzten und bleibt gespeichert. Je Zeile in W oder A; Bauteil anklicken für Rechenweg und Rechner.</p>
+      {own > 0 && <button className="link" onClick={() => setPowers({})} title="Alle eigenen Werte löschen – es gelten wieder die geschätzten">Alle {own} eigenen Werte auf berechnet zurücksetzen</button>}
+      {over.length > 0 && <p className="hint warn">Über der Grenze laut Datenblatt: {over.map(a => `${a.ref} ${fmt(eff[a.ref], 3)} W > ${fmt(a.pMax!, 3)} W`).join(' · ')}</p>}
       <input className="search" placeholder="Bauteil suchen…" value={q} onChange={e => setQ(e.target.value)} />
       <div className="list power">
-        {shown.slice(0, 300).map(f => (
-          <div key={f.ref + f.at.x} className={f.ref === selected ? 'item on' : 'item'} onClick={() => setSelected(f.ref)}>
-            <b>{f.ref}</b><span>{f.value}</span>
-            <div className="num"><input type="number" min={0} step={0.05} value={powers[f.ref] ?? ''} placeholder="0" onClick={e => e.stopPropagation()}
-              onChange={e => { const n = { ...powers }; const v = parseFloat(e.target.value); if (v > 0) n[f.ref] = v; else delete n[f.ref]; setPowers(n) }} /><em>W</em></div>
-          </div>
-        ))}
+        {shown.slice(0, 300).map(f => {
+          const a = autoBy.get(f.ref), mine = f.ref in powers, w = eff[f.ref]
+          const amps = unit[f.ref] === 'A' && a?.amp ? a.amp : undefined
+          const shownVal = w === undefined ? '' : amps ? +ampsFromWatts(amps, w).toFixed(4) : +w.toFixed(4)
+          const tooHot = a?.pMax !== undefined && (w ?? 0) > a.pMax
+          return (
+            <div key={f.ref + f.at.x} className={f.ref === selected ? 'item on' : 'item'} onClick={() => setSelected(f.ref)}
+              title={[mine ? 'eigener Wert' : a ? `${POWER_HOW[a.how]} (geschätzt): ${a.note}` : '', a?.pMax !== undefined ? `Grenze ${fmt(a.pMax, 3)} W – ${a.pMaxFrom}` : ''].filter(Boolean).join('\n')}>
+              <b>{f.ref}</b><span>{f.value}{mine ? <span className="chip ok">eigener Wert</span> : a && <span className={`chip ${POWER_CLS[a.how]}`}>{a.how === 'offen' ? 'offen' : `${POWER_HOW[a.how]} · geschätzt`}</span>}{tooHot && <span className="chip error" title={`Grenze ${fmt(a!.pMax!, 3)} W – ${a!.pMaxFrom}`}>über {fmt(a!.pMax!, 3)} W</span>}</span>
+              <div className="num"><input type="number" min={0} step={amps ? 0.01 : 0.05} value={shownVal} placeholder={a?.how === 'offen' ? 'offen' : '0'} onClick={e => e.stopPropagation()}
+                onChange={e => { const v = e.target.value === '' ? undefined : parseFloat(e.target.value); setOwn(f.ref, v === undefined ? undefined : amps ? wattsFromAmps(amps, v) : v) }} />
+                {a?.amp ? <button className="link" title={`Eingabe in ${unit[f.ref] === 'A' ? 'Watt' : 'Ampere'} – umgerechnet mit ${a.amp.what}`} onClick={e => { e.stopPropagation(); setUnit({ ...unit, [f.ref]: unit[f.ref] === 'A' ? 'W' : 'A' }) }}>{amps ? 'A' : 'W'}</button> : <em>W</em>}
+                {amps && w !== undefined && <small>= {fmt(w, 3)} W</small>}
+                {mine && <button className="link" title="Eigenen Wert löschen – es gilt wieder der geschätzte" onClick={e => { e.stopPropagation(); setOwn(f.ref, undefined) }}>↺</button>}</div>
+            </div>
+          )
+        })}
       </div>
       {!all && !q && shown.length < parts.length && <button className="link" onClick={() => setAll(true)}>Alle {parts.length} Bauteile anzeigen</button>}
+      {selected && autoBy.get(selected) && (() => { const a = autoBy.get(selected)!; return <p className="hint"><b>{selected}</b> automatisch ({a.how === 'offen' ? 'offen' : `${POWER_HOW[a.how]}, geschätzt`}){a.w !== undefined ? `: ${fmt(a.w, 3)} W` : ''} – {a.note}{a.pMax !== undefined ? ` Grenze ${fmt(a.pMax, 3)} W (${a.pMaxFrom}).` : ''}{selected in powers ? ` Es gilt der eigene Wert ${fmt(powers[selected], 3)} W.` : ''}</p> })()}
       {selected && selF && selR && pkgs.get(selected)!.kind !== 'none' && (
         <PartCard board={board} f={selF} r={selR} lib={lib} setLib={setLib} sinkId={sinks[selected]}
           setSink={id => { const n = { ...sinks }; if (id) n[selected] = id; else delete n[selected]; setSinks(n) }}
@@ -520,7 +546,14 @@ const JLC_TITLE = {
   preferred: 'JLCPCB Preferred Extended – bei Economic-Bestückung keine Rüstgebühr',
   extended: `Nicht im Basic-/Preferred-Sortiment von JLCPCB (Extended) – einmalig ${JLC_PRICES.extendedFee} $ Rüstgebühr je Teil`
 } as const
-const FROM_LABEL = { tabelle: 'Preistabelle BoardLab', sortiment: 'JLC-Sortiment der Bibliothek', online: 'LCSC online' } as const
+const FROM_LABEL = { tabelle: 'Preistabelle BoardLab', sortiment: 'JLC-Sortiment der Bibliothek', jlc: 'JLCPCB online', online: 'LCSC online' } as const
+/** Online-Antworten für die ganze Sitzung (der Server speichert zusätzlich eine Woche zwischen); höchstens eine Abfrage zur Zeit */
+const answers: OnlineAnswers = emptyAnswers()
+let asking: Promise<unknown> = Promise.resolve()
+const priceIo = {
+  jlc: (codes: string[]) => api<unknown>('/ext/jlc/parts?codes=' + codes.join(',')),
+  lcsc: async (code: string) => (await lcscPart(code)).part
+}
 const NOT_AT_LCSC = 'LCSC liefert zu dieser Nummer keinen Katalogeintrag – Tippfehler oder abgekündigt? So bestückt JLCPCB das Teil nicht; keine Rüstgebühr in der Summe.'
 
 export function BomPanel({ board, go, onChange, caseBom }: { board: Board; go?(tab: 'layout'): void; onChange?(b: Board): void; caseBom?: CaseBomLine[] | null }) {
@@ -538,11 +571,8 @@ export function BomPanel({ board, go, onChange, caseBom }: { board: Board; go?(t
   const [boards, setBoards] = useState(5)
   const [stock, setStock] = useState<Sortiment | null>(() => sortiment.last() ?? null)
   const [stockState, setStockState] = useState<'lädt' | 'da' | 'fehlt'>(() => sortiment.last() ? 'da' : 'lädt')
-  const [online, setOnline] = useState<Map<string, PriceSource>>(() => new Map())
-  // LCSC hat geantwortet, nennt aber keinen Preis (leere Staffel oder gar kein Katalogeintrag) – nicht erneut abfragen
-  const [noData, setNoData] = useState<ReadonlySet<string>>(() => new Set())
-  // davon: LCSC kennt die Nummer gar nicht (Tippfehler, abgekündigt) – nicht bestückbar, also auch nicht Extended
-  const [notAtLcsc, setNotAtLcsc] = useState<ReadonlySet<string>>(() => new Set())
+  // Online-Antworten (JLCPCB gebündelt, dann LCSC) liegen in `answers`; rev zählt Änderungen für die Neuberechnung
+  const [rev, setRev] = useState(0)
   const [priceBusy, setPriceBusy] = useState('')
   useEffect(() => {
     let on = true
@@ -553,21 +583,25 @@ export function BomPanel({ board, go, onChange, caseBom }: { board: Board; go?(t
     const off = onSortiment(window, () => load(true))
     return () => { on = false; off() }
   }, [])
-  // JLC-Sortiment vor Tabelle vor LCSC online; was im geladenen Sortiment fehlt, ist Extended
-  const price = useMemo(() => priceBom(lines, boards, code => bomPriceSource(code, { sortiment: stock, online, notAtLcsc })), [lines, boards, stock, online, notAtLcsc])
-  // Hinweise aus den berechneten Positionen: zu fragen, ohne Preisangabe bei LCSC, bei LCSC unbekannt – je Nummer genau einer
-  const { ask: noPrice, lcscEmpty, lcscUnknown } = priceGaps(price, noData)
-  const fetchOnline = async () => {
-    const a: LcscAnswers = { online: new Map(online), noData: new Set(noData), notAtLcsc: new Set(notAtLcsc) }
-    let failed = 0
-    for (let i = 0; i < noPrice.length; i++) {
-      setPriceBusy(`Frage LCSC ab … ${i + 1} / ${noPrice.length}`)
-      // Kennen LCSC und EasyEDA die Nummer ausdrücklich nicht, kommt part = null zurück (kein Fehler) → bei LCSC unbekannt
-      try { noteLcscAnswer(a, noPrice[i], (await lcscPart(noPrice[i])).part) } catch { failed++ }
-    }
-    // Gescheitert heißt: keine verwertbare Antwort (Netz, Server) – die Nummer bleibt offen und lässt sich erneut abfragen
-    setOnline(a.online); setNoData(a.noData); setNotAtLcsc(a.notAtLcsc); setPriceBusy(failed ? `${failed} Abfrage${failed === 1 ? '' : 'n'} ohne Antwort – Verbindung prüfen und erneut abfragen.` : '')
-  }
+  // JLC-Sortiment vor Tabelle vor JLCPCB online vor LCSC online; was im geladenen Sortiment fehlt, ist Extended.
+  // Ohne Sortiment gilt die Klasse aus dem Import ('JLCPCB Part Class').
+  const price = useMemo(() => {
+    const partClass = importClasses(lines)
+    return priceBom(lines, boards, code => bomPriceSource(code, { sortiment: stock, jlc: answers.jlc, online: answers.online, notAtLcsc: answers.notAtLcsc, partClass }))
+  }, [lines, boards, stock, rev]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Hinweise aus den berechneten Positionen: ohne Preisangabe, bei LCSC unbekannt – je Nummer genau einer
+  const { lcscEmpty, lcscUnknown } = priceGaps(price, answers.noData)
+  const failedN = price.lines.filter(l => l.lcsc && l.unit === undefined && answers.failed.has(l.lcsc)).length
+  const fetchOnline = useCallback((retry: boolean) => {
+    const codes = codesToAsk(price, answers, retry)
+    if (!codes.length) return
+    // Gescheitert heißt: keine verwertbare Antwort (Netz, Server) – die Nummer bleibt offen; erneut nur auf Klick
+    asking = asking.then(() => fetchOnlinePrices(codes, answers, priceIo, setPriceBusy)).catch(() => undefined)
+      .then(() => { setPriceBusy(''); setRev(r => r + 1) })
+  }, [price])
+  // Automatisch: sobald das Sortiment geladen (oder nicht verfügbar) ist, die übrigen Nummern ohne Preis gebündelt abfragen
+  const askKey = stockState === 'lädt' ? '' : codesToAsk(price, answers).join(',')
+  useEffect(() => { if (askKey) fetchOnline(false) }, [askKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const usd = (v: number | undefined, d = 2) => v === undefined ? '–' : fmt(v, d) + ' $'
   const unitFmt = (v: number) => usd(v, v < 0.1 ? 4 : v < 1 ? 3 : 2)
   return (
@@ -596,7 +630,7 @@ export function BomPanel({ board, go, onChange, caseBom }: { board: Board; go?(t
         <label className="field inline"><span>Preise für</span><select value={boards} onChange={e => setBoards(+e.target.value)}>{[1, 2, 5, 10, 20, 30, 50, 100, 250, 500, 1000].map(n => <option key={n} value={n}>{n} Platine{n === 1 ? '' : 'n'}</option>)}</select></label>
       </div>
       {(price.unpriced > 0 || price.noCode > 0 || price.short > 0 || price.unknownClass > 0 || priceBusy) && <p className="hint">
-        {price.unpriced > 0 && <>{price.unpriced} Position{price.unpriced === 1 ? '' : 'en'} ohne Preis{noPrice.length > 0 && <> – <button className="link" disabled={priceBusy.startsWith('Frage')} onClick={() => void fetchOnline()}>bei LCSC online abfragen</button></>}. </>}
+        {price.unpriced > 0 && <>{price.unpriced} Position{price.unpriced === 1 ? '' : 'en'} ohne Preis (Grund je Position in der Tabelle){failedN > 0 && <> – <button className="link" disabled={priceBusy.startsWith('Frage')} onClick={() => fetchOnline(true)}>erneut online abfragen</button></>}. </>}
         {lcscEmpty.length > 0 && <>{lcscEmpty.length} Teil{lcscEmpty.length === 1 ? '' : 'e'} ohne Preisangabe bei LCSC ({lcscEmpty.slice(0, 6).join(', ')}{lcscEmpty.length > 6 ? ' …' : ''}). </>}
         {lcscUnknown.length > 0 && <span className="warn">{lcscUnknown.length} Nummer{lcscUnknown.length === 1 ? '' : 'n'} bei LCSC unbekannt ({lcscUnknown.slice(0, 6).join(', ')}{lcscUnknown.length > 6 ? ' …' : ''}) – Tippfehler oder abgekündigt? So bestückt JLCPCB {lcscUnknown.length === 1 ? 'das Teil' : 'diese Teile'} nicht; ohne Preis und Rüstgebühr in der Summe.{onChange && <> <button className="link" data-help="sch-fields" onClick={() => open({ select: price.lines.filter(l => lcscUnknown.includes(l.lcsc)).flatMap(l => l.refs), focus: 'lcsc', at: 'bom' })}>Nummer korrigieren …</button></>} </span>}
         {price.noCode > 0 && <>{price.noCode} ohne LCSC-Nummer (nicht in der Summe). </>}
@@ -610,7 +644,7 @@ export function BomPanel({ board, go, onChange, caseBom }: { board: Board; go?(t
           <tr key={i}><td>{l.perBoard}</td>
             <td><b>{l.value || '–'}</b> <span className="refs">{l.refs.join(', ')}</span><div className="sub">{l.footprint}</div>
               <div className="lc">{l.lcsc ? <span className="code">{l.lcsc}</span> : <span className="chip warn">LCSC fehlt</span>}{l.jlc && <span className={'jlc ' + l.jlc} title={JLC_TITLE[l.jlc]}>{JLC_LABEL[l.jlc]}</span>}{l.notAtLcsc && <span className="chip warn" title={NOT_AT_LCSC}>unbekannt bei LCSC</span>}</div></td>
-            <td className="pr" title={l.from ? `${FROM_LABEL[l.from]}${l.asOf ? ` (Stand ${l.asOf})` : ''}${l.stock !== undefined ? ` · Lager ${l.stock}` : ''}` : ''}>{l.unit !== undefined ? <>{unitFmt(l.unit)}<div className="sub">ab {l.tier} St.</div></> : l.lcsc ? <span className="sub">kein Preis</span> : '–'}</td>
+            <td className="pr" title={l.from ? `${FROM_LABEL[l.from]}${l.asOf ? ` (Stand ${l.asOf})` : ''}${l.stock !== undefined ? ` · Lager ${l.stock}` : ''}` : ''}>{l.unit !== undefined ? <>{unitFmt(l.unit)}<div className="sub">ab {l.tier} St.</div></> : l.lcsc ? <span className="sub" title={gapReason(l, answers, priceBusy.startsWith('Frage'))}>kein Preis<br />{gapReason(l, answers, priceBusy.startsWith('Frage'))}</span> : '–'}</td>
             <td className="pr">{l.lineBoard !== undefined ? <><b>{usd(l.lineBoard)}</b>{l.perBoard > 1 && <div className="sub">{l.perBoard} × {unitFmt(l.unit!)}</div>}</> : '–'}</td>
             <td className="pr">{l.lineOrder !== undefined ? <>{usd(l.lineOrder)}<div className={'sub' + (l.short ? ' warn' : '')} title={l.codeOrder > l.order ? `Dieselbe LCSC-Nummer steht auf mehreren Positionen – Staffel und Lagerbestand gelten für ${l.codeOrder} Stück` : undefined}>{l.order} St.{l.codeOrder > l.order ? ` · Teil gesamt ${l.codeOrder}` : ''}{l.short ? ` · Lager ${l.stock}` : ''}</div></> : '–'}</td></tr>
         ))}</tbody>

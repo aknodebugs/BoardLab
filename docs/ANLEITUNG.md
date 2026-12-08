@@ -12,7 +12,7 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 **Layout:** [Layout: Überblick](#t-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route) · [Leiterbahnbreite ändern, ganzen Pfad wählen, Einschnürung](#t-layout-width) · [Ansicht drehen und von unten ansehen](#t-layout-view) · [Fremde Bahnen wegschieben (Push-and-Shove)](#t-layout-shove) · [Offene Verbindungen fertig verlegen lassen](#t-layout-open) · [Kupferflächen und Vias](#t-layout-pour) · [Platinenumriss – auch frei geformt aus SVG oder DXF](#t-layout-outline) · [Ecken abrunden – mit Radius wie im CAD](#t-layout-fillet) · [Auf genaue Koordinaten setzen](#t-layout-coords) · [Beschriftung bearbeiten: Texte, Bezeichner und Logos verschieben, drehen, skalieren](#t-layout-labels) · [Kupferlagen: 1, 2, 4 oder 6 wählen und jederzeit ändern](#t-layers) · [Lagen – Kupfer, Druck und Umriss per Klick wählen](#t-layout-layers) · [Skizzieren wie in Inventor und Fusion](#t-sketch) · [Skizze: Abhängigkeiten](#t-sketch-constraints) · [Skizze: Bemaßen – Länge, Abstand, Winkel, R und Ø](#t-sketch-dims) · [Skizze ändern: Stutzen, Dehnen, Versatz, Spiegeln, Muster](#t-sketch-modify) · [Skizze: Parameter und Formeln](#t-sketch-params) · [Skizze: Bohrungen, Kupferflächen, Sperrbereiche](#t-sketch-features) · [Skizze: Umriss und Bohrungen projizieren](#t-sketch-project) · [Regelprüfung im Layout](#t-layout-drc) · [Regeln und Netzklassen](#t-layout-rules) · [Strom je Leiterbahn](#t-layout-current) · [Rechner: Leiterbahn, Via, Impedanz, Abstand, Widerstände](#t-calc) · [Längenabgleich und Differenzpaare](#t-layout-length) · [Netzübersicht: alle Netze mit Länge, Vias und Stand](#t-layout-nets) · [Feinschliff: Teardrops, Via-Stitching, Prüfpunkte, Beschriftung, Logo](#t-layout-finish) · [Prüfpunkte und Passermarken](#t-layout-testpoints)
 
-**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Messen: Schaltung simulieren](#t-measure) · [Thermik: wie warm wird die Platine?](#t-thermal) · [Strom: Spannungsabfall und Stromdichte](#t-current) · [EMV-Analyse](#t-emc)
+**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Messen: Schaltung simulieren](#t-measure) · [Thermik: wie warm wird die Platine?](#t-thermal) · [Strom: Spannungsabfall und Stromdichte](#t-current) · [EMV-Analyse](#t-emc)
 
 **Bestellen:** [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Preisschätzung und günstigere Teile](#t-bom-price) · [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Bestückungsvorschau und Pin 1](#t-bom-assembly) · [Fertigungsdaten erzeugen (Gerber, Stückliste, Bestückung)](#t-bom-fab)
 
@@ -365,12 +365,13 @@ Neben einem geöffneten Projekt legt BoardLab eine kleine Sperrdatei `.~<Name>.b
 - KiCad `.kicad_pcb`
 - Altium Designer `.PcbDoc`
 - EasyEDA Pro `.epro2`, `.epru` und Zip-Sicherungen
+- EasyEDA-Pro-Ordnerprojekt `.eprj3` (Desktop-App: liest die Platine aus dem Unterordner `pcb`), einzelne `.epcb2` oder der Projektordner als Zip
 - EasyEDA Standard `.json`
 - BoardLab-Projekt `.boardlab`
 
 > ⚠️ **Achtung:** Eine eingelesene Platine wird nie in ihrer Ursprungsdatei verändert. Änderungen landen nur im BoardLab-Projekt.
 
-> 💡 **Tipp:** Die Arbeitsdatei von EasyEDA Pro (`.eprj`) ist eine Datenbank. In EasyEDA über „Datei → Exportieren → EasyEDA Pro" eine `.epro2` erzeugen und die öffnen.
+> 💡 **Tipp:** Die Arbeitsdateien von EasyEDA Pro enthalten die Platine nicht direkt: `.eprj`/`.eprj2` sind Datenbanken. BoardLab erklärt dann den Weg. In EasyEDA über „Datei → Exportieren → EasyEDA Pro" eine `.epro2` erzeugen und die öffnen.
 
 Siehe auch: [Überblick: so ist BoardLab aufgebaut](#t-start) · [3D-Ansicht](#t-view) · [Automatische Sicherung und Wiederherstellen](#t-backup)
 
@@ -390,7 +391,7 @@ Sobald du etwas änderst, erscheint neben dem Projektnamen ein **oranger Punkt**
 2. **Wiederherstellen** öffnet Schaltplan und Platine so, wie sie zuletzt waren.
 3. Mit **Strg+S** als `.boardlab` speichern. Der Punkt verschwindet, die Sicherung wird gelöscht.
 
-- Es gibt immer **eine** Sicherung: die des zuletzt geänderten Projekts.
+- Es gibt **eine** Sicherung für das zuletzt geänderte Projekt. Dazu kommt ein eigener Platz für ein **beiseitegelegtes** Projekt: Startest du ein Tutorial mit ungespeicherten Änderungen, liegt dein Projekt dort, bis das Tutorial endet – Änderungen an der Demo und das Speichern berühren es nicht. Stürzt BoardLab vorher ab, steht es als „Beiseitegelegtes Projekt“ auf dem Startbildschirm.
 - Die Sicherung ersetzt das Speichern nicht – sie fängt nur den Unfall ab. Rückgängig-Schritte stehen nach dem Wiederherstellen nicht mehr zur Verfügung.
 - In der installierten Anwendung liegt sie im Benutzerordner von BoardLab (Ordner `sicherung`), im Browser im Speicher der Seite.
 
@@ -1647,7 +1648,7 @@ Der Schritt **Prüfung** ist die Zusammenfassung vor der Bestellung. Jede Zeile 
 
 > 💡 **Tipp:** Die einzelnen Stellen der Regelprüfung stehen im Layout, wo man sie anklicken kann.
 
-Siehe auch: [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Regelprüfung im Layout](#t-layout-drc) · [Thermik: wie warm wird die Platine?](#t-thermal) · [EMV-Analyse](#t-emc) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order)
+Siehe auch: [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Regelprüfung im Layout](#t-layout-drc) · [Thermik: wie warm wird die Platine?](#t-thermal) · [EMV-Analyse](#t-emc) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order)
 
 <a id="t-check-voltages"></a>
 ### Spannungen durch die Schaltung verfolgen
@@ -1681,10 +1682,31 @@ Sitzt ein ESP32 oder ein ESP32-Modul auf der Platine, prüft BoardLab jede Besch
 - **ADC2** liefert bei aktivem WLAN keine Messwerte – Hinweis, wenn ein Mess-Netz (ADC, VBAT, NTC, Poti …) an ADC2 hängt.
 - **Pegel**: Liegt an einem GPIO mehr als 3,6 V (z. B. 5-V-Signal ohne Teiler), ist das ein Fehler. Die Spannung kommt aus der Spannungsverfolgung.
 - **EN** braucht 10 kΩ nach 3,3 V und 1 µF nach GND, die **Versorgung** 3,0–3,6 V.
+- **Strapping beim Reset**: Zählt auch Pulls über einen Serienwiderstand (z. B. Gate-Vorwiderstand plus 10-kΩ-Ableitwiderstand eines MOSFETs an GPIO8 des C3). Hängen Pull-up und Pull-down zugleich am Pin, rechnet BoardLab den Teiler aus und vergleicht mit den Schwellen 0,75 · VDD (High) und 0,25 · VDD (Low) – dazwischen ist der Startmodus Zufall.
+- **ADC-Bereich**: Liegt an einem ADC-Pin ein Spannungsteiler, wird seine Höchstspannung gegen den nutzbaren Bereich der höchsten Dämpfung geprüft (ESP32 2,45 V, ESP32-S3 3,1 V, ESP32-C3 2,5 V laut ESP-IDF-Dokumentation). Darüber wird der Messwert nichtlinear und sättigt; die Meldung schlägt einen passenden unteren Widerstand vor.
 
 > 💡 **Tipp:** Jede Meldung nennt das zuständige Datenblatt-Kapitel, damit sich der Befund nachprüfen lässt.
 
-Siehe auch: [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [Prüfung: alle Befunde auf einen Blick](#t-checks)
+Siehe auch: [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics)
+
+<a id="t-check-physics"></a>
+### Bauteil-Physik: was der Schaltplan nicht zeigt
+
+*Keramikkondensatoren unter Gleichspannung, Rückspeisung über Schutzdioden, Logikpegel, 0-Ω-Brücken, Widerstandslast, Schottky-Sperrstrom und Tantal am Stecker.*
+
+Diese Regeln laufen in der Entwurfsprüfung mit (Kategorie **Schaltung**). Sie melden nur, was sich aus Wert, Footprint, Feldern (z. B. Hersteller-Teilenummer), Pin-Namen und den hergeleiteten Netzspannungen sicher ableiten lässt – fehlt etwas, wird die Stelle übersprungen. Jede Meldung nennt ihre Quelle; Schätzungen stehen als **Richtwert** im Text.
+
+- **Keramikkondensatoren (MLCC) unter Gleichspannung**: X5R/X7R verlieren Kapazität, je kleiner das Gehäuse und je höher Kapazität und Spannung, desto mehr. Gerechnet wird ein Richtwert aus einem an Murata- und AVX-Kennlinien angepassten Modell (Bauform 0402–1210, ab 100 nF). Bleiben unter 50 %, gibt es eine **Warnung** am Reglerein- oder -ausgang, sonst einen Hinweis. Das Dielektrikum kommt aus Wert, Feldern oder Teilenummer (Murata GRM…R6/R7, Samsung CL…A/B, TDK C…X5R); fehlt es, wird X5R angenommen und das steht dabei. C0G/NP0 verliert nichts.
+- **Rückspeisung über Schutzdioden**: Ein IC hängt nur an einer schaltbaren Versorgung (Regler mit vom Controller getriebenem EN, P-Kanal-MOSFET mit getriebenem Gate), aber an seinen Pins treibt ein dauerhaft versorgter Baustein oder zieht ein Pull-up an die Dauerversorgung. Im Aus-Zustand fließt dann Strom über die Eingangsdioden in die abgeschaltete Schiene. Braucht Pin-Namen aus dem Schaltplan.
+- **Logikpegel**: Ein Ausgang kann nie höher liegen als seine Versorgung. Liegt die unter der Eingangsschwelle VIH des Empfängers, wird High nicht sicher erkannt (z. B. 3,3-V-Controller an 74HC bei 5 V: VIH 3,5 V). Geprüft werden nur Empfänger mit bekannten Schwellen: 74HC, 74HCT, 74AHC, 74AHCT, 74LVC, CMOS 4000B und ATmega328P-Familie; umgekehrt auch Eingänge, die höchstens VCC + 0,5 V vertragen.
+- **0-Ω-Brücken**: Nennstrom je Bauform nach Yageo RC (0402/0603: 1 A, 0805/1206: 2 A) gegen den Netzstrom – nur wenn für beide Netze ein Strom angegeben ist (am Netz oder über die Netzklasse).
+- **Widerstandslast**: P = U²/R, wenn beide Netze eine bekannte Spannung haben, sonst P = I²·R aus dem Netzstrom; gegen die Nennleistung der Bauform bei 70 °C. Über 100 % Fehler, über 50 % Warnung (Richtwert für Dauerbetrieb).
+- **Schottky-Sperrstrom**: Schottky-Dioden an einem hochohmigen MOSFET-Gate-Knoten (Selbsthaltung) oder mit der Kathode am Akku. Der Sperrstrom steigt mit der Temperatur stark (Richtwert: Verdopplung alle 10 K); den genauen Wert aus dem Datenblatt nachrechnen.
+- **Tantal am Stecker**: MnO2-Tantal direkt hinter einer Buchse ohne Polymer-Kennung und mit mehr als 50 % der Nennspannung – beim Einstecken droht ein Kurzschluss-Ausfall (KEMET, AVX).
+
+> 💡 **Tipp:** Eine Warnung zur MLCC-Kapazität ist ein Richtwert. Für die genaue Zahl die Teilenummer beim Hersteller nachschlagen (Murata SimSurfing, TDK SEAT, Samsung) und dort die Gleichspannungskennlinie ablesen.
+
+Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32)
 
 <a id="t-measure"></a>
 ### Messen: Schaltung simulieren
@@ -1705,12 +1727,22 @@ Siehe auch: [Thermik: wie warm wird die Platine?](#t-thermal) · [Strom: Spannun
 <a id="t-thermal"></a>
 ### Thermik: wie warm wird die Platine?
 
-*Verlustleistung je Bauteil eintragen und die Temperaturverteilung berechnen.*
+*Verlustleistung je Bauteil – automatisch geschätzt oder eingetragen – und die Temperaturverteilung berechnen.*
 
 1. Unter **Umgebung** Temperatur und Kühlung (freie Luft, Lüfter, Gehäuse) einstellen.
-2. Unter **Verlustleistung** für die warmen Bauteile Watt eintragen – oder „berechnen" nutzen (z. B. für Regler aus Ein-/Ausgangsspannung und Strom).
+2. Unter **Verlustleistung** steht die Liste schon gefüllt (siehe unten). Werte prüfen, fehlende („offen") eintragen – in W oder, per Klick auf die Einheit, in A.
 3. **Simulation starten**. Die Platine färbt sich nach Temperatur; rechts stehen die heißesten Bauteile.
 4. Nach einer Änderung zeigt **Vorher / Nachher** den Unterschied.
+
+#### Automatisch vorbelegt
+
+- Jede Zeile trägt ihre Herkunft: **Simulation** (wenn im Schritt Messen simuliert wurde), **berechnet** aus der Schaltung, **typisch** aus der Bauteildatenbank oder **offen**. Alle automatischen Werte sind **geschätzt**; die Maus über der Zeile bzw. ein Klick aufs Bauteil zeigt den Rechenweg.
+- Formeln: Linearregler (Uein − Uaus) · I · Schaltregler/Netzteil Paus · (1/η − 1) · Widerstand U²/R, wenn beide Spannungen bekannt sind, sonst I²·R · LED und Diode Uf · I (LED-Strom aus dem Vorwiderstand) · MOSFET I² · Rds(on), mit × 1,5 für die heiße Sperrschicht, ohne Schaltverluste.
+- Spannungen kommen aus der Spannungsverfolgung (Netznamen, Reglerausgänge, Teiler), Ströme aus den Vorgaben je Netz im Schritt **Strom** bzw. der Netzklasse. Gerechnet wird ungünstig: der ganze Netzstrom fließt durch das Bauteil.
+- **offen** heißt: Strom oder Spannung sind unbekannt, oder das Bauteil hängt an einem Stecker ohne Lastvorgabe. Dann Strom im Schritt Strom vorgeben oder den Wert hier eintragen.
+- Ein **eigener Wert** gilt vor dem geschätzten und bleibt gespeichert (auch 0). **↺** setzt eine Zeile auf berechnet zurück, „Alle … auf berechnet zurücksetzen" alle.
+- **W/A** je Zeile: In Ampere rechnet BoardLab über die bekannte Spannung, den Widerstand bzw. Uf in Watt um und zeigt beides.
+- Liegt ein Wert über der **Grenze** aus den Datenblattwerten – Ptot, Nennleistung des Widerstands (aus dem Wert, sonst typisch für die Baugröße), RθJA · (Tj,max − Tumgebung) –, steht die Zeile rot markiert und oben eine Warnung.
 
 > 💡 **Tipp:** Kupferfläche unter dem Bauteil und Vias zur Rückseite sind die wirksamsten Mittel gegen Wärme.
 
@@ -1810,7 +1842,9 @@ Im Schritt **Stückliste & Export** steht über der Stückliste eine Zusammenfas
 
 - **Preistabelle BoardLab**: JLC-Preise der gängigen Teile, mit Stand – sofort da, ohne Internet.
 - **JLC-Sortiment der Bibliothek**: wenn der Abgleich mit dem JLC-Sortiment heruntergeladen ist, auch Lagerbestand und Basic/Extended.
-- **LCSC online**: für Positionen ohne Preis fragt **bei LCSC online abfragen** die öffentliche Teileseite ab – kostenlos, ohne Anmeldung. Das hat Vorrang vor den gespeicherten Preisen.
+- **Online, automatisch**: Positionen, die Sortiment und Preistabelle nicht kennen, fragt die Stückliste beim Öffnen selbst ab – zuerst **JLCPCB** (JLC-Staffel, Lager, Klasse), gebündelt zu je 10 Nummern und Nummer für Nummer mit Pause, dann **LCSC** nur für den Rest. Kostenlos, ohne Anmeldung; Antworten bleiben eine Woche zwischengespeichert. Ein LCSC-Händlerpreis ersetzt nie einen JLC-Preis.
+- Bleibt eine Position ohne Preis, steht der **Grund** in der Zeile: keine LCSC-Nummer, Nummer unbekannt, JLCPCB und LCSC nennen keinen Preis oder Abfrage ohne Antwort (dann **erneut online abfragen**).
+- Ist das JLC-Sortiment nicht geladen, gilt die Klasse aus dem Import (EasyEDA: „JLCPCB Part Class"), bis JLCPCB online sie nennt.
 - Die Maus über einem Stückpreis zeigt die Quelle und den Lagerbestand. **Basic** (grün), **Preferred** (blau) und **Extended** (orange) stehen unter der LCSC-Nummer.
 
 > ⚠️ **Achtung:** Positionen ohne LCSC-Nummer oder ohne Preis fehlen in der Summe; die Zeile über der Tabelle sagt, wie viele es sind. Preise ändern sich laufend, verbindlich ist der Warenkorb bei JLCPCB.

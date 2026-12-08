@@ -38,7 +38,7 @@ export function regulatorOut(text: string): number | undefined {
 }
 
 /** Pin-Rolle eines Pads aus Schaltplan-Pinnamen oder der Gehäusebelegung der Datenbank. */
-function padRoles(board: Board, f: Footprint): Map<string, string> {
+export function padRoles(board: Board, f: Footprint): Map<string, string> {
   const roles = new Map<string, string>()
   const sym = board.schematic?.symbols.filter(s => s.ref === f.ref) ?? []
   for (const s of sym) { const d = board.schematic!.defs[s.def]; if (d) for (const p of unitPins(d, s.unit)) roles.set(p.num, p.name.toUpperCase().replace(/~\{|\}|[\s_]/g, '')) }
