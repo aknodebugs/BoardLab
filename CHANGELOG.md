@@ -5,6 +5,9 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 
 ## 0.7.1
 
+### Neu
+- **Echte 3D-Modelle für EasyEDA-Projekte:** In der Ansicht lädt „Echte Modelle von EasyEDA laden“ zu jedem Bauteil mit LCSC-Nummer das 3D-Modell aus der EasyEDA-Bibliothek (Internet nötig, einmal geladene Modelle bleiben zwischengespeichert). Das Modell wird nur übernommen, wenn die Pads des Bibliotheks-Footprints zum Bauteil passen – auch um 90° gedreht –, und über die Padmitte ausgerichtet. Die Zuordnung wird im Projekt gespeichert. Die Modellkennungen aus EasyEDA Pro selbst kennt der Modellserver nicht, daher der Weg über die LCSC-Nummer.
+
 ### Behoben
 - **EasyEDA-Import: nicht bestückte Teile:** Was in EasyEDA am Bauteil mit „Add into BOM: no“ aus der Stückliste genommen ist, gilt jetzt als nicht bestückt – es fehlt in Stückliste, Bestückungsdaten und in der 3D-Ansicht der fertigen Platine (nur Pads und Bohrungen bleiben). Bisher wurde nur die Angabe am Bauteiltyp gelesen.
 - **EasyEDA-Import: 3D-Körper:** Kleine Gehäuse wie SOT-23 saßen schief über den Pads (ungleich lange Beine) oder wurden als QFN ohne Beine gezeigt, weil die EasyEDA-Kontur die Pin-1-Markierung enthält. Jetzt gelten die Maße aus dem Footprint-Namen, mittig über den Pads. WiFi-Module erscheinen als Modul mit Abschirmblech, Tantal-Gehäuse (CASE-A…E) als Tantal, USB-Buchsen nicht mehr 7 mm hoch. Auf dem Bauteil steht die Teilenummer statt der chinesischen LCSC-Beschreibung.

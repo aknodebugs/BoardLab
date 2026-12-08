@@ -13,6 +13,7 @@ import { bomLines, jlcBomCsv, jlcCplCsv } from '@core/export/jlc'
 import { bomPriceSource, noteLcscAnswer, onSortiment, priceBom, priceGaps, sortimentLoader, type LcscAnswers, type PriceSource, type Sortiment } from '@core/export/bomPrice'
 import { JLC_PRICES } from '@core/export/price'
 import { api, lcscPart } from './partSource'
+import { matchEasyedaModel } from '@core/library/online'
 import { exportKicadPcb, exportKicadReport } from '@core/kicad/exportPcb'
 import { MASKS, type BoardStyle, type MaskColor } from './three/paint'
 import { saveFile } from './platform'
@@ -28,7 +29,8 @@ type Pkgs = Map<string, PkgInfo>
 const COLORS = ['#4cc2ff', '#ff7a59', '#7ee081', '#ffd166', '#c792ea', '#f78fb3']
 
 // ---------------------------------------------------------------- Ansicht
-export function ViewPanel({ board, pkgs, style, setStyle, selected, setSelected, resolved, lib, setLib, modelStatus, realModels, setRealModels, modelLib, assignModel, placements, exportStep }: {
+export function ViewPanel({ board, pkgs, style, setStyle, selected, setSelected, resolved, lib, setLib, modelStatus, realModels, setRealModels, modelLib, assignModel, placements, exportStep, onChange }: {
+  onChange: (b: Board) => void
   modelStatus: string; realModels: boolean; setRealModels: (b: boolean) => void
   modelLib: Record<string, LibraryModel>; assignModel: (footprint: string, file: File | null, tf?: ModelTransform) => void; placements: Model3D[]
   exportStep: (withModels: boolean) => Promise<string>
@@ -39,6 +41,33 @@ export function ViewPanel({ board, pkgs, style, setStyle, selected, setSelected,
   const [stepMsg, setStepMsg] = useState('')
   const [stepBusy, setStepBusy] = useState(false)
   useEffect(() => setStepMsg(''), [board])
+  // Echte Modelle von EasyEDA über die LCSC-Nummer für Bauteile ohne Modell (z. B. aus EasyEDA Pro eingelesen)
+  const eeCand = useMemo(() => board.footprints.filter(f => f.ref && !f.dnp && !f.models.length && /^C\d{1,12}$/.test(f.props.LCSC ?? '')), [board])
+  const [eeMsg, setEeMsg] = useState('')
+  const [eeBusy, setEeBusy] = useState(false)
+  const loadEasyedaModels = async () => {
+    setEeBusy(true)
+    const codes = [...new Set(eeCand.map(f => f.props.LCSC))], std = new Map<string, Footprint | null>()
+    let done = 0
+    const next = async () => {
+      for (let c = codes.shift(); c; c = codes.shift()) {
+        try { std.set(c, (await lcscPart(c)).ee.lf?.footprint ?? null) } catch { std.set(c, null) }
+        setEeMsg(`Suche 3D-Modelle bei EasyEDA … ${++done} von ${std.size + codes.length}`)
+      }
+    }
+    await Promise.all([next(), next(), next(), next()])
+    const miss: string[] = []
+    let hit = 0
+    const footprints = board.footprints.map(f => {
+      if (!eeCand.includes(f)) return f
+      const s = std.get(f.props.LCSC), m = s ? matchEasyedaModel(f, s) : null
+      if (m) { hit++; return { ...f, models: [m] } }
+      miss.push(f.ref); return f
+    })
+    if (hit) onChange({ ...board, footprints })
+    setEeMsg(`${hit} Bauteile haben jetzt ihr echtes 3D-Modell.` + (miss.length ? ` Ohne passendes Modell (Pads weichen ab oder EasyEDA führt keins): ${miss.sort(refSort).join(', ')}.` : ''))
+    setEeBusy(false)
+  }
   const parts = useMemo(() => board.footprints.filter(f => f.ref).sort((a, b) => refSort(a.ref, b.ref)), [board])
   const shown = parts.filter(f => !q || (f.ref + ' ' + f.value + ' ' + f.lib).toLowerCase().includes(q.toLowerCase()))
   const sel = parts.find(f => f.ref === selected)
@@ -59,6 +88,10 @@ export function ViewPanel({ board, pkgs, style, setStyle, selected, setSelected,
 
       <label className="check line"><input type="checkbox" checked={realModels} onChange={e => setRealModels(e.target.checked)} />Echte 3D-Modelle verwenden</label>
       <p className="hint">{modelStatus || (board.models3d?.length ? '' : 'Diese Datei enthält keine eingebetteten 3D-Modelle – die Bauteile werden aus Gehäusetyp und Pads erzeugt.')}</p>
+      {realModels && eeCand.length > 0 && <div className="row">
+        <button disabled={eeBusy} onClick={() => void loadEasyedaModels()} title="Lädt die 3D-Modelle zu den LCSC-Nummern von EasyEDA (Internet nötig) und speichert die Zuordnung im Projekt; geladene Modelle liegen danach in der Bibliothek.">Echte Modelle von EasyEDA laden ({eeCand.length} Bauteile mit LCSC-Nummer)</button>
+      </div>}
+      {eeMsg && <p className="hint">{eeMsg}</p>}
 
       <h2>Für die Gehäusekonstruktion</h2>
       <div className="row" data-help="step-export">

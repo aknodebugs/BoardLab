@@ -5,7 +5,8 @@ import { readFileSync, mkdtempSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { easyedaKey, easyedaPlacements, parseDigikeySearch, parseEasyeda, parseJlcSearch, parseLcscPart, svgArcMid } from '../src/core/library/online'
+import { rotate } from '../src/core/geom'
+import { easyedaKey, easyedaPlacements, matchEasyedaModel, parseDigikeySearch, parseEasyeda, parseJlcSearch, parseLcscPart, svgArcMid } from '../src/core/library/online'
 import { previewBoard } from '../src/core/library/kicadLib'
 import { classify } from '../src/core/packages'
 import { handleExt } from '../src/net/ext'
@@ -43,6 +44,22 @@ async function main() {
   ok(near(hf.pads[1].at.x - hf.pads[0].at.x, 2.54) || near(hf.pads[0].at.x - hf.pads[1].at.x, 2.54), 'Stiftleiste: Raster 2,54 mm')
   ok(near(h.model!.z, -3.0) && near(h.model!.center.x, 0, 0.02), 'Stiftleiste: Stifte ragen 3 mm unter die Platine, Modell mittig über den Pads')
   ok(parseEasyeda({}).lf === null && parseEasyeda(null).notes.length > 0, 'leere Antwort: kein Footprint, aber ein Hinweis')
+
+  console.log('=== Echtes Modell für ein eingelesenes Bauteil (EasyEDA Pro) über die LCSC-Nummer')
+  {
+    const m0 = fp.models[0]
+    // Bauteil wie aus EasyEDA Pro: gleiche Pads, aber um (1, 2) mm verschoben gegenüber dem Bibliotheks-Footprint
+    const shifted = { ...fp, models: [], pads: fp.pads.map(p => ({ ...p, local: { x: p.local.x + 1, y: p.local.y + 2 } })) }
+    const m = matchEasyedaModel(shifted, fp)
+    ok(!!m && m.path === m0.path && near(m.offset[0], m0.offset[0] + 1) && near(m.offset[1], m0.offset[1] - 2) && m.rotate[2] === m0.rotate[2], 'verschobener Footprint: Modell wandert mit den Pads mit')
+    // um 90° gedreht abgelegter Footprint: Pads passen erst gedreht, das Modell dreht mit
+    const turned = { ...fp, models: [], pads: fp.pads.map(p => ({ ...p, local: rotate(p.local, 90) })) }
+    const mt = matchEasyedaModel(turned, fp)
+    const c = rotate({ x: m0.offset[0], y: -m0.offset[1] }, 90)
+    ok(!!mt && near(mt.offset[0], c.x) && near(-mt.offset[1], c.y) && mt.rotate[2] === m0.rotate[2] - 90, 'um 90° gedrehter Footprint: Lage und Drehung des Modells folgen')
+    const other = { ...fp, models: [], pads: fp.pads.slice(1) }
+    ok(matchEasyedaModel(other, fp) === null, 'andere Pads: kein Modell (lieber erzeugter Körper als ein schiefes Modell)')
+  }
 
   console.log('=== Bogen')
   const m = svgArcMid({ x: 1, y: 0 }, { x: 0, y: 1 }, 1, 1, false, true)

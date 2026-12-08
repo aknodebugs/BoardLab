@@ -987,7 +987,7 @@ export function App() {
 
         {board && (
           <aside data-help={TAB_HELP[tab]}>
-            {tab === 'view' && <ViewPanel board={board} pkgs={pkgs} style={style} setStyle={setStyle} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} placements={placements} exportStep={exportStep} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
+            {tab === 'view' && <ViewPanel board={board} pkgs={pkgs} style={style} setStyle={setStyle} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} placements={placements} exportStep={exportStep} onChange={editBoard} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
             {tab === 'case' && caseStudio.panel}
             {tab === 'thermal' && <ThermalPanel board={board} pkgs={pkgs} powers={powers} setPowers={setPowers} settings={settings} setSettings={setSettings}
               result={result} progress={progress} run={() => runThermal()} selected={selected} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }}

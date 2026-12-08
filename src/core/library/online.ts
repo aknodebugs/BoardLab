@@ -197,3 +197,28 @@ export function easyedaPlacements(board: Board, have: (key: string) => boolean, 
   }
   return out
 }
+
+/**
+ * Echtes EasyEDA-Modell für ein eingelesenes Bauteil (z. B. aus EasyEDA Pro, dessen Modellkennungen der Modellserver nicht kennt):
+ * Modell und Lage stammen aus dem Bibliotheks-Footprint zur LCSC-Nummer. Der muss dieselben Pads tragen – notfalls um 90°-Schritte
+ * gedreht –; seine Lage wird über die Padmitte auf das Bauteil übertragen. Passt nichts, gibt es kein Modell (lieber erzeugter Körper als schief).
+ */
+export function matchEasyedaModel(f: Footprint, std: Footprint): Footprint['models'][number] | null {
+  const m = std.models[0]
+  if (!m || !isEasyedaModel(m.path)) return null
+  const own = f.pads.filter(p => p.type !== 'np_thru'), lib = std.pads.filter(p => p.type !== 'np_thru')
+  if (!own.length || own.length !== lib.length) return null
+  const mid = (ps: Pad[]) => { const xs = ps.map(p => p.local.x), ys = ps.map(p => p.local.y); return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 } }
+  const co = mid(own), cl = mid(lib)
+  const rel = (ps: Pad[], c: Vec2) => ps.map(p => ({ num: p.num, x: p.local.x - c.x, y: p.local.y - c.y }))
+  const a = rel(own, co), b0 = rel(lib, cl)
+  for (const k of [0, 90, 180, 270]) {
+    const b = b0.map(p => ({ num: p.num, ...rotate({ x: p.x, y: p.y }, k) }))
+    // Pads gleicher Nummer an gleicher Stelle; ohne Nummern genügt die Lage
+    const fits = a.every(p => b.some(q => (q.num === p.num || !p.num || !q.num) && Math.hypot(q.x - p.x, q.y - p.y) < 0.15))
+    if (!fits) continue
+    const c = rotate({ x: m.offset[0] - cl.x, y: -m.offset[1] - cl.y }, k)
+    return { ...m, offset: [co.x + c.x, -(co.y + c.y), m.offset[2]], rotate: [m.rotate[0], m.rotate[1], m.rotate[2] - k] }
+  }
+  return null
+}
