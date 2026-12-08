@@ -226,14 +226,22 @@ export function importEasyedaStdText(text: string, name: string): Board {
 
 /** Zip aus EasyEDA: Pro-Projekt (.epru darin) oder Standard-Export (mehrere .json, die Platine wird herausgesucht). */
 export function importEasyedaArchive(bytes: Uint8Array, name: string): Board {
-  const files = unzipSync(bytes, { filter: f => /\.(epru|json)$/i.test(f.name) })
+  const files = unzipSync(bytes, { filter: f => /\.(epru|json|epcb2|eprj3)$/i.test(f.name) })
   const epru = Object.keys(files).find(k => /\.epru$/i.test(k))
   if (epru) return importEasyedaProText(strFromU8(files[epru]), name)
+  // EasyEDA-Pro-Ordnerprojekt (.eprj3) als Zip: Platine liegt in pcb/<Name>.epcb2 (bei mehreren die größte)
+  const epcb = Object.keys(files).filter(k => /\.epcb2$/i.test(k)).sort((x, y) => files[y].length - files[x].length)
+  if (epcb.length) {
+    const proj = Object.keys(files).find(k => /\.eprj3$/i.test(k))
+    const b = importEasyedaProText(strFromU8(files[epcb[0]]), proj ? proj.replace(/^.*\//, '').replace(/\.eprj3$/i, '') : name)
+    if (epcb.length > 1) b.warnings = [...(b.warnings ?? []), `Das Projekt enthält ${epcb.length} Platinen – geöffnet ist die umfangreichste (${epcb[0].replace(/^.*\//, '')}).`]
+    return b
+  }
   let last: Error | null = null, best: Board | null = null
   for (const k of Object.keys(files)) {
     const t = strFromU8(files[k]); if (!isEasyedaStd(t.slice(0, 400))) continue
     try { const b = importEasyedaStdText(t, name); if (!best || b.footprints.length + b.tracks.length > best.footprints.length + best.tracks.length) best = b } catch (e) { last = e as Error }
   }
   if (best) return best
-  throw last ?? new Error('In diesem Archiv liegt kein EasyEDA-Projekt (.epru oder .json).')
+  throw last ?? new Error('In diesem Archiv liegt kein EasyEDA-Projekt (.epru, .epcb2 oder .json).')
 }

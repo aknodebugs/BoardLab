@@ -643,7 +643,7 @@ export function App() {
       lockConfirmed.current = true
     }
     const text = saveProject(board, APP_VERSION)
-    const base = board.name.replace(/\.(boardlab|kicad_pcb|pcbdoc|epro2|epru|json|zip)$/i, '') + '.boardlab'
+    const base = board.name.replace(/\.(boardlab|kicad_pcb|pcbdoc|epro2|epru|eprj[23]?|epcb2|json|zip)$/i, '') + '.boardlab'
     // Welches Dokument gespeichert wird: Nach dem Warten (Dialog, Netzlaufwerk) kann ein anderes offen sein
     const doc = docSeq.current, n = ++S.seq
     let busy = 0, saved = false
@@ -938,7 +938,7 @@ export function App() {
                   <textarea rows={2} value={wish} placeholder="Oder beschreiben, was gebaut werden soll – z. B. „Dimmer für einen 12-V-LED-Streifen bis 3 A mit Hohlbuchse“" onChange={e => setWish(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); askAssistant(wish) } }} />
                   <button className="primary" disabled={!wish.trim()} onClick={() => askAssistant(wish)}>Bauen lassen</button>
                 </div>}
-                <ul className="formats"><li className="ok">KiCad <code>.kicad_pcb</code></li><li className="ok">Altium Designer <code>.PcbDoc</code></li><li className="ok">EasyEDA Pro <code>.epro2</code> und Standard <code>.json</code></li><li className="ok">BoardLab-Projekt <code>.boardlab</code></li><li>EasyEDA Pro <code>.epro</code> – in Arbeit</li></ul>
+                <ul className="formats"><li className="ok">KiCad <code>.kicad_pcb</code></li><li className="ok">Altium Designer <code>.PcbDoc</code></li><li className="ok">EasyEDA Pro <code>.epro2</code>, <code>.eprj3</code> und Standard <code>.json</code></li><li className="ok">BoardLab-Projekt <code>.boardlab</code></li><li>EasyEDA Pro <code>.epro</code> – in Arbeit</li></ul>
               </div>
             </div>
           )}

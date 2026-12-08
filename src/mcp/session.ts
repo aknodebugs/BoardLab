@@ -25,6 +25,7 @@ import { ipc2221Width } from '../core/checks'
 import { fileURLToPath } from 'node:url'
 import type { Board, Footprint, Vec2 } from '../core/model'
 import { importBoard } from '../core/importBoard'
+import { eprj3Board } from './eprj3'
 import { saveProject } from '../core/edit/project'
 import { checkLayout } from '../core/edit/copper'
 import { refillZones } from '../core/edit/pour'
@@ -205,14 +206,14 @@ export class Session {
   openProject(a: { path: string }) {
     const p = resolve(a.path)
     if (!existsSync(p)) throw new Error(`Datei nicht gefunden: ${p}`)
-    this.board = importBoard(basename(p), new Uint8Array(readFileSync(p))); this.file = p; this.built = null; this.planFor = null
+    this.board = importBoard(basename(p), eprj3Board(p)?.bytes ?? new Uint8Array(readFileSync(p))); this.file = p; this.built = null; this.planFor = null
     return this.summary()
   }
   saveProject(a: { path?: string }) {
     const b = this.need()
     let p = a.path ? resolve(a.path) : this.file
     if (!p) throw new Error('Für ein neues Projekt ist beim ersten Speichern ein Pfad nötig (path).')
-    if (!/\.boardlab$/i.test(p)) p = p.replace(/\.(kicad_pcb|pcbdoc|epro2|epru|json|zip)$/i, '') + '.boardlab' // Originaldateien werden nie überschrieben
+    if (!/\.boardlab$/i.test(p)) p = p.replace(/\.(kicad_pcb|pcbdoc|epro2|epru|eprj[23]?|epcb2|json|zip)$/i, '') + '.boardlab' // Originaldateien werden nie überschrieben
     writeFileSync(p, saveProject(b)); this.file = p
     return { saved: p, hint: 'In BoardLab über „Öffnen…" laden (oder Doppelklick auf die Datei).' }
   }

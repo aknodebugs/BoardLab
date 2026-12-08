@@ -183,9 +183,9 @@ export const TOPICS: HelpTopic[] = [
       { shot: 'open-lock', caption: 'Dasselbe Projekt ist schon auf einem anderen Rechner geöffnet', marks: { 1: 'Der Hinweis: seit wann, auf welchem Rechner und von wem die Datei geöffnet ist', 2: 'Speichern unter … legt den eigenen Stand als neue Datei ab', 3: 'Ausblenden schließt nur den Hinweis – die Sperre bleibt', 4: 'Solange die Sperre besteht, steht es auch hier; ein Klick holt den Hinweis zurück' } },
       { tip: 'Solange das Projekt offen ist, frischt BoardLab seine Sperre bei jedem Speichern und etwa stündlich auf. Bleibt eine Sperre liegen (z. B. nach einem Absturz), übernimmt BoardLab sie von selbst: auf demselben Rechner sofort, von einem anderen Rechner aus erst nach 24 Stunden ohne Lebenszeichen – bis dahin erscheint dort weiter der Hinweis. Ist der Ordner schreibgeschützt, entfällt die Sperre still – Öffnen und Speichern gehen trotzdem.' },
       { h: 'Lesbare Formate' },
-      { list: ['KiCad `.kicad_pcb`', 'Altium Designer `.PcbDoc`', 'EasyEDA Pro `.epro2`, `.epru` und Zip-Sicherungen', 'EasyEDA Standard `.json`', 'BoardLab-Projekt `.boardlab`'] },
+      { list: ['KiCad `.kicad_pcb`', 'Altium Designer `.PcbDoc`', 'EasyEDA Pro `.epro2`, `.epru` und Zip-Sicherungen', 'EasyEDA-Pro-Ordnerprojekt `.eprj3` (Desktop-App: liest die Platine aus dem Unterordner `pcb`), einzelne `.epcb2` oder der Projektordner als Zip', 'EasyEDA Standard `.json`', 'BoardLab-Projekt `.boardlab`'] },
       { warn: 'Eine eingelesene Platine wird nie in ihrer Ursprungsdatei verändert. Änderungen landen nur im BoardLab-Projekt.' },
-      { tip: 'Die Arbeitsdateien von EasyEDA Pro enthalten die Platine nicht direkt: `.eprj`/`.eprj2` sind Datenbanken, `.eprj3` ist nur die Projektbeschreibung eines Projektordners. BoardLab lässt sie auswählen und erklärt den Weg. In EasyEDA über „Datei → Exportieren → EasyEDA Pro" eine `.epro2` erzeugen und die öffnen.' }
+      { tip: 'Die Arbeitsdateien von EasyEDA Pro enthalten die Platine nicht direkt: `.eprj`/`.eprj2` sind Datenbanken. BoardLab erklärt dann den Weg. In EasyEDA über „Datei → Exportieren → EasyEDA Pro" eine `.epro2` erzeugen und die öffnen.' }
     ],
     see: ['start', 'view', 'backup']
   },

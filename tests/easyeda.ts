@@ -1,6 +1,9 @@
 // EasyEDA-Pro-Import prüfen:  npx tsx tests/easyeda.ts [Projektdateien .epro2/.epru/.zip ...]
-import { readFileSync } from 'node:fs'
-import { basename } from 'node:path'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { strToU8, zipSync } from 'fflate'
+import { eprj3Board } from '../src/mcp/eprj3'
+import { basename, join } from 'node:path'
 import { BOARD_EXTENSIONS, importBoard } from '../src/core/importBoard'
 import { importEasyedaProText, pathLoops } from '../src/core/easyeda/importPro'
 import { checkLayout } from '../src/core/edit/copper'
@@ -79,7 +82,19 @@ ok(/Arbeitsdatei von EasyEDA Pro/.test(msg), 'Datenbankdatei (.eprj) wird erklä
 const manifest = JSON.stringify({ name: 'Testprojekt', owner_uuid: 'x', cbb_project: 0, boards: [], format: 'folder',
   profile: { boards: { b1: { uuid: 'b1', title: 'Haupt' } }, schematics: {}, sheets: {}, pcbs: { p1: { uuid: 'p1', title: 'PCB1', board: 'b1' } } } }, null, 2)
 msg = ''; try { importBoard('x.eprj3', new TextEncoder().encode(manifest)) } catch (e) { msg = (e as Error).message }
-ok(/Projektbeschreibung eines EasyEDA-Pro-Projekts/.test(msg) && /Testprojekt/.test(msg) && /PCB1/.test(msg) && /\.epro2/.test(msg), 'Projektbeschreibung (.eprj3) wird erkannt und erklärt')
+ok(/Projektbeschreibung eines EasyEDA-Pro-Projekts/.test(msg) && /Testprojekt/.test(msg) && /PCB1/.test(msg) && /\.epcb2/.test(msg), 'Projektbeschreibung (.eprj3) wird erkannt und erklärt')
+// Ordnerprojekt: .epcb2 direkt, als Zip und über die .eprj3 im Projektordner
+const viaEpcb = importBoard('PCB1.epcb2', new TextEncoder().encode(text))
+ok(viaEpcb.footprints.length > 0 && viaEpcb.name === 'PCB1', '.epcb2 wird wie eine .epru gelesen')
+const zipped = zipSync({ 'Testprojekt/Testprojekt.eprj3': strToU8(manifest), 'Testprojekt/pcb/PCB1.epcb2': strToU8(text), 'Testprojekt/sch/S/S.esch2': strToU8('') })
+const viaZip = importBoard('Ordner.zip', zipped)
+ok(viaZip.footprints.length === viaEpcb.footprints.length && viaZip.name === 'Testprojekt', 'Projektordner als Zip: Platine aus pcb/, Name aus der .eprj3')
+const tmp = mkdtempSync(join(tmpdir(), 'eprj3-')); mkdirSync(join(tmp, 'pcb'))
+writeFileSync(join(tmp, 'Testprojekt.eprj3'), manifest); writeFileSync(join(tmp, 'pcb', 'PCB1.epcb2'), text)
+const found = eprj3Board(join(tmp, 'Testprojekt.eprj3'))
+ok(!!found && importBoard('Testprojekt.eprj3', found.bytes).footprints.length === viaEpcb.footprints.length, '.eprj3 im Projektordner: Platine wird aus pcb/ gelesen')
+ok(eprj3Board(join(tmp, 'pcb', 'PCB1.epcb2')) === null, 'andere Dateien werden nicht umgeleitet')
+rmSync(tmp, { recursive: true, force: true })
 ok(BOARD_EXTENSIONS.includes('eprj3'), '.eprj3 ist als Dateityp eingetragen')
 
 for (const file of process.argv.slice(2)) {
