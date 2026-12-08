@@ -162,7 +162,7 @@ export async function openBoardFile(): Promise<OpenedFile | null> {
   if (api) return api.openBoard()
   return new Promise(resolve => {
     const inp = document.createElement('input')
-    inp.type = 'file'; inp.accept = '.kicad_pcb,.PcbDoc,.pcbdoc,.epro2,.epru,.json,.zip,.boardlab'
+    inp.type = 'file'; inp.accept = '.kicad_pcb,.PcbDoc,.pcbdoc,.epro2,.epru,.eprj,.eprj2,.eprj3,.json,.zip,.boardlab'
     inp.onchange = async () => { const f = inp.files?.[0]; resolve(f ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : null) }
     inp.click()
   })

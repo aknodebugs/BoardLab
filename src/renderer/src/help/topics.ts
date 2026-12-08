@@ -185,7 +185,7 @@ export const TOPICS: HelpTopic[] = [
       { h: 'Lesbare Formate' },
       { list: ['KiCad `.kicad_pcb`', 'Altium Designer `.PcbDoc`', 'EasyEDA Pro `.epro2`, `.epru` und Zip-Sicherungen', 'EasyEDA Standard `.json`', 'BoardLab-Projekt `.boardlab`'] },
       { warn: 'Eine eingelesene Platine wird nie in ihrer Ursprungsdatei verändert. Änderungen landen nur im BoardLab-Projekt.' },
-      { tip: 'Die Arbeitsdatei von EasyEDA Pro (`.eprj`) ist eine Datenbank. In EasyEDA über „Datei → Exportieren → EasyEDA Pro" eine `.epro2` erzeugen und die öffnen.' }
+      { tip: 'Die Arbeitsdatei von EasyEDA Pro (`.eprj`, `.eprj2`, `.eprj3`) ist eine Datenbank. BoardLab lässt sie auswählen und erklärt den Weg. In EasyEDA über „Datei → Exportieren → EasyEDA Pro" eine `.epro2` erzeugen und die öffnen.' }
     ],
     see: ['start', 'view', 'backup']
   },

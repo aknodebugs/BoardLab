@@ -59,7 +59,7 @@ useLibrary(libraryDir)
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }])
 
 /** Datei, die beim Start mitgegeben wurde (Doppelklick / „Öffnen mit" / Kommandozeile). */
-const initialFile = process.argv.slice(1).find(a => /\.(kicad_pcb|pcbdoc|boardlab|epro2|epru|json)$/i.test(a) && existsSync(a))
+const initialFile = process.argv.slice(1).find(a => /\.(kicad_pcb|pcbdoc|boardlab|epro2|epru|eprj[23]?|json)$/i.test(a) && existsSync(a))
 
 let mainWin: BrowserWindow | null = null
 function createWindow() {
@@ -84,7 +84,7 @@ const saveDialog = (o: Electron.SaveDialogOptions) => mainWin ? dialog.showSaveD
 ipcMain.handle('board:open', async () => {
   const r = await openDialog({
     title: 'Platine öffnen',
-    filters: [{ name: 'Platinen (KiCad, Altium, EasyEDA, BoardLab)', extensions: ['kicad_pcb', 'PcbDoc', 'epro2', 'epru', 'json', 'zip', 'boardlab'] }, { name: 'Alle Dateien', extensions: ['*'] }],
+    filters: [{ name: 'Platinen (KiCad, Altium, EasyEDA, BoardLab)', extensions: ['kicad_pcb', 'PcbDoc', 'epro2', 'epru', 'eprj', 'eprj2', 'eprj3', 'json', 'zip', 'boardlab'] }, { name: 'Alle Dateien', extensions: ['*'] }],
     properties: ['openFile']
   })
   if (r.canceled || !r.filePaths[0]) return null

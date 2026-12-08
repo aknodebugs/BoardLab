@@ -1,7 +1,7 @@
 // EasyEDA-Pro-Import prüfen:  npx tsx tests/easyeda.ts [Projektdateien .epro2/.epru/.zip ...]
 import { readFileSync } from 'node:fs'
 import { basename } from 'node:path'
-import { importBoard } from '../src/core/importBoard'
+import { BOARD_EXTENSIONS, importBoard } from '../src/core/importBoard'
 import { importEasyedaProText, pathLoops } from '../src/core/easyeda/importPro'
 import { checkLayout } from '../src/core/edit/copper'
 import { runDrc } from '../src/core/drc'
@@ -75,6 +75,9 @@ let msg = ''; try { importEasyedaProText(line('DOCHEAD', '', { docType: 'SCH_PAG
 ok(/keine Platine/.test(msg), 'Projekt ohne Platine wird verständlich abgelehnt')
 msg = ''; try { importBoard('x.eprj', new TextEncoder().encode('SQLite format 3\0....')) } catch (e) { msg = (e as Error).message }
 ok(/Arbeitsdatei von EasyEDA Pro/.test(msg), 'Datenbankdatei (.eprj) wird erklärt statt mit Formatfehler abgewiesen')
+msg = ''; try { importBoard('x.eprj3', new TextEncoder().encode('SQLite format 3\0....')) } catch (e) { msg = (e as Error).message }
+ok(/\.eprj3/.test(msg), 'Datenbankdatei (.eprj3) wird erklärt')
+ok(BOARD_EXTENSIONS.includes('eprj3'), '.eprj3 ist als Dateityp eingetragen')
 
 for (const file of process.argv.slice(2)) {
   console.log(basename(file))
