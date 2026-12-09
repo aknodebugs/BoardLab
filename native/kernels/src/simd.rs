@@ -13,6 +13,8 @@ mod f2 {
         #[inline(always)] pub fn lo(self) -> f64 { f64x2_extract_lane::<0>(self.0) }
         #[inline(always)] pub fn hi(self) -> f64 { f64x2_extract_lane::<1>(self.0) }
         #[inline(always)] pub fn sqrt(self) -> F2 { F2(f64x2_sqrt(self.0)) }
+        #[inline(always)] pub fn ceil(self) -> F2 { F2(f64x2_ceil(self.0)) }
+        #[inline(always)] pub fn floor(self) -> F2 { F2(f64x2_floor(self.0)) }
     }
     impl core::ops::Add for F2 { type Output = F2; #[inline(always)] fn add(self, o: F2) -> F2 { F2(f64x2_add(self.0, o.0)) } }
     impl core::ops::Sub for F2 { type Output = F2; #[inline(always)] fn sub(self, o: F2) -> F2 { F2(f64x2_sub(self.0, o.0)) } }
@@ -29,6 +31,8 @@ mod f2 {
         #[inline(always)] pub fn lo(self) -> f64 { self.0 }
         #[inline(always)] pub fn hi(self) -> f64 { self.1 }
         #[inline(always)] pub fn sqrt(self) -> F2 { F2(self.0.sqrt(), self.1.sqrt()) }
+        #[inline(always)] pub fn ceil(self) -> F2 { F2(self.0.ceil(), self.1.ceil()) }
+        #[inline(always)] pub fn floor(self) -> F2 { F2(self.0.floor(), self.1.floor()) }
     }
     impl core::ops::Add for F2 { type Output = F2; fn add(self, o: F2) -> F2 { F2(self.0 + o.0, self.1 + o.1) } }
     impl core::ops::Sub for F2 { type Output = F2; fn sub(self, o: F2) -> F2 { F2(self.0 - o.0, self.1 - o.1) } }

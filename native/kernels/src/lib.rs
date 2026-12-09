@@ -5,6 +5,7 @@
 pub mod astar;
 pub mod copper;
 pub mod current;
+pub mod grid;
 pub mod simd;
 pub mod thermal;
 

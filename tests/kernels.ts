@@ -3,7 +3,8 @@
 //   npx tsx tests/kernels.ts
 import { importBoard } from '../src/core/importBoard'
 import { demoKicadPcb } from '../src/core/demo'
-import { buildRouteGrid, findPath } from '../src/core/edit/pathfind'
+import { autoRouteNet, buildRouteGrid, fanoutPads, findPath } from '../src/core/edit/pathfind'
+import { clearFillMemo, refillZones } from '../src/core/edit/pour'
 import { routeAll } from '../src/core/edit/routeAll'
 import { analyzeCopper, checkLayout, netAirwires } from '../src/core/edit/copper'
 import { runDrc } from '../src/core/drc'
@@ -65,6 +66,43 @@ async function main() {
   }
   ok(total > 10 && same === total, `${same} von ${total} Suchen gleich (${found} mit Weg)`)
 
+  console.log('=== Rasteraufbau (Sperrkarten): Rust = TypeScript, Byte für Byte')
+  {
+    // dazu eine Platine mit allem, was der Rasteraufbau kennt: vier Lagen, Ausschnitt, Sperrbereich, Bogen, feste Fläche
+    const bb = board.bbox, c = { x: (bb.minX + bb.maxX) / 2, y: (bb.minY + bb.maxY) / 2 }
+    const sq = (m: Vec2, h: number): Vec2[] => [{ x: m.x - h, y: m.y - h }, { x: m.x + h, y: m.y - h }, { x: m.x + h, y: m.y + h }, { x: m.x - h, y: m.y + h }]
+    const rich: Board = {
+      ...board, copperLayers: ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'],
+      outline: [board.outline[0], sq(c, 1.5)],
+      pourCutouts: [{ layer: '*', poly: sq({ x: c.x + 6, y: c.y - 4 }, 2), keepout: true }, { layer: 'B.Cu', poly: sq({ x: c.x - 7, y: c.y + 3 }, 1.2), keepout: true }],
+      pours: board.pours?.map(p => ({ ...p, firm: true })),
+      tracks: [...board.tracks, { layer: 'F.Cu', a: { x: c.x - 8, y: c.y }, m: { x: c.x - 5, y: c.y - 3 }, b: { x: c.x - 2, y: c.y }, w: 0.3, net: 2 }, { layer: 'In1.Cu', a: { x: c.x - 9, y: c.y + 5 }, b: { x: c.x + 9, y: c.y + 6.3 }, w: 0.2, net: 3 }],
+    }
+    let same = 0, total = 0, tr = 0, tt = 0
+    for (const [name, b] of [['Demo', board], ['Demo ohne Kupfer', bare], ['vier Lagen, Ausschnitt, Sperrbereiche, Bogen', rich]] as [string, Board][]) {
+      for (const net of [0, ...nets.slice(0, 6)]) for (const [w, via, own] of [[0.25, { d: 0.6, drill: 0.3 }, true], [0.4, undefined, true], [0.3, { d: 0.8, drill: 0.4 }, false]] as const) {
+        const [a, d, ta, tb] = both(() => { const g = buildRouteGrid(b, net, w, via, undefined, own); return { blocked: g.blocked, viaBlocked: g.viaBlocked, nx: g.nx, ny: g.ny } })
+        tr += ta; tt += tb; total++
+        const e = differs(a, d); if (!e) same++; else console.log(`    ${name}, Netz ${net}, w ${w}: ${e}`)
+      }
+    }
+    ok(total >= 60 && same === total, `${same} von ${total} Rastern gleich (alle Lagen und Via-Karte) · Rust ${tr.toFixed(0)} ms, TypeScript ${tt.toFixed(0)} ms`)
+    // Raster wechseln: Das zuletzt gebaute liegt schon im Speicher der Suche, die anderen müssen neu hinein
+    const pads = (n: number) => bare.footprints.flatMap(f => f.pads.filter(p => p.net === n).map(p => p.at as Vec2))
+    const [p1, p2] = both(() => {
+      const g1 = buildRouteGrid(bare, nets[0], 0.25, { d: 0.6, drill: 0.3 }), g2 = buildRouteGrid(bare, nets[1], 0.25, { d: 0.6, drill: 0.3 })
+      const f = (g: typeof g1, n: number) => findPath(g, pads(n)[0], ['F.Cu'], pads(n)[1], ['F.Cu', 'B.Cu'], { vias: true })
+      return [f(g2, nets[1]), f(g1, nets[0]), f(g2, nets[1]), f(buildRouteGrid(bare, nets[2], 0.3), nets[2])]
+    })
+    ok(JSON.stringify(p1) === JSON.stringify(p2) && p1.filter(Boolean).length >= 2, 'Wechsel zwischen Rastern: gleiche Wege')
+    // schmaler Notbehelf mit Sollbreite (zwei Raster je Netz) und Vias, die die Via-Karte nachträglich ändern
+    const [r1, r2] = both(() => nets.slice(0, 4).map(n => { const r = autoRouteNet(bare, n, { w: 0.2, full: 0.5, via: { d: 0.6, drill: 0.3 } }); return [r.board.tracks, r.board.vias, r.routed, r.open] }))
+    ok(JSON.stringify(r1) === JSON.stringify(r2), `autoRouteNet mit Sollbreite: gleich (${r1.map(x => x[2]).join('/')} verlegt)`)
+    const gnd = board.pours?.[0]?.net ?? 1
+    const [f1, f2] = both(() => { const r = fanoutPads({ ...bare, pours: board.pours }, gnd, { w: 0.3, via: { d: 0.6, drill: 0.3 } }); return [r.board.tracks, r.board.vias, r.added, r.failed] })
+    ok(JSON.stringify(f1) === JSON.stringify(f2), `fanoutPads: gleich (${f1[2]} Vias)`)
+  }
+
   console.log('=== Unerreichbares Ziel: eingeschlossen → beide ohne Weg')
   {
     const g = buildRouteGrid(bare, nets[0], 0.25, { d: 0.6, drill: 0.3 })
@@ -95,6 +133,23 @@ async function main() {
   const [ra, rb, ta, tb] = both(() => routeAll(bare, { width: () => 0.25, via: { d: 0.6, drill: 0.3 }, passes: 2 }))
   ok(JSON.stringify([ra.board.tracks, ra.board.vias]) === JSON.stringify([rb.board.tracks, rb.board.vias]),
     `gleiche Bahnen (${ra.board.tracks.length}) und Vias (${ra.board.vias.length}) · Rust ${ta.toFixed(0)} ms, TypeScript ${tb.toFixed(0)} ms`)
+
+  console.log('=== Kupferflächen: gemerkte Füllung = frisch gerechnet')
+  {
+    const J = (r: ReturnType<typeof refillZones>) => JSON.stringify([r.board.zones, r.islandsRemoved, r.pours])
+    const steps: [string, Board][] = [['Demo', board], ['ohne jede 3. Bahn', { ...board, tracks: board.tracks.filter((_, i) => i % 3) }],
+      ['ohne Vias', { ...board, vias: [] }], ['Bahnen oben verändert', { ...board, tracks: board.tracks.filter((t, i) => t.layer !== 'F.Cu' || i % 2) }], ['wieder wie vorher', board]]
+    let same = 0, hits = 0
+    clearFillMemo()
+    for (const [, b] of steps) {
+      const t = performance.now(); const a = refillZones(b); const ta = performance.now() - t
+      clearFillMemo(); const c = refillZones(b)
+      if (J(a) === J(c)) same++
+      // gleich noch einmal: kommt ganz aus dem Speicher
+      const t2 = performance.now(); const d = refillZones(b); if (J(d) === J(c) && performance.now() - t2 <= ta) hits++
+    }
+    ok(same === steps.length && hits >= 1, `${same} von ${steps.length} Ständen gleich (mit und ohne gemerkte Füllungen)`)
+  }
 
   console.log('=== Thermik: Rust-Zeitschritte = TypeScript (bitgenau, auch Fortschritt und Zwischenbilder)')
   {

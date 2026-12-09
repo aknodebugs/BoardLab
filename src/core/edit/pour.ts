@@ -66,6 +66,43 @@ function spokes(p: Pad, gap: number, width: number): Vec2[][] {
 
 export interface RefillResult { board: Board; pours: number; islandsRemoved: number; ms: number }
 
+/**
+ * Fingerabdruck der Eingaben einer Fläche: alle Pfade Punkt für Punkt (ganzzahlig, wie Clipper sie bekommt) und die
+ * Zahlen, von denen das Ergebnis abhängt. Gleicher Abdruck → gleiche Füllung – so muss beim Bearbeiten nur die Fläche neu
+ * gerechnet werden, an deren Umgebung sich etwas geändert hat (eine Bahn oben lässt die Flächen der anderen Lagen stehen).
+ */
+class Print {
+  i = new Int32Array(1 << 12); n = 0; f: number[] = []; ok = true
+  private room(k: number) { if (this.n + k > this.i.length) { const b = new Int32Array(Math.max(2 * this.i.length, this.n + k)); b.set(this.i.subarray(0, this.n)); this.i = b } }
+  paths(ps: Path[]) {
+    let k = 1; for (const p of ps) k += 1 + 2 * p.length
+    this.room(k); const a = this.i; let n = this.n
+    a[n++] = ps.length
+    for (const p of ps) { a[n++] = p.length; for (const q of p) { a[n++] = q.X; a[n++] = q.Y; if (q.X !== (q.X | 0) || q.Y !== (q.Y | 0)) this.ok = false } }
+    this.n = n
+  }
+  key() {
+    let h1 = 0x811c9dc5, h2 = 0x9747b28c
+    const a = this.i
+    for (let k = 0; k < this.n; k++) { h1 = Math.imul(h1 ^ a[k], 0x01000193); h2 = Math.imul(h2 ^ a[k], 0x5bd1e995); h2 ^= h2 >>> 15 }
+    return `${h1 >>> 0}:${h2 >>> 0}:${this.n}:${this.f.join(',')}`
+  }
+}
+interface FillMemo { print: Int32Array; polys: Vec2[][]; holes: Vec2[][][]; kept: Path[]; islands: number }
+/** zuletzt gerechnete Füllungen (Schlüssel: Kurzform des Fingerabdrucks; Treffer werden voll verglichen) */
+const fillMemo = new Map<string, FillMemo>()
+const MEMO_MAX = 48
+/** Gemerkte Füllungen vergessen (Vergleichstests: frisch gerechnet = aus dem Speicher) */
+export function clearFillMemo() { fillMemo.clear() }
+const sameInts = (a: Int32Array, b: Int32Array, n: number) => { if (a.length !== n) return false; for (let k = 0; k < n; k++) if (a[k] !== b[k]) return false; return true }
+
+/** Hüllrechtecke von Pfaden [x0, y0, x1, y1] */
+const boxOf = (p: Path): [number, number, number, number] => {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+  for (const q of p) { if (q.X < x0) x0 = q.X; if (q.X > x1) x1 = q.X; if (q.Y < y0) y0 = q.Y; if (q.Y > y1) y1 = q.Y }
+  return [x0, y0, x1, y1]
+}
+
 /** Berechnet alle Kupferflächen mit Vorgabe neu. Füllungen ohne Vorgabe (freie Kupferformen) bleiben unverändert. */
 export function refillZones(board: Board): RefillResult {
   const t0 = Date.now(), nr = netRules(board)
@@ -128,12 +165,27 @@ export function refillZones(board: Board): RefillResult {
       if (d.pour.layer !== L) continue
       if (foreign(d.pour.net)) raw(clr(d.pour.net)).push(...d.paths); else { obstacles.push(...d.paths); own.push(...d.paths) }
     }
+    const outline = [toP(pour.outline)], ba = boardArea(pour.edgeClearance), cutouts = (board.pourCutouts ?? []).filter(c => c.layer === L || c.layer === '*').map(c => toP(c.poly))
+    // schon einmal mit genau diesen Eingaben gefüllt? Dann dasselbe Ergebnis ohne neue Rechnung
+    const pr = new Print()
+    pr.f.push(pour.minWidth, pour.net ? 1 : 0, pour.removeIslands ? 1 : 0, ba ? 1 : 0)
+    for (const ps of [outline, ba ?? [], cutouts, gaps, bridges, obstacles, own]) pr.paths(ps)
+    for (const [c, paths] of rawByClr) { pr.f.push(c); pr.paths(paths) }
+    const key = pr.ok ? pr.key() : null, hit = key !== null ? fillMemo.get(key) : undefined
+    if (hit && sameInts(hit.print, pr.i, pr.n)) {
+      fillMemo.delete(key!); fillMemo.set(key!, hit) // zuletzt genutzt: bleibt am längsten
+      islandsRemoved += hit.islands
+      done.push({ pour, paths: hit.kept })
+      if (hit.polys.length) zones.push({ layer: L, net: pour.net, polys: hit.polys, holes: hit.holes, filled: true, pour: idx })
+      continue
+    }
+    const islands0 = islandsRemoved
+
     for (const [c, paths] of rawByClr) obstacles.push(...offset(bool('union', paths), c))
 
-    let fill: Path[] = [toP(pour.outline)]
-    const ba = boardArea(pour.edgeClearance)
+    let fill: Path[] = outline
     if (ba) fill = bool('inter', fill, ba)
-    fill = bool('diff', fill, (board.pourCutouts ?? []).filter(c => c.layer === L || c.layer === '*').map(c => toP(c.poly)))
+    fill = bool('diff', fill, cutouts)
     const region = fill
     if (gaps.length) { fill = bool('diff', fill, gaps); fill = bool('union', [...fill, ...bool('inter', bridges, region)]) }
     fill = bool('diff', fill, obstacles)
@@ -144,19 +196,30 @@ export function refillZones(board: Board): RefillResult {
     c.AddPaths(fill, CL.PolyType.ptSubject, true)
     c.Execute(CL.ClipType.ctUnion, tree, CL.PolyFillType.pftNonZero, CL.PolyFillType.pftNonZero)
     const polys: Vec2[][] = [], holes: Vec2[][][] = [], kept: Path[] = []
+    // Inselprüfung nur gegen eigenes Kupfer, dessen Hüllrechteck die Insel überhaupt berührt (die Schnittfläche bleibt gleich)
+    const ownBox = own.map(boxOf)
     const walk = (node: any) => {
       for (const ch of node.Childs()) {
         if (ch.IsHole()) { walk(ch); continue }
         const hs: Path[] = ch.Childs().map((h: any) => h.Contour())
         const island: Path[] = [ch.Contour(), ...hs]
         if (Math.abs(area(island)) < 0.01) { islandsRemoved++; for (const h of ch.Childs()) walk(h); continue }
-        if (pour.net && pour.removeIslands && area(bool('inter', island, own)) < 1e-4) islandsRemoved++
+        if (pour.net && pour.removeIslands && touchArea(island) < 1e-4) islandsRemoved++
         else { polys.push(fromP(ch.Contour())); holes.push(hs.map(fromP)); kept.push(...island) }
         for (const h of ch.Childs()) walk(h)
       }
     }
+    function touchArea(island: Path[]) {
+      const [x0, y0, x1, y1] = boxOf(island[0])
+      const near = own.filter((_, k) => { const b = ownBox[k]; return b[0] <= x1 && b[2] >= x0 && b[1] <= y1 && b[3] >= y0 })
+      return near.length ? area(bool('inter', island, near)) : 0
+    }
     walk(tree)
     done.push({ pour, paths: kept })
+    if (key !== null) {
+      fillMemo.set(key, { print: pr.i.slice(0, pr.n), polys, holes, kept, islands: islandsRemoved - islands0 })
+      while (fillMemo.size > MEMO_MAX) fillMemo.delete(fillMemo.keys().next().value!)
+    }
     if (polys.length) zones.push({ layer: L, net: pour.net, polys, holes, filled: true, pour: idx })
   }
   return { board: { ...board, zones: [...fixed, ...zones] }, pours: order.length, islandsRemoved, ms: Date.now() - t0 }

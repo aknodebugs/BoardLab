@@ -9,7 +9,7 @@ import { analyzeCopper, checkLayout, netAirwires, netComponents, segSeg } from '
 import { corner45 } from './edit'
 import { neededWidth } from '../current/ampacity'
 import { neckedTracks } from './neck'
-import { astarNative, forgetGrid } from '../native/kernels'
+import { adoptGrid, astarNative, forgetGrid, routeGridKernel, routeGridNative } from '../native/kernels'
 
 export interface RouteGrid {
   pitch: number; x0: number; y0: number; nx: number; ny: number
@@ -53,6 +53,55 @@ function fillPoly(m: Uint8Array, g: RouteGridBase, poly: Vec2[], val: number) {
 }
 
 /**
+ * Zeichenbefehle des Rasteraufbaus. Karten: 0..nl−1 Lagen, nl Via-Karte, nl+1 Grundkarte (Rand), nl+2 Hilfskarte.
+ * Zwei Fassungen mit gleicher Wirkung: `TsOps` zeichnet sofort, `CmdOps` schreibt eine Befehlsliste für den Rust-Kern
+ * (native/kernels/src/grid.rs), der sie in derselben Reihenfolge abarbeitet – die Reihenfolge zählt, `fill` überschreibt.
+ */
+interface GridOps {
+  disc(m: number, c: Vec2, r: number, val?: number): void
+  capsule(m: number, a: Vec2, b: Vec2, r: number): void
+  poly(m: number, pts: Vec2[], val: number): void
+  fill(m: number, val: number): void
+  /** Grundkarte (nl+1) in Karte m kopieren */
+  copyEdge(m: number): void
+  /** eigenes Pad auf Lage l wieder freigeben, außer wo die Grundkarte sperrt */
+  ownFree(l: number, pts: Vec2[]): void
+}
+class TsOps implements GridOps {
+  constructor(private g: RouteGridBase, private maps: Uint8Array[]) {}
+  disc(m: number, c: Vec2, r: number, val = 1) { disc(this.maps[m], this.g, c, r, val) }
+  capsule(m: number, a: Vec2, b: Vec2, r: number) { capsule(this.maps[m], this.g, a, b, r) }
+  poly(m: number, pts: Vec2[], val: number) { fillPoly(this.maps[m], this.g, pts, val) }
+  fill(m: number, val: number) { this.maps[m].fill(val) }
+  copyEdge(m: number) { this.maps[m].set(this.maps[this.maps.length - 2]) }
+  ownFree(l: number, pts: Vec2[]) {
+    const base = this.g, pitch = base.pitch, free = this.maps[this.maps.length - 1], edge = this.maps[this.maps.length - 2]
+    fillPoly(free, base, pts, 1)
+    let y0 = Infinity, y1 = -Infinity, x0 = Infinity, x1 = -Infinity
+    for (const q of pts) { y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x) }
+    const iy0 = Math.max(0, Math.floor((y0 - base.y0) / pitch)), iy1 = Math.min(base.ny - 1, Math.ceil((y1 - base.y0) / pitch))
+    const ix0 = Math.max(0, Math.floor((x0 - base.x0) / pitch)), ix1 = Math.min(base.nx - 1, Math.ceil((x1 - base.x0) / pitch))
+    const m = this.maps[l]
+    for (let iy = iy0; iy <= iy1; iy++) for (let ix = ix0; ix <= ix1; ix++) { const k = iy * base.nx + ix; if (free[k]) { free[k] = 0; if (!edge[k]) m[k] = 0 } }
+  }
+}
+class CmdOps implements GridOps {
+  a = new Float64Array(1 << 14); n = 0
+  constructor(private pitch: number) {}
+  private room(k: number) { if (this.n + k > this.a.length) { const b = new Float64Array(Math.max(2 * this.a.length, this.n + k)); b.set(this.a.subarray(0, this.n)); this.a = b } }
+  private put(...v: number[]) { this.room(v.length); for (const x of v) this.a[this.n++] = x }
+  private pts(v: Vec2[]) { this.room(2 * v.length); const a = this.a; let n = this.n; for (const q of v) { a[n++] = q.x; a[n++] = q.y } this.n = n }
+  disc(m: number, c: Vec2, r: number, val = 1) { this.put(0, m, val, c.x, c.y, r) }
+  capsule(m: number, a: Vec2, b: Vec2, r: number) { this.put(1, m, a.x, a.y, b.x, b.y, r, Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / this.pitch))) }
+  poly(m: number, pts: Vec2[], val: number) { this.put(2, m, val, pts.length); this.pts(pts) }
+  fill(m: number, val: number) { this.put(3, m, val) }
+  copyEdge(m: number) { this.put(4, m) }
+  ownFree(l: number, pts: Vec2[]) { this.put(5, l, pts.length); this.pts(pts) }
+}
+
+let nativeGridFailed = false
+
+/**
  * Sperrkarte für eine Leiterbahn des Netzes `net` mit Breite `w`. Mit `via` entsteht zusätzlich die Karte der Stellen,
  * an denen ein Via dieser Größe auf allen Lagen Platz hat. Gegossene Flächen (mit Vorgabe) zählen nicht als Hindernis –
  * sie werden nach dem Verlegen neu gefüllt; feste Kupferformen fremder Netze schon. Eigene Pads sind betretbar
@@ -65,51 +114,54 @@ export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: 
   const base: RouteGridBase = { pitch, x0: bb.minX, y0: bb.minY, nx: Math.max(1, Math.ceil(W / pitch)), ny: Math.max(1, Math.ceil(H / pitch)) }
   const n = base.nx * base.ny, margin = pitch * 0.75
   const clr = (other: number) => Math.max(nr[net]?.clearance ?? rules.clearance, nr[other]?.clearance ?? rules.clearance)
-  const layers = board.copperLayers
+  const layers = board.copperLayers, NL = layers.length, VIA = NL, EDGE = NL + 1
+  // Rust-Kern: Befehle sammeln und dort zeichnen (gleiche Bytes); sonst gleich hier in TypeScript
+  const cmd = !nativeGridFailed && routeGridKernel() ? new CmdOps(pitch) : null
+  const maps = cmd ? [] : [...layers.map(() => new Uint8Array(n)), via ? new Uint8Array(n) : new Uint8Array(0), new Uint8Array(n), new Uint8Array(n)]
+  const ops: GridOps = cmd ?? new TsOps(base, maps)
   // Grundkarte: außerhalb der Platine, Ausschnitte und Kantenabstand
-  const edgeMap = (r: number) => {
-    const m = new Uint8Array(n).fill(1)
-    if (board.outline[0]) fillPoly(m, base, board.outline[0], 0); else m.fill(0)
-    for (const cut of board.outline.slice(1)) fillPoly(m, base, cut, 1)
-    for (const loop of board.outline) for (let i = 0; i < loop.length; i++) capsule(m, base, loop[i], loop[(i + 1) % loop.length], r)
-    return m
+  const edgeMap = (m: number, r: number) => {
+    ops.fill(m, 1)
+    if (board.outline[0]) ops.poly(m, board.outline[0], 0); else ops.fill(m, 0)
+    for (const cut of board.outline.slice(1)) ops.poly(m, cut, 1)
+    for (const loop of board.outline) for (let i = 0; i < loop.length; i++) ops.capsule(m, loop[i], loop[(i + 1) % loop.length], r)
   }
   const half = w / 2 + margin
-  const edge = edgeMap(rules.edge + half)
-  const blocked = layers.map(() => edge.slice())
+  edgeMap(EDGE, rules.edge + half)
+  for (let l = 0; l < NL; l++) ops.copyEdge(l)
   const viaR = via ? via.d / 2 + margin : 0
-  const viaBlocked = via ? edgeMap(rules.edge + viaR) : null
+  if (via) edgeMap(VIA, rules.edge + viaR)
   const li = (l: string) => layers.indexOf(l)
   /** Kupfer eintragen: in die Bahnkarte der Lage und – über alle Lagen – in die Via-Karte */
   const poly = (l: number, at: Vec2, size: Vec2, rot: number, shape: string, rratio: number, c: number) => {
-    fillPoly(blocked[l], base, padPolygon(at, size, rot, shape, rratio, c + half), 1)
-    if (viaBlocked) fillPoly(viaBlocked, base, padPolygon(at, size, rot, shape, rratio, c + viaR), 1)
+    ops.poly(l, padPolygon(at, size, rot, shape, rratio, c + half), 1)
+    if (via) ops.poly(VIA, padPolygon(at, size, rot, shape, rratio, c + viaR), 1)
   }
   for (const t of board.tracks) {
     if (t.net === net) continue
     const l = li(t.layer); if (l < 0) continue
     const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.15) : [t.a, t.b], c = clr(t.net)
-    for (let k = 1; k < pts.length; k++) { capsule(blocked[l], base, pts[k - 1], pts[k], t.w / 2 + c + half); if (viaBlocked) capsule(viaBlocked, base, pts[k - 1], pts[k], t.w / 2 + c + viaR) }
+    for (let k = 1; k < pts.length; k++) { ops.capsule(l, pts[k - 1], pts[k], t.w / 2 + c + half); if (via) ops.capsule(VIA, pts[k - 1], pts[k], t.w / 2 + c + viaR) }
   }
   // Sperrbereiche (z. B. unter einer Funkantenne): keine Bahn und kein Via hinein – Fläche plus Rand der Bahnbreite
   for (const k of board.pourCutouts ?? []) {
     if (!k.keepout || k.poly.length < 3) continue
-    for (let l = 0; l < layers.length; l++) if (k.layer === '*' || k.layer === layers[l]) {
-      fillPoly(blocked[l], base, k.poly, 1)
-      for (let i = 0; i < k.poly.length; i++) capsule(blocked[l], base, k.poly[i], k.poly[(i + 1) % k.poly.length], half)
+    for (let l = 0; l < NL; l++) if (k.layer === '*' || k.layer === layers[l]) {
+      ops.poly(l, k.poly, 1)
+      for (let i = 0; i < k.poly.length; i++) ops.capsule(l, k.poly[i], k.poly[(i + 1) % k.poly.length], half)
     }
-    if (viaBlocked) { fillPoly(viaBlocked, base, k.poly, 1); for (let i = 0; i < k.poly.length; i++) capsule(viaBlocked, base, k.poly[i], k.poly[(i + 1) % k.poly.length], viaR) }
+    if (via) { ops.poly(VIA, k.poly, 1); for (let i = 0; i < k.poly.length; i++) ops.capsule(VIA, k.poly[i], k.poly[(i + 1) % k.poly.length], viaR) }
   }
   for (const v of board.vias) {
-    if (v.net !== net) { const c = clr(v.net); for (const m of blocked) disc(m, base, v.at, v.d / 2 + c + half); if (viaBlocked) disc(viaBlocked, base, v.at, v.d / 2 + c + viaR) }
+    if (v.net !== net) { const c = clr(v.net); for (let l = 0; l < NL; l++) ops.disc(l, v.at, v.d / 2 + c + half); if (via) ops.disc(VIA, v.at, v.d / 2 + c + viaR) }
     // Bohrung zu Bohrung, auch im eigenen Netz
-    if (viaBlocked && via) disc(viaBlocked, base, v.at, Math.max(v.d / 2 + via.d / 2 + 0.1, (v.drill + via.drill) / 2 + 0.3))
+    if (via) ops.disc(VIA, v.at, Math.max(v.d / 2 + via.d / 2 + 0.1, (v.drill + via.drill) / 2 + 0.3))
   }
   const own: { l: number; poly: Vec2[] }[] = []
   for (const f of board.footprints) for (const p of f.pads) {
     if (p.type === 'np_thru') {
       const r = (p.drill?.d ?? Math.max(p.size.x, p.size.y)) / 2 + rules.clearance
-      for (const m of blocked) disc(m, base, p.at, r + half); if (viaBlocked) disc(viaBlocked, base, p.at, r + viaR + 0.1)
+      for (let l = 0; l < NL; l++) ops.disc(l, p.at, r + half); if (via) ops.disc(VIA, p.at, r + viaR + 0.1)
       continue
     }
     const ls = p.type === 'thru' ? layers.map((_, i) => i) : p.layers.map(li).filter(i => i >= 0)
@@ -117,9 +169,9 @@ export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: 
     else {
       for (const l of ls) own.push({ l, poly: padPolygon(p.at, p.size, p.rot, p.shape, p.rratio) })
       // kein Via in eigene Pads
-      if (viaBlocked) fillPoly(viaBlocked, base, padPolygon(p.at, p.size, p.rot, p.shape, p.rratio, viaR + 0.1), 1)
+      if (via) ops.poly(VIA, padPolygon(p.at, p.size, p.rot, p.shape, p.rratio, viaR + 0.1), 1)
     }
-    if (viaBlocked && via && p.drill) disc(viaBlocked, base, p.at, (p.drill.d + via.drill) / 2 + 0.3 + margin)
+    if (via && p.drill) ops.disc(VIA, p.at, (p.drill.d + via.drill) / 2 + 0.3 + margin)
   }
   for (const z of board.zones) {
     // gegossene Flächen werden nach dem Verlegen neu gefüllt – außer Leistungsflächen (firm): Sie tragen den Strom und
@@ -129,25 +181,20 @@ export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: 
     const c = clr(z.net)
     z.polys.forEach((pl, i) => {
       // Löcher bleiben gesperrt (vorsichtige Seite): Fläche füllen, Rand um den Abstand aufweiten
-      fillPoly(blocked[l], base, pl, 1); if (viaBlocked) fillPoly(viaBlocked, base, pl, 1)
-      for (const loop of [pl, ...(z.holes?.[i] ?? [])]) for (let k = 0; k < loop.length; k++) { capsule(blocked[l], base, loop[k], loop[(k + 1) % loop.length], c + half); if (viaBlocked) capsule(viaBlocked, base, loop[k], loop[(k + 1) % loop.length], c + viaR) }
+      ops.poly(l, pl, 1); if (via) ops.poly(VIA, pl, 1)
+      for (const loop of [pl, ...(z.holes?.[i] ?? [])]) for (let k = 0; k < loop.length; k++) { ops.capsule(l, loop[k], loop[(k + 1) % loop.length], c + half); if (via) ops.capsule(VIA, loop[k], loop[(k + 1) % loop.length], c + viaR) }
     })
   }
   // Eigene Pads sind immer betretbar (sonst käme man von engen Pads nicht los) – außer außerhalb der Platine
-  const free = new Uint8Array(n)
-  if (ownFree) for (const o of own) {
-    fillPoly(free, base, o.poly, 1)
-    let y0 = Infinity, y1 = -Infinity, x0 = Infinity, x1 = -Infinity
-    for (const q of o.poly) { y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x) }
-    const iy0 = Math.max(0, Math.floor((y0 - base.y0) / pitch)), iy1 = Math.min(base.ny - 1, Math.ceil((y1 - base.y0) / pitch))
-    const ix0 = Math.max(0, Math.floor((x0 - base.x0) / pitch)), ix1 = Math.min(base.nx - 1, Math.ceil((x1 - base.x0) / pitch))
-    const m = blocked[o.l]
-    for (let iy = iy0; iy <= iy1; iy++) for (let ix = ix0; ix <= ix1; ix++) { const k = iy * base.nx + ix; if (free[k]) { free[k] = 0; if (!edge[k]) m[k] = 0 } }
-  }
+  if (ownFree) for (const o of own) ops.ownFree(o.l, o.poly)
   // Strompfade: Innenlagen sind dünner und kühlen schlechter – reicht die Breite dort nicht, bleibt das Netz außen
   const amps = nr[net]?.current
-  if (amps && amps > 0) for (let l = 0; l < layers.length; l++) if (layers[l] !== 'F.Cu' && layers[l] !== 'B.Cu' && neededWidth(board, layers[l], amps) > w + 1e-6) blocked[l].fill(1)
-  return { ...base, layers, blocked, viaBlocked, net, w, via }
+  if (amps && amps > 0) for (let l = 0; l < NL; l++) if (layers[l] !== 'F.Cu' && layers[l] !== 'B.Cu' && neededWidth(board, layers[l], amps) > w + 1e-6) ops.fill(l, 1)
+  const nat = cmd ? routeGridNative(base, NL, !!via, cmd.a, cmd.n) : undefined
+  if (cmd && !nat) { nativeGridFailed = true; return buildRouteGrid(board, net, w, via, maxCells, ownFree) }
+  const grid: RouteGrid = { ...base, layers, blocked: nat ? nat.blocked : maps.slice(0, NL), viaBlocked: nat ? nat.viaBlocked : via ? maps[VIA] : null, net, w, via }
+  if (nat) adoptGrid(grid)
+  return grid
 }
 const cellOf = (g: RouteGrid, p: Vec2): [number, number] => [Math.min(g.nx - 1, Math.max(0, Math.floor((p.x - g.x0) / g.pitch))), Math.min(g.ny - 1, Math.max(0, Math.floor((p.y - g.y0) / g.pitch)))]
 const centre = (g: RouteGrid, ix: number, iy: number): Vec2 => ({ x: r4(g.x0 + (ix + 0.5) * g.pitch), y: r4(g.y0 + (iy + 0.5) * g.pitch) })
@@ -378,10 +425,11 @@ function layersAt(b: Board, p: Vec2, net: number): string[] {
  */
 export function autoRouteNet(board: Board, net: number, o: AutoRouteOptions): AutoRouteResult {
   const t0 = Date.now()
-  const g = buildRouteGrid(board, net, o.w, o.via)
   // schmaler Notbehelf: wo die Sollbreite Platz hat, wird der gefundene Weg breit (neues Kupfer gehört zum eigenen Netz und
   // ändert diese Karte nicht)
   const wide = o.full !== undefined && o.full > o.w + 1e-6 ? buildRouteGrid(board, net, o.full, o.via, undefined, false) : null
+  // als Letztes gebaut: Mit dem Rust-Kern liegt dieses Raster dann schon im Puffer der Suche
+  const g = buildRouteGrid(board, net, o.w, o.via)
   let b = board, routed = 0, nTracks = 0, nVias = 0
   const failed = new Set<string>(), tried = new Set<string>(), key = (a: Vec2, c: Vec2) => `${a.x.toFixed(3)},${a.y.toFixed(3)}|${c.x.toFixed(3)},${c.y.toFixed(3)}`
   for (let guard = 0; guard < 400; guard++) {

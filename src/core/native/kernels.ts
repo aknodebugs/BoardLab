@@ -83,6 +83,35 @@ export function astarNative(gr: AstarGrid, sx: number, sy: number, tx: number, t
 /** Nach Änderungen an einem Raster, das schon übertragen wurde (Inhalte werden sonst nicht neu gelesen). */
 export function forgetGrid() { lastGrid = null; lastPen = null }
 
+// ------------------------------------------------------------------ Rasteraufbau des Routers
+interface RgExports { rg_cmd_buf(len: number): number; rg_build(nx: number, ny: number, nl: number, hasVia: number, pitch: number, x0: number, y0: number, len: number): number }
+
+/** Steht der Rasteraufbau in Rust bereit? (dann lohnt es, die Befehlsliste anzulegen) */
+export const routeGridKernel = () => { const k = kernels(); return !!k && 'rg_build' in k }
+
+/**
+ * Sperrkarten aus der Befehlsliste von buildRouteGrid bauen (native/kernels/src/grid.rs). Rust baut direkt in den Puffern
+ * der A*-Suche; zurück kommen Kopien für TypeScript. Danach mit `adoptGrid` das fertige RouteGrid als hochgeladen
+ * melden – dann lädt astarNative es nicht noch einmal. undefined = Kern nicht verfügbar.
+ */
+export function routeGridNative(g: { pitch: number; x0: number; y0: number; nx: number; ny: number }, nl: number, hasVia: boolean, cmds: Float64Array, len: number):
+  { blocked: Uint8Array[]; viaBlocked: Uint8Array | null } | undefined {
+  const k = kernels() as unknown as (KernelExports & RgExports) | null
+  if (!k || !('rg_build' in k)) return undefined
+  const cp = k.rg_cmd_buf(len) // erst reservieren, dann die Sicht bilden (der Speicher kann wachsen)
+  new Float64Array(k.memory.buffer, cp, len).set(cmds.subarray(0, len))
+  lastGrid = null // der Puffer der Suche enthält jetzt dieses Raster
+  if (!k.rg_build(g.nx, g.ny, nl, hasVia ? 1 : 0, g.pitch, g.x0, g.y0, len)) return undefined
+  const cells = g.nx * g.ny
+  const all = new Uint8Array(k.memory.buffer, k.grid_buf(nl * cells), nl * cells)
+  const blocked = Array.from({ length: nl }, (_, l) => all.slice(l * cells, (l + 1) * cells))
+  const viaBlocked = hasVia ? new Uint8Array(k.memory.buffer, k.via_buf(cells), cells).slice() : null
+  return { blocked, viaBlocked }
+}
+
+/** Das zuletzt mit routeGridNative gebaute Raster liegt so schon im Puffer der Suche. */
+export function adoptGrid(gr: object) { lastGrid = gr }
+
 // ------------------------------------------------------------------ Kupferanalyse (Paarsuche)
 interface CuExports { cu_prep(np: number, no: number): void; cu_ptr(k: number): number; cu_pairs(nl: number, maxGap: number, hasReach: number, allPairs: number): number }
 const KIND: Record<string, number> = { track: 0, via: 1, pad: 2, zone: 3 }
