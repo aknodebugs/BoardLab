@@ -34,7 +34,13 @@ BoardLab führt eine Platine von der Idee bis zur Bestellung: **Schaltplan** zei
 
 #### Die Schritte
 
-Die Leiste links ist in drei Abschnitte geteilt. Unter jedem Namen steht der Stand – zum Beispiel die Zahl der Bauteile, der offenen Verbindungen oder der Befunde. Der Pfeil oben in der Leiste klappt sie zu einer schmalen Nummernspalte zusammen.
+Die Leiste links ist in drei Abschnitte geteilt. Unter jedem Namen steht der Stand – zum Beispiel die Zahl der Bauteile, der offenen Verbindungen oder der Befunde. Der Pfeil oben in der Leiste klappt sie zu einer schmalen Nummernspalte zusammen; in schmalen Fenstern (unter etwa 1180 Pixel) geschieht das von selbst.
+
+Rechts neben dem Namen zeigt ein **Punkt** den Stand der Prüfungen: **grün** in Ordnung, **gelb** Warnung, **rot** Fehler, **Ring** noch offen (zum Beispiel noch nicht gerechnet). Fährst du mit der Maus darüber, steht der Grund im Tooltip. Die Punkte rechnen kurz nach jeder Änderung neu.
+
+#### Seitenleiste, Hell und Dunkel
+
+Das Symbol mit dem geteilten Rechteck oben rechts (oder **Strg+B**) blendet die rechte Seitenleiste aus, wenn die Platine mehr Platz braucht. Daneben wechselt das Sonnen-/Mondsymbol das Design: **System** (folgt dem Betriebssystem), **Hell** oder **Dunkel**. Die Platinenansichten bleiben in beiden Designs dunkel, damit Farben und Kontraste gleich bleiben. Die Wahl steht auch in der Befehlspalette unter „Design“.
 
 - **Entwurf** – **Schaltplan** (Bauteile setzen, verdrahten, auf die Platine übernehmen), **Layout** (platzieren, Leiterbahnen verlegen, Regelprüfung) und **Ansicht** (die bestückte Platine in 3D).
 - **Prüfen und simulieren** – **Prüfung** (alle Befunde in einer Liste), **Messen** (Oszilloskop, Multimeter, Firmware), **Strom & Wärme** (Ströme, Verluste, Erwärmung) und **EMV**.
@@ -475,7 +481,7 @@ Siehe auch: [Überblick: so ist BoardLab aufgebaut](#t-start) · [Tastenkürzel]
 
 Mit **Strg+K** öffnet sich mitten im Fenster ein Suchfeld. Ein paar Buchstaben genügen: „lay" findet das Layout, „rech" den Rechner, „spei" das Speichern. Pfeiltasten wählen, **Enter** führt aus, **Esc** schließt.
 
-- **Schritte und Befehle:** alle Arbeitsschritte der Leiste, Öffnen, Neu, Demo, Speichern, Rückgängig, Bibliothek, Rechner, Assistent.
+- **Schritte und Befehle:** alle Arbeitsschritte der Leiste, Öffnen, Neu, Demo, Speichern, Rückgängig, Bibliothek, Rechner, Assistent, Design (Hell, Dunkel, System) und die Seitenleiste.
 - **Hilfe:** ab zwei Buchstaben stehen passende Hilfethemen darunter – Enter öffnet das Thema.
 - **Assistent:** Beginnt der Text mit **?**, geht der Rest als Auftrag an den Assistenten, z. B. „? Prüfe die Platine und nenne die drei wichtigsten Probleme".
 
@@ -496,6 +502,7 @@ Siehe auch: [Tastenkürzel](#t-shortcuts) · [Assistent: in Worten sagen, was ge
 | `Strg+K` | Befehlspalette: jeden Befehl, Schritt und jedes Hilfethema suchen |
 | `F8` | in der Prüfung: zum nächsten Befund im Layout springen (Umschalt+F8 zurück) |
 | `Strg+S` | Projekt speichern |
+| `Strg+B` | rechte Seitenleiste ein- oder ausblenden |
 | `Strg+Z / Strg+Y` | Rückgängig / Wiederholen |
 | `F` | Alles zeigen (Einpassen) |
 | `Esc` | Werkzeug oder Vorgang abbrechen – im Layout zuletzt auch die Netz-Hervorhebung aufheben |

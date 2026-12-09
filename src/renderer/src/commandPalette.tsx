@@ -49,8 +49,9 @@ export function CommandPalette({ commands, onClose, onHelp, onAsk }: { commands:
         {hits.map((c, k) => <button key={c.id} className={k === i ? 'on' : ''} onMouseEnter={() => setI(k)} onClick={() => run(c)}>
           <span className="cpg">{c.group}</span><span className="cpl">{c.label}{'hint' in c && c.hint && c.group === 'Hilfe' && <small>{c.hint}</small>}</span>{'keys' in c && c.keys && <kbd>{c.keys}</kbd>}
         </button>)}
-        {!hits.length && <div className="cpnone">{ask ? 'Hinter „?" den Auftrag schreiben, z. B. „? Prüfe die Platine"' : 'Nichts gefunden.'}</div>}
+        {!hits.length && <div className="cpnone">{ask ? 'Hinter „?" den Auftrag schreiben, z. B. „? Prüfe die Platine"' : (onAsk ? 'Nichts gefunden. Anderes Wort versuchen – oder mit „?" am Anfang den Assistenten fragen.' : 'Nichts gefunden. Anderes Wort versuchen.')}</div>}
       </div>
+      <div className="cpfoot" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd>wählen</span><span><kbd>Enter</kbd>ausführen</span><span><kbd>Esc</kbd>schließen</span></div>
     </div>
   </div>
 }

@@ -20,7 +20,7 @@ const HELPERS = `
   const shown = e => !!e && e.getClientRects().length > 0;
   const all = (s, root = document) => [...root.querySelectorAll(s)];
   const btn = (text, scope = 'body') => all(scope + ' button').find(b => shown(b) && b.textContent.trim().startsWith(text));
-  const click = async (text, scope, ms = 600) => { const b = btn(text, scope); if (!b) throw new Error('Knopf fehlt: ' + text); b.click(); await sleep(ms) };
+  const click = async (text, scope, ms = 600) => { for (let i = 0; i < 24 && !btn(text, scope); i++) await sleep(250); const b = btn(text, scope); if (!b) throw new Error('Knopf fehlt: ' + text); b.click(); await sleep(ms) };
   const tab = async label => { all('nav.rail button.step').find(b => b.dataset.label === label).click(); await sleep(1200) };
   const setVal = (el, v) => { const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v); el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true })) };
   const box = els => { els = els.filter(shown); if (!els.length) return null; const rs = els.map(e => e.getBoundingClientRect());
@@ -43,6 +43,7 @@ const SHOTS = {
     await click('Baustein', '.viewbar'); await click('In den Schaltplan setzen', 'aside', 2500);
     await click('Baustein', '.viewbar'); await sleep(400);
     await click('Einpassen', '.viewbar', 600);
+    document.querySelector('.layoutview aside').scrollTop = 260; await sleep(300);   // Seitenleiste ist länger geworden: Prüfung und Platine müssen beide im Bild stehen
     return { 1: q('.layoutview .viewbar'), 2: q('.layoutstage canvas'), 3: section('Prüfung'), 4: section('Platine') }`,
   blocks: `
     await click('Neu', 'header', 500); await click('Entwurf mit', '.dlg', 1500);
@@ -90,6 +91,7 @@ const SHOTS = {
     setVal(document.querySelector('aside .dupbox input'), '3'); await sleep(200);
     await click('Kopieren', 'aside .dupbox', 800);
     await click('Einpassen', '.viewbar', 600);
+    document.querySelector('.layoutview aside').scrollTop = 120; await sleep(300);
     return { 1: q('aside .dupbox'), 2: q('.layoutstage canvas'), 3: section('Netze') }`,
   layout: `
     await loadDemo(); await tab('Layout'); await sleep(800);

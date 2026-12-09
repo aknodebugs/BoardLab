@@ -18,6 +18,8 @@ const LABEL: Record<OrderLevel, string> = { ok: 'in Ordnung', info: 'Hinweis', w
 const CHIP: Record<OrderLevel, string> = { ok: 'ok', info: 'info', warn: 'warn', stop: 'error' }
 const HEAD: Record<OrderLevel, string> = { ok: 'Kann so zu JLCPCB', info: 'Kann so zu JLCPCB', warn: 'Bestellbar – vorher ansehen', stop: 'So noch nicht bestellen' }
 
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
 /** Bestellampel: eine Zeile Ergebnis, darunter jeder Punkt mit Sprung zur Stelle. */
 export function OrderLight({ board, go, onChange, suggestFiducials, editFields, simChecks }: { board: Board; go?(tab: 'layout' | 'measure'): void; onChange?(b: Board): void; /** Ergebnis der Soll/Ist-Prüfungen (Messen → Prüfungen): nicht erfüllte erscheinen als Warnung */ simChecks?: OrderExtra['checks']; /** Passermarken vorschlagen (Bestückungsvorschau zeigt sie) */ suggestFiducials?(): void; editFields?(refs: string[]): void }) {
   const [parts, setParts] = useState<Record<string, PartInfo | null> | undefined>()
@@ -43,7 +45,7 @@ export function OrderLight({ board, go, onChange, suggestFiducials, editFields, 
   return (
     <>
       <h2>Bestellampel</h2>
-      <div className={`orderlight ${res.level}`}><i /><div><b>{HEAD[res.level]}</b><span>{res.assembled} Bauteile werden bestückt{res.byHand ? `, ${res.byHand} von Hand` : ''} · {res.items.filter(i => i.level === 'stop').length} Sperre(n), {res.items.filter(i => i.level === 'warn').length} Punkt(e) zum Ansehen</span></div></div>
+      <div className={`orderlight ${res.level}`}><i /><div><b>{HEAD[res.level]}</b><span>{res.assembled} Bauteile werden bestückt{res.byHand ? `, ${res.byHand} von Hand` : ''} · {plural(res.items.filter(i => i.level === 'stop').length, 'Sperre', 'Sperren')}, {plural(res.items.filter(i => i.level === 'warn').length, 'Punkt', 'Punkte')} zum Ansehen</span></div></div>
       <table className="tbl order">
         <tbody>{res.items.map((it, i) => (
           <tr key={i}><td><span className={`chip ${CHIP[it.level]}`}>{LABEL[it.level]}</span></td>

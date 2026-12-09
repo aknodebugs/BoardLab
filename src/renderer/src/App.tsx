@@ -54,6 +54,10 @@ import { TourOverlay } from './help/Tour'
 import { tourById } from './help/tours'
 import { contextTopic } from './help/context'
 import { CommandPalette, type Command } from './commandPalette'
+import { Icon } from './icons'
+import { useTheme, THEME_LABEL } from './theme'
+import { runDrc } from '@core/drc'
+import { designReviewSplit } from '@core/review/review'
 import { defaultCurrentSettings, type CurrentResult, type CurrentSettings } from '@core/current/solver'
 
 export type { Tab }
@@ -790,6 +794,7 @@ export function App() {
     if (direct) S.again = false
     // Abgebrochen, fehlgeschlagen oder inzwischen ein anderes Dokument offen: dessen Zustand bleibt, wie er ist
     if (!saved || docSeq.current !== doc) return
+    notify('Gespeichert')
     if (n > S.cleanSeq) {
       S.cleanSeq = n
       setClean(board); setBackup(null)
@@ -908,7 +913,60 @@ export function App() {
     if (req.op === 'get') return req.have === L.version ? { version: L.version } : { version: L.version, board: L.board && !L.preview ? L.board : null }
     return liveApply.current(req.board as Board, req.fresh, req.tool)
   }), [])
-  const [narrow, setNarrow] = useState(() => localStorage.getItem('boardlab:rail') === 'narrow')
+  const [narrowPref, setNarrow] = useState(() => localStorage.getItem('boardlab:rail') === 'narrow')
+  // Fenstergröße: in schmalen Fenstern wird die Schrittleiste von selbst schmal, die rechte Leiste klappt zu
+  const [vw, setVw] = useState(() => window.innerWidth)
+  useEffect(() => { const on = () => setVw(window.innerWidth); window.addEventListener('resize', on); return () => window.removeEventListener('resize', on) }, [])
+  const narrow = narrowPref || vw < 1180
+  const [asideOpen, setAsideOpen] = useState(() => { const s = localStorage.getItem('boardlab:aside'); return s ? s === 'open' : window.innerWidth >= 900 })
+  const toggleAside = useCallback(() => setAsideOpen(o => { localStorage.setItem('boardlab:aside', o ? 'closed' : 'open'); return !o }), [])
+  // Kurze Rückmeldungen (Gespeichert, Design gewechselt …); Fehler laufen weiter über `error`
+  const [notes, setNotes] = useState<{ id: number; text: string; kind: 'ok' | 'info' }[]>([])
+  const noteSeq = useRef(0)
+  const notify = useCallback((text: string, kind: 'ok' | 'info' = 'ok') => {
+    const id = ++noteSeq.current
+    setNotes(n => [...n.slice(-2), { id, text, kind }])
+    window.setTimeout(() => setNotes(n => n.filter(x => x.id !== id)), 3400)
+  }, [])
+  const themeCtl = useTheme()
+  const cycleTheme = () => { const n = themeCtl.next(); notify(`Design: ${THEME_LABEL[n]}${n === 'system' ? ' (folgt dem Betriebssystem)' : ''}`, 'info') }
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'b') return
+      if (/^(INPUT|SELECT|TEXTAREA)$/.test((e.target as HTMLElement | null)?.tagName ?? '')) return
+      e.preventDefault(); toggleAside()
+    }
+    window.addEventListener('keydown', on)
+    return () => window.removeEventListener('keydown', on)
+  }, [toggleAside])
+  // Status je Schritt (Punkt in der Schrittleiste), aus denselben Prüfungen wie der Schritt „Prüfung“; verzögert, damit Bearbeiten flüssig bleibt
+  type StepSt = { k: 'ok' | 'warn' | 'bad' | 'open'; t: string }
+  const [stepSt, setStepSt] = useState<Partial<Record<Tab, StepSt>>>({})
+  useEffect(() => {
+    if (!board || preview) { setStepSt({}); return }
+    const h = window.setTimeout(() => {
+      try {
+        const drc = runDrc(board), rv = designReviewSplit(board).open
+        const n = (s: string, f: { severity: string }[]) => f.filter(x => x.severity === s).length
+        const txt = (e: number, w: number, ok: string) => e ? `${e} Fehler${w ? `, ${w} Warnung${w === 1 ? '' : 'en'}` : ''}` : w ? `${w} Warnung${w === 1 ? '' : 'en'}` : ok
+        const kind = (e: number, w: number): StepSt['k'] => e ? 'bad' : w ? 'warn' : 'ok'
+        const st: Partial<Record<Tab, StepSt>> = {}
+        const sc = board.schematic, parts = new Set(sc?.symbols.filter(y => !isPowerDef(sc.defs[y.def])).map(y => y.ref)).size
+        const rs = rv.filter(x => x.category === 'Schaltung')
+        st.schematic = parts ? { k: kind(n('error', rs), n('warn', rs)), t: txt(n('error', rs), n('warn', rs), 'Schaltungsregeln ohne Befund') } : { k: 'open', t: 'Noch leer' }
+        const de = drc.violations.filter(v => v.severity === 'error').length, dw = drc.violations.filter(v => v.severity === 'warn').length
+        st.layout = !board.tracks.length && board.footprints.some(f => f.ref) ? { k: 'open', t: 'Noch nicht verlegt' } : { k: kind(de, dw), t: txt(de, dw, 'Regelprüfung ohne Befund') }
+        const ce = de + n('error', rv), cw = dw + n('warn', rv)
+        st.checks = { k: kind(ce, cw), t: txt(ce, cw, 'Keine offenen Befunde') }
+        if (result) { const hot = result.parts.filter(p => p.steadyJunction > p.tMax).length, warm = result.parts.filter(p => p.steadyJunction <= p.tMax && p.steadyJunction > p.tMax - 20).length; st.flow = { k: kind(hot, warm), t: hot ? `${hot} Bauteil${hot === 1 ? '' : 'e'} zu heiß` : warm ? `${warm} grenzwertig` : 'Wärme gerechnet, alles im Rahmen' } }
+        else st.flow = { k: 'open', t: 'Noch nicht gerechnet' }
+        if (emc) { const e = n('error', emc.findings), w = n('warn', emc.findings); st.emc = { k: kind(e, w), t: txt(e, w, 'Keine Befunde') } }
+        else st.emc = { k: 'open', t: 'Noch nicht analysiert' }
+        setStepSt(st)
+      } catch { setStepSt({}) }
+    }, 700)
+    return () => window.clearTimeout(h)
+  }, [board, preview, result, emc])
   const [chatBig, setChatBig] = useState(false)
   const assistant = useRef<AssistantHandle | null>(null)
   const [wish, setWish] = useState('')
@@ -928,7 +986,7 @@ export function App() {
     if (f) load(f.name, new Uint8Array(await f.arrayBuffer()))
   }
   const open = async () => { const r = await openBoardFile(); if (r) load(r.name, r.bytes, undefined, r.path) }
-  const demo = () => load(DEMO_FILE, new TextEncoder().encode(demoKicadPcb()), DEMO_POWER)
+  const demo = () => { load(DEMO_FILE, new TextEncoder().encode(demoKicadPcb()), DEMO_POWER); notify('Demo-Platine geladen', 'info') }
 
   // Tutorial mit Demo-Platine: das offene Projekt (auch ein ungespeichertes) wird geparkt und beim Beenden zurückgeholt
   // Ungespeichertes geparktes Projekt: liegt im eigenen Sicherungsplatz 'parked' (parked: true). Die Auto-Sicherung sichert
@@ -937,7 +995,7 @@ export function App() {
   const tourDemo = useRef<Board | null>(null)
   const startTour = (id: string) => {
     const t = tourById(id)
-    setHelp(null)
+    setHelp(null); setAsideOpen(true)
     if (!t) return
     if (t.demo) {
       // Während einer Bibliotheks-Vorschau ist das eigentliche Projekt das geparkte
@@ -1000,39 +1058,46 @@ export function App() {
   }, [result, frame, steady])
 
   return (
-    <div className={narrow ? 'app narrow' : 'app'} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
+    <div className={'app' + (narrow ? ' narrow' : '') + (asideOpen ? '' : ' noaside')} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
       <header>
-        <div className="brand"><span className="logo" />BoardLab</div>
-        <button onClick={open}>Öffnen…</button>
-        {board && !preview && <button onClick={saveNow} data-help="open" title={filePath ? `Speichert nach ${filePath} (Strg+S)` : 'Als BoardLab-Projekt speichern – fragt nach Ort und Namen (Strg+S)'}>Speichern</button>}
+        <div className="brand"><span className="logo" /><span className="brandname">BoardLab</span></div>
+        <button onClick={open} title="Projekt oder Platine öffnen (KiCad, Altium, EasyEDA, BoardLab)"><Icon name="open" /><span className="lbl">Öffnen…</span></button>
+        {board && !preview && <button className={dirty ? 'save-dirty' : ''} onClick={saveNow} data-help="open" title={filePath ? `Speichert nach ${filePath} (Strg+S)` : 'Als BoardLab-Projekt speichern – fragt nach Ort und Namen (Strg+S)'}><Icon name="save" /><span className="lbl">Speichern</span></button>}
         {board && !preview && saveBusy && <span className="savebusy" role="status" title={`Schreibt noch nach ${filePath ?? 'die Projektdatei'}. Ein weiteres Strg+S ist vorgemerkt und wird danach nachgeholt. Hängt das Netzlaufwerk, sichert „Speichern unter …" sofort an einen anderen Ort.`}>Speichert …</span>}
-        {board && !preview && <button onClick={() => void saveBoard(true)} data-help="open" title="Projekt unter neuem Namen oder an anderem Ort speichern (Strg+Umschalt+S)">Speichern unter …</button>}
-        <button onClick={newProject} title="Neuen Entwurf mit Schaltplan und leerer Platine beginnen">Neu</button>
-        <button className="ghost" onClick={demo}>Demo-Platine</button>
-        <button className={libOpen ? 'on' : ''} onClick={() => setLibOpen(o => !o)} data-help="library">Bibliothek</button>
-        <button className={calc ? 'on' : ''} data-help="calc" title="Rechner: Leiterbahnbreite, Via, Impedanz, Abstand, E-Reihen, Spannungsteiler" onClick={() => { setLibOpen(false); setCalcPreset(null); setCalc(c => c ? null : lastCalcTab()) }}>Rechner</button>
+        {board && !preview && <button className="xopt" onClick={() => void saveBoard(true)} data-help="open" title="Projekt unter neuem Namen oder an anderem Ort speichern (Strg+Umschalt+S)"><Icon name="saveas" /><span className="lbl">Speichern unter …</span></button>}
+        <span className="hsep" />
+        <button className="opt" onClick={newProject} title="Neuen Entwurf mit Schaltplan und leerer Platine beginnen"><Icon name="plus" /><span className="lbl">Neu</span></button>
+        <button className="ghost opt" onClick={demo} title="Fertig verlegte Beispielplatine (Motortreiber) laden"><Icon name="demo" /><span className="lbl">Demo-Platine</span></button>
+        <span className="hsep" />
+        <button className={libOpen ? 'on opt' : 'opt'} onClick={() => setLibOpen(o => !o)} data-help="library" title="Bauteilbibliothek: Symbole, Footprints, 3D-Modelle, Online-Kataloge"><Icon name="library" /><span className="lbl">Bibliothek</span></button>
+        <button className={calc ? 'on' : ''} data-help="calc" title="Rechner: Leiterbahnbreite, Via, Impedanz, Abstand, E-Reihen, Spannungsteiler" onClick={() => { setLibOpen(false); setCalcPreset(null); setCalc(c => c ? null : lastCalcTab()) }}><Icon name="calc" /><span className="lbl">Rechner</span></button>
         {preview && <button className="ghost" onClick={goBack}>{back ? `← Zurück zu ${back.name}` : 'Vorschau schließen'}</button>}
         {board && <div className="boardname" title={board.name}>{board.name}{dirty && <i className="dirty" title="Ungespeicherte Änderungen – Strg+S speichert. Bis dahin läuft eine Sicherung im Hintergrund mit." />}<small>{preview ? 'Vorschau aus der Bibliothek · ' : ''}{!preview && lock ? <span title={lockText(lock)} style={{ color: 'var(--warn)', cursor: 'pointer' }} onClick={() => setLockHidden(false)}>auch auf {lock.host} geöffnet · </span> : null}{fmt(W)} × {fmt(H)} mm · {board.copperLayers.length} Lagen · {board.footprints.filter(f => f.ref).length} Bauteile</small></div>}
         <span className="grow" />
+        <button className="hsearch" data-help="palette" aria-label="Befehle und Hilfe durchsuchen" data-tip="Befehle, Schritte und Hilfe durchsuchen" onClick={() => setPalette(true)}><Icon name="search" /><span className="lbl">Suchen oder Befehl …</span><kbd>Strg K</kbd></button>
         <UpdateChip s={upd} onClick={() => setUpdOpen(true)} />
-        <button className={help !== null ? 'helpbtn on' : 'helpbtn'} data-help="help" title="Hilfe zu dieser Stelle (F1)" onClick={() => setHelp(h => h !== null ? null : contextTopic(tab, !!board, libOpen))}>Hilfe</button>
+        {board && <button className={asideOpen ? 'icon asidebtn on' : 'icon asidebtn'} aria-pressed={asideOpen} aria-label="Rechte Seitenleiste ein- oder ausblenden" data-tip={(asideOpen ? 'Seitenleiste ausblenden' : 'Seitenleiste einblenden') + ' (Strg+B)'} onClick={toggleAside}><Icon name="sidebar" /></button>}
+        <button className="icon themebtn" aria-label={`Design wechseln, aktuell ${THEME_LABEL[themeCtl.pref]}`} data-tip={`Design: ${THEME_LABEL[themeCtl.pref]} – klicken zum Wechseln`} onClick={cycleTheme}><Icon name={themeCtl.pref === 'system' ? 'auto' : themeCtl.pref === 'light' ? 'sun' : 'moon'} /></button>
+        <button className={help !== null ? 'helpbtn on opt' : 'helpbtn opt'} data-help="help" title="Hilfe zu dieser Stelle (F1)" onClick={() => setHelp(h => h !== null ? null : contextTopic(tab, !!board, libOpen))}><Icon name="help" /><span className="lbl">Hilfe</span></button>
       </header>
 
       <div className="body">
       <nav className="rail">
         <div className="steps">
           {STEPS.map((g, gi) => <div key={g.group} className="stepgrp">
-            <div className="grp">{g.group}{gi === 0 && <button className="mini" title={narrow ? 'Leiste breit zeigen' : 'Leiste schmal machen (mehr Platz für die Platine)'} onClick={() => { setNarrow(!narrow); localStorage.setItem('boardlab:rail', narrow ? 'wide' : 'narrow') }}>{narrow ? '»' : '«'}</button>}</div>
+            <div className="grp">{g.group}{gi === 0 && <button className="mini" title={narrow ? 'Leiste breit zeigen' : 'Leiste schmal machen (mehr Platz für die Platine)'} onClick={() => { setNarrow(!narrowPref); localStorage.setItem('boardlab:rail', narrowPref ? 'wide' : 'narrow') }}>{narrow ? '»' : '«'}</button>}</div>
             {g.items.map(([k, l, note]) => { const n = STEPS.slice(0, gi).reduce((c, x) => c + x.items.length, 0) + g.items.findIndex(x => x[0] === k) + 1
-              return <button key={k} className={tab === k ? 'step on' : 'step'} disabled={!board} onClick={() => setTab(k)} data-help={TAB_HELP[k]} data-label={l} title={narrow ? l : undefined}><i>{n}</i><span><b>{l}</b><small>{stepNote(k, note)}</small></span></button> })}
+              return <button key={k} className={tab === k ? 'step on' : 'step'} disabled={!board} onClick={() => setTab(k)} data-help={TAB_HELP[k]} data-label={l} title={[narrow ? l : '', stepSt[k] ? (narrow ? ': ' : '') + stepSt[k]!.t : ''].join('') || undefined} aria-current={tab === k ? 'step' : undefined}><i>{n}</i><span><b>{l}</b><small>{stepNote(k, note)}</small></span>{board && !preview && stepSt[k] && <em className={'st ' + stepSt[k]!.k} role="img" aria-label={stepSt[k]!.t} />}</button> })}
           </div>)}
+          {!board && <div className="railhint">Öffne ein Projekt oder lade die Demo-Platine – dann werden die Schritte frei.</div>}
+          {board && !preview && !narrow && <div className="stlegend" aria-hidden="true"><span><em className="st ok" />in Ordnung</span><span><em className="st warn" />Warnung</span><span><em className="st bad" />Fehler</span><span><em className="st open" />offen</span></div>}
         </div>
         {narrow && !chatBig ? <button className="assistbtn" title="Assistent öffnen" data-help="assistant" onClick={() => setChatBig(true)}>✦</button> : null}
         <div className={narrow && !chatBig ? 'assistwrap hidden' : 'assistwrap'}><AssistantPanel context={chatContext} big={chatBig} setBig={setChatBig} handle={h => { assistant.current = h }} /></div>
       </nav>
 
       <main>
-        <section className="stage">
+        <section className={board ? 'stage' : 'stage blank'}>
           <div className="canvas" ref={host} data-help={board ? TAB_HELP[tab] : 'start'} />
           {!board && (
             <div className="empty" data-help="start">
@@ -1055,12 +1120,13 @@ export function App() {
                   <button className="primary" disabled={!wish.trim()} onClick={() => askAssistant(wish)}>Bauen lassen</button>
                 </div>}
                 <ul className="formats"><li className="ok">KiCad <code>.kicad_pcb</code></li><li className="ok">Altium Designer <code>.PcbDoc</code></li><li className="ok">EasyEDA Pro <code>.epro2</code>, <code>.eprj3</code> und Standard <code>.json</code></li><li className="ok">BoardLab-Projekt <code>.boardlab</code></li><li>EasyEDA Pro <code>.epro</code> – in Arbeit</li></ul>
+                <ul className="quick" aria-label="Wichtige Tastenkürzel"><li><kbd>Strg K</kbd>Befehle suchen</li><li><kbd>F1</kbd>Hilfe zu dieser Stelle</li><li><kbd>Strg S</kbd>Speichern</li><li><kbd>Strg B</kbd>Seitenleiste</li></ul>
               </div>
             </div>
           )}
           {newDlg && <NewProjectDialog make={emptyBoard} onCreate={createProject} onClose={() => setNewDlg(false)} />}
           {updOpen && upd && updateApi && <UpdateDialog api={updateApi} s={upd} onClose={() => setUpdOpen(false)} />}
-          {error && <div className="toast" onClick={() => setError('')}>{error}</div>}
+          {error && <div className="toast" role="alert" onClick={() => setError('')} title="Klicken zum Schließen"><Icon name="warn" />{error}</div>}
           {drag && <div className="dropping">Datei hier ablegen</div>}
           {board && (
             <div className="viewbar">
@@ -1173,15 +1239,20 @@ export function App() {
         { id: 'lib', label: 'Bibliothek', group: 'Werkzeug', hint: 'bauteile symbole footprints suchen', run: () => setLibOpen(true) },
         { id: 'calc', label: 'Rechner', group: 'Werkzeug', hint: 'leiterbahnbreite via impedanz abstand e-reihe spannungsteiler', run: () => { setLibOpen(false); setCalcPreset(null); setCalc(lastCalcTab()) } },
         ...(chatApi ? [{ id: 'chat', label: 'Assistent groß öffnen', group: 'Assistent', hint: 'chat ki claude lokal', run: () => setChatBig(true) }] : []),
-        { id: 'rail', label: narrow ? 'Schrittleiste breit zeigen' : 'Schrittleiste schmal machen', group: 'Ansicht', hint: 'leiste platz', run: () => { setNarrow(!narrow); localStorage.setItem('boardlab:rail', narrow ? 'wide' : 'narrow') } },
+        { id: 'rail', label: narrowPref ? 'Schrittleiste breit zeigen' : 'Schrittleiste schmal machen', group: 'Ansicht', hint: 'leiste platz', run: () => { setNarrow(!narrowPref); localStorage.setItem('boardlab:rail', narrowPref ? 'wide' : 'narrow') } },
+        ...(board ? [{ id: 'aside', label: asideOpen ? 'Rechte Seitenleiste ausblenden' : 'Rechte Seitenleiste einblenden', group: 'Ansicht', keys: 'Strg+B', hint: 'panel leiste platz einklappen', run: toggleAside }] : []),
+        { id: 'theme-system', label: 'Design: dem System folgen', group: 'Ansicht', hint: 'hell dunkel farbe theme modus automatisch', run: () => { themeCtl.set('system'); notify('Design: System (folgt dem Betriebssystem)', 'info') } },
+        { id: 'theme-light', label: 'Design: Hell', group: 'Ansicht', hint: 'hell dunkel farbe theme modus tag', run: () => { themeCtl.set('light'); notify('Design: Hell', 'info') } },
+        { id: 'theme-dark', label: 'Design: Dunkel', group: 'Ansicht', hint: 'hell dunkel farbe theme modus nacht', run: () => { themeCtl.set('dark'); notify('Design: Dunkel', 'info') } },
         { id: 'help', label: 'Hilfe zu dieser Stelle', group: 'Hilfe', keys: 'F1', hint: 'anleitung', run: () => setHelp(contextTopic(tab, !!board, libOpen)) }
       ]} />}
       {/* Fremde Sperre: gut sichtbar über allen Ansichten, blockiert aber nichts */}
-      {board && !preview && lock && !lockHidden && <div className="advice" role="alert" data-help="open" style={{ position: 'fixed', left: '50%', bottom: 18, transform: 'translateX(-50%)', zIndex: 40, width: 'min(680px, 80vw)', margin: 0, background: '#2a2312', borderColor: '#ffb54799', boxShadow: '0 12px 40px #000a' }}>
+      {board && !preview && lock && !lockHidden && <div className="advice" role="alert" data-help="open" style={{ position: 'fixed', left: '50%', bottom: 18, transform: 'translateX(-50%)', zIndex: 40, width: 'min(680px, 80vw)', margin: 0, background: 'var(--panel)', borderColor: 'var(--warn-line)', boxShadow: 'var(--sh-3)' }}>
         <b>Projekt ist schon anderswo geöffnet</b>
         <div>{lockText(lock)}</div>
         <div className="row" style={{ marginTop: 8 }}><button onClick={() => void saveBoard(true)} title="Eigenen Stand als neue Datei speichern (Strg+Umschalt+S)">Speichern unter …</button><button onClick={() => setLockHidden(true)}>Ausblenden</button></div>
       </div>}
+      {notes.length > 0 && <div className="toasts" role="status" aria-live="polite">{notes.map(n => <div key={n.id} className={'toast2 ' + n.kind} onClick={() => setNotes(l => l.filter(x => x.id !== n.id))}><Icon name={n.kind === 'ok' ? 'check' : 'info'} />{n.text}</div>)}</div>}
       {help !== null && <HelpView topic={help} onTopic={setHelp} onClose={() => setHelp(null)} startTour={startTour} />}
       {tour && tourById(tour) && <TourOverlay key={tour} tour={tourById(tour)!} onEnd={endTour} onTab={k => { if (board) setTab(k) }} />}
     </div>

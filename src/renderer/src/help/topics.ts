@@ -33,7 +33,10 @@ export const TOPICS: HelpTopic[] = [
       { p: 'BoardLab führt eine Platine von der Idee bis zur Bestellung: **Schaltplan** zeichnen, auf die **Platine** übernehmen, **verlegen**, **prüfen** und die **Fertigungsdaten** für JLCPCB erzeugen. Fertige Platinen aus KiCad, Altium oder EasyEDA lassen sich genauso öffnen und prüfen.' },
       { shot: 'start', caption: 'Das Hauptfenster mit geladener Demo-Platine', marks: { 1: 'Datei öffnen, neuen Entwurf beginnen, Demo-Platine laden, Bibliothek', 2: 'Schrittleiste: die Arbeitsschritte von oben nach unten, mit Stand unter jedem Namen', 3: 'Arbeitsfläche – hier die 3D-Ansicht', 4: 'Seitenleiste: gehört immer zum gewählten Schritt', 5: 'Hilfe (auch mit F1)', 6: 'Assistent: in Worten sagen, was gebaut oder geprüft werden soll' } },
       { h: 'Die Schritte' },
-      { p: 'Die Leiste links ist in drei Abschnitte geteilt. Unter jedem Namen steht der Stand – zum Beispiel die Zahl der Bauteile, der offenen Verbindungen oder der Befunde. Der Pfeil oben in der Leiste klappt sie zu einer schmalen Nummernspalte zusammen.' },
+      { p: 'Die Leiste links ist in drei Abschnitte geteilt. Unter jedem Namen steht der Stand – zum Beispiel die Zahl der Bauteile, der offenen Verbindungen oder der Befunde. Der Pfeil oben in der Leiste klappt sie zu einer schmalen Nummernspalte zusammen; in schmalen Fenstern (unter etwa 1180 Pixel) geschieht das von selbst.' },
+      { p: 'Rechts neben dem Namen zeigt ein **Punkt** den Stand der Prüfungen: **grün** in Ordnung, **gelb** Warnung, **rot** Fehler, **Ring** noch offen (zum Beispiel noch nicht gerechnet). Fährst du mit der Maus darüber, steht der Grund im Tooltip. Die Punkte rechnen kurz nach jeder Änderung neu.' },
+      { h: 'Seitenleiste, Hell und Dunkel' },
+      { p: 'Das Symbol mit dem geteilten Rechteck oben rechts (oder **Strg+B**) blendet die rechte Seitenleiste aus, wenn die Platine mehr Platz braucht. Daneben wechselt das Sonnen-/Mondsymbol das Design: **System** (folgt dem Betriebssystem), **Hell** oder **Dunkel**. Die Platinenansichten bleiben in beiden Designs dunkel, damit Farben und Kontraste gleich bleiben. Die Wahl steht auch in der Befehlspalette unter „Design“.' },
       { list: [
         '**Entwurf** – **Schaltplan** (Bauteile setzen, verdrahten, auf die Platine übernehmen), **Layout** (platzieren, Leiterbahnen verlegen, Regelprüfung) und **Ansicht** (die bestückte Platine in 3D).',
         '**Prüfen und simulieren** – **Prüfung** (alle Befunde in einer Liste), **Messen** (Oszilloskop, Multimeter, Firmware), **Strom & Wärme** (Ströme, Verluste, Erwärmung) und **EMV**.',
@@ -238,7 +241,7 @@ export const TOPICS: HelpTopic[] = [
     summary: 'Ein Suchfeld für alles: Arbeitsschritte, Befehle, Hilfethemen – und mit „?" am Anfang ein Auftrag an den Assistenten.',
     body: [
       { p: 'Mit **Strg+K** öffnet sich mitten im Fenster ein Suchfeld. Ein paar Buchstaben genügen: „lay" findet das Layout, „rech" den Rechner, „spei" das Speichern. Pfeiltasten wählen, **Enter** führt aus, **Esc** schließt.' },
-      { list: ['**Schritte und Befehle:** alle Arbeitsschritte der Leiste, Öffnen, Neu, Demo, Speichern, Rückgängig, Bibliothek, Rechner, Assistent.', '**Hilfe:** ab zwei Buchstaben stehen passende Hilfethemen darunter – Enter öffnet das Thema.', '**Assistent:** Beginnt der Text mit **?**, geht der Rest als Auftrag an den Assistenten, z. B. „? Prüfe die Platine und nenne die drei wichtigsten Probleme".'] },
+      { list: ['**Schritte und Befehle:** alle Arbeitsschritte der Leiste, Öffnen, Neu, Demo, Speichern, Rückgängig, Bibliothek, Rechner, Assistent, Design (Hell, Dunkel, System) und die Seitenleiste.', '**Hilfe:** ab zwei Buchstaben stehen passende Hilfethemen darunter – Enter öffnet das Thema.', '**Assistent:** Beginnt der Text mit **?**, geht der Rest als Auftrag an den Assistenten, z. B. „? Prüfe die Platine und nenne die drei wichtigsten Probleme".'] },
       { tip: 'Wer von KiCad oder Altium kommt und eine Funktion sucht, tippt einfach ihren Namen – die Palette findet auch Hilfethemen mit diesem Wort.' }
     ],
     see: ['shortcuts', 'assistant']
@@ -248,7 +251,7 @@ export const TOPICS: HelpTopic[] = [
     summary: 'Die wichtigsten Tasten in Schaltplan und Layout.',
     body: [
       { h: 'Überall' },
-      { keys: [['F1', 'Hilfe zum aktuellen Ort'], ['Strg+K', 'Befehlspalette: jeden Befehl, Schritt und jedes Hilfethema suchen'], ['F8', 'in der Prüfung: zum nächsten Befund im Layout springen (Umschalt+F8 zurück)'], ['Strg+S', 'Projekt speichern'], ['Strg+Z / Strg+Y', 'Rückgängig / Wiederholen'], ['F', 'Alles zeigen (Einpassen)'], ['Esc', 'Werkzeug oder Vorgang abbrechen – im Layout zuletzt auch die Netz-Hervorhebung aufheben'], ['Rechte oder mittlere Maustaste ziehen', 'Ansicht verschieben'], ['Mausrad', 'Zoomen']] },
+      { keys: [['F1', 'Hilfe zum aktuellen Ort'], ['Strg+K', 'Befehlspalette: jeden Befehl, Schritt und jedes Hilfethema suchen'], ['F8', 'in der Prüfung: zum nächsten Befund im Layout springen (Umschalt+F8 zurück)'], ['Strg+S', 'Projekt speichern'], ['Strg+B', 'rechte Seitenleiste ein- oder ausblenden'], ['Strg+Z / Strg+Y', 'Rückgängig / Wiederholen'], ['F', 'Alles zeigen (Einpassen)'], ['Esc', 'Werkzeug oder Vorgang abbrechen – im Layout zuletzt auch die Netz-Hervorhebung aufheben'], ['Rechte oder mittlere Maustaste ziehen', 'Ansicht verschieben'], ['Mausrad', 'Zoomen']] },
       { h: 'Layout' },
       { keys: [['S', 'Auswahl'], ['L', 'Leiterbahn'], ['V', 'Via – beim Verlegen: Via setzen und Lage wechseln'], ['K', 'Knickrichtung beim Verlegen wechseln'], ['R', 'Bauteil drehen'], ['W', 'Bauteil auf die andere Seite'], ['Entf', 'Auswahl löschen'], ['Umschalt+Klick', 'beim Verlegen: weitere Startpunkte für parallele Bahnen'], ['N', 'Netzübersicht ein/aus']] },
       { h: 'Schaltplan' },
