@@ -19,7 +19,7 @@ import { ReviewBrief } from './aiReview'
 import { bomLines, jlcBomCsv, jlcCplCsv } from '@core/export/jlc'
 import { bomPriceSource, codesToAsk, emptyAnswers, fetchOnlinePrices, gapReason, importClasses, onSortiment, priceBom, priceGaps, sortimentLoader, type OnlineAnswers, type Sortiment } from '@core/export/bomPrice'
 import { JLC_PRICES } from '@core/export/price'
-import { applySwaps, equalSwaps, optimizeJlc, type OptCandidate, type OptLine } from '@core/export/jlcOptimize'
+import { applySwaps, CHEAPER_MIN, equalSwaps, optimizeJlc, type OptCandidate, type OptLine } from '@core/export/jlcOptimize'
 import { api, lcscPart } from './partSource'
 import { matchEasyedaModel } from '@core/library/online'
 import { exportKicadPcb, exportKicadReport } from '@core/kicad/exportPcb'
@@ -660,20 +660,26 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks }: { board: B
   useEffect(() => { if (askKey) fetchOnline(false) }, [askKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const usd = (v: number | undefined, d = 2) => v === undefined ? '–' : fmt(v, d) + ' $'
   const unitFmt = (v: number) => usd(v, v < 0.1 ? 4 : v < 1 ? 3 : 2)
-  // JLC-Optimierer: gleichwertige Basic-/Preferred-Teile für Extended-Positionen (braucht das Sortiment mit Beschreibungen)
-  const opt = useMemo(() => stock?.parts?.length && price.extended > 0 ? optimizeJlc({ board, price, stock: stock.parts, info: c => answers.info.get(c) }) : null,
+  // JLC-Optimierer (einzige Quelle für Teilevorschläge): gleichwertiger Ersatz für Extended, Nummern für SMD ohne Nummer,
+  // günstigere gleichwertige Teile (braucht das Sortiment mit Beschreibungen)
+  const opt = useMemo(() => stock?.parts?.length ? optimizeJlc({ board, price, stock: stock.parts, info: c => answers.info.get(c) }) : null,
     [board, price, stock, rev]) // eslint-disable-line react-hooks/exhaustive-deps
   const [swapDone, setSwapDone] = useState('')
   const swap = (items: { refs: string[]; candidate: OptCandidate }[], force = false) => {
     if (!onChange || !items.length) return
-    if (force && items.some(i => i.candidate.status === 'prüfen') && !window.confirm('Dieser Vorschlag ist nicht als gleichwertig belegt – vorher die Datenblätter vergleichen. Trotzdem tauschen?')) return
+    // „ohne Nummer" ist nie belegt gleichwertig (es gibt nichts zu vergleichen) – dort steht der Hinweis in der Zeile, keine Rückfrage
+    if (force && items.some(i => i.candidate.status === 'prüfen' && !numbered.has(i.candidate)) && !window.confirm('Dieser Vorschlag ist nicht als gleichwertig belegt – vorher die Datenblätter vergleichen. Trotzdem tauschen?')) return
     const r = applySwaps(board, items, force)
     if (!r.applied) return
     onChange(r.board)
-    setSwapDone(`${r.applied === 1 ? '1 Position' : `${r.applied} Positionen`} getauscht (LCSC-Nummer, Teilenummer, Hersteller, Klasse) – rückgängig mit Strg+Z.`)
+    setSwapDone(`${r.applied === 1 ? '1 Position' : `${r.applied} Positionen`} getauscht bzw. mit Nummer versehen (LCSC-Nummer, Teilenummer, Hersteller, Klasse) – rückgängig mit Strg+Z.`)
   }
+  const numbered = new Set(opt?.lines.filter(l => l.reason === 'none').flatMap(l => l.candidates) ?? [])
   const optRows = opt?.lines.filter(l => l.candidates.length) ?? []
   const optNone = opt?.lines.filter(l => !l.candidates.length) ?? []
+  const optExt = opt?.lines.filter(l => l.reason === 'extended').length ?? 0
+  const optCheaper = opt?.lines.filter(l => l.reason === 'cheaper').length ?? 0
+  const numberSwaps = (opt?.lines ?? []).flatMap(l => l.reason === 'none' && l.candidates[0] ? [{ refs: l.line.refs, candidate: l.candidates[0] }] : [])
   const noneWhy = (l: OptLine) => l.note ?? (l.rejected.length ? `${l.rejected.length} Teil${l.rejected.length === 1 ? '' : 'e'} mit gleichem Wert verworfen, z. B. ${l.rejected[0].code}: ${l.rejected[0].why}` : '')
   const eqN = opt ? equalSwaps(opt).length : 0
   return (
@@ -722,26 +728,29 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks }: { board: B
         ))}</tbody>
         <tfoot><tr><td>{count}</td><td colSpan={2}><b>Summe</b><div className="sub">{price.priced} von {lines.length} Positionen mit Preis</div></td><td className="pr"><b>{usd(price.perBoard)}</b></td><td className="pr"><b>{usd(price.order)}</b><div className="sub">{price.boards} Platinen</div></td></tr></tfoot>
       </table>
-      {price.extended > 0 && <div data-help="bom-prices">
-        <h2>Rüstgebühr sparen <small>{opt ? `${opt.lines.length} Extended-Position${opt.lines.length === 1 ? '' : 'en'} · ${opt.withEqual} gleichwertig · ${opt.withCheck} prüfen` : ''}</small></h2>
+      {(price.extended > 0 || (opt && opt.lines.length > 0)) && <div data-help="bom-prices">
+        <h2>Rüstgebühr sparen und günstigere Teile <small>{opt ? [optExt ? `${optExt} Extended-Position${optExt === 1 ? '' : 'en'}` : '', optCheaper ? `${optCheaper} günstiger` : '', optExt + optCheaper ? `${opt.withEqual} gleichwertig · ${opt.withCheck} prüfen` : '', opt.withNumber ? `${opt.withNumber} ohne Nummer mit Vorschlag` : ''].filter(Boolean).join(' · ') : ''}</small></h2>
         {!opt ? <p className="hint">{stockState === 'lädt' ? 'JLC-Sortiment wird geladen …' : 'Für Vorschläge fehlt das JLC-Sortiment der Bibliothek (Reiter LCSC → „Jetzt aktualisieren").'}</p> : <>
-          <p className="hint">Für Extended-Teile ({usd(JLC_PRICES.extendedFee)} Rüstgebühr je Teil und Bestellung) sucht BoardLab Ersatz im Basic- und Preferred-Sortiment von JLCPCB. <b>gleichwertig</b> nur, wenn jedes Kriterium aus den Daten belegt ist; fehlt eine Angabe oder weicht der Hersteller ab, steht <b>prüfen</b> – dann erst das Datenblatt vergleichen.{opt.withEqual > 0 ? <> Alle gleichwertigen getauscht: <b>{usd(opt.saving)}</b> gespart bei {opt.boards} Platine{opt.boards === 1 ? '' : 'n'} (davon {usd(opt.feeSaved)} Rüstgebühr).</> : ' Kein gleichwertiger Ersatz gefunden.'}</p>
+          <p className="hint">Für Extended-Teile ({usd(JLC_PRICES.extendedFee)} Rüstgebühr je Teil und Bestellung) sucht BoardLab Ersatz im Basic- und Preferred-Sortiment von JLCPCB, bei Basic-/Preferred-Teilen ein deutlich günstigeres gleichwertiges (ab {usd(CHEAPER_MIN.usd)} und {fmt(CHEAPER_MIN.share * 100, 0)} % der Position, nie in eine schlechtere Klasse), bei SMD-Widerständen und -Kondensatoren ohne LCSC-Nummer ein passendes Teil. <b>gleichwertig</b> nur, wenn jedes Kriterium aus den Daten belegt ist; fehlt eine Angabe oder weicht der Hersteller ab, steht <b>prüfen</b> – dann erst das Datenblatt vergleichen.{opt.withEqual > 0 ? <> Alle gleichwertigen getauscht: <b>{usd(opt.saving)}</b> gespart bei {opt.boards} Platine{opt.boards === 1 ? '' : 'n'}{opt.feeSaved > 0 ? <> (davon {usd(opt.feeSaved)} Rüstgebühr)</> : null}.</> : optExt + optCheaper > 0 ? ' Kein gleichwertiger Ersatz gefunden.' : ''}</p>
           {swapDone && <p className="hint ok">{swapDone}</p>}
           {optRows.length > 0 && <table className="tbl bom opt">
             <thead><tr><th>bisher → neu</th><th className="pr">Ersparnis</th></tr></thead>
             <tbody>{optRows.flatMap(l => l.candidates.map((c, j) => (
               <tr key={l.line.lcsc + l.line.refs[0] + c.part.code} className={j ? 'alt' : ''}>
-                <td><span className={`chip ${c.status === 'gleichwertig' ? 'ok' : 'warn'}`} title={c.status === 'gleichwertig' ? 'Alle Kriterien aus den Daten belegt' : 'Mindestens eine Angabe fehlt oder weicht ab – Datenblatt vergleichen'}>{c.status}</span> {j === 0 ? <><b>{l.line.value || '–'}</b> <span className="refs">{l.line.refs.join(', ')}</span></> : <span className="refs">weiterer Vorschlag</span>}
-                  <div className="lc"><span className="code">{l.old.code}</span>{l.old.mpn && <span className="sub">{l.old.mpn}</span>}<span className="jlc extended">Extended</span> → <span className="code">{c.part.code}</span><span className="sub">{c.part.mpn}{c.part.manufacturer ? ` (${c.part.manufacturer})` : ''}</span><span className={'jlc ' + c.jlc} title={JLC_TITLE[c.jlc]}>{JLC_LABEL[c.jlc]}</span></div>
+                <td>{l.reason === 'none' ? <span className="chip warn" title="Die Position hat keine LCSC-Nummer: Wert und Baugröße stimmen, alles Weitere (Toleranz, Belastbarkeit …) selbst prüfen">ohne Nummer</span> : <span className={`chip ${c.status === 'gleichwertig' ? 'ok' : 'warn'}`} title={c.status === 'gleichwertig' ? 'Alle Kriterien aus den Daten belegt' : 'Mindestens eine Angabe fehlt oder weicht ab – Datenblatt vergleichen'}>{c.status}</span>}{l.reason === 'cheaper' && <> <span className="chip info" title="Gleiche Klasse oder besser, gleichwertig belegt, deutlich günstiger – keine Rüstgebühr betroffen">günstiger</span></>} {j === 0 ? <><b>{l.line.value || '–'}</b> <span className="refs">{l.line.refs.join(', ')}</span></> : <span className="refs">weiterer Vorschlag</span>}
+                  <div className="lc">{l.old.code ? <span className="code">{l.old.code}</span> : <span className="chip warn">LCSC fehlt</span>}{l.old.mpn && <span className="sub">{l.old.mpn}</span>}{l.line.jlc && <span className={'jlc ' + l.line.jlc} title={JLC_TITLE[l.line.jlc]}>{JLC_LABEL[l.line.jlc]}</span>} → <span className="code">{c.part.code}</span><span className="sub">{c.part.mpn}{c.part.manufacturer ? ` (${c.part.manufacturer})` : ''}</span><span className={'jlc ' + c.jlc} title={JLC_TITLE[c.jlc]}>{JLC_LABEL[c.jlc]}</span></div>
                   <div className="sub">{c.checks.map((k, i) => <span key={i} className={k.ok === false ? 'warn' : ''}>{i ? ' · ' : ''}{k.ok === true ? '✓' : k.ok === null ? '?' : '✗'} {k.what}: {k.text}</span>)}</div></td>
-                <td className="pr"><b>{usd(c.saving)}</b><div className="sub">{c.feeSaved ? `${usd(c.feeSaved)} Gebühr` : 'Gebühr bleibt (Nummer auch in anderer Position)'}{c.unitDiff !== undefined ? <><br />{c.unitDiff >= 0 ? '−' : '+'}{unitFmt(Math.abs(c.unitDiff))}/St. · {l.line.order} St.</> : <><br />Preis bisher unbekannt</>}</div>{onChange && <div className="swap"><button className={c.status === 'gleichwertig' ? '' : 'link'} title={c.status === 'gleichwertig' ? 'LCSC-Nummer, Teilenummer, Hersteller und Klasse übernehmen (Strg+Z macht es rückgängig)' : 'Nicht als gleichwertig belegt – erst Datenblatt vergleichen; fragt vor dem Tausch nach'} onClick={() => swap([{ refs: l.line.refs, candidate: c }], true)}>Tauschen</button></div>}</td>
+                <td className="pr">{l.reason === 'none' ? <><b>{c.unit !== undefined ? unitFmt(c.unit) : '–'}</b><div className="sub">{c.unit !== undefined ? `/St. bei ${l.line.order} St.` : 'ohne Preis'}</div></> : <><b>{usd(c.saving)}</b><div className="sub">{l.reason === 'cheaper' ? '' : c.feeSaved ? `${usd(c.feeSaved)} Gebühr` : 'Gebühr bleibt (Nummer auch in anderer Position)'}{c.unitDiff !== undefined ? <>{l.reason === 'cheaper' ? '' : <br />}{c.unitDiff >= 0 ? '−' : '+'}{unitFmt(Math.abs(c.unitDiff))}/St. · {l.line.order} St.</> : <><br />Preis bisher unbekannt</>}</div></>}{onChange && <div className="swap"><button className={c.status === 'gleichwertig' || l.reason === 'none' ? '' : 'link'} title={l.reason === 'none' ? 'LCSC-Nummer, Teilenummer, Hersteller und Klasse eintragen (Strg+Z macht es rückgängig) – Toleranz und Belastbarkeit vorher selbst prüfen' : c.status === 'gleichwertig' ? 'LCSC-Nummer, Teilenummer, Hersteller und Klasse übernehmen (Strg+Z macht es rückgängig)' : 'Nicht als gleichwertig belegt – erst Datenblatt vergleichen; fragt vor dem Tausch nach'} onClick={() => swap([{ refs: l.line.refs, candidate: c }], true)}>{l.reason === 'none' ? 'Nummer eintragen' : 'Tauschen'}</button></div>}</td>
               </tr>)))}</tbody>
           </table>}
-          {onChange && eqN > 0 && <div className="row"><button className="primary" onClick={() => swap(equalSwaps(opt))}>Alle {eqN} gleichwertigen tauschen</button></div>}
+          {onChange && (eqN > 0 || numberSwaps.length > 0) && <div className="row">
+            {eqN > 0 && <button className="primary" onClick={() => swap(equalSwaps(opt!))}>Alle {eqN} gleichwertigen tauschen</button>}
+            {numberSwaps.length > 0 && <button title="Trägt für jede Position ohne LCSC-Nummer den ersten Vorschlag ein; Toleranz und Belastbarkeit bleiben zu prüfen" onClick={() => swap(numberSwaps, true)}>Alle {numberSwaps.length} fehlenden Nummern eintragen</button>}
+          </div>}
           {optNone.length > 0 && <details className="optnone"><summary>Ohne Vorschlag: {optNone.length} Position{optNone.length === 1 ? '' : 'en'}</summary>
-            <table className="tbl bom"><tbody>{optNone.map(l => <tr key={l.line.lcsc + l.line.refs[0]}><td><b>{l.line.value || '–'}</b> <span className="refs">{l.line.refs.join(', ')}</span><div className="sub">{l.old.code}{l.old.mpn ? ` · ${l.old.mpn}` : ''} – {noneWhy(l)}</div></td></tr>)}</tbody></table>
+            <table className="tbl bom"><tbody>{optNone.map(l => <tr key={l.line.lcsc + l.line.refs[0]}><td><b>{l.line.value || '–'}</b> <span className="refs">{l.line.refs.join(', ')}</span><div className="sub">{l.old.code || 'ohne LCSC-Nummer'}{l.old.mpn ? ` · ${l.old.mpn}` : ''} – {noneWhy(l)}</div></td></tr>)}</tbody></table>
           </details>}
-          <p className="hint">Verglichen: Widerstände (Wert, Baugröße, Toleranz ≤, Leistung ≥), Keramik- und Tantalkondensatoren (Wert, Baugröße, Nennspannung ≥, Dielektrikum C0G ≥ X7R ≥ X5R, nie Y5V; Tantal zusätzlich ESR), Spulen und Ferrite (Wert, Baugröße, Strom ≥, Gleichstromwiderstand ≤). Halbleiter, ICs und alles Übrige nur mit derselben Teilenummer im selben Gehäuse – gleichwertig nur beim selben Hersteller. Die Kenndaten stammen aus den Beschreibungen bei JLCPCB; Teiledaten des bisherigen Teils kommen mit der Online-Abfrage der Preise.</p>
+          <p className="hint">Dieselben Kriterien gelten für alle drei Fälle (Extended ersetzen, Nummer vorschlagen, günstiger tauschen). Verglichen: Widerstände (Wert, Baugröße, Toleranz ≤, Leistung ≥), Keramik- und Tantalkondensatoren (Wert, Baugröße, Nennspannung ≥, Dielektrikum C0G ≥ X7R ≥ X5R, nie Y5V; Tantal zusätzlich ESR), Spulen und Ferrite (Wert, Baugröße, Strom ≥, Gleichstromwiderstand ≤). Halbleiter, ICs und alles Übrige nur mit derselben Teilenummer im selben Gehäuse – gleichwertig nur beim selben Hersteller. Die Kenndaten stammen aus den Beschreibungen bei JLCPCB; Teiledaten des bisherigen Teils kommen mit der Online-Abfrage der Preise.</p>
         </>}
       </div>}
       {dnp > 0 && <p className="hint">{dnp === 1 ? "1 Bauteil ist als ‚nicht bestücken' markiert und fehlt" : `${dnp} Bauteile sind als ‚nicht bestücken' markiert und fehlen`} in BOM und Bestückungsliste.</p>}

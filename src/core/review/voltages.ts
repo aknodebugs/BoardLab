@@ -49,6 +49,49 @@ export function padRoles(board: Board, f: Footprint): Map<string, string> {
   return roles
 }
 
+// ---------------------------------------------------------------- Umschalter (Power-Mux)
+
+/**
+ * Umschalter mit zwei Eingängen und einem Ausgang (Power-Mux): Der Ausgang folgt der höheren Eingangsspannung bzw. nach
+ * Priorität (Schwelle am PR-Pin), abzüglich des Spannungsfalls im Schalter. Nur Typen, deren Funktion ich aus der
+ * Funktionsbeschreibung kenne; der Abfall ist ein Richtwert (Schalter im Milliohmbereich), kein Datenblattwert.
+ */
+const MUX = [
+  { re: /TPS2121/i, name: 'TPS2121' }
+]
+/** geschätzter Spannungsfall im Umschalter bei Inbetriebnahme-Strömen (V) – Richtwert, nicht aus dem Datenblatt */
+export const MUX_DROP = 0.05
+export interface Mux { f: Footprint; name: string; ins: number[]; out: number; drop: number }
+const GND_NAME = /^\/?([ADPS]?GND\w*|VSS\w*|0V|MASSE|EARTH|PE)$/i
+const isPassive = (f: Footprint) => /^(R|C)$/.test(prefix(f))
+
+/**
+ * Eingänge und Ausgang eines Umschalters: aus den Pinnamen des Schaltplans (IN1, IN2, OUT), sonst aus der Beschaltung –
+ * der Ausgang ist das Netz an mehreren Pins des Bausteins, ein Eingang ein weiteres Netz, an dem etwas anderes als nur
+ * Widerstände und Kondensatoren hängt (Steuerpins wie PR1/PR2, ILM, CT enden in Teilern und Kondensatoren).
+ */
+export function findMuxes(board: Board): Mux[] {
+  const res: Mux[] = []
+  for (const f of board.footprints) {
+    if (!f.ref || f.dnp) continue
+    const m = MUX.find(e => e.re.test(`${f.value} ${f.props.LibRef ?? ''} ${f.props.MPN ?? ''}`))
+    if (!m) continue
+    const pads = f.pads.filter(x => x.type !== 'np_thru' && x.net)
+    const roles = padRoles(board, f)
+    const byRole = (re: RegExp) => [...new Set(pads.filter(x => re.test(roles.get(x.num) ?? '')).map(x => x.net))]
+    let ins = byRole(/^V?IN[12]$/), outs = byRole(/^V?OUT$/)
+    if (!ins.length || outs.length !== 1) {
+      const count = new Map<number, number>()
+      for (const x of pads) if (!GND_NAME.test(board.nets[x.net]) && railVoltage(board.nets[x.net]) !== 0) count.set(x.net, (count.get(x.net) ?? 0) + 1)
+      outs = [...count].filter(([, k]) => k >= 2).map(([n]) => n)
+      ins = [...count.keys()].filter(n => !outs.includes(n) && (railVoltage(board.nets[n]) !== undefined || board.footprints.some(g => g !== f && g.ref && !g.dnp && !isPassive(g) && g.pads.some(x => x.net === n))))
+    }
+    if (outs.length !== 1 || !ins.length) continue
+    res.push({ f, name: m.name, ins, out: outs[0], drop: MUX_DROP })
+  }
+  return res
+}
+
 export function netVoltages(board: Board): Map<number, NetVoltage> {
   const out = new Map<number, NetVoltage>()
   const set = (n: number, nv: NetVoltage) => { if (n > 0 && !out.has(n)) { out.set(n, nv); return true } return false }
@@ -86,6 +129,7 @@ export function netVoltages(board: Board): Map<number, NetVoltage> {
   for (const r of regs) for (const n of r.out) set(n, { v: r.v, how: `Ausgang ${r.label}`, derived: true, refs: [r.f.ref] })
 
   // 3) Weitergabe über Zweipole, bis sich nichts mehr ändert
+  const muxes = findMuxes(board)
   type Two = { f: Footprint; a: number; b: number; drop: number; dir?: 'ab' }
   const twos: Two[] = []
   for (const f of board.footprints) {
@@ -111,6 +155,17 @@ export function netVoltages(board: Board): Map<number, NetVoltage> {
       const va = out.get(t.a), vb = out.get(t.b)
       if (va && !vb && va.v > 0) changed = set(t.b, { v: Math.max(0, va.v - t.drop), how: t.drop ? `${de(va.v)} V über ${t.f.ref} (−${de(t.drop)} V)` : `über ${t.f.ref} von ${board.nets[t.a]}`, derived: true, refs: [t.f.ref] }) || changed
       if (vb && !va && vb.v > 0 && !t.dir) changed = set(t.a, { v: vb.v, how: `über ${t.f.ref} von ${board.nets[t.b]}`, derived: true, refs: [t.f.ref] }) || changed
+    }
+    // Umschalter: Ausgang = höchste bekannte Eingangsspannung − Abfall (Eingänge ohne bekannte Spannung bleiben unberücksichtigt)
+    if (!changed) for (const mx of muxes) {
+      if (out.has(mx.out)) continue
+      const known = mx.ins.map(n => ({ n, v: out.get(n)?.v ?? 0 })).filter(x => x.v > 0).sort((x, y) => y.v - x.v)
+      if (!known.length) continue
+      const unknown = mx.ins.filter(n => !(out.get(n)?.v! > 0))
+      const how = `Umschalter ${mx.f.ref} (${mx.f.value}): Ausgang = höhere Eingangsspannung bzw. nach Priorität, abzüglich Abfall – ${de(known[0].v)} V an ${board.nets[known[0].n]} − ${de(mx.drop)} V`
+        + (unknown.length ? `; ${unknown.map(n => board.nets[n]).join(', ')} ohne bekannte Spannung (gilt, solange dort nicht mehr anliegt)` : '')
+        + `; Quelle: Funktionsbeschreibung, Abfall geschätzt`
+      changed = set(mx.out, { v: Math.max(0, known[0].v - mx.drop), how, derived: true, refs: [mx.f.ref] }) || changed
     }
     // Spannungsteiler: unbekanntes Netz mit genau einem Widerstand zu einer bekannten Spannung und einem nach Masse
     if (!changed) for (let n = 1; n < board.nets.length; n++) {

@@ -1,6 +1,11 @@
-// JLC-Optimierer: für Extended-Positionen der Stückliste gleichwertige Teile aus dem Basic-/Preferred-Sortiment von
-// JLCPCB suchen. Ein Tausch spart die einmalige Rüstgebühr (JLC_PRICES.extendedFee je Extended-Teil und Bestellung) und
-// oft auch Bauteilkosten. Rein: rechnet nur auf übergebenen Daten (Sortiment, Teiledaten, Preise der Stückliste).
+// JLC-Optimierer: die EINE Quelle für „bessere Teile" in der Stückliste. Rein: rechnet nur auf übergebenen Daten
+// (Sortiment, Teiledaten, Preise der Stückliste). Drei Fälle, alle mit denselben strengen Kriterien:
+//   'extended'  Extended-Teil → gleichwertiges Basic-/Preferred-Teil. Spart die einmalige Rüstgebühr
+//               (JLC_PRICES.extendedFee je Extended-Teil und Bestellung) und oft Bauteilkosten.
+//   'none'      SMD-Position (R, C, …) ohne LCSC-Nummer → passendes Basic-/Preferred-Teil als Nummernvorschlag. Die Position
+//               hat keine Angaben außer Wert und Bauform, also nie „gleichwertig", immer „prüfen" (Toleranz usw. selbst klären).
+//   'cheaper'   Basic-/Preferred-Teil → gleichwertiges, deutlich günstigeres Teil derselben oder besserer Klasse (kein
+//               Klassenwechsel zum Schlechteren). Nur „gleichwertig", nur ab CHEAPER_MIN.
 //
 // Grundsatz: „gleichwertig" nur, wenn die Daten es belegen – jedes Kriterium ist aus der Beschreibung des Sortiments bzw.
 // des bisherigen Teils gelesen und erfüllt. Fehlt eine Angabe auf einer Seite, heißt der Vorschlag „prüfen". Verletzt ein
@@ -13,13 +18,21 @@ import type { OnlinePart } from '../library/online'
 import { tierPrice, type BomPrice, type BomPriceLine, type JlcClass } from './bomPrice'
 import { JLC_PRICES } from './price'
 import { manufacturerOf, mpnOf } from './jlc'
-import { parseFarads, parseOhms } from './alternatives'
+import { parseFarads, parseOhms } from './passiveValues'
+import { assemblyKind } from './order'
 import { dielectricOf } from '../review/physics'
 import { capVoltage, partRails } from '../parts/resolve'
 import { netVoltages } from '../review/voltages'
 import { applyFieldEdits, planFieldEdits, type FieldEdit } from '../schematic/fields'
 
 export type OptStatus = 'gleichwertig' | 'prüfen'
+/** Warum eine Position untersucht wird (siehe Kopf der Datei). */
+export type OptReason = 'extended' | 'none' | 'cheaper'
+/**
+ * Schwelle für „günstiger" bei Basic-/Preferred-Positionen: mindestens so viel Ersparnis für die Bestellung und so viel Anteil
+ * der Positionskosten. Eigene Festlegung gegen Rauschen durch Rundung und Centbruchteile – kein Datenblatt- oder JLC-Wert.
+ */
+export const CHEAPER_MIN = { usd: 0.1, share: 0.1 }
 /** Art der Position, nach der verglichen wird. 'teil' = nur gleiche Teilenummer (Halbleiter, ICs, alles Übrige). */
 export type OptKind = 'R' | 'C' | 'Tantal' | 'L' | 'Ferrit' | 'teil'
 /** Ein Kriterium: ok true = erfüllt, null = nicht zu entscheiden (Angabe fehlt), false = schlechter (weiches Kriterium). */
@@ -44,6 +57,7 @@ export interface OptCandidate {
 export interface OptOld { code: string; mpn: string; manufacturer: string; pkg: string; descr: string }
 export interface OptLine {
   line: BomPriceLine
+  reason: OptReason
   kind: OptKind
   old: OptOld
   /** beste zuerst: gleichwertig vor prüfen, Basic vor Preferred, dann Ersparnis */
@@ -55,11 +69,13 @@ export interface OptLine {
 }
 export interface JlcOptimization {
   boards: number
-  /** alle Extended-Positionen der Stückliste */
+  /** alle untersuchten Positionen: Extended (alle), SMD ohne Nummer (mit Vorschlag oder lesbarem Wert), günstigere (nur mit Vorschlag) */
   lines: OptLine[]
-  /** Positionen mit mindestens einem gleichwertigen Ersatz bzw. nur mit „prüfen"-Vorschlägen */
+  /** Extended- und günstigere Positionen mit mindestens einem gleichwertigen Ersatz bzw. nur mit „prüfen"-Vorschlägen */
   withEqual: number
   withCheck: number
+  /** SMD-Positionen ohne LCSC-Nummer, für die ein Nummernvorschlag da ist */
+  withNumber: number
   /** Ersparnis für die Bestellung, wenn je Position der beste gleichwertige Ersatz genommen wird */
   saving: number
   /** davon wegfallende Rüstgebühren */
@@ -267,6 +283,7 @@ export interface OptimizeInput {
 }
 
 const r4 = (v: number) => Math.round(v * 10000) / 10000
+const cmpQuality = (a: number[] = [], b: number[] = []) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = (a[i] ?? 0) - (b[i] ?? 0); if (d) return d } return 0 }
 
 export function optimizeJlc(inp: OptimizeInput): JlcOptimization {
   const { board, price } = inp
@@ -292,51 +309,71 @@ export function optimizeJlc(inp: OptimizeInput): JlcOptimization {
     return m
   }
 
+  const byCode = new Map(pool.map(p => [p.code, p]))
+  // Kenndaten der Sortimentsteile je Art nur einmal lesen (viele Positionen vergleichen gegen dasselbe Sortiment)
+  const specs = new Map<string, Spec>()
+  const specFor = (kind: OptKind, p: OnlinePart) => {
+    const key = kind + '|' + p.code
+    let s = specs.get(key); if (!s) { s = specOf(kind, p.descr, p.pkg); specs.set(key, s) }
+    return s
+  }
   const out: OptLine[] = []
   for (const line of price.lines) {
-    if (line.jlc !== 'extended' || !line.lcsc) continue
     const f = byRef.get(line.refs[0])
-    const inf = inp.info?.(line.lcsc)
+    const reason: OptReason | undefined = !line.lcsc ? (f && assemblyKind(f) === 'smd' ? 'none' : undefined)
+      : line.jlc === 'extended' ? 'extended'
+      : (line.jlc === 'basic' || line.jlc === 'preferred') && line.unit !== undefined && line.lineOrder !== undefined ? 'cheaper' : undefined
+    if (!reason) continue
+    // Teiledaten des bisherigen Teils: Online-Abfrage, bei Basic/Preferred zur Not das Sortiment selbst
+    const inf = line.lcsc ? inp.info?.(line.lcsc) ?? byCode.get(line.lcsc) : undefined
     const old: OptOld = {
       code: line.lcsc, mpn: inf?.mpn || (f ? mpnOf(f.props) : ''), manufacturer: inf?.manufacturer || (f ? manufacturerOf(f.props) : ''),
       pkg: inf?.pkg || pkgFromFootprint(line.footprint), descr: inf?.descr ?? ''
     }
     const kind = kindOf(line, f, old, inf?.category ?? '')
-    const res: OptLine = { line, kind, old, candidates: [], rejected: [] }
-    out.push(res)
+    // ohne Nummer nur Widerstände, Kondensatoren usw. (am Wert erkennbar); ICs und Halbleiter lassen sich nicht erraten
+    if (reason === 'none' && kind === 'teil') continue
+    const res: OptLine = { line, reason, kind, old, candidates: [], rejected: [] }
     const cands: OptCandidate[] = []
+    const quality = new Map<OptCandidate, number[]>()
     const price1 = (p: OnlinePart): Omit<OptCandidate, 'part' | 'jlc' | 'status' | 'checks'> => {
       const t = tierPrice(p.prices, line.order + (orderOf.get(p.code) ?? 0))
       const unitDiff = t && line.unit !== undefined ? r4(line.unit - t.unit) : undefined
       const partsDelta = unitDiff !== undefined ? r4(unitDiff * line.order) : undefined
-      // Rüstgebühr entfällt nur, wenn die alte Nummer in keiner anderen Position steht
-      const feeSaved = line.codeOrder === line.order ? fee : 0
+      // Rüstgebühr entfällt nur bei Extended und nur, wenn die alte Nummer in keiner anderen Position steht
+      const feeSaved = reason === 'extended' && line.codeOrder === line.order ? fee : 0
       return { ...(t ? { unit: t.unit } : {}), ...(unitDiff !== undefined ? { unitDiff, partsDelta } : {}), feeSaved, saving: r4(feeSaved + (partsDelta ?? 0)) }
     }
     const stockCheck = (p: OnlinePart): OptCheck => p.stock >= line.order
       ? { what: 'Lager', ok: true, text: `${p.stock.toLocaleString('de-DE')} St. vorrätig` }
       : { what: 'Lager', ok: false, text: `nur ${p.stock.toLocaleString('de-DE')} St. für ${line.order} benötigt` }
 
+    // Vergleich nicht möglich: Extended bleibt mit Hinweis in der Liste, die anderen Fälle fallen leise weg
+    const skip = (why: string) => { if (reason === 'extended') { res.note = why; out.push(res) } }
+
     if (kind !== 'teil') {
       const o = oldSpec(kind, line, f, old)
-      if (o.value === undefined) { res.note = 'Wert nicht lesbar – kein Vergleich möglich'; continue }
-      if (kind === 'Tantal' ? !o.tcase : !o.size) { res.note = 'Baugröße nicht erkannt – kein Vergleich möglich'; continue }
+      if (o.value === undefined) { skip('Wert nicht lesbar – kein Vergleich möglich'); continue }
+      if (kind === 'Tantal' ? !o.tcase : !o.size) { skip('Baugröße nicht erkannt – kein Vergleich möglich'); continue }
       const railMax = kind === 'C' || kind === 'Tantal' ? railMaxOf(line.refs) : undefined
       for (const p of pool) {
         if (!CAT[kind].test(p.category) || p.code === line.lcsc) continue
-        const c = specOf(kind, p.descr, p.pkg)
+        const c = specFor(kind, p)
         // schnelle Vorauswahl: gleicher Wert (sonst gar nicht erst als „verworfen" führen)
         if (c.value === undefined || !same(c.value, o.value)) continue
         if (p.stock <= 0) { res.rejected.push({ code: p.code, why: 'kein Lagerbestand' }); continue }
         const r = comparePassive(kind, o, c, railMax)
         if ('why' in r) { res.rejected.push({ code: p.code, why: r.why }); continue }
         const checks = [...r.checks, stockCheck(p)]
-        cands.push({ part: p, jlc: p.jlc as 'basic' | 'preferred', status: checks.every(k => k.ok === true) ? 'gleichwertig' : 'prüfen', checks, ...price1(p) })
+        const cand: OptCandidate = { part: p, jlc: p.jlc as 'basic' | 'preferred', status: checks.every(k => k.ok === true) ? 'gleichwertig' : 'prüfen', checks, ...price1(p) }
+        // bei gleichem Rang: bessere Toleranz (R) bzw. besseres Dielektrikum und höhere Spannung (C) zuerst
+        quality.set(cand, [kind === 'R' ? c.tol ?? 99 : kind === 'C' ? DIEL_RANK[c.diel ?? ''] ?? 4 : 0, kind === 'C' || kind === 'Tantal' ? -(c.volts ?? 0) : 0])
+        cands.push(cand)
       }
       if (!cands.length && !res.rejected.length) res.note = 'kein Teil mit diesem Wert im Basic-/Preferred-Sortiment'
     } else {
       // Halbleiter, ICs und alles Übrige: nur dieselbe Teilenummer bzw. derselbe Grundtyp im selben Gehäuse
-      if (!old.mpn) { res.note = 'keine Hersteller-Teilenummer – ohne sie kein sicherer Ersatz'; continue }
+      if (!old.mpn) { skip('keine Hersteller-Teilenummer – ohne sie kein sicherer Ersatz'); continue }
       const exact = normMpn(old.mpn), base = baseMpn(old.mpn), opkg = pkgKey(old.pkg), omaker = makerKey(old.manufacturer)
       for (const p of pool) {
         if (p.code === line.lcsc) continue
@@ -355,25 +392,37 @@ export function optimizeJlc(inp: OptimizeInput): JlcOptimization {
       }
       if (!cands.length && !res.rejected.length) res.note = 'Teilenummer nicht im Basic-/Preferred-Sortiment – ohne gleiche Teilenummer kein Vorschlag'
     }
+    let found = cands
+    if (reason === 'cheaper') {
+      // nur belegt gleichwertig, nicht in eine schlechtere Klasse (Basic bleibt Basic) und deutlich günstiger
+      found = cands.filter(c => c.status === 'gleichwertig' && (line.jlc === 'preferred' || c.jlc === 'basic')
+        && c.partsDelta !== undefined && c.partsDelta >= CHEAPER_MIN.usd && c.partsDelta >= CHEAPER_MIN.share * line.lineOrder!)
+      if (!found.length) continue
+    }
     const rank = (c: OptCandidate) => (c.status === 'gleichwertig' ? 0 : 2) + (c.jlc === 'basic' ? 0 : 1)
-    cands.sort((a, b) => rank(a) - rank(b) || b.saving - a.saving || b.part.stock - a.part.stock)
-    res.candidates = cands.slice(0, max)
+    found.sort((a, b) => rank(a) - rank(b) || b.saving - a.saving || cmpQuality(quality.get(a), quality.get(b)) || b.part.stock - a.part.stock)
+    res.candidates = found.slice(0, max)
+    out.push(res)
   }
 
   // Gesamtersparnis: je Position der beste gleichwertige Ersatz; die Rüstgebühr einer Nummer zählt einmal und nur, wenn
-  // alle Positionen mit dieser Nummer einen gleichwertigen Ersatz haben
+  // alle Positionen mit dieser Nummer einen gleichwertigen Ersatz haben. „Günstigere" und „ohne Nummer" kennen keine Gebühr.
   let saving = 0, feeSaved = 0
+  const ext = out.filter(l => l.reason === 'extended')
   const codes = new Map<string, OptLine[]>()
-  for (const l of out) codes.set(l.line.lcsc, [...(codes.get(l.line.lcsc) ?? []), l])
+  for (const l of ext) codes.set(l.line.lcsc, [...(codes.get(l.line.lcsc) ?? []), l])
   for (const [, ls] of codes) {
     const best = ls.map(l => l.candidates.find(c => c.status === 'gleichwertig'))
     for (const b of best) if (b) saving += b.partsDelta ?? 0
     if (best.every(Boolean)) { saving += fee; feeSaved += fee }
   }
+  for (const l of out) if (l.reason === 'cheaper') saving += l.candidates[0]?.partsDelta ?? 0
+  const gain = out.filter(l => l.reason !== 'none')
   return {
     boards: price.boards, lines: out,
-    withEqual: out.filter(l => l.candidates.some(c => c.status === 'gleichwertig')).length,
-    withCheck: out.filter(l => l.candidates.length && !l.candidates.some(c => c.status === 'gleichwertig')).length,
+    withEqual: gain.filter(l => l.candidates.some(c => c.status === 'gleichwertig')).length,
+    withCheck: gain.filter(l => l.candidates.length && !l.candidates.some(c => c.status === 'gleichwertig')).length,
+    withNumber: out.filter(l => l.reason === 'none' && l.candidates.length).length,
     saving: r4(saving), feeSaved
   }
 }

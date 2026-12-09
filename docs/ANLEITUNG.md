@@ -1782,7 +1782,8 @@ Im Schritt **Messen** oben auf **Prüfungen** umschalten. Eine Prüfung sagt: �
 - **Ist-Wert:** Mittelwert über das letzte Viertel des Simulationsfensters (eingeschwungener Zustand). Leistung kommt aus der Simulation, sonst aus Strom & Wärme; fehlt beides, steht „unbekannt" mit Grund – BoardLab erfindet keine Werte.
 - **Abstand zur Grenze:** positiv ist die Reserve, negativ die Überschreitung, jeweils in der Einheit der Größe.
 - **veraltet:** Wurde etwas geändert und die Prüfung noch nicht neu gerechnet, steht „veraltet – neu prüfen" statt eines alten Ergebnisses. Dieselbe Kennzeichnung gilt für Strom & Wärme und EMV.
-- **Aus der Inbetriebnahme-Checkliste übernehmen** legt für jede Sollspannung mit Toleranzband eine Prüfung an – mit denselben Grenzen und Herkunft. Schritte ohne Toleranz (Ruhestrom, Wirkungsgrad) werden nicht übernommen.
+- **Aus der Inbetriebnahme-Checkliste übernehmen** legt für jede Sollspannung mit Toleranzband eine Prüfung an – mit denselben Grenzen und Herkunft. Der erwartete Ruhestrom an der Einspeisung hat in der Checkliste keine Toleranz; er kommt als Obergrenze „2 × erwarteter Strom“ (Richtwert der Checkliste: ab Faktor 2 sofort ausschalten) und ist ausdrücklich als **geschätzt** gekennzeichnet. Nicht übernommen werden Labornetzteil-Einstellung, Strombegrenzung, Temperaturen und Widerstände – dafür gibt es keine belegte Toleranz bzw. keine Größe bei den Prüfungen.
+- **Bearbeiten:** Herkunft und „geschätzt“ aus der Checkliste bleiben nur, solange Größe, Ziel und Band unverändert sind. Wer einen davon ändert, bekommt eine Prüfung ohne diese Kennzeichnung – sie gilt dann als eigene.
 - **Bestellampel:** Eine nicht erfüllte Prüfung erscheint dort als Warnung, nie als Fehler. Sie lässt sich wie jede Warnung freigeben.
 - Auch per MCP: `list_checks` und `set_check`; `run_checks` meldet nicht erfüllte Prüfungen.
 
@@ -1922,13 +1923,9 @@ Die Tabelle unter der Ampel schätzt **Platine**, **Bestückung** (Einrichten, S
 
 #### Günstigere Teile
 
-1. **Im Basic-Sortiment suchen** drücken.
-2. Für Widerstände und Keramikkondensatoren ohne Nummer oder mit „Extended"-Teil erscheint ein Vorschlag mit gleichem Wert und gleicher Bauform.
-3. **Nummer übernehmen** trägt die LCSC-Nummer am Bauteil ein – oder „Alle übernehmen".
+Vorschläge für andere Teile gibt es an einer einzigen Stelle: unter der Stückliste im Abschnitt **Rüstgebühr sparen und günstigere Teile** (der JLC-Optimierer, Beschreibung im Thema „Stückliste mit Preisen"). Er macht dort alles in einem Zug, mit denselben strengen Kriterien: Ersatz für Extended-Teile, ein Nummernvorschlag für Widerstände und Kondensatoren ohne LCSC-Nummer und gleichwertige, deutlich günstigere Teile ohne Klassenwechsel.
 
 > 💡 **Tipp:** „Basic"-Teile liegen bei JLCPCB fest in den Automaten. Für jedes „Extended"-Teil fällt eine Rüstpauschale an – bei kleinen Stückzahlen oft mehr als das Bauteil kostet.
-
-> ⚠️ **Achtung:** Verglichen werden nur Wert, Bauform und eine im Wert genannte Spannung. Belastbarkeit, Toleranz und Keramikart selbst prüfen.
 
 Siehe auch: [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Bestückungsvorschau und Pin 1](#t-bom-assembly) · [Bauteiltabelle: Werte, Footprints, LCSC-Nummern und „nicht bestücken"](#t-sch-fields)
 
@@ -1964,18 +1961,21 @@ Im Schritt **Stückliste & Export** steht über der Stückliste eine Zusammenfas
 
 > 💡 **Tipp:** Für eine Kostenschätzung mit Leiterplatte und Bestückung: Bestellampel und **Preisschätzung** darüber.
 
-#### Rüstgebühr sparen (JLC-Optimierer)
+#### Rüstgebühr sparen und günstigere Teile (JLC-Optimierer)
 
-Unter der Stückliste sucht BoardLab für jedes **Extended**-Teil einen Ersatz aus dem Basic- und Preferred-Sortiment von JLCPCB. So entfällt die einmalige Rüstgebühr von etwa 3 $ je Extended-Teil und Bestellung. Je Vorschlag stehen bisher → neu, der Status, die Begründung je Kriterium (✓ erfüllt, ? Angabe fehlt, ✗ schlechter) und die Ersparnis für die gewählte Zahl Platinen: Preisunterschied je Stück × Stückzahl plus die wegfallende Rüstgebühr.
+Der Optimierer ist die einzige Stelle für Teilevorschläge; die Bestellampel hat keine eigene Suche mehr. Er arbeitet mit dem JLC-Sortiment der Bibliothek und kennt drei Fälle, alle mit denselben Kriterien (unten): **Extended** → gleichwertiges Basic-/Preferred-Teil; **ohne Nummer** → bei SMD-Widerständen und -Kondensatoren ohne LCSC-Nummer ein passendes Teil (immer „prüfen", denn Toleranz und Belastbarkeit des gewünschten Teils sind unbekannt; Spannung im Wert wie „10µF/16V" wird eingehalten); **günstiger** → bei Basic-/Preferred-Teilen ein belegt gleichwertiges Teil, das für die Bestellung mindestens 0,10 $ und 10 % der Position billiger ist und nicht in eine schlechtere Klasse führt (Basic wird nie durch Preferred ersetzt). Die Schwelle ist eine eigene Festlegung gegen Rauschen, kein JLC-Wert.
+
+Für Extended-Teile sucht BoardLab einen Ersatz aus dem Basic- und Preferred-Sortiment von JLCPCB. So entfällt die einmalige Rüstgebühr von etwa 3 $ je Extended-Teil und Bestellung. Je Vorschlag stehen bisher → neu, der Status, die Begründung je Kriterium (✓ erfüllt, ? Angabe fehlt, ✗ schlechter) und die Ersparnis für die gewählte Zahl Platinen: Preisunterschied je Stück × Stückzahl plus die wegfallende Rüstgebühr.
 
 - **Widerstände**: gleicher Wert, gleiche Baugröße (0402, 0603 …), Toleranz gleich oder enger, Leistung gleich oder höher.
 - **Keramikkondensatoren**: gleicher Wert und gleiche Baugröße, Nennspannung mindestens wie bisher, Dielektrikum gleich oder besser (C0G vor X7R vor X5R); Y5V nie. Ist die bisherige Nennspannung unbekannt, muss der Ersatz die Spannung am Netz × 1,5 aushalten (Tantal × 2) – der Vorschlag heißt dann „prüfen".
 - **Tantal, Spulen, Ferrite**: gleicher Wert und gleiches Gehäuse; dazu Strom, Gleichstromwiderstand bzw. ESR, soweit die Daten sie nennen.
 - **Halbleiter, ICs und alles Übrige**: nur dieselbe Teilenummer im selben Gehäuse. Gleichwertig nur beim selben Hersteller; ein anderer Hersteller oder nur derselbe Grundtyp heißt „prüfen". Ohne gleiche Teilenummer gibt es keinen Vorschlag.
 
-1. **Tauschen** je Zeile übernimmt LCSC-Nummer, Hersteller-Teilenummer, Hersteller und JLC-Klasse – in Schaltplan und Platine, rückgängig mit Strg+Z.
-2. **Alle gleichwertigen tauschen** nimmt je Position den besten gleichwertigen Ersatz. „prüfen"-Vorschläge bleiben dabei außen vor; einzeln getauscht fragt BoardLab vorher nach.
-3. Unter **Ohne Vorschlag** steht je Position, warum nichts passt.
+1. **Tauschen** je Zeile übernimmt LCSC-Nummer, Hersteller-Teilenummer, Hersteller und JLC-Klasse – in Schaltplan und Platine, rückgängig mit Strg+Z. Bei Positionen ohne Nummer heißt der Knopf **Nummer eintragen**.
+2. **Alle gleichwertigen tauschen** nimmt je Position den besten gleichwertigen Ersatz (Extended und günstiger). „prüfen"-Vorschläge bleiben dabei außen vor; einzeln getauscht fragt BoardLab vorher nach.
+3. **Alle fehlenden Nummern eintragen** setzt für jede Position ohne Nummer den ersten Vorschlag – Toleranz und Belastbarkeit danach selbst prüfen.
+4. Unter **Ohne Vorschlag** steht je Position, warum nichts passt.
 
 > ⚠️ **Achtung:** „gleichwertig" heißt: jedes Kriterium ist aus den Beschreibungen bei JLCPCB belegt. Die Daten des bisherigen Teils kommen mit der Online-Abfrage der Preise; ohne sie vergleicht BoardLab mit Wert, Footprint und Feldern des Bauteils, und fehlende Angaben machen den Vorschlag zu „prüfen". Vor der Bestellung bei „prüfen" das Datenblatt vergleichen.
 

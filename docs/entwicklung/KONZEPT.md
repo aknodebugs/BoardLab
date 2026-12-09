@@ -66,7 +66,7 @@ Altium in der ganzen Breite nachzubauen ist für ein Ein-Personen-Werkzeug nicht
 |---|---|---|
 | **Bauteilkosten** für 2–100 Platinen | LCSC-Preisstaffel je Position, Rüstpauschale für Extended-Teile | **fertig** |
 | Platinen- und Bestückungspreis dazu | `src/core/export/price.ts`: abgelesene Staffel- und Gebührenwerte (Kleinformat-Preise, Flächenpreis, Einrichten, Schablone, Lötstellen, Extended-Pauschale) als Tabelle `JLC_PRICES` | **fertig** als grobe Schätzung – JLCPCB hat 2026 mehrfach Preise geändert; Werte für 4/6 Lagen und große Formate sind nicht gegen ein echtes Angebot geprüft |
-| **Günstigere Alternative vorschlagen** | `src/core/export/alternatives.ts`: für Widerstände und Keramikkondensatoren ohne Nummer oder mit Extended-Teil ein Basic-/Preferred-Teil gleicher Bauform und gleichen Werts aus dem lokalen Sortiment; „Nummer übernehmen" trägt es ein | **fertig** für R und C – andere Bauteilarten lassen sich nicht sicher am Wert erkennen |
+| **Günstigere Alternative vorschlagen** | `src/core/export/jlcOptimize.ts` (JLC-Optimierer, einzige Quelle): Ersatz für Extended-Teile, Nummernvorschlag für SMD-R/C ohne Nummer, günstigere gleichwertige Teile ohne Klassenwechsel – mit denselben strengen Kriterien; die frühere Suche in `alternatives.ts` ist darin aufgegangen | **fertig** |
 | **Nutzen (Panel)** | Platine n×m mit Stegen/V-Nut als neue Platine | offen |
 | Kosten als Angebotsposition exportieren | Bauteil- und Platinenkosten für eine Kalkulation | offen |
 

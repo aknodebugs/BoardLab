@@ -8,7 +8,7 @@ import { decadeValues, dividerOut, E_VALUES, findDivider, formatOhm, nearestE } 
 import { mainsAdvice, peakOf, spacingFor } from '../src/core/calc/clearance'
 import { allowedTargets, applyCalc, drcDelta, removePair, upsertClass } from '../src/core/calc/apply'
 import { isPlane, layerRole, lineGeometry, setStackup, stackupChoices, stackupOf } from '../src/core/stackup'
-import { parseOhms } from '../src/core/export/alternatives'
+import { parseOhms } from '../src/core/export/passiveValues'
 import { emptyBoard } from '../src/core/schematic/toBoard'
 import { setLayerCount } from '../src/core/edit/layers'
 import { loadProject, saveProject } from '../src/core/edit/project'

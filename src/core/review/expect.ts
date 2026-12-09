@@ -309,21 +309,71 @@ export function sanitizeChecks(raw: unknown): SimCheck[] | undefined {
 }
 
 /**
- * Vorschläge aus der Inbetriebnahme-Checkliste: Jede Sollspannung mit Toleranzband (Reglerausgänge, Einspeisung,
- * USB-VBUS) wird zur Prüfung am Netz – mit dem Band, der Herkunft und der Kennzeichnung „geschätzt" aus der Checkliste.
- * Schritte ohne Toleranz (Strombegrenzung, abgelesener Strom, Temperaturen, Widerstände) werden nicht übernommen.
+ * Obergrenze für den erwarteten Ruhestrom aus der Checkliste: der doppelte erwartete Strom. Richtwert der Checkliste selbst –
+ * dort heißt es beim Ablesen „Deutlich mehr (Faktor 2 und darüber): sofort aus", und die Strombegrenzung ist ebenfalls
+ * 2 × erwarteter Strom. Keine Datenblattgröße, daher immer als geschätzt gekennzeichnet. Eine Untergrenze gibt es nicht
+ * („deutlich weniger" ist in der Checkliste nicht beziffert).
+ */
+export const IQ_FACTOR = 2
+
+/** Gleiche Größe, gleiches Ziel und gleiches Band (mit Rundungstoleranz) – die Herkunft einer Prüfung gilt nur dafür. */
+export function sameBasis(a: SimCheck, b: SimCheck): boolean {
+  if (a.q !== b.q || a.target.kind !== b.target.kind || targetText(a.target) !== targetText(b.target)) return false
+  const eq = (x: number | undefined, y: number | undefined) => x === y || (x !== undefined && y !== undefined && Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(x), Math.abs(y)))
+  const ba = checkBand(a), bb = checkBand(b)
+  return eq(ba.min, bb.min) && eq(ba.max, bb.max)
+}
+
+/**
+ * Bearbeitete Prüfung speichern: Herkunft aus der Checkliste (from) und die Kennzeichnung „geschätzt" bleiben nur, wenn Größe,
+ * Ziel und Band unverändert sind. Sonst würden sie eine Quelle behaupten, die für die neuen Werte nicht gilt: dann entfallen
+ * beide, ebenso der Quelltext, falls er noch der unveränderte der Checkliste ist (ein selbst geschriebener bleibt).
+ */
+export function editedCheck(old: SimCheck | undefined, next: SimCheck): SimCheck {
+  const out: SimCheck = { ...next }
+  delete out.from; delete out.estimated
+  if (!old || (!old.from && !old.estimated)) return out
+  if (sameBasis(old, next)) {
+    if (old.from) out.from = old.from
+    if (old.estimated) out.estimated = true
+  } else if (old.from && out.source === old.source) delete out.source
+  return out
+}
+
+/**
+ * Vorschläge aus der Inbetriebnahme-Checkliste:
+ *  - Jede Sollspannung mit Toleranzband (Reglerausgänge, Einspeisung, USB-VBUS, Umschalter) wird zur Prüfung am Netz – mit dem
+ *    Band, der Herkunft und der Kennzeichnung „geschätzt" aus der Checkliste.
+ *  - Der erwartete Ruhestrom an der Einspeisung (Schritt „iq:…") hat keine Toleranz in der Checkliste; er wird als Obergrenze
+ *    IQ_FACTOR × Sollwert übernommen, ausdrücklich als geschätzt.
+ * Nicht übernommen werden Schritte, für die es keine belegte Toleranz oder keine Größe der Prüfungen gibt: Einstellung des
+ * Labornetzteils (psu:…), Strombegrenzung, Temperaturen (°C), Widerstände (Ω).
  */
 export function checksFromBringup(c: BringupChecklist, have: readonly SimCheck[] = []): SimCheck[] {
   const out: SimCheck[] = []
   const taken = new Set(have.map(x => x.from).filter(Boolean))
   const all = c.sections.flatMap(s => s.steps)
+  const dup = (q: Quantity, net: string) => [...have, ...out].some(x => x.q === q && x.target.kind === 'net' && x.target.net === net)
   for (const s of all) {
     const e = s.expect
-    if (!e || e.unit !== 'V' || e.min === undefined || e.max === undefined || taken.has(s.id)) continue
+    if (!e || taken.has(s.id)) continue
+    // erwarteter Ruhestrom: Sollwert ohne Toleranz → Obergrenze nach Richtwert
+    if (e.unit === 'A' && s.id.startsWith('iq:') && e.nom !== undefined && e.nom > 0) {
+      const net = s.id.slice(3)
+      if (!net || dup('I', net)) continue
+      const max = e.nom * IQ_FACTOR
+      out.push({
+        id: newCheckId([...have, ...out]), q: 'I', target: { kind: 'net', net }, name: `Ruhestrom ${net}`, max,
+        source: `Inbetriebnahme, Schritt „${s.id}": ${e.source}; Obergrenze ${IQ_FACTOR} × erwarteter Strom (${fmtQ(e.nom, 'A')}) – Richtwert der Checkliste, geschätzt`,
+        estimated: true, from: s.id
+      })
+      continue
+    }
+    if (e.unit !== 'V' || e.min === undefined || e.max === undefined) continue
     const net = s.id.startsWith('volt:') ? s.id.slice(5) : s.where[0]?.net
     if (!net || !(s.id.startsWith('volt:') || /^if:.+:vbus$/.test(s.id))) continue
     // gleiche Größe am selben Netz nicht doppelt anlegen
-    if ([...have, ...out].some(x => x.q === 'V' && x.target.kind === 'net' && x.target.net === net)) continue
+    if (dup('V', net)) continue
     out.push({
       id: newCheckId([...have, ...out]), q: 'V', target: { kind: 'net', net },
       name: `Spannung ${net}`, nom: e.nom, min: e.min, max: e.max,

@@ -9,7 +9,7 @@ import { decadeValues, dividerOut, findDivider, formatOhm, nearestE, SERIES_NAME
 import { IPC2221_SPACING, mainsAdvice, peakOf, spacingAll, SPACING_COLS, type SpacingCol } from '@core/calc/clearance'
 import { allowedTargets, applyCalc, drcDelta, type CalcApply, type CalcSet, type RuleTab, type RuleTarget, type TargetKind } from '@core/calc/apply'
 import { dielText, layerRole, lineGeometry, setStackup, stackupChoices, stackupOf, STACKUPS, type Dielectric, type LineGeometry } from '@core/stackup'
-import { parseOhms } from '@core/export/alternatives'
+import { parseOhms } from '@core/export/passiveValues'
 import { fabOf, rulesOf } from '@core/rules'
 import { netCurrents } from '@core/current/ampacity'
 import { suggestPairs } from '@core/edit/lengths'

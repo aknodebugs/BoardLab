@@ -8,7 +8,7 @@ import type { CircuitConfig } from '@core/circuit/build'
 import type { ThermalResult } from '@core/thermal/solver'
 import { bringupChecklist } from '@core/bringup/checklist'
 import {
-  bandText, checkName, checkProblem, checksFromBringup, newCheckId, QUANTITY, resultText, summarize, targetText, unitOf,
+  bandText, checkName, checkProblem, checksFromBringup, editedCheck, newCheckId, QUANTITY, resultText, summarize, targetText, unitOf,
   type CheckResult, type CheckTarget, type Quantity, type SimCheck
 } from '@core/review/expect'
 
@@ -52,13 +52,11 @@ function draftOf(c: SimCheck): Draft {
     min: show(c.min, scale), max: show(c.max, scale), scale, name: c.name ?? '', source: c.source ?? ''
   }
 }
-function checkOf(d: Draft, id: string, keep?: SimCheck): SimCheck {
+function checkOf(d: Draft, id: string): SimCheck {
   const target: CheckTarget = d.kind === 'net' ? { kind: 'net', net: d.net.trim() } : d.kind === 'pin' ? { kind: 'pin', ref: d.ref.trim(), pad: d.pad.trim() } : { kind: 'part', ref: d.ref.trim() }
   const c: SimCheck = { id, q: d.q, target }
   if (d.name.trim()) c.name = d.name.trim()
   if (d.source.trim()) c.source = d.source.trim()
-  // Herkunft und Schätzung aus der Checkliste bleiben, solange die Werte nicht geändert wurden – sonst wären sie eine falsche Quelle
-  if (keep?.from) c.from = keep.from
   const f = d.scale
   if (d.mode === 'range') {
     const lo = num(d.min), hi = num(d.max)
@@ -135,7 +133,8 @@ export function ExpectPanel({ board, pkgs, lib, cfg, powers, thermal, ambient, r
   const save = (d: Draft) => {
     if (!edit) return
     const old = edit.id ? checks.find(c => c.id === edit.id) : undefined
-    const c = checkOf(d, old?.id ?? newCheckId(checks), old)
+    // Herkunft (from) und „geschätzt" aus der Checkliste bleiben nur, wenn Größe, Ziel und Band unverändert sind
+    const c = editedCheck(old, checkOf(d, old?.id ?? newCheckId(checks)))
     setChecks(old ? checks.map(x => x.id === old.id ? c : x) : [...checks, c])
     setEdit(null); setMsg('')
   }
@@ -143,9 +142,9 @@ export function ExpectPanel({ board, pkgs, lib, cfg, powers, thermal, ambient, r
     try {
       const cl = bringupChecklist(board, { pkgs, lib, cfg, powers, ambient, thermal: thermal?.parts, state: { status: {} } })
       const add = checksFromBringup(cl, checks)
-      if (!add.length) { setMsg(checks.some(c => c.from) ? 'Alles aus der Checkliste ist schon übernommen.' : 'Die Checkliste enthält keine Sollspannung mit Toleranzband, die sich prüfen ließe.'); return }
+      if (!add.length) { setMsg(checks.some(c => c.from) ? 'Alles aus der Checkliste ist schon übernommen.' : 'Die Checkliste enthält keine Sollspannung mit Toleranzband und keinen erwarteten Ruhestrom, der sich prüfen ließe.'); return }
       setChecks([...checks, ...add])
-      setMsg(`${add.length} Prüfung${add.length === 1 ? '' : 'en'} aus der Inbetriebnahme-Checkliste übernommen – mit deren Sollwert, Toleranz und Herkunft.`)
+      setMsg(`${add.length} Prüfung${add.length === 1 ? '' : 'en'} aus der Inbetriebnahme-Checkliste übernommen – mit deren Sollwert, Toleranz und Herkunft (ein Ruhestrom als geschätzte Obergrenze).`)
     } catch (e) { setMsg('Checkliste nicht erstellbar: ' + (e as Error).message) }
   }
   return (
@@ -158,7 +157,7 @@ export function ExpectPanel({ board, pkgs, lib, cfg, powers, thermal, ambient, r
       {run.error && <div className="advice"><b>Simulation</b>{run.error}</div>}
       <div className="row">
         <button onClick={() => { setMsg(''); setEdit({ id: null, draft: emptyDraft(quickNets[0] ?? '') }) }}>Neue Prüfung</button>
-        <button onClick={fromBringup} title="Sollspannungen mit Toleranzband aus der Inbetriebnahme-Checkliste als Prüfungen anlegen">Aus der Inbetriebnahme-Checkliste übernehmen</button>
+        <button onClick={fromBringup} title="Sollspannungen mit Toleranzband und den erwarteten Ruhestrom (als geschätzte Obergrenze) aus der Inbetriebnahme-Checkliste als Prüfungen anlegen">Aus der Inbetriebnahme-Checkliste übernehmen</button>
       </div>
       {quickNets.length > 0 && !edit && <div className="chk-quick">Messpunkte: {quickNets.slice(0, 6).map(n => <button key={n} className="chip" title={`Spannungsprüfung für ${n} anlegen`} onClick={() => { setMsg(''); setEdit({ id: null, draft: emptyDraft(n) }) }}>{n}</button>)}</div>}
       {msg && <p className="hint ok">{msg}</p>}

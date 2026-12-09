@@ -11,7 +11,7 @@ import { isFiducial, isTestPoint } from '../model'
 import { classify, type PkgInfo } from '../packages'
 import { railVoltage, resolvePart, type PartLibrary } from '../parts/resolve'
 import { findSeed } from '../parts/db'
-import { netVoltages, padRoles, regulatorOut, type NetVoltage } from '../review/voltages'
+import { findMuxes, netVoltages, padRoles, regulatorOut, type NetVoltage } from '../review/voltages'
 import { emptyConfig, parseOhm, simulateBoard, type CircuitConfig } from '../circuit/build'
 import { autoNet, describeConnectors, type ConnInfo } from '../circuit/connectors'
 import { autoPowers, effectivePowers, type AutoPower } from '../thermal/autoPower'
@@ -135,7 +135,7 @@ export interface BringupOptions {
 // ---------------------------------------------------------------- Bezugsspannung einstellbarer Regler
 // Nur Werte, die im Datenblatt des Herstellers stehen; Toleranz nur, wo sie dort als Grenzwert angegeben ist.
 /** top: Bezugsspannung liegt zwischen Ausgang und ADJ (LM317, 1117-ADJ): U = Uref · (1 + Runten/Roben); sonst zwischen FB und GND: U = Uref · (1 + Roben/Runten) */
-interface VrefEntry { re: RegExp; vref: number; min?: number; max?: number; kind: 'ldo' | 'switcher'; src: string; top?: boolean }
+interface VrefEntry { re: RegExp; vref: number; min?: number; max?: number; kind: 'ldo' | 'switcher'; src: string; top?: boolean; /** Aufwärtswandler: Der Eingang liegt unterhalb des Ausgangs */ boost?: boolean }
 const VREF: VrefEntry[] = [
   { re: /LM317/i, vref: 1.25, min: 1.2, max: 1.3, kind: 'ldo', src: 'LM317 Datenblatt (TI): VREF 1,20–1,30 V, typ. 1,25 V', top: true },
   { re: /(AMS|LM|LD|NCP|AZ)1117.*ADJ|1117-?ADJ/i, vref: 1.25, min: 1.238, max: 1.262, kind: 'ldo', src: 'AMS1117/LM1117-ADJ Datenblatt: VREF 1,238–1,262 V', top: true },
@@ -143,7 +143,8 @@ const VREF: VrefEntry[] = [
   { re: /TLV6256[89]/i, vref: 0.6, kind: 'switcher', src: 'TLV62568/TLV62569 Datenblatt (TI): VFB typ. 0,6 V' },
   { re: /MP1584/i, vref: 0.8, kind: 'switcher', src: 'MP1584 Datenblatt (MPS): VFB typ. 0,8 V' },
   { re: /LM2596.*ADJ/i, vref: 1.23, kind: 'switcher', src: 'LM2596-ADJ Datenblatt (TI): VFB typ. 1,23 V' },
-  { re: /MT3608/i, vref: 0.6, kind: 'switcher', src: 'MT3608 Datenblatt: VREF typ. 0,6 V' }
+  { re: /MT3608/i, vref: 0.6, kind: 'switcher', boost: true, src: 'MT3608 Datenblatt: VREF typ. 0,6 V' },
+  { re: /TPS61088/i, vref: 1.204, kind: 'switcher', boost: true, src: 'TPS61088 Datenblatt (TI): VREF typ. 1,204 V' }
 ]
 /** Richtwert, wenn das Datenblatt nicht ausgewertet ist: ± 5 % auf die Sollspannung */
 const RAIL_TOL = 0.05
@@ -425,7 +426,11 @@ function findRegulators(c: Ctx): Reg[] {
     if (reg.out === undefined) continue
     // Eingang: Pinrolle, sonst ein berührtes Versorgungsnetz mit höherer bekannter Spannung, sonst ein Netz mit „IN"-artigem Namen
     const outV = reg.v ?? c.volts.get(reg.out)?.v
-    reg.inp = inRole?.net
+    // Aufwärtswandler: Eingang = Netz mit der höchsten bekannten Spannung unterhalb des Ausgangs, ohne Schaltknoten (über die Drossel erreicht)
+    const boostIn = vref?.boost && outV !== undefined
+      ? touched.filter(n => n !== reg.out && c.volts.get(n) && !/^(Teiler|über L)/.test(c.volts.get(n)!.how) && c.volts.get(n)!.v > 0 && c.volts.get(n)!.v < outV && !/FB|SW|LX|BOOT|BST|COMP|RT|SS|PG/i.test(b.nets[n])).sort((x, y) => c.volts.get(y)!.v - c.volts.get(x)!.v)[0]
+      : undefined
+    reg.inp = inRole?.net ?? boostIn
       ?? touched.filter(n => n !== reg.out && (c.volts.get(n)?.v ?? -1) > (outV ?? 0) && !/FB|SW|LX|BOOT|BST|COMP|RT|SS|PG/i.test(b.nets[n])).sort((x, y) => (c.volts.get(y)?.v ?? 0) - (c.volts.get(x)?.v ?? 0))[0]
       ?? touched.find(n => n !== reg.out && /VIN|_IN|IN_|^IN|VCC|VBAT|VBUS|KL\d|PWR|SUPPLY|VSYS|VMUX|V_MUX/i.test(b.nets[n]) && !/FB|SW|LX|BOOT|BST|COMP|RT|SS|PG|EN$/i.test(b.nets[n]))
     if (reg.inp === reg.out) reg.inp = undefined
@@ -480,6 +485,7 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
 
   // ---------- Versorgungsnetze ----------
   const rails = new Map<number, RailInfo>()
+  const muxes = findMuxes(board)
   const seriesHow = (how: string) => /^über (F|FB|JP|R)\w* von /.test(how)
   for (const [n, nv] of vt) {
     if (!n || isGnd(n) || nv.v <= 0) continue
@@ -491,6 +497,13 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
     else if (/^USB-VBUS/.test(nv.how)) { r.source = `${nv.how}; ${USB_VBUS.src}`; r.min = USB_VBUS.min; r.max = USB_VBUS.max; r.estimated = false; r.entry = true }
     else if (/^Akku/.test(nv.how)) { r.source = nv.how; r.entry = true; r.min = undefined; r.max = nv.v }
     else if (seriesHow(nv.how)) { const m = nv.how.match(/^über (\S+) von (.+)$/); r.source = `über ${m?.[1]} aus ${m?.[2]}`; r.from = m?.[2]; r.via = m?.[1]; r.min = nv.v * (1 - RAIL_TOL); r.max = nv.v * (1 + RAIL_TOL) }
+    else if (/^Umschalter /.test(nv.how)) {
+      // Ausgang eines Power-Mux: folgt der höheren Eingangsspannung; Band nur als Richtwert, Eingang und Schalter im Quelltext
+      const mx = muxes.find(m => m.out === n)
+      const hi = mx && mx.ins.map(i => ({ i, v: vt.get(i)?.v ?? 0 })).sort((x, y) => y.v - x.v)[0]
+      r.source = `${nv.how}; Toleranz Richtwert (± 5 %)`; r.via = mx?.f.ref; r.from = hi && hi.v > 0 ? board.nets[hi.i] : undefined
+      r.min = nv.v * (1 - RAIL_TOL); r.max = nv.v * (1 + RAIL_TOL)
+    }
     else if (/ über D/.test(nv.how)) { const d = nv.refs?.[0]; const fd = board.footprints.find(f => f.ref === d); const an = fd && realPads(fd).map(p => p.net).find(x => x !== n); r.source = `${nv.how.replace(/^.*? über /, 'über ')} (Flussspannung geschätzt)`; r.from = an ? board.nets[an] : undefined; r.via = d; r.min = Math.max(0, nv.v - 0.3); r.max = nv.v + 0.4 }
     else r.source = nv.how
     rails.set(n, r)
@@ -507,6 +520,23 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
     r.via = g.f.ref
     r.from = g.inp !== undefined ? board.nets[g.inp] : undefined
     rails.set(g.out, r)
+    // Hinter dem Ausgang ohne Spannungsfall (0-Ω-Brücke, Sicherung, Ferrit): dieselbe Spannung. Der Wert aus dem Regler geht dem
+    // Netznamen vor (der Name bleibt in der Herkunft); eine Abweichung über 5 % wird als Hinweis gemeldet.
+    if (g.v === undefined) continue
+    for (const f of board.footprints) {
+      if (!placed(f)) continue
+      const ps = realPads(f), nets = [...new Set(ps.map(p => p.net).filter(Boolean))]
+      if (nets.length !== 2 || !nets.includes(g.out)) continue
+      const pf = prefixOf(f), ohm = parseOhm(f.value)
+      if (!(pf === 'F' || pf === 'FB' || pf === 'JP' || (pf === 'R' && ohm !== undefined && ohm <= 0.5))) continue
+      const o = nets.find(x => x !== g.out)!
+      const ro = rails.get(o)
+      if (isGnd(o) || c.regs.some(h => h.out === o) || (ro && (ro.entry || !/^(Netzname|über )/.test(ro.source)))) continue
+      const nm = railVoltage(board.nets[o])
+      const byName = nm !== undefined ? ` · Netzname „${board.nets[o]}": ${fmtV(nm)}` : ''
+      if (nm !== undefined && Math.abs(nm - g.v) > RAIL_TOL * g.v) notes.push(`Netzname „${board.nets[o]}" nennt ${fmtV(nm)}, der Regler ${g.f.ref} liefert laut Teiler ${fmtV(g.v)} (über ${f.ref}) – Netzname oder Teiler stimmt nicht.`)
+      rails.set(o, { net: board.nets[o], v: g.v, min: g.min, max: g.max, source: `${g.src} · über ${f.ref} (${pf === 'R' ? 'Brücke' : pf === 'F' ? 'Sicherung' : 'Längsglied'} ohne Spannungsfall)${byName}`, estimated: g.estimated, depth: 99, entry: false, named: nm, via: f.ref, from: board.nets[g.out] })
+    }
   }
   // Einspeisungen aus der Simulation (Stecker mit Quelle)
   if (c.sim) for (const [net, why] of c.sim.why) {
@@ -554,6 +584,7 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
     }
   }
   for (const g of c.regs) if (g.inp !== undefined && g.out !== undefined) edges.push({ a: g.inp, b: g.out, via: g.f.ref, dir: true })
+  for (const m of muxes) for (const i of m.ins) edges.push({ a: i, b: m.out, via: m.f.ref, dir: true })
   const depth = new Map<number, number>()
   const queue: number[] = []
   for (const [n, r] of rails) if (r.entry) { depth.set(n, 0); queue.push(n); r.depth = 0 }

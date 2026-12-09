@@ -1,11 +1,12 @@
-// JLC-Optimierer: gleichwertige Basic-/Preferred-Teile für Extended-Positionen, Kriterien je Art, Ersparnis, Tausch.
+// JLC-Optimierer: gleichwertige Basic-/Preferred-Teile für Extended-Positionen, Nummernvorschläge ohne LCSC-Nummer, günstigere
+// Teile ohne Klassenwechsel (alles mit denselben Kriterien), Ersparnis, Tausch.
 //   npx tsx tests/jlcOptimize.ts [Bibliotheksordner] [eigene Platine, z. B. projekt.zip]
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { importBoard } from '../src/core/importBoard'
 import { bomLines, lcscOf, manufacturerOf, mpnOf } from '../src/core/export/jlc'
 import { bomPriceSource, importClasses, priceBom, sortimentPrices, type PriceSource } from '../src/core/export/bomPrice'
-import { applySwaps, baseMpn, equalSwaps, optimizeJlc, pkgKey, sizeOf, tantalCase } from '../src/core/export/jlcOptimize'
+import { applySwaps, baseMpn, CHEAPER_MIN, equalSwaps, optimizeJlc, pkgKey, sizeOf, tantalCase } from '../src/core/export/jlcOptimize'
 import { JLC_PRICES } from '../src/core/export/price'
 import { parseJlcSearch, type OnlinePart } from '../src/core/library/online'
 import type { Board } from '../src/core/model'
@@ -149,6 +150,56 @@ ok(lcscOf(forced.board.footprints.find(f => f.ref === 'D1')!.props) === 'C2480' 
   ok(after.lines.length === 4 && !after.lines.some(l => ['C900001', 'C900002', 'C900007'].includes(l.line.lcsc)), 'nach dem Tausch keine Extended-Position mehr für die getauschten Teile')
 }
 
+console.log('Ohne Nummer und günstiger (eine Quelle für alle Teilevorschläge)')
+{
+  // zweite Platine: SMD ohne Nummer, Basic-Teile mit teurerem gleichwertigem Doppelgänger, Klassenwechsel, Kleinkram
+  const b2parts = [
+    two('R10', 10, '10k', 'Resistor_SMD:R_0603_1608Metric', {}),
+    two('R11', 12, '33k', 'Resistor_SMD:R_0603_1608Metric', {}),
+    two('C10', 14, '10uF/16V', 'Capacitor_SMD:C_0603_1608Metric', {}),
+    two('U10', 16, 'LM358', 'Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', {}),
+    ...['R20', 'R21', 'R22', 'R23'].map((r, i) => two(r, 20 + i * 2, '10k', 'Resistor_SMD:R_0603_1608Metric', { LCSC: 'C200001' })),
+    ...['R24', 'R25'].map((r, i) => two(r, 30 + i * 2, '10k', 'Resistor_SMD:R_0603_1608Metric', { LCSC: 'C300001' })),
+    ...['C20', 'C21'].map((r, i) => two(r, 40 + i * 2, '100n', 'Capacitor_SMD:C_0603_1608Metric', { LCSC: 'C200002' })),
+    two('R30', 50, '10k', 'Resistor_SMD:R_0603_1608Metric', { LCSC: 'C25804' })
+  ]
+  const board2: Board = importBoard('o2.kicad_pcb', new TextEncoder().encode(pcb.replace(/\(footprint[\s\S]*\n  \(gr_rect/, b2parts.join('\n  ') + '\n  (gr_rect')))
+  const stock2 = [...stock,
+    P('C200001', { category: RES, pkg: '0603', descr: '100mW 10kΩ 75V Thick Film Resistor ±1% ±100ppm/℃ 0603 Chip Resistor - Surface Mount ROHS', prices: [[1, 0.05]] }),
+    P('C300001', { category: RES, pkg: '0603', descr: '100mW 10kΩ 75V Thick Film Resistor ±1% ±100ppm/℃ 0603 Chip Resistor - Surface Mount ROHS', prices: [[1, 0.0013]] }),
+    P('C200002', { category: MLCC, pkg: '0603', descr: '100nF 50V X7R ±10% 0603 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS', prices: [[1, 0.05]] }),
+    P('C200003', { category: MLCC, pkg: '0603', jlc: 'preferred', descr: '100nF 50V X7R ±10% 0603 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS', prices: [[1, 0.001]] }),
+    P('C400001', { category: MLCC, pkg: '0603', descr: '10uF 10V X5R ±20% 0603 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS' }),
+    P('C400002', { category: MLCC, pkg: '0603', jlc: 'preferred', descr: '10uF 25V X5R ±20% 0603 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS', prices: [[1, 0.01]] })
+  ]
+  const bySrc = new Map(stock2.map(x => [x.code, x]))
+  const look2 = (code: string): PriceSource | undefined => { const x = bySrc.get(code); return x ? { prices: x.prices, jlc: x.jlc, stock: x.stock, from: 'sortiment' } : undefined }
+  const lines2 = bomLines(board2)
+  const price2 = priceBom(lines2, 5, look2)
+  const o2 = optimizeJlc({ board: board2, price: price2, stock: stock2, info: () => undefined })
+  const ln = (ref: string) => o2.lines.find(l => l.line.refs.includes(ref))
+  const r10 = ln('R10')!, c10 = ln('C10')!
+  ok(r10?.reason === 'none' && r10.candidates[0]?.part.code !== 'C100001' && r10.candidates.every(c => c.status === 'prüfen' && c.saving === 0 && c.feeSaved === 0), 'ohne Nummer: R 10k 0603 bekommt Nummernvorschlag, nie „gleichwertig", ohne Ersparnis; 5 % nicht vor 1 %')
+  ok(r10.candidates[0].checks.some(k => k.what === 'Toleranz' && k.ok === null) && ln('R11')?.reason === 'none' && ln('R11')!.candidates.length === 0 && !!ln('R11')!.note, 'Toleranz bisher unbekannt → prüfen; 33k nicht im Sortiment: Position ohne Vorschlag mit Hinweis')
+  ok(c10?.reason === 'none' && c10.candidates[0]?.part.code === 'C400002' && /Nennspannung 10 V statt 16 V/.test(c10.rejected.find(r => r.code === 'C400001')?.why ?? ''), 'ohne Nummer: Spannung aus dem Wert (10µF/16V) wird eingehalten, 10 V verworfen')
+  ok(!ln('U10') && o2.withNumber === 2, 'IC ohne Nummer wird nicht geraten; 2 Positionen mit Nummernvorschlag')
+  const cheap = ln('R20')
+  ok(cheap?.reason === 'cheaper' && cheap.candidates[0]?.part.code === 'C25804' && cheap.candidates[0].status === 'gleichwertig' && cheap.candidates[0].feeSaved === 0 && cheap.candidates[0].partsDelta === 0.976, `günstiger ohne Klassenwechsel: Basic-Doppelgänger 0,05 $ → 0,0012 $, 20 St. = 0,976 $ (${cheap?.candidates[0]?.partsDelta})`)
+  ok(!ln('R24') && !ln('R30'), `Unterschied unter der Schwelle (${CHEAPER_MIN.usd} $) und schon das günstigste Teil: kein Vorschlag`)
+  const cap = ln('C20')
+  ok(cap?.reason === 'cheaper' && cap.candidates[0]?.part.code === 'C14663' && !cap.candidates.some(c => c.jlc === 'preferred'), 'Basic wird nie durch Preferred ersetzt, auch wenn das billiger wäre')
+  ok(o2.lines.every(l => l.reason !== 'cheaper' || l.candidates.every(c => c.status === 'gleichwertig')), '„günstiger" nur mit belegt gleichwertigen Teilen')
+  ok(o2.withEqual === 2 && o2.feeSaved === 0 && Math.abs(o2.saving - (0.976 + 0.479)) < 1e-9, `Ersparnis ohne Rüstgebühr: 0,976 + 0,479 = ${o2.saving} $`)
+  const eq2 = equalSwaps(o2)
+  ok(eq2.length === 2 && eq2.every(s => !r10.line.refs.some(r => s.refs.includes(r))), '„Alle gleichwertigen" nimmt die günstigeren, nicht die Nummernvorschläge')
+  const done = applySwaps(board2, [...eq2, { refs: r10.line.refs, candidate: r10.candidates[0] }], true)
+  const lc = (b: Board, ref: string) => lcscOf(b.footprints.find(f => f.ref === ref)!.props)
+  ok(done.applied === 3 && lc(done.board, 'R20') === 'C25804' && lc(done.board, 'R23') === 'C25804' && lc(done.board, 'R10') === r10.candidates[0].part.code && lc(done.board, 'R11') === '', 'Tausch setzt Nummern für Position und Nummernvorschlag; Eingang bleibt')
+  ok(lc(board2, 'R20') === 'C200001' && lc(board2, 'R10') === '', 'Eingang unverändert')
+  // Rest des Eingangs: keine Extended-Positionen → keine Rüstgebühr
+  ok(price2.extended === 0 && o2.lines.every(l => l.reason !== 'extended'), 'ohne Extended-Teile keine Gebührenzeilen')
+}
+
 // ---------- Nutzerprojekt mit dem Sortiment der Bibliothek ----------
 console.log('Nutzerprojekt')
 const lib = process.argv[2] ?? process.env.BOARDLAB_LIB ?? '../BoardLab-Bibliothek'
@@ -165,9 +216,9 @@ else {
   for (const l of ls) { const h = l.lcsc ? cached(l.lcsc) : undefined; if (h) jlc.set(l.lcsc, { prices: h.prices, ...(h.jlc ? { jlc: h.jlc } : {}), stock: h.stock, from: 'jlc' }) }
   const p = priceBom(ls, 5, c => bomPriceSource(c, { sortiment: s, jlc, partClass: importClasses(ls) }))
   const o = optimizeJlc({ board: b, price: p, stock: s.parts ?? [], info: cached })
-  console.log(`  ${zip.split(/[\\/]/).pop()}: ${p.lines.length} Positionen, ${o.lines.length} Extended, gleichwertig ${o.withEqual}, nur prüfen ${o.withCheck}, Ersparnis (gleichwertige, 5 Platinen) ${o.saving} $`)
-  for (const l of o.lines) for (const c of l.candidates) console.log(`    ${l.line.refs.join(',')} ${l.line.lcsc} → ${c.part.code} ${c.part.mpn} (${c.part.manufacturer}) ${c.status}, Ersparnis ${c.saving} $`)
-  ok(o.lines.length === p.extended && o.lines.every(l => l.candidates.every(c => c.part.jlc !== 'extended')), 'jede Extended-Position untersucht, nur Basic/Preferred vorgeschlagen')
+  console.log(`  ${zip.split(/[\\/]/).pop()}: ${p.lines.length} Positionen, ${o.lines.filter(l => l.reason === 'extended').length} Extended, ${o.withNumber} Nummernvorschläge, gleichwertig ${o.withEqual}, nur prüfen ${o.withCheck}, Ersparnis (gleichwertige, 5 Platinen) ${o.saving} $`)
+  for (const l of o.lines) for (const c of l.candidates) console.log(`    ${l.reason} ${l.line.refs.join(',')} ${l.line.lcsc} → ${c.part.code} ${c.part.mpn} (${c.part.manufacturer}) ${c.status}, Ersparnis ${c.saving} $`)
+  ok(o.lines.filter(l => l.reason === 'extended').length === p.extended && o.lines.every(l => l.candidates.every(c => c.part.jlc !== 'extended')), 'jede Extended-Position untersucht, nur Basic/Preferred vorgeschlagen')
   ok(!o.lines.some(l => l.kind === 'teil' && l.candidates.some(c => c.status === 'gleichwertig' && c.checks.some(k => k.ok !== true))), 'kein „gleichwertig" mit offenem Kriterium')
 }
 

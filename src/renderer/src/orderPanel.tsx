@@ -8,9 +8,7 @@ import { drcWaivable } from '@core/drc'
 import { waiverEntries } from '@core/review/waiverReport'
 import { WaiveButton, WaivedList, WaiverManager } from './waiverUi'
 import { priceEstimate, JLC_PRICES } from '@core/export/price'
-import { applyAlternatives, findAlternatives } from '@core/export/alternatives'
-import { parseJlcSearch, type OnlinePart } from '@core/library/online'
-import { api, lcscPart } from './partSource'
+import { lcscPart } from './partSource'
 import { isFiducial } from '@core/model'
 import { FID } from '@core/edit/fiducials'
 import type { FiducialProposal } from './fiducialProposal'
@@ -29,11 +27,6 @@ export function OrderLight({ board, go, onChange, suggestFiducials, editFields, 
   useEffect(() => { setParts(undefined) }, [codes.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
   const res = useMemo(() => orderCheck(board, parts, qty, { checks: simChecks }), [board, parts, qty, simChecks])
   const entries = useMemo(() => waiverEntries(board, { order: [...res.items, ...res.waived.map(w => w.item)].map(orderWaivable) }), [board, res])
-  const [stock, setStock] = useState<OnlinePart[] | null>(null)
-  const [altBusy, setAltBusy] = useState(false)
-  const [altErr, setAltErr] = useState('')
-  const loadStock = () => { setAltBusy(true); setAltErr(''); api<{ built: string }>('/ext/jlc/stock').then(j => setStock(parseJlcSearch(j).hits)).catch(e => setAltErr('Sortiment nicht geladen: ' + (e as Error).message)).finally(() => setAltBusy(false)) }
-  const alts = useMemo(() => stock ? findAlternatives(board, stock, parts, qty) : [], [board, stock, parts, qty])
   const est = useMemo(() => priceEstimate(board, qty, res.cost?.extended ?? 0), [board, qty, res.cost?.extended])
   const total = est.board.usd + (est.assembly ? est.assembly.setup + est.assembly.stencil + est.assembly.jointFee : 0) + (res.cost ? res.cost.parts + res.cost.extendedFee : 0)
   const usd = (v: number) => fmt(v, 2) + ' $'
@@ -78,24 +71,7 @@ export function OrderLight({ board, go, onChange, suggestFiducials, editFields, 
       </table>
       <p className="hint">Grobe Schätzung aus abgelesenen JLCPCB-Werten (Stand {JLC_PRICES.checked}), ohne Versand, Zoll und Steuern; bedrahtete Bauteile und Sonderwünsche (Farbe, ENIG, Dicke) sind nicht eingerechnet. JLCPCB ändert Preise und Aktionen laufend – verbindlich ist der Preis im Bestellformular.</p>
       {!parts && codes.length > 0 && <p className="hint">Der Abruf fragt die öffentliche LCSC-Teileseite je Nummer ab ({codes.length} Positionen) – kostenlos, ohne Anmeldung.</p>}
-      {est.assembly && <>
-        <h2>Günstigere Teile <small>Widerstände und Keramikkondensatoren</small></h2>
-        {!stock && <div className="row"><button disabled={altBusy} onClick={loadStock}>{altBusy ? 'Lade Sortiment …' : 'Im Basic-Sortiment suchen'}</button></div>}
-        {altErr && <p className="advice">{altErr}</p>}
-        {stock && !alts.length && <p className="hint">Kein Vorschlag: Alle erkannten Widerstände und Kondensatoren haben schon ein Teil ohne Rüstkosten, oder Wert und Bauform stehen nicht im Sortiment ({stock.length} Teile).</p>}
-        {alts.length > 0 && <>
-          <table className="tbl order">
-            <tbody>{alts.map((a, i) => (
-              <tr key={i}><td><span className={`chip ${a.reason === 'none' ? 'warn' : 'info'}`}>{a.reason === 'none' ? 'ohne Nummer' : 'Extended'}</span></td>
-                <td><b>{a.refs.slice(0, 6).join(', ')}{a.refs.length > 6 ? ` … (${a.refs.length})` : ''}</b> · {a.value} · {a.pkg}{a.lcsc ? ` · bisher ${a.lcsc}` : ''}
-                  <div className="sub">→ <b>{a.part.code}</b> {a.part.jlc === 'basic' ? 'Basic' : 'Preferred'} · {a.part.mpn} ({a.part.manufacturer}) · {a.note} · {fmt(a.part.price, 4)} $ · Bestand {a.part.stock.toLocaleString('de-DE')}{a.saves > 0.005 ? ` · spart etwa ${usd(a.saves)}` : ''}</div>
-                  {onChange && <button className="link" onClick={() => onChange(applyAlternatives(board, [a]))}>Nummer übernehmen</button>}</td></tr>
-            ))}</tbody>
-          </table>
-          {onChange && alts.length > 1 && <div className="row"><button onClick={() => onChange(applyAlternatives(board, alts))}>Alle {alts.length} übernehmen</button></div>}
-          <p className="hint">Verglichen werden nur Wert, Bauform und – wenn sie im Wert steht – die Spannung. Bitte selbst prüfen, ob Belastbarkeit, Toleranz und Keramik (X7R, X5R, C0G) zur Schaltung passen. Rückgängig mit Strg+Z im Layout.</p>
-        </>}
-      </>}
+      {est.assembly && <p className="hint">Günstigere Teile und Ersatz für Extended-Positionen schlägt die Stückliste weiter unten vor („Rüstgebühr sparen und günstigere Teile").</p>}
     </>
   )
 }

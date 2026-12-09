@@ -7,7 +7,7 @@ import { demoKicadPcb } from '../src/core/demo'
 import { classify } from '../src/core/packages'
 import { emptyConfig, simulateBoard } from '../src/core/circuit/build'
 import { bringupChecklist } from '../src/core/bringup/checklist'
-import { bandText, checkBand, checkProblem, checksFromBringup, judge, resultText, runSimChecks, sanitizeChecks, summarize, type SimCheck } from '../src/core/review/expect'
+import { bandText, checkBand, checkProblem, checksFromBringup, editedCheck, IQ_FACTOR, judge, resultText, runSimChecks, sanitizeChecks, summarize, type SimCheck } from '../src/core/review/expect'
 import { loadProject, saveProject } from '../src/core/edit/project'
 import { orderCheck } from '../src/core/export/order'
 import { Session } from '../src/mcp/session'
@@ -109,6 +109,42 @@ console.log('Vorschläge aus der Inbetriebnahme-Checkliste')
   ok(prop.every(p => p.id.length > 3) && new Set(prop.map(p => p.id)).size === prop.length, 'Kennungen eindeutig')
   const own = [mk({ nom: 3.3, tolPct: 2, id: 'eigen' })]
   ok(!checksFromBringup(cl, own).some(p => p.target.kind === 'net' && p.target.net === '+3V3'), 'eine vorhandene Prüfung desselben Netzes wird nicht überschrieben')
+}
+
+console.log('Ruhestrom aus der Checkliste und Bearbeiten (Herkunft bleibt nur bei gleicher Basis)')
+{
+  const cl = bringupChecklist(board)
+  const iq = cl.sections.flatMap(s => s.steps).find(s => s.id.startsWith('iq:') && s.expect?.nom !== undefined && s.expect.nom > 0)
+  const prop = checksFromBringup(cl)
+  const ic = prop.find(p => p.from === iq?.id)
+  ok(!!iq && !!ic && ic.q === 'I' && ic.target.kind === 'net' && ic.target.net === iq.id.slice(3) && near(ic.max, iq.expect!.nom! * IQ_FACTOR, 1e-12) && ic.min === undefined && ic.nom === undefined, `erwarteter Ruhestrom (${iq?.expect?.text}) wird Obergrenze ${IQ_FACTOR} × Sollwert = ${ic?.max} A`)
+  ok(!!ic && ic.estimated === true && /geschätzt/.test(ic.source ?? '') && /Richtwert/.test(ic.source ?? '') && /Inbetriebnahme/.test(ic.source ?? '') && checkProblem(ic) === '', 'Ruhestrom-Prüfung ist als geschätzt gekennzeichnet, nennt Richtwert und Herkunft, ist vollständig')
+  ok(checksFromBringup(cl, prop).length === 0, 'Ruhestrom wird beim nochmaligen Übernehmen nicht doppelt angelegt')
+  const mine = [mk({ id: 'meins', q: 'I', target: { kind: 'net', net: ic!.target.kind === 'net' ? ic!.target.net : '' }, max: 1 })]
+  ok(!checksFromBringup(cl, mine).some(p => p.q === 'I'), 'vorhandene Strom-Prüfung am selben Netz bleibt unangetastet')
+  const steps = cl.sections.flatMap(s => s.steps)
+  ok(!prop.some(p => p.from?.startsWith('psu:') || p.from?.startsWith('short:') || p.from?.startsWith('heat:')) && steps.some(s => s.id.startsWith('psu:')), 'Labornetzteil, Widerstände und Temperaturen (keine belegte Toleranz bzw. keine Größe) werden nicht übernommen')
+  const hasI = prop.filter(p => p.q === 'I').length
+  ok(prop.length === prop.filter(p => p.q === 'V').length + hasI && prop.every(p => p.estimated === true || p.q === 'V'), 'nur Spannung mit Band und Ruhestrom kommen als Vorschlag')
+
+  // Bearbeiten: from/estimated nur bei gleicher Größe, gleichem Ziel und gleichem Band
+  const v = prop.find(p => p.q === 'V')!
+  const base: SimCheck = { ...v, estimated: true, from: 'volt:X', source: 'Inbetriebnahme, Schritt „volt:X": Netzname' }
+  const same = editedCheck(base, { id: base.id, q: 'V', target: base.target, min: base.min, max: base.max, source: base.source, name: 'neuer Name' })
+  ok(same.from === 'volt:X' && same.estimated === true && same.source === base.source && same.name === 'neuer Name', 'nur Name geändert: Herkunft und „geschätzt" bleiben')
+  const viaTol = editedCheck(base, { id: base.id, q: 'V', target: base.target, nom: (base.min! + base.max!) / 2, tolAbs: (base.max! - base.min!) / 2, source: base.source })
+  ok(viaTol.from === 'volt:X' && viaTol.estimated === true, 'gleiches Band, anders eingegeben (Sollwert ± Toleranz statt Grenzen): bleibt')
+  const band = editedCheck(base, { id: base.id, q: 'V', target: base.target, min: base.min! - 0.5, max: base.max, source: base.source })
+  ok(band.from === undefined && band.estimated === undefined && band.source === undefined, 'Band geändert: from und geschätzt entfallen, der Quelltext der Checkliste ebenso')
+  const tgt = editedCheck(base, { id: base.id, q: 'V', target: { kind: 'net', net: 'ANDERES' }, min: base.min, max: base.max, source: base.source })
+  ok(tgt.from === undefined && tgt.estimated === undefined && tgt.source === undefined, 'Ziel geändert: Herkunft entfällt')
+  const qty = editedCheck(base, { id: base.id, q: 'I', target: base.target, min: base.min, max: base.max })
+  ok(qty.from === undefined && qty.estimated === undefined, 'Größe geändert: Herkunft entfällt')
+  const own = editedCheck(base, { id: base.id, q: 'V', target: base.target, min: base.min! + 0.1, max: base.max, source: 'Datenblatt S. 5' })
+  ok(own.from === undefined && own.estimated === undefined && own.source === 'Datenblatt S. 5', 'selbst geschriebene Quelle bleibt, auch wenn das Band ändert')
+  const fresh = editedCheck(mk({ id: 'z', nom: 3.3, tolPct: 5 }), mk({ id: 'z', nom: 3.3, tolPct: 5, estimated: true, from: 'x' }))
+  ok(fresh.from === undefined && fresh.estimated === undefined, 'eine Prüfung ohne Herkunft bekommt beim Bearbeiten keine')
+  ok(editedCheck(undefined, mk({ id: 'n', nom: 3.3, tolPct: 5, estimated: true, from: 'volt:Y' })).from === undefined, 'neue Prüfung trägt keine Herkunft ein')
 }
 
 console.log('Projekt speichern und laden')

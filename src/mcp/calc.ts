@@ -7,7 +7,7 @@ import { peakOf, spacingAll, mainsAdvice, IPC2221_SPACING, type SpacingCol } fro
 import { dividerOut, findDivider, formatOhm, nearestE, SERIES_NAMES, type ESeries } from '../core/calc/eseries'
 import { applyCalc, removePair } from '../core/calc/apply'
 import { lineGeometry, setStackup, stackupOf, STACKUPS, type Dielectric } from '../core/stackup'
-import { parseOhms } from '../core/export/alternatives'
+import { parseOhms } from '../core/export/passiveValues'
 import { fabOf, rulesOf } from '../core/rules'
 import { setNetCurrent } from '../core/current/ampacity'
 
