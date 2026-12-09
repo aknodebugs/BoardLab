@@ -9,6 +9,7 @@ import type { Board, Footprint } from '../model'
 import { Raster, rasterCopper, rasterOutline } from '../raster'
 import { classify, type PkgInfo } from '../packages'
 import { add, rotate } from '../geom'
+import { thermalNative } from '../native/kernels'
 
 const K_CU = 385, K_FR4 = 0.35           // W/(m·K)  (FR4 in der Ebene)
 const RC_CU = 8960 * 385, RC_FR4 = 1850 * 1100 // J/(m³·K)
@@ -217,7 +218,11 @@ export function simulateThermal(
   const C = new Float64Array(n)
   for (let i = 0; i < n; i++) C[i] = ct[i] * A
 
-  const T = new Float64Array(n).fill(Ta)
+  let T: Float64Array = new Float64Array(n).fill(Ta)
+  // Zeitschritte im Rust-Kern (bitgleich); ohne Kern rechnet step() unten in TypeScript
+  const nat = thermalNative(nx, ny, inside, { gx, gy, C, Q, areaFactor, Gx, T }, {
+    Ta, TaK, L, natC, hForced, convScale, epsSigma: s.emissivity * SIGMA, A, forced: s.cooling === 'forced'
+  })
   const Tn = new Float64Array(n)
   const Hh = new Float64Array(n)
   const m = Math.max(nx, ny)
@@ -229,7 +234,9 @@ export function simulateThermal(
     for (let i = 0; i < n; i++) {
       if (!inside[i]) { Hh[i] = 0; continue }
       const dT = Math.max(0.5, T[i] - Ta)
-      const hc = (s.cooling === 'forced' ? Math.max(hForced, natC * Math.pow(dT / L, 0.25)) : natC * Math.pow(dT / L, 0.25)) * convScale
+      // (dT/L)^0,25 als doppelte Wurzel: korrekt gerundet, daher im Rust-Kern bitgleich (Math.pow ist es nicht)
+      const nat = natC * Math.sqrt(Math.sqrt(dT / L))
+      const hc = (s.cooling === 'forced' ? Math.max(hForced, nat) : nat) * convScale
       const TK = T[i] + 273.15
       const hr = s.emissivity * SIGMA * (TK * TK + TaK * TaK) * (TK + TaK)
       const h = hc + hr
@@ -297,23 +304,29 @@ export function simulateThermal(
   const frameDt = s.duration / s.frames
   const sub = Math.max(1, Math.ceil(frameDt / 0.5))
   for (let k = 1; k <= s.frames; k++) {
-    for (let i = 0; i < sub; i++) step(frameDt / sub)
+    if (nat) { nat.steps(sub, frameDt / sub); T = nat.T() } else for (let i = 0; i < sub; i++) step(frameDt / sub)
     record(k, k * frameDt)
     onProgress?.(k / s.frames * 0.8)
   }
+  if (nat) { hSum = nat.hSum(); hCnt = nat.hCnt() }
   const hAvg = hCnt ? hSum / hCnt : 0
 
   // --- stationärer Zustand: weiterrechnen mit wachsendem Zeitschritt ---
-  let dt = 1
-  const prev = new Float64Array(n)
-  for (let it = 0; it < 400; it++) {
-    prev.set(T)
-    step(dt)
-    let d = 0
-    for (let i = 0; i < n; i++) { const e = Math.abs(T[i] - prev[i]); if (e > d) d = e }
-    if (dt >= 60 && d < 0.002) break
-    dt = Math.min(dt * 1.25, 120)
-    if (it % 20 === 0) onProgress?.(0.8 + 0.2 * it / 400)
+  if (nat) {
+    for (let it = 0; (it = nat.steady(it)) >= 0;) onProgress?.(0.8 + 0.2 * (it - 1) / 400)
+    T = nat.T()
+  } else {
+    let dt = 1
+    const prev = new Float64Array(n)
+    for (let it = 0; it < 400; it++) {
+      prev.set(T)
+      step(dt)
+      let d = 0
+      for (let i = 0; i < n; i++) { const e = Math.abs(T[i] - prev[i]); if (e > d) d = e }
+      if (dt >= 60 && d < 0.002) break
+      dt = Math.min(dt * 1.25, 120)
+      if (it % 20 === 0) onProgress?.(0.8 + 0.2 * it / 400)
+    }
   }
   const steady = Float32Array.from(T)
   let tMin = Infinity, tMax = -Infinity, steadyMax = -Infinity

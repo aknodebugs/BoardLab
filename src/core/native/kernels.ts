@@ -108,3 +108,53 @@ export function copperPairsNative(prims: { ax: number[]; ay: number[]; bx: numbe
   for (let j = 0; j < n; j++) { a[j] = oi[3 * j]; b[j] = oi[3 * j + 1]; layer[j] = oi[3 * j + 2]; gap[j] = of[3 * j]; x[j] = of[3 * j + 1]; y[j] = of[3 * j + 2] }
   return { a, b, layer, gap, x, y }
 }
+
+// ------------------------------------------------------------------ Thermik (ADI-Zeitschritte)
+interface ThExports {
+  th_prep(nx: number, ny: number): void; th_ptr(k: number): number
+  th_set(ta: number, tak: number, l: number, natC: number, hForced: number, conv: number, epsSigma: number, a: number, forced: number): void
+  th_steps(count: number, dt: number): void; th_steady(it: number): number; th_hsum(): number; th_hcnt(): number
+}
+export interface ThermalNative {
+  /** count Zeitschritte der Länge dt */
+  steps(count: number, dt: number): void
+  /** stationärer Zustand ab Durchlauf it: −1 = fertig, sonst nächster Durchlauf (Fortschritt bei it − 1) */
+  steady(it: number): number
+  /** aktuelle Temperaturen (Sicht auf den WASM-Speicher, nur bis zum nächsten Aufruf gültig) */
+  T(): Float64Array
+  hSum(): number; hCnt(): number
+}
+/** Zeitschritte der Thermik im Rust-Kern; Felder je Zelle wie in simulateThermal. undefined = Kern nicht verfügbar. */
+export function thermalNative(nx: number, ny: number, inside: Uint8Array,
+  f: { gx: Float64Array; gy: Float64Array; C: Float64Array; Q: Float64Array; areaFactor: Float64Array; Gx: Float64Array; T: Float64Array },
+  p: { Ta: number; TaK: number; L: number; natC: number; hForced: number; convScale: number; epsSigma: number; A: number; forced: boolean }): ThermalNative | undefined {
+  const k = kernels() as unknown as (KernelExports & ThExports) | null
+  if (!k || !nx || !ny) return undefined
+  const n = nx * ny
+  k.th_prep(nx, ny)
+  const f64 = (i: number) => new Float64Array(k.memory.buffer, k.th_ptr(i), n)
+  f64(0).set(f.gx); f64(1).set(f.gy); f64(2).set(f.C); f64(3).set(f.Q); f64(4).set(f.areaFactor); f64(5).set(f.Gx); f64(6).set(f.T)
+  new Uint8Array(k.memory.buffer, k.th_ptr(7), n).set(inside)
+  k.th_set(p.Ta, p.TaK, p.L, p.natC, p.hForced, p.convScale, p.epsSigma, p.A, p.forced ? 1 : 0)
+  return { steps: (c, dt) => k.th_steps(c, dt), steady: it => k.th_steady(it), T: () => f64(6), hSum: () => k.th_hsum(), hCnt: () => k.th_hcnt() }
+}
+
+// ------------------------------------------------------------------ Strom (konjugierte Gradienten)
+interface CgExports { cg_prep(n: number, e: number): void; cg_ptr(k: number): number; cg_init(): number; cg_run(maxIt: number, tol: number): number; cg_it(): number; cg_res(): number }
+
+/** Löser von simulateCurrent im Rust-Kern (Eingaben wie dort). Liefert Lösung, Schrittzahl und Restfehler; undefined = Kern nicht verfügbar. */
+export function currentCgNative(N: number, s: { gr: Float64Array; gd: Float64Array; nr: Int32Array; nd: Int32Array; diag: Float64Array; b: Float64Array; active: Uint8Array },
+  e: { ea: number[]; eb: number[]; eg: number[] }, maxIt: number, tol: number, onProgress?: (res: number) => void): { x: Float64Array; it: number; res: number } | undefined {
+  const k = kernels() as unknown as (KernelExports & CgExports) | null
+  if (!k || !N) return undefined
+  const E = e.ea.length
+  k.cg_prep(N, E)
+  const f64 = (i: number, len = N) => new Float64Array(k.memory.buffer, k.cg_ptr(i), len)
+  const i32 = (i: number, len = N) => new Int32Array(k.memory.buffer, k.cg_ptr(i), len)
+  f64(0).set(s.gr); f64(1).set(s.gd); f64(2).set(s.diag); f64(3).set(s.b); f64(4, E).set(e.eg)
+  i32(6).set(s.nr); i32(7).set(s.nd); i32(8, E).set(e.ea); i32(9, E).set(e.eb)
+  new Uint8Array(k.memory.buffer, k.cg_ptr(10), N).set(s.active)
+  if (!k.cg_init()) return undefined
+  while (k.cg_run(maxIt, tol)) onProgress?.(k.cg_res())
+  return { x: f64(5).slice(), it: k.cg_it(), res: k.cg_res() }
+}

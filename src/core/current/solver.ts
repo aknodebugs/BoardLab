@@ -7,6 +7,7 @@
 import type { Board, Pad, Vec2 } from '../model'
 import { Raster } from '../raster'
 import { arcPoints, padPolygon, emptyBBox, shapeBBox, pointInPoly, polyArea } from '../geom'
+import { currentCgNative } from '../native/kernels'
 
 const RHO_CU_20 = 1.724e-8      // Ω·m bei 20 °C
 const ALPHA_CU = 0.00393        // 1/K
@@ -216,40 +217,49 @@ export function simulateCurrent(
   const diag = new Float64Array(N)
   for (let k = 0; k < N; k++) { if (nr[k] >= 0) { diag[k] += gr[k]; diag[nr[k]] += gr[k] } if (nd[k] >= 0) { diag[k] += gd[k]; diag[nd[k]] += gd[k] } }
   for (let e = 0; e < E; e++) { diag[ea[e]] += eg[e]; diag[eb[e]] += eg[e] }
-  const x = new Float64Array(N), r = new Float64Array(N), z = new Float64Array(N), p = new Float64Array(N), Ap = new Float64Array(N)
-  const matvec = (v: Float64Array, out: Float64Array) => {
-    out.fill(0)
-    for (let k = 0; k < N; k++) {
-      const vk = v[k]
-      let m = nr[k]; if (m >= 0) { const f = gr[k] * (vk - v[m]); out[k] += f; out[m] -= f }
-      m = nd[k]; if (m >= 0) { const f = gd[k] * (vk - v[m]); out[k] += f; out[m] -= f }
-    }
-    for (let e = 0; e < E; e++) { const f = eg[e] * (v[ea[e]] - v[eb[e]]); out[ea[e]] += f; out[eb[e]] -= f }
-    for (let k = 0; k < N; k++) if (!active(k)) out[k] = 0
-  }
-  let rz = 0, bnorm = 0
-  for (let k = 0; k < N; k++) if (active(k)) { r[k] = b[k]; z[k] = r[k] / diag[k]; p[k] = z[k]; rz += r[k] * z[k]; bnorm += b[k] * b[k] }
-  bnorm = Math.sqrt(bnorm) || 1
+  let x: Float64Array = new Float64Array(N)
   let it = 0, res = 1
   const maxIt = Math.min(40000, 40 * Math.ceil(Math.sqrt(N)) + 2000)
   const tol = 1e-7
-  for (; it < maxIt; it++) {
-    matvec(p, Ap)
-    let pAp = 0
-    for (let k = 0; k < N; k++) pAp += p[k] * Ap[k]
-    if (!(pAp > 0)) break
-    const alpha = rz / pAp
-    let rr = 0, rzNew = 0
-    for (let k = 0; k < N; k++) {
-      if (!active(k)) continue
-      x[k] += alpha * p[k]; r[k] -= alpha * Ap[k]
-      z[k] = r[k] / diag[k]; rzNew += r[k] * z[k]; rr += r[k] * r[k]
+  // Rust-Kern (bitgleich); ohne Kern rechnet die Schleife unten in TypeScript
+  const act = new Uint8Array(N)
+  for (let k = 0; k < N; k++) if (active(k)) act[k] = 1
+  const nat = currentCgNative(N, { gr, gd, nr, nd, diag, b, active: act }, { ea, eb, eg }, maxIt, tol,
+    rs => onProgress?.(Math.min(0.97, Math.log10(1 / Math.max(rs, 1e-12)) / 7)))
+  if (nat) ({ x, it, res } = nat)
+  else {
+    const r = new Float64Array(N), z = new Float64Array(N), p = new Float64Array(N), Ap = new Float64Array(N)
+    const matvec = (v: Float64Array, out: Float64Array) => {
+      out.fill(0)
+      for (let k = 0; k < N; k++) {
+        const vk = v[k]
+        let m = nr[k]; if (m >= 0) { const f = gr[k] * (vk - v[m]); out[k] += f; out[m] -= f }
+        m = nd[k]; if (m >= 0) { const f = gd[k] * (vk - v[m]); out[k] += f; out[m] -= f }
+      }
+      for (let e = 0; e < E; e++) { const f = eg[e] * (v[ea[e]] - v[eb[e]]); out[ea[e]] += f; out[eb[e]] -= f }
+      for (let k = 0; k < N; k++) if (!active(k)) out[k] = 0
     }
-    res = Math.sqrt(rr) / bnorm
-    if (res < tol) { it++; break }
-    const beta = rzNew / rz; rz = rzNew
-    for (let k = 0; k < N; k++) if (active(k)) p[k] = z[k] + beta * p[k]
-    if (it % 25 === 0) onProgress?.(Math.min(0.97, Math.log10(1 / Math.max(res, 1e-12)) / 7))
+    let rz = 0, bnorm = 0
+    for (let k = 0; k < N; k++) if (active(k)) { r[k] = b[k]; z[k] = r[k] / diag[k]; p[k] = z[k]; rz += r[k] * z[k]; bnorm += b[k] * b[k] }
+    bnorm = Math.sqrt(bnorm) || 1
+    for (; it < maxIt; it++) {
+      matvec(p, Ap)
+      let pAp = 0
+      for (let k = 0; k < N; k++) pAp += p[k] * Ap[k]
+      if (!(pAp > 0)) break
+      const alpha = rz / pAp
+      let rr = 0, rzNew = 0
+      for (let k = 0; k < N; k++) {
+        if (!active(k)) continue
+        x[k] += alpha * p[k]; r[k] -= alpha * Ap[k]
+        z[k] = r[k] / diag[k]; rzNew += r[k] * z[k]; rr += r[k] * r[k]
+      }
+      res = Math.sqrt(rr) / bnorm
+      if (res < tol) { it++; break }
+      const beta = rzNew / rz; rz = rzNew
+      for (let k = 0; k < N; k++) if (active(k)) p[k] = z[k] + beta * p[k]
+      if (it % 25 === 0) onProgress?.(Math.min(0.97, Math.log10(1 / Math.max(res, 1e-12)) / 7))
+    }
   }
   if (res > 1e-4) warnings.push(`Der Löser ist nicht vollständig konvergiert (Restfehler ${res.toExponential(1)}). Ergebnis mit Vorsicht verwenden.`)
 
