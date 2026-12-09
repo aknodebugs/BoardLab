@@ -40,6 +40,7 @@ import { addWaiver, canWaive, makeWaiver, removeWaiver, WAIVER_AREA } from '../c
 import { checksMarkdown, openWarnings, waiverEntries, waiverMarkdown } from '../core/review/waiverReport'
 import { bandText, checkBand, checkName, checkProblem, newCheckId, resultText, runSimChecks, summarize, targetText, unitOf, type CheckTarget, type Quantity, type SimCheck } from '../core/review/expect'
 import { bringupChecklist } from '../core/bringup/checklist'
+import { compareFabs, fabCompareMarkdown, fmtRange } from '../core/export/fabCompare'
 import { bringupMarkdown } from '../core/bringup/report'
 import { REVIEW_TASK, datasheetParts, reviewBrief } from '../core/review/brief'
 import { fabById, fabOf, ownNetColor, rulesOf, pattern, setNetColor, FAB_PROFILES, type DesignRules } from '../core/rules'
@@ -425,6 +426,24 @@ export class Session {
       findings: designReview(b).map(f => ({ severity: f.severity, rule: f.rule, title: f.title, detail: f.detail, source: f.source, parts: f.refs })),
       datasheets: datasheetParts(b).map(p => ({ ...p, hint: 'Datenblatt über die LCSC-Nummer' })),
       ...(a.brief === false ? {} : { task: REVIEW_TASK, circuit: reviewBrief(b) })
+    }
+  }
+
+  /** Preisvergleich mehrerer Fertiger als Richtwert (Spannen); eigene Werte aus dem Projekt gelten */
+  priceCompare(a: { format?: 'json' | 'markdown'; quantities?: number[]; finish?: 'hasl' | 'enig'; lead?: 'std' | 'fast' | 'express'; assembly?: boolean; extended_parts?: number }) {
+    const b = this.need()
+    const state = { ...b.fabCompare, ...(a.finish ? { finish: a.finish } : {}), ...(a.lead ? { lead: a.lead } : {}), ...(a.assembly !== undefined ? { assembly: a.assembly } : {}) }
+    const c = compareFabs(b, state, a.extended_parts ?? 0, a.quantities?.length ? a.quantities : undefined)
+    if (a.format === 'markdown') return { markdown: fabCompareMarkdown(c) }
+    return {
+      note: c.note, options: c.options,
+      board: { layers: c.stats.layers, size_mm: [+c.stats.long.toFixed(1), +c.stats.short.toFixed(1)], thickness_mm: c.stats.thickness, min_track_mm: c.stats.minTrack, rule_clearance_mm: c.stats.minSpace, min_drill_mm: c.stats.minDrill, min_ring_mm: c.stats.minRing, smd_parts: c.stats.smdParts, solder_joints: c.stats.joints },
+      fabs: c.columns.map(k => ({
+        id: k.fab.id, name: k.fab.name, compatible: !k.warnings.length, warnings: k.warnings, customs_and_tax_estimated: k.fab.importNote,
+        rows_estimated: k.estimatedRows, rows_own: k.ownRows,
+        prices: k.results.map(r => ({ quantity: r.qty, ordered: r.ordered, board_usd: r.pcb, assembly_usd: r.assembly, shipping_usd: r.shipping, total_usd: r.total, total_text: fmtRange(r.total), notes: r.notes })),
+        sources: k.fab.rows.filter(r => r.quelle).map(r => ({ key: r.key, source: r.quelle, as_of: r.stand }))
+      }))
     }
   }
 

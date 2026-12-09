@@ -27,6 +27,7 @@ import { MASKS, type BoardStyle, type MaskColor } from './three/paint'
 import { saveFile } from './platform'
 import { caseBomCsv, type CaseBomLine } from '@core/case/bom'
 import { FabExport } from './fabPanel'
+import { FabComparePanel } from './fabComparePanel'
 import { fmt, refSort } from './util'
 import { useFiducialProposal } from './fiducialProposal'
 import { refillZones } from '@core/edit/pour'
@@ -753,6 +754,7 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks }: { board: B
           <p className="hint">Dieselben Kriterien gelten für alle drei Fälle (Extended ersetzen, Nummer vorschlagen, günstiger tauschen). Verglichen: Widerstände (Wert, Baugröße, Toleranz ≤, Leistung ≥), Keramik- und Tantalkondensatoren (Wert, Baugröße, Nennspannung ≥, Dielektrikum C0G ≥ X7R ≥ X5R, nie Y5V; Tantal zusätzlich ESR), Spulen und Ferrite (Wert, Baugröße, Strom ≥, Gleichstromwiderstand ≤). Halbleiter, ICs und alles Übrige nur mit derselben Teilenummer im selben Gehäuse – gleichwertig nur beim selben Hersteller. Die Kenndaten stammen aus den Beschreibungen bei JLCPCB; Teiledaten des bisherigen Teils kommen mit der Online-Abfrage der Preise.</p>
         </>}
       </div>}
+      <FabComparePanel board={board} extended={price.extended} onChange={onChange} />
       {dnp > 0 && <p className="hint">{dnp === 1 ? "1 Bauteil ist als ‚nicht bestücken' markiert und fehlt" : `${dnp} Bauteile sind als ‚nicht bestücken' markiert und fehlen`} in BOM und Bestückungsliste.</p>}
       {board.case && <div data-help="case">
         <h2>Gehäuse-Teile <small>Mechanik, nicht für die Bestückung{caseBom && <> · <button className="link" onClick={() => void saveFile(`${board.name}_Gehaeuse_Stueckliste.csv`, caseBomCsv(caseBom))}>CSV</button></>}</small></h2>

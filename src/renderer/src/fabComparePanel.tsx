@@ -1,0 +1,94 @@
+// Stückliste & Export → „Fertiger vergleichen“: Preisspannen mehrerer Fertiger als Richtwert, Fertigungsgrenzen gegen die
+// Platine, eigene Preise (im Projekt gespeichert). Die Werte stehen als Tabelle in core/export/fabCompare.ts.
+import { useMemo, useState } from 'react'
+import type { Board } from '@core/model'
+import { applyOverrides, compareFabs, fabCompareMarkdown, FAB_COMPARE_NOTE, FAB_MODELS, fmtRange, type FabCompareState, type FabRow } from '@core/export/fabCompare'
+import { saveFile } from './platform'
+
+const num = (v: string) => { const n = parseFloat(v.replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : undefined }
+
+export function FabComparePanel({ board, extended, onChange }: { board: Board; /** verschiedene Extended-Teile (JLCPCB-Rüstgebühr) */ extended: number; onChange?(b: Board): void }) {
+  const state: FabCompareState = board.fabCompare ?? {}
+  const c = useMemo(() => compareFabs(board, state, extended), [board, state, extended]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [edit, setEdit] = useState(FAB_MODELS[0].id)
+  const set = (patch: Partial<FabCompareState>) => onChange?.({ ...board, fabCompare: { ...state, ...patch } })
+  const model = applyOverrides(FAB_MODELS.find(m => m.id === edit)!, state.overrides)
+  const setRow = (key: string, which: 'min' | 'max', v: string) => {
+    const n = num(v); if (n === undefined) return
+    const cur = model.rows.find(r => r.key === key)!
+    const r = { min: cur.min, max: cur.max, [which]: n }
+    set({ overrides: { ...state.overrides, [edit]: { ...state.overrides?.[edit], [key]: { min: Math.min(r.min, r.max), max: Math.max(r.min, r.max) } } } })
+  }
+  const reset = (key?: string) => {
+    const ov = { ...state.overrides }, mine = { ...ov[edit] }
+    if (key) delete mine[key]; else for (const k of Object.keys(mine)) delete mine[k]
+    if (Object.keys(mine).length) ov[edit] = mine; else delete ov[edit]
+    set({ overrides: Object.keys(ov).length ? ov : undefined })
+  }
+  const mark = (r: FabRow) => r.own ? <span className="chip info" title="Eigener Wert aus diesem Projekt">eigener Wert</span>
+    : r.geschaetzt ? <span className="chip est" title={r.note ?? 'Spanne aus Erfahrung, nicht aus einer Preisliste'}>geschätzt</span>
+    : <span className="chip ok" title={`${r.quelle}${r.stand ? ' (Stand ' + r.stand + ')' : ''}`}>belegt {r.stand}</span>
+  const qtys = c.columns[0].results.map(r => r.qty)
+  const bad = c.columns.filter(k => k.warnings.length).length
+  return (
+    <div data-help="bom-compare">
+      <h2>Fertiger vergleichen <small>Richtwert · {c.columns.length} Fertiger{bad ? ` · ${bad} mit Einschränkung` : ''}</small></h2>
+      <p className="hint"><span className="chip est">Richtwert</span> {FAB_COMPARE_NOTE}</p>
+      <details className="fold" open>
+        <summary>Summe je Stückzahl (Platine + Bestückung + Versand)</summary>
+        <div className="row">
+          <label className="field inline"><span>Oberfläche</span><select value={c.options.finish} onChange={e => set({ finish: e.target.value as 'hasl' | 'enig' })} disabled={!onChange}><option value="hasl">HASL (bleifrei)</option><option value="enig">ENIG (Gold)</option></select></label>
+          <label className="field inline"><span>Lieferzeit</span><select value={c.options.lead} onChange={e => set({ lead: e.target.value as 'std' | 'fast' | 'express' })} disabled={!onChange}><option value="std">Standard</option><option value="fast">schnell</option><option value="express">Express</option></select></label>
+          <label className="field inline"><input type="checkbox" checked={c.options.assembly} onChange={e => set({ assembly: e.target.checked })} disabled={!onChange} /> <span>mit SMD-Bestückung</span></label>
+        </div>
+        <table className="tbl">
+          <thead><tr><th>Fertiger</th>{qtys.map(q => <th key={q} className="pr">{q} Stk.</th>)}</tr></thead>
+          <tbody>{c.columns.map(k => (
+            <tr key={k.fab.id} className={k.warnings.length ? 'warnrow' : ''}>
+              <td><b>{k.fab.name}</b>{k.warnings.length > 0 && <span className="chip warn" title={k.warnings.join('\n')}>passt nicht</span>}{k.estimatedRows > 0 && <span className="chip est" title={`${k.estimatedRows} von ${k.fab.rows.length} Zeilen geschätzt`}>geschätzt</span>}</td>
+              {k.results.map(r => <td key={r.qty} className="pr" title={[`Platine ${fmtRange(r.pcb)}`, `Bestückung ${r.assembly ? fmtRange(r.assembly) : '–'}`, `Versand ${fmtRange(r.shipping)}`, ...r.notes].join('\n')}>
+                <b>{fmtRange(r.total, '')}</b>
+                <div className="sub">Platine {fmtRange(r.pcb, '')}</div>
+                <div className="sub">Bestückung {r.assembly ? fmtRange(r.assembly, '') : '–'}</div>
+                <div className="sub">Versand {fmtRange(r.shipping, '')}</div>
+                {r.ordered !== r.qty && <div className="sub warn">bestellt: {r.ordered}</div>}
+              </td>)}
+            </tr>))}</tbody>
+        </table>
+        <p className="hint">US-Dollar, ohne Bauteile. Spanne = von günstigster bis teuerster Annahme der geschätzten Zeilen. {c.options.assembly && c.stats.smdParts === 0 ? 'Keine SMD-Bauteile – keine Bestückung.' : `Bestückung: ${c.stats.smdParts} SMD-Bauteile, ${c.stats.joints} Lötstellen${extended ? `, ${extended} Extended-Teile (nur JLCPCB)` : ''}.`}</p>
+        <div className="row"><button onClick={() => void saveFile(`${board.name}_Fertigervergleich.md`, fabCompareMarkdown(c))}>Als Markdown speichern</button></div>
+      </details>
+      <details className="fold" open={bad > 0}>
+        <summary>Fertigungsgrenzen gegen diese Platine {bad ? <span className="chip warn">{bad} Fertiger mit Einschränkung</span> : <span className="chip ok">alle passen</span>}</summary>
+        {c.columns.map(k => <div key={k.fab.id}>
+          {k.warnings.length ? <div className="advice warn"><b>{k.fab.name}: Platine passt nicht</b>{k.warnings.map((w, i) => <div key={i}>{w}</div>)}</div>
+            : <p className="hint">{k.fab.name}: Grenzen eingehalten.</p>}
+        </div>)}
+        <p className="hint">Geprüft werden dünnste Leiterbahn, Regelabstand (aus den Entwurfsregeln, nicht gemessen), kleinste Bohrung und Ringbreite, Lagen, Größe, Dicke und Kupfer. Die Grenzen einiger Fertiger sind geschätzt – im Zweifel in der Preisliste des Fertigers nachsehen.</p>
+      </details>
+      <details className="fold">
+        <summary>Zoll und Steuer (nur Text, geschätzt)</summary>
+        {c.columns.map(k => <p key={k.fab.id} className="hint"><b>{k.fab.name}</b> <span className="chip est">geschätzt</span> {k.fab.importNote}</p>)}
+      </details>
+      <details className="fold">
+        <summary>Preise und Grenzen bearbeiten {onChange ? '' : '(nur lesen)'}</summary>
+        <div className="row">
+          <label className="field inline"><span>Fertiger</span><select value={edit} onChange={e => setEdit(e.target.value)}>{FAB_MODELS.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+          {onChange && model.rows.some(r => r.own) && <button onClick={() => reset()}>Alle eigenen Werte dieses Fertigers zurücksetzen</button>}
+        </div>
+        <p className="hint">Eigene Werte überschreiben die Tabelle (z. B. aus einem Angebot) und werden mit dem Projekt gespeichert. Von–bis dürfen gleich sein.</p>
+        <table className="tbl">
+          <thead><tr><th>Parameter</th><th>von</th><th>bis</th><th>Einheit</th><th>Herkunft</th></tr></thead>
+          <tbody>{model.rows.map(r => (
+            <tr key={r.key}>
+              <td>{r.label}<div className="sub">{r.key}{r.note ? ' · ' + r.note : ''}</div></td>
+              <td><input type="number" step="any" min="0" defaultValue={r.min} key={edit + r.key + 'a' + r.min} disabled={!onChange} onBlur={e => e.target.value !== String(r.min) && setRow(r.key, 'min', e.target.value)} style={{ width: 80 }} /></td>
+              <td><input type="number" step="any" min="0" defaultValue={r.max} key={edit + r.key + 'b' + r.max} disabled={!onChange} onBlur={e => e.target.value !== String(r.max) && setRow(r.key, 'max', e.target.value)} style={{ width: 80 }} /></td>
+              <td>{r.unit}</td>
+              <td>{mark(r)}{!r.own && r.quelle && <div className="sub">{r.quelle}</div>}{r.own && onChange && <> <button className="link" onClick={() => reset(r.key)}>zurücksetzen</button></>}</td>
+            </tr>))}</tbody>
+        </table>
+      </details>
+    </div>
+  )
+}

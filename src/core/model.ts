@@ -142,6 +142,8 @@ export interface Board {
   waivers?: import('./review/waivers').Waiver[]
   /** Datenblätter je Bauteiltyp (Schlüssel: Teilenummer in Großbuchstaben und Ziffern): automatisch gelesener Auszug mit Seiten und Zitaten, nicht das PDF */
   datasheets?: Record<string, import('./datasheet/types').DsEntry>
+  /** Fertiger vergleichen (Stückliste & Export): eigene Preise/Grenzen je Fertiger und Auswahl (Oberfläche, Lieferzeit, Bestückung) */
+  fabCompare?: import('./export/fabCompare').FabCompareState
 }
 
 export const isTop = (layer: string) => layer.startsWith('F.')

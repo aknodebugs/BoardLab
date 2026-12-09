@@ -1082,7 +1082,23 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Vorschläge für andere Teile gibt es an einer einzigen Stelle: unter der Stückliste im Abschnitt **Rüstgebühr sparen und günstigere Teile** (der JLC-Optimierer, Beschreibung im Thema „Stückliste mit Preisen"). Er macht dort alles in einem Zug, mit denselben strengen Kriterien: Ersatz für Extended-Teile, ein Nummernvorschlag für Widerstände und Kondensatoren ohne LCSC-Nummer und gleichwertige, deutlich günstigere Teile ohne Klassenwechsel.' },
       { tip: '„Basic"-Teile liegen bei JLCPCB fest in den Automaten. Für jedes „Extended"-Teil fällt eine Rüstpauschale an – bei kleinen Stückzahlen oft mehr als das Bauteil kostet.' }
     ],
-    see: ['bom-prices', 'bom-order', 'bom-assembly', 'sch-fields']
+    see: ['bom-prices', 'bom-compare', 'bom-order', 'bom-assembly', 'sch-fields']
+  },
+  {
+    id: 'bom-compare', title: 'Fertiger vergleichen (Preis-Richtwert)', group: 'Bestellen',
+    summary: 'Was dieselbe Platine bei JLCPCB, PCBWay, einem europäischen Fertiger und OSH Park ungefähr kostet – als Spanne, mit Prüfung der Fertigungsgrenzen.',
+    body: [
+      { p: 'Unter der Stückliste zeigt **Fertiger vergleichen** für 1, 5, 10, 50 und 100 Stück je Fertiger **Platine**, **Bestückung**, **Versand** und die **Summe** – als Spanne von–bis in US-Dollar, ohne Bauteile. Oberfläche (HASL/ENIG), Lieferzeit-Klasse und Bestückung lassen sich umschalten.' },
+      { warn: 'Richtwert, ersetzt kein Angebot. Nur die Preise, die mit Quelle und Stand gekennzeichnet („belegt“) sind, stammen aus einer öffentlichen Seite des Fertigers; alles mit der Marke „geschätzt“ ist eine Spanne aus Erfahrung. Preise und Aktionen ändern sich laufend – verbindlich ist nur das Angebot des Fertigers.' },
+      { h: 'Fertigungsgrenzen' },
+      { p: 'BoardLab prüft die Platine gegen die Grenzen jedes Fertigers: dünnste Leiterbahn, Regelabstand (aus den Entwurfsregeln, nicht gemessen), kleinste Bohrung, Ringbreite, Lagenzahl, Größe, Dicke und 2-oz-Kupfer. Passt etwas nicht, steht der Fertiger mit „passt nicht“ und dem Grund da – zum Beispiel braucht OSH Park Bohrungen ab 0,254 mm.' },
+      { h: 'Eigene Preise' },
+      { p: 'Unter **Preise und Grenzen bearbeiten** steht die ganze Tabelle eines Fertigers: von–bis je Zeile mit Herkunft („belegt“ mit Stand, „geschätzt“). Trägst du einen Wert aus einem Angebot ein, gilt er als „eigener Wert“, wird mit dem Projekt gespeichert und lässt sich je Zeile oder für den ganzen Fertiger zurücksetzen.' },
+      { h: 'Zoll und Steuer' },
+      { p: 'Bei Lieferung aus China oder den USA nennt BoardLab nur einen Text (geschätzt): Einfuhrumsatzsteuer, Zoll meist 0 % auf Leiterplatten. Eingerechnet wird das nicht.' },
+      { tip: 'Auch als KI-Werkzeug `price_compare` (mit Markdown-Ausgabe) und als Markdown-Datei unter der Tabelle.' }
+    ],
+    see: ['bom-price', 'bom-prices', 'bom-order']
   },
   {
     id: 'bom-prices', title: 'Stückliste mit Preisen: je Bauteil und gesamt', group: 'Bestellen',

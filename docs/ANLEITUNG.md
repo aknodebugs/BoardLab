@@ -14,7 +14,7 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 **Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Messen: Schaltung simulieren](#t-measure) · [Inbetriebnahme-Checkliste](#t-bringup) · [Datenblätter lesen und zitieren](#t-datasheets) · [Prüfungen: Soll gegen Ist](#t-expect) · [Warnungen freigeben](#t-waivers) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [EMV-Analyse](#t-emc)
 
-**Bestellen:** [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Preisschätzung und günstigere Teile](#t-bom-price) · [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Bestückungsvorschau und Pin 1](#t-bom-assembly) · [Fertigungsdaten erzeugen (Gerber, Stückliste, Bestückung)](#t-bom-fab)
+**Bestellen:** [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Preisschätzung und günstigere Teile](#t-bom-price) · [Fertiger vergleichen (Preis-Richtwert)](#t-bom-compare) · [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Bestückungsvorschau und Pin 1](#t-bom-assembly) · [Fertigungsdaten erzeugen (Gerber, Stückliste, Bestückung)](#t-bom-fab)
 
 **Bibliothek:** [Bibliothek: Symbole, Footprints, Online-Teile](#t-library)
 
@@ -1952,7 +1952,32 @@ Vorschläge für andere Teile gibt es an einer einzigen Stelle: unter der Stück
 
 > 💡 **Tipp:** „Basic"-Teile liegen bei JLCPCB fest in den Automaten. Für jedes „Extended"-Teil fällt eine Rüstpauschale an – bei kleinen Stückzahlen oft mehr als das Bauteil kostet.
 
-Siehe auch: [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Bestückungsvorschau und Pin 1](#t-bom-assembly) · [Bauteiltabelle: Werte, Footprints, LCSC-Nummern und „nicht bestücken"](#t-sch-fields)
+Siehe auch: [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Fertiger vergleichen (Preis-Richtwert)](#t-bom-compare) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Bestückungsvorschau und Pin 1](#t-bom-assembly) · [Bauteiltabelle: Werte, Footprints, LCSC-Nummern und „nicht bestücken"](#t-sch-fields)
+
+<a id="t-bom-compare"></a>
+### Fertiger vergleichen (Preis-Richtwert)
+
+*Was dieselbe Platine bei JLCPCB, PCBWay, einem europäischen Fertiger und OSH Park ungefähr kostet – als Spanne, mit Prüfung der Fertigungsgrenzen.*
+
+Unter der Stückliste zeigt **Fertiger vergleichen** für 1, 5, 10, 50 und 100 Stück je Fertiger **Platine**, **Bestückung**, **Versand** und die **Summe** – als Spanne von–bis in US-Dollar, ohne Bauteile. Oberfläche (HASL/ENIG), Lieferzeit-Klasse und Bestückung lassen sich umschalten.
+
+> ⚠️ **Achtung:** Richtwert, ersetzt kein Angebot. Nur die Preise, die mit Quelle und Stand gekennzeichnet („belegt“) sind, stammen aus einer öffentlichen Seite des Fertigers; alles mit der Marke „geschätzt“ ist eine Spanne aus Erfahrung. Preise und Aktionen ändern sich laufend – verbindlich ist nur das Angebot des Fertigers.
+
+#### Fertigungsgrenzen
+
+BoardLab prüft die Platine gegen die Grenzen jedes Fertigers: dünnste Leiterbahn, Regelabstand (aus den Entwurfsregeln, nicht gemessen), kleinste Bohrung, Ringbreite, Lagenzahl, Größe, Dicke und 2-oz-Kupfer. Passt etwas nicht, steht der Fertiger mit „passt nicht“ und dem Grund da – zum Beispiel braucht OSH Park Bohrungen ab 0,254 mm.
+
+#### Eigene Preise
+
+Unter **Preise und Grenzen bearbeiten** steht die ganze Tabelle eines Fertigers: von–bis je Zeile mit Herkunft („belegt“ mit Stand, „geschätzt“). Trägst du einen Wert aus einem Angebot ein, gilt er als „eigener Wert“, wird mit dem Projekt gespeichert und lässt sich je Zeile oder für den ganzen Fertiger zurücksetzen.
+
+#### Zoll und Steuer
+
+Bei Lieferung aus China oder den USA nennt BoardLab nur einen Text (geschätzt): Einfuhrumsatzsteuer, Zoll meist 0 % auf Leiterplatten. Eingerechnet wird das nicht.
+
+> 💡 **Tipp:** Auch als KI-Werkzeug `price_compare` (mit Markdown-Ausgabe) und als Markdown-Datei unter der Tabelle.
+
+Siehe auch: [Preisschätzung und günstigere Teile](#t-bom-price) · [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order)
 
 <a id="t-bom-prices"></a>
 ### Stückliste mit Preisen: je Bauteil und gesamt

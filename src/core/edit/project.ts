@@ -4,6 +4,7 @@ import type { Board } from '../model'
 import { sanitizeChecks } from '../review/expect'
 import { sanitizeWaivers } from '../review/waivers'
 import { sanitizeDatasheets } from '../datasheet/store'
+import { sanitizeFabCompare } from '../export/fabCompare'
 
 export const PROJECT_EXT = 'boardlab'
 /**
@@ -66,5 +67,8 @@ export function loadProject(text: string, migrations: Migrations = MIGRATIONS): 
   // Datenblätter (0.7.1): ältere Projekte haben keine, kaputte Einträge fallen weg
   const datasheets = sanitizeDatasheets(b.datasheets)
   if (datasheets) b.datasheets = datasheets; else delete b.datasheets
+  // Fertiger-Vergleich (0.7.1): eigene Preise, kaputte Einträge fallen weg
+  const fabCompare = sanitizeFabCompare(b.fabCompare)
+  if (fabCompare) b.fabCompare = fabCompare; else delete b.fabCompare
   return b
 }
