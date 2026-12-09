@@ -168,6 +168,28 @@ export function thermalNative(nx: number, ny: number, inside: Uint8Array,
   return { steps: (c, dt) => k.th_steps(c, dt), steady: it => k.th_steady(it), T: () => f64(6), hSum: () => k.th_hsum(), hCnt: () => k.th_hcnt() }
 }
 
+// ------------------------------------------------------------------ Thermik mit Feldern je Seite (Modell „lagen")
+interface TlExports {
+  tl_prep(nx: number, ny: number, m: number): void; tl_ptr(k: number): number
+  tl_set(ta: number, tak: number, l: number, natC: number, hForced: number, conv: number, epsSigma: number, a: number, forced: number): void
+  tl_steps(count: number, dt: number): void; tl_steady(it: number): number; tl_hsum(): number; tl_hcnt(): number
+}
+/** Zeitschritte des Lagenmodells im Rust-Kern; m = 2 oder 3 Felder, Felder je Zelle wie in simulateLayers. undefined = Kern nicht verfügbar. */
+export function thermalLayersNative(nx: number, ny: number, m: number, inside: Uint8Array,
+  f: { gx: Float64Array; gy: Float64Array; C: Float64Array; Q: Float64Array; aSide: Float64Array; Gx: Float64Array; T: Float64Array; gz: Float64Array },
+  p: { Ta: number; TaK: number; L: number; natC: number; hForced: number; convScale: number; epsSigma: number; A: number; forced: boolean }): ThermalNative | undefined {
+  const k = kernels() as unknown as (KernelExports & TlExports) | null
+  if (!k || !('tl_prep' in k) || !nx || !ny || (m !== 2 && m !== 3)) return undefined
+  const n = nx * ny
+  k.tl_prep(nx, ny, m)
+  const f64 = (i: number, len: number) => new Float64Array(k.memory.buffer, k.tl_ptr(i), len)
+  f64(0, m * n).set(f.gx); f64(1, m * n).set(f.gy); f64(2, m * n).set(f.C); f64(3, m * n).set(f.Q); f64(4, m * n).set(f.Gx); f64(5, m * n).set(f.T)
+  f64(6, 2 * n).set(f.aSide); f64(7, (m - 1) * n).set(f.gz.subarray(0, (m - 1) * n))
+  new Uint8Array(k.memory.buffer, k.tl_ptr(8), n).set(inside)
+  k.tl_set(p.Ta, p.TaK, p.L, p.natC, p.hForced, p.convScale, p.epsSigma, p.A, p.forced ? 1 : 0)
+  return { steps: (c, dt) => k.tl_steps(c, dt), steady: it => k.tl_steady(it), T: () => f64(5, m * n), hSum: () => k.tl_hsum(), hCnt: () => k.tl_hcnt() }
+}
+
 // ------------------------------------------------------------------ Strom (konjugierte Gradienten)
 interface CgExports { cg_prep(n: number, e: number): void; cg_ptr(k: number): number; cg_init(): number; cg_run(maxIt: number, tol: number): number; cg_it(): number; cg_res(): number }
 

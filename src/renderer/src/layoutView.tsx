@@ -17,7 +17,7 @@ import { buildRouteGrid, fanoutPads, pathTracks, viaFits, type RouteGrid } from 
 import { screenDelta, toBoard, toScreen, type View } from './viewXform'
 import { neckedTracks } from '@core/edit/neck'
 import { editorWidth, routeAll, routeNets, type RouteAllResult, type RouteNetsResult } from '@core/edit/routeAll'
-import { trackLoads, widenWeak } from '@core/current/ampacity'
+import { trackLoads, widenWeak, type ViaFlowInput } from '@core/current/ampacity'
 import { lengthReport, pairOf, partnerStart, suggestPairs } from '@core/edit/lengths'
 import { fmt, layerName } from './util'
 import { useSketch, grabFocus } from './sketchMode'
@@ -56,7 +56,7 @@ export { layerColor }
  */
 const seen = { probe: '', self: '', spot: 0 }
 
-export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, onSave, onSaveAs, savePath, onNotice, placing, onPlaced, openLibrary, probe, onProbe, goSchematic, netFocus, onNetFocus, goView, openCalc, spot }: {
+export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, onSave, onSaveAs, savePath, onNotice, placing, onPlaced, openLibrary, probe, onProbe, goSchematic, netFocus, onNetFocus, goView, openCalc, spot, viaFlows }: {
   /** „Speichern unter …" (Knopf nur, wenn gesetzt) und die Datei, in die „Projekt speichern" schreibt (für den Tooltip) */
   onSaveAs?: () => void; savePath?: string | null
   /** Meldung für die ganze Anwendung (sichtbar auch nach dem Verlassen des Layouts), z. B. abgebrochenes Verlegen */
@@ -69,6 +69,8 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   probe?: string; onProbe?(ref: string): void; goSchematic?(): void
   /** Stelle, die gezeigt werden soll (Befund aus der Prüfung): Bauteil wählen bzw. dorthin zoomen; n wechselt bei jedem Klick */
   spot?: { at?: Vec2; ref?: string; n: number } | null
+  /** Strom je Via aus „Strom & Wärme" (nur solange die Platine seit der Rechnung unverändert ist) */
+  viaFlows?: ViaFlowInput
   /** Hervorgehobenes Netz (Name wie in board.nets, gehalten in der App) und Wechsel zur 3D-Ansicht */
   netFocus?: string; onNetFocus?(name: string): void; goView?(): void
   /** Rechner öffnen (Reiter und Vorbelegung) */
@@ -196,7 +198,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   const [dT, setDT] = useState(10)
   const [cur, setCur] = useState({ net: 0, a: 1 })
   const [curInfo, setCurInfo] = useState('')
-  const loads = useMemo(() => trackLoads(board, dT), [board, dT])
+  const loads = useMemo(() => trackLoads(board, dT, undefined, viaFlows), [board, dT, viaFlows])
   /** Zu schmale Stücke verbreitern; die Regelprüfung zeigt danach, wo der Platz nicht reicht. */
   const widen = (net?: number) => {
     const before = check.violations.filter(v => v.severity === 'error' && (v.kind === 'clearance' || v.kind === 'short')).length

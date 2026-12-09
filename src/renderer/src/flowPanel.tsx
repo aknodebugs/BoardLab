@@ -3,7 +3,8 @@
 import { useMemo, useState } from 'react'
 import type { Board } from '@core/model'
 import type { PkgInfo } from '@core/packages'
-import type { CurrentResult } from '@core/current/solver'
+import type { CurrentResult, ViaFlow } from '@core/current/solver'
+import { viaCurrent } from '@core/current/ampacity'
 import { setTerminal, isGroundNet, type FlowHit, type FlowPlan, type NetTerms, type TrackFlow } from '@core/current/flow'
 import { ampsFromWatts, wattsFromAmps, type AutoPower } from '@core/thermal/autoPower'
 import type { FlowView } from './tabs'
@@ -125,6 +126,19 @@ export function PinsSection({ board, pkgs, own, setOwn, plan, volts, sel, setSel
   )
 }
 
+/** Strom je Via bzw. Durchsteck-Pad mit Belastbarkeit (Vias nach IPC-2221 bei 10 K, Hülse wie gerechnet) */
+export interface ViaLoad { net: string; v: ViaFlow; cap?: number; q?: number }
+export function viaLoads(results: CurrentResult[]): ViaLoad[] {
+  const out: ViaLoad[] = []
+  for (const r of results) for (const v of r.vias ?? []) {
+    if (v.kind === 'via') { const cap = viaCurrent(v.drill, 10, r.plating); out.push({ net: r.net, v, cap, q: v.amps / cap }) }
+    else out.push({ net: r.net, v })
+  }
+  // Vias nach Auslastung, Durchsteck-Pads (Lot und Anschlussdraht tragen mit, keine IPC-Grenze) nach Strom dahinter
+  return out.sort((a, b) => (b.q ?? -1) - (a.q ?? -1) || b.v.amps - a.v.amps)
+}
+const viaName = (l: ViaLoad) => l.v.kind === 'via' ? `Via ${fmt(l.v.drill, 2)} mm` : `${l.v.ref}.${l.v.pad}`
+
 /** Ergebnis der Ströme: je Netz, das gewählte Netz im Einzelnen, die am stärksten belasteten Bahnen */
 export function CurrentResults({ results, errors, tracks, sel, setSel, stale, temp }: {
   results: CurrentResult[]; errors: { net: string; message: string }[]; tracks: TrackFlow[]
@@ -133,6 +147,9 @@ export function CurrentResults({ results, errors, tracks, sel, setSel, stale, te
   if (!results.length && !errors.length) return null
   const one = results.find(r => r.net === sel)
   const worst = [...tracks].filter(t => !sel || t.net === sel).sort((a, b) => b.amps / b.cap10 - a.amps / a.cap10).slice(0, 6)
+  const vias = viaLoads(results).filter(l => (!sel || l.net === sel) && l.v.amps > 1e-6)
+  const topVia = vias.find(l => l.q !== undefined)
+  const plating = results[0]?.plating
   return (
     <>
       <h2 data-help="current">Ströme <small>{results.length} Netz{results.length === 1 ? '' : 'e'}{results.length ? ` · ${fmt(results.reduce((s, r) => s + r.ms, 0) / 1000)} s` : ''}</small></h2>
@@ -167,7 +184,19 @@ export function CurrentResults({ results, errors, tracks, sel, setSel, stale, te
             <tr key={t.i} onClick={() => setSel(t.net)}><td>{clean(t.net)}</td><td>{t.layer}</td><td>{fmt(t.w, 2)} mm</td><td>{fA(t.amps)}</td><td><span className={`chip ${loadCls(q)}`}>{fmt(q * 100, 0)} %</span></td></tr>) })}</tbody>
         </table>
       </>}
-      <p className="hint">Gleichstrom im echten Kupfer aller Lagen (auch Innenlagen), Vias als Hülsen mit 25 µm Wand, Kupfer bei {fmt(temp, 0)} °C. Strom je Bahn = Stromdichte · Breite · Kupferdicke, längs der Bahn aus dem Rechenraster gemittelt (Näherung). Auslastung und Erwärmung nach IPC-2221 (Richtwerte, geschätzt). In scharfen Innenecken liegt die Stromdichte rechnerisch höher als die Kennzahl (99,5-%-Wert).</p>
+      {vias.length > 0 && <>
+        <h3 data-help="current-vias">Strom je Via{sel ? ` in ${clean(sel)}` : ''} <small>{vias.length} mit Strom</small></h3>
+        {topVia && topVia.q! > 0.8 && <div className="advice"><b>{topVia.q! > 1 ? 'Via überlastet' : 'Via knapp'}: {clean(topVia.net)}</b>
+          {viaName(topVia)} bei x = {fmt(topVia.v.at.x)} / y = {fmt(topVia.v.at.y)} mm führt {fA(topVia.v.amps)}, trägt nach IPC-2221 bei 10 K {fA(topVia.cap!)} ({fmt(topVia.q! * 100, 0)} %, im Bild markiert). Größere Bohrung, weitere Vias daneben oder den Strom auf einer Lage führen.</div>}
+        <table className="tbl">
+          <thead><tr><th>Netz</th><th>Via</th><th>Strom</th><th>Verlust</th><th>IPC 10 K</th></tr></thead>
+          <tbody>{vias.slice(0, 8).map((l, k) => (
+            <tr key={k} onClick={() => setSel(l.net)} title={`x ${fmt(l.v.at.x)} / y ${fmt(l.v.at.y)} mm · je Lagenübergang ${l.v.steps.map(a => fA(a)).join(' / ')}`}>
+              <td>{clean(l.net)}</td><td>{viaName(l)}</td><td>{fA(l.v.amps)}</td><td>{fW(l.v.power)}</td>
+              <td>{l.q !== undefined ? <span className={`chip ${loadCls(l.q)}`}>{fmt(l.q * 100, 0)} %</span> : <small title="Durchsteck-Pad: Lot und Anschlussdraht tragen mit">Pad</small>}</td></tr>))}</tbody>
+        </table>
+      </>}
+      <p className="hint">Gleichstrom im echten Kupfer aller Lagen (auch Innenlagen), Vias als Hülsen mit {plating !== undefined ? fmt(plating * 1000, 0) : '18'} µm Wand (Regeln; Durchsteck-Pads mit Lot und Draht geschätzt ×4). Strom je Via = größter Lagenübergang der Hülse, Kupfer bei {fmt(temp, 0)} °C. Strom je Bahn = Stromdichte · Breite · Kupferdicke, längs der Bahn aus dem Rechenraster gemittelt (Näherung). Auslastung und Erwärmung nach IPC-2221 (Richtwerte, geschätzt). In scharfen Innenecken liegt die Stromdichte rechnerisch höher als die Kennzahl (99,5-%-Wert).</p>
     </>
   )
 }

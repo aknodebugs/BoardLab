@@ -3,6 +3,19 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.7.2
+
+### Neu
+- **Strom je Via:** Die Stromverteilung rechnet jetzt für jedes Via und jedes Durchsteck-Pad den Strom durch die Hülse (größter Lagenübergang) und ihren Verlust I²·R; der Verlust geht als Wärme auf die beiden Lagen des Übergangs. Unter dem Ergebnis von „Strom & Wärme“ zeigt die Tabelle „Strom je Via“ die am stärksten ausgelasteten Vias (Strom, Verlust, Auslastung nach IPC-2221 bei 10 K), in der 3D-Ansicht trägt jedes Via mit Strom einen Ring nach Auslastung und das höchstbelastete ein Schild; über 80 % erscheint eine Warnung.
+- **Wärme je Lage:** Die Wärmesimulation führt Ober- und Unterseite (ab vier Lagen zusätzlich die Innenlagen als ein Feld) mit eigener Temperatur, verbunden durch FR4 quer zur Platine (0,3 W/(m·K), geschätzt) und durch die Via-Hülsen; Durchsteck-Pads mit Lot und Draht leiten geschätzt viermal so gut. Bauteilwärme kommt auf der Bestückungsseite an, beide Seiten kühlen an der Luft. Im Wärmebild lässt sich die Lage wählen (heißeste Lage, Oberseite, Innenlagen, Unterseite); das Ergebnis zeigt am heißesten Bauteil Ober- gegen Unterseite und die Zahl der Vias darunter – so wird sichtbar, was Thermal-Vias bringen. Löser in Rust mit gleichwertigem Ersatz in TypeScript (bitgleich geprüft).
+- **Hülse als Regel:** Unter „Regeln und Netzklassen“ stellt „Hülse (Via-Kupfer)“ die Kupferdicke in Vias und Durchsteck-Pads ein. Leer gilt der Wert des Fertigungsprofils: JLCPCB 18 µm Durchschnitt (jlcpcb.com/capabilities/pcb-capabilities, abgelesen 09.12.2026). Auch über die Befehle `get_rules` (mit Quelle) und `set_rules` (`via_plating_um`).
+- **Strombelastbarkeit in `run_checks`:** Die Prüfung über die Befehlsschnittstelle nennt je Netz mit Stromangabe zu schmale und knappe Bahnen und die Via-Bewertung – mit Stromverteilung aus der Rechnung, sonst ausdrücklich als „Abschätzung, Worst Case“.
+
+### Geändert
+- **Vias in „Strom je Leiterbahn“:** Ist das Netz in „Strom & Wärme“ gerechnet, zählt der tatsächliche Strom je Via. Ohne Stromverteilung heißt es „Abschätzung, Worst Case“, und ein Via gilt erst als zu schwach, wenn auch alle Vias des Netzes im Umkreis von 2,5 mm zusammen den Strom nicht tragen – bisher wurde jedes einzelne Via eines Via-Felds angemahnt. Die Entwurfsbewertung sperrt nur noch in diesem Fall.
+- **Eine Hülsendicke überall:** Stromverteilung (bisher 25 µm), Via-Belastbarkeit (bisher 20 µm) und Wärme rechnen mit demselben Wert (Standard 18 µm). Alte Projekte laden unverändert und rechnen mit dem Profilwert.
+- **Wärme ohne Thermal-Vias wärmer:** Das bisherige Modell nahm die Platine über die Dicke gleich warm an und war ohne Vias zu optimistisch. Mit dem Lagenmodell liegen Bauteile ohne Vias zur Rückseite spürbar höher. Das alte Modell bleibt unter „Umgebung und Kühlung → Wärmemodell → 2D“ zum Vergleich wählbar. Die Rechnung dauert etwas länger (Beispielprojekt mit vier Lagen: rund 1,7 statt 0,7 Sekunden).
+
 ## 0.7.1
 
 ### Neu

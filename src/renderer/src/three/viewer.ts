@@ -22,6 +22,8 @@ export interface CurrentView {
   /** hervorgehobenes Netz ('' = keins) */
   sel: string
   marks: { at: Vec2; r: number; role: 'source' | 'load' | 'part'; side: 'top' | 'bottom' | 'both' }[]
+  /** Vias mit Strom: Ring nach Auslastung q (Strom / Belastbarkeit, fehlt bei Durchsteck-Pads); label = Schild am höchstbelasteten */
+  vias?: { at: Vec2; r: number; q?: number; label?: string }[]
   /** Skalenende: Stromdichte A/mm², Strom A, Spannungsabfall V */
   max: { j: number; i: number; v: number }
   /** Wärmebild liegt darunter */
@@ -672,6 +674,30 @@ export class Viewer {
           new THREE.MeshBasicMaterial({ color: mk.role === 'source' ? 0x3ddc84 : mk.role === 'load' ? 0xff8a3d : 0xffc58a, transparent: true, opacity: 0.95, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }))
         ring.rotation.x = -Math.PI / 2; ring.position.set(mk.at.x, yOf(side, 0.09), mk.at.y); ring.renderOrder = 9
         this.curGroup.add(ring)
+      }
+    }
+    // Vias nach Auslastung: grün → gelb → rot (über 100 %), beidseitig sichtbar
+    for (const vm of v.vias ?? []) {
+      const q = vm.q ?? 0, color = vm.q === undefined ? 0x9fb3c8 : q > 1 ? 0xff3b3b : q > 0.8 ? 0xffc83d : 0x3ddc84
+      for (const side of [0, 1]) {
+        const ring = new THREE.Mesh(new THREE.RingGeometry(vm.r, vm.r + Math.max(0.1, this.size * 0.0018), 24),
+          new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }))
+        ring.rotation.x = -Math.PI / 2; ring.position.set(vm.at.x, yOf(side, 0.095), vm.at.y); ring.renderOrder = 9
+        this.curGroup.add(ring)
+      }
+      if (vm.label) {
+        const c = document.createElement('canvas'); c.width = 420; c.height = 96
+        const x = c.getContext('2d')!
+        x.fillStyle = 'rgba(12,14,18,0.88)'; x.beginPath(); x.roundRect(4, 4, 412, 88, 18); x.fill()
+        x.strokeStyle = q > 1 ? 'rgba(255,90,90,0.8)' : 'rgba(255,255,255,0.3)'; x.lineWidth = 2; x.stroke()
+        x.fillStyle = '#fff'; x.font = '600 32px "Segoe UI", Arial'; x.textAlign = 'center'; x.textBaseline = 'middle'
+        x.fillText(vm.label, 210, 50, 396)
+        const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, toneMapped: false }))
+        const w = this.size * 0.2
+        sp.scale.set(w, w * 96 / 420, 1)
+        sp.position.set(vm.at.x, w * 0.24 + w * 0.12, vm.at.y); sp.renderOrder = 10
+        this.curGroup.add(sp)
       }
     }
     // Markierung der Engstelle (gewähltes Netz, sonst das mit der höchsten Stromdichte)

@@ -7,7 +7,7 @@ import { libModelKey, type LibraryModel, type ModelTransform } from './modelLibr
 import type { PkgInfo } from '@core/packages'
 import { HEATSINKS, partRails, railVoltage, type PartLibrary, type PartOverride, type ResolvedPart } from '@core/parts/resolve'
 import { partChecks } from '@core/parts/partChecks'
-import type { ThermalResult, ThermalSettings } from '@core/thermal/solver'
+import { K_FR4_Z, type ThermalResult, type ThermalSettings } from '@core/thermal/solver'
 import { ampsFromWatts, effectivePowers, wattsFromAmps, type AutoPower } from '@core/thermal/autoPower'
 import { runChecks, netStats, type Finding } from '@core/checks'
 import { runDrc, drcWaivable } from '@core/drc'
@@ -395,6 +395,12 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
         </div>
         <NumField label="Dauer" value={settings.duration / 60} unit="min" step={1} min={1} onChange={v => set({ duration: Math.max(10, v * 60) })} />
       </div>
+      {board.copperLayers.length > 1 && <div className="field" data-help="thermal-layers" title="Lagen: Ober- und Unterseite (und Innenlagen) mit eigener Temperatur, verbunden durch FR4 und Via-Hülsen. 2D: Temperatur über die Dicke gleich (bis 0.7.1, zu optimistisch ohne Thermal-Vias)."><span>Wärmemodell</span>
+        <div className="seg">
+          <button className={settings.model !== '2d' ? 'on' : ''} onClick={() => set({ model: undefined })}>Lagen getrennt</button>
+          <button className={settings.model === '2d' ? 'on' : ''} onClick={() => set({ model: '2d' })}>2D (Dicke gleich warm)</button>
+        </div>
+      </div>}
     </>
   )
 
@@ -449,9 +455,10 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
         // Laufzeitschätzung: Zellen × Zeitschritte, kalibriert am letzten Lauf auf diesem Rechner
         const W = board.bbox.maxX - board.bbox.minX + 1, H = board.bbox.maxY - board.bbox.minY + 1
         const dx = Math.max(0.25, Math.sqrt(W * H / settings.maxCells))
-        const steps = settings.frames * Math.max(1, Math.ceil(settings.duration / settings.frames / 0.5)) + 160
-        const cells = W * H / (dx * dx)
-        const ns = result ? result.ms * 1e6 / (result.nx * result.ny * steps) : 45
+        const layered = settings.model !== '2d' && board.copperLayers.length > 1, fields = layered ? Math.min(3, board.copperLayers.length) : 1
+        const steps = settings.frames * Math.max(1, Math.ceil(settings.duration / settings.frames / (layered ? 1 : 0.5))) + 160
+        const cells = W * H / (dx * dx) * (layered ? fields * fields * 0.6 : 1)
+        const ns = result ? result.ms * 1e6 / (result.nx * result.ny * (cells / (W * H / (dx * dx))) * steps) : 45
         const est = cells * steps * Math.min(200, Math.max(10, ns)) * 1e-9 + 0.4
         return <p className="hint">Geschätzte Rechenzeit: {est < 2 ? 'unter 2 Sekunden' : est < 90 ? `ca. ${Math.round(est)} Sekunden` : `ca. ${Math.round(est / 60)} Minuten`} · rund {Math.round(cells).toLocaleString('de-DE')} Zellen. Gerechnet wird lokal auf diesem Rechner.</p>
       })()}
@@ -465,12 +472,21 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
             <div className="stat"><b>{fmt(result.totalPower, 2)} W</b><span>Verlustleistung{result.copperPower > 0.0005 ? `, davon ${fmt(result.copperPower, 2)} W Leiterbahnen` : ''}</span></div>
           </div>
           {settings.enclosure && <p className="hint">Innenluft im Gehäuse: {fmt(result.ambientEff)} °C (außen {fmt(settings.ambient, 0)} °C)</p>}
+          {result.model === 'lagen' && worst && (() => {
+            // Thermal-Vias unter dem heißesten Bauteil: Temperatur oben gegen unten unter seinem Körper
+            const d = worst.steadyBoard - worst.steadyOther
+            return <div className={d > 10 && worst.viasUnder < 4 ? 'advice' : 'hint'} data-help="thermal-layers">
+              <b>Thermal-Vias unter {worst.ref}</b>{' '}
+              {worst.side === 'top' ? 'Oberseite' : 'Unterseite'} {fmt(worst.steadyBoard, 1)} °C, Gegenseite {fmt(worst.steadyOther, 1)} °C – Unterschied {fmt(d, 1)} K bei {worst.viasUnder} Via{worst.viasUnder === 1 ? '' : 's'} unter dem Bauteil.
+              {d > 10 && worst.viasUnder < 4 ? ' Die Wärme kommt kaum durch das FR4: Vias im Pad bzw. unter dem Gehäuse (z. B. 3×3, Bohrung 0,3 mm) und eine Kupferfläche auf der Gegenseite senken die Temperatur deutlich.' : ''}
+            </div>
+          })()}
           <Chart result={result} />
           <table className="tbl">
             <thead><tr><th>Bauteil</th><th>W</th><th>Platine</th><th>Sperrschicht</th><th /></tr></thead>
             <tbody>{hot.map(p => { const s = statusOf(p.steadyJunction, p.tMax); return (
               <tr key={p.ref} onClick={() => setSelected(p.ref)} className={p.ref === selected ? 'on' : ''}>
-                <td><b>{p.ref}</b></td><td>{fmt(p.power, 2)}</td><td>{fmt(p.steadyBoard, 0)} °C</td><td>{fmt(p.steadyJunction, 0)} °C</td><td><span className={`chip ${s.cls}`}>{s.text}</span></td>
+                <td><b>{p.ref}</b></td><td>{fmt(p.power, 2)}</td><td title={result.model === 'lagen' ? `Bestückungsseite ${fmt(p.steadyBoard, 1)} °C, Gegenseite ${fmt(p.steadyOther, 1)} °C, ${p.viasUnder} Vias darunter` : undefined}>{fmt(p.steadyBoard, 0)} °C</td><td>{fmt(p.steadyJunction, 0)} °C</td><td><span className={`chip ${s.cls}`}>{s.text}</span></td>
               </tr>) })}</tbody>
           </table>
           {(() => {
@@ -494,7 +510,10 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
               <p className="hint">Eingesetzt: {Object.entries(sinks).map(([ref, id]) => `${ref}: ${HEATSINKS.find(h => h.id === id)?.name ?? id}`).join(' · ') || 'keine Kühlkörper'}. Kühlkörper lassen sich je Bauteil in der Bauteilkarte ändern oder entfernen.</p>
             </>
           )}
-          <p className="hint">Sperrschichttemperatur aus Datenblatt- bzw. eigenen Werten je Bauteil (Quelle in der Bauteilkarte). Stehende Bauteile kühlen über RθJA an der Luft, SMD-Bauteile über die Platine. Endzustand = eingeschwungen nach langer Laufzeit.</p>
+          <p className="hint">Sperrschichttemperatur aus Datenblatt- bzw. eigenen Werten je Bauteil (Quelle in der Bauteilkarte). Stehende Bauteile kühlen über RθJA an der Luft, SMD-Bauteile über die Platine (Platine = Kupferlage der Bestückungsseite). Endzustand = eingeschwungen nach langer Laufzeit.</p>
+          <p className="hint" data-help="thermal-layers">{result.model === 'lagen'
+            ? <>Modell: {result.fields.map(f => f.name).join(', ')} je mit eigener Temperatur; dazwischen FR4 quer mit {fmt(K_FR4_Z, 1)} W/(m·K) (geschätzt) über {result.gaps.map(g => fmt(g, 2)).join(' / ')} mm und Via-Hülsen mit {fmt(result.plating * 1000, 0)} µm Kupfer. Grenzen: {result.fields.some(f => f.side === 'inner') ? 'Innenlagen sind ein gemeinsames Feld, ' : ''}Vias zählen als durchgehende Hülsen (ohne Füllung, Lot nur bei Durchsteck-Pads geschätzt), Lötstopplack und Bauteilkörper leiten nicht quer.</>
+            : <>Modell 2D: Temperatur über die Platinendicke gleich – Wärme gelangt ohne Widerstand auf die Gegenseite. Ohne Thermal-Vias zu optimistisch; „Lagen getrennt" rechnet Ober- und Unterseite einzeln.</>}</p>
         </>
       )}
     </>

@@ -8,10 +8,12 @@ import type { Board, Pad, Vec2 } from '../model'
 import { Raster } from '../raster'
 import { arcPoints, padPolygon, emptyBBox, shapeBBox, pointInPoly, polyArea } from '../geom'
 import { currentCgNative } from '../native/kernels'
+import { barrelArea, viaPlatingOf } from '../rules'
 
 const RHO_CU_20 = 1.724e-8      // Ω·m bei 20 °C
 const ALPHA_CU = 0.00393        // 1/K
-const VIA_PLATING = 25e-6       // m Hülsenwandstärke
+/** Durchsteck-Pad: Hülse plus Lot und Anschlussdraht – grob das Vierfache einer leeren Hülse (geschätzt) */
+export const THT_BARREL_FACTOR = 4
 
 /** Anschluss: Quelle (liegt auf 0 V Bezug; volts nur zur Information und für Umrechnungen) oder Last mit Strom in A */
 export interface CurrentTerminal { ref: string; pad: string; role: 'source' | 'load'; current: number; volts?: number }
@@ -24,6 +26,23 @@ export interface LayerField {
   j: Float32Array    // Stromdichte in A/mm²
   jx: Float32Array   // Richtung/Betrag in A/mm² (x nach rechts, y nach unten)
   jy: Float32Array
+  /** Verlustwärme in W je Zelle dieser Lage (Via-Hülsen je zur Hälfte auf die beiden Lagen eines Übergangs) */
+  heat?: Float32Array
+}
+/** Strom durch die Hülse eines Vias oder Durchsteck-Pads */
+export interface ViaFlow {
+  kind: 'via' | 'pad'
+  /** Index in board.vias (kind 'via') */
+  i?: number
+  /** Bauteil und Pad (kind 'pad') */
+  ref?: string; pad?: string
+  at: Vec2; drill: number
+  /** Strom je Lagenübergang (von oben nach unten) in A, Betrag */
+  steps: number[]
+  /** maßgeblicher Strom: größter Lagenübergang, in A */
+  amps: number
+  /** Verlustleistung in der Hülse in W */
+  power: number
 }
 export interface LoadResult { ref: string; pad: string; current: number; drop: number; resistance: number; connected: boolean }
 export interface CurrentResult {
@@ -38,6 +57,10 @@ export interface CurrentResult {
   peakJ: number            // A/mm², absolutes Maximum
   maxJAt: Vec2; maxJLayer: string
   heat: Float32Array       // W je Zelle (alle Lagen summiert)
+  /** Strom je Via und Durchsteck-Pad des Netzes (nur mit Kupfer auf mindestens zwei Lagen an der Stelle) */
+  vias: ViaFlow[]
+  /** Hülsendicke der Rechnung in mm */
+  plating: number
   cells: number; iterations: number; residual: number; ms: number
   warnings: string[]
 }
@@ -141,14 +164,19 @@ export function simulateCurrent(
   }
   const ea: number[] = [], eb: number[] = [], eg: number[] = []
   const cellAt = (p: Vec2) => { const i = Math.floor((p.x - ox) / dx), j = Math.floor((p.y - oy) / dx); return i >= 0 && j >= 0 && i < nx && j < ny ? j * nx + i : -1 }
-  const link = (p: Vec2, G: number) => {
-    const c = cellAt(p); if (c < 0) return
+  /** Lagenverbindung an p: Kante zwischen je zwei aufeinanderfolgenden Lagen mit Kupfer; Rückgabe: Kanten-Nummern */
+  const link = (p: Vec2, G: number): number[] => {
+    const c = cellAt(p); if (c < 0) return []
     let prev = -1
-    for (let l = 0; l < L; l++) { const k = idx[l * n2 + c]; if (k < 0) continue; if (prev >= 0) { ea.push(prev); eb.push(k); eg.push(G) } prev = k }
+    const out: number[] = []
+    for (let l = 0; l < L; l++) { const k = idx[l * n2 + c]; if (k < 0) continue; if (prev >= 0) { out.push(ea.length); ea.push(prev); eb.push(k); eg.push(G) } prev = k }
+    return out
   }
   const tBoard = board.thickness * 1e-3
-  for (const v of board.vias) if (v.net === net && v.drill > 0) link(v.at, Math.PI * v.drill * 1e-3 * VIA_PLATING / (rho * tBoard / Math.max(1, L - 1)))
-  for (const f of board.footprints) for (const p of f.pads) if (p.net === net && p.type === 'thru' && p.drill) link(p.at, 4 * Math.PI * p.drill.d * 1e-3 * VIA_PLATING / (rho * tBoard / Math.max(1, L - 1)))
+  const plating = viaPlatingOf(board).mm
+  const viaEdges: { f: Omit<ViaFlow, 'steps' | 'amps' | 'power'>; e: number[] }[] = []
+  board.vias.forEach((v, i) => { if (v.net === net && v.drill > 0) viaEdges.push({ f: { kind: 'via', i, at: v.at, drill: v.drill }, e: link(v.at, barrelArea(v.drill, plating) * 1e-6 / (rho * tBoard / Math.max(1, L - 1))) }) })
+  for (const f of board.footprints) for (const p of f.pads) if (p.net === net && p.type === 'thru' && p.drill) viaEdges.push({ f: { kind: 'pad', ref: f.ref, pad: p.num, at: p.at, drill: p.drill.d }, e: link(p.at, THT_BARREL_FACTOR * barrelArea(p.drill.d, plating) * 1e-6 / (rho * tBoard / Math.max(1, L - 1))) })
   const E = ea.length
 
   // ---------- Anschlüsse ----------
@@ -264,7 +292,7 @@ export function simulateCurrent(
   if (res > 1e-4) warnings.push(`Der Löser ist nicht vollständig konvergiert (Restfehler ${res.toExponential(1)}). Ergebnis mit Vorsicht verwenden.`)
 
   // ---------- Auswertung ----------
-  const out: LayerField[] = layers.map(layer => ({ layer, v: new Float32Array(n2).fill(NaN), j: new Float32Array(n2), jx: new Float32Array(n2), jy: new Float32Array(n2) }))
+  const out: LayerField[] = layers.map(layer => ({ layer, v: new Float32Array(n2).fill(NaN), j: new Float32Array(n2), jx: new Float32Array(n2), jy: new Float32Array(n2), heat: new Float32Array(n2) }))
   const heat = new Float32Array(n2)
   const Ix = new Float64Array(N), Iy = new Float64Array(N)
   for (let k = 0; k < N; k++) {
@@ -293,7 +321,8 @@ export function simulateCurrent(
     const jx = Ix[k] * f, jy = Iy[k] * f, j = Math.hypot(jx, jy)
     const o = out[l]
     o.v[c] = x[k]; o.jx[c] = jx; o.jy[c] = jy; o.j[c] = j
-    heat[c] += (Ix[k] * Ix[k] + Iy[k] * Iy[k]) / g[k]
+    const q = (Ix[k] * Ix[k] + Iy[k] * Iy[k]) / g[k]
+    heat[c] += q; o.heat![c] += q
     if (j > maxJ) { maxJ = j; maxJLayer = layers[l]; maxJAt = { x: ox + (c % nx + 0.5) * dx, y: oy + (Math.floor(c / nx) + 0.5) * dx } }
   }
   // Kennwert: 99,5-%-Quantil der stromführenden Zellen. Das absolute Maximum sitzt in Innenecken und an
@@ -318,12 +347,30 @@ export function simulateCurrent(
     power += ld.drop * ld.current
     if (ld.drop > maxDrop) maxDrop = ld.drop
   }
+  // Strom je Via/Durchsteck-Pad: Strom über jede Lagenverbindung (Kante) der Hülse, maßgeblich der größte Übergang
+  const vias: ViaFlow[] = []
+  for (const { f, e } of viaEdges) {
+    if (!e.length) continue
+    const steps: number[] = []
+    let amps = 0, pw = 0
+    for (const k of e) {
+      const a = ea[k], bb = eb[k]
+      const I = reach[a] && reach[bb] ? Math.abs(eg[k] * (x[a] - x[bb])) : 0
+      steps.push(I); if (I > amps) amps = I
+      const q = I * I / eg[k]
+      pw += q
+      // Hülsenwärme je zur Hälfte auf die beiden Lagen des Übergangs
+      const la = Math.floor(cellOf[a] / n2), lb = Math.floor(cellOf[bb] / n2), c = cellOf[a] - la * n2
+      heat[c] += q; out[la].heat![c] += q / 2; out[lb].heat![c] += q / 2
+    }
+    vias.push({ ...f, steps, amps, power: pw })
+  }
   // Zellen-Wärme auf die exakte Gesamtleistung normieren (Mittelung an Ecken unterschätzt leicht)
   let hs = 0; for (let c = 0; c < n2; c++) hs += heat[c]
-  if (hs > 0) { const f = power / hs; for (let c = 0; c < n2; c++) heat[c] *= f }
+  if (hs > 0) { const f = power / hs; for (let c = 0; c < n2; c++) heat[c] *= f; for (const o of out) for (let c = 0; c < n2; c++) o.heat![c] *= f }
   onProgress?.(1)
   return {
-    net: netName, nx, ny, dx, ox, oy, layers: out, loads, totalCurrent, power, maxDrop, maxJ, peakJ, maxJAt, maxJLayer, heat,
+    net: netName, nx, ny, dx, ox, oy, layers: out, loads, totalCurrent, power, maxDrop, maxJ, peakJ, maxJAt, maxJLayer, heat, vias, plating,
     cells: N, iterations: it, residual: res, ms: Date.now() - t0, warnings
   }
 }

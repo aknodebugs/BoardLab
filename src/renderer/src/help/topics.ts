@@ -724,6 +724,7 @@ export const TOPICS: HelpTopic[] = [
       { p: '**Klick auf ein Netz in der Liste** wählt seine zu schmalen Stücke (sonst die knappen, sonst alle) – sie leuchten im Layout dreimal hell auf, und die Ansicht schwenkt hin, falls sie außerhalb liegen. Das gilt für jede Auswahl: Bauteile, Bahnen, Vias, Beschriftung, Befunde der Regelprüfung und Netze aus der Netzübersicht blinken kurz, damit du sofort siehst, wo sie sind.' },
       { steps: ['Im Layout rechts **Strom je Leiterbahn** aufklappen.', 'Netz wählen, den **Dauerstrom** in Ampere eintragen und **A setzen** drücken.', 'Zu schmale Stücke werden **rot mit hellem Rand** gezeichnet, knappe (unter 25 % Reserve) **gelb**.', '**verbreitern** setzt die zu schmalen Stücke auf die nötige Breite. Die Meldung darunter sagt, ob dabei Abstände verletzt wurden.'] },
       { p: 'Gerechnet wird nach IPC-2221 für die eingestellte Erwärmung (üblich +10 °C). Angenommen ist der volle Netzstrom in jedem Stück – wo sich der Strom verzweigt, ist das streng. Die genaue Verteilung zeigt der Schritt **Strom**.' },
+      { p: '**Vias:** Ist das Netz in **Strom & Wärme** gerechnet (und die Platine seither unverändert), zählt der tatsächliche Strom je Via. Sonst steht dort „ohne Stromverteilung: Abschätzung, Worst Case" – ein einzelnes Via müsste den ganzen Netzstrom tragen. Als **zu schwach** gilt es dann nur, wenn auch alle Vias des Netzes im Umkreis von 2,5 mm zusammen nicht reichen.' },
       { tip: 'Der Strom lässt sich auch in einer Netzklasse angeben – dann gilt er für alle Netze der Klasse.' }
     ],
     see: ['layout-rules', 'current', 'bom-order', 'calc']
@@ -1058,9 +1059,9 @@ export const TOPICS: HelpTopic[] = [
         '**W/A** je Zeile: In Ampere rechnet BoardLab über die bekannte Spannung, den Widerstand bzw. Uf in Watt um und zeigt beides.',
         'Liegt ein Wert über der **Grenze** aus den Datenblattwerten – Ptot, Nennleistung des Widerstands (aus dem Wert, sonst typisch für die Baugröße), RθJA · (Tj,max − Tumgebung) –, steht die Zeile rot markiert und oben eine Warnung.'
       ] },
-      { tip: 'Kupferfläche unter dem Bauteil und Vias zur Rückseite sind die wirksamsten Mittel gegen Wärme.' }
+      { tip: 'Kupferfläche unter dem Bauteil und Vias zur Rückseite sind die wirksamsten Mittel gegen Wärme. Was die Vias bringen, zeigt die Rechnung je Lage (siehe „Wärme je Lage").' }
     ],
-    see: ['flow', 'current', 'checks']
+    see: ['flow', 'current', 'checks', 'thermal-layers']
   },
   {
     id: 'current', title: 'Ströme: Spannungsabfall und Stromdichte', group: 'Prüfen und Simulieren',
@@ -1069,7 +1070,48 @@ export const TOPICS: HelpTopic[] = [
       { steps: ['Im Schritt **Strom & Wärme** unter **Anschlüsse** je Netz mindestens eine **Quelle** und eine **Last** festlegen – an den Steckerpins, über „Pads eines weiteren Netzes zeigen" oder per Klick auf ein Pad. Bauteile mit Leistung an diesem Netz zählen als Last mit.', '**Ströme und Wärme berechnen**. Gerechnet werden alle Netze mit Quelle und Last.', 'Ansicht **Ströme**: Bahnen und Flächen nach Stromdichte, Strom oder Spannungsabfall gefärbt; Maus über einer Bahn zeigt die Werte.', 'Unter **Ströme** stehen je Netz Strom, größter Spannungsabfall, Verlust im Kupfer und Stromdichte. Ein Netz anklicken zeigt Abfall und Widerstand je Last und hebt es hervor; darunter die am stärksten belasteten Bahnen nach IPC-2221.'] },
       { tip: 'Für die schnelle Frage „ist die Bahn breit genug?" reicht **Strom je Leiterbahn** im Layout. Dieser Schritt rechnet die tatsächliche Verteilung.' }
     ],
-    see: ['flow', 'layout-current', 'thermal']
+    see: ['flow', 'layout-current', 'thermal', 'current-vias']
+  },
+  {
+    id: 'current-vias', title: 'Strom je Via', group: 'Prüfen und Simulieren',
+    summary: 'Wie viel Strom durch jedes Via und jedes Durchsteck-Pad fließt, was es verheizt und ob es das trägt.',
+    body: [
+      { p: 'Nach **Ströme und Wärme berechnen** steht unter dem Ergebnis die Tabelle **Strom je Via**: die am stärksten ausgelasteten Vias zuerst, dahinter Durchsteck-Pads. Klick auf eine Zeile wählt ihr Netz. In der 3D-Ansicht hat jedes Via mit Strom einen Ring – **grün** bis 80 %, **gelb** knapp, **rot** über der Grenze; das höchstbelastete trägt ein Schild mit Strom und Auslastung.' },
+      { list: [
+        '**Strom** ist der größte Strom zwischen zwei benachbarten Lagen in der Hülse (bei Innenlagen kann der Strom unterwegs ab- oder zufließen; die Maus über der Zeile zeigt jeden Lagenübergang).',
+        '**Verlust** ist I²·R der Hülse über alle Lagenübergänge. Er geht als Wärme auf die beiden Lagen des Übergangs in die Wärmerechnung ein.',
+        '**IPC 10 K** ist der Strom geteilt durch das, was das Via nach IPC-2221 (Querschnitt der Hülse wie eine Innenlage) bei 10 K Erwärmung trägt. Über 80 % erscheint eine Warnung über der Tabelle.',
+        'Durchsteck-Pads haben keine IPC-Grenze: Lot und Anschlussdraht tragen mit. Für den Widerstand ist die Hülse mit Faktor 4 gerechnet (**geschätzt**).'
+      ] },
+      { p: 'Die Wanddicke der Hülse stellt **Hülse (Via-Kupfer)** unter **Regeln und Netzklassen** ein; leer gilt der Wert des Fertigungsprofils (JLCPCB: 18 µm Durchschnitt).' },
+      { warn: 'Gerechnet ist Gleichstrom in einer Hülse mit gleichmäßiger Wand. Gefüllte oder verschlossene Vias, Übergangswiderstand am Restring und Stromverdrängung bei hohen Frequenzen sind nicht enthalten.' }
+    ],
+    see: ['current', 'via-plating', 'layout-current']
+  },
+  {
+    id: 'via-plating', title: 'Hülse: Kupferdicke in Vias', group: 'Layout',
+    summary: 'Ein Wert für die Kupferwand in Vias und Durchsteck-Pads – für Strom je Via, Belastbarkeit und Wärme durch die Platine.',
+    body: [
+      { p: 'Unter **Regeln und Netzklassen** im Feld **Hülse (Via-Kupfer)** in µm. Leer bleibt der Wert des Fertigungsprofils: bei JLCPCB **18 µm** („Average Hole Plating Thickness", jlcpcb.com/capabilities/pcb-capabilities, abgelesen 09.12.2026). Zum Vergleich verlangt IPC-6012 im Mittel mindestens 20 µm (Klasse 2) bzw. 25 µm (Klasse 3).' },
+      { p: 'Derselbe Wert gilt für die Stromverteilung (Widerstand jeder Hülse), für **Strom je Leiterbahn** (was ein Via trägt) und für die Wärmerechnung (Wärmeleitung durch die Hülse von oben nach unten). Projekte ohne eigenen Wert rechnen mit dem Profilwert.' },
+      { tip: 'Bis Version 0.7.1 rechnete die Stromverteilung mit 25 µm und die Belastbarkeit mit 20 µm. Seit 0.7.2 ist es ein gemeinsamer Wert.' }
+    ],
+    see: ['layout-rules', 'current-vias', 'thermal-layers']
+  },
+  {
+    id: 'thermal-layers', title: 'Wärme je Lage: Ober- und Unterseite', group: 'Prüfen und Simulieren',
+    summary: 'Die Wärmerechnung führt Ober- und Unterseite (und die Innenlagen) getrennt – verbunden durch FR4 und Via-Hülsen. So zeigt sich, was Thermal-Vias bringen.',
+    body: [
+      { p: 'Bei Platinen ab zwei Lagen rechnet BoardLab für die Oberseite, die Unterseite und – ab vier Lagen – die Innenlagen gemeinsam je eine eigene Temperatur. Zwischen ihnen leitet das FR4 quer zur Platine mit 0,3 W/(m·K) (**geschätzt**, typischer Wert für FR4 in Dickenrichtung) und jede Via-Hülse mit Kupfer; Durchsteck-Pads mit Lot und Draht leiten geschätzt viermal so gut. Die Wärme eines Bauteils kommt auf seiner Bestückungsseite an, Luft und Abstrahlung kühlen beide Seiten.' },
+      { list: [
+        '**Lage wählen:** In der Zeitleiste des Wärmebilds wählt das Feld neben „Endzustand" **heißeste Lage** (je Stelle der höchste Wert), **Oberseite**, **Innenlagen** oder **Unterseite**.',
+        '**Thermal-Vias unter …** im Ergebnis zeigt am heißesten Bauteil die Temperatur seiner Seite gegen die Gegenseite und wie viele Vias unter ihm sitzen. Ist der Unterschied groß und sind es wenige Vias, kommt die Wärme kaum zur Rückseite.',
+        'In der Bauteiltabelle zeigt die Maus über **Platine** dieselben Werte für jedes Bauteil.',
+        '**Wärmemodell** unter **Umgebung und Kühlung**: „2D (Dicke gleich warm)" ist das Modell bis 0.7.1 – zum Vergleich.'
+      ] },
+      { warn: 'Grenzen: Die Innenlagen sind ein gemeinsames Feld; Vias zählen als durchgehende Hülsen ohne Füllung; Lötstopplack, Bestückungsdruck und Bauteilkörper leiten nicht quer; die Luft ist auf beiden Seiten gleich warm. Ohne Thermal-Vias wird es im Lagenmodell deutlich wärmer als im 2D-Modell – das ist der Zweck: das 2D-Modell nahm an, die Rückseite sei so warm wie die Vorderseite.' }
+    ],
+    see: ['thermal', 'current-vias', 'via-plating']
   },
   {
     id: 'emc', title: 'EMV-Analyse', group: 'Prüfen und Simulieren',

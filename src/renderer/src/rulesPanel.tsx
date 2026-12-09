@@ -3,7 +3,7 @@ import type { Board, Vec2 } from '@core/model'
 import { DRC_LABEL, DRC_ORDER, drcWaivable, type DrcResult } from '@core/drc'
 import { removeWaiver } from '@core/review/waivers'
 import { WaiveButton } from './waiverUi'
-import { FAB_PROFILES, fabById, rulesBelowFab, withReserve, type DesignRules, type NetClass } from '@core/rules'
+import { FAB_PROFILES, HOLE_PLATING_SOURCE, fabById, rulesBelowFab, withReserve, type DesignRules, type NetClass } from '@core/rules'
 import { ColorPick } from './netPanel'
 
 export const de = (v: number | undefined) => v === undefined ? '' : String(+v.toFixed(4)).replace('.', ',')
@@ -60,6 +60,7 @@ export function RulesEditor({ board, rules, onChange }: { board: Board; rules: D
     <label className="field"><span>Leiterbahnbreite ab</span><span className="pair"><Num value={rules.trackWidth} onCommit={v => v && set({ trackWidth: v })} /><em>mm</em></span></label>
     <label className="field"><span>Via Ø / Bohrung ab</span><span className="pair"><Num value={rules.viaDia} onCommit={v => v && set({ viaDia: v })} /><Num value={rules.viaDrill} onCommit={v => v && set({ viaDrill: v })} /></span></label>
     <label className="field"><span>Abstand zur Kante</span><span className="pair"><Num value={rules.edge} onCommit={v => v && set({ edge: v })} /><em>mm</em></span></label>
+    <label className="field" data-help="via-plating" title={`Kupferdicke der Hülse in Vias und Durchsteck-Pads – für Strom je Via, Belastbarkeit und Wärme durch die Platine. Leer = Wert des Fertigungsprofils: ${fab.holePlating * 1000} µm (${HOLE_PLATING_SOURCE}). Zum Vergleich IPC-6012 Mindest-Durchschnitt Klasse 2: 20 µm, Klasse 3: 25 µm.`}><span>Hülse (Via-Kupfer)</span><span className="pair"><Num value={rules.viaPlating === undefined ? undefined : +(rules.viaPlating * 1000).toFixed(1)} placeholder={String(fab.holePlating * 1000)} optional onCommit={v => set({ viaPlating: v === undefined ? undefined : v / 1000 })} /><em>µm</em></span></label>
     <label className="check line" title="Aus: Leiterbahnen nur waagerecht, senkrecht oder im 45°-Winkel – schräge Stücke meldet die Regelprüfung als Hinweis, und beim Verschieben bekommen gedehnte Bahnen einen 45°-Knick"><input type="checkbox" checked={!!rules.anyAngle} onChange={e => set({ anyAngle: e.target.checked || undefined })} />Beliebige Winkel zulassen</label>
     {below.length > 0 && <div className="advice">{below.map((t, i) => <div key={i}>{t}</div>)}</div>}
     <div className="row">

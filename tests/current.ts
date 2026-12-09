@@ -6,6 +6,7 @@ import { simulateCurrent, defaultCurrentSettings, estimateCurrentSeconds, curren
 import { importKicadPcb } from '../src/core/kicad/importPcb'
 import { importBoard } from '../src/core/importBoard'
 import { demoKicadPcb } from '../src/core/demo'
+import { barrelArea, rulesOf, viaPlatingOf } from '../src/core/rules'
 
 let failed = 0
 const ok = (c: boolean, m: string) => { console.log(`${c ? '  ok  ' : ' FAIL '} ${m}`); if (!c) failed++ }
@@ -51,9 +52,34 @@ const T = [{ ref: 'A', pad: '1', role: 'source' as const, current: 0 }, { ref: '
     footprints: [fpOf('A', [pad('1', 0, 0, ['F.Cu'])]), fpOf('B', [pad('1', 50, 0, ['B.Cu'])])]
   })
   const r = simulateCurrent(b, 'N', T, S20)
-  const via = 1.724e-8 * 1.6e-3 / (Math.PI * 0.4e-3 * 25e-6) * 1e3
-  console.log(`Über Via: ${(r.loads[0].resistance * 1e3).toFixed(2)} mΩ (Bahn ≈ ${(RS * 49.3).toFixed(2)} + Via ${via.toFixed(2)} mΩ + Einschnürung)`)
+  // Hülse aus den Regeln (JLCPCB-Mittelwert 18 µm), Kupferring innen an der 0,4-mm-Bohrung
+  const t = viaPlatingOf(b).mm
+  const via = 1.724e-8 * 1.6e-3 / (barrelArea(0.4, t) * 1e-6) * 1e3
+  console.log(`Über Via: ${(r.loads[0].resistance * 1e3).toFixed(2)} mΩ (Bahn ≈ ${(RS * 49.3).toFixed(2)} + Via ${via.toFixed(2)} mΩ bei ${t * 1000} µm Hülse + Einschnürung)`)
+  ok(t === 0.018 && r.plating === t, 'Hülsendicke 18 µm aus dem Fertigungsprofil')
   ok(r.loads[0].resistance * 1e3 > RS * 49.3 + via * 0.8 && r.loads[0].resistance * 1e3 < RS * 49.3 + via + 1.2, 'Via-Widerstand geht plausibel ein')
+  // Strom je Via: der ganze Laststrom fließt durch die Hülse; Verlust I²·R_Hülse
+  const v = r.vias.find(x => x.kind === 'via')!
+  console.log(`  Strom im Via ${v.amps.toFixed(4)} A, Verlust ${(v.power * 1e3).toFixed(3)} mW (Handrechnung ${(4 * via).toFixed(3)} mW)`)
+  ok(r.vias.length === 1 && Math.abs(v.amps - 2) < 1e-3 && Math.abs(v.power * 1e3 / (4 * via) - 1) < 1e-6, 'Strom je Via = Laststrom (2 A), Verlust = I²R der Hülse')
+  const heatSum = r.layers.reduce((a, l) => a + Array.from(l.heat!).reduce((x, y) => x + y, 0), 0)
+  ok(Math.abs(heatSum - r.power) < 1e-6 * Math.max(1, r.power) * 10, `Wärme je Lage summiert sich zur Verlustleistung (${(heatSum * 1e3).toFixed(2)} von ${(r.power * 1e3).toFixed(2)} mW)`)
+  // dicke Hülse aus der Regel: weniger Widerstand
+  const thick = simulateCurrent({ ...b, rules: { ...rulesOf(b), viaPlating: 0.035 } }, 'N', T, S20)
+  ok(thick.plating === 0.035 && thick.loads[0].resistance < r.loads[0].resistance, 'eigene Hülsendicke (Regel viaPlating) senkt den Widerstand')
+}
+// 3b) Via-Feld: neun Vias parallel teilen sich den Strom
+{
+  const vias = Array.from({ length: 9 }, (_, k) => ({ at: { x: 24 + (k % 3), y: -1 + Math.floor(k / 3) }, d: 0.6, drill: 0.3, net: 1 }))
+  const b = mkBoard({
+    zones: [{ layer: 'F.Cu', net: 1, polys: [[{ x: 0, y: -3 }, { x: 26, y: -3 }, { x: 26, y: 3 }, { x: 0, y: 3 }]], filled: true }, { layer: 'B.Cu', net: 1, polys: [[{ x: 23, y: -3 }, { x: 50, y: -3 }, { x: 50, y: 3 }, { x: 23, y: 3 }]], filled: true }],
+    vias, footprints: [fpOf('A', [pad('1', 1, 0, ['F.Cu'])]), fpOf('B', [pad('1', 49, 0, ['B.Cu'])])]
+  })
+  const r = simulateCurrent(b, 'N', [T[0], { ...T[1], current: 9 }], S20)
+  const sum = r.vias.reduce((a, v) => a + v.amps, 0), mx = Math.max(...r.vias.map(v => v.amps)), mn = Math.min(...r.vias.map(v => v.amps))
+  console.log(`Via-Feld 3×3, 9 A: Summe ${sum.toFixed(3)} A, je Via ${mn.toFixed(2)} … ${mx.toFixed(2)} A`)
+  ok(r.vias.length === 9 && Math.abs(sum - 9) < 0.01, 'Ströme der Vias summieren sich zum Laststrom')
+  ok(mx < 9 / 2 && mx > 1, 'kein Via trägt den vollen Netzstrom (Feld teilt auf)')
   const noVia = simulateCurrent({ ...b, vias: [] }, 'N', T, S20)
   ok(!noVia.loads[0].connected && noVia.warnings.some(w => /nicht über Kupfer/.test(w)), 'fehlende Verbindung wird erkannt statt falsch gerechnet')
 }

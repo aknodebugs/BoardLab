@@ -18,7 +18,15 @@ export interface FabProfile {
   maskBridge: number
   silkWidth: number; silkHeight: number; silkToPad: number
   minSize: number; maxSize: [number, number]
+  /** mittlere Kupferdicke der Hülse in Bohrungen (Vias, Durchsteck-Pads) in mm – für Strom und Wärme durch die Hülse */
+  holePlating: number
 }
+
+/** Hülsendicke ab Werk: JLCPCB nennt „Average Hole Plating Thickness 18 μm" (jlcpcb.com/capabilities/pcb-capabilities,
+ *  abgelesen 2026-12-09). Zum Vergleich IPC-6012 Mindest-Durchschnitt: Klasse 2 20 µm, Klasse 3 25 µm (Sekundärquelle
+ *  jlcpcb.com/blog/ipc-6012-standards, 2026-12-09; Normtext nicht eingesehen). */
+export const JLC_HOLE_PLATING = 0.018
+export const HOLE_PLATING_SOURCE = 'JLCPCB „Average Hole Plating Thickness 18 μm" (jlcpcb.com/capabilities/pcb-capabilities, abgelesen 2026-12-09)'
 
 const JLC_SOURCE = 'jlcpcb.com/capabilities/pcb-capabilities'
 const JLC_CHECKED = '2026-12'
@@ -33,7 +41,8 @@ const jlc = (id: string, name: string, multilayer: boolean, copperOz: number, tr
   edge: 0.2,
   maskBridge: copperOz >= 2 ? 0.2 : 0.1,
   silkWidth: 0.15, silkHeight: 1.0, silkToPad: 0.15,
-  minSize: 3, maxSize: multilayer ? [663, 593] : [670, 600]
+  minSize: 3, maxSize: multilayer ? [663, 593] : [670, 600],
+  holePlating: JLC_HOLE_PLATING
 })
 
 export const FAB_PROFILES: FabProfile[] = [
@@ -82,6 +91,9 @@ export interface DesignRules {
   origin?: string
   /** Farbe je Netz (Netzname ohne '/', ohne Groß-/Kleinschreibung); geht der Klassenfarbe vor */
   netColors?: Record<string, string>
+  /** Kupferdicke der Hülse in Vias und Durchsteck-Pads in mm (Strom je Via, Belastbarkeit, Wärme durch die Platine);
+   *  fehlt sie, gilt der Wert des Fertigungsprofils (holePlating) */
+  viaPlating?: number
 }
 
 /** Passendes Profil nach Lagenzahl und Kupferdicke der Platine. */
@@ -112,6 +124,15 @@ export function rulesOf(board: Board): DesignRules {
   return { ...d, ...r, fab: fabById(r.fab) ? r.fab : d.fab, classes: r.classes ?? [] }
 }
 export const fabOf = (rules: DesignRules, board: Board): FabProfile => fabById(rules.fab) ?? fabFor(board)
+
+/** Hülsendicke in mm für Strom- und Wärmerechnung: eigene Regel, sonst der Wert des Fertigungsprofils. */
+export function viaPlatingOf(board: Board, rules: DesignRules = rulesOf(board)): { mm: number; source: string } {
+  if (rules.viaPlating !== undefined && rules.viaPlating > 0) return { mm: rules.viaPlating, source: 'eigene Regel' }
+  const f = fabOf(rules, board)
+  return { mm: f.holePlating, source: f.source === JLC_SOURCE ? HOLE_PLATING_SOURCE : f.source }
+}
+/** Querschnitt der Hülse in mm² (Kupferring innen an der Bohrwand: Außendurchmesser = Bohrung). */
+export const barrelArea = (drill: number, plating: number) => Math.PI * Math.max(plating, drill - plating) * plating
 
 export const pattern = (p: string) => new RegExp('^' + p.trim().replace(/^\//, '').replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$', 'i')
 

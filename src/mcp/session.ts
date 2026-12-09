@@ -17,7 +17,7 @@ import { DT_MAX, GATE_DRIVER, HIGHSIDE_PWM_VMAX, HIGHSIDE_VMAX, HIGHSIDE_VMIN, h
 import { applySuggestions, fmtCost, resolvePick, suggest } from '../core/design/suggest'
 import { buildFromPlan, planSymbols } from '../core/design/build'
 import { autoPlace } from '../core/design/place'
-import { netCurrents, viaCurrent } from '../core/current/ampacity'
+import { netCurrents, trackLoads, viaCurrent } from '../core/current/ampacity'
 import { arrangePowerStage, clearPowerCopper, findPowerStage, pathText, powerCopper, powerPaths, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import { scoreDesign } from '../core/design/score'
 import { fabPackage } from '../core/export/fabPackage'
@@ -43,7 +43,7 @@ import { bringupChecklist } from '../core/bringup/checklist'
 import { compareFabs, fabCompareMarkdown, fmtRange } from '../core/export/fabCompare'
 import { bringupMarkdown } from '../core/bringup/report'
 import { REVIEW_TASK, datasheetParts, reviewBrief } from '../core/review/brief'
-import { fabById, fabOf, ownNetColor, rulesOf, pattern, setNetColor, FAB_PROFILES, type DesignRules } from '../core/rules'
+import { fabById, fabOf, ownNetColor, rulesOf, pattern, setNetColor, viaPlatingOf, FAB_PROFILES, type DesignRules } from '../core/rules'
 import { filterNets, netIndexByName, netOverview, sortNets, type NetState } from '../core/edit/netOverview'
 import { addNet, addTracks, addVia, moveFootprint, rotateFootprint } from '../core/edit/edit'
 import {
@@ -318,8 +318,30 @@ export class Session {
       schematic: { parts: nl.parts.length, errors: nl.issues.filter(i => i.level === 'error').length, warnings: nl.issues.filter(i => i.level !== 'error').length, first: nl.issues.slice(0, lim).map(i => i.text) },
       review: { errors: errs.length, warnings: warns.length, first: [...errs, ...warns].slice(0, lim).map(f => f.title) },
       accepted: { warnings: drc.waived.length + rv.waived.length, hint: 'Freigegebene Warnungen (accept_warning) zählen nicht mehr gegen „bestellfertig". Fehler lassen sich nicht freigeben.' },
+      ...this.currentCheck(b, lim),
       ...(run && sum ? { checks: { ok: sum.ok, failed: sum.fail, unknown: sum.unknown, first_failed: b.checks!.filter(c => run.results.find(r => r.id === c.id)?.status === 'fail').slice(0, lim).map(c => `${checkName(c)}: ${resultText(c, run.results.find(r => r.id === c.id)!)}`) } } : {}),
       next: verdict === 'bestellfertig' ? 'Nichts zu tun.' : 'Einzelheiten: run_drc, check_layout, schematic_netlist, design_review.'
+    }
+  }
+  /** Strombelastbarkeit (IPC-2221, 10 K) der Netze mit Stromangabe: Bahnen und Vias. Ohne Stromverteilung (Strom & Wärme
+   *  in der App) sind Vias nur abgeschätzt: Worst Case = voller Netzstrom je Via. */
+  private currentCheck(b: Board, lim: number) {
+    const loads = trackLoads(b)
+    if (!loads.length) return {}
+    const plating = viaPlatingOf(b)
+    return {
+      current: {
+        via_plating_um: +(plating.mm * 1000).toFixed(1), via_plating_source: plating.source,
+        nets: loads.slice(0, lim).map(n => ({
+          net: n.name, amps: n.current, level: n.level, too_narrow: n.weak.length, tight: n.tight.length,
+          ...(Number.isFinite(n.minWidth) ? { narrowest_mm: n.minWidth, narrowest_carries_a: +n.minCap.toFixed(2) } : {}),
+          ...(n.area ? { note: 'Leistungsfläche trägt den Strom; Bahnen/Vias nicht bewertet' } : {}),
+          vias: n.viaSolved
+            ? { basis: 'Stromverteilung', weak: n.weakVias.length, ...(n.viaMax ? { max_a: +n.viaMax.amps.toFixed(3), max_carries_a: +n.viaMax.cap.toFixed(2) } : {}) }
+            : { basis: 'ohne Stromverteilung: Abschätzung, Worst Case (voller Netzstrom je Via)', one_via_carries_a: Number.isFinite(n.viaCap) ? +n.viaCap.toFixed(2) : undefined, would_be_weak_alone: n.viaRisk.length, weak_even_as_group: n.weakVias.length }
+        })),
+        hint: 'Genaue Verteilung (Strom je Via, Wärme mit Lagen) rechnet „Strom & Wärme" in der App; weak_even_as_group: auch alle Vias im Umkreis von 2,5 mm zusammen tragen den Netzstrom nicht.'
+      }
     }
   }
   // ---------- Soll/Ist-Prüfungen und Freigaben ----------
@@ -471,12 +493,14 @@ export class Session {
   }
   getRules() {
     const b = this.need(), r = rulesOf(b), f = fabOf(r, b)
-    return { rules: r, fab_limits: f, profiles: FAB_PROFILES.map(p => ({ id: p.id, name: p.name })), stackup: stackupOf(b) }
+    const vp = viaPlatingOf(b, r)
+    return { rules: r, fab_limits: f, via_plating: { um: +(vp.mm * 1000).toFixed(1), source: vp.source, compare: 'IPC-6012 Mindest-Durchschnitt: Klasse 2 20 µm, Klasse 3 25 µm' }, profiles: FAB_PROFILES.map(p => ({ id: p.id, name: p.name })), stackup: stackupOf(b) }
   }
-  setRules(a: { fab?: string; clearance?: number; track_width?: number; via_drill?: number; via_diameter?: number; edge?: number }) {
+  setRules(a: { fab?: string; clearance?: number; track_width?: number; via_drill?: number; via_diameter?: number; edge?: number; via_plating_um?: number }) {
     const b = this.need(), r = rulesOf(b)
     if (a.fab && !fabById(a.fab)) throw new Error(`Fertigungsprofil ${a.fab} gibt es nicht. Vorhanden: ${FAB_PROFILES.map(p => p.id).join(', ')}`)
     const next: DesignRules = { ...r, fab: a.fab ?? r.fab, clearance: a.clearance ?? r.clearance, trackWidth: a.track_width ?? r.trackWidth, viaDrill: a.via_drill ?? r.viaDrill, viaDia: a.via_diameter ?? r.viaDia, edge: a.edge ?? r.edge }
+    if (a.via_plating_um !== undefined) next.viaPlating = a.via_plating_um > 0 ? a.via_plating_um / 1000 : undefined
     this.board = { ...b, rules: next }
     return this.getRules().rules
   }

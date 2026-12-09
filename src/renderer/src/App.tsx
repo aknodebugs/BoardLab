@@ -25,8 +25,9 @@ import { emptyBoard } from '@core/schematic/toBoard'
 import { NewProjectDialog } from './layerDialog'
 import { CalcPanel, lastCalcTab, type CalcPreset, type CalcTab } from './calcPanel'
 import { ViewPanel, ThermalPanel, ChecksPanel, BomPanel } from './panels'
-import { FlowViewBar, PinsSection, CurrentResults, PinMenu, hoverLines, type CurMode } from './flowPanel'
+import { FlowViewBar, PinsSection, CurrentResults, PinMenu, hoverLines, viaLoads, type CurMode } from './flowPanel'
 import { planFlow, trackFlows, hitFlow, type NetTerms } from '@core/current/flow'
+import { viaFlowInput } from '@core/current/ampacity'
 import { netVoltages } from '@core/review/voltages'
 import { flowCss } from './three/colormap'
 import { STEPS, TAB_LABEL, TAB_HELP, TAB_WORDS, normalizeTab, legacyView, type Tab, type FlowView } from './tabs'
@@ -82,6 +83,12 @@ const caseOnly = (a: Board, b: Board) => a !== b && (Object.keys({ ...a, ...b })
 const viewOnly = (a: Board, b: Board) => caseOnly(a, b) ||
   a.rules !== b.rules && (Object.keys({ ...a, ...b }) as (keyof Board)[]).every(k => k === 'rules' || a[k] === b[k]) && colorsOnly(rulesOf(a), rulesOf(b))
 
+/** Temperaturfeld des Wärmebilds: höchster Wert aller Lagen (−1) oder ein Feld des Lagenmodells */
+function heatFieldOf(r: ThermalResult, field: number, steady: boolean, frame: number): Float32Array {
+  if (field < 0 || !r.layerFrames || field >= r.layerFrames.length) return steady ? r.steady : r.frames[frame]
+  return steady ? r.layerSteady[field] : r.layerFrames[field][frame]
+}
+
 export function App() {
   const host = useRef<HTMLDivElement>(null)
   const viewer = useRef<Viewer>()
@@ -110,6 +117,8 @@ export function App() {
   const [progress, setProgress] = useState<number | null>(null)
   const [frame, setFrame] = useState(0)
   const [steady, setSteady] = useState(true)
+  /** Feld des Wärmebilds: −1 = höchster Wert über alle Lagen, sonst Index in result.fields */
+  const [heatField, setHeatField] = useState(-1)
   const [playing, setPlaying] = useState(false)
   const [opacity, setOpacity] = useState(0.86)
   const [drag, setDrag] = useState(false)
@@ -559,6 +568,7 @@ export function App() {
   const planSig = useMemo(() => JSON.stringify(flowPlan.ready.map(n => [n, flowPlan.terms[n]])) + '|' + (settings.outerCopperOz ?? ''), [flowPlan, settings.outerCopperOz])
   const partLoads = useMemo(() => new Map(flowPlan.parts.map(p => [p.ref, p])), [flowPlan])
   const tracksFlow = useMemo(() => board && curResults.length ? trackFlows(board, curResults, settings.outerCopperOz) : [], [board, curResults, settings.outerCopperOz])
+  const viaFlows = useMemo(() => board && curResults.length ? viaFlowInput(board, curResults) : undefined, [board, curResults])
   const curScale = useMemo(() => ({
     j: Math.max(1e-9, ...curResults.map(r => r.maxJ)), v: Math.max(1e-12, ...curResults.map(r => r.maxDrop)), i: Math.max(1e-9, ...tracksFlow.map(t => t.amps))
   }), [curResults, tracksFlow])
@@ -590,9 +600,17 @@ export function App() {
     }
     return out
   }, [board, curView, flowPlan])
+  // Vias mit Strom (gewähltes Netz oder alle): Ring nach Auslastung, Schild am höchstbelasteten
+  const viaMarks = useMemo(() => {
+    if (!board || !curView) return []
+    const list = viaLoads(curResults).filter(l => (!flowSel || l.net === flowSel) && l.v.amps > 1e-6).slice(0, 40)
+    const top = list.find(l => l.q !== undefined)
+    return list.map(l => ({ at: l.v.at, r: (l.v.kind === 'via' ? (board.vias[l.v.i!]?.d ?? l.v.drill) : l.v.drill + 0.4) / 2 + 0.1, q: l.q,
+      label: l === top ? `Via ${l.net.replace(/^\//, '')}: ${l.v.amps < 1 ? (l.v.amps * 1000).toFixed(0) + ' mA' : l.v.amps.toFixed(2).replace('.', ',') + ' A'} (${Math.round(l.q! * 100)} %)` : undefined }))
+  }, [board, curView, curResults, flowSel])
   useEffect(() => {
-    viewer.current?.setCurrents(curView ? { results: curResults, tracks: tracksFlow, mode: curMode, layer: curLayer, flow: curFlow, sel: flowSel, marks: flowMarks, max: curScale, underlay: heatShown } : null)
-  }, [curView, curResults, tracksFlow, curMode, curLayer, curFlow, flowSel, flowMarks, curScale, heatShown, board, viewRev])
+    viewer.current?.setCurrents(curView ? { results: curResults, tracks: tracksFlow, mode: curMode, layer: curLayer, flow: curFlow, sel: flowSel, marks: flowMarks, vias: viaMarks, max: curScale, underlay: heatShown } : null)
+  }, [curView, curResults, tracksFlow, curMode, curLayer, curFlow, flowSel, flowMarks, viaMarks, curScale, heatShown, board, viewRev])
   // Maus und Klick auf der Platine: Hinweis zu Bahn/Pad, Klick auf ein Pad öffnet die Auswahl, auf eine Bahn wählt das Netz
   useEffect(() => {
     const v = viewer.current
@@ -632,10 +650,10 @@ export function App() {
     const v = viewer.current
     if (!v) return
     if (!result || !heatShown) { v.setThermal(null, null, null); return }
-    const field = steady ? result.steady : result.frames[frame]
+    const field = heatFieldOf(result, heatField, steady, frame)
     const temps = new Map(result.parts.map(p => [p.ref, steady ? p.steadyJunction : p.junction[frame]]))
     v.setThermal(result, field, temps, scale.lo, scale.hi, opacity)
-  }, [result, heatShown, frame, steady, scale, opacity, sinks])
+  }, [result, heatShown, frame, steady, scale, opacity, sinks, heatField])
 
   useEffect(() => {
     if (!playing || !result) return
@@ -662,7 +680,8 @@ export function App() {
     }
     w.postMessage({
       board, settings,
-      heatMaps: heat.map(r => ({ ox: r.ox, oy: r.oy, dx: r.dx, nx: r.nx, ny: r.ny, data: r.heat })),
+      // Stromwärme je Kupferlage (Via-Hülsen je zur Hälfte auf ihre beiden Lagen); das Lagenmodell speist sie dort ein
+      heatMaps: heat.flatMap(r => r.layers.every(l => l.heat) ? r.layers.map(l => ({ ox: r.ox, oy: r.oy, dx: r.dx, nx: r.nx, ny: r.ny, data: l.heat!, layer: l.layer })) : [{ ox: r.ox, oy: r.oy, dx: r.dx, nx: r.nx, ny: r.ny, data: r.heat }]),
       powers: parts.map(([ref, power]) => {
         const r = rs.get(ref)
         return r ? { ref, power, rb: r.rb, ra: Number.isFinite(r.ra) ? r.ra : undefined, tMax: r.tMax } : { ref, power }
@@ -1052,11 +1071,11 @@ export function App() {
   const curTime = result ? result.times[frame] : 0
   const curMax = useMemo(() => {
     if (!result) return 0
-    const f = steady ? result.steady : result.frames[frame]
+    const f = heatFieldOf(result, heatField, steady, frame)
     let m = -Infinity
     for (let i = 0; i < f.length; i++) if (result.inside[i] && f[i] > m) m = f[i]
     return m
-  }, [result, frame, steady])
+  }, [result, frame, steady, heatField])
 
   return (
     <div className={'app' + (narrow ? ' narrow' : '') + (asideOpen ? '' : ' noaside')} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
@@ -1166,6 +1185,10 @@ export function App() {
                 <div className="time">{steady ? 'stationär' : curTime >= 60 ? `${Math.floor(curTime / 60)} min ${Math.round(curTime % 60)} s` : `${Math.round(curTime)} s`}</div>
                 <div className="tmax">max. {fmt(curMax)} °C</div>
                 <label className="check"><input type="checkbox" checked={steady} onChange={e => { setSteady(e.target.checked); setPlaying(false) }} />Endzustand</label>
+                {result.fields?.length > 1 && <select className="heatlayer" value={heatField < result.fields.length ? heatField : -1} data-help="thermal-layers" title="Welche Lage das Wärmebild zeigt – „heißeste Lage“ ist je Stelle der höchste Wert" onChange={e => setHeatField(+e.target.value)}>
+                  <option value={-1}>heißeste Lage</option>
+                  {result.fields.map((f, i) => <option key={f.name} value={i}>{f.name}{f.side === 'inner' ? ` (${f.layers.length})` : ''}</option>)}
+                </select>}
                 <label className="check op">Deckkraft<input type="range" min={0.2} max={1} step={0.02} value={opacity} onChange={e => setOpacity(+e.target.value)} /></label>
               </div>
             </>
@@ -1217,7 +1240,7 @@ export function App() {
       </main>
       </div>
       {tab === 'layout' && board && <LayoutEditor key={board.name + '|' + proj} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
-        placing={placing} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} goSchematic={() => setTab('schematic')}
+        placing={placing} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')}
         netFocus={netFocus} onNetFocus={setNetFocus} goView={() => setTab('view')} onNotice={setError}
         openCalc={(t, p) => { setLibOpen(false); setCalcPreset(p ?? null); setCalc(t) }} />}
       {tab === 'schematic' && board && <SchematicEditor key={board.name + '|' + proj} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}

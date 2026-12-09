@@ -50,7 +50,12 @@ ok(res.totalPower > 4.2 && res.totalPower < 4.3, 'Gesamtleistung 4,25 W')
   console.log(`  Energiebilanz: Fläche ${(A * 1e4).toFixed(1)} cm², mittlere Übertemperatur ${meanDT.toFixed(1)} K → ~${pEst.toFixed(2)} W abgegeben`)
   ok(pEst > res.totalPower * 0.75 && pEst < res.totalPower * 1.35, 'Energiebilanz im stationären Zustand plausibel')
 }
-ok(res.steadyMax > 40 && res.steadyMax < 140, 'Stationäre Maximaltemperatur im plausiblen Bereich')
+// Seit 0.7.2 rechnet das Lagenmodell Ober- und Unterseite getrennt; ohne Thermal-Vias unter Q1/Q2/R1 muss die Wärme durchs FR4
+// und die Oberseite wird deutlich wärmer als im 2D-Modell (Dicke gleich warm). Die alte Spanne gilt weiter für das 2D-Modell.
+const res2d = simulateThermal(demo, powers, { ...defaultThermalSettings, model: '2d' })
+console.log(`  Modell ${res.model}: Tmax ${res.steadyMax.toFixed(1)} °C · 2D: ${res2d.steadyMax.toFixed(1)} °C`)
+ok(res2d.steadyMax > 40 && res2d.steadyMax < 140, 'Stationäre Maximaltemperatur im plausiblen Bereich (2D)')
+ok(res.model === 'lagen' && res.steadyMax >= res2d.steadyMax && res.steadyMax < 220, 'Lagenmodell: wärmer als 2D, aber im plausiblen Bereich')
 ok(res.frames[res.frames.length - 1].every(Number.isFinite), 'keine NaN im Temperaturfeld')
 {
   const q1 = res.parts.find(p => p.ref === 'Q1')!

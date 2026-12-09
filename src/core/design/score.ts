@@ -259,11 +259,11 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   parts.push({ key: 'current', label: 'Strombelastbarkeit', max: 5, points: curPts, detail: loads.length ? `${loads.length} Netze mit Stromangabe, ${weak.length} zu schmal, ${tight.length} knapp` : 'keine Stromangaben – nichts zu prüfen' })
   for (const l of weak.slice(0, 3)) hint(5 / loads.length + 10, `${clean(l.name)} soll ${de(l.current)} A tragen, schmalste Stelle ${de(l.minWidth, 2)} mm${l.at ? ` (x ${de(l.at.x)}, y ${de(l.at.y)})` : ''} trägt ${de(l.minCap)} A – auf ${de(l.needOuter, 2)} mm verbreitern (widenWeak); solange bleibt die Platine „fast fertig".`)
 
-  // Vias im Strompfad: Ein Via, das den Strom seines Netzes nicht trägt, sperrt (ab 1 A – darunter bleibt es ein Hinweis
-  // über die Punkte). Die Sperre erscheint nur, wenn es so ein Via gibt.
+  // Vias im Strompfad: sperrt nur, wenn auch der ganze Via-Verbund (Umkreis 2,5 mm) den Netzstrom nicht trägt – ohne
+  // Stromverteilung ist das die Abschätzung (Worst Case); ab 1 A, darunter bleibt es ein Hinweis über die Punkte.
   const viaBad = loads.filter(l => l.weakVias.length && l.current >= 1 && !l.area)
   if (viaBad.length) {
-    const at = (l: typeof loads[number]) => { const v = board.vias[l.weakVias[0]]; return `${clean(l.name)}: ${l.weakVias.length} Via${l.weakVias.length === 1 ? '' : 's'} (Bohrung ${de(v.drill, 2)} mm bei x ${de(v.at.x)}, y ${de(v.at.y)}) für ${de(l.current)} A, trägt ${de(l.viaCap)} A` }
+    const at = (l: typeof loads[number]) => { const v = board.vias[l.weakVias[0]]; return `${clean(l.name)}: ${l.weakVias.length} Via${l.weakVias.length === 1 ? '' : 's'} (Bohrung ${de(v.drill, 2)} mm bei x ${de(v.at.x)}, y ${de(v.at.y)}) für ${de(l.current)} A, trägt einzeln ${de(l.viaCap)} A, auch zusammen mit Nachbar-Vias zu wenig (Abschätzung, Worst Case)` }
     gates.push({ ok: false, title: 'Vias tragen den Strom', detail: list(viaBad.map(at), 3) })
     for (const l of viaBad.slice(0, 3)) hint(100, `Via zu klein für den Strom – ${at(l)}: größeres Via setzen (Bohrung bis 1,0 mm), mehrere Vias nebeneinander oder das Netz auf einer Lage führen.`)
   }

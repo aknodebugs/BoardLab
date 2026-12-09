@@ -158,15 +158,28 @@ async function main() {
     const powers = [{ ref: 'Q1', power: 1.2 }, { ref: 'Q2', power: 1.2 }, { ref: 'R1', power: 0.9 }, { ref: 'U2', power: 0.7, ra: 60 }, { ref: 'U1', power: 0.15 }]
     const mota = simulateCurrent(board, 'MOTA', [{ ref: 'Q1', pad: '2', role: 'source', current: 0 }, { ref: 'J5', pad: '1', role: 'load', current: 10 }])
     const heat: HeatMap[] = [{ ox: mota.ox, oy: mota.oy, dx: mota.dx, nx: mota.nx, ny: mota.ny, data: mota.heat }]
-    const cases: [string, typeof powers, ThermalSettings, HeatMap[]][] = [
-      ['Demo ohne Quellen', [], { ...defaultThermalSettings, frames: 20 }, []],
-      ['Wärmequellen + Stromwärme', powers, { ...defaultThermalSettings }, heat],
-      ['Lüfter, Gehäuse, 2 oz', powers, { ...defaultThermalSettings, cooling: 'forced', airSpeed: 2, enclosure: true, outerCopperOz: 2, frames: 12, duration: 300 }, heat],
-      ['grobes Raster (Restlinien)', powers, { ...defaultThermalSettings, maxCells: 50, frames: 6 }, []],
+    // Lagenmodell mit drei Feldern: vier Lagen, Innenlage mit Fläche, Bauteil auf der Unterseite, Wärme je Lage
+    const bb = board.bbox
+    const four: Board = {
+      ...board, copperLayers: ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'], copperThickness: { ...board.copperThickness, 'In1.Cu': 0.0152, 'In2.Cu': 0.0152 },
+      zones: [...board.zones, { layer: 'In1.Cu', net: 1, polys: [[{ x: bb.minX + 2, y: bb.minY + 2 }, { x: bb.maxX - 2, y: bb.minY + 2 }, { x: bb.maxX - 2, y: bb.maxY - 2 }, { x: bb.minX + 2, y: bb.maxY - 2 }]], filled: true }],
+      footprints: board.footprints.map(f => f.ref === 'R1' ? { ...f, side: 'bottom' as const } : f)
+    }
+    const perLayer: HeatMap[] = mota.layers.map(l => ({ ox: mota.ox, oy: mota.oy, dx: mota.dx, nx: mota.nx, ny: mota.ny, data: l.heat!, layer: l.layer }))
+    const cases: [string, Board, typeof powers, ThermalSettings, HeatMap[]][] = [
+      ['2D-Modell, Demo ohne Quellen', board, [], { ...defaultThermalSettings, model: '2d', frames: 20 }, []],
+      ['2D-Modell, Wärmequellen + Stromwärme', board, powers, { ...defaultThermalSettings, model: '2d' }, heat],
+      ['2D-Modell, Lüfter, Gehäuse, 2 oz', board, powers, { ...defaultThermalSettings, model: '2d', cooling: 'forced', airSpeed: 2, enclosure: true, outerCopperOz: 2, frames: 12, duration: 300 }, heat],
+      ['2D-Modell, grobes Raster (Restlinien)', board, powers, { ...defaultThermalSettings, model: '2d', maxCells: 50, frames: 6 }, []],
+      ['Lagen (2 Felder), Wärmequellen + Stromwärme je Lage', board, powers, { ...defaultThermalSettings }, perLayer],
+      ['Lagen (2 Felder), Lüfter, Gehäuse, 2 oz, Wärme ohne Lage', board, powers, { ...defaultThermalSettings, cooling: 'forced', airSpeed: 2, enclosure: true, outerCopperOz: 2, frames: 12, duration: 300 }, heat],
+      ['Lagen (2 Felder), grobes Raster (Restlinien)', board, powers, { ...defaultThermalSettings, maxCells: 50, frames: 6 }, []],
+      ['Lagen (3 Felder), 4 Lagen, Bauteil unten', four, powers, { ...defaultThermalSettings, frames: 20 }, perLayer],
+      ['Lagen (3 Felder), starke Kopplung, grobes Raster', four, powers, { ...defaultThermalSettings, frames: 6, zCouple: 1e4, maxCells: 300 }, heat],
     ]
-    for (const [name, pw, st, hm] of cases) {
+    for (const [name, bd, pw, st, hm] of cases) {
       const prog: number[][] = []
-      const [a, b, ta, tb] = both(() => { const l: number[] = []; prog.push(l); return simulateThermal(board, pw, st, f => l.push(f), hm) })
+      const [a, b, ta, tb] = both(() => { const l: number[] = []; prog.push(l); return simulateThermal(bd, pw, st, f => l.push(f), hm) })
       const d = differs(a, b)
       ok(!d && a.frames.length === st.frames + 1 && JSON.stringify(prog[0]) === JSON.stringify(prog[1]) && prog[0][prog[0].length - 1] === 1,
         `${name}: ${a.nx}×${a.ny}, ${a.frames.length} Bilder, stationär max. ${a.steadyMax.toFixed(3)} °C, ${prog[0].length} Fortschrittsmeldungen – gleich${d ? ' – ' + d : ''} · Rust ${ta.toFixed(0)} ms, TypeScript ${tb.toFixed(0)} ms`)

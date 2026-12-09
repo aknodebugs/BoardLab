@@ -39,7 +39,26 @@ const vin = loads.find(n => n.name === 'VIN')!, vm = loads.find(n => n.name === 
 ok(loads[0] === vin && vin.level === 'weak' && vin.weak.length === 1 && b.tracks[vin.weak[0]].w === 0.25 && Math.abs(vin.weakLen - 5) < 1e-9, 'VIN: das 0,25-mm-Stück ist zu schmal, steht oben')
 ok(vin.tight.length === 1 && b.tracks[vin.tight[0]].w === 0.9, `0,9 mm ist knapp (braucht ${vin.needOuter.toFixed(2)} mm)`)
 ok(vin.minWidth === 0.25 && vin.minCap < 1 && !!vin.at && Math.abs(vin.at.x - 17.5) < 1e-9, `schmalste Stelle trägt ${vin.minCap.toFixed(2)} A`)
-ok(vm.level === 'tight' && vm.weak.length === 0 && vm.weakVias.length === 1, 'VMOT: Bahnen reichen, das einzelne Via ist der Engpass')
+ok(vm.level === 'tight' && vm.weak.length === 0 && vm.weakVias.length === 1 && !vm.viaSolved, 'VMOT: Bahnen reichen, das einzelne Via ist der Engpass (auch ohne Stromverteilung: allein im Verbund)')
+{
+  // Via-Feld statt Einzel-Via: ohne Stromverteilung nur Abschätzung (Worst Case), nicht „zu schwach"
+  const field = Array.from({ length: 9 }, (_, k) => ({ at: { x: 14.2 + 0.8 * (k % 3), y: 14.2 + 0.8 * Math.floor(k / 3) }, d: 0.6, drill: 0.3, net: 3 }))
+  const bf: Board = { ...b, vias: field }
+  const est = trackLoads(bf).find(n => n.name === 'VMOT')!
+  ok(est.weakVias.length === 0 && est.viaRisk.length === 9 && est.level === 'ok' && !est.viaSolved, `Via-Feld 9 × 0,3 mm für 2 A ohne Stromverteilung: nicht zu schwach, 9 Vias als Worst Case vermerkt (einzeln ${est.viaCap.toFixed(2)} A)`)
+  // mit Stromverteilung: tatsächlicher Strom je Via zählt
+  const flows = (amps: number[]) => ({ nets: new Set([3]), amps: new Map(amps.map((a, i) => [i, a])) })
+  const even = trackLoads(bf, 10, rulesOf(bf), flows(field.map(() => 2 / 9)))
+  const v = even.find(n => n.name === 'VMOT')!
+  ok(v.viaSolved && v.weakVias.length === 0 && v.viaRisk.length === 0 && v.level === 'ok' && Math.abs(v.viaMax!.amps - 2 / 9) < 1e-12, 'mit Stromverteilung (2/9 A je Via): in Ordnung')
+  const uneven = trackLoads(bf, 10, rulesOf(bf), flows([1.6, ...field.slice(1).map(() => 0.05)])).find(n => n.name === 'VMOT')!
+  ok(uneven.weakVias.length === 1 && uneven.weakVias[0] === 0 && uneven.level === 'tight' && uneven.viaMax!.i === 0, 'ein Via mit 1,6 A über seiner Belastbarkeit: als zu schwach gemeldet')
+  const close = trackLoads(bf, 10, rulesOf(bf), flows([1.3, ...field.slice(1).map(() => 0.09)])).find(n => n.name === 'VMOT')!
+  ok(close.weakVias.length === 0 && close.level === 'tight', 'knapp (1,3 A bei 1,41 A Belastbarkeit): knapp, nicht zu schwach')
+  // Hülsendicke aus der Regel geht in die Belastbarkeit ein
+  const thick = trackLoads({ ...bf, rules: { ...rules, viaPlating: 0.025 } }).find(n => n.name === 'VMOT')!
+  ok(thick.viaCap > est.viaCap * 1.2, `dickere Hülse (25 µm, Regel) trägt mehr (${thick.viaCap.toFixed(2)} A statt ${est.viaCap.toFixed(2)} A)`)
+}
 {
   // Einschnürung direkt am Pad (1 mm ab der Padmitte): knapp, nicht zu schmal – und nicht die „schmalste Stelle"
   const nb: Board = { ...b, tracks: [...b.tracks, { a: { x: 5, y: 5 }, b: { x: 5, y: 6 }, w: rulesOf(b).trackWidth, layer: 'F.Cu', net: 1 }] }

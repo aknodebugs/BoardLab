@@ -10,9 +10,9 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 **Schaltplan:** [Schaltplan: Bauteile setzen und verschieben](#t-sch-basics) · [Schaltplan: verdrahten, Netze benennen, Versorgung](#t-sch-wire) · [Schaltplan-Prüfung: Pin-Arten, Versorgung, offene Pins](#t-sch-erc) · [Bezeichner neu nummerieren](#t-sch-number) · [Bauteiltabelle: Werte, Footprints, LCSC-Nummern und „nicht bestücken"](#t-sch-fields) · [Schaltplan schneller: per Text verbinden, vervielfältigen, Live-Prüfung](#t-sch-connect) · [Schaltungsbausteine einsetzen](#t-sch-blocks) · [Vom Schaltplan auf die Platine](#t-sch-sync) · [Abgleich Schaltplan ↔ Platine (Änderungsliste)](#t-sch-eco)
 
-**Layout:** [Layout: Überblick](#t-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route) · [Leiterbahnbreite ändern, ganzen Pfad wählen, Einschnürung](#t-layout-width) · [Ansicht drehen und von unten ansehen](#t-layout-view) · [Fremde Bahnen wegschieben (Push-and-Shove)](#t-layout-shove) · [Offene Verbindungen fertig verlegen lassen](#t-layout-open) · [Kupferflächen und Vias](#t-layout-pour) · [Platinenumriss – auch frei geformt aus SVG oder DXF](#t-layout-outline) · [Ecken abrunden – mit Radius wie im CAD](#t-layout-fillet) · [Auf genaue Koordinaten setzen](#t-layout-coords) · [Beschriftung bearbeiten: Texte, Bezeichner und Logos verschieben, drehen, skalieren](#t-layout-labels) · [Kupferlagen: 1, 2, 4 oder 6 wählen und jederzeit ändern](#t-layers) · [Lagen – Kupfer, Druck und Umriss per Klick wählen](#t-layout-layers) · [Skizzieren wie in Inventor und Fusion](#t-sketch) · [Skizze: Abhängigkeiten](#t-sketch-constraints) · [Skizze: Bemaßen – Länge, Abstand, Winkel, R und Ø](#t-sketch-dims) · [Skizze ändern: Stutzen, Dehnen, Versatz, Spiegeln, Muster](#t-sketch-modify) · [Skizze: Parameter und Formeln](#t-sketch-params) · [Skizze: Bohrungen, Kupferflächen, Sperrbereiche](#t-sketch-features) · [Skizze: Umriss und Bohrungen projizieren](#t-sketch-project) · [Regelprüfung im Layout](#t-layout-drc) · [Regeln und Netzklassen](#t-layout-rules) · [Strom je Leiterbahn](#t-layout-current) · [Rechner: Leiterbahn, Via, Impedanz, Abstand, Widerstände](#t-calc) · [Längenabgleich und Differenzpaare](#t-layout-length) · [Netzübersicht: alle Netze mit Länge, Vias und Stand](#t-layout-nets) · [Feinschliff: Teardrops, Via-Stitching, Prüfpunkte, Beschriftung, Logo](#t-layout-finish) · [Prüfpunkte und Passermarken](#t-layout-testpoints)
+**Layout:** [Layout: Überblick](#t-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route) · [Leiterbahnbreite ändern, ganzen Pfad wählen, Einschnürung](#t-layout-width) · [Ansicht drehen und von unten ansehen](#t-layout-view) · [Fremde Bahnen wegschieben (Push-and-Shove)](#t-layout-shove) · [Offene Verbindungen fertig verlegen lassen](#t-layout-open) · [Kupferflächen und Vias](#t-layout-pour) · [Platinenumriss – auch frei geformt aus SVG oder DXF](#t-layout-outline) · [Ecken abrunden – mit Radius wie im CAD](#t-layout-fillet) · [Auf genaue Koordinaten setzen](#t-layout-coords) · [Beschriftung bearbeiten: Texte, Bezeichner und Logos verschieben, drehen, skalieren](#t-layout-labels) · [Kupferlagen: 1, 2, 4 oder 6 wählen und jederzeit ändern](#t-layers) · [Lagen – Kupfer, Druck und Umriss per Klick wählen](#t-layout-layers) · [Skizzieren wie in Inventor und Fusion](#t-sketch) · [Skizze: Abhängigkeiten](#t-sketch-constraints) · [Skizze: Bemaßen – Länge, Abstand, Winkel, R und Ø](#t-sketch-dims) · [Skizze ändern: Stutzen, Dehnen, Versatz, Spiegeln, Muster](#t-sketch-modify) · [Skizze: Parameter und Formeln](#t-sketch-params) · [Skizze: Bohrungen, Kupferflächen, Sperrbereiche](#t-sketch-features) · [Skizze: Umriss und Bohrungen projizieren](#t-sketch-project) · [Regelprüfung im Layout](#t-layout-drc) · [Regeln und Netzklassen](#t-layout-rules) · [Strom je Leiterbahn](#t-layout-current) · [Rechner: Leiterbahn, Via, Impedanz, Abstand, Widerstände](#t-calc) · [Längenabgleich und Differenzpaare](#t-layout-length) · [Netzübersicht: alle Netze mit Länge, Vias und Stand](#t-layout-nets) · [Feinschliff: Teardrops, Via-Stitching, Prüfpunkte, Beschriftung, Logo](#t-layout-finish) · [Prüfpunkte und Passermarken](#t-layout-testpoints) · [Hülse: Kupferdicke in Vias](#t-via-plating)
 
-**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Messen: Schaltung simulieren](#t-measure) · [Inbetriebnahme-Checkliste](#t-bringup) · [Datenblätter lesen und zitieren](#t-datasheets) · [Prüfungen: Soll gegen Ist](#t-expect) · [Schaltungsanalyse: Verlauf, Streuung, Fehler](#t-circuit-sim) · [Warnungen freigeben](#t-waivers) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [EMV-Analyse](#t-emc)
+**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Messen: Schaltung simulieren](#t-measure) · [Inbetriebnahme-Checkliste](#t-bringup) · [Datenblätter lesen und zitieren](#t-datasheets) · [Prüfungen: Soll gegen Ist](#t-expect) · [Schaltungsanalyse: Verlauf, Streuung, Fehler](#t-circuit-sim) · [Warnungen freigeben](#t-waivers) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Strom je Via](#t-current-vias) · [Wärme je Lage: Ober- und Unterseite](#t-thermal-layers) · [EMV-Analyse](#t-emc)
 
 **Bestellen:** [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Preisschätzung und günstigere Teile](#t-bom-price) · [Fertiger vergleichen (Preis-Richtwert)](#t-bom-compare) · [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Bestückungsvorschau und Pin 1](#t-bom-assembly) · [Fertigungsdaten erzeugen (Gerber, Stückliste, Bestückung)](#t-bom-fab)
 
@@ -1452,6 +1452,8 @@ Siehe auch: [Regelprüfung im Layout](#t-layout-drc) · [Strom je Leiterbahn](#t
 
 Gerechnet wird nach IPC-2221 für die eingestellte Erwärmung (üblich +10 °C). Angenommen ist der volle Netzstrom in jedem Stück – wo sich der Strom verzweigt, ist das streng. Die genaue Verteilung zeigt der Schritt **Strom**.
 
+**Vias:** Ist das Netz in **Strom & Wärme** gerechnet (und die Platine seither unverändert), zählt der tatsächliche Strom je Via. Sonst steht dort „ohne Stromverteilung: Abschätzung, Worst Case" – ein einzelnes Via müsste den ganzen Netzstrom tragen. Als **zu schwach** gilt es dann nur, wenn auch alle Vias des Netzes im Umkreis von 2,5 mm zusammen nicht reichen.
+
 > 💡 **Tipp:** Der Strom lässt sich auch in einer Netzklasse angeben – dann gilt er für alle Netze der Klasse.
 
 Siehe auch: [Regeln und Netzklassen](#t-layout-rules) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Rechner: Leiterbahn, Via, Impedanz, Abstand, Widerstände](#t-calc)
@@ -1637,6 +1639,19 @@ Ein **Prüfpunkt** ist ein rundes Kupfer-Pad an einem Netz, an das später eine 
 > ⚠️ **Achtung:** Prüfpunkte in einer Kupferfläche sind erst nach dem Neufüllen angeschlossen. „Setzen" füllt deshalb immer neu. Eine Fläche mit **Pads anschließen: gar nicht** schließt auch den Prüfpunkt nicht an – dort schlägt BoardLab nur Plätze auf Leiterbahnen und Stichleitungen vor.
 
 Siehe auch: [Feinschliff: Teardrops, Via-Stitching, Prüfpunkte, Beschriftung, Logo](#t-layout-finish) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Bestückungsvorschau und Pin 1](#t-bom-assembly) · [Regelprüfung im Layout](#t-layout-drc)
+
+<a id="t-via-plating"></a>
+### Hülse: Kupferdicke in Vias
+
+*Ein Wert für die Kupferwand in Vias und Durchsteck-Pads – für Strom je Via, Belastbarkeit und Wärme durch die Platine.*
+
+Unter **Regeln und Netzklassen** im Feld **Hülse (Via-Kupfer)** in µm. Leer bleibt der Wert des Fertigungsprofils: bei JLCPCB **18 µm** („Average Hole Plating Thickness", jlcpcb.com/capabilities/pcb-capabilities, abgelesen 09.12.2026). Zum Vergleich verlangt IPC-6012 im Mittel mindestens 20 µm (Klasse 2) bzw. 25 µm (Klasse 3).
+
+Derselbe Wert gilt für die Stromverteilung (Widerstand jeder Hülse), für **Strom je Leiterbahn** (was ein Via trägt) und für die Wärmerechnung (Wärmeleitung durch die Hülse von oben nach unten). Projekte ohne eigenen Wert rechnen mit dem Profilwert.
+
+> 💡 **Tipp:** Bis Version 0.7.1 rechnete die Stromverteilung mit 25 µm und die Belastbarkeit mit 20 µm. Seit 0.7.2 ist es ein gemeinsamer Wert.
+
+Siehe auch: [Regeln und Netzklassen](#t-layout-rules) · [Strom je Via](#t-current-vias) · [Wärme je Lage: Ober- und Unterseite](#t-thermal-layers)
 
 ## Prüfen und Simulieren
 
@@ -1904,9 +1919,9 @@ Siehe auch: [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Wärme: w
 - **W/A** je Zeile: In Ampere rechnet BoardLab über die bekannte Spannung, den Widerstand bzw. Uf in Watt um und zeigt beides.
 - Liegt ein Wert über der **Grenze** aus den Datenblattwerten – Ptot, Nennleistung des Widerstands (aus dem Wert, sonst typisch für die Baugröße), RθJA · (Tj,max − Tumgebung) –, steht die Zeile rot markiert und oben eine Warnung.
 
-> 💡 **Tipp:** Kupferfläche unter dem Bauteil und Vias zur Rückseite sind die wirksamsten Mittel gegen Wärme.
+> 💡 **Tipp:** Kupferfläche unter dem Bauteil und Vias zur Rückseite sind die wirksamsten Mittel gegen Wärme. Was die Vias bringen, zeigt die Rechnung je Lage (siehe „Wärme je Lage").
 
-Siehe auch: [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Prüfung: alle Befunde auf einen Blick](#t-checks)
+Siehe auch: [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Wärme je Lage: Ober- und Unterseite](#t-thermal-layers)
 
 <a id="t-current"></a>
 ### Ströme: Spannungsabfall und Stromdichte
@@ -1920,7 +1935,41 @@ Siehe auch: [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Ströme
 
 > 💡 **Tipp:** Für die schnelle Frage „ist die Bahn breit genug?" reicht **Strom je Leiterbahn** im Layout. Dieser Schritt rechnet die tatsächliche Verteilung.
 
-Siehe auch: [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Strom je Leiterbahn](#t-layout-current) · [Wärme: wie warm wird die Platine?](#t-thermal)
+Siehe auch: [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Strom je Leiterbahn](#t-layout-current) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Strom je Via](#t-current-vias)
+
+<a id="t-current-vias"></a>
+### Strom je Via
+
+*Wie viel Strom durch jedes Via und jedes Durchsteck-Pad fließt, was es verheizt und ob es das trägt.*
+
+Nach **Ströme und Wärme berechnen** steht unter dem Ergebnis die Tabelle **Strom je Via**: die am stärksten ausgelasteten Vias zuerst, dahinter Durchsteck-Pads. Klick auf eine Zeile wählt ihr Netz. In der 3D-Ansicht hat jedes Via mit Strom einen Ring – **grün** bis 80 %, **gelb** knapp, **rot** über der Grenze; das höchstbelastete trägt ein Schild mit Strom und Auslastung.
+
+- **Strom** ist der größte Strom zwischen zwei benachbarten Lagen in der Hülse (bei Innenlagen kann der Strom unterwegs ab- oder zufließen; die Maus über der Zeile zeigt jeden Lagenübergang).
+- **Verlust** ist I²·R der Hülse über alle Lagenübergänge. Er geht als Wärme auf die beiden Lagen des Übergangs in die Wärmerechnung ein.
+- **IPC 10 K** ist der Strom geteilt durch das, was das Via nach IPC-2221 (Querschnitt der Hülse wie eine Innenlage) bei 10 K Erwärmung trägt. Über 80 % erscheint eine Warnung über der Tabelle.
+- Durchsteck-Pads haben keine IPC-Grenze: Lot und Anschlussdraht tragen mit. Für den Widerstand ist die Hülse mit Faktor 4 gerechnet (**geschätzt**).
+
+Die Wanddicke der Hülse stellt **Hülse (Via-Kupfer)** unter **Regeln und Netzklassen** ein; leer gilt der Wert des Fertigungsprofils (JLCPCB: 18 µm Durchschnitt).
+
+> ⚠️ **Achtung:** Gerechnet ist Gleichstrom in einer Hülse mit gleichmäßiger Wand. Gefüllte oder verschlossene Vias, Übergangswiderstand am Restring und Stromverdrängung bei hohen Frequenzen sind nicht enthalten.
+
+Siehe auch: [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Hülse: Kupferdicke in Vias](#t-via-plating) · [Strom je Leiterbahn](#t-layout-current)
+
+<a id="t-thermal-layers"></a>
+### Wärme je Lage: Ober- und Unterseite
+
+*Die Wärmerechnung führt Ober- und Unterseite (und die Innenlagen) getrennt – verbunden durch FR4 und Via-Hülsen. So zeigt sich, was Thermal-Vias bringen.*
+
+Bei Platinen ab zwei Lagen rechnet BoardLab für die Oberseite, die Unterseite und – ab vier Lagen – die Innenlagen gemeinsam je eine eigene Temperatur. Zwischen ihnen leitet das FR4 quer zur Platine mit 0,3 W/(m·K) (**geschätzt**, typischer Wert für FR4 in Dickenrichtung) und jede Via-Hülse mit Kupfer; Durchsteck-Pads mit Lot und Draht leiten geschätzt viermal so gut. Die Wärme eines Bauteils kommt auf seiner Bestückungsseite an, Luft und Abstrahlung kühlen beide Seiten.
+
+- **Lage wählen:** In der Zeitleiste des Wärmebilds wählt das Feld neben „Endzustand" **heißeste Lage** (je Stelle der höchste Wert), **Oberseite**, **Innenlagen** oder **Unterseite**.
+- **Thermal-Vias unter …** im Ergebnis zeigt am heißesten Bauteil die Temperatur seiner Seite gegen die Gegenseite und wie viele Vias unter ihm sitzen. Ist der Unterschied groß und sind es wenige Vias, kommt die Wärme kaum zur Rückseite.
+- In der Bauteiltabelle zeigt die Maus über **Platine** dieselben Werte für jedes Bauteil.
+- **Wärmemodell** unter **Umgebung und Kühlung**: „2D (Dicke gleich warm)" ist das Modell bis 0.7.1 – zum Vergleich.
+
+> ⚠️ **Achtung:** Grenzen: Die Innenlagen sind ein gemeinsames Feld; Vias zählen als durchgehende Hülsen ohne Füllung; Lötstopplack, Bestückungsdruck und Bauteilkörper leiten nicht quer; die Luft ist auf beiden Seiten gleich warm. Ohne Thermal-Vias wird es im Lagenmodell deutlich wärmer als im 2D-Modell – das ist der Zweck: das 2D-Modell nahm an, die Rückseite sei so warm wie die Vorderseite.
+
+Siehe auch: [Wärme: wie warm wird die Platine?](#t-thermal) · [Strom je Via](#t-current-vias) · [Hülse: Kupferdicke in Vias](#t-via-plating)
 
 <a id="t-emc"></a>
 ### EMV-Analyse

@@ -9,6 +9,7 @@ pub mod grid;
 pub mod sim;
 pub mod simd;
 pub mod thermal;
+pub mod thermal_ml;
 
 use std::cell::RefCell;
 
