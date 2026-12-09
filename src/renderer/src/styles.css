@@ -3,7 +3,7 @@
    Alle Farben, Abstände, Radien, Schatten und Schriftgrößen stehen hier als Variablen.
    Aufbau: Oberflächen (bg < panel < panel2 < panel3), Text (text > dim > faint), Linien, Akzent, Status.
    Dunkel ist die Vorgabe; hell überschreibt nur die Farben (:root[data-theme="light"]).
-   Die Platinenansichten (2D, 3D, Zeichnungen) bleiben in beiden Designs dunkel: --vp-*.
+   Die Platinenansichten (2D, Schaltplan, 3D, Zeichnungen) folgen dem Design: --vp-* (Flächen) und palette.ts (Canvas-Farben).
    ========================================================================== */
 :root {
   color-scheme: dark;
@@ -21,9 +21,10 @@
   --error-bg: #ff6b6b14; --error-line: #ff6b6b66; --info-bg: #6aa9ff14; --info-line: #6aa9ff55;
   --toast-bg: #3a1a1f; --toast-line: #7a2a32; --toast-ink: #ffd9d9;
   --serial: #b9f6ca;
-  /* Platinenansichten und Zeichnungen: immer dunkel */
+  /* Platinenansichten und Zeichnungen */
   --vp-bg: #0c0e12; --vp-bar: #151820d9; --vp-scrim: #0b0d12f2; --vp-line: #2a2f3a;
   --vp-stage: radial-gradient(ellipse at 50% 38%, #2a2e38 0%, #17191f 55%, #0c0d11 100%);
+  --vp-on: #fff; --vp-pop: #0c0f14f0;
   --scrim: #0007; --shadow-c: #000a;
   /* Abstände (4-px-Raster) */
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;
@@ -54,22 +55,11 @@
   --error-bg: #c42b2b12; --error-line: #c42b2b66; --info-bg: #1f5fc412; --info-line: #1f5fc466;
   --toast-bg: #fdecec; --toast-line: #e3a3a3; --toast-ink: #7a1b1b;
   --serial: #146c37;
+  --vp-bg: #e9edf3; --vp-bar: #ffffffe6; --vp-scrim: #e9edf3f2; --vp-line: #cdd4df;
+  --vp-stage: radial-gradient(ellipse at 50% 38%, #fbfcfe 0%, #e7ecf3 55%, #d2d9e4 100%);
+  --vp-on: #171b24; --vp-pop: #fffffff2;
   --scrim: #0f172a66; --shadow-c: #0f172a40;
   --sh-1: 0 1px 2px #0f172a1f; --sh-2: 0 8px 24px #0f172a29; --sh-3: 0 20px 60px #0f172a40;
-}
-/* Platinenansichten, Zeichnungen und deren Werkzeugleisten: in beiden Designs dunkel */
-.stage:not(.blank), .layoutstage, .pdfview, .libdraw, svg.assembly {
-  color-scheme: dark;
-  --text: #eceef3; --dim: #98a0af; --faint: #7d8596;
-  --panel: #161920; --panel2: #1d212a; --panel3: #262b36; --field: #0f1217; --well: #0b0d11;
-  --line: #2a2f3a; --line-soft: #1e232c; --line-strong: #3d4454; --scroll: #2e3441;
-  --hover: #ffffff0d; --hover2: #ffffff14; --hover-s: #ffffff07; --btn-hover: #272c38;
-  --accent: #f58b4c; --accent-hi: #ffa672; --accent-ink: #1f0e03; --accent-soft: #f58b4c1f; --focus: #ffa672;
-  --ok: #4ad38a; --warn: #f5c451; --error: #ff6b6b; --info: #6aa9ff;
-  --ok-bg: #4ad38a14; --ok-line: #4ad38a55; --warn-bg: #f5c45114; --warn-line: #f5c45155;
-  --error-bg: #ff6b6b14; --error-line: #ff6b6b66; --info-bg: #6aa9ff14; --info-line: #6aa9ff55;
-  --shadow-c: #000a; --sh-1: 0 1px 2px #0005; --sh-2: 0 8px 24px #0006; --sh-3: 0 20px 60px #000a;
-  color: var(--text);
 }
 * { box-sizing: border-box; }
 /* Scrollbalken app-weit: schmal, abgerundet, ohne Pfeile und ohne Spur – erst beim Überfahren kräftiger */
@@ -581,7 +571,7 @@ kbd { display: inline-block; min-width: 18px; text-align: center; padding: 1px 6
 .layerbar .lbtitle { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding: 3px 6px 4px; }
 .layerbar .lrow { display: flex; align-items: center; gap: 7px; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
 .layerbar .lrow:hover { background: var(--hover); }
-.layerbar .lrow.on { background: color-mix(in srgb, var(--accent) 15%, transparent); box-shadow: inset 2px 0 0 var(--accent); color: #fff; font-weight: 600; }
+.layerbar .lrow.on { background: color-mix(in srgb, var(--accent) 15%, transparent); box-shadow: inset 2px 0 0 var(--accent); color: var(--vp-on); font-weight: 600; }
 .layerbar .lrow i { width: 11px; height: 11px; border-radius: 3px; flex: none; }
 .layerbar .lrow input { margin: 0; }
 /* Skizze */
@@ -591,7 +581,7 @@ kbd { display: inline-block; min-width: 18px; text-align: center; padding: 1px 6
 .skcons { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; margin: 6px 0; }
 .skcons button { padding: 5px 4px; font-size: 11.5px; display: flex; gap: 5px; align-items: center; }
 .skcons button b { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 3px; background: var(--panel3); color: var(--dim); font-size: 11px; flex: none; }
-.skedit { position: absolute; width: 130px; z-index: 5; padding: 4px 7px; font-size: 13px; background: var(--vp-bg); border: 1px solid var(--accent); border-radius: 6px; color: #fff; box-shadow: 0 4px 18px var(--shadow-c); }
+.skedit { position: absolute; width: 130px; z-index: 5; padding: 4px 7px; font-size: 13px; background: var(--vp-bg); border: 1px solid var(--accent); border-radius: 6px; color: var(--vp-on); box-shadow: 0 4px 18px var(--shadow-c); }
 .skedit.text { width: 140px; }
 .hint.ok { color: var(--ok); }
 .patgrid { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 5px 6px; align-items: center; margin: 4px 0 8px; }
@@ -1021,7 +1011,7 @@ aside > h3:first-child { border-top: none; padding-top: 4px; margin-top: 12px; }
 .aentwurf b { font-size: 12.5px; font-weight: 600; color: var(--accent-hi); }
 .aentwurf span { font-size: 11px; color: var(--dim); }
 /* Ecken runden: Frage und Maßfeld direkt an der Ecke */
-.cornerask { position: absolute; z-index: 6; display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: #0c0f14f0; border: 1px solid var(--accent); border-radius: 7px; box-shadow: 0 4px 18px var(--shadow-c); font-size: 12.5px; color: #fff; white-space: nowrap; }
+.cornerask { position: absolute; z-index: 6; display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: var(--vp-pop); border: 1px solid var(--accent); border-radius: 7px; box-shadow: 0 4px 18px var(--shadow-c); font-size: 12.5px; color: #fff; white-space: nowrap; }
 .cornerask input { width: 58px; padding: 3px 6px; font-size: 13px; }
 .cornerask small { color: var(--muted, #9aa4b2); }
 .cornerask button { padding: 3px 9px; }

@@ -10,6 +10,7 @@ import {
 import { arcMiddle, boardCornerAt, contourCorners, cornerByTip, cornerRef, cornersMaxR, radiusFromDrag, roundCornersAt, type CornerRef } from '@core/edit/fillet'
 import { SILK_MIN } from '@core/edit/finish'
 import { toScreen, type View } from './viewXform'
+import { P } from './palette'
 import { fmt } from './util'
 import { grabFocus } from './sketchMode'
 
@@ -114,7 +115,7 @@ export function useLabels(c: Common & { vis(layer: string): boolean; onSelect():
     ctx.save()
     // Vorschau der Striche beim Ziehen
     if (d?.moved) {
-      ctx.strokeStyle = '#ffffff'; ctx.globalAlpha = 0.9; ctx.lineCap = 'round'
+      ctx.strokeStyle = P.hi; ctx.globalAlpha = 0.9; ctx.lineCap = 'round'
       for (const l of valid) {
         const t = labelText(pv, l)
         if (t) { const s = textStrokes(t); ctx.lineWidth = Math.max(s.width, p); for (const ln of s.lines) { ctx.beginPath(); ln.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke() } }
@@ -124,14 +125,14 @@ export function useLabels(c: Common & { vis(layer: string): boolean; onSelect():
     ctx.globalAlpha = 1; ctx.lineWidth = 1.2 * p
     for (const l of valid) {
       const x = labelBox(pv, l); if (!x) continue
-      ctx.strokeStyle = labelLocked(board, l) ? '#ff9f43' : '#7fd1ff'; ctx.setLineDash([4 * p, 3 * p])
+      ctx.strokeStyle = labelLocked(board, l) ? P.lock : P.glow; ctx.setLineDash([4 * p, 3 * p])
       ctx.strokeRect(x.minX - 2 * p, x.minY - 2 * p, x.maxX - x.minX + 4 * p, x.maxY - x.minY + 4 * p)
     }
     ctx.setLineDash([])
     // Griff zum Größe ändern (unten rechts), Anker in der Mitte
     const u = unionBox(pv, valid)
     if (u && !locked) {
-      ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#0c0f14'; ctx.lineWidth = p
+      ctx.fillStyle = P.hi; ctx.strokeStyle = P.bg; ctx.lineWidth = p
       ctx.fillRect(u.maxX - 4 * p, u.maxY - 4 * p, 8 * p, 8 * p); ctx.strokeRect(u.maxX - 4 * p, u.maxY - 4 * p, 8 * p, 8 * p)
     }
     ctx.restore()
@@ -273,24 +274,24 @@ export function useCornerRound(c: Common & { radius: number; setRadius(r: number
     const h = hover && !drag.current ? hitAt(hover) : null
     const pv = previewBoard()
     if (pv) {
-      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2 * p; ctx.setLineDash([5 * p, 3 * p])
+      ctx.strokeStyle = P.hi; ctx.lineWidth = 2 * p; ctx.setLineDash([5 * p, 3 * p])
       for (const loop of new Set(sel!.map(s => s.loop))) { const o = pv.outline[loop]; if (!o) continue; ctx.beginPath(); o.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.closePath(); ctx.stroke() }
       ctx.setLineDash([])
       // Griffe an den Bogenmitten der gewählten Ecken
       for (const s of sel!) {
         const o = board.outline[s.loop], k = cornerByTip(board, s); if (!o || !k) continue
         const m = arcMiddle(o, k, r)
-        ctx.fillStyle = '#7fd1ff'; ctx.strokeStyle = '#0c0f14'; ctx.lineWidth = p
+        ctx.fillStyle = P.glow; ctx.strokeStyle = P.bg; ctx.lineWidth = p
         ctx.beginPath(); ctx.moveTo(m.x, m.y - 5 * p); ctx.lineTo(m.x + 5 * p, m.y); ctx.lineTo(m.x, m.y + 5 * p); ctx.lineTo(m.x - 5 * p, m.y); ctx.closePath(); ctx.fill(); ctx.stroke()
       }
     }
     if (active) for (const [loop, o] of board.outline.entries()) for (const k of contourCorners(o)) {
       const on = sel && has(sel, { loop, tip: k.tip })
       if (on) continue
-      ctx.fillStyle = '#d9c36a'; ctx.globalAlpha = 0.8; ctx.beginPath(); ctx.arc(k.tip.x, k.tip.y, 3 * p, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1
+      ctx.fillStyle = P.edge; ctx.globalAlpha = 0.8; ctx.beginPath(); ctx.arc(k.tip.x, k.tip.y, 3 * p, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1
     }
     const hl = h ?? ask
-    if (hl) { ctx.strokeStyle = sel && has(sel, hl) ? '#ff6b6b' : '#ffffff'; ctx.lineWidth = 2 * p; ctx.beginPath(); ctx.arc(hl.tip.x, hl.tip.y, 6 * p, 0, Math.PI * 2); ctx.stroke() }
+    if (hl) { ctx.strokeStyle = sel && has(sel, hl) ? P.danger : P.hi; ctx.lineWidth = 2 * p; ctx.beginPath(); ctx.arc(hl.tip.x, hl.tip.y, 6 * p, 0, Math.PI * 2); ctx.stroke() }
     ctx.restore()
   }
   const hover = (p: Vec2) => hitAt(p) ? (sel ? 'nwse-resize' : 'pointer') : ''

@@ -4,6 +4,7 @@ import { LAYER_CHOICES, addPlanes, suggestPlanes } from '@core/edit/layers'
 import { cuLabel, layerRoles } from '../../layerDialog'
 import type { useNetView } from '../../netPanel'
 import { layerColor, type Tool } from '../geo'
+import { P } from '../../palette'
 
 export function ViewBar({ tool, pickTool, setSkLayer, work, startText, mark, active, placing, openLibrary, canUndo, undo, canRedo, redo, fit, nv, turnView, viewTurn, flipView }: {
   tool: Tool; pickTool(t: Tool): void; setSkLayer(l: string): void; work: string; startText(l: string): void; mark: { logo: string }; active: string; placing: unknown; openLibrary(): void
@@ -42,9 +43,9 @@ export function LayerBar({ board, work, hidden, pickLayer, toggleVis, hasNetColo
   const planeHint = board.outline[0]?.length ? suggestPlanes(board) : []
   const layerRows: { l: string; name: string; role?: string; col: string; title: string }[] = [
     ...board.copperLayers.map((l, i) => ({ l, name: cuLabel(l), role: roles[i], col: layerColor(board, l), title: `Leiterbahnen, Vias und Flächen auf dieser Lage (${roles[i]})` })),
-    { l: 'F.SilkS', name: 'Druck oben', col: '#e8e8e8', title: 'Bestückungsdruck oben: Klick wählt das Textwerkzeug – auf die Platine klicken und tippen' },
-    { l: 'B.SilkS', name: 'Druck unten', col: '#8a6fb0', title: 'Bestückungsdruck unten (wird gespiegelt, damit er von unten lesbar ist)' },
-    { l: 'Edge.Cuts', name: 'Umriss', col: '#d9c36a', title: 'Platinenumriss: Klick öffnet die Skizze mit Abhängigkeiten und Bemaßung' }
+    { l: 'F.SilkS', name: 'Druck oben', col: P.silkT, title: 'Bestückungsdruck oben: Klick wählt das Textwerkzeug – auf die Platine klicken und tippen' },
+    { l: 'B.SilkS', name: 'Druck unten', col: P.silkBLg, title: 'Bestückungsdruck unten (wird gespiegelt, damit er von unten lesbar ist)' },
+    { l: 'Edge.Cuts', name: 'Umriss', col: P.edge, title: 'Platinenumriss: Klick öffnet die Skizze mit Abhängigkeiten und Bemaßung' }
   ]
   return (
     <div className="layerbar" data-help="layout-layers">

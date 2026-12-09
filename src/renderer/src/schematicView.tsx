@@ -20,13 +20,13 @@ import { fmt } from './util'
 import { removeWaiver, splitWaived } from '@core/review/waivers'
 import { ercWaivable } from '@core/review/waiverReport'
 import { WaiveButton } from './waiverUi'
+import { P } from './palette'
 import { boardOnlyRefs } from '@core/edit/edit'
 
 type Tool = 'select' | 'wire' | 'label' | 'power' | 'nc'
 /** Bauteil aus der Bibliothek, das am Mauszeiger hängt. */
 export interface PlacingSymbol { id: string; def: LibSymbol; footprint: string }
 
-const BG = '#0c0f14', BODY = '#e0a45a', PIN = '#7fd08f', WIRE = '#58c98a', LABEL = '#6fd3ff', HOT = '#ffffff'
 const EMPTY = emptySchematic()
 /** KiCad schreibt invertierte Signale als ~{RST}; hier kurz als /RST. */
 const pinLabel = (n: string) => n.replace(/~\{([^}]*)\}/g, '/$1')
@@ -177,6 +177,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
   const focus = (p: Vec2) => { view.current = { ...view.current, x: p.x, y: p.y, s: Math.max(view.current.s, 12) }; requestDraw() }
 
   const draw = () => {
+    const S = P.sch, BG = P.bg, BODY = S.body, PIN = S.pin, WIRE = S.wire, LABEL = S.label, HOT = P.hi
     const c = canvas.current; if (!c) return
     const ctx = c.getContext('2d')!, dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight
     if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr) }
@@ -197,7 +198,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
     const g = SCH_GRID * 2
     if (g * v.s >= 10) {
       const x0 = Math.ceil((v.x - W / 2 * px) / g), x1 = Math.floor((v.x + W / 2 * px) / g), y0 = Math.ceil((v.y - H / 2 * px) / g), y1 = Math.floor((v.y + H / 2 * px) / g)
-      ctx.fillStyle = '#ffffff1c'
+      ctx.fillStyle = S.fieldFill
       for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) ctx.fillRect(x * g - px, y * g - px, 2 * px, 2 * px)
     }
     ctx.lineCap = 'round'; ctx.lineJoin = 'round'
@@ -223,8 +224,8 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
         ctx.strokeStyle = power ? col : PIN; ctx.lineWidth = Math.max(0.18, px); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(e.x, e.y); ctx.stroke()
         if (power || !labels) continue
         const dx = Math.sign(Math.round((e.x - a.x) * 100)), dy = Math.sign(Math.round((e.y - a.y) * 100)), vert = dx === 0 && dy !== 0
-        if (p.name && p.name !== '~' && !def.hideNames) text(pinLabel(p.name), { x: e.x + dx * 0.5, y: e.y + dy * 0.5 }, 1.05, '#cfd6e4', vert ? (dy < 0 ? 'left' : 'right') : dx >= 0 ? 'left' : 'right', 'middle', vert)
-        if (!def.hideNumbers) text(p.num, { x: (a.x + e.x) / 2 - (vert ? 0.25 : 0), y: (a.y + e.y) / 2 - (vert ? 0 : 0.25) }, 0.9, '#8b93a5', 'center', 'bottom', vert)
+        if (p.name && p.name !== '~' && !def.hideNames) text(pinLabel(p.name), { x: e.x + dx * 0.5, y: e.y + dy * 0.5 }, 1.05, S.pinName, vert ? (dy < 0 ? 'left' : 'right') : dx >= 0 ? 'left' : 'right', 'middle', vert)
+        if (!def.hideNumbers) text(p.num, { x: (a.x + e.x) / 2 - (vert ? 0.25 : 0), y: (a.y + e.y) / 2 - (vert ? 0 : 0.25) }, 0.9, S.pinNum, 'center', 'bottom', vert)
         world(); ctx.globalAlpha = alpha
       }
       if (power) { const below = def.name === 'GND'; text(y.value, T({ x: 0, y: below ? -3.4 : 2.9 }), 1.2, col, 'center') }
@@ -234,7 +235,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
     // Drähte
     sch.wires.forEach((w, i) => {
       const hot = hotNet >= 0 && nl.wireNet[i] === hotNet
-      ctx.strokeStyle = hot ? HOT : nl.wireNet[i] < 0 ? '#c9a15a' : WIRE; ctx.lineWidth = Math.max(0.22, (hot ? 2.2 : 1.4) * px)
+      ctx.strokeStyle = hot ? HOT : nl.wireNet[i] < 0 ? S.wireOpen : WIRE; ctx.lineWidth = Math.max(0.22, (hot ? 2.2 : 1.4) * px)
       ctx.beginPath(); ctx.moveTo(w.a.x, w.a.y); ctx.lineTo(w.b.x, w.b.y); ctx.stroke()
     })
     ctx.fillStyle = WIRE
@@ -247,20 +248,20 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
       const chosen = picks.some(p => p.k === 'sym' && p.i === i)
       const hot = hotNet >= 0 && nl.nets[hotNet]?.pins.some(p => p.sym === i)
       const pale = !!y.dnp // nicht bestücken: blass, mit Zusatz unter dem Wert
-      drawSymbol(dragged && chosen ? dragged.symbols[i] : y, def, isPowerDef(def) ? (hot ? HOT : '#c7b0ff') : BODY, (dragged && chosen ? 0.6 : 1) * (pale ? 0.45 : 1))
+      drawSymbol(dragged && chosen ? dragged.symbols[i] : y, def, isPowerDef(def) ? (hot ? HOT : S.power) : BODY, (dragged && chosen ? 0.6 : 1) * (pale ? 0.45 : 1))
       if (isPowerDef(def)) return
       const yy = dragged && chosen ? dragged.symbols[i] : y, [x0, y0, x1, y1] = symbolBox(sch, yy)
       const name = y.ref + (def.units > 1 ? unitName(y.unit) : '')
       // Stehende Zweipole (Anschlüsse oben und unten): Beschriftung daneben, sonst darüber und darunter
       if (pale) ctx.globalAlpha = 0.45
       if (def.pins.length <= 2 && y1 - y0 > x1 - x0) {
-        text(name, { x: x1 + 0.2, y: (y0 + y1) / 2 - 0.9 }, 1.3, '#f4f6f8', 'left', 'middle')
-        text(y.value, { x: x1 + 0.2, y: (y0 + y1) / 2 + 0.9 }, 1.15, '#aab2c2', 'left', 'middle')
-        if (pale) { ctx.globalAlpha = 0.85; text('nicht bestückt', { x: x1 + 0.2, y: (y0 + y1) / 2 + 2.5 }, 1, '#aab2c2', 'left', 'middle') }
+        text(name, { x: x1 + 0.2, y: (y0 + y1) / 2 - 0.9 }, 1.3, S.ref, 'left', 'middle')
+        text(y.value, { x: x1 + 0.2, y: (y0 + y1) / 2 + 0.9 }, 1.15, S.value, 'left', 'middle')
+        if (pale) { ctx.globalAlpha = 0.85; text('nicht bestückt', { x: x1 + 0.2, y: (y0 + y1) / 2 + 2.5 }, 1, S.value, 'left', 'middle') }
       } else {
-        text(name, { x: x0 + 0.3, y: y0 - 0.2 }, 1.3, '#f4f6f8', 'left', 'bottom')
-        text(y.value, { x: x0 + 0.3, y: y1 + 0.2 }, 1.15, '#aab2c2', 'left', 'top')
-        if (pale) { ctx.globalAlpha = 0.85; text('nicht bestückt', { x: x0 + 0.3, y: y1 + 1.7 }, 1, '#aab2c2', 'left', 'top') }
+        text(name, { x: x0 + 0.3, y: y0 - 0.2 }, 1.3, S.ref, 'left', 'bottom')
+        text(y.value, { x: x0 + 0.3, y: y1 + 0.2 }, 1.15, S.value, 'left', 'top')
+        if (pale) { ctx.globalAlpha = 0.85; text('nicht bestückt', { x: x0 + 0.3, y: y1 + 1.7 }, 1, S.value, 'left', 'top') }
       }
       ctx.globalAlpha = 1
       world()
@@ -277,11 +278,11 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
     })
     // „Nicht angeschlossen"
     sch.nc.forEach((p, i) => {
-      ctx.strokeStyle = picks.some(q => q.k === 'nc' && q.i === i) ? HOT : '#8fa0b8'; ctx.lineWidth = Math.max(0.16, 1.2 * px)
+      ctx.strokeStyle = picks.some(q => q.k === 'nc' && q.i === i) ? HOT : S.nc; ctx.lineWidth = Math.max(0.16, 1.2 * px)
       ctx.beginPath(); ctx.moveTo(p.x - 0.6, p.y - 0.6); ctx.lineTo(p.x + 0.6, p.y + 0.6); ctx.moveTo(p.x + 0.6, p.y - 0.6); ctx.lineTo(p.x - 0.6, p.y + 0.6); ctx.stroke()
     })
     // Hinweise der Prüfung
-    for (const k of nl.issues) if (k.at && k.level === 'error') { ctx.strokeStyle = '#ff5d5d'; ctx.lineWidth = 1.5 * px; ctx.beginPath(); ctx.arc(k.at.x, k.at.y, Math.max(1.2, 8 * px), 0, Math.PI * 2); ctx.stroke() }
+    for (const k of nl.issues) if (k.at && k.level === 'error') { ctx.strokeStyle = S.issue; ctx.lineWidth = 1.5 * px; ctx.beginPath(); ctx.arc(k.at.x, k.at.y, Math.max(1.2, 8 * px), 0, Math.PI * 2); ctx.stroke() }
     // Fähnchen: Hinweise der Live-Prüfung direkt am Bauteil (gelb = Hinweis, rot = Fehler); nah dran mit Text
     {
       const seen = new Map<string, number>()
@@ -290,10 +291,10 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
         const key = Math.round(k.at.x) + ':' + Math.round(k.at.y), n = seen.get(key) ?? 0; seen.set(key, n + 1)
         const q = scr(k.at), r = 7, x = q.x + 10, y = q.y - 12 - n * 18
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-        const col = k.level === 'error' ? '#ff5d5d' : '#ffc24a'
+        const col = k.level === 'error' ? S.issue : S.issueWarn
         ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(x - r * 0.7, y + r * 0.7); ctx.stroke()
         ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(x, y - r); ctx.lineTo(x + r, y + r * 0.8); ctx.lineTo(x - r, y + r * 0.8); ctx.closePath(); ctx.fill()
-        ctx.fillStyle = '#111'; ctx.font = 'bold 10px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('!', x, y + 2)
+        ctx.fillStyle = S.badgeInk; ctx.font = 'bold 10px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('!', x, y + 2)
         if (v.s >= 9) {
           const t = k.text.length > 60 ? k.text.slice(0, 58) + '…' : k.text
           ctx.font = '11px system-ui, sans-serif'; ctx.textAlign = 'left'
@@ -320,10 +321,10 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
     } else if (h && (tool === 'wire' || wire)) {
       const t = target(h)
       if (wire) { const path = wirePath(wire, t); ctx.strokeStyle = WIRE; ctx.globalAlpha = 0.8; ctx.lineWidth = Math.max(0.22, 1.4 * px); ctx.beginPath(); path.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke(); ctx.globalAlpha = 1 }
-      ctx.strokeStyle = t.hit ? HOT : '#ffffff70'; ctx.lineWidth = 1.5 * px; ctx.beginPath(); ctx.arc(t.at.x, t.at.y, 6 * px, 0, Math.PI * 2); ctx.stroke()
+      ctx.strokeStyle = t.hit ? HOT : S.target; ctx.lineWidth = 1.5 * px; ctx.beginPath(); ctx.arc(t.at.x, t.at.y, 6 * px, 0, Math.PI * 2); ctx.stroke()
     } else if (h && (tool === 'label' || tool === 'nc')) {
       const t = target(h)
-      ctx.strokeStyle = t.hit ? HOT : '#ffffff70'; ctx.lineWidth = 1.5 * px; ctx.beginPath(); ctx.arc(t.at.x, t.at.y, 6 * px, 0, Math.PI * 2); ctx.stroke()
+      ctx.strokeStyle = t.hit ? HOT : S.target; ctx.lineWidth = 1.5 * px; ctx.beginPath(); ctx.arc(t.at.x, t.at.y, 6 * px, 0, Math.PI * 2); ctx.stroke()
       if (tool === 'label' && labelText.trim()) { text(labelText.trim(), { x: t.at.x + 0.4, y: t.at.y - 0.4 }, 1.3, HOT, 'left', 'bottom'); world() }
     } else if (h && tool === 'select' && !ptr.current) {
       // freies Pin-Ende unter der Maus: Ring zeigt „hier lässt sich ein Draht ziehen"
@@ -333,7 +334,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
     // Auswahlrahmen
     const pb = ptr.current
     if (pb?.mode === 'box' && pb.a && h && pb.moved) {
-      ctx.strokeStyle = '#6fd3ff'; ctx.fillStyle = '#6fd3ff18'; ctx.lineWidth = px; ctx.setLineDash([5 * px, 4 * px])
+      ctx.strokeStyle = S.sel; ctx.fillStyle = S.selFill; ctx.lineWidth = px; ctx.setLineDash([5 * px, 4 * px])
       ctx.fillRect(pb.a.x, pb.a.y, h.x - pb.a.x, h.y - pb.a.y); ctx.strokeRect(pb.a.x, pb.a.y, h.x - pb.a.x, h.y - pb.a.y); ctx.setLineDash([])
     }
   }

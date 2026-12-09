@@ -9,8 +9,8 @@ import { FID, FID_LIB_ID } from '@core/edit/fiducials'
 import { loadFootprint } from './partSource'
 import { useFiducialProposal } from './fiducialProposal'
 import { fmt } from './util'
+import { P } from './palette'
 
-const FID_COL = '#c792ea'
 const SIZE_LABEL: Record<number, string> = { 1: '1,0 mm – Messspitze', 1.5: '1,5 mm', 2: '2,0 mm – Prüfadapter' }
 
 export interface TestpointTool {
@@ -86,15 +86,15 @@ export function useTestpoints(o: {
       const s = pend.plan.spots[pend.pick]
       if (s) {
         ctx.globalAlpha = 1
-        if (s.stub) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(s.w ?? 0.2, 2 * px); ctx.setLineDash([4 * px, 3 * px]); ctx.beginPath(); ctx.moveTo(s.stub[0].x, s.stub[0].y); ctx.lineTo(s.stub[1].x, s.stub[1].y); ctx.stroke(); ctx.setLineDash([]) }
+        if (s.stub) { ctx.strokeStyle = P.hi; ctx.lineWidth = Math.max(s.w ?? 0.2, 2 * px); ctx.setLineDash([4 * px, 3 * px]); ctx.beginPath(); ctx.moveTo(s.stub[0].x, s.stub[0].y); ctx.lineTo(s.stub[1].x, s.stub[1].y); ctx.stroke(); ctx.setLineDash([]) }
         ctx.fillStyle = o.layerColor(s.layer); ctx.globalAlpha = 0.6; ctx.beginPath(); ctx.arc(s.at.x, s.at.y, r, 0, Math.PI * 2); ctx.fill()
-        ctx.globalAlpha = 1; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2 * px; ctx.beginPath(); ctx.arc(s.at.x, s.at.y, r + 3 * px, 0, Math.PI * 2); ctx.stroke()
+        ctx.globalAlpha = 1; ctx.strokeStyle = P.hi; ctx.lineWidth = 2 * px; ctx.beginPath(); ctx.arc(s.at.x, s.at.y, r + 3 * px, 0, Math.PI * 2); ctx.stroke()
       }
     }
     if (fid.plan) {
-      ctx.strokeStyle = FID_COL; ctx.globalAlpha = 1; ctx.lineWidth = 2 * px; ctx.setLineDash([4 * px, 3 * px])
+      ctx.strokeStyle = P.fid; ctx.globalAlpha = 1; ctx.lineWidth = 2 * px; ctx.setLineDash([4 * px, 3 * px])
       for (const it of fid.plan.items) { ctx.beginPath(); ctx.arc(it.at.x, it.at.y, FID.pad / 2 + FID.mask, 0, Math.PI * 2); ctx.stroke() }
-      ctx.setLineDash([]); ctx.fillStyle = FID_COL; ctx.globalAlpha = 0.7
+      ctx.setLineDash([]); ctx.fillStyle = P.fid; ctx.globalAlpha = 0.7
       for (const it of fid.plan.items) { ctx.beginPath(); ctx.arc(it.at.x, it.at.y, FID.pad / 2, 0, Math.PI * 2); ctx.fill() }
     }
     ctx.globalAlpha = 1
@@ -103,11 +103,11 @@ export function useTestpoints(o: {
     const tag = (p: Vec2, text: string, col: string) => {
       const q = screen(p); ctx.font = '11px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'
       const tw = ctx.measureText(text).width
-      ctx.fillStyle = '#000000b0'; ctx.fillRect(q.x + 10, q.y - 8, tw + 8, 16); ctx.fillStyle = col; ctx.fillText(text, q.x + 14, q.y)
+      ctx.fillStyle = P.tag; ctx.fillRect(q.x + 10, q.y - 8, tw + 8, 16); ctx.fillStyle = col; ctx.fillText(text, q.x + 14, q.y)
     }
     const s = pend?.plan.spots[pend.pick]
-    if (pend && s) tag(s.at, `${pend.plan.ref} neu · ${pend.pick + 1}/${pend.plan.spots.length}`, '#ffffff')
-    if (fid.plan) for (const it of fid.plan.items) tag(it.at, `neu · ${it.corner}`, FID_COL)
+    if (pend && s) tag(s.at, `${pend.plan.ref} neu · ${pend.pick + 1}/${pend.plan.spots.length}`, P.hi)
+    if (fid.plan) for (const it of fid.plan.items) tag(it.at, `neu · ${it.corner}`, P.fid)
   }
   const click = (p: Vec2, tol: number) => {
     if (!pend) return false

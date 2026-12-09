@@ -246,11 +246,13 @@ const SHOTS = {
     return { 1: q('.calcpanel .calctabs'), 2: box(inputs), 3: q('.calcpanel .calcres'), 4: q('.calcpanel .applyrule') }`,
   'bom-prices': `
     await loadDemo(); await tab('Stückliste & Export'); await sleep(900);
-    // die Demo hat keine LCSC-Nummern: wie ein Nutzer die Basic-Vorschläge übernehmen, dann rechnet die Stückliste
-    await click('Im Basic-Sortiment suchen', 'main > aside', 4000);
-    const all7 = all('main > aside button').find(b => /^Alle \\d+ übernehmen/.test(b.textContent.trim())); if (all7) { all7.click(); await sleep(1500) }
+    // die Demo hat keine LCSC-Nummern: wie ein Nutzer im JLC-Optimierer (unter der Stückliste) alle fehlenden Nummern eintragen, dann rechnet die Stückliste
+    let fill; for (let i = 0; i < 40 && !fill; i++) { fill = all('main > aside button').find(b => /^Alle \\d+ fehlenden Nummern eintragen/.test(b.textContent.trim())); if (!fill) await sleep(250) }
+    if (!fill) throw new Error('Knopf „Alle … fehlenden Nummern eintragen“ fehlt (JLC-Sortiment der Bibliothek nicht geladen?)');
+    fill.click(); await sleep(2500);
     const sum = document.querySelector('.bomsum'); const sel = sum.querySelector('select'); setVal(sel, '50'); await sleep(900);
-    sum.scrollIntoView({ block: 'start' }); await sleep(600);
+    // nach dem Eintragen rechnet die Seitenleiste noch nach und springt dabei nach oben: erst warten, dann scrollen
+    await sleep(3000); sum.scrollIntoView({ block: 'start' }); await sleep(1200); sum.scrollIntoView({ block: 'start' }); await sleep(600);
     const heads = all('table.tbl.bom thead th.pr'), body = all('table.tbl.bom tbody tr').slice(0, 7).flatMap(r => [...r.querySelectorAll('td.pr')]);
     return { 1: box(all('.bomsum > div')), 2: box([sel.closest('label')]), 3: box([...heads, ...body]), 4: q('table.tbl.bom tfoot') }`,
   'sch-fields': `

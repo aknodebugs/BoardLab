@@ -40,7 +40,7 @@ Rechts neben dem Namen zeigt ein **Punkt** den Stand der Prüfungen: **grün** i
 
 #### Seitenleiste, Hell und Dunkel
 
-Das Symbol mit dem geteilten Rechteck oben rechts (oder **Strg+B**) blendet die rechte Seitenleiste aus, wenn die Platine mehr Platz braucht. Daneben wechselt das Sonnen-/Mondsymbol das Design: **System** (folgt dem Betriebssystem), **Hell** oder **Dunkel**. Die Platinenansichten bleiben in beiden Designs dunkel, damit Farben und Kontraste gleich bleiben. Die Wahl steht auch in der Befehlspalette unter „Design“.
+Das Symbol mit dem geteilten Rechteck oben rechts (oder **Strg+B**) blendet die rechte Seitenleiste aus, wenn die Platine mehr Platz braucht. Daneben wechselt das Sonnen-/Mondsymbol das Design: **System** (folgt dem Betriebssystem), **Hell** oder **Dunkel**. Die Platinenansichten (Layout, Schaltplan, 3D, Zeichnungen und Datenblattvorschau) folgen dem Design: In Hell sind Hintergrund, Druck, Hervorhebungen und Beschriftung abgedunkelt, damit sie auf hellem Grund gut lesbar sind; Kupfer, Lötstopplack und 3D-Bauteile behalten ihre Farben. Das Umschalten gilt sofort, auch bei „System“. Die Wahl steht auch in der Befehlspalette unter „Design“.
 
 - **Entwurf** – **Schaltplan** (Bauteile setzen, verdrahten, auf die Platine übernehmen), **Layout** (platzieren, Leiterbahnen verlegen, Regelprüfung) und **Ansicht** (die bestückte Platine in 3D).
 - **Prüfen und simulieren** – **Prüfung** (alle Befunde in einer Liste), **Messen** (Oszilloskop, Multimeter, Firmware), **Strom & Wärme** (Ströme, Verluste, Erwärmung) und **EMV**.

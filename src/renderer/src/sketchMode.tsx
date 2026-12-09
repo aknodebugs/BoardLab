@@ -1,6 +1,7 @@
 // Skizzieren wie in Inventor/Fusion im Layout: Linien, Rechtecke, Kreise, Bögen, Abrunden, Abhängigkeiten und
 // Bemaßungen (R/Ø umschaltbar), Projizieren von Umriss und Bohrungen, Fertigstellen als Umriss oder Druck.
 import { useMemo, useRef, useState, type MutableRefObject } from 'react'
+import { P } from './palette'
 import { toScreen as vToScreen, viewLinear, type View } from './viewXform'
 import type { Board, Vec2 } from '@core/model'
 import { addConstraint, addEntity, addPoint, arcAngles, drag, emptySketch, ent, entPoints, isDim, measure, mergePoints, parseValue, pt, radiusOf, remove, setDimension, status, type NewConstraint, type SkConstraint, type SkEntity, type Sketch } from '@core/sketch/sketch'
@@ -476,8 +477,8 @@ export function useSketch(o: Opts) {
     const selE = new Set([...sel.ents, ...objs]), selP = new Set(sel.pts), selC = new Set(sel.cons), pk = new Set(picks.map(h => h.k + h.id))
     const hh = hoverHit.current
     const featOf = new Map<number, SkFeature>(); for (const f of s.features ?? []) for (const id of featEnts(f)) featOf.set(id, f)
-    const FCOL = { hole: '#2dd4bf', pour: '#4ade80', keepout: '#f87171' }
-    const col = (e: SkEntity) => selE.has(e.id) || pk.has('ent' + e.id) ? '#ffd24a' : hh?.k === 'ent' && hh.id === e.id ? '#ffffff' : featOf.has(e.id) ? FCOL[featOf.get(e.id)!.kind] : e.proj ? '#c084fc' : e.cons ? '#f5a524' : st.fixedEnts.has(e.id) ? '#f1f1f1' : '#5fb2ff'
+    const FCOL = { hole: P.sk.hole, pour: P.sk.pour, keepout: P.sk.keepout }
+    const col = (e: SkEntity) => selE.has(e.id) || pk.has('ent' + e.id) ? P.sk.pt : hh?.k === 'ent' && hh.id === e.id ? P.hi : featOf.has(e.id) ? FCOL[featOf.get(e.id)!.kind] : e.proj ? P.sk.proj : e.cons ? P.sk.cons : st.fixedEnts.has(e.id) ? P.sk.fixed : P.sk.free
     for (const e of s.entities) {
       ctx.strokeStyle = col(e); ctx.lineWidth = e.proj ? 1.4 : 1.8; ctx.setLineDash(e.cons ? [6, 4] : [])
       ctx.beginPath()
@@ -495,7 +496,7 @@ export function useSketch(o: Opts) {
       const A = S(at)
       const txt = featLabel(f)
       const w = ctx.measureText(txt).width + 8
-      ctx.fillStyle = '#0c0f14dd'; ctx.fillRect(A.x + 4, A.y - 18, w, 15)
+      ctx.fillStyle = P.sk.tagBg; ctx.fillRect(A.x + 4, A.y - 18, w, 15)
       ctx.fillStyle = FCOL[f.kind]; ctx.fillText(txt, A.x + 8, A.y - 10.5)
     }
     ctx.textAlign = 'center'
@@ -504,7 +505,7 @@ export function useSketch(o: Opts) {
     const ends = new Set(s.entities.flatMap(e => e.t === 'line' ? [e.a, e.b] : e.t === 'arc' ? [e.a, e.b] : []))
     for (const q of s.points) {
       const p = S(q), on = selP.has(q.id) || pk.has('pt' + q.id), hv2 = hh?.k === 'pt' && hh.id === q.id
-      ctx.strokeStyle = ctx.fillStyle = on ? '#ffd24a' : hv2 ? '#ffffff' : q.proj ? '#c084fc' : st.fixedPts.has(q.id) ? '#f1f1f1' : '#5fb2ff'
+      ctx.strokeStyle = ctx.fillStyle = on ? P.sk.pt : hv2 ? P.hi : q.proj ? P.sk.proj : st.fixedPts.has(q.id) ? P.sk.fixed : P.sk.free
       ctx.lineWidth = 1.5
       if (centers.has(q.id)) { ctx.beginPath(); ctx.moveTo(p.x - 5, p.y); ctx.lineTo(p.x + 5, p.y); ctx.moveTo(p.x, p.y - 5); ctx.lineTo(p.x, p.y + 5); ctx.stroke() }
       else if (ends.has(q.id)) { const r = hv2 || on ? 4 : 2.5; ctx.fillRect(p.x - r, p.y - r, 2 * r, 2 * r) }
@@ -518,7 +519,7 @@ export function useSketch(o: Opts) {
     for (const k of s.constraints) {
       if (!isDim(k)) continue
       const on = selC.has(k.id) || (hh?.k === 'cons' && hh.id === k.id)
-      ctx.strokeStyle = ctx.fillStyle = on ? '#ffd24a' : k.driven ? '#9aa3ad' : '#e8e8e8'; ctx.lineWidth = 1
+      ctx.strokeStyle = ctx.fillStyle = on ? P.sk.pt : k.driven ? P.sk.driven : P.sk.text; ctx.lineWidth = 1
       const T = S(k.off)
       if (k.t === 'distance') {
         const a = S(pt(s, k.p)), b = S(pt(s, k.q))
@@ -556,8 +557,8 @@ export function useSketch(o: Opts) {
         }
       }
       const txt = dimText(s, k), w = ctx.measureText(txt).width + 8
-      ctx.fillStyle = '#0c0f14ee'; ctx.fillRect(T.x - w / 2, T.y - 9, w, 18)
-      ctx.fillStyle = on ? '#ffd24a' : k.driven ? '#9aa3ad' : '#ffffff'; ctx.fillText(txt, T.x, T.y)
+      ctx.fillStyle = P.sk.tagBg2; ctx.fillRect(T.x - w / 2, T.y - 9, w, 18)
+      ctx.fillStyle = on ? P.sk.pt : k.driven ? P.sk.driven : P.hi; ctx.fillText(txt, T.x, T.y)
       dims.push({ id: k.id, x0: T.x - w / 2, y0: T.y - 9, x1: T.x + w / 2, y1: T.y + 9 })
     }
     // Abhängigkeits-Symbole
@@ -584,8 +585,8 @@ export function useSketch(o: Opts) {
         const sym = SYM[k.t]; if (!sym) continue
         const on = selC.has(k.id) || (hh?.k === 'cons' && hh.id === k.id)
         for (const a of anchor(k)) {
-          ctx.fillStyle = on ? '#ffd24a' : '#26303c'; ctx.fillRect(a.x - 7, a.y - 7, 14, 14)
-          ctx.fillStyle = on ? '#000000' : '#c9d3de'; ctx.fillText(sym, a.x, a.y + 0.5)
+          ctx.fillStyle = on ? P.sk.symBgOn : P.sk.symBg; ctx.fillRect(a.x - 7, a.y - 7, 14, 14)
+          ctx.fillStyle = on ? P.sk.symInkOn : P.sk.symInk; ctx.fillText(sym, a.x, a.y + 0.5)
           glyphs.push({ id: k.id, x: a.x, y: a.y })
         }
       }
@@ -594,11 +595,11 @@ export function useSketch(o: Opts) {
     // Vorschau des laufenden Werkzeugs
     if (hover && tool === 'trim') {
       const id = entAt(hover), piece = id !== null ? trimPiece(s, id, hover) : null
-      if (piece && piece.length > 1) { ctx.strokeStyle = '#ff5a5a'; ctx.lineWidth = 3.5; ctx.beginPath(); piece.forEach((q, i) => { const a = S(q); if (i) ctx.lineTo(a.x, a.y); else ctx.moveTo(a.x, a.y) }); ctx.stroke() }
+      if (piece && piece.length > 1) { ctx.strokeStyle = P.sk.piece; ctx.lineWidth = 3.5; ctx.beginPath(); piece.forEach((q, i) => { const a = S(q); if (i) ctx.lineTo(a.x, a.y); else ctx.moveTo(a.x, a.y) }); ctx.stroke() }
     }
     if (hover) {
       const sn = snap(hover)
-      ctx.strokeStyle = '#ffffff'; ctx.fillStyle = '#ffffff'; ctx.lineWidth = 1.2; ctx.setLineDash([5, 4])
+      ctx.strokeStyle = P.hi; ctx.fillStyle = P.hi; ctx.lineWidth = 1.2; ctx.setLineDash([5, 4])
       const H2 = S(sn.at)
       if (tool === 'line' && chain.current) {
         const last = pt(s, chain.current.last), g = sn.pt === undefined && sn.on === undefined ? hv(last, sn.at) : { at: sn.at }, A = S(last), B = S(g.at)
@@ -618,7 +619,7 @@ export function useSketch(o: Opts) {
       }
       ctx.setLineDash([])
       if (tool !== 'select' && tool !== 'dim' && tool !== 'fillet' && !CONS_TOOLS.some(c => c.t === tool) && !(['trim', 'extend', 'offset', ...GROUP_TOOLS] as SkTool[]).includes(tool)) {
-        ctx.fillStyle = sn.pt !== undefined ? '#ffd24a' : sn.on !== undefined ? '#7fd1ff' : '#ffffff'
+        ctx.fillStyle = sn.pt !== undefined ? P.sk.pt : sn.on !== undefined ? P.glow : P.hi
         ctx.beginPath(); ctx.arc(H2.x, H2.y, sn.pt !== undefined ? 5 : 3, 0, 2 * Math.PI); ctx.fill()
       }
     }

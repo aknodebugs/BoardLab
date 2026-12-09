@@ -5,16 +5,15 @@ import type { BundleStart } from '@core/edit/routeTools'
 import { textStrokes } from '@core/export/strokeFont'
 import { layerName } from '../util'
 import { SKETCH_LAYERS } from '../sketchMode'
+import { copperColor } from '../palette'
 
 export type Tool = 'select' | 'route' | 'via' | 'pour' | 'outline' | 'cutout' | 'mark' | 'sketch'
 /** Übliche Leiterbahnbreiten in mm (Auswahl, + / −) */
 export const WIDTHS = [0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.8, 1, 1.2, 1.5, 2, 2.5, 3]
 /** free: frei gezogen, das Netz „Frei-n“ entsteht erst mit dem ersten gesetzten Stück (net ist dann schon sein künftiger Index) */
 export interface Route { net: number; layer: string; from: Vec2; w: number; free?: string }
-const INNER = ['#46a758', '#f5a524', '#12a594', '#8e4ec6', '#d6409f']
-export const layerColor = (b: Board, l: string) => l === 'F.Cu' ? '#e5484d' : l === 'B.Cu' ? '#3b82f6' : INNER[Math.max(0, b.copperLayers.indexOf(l) - 1) % INNER.length]
+export const layerColor = (b: Board, l: string) => copperColor(l, b.copperLayers)
 export const layerLabel = (l: string) => SKETCH_LAYERS[l] ?? (l.endsWith('.Cu') ? 'Kupfer ' + layerName(l).toLowerCase() : l)
-export const BG = '#0c0f14'
 /** Dauer des Aufleuchtens einer Auswahl in ms (drei Pulse) */
 export const FLASH_MS = 2100
 

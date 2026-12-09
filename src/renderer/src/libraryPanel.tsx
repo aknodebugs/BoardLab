@@ -10,6 +10,7 @@ import { OnlineBrowser } from './onlinePanel'
 import { OwnBrowser } from './ownParts'
 import { PdfPreview, type PdfSource } from './pdfPreview'
 import { canChooseLibrary, chooseLibrary, libraryInfo, type LibraryInfo } from './platform'
+import { P } from './palette'
 
 /** grund: mitgelieferte Grundbibliothek (nur die Teile der Bausteine) mit der Anzahl in der vollen Bibliothek */
 interface Index { fp: Searchable<FpEntry>; sym: Searchable<SymEntry>; fpLibs: string[]; symLibs: string[]; built: string; grund?: { symbols: number; footprints: number } }
@@ -183,14 +184,14 @@ export function SymbolSvg({ sym }: { sym: LibSymbol }) {
   for (const p of pins) { grow(p.at, 0.8); grow(pinEnd(p)) }
   if (!Number.isFinite(x0)) { x0 = -5; y0 = -5; x1 = 5; y1 = 5 }
   const m = 2
-  const fill = (f: string) => f === 'background' ? '#e0a45a26' : f === 'outline' ? '#e0a45a' : 'none'
+  const fill = (f: string) => f === 'background' ? P.sch.body + '26' : f === 'outline' ? P.sch.body : 'none'
   return (
     <svg viewBox={`${x0 - m} ${y0 - m} ${x1 - x0 + 2 * m} ${y1 - y0 + 2 * m}`} className="symsvg">
-      <g stroke="#e0a45a" strokeWidth={0.2} strokeLinejoin="round" strokeLinecap="round">
+      <g stroke={P.sch.body} strokeWidth={0.2} strokeLinejoin="round" strokeLinecap="round">
         {shapes.map((s, i) => s.t === 'rect' ? <rect key={i} x={Math.min(s.a.x, s.b.x)} y={Math.min(-s.a.y, -s.b.y)} width={Math.abs(s.b.x - s.a.x)} height={Math.abs(s.b.y - s.a.y)} fill={fill(s.fill)} />
           : s.t === 'poly' ? <polyline key={i} points={s.pts.map(p => `${p.x},${-p.y}`).join(' ')} fill={fill(s.fill)} />
             : s.t === 'circle' ? <circle key={i} cx={s.c.x} cy={-s.c.y} r={s.r} fill={fill(s.fill)} />
-              : <text key={i} x={s.at.x} y={-s.at.y} fontSize={s.size} fill="#e0a45a" stroke="none" textAnchor="middle" dominantBaseline="middle">{s.text}</text>)}
+              : <text key={i} x={s.at.x} y={-s.at.y} fontSize={s.size} fill={P.sch.body} stroke="none" textAnchor="middle" dominantBaseline="middle">{s.text}</text>)}
       </g>
       {pins.map((p, i) => {
         const e = pinEnd(p), vert = p.rot === 90 || p.rot === 270
@@ -199,10 +200,10 @@ export function SymbolSvg({ sym }: { sym: LibSymbol }) {
         const anchor = vert ? (dir.y > 0 ? 'start' : 'end') : dir.x > 0 ? 'start' : 'end'
         return (
           <g key={i}>
-            <line x1={p.at.x} y1={-p.at.y} x2={e.x} y2={-e.y} stroke="#7fd08f" strokeWidth={0.18} />
-            <circle cx={p.at.x} cy={-p.at.y} r={0.3} fill="none" stroke="#7fd08f" strokeWidth={0.1} />
-            {p.name && p.name !== '~' && <text fontSize={1.05} fill="#cfd6e4" textAnchor={anchor} dominantBaseline="middle" transform={`translate(${name.x} ${-name.y})${vert ? ' rotate(-90)' : ''}`}>{p.name}</text>}
-            <text fontSize={0.95} fill="#8b93a5" textAnchor="middle" transform={`translate(${mid.x - (vert ? 0.35 : 0)} ${-mid.y - (vert ? 0 : 0.35)})${vert ? ' rotate(-90)' : ''}`}>{p.num}</text>
+            <line x1={p.at.x} y1={-p.at.y} x2={e.x} y2={-e.y} stroke={P.sch.pin} strokeWidth={0.18} />
+            <circle cx={p.at.x} cy={-p.at.y} r={0.3} fill="none" stroke={P.sch.pin} strokeWidth={0.1} />
+            {p.name && p.name !== '~' && <text fontSize={1.05} fill={P.sch.pinName} textAnchor={anchor} dominantBaseline="middle" transform={`translate(${name.x} ${-name.y})${vert ? ' rotate(-90)' : ''}`}>{p.name}</text>}
+            <text fontSize={0.95} fill={P.sch.pinNum} textAnchor="middle" transform={`translate(${mid.x - (vert ? 0.35 : 0)} ${-mid.y - (vert ? 0 : 0.35)})${vert ? ' rotate(-90)' : ''}`}>{p.num}</text>
           </g>
         )
       })}
@@ -258,13 +259,13 @@ function FootprintDetail({ e, idx, go, onPreview, onPlace, pickFor, onPick }: { 
   )
 }
 
-const LAYER_STYLE: [RegExp, string, number][] = [[/CrtYd/, '#c06bd6', 0.5], [/Fab/, '#8b93a5', 0.8], [/SilkS/, '#f2f2ee', 1]]
+const layerStyle = (): [RegExp, string, number][] => [[/CrtYd/, '#c06bd6', 0.5], [/Fab/, '#8b93a5', 0.8], [/SilkS/, P.lib.silk, 1]]
 export function FootprintSvg({ fp }: { fp: Footprint }) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
   const grow = (p: Vec2, m = 0) => { x0 = Math.min(x0, p.x - m); x1 = Math.max(x1, p.x + m); y0 = Math.min(y0, p.y - m); y1 = Math.max(y1, p.y + m) }
   const pads = fp.pads.map(p => ({ p, poly: padPolygon(p.at, p.size, p.rot, p.shape, p.rratio) }))
   for (const { poly } of pads) poly.forEach(q => grow(q))
-  const gfx = fp.graphics.filter(g => g.layer.startsWith('F.') && LAYER_STYLE.some(([re]) => re.test(g.layer)))
+  const gfx = fp.graphics.filter(g => g.layer.startsWith('F.') && layerStyle().some(([re]) => re.test(g.layer)))
   for (const g of gfx) { const s = g.shape; if (s.t === 'line') { grow(s.a); grow(s.b) } else if (s.t === 'arc') arcPoints(s.a, s.m, s.b).forEach(q => grow(q)); else if (s.t === 'circle') grow(s.c, s.r); else s.pts.forEach(q => grow(q)) }
   if (!Number.isFinite(x0)) { x0 = -2; y0 = -2; x1 = 2; y1 = 2 }
   const m = Math.max(0.6, 0.06 * Math.max(x1 - x0, y1 - y0))
@@ -280,13 +281,13 @@ export function FootprintSvg({ fp }: { fp: Footprint }) {
     <svg viewBox={`${x0 - m} ${y0 - m} ${x1 - x0 + 2 * m} ${y1 - y0 + 2 * m}`} className="fpsvg">
       {pads.map(({ p, poly }, i) => (
         <g key={i}>
-          <polygon points={poly.map(q => `${q.x},${q.y}`).join(' ')} fill={p.type === 'np_thru' ? '#3a4254' : '#d9ad45'} />
+          <polygon points={poly.map(q => `${q.x},${q.y}`).join(' ')} fill={p.type === 'np_thru' ? P.lib.npth : '#d9ad45'} />
           {p.drill && (p.drill.w && p.drill.w !== p.drill.d
-            ? <rect x={p.at.x - p.drill.d / 2} y={p.at.y - p.drill.w / 2} width={p.drill.d} height={p.drill.w} rx={Math.min(p.drill.d, p.drill.w) / 2} fill="#0e1014" transform={`rotate(${-p.rot} ${p.at.x} ${p.at.y})`} />
-            : <circle cx={p.at.x} cy={p.at.y} r={p.drill.d / 2} fill="#0e1014" />)}
+            ? <rect x={p.at.x - p.drill.d / 2} y={p.at.y - p.drill.w / 2} width={p.drill.d} height={p.drill.w} rx={Math.min(p.drill.d, p.drill.w) / 2} fill={P.lib.hole} transform={`rotate(${-p.rot} ${p.at.x} ${p.at.y})`} />
+            : <circle cx={p.at.x} cy={p.at.y} r={p.drill.d / 2} fill={P.lib.hole} />)}
         </g>
       ))}
-      {gfx.map((g, i) => { const st = LAYER_STYLE.find(([re]) => re.test(g.layer))!; return draw(g.shape, st[1], st[2], i) })}
+      {gfx.map((g, i) => { const st = layerStyle().find(([re]) => re.test(g.layer))!; return draw(g.shape, st[1], st[2], i) })}
       {pads.map(({ p, poly }, i) => {
         if (!p.num || p.drill) return null
         // Schrift so groß, dass die Nummer waagerecht in das Pad passt
