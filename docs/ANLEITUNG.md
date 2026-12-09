@@ -12,7 +12,7 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 **Layout:** [Layout: Überblick](#t-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route) · [Leiterbahnbreite ändern, ganzen Pfad wählen, Einschnürung](#t-layout-width) · [Ansicht drehen und von unten ansehen](#t-layout-view) · [Fremde Bahnen wegschieben (Push-and-Shove)](#t-layout-shove) · [Offene Verbindungen fertig verlegen lassen](#t-layout-open) · [Kupferflächen und Vias](#t-layout-pour) · [Platinenumriss – auch frei geformt aus SVG oder DXF](#t-layout-outline) · [Ecken abrunden – mit Radius wie im CAD](#t-layout-fillet) · [Auf genaue Koordinaten setzen](#t-layout-coords) · [Beschriftung bearbeiten: Texte, Bezeichner und Logos verschieben, drehen, skalieren](#t-layout-labels) · [Kupferlagen: 1, 2, 4 oder 6 wählen und jederzeit ändern](#t-layers) · [Lagen – Kupfer, Druck und Umriss per Klick wählen](#t-layout-layers) · [Skizzieren wie in Inventor und Fusion](#t-sketch) · [Skizze: Abhängigkeiten](#t-sketch-constraints) · [Skizze: Bemaßen – Länge, Abstand, Winkel, R und Ø](#t-sketch-dims) · [Skizze ändern: Stutzen, Dehnen, Versatz, Spiegeln, Muster](#t-sketch-modify) · [Skizze: Parameter und Formeln](#t-sketch-params) · [Skizze: Bohrungen, Kupferflächen, Sperrbereiche](#t-sketch-features) · [Skizze: Umriss und Bohrungen projizieren](#t-sketch-project) · [Regelprüfung im Layout](#t-layout-drc) · [Regeln und Netzklassen](#t-layout-rules) · [Strom je Leiterbahn](#t-layout-current) · [Rechner: Leiterbahn, Via, Impedanz, Abstand, Widerstände](#t-calc) · [Längenabgleich und Differenzpaare](#t-layout-length) · [Netzübersicht: alle Netze mit Länge, Vias und Stand](#t-layout-nets) · [Feinschliff: Teardrops, Via-Stitching, Prüfpunkte, Beschriftung, Logo](#t-layout-finish) · [Prüfpunkte und Passermarken](#t-layout-testpoints)
 
-**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Messen: Schaltung simulieren](#t-measure) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [EMV-Analyse](#t-emc)
+**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Messen: Schaltung simulieren](#t-measure) · [Inbetriebnahme-Checkliste](#t-bringup) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [EMV-Analyse](#t-emc)
 
 **Bestellen:** [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Preisschätzung und günstigere Teile](#t-bom-price) · [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Bestückungsvorschau und Pin 1](#t-bom-assembly) · [Fertigungsdaten erzeugen (Gerber, Stückliste, Bestückung)](#t-bom-fab)
 
@@ -1742,7 +1742,30 @@ Mit **Expertenmodus: jeden Steckerpin einzeln** stellst du jeden Pin für sich e
 
 > ⚠️ **Achtung:** Bauteile ohne Modell werden ausgelassen. Unter „Bauteilmodelle" steht, welche das sind – das Ergebnis gilt dann nur für den Rest. Schutzdioden (TVS, ESD) leiten im Normalbetrieb nicht und werden nicht simuliert.
 
-Siehe auch: [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Ströme: Spannungsabfall und Stromdichte](#t-current)
+Siehe auch: [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Inbetriebnahme-Checkliste](#t-bringup)
+
+<a id="t-bringup"></a>
+### Inbetriebnahme-Checkliste
+
+*Schritt für Schritt vom Sichtprüfen bis zu den Schnittstellen: was tun, wo messen, Sollwert mit Toleranz und Herkunft – abhaken, drucken, als PDF oder Markdown speichern.*
+
+Im Schritt **Messen** oben auf **Inbetriebnahme** umschalten. BoardLab stellt aus dem, was es über die Platine weiß, eine Liste für das erste Einschalten der bestückten Platine zusammen – in sechs Abschnitten:
+
+1. **Sichtprüfung vor dem Einschalten:** Polung jeder Diode, LED, jedes Elkos und Tantals, Pin 1 jedes Bausteins und Steckers (mit Lage, z. B. „links oben"), Lötbrücken an Bausteinen mit feinem Raster (0,65 mm und enger) oder verdecktem Masse-Pad, nicht bestückte Teile aus der Stückliste.
+2. **Widerstand ohne Spannung:** jedes Versorgungsnetz gegen GND. Als Richtwert steht der Widerstand, den allein die Widerstände der Platine ergeben – ICs, LEDs und Kondensatoren senken den Messwert. Ohne Widerstandspfad: „> einige kΩ (geschätzt)".
+3. **Erstes Einschalten mit Strombegrenzung:** Einspeisung, Spannung und Strombegrenzung für das Labornetzteil, mit Herleitung: Strom der Simulation und Summe der Verbraucher aus Strom & Wärme (je Verbraucher I = P / U, über die Regler bis zur Einspeisung getragen, bei Schaltreglern über den Wirkungsgrad). Begrenzung = 2 × erwarteter Strom, mindestens 50 mA (Richtwert), höchstens der Netzstrom der Netzklasse.
+4. **Spannungen, Regler für Regler:** in Versorgungsreihenfolge (Einspeisung, dann jede Stufe), je Netz an einem Prüfpunkt oder am Pin eines Kondensators gegen GND, mit Toleranz und Herkunft – Spannungsteiler am Regler (U = Uref · (1 + Roben/Runten), Uref aus dem Datenblatt), Festspannungsregler, Netzname wie +3V3, USB-Spezifikation oder Simulation.
+5. **Wärmeprüfung nach einigen Minuten:** die Bauteile mit der höchsten erwarteten Verlustleistung, mit Temperatur aus der Wärmesimulation (falls gelaufen) oder aus P · RθJA.
+6. **Funktion je Schnittstelle:** USB (VBUS 4,75–5,25 V, Rd an CC1/CC2, Anmeldung am PC), Programmierschnittstellen (SWD, JTAG, UART, USB am Controller – an den Netznamen erkannt), Taster (Pegel gedrückt und losgelassen), LEDs (Betriebsanzeige leuchtet, gesteuerte nur mit Firmware) und übrige Stecker. Ohne Annahmen über die Firmware.
+
+- Je Schritt **✓** in Ordnung, **!** Abweichung, **–** übersprungen; noch einmal klicken nimmt den Haken zurück. **Messwert eintragen** hält den gemessenen Wert fest. Alles wird im Projekt gespeichert.
+- Ein Klick auf einen **Messort** (z. B. „C12 Pin 1") zeigt das Bauteil in der Ansicht.
+- **Markdown** speichert die Liste mit Kästchen, **Drucken** öffnet den Druckdialog, **PDF** speichert sie als A4-PDF – mit Spalte „Ist" zum Eintragen auf Papier.
+- Die Liste rechnet mit den Einstellungen unter Simulation (Einspeisungen an den Steckern) und den Leistungen aus Strom & Wärme. Wer dort etwas ändert, bekommt eine passende Liste.
+
+> ⚠️ **Achtung:** Jeder Sollwert nennt seine Herkunft. Was nicht aus dem Projekt oder einer genannten Quelle stammt, ist als **geschätzt** bzw. **Richtwert** markiert – etwa ± 5 % auf eine Spannung aus dem Netznamen, Widerstände im Teiler mit ± 1 % oder der Wirkungsgrad eines Schaltreglers ohne Datenbankeintrag (85 %). Die Toleranz des eigenen Reglers steht im Datenblatt.
+
+Siehe auch: [Messen: Schaltung simulieren](#t-measure) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow)
 
 <a id="t-flow"></a>
 ### Strom & Wärme: Ströme, Verluste, Erwärmung

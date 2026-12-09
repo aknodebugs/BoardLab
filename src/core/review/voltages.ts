@@ -65,7 +65,7 @@ export function netVoltages(board: Board): Map<number, NetVoltage> {
       const typeC = f.pads.some(x => /^[AB]5$/i.test(x.num))
       for (const pad of f.pads) {
         const nm = roles.get(pad.num) ?? ''
-        if (pad.net && (nm === 'VBUS' || (typeC ? /^[AB](4|9)$/i.test(pad.num) : pad.num === '1' && !roles.size))) set(pad.net, { v: 5, how: `USB-VBUS an ${f.ref}`, derived: true, refs: [f.ref] })
+        if (pad.net && (nm === 'VBUS' || (typeC ? /^[AB](4|9)([AB](4|9))?$/i.test(pad.num) : pad.num === '1' && !roles.size))) set(pad.net, { v: 5, how: `USB-VBUS an ${f.ref}`, derived: true, refs: [f.ref] })
       }
     }
     if (p === 'BT' || /battery|akku|li-?ion|lipo|18650/i.test(text)) {

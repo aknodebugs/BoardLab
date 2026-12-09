@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('boardlab', {
   chooseLibrary: (): Promise<{ dir: string; found: boolean; grund?: boolean } | null> => ipcRenderer.invoke('library:choose'),
   openDatasheet: (code: string): Promise<string> => ipcRenderer.invoke('datasheet:open', code),
   saveFile: (name: string, content: string, isDataUrl = false): Promise<boolean> => ipcRenderer.invoke('file:save', name, content, isDataUrl),
+  savePdf: (name: string, html: string): Promise<boolean> => ipcRenderer.invoke('file:pdf', name, html),
   // Projektdatei: direkt in die bekannte Datei speichern, „Speichern unter …", Sperre auf dem Netzlaufwerk
   project: {
     attach: (path: string | null): Promise<unknown> => ipcRenderer.invoke('project:attach', path),

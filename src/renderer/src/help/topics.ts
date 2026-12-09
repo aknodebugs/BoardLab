@@ -904,7 +904,30 @@ export const TOPICS: HelpTopic[] = [
       ] },
       { warn: 'Bauteile ohne Modell werden ausgelassen. Unter „Bauteilmodelle" steht, welche das sind – das Ergebnis gilt dann nur für den Rest. Schutzdioden (TVS, ESD) leiten im Normalbetrieb nicht und werden nicht simuliert.' }
     ],
-    see: ['flow', 'thermal', 'current']
+    see: ['flow', 'thermal', 'current', 'bringup']
+  },
+  {
+    id: 'bringup', title: 'Inbetriebnahme-Checkliste', group: 'Prüfen und Simulieren',
+    summary: 'Schritt für Schritt vom Sichtprüfen bis zu den Schnittstellen: was tun, wo messen, Sollwert mit Toleranz und Herkunft – abhaken, drucken, als PDF oder Markdown speichern.',
+    body: [
+      { p: 'Im Schritt **Messen** oben auf **Inbetriebnahme** umschalten. BoardLab stellt aus dem, was es über die Platine weiß, eine Liste für das erste Einschalten der bestückten Platine zusammen – in sechs Abschnitten:' },
+      { steps: [
+        '**Sichtprüfung vor dem Einschalten:** Polung jeder Diode, LED, jedes Elkos und Tantals, Pin 1 jedes Bausteins und Steckers (mit Lage, z. B. „links oben"), Lötbrücken an Bausteinen mit feinem Raster (0,65 mm und enger) oder verdecktem Masse-Pad, nicht bestückte Teile aus der Stückliste.',
+        '**Widerstand ohne Spannung:** jedes Versorgungsnetz gegen GND. Als Richtwert steht der Widerstand, den allein die Widerstände der Platine ergeben – ICs, LEDs und Kondensatoren senken den Messwert. Ohne Widerstandspfad: „> einige kΩ (geschätzt)".',
+        '**Erstes Einschalten mit Strombegrenzung:** Einspeisung, Spannung und Strombegrenzung für das Labornetzteil, mit Herleitung: Strom der Simulation und Summe der Verbraucher aus Strom & Wärme (je Verbraucher I = P / U, über die Regler bis zur Einspeisung getragen, bei Schaltreglern über den Wirkungsgrad). Begrenzung = 2 × erwarteter Strom, mindestens 50 mA (Richtwert), höchstens der Netzstrom der Netzklasse.',
+        '**Spannungen, Regler für Regler:** in Versorgungsreihenfolge (Einspeisung, dann jede Stufe), je Netz an einem Prüfpunkt oder am Pin eines Kondensators gegen GND, mit Toleranz und Herkunft – Spannungsteiler am Regler (U = Uref · (1 + Roben/Runten), Uref aus dem Datenblatt), Festspannungsregler, Netzname wie +3V3, USB-Spezifikation oder Simulation.',
+        '**Wärmeprüfung nach einigen Minuten:** die Bauteile mit der höchsten erwarteten Verlustleistung, mit Temperatur aus der Wärmesimulation (falls gelaufen) oder aus P · RθJA.',
+        '**Funktion je Schnittstelle:** USB (VBUS 4,75–5,25 V, Rd an CC1/CC2, Anmeldung am PC), Programmierschnittstellen (SWD, JTAG, UART, USB am Controller – an den Netznamen erkannt), Taster (Pegel gedrückt und losgelassen), LEDs (Betriebsanzeige leuchtet, gesteuerte nur mit Firmware) und übrige Stecker. Ohne Annahmen über die Firmware.'
+      ] },
+      { list: [
+        'Je Schritt **✓** in Ordnung, **!** Abweichung, **–** übersprungen; noch einmal klicken nimmt den Haken zurück. **Messwert eintragen** hält den gemessenen Wert fest. Alles wird im Projekt gespeichert.',
+        'Ein Klick auf einen **Messort** (z. B. „C12 Pin 1") zeigt das Bauteil in der Ansicht.',
+        '**Markdown** speichert die Liste mit Kästchen, **Drucken** öffnet den Druckdialog, **PDF** speichert sie als A4-PDF – mit Spalte „Ist" zum Eintragen auf Papier.',
+        'Die Liste rechnet mit den Einstellungen unter Simulation (Einspeisungen an den Steckern) und den Leistungen aus Strom & Wärme. Wer dort etwas ändert, bekommt eine passende Liste.'
+      ] },
+      { warn: 'Jeder Sollwert nennt seine Herkunft. Was nicht aus dem Projekt oder einer genannten Quelle stammt, ist als **geschätzt** bzw. **Richtwert** markiert – etwa ± 5 % auf eine Spannung aus dem Netznamen, Widerstände im Teiler mit ± 1 % oder der Wirkungsgrad eines Schaltreglers ohne Datenbankeintrag (85 %). Die Toleranz des eigenen Reglers steht im Datenblatt.' }
+    ],
+    see: ['measure', 'flow']
   },
   {
     id: 'flow', title: 'Strom & Wärme: Ströme, Verluste, Erwärmung', group: 'Prüfen und Simulieren',

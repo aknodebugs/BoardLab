@@ -260,6 +260,17 @@ ipcMain.handle('file:save', async (_e, name: string, content: string, isDataUrl:
   await writeAtomic(r.filePath, isDataUrl ? Buffer.from(content.split(',')[1], 'base64') : '﻿' + content)
   return true
 })
+// Bericht (eigenständige HTML-Seite) als PDF: in einem unsichtbaren Fenster ohne Skripte laden und drucken lassen
+ipcMain.handle('file:pdf', async (_e, name: string, html: string) => {
+  const r = await saveDialog({ title: 'Als PDF speichern', defaultPath: name, filters: [{ name: 'PDF', extensions: ['pdf'] }] })
+  if (r.canceled || !r.filePath) return false
+  const w = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true } })
+  try {
+    await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
+    await writeAtomic(r.filePath, await w.webContents.printToPDF({ pageSize: 'A4', printBackground: true }))
+  } finally { w.destroy() }
+  return true
+})
 
 // Automatische Sicherung: der letzte ungespeicherte Stand, damit nach Absturz oder versehentlichem Schließen nichts fehlt.
 // Eigener Platz 'parked' für ein beiseitegelegtes Projekt (Tutorial) – siehe backupStore.ts

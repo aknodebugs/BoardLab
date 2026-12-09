@@ -36,6 +36,7 @@ import { paintNet } from './netPanel'
 import { netIndexByName } from '@core/edit/netOverview'
 import { colorsOnly, netRules, rulesOf } from '@core/rules'
 import { MeasurePanel, type Probe, type ScopeData } from './measurePanel'
+import { BringupPanel } from './bringupPanel'
 import { buildCircuit, emptyConfig, type BuiltCircuit, type CircuitConfig } from '@core/circuit/build'
 import type { FirmwareRun } from '@core/firmware/cosim'
 import { transpile } from '@core/firmware/transpile'
@@ -194,6 +195,9 @@ export function App() {
   const liveBuf = useRef<{ t: Float32Array; v: Float32Array[]; i: Float32Array[]; p: Float32Array }[]>([])
   const keepLive = useRef(false)
   const [simCfg, setSimCfg] = useState<CircuitConfig>(emptyConfig())
+  /** Messen: Simulation oder Inbetriebnahme-Checkliste */
+  const [measureView, setMeasureView] = useState<'sim' | 'bringup'>(() => localStorage.getItem('boardlab:measureView') === 'bringup' ? 'bringup' : 'sim')
+  useEffect(() => { localStorage.setItem('boardlab:measureView', measureView) }, [measureView])
   const [simData, setSimData] = useState<ScopeData | null>(null)
   const [simPower, setSimPower] = useState<Record<string, number> | null>(null)
   const [simRunning, setSimRunning] = useState(false)
@@ -1078,7 +1082,13 @@ export function App() {
                 runText={!flowPlan.ready.length && Object.values(effPowers).every(p => !(p > 0)) ? 'Erst Quelle/Last oder Leistung festlegen' : flowPlan.ready.length ? `Ströme (${flowPlan.ready.length} Netz${flowPlan.ready.length === 1 ? '' : 'e'}) und Wärme berechnen` : 'Simulation starten'}
                 afterRun={<CurrentResults results={curResults} errors={curErrors} tracks={tracksFlow} sel={flowSel} setSel={setFlowSel} stale={!!curSig && curSig !== planSig} temp={curSettings.copperTemp} />} />
             </>}
-            {tab === 'measure' && <MeasurePanel built={circuit.b} buildError={circuit.err} data={simData} live={simLive} running={simRunning} runSnap={runSnap} toggleLive={toggleLive}
+            {tab === 'measure' && <div className="seg measureseg">
+              <button className={measureView === 'sim' ? 'on' : ''} onClick={() => setMeasureView('sim')}>Simulation</button>
+              <button className={measureView === 'bringup' ? 'on' : ''} onClick={() => setMeasureView('bringup')}>Inbetriebnahme</button>
+            </div>}
+            {tab === 'measure' && measureView === 'bringup' && <BringupPanel board={board} pkgs={pkgs} lib={lib} cfg={simCfg} powers={powers} thermal={result} ambient={settings.ambient}
+              onChange={b => editBoard(b, { view: true })} showSpot={s => { setSelected(s.ref); viewer.current?.focus(s.ref) }} />}
+            {tab === 'measure' && measureView === 'sim' && <MeasurePanel built={circuit.b} buildError={circuit.err} data={simData} live={simLive} running={simRunning} runSnap={runSnap} toggleLive={toggleLive}
               windowMs={windowMs} setWindowMs={setWindowMs} cfg={simCfg} setCfg={setSimCfg} probes={probes} setProbes={setProbes} red={red} black={black} setRed={setRed} setBlack={setBlack}
               selected={selected} toggleSwitch={toggleSwitch} power={simPower} applyPowers={applyPowers} findings={simFindings} simTime={simData ? simData.t[simData.t.length - 1] : 0} failed={simFailed}
               fwSrc={fwSrc} setFwSrc={setFwSrc} fwOn={fwOn} setFwOn={setFwOn} fw={fw} fwActive={fwActive} serial={serial} fwError={fwError}

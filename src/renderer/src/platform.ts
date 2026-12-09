@@ -11,6 +11,7 @@ export interface OpenedFile { name: string; path?: string; bytes: Uint8Array }
 interface Api {
   openBoard(): Promise<{ name: string; path: string; bytes: Uint8Array } | null>
   saveFile(name: string, content: string, isDataUrl?: boolean): Promise<boolean>
+  savePdf?(name: string, html: string): Promise<boolean>
   project?: {
     attach(path: string | null): Promise<ProjectLock | null>
     save(path: string, content: string): Promise<boolean>
@@ -173,6 +174,22 @@ export async function saveFile(name: string, content: string, isDataUrl = false)
   const a = document.createElement('a')
   a.href = isDataUrl ? content : URL.createObjectURL(new Blob(['﻿' + content], { type: 'text/csv;charset=utf-8' }))
   a.download = name; a.click()
+  return true
+}
+
+/** Eigenständige HTML-Seite drucken (Druckdialog, dort auch „Als PDF speichern"). */
+export function printHtml(html: string) {
+  const f = document.createElement('iframe')
+  f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'
+  document.body.appendChild(f)
+  const d = f.contentDocument!
+  d.open(); d.write(html); d.close()
+  setTimeout(() => { f.contentWindow?.focus(); f.contentWindow?.print(); setTimeout(() => f.remove(), 2000) }, 150)
+}
+/** HTML-Seite als PDF speichern: in der Desktop-Anwendung direkt, im Browser über den Druckdialog. */
+export async function savePdf(name: string, html: string): Promise<boolean> {
+  if (api?.savePdf) return api.savePdf(name, html)
+  printHtml(html)
   return true
 }
 

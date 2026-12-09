@@ -31,6 +31,8 @@ import { checkLayout } from '../core/edit/copper'
 import { refillZones } from '../core/edit/pour'
 import { runDrc, drcSummary, type DrcKind } from '../core/drc'
 import { designReview } from '../core/review/review'
+import { bringupChecklist } from '../core/bringup/checklist'
+import { bringupMarkdown } from '../core/bringup/report'
 import { REVIEW_TASK, datasheetParts, reviewBrief } from '../core/review/brief'
 import { fabById, fabOf, ownNetColor, rulesOf, pattern, setNetColor, FAB_PROFILES, type DesignRules } from '../core/rules'
 import { filterNets, netIndexByName, netOverview, sortNets, type NetState } from '../core/edit/netOverview'
@@ -325,6 +327,17 @@ export class Session {
       findings: designReview(b).map(f => ({ severity: f.severity, rule: f.rule, title: f.title, detail: f.detail, source: f.source, parts: f.refs })),
       datasheets: datasheetParts(b).map(p => ({ ...p, hint: 'Datenblatt über die LCSC-Nummer' })),
       ...(a.brief === false ? {} : { task: REVIEW_TASK, circuit: reviewBrief(b) })
+    }
+  }
+
+  bringupChecklist(a: { format?: 'json' | 'markdown' }) {
+    const c = bringupChecklist(this.need())
+    if (a.format === 'markdown') return { markdown: bringupMarkdown(c) }
+    return {
+      title: c.title, notes: c.notes,
+      rails: c.rails.map(r => ({ net: r.net, volts: r.v, min: r.min, max: r.max, source: r.source, estimated: r.estimated, from: r.from, via: r.via, entry: r.entry })),
+      supply: c.supply,
+      sections: c.sections.map(sec => ({ title: sec.title, steps: sec.steps.map(st => ({ id: st.id, text: st.text, where: st.where.map(w => w.label), reference: st.ref?.label, expect: st.expect, on_fail: st.onFail, detail: st.detail, status: st.status })) }))
     }
   }
 

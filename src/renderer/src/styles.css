@@ -1075,3 +1075,28 @@ aside details.env { margin: 12px 0 4px; border: 1px solid var(--line); border-ra
 aside details.env > summary { cursor: pointer; font-weight: 600; font-size: 13px; }
 aside details.env > summary small { color: var(--dim); font-weight: 400; margin-left: 6px; }
 .tbl.nets tr, .tbl tr[class] { cursor: pointer; }
+/* Messen → Inbetriebnahme */
+.measureseg { margin-bottom: 10px; }
+.bringup .bu-supply { background: #6aa9ff0f; border: 1px solid #6aa9ff40; border-radius: 9px; padding: 8px 10px; margin: 8px 0; font-size: 12.5px; line-height: 1.5; }
+.bringup .est { color: var(--warn); font-style: normal; font-size: 11px; }
+.bringup .bu-sec h3 { cursor: pointer; user-select: none; }
+.bringup .bu-sec h3 .tw { display: inline-block; width: 14px; }
+.bringup .bu-sec h3 small { text-transform: none; letter-spacing: 0; margin-left: 6px; }
+.bringup .bu-step { display: grid; grid-template-columns: auto 1fr; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); }
+.bringup .bu-step.ok .bu-text { color: var(--ok); }
+.bringup .bu-step.fail .bu-text { color: var(--error); }
+.bringup .bu-step.skip .bu-text { color: var(--dim); text-decoration: line-through; }
+.bringup .bu-btns { display: flex; flex-direction: column; gap: 3px; }
+.bringup .bu-btns button { width: 24px; height: 22px; padding: 0; font-size: 12px; line-height: 1; color: var(--dim); }
+.bringup .bu-btns button.on.ok { background: #4ad38a26; border-color: var(--ok); color: var(--ok); }
+.bringup .bu-btns button.on.fail { background: #ff5d5d26; border-color: var(--error); color: var(--error); }
+.bringup .bu-btns button.on.skip { background: var(--panel2); border-color: var(--dim); color: var(--text); }
+.bringup .bu-text { font-size: 12.5px; line-height: 1.45; }
+.bringup .bu-where, .bringup .bu-expect { font-size: 12px; color: var(--dim); margin-top: 3px; }
+.bringup .bu-where button.link { font-size: 12px; padding: 0; }
+.bringup .bu-expect b { color: var(--text); font-weight: 600; }
+.bringup .bu-src { font-size: 11px; color: var(--dim); line-height: 1.4; margin-top: 2px; }
+.bringup .bu-fail { font-size: 11px; color: var(--warn); line-height: 1.4; margin-top: 3px; }
+.bringup details { margin-top: 3px; } .bringup summary { font-size: 11px; color: var(--dim); cursor: pointer; }
+.bringup .bu-note { width: 100%; margin-top: 4px; font-size: 12px; }
+.bringup .bu-notebtn { font-size: 11px; }

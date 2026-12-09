@@ -134,6 +134,8 @@ export interface Board {
   params?: import('./sketch/params').Param[]
   /** Gehäuse-Einstellungen (Schritt „Gehäuse"); Abgeleitetes wird aus der Platine neu berechnet */
   case?: import('./case/types').CaseSettings
+  /** Stand der Inbetriebnahme-Checkliste (abgehakte Schritte, eigene Messwerte) */
+  bringup?: import('./bringup/checklist').BringupState
 }
 
 export const isTop = (layer: string) => layer.startsWith('F.')
