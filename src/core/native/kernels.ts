@@ -33,6 +33,9 @@ export function kernels(): KernelExports | null {
   if (disabled()) return null
   if (ex !== undefined) return ex
   if (mainThread()) return null // noch nicht asynchron geladen
+  // Node: gleich optimiert übersetzen. Sonst übersetzt V8 im Hintergrund nach (Tier-up) – endet der Prozess währenddessen
+  // mit process.exit, bricht Node unter Windows mit einem libuv-Fehler ab (Rückgabe 0xC0000409).
+  try { (g.process as { getBuiltinModule?: (m: string) => { setFlagsFromString(s: string): void } } | undefined)?.getBuiltinModule?.('v8')?.setFlagsFromString('--no-liftoff') } catch { /* nur ein Tempo-/Stabilitätshinweis */ }
   try { ex = { ...new WebAssembly.Instance(new WebAssembly.Module(bytes() as BufferSource), {}).exports } as unknown as KernelExports } catch { ex = null }
   return ex
 }
@@ -79,3 +82,29 @@ export function astarNative(gr: AstarGrid, sx: number, sy: number, tx: number, t
 
 /** Nach Änderungen an einem Raster, das schon übertragen wurde (Inhalte werden sonst nicht neu gelesen). */
 export function forgetGrid() { lastGrid = null; lastPen = null }
+
+// ------------------------------------------------------------------ Kupferanalyse (Paarsuche)
+interface CuExports { cu_prep(np: number, no: number): void; cu_ptr(k: number): number; cu_pairs(nl: number, maxGap: number, hasReach: number, allPairs: number): number }
+const KIND: Record<string, number> = { track: 0, via: 1, pad: 2, zone: 3 }
+
+/** Paare berührender bzw. zu naher Kupferteile wie in analyzeCopper (gleiche Reihenfolge). undefined = Kern nicht verfügbar. */
+export function copperPairsNative(prims: { ax: number[]; ay: number[]; bx: number[]; by: number[]; pr: number[]; po: number[] },
+  owners: { kind: string; i: number; net: number; layers: number[] }[], reach: number[] | null, nl: number, maxGap: number, allPairs: boolean):
+  { a: Int32Array; b: Int32Array; layer: Int32Array; gap: Float64Array; x: Float64Array; y: Float64Array } | undefined {
+  const k = kernels() as unknown as (KernelExports & CuExports) | null
+  if (!k || nl > 30) return undefined
+  const np = prims.po.length, no = owners.length
+  k.cu_prep(np, no)
+  const f64 = (i: number, n: number) => new Float64Array(k.memory.buffer, k.cu_ptr(i), n)
+  const i32 = (i: number, n: number) => new Int32Array(k.memory.buffer, k.cu_ptr(i), n)
+  f64(0, np).set(prims.ax); f64(1, np).set(prims.ay); f64(2, np).set(prims.bx); f64(3, np).set(prims.by); f64(4, np).set(prims.pr)
+  if (reach) f64(5, no).set(reach)
+  i32(6, np).set(prims.po)
+  const net = i32(7, no), kind = i32(8, no), fpi = i32(9, no), lm = i32(10, no)
+  for (let o = 0; o < no; o++) { const w = owners[o]; net[o] = w.net; kind[o] = KIND[w.kind]; fpi[o] = w.i; let m = 0; for (const l of w.layers) m |= 1 << l; lm[o] = m }
+  const n = k.cu_pairs(nl, maxGap, reach ? 1 : 0, allPairs ? 1 : 0)
+  const oi = new Int32Array(k.memory.buffer, k.cu_ptr(11), n * 3).slice(), of = new Float64Array(k.memory.buffer, k.cu_ptr(12), n * 3).slice()
+  const a = new Int32Array(n), b = new Int32Array(n), layer = new Int32Array(n), gap = new Float64Array(n), x = new Float64Array(n), y = new Float64Array(n)
+  for (let j = 0; j < n; j++) { a[j] = oi[3 * j]; b[j] = oi[3 * j + 1]; layer[j] = oi[3 * j + 2]; gap[j] = of[3 * j]; x[j] = of[3 * j + 1]; y[j] = of[3 * j + 2] }
+  return { a, b, layer, gap, x, y }
+}

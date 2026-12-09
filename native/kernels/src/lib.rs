@@ -3,6 +3,7 @@
 //! liest Ergebnisse von dort. Jede Funktion rechnet bitgenau wie ihr TypeScript-Gegenstück – Vergleichstests prüfen das.
 
 pub mod astar;
+pub mod copper;
 
 use std::cell::RefCell;
 

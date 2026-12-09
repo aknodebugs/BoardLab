@@ -5,7 +5,7 @@
 import type { Board, Pad, Track, Vec2, Via } from '../model'
 import { arcPoints, padPolygon, pointInPoly } from '../geom'
 import { netRules, rulesOf } from '../rules'
-import { analyzeCopper, checkLayout, netComponents, segSeg } from './copper'
+import { analyzeCopper, checkLayout, netAirwires, netComponents, segSeg } from './copper'
 import { corner45 } from './edit'
 import { neededWidth } from '../current/ampacity'
 import { neckedTracks } from './neck'
@@ -385,7 +385,7 @@ export function autoRouteNet(board: Board, net: number, o: AutoRouteOptions): Au
   let b = board, routed = 0, nTracks = 0, nVias = 0
   const failed = new Set<string>(), tried = new Set<string>(), key = (a: Vec2, c: Vec2) => `${a.x.toFixed(3)},${a.y.toFixed(3)}|${c.x.toFixed(3)},${c.y.toFixed(3)}`
   for (let guard = 0; guard < 400; guard++) {
-    const open = checkLayout(b).airwires.filter(a => a.net === net && !failed.has(key(a.a, a.b))).sort((p, q) => Math.hypot(p.a.x - p.b.x, p.a.y - p.b.y) - Math.hypot(q.a.x - q.b.x, q.a.y - q.b.y))
+    const open = netAirwires(b, net).filter(a => !failed.has(key(a.a, a.b))).sort((p, q) => Math.hypot(p.a.x - p.b.x, p.a.y - p.b.y) - Math.hypot(q.a.x - q.b.x, q.a.y - q.b.y))
     if (!open.length) break
     const a = open[0], k = key(a.a, a.b), la = layersAt(b, a.a, net), lb = layersAt(b, a.b, net)
     const span = Math.hypot(a.a.x - a.b.x, a.a.y - a.b.y)
@@ -400,7 +400,7 @@ export function autoRouteNet(board: Board, net: number, o: AutoRouteOptions): Au
     // Die Luftlinie verbindet die zwei nächsten Punkte der beiden Kupferstücke – oft zwei Pads, die eingeschlossen sind
     // (verschränkte USB-C-Pads), obwohl ein Via oder Bahnende desselben Stücks frei liegt: andere Punktpaare probieren
     if (!f) {
-      const comps = [...(netComponents(analyzeCopper(b, rulesOf(b).clearance)).get(net)?.values() ?? [])]
+      const comps = [...(netComponents(analyzeCopper(b, 0, false, undefined, false, undefined, net)).get(net)?.values() ?? [])]
       const has = (c: { pts: Vec2[] }, p: Vec2) => c.pts.some(q => Math.abs(q.x - p.x) < 1e-6 && Math.abs(q.y - p.y) < 1e-6)
       const ca = comps.find(c => has(c, a.a)), cb = comps.find(c => has(c, a.b))
       if (ca && cb && ca !== cb) {
@@ -425,7 +425,7 @@ export function autoRouteNet(board: Board, net: number, o: AutoRouteOptions): Au
     if (g.viaBlocked) { for (const v of vias) disc(g.viaBlocked, g, v.at, Math.max(o.via.d + 0.1, o.via.drill + 0.3)); forgetGrid() }
     routed++; nTracks += tracks.length; nVias += vias.length
   }
-  const open = checkLayout(b).airwires.filter(a => a.net === net).length
+  const open = netAirwires(b, net).length
   return { board: b, routed, open, tracks: nTracks, vias: nVias, ms: Date.now() - t0 }
 }
 

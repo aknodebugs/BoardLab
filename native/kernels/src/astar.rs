@@ -86,33 +86,44 @@ const DX: [i32; 8] = [1, -1, 0, 0, 1, 1, -1, -1];
 const DY: [i32; 8] = [0, 0, 1, -1, 1, -1, 1, -1];
 
 /// Binärer Min-Heap über (f, Knoten) – exakt wie hpush/hpop in pathfind.ts
-struct Heap { f: Vec<f64>, n: Vec<i32> }
+/// (f, Knoten) liegen zusammen im Speicher – ein Zugriff statt zwei je Vergleich
+struct Heap { h: Vec<(f64, i32)> }
 impl Heap {
+    #[inline]
+    fn len(&self) -> usize { self.h.len() }
+    #[inline]
     fn push(&mut self, f: f64, nd: i32) {
-        let mut i = self.f.len();
-        self.f.push(f); self.n.push(nd);
-        while i > 0 {
-            let p = (i - 1) >> 1;
-            if self.f[p] <= f { break; }
-            self.f[i] = self.f[p]; self.n[i] = self.n[p]; i = p;
-        }
-        self.f[i] = f; self.n[i] = nd;
-    }
-    fn pop(&mut self) -> i32 {
-        let top = self.n[0];
-        let f = self.f.pop().unwrap();
-        let nd = self.n.pop().unwrap();
-        let n = self.f.len();
-        if n > 0 {
-            let mut i = 0;
-            loop {
-                let mut c = 2 * i + 1;
-                if c >= n { break; }
-                if c + 1 < n && self.f[c + 1] < self.f[c] { c += 1; }
-                if self.f[c] >= f { break; }
-                self.f[i] = self.f[c]; self.n[i] = self.n[c]; i = c;
+        let mut i = self.h.len();
+        self.h.push((f, nd));
+        let h = self.h.as_mut_ptr();
+        unsafe {
+            while i > 0 {
+                let p = (i - 1) >> 1;
+                if (*h.add(p)).0 <= f { break; }
+                *h.add(i) = *h.add(p); i = p;
             }
-            self.f[i] = f; self.n[i] = nd;
+            *h.add(i) = (f, nd);
+        }
+    }
+    #[inline]
+    fn pop(&mut self) -> i32 {
+        let top = self.h[0].1;
+        let last = self.h.pop().unwrap();
+        let n = self.h.len();
+        if n > 0 {
+            let f = last.0;
+            let h = self.h.as_mut_ptr();
+            unsafe {
+                let mut i = 0;
+                loop {
+                    let mut c = 2 * i + 1;
+                    if c >= n { break; }
+                    if c + 1 < n && (*h.add(c + 1)).0 < (*h.add(c)).0 { c += 1; }
+                    if (*h.add(c)).0 >= f { break; }
+                    *h.add(i) = *h.add(c); i = c;
+                }
+                *h.add(i) = last;
+            }
         }
         top
     }
@@ -144,9 +155,10 @@ pub extern "C" fn astar(
         let epoch = wk.epoch;
         let Work { gs, came, stamp, .. } = &mut *wk;
         // g-Wert (unbewertet = unendlich) und abgeschlossen – über den Stempel
-        macro_rules! g_of { ($i:expr) => { if stamp[$i] >= epoch { gs[$i] } else { f32::INFINITY } } }
-        macro_rules! closed { ($i:expr) => { stamp[$i] == epoch + 1 } }
-        macro_rules! set_g { ($i:expr, $v:expr, $c:expr) => { gs[$i] = $v; came[$i] = $c; stamp[$i] = epoch; } }
+        // Indizes stammen aus dem Fenster (geprüft) – ohne erneute Grenzprüfung
+        macro_rules! g_of { ($i:expr) => { unsafe { if *stamp.get_unchecked($i) >= epoch { *gs.get_unchecked($i) } else { f32::INFINITY } } } }
+        macro_rules! closed { ($i:expr) => { unsafe { *stamp.get_unchecked($i) == epoch + 1 } } }
+        macro_rules! set_g { ($i:expr, $v:expr, $c:expr) => { unsafe { *gs.get_unchecked_mut($i) = $v; *came.get_unchecked_mut($i) = $c; *stamp.get_unchecked_mut($i) = epoch; } } }
         let id = |l: i32, ix: i32, iy: i32| -> usize { (l as usize * h + (iy - wy0) as usize) * w + (ix - wx0) as usize };
         let hx = |ix: i32, iy: i32| -> f64 {
             let dx = (ix - tx).abs() as f64;
@@ -159,7 +171,7 @@ pub extern "C" fn astar(
         let use_pen = pen_cost >= 0.0 && pen.len() == grid.len();
         let use_vias = use_vias != 0 && via.len() == cells && nl > 1;
         if !connected(grid, via, use_vias, nx, nl, cells, sx, sy, tx, ty, from_mask, to_mask, wx0, wx1, wy0, wy1) { return -1; }
-        let mut heap = Heap { f: Vec::with_capacity(1024), n: Vec::with_capacity(1024) };
+        let mut heap = Heap { h: Vec::with_capacity(4096) };
         let cell = |ix: i32, iy: i32| -> usize { iy as usize * nx as usize + ix as usize };
 
         for l in 0..nl {
@@ -171,7 +183,7 @@ pub extern "C" fn astar(
         }
         let mut goal: i64 = -1;
         let mut count: f64 = 0.0;
-        while !heap.f.is_empty() {
+        while heap.len() > 0 {
             let cur = heap.pop() as usize;
             if closed!(cur) { continue; }
             stamp[cur] = epoch + 1;
@@ -183,12 +195,13 @@ pub extern "C" fn astar(
             count += 1.0;
             if count > max_nodes { break; }
             let m = &grid[l as usize * cells..(l as usize + 1) * cells];
+            let mm = |c: usize| -> u8 { unsafe { *m.get_unchecked(c) } };
             let gc = gs[cur] as f64;
             for d in 0..8 {
                 let nxx = ix + DX[d];
                 let nyy = iy + DY[d];
-                if nxx < wx0 || nxx > wx1 || nyy < wy0 || nyy > wy1 || m[cell(nxx, nyy)] != 0 { continue; }
-                if d >= 4 && (m[cell(nxx, iy)] != 0 || m[cell(ix, nyy)] != 0) { continue; }
+                if nxx < wx0 || nxx > wx1 || nyy < wy0 || nyy > wy1 || mm(cell(nxx, nyy)) != 0 { continue; }
+                if d >= 4 && (mm(cell(nxx, iy)) != 0 || mm(cell(ix, nyy)) != 0) { continue; }
                 let nd = id(l, nxx, nyy);
                 if closed!(nd) { continue; }
                 let step = if d < 4 { 1.0 } else { 1.41421356 };

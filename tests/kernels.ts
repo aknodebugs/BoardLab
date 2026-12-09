@@ -5,6 +5,8 @@ import { importBoard } from '../src/core/importBoard'
 import { demoKicadPcb } from '../src/core/demo'
 import { buildRouteGrid, findPath } from '../src/core/edit/pathfind'
 import { routeAll } from '../src/core/edit/routeAll'
+import { analyzeCopper, checkLayout, netAirwires } from '../src/core/edit/copper'
+import { runDrc } from '../src/core/drc'
 import { kernels } from '../src/core/native/kernels'
 import { WASM_SHA } from '../src/core/native/kernels.wasm.gen'
 import type { Board, Vec2 } from '../src/core/model'
@@ -50,6 +52,22 @@ async function main() {
     const from = bare.footprints.flatMap(f => f.pads).find(p => p.net === nets[0])!.at
     const [a, b] = both(() => findPath(g, from, ['F.Cu'], foreign.at, ['F.Cu'], { vias: false }))
     ok(a === null && b === null, 'kein Weg in beiden Fassungen')
+  }
+
+  console.log('=== Kupferanalyse: Paare, Luftlinien, DRC')
+  {
+    const [a, b] = both(() => analyzeCopper(board, 0.15))
+    ok(JSON.stringify(a) === JSON.stringify(b) && a.pairs.length > 10, `analyzeCopper: ${a.pairs.length} Paare gleich`)
+    const [c, d] = both(() => analyzeCopper(board, 0.5, true, n => 0.2 + (n % 3) * 0.1))
+    ok(JSON.stringify(c) === JSON.stringify(d), `mit Abstand je Netz (wie DRC): ${c.pairs.length} Paare gleich`)
+    const [e, f] = both(() => runDrc(board).violations)
+    ok(JSON.stringify(e) === JSON.stringify(f), `DRC: ${e.length} Meldungen gleich`)
+    // Luftlinien nur aus dem eigenen Kupfer = Luftlinien aus der ganzen Platine (Halbfertig: einige Bahnen entfernt)
+    const half: Board = { ...board, tracks: board.tracks.filter((_, i) => i % 3) }
+    const all = checkLayout(half).airwires
+    const nets2 = [...new Set(all.map(w => w.net))]
+    ok(nets2.length > 2 && nets2.every(n => JSON.stringify(netAirwires(half, n)) === JSON.stringify(all.filter(w => w.net === n))),
+      `netAirwires = checkLayout je Netz (${nets2.length} Netze, ${all.length} Luftlinien)`)
   }
 
   console.log('=== Ganze Platine verlegen: Rust und TypeScript identisch')

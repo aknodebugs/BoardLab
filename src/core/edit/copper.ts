@@ -3,6 +3,7 @@
 // Rein geometrisch auf den Daten des Board-Modells – Kupferflächen zählen so, wie sie in der Datei gefüllt sind.
 import type { Board, Vec2 } from '../model'
 import { arcPoints, distToSegment, padPolygon, pointInPoly } from '../geom'
+import { copperPairsNative } from '../native/kernels'
 
 export type OwnerKind = 'track' | 'via' | 'pad' | 'zone'
 /** Ein zusammenhängendes Kupferteil. i/j: Index im Board (Pad: Bauteil/Pad, Fläche: Zone/Teilfläche). */
@@ -47,8 +48,9 @@ const CELL = 1 // mm
 /** Sammelt alle Kupferteile und findet Paare, die sich berühren (gleiches Netz) oder näher als maxGap kommen (verschiedene Netze).
  * noNet: auch Kupfer ohne Netz aufnehmen (für die DRC – es muss Abstand zu allen Netzen halten).
  * want: nur diese Paare ausrechnen (z. B. nur solche mit einem Netzspannungsnetz) – spart bei großen Prüfabständen die
- * meiste Zeit; die übrigen Paare fehlen dann im Ergebnis, auch die Berührungen gleicher Netze. */
-export function analyzeCopper(board: Board, maxGap: number, noNet = false, reachOf?: (net: number) => number, allPairs = false, want?: (a: Owner, b: Owner) => boolean): Copper {
+ * meiste Zeit; die übrigen Paare fehlen dann im Ergebnis, auch die Berührungen gleicher Netze.
+ * onlyNet: nur das Kupfer dieses Netzes (reicht für dessen Luftlinien und Inseln – die hängen nur am eigenen Kupfer). */
+export function analyzeCopper(board: Board, maxGap: number, noNet = false, reachOf?: (net: number) => number, allPairs = false, want?: (a: Owner, b: Owner) => boolean, onlyNet?: number): Copper {
   const nl = board.copperLayers.length, all = board.copperLayers.map((_, i) => i)
   const li = new Map(board.copperLayers.map((l, i) => [l, i]))
   const owners: Owner[] = []
@@ -57,18 +59,18 @@ export function analyzeCopper(board: Board, maxGap: number, noNet = false, reach
   const prim = (o: number, a: Vec2, b: Vec2, r: number) => { ax.push(a.x); ay.push(a.y); bx.push(b.x); by.push(b.y); pr.push(r); po.push(o) }
 
   board.tracks.forEach((t, i) => {
-    const l = li.get(t.layer); if (l === undefined || (!t.net && !noNet)) return
+    const l = li.get(t.layer); if (l === undefined || (!t.net && !noNet) || (onlyNet !== undefined && t.net !== onlyNet)) return
     const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.2) : [t.a, t.b]
     owners.push({ kind: 'track', i, j: 0, net: t.net, layers: [l], pts: [t.a, t.b], box: boxOf(pts, t.w / 2) })
     for (let k = 1; k < pts.length; k++) prim(owners.length - 1, pts[k - 1], pts[k], t.w / 2)
   })
   board.vias.forEach((v, i) => {
-    if (!v.net && !noNet) return
+    if ((!v.net && !noNet) || (onlyNet !== undefined && v.net !== onlyNet)) return
     owners.push({ kind: 'via', i, j: 0, net: v.net, layers: all, pts: [v.at], box: boxOf([v.at], v.d / 2) })
     prim(owners.length - 1, v.at, v.at, v.d / 2)
   })
   board.footprints.forEach((f, i) => f.pads.forEach((p, j) => {
-    if (p.type === 'np_thru' || (!p.net && !noNet)) return
+    if (p.type === 'np_thru' || (!p.net && !noNet) || (onlyNet !== undefined && p.net !== onlyNet)) return
     const layers = all.filter(l => p.layers.includes(board.copperLayers[l]))
     const poly = padPolygon(p.at, p.size, p.rot, p.shape, p.rratio)
     if (!layers.length || poly.length < 3) return
@@ -76,7 +78,7 @@ export function analyzeCopper(board: Board, maxGap: number, noNet = false, reach
     for (let k = 0, q = poly.length - 1; k < poly.length; q = k++) prim(owners.length - 1, poly[q], poly[k], 0)
   }))
   board.zones.forEach((z, i) => {
-    const l = li.get(z.layer); if (l === undefined || !z.filled || !z.net) return
+    const l = li.get(z.layer); if (l === undefined || !z.filled || !z.net || (onlyNet !== undefined && z.net !== onlyNet)) return
     z.polys.forEach((poly, j) => {
       if (poly.length < 3) return
       const holes = z.holes?.[j]
@@ -85,12 +87,17 @@ export function analyzeCopper(board: Board, maxGap: number, noNet = false, reach
     })
   })
 
+  const N = owners.length
+  const found = new Map<number, CopperPair>()
+  // Rust-Kern: Raster und Paarsuche (gleiche Paare in gleicher Reihenfolge); mit `want` bleibt es bei TypeScript
+  const nat = want ? undefined : copperPairsNative({ ax, ay, bx, by, pr, po }, owners, reachOf ? owners.map(o => reachOf(o.net)) : null, nl, maxGap, allPairs)
+  if (nat) for (let j = 0; j < nat.a.length; j++) found.set(nat.a[j] * N + nat.b[j], { a: nat.a[j], b: nat.b[j], gap: nat.gap[j], at: { x: nat.x[j], y: nat.y[j] }, layer: nat.layer[j] })
   // Raster je Lage: jedes Primitiv in die Zellen, die es (samt Radius und halbem Prüfabstand) berührt
   const grids: Map<number, number[]>[] = Array.from({ length: nl }, () => new Map())
   const key = (cx: number, cy: number) => (cx + 20000) * 65536 + (cy + 20000)
   // Mit reachOf prüft jedes Netz bis zu seinem eigenen Abstand (große Abstände einzelner Klassen bremsen dann nicht alles)
   const reach = (o: number) => reachOf ? reachOf(owners[o].net) : maxGap
-  for (let p = 0; p < po.length; p++) {
+  if (!nat) for (let p = 0; p < po.length; p++) {
     const g = pr[p] + (reachOf ? reach(po[p]) : maxGap / 2) + 1e-3, len = Math.hypot(bx[p] - ax[p], by[p] - ay[p]), n = Math.max(1, Math.ceil(len / 2))
     const cells = new Set<number>()
     for (let s = 0; s < n; s++) {
@@ -102,8 +109,6 @@ export function analyzeCopper(board: Board, maxGap: number, noNet = false, reach
     for (const l of owners[po[p]].layers) { const grid = grids[l]; for (const c of cells) { const a = grid.get(c); if (a) a.push(p); else grid.set(c, [p]) } }
   }
 
-  const N = owners.length
-  const found = new Map<number, CopperPair>()
   // Pads desselben Bauteils: Abstände legt das Bauteil fest – aber gleiche Netze, die sich berühren oder überlappen
   // (z. B. VBUS/GND-Doppelpads der USB-C-Buchse), sind schon verbundenes Kupfer und gehören in die Verbindungsanalyse.
   const relevant = (A: Owner, B: Owner) => (!want || want(A, B)) && (allPairs || !(A.kind === 'zone' && B.kind === 'zone') && !(A.kind === 'pad' && B.kind === 'pad' && A.i === B.i && A.net !== B.net))
@@ -117,7 +122,7 @@ export function analyzeCopper(board: Board, maxGap: number, noNet = false, reach
   for (let p = 0; p < P; p++) { x0[p] = Math.min(ax[p], bx[p]); x1[p] = Math.max(ax[p], bx[p]); y0[p] = Math.min(ay[p], by[p]); y1[p] = Math.max(ay[p], by[p]) }
   // Zwei Primitive teilen sich bei großen Prüfabständen viele Zellen – jedes Paar nur einmal je Lage rechnen
   const done = new Set<number>()
-  for (let l = 0; l < nl; l++) {
+  if (!nat) for (let l = 0; l < nl; l++) {
     done.clear()
     for (const cell of grids[l].values()) {
       for (let x = 0; x < cell.length; x++) {
@@ -235,4 +240,10 @@ export function checkLayout(board: Board, clearance = 0.15): LayoutCheck {
   const copper = analyzeCopper(board, clearance)
   const airwires = ratsnest(copper)
   return { airwires, clashes: clashes(board, copper, clearance), openNets: new Set(airwires.map(a => a.net)).size, ms: Date.now() - t0 }
+}
+
+/** Offene Verbindungen eines Netzes – wie checkLayout(board).airwires für dieses Netz, aber nur aus dessen Kupfer gerechnet
+ * (gleiches Ergebnis in gleicher Reihenfolge; der Autorouter fragt das nach jeder verlegten Verbindung). */
+export function netAirwires(board: Board, net: number): Airwire[] {
+  return ratsnest(analyzeCopper(board, 0, false, undefined, false, undefined, net)).filter(a => a.net === net)
 }
