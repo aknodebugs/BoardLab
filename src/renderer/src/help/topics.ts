@@ -930,6 +930,26 @@ export const TOPICS: HelpTopic[] = [
     see: ['measure', 'flow', 'expect']
   },
   {
+    id: 'datasheets', title: 'Datenblätter lesen und zitieren', group: 'Prüfen und Simulieren',
+    summary: 'PDF-Datenblatt lokal einlesen: Absolute-Maximum-Werte, Betriebsbedingungen, Pins und Referenzspannung mit Seite und Zitat – automatisch gelesen, immer zu prüfen.',
+    body: [
+      { p: 'Im Schritt **Messen** oben auf **Datenblätter** umschalten. BoardLab liest ein PDF-Datenblatt **auf diesem Rechner** nach Textregeln – ohne KI, ohne Internet, ohne Konto. Gefunden werden die Tabelle der Absolute Maximum Ratings, die empfohlenen Betriebsbedingungen, die Pinbeschreibung, die Referenzspannung (VREF/VFB) sowie Ein-/Ausgangsspannung, Ruhestrom und Schaltfrequenz.' },
+      { steps: [
+        '**Teilenummer eintragen** (oder unter „Ohne Datenblatt“ ein Bauteil anklicken) und **PDF wählen …**.',
+        '**Auszug ansehen:** Jede Zeile nennt Seite, Lesung (hoch, mittel, niedrig) und – per Klick – das gelesene Zitat. Mit dem Suchfeld findet man Begriffe im Datenblatt (deutsch oder englisch, Umlaute und Einheiten egal), mit „Seite ansehen“ die Originalseite.',
+        '**Prüfen:** Alle Werte sind **automatisch gelesen – bitte prüfen**. Was BoardLab nicht sicher lesen kann, bleibt weg und steht unter „Nicht gefunden“.'
+      ] },
+      { list: [
+        '**Entwurfsprüfung:** Die Absolute-Maximum-Spannungen werden gegen die Netzspannung am Pin geprüft (Warnung ab 80 % als Faustregel, Fehler über der Grenze). Nur bei sicher passendem Pinnamen im Schaltplan, sonst „Zuordnung prüfen“.',
+        '**Inbetriebnahme-Checkliste:** Eine eindeutig gelesene Referenzspannung ersetzt den Tabellenwert samt Toleranz; Herkunft „Datenblatt <Datei> S. n, automatisch gelesen – bitte prüfen“.',
+        '**Im Projekt** steht nur der Auszug mit Dateiname und Prüfsumme, nicht das PDF. Die Volltextsuche geht, solange das PDF in dieser Sitzung geöffnet ist; danach über „PDF erneut wählen“.',
+        '**Für dein Wiki (Markdown):** speichert den Auszug mit Quelle und Seitenangaben als Datei; ablegen musst du sie selbst.',
+        '**Grenzen:** Gescannte PDFs (nur Bild) bleiben leer, es gibt keine Texterkennung. Tabellen mit mehreren Bauteilvarianten übernehmen die strengste Grenze mit Lesung „niedrig“. Strom- und Temperaturgrenzen werden angezeigt, aber noch nicht geprüft.',
+        '**Technik:** PDF-Lesen mit pdf.js (Apache-2.0), läuft komplett lokal.'
+      ] }
+    ]
+  },
+  {
     id: 'expect', title: 'Prüfungen: Soll gegen Ist', group: 'Prüfen und Simulieren',
     summary: 'Sollwert mit Toleranz für eine Spannung, einen Strom oder eine Leistung festlegen – BoardLab rechnet nach jeder Änderung neu und zeigt ✓ oder ✗.',
     body: [

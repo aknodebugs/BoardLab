@@ -16,6 +16,7 @@ import { emptyConfig, parseOhm, simulateBoard, type CircuitConfig } from '../cir
 import { autoNet, describeConnectors, type ConnInfo } from '../circuit/connectors'
 import { autoPowers, effectivePowers, type AutoPower } from '../thermal/autoPower'
 import { netCurrents } from '../current/ampacity'
+import { datasheetVref } from '../datasheet/limits'
 
 // ---------------------------------------------------------------- Typen
 
@@ -369,7 +370,12 @@ function findRegulators(c: Ctx): Reg[] {
     if (!placed(f) || !/^(U|IC|VR|PS|REG|N)$/.test(prefixOf(f))) continue
     const seed = findSeed(f.value, f.props.LibRef ?? '', f.lib)
     const vt = `${f.value} ${f.props.LibRef ?? ''}`
-    const vref = VREF.find(e => e.re.test(vt))
+    let vref: VrefEntry | undefined = VREF.find(e => e.re.test(vt))
+    // Datenblatt-Auszug des Projekts (Reiter „Datenblätter“): eindeutig gelesene Referenzspannung ersetzt den Tabellenwert samt Herkunft
+    const dsv = datasheetVref(b, f)
+    if (dsv && (vref || (dsv.symbol === 'VFB' && (seed?.cls === 'switcher' || seed?.cls === 'ldo')))) {
+      vref = { re: vref?.re ?? /./, kind: vref?.kind ?? (seed?.cls === 'ldo' ? 'ldo' : 'switcher'), top: vref?.top, boost: vref?.boost, vref: dsv.vref, min: dsv.min, max: dsv.max, src: dsv.label }
+    }
     const fixed = seed?.vout ?? (seed?.cls === 'ldo' || seed?.cls === 'switcher' || /regulator|regler|LDO/i.test(`${f.lib} ${f.props.Description ?? ''}`) ? regulatorOut(f.value) ?? regulatorOut(f.props.LibRef ?? '') : undefined)
     if (!seed || !['ldo', 'switcher', 'psu'].includes(seed.cls)) if (!vref && fixed === undefined) continue
     const kind: Reg['kind'] = seed && ['ldo', 'switcher', 'psu'].includes(seed.cls) ? seed.cls as Reg['kind'] : vref ? vref.kind : 'unknown'

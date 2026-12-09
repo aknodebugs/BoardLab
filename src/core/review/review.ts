@@ -9,6 +9,7 @@ import { findSeed, pinoutFor } from '../parts/db'
 import { unitPins } from '../schematic/schematic'
 import { netVoltages } from './voltages'
 import { esp32Rules } from './esp32'
+import { datasheetFindings } from '../datasheet/limits'
 import { physicsRules } from './physics'
 import { splitWaived, type Waived } from './waivers'
 
@@ -242,6 +243,9 @@ function designReviewRaw(board: Board): ReviewFinding[] {
   // ---------- Bauteil-Physik: MLCC-Gleichspannung, Rückspeisung, Logikpegel, Widerstandslast, Schottky, Tantal ----------
   out.push(...physicsRules(board, volts))
 
+  // ---------- Datenblatt-Grenzwerte: Absolute-Maximum-Spannungen aus dem automatisch gelesenen Datenblatt-Auszug ----------
+  out.push(...datasheetFindings(board, volts))
+
   // ---------- Spannungen: was hergeleitet wurde (zum Nachprüfen) ----------
   {
     const derived = [...volts].filter(([, x]) => x.derived)
@@ -257,3 +261,5 @@ function designReviewRaw(board: Board): ReviewFinding[] {
 
 /** Zahl der Regeln, die auf dieser Platine überhaupt etwas zu prüfen hatten – für die „ohne Befund"-Zeile. */
 export const REVIEW_RULES = ['Spannungen', 'ESP32-Pinregeln', 'USB-C-Abschluss', 'I²C-Pull-ups', 'LED-Vorwiderstände', 'adressierbare LEDs', 'Quarz-Lastkondensatoren', 'Reglerkondensatoren', 'MOSFET-Gates', 'Reset/Enable', 'Anschlussbelegung', 'Netze mit einem Anschluss', 'MLCC-Kapazität unter Gleichspannung', 'Rückspeisung über Schutzdioden', 'Logikpegel zwischen Versorgungen', 'ESP32-ADC-Bereich', '0-Ω-Brücken und Widerstandslast', 'Schottky-Sperrstrom', 'Tantal an Steckereingängen']
+/** Nur geprüft, wenn dem Projekt Datenblätter zugeordnet sind (Reiter „Datenblätter“) */
+export const REVIEW_RULE_DATASHEET = 'Datenblatt-Grenzwerte (Absolute Maximum)'

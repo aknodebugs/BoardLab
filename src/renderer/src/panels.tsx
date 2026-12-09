@@ -11,7 +11,7 @@ import type { ThermalResult, ThermalSettings } from '@core/thermal/solver'
 import { ampsFromWatts, effectivePowers, wattsFromAmps, type AutoPower } from '@core/thermal/autoPower'
 import { runChecks, netStats, type Finding } from '@core/checks'
 import { runDrc, drcWaivable } from '@core/drc'
-import { designReviewSplit, reviewWaivable, REVIEW_RULES } from '@core/review/review'
+import { designReviewSplit, reviewWaivable, REVIEW_RULES, REVIEW_RULE_DATASHEET } from '@core/review/review'
 import { splitWaived, type Waivable } from '@core/review/waivers'
 import { waiverEntries } from '@core/review/waiverReport'
 import { findingWaivable, WaiveButton, WaivedList, WaiverManager } from './waiverUi'
@@ -522,7 +522,7 @@ export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow, o
       ...gen.filter(x => x.drc).map(x => ({ ...x, bulk: drc.violations.filter(v => v.kind === x.drc && v.severity === 'warn').map(drcWaivable) })),
       ...sp.open.map(x => ({ ...x, w: findingWaivable(x) }))
     ]
-    if (!open.some(x => x.category === 'Schaltung')) open.push({ severity: 'ok', category: 'Schaltung', title: 'Schaltungsregeln ohne Befund', detail: 'Geprüft: ' + REVIEW_RULES.join(', ') + '.' })
+    if (!open.some(x => x.category === 'Schaltung')) open.push({ severity: 'ok', category: 'Schaltung', title: 'Schaltungsregeln ohne Befund', detail: 'Geprüft: ' + [...REVIEW_RULES, ...(board.datasheets ? [REVIEW_RULE_DATASHEET] : [])].join(', ') + '.' })
     const order = { error: 0, warn: 1, info: 2, ok: 3 }
     open.sort((a, b) => order[a.severity] - order[b.severity])
     const waived = [

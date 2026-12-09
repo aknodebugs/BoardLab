@@ -140,6 +140,8 @@ export interface Board {
   checks?: import('./review/expect').SimCheck[]
   /** Freigegebene Warnungen mit Begründung (Fehler lassen sich nie freigeben) */
   waivers?: import('./review/waivers').Waiver[]
+  /** Datenblätter je Bauteiltyp (Schlüssel: Teilenummer in Großbuchstaben und Ziffern): automatisch gelesener Auszug mit Seiten und Zitaten, nicht das PDF */
+  datasheets?: Record<string, import('./datasheet/types').DsEntry>
 }
 
 export const isTop = (layer: string) => layer.startsWith('F.')

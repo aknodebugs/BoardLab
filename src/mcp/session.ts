@@ -27,6 +27,11 @@ import type { Board, Footprint, Vec2 } from '../core/model'
 import { importBoard } from '../core/importBoard'
 import { eprj3Board } from './eprj3'
 import { saveProject } from '../core/edit/project'
+import { readPdfFile } from '../core/datasheet/pdfNode'
+import { pageTexts } from '../core/datasheet/pdf'
+import { buildIndex, indexOfQuotes, search, type PageIndex } from '../core/datasheet/search'
+import { dskey, makeEntry, partsOf, samePart, withDatasheet } from '../core/datasheet/store'
+import type { DsRow } from '../core/datasheet/types'
 import { checkLayout } from '../core/edit/copper'
 import { refillZones } from '../core/edit/pour'
 import { runDrc, drcSummary, type DrcKind } from '../core/drc'
@@ -652,6 +657,60 @@ export class Session {
     const y = s.symbols[idx[0]]
     return { ref: y.ref, value: y.value, footprint: y.footprint || null }
   }
+  // ---------- Datenblätter ----------
+  /** Volltext der in dieser Sitzung eingelesenen PDFs je Teilenummer-Schlüssel (nicht im Projekt gespeichert) */
+  private dsText = new Map<string, PageIndex>()
+  /** Ein PDF-Datenblatt lesen und dem Bauteiltyp zuordnen: Auszug (Absolute Maximum, Betriebsbedingungen, Pins, Referenzspannung) mit Seite und Zitat. Nur der Auszug kommt ins Projekt. */
+  async datasheetImport(a: { path: string; mpn?: string }) {
+    const b = this.need()
+    const path = resolve(a.path)
+    if (!existsSync(path)) throw new Error(`Datei nicht gefunden: ${a.path}`)
+    const pdf = await readPdfFile(path)
+    const entry = makeEntry(a.mpn?.trim() || '', pdf, pdf.file)
+    const mpn = a.mpn?.trim() || entry.extract.part?.text || pdf.file.replace(/\.pdf$/i, '')
+    const e = { ...entry, mpn }
+    this.board = withDatasheet(b, e)
+    this.dsText.set(dskey(mpn), buildIndex(pageTexts(pdf)))
+    const x = e.extract
+    const row = (r: DsRow) => ({ name: r.name, ...(r.symbol ? { symbol: r.symbol } : {}), ...(r.min !== undefined ? { min: r.min } : {}), ...(r.typ !== undefined ? { typ: r.typ } : {}), ...(r.max !== undefined ? { max: r.max } : {}), unit: r.unit, page: r.page, confidence: r.conf, ...(r.note ? { note: r.note } : {}), quote: r.quote })
+    return {
+      mpn, file: pdf.file, pages: pdf.numPages, sha256: pdf.sha, parts_using: partsOf(this.board, e).map(f => f.ref),
+      warning: 'Alle Werte sind automatisch aus dem PDF gelesen (Textregeln, keine KI) und müssen im Datenblatt geprüft werden – Seite und Zitat stehen dabei.',
+      ...(x.title ? { title: x.title.text } : {}), abs: x.abs.map(row), recommended: x.rec.map(row), pins: x.pins.length,
+      pin_list: x.pins.slice(0, 60).map(p => ({ pin: p.num, name: p.name, ...(p.type ? { type: p.type } : {}), ...(p.func ? { function: p.func } : {}), page: p.page, confidence: p.conf })),
+      reference_voltage: x.refs.map(r => ({ symbol: r.symbol, ...(r.min !== undefined ? { min: r.min } : {}), ...(r.typ !== undefined ? { typ: r.typ } : {}), ...(r.max !== undefined ? { max: r.max } : {}), unit: r.unit, page: r.page, confidence: r.conf, quote: r.quote })),
+      specs: x.specs.map(s => ({ key: s.key, ...(s.min !== undefined ? { min: s.min } : {}), ...(s.typ !== undefined ? { typ: s.typ } : {}), ...(s.max !== undefined ? { max: s.max } : {}), unit: s.unit, page: s.page, confidence: s.conf })),
+      not_found: x.notes
+    }
+  }
+  /** Volltextsuche im Datenblatt (Seite und Ausschnitt je Treffer); ohne geladenes PDF im gespeicherten Auszug. */
+  async datasheetSearch(a: { query: string; mpn?: string; limit?: number }) {
+    const b = this.need()
+    const all = Object.values(b.datasheets ?? {})
+    if (!all.length) throw new Error('Im Projekt ist noch kein Datenblatt zugeordnet (datasheet_import).')
+    const list = a.mpn ? all.filter(e => samePart(e.mpn, a.mpn!)) : all
+    if (!list.length) throw new Error(`Kein Datenblatt für ${a.mpn} im Projekt. Vorhanden: ${all.map(e => e.mpn).join(', ')}.`)
+    const hits: { mpn: string; file: string; page: number; snippets: string[]; source: 'Volltext' | 'Auszug' }[] = []
+    let full = 0
+    for (const e of list) {
+      const idx = this.dsText.get(dskey(e.mpn))
+      if (idx) full++
+      const x = e.extract
+      const index = idx ?? indexOfQuotes([...x.abs, ...x.rec, ...x.pins, ...x.refs, ...x.specs].map(r => ({ page: r.page, text: r.quote })))
+      for (const h of search(index, a.query, a.limit ?? 12)) hits.push({ mpn: e.mpn, file: e.file, page: h.page, snippets: h.snippets.map(s => s.text), source: idx ? 'Volltext' : 'Auszug' })
+    }
+    return {
+      query: a.query, hits: hits.slice(0, a.limit ?? 12),
+      source: full === list.length ? 'Volltext der eingelesenen PDFs' : full ? 'Volltext (soweit das PDF in dieser Sitzung eingelesen wurde), sonst gespeicherter Auszug' : 'gespeicherter Auszug (nur die Zitate der erkannten Zeilen) – für die Volltextsuche das PDF mit datasheet_import erneut einlesen',
+      note: 'Alles automatisch gelesen – Seite im Datenblatt prüfen.'
+    }
+  }
+  /** Zugeordnete Datenblätter mit dem, was gelesen wurde */
+  datasheetList() {
+    const b = this.need()
+    return Object.values(b.datasheets ?? {}).map(e => ({ mpn: e.mpn, file: e.file, pages: e.pages, read: e.added, parts: partsOf(b, e).map(f => f.ref), absolute_maximum_rows: e.extract.abs.length, pins: e.extract.pins.length, reference_voltage: e.extract.refs.map(r => ({ symbol: r.symbol, typ: r.typ, unit: r.unit, page: r.page })), full_text_loaded: this.dsText.has(dskey(e.mpn)) }))
+  }
+
   // ---------- Bauteiltabelle ----------
   /** Alle Bauteile aus Schaltplan und Platine mit ihren Feldern – wie die Bauteiltabelle der App. */
   partsTable(a: { group?: boolean }) {

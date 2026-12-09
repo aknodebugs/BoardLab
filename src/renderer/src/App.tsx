@@ -37,6 +37,7 @@ import { netIndexByName } from '@core/edit/netOverview'
 import { colorsOnly, netRules, rulesOf } from '@core/rules'
 import { MeasurePanel, type Probe, type ScopeData } from './measurePanel'
 import { BringupPanel } from './bringupPanel'
+import { DatasheetPanel } from './datasheetPanel'
 import { ExpectPanel } from './expectPanel'
 import type { CheckResult, ExpectRun } from '@core/review/expect'
 import { buildCircuit, emptyConfig, type BuiltCircuit, type CircuitConfig } from '@core/circuit/build'
@@ -204,7 +205,7 @@ export function App() {
   const keepLive = useRef(false)
   const [simCfg, setSimCfg] = useState<CircuitConfig>(emptyConfig())
   /** Messen: Simulation, Soll/Ist-Prüfungen oder Inbetriebnahme-Checkliste */
-  const [measureView, setMeasureView] = useState<'sim' | 'checks' | 'bringup'>(() => { const v = localStorage.getItem('boardlab:measureView'); return v === 'bringup' || v === 'checks' ? v : 'sim' })
+  const [measureView, setMeasureView] = useState<'sim' | 'checks' | 'bringup' | 'datasheets'>(() => { const v = localStorage.getItem('boardlab:measureView'); return v === 'bringup' || v === 'checks' || v === 'datasheets' ? v : 'sim' })
   useEffect(() => { localStorage.setItem('boardlab:measureView', measureView) }, [measureView])
   const [simData, setSimData] = useState<ScopeData | null>(null)
   const [simPower, setSimPower] = useState<Record<string, number> | null>(null)
@@ -1126,12 +1127,14 @@ export function App() {
               <button className={measureView === 'sim' ? 'on' : ''} onClick={() => setMeasureView('sim')}>Simulation</button>
               <button className={measureView === 'checks' ? 'on' : ''} onClick={() => setMeasureView('checks')} data-help="expect">Prüfungen{board.checks?.length ? ` (${board.checks.length})` : ''}</button>
               <button className={measureView === 'bringup' ? 'on' : ''} onClick={() => setMeasureView('bringup')}>Inbetriebnahme</button>
+              <button className={measureView === 'datasheets' ? 'on' : ''} onClick={() => setMeasureView('datasheets')} data-help="datasheets">Datenblätter{board.datasheets ? ` (${Object.keys(board.datasheets).length})` : ''}</button>
             </div>}
             {tab === 'measure' && measureView === 'checks' && <ExpectPanel board={board} pkgs={pkgs} lib={lib} cfg={simCfg} powers={effPowers} thermal={result} ambient={settings.ambient}
               run={{ results: chkRun?.results ?? [], busy: chkBusy, stale: chkStale, error: chkRun?.error, ms: chkRun?.ms, runNow: startChecks }}
               onChange={b => editBoard(b, { view: true })} showSpot={r => { setSelected(r); viewer.current?.focus(r) }} quickNets={quickNets} />}
             {tab === 'measure' && measureView === 'bringup' && <BringupPanel board={board} pkgs={pkgs} lib={lib} cfg={simCfg} powers={powers} thermal={result} ambient={settings.ambient}
               onChange={b => editBoard(b, { view: true })} showSpot={s => { setSelected(s.ref); viewer.current?.focus(s.ref) }} />}
+            {tab === 'measure' && measureView === 'datasheets' && <DatasheetPanel board={board} onChange={b => editBoard(b, { view: true })} />}
             {tab === 'measure' && measureView === 'sim' && <MeasurePanel built={circuit.b} buildError={circuit.err} data={simData} live={simLive} running={simRunning} runSnap={runSnap} toggleLive={toggleLive}
               windowMs={windowMs} setWindowMs={setWindowMs} cfg={simCfg} setCfg={setSimCfg} probes={probes} setProbes={setProbes} red={red} black={black} setRed={setRed} setBlack={setBlack}
               selected={selected} toggleSwitch={toggleSwitch} power={simPower} applyPowers={applyPowers} findings={simFindings} simTime={simData ? simData.t[simData.t.length - 1] : 0} failed={simFailed}

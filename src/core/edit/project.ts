@@ -3,6 +3,7 @@
 import type { Board } from '../model'
 import { sanitizeChecks } from '../review/expect'
 import { sanitizeWaivers } from '../review/waivers'
+import { sanitizeDatasheets } from '../datasheet/store'
 
 export const PROJECT_EXT = 'boardlab'
 /**
@@ -62,5 +63,8 @@ export function loadProject(text: string, migrations: Migrations = MIGRATIONS): 
   const checks = sanitizeChecks(b.checks), waivers = sanitizeWaivers(b.waivers)
   if (checks) b.checks = checks; else delete b.checks
   if (waivers) b.waivers = waivers; else delete b.waivers
+  // Datenblätter (0.7.1): ältere Projekte haben keine, kaputte Einträge fallen weg
+  const datasheets = sanitizeDatasheets(b.datasheets)
+  if (datasheets) b.datasheets = datasheets; else delete b.datasheets
   return b
 }
