@@ -1895,6 +1895,21 @@ Im Schritt **Stückliste & Export** steht über der Stückliste eine Zusammenfas
 
 > 💡 **Tipp:** Für eine Kostenschätzung mit Leiterplatte und Bestückung: Bestellampel und **Preisschätzung** darüber.
 
+#### Rüstgebühr sparen (JLC-Optimierer)
+
+Unter der Stückliste sucht BoardLab für jedes **Extended**-Teil einen Ersatz aus dem Basic- und Preferred-Sortiment von JLCPCB. So entfällt die einmalige Rüstgebühr von etwa 3 $ je Extended-Teil und Bestellung. Je Vorschlag stehen bisher → neu, der Status, die Begründung je Kriterium (✓ erfüllt, ? Angabe fehlt, ✗ schlechter) und die Ersparnis für die gewählte Zahl Platinen: Preisunterschied je Stück × Stückzahl plus die wegfallende Rüstgebühr.
+
+- **Widerstände**: gleicher Wert, gleiche Baugröße (0402, 0603 …), Toleranz gleich oder enger, Leistung gleich oder höher.
+- **Keramikkondensatoren**: gleicher Wert und gleiche Baugröße, Nennspannung mindestens wie bisher, Dielektrikum gleich oder besser (C0G vor X7R vor X5R); Y5V nie. Ist die bisherige Nennspannung unbekannt, muss der Ersatz die Spannung am Netz × 1,5 aushalten (Tantal × 2) – der Vorschlag heißt dann „prüfen".
+- **Tantal, Spulen, Ferrite**: gleicher Wert und gleiches Gehäuse; dazu Strom, Gleichstromwiderstand bzw. ESR, soweit die Daten sie nennen.
+- **Halbleiter, ICs und alles Übrige**: nur dieselbe Teilenummer im selben Gehäuse. Gleichwertig nur beim selben Hersteller; ein anderer Hersteller oder nur derselbe Grundtyp heißt „prüfen". Ohne gleiche Teilenummer gibt es keinen Vorschlag.
+
+1. **Tauschen** je Zeile übernimmt LCSC-Nummer, Hersteller-Teilenummer, Hersteller und JLC-Klasse – in Schaltplan und Platine, rückgängig mit Strg+Z.
+2. **Alle gleichwertigen tauschen** nimmt je Position den besten gleichwertigen Ersatz. „prüfen"-Vorschläge bleiben dabei außen vor; einzeln getauscht fragt BoardLab vorher nach.
+3. Unter **Ohne Vorschlag** steht je Position, warum nichts passt.
+
+> ⚠️ **Achtung:** „gleichwertig" heißt: jedes Kriterium ist aus den Beschreibungen bei JLCPCB belegt. Die Daten des bisherigen Teils kommen mit der Online-Abfrage der Preise; ohne sie vergleicht BoardLab mit Wert, Footprint und Feldern des Bauteils, und fehlende Angaben machen den Vorschlag zu „prüfen". Vor der Bestellung bei „prüfen" das Datenblatt vergleichen.
+
 Siehe auch: [Preisschätzung und günstigere Teile](#t-bom-price) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Bauteiltabelle: Werte, Footprints, LCSC-Nummern und „nicht bestücken"](#t-sch-fields) · [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken)
 
 <a id="t-bom-assembly"></a>

@@ -139,6 +139,8 @@ export interface Sortiment {
   map: Map<string, PriceSource>
   /** Zeitpunkt des Abrufs bei JLCPCB (ISO), soweit die Datei ihn trägt */
   built?: string
+  /** die Teile selbst mit Beschreibung, Gehäuse und Hersteller (für den JLC-Optimierer) */
+  parts?: OnlinePart[]
 }
 
 /** Antwort von /ext/jlc/stock bzw. Inhalt von online/jlc-sortiment.json → Preisquellen je LCSC-Nummer. */
@@ -147,8 +149,9 @@ export function sortimentPrices(j: unknown): Sortiment {
   const built = typeof b === 'string' && b ? b : undefined
   const asOf = built?.slice(0, 10)
   const map = new Map<string, PriceSource>()
-  for (const h of parseJlcSearch(j).hits) map.set(h.code, { prices: h.prices, ...(h.jlc ? { jlc: h.jlc } : {}), stock: h.stock, from: 'sortiment', ...(asOf ? { asOf } : {}) })
-  return { map, ...(built ? { built } : {}) }
+  const parts = parseJlcSearch(j).hits
+  for (const h of parts) map.set(h.code, { prices: h.prices, ...(h.jlc ? { jlc: h.jlc } : {}), stock: h.stock, from: 'sortiment', ...(asOf ? { asOf } : {}) })
+  return { map, ...(built ? { built } : {}), parts }
 }
 
 /** Name des Fenster-Ereignisses, mit dem eine Ansicht meldet, dass sie das Sortiment neu geholt hat (?refresh=1). */
@@ -319,8 +322,10 @@ export interface OnlineAnswers extends LcscAnswers {
   jlcAsked: Set<string>
   /** Abfrage ohne verwertbare Antwort (Netz, Server) – bleibt offen, „erneut abfragen" */
   failed: Set<string>
+  /** Teiledaten (Beschreibung, Gehäuse, Hersteller) aus den Antworten – JLCPCB vor LCSC; für den JLC-Optimierer */
+  info: Map<string, OnlinePart>
 }
-export const emptyAnswers = (): OnlineAnswers => ({ jlc: new Map(), jlcAsked: new Set(), online: new Map(), noData: new Set(), notAtLcsc: new Set(), failed: new Set() })
+export const emptyAnswers = (): OnlineAnswers => ({ jlc: new Map(), jlcAsked: new Set(), online: new Map(), noData: new Set(), notAtLcsc: new Set(), failed: new Set(), info: new Map() })
 
 /** Zugriff nach außen: JLCPCB gebündelt (Antwort wie /ext/jlc/parts), LCSC je Nummer (wie lcscPart; null = kein Katalogeintrag). */
 export interface PriceIo {
@@ -349,7 +354,7 @@ export async function fetchOnlinePrices(codes: string[], a: OnlineAnswers, io: P
       if (failed.has(c)) { a.failed.add(c); continue }
       a.jlcAsked.add(c)
       const h = hits.get(c)
-      if (h) a.jlc.set(c, { prices: h.prices.filter(p => p.price > 0), ...(h.jlc ? { jlc: h.jlc } : {}), stock: h.stock, from: 'jlc' })
+      if (h) { a.jlc.set(c, { prices: h.prices.filter(p => p.price > 0), ...(h.jlc ? { jlc: h.jlc } : {}), stock: h.stock, from: 'jlc' }); a.info.set(c, h) }
     }
   }
   const askLcsc = todo.filter(c => !a.failed.has(c) && !tierPrice(a.jlc.get(c)?.prices ?? [], 1) && !a.online.has(c) && !a.noData.has(c))
@@ -359,6 +364,7 @@ export async function fetchOnlinePrices(codes: string[], a: OnlineAnswers, io: P
     try {
       const part = await io.lcsc(c)
       noteLcscAnswer(a, c, part)
+      if (part && !a.info.has(c)) a.info.set(c, part)
       if (!part && a.jlc.has(c)) a.notAtLcsc.delete(c)
     } catch { a.failed.add(c) }
   }

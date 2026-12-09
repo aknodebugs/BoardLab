@@ -1007,6 +1007,12 @@ aside > h3:first-child { border-top: none; padding-top: 4px; margin-top: 12px; }
 .tbl.bom .lc .chip { margin-left: 0; }
 .tbl.bom tfoot td { border-top: 1px solid var(--line); border-bottom: none; padding-top: 8px; }
 .tbl.bom .sub.warn, .hint .warn { color: var(--warn); }
+.tbl.bom.opt .sub .warn { color: var(--warn); }
+.tbl.bom.opt tr.alt td { border-top: none; padding-top: 0; }
+.tbl.bom.opt td:first-child { width: auto; }
+.tbl.bom.opt td:first-child > .chip { margin: 0 4px 0 0; }
+.tbl.bom.opt td.pr { vertical-align: top; }
+.tbl.bom.opt .swap { margin-top: 6px; }
 .jlc { font-size: 10.5px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line); }
 .jlc.basic { color: var(--ok); border-color: #4ad38a55; }
 .jlc.preferred { color: var(--info); border-color: #6aa9ff55; }

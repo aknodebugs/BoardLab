@@ -1016,7 +1016,17 @@ export const TOPICS: HelpTopic[] = [
         'Die Maus über einem Stückpreis zeigt die Quelle und den Lagerbestand. **Basic** (grün), **Preferred** (blau) und **Extended** (orange) stehen unter der LCSC-Nummer.'
       ] },
       { warn: 'Positionen ohne LCSC-Nummer oder ohne Preis fehlen in der Summe; die Zeile über der Tabelle sagt, wie viele es sind. Preise ändern sich laufend, verbindlich ist der Warenkorb bei JLCPCB.' },
-      { tip: 'Für eine Kostenschätzung mit Leiterplatte und Bestückung: Bestellampel und **Preisschätzung** darüber.' }
+      { tip: 'Für eine Kostenschätzung mit Leiterplatte und Bestückung: Bestellampel und **Preisschätzung** darüber.' },
+      { h: 'Rüstgebühr sparen (JLC-Optimierer)' },
+      { p: 'Unter der Stückliste sucht BoardLab für jedes **Extended**-Teil einen Ersatz aus dem Basic- und Preferred-Sortiment von JLCPCB. So entfällt die einmalige Rüstgebühr von etwa 3 $ je Extended-Teil und Bestellung. Je Vorschlag stehen bisher → neu, der Status, die Begründung je Kriterium (✓ erfüllt, ? Angabe fehlt, ✗ schlechter) und die Ersparnis für die gewählte Zahl Platinen: Preisunterschied je Stück × Stückzahl plus die wegfallende Rüstgebühr.' },
+      { list: [
+        '**Widerstände**: gleicher Wert, gleiche Baugröße (0402, 0603 …), Toleranz gleich oder enger, Leistung gleich oder höher.',
+        '**Keramikkondensatoren**: gleicher Wert und gleiche Baugröße, Nennspannung mindestens wie bisher, Dielektrikum gleich oder besser (C0G vor X7R vor X5R); Y5V nie. Ist die bisherige Nennspannung unbekannt, muss der Ersatz die Spannung am Netz × 1,5 aushalten (Tantal × 2) – der Vorschlag heißt dann „prüfen".',
+        '**Tantal, Spulen, Ferrite**: gleicher Wert und gleiches Gehäuse; dazu Strom, Gleichstromwiderstand bzw. ESR, soweit die Daten sie nennen.',
+        '**Halbleiter, ICs und alles Übrige**: nur dieselbe Teilenummer im selben Gehäuse. Gleichwertig nur beim selben Hersteller; ein anderer Hersteller oder nur derselbe Grundtyp heißt „prüfen". Ohne gleiche Teilenummer gibt es keinen Vorschlag.'
+      ] },
+      { steps: ['**Tauschen** je Zeile übernimmt LCSC-Nummer, Hersteller-Teilenummer, Hersteller und JLC-Klasse – in Schaltplan und Platine, rückgängig mit Strg+Z.', '**Alle gleichwertigen tauschen** nimmt je Position den besten gleichwertigen Ersatz. „prüfen"-Vorschläge bleiben dabei außen vor; einzeln getauscht fragt BoardLab vorher nach.', 'Unter **Ohne Vorschlag** steht je Position, warum nichts passt.'] },
+      { warn: '„gleichwertig" heißt: jedes Kriterium ist aus den Beschreibungen bei JLCPCB belegt. Die Daten des bisherigen Teils kommen mit der Online-Abfrage der Preise; ohne sie vergleicht BoardLab mit Wert, Footprint und Feldern des Bauteils, und fehlende Angaben machen den Vorschlag zu „prüfen". Vor der Bestellung bei „prüfen" das Datenblatt vergleichen.' }
     ],
     see: ['bom-price', 'bom-order', 'sch-fields', 'assistant-mitdenken']
   },
