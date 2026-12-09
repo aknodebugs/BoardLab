@@ -9,6 +9,7 @@ import { analyzeCopper, checkLayout, netComponents, segSeg } from './copper'
 import { corner45 } from './edit'
 import { neededWidth } from '../current/ampacity'
 import { neckedTracks } from './neck'
+import { astarNative, forgetGrid } from '../native/kernels'
 
 export interface RouteGrid {
   pitch: number; x0: number; y0: number; nx: number; ny: number
@@ -236,9 +237,15 @@ export function findPath(g: RouteGrid, from: Vec2, fromLayers: string[], to: Vec
   const wx0 = Math.max(0, Math.floor(Math.min(sx, tx) - pad)), wx1 = Math.min(g.nx - 1, Math.ceil(Math.max(sx, tx) + pad))
   const wy0 = Math.max(0, Math.floor(Math.min(sy, ty) - pad)), wy1 = Math.min(g.ny - 1, Math.ceil(Math.max(sy, ty) + pad))
   const W = wx1 - wx0 + 1, H = wy1 - wy0 + 1, NL = g.layers.length, N = W * H * NL
+  const viaCost = (o.viaCost ?? 6) / g.pitch
+  const maxNodes = o.maxNodes ?? 4e6
+  // Rust-Kern (gleiches Ergebnis, deutlich schneller); ohne ihn die TypeScript-Fassung
+  const nat = astarNative(g, sx, sy, tx, ty, fl, tl, useVias, wx0, wx1, wy0, wy1, viaCost, o.penalty, maxNodes)
+  const nodes = nat === undefined ? astarTs() : nat ? Array.from(nat) : null
+  if (!nodes) return null
+  function astarTs(): number[] | null {
   const gs = new Float32Array(N).fill(Infinity), came = new Int32Array(N).fill(-1), closed = new Uint8Array(N)
   const id = (l: number, ix: number, iy: number) => (l * H + (iy - wy0)) * W + (ix - wx0)
-  const viaCost = (o.viaCost ?? 6) / g.pitch
   const hx = (ix: number, iy: number) => { const dx = Math.abs(ix - tx), dy = Math.abs(iy - ty); return (Math.max(dx, dy) + 0.41421356 * Math.min(dx, dy)) * 1.001 }
   // Binärer Heap über (f, Knoten)
   const hf: number[] = [], hn: number[] = []
@@ -250,7 +257,6 @@ export function findPath(g: RouteGrid, from: Vec2, fromLayers: string[], to: Vec
   }
   for (const l of fl) { if (g.blocked[l][sy * g.nx + sx]) continue; const s = id(l, sx, sy); gs[s] = 0; hpush(hx(sx, sy), s) }
   let goal = -1, count = 0
-  const maxNodes = o.maxNodes ?? 4e6
   while (hf.length) {
     const cur = hpop(); if (closed[cur]) continue
     closed[cur] = 1
@@ -276,7 +282,8 @@ export function findPath(g: RouteGrid, from: Vec2, fromLayers: string[], to: Vec
   }
   if (goal < 0) return null
   const nodes: number[] = []; for (let c = goal; c >= 0; c = came[c]) nodes.push(c)
-  nodes.reverse()
+  return nodes.reverse()
+  }
   const runs: { layer: string; pts: Vec2[] }[] = [], vias: Vec2[] = []
   let curL = -1
   for (const nd of nodes) {
@@ -415,7 +422,7 @@ export function autoRouteNet(board: Board, net: number, o: AutoRouteOptions): Au
     const tracks = f.runs.flatMap(r => pieces(r).flatMap(p => neckedTracks(b, p.pts, r.layer, p.w, net).tracks)), vias: Via[] = f.vias.map(at => ({ at, d: o.via.d, drill: o.via.drill, net }))
     b = { ...b, tracks: [...b.tracks, ...tracks], vias: [...b.vias, ...vias], edited: true }
     // neue Vias sperren ihre Umgebung für weitere Vias
-    if (g.viaBlocked) for (const v of vias) disc(g.viaBlocked, g, v.at, Math.max(o.via.d + 0.1, o.via.drill + 0.3))
+    if (g.viaBlocked) { for (const v of vias) disc(g.viaBlocked, g, v.at, Math.max(o.via.d + 0.1, o.via.drill + 0.3)); forgetGrid() }
     routed++; nTracks += tracks.length; nVias += vias.length
   }
   const open = checkLayout(b).airwires.filter(a => a.net === net).length
@@ -509,6 +516,7 @@ export function fanoutPads(board: Board, net: number, o: FanoutOptions): FanoutR
     if (!hit) { failed.push({ ref: f.ref, pad: p.num, at: p.at }); continue }
     b = { ...b, tracks: [...b.tracks, ...pathTracks(hit.pts, layer, w, net)], vias: [...b.vias, { at: hit.c, d: o.via.d, drill: o.via.drill, net }], edited: true }
     for (const m of [g, gw]) disc(m.viaBlocked!, m, hit.c, Math.max(o.via.d + 0.1, o.via.drill + 0.3) + o.via.d / 2)
+    forgetGrid()
     added++; done++
   }
   return { board: b, added, done, failed }

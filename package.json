@@ -19,6 +19,7 @@
     "test:kern": "tsx tests/run.ts",
     "perf": "tsx tools/perf.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build:wasm": "tsx tools/build-wasm.ts",
     "help:shots": "electron tools/help-shots.cjs"
   },
   "dependencies": {
