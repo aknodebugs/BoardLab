@@ -14,6 +14,8 @@ import { simulateThermal, defaultThermalSettings, type HeatMap, type ThermalSett
 import { simulateCurrent, defaultCurrentSettings, type CurrentTerminal } from '../src/core/current/solver'
 import { simulateNets } from '../src/core/current/flow'
 import type { Board, Vec2 } from '../src/core/model'
+import { dcWave, squareWave, type SimNetlist } from '../src/core/sim/netlist'
+import { runSim } from '../src/core/sim/run'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -190,6 +192,25 @@ async function main() {
       `simulateNets ${Object.keys(terms).join(', ')} (mit Vias, ${c.results.map(r => r.loads.length).join('/')} Lasten, ${c.results.map(r => r.iterations).join('/')} Schritte) – gleich${d2 ? ' – ' + d2 : ''} · Rust ${tc.toFixed(0)} ms, TypeScript ${te.toFixed(0)} ms`)
     ok(prog[0].length > 3 && JSON.stringify(prog[0]) === JSON.stringify(prog[1]), `Fortschritt gleich (${prog[0].length} Meldungen)`)
   }
+
+  console.log('=== Schaltungslöser: Rust = TypeScript (bitgenau)')
+  {
+    const nl: SimNetlist = { nodes: ['0', 'in', 'sw', 'out', 'g', 'd', 'rail'], elems: [
+      { t: 'V', ref: 'V1', a: 1, b: 0, wave: dcWave(12), rs: 0.02 },
+      { t: 'SW', ref: 'Q1', a: 1, b: 2, cp: 0, cn: 0, ron: 0.05, roff: 1e9, vth: 0, mode: 'pwm', f: 100e3, duty: 0.45, delay: 0, pmos: false },
+      { t: 'D', ref: 'D1', a: 0, k: 2, is: 1e-14, n: 1, vt: 0.025852 }, { t: 'L', ref: 'L1', a: 2, b: 3, l: 100e-6, rs: 0.02 }, { t: 'C', ref: 'C1', a: 3, b: 0, c: 22e-6 }, { t: 'R', ref: 'RL', a: 3, b: 0, r: 10 },
+      { t: 'REG', ref: 'U1', in: 3, out: 6, gnd: 0, vset: 3.3, dropout: 0.3, iq: 0.004, eff: 1, kind: 'ldo', rout: 0.05 },
+      { t: 'V', ref: 'VG', a: 4, b: 0, wave: squareWave(0, 3.3, 2000, 0.4), rs: 0 }, { t: 'R', ref: 'R1', a: 6, b: 5, r: 33 },
+      { t: 'SW', ref: 'Q2', a: 5, b: 0, cp: 4, cn: 0, ron: 0.2, roff: 1e9, vth: 2, mode: 'ctrl', f: 0, duty: 0, delay: 0, pmos: false }, { t: 'C', ref: 'C2', a: 6, b: 0, c: 10e-6 }] }
+    for (const method of [1, 2] as const) {
+      const [a, b, ta, tb] = both(() => runSim(nl, { tstop: 2e-3, method, uic: true }, [3, 5, 6, 7 + 6], true))
+      const d = differs({ ...a, engine: 0 }, { ...b, engine: 0 })
+      ok(!d && a.t.length > 100, `${method === 1 ? 'Backward-Euler' : 'Trapez'}: Abwärtswandler + Regler + MOSFET, ${a.t.length} Zeitpunkte, ${a.stats[1]} abgelehnte Schritte – gleich${d ? ' – ' + d : ''} · Rust ${ta.toFixed(0)} ms, TypeScript ${tb.toFixed(0)} ms`)
+    }
+    const [a, b] = both(() => runSim(nl, { tstop: 0 }, [3, 5, 6], true))
+    ok(!differs({ ...a, engine: 0 }, { ...b, engine: 0 }), 'Arbeitspunkt – gleich')
+  }
+
 
   console.log(failed ? `\n${failed} Test(s) fehlgeschlagen` : '\nAlle Tests bestanden')
   process.exit(failed ? 1 : 0)

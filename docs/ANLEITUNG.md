@@ -12,7 +12,7 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 **Layout:** [Layout: Überblick](#t-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route) · [Leiterbahnbreite ändern, ganzen Pfad wählen, Einschnürung](#t-layout-width) · [Ansicht drehen und von unten ansehen](#t-layout-view) · [Fremde Bahnen wegschieben (Push-and-Shove)](#t-layout-shove) · [Offene Verbindungen fertig verlegen lassen](#t-layout-open) · [Kupferflächen und Vias](#t-layout-pour) · [Platinenumriss – auch frei geformt aus SVG oder DXF](#t-layout-outline) · [Ecken abrunden – mit Radius wie im CAD](#t-layout-fillet) · [Auf genaue Koordinaten setzen](#t-layout-coords) · [Beschriftung bearbeiten: Texte, Bezeichner und Logos verschieben, drehen, skalieren](#t-layout-labels) · [Kupferlagen: 1, 2, 4 oder 6 wählen und jederzeit ändern](#t-layers) · [Lagen – Kupfer, Druck und Umriss per Klick wählen](#t-layout-layers) · [Skizzieren wie in Inventor und Fusion](#t-sketch) · [Skizze: Abhängigkeiten](#t-sketch-constraints) · [Skizze: Bemaßen – Länge, Abstand, Winkel, R und Ø](#t-sketch-dims) · [Skizze ändern: Stutzen, Dehnen, Versatz, Spiegeln, Muster](#t-sketch-modify) · [Skizze: Parameter und Formeln](#t-sketch-params) · [Skizze: Bohrungen, Kupferflächen, Sperrbereiche](#t-sketch-features) · [Skizze: Umriss und Bohrungen projizieren](#t-sketch-project) · [Regelprüfung im Layout](#t-layout-drc) · [Regeln und Netzklassen](#t-layout-rules) · [Strom je Leiterbahn](#t-layout-current) · [Rechner: Leiterbahn, Via, Impedanz, Abstand, Widerstände](#t-calc) · [Längenabgleich und Differenzpaare](#t-layout-length) · [Netzübersicht: alle Netze mit Länge, Vias und Stand](#t-layout-nets) · [Feinschliff: Teardrops, Via-Stitching, Prüfpunkte, Beschriftung, Logo](#t-layout-finish) · [Prüfpunkte und Passermarken](#t-layout-testpoints)
 
-**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Messen: Schaltung simulieren](#t-measure) · [Inbetriebnahme-Checkliste](#t-bringup) · [Datenblätter lesen und zitieren](#t-datasheets) · [Prüfungen: Soll gegen Ist](#t-expect) · [Warnungen freigeben](#t-waivers) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [EMV-Analyse](#t-emc)
+**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Messen: Schaltung simulieren](#t-measure) · [Inbetriebnahme-Checkliste](#t-bringup) · [Datenblätter lesen und zitieren](#t-datasheets) · [Prüfungen: Soll gegen Ist](#t-expect) · [Schaltungsanalyse: Verlauf, Streuung, Fehler](#t-circuit-sim) · [Warnungen freigeben](#t-waivers) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [EMV-Analyse](#t-emc)
 
 **Bestellen:** [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Preisschätzung und günstigere Teile](#t-bom-price) · [Fertiger vergleichen (Preis-Richtwert)](#t-bom-compare) · [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Bestückungsvorschau und Pin 1](#t-bom-assembly) · [Fertigungsdaten erzeugen (Gerber, Stückliste, Bestückung)](#t-bom-fab)
 
@@ -1815,6 +1815,27 @@ Im Schritt **Messen** oben auf **Prüfungen** umschalten. Eine Prüfung sagt: �
 > ⚠️ **Achtung:** Die Simulation ist ein Modell: Ströme von ICs ohne Modell fehlen, Regler sind ideal. Ein ✓ ersetzt die Messung an der bestückten Platine nicht – dafür gibt es die Inbetriebnahme-Checkliste.
 
 Siehe auch: [Messen: Schaltung simulieren](#t-measure) · [Inbetriebnahme-Checkliste](#t-bringup) · [Warnungen freigeben](#t-waivers)
+
+<a id="t-circuit-sim"></a>
+### Schaltungsanalyse: Verlauf, Streuung, Fehler
+
+*Die Schaltung aus dem Schaltplan als Modell rechnen: Spannungen und Ströme über der Zeit, Streuung durch Bauteiltoleranzen und was bei Unterbrechung oder Kurzschluss passiert.*
+
+Im Schritt **Messen** auf **Schaltungsanalyse** umschalten. BoardLab übersetzt den Schaltplan in ein Rechenmodell (Widerstände, Kondensatoren, Spulen, Dioden und LEDs, MOSFET als Schalter, Linear- und Schaltregler, Einspeisungen) und rechnet es lokal – ohne Zusatzprogramm und ohne Internet.
+
+1. **Messgröße wählen:** Spannung an einem Netz oder Strom durch ein Bauteil. Zeitbereich 0 ms ergibt den Gleichstrom-Arbeitspunkt, sonst einen Verlauf mit angepasster Schrittweite.
+2. **Einspeisung und Lasten prüfen:** Einspeisungen werden aus Steckern mit benannten Netzen (z. B. +5V) abgeleitet und als angenommen gekennzeichnet; Spannung änderbar. ICs haben kein Modell – ihren Strom als Last (Strom oder Widerstand) nachtragen.
+3. **Rechnen:** Kurven, Mittelwert, Effektivwert und Spitze-Spitze erscheinen mit einem Konvergenzbericht. **Toleranzen streuen lassen** zeigt Verteilung, Perzentile und die Bauteile mit dem größten Anteil; **Einzelfehler durchspielen** listet, welche Unterbrechung, welcher Kurzschluss oder welche Wertabweichung die Messgröße aus dem Sollband bringt.
+4. **SPICE-Netzliste (.cir)** speichert das Modell als Textdatei für andere Programme.
+
+- **Toleranzen:** Steht im Wert „1%“, gilt das. Sonst ist es je Bauteilart **geschätzt**: Widerstand 1 %, Kondensator 5–20 %, Spule 20 %, Regler 2 %, Einspeisung 5 %. Das Band zählt als ±3σ (Annahme). Gleicher Seed, gleiches Ergebnis.
+- **Nicht simuliert** (ausklappbare Liste im Panel): ICs, Schutzdioden (TVS, Z), Bipolartransistoren, Stecker und Mehrpol-Bauteile. Geschätzte Werte (z. B. Durchlassspannung einer LED nach Farbe, Schwellspannung eines MOSFET) sind je Bauteil aufgeführt.
+- **Rechenkern:** Rust (WebAssembly) mit identischem TypeScript-Ersatz; beide liefern bitgleiche Ergebnisse.
+- Auch per MCP: `sim_run`, `sim_montecarlo`, `sim_faults`, `sim_spice`.
+
+> ⚠️ **Achtung:** Ein Modell mit idealisierten Bauteilen (Kondensatoren und Spulen ohne ESR und Sättigung, Regler ohne Anlaufverhalten, MOSFET ohne Kapazitäten). Es ersetzt weder die Messung an der bestückten Platine noch eine SPICE-Simulation mit Herstellermodellen.
+
+Siehe auch: [Messen: Schaltung simulieren](#t-measure) · [Prüfungen: Soll gegen Ist](#t-expect) · [Inbetriebnahme-Checkliste](#t-bringup)
 
 <a id="t-waivers"></a>
 ### Warnungen freigeben

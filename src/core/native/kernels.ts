@@ -187,3 +187,24 @@ export function currentCgNative(N: number, s: { gr: Float64Array; gd: Float64Arr
   while (k.cg_run(maxIt, tol)) onProgress?.(k.cg_res())
   return { x: f64(5).slice(), it: k.cg_it(), res: k.cg_res() }
 }
+
+// ------------------------------------------------------------------ Schaltungslöser (src/core/sim)
+interface SimExports { sim_prep(ne: number, nn: number, np: number): void; sim_ptr(k: number): number; sim_out(k: number): number; sim_xlen(): number; sim_run(): number }
+
+/** Der Schaltungslöser im Rust-Kern: Eingaben wie in src/core/sim/netlist.ts (compile) und engine.ts (packOptions). undefined = Kern nicht verfügbar. */
+export function simNative(c: { ne: number; nn: number; ty: Int32Array; nd: Int32Array; par: Float64Array }, opts: Float64Array, probes: Int32Array):
+  { status: number; t: Float64Array; data: Float64Array; x: Float64Array; cur: Float64Array; stats: Float64Array } | undefined {
+  const k = kernels() as unknown as (KernelExports & SimExports) | null
+  if (!k || !('sim_run' in k)) return undefined
+  const np = probes.length
+  k.sim_prep(c.ne, c.nn, np)
+  new Int32Array(k.memory.buffer, k.sim_ptr(0), c.ne).set(c.ty)
+  new Int32Array(k.memory.buffer, k.sim_ptr(1), c.ne * 4).set(c.nd)
+  new Float64Array(k.memory.buffer, k.sim_ptr(2), c.par.length).set(c.par)
+  new Int32Array(k.memory.buffer, k.sim_ptr(3), np).set(probes)
+  new Float64Array(k.memory.buffer, k.sim_ptr(4), opts.length).set(opts)
+  const status = k.sim_run()
+  const f = (i: number, n: number) => new Float64Array(k.memory.buffer, k.sim_out(i), n).slice()
+  const stats = f(4, 10), rows = stats[8]
+  return { status, t: f(0, rows), data: f(1, rows * np), x: f(2, k.sim_xlen()), cur: f(3, c.ne), stats }
+}

@@ -66,6 +66,7 @@ import { boardOnlyRefs } from '../core/edit/edit'
 import { isFiducial } from '../core/model'
 import { applyTestPoint, testPointFootprint, testPointPlan, tpLibId, TP_SIZES } from '../core/edit/testpoints'
 import { applyFiducials, fiducialFootprint, fiducialPlan, FID_LIB_ID } from '../core/edit/fiducials'
+import { simRun, simMonteCarlo, simFaults, simSpice, type SimRunArgs, type SimMcArgs, type SimFaultArgs, type SimSpiceArgs } from './sim'
 import { calcClearance, calcImpedance, calcResistors, calcTrace, setDiffPairTool, setNetCurrentTool, setStackupTool, type CalcClearanceArgs, type CalcImpedanceArgs, type CalcResistorsArgs, type CalcTraceArgs, type SetDiffPairArgs, type SetNetCurrentArgs, type SetStackupArgs } from './calc'
 import { stackupOf } from '../core/stackup'
 import { applyFieldEdits, changeText, fieldLabel, groupRows, partRows, planFieldEdits, planLines, positionCount, type FieldEdit, type FieldKey, type PartRow } from '../core/schematic/fields'
@@ -507,6 +508,11 @@ export class Session {
   calcImpedance(a: CalcImpedanceArgs) { return calcImpedance(this.board, a) }
   calcClearance(a: CalcClearanceArgs) { return calcClearance(a) }
   calcResistors(a: CalcResistorsArgs) { return calcResistors(a) }
+  // ---------- Schaltungssimulation (Logik in sim.ts; lesen nur)
+  simRun(a: SimRunArgs) { return simRun(this.need(), a) }
+  simMonteCarlo(a: SimMcArgs) { return simMonteCarlo(this.need(), a) }
+  simFaults(a: SimFaultArgs) { return simFaults(this.need(), a) }
+  simSpice(a: SimSpiceArgs) { return simSpice(this.need(), a) }
   setStackup(a: SetStackupArgs) { const r = setStackupTool(this.need(), a); if (r.board) this.board = r.board; return r.out }
   setDiffPair(a: SetDiffPairArgs) { const r = setDiffPairTool(this.need(), a); this.board = r.board; return r.out }
   setNetCurrent(a: SetNetCurrentArgs) { const r = setNetCurrentTool(this.need(), a); this.board = r.board; return r.out }

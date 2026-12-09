@@ -6,6 +6,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { Session } from './session'
 import { registerCalcTools } from './calcTools'
+import { registerSimTools } from './simTools'
 import { MCU_IDS } from '../core/design/controllers'
 
 export interface ToolHooks {
@@ -182,5 +183,6 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
   tool('export_fab', 'Fertigungsdaten erzeugen und prüfen: Gerber, Bohrdaten, IPC-356, Stückliste und Bestückungsliste für JLCPCB als ZIP, dazu das Projekt und optional ein Bericht – in einen Ordner (Standard: Dokumente/BoardLab/<Name>-<Datum>). Bestellt nichts.',
     { folder: z.string().optional().describe('Zielordner'), qty: z.number().int().positive().optional(), report: z.string().optional().describe('Bericht als Markdown, wird als Bericht.md abgelegt') }, a => s.exportFab(a), true)
   registerCalcTools(tool, s)
+  registerSimTools(tool, s)
   return names
 }

@@ -47,7 +47,8 @@ const TOOL_LABEL: Record<string, string> = {
   add_test_point: 'Prüfpunkt', add_fiducials: 'Passermarken',
   run_drc: 'Regelprüfung', get_rules: 'Regeln lesen', set_rules: 'Regeln ändern', set_net_class: 'Netzklasse',
   net_overview: 'Netzübersicht', set_net_color: 'Netzfarbe',
-  calc_trace: 'Leiterbahn rechnen', calc_impedance: 'Impedanz rechnen', calc_clearance: 'Abstand rechnen', calc_resistors: 'Widerstände rechnen', set_stackup: 'Lagenaufbau', set_diff_pair: 'Differenzpaar', set_net_current: 'Strom am Netz'
+  calc_trace: 'Leiterbahn rechnen', calc_impedance: 'Impedanz rechnen', calc_clearance: 'Abstand rechnen', calc_resistors: 'Widerstände rechnen', set_stackup: 'Lagenaufbau', set_diff_pair: 'Differenzpaar', set_net_current: 'Strom am Netz',
+  sim_run: 'Schaltung simulieren', sim_montecarlo: 'Toleranz-Streuung', sim_faults: 'Fehleranalyse', sim_spice: 'SPICE-Netzliste'
 }
 /** Die wichtigsten Angaben eines Werkzeugaufrufs in einer Zeile. */
 export function toolDetail(input: unknown): string {

@@ -977,6 +977,27 @@ export const TOPICS: HelpTopic[] = [
     see: ['measure', 'bringup', 'waivers']
   },
   {
+    id: 'circuit-sim', title: 'Schaltungsanalyse: Verlauf, Streuung, Fehler', group: 'Prüfen und Simulieren',
+    summary: 'Die Schaltung aus dem Schaltplan als Modell rechnen: Spannungen und Ströme über der Zeit, Streuung durch Bauteiltoleranzen und was bei Unterbrechung oder Kurzschluss passiert.',
+    body: [
+      { p: 'Im Schritt **Messen** auf **Schaltungsanalyse** umschalten. BoardLab übersetzt den Schaltplan in ein Rechenmodell (Widerstände, Kondensatoren, Spulen, Dioden und LEDs, MOSFET als Schalter, Linear- und Schaltregler, Einspeisungen) und rechnet es lokal – ohne Zusatzprogramm und ohne Internet.' },
+      { steps: [
+        '**Messgröße wählen:** Spannung an einem Netz oder Strom durch ein Bauteil. Zeitbereich 0 ms ergibt den Gleichstrom-Arbeitspunkt, sonst einen Verlauf mit angepasster Schrittweite.',
+        '**Einspeisung und Lasten prüfen:** Einspeisungen werden aus Steckern mit benannten Netzen (z. B. +5V) abgeleitet und als angenommen gekennzeichnet; Spannung änderbar. ICs haben kein Modell – ihren Strom als Last (Strom oder Widerstand) nachtragen.',
+        '**Rechnen:** Kurven, Mittelwert, Effektivwert und Spitze-Spitze erscheinen mit einem Konvergenzbericht. **Toleranzen streuen lassen** zeigt Verteilung, Perzentile und die Bauteile mit dem größten Anteil; **Einzelfehler durchspielen** listet, welche Unterbrechung, welcher Kurzschluss oder welche Wertabweichung die Messgröße aus dem Sollband bringt.',
+        '**SPICE-Netzliste (.cir)** speichert das Modell als Textdatei für andere Programme.'
+      ] },
+      { list: [
+        '**Toleranzen:** Steht im Wert „1%“, gilt das. Sonst ist es je Bauteilart **geschätzt**: Widerstand 1 %, Kondensator 5–20 %, Spule 20 %, Regler 2 %, Einspeisung 5 %. Das Band zählt als ±3σ (Annahme). Gleicher Seed, gleiches Ergebnis.',
+        '**Nicht simuliert** (ausklappbare Liste im Panel): ICs, Schutzdioden (TVS, Z), Bipolartransistoren, Stecker und Mehrpol-Bauteile. Geschätzte Werte (z. B. Durchlassspannung einer LED nach Farbe, Schwellspannung eines MOSFET) sind je Bauteil aufgeführt.',
+        '**Rechenkern:** Rust (WebAssembly) mit identischem TypeScript-Ersatz; beide liefern bitgleiche Ergebnisse.',
+        'Auch per MCP: `sim_run`, `sim_montecarlo`, `sim_faults`, `sim_spice`.'
+      ] },
+      { warn: 'Ein Modell mit idealisierten Bauteilen (Kondensatoren und Spulen ohne ESR und Sättigung, Regler ohne Anlaufverhalten, MOSFET ohne Kapazitäten). Es ersetzt weder die Messung an der bestückten Platine noch eine SPICE-Simulation mit Herstellermodellen.' }
+    ],
+    see: ['measure', 'expect', 'bringup']
+  },
+  {
     id: 'waivers', title: 'Warnungen freigeben', group: 'Prüfen und Simulieren',
     summary: 'Eine Warnung mit Begründung bewusst hinnehmen: Sie zählt nicht mehr gegen „bestellfertig", bleibt aber sichtbar und steht im Bericht.',
     body: [
