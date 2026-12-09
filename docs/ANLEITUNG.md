@@ -1720,7 +1720,27 @@ BoardLab baut aus der Platine eine Schaltung und rechnet sie durch. Oben steht, 
 - **Taster und Schalter** lassen sich während der Simulation betätigen.
 - **Firmware**: ein kleines Programm für den Controller eintragen; die Pins schalten in der Simulation, der serielle Monitor zeigt Ausgaben.
 
-> ⚠️ **Achtung:** Bauteile ohne Modell werden ausgelassen. Unter „Bauteilmodelle" steht, welche das sind – das Ergebnis gilt dann nur für den Rest.
+#### Anschlüsse
+
+Unter **Anschlüsse** steht jeder Stecker als Schnittstelle mit seinen Pins nach Rolle: bei USB-C zum Beispiel VBUS, CC1/CC2, D+/D−, SBU und GND, bei Stiftleisten und Klemmen die Versorgung oder das Signal dahinter („über F2 an PWR_IN_RAW"). Die Rolle kommt aus dem Pad-Namen (A4B9 = VBUS, A5 = CC1), dem Netznamen oder der USB-Standardbelegung. Je Netz wählst du offen, Quelle in V oder Last in Ω gegen Masse.
+
+- **USB:** VBUS wird als Einspeisung mit 5 V vorbelegt (USB 2.0 Spec 7.2.1: 4,75–5,25 V am Host-Port). An CC1/CC2 sucht BoardLab das Rd von 5,1 kΩ gegen GND (USB Type-C Spec 4.11.1, ±20 %); fehlt es, erscheint ein Hinweis – eine USB-C-Quelle schaltet VBUS sonst nicht ein. D+/D− und SBU bleiben offen, Daten werden nicht simuliert.
+- **Versorgung aus dem Netznamen:** Heißt das Netz (oder das Netz hinter einer Sicherung) z. B. +12V, wird es mit 12 V eingespeist. Ein Netz hinter einer Sicherung, deren Eingang schon versorgt wird, bekommt keine zweite Einspeisung.
+- **Batterie:** Knopfzelle CR… mit 3,0 V (IEC 60086-1), Li-Ionen-Zelle mit 3,7 V (geschätzt).
+- Jede Vorgabe trägt ihre Begründung; ein eigener Wert ersetzt sie.
+
+#### Expertenmodus: jeden Steckerpin einzeln
+
+Mit **Expertenmodus: jeden Steckerpin einzeln** stellst du jeden Pin für sich ein: **Spannungsquelle** (Spannung und Innenwiderstand), **Last** als Widerstand in Ω oder als Konstantstrom in A, **Signal** als Rechteck (Low- und High-Pegel, Frequenz, Tastgrad, Innenwiderstand) oder **mit GND verbunden**. „wie Netz" übernimmt die Vorgabe des Netzes.
+
+- Eine Pin-Einstellung gilt vor der Vorgabe seines Netzes; die Netzzeile zeigt dann „Netz-Vorgabe ruht".
+- Stehen an Pins desselben Netzes verschiedene Quellen, Signale oder GND (z. B. A4B9 mit 5 V und B4A9 mit 9 V), erscheint eine Warnung, und die Pins sind markiert.
+- Die Konstantstromlast zieht ihren Strom ab 0,5 V; darunter verhält sie sich wie ein Widerstand (geschätzt, typisch für elektronische Lasten) – an einem unversorgten Netz zieht sie die Spannung nicht ins Negative.
+- Die Rp-Pull-ups einer USB-C-Quelle bildest du so nach: CC1 als Spannungsquelle 5 V mit 56 kΩ Innenwiderstand (Standard-USB-Strom, USB Type-C Spec 4.11.1).
+- **in Ansicht zeigen** rückt den Stecker in der 3D-Ansicht in die Mitte. Ein Klick auf ein Pad setzt weiterhin die Messspitzen.
+- Ausgeschaltet bleiben die Pin-Einstellungen gespeichert, wirken aber nicht.
+
+> ⚠️ **Achtung:** Bauteile ohne Modell werden ausgelassen. Unter „Bauteilmodelle" steht, welche das sind – das Ergebnis gilt dann nur für den Rest. Schutzdioden (TVS, ESD) leiten im Normalbetrieb nicht und werden nicht simuliert.
 
 Siehe auch: [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Ströme: Spannungsabfall und Stromdichte](#t-current)
 

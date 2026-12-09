@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import type { Finding } from '@core/checks'
-import type { BuiltCircuit, CircuitConfig, ExtCfg, PinCfg } from '@core/circuit/build'
+import { connPinDefault, type BuiltCircuit, type CircuitConfig, type ConnInfo, type ConnPin, type ConnPinCfg, type ExtCfg, type ExtNet, type PinCfg } from '@core/circuit/build'
 import { measure, si, type Measurement } from '@core/circuit/measure'
 import type { Transpiled } from '@core/firmware/transpile'
 
@@ -95,7 +95,133 @@ function Scope({ t, traces }: { t: Float32Array; traces: { y: Float32Array; unit
   )
 }
 
-export function MeasurePanel({ built, buildError, data, live, running, runSnap, toggleLive, windowMs, setWindowMs, cfg, setCfg, probes, setProbes, red, black, setRed, setBlack, selected, toggleSwitch, power, applyPowers, findings, simTime, failed, fwSrc, setFwSrc, fwOn, setFwOn, fw, fwActive, serial, fwError }: {
+const de = (v: number) => String(+v.toPrecision(4)).replace('.', ',')
+const extText = (a: ExtCfg) => a.role === 'source' ? `Quelle ${de(a.value)} V` : a.role === 'load' ? `Last ${de(a.value)} Ω` : 'offen'
+/** Erklärung zu Pins, die bewusst offen bleiben. */
+const ROLE_NOTE: Partial<Record<ConnPin['role'], string>> = {
+  dp: 'USB-2.0-Datenleitung – bleibt offen, Daten werden nicht simuliert.',
+  dn: 'USB-2.0-Datenleitung – bleibt offen, Daten werden nicht simuliert.',
+  sbu1: 'Seitenband (Alternate Mode), bei USB 2.0 ungenutzt.',
+  sbu2: 'Seitenband (Alternate Mode), bei USB 2.0 ungenutzt.',
+  sstx: 'SuperSpeed-Leitung – nicht simuliert.',
+  ssrx: 'SuperSpeed-Leitung – nicht simuliert.',
+  id: 'OTG-Kennung (Micro-USB).'
+}
+const HOW: Record<ConnPin['how'], string> = { pad: 'aus dem Pad-Namen', net: 'aus dem Netznamen', std: 'aus der USB-Standardbelegung (angenommen)', type: 'aus der Steckerart', '': '' }
+
+/** Zahleneingabe mit Einheit */
+function Num({ value, unit, min = 0, set, title }: { value: number; unit: string; min?: number; set: (v: number) => void; title?: string }) {
+  return <div className="num" title={title}><input type="number" min={min} step="any" value={value} onChange={e => { const v = +e.target.value; if (Number.isFinite(v)) set(Math.max(min, v)) }} /><em>{unit}</em></div>
+}
+
+/** Vorgabe eines Netzes: offen / Quelle (V) / Last (Ω). */
+function ExtCtl({ x, setExt }: { x: ExtNet; setExt: (net: string, patch: Partial<ExtCfg>, base: ExtCfg) => void }) {
+  return (
+    <div className="termctl">
+      <select value={x.applied.role} onChange={e => setExt(x.net, { role: e.target.value as ExtCfg['role'] }, x.applied)}><option value="none">offen</option><option value="source">Quelle</option><option value="load">Last</option></select>
+      {x.applied.role !== 'none' && <Num value={x.applied.value} unit={x.applied.role === 'source' ? 'V' : 'Ω'} set={v => setExt(x.net, { value: v }, x.applied)} />}
+    </div>
+  )
+}
+
+/** Anschlüsse: im einfachen Modus je Stecker nach Netz zusammengefasst, im Expertenmodus jeder Steckerpin einzeln. */
+function ConnSection({ built, cfg, setCfg, showPart }: { built: BuiltCircuit; cfg: CircuitConfig; setCfg: (c: CircuitConfig) => void; showPart: (ref: string) => void }) {
+  const expert = !!cfg.connExpert
+  const extOf = new Map(built.ext.map(x => [x.net, x]))
+  const setExt = (net: string, patch: Partial<ExtCfg>, base: ExtCfg) => setCfg({ ...cfg, ext: { ...cfg.ext, [net]: { ...base, ...patch } } })
+  const stored = cfg.connPins ?? {}
+  const pinCfg = (key: string): ConnPinCfg | undefined => stored[key]?.role ? { ...connPinDefault(), ...stored[key] } as ConnPinCfg : undefined
+  const setPin = (key: string, patch: Partial<ConnPinCfg> | null, base?: ConnPinCfg) => {
+    const next = { ...stored }
+    if (patch === null) delete next[key]; else next[key] = { ...(base ?? connPinDefault()), ...patch }
+    setCfg({ ...cfg, connPins: next })
+  }
+  const state = new Map(built.connPins.map(s => [s.key, s]))
+  const resting = Object.values(stored).filter(c => c?.role).length
+  const shown = new Set(built.conns.flatMap(c => c.pins.map(p => p.net)))
+  const other = built.ext.filter(x => !shown.has(x.net))
+  const bare = (p: ConnPin) => p.label.replace(' (nicht angeschlossen)', '')
+
+  /** Einfacher Modus: Pins eines Steckers nach Netz zusammengefasst. */
+  const simpleRows = (c: ConnInfo) => {
+    const groups = new Map<string, ConnPin[]>()
+    for (const p of c.pins) if (p.net && !p.gnd) { const l = groups.get(p.net) ?? []; l.push(p); groups.set(p.net, l) }
+    const gnd = c.pins.filter(p => p.gnd), nc = c.pins.filter(p => !p.net)
+    return <>
+      {[...groups].map(([net, ps]) => {
+        const x = extOf.get(net)
+        const labels = [...new Set(ps.map(p => p.label))].join(' / ')
+        const note = ps.map(p => p.detail ?? ROLE_NOTE[p.role]).find(Boolean)
+        return (
+          <div key={net} className="crow">
+            <div className="top"><b>{labels}</b><span title={`${ps.map(p => p.pad).join(', ')} · ${net}`}>{ps.map(p => p.pad).join(', ')} · {net}</span>{x && <ExtCtl x={x} setExt={setExt} />}</div>
+            {note && <div className="sub">{note}</div>}
+            {x?.suggested && x.applied.role !== 'none' && <div className="sub ok">Vorgabe: {x.why}</div>}
+            {x && !x.suggested && x.why && <div className="sub">{x.why[0].toUpperCase() + x.why.slice(1)}.</div>}
+            {x?.byPins && <div className="sub warn">Netz-Vorgabe ruht – Pin-Einstellung an {x.byPins.join(', ')} (Expertenmodus).</div>}
+          </div>)
+      })}
+      {gnd.length > 0 && <div className="crow"><div className="top"><b>GND</b><span>{gnd.map(p => p.pad).join(', ')} · Bezugspotential</span></div></div>}
+      {nc.length > 0 && <div className="crow dim"><div className="sub">Nicht angeschlossen: {nc.map(p => bare(p) === 'nicht angeschlossen' ? p.pad : `${bare(p)} (${p.pad})`).join(', ')}</div></div>}
+    </>
+  }
+
+  /** Expertenmodus: eine Zeile je Pin mit eigener Einstellung. */
+  const pinRow = (p: ConnPin) => {
+    const pc = pinCfg(p.key), st = state.get(p.key), x = extOf.get(p.net)
+    const role = pc?.role ?? 'net'
+    const head = <div className="top"><b>{p.pad}</b><span title={p.net}>{p.label}{p.net && p.label !== p.net ? ` · ${p.net}` : ''}</span><button className="link" onClick={() => showPart(p.ref)}>in Ansicht zeigen</button></div>
+    if (!p.net) return <div key={p.key} className="crow dim">{head}</div>
+    if (p.gnd) return <div key={p.key} className="crow">{head}<div className="sub">liegt auf Masse ({p.net})</div></div>
+    const base = pc ?? connPinDefault(x?.applied.role === 'source' ? x.applied.value : 5)
+    const set = (patch: Partial<ConnPinCfg>) => setPin(p.key, patch, base)
+    return (
+      <div key={p.key} className={`crow${st?.conflict ? ' warn' : ''}`}>
+        {head}
+        <div className="termctl">
+          <select value={role} onChange={e => {
+            const r = e.target.value
+            if (r === 'net') return setPin(p.key, null)
+            // Signal: Innenwiderstand wie ein Funktionsgenerator (50 Ω), solange noch der Wert der Spannungsquelle eingetragen ist
+            set({ role: r as ConnPinCfg['role'], ...(r === 'signal' && base.ri === connPinDefault().ri ? { ri: 50 } : {}) })
+          }}>
+            <option value="net">wie Netz</option><option value="none">offen</option><option value="source">Spannungsquelle</option><option value="load">Last</option><option value="signal">Signal (Rechteck)</option><option value="gnd">mit GND verbunden</option>
+          </select>
+          {role === 'source' && <><Num value={base.v} unit="V" set={v => set({ v })} title="Leerlaufspannung" /><Num value={base.ri} unit="Ω" min={0.001} set={ri => set({ ri })} title="Innenwiderstand" /></>}
+          {role === 'load' && <><select value={base.load} onChange={e => set({ load: e.target.value as ConnPinCfg['load'] })}><option value="ohm">Widerstand</option><option value="amp">Konstantstrom</option></select>
+            {base.load === 'ohm' ? <Num value={base.r} unit="Ω" set={r => set({ r })} /> : <Num value={base.i} unit="A" set={i => set({ i })} />}</>}
+          {role === 'signal' && <><Num value={base.lo} unit="V" min={-1000} set={lo => set({ lo })} title="Low-Pegel" /><Num value={base.v} unit="V" min={-1000} set={v => set({ v })} title="High-Pegel" />
+            <Num value={base.f} unit="Hz" min={0.1} set={f => set({ f })} title="Frequenz" /><Num value={Math.round(base.duty * 100)} unit="%" min={1} set={d => set({ duty: Math.min(0.99, Math.max(0.01, d / 100)) })} title="Tastgrad" /><Num value={base.ri} unit="Ω" min={0.001} set={ri => set({ ri })} title="Innenwiderstand" /></>}
+        </div>
+        {role === 'net' && x && <div className="sub">{x.byPins ? `Netz-Vorgabe ruht – Pin-Einstellung an ${x.byPins.join(', ')}` : `vom Netz: ${extText(x.applied)}${x.suggested ? ' (Vorgabe)' : ''}`}</div>}
+        {role === 'signal' && <div className="sub">Low · High · Frequenz · Tastgrad · Innenwiderstand</div>}
+        {role === 'load' && base.load === 'amp' && <div className="sub">zieht den Strom ab 0,5 V, darunter wie ein Widerstand (geschätzt, typisch für elektronische Lasten)</div>}
+        {p.detail && <div className="sub">{p.detail}</div>}
+        {st?.conflict && <div className="sub warn">Widerspruch zu einem anderen Pin am selben Netz</div>}
+      </div>)
+  }
+
+  return <>
+    <h2>Anschlüsse <small>{built.conns.length} Stecker</small></h2>
+    <label className="check line"><input type="checkbox" checked={expert} onChange={e => setCfg({ ...cfg, connExpert: e.target.checked })} />Expertenmodus: jeden Steckerpin einzeln</label>
+    {!expert && resting > 0 && <p className="hint">{resting} Pin-Einstellung(en) aus dem Expertenmodus sind gespeichert und wirken erst wieder, wenn er eingeschaltet ist.</p>}
+    {built.conns.map(c => (
+      <div key={c.ref} className="conn">
+        <div className="chead"><b>{c.ref}</b><em>{c.title}</em><span title={c.value}>{c.value}</span>{!expert && <button className="link" onClick={() => showPart(c.ref)}>zeigen</button>}</div>
+        {c.notes.map((n, k) => <div key={k} className="advice"><b>Hinweis</b>{n}</div>)}
+        {expert ? c.pins.map(pinRow) : simpleRows(c)}
+        {expert && c.pins.some(p => p.how) && <div className="crow"><div className="sub">Pinrollen {[...new Set(c.pins.map(p => HOW[p.how]).filter(Boolean))].join(', ')}.</div></div>}
+      </div>
+    ))}
+    {other.length > 0 && <div className="conn"><div className="chead"><b>Weitere Netze</b></div>{other.map(x => <div key={x.net} className="crow"><div className="top"><b>{x.net}</b><span>{x.refs.join(', ')}</span><ExtCtl x={x} setExt={setExt} /></div></div>)}</div>}
+    <p className="hint">{expert
+      ? 'Jeder Pin lässt sich einzeln einstellen: Spannungsquelle mit Innenwiderstand, Last als Widerstand oder Konstantstrom, Rechtecksignal oder mit GND verbunden – alles gegen Masse. Eine Pin-Einstellung gilt vor der Vorgabe seines Netzes; „wie Netz" übernimmt wieder die Netz-Vorgabe.'
+      : 'Je Stecker sind die Pins nach ihrer Rolle zusammengefasst. Hier steckst du an, was von außen kommt: eine Einspeisung in Volt oder eine Last in Ohm gegen Masse. Bekannte Schnittstellen bekommen eine Vorgabe mit Begründung.'}</p>
+  </>
+}
+
+export function MeasurePanel({ built, buildError, data, live, running, runSnap, toggleLive, windowMs, setWindowMs, cfg, setCfg, probes, setProbes, red, black, setRed, setBlack, selected, toggleSwitch, power, applyPowers, findings, simTime, failed, fwSrc, setFwSrc, fwOn, setFwOn, fw, fwActive, serial, fwError, showPart }: {
+  showPart: (ref: string) => void
   fwSrc: string; setFwSrc: (s: string) => void; fwOn: boolean; setFwOn: (b: boolean) => void; fw: Transpiled | null; fwActive: boolean; serial: string[]; fwError: string
   built: BuiltCircuit | null; buildError: string; data: ScopeData | null; live: boolean; running: boolean
   runSnap: () => void; toggleLive: () => void; windowMs: number; setWindowMs: (v: number) => void
@@ -110,7 +236,6 @@ export function MeasurePanel({ built, buildError, data, live, running, runSnap, 
   const meas = useMemo(() => data ? traces.map(t => measure(data.t, t.y)) : [] as Measurement[], [traces, data])
   if (!built) return <><h2>Messen</h2><div className="advice"><b>Schaltung nicht simulierbar</b>{buildError}</div></>
 
-  const setExt = (net: string, patch: Partial<ExtCfg>, base: ExtCfg) => setCfg({ ...cfg, ext: { ...cfg.ext, [net]: { ...base, ...patch } } })
   const setPin = (key: string, patch: Partial<PinCfg>) => setCfg({ ...cfg, pins: { ...cfg.pins, [key]: { ...(cfg.pins[key] ?? { mode: 'in', f: 1000, duty: 0.5 }), ...patch } } })
   const node = (n: string) => n === built.ground ? 0 : built.netNode.get(n)
   const volt = (n: string): Float32Array | undefined => { const k = node(n); return data && k !== undefined ? (k === 0 ? new Float32Array(data.t.length) : data.v[k]) : undefined }
@@ -213,17 +338,7 @@ export function MeasurePanel({ built, buildError, data, live, running, runSnap, 
         <p className="hint">Ohne Firmware stellst du hier von Hand ein, was die Pins ausgeben.</p>
       </>}
 
-      {built.ext.length > 0 && <>
-        <h2>Anschlüsse</h2>
-        <div className="list pins">{built.ext.map(x => (
-          <div key={x.net} className="item"><b>{x.net}</b><span>{x.refs.join(', ')}</span>
-            <div className="termctl">
-              <select value={x.applied.role} onChange={e => setExt(x.net, { role: e.target.value as ExtCfg['role'] }, x.applied)}><option value="none">offen</option><option value="source">Quelle</option><option value="load">Last</option></select>
-              {x.applied.role !== 'none' && <div className="num"><input type="number" min={0} step="any" value={x.applied.value} onChange={e => setExt(x.net, { value: Math.max(0, +e.target.value) }, x.applied)} /><em>{x.applied.role === 'source' ? 'V' : 'Ω'}</em></div>}
-            </div></div>
-        ))}</div>
-        <p className="hint">Hier steckst du an, was von außen kommt: eine Einspeisung in Volt oder eine Last in Ohm gegen Masse.{built.ext.filter(x => x.suggested).map(x => ' ' + x.why).join('')}</p>
-      </>}
+      {(built.conns.length > 0 || built.ext.length > 0) && <ConnSection built={built} cfg={cfg} setCfg={setCfg} showPart={showPart} />}
 
       {power && Object.keys(power).length > 0 && <>
         <h2>Verlustleistung aus der Simulation</h2>

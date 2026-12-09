@@ -6,9 +6,25 @@ import type { PkgInfo } from '../packages'
 import { resolvePart, railVoltage, type PartLibrary } from '../parts/resolve'
 import { mainsNets } from '../emc/analyze'
 import { dc, runTransient, type Circuit, type Elem, type SimResult, type Wave } from './sim'
+import { describeConnectors, type ConnInfo, type PinRole } from './connectors'
+export type { ConnInfo, ConnPin, PinRole } from './connectors'
 
 export interface PinCfg { mode: 'in' | 'low' | 'high' | 'pwm'; f: number; duty: number }
 export interface ExtCfg { role: 'none' | 'source' | 'load'; value: number } // Quelle: Volt, Last: Ohm
+/** Einstellung eines einzelnen Steckerpins (Expertenmodus). Überschreibt die Vorgabe seines Netzes. */
+export interface ConnPinCfg {
+  role: 'none' | 'source' | 'load' | 'signal' | 'gnd'
+  v: number                 // Quelle: Spannung; Signal: High-Pegel (V)
+  ri: number                // Innenwiderstand von Quelle und Signal (Ω)
+  load: 'ohm' | 'amp'       // Last als Widerstand oder als Konstantstrom
+  r: number                 // Last in Ω
+  i: number                 // Last in A
+  lo: number                // Signal: Low-Pegel (V)
+  f: number; duty: number   // Signal: Frequenz (Hz), Tastgrad (0…1)
+}
+export const connPinDefault = (v = 5): ConnPinCfg => ({ role: 'none', v, ri: 0.02, load: 'ohm', r: 100, i: 0.1, lo: 0, f: 1000, duty: 0.5 })
+/** Mindestspannung, ab der eine Konstantstromlast ihren Strom zieht; darunter verhält sie sich wie ein Widerstand U/I (geschätzt, typisch für elektronische Lasten). */
+export const CC_LOAD_VMIN = 0.5
 export interface CircuitConfig {
   ext: Record<string, ExtCfg>          // je Netz
   pins: Record<string, PinCfg>         // je "REF.PAD"
@@ -16,8 +32,10 @@ export interface CircuitConfig {
   flip: Record<string, boolean>        // Diode/LED umgekehrt gepolt
   pinmap: Record<string, string>       // z. B. "GDS" für die Pads 1,2,3
   gpio: Record<string, number>         // GPIO-Nummer je "REF.PAD" (überschreibt die automatische Zuordnung)
+  connPins?: Record<string, Partial<ConnPinCfg>> // je Steckerpin "REF.PAD" (Expertenmodus); fehlt in älteren Speicherständen
+  connExpert?: boolean                 // Expertenmodus: Steckerpins einzeln statt je Netz
 }
-export const emptyConfig = (): CircuitConfig => ({ ext: {}, pins: {}, closed: {}, flip: {}, pinmap: {}, gpio: {} })
+export const emptyConfig = (): CircuitConfig => ({ ext: {}, pins: {}, closed: {}, flip: {}, pinmap: {}, gpio: {}, connPins: {}, connExpert: false })
 
 export interface PartSim {
   ref: string; value: string
@@ -30,7 +48,13 @@ export interface PartSim {
   kind?: 'diode' | 'transistor' | 'switch'
 }
 export interface PinInfo { key: string; ref: string; pad: string; net: string; vio: number; gpio?: number; guessed?: boolean; elem?: number; node: number }
-export interface ExtNet { net: string; refs: string[]; applied: ExtCfg; suggested: boolean; why: string }
+export interface ExtNet {
+  net: string; refs: string[]; applied: ExtCfg; suggested: boolean; why: string
+  roles: PinRole[]          // Rollen der Steckerpins an diesem Netz (VBUS, CC1 …)
+  byPins?: string[]         // Expertenmodus: Pins mit eigener Einstellung, die Netz-Vorgabe ruht
+}
+/** Wirksame Einstellung eines Steckerpins im Expertenmodus. */
+export interface ConnPinState { key: string; ref: string; pad: string; net: string; cfg: ConnPinCfg; elem?: number; conflict?: boolean }
 export interface BuiltCircuit {
   circuit: Circuit
   parts: PartSim[]
@@ -39,9 +63,14 @@ export interface BuiltCircuit {
   pins: PinInfo[]
   switches: string[]
   ext: ExtNet[]
+  conns: ConnInfo[]               // Steckverbinder als Schnittstelle mit Pinrollen
+  connPins: ConnPinState[]        // Expertenmodus: Pins mit eigener Einstellung
+  plugged: string[]               // Steckverbinder, an denen etwas eingespeist wird (Gegenstecker zeigen)
   warnings: string[]
 }
 
+/** Schutzdioden (TVS, ESD-Arrays): im Normalbetrieb ohne Einfluss */
+const PROTECTION = /TVS|ESD|SMAJ|SMBJ|SMCJ|SMF\d|P6KE|P4SMA|PESD|USBLC|TPD\d|PRTR|SRV05/i
 const GND_RE = /^\/?(GND|AGND|DGND|PGND|SGND|VSS|0V|EARTH|MASSE)/i
 const num = (s: string) => parseFloat(s.replace(',', '.'))
 
@@ -114,6 +143,7 @@ export function buildCircuit(board: Board, pkgs: Map<string, PkgInfo>, lib: Part
   const switches: string[] = []
   const driven = new Set<string>()           // Netze, die bereits eine Quelle haben
   const connNets = new Map<string, string[]>() // Netze an Steckverbindern
+  const connFps: { f: Footprint; pk: PkgInfo }[] = []
   const add = (e: Elem) => { elems.push(e); return elems.length - 1 }
   const rv = (n: number) => n > 0 ? railVoltage(board.nets[n]) : undefined
 
@@ -223,10 +253,11 @@ export function buildCircuit(board: Board, pkgs: Map<string, PkgInfo>, lib: Part
       continue
     }
     const isLed = r.cls === 'led' || pk.kind === 'chipLED' || pk.kind === 'ledTHT'
+    if (two && !isLed && r.cls === 'diode' && PROTECTION.test(`${f.value} ${f.lib}`)) { part('Schutzdiode (TVS/ESD)', 'none', [], { note: 'Leitet im Normalbetrieb nicht – nicht simuliert.' }); continue }
     if (two && (r.cls === 'diode' || isLed) && d?.cls !== 'led') {
-      // Polung: Pad-Namen A/K/+/− haben Vorrang; sonst KiCad 1 = Kathode, andere Quellen 1 = Anode
+      // Polung: Pad-Namen A/K/+/− haben Vorrang; sonst KiCad und EasyEDA (LCSC-Bibliothek) 1 = Kathode, andere Quellen 1 = Anode
       const byName = pads.find(p => /^(A|\+|ANODE)$/i.test(p.num)), kName = pads.find(p => /^(K|C|-|CATHODE|KATHODE)$/i.test(p.num))
-      let a = byName ?? (kName ? pads.find(p => p !== kName)! : board.source === 'kicad' ? pb : pa)
+      let a = byName ?? (kName ? pads.find(p => p !== kName)! : board.source === 'kicad' || board.source === 'easyeda' ? pb : pa)
       let k = pads.find(p => p.net !== a.net || p !== a) ?? pb
       if (a === k) k = a === pa ? pb : pa
       if (cfg.flip[f.ref]) { const t = a; a = k; k = t }
@@ -264,6 +295,7 @@ export function buildCircuit(board: Board, pkgs: Map<string, PkgInfo>, lib: Part
     }
     if (/^(J|X|CN|P|BT|CON|K|TP)$/.test(prefix) || ['connector', 'terminal', 'header', 'socket', 'usb', 'jack', 'rj45', 'sdcard', 'battery'].includes(pk.kind) || (pk.kind === 'none' && pads.length <= 6)) {
       for (const p of pads) if (p.net && !isGnd(p.net) && !mains.has(p.net)) { const n = board.nets[p.net]; const l = connNets.get(n) ?? []; if (!l.includes(f.ref)) l.push(f.ref); connNets.set(n, l) }
+      if (!pads.some(p => mains.has(p.net))) connFps.push({ f, pk })
       part('Anschluss', 'ok', [], { note: 'Quelle oder Last unter „Anschlüsse" einstellbar.' }); continue
     }
     if (/^(RV|VDR|MOV|Y|XTAL|TVS)$/.test(prefix)) { part(prefix === 'Y' ? 'Quarz' : 'Schutzbauteil', 'none', [], { note: 'Im Normalbetrieb ohne Einfluss – nicht simuliert.' }); continue }
@@ -271,23 +303,97 @@ export function buildCircuit(board: Board, pkgs: Map<string, PkgInfo>, lib: Part
   }
 
   // ---------- Externe Quellen und Lasten an Steckverbindern ----------
+  const conns = describeConnectors(board, connFps, isGnd, parseOhm)
+  const pinsOfNet = new Map<string, ConnInfo['pins']>()
+  for (const c of conns) for (const p of c.pins) if (p.net && !p.gnd) { const l = pinsOfNet.get(p.net) ?? []; l.push(p); pinsOfNet.set(p.net, l) }
+  // Expertenmodus: Pins mit eigener Einstellung (gespeicherte Teilangaben mit den Vorgaben ergänzt)
+  const expert = !!cfg.connExpert
+  const pinCfg = new Map<string, ConnPinCfg>()
+  if (expert) for (const [key, c] of Object.entries(cfg.connPins ?? {})) if (c && c.role) pinCfg.set(key, { ...connPinDefault(), ...c } as ConnPinCfg)
+  const onBoard = new Set(driven)             // Netze, die eine Quelle auf der Platine haben (vor den Einspeisungen)
+  const plugged = new Set<string>()
   const ext: ExtNet[] = []
+  const basis = new Map<string, 'user' | 'name' | 'iface'>() // Herkunft der Quelle je Netz
   for (const [net, refs] of connNets) {
     const v = railVoltage(net)
+    const cps = pinsOfNet.get(net) ?? []
+    const roles = [...new Set(cps.map(p => p.role))]
+    const byPins = cps.filter(p => pinCfg.has(p.key)).map(p => p.key)
     let applied = cfg.ext[net], suggested = false, why = ''
+    if (applied?.role === 'source') basis.set(net, 'user')
     if (!applied) {
-      if (v !== undefined && v > 0 && !driven.has(net)) { applied = { role: 'source', value: v }; suggested = true; why = `Netz heißt ${net} und hat sonst keine Quelle – als Einspeisung mit ${String(v).replace('.', ',')} V angenommen.` }
+      const bat = conns.find(c => c.battery && cps.some(p => p.ref === c.ref && p.role === 'bat'))?.battery
+      const usb = cps.find(p => p.role === 'vbus' && conns.find(c => c.ref === p.ref && (c.type === 'usb' || c.type === 'usb-c')))
+      const via = cps.find(p => p.role === 'power' && p.via && (railVoltage(p.via) ?? 0) > 0)
+      if (v !== undefined && v > 0 && !driven.has(net)) { applied = { role: 'source', value: v }; suggested = true; basis.set(net, 'name'); why = `Netz heißt ${net} und hat sonst keine Quelle – als Einspeisung mit ${String(v).replace('.', ',')} V angenommen.` }
+      else if (v === undefined && usb && !driven.has(net)) { applied = { role: 'source', value: 5 }; suggested = true; basis.set(net, 'iface'); why = `VBUS an ${usb.ref} (${net}) – als Einspeisung mit 5 V angenommen (USB 2.0 Spec 7.2.1, Tab. 7-7: 4,75–5,25 V am Host-Port).` }
+      else if (v === undefined && via && !driven.has(net) && !driven.has(via.via!)) { const vv = railVoltage(via.via!)!; applied = { role: 'source', value: vv }; suggested = true; basis.set(net, 'name'); why = `${via.key} führt ${via.detail} – als Einspeisung mit ${String(vv).replace('.', ',')} V angenommen.` }
+      else if (v === undefined && bat && !driven.has(net)) { applied = { role: 'source', value: bat.v }; suggested = true; basis.set(net, 'iface'); why = `Batterie an ${refs.join(', ')} (${net}) – ${bat.why}.` }
       else applied = { role: 'none', value: v && v > 0 ? v : 10 }
     }
-    const node = netNode.get(net)
-    if (node !== undefined && applied.role === 'source' && applied.value > 0) { add({ t: 'V', ref: `Quelle ${net}`, a: node, b: 0, wave: dc(applied.value), rs: 0.02 }); driven.add(net) }
-    if (node !== undefined && applied.role === 'load' && applied.value > 0) add({ t: 'R', ref: `Last ${net}`, a: node, b: 0, r: applied.value })
-    ext.push({ net, refs, applied, suggested, why })
+    if (byPins.some(k => pinCfg.get(k)!.role === 'source' || pinCfg.get(k)!.role === 'signal')) basis.set(net, 'user')
+    ext.push({ net, refs, applied, suggested, why, roles, ...(byPins.length ? { byPins } : {}) })
+  }
+  // Ein Netz hinter einer Sicherung, einem Ferrit oder einer Drossel wird schon vom Netz davor versorgt: Dessen eigene, nur aus
+  // dem Netznamen abgeleitete Einspeisung entfällt, wenn davor eine eingestellte oder aus der Schnittstelle (USB, Batterie) folgt.
+  const series = new Map<string, string[]>()
+  for (const f of board.footprints) {
+    const ps = f.pads.filter(p => p.type !== 'np_thru')
+    if (ps.length !== 2 || !/^(F|FB|L)\d/i.test(f.ref) || !ps[0].net || !ps[1].net || ps[0].net === ps[1].net) continue
+    const [a, b] = [board.nets[ps[0].net], board.nets[ps[1].net]]
+    series.set(a, [...(series.get(a) ?? []), `${b}|${f.ref}`]); series.set(b, [...(series.get(b) ?? []), `${a}|${f.ref}`])
+  }
+  for (const x of ext) {
+    if (!x.suggested || basis.get(x.net) !== 'name') continue
+    const feed = (series.get(x.net) ?? []).map(s => s.split('|')).find(([n]) => basis.get(n) === 'user' || basis.get(n) === 'iface')
+    if (feed) { x.applied = { role: 'none', value: x.applied.value }; x.suggested = false; x.why = `wird über ${feed[1]} aus ${feed[0]} versorgt`; basis.delete(x.net) }
+  }
+  for (const x of ext) {
+    const node = netNode.get(x.net)
+    if (x.byPins || node === undefined) continue
+    if (x.applied.role === 'source' && x.applied.value > 0) { add({ t: 'V', ref: `Quelle ${x.net}`, a: node, b: 0, wave: dc(x.applied.value), rs: 0.02 }); driven.add(x.net); x.refs.forEach(r => plugged.add(r)) }
+    if (x.applied.role === 'load' && x.applied.value > 0) add({ t: 'R', ref: `Last ${x.net}`, a: node, b: 0, r: x.applied.value })
+  }
+
+  // ---------- Expertenmodus: jeder Steckerpin einzeln ----------
+  const connPins: ConnPinState[] = []
+  const de = (x: number) => String(+x.toPrecision(4)).replace('.', ',')
+  const sigOf = (c: ConnPinCfg) => c.role === 'source' ? `Quelle ${de(c.v)} V` : c.role === 'signal' ? `Signal ${de(c.lo)}/${de(c.v)} V ${de(c.f)} Hz ${Math.round(c.duty * 100)} %` : c.role === 'gnd' ? 'GND' : c.role === 'load' ? (c.load === 'amp' ? `Last ${de(c.i)} A` : `Last ${de(c.r)} Ω`) : 'offen'
+  for (const c of conns) for (const p of c.pins) {
+    const pc = pinCfg.get(p.key)
+    if (!pc || !p.net || p.gnd) continue
+    const st: ConnPinState = { key: p.key, ref: p.ref, pad: p.pad, net: p.net, cfg: pc }
+    const node = netNode.get(p.net)
+    if (node !== undefined) {
+      const ri = Math.max(1e-3, pc.ri)
+      if (pc.role === 'source' && pc.v > 0) { st.elem = add({ t: 'V', ref: `Quelle ${p.key}`, a: node, b: 0, wave: dc(pc.v), rs: ri }); driven.add(p.net); plugged.add(p.ref) }
+      if (pc.role === 'signal' && pc.f > 0) {
+        const duty = Math.min(0.99, Math.max(0.01, pc.duty))
+        st.elem = add({ t: 'V', ref: `Signal ${p.key}`, a: node, b: 0, wave: { kind: 'pwm', v0: pc.lo, v1: pc.v, f: pc.f, duty, tr: Math.min(20e-9 * 50, 0.01 / pc.f) }, rs: ri }); driven.add(p.net); plugged.add(p.ref)
+      }
+      if (pc.role === 'gnd') st.elem = add({ t: 'R', ref: `GND ${p.key}`, a: node, b: 0, r: 0.01 })
+      if (pc.role === 'load' && pc.load === 'ohm' && pc.r > 0) st.elem = add({ t: 'R', ref: `Last ${p.key}`, a: node, b: 0, r: pc.r })
+      if (pc.role === 'load' && pc.load === 'amp' && pc.i > 0) st.elem = add({ t: 'I', ref: `Last ${p.key}`, a: node, b: 0, i: pc.i, vmin: CC_LOAD_VMIN })
+    }
+    connPins.push(st)
+  }
+  // Widersprüche: mehrere treibende Vorgaben (Quelle, Signal, GND) mit verschiedenen Werten am selben Netz
+  const byNet = new Map<string, ConnPinState[]>()
+  for (const s of connPins) { const l = byNet.get(s.net) ?? []; l.push(s); byNet.set(s.net, l) }
+  for (const [net, l] of byNet) {
+    const drivers = l.filter(s => s.cfg.role === 'source' || s.cfg.role === 'signal' || s.cfg.role === 'gnd')
+    const kinds = new Set(drivers.map(s => sigOf(s.cfg)))
+    if (kinds.size > 1) {
+      drivers.forEach(s => { s.conflict = true })
+      warnings.push(`Widersprüchliche Pin-Vorgaben am Netz ${net}: ${drivers.map(s => `${s.key} ${sigOf(s.cfg)}`).join(', ')}. Die Pins liegen auf demselben Netz – zwei verschiedene Quellen gegeneinander treiben einen Ausgleichsstrom, der nur durch die Innenwiderstände begrenzt ist.`)
+    }
+    const g = l.find(s => s.cfg.role === 'gnd')
+    if (g && onBoard.has(net)) warnings.push(`${g.key} ist mit GND verbunden, das Netz ${net} wird aber auf der Platine versorgt – das ist ein Kurzschluss der Versorgung.`)
   }
   if (![...driven].length) warnings.push('Die Schaltung hat keine Spannungsquelle. Unter „Anschlüsse" eine Einspeisung wählen (z. B. am Versorgungsstecker).')
-  const none = parts.filter(p => p.status === 'none' && !/Anschluss|Netzspannung|Schutzbauteil|Quarz/.test(p.model))
+  const none = parts.filter(p => p.status === 'none' && !/Anschluss|Netzspannung|Schutzbauteil|Schutzdiode|Quarz/.test(p.model))
   if (none.length) warnings.push(`${none.length} Bauteil(e) ohne Simulationsmodell: ${none.slice(0, 8).map(p => p.ref).join(', ')}${none.length > 8 ? ' …' : ''}.`)
-  return { circuit: { nodes, elems }, parts, netNode, ground, pins, switches, ext, warnings }
+  return { circuit: { nodes, elems }, parts, netNode, ground, pins, switches, ext, conns, connPins, plugged: [...plugged], warnings }
 }
 
 export interface BoardSim { built: BuiltCircuit; result: SimResult; duration: number; power: Record<string, number> }
@@ -295,6 +401,7 @@ export interface BoardSim { built: BuiltCircuit; result: SimResult; duration: nu
 /** Zeitfenster und Schrittweite passend zu den eingestellten PWM-Signalen wählen. */
 export function simWindow(cfg: CircuitConfig, duration?: number): { duration: number; maxStep: number; samples: number } {
   const fs = Object.values(cfg.pins).filter(p => p.mode === 'pwm' && p.f > 0).map(p => p.f)
+  if (cfg.connExpert) for (const c of Object.values(cfg.connPins ?? {})) if (c?.role === 'signal' && (c.f ?? 0) > 0) fs.push(c.f!)
   const fmax = fs.length ? Math.max(...fs) : 0, fmin = fs.length ? Math.min(...fs) : 0
   const dur = duration ?? (fmin ? Math.min(0.5, 4 / fmin) : 0.02)
   const samples = 1600

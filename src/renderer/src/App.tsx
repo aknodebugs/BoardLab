@@ -409,9 +409,7 @@ export function App() {
   }, [board, pkgs, lib, simCfg, fwActive])
   // Steckverbinder mit eingestellter Einspeisung bekommen ihren Gegenstecker samt Kabeln
   useEffect(() => {
-    const s = new Set<string>()
-    for (const x of circuit.b?.ext ?? []) if (x.applied.role === 'source') x.refs.forEach(r => s.add(r))
-    viewer.current?.setPlugged(s)
+    viewer.current?.setPlugged(new Set(circuit.b?.plugged ?? []))
   }, [circuit.b, board])
   useEffect(() => { if (board) localStorage.setItem('boardlab:fw:' + board.name, JSON.stringify({ src: fwSrc, on: fwOn })) }, [fwSrc, fwOn, board])
   useEffect(() => { if (board) localStorage.setItem('boardlab:sim:' + board.name, JSON.stringify(simCfg)) }, [simCfg, board])
@@ -1083,7 +1081,8 @@ export function App() {
             {tab === 'measure' && <MeasurePanel built={circuit.b} buildError={circuit.err} data={simData} live={simLive} running={simRunning} runSnap={runSnap} toggleLive={toggleLive}
               windowMs={windowMs} setWindowMs={setWindowMs} cfg={simCfg} setCfg={setSimCfg} probes={probes} setProbes={setProbes} red={red} black={black} setRed={setRed} setBlack={setBlack}
               selected={selected} toggleSwitch={toggleSwitch} power={simPower} applyPowers={applyPowers} findings={simFindings} simTime={simData ? simData.t[simData.t.length - 1] : 0} failed={simFailed}
-              fwSrc={fwSrc} setFwSrc={setFwSrc} fwOn={fwOn} setFwOn={setFwOn} fw={fw} fwActive={fwActive} serial={serial} fwError={fwError} />}
+              fwSrc={fwSrc} setFwSrc={setFwSrc} fwOn={fwOn} setFwOn={setFwOn} fw={fw} fwActive={fwActive} serial={serial} fwError={fwError}
+              showPart={r => { setSelected(r); viewer.current?.focus(r) }} />}
             {tab === 'emc' && <EmcPanel board={board} result={emc} run={runEmc} selNet={emcNet} setSelNet={setEmcNet} />}
             {tab === 'checks' && <ChecksPanel board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onShow={f => { setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
             {tab === 'bom' && <BomPanel key={proj} board={board} go={setTab} onChange={editBoard} caseBom={caseStudio.bom} />}

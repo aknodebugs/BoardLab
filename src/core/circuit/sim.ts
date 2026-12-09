@@ -31,7 +31,7 @@ export type Elem =
   | { t: 'C'; ref: string; a: number; b: number; c: number }
   | { t: 'L'; ref: string; a: number; b: number; l: number; rs: number }
   | { t: 'V'; ref: string; a: number; b: number; wave: Wave; rs: number }
-  | { t: 'I'; ref: string; a: number; b: number; i: number }               // Strom fließt im Bauteil von a nach b
+  | { t: 'I'; ref: string; a: number; b: number; i: number; vmin?: number } // Strom fließt im Bauteil von a nach b; mit vmin: unter dieser Spannung wie Widerstand vmin/i (Konstantstromlast)
   | { t: 'D'; ref: string; a: number; k: number; is: number; n: number; rs: number }
   | { t: 'Q'; ref: string; c: number; b: number; e: number; pnp: boolean; bf: number; is: number }
   | { t: 'M'; ref: string; d: number; g: number; s: number; p: boolean; vth: number; kp: number; vovMax?: number }
@@ -152,7 +152,12 @@ export class CircuitSim {
           case 'R': stampG(e.a, e.b, 1 / Math.max(e.r, 1e-6)); break
           case 'SW': stampG(e.a, e.b, 1 / (e.closed ? e.ron : ROFF)); break
           case 'C': { const g = e.c / dt; stampG(e.a, e.b, g); stampI(e.a, e.b, -g * (this.prevV[e.a] - this.prevV[e.b])); break }
-          case 'I': stampI(e.a, e.b, e.i * srcScale); break
+          case 'I': {
+            // Konstantstromlast: unterhalb vmin linear wie ein Widerstand, sonst fester Strom – sonst zöge sie ein unversorgtes Netz beliebig negativ
+            if (e.vmin && e.vmin > 0 && V(e.a) - V(e.b) < e.vmin) stampG(e.a, e.b, e.i * srcScale / e.vmin)
+            else stampI(e.a, e.b, e.i * srcScale)
+            break
+          }
           case 'V': case 'L': {
             const k = this.branch[ei]
             if (e.a > 0) { A[(e.a - 1) * size + k] += 1; A[k * size + e.a - 1] += 1 }
@@ -282,7 +287,7 @@ export class CircuitSim {
         case 'R': cur = (V(e.a) - V(e.b)) / Math.max(e.r, 1e-6); pw = cur * (V(e.a) - V(e.b)); break
         case 'SW': cur = (V(e.a) - V(e.b)) / (e.closed ? e.ron : ROFF); pw = cur * (V(e.a) - V(e.b)); break
         case 'C': cur = 0; break
-        case 'I': cur = e.i; pw = cur * (V(e.a) - V(e.b)); break
+        case 'I': { const u = V(e.a) - V(e.b); cur = e.vmin && e.vmin > 0 && u < e.vmin ? e.i * u / e.vmin : e.i; pw = cur * u; break }
         case 'V': cur = this.x[this.branch[i]]; pw = -cur * waveAt(e.wave, t); break // abgegebene Leistung positiv
         case 'L': cur = this.x[this.branch[i]]; pw = cur * cur * e.rs; break
         case 'D': {
