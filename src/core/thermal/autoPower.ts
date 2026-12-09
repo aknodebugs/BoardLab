@@ -4,7 +4,7 @@
 //
 // Reihenfolge je Bauteil:
 //   1. Simulation (simulateBoard → power), falls sie gelaufen ist und das Bauteil erfasst hat   → 'simulation'
-//   2. Formel aus Netzspannungen (voltages.ts), Netzströmen (Vorgabe im Schritt Strom, ampacity.ts netCurrents)
+//   2. Formel aus Netzspannungen (voltages.ts), Netzströmen (Vorgabe in den Regeln, ampacity.ts netCurrents)
 //      und Datenblattwerten (PartData)                                                         → 'berechnet'
 //   3. typische Eigenverlustleistung pTyp der Bauteildatenbank, Schutzdioden 0 W                → 'typisch'
 //   4. sonst leer: Strom oder Spannung unbekannt, oder das Bauteil hängt an einem Stecker,
@@ -44,6 +44,10 @@ export interface AutoPower {
   amp?: AmpModel
   /** Strom, mit dem gerechnet wurde (A) */
   current?: number
+  /** Netz (Index), aus dessen Stromvorgabe current stammt */
+  currentNet?: number
+  /** Schaltregler/Netzteil: Ausgangsspannung und Wirkungsgrad – für den Eingangsstrom (Paus + Verlust)/Uein */
+  supply?: { vOut: number; eta: number }
 }
 
 export interface AutoPowerInput {
@@ -123,9 +127,9 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
   /** Grund für einen fehlenden Strom: offener Stecker an einem der Netze oder schlicht keine Vorgabe */
   const noCurrent = (nets: number[], what = 'Strom'): string => {
     const open = nets.filter(n => !isGnd(n) && plugs.has(n))
-    if (open.length) return `hängt über ${netName(open[0])} an ${plugs.get(open[0])!.join(', ')} – Stecker ohne Vorgabe der Last. ${what} im Schritt „Strom" für ${netName(open[0])} vorgeben oder hier eintragen.`
+    if (open.length) return `hängt über ${netName(open[0])} an ${plugs.get(open[0])!.join(', ')} – Stecker ohne Vorgabe der Last. ${what} für ${netName(open[0])} in den Regeln vorgeben (Layout, Strom je Leiterbahn) oder hier eintragen.`
     const named = nets.filter(n => !isGnd(n)).map(netName)
-    return `${what} unbekannt${named.length ? ` (keine Vorgabe für ${named.join(', ')})` : ''} – im Schritt „Strom" vorgeben oder hier eintragen.`
+    return `${what} unbekannt${named.length ? ` (keine Vorgabe für ${named.join(', ')})` : ''} – in den Regeln vorgeben (Layout, Strom je Leiterbahn) oder hier eintragen.`
   }
   /** Strom durch ein Bauteil in Reihe: kleinster vorgegebener Strom seiner Netze (ohne Masse). Ungünstiger Fall: der
    *  ganze Netzstrom fließt durch das Bauteil – bei verzweigten Netzen zu hoch. */
@@ -169,7 +173,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         if (R0 === 0) {
           // 0-Ω-Brücke: Restwiderstand höchstens 50 mΩ (Datenblatt Yageo RC-Reihe, „Jumper ≤ 50 mΩ")
           const s = seriesCurrent(nets), amp: AmpModel = { kind: 'i2r', r: JUMPER_R, what: `0-Ω-Brücke, höchstens ${de(JUMPER_R * 1000, 0)} mΩ` }
-          if (s) return { w: s.i * s.i * JUMPER_R, how: 'berechnet', note: `I²R mit ${fmtA(s.i)} (Vorgabe für ${netName(s.net)}) und höchstens ${de(JUMPER_R * 1000, 0)} mΩ einer 0-Ω-Brücke`, amp, current: s.i }
+          if (s) return { w: s.i * s.i * JUMPER_R, how: 'berechnet', note: `I²R mit ${fmtA(s.i)} (Vorgabe für ${netName(s.net)}) und höchstens ${de(JUMPER_R * 1000, 0)} mΩ einer 0-Ω-Brücke`, amp, current: s.i, currentNet: s.net }
           return { w: 0, how: 'typisch', note: '0-Ω-Brücke: ohne Stromvorgabe vernachlässigbar', amp }
         }
         const R = R0
@@ -185,7 +189,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         const led = ledChain(f, nets)
         if (led) return { w: led.i * led.i * R, how: 'berechnet', note: `I²R mit dem LED-Strom ${fmtA(led.i)} (${led.how})`, amp, current: led.i }
         const s = seriesCurrent(nets)
-        if (s) return { w: s.i * s.i * R, how: 'berechnet', note: `I²R mit ${fmtA(s.i)} aus der Vorgabe für ${netName(s.net)} (ganzer Netzstrom angenommen)`, amp, current: s.i }
+        if (s) return { w: s.i * s.i * R, how: 'berechnet', note: `I²R mit ${fmtA(s.i)} aus der Vorgabe für ${netName(s.net)} (ganzer Netzstrom angenommen)`, amp, current: s.i, currentNet: s.net }
         return { how: 'offen', note: va === undefined || vb === undefined ? noCurrent(nets) : 'Spannung an beiden Enden gleich – Strom unbekannt', amp }
       }
       case 'led': {
@@ -196,7 +200,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         const ch = ledThroughResistor(f, nets, vf)
         if (ch) return { w: vf * ch.i, how: 'berechnet', note: `Uf · I = ${de(vf)} V · ${fmtA(ch.i)} (${ch.how})${d?.vf === undefined ? `; Uf geschätzt (${color})` : ''}`, amp, current: ch.i }
         const s = seriesCurrent(nets)
-        if (s) return { w: vf * s.i, how: 'berechnet', note: `Uf · I = ${de(vf)} V · ${fmtA(s.i)} (Vorgabe für ${netName(s.net)})`, amp, current: s.i }
+        if (s) return { w: vf * s.i, how: 'berechnet', note: `Uf · I = ${de(vf)} V · ${fmtA(s.i)} (Vorgabe für ${netName(s.net)})`, amp, current: s.i, currentNet: s.net }
         return typ('') ?? { how: 'offen', note: noCurrent(nets, 'LED-Strom'), amp }
       }
       case 'diode': {
@@ -205,7 +209,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         const vf = d?.vf ?? (SCHOTTKY.test(text) ? DIODE_VF.schottky : DIODE_VF.si)
         const amp: AmpModel = { kind: 'vi', v: vf, what: `Uf = ${de(vf)} V${d?.vf === undefined ? ' (geschätzt)' : ''}` }
         const s = seriesCurrent(nets)
-        if (s) return { w: vf * s.i, how: 'berechnet', note: `Uf · I = ${de(vf)} V · ${fmtA(s.i)} (Vorgabe für ${netName(s.net)}, ganzer Netzstrom)${d?.vf === undefined ? '; Uf geschätzt' : ''}`, amp, current: s.i }
+        if (s) return { w: vf * s.i, how: 'berechnet', note: `Uf · I = ${de(vf)} V · ${fmtA(s.i)} (Vorgabe für ${netName(s.net)}, ganzer Netzstrom)${d?.vf === undefined ? '; Uf geschätzt' : ''}`, amp, current: s.i, currentNet: s.net }
         return { how: 'offen', note: noCurrent(nets), amp }
       }
       case 'mosfet': {
@@ -215,7 +219,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         const dsNets = netsOfRole(/^(D|S)$/)
         const path = dsNets.length ? dsNets : nets.filter(n => !netsOfRole(/^G$/).includes(n))
         const s = seriesCurrent(path)
-        if (s) return { w: s.i * s.i * rHot, how: 'berechnet', note: `I² · Rds(on): ${fmtA(s.i)} (Vorgabe für ${netName(s.net)}) · ${de(d.rdsOn, 1)} mΩ × ${de(RDS_HOT, 1)} (heiß); ohne Schaltverluste bei PWM`, amp, current: s.i }
+        if (s) return { w: s.i * s.i * rHot, how: 'berechnet', note: `I² · Rds(on): ${fmtA(s.i)} (Vorgabe für ${netName(s.net)}) · ${de(d.rdsOn, 1)} mΩ × ${de(RDS_HOT, 1)} (heiß); ohne Schaltverluste bei PWM`, amp, current: s.i, currentNet: s.net }
         return { how: 'offen', note: noCurrent(path, 'Drainstrom'), amp }
       }
       case 'ldo': {
@@ -227,7 +231,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         const amp: AmpModel = { kind: 'vi', v: vIn - vOut, what: `Uein − Uaus = ${de(vIn)} − ${de(vOut)} V` }
         const oNets = outN.length ? outN : nets.filter(n => vOf(n) === vOut)
         const s = seriesCurrent(oNets)
-        if (s) return { w: (vIn - vOut) * s.i, how: 'berechnet', note: `(Uein − Uaus) · Iaus = (${de(vIn)} − ${de(vOut)}) V · ${fmtA(s.i)} (Vorgabe für ${netName(s.net)})`, amp, current: s.i }
+        if (s) return { w: (vIn - vOut) * s.i, how: 'berechnet', note: `(Uein − Uaus) · Iaus = (${de(vIn)} − ${de(vOut)}) V · ${fmtA(s.i)} (Vorgabe für ${netName(s.net)})`, amp, current: s.i, currentNet: s.net }
         return { how: 'offen', note: noCurrent(oNets, 'Ausgangsstrom'), amp }
       }
       case 'switcher': case 'psu': {
@@ -246,12 +250,13 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
           board.nets.forEach((_, n) => { if (n && vOf(n) === vOut && iOf(n)) cand.push(n) })
           if (cand.length === 1) oNets = cand
         }
-        const s = seriesCurrent(oNets)
+        const s = seriesCurrent(oNets), supply = { vOut, eta }
         if (s) {
           const pOut = vOut * s.i
-          return { w: pOut * k, how: 'berechnet', note: `Paus · (1/η − 1) = ${de(vOut)} V · ${fmtA(s.i)} · (1/${de(eta)} − 1) (Vorgabe für ${netName(s.net)}, η laut Bauteildatenbank)`, amp, current: s.i }
+          return { w: pOut * k, how: 'berechnet', note: `Paus · (1/η − 1) = ${de(vOut)} V · ${fmtA(s.i)} · (1/${de(eta)} − 1) (Vorgabe für ${netName(s.net)}, η laut Bauteildatenbank)`, amp, current: s.i, currentNet: s.net, supply }
         }
-        return typ('') ?? { how: 'offen', note: noCurrent(oNets.length ? oNets : nets, 'Ausgangsstrom'), amp }
+        const t = typ('')
+        return t ? { ...t, amp, supply } : { how: 'offen', note: noCurrent(oNets.length ? oNets : nets, 'Ausgangsstrom'), amp, supply }
       }
       default:
         return typ('') ?? { how: 'offen', note: r.cls === 'bjt' ? 'Transistor: Verlust Uce · Ic – Strom unbekannt, Leistung eintragen' : 'keine typische Leistung bekannt – Leistung eintragen' }

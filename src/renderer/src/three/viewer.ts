@@ -5,10 +5,28 @@ import type { Board, Footprint, Model3D, Vec2 } from '@core/model'
 import { classify, type PkgInfo } from '@core/packages'
 import type { ThermalResult } from '@core/thermal/solver'
 import type { CurrentResult, LayerField } from '@core/current/solver'
-import { add, rotate } from '@core/geom'
+import type { TrackFlow } from '@core/current/flow'
+import { add, arcPoints, rotate } from '@core/geom'
 import { paintSide, VIA_HOLES, type BoardStyle, type PaintRegion } from './paint'
 import { buildPart } from './parts'
-import { turbo } from './colormap'
+import { flowColor, turbo } from './colormap'
+
+/** Was die 3D-Ansicht im Schritt „Strom & Wärme" an Strömen zeigt */
+export interface CurrentView {
+  results: CurrentResult[]
+  tracks: TrackFlow[]
+  mode: 'j' | 'i' | 'v'
+  /** 'outer' = Ober- und Unterseite, sonst Name einer Kupferlage (auch Innenlage) */
+  layer: string
+  flow: boolean
+  /** hervorgehobenes Netz ('' = keins) */
+  sel: string
+  marks: { at: Vec2; r: number; role: 'source' | 'load' | 'part'; side: 'top' | 'bottom' | 'both' }[]
+  /** Skalenende: Stromdichte A/mm², Strom A, Spannungsabfall V */
+  max: { j: number; i: number; v: number }
+  /** Wärmebild liegt darunter */
+  underlay: boolean
+}
 
 interface PartEntry { f: Footprint; pk: PkgInfo; group: THREE.Group; center: Vec2; alt?: THREE.Group }
 /** Wärmekarte des Gehäuses (Gehäuse-Lage, mm, °C) */
@@ -115,6 +133,7 @@ export class Viewer {
       const ray = new THREE.Raycaster()
       ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera)
       if (this.pickCase(ray)) return
+      if (this.onBoardPoint) { const h = this.boardPoint(ray); if (h && this.onBoardPoint('click', h.pt, h.layer, { x: e.clientX, y: e.clientY })) return }
       const hit = ray.intersectObjects(this.partsGroup.visible ? [this.partsGroup, this.modelsGroup] : [], true).filter(h => { let q: THREE.Object3D | null = h.object; while (q) { if (!q.visible) return false; q = q.parent } return true })[0]
       let o: THREE.Object3D | null = hit?.object ?? null
       while (o && !o.userData.ref) o = o.parent
@@ -126,6 +145,23 @@ export class Viewer {
         if (pt) { const net = this.netAt(pt.x - this.root.position.x, pt.z - this.root.position.z, above ? 'F.Cu' : 'B.Cu'); if (net) this.onPickNet(net) }
       }
     })
+
+    // Maus über der Platine (für Hinweise zu Bahnen und Pads), höchstens einmal je Bild
+    let moveAt: PointerEvent | null = null
+    dom.addEventListener('pointermove', e => {
+      if (!this.onBoardPoint || e.buttons) return
+      if (!moveAt) requestAnimationFrame(() => {
+        const ev = moveAt; moveAt = null
+        if (!ev || !this.onBoardPoint) return
+        const r = dom.getBoundingClientRect()
+        const ray = new THREE.Raycaster()
+        ray.setFromCamera(new THREE.Vector2((ev.clientX - r.left) / r.width * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1), this.camera)
+        const h = this.boardPoint(ray)
+        this.onBoardPoint('move', h?.pt ?? null, h?.layer ?? '', { x: ev.clientX, y: ev.clientY })
+      })
+      moveAt = e
+    })
+    dom.addEventListener('pointerleave', e => { moveAt = null; this.onBoardPoint?.('move', null, '', { x: e.clientX, y: e.clientY }) })
 
     this.ro = new ResizeObserver(() => this.resize())
     this.ro.observe(el)
@@ -239,7 +275,7 @@ export class Viewer {
     this.paint()
 
     this.plain = plain
-    this.setCurrent(null)
+    this.setCurrents(null)
     this.setCanvasOverlay(null, null)
     // Wärmebild-Ebenen (oben und unten)
     const og = new THREE.ShapeGeometry(plain, 16)
@@ -521,13 +557,31 @@ export class Viewer {
     })
   }
 
-  // ---------- Stromfluss ----------
+  // ---------- Ströme (Schritt „Strom & Wärme") ----------
   private curGroup = new THREE.Group()
-  private flow?: { pts: THREE.Points; pos: Float32Array; life: Float32Array; side: Uint8Array; res: CurrentResult; fields: (LayerField | undefined)[]; spawn: Int32Array[]; maxJ: number; y: number[] }
+  private flow?: { pts: THREE.Points; pos: Float32Array; life: Float32Array; src: Uint16Array; srcs: { res: CurrentResult; f: LayerField; spawn: Int32Array; maxJ: number; y: number }[] }
   private lastT = 0
+  /** gezeigte Kupferlage der Ströme: 'outer' = Ober- und Unterseite, sonst Name einer Lage (auf beiden Seiten gezeigt) */
+  private curLayer = 'outer'
+  /** Maus über bzw. Klick auf die Platine (Platinenkoordinate und Kupferlage); true = Klick ist erledigt */
+  onBoardPoint: ((kind: 'move' | 'click', pt: Vec2 | null, layer: string, client: { x: number; y: number }) => boolean) | null = null
 
-  /** Overlay für Stromdichte ('j') oder Spannungsabfall ('v'); flow = animierte Flusspartikel. */
-  setCurrent(res: CurrentResult | null, mode: 'j' | 'v' = 'j', flow = true) {
+  /** Punkt der Platinenoberfläche unter dem Strahl, dazu die Lage, die dort gezeigt wird. */
+  private boardPoint(ray: THREE.Raycaster): { pt: Vec2; layer: string } | null {
+    if (!this.board) return null
+    const T = this.board.thickness, above = this.camera.position.y >= -T / 2
+    const p = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), above ? 0 : T), new THREE.Vector3())
+    if (!p) return null
+    const layer = this.curLayer === 'outer' ? (above ? 'F.Cu' : 'B.Cu') : this.curLayer
+    return { pt: { x: p.x - this.root.position.x, y: p.z - this.root.position.z }, layer }
+  }
+
+  /**
+   * Ströme aller gerechneten Netze: Kupfer im Raster und Leiterbahnen als Bänder, gefärbt nach Stromdichte ('j'),
+   * Strom ('i', nur Bahnen; Flächen blass nach Stromdichte) oder Spannungsabfall ('v'). sel hebt ein Netz hervor,
+   * underlay = Wärmebild liegt darunter (Platine nicht abdunkeln).
+   */
+  setCurrents(v: CurrentView | null) {
     if (!this.curGroup.parent) this.root.add(this.curGroup)
     for (const c of [...this.curGroup.children]) {
       this.curGroup.remove(c)
@@ -538,95 +592,148 @@ export class Viewer {
     }
     this.flow = undefined
     this.dirty = true
-    if (!res || !this.board || !this.plain) return
-    const T = this.board.thickness, { nx, ny, dx, ox, oy } = res
-    const fields = [res.layers.find(l => l.layer === 'F.Cu'), res.layers.find(l => l.layer === 'B.Cu')]
-    const maxJ = Math.max(res.maxJ, 1e-9), maxV = Math.max(res.maxDrop, 1e-12)
-    const yLevel = [0.05, -T - 0.05]
-    fields.forEach((f, side) => {
-      // Platine abdunkeln, damit das Netz hervortritt
-      const dimGeo = new THREE.ShapeGeometry(this.plain!, 16)
-      const dim = new THREE.Mesh(dimGeo, new THREE.MeshBasicMaterial({ color: 0x05070b, transparent: true, opacity: 0.62, depthWrite: false, side: side ? THREE.BackSide : THREE.FrontSide }))
-      dim.rotation.x = -Math.PI / 2; dim.position.y = side ? -T - 0.03 : 0.03; dim.renderOrder = 2
-      this.curGroup.add(dim)
-      if (!f) return
-      const data = new Uint8Array(nx * ny * 4)
-      for (let c = 0; c < nx * ny; c++) {
-        if (Number.isNaN(f.v[c])) continue
-        const t = mode === 'j' ? Math.pow(Math.min(1, f.j[c] / maxJ), 0.6) : Math.min(1, -f.v[c] / maxV)
-        const [r, g, b] = turbo(0.04 + 0.96 * t)
-        data[c * 4] = r * 255; data[c * 4 + 1] = g * 255; data[c * 4 + 2] = b * 255; data[c * 4 + 3] = 255
+    this.curLayer = v?.layer ?? 'outer'
+    if (!v || !this.board || !this.plain) return
+    const T = this.board.thickness
+    const layerOf = (side: number) => v.layer === 'outer' ? (side ? 'B.Cu' : 'F.Cu') : v.layer
+    const yOf = (side: number, k: number) => side ? -T - k : k
+    const maxJ = Math.max(v.max.j, 1e-9), maxV = Math.max(v.max.v, 1e-12), maxI = Math.max(v.max.i, 1e-9)
+    const col = new THREE.Color()
+    const lin = (t: number): [number, number, number] => { const [r, g, b] = flowColor(t); col.setRGB(r, g, b, THREE.SRGBColorSpace); return [col.r, col.g, col.b] }
+    const tOf = (j: number, drop: number, amps?: number) => v.mode === 'v' ? Math.min(1, drop / maxV) : v.mode === 'i' && amps !== undefined ? Math.pow(Math.min(1, amps / maxI), 0.6) : Math.pow(Math.min(1, j / maxJ), 0.6)
+    const minHalf = Math.max(0.06, this.size * 0.0016)
+    for (const side of [0, 1]) {
+      const L = layerOf(side), face = side ? THREE.BackSide : THREE.FrontSide
+      if (!v.underlay) {
+        // Platine abdunkeln, damit die Ströme hervortreten
+        const dim = new THREE.Mesh(new THREE.ShapeGeometry(this.plain, 16), new THREE.MeshBasicMaterial({ color: 0x05070b, transparent: true, opacity: 0.62, depthWrite: false, side: face }))
+        dim.rotation.x = -Math.PI / 2; dim.position.y = yOf(side, 0.03); dim.renderOrder = 2
+        this.curGroup.add(dim)
       }
-      const tex = new THREE.DataTexture(data, nx, ny, THREE.RGBAFormat)
-      tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter; tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true
-      const geo = new THREE.ShapeGeometry(this.plain!, 16)
-      const pos = geo.attributes.position, uv = geo.attributes.uv
-      for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) - ox) / (nx * dx), (-pos.getY(i) - oy) / (ny * dx))
-      const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false, side: side ? THREE.BackSide : THREE.FrontSide }))
-      mesh.rotation.x = -Math.PI / 2; mesh.position.y = yLevel[side]; mesh.renderOrder = 3
-      this.curGroup.add(mesh)
-    })
-    // Markierung der Engstelle
-    {
-      const c = document.createElement('canvas'); c.width = 320; c.height = 96
+      // Kupfer im Raster (Flächen, Pads, Bahnen), je Netz eine Ebene
+      for (const res of v.results) {
+        const f = res.layers.find(l => l.layer === L); if (!f) continue
+        const { nx, ny, dx, ox, oy } = res
+        const faint = !!v.sel && res.net !== v.sel
+        const a = Math.round((faint ? 55 : v.underlay ? 150 : 225) * (v.mode === 'i' ? 0.6 : 1))
+        const data = new Uint8Array(nx * ny * 4)
+        for (let c = 0; c < nx * ny; c++) {
+          if (Number.isNaN(f.v[c])) continue
+          const [r, g, b] = flowColor(tOf(f.j[c], -f.v[c]))
+          data[c * 4] = r * 255; data[c * 4 + 1] = g * 255; data[c * 4 + 2] = b * 255; data[c * 4 + 3] = a
+        }
+        const tex = new THREE.DataTexture(data, nx, ny, THREE.RGBAFormat)
+        tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter; tex.colorSpace = THREE.SRGBColorSpace; tex.needsUpdate = true
+        const geo = new THREE.ShapeGeometry(this.plain, 16)
+        const pos = geo.attributes.position, uv = geo.attributes.uv
+        for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) - ox) / (nx * dx), (-pos.getY(i) - oy) / (ny * dx))
+        const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false, side: face }))
+        mesh.rotation.x = -Math.PI / 2; mesh.position.y = yOf(side, 0.05); mesh.renderOrder = 3
+        this.curGroup.add(mesh)
+      }
+      // Leiterbahnen als Bänder mit dunklem Rand; das gewählte Netz mit hellem Rand obenauf
+      const groups: { flows: TrackFlow[]; faint: boolean; edge: number; ring: number; y: number }[] = [
+        { flows: v.tracks.filter(t => t.layer === L && v.sel && t.net !== v.sel), faint: true, edge: 0x05070b, ring: 0.05, y: 0.06 },
+        { flows: v.tracks.filter(t => t.layer === L && (!v.sel || t.net === v.sel)), faint: false, edge: v.sel ? 0xffffff : 0x05070b, ring: v.sel ? 0.1 : 0.06, y: 0.07 }
+      ]
+      for (const g of groups) {
+        if (!g.flows.length) continue
+        const ribbons = (extra: number, color: ((f: TrackFlow) => [number, number, number]) | null, y: number, opacity: number, order: number, fixed?: number) => {
+          const P: number[] = [], C: number[] = []
+          for (const fl of g.flows) {
+            const tr = this.board!.tracks[fl.i]
+            const pts = tr.m ? arcPoints(tr.a, tr.m, tr.b, 0.15) : [tr.a, tr.b]
+            const hw = Math.max(tr.w / 2, minHalf) + extra
+            const rgb = color ? color(fl) : [0, 0, 0]
+            for (let k = 1; k < pts.length; k++) {
+              const a = pts[k - 1], b = pts[k], l = Math.hypot(b.x - a.x, b.y - a.y) || 1
+              const ux = (b.x - a.x) / l, uy = (b.y - a.y) / l, nx = -uy * hw, ny = ux * hw
+              // Enden um die halbe Breite verlängert, damit Knicke geschlossen wirken
+              const ax = a.x - ux * hw, ay = a.y - uy * hw, bx = b.x + ux * hw, by = b.y + uy * hw
+              const q = [[ax + nx, ay + ny], [bx + nx, by + ny], [bx - nx, by - ny], [ax + nx, ay + ny], [bx - nx, by - ny], [ax - nx, ay - ny]]
+              for (const [x, z] of q) { P.push(x, yOf(side, y), z); C.push(...rgb) }
+            }
+          }
+          const geo = new THREE.BufferGeometry()
+          geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3))
+          const mat = color ? new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity, depthWrite: false, toneMapped: false, side: THREE.DoubleSide })
+            : new THREE.MeshBasicMaterial({ color: fixed ?? 0, transparent: true, opacity, depthWrite: false, toneMapped: false, side: THREE.DoubleSide })
+          if (color) geo.setAttribute('color', new THREE.Float32BufferAttribute(C, 3))
+          const m = new THREE.Mesh(geo, mat); m.renderOrder = order
+          this.curGroup.add(m)
+        }
+        ribbons(g.ring, null, g.y, g.faint ? 0.5 : 0.95, g.faint ? 5 : 7, g.edge)
+        ribbons(0, f => lin(tOf(f.j, f.drop, f.amps)), g.y + 0.005, g.faint ? 0.35 : 1, g.faint ? 6 : 8)
+      }
+      // Anschlüsse: Quelle grün, Last orange, Bauteillast hellorange
+      for (const mk of v.marks) {
+        if (v.layer === 'outer' && mk.side !== 'both' && mk.side !== (side ? 'bottom' : 'top')) continue
+        const ring = new THREE.Mesh(new THREE.RingGeometry(mk.r, mk.r + Math.max(0.12, this.size * 0.0022), 28),
+          new THREE.MeshBasicMaterial({ color: mk.role === 'source' ? 0x3ddc84 : mk.role === 'load' ? 0xff8a3d : 0xffc58a, transparent: true, opacity: 0.95, depthWrite: false, toneMapped: false, side: THREE.DoubleSide }))
+        ring.rotation.x = -Math.PI / 2; ring.position.set(mk.at.x, yOf(side, 0.09), mk.at.y); ring.renderOrder = 9
+        this.curGroup.add(ring)
+      }
+    }
+    // Markierung der Engstelle (gewähltes Netz, sonst das mit der höchsten Stromdichte)
+    const worst = (v.sel ? v.results.filter(r => r.net === v.sel) : v.results).reduce<CurrentResult | null>((a, r) => !a || r.maxJ > a.maxJ ? r : a, null)
+    if (worst && worst.maxJ > 0) {
+      const c = document.createElement('canvas'); c.width = 420; c.height = 96
       const x = c.getContext('2d')!
-      x.fillStyle = 'rgba(12,14,18,0.88)'; x.beginPath(); x.roundRect(4, 4, 312, 88, 18); x.fill()
+      x.fillStyle = 'rgba(12,14,18,0.88)'; x.beginPath(); x.roundRect(4, 4, 412, 88, 18); x.fill()
       x.strokeStyle = 'rgba(255,255,255,0.3)'; x.lineWidth = 2; x.stroke()
-      x.fillStyle = '#fff'; x.font = '600 34px "Segoe UI", Arial'; x.textAlign = 'center'; x.textBaseline = 'middle'
-      x.fillText(`Engstelle ${res.maxJ.toFixed(0)} A/mm²`, 160, 50)
+      x.fillStyle = '#fff'; x.font = '600 32px "Segoe UI", Arial'; x.textAlign = 'center'; x.textBaseline = 'middle'
+      x.fillText(`Engstelle ${worst.net.replace(/^\//, '')}: ${worst.maxJ.toFixed(0)} A/mm²`, 210, 50, 396)
       const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, toneMapped: false }))
-      const w = this.size * 0.16, bottom = res.maxJLayer === 'B.Cu'
-      sp.scale.set(w, w * 96 / 320, 1)
-      sp.position.set(res.maxJAt.x, bottom ? -T - w * 0.3 : w * 0.3, res.maxJAt.y); sp.renderOrder = 10
+      const w = this.size * 0.2, bottom = worst.maxJLayer === 'B.Cu'
+      sp.scale.set(w, w * 96 / 420, 1)
+      sp.position.set(worst.maxJAt.x, bottom ? -T - w * 0.24 : w * 0.24, worst.maxJAt.y); sp.renderOrder = 10
       this.curGroup.add(sp)
     }
-    if (!flow) return
-    // Partikel: Startzellen nach Stromdichte gewichtet
-    const spawn = fields.map(f => {
-      if (!f) return new Int32Array(0)
-      const list: number[] = []
-      for (let c = 0; c < nx * ny; c++) { const q = f.j[c] / maxJ; if (q > 0.03) { const n = Math.ceil(3 * Math.sqrt(Math.min(1, q))); for (let k = 0; k < n; k++) list.push(c) } }
-      return Int32Array.from(list)
-    })
-    const per = 1500, sides = spawn.map(s => s.length > 0)
-    const count = per * sides.filter(Boolean).length
-    if (!count) return
-    const posArr = new Float32Array(count * 3), life = new Float32Array(count), sideArr = new Uint8Array(count)
-    let k = 0
-    sides.forEach((on, s) => { if (on) for (let i = 0; i < per; i++) sideArr[k++] = s })
+    if (!v.flow) return
+    // Partikel: je Netz und Seite eine Quelle, Startzellen nach Stromdichte gewichtet
+    const srcs: NonNullable<Viewer['flow']>['srcs'] = []
+    for (const side of [0, 1]) for (const res of v.results) {
+      if (v.sel && res.net !== v.sel) continue
+      const f = res.layers.find(l => l.layer === layerOf(side)); if (!f) continue
+      const mj = Math.max(res.maxJ, 1e-9), list: number[] = []
+      for (let c = 0; c < res.nx * res.ny; c++) { const q = f.j[c] / mj; if (q > 0.03) { const n = Math.ceil(3 * Math.sqrt(Math.min(1, q))); for (let k = 0; k < n; k++) list.push(c) } }
+      if (list.length) srcs.push({ res, f, spawn: Int32Array.from(list), maxJ: mj, y: yOf(side, 0.1) })
+    }
+    if (!srcs.length) return
+    const per = Math.max(200, Math.min(1500, Math.floor(4000 / srcs.length))), count = per * srcs.length
+    const posArr = new Float32Array(count * 3), life = new Float32Array(count), src = new Uint16Array(count)
+    for (let i = 0; i < count; i++) src[i] = Math.floor(i / per)
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(posArr, 3))
     const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xffffff, size: Math.max(0.12, this.size * 0.0032), transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true, toneMapped: false }))
-    pts.renderOrder = 4; pts.frustumCulled = false
+    pts.renderOrder = 11; pts.frustumCulled = false
     this.curGroup.add(pts)
-    this.flow = { pts, pos: posArr, life, side: sideArr, res, fields, spawn, maxJ, y: [0.09, -T - 0.09] }
+    this.flow = { pts, pos: posArr, life, src, srcs }
     this.stepFlow(0)
   }
 
   private stepFlow(dt: number) {
     const fl = this.flow; if (!fl) return
-    const { res, pos, life, side, fields, spawn, maxJ } = fl
-    const { nx, ny, dx, ox, oy } = res
+    const { pos, life, src, srcs } = fl
     const base = this.size / 4.5
     for (let i = 0; i < life.length; i++) {
-      const s = side[i], f = fields[s]!
+      const S = srcs[src[i]], f = S.f, { nx, ny, dx, ox, oy } = S.res
       let x = pos[i * 3], y = pos[i * 3 + 2]
-      let ci = Math.floor((x - ox) / dx), cj = Math.floor((y - oy) / dx)
+      const ci = Math.floor((x - ox) / dx), cj = Math.floor((y - oy) / dx)
       let c = ci >= 0 && cj >= 0 && ci < nx && cj < ny ? cj * nx + ci : -1
       let mag = c >= 0 ? f.j[c] : 0
       life[i] -= dt
-      if (life[i] <= 0 || !(mag > maxJ * 0.004)) {
-        const sp = spawn[s]
-        c = sp[(Math.random() * sp.length) | 0]
+      if (life[i] <= 0 || !(mag > S.maxJ * 0.004)) {
+        c = S.spawn[(Math.random() * S.spawn.length) | 0]
         x = ox + (c % nx + Math.random()) * dx; y = oy + (Math.floor(c / nx) + Math.random()) * dx
         life[i] = 0.6 + Math.random() * 2.2
         mag = f.j[c]
       }
       if (mag > 0 && dt > 0) {
-        const v = base * (0.2 + 0.8 * Math.sqrt(Math.min(1, mag / maxJ))) * dt / mag
-        x += f.jx[c] * v; y += f.jy[c] * v
+        const vv = base * (0.2 + 0.8 * Math.sqrt(Math.min(1, mag / S.maxJ))) * dt / mag
+        x += f.jx[c] * vv; y += f.jy[c] * vv
       }
-      pos[i * 3] = x; pos[i * 3 + 1] = fl.y[s]; pos[i * 3 + 2] = y
+      pos[i * 3] = x; pos[i * 3 + 1] = S.y; pos[i * 3 + 2] = y
     }
     fl.pts.geometry.attributes.position.needsUpdate = true
   }

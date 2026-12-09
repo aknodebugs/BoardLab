@@ -36,7 +36,7 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Die Leiste links ist in drei Abschnitte geteilt. Unter jedem Namen steht der Stand – zum Beispiel die Zahl der Bauteile, der offenen Verbindungen oder der Befunde. Der Pfeil oben in der Leiste klappt sie zu einer schmalen Nummernspalte zusammen.' },
       { list: [
         '**Entwurf** – **Schaltplan** (Bauteile setzen, verdrahten, auf die Platine übernehmen), **Layout** (platzieren, Leiterbahnen verlegen, Regelprüfung) und **Ansicht** (die bestückte Platine in 3D).',
-        '**Prüfen und simulieren** – **Prüfung** (alle Befunde in einer Liste), **Messen** (Oszilloskop, Multimeter, Firmware), **Thermik**, **Strom** und **EMV**.',
+        '**Prüfen und simulieren** – **Prüfung** (alle Befunde in einer Liste), **Messen** (Oszilloskop, Multimeter, Firmware), **Strom & Wärme** (Ströme, Verluste, Erwärmung) und **EMV**.',
         '**Fertigen** – **Stückliste & Export**: Bestellampel, Preis, Gerber, Stückliste und Bestückungsdaten.'
       ] },
       { tip: 'F1 öffnet die Hilfe immer zu dem, worüber die Maus gerade steht oder was gerade ausgewählt ist. Unter „Tutorials" führt dich BoardLab Schritt für Schritt durch die App.' }
@@ -228,7 +228,7 @@ export const TOPICS: HelpTopic[] = [
       { list: ['**F1** öffnet die Hilfe zu dem Bereich, über dem die Maus steht – z. B. über „Strom je Leiterbahn" im Layout oder über der Bestellampel.', 'Ist ein Werkzeug gewählt (Leiterbahn, Draht …) oder ein Bauteil markiert, zeigt F1 über der Arbeitsfläche das Thema dazu.', 'Links stehen alle Themen, darüber die **Suche**.', '**Esc** oder F1 schließt die Hilfe wieder.'] },
       { h: 'Tutorials' },
       { p: 'Ein Tutorial läuft in der echten App. Ein heller Rahmen mit Pfeil zeigt das Bedienelement, ein Kärtchen daneben erklärt den Schritt. Wo etwas zu tun ist, **klickst du selbst** – sobald der Schritt erledigt ist, geht es von allein weiter. „Tutorial beenden" bricht jederzeit ab.' },
-      { p: '**Erste Schritte** lädt die Demo-Platine selbst und wechselt in jedem Schritt in die passende Ansicht: Ansicht in 3D, Schaltplan, Layout, Prüfung, Thermik, Strom, Stückliste & Export und der Assistent. Ein offenes Projekt wird dafür beiseitegelegt – hat es ungespeicherte Änderungen, fragt BoardLab vorher und sichert es – und kommt beim Beenden des Tutorials zurück.' },
+      { p: '**Erste Schritte** lädt die Demo-Platine selbst und wechselt in jedem Schritt in die passende Ansicht: Ansicht in 3D, Schaltplan, Layout, Prüfung, Strom & Wärme, Stückliste & Export und der Assistent. Ein offenes Projekt wird dafür beiseitegelegt – hat es ungespeicherte Änderungen, fragt BoardLab vorher und sichert es – und kommt beim Beenden des Tutorials zurück.' },
       { tip: 'Die übrigen Tutorials arbeiten mit der Demo-Platine oder einem neuen Entwurf, den du selbst öffnest – dafür vorher speichern, wenn gerade eine eigene Platine offen ist.' }
     ],
     see: ['start', 'shortcuts']
@@ -886,35 +886,58 @@ export const TOPICS: HelpTopic[] = [
       { list: ['**Oszilloskop**: Netz wählen, der Verlauf erscheint über der Zeit.', '**Multimeter**: zwei Punkte wählen – Spannung, Strom oder Widerstand.', '**Taster und Schalter** lassen sich während der Simulation betätigen.', '**Firmware**: ein kleines Programm für den Controller eintragen; die Pins schalten in der Simulation, der serielle Monitor zeigt Ausgaben.'] },
       { warn: 'Bauteile ohne Modell werden ausgelassen. Unter „Bauteilmodelle" steht, welche das sind – das Ergebnis gilt dann nur für den Rest.' }
     ],
-    see: ['thermal', 'current']
+    see: ['flow', 'thermal', 'current']
   },
   {
-    id: 'thermal', title: 'Thermik: wie warm wird die Platine?', group: 'Prüfen und Simulieren',
-    summary: 'Verlustleistung je Bauteil – automatisch geschätzt oder eingetragen – und die Temperaturverteilung berechnen.',
+    id: 'flow', title: 'Strom & Wärme: Ströme, Verluste, Erwärmung', group: 'Prüfen und Simulieren',
+    summary: 'Ein Schritt für beides: festlegen, wo Strom herein- und abfließt und welche Leistung die Bauteile verheizen – dann Stromdichte je Leiterbahn und Temperatur der Platine sehen.',
     body: [
-      { steps: ['Unter **Umgebung** Temperatur und Kühlung (freie Luft, Lüfter, Gehäuse) einstellen.', 'Unter **Verlustleistung** steht die Liste schon gefüllt (siehe unten). Werte prüfen, fehlende („offen") eintragen – in W oder, per Klick auf die Einheit, in A.', '**Simulation starten**. Die Platine färbt sich nach Temperatur; rechts stehen die heißesten Bauteile.', 'Nach einer Änderung zeigt **Vorher / Nachher** den Unterschied.'] },
+      { p: 'Thermik und Strom brauchen dieselbe Angabe: was wo fließt und wo Leistung entsteht. Darum stehen beide in einem Schritt. Eine Angabe speist beides – der Strom wird zur Last im Kupfer, die Verlustleistung zur Wärmequelle.' },
+      { steps: [
+        'Unter **Was fließt wo → Anschlüsse** die Steckerpins festlegen: **Quelle** (hier kommt der Strom herein, optional mit Spannung) oder **Last** mit Strom in A. Pins anderer Netze holt „Pads eines weiteren Netzes zeigen" in die Liste. Ein Klick auf ein Pad in der Ansicht öffnet dieselbe Auswahl: Quelle … V, Last … A, Leistung des Bauteils in W oder A, offen.',
+        'Unter **Bauteile** steht die Leistung je Bauteil schon geschätzt (siehe Wärme). Hängt ein Bauteil an einem Netz mit Quelle, wird sein Strom dort zur Last – die Zeile zeigt „→ Last … A an …".',
+        '**Ströme und Wärme berechnen** rechnet zuerst alle Netze mit Quelle und Last, dann die Temperatur. Die Kupferwärme der Bahnen geht von selbst ein („Kupferwärme einrechnen", Standard an).',
+        'Oben unter **Ansicht** zwischen **Ströme**, **Wärme** und **Beides** wechseln. Bei Beides liegt das Wärmebild unter den farbigen Bahnen; die Deckkraft stellt der Regler in der Zeitleiste ein.'
+      ] },
+      { h: 'Bahnen lesen' },
+      { list: [
+        'Jede Leiterbahn eines gerechneten Netzes ist ein farbiges Band – nach **Stromdichte** (A/mm²), **Strom** (A) oder **Spannungsabfall** (ΔU); die Skala steht rechts oben. Flächen und Pads zeigen die Stromdichte aus dem Rechenraster.',
+        'Die **Lage** wählt Außenlagen (oben/unten) oder eine einzelne Lage, auch Innenlagen.',
+        'Maus über einer Bahn: Netz, Strom, Stromdichte, Breite und Kupferdicke, was die Bahn nach IPC-2221 bei 10 K Erwärmung trägt, die geschätzte Erwärmung und die Auslastung. Maus über einem Pad: seine Rolle.',
+        'Klick auf eine Bahn wählt das Netz und hebt es hervor (heller Rand), die übrigen werden blass. Noch ein Klick hebt die Auswahl auf.',
+        'Grüne Ringe sind Quellen, orange Ringe Lasten, hellorange Ringe Bauteillasten aus der Leistungsliste.'
+      ] },
+      { warn: 'Der Strom je Bahn ist aus dem Rechenraster längs der Bahn gemittelt (Stromdichte · Breite · Kupferdicke) – eine Näherung, bei sehr schmalen oder schrägen Bahnen ungenauer. Erwärmung und Auslastung nach IPC-2221 sind Richtwerte und als geschätzt gekennzeichnet. Bauteilströme werden nur am Versorgungsnetz angesetzt; den Rückstrom über Masse rechnet BoardLab nur, wenn dort selbst Quelle und Lasten festgelegt sind.' }
+    ],
+    see: ['current', 'thermal', 'layout-current']
+  },
+  {
+    id: 'thermal', title: 'Wärme: wie warm wird die Platine?', group: 'Prüfen und Simulieren',
+    summary: 'Im Schritt Strom & Wärme: Verlustleistung je Bauteil – automatisch geschätzt oder eingetragen – und die Temperaturverteilung berechnen.',
+    body: [
+      { steps: ['Im Schritt **Strom & Wärme** unter **Bauteile** steht die Liste schon gefüllt (siehe unten). Werte prüfen, fehlende („offen") eintragen – in W oder, per Klick auf die Einheit, in A.', 'Unter **Umgebung und Kühlung** Temperatur und Kühlung (freie Luft, Lüfter, Gehäuse) einstellen.', '**Simulation starten** bzw. **Ströme und Wärme berechnen**. Mit der Ansicht **Wärme** färbt sich die Platine nach Temperatur; rechts stehen die heißesten Bauteile.', 'Nach einer Änderung zeigt **Vorher / Nachher** den Unterschied.'] },
       { h: 'Automatisch vorbelegt' },
       { list: [
         'Jede Zeile trägt ihre Herkunft: **Simulation** (wenn im Schritt Messen simuliert wurde), **berechnet** aus der Schaltung, **typisch** aus der Bauteildatenbank oder **offen**. Alle automatischen Werte sind **geschätzt**; die Maus über der Zeile bzw. ein Klick aufs Bauteil zeigt den Rechenweg.',
         'Formeln: Linearregler (Uein − Uaus) · I · Schaltregler/Netzteil Paus · (1/η − 1) · Widerstand U²/R, wenn beide Spannungen bekannt sind, sonst I²·R · LED und Diode Uf · I (LED-Strom aus dem Vorwiderstand) · MOSFET I² · Rds(on), mit × 1,5 für die heiße Sperrschicht, ohne Schaltverluste.',
-        'Spannungen kommen aus der Spannungsverfolgung (Netznamen, Reglerausgänge, Teiler), Ströme aus den Vorgaben je Netz im Schritt **Strom** bzw. der Netzklasse. Gerechnet wird ungünstig: der ganze Netzstrom fließt durch das Bauteil.',
-        '**offen** heißt: Strom oder Spannung sind unbekannt, oder das Bauteil hängt an einem Stecker ohne Lastvorgabe. Dann Strom im Schritt Strom vorgeben oder den Wert hier eintragen.',
+        'Spannungen kommen aus der Spannungsverfolgung (Netznamen, Reglerausgänge, Teiler), Ströme aus den Vorgaben je Netz in den Regeln (Layout, **Strom je Leiterbahn**) bzw. der Netzklasse. Gerechnet wird ungünstig: der ganze Netzstrom fließt durch das Bauteil.',
+        '**offen** heißt: Strom oder Spannung sind unbekannt, oder das Bauteil hängt an einem Stecker ohne Lastvorgabe. Dann den Netzstrom unter **Strom je Leiterbahn** im Layout vorgeben oder den Wert hier eintragen.',
         'Ein **eigener Wert** gilt vor dem geschätzten und bleibt gespeichert (auch 0). **↺** setzt eine Zeile auf berechnet zurück, „Alle … auf berechnet zurücksetzen" alle.',
         '**W/A** je Zeile: In Ampere rechnet BoardLab über die bekannte Spannung, den Widerstand bzw. Uf in Watt um und zeigt beides.',
         'Liegt ein Wert über der **Grenze** aus den Datenblattwerten – Ptot, Nennleistung des Widerstands (aus dem Wert, sonst typisch für die Baugröße), RθJA · (Tj,max − Tumgebung) –, steht die Zeile rot markiert und oben eine Warnung.'
       ] },
       { tip: 'Kupferfläche unter dem Bauteil und Vias zur Rückseite sind die wirksamsten Mittel gegen Wärme.' }
     ],
-    see: ['current', 'checks']
+    see: ['flow', 'current', 'checks']
   },
   {
-    id: 'current', title: 'Strom: Spannungsabfall und Stromdichte', group: 'Prüfen und Simulieren',
-    summary: 'Berechnet, wie sich der Strom in einem Netz verteilt und wo es eng wird.',
+    id: 'current', title: 'Ströme: Spannungsabfall und Stromdichte', group: 'Prüfen und Simulieren',
+    summary: 'Im Schritt Strom & Wärme: wie sich der Strom in allen Netzen mit Vorgaben verteilt und wo es eng wird.',
     body: [
-      { steps: ['**Netz** wählen.', 'Unter **Anschlüsse** festlegen, welches Pad die Quelle ist und welche Pads wie viel Strom entnehmen.', '**Stromfluss berechnen**. Die Platine zeigt Stromdichte oder Spannungsabfall als Farbe.', 'Rechts stehen Spannungsabfall und Widerstand je Last sowie die Stelle mit der höchsten Stromdichte.'] },
+      { steps: ['Im Schritt **Strom & Wärme** unter **Anschlüsse** je Netz mindestens eine **Quelle** und eine **Last** festlegen – an den Steckerpins, über „Pads eines weiteren Netzes zeigen" oder per Klick auf ein Pad. Bauteile mit Leistung an diesem Netz zählen als Last mit.', '**Ströme und Wärme berechnen**. Gerechnet werden alle Netze mit Quelle und Last.', 'Ansicht **Ströme**: Bahnen und Flächen nach Stromdichte, Strom oder Spannungsabfall gefärbt; Maus über einer Bahn zeigt die Werte.', 'Unter **Ströme** stehen je Netz Strom, größter Spannungsabfall, Verlust im Kupfer und Stromdichte. Ein Netz anklicken zeigt Abfall und Widerstand je Last und hebt es hervor; darunter die am stärksten belasteten Bahnen nach IPC-2221.'] },
       { tip: 'Für die schnelle Frage „ist die Bahn breit genug?" reicht **Strom je Leiterbahn** im Layout. Dieser Schritt rechnet die tatsächliche Verteilung.' }
     ],
-    see: ['layout-current', 'thermal']
+    see: ['flow', 'layout-current', 'thermal']
   },
   {
     id: 'emc', title: 'EMV-Analyse', group: 'Prüfen und Simulieren',

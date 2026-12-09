@@ -2,7 +2,7 @@
 //
 // Der Strom kommt aus den Regeln (je Netz oder aus der Netzklasse). Gerechnet wird nach IPC-2221 für eine
 // zulässige Erwärmung; angenommen wird der ungünstigste Fall: der volle Netzstrom fließt durch jedes Stück.
-// Wo sich der Strom verzweigt, ist das zu streng – die genaue Verteilung zeigt der Reiter „Strom".
+// Wo sich der Strom verzweigt, ist das zu streng – die genaue Verteilung zeigt der Schritt „Strom & Wärme".
 import type { Board, Vec2 } from '../model'
 import { ipc2221Current, ipc2221Width } from '../checks'
 import { rulesOf, type DesignRules } from '../rules'

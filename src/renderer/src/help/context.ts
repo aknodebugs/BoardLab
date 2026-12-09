@@ -3,7 +3,9 @@
 import { topicById } from './topics'
 
 const TAB_TOPIC: Record<string, string> = {
-  view: 'view', case: 'case', schematic: 'sch-basics', layout: 'layout', measure: 'measure', thermal: 'thermal', current: 'current', emc: 'emc', checks: 'checks', bom: 'bom-order'
+  view: 'view', case: 'case', schematic: 'sch-basics', layout: 'layout', measure: 'measure', flow: 'flow', emc: 'emc', checks: 'checks', bom: 'bom-order',
+  // frühere Schritte, heute in „Strom & Wärme"
+  thermal: 'flow', current: 'flow'
 }
 let mouse: { x: number; y: number } | null = null
 if (typeof window !== 'undefined') {

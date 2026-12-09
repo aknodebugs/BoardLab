@@ -26,8 +26,8 @@ for (const f of files(dir)) {
   for (const m of src.matchAll(/data-help=\{([^}]+)\}/g)) for (const q of m[1].matchAll(/[?:]s*'([a-z-]+)'/g)) if (!topicById(q[1])) fail.push(`${f}: data-help → '${q[1]}' ohne Thema`)
   for (const m of src.matchAll(/\[data-help="([^"]+)"\]/g)) if (!topicById(m[1])) fail.push(`${f}: Selektor auf ${m[1]} ohne Thema`)
 }
-// Reiter → Thema (App.tsx, context.ts)
-for (const f of ['App.tsx', 'help/context.ts']) {
+// Reiter → Thema (tabs.ts, context.ts)
+for (const f of ['tabs.ts', 'help/context.ts']) {
   const src = readFileSync(join(dir, f), 'utf8')
   const map = src.match(/(?:TAB_HELP|TAB_TOPIC)[^{]*\{([^}]+)\}/)?.[1] ?? ''
   for (const q of map.matchAll(/:\s*'([a-z-]+)'/g)) if (!topicById(q[1])) fail.push(`${f}: Reiter-Thema ${q[1]} fehlt`)

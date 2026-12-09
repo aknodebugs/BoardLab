@@ -25,7 +25,11 @@ import { emptyBoard } from '@core/schematic/toBoard'
 import { NewProjectDialog } from './layerDialog'
 import { CalcPanel, lastCalcTab, type CalcPreset, type CalcTab } from './calcPanel'
 import { ViewPanel, ThermalPanel, ChecksPanel, BomPanel } from './panels'
-import { CurrentPanel, netList, defaultTerminals } from './currentPanel'
+import { FlowViewBar, PinsSection, CurrentResults, PinMenu, hoverLines, type CurMode } from './flowPanel'
+import { planFlow, trackFlows, hitFlow, type NetTerms } from '@core/current/flow'
+import { netVoltages } from '@core/review/voltages'
+import { flowCss } from './three/colormap'
+import { STEPS, TAB_LABEL, TAB_HELP, TAB_WORDS, normalizeTab, legacyView, type Tab, type FlowView } from './tabs'
 import { useCaseStudio } from './caseStudio'
 import { EmcPanel, paintEmc } from './emcPanel'
 import { paintNet } from './netPanel'
@@ -46,17 +50,9 @@ import { TourOverlay } from './help/Tour'
 import { tourById } from './help/tours'
 import { contextTopic } from './help/context'
 import { CommandPalette, type Command } from './commandPalette'
-import { defaultCurrentSettings, type CurrentResult, type CurrentSettings, type CurrentTerminal } from '@core/current/solver'
+import { defaultCurrentSettings, type CurrentResult, type CurrentSettings } from '@core/current/solver'
 
-export type Tab = 'view' | 'case' | 'schematic' | 'layout' | 'measure' | 'thermal' | 'current' | 'emc' | 'checks' | 'bom'
-/** Linke Leiste: die Arbeitsschritte in der Reihenfolge, in der eine Platine entsteht. */
-const STEPS: { group: string; items: [Tab, string, string][] }[] = [
-  { group: 'Entwurf', items: [['schematic', 'Schaltplan', 'Schaltung zeichnen'], ['layout', 'Layout', 'Platzieren und verlegen'], ['view', 'Ansicht', 'Bestückt in 3D'], ['case', 'Gehäuse', 'Zum Drucken, mit Öffnungen']] },
-  { group: 'Prüfen und simulieren', items: [['checks', 'Prüfung', 'Fertigung und Entwurf'], ['measure', 'Messen', 'Oszilloskop, Multimeter'], ['thermal', 'Thermik', 'Erwärmung im Betrieb'], ['current', 'Strom', 'Stromdichte, Spannungsabfall'], ['emc', 'EMV', 'Rückstrom, Schleifen']] },
-  { group: 'Fertigen', items: [['bom', 'Stückliste & Export', 'Gerber, Bestellung']] }
-]
-const TAB_LABEL = Object.fromEntries(STEPS.flatMap(g => g.items.map(([k, l]) => [k, l]))) as Record<Tab, string>
-const TAB_HELP: Record<Tab, string> = { view: 'view', case: 'case', schematic: 'sch-basics', layout: 'layout', measure: 'measure', thermal: 'thermal', current: 'current', emc: 'emc', checks: 'checks', bom: 'bom-order' }
+export type { Tab }
 const NO_FINDINGS: import('@core/checks').Finding[] = []
 /** Platzhalter, solange keine Platine geladen ist (Hooks laufen immer) */
 const EMPTY_BOARD: Board = { name: '', source: 'boardlab', thickness: 1.6, copperLayers: [], copperThickness: {}, outline: [], bbox: { minX: 0, minY: 0, maxX: 0, maxY: 0 }, graphics: [], texts: [], tracks: [], vias: [], zones: [], footprints: [], nets: [], warnings: [] }
@@ -83,7 +79,11 @@ export function App() {
   const worker = useRef<Worker>()
   const [board, setBoard] = useState<Board | null>(null)
   const [error, setError] = useState('')
-  const [tab, setTab] = useState<Tab>('view')
+  const [tab, setTabRaw] = useState<Tab>('view')
+  /** Schritt „Strom & Wärme": was die Ansicht zeigt */
+  const [flowView, setFlowView] = useState<FlowView>('strom')
+  /** Schritt wechseln; alte Kennungen (thermal, current) führen in „Strom & Wärme" mit passender Ansicht */
+  const setTab = useCallback((k: Tab | string) => { const v = legacyView(k); if (v) setFlowView(v); setTabRaw(normalizeTab(k)) }, [])
   // Bauteil, das die andere Ansicht zeigen soll: „Bezeichner␀Zähler" – der Zähler macht jede Anforderung neu, sonst ließe
   // sich dasselbe Bauteil kein zweites Mal holen (gleicher Zustand = kein Effekt)
   const [probe, setProbeKey] = useState('')
@@ -156,15 +156,21 @@ export function App() {
   const [lib, setLib] = useState<PartLibrary>(() => readJson('boardlab:parts', {}))
   const [sinks, setSinks] = useState<Record<string, string>>({})
   const [baseline, setBaseline] = useState<ThermalResult | null>(null)
-  // Stromfluss
+  // Ströme (Schritt „Strom & Wärme"): Anschlüsse je Netz, Ergebnisse aller gerechneten Netze
   const curWorker = useRef<Worker>()
-  const [curNet, setCurNet] = useState('')
-  const [curTerms, setCurTerms] = useState<Record<string, CurrentTerminal[]>>({})
-  const [curSettings, setCurSettings] = useState<CurrentSettings>(defaultCurrentSettings)
-  const [curResult, setCurResult] = useState<CurrentResult | null>(null)
+  const [curTerms, setCurTerms] = useState<NetTerms>({})
+  const [curSettings] = useState<CurrentSettings>(defaultCurrentSettings)
+  const [curResults, setCurResults] = useState<CurrentResult[]>([])
+  const [curErrors, setCurErrors] = useState<{ net: string; message: string }[]>([])
+  /** Vorgaben, mit denen zuletzt gerechnet wurde (zum Erkennen veralteter Ergebnisse) */
+  const [curSig, setCurSig] = useState('')
   const [curProgress, setCurProgress] = useState<number | null>(null)
-  const [curMode, setCurMode] = useState<'j' | 'v'>('j')
+  const [curMode, setCurMode] = useState<CurMode>('j')
+  const [curLayer, setCurLayer] = useState('outer')
   const [curFlow, setCurFlow] = useState(true)
+  const [flowSel, setFlowSel] = useState('')
+  const [flowTip, setFlowTip] = useState<{ x: number; y: number; lines: string[] } | null>(null)
+  const [pinMenu, setPinMenu] = useState<{ ref: string; pad: string; net: string; x: number; y: number } | null>(null)
   const [joule, setJoule] = useState(true)
   const [stepMeshes, setStepMeshes] = useState<Map<string, StepMeshData[]>>(new Map())
   const stepSrc = useRef(new Map<string, { data: Uint8Array; compressed: boolean; norm?: [number, number, number]; shift?: [number, number, number] }>())
@@ -202,7 +208,6 @@ export function App() {
   const [fwOn, setFwOn] = useState(false)
   const [serial, setSerial] = useState<string[]>([])
   const [fwError, setFwError] = useState('')
-  const [nsCal, setNsCal] = useState<number | undefined>(() => readJson<number | undefined>('boardlab:nsCurrent', undefined))
 
   const pkgs = useMemo(() => board ? new Map(board.footprints.map(f => [f.ref, classify(f)])) : new Map(), [board])
   const resolveAll = useCallback((s: Record<string, string>) => {
@@ -274,7 +279,9 @@ export function App() {
       setSimCfg({ ...emptyConfig(), ...readJson<Partial<CircuitConfig>>('boardlab:sim:' + b.name, {}) })
       const fw = readJson<{ src: string; on: boolean }>('boardlab:fw:' + b.name, { src: '', on: false })
       setFwSrc(fw.src); setFwOn(fw.on); setSerial([]); setFwError('')
-      setCurResult(null); setCurNet(''); setEmc(null); setEmcNet(null); setCurTerms(readJson('boardlab:current:' + b.name, {}))
+      setCurResults([]); setCurErrors([]); setCurSig(''); setFlowSel(''); setPinMenu(null); setFlowTip(null); setEmc(null); setEmcNet(null)
+      // Speicherformat wie bisher; leere Netzlisten (früher Vorbelegung bei der Netzwahl) fallen weg
+      setCurTerms(Object.fromEntries(Object.entries(readJson<NetTerms>('boardlab:current:' + b.name, {}) ?? {}).filter(([, l]) => Array.isArray(l) && l.length)))
       setPast([]); setFuture([]); setNetFocus(''); docEdges.current = []
       setBoard(b)
     }
@@ -381,7 +388,8 @@ export function App() {
     return `Gespeichert: ${board.name}.step – Platine mit ${r.holes} Bohrungen/Ausschnitten, ${r.embedded} echte 3D-Modelle, ${r.boxes} Ersatzkörper.${r.skipped.length ? ' ' + r.skipped.join('; ') + '.' : ''}`
   }, [board, placements, stepMeshes, realModels])
   useEffect(() => { viewer.current?.setRealModels(realModels) }, [realModels, board, stepMeshes, viewRev])
-  const curShown = tab === 'current' && !!curResult && curResult.net === curNet
+  const curShown = tab === 'flow' && flowView !== 'waerme' && curResults.length > 0
+  const heatShown = tab === 'flow' && flowView !== 'strom' && !!result
   const emcShown = tab === 'emc' && !!emc
   useEffect(() => { viewer.current?.setPartsVisible(showParts && !curShown && !emcShown) }, [showParts, board, curShown, emcShown, viewRev])
   useEffect(() => {
@@ -481,22 +489,39 @@ export function App() {
   // Verlustleistung je Bauteil automatisch (Simulation vor Formel vor typischem Wert); powers bleiben die eigenen Werte
   const autoPower = useMemo(() => {
     if (!board) return []
+    // Die Lasten an den Pins fließen bewusst nicht als Netzstrom in die Schätzung: Sie nimmt für Bauteile in Reihe den
+    // ganzen Netzstrom an – für einen 100-kΩ-Teiler am Versorgungsnetz ergäbe das absurde Werte.
     try { return autoPowers({ board, pkgs, lib, sim: simPower, ext: simCfg.ext, ambient: settings.ambient }) } catch { return [] }
   }, [board, pkgs, lib, simPower, simCfg.ext, settings.ambient])
   const effPowers = useMemo(() => effectivePowers(autoPower, powers), [autoPower, powers])
   const setEffPowers = useCallback((next: Record<string, number>) => setPowers(userFromEffective(next, autoPower, powers)), [autoPower, powers])
+  const setOnePower = useCallback((ref: string, w: number | undefined) => setPowers(p => { const n = { ...p }; if (w === undefined || !Number.isFinite(w) || w < 0) delete n[ref]; else n[ref] = Math.round(w * 1e6) / 1e6; return n }), [])
   const applyPowers = useCallback(() => {
     if (!simPower) return
     const next = { ...powers }
     for (const [ref, p] of Object.entries(simPower)) if (p >= 0.001) next[ref] = Math.round(p * 1000) / 1000
     setPowers(next); setTab('thermal')
-  }, [simPower, powers])
+  }, [simPower, powers, setTab])
+  // Strom & Wärme: bekannte Netzspannungen, zusammengeführte Vorgaben, Strom je Bahn
+  const netVolts = useMemo(() => {
+    const m = new Map<string, number>()
+    if (board) try { for (const [n, v] of netVoltages(board)) if (Number.isFinite(v.v)) m.set(board.nets[n], v.v) } catch { /* ohne Spannungen */ }
+    return m
+  }, [board])
+  const flowPlan = useMemo(() => board ? planFlow(board, curTerms, autoPower, effPowers, netVolts) : { terms: {}, parts: [], ready: [], open: [] }, [board, curTerms, autoPower, effPowers, netVolts])
+  const planSig = useMemo(() => JSON.stringify(flowPlan.ready.map(n => [n, flowPlan.terms[n]])) + '|' + (settings.outerCopperOz ?? ''), [flowPlan, settings.outerCopperOz])
+  const partLoads = useMemo(() => new Map(flowPlan.parts.map(p => [p.ref, p])), [flowPlan])
+  const tracksFlow = useMemo(() => board && curResults.length ? trackFlows(board, curResults, settings.outerCopperOz) : [], [board, curResults, settings.outerCopperOz])
+  const curScale = useMemo(() => ({
+    j: Math.max(1e-9, ...curResults.map(r => r.maxJ)), v: Math.max(1e-12, ...curResults.map(r => r.maxDrop)), i: Math.max(1e-9, ...tracksFlow.map(t => t.amps))
+  }), [curResults, tracksFlow])
   // Klicks in der 3D-Ansicht: Taster umschalten, Messspitzen setzen
   const handlers = useRef({ select: (_: string | null) => {}, pick: (_: string) => {} })
   handlers.current.select = ref => { setSelected(ref); if (ref && tab === 'measure' && circuit.b?.switches.includes(ref)) toggleSwitch(ref) }
   handlers.current.pick = net => {
     // Ansicht: ist ein Netz hervorgehoben, wechselt ein Klick auf Kupfer zu dessen Netz (derselbe Klick hebt auf)
     if (tab === 'view') { if (netFocus) setNetFocus(f => f === net ? '' : net); return }
+    if (tab === 'flow') { setFlowSel(f => f === net ? '' : net); return }
     if (tab !== 'measure' || !circuit.b || !(net === circuit.b.ground || circuit.b.netNode.has(net))) return
     if (nextProbe.current === 'red') { setRed(net); nextProbe.current = 'black' } else { setBlack(net); nextProbe.current = 'red' }
   }
@@ -506,7 +531,41 @@ export function App() {
     tMaxSrc: r.data?.tjMax !== undefined ? (r.source === 'eigene' ? 'eigene Bauteilbibliothek' : 'eingebaute Bauteildaten (Datenblatt)') : 'Schätzwert der Bauform' }])), [resolved])
   const caseStudio = useCaseStudio({ board: board ?? EMPTY_BOARD, active: tab === 'case' && !!board, viewer: viewer.current, viewRev, powers: effPowers, editBoard: (b, o) => editBoardRef.current(b, o), onNotice: setError, goThermal: () => setTab('thermal'), partInfo: casePartInfo, setPowers: setEffPowers })
   const runEmc = useCallback(() => { if (!board) return; try { setEmc(analyzeEmc(board)); setEmcNet(null) } catch (e) { setError('EMV-Analyse fehlgeschlagen: ' + (e as Error).message) } }, [board])
-  useEffect(() => { viewer.current?.setCurrent(curShown ? curResult : null, curMode, curFlow) }, [curShown, curResult, curMode, curFlow, board, viewRev])
+  // Ströme in der Ansicht: Bahnen farbig, Anschlüsse markiert; die Wärme liegt bei „Beides" darunter
+  const curView = tab === 'flow' && flowView !== 'waerme' && !!board
+  const flowMarks = useMemo(() => {
+    if (!board || !curView) return []
+    const out: { at: Vec2; r: number; role: 'source' | 'load' | 'part'; side: 'top' | 'bottom' | 'both' }[] = []
+    for (const [net, list] of Object.entries(flowPlan.terms)) for (const t of list) {
+      const p = board.footprints.find(f => f.ref === t.ref)?.pads.find(q => q.num === t.pad && board.nets[q.net] === net)
+      if (!p) continue
+      out.push({ at: p.at, r: Math.max(p.size.x, p.size.y) / 2 + 0.15, role: t.part ? 'part' : t.role, side: p.type === 'thru' ? 'both' : p.layers.includes('B.Cu') ? 'bottom' : 'top' })
+    }
+    return out
+  }, [board, curView, flowPlan])
+  useEffect(() => {
+    viewer.current?.setCurrents(curView ? { results: curResults, tracks: tracksFlow, mode: curMode, layer: curLayer, flow: curFlow, sel: flowSel, marks: flowMarks, max: curScale, underlay: heatShown } : null)
+  }, [curView, curResults, tracksFlow, curMode, curLayer, curFlow, flowSel, flowMarks, curScale, heatShown, board, viewRev])
+  // Maus und Klick auf der Platine: Hinweis zu Bahn/Pad, Klick auf ein Pad öffnet die Auswahl, auf eine Bahn wählt das Netz
+  useEffect(() => {
+    const v = viewer.current
+    if (!v) return
+    if (tab !== 'flow' || !board) { v.onBoardPoint = null; setFlowTip(null); setPinMenu(null); return }
+    v.onBoardPoint = (kind, pt, layer, client) => {
+      const host = (v.renderer.domElement.parentElement ?? v.renderer.domElement).getBoundingClientRect()
+      // Fangradius wie die Mindestbreite der gezeichneten Bänder (viewer setCurrents)
+      const tol = Math.max(0.15, Math.max(board.bbox.maxX - board.bbox.minX, board.bbox.maxY - board.bbox.minY) * 0.002)
+      const hit = pt ? hitFlow(board, tracksFlow, pt, layer, tol) : null
+      if (kind === 'move') {
+        setFlowTip(hit ? { x: client.x - host.left, y: client.y - host.top, lines: hoverLines(hit, flowPlan, curTerms, curResults, netVolts) } : null)
+        return false
+      }
+      if (!hit) { setPinMenu(null); return false }
+      if (hit.kind === 'pad') { setPinMenu({ ref: hit.ref, pad: hit.pad, net: hit.net, x: Math.min(client.x - host.left + 12, host.width - 300), y: Math.min(client.y - host.top + 12, host.height - 230) }); setFlowSel(hit.net); return true }
+      setPinMenu(null); setFlowSel(s => s === hit.net ? '' : hit.net); return true
+    }
+    return () => { v.onBoardPoint = null }
+  }, [tab, board, tracksFlow, flowPlan, curTerms, curResults, netVolts])
   useEffect(() => { if (board) localStorage.setItem('boardlab:current:' + board.name, JSON.stringify(curTerms)) }, [curTerms, board])
   useEffect(() => {
     const m = new Map<string, { size: [number, number, number]; fits: string }>()
@@ -525,11 +584,11 @@ export function App() {
   useEffect(() => {
     const v = viewer.current
     if (!v) return
-    if (!result || tab !== 'thermal') { v.setThermal(null, null, null); return }
+    if (!result || !heatShown) { v.setThermal(null, null, null); return }
     const field = steady ? result.steady : result.frames[frame]
     const temps = new Map(result.parts.map(p => [p.ref, steady ? p.steadyJunction : p.junction[frame]]))
     v.setThermal(result, field, temps, scale.lo, scale.hi, opacity)
-  }, [result, tab, frame, steady, scale, opacity, sinks])
+  }, [result, heatShown, frame, steady, scale, opacity, sinks])
 
   useEffect(() => {
     if (!playing || !result) return
@@ -538,9 +597,13 @@ export function App() {
     return () => clearInterval(id)
   }, [playing, result])
 
-  const runThermal = useCallback((sinkOverride?: Record<string, string>) => {
+  /** Wärme rechnen; cur = Ströme, deren Kupferwärme eingeht (Standard: die vorhandenen Ergebnisse) */
+  const runThermal = useCallback((sinkOverride?: Record<string, string>, cur?: CurrentResult[]) => {
     if (!board) return
     const rs = sinkOverride ? resolveAll(sinkOverride) : resolved
+    const heat = joule ? cur ?? curResults : []
+    const parts = Object.entries(effPowers).filter(([, p]) => p > 0)
+    if (!parts.length && !heat.some(r => r.power > 0)) return
     worker.current?.terminate()
     const w = new Worker(new URL('./thermalWorker.ts', import.meta.url), { type: 'module' })
     worker.current = w
@@ -552,34 +615,36 @@ export function App() {
     }
     w.postMessage({
       board, settings,
-      heatMaps: joule && curResult ? [{ ox: curResult.ox, oy: curResult.oy, dx: curResult.dx, nx: curResult.nx, ny: curResult.ny, data: curResult.heat }] : [],
-      powers: Object.entries(effPowers).filter(([, p]) => p > 0).map(([ref, power]) => {
+      heatMaps: heat.map(r => ({ ox: r.ox, oy: r.oy, dx: r.dx, nx: r.nx, ny: r.ny, data: r.heat })),
+      powers: parts.map(([ref, power]) => {
         const r = rs.get(ref)
         return r ? { ref, power, rb: r.rb, ra: Number.isFinite(r.ra) ? r.ra : undefined, tMax: r.tMax } : { ref, power }
       })
     })
-  }, [board, effPowers, settings, resolved, resolveAll, joule, curResult])
+  }, [board, effPowers, settings, resolved, resolveAll, joule, curResults])
 
-  const runCurrent = useCallback(() => {
-    if (!board || !curNet) return
+  /** Strom & Wärme: erst die Ströme aller Netze mit Vorgaben, dann die Wärme mit deren Kupferwärme */
+  const runFlow = useCallback(() => {
+    if (!board) return
+    const nets = flowPlan.ready
+    if (!nets.length) { setCurResults([]); setCurErrors([]); setCurSig(planSig); runThermal(undefined, []); return }
     curWorker.current?.terminate()
     const w = new Worker(new URL('./thermalWorker.ts', import.meta.url), { type: 'module' })
     curWorker.current = w
     setCurProgress(0)
+    const sig = planSig
     w.onmessage = (e: MessageEvent) => {
       if (e.data.type === 'progress') setCurProgress(e.data.f)
       else if (e.data.type === 'done') {
-        const r = e.data.res as CurrentResult
-        setCurResult(r); setCurProgress(null); w.terminate()
-        if (r.cells > 2000 && r.iterations > 20) { const ns = r.ms * 1e6 / (r.cells * r.iterations); setNsCal(ns); localStorage.setItem('boardlab:nsCurrent', JSON.stringify(ns)) }
+        const { results, errors } = e.data.res as { results: CurrentResult[]; errors: { net: string; message: string }[] }
+        setCurResults(results); setCurErrors(errors); setCurSig(sig); setCurProgress(null); w.terminate()
+        const big = results.filter(r => r.cells > 2000 && r.iterations > 20)
+        if (big.length) { const ns = big.reduce((s, r) => s + r.ms * 1e6 / (r.cells * r.iterations), 0) / big.length; localStorage.setItem('boardlab:nsCurrent', JSON.stringify(ns)) }
+        runThermal(undefined, results)
       } else { setError('Stromberechnung fehlgeschlagen: ' + e.data.message); setCurProgress(null); w.terminate() }
     }
-    w.postMessage({ kind: 'current', board, net: curNet, terminals: curTerms[curNet] ?? [], settings: { ...curSettings, outerCopperOz: settings.outerCopperOz } })
-  }, [board, curNet, curTerms, curSettings, settings.outerCopperOz])
-  const pickNet = useCallback((n: string) => {
-    setCurNet(n)
-    if (board && n && !curTerms[n]) { const pads = netList(board).find(x => x.name === n)?.pads ?? []; setCurTerms(t => ({ ...t, [n]: defaultTerminals(pads) })) }
-  }, [board, curTerms])
+    w.postMessage({ kind: 'currents', board, nets, terms: flowPlan.terms, settings: { ...curSettings, outerCopperOz: settings.outerCopperOz } })
+  }, [board, flowPlan, planSig, curSettings, settings.outerCopperOz, runThermal])
 
   /** Für zu heiße Bauteile den kleinsten ausreichenden Kühlkörper einsetzen und neu rechnen. */
   const suggest = useCallback((): number => {
@@ -600,7 +665,7 @@ export function App() {
   /** Übernimmt einen bearbeiteten Stand. Rechenergebnisse gelten für die alte Platine und werden verworfen. */
   const dropResults = useCallback(() => {
     worker.current?.terminate(); curWorker.current?.terminate(); simWorker.current?.terminate()
-    setResult(null); setBaseline(null); setProgress(null); setPlaying(false); setFrame(0); setCurResult(null); setCurProgress(null); setEmc(null); setEmcNet(null)
+    setResult(null); setBaseline(null); setProgress(null); setPlaying(false); setFrame(0); setCurResults([]); setCurErrors([]); setCurSig(''); setCurProgress(null); setEmc(null); setEmcNet(null)
     setSimLive(false); setSimRunning(false); setSimData(null); setSimPower(null)
   }, [])
   /** o.view: reine Anzeigeänderung (z. B. Netzfarben) – Rechenergebnisse bleiben stehen */
@@ -969,13 +1034,17 @@ export function App() {
           )}
           {board && tab === 'case' && caseStudio.features}
           {board && tab === 'case' && caseStudio.overlay}
-          {board && curShown && curResult && (
-            <div className="legend">
-              <div className="bar" style={{ background: `linear-gradient(to top, ${Array.from({ length: 12 }, (_, i) => turboCss(0.04 + 0.96 * i / 11)).join(',')})` }} />
-              <div className="ticks">{[1, 0.75, 0.5, 0.25, 0].map(t => <span key={t}>{curMode === 'j' ? `${Math.round(curResult.maxJ * Math.pow(t, 1 / 0.6))} A/mm²` : `${Math.round(curResult.maxDrop * t * 1000)} mV`}</span>)}</div>
+          {board && curShown && (
+            <div className={heatShown ? 'legend cur second' : 'legend cur'} title={curMode === 'j' ? 'Stromdichte im Kupfer' : curMode === 'i' ? 'Strom je Leiterbahn (Flächen blass nach Stromdichte)' : 'Spannungsabfall gegen die Quelle'}>
+              <div className="bar" style={{ background: `linear-gradient(to top, ${Array.from({ length: 12 }, (_, i) => flowCss(i / 11)).join(',')})` }} />
+              <div className="ticks">{[1, 0.75, 0.5, 0.25, 0].map(t => { const q = curMode === 'v' ? t : Math.pow(t, 1 / 0.6)
+                return <span key={t}>{curMode === 'j' ? `${fmt(curScale.j * q, curScale.j * q < 10 ? 1 : 0)} A/mm²` : curMode === 'i' ? `${fmt(curScale.i * q, curScale.i < 1 ? 3 : 2)} A` : `${fmt(curScale.v * q * 1000, curScale.v < 0.01 ? 2 : 0)} mV`}</span> })}</div>
+              <b className="cap">{curMode === 'j' ? 'Stromdichte' : curMode === 'i' ? 'Strom' : 'ΔU'}</b>
             </div>
           )}
-          {board && tab === 'thermal' && result && (
+          {board && tab === 'flow' && flowTip && !pinMenu && <div className="flowtip" style={{ left: flowTip.x + 14, top: flowTip.y + 14 }}>{flowTip.lines.map((l, i) => i ? <div key={i}>{l}</div> : <b key={i}>{l}</b>)}</div>}
+          {board && tab === 'flow' && pinMenu && <PinMenu at={pinMenu} own={curTerms} setOwn={setCurTerms} volts={netVolts} auto={autoPower} powers={powers} eff={effPowers} setPower={setOnePower} onClose={() => setPinMenu(null)} />}
+          {board && heatShown && result && (
             <>
               <div className="legend">
                 <div className="bar" style={{ background: `linear-gradient(to top, ${Array.from({ length: 12 }, (_, i) => turboCss(i / 11)).join(',')})` }} />
@@ -997,12 +1066,20 @@ export function App() {
           <aside data-help={TAB_HELP[tab]}>
             {tab === 'view' && <ViewPanel board={board} pkgs={pkgs} style={style} setStyle={setStyle} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} placements={placements} exportStep={exportStep} onChange={editBoard} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
             {tab === 'case' && caseStudio.panel}
-            {tab === 'thermal' && <ThermalPanel board={board} pkgs={pkgs} powers={powers} setPowers={setPowers} auto={autoPower} settings={settings} setSettings={setSettings}
-              result={result} progress={progress} run={() => runThermal()} selected={selected} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }}
-              resolved={resolved} lib={lib} setLib={setLib} sinks={sinks} setSinks={setSinks} baseline={baseline} suggest={suggest} clearBaseline={() => setBaseline(null)} copperHeat={joule && curResult ? curResult.power : 0} />}
-            {tab === 'current' && <CurrentPanel board={board} net={curNet} setNet={pickNet} terminals={curTerms[curNet] ?? []} setTerminals={t => setCurTerms({ ...curTerms, [curNet]: t })}
-              settings={curSettings} setSettings={setCurSettings} result={curResult} progress={curProgress} run={runCurrent}
-              mode={curMode} setMode={setCurMode} flow={curFlow} setFlow={setCurFlow} joule={joule} setJoule={setJoule} nsCal={nsCal} />}
+            {tab === 'flow' && <>
+              <FlowViewBar view={flowView} setView={setFlowView} mode={curMode} setMode={setCurMode} layer={curLayer} setLayer={setCurLayer} layers={board.copperLayers}
+                anim={curFlow} setAnim={setCurFlow} joule={joule} setJoule={setJoule} hasCur={curResults.length > 0} />
+              <ThermalPanel board={board} pkgs={pkgs} powers={powers} setPowers={setPowers} auto={autoPower} settings={settings} setSettings={setSettings}
+                result={result} progress={progress} run={runFlow} selected={selected} setSelected={r => { setSelected(r); if (r && !curShown) viewer.current?.focus(r) }}
+                resolved={resolved} lib={lib} setLib={setLib} sinks={sinks} setSinks={setSinks} baseline={baseline} suggest={suggest} clearBaseline={() => setBaseline(null)}
+                copperHeat={joule ? curResults.reduce((s, r) => s + r.power, 0) : 0} partLoads={partLoads}
+                pins={<PinsSection board={board} pkgs={pkgs} own={curTerms} setOwn={setCurTerms} plan={flowPlan} volts={netVolts} sel={flowSel} setSel={setFlowSel} />}
+                busy={curProgress !== null ? curProgress * 0.5 : progress !== null ? (flowPlan.ready.length ? 0.5 : 0) + progress * (flowPlan.ready.length ? 0.5 : 1) : null}
+                busyText={curProgress !== null ? `Ströme … ${Math.round(curProgress * 100)} %` : progress !== null ? `Wärme … ${Math.round(progress * 100)} %` : undefined}
+                runDisabled={!flowPlan.ready.length && Object.values(effPowers).every(p => !(p > 0))}
+                runText={!flowPlan.ready.length && Object.values(effPowers).every(p => !(p > 0)) ? 'Erst Quelle/Last oder Leistung festlegen' : flowPlan.ready.length ? `Ströme (${flowPlan.ready.length} Netz${flowPlan.ready.length === 1 ? '' : 'e'}) und Wärme berechnen` : 'Simulation starten'}
+                afterRun={<CurrentResults results={curResults} errors={curErrors} tracks={tracksFlow} sel={flowSel} setSel={setFlowSel} stale={!!curSig && curSig !== planSig} temp={curSettings.copperTemp} />} />
+            </>}
             {tab === 'measure' && <MeasurePanel built={circuit.b} buildError={circuit.err} data={simData} live={simLive} running={simRunning} runSnap={runSnap} toggleLive={toggleLive}
               windowMs={windowMs} setWindowMs={setWindowMs} cfg={simCfg} setCfg={setSimCfg} probes={probes} setProbes={setProbes} red={red} black={black} setRed={setRed} setBlack={setBlack}
               selected={selected} toggleSwitch={toggleSwitch} power={simPower} applyPowers={applyPowers} findings={simFindings} simTime={simData ? simData.t[simData.t.length - 1] : 0} failed={simFailed}
@@ -1029,7 +1106,7 @@ export function App() {
         }} />}
       {calc && <CalcPanel board={preview ? null : board} onChange={editBoard} undo={undo} canUndo={past.length > 0} tab={calc} setTab={setCalc} preset={calcPreset} onClose={() => { setCalc(null); setCalcPreset(null) }} />}
       {palette && <CommandPalette onClose={() => setPalette(false)} onHelp={id => setHelp(id)} onAsk={chatApi ? askAssistant : undefined} commands={[
-        ...STEPS.flatMap(g => g.items.map(([k, l, d]): Command => ({ id: 'tab:' + k, label: l, group: 'Schritt', hint: d + ' ' + g.group, run: () => setTab(k) }))),
+        ...STEPS.flatMap(g => g.items.map(([k, l, d]): Command => ({ id: 'tab:' + k, label: l, group: 'Schritt', hint: d + ' ' + g.group + (TAB_WORDS[k] ? ' ' + TAB_WORDS[k] : ''), run: () => setTab(k) }))),
         { id: 'open', label: 'Öffnen …', group: 'Datei', hint: 'KiCad Altium EasyEDA laden', run: () => void open() },
         { id: 'new', label: 'Neuer Entwurf', group: 'Datei', hint: 'neu leer projekt', run: newProject },
         { id: 'demo', label: 'Demo-Platine laden', group: 'Datei', hint: 'beispiel motortreiber', run: demo },

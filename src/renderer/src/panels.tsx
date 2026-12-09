@@ -1,5 +1,6 @@
 import { AssemblyPreview, OrderLight } from './orderPanel'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import type { PartLoad } from '@core/current/flow'
 import type { Board, Footprint, Model3D } from '@core/model'
 import { libModelKey, type LibraryModel, type ModelTransform } from './modelLibrary'
 import type { PkgInfo } from '@core/packages'
@@ -322,7 +323,8 @@ const POWER_CLS = { simulation: 'info', berechnet: 'info', typisch: 'info', offe
 const statusOf = (tj: number, tMax: number): { cls: string; text: string } =>
   tj > tMax ? { cls: 'error', text: 'zu heiß' } : tj > tMax - 20 ? { cls: 'warn', text: 'grenzwertig' } : tj > 70 ? { cls: 'info', text: 'warm' } : { cls: 'ok', text: 'ok' }
 
-export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, setSettings, result, progress, run, selected, setSelected, resolved, lib, setLib, sinks, setSinks, baseline, suggest, clearBaseline, copperHeat }: {
+export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, setSettings, result, progress, run, selected, setSelected, resolved, lib, setLib, sinks, setSinks, baseline, suggest, clearBaseline, copperHeat,
+  pins, afterRun, runText, runDisabled, busy: busyIn, busyText, partLoads }: {
   board: Board; pkgs: Pkgs; powers: Record<string, number>; setPowers: (p: Record<string, number>) => void
   /** automatisch geschätzte Leistungen (core/thermal/autoPower); powers sind nur die eigenen Werte */
   auto: AutoPower[]
@@ -331,7 +333,14 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
   resolved: Map<string, ResolvedPart>; lib: PartLibrary; setLib: (l: PartLibrary) => void
   sinks: Record<string, string>; setSinks: (s: Record<string, string>) => void
   baseline: ThermalResult | null; suggest: () => number; clearBaseline: () => void; copperHeat: number
+  /** Schritt „Strom & Wärme": Anschlüsse über der Bauteilliste, Strom-Ergebnis unter dem Knopf, eigener Knopftext */
+  pins?: ReactNode; afterRun?: ReactNode; runText?: string; runDisabled?: boolean
+  /** Fortschritt der gemeinsamen Rechnung (sonst progress) und Text dazu */
+  busy?: number | null; busyText?: string
+  /** Last je Bauteil am Versorgungsnetz (core/current/flow planFlow) */
+  partLoads?: Map<string, PartLoad>
 }) {
+  const busy = busyIn === undefined ? progress : busyIn
   const [noSink, setNoSink] = useState(false)
   const selF = selected ? board.footprints.find(f => f.ref === selected) : undefined
   const selR = selected ? resolved.get(selected) : undefined
@@ -353,9 +362,8 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
   const hot = result ? [...result.parts].sort((a, b) => b.steadyJunction - a.steadyJunction) : []
   const worst = hot[0]
 
-  return (
+  const envBlock = (
     <>
-      <h2>Umgebung</h2>
       <NumField label="Umgebungstemperatur" value={settings.ambient} unit="°C" onChange={v => set({ ambient: v })} />
       <div className="field"><span>Kühlung</span>
         <div className="seg">
@@ -380,9 +388,14 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
         </div>
         <NumField label="Dauer" value={settings.duration / 60} unit="min" step={1} min={1} onChange={v => set({ duration: Math.max(10, v * 60) })} />
       </div>
+    </>
+  )
 
-      <h2>Verlustleistung <small>Σ {fmt(total, 2)} W</small></h2>
-      <p className="hint">Vorbelegt aus der Schaltung – <b>geschätzt</b>: Simulation, sonst berechnet aus Netzspannungen, Stromvorgaben (Schritt „Strom") und Datenblattwerten, sonst typischer Wert. „offen" heißt: Strom oder Spannung unbekannt – Wert eintragen. Ein eigener Wert gilt vor dem geschätzten und bleibt gespeichert. Je Zeile in W oder A; Bauteil anklicken für Rechenweg und Rechner.</p>
+  return (
+    <>
+      {pins}
+      <h3 data-help="thermal">Bauteile – Leistung oder Strom <small>Σ {fmt(total, 2)} W</small></h3>
+      <p className="hint">Vorbelegt aus der Schaltung – <b>geschätzt</b>: Simulation, sonst berechnet aus Netzspannungen, Netzströmen der Regeln und Datenblattwerten, sonst typischer Wert. „offen" heißt: Strom oder Spannung unbekannt – Wert eintragen. Ein eigener Wert gilt vor dem geschätzten und bleibt gespeichert. Je Zeile in W oder A: die Leistung geht in die Wärme, der Strom wird zur Last am Versorgungsnetz (dort, wo eine Quelle festgelegt ist). Bauteil anklicken für Rechenweg und Rechner.</p>
       {own > 0 && <button className="link" onClick={() => setPowers({})} title="Alle eigenen Werte löschen – es gelten wieder die geschätzten">Alle {own} eigenen Werte auf berechnet zurücksetzen</button>}
       {over.length > 0 && <p className="hint warn">Über der Grenze laut Datenblatt: {over.map(a => `${a.ref} ${fmt(eff[a.ref], 3)} W > ${fmt(a.pMax!, 3)} W`).join(' · ')}</p>}
       <input className="search" placeholder="Bauteil suchen…" value={q} onChange={e => setQ(e.target.value)} />
@@ -401,6 +414,7 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
                 {a?.amp ? <button className="link" title={`Eingabe in ${unit[f.ref] === 'A' ? 'Watt' : 'Ampere'} – umgerechnet mit ${a.amp.what}`} onClick={e => { e.stopPropagation(); setUnit({ ...unit, [f.ref]: unit[f.ref] === 'A' ? 'W' : 'A' }) }}>{amps ? 'A' : 'W'}</button> : <em>W</em>}
                 {amps && w !== undefined && <small>= {fmt(w, 3)} W</small>}
                 {mine && <button className="link" title="Eigenen Wert löschen – es gilt wieder der geschätzte" onClick={e => { e.stopPropagation(); setOwn(f.ref, undefined) }}>↺</button>}</div>
+              {(() => { const pl = partLoads?.get(f.ref); return pl?.amps !== undefined && pl.net && pl.pads.length ? <small className="pload" title={pl.why}>→ Last {pl.amps < 1 ? `${fmt(pl.amps * 1000, 1)} mA` : `${fmt(pl.amps, 3)} A`} an {pl.net.replace(/^\//, '')}{pl.estimated ? ' (geschätzt)' : ''}</small> : null })()}
             </div>
           )
         })}
@@ -413,12 +427,18 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
           onPower={w => setPowers({ ...powers, [selected]: w })} />
       )}
 
-      <button className="primary run" disabled={progress !== null || total + copperHeat <= 0} onClick={run}>
-        {progress !== null ? `Simuliere… ${Math.round(progress * 100)} %` : total + copperHeat <= 0 ? 'Erst Verlustleistung eintragen' : 'Simulation starten'}
+      <details className="env" data-help="thermal">
+        <summary>Umgebung und Kühlung <small>{fmt(settings.ambient, 0)} °C · {settings.cooling === 'forced' ? `Lüfter ${fmt(settings.airSpeed, 1)} m/s` : 'freie Konvektion'}{settings.enclosure ? ' · im Gehäuse' : ''}</small></summary>
+        {envBlock}
+      </details>
+
+      <button className="primary run" disabled={busy !== null || (runDisabled ?? total + copperHeat <= 0)} onClick={run}>
+        {busy !== null ? busyText ?? `Simuliere… ${Math.round(busy * 100)} %` : runText ?? (total + copperHeat <= 0 ? 'Erst Verlustleistung eintragen' : 'Simulation starten')}
       </button>
-      {progress !== null && <div className="progress"><i style={{ width: `${progress * 100}%` }} /></div>}
-      {copperHeat > 0 && <p className="hint">Eingerechnet: {fmt(copperHeat, 2)} W Stromwärme der Leiterbahnen aus dem Schritt „Strom".</p>}
-      {progress === null && total + copperHeat > 0 && (() => {
+      {busy !== null && <div className="progress"><i style={{ width: `${busy * 100}%` }} /></div>}
+      {afterRun}
+      {copperHeat > 0 && <p className="hint">Eingerechnet: {fmt(copperHeat, 2)} W Stromwärme der Leiterbahnen und Flächen.</p>}
+      {busy === null && total + copperHeat > 0 && (() => {
         // Laufzeitschätzung: Zellen × Zeitschritte, kalibriert am letzten Lauf auf diesem Rechner
         const W = board.bbox.maxX - board.bbox.minX + 1, H = board.bbox.maxY - board.bbox.minY + 1
         const dx = Math.max(0.25, Math.sqrt(W * H / settings.maxCells))
@@ -514,7 +534,7 @@ export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow }:
         <div className="stat"><b>{count('info')}</b><span>Hinweise</span></div>
       </div>
       {!extra.length && <p className="hint">EMV-Befunde fehlen noch – im Schritt „EMV" analysieren, dann erscheinen sie hier.</p>}
-      {!result && <p className="hint">Thermische Prüfung fehlt noch – im Schritt „Thermik" simulieren, dann erscheinen Überhitzungen hier.</p>}
+      {!result && <p className="hint">Thermische Prüfung fehlt noch – im Schritt „Strom & Wärme" berechnen, dann erscheinen Überhitzungen hier.</p>}
       <div className="findings">
         {findings.map((f, i) => (
           <div key={i} className={`finding ${f.severity}${where(f) ? ' jump' : ''}${cur === i ? ' cur' : ''}`} onClick={where(f) ? () => show(i) : undefined} title={where(f) ? 'Klick zeigt die Stelle im Layout (F8: nächster Befund)' : undefined} data-help={(f as { rule?: string }).rule?.startsWith('esp32') ? 'check-esp32' : (f as { rule?: string }).rule === 'voltages' ? 'check-voltages' : undefined}>

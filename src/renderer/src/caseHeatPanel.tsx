@@ -44,9 +44,9 @@ export function HeatPanel({ s, set, res, heat, busy, err, powers, setPowers, goT
     {(!full.length || heat?.missing.length) ? <div className="cbox ask">
       {!full.length && <>
         <b>Verlustleistungen fehlen</b>
-        <p className="hint">Ohne Leistung bleibt alles auf Umgebungstemperatur. Leistung der warmen Bauteile in W eintragen (gilt auch im Schritt Thermik){setPowers ? '' : ' – oder im Schritt Thermik'}:</p>
+        <p className="hint">Ohne Leistung bleibt alles auf Umgebungstemperatur. Leistung der warmen Bauteile in W eintragen (gilt auch im Schritt Strom & Wärme){setPowers ? '' : ' – oder im Schritt Thermik'}:</p>
         {setPowers && cands.map(r => <Field key={r} label={r} unit="W" step={0.1} value={powers[r]} onChange={v => setPowers({ ...powers, [r]: Math.max(0, v ?? 0) })} />)}
-        <button className="link" onClick={goThermal}>zur Thermik (alle Bauteile)</button>
+        <button className="link" onClick={goThermal}>zu Strom & Wärme (alle Bauteile)</button>
       </>}
       {heat?.missing.filter(m => m.kind === 'typical').map((m, i) => <p key={i} className="hint warn">{m.text}</p>)}
     </div> : null}

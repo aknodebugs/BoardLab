@@ -1,5 +1,6 @@
 import { simulateThermal, type HeatMap, type PartPower, type ThermalSettings } from '@core/thermal/solver'
 import { simulateCurrent, type CurrentSettings, type CurrentTerminal } from '@core/current/solver'
+import { simulateNets } from '@core/current/flow'
 import { buildCircuit, type CircuitConfig } from '@core/circuit/build'
 import { CoSim, runBoard, stepLimit } from '@core/firmware/cosim'
 import type { PartLibrary } from '@core/parts/resolve'
@@ -10,6 +11,7 @@ interface SimMsg { board: Board; pkgs: Map<string, PkgInfo>; lib: PartLibrary; c
 type Msg =
   | { kind?: 'thermal'; board: Board; powers: PartPower[]; settings: ThermalSettings; heatMaps?: HeatMap[] }
   | { kind: 'current'; board: Board; net: string; terminals: CurrentTerminal[]; settings: CurrentSettings }
+  | { kind: 'currents'; board: Board; nets: string[]; terms: Record<string, CurrentTerminal[]>; settings: CurrentSettings }
   | ({ kind: 'circuit'; duration: number } & SimMsg)
   | ({ kind: 'live'; window: number } & SimMsg)
   | { kind: 'live-switch'; ref: string; closed: boolean }
@@ -54,6 +56,7 @@ self.onmessage = (e: MessageEvent<Msg>) => {
       return
     }
     const res = m.kind === 'current' ? simulateCurrent(m.board, m.net, m.terminals, m.settings, progress)
+      : m.kind === 'currents' ? simulateNets(m.board, m.terms, m.nets, m.settings, progress)
       : m.kind === 'circuit' ? runBoard(m.board, m.pkgs, m.lib, m.cfg, m.duration, m.js, progress)
         : simulateThermal(m.board, m.powers, m.settings, progress, m.heatMaps ?? [])
     self.postMessage({ type: 'done', res })

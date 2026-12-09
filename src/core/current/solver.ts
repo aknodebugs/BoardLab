@@ -12,7 +12,8 @@ const RHO_CU_20 = 1.724e-8      // Ω·m bei 20 °C
 const ALPHA_CU = 0.00393        // 1/K
 const VIA_PLATING = 25e-6       // m Hülsenwandstärke
 
-export interface CurrentTerminal { ref: string; pad: string; role: 'source' | 'load'; current: number }
+/** Anschluss: Quelle (liegt auf 0 V Bezug; volts nur zur Information und für Umrechnungen) oder Last mit Strom in A */
+export interface CurrentTerminal { ref: string; pad: string; role: 'source' | 'load'; current: number; volts?: number }
 export interface CurrentSettings { maxCells: number; copperTemp: number; outerCopperOz?: number }
 export const defaultCurrentSettings: CurrentSettings = { maxCells: 70000, copperTemp: 40 }
 
