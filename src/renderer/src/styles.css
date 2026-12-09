@@ -1100,3 +1100,43 @@ aside details.env > summary small { color: var(--dim); font-weight: 400; margin-
 .bringup details { margin-top: 3px; } .bringup summary { font-size: 11px; color: var(--dim); cursor: pointer; }
 .bringup .bu-note { width: 100%; margin-top: 4px; font-size: 12px; }
 .bringup .bu-notebtn { font-size: 11px; }
+/* Freigaben (Waivers) und Soll/Ist-Prüfungen */
+.hint.stale { color: var(--warn); }
+button.link.waive { padding: 2px 0 0; margin-left: 10px; }
+.waiveform { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.waiveform input { flex: 1 1 200px; font-size: 12px; }
+.waiveform button { padding: 3px 10px; font-size: 12px; }
+.waiveform em.err { color: var(--error); font-style: normal; font-size: 11.5px; flex-basis: 100%; }
+.finding.waived { opacity: .62; filter: grayscale(.85); border-left-color: var(--dim); }
+.finding.waived .reason { color: var(--text); }
+.finding.waived .when { color: var(--dim); }
+.list.checks .item.waived { opacity: .65; }
+.list.checks .item small.reason { display: block; color: var(--dim); font-size: 11px; margin-top: 1px; }
+.list.checks .item .waiveform { margin-top: 0; }
+.drcgroup.waived summary { color: var(--dim); }
+.tbl.waivers td:first-child { width: 1%; white-space: nowrap; padding-left: 0; } .tbl.waivers .chip { margin-left: 0; }
+.tbl.waivers tr.orphan b { color: var(--warn); }
+.chk .chk-state { font-size: 12px; margin: 6px 0; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
+.chk .chk-state.stale { color: var(--warn); border-color: #ffb54755; background: #ffb5470c; }
+.chk .chk-state.fresh { color: var(--dim); }
+.chk .chk-state button.link { padding: 0; font-size: 12px; }
+.chk .chk-quick { margin: 6px 0; font-size: 12px; color: var(--dim); }
+.chk .chk-quick button.chip { cursor: pointer; margin: 0 4px 4px 0; padding: 1px 8px; color: var(--text); background: transparent; border-color: var(--line); }
+.chk .chk-quick button.chip:hover { border-color: var(--accent); }
+.chk .chk-form { background: var(--panel2); border: 1px solid var(--line); border-radius: 9px; padding: 10px; margin: 8px 0; display: flex; flex-direction: column; gap: 8px; }
+.chk .chk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.chk .chk-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--dim); }
+.chk .chk-grid select, .chk .chk-grid input { font: inherit; color: var(--text); background: #0f1218; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; min-width: 0; }
+.chk .chk-grid .pair { display: flex; gap: 4px; align-items: center; } .chk .chk-grid .pair input { flex: 1; width: 60px; }
+.chk .chk-grid .pair em { color: var(--dim); font-style: normal; }
+.chk .chk-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.chk .chk-row { display: grid; grid-template-columns: 26px 1fr; gap: 8px; padding: 8px 10px; background: var(--panel2); border: 1px solid var(--line); border-left: 3px solid var(--dim); border-radius: 9px; }
+.chk .chk-row.ok { border-left-color: var(--ok); } .chk .chk-row.fail { border-left-color: var(--error); background: #ff5d5d0e; } .chk .chk-row.unknown { border-left-color: var(--dim); }
+.chk .chk-row.old { opacity: .6; }
+.chk .chk-mark { font-size: 18px; line-height: 1.2; text-align: center; font-weight: 700; color: var(--dim); }
+.chk .chk-row.ok .chk-mark { color: var(--ok); } .chk .chk-row.fail .chk-mark { color: var(--error); }
+.chk .chk-tgt { color: var(--dim); font-size: 11.5px; margin-left: 4px; }
+.chk .chk-line { font-size: 12.5px; margin-top: 2px; } .chk .chk-line b { font-weight: 600; }
+.chk .chk-src { font-size: 11px; color: var(--dim); line-height: 1.4; margin-top: 2px; }
+.chk .chk-act { margin-top: 3px; display: flex; gap: 12px; } .chk .chk-act button.link { padding: 0; font-size: 11.5px; }
+.chk .est { color: var(--warn); font-style: normal; font-size: 11px; }

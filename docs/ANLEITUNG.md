@@ -12,7 +12,7 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 **Layout:** [Layout: Überblick](#t-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route) · [Leiterbahnbreite ändern, ganzen Pfad wählen, Einschnürung](#t-layout-width) · [Ansicht drehen und von unten ansehen](#t-layout-view) · [Fremde Bahnen wegschieben (Push-and-Shove)](#t-layout-shove) · [Offene Verbindungen fertig verlegen lassen](#t-layout-open) · [Kupferflächen und Vias](#t-layout-pour) · [Platinenumriss – auch frei geformt aus SVG oder DXF](#t-layout-outline) · [Ecken abrunden – mit Radius wie im CAD](#t-layout-fillet) · [Auf genaue Koordinaten setzen](#t-layout-coords) · [Beschriftung bearbeiten: Texte, Bezeichner und Logos verschieben, drehen, skalieren](#t-layout-labels) · [Kupferlagen: 1, 2, 4 oder 6 wählen und jederzeit ändern](#t-layers) · [Lagen – Kupfer, Druck und Umriss per Klick wählen](#t-layout-layers) · [Skizzieren wie in Inventor und Fusion](#t-sketch) · [Skizze: Abhängigkeiten](#t-sketch-constraints) · [Skizze: Bemaßen – Länge, Abstand, Winkel, R und Ø](#t-sketch-dims) · [Skizze ändern: Stutzen, Dehnen, Versatz, Spiegeln, Muster](#t-sketch-modify) · [Skizze: Parameter und Formeln](#t-sketch-params) · [Skizze: Bohrungen, Kupferflächen, Sperrbereiche](#t-sketch-features) · [Skizze: Umriss und Bohrungen projizieren](#t-sketch-project) · [Regelprüfung im Layout](#t-layout-drc) · [Regeln und Netzklassen](#t-layout-rules) · [Strom je Leiterbahn](#t-layout-current) · [Rechner: Leiterbahn, Via, Impedanz, Abstand, Widerstände](#t-calc) · [Längenabgleich und Differenzpaare](#t-layout-length) · [Netzübersicht: alle Netze mit Länge, Vias und Stand](#t-layout-nets) · [Feinschliff: Teardrops, Via-Stitching, Prüfpunkte, Beschriftung, Logo](#t-layout-finish) · [Prüfpunkte und Passermarken](#t-layout-testpoints)
 
-**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Messen: Schaltung simulieren](#t-measure) · [Inbetriebnahme-Checkliste](#t-bringup) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [EMV-Analyse](#t-emc)
+**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Messen: Schaltung simulieren](#t-measure) · [Inbetriebnahme-Checkliste](#t-bringup) · [Prüfungen: Soll gegen Ist](#t-expect) · [Warnungen freigeben](#t-waivers) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [EMV-Analyse](#t-emc)
 
 **Bestellen:** [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Preisschätzung und günstigere Teile](#t-bom-price) · [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Bestückungsvorschau und Pin 1](#t-bom-assembly) · [Fertigungsdaten erzeugen (Gerber, Stückliste, Bestückung)](#t-bom-fab)
 
@@ -1765,7 +1765,53 @@ Im Schritt **Messen** oben auf **Inbetriebnahme** umschalten. BoardLab stellt au
 
 > ⚠️ **Achtung:** Jeder Sollwert nennt seine Herkunft. Was nicht aus dem Projekt oder einer genannten Quelle stammt, ist als **geschätzt** bzw. **Richtwert** markiert – etwa ± 5 % auf eine Spannung aus dem Netznamen, Widerstände im Teiler mit ± 1 % oder der Wirkungsgrad eines Schaltreglers ohne Datenbankeintrag (85 %). Die Toleranz des eigenen Reglers steht im Datenblatt.
 
-Siehe auch: [Messen: Schaltung simulieren](#t-measure) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow)
+Siehe auch: [Messen: Schaltung simulieren](#t-measure) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Prüfungen: Soll gegen Ist](#t-expect)
+
+<a id="t-expect"></a>
+### Prüfungen: Soll gegen Ist
+
+*Sollwert mit Toleranz für eine Spannung, einen Strom oder eine Leistung festlegen – BoardLab rechnet nach jeder Änderung neu und zeigt ✓ oder ✗.*
+
+Im Schritt **Messen** oben auf **Prüfungen** umschalten. Eine Prüfung sagt: „Das Netz +3V3 soll 3,3 V ± 5 % haben" oder „durch F1 sollen höchstens 2 A fließen". BoardLab vergleicht das mit dem Ergebnis der Schaltungssimulation und zeigt je Prüfung ✓ oder ✗, den Ist-Wert und den Abstand zur nächsten Grenze.
+
+1. **Größe wählen:** Spannung (Netz oder Pin gegen Masse; an einem Bauteil mit zwei Anschlüssen der Spannungsabfall), Strom (Bauteil, Pin eines Bauteils mit zwei Anschlüssen oder ein Netz mit Einspeisung) oder Leistung (Bauteil).
+2. **Ort wählen:** Netz, Bauteil oder Bauteil + Pin. Die Schnellwahl unter dem Formular bietet die Prüfpunkte der Platine an.
+3. **Sollwert eintragen:** entweder Sollwert mit Toleranz (absolut oder in Prozent) oder Untergrenze und Obergrenze. Name und Quelle (z. B. Datenblatt) sind freiwillig.
+4. **Hinzufügen.** Die Prüfung steht im Projekt und rechnet von selbst neu – kurz nach jeder Änderung an Platine oder Schaltung, ohne die Bedienung zu blockieren.
+
+- **Ist-Wert:** Mittelwert über das letzte Viertel des Simulationsfensters (eingeschwungener Zustand). Leistung kommt aus der Simulation, sonst aus Strom & Wärme; fehlt beides, steht „unbekannt" mit Grund – BoardLab erfindet keine Werte.
+- **Abstand zur Grenze:** positiv ist die Reserve, negativ die Überschreitung, jeweils in der Einheit der Größe.
+- **veraltet:** Wurde etwas geändert und die Prüfung noch nicht neu gerechnet, steht „veraltet – neu prüfen" statt eines alten Ergebnisses. Dieselbe Kennzeichnung gilt für Strom & Wärme und EMV.
+- **Aus der Inbetriebnahme-Checkliste übernehmen** legt für jede Sollspannung mit Toleranzband eine Prüfung an – mit denselben Grenzen und Herkunft. Schritte ohne Toleranz (Ruhestrom, Wirkungsgrad) werden nicht übernommen.
+- **Bestellampel:** Eine nicht erfüllte Prüfung erscheint dort als Warnung, nie als Fehler. Sie lässt sich wie jede Warnung freigeben.
+- Auch per MCP: `list_checks` und `set_check`; `run_checks` meldet nicht erfüllte Prüfungen.
+
+> ⚠️ **Achtung:** Die Simulation ist ein Modell: Ströme von ICs ohne Modell fehlen, Regler sind ideal. Ein ✓ ersetzt die Messung an der bestückten Platine nicht – dafür gibt es die Inbetriebnahme-Checkliste.
+
+Siehe auch: [Messen: Schaltung simulieren](#t-measure) · [Inbetriebnahme-Checkliste](#t-bringup) · [Warnungen freigeben](#t-waivers)
+
+<a id="t-waivers"></a>
+### Warnungen freigeben
+
+*Eine Warnung mit Begründung bewusst hinnehmen: Sie zählt nicht mehr gegen „bestellfertig", bleibt aber sichtbar und steht im Bericht.*
+
+Nicht jede Warnung ist ein Fehler: ein Quarz ohne Lastkondensatoren, weil der Chip sie eingebaut hat, ein Bauteil ohne LCSC-Nummer, das du selbst bestückst. Mit **Freigeben …** neben der Warnung nimmst du sie bewusst hin.
+
+1. **Freigeben …** klicken – in der Prüfung, in der Regelprüfung, in der Schaltplanprüfung (ERC) oder in der Bestellampel.
+2. **Begründung eintragen** (Pflicht, mindestens ein paar Wörter) und mit Enter bestätigen.
+3. Die Warnung wandert in den grauen Bereich „Freigegeben" – mit Begründung und **Rückgängig**.
+
+- **Fehler lassen sich nie freigeben.** Auch eine von Hand in die Projektdatei geschriebene Freigabe ändert daran nichts.
+- Freigegebene Warnungen zählen nicht mehr gegen „bestellfertig", gegen die Bewertung und gegen `run_checks`, bleiben aber sichtbar.
+- **Zuordnung:** Die Freigabe merkt sich Art und betroffene Bauteile bzw. Netze, ohne solche die auf 0,1 mm gerundete Position (Toleranz 1 mm). Sie überlebt kleine Verschiebungen und erneute Prüfläufe.
+- **Verwaist:** Verschwindet der Befund (Bauteil gelöscht, Problem behoben) oder wird er zum Fehler, wird die Freigabe als verwaist angezeigt und lässt sich entfernen.
+- **Sammelzeilen** der Regelprüfung (z. B. „12 × Abstand knapp") geben die einzelnen Verstöße frei, jeden mit eigener Zuordnung, mit einer gemeinsamen Begründung.
+- **Bericht:** Die Freigaben stehen im Exportbericht (Stückliste & Export → Freigaben) und, über MCP `export_fab`, in Bericht.md und Freigaben.md.
+- Auch per MCP: `accept_warning` (list, accept mit Begründung, remove).
+
+> 💡 **Tipp:** Strg+Z nimmt eine Freigabe wie jede andere Änderung zurück.
+
+Siehe auch: [Prüfungen: Soll gegen Ist](#t-expect) · [Regelprüfung im Layout](#t-layout-drc) · [Schaltplan-Prüfung: Pin-Arten, Versorgung, offene Pins](#t-sch-erc) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order)
 
 <a id="t-flow"></a>
 ### Strom & Wärme: Ströme, Verluste, Erwärmung

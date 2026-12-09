@@ -6,6 +6,7 @@ import { CoSim, runBoard, stepLimit } from '@core/firmware/cosim'
 import type { PartLibrary } from '@core/parts/resolve'
 import type { PkgInfo } from '@core/packages'
 import type { Board } from '@core/model'
+import { runSimChecks, type SimCheck } from '@core/review/expect'
 
 interface SimMsg { board: Board; pkgs: Map<string, PkgInfo>; lib: PartLibrary; cfg: CircuitConfig; js?: string }
 type Msg =
@@ -14,6 +15,7 @@ type Msg =
   | { kind: 'currents'; board: Board; nets: string[]; terms: Record<string, CurrentTerminal[]>; settings: CurrentSettings }
   | ({ kind: 'circuit'; duration: number } & SimMsg)
   | ({ kind: 'live'; window: number } & SimMsg)
+  | { kind: 'checks'; board: Board; checks: SimCheck[]; pkgs: Map<string, PkgInfo>; lib: PartLibrary; cfg: CircuitConfig; powers: Record<string, number> }
   | { kind: 'live-switch'; ref: string; closed: boolean }
 
 let live: { co: CoSim; window: number; sent: number } | undefined
@@ -55,6 +57,7 @@ self.onmessage = (e: MessageEvent<Msg>) => {
       if (el && el.t === 'SW') el.closed = m.closed
       return
     }
+    if (m.kind === 'checks') { self.postMessage({ type: 'done', res: runSimChecks(m.board, m.checks, { pkgs: m.pkgs, lib: m.lib, cfg: m.cfg, powers: m.powers }) }); return }
     const res = m.kind === 'current' ? simulateCurrent(m.board, m.net, m.terminals, m.settings, progress)
       : m.kind === 'currents' ? simulateNets(m.board, m.terms, m.nets, m.settings, progress)
       : m.kind === 'circuit' ? runBoard(m.board, m.pkgs, m.lib, m.cfg, m.duration, m.js, progress)

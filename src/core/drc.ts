@@ -9,6 +9,7 @@ import { fabOf, netRules, rulesBelowFab, rulesOf, type DesignRules, type FabProf
 import { textStrokes } from './export/strokeFont'
 import { mainsNets } from './emc/analyze'
 import { railVoltage } from './parts/resolve'
+import { splitWaived, type Waived } from './review/waivers'
 
 export type DrcKind = 'short' | 'open' | 'clearance' | 'width' | 'via' | 'ring' | 'drill' | 'holes' | 'holeCu' | 'edge' | 'outside' | 'overlap' | 'mask' | 'silk' | 'board' | 'rules' | 'length' | 'angle' | 'mains' | 'keepout'
 export const DRC_ORDER: DrcKind[] = ['short', 'open', 'mains', 'keepout', 'clearance', 'width', 'via', 'ring', 'drill', 'holes', 'holeCu', 'edge', 'outside', 'overlap', 'mask', 'silk', 'board', 'rules', 'length', 'angle']
@@ -23,7 +24,10 @@ export interface Violation {
   layer?: string; value?: number; limit?: number; refs?: string[]
 }
 export interface DrcResult {
+  /** offene Verstöße – freigegebene Warnungen (Board.waivers) stehen in `waived`, Fehler sind nie freigegeben */
   violations: Violation[]; airwires: Airwire[]; openNets: number
+  /** freigegebene Warnungen mit ihrer Freigabe; zählen nicht in errors/warnings */
+  waived: Waived<Violation>[]
   errors: number; warnings: number
   rules: DesignRules; fab: FabProfile; ms: number
 }
@@ -520,9 +524,15 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
 
   const rank = new Map(DRC_ORDER.map((k, i) => [k, i]))
   out.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'error' ? -1 : 1) || rank.get(a.kind)! - rank.get(b.kind)! || (a.value ?? 0) - (b.value ?? 0))
-  const errors = out.filter(v => v.severity === 'error').length
-  return { violations: out, airwires, openNets: new Set(airwires.map(a => a.net)).size, errors, warnings: out.length - errors, rules, fab, ms: Date.now() - t0 }
+  // Freigegebene Warnungen herausnehmen (Fehler bleiben immer offen)
+  const { open, waived } = splitWaived(out, board.waivers, drcWaivable)
+  const errors = open.filter(v => v.severity === 'error').length
+  return { violations: open, airwires, openNets: new Set(airwires.map(a => a.net)).size, waived, errors, warnings: open.length - errors, rules, fab, ms: Date.now() - t0 }
 }
+/** Abbildung eines Verstoßes auf den Schlüssel einer Freigabe: Art + Bauteile, sonst gerundete Position */
+export const drcWaivable = (v: Violation) => ({ area: 'drc' as const, kind: v.kind, severity: v.severity, title: v.text, objs: v.refs, at: v.at })
+/** Alle Verstöße samt freigegebener (zum Zuordnen und für Berichte) */
+export const drcAll = (r: DrcResult): Violation[] => [...r.violations, ...r.waived.map(w => w.item)]
 
 /** Kurzfassung je Art, z. B. für Berichte und den MCP-Server. */
 export function drcSummary(r: DrcResult): { kind: DrcKind; label: string; errors: number; warnings: number }[] {

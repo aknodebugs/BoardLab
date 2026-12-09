@@ -136,6 +136,10 @@ export interface Board {
   case?: import('./case/types').CaseSettings
   /** Stand der Inbetriebnahme-Checkliste (abgehakte Schritte, eigene Messwerte) */
   bringup?: import('./bringup/checklist').BringupState
+  /** Soll/Ist-Prüfungen (Messen → Prüfungen): Erwartung an Netz, Pin oder Bauteil, gegen die Simulation geprüft */
+  checks?: import('./review/expect').SimCheck[]
+  /** Freigegebene Warnungen mit Begründung (Fehler lassen sich nie freigeben) */
+  waivers?: import('./review/waivers').Waiver[]
 }
 
 export const isTop = (layer: string) => layer.startsWith('F.')

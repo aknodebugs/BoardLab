@@ -10,6 +10,7 @@ import { unitPins } from '../schematic/schematic'
 import { netVoltages } from './voltages'
 import { esp32Rules } from './esp32'
 import { physicsRules } from './physics'
+import { splitWaived, type Waived } from './waivers'
 
 export interface ReviewFinding extends Finding { rule: string; source: string }
 
@@ -53,7 +54,16 @@ export function pinRole(name: string): string | undefined {
   return undefined
 }
 
-export function designReview(board: Board): ReviewFinding[] {
+/** Abbildung eines Befunds auf den Schlüssel einer Freigabe: Regel + Bauteile, sonst Position bzw. Text ohne Zahlen */
+export const reviewWaivable = (f: ReviewFinding) => ({ area: 'review' as const, kind: f.rule, severity: f.severity, title: f.title, objs: f.refs, at: f.at })
+/** Befunde der Entwurfsprüfung: offene und – getrennt – freigegebene Warnungen (Board.waivers) */
+export function designReviewSplit(board: Board): { open: ReviewFinding[]; waived: Waived<ReviewFinding>[] } {
+  return splitWaived(designReviewRaw(board), board.waivers, reviewWaivable)
+}
+/** Offene Befunde der Entwurfsprüfung; freigegebene Warnungen fehlen hier (siehe designReviewSplit). */
+export function designReview(board: Board): ReviewFinding[] { return designReviewSplit(board).open }
+
+function designReviewRaw(board: Board): ReviewFinding[] {
   const out: ReviewFinding[] = []
   const name = (n: number) => board.nets[n] ?? ''
   const bare = (n: number) => name(n).replace(/^\//, '')

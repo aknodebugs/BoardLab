@@ -1,4 +1,5 @@
 import { AssemblyPreview, OrderLight } from './orderPanel'
+import type { OrderExtra } from '@core/export/order'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { PartLoad } from '@core/current/flow'
 import type { Board, Footprint, Model3D } from '@core/model'
@@ -9,7 +10,11 @@ import { partChecks } from '@core/parts/partChecks'
 import type { ThermalResult, ThermalSettings } from '@core/thermal/solver'
 import { ampsFromWatts, effectivePowers, wattsFromAmps, type AutoPower } from '@core/thermal/autoPower'
 import { runChecks, netStats, type Finding } from '@core/checks'
-import { designReview, REVIEW_RULES } from '@core/review/review'
+import { runDrc, drcWaivable } from '@core/drc'
+import { designReviewSplit, reviewWaivable, REVIEW_RULES } from '@core/review/review'
+import { splitWaived, type Waivable } from '@core/review/waivers'
+import { waiverEntries } from '@core/review/waiverReport'
+import { findingWaivable, WaiveButton, WaivedList, WaiverManager } from './waiverUi'
 import { ReviewBrief } from './aiReview'
 import { bomLines, jlcBomCsv, jlcCplCsv } from '@core/export/jlc'
 import { bomPriceSource, codesToAsk, emptyAnswers, fetchOnlinePrices, gapReason, importClasses, onSortiment, priceBom, priceGaps, sortimentLoader, type OnlineAnswers, type Sortiment } from '@core/export/bomPrice'
@@ -497,17 +502,38 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
 
 // ---------------------------------------------------------------- Prüfung
 const SEV: Record<Finding['severity'], string> = { error: 'Fehler', warn: 'Warnung', info: 'Hinweis', ok: 'In Ordnung' }
-export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow }: { board: Board; result: ThermalResult | null; pkgs: Pkgs; lib: PartLibrary; powers: Record<string, number>; extra: Finding[]; onShow?(f: Finding): void }) {
-  const findings = useMemo(() => {
-    const f = [...extra.filter(x => x.severity !== 'ok'), ...designReview(board), ...partChecks(board, pkgs, lib, powers), ...runChecks(board)]
-    if (!f.some(x => x.category === 'Schaltung')) f.push({ severity: 'ok', category: 'Schaltung', title: 'Schaltungsregeln ohne Befund', detail: 'Geprüft: ' + REVIEW_RULES.join(', ') + '.' })
+type CheckRow = Finding & { /** Freigabe dieses Befunds (nur Warnungen) */ w?: Waivable; /** Sammelzeile der Regelprüfung: Freigabe über die einzelnen Verstöße */ bulk?: Waivable[] }
+export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow, onChange, stale }: { board: Board; result: ThermalResult | null; pkgs: Pkgs; lib: PartLibrary; powers: Record<string, number>; extra: Finding[]; onShow?(f: Finding): void
+  /** Projekt ändern (Freigaben); fehlt es, gibt es keine Knöpfe zum Freigeben */
+  onChange?(b: Board): void
+  /** Rechenergebnisse, die eine Änderung verworfen hat: „veraltet – neu rechnen" statt „fehlt noch" */
+  stale?: { thermal?: boolean; emc?: boolean } }) {
+  const data = useMemo(() => {
+    const drc = runDrc(board), rv = designReviewSplit(board)
+    const gen: CheckRow[] = [...extra.filter(x => x.severity !== 'ok'), ...partChecks(board, pkgs, lib, powers), ...runChecks(board, drc)]
     if (result) for (const p of result.parts) {
-      if (p.steadyJunction > p.tMax) f.unshift({ severity: 'error', category: 'Thermik', title: `${p.ref} wird zu heiß: ${fmt(p.steadyJunction, 0)} °C`, detail: `Grenze ${p.tMax} °C bei ${fmt(p.power, 2)} W. Kühlkörper, mehr Kupfer oder Lüfter nötig.` })
-      else if (p.steadyJunction > p.tMax - 20) f.unshift({ severity: 'warn', category: 'Thermik', title: `${p.ref} ist thermisch grenzwertig: ${fmt(p.steadyJunction, 0)} °C`, detail: `Nur ${fmt(p.tMax - p.steadyJunction, 0)} °C Reserve bis ${p.tMax} °C.` })
+      if (p.steadyJunction > p.tMax) gen.unshift({ severity: 'error', category: 'Thermik', title: `${p.ref} wird zu heiß: ${fmt(p.steadyJunction, 0)} °C`, detail: `Grenze ${p.tMax} °C bei ${fmt(p.power, 2)} W. Kühlkörper, mehr Kupfer oder Lüfter nötig.`, refs: [p.ref] })
+      else if (p.steadyJunction > p.tMax - 20) gen.unshift({ severity: 'warn', category: 'Thermik', title: `${p.ref} ist thermisch grenzwertig: ${fmt(p.steadyJunction, 0)} °C`, detail: `Nur ${fmt(p.tMax - p.steadyJunction, 0)} °C Reserve bis ${p.tMax} °C.`, refs: [p.ref] })
     }
+    // Befunde der Regelprüfung: Sammelzeilen, freigegeben wird je Verstoß; übrige Befunde des Bereichs „Prüfung" einzeln
+    const own = gen.filter(x => !x.drc), sp = splitWaived(own, board.waivers, findingWaivable)
+    const open: CheckRow[] = [
+      ...rv.open.map(x => ({ ...x, w: reviewWaivable(x) }) as CheckRow),
+      ...gen.filter(x => x.drc).map(x => ({ ...x, bulk: drc.violations.filter(v => v.kind === x.drc && v.severity === 'warn').map(drcWaivable) })),
+      ...sp.open.map(x => ({ ...x, w: findingWaivable(x) }))
+    ]
+    if (!open.some(x => x.category === 'Schaltung')) open.push({ severity: 'ok', category: 'Schaltung', title: 'Schaltungsregeln ohne Befund', detail: 'Geprüft: ' + REVIEW_RULES.join(', ') + '.' })
     const order = { error: 0, warn: 1, info: 2, ok: 3 }
-    return f.sort((a, b) => order[a.severity] - order[b.severity])
+    open.sort((a, b) => order[a.severity] - order[b.severity])
+    const waived = [
+      ...drc.waived.map(x => ({ title: x.item.text, detail: undefined as string | undefined, waiver: x.waiver })),
+      ...rv.waived.map(x => ({ title: x.item.title, detail: x.item.detail, waiver: x.waiver })),
+      ...sp.waived.map(x => ({ title: x.item.title, detail: x.item.detail, waiver: x.waiver }))
+    ]
+    const entries = waiverEntries(board, { check: own.map(findingWaivable), drc: [...drc.violations, ...drc.waived.map(x => x.item)].map(drcWaivable), review: [...rv.open, ...rv.waived.map(x => x.item)].map(reviewWaivable) })
+    return { findings: open as CheckRow[], waived, entries }
   }, [board, result, pkgs, lib, powers, extra])
+  const { findings, waived, entries } = data
   const nets = useMemo(() => netStats(board).filter(n => Number.isFinite(n.minWidth)).sort((a, b) => Number(b.power) - Number(a.power) || a.minWidth - b.minWidth), [board])
   const count = (s: Finding['severity']) => findings.filter(f => f.severity === s).length
   // Befunde mit Ort: Klick zeigt die Stelle im Layout, F8 springt zum nächsten
@@ -533,17 +559,26 @@ export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow }:
         <div className={`stat ${count('error') ? 'error' : 'ok'}`}><b>{count('error')}</b><span>Fehler</span></div>
         <div className={`stat ${count('warn') ? 'warn' : 'ok'}`}><b>{count('warn')}</b><span>Warnungen</span></div>
         <div className="stat"><b>{count('info')}</b><span>Hinweise</span></div>
+        {waived.length > 0 && <div className="stat"><b>{waived.length}</b><span>freigegeben</span></div>}
       </div>
-      {!extra.length && <p className="hint">EMV-Befunde fehlen noch – im Schritt „EMV" analysieren, dann erscheinen sie hier.</p>}
-      {!result && <p className="hint">Thermische Prüfung fehlt noch – im Schritt „Strom & Wärme" berechnen, dann erscheinen Überhitzungen hier.</p>}
+      <p className="hint">Diese Prüfung rechnet nach jeder Änderung sofort neu – Fehler blockieren immer, Warnungen lassen sich einzeln mit Begründung freigeben.</p>
+      {!extra.length && (stale?.emc
+        ? <p className="hint stale">EMV-Befunde veraltet – die Platine wurde geändert. Im Schritt „EMV" neu analysieren.</p>
+        : <p className="hint">EMV-Befunde fehlen noch – im Schritt „EMV" analysieren, dann erscheinen sie hier.</p>)}
+      {!result && (stale?.thermal
+        ? <p className="hint stale">Thermische Prüfung veraltet – die Platine wurde geändert. Im Schritt „Strom & Wärme" neu berechnen.</p>
+        : <p className="hint">Thermische Prüfung fehlt noch – im Schritt „Strom & Wärme" berechnen, dann erscheinen Überhitzungen hier.</p>)}
       <div className="findings">
         {findings.map((f, i) => (
           <div key={i} className={`finding ${f.severity}${where(f) ? ' jump' : ''}${cur === i ? ' cur' : ''}`} onClick={where(f) ? () => show(i) : undefined} title={where(f) ? 'Klick zeigt die Stelle im Layout (F8: nächster Befund)' : undefined} data-help={(f as { rule?: string }).rule?.startsWith('esp32') ? 'check-esp32' : (f as { rule?: string }).rule === 'voltages' ? 'check-voltages' : undefined}>
             <div className="fhead"><span className={`chip ${f.severity}`}>{SEV[f.severity]}</span><em>{f.category}</em></div>
             <b>{f.title}</b><p>{f.detail}</p>{f.source && <p className="fsource">Quelle: {f.source}</p>}
+            {onChange && f.severity === 'warn' && (f.w || f.bulk?.length) && <WaiveButton items={f.w ? [f.w] : f.bulk!} board={board} onChange={onChange} />}
           </div>
         ))}
       </div>
+      {onChange ? <WaivedList rows={waived} board={board} onChange={onChange} /> : null}
+      {onChange ? <WaiverManager entries={entries} board={board} onChange={onChange} /> : null}
       <ReviewBrief board={board} />
       <h2>Netze und Strombelastbarkeit</h2>
       <p className="hint">Dauerstrom, den die schmalste Leiterbahn des Netzes bei +10 °C Erwärmung trägt (IPC-2221). Kupferflächen sind nicht eingerechnet.</p>
@@ -577,7 +612,7 @@ const priceIo = {
 }
 const NOT_AT_LCSC = 'LCSC liefert zu dieser Nummer keinen Katalogeintrag – Tippfehler oder abgekündigt? So bestückt JLCPCB das Teil nicht; keine Rüstgebühr in der Summe.'
 
-export function BomPanel({ board, go, onChange, caseBom }: { board: Board; go?(tab: 'layout'): void; onChange?(b: Board): void; caseBom?: CaseBomLine[] | null }) {
+export function BomPanel({ board, go, onChange, caseBom, simChecks }: { board: Board; go?(tab: 'layout' | 'measure'): void; onChange?(b: Board): void; caseBom?: CaseBomLine[] | null; /** Ergebnis der Soll/Ist-Prüfungen für die Bestellampel */ simChecks?: OrderExtra['checks'] }) {
   const lines = useMemo(() => bomLines(board), [board])
   const kicad = useMemo(() => exportKicadReport(board), [board])
   const missing = lines.filter(l => !l.lcsc).length
@@ -646,7 +681,7 @@ export function BomPanel({ board, go, onChange, caseBom }: { board: Board; go?(t
       {dlg && onChange && <FieldTable board={board} select={dlg.select} focus={dlg.focus} filter={dlg.filter} onClose={() => setDlg(null)}
         onApply={(b, text) => { onChange(b); setDone({ text, at: dlg.at }); setDlg(null) }} />}
       {done?.at === 'order' && <p className="hint ok">{done.text}</p>}
-      <div data-help="bom-order"><OrderLight board={board} go={go} onChange={onChange} suggestFiducials={onChange ? fid.suggest : undefined} editFields={onChange ? refs => open({ select: refs, filter: 'nolcsc', focus: 'lcsc', at: 'order' }) : undefined} /></div>
+      <div data-help="bom-order"><OrderLight board={board} go={go} onChange={onChange} simChecks={simChecks} suggestFiducials={onChange ? fid.suggest : undefined} editFields={onChange ? refs => open({ select: refs, filter: 'nolcsc', focus: 'lcsc', at: 'order' }) : undefined} /></div>
       <div data-help="bom-assembly"><AssemblyPreview board={board} onChange={onChange} fid={onChange ? fid : undefined} /></div>
       <div data-help="bom-fab"><FabExport board={board} /></div>
       <h2>Einzeldateien</h2>

@@ -136,7 +136,7 @@ export function CurrentResults({ results, errors, tracks, sel, setSel, stale, te
   return (
     <>
       <h2 data-help="current">Ströme <small>{results.length} Netz{results.length === 1 ? '' : 'e'}{results.length ? ` · ${fmt(results.reduce((s, r) => s + r.ms, 0) / 1000)} s` : ''}</small></h2>
-      {stale && <p className="hint warn">Vorgaben seit der Rechnung geändert – neu berechnen.</p>}
+      {stale && <p className="hint warn">veraltet – Vorgaben seit der Rechnung geändert, neu berechnen.</p>}
       {results.length > 0 && <table className="tbl">
         <thead><tr><th>Netz</th><th>Strom</th><th>ΔU max</th><th>Kupfer</th><th>A/mm²</th></tr></thead>
         <tbody>{results.map(r => { const s = jStatus(r.maxJ); return (

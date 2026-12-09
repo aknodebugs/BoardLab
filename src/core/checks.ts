@@ -1,7 +1,7 @@
 // Prüfungen auf Board-Ebene: Fertigbarkeit (JLCPCB-Richtwerte), Stromtragfähigkeit, Datenqualität.
 import type { Board, Vec2 } from './model'
 import { dist, arcPoints } from './geom'
-import { runDrc, drcSummary } from './drc'
+import { runDrc, drcSummary, type DrcResult } from './drc'
 
 export type Severity = 'error' | 'warn' | 'info' | 'ok'
 export interface Finding {
@@ -13,6 +13,8 @@ export interface Finding {
   refs?: string[]
   /** Woher die Regel oder der Grenzwert stammt (Norm, Spezifikation, Datenblatt). */
   source?: string
+  /** Sammelzeile einer Art der Regelprüfung (DrcKind): freigegeben wird über die einzelnen Verstöße */
+  drc?: string
 }
 export interface NetStat { net: number; name: string; minWidth: number; length: number; vias: number; pads: number; maxCurrent: number; power: boolean }
 
@@ -45,15 +47,15 @@ export function netStats(board: Board): NetStat[] {
   return stats.filter(s => s.net > 0)
 }
 
-export function runChecks(board: Board): Finding[] {
+export function runChecks(board: Board, drcResult?: DrcResult): Finding[] {
   const out: Finding[] = []
   for (const w of board.warnings) out.push({ severity: 'warn', category: 'Daten', title: 'Import-Hinweis', detail: w })
 
   // --- Regelprüfung (DRC): je Art eine Zeile, die Einzelstellen stehen im Reiter Layout ---
-  const drc = runDrc(board)
+  const drc = drcResult ?? runDrc(board)
   for (const s of drcSummary(drc)) {
     const all = drc.violations.filter(v => v.kind === s.kind), first = all[0], n = all.length
-    out.push({ severity: s.errors ? 'error' : 'warn', category: 'Fertigung', title: n === 1 ? s.label : s.label + ': ' + n + ' Stellen', detail: first.text + (n > 1 ? ' – und ' + (n - 1) + ' weitere. Alle Stellen zeigt der Reiter Layout unter „Regelprüfung".' : ''), at: first.at })
+    out.push({ severity: s.errors ? 'error' : 'warn', category: 'Fertigung', title: n === 1 ? s.label : s.label + ': ' + n + ' Stellen', detail: first.text + (n > 1 ? ' – und ' + (n - 1) + ' weitere. Alle Stellen zeigt der Reiter Layout unter „Regelprüfung".' : ''), at: first.at, drc: s.kind })
   }
   if (!drc.violations.length) out.push({ severity: 'ok', category: 'Fertigung', title: 'Regelprüfung ohne Befund', detail: 'Abstände, Breiten, Bohrungen, Restringe, Kanten, Lötstopp und Bestückungsdruck liegen innerhalb von ' + drc.fab.name + ' (Werte von ' + drc.fab.source + ', abgelesen ' + drc.fab.checked + ').' })
 

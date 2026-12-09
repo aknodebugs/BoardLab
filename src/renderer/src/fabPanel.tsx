@@ -5,6 +5,7 @@ import { exportGerbers, fabBlockers, fabOptionsFor, type FabFile } from '@core/e
 import { compareWithReference, verifyFab, type LayerCheck, type RefCompare } from '@core/export/verify'
 import { jlcBomCsv, jlcCplCsv } from '@core/export/jlc'
 import { saveFile } from './platform'
+import { waiverMarkdown } from '@core/review/waiverReport'
 import { fmt } from './util'
 
 /** Fertigungsdaten erzeugen, gegenprüfen und als ZIP speichern. */
@@ -55,6 +56,7 @@ export function FabExport({ board }: { board: Board }) {
       <div className="row">
         <button className="primary" disabled={!!busy} onClick={run}>{busy || (report ? 'Erneut erzeugen und prüfen' : 'Erzeugen und prüfen')}</button>
         <button className="primary" disabled={!allOk} onClick={saveZip}>ZIP speichern</button>
+        {board.waivers?.length ? <button title="Freigegebene Warnungen mit Begründung als Markdown – zum Ablegen neben den Fertigungsdaten" onClick={() => void saveFile(`${board.name}_Freigaben.md`, waiverMarkdown(board))}>Freigaben ({board.waivers.length})</button> : null}
       </div>
       <p className="hint">Erzeugt Gerber (RS-274X) für Kupfer, Lötstopp, Lotpaste, Bestückungsdruck und Kontur, Bohrdaten (Excellon), die Prüfnetzliste für den elektrischen Test (IPC-D-356A), die Gerber-Jobdatei (.gbrjob) mit Lagenaufbau sowie BOM und CPL. Große Wärmepads bekommen ein Pastenfenster-Gitter (ca. 57 %). Jede Datei wird danach wieder eingelesen und mit dem Layout verglichen; gespeichert wird nur, wenn alles übereinstimmt.{board.maskExpansion !== undefined ? ` Lötstopp-Aufweitung aus der Quelldatei: ${fmt(board.maskExpansion, 3)} mm.` : ''}</p>
 

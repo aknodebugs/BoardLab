@@ -37,6 +37,8 @@ import { netIndexByName } from '@core/edit/netOverview'
 import { colorsOnly, netRules, rulesOf } from '@core/rules'
 import { MeasurePanel, type Probe, type ScopeData } from './measurePanel'
 import { BringupPanel } from './bringupPanel'
+import { ExpectPanel } from './expectPanel'
+import type { CheckResult, ExpectRun } from '@core/review/expect'
 import { buildCircuit, emptyConfig, type BuiltCircuit, type CircuitConfig } from '@core/circuit/build'
 import type { FirmwareRun } from '@core/firmware/cosim'
 import { transpile } from '@core/firmware/transpile'
@@ -70,7 +72,7 @@ const lockText = (l: ProjectLock) => {
 
 /** Unterscheiden sich zwei Stände nur in Netz-/Klassenfarben? Dann bleiben Rechenergebnisse gültig. */
 /** Unterscheiden sich zwei Stände nur in den Gehäuse-Einstellungen (und deren STEP-Daten)? Platine und Rechnungen bleiben dann gültig. */
-const caseOnly = (a: Board, b: Board) => a !== b && (Object.keys({ ...a, ...b }) as (keyof Board)[]).every(k => k === 'case' || k === 'stepData' || a[k] === b[k])
+const caseOnly = (a: Board, b: Board) => a !== b && (Object.keys({ ...a, ...b }) as (keyof Board)[]).every(k => k === 'case' || k === 'stepData' || k === 'bringup' || k === 'checks' || k === 'waivers' || a[k] === b[k])
 const viewOnly = (a: Board, b: Board) => caseOnly(a, b) ||
   a.rules !== b.rules && (Object.keys({ ...a, ...b }) as (keyof Board)[]).every(k => k === 'rules' || a[k] === b[k]) && colorsOnly(rulesOf(a), rulesOf(b))
 
@@ -189,14 +191,20 @@ export function App() {
     await saveModel(m); setModelLib(l => ({ ...l, [key]: m }))
   }, [modelLib])
   const [emc, setEmc] = useState<EmcResult | null>(null)
+  /** Rechenergebnisse, die eine Änderung verworfen hat: die Prüfung zeigt „veraltet – neu rechnen" statt „fehlt noch" */
+  const [staleRes, setStaleRes] = useState<{ thermal?: boolean; emc?: boolean }>({})
+  const haveRes = useRef({ thermal: false, emc: false })
+  haveRes.current = { thermal: !!result, emc: !!emc }
+  useEffect(() => { if (result) setStaleRes(s => s.thermal ? { ...s, thermal: false } : s) }, [result])
+  useEffect(() => { if (emc) setStaleRes(s => s.emc ? { ...s, emc: false } : s) }, [emc])
   const [emcNet, setEmcNet] = useState<number | null>(null)
   // Messen / Schaltungssimulation
   const simWorker = useRef<Worker>()
   const liveBuf = useRef<{ t: Float32Array; v: Float32Array[]; i: Float32Array[]; p: Float32Array }[]>([])
   const keepLive = useRef(false)
   const [simCfg, setSimCfg] = useState<CircuitConfig>(emptyConfig())
-  /** Messen: Simulation oder Inbetriebnahme-Checkliste */
-  const [measureView, setMeasureView] = useState<'sim' | 'bringup'>(() => localStorage.getItem('boardlab:measureView') === 'bringup' ? 'bringup' : 'sim')
+  /** Messen: Simulation, Soll/Ist-Prüfungen oder Inbetriebnahme-Checkliste */
+  const [measureView, setMeasureView] = useState<'sim' | 'checks' | 'bringup'>(() => { const v = localStorage.getItem('boardlab:measureView'); return v === 'bringup' || v === 'checks' ? v : 'sim' })
   useEffect(() => { localStorage.setItem('boardlab:measureView', measureView) }, [measureView])
   const [simData, setSimData] = useState<ScopeData | null>(null)
   const [simPower, setSimPower] = useState<Record<string, number> | null>(null)
@@ -283,7 +291,7 @@ export function App() {
       setSimCfg({ ...emptyConfig(), ...readJson<Partial<CircuitConfig>>('boardlab:sim:' + b.name, {}) })
       const fw = readJson<{ src: string; on: boolean }>('boardlab:fw:' + b.name, { src: '', on: false })
       setFwSrc(fw.src); setFwOn(fw.on); setSerial([]); setFwError('')
-      setCurResults([]); setCurErrors([]); setCurSig(''); setFlowSel(''); setPinMenu(null); setFlowTip(null); setEmc(null); setEmcNet(null)
+      setCurResults([]); setCurErrors([]); setCurSig(''); setFlowSel(''); setPinMenu(null); setFlowTip(null); setEmc(null); setEmcNet(null); setStaleRes({}); setChkRun(null); setChkBusy(false); chkWorker.current?.terminate()
       // Speicherformat wie bisher; leere Netzlisten (früher Vorbelegung bei der Netzwahl) fallen weg
       setCurTerms(Object.fromEntries(Object.entries(readJson<NetTerms>('boardlab:current:' + b.name, {}) ?? {}).filter(([, l]) => Array.isArray(l) && l.length)))
       setPast([]); setFuture([]); setNetFocus(''); docEdges.current = []
@@ -504,6 +512,37 @@ export function App() {
     for (const [ref, p] of Object.entries(simPower)) if (p >= 0.001) next[ref] = Math.round(p * 1000) / 1000
     setPowers(next); setTab('thermal')
   }, [simPower, powers, setTab])
+  // ---------- Soll/Ist-Prüfungen (Messen → Prüfungen): nach jeder Änderung entprellt im Hintergrund neu ----------
+  const chkWorker = useRef<Worker>()
+  const [chkRun, setChkRun] = useState<{ results: CheckResult[]; ms: number; error?: string; sig: unknown[] } | null>(null)
+  const [chkBusy, setChkBusy] = useState(false)
+  /** Eingaben, von denen das Ergebnis abhängt – ändert sich eines, gilt es als veraltet */
+  const chkSigOf = (b: Board) => [b.footprints, b.nets, b.schematic, b.checks, simCfg, effPowers, lib]
+  const chkStale = !!board?.checks?.length && (!chkRun || board !== null && chkRun.sig.some((x, i) => x !== chkSigOf(board)[i]))
+  const startChecks = useCallback(() => {
+    if (!board?.checks?.length) { chkWorker.current?.terminate(); setChkRun(null); setChkBusy(false); return }
+    chkWorker.current?.terminate()
+    const w = new Worker(new URL('./thermalWorker.ts', import.meta.url), { type: 'module' })
+    chkWorker.current = w
+    setChkBusy(true)
+    const sig = chkSigOf(board)
+    w.onmessage = (e: MessageEvent) => {
+      if (e.data.type === 'done') { const r = e.data.res as ExpectRun; setChkRun({ results: r.results, ms: r.ms, error: r.error, sig }) }
+      else if (e.data.type === 'error') setChkRun({ results: [], ms: 0, error: 'Prüfung fehlgeschlagen: ' + e.data.message, sig })
+      else return
+      setChkBusy(false); w.terminate()
+    }
+    w.postMessage({ kind: 'checks', board: { ...board, stepData: undefined, models3d: undefined }, checks: board.checks, pkgs, lib, cfg: simCfg, powers: effPowers })
+  }, [board, pkgs, lib, simCfg, effPowers]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!board?.checks?.length) { chkWorker.current?.terminate(); setChkRun(null); setChkBusy(false); return }
+    const t = setTimeout(startChecks, 500)
+    return () => clearTimeout(t)
+  }, [board?.footprints, board?.nets, board?.schematic, board?.checks, simCfg, effPowers, lib]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** Ergebnis für die Bestellampel: nicht erfüllte Prüfungen erscheinen dort als Warnung */
+  const orderChecks = useMemo(() => board?.checks?.length ? { list: board.checks, results: chkRun?.results ?? [], stale: chkStale } : undefined, [board?.checks, chkRun, chkStale])
+  const quickNets = useMemo(() => [...new Set([red, ...probes.filter(p => p.kind === 'net').map(p => p.id)].filter(n => n && n !== black && n !== '0'))], [red, black, probes])
+
   // Strom & Wärme: bekannte Netzspannungen, zusammengeführte Vorgaben, Strom je Bahn
   const netVolts = useMemo(() => {
     const m = new Map<string, number>()
@@ -667,13 +706,14 @@ export function App() {
   /** Übernimmt einen bearbeiteten Stand. Rechenergebnisse gelten für die alte Platine und werden verworfen. */
   const dropResults = useCallback(() => {
     worker.current?.terminate(); curWorker.current?.terminate(); simWorker.current?.terminate()
+    { const h = haveRes.current; if (h.thermal || h.emc) setStaleRes(s => ({ thermal: s.thermal || h.thermal, emc: s.emc || h.emc })) }
     setResult(null); setBaseline(null); setProgress(null); setPlaying(false); setFrame(0); setCurResults([]); setCurErrors([]); setCurSig(''); setCurProgress(null); setEmc(null); setEmcNet(null)
     setSimLive(false); setSimRunning(false); setSimData(null); setSimPower(null)
   }, [])
   /** o.view: reine Anzeigeänderung (z. B. Netzfarben) – Rechenergebnisse bleiben stehen */
   const editBoard = useCallback((next: Board, o?: { view?: boolean }) => {
     if (!board || next === board) return
-    setPast(p => [...p.slice(-199), board]); setFuture([]); if (!o?.view) dropResults(); setBoard(next)
+    setPast(p => [...p.slice(-199), board]); setFuture([]); if (!o?.view && !caseOnly(board, next)) dropResults(); setBoard(next)
   }, [board, dropResults])
   editBoardRef.current = editBoard
   const undo = useCallback(() => {
@@ -1084,8 +1124,12 @@ export function App() {
             </>}
             {tab === 'measure' && <div className="seg measureseg">
               <button className={measureView === 'sim' ? 'on' : ''} onClick={() => setMeasureView('sim')}>Simulation</button>
+              <button className={measureView === 'checks' ? 'on' : ''} onClick={() => setMeasureView('checks')} data-help="expect">Prüfungen{board.checks?.length ? ` (${board.checks.length})` : ''}</button>
               <button className={measureView === 'bringup' ? 'on' : ''} onClick={() => setMeasureView('bringup')}>Inbetriebnahme</button>
             </div>}
+            {tab === 'measure' && measureView === 'checks' && <ExpectPanel board={board} pkgs={pkgs} lib={lib} cfg={simCfg} powers={effPowers} thermal={result} ambient={settings.ambient}
+              run={{ results: chkRun?.results ?? [], busy: chkBusy, stale: chkStale, error: chkRun?.error, ms: chkRun?.ms, runNow: startChecks }}
+              onChange={b => editBoard(b, { view: true })} showSpot={r => { setSelected(r); viewer.current?.focus(r) }} quickNets={quickNets} />}
             {tab === 'measure' && measureView === 'bringup' && <BringupPanel board={board} pkgs={pkgs} lib={lib} cfg={simCfg} powers={powers} thermal={result} ambient={settings.ambient}
               onChange={b => editBoard(b, { view: true })} showSpot={s => { setSelected(s.ref); viewer.current?.focus(s.ref) }} />}
             {tab === 'measure' && measureView === 'sim' && <MeasurePanel built={circuit.b} buildError={circuit.err} data={simData} live={simLive} running={simRunning} runSnap={runSnap} toggleLive={toggleLive}
@@ -1094,8 +1138,8 @@ export function App() {
               fwSrc={fwSrc} setFwSrc={setFwSrc} fwOn={fwOn} setFwOn={setFwOn} fw={fw} fwActive={fwActive} serial={serial} fwError={fwError}
               showPart={r => { setSelected(r); viewer.current?.focus(r) }} />}
             {tab === 'emc' && <EmcPanel board={board} result={emc} run={runEmc} selNet={emcNet} setSelNet={setEmcNet} />}
-            {tab === 'checks' && <ChecksPanel board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onShow={f => { setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
-            {tab === 'bom' && <BomPanel key={proj} board={board} go={setTab} onChange={editBoard} caseBom={caseStudio.bom} />}
+            {tab === 'checks' && <ChecksPanel board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onChange={b => editBoard(b, { view: true })} stale={staleRes} onShow={f => { setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
+            {tab === 'bom' && <BomPanel key={proj} board={board} go={setTab} onChange={editBoard} caseBom={caseStudio.bom} simChecks={orderChecks} />}
           </aside>
         )}
       </main>

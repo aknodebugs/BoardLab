@@ -17,6 +17,9 @@ import { applyFieldEdits, planFieldEdits, type FieldKey } from '@core/schematic/
 import { lcscOf } from '@core/export/jlc'
 import { FieldTable, type FieldFilter } from './fieldTable'
 import { fmt } from './util'
+import { removeWaiver, splitWaived } from '@core/review/waivers'
+import { ercWaivable } from '@core/review/waiverReport'
+import { WaiveButton } from './waiverUi'
 import { boardOnlyRefs } from '@core/edit/edit'
 
 type Tool = 'select' | 'wire' | 'label' | 'power' | 'nc'
@@ -110,7 +113,9 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
 
   const nl = useMemo(() => buildNetlist(sch), [sch])
   /** Prüfungen beim Zeichnen: Netzliste (Kurzschlüsse, offene Pins …) plus Regeln, die typische Anfängerfehler finden. */
-  const issues = useMemo(() => [...nl.issues, ...schematicLint(sch, nl)], [sch, nl])
+  const rawIssues = useMemo(() => [...nl.issues, ...schematicLint(sch, nl)], [sch, nl])
+  /** Warnungen mit Freigabe (Board.waivers) zählen nicht mehr, bleiben aber unten sichtbar */
+  const { open: issues, waived: ercWaived } = useMemo(() => splitWaived(rawIssues, board.waivers, ercWaivable), [rawIssues, board.waivers])
   /** Freies Pin-Ende eines Bauteils (keine Versorgungssymbole) unter dem Mauszeiger. */
   const pinEndAt = (p: Vec2): Vec2 | null => {
     const tol = 5 / view.current.s
@@ -605,7 +610,10 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
           return <div className={errors ? 'advice err' : issues.length ? 'advice' : 'hint'}>{issues.length ? <b>{errors ? `${errors} Fehler, ` : ''}{warn} Hinweis{warn === 1 ? '' : 'e'}</b> : sch.symbols.length ? 'Keine Auffälligkeiten.' : 'Der Schaltplan ist leer.'}
             {nl.parts.length > 0 && <div>{nl.parts.length} Bauteil{nl.parts.length === 1 ? '' : 'e'}, {nl.nets.filter(n => n.pins.length > 1).length} Netze</div>}</div>
         })()}
-        {issues.length > 0 && <div className="list checks">{issues.slice(0, 200).map((k, i) => <div key={i} className={k.level === 'error' ? 'item short' : 'item'} onClick={() => k.at && focus(k.at)} title={k.text}><span>{nl.issues.includes(k) ? '' : '⚑ '}{k.text}</span><em>{k.level === 'error' ? 'Fehler' : ''}</em></div>)}</div>}
+        {issues.length > 0 && <div className="list checks">{issues.slice(0, 200).map((k, i) => <div key={i} className={k.level === 'error' ? 'item short' : 'item'} onClick={() => k.at && focus(k.at)} title={k.text}><span>{nl.issues.includes(k) ? '' : '⚑ '}{k.text}</span>{k.level === 'warn' ? <WaiveButton items={[ercWaivable(k)]} board={board} onChange={onChange} /> : <em>Fehler</em>}</div>)}</div>}
+        {ercWaived.length > 0 && <details className="drcgroup waived"><summary><span>Freigegeben</span><em>{ercWaived.length}</em></summary>
+          <div className="list checks">{ercWaived.map((w, i) => <div key={i} className="item waived" onClick={() => w.item.at && focus(w.item.at)} title={w.item.text}><span>{w.item.text}<small className="reason">Begründung: {w.waiver.reason}</small></span>
+            <button className="link" onClick={e => { e.stopPropagation(); onChange({ ...board, waivers: removeWaiver(board.waivers, w.waiver.key) }) }}>Rückgängig</button></div>)}</div></details>}
 
         <h3 data-help="sch-fields">Bauteile</h3>
         <button className="wide" data-help="sch-fields" onClick={() => { setFieldDone(''); setFieldDlg({}) }}>Alle Bauteile als Tabelle …</button>

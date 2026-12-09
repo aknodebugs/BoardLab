@@ -3,7 +3,10 @@ import type { Board } from '@core/model'
 import { padPolygon } from '@core/geom'
 import { footprintBox } from '@core/edit/edit'
 import { bomLines, cplCorrection, fpName, lcscOf } from '@core/export/jlc'
-import { assemblyKind, orderCheck, pinOne, type OrderLevel, type PartInfo } from '@core/export/order'
+import { assemblyKind, orderCheck, orderWaivable, pinOne, type OrderExtra, type OrderLevel, type PartInfo } from '@core/export/order'
+import { drcWaivable } from '@core/drc'
+import { waiverEntries } from '@core/review/waiverReport'
+import { WaiveButton, WaivedList, WaiverManager } from './waiverUi'
 import { priceEstimate, JLC_PRICES } from '@core/export/price'
 import { applyAlternatives, findAlternatives } from '@core/export/alternatives'
 import { parseJlcSearch, type OnlinePart } from '@core/library/online'
@@ -18,13 +21,14 @@ const CHIP: Record<OrderLevel, string> = { ok: 'ok', info: 'info', warn: 'warn',
 const HEAD: Record<OrderLevel, string> = { ok: 'Kann so zu JLCPCB', info: 'Kann so zu JLCPCB', warn: 'Bestellbar – vorher ansehen', stop: 'So noch nicht bestellen' }
 
 /** Bestellampel: eine Zeile Ergebnis, darunter jeder Punkt mit Sprung zur Stelle. */
-export function OrderLight({ board, go, onChange, suggestFiducials, editFields }: { board: Board; go?(tab: 'layout'): void; onChange?(b: Board): void; /** Passermarken vorschlagen (Bestückungsvorschau zeigt sie) */ suggestFiducials?(): void; editFields?(refs: string[]): void }) {
+export function OrderLight({ board, go, onChange, suggestFiducials, editFields, simChecks }: { board: Board; go?(tab: 'layout' | 'measure'): void; onChange?(b: Board): void; /** Ergebnis der Soll/Ist-Prüfungen (Messen → Prüfungen): nicht erfüllte erscheinen als Warnung */ simChecks?: OrderExtra['checks']; /** Passermarken vorschlagen (Bestückungsvorschau zeigt sie) */ suggestFiducials?(): void; editFields?(refs: string[]): void }) {
   const [parts, setParts] = useState<Record<string, PartInfo | null> | undefined>()
   const [qty, setQty] = useState(5)
   const [busy, setBusy] = useState('')
   const codes = useMemo(() => [...new Set(bomLines(board).map(l => l.lcsc).filter(Boolean))], [board])
   useEffect(() => { setParts(undefined) }, [codes.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
-  const res = useMemo(() => orderCheck(board, parts, qty), [board, parts, qty])
+  const res = useMemo(() => orderCheck(board, parts, qty, { checks: simChecks }), [board, parts, qty, simChecks])
+  const entries = useMemo(() => waiverEntries(board, { order: [...res.items, ...res.waived.map(w => w.item)].map(orderWaivable) }), [board, res])
   const [stock, setStock] = useState<OnlinePart[] | null>(null)
   const [altBusy, setAltBusy] = useState(false)
   const [altErr, setAltErr] = useState('')
@@ -50,10 +54,14 @@ export function OrderLight({ board, go, onChange, suggestFiducials, editFields }
       <table className="tbl order">
         <tbody>{res.items.map((it, i) => (
           <tr key={i}><td><span className={`chip ${CHIP[it.level]}`}>{LABEL[it.level]}</span></td>
-            <td><b>{it.title}</b><div className="sub">{it.detail}</div>{it.go === 'layout' && go && <button className="link" onClick={() => go('layout')}>Im Layout zeigen</button>}{it.go === 'fields' && editFields && <button className="link" data-help="sch-fields" onClick={() => editFields(it.refs ?? [])}>In der Tabelle eintragen</button>}
+            <td><b>{it.title}</b><div className="sub">{it.detail}</div>{it.go === 'layout' && go && <button className="link" onClick={() => go('layout')}>Im Layout zeigen</button>}{it.go === 'measure' && go && <button className="link" onClick={() => go('measure')}>Prüfungen ansehen</button>}
+              {onChange && it.level === 'warn' && it.id === 'drc-warn' && <WaiveButton items={res.drc.warnings.map(drcWaivable)} board={board} onChange={onChange} />}
+              {onChange && it.level === 'warn' && it.id && it.id !== 'drc-warn' && <WaiveButton items={[orderWaivable(it)]} board={board} onChange={onChange} />}{it.go === 'fields' && editFields && <button className="link" data-help="sch-fields" onClick={() => editFields(it.refs ?? [])}>In der Tabelle eintragen</button>}
               {it.fix === 'fiducials' && suggestFiducials && <button className="link" onClick={suggestFiducials} title="Vorschlag erscheint in der Bestückungsvorschau darunter">Passermarken vorschlagen</button>}</td></tr>
         ))}</tbody>
       </table>
+      {onChange && <WaivedList rows={[...res.waived.map(w => ({ title: w.item.title, detail: w.item.detail, waiver: w.waiver })), ...res.drc.waived.map(w => ({ title: w.item.text, waiver: w.waiver }))]} board={board} onChange={onChange} />}
+      {onChange && <WaiverManager entries={entries} board={board} onChange={onChange} />}
       <div className="row">
         <label className="field inline" data-help="bom-price"><span>Stückzahl</span><select value={qty} onChange={e => setQty(+e.target.value)}>{[2, 5, 10, 20, 30, 50, 100].map(n => <option key={n} value={n}>{n} Platinen</option>)}</select></label>
         {codes.length > 0 && <button disabled={!!busy && busy.startsWith('Frage')} onClick={fetchParts}>{parts ? 'Bestand und Preise neu abrufen' : 'Bestand und Preise abrufen'}</button>}

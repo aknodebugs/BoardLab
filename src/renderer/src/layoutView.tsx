@@ -718,7 +718,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
           setSel={setSel} del={del} mea={mea} setMea={setMea} m={mz} insertMeander={insertMeander} newNet={newNet} setNewNet={setNewNet} makeNet={makeNet} />
 
         <h3 data-help="layout-drc">Regelprüfung</h3>
-        <DrcList drc={check} focus={focus} />
+        <DrcList drc={check} focus={focus} board={board} onChange={b => onChange(b, { view: true })} />
         <RulesEditor board={board} rules={check.rules} onChange={rules => onChange({ ...board, rules }, { view: colorsOnly(check.rules, rules) })} />
         <LoadPanel board={board} onChange={onChange} check={check} loads={loads} cur={cur} setCur={setCur} dT={dT} setDT={setDT} curInfo={curInfo} setCurInfo={setCurInfo} netName={netName} netOptions={netOptions}
           pickTool={pickTool} labs={labs} setSelPour={setSelPour} setSel={setSel} focus={focus} widen={widen} openCalc={openCalc} selNets={selNets} />

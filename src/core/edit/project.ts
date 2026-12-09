@@ -1,6 +1,8 @@
 // BoardLab-Projektdatei (.boardlab): die Platine im eigenen Modell als JSON – damit Änderungen aus dem
 // Layout-Editor gespeichert und wieder geöffnet werden können. Binärdaten (eingebettete STEP-Modelle) stehen als Base64 darin.
 import type { Board } from '../model'
+import { sanitizeChecks } from '../review/expect'
+import { sanitizeWaivers } from '../review/waivers'
 
 export const PROJECT_EXT = 'boardlab'
 /**
@@ -56,5 +58,9 @@ export function loadProject(text: string, migrations: Migrations = MIGRATIONS): 
   if (doc.boardlab > VERSION) throw new Error(`Diese Projektdatei stammt aus einer neueren BoardLab-Version${typeof doc.app === 'string' ? ` (${doc.app})` : ''}. Bitte BoardLab aktualisieren.`)
   const b = migrateProject(doc as ProjectDoc, migrations).board as unknown as Board
   for (const k of ['copperLayers', 'tracks', 'vias', 'zones', 'footprints', 'nets', 'outline'] as const) if (!Array.isArray(b[k])) throw new Error(`Die Projektdatei ist unvollständig (${k} fehlt).`)
+  // Prüfungen und Freigaben kamen mit 0.7.1 dazu: ältere Projekte haben sie nicht (bleibt leer), kaputte Einträge fallen weg
+  const checks = sanitizeChecks(b.checks), waivers = sanitizeWaivers(b.waivers)
+  if (checks) b.checks = checks; else delete b.checks
+  if (waivers) b.waivers = waivers; else delete b.waivers
   return b
 }

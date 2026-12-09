@@ -1,6 +1,8 @@
 // Regelprüfung (DRC) und Regel-Editor für die Seitenleiste des Layout-Editors.
 import type { Board, Vec2 } from '@core/model'
-import { DRC_LABEL, DRC_ORDER, type DrcResult } from '@core/drc'
+import { DRC_LABEL, DRC_ORDER, drcWaivable, type DrcResult } from '@core/drc'
+import { removeWaiver } from '@core/review/waivers'
+import { WaiveButton } from './waiverUi'
 import { FAB_PROFILES, fabById, rulesBelowFab, withReserve, type DesignRules, type NetClass } from '@core/rules'
 import { ColorPick } from './netPanel'
 
@@ -20,21 +22,27 @@ function Text({ value, onCommit, placeholder }: { value: string; onCommit(v: str
   return <input key={value} defaultValue={value} placeholder={placeholder} onBlur={e => { if (e.target.value !== value) onCommit(e.target.value) }} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
 }
 
-export function DrcList({ drc, focus }: { drc: DrcResult; focus(p: Vec2): void }) {
+export function DrcList({ drc, focus, board, onChange }: { drc: DrcResult; focus(p: Vec2): void; /** mit beidem: Warnungen lassen sich freigeben */ board?: Board; onChange?(b: Board): void }) {
   const groups = DRC_ORDER.map(kind => ({ kind, items: drc.violations.filter(v => v.kind === kind) })).filter(g => g.items.length)
   return <>
     <div className={drc.errors ? 'advice err' : drc.warnings ? 'advice' : 'hint'}>
       {drc.errors || drc.warnings ? <b>{drc.errors} Fehler, {drc.warnings} Hinweis{drc.warnings === 1 ? '' : 'e'}</b> : 'Keine Regelverletzung. '}
-      Geprüft gegen {drc.fab.name}{drc.rules.origin ? ` und die Regeln ${drc.rules.origin}` : ''}.
+      Geprüft gegen {drc.fab.name}{drc.rules.origin ? ` und die Regeln ${drc.rules.origin}` : ''}.{drc.waived.length > 0 && <> {drc.waived.length} Warnung{drc.waived.length === 1 ? '' : 'en'} freigegeben (unten).</>}
     </div>
     {groups.map(g => {
       const err = g.items.filter(v => v.severity === 'error').length
       return <details key={g.kind} className="drcgroup" open={err > 0 && g.items.length <= 12}>
         <summary className={err ? 'err' : ''}><span>{DRC_LABEL[g.kind]}</span><em>{g.items.length}</em></summary>
-        <div className="list checks">{g.items.slice(0, 150).map((v, i) => <div key={i} className={v.severity === 'error' ? 'item short' : 'item'} onClick={() => focus(v.at)} title={v.text + (v.layer ? ` · ${v.layer}` : '')}><span>{v.text}</span></div>)}
+        <div className="list checks">{g.items.slice(0, 150).map((v, i) => <div key={i} className={v.severity === 'error' ? 'item short' : 'item'} onClick={() => focus(v.at)} title={v.text + (v.layer ? ` · ${v.layer}` : '')}><span>{v.text}</span>{board && onChange && v.severity === 'warn' && <WaiveButton items={[drcWaivable(v)]} board={board} onChange={onChange} label="Freigeben …" />}</div>)}
           {g.items.length > 150 && <div className="item"><span>… und {g.items.length - 150} weitere</span></div>}</div>
       </details>
     })}
+    {drc.waived.length > 0 && <details className="drcgroup waived">
+      <summary><span>Freigegeben</span><em>{drc.waived.length}</em></summary>
+      <div className="list checks">{drc.waived.slice(0, 150).map((w, i) => <div key={i} className="item waived" onClick={() => focus(w.item.at)} title={w.item.text}>
+        <span>{w.item.text}<small className="reason">Begründung: {w.waiver.reason}</small></span>
+        {board && onChange && <button className="link" onClick={e => { e.stopPropagation(); onChange({ ...board, waivers: removeWaiver(board.waivers, w.waiver.key) }) }}>Rückgängig</button>}</div>)}</div>
+    </details>}
   </>
 }
 

@@ -30,7 +30,10 @@ import { saveProject } from '../core/edit/project'
 import { checkLayout } from '../core/edit/copper'
 import { refillZones } from '../core/edit/pour'
 import { runDrc, drcSummary, type DrcKind } from '../core/drc'
-import { designReview } from '../core/review/review'
+import { designReview, designReviewSplit } from '../core/review/review'
+import { addWaiver, canWaive, makeWaiver, removeWaiver, WAIVER_AREA } from '../core/review/waivers'
+import { checksMarkdown, openWarnings, waiverEntries, waiverMarkdown } from '../core/review/waiverReport'
+import { bandText, checkBand, checkName, checkProblem, newCheckId, resultText, runSimChecks, summarize, targetText, unitOf, type CheckTarget, type Quantity, type SimCheck } from '../core/review/expect'
 import { bringupChecklist } from '../core/bringup/checklist'
 import { bringupMarkdown } from '../core/bringup/report'
 import { REVIEW_TASK, datasheetParts, reviewBrief } from '../core/review/brief'
@@ -295,17 +298,107 @@ export class Session {
   runChecks(a: { limit?: number }) {
     const b = this.need(), lim = a.limit ?? 5
     const lay = checkLayout(b, rulesOf(b).clearance), drc = runDrc(b), nl = buildNetlist(this.sch())
-    const review = designReview(b), errs = review.filter(f => f.severity === 'error'), warns = review.filter(f => f.severity === 'warn')
+    const rv = designReviewSplit(b), review = rv.open, errs = review.filter(f => f.severity === 'error'), warns = review.filter(f => f.severity === 'warn')
     const top = drc.violations.filter(v => v.severity === 'error').slice(0, lim)
-    const verdict = drc.errors || errs.length || lay.airwires.length ? 'nicht bestellfertig' : drc.warnings || warns.length ? 'bestellfertig mit Hinweisen' : 'bestellfertig'
+    // Soll/Ist-Prüfungen (Messen → Prüfungen): nicht erfüllte sind Hinweise, keine Sperre
+    const run = b.checks?.length ? runSimChecks(b, b.checks) : undefined
+    const sum = run ? summarize(run.results) : undefined
+    const verdict = drc.errors || errs.length || lay.airwires.length ? 'nicht bestellfertig' : drc.warnings || warns.length || sum?.fail ? 'bestellfertig mit Hinweisen' : 'bestellfertig'
     return {
       verdict,
       layout: { open_connections: lay.airwires.length, shorts: lay.clashes.filter(k => k.short).length, clearance: lay.clashes.filter(k => !k.short).length },
       drc: { errors: drc.errors, warnings: drc.warnings, summary: drcSummary(drc), first_errors: top.map(v => ({ kind: v.kind, text: v.text, at: { x: r2(v.at.x), y: r2(v.at.y) } })) },
       schematic: { parts: nl.parts.length, errors: nl.issues.filter(i => i.level === 'error').length, warnings: nl.issues.filter(i => i.level !== 'error').length, first: nl.issues.slice(0, lim).map(i => i.text) },
       review: { errors: errs.length, warnings: warns.length, first: [...errs, ...warns].slice(0, lim).map(f => f.title) },
+      accepted: { warnings: drc.waived.length + rv.waived.length, hint: 'Freigegebene Warnungen (accept_warning) zählen nicht mehr gegen „bestellfertig". Fehler lassen sich nicht freigeben.' },
+      ...(run && sum ? { checks: { ok: sum.ok, failed: sum.fail, unknown: sum.unknown, first_failed: b.checks!.filter(c => run.results.find(r => r.id === c.id)?.status === 'fail').slice(0, lim).map(c => `${checkName(c)}: ${resultText(c, run.results.find(r => r.id === c.id)!)}`) } } : {}),
       next: verdict === 'bestellfertig' ? 'Nichts zu tun.' : 'Einzelheiten: run_drc, check_layout, schematic_netlist, design_review.'
     }
+  }
+  // ---------- Soll/Ist-Prüfungen und Freigaben ----------
+  private checkRows(b: Board) {
+    const checks = b.checks ?? []
+    const run = checks.length ? runSimChecks(b, checks) : { results: [], simulated: false, ms: 0 }
+    const by = new Map(run.results.map(r => [r.id, r]))
+    const unit = (c: SimCheck) => unitOf(c)
+    return {
+      run,
+      rows: checks.map(c => {
+        const r = by.get(c.id)
+        return {
+          id: c.id, name: checkName(c), quantity: ({ V: 'voltage', I: 'current', P: 'power' } as const)[c.q], target: targetText(c.target), unit: unit(c),
+          expected: bandText(c), min: checkBand(c).min, max: checkBand(c).max, source: c.source, estimated: c.estimated ?? false,
+          status: r?.status ?? 'unknown', actual: r?.actual, margin_to_limit: r?.margin, actual_from: r?.how, why_unknown: r?.status === 'unknown' ? r.why : undefined
+        }
+      })
+    }
+  }
+  /** Soll/Ist-Prüfungen mit Ergebnis (Simulation bzw. Strom & Wärme). */
+  listChecks() {
+    const b = this.need(), { run, rows } = this.checkRows(b), sum = summarize(run.results)
+    return { checks: rows, ok: sum.ok, failed: sum.fail, unknown: sum.unknown, ...(run.error ? { simulation_note: run.error } : {}) }
+  }
+  /** Prüfung anlegen, ändern oder löschen. Einheiten: V, A, W. */
+  setCheck(a: { id?: string; quantity?: 'voltage' | 'current' | 'power'; net?: string; ref?: string; pin?: string; nominal?: number; tolerance_abs?: number; tolerance_percent?: number; min?: number; max?: number; name?: string; source?: string; remove?: boolean }) {
+    const b = this.need(), list = b.checks ?? []
+    if (a.remove) {
+      if (!a.id || !list.some(c => c.id === a.id)) throw new Error(`Prüfung ${a.id ?? '(ohne id)'} gibt es nicht. Vorhanden: ${list.map(c => c.id).join(', ') || 'keine'}`)
+      const next = list.filter(c => c.id !== a.id)
+      this.board = { ...b, checks: next.length ? next : undefined }
+      return { removed: a.id, remaining: next.length }
+    }
+    const old = a.id ? list.find(c => c.id === a.id) : undefined
+    if (a.id && !old) throw new Error(`Prüfung ${a.id} gibt es nicht. Ohne id wird eine neue angelegt.`)
+    const q: Quantity | undefined = a.quantity ? ({ voltage: 'V', current: 'I', power: 'P' } as const)[a.quantity] : old?.q
+    if (!q) throw new Error('quantity fehlt: voltage, current oder power.')
+    let target: CheckTarget | undefined = old?.target
+    if (a.net) target = { kind: 'net', net: a.net }
+    else if (a.ref && a.pin) target = { kind: 'pin', ref: a.ref, pad: a.pin }
+    else if (a.ref) target = { kind: 'part', ref: a.ref }
+    if (!target) throw new Error('Ziel fehlt: net (Netzname), ref (Bauteil) oder ref + pin.')
+    const c: SimCheck = { id: old?.id ?? newCheckId(list), q, target }
+    const bandGiven = [a.nominal, a.tolerance_abs, a.tolerance_percent, a.min, a.max].some(v => v !== undefined)
+    if (bandGiven) { if (a.min !== undefined) c.min = a.min; if (a.max !== undefined) c.max = a.max; if (a.nominal !== undefined) c.nom = a.nominal; if (a.tolerance_percent !== undefined) c.tolPct = a.tolerance_percent; else if (a.tolerance_abs !== undefined) c.tolAbs = a.tolerance_abs }
+    else if (old) { for (const k of ['nom', 'tolAbs', 'tolPct', 'min', 'max'] as const) if (old[k] !== undefined) c[k] = old[k] }
+    const name = a.name ?? old?.name; if (name) c.name = name
+    const source = a.source ?? (bandGiven ? undefined : old?.source); if (source) c.source = source
+    const prob = checkProblem(c)
+    if (prob) throw new Error(`Prüfung unvollständig: ${prob}. Sollwert (nominal) mit tolerance_percent oder tolerance_abs, oder min/max angeben.`)
+    this.board = { ...b, checks: old ? list.map(x => x.id === old.id ? c : x) : [...list, c] }
+    const row = this.checkRows(this.need()).rows.find(r => r.id === c.id)
+    return { saved: c.id, check: row }
+  }
+  /** Warnungen auflisten, freigeben (mit Begründung) oder die Freigabe zurücknehmen. Fehler lassen sich nie freigeben. */
+  acceptWarning(a: { action?: 'list' | 'accept' | 'remove'; keys?: string[]; reason?: string }) {
+    const b = this.need(), action = a.action ?? 'list'
+    if (action === 'list') {
+      const open = openWarnings(b), ent = waiverEntries(b)
+      return {
+        open_warnings: open.map(w => ({ key: w.key, area: WAIVER_AREA[w.area], title: w.title, objects: w.objs })),
+        accepted: ent.filter(e => e.state === 'aktiv').map(e => ({ key: e.waiver.key, area: WAIVER_AREA[e.waiver.area], title: e.waiver.title, reason: e.waiver.reason, date: e.waiver.date })),
+        orphaned: ent.filter(e => e.state === 'verwaist').map(e => ({ key: e.waiver.key, title: e.waiver.title, reason: e.waiver.reason, why: e.why })),
+        note: 'accept mit keys und reason gibt Warnungen frei (Pflichtfeld Begründung), remove nimmt Freigaben zurück bzw. entfernt verwaiste.'
+      }
+    }
+    const keys = [...new Set(a.keys ?? [])]
+    if (!keys.length) throw new Error('keys fehlt: Schlüssel aus action "list" angeben.')
+    if (action === 'remove') {
+      const have = new Set((b.waivers ?? []).map(w => w.key)), missing = keys.filter(k => !have.has(k))
+      if (missing.length) throw new Error(`Keine Freigabe mit diesem Schlüssel: ${missing.join(' | ')}`)
+      let list = b.waivers
+      for (const k of keys) list = removeWaiver(list, k)
+      this.board = { ...b, waivers: list }
+      return { removed: keys.length, remaining: list?.length ?? 0 }
+    }
+    const open = openWarnings(b)
+    const wanted = keys.map(k => ({ k, w: open.find(x => x.key === k) }))
+    const bad = wanted.filter(x => !x.w).map(x => x.k)
+    if (bad.length) throw new Error(`Keine offene, freigebbare Warnung mit diesem Schlüssel (Fehler lassen sich nie freigeben): ${bad.join(' | ')}`)
+    if (!a.reason || a.reason.trim().length < 3) throw new Error('Ohne Begründung (reason) keine Freigabe – kurz aufschreiben, warum die Warnung bleiben darf. Nur freigeben, wenn der Nutzer die Warnung bewusst hinnimmt.')
+    let list = b.waivers
+    for (const x of wanted) { if (!canWaive(x.w!)) throw new Error('Nur Warnungen lassen sich freigeben.'); list = addWaiver(list, makeWaiver(x.w!, a.reason)) }
+    this.board = { ...b, waivers: list }
+    return { accepted: keys.length, total_accepted: list?.length ?? 0 }
   }
   private snaps = new Map<string, { board: Board; at: number }>()
   /** Zwischenstand merken, zurückholen, auflisten oder löschen – zum Ausprobieren ohne Risiko. */
@@ -1143,11 +1236,15 @@ export class Session {
     const zip = join(dir, `${safe}_Fertigung.zip`), proj = join(dir, `${safe}.boardlab`)
     writeFileSync(zip, pkg.zip)
     writeFileSync(proj, saveProject(pkg.board ?? b))
-    if (a.report) writeFileSync(join(dir, 'Bericht.md'), a.report)
+    // Freigegebene Warnungen und Soll/Ist-Prüfungen gehören in den Bericht – wer die Fertigung freigibt, sieht, was bewusst hingenommen wurde
+    const accepted = [waiverMarkdown(b), b.checks?.length ? checksMarkdown(b.checks, runSimChecks(b, b.checks).results) : ''].filter(Boolean).join('\n')
+    if (a.report || accepted) writeFileSync(join(dir, 'Bericht.md'), (a.report ?? '') + (a.report && accepted ? '\n\n' : '') + accepted)
+    if (accepted) writeFileSync(join(dir, 'Freigaben.md'), accepted)
     return {
       ok: pkg.ok, folder: dir, zip, project: proj, files: pkg.files.length, blockers: pkg.blockers,
       checks_failed: pkg.checks.filter(c => !c.ok).map(c => `${c.file}: ${c.detail}`),
       order: { level: pkg.order.level, items: pkg.order.items.filter(i => i.level !== 'ok').slice(0, 8).map(i => `${i.title}: ${i.detail}`) },
+      ...(b.waivers?.length ? { accepted_warnings: b.waivers.length } : {}),
       price_usd: { boards: pkg.price.board.usd, assembly: pkg.price.assembly?.usd ?? null, qty: pkg.price.qty }
     }
   }

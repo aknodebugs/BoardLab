@@ -927,7 +927,53 @@ export const TOPICS: HelpTopic[] = [
       ] },
       { warn: 'Jeder Sollwert nennt seine Herkunft. Was nicht aus dem Projekt oder einer genannten Quelle stammt, ist als **geschätzt** bzw. **Richtwert** markiert – etwa ± 5 % auf eine Spannung aus dem Netznamen, Widerstände im Teiler mit ± 1 % oder der Wirkungsgrad eines Schaltreglers ohne Datenbankeintrag (85 %). Die Toleranz des eigenen Reglers steht im Datenblatt.' }
     ],
-    see: ['measure', 'flow']
+    see: ['measure', 'flow', 'expect']
+  },
+  {
+    id: 'expect', title: 'Prüfungen: Soll gegen Ist', group: 'Prüfen und Simulieren',
+    summary: 'Sollwert mit Toleranz für eine Spannung, einen Strom oder eine Leistung festlegen – BoardLab rechnet nach jeder Änderung neu und zeigt ✓ oder ✗.',
+    body: [
+      { p: 'Im Schritt **Messen** oben auf **Prüfungen** umschalten. Eine Prüfung sagt: „Das Netz +3V3 soll 3,3 V ± 5 % haben" oder „durch F1 sollen höchstens 2 A fließen". BoardLab vergleicht das mit dem Ergebnis der Schaltungssimulation und zeigt je Prüfung ✓ oder ✗, den Ist-Wert und den Abstand zur nächsten Grenze.' },
+      { steps: [
+        '**Größe wählen:** Spannung (Netz oder Pin gegen Masse; an einem Bauteil mit zwei Anschlüssen der Spannungsabfall), Strom (Bauteil, Pin eines Bauteils mit zwei Anschlüssen oder ein Netz mit Einspeisung) oder Leistung (Bauteil).',
+        '**Ort wählen:** Netz, Bauteil oder Bauteil + Pin. Die Schnellwahl unter dem Formular bietet die Prüfpunkte der Platine an.',
+        '**Sollwert eintragen:** entweder Sollwert mit Toleranz (absolut oder in Prozent) oder Untergrenze und Obergrenze. Name und Quelle (z. B. Datenblatt) sind freiwillig.',
+        '**Hinzufügen.** Die Prüfung steht im Projekt und rechnet von selbst neu – kurz nach jeder Änderung an Platine oder Schaltung, ohne die Bedienung zu blockieren.'
+      ] },
+      { list: [
+        '**Ist-Wert:** Mittelwert über das letzte Viertel des Simulationsfensters (eingeschwungener Zustand). Leistung kommt aus der Simulation, sonst aus Strom & Wärme; fehlt beides, steht „unbekannt" mit Grund – BoardLab erfindet keine Werte.',
+        '**Abstand zur Grenze:** positiv ist die Reserve, negativ die Überschreitung, jeweils in der Einheit der Größe.',
+        '**veraltet:** Wurde etwas geändert und die Prüfung noch nicht neu gerechnet, steht „veraltet – neu prüfen" statt eines alten Ergebnisses. Dieselbe Kennzeichnung gilt für Strom & Wärme und EMV.',
+        '**Aus der Inbetriebnahme-Checkliste übernehmen** legt für jede Sollspannung mit Toleranzband eine Prüfung an – mit denselben Grenzen und Herkunft. Schritte ohne Toleranz (Ruhestrom, Wirkungsgrad) werden nicht übernommen.',
+        '**Bestellampel:** Eine nicht erfüllte Prüfung erscheint dort als Warnung, nie als Fehler. Sie lässt sich wie jede Warnung freigeben.',
+        'Auch per MCP: `list_checks` und `set_check`; `run_checks` meldet nicht erfüllte Prüfungen.'
+      ] },
+      { warn: 'Die Simulation ist ein Modell: Ströme von ICs ohne Modell fehlen, Regler sind ideal. Ein ✓ ersetzt die Messung an der bestückten Platine nicht – dafür gibt es die Inbetriebnahme-Checkliste.' }
+    ],
+    see: ['measure', 'bringup', 'waivers']
+  },
+  {
+    id: 'waivers', title: 'Warnungen freigeben', group: 'Prüfen und Simulieren',
+    summary: 'Eine Warnung mit Begründung bewusst hinnehmen: Sie zählt nicht mehr gegen „bestellfertig", bleibt aber sichtbar und steht im Bericht.',
+    body: [
+      { p: 'Nicht jede Warnung ist ein Fehler: ein Quarz ohne Lastkondensatoren, weil der Chip sie eingebaut hat, ein Bauteil ohne LCSC-Nummer, das du selbst bestückst. Mit **Freigeben …** neben der Warnung nimmst du sie bewusst hin.' },
+      { steps: [
+        '**Freigeben …** klicken – in der Prüfung, in der Regelprüfung, in der Schaltplanprüfung (ERC) oder in der Bestellampel.',
+        '**Begründung eintragen** (Pflicht, mindestens ein paar Wörter) und mit Enter bestätigen.',
+        'Die Warnung wandert in den grauen Bereich „Freigegeben" – mit Begründung und **Rückgängig**.'
+      ] },
+      { list: [
+        '**Fehler lassen sich nie freigeben.** Auch eine von Hand in die Projektdatei geschriebene Freigabe ändert daran nichts.',
+        'Freigegebene Warnungen zählen nicht mehr gegen „bestellfertig", gegen die Bewertung und gegen `run_checks`, bleiben aber sichtbar.',
+        '**Zuordnung:** Die Freigabe merkt sich Art und betroffene Bauteile bzw. Netze, ohne solche die auf 0,1 mm gerundete Position (Toleranz 1 mm). Sie überlebt kleine Verschiebungen und erneute Prüfläufe.',
+        '**Verwaist:** Verschwindet der Befund (Bauteil gelöscht, Problem behoben) oder wird er zum Fehler, wird die Freigabe als verwaist angezeigt und lässt sich entfernen.',
+        '**Sammelzeilen** der Regelprüfung (z. B. „12 × Abstand knapp") geben die einzelnen Verstöße frei, jeden mit eigener Zuordnung, mit einer gemeinsamen Begründung.',
+        '**Bericht:** Die Freigaben stehen im Exportbericht (Stückliste & Export → Freigaben) und, über MCP `export_fab`, in Bericht.md und Freigaben.md.',
+        'Auch per MCP: `accept_warning` (list, accept mit Begründung, remove).'
+      ] },
+      { tip: 'Strg+Z nimmt eine Freigabe wie jede andere Änderung zurück.' }
+    ],
+    see: ['expect', 'layout-drc', 'sch-erc', 'bom-order']
   },
   {
     id: 'flow', title: 'Strom & Wärme: Ströme, Verluste, Erwärmung', group: 'Prüfen und Simulieren',
