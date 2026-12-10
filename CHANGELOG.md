@@ -3,6 +3,18 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.7.3
+
+### Neu
+- **Schaltplan aus EasyEDA Pro:** Beim Öffnen eines EasyEDA-Pro-Projekts (`.epro2`, `.epru`, Zip, Ordnerprojekt `.eprj3`, Arbeitsdatei `.eprj2`) übernimmt BoardLab jetzt auch den Schaltplan: Bauteile mit Symbolzeichnung (auch mehrteilige Bauteile), Pins mit Nummer und Name, Drähte, Netznamen, Netzports, Versorgungs- und Massesymbole, „nicht angeschlossen“-Marken, am Bauteil geänderte Pin-Nummern und die Felder Wert, LCSC, Hersteller-Teilenummer, Hersteller, Footprint und „nicht bestücken“. Mehrere Blätter liegen nebeneinander mit Rahmen und Namen, freie Texte als Notiz. Nicht Übernommenes (Busgrafik, Zeichnungen auf dem Blatt) steht mit Anzahl in den Import-Hinweisen. Ein Projekt nur mit Schaltplan öffnet mit leerer Platine.
+- **Abgleich Schaltplan ↔ Platine beim Import:** Nach dem Einlesen vergleicht BoardLab jedes Schaltplan-Netz Pin für Pin mit den Pad-Netzen der Platine und nennt Abweichungen je Pin (Pad in einem anderen Netz, Platinennetz verbindet zwei Schaltplan-Netze, Pin ohne Pad, Bauteil nur auf einer Seite). Selbst vergebene Netznamen von EasyEDA (`$1N34`) zählen nicht als Abweichung. Geprüft an vier eigenen Projekten: 114 Bauteile / 361 Pins und 69 Bauteile / 161 Pins ohne Abweichung, 135 Bauteile / 423 Pins mit einer Abweichung, die tatsächlich im Projekt steckt (Platine nicht aus dem aktuellen Schaltplan aktualisiert), dazu ein Projekt nur mit Schaltplan.
+- **`.eprj2` direkt öffnen:** Die Arbeitsdatei der EasyEDA-Pro-Desktop-App (SQLite-Datenbank mit verschlüsseltem Änderungsprotokoll) liest BoardLab jetzt selbst – ohne Internet und ohne Umweg über den Export. Schreibt EasyEDA noch an der Datei, kann der jüngste Stand fehlen (Hinweis).
+- **MCP:** `open_project` liest bei `.eprj3` den ganzen Projektordner (Platine und alle Schaltplanblätter) und öffnet `.eprj2`; `schematic_netlist` liefert zusätzlich `board_compare`, den Abgleich mit den Pads.
+
+### Behoben
+- **Polung von Dioden und LEDs aus EasyEDA:** Die Simulation nahm für EasyEDA-Bauteile ohne Pad-Namen „Pad 1 = Kathode“ an. Das stimmt nicht immer – in einem geprüften Projekt ist bei der LED KT-0603R, der Schottky-Diode SS36 und der 1N4148W Pad 1 die Anode (Schaltplan-Pin 1 = A, an der Symbolzeichnung bestätigt). Mit Schaltplan gelten jetzt dessen Pinnamen (A/K, auch A/C wie in vielen LCSC-Symbolen) in Simulation, Spannungsverfolgung und Inbetriebnahme-Checkliste; dort steht dann „Pinname“ statt „Footprint-Konvention (geschätzt)“.
+- **Verlustleistung im Expertenmodus:** Die automatische Verlustleistung (Strom & Wärme, Inbetriebnahme) übersah die Einstellungen einzelner Steckerpins aus dem Expertenmodus der Simulation. Jetzt legen Quelle, Signal und GND an einem Pin die Netzspannung fest, Lasten (Widerstand oder Konstantstrom) den Strom – und wie in der Simulation ruht dann die Vorgabe des Netzes.
+
 ## 0.7.2
 
 ### Neu

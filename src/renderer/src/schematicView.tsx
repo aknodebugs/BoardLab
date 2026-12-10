@@ -165,6 +165,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
     for (const y of sch.symbols) { const b = symbolBox(sch, y); grow(b[0], b[1]); grow(b[2], b[3]) }
     for (const w of sch.wires) { grow(w.a.x, w.a.y); grow(w.b.x, w.b.y) }
     for (const l of sch.labels) grow(l.at.x, l.at.y)
+    for (const b of sch.sheets ?? []) { grow(b.x0, b.y0); grow(b.x1, b.y1) }
     return Number.isFinite(x0) ? { x0, y0, x1, y1 } : null
   }
   const fit = () => {
@@ -232,6 +233,13 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
       world(); ctx.globalAlpha = 1
     }
 
+    // Blätter eines importierten mehrseitigen Schaltplans: Rahmen und Name; freie Texte aus dem Import
+    for (const b of sch.sheets ?? []) {
+      ctx.strokeStyle = S.dim; ctx.globalAlpha = 0.5; ctx.lineWidth = Math.max(0.15, px); ctx.setLineDash([2, 1.2])
+      ctx.strokeRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); ctx.setLineDash([]); ctx.globalAlpha = 1
+      text(b.name, { x: b.x0 + 1, y: b.y0 - 1.2 }, 3, S.ref, 'left', 'bottom'); world()
+    }
+    for (const n of sch.notes ?? []) { text(n.text, n.at, n.size, S.dim, 'left', 'bottom'); world() }
     // Drähte
     sch.wires.forEach((w, i) => {
       const hot = hotNet >= 0 && nl.wireNet[i] === hotNet

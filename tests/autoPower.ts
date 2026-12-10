@@ -79,6 +79,20 @@ ok(by('Q2', withLoad)?.how === 'offen', 'Last-Vorgabe an einem Netz ohne bekannt
 const withSrc = autoPowers({ board, pkgs, currents, ext: { 'FAN-': { role: 'source', value: 12 } } })
 ok(by('Q2', withSrc)?.how === 'offen', 'Quelle ohne Last: Strom weiter unbekannt, offen')
 
+console.log('Expertenmodus der Simulation (Pin-Einstellungen)')
+// Konstantstromlast 1 A am Steckerpin J2.2 (FAN-): liefert den Strom für Q2 – aber nur bei eingeschaltetem Expertenmodus
+const pinLoad = { 'J2.2': { role: 'load' as const, load: 'amp' as const, i: 1 } }
+const exOn = autoPowers({ board, pkgs, currents, connPins: pinLoad, connExpert: true })
+ok(by('Q2', exOn)?.how === 'berechnet' && near(by('Q2', exOn)?.w, 0.027 * RDS_HOT) && near(by('Q2', exOn)?.current, 1), `Pin-Last 1 A an J2.2 (Expertenmodus): Q2 = ${show(by('Q2', exOn))}`)
+const exOff = autoPowers({ board, pkgs, currents, connPins: pinLoad, connExpert: false })
+ok(by('Q2', exOff)?.how === 'offen', 'dieselbe Pin-Einstellung bei ausgeschaltetem Expertenmodus ruht: Q2 bleibt offen')
+// Pin-Einstellung setzt die Netz-Vorgabe außer Kraft (wie in der Simulation): Netz-Last 1 Ω wäre 12 A, die Pin-Last 0,5 A gilt
+const exRest = autoPowers({ board, pkgs, currents, ext: { 'FAN-': { role: 'load', value: 1 } }, connPins: { 'J2.2': { role: 'load', load: 'amp', i: 0.5 } }, connExpert: true })
+ok(near(by('Q2', exRest)?.current, 0.5), `Pin-Einstellung vor Netz-Vorgabe: ${by('Q2', exRest)?.current} A`)
+// Widerstandslast am Pin mit Quelle am selben Netz (Pin J2.1 an +12V: Quelle 12 V → Spannung bekannt)
+const exOhm = autoPowers({ board, pkgs, currents, connPins: { 'J2.2': { role: 'load', load: 'ohm', r: 24 } }, ext: { 'FAN-': { role: 'source', value: 12 } }, connExpert: true })
+ok(by('Q2', exOhm)?.how === 'offen', 'Widerstandslast ohne bekannte Netzspannung (Netz-Quelle ruht wegen der Pin-Einstellung): offen')
+
 console.log('Vorrang')
 const sim = autoPowers({ board, pkgs, currents, sim: { U1: 0.7 } })
 ok(by('U1', sim)?.how === 'simulation' && by('U1', sim)?.w === 0.7 && /850 mW/.test(by('U1', sim)!.note), `Simulation vor Formel: ${show(by('U1', sim))}`)

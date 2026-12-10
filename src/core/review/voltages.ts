@@ -141,9 +141,9 @@ export function netVoltages(board: Board): Map<number, NetVoltage> {
     if (p === 'F' || p === 'FB' || (p === 'L' && !/coupled|trafo|transformer/i.test(f.lib))) twos.push({ f, a, b, drop: 0 })
     else if ((p === 'R' || p === 'JP') && (parseOhm(f.value) ?? 1) <= 0.5) twos.push({ f, a, b, drop: 0 })
     else if (p === 'D' && !/LED|zener|Z\d|TVS|ESD|SMAJ|SMBJ|P6KE|BZX|BZT/i.test(`${f.value} ${f.lib}`)) {
-      // Diode: Anode → Kathode. KiCad: Pad 1 = K, Pad 2 = A (oder Pinnamen A/K aus dem Schaltplan)
+      // Diode: Anode → Kathode. KiCad: Pad 1 = K, Pad 2 = A (oder Pinnamen A/K bzw. A/C aus dem Schaltplan)
       const roles = padRoles(board, f)
-      const kPad = pads.find(x => roles.get(x.num) === 'K') ?? pads.find(x => x.num === '1'), aPad = pads.find(x => roles.get(x.num) === 'A') ?? pads.find(x => x.num === '2')
+      const kPad = pads.find(x => /^(K|C|-|CATHODE|KATHODE)$/.test(roles.get(x.num) ?? '')) ?? pads.find(x => x.num === '1'), aPad = pads.find(x => /^(A|\+|ANODE)$/.test(roles.get(x.num) ?? '')) ?? pads.find(x => x.num === '2')
       if (!kPad || !aPad || !kPad.net || !aPad.net || kPad.net === aPad.net) continue
       const schottky = /SS\d|1N58|BAT|MBR|SB\d|SK\d|B5819|PMEG|RB\d|schottky/i.test(`${f.value} ${f.lib}`)
       twos.push({ f, a: aPad.net, b: kPad.net, drop: schottky ? 0.3 : 0.7, dir: 'ab' })

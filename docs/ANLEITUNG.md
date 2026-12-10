@@ -370,14 +370,24 @@ Neben einem geöffneten Projekt legt BoardLab eine kleine Sperrdatei `.~<Name>.b
 
 - KiCad `.kicad_pcb`
 - Altium Designer `.PcbDoc`
-- EasyEDA Pro `.epro2`, `.epru` und Zip-Sicherungen
-- EasyEDA-Pro-Ordnerprojekt `.eprj3` (Desktop-App: liest die Platine aus dem Unterordner `pcb`), einzelne `.epcb2` oder der Projektordner als Zip
+- EasyEDA Pro `.epro2`, `.epru` und Zip-Sicherungen – mit Schaltplan
+- EasyEDA-Pro-Arbeitsdatei `.eprj2` (die Datenbank der Desktop-App, mit Schaltplan)
+- EasyEDA-Pro-Ordnerprojekt `.eprj3` (Desktop-App: liest die Platine aus dem Unterordner `pcb` und die Blätter aus `sch`), einzelne `.epcb2` oder der Projektordner als Zip
 - EasyEDA Standard `.json`
 - BoardLab-Projekt `.boardlab`
 
 > ⚠️ **Achtung:** Eine eingelesene Platine wird nie in ihrer Ursprungsdatei verändert. Änderungen landen nur im BoardLab-Projekt.
 
-> 💡 **Tipp:** Die Arbeitsdateien von EasyEDA Pro enthalten die Platine nicht direkt: `.eprj`/`.eprj2` sind Datenbanken. BoardLab erklärt dann den Weg. In EasyEDA über „Datei → Exportieren → EasyEDA Pro" eine `.epro2` erzeugen und die öffnen.
+#### Schaltplan aus EasyEDA Pro
+
+Projekte aus EasyEDA Pro bringen ihren Schaltplan mit: Bauteile mit ihrer Symbolzeichnung, Pins mit Nummer und Name, Drähte, Netznamen, Netzports, Versorgungs- und Massesymbole, „nicht angeschlossen“-Marken und die Felder Wert, LCSC-Nummer, Hersteller-Teilenummer, Footprint und „nicht bestücken“. Mehrere Blätter liegen nebeneinander, jedes mit Rahmen und Namen; freie Texte erscheinen als Notiz. Enthält das Projekt nur einen Schaltplan, öffnet BoardLab ihn mit leerer Platine.
+
+- Nach dem Einlesen vergleicht BoardLab die Netze des Schaltplans Pin für Pin mit den Pads der Platine. Das Ergebnis steht unter „Prüfung“ in den Hinweisen („Abgleich Schaltplan ↔ Platine“): stimmen alle Pins oder welches Pad in einem anderen Netz liegt. Eine Abweichung heißt meist, dass die Platine in EasyEDA nicht mehr aus dem aktuellen Schaltplan aktualisiert wurde.
+- Netznamen, die EasyEDA selbst vergibt (`$1N34`), zählen nicht als Abweichung – nur die Verbindungen.
+- Was BoardLab nicht übernimmt (Busse als Grafik, Zeichnungen und Grafik auf dem Blatt), steht mit Anzahl in den Hinweisen; Busverbindungen selbst laufen über die Netznamen und bleiben erhalten.
+- Mit Schaltplan gelten dessen Pinnamen: Die Polung von Dioden und LEDs (A/K, A/C) nehmen Simulation, Spannungsverfolgung und Inbetriebnahme aus dem Schaltplan statt aus der Annahme „Pad 1 = Kathode“ – die stimmt bei EasyEDA-Bauteilen nicht immer.
+
+> 💡 **Tipp:** `.eprj`/`.eprj2` sind Datenbanken mit verschlüsseltem Änderungsprotokoll. BoardLab liest sie direkt (ohne Internet). Schreibt EasyEDA gerade noch an der Datei, fehlen eventuell die letzten Änderungen – EasyEDA vorher schließen. Lässt sich eine Datei nicht lesen, in EasyEDA über „Datei → Exportieren → EasyEDA Pro" eine `.epro2` erzeugen und die öffnen.
 
 Siehe auch: [Überblick: so ist BoardLab aufgebaut](#t-start) · [3D-Ansicht](#t-view) · [Automatische Sicherung und Wiederherstellen](#t-backup)
 

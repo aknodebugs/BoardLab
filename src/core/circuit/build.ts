@@ -7,6 +7,13 @@ import { resolvePart, railVoltage, type PartLibrary } from '../parts/resolve'
 import { mainsNets } from '../emc/analyze'
 import { dc, runTransient, type Circuit, type Elem, type SimResult, type Wave } from './sim'
 import { describeConnectors, type ConnInfo, type PinRole } from './connectors'
+
+/** Pinnamen des Bauteils im Schaltplan (Pin-Nummer → Name in Großbuchstaben), leer ohne Schaltplan */
+function schRoles(board: Board, ref: string): Map<string, string> {
+  const m = new Map<string, string>(), s = board.schematic
+  if (s) for (const y of s.symbols) if (y.ref === ref) for (const p of s.defs[y.def]?.pins ?? []) if (p.unit === 0 || p.unit === y.unit) m.set(p.num, p.name.toUpperCase().replace(/~\{|\}|[\s_]/g, ''))
+  return m
+}
 export type { ConnInfo, ConnPin, PinRole } from './connectors'
 
 export interface PinCfg { mode: 'in' | 'low' | 'high' | 'pwm'; f: number; duty: number }
@@ -255,8 +262,12 @@ export function buildCircuit(board: Board, pkgs: Map<string, PkgInfo>, lib: Part
     const isLed = r.cls === 'led' || pk.kind === 'chipLED' || pk.kind === 'ledTHT'
     if (two && !isLed && r.cls === 'diode' && PROTECTION.test(`${f.value} ${f.lib}`)) { part('Schutzdiode (TVS/ESD)', 'none', [], { note: 'Leitet im Normalbetrieb nicht – nicht simuliert.' }); continue }
     if (two && (r.cls === 'diode' || isLed) && d?.cls !== 'led') {
-      // Polung: Pad-Namen A/K/+/− haben Vorrang; sonst KiCad und EasyEDA (LCSC-Bibliothek) 1 = Kathode, andere Quellen 1 = Anode
-      const byName = pads.find(p => /^(A|\+|ANODE)$/i.test(p.num)), kName = pads.find(p => /^(K|C|-|CATHODE|KATHODE)$/i.test(p.num))
+      // Polung: Pad-Namen A/K/+/− haben Vorrang, dann die Pinnamen im Schaltplan (Pin-Nummer = Pad-Nummer, z. B. aus dem
+      // EasyEDA-Schaltplanimport); sonst KiCad und EasyEDA (LCSC-Bibliothek) 1 = Kathode, andere Quellen 1 = Anode.
+      // Die Regel gilt nicht überall: Im Projekt TC-PWR ist z. B. bei der LED KT-0603R Pad 1 die Anode (Schaltplan-Pin 1 = A).
+      const role = schRoles(board, f.ref)
+      const byName = pads.find(p => /^(A|\+|ANODE)$/i.test(p.num)) ?? pads.find(p => /^(A|\+|ANODE)$/i.test(role.get(p.num) ?? ''))
+      const kName = pads.find(p => /^(K|C|-|CATHODE|KATHODE)$/i.test(p.num)) ?? pads.find(p => /^(K|C|-|CATHODE|KATHODE)$/i.test(role.get(p.num) ?? ''))
       let a = byName ?? (kName ? pads.find(p => p !== kName)! : board.source === 'kicad' || board.source === 'easyeda' ? pb : pa)
       let k = pads.find(p => p.net !== a.net || p !== a) ?? pb
       if (a === k) k = a === pa ? pb : pa

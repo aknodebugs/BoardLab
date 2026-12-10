@@ -34,7 +34,13 @@ export interface Schematic {
   labels: SchLabel[]
   /** „Nicht angeschlossen"-Marken auf Pins. */
   nc: Vec2[]
+  /** Blätter eines importierten mehrseitigen Schaltplans, nebeneinander gelegt (nur Anzeige: Rahmen und Name). */
+  sheets?: SchSheet[]
+  /** Freie Texte aus dem Import (nur Anzeige, verbinden nichts). */
+  notes?: SchNote[]
 }
+export interface SchSheet { name: string; x0: number; y0: number; x1: number; y1: number }
+export interface SchNote { at: Vec2; text: string; size: number }
 export const emptySchematic = (): Schematic => ({ defs: {}, symbols: [], wires: [], labels: [], nc: [] })
 
 export type SchPick = { k: 'sym' | 'wire' | 'label' | 'nc'; i: number }
@@ -150,7 +156,7 @@ export function removeSchItems(s: Schematic, picks: SchPick[]): Schematic {
   const symbols = s.symbols.filter((_, i) => !sy.has(i))
   const used = new Set(symbols.map(y => y.def))
   return {
-    defs: Object.fromEntries(Object.entries(s.defs).filter(([k]) => used.has(k))), symbols,
+    ...s, defs: Object.fromEntries(Object.entries(s.defs).filter(([k]) => used.has(k))), symbols,
     wires: s.wires.filter((_, i) => !wi.has(i)), labels: s.labels.filter((_, i) => !la.has(i)), nc: s.nc.filter((_, i) => !nc.has(i))
   }
 }

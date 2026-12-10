@@ -226,14 +226,19 @@ export function importEasyedaStdText(text: string, name: string): Board {
 
 /** Zip aus EasyEDA: Pro-Projekt (.epru darin) oder Standard-Export (mehrere .json, die Platine wird herausgesucht). */
 export function importEasyedaArchive(bytes: Uint8Array, name: string): Board {
-  const files = unzipSync(bytes, { filter: f => /\.(epru|json|epcb2|eprj3)$/i.test(f.name) })
+  const files = unzipSync(bytes, { filter: f => /\.(epru|json|epcb2|esch2|eprj3)$/i.test(f.name) })
   const epru = Object.keys(files).find(k => /\.epru$/i.test(k))
   if (epru) return importEasyedaProText(strFromU8(files[epru]), name)
-  // EasyEDA-Pro-Ordnerprojekt (.eprj3) als Zip: Platine liegt in pcb/<Name>.epcb2 (bei mehreren die größte)
+  // EasyEDA-Pro-Ordnerprojekt (.eprj3) als Zip: Platine liegt in pcb/<Name>.epcb2 (bei mehreren die größte),
+  // die Schaltplanblätter in sch/<Schaltplan>/<Blatt>.esch2; Blattnamen und Reihenfolge stehen in der .eprj3
   const epcb = Object.keys(files).filter(k => /\.epcb2$/i.test(k)).sort((x, y) => files[y].length - files[x].length)
-  if (epcb.length) {
+  const esch = Object.keys(files).filter(k => /\.esch2$/i.test(k)).sort()
+  if (epcb.length || esch.length) {
     const proj = Object.keys(files).find(k => /\.eprj3$/i.test(k))
-    const b = importEasyedaProText(strFromU8(files[epcb[0]]), proj ? proj.replace(/^.*\//, '').replace(/\.eprj3$/i, '') : name)
+    let sheetTitles: Record<string, { title?: string; zIndex?: number }> | undefined
+    if (proj) try { sheetTitles = (JSON.parse(strFromU8(files[proj])) as { profile?: { sheets?: Record<string, { title?: string; zIndex?: number }> } }).profile?.sheets } catch { /* ohne Blattnamen */ }
+    const text = [...(epcb.length ? [strFromU8(files[epcb[0]])] : []), ...esch.map(k => strFromU8(files[k]))].join('\n')
+    const b = importEasyedaProText(text, proj ? proj.replace(/^.*\//, '').replace(/\.eprj3$/i, '') : name, { sheetTitles })
     if (epcb.length > 1) b.warnings = [...(b.warnings ?? []), `Das Projekt enthält ${epcb.length} Platinen – geöffnet ist die umfangreichste (${epcb[0].replace(/^.*\//, '')}).`]
     return b
   }

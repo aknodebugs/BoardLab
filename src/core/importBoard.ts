@@ -3,7 +3,8 @@ import type { Board } from './model'
 import { importKicadPcb } from './kicad/importPcb'
 import { importAltiumPcbDoc, isAltiumPcbDoc } from './altium/importPcbDoc'
 import { isProject, loadProject } from './edit/project'
-import { importEasyedaPro, isEasyedaPro, isSqlite, isZip } from './easyeda/importPro'
+import { importEasyedaPro, importEasyedaProText, isEasyedaPro, isSqlite, isZip } from './easyeda/importPro'
+import { readEprj2 } from './easyeda/eprj2'
 import { importEasyedaArchive, importEasyedaStdText, isEasyedaStd } from './easyeda/importStd'
 
 export const BOARD_EXTENSIONS = ['kicad_pcb', 'PcbDoc', 'epro2', 'epru', 'eprj', 'eprj2', 'eprj3', 'epcb2', 'json', 'zip', 'boardlab']
@@ -28,7 +29,13 @@ export function importBoard(fileName: string, bytes: Uint8Array): Board {
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, 400))
   if (isZip(bytes)) return importEasyedaArchive(bytes, name)
   if (isEasyedaPro(head)) return importEasyedaPro(bytes, name)
-  if (isSqlite(head)) throw new Error('Das ist die Arbeitsdatei von EasyEDA Pro (.eprj/.eprj2, eine Datenbank). Bitte in EasyEDA Pro über „Datei → Projekt speichern unter (lokal)" eine .epro2 erzeugen oder eine Sicherung aus dem Ordner „Dokumente\\EasyEDA-Pro\\projects\\<Projekt>_backup" öffnen.')
+  if (isSqlite(head)) {
+    // Arbeitsdatei von EasyEDA Pro (.eprj/.eprj2): Datenbank mit verschlüsseltem Änderungsprotokoll (easyeda/eprj2.ts)
+    let p: ReturnType<typeof readEprj2> | null = null, why = ''
+    try { p = readEprj2(bytes) } catch (e) { why = (e as Error).message }
+    if (p) return importEasyedaProText(p.text, name, { warnings: p.warnings })
+    throw new Error(`Das ist die Arbeitsdatei von EasyEDA Pro (.eprj/.eprj2, eine Datenbank), sie ließ sich nicht lesen (${why}). Bitte in EasyEDA Pro über „Datei → Projekt speichern unter (lokal)" eine .epro2 erzeugen oder eine Sicherung aus dem Ordner „Dokumente\\EasyEDA-Pro\\projects\\<Projekt>_backup" öffnen.`)
+  }
   const manifest = easyedaProjectManifest(bytes, head)
   if (manifest) {
     const pcbs = Object.values(manifest.profile?.pcbs ?? {}).map(p => p?.title).filter(Boolean)

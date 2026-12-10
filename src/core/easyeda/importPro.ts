@@ -5,11 +5,14 @@ import { unzipSync, strFromU8 } from 'fflate'
 import type { Board, Footprint, Graphic, Pad, Pour, Shape, TextItem, Track, Vec2, Via, Zone } from '../model'
 import { chainLoops, circlePoints, emptyBBox, polyArea, rotate, shapeBBox } from '../geom'
 import { defaultRules } from '../rules'
+import { importEasyedaProSchematic } from './importProSch'
+import { compareLines, compareSchematicBoard } from '../schematic/compare'
+import { emptyBoard } from '../schematic/toBoard'
 
 const MIL = 0.0254
-type Rec = Record<string, unknown>
-interface Obj { type: string; id: string; d: Rec }
-interface Doc { docType: string; uuid: string; objs: Obj[] }
+export type Rec = Record<string, unknown>
+export interface Obj { type: string; id: string; d: Rec }
+export interface Doc { docType: string; uuid: string; objs: Obj[] }
 
 const num = (v: unknown, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d }
 const str = (v: unknown) => typeof v === 'string' ? v : typeof v === 'number' ? String(v) : ''
@@ -21,20 +24,41 @@ export const isEasyedaPro = (head: string) => /^\s*\{"type":"DOCHEAD"/.test(head
 export const isZip = (b: Uint8Array) => b.length > 4 && b[0] === 0x50 && b[1] === 0x4b && b[2] === 3 && b[3] === 4
 export const isSqlite = (head: string) => head.startsWith('SQLite format 3')
 
-function parseDocs(text: string): Doc[] {
-  const docs: Doc[] = []
-  let doc: Doc | null = null
+/**
+ * Zerlegt den Text in Dokumente. Die Datei ist ein fortlaufendes Protokoll: Ein Dokument kann mehrmals beginnen
+ * (in der .eprj2 je Speicherstand), eine spätere Zeile mit derselben Kennung ersetzt die frühere, eine Zeile ohne
+ * Daten löscht das Objekt.
+ */
+export function parseDocs(text: string): Doc[] {
+  const docs = new Map<string, Doc & { at: Map<string, number> }>()
+  let doc: (Doc & { at: Map<string, number> }) | null = null
   for (const line of text.split(/\r?\n/)) {
     if (!line) continue
     const i = line.indexOf('||'); if (i < 0) continue
     let rest = line.slice(i + 2); if (rest.endsWith('|')) rest = rest.slice(0, -1)
-    if (!rest) continue // gelöschtes Objekt
-    let head: Rec, d: Rec
-    try { head = JSON.parse(line.slice(0, i)) as Rec; d = JSON.parse(rest) as Rec } catch { continue }
-    if (head.type === 'DOCHEAD') { doc = { docType: str(d.docType), uuid: str(d.uuid), objs: [] }; docs.push(doc); continue }
-    doc?.objs.push({ type: str(head.type), id: str(head.id), d })
+    let head: Rec
+    try { head = JSON.parse(line.slice(0, i)) as Rec } catch { continue }
+    const id = str(head.id)
+    if (!rest) { // gelöschtes Objekt
+      const k = doc && id ? doc.at.get(id) : undefined
+      if (doc && k !== undefined) { doc.objs[k] = null as unknown as Obj; doc.at.delete(id) }
+      continue
+    }
+    let d: Rec
+    try { d = JSON.parse(rest) as Rec } catch { continue }
+    if (head.type === 'DOCHEAD') {
+      const uuid = str(d.uuid)
+      doc = docs.get(uuid) ?? null
+      if (!doc || doc.docType !== str(d.docType)) { doc = { docType: str(d.docType), uuid, objs: [], at: new Map() }; docs.set(uuid + (docs.has(uuid) ? '#' + docs.size : ''), doc) }
+      continue
+    }
+    if (!doc) continue
+    const o: Obj = { type: str(head.type), id, d }
+    const k = id ? doc.at.get(id) : undefined
+    if (k !== undefined) doc.objs[k] = o
+    else { if (id) doc.at.set(id, doc.objs.length); doc.objs.push(o) }
   }
-  return docs
+  return [...docs.values()].map(({ docType, uuid, objs }) => ({ docType, uuid, objs: objs.filter(Boolean) }))
 }
 
 /** Kreisbogen von a nach b mit eingeschlossenem Winkel (Grad, Dateisystem: positiv = gegen den Uhrzeigersinn bei y nach oben). */
@@ -92,12 +116,28 @@ const LAYERS: Record<string, string> = {
 }
 const flip = (l: string) => l.startsWith('F.') ? 'B.' + l.slice(2) : l.startsWith('B.') ? 'F.' + l.slice(2) : l
 
-/** Liest eine .epru (Text) – das Dokument mit der Platine wird zum Board. */
-export function importEasyedaProText(text: string, name: string): Board {
+export interface ProImportOptions {
+  /** Blattnamen und Reihenfolge aus der Projektbeschreibung (.eprj3), Schlüssel = uuid des Blatts */
+  sheetTitles?: Record<string, { title?: string; zIndex?: number }>
+  /** zusätzliche Hinweise (z. B. vom Lesen der .eprj2) */
+  warnings?: string[]
+}
+
+/** Liest eine .epru (Text) – das Dokument mit der Platine wird zum Board, der Schaltplan zu Board.schematic. */
+export function importEasyedaProText(text: string, name: string, opts: ProImportOptions = {}): Board {
   const docs = parseDocs(text)
   const pcbs = docs.filter(d => d.docType === 'PCB').sort((a, b) => b.objs.length - a.objs.length)
   const pcb = pcbs[0]
-  if (!pcb || !pcb.objs.some(o => /^(COMPONENT|LINE|POLY|VIA|PAD)$/.test(o.type))) throw new Error('Dieses EasyEDA-Projekt enthält keine Platine (nur Schaltplan oder Bibliotheksteile).')
+  if (!pcb || !pcb.objs.some(o => /^(COMPONENT|LINE|POLY|VIA|PAD)$/.test(o.type))) {
+    // nur Schaltplan: leere Platine mit dem Schaltplan (Bauteile kommen mit „Auf die Platine" dazu)
+    const sr = importEasyedaProSchematic(docs, { sheetTitles: opts.sheetTitles })
+    if (!sr.schematic) throw new Error('Dieses EasyEDA-Projekt enthält keine Platine (nur Bibliotheksteile oder einen leeren Schaltplan).')
+    const b = emptyBoard(name)
+    b.source = 'easyeda'
+    b.schematic = sr.schematic
+    b.warnings = [...(opts.warnings ?? []), 'Das Projekt enthält nur einen Schaltplan – die Platine ist leer. Im Schaltplan mit „Auf die Platine" die Bauteile übernehmen.', ...sr.warnings.map(w => 'Schaltplan: ' + w)]
+    return b
+  }
   const byId = new Map(docs.map(d => [d.uuid, d]))
   const warnings: string[] = []
   if (pcbs.filter(d => d.objs.some(o => o.type === 'COMPONENT' || o.type === 'LINE')).length > 1) warnings.push('Das Projekt enthält mehrere Platinen – geöffnet ist die umfangreichste.')
@@ -292,6 +332,16 @@ export function importEasyedaProText(text: string, name: string): Board {
       origin: 'aus der EasyEDA-Datei'
     }
   }
+  // Schaltplan dazu und gleich gegen die Pad-Netze abgleichen
+  try {
+    const sr = importEasyedaProSchematic(docs, { pcbBoard: str(pcb.objs.find(o => o.type === 'META')?.d.board), sheetTitles: opts.sheetTitles })
+    if (sr.schematic) {
+      board.schematic = sr.schematic
+      warnings.push(...sr.warnings.map(w => 'Schaltplan: ' + w))
+      warnings.push(...compareLines(compareSchematicBoard(board), 8))
+    } else warnings.push(...sr.warnings)
+  } catch (e) { warnings.push(`Schaltplan nicht gelesen: ${(e as Error).message}`) }
+  if (opts.warnings?.length) warnings.unshift(...opts.warnings)
   return board
 }
 

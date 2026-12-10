@@ -1,6 +1,7 @@
 // Arbeitslogik des MCP-Servers: ein geöffnetes Projekt im Speicher und die Werkzeuge darauf.
 // Ohne MCP-Abhängigkeit, damit sich alles direkt testen lässt. Koordinaten in mm.
 import { applyRenumber, renumberPlan } from '../core/schematic/annotate'
+import { compareLines, compareSchematicBoard } from '../core/schematic/compare'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -826,7 +827,9 @@ export class Session {
     return {
       parts: nl.parts.map(p => ({ ref: p.ref, value: p.value, symbol: p.def, footprint: p.footprint || null })),
       nets: nl.nets.filter(n => n.pins.length > 1 || n.named).map(n => ({ name: n.name, pins: n.pins.map(p => p.ref + '.' + p.num + (p.name && p.name !== '~' ? `(${p.name})` : '')) })),
-      issues: nl.issues.map(i => ({ level: i.level, text: i.text }))
+      issues: nl.issues.map(i => ({ level: i.level, text: i.text })),
+      // Abgleich mit den Pads der Platine (z. B. nach dem Import eines EasyEDA-Projekts mit Schaltplan)
+      ...(this.board?.footprints.length ? { board_compare: compareLines(compareSchematicBoard(this.board, this.sch(), nl), 30) } : {})
     }
   }
   syncToBoard() {

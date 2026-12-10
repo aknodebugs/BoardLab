@@ -161,6 +161,8 @@ const USB_VBUS = { min: 4.75, max: 5.25, src: 'USB 2.0 Spec 7.2.1, Tab. 7-7 (4,7
 const GND_RE = /^\/?(GND\w*|[ADPS]GND\w*|VSS\w*|0V|MASSE|EARTH|PE)$/i
 const prefixOf = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
 const de = (v: number, d = 2) => (+v.toFixed(d)).toLocaleString('de-DE', { maximumFractionDigits: d })
+/** Pinname der Kathode einer Diode (Schaltplan): K, C (EasyEDA/LCSC-Symbole), −, Cathode/Kathode */
+const isCathodeName = (n: string | undefined) => /^(K|C|-|CATHODE|KATHODE)$/.test(n ?? '')
 export function fmtV(v: number): string { return `${de(v, Math.abs(v) < 1 ? 3 : 2)} V` }
 export function fmtA(a: number): string { return a >= 1 ? `${de(a, 2)} A` : a >= 1e-3 ? `${de(a * 1e3, a < 0.01 ? 1 : 0)} mA` : `${de(a * 1e6, 0)} µA` }
 export function fmtW(w: number): string { return w >= 1 ? `${de(w, 2)} W` : `${de(w * 1e3, w < 0.01 ? 1 : 0)} mW` }
@@ -584,7 +586,7 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
     if (p === 'F' || p === 'FB' || p === 'JP' || ((p === 'R') && ohm !== undefined && ohm <= 0.5)) edges.push({ a: nets[0], b: nets[1], via: f.ref, dir: false })
     else if (p === 'D' && !isLed(f, pkgs.get(f.ref) ?? classify(f)) && !isProtection(f) && ps.length === 2) {
       const roles = padRoles(board, f)
-      const k = ps.find(x => /^(K|C|-)$/i.test(x.num) || roles.get(x.num) === 'K') ?? ps.slice().sort(padOrder)[0]
+      const k = ps.find(x => /^(K|C|-)$/i.test(x.num) || isCathodeName(roles.get(x.num))) ?? ps.slice().sort(padOrder)[0]
       const a = ps.find(x => x !== k)!
       if (a.net && k.net) edges.push({ a: a.net, b: k.net, via: f.ref, dir: true })
     }
@@ -643,7 +645,7 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
 
   // ---------- Leistungen ----------
   let auto: AutoPower[] = []
-  try { auto = autoPowers({ board, pkgs, lib, sim: c.sim?.power, ext: opts.cfg?.ext, ambient: opts.ambient }) } catch { auto = [] }
+  try { auto = autoPowers({ board, pkgs, lib, sim: c.sim?.power, ext: opts.cfg?.ext, connPins: opts.cfg?.connPins, connExpert: opts.cfg?.connExpert, ambient: opts.ambient }) } catch { auto = [] }
   const eff = effectivePowers(auto, opts.powers ?? {})
   const autoBy = new Map(auto.map(a => [a.ref, a]))
 
@@ -664,11 +666,11 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
       const p = prefixOf(f)
       if (isTestPoint(f)) continue
       if (isLed(f, pk) && !isAddressable(f) && ps.length === 2) {
-        const k = ps.find(x => /^(K|C|-|CATHODE|KATHODE)$/i.test(x.num) || roles.get(x.num) === 'K')
+        const k = ps.find(x => /^(K|C|-|CATHODE|KATHODE)$/i.test(x.num) || isCathodeName(roles.get(x.num)))
           ?? ps.find(x => isGnd(x.net)) ?? ps.find(x => /(_K|_KATH|CATHODE)$/i.test(board.nets[x.net] ?? '')) ?? ps.find(x => !/(_A|_ANODE)$/i.test(board.nets[x.net] ?? '') && ps.some(y => y !== x && /(_A|_ANODE)$/i.test(board.nets[y.net] ?? '')))
         const sure = !!k
         const kk = k ?? ps.slice().sort(padOrder)[0]
-        const how = /^(K|C|-|CATHODE|KATHODE)$/i.test(kk.num) || roles.get(kk.num) === 'K' ? 'Pinname' : isGnd(kk.net) ? 'Kathode liegt an Masse' : sure ? 'Netzname' : 'Footprint-Konvention Pad 1 = Kathode (geschätzt)'
+        const how = /^(K|C|-|CATHODE|KATHODE)$/i.test(kk.num) || isCathodeName(roles.get(kk.num)) ? 'Pinname' : isGnd(kk.net) ? 'Kathode liegt an Masse' : sure ? 'Netzname' : 'Footprint-Konvention Pad 1 = Kathode (geschätzt)'
         steps.push(mk({ id: `pol:${f.ref}`, text: `${f.ref} (LED ${f.value}): Kathodenmarkierung zur Markierung im Bestückungsdruck`, where: [fSpot(f, kk, `${f.ref} Pin ${kk.num}`)],
           expect: { text: `Kathode an Pad ${kk.num} (${board.nets[kk.net] || 'offen'})`, source: how, estimated: !sure && how.includes('geschätzt') },
           onFail: 'LED drehen; eine verpolte LED leuchtet nicht, schadet aber meist nicht.' }))
@@ -677,7 +679,7 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
       if ((p === 'D' || p === 'ZD' || p === 'TVS') && !isLed(f, pk)) {
         if (ps.length === 2 && isBidirectional(f)) { steps.push(mk({ id: `pol:${f.ref}`, text: `${f.ref} (${f.value}): bidirektionale Schutzdiode – keine Polung, nur Sitz prüfen`, where: [fSpot(f)], expect: { text: 'ohne Polung', source: `Typbezeichnung ${f.value} bzw. Footprint`, estimated: true } })); continue }
         if (ps.length === 2) {
-          const k = ps.find(x => /^(K|C|-|CATHODE|KATHODE)$/i.test(x.num) || roles.get(x.num) === 'K')
+          const k = ps.find(x => /^(K|C|-|CATHODE|KATHODE)$/i.test(x.num) || isCathodeName(roles.get(x.num)))
           const kk = k ?? ps.slice().sort(padOrder)[0]
           const how = k ? 'Pinname' : `Footprint-Konvention ${board.source === 'kicad' || board.source === 'easyeda' ? 'KiCad/LCSC' : ''} Pad 1 = Kathode`.replace('  ', ' ')
           steps.push(mk({ id: `pol:${f.ref}`, text: `${f.ref} (${isProtection(f) ? 'Schutzdiode' : 'Diode'} ${f.value}): Kathodenring zur Markierung im Bestückungsdruck`, where: [fSpot(f, kk, `${f.ref} Pin ${kk.num}`)],
@@ -692,7 +694,7 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
         }
       }
       if (isPolarCap(f, pk) && ps.length === 2) {
-        const named = ps.find(x => x.num === '+' || roles.get(x.num) === '+')
+        const named = ps.find(x => x.num === '+' || /^(\+|POS|PLUS)$/.test(roles.get(x.num) ?? ''))
         const vOf = (x: Pad) => isGnd(x.net) ? 0 : vt.get(x.net)?.v
         const [a, b2] = ps
         const byV = vOf(a) !== undefined && vOf(b2) !== undefined && vOf(a) !== vOf(b2) ? (vOf(a)! > vOf(b2)! ? a : b2) : undefined

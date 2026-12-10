@@ -23,7 +23,7 @@ import type { PkgInfo } from '../packages'
 import { partRails, resolvePart, resistorRating, type PartLibrary, type ResolvedPart } from '../parts/resolve'
 import { netVoltages, padRoles, regulatorOut, type NetVoltage } from '../review/voltages'
 import { netCurrents } from '../current/ampacity'
-import { parseOhm } from '../circuit/build'
+import { connPinDefault, parseOhm, type ConnPinCfg } from '../circuit/build'
 
 export type PowerHow = 'simulation' | 'berechnet' | 'typisch' | 'offen'
 /** Wie aus einem Strom (A) die Leistung wird: W = r·I² oder W = v·I. Für die Eingabe in Ampere. */
@@ -63,6 +63,11 @@ export interface AutoPowerInput {
   sim?: Record<string, number> | null
   /** Anschlüsse der Simulation je Netzname: Quelle (V) oder Last (Ω) – eine Last-Vorgabe liefert den Strom am Stecker */
   ext?: Record<string, { role: 'none' | 'source' | 'load'; value: number }>
+  /** Einstellungen einzelner Steckerpins (Expertenmodus der Simulation, Schlüssel „REF.PAD"). Wirken nur mit connExpert;
+   *  ein Pin mit eigener Einstellung setzt – wie in der Simulation – die Vorgabe seines Netzes (ext) außer Kraft. */
+  connPins?: Record<string, Partial<ConnPinCfg> | undefined>
+  /** Expertenmodus eingeschaltet */
+  connExpert?: boolean
   /** Umgebungstemperatur für die Grenze RθJA·(Tj,max − Tamb), °C (Standard 25) */
   ambient?: number
 }
@@ -100,12 +105,28 @@ const fmtA = (a: number) => a < 1 ? `${de(a * 1000, 1)} mA` : `${de(a, 2)} A`
 const fmtW = (w: number) => w < 1 ? `${de(w * 1000, 1)} mW` : `${de(w, 2)} W`
 
 export function autoPowers(input: AutoPowerInput): AutoPower[] {
-  const { board, pkgs, lib = {}, sim, ext = {} } = input
+  const { board, pkgs, lib = {}, sim } = input
   const ambient = input.ambient ?? 25
   const volts = input.volts ?? netVoltages(board)
   const currents = new Map(input.currents ?? netCurrents(board))
+  // Expertenmodus: Pin-Einstellungen je Steckerpin (wie circuit/build.ts) – Quelle/Signal/GND legen die Netzspannung fest,
+  // Lasten den Strom; das Netz eines solchen Pins verliert seine Netz-Vorgabe (ext)
+  const pinV = new Map<number, number>(), pinLoads = new Map<number, ConnPinCfg[]>(), rested = new Set<string>()
+  if (input.connExpert) for (const [key, part] of Object.entries(input.connPins ?? {})) {
+    if (!part?.role) continue
+    const dot = key.lastIndexOf('.'), f = board.footprints.find(x => x.ref === key.slice(0, dot))
+    const pad = f?.pads.find(p => p.num === key.slice(dot + 1))
+    if (!pad?.net) continue
+    const c = { ...connPinDefault(), ...part } as ConnPinCfg
+    rested.add(board.nets[pad.net])
+    if ((c.role === 'source' || c.role === 'signal') && c.v > 0) pinV.set(pad.net, Math.max(pinV.get(pad.net) ?? 0, c.v))
+    else if (c.role === 'gnd') pinV.set(pad.net, 0)
+    else if (c.role === 'load') { const l = pinLoads.get(pad.net) ?? []; l.push(c); pinLoads.set(pad.net, l) }
+  }
+  const ext = Object.fromEntries(Object.entries(input.ext ?? {}).filter(([name]) => !rested.has(name)))
   const vOf = (n: number): number | undefined => {
     if (!n) return undefined
+    if (pinV.has(n)) return pinV.get(n)
     const e = ext[board.nets[n]]
     if (e?.role === 'source' && e.value) return e.value
     return volts.get(n)?.v
@@ -115,6 +136,13 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     const e = ext[name], v = vOf(n)
     if (n && !currents.has(n) && e?.role === 'load' && e.value > 0 && v) currents.set(n, { current: v / e.value })
   })
+  // Lasten einzelner Pins (Expertenmodus): Widerstand → U/R, Konstantstrom → I; mehrere Pins am Netz addieren sich
+  for (const [n, loads] of pinLoads) {
+    if (currents.has(n)) continue
+    const v = vOf(n)
+    const i = loads.reduce((s, c) => s + (c.load === 'amp' ? Math.max(0, c.i) : v && c.r > 0 ? v / c.r : 0), 0)
+    if (i > 0) currents.set(n, { current: i })
+  }
   const iOf = (n: number) => n ? currents.get(n)?.current : undefined
   const isGnd = (n: number) => !n || vOf(n) === 0
   // Stecker je Netz (für den Grund „offen")
