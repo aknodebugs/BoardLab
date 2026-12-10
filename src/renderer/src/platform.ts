@@ -18,6 +18,8 @@ interface Api {
     saveAs(name: string, content: string): Promise<{ path: string; lock: ProjectLock | null } | null>
   }
   initialBoard?(): Promise<{ name: string; path: string; bytes: Uint8Array } | null>
+  pickBoard?(): Promise<{ name: string; path: string; bytes: Uint8Array } | null>
+  readBoard?(path: string): Promise<{ name: string; path: string; bytes: Uint8Array } | null>
   openDatasheet?(code: string): Promise<string>
   libraryInfo?(): Promise<LibraryInfo>
   chooseLibrary?(): Promise<LibraryInfo | null>
@@ -167,6 +169,17 @@ export async function openBoardFile(): Promise<OpenedFile | null> {
     inp.onchange = async () => { const f = inp.files?.[0]; resolve(f ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : null) }
     inp.click()
   })
+}
+
+/** Gegenplatine wählen (Steckverbinder-Prüfung) – ohne Projektwechsel; im Browser ohne Pfad */
+export async function pickOtherBoard(): Promise<OpenedFile | null> {
+  if (api?.pickBoard) return api.pickBoard()
+  if (api) return api.openBoard()
+  return openBoardFile()
+}
+/** Platinendatei per Pfad lesen (nur Desktop-Anwendung, nur Platinendateien); null = nicht möglich oder nicht gefunden */
+export async function readBoardPath(path: string): Promise<OpenedFile | null> {
+  return (await api?.readBoard?.(path)) ?? null
 }
 
 export async function saveFile(name: string, content: string, isDataUrl = false) {

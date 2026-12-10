@@ -10,6 +10,7 @@ import { Raster } from '../raster'
 import { arcPoints, padPolygon, polyArea } from '../geom'
 import { railVoltage } from '../parts/resolve'
 import { findSeed } from '../parts/db'
+import { analyzeHotLoops, type HotLoop } from './hotLoop'
 
 export type RefStatus = 'ok' | 'far' | 'none' | 'mains'
 export interface EmcSegment { layer: string; a: Vec2; b: Vec2; w: number; net: number; status: RefStatus }
@@ -36,6 +37,8 @@ export interface EmcResult {
   stackVerdict: { level: 'ok' | 'warn' | 'error'; title: string; text: string }
   decaps: DecapInfo[]
   mains?: MainsInfo
+  /** Schaltschleifen der Schaltregler (Hot-Loop, siehe hotLoop.ts) */
+  hotLoops: HotLoop[]
   findings: Finding[]
   ms: number
 }
@@ -310,10 +313,14 @@ export function analyzeEmc(board: Board, onProgress?: (f: number) => void): EmcR
     if (sigNoPlane.length) stackVerdict = { level: 'warn', title: 'Signallage ohne benachbarte Flächenlage', text: `${sigNoPlane.map(l => l.name).join(', ')} hat keine Masse- oder Versorgungsfläche direkt daneben. Lagenfolge so wählen, dass jede Signallage an einer durchgehenden Fläche liegt (z. B. Signal – Masse – Versorgung – Signal).` }
     else stackVerdict = { level: unrefShare > 0.15 ? 'warn' : 'ok', title: unrefShare > 0.15 ? 'Lagenfolge passt, die Flächen haben aber Lücken' : 'Lagenaufbau ist in Ordnung', text: `Jede Signallage liegt an einer Flächenlage. ${Math.round(unrefShare * 100)} % der Signallänge ohne Bezug, Schleifenfläche ${f1(loopArea, 0)} mm² (ideal ${f1(loopIdeal, 0)} mm²).` }
   }
+  // ---------- Schaltschleifen der Schaltregler ----------
+  let hotLoops: HotLoop[] = []
+  try { const hl = analyzeHotLoops(board); hotLoops = hl.loops; findings.push(...hl.findings) }
+  catch (e) { findings.push({ severity: 'info', category: 'EMV', title: 'Schaltschleifen nicht geprüft', detail: `Die Schleifenprüfung der Schaltregler ist fehlgeschlagen: ${(e as Error).message}` }) }
   onProgress?.(1)
   const order = { error: 0, warn: 1, info: 2, ok: 3 }
   findings.sort((a, b) => order[a.severity] - order[b.severity])
-  return { dx, ox, oy, nx, ny, returnNets, segments, nets, totalLength, unrefLength, gaps, loopArea, loopIdeal, layers: layerInfo, stackVerdict, decaps, mains: mainsInfo, findings, ms: Date.now() - t0 }
+  return { dx, ox, oy, nx, ny, returnNets, segments, nets, totalLength, unrefLength, gaps, loopArea, loopIdeal, layers: layerInfo, stackVerdict, decaps, mains: mainsInfo, hotLoops, findings, ms: Date.now() - t0 }
 }
 
 /** Überschlag der Abstrahlung einer Stromschleife (Gegentakt) nach Ott: trapezförmiges Signal, Messabstand 3 m. */

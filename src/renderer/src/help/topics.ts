@@ -1126,6 +1126,70 @@ export const TOPICS: HelpTopic[] = [
     see: ['layout-pour', 'checks']
   },
 
+  {
+    id: 'thermal-measure', title: 'Wärme: Messung gegen Rechnung', group: 'Prüfen und Simulieren',
+    summary: 'Gemessene Temperaturen der echten Platine eintragen, mit der Rechnung vergleichen und das Wärmemodell daran kalibrieren.',
+    body: [
+      { steps: ['Im Schritt **Strom & Wärme** rechnen (Simulation starten).', 'Unter **Messung gegen Rechnung** je Messpunkt ein **Bauteil** (Gehäuse oder Platine daneben) oder einen **Punkt** (x/y in mm) wählen, Seite, gemessene Temperatur und Umgebung eintragen. Dazu Betriebsdauer (leer = eingeschwungen), Zeitpunkt, Betrieb (z. B. „12 V, 2 A") und den an der Kamera eingestellten Emissionsgrad.', 'Die Tabelle zeigt je Punkt gemessen, gerechnet und die Abweichung in K und in Prozent der gemessenen Erwärmung, darunter eine **Gesamtbewertung**.', 'Bei mehreren Punkten **Kalibrierung vorschlagen**: BoardLab sucht die drei Modellgrößen, mit denen die Rechnung am besten zur Messung passt, und zeigt die Abweichung vorher und nachher. **Übernehmen** gilt nur für dieses Projekt.'] },
+      { h: 'Was verglichen wird' },
+      { list: [
+        'Die Rechnung wird auf die Umgebung der Messung verschoben (gleiche Erwärmung über der Umgebung). War die Umgebung bei der Messung 22 °C statt 25 °C, zählt das nicht als Abweichung.',
+        '**Bauteil – Gehäuse** vergleicht mit der gerechneten Sperrschicht; der Unterschied Gehäuse–Sperrschicht ist vernachlässigt (geschätzt, bei kleinen Leistungen wenige K). **Platine daneben** und Punkte vergleichen mit dem Feld der gewählten Seite.',
+        'Mit Betriebsdauer wird mit dem Bild der Rechnung zu dieser Zeit verglichen (zwischen zwei Bildern gemittelt); länger als die gerechnete Dauer zählt als eingeschwungen.',
+        'Bewertung (geschätzte Richtwerte): gut bis 3 K oder 10 % der Erwärmung, ansehen bis 8 K oder 25 %, darüber passt das Modell nicht – meist Verlustleistung, Kühlung oder Emissionsgrad prüfen.'
+      ] },
+      { warn: '**Blankes Kupfer und Zinn** strahlen kaum (Emissionsgrad etwa 0,05–0,3). Eine Wärmebildkamera zeigt dort viel zu niedrige Temperaturen. Auf Lötstopplack, Bauteilgehäuse oder ein Stück Kaptonband/matten Lack messen und an der Kamera ε ≈ 0,95 einstellen.' },
+      { h: 'Wärmebild' },
+      { p: '**Wärmebild importieren** (JPG/PNG) legt das Bild als Hintergrund über die Platine: vier Ecken anklicken (gleicht auch eine schräge Aufnahme aus) oder zwei (oben links, unten rechts – nur Verschieben, Drehen, Maßstab). Danach setzt ein Klick ins Bild den Messort. **Temperaturen liest BoardLab nicht aus den Farben ab** – ohne die Farbskala und Einstellungen der Kamera wäre das geraten; den Wert aus der Kamera-Software eintragen.' },
+      { h: 'Kalibrierung' },
+      { list: [
+        '**FR4 quer (k_z)**: Wärmeleitung durch das Basismaterial (Standard 0,3 W/(m·K), geschätzt). Wirkt auf den Unterschied Ober-/Unterseite (Modell „Lagen getrennt").',
+        '**Faktor Durchsteck-Pad**: wie viel besser ein Durchsteck-Pad Wärme durch die Platine leitet als seine Kupferhülse allein (Lot, Pin). Ohne Durchsteck-Pads ohne Einfluss – bleibt dann unverändert.',
+        '**Konvektion ×**: Faktor auf die Wärmeabgabe an die Luft (Einbaulage, Luftzug, Gehäuse).',
+        'Gesucht wird nach der Methode der kleinsten Quadrate (Levenberg–Marquardt) mit leichtem Zug zum Standardwert, innerhalb fester Grenzen. Jeder Schritt ist eine ganze Wärmerechnung – das dauert einige Sekunden. Stößt eine Größe an die Grenze, steckt der Fehler meist woanders.',
+        'Übernommen steht im Wärmeschritt **kalibriert an n Messpunkten**; **Auf Standard zurücksetzen** nimmt es zurück. Messpunkte, Wärmebild und Kalibrierung werden mit dem Projekt gespeichert.'
+      ] },
+      { tip: 'Mindestens drei Punkte an verschiedenen Stellen messen (heißes Bauteil, Platine daneben, Rückseite, ein Punkt weiter weg) – sonst lassen sich die drei Größen nicht auseinanderhalten.' }
+    ],
+    see: ['thermal', 'thermal-layers', 'current']
+  },
+  {
+    id: 'hot-loop', title: 'Schaltregler: heiße Schleife', group: 'Prüfen und Simulieren',
+    summary: 'Fläche und Länge der Schleife mit dem schnell geschalteten Strom bei Abwärts- und Aufwärtswandlern – aus dem echten Layout.',
+    body: [
+      { p: 'In einem Schaltregler gibt es eine Schleife, in der der Strom bei jedem Schaltvorgang in wenigen Nanosekunden springt: beim **Abwärtswandler** Eingangskondensator → Schalter (VIN–SW) → unterer Schalter oder Freilaufdiode → Masse zurück zum Eingangskondensator; beim **Aufwärtswandler** Schaltknoten → Diode bzw. oberer Schalter → Ausgangskondensator → Masse → Regler. Ihre Fläche bestimmt die abgestrahlte Störung und die Spannungsspitzen am Schaltknoten.' },
+      { h: 'Wie BoardLab sie findet' },
+      { list: [
+        'Regler aus der Bauteildatenbank oder am Typnamen (z. B. TPS54…, TLV62…, TPS61088, MT3608), fertige Module zählen nicht. Pins nach Namen (SW/LX/PH, VIN/PVIN, GND); fehlt der Name, gilt das Netz mit der Spule als Schaltknoten.',
+        'Eingangs- bzw. Ausgangskondensator: der am nächsten liegende Kondensator zwischen dem Netz und Masse. Diode am Schaltknoten = asynchron, sonst synchron (Schalter im IC).',
+        'Jeder Abschnitt folgt dem kürzesten Weg durchs Kupfer seines Netzes – Leiterbahnen, Vias, Flächen (als gerade Verbindung zwischen ihren Anschlüssen) –, auch über die Masselage auf der Rückseite. Lagenwechsel werden gezählt. Nicht verlegte Abschnitte zählen als Luftlinie und sind markiert; im IC zählt die Luftlinie zwischen den Pins.',
+        'Fläche aus dem Umlauf der Wege (Schnürsenkelformel), Länge als Summe der Wege.'
+      ] },
+      { h: 'Bewertung (geschätzt)' },
+      { p: 'Grün bis 25 mm², gelb bis 75 mm², darüber orange; ab 150 mm² deutlich zu groß. Diese Grenzen sind **geschätzte Richtwerte** – die Quelle (TI AN-1149 „Layout Guidelines for Switching Power Supplies", SNVA021C, Abschnitte 3 und 5) fordert die Schleife so klein wie möglich, nennt aber keine Zahl. Daraus übernommen: Eingangskondensator direkt an VIN und GND des Reglers (BoardLab meldet mehr als 3 mm, geschätzt), Masse des Leistungsteils eng zusammen, mehrere Vias bei Lagenwechseln im Leistungsweg (Richtwert aus AN-1149: etwa 200 mA je Via bei 0,3-mm-Bohrung).' },
+      { p: 'Die Schleife erscheint in der **EMV-Analyse** (Tabelle, Hervorhebung im Layout: durchgezogen auf der eigenen Lage, gestrichelt auf anderen Lagen bzw. im IC) und als Befund in der **Prüfung**. Lässt sie sich nicht bestimmen (Schaltknoten oder Kondensator nicht erkennbar), steht der Grund dabei.' }
+    ],
+    see: ['emc', 'checks', 'layout-pour']
+  },
+  {
+    id: 'connector-mate', title: 'Steckverbinder zwischen Platinen', group: 'Prüfen und Simulieren',
+    summary: 'Zwei (oder mehr) Platinen über ihre Stecker abgleichen: Pin für Pin Netz, Spannung, Masse, Strom und Mechanik.',
+    body: [
+      { steps: ['Im Schritt **Prüfung** unter **Steckverbinder zu anderen Platinen** auf **Gegenplatine hinzufügen …** klicken und die Datei der anderen Platine wählen (jedes Format, das BoardLab öffnet). Das eigene Projekt bleibt offen.', 'Stecker hier und Stecker dort wählen; BoardLab schlägt einen Gegenstecker mit gleicher Pinzahl vor.', '**Zuordnung** wählen: **gerade** (Pin 1 auf Pin 1, z. B. Stiftleiste in Buchse, gleich ausgerichtet), **gespiegelt** (Gegenplatine um die Längsachse gewendet, Reihen getauscht – Platinen gegenüber, Sandwich), **umgekehrt** (um die Querachse gewendet, 1 ↔ letzter Pin) oder **eigene** (je Pin eintragen, z. B. für ein gekreuztes Kabel).', 'Die Tabelle zeigt je Pin Funktion hier und dort und die Bewertung. **Bericht speichern** legt sie als Markdown ab.'] },
+      { h: 'Was geprüft wird' },
+      { list: [
+        '**Fehler**: Masse auf Versorgung (Kurzschluss), zwei verschiedene Spannungen aufeinander (z. B. 5 V auf 3V3), Raster verschieden.',
+        '**Warnungen**: zwei Quellen gegeneinander (zwei Reglerausgänge oder Akkus), Versorgung auf Signal, TX auf TX bzw. RX auf RX, Versorgung offen am Stecker (Gegenseite unbelegt), Strom je Pin über dem Richtwert, Pinzahl oder Reihen verschieden, Stift auf Stift bzw. Buchse auf Buchse.',
+        '**Hinweise**: verschiedene Netznamen ohne Konflikt, auf einer Seite unbelegte Pins.',
+        'Spannungen kommen aus Netznamen und der Spannungsverfolgung, Quellen aus Reglerausgängen und Akkus. Strom je Pin = Dauerstrom des Netzes (Netzklasse bzw. Strom je Leiterbahn) geteilt durch die Pins des Netzes am Stecker; der Richtwert hängt vom Raster ab (unter 1,5 mm 1 A, bis 2,2 mm 2 A, bis 3,2 mm 3 A, darüber 5 A – **geschätzt**, das Datenblatt des Steckers gilt).',
+        'Stift oder Buchse aus Footprint-Namen und Wert (PinHeader/Male bzw. PinSocket/Female/Buchse); unsicher heißt Hinweis.'
+      ] },
+      { p: 'Im Projekt steht nur der **Verweis** auf die Gegenplatine (Dateipfad, beide Stecker, Zuordnung). Beim nächsten Öffnen liest die Desktop-Anwendung die Gegenplatine neu; ist sie verschoben (oder im Browser), **Datei wählen …**.' },
+      { tip: 'Die Funktion je Pin bitte am Schaltplan bestätigen: Netznamen wie „VCC" ohne Spannung lassen sich nicht sicher einordnen.' }
+    ],
+    see: ['checks', 'current']
+  },
+
   // ------------------------------------------------------------------ Bestellen
   {
     id: 'bom-order', title: 'Bestellampel: kann das so zu JLCPCB?', group: 'Bestellen',

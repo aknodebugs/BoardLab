@@ -5,6 +5,8 @@ import { sanitizeChecks } from '../review/expect'
 import { sanitizeWaivers } from '../review/waivers'
 import { sanitizeDatasheets } from '../datasheet/store'
 import { sanitizeFabCompare } from '../export/fabCompare'
+import { sanitizeThermalMeasure } from '../thermal/measure'
+import { sanitizeMates } from '../review/mate'
 
 export const PROJECT_EXT = 'boardlab'
 /**
@@ -70,5 +72,10 @@ export function loadProject(text: string, migrations: Migrations = MIGRATIONS): 
   // Fertiger-Vergleich (0.7.1): eigene Preise, kaputte Einträge fallen weg
   const fabCompare = sanitizeFabCompare(b.fabCompare)
   if (fabCompare) b.fabCompare = fabCompare; else delete b.fabCompare
+  // Wärme-Messpunkte und Steckverbinder zu anderen Platinen (0.7.3): ältere Projekte haben keine, kaputte Einträge fallen weg
+  const tm = sanitizeThermalMeasure(b.thermalMeasure)
+  if (tm) b.thermalMeasure = tm; else delete b.thermalMeasure
+  const mates = sanitizeMates(b.mates)
+  if (mates) b.mates = mates; else delete b.mates
   return b
 }

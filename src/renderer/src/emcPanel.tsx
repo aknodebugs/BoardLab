@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import type { Board, Side } from '@core/model'
 import { estimateEmission, type EmcResult, type RefStatus } from '@core/emc/analyze'
+import { HOT_LOOP_SOURCE, LOOP_LIMITS, type HotLoop } from '@core/emc/hotLoop'
 import { fmt } from './util'
 
 export const EMC_COLORS: Record<RefStatus, string> = { ok: '#39d98a', far: '#ffb547', none: '#ff4d4d', mains: '#d266ff' }
 
 /** Overlay für eine Platinenseite: Bezugsflächen, Bahnen nach Rückstrompfad eingefärbt, Kondensator- und Abstandsmarken. */
-export function paintEmc(board: Board, res: EmcResult, side: Side, selNet: number | null): HTMLCanvasElement {
+export function paintEmc(board: Board, res: EmcResult, side: Side, selNet: number | null, selLoop: string | null = null): HTMLCanvasElement {
   const W = board.bbox.maxX - board.bbox.minX, H = board.bbox.maxY - board.bbox.minY
   const ppm = Math.max(8, Math.min(40, 6000 / Math.max(W, H)))
   const c = document.createElement('canvas'); c.width = Math.round(W * ppm); c.height = Math.round(H * ppm)
@@ -46,14 +47,36 @@ export function paintEmc(board: Board, res: EmcResult, side: Side, selNet: numbe
     ctx.beginPath(); ctx.moveTo(res.mains.a.x, res.mains.a.y); ctx.lineTo(res.mains.b.x, res.mains.b.y); ctx.stroke(); ctx.setLineDash([])
     ctx.beginPath(); ctx.arc(res.mains.a.x, res.mains.a.y, 0.9, 0, Math.PI * 2); ctx.stroke()
   }
+  paintHotLoops(ctx, res, layer, selLoop)
   return c
+}
+
+export const HOT_COLORS = { ok: '#39d98a', info: '#ffd166', warn: '#ff7a59' } as const
+/** Schaltschleifen: Fläche gefüllt, Teilstücke auf dieser Lage durchgezogen, auf anderen Lagen gestrichelt */
+function paintHotLoops(ctx: CanvasRenderingContext2D, res: EmcResult, layer: string, sel: string | null) {
+  for (const l of res.hotLoops ?? []) {
+    if (l.status !== 'ok' || l.poly.length < 3 || (sel && sel !== l.ref)) continue
+    const col = HOT_COLORS[l.level]
+    ctx.globalAlpha = 0.28; ctx.fillStyle = col
+    ctx.beginPath(); ctx.moveTo(l.poly[0].x, l.poly[0].y); for (const p of l.poly.slice(1)) ctx.lineTo(p.x, p.y); ctx.closePath(); ctx.fill('evenodd')
+    ctx.globalAlpha = 1; ctx.strokeStyle = col; ctx.lineCap = 'round'
+    for (const g of l.legs) {
+      for (let k = 1; k < g.pts.length; k++) {
+        const own = g.inside || !g.routed || g.layers[k] === layer
+        ctx.lineWidth = own ? 0.35 : 0.2; ctx.setLineDash(g.inside ? [0.25, 0.35] : own ? [] : [0.6, 0.4])
+        ctx.beginPath(); ctx.moveTo(g.pts[k - 1].x, g.pts[k - 1].y); ctx.lineTo(g.pts[k].x, g.pts[k].y); ctx.stroke()
+      }
+    }
+    ctx.setLineDash([])
+  }
 }
 
 const LVL = { ok: 'ok', warn: 'warn', error: 'error' } as const
 const SEV = { error: 'Fehler', warn: 'Warnung', info: 'Hinweis', ok: 'In Ordnung' } as const
 
-export function EmcPanel({ board, result, run, selNet, setSelNet }: {
+export function EmcPanel({ board, result, run, selNet, setSelNet, selLoop, setSelLoop }: {
   board: Board; result: EmcResult | null; run: () => void; selNet: number | null; setSelNet: (n: number | null) => void
+  selLoop?: string | null; setSelLoop?: (r: string | null) => void
 }) {
   const [f, setF] = useState(1), [i, setI] = useState(20), [tr, setTr] = useState(5)
   const sel = result?.nets.find(n => n.net === selNet)
@@ -73,6 +96,8 @@ export function EmcPanel({ board, result, run, selNet, setSelNet }: {
             <div className={`stat ${result.gaps > 6 ? 'warn' : result.gaps ? '' : 'ok'}`}><b>{result.gaps}</b><span>Unterbrechungen im Rückweg</span></div>
             <div className="stat"><b>{fmt(result.loopArea, 0)}</b><span>mm² Schleifenfläche (ideal {fmt(result.loopIdeal, 0)})</span></div>
           </div>
+
+          {(result.hotLoops?.length ?? 0) > 0 && <HotLoopSection loops={result.hotLoops} sel={selLoop ?? null} setSel={setSelLoop} />}
 
           <h2>Lagenaufbau</h2>
           <div className={`finding ${LVL[result.stackVerdict.level]}`}><b>{result.stackVerdict.title}</b><p>{result.stackVerdict.text}</p></div>
@@ -148,6 +173,38 @@ export function EmcPanel({ board, result, run, selNet, setSelNet }: {
           <p className="hint">Rückleiter: {result.returnNets.join(', ') || 'keiner erkannt'}. Bauteile sind in dieser Ansicht ausgeblendet. Die Schleifenfläche rechnet je Bahnstück mit dem Abstand zum nächsten Bezugskupfer (Lagenabstand und seitlicher Versatz).</p>
         </>
       )}
+    </>
+  )
+}
+
+/** Schaltschleifen der Schaltregler (Hot-Loop) */
+function HotLoopSection({ loops, sel, setSel }: { loops: HotLoop[]; sel: string | null; setSel?: (r: string | null) => void }) {
+  return (
+    <>
+      <h2 data-help="hot-loop">Schaltschleifen der Regler <small>anklicken zum Hervorheben</small></h2>
+      <table className="tbl click">
+        <thead><tr><th>Regler</th><th>Art</th><th>Fläche</th><th>Länge</th></tr></thead>
+        <tbody>{loops.map(l => (
+          <tr key={l.ref} className={l.ref === sel ? 'on' : ''} onClick={() => setSel?.(l.ref === sel ? null : l.ref)}>
+            <td><b>{l.ref}</b><div className="sub">{l.value}</div></td>
+            <td>{l.topology === 'buck' ? 'Abwärts' : 'Aufwärts'}{l.status === 'ok' ? (l.sync ? ', synchron' : ', Diode') : ''}</td>
+            <td>{l.status === 'ok' ? <span className={`chip ${l.level}`}>{fmt(l.area, 0)} mm²</span> : <span className="chip info">nicht bestimmbar</span>}</td>
+            <td>{l.status === 'ok' ? `${fmt(l.length, 0)} mm` : '–'}</td>
+          </tr>
+        ))}</tbody>
+      </table>
+      {loops.filter(l => !sel || l.ref === sel).map(l => (
+        <div key={l.ref} className={`finding ${l.status === 'ok' ? l.level : 'info'}`}>
+          <b>{l.ref}: {l.status === 'ok' ? `${fmt(l.area, 0)} mm² Schleife` : 'Schleife nicht bestimmbar'}</b>
+          {l.status === 'ok' ? <>
+            <p>{l.parts.map(p => `${p.ref} = ${p.role}`).join(' · ')}</p>
+            <p>{l.legs.map(g => g.inside ? `${g.from} → ${g.to} (${g.net})` : `${g.from} → ${g.to}: ${g.net} ${fmt(g.length, 1)} mm${g.vias ? `, ${g.vias}× Lagenwechsel` : ''}${g.routed ? '' : ', nicht verlegt'}`).join(' · ')}</p>
+            {l.hints.map((h, i) => <p key={i}>→ {h}</p>)}
+            <p className="hint">Geschätzt: {l.estimated.join('; ')}.</p>
+          </> : <p>{l.why}. Ohne sichere Rollen (Eingangskondensator, Schalter, Diode) zeigt BoardLab keine Fläche an – Pinnamen im Schaltplan (VIN, SW, GND, VOUT) helfen.</p>}
+        </div>
+      ))}
+      <p className="hint">Die Schleife, in der der Strom mit jeder Schaltflanke springt: beim Abwärtswandler Eingangskondensator – Schalter – Diode bzw. unterer Schalter – Masse, beim Aufwärtswandler Schalter – Diode – Ausgangskondensator – Masse. Weg je Teilstück durch das Kupfer des Netzes (Flächen als gerade Verbindung), im Bild gelb/orange. Grundsatz nach {HOT_LOOP_SOURCE}; die Richtwerte {LOOP_LIMITS.good} / {LOOP_LIMITS.ok} mm² sind geschätzt.</p>
     </>
   )
 }

@@ -7,6 +7,7 @@ import type { PartLibrary } from '@core/parts/resolve'
 import type { PkgInfo } from '@core/packages'
 import type { Board } from '@core/model'
 import { runSimChecks, type SimCheck } from '@core/review/expect'
+import { calibrate, withCalib, type CalibParams, type ThermalPoint } from '@core/thermal/measure'
 
 interface SimMsg { board: Board; pkgs: Map<string, PkgInfo>; lib: PartLibrary; cfg: CircuitConfig; js?: string }
 type Msg =
@@ -17,6 +18,7 @@ type Msg =
   | ({ kind: 'live'; window: number } & SimMsg)
   | { kind: 'checks'; board: Board; checks: SimCheck[]; pkgs: Map<string, PkgInfo>; lib: PartLibrary; cfg: CircuitConfig; powers: Record<string, number> }
   | { kind: 'live-switch'; ref: string; closed: boolean }
+  | { kind: 'calibrate'; board: Board; powers: PartPower[]; settings: ThermalSettings; heatMaps?: HeatMap[]; points: ThermalPoint[]; start?: CalibParams }
 
 let live: { co: CoSim; window: number; sent: number } | undefined
 
@@ -55,6 +57,12 @@ self.onmessage = (e: MessageEvent<Msg>) => {
     if (m.kind === 'live-switch') {
       const el = live?.co.built.circuit.elems.find(x => x.t === 'SW' && x.ref === m.ref)
       if (el && el.t === 'SW') el.closed = m.closed
+      return
+    }
+    if (m.kind === 'calibrate') {
+      // Wärmerechnungen mit weniger Bildern (der Endzustand und Messzeitpunkte bis zur Rechendauer bleiben gleich genau genug)
+      const s = { ...m.settings, frames: Math.min(m.settings.frames, 20) }
+      self.postMessage({ type: 'done', res: calibrate(m.board, m.points, m.settings.ambient, p => simulateThermal(m.board, m.powers, withCalib(s, p), undefined, m.heatMaps ?? []), { start: m.start, onProgress: progress }) })
       return
     }
     if (m.kind === 'checks') { self.postMessage({ type: 'done', res: runSimChecks(m.board, m.checks, { pkgs: m.pkgs, lib: m.lib, cfg: m.cfg, powers: m.powers }) }); return }

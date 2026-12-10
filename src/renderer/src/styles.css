@@ -1435,3 +1435,17 @@ aside .check input { margin-top: 2px; flex: none; }
   .grp { padding-top: 6px; min-height: 24px; }
   .steps { max-height: 72%; }
 }
+/* Wärme: Messung gegen Rechnung */
+details.measure .mform { display: flex; flex-direction: column; gap: 2px; margin: 6px 0; }
+details.measure .mform select, details.measure .mform input:not([type]) { width: 100%; }
+details.measure .imgrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0 2px; }
+details.measure .calbadge { border-left: 3px solid var(--ok, #39d98a); padding-left: 8px; }
+details.measure .mtable td .sub, .calprop .sub { font-size: 11px; color: var(--dim); }
+.calprop .sub.warn { color: var(--warn, #ffb547); }
+.thermimg .thermimgwrap { position: relative; margin: 10px auto; line-height: 0; background: #000; border-radius: 8px; overflow: hidden; }
+.thermimg .thermimgwrap img { width: 100%; height: 100%; display: block; }
+.thermimg .thermimgwrap svg { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+/* Steckverbinder zu anderen Platinen */
+details.mates .materow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+details.mates .materow select { min-width: 0; flex: 1; }
+details.mates .matemap input { width: 56px; }

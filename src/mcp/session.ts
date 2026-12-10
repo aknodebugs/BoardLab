@@ -68,6 +68,7 @@ import { isFiducial } from '../core/model'
 import { applyTestPoint, testPointFootprint, testPointPlan, tpLibId, TP_SIZES } from '../core/edit/testpoints'
 import { applyFiducials, fiducialFootprint, fiducialPlan, FID_LIB_ID } from '../core/edit/fiducials'
 import { simRun, simMonteCarlo, simFaults, simSpice, type SimRunArgs, type SimMcArgs, type SimFaultArgs, type SimSpiceArgs } from './sim'
+import { thermalCompare, hotLoop, connectorCheck, type ThermalCompareArgs, type ConnectorCheckArgs } from './checks3'
 import { calcClearance, calcImpedance, calcResistors, calcTrace, setDiffPairTool, setNetCurrentTool, setStackupTool, type CalcClearanceArgs, type CalcImpedanceArgs, type CalcResistorsArgs, type CalcTraceArgs, type SetDiffPairArgs, type SetNetCurrentArgs, type SetStackupArgs } from './calc'
 import { stackupOf } from '../core/stackup'
 import { applyFieldEdits, changeText, fieldLabel, groupRows, partRows, planFieldEdits, planLines, positionCount, type FieldEdit, type FieldKey, type PartRow } from '../core/schematic/fields'
@@ -469,6 +470,26 @@ export class Session {
         sources: k.fab.rows.filter(r => r.quelle).map(r => ({ key: r.key, source: r.quelle, as_of: r.stand }))
       }))
     }
+  }
+
+  /** Wärme: Messung gegen Rechnung (Messpunkte, Vergleich, Kalibrierungsvorschlag) */
+  thermalCompare(a: ThermalCompareArgs) {
+    const r = thermalCompare(this.need(), a)
+    if (r.board) this.board = r.board
+    return r.out
+  }
+  /** Schaltschleifen der Schaltregler */
+  hotLoop(a: { ref?: string; format?: 'json' | 'markdown' }) { return hotLoop(this.need(), a) }
+  /** Steckverbinder zwischen Platinen; die Gegenplatine wird nur gelesen */
+  connectorCheck(a: ConnectorCheckArgs) {
+    const base = this.file ? dirname(this.file) : process.cwd()
+    const r = connectorCheck(this.need(), a, path => {
+      const p = resolve(base, path)
+      if (!existsSync(p)) throw new Error(`Gegenplatine nicht gefunden: ${p}`)
+      return importBoard(basename(p), eprj3Board(p)?.bytes ?? new Uint8Array(readFileSync(p)))
+    })
+    if (r.board) this.board = r.board
+    return r.out
   }
 
   bringupChecklist(a: { format?: 'json' | 'markdown' }) {

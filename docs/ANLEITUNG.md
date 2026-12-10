@@ -12,7 +12,7 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 **Layout:** [Layout: Überblick](#t-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route) · [Leiterbahnbreite ändern, ganzen Pfad wählen, Einschnürung](#t-layout-width) · [Ansicht drehen und von unten ansehen](#t-layout-view) · [Fremde Bahnen wegschieben (Push-and-Shove)](#t-layout-shove) · [Offene Verbindungen fertig verlegen lassen](#t-layout-open) · [Kupferflächen und Vias](#t-layout-pour) · [Platinenumriss – auch frei geformt aus SVG oder DXF](#t-layout-outline) · [Ecken abrunden – mit Radius wie im CAD](#t-layout-fillet) · [Auf genaue Koordinaten setzen](#t-layout-coords) · [Beschriftung bearbeiten: Texte, Bezeichner und Logos verschieben, drehen, skalieren](#t-layout-labels) · [Kupferlagen: 1, 2, 4 oder 6 wählen und jederzeit ändern](#t-layers) · [Lagen – Kupfer, Druck und Umriss per Klick wählen](#t-layout-layers) · [Skizzieren wie in Inventor und Fusion](#t-sketch) · [Skizze: Abhängigkeiten](#t-sketch-constraints) · [Skizze: Bemaßen – Länge, Abstand, Winkel, R und Ø](#t-sketch-dims) · [Skizze ändern: Stutzen, Dehnen, Versatz, Spiegeln, Muster](#t-sketch-modify) · [Skizze: Parameter und Formeln](#t-sketch-params) · [Skizze: Bohrungen, Kupferflächen, Sperrbereiche](#t-sketch-features) · [Skizze: Umriss und Bohrungen projizieren](#t-sketch-project) · [Regelprüfung im Layout](#t-layout-drc) · [Regeln und Netzklassen](#t-layout-rules) · [Strom je Leiterbahn](#t-layout-current) · [Rechner: Leiterbahn, Via, Impedanz, Abstand, Widerstände](#t-calc) · [Längenabgleich und Differenzpaare](#t-layout-length) · [Netzübersicht: alle Netze mit Länge, Vias und Stand](#t-layout-nets) · [Feinschliff: Teardrops, Via-Stitching, Prüfpunkte, Beschriftung, Logo](#t-layout-finish) · [Prüfpunkte und Passermarken](#t-layout-testpoints) · [Hülse: Kupferdicke in Vias](#t-via-plating)
 
-**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Messen: Schaltung simulieren](#t-measure) · [Inbetriebnahme-Checkliste](#t-bringup) · [Datenblätter lesen und zitieren](#t-datasheets) · [Prüfungen: Soll gegen Ist](#t-expect) · [Schaltungsanalyse: Verlauf, Streuung, Fehler](#t-circuit-sim) · [Warnungen freigeben](#t-waivers) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Strom je Via](#t-current-vias) · [Wärme je Lage: Ober- und Unterseite](#t-thermal-layers) · [EMV-Analyse](#t-emc)
+**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Messen: Schaltung simulieren](#t-measure) · [Inbetriebnahme-Checkliste](#t-bringup) · [Datenblätter lesen und zitieren](#t-datasheets) · [Prüfungen: Soll gegen Ist](#t-expect) · [Schaltungsanalyse: Verlauf, Streuung, Fehler](#t-circuit-sim) · [Warnungen freigeben](#t-waivers) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Strom je Via](#t-current-vias) · [Wärme je Lage: Ober- und Unterseite](#t-thermal-layers) · [EMV-Analyse](#t-emc) · [Wärme: Messung gegen Rechnung](#t-thermal-measure) · [Schaltregler: heiße Schleife](#t-hot-loop) · [Steckverbinder zwischen Platinen](#t-connector-mate)
 
 **Bestellen:** [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Preisschätzung und günstigere Teile](#t-bom-price) · [Fertiger vergleichen (Preis-Richtwert)](#t-bom-compare) · [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Bestückungsvorschau und Pin 1](#t-bom-assembly) · [Fertigungsdaten erzeugen (Gerber, Stückliste, Bestückung)](#t-bom-fab)
 
@@ -1994,6 +1994,87 @@ Siehe auch: [Wärme: wie warm wird die Platine?](#t-thermal) · [Strom je Via](#
 > 💡 **Tipp:** Die wirksamste Einzelmaßnahme ist eine durchgehende Massefläche direkt unter den Signalleitungen.
 
 Siehe auch: [Kupferflächen und Vias](#t-layout-pour) · [Prüfung: alle Befunde auf einen Blick](#t-checks)
+
+<a id="t-thermal-measure"></a>
+### Wärme: Messung gegen Rechnung
+
+*Gemessene Temperaturen der echten Platine eintragen, mit der Rechnung vergleichen und das Wärmemodell daran kalibrieren.*
+
+1. Im Schritt **Strom & Wärme** rechnen (Simulation starten).
+2. Unter **Messung gegen Rechnung** je Messpunkt ein **Bauteil** (Gehäuse oder Platine daneben) oder einen **Punkt** (x/y in mm) wählen, Seite, gemessene Temperatur und Umgebung eintragen. Dazu Betriebsdauer (leer = eingeschwungen), Zeitpunkt, Betrieb (z. B. „12 V, 2 A") und den an der Kamera eingestellten Emissionsgrad.
+3. Die Tabelle zeigt je Punkt gemessen, gerechnet und die Abweichung in K und in Prozent der gemessenen Erwärmung, darunter eine **Gesamtbewertung**.
+4. Bei mehreren Punkten **Kalibrierung vorschlagen**: BoardLab sucht die drei Modellgrößen, mit denen die Rechnung am besten zur Messung passt, und zeigt die Abweichung vorher und nachher. **Übernehmen** gilt nur für dieses Projekt.
+
+#### Was verglichen wird
+
+- Die Rechnung wird auf die Umgebung der Messung verschoben (gleiche Erwärmung über der Umgebung). War die Umgebung bei der Messung 22 °C statt 25 °C, zählt das nicht als Abweichung.
+- **Bauteil – Gehäuse** vergleicht mit der gerechneten Sperrschicht; der Unterschied Gehäuse–Sperrschicht ist vernachlässigt (geschätzt, bei kleinen Leistungen wenige K). **Platine daneben** und Punkte vergleichen mit dem Feld der gewählten Seite.
+- Mit Betriebsdauer wird mit dem Bild der Rechnung zu dieser Zeit verglichen (zwischen zwei Bildern gemittelt); länger als die gerechnete Dauer zählt als eingeschwungen.
+- Bewertung (geschätzte Richtwerte): gut bis 3 K oder 10 % der Erwärmung, ansehen bis 8 K oder 25 %, darüber passt das Modell nicht – meist Verlustleistung, Kühlung oder Emissionsgrad prüfen.
+
+> ⚠️ **Achtung:** **Blankes Kupfer und Zinn** strahlen kaum (Emissionsgrad etwa 0,05–0,3). Eine Wärmebildkamera zeigt dort viel zu niedrige Temperaturen. Auf Lötstopplack, Bauteilgehäuse oder ein Stück Kaptonband/matten Lack messen und an der Kamera ε ≈ 0,95 einstellen.
+
+#### Wärmebild
+
+**Wärmebild importieren** (JPG/PNG) legt das Bild als Hintergrund über die Platine: vier Ecken anklicken (gleicht auch eine schräge Aufnahme aus) oder zwei (oben links, unten rechts – nur Verschieben, Drehen, Maßstab). Danach setzt ein Klick ins Bild den Messort. **Temperaturen liest BoardLab nicht aus den Farben ab** – ohne die Farbskala und Einstellungen der Kamera wäre das geraten; den Wert aus der Kamera-Software eintragen.
+
+#### Kalibrierung
+
+- **FR4 quer (k_z)**: Wärmeleitung durch das Basismaterial (Standard 0,3 W/(m·K), geschätzt). Wirkt auf den Unterschied Ober-/Unterseite (Modell „Lagen getrennt").
+- **Faktor Durchsteck-Pad**: wie viel besser ein Durchsteck-Pad Wärme durch die Platine leitet als seine Kupferhülse allein (Lot, Pin). Ohne Durchsteck-Pads ohne Einfluss – bleibt dann unverändert.
+- **Konvektion ×**: Faktor auf die Wärmeabgabe an die Luft (Einbaulage, Luftzug, Gehäuse).
+- Gesucht wird nach der Methode der kleinsten Quadrate (Levenberg–Marquardt) mit leichtem Zug zum Standardwert, innerhalb fester Grenzen. Jeder Schritt ist eine ganze Wärmerechnung – das dauert einige Sekunden. Stößt eine Größe an die Grenze, steckt der Fehler meist woanders.
+- Übernommen steht im Wärmeschritt **kalibriert an n Messpunkten**; **Auf Standard zurücksetzen** nimmt es zurück. Messpunkte, Wärmebild und Kalibrierung werden mit dem Projekt gespeichert.
+
+> 💡 **Tipp:** Mindestens drei Punkte an verschiedenen Stellen messen (heißes Bauteil, Platine daneben, Rückseite, ein Punkt weiter weg) – sonst lassen sich die drei Größen nicht auseinanderhalten.
+
+Siehe auch: [Wärme: wie warm wird die Platine?](#t-thermal) · [Wärme je Lage: Ober- und Unterseite](#t-thermal-layers) · [Ströme: Spannungsabfall und Stromdichte](#t-current)
+
+<a id="t-hot-loop"></a>
+### Schaltregler: heiße Schleife
+
+*Fläche und Länge der Schleife mit dem schnell geschalteten Strom bei Abwärts- und Aufwärtswandlern – aus dem echten Layout.*
+
+In einem Schaltregler gibt es eine Schleife, in der der Strom bei jedem Schaltvorgang in wenigen Nanosekunden springt: beim **Abwärtswandler** Eingangskondensator → Schalter (VIN–SW) → unterer Schalter oder Freilaufdiode → Masse zurück zum Eingangskondensator; beim **Aufwärtswandler** Schaltknoten → Diode bzw. oberer Schalter → Ausgangskondensator → Masse → Regler. Ihre Fläche bestimmt die abgestrahlte Störung und die Spannungsspitzen am Schaltknoten.
+
+#### Wie BoardLab sie findet
+
+- Regler aus der Bauteildatenbank oder am Typnamen (z. B. TPS54…, TLV62…, TPS61088, MT3608), fertige Module zählen nicht. Pins nach Namen (SW/LX/PH, VIN/PVIN, GND); fehlt der Name, gilt das Netz mit der Spule als Schaltknoten.
+- Eingangs- bzw. Ausgangskondensator: der am nächsten liegende Kondensator zwischen dem Netz und Masse. Diode am Schaltknoten = asynchron, sonst synchron (Schalter im IC).
+- Jeder Abschnitt folgt dem kürzesten Weg durchs Kupfer seines Netzes – Leiterbahnen, Vias, Flächen (als gerade Verbindung zwischen ihren Anschlüssen) –, auch über die Masselage auf der Rückseite. Lagenwechsel werden gezählt. Nicht verlegte Abschnitte zählen als Luftlinie und sind markiert; im IC zählt die Luftlinie zwischen den Pins.
+- Fläche aus dem Umlauf der Wege (Schnürsenkelformel), Länge als Summe der Wege.
+
+#### Bewertung (geschätzt)
+
+Grün bis 25 mm², gelb bis 75 mm², darüber orange; ab 150 mm² deutlich zu groß. Diese Grenzen sind **geschätzte Richtwerte** – die Quelle (TI AN-1149 „Layout Guidelines for Switching Power Supplies", SNVA021C, Abschnitte 3 und 5) fordert die Schleife so klein wie möglich, nennt aber keine Zahl. Daraus übernommen: Eingangskondensator direkt an VIN und GND des Reglers (BoardLab meldet mehr als 3 mm, geschätzt), Masse des Leistungsteils eng zusammen, mehrere Vias bei Lagenwechseln im Leistungsweg (Richtwert aus AN-1149: etwa 200 mA je Via bei 0,3-mm-Bohrung).
+
+Die Schleife erscheint in der **EMV-Analyse** (Tabelle, Hervorhebung im Layout: durchgezogen auf der eigenen Lage, gestrichelt auf anderen Lagen bzw. im IC) und als Befund in der **Prüfung**. Lässt sie sich nicht bestimmen (Schaltknoten oder Kondensator nicht erkennbar), steht der Grund dabei.
+
+Siehe auch: [EMV-Analyse](#t-emc) · [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Kupferflächen und Vias](#t-layout-pour)
+
+<a id="t-connector-mate"></a>
+### Steckverbinder zwischen Platinen
+
+*Zwei (oder mehr) Platinen über ihre Stecker abgleichen: Pin für Pin Netz, Spannung, Masse, Strom und Mechanik.*
+
+1. Im Schritt **Prüfung** unter **Steckverbinder zu anderen Platinen** auf **Gegenplatine hinzufügen …** klicken und die Datei der anderen Platine wählen (jedes Format, das BoardLab öffnet). Das eigene Projekt bleibt offen.
+2. Stecker hier und Stecker dort wählen; BoardLab schlägt einen Gegenstecker mit gleicher Pinzahl vor.
+3. **Zuordnung** wählen: **gerade** (Pin 1 auf Pin 1, z. B. Stiftleiste in Buchse, gleich ausgerichtet), **gespiegelt** (Gegenplatine um die Längsachse gewendet, Reihen getauscht – Platinen gegenüber, Sandwich), **umgekehrt** (um die Querachse gewendet, 1 ↔ letzter Pin) oder **eigene** (je Pin eintragen, z. B. für ein gekreuztes Kabel).
+4. Die Tabelle zeigt je Pin Funktion hier und dort und die Bewertung. **Bericht speichern** legt sie als Markdown ab.
+
+#### Was geprüft wird
+
+- **Fehler**: Masse auf Versorgung (Kurzschluss), zwei verschiedene Spannungen aufeinander (z. B. 5 V auf 3V3), Raster verschieden.
+- **Warnungen**: zwei Quellen gegeneinander (zwei Reglerausgänge oder Akkus), Versorgung auf Signal, TX auf TX bzw. RX auf RX, Versorgung offen am Stecker (Gegenseite unbelegt), Strom je Pin über dem Richtwert, Pinzahl oder Reihen verschieden, Stift auf Stift bzw. Buchse auf Buchse.
+- **Hinweise**: verschiedene Netznamen ohne Konflikt, auf einer Seite unbelegte Pins.
+- Spannungen kommen aus Netznamen und der Spannungsverfolgung, Quellen aus Reglerausgängen und Akkus. Strom je Pin = Dauerstrom des Netzes (Netzklasse bzw. Strom je Leiterbahn) geteilt durch die Pins des Netzes am Stecker; der Richtwert hängt vom Raster ab (unter 1,5 mm 1 A, bis 2,2 mm 2 A, bis 3,2 mm 3 A, darüber 5 A – **geschätzt**, das Datenblatt des Steckers gilt).
+- Stift oder Buchse aus Footprint-Namen und Wert (PinHeader/Male bzw. PinSocket/Female/Buchse); unsicher heißt Hinweis.
+
+Im Projekt steht nur der **Verweis** auf die Gegenplatine (Dateipfad, beide Stecker, Zuordnung). Beim nächsten Öffnen liest die Desktop-Anwendung die Gegenplatine neu; ist sie verschoben (oder im Browser), **Datei wählen …**.
+
+> 💡 **Tipp:** Die Funktion je Pin bitte am Schaltplan bestätigen: Netznamen wie „VCC" ohne Spannung lassen sich nicht sicher einordnen.
+
+Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Ströme: Spannungsabfall und Stromdichte](#t-current)
 
 ## Bestellen
 

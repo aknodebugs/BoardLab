@@ -331,7 +331,7 @@ const statusOf = (tj: number, tMax: number): { cls: string; text: string } =>
   tj > tMax ? { cls: 'error', text: 'zu heiß' } : tj > tMax - 20 ? { cls: 'warn', text: 'grenzwertig' } : tj > 70 ? { cls: 'info', text: 'warm' } : { cls: 'ok', text: 'ok' }
 
 export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, setSettings, result, progress, run, selected, setSelected, resolved, lib, setLib, sinks, setSinks, baseline, suggest, clearBaseline, copperHeat,
-  pins, afterRun, runText, runDisabled, busy: busyIn, busyText, partLoads }: {
+  pins, afterRun, runText, runDisabled, busy: busyIn, busyText, partLoads, measure, kz }: {
   board: Board; pkgs: Pkgs; powers: Record<string, number>; setPowers: (p: Record<string, number>) => void
   /** automatisch geschätzte Leistungen (core/thermal/autoPower); powers sind nur die eigenen Werte */
   auto: AutoPower[]
@@ -346,6 +346,10 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
   busy?: number | null; busyText?: string
   /** Last je Bauteil am Versorgungsnetz (core/current/flow planFlow) */
   partLoads?: Map<string, PartLoad>
+  /** Messung gegen Rechnung (thermalMeasurePanel.tsx) */
+  measure?: ReactNode
+  /** FR4 quer der Rechnung (kalibriert oder Standard) */
+  kz?: { value: number; calibrated?: number }
 }) {
   const busy = busyIn === undefined ? progress : busyIn
   const [noSink, setNoSink] = useState(false)
@@ -512,10 +516,11 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
           )}
           <p className="hint">Sperrschichttemperatur aus Datenblatt- bzw. eigenen Werten je Bauteil (Quelle in der Bauteilkarte). Stehende Bauteile kühlen über RθJA an der Luft, SMD-Bauteile über die Platine (Platine = Kupferlage der Bestückungsseite). Endzustand = eingeschwungen nach langer Laufzeit.</p>
           <p className="hint" data-help="thermal-layers">{result.model === 'lagen'
-            ? <>Modell: {result.fields.map(f => f.name).join(', ')} je mit eigener Temperatur; dazwischen FR4 quer mit {fmt(K_FR4_Z, 1)} W/(m·K) (geschätzt) über {result.gaps.map(g => fmt(g, 2)).join(' / ')} mm und Via-Hülsen mit {fmt(result.plating * 1000, 0)} µm Kupfer. Grenzen: {result.fields.some(f => f.side === 'inner') ? 'Innenlagen sind ein gemeinsames Feld, ' : ''}Vias zählen als durchgehende Hülsen (ohne Füllung, Lot nur bei Durchsteck-Pads geschätzt), Lötstopplack und Bauteilkörper leiten nicht quer.</>
+            ? <>Modell: {result.fields.map(f => f.name).join(', ')} je mit eigener Temperatur; dazwischen FR4 quer mit {kz?.calibrated ? <>{fmt(kz.value, 3)} W/(m·K) (kalibriert an {kz.calibrated} Messpunkten)</> : <>{fmt(K_FR4_Z, 1)} W/(m·K) (geschätzt)</>} über {result.gaps.map(g => fmt(g, 2)).join(' / ')} mm und Via-Hülsen mit {fmt(result.plating * 1000, 0)} µm Kupfer. Grenzen: {result.fields.some(f => f.side === 'inner') ? 'Innenlagen sind ein gemeinsames Feld, ' : ''}Vias zählen als durchgehende Hülsen (ohne Füllung, Lot nur bei Durchsteck-Pads geschätzt), Lötstopplack und Bauteilkörper leiten nicht quer.</>
             : <>Modell 2D: Temperatur über die Platinendicke gleich – Wärme gelangt ohne Widerstand auf die Gegenseite. Ohne Thermal-Vias zu optimistisch; „Lagen getrennt" rechnet Ober- und Unterseite einzeln.</>}</p>
         </>
       )}
+      {measure}
     </>
   )
 }

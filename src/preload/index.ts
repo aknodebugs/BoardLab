@@ -4,6 +4,8 @@ type BoardFile = { name: string; path: string; bytes: Uint8Array } | null
 contextBridge.exposeInMainWorld('boardlab', {
   openBoard: (): Promise<BoardFile> => ipcRenderer.invoke('board:open'),
   initialBoard: (): Promise<BoardFile> => ipcRenderer.invoke('board:initial'),
+  pickBoard: (): Promise<BoardFile> => ipcRenderer.invoke('board:pick'),
+  readBoard: (path: string): Promise<BoardFile> => ipcRenderer.invoke('board:read', path),
   libraryInfo: (): Promise<{ dir: string; found: boolean; grund?: boolean }> => ipcRenderer.invoke('library:info'),
   chooseLibrary: (): Promise<{ dir: string; found: boolean; grund?: boolean } | null> => ipcRenderer.invoke('library:choose'),
   openDatasheet: (code: string): Promise<string> => ipcRenderer.invoke('datasheet:open', code),

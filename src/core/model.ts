@@ -144,6 +144,10 @@ export interface Board {
   datasheets?: Record<string, import('./datasheet/types').DsEntry>
   /** Fertiger vergleichen (Stückliste & Export): eigene Preise/Grenzen je Fertiger und Auswahl (Oberfläche, Lieferzeit, Bestückung) */
   fabCompare?: import('./export/fabCompare').FabCompareState
+  /** Wärme: Messpunkte (Wärmebildkamera), Wärmebild als Hintergrund und übernommene Kalibrierung des Wärmemodells */
+  thermalMeasure?: import('./thermal/measure').ThermalMeasureState
+  /** Steckverbinder zu anderen Platinen: Verweis auf die Gegenplatine (Pfad) und Pin-Zuordnung */
+  mates?: import('./review/mate').MateRef[]
 }
 
 export const isTop = (layer: string) => layer.startsWith('F.')

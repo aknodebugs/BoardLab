@@ -45,6 +45,12 @@ export interface ThermalSettings {
   zCouple?: number
   /** längster Zeitschritt der Bilder in s; Standard 0,5 (Modell „2d") bzw. 1 (Modell „lagen", dort am Anfang kürzer) */
   maxStep?: number
+  /** Kalibrierung an Messungen (core/thermal/measure): FR4 quer in W/(m·K) statt K_FR4_Z */
+  kFr4Z?: number
+  /** Kalibrierung: Faktor Durchsteck-Pad gegen eine leere Hülse statt THT_BARREL_FACTOR */
+  thtFactor?: number
+  /** Kalibrierung: Faktor auf den Wärmeübergang durch Konvektion (zusätzlich zu convScale) */
+  convCal?: number
 }
 export const defaultThermalSettings: ThermalSettings = {
   ambient: 25, cooling: 'natural', airSpeed: 1, orientation: 'horizontal',
@@ -244,13 +250,13 @@ function simulate2d(
   const bw = (board.bbox.maxX - board.bbox.minX) * 1e-3, bh = (board.bbox.maxY - board.bbox.minY) * 1e-3
   const L = Math.max(0.01, Math.min(bw, bh))
   let Ta = s.ambient
-  let convScale = s.convScale ?? 1
+  let convScale = (s.convScale ?? 1) * (s.convCal ?? 1)
   if (s.enclosure) {
     const m = s.enclosureMargin * 1e-3, eh = s.enclosureHeight * 1e-3
     const ew = bw + 2 * m, el = bh + 2 * m
     const Aenc = 2 * (ew * el + ew * eh + el * eh)
     Ta = s.ambient + totalPower / (10 * Aenc) // Gehäuseaußenwand: ~10 W/m²K (Konvektion + Strahlung)
-    convScale = s.convScale ?? 0.7             // eingeschlossene Luft zirkuliert schlechter
+    convScale = (s.convScale ?? 0.7) * (s.convCal ?? 1)             // eingeschlossene Luft zirkuliert schlechter
   }
   const TaK = Ta + 273.15
   const hForced = 3.86 * Math.sqrt(Math.max(0.05, s.airSpeed) / L) // laminare Plattenströmung, je Seite
@@ -474,10 +480,10 @@ function simulateLayers(
   const cellAt = (x: number, y: number) => { const i = Math.floor((x - ox) / dx), j = Math.floor((y - oy) / dx); return i >= 0 && j >= 0 && i < nx && j < ny && inside[j * nx + i] ? j * nx + i : -1 }
   const barrel = new Float64Array(n) // Kupferquerschnitt der Hülsen je Zelle in m²
   for (const v of board.vias) if (v.drill > 0) { const c = cellAt(v.at.x, v.at.y); if (c >= 0) barrel[c] += barrelArea(v.drill, plating) * 1e-6 }
-  for (const f of board.footprints) for (const p of f.pads) if (p.type === 'thru' && p.drill) { const c = cellAt(p.at.x, p.at.y); if (c >= 0) barrel[c] += THT_BARREL_FACTOR * barrelArea(p.drill.d, plating) * 1e-6 }
+  for (const f of board.footprints) for (const p of f.pads) if (p.type === 'thru' && p.drill) { const c = cellAt(p.at.x, p.at.y); if (c >= 0) barrel[c] += (s.thtFactor ?? THT_BARREL_FACTOR) * barrelArea(p.drill.d, plating) * 1e-6 }
   for (let f = 0; f < m - 1; f++) {
     const lz = gaps[f] * 1e-3
-    for (let c = 0; c < n; c++) if (inside[c]) gz[f * n + c] = (K_FR4_Z * A / lz + K_CU * barrel[c] / lz) * zc
+    for (let c = 0; c < n; c++) if (inside[c]) gz[f * n + c] = ((s.kFr4Z ?? K_FR4_Z) * A / lz + K_CU * barrel[c] / lz) * zc
   }
 
   // --- Quellen und Bauteile ---
@@ -530,13 +536,13 @@ function simulateLayers(
   const bw = (board.bbox.maxX - board.bbox.minX) * 1e-3, bh = (board.bbox.maxY - board.bbox.minY) * 1e-3
   const Lr = Math.max(0.01, Math.min(bw, bh))
   let Ta = s.ambient
-  let convScale = s.convScale ?? 1
+  let convScale = (s.convScale ?? 1) * (s.convCal ?? 1)
   if (s.enclosure) {
     const mg = s.enclosureMargin * 1e-3, eh = s.enclosureHeight * 1e-3
     const ew = bw + 2 * mg, el = bh + 2 * mg
     const Aenc = 2 * (ew * el + ew * eh + el * eh)
     Ta = s.ambient + totalPower / (10 * Aenc)
-    convScale = s.convScale ?? 0.7
+    convScale = (s.convScale ?? 0.7) * (s.convCal ?? 1)
   }
   const TaK = Ta + 273.15
   const hForced = 3.86 * Math.sqrt(Math.max(0.05, s.airSpeed) / Lr)

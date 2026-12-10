@@ -94,6 +94,17 @@ ipcMain.handle('board:open', async () => {
   rememberProject(b.path)
   return b
 })
+// Gegenplatine für die Steckverbinder-Prüfung: nur lesen, kein Projektwechsel; Lesen per Pfad nur für Platinendateien
+const BOARD_FILE = /\.(kicad_pcb|pcbdoc|epro2|epru|eprj|eprj2|eprj3|epcb2|json|zip|boardlab)$/i
+ipcMain.handle('board:pick', async () => {
+  const r = await openDialog({
+    title: 'Gegenplatine wählen',
+    filters: [{ name: 'Platinen (KiCad, Altium, EasyEDA, BoardLab)', extensions: ['kicad_pcb', 'PcbDoc', 'epro2', 'epru', 'eprj', 'eprj2', 'eprj3', 'epcb2', 'json', 'zip', 'boardlab'] }],
+    properties: ['openFile']
+  })
+  return r.canceled || !r.filePaths[0] ? null : readBoard(r.filePaths[0])
+})
+ipcMain.handle('board:read', async (_e, path: unknown) => typeof path === 'string' && BOARD_FILE.test(path) && existsSync(path) ? readBoard(path) : null)
 ipcMain.handle('board:initial', async () => {
   if (!initialFile) return null
   const b = await readBoard(initialFile)

@@ -33,6 +33,9 @@ import { flowCss } from './three/colormap'
 import { STEPS, TAB_LABEL, TAB_HELP, TAB_WORDS, normalizeTab, legacyView, type Tab, type FlowView } from './tabs'
 import { useCaseStudio } from './caseStudio'
 import { EmcPanel, paintEmc } from './emcPanel'
+import { ThermalMeasurePanel } from './thermalMeasurePanel'
+import { MatePanel } from './matePanel'
+import { withCalib, type CalibResult, type ThermalPoint } from '@core/thermal/measure'
 import { paintNet } from './netPanel'
 import { netIndexByName } from '@core/edit/netOverview'
 import { colorsOnly, netRules, rulesOf } from '@core/rules'
@@ -213,6 +216,7 @@ export function App() {
   useEffect(() => { if (result) setStaleRes(s => s.thermal ? { ...s, thermal: false } : s) }, [result])
   useEffect(() => { if (emc) setStaleRes(s => s.emc ? { ...s, emc: false } : s) }, [emc])
   const [emcNet, setEmcNet] = useState<number | null>(null)
+  const [emcLoop, setEmcLoop] = useState<string | null>(null)
   // Messen / Schaltungssimulation
   const simWorker = useRef<Worker>()
   const liveBuf = useRef<{ t: Float32Array; v: Float32Array[]; i: Float32Array[]; p: Float32Array }[]>([])
@@ -423,10 +427,10 @@ export function App() {
     const v = viewer.current
     if (!v) return
     const fi = tab === 'view' && board && netFocus ? netIndexByName(board, netFocus) : 0
-    if (emcShown && board && emc) v.setCanvasOverlay(paintEmc(board, emc, 'top', emcNet), paintEmc(board, emc, 'bottom', emcNet))
+    if (emcShown && board && emc) v.setCanvasOverlay(paintEmc(board, emc, 'top', emcNet, emcLoop), paintEmc(board, emc, 'bottom', emcNet, emcLoop))
     else if (board && fi > 0) { const col = netRules(board)[fi]?.color ?? '#ffd24a'; v.setCanvasOverlay(paintNet(board, fi, 'top', col), paintNet(board, fi, 'bottom', col)) }
     else v.setCanvasOverlay(null, null)
-  }, [emcShown, emc, emcNet, board, tab, netFocus, viewRev])
+  }, [emcShown, emc, emcNet, emcLoop, board, tab, netFocus, viewRev])
   // ---------- Messen ----------
   const fw = useMemo(() => fwSrc.trim() ? transpile(fwSrc) : null, [fwSrc])
   const fwActive = fwOn && !!fw && fw.errors.length === 0
@@ -679,7 +683,7 @@ export function App() {
       else { setError('Simulation fehlgeschlagen: ' + e.data.message); setProgress(null); w.terminate() }
     }
     w.postMessage({
-      board, settings,
+      board, settings: withCalib(settings, board.thermalMeasure?.calib),
       // Stromwärme je Kupferlage (Via-Hülsen je zur Hälfte auf ihre beiden Lagen); das Lagenmodell speist sie dort ein
       heatMaps: heat.flatMap(r => r.layers.every(l => l.heat) ? r.layers.map(l => ({ ox: r.ox, oy: r.oy, dx: r.dx, nx: r.nx, ny: r.ny, data: l.heat!, layer: l.layer })) : [{ ox: r.ox, oy: r.oy, dx: r.dx, nx: r.nx, ny: r.ny, data: r.heat }]),
       powers: parts.map(([ref, power]) => {
@@ -688,6 +692,24 @@ export function App() {
       })
     })
   }, [board, effPowers, settings, resolved, resolveAll, joule, curResults])
+
+  /** Kalibrierung des Wärmemodells an den Messpunkten: mehrere Wärmerechnungen im Hintergrund (Worker) */
+  const calibrateThermal = useCallback((points: ThermalPoint[]) => new Promise<CalibResult>((done, fail) => {
+    if (!board) { fail(new Error('Kein Projekt')); return }
+    const heat = joule ? curResults : []
+    const parts = Object.entries(effPowers).filter(([, p]) => p > 0)
+    const w = new Worker(new URL('./thermalWorker.ts', import.meta.url), { type: 'module' })
+    w.onmessage = (e: MessageEvent) => {
+      if (e.data.type === 'done') { done(e.data.res as CalibResult); w.terminate() }
+      else if (e.data.type === 'error') { fail(new Error(e.data.message)); w.terminate() }
+    }
+    const c = board.thermalMeasure?.calib
+    w.postMessage({
+      kind: 'calibrate', board, settings, points, start: c ? { kz: c.kz, tht: c.tht, conv: c.conv } : undefined,
+      heatMaps: heat.flatMap(r => r.layers.every(l => l.heat) ? r.layers.map(l => ({ ox: r.ox, oy: r.oy, dx: r.dx, nx: r.nx, ny: r.ny, data: l.heat!, layer: l.layer })) : [{ ox: r.ox, oy: r.oy, dx: r.dx, nx: r.nx, ny: r.ny, data: r.heat }]),
+      powers: parts.map(([ref, power]) => { const r = resolved.get(ref); return r ? { ref, power, rb: r.rb, ra: Number.isFinite(r.ra) ? r.ra : undefined, tMax: r.tMax } : { ref, power } })
+    })
+  }), [board, effPowers, settings, resolved, joule, curResults])
 
   /** Strom & Wärme: erst die Ströme aller Netze mit Vorgaben, dann die Wärme mit deren Kupferwärme */
   const runFlow = useCallback(() => {
@@ -1211,7 +1233,9 @@ export function App() {
                 busyText={curProgress !== null ? `Ströme … ${Math.round(curProgress * 100)} %` : progress !== null ? `Wärme … ${Math.round(progress * 100)} %` : undefined}
                 runDisabled={!flowPlan.ready.length && Object.values(effPowers).every(p => !(p > 0))}
                 runText={!flowPlan.ready.length && Object.values(effPowers).every(p => !(p > 0)) ? 'Erst Quelle/Last oder Leistung festlegen' : flowPlan.ready.length ? `Ströme (${flowPlan.ready.length} Netz${flowPlan.ready.length === 1 ? '' : 'e'}) und Wärme berechnen` : 'Simulation starten'}
-                afterRun={<CurrentResults results={curResults} errors={curErrors} tracks={tracksFlow} sel={flowSel} setSel={setFlowSel} stale={!!curSig && curSig !== planSig} temp={curSettings.copperTemp} />} />
+                afterRun={<CurrentResults results={curResults} errors={curErrors} tracks={tracksFlow} sel={flowSel} setSel={setFlowSel} stale={!!curSig && curSig !== planSig} temp={curSettings.copperTemp} />}
+                kz={board.thermalMeasure?.calib && result?.model === 'lagen' ? { value: board.thermalMeasure.calib.kz, calibrated: board.thermalMeasure.calib.n } : undefined}
+                measure={<ThermalMeasurePanel board={board} result={result} simAmbient={settings.ambient} onChange={b => editBoard(b, { view: true })} calibrate={calibrateThermal} selected={selected} />} />
             </>}
             {tab === 'measure' && <div className="seg measureseg">
               <button className={measureView === 'sim' ? 'on' : ''} onClick={() => setMeasureView('sim')}>Simulation</button>
@@ -1232,8 +1256,9 @@ export function App() {
               selected={selected} toggleSwitch={toggleSwitch} power={simPower} applyPowers={applyPowers} findings={simFindings} simTime={simData ? simData.t[simData.t.length - 1] : 0} failed={simFailed}
               fwSrc={fwSrc} setFwSrc={setFwSrc} fwOn={fwOn} setFwOn={setFwOn} fw={fw} fwActive={fwActive} serial={serial} fwError={fwError}
               showPart={r => { setSelected(r); viewer.current?.focus(r) }} />}
-            {tab === 'emc' && <EmcPanel board={board} result={emc} run={runEmc} selNet={emcNet} setSelNet={setEmcNet} />}
+            {tab === 'emc' && <EmcPanel board={board} result={emc} run={runEmc} selNet={emcNet} setSelNet={setEmcNet} selLoop={emcLoop} setSelLoop={setEmcLoop} />}
             {tab === 'checks' && <ChecksPanel board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onChange={b => editBoard(b, { view: true })} stale={staleRes} onShow={f => { setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
+            {tab === 'checks' && <MatePanel board={board} onChange={b => editBoard(b, { view: true })} />}
             {tab === 'bom' && <BomPanel key={proj} board={board} go={setTab} onChange={editBoard} caseBom={caseStudio.bom} simChecks={orderChecks} />}
           </aside>
         )}
