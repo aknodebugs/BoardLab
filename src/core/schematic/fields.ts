@@ -60,7 +60,7 @@ const NUM: Record<NumField, { key: string; re: RegExp; get: (p: Record<string, s
 }
 const isNum = (k: FieldKey): k is NumField => k === 'lcsc' || k === 'mpn' || k === 'manufacturer'
 /** Schlüssel, die keine eigenen Felder sind: Bibliotheks- und Importangaben sowie die Teilenummern (eigene Spalten). */
-const HIDDEN = /^(reference|value|footprint|datasheet|description|footprintid|libref|ki_.*|sheet ?file|sheet ?name)$/i
+const HIDDEN = /^(reference|value|footprint|datasheet|description|footprintid|libref|ki_.*|sheet ?file|sheet ?name|3d model title)$/i
 export const isHiddenProp = (k: string) => { const t = k.trim(); return HIDDEN.test(t) || LCSC_KEY.test(t) || MPN_KEY.test(t) || MAN_KEY.test(t) }
 const hasAlias = (props: Record<string, string>, f: NumField) => Object.keys(props).some(k => k !== NUM[f].key && NUM[f].re.test(k.trim()))
 const realSymbols = (s: Schematic | undefined, ref: string) => s ? s.symbols.filter(y => y.ref === ref && !isPowerDef(s.defs[y.def])) : []

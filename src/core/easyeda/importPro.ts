@@ -290,6 +290,7 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
     if (str(da.Manufacturer)) props.Manufacturer = str(da.Manufacturer)
     if (str(da.Datasheet)) props.Datasheet = str(da.Datasheet)
     if (str(da['JLCPCB Part Class'])) props['JLCPCB Part Class'] = str(da['JLCPCB Part Class'])
+    if (str(da['3D Model Title'])) props['3D Model Title'] = str(da['3D Model Title'])
     // Wert: eigener Wert, sonst Bauteilname bzw. Hersteller-Teilenummer – die LCSC-Bezeichnung ist oft eine chinesische Beschreibung
     const value = av('Value') || str(da.Value) || str(devMeta.title) || str(da['Manufacturer Part']) || str(da['LCSC Part Name'])
     const f: Footprint = {

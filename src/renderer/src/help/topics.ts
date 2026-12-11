@@ -273,7 +273,18 @@ export const TOPICS: HelpTopic[] = [
       { tip: 'Für die Gehäusekonstruktion: „Als STEP speichern" gibt Platine und Bauteile an Fusion 360 & Co. weiter.' },
       { tip: 'Ein Netz in 3D zeigen: im Layout in der **Netzübersicht** (Taste N) das Netz anklicken und **In 3D zeigen** wählen. Das Netz bleibt hell, alles andere wird dunkel. Ein Klick auf Kupfer wechselt zu dessen Netz, **Netz … ✕** oben hebt die Markierung auf.' }
     ],
-    see: ['open', 'checks', 'step-export', 'layout-nets']
+    see: ['open', 'checks', 'auto-models', 'step-export', 'layout-nets']
+  },
+  {
+    id: 'auto-models', title: 'Echte 3D-Modelle automatisch zuordnen', group: 'Ansicht',
+    summary: 'Bauteile ohne 3D-Modell (z. B. aus EasyEDA Pro) bekommen ohne Knopfdruck das Modell des Herstellerteils oder einer passenden KiCad-Bauform.',
+    body: [
+      { steps: ['Projekt öffnen oder Schaltplan auf die Platine übernehmen. Im Hintergrund sucht BoardLab für jedes Bauteil ohne Modell eines – je Bauteiltyp einmal.', 'Zuerst die **KiCad-Bibliothek** (offline): gesucht wird die Bauform mit denselben Pads, unabhängig vom Namen (EasyEDA „C0603" findet KiCad „C_0603_1608Metric").', 'Danach über die **LCSC-Nummer** das Modell des Herstellerteils bei EasyEDA (Internet nötig). Fehlt die Nummer, sucht BoardLab sie über die Hersteller-Teilenummer – nur bei eindeutigem Treffer. Ein Herstellermodell ersetzt das KiCad-Modell.', 'Unter **Ansicht → Je Bauteil** steht für jedes Bauteil die Quelle und der Grund, falls keins passte.'] },
+      { list: ['Ein Modell wird nur genommen, wenn seine **Pads auf die des Bauteils passen**: alle Pads höchstens 0,4 mm daneben, mindestens 80 % höchstens 0,15 mm (große Kühlflächen dürfen kleiner oder größer sein). Drehung und Lage des Modells folgen aus den Pads.', 'Nennen beide Bauform-Namen Gehäusemaße (EasyEDA „L3.0-W3.0", KiCad „3x3mm"), müssen sie übereinstimmen.', 'Passt nichts, erzeugt BoardLab den Körper aus Gehäusetyp und Pads – lieber das als ein schief sitzendes Modell.', 'Die Zuordnung wird mit dem Projekt gespeichert; KiCad-Modelle und geladene EasyEDA-Modelle liegen danach im Bibliotheksordner und gehen auch offline.'] },
+      { tip: 'Bremst EasyEDA nach vielen Abfragen (Meldung „online nicht erreichbar"), später **Erneut suchen** klicken. BoardLab fragt höchstens zwei Teile gleichzeitig und pausiert nach einer Sperre selbst.' },
+      { warn: 'Eigene Modelle (Auswahl → Lage des Modells) und in die Datei eingebettete Modelle bleiben immer unberührt.' }
+    ],
+    see: ['view', 'step-export', 'open']
   },
   {
     id: 'step-export', title: '3D-Modell für Fusion 360 & Co. (STEP)', group: 'Ansicht',

@@ -11,6 +11,8 @@ import { homedir, tmpdir } from 'node:os'
 import { execFile } from 'node:child_process'
 import { mkdtemp } from 'node:fs/promises'
 import { JLC_PARTS_MAX } from '../core/export/bomPrice'
+import { matchKicad, type MatchItem } from './fpMatch'
+import { existsSync } from 'node:fs'
 
 export interface ExtCtx { libDir: string; settingsFile: string }
 /** Einstellungen (DigiKey-Zugang) liegen im Benutzerprofil, nicht im Bibliotheksordner. */
@@ -54,6 +56,8 @@ export interface PartData {
   easyeda: unknown
   /** LCSC und EasyEDA haben geantwortet und führen die Nummer beide ausdrücklich nicht (Tippfehler, nie vergeben) */
   unknown?: true
+  /** EasyEDA hat ausdrücklich geantwortet, dass es das Teil nicht führt (sonst heißt easyeda = null: keine Antwort) */
+  easyedaNone?: true
 }
 
 /**
@@ -73,33 +77,60 @@ export function partAnswer(code: string, l: PromiseSettledResult<Uint8Array | st
   }
   const lj = body(l), ej = body(e)
   const lcsc = lj?.result ?? null, easyeda = ej?.result ?? null
-  if (lcsc || easyeda) return { lcsc, easyeda }
   const lcscNone = !!lj && lj.ok !== false && (lj.ok === true || lj.code === 200)
   const easyedaNone = !!ej && ej.success !== true && (ej.code === 404 || /not\s*found/i.test(String(ej.message ?? '')))
+  if (lcsc || easyeda) return { lcsc, easyeda, ...(!easyeda && easyedaNone ? { easyedaNone: true as const } : {}) }
   if (lcscNone && easyedaNone) return { lcsc: null, easyeda: null, unknown: true }
   throw new Error('Weder LCSC noch EasyEDA liefern Daten zu ' + code)
 }
 
 /** Bauteildaten zu einer LCSC-Nummer: LCSC-Katalog (Parameter, Preise, Datenblatt) und EasyEDA (Symbol, Footprint, 3D-Modell). */
+// EasyEDA drosselt bei vielen schnellen Abfragen (CloudFront „403 Request blocked"). Darum höchstens zwei Abfragen
+// gleichzeitig mit kurzem Abstand; nach einer Sperre eine Weile gar nicht fragen, statt sie zu verlängern.
+let eeActive = 0, eeLast = 0, eeBlockedUntil = 0
+const eeQueue: (() => void)[] = []
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+/** Abfrage bei easyeda.com mit Drossel; wirft bei Sperre sofort (Aufrufer versucht es später wieder). */
+export async function easyedaGet(url: string, init?: RequestInit): Promise<Uint8Array> {
+  if (Date.now() < eeBlockedUntil) throw new Error('EasyEDA bremst gerade (zu viele Abfragen) – später erneut')
+  if (eeActive >= 2) await new Promise<void>(r => eeQueue.push(r))
+  eeActive++
+  try {
+    const wait = eeLast + 350 - Date.now(); if (wait > 0) await sleep(wait)
+    eeLast = Date.now()
+    try { return await get(url, init) } catch (e) {
+      if (/antwortet mit (403|429)/.test((e as Error).message)) eeBlockedUntil = Date.now() + 90_000
+      throw e
+    }
+  } finally { eeActive--; eeQueue.shift()?.() }
+}
+/** Sperrt EasyEDA gerade? (für Tests und die Anzeige) */
+export const easyedaBlocked = () => Date.now() < eeBlockedUntil
+export const resetEasyedaThrottle = () => { eeBlockedUntil = 0; eeLast = 0 }
+
 async function partData(ctx: ExtCtx, code: string): Promise<PartData> {
   // Eine unbekannte Nummer kommt nicht in den Zwischenspeicher: ein neu gelistetes Teil soll beim nächsten Abruf
   // ankommen. Und sie gilt auch dann, wenn noch ein alter Stand auf der Platte liegt – das ist eine Auskunft, kein Ausfall.
-  let unknown: PartData | undefined
+  // Hat nur EasyEDA nicht geantwortet (Netz, Drossel), wird das Ergebnis nicht gespeichert – sonst gälte das Teil eine
+  // Woche lang als „ohne Footprint und 3D-Modell". Ältere Speicherstände ohne diese Unterscheidung werden nachgefragt.
+  const file = join(ctx.libDir, 'online', 'parts', code + '.json')
+  let old: PartData | null = null, fresh = false
   try {
-    const b = await cached(join(ctx.libDir, 'online', 'parts', code + '.json'), WEEK, async () => {
-      const [l, e] = await Promise.allSettled([
-        get('https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=' + code),
-        get(`https://easyeda.com/api/products/${code}/components?version=6.4.19.5`)
-      ])
-      const d = partAnswer(code, l, e)
-      if (d.unknown) { unknown = d; throw new Error(`LCSC und EasyEDA führen ${code} nicht`) }
-      return new TextEncoder().encode(JSON.stringify(d))
-    })
-    return unknown ?? JSON.parse(text(b)) as PartData
-  } catch (err) {
-    if (unknown) return unknown
-    throw err
-  }
+    const st = await stat(file)
+    old = JSON.parse(text(await readFile(file))) as PartData
+    fresh = Date.now() - st.mtimeMs < WEEK
+    if (fresh && (old.easyeda || old.easyedaNone)) return old
+  } catch { /* nicht vorhanden */ }
+  const [l, e] = await Promise.allSettled([
+    // frischer LCSC-Stand, nur EasyEDA fehlte: LCSC nicht erneut fragen
+    fresh && old?.lcsc ? Promise.resolve(JSON.stringify({ ok: true, result: old.lcsc })) : get('https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=' + code),
+    easyedaGet(`https://easyeda.com/api/products/${code}/components?version=6.4.19.5`)
+  ])
+  let d: PartData
+  try { d = partAnswer(code, l, e) } catch (err) { if (old) return old; throw err }
+  if (d.unknown) return d
+  if (d.easyeda || d.easyedaNone) { await mkdir(dirname(file), { recursive: true }); await writeFile(file, JSON.stringify(d)) }
+  return d
 }
 
 // ---------- Autorouter (Freerouting) ----------
@@ -275,7 +306,7 @@ export async function handleExt(method: string, route: string, body: string, ctx
       const id = q('uuid')
       if (!/^[0-9a-f]{32}$/i.test(id)) return fail('Ungültige Modellkennung', 400)
       const b = await cached(join(ctx.libDir, 'online', 'models', id + '.step'), Infinity, async () => {
-        const d = await get('https://modules.easyeda.com/qAxj6KHrDKw4blvCG8QJPs7Y/' + id, { headers: { Accept: '*/*' } })
+        const d = await easyedaGet('https://modules.easyeda.com/qAxj6KHrDKw4blvCG8QJPs7Y/' + id, { headers: { Accept: '*/*' } })
         if (!text(d.subarray(0, 12)).startsWith('ISO-10303')) throw new Error('Die Quelle liefert keine STEP-Datei')
         return d
       })
@@ -313,6 +344,13 @@ export async function handleExt(method: string, route: string, body: string, ctx
       })
       if (!r.ok) return fail(r.status === 429 ? 'DigiKey: Tageslimit der Abfragen erreicht' : `DigiKey antwortet mit ${r.status}`)
       return { status: 200, type: 'application/json', body: new Uint8Array(await r.arrayBuffer()) }
+    }
+    if (u.pathname === '/kicadmatch' && method === 'POST') {
+      // Bauteile ohne 3D-Modell: passende KiCad-Bauform über die Pads suchen (offline, Bibliotheksordner)
+      if (!existsSync(join(ctx.libDir, 'index', 'footprints.json'))) return json({ hits: {}, noLibrary: true })
+      const items = (JSON.parse(body) as { items?: MatchItem[] }).items ?? []
+      if (items.length > 2000) return fail('Zu viele Bauteile auf einmal', 400)
+      return json({ hits: await matchKicad(ctx.libDir, items) })
     }
     if (u.pathname === '/route/status') return json(await routerStatus(ctx))
     if (u.pathname === '/route/run' && method === 'POST') {

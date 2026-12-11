@@ -42,6 +42,7 @@ export function partFields(av: (k: string) => string, da: Rec, devMeta: Rec): { 
   if (pick('Manufacturer')) props.Manufacturer = pick('Manufacturer')
   if (pick('Datasheet')) props.Datasheet = pick('Datasheet')
   if (pick('JLCPCB Part Class')) props['JLCPCB Part Class'] = pick('JLCPCB Part Class')
+  if (pick('3D Model Title')) props['3D Model Title'] = pick('3D Model Title') // Name des EasyEDA-Modells, trägt oft die Höhe
   const value = av('Value') || str(da.Value) || str(devMeta.title) || pick('Manufacturer Part') || pick('LCSC Part Name')
   const noPcb = no(pick('Convert to PCB')), noBom = no(pick('Add into BOM'))
   return { value, props, dnp: noPcb || noBom, noPcb, noBom }

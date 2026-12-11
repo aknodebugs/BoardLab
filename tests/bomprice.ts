@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { announceSortiment, bomPriceSource, codesToAsk, emptyAnswers, fetchOnlinePrices, gapReason, importClasses, JLC_CHUNK, noteLcscAnswer, onlinePrice, onSortiment, priceBom, priceGaps, SORTIMENT_EVENT, sortimentLoader, sortimentPrices, tablePrice, tierPrice, type LcscAnswers, type PriceSource, type Sortiment } from '../src/core/export/bomPrice'
-import { handleExt, partAnswer } from '../src/net/ext'
+import { easyedaBlocked, resetEasyedaThrottle, handleExt, partAnswer } from '../src/net/ext'
 import { bomLines, jlcClassOf, lcscOf } from '../src/core/export/jlc'
 import type { Board, Footprint } from '../src/core/model'
 import { JLC_PART_PRICES, JLC_PRICES_BUILT } from '../src/core/design/prices.gen'
@@ -298,11 +298,12 @@ const mini = sortimentPrices(jlcJson('2026-12-10T05:00:00.000Z', [
   // Ende zu Ende über /ext/part (Server-Teil, Netz nachgestellt) → Auswertung wie lcscPart → Stückliste
   const ctx = { libDir: mkdtempSync(join(tmpdir(), 'boardlab-bom-')), settingsFile: join(mkdtempSync(join(tmpdir(), 'boardlab-set-')), 'settings.json') }
   const realFetch = globalThis.fetch
-  let calls = 0, mode: 'none' | 'offline' | 'part' = 'none'
+  let calls = 0, mode: 'none' | 'offline' | 'part' | 'eeblock' = 'none'
   globalThis.fetch = (async (input: string | URL | Request) => {
     calls++
     if (mode === 'offline') throw new TypeError('fetch failed')
     const lcsc = String(input instanceof Request ? input.url : input).includes('lcsc.com')
+    if (mode === 'eeblock') return lcsc ? new Response(LCSC_PART, { status: 200 }) : new Response('<html>Request blocked</html>', { status: 403 })
     const body = mode === 'part' ? (lcsc ? LCSC_PART : EE_PART) : lcsc ? LCSC_NONE : EE_NONE
     return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } })
   }) as typeof fetch
@@ -351,6 +352,22 @@ const mini = sortimentPrices(jlcJson('2026-12-10T05:00:00.000Z', [
     calls = 0
     const k5 = await part('C777777777')
     ok(k5.status === 200 && calls === 0 && !k5.json.unknown, 'frischer Stand nur mit EasyEDA-Daten: unverändert aus dem Zwischenspeicher')
+    // EasyEDA sperrt (403), LCSC antwortet: Daten ja, aber nicht gespeichert; Drossel pausiert; danach wird nachgefragt
+    mode = 'eeblock'; calls = 0
+    const b1 = await part('C666666666')
+    ok(b1.status === 200 && parseLcscPart(b1.json.lcsc)?.code === 'C25804' && !b1.json.easyeda && !existsSync(file('C666666666')), 'EasyEDA gesperrt: LCSC-Daten geliefert, halbes Ergebnis nicht gespeichert')
+    ok(easyedaBlocked(), 'nach 403 fragt BoardLab EasyEDA eine Weile nicht mehr')
+    calls = 0
+    await part('C666666665')
+    ok(calls === 1, 'während der Sperre nur LCSC gefragt, EasyEDA nicht')
+    resetEasyedaThrottle(); mode = 'part'
+    const b2b = await part('C666666666')
+    ok(b2b.status === 200 && !!b2b.json.easyeda && existsSync(file('C666666666')), 'nach der Sperre: EasyEDA-Daten da und gespeichert')
+    // alter Zwischenspeicher aus der Zeit vor der Unterscheidung (frisch, EasyEDA leer, ohne Vermerk): wird nachgefragt
+    writeFileSync(file('C555555555'), JSON.stringify({ lcsc: JSON.parse(LCSC_PART).result, easyeda: null }))
+    calls = 0
+    const b3 = await part('C555555555')
+    ok(calls === 1 && !!b3.json.easyeda, 'vergifteter alter Stand (EasyEDA leer ohne Vermerk): nur EasyEDA nachgefragt')
   } finally { globalThis.fetch = realFetch }
 }
 

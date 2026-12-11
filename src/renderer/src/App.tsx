@@ -6,6 +6,7 @@ import { classify } from '@core/packages'
 import { defaultThermalSettings, type ThermalResult, type ThermalSettings } from '@core/thermal/solver'
 import { resolvePart, suggestHeatsink, heatsinkById, type PartLibrary, type ResolvedPart } from '@core/parts/resolve'
 import { Viewer, type StepMeshData } from './three/viewer'
+import { applyAuto, autoCandidates, findModels, type AutoModel } from './modelAuto'
 import { defaultTransform, deleteModel, libModelKey, libraryPlacements, loadLibrary, saveModel, type LibraryModel, type ModelTransform } from './modelLibrary'
 import { MASKS, type BoardStyle, type MaskColor } from './three/paint'
 import { turboCss } from './three/colormap'
@@ -395,6 +396,31 @@ export function App() {
     const skip = new Set([...own, ...emb].map(p => p.ref).filter((r): r is string => !!r))
     return [...emb, ...own, ...kicadPlacements(board, k => stepMeshes.has(k), skip), ...easyedaPlacements(board, k => stepMeshes.has(k), skip)]
   }, [board, modelLib, stepMeshes])
+  // Automatische 3D-Modellsuche für Bauteile ohne Modell (EasyEDA-Import u. a.): je Bauteiltyp einmal, Ergebnis im Projekt.
+  // Ohne Verlaufsschritt eingetragen – nach „Rückgängig" trägt sie die bekannten Modelle sofort wieder ein, ohne erneut zu suchen.
+  const autoKnown = useRef(new Map<string, AutoModel>())
+  const autoBusy = useRef(false)
+  const [autoState, setAutoState] = useState<{ msg: string; found: Map<string, AutoModel> }>({ msg: '', found: new Map() })
+  const [autoRev, setAutoRev] = useState(0)
+  const autoBoardName = useRef('')
+  useEffect(() => {
+    if (!board || !realModels || autoBusy.current) return
+    // neues Projekt: gescheiterte Online-Suchen (Netz weg, EasyEDA bremst) dürfen erneut versucht werden
+    if (autoBoardName.current !== board.name) { autoBoardName.current = board.name; for (const [k, v] of autoKnown.current) if (v.retry) autoKnown.current.delete(k) }
+    const embedded = new Set((board.models3d ?? []).map(m => m.ref))
+    const cands = autoCandidates(board, f => !!modelLib[libModelKey(f.lib)] || embedded.has(f.ref))
+    if (!cands.length) return
+    if (applyAuto(board, autoKnown.current) !== board) { setBoard(b => b && applyAuto(b, autoKnown.current)); return }
+    autoBusy.current = true
+    void findModels(cands, autoKnown.current, {
+      onResult: found => { for (const [k, v] of found) autoKnown.current.set(k, v); setAutoState(s => ({ ...s, found: new Map(autoKnown.current) })); setBoard(b => b && applyAuto(b, autoKnown.current)) },
+      onProgress: msg => setAutoState(s => ({ ...s, msg }))
+    }).finally(() => { autoBusy.current = false; setAutoState(s => ({ ...s, msg: '', found: new Map(autoKnown.current) })); setAutoRev(r => r + 1) })
+  }, [board, realModels, modelLib, autoRev])
+  const retryAuto = useCallback(() => {
+    for (const [k, v] of autoKnown.current) if (v.retry || v.src !== 'easyeda') autoKnown.current.delete(k)
+    setAutoRev(r => r + 1)
+  }, [])
   // nicht bestückte Bauteile zeigt die 3D-Ansicht ohne Modell (wie die erzeugten Körper); der STEP-Export bleibt vollständig
   const dnpRefs = useMemo(() => new Set((board?.footprints ?? []).filter(f => f.dnp && f.ref).map(f => f.ref)), [board])
   useEffect(() => { if (board) viewer.current?.setModels(placements.filter(p => !p.ref || !dnpRefs.has(p.ref)), stepMeshes) }, [stepMeshes, board, placements, viewRev, dnpRefs])
@@ -1219,7 +1245,7 @@ export function App() {
 
         {board && (
           <aside data-help={TAB_HELP[tab]}>
-            {tab === 'view' && <ViewPanel board={board} pkgs={pkgs} style={style} setStyle={setStyle} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} placements={placements} exportStep={exportStep} onChange={editBoard} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
+            {tab === 'view' && <ViewPanel board={board} pkgs={pkgs} style={style} setStyle={setStyle} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} placements={placements} exportStep={exportStep} autoState={autoState} retryAuto={retryAuto} onChange={editBoard} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
             {tab === 'case' && caseStudio.panel}
             {tab === 'flow' && <>
               <FlowViewBar view={flowView} setView={setFlowView} mode={curMode} setMode={setCurMode} layer={curLayer} setLayer={setCurLayer} layers={board.copperLayers}

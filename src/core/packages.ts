@@ -49,7 +49,9 @@ export function classify(f: Footprint): PkgInfo {
   // Höhe aus den Quelldaten hat Vorrang vor der Schätzung
   // USB: „H7.45" o. Ä. im EasyEDA-Namen ist ein Einbaumaß, nicht die Höhe der Buchse
   if (pk.kind === 'none' || pk.kind === 'header' || pk.kind === 'socket' || pk.kind === 'usb') return pk
-  const nameH = +(f.lib.toUpperCase().match(/[-_ ]H(\d+(?:\.\d+)?)(?:$|[-_ ])/)?.[1] ?? 0)
+  // EasyEDA nennt die Höhe oft nur im Namen des 3D-Modells („CAP-TH_D12.5-H20.0-P5.00"), nicht in dem der Bauform
+  const hOf = (n: string) => +(n.toUpperCase().match(/[-_ ]H(\d+(?:\.\d+)?)(?:$|[-_ ])/)?.[1] ?? 0)
+  const nameH = hOf(f.lib) || hOf(f.props['3D Model Title'] ?? '')
   const h = f.height && f.height > 0.2 ? f.height : nameH
   if (h > 0.2 && h < 60) pk.h = Math.round(h * 100) / 100
   return pk
