@@ -329,7 +329,7 @@ export function FieldTable({ board, onApply, onClose, select, focus, filter }: {
     const fps = new Map<string, Footprint>()
     if (ids.length) {
       setBusy('Lade Footprints …')
-      for (const id of ids) { const f = await loadFootprint(id); if (f) fps.set(id, f) }
+      for (const id of ids) { const f = boardRef.current.schematic?.footprints?.[id] ?? await loadFootprint(id); if (f) fps.set(id, f) }
       if (!alive.current) return
       setBusy('')
     }

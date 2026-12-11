@@ -386,7 +386,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
       const swaps = nl.parts.filter(p => { const f = board.footprints.find(g => g.ref === p.ref); return f && p.footprint && (f.props.FootprintId ?? f.lib).split(':').pop()!.toUpperCase() !== p.footprint.split(':').pop()!.toUpperCase() })
       const need = [...new Set([...nl.parts.filter(p => p.footprint && !board.footprints.some(f => f.ref === p.ref)), ...swaps].map(p => p.footprint))]
       const fps = new Map<string, Footprint>()
-      for (const id of need) { const f = await loadFootprint(id); if (f) fps.set(id, f) }
+      for (const id of need) { const f = sch.footprints?.[id] ?? await loadFootprint(id); if (f) fps.set(id, f) }
       const plan = ecoPlan(board, nl, fps)
       if (!plan.changes.length) { setEco(null); setEcoDone({ text: 'Schaltplan und Platine stimmen überein – nichts zu ändern.', notes: plan.notes }); return }
       // Entfernen ist standardmäßig abgewählt (Bauteile, die nur auf der Platine liegen, sind oft Absicht: Befestigung, Testpunkte)

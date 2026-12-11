@@ -371,6 +371,7 @@ Neben einem geöffneten Projekt legt BoardLab eine kleine Sperrdatei `.~<Name>.b
 - KiCad `.kicad_pcb`
 - Altium Designer `.PcbDoc`
 - EasyEDA Pro `.epro2`, `.epru` und Zip-Sicherungen – mit Schaltplan
+- EasyEDA Pro im älteren Format `.epro` („V2") – Schaltplan samt Bauformen; eine Platine darin wird noch nicht gelesen, dafür als `.epro2` speichern
 - EasyEDA-Pro-Arbeitsdatei `.eprj2` (die Datenbank der Desktop-App, mit Schaltplan)
 - EasyEDA-Pro-Ordnerprojekt `.eprj3` (Desktop-App: liest die Platine aus dem Unterordner `pcb` und die Blätter aus `sch`), einzelne `.epcb2` oder der Projektordner als Zip
 - EasyEDA Standard `.json`

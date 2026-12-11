@@ -8,7 +8,8 @@ import { defaultRules } from '../rules'
 import { svgPath } from '../import/outlineFile'
 import { svgArcMid } from '../library/online'
 import { refillZones } from '../edit/pour'
-import { importEasyedaProText } from './importPro'
+import { importEasyedaProDocs, importEasyedaProText } from './importPro'
+import { isEproV2, readEproV2 } from './eproV2'
 
 const U = 0.254
 type Rec = Record<string, unknown>
@@ -226,6 +227,13 @@ export function importEasyedaStdText(text: string, name: string): Board {
 
 /** Zip aus EasyEDA: Pro-Projekt (.epru darin) oder Standard-Export (mehrere .json, die Platine wird herausgesucht). */
 export function importEasyedaArchive(bytes: Uint8Array, name: string): Board {
+  // ältere EasyEDA-Pro-Projektdatei .epro (V2): project.json plus ein Ordner je Dokumentart
+  const all = unzipSync(bytes, { filter: f => f.name === 'project.json' || /^(SHEET|SYMBOL|FOOTPRINT|PCB)\//.test(f.name) })
+  if (isEproV2(Object.keys(all))) {
+    const v2 = readEproV2(all)
+    const b = importEasyedaProDocs(v2.docs, v2.title || name, { sheetTitles: v2.sheetTitles, warnings: v2.hasPcb ? ['Die Platine in dieser .epro (älteres Format) wird noch nicht gelesen – übernommen ist der Schaltplan. Für die Platine in EasyEDA Pro als .epro2 speichern.'] : [] })
+    return b
+  }
   const files = unzipSync(bytes, { filter: f => /\.(epru|json|epcb2|esch2|eprj3)$/i.test(f.name) })
   const epru = Object.keys(files).find(k => /\.epru$/i.test(k))
   if (epru) return importEasyedaProText(strFromU8(files[epru]), name)

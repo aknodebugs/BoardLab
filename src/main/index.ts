@@ -60,7 +60,7 @@ useLibrary(libraryDir)
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }])
 
 /** Datei, die beim Start mitgegeben wurde (Doppelklick / „Öffnen mit" / Kommandozeile). */
-const initialFile = process.argv.slice(1).find(a => /\.(kicad_pcb|pcbdoc|boardlab|epro2|epru|eprj[23]?|epcb2|json)$/i.test(a) && existsSync(a))
+const initialFile = process.argv.slice(1).find(a => /\.(kicad_pcb|pcbdoc|boardlab|epro2?|epru|eprj[23]?|epcb2|json)$/i.test(a) && existsSync(a))
 
 let mainWin: BrowserWindow | null = null
 function createWindow() {
@@ -86,7 +86,7 @@ const saveDialog = (o: Electron.SaveDialogOptions) => mainWin ? dialog.showSaveD
 ipcMain.handle('board:open', async () => {
   const r = await openDialog({
     title: 'Platine öffnen',
-    filters: [{ name: 'Platinen (KiCad, Altium, EasyEDA, BoardLab)', extensions: ['kicad_pcb', 'PcbDoc', 'epro2', 'epru', 'eprj', 'eprj2', 'eprj3', 'epcb2', 'json', 'zip', 'boardlab'] }, { name: 'Alle Dateien', extensions: ['*'] }],
+    filters: [{ name: 'Platinen (KiCad, Altium, EasyEDA, BoardLab)', extensions: ['kicad_pcb', 'PcbDoc', 'epro2', 'epro', 'epru', 'eprj', 'eprj2', 'eprj3', 'epcb2', 'json', 'zip', 'boardlab'] }, { name: 'Alle Dateien', extensions: ['*'] }],
     properties: ['openFile']
   })
   if (r.canceled || !r.filePaths[0]) return null
@@ -95,11 +95,11 @@ ipcMain.handle('board:open', async () => {
   return b
 })
 // Gegenplatine für die Steckverbinder-Prüfung: nur lesen, kein Projektwechsel; Lesen per Pfad nur für Platinendateien
-const BOARD_FILE = /\.(kicad_pcb|pcbdoc|epro2|epru|eprj|eprj2|eprj3|epcb2|json|zip|boardlab)$/i
+const BOARD_FILE = /\.(kicad_pcb|pcbdoc|epro2?|epru|eprj|eprj2|eprj3|epcb2|json|zip|boardlab)$/i
 ipcMain.handle('board:pick', async () => {
   const r = await openDialog({
     title: 'Gegenplatine wählen',
-    filters: [{ name: 'Platinen (KiCad, Altium, EasyEDA, BoardLab)', extensions: ['kicad_pcb', 'PcbDoc', 'epro2', 'epru', 'eprj', 'eprj2', 'eprj3', 'epcb2', 'json', 'zip', 'boardlab'] }],
+    filters: [{ name: 'Platinen (KiCad, Altium, EasyEDA, BoardLab)', extensions: ['kicad_pcb', 'PcbDoc', 'epro2', 'epro', 'epru', 'eprj', 'eprj2', 'eprj3', 'epcb2', 'json', 'zip', 'boardlab'] }],
     properties: ['openFile']
   })
   return r.canceled || !r.filePaths[0] ? null : readBoard(r.filePaths[0])

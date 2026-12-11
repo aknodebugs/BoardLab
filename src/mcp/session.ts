@@ -159,6 +159,8 @@ export class Session {
     return s
   }
   private loadFootprint(id: string): Footprint | null {
+    // Bauformen aus der importierten Projektdatei (z. B. „EasyEDA:…") stehen am Schaltplan
+    const own = this.board?.schematic?.footprints?.[id]; if (own) return own
     const [lib, name] = id.split(':')
     if (!lib || !name) return null
     const f = join(libraryDir(), fpPath(lib, name))
@@ -227,7 +229,7 @@ export class Session {
     const b = this.need()
     let p = a.path ? resolve(a.path) : this.file
     if (!p) throw new Error('Für ein neues Projekt ist beim ersten Speichern ein Pfad nötig (path).')
-    if (!/\.boardlab$/i.test(p)) p = p.replace(/\.(kicad_pcb|pcbdoc|epro2|epru|eprj[23]?|epcb2|json|zip)$/i, '') + '.boardlab' // Originaldateien werden nie überschrieben
+    if (!/\.boardlab$/i.test(p)) p = p.replace(/\.(kicad_pcb|pcbdoc|epro2?|epru|eprj[23]?|epcb2|json|zip)$/i, '') + '.boardlab' // Originaldateien werden nie überschrieben
     writeFileSync(p, saveProject(b)); this.file = p
     return { saved: p, hint: 'In BoardLab über „Öffnen…" laden (oder Doppelklick auf die Datei).' }
   }

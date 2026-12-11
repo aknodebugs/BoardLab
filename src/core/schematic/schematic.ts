@@ -38,6 +38,8 @@ export interface Schematic {
   sheets?: SchSheet[]
   /** Freie Texte aus dem Import (nur Anzeige, verbinden nichts). */
   notes?: SchNote[]
+  /** Bauformen aus der importierten Projektdatei (z. B. „EasyEDA:C0805"), die in keiner Bibliothek stehen – „Auf die Platine" nimmt sie von hier. */
+  footprints?: Record<string, import('../model').Footprint>
 }
 export interface SchSheet { name: string; x0: number; y0: number; x1: number; y1: number }
 export interface SchNote { at: Vec2; text: string; size: number }

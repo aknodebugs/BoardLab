@@ -26,7 +26,7 @@ Tests), [Stand und Grenzen](#stand) und der [Härtetest des Entwurfs](docs/HAERT
    **ohne KI** (der Auftrag wird dann nach Stichworten gelesen, z. B. „ESP32 mit CAN-Bus, zwei Relais-Ausgängen und
    24 V“); alternativ mit einem lokalen Modell (Ollama, Einrichtung per Klick) oder einem Claude-Abo. Es entstehen
    Schaltplan, Platine, Bewertung und Fertigungsordner; bestellt wird nichts.
-4. **Eigene Platinen:** *Platine öffnen …* liest `.kicad_pcb`, Altium `.PcbDoc` (binär) und EasyEDA (`.epro2`, `.json`).
+4. **Eigene Platinen:** *Platine öffnen …* liest `.kicad_pcb`, Altium `.PcbDoc` (binär) und EasyEDA (`.epro2`, `.epro`, `.json`).
 
 Was ohne Zusatz läuft und was nicht: Mitgeliefert ist eine **Grundbibliothek** mit den Bauteilen der Schaltungsbausteine
 und des Entwurfs. Für die ganze KiCad-Bibliothek (rund 23.000 Symbole, 15.000 Footprints, 3D-Modelle) siehe
@@ -359,6 +359,7 @@ oder ohne echte Gegenstelle geprüft wurde, steht es dabei. Offene Punkte stehen
 | Rechner: Leiterbahnbreite, Via-Strom, Impedanz und Differenzpaar mit JLCPCB-Lagenaufbau, Abstand nach Spannung, E-Reihen, Spannungsteiler – Ergebnis als Regel übernehmen | fertig |
 | Prüfpunkte an Netz (freier Platz auf Bahn, Fläche oder Stich) und Passermarken (Vorschlag je bestückter Seite, freier Hof, Regelprüfung) | fertig |
 | Import EasyEDA Pro (`.epro2`, `.epru`) und EasyEDA Standard (`.json`, Zip) | fertig; Pro an einer echten Platine geprüft, Standard nur an nachgebauten Daten |
+| Import EasyEDA Pro im älteren Format (`.epro`) | Schaltplan mit Symbolen und Bauformen fertig, an einem echten Projekt gegen dieselbe Datei als `.epro2` geprüft; Platine darin noch nicht |
 | Layout: Umriss aus SVG/DXF (freie Platinenform mit Ausschnitten), Logo aus SVG/DXF, Beschriftung, Teardrops, Via-Stitching | fertig |
 | Bestellampel, Bestückungsvorschau mit Pin 1, Bauteilkosten aus der LCSC-Preisstaffel, Stückliste mit Stückpreis, Summe je Platine und Bestellung (Reiter „Stückliste & Export", `src/core/export/bomPrice.ts`, Test `tests/suggest.ts`) | fertig |
 | 15 Schaltungsbausteine im Schaltplan (USB-C, LDO, Abwärtsregler 3,3 V und 5 V, ESP32-S3, LED, I²C, Verpolschutz, Lastschalter, Li-Ion-Lader, Motortreiber, USB-Seriell, CAN, RS-485, Quarz) mit JLC-Teilen | fertig |

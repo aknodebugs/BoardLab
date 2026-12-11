@@ -5,7 +5,8 @@ import { unzipSync, strFromU8 } from 'fflate'
 import type { Board, Footprint, Graphic, Pad, Pour, Shape, TextItem, Track, Vec2, Via, Zone } from '../model'
 import { chainLoops, circlePoints, emptyBBox, polyArea, rotate, shapeBBox } from '../geom'
 import { defaultRules } from '../rules'
-import { importEasyedaProSchematic } from './importProSch'
+import { footprintName, importEasyedaProSchematic } from './importProSch'
+import type { Schematic } from '../schematic/schematic'
 import { compareLines, compareSchematicBoard } from '../schematic/compare'
 import { emptyBoard } from '../schematic/toBoard'
 
@@ -116,6 +117,92 @@ const LAYERS: Record<string, string> = {
 }
 const flip = (l: string) => l.startsWith('F.') ? 'B.' + l.slice(2) : l.startsWith('B.') ? 'F.' + l.slice(2) : l
 
+/** Grafik eines POLY/FILL auf einer Nicht-Kupferlage */
+const shapesOf = (d: Rec, fill: boolean, T: (p: Vec2) => Vec2): Shape[] => pathLoops(d.path).flatMap(lp => {
+  const pts = lp.pts.map(T), w = Math.max(mm(d.width), 0.01)
+  if (fill || lp.closed) return [{ t: 'poly', pts, w: fill ? 0 : w, fill } as Shape]
+  return pts.slice(1).map((p, k) => ({ t: 'line', a: pts[k], b: p, w } as Shape))
+})
+const textOf = (d: Rec, layer: string, T: (p: Vec2) => Vec2, rot: number, text: string, mirror: boolean): TextItem => ({
+  layer, text, at: T(P(d.x, d.y)), rot: ((num(d.angle) + rot) % 360 + 360) % 360, size: Math.max(0.3, mm(d.fontSize) * 0.75), thickness: Math.max(0.05, mm(d.strokeWidth)),
+  mirror: mirror !== !!d.mirror, justify: 'left', vAlign: 'bottom'
+})
+
+/** Pads, Grafik und Texte eines FOOTPRINT-Dokuments an ein Bauteil hängen (T: Bauteil-lokal → Platine). Liefert die Zahl frei geformter Pads. */
+function fillFootprint(f: Footprint, fpDoc: Doc | undefined, c: { L: (id: unknown) => string; copperLayers: string[]; T: (p: Vec2) => Vec2; back: boolean; rot: number; pn?: Map<string, number> }): number {
+  const { L, copperLayers, T, back, rot, pn } = c
+  let polyPads = 0
+  const isCu = (l: string) => l.endsWith('.Cu')
+  const side = (l: string) => back ? flip(l) : l
+  for (const e of fpDoc?.objs ?? []) {
+    const d = e.d
+    if (e.type === 'PAD') {
+      const lay = L(d.layerId), hole = (d.hole ?? null) as Rec | null, hw = hole ? mm(hole.width) : 0, hh = hole ? mm(hole.height) : 0
+      const dp = (d.defaultPad ?? {}) as Rec, kind = str(dp.padType)
+      let size = { x: mm(dp.width), y: mm(dp.height) }, local = P(d.centerX, d.centerY), shape: Pad['shape'] = kind === 'RECT' ? 'rect' : kind === 'OVAL' ? 'oval' : 'circle', rratio = 0
+      if (kind === 'ELLIPSE' && Math.abs(size.x - size.y) > 1e-4) shape = 'oval'
+      if (kind === 'RECT' && num(dp.radius) > 0) { shape = 'roundrect'; rratio = Math.min(0.5, num(dp.radius) > 1 ? num(dp.radius) / 100 : num(dp.radius)) }
+      if (kind === 'POLYGON') {
+        // frei geformtes Pad: als Rechteck über seine Ausdehnung
+        const pts = pathLoops(dp.path).flatMap(l => l.pts)
+        if (pts.length) { const xs = pts.map(p => p.x), ys = pts.map(p => p.y); size = { x: Math.max(...xs) - Math.min(...xs), y: Math.max(...ys) - Math.min(...ys) }; local = { x: (Math.max(...xs) + Math.min(...xs)) / 2, y: (Math.max(...ys) + Math.min(...ys)) / 2 }; shape = 'rect'; polyPads++ }
+      }
+      const drilled = hw > 0.01 || hh > 0.01, thru = drilled
+      const drill: Pad['drill'] = drilled ? (Math.abs(hw - hh) > 0.01 && hh > 0.01 ? { d: Math.min(hw, hh), w: Math.max(hw, hh) } : { d: Math.max(hw, hh) }) : undefined
+      const padRot = (((kind === 'POLYGON' ? 0 : num(d.padAngle)) * (back ? -1 : 1) + rot) % 360 + 360) % 360
+      const cu = thru || lay === '*' ? [...copperLayers, 'F.Mask', 'B.Mask'] : side(lay) === 'B.Cu' ? ['B.Cu', 'B.Mask', 'B.Paste'] : ['F.Cu', 'F.Mask', 'F.Paste']
+      if (thru) f.tht = true
+      f.pads.push({
+        num: str(d.num), type: thru ? (d.plated === false ? 'np_thru' : 'thru') : 'smd', shape, at: T(local), local, rot: padRot, size, rratio, drill, layers: cu,
+        net: pn?.get('e:' + e.id) ?? pn?.get('n:' + str(d.num)) ?? 0
+      })
+    } else if (e.type === 'POLY' || e.type === 'FILL') {
+      const lay = L(d.layerId); if (!lay || lay === '*' || isCu(lay)) continue
+      for (const s of shapesOf(d, e.type === 'FILL', p => p)) { f.localGraphics.push({ layer: lay, shape: s }) }
+      for (const s of shapesOf(d, e.type === 'FILL', T)) f.graphics.push({ layer: side(lay), shape: s })
+    } else if (e.type === 'STRING') {
+      const lay = L(d.layerId); if (lay && lay !== '*') f.texts.push(textOf(d, side(lay), T, rot, str(d.text), back))
+    }
+  }
+  return polyPads
+}
+
+/** Lagen eines Footprint-Dokuments (eigene LAYER-Zeilen, sonst die üblichen Nummern) */
+function fpLayers(fpDoc: Doc): (id: unknown) => string {
+  const m = new Map<number, string>([[1, 'F.Cu'], [2, 'B.Cu'], [3, 'F.SilkS'], [4, 'B.SilkS'], [5, 'F.Mask'], [6, 'B.Mask'], [7, 'F.Paste'], [8, 'B.Paste'], [11, 'Edge.Cuts'], [12, '*'], [13, 'Dwgs.User']])
+  for (const o of fpDoc.objs) {
+    if (o.type !== 'LAYER') continue
+    let id = num(o.d.layerId); if (!id) try { id = num((JSON.parse(o.id || '[0,0]') as unknown[])[1]) } catch { /* ohne Nummer */ }
+    const t = str(o.d.layerType)
+    if (t === 'MULTI') m.set(id, '*'); else if (LAYERS[t]) m.set(id, LAYERS[t]); else if (t === 'TOP' || t === 'BOTTOM') m.set(id, t === 'TOP' ? 'F.Cu' : 'B.Cu')
+  }
+  return (id: unknown) => m.get(num(id)) ?? ''
+}
+
+/** Footprint aus der Projektdatei als Bibliotheksteil (Ursprung 0/0, oben, ohne Netze) – für „Auf die Platine". */
+export function libFootprintFromDoc(fpDoc: Doc, lib: string): Footprint {
+  const f: Footprint = {
+    ref: '', value: '', lib, at: { x: 0, y: 0 }, rot: 0, side: 'top', pads: [], graphics: [], localGraphics: [], texts: [], models: [], props: {},
+    dnp: false, excludeFromBom: false, excludeFromPos: false, tht: false
+  }
+  fillFootprint(f, fpDoc, { L: fpLayers(fpDoc), copperLayers: ['F.Cu', 'B.Cu'], T: p => p, back: false, rot: 0 })
+  return f
+}
+
+/** Bauformen der Schaltplan-Bauteile, die noch nicht auf der Platine liegen, aus der Projektdatei mitnehmen. */
+function withFootprints(sch: Schematic, docs: Doc[]): Schematic {
+  const want = new Set(sch.symbols.map(y => y.footprint).filter(id => id.startsWith('EasyEDA:')))
+  const out: Record<string, Footprint> = {}
+  for (const d of docs) {
+    if (d.docType !== 'FOOTPRINT') continue
+    const id = 'EasyEDA:' + footprintName(d)
+    if (!want.has(id) || out[id]) continue
+    const f = libFootprintFromDoc(d, id)
+    if (f.pads.length) out[id] = f
+  }
+  return Object.keys(out).length ? { ...sch, footprints: out } : sch
+}
+
 export interface ProImportOptions {
   /** Blattnamen und Reihenfolge aus der Projektbeschreibung (.eprj3), Schlüssel = uuid des Blatts */
   sheetTitles?: Record<string, { title?: string; zIndex?: number }>
@@ -125,7 +212,11 @@ export interface ProImportOptions {
 
 /** Liest eine .epru (Text) – das Dokument mit der Platine wird zum Board, der Schaltplan zu Board.schematic. */
 export function importEasyedaProText(text: string, name: string, opts: ProImportOptions = {}): Board {
-  const docs = parseDocs(text)
+  return importEasyedaProDocs(parseDocs(text), name, opts)
+}
+
+/** Wie importEasyedaProText, aber mit schon zerlegten Dokumenten (auch aus der älteren .epro, siehe eproV2.ts). */
+export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportOptions = {}): Board {
   const pcbs = docs.filter(d => d.docType === 'PCB').sort((a, b) => b.objs.length - a.objs.length)
   const pcb = pcbs[0]
   if (!pcb || !pcb.objs.some(o => /^(COMPONENT|LINE|POLY|VIA|PAD)$/.test(o.type))) {
@@ -134,7 +225,7 @@ export function importEasyedaProText(text: string, name: string, opts: ProImport
     if (!sr.schematic) throw new Error('Dieses EasyEDA-Projekt enthält keine Platine (nur Bibliotheksteile oder einen leeren Schaltplan).')
     const b = emptyBoard(name)
     b.source = 'easyeda'
-    b.schematic = sr.schematic
+    b.schematic = withFootprints(sr.schematic, docs)
     b.warnings = [...(opts.warnings ?? []), 'Das Projekt enthält nur einen Schaltplan – die Platine ist leer. Im Schaltplan mit „Auf die Platine" die Bauteile übernehmen.', ...sr.warnings.map(w => 'Schaltplan: ' + w)]
     return b
   }
@@ -179,17 +270,6 @@ export function importEasyedaProText(text: string, name: string, opts: ProImport
   const skipped = new Map<string, number>()
   const skip = (t: string) => skipped.set(t, (skipped.get(t) ?? 0) + 1)
 
-  /** Grafik eines POLY/FILL auf einer Nicht-Kupferlage */
-  const shapesOf = (d: Rec, fill: boolean, T: (p: Vec2) => Vec2): Shape[] => pathLoops(d.path).flatMap(lp => {
-    const pts = lp.pts.map(T), w = Math.max(mm(d.width), 0.01)
-    if (fill || lp.closed) return [{ t: 'poly', pts, w: fill ? 0 : w, fill } as Shape]
-    return pts.slice(1).map((p, k) => ({ t: 'line', a: pts[k], b: p, w } as Shape))
-  })
-  const textOf = (d: Rec, layer: string, T: (p: Vec2) => Vec2, rot: number, text: string, mirror: boolean): TextItem => ({
-    layer, text, at: T(P(d.x, d.y)), rot: ((num(d.angle) + rot) % 360 + 360) % 360, size: Math.max(0.3, mm(d.fontSize) * 0.75), thickness: Math.max(0.05, mm(d.strokeWidth)),
-    mirror: mirror !== !!d.mirror, justify: 'left', vAlign: 'bottom'
-  })
-
   // ---------- Bauteile ----------
   let bottomParts = 0, polyPads = 0
   for (const o of pcb.objs) {
@@ -218,38 +298,7 @@ export function importEasyedaProText(text: string, name: string, opts: ProImport
       // Nicht in der Stückliste heißt bei EasyEDA: wird nicht bestückt – also auch nicht in der fertigen Platine (3D, Bestückung)
       dnp: /^no$/i.test(str(da['Convert to PCB'])) || /^no$/i.test(str(da['Add into BOM'])), excludeFromBom: /^no$/i.test(str(da['Add into BOM'])), excludeFromPos: false, tht: false
     }
-    const pn = padNets.get(o.id)
-    const side = (l: string) => back ? flip(l) : l
-    for (const e of fpDoc?.objs ?? []) {
-      const d = e.d
-      if (e.type === 'PAD') {
-        const lay = L(d.layerId), hole = (d.hole ?? null) as Rec | null, hw = hole ? mm(hole.width) : 0, hh = hole ? mm(hole.height) : 0
-        const dp = (d.defaultPad ?? {}) as Rec, kind = str(dp.padType)
-        let size = { x: mm(dp.width), y: mm(dp.height) }, local = P(d.centerX, d.centerY), shape: Pad['shape'] = kind === 'RECT' ? 'rect' : kind === 'OVAL' ? 'oval' : 'circle', rratio = 0
-        if (kind === 'ELLIPSE' && Math.abs(size.x - size.y) > 1e-4) shape = 'oval'
-        if (kind === 'RECT' && num(dp.radius) > 0) { shape = 'roundrect'; rratio = Math.min(0.5, num(dp.radius) > 1 ? num(dp.radius) / 100 : num(dp.radius)) }
-        if (kind === 'POLYGON') {
-          // frei geformtes Pad: als Rechteck über seine Ausdehnung
-          const pts = pathLoops(dp.path).flatMap(l => l.pts)
-          if (pts.length) { const xs = pts.map(p => p.x), ys = pts.map(p => p.y); size = { x: Math.max(...xs) - Math.min(...xs), y: Math.max(...ys) - Math.min(...ys) }; local = { x: (Math.max(...xs) + Math.min(...xs)) / 2, y: (Math.max(...ys) + Math.min(...ys)) / 2 }; shape = 'rect'; polyPads++ }
-        }
-        const drilled = hw > 0.01 || hh > 0.01, thru = drilled
-        const drill: Pad['drill'] = drilled ? (Math.abs(hw - hh) > 0.01 && hh > 0.01 ? { d: Math.min(hw, hh), w: Math.max(hw, hh) } : { d: Math.max(hw, hh) }) : undefined
-        const padRot = (((kind === 'POLYGON' ? 0 : num(d.padAngle)) * (back ? -1 : 1) + rot) % 360 + 360) % 360
-        const cu = thru || lay === '*' ? [...copperLayers, 'F.Mask', 'B.Mask'] : side(lay) === 'B.Cu' ? ['B.Cu', 'B.Mask', 'B.Paste'] : ['F.Cu', 'F.Mask', 'F.Paste']
-        if (thru) f.tht = true
-        f.pads.push({
-          num: str(d.num), type: thru ? (d.plated === false ? 'np_thru' : 'thru') : 'smd', shape, at: T(local), local, rot: padRot, size, rratio, drill, layers: cu,
-          net: pn?.get('e:' + e.id) ?? pn?.get('n:' + str(d.num)) ?? 0
-        })
-      } else if (e.type === 'POLY' || e.type === 'FILL') {
-        const lay = L(d.layerId); if (!lay || lay === '*' || isCu(lay)) continue
-        for (const s of shapesOf(d, e.type === 'FILL', p => p)) { f.localGraphics.push({ layer: lay, shape: s }) }
-        for (const s of shapesOf(d, e.type === 'FILL', T)) f.graphics.push({ layer: side(lay), shape: s })
-      } else if (e.type === 'STRING') {
-        const lay = L(d.layerId); if (lay && lay !== '*') f.texts.push(textOf(d, side(lay), T, rot, str(d.text), back))
-      }
-    }
+    polyPads += fillFootprint(f, fpDoc, { L, copperLayers, T, back, rot, pn: padNets.get(o.id) })
     // sichtbare Beschriftung (Bezeichner) an ihrer Stelle auf der Platine
     for (const x of a) if (x.valueVisible && x.x !== null && x.y !== null && str(x.value) && x.key === 'Designator') {
       const lay = L(x.layerId) || (back ? 'B.SilkS' : 'F.SilkS')
@@ -336,7 +385,7 @@ export function importEasyedaProText(text: string, name: string, opts: ProImport
   try {
     const sr = importEasyedaProSchematic(docs, { pcbBoard: str(pcb.objs.find(o => o.type === 'META')?.d.board), sheetTitles: opts.sheetTitles })
     if (sr.schematic) {
-      board.schematic = sr.schematic
+      board.schematic = withFootprints(sr.schematic, docs)
       warnings.push(...sr.warnings.map(w => 'Schaltplan: ' + w))
       warnings.push(...compareLines(compareSchematicBoard(board), 8))
     } else warnings.push(...sr.warnings)
