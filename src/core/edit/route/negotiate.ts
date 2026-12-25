@@ -38,6 +38,8 @@ export interface NegOptions {
   pitch?: number
   /** Aufwand für Verhandeln und Nachbessern (Einheiten von effort.ts); 80 % davon höchstens für das Verhandeln */
   work: number
+  /** Gewicht der weichen Aufpreise (costs.ts), Standard 1; kleiner = mehr Freiheit, wenn sonst etwas offen bliebe */
+  soft?: number
   /** gemeinsamer Zähler des ganzen Laufs */
   effort?: Effort
   rounds?: number; polish?: number
@@ -157,6 +159,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
   // Alle Karten liegen in einem Block: im Speicher des Rechenkerns, wenn es ihn gibt, sonst in einem gewöhnlichen Puffer.
   // Wächst der Speicher des Kerns, gelten alte Sichten nicht mehr – `bind` legt sie neu an.
   const all = [...klasses.values()], soft0 = softCosts(board, G0)
+  if (o.soft !== undefined) for (let i = 0; i < soft0.length; i++) soft0[i] *= o.soft
   let size = 0; const room = (bytes: number) => { const p = size; size += Math.ceil(bytes / 8) * 8; return p }
   for (const k of all) { k.pOwn = room(k.own.length * 2); k.pOcc = room(k.own.length * 2) }
   const pSoft = room(4 * N * NL), pHist = room(4 * N * NL), pNoVia = room(2 * N), pEx = room(N * NL), pBund = room(4 * N * NL), planes = nets.filter(t => t.plane && t.fill?.length), pLab = planes.length ? room(4 * N * NL) : 0, pMask = planes.map(() => room(N * NL))
@@ -225,7 +228,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
   let cap = 0, gs = new Float32Array(0), from = new Uint8Array(0), ep = new Uint16Array(0), epoch = 0, low = new Float32Array(0), lowEp = new Uint16Array(0)
   const BK = 1 << 16, head = new Int32Array(BK).fill(-1); let pn = 0, pState = new Int32Array(1 << 18), pNext = new Int32Array(1 << 18)
   const bendC = [0, COST.bend / P, COST.corner / P], exD = COST.exitDiag / P * 0.3, exS = COST.exitSide / P * 0.3
-  let pf = 0.6, hard = false, polishing = false, work = 0
+  let pf = 0.6, hard = false, polishing = false, work = 0, diagF = COST.diag, viaF = 1
   /** Von beiden Seiten abwechselnd fluten: Ist eine Seite eingeschlossen, gibt es keinen Weg (wie ng_search in native/kernels/src/negotiate.rs) */
   const linked = (t: Net, from: Iterable<number>, to: Iterable<number>, wx0: number, wx1: number, wy0: number, wy1: number): boolean => {
     const side = new Uint8Array(N * NL), q: number[][] = [[], []], pos = [0, 0], own = t.kn.own, occ = t.kn.occ, vo = t.kv.own, vc = t.kv.occ, id = t.id
@@ -266,8 +269,8 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
     const HW = polishing ? AIM_POLISH : AIM + 0.5 * Math.min(1, Math.max(0, (bd * P - 25) / 75))
     if (kern) {
       const g = near ? [...joined] : [...goals], kn = t.kn, kw = t.kw, kv = t.kv, kt = t.kt
-      const p = kern.search(tree, g, [nx, NL, N, wx0, wx1, wy0, wy1, gx0, gx1, gy0, gy1, near ? 1 : 0, hard ? 1 : 0, startL, t.id, HW, pf * 6, COST.via * (t.viaFactor ?? 1) / P, t.narrow, polishing ? COST.alone : 0, COST.tight,
-        bendC[1], bendC[2], exD, exS, pf * 30, kn.pOwn, kn.pOcc, kt.pOwn, kt.pOcc, kv.pOwn, kv.pOcc, pNoVia, kw ? kw.pOwn : -1, kw ? kw.pOcc : -1, pSoft, pHist, pEx, pBund, SLACK / P, hard || margin > 6 ? 1 : 0])
+      const p = kern.search(tree, g, [nx, NL, N, wx0, wx1, wy0, wy1, gx0, gx1, gy0, gy1, near ? 1 : 0, hard ? 1 : 0, startL, t.id, HW, pf * 6, COST.via * viaF * (t.viaFactor ?? 1) / P, t.narrow, polishing ? COST.alone : 0, COST.tight,
+        bendC[1], bendC[2], exD, exS, pf * 30, kn.pOwn, kn.pOcc, kt.pOwn, kt.pOcc, kv.pOwn, kv.pOcc, pNoVia, kw ? kw.pOwn : -1, kw ? kw.pOcc : -1, pSoft, pHist, pEx, pBund, SLACK / P, hard || margin > 6 ? 1 : 0, diagF])
       const w = kern.work(); work += w; o.effort?.add(w)
       bind(); return p
     }
@@ -283,7 +286,8 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
     if (!live) return null
     cur = Math.floor(base * 2)
     const kn = t.kn, kw = t.kw, kv = t.kv, kt = t.kt, id = t.id, nOwn = kn.own, nOcc = kn.occ, tOwn = kt.own, tOcc = kt.occ, wOwn = kw?.own, wOcc = kw?.occ, vOwn = kv.own, vOcc = kv.occ
-    const occC = pf * 6, viaC = COST.via * (t.viaFactor ?? 1) / P, narrow = t.narrow, alone = polishing ? COST.alone : 0, bnd = NL * N, slack = SLACK / P
+    const occC = pf * 6, viaC = COST.via * viaF * (t.viaFactor ?? 1) / P, narrow = t.narrow, alone = polishing ? COST.alone : 0, bnd = NL * N, slack = SLACK / P
+    const DIAG = R2 * diagF
     let end = -1
     while (live > 0) {
       let h = cur & (BK - 1); while (head[h] < 0) { cur++; h = cur & (BK - 1) }
@@ -305,7 +309,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
         } else if (occ) { if (hard) continue; u += occC }
         const to = tOwn[i]; if ((to !== 0 && to !== id) || tOcc[i] !== 0) u += COST.tight
         if (alone && bund[(d & 3) * bnd + i] === 0) u += alone
-        let g = g0 + (d & 1 ? R2 : 1) * u + bendC[turn]
+        let g = g0 + (d & 1 ? DIAG : 1) * u + bendC[turn]
         const e1 = ex[i]
         if (e0 | e1) {
           // Zelle außerhalb des Pads bestimmt die Seite; im Pad selbst ist jede Richtung recht
@@ -548,6 +552,17 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
     }
     o.onBoard?.(out())
     if (!changed || work > total) break
+  }
+  // lange Schrägen quer über die Platine und Lagenwechsel: noch ein Versuch mit höherem Preis dafür, behalten nur, was insgesamt besser ist
+  const longDiag = (s: Seg) => { const n = Math.abs(s.a % nx - s.b % nx), m = Math.abs(Math.floor(s.a / nx) - Math.floor(s.b / nx)); return n && n === m && n * R2 * P > 10 ? n * R2 * P : 0 }
+  const total1 = (t: Net) => { let c = 0; for (const cn of t.conns) { c += cn.vias.length * COST.via * (t.viaFactor ?? 1); for (const s of cn.segs) { let k = 0, q = 0; eachCell(s, i => { k++; q += soft[s.l * N + i] }); const dg = s.a % nx !== s.b % nx && Math.floor(s.a / nx) !== Math.floor(s.b / nx); c += (Math.max(0, k - 1) + q) * P * (dg ? R2 : 1) + COST.bend + longDiag(s) * COST.across } } return c }
+  if ((o.polish ?? 3) > 0) for (const t of order) {
+    if (halted || work > total || t.plane || t.open) continue
+    const far = t.conns.some(cn => cn.segs.some(s => longDiag(s))), hop = t.conns.some(cn => cn.vias.length); if (!far && !hop) continue
+    if (stopped()) { halted = true; break }
+    let best = t.conns; bind(); stamp(t, -1); let cost = total1(t)
+    for (const [d, v] of [...(far ? [[1.45, 1], [1.45, 3]] : []), ...(hop ? [[COST.diag, 3]] : [])]) { diagF = d; viaF = v; route(t); bind(); if (!t.open) { const c = total1(t); if (c < cost - 0.5) { best = t.conns; cost = c } } }
+    diagF = COST.diag; viaF = 1; t.conns = best; t.open = 0; stamp(t, 1)
   }
   // das Nachbessern kann Flächen neu zerschnitten haben
   if (masks.size && !halted) { polishing = false; repair(0.15) }

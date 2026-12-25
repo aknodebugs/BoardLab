@@ -60,7 +60,7 @@ pub unsafe extern "C" fn ng_search(n_tree: u32, n_goal: u32) -> i32 { NEG.with(|
     let (w_own, w_occ) = if wide { (u16p(33), u16p(34)) } else { (n_own, n_occ) };
     let (soft, hist) = (base.add(p(35) as usize) as *const f32, base.add(p(36) as usize) as *const f32);
     let (ex, bund) = (base.add(p(37) as usize), base.add(p(38) as usize));
-    let bnd = nl * n; let slack = p(39);
+    let bnd = nl * n; let slack = p(39); let diag = R2 * p(41);
 
     let ww = (wx1 - wx0 + 1) as usize;
     let wh = (wy1 - wy0 + 1) as usize;
@@ -177,7 +177,7 @@ pub unsafe extern "C" fn ng_search(n_tree: u32, n_goal: u32) -> i32 { NEG.with(|
             let to = *t_own.add(i);
             if (to != 0 && to != id) || *t_occ.add(i) != 0 { u += tight; }
             if alone != 0.0 && *bund.add((d & 3) * bnd + i) == 0 { u += alone; }
-            let mut g = g0 + (if d & 1 != 0 { R2 } else { 1.0 }) * u + bend[turn];
+            let mut g = g0 + (if d & 1 != 0 { diag } else { 1.0 }) * u + bend[turn];
             let e1 = *ex.add(i);
             if (e0 | e1) != 0 {
                 let e = if e1 & 8 != 0 { if e0 & 8 != 0 { 0 } else { e0 } } else if e1 != 0 { e1 } else if e0 & 8 != 0 { 0 } else { e0 };

@@ -145,6 +145,18 @@ console.log('Versorgung mit hohem Strom')
   ok(how('J1') === 'solid' && how('J2') === undefined, 'Masse zur Einspeisung voll angebunden, am Signalstecker bleiben die Stege')
 }
 
+console.log('Wege, die ein Mensch nicht nähme')
+{
+  // Signal gegenüber: gerade durch den Regler oder zwischen den Steckerstiften hindurch wäre kürzer
+  const run = (part: (m: Mini) => void) => { const m = new Mini(40, 30); m.part('R1', { x: 4, y: 15 }, [{ n: '1', x: 0, y: 0, net: 'SIG' }]).part('R2', { x: 36, y: 15 }, [{ n: '1', x: 0, y: 0, net: 'SIG' }]); part(m); const r = routeAll(m.board, opts(m.board, { nets: [m.net('SIG')] })); return { r, t: r.board.tracks.filter(t => t.net === m.net('SIG')) } }
+  const through = (ts: Track[], x0: number, y0: number, x1: number, y1: number) => ts.some(t => Array.from({ length: 41 }, (_, i) => ({ x: t.a.x + (t.b.x - t.a.x) * i / 40, y: t.a.y + (t.b.y - t.a.y) * i / 40 })).some(p => p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1))
+  const u = run(m => m.part('U1', { x: 20, y: 15 }, [{ n: '1', x: -2.3, y: 3, w: 1, h: 1.5, net: 'A' }, { n: '2', x: 0, y: 3, w: 1, h: 1.5, net: 'B' }, { n: '3', x: 2.3, y: 3, w: 1, h: 1.5, net: 'C' }, { n: '4', x: 0, y: -3, w: 3.6, h: 1.5, net: 'B' }]))
+  ok(u.r.open === 0 && !through(u.t.filter(t => t.layer === 'F.Cu'), 17.7, 12.8, 22.3, 17.2), 'Signal läuft nicht zwischen den Anschlüssen des Reglers hindurch')
+  const j = run(m => m.part('J1', { x: 20, y: 15 }, Array.from({ length: 4 }, (_, i) => ({ n: String(i + 1), x: 0, y: (i - 1.5) * 2.54, w: 1.7, h: 1.7, net: 'P' + i })), { thru: 1 }))
+  ok(j.r.open === 0 && !through(j.t, 19.5, 11, 20.5, 19), 'Signal läuft außen um den Stecker statt zwischen den Stiften')
+  const l = run(m => m.two('L1', 20, 15, 'SW', 'OUT', { dx: 2.5 })); ok(l.r.open === 0 && !through(l.t.filter(t => t.layer === 'F.Cu'), 18, 14.7, 22, 15.3), 'Signal läuft nicht unter der Drossel')
+}
+
 console.log('Bausteine')
 {
   const oi = offsetInner([{ x: 0, y: 0 }, { x: 5, y: 5 }, { x: 5.1, y: 5 }, { x: 8, y: 2.1 }], -0.2)

@@ -1,5 +1,6 @@
 // Ablauf des neuen Verlegens: Flächennetze anbinden → alle übrigen Netze verhandeln → Enden und Breiten aufräumen.
 // Füllen, Inseln und der Rückfall auf den bisherigen Router bleiben in routeAll.ts.
+import { COST } from './costs'
 import type { Effort } from './effort'
 import { neckSegments } from '../../drc'
 import type { Board, Track, Via } from '../../model'
@@ -29,6 +30,8 @@ export interface EngineOptions {
   local?: Set<number>
   /** Rastermaß (mm) und ob Differenzpaare als Paar geführt werden – für weitere Versuche */
   pitch?: number; pairs?: boolean
+  /** Gewicht der weichen Aufpreise (negotiate.ts) */
+  soft?: number
   /** nirgends schmaler als die Mindestbreite der Netzklasse, auch nicht als Hals am Pad */
   strict?: boolean
   /** Netze mit Fläche, deren Pads je ein Via zur Fläche brauchen */
@@ -52,14 +55,14 @@ export function routeNegotiated(board: Board, o: EngineOptions): { board: Board;
     // schmalste Breite: so viel, wie das kleinste Pad als Hals verträgt, höchstens 0,25 mm
     const wn = Math.min(w, Math.max(rules.trackWidth, o.strict ? o.minWidth(n) : 0, neckWidth(b, Math.min(R, Math.max(0.25, Math.min(o.minWidth(n), 0.4))), { min: minPad.get(n) ?? 1 })))
     // unter der Mindestbreite der Netzklasse nur als Hals am Pad, unter der Sollbreite nur an Engstellen
-    return { net: n, w, wn, via: o.viaFor?.(n) ?? o.via, narrow: o.minWidth(n) > wn + 1e-6 ? 8 : R > wn + 1e-6 ? 4 : 1.2, viaFactor: o.layerFirst?.(n) ? 5 : w > 0.45 ? 1.5 : 1, noFill: o.local?.has(n) }
+    return { net: n, w, wn, via: o.viaFor?.(n) ?? o.via, narrow: o.minWidth(n) > wn + 1e-6 ? 8 : R > wn + 1e-6 ? 4 : 1.2, viaFactor: o.layerFirst?.(n) ? COST.heavyVia : w > 0.45 ? 1.5 : 1, noFill: o.local?.has(n) }
   }
   const planes = o.planes.map((n): NegNet => {
     const plane = padsToFan(b, n).map(x => ({ at: x.pad.at, layer: x.layer })), w = Math.min(Math.max(o.width(n), 0.3), 0.4)
     return { net: n, w, wn: Math.min(w, Math.max(rules.trackWidth, neckWidth(b, w, { min: minPad.get(n) ?? 1 }))), via: o.via, narrow: 0.6, plane, fill: (b.pours ?? []).filter(p => p.net === n && !p.firm).map(p => ({ layer: p.layer, outline: p.outline })) }
   }).filter(x => x.plane!.length || x.fill!.length)
   const before = new Set<Track>(b.tracks), beforeV = new Set<Via>(b.vias), r = negotiate(b, {
-    nets: [...planes, ...o.nets.map(spec)], pitch: o.pitch, work: o.work, effort: o.effort, shouldStop: o.shouldStop, onBoard: o.onBoard, onNet: o.onNet,
+    nets: [...planes, ...o.nets.map(spec)], pitch: o.pitch, soft: o.soft, work: o.work, effort: o.effort, shouldStop: o.shouldStop, onBoard: o.onBoard, onNet: o.onNet,
     onRound: (k, c, ph) => o.onStep?.(ph === 'verhandeln' ? `Wege verhandeln, Runde ${k}, ${c} im Konflikt` : 'Wege nachbessern')
   })
   b = r.board

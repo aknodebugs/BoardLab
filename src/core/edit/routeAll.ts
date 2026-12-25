@@ -17,6 +17,7 @@ import { routeNegotiated } from './route/engine'
 import { dropBad } from './route/tidy'
 import { Effort } from './route/effort'
 import { pairsOf } from '../quality/common'
+import { routeMetrics } from '../quality/routeMetrics'
 import { relieve } from './route/relief'
 import { loadVias, solidLoads } from './route/loadVias'
 import { stitchGround } from './route/stitch'
@@ -92,6 +93,11 @@ function fanout(b: Board, n: number, o: Parameters<typeof fanoutPads>[2]): Retur
 
 /** Rechenaufwand je Aufruf (besuchte Zustände der Wegsuche, siehe route/effort.ts) */
 export const WORK = 1.5e8
+/** Mängel der Führung als Zahl (kleiner ist besser): Umweg, Vias und Knicke je Verbindung, lange Schrägen, lose Enden, Bahnen unter und zwischen Teilen */
+function routeCost(b: Board): number {
+  const m = routeMetrics(b), v = (x: { value: number | null }) => x.value ?? 0
+  return 50 * v(m.detour) + 10 * v(m.vias) + 3 * v(m.bends) + v(m.longDiag) + 3 * v(m.looseEnds) + v(m.under) + 2 * v(m.between) + 2 * v(m.underPower)
+}
 const CANCEL = Symbol('Abbruch')
 export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
   if (!o.cancelled) return routeBest(board, o)
@@ -185,14 +191,14 @@ function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllRe
     done++
     return true
   }
-  const run = (ord: string[], neu?: { pitch?: number; pairs?: boolean; slim?: boolean; work: number }) => {
+  const run = (ord: string[], neu?: { pitch?: number; pairs?: boolean; slim?: boolean; soft?: number; work: number }) => {
     const withBones = bonesOn && !neu
     let b = refillZones(withBones ? esc.board : board).board, fan = 0
     const steps = power.length + ord.length + 1
     let k = 0
     if (neu) {
       const r = routeNegotiated(b, {
-        nets: [...power, ...rest, ...local], local, pitch: neu.pitch, pairs: neu.pairs, width: neu.slim ? n => Math.min(o.width(n), TRUNK) : o.width, minWidth: clsW, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, work: neu.work, effort, shouldStop: o.shouldStop, onBoard: o.onBoard,
+        nets: [...power, ...rest, ...local], local, pitch: neu.pitch, pairs: neu.pairs, soft: neu.soft, width: neu.slim ? n => Math.min(o.width(n), TRUNK) : o.width, minWidth: clsW, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, work: neu.work, effort, shouldStop: o.shouldStop, onBoard: o.onBoard,
         planes: [...new Set([...(ord.includes('#fan') ? planes : []), ...promoted])].filter(n => !local.has(n)),
         onNet: n => { if (!halted) o.onProgress?.({ done, total: Math.max(done + 1, done + steps), pass: 1, passes, step: name(n), open: bestOpen }) },
         onStep: label => { if (!halted) o.onProgress?.({ done, total: Math.max(done + 1, done + steps), pass: 1, passes, step: label, open: bestOpen }) }
@@ -270,14 +276,16 @@ function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllRe
     ({ board: r.b, open: r.left.length, passes: n, fanout: r.fan, ms: Date.now() - t0, order: ord, ...(stopped ? { stopped } : {}) })
   if (neuOn && nets.some(n => !planes.has(n))) {
     // Versuche mit dem neuen Router: übliches Raster, dann mit schmalerer Versorgung (die Fläche kommt danach), feiner, ohne geführte Paare – der erste vollständige gilt
-    const tries: { pitch?: number; pairs?: boolean; slim?: boolean }[] = [{}, ...(nets.some(n => !planes.has(n) && o.width(n) > TRUNK + 1e-6) ? [{ slim: true }] : []), { pitch: 0.0625 }, { pitch: 0.05, pairs: false }]
+    const heavy = nets.some(n => !planes.has(n) && o.width(n) > TRUNK + 1e-6)
+    const tries: { pitch?: number; pairs?: boolean; slim?: boolean; soft?: number }[] = [{}, ...(heavy ? [{ slim: true }] : []), { slim: heavy, soft: 0.4 }, { pitch: 0.0625 }, { pitch: 0.05, pairs: false }]
     let first = 0
     for (const v of tries) {
       // feineres Raster: 2,5- bis 4-facher Aufwand – nur, wenn er sicher noch hineinpasst
       if (best && (o.shouldStop?.() || effort.used > effort.limit * 0.55 || (v.pitch && first * 2.5 > effort.rest))) break
       const w0 = effort.used
       const r = run(order, { ...v, work: Math.max(effort.limit * 0.08, effort.rest * 0.7) }); pass++; first ||= effort.used - w0
-      if (!best || (!halted && r.left.length < best.left.length)) { best = r; bestOpen = r.left.length }
+      // gleich viele offen: die besser geführte Verlegung
+      if (!best || (!halted && (r.left.length < best.left.length || (r.left.length === best.left.length && routeCost(r.b) < routeCost(best.b))))) { best = r; bestOpen = r.left.length }
       if (promoted.size && !order.includes('#fan')) { order = ['#fan', ...order]; bestOrder = order }
       o.onPass?.(pass, r.left.length)
       if (!r.left.length || halted) break
