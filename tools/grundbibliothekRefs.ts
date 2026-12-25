@@ -39,7 +39,7 @@ export interface Refs {
  */
 const NOT_PARTS = new Set(['Bibliothek:Name', 'BoardLab:Bohrung'])
 /** Windows-Pfade und Registrierungsschlüssel (Backslash), MAC-Adressen */
-const notPart = (id: string) => NOT_PARTS.has(id) || id.includes('\\') || /^[0-9A-F]{2}(?::[0-9A-F]{2})+$/i.test(id)
+const notPart = (id: string) => NOT_PARTS.has(id) || id.includes('\\') || /^[A-Z]{1,3}\d+:/.test(id) /* Pin-Angabe wie U1:SDA */ || /^[0-9A-F]{2}(?::[0-9A-F]{2})+$/i.test(id)
 /** Alle Quelltexte unter src (sortiert, damit die Herkunftsangaben nicht vom Dateisystem abhängen). */
 function sources(dir = 'src'): string[] {
   const out: string[] = []

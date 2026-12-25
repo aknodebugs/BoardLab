@@ -5,7 +5,7 @@ import { z } from 'zod'
 import type { Session } from './session'
 
 const user = (text: string) => ({ messages: [{ role: 'user' as const, content: { type: 'text' as const, text } }] })
-const FIX = 'Danach die drei schlimmsten Stellen benennen, beheben (move_component, remove_tracks, add_track, route_all oder auto_place), mit snapshot und score_design vergleichen; was schlechter wird, zurücknehmen. Höchstens vier Runden.'
+const FIX = 'Danach die drei schlimmsten Stellen benennen, beheben (place_parts, reroute_nets, add_pour, add_track oder auto_place), mit snapshot und score_design vergleichen; was schlechter wird, zurücknehmen. Höchstens vier Runden.'
 
 export function registerPrompts(server: McpServer, s: Session): void {
   const has = (n: string) => s.toolNames.has(n), look = () => has('critique_board') ? 'critique_board' : 'view_board', final = () => has('release_check') ? 'release_check' : 'run_checks und score_design'
