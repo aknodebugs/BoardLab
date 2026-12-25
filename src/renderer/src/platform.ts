@@ -15,6 +15,7 @@ export interface ProjectLock { host: string; user: string; pid: number; since: n
 /** Geöffnete Datei; path nur in der Desktop-Anwendung */
 /** project, rules: Inhalt der KiCad-Projektdatei und der eigenen Regeln neben der Platine; board: welche Platine, wenn die Datei mehrere enthält */
 export interface OpenedFile { name: string; path?: string; bytes: Uint8Array; project?: string; rules?: string; schematic?: string; board?: string }
+export type SaveResult = boolean | { copy: true } | { reload: OpenedFile }
 interface Api {
   openBoard(): Promise<OpenedFile | null>
   saveFile(name: string, content: string, isDataUrl?: boolean): Promise<boolean>
@@ -23,7 +24,8 @@ interface Api {
   readDropped?(path: string): Promise<OpenedFile | null>
   project?: {
     attach(path: string | null): Promise<ProjectLock | null>
-    save(path: string, content: string): Promise<boolean>
+    /** Hat ein anderes Programm die Datei geändert, fragt der Hauptprozess: copy = als Kopie speichern, reload = Stand der Datei zeigen */
+    save(path: string, content: string): Promise<SaveResult>
     saveAs(name: string, content: string): Promise<{ path: string; lock: ProjectLock | null } | null>
   }
   initialBoard?(): Promise<OpenedFile | null>
@@ -270,7 +272,7 @@ export async function attachProject(path: string | null): Promise<ProjectLock | 
   try { return (await api?.project?.attach(path)) ?? null } catch { return null }
 }
 /** Speichert in die bekannte Projektdatei; Fehler (Netz weg, kein Recht) kommen als Ausnahme. */
-export async function saveProjectFile(path: string, content: string): Promise<boolean> {
+export async function saveProjectFile(path: string, content: string): Promise<SaveResult> {
   if (!api?.project) throw new Error('Direktes Speichern gibt es nur in der Desktop-Anwendung.')
   return api.project.save(path, content)
 }

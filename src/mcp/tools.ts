@@ -16,6 +16,12 @@ export interface ToolHooks {
   live?: boolean
   /** umschließt jeden Aufruf (z. B. Projekt aus der App holen, danach zurückgeben); changes = das Werkzeug kann das Projekt ändern */
   around?: <T>(name: string, changes: boolean, run: () => T) => Promise<T>
+  /** eigenständiger Server: umschließt jeden Aufruf, wenn er an der Reihe ist (Abbruch, Zeitgrenze, Sitzungssicherung) */
+  guard?: <T>(name: string, id: string | number | undefined, run: () => T) => Promise<Awaited<T>>
+  /** Hinweise, die mit der nächsten Antwort an Claude gehen */
+  news?: () => string[]
+  /** Der Nutzer kann im Fenster Hinweise geben; beantwortet wird das Werkzeug im Haupt-Thread (server.ts) */
+  feedback?: boolean
   /** Rückfrage an den Nutzer (nur in der App): Frage und Antwortvorschläge, liefert seine Antwort */
   ask?: (question: string, options: string[]) => Promise<string>
   /** Wissensbasis der App (nur in der App) */
@@ -29,6 +35,7 @@ export const INSTRUCTIONS = (live: boolean) => [
   'Vorhandene Platine beurteilen: ' + (live ? '' : 'open_project → ') + 'project_summary → view_board (Bild) → run_checks → bei Befunden run_drc, design_review, net_overview.',
   'Neue Platine aus einem Wunsch: plan_design (offene Fragen dem Nutzer stellen' + (live ? ', ask_user mit field' : '') + ', Antworten über answers zurückgeben) → build_design → view_board → score_design → bei Bedarf auto_place, set_layers, route_all → export_fab. Solange blocking nicht leer ist, nicht bauen; geht ein Wunsch nicht, das sagen. Was baubar ist, steht nur in list_capabilities.',
   'Von Hand: new_project → place_block bzw. search_library und schematic_add_part → schematic_connect (Pins als "R1.2") → schematic_netlist → sync_to_board → move_component oder auto_place → route_all → view_board → run_checks' + (live ? '.' : ' → save_project.'),
+  ...(live ? [] : ['Sieht der Nutzer im BoardLab-Fenster zu, kann er Hinweise geben, pausieren und anhalten: Steht nutzer_hinweis in einer Antwort, zuerst get_user_feedback aufrufen und danach richten. Meldet BoardLab einen Neustart, mit project_summary nachsehen und weiterarbeiten.']),
   'Einheiten: mm und Grad, y zeigt auf der Platine nach unten. Leiterbahnen nur waagerecht, senkrecht oder im 45°-Winkel. Bibliotheks-Kennungen: "Bibliothek:Name", z. B. "Device:R", "Resistor_SMD:R_0603_1608Metric".',
   'Zahlen nie schätzen: calc_* und sim_* benutzen und „geschätzt", „Richtwert" und Hinweise aus den Ergebnissen weitergeben. „nicht geprüft" ist kein „in Ordnung". Pinbelegungen vor der Fertigung mit dem Datenblatt abgleichen.'
 ].join('\n')
@@ -49,10 +56,11 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
     names.push(name)
     const changes = mode === false || mode === 'replace'
     // eigenständig: unbekannte Angaben ablehnen statt still übergehen; in der App nachsichtig (kleine lokale Modelle)
-    server.registerTool(name, { description, inputSchema: (hooks.live ? shape : z.strictObject(shape)) as T, annotations: { readOnlyHint: mode === true, ...(mode === true ? {} : { destructiveHint: mode === 'replace' }), openWorldHint: false } }, (async (a: unknown) => {
+    server.registerTool(name, { description, inputSchema: (hooks.live ? shape : z.strictObject(shape)) as T, annotations: { readOnlyHint: mode === true, ...(mode === true ? {} : { destructiveHint: mode === 'replace' }), openWorldHint: false } }, (async (a: unknown, extra?: { requestId?: string | number }) => {
+      const say = <R extends { content: object[] }>(r: R): R => { for (const text of hooks.news?.() ?? []) r.content.push({ type: 'text' as const, text }); return r }
       try {
         const call = () => run((a ?? {}) as z.infer<z.ZodObject<T>>) ?? {}
-        const go = async () => await (hooks.around ? hooks.around(name, changes, call) : inTurn(call))
+        const go = async () => await (hooks.around ? hooks.around(name, changes, call) : inTurn(() => hooks.guard ? hooks.guard(name, extra?.requestId, call) : call()))
         const out = await go().catch(async e => {
           // Datei oder Ordner außerhalb der Freigabe: In der App entscheidet der Nutzer mit einem Klick, nicht das Modell
           const yes = 'Ja, für diese Sitzung erlauben'
@@ -60,14 +68,14 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
           s.files.grant(e)
           return go()
         })
-        if (out instanceof Shot) return { content: [{ type: 'image' as const, data: out.png.toString('base64'), mimeType: 'image/png' }, { type: 'text' as const, text: JSON.stringify(out.info) }] }
-        return { content: [{ type: 'text' as const, text: fit(out) }] }
+        if (out instanceof Shot) return say({ content: [{ type: 'image' as const, data: out.png.toString('base64'), mimeType: 'image/png' }, { type: 'text' as const, text: JSON.stringify(out.info) }] })
+        return say({ content: [{ type: 'text' as const, text: fit(out) }] })
       } catch (e) {
         const m = e instanceof Error ? e.message : String(e)
         // Programmfehler als solche benennen, statt eine englische Fehlermeldung wie einen Befund aussehen zu lassen
         const inner = e instanceof TypeError || e instanceof RangeError || e instanceof ReferenceError
         if (inner) console.error('[BoardLab] ' + name, e)
-        return { isError: true, content: [{ type: 'text' as const, text: inner ? `${name} ist an einem Programmfehler gescheitert (${m.slice(0, 200)}). Das Projekt ist unverändert; ein anderer Weg ist nötig.` : m.slice(0, 4000) }] }
+        return say({ isError: true, content: [{ type: 'text' as const, text: inner ? `${name} ist an einem Programmfehler gescheitert (${m.slice(0, 200)}). Das Projekt ist unverändert; ein anderer Weg ist nötig.` : m.slice(0, 4000) }] })
       }
     }) as never)
   }
@@ -104,6 +112,10 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
         return { content: [{ type: 'text' as const, text: hits.length ? hits.map((h, i) => `[${i + 1}] ${h.title}${h.source === 'korrektur' ? ' (Korrektur des Nutzers – hat Vorrang)' : h.source === 'eigen' ? ' (eigene Unterlage)' : ''}\n${h.text}`).join('\n\n') : 'Nichts Passendes in der Wissensbasis.' }] }
       }) as never)
   }
+
+  // beantwortet der Haupt-Thread (server.ts), damit es auch während einer Rechnung und einer Pause geht; hier nur die Beschreibung
+  if (hooks.feedback) tool('get_user_feedback', 'Hinweise abholen, die der Nutzer beim Zusehen im BoardLab-Fenster geschrieben hat (samt gewählten Bauteilen oder Netzen), und erfahren, ob er pausiert hat. Aufrufen, wenn eine Antwort nutzer_hinweis enthält, sowie nach Pause oder Anhalten.',
+    { wait_s: z.number().min(0).max(40).optional().describe('so lange auf einen Hinweis warten, Standard 0') }, () => ({ notes: [] }), true)
 
   // Projekt
   tool('new_project', 'Neuen, leeren Entwurf beginnen (rechteckige Platine, leerer Schaltplan). ' + (hooks.live ? 'Ersetzt das in der App geöffnete Projekt (dort mit Strg+Z zurückholbar) – nur, wenn der Nutzer etwas Neues bauen will.' : 'Verwirft nicht gespeicherte Änderungen am offenen Projekt.'),
@@ -183,7 +195,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
   tool('set_board_size', 'Größe einer rechteckigen Platine in mm ändern; die linke obere Ecke bleibt.', { width: z.number().min(3).max(1500), height: z.number().min(3).max(1500) }, a => s.setBoardSize(a))
   tool('add_pour', 'Kupferfläche eines Netzes über die ganze Platine auf einer Lage anlegen, z. B. GND unten. Vor route_all, damit die Pads angebunden werden.',
     { layer: z.string().describe('"top", "bottom" oder Lagenname'), net: z.string() }, a => s.addPour(a))
-  tool('route_all', 'Offene Verbindungen automatisch verlegen (0°/45°/90°, Regelabstand, Vias nach Bedarf), höchstens etwa 50 s je Aufruf. Bleibt etwas offen: nochmal aufrufen, Bauteile umstellen oder mehr Abstand bei auto_place.',
+  tool('route_all', 'Offene Verbindungen automatisch verlegen (0°/45°/90°, Regelabstand, Vias nach Bedarf), höchstens etwa 45 s je Aufruf. Bleibt etwas offen: nochmal aufrufen, Bauteile umstellen oder mehr Abstand bei auto_place.',
     { nets: z.array(z.string()).optional().describe('nur diese Netze, Standard: alle offenen'), passes: z.number().int().min(1).max(5).optional().describe('höchstens so viele Durchgänge, Standard 3') }, a => s.routeAll(a))
   tool('add_track', 'Eine Leiterbahn von Hand als Linienzug verlegen, nur waagerecht, senkrecht oder im 45°-Winkel. Weicht nichts aus, danach check_layout.',
     { net: z.string(), layer: z.string().describe('"top", "bottom" oder Lagenname wie "F.Cu"'), points: z.array(z.object({ x: z.number(), y: z.number() })).min(2).max(500).describe('Eckpunkte in mm'), width: mm(100).optional().describe('Breite in mm, Standard aus den Regeln des Netzes') }, a => s.addTrack(a))

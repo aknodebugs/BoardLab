@@ -68,6 +68,8 @@ import { routeAll } from '../core/edit/routeAll'
 import { liftRings } from '../core/edit/rings'
 import { netRules } from '../core/rules'
 import { defaultSettingsFile } from '../net/ext'
+import { readShared } from '../net/heim'
+import { openNote } from './offen'
 import { findGrundbibliothek, hasLibraryIndex, isGrundbibliothek } from '../net/grundbibliothek'
 import { boardOnlyRefs } from '../core/edit/edit'
 import { isFiducial } from '../core/model'
@@ -127,6 +129,8 @@ export function libraryDir(o: { settingsFile?: string; near?: string } = {}): st
   // ein leeres Feld der Claude-Erweiterung kommt als Platzhalter ${…} an und zählt nicht
   const lib = process.env.BOARDLAB_LIB?.trim()
   if (lib && !lib.includes('${')) return resolve(lib)
+  // zuerst, was das Fenster dem Server nennt (%USERPROFILE%\.boardlab) – aus Claude heraus gestartet kann AppData eine alte Kopie zeigen
+  const told = o.settingsFile ? '' : readShared().libraryDir; if (typeof told === 'string' && told && existsSync(told)) return told
   try { const s = JSON.parse(readFileSync(o.settingsFile ?? defaultSettingsFile(), 'utf8').replace(/^﻿/, '')); if (typeof s.libraryDir === 'string' && existsSync(s.libraryDir)) return s.libraryDir } catch { /* keine Einstellungen */ }
   const near = o.near ?? resolve(here, '../../..', 'BoardLab-Bibliothek')
   if (hasLibraryIndex(near)) return near
@@ -144,10 +148,18 @@ const grundSearchNote = () => isGrundbibliothek(libraryDir())
 
 /** Gedächtnis einer Sitzung für den Neustart des Arbeits-Threads (Session.exportMemo/importMemo); reine Daten (Map/Set). */
 export interface SessionMemo { lastWish: string; lastArgs: unknown; decisions: Map<string, { answers: Map<string, string>; dropped: Set<string> }>; chosen: Map<string, Set<string>> }
+/** Alles, was eine Sitzung ausmacht: zum Zurücksetzen nach Abbruch oder Fehler und zum Sichern (sitzung.ts). Platinen werden nie verändert, nur ersetzt. */
+export interface Kept {
+  board: Board | null; savedBoard: Board | null; file: string; docs: number; project: string; own: [string, string][]
+  snaps: [string, { board: Board; at: number }][]; memo: SessionMemo; questions: Question[]
+  plan: DesignPlan | null; planFor: DesignPlan | null; built: DesignPlan | null; planDropped: string[]; builtDropped: string[]
+}
+/** Der Aufruf wurde abgebrochen (von Claude oder vom Nutzer im Fenster) */
+export class Cancelled extends Error { constructor() { super('Abgebrochen.'); this.name = 'Cancelled' } }
 export class Session {
   private now: Board | null = null
   get board(): Board | null { return this.now }
-  set board(b: Board | null) { if (b === this.now) return; this.now = b; if (b) this.onBoard?.(b) }
+  set board(b: Board | null) { if (b === this.now) return; if (this.cancelled?.()) throw new Cancelled(); this.now = b; if (b) this.onBoard?.(b) }
   /** Zusehen (server.ts): jeder neue Stand, beim Verlegen auch die Zwischenstände. Darf nichts am Stand ändern. */
   onBoard?: (b: Board) => void
   /** zählt hoch, wenn ein anderes Projekt geöffnet oder begonnen wird */
@@ -159,6 +171,23 @@ export class Session {
   files: Files = openFiles()
   /** Zwischenmeldung bei langen Rechnungen */
   step?: (text: string) => void
+  /** laufenden Aufruf abbrechen? (server.ts) */
+  cancelled?: () => boolean
+  /** Zeitpunkt, bis zu dem der ganze laufende Aufruf rechnen darf (ms); 0 = nur die Grenze je Verlegelauf */
+  deadline = 0
+  /** Verlegen anhalten: Abbruch, Zeit des Aufrufs um, oder dieser Lauf (seit t0) dauert zu lange */
+  private stopRouting(t0: number) { return !!this.cancelled?.() || Date.now() > (this.deadline || t0 + ROUTE_MS) }
+  /** gesicherte Stände früherer Sitzungen (nur eigenständiger Server, sitzung.ts) */
+  earlier?: { hint: () => string; open: (which: string) => string }
+  mark(): Kept {
+    return { board: this.now, savedBoard: this.savedBoard, file: this.file, docs: this.docs, project: this.files.project, own: this.files.known(), snaps: [...this.snaps], memo: this.exportMemo(), questions: this.lastQuestions,
+      plan: this.plan, planFor: this.planFor, built: this.built, planDropped: this.planDropped, builtDropped: this.builtDropped }
+  }
+  reset(k: Kept) {
+    this.now = k.board; if (k.board) this.onBoard?.(k.board)
+    this.savedBoard = k.savedBoard; this.file = k.file; this.docs = k.docs; this.files.project = k.project; this.files.known(k.own); this.snaps = new Map(k.snaps); this.importMemo(k.memo); this.lastQuestions = k.questions
+    this.plan = k.plan; this.planFor = k.planFor; this.built = k.built; this.planDropped = k.planDropped; this.builtDropped = k.builtDropped
+  }
   private idx?: { dir: string; sym: Searchable<SymEntry>; fp: Searchable<FpEntry> }
 
   // ---------- Bibliothek ----------
@@ -215,7 +244,7 @@ export class Session {
 
   // ---------- Projekt ----------
   private need(): Board {
-    if (!this.board) throw new Error('Es ist kein Projekt geöffnet. Zuerst open_project oder new_project aufrufen.')
+    if (!this.board) throw new Error('Es ist kein Projekt geöffnet. Zuerst open_project oder new_project aufrufen.' + (this.earlier?.hint() ?? ''))
     return this.board
   }
   private sch(): Schematic { return this.need().schematic ?? emptySchematic() }
@@ -238,10 +267,10 @@ export class Session {
     const how = a.content ?? 'move'
     const r = setLayerCount(b, { n: a.count, remove: a.remove, dispose: how === 'move' ? 'move' : 'delete', planes: a.planes })
     if (!r.ok) throw new Error(r.why)
-    let nb = r.board, open = 0
-    if (how !== 'delete' && r.reroute.length) { const rr = routeAll(nb, { ...this.routing(nb), nets: r.reroute, passes: 2 }); nb = rr.board; open = rr.open }
+    let nb = r.board, open = 0, stopped = false
+    if (how !== 'delete' && r.reroute.length) { const t0 = Date.now(), rr = routeAll(nb, { ...this.routing(nb), nets: r.reroute, passes: 2, shouldStop: () => this.stopRouting(t0) }); nb = rr.board; open = rr.open; stopped = !!rr.stopped }
     this.board = nb
-    return { layers: nb.copperLayers, moved: r.moved, deleted: r.deleted, vias_removed: r.viasRemoved, rerouted_nets: how !== 'delete' ? r.reroute.map(n => nb.nets[n]) : [], open_after_reroute: open, nets_left_open: how === 'delete' ? r.reroute.map(n => nb.nets[n]) : [], price_5_boards_usd: plan.price.after, planes: (nb.pours ?? []).filter(p => /^In\d/.test(p.layer)).map(p => `${p.layer}: ${nb.nets[p.net]}`) }
+    return { layers: nb.copperLayers, moved: r.moved, deleted: r.deleted, vias_removed: r.viasRemoved, rerouted_nets: how !== 'delete' ? r.reroute.map(n => nb.nets[n]) : [], open_after_reroute: open, note: stopped && open ? 'Die Zeit für diesen Aufruf war um, bevor alles neu verlegt war. route_all verlegt den Rest.' : undefined, nets_left_open: how === 'delete' ? r.reroute.map(n => nb.nets[n]) : [], price_5_boards_usd: plan.price.after, planes: (nb.pours ?? []).filter(p => /^In\d/.test(p.layer)).map(p => `${p.layer}: ${nb.nets[p.net]}`) }
   }
   /** Flächen auf freien Innenlagen anlegen (z. B. nach sync_to_board) */
   addInnerPlanes(a: { planes?: { layer: string; net: string }[] }) {
@@ -265,6 +294,8 @@ export class Session {
   }
   /** Datei öffnen. path "demo" = mitgelieferte Beispielplatine; board = welche, wenn die Datei mehrere enthält. */
   openProject(a: { path: string; board?: string }) {
+    const old = this.earlier && /^letzte(?:\s*(\d))?$/i.exec(a.path.trim())
+    if (old) { const note = this.earlier!.open(old[1] ?? '1'); return { restored: note, ...this.summary() } }
     const demo = /^demo$/i.test(a.path.trim())
     const p = demo ? resourcePath('demo') : this.files.read(a.path, 'board')
     if (!p) throw new Error('Die Beispielplatine ist hier nicht dabei.')
@@ -285,7 +316,7 @@ export class Session {
     if (!/\.boardlab$/i.test(p)) p = join(dirname(p), boardName(basename(p))) + '.boardlab' // Originaldateien werden nie überschrieben
     p = this.files.target(p, ['.boardlab'], a.overwrite)
     this.files.write(p, saveProject(b)); this.file = p; this.savedBoard = b; if (!this.files.project) this.files.project = dirname(p)
-    return { saved: p, hint: 'In BoardLab über „Öffnen…" laden (oder Doppelklick auf die Datei).' }
+    return { saved: p, ...openNote(p), hint: 'In BoardLab über „Öffnen…" laden (oder Doppelklick auf die Datei).' }
   }
   summary() {
     const b = this.need(), s = this.sch(), lay = checkLayout(b, rulesOf(b).clearance), nl = buildNetlist(s)
@@ -1072,13 +1103,13 @@ export class Session {
     const before = checkLayout(b).airwires.length
     const t0 = Date.now()
     const r = routeAll(b, {
-      ...this.routing(b), nets: ids, passes: a.passes ?? 3, shouldStop: () => Date.now() - t0 > ROUTE_MS,
+      ...this.routing(b), nets: ids, passes: a.passes ?? 3, shouldStop: () => this.stopRouting(t0),
       onProgress: p => this.step?.(`Durchgang ${p.pass} von ${p.passes}, ${p.step}${p.open >= 0 ? `, noch ${p.open} offen` : ''}`),
       onBoard: x => this.onBoard?.(x)
     })
     this.commit(r.board)
     const left = checkLayout(this.need()).airwires
-    return { open_before: before, open_after: left.length, passes: r.passes, pads_connected_to_planes: r.fanout, seconds: r2(r.ms / 1000), still_open: [...new Set(left.map(w => this.netName(w.net)))].slice(0, 30), ...(r.stopped && left.length ? { note: 'Nach 50 s angehalten, der beste Stand ist übernommen. Nochmal aufrufen verlegt die offenen Verbindungen weiter.' } : {}) }
+    return { open_before: before, open_after: left.length, passes: r.passes, pads_connected_to_planes: r.fanout, seconds: r2(r.ms / 1000), still_open: [...new Set(left.map(w => this.netName(w.net)))].slice(0, 30), ...(r.stopped && left.length ? { note: 'Nach ' + Math.round(r.ms / 1000) + ' s angehalten, der beste Stand ist übernommen. Nochmal aufrufen verlegt die offenen Verbindungen weiter.' } : {}) }
   }
   /** Breiten und Vias zum Verlegen aus Regeln, Netzklassen und Strömen der Platine */
   private routing(b: Board) {
@@ -1405,13 +1436,14 @@ export class Session {
     let routed = a.route === false ? null : this.routeAll({})
     // bleibt etwas offen: einmal mit mehr Abstand neu platzieren und verlegen, das bessere Ergebnis behalten –
     // eine einfache Platine soll nicht mit einer offenen Verbindung abgeliefert werden
-    if (routed && routed.open_after > 0) {
+    // (nur, wenn dafür noch Zeit ist: Ein Aufruf, der zu lange dauert, gilt bei Claude als gescheitert)
+    if (routed && routed.open_after > 0 && !(this.deadline && Date.now() > this.deadline - 8000)) {
       const keep = { board: this.board, placed, routed }
       try {
         const p2 = this.autoPlace({ gap: 2.5 })
         const r2 = this.routeAll({})
         if (r2.open_after < routed.open_after) { placed = p2; routed = r2 } else this.board = keep.board
-      } catch { this.board = keep.board }
+      } catch (e) { if (e instanceof Cancelled) throw e; this.board = keep.board }
     }
     // Leistungsteil nach dem Verlegen noch einmal messen: Masseflächen und Leiterbahnen stehen erst jetzt
     const stage2 = placed.power ? findPowerStage(this.need()) : null

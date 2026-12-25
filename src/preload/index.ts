@@ -19,7 +19,7 @@ contextBridge.exposeInMainWorld('boardlab', {
   // Projektdatei: direkt in die bekannte Datei speichern, „Speichern unter …", Sperre auf dem Netzlaufwerk
   project: {
     attach: (path: string | null): Promise<unknown> => ipcRenderer.invoke('project:attach', path),
-    save: (path: string, content: string): Promise<boolean> => ipcRenderer.invoke('project:save', path, content),
+    save: (path: string, content: string): Promise<unknown> => ipcRenderer.invoke('project:save', path, content),
     saveAs: (name: string, content: string): Promise<unknown> => ipcRenderer.invoke('project:saveAs', name, content)
   },
   backup: {

@@ -977,7 +977,8 @@ export function App() {
   /** sichtbar „Speichert …": das direkte Schreiben dauert (Netzlaufwerk) oder ein weiterer Wunsch ist vorgemerkt */
   const [saveBusy, setSaveBusy] = useState(false)
   const saveAgain = useRef<(saved: Board) => void>(() => undefined)
-  const saveBoard = useCallback(async (as?: boolean) => {
+  const saveAsRef = useRef<(name: string) => void>(() => undefined), reloadRef = useRef<(f: OpenedFile) => void>(() => undefined)
+  const saveBoard = useCallback(async (as?: boolean, name?: string) => {
     if (!board) return
     const S = saveRun.current
     const direct = !preview && as !== true && !!filePath
@@ -994,14 +995,19 @@ export function App() {
     const base = boardName(board.name) + '.boardlab'
     // Welches Dokument gespeichert wird: Nach dem Warten (Dialog, Netzlaufwerk) kann ein anderes offen sein
     const doc = docSeq.current, n = ++S.seq
-    let busy = 0, saved = false
+    let busy = 0, saved = false, after: (() => void) | null = null
     if (direct) { S.direct = true; busy = window.setTimeout(() => setSaveBusy(true), 400) } else S.dialog = true
     try {
       if (preview) saved = await saveFile(base, text)
-      else if (direct) saved = await saveProjectFile(filePath, text)
+      else if (direct) {
+        const r = await saveProjectFile(filePath, text)
+        saved = r === true
+        // die Datei hat inzwischen ein anderes Programm geändert, und der Nutzer hat entschieden
+        if (typeof r === 'object' && docSeq.current === doc) { S.again = false; after = 'copy' in r ? () => saveAsRef.current(filePath.replace(/(\.boardlab)?$/i, ' (Kopie).boardlab')) : () => reloadRef.current(r.reload) }
+      }
       else {
         // Hat jemand anderes die Datei offen, schlägt der Dialog eine Kopie daneben vor – nicht die gesperrte Datei selbst
-        const suggest = filePath && lock ? filePath.replace(/(\.boardlab)?$/i, ' (Kopie).boardlab') : filePath ?? base
+        const suggest = name ?? (filePath && lock ? filePath.replace(/(\.boardlab)?$/i, ' (Kopie).boardlab') : filePath ?? base)
         const r = await saveProjectAs(suggest, text)
         saved = !!r
         if (r?.path) {
@@ -1018,6 +1024,7 @@ export function App() {
       }
     } catch (e) { setError('Speichern fehlgeschlagen: ' + ipcMessage(e) + (direct ? ' – „Speichern unter …" sichert an einen anderen Ort.' : '')) }
     finally { if (direct) { S.direct = false; window.clearTimeout(busy); setSaveBusy(false) } else S.dialog = false }
+    if (after) { after(); return }
     const again = direct && S.again
     if (direct) S.again = false
     // Abgebrochen, fehlgeschlagen oder inzwischen ein anderes Dokument offen: dessen Zustand bleibt, wie er ist
@@ -1038,6 +1045,8 @@ export function App() {
   }, [board, preview, filePath, lock, projectText])
   const saveNow = useCallback(() => void saveBoard(), [saveBoard])
   const saveAsNow = useCallback(() => void saveBoard(true), [saveBoard])
+  saveAsRef.current = n => void saveBoard(true, n)
+  reloadRef.current = f => { dirtyBoard.current = null; void load(f) }
   saveKey.current = as => { if (board) void saveBoard(as) }
   saveAgain.current = saved => { if (board && !sameState(board, saved) && !preview) void saveBoard() }
   // Automatische Sicherung: wenige Sekunden nach der letzten Änderung, und noch einmal beim Schließen
