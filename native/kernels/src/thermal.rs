@@ -37,6 +37,8 @@ pub extern "C" fn tm_prep(nx: u32, ny: u32, m: u32, nt: u32) -> u32 {
         let (nx, ny, m, nt) = (nx as usize, ny as usize, m as usize, nt as usize);
         *t = Tm::default();
         if nx == 0 || ny == 0 || m == 0 || m > MAX_M || nt < 2 { return 0; }
+        // Je Zelle und Ebene braucht die Rechnung rund 30 Zahlen zu 8 Byte – das muss in den 32-Bit-Speicher passen
+        if nx as u64 * ny as u64 * m as u64 > (1 << 23) || nt > (1 << 20) { return 0; }
         let n = nx * ny;
         t.nx = nx; t.ny = ny; t.m = m; t.nt = nt;
         for k in 0..7 { t.f[k].resize(m * n, 0.0); }
@@ -133,9 +135,9 @@ impl Tm {
                 let fc = f * n + c; let tc = t[fc];
                 let mut r = q[fc] - self.hh[fc] * (tc - ta);
                 if i > 0 { let g = gx[fc - 1]; if g != 0.0 { r += g * (t[fc - 1] - tc); } }
-                { let g = gx[fc]; if g != 0.0 { r += g * (t[fc + 1] - tc); } }
+                if i + 1 < nx { let g = gx[fc]; if g != 0.0 { r += g * (t[fc + 1] - tc); } }
                 if c >= nx { let g = gy[fc - nx]; if g != 0.0 { r += g * (t[fc - nx] - tc); } }
-                { let g = gy[fc]; if g != 0.0 { r += g * (t[fc + nx] - tc); } }
+                if c + nx < n { let g = gy[fc]; if g != 0.0 { r += g * (t[fc + nx] - tc); } }
                 if f > 0 { r += gz[(f - 1) * n + c] * (t[fc - n] - tc); }
                 if f < m - 1 { r += gz[f * n + c] * (t[fc + n] - tc); }
                 sum += r.abs();

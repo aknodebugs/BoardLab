@@ -42,6 +42,7 @@ export function kernels(): KernelExports | null {
 
 /** Im Hauptfenster beim Start aufrufen. */
 export async function initKernels(): Promise<boolean> {
+  if (disabled()) return false
   if (ex !== undefined) return !!ex
   try { ex = (await WebAssembly.instantiate(bytes() as BufferSource, {}) as WebAssembly.WebAssemblyInstantiatedSource).instance.exports as unknown as KernelExports } catch { ex = null }
   return !!ex
@@ -59,8 +60,9 @@ export function astarNative(gr: AstarGrid, sx: number, sy: number, tx: number, t
   penalty: { blocked: Uint8Array[]; cost: number } | undefined, maxNodes: number): Int32Array | null | undefined {
   const k = kernels(); if (!k) return undefined
   const NL = gr.blocked.length, cells = gr.nx * gr.ny
-  if (NL > 30) return undefined
+  if (NL > 30 || (penalty && !(penalty.cost >= 0 && penalty.blocked.length === NL && penalty.blocked.every(m => m.length === cells)))) return undefined
   if (lastGrid !== gr) {
+    if (gr.blocked.some(m => m.length !== cells) || (gr.viaBlocked && gr.viaBlocked.length !== cells)) return undefined
     const p = k.grid_buf(NL * cells)
     const v = new Uint8Array(k.memory.buffer, p, NL * cells)
     gr.blocked.forEach((m, l) => v.set(m, l * cells))
@@ -76,7 +78,7 @@ export function astarNative(gr: AstarGrid, sx: number, sy: number, tx: number, t
   for (const l of fromLayers) fm |= 1 << l
   for (const l of toLayers) tm |= 1 << l
   const n = k.astar(gr.nx, gr.ny, NL, sx, sy, tx, ty, fm, tm, useVias ? 1 : 0, wx0, wx1, wy0, wy1, viaCost, penalty ? penalty.cost : -1, maxNodes)
-  if (n < 0) return null
+  if (n < 0) return n === -1 ? null : undefined // −2: Eingaben passen nicht zusammen, dann entscheidet TypeScript
   return new Int32Array(k.memory.buffer, k.out_ptr(), n).slice()
 }
 
@@ -153,7 +155,8 @@ export function copperPairsNative(prims: { ax: number[]; ay: number[]; bx: numbe
   i32(6, np).set(prims.po)
   const net = i32(7, no), kind = i32(8, no), fpi = i32(9, no), lm = i32(10, no)
   for (let o = 0; o < no; o++) { const w = owners[o]; net[o] = w.net; kind[o] = KIND[w.kind]; fpi[o] = w.i; let m = 0; for (const l of w.layers) m |= 1 << l; lm[o] = m }
-  const n = k.cu_pairs(nl, maxGap, reach ? 1 : 0, allPairs ? 1 : 0)
+  const n = k.cu_pairs(nl, maxGap, reach ? 1 : 0, allPairs ? 1 : 0) >>> 0
+  if (n === 0xffffffff) return undefined // Eingaben außerhalb der Grenzen
   const oi = new Int32Array(k.memory.buffer, k.cu_ptr(11), n * 3).slice(), of = new Float64Array(k.memory.buffer, k.cu_ptr(12), n * 3).slice()
   const a = new Int32Array(n), b = new Int32Array(n), layer = new Int32Array(n), gap = new Float64Array(n), x = new Float64Array(n), y = new Float64Array(n)
   for (let j = 0; j < n; j++) { a[j] = oi[3 * j]; b[j] = oi[3 * j + 1]; layer[j] = oi[3 * j + 2]; gap[j] = of[3 * j]; x[j] = of[3 * j + 1]; y[j] = of[3 * j + 2] }

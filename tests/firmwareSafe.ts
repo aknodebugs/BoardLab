@@ -7,6 +7,7 @@ import { transpile } from '../src/core/firmware/transpile'
 import { Firmware } from '../src/core/firmware/runtime'
 import { CoSim } from '../src/core/firmware/cosim'
 import { TARGETS, targetOf, type Target } from '../src/core/firmware/target'
+import { format, STR_MOD, type Rt } from '../src/core/firmware/api'
 import { dc, type Elem, type Wave } from '../src/core/circuit/sim'
 import type { BuiltCircuit } from '../src/core/circuit/build'
 
@@ -67,6 +68,50 @@ const S = (body: string, top = '') => `${top}\nvoid setup() { ${body} }\nvoid lo
   const deep = run(S(`int x = ${'('.repeat(60000)}1${')'.repeat(60000)};`)); ok(deep.err.length === 1 && /verschachtelt/.test(deep.err[0]), 'übertriebene Verschachtelung: ' + deep.err[0])
   const many = run(S('int x = y1;') + Array.from({ length: 50 }, (_, i) => `\nvoid f${i}() { z${i}(); }`).join('')); ok(many.err.length === 8 && /Zeile 2.*„y1"/.test(many.err[0]), 'mehrere Fehler auf einmal, aber höchstens acht')
   const chat = run('void setup() {}\nvoid loop() { Serial.print("x"); }', 0.2); ok(chat.log.length > 0 && chat.log.every(l => l.length <= 1000), 'Ausgabe ohne Zeilenende wird in Stücken angezeigt')
+}
+
+// ---------- Speicher, Präprozessor, printf, const, Zeiger ----------
+{
+  const err = (body: string, top = '', t?: Target) => { const r = run(S(body, top), 0.05, t); return r.err[0] ?? r.fw!.error }, out = (body: string, top = '', t?: Target) => { const r = run(S(body, top), 0.05, t); return r.err[0] ?? (r.fw!.error || r.log.join('/')) }
+  const timed = (g: () => void) => { const t = performance.now(); g(); return performance.now() - t }
+  // Texte: die Grenze gilt, bevor der lange Text entsteht
+  const A = { target: TARGETS.esp32 } as unknown as Rt, throws = (g: () => unknown) => { try { g(); return '' } catch (e) { return (e as Error).message } }
+  ok(/länger als 200000 Zeichen/.test(throws(() => { let s = '0123456789'; for (let i = 0; i < 16; i++) [s] = STR_MOD.concat.f(A, s, s) })) && /länger als 2000 Zeichen/.test(throws(() => STR_MOD.concat.f({ target: TARGETS.avr } as unknown as Rt, 'x'.repeat(1500), 'y'.repeat(501)))), 'concat() hält an der Speichergrenze des Controllers an')
+  let msg = ''; const ms = timed(() => { msg = err('String a = "x", b = "y"; while (a.length() < 100000) a += a; while (b.length() < 100000) b += b; a.replace("x", b);') })
+  ok(/länger als 200000 Zeichen/.test(msg) && ms < 2000, `replace() mit 10^10 Zeichen Ergebnis wird vorher abgelehnt (${ms.toFixed(0)} ms)`)
+  ok(out('String s = "a-b-c"; s.replace("-", "+++"); Serial.println(s); s.replace("+++", ""); Serial.println(s); s.replace("", "x"); Serial.println(s); s.concat("d"); Serial.println(s);') === 'a+++b+++c/abc/abc/abcd', 'replace() und concat() rechnen sonst wie bisher')
+  ok(/länger als 200000 Zeichen/.test(err('String s = "x"; while (s.length() < 100000) s += s; Serial.printf("%s%s", s.c_str(), s.c_str());')), 'printf mit übergroßer Ausgabe hält an')
+  ok(/Zeichenpuffer ist zu klein/.test(err('char b[8]; dtostrf(1.5, 500000000, 2, b);')), 'dtostrf mit riesiger Breite belegt keinen Speicher')
+  // new: Die Summe zählt, delete gibt frei
+  ok(/Zeile 2: .*fehlt ein „delete"/.test(err('while (true) { int *p = new int[100000]; }')) && /fehlt ein „delete"/.test(err('for (;;) { K *k = new K(); }', 'struct K { int a[1000]; };')), 'wiederholtes new ohne delete: ' + err('while (true) { int *p = new int[100000]; }'))
+  ok(out('for (int i = 0; i < 50; i++) { int *p = new int[100000]; p[5] = i; delete[] p; } for (int i = 0; i < 900; i++) { K *k = new K(); k->a[1] = i; delete k; } int *z = nullptr; delete z; Serial.println("gut");', 'struct K { int a[1000]; };') === 'gut', 'mit delete läuft dieselbe Menge durch, delete auf nullptr ist erlaubt')
+  ok(/Plätzen/.test(err('int (*p)[1000] = new Z[1000];', 'typedef int Z[1000];')), 'new für Felder aus Feldern zählt alle Plätze')
+  // Präprozessor
+  const many = Array.from({ length: 20000 }, (_, i) => `#define N_${i} ${i}`).join('\n'), big = timed(() => { msg = out('Serial.println(N_19999);', many) }); ok(msg === '19999' && big < 3000, `20 000 #define in ${big.toFixed(0)} ms`)
+  ok(out('Serial.println(A); Serial.println(B(3)); Serial.println(C);', '#define A (5) // früher: #define A(x) x\n#define B(x) ((x) * 2)\n#define C/* define C(x) */(7)') === '5/6/7', 'Makro mit Parametern nur bei „(" direkt am Namen, Kommentare zählen nicht')
+  const long = 'n'.repeat(450); ok(out(`${long}++; Serial.println(${long}); Serial.println(${long}2);`, `int ${long} = 4, ${long}2 = 9;`) === '5/9', 'Namen mit über 200 Zeichen bleiben ganz')
+  const cond = (c: string, top = '') => out('Serial.println(R);', `${top}\n#if ${c}\n#define R 1\n#else\n#define R 0\n#endif`)
+  // Erwartungswerte nach C-Standard (intmax_t); negative Weite wie gcc
+  const table: [string, string][] = [['1 << -1', '0'], ['(4 << -1) == 2', '1'], ['(1 << 40) == 1099511627776', '1'], ['(1 << 63) < 0', '1'], ['1 << 64', '0'], ['(-1 >> 1) == -1', '1'], ['(-1 >> 200) == -1', '1'], ['(0xF0000000 | 1) > 0', '1'], ['-1 > 0u', '1'], ['-1 > 0', '0'], ['~0 == -1', '1'], ['-7 / 2 == -3', '1'], ['-7 % 3 == -1', '1'], ['9007199254740993 == 9007199254740992', '0'], ['0 && 1 / 0', '0'], ['1 || 1 / 0', '1'], ['1 ? 2 : 1 / 0', '1'], ['defined(FEHLT) && 100 / FEHLT > 3', '0']]
+  const off = table.filter(([c, w]) => cond(c) !== w); ok(!off.length, `${table.length} Bedingungen hinter #if in 64-Bit-Ganzzahlen${off.length ? ': ' + off.map(([c]) => `${c} → ${cond(c)}`).join(' · ') : ''}`)
+  ok(/Division durch null hinter #if/.test(cond('1 && 1 / 0')) && /nicht erlaubt/.test(cond('1.5 > 1')), 'Division durch null und Kommazahlen hinter #if werden gemeldet')
+  // printf
+  const f = (s: string, k: 'i' | 'f' | 's' | 'l', ...v: unknown[]) => { const note: string[] = []; return format(s, v.map((x, i) => i < v.length - 1 ? { k: 'i' as const, b: 32 } : { k, b: k === 'f' ? 64 : 32 }), v, 32, t => note.push(t)) + (note.length ? ' !' + note[0] : '') }
+  ok(f('%.*f', 'f', -1, 1.5) === '1.500000' && f('%.*e', 'f', -3, 1.5) === '1.500000e+00' && f('%.*g', 'f', -1, 0.5) === '0.5' && f('%.*d', 'i', -1, 7) === '7' && out('Serial.printf("%.*s|%.*s\\n", -1, "Hallo", 2, "Hallo");') === 'Hallo|Ha', 'negative Genauigkeit gilt als weggelassen')
+  ok(/^\? !.*erwartet eine Ganzzahl/.test(f('%d', 'i', 1.5)) && /^\? !.*Kommazahl/.test(f('%d', 'l', 1.5)) && f('%d', 'l', 3) === '3' && f('%.1f', 'l', 1.5) === '1.5', '%d mit Kommazahl: Meldung statt Abbruch')
+  const lib = run(S('Preferences p; Serial.printf("%d", p.getFloat("a", 1.5));', '#include <Preferences.h>')); ok(!lib.fw!.error && lib.log.some(l => /erwartet eine Ganzzahl/.test(l)), 'auch über den Vorgabewert einer Bibliothek')
+  // const
+  const no: [string, string?][] = [['T[1] = 5;', 'const int T[3] = {1, 2, 3};'], ['T[1][0]++;', 'const int T[2][2] = {{1, 2}, {3, 4}};'], ['k.a = 5;', 'struct K { int a; }; const K k = {1};'], ['k.f[1] += 2;', 'struct K { int f[3]; }; const K k = {{1, 2, 3}};'], ['K k; k.a = 2;', 'struct K { const int a = 1; };'], ['L[0].a = 1;', 'struct K { int a; }; const K L[2] = {{1}, {2}};'],
+    ['const int x = analogRead(4); x = 3;'], ['const int *p = T; p[0] = 1;', 'int T[3];'], ['const int *p = T; *p = 1;', 'int T[3];'], ['int *const p = T; p = nullptr;', 'int T[3];'], ['const String s = "a"; s += "b";'], ['const String s = "a"; s.concat("b");'], ['const String s = "ab"; s[0] = 65;'], ['f(k);', 'struct K { int a; }; const K k = {1}; void f(const K &q) { q.a = 2; }'], ['f(k);', 'struct K { int a; }; const K k = {1}; void f(K &q) { q.a = 2; }'],
+    ['for (const auto &x : T) x = 1;', 'int T[3];'], ['for (auto &x : T) x = 1;', 'const int T[3] = {1, 2, 3};'], ['f(T);', 'int T[3]; void f(const int *q) { q[1] = 2; }'], ['K *p = new K(); q = p; q->a = 1;', 'struct K { int a; }; const K *q;']]
+  const free = no.filter(([b, t]) => !/const/.test(run(S(b, t)).err[0] ?? '')); ok(!free.length, `${no.length} Schreibzugriffe auf const werden gemeldet${free.length ? ': ' + free.map(x => x[0]).join(' · ') : ''}`)
+  const yes: [string, string, string][] = [['const char *s = "ab"; s = "cd"; s++; Serial.println(s);', '', 'd'], ['N[0] = "neu"; Serial.println(N[0]);', 'const char *N[2] = {"a", "b"};', 'neu'], ['int *const p = T; p[1] = 7; Serial.println(T[1]);', 'int T[3];', '7'], ['const int *p = T; T[0] = 4; p++; p = T; Serial.println(*p);', 'int T[3];', '4'],
+    ['int s = 0; for (const auto &x : T) s += x; for (auto x : T) { x += 1; s += x; } Serial.println(s);', 'const int T[3] = {1, 2, 3};', '15'], ['K k(5); Serial.println(k.a + k.n);', 'struct K { const int a; int n = 0; K(int x) : a(x) { n = 2; } };', '7'], ['int b[3]; memcpy(b, T, sizeof(T)); b[0]++; int *q = (int *)T; q[1] = 9; Serial.println(b[0] + T[1]);', 'const int T[3] = {1, 2, 3};', '11'],
+    ['k.z = 3; Serial.println(k.z);', 'struct K { int a; mutable int z; }; const K k = {1, 2};', '3'], ['f(T); Serial.println(T[0]);', 'int T[2]; void f(int *q) { q[0] = 8; }', '8'], ['K a = k; a.a = 4; Serial.println(a.a + k.a);', 'struct K { int a; }; const K k = {1};', '5'], ['g(k); Serial.println(k.a);', 'struct K { int a; }; K k = {1}; void g(K &q) { const K &r = q; q.a = r.a + 1; }', '2']]
+  const wrong = yes.filter(([b, t, w]) => out(b, t) !== w); ok(!wrong.length, `${yes.length} erlaubte Zugriffe neben const laufen weiter${wrong.length ? ': ' + wrong.map(([b, t]) => `${b} → ${out(b, t)}`).join(' · ') : ''}`)
+  // Zeigerabstand
+  ok(out('int a[9]; int *p = a + 7; Serial.println(p - a); Serial.println(&a[2] - &a[5]); char s[] = "a=b"; Serial.println(strchr(s, 61) - s); String t = "xy=1"; Serial.println(strchr(t.c_str(), 61) - t.c_str()); int *n = nullptr, *m = nullptr; Serial.println(n - m); Serial.println(n < p);') === '7/-3/1/2/0/1', 'Zeigerabstand im selben Feld, im selben Text und zwischen zwei nullptr')
+  ok(/verschiedene Felder/.test(err('int a[3], b[3]; Serial.println(&a[1] - &b[0]);')) && /verschiedene Felder/.test(err('int a, b; Serial.println(&a - &b);')) && /nullptr/.test(err('int a[3]; int *p = nullptr; Serial.println(a - p);')), 'Abstand zwischen fremden Feldern oder zu nullptr hält mit Meldung an')
 }
 
 // ---------- Meldungen ----------
