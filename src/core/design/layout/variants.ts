@@ -15,11 +15,11 @@ export const routedScore = (open: number, vias: number, length: number, area: nu
 export function routeBest<T>(list: LayoutResult[], route: (l: LayoutResult, /** so lange darf dieser Versuch höchstens dauern (ms) */ maxMs: number) => { board: Board; open: number; /** Regelfehler, die vom Verlegen kommen (zu schmal, zu eng) */ errors?: number; /** Layoutnote 0–100 (quality.ts) */ quality?: number; info: T }, o: { most: number; budgetMs: number; onProgress?: (t: string) => void; shouldStop?: () => boolean }): RoutedVariant<T> | null {
   const t0 = Date.now()
   let best: RoutedVariant<T> | null = null, longest = 0, done = 0
-  // Klemmt in der ersten Anordnung eine Leitung, darf der Router nicht die ganze Zeit an ihr verbrauchen: je Versuch höchstens 45 % vom Rest
-  const share = () => Math.max(4000, 0.45 * (o.budgetMs - Date.now() + t0))
+  // Klemmt in der ersten Anordnung eine Leitung, darf der Router nicht die ganze Zeit an ihr verbrauchen: je Versuch höchstens drei Viertel vom Rest
+  const share = () => Math.max(4000, 0.75 * (o.budgetMs - Date.now() + t0))
   for (const l of list) {
     if (best) {
-      if (o.shouldStop?.() || Date.now() - t0 + Math.min(longest, share()) > o.budgetMs) break
+      if (o.shouldStop?.() || Date.now() - t0 + (best.open ? Math.min(longest, 5000) : longest) > o.budgetMs) break
       if (done >= o.most && best.open === 0) break
       if (!l.clean && best.layout.clean) break
     }

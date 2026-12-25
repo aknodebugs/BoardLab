@@ -83,7 +83,7 @@ console.log('Zeit je Variante')
 {
   const shares: number[] = [], L = { clean: true, cost: 1, w: 10, h: 10 } as never, b = new Mini().board
   routeBest([L, L, L], (_, ms) => { shares.push(ms); return { board: b, open: 1, info: 0 } }, { most: 3, budgetMs: 40_000 })
-  ok(shares.length === 3 && shares.every(s => s <= 18_000), `kein Versuch darf das ganze Budget verbrauchen (${shares.map(s => Math.round(s / 1000)).join(', ')} s)`)
+  ok(shares.length === 3 && shares.every(s => s <= 30_000), `kein Versuch darf das ganze Budget verbrauchen (${shares.map(s => Math.round(s / 1000)).join(', ')} s)`)
 }
 console.log(failed ? `\n${failed} Fehler` : '\nBewusst Gesetztes: alles in Ordnung')
 process.exit(failed ? 1 : 0)

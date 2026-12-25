@@ -1553,7 +1553,8 @@ export class Session {
     if (wish.holes?.n) this.board = addHoles(this.need(), wish.holes)
     // Wunschmaß: beide Maße fest = Umriss bleibt, nur eines = das andere richtet sich nach den Bauteilen
     const sized: PlaceArgs = { ...(wish.w && wish.h ? { fit: false, holesFree: true } : wish.w ? { width: wish.w } : wish.h ? { height: wish.h } : {}), ...(wish.holes?.pitch ? { holePitch: wish.holes.pitch } : {}), ...(/^Platine ist der Rahmen/.test(brief?.effective.get('drohne.rahmen') ?? '') ? { frame: true } : {}) }
-    let list = this.placeList(sized, 5, 10_000)
+    // zwei Varianten genügen, um zu sehen, ob ein Pintausch lohnt
+    let list = this.placeList(sized, 2, 10_000)
     // Pins am Controller tauschen, wenn sich dadurch klar weniger kreuzt: Plan und Schaltplan neu, danach noch einmal anordnen
     const better = this.rest() > 25_000 ? this.swapPlan(plan, list[0]) : null
     let pinNote = ''
@@ -1564,6 +1565,7 @@ export class Session {
       const l2 = this.placeList(sized, 5, 10_000)
       if (l2[0].clean && l2[0].cost < list[0].cost * 0.97) { list = l2; plan = better.plan; pinNote = better.text } else { this.board = keep.board }
     }
+    if (!pinNote) list = this.placeList(sized, 5, 10_000)
     this.plan = this.planFor = plan
     let placed = this.takePlace(list[0], sized), tight = ''
     if (!list[0].clean && wish.w && wish.h) {
