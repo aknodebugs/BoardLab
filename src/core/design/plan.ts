@@ -5,6 +5,7 @@
 import { BLOCKS, type BlockNet, type CircuitBlock } from '../schematic/blocks'
 import { checkRequirements, LIMITS, LOAD_SWITCH, type Requirements } from './requirements'
 import { COOL_CM2, DT_MAX, F_PWM, flybackDiode, loadCapBlock, loadCapFor, pfetRth, GATE_DRIVER, highSideDesign, highsideBlock, loadKind, lowsideBlock, lowsideFet, NFETS, PFET, PFET60, RDS_HOT, terminalFor, TERMINAL_SHARE, TERMINALS } from './loads'
+import { CONTACT_VMAX, RELAY_GAP, relayBlock, relayDesign } from './relay'
 import { BUCK_HV, BUCK_VMAX, buckHvBlock, revpolBlock, revpolDesign, type RevDesign } from './entry'
 import { batFetFor, BAT_FETS, BAT_MAX_A, batteryGuardBlock, batteryPlugBlock, bme280Block, brushedBlock, buckBoostBlock, BUCKBOOST_A, chargerBlock, DRV8871, GUARD_A, imuBlock, JST_PH_MAX, ledStripBlock, motorDriver, motorHvBlock, oledBlock, PIXEL_MA, qwiicBlock, sdBlock } from './modules'
 import { supplyTree, type SupplyTree } from './supply'
@@ -237,7 +238,9 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   let cellDec: Decision | undefined
   const onCell = source === 'battery'
   /** Schreibstrom einer SD-Karte an 3,3 V (A, Richtwert) */
-  const iSd = x.has('sd') ? 0.2 : 0
+  /** Relais auf der Platine: Typ nach Kontaktstrom, Spule nach der Schiene, die ihre Spannung führt */
+  const relay = f.has('load') && req.relayAmps !== undefined ? relayDesign(req.relayAmps, vMin, vMax, onCell, !onCell && vMin >= LIMITS.buck5v[0] - 0.01) : undefined, iRelay = relay ? relay.amps * req.counts.load : 0
+  const iSd = (x.has('sd') ? 0.2 : 0) + (relay?.rail === '3V3' ? iRelay : 0)
   const i3 = spec ? spec.iPeak : 0.1    // 3,3-V-Spitzenstrom: ein Funkmodul zieht beim Senden kurz bis 0,5 A (für Leitungen und Grenzen)
   const i3avg = spec ? spec.iAvg : 0.1  // 3,3-V-Mittelwert: WLAN-Betrieb im Mittel rund 0,15 A (für die Wärme)
   let logicIn = 0                // Strom, den die 3,3-V-Erzeugung am Eingang zieht (Spitze)
@@ -326,7 +329,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   // ----- 5 V und 3,3 V -----
   // Steckmodul an einem Eingang über 5,5 V: VSYS verträgt höchstens 5,5 V – die 5-V-Schiene wird dafür gebraucht
   const vsysFive = moduleMcu && source === 'dc' && inMax > LIMITS.ldoDirectMax
-  const want5 = req.rails.includes(5) || vsysFive, want3 = req.rails.includes(3.3)
+  const want5 = req.rails.includes(5) || vsysFive || relay?.rail === '5V', want3 = req.rails.includes(3.3)
   let five = ''
   if (want5) {
     if (inMax <= LIMITS.ldoDirectMax && source !== 'battery') {
@@ -643,7 +646,22 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       risks: ['Ohne Messwiderstände an AISEN/BISEN gibt es keine einstellbare Strombegrenzung – Anlauf- und Blockierstrom des Motors gegen 2 A Spitze prüfen.', 'Das Wärmepad flächig an Masse mit Vias zur Unterseite, sonst schaltet der Treiber thermisch ab.', 'Bürstenmotoren stören: 100 nF direkt an die Motorklemmen.']
     })
   }
-  if (f.has('load') && req.counts.load > 0) {
+  if (relay && req.counts.load > 0) {
+    const n = req.counts.load, t = relay.type, rail = relay.rail === 'in' ? IN : relay.rail === '5V' ? five || '+5V' : '+3V3', amps = req.relayAmps!
+    for (let k = 1; k <= n; k++) {
+      add(relayBlock(relay), `Relais ${k} auf der Platine`, { REL_IN: `RELAY${k}`, V_COIL: rail, REL_COM: `REL${k}_COM`, REL_NO: `REL${k}_NO`, REL_NC: `REL${k}_NC` })
+      add(connectorBlock(`j_rel${k}`, `Relaiskontakt ${k}`, 'terminal', [`REL${k}_NO`, `REL${k}_COM`, `REL${k}_NC`], [`Potentialfreier Wechsler: NO schließt, NC öffnet, wenn das Relais anzieht. Nur Kleinspannung bis ${CONTACT_VMAX} V.`], amps), `Kontakte von Relais ${k}`)
+      signals.push({ signal: `RELAY${k}`, why: `Relais ${k}: High = angezogen; 4,7 kΩ halten es beim Start aus`, need: 'out' })
+    }
+    if (rail === '+5V') currents['+5V'] = (currents['+5V'] ?? 0) + iRelay
+    decisions.push({
+      topic: 'Relais', choice: `${n} × ${relay.coil.value} (Wechsler, ausgelegt für ${de(amps, 2)} A bei höchstens ${CONTACT_VMAX} V Gleichspannung), Spule ${relay.coil.v} V an ${rail}, je eine 3-polige Klemme NO/COM/NC`,
+      why: `Der Kontakt ist potentialfrei: Er hat keine Verbindung zur Schaltung und kann einen Tastereingang oder einen fremden Stromkreis schließen. ${t.type === 'signal' ? 'Das Signalrelais hat Goldkontakte und schaltet auch die wenigen Milliampere eines Tastereingangs sicher.' : `Das Leistungsrelais schaltet ohmsch bis ${de(t.amps)} A, Spulen und Motoren bis ${de(t.inductive)} A.`} Je Spule ${de(relay.amps * 1000, 0)} mA mit Anzeige; ein N-MOSFET mit Freilaufdiode treibt sie vom 3,3-V-Pin.`,
+      alternatives: ['Lastausgang mit externem Relais auf der Hutschiene – nötig, sobald Netzspannung geschaltet wird', 'Halbleiterrelais (Photo-MOS) für viele Schaltspiele – nicht im Baukasten'],
+      risks: [`Keine Netzspannung an diese Klemmen: Abstände (${de(RELAY_GAP)} mm) und Relais sind nur für Kleinspannung ausgelegt.`, 'Eine geschaltete Spule oder ein Motor braucht eine Freilaufdiode direkt an der Last, sonst brennt der Kontakt ab.', ...(t.type === 'power' ? ['Leistungskontakte brauchen etwas Strom: Unter rund 100 mA (Richtwert) kann der Kontakt mit der Zeit unsicher werden – für Tastereingänge das Signalrelais wählen (Kontaktstrom bis 1 A angeben).'] : []), 'Kontakte sind nicht abgesichert: Sicherung im geschalteten Stromkreis vorsehen.', `Werte: ${t.source}.`]
+    })
+  }
+  if (f.has('load') && !relay && req.counts.load > 0) {
     const lc = req.loadCurrent ?? 0.5
     const count = req.counts.load, high = req.switchSide === 'high' && LOAD_SWITCH.high, pwm = !!req.pwm
     const kind = loadKind(req.summary), relay = /relais|relay/i.test(req.summary)
@@ -876,7 +894,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   let fiveIn = 0
   if (five === '+5V') fiveIn = 5 * (currents['+5V'] ?? 0) / (0.85 * Math.max(inMin, 1))
   else if (five && five === IN) fiveIn = 0.5   // 5-V-Verbraucher direkt am Eingang (angenommen wie beim Regler)
-  currents[IN] = Math.max((onCell ? 0 : loadSum) + motorOnIn + pixelIn + fiveIn + logicIn + chargeIn, 0.5)
+  currents[IN] = Math.max((onCell ? 0 : loadSum) + (relay?.rail === 'in' ? iRelay : 0) + motorOnIn + pixelIn + fiveIn + logicIn + chargeIn, 0.5)
   if (iSd && currents['+3V3']) currents['+3V3'] += iSd
   // Zelle: alles hinter dem Lastpfad, dazu Lasten und Motoren direkt an VBAT
   if (source === 'battery') currents.VBAT = currents[IN] + loadSum + motorOnCell
@@ -1003,7 +1021,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   if (req.board.w) w = req.board.w
   if (req.board.h) h = req.board.h
   // Lastschalter und Verpolschutz sind Leistungsteile mit eigener Zone und kurzen Leitungen – sie zählen nicht zur Verdrahtungsdichte
-  const dense = blocks.filter(b => !/^(lowside|highside|revpol|revpol_z|loadcap|motor_ls|bat_rev)$/.test(b.block.id)).reduce((n, b) => n + b.block.parts.length, 0)
+  const dense = blocks.filter(b => !/^(lowside|highside|revpol|revpol_z|loadcap|motor_ls|bat_rev|relay)$/.test(b.block.id)).reduce((n, b) => n + b.block.parts.length, 0)
   const layers: 2 | 4 = req.board.layers ?? (dense > 60 ? 4 : 2)
   decisions.push({
     topic: 'Platine', choice: `Startgröße ${de(w)} × ${de(h)} mm, ${layers} Lagen`,

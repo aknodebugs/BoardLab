@@ -26,7 +26,7 @@ import { addHoles } from '../core/design/layout/holes'
 import { netCurrents, trackLoads, viaCurrent } from '../core/current/ampacity'
 import { revpolMaxAmps } from '../core/design/entry'
 import { finishBoard, hasFinish, stripFinish, type FinishParts, type FinishReport } from '../core/design/finish'
-import { ISO_GAP, isolatedNets } from '../core/design/isolation'
+import { isolatedSides } from '../core/design/isolation'
 import { findPowerStage, pathText, powerPaths, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import { releaseState, type ReleaseState } from '../core/quality/release'
 import { layoutQuality } from '../core/quality/quality'
@@ -697,12 +697,12 @@ export class Session {
     this.board = { ...b, rules: next }
     return this.getRules().rules
   }
-  setNetClass(a: { name: string; nets?: string[]; clearance?: number; inner_clearance?: number; track_width?: number; current?: number; via_drill?: number; via_diameter?: number; color?: string; remove?: boolean }) {
+  setNetClass(a: { name: string; nets?: string[]; clearance?: number; inner_clearance?: number; track_width?: number; current?: number; via_drill?: number; via_diameter?: number; color?: string; remove?: boolean; all_layers?: boolean }) {
     const b = this.need(), r = rulesOf(b), i = r.classes.findIndex(c => c.name.toUpperCase() === a.name.toUpperCase())
     if (a.remove) { if (i < 0) throw new Error(`Netzklasse ${a.name} gibt es nicht.`); this.board = { ...b, rules: { ...r, classes: r.classes.filter((_, k) => k !== i) } }; return this.getRules().rules }
     if (i < 0 && !a.nets?.length) throw new Error('Eine neue Netzklasse braucht Netze (nets), z. B. ["+5V", "GND"] oder Muster wie "V*".')
     const old = i >= 0 ? r.classes[i] : { name: a.name, nets: [] }
-    const c = { ...old, nets: a.nets ?? old.nets, clearance: a.clearance ?? old.clearance, inner: a.inner_clearance ?? old.inner, trackWidth: a.track_width ?? old.trackWidth, ...(a.track_width !== undefined ? { trackStd: undefined } : {}), current: a.current ?? old.current, viaDrill: a.via_drill ?? old.viaDrill, viaDia: a.via_diameter ?? old.viaDia, color: a.color === '' ? undefined : a.color?.toLowerCase() ?? old.color }
+    const c = { ...old, nets: a.nets ?? old.nets, clearance: a.clearance ?? old.clearance, inner: a.inner_clearance ?? old.inner, ...(a.all_layers ? { allLayers: true } : {}), trackWidth: a.track_width ?? old.trackWidth, ...(a.track_width !== undefined ? { trackStd: undefined } : {}), current: a.current ?? old.current, viaDrill: a.via_drill ?? old.viaDrill, viaDia: a.via_diameter ?? old.viaDia, color: a.color === '' ? undefined : a.color?.toLowerCase() ?? old.color }
     this.board = { ...b, rules: { ...r, classes: i >= 0 ? r.classes.map((k, x) => x === i ? c : k) : [...r.classes, c] } }
     const known = new Set(b.nets.map(bare))
     const unknown = c.nets.filter(n => !n.includes('*') && !known.has(bare(n)))
@@ -1125,7 +1125,7 @@ export class Session {
       },
       supply_tree: 'plan_design liefert unter supply, woher jede Spannung kommt (Quelle → Schutz → Regler → Schienen → Verbraucher). Wechselspannung (Trafo, „12 V AC") wird erkannt und nachgefragt – gebaut wird nur für Gleichspannung.',
       motors: `höchstens 4 DC-Motoren: H-Brücke DRV8833 (${de(LIMITS.drv8833[0])}–${de(LIMITS.drv8833[1])} V) oder DRV8871 (bis ${LIMITS.motorVmax} V), je ${de(LIMITS.drv8833A)} A; nur eine Drehrichtung (Propeller, motorDrive "single"): MOSFET bis ${de(LIMITS.brushedA)} A; keine Schrittmotoren, kein BLDC`,
-      features: { wifi: 'WLAN/Bluetooth (im Controller)', 'usb-serial': 'USB-Seriell', can: 'CAN-Bus', rs485: 'RS-485', i2c: 'I²C-Stecker für Sensoren', motor: 'DC-Motortreiber', led: 'Status-LED', load: 'Lastausgang', lipo: 'Li-Ion-Laderegler', crystal: 'Quarz' },
+      features: { wifi: 'WLAN/Bluetooth (im Controller)', 'usb-serial': 'USB-Seriell', can: 'CAN-Bus', rs485: 'RS-485', i2c: 'I²C-Stecker für Sensoren', motor: 'DC-Motortreiber', led: 'Status-LED', load: 'Lastausgang oder Relais auf der Platine (potentialfreier Wechsler bis 1 A bzw. 7 A, höchstens 30 V DC, Klemme NO/COM/NC)', lipo: 'Li-Ion-Laderegler', crystal: 'Quarz' },
       extras: { protect: 'Sicherung und TVS am Eingang', vsense: 'Eingangsspannung messen (Spannungsteiler am ADC)', pwrled: 'Betriebs-LED', button: `Taster (bis ${BUTTON_MAX})`, signal: 'Signaleingang mit Schmitt-Trigger', preamp: 'Vorverstärker', sma: 'SMA-Buchse', inputs: `Optokoppler-Eingänge (bis ${INPUT_MAX})`, busprotect: 'TVS an CAN/RS-485', env: 'Klimasensor BME280 auf der Platine', imu: 'Lagesensor LSM6DS3TR-C auf der Platine', oled: 'Anschluss für OLED 0,96 Zoll (I²C)', sd: 'microSD-Halter (nur ESP32-Familie und Pico)', pixel: 'Datenausgang mit 5-V-Pegelwandler für WS2812, bis 2 A' },
       blocks: BLOCKS.map(b => `${b.id}: ${b.title}`),
       not_buildable: ['Netzspannung 230/400 V', 'Schrittmotoren', 'BLDC', 'Audio-Verstärker', 'Kamera', 'andere Displays als OLED mit I²C', 'analoge Ein-/Ausgänge 0–10 V / 4–20 mA', 'Ethernet', 'Solar-Laderegler', 'LoRa', 'GPS', 'RFID/NFC', 'andere Ausgangsspannungen als 3,3 V und 5 V'],
@@ -1647,6 +1647,13 @@ export class Session {
       by.set(key, { amps: step, area, nets: [...(by.get(key)?.nets ?? []), net] })
     }
     const cu = this.need().copperThickness['F.Cu'] ?? 0.035
+    // Relaiskontakte vor den Stromklassen (die erste passende gilt): Trennabstand und Strom in einer Klasse
+    const sides = isolatedSides(this.need()), nets = this.need().nets
+    for (const s of sides) if (s.kind === 'relay') {
+      const a = plan.req.relayAmps ?? 1
+      this.setNetClass({ name: s.name, nets: s.nets.map(i => nets[i]), clearance: s.gap, inner_clearance: 0.5, all_layers: true, track_width: Math.max(0.25, Math.ceil(ipc2221Width(a, cu) * 20) / 20), current: a })
+      if (s.partGap) { const b = this.need(), q = rulesOf(b); this.board = { ...b, rules: { ...q, partClearance: { ...q.partClearance, [s.ref!]: s.partGap - 0.04 } } } }
+    }
     for (const { amps, area, nets } of [...by.values()].sort((x, y) => y.amps - x.amps || +y.area - +x.area)) {
       // Untergrenze 0,25 mm: so schmal darf auch der Rest eines Leistungsnetzes werden, ohne gegen die Klasse zu verstoßen.
       // Netze des Leistungsteils führt eine Kupferfläche (powerStage.ts): Die Klasse nennt den Strom, ihre Mindestbreite
@@ -1655,8 +1662,7 @@ export class Session {
       this.setNetClass({ name: `Strom ${String(amps).replace('.', ',')} A${area ? ' (Fläche)' : ''}`, nets, track_width: w, current: amps })
     }
     // Eingänge über Optokoppler: Trennstrecke als Netzklasse, sonst liegen Masse und Eingangsseite dicht nebeneinander
-    const iso = isolatedNets(this.need())
-    if (iso.length) this.setNetClass({ name: 'Getrennte Eingänge', nets: iso.map(i => this.need().nets[i]), clearance: ISO_GAP, inner_clearance: 0.2 })
+    for (const s of sides) if (s.kind === 'input') this.setNetClass({ name: s.name, nets: s.nets.map(i => nets[i]), clearance: s.gap, inner_clearance: 0.2, all_layers: true })
   }
   /**
    * Bauteile automatisch platzieren: Gruppen der Bausteine bleiben zusammen, Steckverbinder an die Kante, Platine passend.

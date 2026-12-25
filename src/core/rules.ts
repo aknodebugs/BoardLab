@@ -62,6 +62,8 @@ export interface NetClass {
   clearance?: number
   /** Abstand zwischen Netzen derselben Klasse (z. B. L gegen N), wenn er von clearance abweicht. */
   inner?: number
+  /** Trennstrecke: clearance gilt in der Draufsicht über alle Lagen – kein fremdes Kupfer über oder unter diesen Netzen */
+  allLayers?: boolean
   trackWidth?: number
   viaDrill?: number; viaDia?: number
   /** Breite, mit der neue Bahnen verlegt werden, wenn sie über dem Minimum trackWidth liegt */
@@ -243,7 +245,7 @@ export const barrelArea = (drill: number, plating: number) => drill > 0 && plati
 export const pattern = (p: string) => new RegExp('^' + p.trim().replace(/^\//, '').replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$', 'i')
 
 /** Aufgelöste Regeln je Netz (Index wie board.nets). Die erste passende Klasse gilt. */
-export interface NetRules { cls: string; inner?: number; /** Dauerstrom der Klasse in A */ current?: number; clearance: number; trackWidth: number; viaDrill: number; viaDia: number; /** Breite und Via für neue Bahnen (nie unter dem Minimum) */ width: number; via: { d: number; drill: number }; /** Farbe im Layout: eigene Netzfarbe vor Klassenfarbe */ color?: string; /** Partnernetz im Differenzpaar und der Abstand der beiden Bahnen */ pair?: { net: number; gap: number } }
+export interface NetRules { cls: string; inner?: number; /** Abstand gilt über alle Lagen (Trennstrecke) */ allLayers?: boolean; /** Dauerstrom der Klasse in A */ current?: number; clearance: number; trackWidth: number; viaDrill: number; viaDia: number; /** Breite und Via für neue Bahnen (nie unter dem Minimum) */ width: number; via: { d: number; drill: number }; /** Farbe im Layout: eigene Netzfarbe vor Klassenfarbe */ color?: string; /** Partnernetz im Differenzpaar und der Abstand der beiden Bahnen */ pair?: { net: number; gap: number } }
 /** Verlangter Abstand zwischen zwei Netzen: innerhalb einer Klasse deren eigener Wert (`inner`), sonst der größere der beiden;
  *  die Bahnen eines Differenzpaars dürfen so eng liegen, wie das Paar es vorgibt. `std` gilt für unbekannte Netze. */
 export function pairClearance(nr: (Pick<NetRules, 'cls' | 'inner' | 'clearance' | 'pair'> | undefined)[], a: number, b: number, std: number): number {
@@ -251,6 +253,12 @@ export function pairClearance(nr: (Pick<NetRules, 'cls' | 'inner' | 'clearance' 
   const need = ra?.cls && ra.cls === rb?.cls && ra.inner !== undefined ? ra.inner : Math.max(ra?.clearance ?? std, rb?.clearance ?? std)
   const gap = ra?.pair?.net === b ? ra.pair.gap : rb?.pair?.net === a ? rb.pair.gap : Infinity
   return Math.min(need, gap)
+}
+/** Abstand in der Draufsicht, den zwei Netze auf verschiedenen Lagen halten müssen (Trennstrecke); 0 = keine Vorgabe */
+export function crossClearance(nr: (Pick<NetRules, 'cls' | 'allLayers' | 'clearance'> | undefined)[], a: number, b: number): number {
+  const ra = nr[a], rb = nr[b]
+  if (a === b || !(ra?.allLayers || rb?.allLayers) || (ra?.cls && ra.cls === rb?.cls)) return 0
+  return Math.max(ra?.allLayers ? ra.clearance : 0, rb?.allLayers ? rb.clearance : 0)
 }
 /** Verlangter Abstand an einem Pad; need: der zwischen den beiden Netzen. Bauteile dürfen enger sein (partClearance), Pads
  *  mehr verlangen oder ihren eigenen Wert an die Stelle der Netzregel setzen (clearanceOnly). */
@@ -266,7 +274,7 @@ export function netRules(board: Board, rules: DesignRules = rulesOf(board)): Net
     const hit = compiled.find(k => k.res.some(re => re.test(n)))?.c
     const trackWidth = hit?.trackWidth ?? rules.trackWidth, viaDrill = hit?.viaDrill ?? rules.viaDrill, viaDia = hit?.viaDia ?? rules.viaDia
     return {
-      cls: hit?.name ?? '', inner: hit?.inner, current: hit?.current,
+      cls: hit?.name ?? '', inner: hit?.inner, ...(hit?.allLayers ? { allLayers: true } : {}), current: hit?.current,
       clearance: hit?.clearance ?? rules.clearance, trackWidth, viaDrill, viaDia,
       // eigene Breite der Klasse geht dem Standardwert der Platine vor
       width: Math.max(trackWidth, hit?.trackStd ?? (hit?.trackWidth !== undefined ? 0 : rules.trackStd ?? 0)),

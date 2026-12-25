@@ -690,6 +690,7 @@ function applySeg(r: Requirements, seg: Seg, ctx?: Ctx): Requirements {
   // Ventile, Pumpen, Lüfter … statt oder neben Relais: der angenommene Spulenstrom gilt nicht mehr (der Plan rechnet dann mit 0,5 A);
   // „Relais für die Pumpen" schaltet die Pumpe über das Relais – an der Platine bleibt die Spule
   if (!amp && !less && has(p.req, 'load') && NONRELAY.test(text.replace(RELAY_FOR, ' ')) && out.loadCurrent !== undefined && out.loadCurrent <= 0.2) delete out.loadCurrent
+  if (p.req.relayAmps !== undefined && !less) { out.relayAmps = p.req.relayAmps; out.loadCurrent = 0.2 }
   if (p.req.board.w && p.req.board.h && (BOARD_CUE.test(text) || !names)) out.board = { ...out.board, w: p.req.board.w, h: p.req.board.h }
   if (p.req.board.layers && p.known.includes('board')) out.board = { ...out.board, layers: p.req.board.layers }
   if (p.known.includes('qty')) out.qty = p.req.qty

@@ -5,7 +5,7 @@ import { CL } from '../clip'
 import { isBanned, isPin, viaOn, type Board, type Footprint, type Pad, type Pour, type Shape, type Vec2, type Zone } from '../model'
 import { add, arcPoints, arcSteps, circlePoints, circleSteps, drillOutline, padOutline, rotate } from '../geom'
 import { restoreRings } from './barrels'
-import { limitsOf, netRules, pairClearance, rulesOf } from '../rules'
+import { limitsOf, netRules, crossClearance, pairClearance, rulesOf } from '../rules'
 import { textStrokes } from '../export/strokeFont'
 import { widestPath } from '../calc/widest'
 
@@ -200,6 +200,12 @@ export function refillZones(board: Board): RefillResult {
       for (const g of fp.graphics) if (g.layer === L) { if (tied(fp, g.shape)) shapeCopper(g.shape, 0, own, own); else shapeCopper(g.shape, free, obstacles, raw(free)) }
     }
     for (const g of board.graphics) if (g.layer === L) shapeCopper(g.shape, free, obstacles, raw(free))
+    // Trennstrecke: Netze mit Abstand über alle Lagen halten die Fläche auch dort frei, wo sie auf einer anderen Lage liegen
+    if (nr.some(r => r.allLayers)) {
+      const cross = (net: number) => { const c = crossClearance(nr, net, pour.net); return c ? c + 0.004 : 0 }
+      for (const t of board.tracks) { const c = t.layer !== L && cross(t.net); if (c) { const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.15) : [t.a, t.b]; for (let k = 1; k < pts.length; k++) obstacles.push(toP(capsule(pts[k - 1], pts[k], t.w / 2 + c))) } }
+      for (const fp of board.footprints) for (const p of fp.pads) { const c = p.type !== 'np_thru' && !p.layers.includes(L) && cross(p.net); if (c) obstacles.push(padRoom(p, c)) }
+    }
     for (const t of [...board.texts, ...board.footprints.flatMap(f => f.texts)]) {
       if (t.layer !== L) continue
       const st = textStrokes(t)

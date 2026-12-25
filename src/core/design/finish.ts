@@ -30,6 +30,7 @@ export function pinText(board: Board, net: number, volts = netVoltages(board)): 
   if ((m = /^M(\d+)_(?:OUT)?([AB12])$/.exec(n))) return `M${m[1]}${m[2] === '1' ? 'A' : m[2] === '2' ? 'B' : m[2]}`
   if ((m = /^DI(\d+)_IN$/.exec(n))) return `E${m[1]}`
   if (n === 'DI_COM') return 'COM'
+  if ((m = /^REL\d+_(COM|NO|NC)$/.exec(n))) return m[1]
   if ((m = /^RS485_([AB])$/.exec(n))) return m[1]
   if ((m = /^\+?(\d+)V(\d*)$/.exec(n))) return `+${m[1]}${m[2] ? ',' + m[2] : ''}V`
   // Nennwert, nicht der Höchstwert, mit dem die Prüfungen rechnen; am Netz vor Sicherung und Verpolschutz gilt der von VIN
