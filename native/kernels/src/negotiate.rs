@@ -13,7 +13,7 @@ const R2: f64 = std::f64::consts::SQRT_2;
 const OCT: f64 = 0.41421356;
 
 #[derive(Default)]
-struct Neg { arena: Vec<u64>, io: Vec<i32>, par: Vec<f64>, gs: Vec<f32>, from: Vec<u8>, ep: Vec<u32>, epoch: u32, head: Vec<i32>, state: Vec<i32>, next: Vec<i32>, goal: Vec<u8>, best: Vec<f32>, bep: Vec<u32>, side: Vec<u8> }
+struct Neg { arena: Vec<u64>, io: Vec<i32>, par: Vec<f64>, gs: Vec<f32>, from: Vec<u8>, ep: Vec<u32>, epoch: u32, head: Vec<i32>, state: Vec<i32>, next: Vec<i32>, goal: Vec<u8>, best: Vec<f32>, bep: Vec<u32>, side: Vec<u8>, work: f64 }
 thread_local! { static NEG: RefCell<Neg> = RefCell::new(Neg::default()); }
 
 /// Speicherblock für alle Karten, mit Nullen gefüllt; 0 gibt ihn und die Arbeitsfelder frei.
@@ -34,13 +34,17 @@ pub extern "C" fn ng_io(len: u32) -> *mut i32 { NEG.with(|n| { let mut n = n.bor
 #[unsafe(no_mangle)]
 pub extern "C" fn ng_par() -> *mut f64 { NEG.with(|n| { let mut n = n.borrow_mut(); if n.par.is_empty() { n.par.resize(64, 0.0); } n.par.as_mut_ptr() }) }
 
+/// Aufwand der letzten Suche: besuchte Zustände (Flutung zählt ein Viertel)
+#[unsafe(no_mangle)]
+pub extern "C" fn ng_work() -> f64 { NEG.with(|n| n.borrow().work) }
 /// Eine Suche; Rückgabe: Länge des Wegs (in out: Lage·N + Zelle, Start zuerst) oder -1.
 /// # Safety
 /// Die Zeiger in `par` zeigen in den Speicherblock aus `ng_arena`; alle Felder sind so lang wie dort beschrieben.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ng_search(n_tree: u32, n_goal: u32) -> i32 { NEG.with(|ng| BUF.with(|b| unsafe {
     let mut ng = ng.borrow_mut();
-    let Neg { arena, io, par, gs, from, ep, epoch, head, state, next, goal, best, bep, side } = &mut *ng;
+    let Neg { arena, io, par, gs, from, ep, epoch, head, state, next, goal, best, bep, side, work } = &mut *ng;
+    *work = 0.0;
     let base = arena.as_ptr() as *const u8;
     let p = |i: usize| par[i];
     let (nx, nl, n) = (p(0) as i32, p(1) as usize, p(2) as usize);
@@ -56,7 +60,7 @@ pub unsafe extern "C" fn ng_search(n_tree: u32, n_goal: u32) -> i32 { NEG.with(|
     let (w_own, w_occ) = if wide { (u16p(33), u16p(34)) } else { (n_own, n_occ) };
     let (soft, hist) = (base.add(p(35) as usize) as *const f32, base.add(p(36) as usize) as *const f32);
     let (ex, bund) = (base.add(p(37) as usize), base.add(p(38) as usize));
-    let bnd = nl * n; let slack = p(39);
+    let bnd = nl * n; let slack = p(39); let diag = R2 * p(41);
 
     let ww = (wx1 - wx0 + 1) as usize;
     let wh = (wy1 - wy0 + 1) as usize;
@@ -88,7 +92,7 @@ pub unsafe extern "C" fn ng_search(n_tree: u32, n_goal: u32) -> i32 { NEG.with(|
             for w in 0..2 {
                 for _ in 0..64 {
                     if at[w] >= q[w].len() { return -1; }
-                    let i = q[w][at[w]] as usize; at[w] += 1;
+                    let i = q[w][at[w]] as usize; at[w] += 1; *work += 0.25;
                     let l = i / n; let c = i - l * n; let x = c as i32 % nx; let y = c as i32 / nx;
                     for d in 0..8 + nl {
                         let j = if d < 8 {
@@ -144,7 +148,7 @@ pub unsafe extern "C" fn ng_search(n_tree: u32, n_goal: u32) -> i32 { NEG.with(|
         *head.get_unchecked_mut(h) = *next.get_unchecked(it); live -= 1;
         let k = *state.get_unchecked(it) as usize;
         if *ep.get_unchecked(k) == done { continue; }
-        *ep.get_unchecked_mut(k) = done;
+        *ep.get_unchecked_mut(k) = done; *work += 1.0;
         let d0 = k % 9; let sc = k / 9; let l = sc / wn; let wc = sc - l * wn;
         let xx = wc % ww; let yy = wc / ww;
         let x = xx as i32 + wx0; let y = yy as i32 + wy0;
@@ -173,7 +177,7 @@ pub unsafe extern "C" fn ng_search(n_tree: u32, n_goal: u32) -> i32 { NEG.with(|
             let to = *t_own.add(i);
             if (to != 0 && to != id) || *t_occ.add(i) != 0 { u += tight; }
             if alone != 0.0 && *bund.add((d & 3) * bnd + i) == 0 { u += alone; }
-            let mut g = g0 + (if d & 1 != 0 { R2 } else { 1.0 }) * u + bend[turn];
+            let mut g = g0 + (if d & 1 != 0 { diag } else { 1.0 }) * u + bend[turn];
             let e1 = *ex.add(i);
             if (e0 | e1) != 0 {
                 let e = if e1 & 8 != 0 { if e0 & 8 != 0 { 0 } else { e0 } } else if e1 != 0 { e1 } else if e0 & 8 != 0 { 0 } else { e0 };
@@ -227,3 +231,54 @@ pub unsafe extern "C" fn ng_search(n_tree: u32, n_goal: u32) -> i32 { NEG.with(|
     b.borrow_mut().out = out;
     len
 })) }
+
+/// Alle Zellen im Abstand r (Zellen) um die gerade Strecke a–b um d ändern – Gegenstück zu `stampRun` in negotiate.ts.
+/// # Safety
+/// `map` zeigt (als Lage im Speicherblock) auf eine Karte mit mindestens off + nx·ny Einträgen.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ng_run(map: u32, off: u32, nx: i32, ny: i32, a: i32, b: i32, r: f64, d: i32) { NEG.with(|ng| unsafe {
+    let mut ng = ng.borrow_mut();
+    let m = (ng.arena.as_mut_ptr() as *mut u8).add(map as usize) as *mut u16;
+    let (mut ax, mut ay, mut bx, mut by) = ((a % nx) as f64, (a / nx) as f64, (b % nx) as f64, (b / nx) as f64);
+    if ay > by { std::mem::swap(&mut ax, &mut bx); std::mem::swap(&mut ay, &mut by); }
+    let s = if by == ay { 0.0 } else { (bx - ax) / (by - ay) };
+    let k = r * std::f64::consts::FRAC_1_SQRT_2; let lx = ax.min(bx); let hx = ax.max(bx);
+    let y0 = (ay - r).ceil().max(0.0) as i32; let y1 = (by + r).floor().min((ny - 1) as f64) as i32;
+    for yi in y0..=y1 {
+        let y = yi as f64;
+        let (lo, hi) = if by == ay { let q = (r * r - (y - ay) * (y - ay)).max(0.0).sqrt(); (lx - q, hx + q) } else {
+            let c0 = ay.max(y - r); let c1 = by.min(y + r);
+            let yl = c1.min(c0.max(if s != 0.0 { y - s * k } else { y })); let yh = c1.min(c0.max(if s != 0.0 { y + s * k } else { y }));
+            (ax + s * (yl - ay) - (r * r - (y - yl) * (y - yl)).max(0.0).sqrt(), ax + s * (yh - ay) + (r * r - (y - yh) * (y - yh)).max(0.0).sqrt())
+        };
+        let e = (hi + 1e-9).floor().min((nx - 1) as f64) as i32; let mut i = (lo - 1e-9).ceil().max(0.0) as i32;
+        let row = m.add(off as usize + yi as usize * nx as usize);
+        while i <= e { let c = row.add(i as usize); *c = (*c as i32 + d) as u16; i += 1; }
+    }
+}) }
+
+/// Zusammenhängende freie Flächenstücke einer Lage nummerieren (ab `first`, vier Nachbarn); Rückgabe: nächste freie Nummer.
+/// # Safety
+/// Alle Lagen im Speicherblock gelten für nx·ny Einträge.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ng_label(own: u32, occ: u32, mask: u32, lab: u32, nx: i32, ny: i32, id: u32, first: i32) -> i32 { NEG.with(|ng| unsafe {
+    let mut ng = ng.borrow_mut(); let Neg { arena, state, work, .. } = &mut *ng;
+    let base = arena.as_mut_ptr() as *mut u8; let n = (nx * ny) as usize; let nx = nx as usize;
+    let own = base.add(own as usize) as *const u16; let occ = base.add(occ as usize) as *const u16; let mask = base.add(mask as usize); let lab = base.add(lab as usize) as *mut i32;
+    for i in 0..n { *lab.add(i) = 0; }
+    let free = |c: usize| *mask.add(c) != 0 && *lab.add(c) == 0 && *occ.add(c) == 0 && (*own.add(c) == 0 || *own.add(c) as u32 == id);
+    let mut next = first; let mut seen = 0usize; state.clear();
+    for c in 0..n {
+        if !free(c) { continue; }
+        *lab.add(c) = next; state.push(c as i32);
+        while let Some(u) = state.pop() {
+            let u = u as usize; seen += 1; let x = u % nx;
+            if x > 0 && free(u - 1) { *lab.add(u - 1) = next; state.push(u as i32 - 1); }
+            if x + 1 < nx && free(u + 1) { *lab.add(u + 1) = next; state.push(u as i32 + 1); }
+            if u >= nx && free(u - nx) { *lab.add(u - nx) = next; state.push((u - nx) as i32); }
+            if u + nx < n && free(u + nx) { *lab.add(u + nx) = next; state.push((u + nx) as i32); }
+        }
+        next += 1;
+    }
+    *work = seen as f64; next
+}) }

@@ -1581,13 +1581,14 @@ export class Session {
       const min = this.rest() > 20_000 ? smallestFor(this.need(), sized, wish.w, wish.h) : null
       tight = `Auf ${String(wish.w).replace('.', ',')} × ${String(wish.h).replace('.', ',')} mm passen die Bauteile einseitig nicht ohne Überdeckung${list[0].outside.length ? ` (über der Kante: ${list[0].outside.slice(0, 8).join(', ')})` : list[0].overlaps?.length ? ` (${list[0].overlaps.slice(0, 8).join(', ')})` : ''}.${min ? ` Gebraucht werden etwa ${String(min.w).replace('.', ',')} × ${String(min.h).replace('.', ',')} mm.` : ''} Den Nutzer fragen: größere Platine oder weniger Funktionen – so nicht fertigen.`
     }
-    // 4 Lagen: GND auf beiden Innenlagen, Signale außen – jede Signallage hat eine Bezugsfläche direkt daneben (EMV)
+    // 4 Lagen: GND innen, Signale außen – jede Signallage hat eine Bezugsfläche direkt daneben (EMV); freier Platz außen wird
+    // ebenfalls mit Masse gefüllt und beim Verlegen vernäht
     const ground = this.need().nets.find(n => bare(n) === 'GND'), power = heavy && this.need().nets.find(n => bare(n) === bare(heavy))
     // Flächen anlegen; Schraubklemmen voll an die Massefläche: der Rückstrom der Lasten fließt dort
     // Differenzpaare (USB, CAN, RS-485) in die Regeln: Breite und Spalt aus dem Lagenaufbau, verlegt werden sie als Paar
     let pairNotes: string[] = []
     const planes = () => {
-      if (ground) this.board = addPlanes(this.need(), four ? [{ layer: 'In1.Cu', net: ground }, { layer: 'In2.Cu', net: power || ground }] : [{ layer: 'B.Cu', net: ground }, { layer: 'F.Cu', net: ground }])
+      if (ground) this.board = addPlanes(this.need(), four ? [{ layer: 'In1.Cu', net: ground }, { layer: 'In2.Cu', net: power || ground }, { layer: 'F.Cu', net: ground }, { layer: 'B.Cu', net: ground }] : [{ layer: 'B.Cu', net: ground }, { layer: 'F.Cu', net: ground }])
       if (stage) this.commit(solidTerminals(this.need()))
       const x = addPairRules(this.need()); this.board = x.board; if (x.plans.length) pairNotes = x.plans.map(p => p.note)
     }

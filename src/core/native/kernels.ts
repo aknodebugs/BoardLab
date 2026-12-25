@@ -113,8 +113,8 @@ export function routeGridNative(g: { pitch: number; x0: number; y0: number; nx: 
 export function adoptGrid(gr: object) { lastGrid = gr }
 
 // ------------------------------------------------------------------ Verhandelnder Router
-interface NgExports { ng_arena(bytes: number): number; ng_io(len: number): number; ng_par(): number; ng_search(nTree: number, nGoal: number): number }
-export interface NegotiateKernel { base: number; buffer(): ArrayBufferLike; /** Weg von einer Zelle des Baums zu einem Ziel (native/kernels/src/negotiate.rs) oder null */ search(tree: Set<number>, goals: number[], par: number[]): number[] | null; free(): void }
+interface NgExports { ng_arena(bytes: number): number; ng_io(len: number): number; ng_par(): number; ng_work(): number; ng_run(map: number, off: number, nx: number, ny: number, a: number, b: number, r: number, d: number): void; ng_label(own: number, occ: number, mask: number, lab: number, nx: number, ny: number, id: number, first: number): number; ng_search(nTree: number, nGoal: number): number }
+export interface NegotiateKernel { base: number; buffer(): ArrayBufferLike; /** Weg von einer Zelle des Baums zu einem Ziel (native/kernels/src/negotiate.rs) oder null */ search(tree: Set<number>, goals: number[], par: number[]): number[] | null; /** Aufwand der letzten Suche */ work(): number; run: NgExports['ng_run']; label: NgExports['ng_label']; free(): void }
 /** Speicherblock für die Karten des verhandelnden Routers; null = Kern nicht verfügbar oder Block zu groß (dann TypeScript) */
 export function negotiateKernel(bytes: number): NegotiateKernel | null {
   const k = kernels() as unknown as (KernelExports & NgExports) | null
@@ -129,6 +129,7 @@ export function negotiateKernel(bytes: number): NegotiateKernel | null {
       const n = k.ng_search(tree.size, goals.length)
       return n < 0 ? null : Array.from(new Int32Array(k.memory.buffer, k.out_ptr(), n))
     },
+    work: () => k.ng_work(), run: k.ng_run, label: k.ng_label,
     free: () => { k.ng_arena(0) }
   }
 }
