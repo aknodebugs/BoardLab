@@ -119,7 +119,7 @@ export function placeMetrics(board: Board): PlaceMetrics {
   const cs = small.map(f => ({ f, c: centre(f), r: mod(f.rot, 180) }))
   const lonely = cs.filter(a => !cs.some(z => z !== a && z.f.side === a.f.side && Math.abs(z.r - a.r) < 0.5 && D(z.c, a.c) <= 10 && (Math.abs(z.c.x - a.c.x) < 0.051 || Math.abs(z.c.y - a.c.y) < 0.051)))
   const skew = fps.filter(f => { const a = mod(f.rot, 90); return a > 0.5 && a < 89.5 })
-  const bb = board.bbox, body = new Map(board.footprints.map(f => [f, bodyBox(f)] as const)), free = !isRectBoard(board), edgeGap = (z: Box) => {
+  const bb = board.bbox, body = new Map(board.footprints.map(f => [f, bodyBox(f)] as const)), free = !!board.outline[0]?.length && !isRectBoard(board), edgeGap = (z: Box) => {
     if (!free) return Math.max(0, Math.min(z[0] - bb.minX, z[1] - bb.minY, bb.maxX - z[2], bb.maxY - z[3]))
     // Umriss mit Armen oder Ausschnitten: Abstand zur wirklichen Kante (auch zum Rand eines Motorhalters, dorthin führt das Kabel)
     const pts = [[z[0], z[1]], [z[2], z[1]], [z[2], z[3]], [z[0], z[3]], [(z[0] + z[2]) / 2, z[1]], [(z[0] + z[2]) / 2, z[3]], [z[0], (z[1] + z[3]) / 2], [z[2], (z[1] + z[3]) / 2]]
@@ -177,7 +177,7 @@ function emptyRect(board: Board, bodies: Box[], area: number): { share: number; 
   const occ = new Uint8Array(nx * ny)
   for (const z of bodies) for (let j = Math.max(0, Math.floor((z[1] - 0.5 - bb.minY) / st)), J = Math.min(ny, Math.ceil((z[3] + 0.5 - bb.minY) / st)); j < J; j++) occ.fill(1, j * nx + Math.max(0, Math.floor((z[0] - 0.5 - bb.minX) / st)), Math.max(j * nx, j * nx + Math.min(nx, Math.ceil((z[2] + 0.5 - bb.minX) / st))))
   // was keine Platine ist (zwischen den Armen, in Ausschnitten), ist auch keine ungenutzte Fläche
-  if (!isRectBoard(board)) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const x = bb.minX + (i + 0.5) * st, y = bb.minY + (j + 0.5) * st; if (!pointInPoly(x, y, board.outline[0]) || board.outline.slice(1).some(l => pointInPoly(x, y, l))) occ[j * nx + i] = 1 }
+  if (board.outline[0]?.length && !isRectBoard(board)) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const x = bb.minX + (i + 0.5) * st, y = bb.minY + (j + 0.5) * st; if (!pointInPoly(x, y, board.outline[0]) || board.outline.slice(1).some(l => pointInPoly(x, y, l))) occ[j * nx + i] = 1 }
   let best = 0, at = { x: 0, y: 0 }, w = 0, h = 0; const up = new Array<number>(nx).fill(0)
   for (let j = 0; j < ny; j++) {
     const stack: number[] = []
