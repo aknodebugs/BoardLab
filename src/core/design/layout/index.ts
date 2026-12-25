@@ -3,9 +3,10 @@
 // ausgewählt wird in variants.ts. Rein und wiederholbar: gleiche Platine und gleiche Optionen = gleiches Ergebnis.
 import type { Board, Cutout, Footprint, Vec2 } from '../../model'
 import { isBanned, isFiducial, isTestPoint } from '../../model'
-import { footprintBox, moveFootprint, rotateFootprint } from '../../edit/edit'
+import { bodyBox, footprintBox, moveFootprint, rotateFootprint } from '../../edit/edit'
 import { polyArea, rotate } from '../../geom'
 import { ipc2221Width } from '../../checks'
+import { emptyRect } from '../../quality/placeMetrics'
 import { netCurrents } from '../../current/ampacity'
 import { isRectBoard, setBoardRect } from '../../schematic/toBoard'
 import { antennaArea, boxInOutline, isConnector, mouthOf, picoAntennaArea, placeGroups, r3, seedOf, type PlaceJoin, type PlaceResult, type Side } from '../place'
@@ -22,7 +23,7 @@ export interface LayoutOptions {
   aspect?: number; seed?: number; join?: PlaceJoin[]
   /** Bauteile, die stehen bleiben */ fixed?: string[]
   /** Kante je Stecker (Bezeichner → Seite) */ edges?: Record<string, Side>
-  /** Zahl der Varianten */ variants?: number
+  /** Zahl der Varianten */ variants?: number; /** erst ab dieser rechnen: Die davor liegen schon vor (gleiche Platine, gleiche Vorgaben) */ from?: number
   /** Befestigungslöcher dürfen in die Ecken gesetzt werden, auch wenn das Maß feststeht (sonst bleiben sie dann stehen) */ holesFree?: boolean
   /** Lochbild eines vorhandenen Rahmens: Abstand der vier Löcher in mm, bleibt auch, wenn die Platine wächst (dann als starre Gruppe verschiebbar) */ holePitch?: number
   /** Motoranschlüsse (Index der Bauteile), die je an eine Ecke bzw. einen Arm gehören */ arms?: number[]
@@ -41,8 +42,13 @@ export interface LayoutResult extends PlaceResult {
 interface Item { unit: Unit; parts: Placed[]; refs: string[]; hole?: boolean }
 const turn = (p: Placed, k: number): Placed => { const q = rotate({ x: p.x, y: p.y }, k * 90); return { fi: p.fi, d: ((p.d + k) % 4) as Rot, x: q.x, y: q.y } }
 const boxTurn = (b: Box, k: number): Box => { const p = rotate({ x: b[0], y: b[1] }, k * 90), q = rotate({ x: b[2], y: b[3] }, k * 90); return [Math.min(p.x, q.x), Math.min(p.y, q.y), Math.max(p.x, q.x), Math.max(p.y, q.y)] }
+/** Zuschlag je mm² des größten leeren Rechtecks über 8 % der Fläche: bei fast gleichen Wegen gewinnt die Anordnung ohne Loch */
+const EMPTY = 0.16
 /** Reihe aus Tastern und LEDs höchstens so lang (mm), sonst getrennt */
 const ROW_MAX = 34
+
+/** Reihenfolge der Varianten: saubere zuerst, dann nach Kosten */
+export const better = (a: LayoutResult, b: LayoutResult) => Number(b.clean) - Number(a.clean) || a.outside.length + (a.overlaps?.length ?? 0) - b.outside.length - (b.overlaps?.length ?? 0) || a.cost - b.cost
 
 /** Alle Varianten, beste zuerst. */
 export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResult[] {
@@ -210,7 +216,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   const out: LayoutResult[] = [], n = Math.max(1, o.variants ?? 1)
   const aspects = o.aspect ? [o.aspect] : hasRf ? [1.35, 1.1, 1.6, 0.85] : [1.4, 1.15, 1.7, 1]
   const late = () => stop() || (o.budgetMs !== undefined && Date.now() - t0 > o.budgetMs)
-  for (let v = 0; v < n; v++) {
+  for (let v = o.from ?? 0; v < n; v++) {
     if (v && late()) break
     // gibt es gleiche Kanäle, kommen zuerst die Varianten mit einer Reihe dran (mit dem Treiber gleich hinter seinem Relais
     // bzw. seiner Klemme, wenn es ihn gibt), dazwischen eine ohne
@@ -278,7 +284,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     const r = (c1.bad > 0) !== (c2.bad > 0) ? (c1.bad > 0 ? c2 : c1) : c1.cost <= c2.cost ? c1 : c2
     out.push(finish(r.st, w, h, r, a, seed))
   }
-  return out.sort((a, b) => Number(b.clean) - Number(a.clean) || a.outside.length + (a.overlaps?.length ?? 0) - b.outside.length - (b.overlaps?.length ?? 0) || a.cost - b.cost)
+  return out.sort(better)
 
   /** Bauteil in seiner wirklichen, schrägen Lage (nur für feststehende Teile) – für alle vier Drehungen gleich */
   function exactGeo(f: Footprint): PartG[] {
@@ -394,7 +400,8 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     b.footprints.forEach((f, i) => { if (!placed.has(i) && f.ref && (!boxInOutline(footprintBox(f), b.outline) || ((isFiducial(f) || isTestPoint(f)) && [...boxes.values()].some(l => l.some(x => touch(footprintBox(f), x)))))) outside.push(f.ref) })
     const over: string[] = []
     if (r.bad > 0) for (const i of placed) for (const j of placed) if (i < j && maskOf(b.footprints[i]) & maskOf(b.footprints[j]) && boxes.get(i)!.some(p => boxes.get(j)!.some(q => Math.min(p[2], q[2]) - Math.max(p[0], q[0]) > 0.02 && Math.min(p[3], q[3]) - Math.max(p[1], q[1]) > 0.02))) over.push(`${b.footprints[i].ref}/${b.footprints[j].ref}`)
-    return { ...(over.length ? { overlaps: over } : {}), board: b, w, h, groups: groupsOut, outside: [...new Set(outside)], cost: r.cost + 0.08 * w * h - 40 * inRow, wire: r.wire, crossings: r.cross, clean: r.bad === 0 && !outside.length, aspect, seed }
+    const hole = fit ? emptyRect(b, [...placed].map(i => bodyBox(b.footprints[i])), w * h).share : 0
+    return { ...(over.length ? { overlaps: over } : {}), board: b, w, h, groups: groupsOut, outside: [...new Set(outside)], cost: r.cost + 0.08 * w * h + EMPTY * Math.max(0, hole - 0.08) * w * h - 40 * inRow, wire: r.wire, crossings: r.cross, clean: r.bad === 0 && !outside.length, aspect, seed }
   }
 }
 
