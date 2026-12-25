@@ -9,6 +9,8 @@ import { corner45 } from '../edit'
 import { buildRouteGrid, pathTracks } from '../pathfind'
 import { negotiateKernel } from '../../native/kernels'
 import { Clearance } from './clear'
+import { apart, apartNets } from './apart'
+import { padOutline } from '../../geom'
 import type { Effort } from './effort'
 import { COST, exitHints, softCosts, WISH_EXTRA } from './costs'
 
@@ -132,6 +134,19 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
       } }
     }
   }
+  // getrennte Eingangsseite: Pads und Bahnen der anderen Seite sperren auf allen Lagen
+  const iso = apartNets(board)
+  if (iso.size) for (const [key, k] of klasses) {
+    const block = (ls: Set<number>, x0: number, y0: number, x1: number, y1: number, net: number, r0: number) => {
+      const r = pairClearance(nr, k.rep, net, rules.clearance) + k.half + r0, a = cell({ x: x0 - r, y: y0 - r }), b = cell({ x: x1 + r, y: y1 + r })
+      for (let y = Math.floor(a / nx); y <= Math.floor(b / nx); y++) for (let x = a % nx; x <= b % nx; x++) {
+        const c = y * nx + x, q = at(c), dx = Math.max(x0 - q.x, 0, q.x - x1), dy = Math.max(y0 - q.y, 0, q.y - y1); if (dx * dx + dy * dy >= r * r) continue
+        if (key[0] === 'v') { if (!k.own[c]) k.own[c] = 1 } else for (let l = 0; l < NL; l++) if (!ls.has(l) && !k.own[l * N + c]) k.own[l * N + c] = 1
+      }
+    }
+    for (const f of board.footprints) for (const p of f.pads) if (apart(iso, p.net, k.rep)) { const o = padOutline(p), xs = o.map(v => v.x), ys = o.map(v => v.y); block(new Set(layersOf(p)), Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), p.net, 0) }
+    for (const t of board.tracks) if (li(t.layer) >= 0 && apart(iso, t.net, k.rep)) { const n = Math.max(1, Math.ceil(Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y) / 0.5)); for (let i = 0; i <= n; i++) { const x = t.a.x + (t.b.x - t.a.x) * i / n, y = t.a.y + (t.b.y - t.a.y) * i / n; block(new Set([li(t.layer)]), x, y, x, y, t.net, t.w / 2) } }
+  }
   const trackK = [...klasses].filter(([k]) => k[0] !== 'v').map(([, k]) => k), viaK = [...klasses].filter(([k]) => k[0] === 'v').map(([, k]) => k)
 
   // ---------- Netze: Kupferstücke, die zu verbinden sind ----------
@@ -211,7 +226,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
   }
   const stamp = (t: Net, d: 1 | -1) => {
     bind()
-    for (const k of trackK) { const c = pairClearance(nr, k.rep, t.net, rules.clearance) + MARGIN_NEW; for (const cn of t.conns) { for (const s of cn.segs) stampRun(k, s.l * N, s.a, s.b, ((s.wide ? t.w : t.wn) / 2 + c + k.half) / P, d); for (const v of cn.vias) for (let l = 0; l < NL; l++) stampRun(k, l * N, v, v, (t.via.d / 2 + c + k.half) / P, d) } }
+    for (const k of trackK) { const far = apart(iso, k.rep, t.net), c = pairClearance(nr, k.rep, t.net, rules.clearance) + MARGIN_NEW; for (const cn of t.conns) { for (const s of cn.segs) for (let l = far ? 0 : s.l; l < (far ? NL : s.l + 1); l++) stampRun(k, l * N, s.a, s.b, ((s.wide ? t.w : t.wn) / 2 + c + k.half) / P, d); for (const v of cn.vias) for (let l = 0; l < NL; l++) stampRun(k, l * N, v, v, (t.via.d / 2 + c + k.half) / P, d) } }
     for (const k of viaK) { const c = pairClearance(nr, k.rep, t.net, rules.clearance) + MARGIN_NEW; for (const cn of t.conns) { for (const s of cn.segs) stampRun(k, 0, s.a, s.b, ((s.wide ? t.w : t.wn) / 2 + c + k.half) / P, d); for (const v of cn.vias) stampRun(k, 0, v, v, Math.max(t.via.d / 2 + c + k.half, t.via.drill / 2 + 0.3 + 0.25) / P, d) } }
     for (const cn of t.conns) for (const s of cn.segs) stampBund(s, (s.wide ? t.w : t.wn) / 2, d)
   }
@@ -561,7 +576,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
     const far = t.conns.some(cn => cn.segs.some(s => longDiag(s))), hop = t.conns.some(cn => cn.vias.length); if (!far && !hop) continue
     if (stopped()) { halted = true; break }
     let best = t.conns; bind(); stamp(t, -1); let cost = total1(t)
-    for (const [d, v] of [...(far ? [[1.45, 1], [1.45, 3]] : []), ...(hop ? [[COST.diag, 3]] : [])]) { diagF = d; viaF = v; route(t); bind(); if (!t.open) { const c = total1(t); if (c < cost - 0.5) { best = t.conns; cost = c } } }
+    for (const [d, v] of [...(far ? [[1.45, 1], [2.2, 1], [2.2, 3]] : []), ...(hop ? [[COST.diag, 3]] : [])]) { diagF = d; viaF = v; route(t); bind(); if (!t.open) { const c = total1(t); if (c < cost - 0.5) { best = t.conns; cost = c } } }
     diagF = COST.diag; viaF = 1; t.conns = best; t.open = 0; stamp(t, 1)
   }
   // das Nachbessern kann Flächen neu zerschnitten haben

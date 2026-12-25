@@ -11,6 +11,8 @@ import { stitchGround } from '../src/core/edit/route/stitch'
 import { loadVias, solidLoads } from '../src/core/edit/route/loadVias'
 import { addTrunks, stripWidth, TRUNK } from '../src/core/edit/route/trunk'
 import { dropBad, pruneLoose } from '../src/core/edit/route/tidy'
+import { isolatedNets } from '../src/core/design/isolation'
+import { pointInPoly } from '../src/core/geom'
 import { netRules, rulesOf } from '../src/core/rules'
 import { routeMetrics } from '../src/core/quality/routeMetrics'
 import type { Board, Pour, Track, Via } from '../src/core/model'
@@ -155,6 +157,26 @@ console.log('Wege, die ein Mensch nicht nähme')
   const j = run(m => m.part('J1', { x: 20, y: 15 }, Array.from({ length: 4 }, (_, i) => ({ n: String(i + 1), x: 0, y: (i - 1.5) * 2.54, w: 1.7, h: 1.7, net: 'P' + i })), { thru: 1 }))
   ok(j.r.open === 0 && !through(j.t, 19.5, 11, 20.5, 19), 'Signal läuft außen um den Stecker statt zwischen den Stiften')
   const l = run(m => m.two('L1', 20, 15, 'SW', 'OUT', { dx: 2.5 })); ok(l.r.open === 0 && !through(l.t.filter(t => t.layer === 'F.Cu'), 18, 14.7, 22, 15.3), 'Signal läuft nicht unter der Drossel')
+}
+
+console.log('Getrennte Eingangsseite')
+{
+  // Optokoppler; der Eingang liegt quer im Weg, +3V3 muss von links nach rechts
+  const m = new Mini(40, 40), g = m.net('GND'), o = [{ x: 0.5, y: 0.5 }, { x: 39.5, y: 0.5 }, { x: 39.5, y: 39.5 }, { x: 0.5, y: 39.5 }]
+  m.part('U1', { x: 20, y: 28 }, [{ n: '1', x: -1.27, y: -3.8, net: 'E_A' }, { n: '2', x: 1.27, y: -3.8, net: 'E_K' }, { n: '3', x: 1.27, y: 3.8, net: 'GND' }, { n: '4', x: -1.27, y: 3.8, net: 'IN' }], { value: 'LTV-817S' })
+    .two('R1', 14, 14, 'E1', 'E_A').part('J1', { x: 20, y: 4 }, [{ n: '1', x: -2.5, y: 0, w: 2, h: 2, net: 'E1' }, { n: '2', x: 2.5, y: 0, w: 2, h: 2, net: 'E_K' }], { thru: 1.2 })
+    .two('C1', 4, 16, '+3V3', 'GND').two('C2', 36, 16, '+3V3', 'GND').two('R2', 30, 34, 'IN', '+3V3')
+  m.board.pours = ['F.Cu', 'B.Cu'].map((layer): Pour => ({ layer, net: g, outline: o, clearance: 0.2, edgeClearance: 0.3, minWidth: 0.2, connect: 'relief', thermalGap: 0.25, spokeWidth: 0.3, removeIslands: true, priority: 0 }))
+  const rules = rulesOf(m.board), iso = isolatedNets(m.board).map(n => m.board.nets[n]), with2 = { ...m.board, rules: { ...rules, classes: [...rules.classes, { name: 'Getrennt', nets: iso, clearance: 2, inner: 0.2 }] } } as Board
+  const S = new Set(iso.map(n => m.board.nets.indexOf(n)))
+  /** kleinster Abstand über alle Lagen hinweg zwischen den beiden Seiten */
+  const gap = (b: Board) => { const dots = (a: { x: number; y: number }, c: { x: number; y: number }, w: number) => Array.from({ length: 41 }, (_, i) => ({ x: a.x + (c.x - a.x) * i / 40, y: a.y + (c.y - a.y) * i / 40, r: w / 2 })), side = (x: boolean) => [...b.tracks.filter(t => S.has(t.net) === x).flatMap(t => dots(t.a, t.b, t.w)), ...b.vias.filter(v => S.has(v.net) === x).map(v => ({ ...v.at, r: v.d / 2 })), ...b.footprints.flatMap(f => f.pads.filter(p => p.net > 0 && S.has(p.net) === x).map(p => ({ ...p.at, r: Math.min(p.size.x, p.size.y) / 2 })))]
+    const A = side(true), C = [...side(false), ...b.zones.filter(z => !S.has(z.net)).flatMap(z => [...z.polys, ...(z.holes ?? []).flat()].flatMap(q => q.map(p => ({ ...p, r: 0 }))))]; let min = Infinity; for (const p of A) for (const q of C) min = Math.min(min, Math.hypot(p.x - q.x, p.y - q.y) - p.r - q.r); return min }
+  const r = routeAll(refillZones(with2).board, opts(with2))
+  ok(iso.length === 3 && r.open === 0 && open(r.board) === 0 && !errors(r.board).length, 'verlegt ohne Regelfehler'); const d = gap(r.board)
+  ok(d >= 1.97, `fremdes Kupfer hält auf allen Lagen Abstand: ${d.toFixed(2)} mm, verlangt 2 mm`)
+  const z = r.board.zones.filter(z => z.net === g && z.layer === 'B.Cu'); ok(!z.some(q => q.polys.some((p, i) => pointInPoly(14, 14, p) && !(q.holes?.[i] ?? []).some(h => pointInPoly(14, 14, h)))), 'keine Masse auf der Rückseite unter der Eingangsseite')
+  const free = refillZones({ ...m.board, pours: m.board.pours!.map(p => ({ ...p, removeIslands: false })) }).board; ok(free.zones.some(q => q.layer === 'B.Cu' && q.polys.some((p, i) => pointInPoly(14, 14, p) && !(q.holes?.[i] ?? []).some(h => pointInPoly(14, 14, h)))), 'ohne die Netzklasse bleibt die Füllung wie bisher')
 }
 
 console.log('Bausteine')
