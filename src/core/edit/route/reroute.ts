@@ -2,12 +2,14 @@
 import type { Board } from '../../model'
 import { netRules } from '../../rules'
 import { checkLayout } from '../copper'
+import { removePour } from '../edit'
 import { refillZones } from '../pour'
 import { routeAll, type RouteAllOptions, type RouteAllResult } from '../routeAll'
 
 /** Bahnen und Vias dieser Netze entfernen (gesetzte Verbindungs-Vias der Flächen bleiben) */
 export function unroute(board: Board, nets: Iterable<number>): Board {
   const s = new Set(nets)
+  for (let i = (board.pours ?? []).length - 1; i >= 0; i--) if (board.pours![i].trunk && s.has(board.pours![i].net)) board = removePour(board, i)
   return { ...board, tracks: board.tracks.filter(t => !s.has(t.net) || !board.copperLayers.includes(t.layer)), vias: board.vias.filter(v => !s.has(v.net) || v.stitch), edited: true }
 }
 

@@ -72,7 +72,8 @@ function segMeets(a: Vec2, b: Vec2, z: Box): boolean {
 export function critique(board: Board, state: ReleaseState, o: { limit?: number } = {}): { items: CritiqueItem[]; rest: number } {
   const limit = o.limit ?? 12, out: Omit<CritiqueItem, 'nr'>[] = [], info = netInfo(board), name = (n: number) => clean(board.nets[n]), idx = (n?: string) => n ? board.nets.findIndex((x, i) => i > 0 && clean(x) === clean(n)) : -1
   const by = new Map(board.footprints.map(f => [f.ref, f] as const)), route = routeMetrics(board), hasTracks = (n: number) => board.tracks.some(t => t.net === n), planeNet = (n: number) => info.plane.has(n) || info.ground.has(n)
-  const reroute = (nets: number[], pre: Step[] = []): Step[] => { const l = [...new Set(nets)].filter(n => n > 0); return [...pre, ...l.filter(n => hasTracks(n) && !planeNet(n)).map(n => ({ tool: 'remove_tracks', args: { net: name(n) } })), { tool: 'route_all', args: { nets: l.map(name) } }] }
+  // in einem Schritt lösen und neu verlegen: Käme weniger heraus als vorher, bleibt die alte Verlegung
+  const reroute = (nets: number[], pre: Step[] = []): Step[] => { const l = [...new Set(nets)].filter(n => n > 0 && !planeNet(n)); return l.length ? [...pre, { tool: 'route_all', args: { nets: l.map(name), redo: true } }] : pre }
   /** Teil umsetzen, seine alten Bahnenden lösen, neu verlegen */
   const move = (ref: string, net: number, target: Pad): { fix: Step[]; note?: string } => {
     const s = spotNear(board, ref, net, target), f = by.get(ref); if (!s || !f) return { fix: [], note: 'Im Umkreis ist kein freier Platz – Nachbarn verschieben (move_component) oder neu anordnen (auto_place).' }
@@ -125,7 +126,7 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
     const plain = x.part === 'routing' && fix.length > 0, first = x.net ? planned.get(x.net) : undefined
     if (plain && first) { (first.also ??= []).push(x.text); continue }
     const item: Omit<CritiqueItem, 'nr'> = { kind: 'layout', topic: TOPIC[x.part], at: x.at, refs: x.refs, net: x.net, layer: x.layer, what: x.text, why: WHY[x.metric] ?? '', fix, ...(note ? { note } : {}) }
-    out.push(item); for (const s of fix) if (s.tool === 'remove_tracks' && !planned.has(s.args.net as string)) planned.set(s.args.net as string, item)
+    out.push(item); for (const s of fix) for (const m of s.tool === 'remove_tracks' ? [s.args.net as string] : s.args.redo ? s.args.nets as string[] : []) if (!planned.has(m)) planned.set(m, item)
   }
   for (const x of out) if (x.also && x.also.length > 4) x.also = [...x.also.slice(0, 4), `und ${x.also.length - 4} weitere`]
   return { items: out.slice(0, limit).map((x, i) => ({ nr: i + 1, ...x, at: { x: r2(x.at.x), y: r2(x.at.y) } })), rest: Math.max(0, out.length - limit) }

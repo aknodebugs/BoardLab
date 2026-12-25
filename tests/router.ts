@@ -8,6 +8,7 @@ import { negotiate } from '../src/core/edit/route/negotiate'
 import { addPairRules, offsetInner, routePairs } from '../src/core/edit/route/pair'
 import { reroute, unroute } from '../src/core/edit/route/reroute'
 import { stitchGround } from '../src/core/edit/route/stitch'
+import { stripWidth } from '../src/core/edit/route/trunk'
 import { dropBad, pruneLoose } from '../src/core/edit/route/tidy'
 import { netRules, rulesOf } from '../src/core/rules'
 import { routeMetrics } from '../src/core/quality/routeMetrics'
@@ -87,6 +88,19 @@ console.log('Paar: Breite und Spalt aus dem Aufbau, gekoppelt verlegt')
     .part('U2', { x: 36, y: 8 }, [{ n: '1', x: 0, y: -0.64, w: 1.5, h: 0.6, net: 'USB_DM' }, { n: '2', x: 0, y: 0.64, w: 1.5, h: 0.6, net: 'USB_DP' }, { n: '3', x: 0, y: 3, w: 1.5, h: 0.6, net: 'GND' }])
   const b = addPairRules(m.board).board, r = routePairs(b, { nets: [m.net('USB_DP'), m.net('USB_DM')], via: VIA })
   ok(r.legs.length === 2 && r.legs.every(l => l.ok) && !errors(r.board).length && on45(r.board), `über den ESD-Baustein: ${r.legs.map(l => l.from + ' → ' + l.to + (l.ok ? '' : ' ' + l.why)).join(', ')}`)
+}
+
+console.log('Versorgung mit hohem Strom')
+{
+  // 3 mm Sollbreite durch eine 2 mm breite Gasse: An der Engstelle schmaler, dafür mit Fläche – und die Prüfung misst das Kupfer
+  const gate = (gap: number) => { const m = new Mini(40, 24); for (const [r, x] of [['J1', 6], ['J2', 34]] as const) m.part(r, { x, y: 12 }, [{ n: '1', x: 0, y: 0, w: 3.2, h: 3.2, net: 'VMOT' }]); for (const s of [-1, 1]) for (const l of ['F.Cu', 'B.Cu']) m.board.graphics.push({ layer: l, shape: { t: 'poly', pts: [{ x: 19, y: 12 + s * gap / 2 }, { x: 21, y: 12 + s * gap / 2 }, { x: 21, y: 12 + s * 11.5 }, { x: 19, y: 12 + s * 11.5 }], w: 0, fill: true } } as Board['graphics'][number]); return m }
+  const m = gate(2.4), n = m.net('VMOT'), r = routeAll(m.board, opts(m.board, { width: () => 3 }))
+  ok(r.open === 0 && open(r.board) === 0 && r.board.tracks.some(t => t.w < 3), 'durch die Engstelle verlegt')
+  const p = (r.board.pours ?? []).filter(p => p.trunk && p.net === n), t = r.board.tracks.filter(t => t.w < 3).map(t => stripWidth(r.board, t))
+  ok(p.length > 0 && p.every(x => x.firm) && Math.min(...t) >= 1.19 && Math.min(...t) < 2.4, `Leistungsfläche dazu; an der Engstelle bleiben gemessene ${Math.min(...t).toFixed(2)} mm, nicht die Sollbreite`)
+  ok(!errors(r.board).some(v => v.kind !== 'width'), 'kein Abstandsfehler durch die Fläche')
+  ok(!unroute(r.board, [n]).pours?.some(p => p.trunk), 'beim Neuverlegen verschwindet die Fläche mit der Bahn')
+  const w = gate(8), q = routeAll(w.board, opts(w.board, { width: () => 3 })); ok(q.open === 0 && !q.board.pours?.length && q.board.tracks.every(t => t.w >= 3 - 1e-6), 'wo Platz ist: volle Breite, keine zusätzliche Fläche')
 }
 
 console.log('Bausteine')
