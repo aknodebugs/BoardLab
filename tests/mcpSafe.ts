@@ -187,4 +187,16 @@ console.log('Speichern und zu weite Ordner')
 }
 try { rmSync(join(free, 'bruecke'), { force: true }) } catch { /* Verknüpfung */ }
 rmSync(root, { recursive: true, force: true })
+console.log('Platine mit unbrauchbaren Maßen')
+for (const x of [NaN, 1e9]) {
+  const srv = new McpServer({ name: 'b', version: '0' }), s = new Session(), dir = mkdtempSync(join(tmpdir(), 'boardlab-mass-')); s.files = new Files([dir], true); registerTools(srv, s)
+  const [a, b] = InMemoryTransport.createLinkedPair(), cl = new Client({ name: 'c', version: '0' }); await srv.connect(a); await cl.connect(b)
+  await cl.callTool({ name: 'open_project', arguments: { path: 'demo' } })
+  const bad = s.board = { ...s.board!, tracks: s.board!.tracks.map((t, i) => i ? t : { ...t, b: { x, y: t.b.y } }) }
+  for (const name of ['project_summary', 'run_drc', 'check_layout', 'run_checks', 'design_review', 'net_overview', 'view_board', 'route_all', 'export_fab']) {
+    s.board = bad; const r = await cl.callTool({ name, arguments: name === 'export_fab' ? { folder: join(dir, 'fab') } : {} }) as { isError?: boolean; content: { text?: string }[] }
+    ok(r.isError === true && /nicht möglich: .*unbrauchbare/.test(r.content[0].text ?? ''), `${x}, ${name}: ${String(r.content[0].text).slice(0, 70)}`)
+  }
+  ok(!(await cl.callTool({ name: 'list_nets', arguments: {} })).isError, `${x}: der Server läuft danach weiter`); ok(!existsSync(join(dir, 'fab')) || !readdirSync(join(dir, 'fab')).length, `${x}: keine Fertigungsdatei geschrieben`); await cl.close(); rmSync(dir, { recursive: true, force: true })
+}
 console.log(failed ? `\n${failed} Fehler` : '\nDateizugriff und Angaben: alles in Ordnung'); process.exit(failed ? 1 : 0)

@@ -1869,6 +1869,8 @@ export class Session {
     // alle Ziele prüfen, bevor gerechnet und das erste geschrieben wird
     const file = (name: string) => this.files.target(join(dir, name), [extname(name).toLowerCase()], a.overwrite)
     const zip = file(`${safe}_Fertigung.zip`), proj = file(`${safe}.boardlab`), md = file('Bericht.md'), free = file('Freigaben.md')
+    // Unbrauchbare Maße: mit Meldung aufhören, bevor eine Datei zum Fertiger gehen könnte
+    checkLayout(b)
     const pkg = await fabPackage(b, { qty: a.qty ?? this.built?.req.qty })
     this.files.write(zip, pkg.zip)
     this.files.write(proj, saveProject(pkg.board ?? b))
