@@ -13,7 +13,7 @@ import { arcPoints, polyArea } from '../geom'
 import { railVoltage } from '../parts/resolve'
 import { isGround, netLeaf } from '../netNames'
 import { layerDepths, stackupOf } from '../stackup'
-import { mainsClosest, mainsLimits, mainsOf, type Ovc } from '../safety/mains'
+import { mainsClosest, mainsLimits, mainsOf, unclearText, type Ovc } from '../safety/mains'
 import { rulesOf } from '../rules'
 import { trackLength as lengthOf } from '../current/solver'
 import { rasterNets } from './copperPath'
@@ -303,7 +303,7 @@ export function analyzeEmc(board: Board, onProgress?: (f: number) => void): EmcR
       else findings.push({ severity: 'ok', category: 'Sicherheit', title: `Abstand Netzspannung ↔ Kleinspannung ${f1(c.gap)} mm`, detail: `Engste Stelle ${where}. Reicht auch für verstärkte Isolierung (${f1(lim.creepReinforced)} mm). ${source}.`, at: c.a })
     } else findings.push({ severity: 'ok', category: 'Sicherheit', title: 'Kein Kleinspannungskupfer in der Nähe der Netzspannung', detail: `Geprüft: Kupfer aller anderen Netze im Umkreis von 12 mm um ${nets.slice(0, 5).join(', ')}, je Lage. Grenze ${f1(lim.creepReinforced)} mm (verstärkte Isolierung, IEC 60664-1, 250 V, Verschmutzungsgrad 2). Nicht geprüft: Abstand zu Gehäuse, Schrauben und Bauteilkörpern.` })
     for (const l of mainsMap.live) findings.push({ severity: 'warn', category: 'Sicherheit', title: `${board.nets[l.net]} ist nicht vom Stromnetz getrennt`, detail: `${l.ref} verbindet ${board.nets[l.net]} mit ${board.nets[l.from]}. Alles, was daran hängt, führt gefährliche Spannung gegen Erde und darf nicht berührbar sein.`, refs: [l.ref] })
-  }
+  } else if (mainsMap.unclear.length) findings.push({ severity: 'warn', category: 'Sicherheit', title: 'Netzspannung unklar', detail: unclearText(board, mainsMap.unclear) })
   onProgress?.(0.9)
 
   // ---------- Bewertung ----------

@@ -2,7 +2,7 @@
 // scheitert (dann ist das Ergebnis unbekannt, nicht schlecht).
 import type { Manifold } from 'manifold-3d'
 import type { Board, Vec2 } from '../model'
-import { distToSegment, padOutline, pointInPoly } from '../geom'
+import { arcPoints, distToSegment, padOutline, pointInPoly } from '../geom'
 import { boxCorners, distToBox, pcbScrew, type PartBox } from './derive'
 import { FANS, INSERT_EXTRA, SCREWS } from './tables'
 import type { CaseBuild, CaseMesh, CasePart } from './build'
@@ -97,7 +97,7 @@ export function copperNear(board: Board, at: Vec2, r: number, side: 'top' | 'bot
     }
   }
   for (const v of board.vias) if (!own.has(v.net) && Math.hypot(v.at.x - at.x, v.at.y - at.y) - v.d / 2 < r) out.push({ what: 'Via', net: board.nets[v.net] ?? '', exposed: side === 'top' ? v.tentTop === false : v.tentBottom === false })
-  for (const t of board.tracks) if (t.layer === cu && !own.has(t.net) && distToSegment(at, t.a, t.b) - t.w / 2 < r) out.push({ what: 'Leiterbahn', net: board.nets[t.net] ?? '', exposed: false })
+  for (const t of board.tracks) if (t.layer === cu && !own.has(t.net) && (t.m ? arcPoints(t.a, t.m, t.b, 0.1) : [t.a, t.b]).some((p, i, q) => i > 0 && distToSegment(at, q[i - 1], p) - t.w / 2 < r)) out.push({ what: 'Leiterbahn', net: board.nets[t.net] ?? '', exposed: false })
   for (const z of board.zones) if (z.layer === cu && !own.has(z.net) && zoneNear(z, at, r)) out.push({ what: 'Kupferfläche', net: board.nets[z.net] ?? '', exposed: false })
   return out
 }

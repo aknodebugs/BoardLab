@@ -16,6 +16,10 @@ interface Level {
   x: Float64Array; r: Float64Array
 }
 
+/** Kleinster Pivot im Verhältnis zur Diagonale: Darunter ist die Spalte ohne jeden Wärmeweg nach außen (Rest = Rundung).
+ *  Sie hat keinen Endzustand und bleibt bei ihrer Temperatur, statt mit 1/0 alle anderen zu verderben. */
+const PIVOT = 1e-13
+
 /** Faktoren der Spalten: Diagonale = Verlust + alle Leitwerte, Nebendiagonale −gz */
 function factor(L: Level, m: number) {
   const { nx, ny, gx, gy, gz, h, inv, e, act } = L
@@ -26,8 +30,10 @@ function factor(L: Level, m: number) {
       let d = h[k] + gx[k] + gy[k] + gz[k]
       if (i > 0) d += gx[k - m]
       if (j > 0) d += gy[k - nx * m]
-      if (f > 0) { d += gz[k - 1]; d -= gz[k - 1] * e[k - 1] }
-      inv[k] = 1 / d; e[k] = gz[k] * inv[k]
+      if (f > 0) d += gz[k - 1]
+      const full = d
+      if (f > 0) d -= gz[k - 1] * e[k - 1]
+      inv[k] = d > PIVOT * full ? 1 / d : 0; e[k] = gz[k] * inv[k]
     }
   }
 }
@@ -87,6 +93,22 @@ function apply(L: Level, m: number, x: Float64Array, out: Float64Array) {
     }
   }
 }
+/** Welche Werte hängen (auch über Nachbarn) an einer Wärmeabgabe? Der Rest – abgetrennte Inseln – hat keinen Endzustand. */
+function cooled(L: Level, m: number): Uint8Array {
+  const { nx, ny, gx, gy, gz, h, act } = L, w = nx * m, on = new Uint8Array(h.length), stack: number[] = []
+  const add = (k: number) => { if (!on[k]) { on[k] = 1; stack.push(k) } }
+  for (let k = 0; k < h.length; k++) if (act[Math.floor(k / m)] && h[k] > 0) add(k)
+  while (stack.length) {
+    const k = stack.pop()!, c = Math.floor(k / m), f = k % m, i = c % nx
+    if (i > 0 && gx[k - m] > 0) add(k - m)
+    if (i + 1 < nx && gx[k] > 0) add(k + m)
+    if (c >= nx && gy[k - w] > 0) add(k - w)
+    if (c + nx < nx * ny && gy[k] > 0) add(k + w)
+    if (f > 0 && gz[k - 1] > 0) add(k - 1)
+    if (f < m - 1 && gz[k] > 0) add(k + 1)
+  }
+  return on
+}
 /** Ein V-Zyklus ab Gitter l: x ≈ A⁻¹·r */
 function cycle(G: Level[], l: number, m: number, y: Float64Array, tmp: Float64Array) {
   const L = G[l]
@@ -104,7 +126,7 @@ function cycle(G: Level[], l: number, m: number, y: Float64Array, tmp: Float64Ar
 
 /**
  * Löst (Leitwerte + Verluste)·θ = Q bei festen Verlusten Hh; θ = T − Ta, Start ist T. Die Felder liegen wie in adi.ts
- * (Ebene·n + Zelle). Bricht ab, wenn der Fehler auf `cut` gefallen ist. Rückgabe: Zahl der Schritte.
+ * (Ebene·n + Zelle). Inseln ohne jede Wärmeabgabe behalten ihre Temperatur. Bricht ab, wenn der Fehler auf `cut` gefallen ist. Rückgabe: Zahl der Schritte.
  */
 export function relax(s: { nx: number; ny: number; m: number; inside: Uint8Array; gx: Float64Array; gy: Float64Array; gz: Float64Array; Q: Float64Array; Ta: number }, Hh: Float64Array, T: Float64Array, cut: number): number {
   const { nx, ny, m } = s, n = nx * ny, N = n * m
@@ -116,12 +138,12 @@ export function relax(s: { nx: number; ny: number; m: number; inside: Uint8Array
     L0.gx[k] = s.gx[i]; L0.gy[k] = s.gy[i]; L0.h[k] = Hh[i]; u[k] = T[i] - s.Ta
     if (f < m - 1) L0.gz[k] = s.gz[i]
   }
-  const G = [L0]
+  const on = cooled(L0, m), G = [L0]
   while (G[G.length - 1].nx > 1 || G[G.length - 1].ny > 1) G.push(coarsen(G[G.length - 1], m))
   for (const L of G) factor(L, m)
   apply(L0, m, u, q)
   const r = L0.r, z = L0.x
-  for (let c = 0; c < n; c++) if (s.inside[c]) for (let f = 0; f < m; f++) r[c * m + f] = s.Q[f * n + c] - q[c * m + f]
+  for (let c = 0; c < n; c++) if (s.inside[c]) for (let f = 0; f < m; f++) if (on[c * m + f]) r[c * m + f] = s.Q[f * n + c] - q[c * m + f]
   const dot = (a: Float64Array, b: Float64Array) => { let v = 0; for (let k = 0; k < N; k++) v += a[k] * b[k]; return v }
   let rz = 0, rz0 = 0, it = 0
   for (; it < 100; it++) {
@@ -138,6 +160,6 @@ export function relax(s: { nx: number; ny: number; m: number; inside: Uint8Array
     const a = v / pq
     for (let k = 0; k < N; k++) { u[k] += a * p[k]; r[k] -= a * q[k] }
   }
-  for (let c = 0; c < n; c++) if (s.inside[c]) for (let f = 0; f < m; f++) T[f * n + c] = u[c * m + f] + s.Ta
+  for (let c = 0; c < n; c++) if (s.inside[c]) for (let f = 0; f < m; f++) if (on[c * m + f]) T[f * n + c] = u[c * m + f] + s.Ta
   return it
 }

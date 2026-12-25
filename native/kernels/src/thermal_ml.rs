@@ -10,8 +10,8 @@
 /// Linien je Block (gerade, für f64x2)
 pub const BL: usize = 4;
 
-/// Eine Linienrichtung: längs `along` (Nachbar im Abstand sl), quer `across` (Abstand sb)
-struct Dir<'a> { len: usize, sl: usize, sb: usize, along: &'a [f64], across: &'a [f64] }
+/// Eine Linienrichtung: längs `along` (len Zellen, Nachbar im Abstand sl), quer `across` (lines Linien im Abstand sb)
+struct Dir<'a> { len: usize, lines: usize, sl: usize, sb: usize, along: &'a [f64], across: &'a [f64] }
 /// Je Zelle: Wärmekapazität, Quelle, Umriss, Leitwert zur Luft, Leitwert zur nächsten Ebene; r = 2/dt
 pub struct Cells<'a> { pub n: usize, pub r: f64, pub ta: f64, pub cap: &'a [f64], pub q: &'a [f64], pub inside: &'a [u8], pub hh: &'a [f64], pub gz: &'a [f64] }
 
@@ -20,8 +20,8 @@ macro_rules! g { ($s:expr, $i:expr) => {{ let i = $i; debug_assert!(i < $s.len()
 /// Ein Zeitschritt mit m Ebenen (1 … 8; andere Werte ändern nichts)
 #[allow(clippy::too_many_arguments)]
 pub fn adi(m: usize, nx: usize, ny: usize, gx: &[f64], gy: &[f64], k: &Cells, t: &mut [f64], tn: &mut [f64], em: &mut [f64], ev: &mut [f64]) {
-    let dx = Dir { len: nx, sl: 1, sb: nx, along: gx, across: gy };
-    let dy = Dir { len: ny, sl: nx, sb: 1, along: gy, across: gx };
+    let dx = Dir { len: nx, lines: ny, sl: 1, sb: nx, along: gx, across: gy };
+    let dy = Dir { len: ny, lines: nx, sl: nx, sb: 1, along: gy, across: gx };
     match m {
         1 => run::<1, 1>(&dx, &dy, k, nx, ny, t, tn, em, ev),
         2 => run::<2, 4>(&dx, &dy, k, nx, ny, t, tn, em, ev),
@@ -116,8 +116,8 @@ fn sweep<const M: usize, const MM: usize, const L: usize>(d: &Dir, k: &Cells, q0
             }
             for f in 0..M {
                 let fc = f * n + c;
-                let gl = if p > 0 { g!(d.along, fc - sl) } else { 0.0 }; let gr = g!(d.along, fc);
-                let gu = if qq > 0 { g!(d.across, fc - sb) } else { 0.0 }; let gd = g!(d.across, fc);
+                let gl = if p > 0 { g!(d.along, fc - sl) } else { 0.0 }; let gr = if p + 1 < len { g!(d.along, fc) } else { 0.0 };
+                let gu = if qq > 0 { g!(d.across, fc - sb) } else { 0.0 }; let gd = if qq + 1 < d.lines { g!(d.across, fc) } else { 0.0 };
                 let zu = if f > 0 { g!(k.gz, (f - 1) * n + c) } else { 0.0 };
                 let zd = if f < M - 1 { g!(k.gz, f * n + c) } else { 0.0 };
                 co[at(f)] = -gl; co[at(M + f)] = -gr;

@@ -8,6 +8,7 @@ import { analyzeCopper, type Copper, type Owner } from '../edit/copper'
 import { Surface, closestPoints, distToPrims, primsOf, type Prim } from '../calc/creepage'
 import { GND_RE, isEarthName, mainsName, netLeaf, type MainsRole } from '../netNames'
 import { railVoltage } from '../parts/resolve'
+import { unitPins } from '../schematic/schematic'
 import { rulesOf } from '../rules'
 
 /** Überspannungskategorie: 2 = Gerät mit Stecker, 3 = fest angeschlossen (Schaltschrank, Hutschiene) */
@@ -35,6 +36,8 @@ export interface MainsMap {
   earth: Set<number>
   /** Kleinspannungsnetze ohne Trennung vom Stromnetz, mit dem Bauteil, über das sie dranhängen */
   live: { net: number; from: number; ref: string }[]
+  /** Netze, die wie Netzleiter heißen (L1, N …), ohne dass sonst etwas für Netzspannung spricht: nicht als solche behandelt, aber nachzufragen */
+  unclear: { net: number; why: string }[]
 }
 
 const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
@@ -61,6 +64,43 @@ const varistor = (f: Footprint, board: Board) => /^(MOV|VDR|VARISTOR)\b/i.test(f
 /** Kondensator über die Trennstelle (Y-Kondensator): verbindet nicht galvanisch */
 const SERIES = /^(F|FU|NTC|RT|TH|L|FL|LF|CMC|DR)$/, LIVE = /^(R|D|BR|GR|ZD|Q|TR|TY|TRIAC|SCR)$/
 
+/** Teile, über die nichts auf die Platine kommt. Alles andere (Klemme, Sicherung, Relais, Übertrager, Lötpunkt, unbekannt) kann Netzspannung zuführen. */
+const INNER = /^(R|RN|RA|RP|C|CP|CE|CN?A|L|FB|D|ZD|DZ|LED|Q|U|IC|Y|XTAL|FID)$/
+/** Netzteilmodule tragen oft U als Bezeichner und haben L und N als Pins */
+const AC_MODULE = /HLK|IRM-?\d|RAC\d|TMLM|TMPS|\bAC[-/ ]?DC\b|S[23]\d\dS0?2|G3MB|SSR/i
+const SW_PIN = /^(SW|LX|VSW|PHASE)\d?$/, COIL_PIN = /^L[XB]?[12][AB]?$/
+const LOGIC_PIN = /^(P[A-K]\d{1,2}|P\d[._]\d{1,2}|(GP)?IO_?\d{1,2}|GP\d{1,2}|SDA|SCL|SCK|MISO|MOSI|TXD?\d?|RXD?\d?)(?![A-Z0-9])/
+/**
+ * Kurze Namen wie L1, L2 und N tragen auch Spulen, Phasen und Signale. Zwei Fragen an die Schaltung: Kommt das Netz irgendwo von
+ * außen auf die Platine, und hängt es an einem Pin, der Netzspannung nicht überlebt (Schaltknoten eines Reglers, Logikpin)?
+ */
+function wiringOf(board: Board) {
+  const on = new Map<number, Footprint[]>()
+  for (const f of board.footprints) for (const n of padNets(f)) { const l = on.get(n); if (l) l.push(f); else on.set(n, [f]) }
+  const keep = (n: number) => isEarthName(board.nets[n] ?? '') || lowVoltage(board.nets[n] ?? '')
+  const enters = (n: number) => {
+    const seen = new Set([n])
+    for (const m of seen) for (const f of on.get(m) ?? []) {
+      const p = prefix(f)
+      if (!INNER.test(p) || (/^(U|IC)$/.test(p) && AC_MODULE.test(`${f.value} ${f.lib}`))) return true
+      if (/^(R|L|FB|D|ZD)$/.test(p)) for (const k of padNets(f)) if (!keep(k)) seen.add(k)
+    }
+    return false
+  }
+  const lowPin = (n: number) => (on.get(n) ?? []).some(f => {
+    if (!/^(U|IC|A|M|MOD)$/.test(prefix(f))) return false
+    const name = new Map<string, string>()
+    for (const s of board.schematic?.symbols ?? []) if (s.ref === f.ref) { const d = board.schematic!.defs[s.def]; if (d) for (const p of unitPins(d, s.unit)) name.set(p.num, p.name) }
+    return f.pads.some(p => {
+      if (p.net !== n) return false
+      const r = (name.get(p.num) || p.pin || '').toUpperCase().replace(/[~{}\s]/g, '')
+      // L1 und L2 heißen die Spulenpins eines Auf-/Abwärtswandlers, aber auch Netzeingänge: nur mit der Spule dazwischen
+      return SW_PIN.test(r) || LOGIC_PIN.test(r) || (COIL_PIN.test(r) && (on.get(n) ?? []).some(c => prefix(c) === 'L' && padNets(c).some(k => k !== n && on.get(k)!.includes(f))))
+    })
+  })
+  return { enters, lowPin }
+}
+
 export function mainsOf(board: Board): MainsMap {
   const hot = new Map<number, HotNet>(), earth = new Set<number>(), live: MainsMap['live'] = []
   const named = board.nets.map((n, i) => i && n ? mainsName(n) : null)
@@ -68,10 +108,14 @@ export function mainsOf(board: Board): MainsMap {
   // Glaubhaft: ein eindeutiger Name, Außen- und Neutralleiter nebeneinander, oder ein Bauteil, das nur ans Stromnetz gehört
   const parts = board.footprints.filter(mainsPart), maybe = board.footprints.filter(f => !parts.includes(f) && varistor(f, board))
   const has = (r: (x: MainsRole) => boolean) => named.some(x => !!x && r(x.role))
-  const pair = has(r => r === 'N') && has(r => r !== 'N')
+  const names = has(r => r === 'N') && has(r => r !== 'N'), short = named.flatMap((x, i) => x && !x.sure ? [i] : [])
+  const wire = short.length ? wiringOf(board) : undefined, low = new Set(short.filter(n => wire!.lowPin(n))), open = short.filter(n => !low.has(n))
+  // L und N allein am Namen: beide müssen auch von außen kommen, sonst sind es Spulen- oder Signalnetze
+  const fed = names ? named.flatMap((x, i) => x && !low.has(i) && (x.sure || wire!.enters(i)) ? [x.role] : []) : []
+  const pair = fed.includes('N') && fed.some(r => r !== 'N')
   const sure = named.some(x => x?.sure), believed = sure || pair || parts.length > 0 || maybe.length > 0
-  if (!believed) return { hot, earth: new Set(), live }
-  named.forEach((x, i) => { if (x) hot.set(i, { role: x.role, sure: x.sure || pair, why: `Netz „${netLeaf(board.nets[i])}"` }) })
+  if (!believed) return { hot, earth: new Set(), live, unclear: doubtful() }
+  named.forEach((x, i) => { if (x && !low.has(i)) hot.set(i, { role: x.role, sure: x.sure || names, why: `Netz „${netLeaf(board.nets[i])}"` }) })
   const keep = (n: number) => earth.has(n) || lowVoltage(board.nets[n] ?? '')
   for (const f of parts) for (const n of padNets(f)) if (!hot.has(n) && !keep(n)) hot.set(n, { role: 'L', sure: true, why: `${f.ref} (${f.value})` })
   for (const f of maybe) for (const n of padNets(f)) if (!hot.has(n) && !keep(n)) hot.set(n, { role: 'L', sure: false, why: `${f.ref} (${f.value})` })
@@ -103,7 +147,16 @@ export function mainsOf(board: Board): MainsMap {
     const l = padNets(f).flatMap(n => hot.get(n)?.dc ?? []), volts = Math.max(0, ...l.map(d => d.volts ?? 0))
     if (volts) for (const d of l) d.volts ??= volts
   }
-  return { hot, earth, live }
+  return { hot, earth, live, unclear: [] }
+
+  /** Ohne Beleg für Netzspannung, aber mit Namen, bei denen Schweigen falsch sein könnte */
+  function doubtful(): MainsMap['unclear'] {
+    const role = (n: number) => named[n]!.role, volts = (n: number) => /(^|[-_ .])(1[0-2]|2[0-4]|27|38|4[018])\dV?([-_ .]|$)/.test(netLeaf(board.nets[n]))
+    const three = (['L1', 'L2', 'L3'] as const).every(r => open.some(n => role(n) === r && wire!.enters(n)))
+    const outer = open.some(n => /^L/.test(role(n)) && !/^AC/.test(netLeaf(board.nets[n])))
+    const list = names || three || (outer && earth.size > 0) ? open : open.filter(volts)
+    return list.map(net => ({ net, why: wire!.enters(net) ? 'kommt über einen Anschluss auf die Platine' : 'hängt an keinem Anschluss' }))
+  }
 }
 /** Nur die Nummern der Netze, die am Stromnetz hängen */
 export const mainsNets = (board: Board): Set<number> => new Set(mainsOf(board).hot.keys())
@@ -133,9 +186,19 @@ export function mainsClosest(board: Board, map = mainsOf(board), reach = 12): Ma
   return { gap: Math.max(0, best.gap), a: at.a, b: at.b, layer: board.copperLayers[best.layer], hot: H.net, other: O.net }
 }
 
+/** Rückfrage zu Netzen, die wie Netzleiter heißen, ohne dass die Schaltung es bestätigt */
+export const unclearText = (board: Board, l: MainsMap['unclear']) => {
+  const some = l.slice(0, 6).map(u => board.nets[u.net]).join(', ') + (l.length > 6 ? ' …' : ''), one = l.length === 1
+  return `Offene Frage: ${one ? 'Führt' : 'Führen'} ${some} Netzspannung? ${one ? 'Der Name passt' : 'Die Namen passen'} auf Netzleiter, die Schaltung belegt es nicht (${l.slice(0, 6).map(u => `${board.nets[u.net]} ${u.why}`).join(', ')}). Kriech- und Luftstrecken sind dort NICHT geprüft. Wenn ja, eindeutig benennen (z. B. AC_L, 230V_L1, 230V_N), dann rechnet die Prüfung damit.`
+}
+function unclearNote(board: Board, l: MainsMap['unclear']): Violation {
+  const p = board.footprints.flatMap(f => f.pads).find(q => q.net === l[0].net)
+  return { kind: 'mains', severity: 'warn', at: p?.at ?? { x: board.bbox.minX, y: board.bbox.minY }, text: unclearText(board, l) }
+}
+
 export function mainsChecks(board: Board): Violation[] {
   const map = mainsOf(board), { hot, earth } = map
-  if (!hot.size) return []
+  if (!hot.size) return map.unclear.length ? [unclearNote(board, map.unclear)] : []
   const ovc: Ovc = rulesOf(board).mainsOvc === 3 ? 3 : 2
   const L = mainsLimits(ovc), L400 = mainsLimits(ovc, 400), out: Violation[] = []
   const netName = (n: number) => board.nets[n] || 'ohne Netz'

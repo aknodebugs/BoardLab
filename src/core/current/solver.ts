@@ -18,6 +18,7 @@
 // echter Platinen lag der Fehler gegen ein bis zu dreimal feineres Raster bei 0,04 … 3,5 %, geschätzt waren 0,4 … 21 %.
 import { viaLayers, type Board, type Footprint, type Pad, type Track, type Vec2 } from '../model'
 import { viaRing } from '../edit/barrels'
+import { segSeg } from '../edit/copper'
 import { arcPoints, distToSegment, drillPos, padOutline, emptyBBox, shapeBBox, pointInPoly, polyArea } from '../geom'
 import { currentCgNative } from '../native/kernels'
 import { viaPlatingOf } from '../rules'
@@ -239,11 +240,18 @@ function solveNet(board: Board, netName: string, net: number, terminals: Current
     for (const f of board.footprints) for (const p of f.pads) if (p.net === net && p.type !== 'np_thru' && p.layers.includes(layer)) { shapes.push([padOutline(p)]); own.push(p.at) }
     // Leere Löcher: Dort fehlt die Folie, nur die Kupferwand leitet quer herum (barrel.ts, holeEquivalent). Mit Lot gefüllte bleiben voll.
     const drilled: (Cap & { s: number })[] = []
-    const inside = (p: Vec2) => shapes.some(s => Array.isArray(s) ? s.reduce((c, r) => pointInPoly(p.x, p.y, r) ? !c : c, false) : distToSegment(p, s.a, s.b) < s.r)
+    /** Berührt Kupfer die Wand einer Hülse, also die Linie im Abstand R um ihre Achse? Dazu muss es näher und weiter als R reichen. */
+    const touches = (ax: HoleAxis, R: number) => shapes.some(s => {
+      const away = (p: Vec2) => distToSegment(p, ax.a, ax.b)
+      if (!Array.isArray(s)) return segSeg(s.a, s.b, ax.a, ax.b).d - s.r < R && Math.max(away(s.a), away(s.b)) + s.r > R
+      // Fläche: ein Rand kreuzt die Wand, oder die Wand liegt ganz im Kupfer
+      if (s.some(l => l.some(p => away(p) > R) && l.some((p, i) => segSeg(l[(i || l.length) - 1], p, ax.a, ax.b).d < R))) return true
+      const q = wallPoints(ax, R, 1)[0]; return s.reduce((c, l) => pointInPoly(q.x, q.y, l) ? !c : c, false)
+    })
     holes.forEach((h, i) => {
       if (!h.on.includes(layer)) return
       const v = h.f.i !== undefined ? board.vias[h.f.i] : undefined, ring = v ? viaRing(v, layer, board) && v.d / 2 > h.ax.r : true
-      if (ring || wallPoints(h.ax, h.ax.r + plating, 1).some((p, k) => !(k % 6) && inside(p))) joins[i].add(l)
+      if (ring || touches(h.ax, h.ax.r + plating)) joins[i].add(l)
       if (h.f.solder) return
       const z = depths[board.copperLayers.indexOf(layer)], sp = holeSpan(board, depths, h.on)
       drilled.push({ a: h.ax.a, b: h.ax.b, r: h.ax.r, s: holeEquivalent(h.ax.r, plating, z - sp.top, sp.bottom - z) * 1e-3 / thick[l] })
@@ -314,8 +322,9 @@ function solveNet(board: Board, netName: string, net: number, terminals: Current
     const hi = p.type === 'thru' && p.drill && p.drill.d > 0 ? holes.findIndex(h => h.ref === p) : -1
     if (hi >= 0) {
       const h = holes[hi], wall = wallOf(h), order = layers.map((_, l) => l); if (f.side === 'bottom') order.reverse()
-      // Ringspalt zwischen Stift (70 % des Lochs) und Wand: 2π·r/(ρ·ln(1/0,7)) auf eine Tiefe von einem Lochradius
-      const G = 2 * Math.PI * h.ax.r * 1e-3 / (rs * Math.log(1 / 0.7))
+      // Ringspalt zwischen Stift (70 % des Lochs) und Wand: 2π·r/(ρ·ln(1/0,7)) auf eine Tiefe von einem Lochradius; beim Langloch
+      // dazu die beiden geraden Seiten, ebener Spalt 0,3·r
+      const G = (2 * Math.PI * h.ax.r / Math.log(1 / 0.7) + 2 * h.len / 0.3) * 1e-3 / rs
       for (const l of order) {
         for (const [c, w] of wall) { const k = joins[hi].has(l) ? nodeAt(l, c, w.x, w.y) : -1; if (k >= 0) out.push([k, G * w.part]) }
         if (out.length) return out
