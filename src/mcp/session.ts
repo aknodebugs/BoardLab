@@ -1650,7 +1650,8 @@ export class Session {
     else {
       // die besten Anordnungen verlegen und die beste behalten (offen → Vias → Länge)
       const end = this.deadline, until = Math.min(this.rest() - 3000, BUILD_MS - (Date.now() - began))
-      const within = (ms: number) => { this.deadline = Math.min(end || Infinity, Date.now() + ms); try { return this.routeAll({}) } finally { this.deadline = end } }
+      // eine begonnene Variante darf fertig werden: Die Zeit ist nur Notbremse, sonst hinge das Ergebnis an der Rechnerlast (Grenze ist die Arbeit des Verlegers)
+      const within = (ms: number) => { this.deadline = Math.min(end || Infinity, Date.now() + Math.max(ms, ROUTE_MS)); try { return this.routeAll({}) } finally { this.deadline = end } }
       const best = routeBest(list, (l, ms) => {
         const p = this.takePlace(l as Candidate, sized)
         planes()
