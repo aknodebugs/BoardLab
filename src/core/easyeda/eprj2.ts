@@ -6,7 +6,7 @@
 // Alt (.eprj): Die Dokumente stehen im Klartext in Tabellen, im Format der .epro („V2", siehe eproV2.ts).
 // Aufbau nachvollzogen an der lokal installierten EasyEDA Pro 3.2 (Klasse mit „aes-128-gcm" und gzip, Ablage in history_data).
 // Alles hier ist reines TypeScript, damit es auch im Browser (Renderer, Web-Vorschau) läuft – ohne node:sqlite und node:crypto.
-import { gunzipSync } from 'fflate'
+import { Inflate } from 'pako'
 import { docsOfV2, docsToEpru, type V2Project } from './eproV2'
 import { lostNote, type Lost } from './parts'
 
@@ -161,40 +161,51 @@ export function rowidColumn(sql: string): string {
   const parts = tableParts(sql), cols = parts.filter(p => !CONSTRAINT.test(p)).map(nameOf), int = (c: { rest: string }) => /^INTEGER\b/i.test(c.rest)
   const own = cols.find(c => int(c) && /\bPRIMARY\s+KEY\b(?!\s+DESC)/i.test(c.rest)); if (own) return own.name
   const key = /^(?:CONSTRAINT\s+\S+\s+)?PRIMARY\s+KEY\s*\(([\s\S]*)\)/i.exec(parts.find(p => CONSTRAINT.test(p) && /PRIMARY\s+KEY/i.test(p)) ?? '')?.[1] ?? ''
-  const n = key.includes(',') ? '' : nameOf(key.trim()).name
-  return cols.find(c => c.name === n && int(c))?.name ?? ''
+  // genau eine Spalte: Ein Komma darf nur im gequoteten Namen selbst stehen ("a,b"), sonst trennt es mehrere
+  const k = nameOf(key.trim()), n = k.rest.includes(',') || (/^[^"'`[]/.test(key.trim()) && k.name.includes(',')) ? '' : k.name
+  return n ? cols.find(c => c.name === n && int(c))?.name ?? '' : ''
 }
 
 /**
  * Schreibprotokoll (-wal) einarbeiten: Solange EasyEDA läuft, stehen die jüngsten Änderungen nur dort. Gültig sind die Seiten,
  * deren Kennung und fortlaufende Prüfsumme stimmen, bis zur letzten abgeschlossenen Buchung; der Rest ist ein alter oder halber Eintrag.
  */
-export function withWal(db: Uint8Array, wal: Uint8Array): Uint8Array {
-  if (wal.length < 32) return db
+export const withWal = (db: Uint8Array, wal: Uint8Array): Uint8Array => readWal(db, wal).db
+/** whole: Das Protokoll ist bis zum Ende verstanden. false = Kopf fremd oder beschädigt, oder nach der letzten Buchung folgt noch ein abgerissener, falscher oder nicht abgeschlossener Eintrag. */
+function readWal(db: Uint8Array, wal: Uint8Array): { db: Uint8Array; whole: boolean } {
+  if (wal.length < 32) return { db, whole: !wal.length }
   const v = new DataView(wal.buffer, wal.byteOffset, wal.byteLength), magic = v.getUint32(0), page = v.getUint32(8)
-  if ((magic & 0xfffffffe) >>> 0 !== 0x377f0682 || page < 512 || page > 65536) return db
+  if ((magic & 0xfffffffe) >>> 0 !== 0x377f0682 || page < 512 || page > 65536) return { db, whole: false }
   const little = !(magic & 1), salt = [v.getUint32(16), v.getUint32(20)]
   let a = 0, b = 0
   const sum = (from: number, to: number) => { for (let o = from; o < to; o += 8) { a = (a + v.getUint32(o, little) + b) >>> 0; b = (b + v.getUint32(o + 4, little) + a) >>> 0 } }
-  sum(0, 24); if (a !== v.getUint32(24) || b !== v.getUint32(28)) return db
-  let pages = new Map<number, number>(), done = pages, size = 0
-  for (let o = 32; o + 24 + page <= wal.length; o += 24 + page) {
+  sum(0, 24); if (a !== v.getUint32(24) || b !== v.getUint32(28)) return { db, whole: false }
+  let pages = new Map<number, number>(), done = pages, size = 0, whole = true
+  for (let o = 32; o < wal.length; o += 24 + page) {
+    if (o + 16 > wal.length) { whole = false; break }
+    // andere Kennung: Rest eines früheren, längst eingearbeiteten Protokolls – das ist der Normalfall
     if (v.getUint32(o + 8) !== salt[0] || v.getUint32(o + 12) !== salt[1]) break
+    if (o + 24 + page > wal.length) { whole = false; break }
     sum(o, o + 8); sum(o + 24, o + 24 + page)
-    if (a !== v.getUint32(o + 16) || b !== v.getUint32(o + 20)) break
+    if (a !== v.getUint32(o + 16) || b !== v.getUint32(o + 20)) { whole = false; break }
     pages.set(v.getUint32(o), o + 24)
     const commit = v.getUint32(o + 4)
+    whole = !!commit
     if (commit) { done = new Map(pages); pages = new Map(pages); size = commit }
   }
-  if (!size) return db
+  if (!size) return { db, whole }
   const out = new Uint8Array(size * page); out.set(db.subarray(0, Math.min(db.length, out.length)))
   for (const [n, o] of done) if (n >= 1 && n <= size) out.set(wal.subarray(o, o + page), (n - 1) * page)
-  return out
+  return { db: out, whole }
 }
 
-/** Datenbank mit eingearbeitetem Schreibprotokoll (null = es liegt keins daneben). Sie ist damit vollständig, deshalb fällt auch der Vermerk „zusammen mit -wal lesen" im Dateikopf weg. */
+/**
+ * Datenbank mit eingearbeitetem Schreibprotokoll (null = es liegt keins daneben). Ist es ganz gelesen, fällt auch der Vermerk
+ * „zusammen mit -wal lesen" im Dateikopf weg. Sonst bleibt er stehen, und der Import weist auf womöglich fehlende Änderungen hin.
+ */
 export function settleDb(db: Uint8Array, wal: Uint8Array | null): Uint8Array {
-  const out = (wal?.length ? withWal(db, wal) : db).slice()
+  const r = wal?.length ? readWal(db, wal) : { db, whole: true }, out = r.db.slice()
+  if (!r.whole) { out[18] = out[19] = 2; return out }
   if (out[18] === 2) out[18] = 1
   if (out[19] === 2) out[19] = 1
   return out
@@ -302,12 +313,19 @@ export interface Eprj2Project { name: string; text: string; warnings: string[] }
 
 const txt = (v: Val | undefined) => typeof v === 'string' || typeof v === 'number' ? String(v) : ''
 /** Dokumente liegen im Klartext, einzelne als „base64…" mit gzip gepackt */
-/** Gepackten Stand auspacken. Die Größe steht am Ende der Daten, mehr kommt nie heraus: Aus wenigen kB dürfen nicht Gigabytes werden. budget zählt über alle Stücke. */
+/**
+ * Gepackten Stand auspacken. Die Größe am Ende der Daten ist nur eine Behauptung: Beim Auspacken wird mitgezählt und abgebrochen,
+ * sobald mehr herauskommt, und die Prüfsumme muss stimmen. Aus wenigen kB dürfen nicht Gigabytes werden. budget zählt über alle Stücke.
+ */
 export function gunzipMax(d: Uint8Array, budget = { left: 600e6 }): Uint8Array {
   const n = d.length < 18 ? NaN : new DataView(d.buffer, d.byteOffset, d.byteLength).getUint32(d.length - 4, true)
-  if (!(n <= d.length * 1040 + 1000)) throw new Error('Ein gepackter Stand der Datei ist beschädigt.')
+  const broken = 'Ein gepackter Stand der Datei ist beschädigt.'
+  if (!(n <= d.length * 1040 + 1000)) throw new Error(broken)
   if ((budget.left -= n) < 0) throw new Error('Die Datei ist ausgepackt zu groß.')
-  return gunzipSync(d)
+  const out = new Uint8Array(n), inf = new Inflate({ chunkSize: 1 << 16 }); let at = 0
+  inf.onData = c => { const b = c as Uint8Array; if (at + b.length > n) throw new Error(broken); out.set(b, at); at += b.length }
+  if (!inf.push(d, true) || inf.err || at !== n) throw new Error(broken)
+  return out
 }
 const plain = (v: Val | undefined) => { const t = txt(v); return t.startsWith('base64') ? new TextDecoder('utf-8').decode(gunzipMax(b64(t.slice(6)))) : t }
 

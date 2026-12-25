@@ -34,6 +34,7 @@ console.log('CREATE TABLE')
   const sql = `CREATE TABLE "a,b" ("id" INTEGER, 'x,y' TEXT DEFAULT ('p,q)'), [c d] VARCHAR(10,2) /* , weg */, "e""f" TEXT, g, -- noch, einer
     PRIMARY KEY("id" AUTOINCREMENT), CHECK (g IN ('a','b')))`
   ok(columnsOf(sql).join('|') === 'id|x,y|c d|e"f|g' && rowidColumn(sql) === 'id', 'Kommas in Namen, Vorgaben, Typen, Prüfungen und Kommentaren trennen nicht')
+  ok(rowidColumn('CREATE TABLE t ("a,b" INTEGER, c TEXT, PRIMARY KEY ("a,b"))') === 'a,b' && rowidColumn('CREATE TABLE t ([a,b] INTEGER, c TEXT, PRIMARY KEY ([a,b] ASC))') === 'a,b' && rowidColumn('CREATE TABLE t ("a" INTEGER, "b" INTEGER, PRIMARY KEY ("a", "b"))') === '' && rowidColumn('CREATE TABLE t (a INTEGER, b INTEGER, "a,b" INTEGER, PRIMARY KEY (a,b))') === '', 'Schlüsselspalte mit Komma im Namen erkannt, zusammengesetzter Schlüssel nicht')
   ok(rowidColumn('CREATE TABLE t (n TEXT, id integer NOT NULL PRIMARY KEY AUTOINCREMENT)') === 'id' && rowidColumn('CREATE TABLE t (id INT PRIMARY KEY)') === '' && rowidColumn('CREATE TABLE t (a INTEGER, b TEXT PRIMARY KEY)') === '' && rowidColumn('CREATE TABLE t (a INTEGER, b INTEGER, PRIMARY KEY (a, b))') === '', 'nur „INTEGER PRIMARY KEY" ist die Zeilennummer')
 }
 
@@ -100,6 +101,11 @@ else {
     ok(vias(readEprj2(settleDb(main, wal.subarray(0, wal.length - 100))).text) !== '' && withWal(main, wal.subarray(0, 32)) === main && withWal(main, new Uint8Array(100)) === main, 'abgerissene, leere und fremde Protokolle ändern nichts')
     const half = readEprj2(settleDb(main, torn))
     ok(vias(half.text) === 'a=1 b=2', 'letzte Buchung mit falscher Prüfsumme zählt nicht')
+    // Ist das Protokoll nicht ganz lesbar, können die jüngsten Änderungen fehlen: Der Hinweis muss bleiben
+    const bent = (i: number) => { const w = wal.slice(); w[i] ^= 1; return w }, says = (w: Uint8Array) => readEprj2(settleDb(main, w)).warnings.some(x => /-wal/.test(x))
+    ok(says(torn) && says(bent(0)) && says(bent(17)) && says(bent(25)) && says(wal.subarray(0, wal.length - 100)) && says(new Uint8Array(100)) && says(wal.subarray(0, 20)), 'beschädigtes, abgerissenes oder fremdes Protokoll: Hinweis auf womöglich fehlende Änderungen bleibt')
+    const old2 = new Uint8Array(wal.length + page + 24); old2.set(wal); old2.set(wal.subarray(32, 56 + page), wal.length); old2[wal.length + 8] ^= 1
+    ok(!says(wal) && !says(new Uint8Array(0)) && !says(old2) && !says(wal.subarray(0, 32)), 'ganz gelesen, leer oder mit Resten eines früheren Protokolls: kein Hinweis')
     ok(listEasyedaBoards(main).length === 1, 'Platinenliste auch aus der Datenbank')
   } finally { rmSync(tmp, { recursive: true, force: true }) }
 }

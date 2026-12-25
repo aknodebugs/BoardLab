@@ -158,6 +158,47 @@ console.log('Versorgungsebene, die in EasyEDA schon aufgebaut ist')
   ok(near(area(k.pours![0].outline) / MIL ** 2, Math.PI * 100 ** 2 / 12, 5), `kleine Bögen der Ebene stehen ebenfalls in Zehntelgrad (${Math.round(area(k.pours![0].outline) / MIL ** 2)})`)
 }
 
+console.log('Gegossene Füllung mit Insel im Loch')
+{
+  // Rand 10–190, Loch 50–150, darin eine Insel 80–120 mit eigenem Loch r 5 (Zahlen in 10 mil)
+  const q = (a: number, b: number) => [a, -a / 2, 'L', b, -a / 2, b, -b / 2, a, -b / 2, a, -a / 2]
+  // Via mit genau 10 mil Luft: So erkennt der Import, dass die Füllung schon bis zum Rand gezeichnet ist, und übernimmt sie unverändert
+  const safe = row('RULE', '["RULE","SAFE","s"]', { ruleState: 'DEFAULT', ruleContext: { safeSpacing: [{ layerId: 1, content: Array.from({ length: 12 }, (_, i) => Array.from({ length: i + 1 }, () => 10)) }] } })
+  const run = (rings: unknown[]) => board([safe, row('VIA', 'v', { netName: 'A', centerX: 300, centerY: -500, holeDiameter: 12, viaDiameter: 24 }), row('POUR', 'g', { netName: 'GND', layerId: 1, width: 1, order: 1, path: [['R', 100, -50, 1800, 900, 0, 0]], pourType: { pourType: 'SOLID', fineness: 0 }, keepIsland: true }), row('POURED', '["POURED","g"]', { pourFill: [{ strokeWidth: 0, fill: true, path: rings }] })])
+  const on = (b: Board, x: number, y: number) => b.zones.some(z => z.layer === 'F.Cu' && z.polys.some((p, i) => pointInPoly(x * MIL, y * MIL, p) && !(z.holes?.[i] ?? []).some(h => pointInPoly(x * MIL, y * MIL, h))))
+  const b = run([q(10, 190), ['CIRCLE', 30, -50, 2.2], q(50, 150), q(80, 120), ['CIRCLE', 100, -50, 5]])
+  ok(on(b, 200, 500) && !on(b, 650, 500) && on(b, 850, 500) && !on(b, 1000, 500) && on(b, 1180, 500), 'Umriss, Loch, Insel und Loch in der Insel bleiben, was sie sind')
+
+  const two = board([row('POUR', 'g', { netName: 'GND', layerId: 1, width: 1, order: 1, path: [['R', 100, -100, 300, 300, 0, 0], ['R', 900, -100, 300, 300, 0, 0]] })])
+  ok(two.pours!.length === 1 && two.warnings.some(w => /^1 Kupferfläche\(n\) mit mehreren Umrissen/.test(w)), 'Kupferfläche mit zwei Umrissen: Hinweis statt stillem Verlust')
+}
+
+console.log('Regeln je Netz, Einheit, Paste')
+{
+  const rule = (kind: string, name: string, ruleContext: D, dflt = false) => row('RULE', JSON.stringify(['RULE', kind, name]), { ruleState: dflt ? 'DEFAULT' : 'NORMAL', ruleContext }), sel = (kind: string, name: string, ruleKeyValue: D, ruleOrder = 4) => row('RULE_SELECTOR', JSON.stringify(['RULE_SELECTOR', [kind, name]]), { ruleOrder, ruleKeyValue })
+  const net = (name: string, more: D = {}) => row('NET', JSON.stringify(['NET', name]), more), via = { minRadius: 10, defRadius: 12, minInner: 5, defInner: 6 }
+  const b = board([rule('RADIUS', 'v', via, true), rule('RADIUS', 'Last', { minRadius: 12, defRadius: 20, minInner: 6, defInner: 10 }), net('VCC'), sel('NET', 'VCC', { RADIUS: 'Last' })]), k = b.rules!.classes.find(c => c.nets.includes('VCC'))!
+  ok(near(k.viaDia! / MIL, 24, 0.01) && near(k.viaDrill! / MIL, 12, 0.01) && near(k.viaStd!.d / MIL, 40, 0.01) && near(k.viaStd!.drill / MIL, 20, 0.01), 'Netzklasse: geprüft wird das kleinste Via, verlegt das übliche')
+  // Vorrang: kleinere ruleOrder zuerst, bei gleicher Zahl das Netz vor dem Paar
+  const track = (w: number) => ({ track: { content: [{ layerId: 1, stroMin: w, stroDef: w }] } }), order = (a: number, z: number) => { const x = board([rule('TRACK', 't', track(6), true), rule('TRACK', 'N', track(10)), rule('TRACK', 'P', track(20)), net('A', { differentialName: 'D' }), net('B', { differentialName: 'D' }), sel('NET', 'A', { TRACK: 'N' }, a), sel('DIFF_PAIR', 'D', { TRACK: 'P' }, z)]); return Math.round(x.rules!.classes.find(c => c.nets.includes('A'))!.trackWidth! / MIL) }
+  ok(order(4, 4) === 10 && order(4, 3) === 20 && order(3, 4) === 10, 'Vorrang der Regeln nach ruleOrder')
+  const zone = board([rule('TRACK', 't', track(6), true), rule('TRACK', 'eng', track(4)), sel('REGION', 'r1', { TRACK: 'eng' }, 2)])
+  ok(zone.warnings.some(w => /^1 Regel\(n\).*Gebiet r1/.test(w)), 'Regel für ein Gebiet: nicht übernommen, mit Hinweis')
+  // Abstandstabelle eines Netzes: Bahn 4, Pad 9 mil
+  const tab = (t: number, p: number) => ({ safeSpacing: [{ layerId: 1, content: Array.from({ length: 12 }, (_, i) => Array.from({ length: i + 1 }, () => i === 0 ? t : p)) }] })
+  const gap = board([rule('SAFE', 's', tab(4, 4), true), rule('SAFE', 'HV', tab(8, 20)), net('HV'), sel('NET', 'HV', { SAFE: 'HV' }), row('PAD', 'p1', { ...smd('1', 300, -300, 40, 40), netName: 'HV' }), row('PAD', 'p2', { ...smd('2', 600, -300, 40, 40), netName: 'B' })]), cl = (i: number) => gap.footprints[i].pads[0].clearance
+  ok(near((cl(0) ?? 0) / MIL, 20, 0.01) && cl(1) === undefined, 'eigene Abstandsregel eines Netzes gilt auch für seine Pads, nicht für andere')
+  // Einheit „mm": übliche Werte stehen trotzdem in mil, nur unmöglich kleine wirklich in mm
+  const mask = (v: number, unit: string) => board([rule('SOLDER', 'm', { unit, padTopExpan: v, padBotExpan: v, viaTopExpan: -1000, viaBotExpan: -1000 }, true), row('VIA', 'v', { netName: 'A', centerX: 400, centerY: -200, holeDiameter: 12, viaDiameter: 24 })])
+  ok(near(mask(2, 'mm').maskExpansion!, 0.0508) && near(mask(0.05, 'mm').maskExpansion!, 0.05) && near(mask(0.5, 'mil').maskExpansion!, 0.0127) && !mask(0.05, 'mm').vias[0].tentTop && mask(0.05, 'mm').vias[0].tentTop === undefined, 'Lötstopp-Aufweitung: 2 bei „mm" ist mil, 0,05 ist mm; Vias bleiben abgedeckt')
+  const tol = (v: number) => board([rule('TRACK', 't', track(6), true), rule('NET_LENGTH_TOLERANCE', 'l', { unit: 'mm', netLengthTolerance: v }, true), net('A', { equalLengthGroupName: 'G' }), net('B', { equalLengthGroupName: 'G' })]).rules!.lengthGroups![0].tol
+  ok(near(tol(1000), 25.4) && near(tol(0.5), 0.5), 'Längentoleranz: 1000 bei „mm" ist mil, 0,5 ist mm')
+  // Pastenregel gilt für SMD-Pads ohne eigene Angabe, je Seite der Platine
+  const paste = board([rule('PASTE', 'p', { unit: 'mil', padTopExpan: -1, padBotExpan: -3, testPointTopExpan: -1000, testPointBotExpan: -1000 }, true), ...part('u', 'U1', 'fp', 300, -300), ...part('w', 'U2', 'fp', 900, -300, 0, 2)], [doc('FOOTPRINT', 'fp'), row('PAD', 'e1', smd('1', 0, 0, 40, 40)), row('PAD', 'e2', smd('2', 100, 0, 40, 40, { topPasteExpansion: -2 })), row('PAD', 'e3', smd('3', 200, 0, 40, 40, { topPasteExpansion: 0 })), row('PAD', 'e4', thru('4', 300, 0))])
+  const pm = (f: number) => paste.footprints[f].pads.map(p => p.pasteMargin === undefined ? '-' : Math.round(p.pasteMargin / MIL)).join()
+  ok(pm(0) === '-1,-2,-,-' && pm(1) === '-3,-2,-,-', `Rand der Pastenöffnung aus den Regeln (oben ${pm(0)}, unten ${pm(1)})`)
+}
+
 console.log('Gegossene Füllung: Der Rand der Datei ist die Mitte eines Stifts')
 {
   // Regel 10 mil Abstand, kleinste Stegbreite 10 mil. Um das fremde Via (24 mil) steht das Loch der Füllung bei gap mil
