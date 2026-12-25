@@ -22,6 +22,8 @@ import { buildFromPlan, planSymbols } from '../core/design/build'
 import { autoPlace } from '../core/design/place'
 import { netCurrents, trackLoads, viaCurrent } from '../core/current/ampacity'
 import { revpolMaxAmps } from '../core/design/entry'
+import { finishBoard, hasFinish, stripFinish, type FinishParts, type FinishReport } from '../core/design/finish'
+import { ISO_GAP, isolatedNets } from '../core/design/isolation'
 import { arrangePowerStage, clearPowerCopper, findPowerStage, pathText, powerCopper, powerPaths, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import { releaseState, type ReleaseState } from '../core/quality/release'
 import { critiqueView, releaseView, scoreView } from './quality'
@@ -1100,8 +1102,19 @@ export class Session {
       onBoard: x => this.onBoard?.(x)
     })
     this.commit(r.board)
+    if (this.refinish) this.finish()
     const left = checkLayout(this.need()).airwires
     return { open_before: before, open_after: left.length, passes: r.passes, pads_connected_to_planes: r.fanout, seconds: r2(r.ms / 1000), still_open: [...new Set(left.map(w => this.netName(w.net)))].slice(0, 30), ...(r.stopped && left.length ? { note: 'Nach 50 s angehalten, der beste Stand ist übernommen. Nochmal aufrufen verlegt die offenen Verbindungen weiter.' } : {}) }
+  }
+  /** Fertigstellen steht aus: auto_place hat Texte, Prüfpunkte und Passermarken entfernt, nach dem Verlegen kommen sie wieder */
+  private refinish = false
+  /** Texte, Prüfpunkte und Passermarken setzen (design/finish.ts); vorhandene von selbst gesetzte werden ersetzt */
+  private finish(o: FinishParts = {}): FinishReport {
+    this.refinish = false
+    const d = new Date(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    const r = finishBoard(this.need(), { ...o, date, testPoint: this.loadFootprint(tpLibId(1)), fiducial: this.loadFootprint(FID_LIB_ID) })
+    this.commit(r.board)
+    return r.report
   }
   /** Breiten und Vias zum Verlegen aus Regeln, Netzklassen und Strömen der Platine */
   private routing(b: Board) {
@@ -1431,7 +1444,7 @@ export class Session {
   private builtAnswers: ReadonlyMap<string, string> = new Map()
   private builtCoverage(): FullCoverage | undefined { return this.built ? fullCoverage(this.built.req, this.built, this.builtDropped, this.builtAnswers, this.board ?? undefined) : undefined }
   /** Ganzen Entwurf aufbauen: neues Projekt, Schaltplan aus Bausteinen, Platine, Platzierung, Masseflächen, Netzklassen für Ströme. */
-  buildDesign(a: DesignArgs & { route?: boolean }) {
+  buildDesign(a: DesignArgs & { route?: boolean; finish?: boolean }) {
     // ohne Angaben gilt der letzte plan_design – neu gerechnet, damit Antworten des Nutzers seitdem (ask_user) zählen
     const args: DesignArgs | null = a.text || a.requirements ? a : this.lastArgs ? { ...this.lastArgs, ...(a.answers ? { answers: a.answers } : {}), ...(a.drop_missing ? { drop_missing: a.drop_missing } : {}) } : null
     const got = args ? this.requirementsOf(args) : null
@@ -1501,6 +1514,7 @@ export class Session {
         if (r2.open_after < routed.open_after) { placed = p2; routed = r2 } else this.board = keep.board
       } catch { this.board = keep.board }
     }
+    const done = routed && a.finish !== false ? this.finish() : null
     // Leistungsteil nach dem Verlegen noch einmal messen: Masseflächen und Leiterbahnen stehen erst jetzt
     const stage2 = placed.power ? findPowerStage(this.need()) : null
     const powerRep = placed.power && stage2 ? this.powerInfo(stage2, placed.power.edge) : placed.power
@@ -1514,6 +1528,7 @@ export class Session {
       blocks: plan.blocks.map(b => b.block.title), schematic_warnings: built.issues.filter(i => i.level !== 'error').map(i => i.text),
       board: { width: placed.width, height: placed.height, layers: this.need().copperLayers.length }, edges: placed.edges,
       ...(routed ? { routing: { open_after: routed.open_after, still_open: routed.still_open, seconds: routed.seconds } } : {}),
+      ...(done ? { finish: { ...done, ...(done.missing.length ? {} : { missing: undefined }) } } : {}),
       ...(powerRep ? { power: powerRep } : {}),
       ...(thick ? { copper: '70 µm Kupfer (2 oz) auf beiden Lagen – beim Bestellen so angeben; mit 35 µm trüge die Zuleitung den Strom nicht.'
         + (lifted?.changed.length ? ` Restring für 2 oz (JLCPCB: 0,254 mm) angehoben: ${[...new Set(lifted.changed.map(c => `${c.ref} Pad ${c.pad} ${String(+c.from.toFixed(3)).replace('.', ',')} → ${String(+c.to.toFixed(3)).replace('.', ',')} mm`))].join(', ')} – Kupfer um die Bohrung vergrößert, Bohrung unverändert.` : '') } : {}),
@@ -1541,6 +1556,9 @@ export class Session {
       const w = area ? TAP_WIDTH : Math.max(0.25, Math.ceil(ipc2221Width(amps, cu) * 20) / 20)
       this.setNetClass({ name: `Strom ${String(amps).replace('.', ',')} A${area ? ' (Fläche)' : ''}`, nets, track_width: w, current: amps })
     }
+    // Eingänge über Optokoppler: Trennstrecke als Netzklasse, sonst liegen Masse und Eingangsseite dicht nebeneinander
+    const iso = isolatedNets(this.need())
+    if (iso.length) this.setNetClass({ name: 'Getrennte Eingänge', nets: iso.map(i => this.need().nets[i]), clearance: ISO_GAP, inner_clearance: 0.2 })
   }
   /**
    * Bauteile automatisch platzieren: Gruppen der Bausteine bleiben zusammen, Steckverbinder an die Kante, Platine passend.
@@ -1550,6 +1568,7 @@ export class Session {
   autoPlace(a: { gap?: number; margin?: number; fit?: boolean; seed?: number; aspect?: number; keep_routes?: boolean; power?: boolean; power_edge?: string }) {
     let b = this.need()
     if (!a.keep_routes && (b.tracks.length || b.vias.length)) b = { ...b, tracks: [], vias: [], edited: true }
+    if (hasFinish(b)) { this.refinish = true; b = stripFinish(b) }
     const hadFirm = !!b.pours?.some(p => p.firm)
     b = clearPowerCopper(b)
     const stage = a.power === false ? null : findPowerStage(b)

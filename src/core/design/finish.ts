@@ -1,0 +1,213 @@
+// Fertigstellen: was eine Platine zum Bauen, Anschließen und Messen auf dem Kupfer und im Druck braucht – Bezeichner neben ihren Bauteilen,
+// Klemmenbelegung, Name mit Version und Datum, Prüfpunkte, Passermarken. build_design setzt das von selbst (finish: false lässt es weg).
+// Von selbst Gesetztes ist gekennzeichnet (TextItem.auto, Zusatzangabe Auto) und wird vor dem Umräumen entfernt und danach neu gesetzt;
+// eigene Texte und Prüfpunkte des Nutzers bleiben unberührt. Rein: Das Datum kommt von außen.
+import type { Board, Footprint, Side, TextItem, Vec2 } from '../model'
+import { applyFiducials, fiducialNeed, fiducialPlan } from '../edit/fiducials'
+import { bodyBox, footprintBox } from '../edit/edit'
+import { newText } from '../edit/finish'
+import { arrangeRefs, textBox, type Box, type SideBox } from '../edit/labels'
+import { applyTestPoint, testPointPlan } from '../edit/testpoints'
+import { padOutline } from '../geom'
+import { GND_RE } from '../netNames'
+import { netVoltages } from '../review/voltages'
+import { isConnector, mouthOf } from './place'
+
+export interface FinishParts { texts?: boolean; testpoints?: boolean; fiducials?: boolean }
+export interface FinishReport { texts: string[]; testpoints: string[]; fiducials: number; missing: string[] }
+/** Prüfpunkte, die beim Einschalten und Programmieren gebraucht werden, höchstens so viele */
+const TP_MAX = 8
+const de = (v: number) => (Math.round(v * 10) / 10).toString().replace('.', ',')
+const bare = (n: string) => n.replace(/^\//, '')
+
+/** Kurzer Aufdruck für einen Anschluss: „+24V", „GND", „AUS1 +", „CANH", „A", „E3". */
+export function pinText(board: Board, net: number, volts = netVoltages(board)): string {
+  const n = bare(board.nets[net] ?? '')
+  if (!net || !n) return ''
+  if (GND_RE.test(n)) return 'GND'
+  let m: RegExpExecArray | null
+  if ((m = /^LOAD(\d+)_([NP])$/.exec(n))) return `AUS${m[1]}${m[2] === 'N' ? '-' : '+'}`
+  if ((m = /^M(\d+)_(?:OUT)?([AB12])$/.exec(n))) return `M${m[1]}${m[2] === '1' ? 'A' : m[2] === '2' ? 'B' : m[2]}`
+  if ((m = /^DI(\d+)_IN$/.exec(n))) return `E${m[1]}`
+  if (n === 'DI_COM') return 'COM'
+  if ((m = /^RS485_([AB])$/.exec(n))) return m[1]
+  if ((m = /^\+?(\d+)V(\d*)$/.exec(n))) return `+${m[1]}${m[2] ? ',' + m[2] : ''}V`
+  // Nennwert, nicht der Höchstwert, mit dem die Prüfungen rechnen; am Netz vor Sicherung und Verpolschutz gilt der von VIN
+  const nom = (k: string) => Object.entries(board.netVolts ?? {}).find(([x]) => bare(x) === k)?.[1].nom
+  if (/^(VIN|VIN_RAW|VIN_EXT)$/.test(n)) { const v = nom(n) ?? nom('VIN') ?? nom('VIN_RAW') ?? nom('VIN_EXT') ?? volts.get(net)?.v; return v ? `+${de(v)}V` : 'VIN' }
+  if (n === 'VBUS') return '+5V'
+  if (n === 'VBAT') return 'BAT+'
+  return n.replace(/^(ESP|MCU|USB|SIG)_/, '').slice(0, 9)
+}
+
+/** Von selbst Gesetztes wieder entfernen (vor dem Umräumen) */
+export function stripFinish(b: Board): Board {
+  const auto = (f: Footprint) => f.props.Auto === 'finish'
+  if (!hasFinish(b)) return b
+  return { ...b, texts: b.texts.filter(t => !t.auto), footprints: b.footprints.filter(f => !auto(f)), edited: true }
+}
+export const hasFinish = (b: Board): boolean => b.texts.some(t => t.auto) || b.footprints.some(f => f.props.Auto === 'finish')
+
+const hit = (a: Box, b: Box, m = 0) => a.minX < b.maxX + m && a.maxX > b.minX - m && a.minY < b.maxY + m && a.maxY > b.minY - m
+const boxOf = (pts: Vec2[], m = 0): Box => ({ minX: Math.min(...pts.map(p => p.x)) - m, minY: Math.min(...pts.map(p => p.y)) - m, maxX: Math.max(...pts.map(p => p.x)) + m, maxY: Math.max(...pts.map(p => p.y)) + m })
+/** Körper mit etwas Rand: Unter dem Bauteil wäre Druck verdeckt, in seinem Hof nicht (das Antennenfeld eines Moduls ist frei bedruckbar) */
+const solid = (f: Footprint): Box => { const [minX, minY, maxX, maxY] = bodyBox(f); return { minX: minX - 0.2, minY: minY - 0.2, maxX: maxX + 0.2, maxY: maxY + 0.2 } }
+const fpBox = (f: Footprint): Box => { const [minX, minY, maxX, maxY] = footprintBox(f); return { minX, minY, maxX, maxY } }
+
+/** Was auf einer Seite im Weg ist: Pads, Bohrungen und Vias ohne Lack, Bauteile, Beschriftung. */
+function obstacles(b: Board, side: Side, vias = true, refs = true) {
+  const s = side === 'top' ? 'F' : 'B', pads: Box[] = [], bodies: { box: Box; ref: string }[] = [], texts: Box[] = []
+  for (const f of b.footprints) {
+    for (const p of f.pads) if (p.type === 'np_thru' || p.type === 'thru' || p.layers.some(l => l === `${s}.Cu` || l === `${s}.Mask`)) pads.push(boxOf(padOutline(p), 0.15))
+    if (f.side === side) bodies.push({ box: solid(f), ref: f.ref })
+    if (refs) for (const t of f.texts) if (t.layer === `${s}.SilkS` && t.text.trim()) texts.push(textBox(t))
+  }
+  // Vias liegen unter Lack: Druck darüber ist nur die zweite Wahl
+  if (vias) for (const v of b.vias) pads.push({ minX: v.at.x - v.d / 2, minY: v.at.y - v.d / 2, maxX: v.at.x + v.d / 2, maxY: v.at.y + v.d / 2 })
+  for (const t of b.texts) if (t.layer === `${s}.SilkS` && t.text.trim()) texts.push(textBox(t))
+  const frame = b.bbox
+  return {
+    free: (x: Box, own?: string) => x.minX > frame.minX + 0.3 && x.minY > frame.minY + 0.3 && x.maxX < frame.maxX - 0.3 && x.maxY < frame.maxY - 0.3
+      && !pads.some(q => hit(x, q)) && !texts.some(q => hit(x, q, 0.15)) && !bodies.some(q => q.ref !== own && hit(x, q.box)),
+    add: (x: Box) => { texts.push(x) }
+  }
+}
+const text = (t: string, at: Vec2, size: number, layer: string, rot = 0): TextItem => ({ ...newText(t, at, size, layer, rot), thickness: Math.max(0.15, size * 0.15), justify: 'center', auto: true })
+
+/** Belegung an jeden Anschluss drucken: neben das Bauteil, auf der Höhe seines Pins. Ohne Platz bleibt der Anschluss offen (missing). */
+function terminalTexts(b0: Board, rep: FinishReport): Board {
+  let b = b0
+  const volts = netVoltages(b)
+  // Klemmen zuerst, Lötbrücken danach: Deren Aufdruck darf nicht neben einem Anschluss landen, zu dem er nicht gehört
+  const isJumper = (f: Footprint) => /SolderJumper/i.test(f.lib) || /^JP\d/.test(f.ref)
+  for (const f of [...b0.footprints.filter(f => !isJumper(f)), ...b0.footprints.filter(isJumper)]) {
+    const jumper = isJumper(f)
+    if (!jumper && (!isConnector(f) || /USB|^Module:|RaspberryPi/i.test(f.lib + (f.props.FootprintId ?? '')))) continue
+    const side = f.side, layer = side === 'top' ? 'F.SilkS' : 'B.SilkS', ob = obstacles(b, side, true, false), box = fpBox(f), c = { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 }
+    if (jumper) {
+      const w = f.value || f.ref
+      let done = false
+      for (const size of [0.9, 0.8]) for (const at of [0.8, 1.4].flatMap(g => [{ x: c.x, y: box.minY - g }, { x: c.x, y: box.maxY + g }, { x: box.minX - g - 1, y: c.y }, { x: box.maxX + g + 1, y: c.y }])) {
+        const t = text(w, at, size, layer); if (done || !ob.free(textBox(t), f.ref)) continue
+        b = { ...b, texts: [...b.texts, t], edited: true }; ob.add(textBox(t)); done = true
+      }
+      if (done) rep.texts.push(`${f.ref}: ${w}`); else rep.missing.push(`${f.ref}: kein Platz für den Aufdruck „${w}"`)
+      continue
+    }
+    const pins = f.pads.filter(p => p.net > 0 && p.type !== 'np_thru' && p.num).filter((p, i, a) => a.findIndex(q => q.num === p.num) === i)
+    const labels = pins.map(p => ({ at: p.at, t: pinText(b, p.net, volts) })).filter(p => p.t)
+    if (labels.length < 1 || labels.length > 24) continue
+    const spanX = Math.max(...pins.map(p => p.at.x)) - Math.min(...pins.map(p => p.at.x)), spanY = Math.max(...pins.map(p => p.at.y)) - Math.min(...pins.map(p => p.at.y))
+    // Reihe senkrecht: Texte waagerecht links oder rechts daneben; Reihe waagerecht: darüber oder darunter, bei Platzmangel gedreht
+    const vertical = spanY > spanX, pitch = labels.length > 1 ? Math.min(...labels.map((p, i) => Math.min(...labels.filter((_, k) => k !== i).map(q => Math.hypot(p.at.x - q.at.x, p.at.y - q.at.y))))) : 5
+    const mouth = mouthOf(f), sides = (vertical ? ['right', 'left'] : ['top', 'bottom']).filter(s => s !== mouth)
+    // Reihe für Reihe: erst alle Anschlüsse in einer Flucht, sonst jeder für sich etwas weiter weg, zuletzt auf der Rückseite
+    const set = (names: typeof labels, size: number, s: string, gap: number, lay: string, ok: (x: Box) => boolean, flat = false): TextItem[] => {
+      const out: TextItem[] = [], own: Box[] = []
+      for (const p of names) {
+        const probe = textBox(text(p.t, { x: 0, y: 0 }, size, lay)), w = probe.maxX - probe.minX, h = probe.maxY - probe.minY
+        const turn = !vertical && !flat && w > pitch - 0.35, len = turn || vertical ? w : h
+        const at = vertical ? { x: s === 'right' ? box.maxX + gap + len / 2 : box.minX - gap - len / 2, y: p.at.y } : { x: p.at.x, y: s === 'top' ? box.minY - gap - len / 2 : box.maxY + gap + len / 2 }
+        const t = text(p.t, at, size, lay, turn ? 90 : 0), x = textBox(t)
+        if (ok(x) && !own.some(q => hit(q, x, 0.1))) { out.push(t); own.push(x) }
+      }
+      return out
+    }
+    let best: TextItem[] = []
+    const rear = new Set<string>()
+    const loose = obstacles(b, side, false, false)
+    for (const o2 of [ob, loose]) for (const size of [1, 0.9, 0.8]) for (const s of sides) for (const gap of [0.3, 0.8, 1.4, 2]) if (best.length < labels.length) { const got = set(labels, size, s, gap, layer, x => o2.free(x, f.ref)); if (got.length > best.length) best = got }
+    // einzelne fehlende Anschlüsse: bis 4 mm weg, solange nichts dazwischen liegt
+    if (best.length < labels.length) for (const p of labels.filter(p => !best.some(t => t.text === p.t && Math.abs(vertical ? t.at.y - p.at.y : t.at.x - p.at.x) < 0.01))) {
+      const got = [2.6, 3.2, 3.8].flatMap(gap => sides.map(s => set([p], 0.8, s, gap, layer, x => loose.free(x, f.ref) && !best.some(t => hit(textBox(t), x, 0.1)))[0])).find(Boolean)
+      if (got) best = [...best, got]
+    }
+    if (best.length < labels.length && f.pads.some(p => p.type === 'thru')) {
+      // Rückseite: direkt neben den Lötstellen, dort ist fast immer Platz
+      const lay = side === 'top' ? 'B.SilkS' : 'F.SilkS', o3 = obstacles(b, side === 'top' ? 'bottom' : 'top', false, false), row = boxOf(pins.flatMap(p => padOutline(p)))
+      let other: TextItem[] = []
+      for (const size of [1, 0.8]) for (const s of vertical ? ['right', 'left'] : ['top', 'bottom']) for (const gap of [0.5, 1.2]) if (other.length < labels.length) {
+        const got = labels.flatMap(p => {
+          const probe = textBox(text(p.t, { x: 0, y: 0 }, size, lay)), w = probe.maxX - probe.minX, h = probe.maxY - probe.minY, turn = !vertical && w > pitch - 0.35, len = turn || vertical ? w : h
+          const t = text(p.t, vertical ? { x: s === 'right' ? row.maxX + gap + len / 2 : row.minX - gap - len / 2, y: p.at.y } : { x: p.at.x, y: s === 'top' ? row.minY - gap - len / 2 : row.maxY + gap + len / 2 }, size, lay, turn ? 90 : 0)
+          return o3.free(textBox(t), f.ref) ? [t] : []
+        })
+        if (got.length > other.length) other = got
+      }
+      if (other.length > best.length || other.length === labels.length) { for (const t of other) if (!best.some(q => q.text === t.text)) rear.add(t.text); best = [...best, ...other] }
+    }
+    const done = labels.filter(p => best.some(t => t.text === p.t && Math.abs(vertical ? t.at.y - p.at.y : t.at.x - p.at.x) < 0.01))
+    b = { ...b, texts: [...b.texts, ...best], edited: true }
+    if (done.length) rep.texts.push(`${f.ref}: ${done.map(p => p.t + (rear.has(p.t) ? ' (Rückseite)' : '')).join(' ')}`)
+    if (done.length < labels.length) rep.missing.push(`${f.ref}: ${done.length ? `ohne Aufdruck ${labels.filter(p => !done.includes(p)).map(p => p.t).join(', ')}` : 'Klemmenbelegung nicht aufgedruckt'} (kein Platz im Druck)`)
+  }
+  return b
+}
+
+/** Name, Version und Datum auf eine freie Stelle: oben, so groß wie möglich und nahe am Rand; sonst unten. */
+function titleText(b: Board, title: string, rep: FinishReport): Board {
+  const { minX, minY, maxX, maxY } = b.bbox
+  for (const side of ['top', 'bottom'] as const) for (const size of [1.5, 1.2, 1]) {
+    const layer = side === 'top' ? 'F.SilkS' : 'B.SilkS', ob = obstacles(b, side), p = textBox(text(title, { x: 0, y: 0 }, size, layer)), w = p.maxX - p.minX, h = p.maxY - p.minY, off = { x: (p.minX + p.maxX) / 2, y: (p.minY + p.maxY) / 2 }
+    const spots: Vec2[] = []
+    for (let y = minY + 0.8 + h / 2; y <= maxY - 0.8 - h / 2; y += 1) for (let x = minX + 0.8 + w / 2; x <= maxX - 0.8 - w / 2; x += 1) spots.push({ x, y })
+    const edge = (q: Vec2) => Math.min(q.y - minY, maxY - q.y) * 2 + Math.min(q.x - w / 2 - minX, maxX - q.x - w / 2)
+    spots.sort((q, r) => edge(q) - edge(r) || q.y - r.y || q.x - r.x)
+    const at = spots.find(q => ob.free({ minX: q.x - w / 2 - 0.3, maxX: q.x + w / 2 + 0.3, minY: q.y - h / 2 - 0.3, maxY: q.y + h / 2 + 0.3 }))
+    if (!at) continue
+    rep.texts.push(`${side === 'top' ? 'oben' : 'unten'}: ${title}`)
+    return { ...b, texts: [...b.texts, text(title, { x: at.x - off.x, y: at.y - off.y }, size, layer)], edited: true }
+  }
+  rep.missing.push('kein Platz für Name, Version und Datum')
+  return b
+}
+
+/** Netze, die beim ersten Einschalten gemessen oder zum Programmieren gebraucht werden: Versorgungen, Masse, Reset, Startart. */
+export function testNets(b: Board): number[] {
+  const n = b.nets.map((x, i) => ({ i, n: bare(x) })).filter(x => x.i > 0 && b.footprints.some(f => f.pads.some(p => p.net === x.i)))
+  const pick = (re: RegExp) => n.filter(x => re.test(x.n)).map(x => x.i)
+  return [...new Set([...pick(/^GND$/), ...pick(/^\+3V3$/), ...pick(/^\+5V$/), ...pick(/^VIN$/), ...pick(/^(VBUS|VBAT|VSYS|VMOT)$/), ...pick(/^(ESP_EN|MCU_RST)$/), ...pick(/^(ESP_BOOT|MCU_BOOT)$/)])].slice(0, TP_MAX)
+}
+/** Netze, die schon an einem Stecker mit Stiften (Klemme, Stiftleiste) messbar sind, brauchen keinen Prüfpunkt. */
+const probed = (b: Board, net: number) => b.footprints.some(f => (f.role === 'test' || isConnector(f) && !/USB/i.test(f.lib)) && f.pads.some(p => p.net === net && (p.type === 'thru' || f.role === 'test')))
+
+export interface FinishOptions extends FinishParts {
+  /** Datum für den Aufdruck, z. B. „2026-12-25" */
+  date: string
+  version?: string
+  /** Footprint aus der Bibliothek (Prüfpunkt, Passermarke); fehlt er, gilt der eingebaute */
+  testPoint?: Footprint | null; fiducial?: Footprint | null
+}
+/** Platine fertigstellen. Erwartet eine verlegte Platine; ändert keine Leiterbahn und kein Bauteil. */
+export function finishBoard(board: Board, o: FinishOptions): { board: Board; report: FinishReport } {
+  const rep: FinishReport = { texts: [], testpoints: [], fiducials: 0, missing: [] }
+  const mark = (b: Board, from: number): Board => ({ ...b, footprints: b.footprints.map((f, i) => i < from ? f : { ...f, props: { ...f.props, Auto: 'finish' } }) })
+  let b = stripFinish(board)
+  if (o.fiducials !== false && fiducialNeed(b).some(n => n.fine && n.have < 2)) {
+    const plan = fiducialPlan(b, { count: 3 }), at = b.footprints.length
+    if (plan.items.length >= 2) { b = mark(applyFiducials(b, plan, o.fiducial), at); rep.fiducials = plan.items.length } else rep.missing.push('Passermarken: keine zwei freien Ecken')
+  }
+  if (o.testpoints !== false) for (const n of testNets(b)) {
+    if (probed(b, n)) continue
+    const plan = testPointPlan(b, n, { d: 1 }), at = b.footprints.length, name = bare(b.nets[n])
+    // nur Punkte auf vorhandenem Kupfer: ein Stich wäre eine neue Leitung, die niemand geprüft hat
+    const pick = plan.spots.findIndex(s => s.how !== 'stub')
+    if (pick < 0) { rep.missing.push(`Prüfpunkt ${name}: kein freies Kupfer`); continue }
+    b = mark(applyTestPoint(b, plan, o.testPoint, pick), at)
+    rep.testpoints.push(`${b.footprints[at].ref}: ${name}`)
+  }
+  if (o.texts !== false) {
+    // Klemmenbelegung zuerst (Bezeichner weichen aus), dann die Bezeichner, zuletzt der Name auf eine freie Stelle
+    b = terminalTexts(b, rep)
+    const bodies: SideBox[] = b.footprints.map((f, fp) => ({ ...solid(f), side: f.side, fp }))
+    b = arrangeRefs(b, undefined, bodies).board
+    // Prüfpunkte mit ihrem Netz beschriften
+    for (const f of b.footprints.filter(f => f.role === 'test' && f.props.Auto === 'finish')) {
+      const side = f.side, layer = side === 'top' ? 'F.SilkS' : 'B.SilkS', ob = obstacles(b, side), t0 = pinText(b, f.pads[0].net), p = textBox(text(t0, { x: 0, y: 0 }, 0.8, layer)), w = (p.maxX - p.minX) / 2
+      const t = [{ x: 0, y: -1.6 }, { x: 0, y: 1.6 }, { x: 1.2 + w, y: 0 }, { x: -1.2 - w, y: 0 }].map(d => text(t0, { x: f.at.x + d.x, y: f.at.y + d.y }, 0.8, layer)).find(t => ob.free(textBox(t), f.ref))
+      if (t) b = { ...b, texts: [...b.texts, t] }
+    }
+    b = titleText(b, `${b.name || 'Platine'}  ${o.version ?? 'V1.0'}  ${o.date}`, rep)
+  }
+  return { board: b, report: rep }
+}

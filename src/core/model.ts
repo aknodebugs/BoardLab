@@ -25,6 +25,8 @@ export interface TextItem {
   italic?: boolean
   /** Negativschrift: gefüllter Kasten mit ausgesparter Schrift; der Wert ist der Rand um die Schrift in mm */
   knockout?: number
+  /** von build_design gesetzt (Klemmenbelegung, Name …): wird nach dem Umräumen neu gesetzt */
+  auto?: boolean
   /** Umrisse aus einer TrueType-Schrift der Quelldatei, je mm Schrifthöhe, bezogen auf den Anker (x in Leserichtung,
    *  y nach unten, nicht gespiegelt). Gelten nur, solange der Text derselbe ist – sonst zeichnet die Strichschrift. */
   glyphs?: { text: string; polys: Vec2[][]; face?: string }

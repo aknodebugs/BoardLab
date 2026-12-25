@@ -243,7 +243,8 @@ const boxCorners = (x: Box): Vec2[] => [{ x: x[0], y: x[1] }, { x: x[2], y: x[1]
  */
 export function arrangePowerStage(board: Board, st: PowerStage, o: { gap?: number; side?: Side } = {}): { board: Board; join: PlaceJoin } {
   let b = board
-  const gap = o.gap ?? 1, tight = 0.8
+  // tight: zwischen Klemme und Schalter bleibt eine Zeile für die Klemmenbelegung im Druck
+  const gap = o.gap ?? 1, tight = 1.9
   const groups = placeGroups(board)
   const fi = (ref: string) => b.footprints.findIndex(f => f.ref === ref)
   const fisOf = (id: string) => (groups.get(id) ?? []).map(fi).filter(i => i >= 0)
