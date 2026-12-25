@@ -31,7 +31,8 @@ export interface Muster { name: string; was: string; board: Board; katalog: Kata
 const ARTEN: Record<string, [RegExp, string][]> = {
   platine: [
     [/^Import-Hinweis/, 'import'], [/freigegeben$/, 'freigegeben'], [/^Platine .* mm$/, 'format'], [/zu schmal für/, 'bahn-schmal'], [/zu wenige Vias/, 'zu-wenig-vias'], [/nicht vollständig geprüft/, 'teilgeprueft'],
-    [/^Versorgungsnetz .*Engstelle/, 'engstelle'], [/^Strom nicht geprüft/, 'strom-offen'], [/^Doppelte Bauteil/, 'doppelt'], [/ohne Netzanschluss/, 'ohne-netz'], [/„nicht bestücken"/, 'nicht-bestuecken']
+    [/^Versorgungsnetz .*Engstelle/, 'engstelle'], [/^Strom nicht geprüft/, 'strom-offen'], [/^Doppelte Bauteil/, 'doppelt'], [/ohne Netzanschluss/, 'ohne-netz'], [/„nicht bestücken"/, 'nicht-bestuecken'],
+    [/^Lose Bahnenden/, 'lose-enden'], [/^Bahnen zwischen den Pads/, 'zwischen-pads'], [/^Paar .* läuft getrennt/, 'paar-getrennt'], [/^Versorgung .* dünn geführt/, 'versorgung-duenn'], [/^U\d+: Kondensator .* weit vom Anschluss/, 'modul-kondensator'], [/: kein Kondensator an /, 'modul-ohne-kondensator']
   ],
   plan: [
     [/^Netz .*(arbeiten|arbeitet|speisen|hängt an|teilen sich|zieht eine)/, 'pin-arten'], [/darf laut Symbol nicht beschaltet/, 'nc-beschaltet'], [/^(Netz .* hat keine Quelle|Versorgungsnetze ohne Quelle)/, 'ohne-quelle'], [/niemand legt den Pegel fest/, 'pegel-offen'],

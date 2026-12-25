@@ -22,7 +22,8 @@ import { buildFromPlan, planSymbols } from '../core/design/build'
 import { autoPlace } from '../core/design/place'
 import { netCurrents, trackLoads, viaCurrent } from '../core/current/ampacity'
 import { arrangePowerStage, clearPowerCopper, findPowerStage, pathText, powerCopper, powerPaths, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
-import { scoreDesign } from '../core/design/score'
+import { releaseState, type ReleaseState } from '../core/quality/release'
+import { critiqueView, releaseView, scoreView } from './quality'
 import { boardForFab, fabPackage } from '../core/export/fabPackage'
 import { openPackage } from '../core/export/bundle'
 import { checkPackage, type PackageCheck } from '../core/export/packageCheck'
@@ -167,7 +168,11 @@ export class Session {
   toolNames: ReadonlySet<string> = new Set()
   /** letzter Aufruf je Werkzeug mit dem Stand danach (design_status) */
   private last = new Map<string, Board | null>()
-  private lastScore?: { board: Board | null; score: number }
+  private lastScore?: { board: Board | null; score: number | null }
+  /** Schlussprüfung mit „bestellfertig" für genau diesen Stand */
+  private readyBoard: Board | null = null
+  /** Annahmen, die BoardLab auf „entscheide selbst" hin getroffen hat – der Nutzer hat sie noch nicht gesehen */
+  private builtUnseen: string[] = []
   private rounds = 0
   called(name: string) { this.last.set(name, this.now) }
   /** Zwischenmeldung bei langen Rechnungen */
@@ -301,7 +306,7 @@ export class Session {
     return { saved: p, hint: 'In BoardLab über „Öffnen…" laden (oder Doppelklick auf die Datei).' }
   }
   summary() {
-    const b = this.need(), s = this.sch(), lay = checkLayout(b, rulesOf(b).clearance), nl = buildNetlist(s)
+    const b = this.need(), s = this.sch(), lay = checkLayout(b, 'rules'), nl = buildNetlist(s)
     return {
       name: b.name, file: this.file || null, source: b.source,
       board: { width: r2(b.bbox.maxX - b.bbox.minX), height: r2(b.bbox.maxY - b.bbox.minY), origin: { x: r2(b.bbox.minX), y: r2(b.bbox.minY) }, rectangular: isRectBoard(b), layers: b.copperLayers, components: b.footprints.filter(f => f.ref).length, nets: b.nets.length - 1, tracks: b.tracks.length, vias: b.vias.length },
@@ -351,7 +356,7 @@ export class Session {
     }
   }
   checkLayout(a: { clearance?: number }) {
-    const c = checkLayout(this.need(), a.clearance ?? rulesOf(this.need()).clearance)
+    const c = checkLayout(this.need(), a.clearance ?? 'rules')
     return {
       open_connections: c.airwires.slice(0, 100).map(w => ({ net: this.netName(w.net), from: { x: r2(w.a.x), y: r2(w.a.y) }, to: { x: r2(w.b.x), y: r2(w.b.y) }, length: r2(Math.hypot(w.a.x - w.b.x, w.a.y - w.b.y)) })),
       open_total: c.airwires.length,
@@ -375,16 +380,18 @@ export class Session {
   /** Alle Prüfungen auf einmal, knapp: Layout, Regelprüfung, Schaltplan, Entwurfsprüfung – mit den wichtigsten Stellen. */
   runChecks(a: { limit?: number }) {
     const b = this.need(), lim = a.limit ?? 5
-    const lay = checkLayout(b, rulesOf(b).clearance), drc = runDrc(b), nl = buildNetlist(this.sch())
+    const drc = runDrc(b), hard = (k: string) => drc.violations.filter(v => v.kind === k && v.severity === 'error').length, nl = buildNetlist(this.sch())
     const rv = designReviewSplit(b), review = rv.open, errs = review.filter(f => f.severity === 'error'), warns = review.filter(f => f.severity === 'warn')
     const top = drc.violations.filter(v => v.severity === 'error').slice(0, lim), dfm = dfmReport(b, drc)
     // Soll/Ist-Prüfungen (Messen → Prüfungen): nicht erfüllte sind Hinweise, keine Sperre
     const run = b.checks?.length ? runSimChecks(b, b.checks) : undefined
     const sum = run ? summarize(run.results) : undefined
-    const verdict = drc.errors || errs.length || lay.airwires.length ? 'nicht bestellfertig' : drc.warnings || warns.length || dfm.warnings.length || sum?.fail ? 'bestellfertig mit Hinweisen' : 'bestellfertig'
+    const rel = this.release(), verdict = rel.verdict, notes = drc.warnings + warns.length + dfm.warnings.length + (sum?.fail ?? 0)
     return {
-      verdict,
-      layout: { open_connections: lay.airwires.length, shorts: lay.clashes.filter(k => k.short).length, clearance: lay.clashes.filter(k => !k.short).length },
+      verdict, summary: rel.text, ...(rel.blockers.length ? { blockers: rel.blockers.map(g => `${g.title}: ${g.detail}`) } : {}), ...(rel.todo.length ? { open_points: rel.todo } : {}),
+      layout_quality: { score: rel.layout.score, weak: rel.layout.parts.filter(p => p.score !== null && p.score < 70).map(p => `${p.label} ${p.score}: ${p.detail}`), worst: rel.layout.findings.slice(0, lim).map(f => ({ text: f.text, at: { x: r2(f.at.x), y: r2(f.at.y) } })) },
+      // dieselben Zahlen wie die Regelprüfung, sonst widersprechen sich zwei Zeilen derselben Antwort
+      layout: { open_connections: hard('open'), shorts: hard('short'), clearance: hard('clearance') },
       drc: { errors: drc.errors, warnings: drc.warnings, summary: drcSummary(drc), first_errors: top.map(v => ({ kind: v.kind, text: v.text, at: { x: r2(v.at.x), y: r2(v.at.y) } })) },
       schematic: !nl.parts.length ? { parts: 0, status: 'nicht geprüft – zu dieser Platine gehört kein Schaltplan' } : { parts: nl.parts.length, errors: nl.issues.filter(i => i.level === 'error').length, warnings: nl.issues.filter(i => i.level !== 'error').length, first: nl.issues.slice(0, lim).map(i => i.text) },
       review: { errors: errs.length, warnings: warns.length, first: [...errs, ...warns].slice(0, lim).map(f => f.title) },
@@ -397,7 +404,7 @@ export class Session {
       accepted: { warnings: drc.waived.length + rv.waived.length + dfm.waived.length, hint: 'Freigegebene Warnungen (accept_warning) zählen nicht mehr gegen „bestellfertig". Fehler lassen sich nicht freigeben.' },
       ...this.currentCheck(b, lim),
       ...(run && sum ? { checks: { ok: sum.ok, failed: sum.fail, unknown: sum.unknown, first_failed: b.checks!.filter(c => run.results.find(r => r.id === c.id)?.status === 'fail').slice(0, lim).map(c => `${checkName(c)}: ${resultText(c, run.results.find(r => r.id === c.id)!)}`) } } : {}),
-      next: verdict === 'bestellfertig' ? 'Nichts zu tun.' : 'Einzelheiten: run_drc, check_layout, schematic_netlist, design_review.'
+      next: verdict === 'bestellfertig' ? `${notes ? `${notes} Hinweise ansehen, dann ` : ''}release_check: was der Nutzer bestätigen muss.` : 'critique_board zeigt die Stellen mit den Aufrufen, die sie beheben. Einzelheiten: run_drc, schematic_netlist, design_review.'
     }
   }
   /** Strombelastbarkeit (IPC-2221, 10 K) der Netze mit Stromangabe: Bahnen und Vias. Ohne Stromverteilung (Strom & Wärme
@@ -521,7 +528,7 @@ export class Session {
   }
 
   /** Platine als Bild (PNG): Lagen, Ausschnitt, hervorgehobene Netze, offene Verbindungen, Fehlerstellen */
-  viewBoard(a: { layer?: string; area?: { x: number; y: number; width: number; height: number }; around?: string; margin?: number; nets?: string[]; size?: number; mirror?: boolean; refs?: boolean; airwires?: boolean; errors?: boolean }): Shot {
+  viewBoard(a: { layer?: string; area?: { x: number; y: number; width: number; height: number }; around?: string; margin?: number; nets?: string[]; size?: number; mirror?: boolean; refs?: boolean; airwires?: boolean; errors?: boolean; /** eigene Markierungen (critique_board) */ marks?: { at: Vec2; label: string }[] }): Shot {
     const b = this.need(), layer = !a.layer || a.layer.toLowerCase() === 'all' ? 'all' : this.layer(a.layer)
     let area = a.area ? { x: a.area.x, y: a.area.y, w: a.area.width, h: a.area.height } : undefined
     if (a.around) {
@@ -531,7 +538,7 @@ export class Session {
     if (area && !(area.w >= 0.5 && area.h >= 0.5)) throw new Error('Der Ausschnitt muss mindestens 0,5 × 0,5 mm groß sein.')
     const nets = a.nets?.map(n => this.net(n)), airwires = a.airwires === false ? [] : checkLayout(b).airwires
     const errs = a.errors ? runDrc(b).violations.filter(v => v.severity === 'error' && (!area || (v.at.x >= area.x && v.at.x <= area.x + area.w && v.at.y >= area.y && v.at.y <= area.y + area.h))) : []
-    const draw = (size: number) => drawBoard(b, { layer, area, nets, size, mirror: a.mirror, refs: a.refs, airwires, marks: errs.slice(0, 40).map((v, i) => ({ at: v.at, label: String(i + 1) })) })
+    const draw = (size: number) => drawBoard(b, { layer, area, nets, size, mirror: a.mirror, refs: a.refs, airwires, ...(a.marks ? { marksName: 'Schwachstellen' } : {}), marks: a.marks ?? errs.slice(0, 40).map((v, i) => ({ at: v.at, label: String(i + 1) })) })
     let size = Math.max(400, Math.min(2000, Math.round(a.size ?? 1400))), p = draw(size)
     // Claude nimmt Bilder nur bis rund 1 MB (als Text verpackt) an
     for (let i = 0; i < 6 && p.png.length > 700_000; i++) p = draw(size = Math.round(size * 0.82))
@@ -1378,7 +1385,7 @@ export class Session {
     }
   }
   /** Offene Fragen, Annahmen und Freigabe zu einem Wunsch; now = Anforderungen, mit denen jetzt geplant wird */
-  private brief(req: Requirements, known: string[], wish: string, kept: string[], approval?: Approval): Briefing & { now: Requirements; approved: boolean; list: Assumption[]; runtime?: string } {
+  private brief(req: Requirements, known: string[], wish: string, kept: string[], approval?: Approval): Briefing & { now: Requirements; approved: boolean; unseen: boolean; list: Assumption[]; runtime?: string } {
     const dec = this.decisionsFor(this.wishKey(req) || this.lastWish)
     if (approval === 'decide' || wantsAuto(wish)) dec.auto = true
     const b = briefing(req, known, wish, dec.answers, { kept, auto: dec.auto })
@@ -1390,7 +1397,7 @@ export class Session {
     if (approval === 'confirmed' && !b.questions.length && !plan.blocking.length) dec.approved = sig
     const every = b.effective.get('sensor.intervall'), cell = b.effective.get('sensor.zelle') ?? '', cap = /(\d{3,5})\s*mah/i.exec(cell + ' ' + wish)
     const minutes = every ? /stunde/i.test(every) ? 60 : Number(/\d+/.exec(every)?.[0] ?? 1) : 0
-    return { ...b, now, list, approved: !!dec.auto || dec.approved === sig, ...(minutes && cap ? { runtime: runtimeText(Number(cap[1]), minutes, wish) } : {}) }
+    return { ...b, now, list, approved: !!dec.auto || dec.approved === sig, unseen: dec.approved !== sig, ...(minutes && cap ? { runtime: runtimeText(Number(cap[1]), minutes, wish) } : {}) }
   }
   /** Freigabe oder Änderung aus dem Formular (ask_user) */
   approve(): void { const d = this.decisionsFor(this.lastWish); d.approved = JSON.stringify(this.lastAssumptions.map(x => x.text)) }
@@ -1410,8 +1417,8 @@ export class Session {
       schParts: nl?.parts.length ?? 0, schErrors: nl?.issues.filter(i => i.level === 'error').length ?? 0, parts: parts.length,
       unplaced: b ? parts.filter(f => f.at.x < b.bbox.minX || f.at.x > b.bbox.maxX || f.at.y < b.bbox.minY || f.at.y > b.bbox.maxY).length : 0, overlaps: count('overlap', 'outside'),
       tracks: b?.tracks.length ?? 0, open: drc?.airwires.length ?? 0, ruleErrors: (drc?.errors ?? 0) - count('overlap', 'outside', 'open'), reviewErrors: rv,
-      seen: seen('view_board', 'critique_board'), ...(this.lastScore && this.lastScore.board === b ? { score: this.lastScore.score } : {}), rounds: this.rounds,
-      released: seen('release_check', ...(this.toolNames.has('release_check') ? [] : ['run_checks'])), exported: seen('export_fab')
+      seen: seen('view_board', 'critique_board'), ...(this.lastScore && this.lastScore.board === b && this.lastScore.score !== null ? { score: this.lastScore.score } : {}), rounds: this.rounds,
+      released: this.toolNames.has('release_check') ? !!b && this.readyBoard === b : seen('run_checks'), exported: seen('export_fab')
     }, n => this.toolNames.has(n), this.askVia)
     const cov = this.built && b ? fullCoverage(this.built.req, this.built, this.builtDropped, this.builtAnswers, b) : undefined
     return { ...r, stages: 10, ...(cov ? { not_implemented: cov.by_hand } : b?.design?.open.length ? { not_implemented: b.design.open } : {}), ...(b?.design?.assumptions.length ? { assumptions: b.design.assumptions } : {}) }
@@ -1493,7 +1500,7 @@ export class Session {
     const stage2 = placed.power ? findPowerStage(this.need()) : null
     const powerRep = placed.power && stage2 ? this.powerInfo(stage2, placed.power.edge) : placed.power
     // erst jetzt gilt die Platine als aus diesem Plan gebaut (newProject oben hat den alten Stand zurückgesetzt)
-    this.built = plan; this.builtDropped = this.planDropped; this.builtAnswers = brief?.effective ?? new Map(); this.rounds = 0
+    this.built = plan; this.builtDropped = this.planDropped; this.builtAnswers = brief?.effective ?? new Map(); this.builtUnseen = brief?.unseen ? brief.list.map(x => x.text) : []; this.rounds = 0
     const cov = this.builtCoverage()!
     // Annahmen und Offenes gehören zur Platine: Sie stehen im gespeicherten Projekt und im Bericht
     this.board = { ...this.need(), design: { wish: plan.req.summary, assumptions: brief?.list.map(x => x.text) ?? [], open: cov.by_hand.map(x => `${x.what}: ${x.how}`) } }
@@ -1562,14 +1569,24 @@ export class Session {
     this.board = addPlanes(b, [{ layer, net }])
     return { added: `${layer}: ${net}`, pours: (this.board.pours ?? []).length, hint: 'Vor route_all anlegen, damit die Pads dieses Netzes an die Fläche angebunden werden.' }
   }
-  /** Gesamtbewertung 0–100 mit harten Sperren und den wichtigsten Verbesserungen. */
+  /** Das eine Urteil über die offene Platine – score_design, run_checks, release_check und export_fab nehmen alle dieses */
+  private release(qty?: number): ReleaseState {
+    // Auftragserfüllung nur für die Platine, die build_design aus diesem Plan gebaut hat – nicht für eine geöffnete oder eine Planvariante
+    const task = this.builtCoverage()
+    return releaseState(this.need(), { qty: qty ?? this.built?.req.qty, switchLoss: this.switchLoss(), task, ...(this.built && this.builtUnseen.length ? { assumptions: this.builtUnseen } : {}) })
+  }
+  /** Layoutnote 0–100, Urteil, harte Sperren und die wichtigsten Verbesserungen. */
   scoreDesign(a: { qty?: number }) {
-    const s = scoreDesign(this.need(), { qty: a.qty ?? this.built?.req.qty, switchLoss: this.switchLoss() })
-    // Auftragserfüllung neben der Note: die Punkte bewerten nur das Layout, nicht, ob der Wunsch erfüllt ist
-    // (nur für die Platine, die build_design aus diesem Plan gebaut hat – nicht für eine geöffnete oder eine Planvariante)
-    const cov = this.builtCoverage()
-    if (this.lastScore?.board !== this.board) { if (this.lastScore) this.rounds++; this.lastScore = { board: this.board, score: s.score } }
-    return { score: s.score, grade: s.grade, ...(s.sum !== s.score ? { points_before_gates: s.sum } : {}), checked: s.coverage.text, coverage: cov?.text, gates: s.gates, parts: s.parts.map(p => ({ part: p.label, points: p.points, max: p.max, detail: p.detail })), hints: s.hints, facts: s.facts, next: 'design_status nennt den nächsten Schritt; „fertig" erst nach der Schlussprüfung.' }
+    const v = scoreView(this.release(a.qty))
+    if (this.lastScore?.board !== this.board) { if (this.lastScore) this.rounds++; this.lastScore = { board: this.board, score: v.score } }
+    return v
+  }
+  /** Schlussprüfung vor der Bestellung */
+  releaseCheck(a: { qty?: number }) { const r = this.release(a.qty); this.readyBoard = r.verdict === 'bestellfertig' ? this.board : null; return releaseView(r) }
+  /** Bild mit nummerierten Schwachstellen, je Punkt die Aufrufe, die ihn beheben */
+  critiqueBoard(a: { limit?: number; layer?: string; size?: number }): Shot {
+    const b = this.need(), { items, info } = critiqueView(b, this.release(), a.limit), pic = this.viewBoard({ layer: a.layer, size: a.size, marks: items.map(x => ({ at: x.at, label: String(x.nr) })) })
+    return new Shot(pic.png, { ...info, shown_mm: (pic.info as { shown_mm: object }).shown_mm, colors: (pic.info as { colors: object }).colors })
   }
   /** Fertigungsdaten (Gerber, Bohrdaten, IPC-356, Stückliste, Bestückungsliste) als ZIP in einen Ordner, dazu Projekt und Bericht. */
   /** Fertiges Paket gegen die offene Platine; ändert nichts */
@@ -1602,10 +1619,10 @@ export class Session {
     const d = b.design, note = d && (d.assumptions.length || d.open.length) ? [`## Auftrag\n${d.wish}`, ...(d.assumptions.length ? ['### Annahmen\n' + d.assumptions.map(x => '- ' + x).join('\n')] : []), ...(d.open.length ? ['### Nicht umgesetzt\n' + d.open.map(x => '- ' + x).join('\n')] : [])].join('\n\n') : ''
     if (a.report || accepted || note) this.files.write(md, [a.report ?? '', note, accepted].filter(Boolean).join('\n\n'))
     if (accepted) this.files.write(free, accepted)
-    // Dateien, die sich schreiben ließen, sind noch keine bestellbare Platine: Ein Regelfehler steht als Erstes in der Antwort
-    const stop = pkg.order.items.filter(i => i.level === 'stop'), rest = pkg.order.items.filter(i => i.level !== 'stop' && i.level !== 'ok')
+    // Dateien, die sich schreiben ließen, sind noch keine bestellbare Platine: Das Urteil steht als Erstes in der Antwort
+    const rel = this.release(a.qty), stop = pkg.order.items.filter(i => i.level === 'stop'), rest = pkg.order.items.filter(i => i.level !== 'stop' && i.level !== 'ok')
     return {
-      ok: pkg.ok && !stop.length, ...(stop.length ? { do_not_order: `Die Dateien sind geschrieben, die Platine ist so aber nicht bestellfertig: ${stop.map(i => i.title).join('; ')}.` } : {}), folder: dir, zip, project: proj, files: pkg.files.length, blockers: pkg.blockers,
+      ok: pkg.ok && !stop.length && rel.verdict === 'bestellfertig', verdict: rel.verdict, ...(stop.length || rel.verdict !== 'bestellfertig' ? { do_not_order: `Die Dateien sind geschrieben, die Platine ist so aber nicht bestellfertig: ${[...new Set([...rel.blockers.map(g => `${g.title}: ${g.detail}`), ...rel.todo, ...stop.map(i => i.title)])].slice(0, 6).join('; ')}.` } : {}), folder: dir, zip, project: proj, files: pkg.files.length, blockers: pkg.blockers,
       ...(pkg.refilled ? { refilled: 'Die Füllung der Kupferflächen war veraltet oder fehlte. Die Dateien und das gespeicherte Projekt enthalten die neue, die hier offene Platine noch die alte.' } : {}),
       checks_failed: pkg.checks.filter(c => !c.ok).map(c => `${c.file}: ${c.detail}`),
       order: { level: pkg.order.level, items: [...stop, ...rest].slice(0, 8).map(i => `${i.title}: ${i.detail}`) },

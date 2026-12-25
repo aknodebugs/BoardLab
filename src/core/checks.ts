@@ -6,11 +6,12 @@ import { neededWidth, trackLoads } from './current/ampacity'
 import { trackLen } from './edit/lengths'
 import { mainsNets } from './safety/mains'
 import { runDrc, drcSummary, type DrcResult } from './drc'
+import { layoutChecks } from './quality/layoutChecks'
 
 export type Severity = 'error' | 'warn' | 'info' | 'ok'
 export interface Finding {
   severity: Severity
-  category: 'Fertigung' | 'Strom' | 'Thermik' | 'Daten' | 'Bauteile' | 'EMV' | 'Sicherheit' | 'Schaltung'
+  category: 'Fertigung' | 'Strom' | 'Thermik' | 'Daten' | 'Bauteile' | 'EMV' | 'Sicherheit' | 'Schaltung' | 'Layout'
   title: string
   detail: string
   at?: Vec2
@@ -136,6 +137,9 @@ export function runChecks(board: Board, drcResult?: DrcResult): Finding[] {
     out.push({ severity: 'warn', group: 'width', category: 'Strom', title: `Versorgungsnetz ${s.name}: Engstelle ${de(s.weak.w)} mm`, detail: `Für das Netz ist kein Strom angegeben. Die schwächste Leiterbahn (${de(s.weak.w)} mm${inner ? ', Innenlage' : ''}) trägt dauerhaft nur rund ${de(s.maxCurrent)} A bei 10 K Erwärmung.${area ? ' Das Netz hat auch Kupferflächen; ist die Bahn nur ein Abzweig, fließt dort weniger.' : ''} Prüfen, ob das zum Laststrom passt.`, at: s.weak.at, source: IPC_SRC })
   }
   if (blind.length) out.push({ severity: 'info', category: 'Strom', title: `Strom nicht geprüft: ${blind.length} Versorgungsnetz${blind.length === 1 ? '' : 'e'} ohne Stromangabe`, detail: `${list(blind)}. Mit dem Dauerstrom des Netzes (Layout, „Strom je Leiterbahn") wird jede Bahn bewertet.` })
+
+  // --- Leitungsführung und Lage: zulässig, aber schlecht ---
+  out.push(...layoutChecks(board))
 
   // --- Bauteildaten ---
   const dup = new Map<string, number>()

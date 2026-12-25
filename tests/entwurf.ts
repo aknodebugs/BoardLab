@@ -536,7 +536,7 @@ const usdIn = (t: string) => { const m = /\+(\d+),(\d\d) \$ je Platine/.exec(t);
   ok(!!ch && ['protect', 'busprotect'].every(id => ch.items.some(i => i.id === id && i.recommended)) && ch.items.every(i => i.kind === 'hint' || i.cost.perBoard > 0), `Mitdenken bei 24 V und CAN: Eingangsschutz und Busschutz empfohlen, jede Ergänzung mit Mehrkosten (${ch?.items.map(i => (i.recommended ? '*' : '') + i.id).join(' ')})`)
   ok(!p.req?.extras?.length && p.phases.find(x => x.id === 'ergaenzungen')?.detail === 'ohne Ergänzungen', '„Ohne Ergänzungen" baut nichts dazu')
   ok(!!p.plan && p.plan.gpio.some(g => g.signal === 'CAN_TX') && p.plan.decisions.length >= 3, 'Plan mit GPIO und Entscheidungen')
-  ok(!!p.score && p.score.score > 40, `Bewertung vorhanden: ${p.score?.score} (${p.score?.grade})`)
+  ok(!!p.score && (p.score.score ?? 0) > 40, `Bewertung vorhanden: ${p.score?.score} (${p.score?.grade})`)
   ok(!!p.score && (p.score.facts.openConnections ?? 99) === 0, `alles verlegt (offen: ${p.score?.facts.openConnections})`)
   ok(!!p.folder && readdirSync(p.folder).some(f => f.endsWith('_Fertigung.zip')) && readdirSync(p.folder).some(f => f.endsWith('.boardlab')) && existsSync(join(p.folder, 'Bericht.md')), 'Ordner: ZIP, Projekt, Bericht')
   const rep = p.folder ? readFileSync(join(p.folder, 'Bericht.md'), 'utf8') : ''
@@ -784,7 +784,8 @@ if (lauf1) {
   { // Sperren vor Punkten: ein Kurzschluss mehr wiegt schwerer als jede Punktzahl
     const v = (score: number, open: number, bad: number) => ({ score, facts: { openConnections: open }, gates: Array.from({ length: 3 }, (_, i) => ({ ok: i >= bad, title: 'g', detail: '' })) })
     ok(!betterScore(v(95, 0, 1), v(60, 0, 0)) && betterScore(v(60, 0, 0), v(95, 0, 1)) && betterScore(v(40, 0, 2), v(90, 1, 0)) && betterScore(v(70, 0, 0), v(60, 0, 0)) && !betterScore(v(60.2, 0, 0), v(60, 0, 0)), 'Verbesserungsrunde: offen, dann Sperren, dann Punkte')
-    ok(/Eine Sperre/.test(scoreBasis({ score: 41, facts: { blockedGates: 1, pointsBeforeGates: 82, checkedPoints: 95 } })) && /Nur 95/.test(scoreBasis({ score: 82, facts: { blockedGates: 0, checkedPoints: 95 } })) && scoreBasis({ score: 90, facts: { blockedGates: 0, checkedPoints: 100 } }) === '', 'Bericht nennt Sperren und Prüfabdeckung')
+    // seit 0.9 halbiert eine Sperre die Note nicht mehr (die Note gilt nur dem Layout), und nicht Bewertetes fällt heraus statt 0 zu zählen
+    ok(/Eine Sperre/.test(scoreBasis({ score: 41, facts: { blockedGates: 1 } })) && /Nicht bewertet.*Rückstrom/.test(scoreBasis({ score: 82, facts: { blockedGates: 0 }, parts: [{ part: 'Rückstrom', points: 0, max: 100, detail: 'nicht geprüft: zu wenig verlegt' }] })) && scoreBasis({ score: 90, facts: { blockedGates: 0 }, parts: [{ part: 'Versorgung', points: 90, max: 100, detail: 'x' }] }) === '', 'Bericht nennt Sperren und nicht Bewertetes')
   }
   ok(/Mikrocontroller STM32 \(fehlt im Baukasten, ersetzt durch ESP32-S3\)/.test(r.reports[0] ?? '') && /6 A je Lastausgang/.test(r.reports[0] ?? ''), 'Bericht nennt die ersetzten Wünsche unter Auftragserfüllung')
   // der Auftrag des Nutzers: Der ESP8266 wird gebaut, keine Controller-Frage, kein Ersatz
