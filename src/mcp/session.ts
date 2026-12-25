@@ -51,6 +51,7 @@ import { dfmReport } from '../core/dfm/findings'
 import { checksMarkdown, openWarnings, waiverEntries, waiverMarkdown } from '../core/review/waiverReport'
 import { bandText, checkBand, checkName, checkProblem, newCheckId, resultText, runSimChecks, summarize, targetText, unitOf, type CheckTarget, type Quantity, type SimCheck } from '../core/review/expect'
 import { bringupChecklist } from '../core/bringup/checklist'
+import { planNetVolts, setNetVoltageTool, type SetNetVoltageArgs } from '../core/design/netVolts'
 import { compareFabs, fabCompareMarkdown, fmtRange } from '../core/export/fabCompare'
 import { bringupMarkdown } from '../core/bringup/report'
 import { REVIEW_TASK, datasheetParts, reviewBrief } from '../core/review/brief'
@@ -676,6 +677,7 @@ export class Session {
   setStackup(a: SetStackupArgs) { const r = setStackupTool(this.need(), a); if (r.board) this.board = r.board; return r.out }
   setDiffPair(a: SetDiffPairArgs) { const r = setDiffPairTool(this.need(), a); this.board = r.board; return r.out }
   setNetCurrent(a: SetNetCurrentArgs) { const r = setNetCurrentTool(this.need(), a); this.board = r.board; return r.out }
+  setNetVoltage(a: SetNetVoltageArgs) { const r = setNetVoltageTool(this.need(), a); this.board = r.board; return r.out }
   setBoardSize(a: { width: number; height: number }) {
     const b = this.need()
     if (!isRectBoard(b)) throw new Error('Die Platine hat keinen rechteckigen Umriss – die Größe lässt sich nur bei einfachen Rechtecken setzen.')
@@ -1465,6 +1467,8 @@ export class Session {
     if (errors.length) throw new Error('Schaltplan fehlerhaft: ' + errors.slice(0, 5).map(i => i.text).join(' | '))
     const sync = this.syncToBoard()
     if (sync.missing_footprint.length) throw new Error('Footprints fehlen in der Bibliothek: ' + sync.missing_footprint.map(m => `${m.ref} (${m.footprint})`).join(', '))
+    // Spannungen des Plans, die nicht im Netznamen stehen (VIN = 24 V): Prüfungen, Checkliste und Simulation rechnen damit
+    this.board = planNetVolts(this.need(), plan.supply)
     // 4 Lagen und ein Netz, das eine sehr breite Bahn bräuchte (z. B. 4,5 A Eingang → 2,4 mm): es bekommt die zweite
     // Innenlage als Fläche, statt als schmale Bahn zu enden. GND bleibt auf In1.Cu direkt unter den Signalen.
     const four = this.need().copperLayers.length >= 4

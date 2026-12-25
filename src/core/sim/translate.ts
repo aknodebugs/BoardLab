@@ -11,7 +11,7 @@ import { findSeed, type PartData } from '../parts/db'
 import { railVoltage as nameVoltage } from '../parts/resolve'
 import { GND_RE, isEarthName, mainsName } from '../netNames'
 import { caseSize, DC_BIAS, dielectricOf, mlccRetention, type Dielectric } from '../review/physics'
-import { padRoles, regulatorOut, netVoltages } from '../review/voltages'
+import { netIndex, padRoles, regulatorOut, netVoltages } from '../review/voltages'
 import { dcWave, VT_DEFAULT, type SimElem, type SimNetlist, type Wave, type Meta } from './netlist'
 import * as M from './models'
 
@@ -169,6 +169,7 @@ export function supplyNet(p: SimPart, isGnd: (n: string) => boolean, nominal: (n
 export function translateBoard(board: Board, o: TranslateOptions = {}): Translation {
   const hints: Record<string, { v: number; how: string }> = {}
   for (const [n, nv] of netVoltages(board)) if (/^(USB-VBUS|Akku)/.test(nv.how) && board.nets[n]) hints[board.nets[n]] = { v: nv.v, how: nv.how }
+  for (const [k, x] of Object.entries(board.netVolts ?? {})) { const n = netIndex(board, k); if (n > 0) hints[board.nets[n]] = { v: x.nom, how: x.source === 'plan' ? 'Entwurfsplan' : 'Angabe des Nutzers' } }
   return translate(partsFromBoard(board), { hints, ...o })
 }
 
