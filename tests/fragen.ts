@@ -27,7 +27,8 @@ const WISHES: [string, string][] = [
   ['Bluetooth-Lautsprecher mit 2x20 W Verstärker und Akku', 'audio.leistung'],
   ['LED-Dimmer 4 Kanäle 24 V 5 A pro Kanal, WLAN', 'loadCurrent'],
   ['LED-Dimmer 4 Kanäle 24 V 5 A pro Kanal, WLAN, Plus schalten', 'exit.last'],
-  ['Wetterstation mit ESP32-C3, BME280, OLED-Display und USB-C', 'exit.fehlt.Display'],
+  ['Wetterstation mit ESP32-C3, BME280, TFT-Display und USB-C', 'exit.fehlt.Display'],
+  ['Wetterstation mit ESP32-C3, BME280, OLED-Display und USB-C', ''],
   ['ESP8266-Platine mit CAN-Bus, Bluetooth und USB-C, möglichst klein, 20x15 mm, 2 Lagen, 6 Relais', 'exit.mcu'],
   ['Bewässerung mit ESP32, 4 Magnetventile 12 V, Bodenfeuchtesensoren', 'relais.fuehler'],
   ['Smarte Steckdose mit ESP32, 230 V, Strommessung', 'exit.fehlt.Netzspannung'],
@@ -151,8 +152,12 @@ console.log('Annahmen und Freigabe')
 }
 
 console.log('Abdeckung: was fehlt, steht als fehlend da')
-for (const [t, re] of [['ESP32-C3 mit USB-C, Befestigungslöcher M3 und Prüfpunkte', /Befestigungslöcher.*Prüfpunkte/], ['ESP32-C3 mit USB-C, 4 Bohrungen M3, Beschriftung Version 1.0', /Befestigungslöcher.*Beschriftung/], ['ESP32-C3 mit USB-C und Strommessung INA219', /Strommessung/], ['ESP32-C3 mit LiPo mit Tiefentladeschutz', /Tiefentladeschutz/], ['ESP32-C3 mit USB-C und TPS61088', /TPS61088/], ['ESP32 mit USB-C und Poti', /Potentiometer/]] as [string, RegExp][])
+for (const [t, re] of [['ESP32-C3 mit USB-C, Befestigungslöcher M3 und Prüfpunkte', /Befestigungslöcher.*Prüfpunkte/], ['ESP32-C3 mit USB-C, 4 Bohrungen M3, Beschriftung Version 1.0', /Befestigungslöcher.*Beschriftung/], ['ESP32-C3 mit USB-C und Strommessung INA219', /Strommessung/], ['ESP32-C3 mit USB-C und TPS61088', /TPS61088/], ['ESP32 mit USB-C und Poti', /Potentiometer/]] as [string, RegExp][])
   ok(re.test(plan(new Session(), t).coverage.open.join(' ')), t)
+{ // seit 0.9 ein Baustein
+  const c = plan(new Session(), 'ESP32-C3 mit LiPo mit Tiefentladeschutz').coverage as unknown as { done: string[]; open: string[] }
+  ok(c.done.some(x => /Tiefentladeschutz/.test(x)) && !c.open.length, 'ESP32-C3 mit LiPo: Tiefentladeschutz wird gebaut')
+}
 {
   const a = plan(new Session(), 'ESP32-C3 mit CAN mit Busschutz, 12 V').requirements, b = plan(new Session(), 'ESP32-S3 mit RS485 mit TVS am Bus, 24 V').requirements
   ok(!!a.extras?.includes('busprotect') && !!b.extras?.includes('busprotect') && !b.extras?.includes('protect'), 'Busschutz und „TVS am Bus" werden gebaut, nicht mit dem Eingangsschutz verwechselt')

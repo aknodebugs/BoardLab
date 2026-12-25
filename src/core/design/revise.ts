@@ -16,11 +16,11 @@ import { controllerShort, isAvailable } from './controllers'
 
 type CountKey = keyof Requirements['counts']
 const COUNT_KEYS: CountKey[] = ['led', 'load', 'motor', 'input', 'button']
-const COUNT_FEATURE: Record<CountKey, Feature | Extra> = { led: 'led', load: 'load', motor: 'motor', input: 'inputs', button: 'button' }
-const COUNT_MAX: Record<CountKey, number> = { led: 16, load: 16, motor: 16, input: INPUT_MAX, button: BUTTON_MAX }
+const COUNT_FEATURE: Record<CountKey, Feature | Extra> = { led: 'led', load: 'load', motor: 'motor', input: 'inputs', button: 'button', pixel: 'pixel' }
+const COUNT_MAX: Record<CountKey, number> = { led: 16, load: 16, motor: 16, input: INPUT_MAX, button: BUTTON_MAX, pixel: 2000 }
 
 export const FEATURE_NAMES: Record<Feature, string> = { wifi: 'WLAN', 'usb-serial': 'USB-Seriell-Wandler', can: 'CAN-Bus', rs485: 'RS-485', i2c: 'I²C-Anschluss', motor: 'Motortreiber', led: 'Status-LEDs', load: 'Lastausgänge', lipo: 'Akku-Laden', crystal: 'Uhrenquarz' }
-export const EXTRA_NAMES: Record<Extra, string> = { protect: 'Eingangsschutz', vsense: 'Spannungsmessung', pwrled: 'Betriebs-LED', button: 'Taster', signal: 'Signaleingang', preamp: 'Vorverstärker', sma: 'SMA-Buchse', inputs: 'Optokoppler-Eingänge', busprotect: 'Busschutz' }
+export const EXTRA_NAMES: Record<Extra, string> = { protect: 'Eingangsschutz', vsense: 'Spannungsmessung', pwrled: 'Betriebs-LED', button: 'Taster', signal: 'Signaleingang', preamp: 'Vorverstärker', sma: 'SMA-Buchse', inputs: 'Optokoppler-Eingänge', busprotect: 'Busschutz', env: 'Klimasensor', imu: 'Lagesensor', oled: 'OLED-Anschluss', sd: 'SD-Karte', pixel: 'Ausgang für adressierbare LEDs' }
 
 // ---------- Stichwörter ----------
 
@@ -768,7 +768,7 @@ export function diffRequirements(a: Requirements, b: Requirements): string[] {
   for (const f of a.features) if (!b.features.includes(f)) out.push(`− ${FEATURE_NAMES[f]}`)
   for (const e of b.extras ?? []) if (!a.extras?.includes(e)) out.push(`+ ${n(b, e)}${EXTRA_NAMES[e]}`)
   for (const e of a.extras ?? []) if (!b.extras?.includes(e)) out.push(`− ${EXTRA_NAMES[e]}`)
-  const label: Record<CountKey, string> = { led: 'Status-LEDs', load: 'Lastausgänge', motor: 'Motoren', input: 'Eingänge', button: 'Taster' }
+  const label: Record<CountKey, string> = { led: 'Status-LEDs', load: 'Lastausgänge', motor: 'Motoren', input: 'Eingänge', button: 'Taster', pixel: 'LEDs am Streifen' }
   for (const c of COUNT_KEYS) {
     const x = a.counts[c] ?? 0, y = b.counts[c] ?? 0
     if (x !== y && x > 0 && y > 0) out.push(`${label[c]}: ${x} → ${y}`)

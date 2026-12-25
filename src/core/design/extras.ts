@@ -29,8 +29,21 @@ export const TVS_SMAJ: [number, string, string][] = [
   [26, 'SMAJ26CA', 'C19077544'], [28, 'SMAJ28CA', 'C19077546'], [30, 'SMAJ30CA', 'C19077548'], [33, 'SMAJ33CA', 'C19077549'],
   [36, 'SMAJ36CA', 'C19077551']
 ]
-/** Haltestrom-Stufen gängiger PTC-Sicherungen im Gehäuse 1812 (A). */
-const PTC_HOLD = [0.5, 0.75, 1.1, 1.5, 2, 2.6, 3]
+/** Kleinste Durchbruchspannung und höchste Klemmspannung (V) beim Stoßstrom 10/1000 µs je VRWM: Vishay 88390 (SMAJ, 09.01.2024),
+ *  dieselbe Tabelle wie in sim/models.ts. */
+const TVS_UC: Record<string, [number, number]> = {
+  5: [6.4, 9.2], 6: [6.67, 10.3], 6.5: [7.22, 11.2], 7: [7.78, 12], 10: [11.1, 17], 12: [13.3, 19.9], 13: [14.4, 21.5], 15: [16.7, 24.4], 16: [17.8, 26],
+  18: [20, 29.2], 20: [22.2, 32.4], 24: [26.7, 38.9], 26: [28.9, 42.1], 28: [31.1, 45.4], 30: [33.3, 48.4], 33: [36.7, 53.3], 36: [40, 58.1]
+}
+/**
+ * PTC-Sicherungen im Gehäuse 1812, die es wirklich gibt: Haltestrom bei 23 °C (A), höchste Spannung (V), Typ, LCSC. Aus dem JLC-Katalog
+ * (Momentaufnahme 25.12.2026, alle am Lager). Je größer der Haltestrom, desto kleiner die Spannung: Ab 2 A endet die Reihe bei 16 V.
+ */
+export const PTC_1812: [hold: number, volts: number, type: string, lcsc: string][] = [
+  [0.5, 15, '1812L050PR', 'C151169'], [0.5, 30, '1812L050/30PR', 'C151168'], [0.5, 60, '1812L050/60MR', 'C87383'],
+  [0.75, 24, '1812L075/24DR', 'C207065'], [0.75, 33, '1812L075/33DR', 'C151170'], [1.1, 16, '1812L110/16DR', 'C142746'], [1.1, 33, '1812L110/33MR', 'C142747'],
+  [1.5, 24, '1812L150/24MR', 'C142805'], [1.5, 33, '1812L150/33V', 'C49318454'], [2, 16, '1812L200/16DR', 'C439873'], [3, 16, '1812L300/16V', 'C49318466']
+]
 /** Reserve des PTC-Haltestroms über dem Eingangsstrom: PTCs lösen warm früher aus. */
 export const PTC_MARGIN = 1.25
 /** Nennströme träger Schmelzsicherungen 5 × 20 mm (A) – für den Hinweis, wenn keine PTC mehr passt. */
@@ -38,24 +51,25 @@ const FUSE_A = [3.15, 4, 5, 6.3, 8, 10, 12.5, 16, 20]
 
 /**
  * TVS mit der kleinsten Sperrspannung, die über der höchsten Betriebsspannung liegt (sonst leitet sie im Betrieb).
- * vbr: ab hier leitet sie (Durchbruch, rund 1,11 × VRWM), vc: Klemmspannung beim vollen Spitzenstrom (rund 1,62 × VRWM,
+ * vbr: ab hier leitet sie (kleinste Durchbruchspannung), vc: höchste Klemmspannung beim vollen Spitzenstrom (beide aus dem
  * SMAJ-Datenblatt) – bis vc steigt die Spannung hinter ihr bei einer harten Störung.
  */
 export function pickTvs(vMax: number): { vrwm: number; type: string; lcsc: string; vbr: number; vc: number } | undefined {
   const t = TVS_SMAJ.find(([v]) => v >= vMax)
-  return t && { vrwm: t[0], type: t[1], lcsc: t[2], vbr: t[0] * 1.11, vc: t[0] * 1.62 }
+  return t && { vrwm: t[0], type: t[1], lcsc: t[2], vbr: TVS_UC[t[0]][0], vc: TVS_UC[t[0]][1] }
 }
+/** Höchste Spannung (V), die Bauteile hinter der Klemme kurzzeitig sehen: Klemmspannung der passenden TVS. Gilt auch, wenn keine bestückt ist – sie lässt sich dann nachrüsten. */
+export const surgeVolts = (vMax: number): number => pickTvs(vMax)?.vc ?? vMax * 1.62
 /**
- * PTC: Haltestrom mindestens 1,25 × Eingangsstrom (PTCs lösen warm früher aus), Spannung mit Reserve über vMax.
- * undefined, wenn selbst die größte 1812-Stufe (3 A) darunter liegt – eine kleinere PTC löste schon im Betrieb aus.
+ * PTC: Haltestrom mindestens 1,25 × Eingangsstrom (PTCs lösen warm früher aus), Spannungsfestigkeit mindestens vMax.
+ * undefined, wenn es im Gehäuse 1812 keine solche gibt – eine kleinere PTC löste schon im Betrieb aus, eine mit zu kleiner Spannung kann brennen.
  */
-export function pickPtc(vMax: number, amps: number): { hold: number; volts: number } | undefined {
-  const hold = PTC_HOLD.find(h => h >= amps * PTC_MARGIN)
-  const volts = [6, 16, 30, 60].find(v => v >= vMax * 1.1) ?? 60
-  return hold === undefined ? undefined : { hold, volts }
+export function pickPtc(vMax: number, amps: number): { hold: number; volts: number; type: string; lcsc: string } | undefined {
+  const p = PTC_1812.find(([h, v]) => h >= amps * PTC_MARGIN && v >= vMax)
+  return p && { hold: p[0], volts: p[1], type: p[2], lcsc: p[3] }
 }
-/** Größte PTC-Stufe im 1812-Gehäuse (A Haltestrom). */
-export const PTC_MAX = PTC_HOLD[PTC_HOLD.length - 1]
+/** Größter Haltestrom (A) einer 1812-PTC für diese Spannung; 0 = keine. */
+export const ptcMax = (vMax: number): number => Math.max(0, ...PTC_1812.filter(([, v]) => v >= vMax).map(([h]) => h))
 /** Träge Schmelzsicherung für einen Eingangsstrom, wenn keine PTC passt: nächster Nennstrom ab 1,25 × Strom. */
 export function pickFuse(amps: number): number | undefined {
   return FUSE_A.find(a => a >= amps * PTC_MARGIN)
@@ -65,10 +79,15 @@ export function pickFuse(amps: number): number | undefined {
  * Eingangsschutz: rückstellende PTC-Sicherung in der Plusleitung, danach eine bidirektionale TVS gegen Masse.
  * Zwischen Klemme (VIN_EXT) und Verpolschutz (VIN_RAW). Bidirektional, damit die TVS bei Verpolung nicht schon ab 0,7 V
  * leitet; die Sicherung sitzt davor, damit eine durchlegierte TVS sie auslöst statt die Leitung zu verbrennen.
- * Passt keine PTC (Eingangsstrom über 3 A / 1,25), bleibt sie weg: Dann gibt es kein VIN_EXT, die TVS sitzt direkt an
+ * Passt keine PTC (Eingangsstrom zu groß für diese Spannung), bleibt sie weg: Dann gibt es kein VIN_EXT, die TVS sitzt direkt an
  * VIN_RAW, und die Klemme muss ebenfalls auf VIN_RAW gehen (plan.ts benennt sie um). Die Sicherung gehört dann als
  * Schmelzsicherung in einen Halter.
  */
+/** Nur die TVS-Diode an der Klemme: gehört zu jedem Gleichspannungseingang – alle Teile dahinter sind auf ihre Klemmspannung ausgelegt. */
+export function tvsBlock(vMax: number): CircuitBlock {
+  const b = protectBlock(vMax, 1e3), d = b.parts[0].value
+  return { ...b, id: 'tvs', title: `Überspannungsschutz (TVS ${d})`, descr: `Bidirektionale TVS-Diode ${d} an der Versorgungsklemme (400 W).`, notes: b.notes.filter(n => !/^Keine PTC/.test(n)) }
+}
 export function protectBlock(vMax: number, amps: number): CircuitBlock {
   // über 36 V gibt es keine passende – dann die größte (plan.ts meldet das als Sperre)
   const tvs = pickTvs(vMax) ?? pickTvs(TVS_SMAJ[TVS_SMAJ.length - 1][0])!
@@ -87,7 +106,7 @@ export function protectBlock(vMax: number, amps: number): CircuitBlock {
       ],
       notes: [
         `TVS ${tvs.type}: leitet ab etwa ${de(tvs.vbr)} V, beim vollen Spitzenstrom klemmt sie bei rund ${de(tvs.vc, 0)} V – sie fängt kurze Spitzen (Schalten, ESD, Kabelreflexionen), keine dauerhafte Überspannung.`,
-        `Keine PTC: ${de(amps, 2)} A Eingangsstrom bräuchten mindestens ${de(amps * PTC_MARGIN, 2)} A Haltestrom, im 1812-Gehäuse gibt es höchstens ${de(PTC_MAX)} A. Eine Schmelzsicherung im Halter in die Zuleitung setzen${fuse ? ` (z. B. ${de(fuse, 2)} A träge, 5 × 20 mm)` : ''} – sonst verbrennt bei einer durchlegierten TVS die Leitung.`,
+        `Keine PTC: ${de(amps, 2)} A Eingangsstrom bräuchten mindestens ${de(amps * PTC_MARGIN, 2)} A Haltestrom, im 1812-Gehäuse gibt es für ${de(vMax)} V höchstens ${de(ptcMax(vMax))} A. Eine Schmelzsicherung im Halter in die Zuleitung setzen${fuse ? ` (z. B. ${de(fuse, 2)} A träge, 5 × 20 mm)` : ''} – sonst verbrennt bei einer durchlegierten TVS die Leitung.`,
         'TVS dicht an die Klemme, kurze breite Masseverbindung zur Massefläche.'
       ]
     }
@@ -96,8 +115,7 @@ export function protectBlock(vMax: number, amps: number): CircuitBlock {
     id: 'protect', title: `Eingangsschutz (PTC ${de(ptc.hold, 2)} A, TVS ${tvs.type})`,
     descr: `Rückstellende Sicherung ${de(ptc.hold, 2)} A Haltestrom und bidirektionale TVS-Diode ${tvs.type} (${de(tvs.vrwm)} V Sperrspannung, 400 W) am Versorgungseingang.`,
     parts: [
-      // PTC ohne LCSC-Nummer: Im JLC-Sortiment der Bibliothek gibt es keine 1812-PTC – Typ nach Halte-/Auslösestrom und Spannung wählen
-      { key: 'F', symbol: 'Device:Polyfuse', value: `PTC ${de(ptc.hold, 2)}A/${ptc.volts}V`, footprint: 'Fuse:Fuse_1812_4532Metric', at: [0, 0], rot: 90, board: [0, 0, 90] },
+      { key: 'F', symbol: 'Device:Polyfuse', value: `PTC ${de(ptc.hold, 2)}A/${ptc.volts}V`, footprint: 'Fuse:Fuse_1812_4532Metric', lcsc: ptc.lcsc, at: [0, 0], rot: 90, board: [0, 0, 90] },
       { key: 'D', symbol: `Diode:${tvs.type}`, value: tvs.type, footprint: 'Diode_SMD:D_SMA', lcsc: tvs.lcsc, at: [6, 4], rot: 90, board: [4.5, 0, 90] }
     ],
     nets: [
@@ -107,7 +125,7 @@ export function protectBlock(vMax: number, amps: number): CircuitBlock {
     ],
     notes: [
       `TVS ${tvs.type}: leitet ab etwa ${de(tvs.vbr)} V, beim vollen Spitzenstrom klemmt sie bei rund ${de(tvs.vc, 0)} V – sie fängt kurze Spitzen (Schalten, ESD, Kabelreflexionen), keine dauerhafte Überspannung.`,
-      `PTC: Haltestrom ${de(ptc.hold, 2)} A, Spannungsfestigkeit mindestens ${ptc.volts} V. Eine LCSC-Nummer ist nicht hinterlegt – passende Type (z. B. Littelfuse 1812L, Bourns MF-MSMF) vor der Bestellung zuordnen.`,
+      `PTC: Haltestrom ${de(ptc.hold, 2)} A, Spannungsfestigkeit mindestens ${ptc.volts} V. Vorgesehen ist ${ptc.type} (${ptc.lcsc}). In warmer Umgebung sinkt der Haltestrom (bei 60 °C auf rund 70 %, Richtwert).`,
       'TVS und Sicherung dicht an die Klemme, kurze breite Masseverbindung der TVS zur Massefläche.'
     ]
   }

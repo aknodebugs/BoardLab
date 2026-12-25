@@ -27,7 +27,7 @@ export function clampCheck(c: LimitCtx, nets: number[], tvs: Footprint[], v: num
       const m = c.far(f, n)[0]; if (both && m && at.has(m)) put(f, vc + (v ?? 0), diodeLimits(c, f)?.vr, 'Sperrspannung bei negativem Stoß')
     } else if (c.isIC(f)) {
       const g = regulatorNets(c.board, f, c.gnd, c.roles(f)); if (g && g.inp !== n) continue
-      if (g || /^(P?VIN|V?IN|VCC|VDD|VS|VM|V\+|VBB|VSUP|VBAT)\d?$/.test(padRoles(c.board, f).get(pad.num) ?? '')) put(f, vc, g ? data?.vinMax : data?.vccMax ?? data?.vinMax, 'höchste Eingangsspannung')
+      if (g || /^(P?VIN|V?IN|VCC|VDD|VS|VM|V\+|VBB|VSUP|VBAT)\d?$/.test(padRoles(c.board, f).get(pad.num) ?? '')) put(f, vc, g ? data?.vinMax : data?.vPeak ?? data?.vccMax ?? data?.vinMax, data?.vPeak && !g ? 'kurzzeitig zulässig (Absolute Maximum Ratings)' : 'höchste Eingangsspannung')
       else blind.add(f.ref)
     }
   }

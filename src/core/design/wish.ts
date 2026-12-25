@@ -30,7 +30,7 @@ const CONCEPTS: Concept[] = [
   { re: /(?:befestigungs|montage|schraub)l[oö]ch\w*|(?:befestigungs)?bohrung\w*|\bm[2-5]\b(?:[- ]?(?:löcher|loch|schrauben?|bohrung\w*))?/g, what: 'Befestigungslöcher', check: c => onBoard(c.board).holes >= (c.req.board.holes?.n || 2) ? yes(`${onBoard(c.board).holes} auf der Platine`) : open(c.board ? `auf der Platine sind ${onBoard(c.board).holes || 'keine'}` : 'nach dem Bau prüfen', 'add_hole mit size "M3" und corners 4 (Abstand der Lochmitten vom Rand in mm).') },
   { re: /(?:prüf|test|mess)punkt\w*|test[- ]?points?/g, what: 'Prüfpunkte', check: c => onBoard(c.board).testPoints ? yes(`${onBoard(c.board).testPoints} gesetzt`) : open('noch nicht gesetzt', 'Nach dem Bau add_test_point für jede Versorgung, GND und wichtige Signale.') },
   { re: /beschriftung\w*|beschriftet\w*|aufdruck\w*|\blogo\b|version\s*\d+(?:[.,]\d+)?/g, what: 'Beschriftung', check: c => onBoard(c.board).texts ? taken('Texte sind auf der Platine – Wortlaut prüfen') : open('noch kein Text auf der Platine', 'Im BoardLab-Fenster Text auf die Lage F.SilkS setzen.') },
-  { re: /tiefentlad\w*|unterspannungsabschalt\w*|schutzschaltung\w*|zellenschutz\w*|\bbms\b|dw01\w*/g, what: 'Tiefentladeschutz', check: () => open('Zellenschutz fehlt im Baukasten', 'Zelle mit eingebauter Schutzschaltung verwenden oder DW01A mit Doppel-MOSFET in die Minusleitung setzen; nach Datenblatt verdrahten.') },
+  { re: /tiefentlad\w*|unterspannungsabschalt\w*|schutzschaltung\w*|zellenschutz\w*|\bbms\b|dw01\w*/g, what: 'Tiefentladeschutz', check: c => has(c, 'bat_guard') ? yes('Zellenschutz DW01A') : open('kein Zellenschutz im Plan', 'Zelle mit eingebauter Schutzschaltung verwenden.') },
   { re: /strom-?mess\w*|strom\s+messen|\bina\d{3}\w*|energiemess\w*|leistungsmess\w*|stromsensor\w*/g, what: 'Strommessung', check: () => open('fehlt im Baukasten', 'INA219 mit Messwiderstand in die Plusleitung setzen und an SDA/SCL legen, oder ein fertiges INA219-Modul am I²C-Stecker verwenden.') },
   { re: /\bpotis?\b|potentiometer\w*|potenziometer\w*|drehregler\w*|drehknopf\w*/g, what: 'Potentiometer', check: () => open('Analogeingang dafür fehlt im Baukasten', 'Poti (10 kΩ) zwischen 3,3 V und GND, Schleifer mit 100 nF an einen freien ADC-Pin. ' + PART) },
   { re: /\b(?:mikro|modellbau)?-?servos?\b|servomotor\w*/g, what: 'Servo-Anschlüsse', check: () => open('fehlen im Baukasten', 'Je Servo eine 3-polige Stiftleiste (Signal, 5 V, GND) und ausreichend 5-V-Strom vorsehen. ' + PART) },
@@ -45,11 +45,11 @@ const CONCEPTS: Concept[] = [
   { re: /\bservice-?life|laufzeit\w*|(?:\d+|ein(?:e|en)?|zwei|drei|halbes?)\s+(?:jahre?n?|monate?n?|wochen?|tage?n?)\b(?:\s+(?:laufen|halten|durchhalten|betrieb))?/g, what: 'Laufzeit', check: () => taken('nur geschätzt (runtime), am Muster messen') },
   { re: /garagentor\w*|torantrieb\w*|toröffner\w*|rolll?ad\w*|jalousie\w*|markise\w*|türöffner\w*|haustür\w*/g, what: 'Antrieb ansteuern', check: c => has(c, 'lowside', 'highside') ? yes('über Lastausgänge') : open('kein Ausgang eingeplant', 'place_block "lowside" ergänzen und ein externes Relais anschließen.') },
   { re: /bodenfeuchte\w*/g, what: 'Bodenfeuchtefühler', check: c => has(c, 'i2c') ? taken('Fühler mit I²C am gemeinsamen Stecker') : open('kein Anschluss eingeplant', 'I²C-Fühler: place_block "i2c"; analoge Fühler: ADC-Pin mit 1 kΩ und 100 nF.') },
-  { re: /drohnen?\b|quad(?:ro)?copter\w*/g, what: 'Drohne: Motoren', check: c => has(c, 'motor', 'motor_1') ? yes('Motortreiber') : open('keine Motorstufe im Plan', 'place_block "lowside" je Bürstenmotor oder Stiftleiste für fertige ESC.') },
+  { re: /drohnen?\b|quad(?:ro)?copter\w*/g, what: 'Drohne: Motoren', check: c => has(c, 'motor', 'motor_1', 'motor_hv', 'motor_ls') ? yes('Motorstufe') : open('keine Motorstufe im Plan', 'place_block "lowside" je Bürstenmotor oder Stiftleiste für fertige ESC.') },
   { re: /bus-?schutz\w*/g, what: 'Busschutz', check: c => c.req.extras?.includes('busprotect') ? undefined : open('ohne CAN oder RS-485 nicht eingesetzt', 'Bus im Wunsch nennen.') },
   { re: /\bpico\b/g, what: 'Pico', check: c => /^pico/.test(c.req.mcu) ? undefined : open('gemeint ist wohl der Raspberry Pi Pico – Controller noch nicht entschieden', 'answers {"mcu": "Raspberry Pi Pico"}') },
   { re: /relais\w*/g, what: 'Relais', check: c => !has(c, 'lowside', 'highside') ? undefined : /auf der platine/.test(c.answers.get('relais.ort') ?? '') ? undefined : taken('extern an den Lastausgängen, nicht auf der Platine') },
-  { re: /wandladegerät\w*|ladegerät\w*|\blader\b/g, what: 'Laden', check: c => has(c, 'lipo') ? yes('Laderegler für eine Li-Ion-Zelle, höchstens 0,5 A') : open('kein Laderegler im Plan', 'place_block "lipo" ergänzen.') },
+  { re: /wandladegerät\w*|ladegerät\w*|\blader\b/g, what: 'Laden', check: c => has(c, 'lipo') ? yes('Laderegler mit Lastpfad für eine Li-Ion-Zelle, höchstens 0,5 A') : open('kein Laderegler im Plan', 'place_block "lipo" ergänzen.') },
   { re: /lastabwurf|load[- ]?dump|\bkfz\b|(?<![\wäöüß-])auto\b|fahrzeug\w*|bordnetz\w*|\b[pl]kw\b/g, what: 'Betrieb im Fahrzeug', check: c => /nein/.test(c.answers.get('bus.fahrzeug') ?? '') ? taken('laut Antwort nicht im Fahrzeug') : open('Lastabwurf, Ruhestrom und Temperatur sind nicht nachgewiesen', 'Eingang mit 40-V-festem Regler und starker TVS auslegen, Ruhestrom messen.') }
 ]
 
@@ -87,7 +87,7 @@ function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
     const a = /^m/.test(u) ? v / 1000 : v
     if (near(r.loadCurrentWish, a) && !near(r.loadCurrent, a)) return open(`gebaut für höchstens ${String(r.loadCurrent ?? 0.5).replace('.', ',')} A`, 'Last über externes Schütz oder Leistungsmodul schalten.')
     if (near(r.loadCurrent, a) && r.features.includes('load')) return a <= loadLimit(r) ? yes('Strom je Lastausgang') : open('mehr, als der Lastschalter im Baukasten schafft', 'Last über externes Schütz oder Leistungsmodul schalten.')
-    if (near(r.motorCurrent, a)) return a <= LIMITS.drv8833A && r.features.includes('motor') ? yes('Motorstrom') : open('über der Grenze des Motortreibers', 'Fertiges Motortreiber-Modul außen anschließen.')
+    if (near(r.motorCurrent, a)) return a <= (r.motorDrive === 'single' ? LIMITS.brushedA : LIMITS.drv8833A) && r.features.includes('motor') ? yes('Motorstrom') : open('über der Grenze des Motortreibers', 'Fertiges Motortreiber-Modul außen anschließen.')
     if (near(r.railCurrent, a)) return a <= LIMITS.buckA ? yes('Strom der Schiene') : open(`Regler schafft ${LIMITS.buckA} A`, handFor(''))
     if (r.railCurrent && a > r.railCurrent && r.mcu === 'none') return open(`gebaut für höchstens ${String(r.railCurrent).replace('.', ',')} A`, 'Regler durch einen stärkeren ersetzen, Leiterbahnen und Klemme anpassen.')
     if (/sicherung|fuse|ladestrom|netzteil|versorgung/.test(around)) return taken('Angabe zur Versorgung – mit net_currents vergleichen')
@@ -157,6 +157,7 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
   }
   for (const m of text.matchAll(COUNTED)) {
     const n = EIN[m[1].toLowerCase()] ?? Number(m[1]), w = m[2], a = m.index!, b = a + m[0].length
+    if (/^(?:plus|minus|masse)$/i.test(w) && /^[- ]?schalt/i.test(text.slice(b))) continue // „4 Plus schaltende Ausgänge" zählt coverage() als Lastausgänge
     if (!free(a, b) || (/^[a-zäöü]/.test(w) && (mixed || ADJ.test(w))) || LOWER_SKIP.test(w.toLowerCase()) || FILLER.has(w.toLowerCase()) || known(w) || DEVICES.some(d => d.re.test(w.toLowerCase())) || /^(?:lagen?|layer|zellen?|platinen?|kan[aä]l)/i.test(w)) continue
     taken2.push([a, b]); add({ what: `${n} ${w}`, ...open('keinem Baustein zugeordnet', PART), unknown: true })
   }

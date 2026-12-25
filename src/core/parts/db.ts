@@ -36,6 +36,8 @@ export interface PartData {
   // --- allgemein ---
   /** höchste Betriebsspannung am Versorgungsanschluss (nicht an Mess- oder Leistungsanschlüssen, siehe pinMax) */
   vccMax?: number
+  /** kurzzeitig zulässige Spannung am Versorgungsanschluss (Absolute Maximum Ratings): gilt für Stöße, nicht für den Betrieb */
+  vPeak?: number
   /** kleinste Betriebsspannung am Versorgungsanschluss; darunter arbeitet das Teil nicht oder unzuverlässig */
   vccMin?: number
   /** Name des Versorgungsanschlusses, wenn er vom Üblichen (VCC, VDD …) abweicht: „VS" beim INA219 */
@@ -76,6 +78,11 @@ const SEEDS: Seed[] = [
   mos('IRLR7843', /IRLR7843/, 'N', 30, 30, 3.3, 10, 1.05, 50, 175, 'N-Kanal-Logic-Level-MOSFET, DPAK (Strom durch Gehäuse begrenzt)'),
   mos('AO3400', /AO3400/, 'N', 30, 5.7, 28, 10, undefined, 100, 150, 'N-Kanal-MOSFET, SOT-23'),
   mos('AO3401', /AO3401/, 'P', 30, 4, 50, 10, undefined, 100, 150, 'P-Kanal-MOSFET, SOT-23'),
+  mos('SUD50P04-08', /SUD50P04-08/, 'P', 40, 50, 8.1, 10, undefined, 50, 150, 'P-Kanal-Leistungs-MOSFET, DPAK (RthJA auf 1 Zoll² Kupfer)'),
+  mos('SQD50P06-15L', /SQD50P06-15L/, 'P', 60, 50, 15.5, 10, undefined, 50, 175, 'P-Kanal-Leistungs-MOSFET, DPAK (RthJA auf 1 Zoll² Kupfer)'),
+  mos('SQD50P08-25L', /SQD50P08-25L/, 'P', 80, 50, 25, 10, undefined, 50, 175, 'P-Kanal-Leistungs-MOSFET, DPAK (RthJA auf 1 Zoll² Kupfer)'),
+  mos('AO3422', /AO3422/, 'N', 55, 2.1, 160, 4.5, undefined, 150, 150, 'N-Kanal-MOSFET, SOT-23'),
+  mos('IRLR3636', /IRLR3636/, 'N', 60, 50, 6.8, 10, undefined, 50, 175, 'N-Kanal-Logic-Level-MOSFET, DPAK (Strom durch Gehäuse begrenzt, RthJA auf 1 Zoll² Kupfer)'),
   mos('SI2302', /SI2302/, 'N', 20, 2.6, 85, 4.5, undefined, 150, 150, 'N-Kanal-MOSFET, SOT-23'),
   mos('2N7002', /2N7002/, 'N', 60, 0.115, 5000, 10, undefined, 350, 150, 'N-Kanal-Kleinsignal-MOSFET, SOT-23'),
   mos('BSS138', /BSS138/, 'N', 50, 0.22, 3500, 10, undefined, 350, 150, 'N-Kanal-Kleinsignal-MOSFET, SOT-23'),
@@ -131,7 +138,11 @@ const SEEDS: Seed[] = [
   dio('1N4148', /1N4148|1N914|LL4148/, 100, 0.15, 1.0, 350, 175, 'Kleinsignaldiode'),
   dio('1N5819', /1N581[789]/, 40, 1, 0.6, 50, 125, 'Schottky-Diode 1 A, DO-41'),
   dio('1N5822', /1N582[012]/, 40, 3, 0.525, 40, 125, 'Schottky-Diode 3 A, DO-201'),
+  dio('SS16', /SS16\b/, 60, 1, 0.7, 88, 150, 'Schottky-Diode 1 A 60 V, SMA'),
   dio('SS14', /SS1[2-6]\b|SS1[2-6]$/, 40, 1, 0.5, 88, 125, 'Schottky-Diode 1 A, SMA'),
+  dio('SS36', /SS36\b/, 60, 3, 0.7, 55, 125, 'Schottky-Diode 3 A 60 V, SMA'),
+  dio('SS56', /SS56\b/, 60, 5, 0.7, 50, 150, 'Schottky-Diode 5 A 60 V, SMA'),
+  dio('B560C', /B560C/, 60, 5, 0.7, 50, 150, 'Schottky-Diode 5 A 60 V, SMC'),
   dio('SS34', /SS3[2-6]\b|SS3[2-6]$/, 40, 3, 0.5, 55, 125, 'Schottky-Diode 3 A, SMA/SMC'),
   dio('M7', /^M7$|(?<![A-Z0-9])S1M\b/, 1000, 1, 1.1, 75, 150, 'Gleichrichterdiode 1 A, SMA'),
   dio('B5819W', /B5819W|MBR0540/, 40, 1, 0.6, 250, 125, 'Schottky-Diode, SOD-123'),
@@ -209,6 +220,8 @@ const SEEDS: Seed[] = [
   { mpn: 'IRM-05', re: /IRM-?0?5-?(\d+)/, cls: 'psu', desc: 'AC/DC-Printnetzteil 5 W (Mean Well)', efficiency: 0.76, tjMax: 85 },
   { mpn: 'HLK-PM', re: /HLK-?(PM|5M|10M)/, cls: 'psu', desc: 'AC/DC-Printnetzteil (Hi-Link)', efficiency: 0.72, tjMax: 85 },
   // ---------------- ICs, Controller, Module ----------------
+  { mpn: 'MCP1416', re: /MCP141[56](?!R)/, cls: 'ic', desc: 'MOSFET-Gate-Treiber 1,5 A, SOT-23-5', vccMax: 18, tjMax: 150, note: 'MCP1415 invertiert, MCP1416 nicht; die Varianten mit R am Ende haben eine andere Pinfolge' },
+  { mpn: 'DRV8871', re: /DRV8871/, cls: 'ic', desc: 'H-Brücke 3,6 A Spitze, 6,5 … 45 V', vccMax: 45, vPeak: 50, tjMax: 150, note: 'Dauerstrom durch Erwärmung begrenzt (rund 2 A auf FR-4); Stromgrenze 64 kV / R am Pin ILIM' },
   { mpn: 'TC4427', re: /TC442[0-9]|MCP140[67]/, cls: 'ic', desc: 'MOSFET-Gate-Treiber', vccMax: 18, tjMax: 150 },
   // LVC mit mehreren Gattern geht nur bis 3,6 V; Ausnahmen bis 5,5 V: Open-Drain 06/07, Pegelwandler x245 mit zwei Versorgungen, Einzelgatter (74LVC1G…, ohne Eintrag)
   { mpn: '74LVC245', re: /74LVC(H|R)?(?!0[67](?!\d))(?!C?[34]245)\d{2,5}/, cls: 'ic', desc: 'Logik-IC (3,3-V-Reihe)', vccMax: 3.6, tjMax: 150, pTyp: 0.01, note: 'Eingänge sind bis 5,5 V fest, die Versorgung nicht' },
@@ -242,7 +255,7 @@ const SEEDS: Seed[] = [
   { mpn: 'SX1276', re: /SX127\d|RFM9[56]/, cls: 'ic', desc: 'LoRa-Funkchip/-Modul', vccMin: 1.8, vccMax: 3.7, tjMax: 85, pTyp: 0.1, note: 'Senden bis 120 mA' },
   { mpn: 'W5500', re: /W5500/, cls: 'ic', desc: 'Ethernet-Controller (SPI)', vccMax: 3.6, tjMax: 85, pTyp: 0.43 },
   // ---------------- Motortreiber und Gate-Treiber ----------------
-  { mpn: 'DRV8833', re: /DRV8833/, cls: 'ic', desc: 'Doppel-H-Brücke 1,5 A', vccMax: 10.8, ioutMax: 1.5, rthJA: 40, tjMax: 150, note: 'Thermisches Pad flächig an Masse anbinden' },
+  { mpn: 'DRV8833', re: /DRV8833/, cls: 'ic', desc: 'Doppel-H-Brücke 1,5 A', vccMax: 10.8, vPeak: 11.8, ioutMax: 1.5, rthJA: 40, tjMax: 150, note: 'Thermisches Pad flächig an Masse anbinden' },
   { mpn: 'DRV8825', re: /DRV8825/, cls: 'ic', desc: 'Schrittmotortreiber', vccMax: 45, ioutMax: 1.5, rthJA: 31, tjMax: 150, note: 'Ohne Kühlung ca. 1,5 A je Spule, Spitze 2,5 A' },
   { mpn: 'A4988', re: /A4988/, cls: 'ic', desc: 'Schrittmotortreiber', vccMax: 35, ioutMax: 1, rthJA: 32, tjMax: 150, note: 'Ohne Kühlung ca. 1 A je Spule, Spitze 2 A' },
   { mpn: 'TMC2209', re: /TMC220[89]/, cls: 'ic', desc: 'Leiser Schrittmotortreiber', vccMax: 29, ioutMax: 2, rthJA: 30, tjMax: 150, note: '2 A eff. nur mit guter Kühlung über das Pad' },
@@ -282,6 +295,11 @@ const SEEDS: Seed[] = [
   { mpn: 'MCP23017', re: /MCP230(08|17)|MCP23S(08|17)/, cls: 'ic', desc: 'Port-Erweiterung I²C/SPI', vccMax: 5.5, tjMax: 125 },
   // ---------------- Sensoren und Speicher ----------------
   { mpn: 'DS18B20', re: /DS18B20/, cls: 'ic', desc: 'Temperatursensor 1-Wire', vccMax: 5.5, tjMax: 125 },
+  { mpn: 'LSM6DS3TR-C', re: /LSM6DS3/, cls: 'ic', desc: 'Lagesensor 6 Achsen, I²C/SPI', vccMin: 1.71, vccMax: 3.6, tjMax: 125, pTyp: 0.003 },
+  { mpn: 'BQ24074', re: /BQ2407\d/, cls: 'ic', desc: 'Li-Ion-Laderegler mit Lastpfad', vccMin: 4.35, vccMax: 10.2, vPeak: 28, tjMax: 125, rthJA: 44.5 },
+  { mpn: 'TPS63001', re: /TPS6300[0-2]/, cls: 'switcher', desc: 'Auf-/Abwärtsregler 0,8 A aus einer Zelle', vinMax: 5.5, ioutMax: 0.8, efficiency: 0.88, tjMax: 125, rthJA: 46.8 },
+  { mpn: 'DW01A', re: /DW01/, cls: 'ic', desc: 'Schutz für eine Lithium-Zelle', vccMax: 10, tjMax: 85, pTyp: 0.00002 },
+  { mpn: 'AON7423', re: /AON7423/, cls: 'mosfet', desc: 'P-Kanal-MOSFET 20 V, 4,9 mΩ bei 2,5 V', vdsMax: 20, idMax: 28, rdsOn: 6.5, vgsDrive: 2.5, rthJA: 55, tjMax: 150 },
   { mpn: 'BME280', re: /BME280|BMP280|BME680/, cls: 'ic', desc: 'Umweltsensor I²C/SPI', vccMax: 3.6, tjMax: 85 },
   { mpn: 'SHT4x', re: /SHT4\d(?!I)/, cls: 'ic', desc: 'Feuchte-/Temperatursensor I²C', vccMax: 3.6, tjMax: 125, note: 'Die Ausführung SHT4xI geht bis 5,5 V' },
   { mpn: 'SHT31', re: /SHT3[015]|SHT4\dI/, cls: 'ic', desc: 'Feuchte-/Temperatursensor I²C', vccMax: 5.5, tjMax: 125 },
@@ -304,6 +322,8 @@ const OPV = [po(SO8X, 'SO-8/DIP-8', 'OUT1 IN1- IN1+ V- IN2+ IN2- OUT2 V+', `TI L
 const MOS_SOT23 = [po(SOT23, 'SOT-23', 'G S D')], MOS_TO220 = [po(TO220, 'TO-220', 'G D S'), po(DPAK, 'DPAK', 'G D S')]
 const BJT_SOT23 = po(SOT23, 'SOT-23', 'B E C')
 const PINOUTS: Record<string, Pinout[]> = {
+  'SUD50P04-08': MOS_TO220, 'SQD50P06-15L': MOS_TO220, 'SQD50P08-25L': MOS_TO220, IRLR3636: MOS_TO220, AO3422: MOS_SOT23,
+  MCP1416: [po(SOT235, 'SOT-23-5', 'NC VDD IN GND OUT')], DRV8871: [po(SO8, 'HSOP-8', 'GND IN2 IN1 ILIM VM OUT1 PGND OUT2')],
   AO3400: MOS_SOT23, AO3401: MOS_SOT23, SI2302: MOS_SOT23, SI2301: MOS_SOT23, '2N7002': MOS_SOT23, BSS138: MOS_SOT23, BSS84: MOS_SOT23,
   IRLML6344: MOS_SOT23, IRLML2502: MOS_SOT23, IRLML6402: MOS_SOT23, AO3407: MOS_SOT23, DMG2305UX: MOS_SOT23,
   '2N7000': [po(TO92, 'TO-92', 'S G D')], BS170: [po(TO92, 'TO-92', 'D G S')],
@@ -353,7 +373,7 @@ const bjtV = (re: RegExp, l: Record<string, number>) => (s: string) => { const v
 const BC = { 6: 65, 7: 45, 8: 30, 9: 30 }, TIP = { '': 40, A: 60, B: 80, C: 100 }
 const VARIANTS: Record<string, { of: (s: string) => Partial<PartData> }> = {
   '1N4007': { of: glr(/1N400(\d)/) },
-  SS14: { of: ssx }, SS34: { of: ssx }, SS54: { of: ssx },
+  SS14: { of: ssx }, SS16: { of: ssx }, SS36: { of: ssx }, SS56: { of: ssx }, SS34: { of: ssx }, SS54: { of: ssx },
   '1N5819': { of: s => { const m = /1N581([789])/.exec(s); return m ? { vrrm: [20, 30, 40][+m[1] - 7], vf: [0.45, 0.55, 0.6][+m[1] - 7] } : {} } },
   '1N5822': { of: s => { const m = /1N582([012])/.exec(s); return m ? { vrrm: [20, 30, 40][+m[1]], vf: [0.475, 0.5, 0.525][+m[1]] } : {} } },
   '1N5408': { of: s => { const m = /1N540([0-8])/.exec(s); return m ? { vrrm: [50, 100, 200, 300, 400, 500, 600, 800, 1000][+m[1]] } : {} } },

@@ -4,11 +4,13 @@
 // Die Zahlen in den Texten kommen aus denselben Grenzen wie die Prüfung (LIMITS), damit Text und Schaltung zusammenpassen.
 import { BLOCKS, type BlockNet, type CircuitBlock } from '../schematic/blocks'
 import { checkRequirements, LIMITS, LOAD_SWITCH, type Requirements } from './requirements'
-import { COOL_CM2, DT_MAX, F_PWM, flybackDiode, LOAD_CAPS, loadCapBlock, pfetRth, GATE_DRIVER, highSideDesign, highsideBlock, loadKind, lowsideBlock, PFET, RDS_HOT, terminalFor, TERMINALS } from './loads'
+import { COOL_CM2, DT_MAX, F_PWM, flybackDiode, loadCapBlock, loadCapFor, pfetRth, GATE_DRIVER, highSideDesign, highsideBlock, loadKind, lowsideBlock, lowsideFet, NFETS, PFET, PFET60, RDS_HOT, terminalFor, TERMINAL_SHARE, TERMINALS } from './loads'
+import { BUCK_HV, BUCK_VMAX, buckHvBlock, revpolBlock, revpolDesign, type RevDesign } from './entry'
+import { batFetFor, BAT_FETS, BAT_MAX_A, batteryGuardBlock, batteryPlugBlock, bme280Block, brushedBlock, buckBoostBlock, BUCKBOOST_A, chargerBlock, DRV8871, GUARD_A, imuBlock, JST_PH_MAX, ledStripBlock, motorDriver, motorHvBlock, oledBlock, PIXEL_MA, qwiicBlock, sdBlock } from './modules'
 import { supplyTree, type SupplyTree } from './supply'
 import { ipc2221Width } from '../checks'
 import { availableControllers, controllerById, type Controller, type PinCap } from './controllers'
-import { busProtectBlock, buttonBlock, inputBlock, pickDivider, pickFuse, pickPtc, pickTvs, preampBlock, preampGain, protectBlock, PTC_MARGIN, PTC_MAX, pwrledBlock, signalBlock, signalSensitivity, smaBlock, vsenseBlock } from './extras'
+import { busProtectBlock, buttonBlock, inputBlock, pickDivider, pickFuse, pickPtc, pickTvs, preampBlock, preampGain, protectBlock, PTC_MARGIN, ptcMax, pwrledBlock, signalBlock, signalSensitivity, smaBlock, surgeVolts, tvsBlock, vsenseBlock } from './extras'
 
 export interface PlannedBlock { block: CircuitBlock; rename: Record<string, string>; why: string }
 export interface Decision { topic: string; choice: string; why: string; alternatives: string[]; risks: string[] }
@@ -32,9 +34,11 @@ export interface DesignPlan {
 export const SAFE_GPIO = controllerById('esp32s3')!.spec!.free.map(p => p.pin)
 const blk = (id: string): CircuitBlock => { const b = BLOCKS.find(x => x.id === id); if (!b) throw new Error('Baustein fehlt: ' + id); return b }
 const de = (v: number, d = 1) => (Math.round(v * 10 ** d) / 10 ** d).toString().replace('.', ',')
-const POWER_NET = /^(GND|\+3V3|\+5V|VIN|VBUS|VBAT|VMOT)$/
+const POWER_NET = /^(GND|\+3V3|\+5V|VIN|VBUS|VBAT|VSYS_BAT|VMOT)$/
 /** Ab dieser Breite (mm) gilt ein Netz nicht mehr als Leiterbahn verlegbar – es braucht eine Kupferfläche. */
 const WIDE_TRACK = 6
+/** Dauerstrom (A), den die 5-V-Klemme für LED-Streifen liefert: bleibt unter USB-C (3 A) und dem großen Schaltregler (3,5 A) mit Reserve für die Schaltung */
+const PIXEL_A = 2
 const LOAD_UNFUSED = 'Die Last hängt ungesichert am Eingang – bei externen Geräten eine Sicherung vorsehen.'
 
 // ---------- generierte Bausteine ----------
@@ -95,23 +99,6 @@ function vsysFeed(): CircuitBlock {
   }
 }
 
-/** Verpolschutz für Eingänge über 12 V: Z-Diode 10 V zwischen Source und Gate begrenzt UGS, Gate-Widerstand 47 kΩ. */
-function revpolClamped(): CircuitBlock {
-  const b = blk('revpol')
-  return {
-    ...b, id: 'revpol_z', title: b.title + ' mit Gate-Klemmung',
-    descr: b.descr + ' Eine Z-Diode (10 V) begrenzt die Gate-Source-Spannung für Eingänge über 12 V.',
-    parts: [
-      // LCSC-Nummern geprüft gegen das JLC-Sortiment der Bibliothek: C25819 = 0603WAF4702T5E (47 kΩ, 0603),
-      // C19077408 = BZT52C10 (10 V, SOD-123)
-      ...b.parts.map(p => p.key === 'R' ? { ...p, value: '47k', lcsc: 'C25819' } : p),
-      { key: 'D', symbol: 'Device:D_Zener', value: 'BZT52C10', footprint: 'Diode_SMD:D_SOD-123', lcsc: 'C19077408', at: [8, 4], rot: 90, board: [0, 3.8, 0] }
-    ],
-    nets: b.nets.map(n => n.name === 'GATE' ? { ...n, pins: [...n.pins, 'D.A'] } : n.name === 'VIN' ? { ...n, pins: [...n.pins, 'D.K'] } : n),
-    notes: [...b.notes.filter(t => !/±12 V/.test(t)), 'Die Z-Diode hält UGS bei 10 V; der 47-kΩ-Widerstand begrenzt ihren Strom auf rund (UIN − 10 V) / 47 kΩ ≈ 0,3 mA bei 24 V.']
-  }
-}
-
 /** DRV8833 mit nur einem Motor: Kanal B fest aus (Eingänge an Masse = Leerlauf), Ausgänge bewusst offen. */
 function motorSingle(): CircuitBlock {
   const b = blk('motor')
@@ -163,35 +150,22 @@ export function fpArea(fp: string): number {
 /** Verlust eines Längsreglers in W. */
 const ldoLoss = (vin: number, i: number) => Math.max(0, vin - 3.3) * i
 
-/** Sperrspannungen im Lastschalter (Datenblatt; in LIMITS steht nur der Strom): AO3400A UDS, Freilaufdiode SS14 URRM. */
-const LOWSIDE_VDS = 30, SS14_VRRM = 40
 type InputRating = { role: string; part: string; vmax: number }
 /**
- * Spannungsgrenzen der Bauteile eines Bausteins, die mit einem Anschluss am Versorgungseingang hängen können (V, aus
- * LIMITS wie die Prüfung) – je Baustein alle betroffenen Bauteile, nicht nur das „Hauptbauteil". Im Lastschalter sieht
- * der AO3400A im ausgeschalteten Zustand über die Last die Eingangsspannung am Drain, und die Freilaufdiode SS14 liegt mit
- * der Kathode an V_LOAD (= Eingang): Bei eingeschaltetem Schalter sperrt sie die volle Eingangsspannung samt Spitzen.
+ * Höchste Eingangsspannung (V) der Bauteile, die mit einem Anschluss am Versorgungseingang hängen können, nach Bauteilwert. Der Lastschalter
+ * sieht ausgeschaltet über die Last die Eingangsspannung am Drain, die Freilaufdiode sperrt eingeschaltet die volle Spannung samt Spitzen.
+ * Gate-Treiber fehlen hier: Sie hängen hinter Vorwiderstand und Z-Diode. Der Verpolschutz wird in entry.ts eigens gerechnet.
  */
-const INPUT_RATING: Record<string, InputRating[]> = {
-  buck3v3: [{ role: 'Schaltregler', part: 'AP63203', vmax: LIMITS.buck3v3[1] }],
-  buck5v: [{ role: 'Schaltregler', part: 'AP63205', vmax: LIMITS.buck5v[1] }],
-  ldo3v3: [{ role: 'Längsregler', part: 'AMS1117', vmax: LIMITS.ams1117Max }],
-  lipo: [{ role: 'Laderegler', part: 'MCP73831', vmax: LIMITS.mcp73831Max }],
-  motor: [{ role: 'Motortreiber', part: 'DRV8833', vmax: LIMITS.drv8833[1] }],
-  motor_1: [{ role: 'Motortreiber', part: 'DRV8833', vmax: LIMITS.drv8833[1] }],
-  lowside: [{ role: 'Lastschalter', part: 'AO3400A', vmax: LOWSIDE_VDS }, { role: 'Freilaufdiode', part: 'SS14', vmax: SS14_VRRM }]
-}
-/** Grenzen eines Bausteins; bei den Lastschaltern nach den tatsächlich bestückten Bauteilen (Diode, Gate-Treiber). */
-function inputRatings(b: CircuitBlock): InputRating[] | undefined {
-  const diode = b.parts.find(p => p.key === 'D')
-  const dRate: InputRating[] = diode ? [{ role: 'Freilaufdiode', part: diode.value, vmax: SS14_VRRM }] : []
-  if (b.id === 'lowside') return [{ role: 'Lastschalter', part: 'AO3400A', vmax: LOWSIDE_VDS }, ...dRate]
-  if (b.id === 'highside') return [
-    { role: 'High-Side-Schalter', part: PFET.type, vmax: PFET.vds },
-    ...(b.parts.some(p => p.key === 'U') ? [{ role: 'Gate-Treiber', part: GATE_DRIVER.type, vmax: GATE_DRIVER.vddMax }] : []),
-    ...dRate
-  ]
-  return INPUT_RATING[b.id]
+const PART_RATING: [RegExp, string, string, number][] = [
+  [/^AP63203/, 'Schaltregler', 'AP63203', LIMITS.buck3v3[1]], [/^AP63205/, 'Schaltregler', 'AP63205', LIMITS.buck5v[1]], [/^TPS54360/, 'Schaltregler', 'TPS54360B', BUCK_HV.vMax],
+  [/^AMS1117/, 'Längsregler', 'AMS1117', LIMITS.ams1117Max], [/^MCP73831/, 'Laderegler', 'MCP73831', LIMITS.mcp73831Max], [/^DRV8833/, 'Motortreiber', 'DRV8833', LIMITS.drv8833[1]],
+  ...Object.values(NFETS).map((f): [RegExp, string, string, number] => [new RegExp('^' + f.type), 'Lastschalter', f.type, f.vds]),
+  ...[PFET, PFET60].map((f): [RegExp, string, string, number] => [new RegExp('^' + f.type), 'High-Side-Schalter', f.type, f.vds]),
+  [/^SS[135]4$/, 'Freilaufdiode', '', 40], [/^SS[135]6$/, 'Freilaufdiode', '', 60]
+]
+function inputRatings(b: CircuitBlock): InputRating[] {
+  if (/^revpol/.test(b.id)) return []
+  return b.parts.flatMap(p => { const r = PART_RATING.find(([re]) => re.test(p.value)); return r ? [{ role: r[1], part: r[2] || p.value, vmax: r[3] }] : [] })
 }
 /** Übliche Spannungsklassen von MOSFETs und Reglern (V) – für die Empfehlung „mindestens … V". */
 const VOLT_CLASS = [12, 20, 30, 40, 60, 100]
@@ -201,9 +175,8 @@ const listDe = (a: string[]) => a.length > 1 ? a.slice(0, -1).join(', ') + ' und
 function overClamp(vc: number, IN: string, blocks: PlannedBlock[]): { role: string; parts: string[]; vmax: number }[] {
   const over = new Map<string, { role: string; parts: string[]; vmax: number }>()
   for (const b of blocks) {
-    // am Eingang hängt auch, was vor dem Verpolschutz gespeist wird (Lastausgänge bei großem Strom: VIN_RAW)
     const rs = inputRatings(b.block)
-    if (!rs || !(b.block.id === 'lowside' || b.block.nets.some(n => { const net = b.rename[n.name] ?? n.name; return net === IN || (rs !== INPUT_RATING[b.block.id] && net === 'VIN_RAW') }))) continue
+    if (!rs.length || !(b.block.id === 'lowside' || b.block.nets.some(n => (b.rename[n.name] ?? n.name) === IN))) continue
     for (const r of rs) {
       if (r.vmax >= vc) continue
       const key = r.role + '|' + r.vmax, g = over.get(key) ?? { role: r.role, parts: [], vmax: r.vmax }
@@ -216,25 +189,17 @@ function overClamp(vc: number, IN: string, blocks: PlannedBlock[]): { role: stri
 const ratingNames = (hit: { role: string; parts: string[]; vmax: number }[]) => hit.map(g => `${g.role} ${g.parts.join('/')}`)
 
 /**
- * Risiko-Text zur TVS im Eingangsschutz: Bis zu ihrer Klemmspannung vc steigt die Spannung hinter ihr. Bei Verpolung
- * sperrt der Verpolschutz-MOSFET diese Spitze (bis LIMITS.revpolVds); bei richtiger Polung leitet er, und die Spitze
- * erreicht alles, was am Eingang (IN, nach dem Umbenennen) hängt. Genannt wird jedes Bauteil, dessen Grenze darunter
- * liegt, und eine Spannungsklasse über vc (10 % Reserve) als Abhilfe – oder ein Begrenzer unter der kleinsten Grenze.
+ * Risiko-Text zur TVS im Eingangsschutz: Bis zu ihrer Klemmspannung vc steigt die Spannung hinter ihr. Der Verpolschutz ist dafür
+ * ausgelegt (entry.ts); genannt wird jedes Bauteil am Eingang (IN, nach dem Umbenennen), dessen Grenze darunter liegt, und eine
+ * Spannungsklasse über vc (10 % Reserve) als Abhilfe.
  */
-function inputSpikeRisk(tvs: { type: string; vbr: number; vc: number }, IN: string, blocks: PlannedBlock[]): string {
-  const head = `Der AO3401A sperrt höchstens ${de(LIMITS.revpolVds)} V. Die TVS ${tvs.type} des Eingangsschutzes leitet ab etwa ${de(tvs.vbr)} V und fängt kurze Spitzen ab`
-  const mos = tvs.vc > LIMITS.revpolVds, hit = overClamp(tvs.vc, IN, blocks)
-  if (!mos && !hit.length) return head + '.'
-  const names = ratingNames(hit)
-  const where = [
-    mos ? `über den ${de(LIMITS.revpolVds)} V des MOSFETs, der die Spitze bei Verpolung ganz sperren muss` : '',
-    hit.length ? `über ${hit.length > 1 ? 'den Spannungsgrenzen' : 'der Spannungsgrenze'} von ${listDe(hit.map((g, i) => `${names[i]} (${de(g.vmax)} V)`))}: Bei richtiger Polung leitet der MOSFET, und die Spitze erreicht ${IN}` : ''
-  ].filter(Boolean).join(', und ')
-  const fix = [...(mos ? ['Verpolschutz-MOSFET'] : []), ...names]
-  const rating = VOLT_CLASS.find(v => v >= tvs.vc * 1.1) ?? VOLT_CLASS[VOLT_CLASS.length - 1]
-  const lowest = Math.min(...hit.map(g => g.vmax), ...(mos ? [LIMITS.revpolVds] : []))
-  return `${head}; beim vollen Spitzenstrom klemmt sie aber erst bei rund ${de(tvs.vc, 0)} V. Das liegt ${where}. ` +
-    `Bei harten Störungen (Bordnetz, lange Leitungen) ${listDe(fix)} durch ${fix.length > 1 ? 'Typen' : 'einen Typ'} mit mindestens ${rating} V ersetzen oder einen Überspannungsbegrenzer (Surge-Stopper) zwischen Klemme und Schaltung setzen, der die Spitzen unter ${de(lowest)} V hält.`
+function inputSpikeRisk(tvs: { type: string; vbr: number; vc: number }, IN: string, blocks: PlannedBlock[], rev: RevDesign): string {
+  const hit = overClamp(tvs.vc, IN, blocks)
+  const head = `Die TVS ${tvs.type} des Eingangsschutzes leitet ab etwa ${de(tvs.vbr)} V, klemmt beim vollen Spitzenstrom aber erst bei rund ${de(tvs.vc, 0)} V. Der Verpolschutz-MOSFET ${rev.fet.type} (${de(rev.fet.vds)} V) ist dafür ausgelegt: Bei einem negativen Stoß sperrt er ${de(rev.vds, 0)} V`
+  if (!hit.length) return head + ', und alle Bauteile dahinter vertragen die Klemmspannung.'
+  const names = ratingNames(hit), rating = VOLT_CLASS.find(v => v >= tvs.vc * 1.1) ?? VOLT_CLASS[VOLT_CLASS.length - 1]
+  return `${head}. Die Klemmspannung liegt aber über ${hit.length > 1 ? 'den Spannungsgrenzen' : 'der Spannungsgrenze'} von ${listDe(hit.map((g, i) => `${names[i]} (${de(g.vmax)} V)`))}: Bei richtiger Polung leitet der MOSFET, und die Spitze erreicht ${IN}. ` +
+    `Bei harten Störungen (Bordnetz, lange Leitungen) ${listDe(names)} durch ${names.length > 1 ? 'Typen' : 'einen Typ'} mit mindestens ${rating} V ersetzen oder einen Überspannungsbegrenzer (Surge-Stopper) zwischen Klemme und Schaltung setzen, der die Spitzen unter ${de(Math.min(...hit.map(g => g.vmax)))} V hält.`
 }
 
 /** pins: gewünschte Pins je Signal (nach dem Platzieren getauscht, layout/pinswap.ts) – gelten nur, wenn der Pin es kann. */
@@ -252,8 +217,8 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   // Entscheidungen, deren Risiken von der Sicherung im Eingangsschutz abhängen – die wird erst nach der Strombilanz
   // ausgelegt (unten), die Texte werden dann ergänzt
   let supplyDec: Decision | undefined, loadDec: Decision | undefined
-  /** Lastausgänge werden vor dem Verpolschutz gespeist (zusammen mehr Strom, als dessen MOSFET trägt) */
-  let loadDirect = false
+  /** höchste Spannung hinter der Klemme beim Stoß (V): Klemmspannung der passenden TVS; bei USB und Akku die Betriebsspannung */
+  const surge = req.power.source === 'dc' ? surgeVolts(req.power.vMax) : req.power.vMax
   const currents: Record<string, number> = {}
   const f = new Set(req.features)
   const { source, vMin, vMax } = req.power
@@ -268,7 +233,11 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   /** USB im Chip: Buchse auf der Platine dient auch zum Programmieren */
   const usbMcu = spec?.prog === 'usb'
   const add = (block: CircuitBlock, why: string, rename: Record<string, string> = {}) => blocks.push({ block, rename, why })
-  let motorOnIn = 0
+  let motorOnIn = 0, pixelIn = 0, motorOnCell = 0
+  let cellDec: Decision | undefined
+  const onCell = source === 'battery'
+  /** Schreibstrom einer SD-Karte an 3,3 V (A, Richtwert) */
+  const iSd = x.has('sd') ? 0.2 : 0
   const i3 = spec ? spec.iPeak : 0.1    // 3,3-V-Spitzenstrom: ein Funkmodul zieht beim Senden kurz bis 0,5 A (für Leitungen und Grenzen)
   const i3avg = spec ? spec.iAvg : 0.1  // 3,3-V-Mittelwert: WLAN-Betrieb im Mittel rund 0,15 A (für die Wärme)
   let logicIn = 0                // Strom, den die 3,3-V-Erzeugung am Eingang zieht (Spitze)
@@ -298,18 +267,18 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     add(connectorBlock('pwr_in', 'Versorgungseingang', 'terminal', [x.has('protect') ? 'VIN_EXT' : 'VIN_RAW', 'GND'], ['Pin 1 = Plus, Pin 2 = Masse – auf dem Bestückungsdruck kennzeichnen.']), `Gleichspannungseingang ${de(vMin)}–${de(vMax)} V über Schraubklemme`)
     // Eingangsschutz zwischen Klemme und Verpolschutz; die Sicherung wird nach der Strombilanz ausgelegt (unten ersetzt)
     if (x.has('protect')) { protect = true; add(protectBlock(vMax, 0.5), 'Sicherung und TVS-Diode direkt hinter der Klemme') }
-    const clamp = vMax > LIMITS.revpolVgs
-    add(clamp ? revpolClamped() : blk('revpol'), 'Verpolschutz zwischen Klemme und Schaltung' + (clamp ? ' (mit Z-Diode, da über 12 V)' : ''))
+    else if (pickTvs(vMax)) add(tvsBlock(vMax), 'TVS-Diode an der Klemme: Auf ihre Klemmspannung sind alle Bauteile dahinter ausgelegt')
+    // Platzhalter: MOSFET und Zahl stehen erst nach der Strombilanz fest (unten ersetzt)
+    add(revpolBlock(revpolDesign(vMin, vMax, 0.5)), 'Verpolschutz zwischen Klemme und Schaltung')
     // Risiken je nach Eingangsschutz: mit TVS an der Klemme keine Aufforderung, eine zu setzen – aber ehrlich sagen, was
     // ihre Klemmspannung trifft. Das hängt von allen Bausteinen am Eingang ab und steht deshalb erst am Ende fest
     // (inputSpikeRisk); ohne TVS gleich hier der Hinweis, eine zu setzen. Ohne Eingangsschutz der Hinweis auf fehlende Sicherung.
-    const noTvsRisk = `Der AO3401A sperrt höchstens ${de(LIMITS.revpolVds)} V – Eingangsspitzen darüber zerstören ihn; bei Bordnetz oder langen Leitungen eine TVS-Diode an die Klemme setzen.`
     supplyDec = {
-      topic: 'Versorgung', choice: `Schraubklemme 2-polig (5,08 mm) für ${de(vMin)}–${de(vMax)} V mit Verpolschutz durch P-Kanal-MOSFET AO3401A` + (clamp ? ' und 10-V-Z-Diode am Gate' : ''),
-      why: `Eine Klemme nimmt Litzen bis 1,5 mm² sicher auf. Der MOSFET leitet bei richtiger Polung voll durch (rund 50 mΩ, bei 1 A also 0,05 W), eine Schottky-Diode würde etwa 0,4 V und 0,4 W verlieren.` + (clamp ? ` Bei ${de(vMax)} V am Eingang läge sonst die volle Spannung zwischen Gate und Source – erlaubt sind ±12 V, die Z-Diode begrenzt auf 10 V.` : ''),
-      alternatives: ['Hohlstecker 5,5/2,1 mm für Steckernetzteile', 'Schottky-Diode (z. B. SS34) als einfacher Verpolschutz, wenn 0,4 V Abfall nicht stören'],
+      topic: 'Versorgung', choice: `Schraubklemme 2-polig (5,08 mm) für ${de(vMin)}–${de(vMax)} V ${x.has('protect') ? '' : `, Überspannungsschutz (TVS ${pickTvs(vMax)?.type ?? '–'}) an der Klemme,`} mit Verpolschutz durch P-Kanal-MOSFET`,
+      why: 'Eine Klemme nimmt Litzen bis 1,5 mm² sicher auf.',
+      alternatives: ['Hohlstecker 5,5/2,1 mm für Steckernetzteile', 'Schottky-Diode als einfacher Verpolschutz, wenn 0,5 V Abfall und die Wärme nicht stören'],
       // mit Eingangsschutz kommt der Sicherungs-Hinweis erst nach dessen Auslegung (PTC eingesetzt oder nicht)
-      risks: x.has('protect') && pickTvs(vMax) ? [] : [noTvsRisk, ...(x.has('protect') ? [] : ['Keine Sicherung vorgesehen – bei Fremdversorgung eine Feinsicherung oder PTC in VIN_RAW ergänzen.'])]
+      risks: x.has('protect') && pickTvs(vMax) ? [] : [...(x.has('protect') ? [] : ['Keine Sicherung vorgesehen – bei Fremdversorgung eine Feinsicherung oder PTC in VIN_RAW ergänzen.'])]
     }
     decisions.push(supplyDec)
     if (usbMcu) {
@@ -323,7 +292,8 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       })
     }
   } else {
-    IN = 'VBAT'; inMin = LIMITS.cell[0]; inMax = LIMITS.cell[1]
+    // hinter dem Lastpfad des Laders: 4,4 V am USB, sonst die Zelle
+    IN = 'VSYS_BAT'; inMin = LIMITS.cell[0]; inMax = 4.5
     add(blk('usbc'), 'Ladeeingang 5 V' + (mcu && !usbMcu ? '' : mcu ? ' und Programmieranschluss' : ''))
     usbData = true
   }
@@ -331,17 +301,18 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   if (source === 'battery' || f.has('lipo')) {
     const vbus = source === 'dc' ? (vMax <= LIMITS.mcp73831Max ? 'VIN' : '') : 'VBUS'
     if (vbus) {
-      add(blk('lipo'), 'Lädt die Li-Ion-Zelle mit 500 mA', vbus === 'VBUS' ? {} : { VBUS: vbus })
-      add(connectorBlock('j_bat', 'Akkuanschluss', 'terminal', ['VBAT', 'GND'], ['Pin 1 = Pluspol der Zelle.']), 'Anschluss der Zelle')
+      add(chargerBlock(), 'Lädt die Li-Ion-Zelle mit 0,5 A und versorgt dabei die Schaltung aus dem Eingang', vbus === 'VBUS' ? {} : { VBUS: vbus })
+      // Platzhalter: Verpolschutz und Zellenschutz stehen erst nach der Strombilanz fest (unten ersetzt)
+      add(batteryGuardBlock(0.5), 'Zwischen Zelle und Schaltung')
+      add(batteryPlugBlock(), 'Anschluss der Zelle')
       currents.VBAT = 0.5
       if (vbus === IN) chargeIn = 0.5; else currents[vbus] = 0.5
-      decisions.push({
-        topic: 'Akku', choice: 'Eine Li-Ion-/LiPo-Zelle (3,0–4,2 V) an einer 2-poligen Klemme, Laden mit MCP73831 (500 mA, 4,2 V Ladeschluss)',
-        why: 'Der MCP73831 lädt im CC/CV-Verfahren aus 5 V und braucht nur einen Programmierwiderstand (2 kΩ → 500 mA). 500 mA passen zu Zellen ab 500 mAh (höchstens 1 C).',
-        alternatives: ['TP4056 als günstigerer Lader (1 A, SOP-8 mit Wärmepad)', 'Lader mit Lastpfad (z. B. BQ24074), wenn die Schaltung während des Ladens viel Strom zieht'],
-        risks: ['Die Zelle braucht einen Tiefentlade- und Kurzschlussschutz, wenn sie keinen eingebaut hat.', 'Bis zu 1 W Verlust im SOT-23 – Kupferfläche an den Pins vorsehen.', 'Während des Ladens versorgt der Lader die Schaltung mit; der Ladeschluss kann sich dadurch verzögern.']
+      decisions.push(cellDec = {
+        topic: 'Akku', choice: '', why: 'Der BQ24074 lädt im CC/CV-Verfahren mit 0,49 A (4,2 V Ladeschluss) und versorgt die Schaltung über seinen Lastpfad gleichzeitig aus dem USB-Anschluss: Der Ladeschluss wird sauber erkannt, und die Schaltung läuft auch mit leerer Zelle.',
+        alternatives: ['MCP73831 (place_block "lipo") als kleiner Lader ohne Lastpfad, wenn die Schaltung beim Laden aus ist', 'Größerer Ladestrom für Zellen über 1000 mAh: R1 am BQ24074 verkleinern (890 AΩ / Strom) und die Strombegrenzung am Eingang umstellen'],
+        risks: ['Nur Zellen ab 500 mAh (höchstens 1 C Ladestrom).', 'Keine Temperaturüberwachung der Zelle: nicht unter 0 °C laden.', 'Die Polung fertiger Akkus ist nicht genormt – vor dem Anstecken messen.']
       })
-    } else stop(`Der Laderegler MCP73831 verträgt höchstens 6 V; bei ${de(vMax)} V Eingang ist er nicht eingesetzt.`)
+    } else stop(`Der Laderegler verheizt die Differenz zur Zelle und ist nur bis 6 V eingeplant; bei ${de(vMax)} V Eingang ist er nicht eingesetzt.`)
   }
   if (source === 'battery') decisions.unshift({
     topic: 'Versorgung', choice: 'Akkubetrieb aus einer Li-Ion-Zelle, Laden über USB-C',
@@ -397,7 +368,19 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     // (für ein Funkmodul mit Sendespitzen direkt aus dem Eingang, für kleine Ströme per Längsregler aus +5 V)
     const viaFive = five === '+5V' && i3 < 0.3
     if (viaFive) { from = '+5V'; lo = 5; hi = 5; currents['+5V'] = (currents['+5V'] ?? 0) + i3 }
-    if (from === 'VBAT') {
+    if (onCell && i3 >= 0.2) {
+      // Funkmodule brauchen 3,0 V und Spitzen bis 0,5 A: Ein Längsregler käme aus einer halb leeren Zelle nicht mehr auf 3,3 V
+      // und verheizt am USB (4,5 − 3,3) V × Strom im SOT-23 – der Auf-/Abwärtsregler hält beides
+      logicIn = 3.3 * i3 / (0.88 * inMin)
+      if (i3 > BUCKBOOST_A) warnings.push(`TPS63001: ${de(i3)} A an +3V3 liegen über seinen ${de(BUCKBOOST_A)} A.`)
+      add(buckBoostBlock(), '3,3 V aus der Zelle, auch wenn sie unter 3,3 V fällt', { VIN: from })
+      decisions.push({
+        topic: '3,3-V-Versorgung', choice: `Auf-/Abwärtsregler TPS63001 (1,8–5,5 V → 3,3 V, ${de(BUCKBOOST_A)} A) aus ${from}`,
+        why: `Die Zelle liegt zwischen 3,0 und 4,2 V, also über und unter 3,3 V. Der ${MC} braucht mindestens ${de(spec?.vMin ?? 3)} V und bei Sendespitzen ${de(i3)} A; der TPS63001 hält 3,3 V bis zur leeren Zelle. Ein Längsregler (AP2112K) fiele unter etwa 3,55 V aus der Regelung und würde beim Laden rund ${de((inMax - 3.3) * i3avg, 2)} W im Mittel und ${de((inMax - 3.3) * i3, 2)} W in der Spitze im SOT-23 verheizen; der Schaltregler bleibt mit rund 88 % Wirkungsgrad (Richtwert) bei ${de(3.3 * i3 * 0.136, 2)} W in der Spitze.`,
+        alternatives: ['AP2112K (600 mA) für Schaltungen ohne Funk und mit kleinem Strom', 'TPS63020 für mehr als 0,8 A'],
+        risks: ['Schaltregler neben dem Funkmodul: Spule und Schaltknoten von der Antenne fernhalten.', 'Ruhestrom höchstens 50 µA – im Tiefschlaf merklich; die Firmware sollte die Zellspannung überwachen.']
+      })
+    } else if (onCell) {
       logicIn = i3
       if (i3 > LIMITS.ap2112A) warnings.push(`AP2112K: ${de(i3)} A an +3V3 liegen über seinen ${de(LIMITS.ap2112A)} A.`)
       // Aus der Zelle: Der AMS1117 bräuchte 1,1 V Abstand und brächte nie 3,3 V – hier nur ein LDO mit kleinem Abfall
@@ -408,7 +391,8 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
         alternatives: ['Buck-Boost-Wandler (z. B. TPS63020), um die Zelle bis 2,5 V voll auszunutzen', 'RT9080 mit nur 2 µA Ruhestrom für sehr lange Tiefschlafzeiten'],
         risks: [isS3 || !mcu ? '600 mA Grenze: Die Sendespitzen des ESP32-S3 (bis 0,5 A) passen, weitere große Verbraucher an +3V3 nicht.' : `600 mA Grenze: Der ${MC} (bis ${de(i3)} A) passt, weitere große Verbraucher an +3V3 nicht.`, 'Ruhestrom rund 55 µA – im Tiefschlaf merklich; die Firmware sollte die Zellspannung überwachen (Spannungsteiler an einen ADC-Pin) und unter 3,3 V abschalten.']
       })
-    } else if (hi <= LIMITS.ldoDirectMax) {
+    } else if (hi <= LIMITS.ldoDirectMax && i3 + iSd <= 0.6 && ldoLoss(hi, i3avg + iSd / 4) * 90 <= 50) {
+      // Längsregler nur, wenn er kühl bleibt: höchstens 50 K im SOT-223 (90 K/W auf kleiner Kupferfläche, Richtwert) und genug Spannungsabstand bei der Spitze
       add(blk('ldo3v3'), `3,3 V aus ${from}`, { '+5V': from })
       if (from === IN) logicIn = i3
       // Wärme aus dem Mittelwert (die Sendespitzen dauern nur Millisekunden, die Kühlfahne puffert sie); die Spitze extra
@@ -421,7 +405,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
         why: viaFive ? `Ohne Funkmodul ist der 3,3-V-Strom klein; aus +5 V verliert der Längsregler nur (5 − 3,3) V × ${de(i3avg, 2)} A = ${de(ldoLoss(5, i3avg), 2)} W und erzeugt kein Schaltrauschen.`
           : `Der Eingang liegt höchstens bei ${de(hi)} V. Im Mittel (${de(i3avg, 2)} A${mcu && ctl?.radio ? ', WLAN-Betrieb' : ''}) beträgt der Verlust (${de(hi)} − 3,3) V × ${de(i3avg, 2)} A = ${de(p, 2)} W – im SOT-223 mit Kupferfläche beherrschbar.${peakText} Wenige Bauteile, kein Schaltrauschen in der Nähe der Antenne.`,
         alternatives: ['Abwärtsregler AP63203, wenn mehr als etwa 0,8 A gebraucht werden oder die Wärme stört', 'LDO mit kleinem Abfall (AP2112K, RT9080), wenn der Eingang unter 4,5 V fallen kann'],
-        risks: [`Mindestabfall rund 1,1 V: Bei ${de(lo)} V am Eingang bleiben knapp ${de(Math.min(3.3, lo - 1.1))} V – Spannungsabfall im USB-Kabel klein halten.`, 'Ausgangskondensator mindestens 22 µF dicht an Pin 2, sonst schwingt der Regler.']
+        risks: [`Mindestabfall rund 1,1 V: Bei ${de(lo)} V am Eingang bleiben knapp ${de(Math.min(3.3, lo - 1.1))} V – Spannungsabfall im USB-Kabel klein halten.`, 'Am Ausgang sitzt ein Tantalkondensator 22 µF: Der AMS1117 braucht dessen Serienwiderstand – beim Ersetzen nicht einfach Keramik nehmen.']
       })
     } else {
       add(blk('buck3v3'), `3,3 V aus ${de(lo)}–${de(hi)} V`, from === 'VIN' ? {} : { VIN: from })
@@ -432,7 +416,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
         topic: '3,3-V-Versorgung', choice: `Abwärtsregler AP63203 (3,8–32 V → 3,3 V, 2 A) direkt aus ${from}`,
         why: `Ein Längsregler würde bei ${de(hi)} V schon im Mittel (${de(i3avg, 2)} A) ${de(ldoLoss(hi, i3avg), 1)} W verheizen, bei Spitzen von ${de(i3)} A ${de(ldoLoss(hi, i3), 1)} W – zu viel für SOT-223. Der Schaltregler arbeitet mit rund 85 % Wirkungsgrad und zieht am Eingang selbst bei der Spitze nur etwa ${de(iin, 2)} A.` + (five === '+5V' ? ' Direkt aus dem Eingang statt hinter dem 5-V-Regler: Die 3,3 V hängen so nicht an der 5-V-Schiene, und der ESP32 bekommt seine Sendespitzen ohne Umweg.' : ''),
         alternatives: five === '+5V' ? [`AMS1117 aus +5 V: weniger Bauteile; im Mittel (${de(i3avg, 2)} A) ${de(ldoLoss(5, i3avg), 2)} W Verlust, bei Sendespitzen ${de(i3)} A kurz ${de(ldoLoss(5, i3), 2)} W – dafür hängen die 3,3 V an der 5-V-Schiene`,'Fertiges Reglermodul (z. B. TRACO TSR 1-2433) ohne Layoutrisiko'] : ['Fertiges Reglermodul (z. B. TRACO TSR 1-2433) ohne Layoutrisiko', '5-V-Vorregler mit nachgeschaltetem Längsregler, wenn ohnehin 5 V gebraucht werden'],
-        risks: ['Der Schaltknoten SW strahlt: Fläche klein halten, Abstand zur Antenne, Eingangskondensator unmittelbar an IN/GND.', 'Eingangskondensator mit Spannungsreserve – der eingesetzte 10 µF/50 V deckt den ganzen Bereich bis 32 V ab; unter Gleichspannung verliert er Kapazität, 0805 mit X7R wählen.']
+        risks: ['Der Schaltknoten SW strahlt: Fläche klein halten, Abstand zur Antenne, Eingangskondensator unmittelbar an IN/GND.', 'Eingangskondensator mit Spannungsreserve – der eingesetzte 10 µF/50 V deckt den ganzen Bereich bis 32 V ab; unter Gleichspannung verliert er Kapazität, deshalb 1210 mit X7R.']
       })
     }
   }
@@ -511,10 +495,10 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     add(connectorBlock('j_can', 'CAN-Anschluss', 'terminal', ['CANH', 'CANL', 'GND']), 'Busanschluss CANH/CANL/GND')
     signals.push({ signal: 'CAN_TX', why: 'TWAI-Sender → D des SN65HVD230 (frei über die GPIO-Matrix)', need: 'out' }, { signal: 'CAN_RX', why: 'R des SN65HVD230 → TWAI-Empfänger', need: 'in' })
     decisions.push({
-      topic: 'CAN-Bus', choice: `SN65HVD230 (3,3 V)${spec?.can ? ' am TWAI-Controller' : ''}, Klemme CANH/CANL/GND, 120-Ω-Abschluss bestückt`,
+      topic: 'CAN-Bus', choice: `SN65HVD230 (3,3 V)${spec?.can ? ' am TWAI-Controller' : ''}, Klemme CANH/CANL/GND, 120-Ω-Abschluss über eine Lötbrücke`,
       why: (!spec?.can ? `${mcu ? `Der ${MC}` : 'Die Platine'} hat keinen CAN-Controller, hier entsteht nur der Transceiver.` : `Der ${MC} hat einen CAN-2.0-Controller (TWAI) eingebaut, es fehlt nur der Transceiver.`) + ' Der SN65HVD230 läuft direkt an 3,3 V – kein Pegelwandler, bis 1 Mbit/s.',
       alternatives: ['TJA1051T/3 für robustere Busseite (5 V Versorgung, 3,3-V-Logik)', 'Isolierter Transceiver (ISO1050), wenn die Geräte unterschiedliche Massen haben'],
-      risks: ['Der 120-Ω-Abschluss gehört nur an die beiden Busenden – bei einem Gerät in der Mitte nicht bestücken.',
+      risks: ['Die Lötbrücke „120R" ist ab Werk offen: Sitzt die Platine an einem der beiden Busenden, muss sie geschlossen werden.',
         // Busschutz wird unten für CAN immer eingesetzt, wenn er gewählt ist
         x.has('busprotect') ? 'TVS PSM712 an CANH/CANL vorgesehen (siehe Busschutz): Sie fängt ESD und Schaltspitzen, aber keinen dauerhaften Kurzschluss nach 24 V – dafür NUP2105L.' : 'Kein Überspannungsschutz auf CANH/CANL: bei Leitungen nach außen eine TVS (z. B. PESD2CAN) an die Klemme setzen.',
         'Gleichtaktbereich −2 bis +7 V: großer Masseversatz zwischen Geräten stört die Übertragung.']
@@ -528,51 +512,105 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       topic: 'RS-485', choice: 'SP3485 (3,3 V, Halbduplex) mit Richtungsumschaltung über RS485_DE, Klemme A/B/GND',
       why: 'Für Modbus RTU über Leitungen bis rund 1200 m; der 3,3-V-Typ hängt direkt am UART des ' + (mcu && !isS3 ? MC : 'ESP32-S3') + ', die Richtung schaltet die Firmware' + (!mcu || req.mcu.startsWith('esp32') ? ' (RTS-Modus des UART).' : ' über einen eigenen Pin.'),
       alternatives: ['Transceiver mit automatischer Richtungsumschaltung (z. B. MAX13487E)', 'Isolierter Transceiver (ADM2587E) bei getrennten Massen'],
-      risks: ['Ohne Ruhepegel-Widerstände ist der Bus undefiniert, wenn niemand sendet – bei Bedarf 680 Ω ergänzen.', 'Abschluss nur an den Busenden.',
+      risks: ['Ruhepegel-Widerstände (680 Ω, A nach 3,3 V, B nach Masse) sind nicht bestückt: Sie gehören an genau eine Stelle des Busses, meist an den Master.', 'Der 120-Ω-Abschluss hängt an der Lötbrücke „120R" (ab Werk offen) – nur an den beiden Busenden schließen.',
         x.has('busprotect') ? 'TVS PSM712 an A/B vorgesehen (siehe Busschutz): Sie fängt ESD und Schaltspitzen; verlassen die Leitungen das Gebäude, zusätzlich einen Grobschutz gegen Blitzeinkopplung oder einen isolierten Transceiver vorsehen.' : 'Kein Überspannungsschutz – SM712 an die Klemme, wenn Leitungen das Gebäude verlassen.']
     })
   }
   if (f.has('i2c')) {
     add(blk('i2c'), 'Pull-ups für den I²C-Bus')
-    add(connectorBlock('j_i2c', 'I²C-Anschluss', 'header', ['+3V3', 'GND', 'SDA', 'SCL'], ['Reihenfolge 3V3, GND, SDA, SCL – vor dem Stecken gegen das Sensormodul prüfen.']), 'Stiftleiste für einen I²C-Sensor')
+    const plug = x.has('env') || x.has('imu') || x.has('oled') || /qwiic|stemma/i.test(req.summary)
+    if (plug) add(qwiicBlock(), 'Steckanschluss für weitere I²C-Module')
+    else add(connectorBlock('j_i2c', 'I²C-Anschluss', 'header', ['+3V3', 'GND', 'SDA', 'SCL'], ['Reihenfolge 3V3, GND, SDA, SCL – vor dem Stecken gegen das Sensormodul prüfen.']), 'Stiftleiste für einen I²C-Sensor')
     signals.push({ signal: 'SDA', why: 'I²C-Daten, Pull-up 4,7 kΩ auf der Platine', need: 'sda' }, { signal: 'SCL', why: 'I²C-Takt, Pull-up 4,7 kΩ auf der Platine', need: 'scl' })
     decisions.push({
-      topic: 'I²C', choice: 'Pull-ups 4,7 kΩ nach 3,3 V und Stiftleiste 4-polig (3V3, GND, SDA, SCL)',
+      topic: 'I²C', choice: plug ? 'Pull-ups 4,7 kΩ nach 3,3 V und Stecker JST SH 4-polig (GND, 3V3, SDA, SCL)' : 'Pull-ups 4,7 kΩ nach 3,3 V und Stiftleiste 4-polig (3V3, GND, SDA, SCL)',
       why: 'I²C braucht genau ein Paar Pull-ups je Bus; 4,7 kΩ passen für 100–400 kHz bei kurzen Leitungen. 3,3-V-Pegel passen ohne Wandler zum ' + (mcu && !isS3 ? MC : 'ESP32-S3') + '.',
-      alternatives: ['JST-SH 4-polig (Qwiic/STEMMA QT) für steckbare Sensoren', 'Sensor direkt auf die Platine setzen'],
+      alternatives: [plug ? 'Stiftleiste 2,54 mm für Module ohne diesen Stecker' : 'JST-SH 4-polig (Qwiic/STEMMA QT) für steckbare Sensoren', 'Sensor direkt auf die Platine setzen'],
       risks: ['Viele Sensormodule haben eigene Pull-ups – parallel werden die Widerstände zu klein.', 'Die Pinreihenfolge von Modulen ist nicht einheitlich (manche: VCC, GND, SCL, SDA).', 'Ab etwa 30 cm Leitung auf 2,2 kΩ und 100 kHz gehen.']
     })
   }
+  if (x.has('env')) {
+    add(bme280Block(), 'Temperatur, Luftfeuchte und Luftdruck auf der Platine')
+    decisions.push({ topic: 'Klimasensor', choice: 'BME280 (Temperatur, Feuchte, Luftdruck) am I²C-Bus, Adresse 0x76', why: 'Ein Baustein misst alle drei Größen; fertige Firmware-Bibliotheken gibt es für jeden Controller des Baukastens.', alternatives: ['SHT40 für genauere Feuchte, ohne Luftdruck', 'Fühler abgesetzt am I²C-Stecker, wenn es auf die Lufttemperatur ankommt'], risks: ['Regler und Funkmodul erwärmen die Platine: Auf der Platine misst der Sensor zu warm und zu trocken. An den Rand setzen, Schlitz im Umriss dazwischen, selten messen.'] })
+  }
+  if (x.has('imu')) {
+    add(imuBlock(), 'Beschleunigung und Drehrate')
+    signals.push({ signal: 'IMU_INT', why: 'Lagesensor meldet neue Messwerte (High)', need: 'in' })
+    decisions.push({ topic: 'Lagesensor', choice: 'LSM6DS3TR-C (sechs Achsen) am I²C-Bus, Adresse 0x6A, Interrupt an einem eigenen Pin', why: 'Beschleunigung und Drehrate in einem Gehäuse, 1,71–3,6 V, gut verfügbar.', alternatives: ['Gleicher Sensor an SPI, wenn die Regelschleife über 1 kHz laufen soll'], risks: ['Achsrichtung in der Firmware nach dem Aufdruck einstellen; möglichst in die Mitte der Platine setzen.', 'Mit I²C bei 400 kHz sind etwa 1–2 kHz Abtastrate möglich (Richtwert).'] })
+  }
+  if (x.has('oled')) {
+    add(oledBlock(), 'Anschluss für die Anzeige')
+    decisions.push({ topic: 'Anzeige', choice: 'Buchsenleiste für ein OLED-Modul 0,96 Zoll (SSD1306, I²C, Adresse 0x3C): GND, VCC, SCL, SDA', why: 'Vier Kontakte, kein weiterer Pin am Controller, das Modul bringt seine Beschaltung mit.', alternatives: ['Farbdisplay mit SPI über eine eigene Stiftleiste'], risks: ['Die Reihenfolge der Anschlüsse ist nicht genormt: Es gibt Module mit vertauschtem GND und VCC. Aufdruck vergleichen, bevor es gesteckt wird.'] })
+  }
+  if (x.has('sd')) {
+    add(sdBlock(), 'Speicherkarte für Messwerte')
+    signals.push({ signal: 'SD_CS', why: 'SPI: Auswahl der Karte', need: 'out' }, { signal: 'SD_MOSI', why: 'SPI: Daten zur Karte', need: 'out' }, { signal: 'SD_SCK', why: 'SPI: Takt', need: 'out' }, { signal: 'SD_MISO', why: 'SPI: Daten von der Karte', need: 'in' })
+    decisions.push({ topic: 'Speicherkarte', choice: 'Halter für microSD-Karten (Molex 104031-0811) an SPI, Pull-ups 10 kΩ', why: `SPI braucht vier Pins und läuft am ${MC || 'Controller'} auf beliebigen freien Pins${moduleMcu ? ' (über PIO oder in Software)' : ''}.`, alternatives: ['4-Bit-SDIO für höhere Datenrate (nur mit festen Pins)'], risks: ['Karten ziehen beim Schreiben bis 0,2 A (Richtwert).', 'Ohne Kartenerkennung: Die Firmware merkt erst beim Zugriff, ob eine Karte steckt.'] })
+  }
+  if (x.has('pixel')) {
+    if (five) {
+      const n = req.counts.pixel, need = (n ?? 30) * PIXEL_MA / 1000, amps = Math.min(need, PIXEL_A)
+      add(ledStripBlock(), 'Pegelwandler für das Datensignal', { '+5V': five, PIX_IN: 'PIXEL' })
+      add(connectorBlock('j_pixel', 'LED-Streifen', 'terminal', [five, 'LED_DATA', 'GND'], ['Pin 1 = 5 V, Pin 2 = Daten (DIN des Streifens), Pin 3 = Masse.'], amps), 'Anschluss des Streifens')
+      const cap = loadCapFor(5.5)
+      if (cap) add(loadCapBlock(cap), 'Puffer für die Stromsprünge des Streifens', { V_LOAD: five })
+      signals.push({ signal: 'PIXEL', why: 'Datensignal für die adressierbaren LEDs', need: 'out' })
+      if (five === IN) pixelIn = amps; else currents[five] = (currents[five] ?? 0) + amps
+      decisions.push({ topic: 'LED-Streifen', choice: `Datenausgang mit Pegelwandler SN74AHCT1G125 und 330 Ω, Klemme 5 V / Daten / Masse, ausgelegt für ${de(amps)} A`, why: `WS2812B verlangt an 5 V mindestens 3,5 V für High; 3,3 V reichen nicht sicher. ${n ? `${n} LEDs` : 'Ohne Angabe gerechnet mit 30 LEDs, sie'} ziehen bei vollem Weiß rund ${de(need)} A (${PIXEL_MA} mA je LED, Richtwert).`, alternatives: ['LEDs mit eigener 5-V-Einspeisung, von der Platine nur Daten und Masse'], risks: [...(need > PIXEL_A ? [`${de(need)} A trägt die 5-V-Versorgung der Platine nicht: Helligkeit in der Firmware auf rund ${Math.floor(PIXEL_A / need * 100)} % begrenzen oder den Streifen selbst einspeisen und die Klemme nur für Daten und Masse nutzen.`] : []), ...(source === 'usb' ? ['Der USB-Anschluss muss den Strom liefern: Ein PC gibt oft nur 0,5 A.'] : [])] })
+      if (need > PIXEL_A) warnings.push(`LED-Streifen: ${n ?? 30} LEDs ziehen bei vollem Weiß rund ${de(need)} A, die Platine liefert ${de(PIXEL_A)} A – Helligkeit begrenzen oder den Streifen selbst einspeisen.`)
+    } else stop('Adressierbare LEDs brauchen 5 V – aus dieser Versorgung gibt es im Baukasten keine.')
+  }
   const [drvMin, drvMax] = LIMITS.drv8833
-  const inDrv = (lo: number, hi: number) => lo >= drvMin && hi <= drvMax
+  const inDrv = (lo: number, hi: number) => !!motorDriver(lo, hi, source === 'dc')
   const mvReq = req.motorVoltage
-  if (f.has('motor') && req.counts.motor > 0 && mvReq !== undefined && (mvReq > drvMax || mvReq < drvMin)) {
+  if (f.has('motor') && req.counts.motor > 0 && mvReq !== undefined && !motorDriver(mvReq, mvReq, true)) {
     // Der DRV8833 verträgt an VM höchstens 10,8 V (absolut 11,8 V). Eine passende Versorgung lässt sich hier nicht ehrlich
     // erzeugen (der Baukasten hat keinen einstellbaren Regler; 5 V aus dem AP63205 wären nicht die gewünschte Spannung) –
     // also kein Treiber, keine Motorklemmen, keine Steuerpins. Der Nutzer entscheidet über Treiber oder Spannung.
-    const why = mvReq > drvMax ? `über seinen ${de(drvMax)} V` : `unter seinen ${de(drvMin)} V`
-    stop(`Motortreiber nicht eingesetzt: ${de(mvReq)} V Motorspannung liegen ${why} – der DRV8833 würde zerstört bzw. liefe nicht. Anderen Treiber wählen (z. B. DRV8871 bis 45 V) oder die Motorspannung auf ${de(drvMin)}–${de(drvMax)} V ändern.`)
+    const why = mvReq > drvMax ? `über den ${LIMITS.motorVmax} V, für die der Baukasten den DRV8871 auslegt` : `unter den ${de(drvMin)} V, die der DRV8833 braucht`
+    stop(`Motortreiber nicht eingesetzt: ${de(mvReq)} V Motorspannung liegen ${why} – es wird keiner eingesetzt. Einen externen Treiber wählen oder die Motorspannung auf ${de(drvMin)}–${LIMITS.motorVmax} V ändern.`)
     decisions.push({
-      topic: 'Motoren', choice: `Kein Motortreiber eingesetzt – ${de(mvReq)} V passen nicht zum DRV8833 (${de(drvMin)}–${de(drvMax)} V)`,
-      why: `Der einzige Motortreiber im Baukasten ist der DRV8833; an ${de(mvReq)} V wäre er außerhalb seines Datenblatts. Lieber keine Motorstufe als eine, die beim ersten Einschalten ausfällt.`,
-      alternatives: ['DRV8871 (6,5–45 V, 3,6 A, ein Motor je Treiber) für 12/24-V-Motoren', `Motoren für ${de(drvMin)}–${de(drvMax)} V wählen, dann passt der DRV8833 (2 × 1,5 A)`],
-      risks: [`Ohne Entscheidung fehlt die Motorstufe ganz – ${req.counts.motor} Motor${req.counts.motor > 1 ? 'en' : ''} gewünscht, keiner angeschlossen.`, `Der DRV8833 darf auch nicht „probeweise" an ${de(mvReq)} V: Seine absolute Grenze liegt bei 11,8 V.`]
+      topic: 'Motoren', choice: `Kein Motortreiber eingesetzt – ${de(mvReq)} V passen zu keinem Treiber im Baukasten (${de(drvMin)}–${LIMITS.motorVmax} V)`,
+      why: `Im Baukasten sind DRV8833 (bis ${de(drvMax)} V) und DRV8871 (ausgelegt bis ${LIMITS.motorVmax} V, weil die TVS der Klemme sonst über seinen 50 V klemmt). Lieber keine Motorstufe als eine, die beim ersten Einschalten ausfällt.`,
+      alternatives: ['Externer Motortreiber für diese Spannung, angesteuert über freie Pins', `Motoren für ${de(drvMin)}–${LIMITS.motorVmax} V wählen`],
+      risks: [`Ohne Entscheidung fehlt die Motorstufe ganz – ${req.counts.motor} Motor${req.counts.motor > 1 ? 'en' : ''} gewünscht, keiner angeschlossen.`]
     })
   } else if (f.has('motor') && req.counts.motor > 0) {
     const n = Math.min(req.counts.motor, 4), mv = mvReq
     // Motorspannung: aus dem Eingang, wenn er passt; 5 V von der 5-V-Schiene; sonst eigene Klemme. In jedem Zweig liegt
-    // VM nachweislich im Bereich des DRV8833 – der Eingang wird nur genommen, wenn sein ganzer Bereich hineinpasst.
-    let vmot = 'VMOT', vmotWhy = ''
-    if ((mv === undefined || (mv >= inMin - 0.5 && mv <= inMax + 0.5)) && inDrv(inMin, inMax)) { vmot = IN; vmotWhy = `direkt aus ${IN} (${de(inMin)}–${de(inMax)} V, im Bereich des DRV8833)` }
-    else if (mv !== undefined && Math.abs(mv - 5) < 0.3 && five) { vmot = five; vmotWhy = `aus der 5-V-Schiene ${five}` }
+    // VM nachweislich im Bereich eines Treibers – der Eingang wird nur genommen, wenn sein ganzer Bereich hineinpasst.
+    let vmot = 'VMOT', vmotWhy = '', mLo = inMin, mHi = inMax, atTerm = source === 'dc'
+    const single = req.motorDrive === 'single', mAmps = Math.max(req.motorCurrent ?? 0, single ? 1 : 1.5)
+    if (onCell && (mv === undefined || mv <= 4.5)) { vmot = 'VBAT'; mLo = LIMITS.cell[0]; mHi = LIMITS.cell[1]; vmotWhy = 'direkt aus der Zelle, hinter dem Verpolschutz (VBAT, 3,0–4,2 V)' }
+    else if ((mv === undefined || (mv >= inMin - 0.5 && mv <= inMax + 0.5)) && inDrv(inMin, inMax)) { vmot = IN; vmotWhy = `aus ${IN} hinter dem Verpolschutz (${de(inMin)}–${de(inMax)} V)` }
+    else if (mv !== undefined && Math.abs(mv - 5) < 0.3 && five) { vmot = five; mLo = mHi = 5; atTerm = false; vmotWhy = `aus der 5-V-Schiene ${five}` }
     else {
-      add(connectorBlock('j_vmot', 'Motorversorgung', 'terminal', ['VMOT', 'GND'], ['Eigene Motorversorgung 2,7–10,8 V; Masse gemeinsam mit der Schaltung.']), 'Getrennte Motorversorgung')
-      vmotWhy = 'über eine eigene Klemme (VMOT), weil der Eingang nicht zum DRV8833 passt'
-      const text = `Die Motoren brauchen eine eigene Versorgung an der Klemme VMOT (2,7–10,8 V)${mv !== undefined ? `, gewünscht ${de(mv)} V` : ''}.`
+      // geregeltes Netzteil ±5 %; ohne Angabe nur ein Platzhalter – der Plan hält dann unten an. Eigene Klemme heißt eigener Schutz:
+      // Verpolt oder mit Spitzen auf der Leitung wären sonst die Treiber hin
+      const u = mv ?? 6; mLo = u * 0.95; mHi = u * 1.05; atTerm = true
+      const mRev = revpolDesign(mLo, mHi, mAmps * n)
+      add(connectorBlock('j_vmot', 'Motorversorgung', 'terminal', ['VMOT_RAW', 'GND'], [`Eigene Motorversorgung ${de(u)} V; Masse gemeinsam mit der Schaltung.`], mAmps * n), 'Getrennte Motorversorgung')
+      if (pickTvs(mHi)) add(tvsBlock(mHi), 'TVS-Diode an der Klemme der Motorversorgung', { VIN_RAW: 'VMOT_RAW' })
+      add(revpolBlock(mRev), 'Verpolschutz der Motorversorgung', { VIN_RAW: 'VMOT_RAW', VIN: 'VMOT' })
+      if (mRev.problem) stop('Motorversorgung: ' + mRev.problem)
+      currents.VMOT_RAW = mAmps * n
+      vmotWhy = 'über eine eigene Klemme (VMOT) mit TVS und Verpolschutz, weil der Eingang nicht zur Motorspannung passt'
+      const text = `Die Motoren brauchen eine eigene Versorgung an der Klemme VMOT${mv !== undefined ? ` (${de(mv)} V)` : ''}.`
       // ohne Angabe der Motorspannung ist die Versorgung an der Klemme eine offene Entscheidung
       if (mv === undefined) stop(text + ' Die Motorspannung ist nicht angegeben.'); else warnings.push(text)
     }
-    for (let d = 1; d <= Math.ceil(n / 2); d++) {
+    const drv = motorDriver(mLo, mHi, atTerm) ?? 'drv8833'
+    if (single) for (let m = 1; m <= n; m++) {
+      add(brushedBlock(mAmps, mHi), `Schalter für Motor ${m}`, { SW_IN: `M${m}_PWM`, LOAD_N: `M${m}_N`, V_LOAD: vmot })
+      add(connectorBlock(`j_m${m}`, `Motor ${m}`, 'header', [vmot, `M${m}_N`], ['Pin 1 = Plus des Motors, Pin 2 = geschaltetes Minus.']), `Anschluss Motor ${m}`)
+      signals.push({ signal: `M${m}_PWM`, why: `Motor ${m}: PWM regelt die Drehzahl, Low = aus`, need: 'pwm' })
+      currents[`M${m}_N`] = mAmps
+    } else if (drv === 'drv8871') for (let m = 1; m <= n; m++) {
+      add(motorHvBlock(), `H-Brücke für Motor ${m}`, { VMOT: vmot, IN1: `M${m}_IN1`, IN2: `M${m}_IN2`, OUT1: `M${m}_OUT1`, OUT2: `M${m}_OUT2` })
+      add(connectorBlock(`j_m${m}`, `Motor ${m}`, 'terminal', [`M${m}_OUT1`, `M${m}_OUT2`]), `Anschluss Motor ${m}`)
+      signals.push({ signal: `M${m}_IN1`, why: `Motor ${m} Eingang 1 (PWM: Drehzahl, mit IN2 die Richtung)`, need: 'pwm' }, { signal: `M${m}_IN2`, why: `Motor ${m} Eingang 2`, need: 'pwm' })
+      currents[`M${m}_OUT1`] = 2.2; currents[`M${m}_OUT2`] = 2.2 // bis zur Strombegrenzung des Treibers (64 kV / 30 kΩ)
+    } else for (let d = 1; d <= Math.ceil(n / 2); d++) {
       const a = 2 * d - 1, b = 2 * d, two = b <= n
       // SLEEP und FAULT teilen sich alle Treiber: ein Freigabe-Pin, Open-Drain-Fehler verdrahtet-ODER – spart GPIOs
       const rename: Record<string, string> = { VMOT: vmot, AIN1: `M${a}_IN1`, AIN2: `M${a}_IN2`, AOUT1: `M${a}_OUT1`, AOUT2: `M${a}_OUT2` }
@@ -584,9 +622,21 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
         currents[`M${m}_OUT1`] = 1.5; currents[`M${m}_OUT2`] = 1.5
       }
     }
-    signals.push({ signal: 'MOT_SLEEP', why: 'High schaltet die Motortreiber ein (intern nach Masse gezogen = aus beim Start)', need: 'out' }, { signal: 'MOT_FAULT', why: 'Fehlermeldung Open-Drain, Low = Fehler; internen Pull-up des GPIO einschalten', need: 'inpu' })
-    if (vmot === IN) motorOnIn = 1.5 * n; else currents[vmot] = (vmot === 'VMOT' ? 0 : currents[vmot] ?? 0) + 1.5 * n
-    decisions.push({
+    const mcap = single || drv === 'drv8871' ? loadCapFor(mHi) : undefined
+    if (mcap) add(loadCapBlock(mcap), `Pufferkondensator der Motorversorgung ${vmot}`, { V_LOAD: vmot })
+    if (!single && drv === 'drv8833') signals.push({ signal: 'MOT_SLEEP', why: 'High schaltet die Motortreiber ein (intern nach Masse gezogen = aus beim Start)', need: 'out' }, { signal: 'MOT_FAULT', why: 'Fehlermeldung Open-Drain, Low = Fehler; internen Pull-up des GPIO einschalten', need: 'inpu' })
+    if (vmot === 'VBAT') motorOnCell = mAmps * n; else if (vmot === IN) motorOnIn = mAmps * n; else currents[vmot] = (vmot === 'VMOT' ? 0 : currents[vmot] ?? 0) + mAmps * n
+    decisions.push(single ? {
+      topic: 'Motoren', choice: `${n} × N-MOSFET mit Freilaufdiode für ${n} kleine Bürstenmotoren in einer Drehrichtung, bis ${de(mAmps)} A je Motor, ${vmotWhy}`,
+      why: `Propeller laufen nur in einer Richtung: Ein Schalter je Motor genügt, verliert weniger als eine H-Brücke und braucht einen PWM-Pin. Motoren, Freilaufdioden und Schalter liegen hinter dem Verpolschutz – davor wäre ein verpolter Akku über Freilauf- und Body-Dioden kurzgeschlossen. 4,7 kΩ an jedem Gate halten die Motoren beim Start aus.`,
+      alternatives: ['Bürstenlose Motoren mit fertigen Reglern (ESC): von der Platine nur Steuersignale'],
+      risks: ['Anlauf- und Blockierstrom des Motors am Datenblatt prüfen: Ein blockierter Propeller zieht ein Vielfaches des Laufstroms; die Firmware muss dann abschalten.', 'Ob der Schub zum Fliegen reicht, prüft BoardLab nicht.', 'Je Motor 100 nF direkt an die Bürsten.']
+    } : drv === 'drv8871' ? {
+      topic: 'Motoren', choice: `${n} × DRV8871 (H-Brücke 6,5–45 V, ${de(DRV8871.amps)} A dauernd, Begrenzung bei 2,1 A), Motorspannung ${vmotWhy}`,
+      why: `Je Motor eine H-Brücke: Drehrichtung über IN1/IN2, Drehzahl per PWM. Die TVS an der Klemme klemmt erst bei rund ${de(surgeVolts(mHi), 0)} V – der kleinere DRV8833 verträgt nur 10,8 V. Der DRV8871 begrenzt den Anlaufstrom selbst und schaltet bei Kurzschluss, Übertemperatur und Unterspannung ab.`,
+      alternatives: ['DRV8833 (zwei Motoren je Baustein) an einer geregelten 5-V-Schiene', 'BTN8982 oder MOSFET-Brücke mit Gate-Treiber für mehr Strom – nicht im Baukasten'],
+      risks: [`Dauerstrom ${de(DRV8871.amps)} A bei gut angebundenem Wärmepad (Vias zur Unterseite); mehr Strom schaltet thermisch ab.`, 'Beim Start stehen beide Eingänge auf Low (interne Pull-downs): Motor im Leerlauf.', 'Bürstenmotoren stören: 100 nF direkt an die Motorklemmen.']
+    } : {
       topic: 'Motoren', choice: `${Math.ceil(n / 2)} × DRV8833 (zwei H-Brücken, 1,5 A je Kanal, 2,7–10,8 V) für ${n} DC-Motor${n > 1 ? 'en' : ''}, Motorspannung ${vmotWhy}`,
       why: `Je Motor eine H-Brücke: Drehrichtung über IN1/IN2, Drehzahl per PWM. Der DRV8833 schützt sich selbst bei Unterspannung, Übertemperatur und Überstrom und meldet das über nFAULT.`,
       alternatives: ['DRV8871 (bis 45 V, 3,6 A, ein Motor) für 12/24-V-Motoren', 'TB6612FNG (bis 15 V, 1,2 A je Kanal)'],
@@ -601,36 +651,34 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     // Spitze. Deshalb bekommt auch die ohmsche Last eine Freilaufdiode, sobald getaktet wird.
     const lead = kind === 'resistive' && pwm
     const dkind = lead ? 'unknown' as const : kind
-    const diode = dkind === 'resistive' ? undefined : flybackDiode(lc)
-    // Lasten zusammen über der Grenze des Verpolschutz-MOSFETs: Sie werden davor gespeist (VIN_RAW, hinter Sicherung/TVS),
-    // nur die Logik bleibt dahinter. Was das bei Verpolung heißt, steht in den Risiken und als Warnung.
-    loadDirect = source === 'dc' && lc * count + 0.5 > LIMITS.revpolA
-    const SRC = loadDirect ? 'VIN_RAW' : IN
+    const diode = dkind === 'resistive' ? undefined : flybackDiode(lc, surge, pwm)
+    // Alle Lasten hängen hinter dem Verpolschutz: Davor wären Body- und Freilaufdioden bei verpolter Zuleitung ein Kurzschluss
+    const SRC = onCell ? 'VBAT' : IN
     const term = terminalFor(lc)
+    const lowFet = lowsideFet(inMax, lc)
     const hs = high ? highSideDesign(inMin, inMax, lc, pwm) : undefined
     for (let k = 1; k <= count; k++) {
       if (hs) {
-        add(highsideBlock(hs, lc, dkind), `Lastausgang ${k} (Plus geschaltet, bis ${de(lc)} A)`, { SW_IN: `LOAD${k}`, LOAD_P: `LOAD${k}_P`, V_LOAD: SRC, V_DRV: IN })
+        add(highsideBlock(hs, lc, dkind), `Lastausgang ${k} (Plus geschaltet, bis ${de(lc)} A)`, { SW_IN: `LOAD${k}`, LOAD_P: `LOAD${k}_P`, V_LOAD: SRC })
         add(connectorBlock(`j_load${k}`, `Last ${k}`, 'terminal', [`LOAD${k}_P`, 'GND'], ['Pin 1 = geschaltetes Plus der Last, Pin 2 = Masse (gemeinsam für alle Lasten).'], lc), `Anschluss Last ${k}`)
-        signals.push({ signal: `LOAD${k}`, why: `Lastausgang ${k}: High = ein${pwm ? ' (PWM)' : ''}; 10 kΩ am Eingang hält den Ausgang beim Start aus`, need: pwm ? 'pwm' : 'out' })
+        signals.push({ signal: `LOAD${k}`, why: `Lastausgang ${k}: High = ein${pwm ? ' (PWM)' : ''}; 4,7 kΩ am Eingang halten den Ausgang beim Start aus`, need: pwm ? 'pwm' : 'out' })
         currents[`LOAD${k}_P`] = lc
       } else {
-        add(lowsideBlock(lc, dkind), `Lastausgang ${k} (bis ${de(lc)} A)`, { SW_IN: `LOAD${k}`, LOAD_N: `LOAD${k}_N`, V_LOAD: SRC })
+        add(lowsideBlock(lc, dkind, inMax, pwm), `Lastausgang ${k} (bis ${de(lc)} A)`, { SW_IN: `LOAD${k}`, LOAD_N: `LOAD${k}_N`, V_LOAD: SRC })
         add(connectorBlock(`j_load${k}`, `Last ${k}`, 'terminal', [SRC, `LOAD${k}_N`], ['Pin 1 = Plus der Last (Eingangsspannung), Pin 2 = geschaltetes Minus.'], lc), `Anschluss Last ${k}`)
-        signals.push({ signal: `LOAD${k}`, why: `Lastausgang ${k}: High = ein; 10 kΩ hält den MOSFET beim Start aus`, need: pwm ? 'pwm' : 'out' })
+        signals.push({ signal: `LOAD${k}`, why: `Lastausgang ${k}: High = ein; 4,7 kΩ halten den MOSFET beim Start aus`, need: pwm ? 'pwm' : 'out' })
         currents[`LOAD${k}_N`] = lc
       }
     }
     // PWM: Pufferkondensator an der Lastversorgung dicht am Leistungsteil – sonst muss die Zuleitung jeden Stromsprung
     // liefern (Spannungseinbrüche, Störungen). Elko 6,3 × 7,7 mm, Nennspannung mit mindestens 25 % Reserve.
-    const cap = pwm ? LOAD_CAPS.find(c => c.volts >= inMax * 1.25) : undefined
+    const cap = pwm ? loadCapFor(inMax) : undefined
     if (cap) add(loadCapBlock(cap), `Pufferkondensator für die getakteten Lasten an ${SRC}`, { V_LOAD: SRC })
     const capRisk = !pwm ? [] : cap
-      ? [`Pufferkondensator ${cap.value} (Elko 6,3 × 7,7 mm) an ${SRC}: Richtwert, nicht aus Leitungslänge und Laststrom gerechnet – bei langer Zuleitung oder mehr als rund ${de(Math.max(1, Math.round(cap.uf / 100)))} A getaktetem Strom einen größeren Elko mit kleinem ESR an die Eingangsklemme setzen. Pluspol = Pad 1 (Markierung im Bestückungsdruck); keine geprüfte LCSC-Nummer – vor der Bestellung zuordnen.` + (loadDirect ? ` Er sitzt vor dem Verpolschutz: Bei verpolter Zuleitung wird der Elko falsch gepolt und kann platzen – noch ein Grund für die Sicherung und die eindeutige Beschriftung der Klemme.` : '')]
+      ? [`Pufferkondensator ${cap.value} (Elko ${cap.size}) an ${SRC}: Richtwert, nicht aus Leitungslänge und Laststrom gerechnet – bei langer Zuleitung oder mehr als rund ${de(Math.max(1, Math.round(cap.uf / 100)))} A getaktetem Strom einen größeren Elko mit kleinem ESR an die Eingangsklemme setzen. Pluspol = Pad 1 (Markierung im Bestückungsdruck).`]
       : [`Kein Pufferkondensator an ${SRC}: Für ${de(inMax)} V gibt es im Baukasten keinen Elko mit genug Spannungsreserve – bei PWM einen Elko (Nennspannung mindestens ${de(Math.ceil(inMax * 1.25))} V, kleiner ESR) dicht an die Eingangsklemme setzen.`]
     const diodeRisk = diode ? [`Die ${diode.type} sperrt bis ${diode.vrrm} V – bei ${de(inMax)} V Lastspannung ${inMax <= diode.vrrm * 0.75 ? 'ausreichend' : 'zu knapp'}.`] : ['Ohne Freilaufdiode: nur für ohmsche Lasten (LED-Streifen, Lampen, Heizung). Kommt eine Spule (Relais, Ventil, Motor) an einen Ausgang, gehört eine Diode direkt an die Last.']
     const diodeHigh = diode && lc > diode.amps ? [lead ? `Die Freilaufdiode ${diode.type} (${diode.amps} A) fängt hier nur die Abschaltspitze der Zuleitung ab (ohmsche Last mit PWM) – dafür genügt sie. Hängt doch eine Spule mit ${de(lc)} A am Ausgang, gehört eine größere Diode direkt an die Last.` : `Induktive Last mit ${de(lc)} A: Die größte Freilaufdiode im Baukasten (${diode.type}) trägt ${diode.amps} A – bei Spulen mit mehr Strom eine größere Diode direkt an die Last setzen.`] : []
-    const directRisk = loadDirect ? [`Die Lastausgänge (zusammen bis ${de(lc * count)} A) sind vor dem Verpolschutz angeschlossen (VIN_RAW) – der AO3401A trägt nur ${de(LIMITS.revpolA)} A. Der Verpolschutz gilt damit nur für die Logik: Bei verpolter Zuleitung leiten die Body-Dioden der Schalter, und die Lasten bekommen die Spannung verkehrt herum${diode ? '; über die Freilaufdioden ist das ein Kurzschluss' : ''}. Eine Sicherung in der Zuleitung ist Pflicht, die Klemme eindeutig beschriften.`] : []
     const termText = term.series === TERMINALS[0].series ? '' : ` Klemmen ${term.name} (bis ${de(term.amps)} A je Pol, Leiter bis ${term.wire}).`
     // der Hinweis „ungesichert" wird unten ersetzt, wenn eine PTC im Eingangsschutz die Lasten mit absichert
     if (hs) {
@@ -638,39 +686,31 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       const us = (t: number) => de(t * 1e6, t < 1e-5 ? 1 : 0)
       loadDec = {
         topic: 'Lastausgänge',
-        choice: `${count} × High-Side-Schalter mit P-Kanal-MOSFET ${PFET.type} (TO-252) ${hs.kind === 'driver' ? `und Gate-Treiber ${GATE_DRIVER.type} für PWM` : `und NPN-Pegelwandler MMBT3904${hs.clamp ? ' mit 10-V-Z-Diode am Gate' : ''}`}${diode ? `, Freilaufdiode ${diode.type}${lead ? ' (wegen PWM, gegen die Abschaltspitze der Zuleitung)' : ''}` : ', ohne Freilaufdiode (ohmsche Last)'}${cap ? `, Pufferkondensator ${cap.value} an ${SRC}` : ''}, je eine 2-polige Klemme (geschaltetes Plus / Masse)`,
+        choice: `${count} × High-Side-Schalter mit P-Kanal-MOSFET ${hs.fet.type} (TO-252) ${hs.kind === 'driver' ? `und Gate-Treiber ${GATE_DRIVER.type} für PWM` : `und NPN-Pegelwandler MMBT3904${hs.clamp ? ' mit 10-V-Z-Diode am Gate' : ''}`}${diode ? `, Freilaufdiode ${diode.type}${lead ? ' (wegen PWM, gegen die Abschaltspitze der Zuleitung)' : ''}` : ', ohne Freilaufdiode (ohmsche Last)'}${cap ? `, Pufferkondensator ${cap.value} an ${SRC}` : ''}, je eine 2-polige Klemme (geschaltetes Plus / Masse)`,
         why: `Die Lasten hängen mit Minus an der gemeinsamen Masse, geschaltet wird der Plus aus ${SRC} (${de(inMin)}–${de(inMax)} V). Ein 3,3-V-Pin kann ein Gate auf Eingangsspannung nicht selbst schalten, deshalb sitzt ${hs.kind === 'driver' ? `der invertierende Gate-Treiber ${GATE_DRIVER.type} dazwischen (High am Pin = ein)` : 'ein NPN-Transistor als Pegelwandler dazwischen (High am Pin = ein)'}. ` +
-          `Der ${PFET.type} (${PFET.vds} V) bekommt ${vgs} V zwischen Gate und Source; dafür nennt das Datenblatt höchstens ${de(hs.rds * 1000, 1)} mΩ. ` +
+          `Der ${hs.fet.type} (${hs.fet.vds} V) bekommt ${vgs} V zwischen Gate und Source; dafür nennt das Datenblatt höchstens ${de(hs.rds * 1000, 1)} mΩ. ` +
           `Rechnung je Ausgang bei ${de(lc)} A: ${de(lc)}² A² × ${de(hs.rds * 1000, 1)} mΩ × ${de(RDS_HOT)} (Annahme für die heiße Sperrschicht) = ${de(hs.pCond, 2)} W Leitverlust` +
           (pwm ? `, dazu im ungünstigsten Fall ${de(hs.pSw, 2)} W Schaltverlust bei ${F_PWM} Hz (Flanken: ein ${us(hs.tOn)} µs, aus ${us(hs.tOff)} µs)` : '') +
-          `${pwm ? `, zusammen ${de(hs.pTot, 2)} W` : ''}. Mit rund ${pfetRth()} K/W (Annahme für rund ${de(COOL_CM2)} cm² Kupfer an der Kühlfahne, so viel legt das automatische Layout etwa an; das Datenblatt nennt ${PFET.rthJA} K/W auf 6,5 cm²) erwärmt sich der MOSFET um rund ${de(hs.dT, 0)} K über die Umgebung; zugelassen sind hier ${DT_MAX} K.` +
+          `${pwm ? `, zusammen ${de(hs.pTot, 2)} W` : ''}. Mit rund ${pfetRth()} K/W (Annahme für rund ${de(COOL_CM2)} cm² Kupfer an der Kühlfahne, so viel legt das automatische Layout etwa an; das Datenblatt nennt ${hs.fet.rthJA} K/W auf 6,5 cm²) erwärmt sich der MOSFET um rund ${de(hs.dT, 0)} K über die Umgebung; zugelassen sind hier ${DT_MAX} K.` +
           (pwm ? ` Die PWM-Frequenz ist mit dieser Beschaltung bis rund ${de(hs.fMax, 0)} Hz sinnvoll (darüber überwiegen die Schaltverluste).${spec?.pwm ? ` ${MC}: ${spec.pwm}` : ''}` : ` Nur zum Ein- und Ausschalten: Das Ausschalten über den Pull-up dauert bis rund ${us(hs.tOff)} µs – für PWM setzt der Plan stattdessen einen Gate-Treiber ein.`) +
           termText,
-        alternatives: [`Minus schalten (Low-Side, AO3400A im SOT-23): weniger Bauteile, aber nur bis ${de(LIMITS.lowsideA)} A je Ausgang, und die Lasten hängen dann gemeinsam an Plus`, 'Fertiger High-Side-Schalter-Baustein mit Strombegrenzung und Diagnose (geschützter High-Side-Schalter) – nicht im Baukasten', 'Relais, wenn Wechselspannung oder potentialfrei geschaltet werden muss (kein PWM)'],
+        alternatives: [`Minus schalten (Low-Side, N-MOSFET): weniger Bauteile, bis ${de(LIMITS.lowsideA)} A je Ausgang, und die Lasten hängen dann gemeinsam an Plus`, 'Fertiger High-Side-Schalter-Baustein mit Strombegrenzung und Diagnose (geschützter High-Side-Schalter) – nicht im Baukasten', 'Relais, wenn Wechselspannung oder potentialfrei geschaltet werden muss (kein PWM)'],
         risks: [
           `Leiterbahnen und Kupferflächen für ${SRC}, LOADn_P und Masse nach ${de(lc)} A je Ausgang auslegen (zusammen bis ${de(lc * count)} A); die Kühlfahne jedes MOSFETs braucht mindestens rund ${de(COOL_CM2)} cm² Kupfer (damit ist gerechnet; nach dem Layout rechnet BoardLab mit der wirklich angelegten Fläche nach), mehr Kupfer bis 6,5 cm² kühlt besser.`,
-          ...diodeRisk, ...diodeHigh, ...capRisk, ...directRisk,
-          `${PFET.type}${hs.kind === 'driver' ? ` und ${GATE_DRIVER.type}` : ''}: keine geprüfte LCSC-Nummer (nicht im JLC-Sortiment der Bibliothek) – vor der Bestellung zuordnen oder von Hand bestücken. MOSFET-Werte: ${PFET.source}.` + (hs.kind === 'driver' ? ` Die Werte des ${GATE_DRIVER.type} (${de(GATE_DRIVER.vddMin)}–${GATE_DRIVER.vddMax} V, Eingang High ab ${de(GATE_DRIVER.vih)} V) sind nicht gegen das Datenblatt geprüft – vor der Fertigung abgleichen; nicht die Variante ${GATE_DRIVER.type}R bestellen (andere Pinfolge).` : ''),
+          ...diodeRisk, ...diodeHigh, ...capRisk,
+          `MOSFET-Werte: ${hs.fet.source}.${hs.kind === 'driver' ? ` Gate-Treiber: ${GATE_DRIVER.source}.` : ''}`,
           LOAD_UNFUSED
         ]
       }
     } else {
       loadDec = {
-        topic: 'Lastausgänge', choice: `${count} × Low-Side-Schalter AO3400A ${diode ? `mit Freilaufdiode ${diode.type}${lead ? ' (wegen PWM, gegen die Abschaltspitze der Zuleitung)' : ''}` : 'ohne Freilaufdiode (ohmsche Last)'}${cap ? `, Pufferkondensator ${cap.value} an ${SRC}` : ''}, je eine 2-polige Klemme (${SRC} / geschaltetes Minus)`,
-        why: `Die Last${relay ? ' (Relaisspule)' : ''} liegt mit Plus an ${SRC} und wird gegen Masse geschaltet. Der AO3400A schaltet schon mit 2,5 V am Gate voll durch (rund 50 mΩ), 3,3 V vom GPIO genügen. ${lc > LIMITS.lowsideA ? `Bei ${de(lc)} A entstünden ${de(lc * lc * 0.05 * 1000, 0)} mW – zu viel für das SOT-23-Gehäuse: Der Schalter ist nur bis ${de(LIMITS.lowsideA)} A je Ausgang ausgelegt, so wird nicht gebaut.` : `Bei ${de(lc)} A entstehen ${de(lc * lc * 0.05 * 1000, 0)} mW Leitverlust (bis ${de(LIMITS.lowsideA)} A je Ausgang trägt das SOT-23-Gehäuse).`} ${diode ? (lead ? `Die Last ist ohmsch, wird aber mit PWM getaktet: Die ${diode.type} fängt die Abschaltspitze der Zuleitung ab.` : `Die ${diode.type} fängt die Abschaltspitze induktiver Lasten ab.`) : 'Die Last ist ohmsch (keine Spule) – eine Freilaufdiode ist nicht nötig und entfällt.'}` + termText,
+        topic: 'Lastausgänge', choice: `${count} × Low-Side-Schalter ${lowFet.type}${lowFet === NFETS.big ? ' (TO-252) mit Gate-Treiber' : ''} ${diode ? `mit Freilaufdiode ${diode.type}${lead ? ' (wegen PWM, gegen die Abschaltspitze der Zuleitung)' : ''}` : 'ohne Freilaufdiode (ohmsche Last)'}${cap ? `, Pufferkondensator ${cap.value} an ${SRC}` : ''}, je eine 2-polige Klemme (${SRC} / geschaltetes Minus)`,
+        why: `Die Last${relay ? ' (Relaisspule)' : ''} liegt mit Plus an ${SRC} und wird gegen Masse geschaltet. ${lowFet === NFETS.big ? `Der ${lowFet.type} (${lowFet.vds} V) bekommt seine Gate-Spannung vom Treiber MCP1416, den der 3,3-V-Pin ansteuert (${de(lowFet.rds * 1000)} mΩ).` : `Der ${lowFet.type} (${lowFet.vds} V) schaltet schon mit 2,5 V am Gate durch (höchstens ${de(lowFet.rds * 1000, 0)} mΩ), 3,3 V vom GPIO genügen.`} Bei ${de(lc)} A entstehen höchstens ${de(lc * lc * lowFet.rds * RDS_HOT * 1000, 0)} mW Leitverlust; der Schalter trägt bis ${de(lowFet.amps)} A. ${diode ? (lead ? `Die Last ist ohmsch, wird aber mit PWM getaktet: Die ${diode.type} fängt die Abschaltspitze der Zuleitung ab.` : `Die ${diode.type} fängt die Abschaltspitze induktiver Lasten ab.`) : 'Die Last ist ohmsch (keine Spule) – eine Freilaufdiode ist nicht nötig und entfällt.'}` + termText,
         alternatives: [relay ? 'Relais direkt auf die Platine (z. B. HF46F) – bei Netzspannung Kriech- und Luftstrecken einhalten' : 'Relais statt MOSFET, wenn Wechselspannung oder potentialfrei geschaltet werden muss', LOAD_SWITCH.high ? `High-Side-Schalter (P-Kanal-MOSFET ${PFET.type}), wenn die Lasten an gemeinsamer Masse hängen sollen oder mehr als ${de(LIMITS.lowsideA)} A je Ausgang fließen` : 'High-Side-Schalter (P-MOSFET), wenn die Last einseitig an Masse liegen muss – dafür gibt es im Baukasten noch keinen Baustein'],
-        risks: [`Leiterbahnen für LOADn_N und ${SRC} nach ${de(lc)} A je Ausgang auslegen.`, ...diodeRisk, ...diodeHigh, ...capRisk, ...directRisk, LOAD_UNFUSED]
+        risks: [`Leiterbahnen für LOADn_N und ${SRC} nach ${de(lc)} A je Ausgang auslegen.`, ...diodeRisk, ...diodeHigh, ...capRisk, LOAD_UNFUSED]
       }
     }
     decisions.push(loadDec)
-    if (loadDirect) {
-      warnings.push(directRisk[0])
-      // die Versorgungs-Entscheidung nennt den Verpolschutz – ehrlich dazu, dass er hier nur die Logik schützt
-      if (supplyDec) {
-        supplyDec.choice += ' – er schützt hier nur die Logik, die Lastausgänge sind davor angeschlossen'
-        supplyDec.risks.push(directRisk[0])
-      }
-    }
   }
 
   // ----- Ergänzungen -----
@@ -689,21 +729,21 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     decisions.push({ topic: 'Betriebs-LED', choice: 'Rote LED 0603 mit 1 kΩ an +3V3', why: 'Auf einen Blick sehen, ob die Platine versorgt ist – hilft bei der Inbetriebnahme und Fehlersuche vor Ort. Rund 1,3 mA.', alternatives: ['Über einen GPIO schalten, um im Akkubetrieb Strom zu sparen'], risks: ['Dauerstrom 1,3 mA – im Tiefschlafbetrieb mit Akku merklich.'] })
   }
   if (x.has('vsense')) {
-    const vm = IN === 'VBAT' ? LIMITS.cell[1] : inMax, name = IN === 'VBAT' ? 'VBAT_SENSE' : IN === 'VBUS' ? 'VBUS_SENSE' : 'VIN_SENSE'
+    const VM = onCell ? 'VBAT' : IN, vm = onCell ? LIMITS.cell[1] : inMax, name = onCell ? 'VBAT_SENSE' : IN === 'VBUS' ? 'VBUS_SENSE' : 'VIN_SENSE'
     // Der Teiler richtet sich nach dem Analogeingang des gewählten Controllers (ESP8266: nur 0–1,0 V), höchstens 2,5 V am Pin
     const other = mcu && !isS3, vAdc = other ? Math.min(2.5, spec!.adc.vMax) : 2.5
     const dv = pickDivider(vm * 1.15, vAdc)
-    add(vsenseBlock(vm, other ? { vAdc, name: MC, range: spec!.adc.text } : undefined), `Misst ${IN} über einen Spannungsteiler`, { VMEAS: IN, SENSE: name })
-    signals.push({ signal: name, why: `Spannung von ${IN} geteilt durch ${de(1 / dv.ratio, 2)} (${other ? spec!.adc.text : 'ADC1, 12 dB Dämpfung'})`, adc: true, need: 'adc' })
+    add(vsenseBlock(vm, other ? { vAdc, name: MC, range: spec!.adc.text } : undefined), `Misst ${VM} über einen Spannungsteiler`, { VMEAS: VM, SENSE: name })
+    signals.push({ signal: name, why: `Spannung von ${VM} geteilt durch ${de(1 / dv.ratio, 2)} (${other ? spec!.adc.text : 'ADC1, 12 dB Dämpfung'})`, adc: true, need: 'adc' })
     // Woher die gemessene Spannung kommt und wie der Teiler daraus entsteht – mit den Zahlen dieses Entwurfs
-    const vLo = IN === 'VBAT' ? LIMITS.cell[0] : inMin
-    const origin = IN === 'VBAT' ? 'die Zellspannung der Li-Ion-Zelle an der Akkuklemme' : IN === 'VBUS' ? 'die 5 V der USB-Versorgung' : `die Gleichspannung von der Schraubklemme, hinter ${x.has('protect') ? 'Sicherung/TVS und ' : ''}Verpolschutz`
+    const vLo = onCell ? LIMITS.cell[0] : inMin
+    const origin = onCell ? 'die Zellspannung der Li-Ion-Zelle an der Akkuklemme' : IN === 'VBUS' ? 'die 5 V der USB-Versorgung' : `die Gleichspannung von der Schraubklemme, hinter ${x.has('protect') ? 'Sicherung/TVS und ' : ''}Verpolschutz`
     const r2Text = dv.r2 >= 1000 ? de(dv.r2 / 1000, 1) + ' kΩ' : dv.r2 + ' Ω'
-    const calc = `Gemessen wird ${IN} – ${origin}, im Betrieb ${de(vLo)}–${de(vm)} V. Ausgelegt ist der Teiler auf ${de(vm * 1.15)} V (höchste Spannung + 15 % Reserve); der Analogeingang ${other ? `des ${MC}` : 'des ESP32-S3 (ADC1, 12 dB Dämpfung)'} soll dabei höchstens ${de(vAdc)} V sehen${other ? ` (sein Messbereich: ${spec!.adc.text})` : ''}. ` +
-      `R1 = ${de(dv.r1 / 1000, 0)} kΩ (oben, an ${IN}), R2 = ${r2Text} (unten, an Masse): Faktor ${de(dv.ratio, 4)}. Am Pin liegen damit ${de(vLo * dv.ratio, 2)} V bei ${de(vLo)} V, ${de(vm * dv.ratio, 2)} V bei ${de(vm)} V und ${de(vm * 1.15 * dv.ratio, 2)} V bei ${de(vm * 1.15)} V. Die Firmware rechnet zurück mit U = U_Pin × ${de(1 / dv.ratio, 2)}.`
+    const calc = `Gemessen wird ${VM} – ${origin}, im Betrieb ${de(vLo)}–${de(vm)} V. Ausgelegt ist der Teiler auf ${de(vm * 1.15)} V (höchste Spannung + 15 % Reserve); der Analogeingang ${other ? `des ${MC}` : 'des ESP32-S3 (ADC1, 12 dB Dämpfung)'} soll dabei höchstens ${de(vAdc)} V sehen${other ? ` (sein Messbereich: ${spec!.adc.text})` : ''}. ` +
+      `R1 = ${de(dv.r1 / 1000, 0)} kΩ (oben, an ${VM}), R2 = ${r2Text} (unten, an Masse): Faktor ${de(dv.ratio, 4)}. Am Pin liegen damit ${de(vLo * dv.ratio, 2)} V bei ${de(vLo)} V, ${de(vm * dv.ratio, 2)} V bei ${de(vm)} V und ${de(vm * 1.15 * dv.ratio, 2)} V bei ${de(vm * 1.15)} V. Die Firmware rechnet zurück mit U = U_Pin × ${de(1 / dv.ratio, 2)}.`
     decisions.push({
-      topic: 'Spannungsmessung', choice: `Teiler ${de(dv.r1 / 1000, 0)} kΩ / ${r2Text} mit 100 nF an ${other ? 'einem Analogeingang' : 'einem ADC1-Pin'}, misst ${IN}` + (other ? ` (${de(vm)} V ergeben ${de(vm * dv.ratio, 2)} V am Pin)` : ''),
-      why: calc + ' ' + (IN === 'VBAT' ? 'Akkustand anzeigen und rechtzeitig abschalten, bevor die Zelle tiefentladen wird oder der ESP32 im Brownout hängt.' : 'Die Firmware erkennt Unterspannung, ein schwaches Netzteil oder Spannungseinbrüche beim Schalten von Lasten und kann warnen oder sicher abschalten.'),
+      topic: 'Spannungsmessung', choice: `Teiler ${de(dv.r1 / 1000, 0)} kΩ / ${r2Text} mit 100 nF an ${other ? 'einem Analogeingang' : 'einem ADC1-Pin'}, misst ${VM}` + (other ? ` (${de(vm)} V ergeben ${de(vm * dv.ratio, 2)} V am Pin)` : ''),
+      why: calc + ' ' + (onCell ? 'Akkustand anzeigen und rechtzeitig abschalten, bevor die Zelle tiefentladen wird oder der ESP32 im Brownout hängt.' : 'Die Firmware erkennt Unterspannung, ein schwaches Netzteil oder Spannungseinbrüche beim Schalten von Lasten und kann warnen oder sicher abschalten.'),
       alternatives: ['Strom- und Spannungsmessung mit INA219/INA226 über I²C (genauer, misst auch den Strom)', 'Externer ADC (ADS1115, 16 Bit), wenn ±1 % nicht reichen'],
       risks: [other ? `Analogeingang des ${MC}: ${spec!.adc.text}. Der Teiler ist auf höchstens ${de(vAdc)} V am Pin bei ${de(vm * 1.15)} V ausgelegt.` : 'ADC1 nutzen – ADC2 ist bei aktivem WLAN nicht verfügbar.', `Der Teiler zieht dauerhaft rund ${de(vm / (dv.r1 + dv.r2) * 1e6, 0)} µA.`]
     })
@@ -743,7 +783,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       topic: 'Eingänge', choice: `${n} × Optokoppler LTV-817S für ${volts}-V-Signale, Klemme mit gemeinsamem Bezug DI_COM`,
       why: `Schalter, Endschalter, Näherungsschalter oder SPS-Ausgänge arbeiten meist mit ${volts} V – direkt am 3,3-V-Pin würden sie ihn zerstören. Der Optokoppler trennt galvanisch; ein Widerstand parallel zur LED setzt eine saubere Schaltschwelle${volts === 24 ? ' wie EN 61131-2 Typ 1 (aus unter 5 V, ein ab 15 V)' : ''}. Eine 1N4148W schützt bei Verpolung.`,
       alternatives: ['Mehrkanal-Optokoppler (LTV-847) spart Fläche ab 4 Eingängen', 'ISO1212/ISO1228 (Digitaleingang-IC mit Strombegrenzung) für Typ 3 und gleiche Schwellen über den ganzen Spannungsbereich'],
-      risks: ['Getrennt nur, solange DI_COM nicht mit GND verbunden wird – Kriechstrecke zwischen Ein- und Ausgangsseite einhalten.', 'Schaltzeit einige 10 µs: nicht für schnelle Zählimpulse (dafür den Signaleingang).', 'Bei 2-Draht-Näherungsschaltern mit Reststrom ggf. einen Grundlastwiderstand vorsehen.']
+      risks: ['Getrennt nur, solange DI_COM nicht mit GND verbunden wird – das Layout hält als Netzklasse 2 mm Kupferabstand zwischen beiden Seiten. Das genügt für Kleinspannung und Störungen, nicht als Schutztrennung gegen Netzspannung.', 'Schaltzeit einige 10 µs: nicht für schnelle Zählimpulse (dafür den Signaleingang).', 'Bei 2-Draht-Näherungsschaltern mit Reststrom ggf. einen Grundlastwiderstand vorsehen.']
     })
   }
 
@@ -758,21 +798,24 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     const needOf = (s: typeof signals[number]): PinCap | 'inpu' => s.adc ? 'adc' : s.need ?? 'out'
     const choice = (s: typeof signals[number]) => free.filter(p => can(p.caps, needOf(s))).length
     const taken = new Set<string>(), pinOf = new Map<string, string>()
+    const switches = (s: typeof signals[number]) => /^(LOAD\d|M\d+_(IN|PWM)|RS485_DE|MOT_|HB_|PWR_)/.test(s.signal)
     for (const s of signals) { const p = free.find(q => q.pin === pins[s.signal]); if (p && !taken.has(p.pin) && can(p.caps, needOf(s))) { taken.add(p.pin); pinOf.set(s.signal, p.pin) } }
     const swapped = pinOf.size > 0
-    for (const s of signals.map((s, i) => ({ s, i, n: choice(s) })).sort((a, b) => a.n - b.n || a.i - b.i).map(q => q.s)) {
+    // Schaltausgänge auf Pins, die beim Start nicht High werden; hat der Controller viele solche Pins (ESP8266), wählen sie zuerst
+    const first = free.filter(p => p.boot).length >= 3
+    for (const s of signals.map((s, i) => ({ s, i, n: choice(s), w: first && switches(s) ? 0 : 1 })).sort((a, b) => a.w - b.w || a.n - b.n || a.i - b.i).map(q => q.s)) {
       if (pinOf.has(s.signal)) continue
-      const p = free.find(q => !taken.has(q.pin) && can(q.caps, needOf(s)))
+      const fit = free.filter(q => !taken.has(q.pin) && can(q.caps, needOf(s))), p = (switches(s) ? fit.find(q => !q.boot) : undefined) ?? fit[0]
       if (p) { taken.add(p.pin); pinOf.set(s.signal, p.pin) }
     }
-    for (const s of signals) { const pin = pinOf.get(s.signal); if (pin) gpio.push({ signal: s.signal, pin, why: s.why, allowed: free.filter(q => can(q.caps, needOf(s))).map(q => q.pin) }) }
+    for (const s of signals) { const pin = pinOf.get(s.signal); if (pin) gpio.push({ signal: s.signal, pin, why: s.why, allowed: free.filter(q => can(q.caps, needOf(s)) && (q.pin === pin || !switches(s) || !q.boot)).map(q => q.pin) }) }
     const lost = signals.filter(s => !pinOf.has(s.signal))
     const NEED_TEXT: Record<string, string> = { adc: 'Analogeingang', pwm: 'PWM-Ausgang', sda: 'I²C SDA', scl: 'I²C SCL', tx: 'freier UART TX', rx: 'freier UART RX', cnt: 'Zähleingang', inpu: 'Eingang mit Pull-up', in: 'Eingang', out: 'Ausgang' }
     if (lost.length) stop(isS3
       ? `${signals.length} Signale, aber nur ${free.length} sichere GPIOs – ohne Pin: ${lost.map(s => s.signal).join(', ')}.`
       : `${signals.length} Signale, aber der ${MC} hat nur ${free.length} frei vergebbare Pins – ohne passenden Pin: ${lost.map(s => `${s.signal} (braucht ${NEED_TEXT[needOf(s)]}, davon gibt es ${choice(s)})`).join(', ')}. Weniger Funktionen wählen oder einen Controller mit mehr Pins nehmen.`)
     // Das Modul steht vor den Peripherie-Bausteinen, aber nach der Versorgung – so liest sich der Schaltplan von links nach rechts
-    const at = blocks.findIndex(b => !/^(usbc|pwr_in|revpol|revpol_z|lipo|j_bat|buck5v|buck3v3|ldo3v3|ldo3v3_lp|vsys_feed)$/.test(b.block.id))
+    const at = blocks.findIndex(b => !/^(usbc|pwr_in|protect|tvs|revpol|revpol_z|lipo|bat_guard|bat_rev|j_bat|buck5v|buck3v3|ldo3v3|ldo3v3_lp|buckboost3v3|vsys_feed)$/.test(b.block.id))
     // Steckmodul: Es speist entweder über seine USB-Buchse (VBUS-Pin liefert 5 V, VSYS bleibt offen) oder wird über VSYS
     // gespeist (VBUS bleibt offen). VBUS bleibt auch offen, wenn sonst nichts an diesem Netz hängt.
     const vbusUsed = blocks.some(b => b.block.nets.some(n => (b.rename[n.name] ?? n.name) === 'VBUS'))
@@ -780,6 +823,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     const drop = !moduleMcu ? [] : [...(source === 'usb' ? ['VSYS', ...(vbusUsed ? [] : ['VBUS'])] : ['VBUS', ...(blocks.some(b => b.block.id === 'vsys_feed') ? [] : ['VSYS'])]), ...(v3Used ? [] : ['+3V3'])]
     const esp: PlannedBlock = { block: mcuWithPorts(ctl!, gpio, drop), rename: {}, why: isS3 ? `Steuerung mit WLAN/Bluetooth; ${gpio.length} GPIOs belegt` : `Steuerung${ctl!.radio ? ' mit ' + ctl!.radio : ''}; ${gpio.length} Pins belegt` }
     blocks.splice(at < 0 ? blocks.length : at, 0, esp)
+    const early = gpio.filter(g => /^(LOAD\d|M\d+_(IN|PWM)|RS485_DE)/.test(g.signal) && free.find(p => p.pin === g.pin)?.boot)
     const straps = spec!.fixed.filter(p => p.role === 'strap').map(p => p.pin)
     if (gpio.length) decisions.push(isS3 ? {
       topic: 'GPIO-Belegung', choice: gpio.map(g => `${g.signal} → ${g.pin}`).join(', '),
@@ -791,6 +835,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       why: `Vergeben aus den ${free.length} frei nutzbaren Pins des ${MC} (${free.map(p => p.pin).join(', ')}). Jedes Signal liegt auf einem Pin, der kann, was es braucht (Analogeingang, PWM, I²C, UART, Zähler); ${swapped ? 'danach nach der Lage der Bauteile getauscht, damit sich weniger Leitungen kreuzen' : 'Signale mit kleiner Auswahl zuerst, der Rest in der Reihenfolge der Bausteine'}.`,
       alternatives: ['Pins nach dem Platzieren tauschen, damit sich die Leitungen nicht kreuzen – dabei die Fähigkeiten der Pins beachten (GPIO-Tabelle des Controllers)'],
       risks: [
+        ...(early.length ? [`${listDe(early.map(g => `${g.signal} (${g.pin})`))}: Der Controller zieht ${early.length > 1 ? 'diese Pins' : 'diesen Pin'} beim Start über einen internen Widerstand (30–100 kΩ) hoch. ${early.some(g => /^M/.test(g.signal)) ? 'Ein Motor kann dabei kurz anlaufen – mechanisch absichern oder einen Controller mit mehr Pins nehmen.' : 'Die 4,7 kΩ am Eingang des Schalters halten ihn trotzdem unter 0,5 V, die Last bleibt aus.'}`] : []),
         ...(straps.length ? [`${listDe(straps)} ${straps.length > 1 ? 'legen' : 'legt'} die Startart fest und ${straps.length > 1 ? 'bleiben' : 'bleibt'} frei.`] : []),
         ...(spec!.pwm && signals.some(s => s.need === 'pwm') ? [spec!.pwm] : []),
         ...gpio.flatMap(g => { const n = free.find(p => p.pin === g.pin)?.note; return n ? [`${g.pin} (${g.signal}): ${n}.`] : [] }),
@@ -814,27 +859,45 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     const outs = [...(five === '+5V' ? ['+5V'] : []), ...(want3 && !signals.length ? ['+3V3'] : [])]
     if (outs.length && !f.has('usb-serial')) add(connectorBlock('j_out', 'Ausgang', 'terminal', [...outs, 'GND'], [`Pin${outs.length > 1 ? 's' : ''} ${outs.map((_, i) => i + 1).join(', ')} = ${outs.join(', ')}, letzter Pin = Masse.`]), `Geregelte Spannung${outs.length > 1 ? 'en' : ''} (${outs.join(', ')}) nach außen`)
   }
-  if (want3 && !mcu) currents['+3V3'] = i3
+  // Regler ohne Verbraucher und ohne Anschluss nach außen (USB-Seriell-Wandler allein läuft an 5 V): weglassen
+  const REG3 = /^(ldo3v3|buck3v3|ldo3v3_lp|buckboost3v3)$/, idle3 = want3 && !mcu && !blocks.some(b => !REG3.test(b.block.id) && b.block.nets.some(n => (b.rename[n.name] ?? n.name) === '+3V3'))
+  if (idle3) {
+    const i = blocks.findIndex(b => REG3.test(b.block.id)), d = decisions.findIndex(q => q.topic === '3,3-V-Versorgung')
+    if (i >= 0) blocks.splice(i, 1)
+    if (d >= 0) decisions.splice(d, 1)
+    if (!onCell && !five) logicIn = 0
+  }
+  if (want3 && !mcu && !idle3) currents['+3V3'] = i3
   // genannter Strom der Schiene nach außen: bestimmt Leiterbahnen, Klemme und Eingang
   if (req.railCurrent) { const n = five === '+5V' ? '+5V' : want3 && !five ? '+3V3' : ''; if (n) currents[n] = Math.max(currents[n] ?? 0, req.railCurrent) }
   // Eingang: Lastausgänge + Motoren am Eingang + was der 5-V-Regler (Wirkungsgrad 85 %, beim kleinsten Eingang) und die
   // 3,3-V-Erzeugung ziehen + Ladestrom. Mindestens 0,5 A, damit die Eingangsleitung den Einschaltstrom trägt.
-  const loadAll = Object.entries(currents).filter(([k]) => /^LOAD\d+_[NP]$/.test(k)).reduce((s, [, v]) => s + v, 0)
-  // Lasten vor dem Verpolschutz (loadDirect) zählen nicht zum Strom hinter ihm
-  const loadSum = loadDirect ? 0 : loadAll, loadRaw = loadDirect ? loadAll : 0
+  const loadSum = Object.entries(currents).filter(([k]) => /^LOAD\d+_[NP]$/.test(k)).reduce((s, [, v]) => s + v, 0)
   let fiveIn = 0
   if (five === '+5V') fiveIn = 5 * (currents['+5V'] ?? 0) / (0.85 * Math.max(inMin, 1))
   else if (five && five === IN) fiveIn = 0.5   // 5-V-Verbraucher direkt am Eingang (angenommen wie beim Regler)
-  currents[IN] = Math.max(loadSum + motorOnIn + fiveIn + logicIn + chargeIn, 0.5)
-  if (source === 'dc') currents.VIN_RAW = currents[IN] + loadRaw
+  currents[IN] = Math.max((onCell ? 0 : loadSum) + motorOnIn + pixelIn + fiveIn + logicIn + chargeIn, 0.5)
+  if (iSd && currents['+3V3']) currents['+3V3'] += iSd
+  // Zelle: alles hinter dem Lastpfad, dazu Lasten und Motoren direkt an VBAT
+  if (source === 'battery') currents.VBAT = currents[IN] + loadSum + motorOnCell
+  if (cellDec) {
+    const a = currents.VBAT, guard = a <= GUARD_A, plug = a <= JST_PH_MAX, fet = batFetFor(a), gi = blocks.findIndex(b => b.block.id === 'bat_guard'), ji = blocks.findIndex(b => b.block.id === 'j_bat')
+    currents.V_BAT_RAW = a; if (guard) currents.BAT_N = a
+    blocks[gi] = { ...blocks[gi], block: batteryGuardBlock(a) }
+    blocks[ji] = { ...blocks[ji], block: plug ? batteryPlugBlock(guard ? 'BAT_N' : 'GND') : connectorBlock('j_bat', 'Akkuanschluss', 'terminal', ['V_BAT_RAW', guard ? 'BAT_N' : 'GND'], ['Pin 1 = Pluspol, Pin 2 = Minuspol der Zelle.'], a) }
+    if (!fet) stop(`Akku: ${de(a)} A liegen über dem, was der Verpolschutz vor der Zelle trägt (${BAT_FETS[1].type}, ${de(BAT_MAX_A)} A) – weniger Strom je Motor oder Last einplanen.`)
+    cellDec.choice = `Eine Li-Ion-/LiPo-Zelle (3,0–4,2 V) an ${plug ? 'einem Stecker JST PH' : 'einer Schraubklemme'}, Verpolschutz ${(fet ?? BAT_FETS[1]).type}${guard ? ', Schutz gegen Tiefentladung und Kurzschluss (DW01A)' : ''}, Laden mit Lastpfad über BQ24074 (0,49 A)`
+    cellDec.risks.unshift(guard ? `Der DW01A trennt bei Überstrom warm schon ab rund ${de(GUARD_A)} A und nach dem ersten Anstecken oft, bis einmal geladen wird.` : `Kein Zellenschutz auf der Platine: Für ${de(a)} A ist der DW01A mit seinen MOSFETs zu klein. Nur Zellen mit eingebauter Schutzschaltung verwenden und die Zellspannung überwachen.`)
+  }
+  if (source === 'dc') currents.VIN_RAW = currents[IN]
   // Masse führt alles zurück: Eingang, eigene Motorversorgung und – bei Akkubetrieb – den Ladestrom aus VBUS
-  currents.GND = currents[IN] + loadRaw + (currents.VMOT ?? 0) + (IN !== 'VBUS' ? currents.VBUS ?? 0 : 0)
+  currents.GND = (onCell ? currents.VBAT : currents[IN]) + (currents.VMOT ?? 0) + (IN !== 'VBUS' ? currents.VBUS ?? 0 : 0)
   // Eingangsklemme nach dem ganzen Strom: MKDS 1,5 bis 13,5 A, MKDS 3 bis 24 A; darüber Plus und Masse doppelt (4-polig),
   // jede Ader trägt die Hälfte. Mehr als das Doppelte geht mit Klemmen des Baukastens nicht.
   if (source === 'dc') {
     const iTerm = currents.VIN_RAW, big = TERMINALS[TERMINALS.length - 1], ci = blocks.findIndex(b => b.block.id === 'pwr_in')
-    if (ci >= 0 && iTerm > TERMINALS[0].amps) {
-      const first = blocks[ci].block.nets[0].name, double = iTerm > big.amps
+    if (ci >= 0 && iTerm > TERMINALS[0].amps * TERMINAL_SHARE) {
+      const first = blocks[ci].block.nets[0].name, double = iTerm > big.amps * TERMINAL_SHARE
       const t = double ? big : terminalFor(iTerm)
       blocks[ci] = {
         ...blocks[ci],
@@ -853,9 +916,34 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   }
   // Grenzen der Bauteile im Strompfad (Dauerstrom, Annahme: alles gleichzeitig an)
   const iIn = currents[IN]
-  if (source === 'dc' && iIn > LIMITS.revpolA) warnings.push(`Eingangsstrom bis ${de(iIn, 2)} A: Der Verpolschutz-MOSFET AO3401A (SOT-23) trägt dauerhaft etwa ${de(LIMITS.revpolA)} A – MOSFET im größeren Gehäuse (z. B. DPAK) wählen oder nicht alle Verbraucher gleichzeitig einschalten.`)
+  // Verpolschutz erst jetzt auslegen: Er trägt den ganzen Eingangsstrom samt Lasten und sperrt Klemm- plus Betriebsspannung
+  const rev = source === 'dc' ? revpolDesign(vMin, vMax, iIn) : undefined
+  if (rev) {
+    const ri = blocks.findIndex(b => /^revpol/.test(b.block.id))
+    if (ri >= 0) blocks[ri] = { ...blocks[ri], block: revpolBlock(rev) }
+    if (rev.problem && !blocking.some(t => /^(Laststrom|Eingang bis) /.test(t))) stop(rev.problem)
+    if (supplyDec) {
+      supplyDec.choice += ` ${rev.n > 1 ? rev.n + ' × ' : ''}${rev.fet.type} (${rev.fet.vds} V)` + (rev.clamp ? ' und 10-V-Z-Diode am Gate' : '')
+      supplyDec.why += ` Der MOSFET sitzt in der Plusleitung vor allen Verbrauchern, auch vor den Lastausgängen: Bei verpolter Zuleitung bleibt alles stromlos. Er trägt den ganzen Eingangsstrom (${de(iIn, 2)} A${rev.n > 1 ? `, aufgeteilt auf ${rev.n} Stück` : ''}): ${de(rev.each, 2)}² A² × ${de(rev.rds * 1000)} mΩ × ${de(RDS_HOT)} = ${de(rev.loss, 2)} W${rev.n > 1 ? ' je Stück' : ''}, rund ${de(rev.dT, 0)} K über der Umgebung (zugelassen ${DT_MAX} K).`
+        + ` Seine Sperrspannung richtet sich nach dem ungünstigsten Stoß: Klemmspannung der TVS ${de(rev.surge)} V plus ${de(vMax)} V Betriebsspannung = ${de(rev.vds)} V.`
+        + (rev.clamp ? ' Die Z-Diode begrenzt die Spannung zwischen Gate und Source auf 10 V.' : '')
+    }
+  }
+  // Schaltregler nach Stoßspannung und Strom: über 32 V beim Stoß oder über 2 A der Typ mit 60 V und 3,5 A
+  for (const [id, net, v] of [['buck5v', '+5V', 5], ['buck3v3', '+3V3', 3.3]] as const) {
+    const bi = blocks.findIndex(b => b.block.id === id), a = currents[net] ?? 0
+    if (bi < 0) continue
+    const old = v === 5 ? 'AP63205' : 'AP63203', dec = decisions.find(d => d.topic === `${de(v)}-V-Versorgung`)
+    const why = surge > BUCK_VMAX ? `Beim Stoß klemmt die TVS erst bei ${de(surge)} V – der kleinere ${old} verträgt nur ${BUCK_VMAX} V.` : a > LIMITS.buckA ? `${de(a, 2)} A an ${net}: Der kleinere ${old} liefert nur ${de(LIMITS.buckA)} A.` : ''
+    if (!why) continue
+    if (a > BUCK_HV.amps) stop(`${net} bis ${de(a, 2)} A: Der größte Schaltregler im Baukasten (TPS54360B) liefert ${de(BUCK_HV.amps)} A – Verbraucher aus einer eigenen Versorgung speisen oder weniger gleichzeitig laufen lassen.`)
+    blocks[bi] = { ...blocks[bi], block: buckHvBlock(v) }
+    if (dec) {
+      dec.choice = `Abwärtsregler TPS54360B (4,5–60 V → ${de(v)} V, 3,5 A) aus ${IN}`; dec.why += ' ' + why
+      dec.risks = [...dec.risks.filter(t => !/^Eingangskondensator mit Spannungsreserve/.test(t)), 'Mehr Bauteile als beim kleinen Regler (Schottky-Diode, Regelkreis); die Diode führt den Strom, solange der Schalter sperrt, und braucht Kupferfläche.']
+    }
+  }
   if (IN === 'VBUS' && iIn > LIMITS.usbA) warnings.push(`Strom aus USB bis ${de(iIn, 2)} A: USB-C liefert ohne Power Delivery höchstens ${de(LIMITS.usbA)} A – Netzteil an einer Klemme vorsehen oder Verbraucher reduzieren.`)
-  if (five === '+5V' && (currents['+5V'] ?? 0) > LIMITS.buckA) warnings.push(`+5V bis ${de(currents['+5V'], 2)} A: Der AP63205 liefert höchstens ${de(LIMITS.buckA)} A – die Motoren aus einer eigenen Versorgung speisen oder weniger gleichzeitig laufen lassen.`)
 
   // Eingangsschutz erst jetzt auslegen: Die Sicherung richtet sich nach dem ganzen Eingangsstrom
   // (über die Kennung suchen – seit dem Platzhalter sind Bausteine davor eingefügt worden, z. B. das Modul)
@@ -863,7 +951,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   if (pi >= 0) {
     // Passt keine PTC (1,25 × Strom über der größten 1812-Stufe), bleibt sie weg statt zu klein eingesetzt zu werden:
     // Sie löste sonst schon im Normalbetrieb aus. Die TVS bleibt; die Klemme geht dann direkt auf VIN_RAW.
-    const iTot = currents[IN] + loadRaw, tvs = pickTvs(vMax), ptc = pickPtc(vMax, iTot), tvsType = tvs?.type ?? 'SMAJ36CA'
+    const iTot = currents[IN], tvs = pickTvs(vMax), ptc = pickPtc(vMax, iTot), tvsType = tvs?.type ?? 'SMAJ36CA'
     blocks[pi] = { ...blocks[pi], block: protectBlock(vMax, iTot), why: ptc ? blocks[pi].why : 'TVS-Diode direkt hinter der Klemme; für eine PTC ist der Eingangsstrom zu groß (Schmelzsicherung im Halter vorsehen)' }
     currents.VIN_RAW = iTot
     if (ptc) currents.VIN_EXT = iTot
@@ -875,30 +963,33 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     const fuse = pickFuse(iTot)
     const fuseText = `eine Schmelzsicherung im Halter in die Zuleitung setzen${fuse ? ` (z. B. ${de(fuse, 2)} A träge, 5 × 20 mm)` : ''}`
     // Warnung, keine Sperre: Die Schaltung funktioniert, die Sicherung kommt von außen
-    if (!ptc) warnings.push(`Eingangsschutz ohne PTC: ${de(iTot, 2)} A Eingangsstrom bräuchten mindestens ${de(iTot * PTC_MARGIN, 2)} A Haltestrom, PTC-Sicherungen im 1812-Gehäuse gibt es bis ${de(PTC_MAX)} A – die PTC ist weggelassen, ${fuseText}.`)
+    if (!ptc) warnings.push(`Eingangsschutz ohne PTC: ${de(iTot, 2)} A Eingangsstrom bräuchten mindestens ${de(iTot * PTC_MARGIN, 2)} A Haltestrom, PTC-Sicherungen im 1812-Gehäuse gibt es für ${de(vMax)} V bis ${de(ptcMax(vMax))} A – die PTC ist weggelassen, ${fuseText}.`)
     const tvsWhy = `Die TVS (${de(tvs?.vrwm ?? 36)} V Sperrspannung, knapp über den ${de(vMax)} V Höchstspannung) fängt Spitzen beim Stecken und Schalten. Bidirektional, damit sie bei Verpolung nicht leitet – das übernimmt der MOSFET.`
     const tvsRisk = `Die TVS klemmt beim vollen Spitzenstrom erst bei rund ${de(tvs?.vc ?? 36 * 1.62, 0)} V – sie schützt vor kurzen Spitzen, nicht vor dauerhafter Überspannung.`
     decisions.push(ptc ? {
       topic: 'Eingangsschutz', choice: `PTC-Sicherung ${de(ptc.hold, 2)} A (1812, ≥ ${ptc.volts} V) und bidirektionale TVS ${tvsType} zwischen Klemme und Verpolschutz`,
       why: `Die Sicherung begrenzt den Strom bei Kurzschluss hinter der Klemme und setzt sich danach selbst zurück; ausgelegt auf ${de(PTC_MARGIN, 2)} × ${de(iTot, 2)} A Eingangsstrom. ${tvsWhy}`,
       alternatives: ['Schmelzsicherung im Halter (5 × 20 mm) bei höheren Strömen oder wenn ein Auslösen auffallen soll', 'SMBJ/SMCJ (600–1500 W) im Fahrzeug, wo Load-Dump-Impulse auftreten'],
-      risks: [tvsRisk, 'Die PTC hat keine geprüfte LCSC-Nummer – passende Type (Haltestrom, Spannung) vor der Bestellung zuordnen.']
+      risks: [tvsRisk, `Vorgesehen ist die PTC ${ptc.type} (${ptc.lcsc}); bei 60 °C hält sie nur noch rund 70 % ihres Nennstroms (Richtwert).`]
     } : {
       topic: 'Eingangsschutz', choice: `Bidirektionale TVS ${tvsType} an der Klemme, ohne PTC-Sicherung – Schmelzsicherung im Halter nötig`,
-      why: `Eine PTC bräuchte bei ${de(iTot, 2)} A Eingangsstrom mindestens ${de(iTot * PTC_MARGIN, 2)} A Haltestrom (${de(PTC_MARGIN, 2)}-fach, warm lösen PTCs früher aus); im 1812-Gehäuse gibt es höchstens ${de(PTC_MAX)} A. Eine kleinere löste schon im Normalbetrieb aus – deshalb bleibt sie weg, und die Klemme geht direkt auf den Verpolschutz. ${tvsWhy}`,
+      why: `Eine PTC bräuchte bei ${de(iTot, 2)} A Eingangsstrom mindestens ${de(iTot * PTC_MARGIN, 2)} A Haltestrom (${de(PTC_MARGIN, 2)}-fach, warm lösen PTCs früher aus); im 1812-Gehäuse gibt es für ${de(vMax)} V höchstens ${de(ptcMax(vMax))} A. Eine kleinere löste schon im Normalbetrieb aus – deshalb bleibt sie weg, und die Klemme geht direkt auf den Verpolschutz. ${tvsWhy}`,
       alternatives: ['Schmelzsicherung im Halter (5 × 20 mm) auf der Platine zwischen Klemme und Verpolschutz', 'Kfz-Flachsicherung im fliegenden Halter in der Zuleitung', 'SMBJ/SMCJ (600–1500 W) im Fahrzeug, wo Load-Dump-Impulse auftreten'],
       risks: [`Keine Sicherung auf der Platine: ${fuseText} – sonst verbrennt bei einem Kurzschluss oder einer durchlegierten TVS die Leitung.`, tvsRisk]
     })
     // Frühere Entscheidungen an die tatsächliche Sicherung anpassen
     if (!ptc) supplyDec?.risks.push(`Keine Sicherung auf der Platine (für ${de(iTot, 2)} A passt keine PTC, siehe Eingangsschutz) – ${fuseText}.`)
     if (ptc && loadDec) loadDec.risks = loadDec.risks.map(t => t === LOAD_UNFUSED ? `Die Lasten sichert nur die PTC ${de(ptc.hold, 2)} A des Eingangsschutzes gemeinsam ab, nicht jeder Ausgang einzeln – bei externen Geräten je Ausgang eine Sicherung vorsehen.` : t)
+  }
+  const tvs = source === 'dc' ? pickTvs(vMax) : undefined
+  if (tvs) {
     // Spitzen bis zur Klemmspannung der TVS: Erst jetzt stehen alle Bausteine am Eingang fest – als erstes Risiko der Versorgung
-    if (tvs && supplyDec) supplyDec.risks.unshift(inputSpikeRisk(tvs, IN, blocks))
+    if (supplyDec) supplyDec.risks.unshift(inputSpikeRisk(tvs, IN, blocks, rev!))
     // Dieselbe Spitze bei den Lastausgängen: Deren Sätze zur Dauerspannung („ausreichend") gelten nicht für sie – die
     // betroffenen Bauteile des Lastschalters dort nennen, gleich hinter dem Satz zur Freilaufdiode
-    const lowHit = tvs && loadDec ? overClamp(tvs.vc, IN, blocks.filter(b => b.block.id === 'lowside' || b.block.id === 'highside')) : []
-    if (tvs && loadDec && lowHit.length) {
-      const at = loadDec.risks.findIndex(t => /^Die SS\d4 sperrt/.test(t)) + 1 || loadDec.risks.length
+    const lowHit = loadDec ? overClamp(tvs.vc, IN, blocks.filter(b => b.block.id === 'lowside' || b.block.id === 'highside')) : []
+    if (loadDec && lowHit.length) {
+      const at = loadDec.risks.findIndex(t => /^Die SS\d\d sperrt/.test(t)) + 1 || loadDec.risks.length
       loadDec.risks.splice(at, 0, `Eingangsspitzen bis rund ${de(tvs.vc, 0)} V (Klemmspannung der TVS ${tvs.type}) liegen über ${lowHit.length > 1 ? 'den Spannungsgrenzen' : 'der Spannungsgrenze'} von ${listDe(ratingNames(lowHit).map((n, i) => `${n} (${de(lowHit[i].vmax)} V)`))} – Abhilfe siehe Versorgung.`)
     }
   }
@@ -911,10 +1002,12 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   let w = Math.max(30, up5(Math.sqrt(A * aspect) + 6)), h = Math.max(25, up5(A / Math.sqrt(A * aspect) + 6))
   if (req.board.w) w = req.board.w
   if (req.board.h) h = req.board.h
-  const layers: 2 | 4 = req.board.layers ?? (parts.length > 60 ? 4 : 2)
+  // Lastschalter und Verpolschutz sind Leistungsteile mit eigener Zone und kurzen Leitungen – sie zählen nicht zur Verdrahtungsdichte
+  const dense = blocks.filter(b => !/^(lowside|highside|revpol|revpol_z|loadcap|motor_ls|bat_rev)$/.test(b.block.id)).reduce((n, b) => n + b.block.parts.length, 0)
+  const layers: 2 | 4 = req.board.layers ?? (dense > 60 ? 4 : 2)
   decisions.push({
     topic: 'Platine', choice: `Startgröße ${de(w)} × ${de(h)} mm, ${layers} Lagen`,
-    why: `${parts.length} Bauteile mit rund ${Math.round(area)} mm² Fläche; × 2,5 für Abstände und Leitungen, Seitenverhältnis 1,4, auf 5 mm gerundet.` + (req.board.layers ? ' Lagenzahl wie gewünscht.' : layers === 2 ? ' Bis 60 Bauteile reichen 2 Lagen mit Massefläche unten.' : ' Über 60 Bauteile: 4 Lagen mit innerer Massefläche.'),
+    why: `${parts.length} Bauteile mit rund ${Math.round(area)} mm² Fläche; × 2,5 für Abstände und Leitungen, Seitenverhältnis 1,4, auf 5 mm gerundet.` + (req.board.layers ? ' Lagenzahl wie gewünscht.' : layers === 2 ? ' Bis 60 Bauteile (ohne Lastschalter und Verpolschutz, die in einer eigenen Zone liegen) reichen 2 Lagen mit Massefläche unten.' : ' Über 60 Bauteile: 4 Lagen mit innerer Massefläche.'),
     alternatives: [layers === 2 ? '4 Lagen mit durchgehender Masselage – bessere EMV, bei Prototypen etwa doppelter Preis' : '2 Lagen, wenn die Platine größer werden darf'],
     risks: ['Die Größe ist eine Schätzung; die automatische Platzierung passt sie an.']
   })

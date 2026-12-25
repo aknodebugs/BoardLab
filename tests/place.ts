@@ -250,7 +250,7 @@ const results: string[] = []
   const w1 = loadFp('RF_Module:ESP32-S3-WROOM-1')!, aa = antennaArea({ ...w1, props: { FootprintId: 'RF_Module:ESP32-S3-WROOM-1' } })!
   ok(JSON.stringify(boxOfPts(aa)) === JSON.stringify([-9, -12.75, 9, -6.75]), `Antennenfeld ESP32-S3-WROOM-1 lokal = Fab-Feld bis zur Trennlinie (${boxOfPts(aa).join(', ')})`)
   // 7. fit:false: Überschreiten wird bestraft, Prüfung gegen die echte Kontur
-  const sizes: [number, number][] = [[26, 40], [24, 42], [48, 24], [52, 24]]   // ohne Strafe ragten hier 1–3 Teile hinaus
+  const sizes: [number, number][] = [[26, 40], [24, 42], [50, 25], [52, 24]]   // (50 × 25 statt 48 × 24: Der Verpolschutz-MOSFET hat jetzt ein DPAK-Gehäuse) ohne Strafe ragten hier 1–3 Teile hinaus
   const fitted = sizes.map(([w, h]) => autoPlace({ ...b, outline: emptyBoard('x', w, h).outline, bbox: emptyBoard('x', w, h).bbox }, { fit: false }))
   ok(fitted.every((r, i) => r.w === sizes[i][0] && r.h === sizes[i][1] && r.outside.length === 0), 'fit:false – knappe Platinen in beiden Formaten: nichts außerhalb ' + fitted.map((r, i) => `${sizes[i].join('×')}:${r.outside.length}`).join(' '))
   const ring = emptyBoard('x', 90, 70), hole: Vec2[] = [{ x: 30, y: 20 }, { x: 60, y: 20 }, { x: 60, y: 50 }, { x: 30, y: 50 }]
