@@ -240,13 +240,16 @@ export function ledStripBlock(): CircuitBlock {
     id: 'ledstrip', title: 'Datenausgang für adressierbare LEDs (Pegelwandler 74AHCT1G125)', descr: 'Hebt das 3,3-V-Datensignal auf 5 V; WS2812B verlangt an 5 V mindestens 3,5 V für High.',
     parts: [
       { key: 'U', symbol: '74xGxx:74AHCT1G125', value: 'SN74AHCT1G125', footprint: SOT5, lcsc: 'C7484', at: [0, 0], board: [0, 0, 0] },
-      c100('C', [-10, -6], [-0.6, -3, 0]), res('R1', '330', 'C23138', [12, 0], [3.8, 0, 0]), res('R2', '10k', 'C25804', [-14, 6], [-3.6, 0, 90])
+      c100('C', [-10, -6], [-0.6, -3, 0]), res('R1', '330', 'C23138', [12, 0], [3.8, 0, 0]), res('R2', '10k', 'C25804', [-14, 6], [-3.6, 0, 90]),
+      // Schutz der Datenleitung an der Klemme: wie an der USB-Buchse, ein Kanal genutzt
+      { key: 'D', symbol: 'Power_Protection:USBLC6-2SC6', value: 'USBLC6-2SC6', footprint: 'Package_TO_SOT_SMD:SOT-23-6', lcsc: 'C7519', at: [26, 0], board: [7.4, 0.9, 0] }
     ],
     nets: [
-      { name: '+5V', kind: 'power', pins: ['U.5', 'C.1'] }, { name: 'GND', kind: 'power', pins: ['U.1', 'U.3', 'C.2', 'R2.2'] },
-      { name: 'PIX_IN', kind: 'port', pins: ['U.2', 'R2.1'], descr: 'Datensignal 3,3 V' }, { name: 'PIX_DRV', kind: 'local', pins: ['U.4', 'R1.1'] }, { name: 'LED_DATA', kind: 'port', pins: ['R1.2'], descr: 'Datensignal 5 V zum Streifen' }
+      { name: '+5V', kind: 'power', pins: ['U.5', 'C.1', 'D.5'] }, { name: 'GND', kind: 'power', pins: ['U.1', 'U.3', 'C.2', 'R2.2', 'D.2'] },
+      { name: 'PIX_IN', kind: 'port', pins: ['U.2', 'R2.1'], descr: 'Datensignal 3,3 V' }, { name: 'PIX_DRV', kind: 'local', pins: ['U.4', 'R1.1'] }, { name: 'LED_DATA', kind: 'port', pins: ['R1.2', 'D.1', 'D.6'], descr: 'Datensignal 5 V zum Streifen' }
     ],
-    notes: ['330 Ω in der Datenleitung dämpfen Reflexionen; der erste Abschnitt zum Streifen bleibt kurz (Richtwert unter 1 m).', `Volles Weiß zieht rund ${PIXEL_MA} mA je LED (Richtwert): Helligkeit in der Firmware begrenzen oder den Streifen selbst einspeisen.`]
+    nc: ['D.3', 'D.4'],
+    notes: ['USBLC6-2SC6 leitet Entladungen auf der Datenleitung nach 5 V und Masse ab (ein Kanal bleibt frei).', '330 Ω in der Datenleitung dämpfen Reflexionen; der erste Abschnitt zum Streifen bleibt kurz (Richtwert unter 1 m).', `Volles Weiß zieht rund ${PIXEL_MA} mA je LED (Richtwert): Helligkeit in der Firmware begrenzen oder den Streifen selbst einspeisen.`]
   }
 }
 /** Halter für microSD-Karten, Molex 104031-0811 (Zeichnung SD-104031-001), im SPI-Betrieb: DAT3 = CS, CMD = MOSI, DAT0 = MISO */

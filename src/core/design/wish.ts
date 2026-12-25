@@ -157,6 +157,7 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
   }
   for (const m of text.matchAll(COUNTED)) {
     const n = EIN[m[1].toLowerCase()] ?? Number(m[1]), w = m[2], a = m.index!, b = a + m[0].length
+    if (/^(?:plus|minus|masse)$/i.test(w) && /^[- ]?schalt/i.test(text.slice(b))) continue // „4 Plus schaltende Ausgänge" zählt coverage() als Lastausgänge
     if (!free(a, b) || (/^[a-zäöü]/.test(w) && (mixed || ADJ.test(w))) || LOWER_SKIP.test(w.toLowerCase()) || FILLER.has(w.toLowerCase()) || known(w) || DEVICES.some(d => d.re.test(w.toLowerCase())) || /^(?:lagen?|layer|zellen?|platinen?|kan[aä]l)/i.test(w)) continue
     taken2.push([a, b]); add({ what: `${n} ${w}`, ...open('keinem Baustein zugeordnet', PART), unknown: true })
   }
