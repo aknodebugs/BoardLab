@@ -44,6 +44,14 @@ console.log('Nachgerechnet')
   ok(near(f.value, 159.2) && f.state === 'nicht geprüft' && /Bandbreite/.test(f.missing!), '10 kΩ und 100 nF: 159 Hz, ohne nötige Bandbreite nicht geprüft')
 }
 
+{
+  // 0,45-mm-Hals am Pad einer breiten Bahn ist kein Nadelöhr (Fehlalarm an eigenen Entwürfen, 25.12.2026)
+  const b = auf('motor', x => amps(x, '+12V', 3.5)), n = b.nets.indexOf('+12V'), j = fp(b, 'J1').pads.find(p => p.net === n)!, vor = probe(b, /^Bahnen/)!.limit!
+  const c = auf('motor', x => amps(x, '+12V', 3.5)), t = c.tracks.find(q => q.net === n && Math.hypot(q.a.x - j.at.x, q.a.y - j.at.y) < 0.01)!, l = Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y), m = { x: t.a.x + (t.b.x - t.a.x) / l, y: t.a.y + (t.b.y - t.a.y) / l }
+  c.tracks.push({ ...t, a: { ...t.a }, b: m, w: 0.45 }); t.a = { ...m }
+  ok(near(probe(c, /^Bahnen/)?.limit, vor, 0.1), `kurzer Hals am Pad zählt nicht als Engstelle (${vor.toFixed(2)} A, mit Hals ${probe(c, /^Bahnen/)?.limit?.toFixed(2)} A)`)
+}
+
 console.log('Nicht geprüft ist nicht in Ordnung')
 {
   const all = ['led', 'buck', 'usbc', 'funk', 'motor', 'netz', 'pixel', 'lagen4'].flatMap(n => stressTest(auf(n)).probes)

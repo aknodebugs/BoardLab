@@ -1510,3 +1510,6 @@ aside details.fold { overflow-x: auto; }
 .impnotes li ul { margin: 6px 0 2px; padding-left: 18px; color: var(--dim); }
 .impnotes .inact { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-top: 2px; }
 .kicadrep { font-size: 12.5px; color: var(--dim); margin: 2px 0 8px; } .kicadrep summary { cursor: pointer; } .kicadrep ul { margin: 6px 0; padding-left: 18px; line-height: 1.5; }
+/* Belastungsprobe und Chip für Chip (stressPanel.tsx) */
+.stress > button { margin-bottom: 10px; }
+.chiptbl th, .chiptbl td { padding-left: 3px; padding-right: 3px; } .chippins { margin: 10px 0 14px; } .chippins ul { list-style: none; margin: 6px 0 0; padding: 0; } .chippins li { padding: 4px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }

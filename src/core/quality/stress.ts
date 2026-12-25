@@ -10,12 +10,15 @@ import { analyzeCopper } from '../edit/copper'
 import { VIA_PLATING, netCurrents } from '../current/ampacity'
 import { foil } from '../current/barrel'
 import { maxThrough, netGraphs, type NetGraph } from '../current/netGraph'
+import { neckSegments } from '../drc'
 import { netLeaf } from '../netNames'
 import { classify } from '../packages'
+import { rulesOf } from '../rules'
 import { gelesen, NOT_READ } from '../parts/origin'
 import { faradOf, ohmOf, resolvePart, type PartLibrary } from '../parts/resolve'
 import { deratingChecks, fetChannel, fetNets, isFet, limitCtx, limitTitle, prefix, railLoad, ratedVolts, show, type LimitCheck, type LimitCtx } from '../review/derating'
 import { CABLE, ENTRY_TEXT, firstStage, fuseRating, galvanicGroups, isPtc, powerChecks, powerEntries, contactRating, type PowerEntry } from '../review/power'
+import { CHARGER_RE } from '../review/chipTables'
 import { diodeEnds, isLedPart } from '../review/diodes'
 import { polarityFet } from '../review/feeds'
 import { isConnector } from '../review/mate'
@@ -95,11 +98,14 @@ function run(raw: Board, o: StressOptions): StressResult {
 
   // ---------- Was das Kupfer trägt ----------
   const outer = (l: string) => l === 'F.Cu' || l === 'B.Cu', graphs = new Map<string, Map<number, NetGraph>>(); let copper: ReturnType<typeof analyzeCopper> | undefined
+  // Kurzer Hals am Pad: Dort führt das Pad die Wärme ab, er zählt wie überall im Programm nicht als Nadelöhr (drc.ts, neckSegments)
+  const wide = new Map<number, number>(); for (const t of board.tracks) wide.set(t.net, Math.max(wide.get(t.net) ?? 0, t.w))
+  const necks = neckSegments(board, rulesOf(board).trackWidth, t => wide.get(t.net) ?? 0)
   /** größter Strom, den die beste Verbindung des Netzes bei dieser Erwärmung trägt; undefined = nicht verlegt oder nicht zu bestimmen */
   const carries = (n: number, rise: number): number | undefined => {
     if (!board.tracks.some(t => t.net === n) && !board.zones.some(z => z.net === n)) return undefined
     const k = `${n}|${rise}`; let g = graphs.get(k)
-    if (!g) { copper ??= analyzeCopper(board, 1e-3); graphs.set(k, g = netGraphs(board, copper, new Set([n]), rhoCu(60), VIA_PLATING, i => { const t = board.tracks[i]; return ipc2221Current(t.w, foil(board, t.layer), rise, outer(t.layer)) })) }
+    if (!g) { copper ??= analyzeCopper(board, 1e-3); graphs.set(k, g = netGraphs(board, copper, new Set([n]), rhoCu(60), VIA_PLATING, i => { const t = board.tracks[i], w = necks.has(i) ? Math.max(t.w, wide.get(t.net) ?? 0) : t.w; return ipc2221Current(w, foil(board, t.layer), rise, outer(t.layer)) })) }
     const x = maxThrough(g.get(n)!, 60); return x === null ? undefined : x
   }
   const hot = TG - amb, weakest = (nets: number[]) => { let w: { n: number; a: number } | undefined, blind = 0; for (const n of nets) { if (c.on(n).length < 2) continue; const a = carries(n, hot); if (a === undefined) blind++; else if (!w || a < w.a) w = { n, a } } return { w, blind } }
@@ -264,10 +270,10 @@ function run(raw: Board, o: StressOptions): StressResult {
     const l = t.parts.map(p => ({ p, lo: p.steadyJunction, hi: p.basis?.hi ?? p.steadyJunction, f: c.parts.find(f => f.ref === p.ref) })).filter(x => x.f).sort((a, b) => (b.lo - b.p.tMax) - (a.lo - a.p.tMax))
     const say = (x: (typeof l)[0]) => `${label(x.f!)}: ${show(x.p.power, 'W')} ergeben ${Math.round(x.lo)} °C innen (mit Unsicherheit bis ${Math.round(x.hi)} °C), erlaubt ${Math.round(x.p.tMax)} °C`
     // Sicher ist ein Überschreiten nur mit gerechneter Leistung und einer Sperrschichtgrenze aus den Bauteildaten; Grenzen nach Bauform (LED, Modul) meinen die Umgebung
-    const firm = (x: (typeof l)[0]) => auto.find(a => a.ref === x.p.ref)?.how === 'berechnet' && !!res.get(x.p.ref)?.data?.tjMax
+    const slows = (x: (typeof l)[0]) => CHARGER_RE.test(c.text(x.f!)), firm = (x: (typeof l)[0]) => !slows(x) && auto.find(a => a.ref === x.p.ref)?.how === 'berechnet' && !!res.get(x.p.ref)?.data?.tjMax
     const bad = l.filter(x => x.lo > x.p.tMax && firm(x)), maybe = l.filter(x => !bad.includes(x) && x.hi > x.p.tMax), ok = l.filter(x => x.hi <= x.p.tMax)
     for (const x of bad.slice(0, 6)) add({ ...S, title: `Temperatur von ${x.p.ref}`, state: 'hält nicht', value: x.lo, limit: x.p.tMax, refs: [x.p.ref], f: x.f, how: `${say(x)}.`, source: src })
-    for (const x of maybe.slice(0, 6)) add({ ...S, title: `Temperatur von ${x.p.ref}`, state: 'nicht geprüft', value: x.lo, limit: x.p.tMax, refs: [x.p.ref], f: x.f, how: `${say(x)}.`, source: src, missing: `genaue Verlustleistung und Grenztemperatur von ${x.p.ref}` })
+    for (const x of maybe.slice(0, 6)) add({ ...S, title: `Temperatur von ${x.p.ref}`, state: 'nicht geprüft', value: x.lo, limit: x.p.tMax, refs: [x.p.ref], f: x.f, how: `${say(x)}.`, source: src, missing: slows(x) ? `ob ${x.f!.value} den Ladestrom bei Hitze selbst zurücknimmt` : `genaue Verlustleistung und Grenztemperatur von ${x.p.ref}` })
     if (ok.length) add({ ...S, title: ok.length === 1 ? `Temperatur von ${ok[0].p.ref}` : `Temperatur der übrigen ${ok.length} Wärmequellen`, state: 'hält', value: ok[0].lo, limit: ok[0].p.tMax, refs: [ok[0].p.ref], f: ok[0].f, how: `Am heißesten: ${say(ok[0])}.`, source: src })
     assume.add(`Umgebung ${amb} °C, ohne Gehäuse und Lüfter`)
   })

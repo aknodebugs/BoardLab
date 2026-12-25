@@ -1,5 +1,5 @@
 // Karten „Belastungsprobe" und „Chip für Chip" im Schritt „Prüfung". Die Belastungsprobe rechnet bis zu einer Sekunde und startet deshalb auf Knopfdruck.
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Board } from '@core/model'
 import type { Finding } from '@core/checks'
 import type { PartLibrary } from '@core/parts/resolve'
@@ -20,7 +20,7 @@ export function StressCard({ board, lib, onShow }: { board: Board; lib: PartLibr
     return () => clearTimeout(t)
   }, [busy, board, lib])
   const r = res?.r, old = !!res && res.board !== board
-  return <section data-help="stress-test">
+  return <section className="stress" data-help="stress-test">
     <h2>Belastungsprobe</h2>
     <p className="hint">Bringt die Platine rechnerisch an ihre Grenzen: Kurzschluss, falsche Polung, höchste und niedrigste Eingangsspannung, volle Last, blockierter Motor, Einschalten. Keine Messung.</p>
     <button onClick={() => setBusy(true)} disabled={busy}>{busy ? 'Rechnet …' : res ? 'Neu rechnen' : 'Belastungsprobe rechnen'}</button>
@@ -54,20 +54,18 @@ export function ChipCard({ board, onShow }: { board: Board; onShow: Show }) {
   return <section data-help="chip-review">
     <h2>Chip für Chip</h2>
     <p className="hint">{chipSummary(rows)}. „In Ordnung" heißt: Die Regel für diesen Anschluss ist erfüllt. Ohne Regel, Pinnamen oder Grenzwert bleibt er ungeprüft.</p>
-    <table className="tbl">
-      <thead><tr><th>Chip</th><th>geprüft</th><th>in Ordnung</th><th>Befund</th><th>nicht geprüft</th></tr></thead>
-      <tbody>{rows.map(r => <Fragment key={r.ref}>
-        <tr><td><button className="link" aria-expanded={open === r.ref} onClick={() => setOpen(open === r.ref ? '' : r.ref)}>{r.ref}</button> {r.value}</td><td>{r.ok + r.bad} von {r.pins}</td><td>{r.ok}</td><td>{r.bad ? <span className="chip warn">{r.bad}</span> : 0}</td><td>{r.unknown}</td></tr>
-        {open === r.ref && <tr><td colSpan={5}><Pins r={r} onShow={onShow} /></td></tr>}
-      </Fragment>)}</tbody>
+    <table className="tbl chiptbl">
+      <thead><tr><th>Chip</th><th title="geprüfte von allen Anschlüssen">geprüft</th><th>in Ordnung</th><th>Befund</th><th title="nicht geprüft">offen</th></tr></thead>
+      <tbody>{rows.map(r => <tr key={r.ref}><td><button className="link" aria-expanded={open === r.ref} onClick={() => setOpen(open === r.ref ? '' : r.ref)}>{r.ref}</button> {r.value}</td><td>{r.ok + r.bad}/{r.pins}</td><td>{r.ok}</td><td>{r.bad ? <span className="chip warn">{r.bad}</span> : 0}</td><td>{r.unknown}</td></tr>)}</tbody>
     </table>
+    {rows.filter(r => r.ref === open).map(r => <Pins key={r.ref} r={r} onShow={onShow} />)}
   </section>
 }
 function Pins({ r, onShow }: { r: ChipRow; onShow: Show }) {
   const rank: Record<PinState, number> = { error: 0, warn: 1, unknown: 2, ok: 3 }, l = [...r.items].sort((a, b) => rank[a.state] - rank[b.state])
-  return <>
-    {onShow && <button onClick={() => onShow(jump(r.ref, [r.ref]))}>Im Layout zeigen</button>}
+  return <div className="chippins">
+    <div className="fhead"><b>{r.ref} {r.value}</b>{onShow && <button className="link" onClick={() => onShow(jump(r.ref, [r.ref]))}>Im Layout zeigen</button>}</div>
     {r.other.length > 0 && <p className="hint">Weitere Befunde an diesem Chip: {r.other.slice(0, 5).join('; ')}</p>}
     <ul>{l.map(i => <li key={i.pin}><span className={`chip ${PIN[i.state][0]}`}>{PIN[i.state][1]}</span> <b>{i.pin}{i.name && i.name !== i.pin ? ` ${i.name}` : ''}</b>{i.net ? ` an ${i.net}` : ''}: {i.text}</li>)}</ul>
-  </>
+  </div>
 }
