@@ -8,8 +8,8 @@ import { negotiate } from '../src/core/edit/route/negotiate'
 import { addPairRules, offsetInner, routePairs } from '../src/core/edit/route/pair'
 import { reroute, unroute } from '../src/core/edit/route/reroute'
 import { stitchGround } from '../src/core/edit/route/stitch'
-import { loadVias } from '../src/core/edit/route/loadVias'
-import { stripWidth, TRUNK } from '../src/core/edit/route/trunk'
+import { loadVias, solidLoads } from '../src/core/edit/route/loadVias'
+import { addTrunks, stripWidth, TRUNK } from '../src/core/edit/route/trunk'
 import { dropBad, pruneLoose } from '../src/core/edit/route/tidy'
 import { netRules, rulesOf } from '../src/core/rules'
 import { routeMetrics } from '../src/core/quality/routeMetrics'
@@ -115,6 +115,36 @@ console.log('Versorgung mit hohem Strom')
   ok(at(12.95, 13.2) >= 2 && at(22.8, 12) === 0 && !errors(r).length && on45(r), `Lastpfad: ${at(12.95, 13.2)} Vias am Source-Pad, keine am Kondensator`)
 }
 
+{
+  // zwei Klemmen mit 6 A, dazwischen auf der Oberseite nur 1,4 mm Platz: Die Gegenseite führt mit, verbunden über Vias
+  const lane = (len: number, both = false) => {
+    const m = new Mini(50, 30); for (const [r, x] of [['J1', 6], ['J2', 44]] as const) m.part(r, { x, y: 15 }, [{ n: '1', x: 0, y: 0, w: 3.2, h: 3.2, net: 'VMOT' }])
+    for (const s of [-1, 1]) for (const l of both ? ['F.Cu', 'B.Cu'] : ['F.Cu']) m.track('X' + s, [[25 - len / 2, 15 + s * 1.05], [25 + len / 2, 15 + s * 1.05]], 0.3, l).track('X' + s, [[25, 15 + s * 1.05], [25, 15 + s * 14]], 0.3, l)
+    m.board.rules = { ...rulesOf(m.board), classes: [{ name: 'Strom 6 A', nets: ['VMOT'], trackWidth: 3.6, current: 6 }] } as Board['rules']; return m
+  }
+  const m = lane(14), n = m.net('VMOT'); m.track('VMOT', [[6, 15], [15.5, 15]], 3.6).track('VMOT', [[15.5, 15], [34.5, 15]], 1.4).track('VMOT', [[34.5, 15], [44, 15]], 3.6)
+  const r = addTrunks(m.board, new Set(), nn => nn === n ? 3.6 : 0.2, () => VIA), ov = r.vias.filter(v => v.net === n), wide = (b: Board) => runDrc(b).violations.filter(v => v.kind === 'width')
+  ok(open(r) === 0 && !errors(r).length && !!r.pours?.some(p => p.trunk && p.layer === 'B.Cu') && ov.length >= 6 && ov.every(v => v.stitch), `Engstelle auf 14 mm: zweite Lage führt mit, ${ov.length} Vias`)
+  ok(wide({ ...r, vias: r.vias.filter(v => v.net !== n) }).some(v => v.severity === 'error'), 'ohne diese Vias zählt die zweite Lage nicht: zu schmal')
+  ok(!unroute(r, [n]).vias.length, 'neu verlegen löst die Vias der zweiten Lage mit')
+  const one = (v: Via) => v.at.x < 25; ok(wide({ ...r, vias: r.vias.filter(v => v.net !== n || one(v)) }).some(v => v.severity === 'error'), 'Vias nur auf einer Seite der Engstelle reichen nicht')
+  // kurz und beidseits breit: Warnung mit gerechneter Erwärmung; lang: Fehler
+  const strip = (len: number) => { const x = lane(1).board, N = x.nets.indexOf('VMOT'), t = (a: number, b: number, w: number): Track => ({ layer: 'F.Cu', a: { x: a, y: 5 }, b: { x: b, y: 5 }, w, net: N }); return wide({ ...x, tracks: [t(6, 20, 3.6), t(20, 20 + len, 1.2), t(20 + len, 44, 3.6)] }) }
+  const s = strip(3), l = strip(15)
+  ok(s.length === 1 && s[0].severity === 'warn' && /kurze Engstelle \(3 mm\).*geschätzt/.test(s[0].text), 'kurze Engstelle zwischen breitem Kupfer: Warnung mit Erwärmung'); ok(l.length === 1 && l[0].severity === 'error', '15 mm lang: Fehler')
+  // Handrechnung: beidseits gekühlt I²·ρ(60 °C)·l/A · l/(8·k·A) mit 6 A, 3 mm, 1,2 × 0,035 mm
+  const A = 1.2e-3 * 35e-6, dT = 36 * (1 / 58e6) * (1 + 0.00393 * 40) * 0.003 / A * 0.003 / (8 * 385 * A), said = +(/höchstens ([\d,]+) K/.exec(s[0].text)?.[1] ?? '0').replace(',', '.')
+  ok(Math.abs(said - dT) < 0.15, `Erwärmung ${said} K, Handrechnung ${dT.toFixed(2)} K`)
+}
+{
+  // Einspeisung 8 A über ein durchgestecktes Pad an der Fläche: Vier Stege tragen das nicht, also voll angebunden; Signalstecker behält sie
+  const m = new Mini(40, 30), g = m.net('GND'), o = [{ x: 0.5, y: 0.5 }, { x: 39.5, y: 0.5 }, { x: 39.5, y: 29.5 }, { x: 0.5, y: 29.5 }]
+  for (const [r, x, a] of [['J1', 8, 'VBAT'], ['J2', 30, 'SDA']] as const) m.part(r, { x, y: 15 }, [{ n: '1', x: 0, y: -1.27, w: 1.7, h: 1.7, net: a }, { n: '2', x: 0, y: 1.27, w: 1.7, h: 1.7, net: 'GND' }], { thru: 1 })
+  m.board.pours = [{ layer: 'B.Cu', net: g, outline: o, clearance: 0.2, edgeClearance: 0.3, minWidth: 0.2, connect: 'relief', thermalGap: 0.25, spokeWidth: 0.3, removeIslands: true, priority: 0 } as Pour]
+  const r = solidLoads(refillZones(m.board).board, n => n === m.net('VBAT') ? 5.3 : 0.25), how = (ref: string) => r.footprints.find(f => f.ref === ref)!.pads[1].join?.how
+  ok(how('J1') === 'solid' && how('J2') === undefined, 'Masse zur Einspeisung voll angebunden, am Signalstecker bleiben die Stege')
+}
+
 console.log('Bausteine')
 {
   const oi = offsetInner([{ x: 0, y: 0 }, { x: 5, y: 5 }, { x: 5.1, y: 5 }, { x: 8, y: 2.1 }], -0.2)
@@ -136,5 +166,15 @@ console.log('Stopp und Zeitgrenze')
   const s = routeAll(bare, opts(bare, { shouldStop: () => true })); ok(!!s.stopped && analyzeCopper(s.board, 0).owners.length > 0, 'sofort gestoppt: gültige Platine')
   let hits = 0; const c = routeAll(bare, opts(bare, { cancelled: () => ++hits > 40 })); ok(c.board === bare && !!c.stopped && c.open === open(bare), 'Abbruch mitten im Verlegen: Platine unverändert zurück')
   const t = Date.now(), r = routeAll(cross.board, opts(cross.board, { budget: 6000 })); ok(Date.now() - t < 12000 && open(r.board) === 0, `mit 6 s Vorgabe fertig nach ${((Date.now() - t) / 1000).toFixed(1)} s`)
+}
+
+console.log('Gleiches Ergebnis unabhängig von der Rechenlast')
+{
+  // Uhr läuft 20-mal so schnell: So sähe ein stark ausgelasteter Rechner aus
+  const real = Date.now, t0 = real(), slow = <T>(f: () => T): T => { Date.now = () => t0 + (real() - t0) * 20; try { return f() } finally { Date.now = real } }
+  const img = (b: Board) => JSON.stringify([b.tracks, b.vias, b.pours?.length])
+  for (const [name, b, o] of [['Masseflächen', bare, {}], ['vertauschte Anschlüsse', cross.board, {}], ['knapper Aufwand', bare, { work: 2e5 }]] as [string, Board, Partial<RouteAllOptions>][]) {
+    const a = img(routeAll(b, opts(b, o)).board); ok(a === img(routeAll(b, opts(b, o)).board) && a === img(slow(() => routeAll(b, opts(b, o)).board)), `${name}: zweimal und unter Last dieselbe Platine`)
+  }
 }
 console.log(failed ? `\n${failed} FEHLER` : '\nAlles bestanden'); process.exit(failed ? 1 : 0)

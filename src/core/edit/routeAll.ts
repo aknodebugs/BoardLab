@@ -16,7 +16,9 @@ import { usualWidth } from './edit'
 import { routeNegotiated } from './route/engine'
 import { dropBad } from './route/tidy'
 import { Effort } from './route/effort'
-import { loadVias } from './route/loadVias'
+import { pairsOf } from '../quality/common'
+import { relieve } from './route/relief'
+import { loadVias, solidLoads } from './route/loadVias'
 import { stitchGround } from './route/stitch'
 import { addTrunks, TRUNK } from './route/trunk'
 
@@ -114,8 +116,14 @@ function routeBest(board: Board, o: RouteAllOptions): RouteAllResult {
     if (n < r.open) r = { ...r, board: x, open: n }
   }
   // Versorgung mit hohem Strom, die an Engstellen schmaler wurde: Fläche in Sollbreite dazu; frisch verlegte Platine: Masseflächen zum Schluss nähen
-  let b = addTrunks(r.board, new Set(board.tracks), o.width)
-  if (fresh && !o.nets && !r.stopped) b = stitchGround(loadVias(b, new Set((board.pours ?? []).filter(p => !p.firm).map(p => p.net)), o.width, o.via), o.via)
+  const old = new Set(board.tracks), trunks = (x: Board) => addTrunks(x, old, o.width, n => o.viaFor?.(n) ?? o.via)
+  if (!r.stopped && fresh && !o.nets) {
+    const poured = new Set((board.pours ?? []).map(p => p.net)), pairs = new Set(pairsOf(r.board).flatMap(x => [x.p, x.n])), nr = netRules(r.board), lo = rulesOf(r.board).trackWidth
+    const x = relieve(r.board, old, o.width, n => !poured.has(n) && !pairs.has(n) && o.width(n) <= TRUNK, trunks, (y, nets) => { const q = routeNegotiated(y, { nets, width: o.width, minWidth: n => Math.min(nr[n]?.trackWidth ?? lo, TRUNK), via: o.via, viaFor: o.viaFor, work: 4e6, effort, pairs: false, planes: [], shouldStop: o.shouldStop }).board, f = new Set(y.tracks), fv = new Set(y.vias); return refillZones(dropBad(q, new Set(q.tracks.filter(t => !f.has(t))), new Set(q.vias.filter(v => !fv.has(v)))).board).board })
+    if (x !== r.board) r = { ...r, board: x }
+  }
+  let b = trunks(r.board)
+  if (fresh && !o.nets && !r.stopped) b = stitchGround(loadVias(solidLoads(b, o.width), new Set((board.pours ?? []).filter(p => !p.firm).map(p => p.net)), o.width, o.via), o.via)
   return b === r.board ? r : { ...r, board: b, ms: Date.now() - t0 }
 }
 function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllResult {

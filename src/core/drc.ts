@@ -1,6 +1,6 @@
 // Volle Regelprüfung (DRC) der Platine gegen Entwurfsregeln, Netzklassen und Fertigungsprofil.
 // Rein geometrisch auf dem Board-Modell; Kupferflächen zählen so, wie sie gefüllt sind.
-import { stripWidth } from './edit/route/trunk'
+import { PINCH_DT, thinTracks } from './edit/route/pinch'
 import type { Board, Footprint, Pad, Shape, Vec2 } from './model'
 import { isBanned, isFiducial, isPin, isTestPoint, maskGrowOf, viaLayers, viaOn } from './model'
 import { lengthReport, netSpot } from './edit/lengths'
@@ -272,14 +272,9 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   out.push(...mainsChecks(board))
 
   // ---------- Leiterbahnbreite ----------
-  const necks = neckSegments(board, rules.trackWidth, t => rule(t.net).trackWidth)
-  for (const [i, t] of board.tracks.entries()) {
-    if (!t.layer.endsWith('.Cu')) continue
-    const limit = rule(t.net).trackWidth
-    // in einer Leistungsfläche zählt das Kupfer quer zur Bahn, nicht die Bahn allein
-    const w = t.w < limit - EPS && !necks.has(i) ? stripWidth(board, t) : limit
-    if (w < limit - EPS) out.push({ kind: 'width', severity: 'error', text: `Leiterbahn ${netName(t.net)}${cls(t.net)}: ${mm(w)} mm breit, verlangt ${mm(limit)} mm`, at: { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, layer: t.layer, value: w, limit })
-  }
+  // kurze Engstelle zwischen breitem Kupfer: Warnung mit gerechneter Erwärmung statt Fehler, solange sie unter 10 K bleibt
+  for (const { t, w, limit, short, heat: h } of thinTracks(board, n => rule(n).trackWidth, rules))
+    out.push({ kind: 'width', severity: short ? 'warn' : 'error', text: `Leiterbahn ${netName(t.net)}${cls(t.net)}: ${mm(w)} mm breit, verlangt ${mm(limit)} mm${short ? ` – kurze Engstelle (${mm(h!.len, 1)} mm), Erwärmung dort höchstens ${mm(Math.max(0.1, h!.dT), 1)} K (geschätzt, Wärmeleitung im Kupfer), zulässig ${PINCH_DT} K` : ''}`, at: { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, layer: t.layer, value: w, limit })
 
   // ---------- Vias ----------
   for (const v of board.vias) {
