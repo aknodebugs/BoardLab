@@ -1626,7 +1626,7 @@ export class Session {
       if (l2[0].clean && l2[0].cost < list[0].cost * 0.97) { list = l2; plan = better.plan; pinNote = better.text } else { this.board = keep.board }
     }
     // die übrigen Varianten; die ersten beiden liegen schon vor
-    list = frame ? this.placeList(sized, 5, share()) : [...list, ...this.placeList(sized, 5, share(), 2)].sort(betterLayout)
+    list = frame ? this.placeList(sized, 5, share()) : [...list, ...this.placeList(sized, 5, share(), 2, list[0].known)].sort(betterLayout)
     this.plan = this.planFor = plan
     let placed = this.takePlace(list[0], sized), tight = ''
     if (!list[0].clean && wish.w && wish.h) {
@@ -1660,7 +1660,7 @@ export class Session {
         // 25 Punkte sind ein Richtwert – mehr, als sich gute Anordnungen desselben Entwurfs in der Note unterscheiden.
         const errors = runDrc(this.need()).violations.filter(v => v.severity === 'error' && v.kind !== 'open').length
         return { board: this.need(), open: r.open_after, errors, quality: (layoutQuality(this.need()).score ?? 0) - (errors ? 25 : 0), info: { p, r } }
-      }, { most: 5, budgetMs: Math.min(Math.max(18_000, until), Math.max(5000, this.rest() - 3000)), onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() })!
+      }, { most: 3, budgetMs: Math.min(Math.max(18_000, until), Math.max(5000, this.rest() - 3000)), onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() })!
       if (this.cancelled?.()) throw new Cancelled()
       this.board = best.board; placed = best.info.p; routed = best.info.r
       // was offen blieb, bekommt die übrige Zeit; schlechter darf es nicht werden
@@ -1755,8 +1755,8 @@ export class Session {
     return { plan: next, text: `Pins nach der Lage getauscht (Kreuzungen am Controller ${r.crossBefore} → ${r.crossAfter}): ${next.gpio.filter(g => plan.gpio.find(q => q.signal === g.signal)?.pin !== g.pin).map(g => `${g.signal} → ${g.pin}`).join(', ')}` }
   }
   /** Varianten der Anordnung, beste zuerst (die Platine bleibt unverändert) */
-  private placeList(a: PlaceArgs, variants: number, budgetMs: number, from = 0): Candidate[] {
-    const list = candidates(this.need(), a, { variants, from, budgetMs: Math.min(budgetMs, this.rest() - 2000), follow: followOutline, onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() })
+  private placeList(a: PlaceArgs, variants: number, budgetMs: number, from = 0, known?: number): Candidate[] {
+    const list = candidates(this.need(), a, { variants, from, known, budgetMs: Math.min(budgetMs, this.rest() - 2000), follow: followOutline, onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() })
     if (this.cancelled?.()) throw new Cancelled()
     if (!list.length && !from) throw new Error('Auf der Platine stehen keine Bauteile, die sich anordnen lassen – erst sync_to_board.')
     return list

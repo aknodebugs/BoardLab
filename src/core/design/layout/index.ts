@@ -23,7 +23,7 @@ export interface LayoutOptions {
   aspect?: number; seed?: number; join?: PlaceJoin[]
   /** Bauteile, die stehen bleiben */ fixed?: string[]
   /** Kante je Stecker (Bezeichner → Seite) */ edges?: Record<string, Side>
-  /** Zahl der Varianten */ variants?: number; /** erst ab dieser rechnen: Die davor liegen schon vor (gleiche Platine, gleiche Vorgaben) */ from?: number
+  /** Zahl der Varianten */ variants?: number; /** erst ab dieser rechnen: Die davor liegen schon vor (gleiche Platine, gleiche Vorgaben) */ from?: number; /** Flächenfaktor daraus (LayoutResult.known) */ known?: number
   /** Befestigungslöcher dürfen in die Ecken gesetzt werden, auch wenn das Maß feststeht (sonst bleiben sie dann stehen) */ holesFree?: boolean
   /** Lochbild eines vorhandenen Rahmens: Abstand der vier Löcher in mm, bleibt auch, wenn die Platine wächst (dann als starre Gruppe verschiebbar) */ holePitch?: number
   /** Motoranschlüsse (Index der Bauteile), die je an eine Ecke bzw. einen Arm gehören */ arms?: number[]
@@ -37,6 +37,7 @@ export interface LayoutResult extends PlaceResult {
   clean: boolean
   /** Bauteile, die sich überdecken („C1/J8") – nur wenn die Anordnung nicht aufgeht */ overlaps?: string[]
   aspect: number; seed: number
+  /** Flächenfaktor, mit dem die Suche nach der Größe weitergeht */ known?: number
 }
 
 interface Item { unit: Unit; parts: Placed[]; refs: string[]; hole?: boolean }
@@ -210,7 +211,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   // große Platinen: ein Schritt kostet dort mehr (Einheiten × Netze), deshalb ist die Gesamtarbeit gedeckelt – feste
   // Schrittzahl statt Uhr, damit dieselbe Platine immer dieselbe Anordnung gibt
   const steps = Math.round(Math.min(4000 + 550 * units.length, 1.1e6 / Math.max(1, units.length)))
-  let known = 0   // Flächenfaktor, mit dem die letzte Variante aufging
+  let known = o.known ?? 0   // Flächenfaktor, mit dem die letzte Variante aufging
   const seed0 = seedOf(o.seed) % 100000
   const run = (area: Area, seed: number, st: number, start?: State[], loose = 0, g = gap, m = margin) => floorplan(units, area, { gap: g, margin: m, loose, steps: st, seed, netW, stop, start, even: fit ? 0.5 : 0 })
   const out: LayoutResult[] = [], n = Math.max(1, o.variants ?? 1)
@@ -284,6 +285,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     const r = (c1.bad > 0) !== (c2.bad > 0) ? (c1.bad > 0 ? c2 : c1) : c1.cost <= c2.cost ? c1 : c2
     out.push(finish(r.st, w, h, r, a, seed))
   }
+  if (known) for (const r of out) r.known = known
   return out.sort(better)
 
   /** Bauteil in seiner wirklichen, schrägen Lage (nur für feststehende Teile) – für alle vier Drehungen gleich */
