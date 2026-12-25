@@ -1,12 +1,13 @@
 // Layout-Editor, Seitenleiste oben: Einstellungen (Raster, Breite, Via, Schieben/Ausweichen) und die Auswahl mit Position, Breite, Mäander und Netz je Pad
 import type { ReactNode } from 'react'
+import { isPin } from '@core/model'
 import type { Board, Footprint, Track, Vec2, Via } from '@core/model'
 import { isFiducial, isTestPoint } from '@core/model'
-import { moveItems, rotateFootprint, setPadNet, trackRun, usualWidth, type Pick } from '@core/edit/edit'
+import { moveItems, rotateFootprint, setPadNet, trackRun, type Pick } from '@core/edit/edit'
 import { meanderForLength, meanderPoints, pathLength, type MeanderOptions } from '@core/edit/routeTools'
 import { netRules, type DesignRules } from '@core/rules'
 import { fmt, layerName } from '../../util'
-import { WIDTHS, type Route, type Tool } from '../geo'
+import { WIDTHS, type Tool } from '../geo'
 import { num, r3 } from '../fields'
 
 /** Einstellungen des Mäanders in der Seitenleiste */
@@ -26,19 +27,11 @@ export function meanderPreview(board: Board, check: { rules: DesignRules }, tool
   return { meaTrack, meaClr, meaMin, meaOpt, meaFit, meaUse, meaPts, meaLen }
 }
 
-export function SettingsPanel({ board, grid, setGrid, width, setWidth, route, setRoute, viaSize, setViaSize, shove, setShove, avoid, setAvoid, pgap, setPgap }: {
-  board: Board; grid: number; setGrid(g: number): void; width: number; setWidth(w: number): void; route: Route | null; setRoute(r: Route | null): void
-  viaSize: { d: number; drill: number }; setViaSize(v: { d: number; drill: number }): void; shove: boolean; setShove(b: boolean): void
-  avoid: boolean; setAvoid(b: boolean): void; pgap: number; setPgap(g: number): void
-}) {
+/** Vorgaben zum Verlegen, die nicht in der Kopfleiste stehen */
+export function SettingsPanel({ viaSize, setViaSize, pgap, setPgap }: { viaSize: { d: number; drill: number }; setViaSize(v: { d: number; drill: number }): void; pgap: number; setPgap(g: number): void }) {
   return <>
-    <h3 data-help="layout-route">Einstellungen</h3>
-    <label className="field"><span>Raster</span><select value={grid} onChange={e => setGrid(+e.target.value)}>{[0.025, 0.05, 0.1, 0.25, 0.5, 1, 1.27, 2.54].map(g => <option key={g} value={g}>{fmt(g, 3).replace(/0+$/, '').replace(/,$/, '')} mm</option>)}</select></label>
-    <label className="field"><span>Leiterbahnbreite</span><select value={width} title="Beim Verlegen ändern + und − die Breite ab dem nächsten Knick" onChange={e => { const w = +e.target.value; setWidth(w); if (route) setRoute({ ...route, w: w || usualWidth(board, route.net) }) }}><option value={0}>wie im Netz üblich</option>{WIDTHS.map(w => <option key={w} value={w}>{fmt(w, 2)} mm</option>)}</select></label>
-    <label className="field"><span>Via Ø / Bohrung</span><span className="pair">{num(viaSize.d, d => setViaSize({ ...viaSize, d }), 0.3)}{num(viaSize.drill, drill => setViaSize({ ...viaSize, drill }), 0.15)}</span></label>
-
-    <label className="check line" data-help="layout-shove" title="Fremde Leiterbahnen auf derselben Lage werden im Regelabstand zur Seite geschoben (immer 45°), statt dass die neue Bahn ausweichen muss. Pads, Vias und die Platinenkante bleiben fest."><input type="checkbox" checked={shove} onChange={e => setShove(e.target.checked)} />Fremde Bahnen wegschieben (Push-and-Shove)</label>
-    <label className="check line" title="Beim Verlegen läuft die Leiterbahn im Regelabstand um fremdes Kupfer herum, statt hindurch"><input type="checkbox" checked={avoid} onChange={e => setAvoid(e.target.checked)} />Hindernissen ausweichen</label>
+    <h3 data-help="layout-route">Verlegen</h3>
+    <label className="field"><span>Via Ø / Bohrung</span><span className="pair">{num(+viaSize.d.toFixed(3), d => setViaSize({ ...viaSize, d }), 0.3)}{num(+viaSize.drill.toFixed(3), drill => setViaSize({ ...viaSize, drill }), 0.15)}</span></label>
     <label className="field" title="Freier Abstand zwischen den Bahnen beim parallelen Verlegen (Umschalt+Klick auf mehrere Startpunkte)"><span>Abstand parallel</span><select value={pgap} onChange={e => setPgap(+e.target.value)}><option value={0}>aus den Regeln</option>{[0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.8, 1, 1.27, 2, 2.54].map(w => <option key={w} value={w}>{fmt(w, 2)} mm</option>)}</select></label>
   </>
 }
@@ -65,7 +58,7 @@ export function SelectionPanel({ board, commit, picks, one, fp, tr, vi, xyFields
       const ts = picks.filter(p => p.k === 'track').map(p => board.tracks[p.i]).filter(Boolean)
       const ws = [...new Set(ts.map(t => t.w))].sort((a, b) => a - b), len = ts.reduce((s, t) => s + Math.hypot(t.a.x - t.b.x, t.a.y - t.b.y), 0)
       return <div className="widthbox" data-help="layout-width">
-        <div className="hint">{ts.length > 1 ? `${ts.length} Stücke, ${fmt(len, 1)} mm lang` : 'Ein Stück'} · Breite {ws.length === 1 ? fmt(ws[0], 2) : `${fmt(ws[0], 2)}–${fmt(ws[ws.length - 1], 2)}`} mm</div>
+        <div className="hint">{(ns => ns.length > 3 ? `${ns.length} Netze: ` : `${ns.length > 1 ? 'Netze' : 'Netz'} ${ns.join(', ')}: `)([...new Set(ts.map(t => netName(t.net)))])}{ts.length > 1 ? `${ts.length} Stücke, ${fmt(len, 1)} mm lang` : 'Ein Stück'} · Breite {ws.length === 1 ? fmt(ws[0], 2) : `${fmt(ws[0], 2)}–${fmt(ws[ws.length - 1], 2)}`} mm</div>
         <div className="libchips">{WIDTHS.map(w => <button key={w} className={ws.length === 1 && Math.abs(ws[0] - w) < 1e-9 ? 'on' : ''} onClick={() => setSelWidth(w)}>{fmt(w, 2)}</button>)}</div>
         <label className="field"><span>Breite</span><span className="pair"><input type="number" min={0.05} step={0.05} key={ws.join()} defaultValue={ws.length === 1 ? ws[0] : ''} placeholder="mm" onKeyDown={e => { if (e.key === 'Enter') { const n = parseFloat((e.target as HTMLInputElement).value.replace(',', '.')); if (n > 0) setSelWidth(n) } }} onBlur={e => { const n = parseFloat(e.target.value.replace(',', '.')); if (n > 0 && !(ws.length === 1 && Math.abs(ws[0] - n) < 1e-9)) setSelWidth(n) }} /><em>mm · + / −</em></span></label>
       </div>
@@ -94,9 +87,9 @@ export function SelectionPanel({ board, commit, picks, one, fp, tr, vi, xyFields
       <div className="hint">{meaPts && meaPts.length > 2 ? `Aus ${fmt(Math.hypot(meaTrack.a.x - meaTrack.b.x, meaTrack.a.y - meaTrack.b.y), 2)} mm werden ${fmt(meaLen, 2)} mm${meaFit ? ` (Ausschlag ${fmt(meaFit.amp, 2)} mm)` : ''}.` : 'Die Leiterbahn ist für diesen Schenkelabstand zu kurz.'}{meaOpt.pitch < meaTrack.w + meaClr - 1e-9 ? ` Achtung: Schenkelabstand unter Breite + Regelabstand (${fmt(meaTrack.w + meaClr, 2)} mm).` : ''}{meaFit && meaFit.length < mea.target - 0.05 ? ' Die Ziellänge wird mit diesem Ausschlag nicht erreicht.' : ''}</div>
       <button className="wide" disabled={!meaPts || meaPts.length <= 2} onClick={insertMeander}>Mäander einfügen</button>
     </details>}
-    {fp && one && fp.pads.some(p => p.type !== 'np_thru') && <>
+    {fp && one && fp.pads.some(p => isPin(p)) && <>
       <div className="hint">Netz je Pad. Eine Leiterbahn, die auf einem Pad ohne Netz endet, weist es automatisch zu.</div>
-      <div className="list padnets">{fp.pads.map((p, pi) => p.type === 'np_thru' ? null : <div key={pi} className="item"><span>Pad {p.num || '–'}</span>
+      <div className="list padnets">{fp.pads.map((p, pi) => !isPin(p) ? null : <div key={pi} className="item"><span>Pad {p.num || '–'}</span>
         <select value={p.net} onChange={e => commit(setPadNet(board, one.i, pi, +e.target.value))}><option value={0}>– kein Netz –</option>{netOptions}</select></div>)}</div>
       <div className="row newnet"><input placeholder="Neues Netz, z. B. VBUS" value={newNet} onChange={e => setNewNet(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') makeNet() }} /><button disabled={!newNet.trim()} onClick={makeNet}>Anlegen</button></div>
     </>}

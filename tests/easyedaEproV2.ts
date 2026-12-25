@@ -1,10 +1,16 @@
-// Import der älteren EasyEDA-Pro-Projektdatei .epro („V2", easyeda/eproV2.ts) und die mitgelieferten Bauformen
-// für „Auf die Platine" (Schematic.footprints).
+// Import der älteren EasyEDA-Pro-Projektdatei .epro („V2", easyeda/eproV2.ts) mit Schaltplan und Platine, dieselben
+// Dokumente aus der alten Datenbank .eprj und die mitgelieferten Bauformen für „Auf die Platine" (Schematic.footprints).
 //   npx tsx tests/easyedaEproV2.ts
 // Die Datei hier ist klein und selbst gebaut; die Feldreihenfolge stammt aus einem echten Projekt, das einmal als
 // .epro und einmal als .epro2 gespeichert und verglichen wurde (eigene Projekte gehören nicht ins Repo).
+import { docsOfV2 } from '../src/core/easyeda/eproV2'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
 import { importBoard } from '../src/core/importBoard'
+import { checkLayout } from '../src/core/edit/copper'
+import { polyArea } from '../src/core/geom'
 import { buildNetlist } from '../src/core/schematic/schematic'
 import { syncToBoard } from '../src/core/schematic/toBoard'
 import type { Footprint } from '../src/core/model'
@@ -83,9 +89,85 @@ const net = (ref: string, n: string) => { const f = r.board.footprints.find(x =>
 ok(net('R1', '2') === 'MID' && net('R2', '1') === 'MID', 'Pads tragen das Netz aus dem Schaltplan')
 
 console.log('Platine im V2-Format')
-const zip2 = zipSync({ 'project.json': strToU8(JSON.stringify(project)), 'SYMBOL/symR.esym': strToU8(sym), 'FOOTPRINT/fpR.efoo': strToU8(foo), 'SHEET/sch1/1.esch': strToU8(sheet), 'PCB/p1.epcb': strToU8(L(['DOCTYPE', 'PCB', '1.8'], ...Array.from({ length: 20 }, (_, i) => ['LAYER', i + 1, 'X', 'Lage', 3, '#000', 1, '#000', 1]))) })
+const MIL = 0.0254
+const fpc = (id: string, ref: string, x: number, y: number, rot: number, layer: number) => [
+  ['COMPONENT', id, 0, layer, x, y, rot, { Name: '' }, 0],
+  ['ATTR', id + 'a', 0, id, layer === 2 ? 4 : 3, x, y + 40, 'Designator', ref, 0, 1, 'default', 45, 6, 0, 0, 3, 0, 0, 0, 0, 0], ['ATTR', id + 'b', 0, id, 3, null, null, 'Footprint', 'fpR', 0, 0, 'default', 45, 6, 0, 0, 3, 0, 0, 0, 0, 0], ['ATTR', id + 'c', 0, id, 3, null, null, 'Device', 'devR', 0, 0, 'default', 45, 6, 0, 0, 3, 0, 0, 0, 0, 0]]
+const pcb = L(['DOCTYPE', 'PCB', '1.8'], ['HEAD', { editorVersion: '2.2.42.2' }], ['CANVAS', 0, 0, 'mil', 5, 5, 5, 5, 1, 1, 2, 0, 5],
+  ...([[1, 'TOP', 3], [2, 'BOTTOM', 3], [3, 'TOP_SILK', 3], [4, 'BOT_SILK', 3], [11, 'OUTLINE', 3], [12, 'MULTI', 3], [13, 'DOCUMENT', 1], [15, 'SIGNAL', 3], [16, 'SIGNAL', 0]] as [number, string, number][]).map(([id, t, use]) => ['LAYER', id, t, t, use, '#ff0000', 1, '#7f0000', 1]),
+  ['LAYER_PHYS', 5, '', 0.394, 3.3, 0.02, 1], ['LAYER_PHYS', 1, null, 1.378, null, null, 1], ['LAYER_PHYS', 101, 'PP', 30, 4.5, 0, 1], ['LAYER_PHYS', 15, null, 0.6, null, null, 1], ['LAYER_PHYS', 102, 'FR4', 28, 4.5, 0, 1], ['LAYER_PHYS', 2, null, 1.378, null, null, 1],
+  ['NET', '', null, null, 1, null, 0, null], ['NET', 'VCC', null, null, 1, null, 0, null], ['NET', 'D+', null, null, 1, 'USB', 1, null], ['NET', 'D-', null, null, 1, 'USB', 0, null],
+  ['RULE', '1', 'Abstand', 1, ['mm', [[8], [6, 6], [6, 6, 6], [6, 6, 6, 6], [6, 6, 6, 6, 6], [6, 6, 6, 6, 6, 6], [6, 6, 6, 6, 6, 6, 6], [6, 6, 6, 6, 6, 6, 6, 6], [12, 12, 12, 12, 12, 12, 12, 12], [7, 7, 7, 7, 7, 7, 7, 7, 7]]]],
+  ['RULE', '3', 'Breite', 1, ['mm', 6, 10, 100]], ['RULE', '3', 'Last', 0, ['mm', 20, 40, 200]], ['RULE', '5', 'Via', 1, ['mm', 10, 12, 200, 5, 6, 120]], ['RULE', '7', 'Kupfer', 1, ['mm', 11, 13, '0', 9, 14, 90, 0, '1', 10, 10, 90]], ['RULE', '9', 'Lack', 1, ['mm', 3, 3, -1000, -1000, 2, 2]],
+  ['RULE_SELECTOR', ['NET', 'VCC'], 4, { 3: 'Last' }],
+  ['POLY', 'e1', 0, '', 11, 10, [0, 0, 'L', 2000, 0, 2000, 900, 'ARC', 90, 1900, 1000, 'L', 0, 1000, 0, 0], 0],
+  ...fpc('c1', 'R1', 300, 500, 0, 1), ...fpc('c2', 'R2', 900, 500, 90, 2), ['PAD_NET', 'c1', '1', 'VCC', 'e2'], ['PAD_NET', 'c1', '2', 'GND', 'e3'], ['PAD_NET', 'c2', '1', 'VCC', 'e2'], ['PAD_NET', 'c2', '2', 'GND', 'e3'],
+  ['LINE', 'l1', 0, 'VCC', 1, 270, 500, 270, 300, 10, 0], ['LINE', 'l2', 0, 'VCC', 1, 270, 300, 900, 300, 10, 0], ['VIA', 'v1', 0, 'VCC', '', 900, 300, 12, 24, 0, null, null, 0], ['LINE', 'l3', 0, 'VCC', 2, 900, 300, 900, 470, 10, 0], ['ARC', 'a1', 0, 'GND', 15, 1500, 500, 1600, 600, 90, 10, 0],
+  ['FILL', 'f1', 0, '', 12, 1, 0, [['CIRCLE', 1800, 200, 60]], 0], ['FILL', 'f2', 0, 'GND', 1, 1, 0, [[1200, 100, 'L', 1300, 100, 1300, 200, 1200, 200, 1200, 100]], 0],
+  ['POUR', 'g1', 0, 'GND', 2, 0.2, 'Masse', 2, [['R', 50, 950, 1900, 900, 0, 0]], ['SOLID', 8], 0, 0], ['REGION', 'r1', 0, 2, 1, [7], [['R', 1000, 900, 100, 100, 0, 0]], 0], ['TEARDROP', 't1', 'VCC', 1, [900, 312, 'L', 850, 305, 850, 295, 900, 288, 900, 312], 0],
+  ['IMAGE', 'i1', 0, 3, 1400, 900, 100, 50, 0, 0, [[0, 0, 'L', 10, 0, 10, 5, 0, 5, 0, 0]], 0], ['STRING', 's1', 0, 3, 1400, 700, 'Hallo', 'Eigen', 40, 8, 0, 0, 3, 0, 0, 0, 0, 0], ['DIMENSION', 'd1', 'LENGTH', 13, 'mm', 6, 1, 1, [0, 0, 0, -200, 2000, -200, 2000, 0], 0], ['ATTR', 'd1', 0, 'd1', 13, 950, -190, '', 2000, 0, 1, 'default', 100, 6, 0, 0, 3, 0, 0, 0, 0, 0],
+  ['PAD', 'p1', 0, 'GND', 12, 'P1', 1700, 800, 0, ['ROUND', 40, 40], ['ELLIPSE', 80, 80], [], 0, 0, 0, 1, 0, null, null, null, null, 0])
+const poured = L(['DOCTYPE', 'POURED', '1.1'], ['POURED', 'x1', 'g1', 0, true, [[6, 6, 'L', 194, 6, 194, 94, 6, 94, 6, 6], [80, 20, 'L', 100, 20, 100, 60, 80, 60, 80, 20]]], ['POURED', 'x2', 'g1', 2, false, [[100, 50, 'L', 110, 50]]])
+const fonts = L(['DOCTYPE', 'FONT', '1.7'], ['FONT', 'Hallo', 'Eigen', 4, 10, false, false, false, 0, 40, 40, [[0, 0, 'L', 4, 0, 4, 4, 0, 4, 0, 0]]])
+const withPcb = { ...project, boards: { S1: { schematic: 'sch1', pcb: 'p1' } }, pcbs: { p1: 'Haupt' } }
+const zip2 = zipSync({ 'project.json': strToU8(JSON.stringify(withPcb)), 'SYMBOL/symR.esym': strToU8(sym), 'FOOTPRINT/fpR.efoo': strToU8(foo), 'SHEET/sch1/1.esch': strToU8(sheet), 'PCB/p1.epcb': strToU8(pcb), 'POUR/p1_0.ecop': strToU8(poured), 'FONT/p1_0.efon': strToU8(fonts) })
+const zipCut = zipSync({ 'project.json': strToU8(JSON.stringify(withPcb)), 'SYMBOL/symR.esym': strToU8(sym), 'FOOTPRINT/fpR.efoo': strToU8(foo), 'SHEET/sch1/1.esch': strToU8(sheet), 'PCB/p1.epcb': strToU8(pcb.trimEnd().slice(0, -8)), 'POUR/p1_0.ecop': strToU8(poured), 'FONT/p1_0.efon': strToU8(fonts) })
+ok(importBoard('x.epro', zipCut).warnings.some(w => /^1 Zeile\(n\) der Datei sind beschädigt/.test(w)) && !importBoard('x.epro', zip2).warnings.some(w => /beschädigt/.test(w)), 'halb kopierte Platine im alten Format wird gemeldet')
+type Bd = ReturnType<typeof importBoard>
+const area = (z: { polys: { x: number; y: number }[][]; holes?: { x: number; y: number }[][][] }) => z.polys.reduce((n, q, i) => n + Math.abs(polyArea(q)) - (z.holes?.[i] ?? []).reduce((m, h) => m + Math.abs(polyArea(h)), 0), 0) / MIL ** 2
+const check = (x: Bd, from: string) => {
+  console.log(`  – ${from}`)
+  const f = (r: string) => x.footprints.find(q => q.ref === r)!, net = (q: { net: number }) => x.nets[q.net]
+  ok(x.copperLayers.join() === 'F.Cu,In1.Cu,B.Cu' && x.outline.length === 2 && near(x.bbox.maxX - x.bbox.minX, 2000 * MIL) && x.outline[0].length > 8, 'Umriss mit Bogen und Ausschnitt, nur benutzte Innenlagen')
+  ok(f('R1').props.LCSC === 'C25804' && net(f('R1').pads[0]) === 'VCC' && f('R2').side === 'bottom' && near(f('R2').pads[0].at.y, -470 * MIL) && net(f('R2').pads[1]) === 'GND', 'Bauteile oben und unten mit Netzen')
+  ok(x.tracks.length === 4 && x.tracks.some(t => t.layer === 'In1.Cu' && !!t.m && net(t) === 'GND') && x.vias.length === 1 && near(x.vias[0].drill, 12 * MIL), 'Leiterbahnen, Bogen auf der Innenlage, Via')
+  const c = checkLayout(x), g = x.zones.find(z => z.pour === 0)!
+  ok(c.clashes.filter(k => k.short).length === 0 && !c.airwires.some(a => x.nets[a.net] === 'VCC'), 'Leiterbahnen treffen ihre Pads, VCC ist verbunden')
+  // Zahlen der Füllung in 10 mil. EasyEDA zieht den Rand mit einem 8-mil-Stift nach: außen 4 mil mehr, Löcher 4 mil enger; dazu der Steg
+  ok(x.zones.filter(z => z.pour === 0).length === 1 && Math.abs(area(g) - (1888 * 888 - 192 * 392)) < 300 && area(g) > 1888 * 888 - 192 * 392, `gespeicherte Füllung mit Loch, Randstift und Steg (${Math.round(area(g))} Quadrat-mil)`)
+  const p = x.pours![0]
+  ok(near(p.clearance, 11 * MIL) && near(p.edgeClearance, 13 * MIL) && p.connect === 'solid' && p.connectSmd === 'relief' && near(p.thermalGap, 9 * MIL) && near(p.spokeWidth, 14 * MIL) && near(p.minWidth, 8 * MIL), 'Regeln der Fläche: Abstände, SMD über Stege, Durchsteckpads voll')
+  ok(near(x.rules!.clearance, 8 * MIL) && near(x.rules!.trackWidth, 6 * MIL) && near(x.rules!.edge, 12 * MIL) && x.rules!.classes!.some(k => k.name === 'Last' && k.nets.join() === 'VCC' && near(k.trackWidth!, 20 * MIL)) && x.rules!.diffPairs?.[0].p === 'D+' && near(x.maskExpansion!, 3 * MIL, 1e-2), 'Entwurfsregeln, Netzklasse, Differenzpaar, Lötstopp')
+  ok(near(x.copperThickness['In1.Cu'], 0.6 * MIL, 1e-4) && x.thickness === 1.6, 'Lagenaufbau')
+  ok(x.pourCutouts?.length === 1 && x.pourCutouts[0].bans!.join() === 'pour' && x.zones.some(z => z.tear) && x.zones.some(z => z.layer === 'F.Cu' && !z.tear && Math.abs(area(z) - 10000) < 1), 'Sperrbereich, Teardrop, Kupferfüllung')
+  ok(x.graphics.some(q => q.layer === 'F.SilkS' && q.shape.t === 'poly' && q.shape.fill) && x.texts.some(t => t.text === 'Hallo' && t.glyphs?.face === 'Eigen') && x.texts.some(t => t.text === '50.8mm' && t.layer === 'Dwgs.User'), 'Bild, Text mit eigener Schrift, Bemaßung')
+  ok(f('P1').lib === 'EasyEDA:SolderPad' && net(f('P1').pads[0]) === 'GND' && !!x.schematic && !x.warnings.some(w => /noch nicht|nicht übernommen/.test(w)), 'freies Pad; Schaltplan dabei: ' + x.warnings.join(' | ').slice(0, 160))
+}
 const b2 = importBoard('Testprojekt.epro', zip2)
-ok(!!b2.schematic && (b2.warnings ?? []).some(w => /\.epro2/.test(w) && /Platine/.test(w)), 'Platine noch nicht gelesen – ehrlicher Hinweis, Schaltplan trotzdem da')
+check(b2, 'aus der .epro')
+
+// dieselben Dokumente aus der alten Datenbank (.eprj), gebaut mit node:sqlite
+type Db = { exec(sql: string): void; prepare(sql: string): { run(...a: unknown[]): void }; close(): void }
+const sqlite = await import('node:sqlite').then(m => m as unknown as { DatabaseSync: new (p: string) => Db }, () => null)
+if (!sqlite) console.log('  (node:sqlite fehlt in dieser Node-Version – .eprj-Test übersprungen)')
+else {
+  const tmp = mkdtempSync(join(tmpdir(), 'eprj-')), file = join(tmp, 'Alt.eprj')
+  try {
+    const db = new sqlite.DatabaseSync(file)
+    db.exec(`CREATE TABLE projects (uuid TEXT PRIMARY KEY, name TEXT, boards TEXT DEFAULT ('[],{}'));
+      CREATE TABLE documents (uuid TEXT, title TEXT, display_title TEXT, docType INTEGER, dataStr TEXT, sheet_id INTEGER, schematic_uuid TEXT);
+      CREATE TABLE components (uuid TEXT, title TEXT, display_title TEXT, docType INTEGER, dataStr TEXT);
+      CREATE TABLE devices (uuid TEXT, title TEXT, display_title TEXT); CREATE TABLE attributes (key TEXT, value TEXT, device_uuid TEXT);
+      CREATE TABLE schematics (uuid TEXT, name TEXT, display_name TEXT); CREATE TABLE coppers (path TEXT, dataStr TEXT); CREATE TABLE texts (path TEXT, dataStr TEXT);`)
+    const put = (t: string, ...v: unknown[]) => db.prepare(`INSERT INTO ${t} VALUES (${v.map(() => '?').join()})`).run(...v)
+    put('projects', 'u', 'Alt', JSON.stringify([{ sch: 'sch1', name: 'S1', pcb: 'p1' }]))
+    put('documents', 'sh1', 'versorgung', 'Versorgung', 1, sheet, 1, 'sch1'); put('documents', 'p1', 'haupt', 'Haupt', 3, pcb, 1, ''); put('documents', 'pn', 'panel', 'Frontplatte', 26, pcb, 1, '')
+    put('components', 'symR', 'res', 'RES', 2, sym); put('components', 'fpR', 'r0603', 'R0603', 4, foo); put('devices', 'devR', 'rc0603', 'RC0603')
+    for (const [k, v] of Object.entries(project.devices.devR.attributes)) put('attributes', k, v, 'devR')
+    put('schematics', 'sch1', 's1', 'S1'); put('coppers', 'p1_0', poured); put('texts', 'p1_0', fonts)
+    db.close()
+    const x = importBoard('Alt.eprj', new Uint8Array(readFileSync(file)))
+    check(x, 'aus der .eprj')
+    ok(x.schematic!.symbols.length === 2 && x.footprints.length === b2.footprints.length && x.graphics.length === b2.graphics.length, 'Datenbank und Archiv ergeben dieselbe Platine; die Frontplatte zählt nicht als Platine')
+  } finally { rmSync(tmp, { recursive: true, force: true }) }
+}
+
+{
+  // Schriftstil des alten Formats: Größe und Bezugspunkt (senkrecht 0 oben … 2 unten, waagerecht 0 links … 2 rechts)
+  const text = [['DOCTYPE', 'SCH', '1.1'], ['FONTSTYLE', 'st1', null, null, null, 24, 0, 0, 0, null, 0, 2], ['FONTSTYLE', 'st2', null, null, null, null, null, null, null, null, null, null], ['TEXT', 'e1', 10, 20, 0, 'a', 'st1', 0], ['TEXT', 'e2', 10, 20, 0, 'b', 'st2', 0]].map(r => JSON.stringify(r)).join('\n')
+  const l = docsOfV2({ title: '', devices: [], symbols: [], footprints: [], schematics: [], sheets: [{ uuid: 's', schematic: 'x', title: '', order: 1, text }], pcbs: [], boards: [] })[0].objs.filter(o => o.type === 'TEXT').map(o => `${o.d.fontSize}/${o.d.align}`)
+  ok(l.join() === '24/RIGHT_TOP,undefined/undefined', `Schriftgröße und Ausrichtung freier Texte (${l.join()})`)
+}
 
 if (failed) { console.log(`\n${failed} Fehler`); process.exit(1) }
 console.log('\nalle Prüfungen bestanden')

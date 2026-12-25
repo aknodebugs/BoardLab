@@ -23,6 +23,18 @@ ok(!('error' in pd) && pd.show === 'd' && near(pd.v, 3.2) && pd.expr === 'loch*2
 const pr = parseDimInput('R3', () => undefined), pn = parseDimInput('Rand', n => (n === 'Rand' ? 4 : undefined))
 ok(!('error' in pr) && pr.show === 'r' && pr.v === 3 && !pr.expr && !('error' in pn) && pn.v === 4 && pn.expr === 'Rand', '„R3" = Radius 3, aber „Rand" ist ein Parameter')
 
+// Komma als Trennzeichen in min/max, wo es eindeutig ist; sonst Fehler statt einer geratenen Zahl
+ok(val('min(1,2)') === 1 && val('max(3,4)') === 4 && val('min(1.5,2)') === 1.5 && val('max(1.5,2,3)') === 3 && val('min(breite,2)', { breite: 9 }) === 2 && val('min(5mm,2)') === 2, '„min(1,2)" = 1, „max(3,4)" = 4, „min(5mm,2)" = 2')
+ok(val('sqrt(2,25)') === 1.5 && val('max((1,5); 1)') === 1.5 && val('min(sqrt(2,25),3)') === 1.5 && val('max(1,5; 1) + 0,5') === 2, 'Dezimalkomma bleibt in sqrt(), Klammern, mit „;" und hinter der Funktion')
+ok(/mehrdeutig/.test(err('max(1,2,3)')) && /mehrdeutig/.test(err('min(breite, 2,5)', { breite: 9 })) && /genau einen/.test(err('sqrt(4;9)')) && /mindestens/.test(err('min()')), `mehrdeutiges Komma: „${err('max(1,2,3)')}"`)
+{ // R, r, D und R3 als Parameternamen
+  const vars: Record<string, number> = { R: 10, r: 3, D: 8, R3: 7 }, dim = (t: string, l: (n: string) => number | undefined = n => vars[n]) => { const x = parseDimInput(t, l); return 'error' in x ? 'Fehler' : `${x.show ?? '-'} ${x.v} ${x.expr ?? '-'}` }
+  ok(dim('R + 1') === '- 11 R + 1' && dim('D*2') === '- 16 D*2' && dim('r / 2') === '- 1.5 r / 2' && dim('R3 + 1') === '- 8 R3 + 1' && dim('R') === '- 10 R', 'Parameter R, r, D, R3 bleiben in der Formel')
+  const no = () => undefined
+  ok(dim('R + 1', no) === 'Fehler' && dim('D - 2', no) === 'Fehler', '„R + 1" ohne Parameter R ist ein Fehler, nicht 1')
+  ok(dim('R 3') === 'r 3 -' && dim('R(2+1)') === 'r 3 -' && dim('D 6') === 'd 6 -' && dim('R3', no) === 'r 3 -' && dim('R2,5') === 'r 2.5 -' && dim('R = 5') === 'r 5 -' && dim('Ø R') === 'd 10 R' && dim('R r*2') === 'r 6 r*2', 'R/D als Vorsatz vor Zahl, Klammer oder Name')
+}
+
 console.log('Parameter')
 {
   const { values, errors } = paramValues([{ name: 'breite', expr: '72' }, { name: 'halb', expr: 'breite/2' }, { name: 'a', expr: 'b+1' }, { name: 'b', expr: 'a+1' }])

@@ -11,8 +11,8 @@
 // Reine Funktionen, keine Abhängigkeit von Prüfmodulen – die Prüfungen rufen splitWaived selbst auf.
 import type { Vec2 } from '../model'
 
-export type WaiverArea = 'drc' | 'review' | 'order' | 'erc' | 'check'
-export const WAIVER_AREA: Record<WaiverArea, string> = { drc: 'Regelprüfung', review: 'Entwurfsprüfung', order: 'Bestellampel', erc: 'Schaltplanprüfung', check: 'Prüfung' }
+export type WaiverArea = 'drc' | 'review' | 'order' | 'erc' | 'check' | 'dfm'
+export const WAIVER_AREA: Record<WaiverArea, string> = { drc: 'Regelprüfung', review: 'Entwurfsprüfung', order: 'Bestellampel', erc: 'Schaltplanprüfung', check: 'Prüfung', dfm: 'Fertigung und Bestückung' }
 
 export interface Waiver {
   /** stabiler Schlüssel (waiverKey) */

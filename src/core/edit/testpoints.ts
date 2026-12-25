@@ -3,7 +3,7 @@
 // Kupferfläche oder am Ende einer kurzen Stichleitung (nur 0°/45°/90°) – und sortiert sie nach Nähe, Art und Platz.
 // Prüfpunkte stehen nur auf der Platine: nicht in Stückliste und Bestückungsliste.
 import type { Board, Footprint, Graphic, Side, Vec2 } from '../model'
-import { isTestPoint } from '../model'
+import { isTestPoint, viaOn } from '../model'
 import { addTracks, flipFootprint, nextRef, placeFootprint, usualWidth } from './edit'
 import { buildRouteGrid, pathFree } from './pathfind'
 import { spotChecker } from './freeSpot'
@@ -132,7 +132,7 @@ function spotsOn(board: Board, net: number, d: number, side: Side, anchor: Vec2)
   const w = Math.min(usualWidth(board, net), d)
   const anchors: { at: Vec2; what: string }[] = []
   const addAnchor = (at: Vec2, what: string) => { if (!anchors.some(a => Math.hypot(a.at.x - at.x, a.at.y - at.y) < 0.05)) anchors.push({ at, what }) }
-  for (const v of board.vias) if (v.net === net) addAnchor(v.at, 'vom Via')
+  for (const v of board.vias) if (v.net === net && viaOn(v, L, board)) addAnchor(v.at, 'vom Via')
   for (const f of board.footprints) for (const p of f.pads) {
     if (p.net !== net || p.type === 'np_thru' || !(p.type === 'thru' || p.layers.includes(L))) continue
     addAnchor(p.at, `von ${f.ref || 'Pad'}${f.ref ? '.' + (p.num || '?') : ''}`)

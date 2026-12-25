@@ -51,18 +51,18 @@ const op = (c: Circuit) => { const s = new CircuitSim(c); const conv = s.operati
 }
 // 6) P-Kanal-High-Side-Schalter wie auf dem Sternenhimmel-Board: BC547 zieht das Gate des IRF4905 nach Masse
 {
-  const kp = 1 / (0.02 * (10 - 3)) // aus Rds(on) 20 mΩ bei 10 V
+  const kp = 1 / (0.02 * (12 - 3)) // Rds(on) 20 mΩ bei den 12 V, die das Gate wirklich bekommt
   const build = (vdrv: number) => mk(['v12', 'gate', 'out', 'b', 'drv'], [
     V('V1', 1, 12), V('V2', 5, vdrv),
     R('Rpull', 1, 2, 10e3), R('Rb', 5, 4, 1e3), R('Rload', 3, 0, 4),
     { t: 'Q', ref: 'Q1', c: 2, b: 4, e: 0, pnp: false, bf: 200, is: 1e-14 },
-    { t: 'M', ref: 'Q5', d: 3, g: 2, s: 1, p: true, vth: 3, kp, vovMax: 7 }
+    { t: 'M', ref: 'Q5', d: 3, g: 2, s: 1, p: true, vth: 3, kp }
   ])
   const on = op(build(3.3)), off = op(build(0))
   const iLoad = on.s.v(3) / 4
   console.log(`P-Kanal ein: Ausgang ${on.s.v(3).toFixed(3)} V, Laststrom ${iLoad.toFixed(3)} A, Verlust im MOSFET ${(on.s.pow[6] * 1e3).toFixed(0)} mW (I²·Rds = ${(iLoad * iLoad * 0.02 * 1e3).toFixed(0)} mW bei voller Ansteuerung) · aus: Ausgang ${off.s.v(3).toFixed(4)} V`)
   ok(on.conv && on.s.v(3) > 11.9 && near(iLoad, 3, 0.03), 'P-Kanal eingeschaltet: 12 V an der Last, 3 A')
-  ok(near(on.s.pow[6], iLoad * iLoad * 0.02, 0.01), 'Verlustleistung = I²·Rds(on) aus dem Datenblatt, auch bei höherer Gate-Spannung')
+  ok(near(on.s.pow[6], iLoad * iLoad * 0.02, 0.01), 'Verlustleistung = I²·Rds(on) bei der anliegenden Gate-Spannung')
   ok(off.conv && off.s.v(3) < 0.01, 'P-Kanal ausgeschaltet: Last stromlos')
 }
 // 7) N-Kanal mit PWM: Mittelwert folgt dem Tastgrad

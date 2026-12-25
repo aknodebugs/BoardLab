@@ -1,180 +1,50 @@
-//! Wärmesimulation mit Feldern je Außenseite (und Innenlagen) – Gegenstück zu den Zeitschritten von `simulateLayers`
-//! (src/core/thermal/solver.ts): Wärmeübergang an beiden Außenseiten, ADI-Zeitschritt (Peaceman-Rachford) in der Ebene,
-//! in jedem Halbschritt mit der Kopplung zwischen den Feldern (z) implizit – längs jeder Linie ein Block-Thomas mit
-//! M×M-Blöcken (M = 2 oder 3 Felder). Gleiche Rechenreihenfolge wie in TypeScript, also bitgenau dasselbe Ergebnis.
+//! ADI-Zeitschritt (Peaceman-Rachford) der Wärmesimulation mit M Ebenen – Gegenstück zu step() in src/core/thermal/adi.ts:
+//! in jedem Halbschritt mit der Kopplung zwischen den Ebenen (z) implizit, längs jeder Linie ein Block-Thomas mit
+//! M×M-Blöcken. Gleiche Rechenreihenfolge wie in TypeScript, also bitgenau dasselbe Ergebnis.
 //!
 //! Gewinn gegenüber TypeScript aus dem Speicherlayout: Je Halbschritt werden BL benachbarte Linien gemeinsam gelöst,
 //! ihre Zwischenwerte liegen verschränkt – der y-Halbschritt läuft so Zeile für Zeile durch den Speicher, und die
 //! voneinander unabhängigen Rekursionen überlappen sich im Prozessor. Jede Linie rechnet genau die Operationen der
 //! TypeScript-Fassung (WebAssembly kennt kein verschmolzenes Multiplizieren-Addieren).
 
-use std::cell::RefCell;
-
-#[derive(Default)]
-struct Ml {
-    nx: usize,
-    ny: usize,
-    m: usize,
-    /// 0 gx, 1 gy, 2 C, 3 Q, 4 Gx, 5 T (je m·n), 6 aSide (2·n), 7 gz ((m−1)·n)
-    f: [Vec<f64>; 8],
-    inside: Vec<u8>,
-    tn: Vec<f64>,
-    hh: Vec<f64>,
-    prev: Vec<f64>,
-    /// Block-Thomas: Matrizen E (je Position und Linie m·m) und Vektoren e (m)
-    em: Vec<f64>,
-    ev: Vec<f64>,
-    ta: f64,
-    tak: f64,
-    l: f64,
-    nat_c: f64,
-    h_forced: f64,
-    conv: f64,
-    eps_sigma: f64,
-    a: f64,
-    forced: bool,
-    h_sum: f64,
-    h_cnt: f64,
-    dt: f64,
-}
-thread_local! { static ML: RefCell<Ml> = RefCell::new(Ml::default()); }
-
 /// Linien je Block (gerade, für f64x2)
-const BL: usize = 4;
-
-#[inline] fn jmax(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
-#[inline] fn jmin(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
-
-/// Puffer für ein Raster nx·ny mit m Feldern (2 oder 3) bereitstellen
-#[unsafe(no_mangle)]
-pub extern "C" fn tl_prep(nx: u32, ny: u32, m: u32) {
-    ML.with(|t| {
-        let mut t = t.borrow_mut();
-        let t = &mut *t;
-        let (nx, ny, m) = (nx as usize, ny as usize, m as usize);
-        let n = nx * ny;
-        t.nx = nx; t.ny = ny; t.m = m;
-        for k in 0..6 { t.f[k].clear(); t.f[k].resize(m * n, 0.0); }
-        t.f[6].clear(); t.f[6].resize(2 * n, 0.0);
-        t.f[7].clear(); t.f[7].resize((m - 1).max(1) * n, 0.0);
-        t.inside.clear(); t.inside.resize(n, 0);
-        for v in [&mut t.tn, &mut t.hh, &mut t.prev] { v.clear(); v.resize(m * n, 0.0); }
-        let len = nx.max(ny);
-        t.em.clear(); t.em.resize(len * BL * m * m, 0.0);
-        t.ev.clear(); t.ev.resize(len * BL * m, 0.0);
-        t.h_sum = 0.0; t.h_cnt = 0.0; t.dt = 1.0;
-    })
-}
-/// Zeiger: 0–7 f64 (gx gy C Q Gx T aSide gz), 8 inside (u8)
-#[unsafe(no_mangle)]
-pub extern "C" fn tl_ptr(k: u32) -> usize {
-    ML.with(|t| {
-        let mut t = t.borrow_mut();
-        if k < 8 { t.f[k as usize].as_mut_ptr() as usize } else { t.inside.as_mut_ptr() as usize }
-    })
-}
-/// Kenngrößen wie th_set
-#[unsafe(no_mangle)]
-pub extern "C" fn tl_set(ta: f64, tak: f64, l: f64, nat_c: f64, h_forced: f64, conv: f64, eps_sigma: f64, a: f64, forced: u32) {
-    ML.with(|t| {
-        let mut t = t.borrow_mut();
-        t.ta = ta; t.tak = tak; t.l = l; t.nat_c = nat_c; t.h_forced = h_forced; t.conv = conv; t.eps_sigma = eps_sigma; t.a = a;
-        t.forced = forced != 0;
-    })
-}
-/// `count` Zeitschritte der Länge dt
-#[unsafe(no_mangle)]
-pub extern "C" fn tl_steps(count: u32, dt: f64) {
-    ML.with(|t| { let mut t = t.borrow_mut(); for _ in 0..count { t.step(dt); } })
-}
-/// Stationärer Zustand wie th_steady
-#[unsafe(no_mangle)]
-pub extern "C" fn tl_steady(it0: u32) -> i32 {
-    ML.with(|t| {
-        let mut t = t.borrow_mut();
-        let t = &mut *t;
-        if it0 == 0 { t.dt = 1.0; }
-        let mut it = it0;
-        while it < 400 {
-            t.prev.copy_from_slice(&t.f[5]);
-            let dt = t.dt;
-            t.step(dt);
-            let mut d = 0.0f64;
-            for (a, b) in t.f[5].iter().zip(t.prev.iter()) { let e = (a - b).abs(); if e > d { d = e; } }
-            if t.dt >= 60.0 && d < 0.002 { return -1; }
-            t.dt = jmin(t.dt * 1.25, 120.0);
-            if it % 20 == 0 { return (it + 1) as i32; }
-            it += 1;
-        }
-        -1
-    })
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn tl_hsum() -> f64 { ML.with(|t| t.borrow().h_sum) }
-#[unsafe(no_mangle)]
-pub extern "C" fn tl_hcnt() -> f64 { ML.with(|t| t.borrow().h_cnt) }
+pub const BL: usize = 4;
 
 /// Eine Linienrichtung: längs `along` (Nachbar im Abstand sl), quer `across` (Abstand sb)
 struct Dir<'a> { len: usize, sl: usize, sb: usize, along: &'a [f64], across: &'a [f64] }
-struct Cells<'a> { n: usize, r: f64, ta: f64, cap: &'a [f64], q: &'a [f64], inside: &'a [u8], hh: &'a [f64], gz: &'a [f64] }
+/// Je Zelle: Wärmekapazität, Quelle, Umriss, Leitwert zur Luft, Leitwert zur nächsten Ebene; r = 2/dt
+pub struct Cells<'a> { pub n: usize, pub r: f64, pub ta: f64, pub cap: &'a [f64], pub q: &'a [f64], pub inside: &'a [u8], pub hh: &'a [f64], pub gz: &'a [f64] }
 
 macro_rules! g { ($s:expr, $i:expr) => {{ let i = $i; debug_assert!(i < $s.len()); unsafe { *$s.get_unchecked(i) } }} }
 
-impl Ml {
-    fn update_h(&mut self) {
-        let (ta, tak, l, nat_c, h_forced, conv, eps_sigma, a, forced) =
-            (self.ta, self.tak, self.l, self.nat_c, self.h_forced, self.conv, self.eps_sigma, self.a, self.forced);
-        let n = self.nx * self.ny;
-        let m = self.m;
-        let last = (m - 1) * n;
-        let [_, _, _, _, gxx, t, a_side, _] = &self.f;
-        let (inside, hh) = (&self.inside[..n], &mut self.hh[..m * n]);
-        let mut h_sum = 0.0f64; let mut h_cnt = 0.0f64;
-        for c in 0..n {
-            if inside[c] == 0 { for f in 0..m { hh[f * n + c] = 0.0; } continue; }
-            let mut h_top = 0.0f64; let mut h_bot = 0.0f64;
-            for sd in 0..2 {
-                let tv = t[if sd == 1 { last + c } else { c }];
-                let d_t = jmax(0.5, tv - ta);
-                let nt = nat_c * (d_t / l).sqrt().sqrt();
-                let hc = (if forced { jmax(h_forced, nt) } else { nt }) * conv;
-                let tk = tv + 273.15;
-                let hr = eps_sigma * (tk * tk + tak * tak) * (tk + tak);
-                if sd == 1 { h_bot = hc + hr; } else { h_top = hc + hr; }
-            }
-            for f in 1..m - 1 { hh[f * n + c] = gxx[f * n + c]; }
-            hh[c] = h_top * a * a_side[c] + gxx[c];
-            hh[last + c] = h_bot * a * a_side[n + c] + gxx[last + c];
-            h_sum += h_top + h_bot; h_cnt += 1.0;
-        }
-        self.h_sum = h_sum; self.h_cnt = h_cnt;
-    }
-
-    fn step(&mut self, dt: f64) {
-        let r = 2.0 / dt;
-        self.update_h();
-        let (nx, ny, m) = (self.nx, self.ny, self.m);
-        let n = nx * ny;
-        let [gx, gy, cap, q, _, t, _, gz] = &mut self.f;
-        let cells = Cells { n, r, ta: self.ta, cap: &cap[..], q: &q[..], inside: &self.inside[..], hh: &self.hh[..], gz: &gz[..] };
-        let tn = &mut self.tn[..];
-        let (em, ev) = (&mut self.em[..], &mut self.ev[..]);
-        let dx = Dir { len: nx, sl: 1, sb: nx, along: &gx[..], across: &gy[..] };
-        let dy = Dir { len: ny, sl: nx, sb: 1, along: &gy[..], across: &gx[..] };
-        if m == 3 { run::<3>(&dx, &dy, &cells, nx, ny, t, tn, em, ev); } else { run::<2>(&dx, &dy, &cells, nx, ny, t, tn, em, ev); }
+/// Ein Zeitschritt mit m Ebenen (1 … 8; andere Werte ändern nichts)
+#[allow(clippy::too_many_arguments)]
+pub fn adi(m: usize, nx: usize, ny: usize, gx: &[f64], gy: &[f64], k: &Cells, t: &mut [f64], tn: &mut [f64], em: &mut [f64], ev: &mut [f64]) {
+    let dx = Dir { len: nx, sl: 1, sb: nx, along: gx, across: gy };
+    let dy = Dir { len: ny, sl: nx, sb: 1, along: gy, across: gx };
+    match m {
+        1 => run::<1, 1>(&dx, &dy, k, nx, ny, t, tn, em, ev),
+        2 => run::<2, 4>(&dx, &dy, k, nx, ny, t, tn, em, ev),
+        3 => run::<3, 9>(&dx, &dy, k, nx, ny, t, tn, em, ev),
+        4 => run::<4, 16>(&dx, &dy, k, nx, ny, t, tn, em, ev),
+        5 => run::<5, 25>(&dx, &dy, k, nx, ny, t, tn, em, ev),
+        6 => run::<6, 36>(&dx, &dy, k, nx, ny, t, tn, em, ev),
+        7 => run::<7, 49>(&dx, &dy, k, nx, ny, t, tn, em, ev),
+        8 => run::<8, 64>(&dx, &dy, k, nx, ny, t, tn, em, ev),
+        _ => {}
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run<const M: usize>(dx: &Dir, dy: &Dir, k: &Cells, nx: usize, ny: usize, t: &mut [f64], tn: &mut [f64], em: &mut [f64], ev: &mut [f64]) {
+fn run<const M: usize, const MM: usize>(dx: &Dir, dy: &Dir, k: &Cells, nx: usize, ny: usize, t: &mut [f64], tn: &mut [f64], em: &mut [f64], ev: &mut [f64]) {
     // Halbschritt 1: x und z implizit (Zeilen), T → Tn
     let mut j0 = 0;
-    while j0 + BL <= ny { sweep::<M, BL>(dx, k, j0, t, tn, em, ev); j0 += BL; }
-    while j0 < ny { sweep::<M, 1>(dx, k, j0, t, tn, em, ev); j0 += 1; }
+    while j0 + BL <= ny { sweep::<M, MM, BL>(dx, k, j0, t, tn, em, ev); j0 += BL; }
+    while j0 < ny { sweep::<M, MM, 1>(dx, k, j0, t, tn, em, ev); j0 += 1; }
     // Halbschritt 2: y und z implizit (Spalten), Tn → T
     let mut i0 = 0;
-    while i0 + BL <= nx { sweep::<M, BL>(dy, k, i0, tn, t, em, ev); i0 += BL; }
-    while i0 < nx { sweep::<M, 1>(dy, k, i0, tn, t, em, ev); i0 += 1; }
+    while i0 + BL <= nx { sweep::<M, MM, BL>(dy, k, i0, tn, t, em, ev); i0 += BL; }
+    while i0 < nx { sweep::<M, MM, 1>(dy, k, i0, tn, t, em, ev); i0 += 1; }
 }
 
 /// Zahl je Spur: f64 (eine Linie) oder F2 (zwei Linien, jede Spur rechnet wie f64)
@@ -198,10 +68,10 @@ use crate::simd::{F2, st};
 /// Vorwärtsschritt des Block-Thomas an Position p für die Spuren ab Linie h. Eingaben verschränkt (Index ·L + Linie):
 /// co = [a(M) c(M) D(M·M) d(M)]; Ausgaben em[(p·MM + e)·L + b], ev[(p·M + l)·L + b].
 #[inline(always)]
-fn forward<T: Lane, const M: usize, const L: usize>(p: usize, h: usize, co: &[f64], em: &mut [f64], ev: &mut [f64]) {
-    let mm = M * M;
+fn forward<T: Lane, const M: usize, const MM: usize, const L: usize>(p: usize, h: usize, co: &[f64], em: &mut [f64], ev: &mut [f64]) {
+    let mm = MM;
     let at = |k: usize| k * L + h;
-    let mut gm = [zf::<T>(); 9]; let mut rv = [zf::<T>(); 3];
+    let mut gm = [zf::<T>(); MM]; let mut rv = [zf::<T>(); M];
     for e in 0..mm { gm[e] = T::ld(co, at(2 * M + e)); }
     for l in 0..M { rv[l] = T::ld(co, at(2 * M + mm + l)); }
     if p > 0 {
@@ -212,13 +82,13 @@ fn forward<T: Lane, const M: usize, const L: usize>(p: usize, h: usize, co: &[f6
             rv[l] = rv[l] - al * T::ld(ev, (qv + l) * L + h);
         }
     }
-    let mut pv = [T::one(); 3];
+    let mut pv = [T::one(); M];
     for kk in 0..M {
         let ip = T::one() / gm[kk * M + kk]; pv[kk] = ip;
         for i in kk + 1..M { let f = gm[i * M + kk] * ip; gm[i * M + kk] = f; for j in kk + 1..M { gm[i * M + j] = gm[i * M + j] - f * gm[kk * M + j]; } }
     }
     for col in 0..=M {
-        let mut y = [zf::<T>(); 3];
+        let mut y = [zf::<T>(); M];
         for i in 0..M { y[i] = if col < M { if i == col { T::ld(co, at(M + col)) } else { zf::<T>() } } else { rv[i] }; }
         for i in 1..M { for kk in 0..i { y[i] = y[i] - gm[i * M + kk] * y[kk]; } }
         for i in (0..M).rev() { for kk in i + 1..M { y[i] = y[i] - gm[i * M + kk] * y[kk]; } y[i] = y[i] * pv[i]; }
@@ -230,11 +100,11 @@ fn forward<T: Lane, const M: usize, const L: usize>(p: usize, h: usize, co: &[f6
 
 /// Löst die Linien q0 … q0+L−1 einer Richtung gemeinsam: Koeffizienten wie in TypeScript, dann Block-Thomas.
 #[inline(always)]
-fn sweep<const M: usize, const L: usize>(d: &Dir, k: &Cells, q0: usize, src: &[f64], dst: &mut [f64], em: &mut [f64], ev: &mut [f64]) {
+fn sweep<const M: usize, const MM: usize, const L: usize>(d: &Dir, k: &Cells, q0: usize, src: &[f64], dst: &mut [f64], em: &mut [f64], ev: &mut [f64]) {
     let (len, sl, sb, n) = (d.len, d.sl, d.sb, k.n);
-    let mm = M * M;
+    let mm = MM;
     // Koeffizienten einer Position für alle L Linien, verschränkt: [a(M) c(M) D(M·M) d(M)] je ·L + b
-    let mut co = [0.0f64; (3 + 3 + 9 + 3) * BL];
+    let mut co = [0.0f64; (8 + 8 + 64 + 8) * BL];
     for p in 0..len {
         for b in 0..L {
             let qq = q0 + b; let c = p * sl + qq * sb;
@@ -262,8 +132,8 @@ fn sweep<const M: usize, const L: usize>(d: &Dir, k: &Cells, q0: usize, src: &[f
                     + g!(k.q, fc) + g!(k.hh, fc) * k.ta;
             }
         }
-        if L == 1 { forward::<f64, M, L>(p, 0, &co, em, ev); }
-        else { let mut h = 0; while h < L { forward::<F2, M, L>(p, h, &co, em, ev); h += 2; } }
+        if L == 1 { forward::<f64, M, MM, L>(p, 0, &co, em, ev); }
+        else { let mut h = 0; while h < L { forward::<F2, M, MM, L>(p, h, &co, em, ev); h += 2; } }
     }
     // Rückwärts
     for p in (0..len.saturating_sub(1)).rev() {

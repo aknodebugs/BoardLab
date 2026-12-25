@@ -3,7 +3,6 @@
 import type { Board, Track, Vec2 } from '../model'
 import { corner45 } from './edit'
 
-const sub = (a: Vec2, b: Vec2): Vec2 => ({ x: a.x - b.x, y: a.y - b.y })
 const len = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y)
 const unit = (a: Vec2, b: Vec2): Vec2 => { const l = len(a, b) || 1; return { x: (b.x - a.x) / l, y: (b.y - a.y) / l } }
 const left = (u: Vec2): Vec2 => ({ x: -u.y, y: u.x })

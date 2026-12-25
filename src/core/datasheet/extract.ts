@@ -5,7 +5,7 @@
 // werden mit der strengsten Grenze und niedriger Konfidenz übernommen und als solche vermerkt.
 import type { Line, Page, Tok } from './text'
 import type { Art, DsExtract, DsPin, DsRef, DsRow, DsSpec, DsText, Fund, Konfidenz, Werte } from './types'
-import { isDash, isUnit, normUnit, numTok, toBase, unitKind, type NumTok } from './units'
+import { fmtNum, isDash, isUnit, normUnit, numTok, toBase, unitKind, type NumTok } from './units'
 
 /** Zeile mit Seitenzahl */
 interface Ln { page: number; w: number; line: Line; /** Seitenhöhe-Median der Zeilenhöhen */ body: number; /** Laufnummer im ganzen Dokument */ i: number }
@@ -30,7 +30,8 @@ const SENTENCE = /\b(are|is|may|can|will|should|must|exceed\w*|stress\w*|beyond|
 /** Inhaltsverzeichnis-Zeile: Punktfolge oder Seitenzahl am Ende hinter großem Abstand */
 function isToc(ln: Ln): boolean {
   const l = ln.line
-  if (/\.{4,}|…{2,}|(?:\.\s){4,}/.test(l.text)) return true
+  // Punktfolge mit einer Seitenzahl dahinter; „VDD.......+6.5V“ ist eine Tabellenzeile mit Führungspunkten
+  if (/(?:\.{4,}|…{2,}|(?:\.\s){4,})\s*(?:\d{1,3}(?:\s+(?![VAW°µm]|kV)|$)|[ivx]+\b|$)/.test(l.text)) return true
   const t = l.toks
   // Seitenzahl ganz rechts am Rand hinter großem Abstand (Verzeichnis ohne Punktfolge)
   if (t.length >= 3 && /^\d{1,3}$/.test(t[t.length - 1].s) && t[t.length - 1].x >= ln.w * 0.85 && t[t.length - 1].x - t[t.length - 2].x2 > l.h * 6) return true
@@ -42,7 +43,7 @@ function looksHeading(ln: Ln, lenient = false): boolean {
   if (l.text.length > 90 || isToc(ln) || headerOf(l)) return false
   // Untertitel, Fortsetzungen („for VS = 5 V …“, „(unless otherwise noted)“) und Bildunterschriften sind keine Überschriften;
   // „MAXIMUM RATINGS (TA=25 °C unless otherwise noted)“ schon (lenient: bei der Suche nach dem Anfang eines Abschnitts; dort gilt auch eine reine Großbuchstabenzeile als Überschrift, am Ende nicht – Tabellenköpfe wie „TYPE DESCRIPTION“ sind es nicht)
-  if (/^[a-z(]/.test(l.text) || /^(?:figure|fig\.|table)\s*\d/i.test(l.text)) return false
+  if (/^(?:[a-z(]|Over\s)/.test(l.text) || /^(?:figure|fig\.|table)\s*\d/i.test(l.text)) return false
   if (!lenient && (/[=,;]\s*$|=/.test(l.text) || /unless otherwise/i.test(l.text))) return false
   const main = l.text.split('(')[0], letters = main.replace(/[^A-Za-z]/g, '')
   if (lenient && letters.length >= 6 && letters === letters.toUpperCase() && !/\d/.test(main) && main.trim().split(/\s+/).length <= 8) return true
@@ -57,7 +58,9 @@ function headingKind(ln: Ln): SecId | undefined {
     if (!m) continue
     const rest = l.text.slice(m[0].length)
     // „Absolute Maximum Ratings may cause …“ ist Fließtext; Überschriften haben höchstens einen Zusatz wie (Note 1) oder (TA = 25 °C)
-    if (SENTENCE.test(rest) && !/^\s*[\(\[]/.test(rest)) continue
+    if (SENTENCE.test(rest) && !/^\s*[\(\[†‡]/.test(rest)) continue
+    // Überschrift in Fließtextgröße, aber allein in der Zeile oder nur mit Messbedingung („… Ratings TA=25°C unless otherwise noted“)
+    if (h.id !== 'pins' && /^\s*(?:[*†‡]|\((?:note\s*)?\d\))*\s*:?\s*(?:\(?\s*T[AaCcJj]?\w*\s*=.*|\(?\s*unless\s+otherwise.*)?$/i.test(rest) && /^(?:\d|[A-Z])/.test(l.text)) return h.id
     // „Table 5-1. Pin Functions“ ist die Überschrift der Pintabelle
     if (!(looksHeading(ln, true) || (h.id === 'pins' && /^table\s*\d/i.test(l.text)) || /^\s*(?:\d+(?:\.\d+)*\.?\s)/.test(l.text))) continue
     return h.id
@@ -83,7 +86,8 @@ function findSections(all: Ln[]): Section[] {
     for (let j = k + 1; j < all.length; j++) {
       const ln = all[j]
       if (ln.page - all[k].page >= maxPages) break
-      if (looksHeading(ln, false) || headingKind(ln)) break
+      // Tabellenzeilen in etwas größerer Schrift als die Fußnoten der Seite beenden den Abschnitt nicht: eine Überschrift ist etwa so groß wie die erste
+      if ((looksHeading(ln, false) && (ln.line.h >= all[k].line.h * 0.95 || /^\d+\.\d/.test(ln.line.text))) || headingKind(ln)) break
       lines.push(ln)
     }
     out.push({ id, page: all[k].page, lines })
@@ -100,7 +104,8 @@ const HWORD: Record<string, string> = { MIN: 'min', MINIMUM: 'min', TYP: 'typ', 
 const center = (t: Tok) => (t.x + t.x2) / 2
 
 function headerOf(l: Line): Hdr | undefined {
-  if (l.toks.length > 16) return undefined
+  // „ABSOLUTE MAXIMUM RATINGS“ besteht selbst aus Kopfwörtern, ist aber die Überschrift
+  if (l.toks.length > 16 || HEAD.some(h => h.re.test(l.text))) return undefined
   const cols: Col[] = []
   let unitX: number | undefined, symX: number | undefined, condX: number | undefined, hits = 0
   for (const t of l.toks) {
@@ -122,47 +127,93 @@ function headerOf(l: Line): Hdr | undefined {
 // ---------------------------------------------------------------- Zeilen lesen
 
 interface Val { v: number; pm?: boolean; to?: number; x: number }
-interface RowRead { name: string; symbol?: string; unit?: string; unitLine?: boolean; vals: Val[]; nameEndX: number; tooLong: boolean }
+interface RowRead { rel?: { pin: string; add: number }; /** Zahlen neben den erkannten Spalten: weitere Varianten */ extra: number; name: string; symbol?: string; unit?: string; unitLine?: boolean; vals: Val[]; nameEndX: number; tooLong: boolean }
 
 /** Wort ist eine Bedingung („VIN = 12 V“): davor steht ein Gleichheits-/Vergleichszeichen */
-const isCond = (prev: string | undefined) => !!prev && /(?:=|≤|≥|<|>|≈)$/.test(prev)
+const isCond = (prev: string | undefined) => !!prev && /(?:=|≤|≥|<|>|≈)$|^(?:above|below|@)$/i.test(prev)
 const SYMBOL = /^(?:[A-Z][A-Za-z]{1,6}[A-Z0-9]\w{0,4}|[A-Z]{2,8}\d?|[VITRPf][A-Za-z]{1,4}(?:\([A-Za-z0-9,\-]+\)[A-Za-z]{0,4})?|[VITRPf]\([A-Za-z0-9\-]+\)[A-Za-z]{0,4}|[A-Za-z]\w{0,3}\([A-Za-z0-9\-]+\)\w{0,4}|Tstg|Tamb|Tsol|Rθ\w+|θ\w+|ψ\w+)$/
 const NOT_SYMBOL = /^(?:Input|Output|Supply|Voltage|Current|Power|Total|Range|Pin|Free|Case|Lead|Ambient|Storage|Operating|Junction|Duration|Reverse|Forward|Peak|Value|Rating|Unit|Units|Notes?|Temp|Time|Gate|Drain|Source|Base|Emitter|Collector|Bias|Load|Logic|High|Low|Differential|Common|Mode|Static|Enable|Switch|Dissipation|Continuous|Pulsed|Thermal|Resistance|Stress|Series|Clamp|Average|Surge|Digital|Analog|Ground|Diode)$/i
+
+/** Wörter einer Zeile für die Tabelle: ohne Fußnoten, Führungspunkte getrennt, „10 000“ (Tausendergruppe mit schmalem Abstand) als eine Zahl */
+function rowToks(l: Line): Tok[] {
+  const out: Tok[] = []
+  for (const t of l.toks) {
+    if (isFootnoteMark(t.s)) continue
+    if (/\.{4,}/.test(t.s)) {
+      const cw = (t.x2 - t.x) / t.s.length
+      for (const m of t.s.matchAll(/(?:(?!\.{4,}).)+/g)) { const s = m[0].replace(/^\.+/, ''); if (s) out.push({ s, x: t.x + (m.index! + m[0].length - s.length) * cw, x2: t.x + (m.index! + m[0].length) * cw }) }
+      continue
+    }
+    const p = out[out.length - 1]
+    if (p?.s === '±' && /^\d/.test(t.s)) { p.s += t.s; p.x2 = t.x2; continue }
+    if (p && /^\d{3}$/.test(t.s) && /^[+–−-]?[1-9]\d{0,2}$/.test(p.s) && t.x - p.x2 < l.h * 0.65) { p.s += t.s; p.x2 = t.x2; continue }
+    out.push({ ...t })
+  }
+  return out
+}
+/** Anschlussname als Bezug einer relativen Grenze: VIN, VCC, AVDD, VOUT(nom), V+ */
+const REL_PIN = /^[(\[]*([VAP]*V[A-Za-z0-9_]*(?:\([A-Za-z]+\))?|V\+)[)\]]*$/
+/** Relative Obergrenze am Zeilenende: „VIN + 0.3“, „VCC+0.3“, „(V+) – 2“, in einer MAX-Spalte auch „VCC“ allein */
+function relLimit(toks: Tok[], hdr: Hdr | undefined, from: number): { pin: string; add: number } | undefined {
+  const rest = toks.slice(from), t = rest.map(x => x.s).join(' ')
+  const m = t.match(/(?:^|\s)[(\[]*([VAP]*V[A-Za-z0-9_]*(?:\([A-Za-z]+\))?|V\+)[)\]]*\s*([+–−-])\s*(\d+(?:\.\d+)?)(?=\D|$)/)
+  if (m && !/[=≤≥<>]\s*[(\[]*$/.test(t.slice(0, m.index! + 1)) && !/^V[+-]?$/.test(m[1].replace(/^V\+$/, 'x'))) return { pin: m[1], add: (m[2] === '+' ? 1 : -1) * Number(m[3]) }
+  const mx = hdr?.cols.filter(c => c.kind === 'max')
+  if (mx?.length) for (const x of rest) if (/^V[A-Z]{1,5}\d?$/.test(x.s) && mx.some(c => Math.abs(c.x - center(x)) < 14)) return { pin: x.s, add: 0 }
+  return undefined
+}
 
 /**
  * Eine Tabellenzeile in Name, Zahlen und Einheit zerlegen. Mit Kopfzeile zählen nur Zahlen in der Nähe einer Wertspalte,
  * Bedingungen („VIN = 12 V“) fallen so weg; ohne Kopfzeile werden Zahlen mit vorangehendem „=“ übergangen.
  */
 function readRow(l: Line, hdr: Hdr | undefined): RowRead | null {
-  const toks = l.toks.filter(t => !isFootnoteMark(t.s))
+  const toks = rowToks(l)
   if (!toks.length) return null
   const colTol = hdr && hdr.cols.length ? Math.max(14, 0.58 * minSpacing(hdr.cols)) : 0
   const vals: Val[] = []
-  let unit: string | undefined, nameEnd = toks.length, firstVal = -1
+  let unit: string | undefined, nameEnd = toks.length, firstVal = -1, condAt = -1, extra = 0
+  const units = new Set<string>()
   const nameLimitX = hdr?.condX ?? Infinity
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i], prev = toks[i - 1]?.s
     // Einheit allein
-    if (isUnit(t.s) && vals.length && !isCond(prev)) { unit = normUnit(t.s); continue }
+    // … aber nicht die einer Bedingung („7.0 V TA = 25 °C“: °C gehört zur 25), außer sie steht in der Einheitenspalte
+    if (isUnit(t.s) && vals.length && !isCond(prev)) {
+      if (condAt === i - 1 && !(hdr?.unitX !== undefined && Math.abs(center(t) - hdr.unitX) < 20)) { condAt = i; continue }
+      unit = normUnit(t.s)
+      if (/^to$/i.test(toks[i + 1]?.s ?? '') && toks[i + 2] && isUnit(toks[i + 2].s) && normUnit(toks[i + 2].s) !== unit) return null // „µA to mA“: Spalten mit verschiedenen Einheiten
+      units.add(unit); continue
+    }
     const n: NumTok | null = numTok(t.s)
     if (!n) { if (isDash(t.s) && i > 0 && vals.length === 0) { /* Platzhalter vor dem ersten Wert: Spalte leer */ if (firstVal < 0) { firstVal = i; nameEnd = i } } ; continue }
-    if (isCond(prev) || (n.rangeEnd && !vals.length)) continue
+    if (isCond(prev) || (n.rangeEnd && !vals.length) || (condAt >= 0 && condAt >= i - 2 && /^(?:to|bis|and|…|\.\.\.|~|[-–−])$/i.test(prev ?? ''))) { condAt = i; continue }
+    // „VIN + 0.3“, „(V+) – 2“: kein fester Wert, sondern ein Abstand zu einem anderen Pin (relLimit)
+    if (/^[+–−-]$/.test(prev ?? '') && i >= 2 && !numTok(toks[i - 2].s) && (REL_PIN.test(toks[i - 2].s) || /[)\]]$/.test(toks[i - 2].s)) || (/^[+–−-]\d/.test(t.s) && prev && REL_PIN.test(prev) && vals.length)) continue
     const c = center(t)
     if (hdr && hdr.cols.length) {
       if (t.x < nameLimitX - 1 && c < Math.min(...hdr.cols.map(k => k.x)) - colTol) continue            // Zahl im Namen (z. B. „Pin 3“, „60 seconds“)
       if (!hdr.cols.some(k => Math.abs(k.x - c) <= colTol)) {
-        // Zahl mit Einheit, die in keine Spalte passt (Bedingung): ignorieren
+        // Zahl mit Einheit, die in keine Spalte passt (Bedingung): ignorieren; blanke Zahlen direkt neben den Werten sind weitere Varianten
+        if (!n.unit && !(toks[i + 1] && isUnit(toks[i + 1].s) && condAt === i - 1)) { if ((prev && numTok(prev)) || (toks[i + 1] && numTok(toks[i + 1].s))) extra++; else condAt = i }
         continue
       }
     }
+    // abgesetztes Minus vor einem Bereich: „- 65 °C to +150 °C“
+    if (n.v > 0 && !n.pm && /^[–−-]$/.test(prev ?? '') && /^to$/i.test(toks[i + 1]?.s ?? '')) { n.v = -n.v; if (firstVal < 0) { firstVal = i; nameEnd = i - 1 } }
     if (firstVal < 0) { firstVal = i; nameEnd = i }
     vals.push({ v: n.v, pm: n.pm, to: n.to, x: c })
-    if (n.unit) unit = n.unit
+    if (n.unit) { unit = n.unit; units.add(n.unit) }
     // Bereich mit Wörtern: „-55 to 150“, „0 … 70“
     const sep = toks[i + 1]?.s, nxt = toks[i + 2] && numTok(toks[i + 2].s)
-    if (sep && /^(?:to|bis|…|\.\.\.|~)$/i.test(sep) && nxt && !nxt.rangeEnd) { vals[vals.length - 1].to = nxt.v; if (nxt.unit) unit = nxt.unit; i += 2 }
+    if (sep && /^(?:to|bis|…|\.\.\.|~)$/i.test(sep) && nxt && !nxt.rangeEnd) { vals[vals.length - 1].to = nxt.v; if (nxt.unit) { unit = nxt.unit; units.add(nxt.unit) } i += 2 }
+    // ohne Kopfzeile: nach einem Wert mit Einheit und großer Lücke beginnt die rechte Textspalte der Seite
+    if (!hdr) { const e = toks[i + 1] && isUnit(toks[i + 1].s) ? i + 1 : i, nx = toks[e + 1]; if ((unit || e > i) && nx && nx.x - toks[e].x2 > l.h * 3 && /^[A-Za-z(]/.test(nx.s)) { if (e > i) { unit = normUnit(toks[e].s); units.add(unit) } break } }
   }
+  const rel = relLimit(toks, hdr, firstVal < 0 ? toks.findIndex(t => REL_PIN.test(t.s) && !!hdr && hdr.cols.some(c => Math.abs(c.x - center(t)) < colTol * 2)) : firstVal)
   if (firstVal < 0) return null
+  // „4 kV; 400 V“ oder „15 V … 265 °C“: mehrere Angaben in einer Zeile, nicht zuzuordnen
+  if (units.size > 1) return null
   let nameToks = toks.slice(0, nameEnd).filter(t => t.x < nameLimitX - 1)
   // Spalte „Symbol“ trennt das Formelzeichen vom Namen
   let symbol: string | undefined
@@ -177,8 +228,16 @@ function readRow(l: Line, hdr: Hdr | undefined): RowRead | null {
     const m = raw.match(/,\s*([A-Za-z][\w()\-]{0,12})$/)
     if (m && SYMBOL.test(m[1]) && !NOT_SYMBOL.test(m[1])) symbol = m[1]
     else { const f = nameToks[0]?.s; if (f && SYMBOL.test(f) && !NOT_SYMBOL.test(f) && /[A-Z].*[A-Z0-9]|^[VITRP]/.test(f) && nameToks.length > 1) symbol = f }
+    // „Maximum input voltage (VIN to GND)“, „Junction temperature (TJ)“
+    const b = symbol ? undefined : raw.match(/\(([VITP][A-Za-z]{1,6}\d?)(?:\s+to\s+GND)?\)$/)
+    if (b && SYMBOL.test(b[1])) symbol = b[1]
+    // „TC = 100 °C  9.0 A“: Bedingung statt Name
+    if (nameToks[1]?.s === '=') symbol = undefined
+    // „Repetitive peak reverse voltage VRRM“: Formelzeichen am Ende
+    const e = nameToks[nameToks.length - 1]?.s
+    if (!symbol && e && nameToks.length > 1 && /^(?:[VIPTRE][A-Z]{1,5}\d?|[VIPTR][a-z]{1,4}|I[A-Z]\([A-Z]+\)|Rth[A-Z]{2})$/.test(e) && !NOT_SYMBOL.test(e)) symbol = e
   }
-  return { name: raw, symbol, unit, vals, nameEndX: nameToks.length ? nameToks[nameToks.length - 1].x2 : 0, tooLong: nameToks.length > 12, unitLine: false }
+  return { rel, extra, name: raw, symbol, unit, vals, nameEndX: nameToks.length ? nameToks[nameToks.length - 1].x2 : 0, tooLong: nameToks.length > 12, unitLine: false }
 }
 function minSpacing(cols: Col[]): number {
   const xs = [...new Set(cols.map(c => Math.round(c.x)))].sort((a, b) => a - b)
@@ -197,7 +256,7 @@ function assignCols(vals: Val[], hdr: Hdr | undefined): { w: { min?: number; typ
     for (const v of vals) {
       const col = hdr.cols.reduce((b, c) => Math.abs(c.x - v.x) < Math.abs(b.x - v.x) ? c : b)
       if (v.to !== undefined) { lists.min.push(Math.min(v.v, v.to)); lists.max.push(Math.max(v.v, v.to)); continue }
-      if (v.pm) { lists.max.push(Math.abs(v.v)); if (!hdr.cols.some(c => c.kind === 'min')) lists.min.push(-Math.abs(v.v)); else lists.min.push(-Math.abs(v.v)); continue }
+      if (v.pm) { lists.max.push(Math.abs(v.v)); lists.min.push(-Math.abs(v.v)); continue }
       lists[col.kind].push(v.v)
     }
     // einzelne Spalte „Value“: Betrag als Obergrenze, negativer Wert (z. B. PNP) als Untergrenze
@@ -228,15 +287,29 @@ function assignCols(vals: Val[], hdr: Hdr | undefined): { w: { min?: number; typ
 /** Einheit aus der Folgezeile (Einheit steht manchmal eine Zeile tiefer, z. B. „150“ … darunter „°C“) */
 function unitBelow(seq: Ln[], k: number): string | undefined {
   const cur = seq[k].line, nxt = seq[k + 1]?.line
-  if (!nxt || nxt.y > cur.y || cur.y - nxt.y > cur.h * 1.4) return undefined
+  // nur auf derselben Seite: y zählt je Seite neu
+  if (!nxt || seq[k + 1].page !== seq[k].page || nxt.y > cur.y || cur.y - nxt.y > cur.h * 1.4) return undefined
   const ws = wordsOf(nxt).filter(s => !isFootnoteMark(s))
   return ws.length >= 1 && ws.length <= 2 && ws.every(isUnit) ? normUnit(ws[ws.length - 1]) : undefined
 }
 
 const worse = (a: Konfidenz, b: Konfidenz): Konfidenz => a === 'niedrig' || b === 'niedrig' ? 'niedrig' : a === 'mittel' || b === 'mittel' ? 'mittel' : 'hoch'
 
-/** Tabelle (Abschnittszeilen) in Zeilen mit Werten zerlegen */
-function readTable(sec: Ln[], fallbackHdr?: Hdr): DsRow[] {
+/** Zeile, deren Name eine Spannung verspricht („VIN to GND“, „input voltage range“) */
+const VOLT_NAME = /\bto\s+[A-Z]*(?:GND|VSS)\b|\bvoltage\b|,\s*V[A-Z]{1,5}\b/i
+/** Einheit aus einer über mehrere Zeilen verbundenen Zelle: nur bei Spannungszeilen, und nur wenn die nächsten Einheiten der Spalte darüber und darunter übereinstimmen */
+function mergedUnit(sec: Ln[], k: number, hdr: Hdr | undefined, name: string): string | undefined {
+  if (hdr?.unitX === undefined || !VOLT_NAME.test(name)) return undefined
+  const found = new Set<string>()
+  for (const dir of [-1, 1]) for (let j = k + dir; j >= 0 && j < sec.length && sec[j].page === sec[k].page && !headerOf(sec[j].line); j += dir) {
+    const u = sec[j].line.toks.find(t => isUnit(t.s) && Math.abs(center(t) - hdr.unitX!) < 14)
+    if (u) { if (unitKind(u.s) === 'spannung') found.add(normUnit(u.s)); break }
+  }
+  return found.size === 1 ? [...found][0] : undefined
+}
+
+/** Tabelle (Abschnittszeilen) in Zeilen mit Werten zerlegen; unread sammelt Tabellenzeilen, die sich nicht sicher lesen ließen */
+function readTable(sec: Ln[], fallbackHdr?: Hdr, unread?: Ln[]): DsRow[] {
   const out: DsRow[] = []
   let hdr: Hdr | undefined = fallbackHdr, group: string | undefined, groupY = 0, groupPage = 0
   for (let k = 0; k < sec.length; k++) {
@@ -244,29 +317,43 @@ function readTable(sec: Ln[], fallbackHdr?: Hdr): DsRow[] {
     const h = headerOf(l)
     if (h) { hdr = h; group = undefined; continue }
     if (page !== groupPage) group = undefined
+    // „over operating free-air temperature range (unless otherwise noted)“ ist die Bedingung der ganzen Tabelle
+    if (/unless\s+otherwise|^over\s.*\brange\b/i.test(l.text)) continue
     const r = readRow(l, hdr)
+    const miss = () => { if (unread && l.toks.length <= 16 && /[A-Za-z]{3}|^V/.test(l.text) && !SENTENCE.test(l.text) && !/internally|^note\b|www\.|©|submit|folder|revised|document\s+number|\d\s+of\s+\d/i.test(l.text) && l.toks.some((t, i) => isUnit(t.s) && i > 0 || !!numTok(t.s)?.unit)) unread.push(sec[k]) }
     if (!r) {
+      miss()
       const t = l.text.replace(/^\(\d\)\s*/, '')
       if (t.length >= 4 && t.length <= 70 && !/^(?:note|\(\d\)|\*)/i.test(t) && !/[=≤≥<>0-9]/.test(t) && !/^[a-z]/.test(t) && l.toks.length <= 9) { group = t; groupY = l.y; groupPage = page }
       continue
     }
     if (!r.unit) r.unit = unitBelow(sec, k), r.unitLine = !!r.unit
-    if (!r.unit || r.tooLong) continue
+    let merged = false
+    if (!r.unit) { r.unit = mergedUnit(sec, k, hdr, `${r.name} ${group && groupPage === page ? group : ''}`); merged = !!r.unit }
+    if (!r.unit) { if (unread && hdr?.unitX !== undefined && r.name && !SENTENCE.test(l.text) && !/www\.|©|submit|folder|revised|document\s+number|\d\s+of\s+\d/i.test(l.text) && l.toks.length <= 16) unread.push(sec[k]); continue }
+    if (r.tooLong || (!r.name && !r.symbol && !hdr) || /^for\s/i.test(r.name)) { miss(); continue }
+    // „Peak forward surge current 8.3 ms …“: die Zahl ist die Dauer, nicht der Strom
+    if (/\bcurrent\b/i.test(r.name) && /s$/.test(r.unit) && unitKind(r.unit) === 'sonst') { miss(); continue }
     const a = assignCols(r.vals, hdr)
-    if (!a) continue
+    if (!a) { miss(); continue }
+    // Wärmewiderstände in Spalten je Gehäuse: der größte ist der ungünstige
+    if (/\/W$/.test(r.unit) && a.w.max !== undefined) a.w.max = Math.max(...r.vals.map(v => v.v))
+    if (r.extra) a.variants = Math.max(2, a.variants + r.extra)
     const kind = unitKind(r.unit)
     let conf: Konfidenz = a.viaHeader && !a.guess ? 'hoch' : a.viaHeader ? 'mittel' : 'niedrig'
-    if (!r.name && !r.symbol) conf = 'niedrig'
+    if ((!r.name && !r.symbol) || /^\S+\s*=/.test(r.name)) conf = 'niedrig'
     if (a.variants > 1) conf = 'niedrig'
     // andere Bauteilnummern im Namen (BC556/BC557/BC558 in einer Tabelle): Zeilen und Spalten mehrerer Varianten sind vermischt
-    const mixed = /\b[A-Z]{2,}\d{3,}[A-Z]?\b/.test(r.name)
+    const mixed = /\b(?!SOT|TO|SO|JS|JESD|LQFP|TQFP|QFN)[A-Z]{1,4}\d{2,}[A-Z0-9]*\b/.test(r.name) && /\b[A-Z][A-Z0-9]{4,}\b/.test(r.name)
     if (mixed) conf = 'niedrig'
     // Spalte „Value“ mit einer Zahl ist auch mit Kopfzeile geraten (Vorzeichen entscheidet)
     const note = mixed ? 'Name nennt eine Bauteilvariante: Die Tabelle enthält mehrere Typen, Zeile und Spalte können vermischt sein – im Datenblatt prüfen' : a.variants > 1 ? `mehrere Spaltengruppen (${a.variants} verschiedene Werte, z. B. Bauteilvarianten): strengste Grenze übernommen – Variante im Datenblatt prüfen` : undefined
+    if (merged && conf === 'hoch') conf = 'mittel'
+    const notes = [r.rel ? `Obergrenze: ${r.rel.pin}${r.rel.add ? ` ${r.rel.add < 0 ? '−' : '+'} ${fmtNum(Math.abs(r.rel.add))} ${r.unit}` : ''}${a.w.max !== undefined ? ' (zusätzlich zum Höchstwert)' : ''}` : '', note ?? '', merged ? 'Einheit steht in einer verbundenen Zelle für mehrere Zeilen' : ''].filter(Boolean).join('; ')
     const g = group && groupPage === page && groupY > l.y && groupY - l.y < l.h * 3.2 ? group : undefined
     out.push({
       name: r.name || r.symbol || '', symbol: r.symbol, group: g, kind, ...a.w, unit: r.unit,
-      page, quote: clip(l.text + (r.unitLine ? ' ' + r.unit : '')), conf, ...(note ? { note } : {})
+      page, quote: clip(l.text + (r.unitLine ? ' ' + r.unit : '')), conf, ...(notes ? { note: notes } : {}), ...(r.rel ? { rel: r.rel } : {})
     })
   }
   return out
@@ -276,12 +363,40 @@ function readTable(sec: Ln[], fallbackHdr?: Hdr): DsRow[] {
 
 const PIN_TYPE = /^(?:I\/O|IO|I|O|P|G|A|D|PWR|GND|POWER|GROUND|INPUT|OUTPUT|ANALOG|DIGITAL|SUPPLY|BIDIRECTIONAL|BIDIR|NC|OD|OPEN-DRAIN|OUT|IN|PASSIVE)$/i
 const PIN_NAME = /^[A-Z0-9][A-Za-z0-9_\/\-+–−±\.#~{}\\()]{0,17}$/
-const PIN_NUM = /^(?:\d{1,3}|[A-Z]{1,2}\d{1,2}|\d{1,3}(?:,|\/)\d{1,3}[\d,\/]*)[,]?$/
+const PIN_NUM = /^(?:\d{1,3}|[A-Z]{1,2}\d{1,2}|\d{1,3}(?:,|\/)\d{1,3}[\d,\/]*|\d{1,3}(?:,\d{1,3})*,(?:TAB|EP|PAD))[,]?$/
 const PIN_HEAD = /^(?:PIN|NAME|NO\.?|NUMBER|NUM\.?|TYPE|I\/O|DESCRIPTION|FUNCTION|DESCRIPTIONS|SYMBOL|#|NR\.?|TERMINAL|PAD|PACKAGE)$/i
+
+/** Pinnummer eines Rasters (BGA), die ebenso gut ein Pinname sein kann: A0, D1, IO2, PA5 */
+const GRID = /^[A-Z]{1,2}\d{1,2}$/
+/** Wörter einer Pinzeile: ohne Fußnoten; „2,“ „5“ bzw. „2,“ „TAB“ gehören als „2,5“ zusammen */
+function pinToks(l: Line): Tok[] {
+  const out: Tok[] = []
+  for (const t of l.toks) {
+    if (isFootnoteMark(t.s)) continue
+    const p = out[out.length - 1]
+    if (p && t.s === ',' && /^\d[\d,]*$/.test(p.s)) { p.s += ','; p.x2 = t.x2; continue }
+    if (p && /^\d[\d,]*,$/.test(p.s) && /^(?:\d{1,3},?|TAB|EP|PAD)$/i.test(t.s)) { p.s += t.s; p.x2 = t.x2 } else out.push({ ...t })
+  }
+  return out
+}
+/**
+ * Stelle des Pinnamens, wenn er wie eine Rasternummer aussieht (A0, D1, IO2, P0): Steht in der Zeile eine reine Zahl und kein anderer Name,
+ * ist er der Name und nicht eine zweite Nummer. −1: normale Zeile.
+ */
+function gridName(toks: Tok[], nameX: number): number {
+  let e = 0; while (e < toks.length && (PIN_NUM.test(toks[e].s) || isDash(toks[e].s))) e++
+  const run = toks.slice(0, e), grid = run.map((t, i) => GRID.test(t.s) ? i : -1).filter(i => i >= 0)
+  if (!grid.length || !run.some(t => /^\d/.test(t.s))) return -1
+  // Lage unter der Spalte NAME entscheidet, sofern sie bekannt ist
+  if (nameX) { const k = grid.find(i => Math.abs(run[i].x - nameX) < 14); if (k !== undefined) return k }
+  const nx = toks[e]?.s, after = toks[e + 1]?.s
+  const isName = !!nx && PIN_NAME.test(nx) && /[A-Za-z]/.test(nx) && !(nx.length > 2 && /^[A-Z][a-z]/.test(nx)) && !(PIN_TYPE.test(nx) && !(after && PIN_TYPE.test(after))) && !(/^(?:I2C|SPI|UART|GPIO|ADC|PWM|USB|CAN|JTAG|SWD)$/.test(nx) && !!after && /^[a-z]/.test(after))
+  return isName || grid.length > 1 ? -1 : grid[0]
+}
 
 function readPins(sec: Ln[]): DsPin[] {
   const out: DsPin[] = []
-  let started = false, descX = 0, typeX = 0
+  let started = false, descX = 0, typeX = 0, nameX = 0
   for (const { line: l, page } of sec) {
     const ws = wordsOf(l)
     const heads = ws.filter(w => PIN_HEAD.test(w.replace(/[.:]$/, ''))).length
@@ -290,19 +405,24 @@ function readPins(sec: Ln[]): DsPin[] {
       const toks = l.toks
       const d = toks.find(t => /^(?:DESCRIPTION|FUNCTION|DESCRIPTIONS)$/i.test(t.s)); if (d) descX = d.x
       const ty = toks.find(t => /^(?:TYPE|I\/O)$/i.test(t.s)); if (ty) typeX = ty.x
+      const nm = toks.find(t => /^(?:NAME|SYMBOL)$/i.test(t.s)); if (nm) nameX = nm.x
       continue
     }
-    if (/^(?:PIN|NAME|NO\.?|TYPE|DESCRIPTION)$/i.test(ws[0] ?? '') && ws.length <= 3) { started = true; continue }
-    const toks = l.toks.filter(t => !isFootnoteMark(t.s))
+    if (/^(?:PIN|NAME|NO\.?|TYPE|DESCRIPTION)$/i.test(ws[0] ?? '') && ws.length <= 3) { started = true; const nm = l.toks.find(t => /^NAME$/i.test(t.s)); if (nm) nameX = nm.x; continue }
+    const toks = pinToks(l)
     if (toks.length < 2) continue
     // Zeile: Name und Nummer(n) in beliebiger Reihenfolge, dann Typ, dann Beschreibung
-    let nameTok: Tok | undefined, nums: string[] = [], i = 0
+    let nameTok: Tok | undefined, nums: string[] = [], i = 0, noType = false
+    const nameAt = gridName(toks, nameX)
     const take = (): boolean => {
       const t = toks[i]; if (!t) return false
       const s = t.s
+      if (i === nameAt) { nameTok = t; i++; return true }
+      if (nameAt >= 0 && !PIN_NUM.test(s) && !isDash(s)) return false
       if (!nameTok && PIN_NAME.test(s) && !PIN_NUM.test(s.replace(/,$/, '')) && /[A-Za-z]/.test(s) && /^[A-Z0-9]/.test(s) && !(s.length > 2 && /^[A-Z][a-z]/.test(s))) { nameTok = t; i++; return true }
       if (PIN_NUM.test(s) || (nums.length && /^[\d,\/]+$/.test(s))) { nums.push(s.replace(/,$/, '')); i++; return true }
-      if (isDash(s) && (nameTok || nums.length)) { i++; return true }
+      // Strich: Gehäuse ohne diesen Pin (bleibt als „–“ stehen, damit die Spalten stimmen) oder leere Typspalte
+      if (isDash(s) && (nameTok || nums.length)) { if (typeX && Math.abs(center(t) - typeX) < 16) noType = true; else nums.push('–'); i++; return true }
       return false
     }
     // Reihenfolge Nummer-zuerst vs. Name-zuerst folgt der Kopfzeile, sonst der Zeile selbst
@@ -310,6 +430,8 @@ function readPins(sec: Ln[]): DsPin[] {
     if (!started && !firstIsNum) continue
     let guard = 0
     while (i < toks.length && guard++ < 12 && take()) { /* weiter */ }
+    while (nums.length && nums[nums.length - 1] === '–' && !typeX) nums.pop()
+    if (nums.every(n => n === '–')) nums = []
     if (!nameTok || !nums.length) {
       // Fortsetzung der Beschreibung der vorigen Zeile (weiter rechts eingerückt)
       const prev = out[out.length - 1]
@@ -317,10 +439,13 @@ function readPins(sec: Ln[]): DsPin[] {
       continue
     }
     let type: string | undefined
-    if (toks[i] && PIN_TYPE.test(toks[i].s)) { type = toks[i].s; i++ }
-    else if (typeX && toks[i] && Math.abs(toks[i].x - typeX) < 30 && toks[i].s.length <= 12 && !/^[a-z]/.test(toks[i].s)) { type = toks[i].s; i++ }
+    // „Ground“, „Analog“, „Power“ sind nur in der Typspalte ein Typ, sonst Anfang der Beschreibung („Analog Ground“)
+    if (toks[i] && PIN_TYPE.test(toks[i].s) && !(typeX && toks[i].s.length > 3 && Math.abs(toks[i].x - typeX) > 25)) { type = toks[i].s; i++ }
+    else if (typeX && !noType && toks[i] && !/^(?:No|Not|The|If)$/.test(toks[i].s) && Math.abs(toks[i].x - typeX) < 30 && toks[i].s.length <= 12 && !/^[a-z]/.test(toks[i].s)) { type = toks[i].s; i++ }
     const func = toks.slice(i).map(t => t.s).join(' ').trim()
     const name = (nameTok as Tok).s
+    // Gehäusezeichnung mit zwei Pinreihen nebeneinander: „VDD 1  NC 1  5 NC“
+    if (func && !/[a-z]/.test(func) && /(?:^|\s)\d{1,3}(?:\s|$)/.test(func)) continue
     if (/^\d+$/.test(name)) continue
     // Beschriftungen aus der Gehäusezeichnung (Nummer, Name, nächster Name) haben weder Typ noch eine Beschreibung in Worten
     if (!type && (!func || !/[a-z]/.test(func) || /^Pad\b/.test(func))) continue
@@ -368,10 +493,10 @@ function findTitle(pages: Page[], metaTitle?: string): { title?: DsText; part?: 
 // ---------------------------------------------------------------- Referenzspannung und Kenndaten
 
 const REF_NAME = /(?:reference|feedback|adjust(?:ment)?|adj)\s*(?:pin\s*)?(?:voltage|reference)|^(?:V(?:REF|FB|ADJ|ref|fb|adj)|REF)\b|\bV(?:REF|FB|ADJ)\b/i
-const REF_NOT = /current|accuracy|line\s|load\s|regulation|coefficient|threshold|UVLO|under-?voltage|over-?voltage|OVP|input|output\s+voltage\s+range|ripple|noise|drift|dropout|bias/i
+const REF_NOT = /current|accuracy|line\s|load\s|regulation|coefficient|threshold|UVLO|under-?voltage|over-?voltage|OVP|input|output\s+voltage\s+range|ripple|noise|drift|dropout|bias|tracking/i
 const SPEC: { key: DsSpec['key']; label: string; re: RegExp; not?: RegExp; kind: Art }[] = [
-  { key: 'vin', label: 'Eingangsspannung', re: /(?:(?:input|supply|operating)\s+voltage(?:\s+range)?|supply\s+range|\bV(?:IN|CC|DD|S|I)\b)/i, not: /undervoltage|UVLO|overvoltage|ripple|threshold|current|rejection|differential|common|offset|low|high|logic|enable|hysteresis/i, kind: 'spannung' },
-  { key: 'vout', label: 'Ausgangsspannung', re: /output\s+voltage(?:\s+range)?|\bV(?:OUT|O)\b/i, not: /ripple|noise|accuracy|current|swing|high|low|saturation|offset|logic|dropout|clamp|short/i, kind: 'spannung' },
+  { key: 'vin', label: 'Eingangsspannung', re: /(?:(?:input|supply|operating)\s+voltage(?:\s+range)?|supply\s+range|\bV(?:IN|CC|DD|S|I)\b)/i, not: /undervoltage|UVLO|overvoltage|ripple|threshold|current|rejection|differential|common|offset|low|high|logic|enable|hysteresis|output/i, kind: 'spannung' },
+  { key: 'vout', label: 'Ausgangsspannung', re: /output\s+voltage(?:\s+range)?|\bV(?:OUT|O)\b/i, not: /ripple|noise|accuracy|current|swing|high|low|saturation|offset|logic|dropout|clamp|short|input/i, kind: 'spannung' },
   { key: 'iq', label: 'Ruhestrom', re: /quiescent\s+current|standby\s+current|shut-?down\s+current|\bI(?:Q|SD|STBY)\b|(?:operating|supply)\s+current|\bI(?:CC|DD)\b/i, not: /output|load|input\s+bias|limit|peak/i, kind: 'strom' },
   { key: 'fsw', label: 'Schaltfrequenz', re: /switching\s+frequency|oscillator\s+frequency|operating\s+frequency|\bf(?:SW|OSC)\b|\bF(?:SW|OSC)\b/i, not: /range|minimum\s+on|jitter|spread|sync|dither/i, kind: 'frequenz' }
 ]
@@ -402,14 +527,19 @@ export function extractDatasheet(pdf: ExtractInput): DsExtract {
 
   const { title, part } = findTitle(pdf.pages, pdf.info?.title)
   const secs = findSections(all)
-  const table = (id: SecId): DsRow[] => {
-    const rows: DsRow[] = []
-    for (const s of secs.filter(x => x.id === id)) rows.push(...readTable(s.lines))
+  const table = (id: SecId, title: string): DsRow[] => {
+    const rows: DsRow[] = [], unread: Ln[] = []
+    for (const s of secs.filter(x => x.id === id)) rows.push(...readTable(s.lines, undefined, unread))
+    // nicht gelesene Zeilen nennen – sonst sähe eine lückenhafte Liste vollständig aus
+    const miss = [...new Map(unread.map(u => [`${u.page}|${u.line.text}`, u])).values()]
+    if (rows.length && miss.length) notes.push(`${miss.length} Zeile${miss.length === 1 ? '' : 'n'} unter „${title}“ nicht sicher lesbar, im Datenblatt nachsehen: ${miss.slice(0, 3).map(u => `S. ${u.page} „${clip(u.line.text, 45)}“`).join(', ')}${miss.length > 3 ? ' …' : ''}`)
     // gleiche Zeile aus mehreren Überschriften (z. B. Kopfzeile wiederholt) nur einmal
     const seen = new Set<string>()
     return rows.filter(r => { const k = `${r.page}|${r.quote}`; if (seen.has(k)) return false; seen.add(k); return true }).slice(0, 80)
   }
-  const abs = table('abs'), rec = table('rec')
+  // Eine einzelne negative Zahl („Output voltage to ground –1 V“) ist auch in der Spalte MAX eine Untergrenze
+  const abs = table('abs', 'Absolute Maximum Ratings').map(r => r.kind === 'spannung' && r.max !== undefined && r.max < 0 && r.min === undefined ? (({ max, ...o }) => ({ ...o, min: max }))(r) : r)
+  const rec = table('rec', 'Recommended Operating Conditions')
   if (!secs.some(s => s.id === 'abs')) notes.push('Keine Überschrift „Absolute Maximum Ratings“ gefunden.')
   else if (!abs.length) notes.push('Überschrift „Absolute Maximum Ratings“ gefunden, aber keine Tabellenzeile mit Zahl und Einheit sicher lesbar.')
   if (!secs.some(s => s.id === 'rec')) notes.push('Keine Überschrift „Recommended Operating Conditions“ gefunden.')

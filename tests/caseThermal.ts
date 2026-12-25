@@ -4,7 +4,9 @@
 import { importBoard } from '../src/core/importBoard'
 import { demoKicadPcb } from '../src/core/demo'
 import { computeCase, type CaseResult } from '../src/core/case/studio'
-import { caseHeat, chimneyFlow, fanPoint, fanCurve, forcedH, orificeK, singleFlow, ventOpenings, CASE_MATERIALS, softenOf, FAN_ANCHOR, type HeatPart } from '../src/core/case/heat'
+import { wallBody } from '../src/core/case/fit'
+import { caseHeat, chimneyFlow, fanPoint, fanCurve, orificeK, singleFlow, ventOpenings, CASE_MATERIALS, softenOf, FAN_ANCHOR, type HeatPart } from '../src/core/case/heat'
+import { hForced } from '../src/core/thermal/film'
 import { defaultCase, normalizeCase, type CaseSettings, type CaseVent } from '../src/core/case/types'
 import { saveProject, loadProject } from '../src/core/edit/project'
 
@@ -20,7 +22,7 @@ const base = defaultCase()
 const geo: CaseResult = await computeCase(board, base, { powers })
 const scale = (k: number) => hot.map(p => ({ ...p, power: p.power * k }))
 const S = (p: Partial<CaseSettings> = {}): CaseSettings => ({ ...base, ...p, heat: { ...base.heat, ...(p.heat ?? {}) } })
-const heat = (s: CaseSettings, parts = hot, g: CaseResult = geo, lin = false) => caseHeat(board, s, g, parts, { linear: lin })
+const heat = (s: CaseSettings, parts = hot, g: CaseResult = geo, lin = false) => caseHeat(board, s, { ...g, ...wallBody(g.faces) }, parts, { linear: lin })
 
 console.log('Formeln gegen Handrechnung')
 {
@@ -112,7 +114,10 @@ console.log('Plausibilität des Modells (Demo-Platine, 2,7 W)')
   const pla = heat(S({ material: 'PLA' }), scale(2))
   ok(pla.checks.some(c => c.level === 'error' && /PLA wird weich/.test(c.title)), `PLA bei 5,4 W: Erweichung gemeldet (${pla.checks.find(c => /PLA/.test(c.title))?.detail})`)
   const pcs = heat(S({ material: 'PC' }), scale(0.3))
-  ok(pcs.checks.some(c => c.level === 'ok' && /PC hält/.test(c.title)), 'PC bei 0,8 W: hält')
+  const some = pcs.checks.find(c => /^PC/.test(c.title))
+  ok(some?.level === 'warn' && some.unknown === true && /nur mit den eingetragenen/.test(some.title) && !pcs.checks.some(c => /hält$/.test(c.title)), `PC bei 0,8 W, warme Bauteile ohne Leistung: kein „hält" (${some?.detail})`)
+  const none0 = pcs.basis.inputs!.filter(i => i.trust === 'fehlt' && i.ref).map((i): HeatPart => ({ ref: i.ref!, power: 0 }))
+  ok(none0.length > 0 && heat(S({ material: 'PC' }), [...scale(0.3), ...none0]).checks.some(c => c.level === 'ok' && /PC hält/.test(c.title)), 'PC bei 0,8 W, übrige Bauteile mit 0 W beantwortet: hält')
   ok(a.suggestions.length > 0 && a.assumptions.length >= 8, `${a.suggestions.length} Vorschläge, ${a.assumptions.length} Annahmen`)
 
   // Lüfter an, keine Schlitze: die aktuelle Ausführung rechnet nur mit den vorhandenen Öffnungen (keine), nicht mit dem
@@ -127,14 +132,15 @@ console.log('Plausibilität des Modells (Demo-Platine, 2,7 W)')
     ok(!vRow || (vRow.suggested && /Vorschlag/.test(vRow.note)), 'Vorschlagsschlitze nur in der Vergleichszeile und dort als Vorschlag gekennzeichnet')
   }
 
-  // erzwungene Konvektion: Lauflänge in mm wird in m umgerechnet. h = 3,86·√(0,3 m/s / 0,08 m) = 7,475 W/(m²K)
-  ok(rel(forcedH(0.3, 80), 7.4749) < 1e-3 && forcedH(0, 80) === 0, `h_erzwungen(0,3 m/s; 80 mm) = ${f(forcedH(0.3, 80), 3)} W/(m²K) (Handrechnung 7,475; vorher mit mm gerechnet 0,236)`)
+  // erzwungene Konvektion: h = 0,664·Re^½·Pr^⅓·k/L; Luft 25 °C: k 0,0260, ν 1,56e-5, Pr 0,71; v 0,3 m/s, L 0,08 m → Re 1538, h = 7,55 W/(m²K)
+  ok(rel(hForced(0.3, 0.08, 25), 7.55) < 0.01 && hForced(0, 0.08, 25) === 0, `h_erzwungen(0,3 m/s; 80 mm) = ${f(hForced(0.3, 0.08, 25), 3)} W/(m²K) (Handrechnung 7,55)`)
 
   // Lüfter-Vorschlag: innen nur, wo der Lüfterkörper (Bautiefe) Platine, Bauteile und Dome frei lässt; sonst außen
   {
-    const sug = a.fanSuggestion!
+    // im engen Gehäuse ist innen kein Platz; mit 18 mm Luft über den Bauteilen passt der Lüfter
+    const roomy = { airTop: 18 }, sug = heat(S(roomy), hot, await computeCase(board, S(roomy), { powers })).fanSuggestion!
     ok(!!sug && sug.mount === 'inside', `Lüfter-Vorschlag innen: ${sug?.size} mm, ${sug?.face}, u ${sug?.u}, v ${sug?.v}`)
-    const gs = await computeCase(board, S({ fan: sug }), { powers })
+    const gs = await computeCase(board, S({ ...roomy, fan: sug }), { powers })
     const fc = gs.checks.find(c => c.id === 'fan')
     ok(fc?.level === 'ok', `vorgeschlagene Lage besteht die Prüfung „Lüfter hat innen Platz": ${fc?.detail}`)
     const L0 = geo.levels, blk = { ref: 'BLOCK', kind: 'module', label: 'x', value: 'x', c: { x: (geo.bounds.min[0] + geo.bounds.max[0]) / 2, y: (geo.bounds.min[1] + geo.bounds.max[1]) / 2 }, rot: 0, hl: 500, hw: 500, z0: L0.floorTop, z1: L0.lidInner, side: 'top' } as CaseResult['boxes'][number]

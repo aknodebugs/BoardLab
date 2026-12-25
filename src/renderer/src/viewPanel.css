@@ -1,0 +1,9 @@
+/* Reiter der Seitenleiste im Schritt Ansicht (viewPanel.tsx) */
+.vptabs { display: flex; gap: 2px; margin: 0 -16px; padding: 4px 16px 0; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: -4px; z-index: 5; flex: none; }
+.vptabs button { flex: 1 1 auto; border: none; border-radius: 6px 6px 0 0; background: none; color: var(--dim); padding: 8px 6px; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+.vptabs button:hover { color: var(--text); background: var(--hover); }
+.vptabs button.on { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+.vptabs button small { margin-left: 5px; font-size: 11px; font-weight: 400; color: var(--faint); font-variant-numeric: tabular-nums; }
+.vpsel { position: sticky; bottom: -24px; margin: 14px -16px -24px; padding: 8px 16px; background: var(--panel2); border-top: 1px solid var(--line); display: flex; align-items: center; gap: 8px; z-index: 4; }
+.vpsel span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
+.vpsel b { color: var(--text); }

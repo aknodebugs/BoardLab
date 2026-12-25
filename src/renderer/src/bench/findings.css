@@ -1,0 +1,21 @@
+/* Befunde des Prüfstands: Zeilen mit Trennlinie, Wert und Grenze untereinander ausgerichtet */
+.wbcard { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+.wbcard:last-child { border-bottom: none; }
+.wbch0 { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.wbcard h4 { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; color: var(--text); text-transform: none; letter-spacing: 0; }
+.wbcard .wbarea { flex: none; padding: 0; font-size: 11.5px; color: var(--dim); }
+.wbcard .wbarea:hover { color: var(--accent); }
+.wbcard dl { display: flex; flex-wrap: wrap; gap: 2px 20px; margin: 5px 0 6px; padding: 6px 10px; border-radius: 6px; background: var(--panel2); font-variant-numeric: tabular-nums; }
+.wbcard dl > div { min-width: 0; }
+.wbcard dt { font-size: 11px; color: var(--dim); }
+.wbcard dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.wbcard .src { flex: 1 1 140px; } .wbcard .src dd { font-weight: 400; }
+.wbcard p { margin: 2px 0 0; color: var(--dim); max-width: 72ch; }
+.wbcard .wbtodo { color: var(--text); }
+.wbcard .wbacts { margin-top: 7px; }
+.wbfixes { margin-top: 7px; border-top: 1px dashed var(--line); }
+.wbfix { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; padding: 7px 0 0; }
+.wbfix b { font-weight: 600; } .wbfixr, .wbfixw, .wbfixn { display: block; color: var(--dim); font-variant-numeric: tabular-nums; }
+.wbfixr i { font-style: normal; } .wbfixr strong { color: var(--text); font-weight: 600; } .wbfixw { color: var(--warn); }
+.wbst { margin-left: 6px; } .wbst.ok { color: var(--ok); } .wbst.warn { color: var(--warn); } .wbst.error { color: var(--error); }
+.wbexport { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }

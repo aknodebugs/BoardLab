@@ -67,6 +67,111 @@ console.log('Prüfungen')
   ok(r.errors + r.warnings === r.violations.length && drcSummary(r).length >= 5, `Zusammenfassung: ${drcSummary(r).map(s => `${s.label} ${s.errors + s.warnings}`).join(', ')}`)
 }
 
+console.log('Kupfer ohne Netz: Zeichnungen, Texte, Flächen')
+{
+  const tr = (y: number, net: number, x0 = 5, x1 = 15, w = 0.2) => ({ layer: 'F.Cu', a: { x: x0, y }, b: { x: x1, y }, w, net })
+  const line = (x: number, y0: number, y1: number, w = 0.3) => ({ layer: 'F.Cu', shape: { t: 'line' as const, a: { x, y: y0 }, b: { x, y: y1 }, w } })
+  const b = base()
+  b.tracks.push(tr(5, 1)); b.graphics.push(line(10, 5, 8))
+  let r = runDrc(b)
+  ok(!r.violations.some(v => v.severity === 'error') && r.violations.some(v => v.kind === 'board' && /ohne Netz/.test(v.text)), 'Kupferzeichnung berührt ein Netz: nur ein Hinweis')
+  b.tracks.push(tr(8, 2))
+  ok(count(b, 'short') === 2 && runDrc(b).violations.some(v => v.kind === 'short' && /verbindet A, B/.test(v.text)), 'Kupferzeichnung verbindet zwei Netze: Kurzschluss an beiden Berührstellen, beide Netze genannt')
+  b.tracks[1] = tr(8.2, 2)                              // Strichende 8,15 → 0,05 … Bahnkante 8,1
+  ok(count(b, 'short') === 2, 'Rundes Strichende reicht in die Bahn: Kurzschluss')
+  b.tracks[1] = tr(8.3, 2)                              // Lücke 8,3 − 0,1 − 8,15 = 0,05
+  ok(count(b, 'short') === 0 && count(b, 'clearance') === 1, 'Kupferzeichnung 0,05 mm neben einem fremden Netz: Abstand verletzt')
+  const t = base()
+  t.tracks.push(tr(5, 1), tr(6, 2))
+  t.texts.push({ layer: 'F.Cu', text: 'III', at: { x: 10, y: 5.5 }, rot: 0, size: 2, thickness: 0.2, mirror: false })
+  ok(count(t, 'short') > 0, 'Kupfertext über zwei Netzen: Kurzschluss')
+  const z = base()
+  z.tracks.push(tr(5, 1), tr(9, 2))
+  z.zones.push({ layer: 'F.Cu', net: 0, polys: [[{ x: 8, y: 4 }, { x: 12, y: 4 }, { x: 12, y: 10 }, { x: 8, y: 10 }]], filled: true })
+  ok(count(z, 'short') === 2, 'Fläche ohne Netz verbindet zwei Netze: Kurzschluss')
+}
+console.log('Netzbrücken')
+{
+  const bridge = (lib: string, value = ''): Board => {
+    const b = base()
+    b.footprints.push({ ...fp('NT1', [smd('1', 10, 10, 1), smd('2', 12, 10, 2)]), lib, value, graphics: [{ layer: 'F.Cu', shape: { t: 'poly', pts: [{ x: 10, y: 9.8 }, { x: 12, y: 9.8 }, { x: 12, y: 10.2 }, { x: 10, y: 10.2 }], fill: true, w: 0 } }] })
+    return b
+  }
+  ok(count(bridge('NetTie:NetTie-2_SMD_Pad0.5mm'), 'short') === 0, 'Netzbrücke: Kupfer des Bauteils darf seine eigenen Pads verbinden')
+  const x = bridge('NetTie:NetTie-2_SMD_Pad0.5mm')
+  x.tracks.push({ layer: 'F.Cu', a: { x: 11, y: 8 }, b: { x: 11, y: 12 }, w: 0.2, net: 3 })
+  ok(count(x, 'short') >= 1, 'fremde Bahn quer über die Netzbrücke: Kurzschluss')
+  const lap = (lib: string) => { const b = base(); b.footprints.push({ ...fp('U1', [smd('1', 10, 10, 1), smd('2', 10.5, 10, 2)]), lib }); return b }
+  ok(count(lap('Package_SO:SOIC-8'), 'short') === 1, 'überlappende Pads eines Bauteils mit verschiedenen Netzen: Kurzschluss')
+  ok(count(lap('Jumper:SolderJumper-2_P1.3mm_Bridged'), 'short') === 0, 'geschlossene Lötbrücke: gewollt, kein Kurzschluss')
+}
+console.log('Sperrbereiche, Bögen und Kanten')
+{
+  const area = [{ x: 10, y: 10 }, { x: 20, y: 10 }, { x: 20, y: 20 }, { x: 10, y: 20 }]
+  const all = (bans: NonNullable<NonNullable<Board['pourCutouts']>[number]['bans']>): Board => {
+    const b = base()
+    b.pourCutouts = [{ layer: 'F.Cu', poly: area, keepout: true, bans }]
+    b.tracks.push({ layer: 'F.Cu', a: { x: 5, y: 12 }, b: { x: 25, y: 12 }, w: 0.2, net: 1 })
+    b.vias.push({ at: { x: 15, y: 15 }, d: 0.6, drill: 0.3, net: 1 })
+    b.footprints.push(fp('U1', [smd('1', 15, 18, 2)]))
+    b.zones.push({ layer: 'F.Cu', net: 1, polys: [[{ x: 11, y: 13 }, { x: 13, y: 13 }, { x: 13, y: 14 }, { x: 11, y: 14 }]], filled: true, pour: 0 })
+    b.pours = [{ layer: 'F.Cu', net: 1, outline: [{ x: 11, y: 13 }, { x: 13, y: 13 }, { x: 13, y: 14 }, { x: 11, y: 14 }], clearance: 0.2, edgeClearance: 0.3, minWidth: 0.2, connect: 'solid', thermalGap: 0.2, spokeWidth: 0.4, removeIslands: false, priority: 0 }]
+    return b
+  }
+  const hits = (b: Board) => runDrc(b).violations.filter(v => v.kind === 'keepout').map(v => v.text)
+  const by = Object.fromEntries((['track', 'via', 'pad', 'pour', 'part'] as const).map(k => [k, hits(all([k]))]))
+  ok(Object.values(by).every(l => l.length === 1), 'jedes Verbot meldet genau seine Sache: ' + Object.entries(by).map(([k, l]) => `${k} ${l.length}`).join(', '))
+  ok(new Set(Object.values(by).flat()).size === 5, 'fünf verschiedene Meldungen')
+  ok(hits(all(['track', 'via', 'pad', 'pour', 'part'])).length === 5, 'alles verboten: fünf Meldungen')
+  // Bogen, dessen Sehne außerhalb liegt
+  const k = base(); k.pourCutouts = [{ layer: 'F.Cu', poly: area, keepout: true, bans: ['track'] }]
+  k.tracks.push({ layer: 'F.Cu', a: { x: 9, y: 12 }, m: { x: 12, y: 15 }, b: { x: 9, y: 18 }, w: 0.2, net: 1 })
+  ok(hits(k).length === 1, 'Bogenbauch ragt in den Sperrbereich: gemeldet')
+  // Bogen dicht an einer fremden Bohrung – die Sehne ist weit weg
+  const h = base()
+  h.vias.push({ at: { x: 15, y: 15 }, d: 0.6, drill: 0.3, net: 1 })
+  h.tracks.push({ layer: 'F.Cu', a: { x: 10, y: 12 }, m: { x: 14.7, y: 15 }, b: { x: 10, y: 18 }, w: 0.2, net: 2 })
+  ok(count(h, 'holeCu') + count(h, 'short') + count(h, 'clearance') > 0, 'Bogen an einer fremden Bohrung: gemeldet')
+  // lange Flächenseite an einem Ausschnitt: Die Ecken sind weit weg
+  const e = base()
+  e.outline = [e.outline[0], [{ x: 18, y: 14.9 }, { x: 22, y: 14.9 }, { x: 22, y: 12 }, { x: 18, y: 12 }]]
+  e.zones.push({ layer: 'F.Cu', net: 1, polys: [[{ x: 2, y: 15 }, { x: 38, y: 15 }, { x: 38, y: 25 }, { x: 2, y: 25 }]], filled: true })
+  ok(runDrc(e).violations.some(v => v.kind === 'edge' && v.value !== undefined && Math.abs(v.value - 0.1) < 0.01), 'lange Flächenseite 0,1 mm neben einem Ausschnitt: Kantenabstand 0,1 mm')
+  e.outline = [e.outline[0], [{ x: 18, y: 18 }, { x: 22, y: 18 }, { x: 22, y: 22 }, { x: 18, y: 22 }]]
+  ok(runDrc(e).violations.some(v => v.kind === 'edge' && v.value === 0), 'Ausschnitt mitten in der Füllung: 0 mm zur Kante')
+  e.zones[0] = { ...e.zones[0], holes: [[[{ x: 17, y: 17 }, { x: 23, y: 17 }, { x: 23, y: 23 }, { x: 17, y: 23 }]]] }
+  ok(count(e, 'edge') === 0, 'Füllung mit genug Abstand um den Ausschnitt: keine Meldung')
+  // zwei kreuzende Bahnen: gemeldet wird die Kreuzung
+  const c = base()
+  c.tracks.push({ layer: 'F.Cu', a: { x: 5, y: 10 }, b: { x: 35, y: 10 }, w: 0.2, net: 1 }, { layer: 'F.Cu', a: { x: 8, y: 5 }, b: { x: 8, y: 25 }, w: 0.2, net: 2 })
+  const v = runDrc(c).violations.find(q => q.kind === 'short')
+  ok(!!v && Math.hypot(v.at.x - 8, v.at.y - 10) < 0.2, `Kreuzung wird an der richtigen Stelle gemeldet (${v?.at.x.toFixed(2)}, ${v?.at.y.toFixed(2)})`)
+}
+
+console.log('Lücken der Prüfung: Kupfer im Kupfer, Loch im Pad, Kupfer neben der Platine')
+{
+  const all = (b: Board, re: RegExp) => runDrc(b).violations.filter(v => re.test(v.text)), hole = (x: number, y: number, d: number): Pad => ({ ...smd('', x, y, 0, d, d), type: 'np_thru', shape: 'circle', drill: { d }, layers: [] })
+  // kleines Pad außermittig ganz in einem großen, in beiden Reihenfolgen der Pads
+  const big = smd('EP', 20, 15, 1, 6, 6), small = smd('1', 22, 17, 2, 0.5, 0.5)
+  for (const l of [[big, small], [small, big]]) { const b = base(); b.footprints.push(fp('U1', l)); ok(all(b, /überlappen$/).filter(v => v.kind === 'short').length === 1, `Pad ${l[1].num} im selben Bauteil auf Pad ${l[0].num}: Kurzschluss, gleich in welcher Reihenfolge`) }
+  // Loch ohne Hülse (r = 0,5) neben und in einem fremden Pad (Kante bei x = 21)
+  const near = (x: number) => { const b = base(); b.footprints.push(fp('R1', [smd('1', 20, 15, 1, 2, 2)]), fp('H1', [hole(x, 15, 1)])); return runDrc(b).violations.filter(v => v.kind === 'holeCu') }
+  ok(near(21.55).length === 1 && Math.abs(near(21.55)[0].value! - 0.05) < 1e-6 && near(21.8).length === 0, 'Loch ohne Hülse 0,05 mm neben fremdem Pad: gemeldet, bei 0,3 mm nicht')
+  ok(near(20.5).length === 1 && /schneidet R1 Pad 1/.test(near(20.5)[0].text), 'Loch ohne Hülse im fremden Pad: gemeldet')
+  const ringed = base(); ringed.footprints.push(fp('H1', [hole(20, 15, 3), { ...smd('1', 20, 15, 1, 6, 6), type: 'connect', shape: 'circle' }])); ok(count(ringed, 'holeCu') === 0, 'Befestigungsloch mitten im eigenen Kupferring: gewollt, keine Meldung')
+  const via = base(); via.vias.push({ at: { x: 20, y: 15 }, d: 1.2, drill: 0.3, net: 1 }); via.footprints.push(fp('H1', [hole(21, 15, 1)])); ok(count(via, 'holeCu') === 1, 'Loch ohne Hülse schneidet den Ring eines Vias: gemeldet')
+  // Kupfer, das die Kante nirgends berührt, aber nicht auf der Platine liegt
+  const cut = base(); cut.outline = [cut.outline[0], [{ x: 15, y: 10 }, { x: 25, y: 10 }, { x: 25, y: 20 }, { x: 15, y: 20 }]]
+  cut.footprints.push(fp('R1', [smd('1', 5, 5, 1)])); ok(count(cut, 'outside') === 0, 'Ausschnitt ohne Kupfer: keine Meldung')
+  cut.vias.push({ at: { x: 20, y: 15 }, d: 0.6, drill: 0.3, net: 1 }); cut.tracks.push({ layer: 'F.Cu', a: { x: 18, y: 15 }, b: { x: 22, y: 15 }, w: 0.3, net: 1 }, { layer: 'F.Cu', a: { x: 60, y: 15 }, b: { x: 70, y: 15 }, w: 0.3, net: 2 })
+  const out = runDrc(cut).violations.filter(v => v.kind === 'outside')
+  ok(out.length === 2 && out[0].severity === 'error' && /1 Leiterbahn, 1 Via/.test(out[0].text) && out[1].severity === 'warn', 'Via und Bahn mitten im Ausschnitt eines benutzten Netzes: Fehler; loses Kupfer neben der Platine: Hinweis')
+  // gezeichnetes Kupfer verbindet zwei Netze
+  const tie = base(), g = { layer: 'F.Cu', shape: { t: 'line' as const, a: { x: 20, y: 15 }, b: { x: 23, y: 15 }, w: 0.3 } }, u = { ...fp('U1', [smd('1', 20, 15, 1), smd('2', 23, 15, 2)]), graphics: [g] }
+  tie.footprints.push(u); ok(all(tie, /Gezeichnetes Kupfer im Bauteil verbindet A und B/).length === 1, 'gezeichnetes Kupfer verbindet zwei Netze: Hinweis')
+  tie.footprints[0] = { ...u, netTie: true }; ok(runDrc(tie).violations.every(v => v.kind !== 'short'), 'als Netzbrücke gekennzeichnet: keine Meldung')
+}
+
 console.log('Echte Platinen')
 for (const file of [join(homedir(), 'Documents/Altium/Projects/WS2812B-Controller/WS2812B-Controller.PcbDoc'), join(homedir(), 'Documents/Altium/Projects/Sternenhimmel_V3/Sternenhimmel_V3_EasyEDA.PcbDoc')]) {
   if (!existsSync(file)) { console.log('  (nicht vorhanden: ' + file + ')'); continue }

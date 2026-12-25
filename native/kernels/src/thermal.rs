@@ -1,247 +1,154 @@
-//! Transiente Wärmesimulation – Gegenstück zu den Zeitschritten von `simulateThermal` (src/core/thermal/solver.ts):
-//! Wärmeübergang je Zelle (Konvektion + Strahlung) und ADI-Zeitschritt (Peaceman-Rachford) mit Thomas-Algorithmus je
-//! Zeile bzw. Spalte. Gleiche Rechenreihenfolge wie in TypeScript, also bitgenau dasselbe Ergebnis.
-//!
-//! Gewinn gegenüber TypeScript aus Speicherlayout und SIMD, nicht aus anderer Rechnung:
-//! - Je Halbschritt werden mehrere benachbarte Zeilen (x) bzw. Spalten (y) gemeinsam gelöst, ihre Zwischenwerte liegen
-//!   verschränkt. Der y-Halbschritt läuft so Zeile für Zeile durch den Speicher statt mit Schrittweite nx, und die
-//!   voneinander unabhängigen Rekursionen der Linien überlappen sich im Prozessor.
-//! - Elimination und Rückwärtseinsetzen rechnen je zwei Linien in einem f64x2-Register; jede Spur führt genau die
-//!   Operationen der TypeScript-Fassung aus (WebAssembly kennt kein verschmolzenes Multiplizieren-Addieren).
-//! - (dT/L)^0,25 wird – auch in TypeScript – als doppelte Wurzel gerechnet: korrekt gerundet, damit bitgleich.
+//! Wärmesimulation der Platine – Gegenstück zu src/core/thermal/adi.ts: Zustand, Wärmeabgabe je Zelle (Konvektion und
+//! Strahlung als Tabelle über der Übertemperatur, in film.ts gerechnet) und Restleistung. Der Zeitschritt selbst (ADI mit
+//! Block-Thomas) steht in thermal_ml.rs, der Endzustand in thermal_mg.rs. Gleiche Rechenreihenfolge wie in TypeScript, also bitgenau dasselbe Ergebnis.
 
+use crate::{thermal_mg, thermal_ml};
 use std::cell::RefCell;
 
+/// Höchstzahl der Ebenen (wie MAX_M in adi.ts)
+pub const MAX_M: usize = 8;
+
 #[derive(Default)]
-struct Th {
+struct Tm {
     nx: usize,
     ny: usize,
-    /// 0 gx, 1 gy, 2 C, 3 Q, 4 areaFactor, 5 Gx, 6 T (je Zelle)
-    f: [Vec<f64>; 7],
+    m: usize,
+    /// Einträge je Tabelle
+    nt: usize,
+    /// 0 gx, 1 gy, 2 C, 3 Q, 4 Gx, 5 T, 6 aEdge (je m·n), 7 gz ((m−1)·n), 8 aTop, 9 aBot (je n), 10 Tabellen (3·nt)
+    f: [Vec<f64>; 11],
     inside: Vec<u8>,
     tn: Vec<f64>,
     hh: Vec<f64>,
-    prev: Vec<f64>,
-    /// Arbeitsspeicher des Thomas-Algorithmus (verschränkt: Index Position·B + Linie)
-    cs: Vec<f64>,
-    bs: Vec<f64>,
-    ds: Vec<f64>,
+    /// Block-Thomas: Matrizen E (je Position und Linie m·m) und Vektoren e (m)
+    em: Vec<f64>,
+    ev: Vec<f64>,
     ta: f64,
-    tak: f64,
-    l: f64,
-    nat_c: f64,
-    h_forced: f64,
-    conv: f64,
-    eps_sigma: f64,
-    a: f64,
-    forced: bool,
-    h_sum: f64,
-    h_cnt: f64,
-    dt: f64,
+    inv: f64,
 }
-thread_local! { static TH: RefCell<Th> = RefCell::new(Th::default()); }
+thread_local! { static TM: RefCell<Tm> = RefCell::new(Tm::default()); }
 
-/// Linien je Block (gerade, für f64x2)
-const B: usize = 8;
-
-#[inline] fn jmax(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
-#[inline] fn jmin(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
-
-use crate::simd::{F2, st};
-#[inline(always)] fn fmax2(a: F2, b: F2) -> F2 { F2::new(jmax(a.lo(), b.lo()), jmax(a.hi(), b.hi())) }
-
-/// Puffer für ein Raster nx·ny bereitstellen
+/// Puffer für m Ebenen mit nx·ny Zellen bereitstellen; 0 = Maße außerhalb des Erlaubten, nichts angelegt
 #[unsafe(no_mangle)]
-pub extern "C" fn th_prep(nx: u32, ny: u32) {
-    TH.with(|t| {
+pub extern "C" fn tm_prep(nx: u32, ny: u32, m: u32, nt: u32) -> u32 {
+    TM.with(|t| {
         let mut t = t.borrow_mut();
         let t = &mut *t;
-        let (nx, ny) = (nx as usize, ny as usize);
+        let (nx, ny, m, nt) = (nx as usize, ny as usize, m as usize, nt as usize);
+        *t = Tm::default();
+        if nx == 0 || ny == 0 || m == 0 || m > MAX_M || nt < 2 { return 0; }
         let n = nx * ny;
-        t.nx = nx; t.ny = ny;
-        for k in 0..7 { t.f[k].clear(); t.f[k].resize(n, 0.0); }
-        t.inside.clear(); t.inside.resize(n, 0);
-        for v in [&mut t.tn, &mut t.hh, &mut t.prev] { v.clear(); v.resize(n, 0.0); }
-        let m = nx.max(ny) * B;
-        for v in [&mut t.cs, &mut t.bs, &mut t.ds] { v.clear(); v.resize(m, 0.0); }
-        t.h_sum = 0.0; t.h_cnt = 0.0; t.dt = 1.0;
+        t.nx = nx; t.ny = ny; t.m = m; t.nt = nt;
+        for k in 0..7 { t.f[k].resize(m * n, 0.0); }
+        t.f[7].resize((m - 1) * n, 0.0);
+        t.f[8].resize(n, 0.0); t.f[9].resize(n, 0.0);
+        t.f[10].resize(3 * nt, 0.0);
+        t.inside.resize(n, 0);
+        t.tn.resize(m * n, 0.0); t.hh.resize(m * n, 0.0);
+        let len = nx.max(ny);
+        t.em.resize(len * thermal_ml::BL * m * m, 0.0);
+        t.ev.resize(len * thermal_ml::BL * m, 0.0);
+        1
     })
 }
-/// Zeiger: 0–6 f64 (gx gy C Q areaFactor Gx T), 7 inside (u8)
+/// Zeiger: 0–10 f64 (siehe Tm::f), 11 inside (u8)
 #[unsafe(no_mangle)]
-pub extern "C" fn th_ptr(k: u32) -> usize {
-    TH.with(|t| {
+pub extern "C" fn tm_ptr(k: u32) -> usize {
+    TM.with(|t| {
         let mut t = t.borrow_mut();
-        if k < 7 { t.f[k as usize].as_mut_ptr() as usize } else { t.inside.as_mut_ptr() as usize }
+        if k < 11 { t.f[k as usize].as_mut_ptr() as usize } else { t.inside.as_mut_ptr() as usize }
     })
 }
-/// Kenngrößen: Umgebung (°C, K), Bezugslänge L, natürliche Konvektion natC, erzwungene hForced, Faktor convScale,
-/// ε·σ, Zellfläche A, forced (0/1)
+/// Bezugsluft (°C) und Kehrwert der Tabellenschrittweite (1/K)
 #[unsafe(no_mangle)]
-pub extern "C" fn th_set(ta: f64, tak: f64, l: f64, nat_c: f64, h_forced: f64, conv: f64, eps_sigma: f64, a: f64, forced: u32) {
-    TH.with(|t| {
-        let mut t = t.borrow_mut();
-        t.ta = ta; t.tak = tak; t.l = l; t.nat_c = nat_c; t.h_forced = h_forced; t.conv = conv; t.eps_sigma = eps_sigma; t.a = a;
-        t.forced = forced != 0;
-    })
+pub extern "C" fn tm_set(ta: f64, inv: f64) {
+    TM.with(|t| { let mut t = t.borrow_mut(); t.ta = ta; t.inv = inv; })
 }
 /// `count` Zeitschritte der Länge dt
 #[unsafe(no_mangle)]
-pub extern "C" fn th_steps(count: u32, dt: f64) {
-    TH.with(|t| { let mut t = t.borrow_mut(); for _ in 0..count { t.step(dt); } })
+pub extern "C" fn tm_steps(count: u32, dt: f64) {
+    if !(dt > 0.0) { return; }
+    TM.with(|t| { let mut t = t.borrow_mut(); if t.m > 0 { for _ in 0..count { t.step(dt); } } })
 }
-/// Stationärer Zustand ab Durchlauf `it` (bei 0 beginnt der Zeitschritt mit 1 s). Rückgabe: −1 = fertig, sonst
-/// it+1 eines Durchlaufs mit it % 20 = 0 (dort meldet TypeScript den Fortschritt und ruft mit diesem Wert erneut auf).
+/// Summe der Beträge der Restleistung aller Zellen in W
 #[unsafe(no_mangle)]
-pub extern "C" fn th_steady(it0: u32) -> i32 {
-    TH.with(|t| {
+pub extern "C" fn tm_residual() -> f64 {
+    TM.with(|t| { let mut t = t.borrow_mut(); if t.m > 0 { t.residual() } else { 0.0 } })
+}
+
+/// Temperaturen bei den Wärmeübergängen aus dem letzten tm_residual lösen, Fehler auf den Bruchteil cut; Rückgabe Schritte
+#[unsafe(no_mangle)]
+pub extern "C" fn tm_relax(cut: f64) -> u32 {
+    TM.with(|t| {
         let mut t = t.borrow_mut();
         let t = &mut *t;
-        if it0 == 0 { t.dt = 1.0; }
-        let mut it = it0;
-        while it < 400 {
-            t.prev.copy_from_slice(&t.f[6]);
-            let dt = t.dt;
-            t.step(dt);
-            let mut d = 0.0f64;
-            for (a, b) in t.f[6].iter().zip(t.prev.iter()) { let e = (a - b).abs(); if e > d { d = e; } }
-            if t.dt >= 60.0 && d < 0.002 { return -1; }
-            t.dt = jmin(t.dt * 1.25, 120.0);
-            if it % 20 == 0 { return (it + 1) as i32; }
-            it += 1;
-        }
-        -1
+        if t.m == 0 { return 0; }
+        let [gx, gy, _, q, _, temp, _, gz, _, _, _] = &mut t.f;
+        thermal_mg::relax(t.nx, t.ny, t.m, &t.inside, gx, gy, gz, q, &t.hh, t.ta, temp, cut)
     })
 }
-/// Summe und Anzahl der Wärmeübergänge aus der letzten Auswertung (für hAvg)
-#[unsafe(no_mangle)]
-pub extern "C" fn th_hsum() -> f64 { TH.with(|t| t.borrow().h_sum) }
-#[unsafe(no_mangle)]
-pub extern "C" fn th_hcnt() -> f64 { TH.with(|t| t.borrow().h_cnt) }
 
-/// Eine Linienrichtung des ADI-Schritts. Längs der Linie: Leitwerte `along`, Nachbar im Abstand `sl`; quer dazu
-/// `across`, Abstand `sb`. x-Halbschritt: along = gx, sl = 1, across = gy, sb = nx; y-Halbschritt umgekehrt.
-struct Dir<'a> { len: usize, lines: usize, sl: usize, sb: usize, along: &'a [f64], across: &'a [f64] }
-struct Cells<'a> { r: f64, ta: f64, cap: &'a [f64], q: &'a [f64], inside: &'a [u8], hh: &'a [f64] }
+/// Wärmeübergang aus einer Tabelle bei der Übertemperatur d (wie film() in adi.ts)
+#[inline(always)]
+fn film(tab: &[f64], inv: f64, d: f64) -> f64 {
+    let mut x = d * inv;
+    if !(x > 0.0) { x = 0.0; }
+    let top = tab.len() as f64 - 1.001;
+    if x > top { x = top; }
+    let i = x as usize;
+    tab[i] + (tab[i + 1] - tab[i]) * (x - i as f64)
+}
 
-impl Th {
+impl Tm {
     fn update_h(&mut self) {
-        let mut h_sum = 0.0f64; let mut h_cnt = 0.0f64;
-        let (ta, tak, l, nat_c, h_forced, conv, eps_sigma, a, forced) =
-            (self.ta, self.tak, self.l, self.nat_c, self.h_forced, self.conv, self.eps_sigma, self.a, self.forced);
-        let [_, _, _, _, af, gxx, t] = &self.f;
-        let n = t.len();
-        let (inside, hh) = (&self.inside[..n], &mut self.hh[..n]);
-        // je zwei Zellen gemeinsam; Zellen außerhalb werden mitgerechnet und danach verworfen
-        let (v_ta, v_tak, v_l, v_nat, v_hf, v_conv, v_es, v_a, half, abs0, two) = (F2::new(ta, ta), F2::new(tak, tak), F2::new(l, l),
-            F2::new(nat_c, nat_c), F2::new(h_forced, h_forced), F2::new(conv, conv), F2::new(eps_sigma, eps_sigma), F2::new(a, a),
-            F2::new(0.5, 0.5), F2::new(273.15, 273.15), 2.0f64);
-        let mut i = 0;
-        while i + 2 <= n {
-            if inside[i] == 0 && inside[i + 1] == 0 { hh[i] = 0.0; hh[i + 1] = 0.0; i += 2; continue; }
-            let tv = F2::ld(t, i);
-            let d_t = fmax2(half, tv - v_ta);
-            let nat = v_nat * (d_t / v_l).sqrt().sqrt();
-            let hc = (if forced { fmax2(v_hf, nat) } else { nat }) * v_conv;
-            let tk = tv + abs0;
-            let hr = v_es * (tk * tk + v_tak * v_tak) * (tk + v_tak);
-            let h = hc + hr;
-            let hv = h * v_a * F2::ld(af, i) + F2::ld(gxx, i);
-            if inside[i] != 0 { hh[i] = hv.lo(); h_sum += h.lo() * two; h_cnt += 1.0; } else { hh[i] = 0.0; }
-            if inside[i + 1] != 0 { hh[i + 1] = hv.hi(); h_sum += h.hi() * two; h_cnt += 1.0; } else { hh[i + 1] = 0.0; }
-            i += 2;
+        let (n, m, nt, ta, inv) = (self.nx * self.ny, self.m, self.nt, self.ta, self.inv);
+        let last = (m - 1) * n;
+        let [_, _, _, _, gxx, t, a_edge, _, a_top, a_bot, tab] = &self.f;
+        let (top, rest) = tab.split_at(nt);
+        let (bot, edge) = rest.split_at(nt);
+        let (inside, hh) = (&self.inside[..n], &mut self.hh[..m * n]);
+        for c in 0..n {
+            if inside[c] == 0 { for f in 0..m { hh[f * n + c] = 0.0; } continue; }
+            for f in 0..m {
+                let fc = f * n + c;
+                let mut h = gxx[fc];
+                if a_edge[fc] > 0.0 { h += film(edge, inv, t[fc] - ta) * a_edge[fc]; }
+                hh[fc] = h;
+            }
+            hh[c] += film(top, inv, t[c] - ta) * a_top[c];
+            hh[last + c] += film(bot, inv, t[last + c] - ta) * a_bot[c];
         }
-        if i < n {
-            if inside[i] == 0 { hh[i] = 0.0; } else {
-                let d_t = jmax(0.5, t[i] - ta);
-                let nat = nat_c * (d_t / l).sqrt().sqrt();
-                let hc = (if forced { jmax(h_forced, nat) } else { nat }) * conv;
-                let tk = t[i] + 273.15;
-                let hr = eps_sigma * (tk * tk + tak * tak) * (tk + tak);
-                let h = hc + hr;
-                hh[i] = h * a * af[i] + gxx[i];
-                h_sum += h * 2.0; h_cnt += 1.0;
+    }
+
+    fn residual(&mut self) -> f64 {
+        self.update_h();
+        let (nx, m, ta) = (self.nx, self.m, self.ta);
+        let n = nx * self.ny;
+        let [gx, gy, _, q, _, t, _, gz, _, _, _] = &self.f;
+        let mut sum = 0.0f64;
+        for c in 0..n {
+            if self.inside[c] == 0 { continue; }
+            let i = c % nx;
+            for f in 0..m {
+                let fc = f * n + c; let tc = t[fc];
+                let mut r = q[fc] - self.hh[fc] * (tc - ta);
+                if i > 0 { let g = gx[fc - 1]; if g != 0.0 { r += g * (t[fc - 1] - tc); } }
+                { let g = gx[fc]; if g != 0.0 { r += g * (t[fc + 1] - tc); } }
+                if c >= nx { let g = gy[fc - nx]; if g != 0.0 { r += g * (t[fc - nx] - tc); } }
+                { let g = gy[fc]; if g != 0.0 { r += g * (t[fc + nx] - tc); } }
+                if f > 0 { r += gz[(f - 1) * n + c] * (t[fc - n] - tc); }
+                if f < m - 1 { r += gz[f * n + c] * (t[fc + n] - tc); }
+                sum += r.abs();
             }
         }
-        self.h_sum = h_sum; self.h_cnt = h_cnt;
+        sum
     }
 
     fn step(&mut self, dt: f64) {
-        let r = 2.0 / dt;
         self.update_h();
-        let (nx, ny) = (self.nx, self.ny);
-        let [gx, gy, cap, q, _, _, t] = &mut self.f;
-        let cells = Cells { r, ta: self.ta, cap: &cap[..], q: &q[..], inside: &self.inside[..], hh: &self.hh[..] };
-        let tn = &mut self.tn[..];
-        let (cs, bs, ds) = (&mut self.cs[..], &mut self.bs[..], &mut self.ds[..]);
-        // Halbschritt 1: x implizit (Zeilen), T → Tn
-        let dx = Dir { len: nx, lines: ny, sl: 1, sb: nx, along: &gx[..], across: &gy[..] };
-        let mut j0 = 0;
-        while j0 + B <= ny { sweep::<B>(&dx, &cells, j0, t, tn, cs, bs, ds); j0 += B; }
-        while j0 < ny { sweep::<1>(&dx, &cells, j0, t, tn, cs, bs, ds); j0 += 1; }
-        // Halbschritt 2: y implizit (Spalten), Tn → T
-        let dy = Dir { len: ny, lines: nx, sl: nx, sb: 1, along: &gy[..], across: &gx[..] };
-        let mut i0 = 0;
-        while i0 + B <= nx { sweep::<B>(&dy, &cells, i0, tn, t, cs, bs, ds); i0 += B; }
-        while i0 < nx { sweep::<1>(&dy, &cells, i0, tn, t, cs, bs, ds); i0 += 1; }
-    }
-}
-
-/// Lesen ohne Grenzprüfung: alle Indizes liegen im Raster (Nachbarn nur, wenn der Leitwert dorthin ≠ 0 ist bzw. p, q > 0)
-macro_rules! g { ($s:expr, $i:expr) => {{ let i = $i; debug_assert!(i < $s.len()); unsafe { *$s.get_unchecked(i) } }} }
-
-/// Löst die Linien q0 … q0+L−1 einer Richtung gemeinsam: Koeffizienten wie in TypeScript, dann Thomas-Algorithmus.
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
-fn sweep<const L: usize>(d: &Dir, k: &Cells, q0: usize, src: &[f64], dst: &mut [f64], cs: &mut [f64], bs: &mut [f64], ds: &mut [f64]) {
-    let (len, sl, sb) = (d.len, d.sl, d.sb);
-    let _ = d.lines;
-    for p in 0..len {
-        let mut av = [0.0f64; L]; let mut bv = [0.0f64; L]; let mut cv = [0.0f64; L]; let mut dv = [0.0f64; L];
-        for b in 0..L {
-            let qq = q0 + b; let c = p * sl + qq * sb;
-            if g!(k.inside, c) == 0 { av[b] = 0.0; cv[b] = 0.0; bv[b] = 1.0; dv[b] = k.ta; continue; }
-            let gl = if p > 0 { g!(d.along, c - sl) } else { 0.0 }; let gr = g!(d.along, c);
-            let gu = if qq > 0 { g!(d.across, c - sb) } else { 0.0 }; let gd = g!(d.across, c);
-            av[b] = -gl; cv[b] = -gr;
-            let cr = g!(k.cap, c) * k.r;
-            bv[b] = cr + gl + gr + g!(k.hh, c);
-            let tc = g!(src, c);
-            dv[b] = cr * tc + (if gu != 0.0 { gu * (g!(src, c - sb) - tc) } else { 0.0 }) + (if gd != 0.0 { gd * (g!(src, c + sb) - tc) } else { 0.0 })
-                + g!(k.q, c) + g!(k.hh, c) * k.ta;
-        }
-        let s = p * L;
-        if p == 0 {
-            cs[s..s + L].copy_from_slice(&cv); bs[s..s + L].copy_from_slice(&bv); ds[s..s + L].copy_from_slice(&dv);
-        } else if L == 1 {
-            let w = av[0] / bs[s - 1];
-            bs[s] = bv[0] - w * cs[s - 1]; ds[s] = dv[0] - w * ds[s - 1]; cs[s] = cv[0];
-        } else {
-            let mut h = 0;
-            while h < L {
-                let w = F2::new(av[h], av[h + 1]) / F2::ld(bs, s - L + h);
-                st(F2::new(bv[h], bv[h + 1]) - w * F2::ld(cs, s - L + h), bs, s + h);
-                st(F2::new(dv[h], dv[h + 1]) - w * F2::ld(ds, s - L + h), ds, s + h);
-                cs[s + h] = cv[h]; cs[s + h + 1] = cv[h + 1];
-                h += 2;
-            }
-        }
-    }
-    // Rückwärtseinsetzen
-    let last = (len - 1) * L;
-    for p in (0..len).rev() {
-        let s = p * L;
-        if L == 1 {
-            ds[s] = if p == len - 1 { ds[s] / bs[s] } else { (ds[s] - cs[s] * ds[s + 1]) / bs[s] };
-        } else {
-            let mut h = 0;
-            while h < L {
-                let v = if s == last { F2::ld(ds, s + h) / F2::ld(bs, s + h) }
-                    else { (F2::ld(ds, s + h) - F2::ld(cs, s + h) * F2::ld(ds, s + L + h)) / F2::ld(bs, s + h) };
-                st(v, ds, s + h);
-                h += 2;
-            }
-        }
-        for b in 0..L { dst[p * sl + (q0 + b) * sb] = ds[s + b]; }
+        let (nx, ny, m) = (self.nx, self.ny, self.m);
+        let [gx, gy, cap, q, _, t, _, gz, _, _, _] = &mut self.f;
+        let cells = thermal_ml::Cells { n: nx * ny, r: 2.0 / dt, ta: self.ta, cap: &cap[..], q: &q[..], inside: &self.inside[..], hh: &self.hh[..], gz: &gz[..] };
+        thermal_ml::adi(m, nx, ny, &gx[..], &gy[..], &cells, &mut t[..], &mut self.tn[..], &mut self.em[..], &mut self.ev[..]);
     }
 }

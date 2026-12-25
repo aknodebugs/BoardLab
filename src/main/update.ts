@@ -15,17 +15,19 @@
 // eine ältere Version installiert), BOARDLAB_UPDATE_DRYRUN=1 (alles außer dem Installer-Start), BOARDLAB_UPDATE_DIR.
 import { app, ipcMain, safeStorage, type BrowserWindow } from 'electron'
 import { execFile, spawn } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { basename, delimiter, dirname, isAbsolute, join, sep } from 'node:path'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, sep } from 'node:path'
+import { onPath, otherWindows } from '../net/programs'
 import {
-  DEFAULT_API, DEFAULT_REPO, UpdateError, candidates, compareVersions, downloadSetup, fetchManifest, githubSha256, listReleases, pickUpdate, setupVersion, toOffer, verifySetup,
-  type Candidate, type Feed
+  DEFAULT_API, DEFAULT_REPO, UpdateError, candidates, compareVersions, downloadSetup, dropSetups, fetchManifest, githubSha256, installerProblem, listReleases, pickUpdate, toOffer, verifySetup, withOpenAccess,
+  type Candidate, type Feed, type Manifest
 } from '../update/core'
 import type { UpdateAuth, UpdateNote, UpdateSettings, UpdateStatus, UpdateStep, UpdateStepId, UpdateStepState } from '../update/types'
 
 interface Stored { auto?: boolean; prerelease?: boolean; skip?: string; /** safeStorage, base64 */ token?: string; lastCheck?: number }
 interface Pending {
   from: string; to: string; file: string; time: number; notes: UpdateNote[]; silent: boolean
+  /** geprüfte Prüfsumme der Datei – ohne sie wird sie nicht noch einmal gestartet */ sha512?: string
   /** vor dem Neustart wurde Ungespeichertes gesichert */ saved?: boolean
   /** Programm, das das Update angestoßen hat – nur dieses wertet den Merker aus (nicht z. B. eine Entwicklungsfassung) */ exe?: string
   /** Installation wurde beim Beenden ausgelassen – warum (der nächste Start sagt es) */ reason?: string
@@ -62,13 +64,9 @@ const settingsOf = (s = stored()): UpdateSettings => ({ auto: s.auto !== false, 
 export const TOKEN_RE = /^[A-Za-z0-9_]{20,255}$/
 /** gh.exe nur über absolute Pfade suchen – nie im aktuellen Ordner (dort könnte eine fremde gh.exe neben einem Projekt liegen) */
 function findGh(): string {
-  const names = process.platform === 'win32' ? ['gh.exe'] : ['gh']
-  const dirs = [
-    ...(process.platform === 'win32' ? [join(env.ProgramFiles ?? 'C:\\Program Files', 'GitHub CLI')] : []),
-    ...(env.PATH ?? '').split(delimiter).map(d => d.trim().replace(/^"|"$/g, '')).filter(d => d && isAbsolute(d))
-  ]
-  for (const d of dirs) for (const n of names) { const f = join(d, n); if (existsSync(f)) return f }
-  return ''
+  if (process.platform !== 'win32') return onPath(['gh'])
+  const own = join(env.ProgramFiles ?? 'C:\\Program Files', 'GitHub CLI', 'gh.exe')
+  return existsSync(own) ? own : onPath(['gh.exe'])
 }
 /** gh auth token – nur wenn die GitHub-Kommandozeile installiert und angemeldet ist */
 const ghToken = () => new Promise<string>(res => {
@@ -82,13 +80,14 @@ async function resolveToken(): Promise<{ token?: string; auth: UpdateAuth }> {
   if (s.token && safeStorage.isEncryptionAvailable()) {
     try { const t = safeStorage.decryptString(Buffer.from(s.token, 'base64')); if (TOKEN_RE.test(t)) return { token: t, auth: 'settings' } } catch { /* anderes Benutzerkonto o. Ä. – weiter */ }
   }
-  for (const k of ['BOARDLAB_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN'] as const) {
+  // Testserver (BOARDLAB_UPDATE_API): keinen echten Schlüssel herausgeben, nur einen ausdrücklich für BoardLab gesetzten
+  for (const k of env.BOARDLAB_UPDATE_API ? ['BOARDLAB_GITHUB_TOKEN'] : ['BOARDLAB_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN']) {
     const e = env[k]?.trim()
     if (!e) continue
     if (TOKEN_RE.test(e)) return { token: e, auth: 'env' }
     log(`${k} sieht nicht wie ein GitHub-Zugangsschlüssel aus und wird ignoriert.`, 'warn')
   }
-  if (env.BOARDLAB_UPDATE_API) return { auth: 'none' } // Testserver: keinen echten Schlüssel herausgeben
+  if (env.BOARDLAB_UPDATE_API) return { auth: 'none' }
   const g = await ghToken()
   return TOKEN_RE.test(g) ? { token: g, auth: 'gh' } : { auth: 'none' }
 }
@@ -106,7 +105,10 @@ let status: UpdateStatus = { current: '', phase: 'idle', log: [], canInstall: fa
 let win: () => BrowserWindow | null = () => null
 let libraryDir: () => string = () => ''
 let cand: Candidate | null = null
-let readyFile = ''
+/** Geladener und geprüfter Installer */
+let ready: { file: string; sha512: string } | null = null
+/** Installer eines Updates, das beim letzten Mal nicht geklappt hat */
+let failedSetup: Pending | null = null
 let abort: AbortController | null = null
 let launched = false
 let checking: Promise<UpdateStatus> | null = null
@@ -143,14 +145,12 @@ async function runCheck(manual: boolean): Promise<UpdateStatus> {
   set({ phase: 'checking', error: undefined })
   log(manual ? 'Suche nach Updates …' : 'Suche beim Start nach Updates …')
   // Kein await vor dem try: wirft resolveToken, bliebe die Phase sonst für immer auf 'checking'
-  let token: string | undefined, auth: Awaited<ReturnType<typeof resolveToken>>['auth'] = 'none'
+  let auth: UpdateAuth = 'none'
   try {
-    ;({ token, auth } = await resolveToken())
-    let releases
-    try { releases = await listReleases(feedWith(token)) } catch (e) {
-      // Ein abgelaufener Schlüssel aus Umgebung/gh soll ein öffentliches Repository nicht blockieren
-      if (e instanceof UpdateError && e.kind === 'auth' && token && auth !== 'settings') { token = undefined; auth = 'none'; releases = await listReleases(feedWith()) } else throw e
-    }
+    const access = await resolveToken()
+    auth = access.auth
+    const { feed, value: releases } = await withOpenAccess(feedWith(access.token), auth === 'settings', f => listReleases(f))
+    if (!feed.token) auth = 'none'
     // Während der Suche wurde ein Update gestartet (Klick im noch offenen Angebot): dessen Stand bleibt
     if (updating()) return status
     // Einstellungen erst jetzt lesen: wurde „Auch Vorabversionen" während der Suche umgestellt, gilt schon das Neue
@@ -221,16 +221,11 @@ function libraryBlocksInstall(): string {
  * Gezählt wird so, wie der Installer schließt (electron-builder: taskkill /im BoardLab.exe /fi "USERNAME eq …"):
  * nach Programmname und Benutzer, egal aus welchem Ordner – auch eine ausgepackte Testfassung zählt also mit.
  */
-function otherInstances(): Promise<number> {
-  if (!canInstall()) return Promise.resolve(0)
-  const root = env.SystemRoot || 'C:\\Windows'
-  const ps = join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-  const q = (s: string) => `'${s.replace(/'/g, "''")}'`
-  // Hauptprozesse (ohne --type=), nicht dieser; GetOwner zuletzt – es läuft so nur für die wenigen Treffer
-  const cmd = `@(Get-CimInstance Win32_Process -Filter ${q(`Name='${basename(process.execPath).replace(/'/g, "''")}'`)} | Where-Object { $_.ProcessId -ne ${process.pid} -and $_.CommandLine -notmatch '--type=' -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq $env:USERNAME }).Count`
-  return new Promise(res => {
-    try { execFile(ps, ['-NoProfile', '-NonInteractive', '-Command', cmd], { timeout: 10000, windowsHide: true, cwd: root }, (err, out) => res(err ? 0 : Number(String(out).trim()) || 0)) } catch { res(0) }
-  })
+async function otherInstances(): Promise<number> {
+  if (!canInstall()) return 0
+  const n = await otherWindows(basename(process.execPath), () => [process.pid, ...app.getAppMetrics().map(m => m.pid)])
+  if (n === null) log('Ob weitere BoardLab-Fenster offen sind, ließ sich nicht feststellen.', 'warn')
+  return n ?? 0
 }
 const OTHERS_MSG = 'Es ist noch ein weiteres BoardLab-Fenster offen. Der Installer würde es schließen, ohne dass es seine Arbeit sichern kann – bitte die anderen BoardLab-Fenster erst speichern und schließen, dann erneut versuchen.'
 
@@ -256,18 +251,18 @@ async function start(when: 'now' | 'quit'): Promise<UpdateStatus> {
     set({ progress: { received: 0, total: offer.size, speed: 0, eta: -1 } })
     step('download', 'run', 'Verbinde mit GitHub …')
     log(`Lade BoardLab ${offer.version} von GitHub …`)
-    const { token } = await resolveToken()
-    const feed = feedWith(token)
-    let manifest
-    try { manifest = await fetchManifest(feed, c, signal) } catch (e) {
-      // Das Release wurde seit der Suche neu hochgeladen (neue Datei-Kennungen) – einmal frisch von GitHub holen
-      if (!(e instanceof UpdateError && e.kind === 'notfound')) throw e
-      const again = candidates(await listReleases(feed, signal), { prerelease: true }).find(x => x.version === c.version)
-      if (!again) throw e
-      log('Das Release wurde inzwischen neu hochgeladen – lade die aktuelle Fassung.', 'warn')
-      cand = c = again
-      manifest = await fetchManifest(feed, c, signal)
-    }
+    const access = await resolveToken()
+    const { feed, value: manifest } = await withOpenAccess<Manifest>(feedWith(access.token), access.auth === 'settings', async f => {
+      try { return await fetchManifest(f, c, signal) } catch (e) {
+        // Das Release wurde seit der Suche neu hochgeladen (neue Datei-Kennungen) – einmal frisch von GitHub holen
+        if (!(e instanceof UpdateError && e.kind === 'notfound')) throw e
+        const again = candidates(await listReleases(f, signal), { prerelease: true }).find(x => x.version === c.version)
+        if (!again) throw e
+        log('Das Release wurde inzwischen neu hochgeladen – lade die aktuelle Fassung.', 'warn')
+        cand = c = again
+        return await fetchManifest(f, c, signal)
+      }
+    })
     step('download', 'run', `${manifest.file} · ${mb(manifest.size)}`)
     const d = await downloadSetup({
       feed, asset: c.setup, manifest, dir: downloadDir(), signal,
@@ -282,7 +277,7 @@ async function start(when: 'now' | 'quit'): Promise<UpdateStatus> {
     log('Prüfe den Installer (Größe und SHA-512) …')
     const v = await verifySetup(d.path, manifest, githubSha256(c.setup))
     if (signal.aborted) throw new UpdateError('cancelled', 'Abgebrochen – der geprüfte Installer bleibt für den nächsten Versuch liegen.')
-    readyFile = v.path
+    ready = { file: v.path, sha512: manifest.sha512 }
     step('verify', 'done', v.github ? 'SHA-512 und SHA-256 von GitHub stimmen' : 'SHA-512 stimmt')
     log(v.github ? 'Prüfsummen stimmen (eigene SHA-512 und die von GitHub berechnete SHA-256) – der Installer ist unverändert.' : 'Prüfsumme stimmt – der Installer ist unverändert.', 'ok')
     if (abort === ac) abort = null
@@ -314,7 +309,7 @@ async function start(when: 'now' | 'quit'): Promise<UpdateStatus> {
 /** restart: nach der Installation wieder starten (beim Beenden nicht). Läuft nie doppelt (Doppelklick auf „Jetzt neu starten"). */
 let installing = false
 async function install(restart: boolean): Promise<UpdateStatus> {
-  if (launched || installing || !readyFile || !status.offer) return status
+  if (launched || installing || !ready || !status.offer) return status
   installing = true
   try { return await installNow(restart) } finally { if (!launched) installing = false }
 }
@@ -329,21 +324,30 @@ function stayForQuit(msg: string): UpdateStatus {
   log(`Jetzt nicht installiert: ${msg} Bleibt für das Beenden vorgemerkt.`, 'error')
   return status
 }
+/** detached: sonst stirbt der Installer unter Windows mit BoardLab (Job-Objekt von libuv) */
+const launch = (file: string, args: string[]) => new Promise<void>((res, rej) => {
+  const p = spawn(file, args, { detached: true, stdio: 'ignore', cwd: dirname(file) })
+  p.once('error', rej); p.once('spawn', () => { p.unref(); res() })
+})
 async function installNow(restart: boolean): Promise<UpdateStatus> {
-  const offer = status.offer!
+  const offer = status.offer!, { file, sha512 } = ready!
   const before = status.phase
+  const remember = (more: Partial<Pending>) => writeJson(pendingFile(), { from: current(), to: offer.version, file, sha512, time: Date.now(), notes: offer.notes, silent: true, exe: process.execPath, ...more } satisfies Pending)
+  /**
+   * Beim Beenden kann niemand gefragt werden. Damit die Zusage „beim nächsten Start läuft die neue Version" nicht still
+   * bricht: Merker mit Grund – der nächste Start sagt, warum nicht installiert wurde.
+   */
+  const skipAtQuit = (reason: string, more: Partial<Pending> = {}) => {
+    set({ phase: before })
+    logFile(`Beim Beenden nicht installiert: ${reason}`)
+    try { remember({ reason, ...more }) } catch { /* nur Hinweis */ }
+    return status
+  }
   set({ phase: 'working', error: undefined })
   // Der Installer leert den Programmordner vollständig (eine Bibliothek darin wäre weg) und schließt alle BoardLab-Fenster
   const blocked = libraryBlocksInstall() || ((await otherInstances()) > 0 ? OTHERS_MSG : '')
   if (blocked) {
-    if (!restart) {
-      // Beim Beenden kann niemand gefragt werden. Damit die Zusage „beim nächsten Start läuft die neue Version" nicht
-      // still bricht: Merker mit Grund – der nächste Start sagt, warum nicht installiert wurde.
-      set({ phase: before })
-      logFile(`Beim Beenden nicht installiert: ${blocked}`)
-      try { writeJson(pendingFile(), { from: current(), to: offer.version, file: readyFile, time: Date.now(), notes: offer.notes, silent: true, exe: process.execPath, reason: blocked } satisfies Pending) } catch { /* nur Hinweis */ }
-      return status
-    }
+    if (!restart) return skipAtQuit(blocked)
     if (keepQuit(before)) return stayForQuit(blocked)
     step('save', 'error', 'Installation nicht möglich'); set({ phase: 'error', error: blocked }); log(blocked, 'error')
     return status
@@ -363,23 +367,27 @@ async function installNow(restart: boolean): Promise<UpdateStatus> {
   // Kein /D: der Installer nimmt den bisherigen Ordner aus der Registrierung. Nie --delete-app-data oder /allusers.
   const args = ['--updated', '/S', ...(restart ? ['--force-run'] : []), '/currentuser']
   if (!canInstall()) {
-    step('install', 'skip', `nicht installierte Fassung: würde „${readyFile}" mit ${args.join(' ')} starten`)
+    step('install', 'skip', `nicht installierte Fassung: würde „${file}" mit ${args.join(' ')} starten`)
     set({ phase: 'ready' })
     log('Entwicklungs-, Test- oder Probelauf (nicht installiert): Der Installer wird nicht gestartet.', 'warn')
     return status
   }
   step('install', 'run', restart ? 'Installer startet, BoardLab startet danach neu …' : 'Installer startet …')
+  const changed = await installerProblem(file, downloadDir(), offer.version, sha512)
+  if (changed) {
+    ready = null
+    if (!restart) return skipAtQuit(changed, { file: '' })
+    step('install', 'error', changed); set({ phase: 'error', error: changed }); log(changed, 'error')
+    return status
+  }
   log(`Starte den Installer ${offer.file} …`)
   try {
-    writeJson(pendingFile(), { from: current(), to: offer.version, file: readyFile, time: Date.now(), notes: offer.notes, silent: true, saved: saved === 'saved', exe: process.execPath } satisfies Pending)
-    // detached: sonst stirbt der Installer unter Windows mit BoardLab (Job-Objekt von libuv)
-    await new Promise<void>((res, rej) => {
-      const p = spawn(readyFile, args, { detached: true, stdio: 'ignore', cwd: dirname(readyFile) })
-      p.once('error', rej); p.once('spawn', () => { p.unref(); res() })
-    })
+    remember({ saved: saved === 'saved' })
+    await launch(file, args)
   } catch (e) {
     rmSync(pendingFile(), { force: true })
     const msg = `Der Installer ließ sich nicht starten: ${(e as Error).message}`
+    if (!restart) return skipAtQuit(msg)
     step('install', 'error', msg); set({ phase: 'error', error: msg }); log(msg, 'error')
     return status
   }
@@ -394,14 +402,28 @@ async function installNow(restart: boolean): Promise<UpdateStatus> {
 
 /** Fallback, wenn ein stilles Update nicht geklappt hat: Installer mit Oberfläche starten. */
 async function runInstallerVisibly(): Promise<string> {
-  const f = status.failed?.file
-  if (!f || !existsSync(f)) return 'Der Installer liegt nicht mehr vor – bitte erneut nach Updates suchen.'
+  // Doppelklick, oder es läuft schon ein Installer: nie zwei zugleich
+  if (launched || installing) return ''
+  installing = true
+  try { return await runVisibly() } finally { installing = false }
+}
+async function runVisibly(): Promise<string> {
+  const p = status.failed && failedSetup
+  if (!p?.file) return 'Der Installer liegt nicht mehr vor – bitte erneut nach Updates suchen.'
   if (!canInstall()) return 'Entwicklungs-, Test- oder Probelauf (nicht installiert): Der Installer wird hier nicht gestartet.'
   // Mit --updated (Verknüpfungen bleiben) fragt der Installer NICHT, sondern schließt alle BoardLab-Fenster und leert
   // den Programmordner – also vorher dieselben Prüfungen wie beim stillen Update
   const blocked = libraryBlocksInstall() || ((await otherInstances()) > 0 ? OTHERS_MSG : '')
   if (blocked) return blocked
-  try { spawn(f, ['--updated'], { detached: true, stdio: 'ignore', cwd: dirname(f) }).unref(); setTimeout(() => app.quit(), 500); return '' } catch (e) { return (e as Error).message }
+  // Der Installer beendet BoardLab nach gut einer Sekunde – vorher die offene Arbeit sichern wie beim stillen Update
+  if (await flushRenderer() === 'failed') return 'Die ungespeicherten Änderungen ließen sich nicht sichern. Bitte das Projekt erst speichern (Strg+S), dann den Installer erneut starten.'
+  // Pfad und Prüfsumme stammen aus einer Datei auf der Platte: nur den eigenen, unveränderten Installer starten – geprüft unmittelbar davor
+  const changed = await installerProblem(p.file, downloadDir(), p.to, p.sha512)
+  if (changed) return changed
+  try { await launch(p.file, ['--updated']) } catch (e) { return `Der Installer ließ sich nicht starten: ${(e as Error).message}` }
+  launched = true
+  setTimeout(() => app.quit(), 500)
+  return ''
 }
 
 // ---------------------------------------------------------------- Einstellungen
@@ -431,18 +453,14 @@ async function saveSettings(p: { auto?: boolean; prerelease?: boolean; token?: s
 
 // ---------------------------------------------------------------- Aufräumen
 
-/** Löscht im Download-Ordner alles, was nicht zu einer neueren Version gehört; gesperrte Dateien später noch einmal. */
+/** Löscht im Download-Ordner Installer, die nicht neuer sind als diese Version; gesperrte Dateien später noch einmal. */
 function cleanupDownloads(attempt: number) {
   let left = 0
   try {
     const dir = downloadDir()
     if (!existsSync(dir)) return
-    for (const name of readdirSync(dir)) {
-      const v = setupVersion(name)
-      if (v && compareVersions(v, current()) > 0) continue // neueres Update (bereit, halb geladen oder gescheitert) bleibt
-      try { rmSync(join(dir, name), { recursive: true, force: true }) } catch { left++ }
-    }
-    if (!left && !readdirSync(dir).length) { rmSync(dir, { recursive: true, force: true }); logFile('Alte Installer entfernt.') }
+    left = dropSetups(dir, v => compareVersions(v, current()) <= 0) // ein neueres Update (bereit, halb geladen oder gescheitert) bleibt
+    if (!left && !readdirSync(dir).length) { rmdirSync(dir); logFile('Alte Installer entfernt.') }
   } catch { left++ }
   if (left && attempt < 24) setTimeout(() => cleanupDownloads(attempt + 1), 5000).unref?.()
   else if (left) logFile(`Alte Installer ließen sich nicht entfernen (${left} Datei(en) gesperrt) – nächster Start versucht es wieder.`)
@@ -466,7 +484,7 @@ export function setupUpdater(getWin: () => BrowserWindow | null, getLibraryDir: 
     else if (p) {
       rmSync(pendingFile(), { force: true })
       if (compareVersions(current(), p.to) >= 0) status.justUpdated = { from: p.from, to: p.to, notes: p.notes ?? [], saved: !!p.saved }
-      else if (Date.now() - p.time < 2 * 86400000) status.failed = { to: p.to, file: p.file, ...(p.reason ? { reason: p.reason } : {}) }
+      else if (Date.now() - p.time < 2 * 86400000) { failedSetup = p; status.failed = { to: p.to, file: p.file, ...(p.reason ? { reason: p.reason } : {}) } }
       logFile(status.justUpdated ? `Update ${p.from} → ${p.to} ist installiert.` : `Update auf ${p.to} wurde nicht installiert (läuft: ${current()})${p.reason ? ' – beim Beenden ausgelassen' : ''}.`)
     }
     const s = stored()

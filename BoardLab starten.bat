@@ -4,8 +4,16 @@ rem Das Projekt liegt auf einem Netzlaufwerk; Electron kann von dort nicht start
 rem Deshalb wird die Electron-Laufzeit einmalig lokal nach %LOCALAPPDATA%\BoardLab kopiert.
 setlocal
 cd /d "%~dp0"
-set "RT=%LOCALAPPDATA%\BoardLab\electron-33.4.11"
 if not exist node_modules call npm install
+rem Laufzeit je Electron-Version: Nach einer Aktualisierung startet BoardLab nicht weiter mit der alten.
+set "EV="
+for /f "tokens=2 delims=:, " %%v in ('findstr /c:"\"version\"" "node_modules\electron\package.json"') do set "EV=%%~v"
+if not defined EV (
+  echo Electron fehlt. Bitte "npm install" im Projektordner ausfuehren.
+  pause
+  exit /b 1
+)
+set "RT=%LOCALAPPDATA%\BoardLab\electron-%EV%"
 if not exist "%RT%\electron.exe" (
   echo Richte Laufzeit ein ...
   if not exist "node_modules\electron\dist\electron.exe" (

@@ -1,0 +1,2 @@
+/* Radius im Eckenfeld: passt nicht oder ist keine Zahl */
+.cornerask input.bad { border-color: var(--error); color: var(--error); }

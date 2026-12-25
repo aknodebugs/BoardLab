@@ -16,8 +16,8 @@ const balanced = (t: string) => { let d = 0, inq = false; for (const c of t.repl
 
 const fpText = (ref: string, x: number, n1: number, n2: number) => `  (footprint "R:R" (layer "F.Cu") (at ${x} 10)
     (fp_text reference "${ref}" (at 0 -1.2) (layer "F.SilkS") (effects (font (size 0.8 0.8) (thickness 0.12))))
-    (pad "1" smd rect (at -1 0) (size 0.8 0.9) (layers "F.Cu" "F.Mask") (net ${n1} "N${n1}"))
-    (pad "2" smd rect (at 1 0) (size 0.8 0.9) (layers "F.Cu" "F.Mask") (net ${n2} "N${n2}")))`
+    (pad "1" smd rect (at -1 0) (size 0.8 0.9) (layers "F.Cu" "F.Mask") (net ${n1} "${' ABC'[n1]}"))
+    (pad "2" smd rect (at 1 0) (size 0.8 0.9) (layers "F.Cu" "F.Mask") (net ${n2} "${' ABC'[n2]}")))`
 const mini = importBoard('Mini.kicad_pcb', new TextEncoder().encode(`(kicad_pcb (version 20221018) (generator test)
   (general (thickness 1.6))
   (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (39 "F.Mask" user) (44 "Edge.Cuts" user))
@@ -54,6 +54,22 @@ const pl = exportDsn(pour), plT = kids(tree(pl.text), 'structure')[0]
 ok(pl.planes.join() === 'C' && pl.nets === 3 && kids(plT, 'plane').length === 1 && kids(plT, 'plane')[0][1] === 'C' && !exportDsn(pour, { keepWiring: true, pourAsPlane: false }).text.includes('(plane'), 'Kupferfläche geht als Versorgungsfläche mit, das Netz bleibt dabei')
 const inner = exportDsn({ ...mini, rules: { fab: 'jlc-2l-1oz', clearance: 0.2, trackWidth: 0.25, viaDrill: 0.3, viaDia: 0.3, edge: 0.3, classes: [{ name: 'Netz', nets: ['A', 'B'], clearance: 3, inner: 1.2 }] } })
 ok(inner.text.includes('(clearance 3000) (clearance 1200 (type wire_wire') && inner.rules.viaDia === 0.6 && inner.text.includes('_600:300_um'), 'Abstand innerhalb einer Klasse als eigene Paare; Via ohne Restring wird angehoben')
+ok(exportDsn({ ...mini, rules: { ...inner.rules, classes: [{ name: 'Netz', nets: ['A', 'B'], clearance: 1.5, inner: 3 }] } }).text.includes('(clearance 1500) (clearance 3000 (type wire_wire'), 'innerhalb der Klasse mehr Abstand als nach außen: steht auch drin')
+{
+  // Sperrbereiche, Kupfer ohne Netz und Langloch
+  const box = (x0: number, y0: number, x1: number, y1: number) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }]
+  const slot = { ...mini.footprints[0], ref: 'H1', pads: [{ ...mini.footprints[0].pads[0], type: 'np_thru' as const, at: { x: 7, y: 14 }, rot: 0, drill: { d: 1, w: 3 }, layers: [], net: 0 }] }
+  const b = { ...mini, footprints: [...mini.footprints, slot], pourCutouts: [
+    { layer: '*', poly: box(6, 6, 8, 8), keepout: true }, { layer: 'B.Cu', poly: box(10, 6, 12, 8), bans: ['via' as const] }, { layer: 'F.Cu', poly: box(14, 6, 16, 8) }, { layer: 'F.Cu', poly: box(18, 6, 20, 8), bans: ['part' as const] }
+  ], graphics: [...mini.graphics, { layer: 'B.Cu', shape: { t: 'line' as const, a: { x: 22, y: 7 }, b: { x: 24, y: 7 }, w: 0.5 } }] }
+  const s = kids(tree(exportDsn(b).text), 'structure')[0], ko = kids(s, 'keepout').map(k => kids(k, 'polygon')[0]).filter(Boolean), vk = kids(s, 'via_keepout').map(k => kids(k, 'polygon')[0])
+  const span = (k: SExpr[], i: 0 | 1) => { const v = k.slice(3).map(Number).filter((_, n) => n % 2 === i); return Math.max(...v) - Math.min(...v) }
+  ok(ko.filter(k => k[1] === 'signal' && span(k, 0) === 2000 && span(k, 1) === 2000).length === 1, 'Sperrbereich auf allen Lagen: keepout')
+  ok(vk.length === 1 && vk[0][1] === 'B.Cu', 'nur Vias verboten: via_keepout auf der Lage')
+  ok(ko.length === 3, 'Aussparungen nur für Flächen oder Bauteile sperren nichts')
+  ok(ko.some(k => k[1] === 'B.Cu' && span(k, 0) === 2500 && span(k, 1) === 500), 'Kupferzeichnung ohne Netz: gesperrt')
+  ok(ko.some(k => k[1] === 'signal' && Math.abs(span(k, 0) - span(k, 1)) === 2000), 'Langloch: Sperrfläche in seiner Form statt als Kreis')
+}
 ok(exportDsn(mini).rules.trackWidth === 0.25 && exportDsn(mini).rules.clearance >= 0.15, 'ohne eigene Regeln wird so breit verlegt wie bisher, nicht an der Fertigungsgrenze')
 
 console.log('SES einlesen')

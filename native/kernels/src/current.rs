@@ -67,16 +67,23 @@ pub extern "C" fn cg_ptr(k: u32) -> usize {
     })
 }
 /// Startwerte (r = b, z = r/diag, p = z) und Kantenliste je Knoten. Rückgabe 0, wenn die Nummerierung nicht der
-/// erwarteten entspricht (rechter Nachbar ist immer k+1, unterer liegt dahinter) – dann rechnet TypeScript.
+/// erwarteten entspricht (rechter Nachbar ist immer k+1, unterer liegt dahinter, jeder Knoten hat höchstens einen oberen) –
+/// dann rechnet TypeScript. Die Schleife in `run` liest ohne Grenzprüfung und verlässt sich auf diese Prüfung.
 #[unsafe(no_mangle)]
 pub extern "C" fn cg_init() -> u32 {
     CG.with(|c| {
         let mut c = c.borrow_mut();
         let c = &mut *c;
         let n = c.n; let e = c.i[2].len();
+        c.has_up.clear(); c.has_up.resize(n, 0);
         for k in 0..n {
             let (r, d) = (c.i[0][k], c.i[1][k]);
-            if (r >= 0 && r as usize != k + 1) || (d >= 0 && (d as usize <= k || d as usize >= n)) { return 0; }
+            if r >= 0 && (r as usize != k + 1 || r as usize >= n) { return 0; }
+            if d >= 0 {
+                let d = d as usize;
+                if d <= k || d >= n || c.has_up[d] != 0 { return 0; }
+                c.has_up[d] = 1;
+            }
         }
         for k in 0..e { let (a, b) = (c.i[2][k], c.i[3][k]); if a < 0 || b < 0 || a as usize >= n || b as usize >= n { return 0; } }
         // Kanten je Knoten, in Kantenreihenfolge
@@ -93,8 +100,7 @@ pub extern "C" fn cg_init() -> u32 {
         c.e_nodes = (0..n as u32).filter(|&k| c.e_start[k as usize + 1] > c.e_start[k as usize]).collect();
         c.lag = 1;
         for k in 0..n { let d = c.i[1][k]; if d >= 0 { c.lag = c.lag.max(d as usize - k); } }
-        c.has_up.clear(); c.has_up.resize(n, 0); c.up.clear(); c.up.resize(n, 0.0);
-        for k in 0..n { let m = c.i[1][k]; if m >= 0 { c.has_up[m as usize] = 1; } }
+        c.up.clear(); c.up.resize(n, 0.0);
         let (mut rz, mut bnorm) = (0.0f64, 0.0f64);
         let [_, _, diag, b, _, _] = &c.f;
         for k in 0..n {

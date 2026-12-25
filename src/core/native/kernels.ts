@@ -114,7 +114,7 @@ export function adoptGrid(gr: object) { lastGrid = gr }
 
 // ------------------------------------------------------------------ Kupferanalyse (Paarsuche)
 interface CuExports { cu_prep(np: number, no: number): void; cu_ptr(k: number): number; cu_pairs(nl: number, maxGap: number, hasReach: number, allPairs: number): number }
-const KIND: Record<string, number> = { track: 0, via: 1, pad: 2, zone: 3 }
+const KIND: Record<string, number> = { track: 0, via: 1, pad: 2, zone: 3, graphic: 4 }
 
 /** Paare berührender bzw. zu naher Kupferteile wie in analyzeCopper (gleiche Reihenfolge). undefined = Kern nicht verfügbar. */
 export function copperPairsNative(prims: { ax: number[]; ay: number[]; bx: number[]; by: number[]; pr: number[]; po: number[] },
@@ -136,58 +136,6 @@ export function copperPairsNative(prims: { ax: number[]; ay: number[]; bx: numbe
   const a = new Int32Array(n), b = new Int32Array(n), layer = new Int32Array(n), gap = new Float64Array(n), x = new Float64Array(n), y = new Float64Array(n)
   for (let j = 0; j < n; j++) { a[j] = oi[3 * j]; b[j] = oi[3 * j + 1]; layer[j] = oi[3 * j + 2]; gap[j] = of[3 * j]; x[j] = of[3 * j + 1]; y[j] = of[3 * j + 2] }
   return { a, b, layer, gap, x, y }
-}
-
-// ------------------------------------------------------------------ Thermik (ADI-Zeitschritte)
-interface ThExports {
-  th_prep(nx: number, ny: number): void; th_ptr(k: number): number
-  th_set(ta: number, tak: number, l: number, natC: number, hForced: number, conv: number, epsSigma: number, a: number, forced: number): void
-  th_steps(count: number, dt: number): void; th_steady(it: number): number; th_hsum(): number; th_hcnt(): number
-}
-export interface ThermalNative {
-  /** count Zeitschritte der Länge dt */
-  steps(count: number, dt: number): void
-  /** stationärer Zustand ab Durchlauf it: −1 = fertig, sonst nächster Durchlauf (Fortschritt bei it − 1) */
-  steady(it: number): number
-  /** aktuelle Temperaturen (Sicht auf den WASM-Speicher, nur bis zum nächsten Aufruf gültig) */
-  T(): Float64Array
-  hSum(): number; hCnt(): number
-}
-/** Zeitschritte der Thermik im Rust-Kern; Felder je Zelle wie in simulateThermal. undefined = Kern nicht verfügbar. */
-export function thermalNative(nx: number, ny: number, inside: Uint8Array,
-  f: { gx: Float64Array; gy: Float64Array; C: Float64Array; Q: Float64Array; areaFactor: Float64Array; Gx: Float64Array; T: Float64Array },
-  p: { Ta: number; TaK: number; L: number; natC: number; hForced: number; convScale: number; epsSigma: number; A: number; forced: boolean }): ThermalNative | undefined {
-  const k = kernels() as unknown as (KernelExports & ThExports) | null
-  if (!k || !nx || !ny) return undefined
-  const n = nx * ny
-  k.th_prep(nx, ny)
-  const f64 = (i: number) => new Float64Array(k.memory.buffer, k.th_ptr(i), n)
-  f64(0).set(f.gx); f64(1).set(f.gy); f64(2).set(f.C); f64(3).set(f.Q); f64(4).set(f.areaFactor); f64(5).set(f.Gx); f64(6).set(f.T)
-  new Uint8Array(k.memory.buffer, k.th_ptr(7), n).set(inside)
-  k.th_set(p.Ta, p.TaK, p.L, p.natC, p.hForced, p.convScale, p.epsSigma, p.A, p.forced ? 1 : 0)
-  return { steps: (c, dt) => k.th_steps(c, dt), steady: it => k.th_steady(it), T: () => f64(6), hSum: () => k.th_hsum(), hCnt: () => k.th_hcnt() }
-}
-
-// ------------------------------------------------------------------ Thermik mit Feldern je Seite (Modell „lagen")
-interface TlExports {
-  tl_prep(nx: number, ny: number, m: number): void; tl_ptr(k: number): number
-  tl_set(ta: number, tak: number, l: number, natC: number, hForced: number, conv: number, epsSigma: number, a: number, forced: number): void
-  tl_steps(count: number, dt: number): void; tl_steady(it: number): number; tl_hsum(): number; tl_hcnt(): number
-}
-/** Zeitschritte des Lagenmodells im Rust-Kern; m = 2 oder 3 Felder, Felder je Zelle wie in simulateLayers. undefined = Kern nicht verfügbar. */
-export function thermalLayersNative(nx: number, ny: number, m: number, inside: Uint8Array,
-  f: { gx: Float64Array; gy: Float64Array; C: Float64Array; Q: Float64Array; aSide: Float64Array; Gx: Float64Array; T: Float64Array; gz: Float64Array },
-  p: { Ta: number; TaK: number; L: number; natC: number; hForced: number; convScale: number; epsSigma: number; A: number; forced: boolean }): ThermalNative | undefined {
-  const k = kernels() as unknown as (KernelExports & TlExports) | null
-  if (!k || !('tl_prep' in k) || !nx || !ny || (m !== 2 && m !== 3)) return undefined
-  const n = nx * ny
-  k.tl_prep(nx, ny, m)
-  const f64 = (i: number, len: number) => new Float64Array(k.memory.buffer, k.tl_ptr(i), len)
-  f64(0, m * n).set(f.gx); f64(1, m * n).set(f.gy); f64(2, m * n).set(f.C); f64(3, m * n).set(f.Q); f64(4, m * n).set(f.Gx); f64(5, m * n).set(f.T)
-  f64(6, 2 * n).set(f.aSide); f64(7, (m - 1) * n).set(f.gz.subarray(0, (m - 1) * n))
-  new Uint8Array(k.memory.buffer, k.tl_ptr(8), n).set(inside)
-  k.tl_set(p.Ta, p.TaK, p.L, p.natC, p.hForced, p.convScale, p.epsSigma, p.A, p.forced ? 1 : 0)
-  return { steps: (c, dt) => k.tl_steps(c, dt), steady: it => k.tl_steady(it), T: () => f64(5, m * n), hSum: () => k.tl_hsum(), hCnt: () => k.tl_hcnt() }
 }
 
 // ------------------------------------------------------------------ Strom (konjugierte Gradienten)

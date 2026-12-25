@@ -1,9 +1,10 @@
 // Bauteilbibliothek auf Basis der KiCad-Bibliotheken (Footprints .kicad_mod, Symbole .kicad_sym, 3D-Modelle .step).
 // Dieses Modul ist UI-frei: Leser, Suchindex und die Vorschau-Platine für die 3D-Ansicht.
 import type { Board, Footprint, Model3D, Vec2 } from '../model'
-import { importKicadPcb } from '../kicad/importPcb'
+import { importKicadPcb, KICAD_10 } from '../kicad/importPcb'
+import { kicadPlace } from '../kicad/pcbModels'
 import { parseSExpr, child, children, num, str, hasAtom, type SExpr } from '../sexpr'
-import { add, arcPoints, padPolygon, rotate } from '../geom'
+import { arcPoints, padOutline } from '../geom'
 
 // ---------- Footprints ----------
 
@@ -14,7 +15,9 @@ export function parseKicadFootprint(text: string, lib = ''): LibFootprint {
   const t = text.trimStart()
   if (!/^\((footprint|module)\s/.test(t)) throw new Error('Keine gültige .kicad_mod-Datei')
   // Der Platinen-Importer liest Footprints bereits vollständig – die Datei wird dafür in eine leere Platine gesetzt.
-  const b = importKicadPcb(`(kicad_pcb (layers (0 "F.Cu" signal) (31 "B.Cu" signal))\n${t}\n)`, 'lib')
+  // Ihr Formatstand gilt mit: Versatz der 3D-Modelle in Zoll (bis KiCad 4), Rand 0 = „wie Platine" (bis KiCad 8) …
+  const v = Number(/^\((?:footprint|module)\s+(?:"(?:[^"\\]|\\.)*"|[^\s()]+)\s+\(version\s+(\d+)\)/.exec(t)?.[1] ?? (t.startsWith('(module') ? 20171130 : KICAD_10))
+  const b = importKicadPcb(`(kicad_pcb (version ${Math.min(v, KICAD_10)}) (layers (0 "F.Cu" signal) (31 "B.Cu" signal))\n${t}\n)`, 'lib')
   const fp = b.footprints[0]
   if (!fp) throw new Error('Footprint konnte nicht gelesen werden')
   const name = fp.lib.split(':').pop() ?? fp.lib
@@ -25,7 +28,7 @@ export function parseKicadFootprint(text: string, lib = ''): LibFootprint {
 
 /** „${KICAD10_3DMODEL_DIR}/Resistor_SMD.3dshapes/R_0603.step" → „Resistor_SMD.3dshapes/R_0603" (ohne Endung). */
 export function kicadModelRel(path: string): string {
-  const m = /([^/\\]+\.3dshapes)[/\\]([^/\\]+)\.(wrl|step|stp)$/i.exec(path)
+  const m = /([^/\\]+\.3dshapes)[/\\]([^/\\]+)\.(wrl|wrz|step|stp|stpz)$/i.exec(path)
   return m ? `${m[1]}/${m[2]}` : ''
 }
 
@@ -36,12 +39,12 @@ export const KICAD_FP_DIR = 'kicad-footprints-master', KICAD_SYM_DIR = 'kicad-sy
 export function kicadPlacements(board: Board, have: (key: string) => boolean, skip: Set<string>): Model3D[] {
   const out: Model3D[] = []
   for (const f of board.footprints) {
-    const m = f.models[0]
-    const rel = m ? kicadModelRel(m.path) : ''
-    if (!f.ref || !rel || skip.has(f.ref) || !have('kicad:' + rel)) continue
-    // KiCad: Versatz in mm mit y nach oben, Drehwinkel mit umgekehrtem Vorzeichen
-    out.push({ key: 'kicad:' + rel, name: rel.split('/').pop()!, at: add(rotate({ x: m.offset[0], y: -m.offset[1] }, f.rot), f.at), rot: f.rot,
-      rx: -m.rotate[0], ry: -m.rotate[1], rz: -m.rotate[2], dz: m.offset[2], side: f.side, ref: f.ref })
+    if (!f.ref || skip.has(f.ref)) continue
+    // ein Bauteil kann aus mehreren Modellen bestehen (Sockel und Modul, Kühlkörper und Transistor)
+    for (const m of f.models) {
+      const rel = m.hide ? '' : kicadModelRel(m.path)
+      if (rel && have('kicad:' + rel)) out.push({ key: 'kicad:' + rel, name: rel.split('/').pop()!, ...kicadPlace(f, m) })
+    }
   }
   return out
 }
@@ -62,7 +65,7 @@ export function previewBoard(lf: LibFootprint): Board {
   const fp: Footprint = { ...src, ref, value: fpName, texts: src.texts.map(t => ({ ...t, text: t.text.replace(/REF\*\*/g, ref) })) }
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
   const grow = (p: Vec2, m = 0) => { if (p.x - m < x0) x0 = p.x - m; if (p.x + m > x1) x1 = p.x + m; if (p.y - m < y0) y0 = p.y - m; if (p.y + m > y1) y1 = p.y + m }
-  for (const p of fp.pads) for (const q of padPolygon(p.at, p.size, p.rot, p.shape, p.rratio)) grow(q)
+  for (const p of fp.pads) for (const q of padOutline(p)) grow(q)
   for (const g of fp.graphics) {
     if (!/CrtYd|Fab|SilkS/.test(g.layer)) continue
     const s = g.shape

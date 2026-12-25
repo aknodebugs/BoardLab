@@ -7,17 +7,23 @@
 // Gespeichert werden die Erwartungen im Projekt (Board.checks); das Ergebnis gilt für den Stand, mit dem gerechnet wurde.
 // Reine Funktionen ohne React – die Oberfläche rechnet entprellt im Hintergrund neu.
 //
+// Ein Urteil gibt es nur aus einer gültigen Rechnung: Hat auch nur ein Zeitschritt keine Lösung oder ist ein Wert keine Zahl, ist das
+// Ergebnis „unbekannt". Läuft ein Signal am Ende des Fensters noch weg (Filter an einem PWM-Ausgang), wird länger gerechnet; schwingt es
+// auch dann nicht ein, ist es ebenfalls „unbekannt".
+//
 // Ist-Werte (Mittel über das letzte Viertel des Simulationsfensters, bei Gleichspannung der eingeschwungene Wert):
 //   Spannung Netz/Pin    Knotenspannung gegen Masse
 //   Spannung Bauteil     Spannungsabfall |U(Pad 1) − U(Pad 2)| bei Bauteilen mit zwei Anschlüssen (Sicherung, Shunt …)
 //   Strom Bauteil        Betrag des Stroms durch das Simulationselement (Bauteile mit zwei Anschlüssen auch als „Pin")
 //   Strom Netz           Betrag des Stroms der Einspeisung („Quelle …"), falls an diesem Netz eine speist
 //   Leistung Bauteil     mittlere Verlustleistung der Simulation, sonst der Wert aus Strom & Wärme
+import { isPin } from '../model'
 import type { Board } from '../model'
 import type { PkgInfo } from '../packages'
 import type { PartLibrary } from '../parts/resolve'
 import { classify } from '../packages'
-import { emptyConfig, simulateBoard, type BuiltCircuit, type CircuitConfig } from '../circuit/build'
+import { emptyConfig, simulateBoard, SIM_BASIS, type BuiltCircuit, type CircuitConfig } from '../circuit/build'
+import type { Basis } from '../calc/basis'
 import type { BringupChecklist } from '../bringup/checklist'
 
 export type Quantity = 'V' | 'I' | 'P'
@@ -118,8 +124,10 @@ export function bandText(c: SimCheck): string {
 }
 
 /** Prüfung gegen ein Ist. Toleranz gegen Rundung: 1e-9 relativ. */
-export function judge(c: SimCheck, actual: number): Pick<CheckResult, 'status' | 'min' | 'max' | 'margin' | 'actual'> {
+export function judge(c: SimCheck, actual: number): Pick<CheckResult, 'status' | 'min' | 'max' | 'margin' | 'actual' | 'why'> {
   const b = checkBand(c)
+  // ohne Zahl (Ist oder Grenze) gibt es kein Urteil – auch kein „nicht bestanden"
+  if (![actual, b.min ?? 0, b.max ?? 0].every(Number.isFinite)) return { status: 'unknown', min: b.min, max: b.max, why: Number.isFinite(actual) ? 'Sollwert oder Grenze ist keine Zahl' : 'Die Rechnung liefert keine gültige Zahl' }
   const eps = 1e-9 * Math.abs(actual) + 1e-15 // nur Rundung; kein fester Wert, denn Ströme liegen auch im nA-Bereich
   const lo = b.min === undefined ? Infinity : actual - b.min, hi = b.max === undefined ? Infinity : b.max - actual
   const margin = Math.min(lo, hi)
@@ -136,20 +144,24 @@ export interface ExpectEnv {
   sim?: ExpectSim
   /** mittlere Leistung je Bauteil aus der Simulation (W) */
   power?: Record<string, number>
+  /** ausgewertetes Viertel des Zeitfensters (ohne Angabe das letzte) */
+  quarter?: number
   /** wirksame Verlustleistung je Bauteil aus Strom & Wärme (W) */
   powers?: Record<string, number>
-  /** warum nicht simuliert werden konnte */
+  /** warum es keine gültige Simulation gibt; sim und power fehlen dann */
   error?: string
 }
 
-/** Mittel über das letzte Viertel – bei Gleichspannung der eingeschwungene Wert */
-function tailMean(a: ArrayLike<number> | undefined): number | undefined {
+/** Mittel über ein Viertel des Fensters (3 = das letzte) – bei Gleichspannung der eingeschwungene Wert. undefined: kein Verlauf oder keine Zahl darin */
+function tailMean(a: ArrayLike<number> | undefined, quarter = 3): number | undefined {
   if (!a || !a.length) return undefined
-  const from = Math.floor(a.length * 0.75)
+  const from = Math.floor(a.length * quarter / 4), to = Math.max(from + 1, Math.floor(a.length * (quarter + 1) / 4))
   let s = 0
-  for (let k = from; k < a.length; k++) s += a[k]
-  return s / (a.length - from)
+  for (let k = from; k < to; k++) s += a[k]
+  return Number.isFinite(s) ? s / (to - from) : undefined
 }
+/** Unterscheiden sich die Mittel der letzten beiden Viertel um mehr als 0,5 %, ist das Signal noch nicht eingeschwungen */
+const drifts = (a: number, b: number) => Math.abs(a - b) > 0.005 * Math.max(Math.abs(a), Math.abs(b)) + 1e-6
 
 function padNet(board: Board, ref: string, pad: string): { net?: string; err?: string } {
   const f = board.footprints.find(x => x.ref === ref)
@@ -159,7 +171,7 @@ function padNet(board: Board, ref: string, pad: string): { net?: string; err?: s
   if (!p.net) return { err: `${ref} Pin ${pad} hängt an keinem Netz` }
   return { net: board.nets[p.net] }
 }
-const realPads = (board: Board, ref: string) => board.footprints.find(x => x.ref === ref)?.pads.filter(p => p.type !== 'np_thru') ?? []
+const realPads = (board: Board, ref: string) => board.footprints.find(x => x.ref === ref)?.pads.filter(p => isPin(p)) ?? []
 
 function nodeV(env: ExpectEnv, net: string): number | { err: string } {
   const { built, sim } = env
@@ -168,7 +180,7 @@ function nodeV(env: ExpectEnv, net: string): number | { err: string } {
   const n = built.netNode.get(net)
   if (n === undefined) return { err: `Das Netz ${net} kommt in der Simulation nicht vor` }
   if (n === 0) return 0
-  const v = tailMean(sim.v[n])
+  const v = tailMean(sim.v[n], env.quarter)
   return v === undefined ? { err: 'Simulation ohne Ergebnis für dieses Netz' } : v
 }
 
@@ -199,7 +211,7 @@ export function actualOf(c: SimCheck, env: ExpectEnv): { v: number; how: string 
     if (t.kind === 'net') {
       const k = built.circuit.elems.findIndex(e => e.t === 'V' && e.ref === `Quelle ${t.net}`)
       if (k < 0) return { why: `An ${t.net} speist keine Quelle ein – Strom am Bauteil wählen oder im Messen-Tab unter „Anschlüsse" eine Einspeisung festlegen` }
-      const a = tailMean(sim.i[k]); return a === undefined ? { why: 'Simulation ohne Ergebnis' } : { v: Math.abs(a), how: `${SIM}, Strom der Einspeisung` }
+      const a = tailMean(sim.i[k], env.quarter); return a === undefined ? { why: 'Simulation ohne Ergebnis' } : { v: Math.abs(a), how: `${SIM}, Strom der Einspeisung` }
     }
     const ref = t.ref
     if (!board.footprints.some(f => f.ref === ref)) return { why: `Bauteil ${ref} gibt es nicht (mehr)` }
@@ -209,13 +221,14 @@ export function actualOf(c: SimCheck, env: ExpectEnv): { v: number; how: string 
     }
     const part = built.parts.find(p => p.ref === ref)
     if (!part || !part.elems.length) return { why: part?.note ? `${ref} wird nicht simuliert: ${part.note}` : `${ref} hat kein Simulationsmodell` }
-    const a = tailMean(sim.i[part.elems[0]])
+    const a = tailMean(sim.i[part.elems[0]], env.quarter)
     return a === undefined ? { why: 'Simulation ohne Ergebnis' } : { v: Math.abs(a), how: `${SIM}, Strom durch ${ref}` }
   }
   // Leistung
   if (t.kind !== 'part') return { why: 'Leistung gibt es nur für Bauteile' }
   if (!board.footprints.some(f => f.ref === t.ref)) return { why: `Bauteil ${t.ref} gibt es nicht (mehr)` }
   const part = env.built?.parts.find(p => p.ref === t.ref)
+  if (part?.elems.length && !env.power && env.error) return { why: env.error }
   if (part?.elems.length && env.power) return { v: env.power[t.ref] ?? 0, how: `${SIM}, mittlere Verlustleistung` }
   const w = env.powers?.[t.ref]
   if (w !== undefined) return { v: w, how: 'Strom & Wärme (Verlustleistung des Bauteils)' }
@@ -233,22 +246,55 @@ export function evaluateChecks(checks: readonly SimCheck[], env: ExpectEnv): Che
   })
 }
 
-export interface ExpectRun { results: CheckResult[]; simulated: boolean; ms: number; error?: string }
+/** Prüfungen, deren Ist-Wert am Ende des Fensters noch wegläuft (bei Leistungen: der Strom durch eines der Elemente) */
+function unsettled(checks: readonly SimCheck[], env: ExpectEnv): Map<string, string> {
+  const out = new Map<string, string>()
+  const { built, sim } = env
+  if (!built || !sim) return out
+  for (const c of checks) {
+    const u = unitOf(c)
+    let a: number | undefined, b: number | undefined, unit = u
+    if (c.q === 'P') {
+      const part = built.parts.find(p => c.target.kind === 'part' && p.ref === c.target.ref)
+      unit = 'A'
+      for (const e of part?.elems ?? []) { const x = tailMean(sim.i[e], 2), y = tailMean(sim.i[e]); if (x !== undefined && y !== undefined && drifts(x, y)) { a = x; b = y } }
+    } else {
+      const x = actualOf(c, { ...env, quarter: 2 }), y = actualOf(c, env)
+      if ('v' in x && 'v' in y && drifts(x.v, y.v)) { a = x.v; b = y.v }
+    }
+    if (a !== undefined && b !== undefined) out.set(c.id, `Noch nicht eingeschwungen: Im gerechneten Zeitfenster geht der Wert zuletzt von ${fmtQ(a, unit)} auf ${fmtQ(b, unit)}`)
+  }
+  return out
+}
+
+export interface ExpectRun { results: CheckResult[]; simulated: boolean; ms: number; error?: string; /** Verfahren und Grenzen der Simulation */ basis?: Basis }
 /** Simulation rechnen und alle Prüfungen auswerten (ohne Oberfläche – für Hintergrundrechnung, MCP und Tests). */
 export function runSimChecks(board: Board, checks: readonly SimCheck[], o: { pkgs?: Map<string, PkgInfo>; lib?: PartLibrary; cfg?: CircuitConfig; powers?: Record<string, number> } = {}): ExpectRun {
   const t0 = Date.now()
   if (!checks.length) return { results: [], simulated: false, ms: 0 }
   let env: ExpectEnv = { board, powers: o.powers }
-  let error: string | undefined
+  let error: string | undefined, open = new Map<string, string>()
   {
     try {
       const pkgs = o.pkgs ?? new Map(board.footprints.map(f => [f.ref, classify(f)]))
-      const s = simulateBoard(board, pkgs, o.lib ?? {}, o.cfg ?? emptyConfig())
-      if (s.result.failed > 0) error = `Die Simulation ist an ${s.result.failed} Zeitschritten nicht konvergiert – Ergebnisse unsicher`
-      env = { board, built: s.built, sim: { v: s.result.v, i: s.result.i, t: s.result.t }, power: s.power, powers: o.powers, ...(error ? { error } : {}) }
+      let duration: number | undefined
+      for (let k = 0; k < 4; k++) {
+        const s = simulateBoard(board, pkgs, o.lib ?? {}, o.cfg ?? emptyConfig(), duration)
+        if (s.result.failed > 0) {
+          // eine teilweise gescheiterte Rechnung belegt nichts, auch nicht an den Stellen, die eine Zahl haben
+          error = `Die Simulation hat an ${s.result.failed} ${s.result.failed === 1 ? 'Zeitschritt' : 'Zeitschritten'} keine Lösung gefunden – daraus lässt sich nichts ablesen`
+          env = { board, built: s.built, powers: o.powers, error }; open.clear()
+          break
+        }
+        env = { board, built: s.built, sim: { v: s.result.v, i: s.result.i, t: s.result.t }, power: s.power, powers: o.powers }
+        open = unsettled(checks, env)
+        if (!open.size) break
+        duration = s.duration * 4
+      }
     } catch (e) { error = (e as Error).message; env = { board, powers: o.powers, error } }
   }
-  return { results: evaluateChecks(checks, env), simulated: !!env.sim, ms: Date.now() - t0, ...(error ? { error } : {}) }
+  const results = evaluateChecks(checks, env).map((r): CheckResult => { const why = open.get(r.id); return why && r.status !== 'unknown' ? { id: r.id, status: 'unknown', min: r.min, max: r.max, why } : r })
+  return { results, simulated: !!env.sim, ms: Date.now() - t0, ...(error ? { error } : {}), ...(env.sim ? { basis: SIM_BASIS } : {}) }
 }
 
 // ---------------------------------------------------------------- Zusammenfassung, Bestellampel
@@ -319,7 +365,7 @@ export const IQ_FACTOR = 2
 /** Gleiche Größe, gleiches Ziel und gleiches Band (mit Rundungstoleranz) – die Herkunft einer Prüfung gilt nur dafür. */
 export function sameBasis(a: SimCheck, b: SimCheck): boolean {
   if (a.q !== b.q || a.target.kind !== b.target.kind || targetText(a.target) !== targetText(b.target)) return false
-  const eq = (x: number | undefined, y: number | undefined) => x === y || (x !== undefined && y !== undefined && Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(x), Math.abs(y)))
+  const eq = (x: number | undefined, y: number | undefined) => x === y || (x !== undefined && y !== undefined && Math.abs(x - y) <= 1e-9 * Math.max(Math.abs(x), Math.abs(y))) // nur relativ: 0,1 nA und 1 nA sind verschieden
   const ba = checkBand(a), bb = checkBand(b)
   return eq(ba.min, bb.min) && eq(ba.max, bb.max)
 }

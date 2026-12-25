@@ -1,5 +1,6 @@
 // Layout-Editor, Seitenleiste: Feinschliff (Teardrops, Via-Stitching) sowie Beschriftung und Logo
 import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react'
+import { isOff } from '@core/edit/labels'
 import type { Board, Vec2 } from '@core/model'
 import { addTeardrops, logoGraphics, removeStitching, removeTeardrops, stitchCount, stitchVias, teardropCount, SILK_MIN } from '@core/edit/finish'
 import type { useLabels } from '../../labelTool'
@@ -61,7 +62,7 @@ export function MarkPanel({ board, tool, setTool, pickTool, labs, mark, setMark,
       <label className="field" title="Das Logo wird auf diese Breite skaliert"><span>Logo: Breite</span><span className="pair">{num(mark.logoW, logoW => setMark({ ...mark, logoW }), 2, 1)}<em>mm</em></span></label>
       <div className="row"><button className={tool === 'mark' && mark.logo ? 'wide on' : 'wide'} onClick={() => logoFile.current?.click()} title="Geschlossene Konturen der Zeichnung werden gefüllt, Innenkonturen bleiben frei">Logo aus SVG oder DXF …</button></div>
       <input ref={logoFile} type="file" accept=".svg,.dxf" style={{ display: 'none' }} onChange={e => { loadLogo(e.target.files?.[0]); e.target.value = '' }} />
-      {board.texts.length > 0 && <div className="list pours">{board.texts.map((t, i) => <div key={i} className={labs.sel.some(l => l.k === 'text' && l.i === i) ? 'item on' : 'item'} onClick={() => { pickTool('select'); labs.setSel([{ k: 'text', i }]) }}><span>{t.text.split('\n')[0].slice(0, 28) || '–'}</span><small>{t.layer.startsWith('B.') ? 'unten' : 'oben'}{t.layer.endsWith('.Cu') ? ' Cu' : ''}</small></div>)}</div>}
+      {board.texts.length > 0 && <div className="list pours">{board.texts.map((t, i) => <div key={i} className={labs.sel.some(l => l.k === 'text' && l.i === i) ? 'item on' : 'item'} onClick={() => { pickTool('select'); labs.setSel([{ k: 'text', i }]) }}><span>{t.text.split('\n')[0].slice(0, 28) || '–'}</span><small>{t.layer.startsWith('B.') ? 'unten' : 'oben'}{t.layer.endsWith('.Cu') ? ' Cu' : ''}{isOff(t.layer) ? ' · ausgeblendet' : ''}</small></div>)}</div>}
       {labs.panel}
       <div className="row">
         <button title="Alle Bezeichner neben ihr Bauteil setzen, wo sie keine Pads und keine andere Beschriftung überdecken" onClick={() => labs.arrange()}>Bezeichner ordnen</button>

@@ -1,8 +1,10 @@
 // Schaltplan → Platine: fehlende Bauteile neben die Platine setzen und die Netze der Pads aus der Netzliste übernehmen.
-import type { Board, Footprint, Vec2 } from '../model'
+import type { Board, Footprint, Pad, Vec2 } from '../model'
 import { footprintBox, moveFootprint, placeFootprint } from '../edit/edit'
 import { LCSC_KEY, MAN_KEY, MPN_KEY } from '../export/jlc'
-import type { Netlist } from './schematic'
+import { PinTable } from '../pinNames'
+import { unitPins, type Netlist, type Schematic } from './schematic'
+import { applyNetPlan, netPlan } from './netChange'
 
 export interface SyncResult {
   board: Board
@@ -18,6 +20,8 @@ export interface SyncResult {
   noPad: string[]
   /** Bauteile, die auf der Platine eine andere Bauform haben als im Schaltplan. */
   otherFootprint: string[]
+  /** Was sich an Netzen und Kupfer geändert hat und geprüft werden sollte (verbundene Netze, Kurzschlüsse …) */
+  notes: string[]
 }
 
 /** Leere Platine für einen neuen Entwurf (zwei Lagen, rechteckig). */
@@ -39,12 +43,28 @@ export function isRectBoard(b: Board): boolean {
   return xs.size === 2 && ys.size === 2
 }
 
+/** Pinnamen aus den Symbolen an die Pads schreiben (Pad.pin). Ohne Symbol oder ohne Namen bleibt stehen, was die Quelldatei nannte. */
+export function withPinNames(b: Board, s: Schematic | undefined = b.schematic): Board {
+  const by = new Map<string, PinTable>()
+  for (const y of s?.symbols ?? []) { const d = s!.defs[y.def]; if (!d || !y.ref) continue; let t = by.get(y.ref); if (!t) by.set(y.ref, t = new PinTable()); for (const p of unitPins(d, y.unit)) t.add(p.num, p.name) }
+  let any = false
+  const footprints = b.footprints.map(f => {
+    const t = by.get(f.ref), name = (p: Pad) => p.type === 'np_thru' ? undefined : t?.get(p.num)
+    if (!t?.size || !f.pads.some(p => { const n = name(p); return n && n !== p.pin })) return f
+    any = true
+    return { ...f, pads: f.pads.map(p => { const n = name(p); return n && n !== p.pin ? { ...p, pin: n } : p }) }
+  })
+  return any ? { ...b, footprints } : b
+}
+
 /**
  * Gleicht die Platine mit dem Schaltplan ab. footprints: geladene Bibliotheks-Footprints je „Bibliothek:Name".
  * Vorhandene Bauteile werden am Bezeichner erkannt und bleiben an ihrem Platz; neue landen rechts neben der Platine.
+ * Ändern sich Netze, ziehen Leiterbahnen, Vias und Flächen mit (netChange.ts).
  */
 export function syncToBoard(board: Board, nl: Netlist, footprints: Map<string, Footprint>): SyncResult {
-  let b = board
+  const plan = netPlan(board, nl), net = applyNetPlan(board, nl, plan)
+  let b = net.board
   const placed: string[] = [], missing: SyncResult['missing'] = [], otherFootprint: string[] = []
   const bb = board.bbox
   let colX = bb.maxX + 6, y = bb.minY, colW = 0
@@ -99,33 +119,23 @@ export function syncToBoard(board: Board, nl: Netlist, footprints: Map<string, F
     y += h + 3; colW = Math.max(colW, w)
   }
 
-  // Netze: Pads der Schaltplan-Bauteile bekommen genau das Netz ihres Pins
-  const nets = b.nets.slice()
-  const netIndex = (name: string) => {
-    if (!name) return 0
-    let i = nets.findIndex((n, k) => k > 0 && n.toUpperCase() === name.toUpperCase())
-    if (i < 0) { i = nets.length; nets.push(name) }
-    return i
-  }
+  // Netze: vorhandene Bauteile sind schon umgestellt, neue bekommen genau das Netz ihres Pins
   const inSch = new Set(nl.parts.map(p => p.ref))
   const noPad: string[] = []
   let padsChanged = 0
-  const fps = b.footprints.map(f => {
+  const fps = b.footprints.map((f, fi) => {
     if (!inSch.has(f.ref)) return f
-    const nums = new Set(f.pads.map(p => p.num))
+    const nums = new Set(f.pads.map(p => p.num)), old = board.footprints[fi]
     for (const k of nl.pinNet.keys()) if (k.startsWith(f.ref + ':') && !nums.has(k.slice(f.ref.length + 1))) noPad.push(k)
-    let changed = false
-    const pads = f.pads.map(p => {
-      const name = nl.pinNet.get(f.ref + ':' + p.num)
-      if (name === undefined || p.type === 'np_thru') return p
-      const n = netIndex(name)
-      if (n === p.net) return p
-      changed = true; padsChanged++
+    if (old) { f.pads.forEach((p, pi) => { if ((net.board.nets[p.net] ?? '') !== (board.nets[old.pads[pi].net] ?? '')) padsChanged++ }); return f }
+    return { ...f, pads: f.pads.map(p => {
+      const n = p.type === 'np_thru' ? undefined : net.netFor(nl.pinNet.get(f.ref + ':' + p.num) ?? '')
+      if (!n || n === p.net) return p
+      padsChanged++
       return { ...p, net: n }
-    })
-    return changed ? { ...f, pads } : f
+    }) }
   })
-  if (padsChanged || nets.length !== b.nets.length) b = { ...b, footprints: fps, nets, edited: true }
+  if (padsChanged || net.nets().length !== b.nets.length) b = { ...b, footprints: fps, nets: net.nets(), edited: true }
   const extra = board.footprints.filter(f => f.ref && !inSch.has(f.ref)).map(f => f.ref)
-  return { board: b, placed, padsChanged, missing, extra, noPad, otherFootprint }
+  return { board: withPinNames(b), placed, padsChanged, missing, extra, noPad, otherFootprint, notes: [...plan.notes, ...net.notes] }
 }

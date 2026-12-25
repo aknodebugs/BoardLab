@@ -12,7 +12,7 @@ const near = (a: number | undefined, b: number, tol = 1e-6) => a !== undefined &
 const NETS = ['', 'GND', '+5V', '+3V3', '+12V', 'L', 'N', 'LED_K', 'GATE', 'MOTOR-', 'LOAD', 'VIN_RAW', 'VIN', 'FAN-']
 const net = (name: string) => { const i = NETS.indexOf(name); if (i < 0) throw new Error(name); return i }
 const fp = (ref: string, value: string, lib: string, pads: string[], extra: Partial<Footprint> = {}) =>
-  ({ ref, value, lib, props: {}, dnp: false, excludeFromBom: false, excludeFromPos: false, pads: pads.map((n, i) => ({ num: String(i + 1), type: 'smd', net: n ? net(n) : 0 })), ...extra }) as unknown as Footprint
+  ({ ref, value, lib, props: {}, dnp: false, excludeFromBom: false, excludeFromPos: false, pads: pads.map((n, i) => ({ num: String(i + 1), type: 'smd', layers: ['F.Cu'], net: n ? net(n) : 0 })), ...extra }) as unknown as Footprint
 const pk = (kind: PkgKind, l: number, w: number): PkgInfo => ({ kind, cx: 0, cy: 0, l, w, h: 1, theta: 100, label: kind })
 
 const parts: [Footprint, PkgInfo][] = [
@@ -49,10 +49,10 @@ const show = (a?: AutoPower) => a ? `${a.how} ${a.w ?? '–'} W – ${a.note}` :
 
 console.log('Formeln')
 const u1 = by('U1')
-ok(u1?.how === 'berechnet' && near(u1.w, (5 - 3.3) * 0.5), `Linearregler (Uein − Uaus) · I = 1,7 V · 0,5 A = 0,85 W: ${show(u1)}`)
-ok(near(u1?.pMax, (125 - 25) / 90) && /RθJA/.test(u1?.pMaxFrom ?? ''), `Grenze RθJA · (Tj,max − Tamb) = 100 K / 90 K/W = 1,11 W (${u1?.pMax})`)
+ok(u1?.how === 'berechnet' && near(u1.w, (5 - 3.3) * 0.5 + 5 * 0.005), `Linearregler (Uein − Uaus) · I + Uein · Iq = 1,7 V · 0,5 A + 5 V · 5 mA = 0,875 W: ${show(u1)}`)
+ok(near(u1?.pMax, (125 - 25) / 90) && /\(Tj,max 125 − 25 °C\) \/ RθJA/.test(u1?.pMaxFrom ?? ''), `Grenze (Tj,max − Tamb) / RθJA = 100 K / 90 K/W = 1,11 W (${u1?.pMax})`)
 const ps = by('PS1')
-ok(ps?.how === 'berechnet' && near(ps.w, 12 * 0.5 * (1 / 0.8 - 1)), `Netzteil Paus · (1/η − 1) = 6 W · 0,25 = 1,5 W: ${show(ps)}`)
+ok(ps?.how === 'berechnet' && near(ps.w, 12 * 0.5 * (1 / 0.82 - 1)), `Netzteil Paus · (1/η − 1) mit η 0,82 (Datenblatt Mean Well IRM-10, 12 V) = 1,317 W: ${show(ps)}`)
 const r1 = by('R1'), r2 = by('R2')
 ok(r1?.how === 'berechnet' && near(r1.w, 25 / 1000) && /U²\/R/.test(r1.note), `Widerstand U²/R = 25 V² / 1 kΩ = 25 mW: ${show(r1)}`)
 ok(near(r1?.pMax, 0.1) && /Baugröße/.test(r1?.pMaxFrom ?? '') && /geschätzt/.test(r1?.pMaxFrom ?? ''), `Grenze 0603: 0,1 W, als geschätzt gekennzeichnet (${r1?.pMaxFrom})`)
@@ -63,9 +63,9 @@ const d1 = by('D1'), r4 = by('R4'), iLed = (5 - 2.0) / 330
 ok(d1?.how === 'berechnet' && near(d1.w, 2.0 * iLed) && /geschätzt/.test(d1.note), `LED Uf · I = 2,0 V · 9,09 mA = 18,2 mW (Uf geschätzt): ${show(d1)}`)
 ok(r4?.how === 'berechnet' && near(r4.w, iLed * iLed * 330), `Vorwiderstand der LED: I²R = 27,3 mW: ${show(r4)}`)
 const q1 = by('Q1')
-ok(q1?.how === 'berechnet' && near(q1.w, 2 * 2 * 0.027 * RDS_HOT), `MOSFET I² · Rds(on) · ${RDS_HOT} = 4 A² · 27 mΩ · 1,5 = 0,162 W: ${show(q1)}`)
+ok(q1?.how === 'berechnet' && near(q1.w, 2 * 2 * 0.028 * RDS_HOT), `MOSFET I² · Rds(on) · ${RDS_HOT} = 4 A² · 28 mΩ · 1,5 = 0,168 W: ${show(q1)}`)
 const d2 = by('D2')
-ok(d2?.how === 'berechnet' && near(d2.w, 0.5 * 1), `Diode Uf · I = 0,5 V · 1 A = 0,5 W: ${show(d2)}`)
+ok(d2?.how === 'berechnet' && near(d2.w, 0.5 - 0.08 * Math.log10(3)) && d2.basis?.hi === 0.5, `Diode Uf(1 A) · I = 0,46 V · 1 A, höchstens 0,5 W: ${show(d2)}`)
 ok(near(d2?.pMax, (125 - 25) / 55), `Grenze Diode aus RθJA 55 K/W: ${d2?.pMax}`)
 ok(by('D3')?.how === 'typisch' && by('D3')?.w === 0, `Schutzdiode: 0 W (${show(by('D3'))})`)
 ok(!by('R5') && !by('J1'), 'nicht bestücktes Teil und Stecker ohne eigene Leistung fehlen in der Liste')
@@ -73,7 +73,7 @@ ok(!by('R5') && !by('J1'), 'nicht bestücktes Teil und Stecker ohne eigene Leist
 console.log('offen')
 const q2 = by('Q2')
 ok(q2?.how === 'offen' && q2.w === undefined && /J2/.test(q2.note) && /Stecker ohne Vorgabe/.test(q2.note), `MOSFET am Stecker J2 ohne Vorgabe: offen – ${q2?.note}`)
-ok(q2?.amp?.kind === 'i2r' && near(wattsFromAmps(q2.amp, 1), 0.027 * RDS_HOT), 'offen, aber Eingabe in Ampere möglich: 1 A → 40,5 mW')
+ok(q2?.amp?.kind === 'i2r' && near(wattsFromAmps(q2.amp, 1), 0.028 * RDS_HOT), 'offen, aber Eingabe in Ampere möglich: 1 A → 42 mW')
 const withLoad = autoPowers({ board, pkgs, currents, ext: { 'FAN-': { role: 'load', value: 1 } } })
 ok(by('Q2', withLoad)?.how === 'offen', 'Last-Vorgabe an einem Netz ohne bekannte Spannung: bleibt offen')
 const withSrc = autoPowers({ board, pkgs, currents, ext: { 'FAN-': { role: 'source', value: 12 } } })
@@ -83,7 +83,7 @@ console.log('Expertenmodus der Simulation (Pin-Einstellungen)')
 // Konstantstromlast 1 A am Steckerpin J2.2 (FAN-): liefert den Strom für Q2 – aber nur bei eingeschaltetem Expertenmodus
 const pinLoad = { 'J2.2': { role: 'load' as const, load: 'amp' as const, i: 1 } }
 const exOn = autoPowers({ board, pkgs, currents, connPins: pinLoad, connExpert: true })
-ok(by('Q2', exOn)?.how === 'berechnet' && near(by('Q2', exOn)?.w, 0.027 * RDS_HOT) && near(by('Q2', exOn)?.current, 1), `Pin-Last 1 A an J2.2 (Expertenmodus): Q2 = ${show(by('Q2', exOn))}`)
+ok(by('Q2', exOn)?.how === 'berechnet' && near(by('Q2', exOn)?.w, 0.028 * RDS_HOT) && near(by('Q2', exOn)?.current, 1), `Pin-Last 1 A an J2.2 (Expertenmodus): Q2 = ${show(by('Q2', exOn))}`)
 const exOff = autoPowers({ board, pkgs, currents, connPins: pinLoad, connExpert: false })
 ok(by('Q2', exOff)?.how === 'offen', 'dieselbe Pin-Einstellung bei ausgeschaltetem Expertenmodus ruht: Q2 bleibt offen')
 // Pin-Einstellung setzt die Netz-Vorgabe außer Kraft (wie in der Simulation): Netz-Last 1 Ω wäre 12 A, die Pin-Last 0,5 A gilt
@@ -95,18 +95,18 @@ ok(by('Q2', exOhm)?.how === 'offen', 'Widerstandslast ohne bekannte Netzspannung
 
 console.log('Vorrang')
 const sim = autoPowers({ board, pkgs, currents, sim: { U1: 0.7 } })
-ok(by('U1', sim)?.how === 'simulation' && by('U1', sim)?.w === 0.7 && /850 mW/.test(by('U1', sim)!.note), `Simulation vor Formel: ${show(by('U1', sim))}`)
+ok(by('U1', sim)?.how === 'simulation' && by('U1', sim)?.w === 0.7 && /875 mW/.test(by('U1', sim)!.note), `Simulation vor Formel: ${show(by('U1', sim))}`)
 const eff = effectivePowers(res, { U1: 1.2, Q1: 0, Q2: 0.3 })
-ok(eff.U1 === 1.2 && eff.Q1 === 0 && eff.Q2 === 0.3 && near(eff.PS1, 1.5) && !('J1' in eff), 'eigener Wert vor dem automatischen (auch 0), offen nur mit eigenem Wert')
+ok(eff.U1 === 1.2 && eff.Q1 === 0 && eff.Q2 === 0.3 && near(eff.PS1, 6 * (1 / 0.82 - 1)) && !('J1' in eff), 'eigener Wert vor dem automatischen (auch 0), offen nur mit eigenem Wert')
 const user = userFromEffective({ ...eff, R1: 0.5 }, res, { U1: 1.2, Q1: 0, Q2: 0.3 })
 ok(user.R1 === 0.5 && user.U1 === 1.2 && !('PS1' in user) && !('R3' in user), 'Änderung über die wirksame Liste: nur Abweichungen werden eigene Werte')
 ok(!('U1' in userFromEffective(Object.fromEntries(Object.entries(eff).filter(([k]) => k !== 'U1')), res, { U1: 1.2 })), 'entfernter eigener Wert fällt weg (zurück auf berechnet)')
 
 console.log('Ampere ↔ Watt')
-ok(u1?.amp?.kind === 'vi' && near(wattsFromAmps(u1.amp, 1), 1.7) && near(ampsFromWatts(u1.amp, 0.85), 0.5), 'Linearregler: 1 A → 1,7 W, 0,85 W → 0,5 A')
+ok(u1?.amp?.kind === 'vi' && near(wattsFromAmps(u1.amp, 1), 1.725) && near(ampsFromWatts(u1.amp, 0.875), 0.5) && ampsFromWatts(u1.amp, 0.01) === 0, 'Linearregler: 1 A → 1,725 W, 0,875 W → 0,5 A, unter dem Ruhestromverlust 0 A')
 ok(r1?.amp?.kind === 'i2r' && near(wattsFromAmps(r1.amp, 0.01), 0.1) && near(ampsFromWatts(r1.amp, 0.025), 0.005), 'Widerstand 1 kΩ: 10 mA → 0,1 W, 25 mW → 5 mA')
 ok(d1?.amp?.kind === 'vi' && near(wattsFromAmps(d1.amp, 0.02), 0.04), 'LED: 20 mA → 40 mW')
-ok(ps?.amp?.kind === 'vi' && near(wattsFromAmps(ps.amp, 1), 12 * 0.25), 'Netzteil: 1 A → 3 W Verlust')
+ok(ps?.amp?.kind === 'vi' && near(wattsFromAmps(ps.amp, 1), 12 * (1 / 0.82 - 1)), 'Netzteil: 1 A → 2,63 W Verlust')
 
 console.log(fails ? `\n${fails} FEHLER` : '\nalle Prüfungen ok')
 process.exit(fails ? 1 : 0)

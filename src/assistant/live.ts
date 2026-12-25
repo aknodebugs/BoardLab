@@ -2,13 +2,16 @@
 // Er lauscht nur auf 127.0.0.1, auf einem zufälligen Port, und verlangt einen Einmal-Schlüssel, den nur der von
 // BoardLab gestartete Assistent kennt. Vor jedem Werkzeug wird der Stand aus der Oberfläche geholt, nach jeder
 // Änderung zurückgegeben – ein Werkzeug nach dem anderen, damit sich nichts überholt.
-import { createServer, type IncomingMessage, type Server } from 'node:http'
+import { createServer, type Server } from 'node:http'
 import { randomBytes } from 'node:crypto'
+import { dirname, isAbsolute } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { Board } from '../core/model'
+import { readBody, sameSecret } from '../net/incoming'
 import { Session, type SessionMemo } from '../mcp/session'
+import { appVersion } from '../mcp/resources'
 import { INSTRUCTIONS, registerTools } from '../mcp/tools'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -16,8 +19,8 @@ import type { ToolDef, ToolRunner } from './local'
 
 /** Verbindung zur Oberfläche, in der das Projekt geöffnet ist. */
 export interface LiveBridge {
-  /** Aktueller Stand. board fehlt, wenn sich seit Version `have` nichts geändert hat; null = kein Projekt offen. */
-  get(have: number): Promise<{ version: number; board?: Board | null }>
+  /** Aktueller Stand. board fehlt, wenn sich seit Version `have` nichts geändert hat; null = kein Projekt offen. file = Projektdatei mit vollem Pfad, '' = noch nicht gespeichert. */
+  get(have: number): Promise<{ version: number; board?: Board | null; file?: string }>
   /** Neuen Stand übernehmen (ein Rückgängig-Schritt). fresh = ganz neues Projekt. Liefert die neue Version. */
   set(board: Board, info: { tool: string; fresh: boolean }): Promise<number>
   /** Gedächtnis der Sitzung nach jedem Werkzeugaufruf (überlebt den Neustart des Arbeits-Threads, siehe liveHost.ts) */
@@ -30,51 +33,51 @@ export interface LiveBridge {
 
 export interface LiveServer { url: string; token: string; port: number; close: () => Promise<void> }
 
-const readBody = (req: IncomingMessage) => new Promise<string>((resolve, reject) => {
-  let s = ''
-  req.setEncoding('utf8'); req.on('data', d => { s += d; if (s.length > 64e6) reject(new Error('zu groß')) }); req.on('end', () => resolve(s)); req.on('error', reject)
-})
-
 export async function startLiveServer(bridge: LiveBridge, o: { memo?: SessionMemo | null } = {}): Promise<LiveServer> {
   const token = randomBytes(24).toString('hex')
   const session = new Session()
   session.importMemo(o.memo)
-  let have = -1
+  let have = -1, file: string | undefined
   let queue: Promise<unknown> = Promise.resolve()
   const around = <T>(name: string, changes: boolean, run: () => T): Promise<T> => {
     const job = queue.then(async () => {
       const cur = await bridge.get(have)
       if (cur.board !== undefined) session.board = cur.board
       have = cur.version
+      // Im Ordner des offenen Projekts darf der Assistent lesen und schreiben, ohne nachzufragen (mcp/files.ts). Nur bei einem
+      // Wechsel setzen: Ein Werkzeug, das selbst eine Datei öffnet, legt den Ordner ebenfalls fest.
+      if (cur.file !== undefined && cur.file !== file) { file = cur.file; session.files.project = isAbsolute(file) ? dirname(file) : '' }
       const before = session.board
-      let out: T
-      try { out = run() } finally { try { bridge.memo?.(session.exportMemo()) } catch { /* Gedächtnis ist Zugabe */ } }
+      // abwarten: Manche Werkzeuge lesen erst eine Datei (datasheet_import) – ihre Änderung gibt es erst danach
+      let out: Awaited<T>
+      try { out = await run() } finally { try { bridge.memo?.(session.exportMemo()) } catch { /* Gedächtnis ist Zugabe */ } }
       if (changes && session.board && session.board !== before) have = await bridge.set(session.board, { tool: name, fresh: name === 'new_project' })
       return out
     })
     queue = job.catch(() => undefined)
-    return job
+    return job as Promise<T>
   }
 
   const http: Server = createServer(async (req, res) => {
     try {
-      if (req.headers.authorization !== 'Bearer ' + token) { res.writeHead(401, { 'Content-Type': 'text/plain' }).end('Nicht erlaubt'); return }
+      if (!sameSecret(req.headers.authorization ?? '', 'Bearer ' + token)) { res.writeHead(401, { 'Content-Type': 'text/plain' }).end('Nicht erlaubt'); return }
       if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST', 'Content-Type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null })); return }
-      const body = JSON.parse(await readBody(req))
+      const body = JSON.parse(await readBody(req, 64e6))
       // zustandslos: je Anfrage ein Server über derselben Sitzung
-      const server = new McpServer({ name: 'boardlab', version: '0.1.0' }, { instructions: INSTRUCTIONS(true) })
+      const server = new McpServer({ name: 'boardlab', version: appVersion() }, { instructions: INSTRUCTIONS(true) })
       registerTools(server, session, { live: true, around, ...(bridge.ask ? { ask: bridge.ask } : {}), ...(bridge.knowledge ? { knowledge: bridge.knowledge } : {}) })
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
       res.on('close', () => { void transport.close(); void server.close() })
       await server.connect(transport)
       await transport.handleRequest(req, res, body)
     } catch (e) {
-      if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32603, message: (e as Error).message }, id: null }))
+      const status = (e as { status?: number }).status ?? 500
+      if (!res.headersSent) res.writeHead(status, { 'Content-Type': 'application/json', ...(status === 413 ? { Connection: 'close' } : {}) }).end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32603, message: (e as Error).message }, id: null }))
     }
   })
   await new Promise<void>((resolve, reject) => { http.once('error', reject); http.listen(0, '127.0.0.1', () => resolve()) })
   const port = (http.address() as AddressInfo).port
-  return { url: `http://127.0.0.1:${port}/mcp`, token, port, close: () => new Promise<void>(r => http.close(() => r())) }
+  return { url: `http://127.0.0.1:${port}/mcp`, token, port, close: () => new Promise<void>(r => { http.close(() => r()); http.closeAllConnections() }) }
 }
 
 /** Inhalt der MCP-Konfigurationsdatei für Claude Code. */
@@ -83,7 +86,7 @@ export const mcpConfigFor = (s: Pick<LiveServer, 'url' | 'token'>) => JSON.strin
 /** Rolle des Assistenten – wird an den Systemprompt von Claude Code angehängt. */
 export const ASSISTANT_PROMPT = [
   'Du bist der Assistent in BoardLab, einem Programm zum Entwerfen und Prüfen von Leiterplatten. Der Nutzer schreibt dir aus dem Chatfenster der App.',
-  'Du hast nur die BoardLab-Werkzeuge (mcp__boardlab__…). Sie arbeiten direkt am Projekt, das in der App geöffnet ist: Jede Änderung erscheint sofort und ist dort ein Rückgängig-Schritt (Strg+Z). Dateien, Shell und Internet stehen dir nicht zur Verfügung.',
+  'Du hast nur die BoardLab-Werkzeuge (mcp__boardlab__…). Sie arbeiten direkt am Projekt, das in der App geöffnet ist: Jede Änderung erscheint sofort und ist dort ein Rückgängig-Schritt (Strg+Z). Shell und Internet stehen dir nicht zur Verfügung; Dateien nur über die BoardLab-Werkzeuge und nur in freigegebenen Ordnern (Dokumente/BoardLab und der Ordner des offenen Projekts, sonst fragt BoardLab den Nutzer).',
   'Arbeitsweise: Zuerst project_summary lesen. Bei größeren Aufträgen kurz sagen, was du vorhast, dann Schritt für Schritt bauen. Fertige Bausteine (list_blocks, place_block) der Einzelverdrahtung vorziehen. Nach Änderungen prüfen (schematic_netlist, check_layout, run_drc) und Fehler selbst beheben, soweit möglich.',
   'Änderungswünsche („noch eine LED", „Leiterbahn breiter", „Taster an IO5") führst du mit den Werkzeugen aus und prüfst sie danach – nicht nur beschreiben, was man tun könnte. Nur bei echten Fragen antwortest du, ohne etwas zu ändern. Denk dabei mit: Passt zur Änderung eine sinnvolle Ergänzung (Schutz, Messung, Bedienung), schlag sie mit Mehrwert und ungefähren Mehrkosten vor (suggest_design).',
   'Regeln: Leiterbahnen nur waagerecht, senkrecht oder im 45°-Winkel. Nichts erfinden: Pinbelegungen und Werte nur aus get_symbol/get_footprint oder vom Nutzer. Was du nicht sicher weißt (z. B. Datenblattwerte), als offen benennen statt zu raten. Kein neues Projekt anlegen, wenn der Nutzer am offenen Projekt arbeiten will.',

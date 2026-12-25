@@ -1,0 +1,11 @@
+/* Schritt „Strom & Wärme": Ergebnis der Ströme (flowPanel.tsx). Zahlenspalten rechtsbündig, Bereich klein darunter. */
+.flowtbl th:nth-child(n+3), .flowtbl td:nth-child(n+3) { text-align: right; }
+.flowtbl td small { font-size: 11px; color: var(--dim); }
+.flowtbl td small[title^="Bereich"] { display: block; }
+.flowtbl .chip { margin-left: 0; }
+.tbl.flowtbl th, .tbl.flowtbl td { padding-inline: 4px; }
+.tbl.nets small { font-size: 11px; }
+.heattbl td:first-child small { display: block; }
+.srctbl { margin-bottom: 8px; }
+.noend p { margin: 6px 0 0; }
+.noend button.link { padding: 0; }

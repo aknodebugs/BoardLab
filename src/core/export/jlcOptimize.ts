@@ -18,9 +18,12 @@ import type { OnlinePart } from '../library/online'
 import { tierPrice, type BomPrice, type BomPriceLine, type JlcClass } from './bomPrice'
 import { JLC_PRICES } from './price'
 import { manufacturerOf, mpnOf } from './jlc'
-import { parseFarads, parseOhms } from './passiveValues'
+import { parseFarads, plainWatts } from './passiveValues'
+import { partOhm } from '../circuit/values'
 import { assemblyKind } from './order'
 import { dielectricOf } from '../review/physics'
+import { same, sizeOf, tantalCase, quantities, tolOf, DIEL_RANK, fmtNum, fmtSi, normMpn, baseMpn, pkgKey, pkgFromFootprint, prefixOf, CAT, specOf, type OptKind, type Spec } from './partSpec'
+export { baseMpn, normMpn, pkgKey, sizeOf, tantalCase, type OptKind } from './partSpec'
 import { capVoltage, partRails } from '../parts/resolve'
 import { netVoltages } from '../review/voltages'
 import { applyFieldEdits, planFieldEdits, type FieldEdit } from '../schematic/fields'
@@ -34,7 +37,7 @@ export type OptReason = 'extended' | 'none' | 'cheaper'
  */
 export const CHEAPER_MIN = { usd: 0.1, share: 0.1 }
 /** Art der Position, nach der verglichen wird. 'teil' = nur gleiche Teilenummer (Halbleiter, ICs, alles Übrige). */
-export type OptKind = 'R' | 'C' | 'Tantal' | 'L' | 'Ferrit' | 'teil'
+
 /** Ein Kriterium: ok true = erfüllt, null = nicht zu entscheiden (Angabe fehlt), false = schlechter (weiches Kriterium). */
 export interface OptCheck { what: string; ok: boolean | null; text: string }
 export interface OptCandidate {
@@ -66,6 +69,10 @@ export interface OptLine {
   rejected: { code: string; why: string }[]
   /** warum gar nicht gesucht wurde bzw. nichts passt */
   note?: string
+  /** Ersatz für „alle gleichwertigen tauschen": spart unter dem Strich, und das Lager reicht auch zusammen mit den anderen Tauschen */
+  pick?: OptCandidate
+  /** warum ein gleichwertiger Vorschlag dort nicht mitgetauscht wird */
+  pickNote?: string
 }
 export interface JlcOptimization {
   boards: number
@@ -76,7 +83,7 @@ export interface JlcOptimization {
   withCheck: number
   /** SMD-Positionen ohne LCSC-Nummer, für die ein Nummernvorschlag da ist */
   withNumber: number
-  /** Ersparnis für die Bestellung, wenn je Position der beste gleichwertige Ersatz genommen wird */
+  /** Ersparnis für die Bestellung, wenn alle vorgemerkten Tausche (pick) gemacht werden – genau das macht der Sammelknopf */
   saving: number
   /** davon wegfallende Rüstgebühren */
   feeSaved: number
@@ -84,51 +91,6 @@ export interface JlcOptimization {
 
 // ---------------------------------------------------------------- Kenndaten aus Beschreibungen
 
-const num = (s: string) => parseFloat(s.replace(',', '.'))
-const SI: Record<string, number> = { '': 1, p: 1e-12, n: 1e-9, u: 1e-6, 'µ': 1e-6, 'μ': 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9 }
-const same = (a: number, b: number) => a === b || Math.abs(a - b) <= 1e-3 * Math.max(Math.abs(a), Math.abs(b))
-const SIZES = '01005|0201|0402|0603|0805|1008|1206|1210|1806|1812|2010|2512'
-/** Zoll-Baugröße (0402 … 2512) aus Gehäuse- oder Footprint-Namen („0603", „C0603", „R_0603_1608Metric"). */
-export function sizeOf(text: string): string {
-  return new RegExp(`(?:^|[^0-9])(${SIZES})(?![0-9])`).exec(text.split(':').pop() ?? text)?.[1] ?? ''
-}
-/** Tantal-Gehäuse: metrischer Code (3216, 3528, 6032, 7343 …) und Höhe in Zehntel-mm, soweit genannt. */
-const TANT_CASE: Record<string, string> = { A: '3216', B: '3528', C: '6032', D: '7343', E: '7343', V: '7343' }
-export function tantalCase(text: string): { code: string; h?: number } | undefined {
-  const t = text.toUpperCase()
-  const m = /(3216|3528|6032|7343|7360|2012|1608)(?:-(\d{2}))?/.exec(t)
-  if (m) return { code: m[1], ...(m[2] ? { h: +m[2] } : {}) }
-  const c = /CASE[-_ ]?([A-EV])(?![A-Z0-9])/.exec(t)
-  return c ? { code: TANT_CASE[c[1]] } : undefined
-}
-/** Alle Zahlen mit Einheit unit (Ω, F, H, V, A, W) samt Vorsatz; at = gefolgt von „@" (Impedanz bei Frequenz). */
-function quantities(d: string, unit: string): { v: number; at: boolean }[] {
-  const re = new RegExp(`(\\d+(?:[.,]\\d+)?)\\s*([pnuµμmkKMG]?)${unit}(?![A-Za-z])(\\s*@)?`, 'g')
-  const out: { v: number; at: boolean }[] = []
-  for (const m of d.matchAll(re)) {
-    // „±100ppm/℃" o. Ä. nicht als Wert lesen
-    const before = d.slice(Math.max(0, (m.index ?? 0) - 1), m.index)
-    if (before === '±' || before === '/') continue
-    out.push({ v: num(m[1]) * SI[m[2]], at: !!m[3] })
-  }
-  return out
-}
-const tolOf = (d: string): number | undefined => { const m = /±\s*(\d+(?:[.,]\d+)?)\s*%/.exec(d); return m ? num(m[1]) : undefined }
-const DIEL = /(C0G|COG|NP0|X7R|X7S|X6S|X7T|X8R|X5R|Y5V|Z5U)/i
-/** Rang des Dielektrikums: kleiner = besser. C0G ≥ X7R/X8R ≥ X7S/X6S/X7T ≥ X5R; Y5V/Z5U nie als Ersatz. */
-const DIEL_RANK: Record<string, number> = { C0G: 0, X8R: 1, X7R: 1, X7S: 2, X6S: 2, X7T: 2, X5R: 3, Y5V: 9, Z5U: 9 }
-const dielOf = (d: string): string | undefined => { const m = DIEL.exec(d)?.[1].toUpperCase(); return m === 'COG' || m === 'NP0' ? 'C0G' : m }
-const fmtNum = (v: number) => String(+v.toPrecision(3)).replace('.', ',')
-const fmtSi = (v: number, unit: string) => {
-  const a = Math.abs(v)
-  const [f, p] = a === 0 ? [1, ''] : a >= 1e6 ? [1e-6, 'M'] : a >= 1e3 ? [1e-3, 'k'] : a >= 1 ? [1, ''] : a >= 1e-3 ? [1e3, 'm'] : a >= 1e-6 ? [1e6, 'µ'] : a >= 1e-9 ? [1e9, 'n'] : [1e12, 'p']
-  return `${fmtNum(v * f)} ${p}${unit}`
-}
-
-/** Teilenummer für den Vergleich: groß, ohne Leerzeichen, ohne Verpackungsangabe nach „," oder „#". */
-export const normMpn = (s: string) => s.toUpperCase().replace(/\s+/g, '').split(/[,#(]/)[0]
-/** Grundtyp: zusätzlich ohne übliche Verpackungs-/Bleifrei-Endungen (-TR, /TR, -T1, -7-F, -13-F, -LF, -PBF …). */
-export const baseMpn = (s: string) => normMpn(s).replace(/([-/](TR|T1|T|RL|REEL|LF|PBF|G4|GE3|E3|HF))+$/, '').replace(/-(7|13)-F$/, '')
 /** Hersteller für den Vergleich: Kürzel und ausgeschriebene Namen auf einen Schlüssel. */
 const MAKER_ALIAS: [RegExp, string][] = [
   [/^(ti|texasinstruments)/, 'ti'], [/^(aos|alphaomega)/, 'aos'], [/^(cj|jiangsuchangjing|changjiang|jcet)/, 'cj'],
@@ -141,28 +103,15 @@ export function makerKey(s: string): string {
   for (const [re, key] of MAKER_ALIAS) if (re.test(k)) return key
   return k
 }
-/** Gehäuse für den Vergleich: groß, nur Buchstaben und Ziffern; SOT-23 = SOT-23-3 = SOT-23-3L, Maßangaben in Klammern weg. */
-export function pkgKey(s: string): string {
-  let k = s.toUpperCase().replace(/\(.*?\)/g, '').replace(/[^A-Z0-9]/g, '')
-  if (/^SOT23(3L?|3)?$/.test(k)) k = 'SOT23'
-  return k.replace(/^(SOT\d+)3L$/, '$1')
-}
-/** Gehäuse aus dem Footprint-Namen (EasyEDA „SOT-23-6_L2.9-W1.6…" → „SOT-23-6", KiCad „SOT-23-6" bleibt). */
-const pkgFromFootprint = (fp: string) => (fp.split(':').pop() ?? fp).split('_')[0]
-
 // ---------------------------------------------------------------- Art der Position
 
-const prefixOf = (ref: string) => (/^[A-Za-z]+/.exec(ref)?.[0] ?? '').toUpperCase()
-const CAT: Record<Exclude<OptKind, 'teil'>, RegExp> = {
-  R: /Chip Resistor/i, C: /Multilayer Ceramic|MLCC/i, Tantal: /Tantalum/i, L: /^(?!.*Ferrite).*(Inductors \(SMD\)|Power Inductors|Molding Power Inductors)/i, Ferrit: /Ferrite Bead/i
-}
 function kindOf(line: BomPriceLine, f: Footprint | undefined, old: OptOld, category: string): OptKind {
   if (category) {
     for (const k of ['R', 'C', 'Tantal', 'Ferrit', 'L'] as const) if (CAT[k].test(category)) return k
     return 'teil'
   }
   const p = prefixOf(line.refs[0] ?? ''), text = `${line.value} ${line.footprint} ${old.mpn}`
-  if (p === 'R' && parseOhms(line.value) !== undefined) return 'R'
+  if (p === 'R' && partOhm(line.value) !== undefined) return 'R'
   if (p === 'C') return /tantal|CASE-[A-E]\b|^(TAJ|TPS|CA45|T49)/i.test(text) ? 'Tantal' : /elec|elko|CP_/i.test(text) ? 'teil' : 'C'
   if (p === 'FB') return 'Ferrit'
   if (p === 'L') return 'L'
@@ -171,27 +120,13 @@ function kindOf(line: BomPriceLine, f: Footprint | undefined, old: OptOld, categ
 
 // ---------------------------------------------------------------- Vergleich je Art
 
-interface Spec { value?: number; size: string; tol?: number; power?: number; volts?: number; diel?: string; current?: number; currents: number; dcr?: number; esr?: number; tcase?: { code: string; h?: number } }
-
-function specOf(kind: OptKind, descr: string, pkg: string): Spec {
-  const s: Spec = { size: sizeOf(pkg) || sizeOf(descr), currents: 0, tol: tolOf(descr) }
-  const ohms = quantities(descr, 'Ω'), amps = quantities(descr, 'A')
-  if (kind === 'R') { s.value = ohms[0]?.v; s.power = quantities(descr, 'W')[0]?.v }
-  if (kind === 'C' || kind === 'Tantal') { s.value = quantities(descr, 'F')[0]?.v; s.volts = quantities(descr, 'V')[0]?.v; s.diel = dielOf(descr) }
-  if (kind === 'Tantal') { s.tcase = tantalCase(pkg) ?? tantalCase(descr); s.esr = ohms.find(o => o.at)?.v }
-  if (kind === 'L') { s.value = quantities(descr, 'H')[0]?.v; s.dcr = ohms.find(o => !o.at)?.v }
-  if (kind === 'Ferrit') { s.value = ohms.find(o => o.at)?.v; s.dcr = ohms.find(o => !o.at)?.v }
-  if (kind === 'L' || kind === 'Ferrit') { s.currents = amps.length; s.current = amps.length ? Math.min(...amps.map(a => a.v)) : undefined }
-  return s
-}
-
 /** Kenndaten der bisherigen Position: Beschreibung des Teils (JLCPCB/LCSC), sonst Wert, Footprint und Felder des Bauteils. */
 function oldSpec(kind: OptKind, line: BomPriceLine, f: Footprint | undefined, old: OptOld): Spec {
-  const s = specOf(kind, old.descr, old.pkg)
+  const s = specOf(kind, plainWatts(old.descr), old.pkg)
   const v = line.value
   if (!s.size) s.size = sizeOf(line.footprint)
   if (s.tol === undefined) s.tol = tolOf(v)
-  if (kind === 'R') { s.value ??= parseOhms(v); s.power ??= quantities(v, 'W')[0]?.v }
+  if (kind === 'R') { s.value ??= partOhm(v); s.power ??= quantities(plainWatts(v), 'W')[0]?.v }
   if (kind === 'C' || kind === 'Tantal') {
     s.value ??= parseFarads(v)?.value
     s.volts ??= capVoltage(v)
@@ -314,7 +249,7 @@ export function optimizeJlc(inp: OptimizeInput): JlcOptimization {
   const specs = new Map<string, Spec>()
   const specFor = (kind: OptKind, p: OnlinePart) => {
     const key = kind + '|' + p.code
-    let s = specs.get(key); if (!s) { s = specOf(kind, p.descr, p.pkg); specs.set(key, s) }
+    let s = specs.get(key); if (!s) { s = specOf(kind, plainWatts(p.descr), p.pkg); specs.set(key, s) }
     return s
   }
   const out: OptLine[] = []
@@ -344,9 +279,11 @@ export function optimizeJlc(inp: OptimizeInput): JlcOptimization {
       const feeSaved = reason === 'extended' && line.codeOrder === line.order ? fee : 0
       return { ...(t ? { unit: t.unit } : {}), ...(unitDiff !== undefined ? { unitDiff, partsDelta } : {}), feeSaved, saving: r4(feeSaved + (partsDelta ?? 0)) }
     }
-    const stockCheck = (p: OnlinePart): OptCheck => p.stock >= line.order
+    // dieselbe Nummer kann schon auf anderen Positionen stehen: das Lager muss für alle zusammen reichen
+    const needOf = (p: OnlinePart) => line.order + (p.code === line.lcsc ? 0 : orderOf.get(p.code) ?? 0)
+    const stockCheck = (p: OnlinePart): OptCheck => p.stock >= needOf(p)
       ? { what: 'Lager', ok: true, text: `${p.stock.toLocaleString('de-DE')} St. vorrätig` }
-      : { what: 'Lager', ok: false, text: `nur ${p.stock.toLocaleString('de-DE')} St. für ${line.order} benötigt` }
+      : { what: 'Lager', ok: false, text: `nur ${p.stock.toLocaleString('de-DE')} St. für ${needOf(p)} benötigt${needOf(p) > line.order ? ' (steht auch auf einer anderen Position)' : ''}` }
 
     // Vergleich nicht möglich: Extended bleibt mit Hinweis in der Liste, die anderen Fälle fallen leise weg
     const skip = (why: string) => { if (reason === 'extended') { res.note = why; out.push(res) } }
@@ -405,18 +342,34 @@ export function optimizeJlc(inp: OptimizeInput): JlcOptimization {
     out.push(res)
   }
 
-  // Gesamtersparnis: je Position der beste gleichwertige Ersatz; die Rüstgebühr einer Nummer zählt einmal und nur, wenn
-  // alle Positionen mit dieser Nummer einen gleichwertigen Ersatz haben. „Günstigere" und „ohne Nummer" kennen keine Gebühr.
+  // Sammeltausch: Er darf nie Geld kosten und ein Ersatzteil nie öfter verplanen, als im Lager liegt. Die Rüstgebühr einer Nummer
+  // entfällt einmal und nur, wenn alle Positionen mit dieser Nummer ersetzt werden; „günstigere" kennen keine Gebühr.
   let saving = 0, feeSaved = 0
-  const ext = out.filter(l => l.reason === 'extended')
-  const codes = new Map<string, OptLine[]>()
-  for (const l of ext) codes.set(l.line.lcsc, [...(codes.get(l.line.lcsc) ?? []), l])
-  for (const [, ls] of codes) {
-    const best = ls.map(l => l.candidates.find(c => c.status === 'gleichwertig'))
-    for (const b of best) if (b) saving += b.partsDelta ?? 0
-    if (best.every(Boolean)) { saving += fee; feeSaved += fee }
+  const planned = new Map<string, number>(), delta = (c: OptCandidate) => c.partsDelta ?? 0
+  const free = (c: OptCandidate) => c.part.stock - (orderOf.get(c.part.code) ?? 0) - (planned.get(c.part.code) ?? 0)
+  /** je Position der erste passende Ersatz, dessen Lager neben den schon verplanten Stücken reicht */
+  const plan = (ls: OptLine[], order: (a: OptCandidate, b: OptCandidate) => number, ok: (c: OptCandidate) => boolean = () => true) => {
+    const use = new Map<string, number>()
+    return ls.map(l => {
+      const c = l.candidates.filter(c => c.status === 'gleichwertig' && ok(c)).sort(order).find(c => free(c) - (use.get(c.part.code) ?? 0) >= l.line.order)
+      if (c) use.set(c.part.code, (use.get(c.part.code) ?? 0) + l.line.order)
+      return c
+    })
   }
-  for (const l of out) if (l.reason === 'cheaper') saving += l.candidates[0]?.partsDelta ?? 0
+  const codes = new Map<string, OptLine[]>()
+  for (const l of out) if (l.reason !== 'none') { const k = l.reason === 'extended' ? l.line.lcsc : `${l.reason} ${codes.size}`; codes.set(k, [...(codes.get(k) ?? []), l]) }
+  for (const ls of codes.values()) {
+    const gain = (p: (OptCandidate | undefined)[]) => { const f = ls[0].reason === 'extended' && p.every(Boolean) ? fee : 0; return { p, f, sum: f + p.reduce((s, c) => s + (c ? delta(c) : 0), 0) } }
+    // zuerst die Reihenfolge der Liste (Basic vor Preferred); kostet das unter dem Strich Geld, die billigsten Teile; sonst nur, was für sich spart
+    const all = [gain(plan(ls, () => 0)), gain(plan(ls, (a, b) => delta(b) - delta(a))), gain(plan(ls, (a, b) => delta(b) - delta(a), c => delta(c) > 0))]
+    const best = all.slice(0, 2).find(g => g.sum > 0 && g.p.every(Boolean)) ?? all[2]
+    if (best.sum > 0) { saving += best.sum; feeSaved += best.f }
+    ls.forEach((l, i) => {
+      const c = best.sum > 0 ? best.p[i] : undefined, same = l.candidates.filter(x => x.status === 'gleichwertig')
+      if (c) { l.pick = c; planned.set(c.part.code, (planned.get(c.part.code) ?? 0) + l.line.order) }
+      else if (same.length) l.pickNote = same.every(x => free(x) < l.line.order) ? 'Das Lager des Ersatzteils reicht nicht für alle Tausche zusammen.' : 'Der Tausch spart unter dem Strich nichts: Das Ersatzteil kostet mehr, als an Rüstgebühr entfällt.'
+    })
+  }
   const gain = out.filter(l => l.reason !== 'none')
   return {
     boards: price.boards, lines: out,
@@ -469,7 +422,7 @@ export function applySwaps(board: Board, swaps: { refs: string[]; candidate: Opt
   return { board: swapDatasheets(r.board, sheets), applied: ok.length, skipped: swaps.length - ok.length }
 }
 
-/** Alle gleichwertigen Vorschläge (je Position der beste) – „prüfen" bleibt außen vor. */
+/** Sammeltausch: gleichwertige Vorschläge, die zusammen lieferbar sind und unter dem Strich sparen – „prüfen" bleibt außen vor. */
 export function equalSwaps(opt: JlcOptimization): { refs: string[]; candidate: OptCandidate }[] {
-  return opt.lines.flatMap(l => { const c = l.candidates.find(x => x.status === 'gleichwertig'); return c ? [{ refs: l.line.refs, candidate: c }] : [] })
+  return opt.lines.flatMap(l => l.pick ? [{ refs: l.line.refs, candidate: l.pick }] : [])
 }

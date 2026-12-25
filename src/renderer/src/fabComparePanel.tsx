@@ -1,11 +1,19 @@
 // Stückliste & Export → „Fertiger vergleichen“: Preisspannen mehrerer Fertiger als Richtwert, Fertigungsgrenzen gegen die
 // Platine, eigene Preise (im Projekt gespeichert). Die Werte stehen als Tabelle in core/export/fabCompare.ts.
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Board } from '@core/model'
 import { applyOverrides, compareFabs, fabCompareMarkdown, FAB_COMPARE_NOTE, FAB_MODELS, fmtRange, type FabCompareState, type FabRow } from '@core/export/fabCompare'
 import { saveFile } from './platform'
 
-const num = (v: string) => { const n = parseFloat(v.replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : undefined }
+export const num = (v: string) => { const t = v.trim().replace(',', '.'); return /^(\d+\.?\d*|\.\d+)$/.test(t) ? parseFloat(t) : undefined }
+const show = (v: number) => String(+v.toFixed(4)).replace('.', ',')
+/** Zahlenfeld mit Dezimalkomma: Unbrauchbares springt beim Verlassen auf den letzten Wert zurück; ein neuer Wert von außen erscheint, ohne das Feld neu anzulegen (der Fokus bliebe sonst nicht stehen) */
+function Cell({ value, label, off, onCommit }: { value: number; label: string; off: boolean; onCommit(v: string): void }) {
+  const [t, setT] = useState(() => show(value))
+  useEffect(() => setT(show(value)), [value])
+  return <input inputMode="decimal" aria-label={label} aria-invalid={num(t) === undefined} value={t} disabled={off} style={{ width: 72, textAlign: 'right' }} onChange={e => setT(e.target.value)}
+    onBlur={() => { if (num(t) === undefined) setT(show(value)); else if (t !== show(value)) onCommit(t) }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setT(show(value)) }} />
+}
 
 export function FabComparePanel({ board, extended, onChange }: { board: Board; /** verschiedene Extended-Teile (JLCPCB-Rüstgebühr) */ extended: number; onChange?(b: Board): void }) {
   const state: FabCompareState = board.fabCompare ?? {}
@@ -45,7 +53,7 @@ export function FabComparePanel({ board, extended, onChange }: { board: Board; /
           <thead><tr><th>Fertiger</th>{qtys.map(q => <th key={q} className="pr">{q} Stk.</th>)}</tr></thead>
           <tbody>{c.columns.map(k => (
             <tr key={k.fab.id} className={k.warnings.length ? 'warnrow' : ''}>
-              <td><b>{k.fab.name}</b>{k.warnings.length > 0 && <span className="chip warn" title={k.warnings.join('\n')}>passt nicht</span>}{k.estimatedRows > 0 && <span className="chip est" title={`${k.estimatedRows} von ${k.fab.rows.length} Zeilen geschätzt`}>geschätzt</span>}</td>
+              <td><b>{k.fab.name}</b>{k.warnings.length > 0 && <span className="chip warn" title={k.warnings.join('\n')}>passt nicht</span>}{k.unchecked.length > 0 && <span className="chip neutral" title={k.unchecked.join('\n')}>nicht alles geprüft</span>}{k.estimatedRows > 0 && <span className="chip est" title={`${k.estimatedRows} von ${k.fab.rows.length} Zeilen geschätzt`}>geschätzt</span>}</td>
               {k.results.map(r => <td key={r.qty} className="pr" title={[`Platine ${fmtRange(r.pcb)}`, `Bestückung ${r.assembly ? fmtRange(r.assembly) : '–'}`, `Versand ${fmtRange(r.shipping)}`, ...r.notes].join('\n')}>
                 <b>{fmtRange(r.total, '')}</b>
                 <div className="sub">Platine {fmtRange(r.pcb, '')}</div>
@@ -59,10 +67,11 @@ export function FabComparePanel({ board, extended, onChange }: { board: Board; /
         <div className="row"><button onClick={() => void saveFile(`${board.name}_Fertigervergleich.md`, fabCompareMarkdown(c))}>Als Markdown speichern</button></div>
       </details>
       <details className="fold" open={bad > 0}>
-        <summary>Fertigungsgrenzen gegen diese Platine {bad ? <span className="chip warn">{bad} Fertiger mit Einschränkung</span> : <span className="chip ok">alle passen</span>}</summary>
+        <summary>Fertigungsgrenzen gegen diese Platine {bad ? <span className="chip warn">{bad} Fertiger mit Einschränkung</span> : c.columns.some(k => k.unchecked.length) ? <span className="chip neutral">nichts verletzt, nicht alles geprüft</span> : <span className="chip ok">alle passen</span>}</summary>
         {c.columns.map(k => <div key={k.fab.id}>
           {k.warnings.length ? <div className="advice warn"><b>{k.fab.name}: Platine passt nicht</b>{k.warnings.map((w, i) => <div key={i}>{w}</div>)}</div>
-            : <p className="hint">{k.fab.name}: Grenzen eingehalten.</p>}
+            : <p className="hint">{k.fab.name}: {k.unchecked.length ? 'geprüfte Grenzen eingehalten.' : 'Grenzen eingehalten.'}</p>}
+          {k.unchecked.length > 0 && <p className="hint">{k.fab.name} – nicht geprüft: {k.unchecked.join('; ')}</p>}
         </div>)}
         <p className="hint">Geprüft werden dünnste Leiterbahn, Regelabstand (aus den Entwurfsregeln, nicht gemessen), kleinste Bohrung und Ringbreite, Lagen, Größe, Dicke und Kupfer. Die Grenzen einiger Fertiger sind geschätzt – im Zweifel in der Preisliste des Fertigers nachsehen.</p>
       </details>
@@ -80,10 +89,10 @@ export function FabComparePanel({ board, extended, onChange }: { board: Board; /
         <table className="tbl">
           <thead><tr><th>Parameter</th><th>von</th><th>bis</th><th>Einheit</th><th>Herkunft</th></tr></thead>
           <tbody>{model.rows.map(r => (
-            <tr key={r.key}>
+            <tr key={edit + r.key}>
               <td>{r.label}<div className="sub">{r.key}{r.note ? ' · ' + r.note : ''}</div></td>
-              <td><input type="number" step="any" min="0" defaultValue={r.min} key={edit + r.key + 'a' + r.min} disabled={!onChange} onBlur={e => e.target.value !== String(r.min) && setRow(r.key, 'min', e.target.value)} style={{ width: 80 }} /></td>
-              <td><input type="number" step="any" min="0" defaultValue={r.max} key={edit + r.key + 'b' + r.max} disabled={!onChange} onBlur={e => e.target.value !== String(r.max) && setRow(r.key, 'max', e.target.value)} style={{ width: 80 }} /></td>
+              <td><Cell value={r.min} label={`${r.label} von`} off={!onChange} onCommit={v => setRow(r.key, 'min', v)} /></td>
+              <td><Cell value={r.max} label={`${r.label} bis`} off={!onChange} onCommit={v => setRow(r.key, 'max', v)} /></td>
               <td>{r.unit}</td>
               <td>{mark(r)}{!r.own && r.quelle && <div className="sub">{r.quelle}</div>}{r.own && onChange && <> <button className="link" onClick={() => reset(r.key)}>zurücksetzen</button></>}</td>
             </tr>))}</tbody>

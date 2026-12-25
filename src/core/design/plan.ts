@@ -510,8 +510,8 @@ export function planDesign(req: Requirements): DesignPlan {
     add(connectorBlock('j_can', 'CAN-Anschluss', 'terminal', ['CANH', 'CANL', 'GND']), 'Busanschluss CANH/CANL/GND')
     signals.push({ signal: 'CAN_TX', why: 'TWAI-Sender → D des SN65HVD230 (frei über die GPIO-Matrix)', need: 'out' }, { signal: 'CAN_RX', why: 'R des SN65HVD230 → TWAI-Empfänger', need: 'in' })
     decisions.push({
-      topic: 'CAN-Bus', choice: 'SN65HVD230 (3,3 V) am TWAI-Controller, Klemme CANH/CANL/GND, 120-Ω-Abschluss bestückt',
-      why: (mcu && !isS3 ? `Der ${MC} hat` : 'Der ESP32-S3 hat') + ' einen CAN-2.0-Controller (TWAI) eingebaut, es fehlt nur der Transceiver. Der SN65HVD230 läuft direkt an 3,3 V – kein Pegelwandler, bis 1 Mbit/s.',
+      topic: 'CAN-Bus', choice: `SN65HVD230 (3,3 V)${spec?.can ? ' am TWAI-Controller' : ''}, Klemme CANH/CANL/GND, 120-Ω-Abschluss bestückt`,
+      why: (!spec?.can ? `${mcu ? `Der ${MC}` : 'Die Platine'} hat keinen CAN-Controller, hier entsteht nur der Transceiver.` : `Der ${MC} hat einen CAN-2.0-Controller (TWAI) eingebaut, es fehlt nur der Transceiver.`) + ' Der SN65HVD230 läuft direkt an 3,3 V – kein Pegelwandler, bis 1 Mbit/s.',
       alternatives: ['TJA1051T/3 für robustere Busseite (5 V Versorgung, 3,3-V-Logik)', 'Isolierter Transceiver (ISO1050), wenn die Geräte unterschiedliche Massen haben'],
       risks: ['Der 120-Ω-Abschluss gehört nur an die beiden Busenden – bei einem Gerät in der Mitte nicht bestücken.',
         // Busschutz wird unten für CAN immer eingesetzt, wenn er gewählt ist

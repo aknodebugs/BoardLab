@@ -107,7 +107,7 @@ console.log('Bestellampel zählt freigegebene Warnungen nicht mehr')
     if (wv) b = { ...b, waivers: addWaiver(b.waivers, makeWaiver(wv, 'bewusst: wird von Hand bestückt')) }
   }
   const o1 = orderCheck(b)
-  ok(o1.items.filter(i => i.level === 'warn' && i.id !== 'drc-warn').length === 0 && o1.waived.length === warns.filter(i => i.id !== 'drc-warn').length, `freigegebene Punkte verschwinden aus der Liste (${o1.waived.length} in waived)`)
+  ok(o1.items.filter(i => i.level === 'warn' && i.id !== 'drc-warn' && i.id !== 'dfm-warn').length === 0 && o1.waived.length === warns.filter(i => i.id !== 'drc-warn' && i.id !== 'dfm-warn').length, `freigegebene Punkte verschwinden aus der Liste (${o1.waived.length} in waived)`)
   ok(o1.waived.every(w => w.waiver.reason.length > 2), 'freigegebene Punkte behalten ihre Begründung')
   ok(['ok', 'info'].includes(o1.level) || stops.length > 0, `Ampel nach der Freigabe: ${o1.level}`)
   ok(o1.items.filter(i => i.level === 'stop').length === stops.length, 'Sperren („stop") bleiben alle bestehen')

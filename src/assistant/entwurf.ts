@@ -27,7 +27,7 @@ export const PHASES: { id: PhaseId; title: string }[] = [
 ]
 export type PhaseState = 'offen' | 'läuft' | 'fertig' | 'fehler' | 'übersprungen'
 export interface LogLine { kind: 'info' | 'entscheidung' | 'frage' | 'antwort' | 'warnung'; text: string }
-export interface ScoreView { score: number; grade: string; gates: { ok: boolean; title: string; detail: string }[]; parts: { part: string; points: number; max: number; detail: string }[]; hints: string[]; facts: Record<string, number> }
+export interface ScoreView { score: number; grade: string; gates: { ok: boolean; title: string; detail: string; /** false: nicht geprüft */ checked?: false }[]; parts: { part: string; points: number; max: number; detail: string }[]; hints: string[]; facts: Record<string, number> }
 export interface PlanView { blocks: { id: string; title: string; why: string }[]; gpio: { signal: string; pin: string; why: string }[]; decisions: string[]; board: { w: number; h: number; layers: number }; warnings: string[]; /** Versorgungsbaum als eingerückte Zeilen (woher jede Spannung kommt) */ supply?: string[] }
 export interface RoundView { n: number; what: string; score: number; open: number; kept: boolean }
 export interface EntwurfProgress {
@@ -546,17 +546,20 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     // ein weggelassener Punkt, den der Nutzer nun ganz zurücknimmt („ohne SD-Karte"), ist kein offener Wunsch mehr
     for (const m of [...droppedMissing]) if (withdrawsMissing(text, m)) droppedMissing.delete(m)
   }
-  /** Nachträge übernehmen; true, wenn welche da waren */
+  /** Nachträge übernehmen; true, wenn sie die Anforderungen ändern – eine bloße Bemerkung hält den laufenden Entwurf nicht auf */
   const takeNotes = () => {
     const ns = (d.notes?.() ?? []).map(x => x.trim()).filter(Boolean)
+    if (!ns.length) return false
+    // der volle Vergleich: diffRequirements nennt nur, was sich in Worten zeigen lässt
+    const state = () => JSON.stringify(normalizeRequirements(req)), before = state()
     for (const n of ns) {
       log('Nachtrag: ' + n, 'antwort')
-      const next = reviseRequirements(req, n), diff = diffRequirements(req, next)
+      const was = state(), next = reviseRequirements(req, n), diff = diffRequirements(req, next)
       req = next; learn(n)
-      log(diff.length ? 'Änderung: ' + diff.join(' · ') : 'Im Nachtrag habe ich nichts erkannt, was den Plan ändert.')
+      log(diff.length ? 'Änderung: ' + diff.join(' · ') : state() === was ? 'Im Nachtrag habe ich nichts erkannt, was den Plan ändert – es geht unverändert weiter.' : 'Änderung übernommen.')
     }
-    if (ns.length) p.req = req
-    return ns.length > 0
+    p.req = req
+    return state() !== before
   }
   const call = async <T>(name: string, args: Record<string, unknown> = {}): Promise<T> => {
     stop()
@@ -601,7 +604,8 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
         // Mikrocontroller: Hat das Modell entschieden und nichts spricht dagegen, ist die Frage geklärt; widerspricht sein
         // „none" einer Funktion, die Steuerung braucht, bleibt das Feld offen und openQuestions fragt nach
         // – aber nur, wenn die Antwort selbst ein gültiges mcu-Feld hat (fehlt es, steht in co nur die Vorgabe)
-        if (!known.includes('mcu') && statesMcu(raw) && req.mcu === co.mcu) known = [...known, 'mcu']
+        // „Pico 2 Relais" ist mehrdeutig – das entscheidet der Nutzer, nicht das Modell
+        if (!known.includes('mcu') && !known.includes('ask:pico2') && statesMcu(raw) && req.mcu === co.mcu) known = [...known, 'mcu']
         // Funktionen, die nur das Modell herausliest: nicht still verwerfen, sondern anbieten
         const more = modelOnlyFeatures(co, req, parsed.known)
         if (more.length) {
@@ -729,19 +733,19 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
 
     // ---------- 6 Verbessern ----------
     current = 'verbessern'; phase(current, 'läuft')
-    let best = score.score, bestOpen = score.facts.openConnections ?? 0, layers = built.board.layers
+    let best = score, bestOpen = score.facts.openConnections ?? 0, layers = built.board.layers
     const max = o.maxRounds ?? 4
     for (const v of IMPROVE.slice(0, max)) {
-      if (score.grade === 'bestellfertig' || (bestOpen === 0 && best >= 85)) break
+      if (score.grade === 'bestellfertig' || (bestOpen === 0 && best.score >= 85)) break
       if (bestOpen === 0 && p.rounds.length > 2) break   // verlegt und zwei Versuche ohne Sprung: gut genug
       stop()
       log(`Runde ${p.rounds.length}: ${v.what} …`)
       await call('auto_place', v.args)
       routed = await call('route_all', {})
       score = await call<ScoreView>('score_design', { qty: req.qty })
-      const better = better_(score, best, bestOpen)
+      const better = betterScore(score, best)
       p.rounds.push({ n: p.rounds.length, what: v.what, score: score.score, open: score.facts.openConnections ?? routed.open_after, kept: better })
-      if (better) { best = score.score; bestOpen = score.facts.openConnections ?? 0; p.score = score; await call('snapshot', { action: 'save', name: 'entwurf-beste' }) }
+      if (better) { best = score; bestOpen = score.facts.openConnections ?? 0; p.score = score; await call('snapshot', { action: 'save', name: 'entwurf-beste' }) }
       send()
     }
     if (bestOpen > 0 && layers === 2) {
@@ -752,9 +756,9 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
         await call('auto_place', { gap: 2 })
         routed = await call('route_all', {})
         score = await call<ScoreView>('score_design', { qty: req.qty })
-        const better = better_(score, best, bestOpen)
+        const better = betterScore(score, best)
         p.rounds.push({ n: p.rounds.length, what: '4 Lagen mit Innenlagen für GND und Versorgung', score: score.score, open: score.facts.openConnections ?? routed.open_after, kept: better })
-        if (better) { best = score.score; bestOpen = score.facts.openConnections ?? 0; layers = 4; p.score = score; await call('snapshot', { action: 'save', name: 'entwurf-beste' }) }
+        if (better) { best = score; bestOpen = score.facts.openConnections ?? 0; layers = 4; p.score = score; await call('snapshot', { action: 'save', name: 'entwurf-beste' }) }
       }
     }
     // immer mit dem besten Stand weiter
@@ -770,18 +774,20 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
       catch (e) { if (d.signal.aborted) throw e; log('Keine Einschätzung vom Modell: ' + (e as Error).message.slice(0, 120), 'warnung') }
     }
     mirror()
-    const fab = await call<{ ok: boolean; folder: string; blockers: string[]; checks_failed: string[]; order: { level: string; items: string[] }; price_usd: { boards: number; assembly: number | null; qty: number } }>('export_fab', { ...(o.folder ? { folder: o.folder } : {}), qty: req.qty, report: report(req, p.plan!, score, p.rounds, p.assessment, p.suggest, p.coverage) })
+    const fab = await call<{ ok: boolean; do_not_order?: string; folder: string; blockers: string[]; checks_failed: string[]; order: { level: string; items: string[] }; price_usd: { boards: number; assembly: number | null; qty: number } }>('export_fab', { ...(o.folder ? { folder: o.folder } : {}), qty: req.qty, report: report(req, p.plan!, score, p.rounds, p.assessment, p.suggest, p.coverage) })
     p.folder = fab.folder
     for (const b of fab.blockers) log('Fertigung gesperrt: ' + b, 'warnung')
     for (const c of fab.checks_failed) log('Gegenprobe der Fertigungsdaten: ' + c, 'warnung')
-    phase(current, fab.ok ? 'fertig' : 'fehler', fab.ok ? `Fertigungsdaten geprüft, ${fab.price_usd.qty} Platinen etwa ${fab.price_usd.boards} $${fab.price_usd.assembly ? ` + Bestückung ${fab.price_usd.assembly} $` : ''}` : 'Fertigungsdaten noch nicht freigegeben')
+    if (fab.do_not_order) log(fab.do_not_order, 'warnung')
+    phase(current, fab.ok ? 'fertig' : 'fehler', fab.ok ? `Fertigungsdaten geprüft, ${fab.price_usd.qty} Platinen etwa ${fab.price_usd.boards} $${fab.price_usd.assembly ? ` + Bestückung ${fab.price_usd.assembly} $` : ''}` : fab.do_not_order ?? 'Fertigungsdaten noch nicht freigegeben')
     p.state = 'fertig'; p.revisable = true
     mirror()
     p.message = finalMessage(score, p.coverage)
     send()
     return p
     } catch (e) {
-      if (!(e instanceof Restart) || attempt >= 8) throw e
+      if (!(e instanceof Restart)) throw e
+      if (attempt >= 8) throw new Error(`Nach ${attempt + 1} Änderungen während des Entwurfs höre ich hier auf. Alle sind vorgemerkt – mit einem weiteren Nachtrag geht es damit weiter.`)
       // Nachtrag: ab der Architektur neu – Plan, Runden und Bewertung des alten Stands gelten nicht mehr; Anforderungen und
       // Mitdenken bleiben erledigt (Mitdenken läuft nicht noch einmal). Der neue Plan braucht wieder eine Freigabe.
       // (vor dem ersten build_design eines Nachtrags beschreibt die Bewertung noch die unveränderte Platine)
@@ -1037,10 +1043,17 @@ export function gradeLine(score: Pick<ScoreView, 'score' | 'grade'>, cov?: Pick<
   return `${score.score} Punkte – ${score.grade}`
 }
 
-/** Besser = weniger offene Verbindungen, sonst mehr Punkte. */
-function better_(s: ScoreView, best: number, bestOpen: number) {
-  const open = s.facts.openConnections ?? 0
-  return open < bestOpen || (open === bestOpen && s.score > best + 0.5)
+/** Besser = weniger offene Verbindungen, dann weniger verletzte Sperren, erst dann mehr Punkte. */
+export function betterScore(s: Pick<ScoreView, 'score' | 'gates' | 'facts'>, best: Pick<ScoreView, 'score' | 'gates' | 'facts'>): boolean {
+  const open = (x: typeof s) => x.facts.openConnections ?? 0, stops = (x: typeof s) => x.gates.filter(g => !g.ok).length
+  return open(s) !== open(best) ? open(s) < open(best) : stops(s) !== stops(best) ? stops(s) < stops(best) : s.score > best.score + 0.5
+}
+/** Prüfabdeckung der Bewertung und Wirkung der Sperren in einem Satz; leer, wenn alles geprüft und nichts gesperrt ist */
+export function scoreBasis(s: Pick<ScoreView, 'score' | 'facts'>): string {
+  const f = s.facts, L: string[] = []
+  if (f.blockedGates && f.pointsBeforeGates !== undefined) L.push(`${f.blockedGates === 1 ? 'Eine Sperre ist' : `${f.blockedGates} Sperren sind`} verletzt: Von ${String(f.pointsBeforeGates).replace('.', ',')} Punkten zählt die Hälfte.`)
+  if (f.checkedPoints !== undefined && f.checkedPoints < 100) L.push(`Nur ${f.checkedPoints} der 100 Punkte beruhen auf einer Prüfung; nicht Geprüftes bringt keine Punkte und steht in der Tabelle als „nicht geprüft".`)
+  return L.join(' ')
 }
 
 export function describe(r: Requirements): string {
@@ -1063,8 +1076,9 @@ export function assessPrompt(r: Requirements, plan: PlanView, s: ScoreView, cov?
     `Bausteine: ${plan.blocks.map(b => b.title).join('; ')}`,
     `GPIO: ${plan.gpio.map(g => `${g.signal}=${g.pin}`).join(', ') || 'keine'}`,
     `Layout-Qualität: ${s.score}/100, ${s.grade} (bewertet nur das Layout, nicht ob der Auftrag erfüllt ist)`,
+    ...(scoreBasis(s) ? [scoreBasis(s)] : []),
     ...(cov ? [cov.text] : []),
-    `Sperren: ${s.gates.map(g => `${g.ok ? 'ok' : 'OFFEN'} ${g.title}: ${g.detail}`).join('; ')}`,
+    `Sperren: ${s.gates.map(g => `${!g.ok ? 'OFFEN' : g.checked === false ? 'NICHT GEPRÜFT' : 'ok'} ${g.title}: ${g.detail}`).join('; ')}`,
     `Teilpunkte: ${s.parts.map(x => `${x.part} ${x.points}/${x.max} (${x.detail})`).join('; ')}`,
     `Hinweise: ${s.hints.join('; ') || 'keine'}`,
     `Planwarnungen: ${plan.warnings.join('; ') || 'keine'}`
@@ -1091,7 +1105,8 @@ export function report(r: Requirements, plan: PlanView, s: ScoreView, rounds: Ro
   L.push('## Entscheidungen', '', ...plan.decisions.flatMap(x => [x, '']))
   if (plan.warnings.length) L.push('## Warnungen aus der Planung', '', ...plan.warnings.map(w => `- ${w}`), '')
   L.push('## Layout-Qualität', '', '| Teil | Punkte | Befund |', '|---|---|---|', ...s.parts.map(x => `| ${x.part} | ${x.points} / ${x.max} | ${x.detail.replace(/\|/g, '/')} |`), '')
-  L.push('### Sperren', '', ...s.gates.map(g => `- ${g.ok ? '✓' : '✗'} ${g.title}: ${g.detail}`), '')
+  if (scoreBasis(s)) L.push(scoreBasis(s), '')
+  L.push('### Sperren', '', ...s.gates.map(g => `- ${!g.ok ? '✗' : g.checked === false ? '○' : '✓'} ${g.title}: ${g.detail}`), '')
   if (s.hints.length) L.push('### Was noch besser ginge', '', ...s.hints.map(h => `- ${h}`), '')
   if (rounds.length > 1) L.push('## Verbesserungsrunden', '', '| Runde | Versuch | Punkte | offen | behalten |', '|---|---|---|---|---|', ...rounds.map(x => `| ${x.n} | ${x.what} | ${x.score} | ${x.open} | ${x.kept ? 'ja' : 'nein'} |`), '')
   L.push('## Vor dem Bestellen', '', '- Pinbelegung, Footprints und Werte gegen die Datenblätter prüfen (die Bausteine folgen den Datenblatt-Grundschaltungen, ersetzen die Prüfung aber nicht).', '- Bestellampel in BoardLab ansehen (Lagerbestand und Preise der Bauteile).', '- Erstes Muster messen: Versorgungsspannungen, Ruhestrom, Temperatur der Regler.', '')

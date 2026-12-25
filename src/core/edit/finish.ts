@@ -1,9 +1,10 @@
 // Feinschliff am Layout: Teardrops (weiche Übergänge Leiterbahn → Pad/Via), Via-Stitching (Flächen zweier Lagen
 // in einem Raster verbinden), Beschriftung und Logos auf dem Bestückungsdruck. Reine Geometrie, ohne Oberfläche.
-import type { Board, Graphic, TextItem, Vec2, Via, Zone } from '../model'
-import { distToLoop, distToSegment, padPolygon, pointInPoly } from '../geom'
-import { netRules, rulesOf } from '../rules'
-import { segSeg } from './copper'
+import { isBanned, type Board, type Graphic, type TextItem, type Vec2, type Via, type Zone } from '../model'
+import { viaRing } from './barrels'
+import { circlePoints, distToLoop, distToSegment, drillAxis, padOutline, pointInPoly } from '../geom'
+import { limitsOf, netRules, pairClearance, rulesOf } from '../rules'
+import { analyzeCopper, segSeg } from './copper'
 import { refillZones } from './pour'
 import { importLoops } from '../import/outlineFile'
 
@@ -17,14 +18,17 @@ function polySegDist(poly: Vec2[], a: Vec2, b: Vec2): number {
   for (let i = 0; i < poly.length; i++) d = Math.min(d, segSeg(poly[i], poly[(i + 1) % poly.length], a, b).d)
   return d
 }
-function polyPolyDist(p: Vec2[], q: Vec2[]): number {
-  if (pointInPoly(q[0].x, q[0].y, p) || pointInPoly(p[0].x, p[0].y, q)) return 0
+/** Abstand eines Vielecks zu einem Umriss: Rand zu Rand, 0 bei Überschneidung oder wenn eines im anderen liegt */
+function polyLoopDist(poly: Vec2[], loop: Vec2[], solid: boolean): number {
+  if (solid && pointInPoly(poly[0].x, poly[0].y, loop)) return 0
   let d = Infinity
-  for (let i = 0; i < q.length; i++) d = Math.min(d, polySegDist(p, q[i], q[(i + 1) % q.length]))
+  for (let i = 0; i < loop.length; i++) d = Math.min(d, polySegDist(poly, loop[i], loop[(i + 1) % loop.length]))
   return d
 }
 const boxOf = (pts: Vec2[], grow = 0) => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const p of pts) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y) } return [x0 - grow, y0 - grow, x1 + grow, y1 + grow] as const }
 const boxesMeet = (a: readonly number[], b: readonly number[]) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+/** Flächen mit Vorgabe neu füllen; gelingt das nicht, bleibt die alte Füllung */
+const refilled = (b: Board): Board => { if (!b.pours?.length) return b; try { return refillZones(b).board } catch { return b } }
 
 // ---------- Teardrops ----------
 
@@ -35,37 +39,38 @@ export interface TeardropOptions {
 }
 export const defaultTeardrops: TeardropOptions = { ratio: 1, pads: true, vias: true }
 
-export const removeTeardrops = (b: Board): Board => b.zones.some(z => z.tear) ? { ...b, zones: b.zones.filter(z => !z.tear), edited: true } : b
+const withoutTears = (b: Board): Board => b.zones.some(z => z.tear) ? { ...b, zones: b.zones.filter(z => !z.tear), edited: true } : b
+export const removeTeardrops = (b: Board): Board => b.zones.some(z => z.tear) ? refilled(withoutTears(b)) : b
 export const teardropCount = (b: Board) => b.zones.reduce((n, z) => n + (z.tear ? 1 : 0), 0)
 
 /**
  * Setzt an jedem Leiterbahn-Ende, das auf einem Pad oder Via desselben Netzes liegt, einen keilförmigen Übergang.
- * Vorhandene Teardrops werden vorher entfernt. Übergänge, die den Regelabstand zu fremdem Kupfer verletzen würden, entfallen.
+ * Vorhandene Teardrops werden vorher entfernt. Übergänge, die den Regelabstand zu fremdem Kupfer, zur Platinenkante oder zu
+ * unbeschichteten Bohrungen verletzen oder in einen Sperrbereich ragen würden, entfallen; gegossene Flächen weichen ihnen aus.
  */
 export function addTeardrops(board: Board, o: TeardropOptions = defaultTeardrops): { board: Board; added: number; skipped: number } {
-  const b = removeTeardrops(board), nr = netRules(b), base = rulesOf(b).clearance
-  const clr = (n1: number, n2: number) => Math.max(nr[n1]?.clearance ?? base, nr[n2]?.clearance ?? base)
-  interface Target { c: Vec2; net: number; layers: string[] | null; poly: Vec2[] }
-  const targets: Target[] = []
-  if (o.vias) for (const v of b.vias) if (v.net) { const n = 24, poly: Vec2[] = []; for (let i = 0; i < n; i++) poly.push({ x: v.at.x + v.d / 2 * Math.cos(2 * Math.PI * i / n), y: v.at.y + v.d / 2 * Math.sin(2 * Math.PI * i / n) }); targets.push({ c: v.at, net: v.net, layers: null, poly }) }
-  if (o.pads) for (const f of b.footprints) for (const p of f.pads) if (p.net && p.type !== 'np_thru') targets.push({ c: p.at, net: p.net, layers: p.layers, poly: padPolygon(p.at, p.size, p.rot, p.shape, p.rratio) })
-  // fremdes Kupfer je Lage für die Abstandsprüfung
-  const pads = b.footprints.flatMap(f => f.pads.map(p => ({ p, poly: padPolygon(p.at, p.size, p.rot, p.shape, p.rratio) })))
-  const zones: Zone[] = []
-  let skipped = 0
-  const seen = new Set<string>()
+  const b = withoutTears(board), rules = rulesOf(b), nr = netRules(b, rules), fab = limitsOf(rules, b)
+  const clrOf = (n: number) => nr[n]?.clearance ?? rules.clearance, reach = (n: number) => Math.max(clrOf(n), nr[n]?.inner ?? 0)
+  interface Target { c: Vec2; net: number; layers: string[] | null; poly: Vec2[]; area: number }
+  // Ziele im Raster: je Bahnende kommen nur die infrage, deren Hüllrechteck den Punkt überdeckt
+  const cell = 2, targets = new Map<string, Target[]>()
+  const addTarget = (c: Vec2, net: number, layers: string[] | null, poly: Vec2[]) => {
+    const x = boxOf(poly), t = { c, net, layers, poly, area: (x[2] - x[0]) * (x[3] - x[1]) }
+    for (let i = Math.floor(x[0] / cell); i <= Math.floor(x[2] / cell); i++) for (let j = Math.floor(x[1] / cell); j <= Math.floor(x[3] / cell); j++) { const k = i + ':' + j, l = targets.get(k); if (l) l.push(t); else targets.set(k, [t]) }
+  }
+  if (o.vias) for (const v of b.vias) if (v.net) addTarget(v.at, v.net, v.span || v.bare ? b.copperLayers.filter(l => viaRing(v, l, b)) : null, circlePoints(v.at, v.d / 2, 24))
+  if (o.pads) for (const f of b.footprints) for (const p of f.pads) if (p.net && p.type !== 'np_thru') addTarget(p.at, p.net, p.layers, padOutline(p))
+  const cand: Zone[] = [], seen = new Set<string>()
   b.tracks.forEach(t => {
     if (t.m || !t.net) return
     const L = len(t.a, t.b); if (L < 0.2) return
     for (const [e, far] of [[t.a, t.b], [t.b, t.a]] as [Vec2, Vec2][]) {
       const u = { x: (far.x - e.x) / L, y: (far.y - e.y) / L }, n = { x: -u.y, y: u.x }
       // Ziel unter dem Ende: das kleinste, in dem der Endpunkt liegt
-      let best: Target | null = null, bestArea = Infinity
-      for (const g of targets) {
-        if (g.net !== t.net || (g.layers && !g.layers.includes(t.layer))) continue
-        if (len(g.c, e) > 8 || !pointInPoly(e.x, e.y, g.poly)) continue
-        const bx = boxOf(g.poly), ar = (bx[2] - bx[0]) * (bx[3] - bx[1])
-        if (ar < bestArea) { best = g; bestArea = ar }
+      let best: Target | null = null
+      for (const g of targets.get(Math.floor(e.x / cell) + ':' + Math.floor(e.y / cell)) ?? []) {
+        if (g.net !== t.net || (g.layers && !g.layers.includes(t.layer)) || (best && g.area >= best.area) || !pointInPoly(e.x, e.y, g.poly)) continue
+        best = g
       }
       if (!best) continue
       // Ausdehnung des Ziels quer zur Leiterbahn und in Laufrichtung, gemessen von der Bahnachse
@@ -84,30 +89,32 @@ export function addTeardrops(board: Board, o: TeardropOptions = defaultTeardrops
         { x: root.x - n.x * k, y: root.y - n.y * k }, { x: q.x - n.x * t.w / 2, y: q.y - n.y * t.w / 2 }
       ].map(p => ({ x: r4(p.x), y: r4(p.y) }))
       const key = t.layer + '|' + poly.map(p => p.x + ',' + p.y).join(';'); if (seen.has(key)) continue; seen.add(key)
-      // Abstand zu fremdem Kupfer derselben Lage
-      const bx = boxOf(poly, 1.5)
-      let okay = true
-      for (const x of b.tracks) {
-        if (x.net === t.net || x.layer !== t.layer) continue
-        if (!boxesMeet(bx, boxOf([x.a, x.b], x.w / 2))) continue
-        if (polySegDist(poly, x.a, x.b) - x.w / 2 < clr(t.net, x.net) - 1e-6) { okay = false; break }
-      }
-      if (okay) for (const v of b.vias) {
-        if (v.net === t.net || v.at.x < bx[0] - v.d || v.at.x > bx[2] + v.d || v.at.y < bx[1] - v.d || v.at.y > bx[3] + v.d) continue
-        if (polySegDist(poly, v.at, v.at) - v.d / 2 < clr(t.net, v.net) - 1e-6) { okay = false; break }
-      }
-      if (okay) for (const { p, poly: pp } of pads) {
-        if (p.net === t.net && p.type !== 'np_thru') continue
-        if (p.type !== 'np_thru' && !p.layers.includes(t.layer)) continue
-        if (!boxesMeet(bx, boxOf(pp))) continue
-        if (polyPolyDist(poly, pp) < clr(t.net, p.net) - 1e-6) { okay = false; break }
-      }
-      if (!okay) { skipped++; continue }
-      zones.push({ layer: t.layer, net: t.net, polys: [poly], filled: true, tear: true })
+      cand.push({ layer: t.layer, net: t.net, polys: [poly], filled: true, tear: true })
     }
   })
-  if (!zones.length) return { board: b, added: 0, skipped }
-  return { board: { ...b, zones: [...b.zones, ...zones], edited: true }, added: zones.length, skipped }
+  const bad = new Set<number>()
+  // Kante, unbeschichtete Bohrungen und Sperrbereiche
+  const npth = b.footprints.flatMap(f => f.pads.filter(p => p.type === 'np_thru' && p.drill).map(drillAxis)), keep = (b.pourCutouts ?? []).filter(k => isBanned(k, 'track') && k.poly.length >= 3)
+  cand.forEach((z, i) => {
+    const poly = z.polys[0], bx = boxOf(poly, 0.5 + rules.edge)
+    const near = (l: Vec2[]) => boxesMeet(bx, boxOf(l))
+    if (b.outline.some((l, k) => near(l) && polyLoopDist(poly, l, k > 0) < rules.edge - 1e-6)
+      || npth.some(h => polySegDist(poly, h.a, h.b) - h.r < Math.max(clrOf(z.net), fab.npthToTrack) - 1e-6)
+      || keep.some(k => (k.layer === '*' || k.layer === z.layer) && near(k.poly) && polyLoopDist(poly, k.poly, true) < 1e-6)) bad.add(i)
+  })
+  // Fremdes Kupfer: gegossene Flächen zählen nicht mit, sie werden danach neu gefüllt. Zuerst fallen die Übergänge weg, die
+  // vorhandenem Kupfer zu nahe kommen, dann von zweien, die sich gegenseitig stören, der spätere.
+  if (cand.length) {
+    const zones = b.zones.filter(z => z.pour === undefined), n0 = zones.length, probe = { ...b, zones: [...zones, ...cand] }
+    const { owners, pairs } = analyzeCopper(probe, Math.max(rules.clearance, ...nr.map(r => Math.max(r.clearance, r.inner ?? 0))), true, reach, false, (p, q) => p.net !== q.net && ((p.kind === 'zone' && p.i >= n0) || (q.kind === 'zone' && q.i >= n0)))
+    const idx = (k: number) => owners[k].kind === 'zone' && owners[k].i >= n0 ? owners[k].i - n0 : -1
+    const hits = pairs.filter(p => p.gap < pairClearance(nr, owners[p.a].net, owners[p.b].net, rules.clearance) - 1e-6).map(p => [idx(p.a), idx(p.b)])
+    for (const [p, q] of hits) if (p < 0 || q < 0) bad.add(Math.max(p, q))
+    for (const [p, q] of hits) if (p >= 0 && q >= 0 && !bad.has(p) && !bad.has(q)) bad.add(Math.max(p, q))
+  }
+  const zones = cand.filter((_, i) => !bad.has(i))
+  if (!zones.length) return { board: b === board ? board : refilled(b), added: 0, skipped: bad.size }
+  return { board: refilled({ ...b, zones: [...b.zones, ...zones], edited: true }), added: zones.length, skipped: bad.size }
 }
 
 // ---------- Via-Stitching ----------
@@ -132,44 +139,47 @@ export const stitchCount = (b: Board, net = 0) => b.vias.reduce((n, v) => n + (v
 export function stitchVias(board: Board, o: StitchOptions): { board: Board; added: number; reason?: string } {
   const b = removeStitching(board, o.net)
   if (!o.net || !(o.pitch > 0) || !(o.d > o.drill) || !b.outline[0]) return { board: b, added: 0, reason: 'Netz, Raster und Via-Maße angeben.' }
-  const rules = rulesOf(b), nr = netRules(b), R = o.d / 2
-  const clr = (net: number) => Math.max(nr[net]?.clearance ?? rules.clearance, nr[o.net]?.clearance ?? rules.clearance)
-  const own = new Map<string, Zone[]>(), foreignZ: Zone[] = []
-  for (const z of b.zones) { if (!z.filled || !z.layer.endsWith('.Cu')) continue; if (z.net === o.net) { const l = own.get(z.layer) ?? []; l.push(z); own.set(z.layer, l) } else if (!z.tear) foreignZ.push(z) }
+  const rules = rulesOf(b), nr = netRules(b, rules), fab = limitsOf(rules, b), R = o.d / 2
+  const clrOf = (net: number) => nr[net]?.clearance ?? rules.clearance, reach = (n: number) => Math.max(clrOf(n), nr[n]?.inner ?? 0)
+  const own = new Map<string, Zone[]>()
+  for (const z of b.zones) if (z.filled && z.layer.endsWith('.Cu') && z.net === o.net && !z.tear) { const l = own.get(z.layer) ?? []; l.push(z); own.set(z.layer, l) }
   if (own.size < 2) return { board: b, added: 0, reason: 'Das Netz braucht Kupferflächen auf mindestens zwei Lagen – erst die Flächen anlegen und füllen.' }
   const inZone = (z: Zone, p: Vec2, margin: number) => z.polys.some((poly, i) => pointInPoly(p.x, p.y, poly) && distToLoop(p, poly) >= margin && !(z.holes?.[i] ?? []).some(h => pointInPoly(p.x, p.y, h) || distToLoop(p, h) < margin))
-  const nearZone = (z: Zone, p: Vec2, need: number) => z.polys.some((poly, i) => (pointInPoly(p.x, p.y, poly) && !(z.holes?.[i] ?? []).some(h => pointInPoly(p.x, p.y, h) && distToLoop(p, h) >= need)) || distToLoop(p, poly) < need)
-  const pads = b.footprints.flatMap(f => f.pads.map(p => ({ p, poly: padPolygon(p.at, p.size, p.rot, p.shape, p.rratio), r: Math.hypot(p.size.x, p.size.y) / 2 })))
-  const placed: Via[] = []
-  const bb = b.bbox, edge = Math.max(rules.edge, 0.3)
+  const keep = (b.pourCutouts ?? []).filter(k => isBanned(k, 'via') && k.poly.length >= 3)
+  const pads = b.footprints.flatMap(f => f.pads.map(p => ({ p, own: p.net === o.net && p.type !== 'np_thru', poly: padOutline(p), r: Math.hypot(p.size.x, p.size.y) / 2 })))
+  const bb = b.bbox, edge = Math.max(rules.edge, 0.3), spots: Via[] = []
   let row = 0
   for (let y = bb.minY + o.pitch / 2; y < bb.maxY; y += o.pitch, row++) {
     for (let x = bb.minX + o.pitch / 2 + (o.stagger && row % 2 ? o.pitch / 2 : 0); x < bb.maxX; x += o.pitch) {
       const p = { x: r4(x), y: r4(y) }
       if (!pointInPoly(p.x, p.y, b.outline[0]) || b.outline.some((l, i) => (i > 0 && pointInPoly(p.x, p.y, l)) || distToLoop(p, l) < R + edge)) continue
+      if (keep.some(k => pointInPoly(p.x, p.y, k.poly) || distToLoop(p, k.poly) < R)) continue // ein Via geht durch alle Lagen
       let layers = 0
       for (const zs of own.values()) if (zs.some(z => inZone(z, p, R + 0.05))) layers++
       if (layers < 2) continue
       let okay = true
-      for (const t of b.tracks) { if (t.net === o.net) continue; if (distToSegment(p, t.a, t.b) - t.w / 2 < R + clr(t.net)) { okay = false; break } }
-      if (okay) for (const v of [...b.vias, ...placed]) {
-        const d = len(p, v.at)
-        if (d < (o.drill + v.drill) / 2 + 0.3 || (v.net === o.net ? d < R + v.d / 2 + 0.1 : d < R + v.d / 2 + clr(v.net))) { okay = false; break }
-      }
-      if (okay) for (const { p: pad, poly, r } of pads) {
-        const d = len(p, pad.at); if (d > r + R + 1.5) continue
-        const need = pad.net === o.net && pad.type !== 'np_thru' ? 0.15 : clr(pad.net)
+      for (const { p: pad, own: mine, poly, r } of pads) {
+        const d = len(p, pad.at); if (d > r + R + 1.5 + (pad.clearance ?? 0)) continue
+        const need = mine ? 0.15 : Math.max(pairClearance(nr, pad.net, o.net, rules.clearance), pad.clearance ?? 0, pad.type === 'np_thru' ? fab.npthToTrack : 0)
         if (pointInPoly(p.x, p.y, poly) || distToLoop(p, poly) < R + need) { okay = false; break }
-        if (pad.drill && d < (o.drill + pad.drill.d) / 2 + 0.3) { okay = false; break }
+        if (pad.drill) { const h = drillAxis(pad); if (distToSegment(p, h.a, h.b) < Math.max(o.drill / 2 + h.r + 0.3, pad.type === 'np_thru' ? R + h.r + need : 0)) { okay = false; break } }
       }
-      if (okay) for (const z of foreignZ) if (nearZone(z, p, R + clr(z.net))) { okay = false; break }
-      if (okay) placed.push({ at: p, d: o.d, drill: o.drill, net: o.net, stitch: true })
+      if (okay) spots.push({ at: p, d: o.d, drill: o.drill, net: o.net, stitch: true })
     }
   }
+  // Fremdes Kupfer jeder Art (Bahnen mit Bögen, Vias, Flächen, Zeichnungen auf Kupfer) hält Abstand
+  const bad = new Set<number>(), n0 = b.vias.length
+  if (spots.length) {
+    const { owners, pairs } = analyzeCopper({ ...b, vias: [...b.vias, ...spots] }, Math.max(rules.clearance, ...nr.map(r => Math.max(r.clearance, r.inner ?? 0))), true, reach, false, (p, q) => p.net !== q.net && ((p.kind === 'via' && p.i >= n0) || (q.kind === 'via' && q.i >= n0)))
+    for (const p of pairs) for (const k of [p.a, p.b]) if (owners[k].kind === 'via' && owners[k].i >= n0 && p.gap < pairClearance(nr, owners[p.a].net, owners[p.b].net, rules.clearance) - 1e-6) bad.add(owners[k].i - n0)
+  }
+  const placed: Via[] = []
+  spots.forEach((s, i) => {
+    if (bad.has(i) || [...b.vias, ...placed].some(v => { const d = len(s.at, v.at); return d < (o.drill + v.drill) / 2 + 0.3 || (v.net === o.net && d < R + v.d / 2 + 0.1) })) return
+    placed.push(s)
+  })
   if (!placed.length) return { board: b, added: 0, reason: 'Kein freier Platz im Raster – kleineres Raster oder kleinere Vias versuchen.' }
-  let out: Board = { ...b, vias: [...b.vias, ...placed], edited: true }
-  if (out.pours?.length) { try { out = refillZones(out).board } catch { /* alte Füllung bleibt */ } }
-  return { board: out, added: placed.length }
+  return { board: refilled({ ...b, vias: [...b.vias, ...placed], edited: true }), added: placed.length }
 }
 
 // ---------- Beschriftung und Logo ----------

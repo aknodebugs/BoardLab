@@ -20,7 +20,7 @@ const rect = pathLoops(['R', 100, -100, 400, 200, 0, 0])[0]
 ok(rect.closed && rect.pts.length === 4 && near(rect.pts[0].x, 2.54) && near(rect.pts[0].y, 2.54) && near(rect.pts[2].x, 12.7) && near(rect.pts[2].y, 7.62), 'Rechteck: mil → mm, y nach unten')
 const arc = pathLoops([0, -100, 'ARC', 180, 0, 100, 'L', 0, -100])[0]
 ok(arc.closed && Math.max(...arc.pts.map(p => p.x)) > 2.5 && Math.min(...arc.pts.map(p => p.x)) > -0.01, 'Bogen gegen den Uhrzeigersinn wölbt sich zur richtigen Seite')
-ok(pathLoops([['CIRCLE', 0, 0, 100]])[0].pts.length === 48 && pathLoops([0, 0, 'L', 100, 0, 100, 100]).length === 1 && !pathLoops([0, 0, 'L', 100, 0, 100, 100])[0].closed, 'Kreis und offener Linienzug')
+ok(pathLoops([['CIRCLE', 0, 0, 100]])[0].pts.length >= 24 && pathLoops([['CIRCLE', 0, 0, 100]])[0].pts.every(p => near(Math.hypot(p.x, p.y), 2.54)) && pathLoops([0, 0, 'L', 100, 0, 100, 100]).length === 1 && !pathLoops([0, 0, 'L', 100, 0, 100, 100])[0].closed, 'Kreis und offener Linienzug')
 
 console.log('Kleine Platine')
 const text = [

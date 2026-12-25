@@ -111,6 +111,40 @@ console.log('Punkte zusammenlegen, Löschen')
   ok(rm.entities.length === 1 && rm.points.length === 2, 'Linie gelöscht, frei gewordener Punkt mit')
 }
 
+{ // Zusammenlegen: nichts Entartetes bleibt stehen
+  const mk = (...p: [number, number][]) => { let t = emptySketch(); const id = p.map(([x, y]) => { const a = addPoint(t, { x, y }); t = a.sketch; return a.id }); return { t, id } }
+  const one = mk([0, 0], [10, 0]); one.t = addEntity(one.t, { t: 'line', a: one.id[0], b: one.id[1] }).sketch
+  const m1 = mergePoints(one.t, one.id[0], one.id[1])
+  ok(!m1.ok && m1.sketch === one.t && /derselben Linie/.test(m1.why ?? ''), 'beide Enden einer Linie: abgelehnt, keine Linie ohne Länge')
+  // zwei Punkte waagerecht, symmetrisch zur Achse, beide auf der Achse-Linie
+  const s2 = mk([0, 0], [4, 0], [2, -5], [2, 5]); const ax = addEntity(s2.t, { t: 'line', a: s2.id[2], b: s2.id[3] }); s2.t = ax.sketch
+  const [p, q] = s2.id
+  for (const c of [{ t: 'horizontal', p, q }, { t: 'symmetric', p, q, l: ax.id }] as const) s2.t = { ...s2.t, constraints: [...s2.t.constraints, { ...c, id: s2.t.next }], next: s2.t.next + 1 }
+  const m2 = mergePoints(s2.t, p, q), at = m2.sketch.points.find(x => x.id === p)!
+  ok(m2.ok && m2.sketch.constraints.length === 1 && m2.sketch.constraints[0].t === 'onCurve' && Math.abs(at.x - m2.sketch.points.find(x => x.id === s2.id[2])!.x) < 1e-3 && Math.abs(at.x) > 0.5, 'waagerecht/symmetrisch zu sich selbst: „auf der Achse" bleibt, Punkt liegt darauf')
+  // Punkt auf Linie wird mit deren Ende zusammengelegt: „auf Kurve" ist erledigt; Mittelpunkt mit Ende widerspricht sich
+  const s3 = mk([0, 0], [10, 0], [5, 0]), l3 = addEntity(s3.t, { t: 'line', a: s3.id[0], b: s3.id[1] }); s3.t = l3.sketch
+  const m3 = mergePoints(addConstraint(s3.t, { t: 'onCurve', p: s3.id[2], e: l3.id }).sketch, s3.id[0], s3.id[2])
+  ok(m3.ok && m3.sketch.constraints.length === 0, 'Punkt auf Linie → Linienende: Abhängigkeit entfällt')
+  const mid = { ...s3.t, constraints: [{ id: 99, t: 'midpoint' as const, p: s3.id[2], l: l3.id }], next: 100 }
+  const m4 = mergePoints(mid, s3.id[0], s3.id[2])
+  ok(!m4.ok && m4.sketch === mid, 'Linienmitte mit Linienende: abgelehnt statt Linie auf Länge 0')
+}
+
+console.log('Ziehen hält freie Radien')
+{
+  let t = emptySketch()
+  const c = addPoint(t, { x: 0, y: 0 }); t = c.sketch
+  const e = addEntity(t, { t: 'circle', c: c.id, r: 5 }); t = e.sketch
+  const p = addPoint(t, { x: 5, y: 0 }); t = p.sketch
+  t = addConstraint(t, { t: 'onCurve', p: p.id, e: e.id }).sketch
+  const r = (s: Sketch) => radiusOf(s, s.entities[0])
+  const d = drag(t, [{ id: p.id, to: { x: 9, y: 0 } }])
+  ok(Math.abs(r(d) - 5) < 1e-6 && Math.abs(pt(d, p.id).x - 9) < 1e-6 && Math.abs(pt(d, c.id).x - 4) < 1e-6, `Punkt am Kreis gezogen: Radius bleibt 5 (${r(d).toFixed(3)}), der Kreis wandert mit`)
+  const f = drag(addConstraint(t, { t: 'fix', p: c.id, x: 0, y: 0 }).sketch, [{ id: p.id, to: { x: 9, y: 0 } }])
+  ok(Math.abs(r(f) - 9) < 1e-6, `Mittelpunkt fest: dann folgt der Radius (${r(f).toFixed(3)})`)
+}
+
 console.log('Werteingabe')
 ok(parseValue('12,5')?.v === 12.5 && parseValue('20/2+3')?.v === 13 && parseValue('(10+2)*2 mm')?.v === 24, '„12,5", „20/2+3", „(10+2)*2 mm"')
 ok(parseValue('Ø6')?.show === 'd' && parseValue('Ø6')?.v === 6 && parseValue('R3')?.show === 'r' && parseValue('45°')?.v === 45 && parseValue('abc') === null, '„Ø6", „R3", „45°"; Unsinn wird abgelehnt')

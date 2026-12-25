@@ -1,0 +1,16 @@
+/* Verlustdaten je Bauteil (lossFields.tsx): schließt unten an die Bauteilkarte an */
+.selcard.part:has(+ .lossbox) { margin-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.lossbox { margin: 0 0 12px; padding: 4px 12px 10px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--r-m) var(--r-m); background: var(--panel2); }
+.lossbox h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.lossbox h3 small { margin: 0; text-transform: none; letter-spacing: 0; }
+.lossbox .hint { margin: 6px 0; }
+.lossrow { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-height: 30px; font-size: 12.5px; color: var(--dim); }
+.lossrow > span:first-child { padding-top: 5px; }
+.decf { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.decf .num { display: inline-flex; align-items: center; gap: 6px; }
+.decf .num input { width: 74px; text-align: right; font-variant-numeric: tabular-nums; }
+.thlam .decf input { width: 56px; } .thlam .decf .num em { width: auto; }
+.lossrow .decf .num em { width: 26px; }
+.decf.bad input { border-color: var(--error); outline-color: var(--error); }
+.decf small[role='alert'] { max-width: 200px; font-size: 11.5px; line-height: 1.35; text-align: right; color: var(--error); }
+.lossbox > button.link { display: block; padding: 4px 0 0; text-align: left; }

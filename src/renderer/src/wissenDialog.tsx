@@ -1,13 +1,12 @@
 // Dialog „Wissen": was der Assistent weiß (Grundwissen, Hilfe, eigene Unterlagen, Korrekturen), wie gut das lokale
 // Modell es beherrscht, und Anlernen kurz / gründlich / im Dauerlauf – mit Fortschritt und Restzeit.
 import { useEffect, useRef, useState } from 'react'
-import * as pdfjs from 'pdfjs-dist'
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { Modal } from './layerDialog'
 import { chatApi, type LearnMode, type LearnProgress, type SetupProgress, type WissenHit, type WissenState } from './platform'
 import { dauer } from './tuneDialog'
-
-pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
+import { withPdf } from './pdfLib'
+import { errText, Latest, useOnce } from './asyncGuard'
+import { learnedOf, localKey, localName } from './localModels'
 
 const MODES: { id: LearnMode; label: string; what: string }[] = [
   { id: 'kurz', label: 'Kurz', what: 'Nur Neues aus dem letzten Update, was bisher nicht saß, und eine Stichprobe.' },
@@ -17,22 +16,25 @@ const MODES: { id: LearnMode; label: string; what: string }[] = [
 const num = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
 const SRC: Record<string, string> = { grund: 'Grundwissen', hilfe: 'Hilfe', eigen: 'eigene Unterlage', korrektur: 'Korrektur' }
 
-/** Text aus PDF (Datenblatt), Markdown oder Textdatei */
-async function fileText(f: File): Promise<string> {
-  if (/\.pdf$/i.test(f.name)) {
-    const doc = await pdfjs.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise
+/** So viele Seiten eines PDFs werden aufgenommen */
+const PDF_PAGES = 200
+/** Text aus PDF (Datenblatt), Markdown oder Textdatei; note: was fehlt */
+async function fileText(f: File): Promise<{ text: string; note: string }> {
+  if (/\.pdf$/i.test(f.name)) return withPdf(new Uint8Array(await f.arrayBuffer()), async doc => {
     const pages: string[] = []
-    for (let i = 1; i <= Math.min(doc.numPages, 200); i++) {
+    for (let i = 1; i <= Math.min(doc.numPages, PDF_PAGES); i++) {
       const c = await (await doc.getPage(i)).getTextContent()
       pages.push(c.items.map(it => ('str' in it ? it.str + (it.hasEOL ? '\n' : ' ') : '')).join('').replace(/[ \t]+/g, ' '))
     }
-    return pages.join('\n\n')
-  }
-  return f.text()
+    const text = pages.join('\n\n')
+    if (!text.trim()) throw new Error('Das PDF enthält keinen Text (eingescannte Seiten?).')
+    return { text, note: doc.numPages > PDF_PAGES ? `${f.name}: nur die ersten ${PDF_PAGES} von ${doc.numPages} Seiten aufgenommen.` : '' }
+  })
+  return { text: await f.text(), note: '' }
 }
 
 export function WissenDialog({ choice, onClose }: { choice: string; onClose: () => void }) {
-  const model = choice.split(':').slice(2).join(':')
+  const model = localName(choice), key = localKey(choice)
   const [st, setSt] = useState<WissenState | null>(null)
   const [prog, setProg] = useState<LearnProgress | null>(null)
   const [pull, setPull] = useState<SetupProgress | null>(null)
@@ -44,34 +46,43 @@ export function WissenDialog({ choice, onClose }: { choice: string; onClose: () 
   const [busy, setBusy] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const load = () => chatApi?.wissenState().then(s => { setSt(s); const p = s.running ?? s.last; if (p && p.key.endsWith(':' + model)) setProg(p) }).catch(() => {})
+  const [note, setNote] = useState('')
+  const once = useOnce(), starting = useOnce(), pulling = useOnce(), latest = useRef(new Latest()), found = useRef(new Latest())
+  const fail = (e: unknown) => setErr(errText(e))
+  // nur der Lauf dieses Modells auf diesem Server – „qwen3:4b" endet auch auf „:4b"
+  const load = () => latest.current.ask(chatApi!.wissenState(), (s, fresh) => { setSt(s); const p = s.running ?? s.last; if (fresh && p && p.key === key) setProg(p) }).catch(e => setErr('Wissensbasis nicht lesbar: ' + errText(e)))
   useEffect(() => {
     if (!chatApi) return
     void load()
-    const a = chatApi.onWissenProgress(p => { if (p.key.endsWith(':' + model)) { setProg(p); if (p.state !== 'läuft') void load() } })
+    const a = chatApi.onWissenProgress(p => { if (p.key === key) { latest.current.event(); setProg(p); if (p.state !== 'läuft') void load() } })
     const b = chatApi.onWissenPull(p => setPull(p))
     return () => { a(); b() }
-  }, [model]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!chatApi) return null
   const running = prog?.state === 'läuft'
-  const learned = st?.learned[model]
+  const learned = learnedOf(st?.learned, choice)
   const per = learned?.seconds ?? 8
   const estimate = (m: LearnMode) => m === 'kurz' ? Math.max(15, (learned?.weak.length ?? 0) + (learned?.fresh ?? 0) * 7) * per : (st?.pack.quiz ?? 150) * per * 1.25
-  const start = async (m: LearnMode) => { setErr(''); const r = await chatApi!.wissenLearn(choice, m); if (!r.ok) setErr(r.error ?? 'Ließ sich nicht starten.') }
-  const add = async (t: string, body: string) => {
-    setBusy('add'); setErr('')
-    const r = await chatApi!.wissenAdd(t, body)
-    setBusy('')
-    if (!r.ok) setErr(r.error ?? 'Ging nicht.'); else { setTitle(''); setText(''); void load() }
-  }
-  const onFiles = async (fs: FileList | null) => {
-    for (const f of Array.from(fs ?? [])) {
+  const start = (m: LearnMode) => starting.run(async () => { setErr(''); try { const r = await chatApi!.wissenLearn(choice, m); if (!r.ok) setErr(r.error ?? 'Ließ sich nicht starten.') } catch (e) { fail(e) } })
+  /** wirft, wenn die Unterlage nicht aufgenommen ist */
+  const put = async (t: string, body: string) => { const r = await chatApi!.wissenAdd(t, body); if (!r.ok) throw new Error(r.error ?? 'Ging nicht.') }
+  // eingetippter Text verschwindet erst, wenn er aufgenommen ist
+  const add = (t: string, body: string) => once.run(async () => {
+    setBusy('add'); setErr(''); setNote('')
+    try { await put(t, body); setTitle(''); setText(''); void load() } catch (e) { fail(e) } finally { setBusy('') }
+  })
+  // Fehler je Datei sammeln: Eine gelungene danach darf die Meldung zur misslungenen nicht löschen
+  const onFiles = (fs: File[]) => once.run(async () => {
+    const bad: string[] = [], notes: string[] = []
+    setErr(''); setNote('')
+    for (const f of fs) {
       setBusy('Lese ' + f.name + ' …')
-      try { const t = await fileText(f); await add(f.name.replace(/\.[^.]+$/, ''), t) } catch (e) { setErr(`${f.name}: ${(e as Error).message}`) }
+      try { const t = await fileText(f); await put(f.name.replace(/\.[^.]+$/, ''), t.text); if (t.note) notes.push(t.note) } catch (e) { bad.push(`${f.name}: ${errText(e)}`) }
     }
-    setBusy('')
-  }
+    setBusy(''); setErr(bad.join(' · ')); setNote(notes.join(' ')); void load()
+  })
+  const ask = () => { if (q.trim()) void found.current.ask(chatApi!.wissenSearch(q), (h, fresh) => { if (fresh) setHits(h) }).catch(fail) }
   const s = st?.stats
 
   return <Modal onClose={onClose}>
@@ -90,7 +101,7 @@ export function WissenDialog({ choice, onClose }: { choice: string; onClose: () 
       {st && !st.embedAvailable && <div className="advice"><b>Bedeutungssuche einschalten</b>
         Mit dem kleinen Suchmodell {st.embedModel} (274 MB) findet der Assistent Wissen auch, wenn du es anders formulierst. Ohne geht es über die Wortsuche.
         <div className="wrow">{pull && pull.step !== 'error' ? <span className="dim">{pull.text}{pull.pct !== undefined ? ` ${Math.round(pull.pct * 100)} %` : ''} {pull.detail ?? ''}</span>
-          : <button onClick={() => { setPull({ step: 'pull', text: 'Wird geladen …' }); void chatApi!.wissenPullEmbed().then(r => { setPull(null); if (!r.ok) setErr(r.error ?? ''); void load() }) }}>Suchmodell laden (274 MB)</button>}</div>
+          : <button onClick={() => { setPull({ step: 'pull', text: 'Wird geladen …' }); void pulling.run(() => chatApi!.wissenPullEmbed().then(r => { if (!r.ok) setErr(r.error ?? 'Ging nicht.'); void load() }, fail).finally(() => setPull(null))) }}>Suchmodell laden (274 MB)</button>}</div>
       </div>}
 
       <h3>Anlernen{model ? ` – ${model}` : ''}</h3>
@@ -120,7 +131,8 @@ export function WissenDialog({ choice, onClose }: { choice: string; onClose: () 
           <i>{r.ok ? (r.learned ? 'gelernt' : '✓') : '✗'}</i><span>{r.q}</span><small>{num(r.seconds)} s</small>
         </div>)}</div>}
       </div>}
-      {err && <div className="advice err"><b>Das ging nicht</b>{err}</div>}
+      {err && <div className="advice err" role="alert"><b>Das ging nicht</b>{err}</div>}
+      {note && <div className="advice"><b>Nicht vollständig</b>{note}</div>}
 
       <h3>Eigene Unterlagen</h3>
       <div className="hint">Datenblätter (PDF), Notizen, Firmenregeln, frühere Projekte – der Assistent bezieht sie bei passenden Fragen ein und sagt dazu, dass es deine Unterlage ist.</div>
@@ -129,7 +141,7 @@ export function WissenDialog({ choice, onClose }: { choice: string; onClose: () 
         <textarea value={text} rows={3} placeholder="Text einfügen …" onChange={e => setText(e.target.value)} />
         <div className="wrow">
           <button onClick={() => fileRef.current?.click()} disabled={!!busy}>Dateien hinzufügen (PDF, TXT, MD) …</button>
-          <input ref={fileRef} type="file" multiple accept=".pdf,.txt,.md,.markdown,.csv" hidden onChange={e => { void onFiles(e.target.files); e.target.value = '' }} />
+          <input ref={fileRef} type="file" multiple accept=".pdf,.txt,.md,.markdown,.csv" hidden onChange={e => { void onFiles([...e.target.files ?? []]); e.target.value = '' }} />
           {busy && <span className="dim">{busy === 'add' ? 'Wird aufgenommen …' : busy}</span>}
           <span className="grow" />
           <button className="primary" disabled={!text.trim() || !!busy} onClick={() => void add(title.trim() || text.trim().slice(0, 50), text)}>Aufnehmen</button>
@@ -137,18 +149,18 @@ export function WissenDialog({ choice, onClose }: { choice: string; onClose: () 
       </div>
       {st && st.own.length > 0 && <div className="wown">{st.own.map(o => <div key={o.id}>
         <span className={'wsrc ' + o.source}>{SRC[o.source]}</span><b>{o.title}</b><small>{o.chunks} Abschnitt{o.chunks === 1 ? '' : 'e'} · {new Date(o.at).toLocaleDateString('de-DE')}</small>
-        <button className="link" onClick={() => void chatApi!.wissenRemove(o.id).then(load)}>Entfernen</button>
+        <button className="link" onClick={() => void chatApi!.wissenRemove(o.id).then(load, fail)}>Entfernen</button>
       </div>)}</div>}
 
       <h3>Nachschlagen ausprobieren</h3>
-      <div className="wrow"><input className="grow" value={q} placeholder="z. B. Welcher Kondensator für die Entkopplung?" onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && q.trim()) void chatApi!.wissenSearch(q).then(setHits) }} />
-        <button disabled={!q.trim()} onClick={() => void chatApi!.wissenSearch(q).then(setHits)}>Suchen</button></div>
+      <div className="wrow"><input className="grow" value={q} placeholder="z. B. Welcher Kondensator für die Entkopplung?" onChange={e => setQ(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') ask() }} />
+        <button disabled={!q.trim()} onClick={ask}>Suchen</button></div>
       {hits && <div className="whits">{hits.length ? hits.map((h, i) => <details key={i}><summary><span className={'wsrc ' + h.source}>{SRC[h.source] ?? h.source}</span>{h.title}</summary><p>{h.text}</p></details>) : <div className="dim">Nichts Passendes.</div>}</div>}
 
       <div className="dlgbtns">
-        {learned && !running && <button className="link" onClick={() => void chatApi!.wissenForget(model).then(() => { setProg(null); void load() })} title="Nur den Lernstand dieses Modells löschen – die Wissensbasis und gelernte Fragewege bleiben">Lernstand zurücksetzen</button>}
+        {learned && !running && <button className="link" onClick={() => void chatApi!.wissenForget(key).then(() => { setProg(null); void load() }, fail)} title="Nur den Lernstand dieses Modells auf diesem Server löschen – die Wissensbasis und gelernte Fragewege bleiben">Lernstand zurücksetzen</button>}
         <span className="grow" />
-        {running && <button onClick={() => void chatApi!.wissenStop()}>{prog?.mode === 'dauer' ? 'Stoppen' : 'Abbrechen'}</button>}
+        {running && <button onClick={() => void chatApi!.wissenStop().catch(fail)}>{prog?.mode === 'dauer' ? 'Stoppen' : 'Abbrechen'}</button>}
         <button onClick={onClose}>{running ? 'Schließen (läuft weiter)' : 'Schließen'}</button>
       </div>
     </div>

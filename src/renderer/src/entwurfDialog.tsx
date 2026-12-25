@@ -6,8 +6,9 @@ import { Modal } from './layerDialog'
 import { chatApi, type EntwurfAsk, type EntwurfChoose, type EntwurfProgress } from './platform'
 import type { Suggestion } from '../../core/design/suggest'
 import { JLC_PRICES_BUILT } from '../../core/design/prices.gen'
-import { withoutDependents, withRequires } from '../../assistant/entwurf'
+import { scoreBasis, withoutDependents, withRequires } from '../../assistant/entwurf'
 import { Rich } from './assistantPanel'
+import { errText, Latest, useOnce } from './asyncGuard'
 
 const EXAMPLES = [
   'ESP32-Steuerung mit CAN-Bus und 2 Relais-Ausgängen, Versorgung 24 V',
@@ -86,29 +87,34 @@ export function EntwurfDialog({ choice, onClose }: { choice: string; onClose: ()
   const [note, setNote] = useState('')
   const [err, setErr] = useState('')
   const logRef = useRef<HTMLDivElement>(null)
+  const once = useOnce(), answered = useRef('')
 
   useEffect(() => {
     if (!chatApi?.entwurfState) return
     // ein fertiger Entwurf, dessen Projekt nicht mehr offen ist, lässt sich nicht mehr ändern – Nachtrag entwirft dann neu
-    void chatApi.entwurfState().then(s => { if (s?.last) setProg(!s.running && s.last.revisable && !s.revisable ? { ...s.last, revisable: false } : s.last); if (s?.running && s.ask) setAsk(s.ask) })
+    // Kommt während der Abfrage schon ein Ereignis, ist es neuer als ihre Antwort (sonst sprang die Anzeige zurück oder zeigte eine beantwortete Frage)
+    const st = new Latest()
+    st.ask(chatApi.entwurfState(), (s, fresh) => { if (!fresh) return; if (s?.last) setProg(!s.running && s.last.revisable && !s.revisable ? { ...s.last, revisable: false } : s.last); if (s?.running && s.ask) setAsk(s.ask) }).catch(e => setErr('Stand des Entwurfs nicht lesbar: ' + errText(e)))
     // Ende (fertig, abgebrochen, Fehler): eine offene Rückfrage gilt nicht mehr – sonst verdeckt sie Nachtrag und „Neuer Auftrag"
-    const a = chatApi.onEntwurfProgress(p => { setProg(p); if (p.state !== 'läuft') setAsk(null) })
-    const b = chatApi.onEntwurfAsk(q => { setAsk(q); setFree('') })
-    return () => { a(); b() }
+    const a = chatApi.onEntwurfProgress(p => { st.event(); setProg(p); if (p.state !== 'läuft') setAsk(null) })
+    const b = chatApi.onEntwurfAsk(q => { st.event(); answered.current = ''; setAsk(q); setFree('') })
+    return () => { a(); b(); st.close() }
   }, [])
   useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }) }, [prog?.log.length, ask])
   if (!chatApi?.entwurfStart) return null
 
   const running = prog?.state === 'läuft'
   const who = choice === 'claude' ? 'Claude' : choice.startsWith('local:') ? choice.split(':').slice(2).join(':') : ''
-  const start = async (t = text) => {
+  /** Zweiter Klick, solange der erste noch unterwegs ist: „Es läuft schon ein Entwurf" wäre irreführend, ein Nachtrag stünde doppelt */
+  const start = (t = text) => once.run(() => launch(t))
+  const launch = async (t: string) => {
     setErr(''); setAsk(null); localStorage.setItem('boardlab:entwurfText', t)
-    const r = await chatApi!.entwurfStart(t.trim(), choice)
-    if (!r.ok) setErr(r.error ?? 'Ging nicht.')
+    try { const r = await chatApi!.entwurfStart(t.trim(), choice); if (!r.ok) setErr(r.error ?? 'Ging nicht.') } catch (e) { setErr(errText(e)) }
   }
   /** Nachtrag: während des Laufs an den Entwurf (plant ab der Architektur neu), danach als neuer Lauf mit ergänztem Auftrag */
-  const sendNote = async () => {
+  const sendNote = () => once.run(async () => {
     const n = note.trim(); if (!n) return
+    try {
     // der getippte Nachtrag verschwindet erst, wenn er angenommen ist – sonst bleibt er zum Korrigieren stehen
     if (running && chatApi!.entwurfNote) { if (await chatApi!.entwurfNote(n)) setNote(''); else setErr('Der Entwurf läuft nicht mehr.'); return }
     // fertig: Änderung in den bestehenden Entwurf einarbeiten (Anforderungen bleiben, er denkt weiter mit)
@@ -116,9 +122,14 @@ export function EntwurfDialog({ choice, onClose }: { choice: string; onClose: ()
     setNote('')
     const t = `${(prog?.text ?? text).trim()}
 Nachtrag: ${n}`
-    setText(t); void start(t)
+    setText(t); await launch(t)
+    } catch (e) { setErr(errText(e)) }
+  })
+  const answer = (a: string) => {
+    if (!ask || answered.current === ask.id) return
+    const q = ask; answered.current = q.id; setAsk(null)
+    chatApi!.entwurfAnswer(q.id, a).catch(e => { answered.current = ''; setAsk(q); setErr('Die Antwort kam nicht an: ' + errText(e)) })
   }
-  const answer = (a: string) => { if (!ask) return; void chatApi!.entwurfAnswer(ask.id, a); setAsk(null) }
   const s = prog?.score
   // Auftragserfüllung (kommt mit dem Fortschritt aus dem Entwurf): was vom Auftrag umgesetzt ist – die Punkte bewerten nur das Layout
   const cov = prog?.coverage
@@ -175,8 +186,9 @@ Nachtrag: ${n}`
         </details>}
         {s && <div className="escore">
           <div className={'ebig ' + (s.grade === 'bestellfertig' ? (cov && !cov.complete ? 'mid' : 'ok') : s.grade === 'fast fertig' ? 'mid' : 'bad')} title="Bewertet nur das Layout (verlegt, Regeln, EMV, Bestellbarkeit) – nicht, ob der Auftrag erfüllt ist."><b>{fmt(s.score)}</b><span>Layout-Qualität<br />von 100 · Layout {s.grade}</span></div>
-          <div className="eparts">{s.parts.map(x => <div key={x.part} title={x.detail}><span>{x.part}</span><i><em style={{ width: `${Math.round(x.points / Math.max(0.01, x.max) * 100)}%` }} /></i><small>{fmt(x.points)}/{x.max}</small></div>)}</div>
+          <div className="eparts">{s.parts.map(x => <div key={x.part} title={x.detail}><span>{x.part}</span><i><em style={{ width: `${Math.round(x.points / Math.max(0.01, x.max) * 100)}%` }} /></i><small>{x.points === 0 && /nicht geprüft/i.test(x.detail) ? 'ungeprüft' : `${fmt(x.points)}/${x.max}`}</small></div>)}</div>
         </div>}
+        {s && scoreBasis(s) && <div className="hint">{scoreBasis(s)}</div>}
         {cov && <div className={'anote' + (cov.complete ? '' : ' err')} data-entwurf-coverage={cov.complete ? 'voll' : 'teilweise'}>
           <b>Auftrag abgedeckt: {cov.covered} von {cov.total}</b>{cov.complete ? ' – alles, was im Auftrag erkannt wurde, steckt im Plan.' : ' – nicht umgesetzt:'}
           {!cov.complete && <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>{cov.open.map(x => <li key={x}>{x}</li>)}</ul>}

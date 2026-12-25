@@ -4,17 +4,18 @@
 // Temperatur, MnO2-Tantal an Steckereingängen.
 // Grundsatz: nur melden, was sich aus Werten, Footprints, Feldern, Pin-Namen und Netzspannungen sicher ableiten
 // lässt; was fehlt, wird übersprungen. Jeder Grenzwert trägt seine Quelle, Schätzungen heißen im Text „Richtwert".
+import { isPin } from '../model'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import type { Finding } from '../checks'
-import { parseOhm, parseFarad } from '../circuit/build'
-import { findSeed } from '../parts/db'
-import { capVoltage } from '../parts/resolve'
+import { findSeed, pinoutFor } from '../parts/db'
+import { capRating, faradOf, ohmOf } from '../parts/resolve'
 import { unitPins } from '../schematic/schematic'
 import { mpnOf } from '../export/jlc'
 import { netCurrents } from '../current/ampacity'
-import type { NetVoltage } from './voltages'
+import { padRoles, regulatorNets, type NetVoltage } from './voltages'
 
-export interface PhysFinding extends Finding { rule: string; source: string }
+/** unknown: Es fehlt eine Angabe – das ist ein eigener Zustand und heißt nie „in Ordnung" */
+export interface PhysFinding extends Finding { rule: string; source: string; unknown?: boolean; /** was geprüft wurde */ checked?: string; /** Grenze in Worten */ limit?: string }
 
 const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
 const de = (v: number, d = 1) => v.toFixed(d).replace('.', ',')
@@ -89,7 +90,10 @@ export function dielectricOf(f: Footprint): Dielectric | 'C0G' | 'other' | undef
   return undefined
 }
 
-const isTantal = (f: Footprint) => /tantal|CP_Tantalum/i.test(`${f.value} ${f.lib}`) || /^(TAJ|TAP|TPS|TCJ|TCM|TCQ|TCN|T49\d|T52\d|T53\d|T54\d|293D|593D|T55)/i.test(mpnOf(f.props).replace(/\s/g, ''))
+/** Tantal-Teilenummern. KYOCERA AVX schreibt Reihe + Bauform + drei Ziffern Kapazität + Toleranz (TPSD107K010R0050), die Radialreihe TAP ohne
+ *  Bauform. So trifft „TPS" nicht die gleichnamigen Regler und Schalter von TI (TPS61088). */
+export const isTantalMpn = (mpn: string) => /^((TAJ|TPS|TCJ|TCM|TCQ|TCN)[A-Z]\d{3}[JKM]|TAP\d{3}[JKM]|T49\d|T52\d|T53\d|T54\d|293D|593D|T55)/i.test(mpn.replace(/\s/g, ''))
+const isTantal = (f: Footprint) => /tantal|CP_Tantalum/i.test(`${f.value} ${f.lib}`) || isTantalMpn(mpnOf(f.props))
 const isElko = (f: Footprint) => /CP_Elec|CP_Radial|CP_Axial|Elko|electrolytic|polymer/i.test(`${f.value} ${f.lib}`)
 
 // ---------------------------------------------------------------- 6) Widerstände
@@ -103,7 +107,7 @@ export const YAGEO_RC: Record<CaseSize, { p?: number; jRated: number; jMax: numb
   '1206': { p: 1 / 4, jRated: 2.0, jMax: 10.0 },
   '1210': { p: 1 / 2, jRated: 2.0, jMax: 10.0 }
 }
-const YAGEO_SRC = 'Yageo RC_L-Reihe, Datenblatt V.12 (08/2022): Nennleistung bei 70 °C Umgebung, linear auf 0 bei 155 °C; Brücke < 50 mΩ: Nennstrom/Höchststrom 0201 0,5/1 A, 0402 1/2 A, 0603 1/2 A, 0805 2/5 A, 1206 2/10 A, 1210 2/10 A. Auslastung höchstens 50 % als Richtwert nach NASA EEE-INST-002 (Widerstände, Leistungs-Derating 50 %). Andere Hersteller und Hochlast-Reihen weichen ab – Datenblatt des bestückten Teils maßgeblich.'
+const YAGEO_SRC = 'Yageo RC_L-Reihe, Datenblatt V.12 (08/2022, nachgelesen 2026-12-25): Nennleistung bei 70 °C Umgebung, linear auf 0 bei 155 °C; Brücke < 50 mΩ: Nennstrom/Höchststrom 0201 0,5/1 A, 0402 1/2 A, 0603 1/2 A, 0805 2/5 A, 1206 2/10 A, 1210 2/10 A. Auslastung höchstens 50 % als Richtwert nach NASA EEE-INST-002 (Widerstände, Leistungs-Derating 50 %). Andere Hersteller und Hochlast-Reihen weichen ab – Datenblatt des bestückten Teils maßgeblich.'
 /** Leistung aus dem Wert („0,25W", „1/4W"), sonst undefined. */
 function ratedFromValue(v: string): number | undefined {
   const m = v.replace(',', '.').match(/(\d+(?:\.\d+)?)\s*(m?)W\b/i); if (m) return +m[1] * (m[2] ? 1e-3 : 1)
@@ -116,20 +120,23 @@ interface InFamily { fam: string; vih: number; maxIn?: number; src: string }
 export function inputFamily(text: string, vcc: number): InFamily | undefined {
   const t = text.toUpperCase().replace(/\s/g, '')
   const within = (a: number, b: number) => vcc >= a - 1e-6 && vcc <= b + 1e-6
-  if (/74AHCT\d|74AHCT1G/.test(t)) return within(4.5, 5.5) ? { fam: '74AHCT', vih: 2.0, src: 'Nexperia 74AHCT-Datenblätter: VIH min. 2,0 V bei VCC 4,5–5,5 V; Eingänge bis 7 V zulässig' } : undefined
-  if (/74HCT\d/.test(t)) return within(4.5, 5.5) ? { fam: '74HCT', vih: 2.0, maxIn: vcc + 0.5, src: 'Nexperia 74HCT-Datenblätter: VIH min. 2,0 V bei VCC 4,5–5,5 V; Eingangsklemmstrom IIK ab VI > VCC + 0,5 V' } : undefined
-  if (/74AHC(?!T)\d|74AHC1G/.test(t)) return within(3.0, 5.5) ? { fam: '74AHC', vih: 0.7 * vcc, src: 'Nexperia 74AHC-Datenblätter: VIH min. 0,7 · VCC (3,0 V: 2,1 V; 5,5 V: 3,85 V); Eingänge bis 7 V zulässig' } : undefined
-  if (/74HC(?!T)\d/.test(t)) return within(4.5, 6.0) ? { fam: '74HC', vih: 0.7 * vcc, maxIn: vcc + 0.5, src: 'Nexperia 74HC-Datenblätter: VIH min. 3,15 V bei VCC 4,5 V, 4,2 V bei 6,0 V (= 0,7 · VCC); Eingangsklemmstrom IIK ab VI > VCC + 0,5 V' } : undefined
-  if (/74LVC(?!\d?T)\d|74LVC1G|74LVC2G/.test(t)) return within(2.7, 3.6) ? { fam: '74LVC', vih: 2.0, src: 'Nexperia 74LVC-Datenblätter: VIH min. 2,0 V bei VCC 2,7–3,6 V, Eingänge bis 5,5 V' } : within(4.5, 5.5) ? { fam: '74LVC', vih: 0.7 * vcc, src: 'Nexperia 74LVC-Datenblätter: VIH min. 0,7 · VCC bei VCC 4,5–5,5 V' } : undefined
+  if (/74AHCT\d|74AHCT1G/.test(t)) return within(4.5, 5.5) ? { fam: '74AHCT', vih: 2.0, src: 'Nexperia 74AHCT-Datenblätter: VIH min. 2,0 V bei VCC 4,5–5,5 V; Eingänge bis 7 V zulässig – allgemeine Kenntnis, Datenblatt nicht nachgelesen' } : undefined
+  if (/74HCT\d/.test(t)) return within(4.5, 5.5) ? { fam: '74HCT', vih: 2.0, maxIn: vcc + 0.5, src: 'Nexperia 74HCT-Datenblätter: VIH min. 2,0 V bei VCC 4,5–5,5 V; Eingangsklemmstrom IIK ab VI > VCC + 0,5 V – allgemeine Kenntnis, Datenblatt nicht nachgelesen' } : undefined
+  if (/74AHC(?!T)\d|74AHC1G/.test(t)) return within(3.0, 5.5) ? { fam: '74AHC', vih: 0.7 * vcc, src: 'Nexperia 74AHC-Datenblätter: VIH min. 0,7 · VCC (3,0 V: 2,1 V; 5,5 V: 3,85 V); Eingänge bis 7 V zulässig – allgemeine Kenntnis, Datenblatt nicht nachgelesen' } : undefined
+  if (/74HC(?!T)\d/.test(t)) return within(4.5, 6.0) ? { fam: '74HC', vih: 0.7 * vcc, maxIn: vcc + 0.5, src: 'Nexperia 74HC-Datenblätter: VIH min. 3,15 V bei VCC 4,5 V, 4,2 V bei 6,0 V (= 0,7 · VCC); Eingangsklemmstrom IIK ab VI > VCC + 0,5 V – allgemeine Kenntnis, Datenblatt nicht nachgelesen' } : undefined
+  if (/74LVC(?!\d?T)\d|74LVC1G|74LVC2G/.test(t)) return within(2.7, 3.6) ? { fam: '74LVC', vih: 2.0, src: 'Nexperia 74LVC-Datenblätter: VIH min. 2,0 V bei VCC 2,7–3,6 V, Eingänge bis 5,5 V – allgemeine Kenntnis, Datenblatt nicht nachgelesen' } : within(4.5, 5.5) ? { fam: '74LVC', vih: 0.7 * vcc, src: 'Nexperia 74LVC-Datenblätter: VIH min. 0,7 · VCC bei VCC 4,5–5,5 V – allgemeine Kenntnis, Datenblatt nicht nachgelesen' } : undefined
   if (/(?:CD|HEF)4\d{3}|MC14\d{3}/.test(t)) {
     const at = [[5, 3.5], [10, 7], [15, 11]].find(([v]) => Math.abs(vcc - v) <= v * 0.1)
-    return at ? { fam: 'CMOS 4000B', vih: at[1], maxIn: vcc + 0.5, src: 'TI CD4000B-Reihe, Datenblatt „Electrical Characteristics": VIH min. 3,5 V / 7 V / 11 V bei VDD 5 / 10 / 15 V; Eingänge −0,5 V bis VDD + 0,5 V' } : undefined
+    return at ? { fam: 'CMOS 4000B', vih: at[1], maxIn: vcc + 0.5, src: 'TI CD4000B-Reihe, „Electrical Characteristics": VIH min. 3,5 V / 7 V / 11 V bei VDD 5 / 10 / 15 V; Eingänge −0,5 V bis VDD + 0,5 V – allgemeine Kenntnis, Datenblatt nicht nachgelesen' } : undefined
   }
-  if (/ATMEGA(48|88|168|328)(PB?|A|PA)?(?![0-9])/.test(t)) return within(2.4, 5.5) ? { fam: 'ATmega328P', vih: 0.6 * vcc, maxIn: vcc + 0.5, src: 'Microchip ATmega48/88/168/328P-Datenblatt, „DC Characteristics": VIH min. 0,6 · VCC bei VCC 2,4–5,5 V (außer XTAL1/RESET); „Absolute Maximum Ratings": Pins −0,5 V bis VCC + 0,5 V' } : undefined
+  if (/ATMEGA(48|88|168|328)(PB?|A|PA)?(?![0-9])/.test(t)) return within(2.4, 5.5) ? { fam: 'ATmega328P', vih: 0.6 * vcc, maxIn: vcc + 0.5, src: 'Atmel ATmega328P (7810D), Kap. 28.2 „DC Characteristics" (nachgelesen 2026-12-25): VIH min. 0,6 · VCC bei VCC 2,7–5,5 V (außer XTAL1/RESET), höchstens VCC + 0,5 V' } : undefined
   return undefined
 }
 const LEVEL_SHIFTER = /TXS0|TXB0|LSF0|PCA9306|74LVC\dT|74AVC\dT|74LVC1T|74LVC2T|level|shifter|pegelwandler|BSS138/i
 const SUPPLY_NAME = /^(VCC|VDD|VDDIO|IOVDD|VIO|VCCIO|DVDD|VDD\d|VCC\d|3V3|VDD3P3\w*|VDDA|AVCC|AVDD)$/
+/** Zweite Wahl: Diese Pins versorgen den Baustein nur, wenn er keinen VCC-/VDD-Pin hat. VBAT eines Mikrocontrollers speist sonst nur die Uhr. */
+const SUPPLY_ALT = /^(VSYS|VBAT\d?|BAT\+?|VBUS|VIN\d?|PVIN|VS|V\+|\+?\d+V\d*|\+?\d+\.\d+V)$/
+const CATHODE = /^(K\d?|C|KA|CATHODE|KATHODE)$/, ANODE = /^(A\d?|ANODE)$/
 const DRIVES = new Set(['output', 'tri_state', 'bidirectional'])
 
 export function physicsRules(board: Board, volts: Map<number, NetVoltage>): PhysFinding[] {
@@ -137,20 +144,31 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
   const name = (n: number) => board.nets[n] ?? ''
   const v = (n: number) => n ? volts.get(n)?.v : undefined
   const isGnd = (n: number) => v(n) === 0
-  const parts = board.footprints.filter(f => f.ref && f.pads.some(p => p.type !== 'np_thru'))
+  const parts = board.footprints.filter(f => f.ref && f.pads.some(p => isPin(p)))
   const onNet = new Map<number, { f: Footprint; pad: Pad }[]>()
   for (const f of parts) for (const pad of f.pads) if (pad.net) { const l = onNet.get(pad.net) ?? []; l.push({ f, pad }); onNet.set(pad.net, l) }
   const on = (n: number) => onNet.get(n) ?? []
   const netsOf = (f: Footprint) => [...new Set(f.pads.map(p => p.net).filter(Boolean))]
   const other = (f: Footprint, n: number) => netsOf(f).filter(x => x !== n)
-  const ohm = (f: Footprint) => parseOhm(f.value)
+  const ohm = (f: Footprint) => ohmOf(f)
   const pin = new Map<string, { name: string; type: string }>()
   if (board.schematic) for (const s of board.schematic.symbols) { const d = board.schematic.defs[s.def]; if (d) for (const p of unitPins(d, s.unit)) pin.set(`${s.ref}.${p.num}`, { name: p.name.toUpperCase().replace(/~\{|\}|[\s_]/g, ''), type: p.type }) }
-  const pinOf = (f: Footprint, pad: Pad) => pin.get(`${f.ref}.${pad.num}`)
+  // Name aus dem Schaltplan, sonst aus der Platinendatei (dann ohne Typ)
+  const pinOf = (f: Footprint, pad: Pad) => pin.get(`${f.ref}.${pad.num}`) ?? (pad.pin ? { name: pad.pin.toUpperCase().replace(/~\{|\}|[\s_]/g, ''), type: '' } : undefined)
   const isIC = (f: Footprint) => /^(U|IC)$/.test(prefix(f))
   const isReg = (f: Footprint) => { const s = findSeed(f.value, f.props.LibRef ?? '', f.lib); return s?.cls === 'ldo' || s?.cls === 'switcher' || /regulator|regler|LDO/i.test(`${f.lib} ${f.props.Description ?? ''}`) }
+  /** Regler je Netz: nur Ein- und Ausgang (auch hinter der Drossel), nicht Masse, Enable oder Rückführung */
+  const regAt = new Map<number, string[]>()
+  for (const f of parts) if (isReg(f)) {
+    const g = regulatorNets(board, f, isGnd, padRoles(board, f)), known = [g?.inp, g?.out].filter((n): n is number => n !== undefined)
+    for (const n of new Set(known.length ? known : netsOf(f).filter(n => !isGnd(n)))) regAt.set(n, [...(regAt.get(n) ?? []), f.ref])
+  }
   /** Versorgungsnetze eines ICs aus den Pin-Namen (VCC, VDD, …) bzw. Pin-Typ power_in mit Spannung > 0. */
-  const supplies = (f: Footprint) => [...new Set(f.pads.filter(p => { const i = pinOf(f, p); return p.net && i && (SUPPLY_NAME.test(i.name) || (i.type === 'power_in' && (v(p.net) ?? 0) > 0)) && !isGnd(p.net) }).map(p => p.net))]
+  const supplies = (f: Footprint) => {
+    const by = (t: (i: { name: string; type: string }, n: number) => boolean) => [...new Set(f.pads.filter(p => { const i = pinOf(f, p); return p.net && i && !isGnd(p.net) && t(i, p.net) }).map(p => p.net))]
+    const main = by(i => SUPPLY_NAME.test(i.name))
+    return main.length ? main : by((i, n) => SUPPLY_ALT.test(i.name) || i.type === 'power_in' && (v(n) ?? 0) > 0)
+  }
   const add = (severity: Finding['severity'], rule: string, title: string, detail: string, source: string, refs: string[], at?: Vec2) => out.push({ severity, category: 'Schaltung', rule, title, detail, source, refs, at })
 
   // ---------- 1) MLCC: wirksame Kapazität unter Gleichspannung ----------
@@ -158,7 +176,7 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
     const groups = new Map<string, { refs: string[]; at: Vec2; c: number; size: CaseSize; diel: Dielectric; assumed: boolean; u: number; r: number; rated?: number; reg: string[]; nets: string }>()
     for (const f of parts) {
       if (prefix(f) !== 'C' || isTantal(f) || isElko(f)) continue
-      const c = parseFarad(f.value), size = caseSize(f), nets = netsOf(f)
+      const c = faradOf(f), size = caseSize(f), nets = netsOf(f)
       if (!c || !size || nets.length !== 2) continue
       const d = dielectricOf(f)
       if (d === 'C0G' || d === 'other') continue
@@ -166,9 +184,9 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
       if (va === undefined || vb === undefined) continue
       const u = Math.abs(va - vb), diel = d ?? 'X5R', r = mlccRetention(c, size, diel, u)
       if (r === undefined || r >= 0.5) continue
-      const reg = [...new Set(nets.flatMap(n => on(n).filter(x => x.f !== f && isReg(x.f)).map(x => x.f.ref)))]
+      const reg = [...new Set(nets.flatMap(n => regAt.get(n) ?? []))]
       const key = `${c}|${size}|${diel}|${d ? '' : '?'}|${u.toFixed(2)}|${reg.join(',')}`
-      const g = groups.get(key) ?? { refs: [], at: f.at, c, size, diel, assumed: !d, u, r, rated: capVoltage(f.value), reg, nets: nets.map(name).join('–') }
+      const g = groups.get(key) ?? { refs: [], at: f.at, c, size, diel, assumed: !d, u, r, rated: capRating(f), reg, nets: nets.map(name).join('–') }
       g.refs.push(f.ref); groups.set(key, g)
     }
     for (const g of groups.values()) {
@@ -187,7 +205,7 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
   // ---------- 2) Rückspeisung über Eingangs-Schutzdioden (geschaltete Versorgung) ----------
   {
     const switched = new Map<number, string>()
-    const driverOn = (n: number, not: Footprint) => on(n).some(x => x.f !== not && (isIC(x.f) || prefix(x.f) === 'Q') && (() => { const i = pinOf(x.f, x.pad); return !i || DRIVES.has(i.type) })())
+    const driverOn = (n: number, not: Footprint) => on(n).some(x => x.f !== not && (isIC(x.f) || prefix(x.f) === 'Q') && (() => { const i = pinOf(x.f, x.pad); return !i?.type || DRIVES.has(i.type) })())
     for (const f of parts) {
       // Regler mit EN-Pin, den ein anderer Baustein treibt
       if (isReg(f)) {
@@ -201,7 +219,11 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
         const pch = seed?.cls === 'mosfet' ? seed.channel === 'P' : /PMOS|P-?CH|P-?Kanal/i.test(`${f.value} ${f.lib}`)
         if (!pch) continue
         let g = f.pads.find(p => /^(G|GATE)$/.test(pinOf(f, p)?.name ?? '')), s = f.pads.find(p => /^(S|SOURCE)$/.test(pinOf(f, p)?.name ?? '')), d = f.pads.find(p => /^(D|DRAIN)$/.test(pinOf(f, p)?.name ?? ''))
-        if ((!g || !s || !d) && seed?.channel === 'P' && f.pads.length === 3 && !board.schematic?.symbols.some(x => x.ref === f.ref)) { [g, s, d] = ['1', '2', '3'].map(k => f.pads.find(p => p.num === k)) } // SOT-23: 1 = G, 2 = S, 3 = D
+        // Pins ohne Namen (Symbol nummeriert nur 1/2/3): Belegung aus der Bauteildatenbank, bei drei Pads sonst SOT-23: 1 = G, 2 = S, 3 = D
+        if (!g && !s && !d && seed && f.pads.every(p => { const nm = pinOf(f, p)?.name ?? ''; return !nm || nm === p.num || /^\d+$/.test(nm) })) {
+          const po = pinoutFor(seed, f.lib.split(':').pop() ?? '')?.pins ?? (f.pads.length === 3 ? ['G', 'S', 'D'] : [])
+          ;[g, s, d] = ['G', 'S', 'D'].map(k => f.pads.find(p => p.num === String(po.indexOf(k) + 1)))
+        }
         if (!g?.net || !s?.net || !d?.net || s.net === d.net || !((v(s.net) ?? 0) > 0) || v(g.net) !== undefined) continue
         if (on(g.net).some(x => x.f !== f && (isIC(x.f) || prefix(x.f) === 'Q'))) switched.set(d.net, `${f.ref} (P-Kanal) schaltet ${name(s.net)} durch`)
       }
@@ -296,37 +318,50 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
       const y = YAGEO_RC[size]
       const ia = cur.get(ns[0])?.current, ib = cur.get(ns[1])?.current
       const i = ia !== undefined && ib !== undefined ? Math.min(ia, ib) : undefined // nur wenn beide Seiten einen Strom tragen
+      const byClass = cur.get(ns[0])?.from === 'class' || cur.get(ns[1])?.from === 'class'
       if (r <= 0.05) { // Brücke (Yageo: Jumper < 50 mΩ)
         if (i === undefined) continue
-        if (i > y.jRated) add(i > y.jMax ? 'error' : 'warn', 'jumper-current', `${f.ref}: 0-Ω-Brücke ${size} mit ${de(i, 2)} A`, `${f.ref} verbindet ${name(ns[0])} und ${name(ns[1])}; für beide Netze sind mindestens ${de(i, 2)} A angegeben. Eine ${size}-Brücke ist für ${de(y.jRated, 1)} A Dauerstrom ausgelegt (Höchststrom ${de(y.jMax, 1)} A). Abhilfe: größere Bauform (${size === '0805' || size === '1206' || size === '1210' ? 'Hochstrom-Brücke, z. B. Yageo PA-Reihe' : '0805: 2 A, 1206: 2 A'}), zwei Brücken parallel oder eine Lötbrücke bzw. Kupferverbindung.`, YAGEO_SRC, [f.ref], f.at)
+        if (i > y.jRated) add(i > y.jMax && !byClass ? 'error' : 'warn', 'jumper-current', `${f.ref}: 0-Ω-Brücke ${size} mit ${de(i, 2)} A`, `${f.ref} verbindet ${name(ns[0])} und ${name(ns[1])}; für beide Netze sind mindestens ${de(i, 2)} A angegeben${byClass ? ' (aus der Netzklasse – ob dieser Strom wirklich über die Brücke fließt, bitte prüfen)' : ''}. Eine ${size}-Brücke ist für ${de(y.jRated, 1)} A Dauerstrom ausgelegt (Höchststrom ${de(y.jMax, 1)} A). Abhilfe: größere Bauform (${size === '0805' || size === '1206' || size === '1210' ? 'Hochstrom-Brücke, z. B. Yageo PA-Reihe' : '0805: 2 A, 1206: 2 A'}), zwei Brücken parallel oder eine Lötbrücke bzw. Kupferverbindung.`, YAGEO_SRC, [f.ref], f.at)
         continue
       }
       const pr = ratedFromValue(f.value) ?? y.p
       if (!pr) continue
       const va = v(ns[0]), vb = v(ns[1])
-      let p: number | undefined, how = ''
+      let p: number | undefined, how = '', guess = false
+      // Ein Schaltknoten springt: Seine höchste Spannung ist keine Dauerspannung am Widerstand
+      const pulsed = ns.some(n => volts.get(n)?.sources.some(q => q.kind === 'schaltknoten'))
+      if (pulsed) continue   // steht in derating.ts unter „nicht geprüft"
       if (va !== undefined && vb !== undefined && va !== vb) { const u = Math.abs(va - vb); p = u * u / r; how = `${de(u, 2)} V über ${fmtR(r)}: P = U²/R` }
-      else if (i !== undefined) { p = i * i * r; how = `${de(i, 2)} A durch ${fmtR(r)}: P = I²·R` }
+      else if (i !== undefined) {
+        // Der Strom steht am Netz, nicht am Widerstand. Er gilt nur für einen Messwiderstand in der Leitung: höchstens 1 Ω und ein
+        // Spannungsfall bis 10 % der Schiene (ohne bekannte Spannung bis 0,5 V). Ein Pull-up an einer 5-A-Schiene führt diesen Strom nie.
+        const rail = Math.max(Math.abs(va ?? 0), Math.abs(vb ?? 0))
+        if (r <= 1 && i * r <= (rail > 0 ? 0.1 * rail : 0.5)) { p = i * i * r; guess = true; how = `${de(i, 2)} A (Strom der beiden Netze) durch ${fmtR(r)}: P = I²·R` }
+      }
       if (p === undefined) continue
-      if (p > pr) add('error', 'resistor-power', `${f.ref}: ${sig(p * 1e3)} mW bei ${sig(pr * 1e3)} mW Nennleistung (${size})`, `${how} = ${sig(p * 1e3)} mW. Der Widerstand ist überlastet und brennt durch oder driftet. Abhilfe: größere Bauform, höherer Widerstandswert oder mehrere Widerstände in Reihe/parallel.`, YAGEO_SRC, [f.ref], f.at)
+      if (p > pr && guess) add('warn', 'resistor-power', `${f.ref}: bis ${sig(p * 1e3)} mW bei ${sig(pr * 1e3)} mW Nennleistung (${size})`, `${how} = ${sig(p * 1e3)} mW. Fließt der ganze Strom der Netze durch ${f.ref}, ist er überlastet. Abhilfe: größere Bauform oder mehrere Widerstände parallel.`, YAGEO_SRC, [f.ref], f.at)
+      else if (p > pr) add('error', 'resistor-power', `${f.ref}: ${sig(p * 1e3)} mW bei ${sig(pr * 1e3)} mW Nennleistung (${size})`, `${how} = ${sig(p * 1e3)} mW. Der Widerstand ist überlastet und brennt durch oder driftet. Abhilfe: größere Bauform, höherer Widerstandswert oder mehrere Widerstände in Reihe/parallel.`, YAGEO_SRC, [f.ref], f.at)
       else if (p > pr * 0.5) add('warn', 'resistor-power', `${f.ref}: zu ${Math.round(p / pr * 100)} % ausgelastet (${size})`, `${how} = ${sig(p * 1e3)} mW bei ${sig(pr * 1e3)} mW Nennleistung (gilt bis 70 °C Umgebung, darüber weniger). Richtwert für Dauerbetrieb: höchstens 50 %. Abhilfe: nächstgrößere Bauform oder Wert anpassen.`, YAGEO_SRC, [f.ref], f.at)
     }
   }
 
   // ---------- 7) Schottky-Sperrstrom über Temperatur ----------
   {
-    const schottky = (f: Footprint) => prefix(f) === 'D' && f.pads.filter(p => p.type !== 'np_thru').length === 2 && /SS\d|1N58|BAT\d|MBR|SB\d|SK\d|B5819|PMEG|RB\d|schottky/i.test(`${f.value} ${f.lib}`)
+    const schottky = (f: Footprint) => prefix(f) === 'D' && f.pads.filter(p => isPin(p)).length === 2 && /SS\d|1N58|BAT\d|MBR|SB\d|SK\d|B5819|PMEG|RB\d|schottky/i.test(`${f.value} ${f.lib}`)
     const batt = new Set<number>()
     for (const f of parts) if (prefix(f) === 'BT' || /battery|akku|li-?ion|lipo|18650/i.test(`${f.value} ${f.lib}`)) {
       const plus = f.pads.find(p => /^\+|POS/.test(pinOf(f, p)?.name ?? '')) ?? f.pads.find(p => p.num === '1')
       if (plus?.net) batt.add(plus.net)
     }
     board.nets.forEach((nm, n) => { if (n && /^\/?(VBAT|V_BAT|BAT\+?|BATT\+?|AKKU\+?)$/i.test(nm)) batt.add(n) })
-    const known = (f: Footprint) => /1N581[789]/i.test(f.value) ? ' Datenblatt 1N5817–1N5819 (onsemi/Vishay): bis 1 mA bei 25 °C und 10 mA bei 100 °C, jeweils bei Nennsperrspannung.' : /BAT54/i.test(f.value) ? ' Datenblatt BAT54 (Nexperia): bis 2 µA bei 25 V und 25 °C.' : ''
+    const known = (f: Footprint) => /1N581[789]/i.test(f.value) ? ' Vishay 1N5817–1N5819 (Dok. 88525, nachgelesen 2026-12-25): bis 1 mA bei 25 °C und 10 mA bei 100 °C, jeweils bei Nennsperrspannung.' : /BAT54/i.test(f.value) ? ' BAT54 (Nexperia, allgemeine Kenntnis, Datenblatt nicht nachgelesen): bis 2 µA bei 25 V und 25 °C.' : ''
     const src = 'Richtwert: Sperrstrom von Schottky-Dioden verdoppelt sich etwa alle 10 K (25 → 65 °C ≈ Faktor 16); maßgeblich ist die Kurve IR über Temperatur im Datenblatt der Diode. Vergleich Silizium: 1N4148 IR ≤ 25 nA bei 20 V, 25 °C (Vishay-Datenblatt).'
     for (const f of parts) {
       if (!schottky(f)) continue
-      const k = f.pads.find(p => pinOf(f, p)?.name === 'K') ?? f.pads.find(p => p.num === '1'), a = f.pads.find(p => pinOf(f, p)?.name === 'A') ?? f.pads.find(p => p.num === '2')
+      const two = f.pads.filter(p => isPin(p)), named = (re: RegExp) => two.find(p => re.test(pinOf(f, p)?.name ?? '') || re.test(p.num.toUpperCase()))
+      let k = named(CATHODE), a = named(ANODE)
+      const assumed = !k && !a   // Pad 1 = Kathode gilt für KiCad-Footprints, nicht für jede Bibliothek
+      if (assumed) { k = two.find(p => p.num === '1'); a = two.find(p => p.num === '2') } else { k ??= two.find(p => p !== a); a ??= two.find(p => p !== k) }
       if (!k?.net || !a?.net || k.net === a.net) continue
       // a) hochohmiger Knoten an einem MOSFET-Gate (z. B. Selbsthaltung/Power-Latch)
       for (const n of [k.net, a.net]) {
@@ -342,7 +377,7 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
       // b) Kathode am Akku, Anode an einer Quelle, die wegfallen kann → Sperrstrom entlädt den Akku
       if (batt.has(k.net) && !batt.has(a.net) && !isGnd(a.net))
         add('info', 'schottky-leak', `${f.ref}: Schottky-Sperrstrom entlädt ${name(k.net)}`,
-          `${f.ref} (${f.value}) speist den Akku an ${name(k.net)} aus ${name(a.net)}. Fehlt die Quelle (Nacht, Stecker gezogen), ist die Diode gesperrt und ihr Sperrstrom fließt dauerhaft aus dem Akku – bei Wärme rund 16-mal so viel wie bei 25 °C (Richtwert).${known(f)} Für Geräte mit langer Standzeit: Sperrstrom bei der höchsten Betriebstemperatur aus dem Datenblatt mit der Akku-Kapazität verrechnen, sonst Diode mit kleinem Sperrstrom oder idealen Dioden-Baustein (MOSFET-Steuerung) wählen.`,
+          `${f.ref} (${f.value}) speist den Akku an ${name(k.net)} aus ${name(a.net)}${assumed ? ' (Pad 1 als Kathode angenommen, die Anschlüsse haben keine Namen)' : ''}. Fehlt die Quelle (Nacht, Stecker gezogen), ist die Diode gesperrt und ihr Sperrstrom fließt dauerhaft aus dem Akku – bei Wärme rund 16-mal so viel wie bei 25 °C (Richtwert).${known(f)} Für Geräte mit langer Standzeit: Sperrstrom bei der höchsten Betriebstemperatur aus dem Datenblatt mit der Akku-Kapazität verrechnen, sonst Diode mit kleinem Sperrstrom oder idealen Dioden-Baustein (MOSFET-Steuerung) wählen.`,
           src, [f.ref], f.at)
     }
   }
@@ -357,7 +392,7 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
       if (!plus || minus === undefined || !isGnd(minus)) continue
       const conn = hop(plus).flatMap(n => on(n).filter(x => isConn(x.f)).map(x => x.f.ref))
       if (!conn.length) continue
-      const u = v(plus)!, rated = capVoltage(f.value)
+      const u = v(plus)!, rated = capRating(f)
       if (rated && u <= rated * 0.5) continue
       add('warn', 'tantal-hotplug', `${f.ref}: MnO2-Tantal am Steckereingang ${name(plus)}`,
         `${f.ref} (${f.value}) liegt an ${name(plus)} (${de(u)} V) direkt hinter ${[...new Set(conn)].join(', ')}. Beim Einstecken lädt ihn ein Stromstoß, den nur Kabel und Stecker begrenzen – MnO2-Tantal fällt dabei bevorzugt mit Kurzschluss aus, oft mit Brand. ${rated ? `Nennspannung ${de(rated, 1)} V, also ${Math.round(u / rated * 100)} % ausgenutzt; empfohlen sind höchstens 50 %.` : 'Die Nennspannung steht nicht im Wert – ob die geforderte Halbierung eingehalten ist, lässt sich nicht prüfen.'} Kein Polymer-Typ erkannt (Teilenummer oder „Polymer" im Wert fehlt). Abhilfe: Tantal-Polymer, Keramik oder Aluminium-Elko; bleibt es MnO2-Tantal, mindestens die doppelte Nennspannung wählen und den Einschaltstrom begrenzen.`,

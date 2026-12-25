@@ -1,0 +1,12 @@
+/* Schritt „Gehäuse" (caseStudio.tsx) */
+.cotab { table-layout: fixed; width: 100%; }
+.cotab :is(th, td) { vertical-align: middle; }
+.cotab th:nth-child(1) { width: 27%; }
+.cotab th:nth-child(3) { width: 27%; }
+.cotab th:nth-child(4) { width: 17%; }
+.cotab :is(th, td):nth-child(n+3) { text-align: right; font-variant-numeric: tabular-nums; }
+.cotab td:first-child { overflow: hidden; text-overflow: ellipsis; }
+.cotab td input { width: 100%; min-width: 0; box-sizing: border-box; }
+.cotab tr.off { color: var(--dim); }
+.cotab .lost { color: var(--warn); }
+.field input[aria-invalid], .num input[aria-invalid] { outline: 2px solid var(--bad, var(--warn)); }

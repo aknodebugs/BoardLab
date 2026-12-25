@@ -5,6 +5,7 @@ import { addTracks, addVia, corner45, isFreeNet, mergeNet, snapAt, type SnapHit 
 import { buildRouteGrid, routeAround, viaFits, type RouteGrid } from '@core/edit/pathfind'
 import { neckedTracks } from '@core/edit/neck'
 import { shoveRoute, type ShoveResult } from '@core/edit/shove'
+import { forRouting } from '@core/rules'
 import type { View } from '../viewXform'
 import type { Route } from './geo'
 
@@ -20,7 +21,8 @@ export interface RouteCaches {
   adoptRef: { current: { src: Board; key: string; b: Board } | null }
   lastPath: { current: { key: string; r: RoutePath } | null }
   lastPathGrid: { current: unknown }
-  altGrid: { current: { b: Board; net: number; w: number; g: RouteGrid } | null }
+  /** Sperrkarten für andere Netze und für den Mindestabstand (tight), die jüngsten zuerst */
+  altGrid: { current: { b: Board; net: number; w: number; tight: boolean; g: RouteGrid }[] }
   viaPlanRef: { current: { key: string; b: Board; plan: ViaPlan | null } | null }
 }
 
@@ -64,18 +66,31 @@ export function routeTools(o: RouteCaches & {
     const key = [r.layer, r.from.x, r.from.y, to.x, to.y, diagFirst, r.w, r.net, shove, avoid].join('|')
     if (lastPath.current?.key === key && lastPathGrid.current === bb) return lastPath.current.r
     let res: RoutePath | null = null
-    if (shove) for (const df of [diagFirst, !diagFirst]) {
-      const pts = [r.from, corner45(r.from, to, df), to]
-      const sr = shoveRoute(bb, { layer: r.layer, net: r.net, w: r.w, pts })
-      if (sr.ok) { res = { pts, detour: false, blocked: false, shove: sr.pushed ? sr : undefined }; break }
+    // zuerst mit dem Standardabstand, nur ohne Weg mit dem Mindestabstand der Regeln
+    const soft = forRouting(bb), stages = soft === bb ? [bb] : [soft, bb]
+    if (shove) for (const sb of stages) {
+      for (const df of [diagFirst, !diagFirst]) {
+        const pts = [r.from, corner45(r.from, to, df), to]
+        const sr = shoveRoute(sb, { layer: r.layer, net: r.net, w: r.w, pts })
+        if (sr.ok) { res = { pts, detour: false, blocked: false, shove: sr.pushed ? { ...sr, board: { ...sr.board, rules: bb.rules } } : undefined }; break }
+      }
+      if (res) break
+    }
+    const gridOf = (tight: boolean): RouteGrid => {
+      const hit = altGrid.current.find(c => c.b === bb && c.net === r.net && c.w === r.w && c.tight === tight)
+      if (hit) return hit.g
+      const g = buildRouteGrid(tight ? bb : soft, r.net, r.w)
+      altGrid.current = [{ b: bb, net: r.net, w: r.w, tight, g }, ...altGrid.current.slice(0, 2)]
+      return g
     }
     // Ausweichen: eigenes Raster, wenn die Bahn gerade ein anderes Netz übernimmt (frei gezogen, Ziel mit Netz)
     let grid = rgrid
-    if (avoid && (bb !== board || r.net !== route?.net)) {
-      const c = altGrid.current
-      grid = c && c.b === bb && c.net === r.net && c.w === r.w ? c.g : (altGrid.current = { b: bb, net: r.net, w: r.w, g: buildRouteGrid(bb, r.net, r.w) }).g
+    if (avoid && !res && (bb !== board || r.net !== route?.net)) grid = gridOf(false)
+    if (!res && grid) {
+      res = routeAround(grid, r.layer, r.from, to, diagFirst)
+      if (res.blocked && soft !== bb) { const t = routeAround(gridOf(true), r.layer, r.from, to, diagFirst); if (!t.blocked) res = t }
     }
-    if (!res) res = grid ? routeAround(grid, r.layer, r.from, to, diagFirst) : { pts: [r.from, corner45(r.from, to, diagFirst), to], detour: false, blocked: false }
+    if (!res) res = { pts: [r.from, corner45(r.from, to, diagFirst), to], detour: false, blocked: false }
     lastPath.current = { key, r: res }; lastPathGrid.current = bb
     return res
   }
@@ -91,7 +106,7 @@ export function routeTools(o: RouteCaches & {
    * auf der Ziellage weiter. Bevorzugt kurze Wege; nichts wird gegen die Regeln gesetzt. Ergebnis wird für die Vorschau gemerkt.
    */
   const autoVia = (r: Route, to: SnapHit): ViaPlan | null => {
-    const key = [r.layer, r.from.x, r.from.y, r.w, r.net, to.at.x, to.at.y, to.layer, diagFirst, viaSize.d].join('|')
+    const key = [r.layer, r.from.x, r.from.y, r.w, r.net, to.at.x, to.at.y, to.layer, to.kind, diagFirst, viaSize.d, viaSize.drill, shove, avoid, [...visible].join()].join('|')
     const c0 = viaPlanRef.current
     if (c0 && c0.key === key && c0.b === board) return c0.plan
     const L = to.layer!

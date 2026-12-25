@@ -1,6 +1,7 @@
 // Schaltplan einfacher: Verbinden per Text, Vervielfältigen, Live-Prüfungen:  npx tsx tests/sch-connect.ts
 import type { LibSymbol } from '../src/core/library/kicadLib'
-import { addSymbol, buildNetlist, emptySchematic, type Schematic } from '../src/core/schematic/schematic'
+import { isGnd, isSupplyName } from '../src/core/schematic/powerNames'
+import { addLabel, addSymbol, buildNetlist, emptySchematic, type Schematic } from '../src/core/schematic/schematic'
 import { connectByText, duplicate, findPin, picksInBox, pinDirAt, schematicLint } from '../src/core/schematic/connect'
 
 let failed = 0
@@ -80,7 +81,23 @@ ok(!schematicLint(u2).some(k => /Vorwiderstand/.test(k.text)), 'LED nur mit Kath
 // Versorgung ohne Quelle
 let v = emptySchematic(); v = addSymbol(v, 'Sensor:SENSOR', IC, { x: 10, y: 10 })
 v = connectByText(v, 'VSENS: U1.VDD; GND: U1.GND').sch
-ok(schematicLint(v).some(k => /^VSENS: Versorgungspins .* ohne Quelle/.test(k.text)), 'Netz mit Versorgungspin ohne Quelle: gemeldet')
+v = addSymbol(v, 'Device:R', R, { x: 40.64, y: 40.64 }); v = connectByText(v, 'VSENS: R1.1').sch
+const vAll = [...buildNetlist(v).issues, ...schematicLint(v)].filter(k => /Quelle/.test(k.text))
+ok(vAll.length === 1 && /VSENS/.test(vAll[0].text), 'Netz mit Versorgungspin ohne Quelle: genau einmal gemeldet')
+
+console.log('Versorgungsnamen')
+const yes = ['+5V', '3V3', '3.3V', '+3.3V', '3,3V', '-12V', '12V0', '5V_USB', '5V2_BOOST', 'P3V3', '3V3A', 'VCC', 'VDD_IO', 'VDDIO', 'IOVDD', 'AVDD', 'VDDA', 'VCC3V3', 'VCC5V_EXT', 'VDD_1V8', 'VBUS_5V', 'VIN_RAW', 'VBAT', '+BATT', '/Netzteil/+5V', 'V+']
+const no = ['EN_1V8', 'I2C_SCL_3V3', '5V_MONITOR', 'VBAT_SENSE', '3V3_EN', '5V_PG', '5V_BOOT', '3V3_R_C_BOOT', '5V_COMP', 'BAT_TH', '230V_L', 'VINP', 'VREF', 'VINT', 'SDA', 'GND', 'Net-(R1-2)', 'D5V', 'CV1', 'LED5']
+const gnd = ['GND', 'AGND', 'PGND2', 'GND_ISO', 'VSS', 'VSSA', '0V', 'Earth', 'GNDPOWER', '/x/GND']
+ok(!yes.some(n => !isSupplyName(n)) && !no.some(isSupplyName), 'Schienen erkannt, Signale mit Spannung im Namen nicht: ' + [...yes.filter(n => !isSupplyName(n)), ...no.filter(isSupplyName)].join(' '))
+ok(!gnd.some(n => !isGnd(n)) && !yes.some(isGnd) && !['PE', 'SIGNAL', 'AGNOSTIC'].some(isGnd), 'Masse in allen Schreibweisen, auch Earth')
+for (const [rail, g] of [['3.3V', 'GND'], ['VDD_IO', 'GND'], ['5V_USB', 'Earth'], ['+3V3', 'Earth']]) {
+  let q = emptySchematic(); q = addSymbol(q, 'Sensor:SENSOR', IC, { x: 60.96, y: 20.32 }); q = addSymbol(q, 'Device:R', R, { x: 20.32, y: 20.32 }); q = addSymbol(q, 'Device:R', R, { x: 30.48, y: 20.32 }); q = addSymbol(q, 'Device:C', C, { x: 20.32, y: 60.96 })
+  // Schienen nur als Beschriftung, wie im importierten Plan
+  for (const [p, n] of [['U1.VDD', 'V1'], ['C1.1', 'V1'], ['R1.1', rail], ['R2.1', rail], ['U1.SDA', 'SDA'], ['R1.2', 'SDA'], ['U1.SCL', 'SCL'], ['R2.2', 'SCL'], ['U1.GND', g], ['C1.2', g]]) q = addLabel(q, findPin(q, p).at, n)
+  const hit = schematicLint(q).map(i => i.text)
+  ok(!hit.some(t => /Pull-up|Abblock/.test(t)), `Pull-up an ${rail}, Kondensator an ${g}: keine Fehlwarnung ` + hit.join(' | '))
+}
 
 console.log('Vervielfältigen')
 let w = emptySchematic()

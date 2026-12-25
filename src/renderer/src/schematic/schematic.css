@@ -1,0 +1,49 @@
+/* Schaltplan-Zeichenfläche: Zoomleiste, Übersichtskarte, Hinweisfeld, Druckdialog */
+.layoutview.schfull { position: fixed; inset: 0; z-index: 45; padding: 0; gap: 0; }
+.layoutview.schfull > aside { display: none; }
+.layoutview.schfull .layoutstage { border: 0; border-radius: 0; }
+.schbottom { position: absolute; left: 14px; right: 14px; bottom: 12px; display: flex; flex-wrap: wrap-reverse; align-items: flex-end; justify-content: flex-end; gap: 8px; pointer-events: none; }
+.schbottom > * { pointer-events: auto; }
+.schbottom .layouthint { position: static; flex: 1 1 420px; min-width: 0; min-height: 42px; box-sizing: border-box; }
+.schnav { position: relative; flex: none; }
+.schprintbtn { display: inline-flex; align-items: center; gap: 6px; } .schprintbtn .ico { width: 16px; height: 16px; }
+.schzoom { display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--vp-bar); border: 1px solid var(--line); border-radius: 11px; box-shadow: var(--sh-2); }
+.schzoom button { border: 0; background: transparent; width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; }
+.schzoom button:hover:not(:disabled) { background: var(--hover2); }
+.schzoom button.on { background: var(--accent); color: var(--accent-ink); }
+.schzoom .ico { width: 18px; height: 18px; }
+.schzoom .sep { width: 1px; height: 18px; background: var(--line); margin: 0 3px; }
+.schpct { width: 52px; text-align: center; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.schmap { position: absolute; right: 0; bottom: calc(100% + 8px); background: var(--vp-bar); border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; cursor: pointer; box-shadow: var(--sh-2); touch-action: none; box-sizing: content-box; }
+.layoutstage .schmap canvas { position: absolute; inset: 0; cursor: pointer; }
+.schmapview { position: absolute; border: 1.5px solid var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 3px; pointer-events: none; }
+.schhover { position: absolute; left: -999px; top: 0; z-index: 4; max-width: 380px; padding: 8px 11px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 9px; box-shadow: var(--sh-2); font-size: 12px; line-height: 1.45; pointer-events: none; }
+.schhover > b { font-size: 13px; } .schhover > em { margin-left: 8px; color: var(--dim); font-style: normal; }
+.schhover .row1 { color: var(--dim); }
+.schhover .pins { display: grid; grid-template-columns: repeat(2, minmax(0, auto)); gap: 0 14px; margin-top: 5px; }
+.schhover .pins span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.schhover .pins b { font-family: var(--mono); font-weight: 600; font-size: 11.5px; } .schhover .pins i { color: var(--dim); font-style: normal; font-size: 11px; }
+.schhover .more { margin-top: 5px; color: var(--dim); font-size: 11px; }
+.schinfo { margin: 6px 0 0; display: grid; gap: 1px; font-size: 12px; }
+.schinfo > div { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; }
+.schinfo dt { color: var(--dim); } .schinfo dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.schinfo dd.none { color: var(--warn); } .schinfo .bad dd { color: var(--warn); font-weight: 600; }
+.layoutview aside .schinfo { margin: 4px 0 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); }
+.schnet { display: flex; gap: 6px; margin: 4px 0 8px; } .schnet button { flex: 1; }
+
+.dlg.schprint { width: min(1180px, 94vw); display: flex; flex-direction: column; overflow: hidden; }
+.schprint h2 small { font-weight: 400; color: var(--dim); font-size: 13px; margin-left: 8px; }
+.schprintgrid { display: grid; grid-template-columns: minmax(0, 1fr) 316px; gap: 20px; min-height: 0; flex: 1; }
+.schpage { display: flex; flex-direction: column; min-height: 0; gap: 8px; }
+.schpage .paper { height: min(62vh, 640px); max-width: 100%; margin: auto; min-height: 0; flex: 0 1 auto; background: #fff; box-shadow: 0 1px 2px #0004, 0 6px 22px #0003; border-radius: 2px; overflow: hidden; }
+.schpage .paper svg { display: block; width: 100%; height: 100%; }
+.schpage .pager { display: flex; justify-content: center; align-items: center; gap: 10px; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.schpage .pager span { min-width: 220px; text-align: center; }
+.schopts { overflow: auto; padding-right: 4px; }
+.schopts h3:first-child { margin-top: 0; }
+.schopts .field { display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: center; gap: 8px; margin: 6px 0; }
+.schopts .field > span { color: var(--dim); font-size: 12px; } .schopts .field input { width: 100%; }
+.schopts .seg button { padding: 4px 6px; font-size: 12px; }
+.schprint .dlgbtns { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 14px; }
+.schprint .schmsg { flex: 1; font-size: 12px; color: var(--dim); }
+@media (max-width: 900px) { .schprintgrid { grid-template-columns: minmax(0, 1fr) 280px; } }

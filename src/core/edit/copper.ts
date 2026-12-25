@@ -1,18 +1,32 @@
 // Kupferanalyse für den Layout-Editor: Welche Kupferteile berühren sich, welche kommen sich zu nahe?
 // Daraus entstehen die Luftlinien (offene Verbindungen eines Netzes) und die Abstandsverletzungen.
 // Rein geometrisch auf den Daten des Board-Modells – Kupferflächen zählen so, wie sie in der Datei gefüllt sind.
-import type { Board, Vec2 } from '../model'
-import { arcPoints, distToSegment, padPolygon, pointInPoly } from '../geom'
+import { viaOn, type Board, type Shape, type TextItem, type Vec2 } from '../model'
+import { arcPoints, circlePoints, distToSegment, drillAxis, padOutline, pointInPoly } from '../geom'
 import { copperPairsNative } from '../native/kernels'
+import { textStrokes } from '../export/strokeFont'
 
-export type OwnerKind = 'track' | 'via' | 'pad' | 'zone'
-/** Ein zusammenhängendes Kupferteil. i/j: Index im Board (Pad: Bauteil/Pad, Fläche: Zone/Teilfläche). */
+export type OwnerKind = 'track' | 'via' | 'pad' | 'zone' | 'graphic'
+/** Ein zusammenhängendes Kupferteil. i/j: Index im Board (Pad: Bauteil/Pad, Fläche: Zone/Teilfläche, Zeichnung oder Text
+ *  auf Kupfer: Bauteil bzw. −1/laufende Nummer). */
 export interface Owner {
   kind: OwnerKind; i: number; j: number; net: number
   layers: number[]          // Indizes in board.copperLayers
   pts: Vec2[]               // Anschlusspunkte (Leiterbahnenden, Mittelpunkte)
   poly?: Vec2[]; holes?: Vec2[][]
+  probe?: Vec2[]            // Probepunkte statt pts (Fläche: ein Randpunkt – sie hat keinen Anschlusspunkt, kann aber ganz in einer anderen liegen)
   box: [number, number, number, number]
+  /** Kupfer, das in der Datei kein Netz hat (nur mit noNet). Berührt es genau ein Netz, steht dieses in net – Abstände
+   *  gelten dann wie für das Netz, als Verbindung zählt es nicht. */
+  free?: boolean
+  /** Netze, die ein Kupferteil ohne Netz verbinden darf: Die Pads des eigenen Bauteils liegen darauf (Netzbrücke) */
+  allow?: Set<number>
+  /** Netze, die ein Kupferteil ohne Netz ungewollt verbindet */
+  bridges?: number[]
+  /** Kanten einer Zeichnung oder einer Hülse ohne Restring: Strecken mit halber Breite */
+  segs?: { a: Vec2; b: Vec2; r: number }[]
+  /** Hülse eines Vias oder Pads auf Lagen ohne Restring: Index des Rings, mit dem sie ein Teil ist */
+  link?: number
 }
 export interface CopperPair { a: number; b: number; gap: number; at: Vec2; layer: number }
 export interface Copper { owners: Owner[]; pairs: CopperPair[] }
@@ -21,13 +35,10 @@ export interface Clash { gap: number; at: Vec2; layer: string; short: boolean; w
 export interface LayoutCheck { airwires: Airwire[]; clashes: Clash[]; openNets: number; ms: number }
 
 const cross = (o: Vec2, a: Vec2, b: Vec2) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
-function intersects(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
-  const d1 = cross(c, d, a), d2 = cross(c, d, b), d3 = cross(a, b, c), d4 = cross(a, b, d)
-  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))
-}
 /** Kleinster Abstand zweier Strecken samt dem Punkt, an dem er auftritt. */
 export function segSeg(a: Vec2, b: Vec2, c: Vec2, d: Vec2): { d: number; p: Vec2 } {
-  if (intersects(a, b, c, d)) return { d: 0, p: { x: (a.x + b.x + c.x + d.x) / 4, y: (a.y + b.y + c.y + d.y) / 4 } }
+  const d1 = cross(c, d, a), d2 = cross(c, d, b), d3 = cross(a, b, c), d4 = cross(a, b, d)
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) { const t = d1 / (d1 - d2); return { d: 0, p: { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) } } }
   // ohne Hilfsfunktion: läuft in der Regelprüfung Millionen Mal
   let best = distToSegment(a, c, d), p = a, v = distToSegment(b, c, d)
   if (v < best) { best = v; p = b }
@@ -43,12 +54,63 @@ const boxOf = (pts: Vec2[], grow = 0): [number, number, number, number] => {
 const inFill = (p: Vec2, o: Owner) => !!o.poly && p.x >= o.box[0] && p.x <= o.box[2] && p.y >= o.box[1] && p.y <= o.box[3]
   && pointInPoly(p.x, p.y, o.poly) && !(o.holes?.some(h => pointInPoly(p.x, p.y, h)))
 
+/** Kupfer einer Zeichnung: Strecken mit halber Breite, bei gefüllten Formen dazu das Vieleck */
+export function shapeSegs(s: Shape): { segs: { a: Vec2; b: Vec2; r: number }[]; poly?: Vec2[] } {
+  const r = s.w / 2, chain = (p: Vec2[], closed: boolean) => { const o = p.slice(1).map((b, k) => ({ a: p[k], b, r })); if (closed && p.length > 2) o.push({ a: p[p.length - 1], b: p[0], r }); return o }
+  if (s.t === 'line') return { segs: [{ a: s.a, b: s.b, r }] }
+  if (s.t === 'arc') return { segs: chain(arcPoints(s.a, s.m, s.b, 0.2), false) }
+  const p = s.t === 'circle' ? circlePoints(s.c, s.r) : s.pts
+  return p.length < 2 ? { segs: [] } : { segs: chain(p, true), ...(s.fill && p.length > 2 ? { poly: p } : {}) }
+}
+
+/**
+ * Kupfer ohne Netz (Zeichnungen, Texte, freie Flächen und Bahnen) dem Netz zuordnen, an dem es hängt. Teile, die sich
+ * berühren, zählen zusammen. Zeichnungen im Bauteil dürfen die Netze der eigenen Pads verbinden, auf denen sie liegen
+ * (Netzbrücke, geschlossene Lötbrücke). Berührt ein Teil mehrere Netze, bleibt es ohne Netz – das ist der Kurzschluss.
+ */
+function adoptFree(owners: Owner[], start: number[], ax: number[], ay: number[], bx: number[], by: number[], pr: number[]) {
+  const free = owners.map((_, i) => i).filter(i => owners[i].free)
+  if (!free.length) return
+  const E = 1e-3, meet = (A: Owner['box'], B: Owner['box']) => A[0] <= B[2] + E && B[0] <= A[2] + E && A[1] <= B[3] + E && B[1] <= A[3] + E
+  const inBox = (p: number, B: Owner['box']) => Math.min(ax[p], bx[p]) - pr[p] <= B[2] + E && Math.max(ax[p], bx[p]) + pr[p] >= B[0] - E && Math.min(ay[p], by[p]) - pr[p] <= B[3] + E && Math.max(ay[p], by[p]) + pr[p] >= B[1] - E
+  const touch = (a: number, b: number) => {
+    const A = owners[a], B = owners[b]
+    if (!meet(A.box, B.box) || !A.layers.some(l => B.layers.includes(l))) return false
+    const qs: number[] = []; for (let q = start[b]; q < start[b + 1]; q++) if (inBox(q, A.box)) qs.push(q)
+    if (qs.length) for (let p = start[a]; p < start[a + 1]; p++) if (inBox(p, B.box)) for (const q of qs)
+      if (segSeg({ x: ax[p], y: ay[p] }, { x: bx[p], y: by[p] }, { x: ax[q], y: ay[q] }, { x: bx[q], y: by[q] }).d - pr[p] - pr[q] <= E) return true
+    return inFill({ x: ax[start[a]], y: ay[start[a]] }, B) || inFill({ x: ax[start[b]], y: ay[start[b]] }, A)
+  }
+  const parent = new Map(free.map(i => [i, i]))
+  const find = (i: number): number => { while (parent.get(i) !== i) i = parent.get(i)!; return i }
+  free.forEach((a, k) => { for (let m = k + 1; m < free.length; m++) { const b = free[m]; if (find(a) !== find(b) && touch(a, b)) parent.set(find(a), find(b)) } })
+  const nets = new Map<number, { all: Set<number>; own: Set<number> }>()
+  for (const a of free) {
+    const r = find(a); let g = nets.get(r); if (!g) nets.set(r, g = { all: new Set(), own: new Set() })
+    const A = owners[a]
+    owners.forEach((B, b) => {
+      if (B.free || !B.net) return
+      const own = A.kind === 'graphic' && A.i >= 0 && B.kind === 'pad' && B.i === A.i
+      if ((own ? g.own : g.all).has(B.net) || !touch(a, b)) return
+      g.all.add(B.net); if (own) g.own.add(B.net)
+    })
+  }
+  for (const a of free) {
+    const g = nets.get(find(a))!, of = g.own.size ? g.own : g.all
+    if (g.own.size > 1) owners[a].allow = g.own
+    else if (of.size === 1) owners[a].net = [...of][0]
+    else if (of.size > 1) owners[a].bridges = [...of]
+  }
+}
+
 const CELL = 1 // mm
 
 /** Sammelt alle Kupferteile und findet Paare, die sich berühren (gleiches Netz) oder näher als maxGap kommen (verschiedene Netze).
- * noNet: auch Kupfer ohne Netz aufnehmen (für die DRC – es muss Abstand zu allen Netzen halten).
+ * noNet: auch Kupfer ohne Netz aufnehmen, auch Zeichnungen und Texte auf Kupferlagen (für die DRC – es muss Abstand zu allen
+ * Netzen halten; hängt es an einem Netz, zählt es dazu, siehe Owner.free).
  * want: nur diese Paare ausrechnen (z. B. nur solche mit einem Netzspannungsnetz) – spart bei großen Prüfabständen die
- * meiste Zeit; die übrigen Paare fehlen dann im Ergebnis, auch die Berührungen gleicher Netze.
+ * meiste Zeit; die übrigen Paare fehlen dann im Ergebnis, auch die Berührungen gleicher Netze. Zusammen mit reachOf gilt:
+ * Zwei Netze mit Prüfabstand 0 werden gar nicht erst verglichen.
  * onlyNet: nur das Kupfer dieses Netzes (reicht für dessen Luftlinien und Inseln – die hängen nur am eigenen Kupfer). */
 export function analyzeCopper(board: Board, maxGap: number, noNet = false, reachOf?: (net: number) => number, allPairs = false, want?: (a: Owner, b: Owner) => boolean, onlyNet?: number): Copper {
   const nl = board.copperLayers.length, all = board.copperLayers.map((_, i) => i)
@@ -56,48 +118,85 @@ export function analyzeCopper(board: Board, maxGap: number, noNet = false, reach
   const owners: Owner[] = []
   // Primitive: Strecke mit Radius, je Kupferteil
   const ax: number[] = [], ay: number[] = [], bx: number[] = [], by: number[] = [], pr: number[] = [], po: number[] = []
-  const prim = (o: number, a: Vec2, b: Vec2, r: number) => { ax.push(a.x); ay.push(a.y); bx.push(b.x); by.push(b.y); pr.push(r); po.push(o) }
+  const start: number[] = [] // erstes Primitiv je Kupferteil
+  const prim = (o: number, a: Vec2, b: Vec2, r: number) => { while (start.length <= o) start.push(po.length); ax.push(a.x); ay.push(a.y); bx.push(b.x); by.push(b.y); pr.push(r); po.push(o) }
+
+  // Hülse auf Lagen ohne Restring: Kupfer an der Bohrungswand, elektrisch eins mit dem Ring der übrigen Lagen
+  const barrel = (kind: OwnerKind, i: number, j: number, net: number, at: Vec2, a: Vec2, b: Vec2, r: number, layers: number[], linked: boolean) => {
+    const link = linked ? owners.length - 1 : undefined
+    owners.push({ kind, i, j, net, layers, pts: [at], segs: [{ a, b, r }], box: boxOf([a, b], r), ...(link !== undefined ? { link } : {}) })
+    prim(owners.length - 1, a, b, r)
+  }
 
   board.tracks.forEach((t, i) => {
     const l = li.get(t.layer); if (l === undefined || (!t.net && !noNet) || (onlyNet !== undefined && t.net !== onlyNet)) return
     const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.2) : [t.a, t.b]
-    owners.push({ kind: 'track', i, j: 0, net: t.net, layers: [l], pts: [t.a, t.b], box: boxOf(pts, t.w / 2) })
+    owners.push({ kind: 'track', i, j: 0, net: t.net, layers: [l], pts: [t.a, t.b], box: boxOf(pts, t.w / 2), ...(t.net ? {} : { free: true }) })
     for (let k = 1; k < pts.length; k++) prim(owners.length - 1, pts[k - 1], pts[k], t.w / 2)
   })
   board.vias.forEach((v, i) => {
     if ((!v.net && !noNet) || (onlyNet !== undefined && v.net !== onlyNet)) return
-    owners.push({ kind: 'via', i, j: 0, net: v.net, layers: all, pts: [v.at], box: boxOf([v.at], v.d / 2) })
-    prim(owners.length - 1, v.at, v.at, v.d / 2)
+    const on = v.span ? all.filter(l => viaOn(v, board.copperLayers[l], board)) : all
+    const ring = v.bare?.length ? on.filter(l => !v.bare!.includes(board.copperLayers[l])) : on
+    if (ring.length) { owners.push({ kind: 'via', i, j: 0, net: v.net, layers: ring, pts: [v.at], box: boxOf([v.at], v.d / 2) }); prim(owners.length - 1, v.at, v.at, v.d / 2) }
+    if (ring.length < on.length) barrel('via', i, 0, v.net, v.at, v.at, v.at, v.drill / 2, on.filter(l => !ring.includes(l)), ring.length > 0)
   })
   board.footprints.forEach((f, i) => f.pads.forEach((p, j) => {
     if (p.type === 'np_thru' || (!p.net && !noNet) || (onlyNet !== undefined && p.net !== onlyNet)) return
     const layers = all.filter(l => p.layers.includes(board.copperLayers[l]))
-    const poly = padPolygon(p.at, p.size, p.rot, p.shape, p.rratio)
+    const poly = padOutline(p)
     if (!layers.length || poly.length < 3) return
     owners.push({ kind: 'pad', i, j, net: p.net, layers, pts: [p.at], poly, box: boxOf(poly) })
     for (let k = 0, q = poly.length - 1; k < poly.length; q = k++) prim(owners.length - 1, poly[q], poly[k], 0)
+    if (p.type === 'thru' && p.drill && layers.length < nl) { const x = drillAxis(p); barrel('pad', i, j, p.net, p.at, x.a, x.b, x.r, all.filter(l => !layers.includes(l)), true) }
   }))
   board.zones.forEach((z, i) => {
-    const l = li.get(z.layer); if (l === undefined || !z.filled || !z.net || (onlyNet !== undefined && z.net !== onlyNet)) return
+    const l = li.get(z.layer); if (l === undefined || !z.filled || (!z.net && !noNet) || (onlyNet !== undefined && z.net !== onlyNet)) return
     z.polys.forEach((poly, j) => {
       if (poly.length < 3) return
       const holes = z.holes?.[j]
-      owners.push({ kind: 'zone', i, j, net: z.net, layers: [l], pts: [], poly, holes, box: boxOf(poly) })
+      owners.push({ kind: 'zone', i, j, net: z.net, layers: [l], pts: [], probe: [poly[0]], poly, holes, box: boxOf(poly), ...(z.net ? {} : { free: true }) })
       for (const loop of [poly, ...(holes ?? [])]) for (let k = 0, q = loop.length - 1; k < loop.length; q = k++) prim(owners.length - 1, loop[q], loop[k], 0)
     })
   })
 
+  if (noNet && onlyNet === undefined) {
+    const draw = (i: number, j: number, layer: string, segs: { a: Vec2; b: Vec2; r: number }[], poly?: Vec2[]) => {
+      const l = li.get(layer); if (l === undefined || !segs.length) return
+      const pts = segs.flatMap(s => [s.a, s.b])
+      owners.push({ kind: 'graphic', i, j, net: 0, layers: [l], pts: [], probe: [segs[0].a], poly, segs, box: boxOf(pts, segs[0].r), free: true })
+      for (const s of segs) prim(owners.length - 1, s.a, s.b, s.r)
+    }
+    const items = (i: number, gs: { layer: string; shape: Shape }[], ts: TextItem[]) => {
+      gs.forEach((g, j) => { if (li.has(g.layer)) { const s = shapeSegs(g.shape); draw(i, j, g.layer, s.segs, s.poly) } })
+      ts.forEach((t, j) => { if (li.has(t.layer) && t.text.trim()) { const s = textStrokes(t), segs = (p: Vec2[], r: number) => p.slice(1).map((b, k) => ({ a: p[k], b, r })); draw(i, gs.length + j, t.layer, s.lines.flatMap(p => segs(p, s.width / 2))); for (const a of s.areas) draw(i, gs.length + j, t.layer, segs([...a, a[0]], 0), a) } })
+    }
+    items(-1, board.graphics, board.texts)
+    board.footprints.forEach((f, i) => items(i, f.graphics, f.texts))
+    while (start.length <= owners.length) start.push(po.length)
+    adoptFree(owners, start, ax, ay, bx, by, pr)
+  }
+
+  // Pads desselben Bauteils: Abstände legt das Bauteil fest, ebenso die Zeichnungen darin – aber gleiche Netze, die sich
+  // berühren oder überlappen (z. B. VBUS/GND-Doppelpads der USB-C-Buchse), sind schon verbundenes Kupfer und gehören in die
+  // Verbindungsanalyse. Flächen untereinander zählen immer: gleiches Netz = verbunden, sonst Kurzschluss bzw. Abstand.
+  const ofPart = (A: Owner, B: Owner) => A.i === B.i && A.net !== B.net && ((A.kind === 'pad' && (B.kind === 'pad' || B.kind === 'graphic')) || (A.kind === 'graphic' && B.kind === 'pad'))
+  const relevant = (A: Owner, B: Owner) => (!want || want(A, B)) && (allPairs || !ofPart(A, B)) && !A.allow?.has(B.net) && !B.allow?.has(A.net)
   const N = owners.length
   const found = new Map<number, CopperPair>()
   // Rust-Kern: Raster und Paarsuche (gleiche Paare in gleicher Reihenfolge); mit `want` bleibt es bei TypeScript
   const nat = want ? undefined : copperPairsNative({ ax, ay, bx, by, pr, po }, owners, reachOf ? owners.map(o => reachOf(o.net)) : null, nl, maxGap, allPairs)
-  if (nat) for (let j = 0; j < nat.a.length; j++) found.set(nat.a[j] * N + nat.b[j], { a: nat.a[j], b: nat.b[j], gap: nat.gap[j], at: { x: nat.x[j], y: nat.y[j] }, layer: nat.layer[j] })
+  if (nat) for (let j = 0; j < nat.a.length; j++) { const a = nat.a[j], b = nat.b[j]; if (relevant(owners[a], owners[b])) found.set(a * N + b, { a, b, gap: nat.gap[j], at: { x: nat.x[j], y: nat.y[j] }, layer: nat.layer[j] }) }
   // Raster je Lage: jedes Primitiv in die Zellen, die es (samt Radius und halbem Prüfabstand) berührt
   const grids: Map<number, number[]>[] = Array.from({ length: nl }, () => new Map())
   const key = (cx: number, cy: number) => (cx + 20000) * 65536 + (cy + 20000)
   // Mit reachOf prüft jedes Netz bis zu seinem eigenen Abstand (große Abstände einzelner Klassen bremsen dann nicht alles)
   const reach = (o: number) => reachOf ? reachOf(owners[o].net) : maxGap
-  if (!nat) for (let p = 0; p < po.length; p++) {
+  // Netzspannung: wenige Kupferteile mit großem Prüfabstand (12 mm) gegen alles andere. Ein Raster stünde dort in jeder Zelle
+  // voll mit denselben Kanten – je Paar von Kupferteilen direkt zu rechnen ist um ein Vielfaches schneller.
+  const far = want && reachOf ? owners.flatMap((_, i) => reach(i) > 0 ? [i] : []) : undefined
+  const direct = !!far && far.length < N && far.length * N < 5e6
+  if (!nat && !direct) for (let p = 0; p < po.length; p++) {
     const g = pr[p] + (reachOf ? reach(po[p]) : maxGap / 2) + 1e-3, len = Math.hypot(bx[p] - ax[p], by[p] - ay[p]), n = Math.max(1, Math.ceil(len / 2))
     const cells = new Set<number>()
     for (let s = 0; s < n; s++) {
@@ -109,9 +208,6 @@ export function analyzeCopper(board: Board, maxGap: number, noNet = false, reach
     for (const l of owners[po[p]].layers) { const grid = grids[l]; for (const c of cells) { const a = grid.get(c); if (a) a.push(p); else grid.set(c, [p]) } }
   }
 
-  // Pads desselben Bauteils: Abstände legt das Bauteil fest – aber gleiche Netze, die sich berühren oder überlappen
-  // (z. B. VBUS/GND-Doppelpads der USB-C-Buchse), sind schon verbundenes Kupfer und gehören in die Verbindungsanalyse.
-  const relevant = (A: Owner, B: Owner) => (!want || want(A, B)) && (allPairs || !(A.kind === 'zone' && B.kind === 'zone') && !(A.kind === 'pad' && B.kind === 'pad' && A.i === B.i && A.net !== B.net))
   const note = (a: number, b: number, gap: number, at: Vec2, layer: number) => {
     const k = a < b ? a * N + b : b * N + a, old = found.get(k)
     if (!old || gap < old.gap) found.set(k, { a: Math.min(a, b), b: Math.max(a, b), gap, at, layer })
@@ -121,8 +217,31 @@ export function analyzeCopper(board: Board, maxGap: number, noNet = false, reach
   const x0 = new Float64Array(P), y0 = new Float64Array(P), x1 = new Float64Array(P), y1 = new Float64Array(P)
   for (let p = 0; p < P; p++) { x0[p] = Math.min(ax[p], bx[p]); x1[p] = Math.max(ax[p], bx[p]); y0[p] = Math.min(ay[p], by[p]); y1[p] = Math.max(ay[p], by[p]) }
   // Zwei Primitive teilen sich bei großen Prüfabständen viele Zellen – jedes Paar nur einmal je Lage rechnen
+  if (direct) {
+    while (start.length <= N) start.push(P)
+    const lead = new Set(far)
+    for (const a of far!) for (let b = 0; b < N; b++) {
+      const A = owners[a], B = owners[b]
+      if (a === b || (b < a && lead.has(b))) continue
+      const limit = Math.max(reach(a), reach(b))
+      if (B.box[0] - A.box[2] > limit || A.box[0] - B.box[2] > limit || B.box[1] - A.box[3] > limit || A.box[1] - B.box[3] > limit) continue
+      const l = A.layers.find(x => B.layers.includes(x))
+      if (l === undefined || !relevant(A, B)) continue
+      let best = A.net === B.net ? 1e-3 + 1e-9 : limit - 1e-6, at: Vec2 | undefined
+      for (let q = start[b]; q < start[b + 1] && best > 0; q++) {
+        // Kante gegen das ganze Kupferteil, erst dann gegen jede seiner Kanten
+        if (Math.max(0, x0[q] - A.box[2], A.box[0] - x1[q]) - pr[q] >= best || Math.max(0, y0[q] - A.box[3], A.box[1] - y1[q]) - pr[q] >= best) continue
+        for (let p = start[a]; p < start[a + 1]; p++) {
+          if (Math.hypot(Math.max(0, x0[q] - x1[p], x0[p] - x1[q]), Math.max(0, y0[q] - y1[p], y0[p] - y1[q])) - pr[p] - pr[q] >= best) continue
+          const s = segSeg({ x: ax[p], y: ay[p] }, { x: bx[p], y: by[p] }, { x: ax[q], y: ay[q] }, { x: bx[q], y: by[q] }), gap = s.d - pr[p] - pr[q]
+          if (gap < best) { best = gap; at = s.p }
+        }
+      }
+      if (at) note(a, b, best, at, l)
+    }
+  }
   const done = new Set<number>()
-  if (!nat) for (let l = 0; l < nl; l++) {
+  if (!nat && !direct) for (let l = 0; l < nl; l++) {
     done.clear()
     for (const cell of grids[l].values()) {
       for (let x = 0; x < cell.length; x++) {
@@ -150,7 +269,7 @@ export function analyzeCopper(board: Board, maxGap: number, noNet = false, reach
 
   // Vollständig innenliegende Teile (kein Rand in der Nähe): Anschlusspunkt liegt in der Fläche eines Pads oder einer Kupferfläche
   const ptGrid: Map<number, number[]>[] = Array.from({ length: nl }, () => new Map())
-  owners.forEach((o, oi) => { for (const p of o.pts) for (const l of o.layers) { const c = key(Math.floor(p.x / CELL), Math.floor(p.y / CELL)); const a = ptGrid[l].get(c); if (a) a.push(oi); else ptGrid[l].set(c, [oi]) } })
+  owners.forEach((o, oi) => { for (const p of o.probe ?? o.pts) for (const l of o.layers) { const c = key(Math.floor(p.x / CELL), Math.floor(p.y / CELL)); const a = ptGrid[l].get(c); if (a) a.push(oi); else ptGrid[l].set(c, [oi]) } })
   owners.forEach((P, pi) => {
     if (!P.poly) return
     for (const l of P.layers) {
@@ -162,7 +281,7 @@ export function analyzeCopper(board: Board, maxGap: number, noNet = false, reach
         if (!relevant(P, O)) return
         const k = oi < pi ? oi * N + pi : pi * N + oi
         if ((found.get(k)?.gap ?? 1) <= 0) return
-        const hit = O.pts.find(p => inFill(p, P))
+        const hit = (O.probe ?? O.pts).find(p => inFill(p, P))
         if (hit) note(pi, oi, -1, hit, l)
       }
       const cells = (Math.floor(P.box[2] / CELL) - Math.floor(P.box[0] / CELL) + 1) * (Math.floor(P.box[3] / CELL) - Math.floor(P.box[1] / CELL) + 1)
@@ -179,7 +298,8 @@ export function netComponents(copper: Copper): Map<number, Map<number, { pads: b
   const { owners, pairs } = copper
   const parent = owners.map((_, i) => i)
   const find = (i: number): number => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i] } return i }
-  for (const p of pairs) if (owners[p.a].net === owners[p.b].net && p.gap <= 1e-3) parent[find(p.a)] = find(p.b)
+  for (const p of pairs) if (owners[p.a].net === owners[p.b].net && p.gap <= 1e-3 && !owners[p.a].free && !owners[p.b].free) parent[find(p.a)] = find(p.b)
+  owners.forEach((o, i) => { if (o.link !== undefined) parent[find(i)] = find(o.link) })
   // Inseln je Netz
   const nets = new Map<number, Map<number, { pads: boolean; pts: Vec2[] }>>()
   owners.forEach((o, i) => {

@@ -41,6 +41,8 @@ export function buildIndex(pages: DsPageText[]): PageIndex {
 function terms(query: string): string[][] {
   const out: string[][] = []
   const known = (t: string) => SYN.find(g => g[0] === t)
+  // Synonyme gelten in beide Richtungen: „voltage“ findet auch „Spannung“; ein Wort kann in mehreren Gruppen stehen (inductor)
+  const same = (t: string) => SYN.filter(g => g.includes(t)).flat()
   for (const raw of norm(query).split(/[\s;]+/)) {
     const t = raw.replace(/^[("'„]+|[)"'“,.:]+$/g, '')
     if (t.length < 2) continue
@@ -52,7 +54,7 @@ function terms(query: string): string[][] {
     }
     for (const part of parts) {
       const alts = new Set([part])
-      const g = known(part); if (g) for (const o of g) alts.add(o)
+      for (const o of same(part)) alts.add(o)
       out.push([...alts])
     }
   }

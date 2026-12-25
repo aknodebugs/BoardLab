@@ -1,12 +1,14 @@
 // Assistent in der App: verbindet das Chatfenster mit Claude Code (Abo des Nutzers, kein API-Schlüssel)
 // und Claude Code über die Live-Brücke mit dem offenen Projekt.
 import { app, ipcMain, shell, type BrowserWindow } from 'electron'
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
+import { isInside } from '../net/incoming'
 import { authStatus, findClaude, openLogin, runChat, type ChatEvent } from '../assistant/claude'
 import { ASSISTANT_PROMPT, LOCAL_PROMPT, liveToolRunner, mcpConfigFor, type LiveBridge } from '../assistant/live'
 import { startLiveWorker, type LiveHost } from './liveHost'
-import { localServers, parseChoice, probeLocal, runLocalChat, type Message } from '../assistant/local'
+import { ChatTurns } from './chatTurns'
+import { findServer, localFetch, parseChoice, probeLocal, runLocalChat, type Message } from '../assistant/local'
 import { detectHardware, hardwareLine, recommend } from '../assistant/hardware'
 import { ollamaState, setupLocalAi } from '../assistant/ollamaSetup'
 import { applyTuning, tune, type Tuning, type TuneProgress } from '../assistant/tune'
@@ -20,6 +22,8 @@ import { claudeJsonPrompt, claudeUnderstandPrompt, localAssess, localJson, local
 export function setupAssistant(getWin: () => BrowserWindow | null, readSettings: () => Record<string, unknown>) {
   // Live-Brücke: läuft in einem Arbeits-Thread (liveHost.ts), damit lange Rechnungen der Werkzeuge (Verlegen, Platzieren,
   // Bewerten …) den Hauptprozess nicht blockieren – sonst zeigt Windows „Keine Rückmeldung" und „Abbrechen" kommt nicht an.
+  // Der Arbeits-Thread übernimmt die Umgebung: „Dokumente" kann in Windows an einem anderen Ort liegen als üblich (mcp/files.ts, appOutDirs)
+  process.env.BOARDLAB_OUT_DIRS = [app.getPath('documents'), process.env.BOARDLAB_OUT_DIRS].filter(Boolean).join(';')
   let live: LiveHost | null = null
   let liveStarting: Promise<LiveHost> | null = null
   const liveServer = (): Promise<LiveHost> => {
@@ -44,7 +48,7 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     if (!h || !h.threaded || keep()) return
     if (sure || (await h.busy() && live === h && !keep())) { if (live === h) live = null; await h.close().catch(() => undefined) }
   }
-  let run: { stop: () => void } | null = null
+  const chat = new ChatTurns()
   let seq = 0
   const waiting = new Map<number, (v: unknown) => void>()
   const dir = join(app.getPath('userData'), 'assistant')
@@ -67,7 +71,7 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
   const knowledge = setupKnowledge(getWin, localUrl)
   /** Kennung des zuletzt sichtbaren Projekts (Dokumentkennung der Oberfläche) – gilt, wenn es gerade verdeckt ist */
   let lastProject: string | undefined
-  type LiveGet = { version: number; board?: Board | null; doc?: string }
+  type LiveGet = { version: number; board?: Board | null; doc?: string; file?: string }
   const liveGet = async (have: number): Promise<LiveGet> => {
     const r = await ask<LiveGet>({ op: 'get', have })
     const project = projectOfLive(r)
@@ -111,47 +115,48 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     const win = getWin()
     if (!win) return false
     const emit = (ev: ChatEvent) => { if (!win.isDestroyed()) win.webContents.send('chat:event', ev) }
+    const halted = () => emit({ type: 'done', ok: false, text: 'Angehalten.' })
     const pick = parseChoice(model)
-    if (pick) {
+    if (pick) return chat.start(async () => {
       // lokales Modell: eigener Werkzeug-Kreislauf über die Live-Brücke, ohne Internet
-      const server = localServers(localUrl()).find(x => x.id === pick.server)
-      if (!server) return false
-      run?.stop()
+      const server = await findServer(pick.server, localUrl())
+      if (!server) return null
       const key = server.id + ':' + pick.model
       if (!resume || key !== localKey) { localHistory = []; localKey = key }
       const runner = await liveToolRunner(await liveServer())
       const ctx = Number(readSettings().localContext)
       const t = applyTuning(tunings()[key], LOCAL_PROMPT(), runner, String(text))
       // Wissensbasis: passende Abschnitte und bei Entscheidungsfragen die Gliederung gleich mitgeben
-      const found = await knowledge.context(String(text), pick.model).catch(() => '')
+      const found = await knowledge.context(String(text), pick).catch(() => '')
       const prompt = [found, isDecision(String(text)) ? DECISION_FORMAT : '', (found || isDecision(String(text)) ? 'Frage bzw. Auftrag des Nutzers:\n' : '') + String(text)].filter(Boolean).join('\n\n')
-      const r = runLocalChat({ server, model: pick.model, prompt, system: t.system, runner: t.runner, history: localHistory, ...(t.think !== undefined ? { think: t.think } : {}), ...(t.temperature !== undefined ? { temperature: t.temperature } : {}), ...(t.only ? { only: t.only } : {}), ...(ctx >= 4096 ? { context: ctx } : {}) }, emit)
-      run = r
-      void r.done.finally(() => { void runner.close().catch(() => undefined); if (run === r) run = null })
-      return true
-    }
+      const close = () => { void runner.close().catch(() => undefined) }
+      return { drop: close, launch: () => {
+        const r = runLocalChat({ server, model: pick.model, prompt, system: t.system, runner: t.runner, history: localHistory, ...(t.think !== undefined ? { think: t.think } : {}), ...(t.temperature !== undefined ? { temperature: t.temperature } : {}), ...(t.only ? { only: t.only } : {}), ...(ctx >= 4096 ? { context: ctx } : {}) }, emit)
+        void r.done.finally(close)
+        return r
+      } }
+    }, halted)
     const e = exe()
     if (!e) return false
-    run?.stop()
-    const host = await liveServer()
-    mkdirSync(dir, { recursive: true })
-    const mcpConfig = join(dir, 'mcp.json'), systemFile = join(dir, 'system.txt')
-    writeFileSync(mcpConfig, mcpConfigFor(host)); writeFileSync(systemFile, ASSISTANT_PROMPT)
-    const r = runChat({ exe: e, prompt: String(text), mcpConfig, systemFile, cwd: dir, ...(resume ? { resume } : {}), ...(model && /^[a-z0-9.-]+$/i.test(model) ? { model } : {}) }, emit)
-    run = r
-    void r.done.then(() => { if (run === r) run = null })
-    return true
+    return chat.start(async () => {
+      const host = await liveServer()
+      mkdirSync(dir, { recursive: true })
+      const mcpConfig = join(dir, 'mcp.json'), systemFile = join(dir, 'system.txt')
+      // darin steht der Einmal-Schlüssel der Live-Brücke: nur für dieses Benutzerkonto lesbar (Windows: über den Profilordner)
+      writeFileSync(mcpConfig, mcpConfigFor(host), { mode: 0o600 }); writeFileSync(systemFile, ASSISTANT_PROMPT)
+      return { launch: () => runChat({ exe: e, prompt: String(text), mcpConfig, systemFile, cwd: dir, ...(resume ? { resume: String(resume) } : {}), ...(model ? { model: String(model) } : {}) }, emit) }
+    }, halted)
   })
   ipcMain.handle('chat:stop', () => {
-    answerAll('(Gespräch angehalten)'); run?.stop(); run = null
+    answerAll('(Gespräch angehalten)'); chat.stop()
     // ein noch rechnendes Werkzeug des Gesprächs beenden – außer ein Entwurf oder ein neues Gespräch benutzt die Brücke
-    void haltWork(() => !!run || (!!entwurf && !entwurf.ctl.signal.aborted))
+    void haltWork(() => chat.busy || (!!entwurf && !entwurf.ctl.signal.aborted))
   })
 
   // Lokale KI einrichten: Rechner prüfen, Empfehlung, Ollama + Modell mit einem Klick
   let setup: AbortController | null = null
   ipcMain.handle('local:info', async () => {
-    const [hw, ollama] = await Promise.all([detectHardware(), ollamaState()])
+    const [hw, ollama] = await Promise.all([detectHardware(), ollamaState(localUrl())])
     return { hw, line: hardwareLine(hw), recs: recommend(hw), ollama }
   })
   ipcMain.handle('local:setup', async (_e, model: string) => {
@@ -159,7 +164,7 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     if (!/^[a-z0-9][a-z0-9._:-]{0,80}$/i.test(String(model))) return { ok: false, error: 'Ungültiger Modellname.' }
     setup?.abort(); const ctl = setup = new AbortController()
     const emit = (p: unknown) => { if (win && !win.isDestroyed()) win.webContents.send('local:progress', p) }
-    try { const r = await setupLocalAi(String(model), emit, ctl.signal); return { ok: true, tokensPerSec: r.tokensPerSec } }
+    try { const r = await setupLocalAi(String(model), emit, ctl.signal, localUrl()); return { ok: true, tokensPerSec: r.tokensPerSec } }
     catch (e) {
       const msg = ctl.signal.aborted ? 'Abgebrochen – ein angefangener Download wird beim nächsten Mal fortgesetzt.' : (e as Error).message
       emit({ step: 'error', text: msg }); return { ok: false, error: msg }
@@ -170,13 +175,13 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
   // Einlernen: läuft im Hintergrund weiter, auch wenn das Fenster dazu geschlossen wird
   let tuning: { ctl: AbortController; last: TuneProgress | null; key: string } | null = null
   ipcMain.handle('local:tune', async (_e, choice: string) => {
-    const pick = parseChoice(choice), server = pick && localServers(localUrl()).find(x => x.id === pick.server)
+    const pick = parseChoice(choice), server = pick && await findServer(pick.server, localUrl())
     if (!pick || !server) return { ok: false, error: 'Kein lokales Modell gewählt.' }
     if (tuning && !tuning.ctl.signal.aborted) return { ok: false, error: 'Es wird schon ein Modell eingelernt.' }
     const key = server.id + ':' + pick.model, ctl = new AbortController(), job = tuning = { ctl, last: null as TuneProgress | null, key }
     const emit = (p: TuneProgress) => { job.last = p; const w = getWin(); if (w && !w.isDestroyed()) w.webContents.send('local:tuneProgress', { key, ...p }) }
     const hw = await detectHardware().then(hardwareLine).catch(() => undefined)
-    const warmup = server.kind === 'ollama' ? async () => { await fetch(server.base + '/api/generate', { method: 'POST', body: JSON.stringify({ model: pick.model, prompt: '', keep_alive: '30m' }), signal: ctl.signal }).then(r => r.text()).catch(() => '') } : undefined
+    const warmup = server.kind === 'ollama' ? async () => { await localFetch(fetch, server.base + '/api/generate', { method: 'POST', body: JSON.stringify({ model: pick.model, prompt: '', keep_alive: '30m' }), signal: ctl.signal }).then(r => r.text()).catch(() => '') } : undefined
     void tune({ server, model: pick.model, system: LOCAL_PROMPT(), signal: ctl.signal, ...(hw ? { hardware: hw } : {}), ...(warmup ? { warmup } : {}) }, emit)
       .then(t => { if (t) saveTuning(key, t) })
       .finally(() => { if (tuning === job) ctl.abort() })
@@ -223,6 +228,7 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
   let entwurfSeq = 0
   /** Claude (Abo) ohne Werkzeuge: eine Aufgabe, Antwort als Text */
   const claudeText = (prompt: string, signal: AbortSignal) => new Promise<string>((resolve, reject) => {
+    if (signal.aborted) { reject(new Error('abgebrochen')); return }
     const e = exe()
     if (!e) { reject(new Error('Claude Code nicht gefunden')); return }
     mkdirSync(dir, { recursive: true })
@@ -243,7 +249,12 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     if (!resume) entwurfDone = null
     const ctl = new AbortController(), job = entwurf = { ctl, last: null as EntwurfProgress | null, ask: null as EntwurfAskState | null, notes: [] as string[] }
     const send = (ch: string, v: unknown) => { const w = getWin(); if (w && !w.isDestroyed()) w.webContents.send(ch, v) }
-    const inner = await liveToolRunner(await liveServer())
+    const pick = parseChoice(choice)
+    let inner: Awaited<ReturnType<typeof liveToolRunner>>, server: Awaited<ReturnType<typeof findServer>> | null
+    try { server = pick && await findServer(pick.server, localUrl()); inner = await liveToolRunner(await liveServer()) }
+    // sonst gälte dieser nie gestartete Entwurf für immer als laufend
+    catch (e) { ctl.abort(); return { ok: false, error: 'Die Werkzeuge für den Entwurf starten nicht: ' + (e as Error).message } }
+    if (ctl.signal.aborted) { void inner.close().catch(() => undefined); return { ok: false, error: 'Abgebrochen.' } }
     // „Abbrechen" wirkt sofort: ein laufendes Werkzeug wird nicht abgewartet (der Arbeits-Thread wird dann beendet, s. u.)
     const aborted = new Promise<{ ok: boolean; text: string }>(resolve => ctl.signal.addEventListener('abort', () => resolve({ ok: false, text: 'abgebrochen' }), { once: true }))
     let pending = 0   // Werkzeuge dieses Entwurfs, die gerade im Arbeits-Thread laufen
@@ -252,8 +263,7 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
       pending++
       return Promise.race([inner.call(name, args).finally(() => { pending-- }), aborted])
     } }
-    ctl.signal.addEventListener('abort', () => { void haltWork(() => !!run || (!!entwurf && entwurf !== job && !entwurf.ctl.signal.aborted), pending > 0) }, { once: true })
-    const pick = parseChoice(choice), server = pick && localServers(localUrl()).find(x => x.id === pick.server)
+    ctl.signal.addEventListener('abort', () => { void haltWork(() => chat.busy || (!!entwurf && entwurf !== job && !entwurf.ctl.signal.aborted), pending > 0) }, { once: true })
     const claude = choice === 'claude' && !!exe()
     const understand = server ? (t: string) => localUnderstand({ server, model: pick!.model, text: t, signal: ctl.signal })
       : claude ? async (t: string) => parseJsonLoose(await claudeText(claudeUnderstandPrompt(t), ctl.signal)) : undefined
@@ -280,8 +290,11 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
       .finally(() => { void runner.close().catch(() => undefined); if (entwurf === job) ctl.abort() })
     return { ok: true }
   }
+  // Fertigungsdaten legt der Entwurf sonst in seinen eigenen Ordner; ein anderer (Hilfebilder) nur unter Dokumente oder Temp
+  const folderAllowed = (f: string) => isAbsolute(f) && [app.getPath('documents'), app.getPath('temp')].some(d => isInside(d, f))
   ipcMain.handle('entwurf:start', async (_e, text: string, choice: string, folder?: string) => {
     if (!String(text ?? '').trim()) return { ok: false, error: 'Was soll die Platine können?' }
+    if (folder && !folderAllowed(String(folder))) return { ok: false, error: 'In diesen Ordner schreibt der Entwurf nicht – erlaubt sind Ordner unter „Dokumente".' }
     return startEntwurf(String(text), String(choice ?? ''), folder ? String(folder) : undefined)
   })
   // Nachtrag nach dem Ende: Änderung in den fertigen Entwurf einarbeiten (Anforderungen bleiben, ab „Mitdenken" neu)
@@ -295,7 +308,10 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
   ipcMain.handle('entwurf:answer', (_e, id: string, text: string) => { const r = entwurfAsks.get(String(id)); entwurfAsks.delete(String(id)); r?.(String(text).slice(0, 2000)) })
   ipcMain.handle('entwurf:note', (_e, text: string) => { if (!entwurf || entwurf.ctl.signal.aborted) return false; entwurf.notes.push(String(text).slice(0, 2000)); return true })
   ipcMain.handle('entwurf:stop', () => { entwurf?.ctl.abort() })
-  ipcMain.handle('entwurf:open', async () => { const f = entwurf?.last?.folder; return f ? await shell.openPath(f) : 'kein Ordner' })
+  ipcMain.handle('entwurf:open', async () => {
+    const f = entwurf?.last?.folder
+    try { return f && statSync(f).isDirectory() ? await shell.openPath(f) : 'kein Ordner' } catch { return 'Den Ordner gibt es nicht mehr.' }
+  })
   ipcMain.handle('entwurf:state', async () => {
     if (!entwurf) return null
     const running = !entwurf.ctl.signal.aborted
@@ -304,7 +320,7 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     return { running, last: entwurf.last, ask: entwurf.ask, revisable }
   })
   app.on('before-quit', () => {
-    run?.stop(); tuning?.ctl.abort(); entwurf?.ctl.abort(); void live?.close().catch(() => undefined)
+    chat.stop(); tuning?.ctl.abort(); entwurf?.ctl.abort(); void live?.close().catch(() => undefined)
     try { rmSync(join(dir, 'mcp.json'), { force: true }) } catch { /* nur Aufräumen */ }
   })
 }

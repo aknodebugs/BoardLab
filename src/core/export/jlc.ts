@@ -1,8 +1,13 @@
 // JLCPCB-Bestückungsdaten: BOM und CPL (Pick & Place) als CSV.
+import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
 import { isFiducial } from '../model'
+import { catalogFit, familyZero, isPlaced, placementCenter, type CatalogPin, type CplZero } from './cplZero'
 
-const csv = (rows: string[][]) => rows.map(r => r.map(c => /[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c).join(',')).join('\r\n') + '\r\n'
+/** Text einer Zelle: Zeilenumbrüche und Tabulatoren werden Leerzeichen (jede Position bleibt eine Zeile); was eine Tabellenkalkulation als
+ *  Formel ausführen würde, bekommt ein ' davor – Werte stammen auch aus fremden Dateien. „+5V" und „-12V" sind keine Formeln. */
+export const csvText = (t: string) => { const s = t.replace(/[\r\n\t]+/g, ' ').trim(); return /^[=@]|^[+-].*[(|!]|^[+-]\s*\$?[A-Z]{1,3}\$?\d+$/i.test(s) ? "'" + s : s }
+const csv = (rows: string[][]) => rows.map(r => r.map(csvText).map(c => /[",]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c).join(',')).join('\r\n') + '\r\n'
 // Teilenummern: feste Schlüssel 'LCSC', 'MPN', 'Manufacturer'; gelesen werden auch die üblichen anderen Schreibweisen.
 export const LCSC_KEY = /^(lcsc|jlc|jlcpcb)(\s*(part)?\s*(#|no\.?|number)?)?$/i
 export const MPN_KEY = /^(mpn|manufacturer[ _]?part([ _]?(number|#|no\.?))?|mfr[ _]?(part|no\.?|#))$/i
@@ -36,16 +41,17 @@ export function jlcClassOf(props: Record<string, string>): 'basic' | 'preferred'
 }
 
 /** jlcClass: Klasse aus dem Import (Stand der Quelldatei) – gilt nur, solange das JLC-Sortiment fehlt. */
-export interface BomLine { value: string; refs: string[]; footprint: string; lcsc: string; jlcClass?: 'basic' | 'preferred' | 'extended' }
+export interface BomLine { value: string; refs: string[]; footprint: string; lcsc: string; /** Hersteller-Teilenummer; trennt Positionen nur, solange keine LCSC-Nummer sagt, was bestellt wird */ mpn?: string; jlcClass?: 'basic' | 'preferred' | 'extended' }
 
 export function bomLines(board: Board): BomLine[] {
   const groups = new Map<string, BomLine>()
   for (const f of board.footprints) {
-    if (f.excludeFromBom || f.dnp || !f.ref || !f.pads.some(p => p.type !== 'np_thru') || isFiducial(f)) continue
+    if (f.excludeFromBom || f.dnp || !f.ref || !f.pads.some(p => isPin(p)) || isFiducial(f)) continue
     const fp = f.lib.split(':').pop() ?? f.lib
     const lcsc = lcscOf(f.props)
-    const key = `${f.value}|${fp}|${lcsc}`
-    if (!groups.has(key)) groups.set(key, { value: f.value, refs: [], footprint: fp, lcsc })
+    // gleicher Wert, aber zwei Teilenummern (0,1 µF und 1 µF unter demselben Text): nie in eine Zeile, sonst kommt überall dasselbe Teil hinein
+    const mpn = lcsc ? '' : mpnOf(f.props), key = JSON.stringify([f.value, fp, lcsc, mpn.toUpperCase()])
+    if (!groups.has(key)) groups.set(key, { value: f.value, refs: [], footprint: fp, lcsc, ...(mpn ? { mpn } : {}) })
     const g = groups.get(key)!
     g.refs.push(f.ref)
     const cls = lcsc ? jlcClassOf(f.props) : undefined
@@ -56,52 +62,67 @@ export function bomLines(board: Board): BomLine[] {
   return lines.sort((a, b) => refSort(a.refs[0], b.refs[0]))
 }
 
+/** Stückliste für JLCPCB. Die Spalte mit der Hersteller-Teilenummer gibt es nur, wenn ein Teil ohne LCSC-Nummer eine hat: Dann ist sie das Einzige, was es bestimmt. */
 export function jlcBomCsv(board: Board): string {
-  return csv([['Comment', 'Designator', 'Footprint', 'LCSC Part #'], ...bomLines(board).map(l => [l.value, l.refs.join(','), l.footprint, l.lcsc])])
+  const lines = bomLines(board), mpn = lines.some(l => l.mpn)
+  return csv([['Comment', 'Designator', 'Footprint', 'LCSC Part #', ...(mpn ? ['Manufacturer Part Number'] : [])], ...lines.map(l => [l.value, l.refs.join(','), l.footprint, l.lcsc, ...(mpn ? [l.mpn ?? ''] : [])])])
 }
 
-/**
- * Gehäuse aus der KiCad-Bibliothek, deren Nulllage JLCPCB anders zählt (Werte der gängigen Umrechnungstabellen,
- * z. B. kicad-jlcpcb-tools). Der Wert wird zur Drehung addiert.
- */
-const KICAD_ROT: [RegExp, number][] = [
-  [/^SOT-223/i, 180], [/^SOT-23/i, 180], [/^SOT-353|^SOT-363|^SC-70/i, 180], [/^SOT-89/i, 180], [/^SOT-143/i, 180], [/^D_SOT-23/i, 180],
-  [/^(SOIC|SOP|SSOP|TSSOP|MSOP|VSSOP|HTSSOP|TSOP)-/i, 270], [/^(QFN|DFN|LQFP|TQFP|VQFN|UQFN|WQFN|VSON|WSON|SON)-/i, 270],
-  [/^CP_Elec_|^CP_EIA/i, 180], [/^LED_WS2812B_PLCC4|^LED_SK6812_PLCC4/i, 180]
-]
 export const fpName = (lib: string) => lib.split(':').pop() ?? lib
-/** Stammt der Footprint aus der KiCad-Bibliothek (nur dann gilt die Umrechnungstabelle)? */
-export function isKicadFootprint(board: Board, f: Footprint): boolean {
-  if (board.source === 'kicad') return true
-  return board.source === 'boardlab' && f.lib.includes(':') && !/^(EasyEDA|LCSC|Eigene|MountingHole):/i.test(f.lib)
-}
-/** Tabellenwert für ein Gehäuse aus der KiCad-Bibliothek (0 = keine Abweichung bekannt). */
-export function kicadRotationHint(f: Footprint): number {
-  const n = fpName(f.lib)
-  for (const [re, deg] of KICAD_ROT) if (re.test(n)) return deg
-  return 0
-}
-export interface CplCorrection { deg: number; from: 'eigene' | 'tabelle' | '' }
+/** Drehkorrektur für die JLC-Bestückungsliste; sure=false → Drehung ist nicht belegt und muss in der Bestellvorschau angesehen werden (why = Grund). */
+export type CplCorrection = CplZero
+/** Schlüssel für Board.cplZero: LCSC-Nummer und Bauform – die Nulllage gehört zum bestellten Teil, nicht zur Bauform allein. */
+export const cplKey = (f: Footprint) => `${lcscOf(f.props)}|${fpName(f.lib)}`
 /**
- * Drehkorrektur für die JLC-Bestückungsliste. Eigene Werte (in der Bestückungsvorschau gesetzt) gelten für beide Seiten;
- * der Tabellenwert nur oben, weil die Umrechnung für die Unterseite je Bestücker-Vorschau verschieden ausfällt.
+ * Reihenfolge: eigener Wert (in der Bestückungsvorschau gesetzt) → Abgleich mit der Katalog-Bauform der LCSC-Nummer (Board.cplZero,
+ * siehe learnCplZero) → Bauform (cplZero.ts). Gilt für beide Seiten; gezählt wird immer in der Draufsicht der Bauform.
  */
 export function cplCorrection(board: Board, f: Footprint): CplCorrection {
   const own = board.cplRot?.[fpName(f.lib)]
-  if (own !== undefined) return { deg: ((own % 360) + 360) % 360, from: 'eigene' }
-  if (f.side === 'top' && isKicadFootprint(board, f)) { const d = kicadRotationHint(f); if (d) return { deg: d, from: 'tabelle' } }
-  return { deg: 0, from: '' }
+  if (own !== undefined && Number.isFinite(own)) return { deg: ((own % 360) + 360) % 360, from: 'eigene', sure: true, why: 'von Hand gesetzt' }
+  const cat = lcscOf(f.props) ? board.cplZero?.[cplKey(f)] : undefined
+  if (cat !== undefined && Number.isFinite(cat)) return { deg: ((cat % 360) + 360) % 360, from: 'katalog', sure: true, why: `mit der Katalog-Bauform von ${lcscOf(f.props)} abgeglichen` }
+  return familyZero(board, f)
 }
-export const cplParts = (board: Board) => board.footprints.filter(f => !f.excludeFromPos && !f.dnp && f.ref && !f.tht && f.pads.some(p => p.type === 'smd') && !isFiducial(f))
-
-/** CPL im JLCPCB-Format. Koordinaten wie im KiCad-Gerber (y negiert), Drehung mit Korrektur für die JLC-Nulllage. */
-export function jlcCplCsv(board: Board): string {
-  const rows: string[][] = [['Designator', 'Val', 'Package', 'Mid X', 'Mid Y', 'Rotation', 'Layer']]
-  const parts = cplParts(board)
-  parts.sort((a, b) => refSort(a.ref, b.ref))
-  for (const f of parts) {
-    const rot = (((f.rot + cplCorrection(board, f).deg) % 360) + 360) % 360
-    rows.push([f.ref, f.value, fpName(f.lib), `${f.at.x.toFixed(4)}mm`, `${(-f.at.y).toFixed(4)}mm`, String(+rot.toFixed(2)), f.side === 'top' ? 'top' : 'bottom'])
+/** Merkt sich die Nulllagen aus den Katalog-Bauformen (nur eindeutige). Gibt dieselbe Platine zurück, wenn nichts dazukommt. */
+export function learnCplZero(board: Board, parts: Record<string, { footprint?: Footprint; pins?: CatalogPin[] } | null | undefined>): Board {
+  const out: Record<string, number> = { ...(board.cplZero ?? {}) }
+  let changed = false
+  for (const f of cplParts(board)) {
+    const p = parts[lcscOf(f.props)]
+    if (!p?.footprint) continue
+    const r = catalogFit(board, f, p.footprint, p.pins), key = cplKey(f)
+    if (r.fit && r.sure) { if (out[key] !== r.deg) { out[key] = r.deg; changed = true } } else if (key in out) { delete out[key]; changed = true }
   }
-  return csv(rows)
+  return changed ? { ...board, cplZero: out } : board
+}
+/** Teile, die der Automat setzt: SMD und gemischte (SMD-Pads mit Durchsteck-Laschen). Rein bedrahtete stehen nicht darin. */
+export const cplParts = (board: Board) => board.footprints.filter(f => !f.excludeFromPos && !f.dnp && f.ref && isPlaced(f) && !isFiducial(f))
+
+/** Eine Zeile der Bestückungsliste: Mitte (y nach oben wie im Gerber) und Drehung, wie sie in der Datei stehen. */
+export interface CplRow { ref: string; value: string; pkg: string; x: number; y: number; rot: number; side: 'top' | 'bottom'; zero: CplCorrection }
+export function cplRow(board: Board, f: Footprint): CplRow {
+  const zero = cplCorrection(board, f), c = placementCenter(f)
+  // unten zählt die Ansicht von unten: 180° − Drehung (Herleitung in cplZero.ts)
+  const rot = +((((f.side === 'top' ? f.rot : 180 - f.rot) + zero.deg) % 360 + 360) % 360).toFixed(2) % 360
+  return { ref: f.ref, value: f.value, pkg: fpName(f.lib), x: c.x, y: -c.y, rot, side: f.side, zero }
+}
+export const cplRows = (board: Board): CplRow[] => cplParts(board).sort((a, b) => refSort(a.ref, b.ref)).map(f => cplRow(board, f))
+/** Teile, deren Drehung in der Liste nicht belegt ist, zusammengefasst nach Bauform – nie stillschweigend ausgeben. */
+export function cplToCheck(board: Board): { refs: string[]; pkg: string; why: string }[] {
+  const m = new Map<string, { refs: string[]; pkg: string; why: string }>()
+  for (const r of cplRows(board)) if (!r.zero.sure) { const k = r.pkg + '|' + r.zero.why, g = m.get(k); if (g) g.refs.push(r.ref); else m.set(k, { refs: [r.ref], pkg: r.pkg, why: r.zero.why }) }
+  return [...m.values()]
+}
+/** Begleittext zur Bestückungsliste; '' = jede Drehung ist belegt. */
+export function cplCheckText(board: Board): string {
+  const l = cplToCheck(board)
+  if (!l.length) return ''
+  return ['Bestückungsliste: Drehung dieser Bauteile bitte in der Bestellvorschau prüfen (Pin 1 bzw. Kathode).', 'Die Datei enthält für sie den wahrscheinlichsten Wert, er ist aber nicht belegt.', '', ...l.map(g => `${g.refs.join(', ')}  (${g.pkg}): ${g.why}`)].join('\r\n') + '\r\n'
+}
+
+/** CPL im JLCPCB-Format. Koordinaten wie im KiCad-Gerber (y negiert), Mitte aus den Pads, Drehung in der Zählweise von JLCPCB. */
+export function jlcCplCsv(board: Board): string {
+  const mm = (v: number) => `${(+v.toFixed(4) || 0).toFixed(4)}mm`
+  return csv([['Designator', 'Val', 'Package', 'Mid X', 'Mid Y', 'Rotation', 'Layer'], ...cplRows(board).map(r => [r.ref, r.value, r.pkg, mm(r.x), mm(r.y), String(r.rot), r.side])])
 }

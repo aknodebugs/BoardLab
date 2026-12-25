@@ -5,8 +5,9 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const outs = ['out/main/index.js', 'out/main/liveWorker.js', 'out/preload/index.js', 'out/renderer/index.html'].map(p => join(root, p)).filter(existsSync)
-if (!existsSync(join(root, 'out/main/index.js'))) process.exit(1)
+const outs = ['out/main/index.js', 'out/main/liveWorker.js', 'out/preload/index.cjs', 'out/renderer/index.html'].map(p => join(root, p))
+const missing = outs.find(p => !existsSync(p))
+if (missing) { console.log('Der Build ist unvollständig (' + missing.slice(root.length + 1) + ' fehlt) – BoardLab wird neu gebaut ...'); process.exit(1) }
 // der älteste Teil des Builds zählt
 const built = Math.min(...outs.map(p => statSync(p).mtimeMs))
 let newest = 0, which = ''

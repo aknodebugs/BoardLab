@@ -1,0 +1,17 @@
+/* Bereiche der Bestellampel: Zustand, Befund und Deckung (geprüft / offen) */
+.oar { border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel2); margin: 8px 0 10px; overflow: hidden; }
+.oar h4, .oar li { display: grid; gap: 1px 8px; align-items: center; }
+.oar h4 { grid-template-columns: minmax(0, 1fr) 52px 44px; margin: 0; padding: 6px 10px; font-size: 11.5px; font-weight: var(--fw-semi); color: var(--dim); background: var(--panel3); }
+.oar h4 span + span { text-align: right; font-weight: var(--fw-reg); font-size: 11px; }
+.oar ul { list-style: none; margin: 0; padding: 0; }
+.oar li { grid-template-columns: 20px minmax(0, 1fr) 52px 44px; padding: 6px 10px; border-top: 1px solid var(--line-soft); }
+.oar li:first-child { border-top: 0; }
+.oar li.bad { background: var(--error-bg); }
+.oar li b { font-size: 12.5px; font-weight: var(--fw-semi); } .oar li b em { font-style: normal; font-weight: var(--fw-reg); font-size: 11px; margin-left: 6px; color: var(--dim); }
+.oar li.bad b em { color: var(--error); }
+.oar li small { display: block; font-size: 11px; line-height: 1.4; color: var(--dim); overflow-wrap: anywhere; }
+.oar .n { text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--dim); } .oar .n.open { color: var(--warn); }
+/* lange Werte und Bauformnamen brechen um, statt die Leiste zu verbreitern */
+.tbl.bom td:nth-child(2) { overflow-wrap: anywhere; }
+/* schmales Fenster: fünf Spalten ohne Querrollen */
+@media (max-width: 1300px) { table.tbl.bom th, table.tbl.bom td { padding-left: 2px; padding-right: 2px; } table.tbl.bom th { font-size: 11px; } }

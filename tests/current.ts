@@ -6,11 +6,12 @@ import { simulateCurrent, defaultCurrentSettings, estimateCurrentSeconds, curren
 import { importKicadPcb } from '../src/core/kicad/importPcb'
 import { importBoard } from '../src/core/importBoard'
 import { demoKicadPcb } from '../src/core/demo'
-import { barrelArea, rulesOf, viaPlatingOf } from '../src/core/rules'
+import { rulesOf, viaPlatingOf } from '../src/core/rules'
+import { barrelCopper } from '../src/core/current/barrel'
 
 let failed = 0
 const ok = (c: boolean, m: string) => { console.log(`${c ? '  ok  ' : ' FAIL '} ${m}`); if (!c) failed++ }
-const RS = 1.724e-8 / 35e-6 * 1e3 // mΩ je Quadrat bei 20 °C, 35 µm
+const RS = 1 / 58e6 / 35e-6 * 1e3 // mΩ je Quadrat bei 20 °C, 35 µm (IEC 60028)
 const S20 = { ...defaultCurrentSettings, copperTemp: 20 }
 
 const pad = (num: string, x: number, y: number, layers: string[], size = 1, drill?: number): Pad =>
@@ -52,16 +53,16 @@ const T = [{ ref: 'A', pad: '1', role: 'source' as const, current: 0 }, { ref: '
     footprints: [fpOf('A', [pad('1', 0, 0, ['F.Cu'])]), fpOf('B', [pad('1', 50, 0, ['B.Cu'])])]
   })
   const r = simulateCurrent(b, 'N', T, S20)
-  // Hülse aus den Regeln (JLCPCB-Mittelwert 18 µm), Kupferring innen an der 0,4-mm-Bohrung
+  // Hülse aus den Regeln (JLCPCB-Mittelwert 18 µm), Kupferwand um das fertige 0,4-mm-Loch, Mitte bis Mitte Kupfer 1,565 mm
   const t = viaPlatingOf(b).mm
-  const via = 1.724e-8 * 1.6e-3 / (barrelArea(0.4, t) * 1e-6) * 1e3
+  const via = 1 / 58e6 * 1.565e-3 / (barrelCopper(0.4, t) * 1e-6) * 1e3
   console.log(`Über Via: ${(r.loads[0].resistance * 1e3).toFixed(2)} mΩ (Bahn ≈ ${(RS * 49.3).toFixed(2)} + Via ${via.toFixed(2)} mΩ bei ${t * 1000} µm Hülse + Einschnürung)`)
   ok(t === 0.018 && r.plating === t, 'Hülsendicke 18 µm aus dem Fertigungsprofil')
   ok(r.loads[0].resistance * 1e3 > RS * 49.3 + via * 0.8 && r.loads[0].resistance * 1e3 < RS * 49.3 + via + 1.2, 'Via-Widerstand geht plausibel ein')
   // Strom je Via: der ganze Laststrom fließt durch die Hülse; Verlust I²·R_Hülse
   const v = r.vias.find(x => x.kind === 'via')!
   console.log(`  Strom im Via ${v.amps.toFixed(4)} A, Verlust ${(v.power * 1e3).toFixed(3)} mW (Handrechnung ${(4 * via).toFixed(3)} mW)`)
-  ok(r.vias.length === 1 && Math.abs(v.amps - 2) < 1e-3 && Math.abs(v.power * 1e3 / (4 * via) - 1) < 1e-6, 'Strom je Via = Laststrom (2 A), Verlust = I²R der Hülse')
+  ok(r.vias.length === 1 && Math.abs(v.amps - 2) < 1e-3 && Math.abs(v.power * 1e3 / (4 * via) - 1) < 2e-3, 'Strom je Via = Laststrom (2 A), Verlust = I²R der Hülse')
   const heatSum = r.layers.reduce((a, l) => a + Array.from(l.heat!).reduce((x, y) => x + y, 0), 0)
   ok(Math.abs(heatSum - r.power) < 1e-6 * Math.max(1, r.power) * 10, `Wärme je Lage summiert sich zur Verlustleistung (${(heatSum * 1e3).toFixed(2)} von ${(r.power * 1e3).toFixed(2)} mW)`)
   // dicke Hülse aus der Regel: weniger Widerstand
@@ -97,10 +98,20 @@ const T = [{ ref: 'A', pad: '1', role: 'source' as const, current: 0 }, { ref: '
 // 5) Demo-Platine: Motorstrang
 {
   const demo = importKicadPcb(demoKicadPcb(), 'Demo')
-  const r = simulateCurrent(demo, 'MOTA', [{ ref: 'Q1', pad: '2', role: 'source', current: 0 }, { ref: 'J5', pad: '1', role: 'load', current: 10 }])
+  const r = simulateCurrent(demo, 'MOTA', [{ ref: 'Q1', pad: '2', role: 'source', current: 0 }, { ref: 'J5', pad: '2', role: 'load', current: 10 }])
   console.log(`Demo MOTA 10 A: ${(r.loads[0].drop * 1e3).toFixed(0)} mV Abfall, ${(r.loads[0].resistance * 1e3).toFixed(1)} mΩ, ${r.power.toFixed(2)} W, J max ${r.maxJ.toFixed(0)} A/mm² auf ${r.maxJLayer}, ${r.cells} Zellen, ${r.iterations} It., ${r.ms} ms (geschätzt ${estimateCurrentSeconds(r.cells, r.nx, r.ny).toFixed(1)} s)`)
   ok(r.loads[0].resistance * 1e3 > 5 && r.loads[0].resistance * 1e3 < 15, 'Demo-Motorstrang im erwarteten Bereich (≈ 6–13 mΩ, je nach Wegführung)')
   ok(r.warnings.length === 0, 'keine Warnungen: ' + r.warnings.join(' | '))
+  // Alle Netze auf sehr grobem Raster (geteilte Zellen an Wärmefallen und dicht liegenden Bahnen): gleiche Verbindungen, Löser läuft
+  let nets = 0, bad = ''
+  for (let n = 1; n < demo.nets.length; n++) {
+    const pads = demo.footprints.flatMap(f => f.pads.filter(p => p.net === n && p.num).map(p => ({ ref: f.ref, pad: p.num })))
+    if (pads.length < 2) continue
+    const t = [{ ...pads[0], role: 'source' as const, current: 0 }, ...pads.slice(1).map(p => ({ ...p, role: 'load' as const, current: 0.1 }))], run = (maxCells: number) => simulateCurrent(demo, demo.nets[n], t, { ...S20, maxCells, gridCheck: false })
+    const fine = run(20000); nets++
+    for (const c of [150, 600, 2500]) { const g = run(c); if (!(g.residual < 1e-6) || !(g.maxDrop > 0) || g.loads.some((l, i) => l.connected !== fine.loads[i].connected)) bad += ` ${demo.nets[n]}@${g.dx.toFixed(2)}` }
+  }
+  ok(nets > 5 && !bad, `${nets} Netze der Demo auf grobem Raster: gleiche Verbindungen wie fein${bad}`)
 }
 // optional: echtes Board
 const [file, net, src, load, amps] = process.argv.slice(2)

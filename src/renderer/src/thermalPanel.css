@@ -1,0 +1,30 @@
+/* Schritt „Strom & Wärme": Ergebnis der Wärmerechnung (thermalPanel.tsx) */
+.thtbl th.r, .thtbl td.r { text-align: right; }
+.thtbl td.r { white-space: nowrap; }
+.thtbl td small { display: block; font-size: 11px; color: var(--dim); }
+.thtbl td:last-child { text-align: right; }
+.thtbl .chip { margin-left: 0; }
+.chart.thchart text { font-size: 11px; }
+.field.thaxis .seg { flex: 1; max-width: 250px; }
+.thplanes { margin: 8px 0 12px; }
+/* Suche und Umschalter „offen" in einer Zeile */
+.thfind { display: flex; gap: 6px; margin-bottom: 8px; }
+.thfind .search { flex: 1; margin: 0; }
+.thfind button { flex: none; padding: 4px 10px; font-size: 12px; }
+.thfind button.on { border-color: var(--accent); background: var(--accent-soft); }
+/* Angaben neben Überschriften der Seitenleiste nie unter 11 px */
+aside h2 > small, aside h3 > small, aside summary > small { font-size: 11px; }
+/* schmale Seitenleiste (1100 px breites Fenster): Tabellen und Karten bleiben in der Spalte */
+.tbl.thtbl th, .tbl.thtbl td { padding-inline: 3px; }
+.thtbl .chip { padding-inline: 5px; }
+.thcards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.thcards .stat { padding: 9px 8px; }
+.thcards .stat b { overflow: hidden; text-overflow: ellipsis; }
+/* Rechnen: Hauptknopf mit „Abbrechen" daneben, einzelne Läufe klein darunter */
+.runrow { display: flex; gap: 8px; margin-top: 14px; }
+.runrow .run { flex: 1; min-width: 0; margin: 0; }
+.runmore { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 6px 0 2px; }
+.runmore .link { padding: 2px 0; font-size: 12px; }
+.runmore .link:disabled { color: var(--faint); cursor: default; text-decoration: none; }
+.bnask .f .decf { align-items: flex-start; }
+.bnask .f .decf .num em { min-width: 0; }

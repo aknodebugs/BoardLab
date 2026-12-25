@@ -4,7 +4,7 @@
 // Die Werte folgen den Datenblatt-Grundschaltungen; vor der Fertigung gehören sie trotzdem gegen das Datenblatt geprüft.
 import type { Vec2 } from '../model'
 import type { LibSymbol } from '../library/kicadLib'
-import { addLabel, addPower, addSymbol, addWires, buildNetlist, pinEnd, snapGrid, symbolBox, symbolPins, toggleNc, toSheet, type Schematic } from './schematic'
+import { addLabel, addPower, addSymbol, addWires, buildNetlist, pinEnd, powerKey, snapGrid, symbolBox, symbolPins, toggleNc, toSheet, type Schematic } from './schematic'
 
 export interface BlockPart {
   key: string
@@ -515,14 +515,14 @@ export interface InsertResult { sch: Schematic; refs: Record<string, string>; ne
 const G = 2.54
 const r2 = (v: number) => Math.round(v * 100) / 100
 
-function build(s0: Schematic, block: CircuitBlock, defs: Map<string, LibSymbol>, origin: Vec2, names: Record<string, string>): InsertResult {
+function build(s0: Schematic, block: CircuitBlock, defs: Map<string, LibSymbol>, origin: Vec2, names: Record<string, string>, taken?: Iterable<string>): InsertResult {
   let s = s0
   const refs: Record<string, string> = {}, index: Record<string, number> = {}
   for (const p of block.parts) {
     const def = defs.get(p.symbol)
     if (!def) throw new Error(`Symbol ${p.symbol} fehlt in der Bibliothek.`)
     if (def.units > 1) throw new Error(`Symbol ${p.symbol} hat mehrere Teile – in Bausteinen nicht unterstützt.`)
-    s = addSymbol(s, p.symbol, def, { x: origin.x + p.at[0] * G, y: origin.y + p.at[1] * G }, { rot: p.rot ?? 0, value: p.value, footprint: p.footprint })
+    s = addSymbol(s, p.symbol, def, { x: origin.x + p.at[0] * G, y: origin.y + p.at[1] * G }, { rot: p.rot ?? 0, value: p.value, footprint: p.footprint, taken })
     const i = s.symbols.length - 1
     index[p.key] = i; refs[p.key] = s.symbols[i].ref
   }
@@ -549,7 +549,7 @@ function build(s0: Schematic, block: CircuitBlock, defs: Map<string, LibSymbol>,
       s = addWires(s, [p.at, end])
       if (n.kind === 'power') {
         // Symbol so drehen, dass es vom Pin weg zeigt (Masse zeigt von Haus aus nach unten, Versorgung nach oben)
-        let d = /^(A|D|P)?GND|^VSS|^0V$/i.test(name) ? { x: 0, y: 1 } : { x: 0, y: -1 }, rot = 0
+        let d = powerKey(name) === 'power:GND' ? { x: 0, y: 1 } : { x: 0, y: -1 }, rot = 0
         while ((d.x !== p.dir.x || d.y !== p.dir.y) && rot < 360) { d = { x: d.y, y: -d.x }; rot += 90 }
         s = addPower(s, name, end, rot % 360)
       } else s = addLabel(s, end, name)
@@ -566,8 +566,11 @@ function build(s0: Schematic, block: CircuitBlock, defs: Map<string, LibSymbol>,
  * rename: andere Namen für Versorgung und Anschlüsse (z. B. { '+5V': 'VBUS' }). Interne Netze bekommen bei Bedarf eine
  * laufende Nummer, damit ein zweiter Baustein der gleichen Art nicht mit dem ersten verbunden wird.
  */
-export function insertBlock(s: Schematic, block: CircuitBlock, defs: Map<string, LibSymbol>, rename: Record<string, string> = {}): InsertResult {
-  const used = new Set(buildNetlist(s).nets.filter(n => n.named).map(n => n.name.toUpperCase()))
+export function insertBlock(s: Schematic, block: CircuitBlock, defs: Map<string, LibSymbol>, rename: Record<string, string> = {}, board?: { taken?: Iterable<string>; nets?: Iterable<string> }): InsertResult {
+  // Bauteile und Netze, die nur auf der Platine stehen (eingelesene Platine ohne Schaltplan), sind ebenfalls belegt: Sonst übernähme
+  // „Auf die Platine" deren R1 und hängte ihn an andere Netze
+  const taken = board?.taken ? [...board.taken] : undefined
+  const used = new Set([...buildNetlist(s).nets.filter(n => n.named).map(n => n.name), ...(board?.nets ?? [])].map(n => n.toUpperCase()))
   const names: Record<string, string> = {}
   for (const n of block.nets) {
     const want = (rename[n.name] ?? '').trim() || n.name
@@ -578,12 +581,12 @@ export function insertBlock(s: Schematic, block: CircuitBlock, defs: Map<string,
   }
   const dup = Object.values(names).map(n => n.toUpperCase()).filter((n, i, a) => a.indexOf(n) !== i)
   if (dup.length) throw new Error(`Zwei Netze des Bausteins hätten denselben Namen (${dup[0]}) und wären damit verbunden.`)
-  const probe = build(s, block, defs, { x: 0, y: 0 }, names)
+  const probe = build(s, block, defs, { x: 0, y: 0 }, names, taken)
   let bottom = 20.32
   for (const y of s.symbols) bottom = Math.max(bottom, symbolBox(s, y)[3] + 15.24)
   for (const l of s.labels) bottom = Math.max(bottom, l.at.y + 10.16)
   const origin = snapGrid({ x: 30.48 - probe.box[0], y: bottom - probe.box[1] }, G)
-  const res = build(s, block, defs, origin, names)
+  const res = build(s, block, defs, origin, names, taken)
   check(res, block, s)
   return res
 }

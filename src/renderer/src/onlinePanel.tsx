@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { LibFootprint, LibSymbol } from '@core/library/kicadLib'
-import { api, lcscPart } from './partSource'
+import { api, lcscPart, post } from './partSource'
+import { errText, Latest } from './asyncGuard'
+import { webLink } from './links'
 import { parseDigikeySearch, parseJlcSearch, type EasyedaPart, type OnlinePart } from '@core/library/online'
 import { announceSortiment } from '@core/export/bomPrice'
 import { FootprintSvg, SymbolSvg } from './libraryPanel'
@@ -26,7 +28,14 @@ export function OnlineBrowser({ source, head, onPreview, onPlace, onPlaceSymbol,
   const [cat, setCat] = useState('')
   const [onlyBasic, setOnlyBasic] = useState(false)
   // nach „Jetzt aktualisieren" auch eine offene Stückliste auf den neuen Stand bringen
-  const loadStock = (refresh = false) => { setErr(''); if (refresh) setStock(null); api<{ built: string }>('/ext/jlc/stock' + (refresh ? '?refresh=1' : '')).then(j => { setStock({ hits: parseJlcSearch(j).hits, built: j.built }); if (refresh) announceSortiment(window) }).catch(e => setErr((e as Error).message)) }
+  const stockAsk = useRef(new Latest()), stockRef = useRef(stock); stockRef.current = stock
+  const loadStock = (refresh = false) => {
+    const old = stockRef.current
+    setErr(''); if (refresh) setStock(null)
+    stockAsk.current.ask(api<{ built: string }>('/ext/jlc/stock' + (refresh ? '?refresh=1' : '')), (j, fresh) => { if (!fresh) return; setStock({ hits: parseJlcSearch(j).hits, built: j.built }); if (refresh) announceSortiment(window) })
+      // ohne Netz bleibt das bisherige Sortiment stehen, mit seinem Stand – besser als eine leere Liste
+      .catch(e => { setErr(errText(e)); if (refresh) setStock(s => s ?? old) })
+  }
   useEffect(() => { if (source === 'lcsc') loadStock() }, [source]) // eslint-disable-line react-hooks/exhaustive-deps
   const cats = useMemo(() => [...new Set((stock?.hits ?? []).map(h => h.category).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [stock])
   const shown = useMemo(() => {
@@ -39,14 +48,15 @@ export function OnlineBrowser({ source, head, onPreview, onPlace, onPlaceSymbol,
   const list = inStock ? shown.slice(0, 300) : res?.hits ?? []
   useEffect(() => { input.current?.focus(); if (source === 'digikey') api<{ digikey: boolean }>('/ext/status').then(s => setDkReady(s.digikey)).catch(e => { setDkReady(false); setErr((e as Error).message) }) }, [source])
 
+  const running = useRef(false)
   const search = async () => {
     const q = query.trim()
-    if (q.length < 2 || busy) return
-    setBusy(true); setErr('')
+    if (q.length < 2 || running.current) return
+    running.current = true; setBusy(true); setErr('')
     try {
       const j = await api<unknown>(`/ext/${source === 'lcsc' ? 'search' : 'digikey'}?q=${encodeURIComponent(q)}`)
       setRes(source === 'lcsc' ? parseJlcSearch(j) : parseDigikeySearch(j)); setSel(null)
-    } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
+    } catch (e) { setErr(errText(e)) } finally { running.current = false; setBusy(false) }
   }
 
   return (
@@ -86,8 +96,8 @@ export function OnlineBrowser({ source, head, onPreview, onPlace, onPlaceSymbol,
         {sel && source === 'lcsc' && <LcscDetail key={sel.code} hit={sel} onPreview={onPreview} onPlace={onPlace} onPlaceSymbol={onPlaceSymbol} pickFor={pickFor} onPick={onPick} showPdf={showPdf} />}
         {sel && source === 'digikey' && <PartSheet p={sel} right={<>
           <h2>Datenblatt</h2>
-          {sel.datasheet ? <button className="primary wide" onClick={() => showPdf({ title: sel.mpn || sel.code, url: sel.datasheet })}>Datenblatt ansehen</button> : <div className="hint">Kein Datenblatt hinterlegt.</div>}
-          {sel.url && <a className="btn second" href={sel.url} target="_blank" rel="noreferrer">Bei DigiKey ansehen</a>}
+          {webLink(sel.datasheet) ? <button className="primary wide" onClick={() => showPdf({ title: sel.mpn || sel.code, url: webLink(sel.datasheet) })}>Datenblatt ansehen</button> : <div className="hint">Kein Datenblatt hinterlegt.</div>}
+          {webLink(sel.url) && <a className="btn second" href={webLink(sel.url)} target="_blank" rel="noreferrer">Bei DigiKey ansehen</a>}
         </>} />}
       </div>
     </>
@@ -103,10 +113,10 @@ function LcscDetail({ hit, onPreview, onPlace, onPlaceSymbol, pickFor, onPick, s
     let dead = false
     lcscPart(hit.code).then(d => {
       if (dead) return
-      if (d.part) setPart({ ...d.part, jlc: hit.jlc, datasheet: d.part.datasheet || hit.datasheet })
+      if (d.part) setPart({ ...d.part, jlc: hit.jlc ?? d.part.jlc, datasheet: d.part.datasheet || hit.datasheet })
       setEe(d.ee); setSym(d.sym)
       setState('')
-    }).catch(e => { if (!dead) setState((e as Error).message) })
+    }).catch(e => { if (!dead) setState(errText(e)) })
     return () => { dead = true }
   }, [hit])
   return (
@@ -124,7 +134,7 @@ function LcscDetail({ hit, onPreview, onPlace, onPlaceSymbol, pickFor, onPick, s
         {onPlace && <button className="wide" disabled={!ee?.lf} onClick={() => ee?.lf && onPlace(ee.lf)}>Auf Platine platzieren</button>}
         <button className="wide" disabled={!ee?.lf} onClick={() => ee?.lf && onPreview(ee.lf)}>In 3D ansehen</button>
         <div className="hint">{!ee ? state : !ee.lf ? ee.notes.join(' ') : ee.model ? 'Mit dem 3D-Modell von EasyEDA.' : 'Ohne 3D-Modell – BoardLab erzeugt die Bauform aus den Maßen.'}{ee?.lf && ee.notes.length ? ' ' + ee.notes.join(' ') : ''}</div>
-        {part.url && <a className="btn second" href={part.url} target="_blank" rel="noreferrer">Bei LCSC ansehen</a>}
+        {webLink(part.url) && <a className="btn second" href={webLink(part.url)} target="_blank" rel="noreferrer">Bei LCSC ansehen</a>}
       </>} />
   )
 }
@@ -169,7 +179,7 @@ function DigikeySetup({ onDone }: { onDone(): void }) {
   const [id, setId] = useState(''), [secret, setSecret] = useState(''), [msg, setMsg] = useState(''), [busy, setBusy] = useState(false)
   const save = async () => {
     setBusy(true); setMsg('')
-    try { await api('/ext/settings', { method: 'POST', body: JSON.stringify({ digikeyId: id, digikeySecret: secret }) }); onDone() } catch (e) { setMsg((e as Error).message) } finally { setBusy(false) }
+    try { await post('/ext/settings', { digikeyId: id, digikeySecret: secret }); onDone() } catch (e) { setMsg(errText(e)) } finally { setBusy(false) }
   }
   return (
     <div className="libempty">

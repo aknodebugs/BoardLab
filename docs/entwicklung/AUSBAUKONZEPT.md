@@ -25,7 +25,7 @@ Zielbild: BoardLab ist ein PCB-Werkzeug, das jeden Schritt deterministisch prüf
   - Makro-Werkzeuge `run_checks`, `ask_user` und `snapshot`. Jede ändernde Aktion meldet den Prüfstand vorher und nachher.
   - Adressen im eigenen Netz (heute stillschweigend erlaubt) nur noch nach ausdrücklicher Freigabe mit Warnung.
   - Leitlinie: Das LLM übersetzt Absicht und Text. Rechnen, Platzieren, Verlegen und Prüfen bleiben deterministisch.
-- *Warum besser:* Flux, Quilter, DeepPCB und CELUS laufen in der Cloud und rechnen nach Credits ab. Die KiCad- und EasyEDA-MCPs sind für Claude-Clients gebaut.
+- *Warum besser:* Vergleichbare Dienste laufen in der Cloud und rechnen nach Verbrauch ab.
 - *Aufwand:* klein bis mittel. Die Profile werden erst nach der ersten Messung eingeschätzt.
 
 **H2 – Kein Einsperren: Projekte rein und raus, ohne Datenverlust**

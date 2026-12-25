@@ -1,5 +1,5 @@
 // Lagen wählen (neues Projekt) und im laufenden Projekt ändern – mit Querschnitt, Preis und Vorschau, was passiert.
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { Board } from '@core/model'
 import { isInner, LAYER_CHOICES, LAYER_INFO, layerUse, planLayers, recommendLayers, setLayerCount, stackNames, type Dispose, type LayerResult } from '@core/edit/layers'
@@ -10,7 +10,12 @@ const INNER = ['#46a758', '#f5a524', '#12a594', '#8e4ec6', '#d6409f'] // wie lay
 const cuColor = (l: string, all: string[]) => l === 'F.Cu' ? '#e5484d' : l === 'B.Cu' ? '#3b82f6' : INNER[Math.max(0, all.indexOf(l) - 1) % INNER.length]
 export const cuLabel = (l: string) => l === 'F.Cu' ? 'Kupfer oben' : l === 'B.Cu' ? 'Kupfer unten' : 'Kupfer innen ' + l.replace(/\D/g, '')
 /** Dialog über allem (nicht im Layout-Bereich gefangen) */
-export const Modal = ({ children, onClose }: { children: ReactNode; onClose: () => void }) => createPortal(<div className="dlgback" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>{children}</div>, document.body)
+export function Modal({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null)
+  // Ohne Fokus im Dialog kämen Esc und Tab nicht bei ihm an
+  useEffect(() => { const b = box.current, d = b?.querySelector<HTMLElement>('.dlg'); if (d && !b!.contains(document.activeElement)) { d.tabIndex = -1; d.focus({ preventScroll: true }) } }, [])
+  return createPortal(<div className="dlgback" ref={box} onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>{children}</div>, document.body)
+}
 const pl = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 const usd = (n: number) => n.toFixed(2).replace('.', ',') + ' $'
 

@@ -2,6 +2,7 @@
 // übernehmen, Rechteck und Abrundung als fertige Bausteine, und aus geschlossenen Konturen wieder Umriss,
 // Ausschnitte oder Bestückungsdruck machen.
 import type { Board, Graphic, Vec2 } from '../model'
+import { drillPos } from '../geom'
 import { cornerInfo } from '../edit/fillet'
 import { addConstraint, addEntity, addPoint, arcAngles, emptySketch, ent, entPoints, pt, radiusOf, remove, solve, type NewConstraint, type SkEntity, type Sketch } from './sketch'
 
@@ -85,7 +86,7 @@ function addCurves(s: Sketch, curves: Curve[], proj: boolean): { sketch: Sketch;
 /** Bohrungen der Platine (Befestigungslöcher und große Bohrungen) als Kreise */
 export function boardHoles(b: Board, minDrill = 2): { c: Vec2; r: number }[] {
   const out: { c: Vec2; r: number }[] = []
-  for (const f of b.footprints) for (const p of f.pads) if (p.drill && (p.type === 'np_thru' || p.drill.d >= minDrill) && !p.drill.w) out.push({ c: p.at, r: p.drill.d / 2 })
+  for (const f of b.footprints) for (const p of f.pads) if (p.drill && (p.type === 'np_thru' || p.drill.d >= minDrill) && !p.drill.w) out.push({ c: drillPos(p), r: p.drill.d / 2 })
   return out
 }
 

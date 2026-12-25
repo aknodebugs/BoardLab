@@ -9,6 +9,7 @@ import {
   type FieldEdit, type FieldKey, type PartRow
 } from '@core/schematic/fields'
 import { Modal } from './layerDialog'
+import { pendingCell } from './schematic/pendingCell'
 import { refillZones } from '@core/edit/pour'
 import { loadIndex } from './libraryPanel'
 import { lcscPart, loadFootprint } from './partSource'
@@ -50,14 +51,19 @@ function move(el: HTMLInputElement, dir: number) {
   if (next) { next.focus(); next.select() }
 }
 
+/** Zelle, in der gerade getippt wird: Schließen und Übernehmen tragen sie vorher ein */
+const typed = pendingCell()
 /** Textzelle: übernimmt bei Enter oder beim Verlassen; Escape nimmt die Eingabe zurück, Strg+V mit Zeilen verteilt nach unten. */
 function Cell({ value, ph, r, c, list, onCommit, onLines }: { value: string; ph: string; r: number; c: string; list?: string; onCommit(v: string): void; onLines(lines: string[]): void }) {
   const [t, setT] = useState(value)
   const skip = useRef(false)
   useEffect(() => { setT(value) }, [value])
-  const commit = () => { if (skip.current) { skip.current = false; return } if (t !== value) onCommit(t) }
+  const mine = useRef<(() => void) | null>(null)
+  const done = () => { typed.close(mine.current); mine.current = null }
+  useEffect(() => done, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const commit = () => { done(); if (skip.current) { skip.current = false; return } if (t !== value) onCommit(t) }
   return <input value={t} placeholder={ph} list={list} spellCheck={false} data-r={r} data-c={c}
-    onChange={e => setT(e.target.value)} onBlur={commit}
+    onChange={e => { const v = e.target.value; setT(v); done(); if (v !== value) { mine.current = () => onCommit(v); typed.open(mine.current) } }} onBlur={commit}
     onPaste={e => {
       const s = e.clipboardData.getData('text/plain').replace(/\r/g, '').replace(/\n+$/, '')
       if (s.includes('\n') || s.includes('\t')) { e.preventDefault(); onLines(s.split('\n')) }
@@ -200,17 +206,16 @@ export function FieldTable({ board, onApply, onClose, select, focus, filter }: {
 
   const edit = useCallback((refs: string[], k: FieldKey, v: string | boolean) => {
     setMsg('')
-    setDraft(prev => {
-      const n = { ...prev }
-      for (const ref of refs) {
-        const r = baseRef.current.get(ref)
-        if (!r) continue
-        const e: Entry = { ...(n[ref] ?? {}) }
-        if (same(r, k, v) && !uneven(r, k)) delete e[k]; else e[k] = v
-        if (Object.keys(e).length) n[ref] = e; else delete n[ref]
-      }
-      return n
-    })
+    // Der Entwurf steht sofort in draftRef, nicht erst nach dem nächsten Zeichnen: Schließen und Übernehmen lesen ihn im selben Augenblick
+    const n = { ...draftRef.current }
+    for (const ref of refs) {
+      const r = baseRef.current.get(ref)
+      if (!r) continue
+      const e: Entry = { ...(n[ref] ?? {}) }
+      if (same(r, k, v) && !uneven(r, k)) delete e[k]; else e[k] = v
+      if (Object.keys(e).length) n[ref] = e; else delete n[ref]
+    }
+    draftRef.current = n; setDraft(n)
   }, [])
   const colsRef = useRef(cols); colsRef.current = cols
   // Strg+V: Zeilen nach unten, Tabulatoren nach rechts (wie aus einer Tabellenkalkulation kopiert)
@@ -257,7 +262,7 @@ export function FieldTable({ board, onApply, onClose, select, focus, filter }: {
   const positions = useMemo(() => positionCount(rows), [rows])
   const total = { parts: rows.length, pos: positions, dnp: rows.filter(r => r.dnp).length }
 
-  const tryClose = () => { if (Object.keys(draftRef.current).length) setMsg('Erst übernehmen oder verwerfen.'); else onClose() }
+  const tryClose = () => { typed.flush(); if (Object.keys(draftRef.current).length) setMsg('Erst übernehmen oder verwerfen.'); else onClose() }
   // Tasten des Dialogs: Escape schließt (oder mahnt), Strg+A wählt alle sichtbaren Zeilen, Strg+Z bleibt hier
   const dlgKey = (e: { key: string; ctrlKey: boolean; metaKey: boolean; target: EventTarget | null; preventDefault(): void }) => {
     const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), free = !e.target || !typing(e.target)
@@ -324,6 +329,7 @@ export function FieldTable({ board, onApply, onClose, select, focus, filter }: {
   // Übernehmen: Footprints für den Bauform-Tausch laden, dann auf dem AKTUELLEN Stand neu planen und anwenden
   const apply = async () => {
     if (busy) return
+    typed.flush()
     const ed = draftEdits(draftRef.current)
     const ids = [...new Set(planFieldEdits(boardRef.current, ed).swaps.map(w => w.to))]
     const fps = new Map<string, Footprint>()
@@ -418,7 +424,7 @@ export function FieldTable({ board, onApply, onClose, select, focus, filter }: {
         </div>
         <div className="dlgbtns">
           <button onClick={tryClose}>Schließen</button>
-          <button disabled={!hasDraft || !!busy} onClick={() => { setDraft({}); setMsg('') }}>Verwerfen</button>
+          <button disabled={!hasDraft || !!busy} onClick={() => { draftRef.current = {}; setDraft({}); setMsg('') }}>Verwerfen</button>
           <button className="primary" disabled={!count || !!busy} onClick={apply}>{busy === 'Lade Footprints …' ? busy : `Übernehmen (${count})`}</button>
         </div>
       </div>

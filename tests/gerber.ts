@@ -70,7 +70,10 @@ ok(fabBlockers(demo).length === 0, 'Demo: keine Exportsperre')
   ok(gtl.content.includes(flash), 'Pad 3 von J2 steht in der Kupferdatei oben')
   const shifted = { ...gtl, content: gtl.content.replace(flash, `X${Math.round(p1.x * 1e6) + 300000}Y${Math.round(-p1.y * 1e6)}D03*`) }
   ok(!verifyFab(demo, [shifted], defaultFabOptions)[0].ok, 'Gegenprobe: ein um 0,3 mm verschobenes Pad fällt durch')
-  const unfilled = importKicadPcb(demoKicadPcb(true), 'x')
+  // In der Datei fehlende Füllungen ergänzt der Leser; eine geleerte Fläche sperrt den Export weiterhin
+  const bare = importKicadPcb(demoKicadPcb(true), 'x')
+  ok(!fabBlockers(bare).length && bare.zones.some(z => z.filled) && bare.warnings.some(w => /nicht gefüllt/.test(w)), 'ungefüllte Zone wird beim Öffnen gefüllt und gemeldet')
+  const unfilled = { ...bare, zones: bare.zones.map(z => ({ ...z, filled: false })) }
   ok(fabBlockers(unfilled).length === 1, 'Platine mit ungefüllter Zone wird für den Export gesperrt')
 }
 

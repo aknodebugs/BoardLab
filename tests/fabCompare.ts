@@ -69,6 +69,22 @@ ok(/Lagen/.test(compareFabs(ml).columns.find(k => k.fab.id === 'oshpark')!.warni
 const huge = pcb(700, 100, '')
 ok(compareFabs(huge).columns.filter(k => /Platine 700/.test(k.warnings.join())).map(k => k.fab.id).join() === 'jlcpcb,europa,oshpark', 'Platine 700 mm: JLCPCB, Europa und OSH Park melden die Größe, PCBWay (bis 1150) nicht')
 
+console.log('Ringbreite: Vias und Lötaugen getrennt')
+{
+  const viaAt = (d: number, h: number) => `(via (at 30 5) (size ${d}) (drill ${h}) (layers "F.Cu" "B.Cu") (net 1))`
+  const pin = (size: string, drill: string) => `(footprint "J" (layer "F.Cu") (at 20 20) (property "Reference" "J1") (attr through_hole) (pad "1" thru_hole oval (at 0 0) (size ${size}) (drill ${drill}) (layers "*.Cu" "*.Mask") (net 1 "A")))`
+  const four = '(1 "In1.Cu" signal) (2 "In2.Cu" signal)', warn = (b: ReturnType<typeof pcb>, id: string) => compareFabs(withClr(b, 0.2)).columns.find(k => k.fab.id === id)!.warnings.join('|')
+  const small = pcb(60, 40, pin('1.7 1.7', '1'), four, viaAt(0.5, 0.3)), s = boardFabStats(small)
+  ok(near(s.minViaRing!, 0.1) && near(s.minRing!, 0.35), 'Via 0,3/0,5 mm: 0,1 mm Ring, getrennt vom Lötauge (0,35 mm)')
+  ok(warn(small, 'jlcpcb') === '' && /an Vias 0,1 mm/.test(warn(small, 'pcbway')) && /an Vias/.test(warn(small, 'oshpark')) && !/Lötauge/.test(warn(small, 'pcbway')), 'JLCPCB fertigt das (ab 0,05 mm), PCBWay und OSH Park verlangen mehr')
+  // Langloch 0,6 × 1,9 in Pad 1,0 × 2,1: an den Enden bleiben nur 0,1 mm
+  const slot = pcb(60, 40, pin('1 2.1', 'oval 0.6 1.9'), four); ok(near(boardFabStats(slot).minRing!, 0.1) && /Lötauge 0,1 mm/.test(warn(slot, 'jlcpcb')), 'Langloch: der schmale Ring am Ende zählt')
+  const two = pcb(60, 40, pin('1.34 1.34', '1')), fo = pcb(60, 40, pin('1.34 1.34', '1'), four)
+  ok(/0,17 mm – JLCPCB braucht mindestens 0,18/.test(warn(two, 'jlcpcb')) && warn(fo, 'jlcpcb') === '', 'JLCPCB: Lötauge ab 0,18 mm bei 2 Lagen, ab 0,15 mm bei 4 Lagen')
+  const thick = { ...withClr(pcb(60, 40, '', '', '(segment (start 5 5) (end 20 5) (width 0.12) (layer "F.Cu") (net 1))'), 0.2), copperThickness: { 'F.Cu': 0.07, 'B.Cu': 0.07 } }, cc = compareFabs(thick)
+  ok(/Leiterbahn 0,12 mm – JLCPCB braucht mindestens 0,16/.test(cc.columns[0].warnings.join()) && !cc.columns[0].unchecked.length && /2 oz/.test(cc.columns[1].unchecked.join()) && /NICHT GEPRÜFT/.test(fabCompareMarkdown(cc)), '2 oz Kupfer: JLCPCB mit eigenen Grenzen, sonst steht „nicht geprüft" da')
+}
+
 console.log('Eigene Werte')
 const own = { overrides: { jlcpcb: { 'ship.base': { min: 7, max: 7 }, 'asm.joint': { min: 0.01, max: 0.01 } } } }
 const o1 = applyOverrides(jlc, own.overrides)

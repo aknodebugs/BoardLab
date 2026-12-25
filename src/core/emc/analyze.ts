@@ -4,13 +4,22 @@
 // hat jede Leiterbahn eine durchgehende Bezugsfläche für ihren Rückstrom, wie groß sind die Stromschleifen,
 // sitzen die Abblockkondensatoren nah genug, passt der Lagenaufbau. Dazu ein Abstands-Check zwischen
 // Netzspannung und Kleinspannung (Sicherheit).
-import type { Board, Footprint, Vec2 } from '../model'
+import type { Board, Vec2 } from '../model'
+import { viaLayers } from '../model'
 import type { Finding } from '../checks'
+import type { Basis } from '../calc/basis'
 import { Raster } from '../raster'
-import { arcPoints, padPolygon, polyArea } from '../geom'
+import { arcPoints, polyArea } from '../geom'
 import { railVoltage } from '../parts/resolve'
-import { findSeed } from '../parts/db'
+import { isGround, netLeaf } from '../netNames'
+import { layerDepths, stackupOf } from '../stackup'
+import { mainsClosest, mainsLimits, mainsOf, type Ovc } from '../safety/mains'
+import { rulesOf } from '../rules'
+import { trackLength as lengthOf } from '../current/solver'
+import { rasterNets } from './copperPath'
+import { analyzeDecaps, supplyNets, type DecapInfo, type DecapResult } from './decoupling'
 import { analyzeHotLoops, type HotLoop } from './hotLoop'
+export type { DecapInfo } from './decoupling'
 
 export type RefStatus = 'ok' | 'far' | 'none' | 'mains'
 export interface EmcSegment { layer: string; a: Vec2; b: Vec2; w: number; net: number; status: RefStatus }
@@ -21,11 +30,26 @@ export interface NetEmc {
   gaps: number            // Anzahl Unterbrechungen der Bezugsfläche entlang der Bahn
   loopArea: number        // mm² Schleifenfläche Hin-/Rückleiter
   loopIdeal: number       // mm² mit durchgehender Masselage 0,2 mm unter der Bahn
+  /** Vias, an denen das Netz wirklich die Lage wechselt (Kupfer des Netzes auf mindestens zwei Lagen der Hülse) */
   layerChanges: number
+  /** Versorgungsnetz: erkannt am Namen oder an seinen Kondensatoren */
+  supply?: boolean
 }
-export interface DecapInfo { ref: string; value: string; rail: string; pad: string; at: Vec2; cap?: string; capAt?: Vec2; capValue?: string; distance: number; bulkOnly: boolean }
-export interface LayerInfo { name: string; coverage: number; trackLength: number; role: 'Fläche' | 'Signal' | 'gemischt'; refNets: string[] }
-export interface MainsInfo { nets: string[]; minClearance: number; a: Vec2; b: Vec2; layer: string; other: string }
+/** Stelle, an der eine Bahn mindestens 2 mm ohne Bezugskupfer läuft */
+export interface RefGap { net: number; layer: string; at: Vec2; length: number }
+/** Schmaler Schlitz (unter 2 mm) in der Bezugsfläche quer zur Bahn; detour = Weg des Rückstroms um den Schlitz, fehlt = länger als SLOT_DETOUR */
+export interface SlotCross { net: number; layer: string; ref: string; at: Vec2; width: number; detour?: number }
+export interface LayerInfo {
+  name: string
+  /** Anteil der Platinenfläche mit Kupferflächen aller Netze */
+  coverage: number
+  trackLength: number; role: 'Fläche' | 'Signal' | 'gemischt'; refNets: string[]
+  /** Anteil der Platinenfläche mit Masse- oder großen Versorgungsflächen */
+  refCoverage?: number
+  /** Anteil der Signallänge dieser Lage mit Bezugsfläche auf der Nachbarlage; fehlt ohne Signalbahnen */
+  refShare?: number
+}
+export interface MainsInfo { nets: string[]; minClearance: number; a: Vec2; b: Vec2; layer: string; other: string; /** gemessen an Basis- und verstärkter Isolierung (safety/mains.ts) */ level: 'ok' | 'warn' | 'error' }
 export interface EmcResult {
   dx: number; ox: number; oy: number; nx: number; ny: number
   returnNets: string[]
@@ -36,14 +60,28 @@ export interface EmcResult {
   layers: LayerInfo[]
   stackVerdict: { level: 'ok' | 'warn' | 'error'; title: string; text: string }
   decaps: DecapInfo[]
+  /** Bausteine ohne Prüfung der Abblockkondensatoren, mit Grund */
+  decapSkipped?: DecapResult['skipped']
+  gapList?: RefGap[]
+  slots?: SlotCross[]
   mains?: MainsInfo
   /** Schaltschleifen der Schaltregler (Hot-Loop, siehe hotLoop.ts) */
   hotLoops: HotLoop[]
   findings: Finding[]
+  /** Verfahren, Annahmen und was die Analyse nicht erfasst */
+  basis?: Basis
   ms: number
 }
 
-const GND_RE = /^\/?(GND|AGND|DGND|PGND|SGND|VSS|0V|EARTH|MASSE)/i
+/** Bezugskupfer seitlich näher als das (mm) gilt als unter bzw. neben der Bahn (geschätzt) */
+export const NEAR = 1
+/** Vergleichswert: Abstand einer Masselage direkt unter der Bahn (JLC04161H-7628: 0,21 mm) */
+const IDEAL_H = 0.2
+/** Umweg des Rückstroms um einen Schlitz, ab dem er gemeldet wird (mm, geschätzt) */
+export const SLOT_DETOUR = 10
+/** Höchstens so viele Schlitze werden je Platine verfolgt */
+const SLOT_MAX = 4000
+
 const f1 = (v: number, d = 1) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d })
 
 /** Exakte euklidische Distanztransformation (Felzenszwalb): Abstand jeder Zelle zur nächsten gesetzten Zelle, in Zellen. */
@@ -76,47 +114,27 @@ export function distanceTransform(mask: Uint8Array, nx: number, ny: number): Flo
   return res
 }
 
-/** Kupfer eines oder mehrerer Netze auf einer Lage rastern. */
-function rasterNets(board: Board, layer: string, r: Raster, pick: (net: number) => boolean, zonesOnly = false) {
-  for (const z of board.zones) if (z.layer === layer && pick(z.net)) z.polys.forEach((p, i) => r.fillRings([p, ...(z.holes?.[i] ?? [])]))
-  if (zonesOnly) return
-  for (const t of board.tracks) {
-    if (t.layer !== layer || !pick(t.net)) continue
-    if (t.m) { const p = arcPoints(t.a, t.m, t.b, 0.2); for (let i = 1; i < p.length; i++) r.thickLine(p[i - 1], p[i], Math.max(t.w, r.ppm ? 1.2 / r.ppm : t.w)) }
-    else r.thickLine(t.a, t.b, Math.max(t.w, 1.2 / r.ppm))
+/** Bahnstücke gleichen Netzes und gleicher Lage, die Ende an Ende liegen, als Züge. An Abzweigen geht es im geradesten Stück weiter. */
+function trackChains(board: Board, use: (i: number) => boolean): { i: number; back: boolean }[][] {
+  const T = board.tracks, key = (t: Board['tracks'][number], p: Vec2) => `${t.net}|${t.layer}|${Math.round(p.x * 200)}|${Math.round(p.y * 200)}`
+  const ends = new Map<string, { i: number; end: 0 | 1 }[]>(), list = T.map((_, i) => i).filter(use)
+  for (const i of list) for (const end of [0, 1] as const) { const k = key(T[i], end ? T[i].b : T[i].a), l = ends.get(k); if (l) l.push({ i, end }); else ends.set(k, [{ i, end }]) }
+  /** Richtung, in der das Stück sein Ende verlässt */
+  const dir = (i: number, end: 0 | 1) => { const t = T[i], p = t.m ? arcPoints(t.a, t.m, t.b, 0.3) : [t.a, t.b], [a, b] = end ? [p[p.length - 1], p[p.length - 2]] : [p[0], p[1]], l = Math.hypot(b.x - a.x, b.y - a.y) || 1; return { x: (b.x - a.x) / l, y: (b.y - a.y) / l } }
+  const mate = new Map<string, { i: number; end: 0 | 1 }>()
+  for (const l of ends.values()) {
+    const pairs = l.flatMap((a, x) => l.slice(x + 1).filter(b => b.i !== a.i).map(b => { const u = dir(a.i, a.end), v = dir(b.i, b.end); return { a, b, d: u.x * v.x + u.y * v.y } })).sort((p, q) => p.d - q.d)
+    for (const { a, b } of pairs) if (!mate.has(a.i + '|' + a.end) && !mate.has(b.i + '|' + b.end)) { mate.set(a.i + '|' + a.end, b); mate.set(b.i + '|' + b.end, a) }
   }
-  for (const v of board.vias) if (pick(v.net)) r.fillCircle(v.at, Math.max(v.d / 2, 0.6 / r.ppm))
-  for (const f of board.footprints) for (const p of f.pads) if (p.type !== 'np_thru' && p.layers.includes(layer) && pick(p.net)) r.fillPoly(padPolygon(p.at, p.size, p.rot, p.shape, p.rratio, Math.max(0, 0.6 / r.ppm - Math.min(p.size.x, p.size.y) / 2)))
-}
-
-/** Lagenhöhen (mm ab Oberseite): außen 0,2 mm Prepreg bei Multilayer, sonst gleichmäßig. */
-function layerZ(board: Board): number[] {
-  const L = board.copperLayers.length, T = board.thickness
-  if (L <= 1) return [0]
-  if (L === 2) return [0, T]
-  const z = [0, 0.2]
-  const core = T - 0.4
-  for (let i = 2; i < L - 2; i++) z.push(0.2 + core * (i - 1) / (L - 3))
-  z.push(T - 0.2, T)
-  return z.slice(0, L)
-}
-
-/** Netze, die Netzspannung führen: am Namen oder an Bauteilwerten erkannt, über Sicherungen/Varistoren fortgesetzt. */
-export function mainsNets(board: Board): Set<number> {
-  const set = new Set<number>()
-  board.nets.forEach((n, i) => { if (i && /^\/?(L\d?|N|PE|AC[-_/]?[LN]?|LINE|NEUTRAL|MAINS|NETZ|PHASE|230V|240V|120V)(_|$|\b)/i.test(n)) set.add(i) })
-  const isMainsPart = (f: Footprint) => /(1[12]0|2[34]0)\s*V|\bL\s*\/\s*N\b|MAINS|NETZSPANNUNG/i.test(f.value)
-  for (const f of board.footprints) if (isMainsPart(f)) for (const p of f.pads) if (p.net) set.add(p.net)
-  // Sicherungen, Varistoren, Entstörkondensatoren und Drosseln direkt am Netz reichen die Netzspannung weiter
-  let grew = true
-  while (grew) {
-    grew = false
-    for (const f of board.footprints) {
-      if (!/^(F|RV|VDR|MOV|NTC|L|FL|CX)\d/i.test(f.ref) || f.pads.length > 4) continue
-      if (f.pads.some(p => set.has(p.net))) for (const p of f.pads) if (p.net && !set.has(p.net) && !GND_RE.test(board.nets[p.net])) { set.add(p.net); grew = true }
-    }
+  const seen = new Set<number>(), out: { i: number; back: boolean }[][] = []
+  const walk = (i: number, back: boolean) => {
+    const c: { i: number; back: boolean }[] = []
+    for (let cur: { i: number; end: 0 | 1 } | undefined = { i, end: back ? 1 : 0 }; cur && !seen.has(cur.i);) { seen.add(cur.i); c.push({ i: cur.i, back: cur.end === 1 }); cur = mate.get(cur.i + '|' + (cur.end ? 0 : 1)) }
+    out.push(c)
   }
-  return set
+  for (const i of list) if (!seen.has(i)) { if (!mate.has(i + '|0')) walk(i, false); else if (!mate.has(i + '|1')) walk(i, true) }
+  for (const i of list) if (!seen.has(i)) walk(i, false) // Ringe
+  return out
 }
 
 export function analyzeEmc(board: Board, onProgress?: (f: number) => void): EmcResult {
@@ -127,60 +145,76 @@ export function analyzeEmc(board: Board, onProgress?: (f: number) => void): EmcR
   const nx = Math.ceil(W / dx), ny = Math.ceil(H / dx), n2 = nx * ny
   const ox = board.bbox.minX - pad, oy = board.bbox.minY - pad
   const layers = board.copperLayers, L = layers.length
-  const z = layerZ(board)
-  const boardArea = Math.abs(polyArea(board.outline[0])) - board.outline.slice(1).reduce((s, h) => s + Math.abs(polyArea(h)), 0)
-  const mains = mainsNets(board)
+  const z = layerDepths(board)
+  const boardArea = !board.outline[0]?.length ? Math.max(1, (W - 2 * pad) * (H - 2 * pad)) : Math.abs(polyArea(board.outline[0])) - board.outline.slice(1).reduce((s, h) => s + Math.abs(polyArea(h)), 0)
+  const mainsMap = mainsOf(board), mains = mainsMap.hot
   const findings: Finding[] = []
 
   // ---------- Rückleiter bestimmen ----------
   const zoneArea = new Map<number, number>()
   for (const zn of board.zones) zn.polys.forEach((p, i) => { let a = Math.abs(polyArea(p)); for (const h of zn.holes?.[i] ?? []) a -= Math.abs(polyArea(h)); zoneArea.set(zn.net, (zoneArea.get(zn.net) ?? 0) + a) })
   const ret = new Set<number>()
-  board.nets.forEach((n, i) => { if (i && (GND_RE.test(n) || railVoltage(n) === 0)) ret.add(i) })
+  board.nets.forEach((n, i) => { if (i && (isGround(n) || railVoltage(n) === 0)) ret.add(i) })
   if (!ret.size) {
     const best = [...zoneArea].filter(([n]) => n > 0).sort((a, b) => b[1] - a[1])[0]
-    if (best) { ret.add(best[0]); findings.push({ severity: 'info', category: 'EMV', title: `Kein Massenetz am Namen erkannt – „${board.nets[best[0]]}" als Rückleiter angenommen`, detail: 'Das Netz mit der größten Kupferfläche wird als Bezugspotential verwendet.' }) }
+    if (best) { ret.add(best[0]); findings.push({ severity: 'info', category: 'EMV', title: `Kein Massenetz am Namen erkannt – „${board.nets[best[0]]}" als Rückleiter angenommen`, detail: 'Das Netz mit der größten Kupferfläche wird als Bezugspotential verwendet. Stimmt das nicht, gelten Rückweg, Schleifen und Kondensatoren in dieser Analyse nicht.' }) }
   }
   // Versorgungsflächen wirken hochfrequent ebenfalls als Bezug (über die Abblockkondensatoren)
   const ref = new Set(ret)
   for (const [n, a] of zoneArea) if (n > 0 && !mains.has(n) && a > boardArea * 0.15) ref.add(n)
   const returnNets = [...ret].map(n => board.nets[n])
+  const supply = supplyNets(board, ret, n => mains.has(n))
 
   // ---------- Raster: Bezugskupfer je Lage und Abstand dazu ----------
   const mk = () => new Raster(nx, ny, ox, oy, 1 / dx)
-  const dist: Float32Array[] = []
+  const dist: Float32Array[] = [], refCu: Uint8Array[] = []
   const layerInfo: LayerInfo[] = []
+  const share = (r: Raster) => { let c = 0; for (let i = 0; i < n2; i++) c += r.data[i]; return Math.min(1, c * dx * dx / boardArea) }
   layers.forEach((layer, li) => {
-    const all = mk(); rasterNets(board, layer, all, n => ref.has(n))
-    dist.push(distanceTransform(all.data, nx, ny))
+    // Bezug sind Flächen und Bahnen; einzelne Pads und Vias führen keinen Strom neben der Bahn zurück
+    const all = mk(); rasterNets(board, layer, all, n => ref.has(n), true)
+    const refCoverage = share(all)
+    rasterNets(board, layer, all, n => ref.has(n), false, true)
+    refCu.push(all.data); dist.push(distanceTransform(all.data, nx, ny))
     const zn = mk(); rasterNets(board, layer, zn, n => n > 0 && !mains.has(n), true)
-    let c = 0; for (let i = 0; i < n2; i++) c += zn.data[i]
-    const coverage = Math.min(1, c * dx * dx / boardArea)
-    const trackLength = board.tracks.filter(t => t.layer === layer && !ref.has(t.net)).reduce((s, t) => s + Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y), 0)
+    const coverage = share(zn)
+    const trackLength = board.tracks.filter(t => t.layer === layer && t.net > 0 && !ref.has(t.net) && !mains.has(t.net)).reduce((s, t) => s + lengthOf(t), 0)
     const refNets = [...new Set(board.zones.filter(q => q.layer === layer && ref.has(q.net)).map(q => board.nets[q.net]))]
-    layerInfo.push({ name: layer, coverage, trackLength, role: coverage > 0.6 && trackLength < 0.15 * Math.sqrt(boardArea) * 4 ? 'Fläche' : coverage > 0.35 ? 'gemischt' : 'Signal', refNets })
+    layerInfo.push({ name: layer, coverage, trackLength, role: coverage > 0.6 && trackLength < 0.15 * Math.sqrt(boardArea) * 4 ? 'Fläche' : coverage > 0.35 ? 'gemischt' : 'Signal', refNets, refCoverage })
     onProgress?.(0.5 * (li + 1) / L)
   })
-  const hasRef = ref.size > 0
+  const hasRef = ref.size > 0, hasPlane = layerInfo.some(l => l.refCoverage! > 0.02)
 
   // ---------- Leiterbahnen abtasten ----------
-  const NEAR = 1.0 // mm: Bezugskupfer seitlich näher als das gilt als „unter der Bahn"
   const segments: EmcSegment[] = []
   const perNet = new Map<number, NetEmc>()
   const netOf = (n: number): NetEmc => {
     let e = perNet.get(n)
-    if (!e) { e = { net: n, name: board.nets[n] || '(ohne Netz)', length: 0, unref: 0, gaps: 0, loopArea: 0, loopIdeal: 0, layerChanges: 0 }; perNet.set(n, e) }
+    if (!e) { e = { net: n, name: board.nets[n] || '(ohne Netz)', length: 0, unref: 0, gaps: 0, loopArea: 0, loopIdeal: 0, layerChanges: 0, supply: supply.has(n) }; perNet.set(n, e) }
     return e
   }
   const step = Math.max(dx, 0.15)
-  const gapRun = new Map<number, number>()
-  for (const t of board.tracks) {
+  const run = new Map<number, { under: number[]; len: number[] }>() // je Netz und Lage: Länge mit Fläche auf der Nachbarlage, ganze Länge
+  const slots: SlotCross[] = [], detourOf = detourSearch(nx, ny)
+  let slotRuns = 0
+  /** Lücke direkt unter der Bahn auf der nächsten Bezugslage: der Rückstrom muss um den Schlitz herum */
+  const slotEnd = (t: { net: number; w: number }, li: number, r: number, from: number, to: number, at: Vec2, width: number) => {
+    if (width < 0.15 || slotRuns++ >= SLOT_MAX) return
+    const d = detourOf(refCu[r], from, to, SLOT_DETOUR / dx)
+    if (d === undefined || d * dx > SLOT_DETOUR) slots.push({ net: t.net, layer: layers[li], ref: layers[r], at, width, ...(d === undefined ? {} : { detour: d * dx }) })
+  }
+  /** Abtaststellen je Bahnstück: Bezugslage und Kupfer darunter, für die Schlitzsuche entlang des ganzen Zugs */
+  interface Probe { r: number; c: number; ds: number; p: Vec2; full: boolean; saved: boolean }
+  const probes = new Map<number, Probe[]>()
+  for (const [ti, t] of board.tracks.entries()) {
     const li = layers.indexOf(t.layer)
     if (li < 0) continue
     const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.3) : [t.a, t.b]
     if (mains.has(t.net)) { for (let i = 1; i < pts.length; i++) segments.push({ layer: t.layer, a: pts[i - 1], b: pts[i], w: t.w, net: t.net, status: 'mains' }); continue }
     if (ref.has(t.net) || !t.net) continue
-    const e = netOf(t.net)
+    const e = netOf(t.net), rn = run.get(t.net) ?? { under: layers.map(() => 0), len: layers.map(() => 0) }
+    run.set(t.net, rn)
+    const mine: Probe[] = []; probes.set(ti, mine)
     for (let s = 1; s < pts.length; s++) {
       const a = pts[s - 1], b = pts[s], len = Math.hypot(b.x - a.x, b.y - a.y)
       if (len < 1e-6) continue
@@ -191,20 +225,24 @@ export function analyzeEmc(board: Board, onProgress?: (f: number) => void): EmcR
         const ci = Math.min(nx - 1, Math.max(0, Math.floor((x - ox) / dx))), cj = Math.min(ny - 1, Math.max(0, Math.floor((y - oy) / dx)))
         const c = cj * nx + ci
         // bester Rückweg: Lage mit dem kleinsten Abstand aus Lagenabstand und seitlichem Versatz
-        let best = Infinity, bestSide = Infinity
+        let best = Infinity, bestSide = Infinity, beside = Infinity, under = false, r = -1
         for (let l = 0; l < L; l++) {
           const side = dist[l][c] * dx, h = Math.abs(z[l] - z[li])
           if (l === li && side < t.w / 2 + 0.05) continue
           const dd = Math.hypot(h, side)
           if (dd < best) best = dd
-          if (l !== li && side < bestSide) bestSide = side
+          if (l === li) { beside = side - t.w / 2; continue }
+          if (side < bestSide) bestSide = side
+          if (side <= NEAR) { if (Math.abs(l - li) === 1) under = true; if (r < 0 || h < Math.abs(z[r] - z[li])) r = l }
         }
         if (!Number.isFinite(best)) best = Math.sqrt(boardArea) / 2
-        const status: RefStatus = !hasRef ? 'none' : bestSide <= NEAR ? 'ok' : bestSide <= 4 ? 'far' : 'none'
-        e.length += ds; e.loopArea += ds * best; e.loopIdeal += ds * 0.2
+        const status: RefStatus = !hasRef ? 'none' : bestSide <= NEAR || beside <= NEAR ? 'ok' : bestSide <= 4 || beside <= 4 ? 'far' : 'none'
+        e.length += ds; e.loopArea += ds * best; e.loopIdeal += ds * Math.min(IDEAL_H, best); rn.len[li] += ds
+        if (under) rn.under[li] += ds
         if (status !== 'ok') e.unref += ds
-        // eine Unterbrechung zählt erst ab 2 mm Länge – kürzere Lücken (Pad-Freistellungen) überbrückt der Rückstrom problemlos
-        if (status !== 'ok') { const before = gapRun.get(t.net) ?? 0; gapRun.set(t.net, before + ds); if (before < 2 && before + ds >= 2) e.gaps++ } else gapRun.set(t.net, 0)
+        // schmale Schlitze: Bezugskupfer endet unter der Bahn und beginnt kurz danach wieder; Kupfer daneben oder auf einer anderen Lage führt den Strom weiter
+        const full = r >= 0 && refCu[r][c] === 1, saved = beside <= NEAR || refCu.some((q, l) => l !== li && l !== r && q[c] === 1)
+        mine.push({ r, c, ds, p: { x, y }, full, saved })
         if (status !== runStatus) {
           const p = { x: a.x + (b.x - a.x) * k / m, y: a.y + (b.y - a.y) * k / m }
           if (runStatus) segments.push({ layer: t.layer, a: runStart, b: p, w: t.w, net: t.net, status: runStatus })
@@ -214,7 +252,32 @@ export function analyzeEmc(board: Board, onProgress?: (f: number) => void): EmcR
       if (runStatus) segments.push({ layer: t.layer, a: runStart, b, w: t.w, net: t.net, status: runStatus })
     }
   }
-  for (const v of board.vias) if (perNet.has(v.net)) perNet.get(v.net)!.layerChanges++
+  // Ein Schlitz darf an einem Knick beginnen oder enden: Bahnstücke, die Ende an Ende liegen, zählen als ein Zug
+  for (const chain of trackChains(board, i => (probes.get(i)?.length ?? 0) > 0)) {
+    const t = board.tracks[chain[0].i], li = layers.indexOf(t.layer)
+    let open: { r: number; c: number; len: number; at: Vec2[] } | undefined, last: Probe | undefined
+    for (const { i, back } of chain) for (const q of back ? probes.get(i)!.slice().reverse() : probes.get(i)!) {
+      if (q.full) {
+        if (open && open.r === q.r) { const a = open.at[(open.at.length - 1) >> 1], b = open.at[open.at.length >> 1]; slotEnd(t, li, q.r, open.c, q.c, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, open.len) }
+        open = undefined; last = q
+      } else if (q.r < 0 || q.saved) { open = undefined; last = undefined }
+      else if (!open && last && last.r === q.r) open = { r: q.r, c: last.c, len: q.ds, at: [q.p] }
+      else if (open) { open.len += q.ds; open.at.push(q.p) }
+    }
+  }
+  // Antennenspulen und -strahler sollen keine Masse unter sich haben: nicht mitzählen, aber nennen. Eine Speiseleitung über Masse bleibt drin
+  const aerial = [...perNet.values()].filter(e => /(^|[^A-Z])(ANT|ANTENNA|ANTENNE|NFC|RFID|COIL|SPULE)(?![A-Z])/.test(netLeaf(e.name)) && e.unref > e.length / 2)
+  for (const e of aerial) perNet.delete(e.net)
+  if (aerial.length) findings.push({ severity: 'info', category: 'EMV', title: `Antenne nicht bewertet: ${aerial.map(e => e.name).join(', ')}`, detail: 'Am Netznamen als Antenne erkannt und überwiegend ohne Fläche darunter – so soll es dort sein. Diese Netze zählen bei Bezugsfläche und Schleifen nicht mit; Anpassung und Leitungsimpedanz sind nicht geprüft.' })
+  // Lagenwechsel: nur Lagen der Hülse (Sacklöcher und verdeckte Vias reichen nicht durch), auf denen das Netz sie auch berührt
+  const touch = new Map<string, Set<string>>(), at = (n: number, p: Vec2) => `${n}|${Math.round(p.x * 50)}|${Math.round(p.y * 50)}`
+  for (const t of board.tracks) for (const p of [t.a, t.b]) { const k = at(t.net, p); if (!touch.has(k)) touch.set(k, new Set()); touch.get(k)!.add(t.layer) }
+  for (const v of board.vias) { const e = perNet.get(v.net); if (e && viaLayers(v, layers).filter(l => touch.get(at(v.net, v.at))?.has(l) || board.zones.some(q => q.net === v.net && q.layer === l && !q.tear)).length > 1) e.layerChanges++ }
+  // Unterbrechungen: zusammenhängende Stücke ohne Bezug, die zusammen mindestens 2 mm lang sind
+  const gapList = joinGaps(segments.filter(s => perNet.has(s.net) && (s.status === 'far' || s.status === 'none'))).filter(g => g.length >= 2)
+  for (const g of gapList) perNet.get(g.net)!.gaps++
+  const sampled = layers.map((_, i) => [...perNet.keys()].reduce((q, n) => q + run.get(n)!.len[i], 0))
+  layerInfo.forEach((l, i) => { if (sampled[i] > 0) l.refShare = [...perNet.keys()].reduce((q, n) => q + run.get(n)!.under[i], 0) / sampled[i] })
   const nets = [...perNet.values()].sort((a, b) => b.loopArea - a.loopArea)
   const totalLength = nets.reduce((s, e) => s + e.length, 0), unrefLength = nets.reduce((s, e) => s + e.unref, 0)
   const gaps = nets.reduce((s, e) => s + e.gaps, 0)
@@ -222,70 +285,24 @@ export function analyzeEmc(board: Board, onProgress?: (f: number) => void): EmcR
   onProgress?.(0.7)
 
   // ---------- Abblockkondensatoren ----------
-  const decaps: DecapInfo[] = []
-  const isRail = (n: number) => n > 0 && !ret.has(n) && !mains.has(n) && ((railVoltage(board.nets[n]) ?? 0) > 0 || /^\/?(VCC|VDD|VBUS|VIN|VBAT|AVCC|AVDD|VREF|\+)/i.test(board.nets[n]))
-  const caps = board.footprints.filter(f => /^C\d/i.test(f.ref) && f.pads.length === 2)
-  const capFarad = (v: string): number | undefined => { const m = v.replace(',', '.').match(/(\d+(?:\.\d+)?)\s*([pnuµm])F?/i); if (!m) return undefined; return +m[1] * ({ p: 1e-12, n: 1e-9, u: 1e-6, 'µ': 1e-6, m: 1e-3 } as Record<string, number>)[m[2].toLowerCase()] }
-  for (const f of board.footprints) {
-    if (!/^(U|IC|A|MOD)\d/i.test(f.ref) || f.pads.length < 4) continue
-    // Fertige Module und Controller-Boards bringen ihre Abblockkondensatoren selbst mit
-    if (/ESP|DEVKIT|SUPERMINI|MODUL|ARDUINO|NANO|PICO|WROOM|D1.?MINI|K78\d\d|IRM-/i.test(f.value + ' ' + f.lib)) continue
-    // Spannungsregler brauchen Ein-/Ausgangskondensatoren nach Datenblatt, keine HF-Abblockung am Pin
-    const cls = findSeed(f.value)?.cls
-    if (cls === 'ldo' || cls === 'switcher' || cls === 'psu') continue
-    const byRail = new Map<number, DecapInfo>()
-    for (const p of f.pads) {
-      if (!isRail(p.net)) continue
-      let bestD = Infinity, best: Footprint | undefined, bestAt: Vec2 | undefined, hf = false
-      for (const c of caps) {
-        const pr = c.pads.find(q => q.net === p.net), pg = c.pads.find(q => ret.has(q.net))
-        if (!pr || !pg) continue
-        const d = Math.hypot(pr.at.x - p.at.x, pr.at.y - p.at.y)
-        const far = capFarad(c.value)
-        const isHf = far === undefined || far <= 2.2e-6
-        // ein HF-tauglicher Keramikkondensator in der Nähe zählt mehr als ein näherer Elko
-        if ((isHf && (!hf || d < bestD)) || (!hf && d < bestD)) { if (isHf || !hf) { bestD = d; best = c; bestAt = pr.at; hf = isHf } }
-      }
-      const info: DecapInfo = { ref: f.ref, value: f.value, rail: board.nets[p.net], pad: p.num, at: p.at, cap: best?.ref, capAt: bestAt, capValue: best?.value, distance: bestD, bulkOnly: !!best && !hf }
-      const cur = byRail.get(p.net)
-      if (!cur || info.distance > cur.distance) byRail.set(p.net, info) // ungünstigster Versorgungspin je Schiene
-    }
-    for (const d of byRail.values()) decaps.push(d)
-  }
-  decaps.sort((a, b) => b.distance - a.distance)
-  for (const d of decaps) {
-    if (!d.cap) findings.push({ severity: 'error', category: 'EMV', title: `${d.ref}: kein Abblockkondensator an ${d.rail}`, detail: `${d.value || d.ref} hat an ${d.rail} keinen Kondensator gegen Masse. Je Versorgungspin 100 nF Keramik direkt am Pin vorsehen.`, at: d.at, refs: [d.ref] })
-    else if (d.bulkOnly) findings.push({ severity: 'warn', category: 'EMV', title: `${d.ref}: an ${d.rail} nur ein großer Kondensator`, detail: `Nächster Kondensator ist ${d.cap} (${d.capValue}) in ${f1(d.distance)} mm. Große Kondensatoren wirken bei hohen Frequenzen kaum – zusätzlich 100 nF Keramik direkt am Pin.`, at: d.at, refs: [d.ref, d.cap] })
-    else if (d.distance > 8) findings.push({ severity: 'warn', category: 'EMV', title: `${d.ref}: Abblockkondensator ${d.cap} ist ${f1(d.distance)} mm entfernt`, detail: `Pin ${d.pad} an ${d.rail}. Über 8 mm Zuleitung verliert der Kondensator bei hohen Frequenzen seine Wirkung – näher an den Pin setzen (Ziel unter 3 mm).`, at: d.at, refs: [d.ref, d.cap] })
-    else if (d.distance > 4) findings.push({ severity: 'info', category: 'EMV', title: `${d.ref}: Abblockkondensator ${d.cap} in ${f1(d.distance)} mm`, detail: `Pin ${d.pad} an ${d.rail}. Funktioniert, näher wäre besser (Ziel unter 3 mm).`, at: d.at, refs: [d.ref, d.cap] })
-  }
+  const dec = analyzeDecaps(board, ret, n => mains.has(n)), decaps: DecapInfo[] = dec.decaps
+  findings.push(...dec.findings)
 
   // ---------- Netzspannung ↔ Kleinspannung ----------
   let mainsInfo: MainsInfo | undefined
   if (mains.size) {
-    let min = Infinity, at: Vec2 = { x: 0, y: 0 }, lay = layers[0], other = 0
-    for (const layer of layers) {
-      const m = mk(); rasterNets(board, layer, m, n => mains.has(n))
-      if (!m.data.some(v => v)) continue
-      const d = distanceTransform(m.data, nx, ny)
-      const o = new Uint16Array(n2) // Netznummer + 1 des fremden Kupfers
-      const others = [...new Set([...board.tracks.filter(t => t.layer === layer).map(t => t.net), ...board.zones.filter(q => q.layer === layer).map(q => q.net), ...board.footprints.flatMap(f => f.pads.filter(p => p.layers.includes(layer)).map(p => p.net))])].filter(n => !mains.has(n))
-      for (const n of others) { const r = mk(); rasterNets(board, layer, r, q => q === n); for (let i = 0; i < n2; i++) if (r.data[i]) o[i] = n + 1 }
-      for (let i = 0; i < n2; i++) if (o[i] && d[i] < min) { min = d[i]; at = { x: ox + (i % nx + 0.5) * dx, y: oy + (Math.floor(i / nx) + 0.5) * dx }; lay = layer; other = o[i] - 1 }
-    }
-    if (Number.isFinite(min)) {
-      const clearance = Math.max(0, (min - 1) * dx) // eine Zelle Sicherheitsabzug für die Rasterung
-      // nächstgelegenen Punkt des Netzspannungskupfers für die Markierung suchen
-      let b = at, bd = Infinity
-      const near = (p: Vec2) => { const q = Math.hypot(p.x - at.x, p.y - at.y); if (q < bd) { bd = q; b = p } }
-      for (const t of board.tracks) if (mains.has(t.net) && t.layer === lay) { near(t.a); near(t.b); near({ x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }) }
-      for (const f of board.footprints) for (const p of f.pads) if (mains.has(p.net) && p.layers.includes(lay)) near(p.at)
-      mainsInfo = { nets: [...mains].map(n => board.nets[n]), minClearance: clearance, a: at, b, layer: lay, other: board.nets[other] || 'unverbundenes Kupfer' }
-      const where = `auf ${lay} bei x = ${f1(at.x)} / y = ${f1(at.y)} mm, zum Netz ${mainsInfo.other}`
-      if (clearance < 3) findings.push({ severity: 'error', category: 'Sicherheit', title: `Netzspannung nur ${f1(clearance)} mm von Kleinspannung entfernt`, detail: `Engste Stelle ${where}. Für 230 V sind mindestens 3 mm (Basisisolierung) nötig, für berührbare Kleinspannung üblich 6 mm oder mehr. Abstand vergrößern oder Frässchlitz vorsehen.`, at })
-      else if (clearance < 6) findings.push({ severity: 'warn', category: 'Sicherheit', title: `Netzspannung ${f1(clearance)} mm von Kleinspannung entfernt`, detail: `Engste Stelle ${where}. Reicht für Basisisolierung; ist die Kleinspannungsseite berührbar (USB, Stecker, Taster), sind üblich 6 mm oder mehr gefordert (verstärkte Isolierung).`, at })
-      else findings.push({ severity: 'ok', category: 'Sicherheit', title: `Abstand Netzspannung ↔ Kleinspannung ${f1(clearance)} mm`, detail: `Engste Stelle ${where}. Liegt über den üblichen 6 mm.`, at })
-    }
+    const ovc: Ovc = rulesOf(board).mainsOvc === 3 ? 3 : 2, lim = mainsLimits(ovc), c = mainsClosest(board, mainsMap)
+    const nets = [...mains.keys()].map(n => board.nets[n])
+    if (c) {
+      const other = board.nets[c.other] || 'unverbundenes Kupfer', level = c.gap < lim.creepBasic ? 'error' : c.gap < lim.creepReinforced ? 'warn' : 'ok'
+      mainsInfo = { nets, minClearance: c.gap, a: c.a, b: c.b, layer: c.layer, other, level }
+      const where = `auf ${c.layer} bei x = ${f1(c.a.x)} / y = ${f1(c.a.y)} mm, zum Netz ${other} (Netzspannung erkannt an: ${[...new Set([...mainsMap.hot.values()].map(h => h.why))].slice(0, 3).join(', ')})`
+      const source = `Kriechstrecke nach IEC 60664-1 für 250 V, Verschmutzungsgrad 2, FR4${ovc === 3 ? ', Überspannungskategorie III' : ''}`
+      if (level === 'error') findings.push({ severity: 'error', category: 'Sicherheit', title: `Netzspannung nur ${f1(c.gap)} mm von Kleinspannung entfernt`, detail: `Engste Stelle ${where}. Nötig sind mindestens ${f1(lim.creepBasic)} mm (Basisisolierung), bei berührbarer Kleinspannung ${f1(lim.creepReinforced)} mm (verstärkte Isolierung). ${source}. Abstand vergrößern oder Frässchlitz ab 1 mm Breite vorsehen; die Regelprüfung rechnet den Weg um den Schlitz.`, at: c.a })
+      else if (level === 'warn') findings.push({ severity: 'warn', category: 'Sicherheit', title: `Netzspannung ${f1(c.gap)} mm von Kleinspannung entfernt`, detail: `Engste Stelle ${where}. Reicht für Basisisolierung (${f1(lim.creepBasic)} mm); ist die Kleinspannungsseite berührbar (USB, Stecker, Taster), sind ${f1(lim.creepReinforced)} mm nötig (verstärkte Isolierung). ${source}.`, at: c.a })
+      else findings.push({ severity: 'ok', category: 'Sicherheit', title: `Abstand Netzspannung ↔ Kleinspannung ${f1(c.gap)} mm`, detail: `Engste Stelle ${where}. Reicht auch für verstärkte Isolierung (${f1(lim.creepReinforced)} mm). ${source}.`, at: c.a })
+    } else findings.push({ severity: 'ok', category: 'Sicherheit', title: 'Kein Kleinspannungskupfer in der Nähe der Netzspannung', detail: `Geprüft: Kupfer aller anderen Netze im Umkreis von 12 mm um ${nets.slice(0, 5).join(', ')}, je Lage. Grenze ${f1(lim.creepReinforced)} mm (verstärkte Isolierung, IEC 60664-1, 250 V, Verschmutzungsgrad 2). Nicht geprüft: Abstand zu Gehäuse, Schrauben und Bauteilkörpern.` })
+    for (const l of mainsMap.live) findings.push({ severity: 'warn', category: 'Sicherheit', title: `${board.nets[l.net]} ist nicht vom Stromnetz getrennt`, detail: `${l.ref} verbindet ${board.nets[l.net]} mit ${board.nets[l.from]}. Alles, was daran hängt, führt gefährliche Spannung gegen Erde und darf nicht berührbar sein.`, refs: [l.ref] })
   }
   onProgress?.(0.9)
 
@@ -293,26 +310,59 @@ export function analyzeEmc(board: Board, onProgress?: (f: number) => void): EmcR
   const unrefShare = totalLength > 0 ? unrefLength / totalLength : 0
   const factor = loopIdeal > 0 ? loopArea / loopIdeal : 1
   const fast = board.footprints.some(f => /STM32|ESP|ATMEGA|RP2040|NRF|USB|WROOM|SUPERMINI|DEVKIT|LM2596|MP1584|K78/i.test(f.value + ' ' + f.lib))
-  if (!hasRef) findings.push({ severity: 'error', category: 'EMV', title: 'Keine Massefläche vorhanden', detail: 'Die Platine hat kein flächiges Bezugspotential. Jeder Signalstrom sucht sich seinen Rückweg über Leiterbahnen – große Schleifen, hohe Abstrahlung und Störempfindlichkeit. Mindestens eine Seite als durchgehende Massefläche gießen.' })
+  const st = stackupOf(board), assumed = st.assumed && L > 1 ? ` Der Lagenaufbau ist nicht angegeben, gerechnet mit „${st.name}" (${st.note ?? 'geschätzt'}).` : ''
+  const supplyLen = nets.reduce((s, e) => s + (e.supply ? e.length : 0), 0), supplyUnref = nets.reduce((s, e) => s + (e.supply ? e.unref : 0), 0)
+  const checked = `Geprüft: Masse- oder große Versorgungsfläche auf einer anderen Lage höchstens ${f1(NEAR, 0)} mm neben der Bahnmitte oder Massekupfer auf derselben Lage höchstens ${f1(NEAR, 0)} mm neben der Bahnkante.`
+  const guess = 'Die Grenzen 8, 25 und 50 % sind geschätzt, eine Norm dafür gibt es nicht.'
+  const many = (names: string[]) => { const c = new Map<string, number>(); for (const n of names) c.set(n, (c.get(n) ?? 0) + 1); return [...c].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([n, k]) => k > 1 ? `${n} (${k})` : n).join(', ') }
+  if (totalLength <= 0) findings.push({ severity: 'info', category: 'EMV', title: 'Keine Signalbahnen – Rückweg und Schleifen nicht geprüft', detail: 'Es gibt keine Leiterbahnen außer Masse, Flächennetzen und Netzspannung. Nach dem Verlegen neu analysieren.' })
   else {
-    if (unrefShare > 0.25) findings.push({ severity: unrefShare > 0.5 ? 'error' : 'warn', category: 'EMV', title: `${Math.round(unrefShare * 100)} % der Signalbahnlänge ohne Bezugsfläche`, detail: `${f1(unrefLength, 0)} von ${f1(totalLength, 0)} mm verlaufen nicht über einer Masse- oder Versorgungsfläche. Der Rückstrom muss einen Umweg nehmen. Im Bild rot bzw. orange markiert.` })
-    else if (unrefShare > 0.08) findings.push({ severity: 'warn', category: 'EMV', title: `${Math.round(unrefShare * 100)} % der Signalbahnlänge ohne Bezugsfläche`, detail: `${f1(unrefLength, 0)} von ${f1(totalLength, 0)} mm. Im Bild rot bzw. orange markiert.` })
-    else if (totalLength > 0) findings.push({ severity: 'ok', category: 'EMV', title: 'Signalbahnen laufen fast durchgehend über einer Bezugsfläche', detail: `Nur ${f1(unrefLength, 0)} von ${f1(totalLength, 0)} mm ohne Bezug.` })
-    if (gaps > 0) findings.push({ severity: gaps > 6 ? 'warn' : 'info', category: 'EMV', title: `${gaps} Stelle(n), an denen eine Bahn die Bezugsfläche verlässt`, detail: 'Typisch sind Schlitze in der Massefläche, die durch Leiterbahnen auf der Gegenseite entstehen. Betroffen vor allem: ' + nets.filter(e => e.gaps).slice(0, 6).map(e => `${e.name} (${e.gaps})`).join(', ') + '.' })
+    if (!hasPlane) findings.push({ severity: fast || !hasRef ? 'error' : 'warn', category: 'EMV', title: 'Keine Massefläche vorhanden', detail: 'Geprüft: Kupferflächen aller Lagen auf Masse- und große Versorgungsnetze. Jeder Signalstrom sucht sich seinen Rückweg über Leiterbahnen – große Schleifen, hohe Abstrahlung und Störempfindlichkeit. Mindestens eine Seite als durchgehende Massefläche gießen.' })
+    const amount = `${f1(unrefLength, 0)} von ${f1(totalLength, 0)} mm${supplyLen > 0 ? ` (davon Versorgungsleitungen ${f1(supplyUnref, 0)} von ${f1(supplyLen, 0)} mm)` : ''}`
+    if (unrefShare > 0.08) findings.push({ severity: unrefShare > 0.5 ? 'error' : 'warn', category: 'EMV', title: `${Math.round(unrefShare * 100)} % der Bahnlänge ohne Bezugsfläche`, detail: `${amount} haben kein Massekupfer in der Nähe, der Rückstrom muss einen Umweg nehmen. Im Bild rot bzw. orange markiert. ${checked} ${guess}`, at: gapList[0]?.at })
+    else findings.push({ severity: 'ok', category: 'EMV', title: 'Bahnen laufen fast durchgehend an einer Bezugsfläche', detail: `Nur ${amount} ohne Bezug. ${checked} Schmale Schlitze stehen in einem eigenen Befund. Nicht geprüft: Masse-Vias neben Lagenwechseln und ob große Versorgungsflächen mit Kondensatoren gut an Masse liegen. ${guess}` })
+    if (gapList.length) findings.push({ severity: gaps > 6 ? 'warn' : 'info', category: 'EMV', title: `${gaps} Stelle(n), an denen eine Bahn die Bezugsfläche verlässt`, detail: `Gezählt ab 2 mm zusammenhängender Länge ohne Bezug, die längste ist ${f1(gapList[0].length)} mm (${board.nets[gapList[0].net]} auf ${gapList[0].layer} bei x = ${f1(gapList[0].at.x)} / y = ${f1(gapList[0].at.y)} mm). Betroffen vor allem: ${many(gapList.map(g => board.nets[g.net]))}. Grenze 2 mm geschätzt.`, at: gapList[0].at })
+    if (slots.length) {
+      const s = slots.find(q => q.detour === undefined) ?? slots.reduce((a, b) => b.detour! > a.detour! ? b : a)
+      findings.push({ severity: fast && slots.length > 6 ? 'warn' : 'info', category: 'EMV', title: `${slots.length} Kreuzung(en) mit einem Schlitz in der Bezugsfläche`, detail: `Dort trennt meist eine Leiterbahn die Fläche unter dem Signal; der Rückstrom läuft mehr als ${SLOT_DETOUR} mm darum herum. Beispiel: ${board.nets[s.net]} auf ${s.layer} kreuzt einen ${f1(s.width)} mm breiten Schlitz in ${s.ref} bei x = ${f1(s.at.x)} / y = ${f1(s.at.y)} mm. Betroffen vor allem: ${many(slots.map(q => board.nets[q.net]))}. Abhilfe: Bahn in der Massefläche kürzer führen oder die Fläche daneben mit Brücken schließen. Geprüft auf der nächsten Bezugslage bis ${f1(2 * NEAR, 0)} mm Schlitzbreite; Kupfer auf weiteren Lagen gilt als Ausweg. Grenze ${SLOT_DETOUR} mm Umweg geschätzt.${slotRuns > SLOT_MAX ? ` Nur die ersten ${SLOT_MAX} Lücken wurden verfolgt, der Rest ist nicht geprüft.` : ''}`, at: s.at })
+    }
   }
-  for (const e of nets.slice(0, 3)) if (e.loopArea > 150 && e.loopArea > e.loopIdeal * 8) findings.push({ severity: 'warn', category: 'EMV', title: `Netz ${e.name}: große Stromschleife (${f1(e.loopArea, 0)} mm²)`, detail: `${f1(e.length, 0)} mm Bahnlänge, davon ${f1(e.unref, 0)} mm ohne Bezugsfläche. Mit durchgehender Masse direkt darunter wären es ${f1(e.loopIdeal, 0)} mm².` })
+  for (const e of nets.slice(0, 3)) if (e.loopArea > 150 && e.loopArea > e.loopIdeal * 8) findings.push({ severity: 'warn', category: 'EMV', title: `Netz ${e.name}: große Stromschleife (${f1(e.loopArea, 0)} mm²)`, detail: `Gerechnet: Bahnlänge mal Abstand zum nächsten Massekupfer, über ${f1(e.length, 0)} mm aufsummiert, davon ${f1(e.unref, 0)} mm ohne Bezugsfläche. Mit durchgehender Masse ${f1(IDEAL_H)} mm darunter wären es ${f1(e.loopIdeal, 0)} mm². Gemeldet ab 150 mm² und dem Achtfachen davon (geschätzt).${assumed}` })
+  const loose = board.zones.filter(q => !q.filled && !q.tear).length
+  if (loose) findings.push({ severity: 'info', category: 'EMV', title: `${loose} Kupferfläche(n) sind nicht gefüllt`, detail: 'Gerechnet wurde mit ihrem Umriss. Freistellungen um Bahnen und Pads fehlen darin, der Rückweg wirkt besser als er ist. Flächen füllen und neu analysieren.' })
 
   let stackVerdict: EmcResult['stackVerdict']
-  const best = Math.max(0, ...layerInfo.map(l => l.coverage))
-  if (L <= 2) {
-    if (!hasRef || best < 0.3) stackVerdict = { level: 'error', title: 'Massefläche fehlt', text: `Größte Flächenbelegung ${Math.round(best * 100)} %. Erst eine Seite als Massefläche gießen – das bringt mehr als jede zusätzliche Lage.` }
-    else if (unrefShare > 0.15 || gaps > 6) stackVerdict = { level: 'warn', title: fast && unrefShare > 0.15 ? 'Zwei Lagen sind hier knapp – vier Lagen empfehlenswert' : 'Zwei Lagen reichen, die Massefläche hat aber Lücken', text: `Die Massefläche ist zu ${Math.round(best * 100)} % belegt, aber ${Math.round(unrefShare * 100)} % der Signallänge haben keinen Bezug. Mit einer durchgehenden Masselage direkt unter den Signalen (4 Lagen, 0,2 mm Abstand) sinkt die Schleifenfläche von ${f1(loopArea, 0)} auf ${f1(loopIdeal, 0)} mm² – Faktor ${f1(factor, 0)}.${fast ? ' Auf der Platine sitzen schnelle Bausteine (Controller, Funk, Schaltregler oder USB), bei denen sich das lohnt.' : ' Ohne schnelle Signale genügt es meist, die Schlitze in der Massefläche zu schließen.'}` }
-    else stackVerdict = { level: 'ok', title: 'Zwei Lagen sind in Ordnung', text: `Die Massefläche ist zu ${Math.round(best * 100)} % belegt und liegt unter fast allen Signalen. Vier Lagen würden die Schleifenfläche weiter senken (Faktor ${f1(factor, 0)}, weil die Fläche dann 0,2 statt ${f1(board.thickness, 1)} mm unter den Bahnen liegt) – nötig ist das erst bei schnellen Schnittstellen oder wenn eine Messung Probleme zeigt.` }
+  const best = Math.max(0, ...layerInfo.map(l => l.refCoverage!)), pc = (v: number) => Math.round(v * 100)
+  if (totalLength <= 0) stackVerdict = { level: 'warn', title: 'Lagenaufbau nicht beurteilt', text: 'Ohne Signalbahnen gibt es nichts zu beurteilen.' }
+  else if (L <= 2) {
+    const cu = `Größte Masse- oder Versorgungsfläche: ${pc(best)} % der Platine`, now = L === 1 ? 'Eine Lage' : 'Zwei Lagen'
+    if (!hasPlane || best < 0.3) stackVerdict = { level: 'error', title: 'Massefläche fehlt', text: `${cu} (Grenze 30 %, geschätzt). Erst eine Seite als Massefläche gießen – das bringt mehr als jede zusätzliche Lage.` }
+    else if (unrefShare > 0.15 || gaps > 6) stackVerdict = { level: 'warn', title: fast && unrefShare > 0.15 ? `${now} ${L === 1 ? 'ist' : 'sind'} hier knapp – ${L === 1 ? 'zwei' : 'vier'} Lagen empfehlenswert` : `${now} ${L === 1 ? 'reicht' : 'reichen'}, die Massefläche hat aber Lücken`, text: `${cu}, aber ${pc(unrefShare)} % der Bahnlänge haben keinen Bezug. Mit einer durchgehenden Masselage direkt unter den Bahnen (4 Lagen, ${f1(IDEAL_H)} mm Abstand) sinkt die Schleifenfläche rechnerisch von ${f1(loopArea, 0)} auf ${f1(loopIdeal, 0)} mm² – Faktor ${f1(factor, 1)}.${fast ? ' Auf der Platine sitzen schnelle Bausteine (Controller, Funk, Schaltregler oder USB), bei denen sich das lohnt.' : ' Ohne schnelle Signale genügt es meist, die Schlitze in der Massefläche zu schließen.'}` }
+    else stackVerdict = { level: 'ok', title: `${now} ${L === 1 ? 'ist' : 'sind'} in Ordnung`, text: `${cu}; ${pc(1 - unrefShare)} % der Bahnlänge haben Bezugskupfer in der Nähe.${slots.length ? ` ${slots.length} Kreuzung(en) mit Schlitzen stehen bei den Befunden.` : ''} Vier Lagen würden die Schleifenfläche rechnerisch weiter senken (Faktor ${f1(factor, 1)}) – nötig ist das erst bei schnellen Schnittstellen oder wenn eine Messung Probleme zeigt.` }
   } else {
-    const sigNoPlane = layerInfo.filter((l, i) => l.role !== 'Fläche' && l.trackLength > 0 && ![i - 1, i + 1].some(k => layerInfo[k]?.role === 'Fläche'))
-    if (sigNoPlane.length) stackVerdict = { level: 'warn', title: 'Signallage ohne benachbarte Flächenlage', text: `${sigNoPlane.map(l => l.name).join(', ')} hat keine Masse- oder Versorgungsfläche direkt daneben. Lagenfolge so wählen, dass jede Signallage an einer durchgehenden Fläche liegt (z. B. Signal – Masse – Versorgung – Signal).` }
-    else stackVerdict = { level: unrefShare > 0.15 ? 'warn' : 'ok', title: unrefShare > 0.15 ? 'Lagenfolge passt, die Flächen haben aber Lücken' : 'Lagenaufbau ist in Ordnung', text: `Jede Signallage liegt an einer Flächenlage. ${Math.round(unrefShare * 100)} % der Signallänge ohne Bezug, Schleifenfläche ${f1(loopArea, 0)} mm² (ideal ${f1(loopIdeal, 0)} mm²).` }
+    // je Lage gemessen statt nach der Rolle geschätzt; kurze Reste unter 2 % der Bahnlänge zählen nicht
+    const poor = layerInfo.filter((l, i) => sampled[i] > 0.02 * totalLength && l.refShare! < 0.75)
+    const list = layerInfo.filter(l => l.refShare !== undefined).map(l => `${l.name} ${pc(l.refShare!)} %`).join(', ')
+    const how = `Geprüft: Anteil der Bahnlänge mit Masse- oder großer Versorgungsfläche auf der Nachbarlage: ${list}. Grenze 75 %, geschätzt.${assumed}`
+    if (poor.length) stackVerdict = { level: 'warn', title: 'Signallage ohne durchgehende Fläche auf der Nachbarlage', text: `${poor.map(l => l.name).join(', ')} ${poor.length > 1 ? 'haben' : 'hat'} auf der Nachbarlage zu wenig Bezugsfläche. Lagenfolge so wählen, dass jede Signallage an einer durchgehenden Fläche liegt (z. B. Signal – Masse – Versorgung – Signal). ${how}` }
+    else stackVerdict = { level: unrefShare > 0.15 ? 'warn' : 'ok', title: unrefShare > 0.15 ? 'Lagenfolge passt, die Flächen haben aber Lücken' : 'Lagenaufbau ist in Ordnung', text: `Jede Signallage liegt an einer Bezugsfläche. Schleifenfläche ${f1(loopArea, 0)} mm², mit Masse ${f1(IDEAL_H)} mm unter jeder Bahn ${f1(loopIdeal, 0)} mm². ${how}` }
   }
+  const basis: Basis = {
+    method: `Geometrie auf einem Raster von ${f1(dx, 2)} mm: Schleifenfläche = Bahnlänge × Abstand der Bahnmitte zum nächsten Masse- oder großen Versorgungskupfer`,
+    inputs: [
+      { name: 'Rückleiter', value: returnNets.join(', '), trust: ret.size ? 'gerechnet' : 'fehlt', source: 'Netznamen, sonst größte Kupferfläche' },
+      { name: 'Versorgungsflächen als Bezug', value: [...ref].filter(n => !ret.has(n)).map(n => board.nets[n]).join(', ') || 'keine', trust: 'gerechnet', source: 'Fläche über 15 % der Platine (geschätzt)' },
+      { name: 'Lagenaufbau', value: st.name, trust: st.assumed ? 'geschaetzt' : 'platine', source: st.note, ...(st.assumed && L > 1 ? { ask: 'Welcher Lagenaufbau wird bestellt?' } : {}) },
+    ],
+    limits: [
+      'keine Feldsimulation und keine Messung: Kabel, Gehäuse und Gleichtaktströme fehlen',
+      'Lagenwechsel ohne Masse-Via daneben werden nicht gemeldet',
+      'Schlitze werden je Leiterbahnstück gesucht; einer genau unter einem Knick kann fehlen',
+      'Netzspannung wird nur an Netznamen und typischen Bauteilen erkannt' + (mains.size ? '' : ' – auf dieser Platine keine gefunden'),
+      'Masseflächen gelten als verbunden, auch wenn eine Insel nur über eine dünne Stelle hängt',
+    ],
+  }
+
   // ---------- Schaltschleifen der Schaltregler ----------
   let hotLoops: HotLoop[] = []
   try { const hl = analyzeHotLoops(board); hotLoops = hl.loops; findings.push(...hl.findings) }
@@ -320,26 +370,79 @@ export function analyzeEmc(board: Board, onProgress?: (f: number) => void): EmcR
   onProgress?.(1)
   const order = { error: 0, warn: 1, info: 2, ok: 3 }
   findings.sort((a, b) => order[a.severity] - order[b.severity])
-  return { dx, ox, oy, nx, ny, returnNets, segments, nets, totalLength, unrefLength, gaps, loopArea, loopIdeal, layers: layerInfo, stackVerdict, decaps, mains: mainsInfo, hotLoops, findings, ms: Date.now() - t0 }
+  return { dx, ox, oy, nx, ny, returnNets, segments, nets, totalLength, unrefLength, gaps, loopArea, loopIdeal, layers: layerInfo, stackVerdict, decaps, decapSkipped: dec.skipped, gapList, slots, mains: mainsInfo, hotLoops, findings, basis, ms: Date.now() - t0 }
 }
 
-/** Überschlag der Abstrahlung einer Stromschleife (Gegentakt) nach Ott: trapezförmiges Signal, Messabstand 3 m. */
-export interface EmissionEstimate { worstFreq: number; worstLevel: number; limit: number; margin: number; maxArea: number }
-export function estimateEmission(areaMm2: number, freqHz: number, currentA: number, riseNs: number, duty = 0.5): EmissionEstimate | undefined {
+/** Zusammenhängende Stücke eines Netzes (gemeinsame Endpunkte, auch über ein Via) zu je einer Stelle zusammenfassen */
+function joinGaps(segs: EmcSegment[]): RefGap[] {
+  const up = segs.map((_, i) => i), root = (i: number): number => { while (up[i] !== i) i = up[i] = up[up[i]]; return i }, seen = new Map<string, number>()
+  const len = (s: EmcSegment) => Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y)
+  segs.forEach((s, i) => { for (const p of [s.a, s.b]) { const k = `${s.net}|${Math.round(p.x * 50)}|${Math.round(p.y * 50)}`, o = seen.get(k); if (o === undefined) seen.set(k, i); else up[root(i)] = root(o) } })
+  const sum = new Map<number, { length: number; big: EmcSegment }>()
+  segs.forEach((s, i) => { const k = root(i), o = sum.get(k); if (!o) sum.set(k, { length: len(s), big: s }); else { o.length += len(s); if (len(s) > len(o.big)) o.big = s } })
+  return [...sum.values()].map(({ length, big: b }) => ({ net: b.net, layer: b.layer, at: { x: (b.a.x + b.b.x) / 2, y: (b.a.y + b.b.y) / 2 }, length })).sort((a, b) => b.length - a.length)
+}
+
+/** Kürzester Weg im Kupfer einer Lage zwischen zwei Zellen, in Zellen; undefined = länger als max */
+function detourSearch(nx: number, ny: number) {
+  const mark = new Int32Array(nx * ny), g = new Float32Array(nx * ny)
+  let run = 0
+  return (cu: Uint8Array, from: number, to: number, max: number): number | undefined => {
+    run++
+    // Kübel je halbe Zelle statt Heap: die Schrittweiten sind 1 und 1,414
+    const buckets: number[][] = [[from]]; mark[from] = run; g[from] = 0
+    for (let b = 0; b < buckets.length; b++) for (const c of buckets[b] ?? []) {
+      const d = g[c]; if (Math.floor(d * 2) !== b) continue
+      if (c === to) return d
+      const x = c % nx, y = (c - x) / nx
+      for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) {
+        if (!u && !v || x + u < 0 || x + u >= nx || y + v < 0 || y + v >= ny) continue
+        const q = c + v * nx + u; if (!cu[q] || u && v && (!cu[c + u] || !cu[c + v * nx])) continue
+        const e = d + (u && v ? Math.SQRT2 : 1)
+        if (e > max || mark[q] === run && g[q] <= e) continue
+        mark[q] = run; g[q] = e; (buckets[Math.floor(e * 2)] ??= []).push(q)
+      }
+    }
+    return undefined
+  }
+}
+
+/**
+ * Überschlag der Abstrahlung einer Stromschleife (Gegentakt) in 3 m Abstand: kleine Schleife im Freiraum, E = 1,316·10⁻¹⁴·f²·A·I/r,
+ * verdoppelt durch die Bodenreflexion (Ott, „Electromagnetic Compatibility Engineering", Kapitel 12). Trapezförmiger Strom, Spitze currentA.
+ * Der Messempfänger zeigt den Effektivwert eines Sinus an (CISPR 16-1-1), deshalb wird mit dem Effektivwert der Oberwelle gerechnet.
+ * lengthMm = Länge der Schleife (Bahnlänge), damit die Gültigkeitsgrenze der Formel bekannt ist.
+ */
+export interface EmissionEstimate {
+  worstFreq: number; worstLevel: number; limit: number; margin: number; maxArea: number
+  /** Bis zu dieser Frequenz ist die Schleife klein gegen die Wellenlänge (Umfang unter λ/4); darüber ist der Wert nur eine Größenordnung */
+  validTo: number
+  valid: boolean
+  basis: Basis
+}
+export function estimateEmission(areaMm2: number, freqHz: number, currentA: number, riseNs: number, duty = 0.5, lengthMm?: number): EmissionEstimate | undefined {
   if (!(areaMm2 > 0 && freqHz > 0 && currentA > 0)) return undefined
   const A = areaMm2 * 1e-6, r = 3, tr = Math.max(0.1, riseNs) * 1e-9
-  const sinc = (x: number) => Math.abs(x) < 1e-9 ? 1 : Math.sin(x) / x
   let worst = -Infinity, wf = 0, wl = 40
-  for (let n = 1; n * freqHz <= 1e9 && n <= 4000; n++) {
+  for (let n = Math.max(1, Math.ceil(30e6 / freqHz)); n * freqHz <= 1e9; n++) {
     const f = n * freqHz
-    if (f < 30e6) continue
-    // Einhüllende der Oberwellen: fällt mit 20 dB/Dekade ab 1/(π·τ), mit 40 dB/Dekade ab 1/(π·tr)
-    const In = 2 * currentA * duty * Math.min(1, Math.abs(1 / (Math.PI * n * duty))) * Math.min(1, Math.abs(1 / (Math.PI * f * tr))) * (n === 1 ? Math.abs(sinc(Math.PI * duty)) / Math.min(1, 1 / (Math.PI * duty)) : 1)
-    const E = 2.632e-14 * f * f * A * In / r // V/m, mit Bodenreflexion
+    // Einhüllende der Oberwellen (Spitzenwert): flach, ab 1/(π·τ) mit 20 dB und ab 1/(π·tr) mit 40 dB je Dekade fallend; die Grundwelle selbst genau
+    const In = 2 * currentA * duty * (n === 1 ? Math.abs(Math.sin(Math.PI * duty)) / (Math.PI * duty) : Math.min(1, 1 / (Math.PI * n * duty))) * Math.min(1, 1 / (Math.PI * f * tr))
+    const E = 2.632e-14 * f * f * A * In / Math.SQRT2 / r // V/m
     const level = 20 * Math.log10(E / 1e-6)
     const limit = f < 230e6 ? 40 : 47 // CISPR 32 Klasse B, 3 m
     if (level - limit > worst) { worst = level - limit; wf = f; wl = limit }
+    if (f > 300e6 && 1 / (Math.PI * f * tr) < 1 && n * duty > 1) break // ab hier bleibt der Pegel gleich, die Grenze auch
   }
   if (!Number.isFinite(worst)) return undefined
-  return { worstFreq: wf, worstLevel: worst + wl, limit: wl, margin: -worst, maxArea: areaMm2 / Math.pow(10, worst / 20) }
+  // Umfang: aus der Bahnlänge (hin und zurück), sonst der kleinste zu dieser Fläche mögliche (Kreis)
+  const U = lengthMm ? 2 * lengthMm * 1e-3 : 2 * Math.sqrt(Math.PI * A), validTo = 299792458 / (4 * U)
+  return {
+    worstFreq: wf, worstLevel: worst + wl, limit: wl, margin: -worst, maxArea: areaMm2 / Math.pow(10, worst / 20), validTo, valid: wf <= validTo,
+    basis: {
+      method: 'Kleine Stromschleife mit trapezförmigem Strom, 3 m Abstand, Bodenreflexion voll in Phase (Ott, „Electromagnetic Compatibility Engineering", Kapitel 12)',
+      inputs: [{ name: 'Grenzwert', value: `${wl} dBµV/m`, trust: 'norm', source: 'CISPR 32 Klasse B, 3 m, Quasi-Spitzenwert' }],
+      limits: ['ohne Kabel, Gehäuse und Gleichtaktströme, die in der Praxis oft überwiegen', 'Gegenrichtung und Abschirmung durch eine Massefläche sind nicht berücksichtigt', `Formel gilt nur, solange die Schleife klein gegen die Wellenlänge ist: hier bis etwa ${f1(validTo / 1e6, 0)} MHz${lengthMm ? '' : ' (aus der Fläche geschätzt, bei langen schmalen Schleifen weniger)'}`],
+    },
+  }
 }

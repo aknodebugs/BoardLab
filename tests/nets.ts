@@ -2,7 +2,7 @@
 import { importBoard } from '../src/core/importBoard'
 import { netLengths } from '../src/core/edit/lengths'
 import { classFilter, filterNets, netBox, netIndexByName, netOnly, netOverview, sortNets, type NetRow } from '../src/core/edit/netOverview'
-import { NET_PALETTE, colorClasses, colorsOnly, isNetColor, netRules, nextColor, renameNetKeys, rulesOf, setNetColor, withReserve, type DesignRules } from '../src/core/rules'
+import { NET_PALETTE, colorClasses, colorsOnly, isNetColor, netRules, nextColor, rulesOf, setNetColor, withReserve, type DesignRules } from '../src/core/rules'
 import { checkLayout } from '../src/core/edit/copper'
 import { runDrc } from '../src/core/drc'
 import { loadProject, saveProject } from '../src/core/edit/project'
@@ -42,7 +42,7 @@ console.log('Längen je Lage')
   const L = netLengths(b)
   const d0 = L[D0], d1 = L[N('D1')]
   ok(near(d0.tracks, 45) && near(d0.byLayer['F.Cu'], 20) && near(d0.byLayer['B.Cu'], 25), `D0: 45 mm, davon oben ${d0.byLayer['F.Cu']} und unten ${d0.byLayer['B.Cu']} mm`)
-  ok(d0.vias === 2 && near(d0.total, 48.2) && d0.pads === 2, `D0: 2 Vias, gesamt ${d0.total.toFixed(2)} mm mit Platinendicke, 2 Pads`)
+  ok(d0.vias === 2 && near(d0.total, 48.13) && d0.pads === 2, `D0: 2 Vias, gesamt ${d0.total.toFixed(2)} mm mit zweimal 1,565 mm von Lagenmitte zu Lagenmitte, 2 Pads`)
   ok(near(d1.byLayer['F.Cu'], 15) && !('B.Cu' in d1.byLayer), 'D1: 15 mm nur oben, kein Eintrag für unten')
   // Bogen: Viertelkreis mit Radius 5 um (30,25) von (35,25) nach (30,20)
   const m = { x: 30 + 5 * Math.SQRT1_2, y: 25 - 5 * Math.SQRT1_2 }
@@ -109,9 +109,6 @@ console.log('Mit Reserve und Umbenennen')
   const r = withReserve(b, { ...rules, clearance: 0.1, origin: 'aus KiCad', netCurrent: { GND: 1 }, lengthGroups: [{ name: 'Bus', nets: ['D*'], tol: 0.5 }] })
   ok(r.clearance === 0.15 && r.trackWidth === 0.15 && r.viaDia === 0.6 && r.origin === undefined, 'Grundwerte mit Reserve, Herkunft entfällt')
   ok(r.netColors?.D1 === '#11aa33' && r.classes[0].color === '#aa3311' && r.netCurrent?.GND === 1 && r.lengthGroups?.length === 1 && r.fab === rules.fab, 'Farben, Netzströme und Längengruppen bleiben')
-  const rn = renameNetKeys({ ...rules, netCurrent: { d1: 0.5 } }, 'D1', 'DATA1')
-  ok(rn.netColors?.DATA1 === '#11aa33' && !('D1' in rn.netColors!) && rn.netCurrent?.DATA1 === 0.5 && !('d1' in rn.netCurrent!), 'Umbenennen nimmt Farbe und Strom mit')
-  ok(renameNetKeys(rules, 'X', 'Y') === rules, 'ohne Treffer bleibt alles, wie es ist')
 }
 
 console.log('Filtern')

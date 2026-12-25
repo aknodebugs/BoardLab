@@ -1,16 +1,20 @@
 // Strom & Wärme: eine Eingabe „was fließt wo" für Stromdichte und Thermik.
 //
 // Eingaben (beide Speicherformate wie bisher):
-//   - Anschlüsse je Netz (boardlab:current:<name>): Pad als Quelle (optional mit Spannung) oder Last mit Strom in A
-//   - Leistung je Bauteil (boardlab:power:<name>, eigene Werte in W; automatisch geschätzte aus autoPower.ts)
+//   - Anschlüsse je Netz (renderer/boardInputs.ts): Pad als Quelle (optional mit Spannung) oder Last mit Strom in A
+//   - Leistung je Bauteil (ebenda, eigene Werte in W; automatisch geschätzte aus autoPower.ts)
 // Eine Bauteil-Angabe speist beides: ihre Verlustleistung (W) geht in die Thermik, ihr Strom (A) wird zur Last an
 // dem Netz, aus dem das Bauteil versorgt wird – das ist das Netz mit einer Quelle an einem seiner Pads.
 // Dazu: Rechnung aller Netze mit Vorgaben, Strom je Leiterbahn aus der Rasterlösung, Treffer unter dem Mauszeiger.
+import { isPin } from '../model'
 import type { Board, Vec2 } from '../model'
 import { simulateCurrent, defaultCurrentSettings, type CurrentResult, type CurrentSettings, type CurrentTerminal } from './solver'
 import { ampsFromWatts, type AutoPower } from '../thermal/autoPower'
 import { ipc2221Current } from '../checks'
 import { arcPoints } from '../geom'
+import { foil } from './barrel'
+import { isEarthName } from '../netNames'
+import { isGnd } from '../schematic/powerNames'
 
 /** Anschlüsse je Netzname (Speicherformat wie bisher) */
 export type NetTerms = Record<string, CurrentTerminal[]>
@@ -41,12 +45,11 @@ export interface FlowPlan {
   open: { net: string; why: string }[]
 }
 
-const GND_NAME = /^\/?(GND\w*|[ADP]GND\w*|VSS\w*|0V|MASSE|EARTH|PE)$/i
 const de = (v: number, d = 2) => (Math.round(v * 10 ** d) / 10 ** d).toString().replace('.', ',')
 
 /** Masse-Netz: Spannung 0 aus der Spannungsverfolgung oder typischer Name. */
 export function isGroundNet(name: string, volts?: Map<string, number>): boolean {
-  return GND_NAME.test(name) || volts?.get(name) === 0
+  return isGnd(name) || isEarthName(name) || volts?.get(name) === 0
 }
 
 /**
@@ -72,7 +75,7 @@ export function planFlow(board: Board, own: NetTerms, auto: AutoPower[], eff: Re
     if (!f) continue
     const a = autoBy.get(ref)
     // Versorgungsnetz: Netz des Bauteils mit einer Quelle, ohne Masse und ohne Netze, die das Bauteil selbst speist
-    const cand = [...new Set(f.pads.filter(p => p.net && p.type !== 'np_thru').map(p => board.nets[p.net]))]
+    const cand = [...new Set(f.pads.filter(p => p.net && isPin(p)).map(p => board.nets[p.net]))]
       .filter(n => srcNets.has(n) && !isGroundNet(n, volts) && !own[n].some(t => t.ref === ref && t.role === 'source'))
     if (!cand.length) { parts.push({ ref, w, pads: [], why: 'hängt an keinem Netz mit Quelle – zählt nur für die Wärme', estimated: false }); continue }
     cand.sort((x, y) => (vNet(y) ?? -1) - (vNet(x) ?? -1))
@@ -140,8 +143,7 @@ export interface TrackFlow {
 /** Erwärmung in K, bei der die Bahn den Strom nach IPC-2221 trägt (Umkehrung von ipc2221Current). */
 export function ipc2221Rise(I: number, w: number, t: number, outer = true): number {
   if (!(I > 0)) return 0
-  const areaMil2 = (w / 0.0254) * (t / 0.0254)
-  return Math.pow(I / ((outer ? 0.048 : 0.024) * Math.pow(areaMil2, 0.725)), 1 / 0.44)
+  return Math.pow(I / ipc2221Current(w, t, 1, outer), 1 / 0.44)
 }
 
 export function trackFlows(board: Board, results: CurrentResult[], outerCopperOz?: number): TrackFlow[] {
@@ -152,7 +154,7 @@ export function trackFlows(board: Board, results: CurrentResult[], outerCopperOz
     const r = byNet.get(board.nets[tr.net]); if (!r || !(tr.w > 0)) return
     const f = r.layers.find(l => l.layer === tr.layer); if (!f) return
     const outer = outerL(tr.layer)
-    const t = outer && outerCopperOz ? outerCopperOz * 0.035 : board.copperThickness[tr.layer] ?? 0.035
+    const t = outer && outerCopperOz ? outerCopperOz * 0.035 : foil(board, tr.layer)
     const pts = tr.m ? arcPoints(tr.a, tr.m, tr.b, Math.max(0.1, r.dx)) : [tr.a, tr.b]
     const js: number[] = [], vs: number[] = []
     let len = 0

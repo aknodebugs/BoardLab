@@ -6,17 +6,28 @@
 // Wichtig: Die Zugänge zu JLCPCB, LCSC und EasyEDA sind keine dokumentierten, zugesicherten Schnittstellen.
 // Sie können sich ohne Ankündigung ändern. Gesendet werden ausschließlich Suchbegriffe und Bauteilnummern.
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { delimiter, dirname, isAbsolute, join } from 'node:path'
-import { homedir, tmpdir } from 'node:os'
+import { dirname, isAbsolute, join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { execFile } from 'node:child_process'
 import { mkdtemp } from 'node:fs/promises'
 import { JLC_PARTS_MAX } from '../core/export/bomPrice'
 import { matchKicad, type MatchItem } from './fpMatch'
 import { existsSync } from 'node:fs'
+import { isFile, onPath } from './programs'
+import { loadPublic, readCapped } from './safeFetch'
+import { readSettings, updateSettings } from './settings'
+export { defaultSettingsFile } from './settings'
 
-export interface ExtCtx { libDir: string; settingsFile: string }
-/** Einstellungen (DigiKey-Zugang) liegen im Benutzerprofil, nicht im Bibliotheksordner. */
-export const defaultSettingsFile = () => join(process.env.APPDATA ?? homedir(), 'BoardLab', 'settings.json')
+export interface ExtCtx {
+  libDir: string
+  settingsFile: string
+  /** Zugangsdaten für dieses Benutzerkonto verschlüsseln und wieder öffnen – hat nur die Desktop-Anwendung (safeStorage) */
+  safe?: { seal(text: string): string; open(sealed: string): string }
+  /** Rückfrage, bevor sich BoardLab ein Programm merkt, das es künftig startet – nur in der Desktop-Anwendung */
+  confirmProgram?(path: string): Promise<boolean>
+  /** Welche IP-Adressen /ext/pdf abrufen darf – nur für Tests anders als „öffentliches Internet" */
+  reachable?(ip: string): boolean
+}
 export interface ExtResponse { status: number; type: string; body: Uint8Array | string }
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36'
@@ -24,6 +35,8 @@ const HEAD = { 'User-Agent': UA, Accept: 'application/json' }
 const JLC_SEARCH = 'https://jlcpcb.com/api/overseas-pcb-order/v1/shoppingCart/smtGood/selectSmtComponentList/v2'
 const json = (o: unknown, status = 200): ExtResponse => ({ status, type: 'application/json', body: JSON.stringify(o) })
 const fail = (message: string, status = 502): ExtResponse => json({ error: message }, status)
+/** Größte Antwort der Bauteilquellen und größtes Datenblatt, das geladen wird; mehrere Vorschauen zusammen */
+const ANSWER_MAX = 64e6, PDF_MAX = 100e6, PREVIEW_MAX = 200e6
 const WEEK = 7 * 24 * 3600 * 1000
 /** Felder einer JLC-Teilezeile, die im Zwischenspeicher bleiben (Sortiment und Einzelabfrage) */
 const JLC_KEEP = ['componentCode', 'componentModelEn', 'componentBrandEn', 'describe', 'erpComponentName', 'componentSpecificationEn', 'componentTypeEn', 'stockCount', 'componentLibraryType', 'preferredComponentFlag', 'dataManualUrl', 'minImage', 'lcscGoodsUrl', 'firstSortName', 'secondSortName']
@@ -42,13 +55,9 @@ async function cached(file: string, maxAge: number, get: () => Promise<Uint8Arra
 async function get(url: string, init?: RequestInit): Promise<Uint8Array> {
   const r = await fetch(url, { ...init, headers: { ...HEAD, ...(init?.headers ?? {}) }, signal: AbortSignal.timeout(45000) })
   if (!r.ok) throw new Error(`${new URL(url).host} antwortet mit ${r.status}`)
-  return new Uint8Array(await r.arrayBuffer())
+  return readCapped(r, ANSWER_MAX, 'Die Antwort von ' + new URL(url).host)
 }
 const text = (b: Uint8Array) => new TextDecoder().decode(b)
-
-interface Settings { freeroutingPath?: string; digikeyId?: string; digikeySecret?: string; digikeyToken?: string; digikeyExpires?: number }
-const readSettings = async (ctx: ExtCtx): Promise<Settings> => { try { return JSON.parse(await readFile(ctx.settingsFile, 'utf8')) as Settings } catch { return {} } }
-const writeSettings = async (ctx: ExtCtx, s: Settings) => { await mkdir(dirname(ctx.settingsFile), { recursive: true }); await writeFile(ctx.settingsFile, JSON.stringify(s, null, 2)) }
 
 /** Antwort von /ext/part: Rohdaten von LCSC und EasyEDA (null = die Quelle führt das Teil nicht). */
 export interface PartData {
@@ -58,6 +67,8 @@ export interface PartData {
   unknown?: true
   /** EasyEDA hat ausdrücklich geantwortet, dass es das Teil nicht führt (sonst heißt easyeda = null: keine Antwort) */
   easyedaNone?: true
+  /** warum EasyEDA nicht geantwortet hat (Netz weg, Server bremst) – wird nicht zwischengespeichert */
+  easyedaWhy?: string
 }
 
 /**
@@ -86,27 +97,33 @@ export function partAnswer(code: string, l: PromiseSettledResult<Uint8Array | st
 
 /** Bauteildaten zu einer LCSC-Nummer: LCSC-Katalog (Parameter, Preise, Datenblatt) und EasyEDA (Symbol, Footprint, 3D-Modell). */
 // EasyEDA drosselt bei vielen schnellen Abfragen (CloudFront „403 Request blocked"). Darum höchstens zwei Abfragen
-// gleichzeitig mit kurzem Abstand; nach einer Sperre eine Weile gar nicht fragen, statt sie zu verlängern.
-let eeActive = 0, eeLast = 0, eeBlockedUntil = 0
+// gleichzeitig, die mit Abstand beginnen; nach einer Sperre eine Weile gar nicht fragen, statt sie zu verlängern, und danach
+// in größerem Abstand.
+const EE_GAP = 450
+let eeActive = 0, eeNext = 0, eeGap = EE_GAP, eeBlockedUntil = 0
 const eeQueue: (() => void)[] = []
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 /** Abfrage bei easyeda.com mit Drossel; wirft bei Sperre sofort (Aufrufer versucht es später wieder). */
 export async function easyedaGet(url: string, init?: RequestInit): Promise<Uint8Array> {
-  if (Date.now() < eeBlockedUntil) throw new Error('EasyEDA bremst gerade (zu viele Abfragen) – später erneut')
-  if (eeActive >= 2) await new Promise<void>(r => eeQueue.push(r))
-  eeActive++
+  const paused = () => new Error('EasyEDA bremst gerade (zu viele Abfragen) – später erneut')
+  if (easyedaBlocked()) throw paused()
+  if (eeActive >= 2) await new Promise<void>(r => eeQueue.push(r)); else eeActive++
   try {
-    const wait = eeLast + 350 - Date.now(); if (wait > 0) await sleep(wait)
-    eeLast = Date.now()
+    // Startzeit gleich belegen, sonst warten zwei Abfragen auf denselben Augenblick und gehen zusammen los
+    const start = Math.max(Date.now(), eeNext)
+    eeNext = start + eeGap
+    if (start > Date.now()) await sleep(start - Date.now())
+    if (easyedaBlocked()) throw paused()
     try { return await get(url, init) } catch (e) {
-      if (/antwortet mit (403|429)/.test((e as Error).message)) eeBlockedUntil = Date.now() + 90_000
-      throw e
+      if (!/antwortet mit (403|429)/.test((e as Error).message)) throw e
+      eeBlockedUntil = Date.now() + 90_000; eeGap = Math.min(3000, eeGap * 2)
+      throw paused()
     }
-  } finally { eeActive--; eeQueue.shift()?.() }
+  } finally { const next = eeQueue.shift(); if (next) next(); else eeActive-- }
 }
 /** Sperrt EasyEDA gerade? (für Tests und die Anzeige) */
 export const easyedaBlocked = () => Date.now() < eeBlockedUntil
-export const resetEasyedaThrottle = () => { eeBlockedUntil = 0; eeLast = 0 }
+export const resetEasyedaThrottle = () => { eeBlockedUntil = 0; eeNext = 0; eeGap = EE_GAP }
 
 async function partData(ctx: ExtCtx, code: string): Promise<PartData> {
   // Eine unbekannte Nummer kommt nicht in den Zwischenspeicher: ein neu gelistetes Teil soll beim nächsten Abruf
@@ -126,16 +143,17 @@ async function partData(ctx: ExtCtx, code: string): Promise<PartData> {
     fresh && old?.lcsc ? Promise.resolve(JSON.stringify({ ok: true, result: old.lcsc })) : get('https://wmsc.lcsc.com/ftps/wm/product/detail?productCode=' + code),
     easyedaGet(`https://easyeda.com/api/products/${code}/components?version=6.4.19.5`)
   ])
+  const silent = e.status === 'rejected' ? e.reason as Error : undefined, why = silent?.message ?? 'EasyEDA antwortet unerwartet'
   let d: PartData
-  try { d = partAnswer(code, l, e) } catch (err) { if (old) return old; throw err }
+  try { d = partAnswer(code, l, e) } catch (err) { if (old) return old.easyeda || old.easyedaNone ? old : { ...old, easyedaWhy: why }; throw silent && easyedaBlocked() ? silent : err }
   if (d.unknown) return d
-  if (d.easyeda || d.easyedaNone) { await mkdir(dirname(file), { recursive: true }); await writeFile(file, JSON.stringify(d)) }
+  if (!d.easyeda && !d.easyedaNone) return { ...d, easyedaWhy: why }
+  await mkdir(dirname(file), { recursive: true }); await writeFile(file, JSON.stringify(d))
   return d
 }
 
 // ---------- Autorouter (Freerouting) ----------
 export interface RouterStatus { ready: boolean; kind: 'jar' | 'exe' | ''; path: string; java: string; toolsDir: string; hint: string }
-const exists = async (p: string) => { try { await stat(p); return true } catch { return false } }
 function run(cmd: string, args: string[], timeout: number): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(cmd, args, { timeout, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
@@ -147,25 +165,18 @@ function run(cmd: string, args: string[], timeout: number): Promise<string> {
 }
 /** Sucht Freerouting: eingestellter Pfad, dann „tools" im Bibliotheksordner, dann die üblichen Installationsorte. Für die .jar braucht es Java. */
 async function routerStatus(ctx: ExtCtx): Promise<RouterStatus> {
-  const toolsDir = join(ctx.libDir, 'tools'), set = (await readSettings(ctx)).freeroutingPath ?? ''
+  const toolsDir = join(ctx.libDir, 'tools'), set = readSettings(ctx.settingsFile).freeroutingPath ?? ''
   const cand: string[] = []
   if (set) cand.push(set)
   try { for (const f of (await readdir(toolsDir)).sort().reverse()) if (/^freerouting.*[.](jar|exe)$/i.test(f)) cand.push(join(toolsDir, f)) } catch { /* Ordner fehlt */ }
   for (const base of [process.env.ProgramFiles, process.env.LOCALAPPDATA, process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Programs')]) if (base) for (const n of ['freerouting', 'Freerouting']) cand.push(join(base, n, 'freerouting.exe'))
-  let path = ''
-  for (const c of cand) if (await exists(c)) { path = c; break }
+  const path = cand.find(isFile) ?? ''
   const kind = !path ? '' : /[.]jar$/i.test(path) ? 'jar' as const : 'exe' as const
   let java = ''
   if (kind === 'jar') {
-    const home = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java') : ''
-    if (home && await exists(home)) java = home
-    else {
-      // java nur über absolute Suchpfad-Einträge – nie aus dem aktuellen Ordner (fremde java.exe neben einem Projekt)
-      const exe = process.platform === 'win32' ? 'java.exe' : 'java'
-      for (const d of (process.env.PATH ?? '').split(delimiter).map(x => x.trim().replace(/^"|"$/g, '')).filter(x => x && isAbsolute(x))) {
-        if (await exists(join(d, exe))) { java = join(d, exe); break }
-      }
-    }
+    const exe = process.platform === 'win32' ? 'java.exe' : 'java', home = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, 'bin', exe) : ''
+    // im Suchpfad nur absolute Einträge – nie aus dem aktuellen Ordner (fremde java.exe neben einem Projekt)
+    java = home && isFile(home) ? home : onPath([exe])
   }
   const ready = kind === 'exe' || (kind === 'jar' && !!java)
   const hint = ready ? '' : kind === 'jar' ? 'Freerouting ist da, aber Java fehlt. Freerouting 2 braucht Java 21 oder neuer (z. B. Eclipse Temurin).'
@@ -175,6 +186,17 @@ async function routerStatus(ctx: ExtCtx): Promise<RouterStatus> {
 
 /** Zuletzt in der Vorschau angesehene Datenblätter – nur im Arbeitsspeicher, damit erneutes Öffnen nichts neu lädt. */
 const previews = new Map<string, Uint8Array>()
+function keepPreview(url: string, b: Uint8Array) {
+  previews.set(url, b)
+  let size = [...previews.values()].reduce((n, x) => n + x.length, 0)
+  for (const [k, x] of previews) { if ((previews.size <= 8 && size <= PREVIEW_MAX) || k === url) break; previews.delete(k); size -= x.length }
+}
+const isPdf = (b: Uint8Array) => text(b.subarray(0, 5)) === '%PDF-'
+
+/** Adresse bei LCSC (lcsc.com oder das chinesische szlcsc.com samt Unterseiten) – der ganze Name zählt, nicht nur sein Ende */
+export function isLcscUrl(url: string): boolean {
+  try { const u = new URL(url); return u.protocol === 'https:' && /^([a-z0-9-]+\.)*(sz)?lcsc\.com$/i.test(u.hostname) } catch { return false }
+}
 
 /** Lädt das Datenblatt einmal in den Bibliotheksordner und gibt den Dateipfad zurück. */
 export async function datasheetFile(ctx: ExtCtx, code: string): Promise<string> {
@@ -182,52 +204,84 @@ export async function datasheetFile(ctx: ExtCtx, code: string): Promise<string> 
   const file = join(ctx.libDir, 'datasheets', code + '.pdf')
   await cached(file, Infinity, async () => {
     const url = ((await partData(ctx, code)).lcsc as { pdfUrl?: string } | null)?.pdfUrl
-    if (!url || !/^https:\/\/[a-z0-9.-]*lcsc\.com\//i.test(url)) throw new Error('Für dieses Bauteil ist kein Datenblatt hinterlegt')
-    const b = await get(url, { headers: { Accept: 'application/pdf' } })
-    if (text(b.subarray(0, 5)) !== '%PDF-') throw new Error('Die Quelle liefert kein PDF')
+    if (!url || !isLcscUrl(url)) throw new Error('Für dieses Bauteil ist kein Datenblatt hinterlegt')
+    const b = await loadPublic(url, { max: PDF_MAX, accept: 'application/pdf', httpsOnly: true, ...(ctx.reachable ? { reachable: ctx.reachable } : {}) })
+    if (!isPdf(b)) throw new Error('Die Quelle liefert kein PDF')
     return b
   })
   return file
 }
 
-async function digikeyToken(ctx: ExtCtx): Promise<{ id: string; token: string }> {
-  const s = await readSettings(ctx)
-  if (!s.digikeyId || !s.digikeySecret) throw new Error('DigiKey ist noch nicht eingerichtet')
-  if (s.digikeyToken && s.digikeyExpires && s.digikeyExpires > Date.now() + 30000) return { id: s.digikeyId, token: s.digikeyToken }
+interface DigikeyAccess { id: string; secret: string }
+/** Gespeicherter DigiKey-Zugang; plain = steht (noch) im Klartext in den Einstellungen */
+function digikeyStored(ctx: ExtCtx): (DigikeyAccess & { plain: boolean }) | null {
+  const s = readSettings(ctx.settingsFile)
+  if (s.digikeySafe && ctx.safe) try { const a = JSON.parse(ctx.safe.open(s.digikeySafe)) as DigikeyAccess; if (a.id && a.secret) return { id: a.id, secret: a.secret, plain: false } } catch { /* anderes Benutzerkonto: neu eintragen */ }
+  return s.digikeyId && s.digikeySecret ? { id: s.digikeyId, secret: s.digikeySecret, plain: true } : null
+}
+/** Nur die DigiKey-Felder ersetzen: in der Desktop-Anwendung verschlüsselt, sonst (Browser-Fassung) im Klartext. */
+const storeDigikey = (ctx: ExtCtx, a: DigikeyAccess | null) => updateSettings(ctx.settingsFile, s => {
+  for (const k of ['digikeyId', 'digikeySecret', 'digikeyToken', 'digikeyExpires']) delete s[k]
+  if (ctx.safe || !a) delete s.digikeySafe
+  if (a) Object.assign(s, ctx.safe ? { digikeySafe: ctx.safe.seal(JSON.stringify({ id: a.id, secret: a.secret })) } : { digikeyId: a.id, digikeySecret: a.secret })
+})
+/** Zugangsschlüssel von DigiKey, gilt rund zehn Minuten – nur im Arbeitsspeicher */
+let digikeySession: (DigikeyAccess & { token: string; until: number }) | null = null
+async function digikeyLogin(a: DigikeyAccess): Promise<string> {
+  const c = digikeySession
+  if (c && c.id === a.id && c.secret === a.secret && c.until > Date.now()) return c.token
   const r = await fetch('https://api.digikey.com/v1/oauth2/token', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: AbortSignal.timeout(30000),
-    body: new URLSearchParams({ client_id: s.digikeyId, client_secret: s.digikeySecret, grant_type: 'client_credentials' })
+    body: new URLSearchParams({ client_id: a.id, client_secret: a.secret, grant_type: 'client_credentials' })
   })
   if (!r.ok) throw new Error(r.status === 401 ? 'DigiKey lehnt Client-ID oder Client-Secret ab' : `DigiKey-Anmeldung fehlgeschlagen (${r.status})`)
   const t = await r.json() as { access_token: string; expires_in: number }
-  await writeSettings(ctx, { ...s, digikeyToken: t.access_token, digikeyExpires: Date.now() + t.expires_in * 1000 })
-  return { id: s.digikeyId, token: t.access_token }
+  digikeySession = { id: a.id, secret: a.secret, token: t.access_token, until: Date.now() + (t.expires_in - 30) * 1000 }
+  return t.access_token
+}
+async function digikeyToken(ctx: ExtCtx): Promise<{ id: string; token: string }> {
+  const a = digikeyStored(ctx)
+  if (!a) throw new Error('DigiKey ist noch nicht eingerichtet' + (readSettings(ctx.settingsFile).digikeySafe ? ctx.safe ? ' (der gespeicherte Zugang ist mit diesem Benutzerkonto nicht lesbar)' : ' (der Zugang der Desktop-Anwendung ist verschlüsselt und nur dort lesbar)' : ''))
+  const token = await digikeyLogin(a)
+  if (a.plain && ctx.safe) {
+    // aus einer älteren Fassung: verschlüsselt ablegen, sofern inzwischen nichts Neues eingetragen wurde
+    const now = digikeyStored(ctx)
+    if (now?.plain && now.id === a.id && now.secret === a.secret) storeDigikey(ctx, a)
+  }
+  return { id: a.id, token }
 }
 
 /** Behandelt eine Anfrage an /ext/… – route ist der Pfad hinter /ext samt Abfrageteil. */
 export async function handleExt(method: string, route: string, body: string, ctx: ExtCtx): Promise<ExtResponse> {
-  const u = new URL(route, 'http://x')
-  const q = (k: string) => u.searchParams.get(k) ?? ''
   try {
-    if (u.pathname === '/status') { const s = await readSettings(ctx); return json({ digikey: !!(s.digikeyId && s.digikeySecret) }) }
+    let u: URL
+    try { u = new URL('http://x' + route) } catch { return fail('Ungültige Anfrage', 400) }
+    const q = (k: string) => u.searchParams.get(k) ?? ''
+    const input = <T>(): T => {
+      let v: unknown
+      try { v = JSON.parse(body) } catch { /* unten abgelehnt */ }
+      if (!v || typeof v !== 'object') throw Object.assign(new Error('Ungültige Anfrage'), { status: 400 })
+      return v as T
+    }
+    if (u.pathname === '/status') return json({ digikey: !!digikeyStored(ctx) })
     if (u.pathname === '/settings' && method === 'POST') {
-      const b = JSON.parse(body) as { digikeyId?: string; digikeySecret?: string; freeroutingPath?: string }
+      const b = input<{ digikeyId?: string; digikeySecret?: string; freeroutingPath?: string }>()
       if (b.freeroutingPath !== undefined) {
-        const p = b.freeroutingPath.trim().replace(/^"|"$/g, ''), old = await readSettings(ctx)
-        if (p && !/[.](jar|exe)$/i.test(p)) return fail('Erwartet wird die Datei freerouting….jar oder freerouting.exe.', 400)
-        if (p) try { await stat(p) } catch { return fail('Diese Datei gibt es nicht: ' + p, 400) }
-        const { freeroutingPath: _old, ...rest } = old
-        await writeSettings(ctx, p ? { ...rest, freeroutingPath: p } : rest)
+        const p = String(b.freeroutingPath).trim().replace(/^"|"$/g, ''), none = () => fail('Diese Datei gibt es nicht: ' + p, 400)
+        if (p && p !== readSettings(ctx.settingsFile).freeroutingPath) {
+          if (!isAbsolute(p) || !/(^|[\\/])freerouting[^\\/]*[.](jar|exe)$/i.test(p)) return fail('Erwartet wird der vollständige Pfad zu freerouting….jar oder freerouting….exe.', 400)
+          // Eine Netzwerkadresse (\\rechner\…) erst nach der Rückfrage ansprechen: Windows meldet sich dort sonst sofort an
+          if (!/^[\\/]{2}/.test(p) && !isFile(p)) return none()
+          if (ctx.confirmProgram && !await ctx.confirmProgram(p)) return fail('Nicht übernommen.', 403)
+          if (!isFile(p)) return none()
+        }
+        updateSettings(ctx.settingsFile, s => { if (p) s.freeroutingPath = p; else delete s.freeroutingPath })
         return json(await routerStatus(ctx))
       }
-      const id = (b.digikeyId ?? '').trim(), secret = (b.digikeySecret ?? '').trim()
-      {
-        // nur die DigiKey-Felder ersetzen – alles andere (Bibliotheksordner, Freerouting …) bleibt stehen
-        const { digikeyId: _i, digikeySecret: _s, digikeyToken: _t, digikeyExpires: _e, ...rest } = await readSettings(ctx)
-        await writeSettings(ctx, { ...rest, ...(id && secret ? { digikeyId: id, digikeySecret: secret } : {}) })
-      }
-      if (id && secret) await digikeyToken(ctx) // sofort prüfen, damit ein Tippfehler gleich auffällt
-      return json({ digikey: !!(id && secret) })
+      const id = String(b.digikeyId ?? '').trim(), secret = String(b.digikeySecret ?? '').trim(), a = id && secret ? { id, secret } : null
+      if (a) await digikeyLogin(a) // erst prüfen, dann speichern: Ein Tippfehler ersetzt keinen Zugang, der funktioniert
+      storeDigikey(ctx, a)
+      return json({ digikey: !!a })
     }
     if (u.pathname === '/search') {
       const kw = q('q').trim().slice(0, 120)
@@ -305,12 +359,14 @@ export async function handleExt(method: string, route: string, body: string, ctx
     if (u.pathname === '/model') {
       const id = q('uuid')
       if (!/^[0-9a-f]{32}$/i.test(id)) return fail('Ungültige Modellkennung', 400)
+      // 404 ist eine Auskunft (Nummer steht in der Bauform, die Datei gibt es nicht mehr), kein Ausfall: nicht immer wieder fragen
+      let gone = false
       const b = await cached(join(ctx.libDir, 'online', 'models', id + '.step'), Infinity, async () => {
-        const d = await easyedaGet('https://modules.easyeda.com/qAxj6KHrDKw4blvCG8QJPs7Y/' + id, { headers: { Accept: '*/*' } })
+        const d = await easyedaGet('https://modules.easyeda.com/qAxj6KHrDKw4blvCG8QJPs7Y/' + id, { headers: { Accept: '*/*' } }).catch(e => { gone = / 404$/.test((e as Error).message); throw e })
         if (!text(d.subarray(0, 12)).startsWith('ISO-10303')) throw new Error('Die Quelle liefert keine STEP-Datei')
         return d
-      })
-      return { status: 200, type: 'application/octet-stream', body: b }
+      }).catch(e => { if (gone) return null; throw e })
+      return b ? { status: 200, type: 'application/octet-stream', body: b } : fail('EasyEDA hat zu diesem 3D-Modell keine Datei', 404)
     }
     if (u.pathname === '/pdf') {
       // Vorschau: nichts wird auf der Platte abgelegt. Liegt das Datenblatt schon in der Bibliothek, kommt es von dort.
@@ -322,13 +378,11 @@ export async function handleExt(method: string, route: string, body: string, ctx
         url = ((await partData(ctx, code)).lcsc as { pdfUrl?: string } | null)?.pdfUrl ?? ''
         if (!url) return fail('Für dieses Bauteil ist kein Datenblatt hinterlegt', 404)
       }
-      if (!/^https?:\/\/[^\s/]+\.[^\s/]+\//i.test(url)) return fail('Keine gültige Datenblatt-Adresse', 400)
       let b = previews.get(url)
       if (!b) {
-        b = await get(url, { headers: { Accept: 'application/pdf,*/*' } })
-        if (text(b.subarray(0, 5)) !== '%PDF-') return fail('Unter dieser Adresse liegt kein PDF, sondern eine Webseite. Bitte im Browser öffnen.', 415)
-        previews.set(url, b)
-        if (previews.size > 8) previews.delete(previews.keys().next().value as string)
+        b = await loadPublic(url, { max: PDF_MAX, accept: 'application/pdf,*/*', ...(ctx.reachable ? { reachable: ctx.reachable } : {}) })
+        if (!isPdf(b)) return fail('Unter dieser Adresse liegt kein PDF, sondern eine Webseite. Bitte im Browser öffnen.', 415)
+        keepPreview(url, b)
       }
       return { status: 200, type: 'application/pdf', body: b }
     }
@@ -343,18 +397,18 @@ export async function handleExt(method: string, route: string, body: string, ctx
         body: JSON.stringify({ Keywords: kw, Limit: 40, Offset: 0 })
       })
       if (!r.ok) return fail(r.status === 429 ? 'DigiKey: Tageslimit der Abfragen erreicht' : `DigiKey antwortet mit ${r.status}`)
-      return { status: 200, type: 'application/json', body: new Uint8Array(await r.arrayBuffer()) }
+      return { status: 200, type: 'application/json', body: await readCapped(r, ANSWER_MAX, 'Die Antwort von DigiKey') }
     }
     if (u.pathname === '/kicadmatch' && method === 'POST') {
       // Bauteile ohne 3D-Modell: passende KiCad-Bauform über die Pads suchen (offline, Bibliotheksordner)
       if (!existsSync(join(ctx.libDir, 'index', 'footprints.json'))) return json({ hits: {}, noLibrary: true })
-      const items = (JSON.parse(body) as { items?: MatchItem[] }).items ?? []
+      const items = input<{ items?: MatchItem[] }>().items ?? []
       if (items.length > 2000) return fail('Zu viele Bauteile auf einmal', 400)
       return json({ hits: await matchKicad(ctx.libDir, items) })
     }
     if (u.pathname === '/route/status') return json(await routerStatus(ctx))
     if (u.pathname === '/route/run' && method === 'POST') {
-      const b = JSON.parse(body) as { dsn?: string; passes?: number }
+      const b = input<{ dsn?: string; passes?: number }>()
       if (!b.dsn || !b.dsn.startsWith('(pcb')) return fail('Keine Platine übergeben', 400)
       const st = await routerStatus(ctx)
       if (!st.ready) return fail(st.hint, 409)
@@ -384,20 +438,25 @@ export async function handleExt(method: string, route: string, body: string, ctx
       }
       if (u.pathname === '/user/list') return json({ symbols: await list('sym'), footprints: await list('fp') })
       if (u.pathname === '/user/save' && method === 'POST') {
-        const b = JSON.parse(body) as { kind?: string; spec?: { name?: string } }
+        const b = input<{ kind?: string; spec?: { name?: string } }>()
         if (!okKind(b.kind) || !b.spec || !okName(b.spec.name)) return fail('Name fehlt oder enthält unzulässige Zeichen (erlaubt: Buchstaben, Ziffern, Leerzeichen, . + - _ und Klammern).', 400)
         await mkdir(dirOf(b.kind), { recursive: true })
         await writeFile(join(dirOf(b.kind), b.spec.name + '.json'), JSON.stringify(b.spec, null, 1))
         return json({ ok: true })
       }
       if (u.pathname === '/user/delete' && method === 'POST') {
-        const b = JSON.parse(body) as { kind?: string; name?: string }
+        const b = input<{ kind?: string; name?: string }>()
         if (!okKind(b.kind) || !okName(b.name)) return fail('Ungültiger Name', 400)
-        await rm(join(dirOf(b.kind), b.name + '.json'), { force: true })
+        // Unter Windows ist „soic8.json" dieselbe Datei wie „SOIC8.json". Nach einem Umbenennen, das nur die Schreibweise
+        // ändert, steht darin schon das neue Bauteil – gelöscht wird darum nur, was wirklich so heißt.
+        const file = join(dirOf(b.kind), b.name + '.json')
+        let name: unknown = b.name
+        try { name = (JSON.parse(await readFile(file, 'utf8')) as { name?: unknown } | null)?.name ?? b.name } catch { /* fehlt oder unlesbar: weg damit */ }
+        if (name === b.name) await rm(file, { force: true })
         return json({ ok: true })
       }
       return fail('Unbekannte Anfrage', 404)
     }
     return fail('Unbekannte Anfrage', 404)
-  } catch (e) { return fail((e as Error).message) }
+  } catch (e) { return fail((e as Error).message, (e as { status?: number }).status) }
 }

@@ -1,0 +1,50 @@
+/* Reiter „Platine" im Schritt Ansicht (finishPanel.tsx) */
+.fpanel { padding-bottom: 8px; }
+.fpsample { display: block; width: 100%; height: auto; border-radius: 9px; border: 1px solid var(--line); margin-top: 12px; }
+.fpcard { border: 1px solid var(--line); border-radius: 9px; background: var(--panel2); padding: 3px 12px; }
+.fpcard > .hint { margin: 2px 0 8px; }
+.fpcard.busy > .fppair { opacity: .6; }
+.fprow { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 3px 0; }
+.fprow + .fprow, .fpcard > p + .fprow { border-top: 1px solid var(--line-soft); }
+.fprow .l { flex: 1 1 auto; min-width: 0; color: var(--dim); }
+.fprow .l small { display: block; font-size: 11px; color: var(--faint); line-height: 1.35; }
+.fprow .r { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 6px; font-variant-numeric: tabular-nums; }
+.fprow .r b { font-weight: 600; }
+.fprow select { width: 168px; }
+@media (max-width: 1450px) { .fprow select { width: 148px; } }
+.fpsw { display: flex; gap: 9px; padding: 5px 4px 12px; }
+.fpsw button { width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 1px solid var(--line-strong); cursor: pointer; }
+.fpsw button:hover { border-color: var(--text); }
+.fpsw button[aria-checked="true"] { box-shadow: 0 0 0 2px var(--panel2), 0 0 0 4px var(--accent); }
+.fpsw button:focus-visible { outline: 2px solid var(--focus); outline-offset: 5px; }
+.fpsw + .fprow { border-top: 1px solid var(--line-soft); }
+.fpink { width: 11px; height: 11px; border-radius: 50%; border: 1px solid var(--line-strong); }
+.fpink.white { background: #f4f4ef; }
+.fpink.black { background: #17181a; }
+.fpwarn { color: var(--warn); }
+.fpgo { display: inline-flex; padding: 4px; border-radius: 6px; line-height: 0; }
+.fpgo .ico { width: 14px; height: 14px; }
+.fppair { padding: 8px 0; }
+.fppair + .fppair { border-top: 1px solid var(--line-soft); }
+.fppair .h { display: flex; align-items: center; gap: 8px; }
+.fppair .names { flex: 1; min-width: 0; font: 600 12px var(--mono); color: var(--text); text-align: left; background: none; border: none; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fppair button.names:hover { color: var(--accent); }
+.fppair .chip { margin: 0; flex: none; }
+.fppair .z { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.fppair .z > b { font-size: 15px; min-width: 52px; }
+.fppair .z > i { font-style: normal; color: var(--dim); }
+.fppair .z > i.bad { color: var(--warn); }
+.fppair .z label { margin-left: auto; color: var(--dim); display: flex; align-items: center; gap: 5px; }
+.fppair .z input { width: 50px; padding: 3px 6px; text-align: right; }
+.fppair .z em { font-style: normal; font-size: 12px; min-width: 38px; }
+.fppair .hint { margin: 3px 0 0; }
+details.fpwhy { margin: 3px 0 0; padding: 0; border: none; background: none; }
+.fpwhy > summary { font-size: 12px; font-weight: 400; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; padding: 1px 0; margin: 0; }
+.fpwhy > summary:hover { color: var(--text); }
+.fpwhy[open] > summary { font-size: 0; }
+.fpwhy[open] > summary::after { content: 'Weniger zeigen'; font-size: 12px; color: var(--accent); }
+.fpmore { padding: 4px 0 8px; display: flex; flex-direction: column; align-items: flex-start; }
+.fpmore .hint { margin: 0; }
+.fpprice { font-size: 17px; }
+.fporder { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 2px 0 10px; }
+.fporder .hint { margin: 0; flex: 1 1 130px; }

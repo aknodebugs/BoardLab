@@ -66,10 +66,20 @@ interface Opts {
   requestDraw(): void; snapG(p: Vec2): Vec2
 }
 
+/** Anzeigemaß ↔ festlegendes Maß: Wird es festlegend, gilt das Maß, das gerade zu sehen ist – sonst spränge die Skizze auf einen alten Wert */
+export function switchDriven(s: Sketch, c: SkConstraint): SkConstraint {
+  if (!isDim(c)) return c
+  if (!c.driven) return { ...c, driven: true }
+  const { expr: _, ...rest } = c
+  return { ...rest, driven: false, v: measure(s, c) } as SkConstraint
+}
+
 export function useSketch(o: Opts) {
   const { board, layer } = o
   const saved = board.sketches?.[layer] ?? emptySketch()
-  const [live, setLive] = useState<Sketch | null>(null)
+  // auch als Ref: Beim schnellen Loslassen ist die letzte Bewegung noch nicht gezeichnet, gespeichert werden muss sie trotzdem
+  const [live, setLiveS] = useState<Sketch | null>(null), liveNow = useRef<Sketch | null>(null)
+  const setLive = (s: Sketch | null) => { liveNow.current = s; setLiveS(s) }
   const sk = live ?? saved
   const [tool, setToolS] = useState<SkTool>('line')
   const [sel, setSel] = useState<Sel>(noSel)
@@ -91,6 +101,12 @@ export function useSketch(o: Opts) {
   const boxes = useRef<{ dims: { id: number; x0: number; y0: number; x1: number; y1: number }[]; glyphs: { id: number; x: number; y: number }[] }>({ dims: [], glyphs: [] })
   const dragS = useRef<{ kind: 'pts' | 'dim'; ids: number[]; from: Vec2; base: Sketch; starts: Vec2[]; moved: boolean } | null>(null)
   const st = useMemo(() => status(sk), [sk])
+  // Kennungen zählen je Lage ab 1: Nach einem Lagenwechsel träfe eine alte Auswahl fremde Elemente
+  const lastLayer = useRef(layer)
+  if (lastLayer.current !== layer) {
+    lastLayer.current = layer; dragS.current = null; chain.current = null; hoverHit.current = null
+    setLive(null); setSel(noSel); setPicks([]); setPend([]); setObjs([]); setPhase('objs'); setEdit(null)
+  }
 
   /** Platine übernehmen; hängen Bohrungen/Flächen an der Skizze, werden sie nachgeführt (und Flächen neu gefüllt) */
   const pushBoard = (b: Board) => { const r = syncFeatures(b); if (r.board !== b) o.commit(r.board); else o.onChange(b) }
@@ -431,7 +447,7 @@ export function useSketch(o: Opts) {
   }
   function up() {
     const d = dragS.current; dragS.current = null
-    if (d?.moved && live) save(live)
+    if (d?.moved && liveNow.current) save(liveNow.current)
   }
   function dbl(p: Vec2): boolean {
     const h = hitAt(p)
@@ -761,7 +777,7 @@ export function useSketch(o: Opts) {
       {tool === 'fillet' && <label className="field"><span>Radius</span><span className="pair"><input type="number" min={0.05} step={0.5} value={filletR} onChange={e => { const n = parseFloat(e.target.value); if (n > 0) setFilletR(n) }} /><em>mm</em></span></label>}
       <div className="sktools" data-help="sketch-dims"><button className={tool === 'dim' ? 'on wide' : 'wide'} title="Bemaßen wie im CAD: Linie, zwei Punkte, Punkt–Linie, zwei Linien (Winkel), Kreis/Bogen (R/Ø) (D)" onClick={() => setTool('dim')}>Bemaßung (D)</button></div>
       {selDim?.t === 'radius' && <div className="row"><button onClick={() => toggleRD(selDim.id)}>{selDim.show === 'd' ? 'Als Radius R zeigen' : 'Als Durchmesser Ø zeigen'}</button></div>}
-      {selDim && isDim(selDim) && <div className="row"><button onClick={() => setEdit({ id: selDim.id, text: editText(sk, selDim) })}>Maß ändern …</button><button onClick={() => save({ ...sk, constraints: sk.constraints.map(c => c.id === selDim.id ? { ...selDim, driven: !selDim.driven } as SkConstraint : c) })} title="Getriebene Maße zeigen nur an, festlegende Maße bestimmen die Geometrie">{selDim.driven ? 'Festlegend machen' : 'Nur anzeigen (getrieben)'}</button></div>}
+      {selDim && isDim(selDim) && <div className="row"><button onClick={() => setEdit({ id: selDim.id, text: editText(sk, selDim) })}>Maß ändern …</button><button onClick={() => save({ ...sk, constraints: sk.constraints.map(c => c.id === selDim.id ? switchDriven(sk, selDim) : c) })} title="Getriebene Maße zeigen nur an, festlegende Maße bestimmen die Geometrie">{selDim.driven ? 'Festlegend machen' : 'Nur anzeigen (getrieben)'}</button></div>}
       <h3 data-help="sketch-constraints">Abhängigkeiten</h3>
       <div className="skcons" data-help="sketch-constraints">{CONS_TOOLS.map(c => <button key={c.t} className={tool === c.t ? 'on' : ''} title={c.title} onClick={() => pickCons(c.t)}><b>{c.sym}</b>{c.label}</button>)}</div>
       <label className="check line"><input type="checkbox" checked={showCons} onChange={e => { setShowCons(e.target.checked); o.requestDraw() }} />Abhängigkeiten anzeigen</label>

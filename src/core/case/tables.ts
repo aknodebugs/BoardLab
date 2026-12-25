@@ -84,7 +84,7 @@ export const DENSITY: Record<string, number> = { PLA: 1.24, PETG: 1.27, ABS: 1.0
 export const DIN_RAIL = { width: 35, height: 7.5, flange: 1.0, origin: { src: 'quelle', note: 'Hutschiene TS 35 × 7,5 nach EN 60715; Clip-Maße selbst sind Startwerte' } as Origin }
 
 /** Lüfter: Rahmenmaß → Lochabstand der Befestigungsschrauben (übliche Baugrößen; Lochdurchmesser 50/60 mm als Startwert,
- *  am Datenblatt des Lüfters prüfen). Kennlinien: heat.ts, FAN_TABLE.
+ *  am Datenblatt des Lüfters prüfen). Kennlinien: heat.ts, FAN_ANCHOR.
  *  depth: Bautiefe der Lüfter, deren Kennlinie heat.ts verwendet (Sunon MF25100/MF30101/MF50101: 10 mm, Noctua NF-A4x10:
  *  10 mm, NF-A6x25: 25 mm) – der Lüfterkörper belegt diese Tiefe innen hinter der Wand. */
 export const FANS: Record<number, { holes: number; screw: number; depth: number }> = { 25: { holes: 20, screw: 2.9, depth: 10 }, 30: { holes: 24, screw: 3.2, depth: 10 }, 40: { holes: 32, screw: 3.4, depth: 10 }, 50: { holes: 40, screw: 4.3, depth: 10 }, 60: { holes: 50, screw: 4.3, depth: 25 } }

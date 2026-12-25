@@ -1,7 +1,12 @@
 // Bauteildatenbank: Datenblattwerte gängiger Bauteile.
 // WICHTIG: Die eingebauten Werte sind typische Datenblattangaben und dienen als Startpunkt.
+// Woher eine Zahl stammt, steht in evidence.ts: Dort genannte Felder sind im Dokument nachgelesen, alles andere ist allgemeine Kenntnis.
 // Hersteller und Varianten unterscheiden sich – für kritische Auslegung am Datenblatt prüfen
 // und bei Bedarf in der eigenen Bibliothek überschreiben (Quelle wird dann als „eigene" geführt).
+
+import { EVIDENCE } from './evidence'
+import { DAY, NOT_READ, gelesen, isRead } from './origin'
+import type { Input } from '../calc/basis'
 
 export type PartClass = 'mosfet' | 'bjt' | 'diode' | 'ldo' | 'switcher' | 'psu' | 'ic' | 'mcu' | 'module' | 'resistor' | 'capacitor' | 'led' | 'other'
 
@@ -29,7 +34,20 @@ export interface PartData {
   vinMax?: number; vinMin?: number; ioutMax?: number; dropout?: number; vout?: number
   efficiency?: number // 0..1
   // --- allgemein ---
+  /** höchste Betriebsspannung am Versorgungsanschluss (nicht an Mess- oder Leistungsanschlüssen, siehe pinMax) */
   vccMax?: number
+  /** kleinste Betriebsspannung am Versorgungsanschluss; darunter arbeitet das Teil nicht oder unzuverlässig */
+  vccMin?: number
+  /** Name des Versorgungsanschlusses, wenn er vom Üblichen (VCC, VDD …) abweicht: „VS" beim INA219 */
+  supplyPin?: string
+  /** Anschlüsse mit eigener Grenze: Namen durch Leerzeichen getrennt, höchste Spannung gegen Masse */
+  pinMax?: { pins: string; v: number; what: string }
+  /** Herkunft: Dokument, Stelle und Lesetag, sonst „allgemeine Kenntnis, Datenblatt nicht nachgelesen“ (findSeed trägt das immer ein) */
+  src?: string
+  /** Felder, die im Dokument unter src nachgelesen sind; alle übrigen Werte sind Richtwerte */
+  read?: (keyof PartData)[]
+  /** Felder aus der eigenen Bibliothek des Nutzers (withOwn) */
+  own?: (keyof PartData)[]
   note?: string
   /** Anschlussbelegung je Gehäuse laut Datenblatt */
   pinout?: Pinout[]
@@ -53,17 +71,17 @@ const SEEDS: Seed[] = [
   mos('IRLZ44N', /IRLZ44/, 'N', 55, 47, 22, 10, 1.4, 62, 175, 'N-Kanal-Logic-Level-MOSFET, TO-220'),
   mos('IRLZ34N', /IRLZ34/, 'N', 55, 30, 35, 10, 2.2, 62, 175, 'N-Kanal-Logic-Level-MOSFET, TO-220'),
   mos('IRF540N', /IRF540/, 'N', 100, 33, 44, 10, 1.15, 62, 175, 'N-Kanal-Leistungs-MOSFET, TO-220'),
-  mos('IRF3205', /IRF3205/, 'N', 55, 110, 8, 10, 0.75, 62, 175, 'N-Kanal-Leistungs-MOSFET, TO-220'),
+  mos('IRF3205', /IRF3205/, 'N', 55, 75, 8, 10, 0.75, 62, 175, 'N-Kanal-Leistungs-MOSFET, TO-220 (Strom durch Gehäuse begrenzt)'),
   mos('IRLB8721', /IRLB8721/, 'N', 30, 62, 8.7, 10, 2.3, 62, 175, 'N-Kanal-Logic-Level-MOSFET, TO-220'),
-  mos('IRLR7843', /IRLR7843/, 'N', 30, 161, 3.3, 10, 1.05, 50, 175, 'N-Kanal-Logic-Level-MOSFET, DPAK'),
-  mos('AO3400', /AO3400/, 'N', 30, 5.7, 27, 10, undefined, 100, 150, 'N-Kanal-MOSFET, SOT-23'),
+  mos('IRLR7843', /IRLR7843/, 'N', 30, 30, 3.3, 10, 1.05, 50, 175, 'N-Kanal-Logic-Level-MOSFET, DPAK (Strom durch Gehäuse begrenzt)'),
+  mos('AO3400', /AO3400/, 'N', 30, 5.7, 28, 10, undefined, 100, 150, 'N-Kanal-MOSFET, SOT-23'),
   mos('AO3401', /AO3401/, 'P', 30, 4, 50, 10, undefined, 100, 150, 'P-Kanal-MOSFET, SOT-23'),
   mos('SI2302', /SI2302/, 'N', 20, 2.6, 85, 4.5, undefined, 150, 150, 'N-Kanal-MOSFET, SOT-23'),
-  mos('2N7002', /2N7002/, 'N', 60, 0.3, 5000, 10, undefined, 350, 150, 'N-Kanal-Kleinsignal-MOSFET, SOT-23'),
+  mos('2N7002', /2N7002/, 'N', 60, 0.115, 5000, 10, undefined, 350, 150, 'N-Kanal-Kleinsignal-MOSFET, SOT-23'),
   mos('BSS138', /BSS138/, 'N', 50, 0.22, 3500, 10, undefined, 350, 150, 'N-Kanal-Kleinsignal-MOSFET, SOT-23'),
   mos('2N7000', /2N7000/, 'N', 60, 0.2, 5000, 10, undefined, 312, 150, 'N-Kanal-Kleinsignal-MOSFET, TO-92'),
   mos('BS170', /BS170/, 'N', 60, 0.5, 5000, 10, undefined, 150, 150, 'N-Kanal-Kleinsignal-MOSFET, TO-92'),
-  mos('IRF520N', /IRF520/, 'N', 100, 9.7, 200, 10, 3.5, 62, 175, 'N-Kanal-Leistungs-MOSFET, TO-220'),
+  mos('IRF520N', /IRF520/, 'N', 100, 9.7, 200, 10, 3.1, 62, 175, 'N-Kanal-Leistungs-MOSFET, TO-220'),
   mos('IRF640N', /IRF640/, 'N', 200, 18, 150, 10, 1.0, 62, 175, 'N-Kanal-Leistungs-MOSFET 200 V, TO-220'),
   mos('IRF740', /IRF740(?!\d)/, 'N', 400, 10, 550, 10, 1.0, 62, 150, 'N-Kanal-Hochvolt-MOSFET 400 V, TO-220'),
   mos('IRF840', /IRF840(?!\d)/, 'N', 500, 8, 850, 10, 1.0, 62, 150, 'N-Kanal-Hochvolt-MOSFET 500 V, TO-220'),
@@ -81,28 +99,28 @@ const SEEDS: Seed[] = [
   mos('SI2301', /SI2301/, 'P', 20, 2.3, 130, 4.5, undefined, 150, 150, 'P-Kanal-MOSFET, SOT-23'),
   mos('AO3407', /AO3407/, 'P', 30, 4.1, 52, 10, undefined, 100, 150, 'P-Kanal-MOSFET, SOT-23'),
   mos('AO4407', /AO4407/, 'P', 30, 12, 13, 10, undefined, 75, 150, 'P-Kanal-MOSFET, SO-8'),
-  mos('DMG2305UX', /DMG2305/, 'P', 20, 4.2, 52, 4.5, undefined, 130, 150, 'P-Kanal-MOSFET, SOT-23'),
-  mos('BSS84', /BSS84/, 'P', 50, 0.13, 10000, 10, undefined, 350, 150, 'P-Kanal-Kleinsignal-MOSFET, SOT-23'),
+  mos('DMG2305UX', /DMG2305/, 'P', 20, 4.2, 52, 4.5, undefined, 90, 150, 'P-Kanal-MOSFET, SOT-23'),
+  mos('BSS84', /BSS84/, 'P', 50, 0.13, 10000, 5, undefined, 350, 150, 'P-Kanal-Kleinsignal-MOSFET, SOT-23'),
   // ---------------- Bipolartransistoren ----------------
-  bjt('BC547', /BC54[6-9]/, 'NPN', 45, 0.1, 0.5, 250, 150, 'NPN-Kleinsignaltransistor, TO-92'),
-  bjt('BC557', /BC55[6-9]/, 'PNP', 45, 0.1, 0.5, 250, 150, 'PNP-Kleinsignaltransistor, TO-92'),
+  bjt('BC547', /BC54[6-9]/, 'NPN', 45, 0.1, 0.625, 200, 150, 'NPN-Kleinsignaltransistor, TO-92'),
+  bjt('BC557', /BC55[6-9]/, 'PNP', 45, 0.1, 0.625, 200, 150, 'PNP-Kleinsignaltransistor, TO-92'),
   bjt('BC337', /BC33[78]/, 'NPN', 45, 0.8, 0.625, 200, 150, 'NPN-Transistor, TO-92'),
   bjt('BC327', /BC32[78]/, 'PNP', 45, 0.8, 0.625, 200, 150, 'PNP-Transistor, TO-92'),
   bjt('2N2222', /(2N|PN|MMBT)2222/, 'NPN', 40, 0.6, 0.625, 200, 150, 'NPN-Schalttransistor'),
   bjt('2N3904', /(2N|MMBT)3904/, 'NPN', 40, 0.2, 0.625, 200, 150, 'NPN-Kleinsignaltransistor'),
   bjt('2N3906', /(2N|MMBT)3906/, 'PNP', 40, 0.2, 0.625, 200, 150, 'PNP-Kleinsignaltransistor'),
-  bjt('BC817', /BC817/, 'NPN', 45, 0.5, 0.25, 500, 150, 'NPN-Transistor, SOT-23'),
+  bjt('BC817', /BC817/, 'NPN', 45, 0.5, 0.225, 556, 150, 'NPN-Transistor, SOT-23'),
   bjt('BC807', /BC807/, 'PNP', 45, 0.5, 0.25, 500, 150, 'PNP-Transistor, SOT-23'),
   bjt('TIP120', /TIP12[012]/, 'NPN', 60, 5, 65, 62.5, 150, 'NPN-Darlington, TO-220', 1.92),
   bjt('BD139', /BD13[579]/, 'NPN', 80, 1.5, 12.5, 100, 150, 'NPN-Transistor, TO-126', 10),
   bjt('BD140', /BD1(36|38|40)/, 'PNP', 80, 1.5, 12.5, 100, 150, 'PNP-Transistor, TO-126', 10),
   bjt('TIP31C', /TIP31/, 'NPN', 100, 3, 40, 62.5, 150, 'NPN-Leistungstransistor, TO-220', 3.125),
   bjt('TIP32C', /TIP32/, 'PNP', 100, 3, 40, 62.5, 150, 'PNP-Leistungstransistor, TO-220', 3.125),
-  bjt('TIP41C', /TIP41/, 'NPN', 100, 6, 65, 62.5, 150, 'NPN-Leistungstransistor, TO-220', 1.92),
-  bjt('TIP42C', /TIP42/, 'PNP', 100, 6, 65, 62.5, 150, 'PNP-Leistungstransistor, TO-220', 1.92),
+  bjt('TIP41C', /TIP41/, 'NPN', 100, 6, 65, 57, 150, 'NPN-Leistungstransistor, TO-220', 1.67),
+  bjt('TIP42C', /TIP42/, 'PNP', 100, 6, 65, 57, 150, 'PNP-Leistungstransistor, TO-220', 1.67),
   bjt('TIP127', /TIP12[567]/, 'PNP', 100, 5, 65, 62.5, 150, 'PNP-Darlington, TO-220', 1.92),
-  bjt('BC847', /BC84[6-9]/, 'NPN', 45, 0.1, 0.25, 500, 150, 'NPN-Kleinsignaltransistor, SOT-23'),
-  bjt('BC857', /BC85[6-9]/, 'PNP', 45, 0.1, 0.25, 500, 150, 'PNP-Kleinsignaltransistor, SOT-23'),
+  bjt('BC847', /BC84[6-9]/, 'NPN', 45, 0.1, 0.225, 556, 150, 'NPN-Kleinsignaltransistor, SOT-23'),
+  bjt('BC857', /BC85[6-9]/, 'PNP', 45, 0.1, 0.225, 556, 150, 'PNP-Kleinsignaltransistor, SOT-23'),
   bjt('SS8050', /SS8050/, 'NPN', 25, 1.5, 1, 125, 150, 'NPN-Transistor 1,5 A, TO-92'),
   bjt('S8050', /S8050/, 'NPN', 25, 0.5, 0.3, 417, 150, 'NPN-Transistor, SOT-23'),
   bjt('S8550', /S8550/, 'PNP', 25, 0.5, 0.3, 417, 150, 'PNP-Transistor, SOT-23'),
@@ -110,15 +128,15 @@ const SEEDS: Seed[] = [
   bjt('2N5401', /(2N|MMBT)5401/, 'PNP', 150, 0.6, 0.625, 200, 150, 'PNP-Hochvolt-Kleinsignaltransistor'),
   // ---------------- Dioden ----------------
   dio('1N4007', /1N400[1-7]/, 1000, 1, 1.1, 50, 150, 'Gleichrichterdiode 1 A, DO-41'),
-  dio('1N4148', /1N4148|1N914|LL4148/, 100, 0.2, 1.0, 350, 175, 'Kleinsignaldiode'),
-  dio('1N5819', /1N581[789]/, 40, 1, 0.6, 80, 125, 'Schottky-Diode 1 A, DO-41'),
+  dio('1N4148', /1N4148|1N914|LL4148/, 100, 0.15, 1.0, 350, 175, 'Kleinsignaldiode'),
+  dio('1N5819', /1N581[789]/, 40, 1, 0.6, 50, 125, 'Schottky-Diode 1 A, DO-41'),
   dio('1N5822', /1N582[012]/, 40, 3, 0.525, 40, 125, 'Schottky-Diode 3 A, DO-201'),
   dio('SS14', /SS1[2-6]\b|SS1[2-6]$/, 40, 1, 0.5, 88, 125, 'Schottky-Diode 1 A, SMA'),
   dio('SS34', /SS3[2-6]\b|SS3[2-6]$/, 40, 3, 0.5, 55, 125, 'Schottky-Diode 3 A, SMA/SMC'),
-  dio('M7', /^M7$|S1M\b/, 1000, 1, 1.1, 75, 150, 'Gleichrichterdiode 1 A, SMA'),
+  dio('M7', /^M7$|(?<![A-Z0-9])S1M\b/, 1000, 1, 1.1, 75, 150, 'Gleichrichterdiode 1 A, SMA'),
   dio('B5819W', /B5819W|MBR0540/, 40, 1, 0.6, 250, 125, 'Schottky-Diode, SOD-123'),
-  dio('1N5408', /1N540[0-8]/, 1000, 3, 1.2, 30, 150, 'Gleichrichterdiode 3 A, DO-201'),
-  dio('UF4007', /UF400[1-7]/, 1000, 1, 1.7, 50, 150, 'Ultraschnelle Gleichrichterdiode 1 A, DO-41'),
+  dio('1N5408', /1N540[0-8]/, 1000, 3, 1.2, 20, 150, 'Gleichrichterdiode 3 A, DO-201'),
+  dio('UF4007', /UF400[1-7]/, 1000, 1, 1.7, 60, 150, 'Ultraschnelle Gleichrichterdiode 1 A, DO-41'),
   dio('FR107', /FR10[1-7]/, 1000, 1, 1.3, 50, 150, 'Schnelle Gleichrichterdiode 1 A, DO-41'),
   dio('US1M', /US1M/, 1000, 1, 1.7, 75, 150, 'Ultraschnelle Diode 1 A, SMA'),
   dio('SS54', /SS5[2-6]\b|SS5[2-6]$/, 40, 5, 0.55, 30, 125, 'Schottky-Diode 5 A, SMC'),
@@ -127,8 +145,10 @@ const SEEDS: Seed[] = [
   { mpn: 'MBR1045', re: /MBR1045/, cls: 'diode', desc: 'Schottky-Diode 10 A, TO-220', vrrm: 45, ifMax: 10, vf: 0.57, rthJC: 2, rthJA: 60, tjMax: 150 },
   { mpn: 'MBR20100CT', re: /MBR20100/, cls: 'diode', desc: 'Doppel-Schottky-Diode 2×10 A, TO-220', vrrm: 100, ifMax: 20, vf: 0.8, rthJC: 2, rthJA: 60, tjMax: 150 },
   // ---------------- Linearregler ----------------
-  { mpn: 'AMS1117', re: /(AMS|LM|LD|NCP|TLV|AZ)1117/, cls: 'ldo', desc: 'Linearregler 1 A', vinMax: 15, ioutMax: 1, dropout: 1.3, rthJA: 90, rthJC: 15, tjMax: 125 },
+  { mpn: 'AMS1117', re: /(AMS|LM|LD|NCP|TLV|AZ|SPX|AP)1117(?!LV)/, cls: 'ldo', desc: 'Linearregler 1 A', vinMax: 15, ioutMax: 1, dropout: 1.3, rthJA: 90, rthJC: 15, tjMax: 125 },
   { mpn: 'LM7805', re: /(?<![A-Z0-9])(LM|L|MC|UA|KA)?78(05|06|08|09|10|12|15|18|24)(C|A|CV|ACV|CT)?(?![0-9-])/, cls: 'ldo', desc: 'Linearregler 1,5 A, TO-220', vinMax: 35, ioutMax: 1.5, dropout: 2, rthJA: 50, rthJC: 5, tjMax: 125 },
+  { mpn: 'TLV1117LV', re: /TLV1117LV/, cls: 'ldo', desc: 'LDO 1 A für 5 V, SOT-223', vinMin: 2, vinMax: 5.5, ioutMax: 1, tjMax: 125 },
+  { mpn: '78M05', re: /(?<![A-Z0-9])(LM|L|MC|UA|KA|CJ)?78M(05|06|08|09|10|12|15|18)/, cls: 'ldo', desc: 'Linearregler 500 mA', vinMax: 35, ioutMax: 0.5, dropout: 2, tjMax: 125 },
   { mpn: '78L05', re: /78L(05|06|08|09|10|12|15)/, cls: 'ldo', desc: 'Linearregler 100 mA', vinMax: 30, ioutMax: 0.1, dropout: 1.7, rthJA: 200, tjMax: 125 },
   { mpn: 'LM317', re: /LM317/, cls: 'ldo', desc: 'Einstellbarer Linearregler 1,5 A', vinMax: 40, ioutMax: 1.5, dropout: 3, rthJA: 50, rthJC: 5, tjMax: 125 },
   { mpn: 'AP2112K', re: /AP2112/, cls: 'ldo', desc: 'LDO 600 mA, SOT-23-5', vinMax: 6, ioutMax: 0.6, dropout: 0.25, tjMax: 125 },
@@ -140,6 +160,13 @@ const SEEDS: Seed[] = [
   { mpn: 'MIC5219', re: /MIC5219/, cls: 'ldo', desc: 'LDO 500 mA, SOT-23-5', vinMax: 12, ioutMax: 0.5, dropout: 0.5, tjMax: 125 },
   { mpn: 'RT9013', re: /RT9013/, cls: 'ldo', desc: 'LDO 500 mA, SOT-23-5', vinMax: 5.5, ioutMax: 0.5, dropout: 0.25, tjMax: 125 },
   { mpn: 'TLV702', re: /TLV702|TLV733/, cls: 'ldo', desc: 'LDO 300 mA', vinMax: 5.5, ioutMax: 0.3, dropout: 0.175, tjMax: 125 },
+  { mpn: 'TLV757P', re: /TLV75[57]\d\dP|TLV757/, cls: 'ldo', desc: 'LDO 1 A', vinMin: 1.45, vinMax: 5.5, ioutMax: 1, tjMax: 125 },
+  { mpn: 'TPS7A05', re: /TPS7A05/, cls: 'ldo', desc: 'LDO 200 mA mit 1 µA Ruhestrom', vinMin: 1.4, vinMax: 5.5, ioutMax: 0.2, tjMax: 125 },
+  { mpn: 'TPS795', re: /TPS795/, cls: 'ldo', desc: 'Rauscharmer LDO 500 mA', vinMin: 2.7, vinMax: 5.5, ioutMax: 0.5, dropout: 0.11, tjMax: 125 },
+  { mpn: 'AP2210', re: /AP2210/, cls: 'ldo', desc: 'LDO 300 mA', vinMin: 2.5, vinMax: 13.2, ioutMax: 0.3, dropout: 0.25, tjMax: 125 },
+  { mpn: 'MIC5504', re: /MIC550[1-4]/, cls: 'ldo', desc: 'LDO 300 mA', vinMin: 2.5, vinMax: 5.5, ioutMax: 0.3, tjMax: 125 },
+  { mpn: 'SPX3819', re: /SPX3819/, cls: 'ldo', desc: 'LDO 500 mA', vinMin: 2.5, vinMax: 16, ioutMax: 0.5, dropout: 0.34, tjMax: 125 },
+  { mpn: 'LM3490', re: /LM3490/, cls: 'ldo', desc: 'LDO 100 mA', ioutMax: 0.1, tjMax: 125, note: 'Grenze der Eingangsspannung bitte aus dem Datenblatt eintragen' },
   { mpn: 'LM2937', re: /LM2937/, cls: 'ldo', desc: 'LDO 500 mA für Kfz, TO-220', vinMax: 26, ioutMax: 0.5, dropout: 0.5, rthJA: 50, rthJC: 3, tjMax: 125 },
   { mpn: 'LM7905', re: /(?<![A-Z0-9])(LM|L|MC|UA|KA)?79(05|06|08|09|12|15|18|24)(C|A|CV|ACV|CT)?(?![0-9-])/, cls: 'ldo', desc: 'Negativ-Linearregler 1,5 A, TO-220', vinMax: 35, ioutMax: 1.5, dropout: 2, rthJA: 50, rthJC: 5, tjMax: 125, note: 'Spannungen als Betrag' },
   { mpn: 'LM337', re: /LM337/, cls: 'ldo', desc: 'Einstellbarer Negativ-Linearregler 1,5 A', vinMax: 40, ioutMax: 1.5, dropout: 3, rthJA: 50, rthJC: 4, tjMax: 125, note: 'Spannungen als Betrag' },
@@ -159,7 +186,22 @@ const SEEDS: Seed[] = [
   { mpn: 'SY8089', re: /SY8089/, cls: 'switcher', desc: 'Synchroner Abwärtswandler 2 A, SOT-23-5', vinMax: 5.5, ioutMax: 2, efficiency: 0.9, tjMax: 150 },
   { mpn: 'XL4015', re: /XL4015/, cls: 'switcher', desc: 'Abwärtswandler 5 A, TO-263', vinMax: 36, ioutMax: 5, efficiency: 0.9, tjMax: 125 },
   { mpn: 'XL1509', re: /XL1509/, cls: 'switcher', desc: 'Abwärtswandler 2 A, SO-8', vinMax: 40, ioutMax: 2, efficiency: 0.85, tjMax: 125 },
-  { mpn: 'MT3608', re: /MT3608/, cls: 'switcher', desc: 'Aufwärtswandler (Boost), SOT-23-6', vinMax: 24, ioutMax: 1, efficiency: 0.9, tjMax: 125, note: 'Schalterstrom 4 A; Ausgangsstrom hängt vom Spannungsverhältnis ab' },
+  { mpn: 'MT3608', re: /MT3608(?!L)/, cls: 'switcher', desc: 'Aufwärtswandler (Boost), SOT-23-6', vinMax: 24, ioutMax: 1, efficiency: 0.9, tjMax: 125, note: 'Schalterstrom 4 A; Ausgangsstrom hängt vom Spannungsverhältnis ab' },
+  // MT3608L: Pin 6 ist die Stromgrenze (OC) statt „nicht belegt"; veröffentlichte Angaben zur Eingangsspannung widersprechen sich (16 oder 24 V)
+  { mpn: 'MT3608L', re: /MT3608L/, cls: 'switcher', desc: 'Aufwärtswandler (Boost), SOT-23-6', efficiency: 0.9, tjMax: 125, note: 'Höchste Eingangsspannung je nach Datenblattausgabe 16 oder 24 V – bitte am eigenen Datenblatt prüfen' },
+  { mpn: 'LT1930', re: /LT1930/, cls: 'switcher', desc: 'Aufwärtswandler (Boost), SOT-23-5', tjMax: 125, note: 'Grenze der Eingangsspannung bitte aus dem Datenblatt eintragen' },
+  { mpn: 'LT1373', re: /LT137[1-3]/, cls: 'switcher', desc: 'Aufwärtswandler (Boost)', tjMax: 125, note: 'Grenze der Eingangsspannung bitte aus dem Datenblatt eintragen' },
+  { mpn: 'LT3481', re: /LT3481/, cls: 'switcher', desc: 'Abwärtswandler 2 A', ioutMax: 2, tjMax: 125, note: 'Grenze der Eingangsspannung bitte aus dem Datenblatt eintragen' },
+  { mpn: 'AP3441', re: /AP3441/, cls: 'switcher', desc: 'Synchroner Abwärtswandler', tjMax: 125, note: 'Grenze der Eingangsspannung bitte aus dem Datenblatt eintragen' },
+  { mpn: 'TPS62903', re: /TPS62903/, cls: 'switcher', desc: 'Synchroner Abwärtswandler 3 A', vinMin: 3, vinMax: 17, ioutMax: 3, tjMax: 150 },
+  { mpn: 'TPS62902', re: /TPS62902/, cls: 'switcher', desc: 'Synchroner Abwärtswandler 2 A', vinMin: 3, vinMax: 17, ioutMax: 2, tjMax: 150 },
+  { mpn: 'TPS54360', re: /TPS54360/, cls: 'switcher', desc: 'Abwärtswandler 3,5 A bis 60 V', vinMin: 4.5, vinMax: 60, ioutMax: 3.5, tjMax: 150 },
+  { mpn: 'LMR38020', re: /LMR38020/, cls: 'switcher', desc: 'Synchroner Abwärtswandler 2 A bis 80 V', vinMin: 4.2, vinMax: 80, ioutMax: 2, tjMax: 150 },
+  { mpn: 'TLV62568', re: /TLV62568/, cls: 'switcher', desc: 'Synchroner Abwärtswandler 1 A', vinMin: 2.5, vinMax: 5.5, ioutMax: 1, tjMax: 125 },
+  { mpn: 'TPS61088', re: /TPS61088/, cls: 'switcher', desc: 'Aufwärtswandler (Boost), 10-A-Schalter', vinMin: 2.7, vinMax: 12, tjMax: 125, note: 'Ausgangsstrom hängt vom Spannungsverhältnis ab' },
+  { mpn: 'TLV62569', re: /TLV62569/, cls: 'switcher', desc: 'Synchroner Abwärtswandler 2 A', vinMin: 2.5, vinMax: 5.5, ioutMax: 2, tjMax: 125 },
+  { mpn: 'LM3671', re: /LM3671/, cls: 'switcher', desc: 'Synchroner Abwärtswandler 600 mA', vinMin: 2.7, vinMax: 5.5, ioutMax: 0.6, tjMax: 125 },
+  { mpn: 'TPS6303x', re: /TPS6303[01]/, cls: 'switcher', desc: 'Auf-/Abwärtswandler mit einer Drossel', vinMin: 1.8, vinMax: 5.5, tjMax: 125 },
   { mpn: 'R-78E', re: /R-?78E/, cls: 'switcher', desc: 'Schaltregler-Modul 0,5 A (RECOM, Ersatz für 78xx)', vinMax: 28, ioutMax: 0.5, efficiency: 0.9, tjMax: 105 },
   { mpn: 'IRM-30', re: /IRM-?30-?(\d+)/, cls: 'psu', desc: 'AC/DC-Printnetzteil 30 W (Mean Well)', efficiency: 0.86, tjMax: 85, note: 'Volle Leistung bis 50 °C Umgebung, darüber Derating bis 70 °C' },
   { mpn: 'IRM-20', re: /IRM-?20-?(\d+)/, cls: 'psu', desc: 'AC/DC-Printnetzteil 20 W (Mean Well)', efficiency: 0.84, tjMax: 85 },
@@ -168,6 +210,9 @@ const SEEDS: Seed[] = [
   { mpn: 'HLK-PM', re: /HLK-?(PM|5M|10M)/, cls: 'psu', desc: 'AC/DC-Printnetzteil (Hi-Link)', efficiency: 0.72, tjMax: 85 },
   // ---------------- ICs, Controller, Module ----------------
   { mpn: 'TC4427', re: /TC442[0-9]|MCP140[67]/, cls: 'ic', desc: 'MOSFET-Gate-Treiber', vccMax: 18, tjMax: 150 },
+  // LVC mit mehreren Gattern geht nur bis 3,6 V; Ausnahmen bis 5,5 V: Open-Drain 06/07, Pegelwandler x245 mit zwei Versorgungen, Einzelgatter (74LVC1G…, ohne Eintrag)
+  { mpn: '74LVC245', re: /74LVC(H|R)?(?!0[67](?!\d))(?!C?[34]245)\d{2,5}/, cls: 'ic', desc: 'Logik-IC (3,3-V-Reihe)', vccMax: 3.6, tjMax: 150, pTyp: 0.01, note: 'Eingänge sind bis 5,5 V fest, die Versorgung nicht' },
+  { mpn: 'SN74LVC07A', re: /74LVC0[67](?!\d)/, cls: 'ic', desc: 'Logik-IC mit offenem Drain', vccMin: 1.65, vccMax: 5.5, tjMax: 150, pTyp: 0.01 },
   { mpn: '74AHCT125', re: /74(AHCT|HCT|HC|LVC|AHC)\d{2,4}/, cls: 'ic', desc: 'Logik-IC', vccMax: 5.5, tjMax: 150, pTyp: 0.01 },
   { mpn: 'NE555', re: /(NE|LM|TLC)555/, cls: 'ic', desc: 'Timer-IC', vccMax: 16, tjMax: 150, pTyp: 0.05 },
   { mpn: 'ULN2003', re: /ULN200[34]|ULN2803/, cls: 'ic', desc: 'Darlington-Treiber-Array', vccMax: 50, tjMax: 150 },
@@ -177,10 +222,13 @@ const SEEDS: Seed[] = [
   { mpn: 'ATtiny', re: /ATTINY\d+/, cls: 'mcu', desc: 'AVR-Mikrocontroller (ATtiny)', vccMax: 5.5, tjMax: 125, pTyp: 0.02 },
   { mpn: 'SAMD21', re: /SAMD2\d|SAMD5\d/, cls: 'mcu', desc: 'Microchip-SAM-Mikrocontroller', vccMax: 3.6, tjMax: 125, pTyp: 0.03 },
   { mpn: 'nRF52', re: /NRF52\d/, cls: 'mcu', desc: 'Bluetooth-Mikrocontroller (Nordic)', vccMax: 3.6, tjMax: 85, pTyp: 0.03 },
-  { mpn: 'CH32V003', re: /CH32V\d/, cls: 'mcu', desc: 'RISC-V-Mikrocontroller (WCH)', vccMax: 5.5, tjMax: 85, pTyp: 0.02, note: 'CH32V2xx/3xx nur bis 3,6 V' },
+  { mpn: 'CH32V2/V3', re: /CH32(V[23]\d\d|L1\d\d)/, cls: 'mcu', desc: 'RISC-V-Mikrocontroller (WCH)', vccMax: 3.6, tjMax: 85, pTyp: 0.1 },
+  { mpn: 'CH32V003', re: /CH32V\d/, cls: 'mcu', desc: 'RISC-V-Mikrocontroller (WCH)', vccMax: 5.5, tjMax: 85, pTyp: 0.02 },
   { mpn: 'GD32', re: /GD32[A-Z]\d/, cls: 'mcu', desc: 'GD32-Mikrocontroller', vccMax: 3.6, tjMax: 125, pTyp: 0.1 },
-  { mpn: 'STM8S', re: /STM8[SL]/, cls: 'mcu', desc: 'STM8-Mikrocontroller', vccMax: 5.5, tjMax: 125, pTyp: 0.03 },
-  { mpn: 'PIC', re: /PIC1[0268]F/, cls: 'mcu', desc: 'PIC-Mikrocontroller', vccMax: 5.5, tjMax: 125, pTyp: 0.02, note: 'LF-Varianten nur bis 3,6 V' },
+  { mpn: 'STM8L', re: /STM8L/, cls: 'mcu', desc: 'STM8L-Mikrocontroller', vccMin: 1.8, vccMax: 3.6, tjMax: 125, pTyp: 0.01 },
+  { mpn: 'STM8S', re: /STM8S/, cls: 'mcu', desc: 'STM8-Mikrocontroller', vccMax: 5.5, tjMax: 125, pTyp: 0.03 },
+  { mpn: 'PIC18FxxJ', re: /PIC18F\d+J\d|PIC1[0268]LF|PIC18F\d\dK[29]0(?!\d)/, cls: 'mcu', desc: 'PIC-Mikrocontroller (3,3-V-Reihe)', vccMax: 3.6, tjMax: 125, pTyp: 0.02 },
+  { mpn: 'PIC', re: /PIC1[0268]F/, cls: 'mcu', desc: 'PIC-Mikrocontroller', vccMax: 5.5, tjMax: 125, pTyp: 0.02 },
   { mpn: 'ESP32-S3-Modul', re: /ESP32-?S[23]/, cls: 'module', desc: 'ESP32-S2/S3-Funkmodul/-Board', vccMax: 3.6, tjMax: 85, pTyp: 0.4, note: 'Leistung bei aktivem WLAN gemittelt; Sendespitzen bis ca. 1,2 W' },
   { mpn: 'ESP32-C3-Modul', re: /ESP32-?C[36]|SUPERMINI/, cls: 'module', desc: 'ESP32-C3-Funkmodul/-Board', vccMax: 3.6, tjMax: 85, pTyp: 0.3, note: 'Leistung bei aktivem WLAN gemittelt; Sendespitzen bis ca. 1,1 W' },
   { mpn: 'ESP32-Modul', re: /ESP32|WROOM|WROVER|DEVKIT/, cls: 'module', desc: 'ESP32-Funkmodul/-Board', vccMax: 3.6, tjMax: 85, pTyp: 0.45, note: 'Leistung bei aktivem WLAN gemittelt; Sendespitzen bis ca. 0,8 W' },
@@ -191,7 +239,7 @@ const SEEDS: Seed[] = [
   { mpn: 'nRF24L01', re: /NRF24L01/, cls: 'module', desc: '2,4-GHz-Funkmodul', vccMax: 3.6, tjMax: 85, pTyp: 0.04 },
   { mpn: 'HC-05', re: /HC-0[56]\b|HC-0[56]$/, cls: 'module', desc: 'Bluetooth-Modul (seriell)', vccMax: 6, tjMax: 85, pTyp: 0.15 },
   { mpn: 'SIM800L', re: /SIM800/, cls: 'module', desc: 'GSM-Modul', vccMax: 4.4, tjMax: 85, pTyp: 0.5, note: 'Sendespitzen bis 2 A – Versorgung mit großem Puffer-Elko' },
-  { mpn: 'SX1276', re: /SX127\d|RFM9[56]/, cls: 'ic', desc: 'LoRa-Funkchip/-Modul', vccMax: 3.9, tjMax: 85, pTyp: 0.1, note: 'Senden bis 120 mA' },
+  { mpn: 'SX1276', re: /SX127\d|RFM9[56]/, cls: 'ic', desc: 'LoRa-Funkchip/-Modul', vccMin: 1.8, vccMax: 3.7, tjMax: 85, pTyp: 0.1, note: 'Senden bis 120 mA' },
   { mpn: 'W5500', re: /W5500/, cls: 'ic', desc: 'Ethernet-Controller (SPI)', vccMax: 3.6, tjMax: 85, pTyp: 0.43 },
   // ---------------- Motortreiber und Gate-Treiber ----------------
   { mpn: 'DRV8833', re: /DRV8833/, cls: 'ic', desc: 'Doppel-H-Brücke 1,5 A', vccMax: 10.8, ioutMax: 1.5, rthJA: 40, tjMax: 150, note: 'Thermisches Pad flächig an Masse anbinden' },
@@ -201,10 +249,12 @@ const SEEDS: Seed[] = [
   { mpn: 'TB6612FNG', re: /TB6612/, cls: 'ic', desc: 'Doppel-H-Brücke 1,2 A', vccMax: 15, ioutMax: 1.2, tjMax: 150, note: 'Spitze 3,2 A' },
   { mpn: 'L298N', re: /L298/, cls: 'ic', desc: 'Doppel-H-Brücke 2 A (bipolar)', vccMax: 46, ioutMax: 2, rthJC: 3, rthJA: 35, tjMax: 150, note: 'Bis 2 × 2 V Spannungsabfall – starke Erwärmung' },
   { mpn: 'L293D', re: /L293/, cls: 'ic', desc: 'Vierfach-Halbbrücke 0,6 A', vccMax: 36, ioutMax: 0.6, rthJA: 80, tjMax: 150 },
-  { mpn: 'IR2104', re: /IR21\d\d|IRS21\d\d/, cls: 'ic', desc: 'Halbbrücken-Gate-Treiber (Bootstrap)', vccMax: 600, tjMax: 150, note: 'High-Side bis 600 V; Versorgung VCC höchstens 20 V' },
+  { mpn: 'IR2104', re: /IR21\d\d|IRS21\d\d/, cls: 'ic', desc: 'Halbbrücken-Gate-Treiber (Bootstrap)', vccMax: 20, supplyPin: 'VCC', pinMax: { pins: 'VB VS HO', v: 600, what: 'Spannung der oberen Seite' }, tjMax: 150, note: 'VCC 10 … 20 V (zerstörend ab 25 V); obere Seite bis 600 V' },
   // ---------------- Analog ----------------
-  { mpn: 'LM358', re: /LM358|LM2904/, cls: 'ic', desc: 'Doppel-Operationsverstärker', vccMax: 32, tjMax: 150, pTyp: 0.005 },
-  { mpn: 'LM324', re: /LM324|LM2902/, cls: 'ic', desc: 'Vierfach-Operationsverstärker', vccMax: 32, tjMax: 150, pTyp: 0.01 },
+  { mpn: 'LM358LV', re: /LM(358|324|290[24]|321)LV/, cls: 'ic', desc: 'Operationsverstärker (Niedervolt)', vccMin: 2.7, vccMax: 5.5, tjMax: 150, pTyp: 0.001 },
+  { mpn: 'LM2904', re: /LM290[24](?!B|LV|D?V)/, cls: 'ic', desc: 'Operationsverstärker (Kfz-Reihe)', vccMax: 26, tjMax: 150, pTyp: 0.005, note: 'Ausführungen V und B bis 32 bzw. 36 V' },
+  { mpn: 'LM358', re: /LM358|LM2904/, cls: 'ic', desc: 'Doppel-Operationsverstärker', vccMax: 30, tjMax: 150, pTyp: 0.005 },
+  { mpn: 'LM324', re: /LM324|LM2902/, cls: 'ic', desc: 'Vierfach-Operationsverstärker', vccMax: 30, tjMax: 150, pTyp: 0.01 },
   { mpn: 'LM393', re: /LM393|LM339|LM2903/, cls: 'ic', desc: 'Komparator', vccMax: 36, tjMax: 150, pTyp: 0.005 },
   { mpn: 'TL072', re: /TL07[124]|TL08[124]/, cls: 'ic', desc: 'JFET-Operationsverstärker', vccMax: 36, tjMax: 150, pTyp: 0.03 },
   { mpn: 'NE5532', re: /NE553[24]/, cls: 'ic', desc: 'Rauscharmer Audio-Operationsverstärker', vccMax: 44, tjMax: 150, pTyp: 0.1 },
@@ -212,19 +262,20 @@ const SEEDS: Seed[] = [
   { mpn: 'TL431', re: /TL43[12]|AZ431|ATL431/, cls: 'ic', desc: 'Einstellbare Referenz/Shunt-Regler', vccMax: 36, tjMax: 150 },
   { mpn: 'PC817', re: /PC817|EL817|LTV-?817/, cls: 'ic', desc: 'Optokoppler', vccMax: 35, tjMax: 125, note: 'LED höchstens 50 mA; Isolation 5 kV' },
   { mpn: '6N137', re: /6N137|HCPL-?2601/, cls: 'ic', desc: 'Schneller Optokoppler', vccMax: 7, tjMax: 125 },
-  { mpn: 'INA219', re: /INA219/, cls: 'ic', desc: 'Strom-/Leistungsmesser I²C (Messspannung bis 26 V)', vccMax: 26, tjMax: 125, note: 'Versorgung VS höchstens 6 V' },
-  { mpn: 'INA226', re: /INA226/, cls: 'ic', desc: 'Strom-/Leistungsmesser I²C (Messspannung bis 36 V)', vccMax: 36, tjMax: 125, note: 'Versorgung VS höchstens 5,5 V' },
+  { mpn: 'INA219', re: /INA219/, cls: 'ic', desc: 'Strom-/Leistungsmesser I²C (Messspannung bis 26 V)', vccMax: 5.5, supplyPin: 'VS', pinMax: { pins: 'IN+ IN- VIN+ VIN-', v: 26, what: 'Messspannung' }, tjMax: 125, note: 'Versorgung VS 3 … 5,5 V (zerstörend ab 6 V); nur die Messeingänge vertragen 26 V' },
+  { mpn: 'INA226', re: /INA226/, cls: 'ic', desc: 'Strom-/Leistungsmesser I²C (Messspannung bis 36 V)', vccMax: 5.5, supplyPin: 'VS', pinMax: { pins: 'IN+ IN- VIN+ VIN- VBUS', v: 36, what: 'Messspannung' }, tjMax: 125, note: 'Versorgung VS 2,7 … 5,5 V (zerstörend ab 6 V); nur die Messeingänge vertragen 36 V' },
   { mpn: 'ADS1115', re: /ADS111[3-5]/, cls: 'ic', desc: '16-Bit-A/D-Wandler I²C', vccMax: 5.5, tjMax: 125, pTyp: 0.001 },
   // ---------------- Schnittstellen ----------------
   { mpn: 'CH340', re: /CH34[01]/, cls: 'ic', desc: 'USB-Seriell-Wandler', vccMax: 5.5, tjMax: 85, pTyp: 0.05 },
-  { mpn: 'CP2102', re: /CP210[2-4]/, cls: 'ic', desc: 'USB-Seriell-Wandler', vccMax: 5.25, tjMax: 85, pTyp: 0.07, note: 'VDD-Pin nur 3,6 V; 5 V nur am REGIN/VBUS' },
+  { mpn: 'CP2102', re: /CP210[2-4]/, cls: 'ic', desc: 'USB-Seriell-Wandler', vccMax: 5.25, pinMax: { pins: 'VDD VIO', v: 3.6, what: 'Spannung am VDD-Pin' }, tjMax: 85, pTyp: 0.07, note: 'VDD-Pin nur 3,6 V; 5 V nur am REGIN/VBUS' },
   { mpn: 'FT232RL', re: /FT232/, cls: 'ic', desc: 'USB-Seriell-Wandler', vccMax: 5.25, tjMax: 125, pTyp: 0.08 },
   { mpn: 'MAX3232', re: /MAX3?232/, cls: 'ic', desc: 'RS-232-Pegelwandler', vccMax: 5.5, tjMax: 150, pTyp: 0.03 },
-  { mpn: 'MAX485', re: /MAX48[57]|SN75176/, cls: 'ic', desc: 'RS-485-Transceiver 5 V', vccMax: 5.25, tjMax: 150, pTyp: 0.01 },
-  { mpn: 'MAX3485', re: /(SP|MAX)3485/, cls: 'ic', desc: 'RS-485-Transceiver 3,3 V', vccMax: 3.6, tjMax: 150, pTyp: 0.01 },
-  { mpn: 'SN65HVD230', re: /SN65HVD23[0-2]/, cls: 'ic', desc: 'CAN-Transceiver 3,3 V', vccMax: 3.6, tjMax: 150, pTyp: 0.03 },
-  { mpn: 'TJA1050', re: /TJA105[01]/, cls: 'ic', desc: 'CAN-Transceiver 5 V', vccMax: 5.5, tjMax: 150, pTyp: 0.05 },
-  { mpn: 'MCP2551', re: /MCP25[56][12]/, cls: 'ic', desc: 'CAN-Transceiver 5 V', vccMax: 5.5, tjMax: 150, pTyp: 0.05 },
+  { mpn: 'MAX485', re: /MAX48[57]|SN75176/, cls: 'ic', desc: 'RS-485-Transceiver 5 V', vccMin: 4.75, vccMax: 5.25, tjMax: 150, pTyp: 0.01 },
+  { mpn: 'MAX3485', re: /(SP|MAX)3485/, cls: 'ic', desc: 'RS-485-Transceiver 3,3 V', vccMin: 3, vccMax: 3.6, tjMax: 150, pTyp: 0.01 },
+  { mpn: 'SN65HVD230', re: /SN65HVD23[0-2]/, cls: 'ic', desc: 'CAN-Transceiver 3,3 V', vccMin: 3, vccMax: 3.6, tjMax: 150, pTyp: 0.03 },
+  { mpn: 'TJA1050', re: /TJA1050/, cls: 'ic', desc: 'CAN-Transceiver 5 V', vccMin: 4.75, vccMax: 5.25, tjMax: 150, pTyp: 0.05 },
+  { mpn: 'TJA1051', re: /TJA1051/, cls: 'ic', desc: 'CAN-Transceiver 5 V', vccMin: 4.5, vccMax: 5.5, tjMax: 150, pTyp: 0.05 },
+  { mpn: 'MCP2551', re: /MCP25(51|6[12])/, cls: 'ic', desc: 'CAN-Transceiver 5 V', vccMin: 4.5, vccMax: 5.5, tjMax: 150, pTyp: 0.05 },
   { mpn: 'MCP2515', re: /MCP2515/, cls: 'ic', desc: 'CAN-Controller (SPI)', vccMax: 5.5, tjMax: 125, pTyp: 0.03 },
   { mpn: 'CD4017', re: /CD40\d\d|HEF40\d\d/, cls: 'ic', desc: 'CMOS-Logik 4000er-Reihe', vccMax: 18, tjMax: 125, pTyp: 0.005 },
   { mpn: 'PCF8574', re: /PCF857[45]/, cls: 'ic', desc: 'Port-Erweiterung I²C', vccMax: 5.5, tjMax: 125 },
@@ -232,18 +283,24 @@ const SEEDS: Seed[] = [
   // ---------------- Sensoren und Speicher ----------------
   { mpn: 'DS18B20', re: /DS18B20/, cls: 'ic', desc: 'Temperatursensor 1-Wire', vccMax: 5.5, tjMax: 125 },
   { mpn: 'BME280', re: /BME280|BMP280|BME680/, cls: 'ic', desc: 'Umweltsensor I²C/SPI', vccMax: 3.6, tjMax: 85 },
-  { mpn: 'SHT31', re: /SHT3[015]|SHT4\d/, cls: 'ic', desc: 'Feuchte-/Temperatursensor I²C', vccMax: 5.5, tjMax: 125 },
+  { mpn: 'SHT4x', re: /SHT4\d(?!I)/, cls: 'ic', desc: 'Feuchte-/Temperatursensor I²C', vccMax: 3.6, tjMax: 125, note: 'Die Ausführung SHT4xI geht bis 5,5 V' },
+  { mpn: 'SHT31', re: /SHT3[015]|SHT4\dI/, cls: 'ic', desc: 'Feuchte-/Temperatursensor I²C', vccMax: 5.5, tjMax: 125 },
   { mpn: 'MPU6050', re: /MPU-?6050|MPU-?9250/, cls: 'ic', desc: 'Bewegungssensor I²C', vccMax: 3.46, tjMax: 85 },
   { mpn: 'DS3231', re: /DS323[12]/, cls: 'ic', desc: 'Echtzeituhr I²C', vccMax: 5.5, tjMax: 85 },
   { mpn: 'AT24C', re: /AT24C\d|24LC\d|24C0[248]/, cls: 'ic', desc: 'EEPROM I²C', vccMax: 5.5, tjMax: 125 },
-  { mpn: 'W25Q', re: /W25Q\d/, cls: 'ic', desc: 'SPI-Flash', vccMax: 3.6, tjMax: 85, pTyp: 0.03 }
+  { mpn: 'W25Q (1,8 V)', re: /W25Q\d+[EFJNPR]W|GD25L[QBE]\d|MX25U\d|IS25WP\d/, cls: 'ic', desc: 'SPI-Flash 1,8 V', vccMin: 1.65, vccMax: 2, tjMax: 85, pTyp: 0.03, note: 'Die 3,3-V-Ausführung heißt JV, FV oder CV statt JW/FW' },
+  { mpn: 'W25Q', re: /W25Q\d/, cls: 'ic', desc: 'SPI-Flash', vccMin: 2.7, vccMax: 3.6, tjMax: 85, pTyp: 0.03 }
 ]
 
 // ---------------- Anschlussbelegung je Gehäuse (Datenblatt, Pad 1, 2, 3 …) ----------------
 // Rollen: G/D/S (MOSFET), B/C/E (Transistor), IN/OUT/GND/ADJ/EN/NC (Regler). ADJ und GND gelten als gleich.
-export interface Pinout { pkg: RegExp; pkgName: string; pins: string[] }
-const SOT23 = /SOT-?23(-?3)?(?![-_]?\d)|SOT-?323|SC-?70-?3/, TO220 = /TO-?220|TO-?247|TO-?3P/, DPAK = /TO-?252|DPAK|TO-?263|D2PAK/, TO92 = /TO-?92/, SOT223 = /SOT-?223/, SOT89 = /SOT-?89/, TO126 = /TO-?126/, SOT235 = /SOT-?23-?5|SOT-?25\b|SOT-?753|TSOT-?23-?5/
-const po = (pkg: RegExp, pkgName: string, pins: string) => ({ pkg, pkgName, pins: pins.split(' ') })
+export interface Pinout { pkg: RegExp; pkgName: string; pins: string[]; /** Dokument, in dem die Belegung nachgelesen wurde, sonst „nicht nachgelesen" */ src: string }
+const SOT23 = /SOT-?23(-?3)?(?![-_]?\d)|SOT-?23-3(?=[-_])|TO-?236|SOT-?323|SC-?70-?3/, TO220 = /TO-?220|TO-?247|TO-?3P/, DPAK = /TO-?252|DPAK|TO-?263|D2PAK/, TO92 = /TO-?92/, SOT223 = /SOT-?223/, SOT89 = /SOT-?89/, TO126 = /TO-?126/, SOT235 = /SOT-?23-?5|SOT-?25\b|SOT-?753|TSOT-?23-?5/, SOT236 = /SOT-?23-?6|SOT-?26\b/, SOT238 = /SOT-?23-?8/, SO8 = /(?<![A-Z])H?SO(IC|P)?-?8(?!\d)|SOIC127P\d+X\d+-8|(?<![A-Z])ESOP-?8/, DIP8 = /DIP-?8(?!\d)/, SSOP10 = /(V?SSOP|MSOP)-?10(?!\d)/
+/** SO-8 und Verwandte mit derselben Zählung; EAGLE schreibt SO08 */
+const SO8X = /(?<![A-Z])H?SO(IC|P)?-?0?8(?!\d)|SOIC127P\d+X\d+-8|(?<![A-Z])ESOP-?8|([VTM]S|S)SOP-?0?8(?!\d)|DIP-?0?8(?!\d)/, SO8W = /(?<![A-Z])H?SO(IC|P)?-?0?8(?!\d)|SOIC127P\d+X\d+-8|[UW]SON-?8(?!\d)|DIP-?0?8(?!\d)/, P16 = /(SO(IC|P)?|SO0|DIP)-?16(?!\d)|SOIC127P\d+X\d+-16/, P18 = /(SO(IC|P)?|DIP)-?18(?!\d)|SOIC127P\d+X\d+-18/, P4 = /(DIP|SOP|SMD|SMDIP)-?4(?!\d)|(?<![A-Z])(PC|EL|LTV-?)817/
+const po = (pkg: RegExp, pkgName: string, pins: string, src?: string): Pinout => ({ pkg, pkgName, pins: pins.split(' '), src: src ?? `Anschlussfolge: ${NOT_READ}` })
+const GEL = `(nachgelesen ${DAY})`, NICHT = 'nicht nachgelesen'
+const OPV = [po(SO8X, 'SO-8/DIP-8', 'OUT1 IN1- IN1+ V- IN2+ IN2- OUT2 V+', `TI LM358 (SLOS068AB), Tab. 4-1 ${GEL}; doppelte Operationsverstärker und Komparatoren anderer Hersteller belegen gleich`)]
 const MOS_SOT23 = [po(SOT23, 'SOT-23', 'G S D')], MOS_TO220 = [po(TO220, 'TO-220', 'G D S'), po(DPAK, 'DPAK', 'G D S')]
 const BJT_SOT23 = po(SOT23, 'SOT-23', 'B E C')
 const PINOUTS: Record<string, Pinout[]> = {
@@ -259,10 +316,86 @@ const PINOUTS: Record<string, Pinout[]> = {
   AMS1117: [po(SOT223, 'SOT-223', 'GND OUT IN')], LM317: [po(TO220, 'TO-220', 'ADJ OUT IN'), po(SOT223, 'SOT-223', 'ADJ OUT IN')],
   LM7805: [po(TO220, 'TO-220', 'IN GND OUT'), po(DPAK, 'DPAK', 'IN GND OUT')], '78L05': [po(TO92, 'TO-92', 'OUT GND IN'), po(SOT89, 'SOT-89', 'OUT GND IN')],
   LM7905: [po(TO220, 'TO-220', 'GND IN OUT')], LM337: [po(TO220, 'TO-220', 'ADJ IN OUT')], LM2937: [po(TO220, 'TO-220', 'IN GND OUT')],
-  XC6206: [po(SOT23, 'SOT-23', 'GND OUT IN')], MCP1700: [po(SOT23, 'SOT-23', 'GND OUT IN')], HT7333: [po(SOT89, 'SOT-89', 'GND IN OUT')],
-  AP2112K: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT')], ME6211: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT')]
+  XC6206: [po(SOT23, 'SOT-23', 'GND OUT IN')], MCP1700: [po(SOT23, 'SOT-23', 'GND OUT IN', `Microchip MCP1700 (DS20001826), Tab. 3-1 ${GEL}`), po(SOT89, 'SOT-89', 'GND IN OUT', `Microchip MCP1700, Tab. 3-1 ${GEL}`), po(TO92, 'TO-92', 'GND IN OUT', `Microchip MCP1700, Tab. 3-1 ${GEL}`)], HT7333: [po(SOT89, 'SOT-89', 'GND IN OUT')],
+  LP2985: [po(SOT235, 'SOT-23-5', 'IN GND EN BYP OUT', `TI LP2985 (SLVS522S), Tab. 4-1 ${GEL}`)], TLV702: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT', `TI TLV702 (SLVSAG6D), „Pin Functions" ${GEL}`)],
+  MIC5219: [po(SOT235, 'SOT-23-5', 'IN GND EN BYP OUT')], RT9013: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT', `Richtek RT9013, ${NICHT}`)],
+  MCP73831: [po(SOT235, 'SOT-23-5', 'STAT VSS VBAT VDD PROG', `Microchip MCP73831/2 (DS20001984G), „Package Types" ${GEL}`)],
+  TP4056: [po(SO8, 'SOP-8', 'TEMP PROG GND VCC BAT STDBY CHRG CE', `NanJing Top Power TP4056, „Pin Function" ${GEL}`)],
+  LM358: OPV, LM2904: OPV, LM393: OPV, TL072: OPV, NE5532: OPV, MCP6002: OPV, LM358LV: OPV,
+  NE555: [po(SO8X, 'SO-8/DIP-8', 'GND TRIG OUT RESET CONT THRES DISCH VCC', `TI NE555, Tab. 4-1 ${GEL}`)],
+  ULN2003: [po(P16, 'SO-16/DIP-16', '1B 2B 3B 4B 5B 6B 7B GND COM 7C 6C 5C 4C 3C 2C 1C', `TI ULN2003A (SLRS027T), Tab. 4-1 ${GEL}`), po(P18, 'SO-18/DIP-18', '1B 2B 3B 4B 5B 6B 7B 8B GND COM 8C 7C 6C 5C 4C 3C 2C 1C', `TI ULN2803A, ${NICHT}`)],
+  SN65HVD230: [po(SO8W, 'SO-8', 'D GND VCC R VREF CANL CANH RS', `TI SN65HVD230 (SLOS346O), „Pin Functions" ${GEL}`)],
+  TJA1050: [po(SO8W, 'SO-8', 'TXD GND VCC RXD VREF CANL CANH S', `NXP TJA1050, „Pinning" ${GEL}`)], TJA1051: [po(SO8W, 'SO-8', 'TXD GND VCC RXD NC CANL CANH S', `NXP TJA1051 (Rev. 9), Tab. 3 ${GEL}`)],
+  MCP2551: [po(SO8W, 'SO-8/DIP-8', 'TXD VSS VDD RXD VREF CANL CANH RS', `Microchip MCP2551 (DS20001667G), „Package Types" ${GEL}`)],
+  MAX485: [po(SO8W, 'SO-8/DIP-8', 'RO RE DE DI GND A B VCC', `HTC MAX485E, „Pin Configuration" ${GEL}`)], MAX3485: [po(SO8W, 'SO-8', 'RO RE DE DI GND A B VCC', `MAX3485/SP3485, ${NICHT}`)],
+  AT24C: [po(SO8X, 'SO-8/TSSOP-8', 'A0 A1 A2 GND SDA SCL WP VCC', `Microchip AT24C01A…16A (0180Z1), Tab. „Pin Configurations" ${GEL}`)],
+  W25Q: [po(SO8W, 'SO-8/WSON-8', 'CS DO WP GND DI CLK HOLD VCC', `Winbond W25Q, ${NICHT}`)], 'W25Q (1,8 V)': [po(SO8W, 'SO-8/WSON-8', 'CS DO WP GND DI CLK HOLD VCC', `Winbond W25Q, ${NICHT}`)],
+  PC817: [po(P4, 'DIP-4/SMD-4', 'A K E C', `Sharp PC817, ${NICHT}`)],
+  AP2112K: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT')], ME6211: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT')],
+  // aus den unter src genannten Datenblättern, „Pin Functions"
+  TLV1117LV: [po(SOT223, 'SOT-223', 'GND OUT IN')], '78M05': [po(TO220, 'TO-220', 'IN GND OUT'), po(DPAK, 'DPAK', 'IN GND OUT')],
+  TLV757P: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT')], TPS7A05: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT')], MIC5504: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT')],
+  AP2210: [po(SOT235, 'SOT-23-5', 'IN GND EN BYP OUT')], SPX3819: [po(SOT235, 'SOT-23-5', 'IN GND EN BYP OUT')], LM3490: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT')],
+  TPS795: [po(/SOT-?223-?6|SOT-?223.*-6\b/, 'SOT-223-6', 'EN IN GND OUT NR GND')],
+  TPS54360: [po(SO8, 'HSOIC-8', 'BOOT IN EN RT FB COMP GND SW')], LMR38020: [po(SO8, 'HSOIC-8', 'GND EN IN RT FB PG BOOT SW')],
+  TLV62569: [po(SOT235, 'SOT-23-5', 'EN GND SW IN FB')], TLV62568: [po(SOT235, 'SOT-23-5', 'EN GND SW IN FB')], AP63203: [po(SOT236, 'TSOT-26', 'FB EN IN GND SW BOOT')], LM3671: [po(SOT235, 'SOT-23-5', 'IN GND EN FB SW')], LT1930: [po(SOT235, 'SOT-23-5', 'SW GND FB EN IN')],
+  MT3608: [po(SOT236, 'SOT-23-6', 'SW GND FB EN IN NC')], MT3608L: [po(SOT236, 'SOT-23-6', 'SW GND FB EN IN OC')],
+  AO4407: [po(SO8, 'SO-8', 'S S S G D D D D')],
+  INA219: [po(SOT238, 'SOT-23-8', 'IN+ IN- GND VS SCL SDA A0 A1'), po(SO8, 'SOIC-8', 'A1 A0 SDA SCL VS GND IN- IN+')],
+  INA226: [po(SSOP10, 'VSSOP-10', 'A1 A0 ALERT SDA SCL VS GND VBUS IN- IN+')],
+  IR2104: [po(SO8, 'SOIC-8', 'VCC IN SD COM LO VS HO VB'), po(DIP8, 'DIP-8', 'VCC IN SD COM LO VS HO VB')]
 }
-for (const s of SEEDS) for (const [k, v] of Object.entries(PINOUTS)) if (s.mpn === k) s.pinout = v
+// ---------------- Typenreihen: die Grenze hängt an der Endziffer, nicht an der Reihe ----------------
+const GLEICH = [50, 100, 200, 400, 600, 800, 1000], glr = (re: RegExp, l = GLEICH) => (s: string) => { const v = l[+(re.exec(s)?.[1] ?? NaN) - 1]; return v ? { vrrm: v } : {} }
+/** SS12 … SS56: zweite Ziffer × 10 V */
+const ssx = (s: string) => { const m = /SS[135]([2-6])/.exec(s); return m ? { vrrm: +m[1] * 10, ...(+m[1] >= 5 && !/SS5/.test(s) ? { vf: 0.75 } : {}) } : {} }
+const bjtV = (re: RegExp, l: Record<string, number>) => (s: string) => { const v = l[re.exec(s)?.[1] ?? '']; return v ? { vceMax: v } : {} }
+const BC = { 6: 65, 7: 45, 8: 30, 9: 30 }, TIP = { '': 40, A: 60, B: 80, C: 100 }
+const VARIANTS: Record<string, { of: (s: string) => Partial<PartData> }> = {
+  '1N4007': { of: glr(/1N400(\d)/) },
+  SS14: { of: ssx }, SS34: { of: ssx }, SS54: { of: ssx },
+  '1N5819': { of: s => { const m = /1N581([789])/.exec(s); return m ? { vrrm: [20, 30, 40][+m[1] - 7], vf: [0.45, 0.55, 0.6][+m[1] - 7] } : {} } },
+  '1N5822': { of: s => { const m = /1N582([012])/.exec(s); return m ? { vrrm: [20, 30, 40][+m[1]], vf: [0.475, 0.5, 0.525][+m[1]] } : {} } },
+  '1N5408': { of: s => { const m = /1N540([0-8])/.exec(s); return m ? { vrrm: [50, 100, 200, 300, 400, 500, 600, 800, 1000][+m[1]] } : {} } },
+  UF4007: { of: s => ({ ...glr(/UF400(\d)/)(s), ...(/UF400[1-4]/.test(s) ? { vf: 1 } : {}) }) }, FR107: { of: glr(/FR10(\d)/) },
+  BC547: { of: bjtV(/BC54(\d)/, BC) }, BC557: { of: bjtV(/BC55(\d)/, BC) },
+  BC847: { of: bjtV(/BC84(\d)/, BC) }, BC857: { of: bjtV(/BC85(\d)/, BC) },
+  BC337: { of: bjtV(/BC33(\d)/, { 7: 45, 8: 25 }) }, BC327: { of: bjtV(/BC32(\d)/, { 7: 45, 8: 25 }) },
+  TIP120: { of: bjtV(/TIP12(\d)/, { 0: 60, 1: 80, 2: 100 }) }, TIP127: { of: bjtV(/TIP12(\d)/, { 5: 60, 6: 80, 7: 100 }) },
+  BD139: { of: bjtV(/BD13(\d)/, { 5: 45, 7: 60, 9: 80 }) }, BD140: { of: bjtV(/BD1(\d\d)/, { 36: 45, 38: 60, 40: 80 }) },
+  TIP31C: { of: bjtV(/TIP31([ABC]?)/, TIP) }, TIP32C: { of: bjtV(/TIP32([ABC]?)/, TIP) },
+  TIP41C: { of: bjtV(/TIP41([ABC]?)/, TIP) }, TIP42C: { of: bjtV(/TIP42([ABC]?)/, TIP) },
+  MCP1700: { of: s => /MCP1702/.test(s) ? { vinMin: 2.7, vinMax: 13.2, dropout: 0.725 } : /MCP1703/.test(s) ? { vinMin: 2.7, vinMax: 16, dropout: 0.725 } : {} },
+  // LM7905 von TI verträgt nur 25 V, die Ausführungen anderer Hersteller 35 V
+  LM7905: { of: s => /^LM7905/.test(s) ? { vinMax: 25 } : {} }, '78L05': { of: s => /78L(12|15)/.test(s) ? { vinMax: 35 } : {} },
+  // 2N7002K und 2N7002E sind eigene, stärkere Typen; P2N2222A ist gegenüber 2N2222 und PN2222 gespiegelt (Bauform 17: 1 C, 2 B, 3 E)
+  '2N7002': { of: s => /2N7002[A-Z]*[EK]/.test(s) ? { idMax: 0.3 } : {} }, '2N2222': { of: s => /P2N2222/.test(s) ? { pinout: [po(TO92, 'TO-92', 'C B E', gelesen('onsemi P2N2222A/D (01/2013, Rev. 7)', 'S. 1 „Case 29, Style 17"'))] } : {} },
+  // Einfach- und Vierfachtypen und SOT-23 haben eine andere Belegung als der doppelte Operationsverstärker
+  TL072: { of: s => /TL0[78]2/.test(s) ? {} : { pinout: undefined } }, NE5532: { of: s => /5532/.test(s) ? {} : { pinout: undefined } }, LM393: { of: s => /LM339/.test(s) ? { pinout: undefined } : {} },
+  // B-Ausführungen bis 36 V (TI SLOS068AB, Kap. 5.3)
+  LM358: { of: s => /(LM358|LM2904)B/.test(s) ? { vccMax: 36 } : {} },
+  MCP6002: { of: s => /MCP6002|LMV358/.test(s) ? {} : { pinout: undefined } }, LM2904: { of: s => /LM2902/.test(s) ? { pinout: undefined } : {} }, LM358LV: { of: s => /LM(358|2904)LV/.test(s) ? {} : { pinout: undefined } },
+  'W25Q (1,8 V)': { of: s => /W25Q\d+JW/.test(s) ? { vccMin: 1.7, vccMax: 1.95 } : /IS25WP/.test(s) ? { vccMax: 1.95 } : /MX25U/.test(s) ? {} : /GD25L/.test(s) ? {} : {} },
+  // Pin 5 des TJA1051 hängt an der Ausführung; MCP2561/2 haben dort SPLIT bzw. VIO
+  TJA1051: { of: s => /TJA1051\w*\/[3E]/.test(s) ? { pinout: undefined } : {} }, MCP2551: { of: s => /MCP2551/.test(s) ? {} : { pinout: undefined } },
+  LM2576: { of: s => /2576HV/.test(s) ? { vinMax: 60 } : {} },
+  // IR2110, IR2184 und andere der Reihe haben eine andere Anschlussfolge
+  IR2104: { of: s => /IRS?210[1-9](?!\d)/.test(s) ? {} : { pinout: undefined } }
+}
+/** Belegungen der Tabelle oben, die im Dokument nachgelesen sind und dort keinen eigenen Text haben: Typ → Dokument und Stelle (erste bzw. genannte Gehäuse) */
+const PIN_READ: Record<string, [string, string, RegExp?]> = {
+  '2N7000': ['onsemi 2N7000/2N7002/NDS7002A (Rev. 11)', 'S. 1'], BC327: ['onsemi BC327-FCS/D (Rev. 2)', 'S. 1'], '2N5401': ['onsemi 2N5401 (Rev. 2.1)', 'S. 1', /TO-92/],
+  TIP31C: ['onsemi TIP31A/D (Rev. 17)', 'S. 1'], TIP32C: ['onsemi TIP31A/D (Rev. 17)', 'S. 1'], TIP41C: ['onsemi TIP41A/D (Rev. 12)', 'S. 1'], TIP42C: ['onsemi TIP41A/D (Rev. 12)', 'S. 1'],
+  LM317: ['TI LM317 (SLVS044Z)', 'Kap. 5'], LM2937: ['TI LM2937 (SNVS100F)', 'Kap. 5'], '78L05': ['TI UA78L (SLVS010X)', 'Kap. 5', /TO-92/], MIC5219: ['Microchip MIC5219 (DS20006021A)', 'S. 2 „Package Types"'],
+  AP2112K: ['Diodes AP2112 (DS39724 Rev. 2)', 'S. 1 „Pin Assignments"'], TLV1117LV: ['TI TLV1117LV (SBVS160C)', 'Tab. 5-1'], AP63203: ['Diodes AP63200/1/3/5 (DS41326 Rev. 3)', 'S. 2 „Pin Descriptions"'],
+  TLV62568: ['TI TLV62568 (SLVSD89B)', 'Kap. 5'], TLV62569: ['TI TLV62569 (SLVSDG1C)', '„Pin Functions"'], TLV757P: ['TI TLV757P (SBVS322C)', '„Pin Functions"'], TPS7A05: ['TI TPS7A05', '„Pin Functions"'], TPS795: ['TI TPS795 (SLVS350L)', '„Pin Functions"'],
+  AP2210: ['Diodes AP2210', '„Pin Descriptions"'], TPS54360: ['TI TPS54360B (SNVSB93)', '„Pin Functions"'], LMR38020: ['TI LMR38020 (SNVSC40E)', '„Pin Functions"'], LM3671: ['TI LM3671', '„Pin Functions"'], MT3608: ['Aerosemi MT3608', '„Pin Description"'],
+  AO4407: ['AOS AO4407A (Rev. 11.1)', 'S. 1'], INA219: ['TI INA219 (SBOS448G)', '„Pin Functions"'], INA226: ['TI INA226 (SBOS547C)', '„Pin Functions"'], IR2104: ['Infineon IR2104(S) (PD60046-S)', '„Lead Assignments"']
+}
+for (const s of SEEDS) {
+  const e = PIN_READ[s.mpn]
+  if (PINOUTS[s.mpn]) s.pinout = PINOUTS[s.mpn].map(p => e && !isRead(p.src) && (!e[2] || e[2].test(p.pkgName)) ? { ...p, src: gelesen(e[0], e[1]) } : p)
+}
 // Leistungs-MOSFETs im TO-220/TO-247/DPAK: einheitlich Gate, Drain, Source
 for (const s of SEEDS) if (s.cls === 'mosfet' && !s.pinout && /TO-220|TO-247|DPAK/.test(s.desc)) s.pinout = MOS_TO220
 /** Belegung für ein Gehäuse (Footprint-Name), falls in der Datenbank. */
@@ -275,9 +408,26 @@ export function pinoutFor(d: PartData | undefined, footprint: string): Pinout | 
 export function findSeed(...texts: string[]): PartData | undefined {
   for (const t of texts) {
     const s = t.toUpperCase().replace(/\s+/g, '')
-    if (s.length < 3) continue
-    for (const seed of SEEDS) if (seed.re.test(s)) { const { re: _re, ...data } = seed; return data }
+    if (s.length < 3 && s !== 'M7') continue   // „M7" ist der volle Name der SMD-Bauform der 1N4007
+    for (const seed of SEEDS) if (seed.re.test(s)) {
+      const { re: _re, ...data } = seed, e = EVIDENCE.find(([re]) => re.test(s)), d: PartData = { ...data, ...VARIANTS[seed.mpn]?.of(s) }
+      return { ...d, src: e?.[2] ?? NOT_READ, read: e && isRead(e[2]) ? e[1].split(' ').filter(k => d[k as keyof PartData] !== undefined) as (keyof PartData)[] : [] }
+    }
   }
   return undefined
 }
 export const seedCount = SEEDS.length
+/** Herkunft eines Werts der Datenbank für Rechenbasis und Befundtext: „datenblatt“ nur, wenn genau dieses Feld nachgelesen ist */
+export function seedOrigin(d: Pick<Partial<PartData>, 'mpn' | 'src' | 'read' | 'own'>, ...keys: (keyof PartData)[]): { trust: Input['trust']; source: string } {
+  if (keys.length && keys.every(k => d.own?.includes(k))) return { trust: 'eingabe', source: 'eigene Bauteilbibliothek' }
+  const ok = keys.length > 0 && isRead(d.src) && keys.every(k => d.read?.includes(k))
+  return { trust: ok ? 'datenblatt' : 'richtwert', source: `Bauteildatenbank ${d.mpn ?? ''} (${ok ? d.src : NOT_READ})` }
+}
+/** Alle Muster und Typen für die Prüfung der Vermerke (tests/partSources.ts) */
+export const seedTypes = SEEDS.map(s => ({ mpn: s.mpn, cls: s.cls }))
+/** Eigene Werte vor die eingebauten setzen. Der Vermerk des Datenblatts gilt danach nur noch für die Felder, die nicht überschrieben sind. */
+export function withOwn<T extends Partial<PartData>>(seed: PartData | undefined, own: T | undefined): (Partial<PartData> & T) | undefined {
+  if (!seed && !own) return undefined
+  const keys = Object.keys(own ?? {}).filter(k => (own as Record<string, unknown>)[k] !== undefined) as (keyof PartData)[]
+  return { ...seed, ...own, ...(seed?.read ? { read: seed.read.filter(k => !keys.includes(k)) } : {}), ...(keys.length ? { own: keys } : {}) } as Partial<PartData> & T
+}

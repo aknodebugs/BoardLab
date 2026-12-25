@@ -1,29 +1,28 @@
-// Netzübersicht im Layout: schwebende Tafel mit allen Netzen (Klasse, Pads, Länge je Lage, Vias, Stand), dazu die
-// Farbwahl für Netze und Netzklassen und das 3D-Bild eines hervorgehobenen Netzes für den Reiter „Ansicht".
+// Netzübersicht im Layout: Reiter der linken Tafel mit allen Netzen (Klasse, Pads, Länge je Lage, Vias, Stand), dazu die
+// Farbwahl für Netze und Netzklassen und das 3D-Bild eines hervorgehobenen Netzes für den Schritt „Ansicht".
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { Board, Side, Vec2 } from '@core/model'
-import { arcPoints, padPolygon } from '@core/geom'
+import { arcPoints, circlePoints, drillOutline, padOutline } from '@core/geom'
 import { NET_PALETTE, NET_PALETTE_NAMES, colorClasses, isNetColor, setNetColor, type DesignRules } from '@core/rules'
 import type { Airwire } from '@core/edit/copper'
 import { classFilter, filterNets, netOverview, sortNets, type NetRow, type NetSortKey, type NetState } from '@core/edit/netOverview'
 import { fmt, layerName } from './util'
 
 // ---------- gemerkte Einstellungen (der Layout-Editor wird bei jedem Reiterwechsel neu aufgebaut) ----------
-interface NetPrefs { open: boolean; sort: NetSortKey; desc: boolean; perLayer: boolean; colors: boolean }
+interface NetPrefs { sort: NetSortKey; desc: boolean; perLayer: boolean; colors: boolean }
 const PREFS_KEY = 'boardlab:nets'
-const DEFAULT_PREFS: NetPrefs = { open: false, sort: 'name', desc: false, perLayer: false, colors: true }
+const DEFAULT_PREFS: NetPrefs = { sort: 'name', desc: false, perLayer: false, colors: true }
 function loadNetPrefs(): NetPrefs {
   try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') } } catch { return { ...DEFAULT_PREFS } }
 }
 function saveNetPrefs(p: Partial<NetPrefs>) {
   try { localStorage.setItem(PREFS_KEY, JSON.stringify({ ...loadNetPrefs(), ...p })) } catch { /* Speicher voll oder gesperrt */ }
 }
-/** Tafel offen/zu und Netzfarben an/aus – überstehen den Wechsel zwischen den Reitern. */
-export function useNetView() {
-  const [open, setOpen] = useState(() => loadNetPrefs().open)
+/** Netzfarben an/aus – übersteht den Wechsel zwischen den Reitern (ob die Tafel offen ist, merkt sich layout/prefs.ts) */
+export function useNetColors() {
   const [colors, setColors] = useState(() => loadNetPrefs().colors)
-  useEffect(() => saveNetPrefs({ open, colors }), [open, colors])
-  return { open, setOpen, colors, setColors }
+  useEffect(() => saveNetPrefs({ colors }), [colors])
+  return { colors, setColors }
 }
 
 // ---------- Farbwahl ----------
@@ -65,9 +64,13 @@ export interface NetPanelProps {
   onRules(r: DesignRules): void
   onPreview(color: string | null): void
   goView?(): void
-  onClose(): void
 }
 
+/** Netzname, bei dem im schmalen Fenster der Blattpfad gekürzt wird und nicht der Name selbst */
+function NetText({ name }: { name: string }) {
+  const i = name.lastIndexOf('/', name.length - 2) + 1
+  return <span className="netname">{i > 0 && <small>{name.slice(0, i)}</small>}<b>{name.slice(i)}</b></span>
+}
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 export function NetPanel(p: NetPanelProps) {
@@ -117,7 +120,7 @@ export function NetPanel(p: NetPanelProps) {
   const lenTitle = (r: NetRow) => `Bahn ${fmt(r.tracks, 1)} mm` + (r.vias ? ` + ${plural(r.vias, 'Via', 'Vias')} × ${fmt(thick, 1)} mm = ${fmt(r.total, 1)} mm` : '') + (r.pads > 2 ? ' · Summe aller Äste' : '')
   const widthText = (r: NetRow) => Number.isNaN(r.minW) ? '' : r.minW === r.maxW ? `${fmt(r.minW, 2)} mm` : `${fmt(r.minW, 2)}–${fmt(r.maxW, 2)} mm`
   const head = (key: NetSortKey, label: string, title: string, num = false) =>
-    <th className={num ? 'num' : ''} title={title + ' – Klick sortiert, zweiter Klick dreht die Richtung'}
+    <th className={`c-${key}${num ? ' num' : ''}`} aria-sort={sort.key === key ? sort.desc ? 'descending' : 'ascending' : undefined} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click() } }} title={title + ' – Klick sortiert, zweiter Klick dreht die Richtung'}
       onClick={() => setSort(s => s.key === key ? { key, desc: !s.desc } : { key, desc: num })}>{label}{sort.key === key ? (sort.desc ? ' ▼' : ' ▲') : ''}</th>
   const chip = (r: NetRow) => r.state === 'routed' ? <span className="chip ok" title={r.planes.length ? `Fläche auf ${r.planes.map(layerName).join(', ')}` : 'Alle Pads verbunden'}>{!r.tracks && r.planes.length ? 'fertig · Fläche' : 'fertig'}</span>
     : r.state === 'open' ? <span className="chip error" title={`${plural(r.open, 'offene Verbindung', 'offene Verbindungen')}, zusammen ${fmt(r.openLen, 1)} mm Luftlinie`}>{r.open} offen</span>
@@ -130,11 +133,9 @@ export function NetPanel(p: NetPanelProps) {
 
   return <div className="netpanel" data-help="layout-nets">
     <div className="nethead">
-      <b>Netze</b>
       <small>{plural(count.nets, 'Netz', 'Netze')} · {count.open} offen{count.single ? ` · ${count.single} mit nur einem Anschluss` : ''}{count.free ? ` · ${count.free} frei` : ''}</small>
       <span className="grow" />
       {rules.classes.some(c => !isNetColor(c.color)) && <button className="mini" onClick={() => p.onRules(colorClasses(rules))} title="Jede Netzklasse ohne Farbe bekommt eine eigene Farbe aus der Palette (Strg+Z nimmt es zurück)">Klassen einfärben</button>}
-      <button className="mini" onClick={p.onClose} title="Netzübersicht schließen (N)">✕</button>
     </div>
     <div className="filters">
       <input placeholder="Netz suchen … (Muster mit *)" value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') { setText(''); (e.target as HTMLInputElement).blur() } }} />
@@ -159,13 +160,18 @@ export function NetPanel(p: NetPanelProps) {
         <tbody>
           {shown.slice(0, LIMIT).map(r => <Fragment key={r.net}>
             <tr data-net={r.net} className={[r.net === hi ? 'on' : '', r.net === selNet ? 'sel' : ''].join(' ').trim() || undefined}
-              onClick={() => { if (r.net !== pickFor) setPickFor(0); p.onHighlight(r.net) }} onDoubleClick={() => p.onSelectNet(r.net)} title="Klick zeigt das Netz, Doppelklick wählt seine Bahnen und Vias">
+              onClick={() => { if (r.net !== pickFor) setPickFor(0); p.onHighlight(r.net) }} onDoubleClick={() => p.onSelectNet(r.net)} tabIndex={0} onKeyDown={e => {
+                if (e.target !== e.currentTarget) return
+                const to = e.key === 'ArrowDown' ? e.currentTarget.nextElementSibling : e.key === 'ArrowUp' ? e.currentTarget.previousElementSibling : null
+                if (to) (to as HTMLElement).focus(); else if (e.key === 'Enter') { if (e.shiftKey) p.onSelectNet(r.net); else p.onHighlight(r.net) } else return
+                e.preventDefault(); e.stopPropagation()
+              }} title="Klick oder Enter zeigt das Netz, Doppelklick oder Umschalt+Enter wählt seine Bahnen und Vias">
               <td className="c"><button className={r.color ? 'sw small' : 'sw small none'} style={r.color ? { background: r.color } : undefined}
                 title={r.color ? `Farbe${r.colorFrom === 'class' ? ` der Klasse ${r.cls}` : ''} – Klick ändert sie` : 'Farbe geben'}
                 onClick={e => { e.stopPropagation(); setPickFor(f => f === r.net ? 0 : r.net); p.onHighlight(r.net, false) }} onDoubleClick={e => e.stopPropagation()} /></td>
-              <td className="name">{r.name}</td>
-              <td className="cls">{r.cls}</td>
-              <td className="num">{r.pads}</td>
+              <td className="name" title={r.name}><NetText name={r.name} /></td>
+              <td className="cls c-cls">{r.cls}</td>
+              <td className="num c-pads">{r.pads}</td>
               <td className="num" title={lenTitle(r)}>{r.tracks ? fmt(r.tracks, 1) : '–'}</td>
               {perLayer && layers.map(l => <td key={l} className="num">{r.byLayer[l] ? fmt(r.byLayer[l], 1) : ''}</td>)}
               <td className="num">{r.vias || ''}</td>
@@ -212,15 +218,15 @@ export function paintNet(board: Board, net: number, side: Side, color: string): 
     const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.1) : [t.a, t.b]
     ctx.lineWidth = Math.max(t.w, 0.2); ctx.beginPath(); pts.forEach((q, k) => k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke()
   }
-  const holes: { at: Vec2; r: number }[] = []
+  const holes: Vec2[][] = []
   for (const f of board.footprints) for (const pd of f.pads) {
     if (pd.net !== net || pd.type === 'np_thru') continue
     if (pd.type !== 'thru' && !pd.layers.includes(layer) && !pd.layers.includes('*.Cu')) continue
-    ctx.beginPath(); ring(padPolygon(pd.at, pd.size, pd.rot, pd.shape, pd.rratio)); ctx.fill()
-    if (pd.drill) holes.push({ at: pd.at, r: pd.drill.d / 2 })
+    ctx.beginPath(); ring(padOutline(pd)); ctx.fill()
+    if (pd.drill) holes.push(drillOutline(pd))
   }
-  for (const v of board.vias) if (v.net === net) { ctx.beginPath(); ctx.arc(v.at.x, v.at.y, v.d / 2, 0, Math.PI * 2); ctx.fill(); holes.push({ at: v.at, r: v.drill / 2 }) }
+  for (const v of board.vias) if (v.net === net) { ctx.beginPath(); ctx.arc(v.at.x, v.at.y, v.d / 2, 0, Math.PI * 2); ctx.fill(); holes.push(circlePoints(v.at, v.drill / 2, 24)) }
   ctx.fillStyle = 'rgba(4,6,10,0.9)'
-  for (const o of holes) { ctx.beginPath(); ctx.arc(o.at.x, o.at.y, o.r, 0, Math.PI * 2); ctx.fill() }
+  for (const o of holes) { ctx.beginPath(); ring(o); ctx.fill() }
   return c
 }

@@ -2,12 +2,14 @@
 // der Fortschritt steigt bis zum Ende, ein Stopp liefert einen gültigen Zwischenstand. Der Worker selbst ist in Node nicht
 // testbar – er ruft nur routeAll bzw. routeNets mit diesen Optionen auf.
 //   npx tsx tests/routeall-progress.ts
+import { runDrc } from '../src/core/drc'
+import { importBoard } from '../src/core/importBoard'
 import { importKicadPcb } from '../src/core/kicad/importPcb'
 import { demoKicadPcb } from '../src/core/demo'
 import { checkLayout } from '../src/core/edit/copper'
 import { autoRouteNet, fanoutPads } from '../src/core/edit/pathfind'
 import { editorWidth, routeAll, routeNets, type RouteAllResult, type RouteNetsResult, type RouteProgress } from '../src/core/edit/routeAll'
-import { netRules, rulesOf } from '../src/core/rules'
+import { forRouting, netRules, rulesOf } from '../src/core/rules'
 import type { Board } from '../src/core/model'
 
 let failed = 0
@@ -63,8 +65,9 @@ console.log('routeNets (Netz fertig verlegen) wie die frühere Schleife im Layou
 const nets = [...new Set(checkLayout(bare).airwires.map(a => a.net))].filter(n => n > 0).slice(0, 4)
 const planes = [...new Set([...bare.zones, ...(bare.pours ?? [])].map(z => z.net).filter(n => n > 0))]
 const ew = editorWidth(0, ruleW)
-// so verlegte autoNet() vorher, Zeile für Zeile
-let b = bare, routed = 0, vias = 0
+// Netz für Netz mit dem Standardabstand (0,15 mm, die Datei bringt keine Regeln mit); hier findet jedes Netz so seinen Weg
+let b = forRouting(bare), routed = 0, vias = 0
+ok(b !== bare && rulesOf(b).clearance === 0.15 && rulesOf(bare).clearance === 0.1, 'ohne eigene Regeln: verlegt mit 0,15 mm, geprüft gegen 0,1 mm')
 for (const n of nets) {
   if (planes.includes(n)) b = fanoutPads(b, n, { w: Math.min(ew(b, n), 0.4), via: VIA }).board
   const r = autoRouteNet(b, n, { w: ew(b, n), via: VIA, vias: true }); b = r.board; routed += r.routed; vias += r.vias
@@ -80,5 +83,20 @@ let k = 0
 const rs = routeNets(bare, nets, { width: ew, via: VIA, vias: true, planes, onProgress: () => { k++ }, shouldStop: () => k >= 2 })
 ok(rs.stopped === true && rs.routed <= routed && valid(rs.board), `Stopp nach dem ersten Netz: ${rs.routed} von ${routed} Verbindungen`)
 ok(rs.board.tracks.length <= rn.board.tracks.length, 'nicht mehr verlegt als ohne Stopp')
+
+console.log('Engstelle knapp über dem Mindestabstand')
+{
+  // Wand über die ganze Platine mit einer Lücke von 0,64 mm; Bahn 0,2 mm und zweimal 0,2 mm Abstand brauchen 0,6 mm
+  const wall = (y0: number, y1: number) => `(segment (start 10 ${y0}) (end 10 ${y1}) (width 0.2) (layer "F.Cu") (net 2))`
+  const pad = (ref: string, x: number, y: number) => `(footprint "T:P" (layer "F.Cu") (at ${x} ${y}) (property "Reference" "${ref}") (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask") (net 1 "SIG")))`
+  const src = (gap: number) => `(kicad_pcb (version 20221018) (generator test) (general (thickness 1.6)) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user)) (net 0 "") (net 1 "SIG") (net 2 "WAND")
+    ${pad('A1', 8.5, 5.033)} ${pad('A2', 11.5, 5.033)} ${wall(0.6, 5.033 - gap / 2 - 0.1)} ${wall(5.033 + gap / 2 + 0.1, 9.4)}
+    (gr_rect (start 0 0) (end 20 10) (stroke (width 0.1) (type default)) (fill none) (layer "Edge.Cuts")))`
+  const go = (gap: number) => { const b0 = importBoard('eng.kicad_pcb', new TextEncoder().encode(src(gap))), b = { ...b0, rules: { ...rulesOf(b0), clearance: 0.2, trackWidth: 0.2 } }; return { b, r: routeNets(b, [1], { width: () => 0.2, via: VIA, vias: false, planes: [] }) } }
+  const free = go(0.64), tight = go(0.58)
+  ok(free.r.routed === 1, 'Lücke 0,64 mm bei 0,60 mm Bedarf wird gefunden')
+  ok(!runDrc(free.r.board).violations.some(v => v.severity === 'error' && /Abstand|clearance/i.test(v.kind + v.text)), 'und hält den Abstand ein')
+  ok(tight.r.routed === 0, 'Lücke 0,58 mm bleibt offen')
+}
 
 process.exit(failed ? 1 : 0)

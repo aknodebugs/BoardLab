@@ -2,11 +2,9 @@
 // im Datenblatt suchen und den Auszug als Markdown für das eigene Wiki speichern. Alles läuft lokal im Fenster, ohne KI und ohne Netz.
 // Im Projekt landet nur der Auszug (Zeilen mit Seite und Zitat), nicht das PDF.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import * as pdfjs from 'pdfjs-dist'
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import type { Board } from '@core/model'
-import { pageTexts, readPdf, type PdfLibLike } from '@core/datasheet/pdf'
-import { buildIndex, indexOfQuotes, search, type PageIndex } from '@core/datasheet/search'
+import { pageTexts, readPdf } from '@core/datasheet/pdf'
+import { buildIndex, indexOfQuotes, search } from '@core/datasheet/search'
 import { datasheetFor, dskey, makeEntry, partNumberOf, partsOf, withDatasheet, withoutDatasheet } from '@core/datasheet/store'
 import { datasheetMarkdown } from '@core/datasheet/markdown'
 import { datasheetFindings, DERATING } from '@core/datasheet/limits'
@@ -14,12 +12,13 @@ import { netVoltages } from '@core/review/voltages'
 import { fmtNum } from '@core/datasheet/units'
 import type { DsEntry, DsPin, DsRow, Konfidenz } from '@core/datasheet/types'
 import { saveFile } from './platform'
+import { pdfLib, withPdf } from './pdfLib'
+import { PdfCache } from './pdfCache'
+import { errText, landOn, useNow, useOnce } from './asyncGuard'
 
-pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
-
-/** In dieser Sitzung geöffnete PDFs (Volltext und Bytes), je Teilenummer-Schlüssel – das Projekt speichert sie nicht */
-interface Loaded { sha: string; index: PageIndex; bytes: Uint8Array }
-const LOADED = new Map<string, Loaded>()
+const LOADED = new PdfCache()
+/** Meldung zu einem PDF, das noch gelesen wurde, als die Ansicht schon zu war – beim nächsten Öffnen zeigen */
+let missed = ''
 
 const CONF: Record<Konfidenz, { text: string; cls: string; tip: string }> = {
   hoch: { text: 'hoch', cls: 'ok', tip: 'Spaltenüberschrift, Name und Einheit eindeutig erkannt' },
@@ -55,7 +54,7 @@ function RowTable({ rows, empty }: { rows: DsRow[]; empty: string }) {
         {rows.flatMap((r, i) => [
           <tr key={i} className={open.has(i) ? 'sel' : ''} onClick={() => setOpen(s => { const n = new Set(s); n.has(i) ? n.delete(i) : n.add(i); return n })} title="Klicken: gelesene Zeile als Zitat zeigen">
             <td>{r.group ? <small className="dim">{r.group} › </small> : null}{r.name}{r.symbol && !r.name.includes(r.symbol) ? <small className="dim"> ({r.symbol})</small> : null}{r.note ? <span className="est" title={r.note}> ⚠</span> : null}</td>
-            <td className="num">{fmtNum(r.min)}</td><td className="num">{fmtNum(r.typ)}</td><td className="num">{fmtNum(r.max)}</td><td>{r.unit}</td><td className="num">{r.page}</td><td><Badge c={r.conf} note={r.note} /></td>
+            <td className="num">{fmtNum(r.min)}</td><td className="num">{fmtNum(r.typ)}</td><td className="num">{r.rel ? `${r.max !== undefined ? fmtNum(r.max) + ' und ' : ''}${r.rel.pin} ${r.rel.add < 0 ? '−' : '+'} ${fmtNum(Math.abs(r.rel.add))}` : fmtNum(r.max)}</td><td>{r.unit}</td><td className="num">{r.page}</td><td><Badge c={r.conf} note={r.note} /></td>
           </tr>,
           open.has(i) ? <tr key={`${i}q`} className="ds-quote"><td colSpan={7}>S. {r.page}: „{r.quote}“{r.note ? <><br /><i>{r.note}</i></> : null}</td></tr> : null
         ])}
@@ -80,22 +79,22 @@ function PageView({ bytes, page, onClose }: { bytes: Uint8Array; page: number; o
   const [err, setErr] = useState('')
   useEffect(() => {
     let dead = false
-    ;(async () => {
-      const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise
-      try {
+    setErr('')
+    withPdf(bytes, async doc => {
+        if (dead) return
         const p = await doc.getPage(Math.min(page, doc.numPages)), vp0 = p.getViewport({ scale: 1 }), dpr = Math.min(2, window.devicePixelRatio || 1)
         const vp = p.getViewport({ scale: 560 / vp0.width * dpr }), c = ref.current
         if (!c || dead) return
         c.width = vp.width; c.height = vp.height; c.style.width = `${vp.width / dpr}px`
         await p.render({ canvasContext: c.getContext('2d')!, viewport: vp }).promise
-      } finally { doc.destroy() }
-    })().catch(e => { if (!dead) setErr((e as Error).message) })
+    }).catch(e => { if (!dead) setErr(errText(e)) })
     return () => { dead = true }
   }, [bytes, page])
   return (
     <div className="ds-page">
       <div className="row"><b>Seite {page}</b><button className="link" onClick={onClose}>schließen</button></div>
-      {err ? <p className="hint">{err}</p> : <canvas ref={ref} className="pdfpage" />}
+      {err && <p className="hint">Seite nicht darstellbar: {err}</p>}
+      <canvas ref={ref} className="pdfpage" hidden={!!err} />
     </div>
   )
 }
@@ -106,33 +105,37 @@ export function DatasheetPanel({ board, onChange }: { board: Board; onChange(b: 
   const [sel, setSel] = useState<string>(() => dskey(sheets[0]?.mpn ?? ''))
   const [mpn, setMpn] = useState('')
   const [busy, setBusy] = useState('')
-  const [msg, setMsg] = useState('')
+  const [msg, setMsg] = useState(() => { const m = missed; missed = ''; return m })
   const [query, setQuery] = useState('')
-  const [view, setView] = useState<{ key: string; page: number } | null>(null)
+  const [view, setView] = useState<{ sha: string; page: number } | null>(null)
   const fileIn = useRef<HTMLInputElement>(null)
   const reIn = useRef<HTMLInputElement>(null)
   const [, bump] = useState(0)
+  const now = useNow({ board, onChange }), once = useOnce()
   const cur: DsEntry | undefined = board.datasheets?.[sel] ?? sheets[0]
   const curKey = cur ? dskey(cur.mpn) : ''
 
-  async function read(file: File, name: string, replace?: DsEntry) {
+  const read = (file: File, name: string, replace?: DsEntry) => once.run(async () => {
     setBusy(`Lese ${file.name} …`); setMsg('')
     try {
       const bytes = new Uint8Array(await file.arrayBuffer())
       if (bytes.length < 8 || String.fromCharCode(...bytes.subarray(0, 5)) !== '%PDF-') throw new Error(`${file.name} ist keine PDF-Datei.`)
-      const pdf = await readPdf(pdfjs as unknown as PdfLibLike, bytes)
+      const pdf = await readPdf(pdfLib, bytes)
       if (replace && replace.sha && replace.sha !== pdf.sha && !window.confirm(`Das ist nicht dieselbe Datei wie beim ersten Einlesen (andere Prüfsumme).\nAls neues Datenblatt für ${replace.mpn} übernehmen und den Auszug neu lesen?`)) { setBusy(''); return }
       const probe = makeEntry(name || 'x', pdf, file.name)
       const type = name.trim() || probe.extract.part?.text || file.name.replace(/\.pdf$/i, '')
       const entry = { ...probe, mpn: type }
-      onChange(withDatasheet(board, entry))
-      LOADED.set(dskey(type), { sha: pdf.sha, index: buildIndex(pageTexts(pdf)), bytes })
+      // Das Lesen dauert Sekunden: auf den heutigen Stand setzen, nicht auf den von damals – sonst wären Änderungen dazwischen weg
+      const at = landOn(board, now.current?.board ?? null)
+      if ('why' in at) throw new Error(`${at.why} Bitte ${file.name} noch einmal wählen.`)
+      now.current!.onChange(withDatasheet(at.board, entry))
+      LOADED.put({ sha: pdf.sha, index: buildIndex(pageTexts(pdf)), bytes })
       setSel(dskey(type)); setMpn('')
       const n = entry.extract.abs.length
       setMsg(`${file.name}: ${pdf.numPages} Seiten gelesen – ${n} Absolute-Maximum-Zeile${n === 1 ? '' : 'n'}, ${entry.extract.pins.length} Pins${pdf.truncated ? ' (nur die ersten Seiten)' : ''}. Alles automatisch gelesen – bitte im Datenblatt prüfen.`)
-    } catch (e) { setMsg(`Datenblatt nicht lesbar: ${(e as Error).message}`) }
+    } catch (e) { const t = `Datenblatt nicht übernommen: ${errText(e)}`; if (now.current) setMsg(t); else missed = t }
     setBusy(''); bump(n => n + 1)
-  }
+  })
 
   const useFindings = useMemo(() => {
     if (!cur) return []
@@ -144,7 +147,7 @@ export function DatasheetPanel({ board, onChange }: { board: Board; onChange(b: 
     if (q.length < 2) return null
     const list = cur ? [cur] : sheets
     return list.flatMap(e => {
-      const k = dskey(e.mpn), l = LOADED.get(k)
+      const l = LOADED.get(e.sha)
       const x = e.extract
       const idx = l?.index ?? indexOfQuotes([...x.abs, ...x.rec, ...x.pins, ...x.refs, ...x.specs].map(r => ({ page: r.page, text: r.quote })))
       return search(idx, q, 15).map(h => ({ ...h, e, full: !!l }))
@@ -152,7 +155,8 @@ export function DatasheetPanel({ board, onChange }: { board: Board; onChange(b: 
   }, [query, cur, board.datasheets, busy])
 
   const unassigned = types.filter(t => !datasheetFor(board, board.footprints.find(f => f.ref === t.refs[0])!))
-  const loaded = cur ? LOADED.get(curKey) : undefined
+  const loaded = LOADED.has(cur?.sha)
+  const shown = view && LOADED.get(view.sha)
 
   return (
     <div className="chk ds" data-help="datasheets">
@@ -178,7 +182,7 @@ export function DatasheetPanel({ board, onChange }: { board: Board; onChange(b: 
           return (
             <button key={k} className={`ds-item${k === curKey ? ' on' : ''}`} onClick={() => { setSel(k); setView(null) }}>
               <b>{e.mpn}</b> <span className="dim">{e.file} · {e.pages} S.</span>
-              <small>{parts.length ? parts.map(f => f.ref).slice(0, 8).join(', ') : 'kein Bauteil im Projekt mit dieser Teilenummer'}{LOADED.has(k) ? ' · Volltext geladen' : ''}</small>
+              <small>{parts.length ? parts.map(f => f.ref).slice(0, 8).join(', ') : 'kein Bauteil im Projekt mit dieser Teilenummer'}{LOADED.has(e.sha) ? ' · Volltext geladen' : ''}</small>
             </button>
           )
         })}
@@ -190,22 +194,22 @@ export function DatasheetPanel({ board, onChange }: { board: Board; onChange(b: 
           {!hits.length && <p className="hint">Keine Seite enthält alle Wörter.</p>}
           {hits.map((h, i) => (
             <div key={i} className="ds-hit">
-              <div><b>{h.e.mpn} · S. {h.page}</b> {LOADED.has(dskey(h.e.mpn)) && <button className="link" onClick={() => setView({ key: dskey(h.e.mpn), page: h.page })}>Seite ansehen</button>}</div>
+              <div><b>{h.e.mpn} · S. {h.page}</b> {LOADED.has(h.e.sha) && <button className="link" onClick={() => setView({ sha: h.e.sha, page: h.page })}>Seite ansehen</button>}</div>
               {h.snippets.map((s, j) => <div key={j} className="ds-snip">{highlight(s.text, s.marks)}</div>)}
             </div>
           ))}
           {hits.length > 0 && cur && !loaded && <p className="hint">Gesucht wurde nur in den gespeicherten Zitaten. Für die Volltextsuche das PDF noch einmal einlesen („PDF erneut wählen“).</p>}
         </div>}
       </div>}
-      {view && LOADED.get(view.key) && <PageView bytes={LOADED.get(view.key)!.bytes} page={view.page} onClose={() => setView(null)} />}
+      {view && shown && <PageView bytes={shown.bytes} page={view.page} onClose={() => setView(null)} />}
 
       {cur && <div className="ds-detail">
         <h3>{cur.mpn} <small className="dim">{cur.extract.title?.text ?? ''}</small></h3>
         <p className="hint">Quelle: Datenblatt {cur.file}, {cur.pages} Seiten, gelesen am {cur.added || '–'}{cur.sha ? ` · SHA-256 ${cur.sha.slice(0, 12)}…` : ''}. Automatisch gelesen – bitte prüfen.</p>
         <div className="row">
-          <button onClick={() => reIn.current?.click()} title="PDF erneut öffnen: Volltextsuche und Seitenansicht, bei anderer Datei neuer Auszug">PDF erneut wählen</button>
-          <button onClick={() => void saveFile(`${cur.mpn.replace(/[^\w.-]+/g, '_')}-datenblatt.md`, datasheetMarkdown(cur))} title="Auszug mit Quelle und Seitenangaben als Markdown speichern – die Datei legst du selbst im Wiki ab">Für dein Wiki (Markdown)</button>
-          <button className="link" onClick={() => { if (window.confirm(`Datenblatt-Auszug für ${cur.mpn} aus dem Projekt entfernen?`)) { onChange(withoutDatasheet(board, cur.mpn)); LOADED.delete(curKey); setSel('') } }}>entfernen</button>
+          <button disabled={!!busy} onClick={() => reIn.current?.click()} title="PDF erneut öffnen: Volltextsuche und Seitenansicht, bei anderer Datei neuer Auszug">PDF erneut wählen</button>
+          <button onClick={() => void saveFile(`${cur.mpn.replace(/[^\w.-]+/g, '_')}-datenblatt.md`, datasheetMarkdown(cur)).catch(e => setMsg(`Datenblatt nicht gespeichert: ${errText(e)}`))} title="Auszug mit Quelle und Seitenangaben als Markdown speichern – die Datei legst du selbst im Wiki ab">Für dein Wiki (Markdown)</button>
+          <button className="link" onClick={() => { if (window.confirm(`Datenblatt-Auszug für ${cur.mpn} aus dem Projekt entfernen?`)) { onChange(withoutDatasheet(board, cur.mpn)); LOADED.drop(cur.sha); setSel('') } }}>entfernen</button>
         </div>
         <input ref={reIn} type="file" accept=".pdf,application/pdf" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void read(f, cur.mpn, cur) }} />
 
@@ -213,7 +217,7 @@ export function DatasheetPanel({ board, onChange }: { board: Board; onChange(b: 
           {useFindings.slice(0, 6).map((f, i) => <div key={i}><span className={`chip ${f.severity === 'error' ? 'error' : f.severity === 'warn' ? 'warn' : 'info'}`}>{f.severity === 'error' ? 'Fehler' : f.severity === 'warn' ? 'Warnung' : 'Hinweis'}</span> {f.title}</div>)}
           <div className="dim">Geprüft wird die verfolgte Netzspannung am Pin gegen die Absolute-Maximum-Grenze; ab {Math.round(DERATING * 100)} % gibt es eine Warnung (Faustregel, kein Datenblattwert). Nur bei sicher passendem Pinnamen im Schaltplan.</div></div>}
 
-        {cur.extract.notes.length > 0 && <div className="advice"><b>Nicht gefunden</b>{cur.extract.notes.map((n, i) => <div key={i}>{n}</div>)}</div>}
+        {cur.extract.notes.length > 0 && <div className="advice"><b>Hinweise</b>{cur.extract.notes.map((n, i) => <div key={i}>{n}</div>)}</div>}
 
         <h4>Absolute Maximum Ratings</h4>
         <RowTable rows={cur.extract.abs} empty="Keine Tabellenzeile sicher gelesen." />

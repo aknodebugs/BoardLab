@@ -11,6 +11,7 @@ import { assemblyKind, orderCheck } from '../src/core/export/order'
 import { loadProject, saveProject } from '../src/core/edit/project'
 import type { LibSymbol } from '../src/core/library/kicadLib'
 import type { Board, Footprint } from '../src/core/model'
+import { pendingCell } from '../src/renderer/src/schematic/pendingCell'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -213,6 +214,17 @@ const pos = run(pcbOnly, [{ refs: ['C1'], field: 'dnp', value: true }]).board
 ok(positionCount(partRows(pos)) === 2 && bomLines(pos).length === 2 && groupRows(partRows(pos).filter(r => !r.dnp && r.kind !== 'none')).length === 1, 'Positionen wie die Stückliste: R1 und R2 (Nummer verschieden) sind zwei, C1 (nicht bestücken) und H1 zählen nicht')
 ok(positionCount(partRows(sw.board)) === bomLines(sw.board).length + 3, 'mit Schaltplan: dazu R3, U1 und U2, die erst noch auf die Platine kommen')
 
+// Bauteile auf der Platine zählen mit den Angaben der Platine – daraus entsteht die Stückliste (R1 und R2: beide 10k in 0603)
+const numOnlySch: Board = { ...base, schematic: { ...sch, symbols: sch.symbols.map(y => y.ref === 'R1' || y.ref === 'R2' ? { ...y, props: { LCSC: 'C25804' } } : y) }, footprints: base.footprints.map(f => f.ref === 'R2' ? { ...f, props: { ...f.props, LCSC: 'C25804' } } : f.ref === 'R1' ? { ...f, props: { ...f.props, LCSC: '' } } : f) }
+const boardOnly = (b0: Board) => partRows(b0).filter(r => r.onBoard)
+ok(bomLines(numOnlySch).filter(l => l.refs.some(r => /^R[12]$/.test(r))).length === 2 && positionCount(boardOnly(numOnlySch)) === bomLines(numOnlySch).length, 'Nummer von R1 nur im Schaltplan: Stückliste und Zählung führen R1 und R2 als zwei Positionen')
+const dnpOnlySch: Board = { ...base, schematic: { ...sch, symbols: sch.symbols.map(y => y.ref === 'C1' ? { ...y, dnp: true } : y) } }
+ok(positionCount(boardOnly(dnpOnlySch)) === bomLines(dnpOnlySch).length, '„nicht bestücken" nur im Schaltplan: die Stückliste führt C1 noch, die Zählung auch')
+// „edited" heißt: Das Kupfer passt vielleicht nicht mehr zur Füllung. Felder ändern daran nichts, ein Bauformtausch schon.
+const plain = { ...base, edited: undefined }
+ok(!run(plain, [{ refs: ['R1'], field: 'lcsc', value: 'C1' }, { refs: ['R1'], field: 'value', value: '22k' }, { refs: ['C1'], field: 'dnp', value: true }]).board.edited, 'Teilenummer, Wert und „nicht bestücken" melden die Kupferflächen nicht als veraltet')
+ok(run(plain, [{ refs: ['R2'], field: 'footprint', value: 'Resistor_SMD:R_0805_2012Metric' }], fpLib).board.edited === true, 'der Tausch der Bauform schon')
+
 console.log('Eigenes 3D-Modell beim Bauformtausch')
 const model = (ref: string, at: { x: number; y: number }, rot: number) => ({ key: 'k-' + ref, name: ref + '.step', at, rot, rx: 0, ry: 0, rz: 0, dz: 0, side: 'top' as const, ref })
 const with3d: Board = { ...base, models3d: [model('R2', { x: 20, y: 10 }, 0), model('R1', { x: 10, y: 10 }, 0)] }
@@ -228,5 +240,17 @@ const ecoNl = buildNetlist(ecoSch), ecoP = ecoPlan(turned, ecoNl, fpLib)
 const ecoR = applyEco(turned, ecoSch, ecoNl, ecoP, Object.fromEntries(ecoP.changes.map(c => [c.id, c.id === 'fp:R2'])), {}, fpLib)
 ok(fpOf(ecoR.board, 'R2').props.FootprintId === ID && Math.abs(m3(ecoR.board, 'R2').at.x - 20) < 1e-9 && m3(ecoR.board, 'R2').rot === 90 && /3D-Modell bleibt/.test(ecoR.notes.join(' ')), 'Abgleich (ECO) tauscht genauso: Modell bleibt, mit Hinweis')
 
+console.log('Angefangene Zelle beim Schließen und Übernehmen')
+{
+  const c = pendingCell(), log: string[] = []
+  const a = () => { log.push('a') }, b = () => { log.push('b') }
+  c.open(a)
+  ok(c.flush() && log.join() === 'a', 'eine getippte, noch nicht verlassene Zelle wird vor dem Schließen eingetragen')
+  ok(!c.flush() && log.length === 1, 'und nur einmal')
+  c.open(a); c.open(b); c.close(a); c.flush()
+  ok(log.join() === 'a,b', 'das Verlassen der alten Zelle löscht nicht die neue Eingabe')
+  c.open(a); c.close(a)
+  ok(!c.flush(), 'nach Enter oder Escape steht nichts mehr aus')
+}
 console.log(failed ? `\n${failed} FEHLER` : '\nBauteiltabelle: alles in Ordnung')
 process.exit(failed ? 1 : 0)

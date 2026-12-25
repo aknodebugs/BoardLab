@@ -7,22 +7,33 @@
 //   - WIRE mit LINE-Stücken (lineGroup = WIRE) und ATTR „NET" (Netzname, oft leer).
 //   - ATTR „NO_CONNECT" mit parentId „<Bauteil>-<Pin>".
 //   - SYMBOL-Dokument: META.docType 2 = Bauteil, 18 = Netzfahne (Versorgung/Masse), 19 = Netzport, 25 = Seitenverbinder,
-//     20 = Zeichnungsrahmen. PART je Teil eines mehrteiligen Bauteils, PIN (x/y = Anschlusspunkt, rotation = Richtung
+//     20 = Zeichnungsrahmen, 22 = Kurzschlusszeichen, 17 = Schaltungsblock. PART je Teil eines mehrteiligen Bauteils, PIN (x/y = Anschlusspunkt, rotation = Richtung
 //     zum Körper, length) mit ATTR „Pin Number"/„Pin Name"/„Pin Type"; Grafik RECT, POLY, CIRCLE, ELLIPSE, ARC, TEXT.
-// Einheit: 10 mil = 0,254 mm (belegt: im aus KiCad übernommenen Projekt TC-PWR ergeben 137,79528 Einheiten genau 35,0 mm).
+// Einheit: 10 mil = 0,254 mm (belegt: in einem aus KiCad übernommenen Projekt ergeben 137,79528 Einheiten genau 35,0 mm).
 // y-Richtung: Dateien mit „yAxisDirection": „up" zählen y nach oben, ältere (ohne die Angabe) nach unten – erkennbar an
 // den Rechtecken (erste Ecke oben links: dotY1 < dotY2 bei älteren, > bei neueren Dateien) und den Pin-Beschriftungen.
-// Drehsinn und Spiegelreihenfolge werden je Blatt an den Drähten geprüft (welche Deutung trifft die meisten Anschlüsse).
-import type { Doc, Obj, Rec } from './importPro'
+// Bauteile drehen gegen den Uhrzeigersinn und werden danach gespiegelt; an den Drähten jedes Blatts wird das gegengeprüft.
+import { originOf } from './proShapes'
+import { docIndex, jsonUuid, type Doc, type Obj, type Rec } from './importPro'
 import type { LibSymbol, SymPin, SymShape } from '../library/kicadLib'
 import type { Vec2 } from '../model'
 import { powerDef, powerKey, type SchLabel, type SchNote, type SchSheet, type SchSymbol, type SchWire, type Schematic } from '../schematic/schematic'
 import { distToSegment } from '../geom'
+import { overbar as overline, PinTable } from '../pinNames'
 
 export const SCH_UNIT = 0.254
 const num = (v: unknown, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d }
 const str = (v: unknown) => typeof v === 'string' ? v : typeof v === 'number' ? String(v) : ''
 const r2 = (v: number) => Math.round(v * 100) / 100
+/**
+ * Text auf dem Blatt → Notiz. Die Notiz nennt die Grundlinie der ersten Zeile links und läuft mit 1,25 Zeilenhöhen nach unten. In der
+ * Datei bezieht sich der Punkt auf den ganzen Block; ohne Angabe ist es unten links (so liegen die Texte neben den Drähten statt darauf).
+ */
+function noteOf(d: Rec, at: Vec2): SchNote {
+  const text = str(d.value).trim(), size = Math.max(1, r2(num(d.fontSize, 7) * SCH_UNIT)), rows = text.split('\n'), o = originOf(d.align)
+  const below = (rows.length - 1) * 1.25 * size, w = Math.max(...rows.map(t => [...t].reduce((n, c) => n + (c > '\u2e7f' ? 1 : 0.55), 0))) * size // chinesische Zeichen sind so breit wie hoch
+  return { at: { x: r2(at.x - (o.h === 'center' ? w / 2 : o.h === 'right' ? w : 0)), y: r2(at.y + (o.v === 'bottom' ? -below : o.v === 'top' ? 0.7 * size : 0.35 * size - below / 2)) }, text, size }
+}
 const k2 = (p: Vec2) => Math.round(p.x * 100) + ':' + Math.round(p.y * 100)
 const yes = (v: unknown) => /^(yes|true|1)$/i.test(str(v))
 const no = (v: unknown) => /^(no|false|0)$/i.test(str(v))
@@ -32,8 +43,13 @@ export function footprintName(fpDoc: Doc | undefined): string {
   return str(fpDoc?.objs.find(x => x.type === 'ATTR' && x.d.key === 'Footprint')?.d.value) || str(fpDoc?.objs.find(x => x.type === 'META')?.d.title)
 }
 
-/** Felder eines Bauteils wie beim Platinenimport: Wert, Teilenummern, nicht bestücken. */
-export function partFields(av: (k: string) => string, da: Rec, devMeta: Rec): { value: string; props: Record<string, string>; dnp: boolean; noPcb: boolean; noBom: boolean } {
+/** Bauteile, bei denen „nicht in die Stückliste" in EasyEDA üblicherweise „bleibt unbestückt" heißt (Optionswiderstände und Ähnliches) */
+const OPTION_PART = /^(R|C|L|FB|RN|RP|CN?P)\d/i
+/** Felder eines Bauteils wie beim Platinenimport: Wert, Teilenummern, nicht bestücken. EasyEDA kennt „nicht bestücken" nicht;
+ *  „Add into BOM: no" setzen viele auch bei Steckern, Modulen und Schrauben, die sie selbst einsetzen – die bleiben sichtbar. */
+/** Name am Bauteil, der ein Wert ist: „120R“, „4k7“, „10uF“, „2,2 µH“ */
+const PLAIN_VALUE = /^\d+([.,]\d+)?\s*[pnuµμmkMRΩ]?\d*\s*(F|H|Hz|R|Ω|ohm)?$/i
+export function partFields(av: (k: string) => string, da: Rec, devMeta: Rec, ref = ''): { value: string; props: Record<string, string>; dnp: boolean; noPcb: boolean; noBom: boolean } {
   const props: Record<string, string> = {}
   const pick = (k: string) => av(k) || str(da[k])
   if (pick('Supplier Part')) props.LCSC = pick('Supplier Part')
@@ -43,9 +59,12 @@ export function partFields(av: (k: string) => string, da: Rec, devMeta: Rec): { 
   if (pick('Datasheet')) props.Datasheet = pick('Datasheet')
   if (pick('JLCPCB Part Class')) props['JLCPCB Part Class'] = pick('JLCPCB Part Class')
   if (pick('3D Model Title')) props['3D Model Title'] = pick('3D Model Title') // Name des EasyEDA-Modells, trägt oft die Höhe
-  const value = av('Value') || str(da.Value) || str(devMeta.title) || pick('Manufacturer Part') || pick('LCSC Part Name')
+  // Am Bauteil steht der Wert oft nur als „Name“ (so zeigt ihn EasyEDA), während Bauteiltyp und Titel noch den der Bibliothek
+  // tragen: R39 heißt 120R, sein Typ 1K5. „={…}“ ist eine Vorlage, kein eigener Name.
+  const name = av('Name').trim(), own = name && !name.startsWith('=') ? name : ''
+  const value = av('Value') || (PLAIN_VALUE.test(own) ? own : '') || str(da.Value) || own || str(devMeta.title) || pick('Manufacturer Part') || pick('LCSC Part Name')
   const noPcb = no(pick('Convert to PCB')), noBom = no(pick('Add into BOM'))
-  return { value, props, dnp: noPcb || noBom, noPcb, noBom }
+  return { value, props, dnp: noPcb || (noBom && OPTION_PART.test(ref)), noPcb, noBom }
 }
 
 const PIN_TYPES: [RegExp, string][] = [
@@ -54,9 +73,18 @@ const PIN_TYPES: [RegExp, string][] = [
   [/^(oe|open ?emitter)$/i, 'open_emitter'], [/^(hiz|tri-?state)$/i, 'tri_state'], [/^passive$/i, 'passive'], [/^(nc|no ?connect)$/i, 'no_connect']
 ]
 const pinType = (t: string) => PIN_TYPES.find(([re]) => re.test(t.trim()))?.[1] ?? 'unspecified'
+/** Pinnamen eines SYMBOL-Dokuments je Pin-Nummer (die Nummer ist auch die des Pads) */
+export function symbolPins(doc: Doc): PinTable {
+  const t = new PinTable(), at = new Map<string, Rec>()
+  for (const o of doc.objs) if (o.type === 'ATTR' && /^Pin (Name|Number)$/.test(str(o.d.key))) { const k = str(o.d.parentId), r = at.get(k) ?? {}; r[str(o.d.key)] = o.d.value; at.set(k, r) }
+  for (const o of doc.objs) if (o.type === 'PIN') { const r = at.get(o.id); if (r) t.add(str(r['Pin Number']), overline(str(r['Pin Name']))) }
+  return t
+}
 
 interface SymInfo {
   def: LibSymbol; key: string; kind: number; title: string
+  /** Netzname einer Versorgungs- oder Netzfahne, wie er in der Bibliothek steht */
+  net: string
   /** Pins je Teil: Kennung des PIN-Objekts → Pin */
   parts: string[]; pinById: Map<string, { pin: SymPin; part: string }>
 }
@@ -68,8 +96,9 @@ function symbolOf(doc: Doc, up: boolean, warn: (t: string) => void): SymInfo {
   const parts = doc.objs.filter(o => o.type === 'PART').map(o => o.id)
   const unitOf = (pid: unknown) => parts.length > 1 ? Math.max(1, parts.indexOf(str(pid)) + 1) : 0
   const yUp = up || doc.objs.some(o => o.d.yAxisDirection === 'up')
-  const U = SCH_UNIT, ys = yUp ? 1 : -1
-  const pt = (x: unknown, y: unknown): Vec2 => ({ x: r2(num(x) * U), y: r2(ys * num(y) * U) })
+  // Bezugspunkt des Symbols: Verschobene Zeichnungen nennen ihn im CANVAS, sonst lägen alle Pins neben ihren Drähten
+  const U = SCH_UNIT, ys = yUp ? 1 : -1, canvas = doc.objs.find(o => o.type === 'CANVAS')?.d ?? {}, ox = num(canvas.originX), oy = num(canvas.originY)
+  const pt = (x: unknown, y: unknown): Vec2 => ({ x: r2((num(x) - ox) * U), y: r2(ys * (num(y) - oy) * U) })
   const attrs = new Map<string, Rec[]>()
   for (const o of doc.objs) if (o.type === 'ATTR') { const l = attrs.get(str(o.d.parentId)) ?? []; l.push(o.d); attrs.set(str(o.d.parentId), l) }
   const aval = (id: string, key: string) => str(attrs.get(id)?.find(a => a.key === key)?.value)
@@ -112,7 +141,7 @@ function symbolOf(doc: Doc, up: boolean, warn: (t: string) => void): SymInfo {
       const t = str(d.value); if (t) shapes.push({ unit, t: 'text', at: pt(d.x, d.y), text: t, size: Math.max(0.8, r2(num(d.fontSize, 7) * U)) })
     } else if (!/^(PIN|ATTR|META|CANVAS|PART|ELE_PLACEHOLDER)$/.test(o.type)) skipped.set(o.type, (skipped.get(o.type) ?? 0) + 1)
   }
-  for (const [t, n] of skipped) warn(`Symbol ${title}: ${n} × ${t} nicht gezeichnet`)
+  if (kind !== 20) for (const [t, n] of skipped) warn(`Symbol ${title}: ${n} × ${t} nicht gezeichnet`) // der Zeichnungsrahmen selbst wird nicht gezeigt
   // Pins: Anschlusspunkt, Richtung zum Körper (bei älteren Dateien je nach Zeichnung) und Länge
   const pinObjs = doc.objs.filter(o => o.type === 'PIN')
   let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity
@@ -128,20 +157,36 @@ function symbolOf(doc: Doc, up: boolean, warn: (t: string) => void): SymInfo {
   }
   const pinRotSign = yUp ? 1 : vote < 0 ? -1 : 1
   const pins: SymPin[] = [], pinById = new Map<string, { pin: SymPin; part: string }>()
-  const types = pinObjs.map(o => aval(o.id, 'Pin Type'))
-  const allIn = types.every(t => !t || /^(in|input)$/i.test(t))
+  // „IN" an jedem Pin (auch an Ausgängen und Versorgungen) ist die Vorgabe beim Anlegen eines Symbols und sagt nichts aus:
+  // Bauteile mit zwei Anschlüssen gelten dann als passiv, alle anderen als „ohne Angabe" – als Eingang gäbe es falschen Alarm.
+  const noType = pinObjs.every(o => /^(in|input|undefined|)$/i.test(aval(o.id, 'Pin Type').trim())) ? pinObjs.length > 2 ? 'unspecified' : 'passive' : ''
   for (const o of pinObjs) {
     const rot = ((pinRotSign * num(o.d.rotation)) % 360 + 360) % 360
     const pin: SymPin = {
-      num: aval(o.id, 'Pin Number') || aval(o.id, 'Pin Name') || o.id, name: aval(o.id, 'Pin Name') || '~',
-      type: allIn ? 'passive' : pinType(aval(o.id, 'Pin Type')), at: pt(o.d.x, o.d.y), rot, len: r2(Math.max(0, num(o.d.length) * U)),
+      num: aval(o.id, 'Pin Number') || aval(o.id, 'Pin Name') || o.id, name: overline(aval(o.id, 'Pin Name')) || '~',
+      type: noType || pinType(aval(o.id, 'Pin Type')), at: pt(o.d.x, o.d.y), rot, len: r2(Math.max(0, num(o.d.length) * U)),
       unit: unitOf(o.d.partId), hidden: o.d.display === false
     }
     pins.push(pin); pinById.set(o.id, { pin, part: str(o.d.partId) })
   }
   const prefix = (aval('', 'Designator') || str(doc.objs.find(o => o.type === 'ATTR' && o.d.key === 'Designator')?.d.value)).replace(/[?\d.]+$/, '')
-  const def: LibSymbol = { name: title, extends: '', props: { Reference: prefix || 'U', Value: title }, pins, shapes, units: Math.max(1, parts.length) }
-  return { def, key: 'EasyEDA:' + title + (doc.uuid ? '#' + doc.uuid.slice(0, 6) : ''), kind, title, parts, pinById }
+  // Ausgeblendet gelten Pinnamen bzw. -nummern nur, wenn sie es im Symbol an jedem sichtbaren Pin sind
+  const ids = new Set(pinObjs.filter(o => o.d.display !== false).map(o => o.id)), off = (key: string) => { const l = doc.objs.filter(o => o.type === 'ATTR' && o.d.key === key && ids.has(str(o.d.parentId)) && str(o.d.value)); return l.length > 0 && l.every(o => o.d.valueVisible === false) }
+  const def: LibSymbol = { name: title, extends: '', props: { Reference: prefix || 'U', Value: title }, pins, shapes, units: Math.max(1, parts.length), ...(off('Pin Name') ? { hideNames: true } : {}), ...(off('Pin Number') ? { hideNumbers: true } : {}) }
+  return { def, key: 'EasyEDA:' + title + (doc.uuid ? '#' + doc.uuid.slice(0, 6) : ''), kind, title, net: aval('', 'Global Net Name') || aval('', 'Name'), parts, pinById }
+}
+
+/** Symbolzeichnung um einen beliebigen Winkel gedreht (vorher an der y-Achse gespiegelt). Pin-Striche werden zu Linien, da Pins selbst nur in 90°-Schritten stehen. */
+function turned(def: LibSymbol, deg: number, mirror: boolean): LibSymbol {
+  const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180)
+  const T = (p: Vec2): Vec2 => { const x = mirror ? -p.x : p.x; return { x: r2(x * c - p.y * s), y: r2(x * s + p.y * c) } }
+  const shapes = def.shapes.map((g): SymShape => g.t === 'rect' ? { unit: g.unit, t: 'poly', pts: [g.a, { x: g.b.x, y: g.a.y }, g.b, { x: g.a.x, y: g.b.y }, g.a].map(T), fill: g.fill } : g.t === 'poly' ? { ...g, pts: g.pts.map(T) } : g.t === 'circle' ? { ...g, c: T(g.c) } : { ...g, at: T(g.at) })
+  const pins = def.pins.map((p): SymPin => {
+    const a = p.rot * Math.PI / 180, end = { x: p.at.x + Math.cos(a) * p.len, y: p.at.y + Math.sin(a) * p.len }, at = T(p.at), e = T(end)
+    if (p.len > 0 && !p.hidden) shapes.push({ unit: p.unit, t: 'poly', pts: [at, e], fill: 'none' })
+    return { ...p, at, rot: ((Math.round(Math.atan2(e.y - at.y, e.x - at.x) * 2 / Math.PI) * 90) % 360 + 360) % 360, len: 0 }
+  })
+  return { ...def, pins, shapes }
 }
 
 /** Kreisbogen durch drei Punkte als Linienzug */
@@ -161,27 +206,30 @@ function arc3(a: Vec2, m: Vec2, b: Vec2): Vec2[] {
 
 export interface ProSchematicResult { schematic: Schematic | null; warnings: string[]; sheets: number }
 
-interface PageItem { comp: Obj; a: Rec[]; sym: SymInfo | null }
+/** da = Angaben des Bauteiltyps (DEVICE) */
+interface PageItem { comp: Obj; a: Rec[]; sym: SymInfo | null; da: Rec }
 
 /**
  * Liest den Schaltplan. pcbBoard: uuid der Platinengruppe (META.board der PCB), um bei mehreren Schaltplänen den
- * passenden zu wählen. sheetTitles: Blattnamen aus der Projektbeschreibung (.eprj3), falls die Blätter selbst keinen tragen.
+ * passenden zu wählen; ohne diese Angabe entscheiden die Bezeichner der Platine (refs). sheetTitles: Blattnamen aus der
+ * Projektbeschreibung (.eprj3), falls die Blätter selbst keinen tragen.
  */
-export function importEasyedaProSchematic(docs: Doc[], opts: { pcbBoard?: string; sheetTitles?: Record<string, { title?: string; zIndex?: number }> } = {}): ProSchematicResult {
+export function importEasyedaProSchematic(docs: Doc[], opts: { pcbBoard?: string; refs?: Set<string>; sheetTitles?: Record<string, { title?: string; zIndex?: number }> } = {}): ProSchematicResult {
   const warnings: string[] = []
   const warnSet = new Set<string>()
   const warn = (t: string) => { if (!warnSet.has(t)) { warnSet.add(t); warnings.push(t) } }
-  const byId = new Map(docs.map(d => [d.uuid, d]))
   const metaOf = (d: Doc) => d.objs.find(o => o.type === 'META')?.d ?? {}
   let pages = docs.filter(d => d.docType === 'SCH_PAGE' && d.objs.some(o => o.type === 'COMPONENT' || o.type === 'WIRE'))
-  // Schaltplan zur Platine wählen (mehrere Schaltpläne im Projekt)
-  const schs = docs.filter(d => d.docType === 'SCH')
-  if (schs.length > 1 && opts.pcbBoard) {
-    const mine = schs.filter(s => str(metaOf(s).board) === opts.pcbBoard).map(s => s.uuid)
-    if (mine.length) {
-      const sel = pages.filter(p => mine.includes(str(metaOf(p).schematic)))
-      if (sel.length && sel.length < pages.length) { warn(`Das Projekt enthält ${schs.length} Schaltpläne – übernommen ist der zur Platine gehörende.`); pages = sel }
-    }
+  // Mehrere Schaltpläne im Projekt: nur einen übernehmen – gleichnamige Netze verschiedener Schaltpläne gehören nicht zusammen
+  const bySch = new Map<string, Doc[]>()
+  for (const p of pages) { const k = str(metaOf(p).schematic), l = bySch.get(k); if (l) l.push(p); else bySch.set(k, [p]) }
+  if (bySch.size > 1) {
+    const meta = (id: string) => { const d = docs.find(x => x.docType === 'SCH' && x.uuid === id); return d ? metaOf(d) : {} }
+    const shared = (l: Doc[]) => { const own = new Set(l.flatMap(p => p.objs.flatMap(o => o.type === 'ATTR' && o.d.key === 'Designator' ? [str(o.d.value)] : []))); return [...own].filter(r => opts.refs?.has(r)).length }
+    const list = [...bySch].map(([id, l]) => ({ id, l, name: `„${str(meta(id).title) || str(meta(id).name) || 'ohne Namen'}"`, mine: !!opts.pcbBoard && str(meta(id).board) === opts.pcbBoard, same: shared(l), size: l.reduce((n, p) => n + p.objs.length, 0) }))
+    const own = list.filter(x => x.mine), best = [...list].sort((a, b) => b.same - a.same || b.size - a.size)[0], sel = own.length ? own : [best]
+    warn(`Das Projekt enthält ${list.length} Schaltpläne – übernommen ist ${own.length ? `der zur Platine gehörende (${sel.map(x => x.name).join(', ')})` : best.same ? `${best.name}, er hat die meisten Bezeichner mit der Platine gemeinsam` : `der umfangreichste, ${best.name}`}. Außerdem darin: ${list.filter(x => !sel.includes(x)).map(x => x.name).join(', ') || 'keine weiteren'}.`)
+    pages = sel.flatMap(x => x.l)
   }
   const realParts = (p: Doc) => p.objs.filter(o => o.type === 'COMPONENT').length
   if (!pages.length || pages.every(p => realParts(p) <= 1 && !p.objs.some(o => o.type === 'WIRE'))) return { schematic: null, warnings: docs.some(d => d.docType === 'SCH_PAGE') ? ['Der Schaltplan im Projekt ist leer – nur die Platine übernommen.'] : [], sheets: 0 }
@@ -189,19 +237,31 @@ export function importEasyedaProSchematic(docs: Doc[], opts: { pcbBoard?: string
   const zIdx = (p: Doc) => num(metaOf(p).zIndex ?? opts.sheetTitles?.[p.uuid]?.zIndex, 0)
   pages.sort((a, b) => zIdx(a) - zIdx(b) || title(a).localeCompare(title(b), 'de', { numeric: true }))
 
-  const symCache = new Map<string, SymInfo | null>()
-  const symOf = (uuid: string, up: boolean) => {
-    if (!symCache.has(uuid)) { const d = byId.get(uuid); symCache.set(uuid, d && d.docType === 'SYMBOL' ? symbolOf(d, up, warn) : null) }
-    return symCache.get(uuid)!
+  // je Datei des Projekts eigene Symbole und Bauteiltypen (docIndex), gleiche Kennungen können verschiedene Fassungen sein
+  const finders = new Map<string | undefined, ReturnType<typeof docIndex>>(), finder = (src: string | undefined) => { let f = finders.get(src); if (!f) { f = docIndex(docs, src); finders.set(src, f) } return f }
+  const symCache = new Map<Doc, SymInfo>()
+  const symOf = (d: Doc | undefined, up: boolean): SymInfo | null => {
+    if (!d) return null
+    let s = symCache.get(d); if (!s) { s = symbolOf(d, up, warn); symCache.set(d, s) }
+    return s
   }
 
   const out: Schematic = { defs: {}, symbols: [], wires: [], labels: [], nc: [], sheets: [], notes: [] }
   const skip = new Map<string, number>()
   const skipped = (t: string, n = 1) => skip.set(t, (skip.get(t) ?? 0) + n)
-  let offsetX = 0, rotOdd = 0, flipped = 0
+  const noPins: string[] = []
+  let offsetX = 0
   const multiRefs = new Map<string, Set<number>>()
 
+  /** Zeichnung ablegen; steht unter dem Namen schon eine andere, bekommt sie einen eigenen */
+  const addDef = (key: string, def: LibSymbol): string => {
+    while (out.defs[key] && out.defs[key] !== def && JSON.stringify(out.defs[key]) !== JSON.stringify(def)) key += '+'
+    out.defs[key] ??= def
+    return key
+  }
+
   for (const page of pages) {
+    const find = finder(page.src)
     const up = page.objs.some(o => o.d.yAxisDirection === 'up')
     const U = SCH_UNIT, ys = up ? 1 : -1
     /** Blattpunkt (Datei) → Koordinaten mit y nach oben, mm */
@@ -209,9 +269,12 @@ export function importEasyedaProSchematic(docs: Doc[], opts: { pcbBoard?: string
     const attrs = new Map<string, Rec[]>()
     for (const o of page.objs) if (o.type === 'ATTR') { const l = attrs.get(str(o.d.parentId)) ?? []; l.push(o.d); attrs.set(str(o.d.parentId), l) }
     const items: PageItem[] = page.objs.filter(o => o.type === 'COMPONENT').map(comp => {
-      const a = attrs.get(comp.id) ?? []
-      const symId = str(a.find(x => x.key === 'Symbol')?.value)
-      return { comp, a, sym: symId ? symOf(symId, up) : null }
+      // Das Symbol steht am Bauteil, in dessen Namensangabe oder (gemischt gespeicherte Projekte) nur beim Bauteiltyp
+      const a = attrs.get(comp.id) ?? [], val = (k: string) => str(a.find(x => x.key === k)?.value), ca = (comp.d.attrs ?? {}) as Rec
+      const dev = find('DEVICE', val('Device') || jsonUuid(ca.DeviceName)), da = ((dev ? metaOf(dev).attributes : null) ?? {}) as Rec
+      let sym: SymInfo | null = null
+      for (const id of [val('Symbol'), jsonUuid(ca.SymbolName), str(da.Symbol), jsonUuid(da.SymbolName)]) if (id && !sym) sym = symOf(find('SYMBOL', id), up)
+      return { comp, a, sym, da }
     })
     // Drähte
     const lines = new Map<string, Rec[]>()
@@ -224,8 +287,8 @@ export function importEasyedaProSchematic(docs: Doc[], opts: { pcbBoard?: string
       // ältere Dateien: Linienzug direkt am Draht
       if (!segs.length && Array.isArray(o.d.dots)) { const p = o.d.dots as number[]; for (let i = 0; i + 3 < p.length; i += 2) segs.push([P(p[i], p[i + 1]), P(p[i + 2], p[i + 3])]) }
     }
-    const freeLines = page.objs.filter(o => o.type === 'LINE' && !page.objs.some(w => w.type === 'WIRE' && w.id === str(o.d.lineGroup))).length
-    if (freeLines) skipped('freie Linie (Zeichnung)', freeLines)
+    // Linien, deren Draht es nicht mehr gibt, sind Reste gelöschter Drähte – EasyEDA zeigt sie auch nicht. Linien eines
+    // Busses sind nur Zeichnung: Verbunden wird über die Netznamen der Drähte.
 
     // Deutungen prüfen: Drehsinn (+/−) und Spiegelung vor/nach der Drehung
     const pinTips = (it: PageItem, rs: number, mirAfter: boolean) => {
@@ -254,10 +317,11 @@ export function importEasyedaProSchematic(docs: Doc[], opts: { pcbBoard?: string
       }
       return hit
     }
-    const variants: [number, boolean][] = [[1, false], [-1, false], [1, true], [-1, true]]
-    const scores = variants.map(([rs, ma]) => score(rs, ma))
-    const best = scores.indexOf(Math.max(...scores))
-    const [rs, mirAfter] = variants[best]
+    // Regel, an zehn Projekten nachgemessen: erst gegen den Uhrzeigersinn drehen (am Blatt gesehen), dann links/rechts spiegeln.
+    // Eine andere Deutung gilt nur, wenn sie eindeutig mehr Pins trifft – ein gespiegelter Kondensator passt in jeder.
+    const variants: [number, boolean][] = [[1, true], [-1, true], [1, false], [-1, false]]
+    const scores = variants.map(([rs, ma]) => score(rs, ma)), top = Math.max(...scores)
+    const [rs, mirAfter] = variants[top > scores[0] + 1 ? scores.indexOf(top) : 0]
 
     // Lage auf dem Gesamtblatt: Blätter nebeneinander, jedes beginnt bei offsetX
     const placed: { kind: 'sym' | 'pwr' | 'label' | 'nc'; data: unknown }[] = []
@@ -269,9 +333,9 @@ export function importEasyedaProSchematic(docs: Doc[], opts: { pcbBoard?: string
       if (kind === 20) continue // Zeichnungsrahmen
       const tips = pinTips(it, rs, mirAfter)
       const theta = num(d.rotation)
-      if (Math.abs(theta % 90) > 1e-6) rotOdd++
       if (kind === 18 || kind === 19 || kind === 25) {
-        const name = av('Name') || av('Global Net Name') || str(it.sym.def.name)
+        // Der Name des Zeichens („Power-VCC") ist nicht unbedingt der des Netzes (VCC): der steht am Zeichen, beim Bauteiltyp oder im Symbol
+        const name = av('Name') || av('Global Net Name') || str(it.da['Global Net Name']).trim() || str(it.da.Name).trim() || it.sym.net.trim() || str(it.sym.def.name)
         const tip = tips[0]?.at ?? P(d.x, d.y)
         sheetPts.push(tip)
         if (kind === 18) {
@@ -288,16 +352,22 @@ export function importEasyedaProSchematic(docs: Doc[], opts: { pcbBoard?: string
         } else placed.push({ kind: 'label', data: { at: tip, text: name } })
         continue
       }
+      if (kind === 22) {
+        // Kurzschlusszeichen: verbindet zwei Netze mit Absicht – auf der Platine sind sie eines
+        const [first, ...more] = tips.map(t => t.at)
+        for (const t of more) wiresRaw.push({ id: it.comp.id, segs: [[first, t]], net: '', netVisible: false, netAt: null })
+        continue
+      }
+      if (kind === 17) { skipped(`Schaltungsblock „${av('Name') || it.sym.title}" (seine Anschlüsse verbinden hier nichts)`); continue }
       if (kind !== 2) { skipped(`Sonderzeichen „${it.sym.title}"`); continue }
       // Bauteil
       // neuere Dateien: Device/Footprint leer, die uuid steht in attrs.DeviceName / attrs.FootprintName ({"name","uuid"})
-      const jsonUuid = (v: unknown) => { try { return str((JSON.parse(str(v) || '{}') as Rec).uuid) } catch { return '' } }
       const ca = (d.attrs ?? {}) as Rec
-      const dev = byId.get(av('Device') || jsonUuid(ca.DeviceName)), devMeta = dev ? metaOf(dev) : {}
+      const dev = find('DEVICE', av('Device') || jsonUuid(ca.DeviceName)), devMeta = dev ? metaOf(dev) : {}
       const da = { ...((devMeta.attributes ?? {}) as Rec), ...Object.fromEntries(Object.entries(ca).filter(([k]) => !/^(DeviceName|FootprintName|Footprints|Devices|Symbols)$/.test(k))) } as Rec
       if (!av('Footprint') && jsonUuid(ca.FootprintName)) da.Footprint = jsonUuid(ca.FootprintName)
-      const f = partFields(av, da, devMeta)
       let ref = av('Designator')
+      const f = partFields(av, da, devMeta, ref)
       const multi = it.sym.parts.length > 1
       let unit = 1
       if (multi) {
@@ -307,10 +377,10 @@ export function importEasyedaProSchematic(docs: Doc[], opts: { pcbBoard?: string
       }
       if (!ref) { skipped('Bauteil ohne Bezeichner'); continue }
       // Footprint am Bauteil, sonst vom Bauteiltyp (DEVICE: Footprint = uuid, FootprintName = {"name": …})
-      const fpDoc = byId.get(av('Footprint') || str(da.Footprint))
+      const fpDoc = find('FOOTPRINT', av('Footprint') || str(da.Footprint))
       let fpName = footprintName(fpDoc)
       if (!fpName) try { fpName = str((JSON.parse(str(da.FootprintName) || '{}') as Rec).name) } catch { /* ohne Namen */ }
-      if (!it.sym.def.pins.length) warn(`${ref}: Symbol ohne Pins`)
+      if (!it.sym.def.pins.length) noPins.push(ref)
       const props = { ...f.props }
       if (f.noPcb) props['EasyEDA: Convert to PCB'] = 'no'
       for (const t of tips) sheetPts.push(t.at)
@@ -329,8 +399,18 @@ export function importEasyedaProSchematic(docs: Doc[], opts: { pcbBoard?: string
     for (const w of wiresRaw) for (const [a, b] of w.segs) sheetPts.push(a, b)
     // freie Texte und Rahmen auf dem Blatt
     const texts = page.objs.filter(o => o.type === 'TEXT' && str(o.d.value).trim())
-    const other = page.objs.filter(o => /^(RECT|POLY|CIRCLE|ELLIPSE|ARC|BEZIER|IMAGE|OBJ|TABLE|BUS|BUSENTRY)$/.test(o.type))
-    for (const o of other) skipped(o.type === 'BUS' || o.type === 'BUSENTRY' ? 'Bus (nur Grafik; die Verbindungen laufen über Netznamen)' : 'Zeichnung/Grafik auf dem Blatt')
+    const other = page.objs.filter(o => /^(RECT|POLY|CIRCLE|ELLIPSE|ARC|BEZIER|IMAGE|OBJ|TABLE)$/.test(o.type))
+    for (const _ of other) skipped('Zeichnung/Grafik auf dem Blatt')
+    // Bus: Name als Notiz; ein Draht am Bus ohne eigenen Namen hätte hier keine Verbindung – das muss auffallen
+    const busNotes: { at: Vec2; text: string }[] = []
+    for (const o of page.objs) if (o.type === 'BUS') {
+      const na = (attrs.get(o.id) ?? []).find(x => x.key === 'NET'), name = str(na?.value).trim(), segs = (lines.get(o.id) ?? []).map(d => [P(d.startX, d.startY), P(d.endX, d.endY)] as [Vec2, Vec2])
+      for (const [a, b] of segs) sheetPts.push(a, b)
+      const at = na && na.x !== null && na.y !== null && na.x !== undefined ? P(na.x, na.y) : segs[0]?.[0]; if (at) busNotes.push({ at, text: `Bus ${name || 'ohne Namen'}` })
+      const entry = Object.values((o.d.busEntry ?? {}) as Record<string, Rec>).map(e => P(e.pointX, e.pointY)), touches = (p: Vec2) => entry.some(e => Math.hypot(e.x - p.x, e.y - p.y) < 0.05) || segs.some(([a, b]) => distToSegment(p, a, b) < 0.05)
+      const open = wiresRaw.filter(w => !w.net && w.segs.some(([a, b]) => touches(a) || touches(b))).length
+      if (open) skipped(`Draht am Bus „${name || 'ohne Namen'}" ohne eigenen Netznamen: Die Verbindung über den Bus ist`, open)
+    }
     if (!sheetPts.length) continue
     // Bereich des Blatts: in BoardLab-Blattkoordinaten (y nach unten) = (x, −y)
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
@@ -351,12 +431,15 @@ export function importEasyedaProSchematic(docs: Doc[], opts: { pcbBoard?: string
           const pins = def.pins.map(pn => { const e = ov.find(([, v]) => v.pin === pn); return e ? { ...pn, num: pinOverride.get(s.it.comp.id + '-' + e[0])! } : pn })
           def = { ...def, pins }; key = sym.key + '@' + s.ref
         }
-        out.defs[key] = def
         // Drehung: siehe oben (rs, mirAfter); BoardLab rechnet Spiegelung vor der Drehung, Drehung gegen den Uhrzeigersinn
-        let rot = rs * s.theta
+        let rot = rs * s.theta, mirror = s.mir
         if (s.mir && mirAfter) rot = -rot
-        rot = ((Math.round(rot / 90) * 90) % 360 + 360) % 360
-        const y: SchSymbol = { def: key, ref: s.ref, value: s.value, footprint: s.footprint, at: S(s.at), rot, mirror: s.mir, unit: sym.parts.length > 1 ? s.unit : 1 }
+        rot = (rot % 360 + 360) % 360
+        if (Math.abs(rot - Math.round(rot / 90) * 90) > 0.01) {
+          // schräg gedreht: eigene, schon gedrehte Zeichnung – sonst lägen die Pins neben ihren Drähten
+          key = addDef(`${key}∠${r2(rot)}${mirror ? 'm' : ''}`, turned(def, rot, mirror)); rot = 0; mirror = false
+        } else { rot = Math.round(rot / 90) * 90 % 360; key = addDef(key, def) }
+        const y: SchSymbol = { def: key, ref: s.ref, value: s.value, footprint: s.footprint, at: S(s.at), rot, mirror, unit: sym.parts.length > 1 ? s.unit : 1 }
         if (Object.keys(s.props).length) y.props = s.props
         if (s.dnp) y.dnp = true
         out.symbols.push(y)
@@ -387,21 +470,20 @@ export function importEasyedaProSchematic(docs: Doc[], opts: { pcbBoard?: string
       labels.push({ at, text: w.net })
     })
     out.wires.push(...wires); out.labels.push(...labels)
-    for (const o of texts) out.notes!.push({ at: S(P(o.d.x, o.d.y)), text: str(o.d.value).trim(), size: Math.max(1, r2(num(o.d.fontSize, 7) * SCH_UNIT)) })
+    for (const o of texts) out.notes!.push(noteOf(o.d, S(P(o.d.x, o.d.y))))
+    for (const n of busNotes) out.notes!.push({ at: S(n.at), text: n.text, size: 1.27 })
     const sx0 = r2(x0 + dx - margin / 2), sx1 = r2(x1 + dx + margin / 2)
     out.sheets!.push({ name: title(page), x0: sx0, y0: r2(y0 + dy - margin / 2), x1: sx1, y1: r2(y1 + dy + margin / 2) } as SchSheet)
     offsetX = sx1 + 25.4 - margin / 2
-    if (scores[best] > 0 && best > 0) flipped++
   }
   // Drahtenden, die fast auf einem Pin enden (Rundung), genau auf den Pin legen
   snapWireEnds(out)
-  if (rotOdd) warn(`${rotOdd} Bauteil(e) sind schräg gedreht – auf 90°-Schritte gerundet.`)
   for (const [ref, units] of multiRefs) if (units.size < Math.max(...[...out.symbols.filter(y => y.ref === ref).map(y => out.defs[y.def]?.units ?? 1)])) warn(`${ref}: nicht alle Teile des mehrteiligen Bauteils sind platziert.`)
+  if (noPins.length) warn(`Symbole ohne Anschluss (etwa Befestigungslöcher oder Aufdrucke): ${noPins.join(', ')}.`)
   for (const [t, n] of skip) warn(`${n} × ${t} nicht übernommen.`)
   if (pages.length > 1) warn(`${pages.length} Schaltplanblätter nebeneinander gelegt (${pages.map(title).join(', ')}); gleichnamige Netze verbinden über alle Blätter.`)
   if (!out.notes!.length) delete out.notes
   if (out.sheets!.length < 2 && !pages.some(p => title(p) !== 'P1' && title(p) !== 'Blatt')) delete out.sheets
-  void flipped
   return { schematic: out, warnings, sheets: pages.length }
 }
 

@@ -24,19 +24,39 @@ export type EvalResult = { v: number; refs: string[] } | { error: string }
 /**
  * Formel ausrechnen: + − * / ^, Klammern, Zahlen mit Komma oder Punkt, Einheiten mm und ° werden überlesen,
  * Funktionen sqrt abs min max round floor ceil sin cos tan asin acos atan (Winkel in Grad), Konstante pi.
- * Argumente mehrerer Funktionswerte mit „;" trennen (Komma ist das Dezimalzeichen).
+ * Argumente mehrerer Funktionswerte mit „;" trennen (Komma ist das Dezimalzeichen). In min/max ohne „;" trennt ein Komma,
+ * wenn es nur so gemeint sein kann: „min(1,2)" = 1. „max(1,2,3)" ist mehrdeutig und wird abgelehnt statt geraten.
  */
 export function evalExpr(text: string, lookup: Lookup): EvalResult {
-  const t = text.replace(/(\d),(\d)/g, '$1.$2').replace(/(\d)\s*mm\b/g, '$1').replace(/°/g, '')
+  // Einheiten werden zu Leerzeichen: „min(5mm,2)" darf nicht zu „5,2" zusammenrücken
+  const t = text.replace(/(\d)\s*mm\b/g, '$1 ').replace(/°/g, ' ')
   let i = 0
+  /** Komma zwischen Ziffern ist Dezimalzeichen (sonst trennt es Argumente) */
+  let decimal = true
   const refs: string[] = []
   const ws = () => { while (t[i] === ' ' || t[i] === '\t') i++ }
   class E extends Error {}
+  /** Trennt das Komma zwischen Ziffern in der Argumentliste ab `from` die Werte? Betrachtet nur diese Klammerebene. */
+  const commaSplits = (from: number): boolean => {
+    let depth = 0, tight = 0, loose = 0, point = false
+    for (let k = from; k < t.length; k++) {
+      const c = t[k]
+      if (c === '(') depth++
+      else if (c === ')') { if (!depth--) break }
+      else if (depth) continue
+      else if (c === ';') return false
+      else if (c === '.') point = true
+      else if (c === ',') { if (/\d/.test(t[k - 1] ?? '') && /\d/.test(t[k + 1] ?? '')) tight++; else loose++ }
+    }
+    // mit Dezimalpunkt geschrieben oder genau ein Komma: eindeutig Trennzeichen
+    if (!tight || point || tight + loose === 1) return true
+    throw new E('Komma ist hier mehrdeutig (Dezimalzeichen oder Trennung) – Werte mit „;" trennen.')
+  }
   const atom = (): number => {
     ws()
-    if (t[i] === '(') { i++; const v = expr(); ws(); if (t[i] !== ')') throw new E('Klammer „)" fehlt.'); i++; return v }
-    const m = /\d+(\.\d*)?|\.\d+/y; m.lastIndex = i
-    const n = m.exec(t); if (n) { i += n[0].length; return parseFloat(n[0]) }
+    if (t[i] === '(') { i++; const outer = decimal; decimal = true; const v = expr(); decimal = outer; ws(); if (t[i] !== ')') throw new E('Klammer „)" fehlt.'); i++; return v }
+    const m = decimal ? /\d+(\.\d*|,\d+)?|\.\d+/y : /\d+(\.\d*)?|\.\d+/y; m.lastIndex = i
+    const n = m.exec(t); if (n) { i += n[0].length; return parseFloat(n[0].replace(',', '.')) }
     ID.lastIndex = i
     const id = ID.exec(t)
     if (!id) throw new E(i < t.length ? `Unerwartetes Zeichen „${t[i]}".` : 'Die Formel ist unvollständig.')
@@ -44,9 +64,12 @@ export function evalExpr(text: string, lookup: Lookup): EvalResult {
     const name = id[0]
     if (t[i] === '(') {
       const f = FUNCS[name.toLowerCase()]; if (!f) throw new E(`Funktion „${name}" gibt es nicht.`)
-      i++; const args: number[] = []
+      i++; const args: number[] = [], outer = decimal, many = f.length !== 1
+      decimal = !many || !commaSplits(i)
       ws(); if (t[i] !== ')') for (;;) { args.push(expr()); ws(); if (t[i] === ';' || t[i] === ',') { i++; continue } break }
+      decimal = outer
       if (t[i] !== ')') throw new E('Klammer „)" fehlt.'); i++
+      if (many ? !args.length : args.length !== 1) throw new E(many ? `„${name}" braucht mindestens einen Wert.` : `„${name}" nimmt genau einen Wert.`)
       return f(...args)
     }
     if (name.toLowerCase() in CONSTS) return CONSTS[name.toLowerCase()]
@@ -87,13 +110,16 @@ export function refsOf(text: string): string[] {
 
 /**
  * Eingabe in ein Maßfeld: „12,5", „Ø6", „R3", „45°" oder eine Formel „breite/2 - rand". Vorangestelltes Ø (oder
- * „D" vor einer Zahl) heißt Durchmesser, „R" vor einer Zahl Radius. expr nur bei Formeln mit Namen.
+ * „D" vor einer Zahl) heißt Durchmesser, „R" vor einer Zahl Radius. Heißt ein Parameter selbst R, r, D oder R3, gewinnt er
+ * dort, wo er als Name stehen kann („R + 1"). expr nur bei Formeln mit Namen.
  */
 export function parseDimInput(text: string, lookup: Lookup): { v: number; show?: 'r' | 'd'; expr?: string } | { error: string } {
   let t = text.trim(), show: 'r' | 'd' | undefined
+  // Vorsatz ist der Buchstabe nur vor einem Wert (Zahl, Klammer, Name, „="), nicht vor einem Rechenzeichen
+  const word = /^[A-Za-z_äöüÄÖÜß][\wäöüÄÖÜß]*(?![.,]\d)/.exec(t)?.[0], named = word !== undefined && word.length > 1 && lookup(word) !== undefined
+  const pre = named ? undefined : /^([DRr])(?=[\d.(]|\s+[\w.(=äöüÄÖÜß]|\s*=)/.exec(t)?.[1]
   if (/^[Ø⌀ø]/.test(t)) { show = 'd'; t = t.slice(1).trim() }
-  else if (/^D(?=[\d.(\s])/.test(t)) { show = 'd'; t = t.slice(1).trim() }
-  else if (/^R(?=[\d.(\s])/i.test(t)) { show = 'r'; t = t.slice(1).trim() }
+  else if (pre) { show = pre === 'D' ? 'd' : 'r'; t = t.slice(1).trim() }
   if (/^=/.test(t)) t = t.slice(1).trim()
   const r = evalExpr(t, lookup)
   if ('error' in r) return r

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { UpdateNote, UpdateSettings, UpdateStatus, UpdateStepId } from '../../update/types'
 import type { UpdateApi } from './platform'
+import { errText } from './asyncGuard'
 
 const STEP_LABEL: Record<UpdateStepId, string> = { download: 'Herunterladen', verify: 'Prüfen', save: 'Arbeit sichern', install: 'Installieren und neu starten' }
 const de = (n: number, d = 1) => n.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d })
@@ -164,13 +165,13 @@ export function UpdateDialog({ api, s, onClose }: { api: UpdateApi; s: UpdateSta
     body = <>
       <h2>Das Update auf {s.failed.to} wurde nicht installiert</h2>
       {s.failed.reason
-        ? <p className="hint">BoardLab läuft noch mit {s.current}. Beim Beenden wurde nicht installiert: {s.failed.reason} Der geprüfte Installer liegt noch bereit – ein neuer Versuch geht ohne neuen Download.</p>
+        ? <p className="hint">BoardLab läuft noch mit {s.current}. Beim Beenden wurde nicht installiert: {s.failed.reason}{s.failed.file ? ' Der geprüfte Installer liegt noch bereit – ein neuer Versuch geht ohne neuen Download.' : ' Ein neuer Versuch lädt das Update noch einmal.'}</p>
         : <p className="hint">BoardLab läuft noch mit {s.current}. Mögliche Gründe: BoardLab ließ sich nicht schließen, ein Virenscanner hat den Installer aufgehalten, oder die Installation wurde abgebrochen. Den Installer kann man auch mit Oberfläche starten – dann zeigt er, woran es hängt.</p>}
       {err && <p className="uerr">{err}</p>}
     </>
     buttons = <>
       <button onClick={close}>Schließen</button>
-      {s.failed.file && <button className="primary" onClick={async () => setErr(await api.runInstaller())}>Installer mit Oberfläche starten</button>}
+      {s.failed.file && <button className="primary" onClick={() => void api.runInstaller().then(setErr, e => setErr(errText(e)))}>Installer mit Oberfläche starten</button>}
     </>
   } else if ((s.phase === 'available' || (s.phase === 'error' && s.offer && !s.steps)) && s.offer) {
     const o = s.offer

@@ -1,0 +1,18 @@
+/* Messung gegen Rechnung (thermalMeasurePanel.tsx) */
+.mtable th:nth-child(n+2):nth-child(-n+4), .mtable td:nth-child(n+2):nth-child(-n+4) { text-align: right; font-variant-numeric: tabular-nums; }
+.tbl.mtable { width: 100%; }
+.tbl.mtable th, .tbl.mtable td { padding-inline: 3px; overflow-wrap: normal; word-break: normal; }
+.tbl.mtable th { font-size: 11px; }
+.mtable td:nth-child(n+2) { white-space: nowrap; }
+.mtable td:first-child .sub { display: flex; flex-wrap: wrap; gap: 0 6px; }
+.mtable td .link { padding: 0 2px; text-decoration: none; }
+.mtable tr.unfit td { color: var(--dim); }
+.mtable .fit.good { color: var(--ok); }
+.mtable .fit.bad { color: var(--error); }
+.calprop .tbl th:nth-child(n+2), .calprop .tbl td:nth-child(n+2) { text-align: right; font-variant-numeric: tabular-nums; }
+.measure .runrow { margin-top: 8px; }
+.measure .runrow .wide { flex: 1; width: auto; }
+.thermimg .dlgrow .seg.small { display: inline-flex; margin-right: 8px; vertical-align: middle; }
+.calprop .tbl { width: 100%; }
+.calprop .tbl th, .calprop .tbl td { padding-inline: 3px; overflow-wrap: normal; word-break: normal; }
+.calprop .dlgbtns { flex-wrap: wrap; gap: 8px; }

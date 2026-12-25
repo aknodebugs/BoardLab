@@ -151,6 +151,7 @@ export async function tune(o: TuneOptions, emit: (p: TuneProgress) => void): Pro
     done, total, elapsed: Math.round((now() - t0) / 1000), eta: done ? Math.round((now() - tStart) / 1000 / done * (total - done)) : null,
     ...(best ? { best: { label: best.label, ok: best.ok, total: best.total, seconds: best.seconds } } : {}), results, ...over
   })
+  const halted = () => { emit(p({ state: 'abgebrochen', message: 'Abgebrochen – bisher Gemessenes ist nicht übernommen.' })); return null }
   try {
     emit(p({ message: 'Modell wird geladen …' }))
     await o.warmup?.()
@@ -164,11 +165,11 @@ export async function tune(o: TuneOptions, emit: (p: TuneProgress) => void): Pro
       const vr: VariantResult = { label: VARIANTS[v].label, settings, ok: 0, total: tasks.length, seconds: 0, tasks: [] }
       results.push(vr)
       for (let k = 0; k < tasks.length; k++) {
-        if (o.signal.aborted) { emit(p({ state: 'abgebrochen', message: 'Abgebrochen – bisher Gemessenes ist nicht übernommen.' })); return null }
+        if (o.signal.aborted) return halted()
         const t = tasks[k]
         emit(p({ variant: v + 1, variantLabel: vr.label, task: k + 1, taskTitle: t.title }))
         const r = await runTask(t, { server: o.server, model: o.model, system: o.system, settings, signal: o.signal, f: o.f, examples: x => [...solved].filter(([id]) => id !== x.id).map(([, e]) => e).slice(0, 8) })
-        if (o.signal.aborted) continue
+        if (o.signal.aborted) return halted()
         const { trace, ...res } = r
         vr.tasks.push(res); done++
         if (res.ok) { vr.ok++; if (!solved.has(t.id) && trace.length && trace.length <= 4) solved.set(t.id, exampleOf(t, trace)) }
@@ -186,6 +187,7 @@ export async function tune(o: TuneOptions, emit: (p: TuneProgress) => void): Pro
     emit(p({ state: 'fertig', done: total, eta: 0, tuning, message: `Fertig: ${tuning.ok} von ${tuning.total} Aufgaben gelöst (vorher ${base.ok}), im Mittel ${String(tuning.seconds).replace('.', ',')} s je Aufgabe.` }))
     return tuning
   } catch (e) {
+    if (o.signal.aborted) return halted()
     emit(p({ state: 'fehler', message: (e as Error).message }))
     return null
   }

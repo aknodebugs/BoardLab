@@ -2,24 +2,32 @@
 import type { UpdateSettings, UpdateStatus } from '../../update/types'
 import type { Suggestion } from '../../core/design/suggest'
 import { docTracker } from '../../assistant/entwurf'
+import { BOARD_EXTENSIONS } from '@core/importBoard'
+import { chooseBoard } from './boardChoice'
+import { ImportStopped, warmImport } from './importJob'
+import { droppedBoard } from './modelLoad'
+import { errText } from './asyncGuard'
 /** Automatische Sicherung: der letzte ungespeicherte Stand eines Projekts */
 export interface Backup { name: string; time: number; text: string }
 /** Sperrdatei eines Projekts, das schon jemand anderes geöffnet hat (siehe src/main/lock.ts) */
 export interface ProjectLock { host: string; user: string; pid: number; since: number; opened?: number }
 /** Geöffnete Datei; path nur in der Desktop-Anwendung */
-export interface OpenedFile { name: string; path?: string; bytes: Uint8Array }
+/** project, rules: Inhalt der KiCad-Projektdatei und der eigenen Regeln neben der Platine; board: welche Platine, wenn die Datei mehrere enthält */
+export interface OpenedFile { name: string; path?: string; bytes: Uint8Array; project?: string; rules?: string; schematic?: string; board?: string }
 interface Api {
-  openBoard(): Promise<{ name: string; path: string; bytes: Uint8Array } | null>
+  openBoard(): Promise<OpenedFile | null>
   saveFile(name: string, content: string, isDataUrl?: boolean): Promise<boolean>
   savePdf?(name: string, html: string): Promise<boolean>
+  saveKicad?(name: string, pcb: string, project: string): Promise<{ name: string; project: boolean } | null>
+  readDropped?(path: string): Promise<OpenedFile | null>
   project?: {
     attach(path: string | null): Promise<ProjectLock | null>
     save(path: string, content: string): Promise<boolean>
     saveAs(name: string, content: string): Promise<{ path: string; lock: ProjectLock | null } | null>
   }
-  initialBoard?(): Promise<{ name: string; path: string; bytes: Uint8Array } | null>
-  pickBoard?(): Promise<{ name: string; path: string; bytes: Uint8Array } | null>
-  readBoard?(path: string): Promise<{ name: string; path: string; bytes: Uint8Array } | null>
+  initialBoard?(): Promise<OpenedFile | null>
+  pickBoard?(): Promise<OpenedFile | null>
+  readBoard?(path: string): Promise<OpenedFile | null>
   openDatasheet?(code: string): Promise<string>
   libraryInfo?(): Promise<LibraryInfo>
   chooseLibrary?(): Promise<LibraryInfo | null>
@@ -161,38 +169,84 @@ export interface LibraryInfo { dir: string; found: boolean; grund?: boolean }
 export const initialBoardFile = async () => (await api?.initialBoard?.()) ?? null
 const api = (window as unknown as { boardlab?: Api }).boardlab
 
+const isBoardFile = (name: string) => new RegExp(`\\.(${BOARD_EXTENSIONS.join('|')})$`, 'i').test(name)
+/** Aus mehreren gewählten oder abgelegten Dateien die Platine heraussuchen, dazu bei KiCad Projektdatei und eigene Regeln, bei EAGLE den Schaltplan */
+export async function openedFiles(files: File[]): Promise<OpenedFile | null> {
+  const pro = files.find(f => /\.kicad_pro$/i.test(f.name)), dru = files.find(f => /\.kicad_dru$/i.test(f.name)), sch = files.find(f => /\.sch$/i.test(f.name)), rest = files.filter(x => x !== pro && x !== dru && x !== sch)
+  // Aus einem ganzen Ordner die Platine nehmen, nicht die erste beste Datei
+  const f = rest.find(x => isBoardFile(x.name)) ?? rest[0]
+  if (!f && sch) throw new Error('Das ist nur ein Schaltplan. Bitte die Platine öffnen (bei EAGLE die .brd, am besten zusammen mit dieser Datei).')
+  if (!f) { if (pro || dru) throw new Error(`Das ist nur die ${pro ? 'Projektdatei' : 'Regeldatei'} von KiCad. Bitte die .kicad_pcb öffnen (am besten zusammen mit dieser Datei).`); return null }
+  const kicad = /\.kicad_pcb$/i.test(f.name), eagle = /\.brd$/i.test(f.name)
+  return { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), ...(kicad && pro ? { project: await pro.text() } : {}), ...(kicad && dru ? { rules: await dru.text() } : {}), ...(eagle && sch ? { schematic: await sch.text() } : {}) }
+}
+/** Ins Fenster gezogene Dateien. Die Desktop-Anwendung liest die Platine über ihren Pfad, damit auch das Daneben zählt
+ *  (KiCad-Projektdatei, Projektordner von EasyEDA); base ist der Pfad, neben dem 3D-Modelle gesucht werden. */
+export async function droppedFiles(files: File[]): Promise<{ file: OpenedFile; base: string | null } | null> {
+  const r = await openedFiles(files); if (!r) return null
+  const base = await droppedBoard(files.find(f => f.name === r.name)), near = base && api?.readDropped ? await api.readDropped(base) : null
+  // ohne Pfad an der Datei: Eine hineingezogene Projektdatei wird beim Speichern nicht ungefragt überschrieben
+  return { file: near ? { name: near.name, bytes: near.bytes, project: r.project ?? near.project, rules: r.rules ?? near.rules } : r, base }
+}
+
 export async function openBoardFile(): Promise<OpenedFile | null> {
+  warmImport()
   if (api) return api.openBoard()
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     const inp = document.createElement('input')
-    inp.type = 'file'; inp.accept = '.kicad_pcb,.PcbDoc,.pcbdoc,.epro2,.epro,.epru,.eprj,.eprj2,.eprj3,.epcb2,.json,.zip,.boardlab'
-    inp.onchange = async () => { const f = inp.files?.[0]; resolve(f ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : null) }
+    inp.type = 'file'; inp.multiple = true; inp.accept = [...BOARD_EXTENSIONS, 'kicad_pro', 'kicad_dru', 'sch'].map(e => '.' + e).join(',')
+    inp.onchange = () => { openedFiles([...inp.files ?? []]).then(resolve, reject) }
+    inp.oncancel = () => resolve(null)
     inp.click()
   })
 }
 
-/** Gegenplatine wählen (Steckverbinder-Prüfung) – ohne Projektwechsel; im Browser ohne Pfad */
+/** Welche Platine aus einer Datei mit mehreren als Gegenplatine gewählt wurde – im Projekt steht nur der Pfad */
+const MATE_KEY = 'boardlab:gegenplatine'
+const mateChoice = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(MATE_KEY) ?? '{}') as Record<string, string> } catch { return {} } }
+/** Gegenplatine wählen (Steckverbinder-Prüfung) – ohne Projektwechsel; im Browser ohne Pfad. Liegen mehrere Platinen in der Datei, fragt BoardLab nach. */
 export async function pickOtherBoard(): Promise<OpenedFile | null> {
-  if (api?.pickBoard) return api.pickBoard()
-  if (api) return api.openBoard()
-  return openBoardFile()
+  const f = api?.pickBoard ? await api.pickBoard() : api ? await api.openBoard() : await openBoardFile()
+  if (!f) return null
+  try {
+    const r = await chooseBoard(f)
+    if (r && f.path) { const all = mateChoice(); if (r.board === undefined) delete all[f.path]; else all[f.path] = r.board; try { localStorage.setItem(MATE_KEY, JSON.stringify(all)) } catch { /* dann beim nächsten Mal neu wählen */ } }
+    return r
+  } catch (e) { if (e instanceof ImportStopped) return null; return f /* den Lesefehler meldet, wer die Platine öffnet */ }
 }
 /** Platinendatei per Pfad lesen (nur Desktop-Anwendung, nur Platinendateien); null = nicht möglich oder nicht gefunden */
 export async function readBoardPath(path: string): Promise<OpenedFile | null> {
-  return (await api?.readBoard?.(path)) ?? null
+  const f = (await api?.readBoard?.(path)) ?? null, board = mateChoice()[path]
+  return f && board !== undefined ? { ...f, board } : f
 }
 
 export async function saveFile(name: string, content: string, isDataUrl = false) {
   if (api) return api.saveFile(name, content, isDataUrl)
   const a = document.createElement('a')
-  a.href = isDataUrl ? content : URL.createObjectURL(new Blob(['﻿' + content], { type: 'text/csv;charset=utf-8' }))
+  // Zeichenmarke am Anfang nur für Tabellen (Excel erkennt daran die Umlaute) – KiCad läse eine Datei damit nicht
+  const table = /\.(csv|tsv)$/i.test(name)
+  const url = isDataUrl ? '' : URL.createObjectURL(new Blob([table ? '\uFEFF' + content : content], { type: table ? 'text/csv;charset=utf-8' : 'application/octet-stream' }))
+  a.href = url || content
   a.download = name; a.click()
+  // sonst bleibt jede gespeicherte Datei bis zum Schließen der Seite im Arbeitsspeicher; der Download braucht die Adresse noch kurz
+  if (url) setTimeout(() => URL.revokeObjectURL(url), 60000)
   return true
+}
+/** KiCad-Platine und Projektdatei mit gleichem Namen speichern (im Browser zwei Downloads); null = abgebrochen.
+ *  project: Die Projektdatei ist mit gespeichert – nur dann kennt KiCad die Entwurfsregeln. */
+export async function saveKicad(name: string, pcb: string, project: string): Promise<{ name: string; project: boolean } | null> {
+  if (api?.saveKicad) return api.saveKicad(name, pcb, project)
+  const file = name + '.kicad_pcb'
+  if (!await saveFile(file, pcb)) return null
+  await new Promise(r => setTimeout(r, 400)) // zwei Downloads im selben Augenblick verwirft der Browser
+  return { name: file, project: await saveFile(name + '.kicad_pro', project) }
 }
 
 /** Eigenständige HTML-Seite drucken (Druckdialog, dort auch „Als PDF speichern"). */
 export function printHtml(html: string) {
   const f = document.createElement('iframe')
+  // Namen aus fremden Platinen landen in der Seite: Programmcode darin läuft nicht, gedruckt werden darf
+  f.setAttribute('sandbox', 'allow-same-origin allow-modals')
   f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'
   document.body.appendChild(f)
   const d = f.contentDocument!
@@ -224,7 +278,7 @@ export async function saveProjectAs(name: string, content: string): Promise<{ pa
   return await saveFile(name, content) ? { path: null, lock: null } : null
 }
 /** Fehlermeldung aus dem Hauptprozess ohne den technischen Vorspann von Electron */
-export const ipcMessage = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/, '')
+export const ipcMessage = errText
 
 /** Datenblatt eines LCSC-Bauteils: wird einmal in den Bibliotheksordner geladen und dann lokal geöffnet. Rückgabe: Fehlertext oder leer. */
 export async function openDatasheet(code: string): Promise<string> {

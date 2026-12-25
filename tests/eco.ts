@@ -1,6 +1,6 @@
 // ECO-Abgleich Schaltplan ↔ Platine:  npx tsx tests/eco.ts
 import { importBoard } from '../src/core/importBoard'
-import { ecoPlan, applyEco, type EcoChange } from '../src/core/schematic/eco'
+import { ecoPlan, applyEco, swapFootprint, type EcoChange } from '../src/core/schematic/eco'
 import { emptySchematic, type Netlist, type Schematic } from '../src/core/schematic/schematic'
 import { runDrc } from '../src/core/drc'
 import { rulesOf } from '../src/core/rules'
@@ -80,6 +80,17 @@ console.log('Pads wechseln das Netz')
   ok(find(p3.changes, 'pads', c => c.net === 'X')?.copper === 'conflict', 'Bahn zwischen altem und neuem Netz wird als Konflikt gemeldet')
   const r3 = applyEco(board, sch, nl3, p3, {}, {}, fpLib)
   ok(r3.notes.some(n => /R1:2.*Kurzschluss/.test(n)) && r3.board.tracks.filter(t => t.net === board.nets.indexOf('B')).length === 3, 'Kupfer bleibt beim alten Netz, Hinweis zum Neuführen')
+}
+
+console.log('Sperrbereich eines Bauteils bleibt beim Tausch liegen und geht mit dem Bauteil')
+{
+  const poly = [{ x: 18, y: 13 }, { x: 20, y: 13 }, { x: 20, y: 15 }, { x: 18, y: 15 }], area = (part?: string) => ({ layer: '*', poly, keepout: true, ...(part ? { part } : {}) })
+  const guarded: Board = { ...board, pourCutouts: [area('R2'), area()] }, src = [...fpLib.values()].find(f => f.pads.length === 2)!
+  const turned: Board = { ...guarded, footprints: guarded.footprints.map(f => f.ref === 'R2' ? { ...f, rot: 90 } : f) }
+  for (const b of [guarded, turned]) ok(JSON.stringify(swapFootprint(b, 'R2', 'Lib:Neu', src).pourCutouts) === JSON.stringify(b.pourCutouts), 'Tausch der Bauform verschiebt den Sperrbereich nicht')
+  const nl4 = netlist({ 'R1:1': 'A', 'R1:2': 'B', 'C9:1': 'GND', 'C9:2': 'C' }, [['R1', '10k', ''], ['C9', '100n', '']]), p4 = ecoPlan(guarded, nl4, fpLib)
+  const left = applyEco(guarded, sch, nl4, p4, Object.fromEntries(p4.changes.map(c => [c.id, true])), {}, fpLib).board
+  ok(!left.footprints.some(f => f.ref === 'R2') && left.pourCutouts?.length === 1 && !left.pourCutouts[0].part, 'mit R2 geht nur sein eigener Sperrbereich')
 }
 
 console.log(failed ? `\n${failed} FEHLER` : '\nECO-Abgleich: alles in Ordnung')

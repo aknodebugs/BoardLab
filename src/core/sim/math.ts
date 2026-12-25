@@ -44,9 +44,10 @@ export function expd(x: number): number {
   return s
 }
 
-/** Natürlicher Logarithmus für x > 0 (x ≤ 0 gibt −745). Zerlegung x = m·2^k mit m in [0,707; 1,414], dann atanh-Reihe. */
+/** Natürlicher Logarithmus für x > 0 (x ≤ 0 gibt −745, unendlich gibt 709,8 = ln der größten Zahl). Zerlegung x = m·2^k mit m in [0,707; 1,414], dann atanh-Reihe. */
 export function lnd(x: number): number {
   if (!(x > 0)) return -745
+  if (x > 1.7976931348623157e308) return 709.782712893384 // sonst endete das Halbieren unten nie
   let k = 0
   while (x >= 2) { x *= 0.5; k++ }
   while (x < 1) { x *= 2; k-- }

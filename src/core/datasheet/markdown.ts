@@ -31,7 +31,7 @@ export function datasheetMarkdown(e: DsEntry, today = new Date().toISOString().s
   L.push('## Pinbeschreibung', '')
   if (x.pins.length) L.push('| Pin | Name | Typ | Funktion | Seite |', '|---|---|---|---|---:|', ...x.pins.map(p => `| ${cell(p.num)} | ${cell(p.name)} | ${cell(p.type)} | ${cell(p.func)} | ${p.page} |`), '')
   else L.push('_Nichts sicher gelesen._', '')
-  if (x.notes.length) L.push('## Nicht gefunden', '', ...x.notes.map(n => `- ${n}`), '')
+  if (x.notes.length) L.push('## Hinweise', '', ...x.notes.map(n => `- ${n}`), '')
   L.push('## Zitate', '', ...[...x.abs, ...x.rec].slice(0, 40).map(r => `- S. ${r.page}: „${cell(r.quote)}“`), '')
   return L.join('\n')
 }

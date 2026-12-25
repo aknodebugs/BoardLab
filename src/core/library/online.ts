@@ -1,10 +1,14 @@
 // Online-Bauteilquellen: Antworten von JLCPCB (Suche), LCSC (Katalogdaten), EasyEDA (Footprint, Pins, 3D-Modell)
 // und DigiKey (Suche) in ein gemeinsames Format bringen. UI-frei; das Abrufen selbst macht src/net/ext.ts.
-import type { Board, Footprint, Graphic, Model3D, Pad, Vec2 } from '../model'
+import type { Board, Footprint, Graphic, Model3D, Shape } from '../model'
 import { FIT, fitPads } from './padFit'
 import { transferModel } from './modelChain'
-import { add, rotate } from '../geom'
+import { add, keyhole, rotate, sideView } from '../geom'
 import type { LibFootprint } from './kicadLib'
+import { addPartVias, blankFootprint, isTht, type PartVia } from '../easyeda/parts'
+import { areasOf, N, ptsOf, S, size, stdArc, stdHole, stdNode, stdPad, stdText, toMm, type StdModel } from '../easyeda/stdShapes'
+
+export { svgArcMid } from '../easyeda/stdShapes'
 
 export interface OnlinePart {
   source: 'lcsc' | 'digikey'
@@ -22,8 +26,6 @@ export interface OnlinePart {
   params: { name: string; value: string }[]
 }
 
-const S = (v: unknown) => typeof v === 'string' ? v : typeof v === 'number' ? String(v) : ''
-const N = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
 type Rec = Record<string, unknown>
 const R = (v: unknown): Rec => v && typeof v === 'object' ? v as Rec : {}
 const A = (v: unknown): unknown[] => Array.isArray(v) ? v : []
@@ -74,27 +76,13 @@ export function parseDigikeySearch(j: unknown): { hits: OnlinePart[]; total: num
 
 // ---------- EasyEDA: Footprint, Pins, 3D-Modell ----------
 
-export interface EeModel { uuid: string; title: string; rot: [number, number, number]; center: Vec2; z: number }
+export type EeModel = StdModel
 export interface EePin { num: string; name: string }
 export interface EasyedaPart { lf: LibFootprint | null; model: EeModel | null; pins: EePin[]; pkgName: string; notes: string[] }
 
-const U = 0.254 // EasyEDA rechnet in 10 mil
-const LAYER: Record<string, string> = { '1': 'F.Cu', '2': 'B.Cu', '3': 'F.SilkS', '4': 'B.SilkS', '5': 'F.Paste', '6': 'B.Paste', '7': 'F.Mask', '8': 'B.Mask', '12': 'Dwgs.User', '13': 'F.Fab', '14': 'B.Fab', '15': 'Dwgs.User', '99': 'F.Fab' }
-
-/** Endpunkt-Darstellung eines SVG-Bogens → Punkt in der Bogenmitte (für die Dreipunkt-Darstellung des Board-Modells). */
-export function svgArcMid(a: Vec2, b: Vec2, rx: number, ry: number, large: boolean, sweep: boolean): Vec2 {
-  // Kreisbögen genügen: EasyEDA-Footprints verwenden rx = ry
-  const r = Math.max(Math.abs(rx), Math.abs(ry), Math.hypot(b.x - a.x, b.y - a.y) / 2)
-  const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, d = Math.hypot(b.x - a.x, b.y - a.y)
-  if (d < 1e-9) return { x: a.x + r, y: a.y }
-  const h = Math.sqrt(Math.max(0, r * r - d * d / 4)), ux = -(b.y - a.y) / d, uy = (b.x - a.x) / d
-  const sg = large !== sweep ? 1 : -1
-  const c = { x: mx + sg * h * ux, y: my + sg * h * uy }
-  let a0 = Math.atan2(a.y - c.y, a.x - c.x), a1 = Math.atan2(b.y - c.y, b.x - c.x)
-  if (sweep) { while (a1 < a0) a1 += 2 * Math.PI } else { while (a1 > a0) a1 -= 2 * Math.PI }
-  const am = (a0 + a1) / 2
-  return { x: c.x + r * Math.cos(am), y: c.y + r * Math.sin(am) }
-}
+const LAYER: Record<string, string> = { '1': 'F.Cu', '2': 'B.Cu', '3': 'F.SilkS', '4': 'B.SilkS', '5': 'F.Paste', '6': 'B.Paste', '7': 'F.Mask', '8': 'B.Mask', '12': 'Dwgs.User', '13': 'F.Fab', '14': 'B.Fab', '15': 'Dwgs.User', '99': 'F.Fab', '101': 'F.Fab' }
+/** Lötstopp-Aufweitung, die EasyEDA jedem Pad ohne eigene Angabe einträgt (0,2 × 10 mil) */
+const MASK_STD = 0.0508
 
 /** Wandelt die EasyEDA-Antwort zu einer LCSC-Nummer in Footprint, Pinliste und Modellverweis. */
 export function parseEasyeda(result: unknown): EasyedaPart {
@@ -111,74 +99,56 @@ export function parseEasyeda(result: unknown): EasyedaPart {
   const pkgName = S(pd.title)
   const shapes = A(data.shape).filter((s): s is string => typeof s === 'string')
   if (!shapes.length) return { lf: null, model: null, pins, pkgName, notes: ['EasyEDA liefert zu diesem Bauteil keinen Footprint.'] }
-  const ox = N(head.x), oy = N(head.y)
-  const P = (x: unknown, y: unknown): Vec2 => ({ x: (N(x) - ox) * U, y: (N(y) - oy) * U })
-  const pts = (s: string): Vec2[] => { const n = s.trim().split(/[\s,]+/).map(Number); const o: Vec2[] = []; for (let i = 0; i + 1 < n.length; i += 2) o.push(P(n[i], n[i + 1])); return o }
-  const pads: Pad[] = [], graphics: Graphic[] = []
-  let model: EeModel | null = null, polyPads = 0, skipped = 0
+  // Zeichenelemente wie in einer Platinendatei, bezogen auf den Ursprung des Bauteils
+  const P = toMm(N(head.x), N(head.y)), graphics: Graphic[] = [], vias: PartVia[] = []
+  const footprint: Footprint = { ...blankFootprint('REF**', `EasyEDA:${pkgName}`), value: S(res.title), graphics, localGraphics: graphics }
+  const put = (id: string, shape: Shape) => { const layer = LAYER[id]; if (layer) graphics.push({ layer, shape }) }
+  let model: EeModel | null = null, bad = 0, slots = 0, skipped = 0, bans = 0
+  const note = { badShape: () => { bad++ }, oddSlot: () => { slots++ } }
   for (const s of shapes) {
-    const f = s.split('~')
-    if (f[0] === 'PAD') {
-      const at = P(f[2], f[3]), layer = f[6], hole = N(f[9]) * 2 * U, slot = N(f[13]) * U, plated = f[15] !== 'N'
-      let w = N(f[4]) * U, h = N(f[5]) * U, rot = N(f[11])
-      let shape: Pad['shape'] = f[1] === 'RECT' ? 'rect' : f[1] === 'OVAL' ? 'oval' : f[1] === 'ELLIPSE' ? (Math.abs(w - h) < 1e-6 ? 'circle' : 'oval') : 'rect'
-      if (f[1] === 'POLYGON') {
-        // freie Form: als Rechteck um die Eckpunkte genähert
-        const q = pts(f[10]); polyPads++
-        if (q.length) { const xs = q.map(p => p.x), ys = q.map(p => p.y); w = Math.max(...xs) - Math.min(...xs); h = Math.max(...ys) - Math.min(...ys); rot = 0 }
-      }
-      let drill: Pad['drill']
-      if (hole > 0) {
-        if (slot > 0) { const mx = Math.max(hole, slot); drill = h - mx >= w - mx ? { d: hole, w: slot } : { d: slot, w: hole } } else drill = { d: hole }
-      }
-      const thru = layer === '11' || hole > 0
-      const side = layer === '2' ? 'B' : 'F'
-      pads.push({
-        num: f[8] ?? '', type: thru ? (plated ? 'thru' : 'np_thru') : 'smd', shape, at, local: at, rot, size: { x: w, y: h }, rratio: 0.25, drill,
-        layers: thru ? ['F.Cu', 'B.Cu', 'F.Mask', 'B.Mask'] : [`${side}.Cu`, `${side}.Mask`, `${side}.Paste`], net: 0
-      })
-    } else if (f[0] === 'HOLE') {
-      const at = P(f[1], f[2]), d = N(f[3]) * 2 * U
-      pads.push({ num: '', type: 'np_thru', shape: 'circle', at, local: at, rot: 0, size: { x: d, y: d }, rratio: 0, drill: { d }, layers: ['F.Mask', 'B.Mask'], net: 0 })
-    } else if (f[0] === 'TRACK') {
-      const layer = LAYER[f[2]], q = pts(f[4]), w = N(f[1]) * U
-      if (layer) for (let i = 0; i + 1 < q.length; i++) graphics.push({ layer, shape: { t: 'line', a: q[i], b: q[i + 1], w } })
-    } else if (f[0] === 'CIRCLE') {
-      const layer = LAYER[f[5]]
-      if (layer) graphics.push({ layer, shape: { t: 'circle', c: P(f[1], f[2]), r: N(f[3]) * U, w: N(f[4]) * U, fill: false } })
-    } else if (f[0] === 'RECT') {
-      const layer = LAYER[f[5]], a = P(f[1], f[2]), w = N(f[3]) * U, h = N(f[4]) * U
-      if (layer) graphics.push({ layer, shape: { t: 'poly', pts: [a, { x: a.x + w, y: a.y }, { x: a.x + w, y: a.y + h }, { x: a.x, y: a.y + h }], w: 0.1, fill: false } })
-    } else if (f[0] === 'ARC') {
-      const layer = LAYER[f[2]], m = /M\s*([-\d.]+)[\s,]+([-\d.]+)\s*A\s*([-\d.]+)[\s,]+([-\d.]+)[\s,]+([-\d.]+)[\s,]+([01])[\s,]+([01])[\s,]+([-\d.]+)[\s,]+([-\d.]+)/i.exec(f[4] ?? '')
-      if (layer && m) { const a = P(m[1], m[2]), b = P(m[8], m[9]); graphics.push({ layer, shape: { t: 'arc', a, m: svgArcMid(a, b, N(m[3]) * U, N(m[4]) * U, m[6] === '1', m[7] === '1'), b, w: N(f[1]) * U } }) } else if (layer) skipped++
-    } else if (f[0] === 'SOLIDREGION') {
+    const f = s.split('~'), k = f[0]
+    if (k === 'PAD') {
+      const p = stdPad(f, P, 0, note); if (!p) continue
+      if (p.maskGrow !== undefined && Math.abs(p.maskGrow - MASK_STD) < 1e-3) delete p.maskGrow // die übliche: Dann gilt die Vorgabe der Platine
+      footprint.pads.push(p)
+    } else if (k === 'HOLE') footprint.pads.push(stdHole(f, P))
+    else if (k === 'VIA') vias.push({ at: P(f[1], f[2]), d: size(f[3]), drill: size(2 * N(f[5])) })
+    else if (k === 'TRACK') { const q = ptsOf(f[4], P); for (let i = 0; i + 1 < q.length; i++) put(f[2], { t: 'line', a: q[i], b: q[i + 1], w: size(f[1]) }) }
+    else if (k === 'CIRCLE') put(f[5], { t: 'circle', c: P(f[1], f[2]), r: size(f[3]), w: size(f[4]), fill: false })
+    else if (k === 'RECT') {
+      const a = P(f[1], f[2]), w = size(f[3]), h = size(f[4]), fill = !/^none$/i.test(f[9] ?? '')
+      put(f[5], { t: 'poly', pts: [a, { x: a.x + w, y: a.y }, { x: a.x + w, y: a.y + h }, { x: a.x, y: a.y + h }], w: fill ? size(f[8]) : Math.max(size(f[8]), 0.05), fill })
+    } else if (k === 'ARC') {
+      const a = stdArc(f[4], P), w = size(f[1])
+      if (!a) skipped++
+      else if (Array.isArray(a)) for (let i = 0; i + 1 < a.length; i++) put(f[2], { t: 'line', a: a[i], b: a[i + 1], w })
+      else put(f[2], { t: 'arc', ...a, w })
+    } else if (k === 'SOLIDREGION') {
       // 99 = Bauteilkörper: als Umriss übernehmen (daran erkennt BoardLab die Bauform); Anschlussflächen (100) auslassen
-      if (f[1] === '99' && f[4] !== 'cutout' && /^[MLZ\s\d.,-]+$/i.test(f[3] ?? '')) { const q = pts((f[3] ?? '').replace(/[MLZ]/gi, ' ')); if (q.length > 2) graphics.push({ layer: 'F.Fab', shape: { t: 'poly', pts: q, w: 0.1, fill: false } }) }
-    } else if (f[0] === 'SVGNODE') {
-      try {
-        const node = R(JSON.parse(s.slice(8))), a = R(node.attrs)
-        if (a.c_etype === 'outline3D' && /^[0-9a-f]{32}$/i.test(S(a.uuid))) {
-          const rot = S(a.c_rotation).split(',').map(Number)
-          // Lage: Mitte des mitgelieferten Umrisses; nur wenn der fehlt oder entartet ist, der Ursprungswert
-          const n = A(node.childNodes).map(c => S(R(R(c).attrs).points)).join(' ').trim().split(/\s+/).map(Number).filter(Number.isFinite)
-          let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
-          for (let i = 0; i + 1 < n.length; i += 2) { x0 = Math.min(x0, n[i]); x1 = Math.max(x1, n[i]); y0 = Math.min(y0, n[i + 1]); y1 = Math.max(y1, n[i + 1]) }
-          const o = S(a.c_origin).split(',').map(Number)
-          const good = Number.isFinite(x0) && (x1 - x0) * U > 0.2 && (y1 - y0) * U > 0.2
-          model = { uuid: S(a.uuid), title: S(a.title), rot: [rot[0] || 0, rot[1] || 0, rot[2] || 0], center: good ? P((x0 + x1) / 2, (y0 + y1) / 2) : P(o[0], o[1]), z: N(a.z) * U }
-        }
-      } catch { /* unlesbarer Knoten */ }
-    } else if (f[0] !== 'TEXT' && f[0] !== 'VIA') skipped++
+      const cut = f[4] === 'cutout'
+      if (f[1] === '100' || (cut && !/^(1|2|11)$/.test(f[1]))) continue
+      if (cut) bans++
+      else for (const a of areasOf(f[3], P)) {
+        if (f[4] === 'npth' || f[1] === '10') graphics.push({ layer: 'Edge.Cuts', shape: { t: 'poly', pts: a.outer, w: 0.05, fill: false } })
+        else if (f[1] === '99') put('99', { t: 'poly', pts: a.outer, w: 0.1, fill: false })
+        else put(f[1], { t: 'poly', pts: keyhole(a.outer, a.holes), w: 0, fill: true })
+      }
+    } else if (k === 'SVGNODE') {
+      const n = stdNode(s, P)
+      if (n?.model) model = n.model
+      else for (const a of n?.areas ?? []) put(n!.layer, { t: 'poly', pts: keyhole(a.outer, a.holes), w: 0, fill: true })
+    } else if (k === 'TEXT') { const t = f[1] === 'L' && LAYER[f[7]] ? stdText(f, LAYER[f[7]], P) : null; if (t) footprint.texts.push(t) } // Bezeichner und Wert setzt BoardLab selbst
+    else skipped++
   }
-  if (polyPads) notes.push(`${polyPads} Pad(s) mit freier Form sind als Rechteck genähert.`)
+  const lost = addPartVias(footprint, vias, ['F.Cu', 'B.Cu'])
+  if (bad) notes.push(`${bad} Pad(s) mit freier Form haben bei EasyEDA keinen gespeicherten Umriss und sind als Rechteck ihrer Größe übernommen.`)
+  if (slots) notes.push(`${slots} Langloch/Langlöcher stehen schräg zum Pad und sind auf 0° oder 90° gerundet.`)
+  if (bans) notes.push(`${bans} Sperrbereich(e) für Kupferflächen am Bauteil sind nicht übernommen – bei Bedarf auf der Platine anlegen.`)
+  if (lost.length) notes.push(`${lost.length} Via(s) außerhalb der Pads sind nicht übernommen.`)
   if (skipped) notes.push(`${skipped} Zeichenelement(e) des Footprints wurden nicht übernommen.`)
-  if (!pads.length) return { lf: null, model, pins, pkgName, notes: [...notes, 'Der Footprint enthält keine Pads.'] }
-  const footprint: Footprint = {
-    ref: 'REF**', value: S(res.title), lib: `EasyEDA:${pkgName}`, at: { x: 0, y: 0 }, rot: 0, side: 'top', pads, graphics, localGraphics: graphics, texts: [],
-    models: model ? [{ path: 'easyeda:' + model.uuid, offset: [model.center.x, -model.center.y, model.z], scale: [1, 1, 1], rotate: model.rot }] : [],
-    props: {}, dnp: false, excludeFromBom: false, excludeFromPos: false, tht: pads.some(p => p.type === 'thru')
-  }
+  if (!footprint.pads.length) return { lf: null, model, pins, pkgName, notes: [...notes, 'Der Footprint enthält keine Pads.'] }
+  if (model) footprint.models = [{ path: 'easyeda:' + model.uuid, offset: [model.center.x, -model.center.y, model.z], scale: [1, 1, 1], rotate: model.rot }]
+  footprint.tht = isTht(footprint.pads)
   return { lf: { footprint, descr: pkgName, tags: '' }, model, pins, pkgName, notes }
 }
 
@@ -195,7 +165,7 @@ export function easyedaPlacements(board: Board, have: (key: string) => boolean, 
   for (const f of board.footprints) {
     const m = f.models[0]
     if (!f.ref || !m || !isEasyedaModel(m.path) || skip.has(f.ref) || !have(easyedaKey(m))) continue
-    out.push({ key: easyedaKey(m), name: m.path, at: add(rotate({ x: m.offset[0], y: -m.offset[1] }, f.rot), f.at), rot: f.rot, rx: 0, ry: 0, rz: 0, dz: m.offset[2], side: f.side, ref: f.ref })
+    out.push({ key: easyedaKey(m), name: m.path, at: add(rotate(sideView(f, { x: m.offset[0], y: -m.offset[1] }), f.rot), f.at), rot: f.rot, rx: 0, ry: 0, rz: 0, dz: m.offset[2], side: f.side, ref: f.ref })
   }
   return out
 }
@@ -211,6 +181,6 @@ export function matchEasyedaModel(f: Footprint, std: Footprint): Footprint['mode
   if (!m || !isEasyedaModel(m.path)) return null
   // Das Teil steht über die LCSC-Nummer fest; die Pads bestimmen nur Lage und Drehung (die Bauform im Projekt darf leicht
   // abweichen, etwa ältere Fassung mit 0,2 mm längeren Eckpads) – keines weiter als FIT.max daneben.
-  const fit = fitPads(f.pads, std.pads, FIT.shareKnown)
+  const fit = fitPads(f.side === 'bottom' ? f.pads.map(p => ({ ...p, local: sideView(f, p.local) })) : f.pads, std.pads, FIT.shareKnown)
   return fit ? transferModel(m, fit) : null
 }

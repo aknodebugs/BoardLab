@@ -13,10 +13,11 @@
 // Rein: gleiche Platine = gleiches Ergebnis. Die Lage auf der Platine bestimmt autoPlace (PlaceJoin).
 import type { Board, Footprint, Pour, Vec2, Via } from '../model'
 import { footprintBox, moveFootprint, newPour, removePour, rotateFootprint } from '../edit/edit'
-import { padPolygon, rotate } from '../geom'
+import { padOutline, rotate } from '../geom'
 import { freeWidth, freeWidthNet, refillZones } from '../edit/pour'
 import { ipc2221Width } from '../checks'
 import { netCurrents, viaCurrent } from '../current/ampacity'
+import { GND_RE } from '../netNames'
 import { isConnector, mouthOf, placeBoxOf, placeGroups, type PlaceJoin, type Side } from './place'
 
 /** Ab dieser Strombreite (mm, 35 µm außen, 10 K) wird ein Netz als Fläche geführt statt als Leiterbahn. */
@@ -42,7 +43,6 @@ export interface PowerStage {
 export interface PowerPath { name: string; net: string; layer: string; amps: number; /** nötige und vorhandene Kupferbreite in mm */ need: number; have: number; ok: boolean }
 
 type Box = [number, number, number, number]
-const GND_RE = /^\/?(GND\w*|[AD]GND|PGND|VSS\w*|0V)$/i
 const r2 = (v: number) => Math.round(v * 100) / 100
 const natural = (a: string, b: string) => a.localeCompare(b, 'de', { numeric: true })
 
@@ -100,7 +100,11 @@ function frame(side: Side): { toL: (p: Vec2) => Vec2; toB: (p: Vec2) => Vec2 } {
 }
 const boxOfPts = (pts: Vec2[]): Box => [Math.min(...pts.map(p => p.x)), Math.min(...pts.map(p => p.y)), Math.max(...pts.map(p => p.x)), Math.max(...pts.map(p => p.y))]
 const unite = (bs: Box[]): Box => [Math.min(...bs.map(b => b[0])), Math.min(...bs.map(b => b[1])), Math.max(...bs.map(b => b[2])), Math.max(...bs.map(b => b[3]))]
-const padPoly = (p: Footprint['pads'][number]) => padPolygon(p.at, p.size, p.rot, p.shape, p.rratio)
+const midX = (bs: Box[]) => { const u = unite(bs); return (u[0] + u[2]) / 2 }
+/** Kanal, dessen Anschluss am weitesten von x entfernt liegt – gemessen an der Mitte aller seiner Pads, nicht an einer Kante:
+ *  Sonst gälten links und rechts verschiedene Maßstäbe, und ein breites Pad verdeckte den wirklich äußersten Kanal. */
+export const outermost = (ks: number[], pads: Box[][], x: number) => [...ks].sort((p, q) => Math.abs(midX(pads[q]) - x) - Math.abs(midX(pads[p]) - x))[0]
+const padPoly = (p: Footprint['pads'][number]) => padOutline(p)
 const thick = (b: Board, layer: string) => b.copperThickness[layer] ?? 0.035
 /** nötige Kupferbreite (mm) nach IPC-2221, Außenlage, 10 K */
 export const stageNeed = (b: Board, layer: string, amps: number) => ipc2221Width(amps, thick(b, layer), 10, true)
@@ -140,7 +144,7 @@ function stageGeo(b: Board, st: PowerStage): Geo | null {
   const chBus = st.channels.map(c => st.side === 'high' ? pads([by.get(c.q)], st.bus) : pads(fpsOf(c.term), st.bus))
   if (chBus.some(x => !x.length) || chOutQ.some(x => !x.length) || chOutT.some(x => !x.length)) return null
   const chCol = st.channels.map(c => unite([lbox(boxCorners(footprintBox(by.get(c.q)!))), ...fpsOf(c.term).filter((f): f is Footprint => !!f).map(f => lbox(boxCorners(placeBoxOf(f))))]))
-  const cx = (bs: Box[]) => { const u = unite(bs); return (u[0] + u[2]) / 2 }
+  const cx = midX
   const cy = (bs: Box[]) => bs.reduce((s, q) => s + (q[1] + q[3]) / 2, 0) / bs.length
   const xin = cx(inPads)
   const leftCh = st.channels.map((_, k) => k).filter(k => cx(chBus[k]) < xin), rightCh = st.channels.map((_, k) => k).filter(k => cx(chBus[k]) >= xin)
@@ -375,7 +379,7 @@ export function powerPaths(board: Board, st: PowerStage): PowerPath[] {
   for (const [label, ks, amps] of [['Schiene links', g.leftCh, g.left], ['Schiene rechts', g.rightCh, g.right]] as const) {
     if (!ks.length) continue
     // bis zum äußersten Kanal dieser Seite muss der Strom der ganzen Seite durch
-    const far = [...ks].sort((p, q) => Math.abs(g.chBus[q][0][0] - g.jun.x) - Math.abs(g.chBus[p][0][0] - g.jun.x))[0]
+    const far = outermost(ks, g.chBus, g.jun.x)
     add(label, st.bus, busLayer, amps, freeWidth(C.polys, C.holes, from, g.chBus[far].map(rect)))
     // die übrigen Kanäle der Seite nur melden, wenn ihr Anschluss an die Schiene den eigenen Strom nicht trägt
     for (const k of ks) if (k !== far) {
@@ -402,11 +406,10 @@ export function powerPaths(board: Board, st: PowerStage): PowerPath[] {
         gFrom = [dot(g.gjun)]
         add('Masse → Einspeisung', g.gnd, gl, st.busAmps, gw(gIn, gFrom, st.busAmps))
       }
-      const cxb = (bs: Box[]) => { const u = unite(bs); return (u[0] + u[2]) / 2 }
-      const gx = st.side === 'low' && g.gjun ? g.gjun.x : cxb(g.gndIn)
+      const gx = st.side === 'low' && g.gjun ? g.gjun.x : midX(g.gndIn)
       for (const [label, ks, amps] of [['Masse links', g.leftCh, g.left], ['Masse rechts', g.rightCh, g.right]] as const) {
         if (!ks.length) continue
-        const far = [...ks].sort((p, q) => Math.abs(cxb(g.chGnd[q]) - gx) - Math.abs(cxb(g.chGnd[p]) - gx))[0]
+        const far = outermost(ks, g.chGnd, gx)
         add(label, g.gnd, gl, amps, gw(gFrom, g.chGnd[far].map(rect), amps))
         for (const k of ks) if (k !== far) {
           const w = gw(gFrom, g.chGnd[k].map(rect), st.channels[k].amps)

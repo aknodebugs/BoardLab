@@ -4,8 +4,10 @@ import { join } from 'node:path'
 import { importKicadPcb } from '../src/core/kicad/importPcb'
 import { exportKicadPcb, exportKicadReport } from '../src/core/kicad/exportPcb'
 import { parseSExpr } from '../src/core/sexpr'
+import { keyhole } from '../src/core/geom'
 import { demoKicadPcb } from '../src/core/demo'
 import { flipFootprint, rotateFootprint, moveFootprint, setOutline, addCutout, rectOutline } from '../src/core/edit/edit'
+import { rulesOf } from '../src/core/rules'
 import type { Board, Vec2 } from '../src/core/model'
 
 let failed = 0
@@ -38,7 +40,8 @@ function roundTrip(title: string, a: Board) {
   ok(a.copperLayers.every(l => near(a.copperThickness[l], b.copperThickness[l])), 'Kupferdicken gleich')
   ok(near(a.thickness, b.thickness), `Platinendicke gleich (${b.thickness} mm)`)
   ok(JSON.stringify(a.nets.slice(1)) === JSON.stringify(b.nets.slice(1)), `Netznamen gleich (${b.nets.length - 1})`)
-  ok((a.maskExpansion ?? 0) === (b.maskExpansion ?? 0), 'Lötstopp-Aufweitung gleich')
+  // nennt die Platine keine, schreibt BoardLab die, mit der es selbst rechnet
+  ok((a.maskExpansion ?? 0.05) === b.maskExpansion, `Lötstopp-Aufweitung gleich (${b.maskExpansion} mm)`)
 
   // Bauteile
   let bad = firstBad(a.footprints, b.footprints, (x, y) => x.ref === y.ref && x.value === y.value && x.lib === y.lib && nearP(x.at, y.at) && angle(x.rot, y.rot) && x.side === y.side,
@@ -70,8 +73,10 @@ function roundTrip(title: string, a: Board) {
   ok(near(ba.minX, bb.minX) && near(ba.minY, bb.minY) && near(ba.maxX, bb.maxX) && near(ba.maxY, bb.maxY), `Kontur-Rahmen gleich (${(bb.maxX - bb.minX).toFixed(2)} × ${(bb.maxY - bb.minY).toFixed(2)} mm)`)
   ok(a.outline.length === b.outline.length, `Konturen: ${b.outline.length} (Außenkontur + Ausschnitte)`)
   ok(a.zones.length === b.zones.length, `Kupferflächen: Anzahl gleich (${b.zones.length})`)
-  bad = firstBad(a.zones, b.zones, (x, y) => x.layer === y.layer && net(a, x.net) === net(b, y.net) && x.filled === y.filled && x.polys.length === y.polys.length
-    && x.polys.every((p, k) => p.length === y.polys[k].length && p.every((pt, j) => nearP(pt, y.polys[k][j]))), (_, i) => `#${i}`)
+  // Flächen mit Vorgabe stehen in der Datei zuerst: nur die Reihenfolge darf sich ändern
+  const byPour = (bd: Board) => [...bd.zones].sort((x, y) => (x.pour ?? 1e9) - (y.pour ?? 1e9))
+  bad = firstBad(byPour(a), byPour(b), (x, y) => x.layer === y.layer && net(a, x.net) === net(b, y.net) && x.filled === y.filled && x.polys.length === y.polys.length
+    && x.polys.map((p, k) => keyhole(p, x.holes?.[k])).every((p, k) => { const q = keyhole(y.polys[k], y.holes?.[k]); return p.length === q.length && p.every((pt, j) => nearP(pt, q[j])) }), (_, i) => `#${i}`)
   ok(!bad, `Füllflächen punktgenau gleich${bad ? ' – ' + bad : ''}`)
   ok((a.pours ?? []).length === (b.pours ?? []).length, `Flächenvorgaben: Anzahl gleich (${(b.pours ?? []).length})`)
   bad = firstBad(a.pours ?? [], b.pours ?? [], (x, y) => x.layer === y.layer && net(a, x.net) === net(b, y.net) && near(x.clearance, y.clearance) && near(x.minWidth, y.minWidth) && x.connect === y.connect
@@ -123,8 +128,7 @@ for (const f of files) roundTrip(f, importKicadPcb(readFileSync(f, 'utf-8'), f))
   ok(b.footprints[j].pads.every((p, k) => nearP(p.at, e.footprints[j].pads[k].at)), 'Pads des gedrehten + gespiegelten Bauteils an gleicher Stelle')
   ok(b.footprints[j].graphics.every((g, k) => JSON.stringify(g.shape).length > 0 && g.layer === e.footprints[j].graphics[k].layer), 'Bauteilgrafik auf getauschten Lagen')
   ok(b.outline.length === 2 && b.outline[0].length === 4, `Kontur: Rechteck + Ausschnitt (${b.outline.map(l => l.length).join('/')})`)
-  // '*' wird beim Lesen je Kupferlage aufgeteilt
-  ok((b.pourCutouts ?? []).length === e.copperLayers.length + 1, `Sperrflächen gelesen (${(b.pourCutouts ?? []).length})`)
+  ok((b.pourCutouts ?? []).map(c => c.layer).join() === '*,F.Cu', `Sperrflächen gelesen, die für alle Lagen bleibt eine (${(b.pourCutouts ?? []).map(c => c.layer).join()})`)
   roundTrip('Bearbeitete Platine – zweiter Rundlauf', b)
 }
 
@@ -140,7 +144,7 @@ for (const f of files) roundTrip(f, importKicadPcb(readFileSync(f, 'utf-8'), f))
   }
   const r = exportKicadReport(e)
   ok(r.written.some(s => /Lagenaufbau JLC04161H-7628/.test(s)), 'Lagenaufbau JLC04161H-7628 geschrieben')
-  ok(r.approximated.some(s => /ohne Vorgabe/.test(s)), 'Füllung ohne Vorgabe als angenähert gemeldet')
+  ok(r.written.some(s => /1 feste Kupferform/.test(s)), 'Füllung ohne Vorgabe wird als feste Kupferform mit Netz geschrieben')
   const b = importKicadPcb(exportKicadPcb(e), 'vier')
   ok(JSON.stringify(b.copperLayers) === JSON.stringify(L4), `Kupferlagen ${b.copperLayers.join(', ')}`)
   ok(near(b.copperThickness['In1.Cu'], 0.0152), 'Innenkupfer 15,2 µm aus dem Lagenaufbau gelesen')
@@ -149,6 +153,17 @@ for (const f of files) roundTrip(f, importKicadPcb(readFileSync(f, 'utf-8'), f))
   const z = b.zones.find(q => q.layer === 'In2.Cu')
   ok(!!z && z.filled && near(area(z.polys[0]), 200 - 16), `Füllung mit Loch: Fläche ${z ? area(z.polys[0]).toFixed(3) : '?'} mm² (200 − 16)`)
   ok(b.vias.length === e.vias.length && b.footprints.flatMap(f => f.pads).filter(p => p.type === 'thru').every(p => L4.every(l => p.layers.includes(l))), 'Durchsteck-Pads auf allen vier Kupferlagen')
+}
+
+{
+  // „Mindestens"-Abstand am Pad: In KiCad ersetzt er die Netzklassen beider Seiten, neben einem 230-V-Netz gälte dann der kleinere Wert
+  const text = `(kicad_pcb (version 20240108) (general (thickness 1.6)) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user)) (net 0 "") (net 1 "L") (net 2 "SIG")
+    (gr_rect (start 0 0) (end 40 30) (stroke (width 0.1) (type solid)) (fill none) (layer "Edge.Cuts"))
+    (footprint "R" (layer "F.Cu") (at 10 10) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask") (net 2 "SIG"))))`
+  const a = importKicadPcb(text, 'T'), run = (hv: number) => { const f = a.footprints[0], b: Board = { ...a, rules: { ...rulesOf(a), clearance: 0.1, classes: [{ name: 'Netz', nets: ['L'], clearance: hv }] }, footprints: [{ ...f, pads: [{ ...f.pads[0], clearance: 0.15 }] }] }; return { t: exportKicadPcb(b), r: exportKicadReport(b) } }
+  const gross = run(3), klein = run(0.12), pad = (t: string) => /\(pad "1"[^\n]*/.exec(t)![0]
+  ok(!/\(clearance/.test(pad(gross.t)) && gross.r.missing.some(x => /Größerer Abstand an 1 Pad/.test(x)), 'Mindestabstand am Pad verdrängt in KiCad keine Netzklasse mit größerem Abstand, der Bericht nennt es')
+  ok(/\(clearance 0\.15\)/.test(pad(klein.t)) && !klein.r.missing.some(x => /Größerer Abstand/.test(x)), 'ist er der größte auf der Platine, kommt er mit')
 }
 
 console.log(failed ? `\n${failed} FEHLER` : '\nAlle Prüfungen bestanden.')

@@ -1,63 +1,75 @@
 // Strom & Wärme → „Messung gegen Rechnung": Messpunkte erfassen, mit der Rechnung vergleichen, Kalibrierung vorschlagen,
 // Wärmebild als ausgerichteten Hintergrund zeigen (ohne Temperaturen aus Farben zu raten).
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Board, Vec2 } from '@core/model'
 import type { ThermalResult } from '@core/thermal/solver'
 import {
-  boardCorners, compareMeasurements, imageTransform, pointLabel, surfaceHint, CALIB_DEFAULT, CALIB_LABEL, SURFACE_LABEL,
+  boardCorners, compareMeasurements, reading, imageTransform, pointLabel, surfaceHint, CALIB_DEFAULT, CALIB_LABEL, SURFACE_LABEL,
   type CalibKey, type CalibResult, type ThermalImage, type ThermalMeasureState, type ThermalPoint
 } from '@core/thermal/measure'
 import { Modal } from './layerDialog'
+import { CORNER_NAMES, deNum, parseDe } from './numText'
 import { fmt, refSort } from './util'
+import './thermalMeasurePanel.css'
 
 const LVL = { ok: 'ok', warn: 'warn', error: 'error', none: 'info' } as const
 const nowText = () => { const d = new Date(), p = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}` }
 const sgn = (v: number, d = 1) => `${v > 0 ? '+' : ''}${fmt(v, d)}`
 
-interface Draft { kind: 'part' | 'point'; ref: string; x: string; y: string; side: 'top' | 'bottom'; target: 'case' | 'board'; t: string; ambient: string; minutes: string; when: string; condition: string; current: string; emissivity: string; surface: NonNullable<ThermalPoint['surface']> }
+interface Draft { method: 'camera' | 'contact'; kind: 'part' | 'point'; ref: string; x: string; y: string; side: 'top' | 'bottom'; target: 'case' | 'board'; t: string; ambient: string; minutes: string; when: string; condition: string; current: string; emissivity: string; surface: NonNullable<ThermalPoint['surface']> }
 
 export function ThermalMeasurePanel({ board, result, simAmbient, onChange, calibrate, selected }: {
   board: Board; result: ThermalResult | null; simAmbient: number
   onChange: (b: Board) => void
   /** Kalibrierung im Hintergrund rechnen (Worker) */
-  calibrate: (points: ThermalPoint[]) => Promise<CalibResult>
+  calibrate: (points: ThermalPoint[], onProgress: (f: number) => void, signal: AbortSignal) => Promise<CalibResult>
   selected: string | null
 }) {
   const st: ThermalMeasureState = board.thermalMeasure ?? { points: [] }
   const set = (next: ThermalMeasureState) => onChange({ ...board, thermalMeasure: next.points.length || next.image || next.calib ? next : undefined })
   const refs = useMemo(() => board.footprints.filter(f => f.ref).map(f => f.ref).sort(refSort), [board])
   const last = st.points[st.points.length - 1]
-  const empty = (): Draft => ({ kind: 'part', ref: selected && refs.includes(selected) ? selected : '', x: '', y: '', side: 'top', target: 'case', t: '', ambient: String(last?.ambient ?? simAmbient), minutes: last?.minutes !== undefined ? String(last.minutes) : '', when: nowText(), condition: last?.condition ?? '', current: '', emissivity: last?.emissivity !== undefined ? String(last.emissivity) : '0.95', surface: 'case' })
+  const empty = (): Draft => ({ method: last?.method ?? 'camera', kind: 'part', ref: selected && refs.includes(selected) ? selected : '', x: '', y: '', side: 'top', target: 'case', t: '', ambient: deNum(last?.ambient ?? simAmbient), minutes: last?.minutes !== undefined ? String(last.minutes) : '', when: nowText(), condition: last?.condition ?? '', current: '', emissivity: last?.emissivity !== undefined ? String(last.emissivity) : '0.95', surface: 'case' })
   const [d, setD] = useState<Draft>(empty)
-  const [busy, setBusy] = useState(false)
+  /** Fortschritt der Kalibrierung, null = keine läuft */
+  const [busy, setBusy] = useState<number | null>(null)
+  const job = useRef<AbortController | null>(null)
   const [prop, setProp] = useState<CalibResult | null>(null)
   const [err, setErr] = useState('')
   const [imgOpen, setImgOpen] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const cmp = useMemo(() => result && st.points.length ? compareMeasurements(board, result, st.points, simAmbient) : null, [board, result, st.points, simAmbient])
 
-  const num = (s: string) => s.trim() === '' ? undefined : parseFloat(s.replace(',', '.'))
+  // Andere Messpunkte oder eine andere Rechnung: Ein laufender oder gezeigter Vorschlag gehört nicht mehr dazu
+  useEffect(() => { setProp(null); return () => { if (job.current) { job.current.abort(); job.current = null; setBusy(null); setErr('Kalibrierung abgebrochen: Messpunkte oder Rechnung haben sich geändert.') } } }, [st.points, result])
+  const num = parseDe
   const addPoint = (extra?: Partial<ThermalPoint>) => {
     const t = num(d.t), amb = num(d.ambient)
-    if (t === undefined || !Number.isFinite(t) || amb === undefined || !Number.isFinite(amb)) { setErr('Gemessene Temperatur und Umgebung eintragen.'); return }
-    const p: ThermalPoint = { id: `m${Date.now().toString(36)}`, side: d.side, t, ambient: amb, surface: d.surface, ...extra }
+    if (t === undefined || amb === undefined) { setErr('Gemessene Temperatur und Umgebung als Zahl eintragen, z. B. 54,2.'); return }
+    const wrong = ([['Betriebsdauer', d.minutes], ['Strom', d.current], ['Emissionsgrad', d.method === 'camera' ? d.emissivity : '']] as const).find(([, v]) => v.trim() && num(v) === undefined)
+    if (wrong) { setErr(`${wrong[0]}: „${wrong[1]}“ ist keine Zahl.`); return }
+    const p: ThermalPoint = { id: `m${Date.now().toString(36)}`, side: d.side, t, ambient: amb, method: d.method, ...(d.method === 'camera' ? { surface: d.surface } : {}), ...extra }
     if (!extra?.ref && !extra?.at) {
       if (d.kind === 'part') { if (!d.ref) { setErr('Bauteil wählen.'); return } p.ref = d.ref; if (d.target === 'board') p.target = 'board' }
       else { const x = num(d.x), y = num(d.y); if (x === undefined || y === undefined) { setErr('x und y in mm eintragen (oder im Wärmebild anklicken).'); return } p.at = { x, y } }
     }
     const mi = num(d.minutes); if (mi !== undefined && mi >= 0) p.minutes = mi
     const cu = num(d.current); if (cu !== undefined) p.current = cu
-    const em = num(d.emissivity); if (em !== undefined && em > 0 && em <= 1) p.emissivity = em
+    const em = num(d.emissivity)
+    if (d.method === 'camera' && em !== undefined) { if (!(em > 0 && em <= 1)) { setErr('Der Emissionsgrad liegt zwischen 0 und 1, üblich sind 0,95.'); return } p.emissivity = em }
     if (d.when.trim()) p.when = d.when.trim()
     if (d.condition.trim()) p.condition = d.condition.trim()
     setErr(''); set({ ...st, points: [...st.points, p] }); setD({ ...empty(), t: '' }); setProp(null)
   }
   const remove = (id: string) => { set({ ...st, points: st.points.filter(p => p.id !== id) }); setProp(null) }
   const runCal = async () => {
-    setBusy(true); setErr('')
-    try { setProp(await calibrate(st.points)) } catch (e) { setErr('Kalibrierung fehlgeschlagen: ' + (e as Error).message) }
-    setBusy(false)
+    const c = job.current = new AbortController()
+    setBusy(0); setErr(''); setProp(null)
+    try { const r = await calibrate(st.points, f => { if (job.current === c) setBusy(f) }, c.signal); if (job.current === c) setProp(r) }
+    catch (e) { if (job.current === c) setErr('Kalibrierung fehlgeschlagen: ' + (e as Error).message) }
+    if (job.current === c) { job.current = null; setBusy(null) }
   }
+  const stopCal = () => { const c = job.current; job.current = null; c?.abort(); setBusy(null) }
   const apply = () => {
     if (!prop) return
     set({ ...st, calib: { ...prop.params, n: prop.before.n, at: new Date().toISOString(), rmsBefore: prop.before.rms, rmsAfter: prop.after.rms } })
@@ -79,7 +91,10 @@ export function ThermalMeasurePanel({ board, result, simAmbient, onChange, calib
     }
     rd.readAsDataURL(file)
   }
-  const hint = surfaceHint({ id: '', side: d.side, t: 0, ambient: 0, surface: d.surface, emissivity: num(d.emissivity) })
+  const cam = d.method === 'camera'
+  const hint = cam ? surfaceHint({ id: '', side: d.side, t: 0, ambient: 0, surface: d.surface, emissivity: num(d.emissivity) }) : undefined
+  // Was die Anzeige bedeutet, schon beim Eintippen
+  const live = num(d.t) !== undefined && num(d.ambient) !== undefined ? reading({ id: '', side: d.side, t: num(d.t)!, ambient: num(d.ambient)!, method: d.method, surface: d.surface, emissivity: num(d.emissivity), ...(d.kind === 'part' ? { ref: d.ref, target: d.target } : {}) }) : undefined
   const c = st.calib
 
   return (
@@ -90,6 +105,10 @@ export function ThermalMeasurePanel({ board, result, simAmbient, onChange, calib
         <button className="link" onClick={() => set({ ...st, calib: undefined })}>Auf Standard zurücksetzen</button></div>}
 
       <div className="mform">
+        <div className="field"><span>Messmittel</span><div className="seg">
+          <button className={cam ? 'on' : ''} aria-pressed={cam} title="Misst die Strahlung der Oberfläche: Emissionsgrad und Fläche zählen" onClick={() => setD({ ...d, method: 'camera' })}>Wärmebildkamera</button>
+          <button className={cam ? '' : 'on'} aria-pressed={!cam} title="Fühler mit Kontakt zur Oberfläche: kein Emissionsgrad nötig" onClick={() => setD({ ...d, method: 'contact' })}>Thermoelement</button>
+        </div></div>
         <div className="seg">
           <button className={d.kind === 'part' ? 'on' : ''} onClick={() => setD({ ...d, kind: 'part', surface: 'case' })}>Bauteil</button>
           <button className={d.kind === 'point' ? 'on' : ''} onClick={() => setD({ ...d, kind: 'point', surface: 'mask' })}>Punkt auf der Platine</button>
@@ -103,7 +122,7 @@ export function ThermalMeasurePanel({ board, result, simAmbient, onChange, calib
         </div>}
         <div className="two">
           <label className="field"><span>Seite</span><select value={d.side} onChange={e => setD({ ...d, side: e.target.value as Draft['side'] })}><option value="top">oben</option><option value="bottom">unten</option></select></label>
-          <label className="field"><span>Oberfläche</span><select value={d.surface} onChange={e => setD({ ...d, surface: e.target.value as Draft['surface'] })}>{Object.entries(SURFACE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+          {cam ? <label className="field"><span>Oberfläche</span><select value={d.surface} onChange={e => setD({ ...d, surface: e.target.value as Draft['surface'] })}>{Object.entries(SURFACE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label> : <span />}
         </div>
         <div className="two">
           <label className="field"><span>Gemessen</span><div className="num"><input value={d.t} placeholder="z. B. 54,2" onChange={e => setD({ ...d, t: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') addPoint() }} /><em>°C</em></div></label>
@@ -117,8 +136,9 @@ export function ThermalMeasurePanel({ board, result, simAmbient, onChange, calib
           <label className="field"><span>Betrieb</span><input value={d.condition} placeholder="z. B. 12 V, Last 2 A" onChange={e => setD({ ...d, condition: e.target.value })} /></label>
           <label className="field"><span>Strom</span><div className="num"><input value={d.current} onChange={e => setD({ ...d, current: e.target.value })} /><em>A</em></div></label>
         </div>
-        <label className="field" title="An der Kamera eingestellter Emissionsgrad"><span>Emissionsgrad (Kamera)</span><input value={d.emissivity} onChange={e => setD({ ...d, emissivity: e.target.value })} /></label>
-        {hint && <p className="hint warn">{hint}</p>}
+        {cam && <label className="field" title="An der Kamera eingestellter Emissionsgrad"><span>Emissionsgrad (Kamera)</span><input placeholder="0,95" value={d.emissivity} onChange={e => setD({ ...d, emissivity: e.target.value })} /></label>}
+        {live && <p className={live.unfit ? 'hint warn' : 'hint'} aria-live="polite">{live.unfit ? <>Zählt nicht zum Vergleich: {live.unfit}.</> : <>Zählt als <b>{fmt(live.t, 1)} °C ± {fmt(live.u, 1)} K</b>{live.note ? `: ${live.note}` : cam ? '' : ' (Thermoelement Typ K, Klasse 2, guter Kontakt)'}.</>}</p>}
+        {hint && !live?.unfit && <p className="hint warn">{hint}</p>}
         <button className="wide" onClick={() => addPoint()}>Messpunkt hinzufügen</button>
         {err && <p className="hint warn">{err}</p>}
       </div>
@@ -133,34 +153,39 @@ export function ThermalMeasurePanel({ board, result, simAmbient, onChange, calib
       {st.points.length > 0 && <>
         <h3>Vergleich {!result && <small>– erst rechnen</small>}</h3>
         <table className="tbl mtable">
-          <thead><tr><th>Messpunkt</th><th>gemessen</th><th>gerechnet</th><th>Abweichung</th><th /></tr></thead>
+          <thead><tr><th>Messpunkt</th><th title="auf den Emissionsgrad der Fläche umgerechnet, mit Unsicherheit der Messung">gemessen</th><th title="auf die Umgebung der Messung umgerechnet, darunter der Bereich">gerechnet</th><th title="gemessen − gerechnet">Abweichung</th></tr></thead>
           <tbody>{st.points.map(p => {
-            const r = cmp?.rows.find(x => x.id === p.id)
-            const bad = r?.dev !== undefined && Math.abs(r.dev) > 8 ? 'bad' : r?.dev !== undefined && Math.abs(r.dev) <= 3 ? 'good' : ''
-            return <tr key={p.id} title={[r?.basis, p.condition, p.when, p.current !== undefined ? `${p.current} A` : '', p.emissivity !== undefined ? `ε ${p.emissivity}` : '', r?.warn].filter(Boolean).join('\n')}>
-              <td><b>{pointLabel(p)}</b><div className="sub">{p.side === 'top' ? 'oben' : 'unten'}{p.minutes !== undefined ? ` · ${fmt(p.minutes, 0)} min` : ' · eingeschw.'}{p.surface === 'copper' ? ' · Kupfer ⚠' : ''}</div></td>
-              <td>{fmt(p.t, 1)} °C<div className="sub">Umg. {fmt(p.ambient, 0)}</div></td>
-              <td>{r?.predicted !== undefined ? `${fmt(r.predicted, 1)} °C` : r?.why ? <span className="sub">{r.why}</span> : '–'}</td>
-              <td className={bad}>{r?.dev !== undefined ? <>{sgn(r.dev)} K{r.devPct !== undefined && <div className="sub">{sgn(r.devPct, 0)} %</div>}</> : '–'}</td>
-              <td><button className="link" title="Messpunkt löschen" onClick={() => remove(p.id)}>✕</button></td>
+            const r = cmp?.rows.find(x => x.id === p.id), rd = reading(p), unfit = r?.unfit ?? rd.unfit
+            return <tr key={p.id} className={unfit ? 'unfit' : ''} title={[p.minutes === undefined ? 'eingeschwungen gemessen' : '', r?.basis, rd.note, p.condition, p.when, p.current !== undefined ? `${deNum(p.current)} A` : '', p.emissivity !== undefined ? `ε ${deNum(p.emissivity)}` : '', r?.warn].filter(Boolean).join('\n')}>
+              <td><b>{pointLabel(p)}</b><button className="link" aria-label={`Messpunkt ${pointLabel(p)} löschen`} title="Messpunkt löschen" onClick={() => remove(p.id)}>✕</button><div className="sub"><span>{p.side === 'top' ? 'oben' : 'unten'}</span><span>{p.method === 'contact' ? 'Fühler' : 'Kamera'}</span>{p.minutes !== undefined && <span>{fmt(p.minutes, 0)} min</span>}</div></td>
+              <td>{unfit ? <s>{fmt(p.t, 1)} °C</s> : <>{fmt(rd.t, 1)} °C</>}<div className="sub">{unfit ? 'Anzeige' : `± ${fmt(rd.u, 1)} K`}</div>{!unfit && Math.abs(rd.t - p.t) >= 0.05 && <div className="sub" title="Wert am Gerät, vor der Umrechnung auf den Emissionsgrad">Anz. {fmt(p.t, 1)}</div>}</td>
+              <td>{r?.predicted !== undefined ? <>{fmt(r.predicted, 1)} °C{r.lo !== undefined && r.hi !== undefined && <div className="sub">{fmt(r.lo, 0)}–{fmt(r.hi, 0)} °C</div>}</> : r?.why ? <span className="sub">{r.why}</span> : '–'}</td>
+              <td>{unfit ? <span className="sub">zählt nicht</span> : r?.dev !== undefined ? <>{sgn(r.dev)} K{r.fits !== undefined && <div className={`sub fit ${r.fits ? 'good' : 'bad'}`}>{r.fits ? 'passt' : 'passt nicht'}</div>}</> : '–'}</td>
             </tr>
           })}</tbody>
         </table>
+        {(() => {
+          const out = st.points.map(p => ({ p, why: cmp?.rows.find(x => x.id === p.id)?.unfit ?? reading(p).unfit })).filter(x => x.why)
+          return out.length > 0 && <div className="advice"><b>{out.length === 1 ? 'Ein Messpunkt zählt nicht' : `${out.length} Messpunkte zählen nicht`}</b>{out.map(x => <div key={x.p.id}>{pointLabel(x.p)}: {x.why}.</div>)}</div>
+        })()}
         {cmp && <div className={`finding ${LVL[cmp.verdict.level]}`}><b>Gesamt</b><p>{cmp.verdict.text}</p></div>}
-        <p className="hint">Abweichung = gemessen − gerechnet; Prozent bezogen auf die gemessene Erwärmung über die Umgebung. Bauteil „Gehäuse" wird mit der Sperrschicht verglichen (Abstand Gehäuse–Sperrschicht vernachlässigt, geschätzt), „Platine" und Punkte mit dem Feld der gemessenen Seite.</p>
-        <button className="wide" disabled={!result || busy || !cmp?.n} onClick={runCal} data-help="thermal-measure">{busy ? 'Kalibriere … (mehrere Wärmerechnungen)' : 'Kalibrierung vorschlagen'}</button>
+        <p className="hint">Abweichung = gemessen − gerechnet. Am Gehäuse vergleicht BoardLab mit der gerechneten Temperatur seiner Oberseite (Sperrschicht minus ΨJT mal Leistung), „Platine“ und Punkte mit dem Kupfer der gemessenen Seite. „Passt“ heißt: Die Bereiche von Messung und Rechnung überlappen.</p>
+        {cmp?.powerScale !== undefined && Math.abs(cmp.powerScale - 1) > 0.1 && <p className="hint">Mit dem {fmt(cmp.powerScale, 2)}-Fachen aller Leistungen träfe die Rechnung die Messung am besten. Vor dem Kalibrieren die Leistungen und Ströme prüfen.</p>}
+        <div className="runrow"><button className="wide" disabled={!result || busy !== null || !cmp?.n} title={!result ? 'Erst Strom und Wärme berechnen' : !cmp?.n ? 'Kein Messpunkt zählt zum Vergleich' : 'Mehrere Wärmerechnungen mit veränderten Modellgrößen'} onClick={runCal} data-help="thermal-measure">{busy !== null ? `Kalibriere … ${Math.round(busy * 100)} %` : 'Kalibrierung vorschlagen'}</button>
+          {busy !== null && <button onClick={stopCal}>Abbrechen</button>}</div>
       </>}
 
       {prop && <div className="selcard calprop">
-        <div className="big">Vorschlag<small>{prop.note}</small></div>
+        <div className="big">Vorschlag</div>
+        <p className="hint">{prop.note}</p>
         <table className="tbl">
-          <thead><tr><th>Größe</th><th>Standard</th><th>bisher</th><th>Vorschlag</th></tr></thead>
-          <tbody>{(Object.keys(CALIB_DEFAULT) as CalibKey[]).map(k => <tr key={k}><td>{CALIB_LABEL[k]}</td><td>{fmt(CALIB_DEFAULT[k], k === 'kz' ? 2 : 1)}</td><td>{fmt(prop.start[k], 3)}</td>
-            <td><b>{fmt(prop.params[k], 3)}</b>{prop.fixed.includes(k) && <div className="sub">ohne Einfluss – unverändert</div>}{prop.atBound.includes(k) && <div className="sub warn">an der Grenze</div>}</td></tr>)}</tbody>
+          <thead><tr><th>Größe</th><th title="Wert dieses Projekts vor dem Übernehmen">bisher</th><th title="darunter der Bereich, der zu den Messpunkten passt">Vorschlag</th></tr></thead>
+          <tbody>{(Object.keys(CALIB_DEFAULT) as CalibKey[]).map(k => <tr key={k}><td>{CALIB_LABEL[k]}</td><td>{fmt(prop.start[k], 2)}{Math.abs(prop.start[k] / CALIB_DEFAULT[k] - 1) > 0.005 && <div className="sub">Standard {fmt(CALIB_DEFAULT[k], 2)}</div>}</td>
+            <td><b>{fmt(prop.params[k], 2)}</b>{!prop.fixed.includes(k) && prop.spread?.[k] !== undefined && <div className={`sub${prop.spread[k]! > 1.6 ? ' warn' : ''}`}>{fmt(prop.params[k] / prop.spread[k]!, 2)}–{fmt(prop.params[k] * prop.spread[k]!, 2)}{prop.spread[k]! > 1.6 ? ', unsicher' : ''}</div>}{prop.fixed.includes(k) && <div className="sub">ohne Einfluss – unverändert</div>}{prop.atBound.includes(k) && <div className="sub warn">an der Grenze</div>}</td></tr>)}</tbody>
         </table>
         <p className="hint">Mittlere Abweichung (RMS): {fmt(prop.before.rms, 1)} K → <b>{fmt(prop.after.rms, 1)} K</b>; größte {fmt(prop.before.maxAbs, 1)} K → {fmt(prop.after.maxAbs, 1)} K.</p>
         <table className="tbl"><thead><tr><th>Messpunkt</th><th>vorher</th><th>nachher</th></tr></thead>
-          <tbody>{prop.before.rows.map(r => { const a = prop.after.rows.find(x => x.id === r.id); return <tr key={r.id}><td>{r.label}</td><td>{r.dev !== undefined ? `${sgn(r.dev)} K` : '–'}</td><td>{a?.dev !== undefined ? `${sgn(a.dev)} K` : '–'}</td></tr> })}</tbody></table>
+          <tbody>{prop.before.rows.filter(r => !r.unfit && r.dev !== undefined).map(r => { const a = prop.after.rows.find(x => x.id === r.id); return <tr key={r.id}><td>{r.label}</td><td>{r.dev !== undefined ? `${sgn(r.dev)} K` : '–'}</td><td>{a?.dev !== undefined ? `${sgn(a.dev)} K` : '–'}</td></tr> })}</tbody></table>
         {prop.after.rms > prop.before.rms * 0.95 && <p className="hint warn">Die Kalibrierung verbessert die Übereinstimmung kaum – die drei Modellgrößen erklären die Abweichung nicht. Übernehmen lohnt sich so nicht.</p>}
         {prop.atBound.length > 0 && <p className="hint warn">Eine Größe stößt an ihre Grenze – meist steckt der Fehler woanders (Verlustleistung, Umgebung, Emissionsgrad, Gehäuse).</p>}
         <div className="dlgbtns"><button onClick={() => setProp(null)}>Verwerfen</button><button className="primary" onClick={apply}>Übernehmen (dieses Projekt)</button></div>
@@ -168,13 +193,11 @@ export function ThermalMeasurePanel({ board, result, simAmbient, onChange, calib
 
       {imgOpen && st.image && <ThermalImageDialog board={board} image={st.image} points={st.points}
         onImage={im => set({ ...st, image: im })}
-        onPick={(at, ref) => { setD(x => ref ? { ...x, kind: 'part', ref, side: st.image!.side } : { ...x, kind: 'point', x: fmt(at.x, 2).replace(',', '.'), y: fmt(at.y, 2).replace(',', '.'), side: st.image!.side, surface: 'mask' }); setImgOpen(false) }}
+        onPick={(at, ref) => { setD(x => ref ? { ...x, kind: 'part', ref, side: st.image!.side } : { ...x, kind: 'point', x: deNum(+at.x.toFixed(2), 9), y: deNum(+at.y.toFixed(2), 9), side: st.image!.side, surface: 'mask' }); setImgOpen(false) }}
         onClose={() => setImgOpen(false)} />}
     </details>
   )
 }
-
-const CORNER_NAMES = ['oben links', 'oben rechts', 'unten rechts', 'unten links']
 
 /** Wärmebild ausrichten (Ecken anklicken) und Messorte wählen */
 function ThermalImageDialog({ board, image, points, onImage, onPick, onClose }: {
@@ -183,6 +206,8 @@ function ThermalImageDialog({ board, image, points, onImage, onPick, onClose }: 
 }) {
   const [pts, setPts] = useState<Vec2[]>(image.pts)
   const [aligning, setAligning] = useState(image.pts.length < 2)
+  /** Zahl der Ecken: vor dem ersten Klick gewählt, damit Anleitung und Reihenfolge zusammenpassen */
+  const [mode, setMode] = useState<2 | 4>(image.pts.length === 2 ? 2 : 4)
   const im = { ...image, pts }
   const tf = !aligning ? imageTransform(board, im) : undefined
   const svgRef = useRef<SVGSVGElement>(null)
@@ -192,7 +217,7 @@ function ThermalImageDialog({ board, image, points, onImage, onPick, onClose }: 
     if (aligning) {
       const next = [...pts, p]
       setPts(next)
-      if (next.length === 4) { onImage({ ...image, pts: next }); setAligning(false) }
+      if (next.length === mode) { onImage({ ...image, pts: next }); setAligning(false) }
       return
     }
     if (!tf) return
@@ -214,14 +239,17 @@ function ThermalImageDialog({ board, image, points, onImage, onPick, onClose }: 
             <button className={image.side === 'bottom' ? 'on' : ''} onClick={() => onImage({ ...image, side: 'bottom', pts })}>Unterseite (von unten)</button>
           </div>
           <div>{aligning
-            ? <>Klicke die Platinenecke <b>{CORNER_NAMES[pts.length]}</b> ({pts.length + 1}/4).{pts.length === 2 && <> Oder <button className="link" onClick={() => { const p2 = [pts[0], pts[1]]; onImage({ ...image, pts: p2 }); setPts(p2); setAligning(false) }}>mit 2 Punkten übernehmen</button> (dann zuerst oben links, als zweites unten rechts klicken).</>}</>
+            ? <><div className="seg small">
+                <button className={mode === 4 ? 'on' : ''} aria-pressed={mode === 4} title="Gleicht auch ein schräg aufgenommenes Bild aus" onClick={() => { setMode(4); setPts([]) }}>Vier Ecken</button>
+                <button className={mode === 2 ? 'on' : ''} aria-pressed={mode === 2} title="Genügt, wenn die Kamera gerade über der Platine stand" onClick={() => { setMode(2); setPts([]) }}>Zwei Ecken</button>
+              </div> Platinenecke <b>{CORNER_NAMES[mode][pts.length]}</b> anklicken ({pts.length + 1} von {mode}).{pts.length > 0 && <> <button className="link" onClick={() => setPts(pts.slice(0, -1))}>Letzten Klick zurücknehmen</button></>}</>
             : <>Klick ins Bild wählt den Messort (Bauteil oder Punkt) und füllt das Formular. <button className="link" onClick={() => { setPts([]); setAligning(true) }}>Neu ausrichten</button></>}</div>
         </div>
         <div className="thermimgwrap" style={{ aspectRatio: `${image.w} / ${image.h}`, maxWidth: `min(100%, calc(62vh * ${(image.w / image.h).toFixed(4)}))` }}>
           <img src={image.data} alt="" draggable={false} />
           <svg ref={svgRef} viewBox={`0 0 ${image.w} ${image.h}`} onClick={click}>
             {outline.map((r, i) => <polygon key={i} points={r.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke="#fff" strokeWidth={sw * 1.5} strokeDasharray={`${sw * 4} ${sw * 3}`} />)}
-            {parts.map(p => <g key={p.ref}><polygon points={p.c.map(q => `${q.x},${q.y}`).join(' ')} fill="none" stroke="rgba(255,255,255,0.65)" strokeWidth={sw} /><text x={p.c[0].x} y={p.c[0].y - sw * 2} fontSize={sw * 9} fill="#fff" stroke="#000" strokeWidth={sw * 0.6} paintOrder="stroke">{p.ref}</text></g>)}
+            {parts.map((p, i) => <g key={i}><polygon points={p.c.map(q => `${q.x},${q.y}`).join(' ')} fill="none" stroke="rgba(255,255,255,0.65)" strokeWidth={sw} /><text x={p.c[0].x} y={p.c[0].y - sw * 2} fontSize={sw * 9} fill="#fff" stroke="#000" strokeWidth={sw * 0.6} paintOrder="stroke">{p.ref}</text></g>)}
             {tf && points.filter(p => p.side === image.side).map(p => { const f = p.ref ? board.footprints.find(x => x.ref === p.ref) : undefined; const at = p.at ?? f?.at; if (!at) return null; const q = tf.toImage(at); return <g key={p.id}><circle cx={q.x} cy={q.y} r={sw * 5} fill="none" stroke="#4cc2ff" strokeWidth={sw * 1.5} /><text x={q.x + sw * 7} y={q.y + sw * 3} fontSize={sw * 10} fill="#4cc2ff" stroke="#000" strokeWidth={sw * 0.6} paintOrder="stroke">{fmt(p.t, 1)} °C</text></g> })}
             {aligning && pts.map((p, i) => <g key={i}><circle cx={p.x} cy={p.y} r={sw * 5} fill="#ffd166" /><text x={p.x + sw * 7} y={p.y} fontSize={sw * 10} fill="#ffd166" stroke="#000" strokeWidth={sw * 0.6} paintOrder="stroke">{i + 1}</text></g>)}
           </svg>

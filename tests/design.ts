@@ -3,7 +3,7 @@
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { KICAD_SYM_DIR, fpPath, mergeExtends, parseKicadFootprint, parseKicadSymbols, type LibSymbol } from '../src/core/library/kicadLib'
-import { applyAnswer, applyAnswerEx, blockQuestion, coerceRequirements, coverage, coverageGaps, defaultRequirements, LOAD_SWITCH, mergeMissing, openQuestions, parseRequirements, REQUIREMENTS_SCHEMA, validateRequirements, wantsSensor, type Requirements } from '../src/core/design/requirements'
+import { applyAnswer, applyAnswerEx, blockQuestion, checkRequirements, coerceRequirements, coverage, coverageGaps, defaultRequirements, LOAD_SWITCH, mergeMissing, openQuestions, parseRequirements, REQUIREMENTS_SCHEMA, validateRequirements, wantsSensor, type Requirements } from '../src/core/design/requirements'
 import { connectorBlock, decisionText, planDesign, SAFE_GPIO, vsenseDesign, type DesignPlan } from '../src/core/design/plan'
 import { flybackDiode, highSideDesign, highSideMaxAmps, loadKind, PFET, pfetRth, terminalFor } from '../src/core/design/loads'
 import { supplyRails } from '../src/core/design/supply'
@@ -61,7 +61,8 @@ ok(applyAnswer(r, 'motorVoltage', '3,7 V (Li-Ion)').motorVoltage === 3.7, 'Motor
 ok(applyAnswer(r, 'features', 'und noch CAN-Bus dazu').features.includes('can'), 'unbekanntes Feld: freier Text ergänzt Funktionen')
 
 console.log('Prüfen und Modell-JSON')
-ok(validateRequirements(A.req).length === 0, 'Beispiel 1 widerspruchsfrei: ' + validateRequirements(A.req).join(' | '))
+// „ESP32" ohne Variante: Der Hinweis auf den ESP32-S3 ist erwünscht, eine Sperre nicht
+ok(checkRequirements(A.req).every(i => !i.blocking && i.text.includes('ESP32-S3')), 'Beispiel 1 widerspruchsfrei: ' + validateRequirements(A.req).join(' | '))
 ok(validateRequirements({ ...C.req, motorVoltage: 24 }).some(t => /DRV8833/.test(t)), 'Motor 24 V: DRV8833-Grenze gemeldet')
 ok(validateRequirements({ ...A.req, power: { source: 'dc', vMin: 30, vMax: 36 } }).some(t => /32 V/.test(t)), 'Eingang 36 V: Reglergrenze gemeldet')
 ok(validateRequirements({ ...E.req, rails: [5, 3.3] }).some(t => /Aufwärtswandler/.test(t)), '5 V aus einer Zelle: gemeldet')
@@ -69,7 +70,7 @@ ok(validateRequirements({ ...A.req, loadCurrent: 5 }).some(t => /AO3400A/.test(t
 ok(JSON.parse(JSON.stringify(REQUIREMENTS_SCHEMA)).properties.power.properties.source.enum.length === 3, 'Schema ist reines JSON')
 const fb = defaultRequirements('x')
 const co = coerceRequirements({ name: '  Ventilsteuerung  ', power: { source: 'DC', vMin: '24 V', vMax: 500 }, rails: ['3,3', 5, 99], mcu: 'ESP32-S3', features: ['CAN', 'relay', 'quatsch', 'i2c'], counts: { led: -3, load: 2.6, motor: 'zwei' }, board: { layers: 3 }, qty: 0 }, fb)
-ok(co.name === 'Ventilsteuerung' && co.power.source === 'dc' && co.power.vMin === 24 && co.power.vMax === 60, `Modell-JSON: Spannungen begrenzt (${co.power.vMin}–${co.power.vMax})`)
+ok(co.name === 'Ventilsteuerung' && co.power.source === 'dc' && co.power.vMin === 24 && co.power.vMax === 500 && checkRequirements(co).some(i => i.blocking && i.text.includes('500 V')), `Modell-JSON: zu hohe Spannung nicht still auf 60 V gekürzt, sondern gesperrt (${co.power.vMin}–${co.power.vMax})`)
 ok(co.rails.includes(3.3) && co.rails.includes(5) && !co.rails.includes(99), 'Schienen bereinigt: ' + co.rails.join('/'))
 ok(co.features.includes('can') && co.features.includes('load') && co.features.includes('i2c') && !co.features.includes('quatsch' as never), 'Funktionen bereinigt: ' + co.features.join(','))
 ok(co.counts.led === 0 && co.counts.load === 3 && co.counts.motor === 0 && co.qty === 1 && co.board.layers === undefined, 'Anzahlen gerundet und begrenzt, ungültige Lagen verworfen')

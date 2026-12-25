@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Board } from '@core/model'
 import type { RouteAllResult, RouteNetsResult, RouteProgress } from '@core/edit/routeAll'
+import { sameState } from '../quiet'
 import type { RouteJob } from '../routeWorker'
 
 /** Laufende Rechnung, wie sie das Fortschrittsfenster zeigt */
@@ -44,10 +45,10 @@ export function useRouteJob({ board, onChange, commit, setAutoInfo, onNotice }: 
     return () => { clearInterval(t); window.removeEventListener('keydown', block, true) }
   }, [!!job]) // eslint-disable-line react-hooks/exhaustive-deps
   const endJob = (terminate: boolean) => { if (terminate) { routeW.current?.terminate(); routeW.current = null } jobRef.current = null; setJob(null) }
-  /** Ergebnis übernehmen – nur, wenn die Platine noch dieselbe ist wie beim Start */
+  /** Ergebnis übernehmen – nur, wenn die Platine noch dieselbe ist wie beim Start. Inzwischen gefundene 3D-Modelle zählen nicht als Änderung (quiet.ts). */
   const finishJob = (J: Job, res: JobRes, changed: boolean, terminate = false) => {
     endJob(terminate)
-    if (boardNow.current !== J.start) { J.failed('Die Platine wurde während des Verlegens geändert – Ergebnis verworfen.'); return }
+    if (!sameState(boardNow.current, J.start)) { J.failed('Die Platine wurde während des Verlegens geändert – Ergebnis verworfen.'); return }
     J.done(res, changed)
   }
   const cancelJob = () => { const J = jobRef.current; if (!J) return; endJob(true); J.cancelled() }
@@ -81,8 +82,9 @@ export function useRouteJob({ board, onChange, commit, setAutoInfo, onNotice }: 
       else if (d.type === 'error') { endJob(true); J.failed('Verlegen fehlgeschlagen: ' + d.message) }
     }
     // Hintergrund-Faden lässt sich nicht laden (sollte nicht vorkommen): dann wie früher im Vordergrund rechnen
-    w.onerror = (e: ErrorEvent) => { e.preventDefault(); if (jobRef.current !== J) return; endJob(true); if (boardNow.current === J.start) J.sync() }
-    w.postMessage({ ...msg, board: step ? { ...msg.board, stepData: undefined } : msg.board, stop: sab })
+    w.onerror = (e: ErrorEvent) => { e.preventDefault(); if (jobRef.current !== J) return; endJob(true); if (sameState(boardNow.current, J.start)) J.sync() }
+    // Lässt sich der Auftrag nicht übergeben (etwa Speicher voll), muss das Fortschrittsfenster wieder weg – es sperrt die Platine
+    try { w.postMessage({ ...msg, board: step ? { ...msg.board, stepData: undefined } : msg.board, stop: sab }) } catch (e) { endJob(true); J.failed('Verlegen nicht gestartet: ' + (e as Error).message) }
   }
   return { job, jobRef, live, runJob, cancelJob, keepJob }
 }

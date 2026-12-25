@@ -3,10 +3,12 @@
 // dann die Anwendung.
 import type { Board } from '../model'
 import { buildNetlist, isPowerDef, type Schematic } from './schematic'
+import { moveNetSettings } from './netChange'
 
 export interface RenumberPlan {
-  /** alter → neuer Bezeichner, nur wo sich etwas ändert */
-  changes: { from: string; to: string }[]
+  /** alter → neuer Bezeichner, nur wo sich etwas ändert. syms: die Symbole dieses Bauteils. twin: Der alte Bezeichner war
+   *  mehrfach vergeben („R?", Kopien) und dies ist nicht das erste Bauteil damit – auf der Platine gehört er zum ersten */
+  changes: { from: string; to: string; syms?: number[]; twin?: boolean }[]
   /** Bauteile insgesamt (ohne Versorgungssymbole) */
   parts: number
 }
@@ -19,16 +21,22 @@ export interface RenumberOptions {
 
 const split = (ref: string) => { const m = /^(.*?)(\d+|\?)?$/.exec(ref)!; return { pre: m[1] || 'U', num: m[2] } }
 
-/** Welche Bezeichner sich ändern würden. Mehrteilige Bauteile (U1A, U1B) zählen als eines; maßgeblich ist das Teil links oben. */
+/** Welche Bezeichner sich ändern würden. Mehrteilige Bauteile (U1A, U1B) zählen als eines; maßgeblich ist das Teil links oben.
+ *  Tragen zwei Symbole denselben Bezeichner und denselben Teil (zweimal „R?"), sind es zwei Bauteile und bekommen zwei Nummern. */
 export function renumberPlan(s: Schematic, o: RenumberOptions = {}): RenumberPlan {
   const row = o.row ?? 12.7, cols = o.order === 'columns'
-  const parts = new Map<string, { ref: string; x: number; y: number }>()
-  for (const y of s.symbols) {
-    if (isPowerDef(s.defs[y.def])) continue
-    const k = y.ref + '\n' + y.def, p = parts.get(k)
+  const parts = new Map<string, { ref: string; x: number; y: number; syms: number[]; twin: boolean }>()
+  const units = new Map<string, number>()
+  s.symbols.forEach((y, i) => {
+    if (isPowerDef(s.defs[y.def])) return
+    const same = y.ref + '\n' + y.def, unit = same + '\n' + y.unit, copy = units.get(unit) ?? 0
+    units.set(unit, copy + 1)
+    const k = same + '\n' + copy, p = parts.get(k)
     const better = !p || (cols ? y.at.x < p.x || (y.at.x === p.x && y.at.y < p.y) : y.at.y < p.y || (y.at.y === p.y && y.at.x < p.x))
-    if (better) parts.set(k, { ref: y.ref, x: y.at.x, y: y.at.y })
-  }
+    const syms = p?.syms ?? []
+    syms.push(i)
+    if (better) parts.set(k, { ref: y.ref, x: y.at.x, y: y.at.y, syms, twin: copy > 0 })
+  })
   const list = [...parts.entries()].map(([key, p]) => ({ key, ...p, pre: split(p.ref).pre }))
   const band = (v: number) => Math.round(v / row)
   list.sort((a, b) => a.pre.localeCompare(b.pre) || (cols ? band(a.x) - band(b.x) || a.y - b.y || a.x - b.x : band(a.y) - band(b.y) || a.x - b.x || a.y - b.y) || a.ref.localeCompare(b.ref, 'de', { numeric: true }))
@@ -37,7 +45,7 @@ export function renumberPlan(s: Schematic, o: RenumberOptions = {}): RenumberPla
     const n = (next.get(p.pre) ?? 0) + 1
     next.set(p.pre, n)
     const to = p.pre + n
-    if (to !== p.ref) changes.push({ from: p.ref, to })
+    if (to !== p.ref) changes.push({ from: p.ref, to, syms: p.syms, ...(p.twin ? { twin: true } : {}) })
   }
   return { changes, parts: list.length }
 }
@@ -46,37 +54,30 @@ export function renumberPlan(s: Schematic, o: RenumberOptions = {}): RenumberPla
 export function applyRenumber(board: Board, plan: RenumberPlan): Board {
   const s = board.schematic
   if (!s || !plan.changes.length) return board
-  const map = new Map(plan.changes.map(c => [c.from, c.to]))
+  const map = new Map(plan.changes.filter(c => !c.twin).map(c => [c.from, c.to]))
+  const symTo = new Map(plan.changes.flatMap(c => (c.syms ?? []).map(i => [i, c.to] as const)))
+  const newRef = (y: Schematic['symbols'][number], i: number) => symTo.get(i) ?? (plan.changes.some(c => c.syms) ? y.ref : map.get(y.ref) ?? y.ref)
   const pre = buildNetlist(s)
-  const sch: Schematic = { ...s, symbols: s.symbols.map(y => !isPowerDef(s.defs[y.def]) && map.has(y.ref) ? { ...y, ref: map.get(y.ref)! } : y) }
+  const sch: Schematic = { ...s, symbols: s.symbols.map((y, i) => isPowerDef(s.defs[y.def]) || newRef(y, i) === y.ref ? y : { ...y, ref: newRef(y, i) }) }
   const post = buildNetlist(sch)
-  // Netznamen: gleiche Pins vorher/nachher → alter Name wird zum neuen
+  // Netznamen: gleiche Pins vorher/nachher → alter Name wird zum neuen (nach Symbol, nicht nach Bezeichner – der kann doppelt sein)
   const netName = new Map<string, string>()
-  for (const [pin, name] of pre.pinNet) {
-    const i = pin.lastIndexOf(':'), ref = pin.slice(0, i)
-    const now = post.pinNet.get((map.get(ref) ?? ref) + pin.slice(i))
-    if (name && now && now !== name) netName.set(name, now)
+  const pinNames = (nl: typeof pre) => new Map(nl.nets.flatMap(n => n.pins.length > 1 || n.named ? n.pins.map(p => [p.sym + ':' + p.num, n.name] as const) : []))
+  const now = pinNames(post)
+  for (const [pin, name] of pinNames(pre)) { const to = now.get(pin); if (name && to && to !== name) netName.set(name, to) }
+  // Alle Namen auf einmal vergeben, auch im Ringtausch (A → B, B → A): Ein Name ist frei, wenn ihn kein Netz trägt oder das
+  // Netz, das ihn trägt, selbst einen neuen bekommt
+  const at = new Map(board.nets.map((n, i) => [n.toUpperCase(), i] as const).filter(([n, i]) => i > 0 && n))
+  const want = new Map<number, string>()
+  board.nets.forEach((n, i) => { const to = i > 0 ? netName.get(n) : undefined; if (to) want.set(i, to) })
+  for (let again = true; again;) {
+    again = false
+    for (const [i, to] of want) { const j = at.get(to.toUpperCase()); if (j !== undefined && j !== i && !want.has(j)) { want.delete(i); again = true } }
   }
-  const taken = new Set(board.nets.map(n => n.toUpperCase()))
-  const nets = board.nets.map(n => { const to = netName.get(n); return to && !taken.has(to.toUpperCase()) ? to : n })
-  // zwei Durchgänge wären bei Ringtausch (A→B, B→A) nötig: Namen, die frei werden, im zweiten Lauf vergeben
-  const free = new Set(nets.map(n => n.toUpperCase()))
-  const nets2 = nets.map((n, i) => { const to = netName.get(board.nets[i]); return to && n === board.nets[i] && !free.has(to.toUpperCase()) ? to : n })
-  const rn = (n: string) => { const i = board.nets.indexOf(n); return i >= 0 ? nets2[i] : n }
-  const keys = <T,>(o: Record<string, T> | undefined, f: (k: string) => string) => o && Object.fromEntries(Object.entries(o).map(([k, v]) => [f(k), v]))
-  const rules = board.rules && {
-    ...board.rules,
-    classes: board.rules.classes.map(c => ({ ...c, nets: c.nets.map(rn) })),
-    ...(board.rules.partClearance ? { partClearance: keys(board.rules.partClearance, k => map.get(k) ?? k) } : {}),
-    ...(board.rules.netCurrent ? { netCurrent: keys(board.rules.netCurrent, rn) } : {}),
-    // Netzfarben stehen ohne '/' und ohne Groß-/Kleinschreibung – beim Umbenennen genauso suchen
-    ...(board.rules.netColors ? { netColors: keys(board.rules.netColors, k => { const i = board.nets.findIndex(n => n.replace(/^\//, '').toLowerCase() === k.replace(/^\//, '').toLowerCase()); return i > 0 ? nets2[i].replace(/^\//, '') : k }) } : {}),
-    ...(board.rules.lengthGroups ? { lengthGroups: board.rules.lengthGroups.map(g => ({ ...g, nets: g.nets.map(rn) })) } : {}),
-    ...(board.rules.diffPairs ? { diffPairs: board.rules.diffPairs.map(p => ({ ...p, p: rn(p.p), n: rn(p.n) })) } : {})
-  }
+  const nets = board.nets.map((n, i) => want.get(i) ?? n)
   // Bauteile nur auf der Platine (Prüfpunkte, Passermarken …), deren Bezeichner ein Schaltplan-Bauteil jetzt bekommt,
   // weichen auf den nächsten freien Bezeichner aus – sonst gäbe es ihn doppelt
-  const oldRefs = new Set(s.symbols.map(y => y.ref)), targets = new Set(map.values())
+  const oldRefs = new Set(s.symbols.map(y => y.ref)), targets = new Set(plan.changes.map(c => c.to))
   const allRefs = [...board.footprints.map(f => f.ref), ...s.symbols.map(y => y.ref), ...sch.symbols.map(y => y.ref)]
   board.footprints.forEach(f => {
     if (!f.ref || oldRefs.has(f.ref) || !targets.has(f.ref) || map.has(f.ref)) return
@@ -86,9 +87,19 @@ export function applyRenumber(board: Board, plan: RenumberPlan): Board {
     const to = pre + (max + 1)
     map.set(f.ref, to); allRefs.push(to)
   })
-  return {
-    ...board, schematic: sch, nets: nets2, ...(rules ? { rules } : {}),
+  // erst jetzt stehen alle neuen Bezeichner fest, auch die der ausgewichenen Bauteile
+  const ref = (r: string) => map.get(r) ?? r
+  const named: Board = {
+    ...board, schematic: sch, nets,
+    ...(board.rules?.partClearance ? { rules: { ...board.rules, partClearance: Object.fromEntries(Object.entries(board.rules.partClearance).map(([k, v]) => [ref(k), v])) } } : {}),
     footprints: board.footprints.map(f => map.has(f.ref) ? { ...f, ref: map.get(f.ref)! } : f),
-    ...(board.models3d ? { models3d: board.models3d.map(m => m.ref && map.has(m.ref) ? { ...m, ref: map.get(m.ref)! } : m) } : {})
+    // Sperrbereiche, die zu einem Bauteil gehören
+    ...(board.pourCutouts?.some(c => c.part && map.has(c.part)) ? { pourCutouts: board.pourCutouts.map(c => c.part && map.has(c.part) ? { ...c, part: map.get(c.part)! } : c) } : {}),
+    ...(board.models3d ? { models3d: board.models3d.map(m => m.ref && map.has(m.ref) ? { ...m, ref: map.get(m.ref)! } : m) } : {}),
+    // Soll/Ist-Prüfungen, Messpunkte und Steckverbinder nennen das Bauteil beim Namen
+    ...(board.checks ? { checks: board.checks.map(c => c.target.kind === 'net' ? c : { ...c, target: { ...c.target, ref: ref(c.target.ref) } }) } : {}),
+    ...(board.thermalMeasure?.points ? { thermalMeasure: { ...board.thermalMeasure, points: board.thermalMeasure.points.map(p => p.ref ? { ...p, ref: ref(p.ref) } : p) } } : {}),
+    ...(board.mates ? { mates: board.mates.map(m => ({ ...m, ref: ref(m.ref) })) } : {})
   }
+  return moveNetSettings(board, named, [...want].map(([i, to]) => ({ from: board.nets[i], to })), 'net').board
 }

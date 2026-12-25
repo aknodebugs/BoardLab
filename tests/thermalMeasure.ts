@@ -6,7 +6,7 @@
 //   (d) Ausrichtung des Wärmebilds (2 und 4 Punkte), Projekt speichern/laden, alte Projekte unverändert
 import type { Board, Via } from '../src/core/model'
 import { simulateThermal, defaultThermalSettings, K_FR4_Z, type HeatMap, type ThermalSettings } from '../src/core/thermal/solver'
-import { calibrate, compareMeasurements, homography4, similarity2, applyH, imageTransform, sanitizeThermalMeasure, withCalib, boardCorners, CALIB_DEFAULT, type ThermalPoint } from '../src/core/thermal/measure'
+import { bandRadiance, predictPoint, reading, trueTemp, calibrate, compareMeasurements, homography4, similarity2, applyH, imageTransform, sanitizeThermalMeasure, withCalib, boardCorners, CALIB_DEFAULT, type ThermalPoint } from '../src/core/thermal/measure'
 import { saveProject, loadProject } from '../src/core/edit/project'
 import { thermalCompare } from '../src/mcp/checks3'
 
@@ -78,6 +78,40 @@ const tf = imageTransform(board, { name: 'b', data: '', w: 1000, h: 700, side: '
 const back = tf.toImage(tf.toBoard({ x: 400, y: 300 }))
 ok(Math.hypot(back.x - 400, back.y - 300) < 1e-6 && Math.abs(tf.toBoard(src4[0]).x - 30) < 1e-6, 'Unterseite: oben links im Bild = rechte Platinenkante (von unten gesehen), Hin- und Rückweg gleich')
 
+// Zwei Punkte auf der Unterseite: die Platine ist gespiegelt. Bild 300 × 200 px, Platine 30 × 20 mm, oben links im Bild = rechte Kante
+const tb = imageTransform(board, { name: 'b', data: '', w: 300, h: 200, side: 'bottom', pts: [{ x: 0, y: 0 }, { x: 300, y: 200 }] })!
+const c3 = tb.toBoard({ x: 300, y: 0 }), ci = tb.toImage({ x: 30, y: 20 })
+ok(Math.hypot(c3.x, c3.y) < 1e-9 && Math.hypot(ci.x, ci.y - 200) < 1e-9, `Unterseite mit zwei Punkten: oben rechts im Bild = Platinenecke 0/0 (${c3.x.toFixed(1)}/${c3.y.toFixed(1)}; ohne Spiegelung lag sie bei 18,5/27,7)`)
+
+// (e) Kamera: Strahlung im Fenster 8 … 14 µm. Anteil des Schwarzkörpers bei 300 K laut Tabelle (Incropera, Tab. 12.1): F(2400 µm·K) = 0,140256,
+// F(4200 µm·K) = 0,516014 → 0,375758 · σT⁴ = 0,375758 · 459,30 = 172,59 W/m². bandRadiance ohne den Vorfaktor 2hc² = 1,191043e8 W·µm⁴/m²
+const E300 = 1.191043e8 * Math.PI * bandRadiance(26.85), F300 = (0.516014 - 0.140256) * 5.670374e-8 * 300 ** 4
+ok(Math.abs(E300 / F300 - 1) < 1e-3, `Strahlung 8 … 14 µm bei 300 K: ${E300.toFixed(2)} W/m², Tabelle ${F300.toFixed(2)} (${((E300 / F300 - 1) * 100).toFixed(3)} %)`)
+// Lack mit ε 0,9 bei 80 °C, Kamera auf 1,0 gestellt, Raum 25 °C: sie zeigt zu wenig; Rückrechnung liefert 80 °C. Näherung T⁴ (Gesamtstrahlung) als Gegenprobe
+const shownT = trueTemp(80, 0.9, 1, 25), t4 = (((273.15 + 80) ** 4 * 0.9 + 0.1 * 298.15 ** 4) ** 0.25) - 273.15
+ok(shownT < 77 && Math.abs(shownT - t4) < 1 && Math.abs(trueTemp(shownT, 1, 0.9, 25) - 80) < 1e-6, `Kamera auf ε 1,0 zeigt ${shownT.toFixed(1)} °C statt 80 °C (T⁴-Näherung ${t4.toFixed(1)}), Rückrechnung 80 °C`)
+const okEps = reading({ id: 'e', at: { x: 1, y: 1 }, side: 'top', t: 80, ambient: 25, emissivity: 0.95, surface: 'mask' }), bad = reading({ id: 'e', at: { x: 1, y: 1 }, side: 'top', t: 60, ambient: 25, emissivity: 0.5, surface: 'mask' })
+ok(okEps.t === 80 && okEps.u > 2 && okEps.u < 8, `passender Emissionsgrad: Wert bleibt, ± ${okEps.u.toFixed(1)} K aus Kamera (2 K) und Lack ε 0,8 … 0,97`)
+ok(bad.t < 60 && /umgerechnet/.test(bad.note ?? ''), `Kamera auf ε 0,5, Lack: ${bad.note}`)
+const cu = compareMeasurements(board, r0, [{ id: 'k', at: { x: 15, y: 10 }, side: 'top', t: 28, ambient: 25, surface: 'copper' }, { id: 'l', at: { x: 15, y: 10 }, side: 'top', t: 40, ambient: 25, surface: 'copper', method: 'contact' }], 25)
+ok(cu.n === 1 && !!cu.rows[0].unfit && !cu.rows[1].unfit && !cu.rows[1].warn && cu.rows[1].u === 2.5, 'blankes Kupfer: Kamerawert zählt nicht, Thermoelement (± 2,5 K) schon')
+
+// (f) Gehäuse: Kamera sieht die Oberseite. TI SPRA953 Gleichung 8: Tj = T(oben) + ΨJT · P; SOIC-8 im Mittel 12 K/W (Datenblätter 12,9 und 19,2)
+const so8 = { ...board, footprints: [{ ref: 'U7', value: 'X', lib: 'Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', at: { x: 15, y: 10 }, rot: 0, side: 'top', pads: Array.from({ length: 8 }, (_, i) => ({ num: String(i + 1), type: 'smd', shape: 'rect', at: { x: 15 + (i < 4 ? -2.5 : 2.5), y: 10 + ((i < 4 ? i : 7 - i) - 1.5) * 1.27 }, local: { x: i < 4 ? -2.5 : 2.5, y: ((i < 4 ? i : 7 - i) - 1.5) * 1.27 }, size: { x: 1.9, y: 0.6 }, rot: 0, layers: ['F.Cu'], net: 0 })), graphics: [], localGraphics: [], texts: [], models: [], props: {}, dnp: false, excludeFromBom: false, excludeFromPos: false, tht: false }] } as unknown as Board
+const rs = simulateThermal(so8, [{ ref: 'U7', power: 0.5, rb: 50 }], base), pu = rs.parts[0], tj = pu.steadyJunction
+const pc = predictPoint(so8, rs, { id: 'c', ref: 'U7', side: 'top', t: 0, ambient: 25 }, 25), pb = predictPoint(so8, rs, { id: 'b', ref: 'U7', side: 'top', target: 'board', t: 0, ambient: 25 }, 25)
+ok(Math.abs(tj - pc.t! - 12 * 0.5) < 1e-6 && pc.lo! < pc.t! && pc.hi! > pc.t!, `Gehäuseoberseite ${pc.t!.toFixed(1)} °C = Sperrschicht ${tj.toFixed(1)} °C − 12 K/W · 0,5 W, Bereich ${pc.lo!.toFixed(0)} … ${pc.hi!.toFixed(0)} °C`)
+ok(pb.t! < pu.steadyBoard && pb.t! > 25 && /neben U7/.test(pb.basis), `Platine 1 mm neben dem Gehäuse ${pb.t!.toFixed(1)} °C, unter den Pads ${pu.steadyBoard.toFixed(1)} °C`)
+
+// Bereich der Leistung: 0,5 W, höchstens 1 W. Mit genau 1 W gerechnet liegt die Sperrschicht im Bereich, ohne Leistungsbereich ändert sich nichts
+const rp = simulateThermal(so8, [{ ref: 'U7', power: 0.5, rb: 50, pLo: 0.4, pHi: 1 }], base), r1w = simulateThermal(so8, [{ ref: 'U7', power: 1, rb: 50 }], base).parts[0].steadyJunction, b0 = pu.basis!, bp = rp.parts[0].basis!
+ok(rp.parts[0].steadyJunction === tj && bp.hi! >= r1w && bp.hi! > b0.hi! && bp.lo! < b0.lo! && rp.basis!.inputs!.some(i => /0,4 … 1 W/.test(i.value)), `0,5 W (0,4 … 1 W): Sperrschicht ${tj.toFixed(0)} °C, Bereich ${bp.lo!.toFixed(0)} … ${bp.hi!.toFixed(0)} °C statt ${b0.lo!.toFixed(0)} … ${b0.hi!.toFixed(0)}; mit 1 W ${r1w.toFixed(0)} °C`)
+
+// (g) Kalibrierung: Genauigkeit der Größen, und eine um 30 % höhere Leistung wird als andere Erklärung genannt
+ok(cal.spread?.conv !== undefined && cal.spread.conv > 1 && cal.spread.conv < 1.3 && Math.abs(Math.log(cal.params.conv / 1.3)) < 2 * Math.log(cal.spread.conv), `Konvektion ${cal.params.conv.toFixed(2)} (wahr 1,30), auf Faktor ${cal.spread?.conv?.toFixed(2)} bestimmt; k_z ${cal.params.kz.toFixed(2)} (wahr 0,70), Faktor ${cal.spread?.kz?.toFixed(2)}`)
+const hotter = pts(r0, 0).map(p => ({ ...p, t: 25 + 1.3 * (p.t - 25) })), cp = calibrate(board, hotter, 25, p => sim(withCalib(base, p)), { maxIter: 1 })
+ok(Math.abs(cp.powerScale! - 1.3) < 1e-3 && /Leistungen/.test(cp.note), `Messung 30 % wärmer: Leistungsfaktor ${cp.powerScale?.toFixed(3)} als andere Erklärung genannt`)
+
 // Projekt: speichern/laden, alte Projekte, kaputte Einträge
 const withM: Board = { ...board, thermalMeasure: { points: [...meas, { id: 'z', ref: 'U1', side: 'top', t: 50, ambient: 23, minutes: 15, condition: '12 V, 1 A', current: 1, emissivity: 0.95, surface: 'copper', when: '2026-12-10 14:00' }], calib: { ...cal.params, n: 5, at: '2026-12-10T14:00:00Z', rmsBefore: 3, rmsAfter: 0.2 }, image: { name: 'x.jpg', data: 'data:image/jpeg;base64,AAAA', w: 10, h: 8, side: 'top', pts: [{ x: 0, y: 0 }, { x: 9, y: 7 }] } } }
 const canon = (v: unknown): string => JSON.stringify(v, (_k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => a.localeCompare(b))) : x)
@@ -94,6 +128,24 @@ try {
   const m = thermalCompare(withPart, { points: [{ ref: 'U1', temp_c: 60, ambient_c: 22 }, { x: 25, y: 10, side: 'bottom', temp_c: 30, ambient_c: 22, surface: 'copper' }], powers: { U1: 0.5 }, save_points: true }) as { out: { rows: { deviation_k: number | null; warning?: string }[]; verdict: { level: string } }; board?: Board }
   ok(m.out.rows.length === 2 && m.out.rows.every(r => r.deviation_k !== null) && !!m.out.rows[1].warning && m.board?.thermalMeasure?.points.length === 2, `thermal_compare: Vergleich je Punkt, Hinweis bei blankem Kupfer, Punkte gespeichert (${m.out.verdict.level})`)
 } catch (e) { ok(false, 'thermal_compare: ' + (e as Error).message) }
+
+// Live-Aufnahme im Worker: ein zweiter Start ersetzt den ersten, statt daneben weiterzulaufen
+{
+  const seen: { type: string }[] = []
+  ;(globalThis as unknown as { self: unknown }).self = { postMessage: (m: { type: string }) => seen.push(m) }
+  await import('../src/renderer/src/thermalWorker')
+  const { importBoard } = await import('../src/core/importBoard'), { demoKicadPcb } = await import('../src/core/demo'), { classify } = await import('../src/core/packages'), { emptyConfig } = await import('../src/core/circuit/build')
+  const demo = importBoard('demo.kicad_pcb', new TextEncoder().encode(demoKicadPcb()))
+  const start = { data: { kind: 'live', window: 1e-3, board: demo, pkgs: new Map(demo.footprints.map(f => [f.ref, classify(f)])), lib: {}, cfg: emptyConfig() } }
+  // Zeitgeber nur zählen: nach drei Starts darf genau einer warten
+  const real = [globalThis.setTimeout, globalThis.clearTimeout] as const, open = new Set<number>()
+  let id = 0
+  Object.assign(globalThis, { setTimeout: () => { open.add(++id); return id }, clearTimeout: (k: number) => { open.delete(k) } })
+  const send = (globalThis as unknown as { self: { onmessage: (e: unknown) => void } }).self.onmessage
+  for (let k = 0; k < 3; k++) send(start)
+  Object.assign(globalThis, { setTimeout: real[0], clearTimeout: real[1] })
+  ok(seen.length === 3 && seen.every(m => m.type === 'live') && open.size === 1, `Live-Aufnahme dreimal gestartet: ${open.size} wartender Abschnitt`)
+}
 
 console.log(failed ? `\n${failed} Fehler` : '\nalle Prüfungen bestanden')
 process.exit(failed ? 1 : 0)

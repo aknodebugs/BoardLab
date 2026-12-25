@@ -79,7 +79,7 @@ const ns = netStats(demo)
 ok(ns.find(n => n.name === '+12V')!.power && !ns.find(n => n.name === 'PWM_A')!.power, 'Versorgungsnetze erkannt')
 const bom = jlcBomCsv(demo), cpl = jlcCplCsv(demo)
 ok(bom.split('\r\n')[0] === 'Comment,Designator,Footprint,LCSC Part #' && bom.includes('C4,C5,C6'), 'BOM gruppiert gleiche Bauteile')
-ok(cpl.includes('Q1,IRLR7843,TO-252-2,137.0000mm,-69.0000mm,0,top'), 'CPL enthält Q1 mit Position')
+ok(cpl.includes('Q1,IRLR7843,TO-252-2,137.0000mm,-69.3900mm,90,top'), 'CPL enthält Q1 mit Position und Drehung')
 
 // ---------- echte Dateien ----------
 for (const file of process.argv.slice(2)) {

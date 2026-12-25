@@ -75,5 +75,33 @@ ok(onBottom ? !p1.ok : p1.ok, onBottom ? `abgelehnt: ${p1.why}` : 'möglich')
 const simple = setLayerCount({ ...demo, footprints: demo.footprints.filter(f => !f.pads.some(p => p.type === 'smd' && p.layers.includes('B.Cu'))) }, { n: 1, dispose: 'delete' })
 ok(simple.ok && simple.board.copperLayers.join() === 'F.Cu' && simple.board.vias.length === 0 && simple.board.tracks.every(t => t.layer === 'F.Cu'), `1 Lage: ${simple.deleted} gelöscht, ${simple.viasRemoved} Vias entfernt`)
 
+console.log('Lagen wegnehmen: importierte Füllungen, Bögen, Bohrungen ohne Kupfer')
+{
+  // Import ohne Flächenvorgabe: Innenlage 1 ganz mit GND gefüllt, Innenlage 2 ganz mit einem anderen Netz
+  const full = demo.outline[0], other = b4.nets.findIndex((n, i) => i > 0 && i !== gnd && b4.footprints.flatMap(f => f.pads).filter(p => p.net === i).length > 2)
+  const imp: Board = { ...b4, pours: (b4.pours ?? []).filter(p => !p.layer.startsWith('In')), zones: [...b4.zones.filter(z => !z.layer.startsWith('In')), { layer: 'In1.Cu', net: gnd, polys: [full], filled: true }, { layer: 'In2.Cu', net: other, polys: [full], filled: true }] }
+  const shorts = (b: Board) => checkLayout(b).clashes.filter(c => c.short).length
+  const r = setLayerCount(imp, { n: 2, dispose: 'move' })
+  ok(r.ok && shorts(r.board) === shorts(demo) && !r.board.zones.some(z => z.pour === undefined && z.polys.some(p => p === full)), `ganzflächige Innenlagen landen nicht auf den Außenlagen (${shorts(r.board)} Kurzschlüsse, vorher ${shorts(demo)})`)
+  const m = setLayerCount(imp, { n: 2, dispose: 'move', moveTo: 'B.Cu' })
+  ok(m.ok && shorts(m.board) === shorts(demo) && m.board.zones.every(z => z.pour !== undefined || !!z.tear), 'mit Ziellage: als Fläche mit Regeln übernommen und um fremdes Kupfer herum gefüllt')
+  // Netz, das nur über die Innenlage verbunden war, wird zum Verlegen gemeldet
+  const only: Board = { ...imp, tracks: imp.tracks.filter(t => t.net !== other) }
+  const thruOnly: Board = { ...only, footprints: only.footprints.map(f => ({ ...f, pads: f.pads.map(p => p.net === other ? { ...p, type: 'thru' as const, drill: { d: 0.4 }, layers: [...only.copperLayers, 'F.Mask', 'B.Mask'] } : p) })) }
+  ok(!checkLayout(thruOnly).airwires.some(a => a.net === other) && setLayerCount(thruOnly, { n: 2 }).reroute.includes(other), `Netz ${b4.nets[other]} hing nur an der Innenlage: wird zum Verlegen gemeldet`)
+
+  // Bogen auf der Innenlage, dessen Bauch über ein fremdes Pad auf F.Cu läuft – die Sehnen gingen daran vorbei
+  const e0b = emptyBoard('Bogen'), box = [{ x: 0, y: 0 }, { x: 60, y: 0 }, { x: 60, y: 40 }, { x: 0, y: 40 }], R = 15, c = { x: 30, y: 30 }
+  const on = (deg: number) => ({ x: c.x + R * Math.cos(deg * Math.PI / 180), y: c.y - R * Math.sin(deg * Math.PI / 180) })
+  const pt = on(135)
+  const pad = { num: '1', type: 'smd' as const, shape: 'rect' as const, at: pt, local: { x: 0, y: 0 }, rot: 0, rratio: 0, size: { x: 0.5, y: 0.5 }, layers: ['F.Cu'], net: 2 }
+  const fp = { ref: 'U1', value: '', lib: 'T:P', at: pt, rot: 0, side: 'top' as const, pads: [pad], graphics: [], localGraphics: [], texts: [], models: [], props: {}, dnp: false, excludeFromBom: false, excludeFromPos: false, tht: false }
+  const hole = { ...pad, num: '', type: 'np_thru' as const, at: { x: 5, y: 5 }, drill: { d: 3 }, size: { x: 3, y: 3 }, layers: ['F.Mask', 'B.Mask'], net: 0 }
+  const arcB: Board = { ...setLayerCount({ ...e0b, outline: [box], bbox: { minX: 0, minY: 0, maxX: 60, maxY: 40 }, nets: ['', 'A', 'B'] }, { n: 4 }).board, footprints: [fp, { ...fp, ref: 'H1', at: hole.at, pads: [hole] }], tracks: [{ layer: 'In1.Cu', a: on(180), m: on(90), b: on(0), w: 0.25, net: 1 }] }
+  const ar = setLayerCount(arcB, { n: 2, dispose: 'move', moveTo: 'F.Cu' })
+  ok(ar.ok && ar.reroute.includes(1) && !ar.board.tracks.length, 'Bogenbauch läuft über ein fremdes Pad: nicht verschoben, zum Verlegen gemeldet')
+  ok(ar.board.footprints[1].pads[0].layers.join() === 'F.Mask,B.Mask', 'Befestigungsloch ohne Kupfer bekommt keine Kupferlagen')
+}
+
 console.log(failed ? `\n${failed} Fehler` : '\nLagen: alles in Ordnung')
 if (failed) process.exit(1)

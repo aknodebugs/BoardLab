@@ -2,7 +2,14 @@
 import JSZip from 'jszip'
 import { importBoard } from '../src/core/importBoard'
 import { demoKicadPcb } from '../src/core/demo'
-import { fabPackage } from '../src/core/export/fabPackage'
+import { fabFiles, fabPackage } from '../src/core/export/fabPackage'
+import { checkPackage } from '../src/core/export/packageCheck'
+import { exportGerbers, fabOptionsFor } from '../src/core/export/gerber'
+import { jlcBomCsv, bomLines } from '../src/core/export/jlc'
+import { boardForFab } from '../src/core/export/fabPackage'
+import { nextRev, openPackage, releaseBundle, releaseDiff, releaseState, sha256 } from '../src/core/export/bundle'
+import { assemblyPlan, polarityOf } from '../src/core/export/assemblyPlan'
+import { svgPdf } from '../src/core/export/svgPdf'
 
 let failed = 0
 const ok = (c: boolean, m: string) => { console.log(`${c ? '  ok  ' : ' FEHLER '} ${m}`); if (!c) failed++ }
@@ -108,12 +115,132 @@ if ((demo.pours ?? []).length) {
   ok(Number.isFinite(x2) && Math.abs(x2 - z0) < 24 * 3600e3 + 2000, 'ZIP-Zeitstempel passt zum X2-Datum (Zeitzonenversatz toleriert)')
 }
 
+// Paket als Ganzes zurückgelesen, Dateiliste für die Checkliste
+{
+  const area = p.order.areas.find(a => a.id === 'files')
+  ok(p.contents.length > 10 && !p.contents.some(c => c.state === 'fail') && area?.state === 'pass' && area.checked >= 10, `Paket zurückgelesen: ${p.contents.length} Prüfungen, Bestellampel „${area?.text}"`)
+  const l = fabFiles(p.board, { checks: p.contents }), of = (list: typeof l, id: string) => list.find(e => e.id === id)
+  ok(p.files.filter(n => !/_CPL_bitte_pruefen/.test(n)).every(n => l.some(e => e.name === n)), 'Liste nennt jede Datei des Pakets')
+  ok(l.filter(e => e.group === 'fab').every(e => e.state === 'ready' && !e.reason && (e.need === 'none' || (e.size ?? 0) > 100)), 'geprüfte Fertigungsdateien: bereit, mit Größe')
+  const buf = await zip.file(of(l, 'Kupfer oben')!.name)!.async('uint8array')
+  ok(of(l, 'Kupfer oben')!.size === buf.length && /Leiterbahnen/.test(of(l, 'Kupfer oben')!.purpose), `Größe wie im Paket (${buf.length} Byte)`)
+  ok(of(l, 'bom')?.state === 'notes' && /ohne LCSC-Nummer: C1/.test(of(l, 'bom')!.reason) && of(l, 'cpl')?.state === 'notes' && /Drehung von 9/.test(of(l, 'cpl')!.reason), 'Stückliste und Bestückungsliste: mit Hinweisen und Grund')
+  ok(of(l, 'kicad')?.state === 'notes' && (of(l, 'step')?.size ?? 0) > 1e5 && /Quader/.test(of(l, 'step')!.reason) && of(l, 'case')?.state === 'missing', 'KiCad-Projekt, STEP mit Hinweisen, Gehäuse fehlt')
+  ok(fabFiles(p.board, { cad: false }).filter(e => e.need !== 'none').every(e => e.state !== 'ready'), 'ohne Gegenprüfung steht keine Datei als bereit da')
+  // eine Datei von einem anderen Stand der Platine
+  const moved = { ...p.board, tracks: p.board.tracks.slice(5) }, mixed = [...exportGerbers(p.board, fabOptionsFor(p.board)).filter(f => f.role !== 'Kupfer oben'), ...exportGerbers(moved, fabOptionsFor(p.board)).filter(f => f.role === 'Kupfer oben')]
+  ok(of(fabFiles(p.board, { checks: checkPackage(p.board, mixed, fabOptionsFor(p.board), 0.1), cad: false }), 'Kupfer oben')?.state === 'wrong', 'Kupferlage von einem anderen Stand: passt nicht zur Platine')
+  // ohne Umriss gibt es keine Fertigungsdaten, mit Grund
+  const open = fabFiles({ ...p.board, outline: [] }, { checks: p.contents })
+  ok(open.filter(e => e.group === 'fab' && e.need === 'required').every(e => e.state === 'missing' && /Platinenkontur/.test(e.reason)) && of(open, 'step')?.state === 'missing', 'ohne Umriss: Angaben fehlen, mit Grund')
+  // je Spanne der Sacklöcher eine eigene Bohrdatei
+  const L = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'], four = { ...p.board, copperLayers: L, vias: p.board.vias.map((v, i) => i === 0 ? { ...v, span: ['F.Cu', 'In1.Cu'] as [string, string] } : i === 1 ? { ...v, span: ['In1.Cu', 'In2.Cu'] as [string, string] } : v) }
+  const spans = fabFiles(four, { cad: false }).filter(e => /^Bohrungen Lage/.test(e.id)).map(e => e.name.replace(/^.*-(L\d-L\d)/, '$1'))
+  ok(spans.join() === 'L1-L2.DRL,L2-L3.DRL', `eigene Bohrdatei je Spanne (${spans.join(', ')})`)
+}
+
 // Eingaben prüfen
 for (const [o, what] of [[{ qty: 0 }, 'qty 0'], [{ qty: -3 }, 'qty negativ'], [{ qty: 2.5 }, 'qty gebrochen'], [{ qty: NaN }, 'qty NaN'],
   [{ dx: 0 }, 'dx 0'], [{ dx: -0.1 }, 'dx negativ'], [{ dx: NaN }, 'dx NaN'], [{ dx: Infinity }, 'dx unendlich'], [{ dx: 0.001 }, 'dx zu fein'], [{ dx: 5 }, 'dx zu grob']] as const) {
   let threw = false
   try { await fabPackage(demo, o) } catch (e) { threw = e instanceof RangeError }
   ok(threw, `${what} wird mit RangeError abgelehnt`)
+}
+
+
+console.log('Freigabebündel')
+{
+  const day = new Date('2027-01-05T10:00:00Z'), info = { rev: 'A', date: day, project: 'Demo & Test <1>' }
+  const b1 = await releaseBundle(p, info), z = await JSZip.loadAsync(b1.zip), inZip = Object.keys(z.files).filter(n => !n.endsWith('/'))
+  ok(b1.name === 'Demo_RevA_Freigabe.zip' || /_RevA_Freigabe\.zip$/.test(b1.name), `Name mit Revision (${b1.name})`)
+  for (const re of [/^Fertigung\/.*_Gerber\.zip$/, /^Bestueckung\/.*_BOM_JLC\.csv$/, /^Bestueckung\/.*_CPL_JLC\.csv$/, /_Bestueckung_oben\.pdf$/, /_Bestueckung_unten\.pdf$/, /^Pruefbericht\.md$/, /^Importhinweise\.txt$/, /^Aenderungen\.txt$/, /^SHA256SUMS\.txt$/]) ok(inZip.some(n => re.test(n)), `Bündel enthält ${re.source}`)
+  const sums = (await z.file('SHA256SUMS.txt')!.async('string')).trim().split('\n')
+  let good = 0; for (const l of sums) { const [h, n] = [l.slice(0, 64), l.slice(66)]; if (h === await sha256(await z.file(n)!.async('uint8array'))) good++ }
+  ok(good === sums.length && sums.length === inZip.length - 1, `Prüfsummen für alle ${sums.length} Dateien richtig`)
+  const inner = await JSZip.loadAsync(await z.file(inZip.find(n => /_Gerber\.zip$/.test(n))!)!.async('uint8array'))
+  ok(Object.keys(inner.files).length === p.data.filter(f => f.role).length && !Object.keys(inner.files).some(n => /csv$/.test(n)), 'ZIP zum Hochladen: nur Fertigungsdateien, keine Listen')
+  ok(/Erstes Bündel/.test(await z.file('Aenderungen.txt')!.async('string')), 'erstes Bündel nennt keinen Unterschied')
+
+  // Zurück in die Paketprüfung: gleiches Ergebnis wie das Paket selbst
+  const o = await openPackage(b1.zip), again = checkPackage(p.board, o.files)
+  ok(o.sums?.state === 'ok' && o.state?.rev === 'A', 'Bündel geöffnet: Prüfsummen stimmen, Revision A erkannt')
+  ok(!again.some(c => c.state === 'fail' && !c.layout) && again.length === p.contents.length, `Bündel gegen die Platine: ${again.length} Bereiche wie beim Paket`)
+  z.file('Pruefbericht.md', 'geändert'); const bent = await openPackage(await z.generateAsync({ type: 'uint8array' }))
+  ok(bent.sums?.state === 'fail' && /Pruefbericht\.md/.test(bent.sums.text), 'nachträglich geänderte Datei fällt auf')
+
+  // Unterschied: gleiche Platine zu anderer Zeit = kein Unterschied; Änderungen werden benannt
+  const later = await fabPackage(p.board, { dx: 0.1, date: new Date('2027-02-01T12:34:56Z') }), s1 = b1.state, s2 = await releaseState(later.board, later, 'B', day)
+  ok(releaseDiff(s1, s2).length === 0, `gleiche Platine, anderer Tag: kein Unterschied ${releaseDiff(s1, s2).join(' | ')}`)
+  const [r1, r2] = p.board.footprints.filter(f => f.ref && f.pads.length)
+  const other = { ...p.board, thickness: 1.0, footprints: p.board.footprints.filter(f => f !== r2).map(f => f === r1 ? { ...f, value: '47k', at: { x: f.at.x + 1.5, y: f.at.y } } : f) }
+  const s3 = await releaseState(other, p, 'B', day), d = releaseDiff(s1, s3)
+  ok(d.some(t => t.startsWith('Plattendicke: 1,6 mm → 1 mm')) && d.some(t => t.includes(`${r1.ref} ${r1.value || 'ohne'} → 47k`)) && d.some(t => t.includes(`${r1.ref} um 1,5 mm`)) && d.some(t => t.startsWith('Entfallene') && t.includes(r2.ref)), `Änderungen in Worten: ${d.join(' | ')}`)
+  const b2 = await releaseBundle(p, { ...info, rev: 'B', last: s1 }); ok(b2.diff.length === 0 && /Kein Unterschied/.test(await (await JSZip.loadAsync(b2.zip)).file('Aenderungen.txt')!.async('string')), 'zweites Bündel ohne Änderung sagt das')
+  ok(['', 'A', 'Z', '1.9', '09', 'x-B'].map(nextRev).join() === 'A,B,AA,1.10,10,x-C', 'nächste Revision')
+
+  // PDF: gültiger Aufbau, nichts verloren, alle Bezeichner als Text
+  const plan = assemblyPlan(p.board, 'top', { project: 'Demo & Test <1>', rev: 'A', date: '05.01.2027' }), pdf = svgPdf([plan.svg], 'Plan'), text = new TextDecoder('latin1').decode(pdf.bytes)
+  ok(pdf.lost.length === 0, `PDF ohne verlorene Teile ${pdf.lost.join(', ')}`)
+  const at = +/startxref\n(\d+)/.exec(text)![1], refs = [...text.matchAll(/(\d{10}) 00000 n/g)].map(m => +m[1])
+  ok(text.startsWith('%PDF-1.4') && text.slice(at, at + 4) === 'xref' && refs.every((o, i) => text.startsWith(`${i + 1} 0 obj`, o)), 'PDF: Verzeichnis zeigt auf jedes Objekt')
+  const hex = (t: string) => [...t].map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('')
+  ok(p.board.footprints.filter(f => f.side === 'top' && f.ref && f.pads.length && !/^(FID|MH|H|TP)\d/.test(f.ref)).every(f => text.includes(`<${hex(f.ref)}>`)), 'PDF: jeder Bezeichner der Oberseite steht darin')
+  ok(svgPdf(["<svg viewBox='0,0,10,10'><ellipse cx='1'/><text x='1' y='1'>漢 Ω</text></svg>"]).lost.length === 2, 'Unbekanntes wird genannt, Ω ist darstellbar')
+
+  // Polung nur, wenn sie belegt ist
+  const base = p.board.footprints.find(f => new Set(f.pads.map(x => x.num)).size === 2)!, as = (ref: string, lib: string, pins: [string?, string?] = []) => ({ ...base, ref, lib, value: '', descr: '', pads: base.pads.map((x, i) => ({ ...x, num: String(i + 1), pin: pins[i] })) }), mark = (f: typeof base) => { const q = polarityOf(f); return q && q !== 'unknown' ? `${q.mark}${q.pad.num}` : q ?? '-' }
+  ok([mark(as('D1', 'Diode_SMD:D_SMA')), mark(as('D2', 'Fremd:SMA')), mark(as('D3', 'Fremd:SMA', ['A', 'K'])), mark(as('C1', 'Capacitor_SMD:CP_Elec_5x5')), mark(as('C2', 'Capacitor_SMD:C_0603')), mark(as('R1', 'Resistor_SMD:R_0603'))].join() === 'K1,unknown,K2,+1,-,-', 'Polung: KiCad-Bibliothek und Pinnamen belegt, fremde Bauform „unbekannt"')
+}
+{
+  // Lötstopp-Aufweitung: Eingabe wirkt und Unsinn wird abgewiesen
+  const m = await fabPackage(demo, { dx: 0.1, mask: 0.1 }), mask = (x: typeof m) => x.data.find(f => /Lötstopp oben/.test(f.role ?? ''))!.content
+  ok(m.checks.every(c => c.ok) && mask(m) !== mask(p), 'eigene Lötstopp-Aufweitung steht in der Datei und wird damit geprüft')
+  for (const bad of [NaN, -0.1, 5]) ok(await fabPackage(demo, { mask: bad }).then(() => false, e => e instanceof RangeError), `Aufweitung ${bad} abgewiesen`)
+  // Checkliste aus dem geprüften Paket, ohne es noch einmal zu erzeugen
+  const kept: string[] = [], l = fabFiles(p.board, { checks: p.contents, data: p.data, keep: (_i, n) => kept.push(n) })
+  ok(l.filter(r => r.group === 'fab' && r.name).every(r => p.data.some(f => f.name === r.name)) && kept.length === 3, `Checkliste gehört zum geprüften Paket, KiCad und STEP fallen mit an (${kept.join(', ')})`)
+}
+{
+  // Werkzeug check_fab_package: eigenes Paket stimmt, ein Paket ohne Kupferlage nicht; ändert nichts
+  const { Session } = await import('../src/mcp/session'), { mkdtempSync, rmSync, writeFileSync } = await import('node:fs'), { tmpdir } = await import('node:os'), { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'bl-paket-')), s = new Session(); s.board = p.board
+  try {
+    const file = join(dir, 'gut.zip'), bad = join(dir, 'ohne.zip'); writeFileSync(file, p.zip)
+    const z = await JSZip.loadAsync(p.zip); z.remove(names.find(n => /\.GTL$/i.test(n))!); writeFileSync(bad, await z.generateAsync({ type: 'uint8array' }))
+    const a = await s.checkFabPackage({ path: file }), b = await s.checkFabPackage({ path: bad })
+    ok(!a.errors.length && a.matches.includes('Kupfer oben') && a.ok === (!a.not_checked.length && !a.board_defects.length), `check_fab_package: ${a.matches.length} stimmen, ${a.not_checked.length} nicht geprüft, ok = ${a.ok}`)
+    ok(!b.ok && b.errors.some(e => /Kupfer oben/.test(e)) && s.board === p.board, 'check_fab_package: fehlende Kupferlage ist ein Fehler, Platine unverändert')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+}
+{ // Was sich nur in Stück- oder Bestückungsliste ändert, ist ein anderer Stand – dieselbe Revision darf das nicht verschweigen
+  const D = new Date(2026, 0, 2), r1 = demo.footprints.findIndex(f => f.ref === 'R1'), u1 = demo.footprints.find(f => f.ref === 'U1')!
+  const st = async (b: typeof demo) => { const q = await fabPackage(b, { dx: 0.3, date: D }); return releaseState(q.board, q, 'A', D) }
+  const set = (c: object): typeof demo => ({ ...demo, footprints: demo.footprints.map((f, i) => i === r1 ? { ...f, ...c } : f) }), s0 = await st(demo)
+  for (const [what, b, re] of [['aus der Stückliste genommen', set({ excludeFromBom: true }), /Stückliste/], ['aus der Bestückungsliste genommen', set({ excludeFromPos: true }), /Bestückungsliste/], ['eigene Drehkorrektur', { ...demo, cplRot: { [u1.lib.split(':').pop()!]: 90 } }, /Bestückungsliste/], ['Hersteller-Teilenummer', set({ props: { MPN: 'ABC-1' } }), /Teilenummer geändert \(1\): R1 ohne → ABC-1/], ['zweites Teil mit demselben Bezeichner', { ...demo, footprints: [demo.footprints[r1], ...demo.footprints] }, /Neue Bauteile \(1\): R1 \(2\)/], ['Kupferdicke', { ...demo, copperThickness: { ...demo.copperThickness, 'F.Cu': 0.07 } }, /Kupferdicke: 35 µm → 70 µm/]] as [string, typeof demo, RegExp][]) {
+    const d = releaseDiff(s0, await st(b)); ok(d.some(x => re.test(x)), `Unterschied genannt: ${what} (${d.join(' | ').slice(0, 120)})`)
+  }
+}
+{ // Stückliste: zwei Teilenummern unter demselben Wert, Formeln, Zeilenumbrüche
+  const named = (o: Record<string, object>): typeof demo => ({ ...demo, footprints: demo.footprints.map(f => o[f.ref] ? { ...f, ...o[f.ref] } : f) })
+  const m = named({ R4: { props: { MPN: 'TEIL-1' } }, R5: { props: { 'Manufacturer Part Number': 'TEIL-2' } } }), rows = jlcBomCsv(m).split('\r\n')
+  ok(bomLines(m).filter(l => l.refs.some(r => r === 'R4' || r === 'R5')).length === 2 && rows[0].endsWith('Manufacturer Part Number') && rows.some(r => /R4,.*TEIL-1$/.test(r)) && rows.some(r => /R5,.*TEIL-2$/.test(r)), 'gleicher Wert, zwei Teilenummern: zwei Zeilen, und die Nummer steht dabei')
+  const same = named({ R4: { props: { MPN: 'X', LCSC: 'C1' } }, R5: { props: { LCSC: 'C1' } } }); ok(bomLines(same).some(l => l.refs.join() === 'R4,R5') && !/Manufacturer/.test(jlcBomCsv(same)), 'mit LCSC-Nummer entscheidet nur sie')
+  const x = named({ R4: { value: '=1+1' }, R5: { value: '+5V' }, R6: { value: '10k\nzweite "Zeile"' }, R7: { value: '-1+1|x!A0' } }), csv = jlcBomCsv(x)
+  ok(csv.includes("\r\n'=1+1,R4") && csv.includes('\r\n+5V,R5') && csv.includes('\r\n"10k zweite ""Zeile""",R6') && csv.includes("\r\n'-1+1|x!A0,R7"), 'Formeln entschärft, +5V bleibt, jede Position eine Zeile')
+  ok(!checkPackage(x, [...exportGerbers(x, fabOptionsFor(x)), { name: 'x_BOM_JLC.csv', content: csv }]).some(c => c.state === 'fail' && /Stückliste/.test(c.area)), 'die Gegenprüfung liest dieselben Werte')
+  const gap = named({ R4: { ref: 'R 4' } }); ok(!checkPackage(gap, [...exportGerbers(gap, fabOptionsFor(gap)), { name: 'x_BOM_JLC.csv', content: jlcBomCsv(gap) }]).some(c => c.state === 'fail' && /Stückliste/.test(c.area)), 'Leerzeichen im Bezeichner teilt ihn nicht')
+}
+{ // einmal übernommen, heißt es nicht wieder „neu gefüllt"
+  const e = boardForFab({ ...demo, edited: true }), twice = { ...e, edited: true }
+  ok(boardForFab(twice) === twice && boardForFab(demo) === demo, 'Füllung schon aktuell: dieselbe Platine')
+}
+{ // Bestückungsplan: Anschluss 1 und Polung nur, wo sie belegt sind
+  const F = demo.footprints.find(f => f.ref === 'D1')!, Q = demo.footprints.find(f => f.ref === 'Q2')!, as = (f: typeof F, o: object, nums?: string[], pin?: string[]) => ({ ...f, ...o, pads: f.pads.map((p, i) => ({ ...p, num: nums?.[i] ?? p.num, pin: pin?.[i] })) }) as typeof F, mark = (f: typeof F) => { const p = polarityOf(f); return p && p !== 'unknown' ? p.mark + p.pad.num : String(p) }
+  ok(mark(as(F, { ref: 'PWR1', lib: 'x:Fremd_0603', value: 'LED_G_0603' })) === 'unknown' && mark(as(F, { ref: 'ST2', lib: 'x:CHIPLED_0603', value: '' }, ['A', 'C'])) === 'KC', 'LED mit anderem Bezeichner wird erkannt, nicht übergangen')
+  ok(mark(as(F, { ref: 'R9', lib: 'x:R_0603', value: 'LED 1k' })) === 'undefined', 'Vorwiderstand mit „LED" im Wert ist nicht gepolt')
+  ok(mark(as(F, { ref: 'D1', lib: 'Diode_SMD:D_SMA', value: 'SMAJ24CA' })) === 'undefined' && mark(as(F, { ref: 'D1', lib: 'Diode_SMD:D_0402', value: 'TVS' }, undefined, ['A1', 'A2'])) === 'undefined', 'zweiseitige Schutzdiode bekommt kein K')
+  const letters = { ...demo, footprints: [as(Q, { ref: 'Q9' }, ['B', 'C', 'E', 'C', 'C'])] }, plan = assemblyPlan(letters, 'top', { project: 'x', rev: 'A', date: '' })
+  ok(!/fill='#000' stroke='#fff'/.test(plan.svg) && plan.notes.some(t => /Ohne Punkt.*Q9/.test(t)), 'Pads B, C, E: kein erfundener Punkt für Anschluss 1')
 }
 
 console.log(failed ? `\n${failed} Fehler` : '\nalles ok')

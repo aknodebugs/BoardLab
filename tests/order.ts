@@ -3,7 +3,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { basename } from 'node:path'
 import { importBoard } from '../src/core/importBoard'
 import { demoKicadPcb } from '../src/core/demo'
-import { assemblyKind, kicadRotationHint, orderCheck, pinOne, type PartInfo } from '../src/core/export/order'
+import { assemblyKind, orderCheck, pinOne, type PartInfo } from '../src/core/export/order'
 import { jlcCplCsv, cplCorrection } from '../src/core/export/jlc'
 import { bomLines } from '../src/core/export/jlc'
 import type { Board } from '../src/core/model'
@@ -28,19 +28,20 @@ ok(r.assembled > 0 && r.assembled + r.byHand <= demo.footprints.length, `${r.ass
 ok(demo.footprints.filter(f => f.tht && f.ref).every(f => assemblyKind(f) !== 'smd'), 'bedrahtete Bauteile stehen nicht in der Bestückung')
 ok(r.items.some(i => /LCSC/.test(i.title)), 'LCSC-Nummern werden bewertet')
 const u1 = demo.footprints.find(f => f.ref === 'U1')!
-ok(kicadRotationHint(u1) !== 0 && r.items.some(i => /Drehung/.test(i.title) && i.refs?.includes('U1')), 'Gehäuse mit abweichender JLC-Nulllage werden genannt')
+ok(cplCorrection(demo, u1).deg !== 0 && cplCorrection(demo, u1).sure && r.items.some(i => /Drehung/.test(i.title) && i.refs?.includes('U1')), 'Gehäuse mit abweichender JLC-Nulllage werden genannt')
 ok(pinOne(u1)?.num === '1', 'Pin 1 für die Vorschau')
 {
-  const cplRow = (b: typeof demo, ref: string) => jlcCplCsv(b).split('\r\n').find(l => l.startsWith(ref + ','))!.split(',')
+  const cplRowOf = (b: typeof demo, ref: string) => jlcCplCsv(b).split('\r\n').find(l => l.startsWith(ref + ','))!.split(',')
   const base = ((u1.rot % 360) + 360) % 360
-  const corr = kicadRotationHint(u1)
-  ok(+cplRow(demo, 'U1')[5] === (base + corr) % 360, `CPL: U1 (${u1.lib.split(':').pop()}) mit Tabellenkorrektur +${corr}° → ${cplRow(demo, 'U1')[5]}°`)
+  const corr = cplCorrection(demo, u1).deg
+  ok(+cplRowOf(demo, 'U1')[5] === (base + corr) % 360, `CPL: U1 (${u1.lib.split(':').pop()}) mit Tabellenkorrektur +${corr}° → ${cplRowOf(demo, 'U1')[5]}°`)
   const r0 = demo.footprints.find(f => f.ref === 'R2')!
-  ok(+cplRow(demo, 'R2')[5] === ((r0.rot % 360) + 360) % 360, 'CPL: Widerstand bleibt ohne Korrektur')
+  ok(+cplRowOf(demo, 'R2')[5] === ((r0.rot % 360) + 360) % 360, 'CPL: Widerstand bleibt ohne Korrektur')
   const own = { ...demo, cplRot: { [u1.lib.split(':').pop()!]: 90 } }
-  ok(+cplRow(own, 'U1')[5] === (base + 90) % 360 && cplCorrection(own, u1).from === 'eigene', 'eigene Korrektur ersetzt den Tabellenwert')
+  ok(+cplRowOf(own, 'U1')[5] === (base + 90) % 360 && cplCorrection(own, u1).from === 'eigene' && cplCorrection(own, u1).sure, 'eigene Korrektur ersetzt den Tabellenwert')
+  // Die Lage der Pads zählt, nicht das Programm: dasselbe Pad-Bild aus Altium ergibt dieselbe Drehung
   const alt = { ...demo, source: 'altium' as const }
-  ok(+cplRow(alt, 'U1')[5] === base, 'Altium-Platine: keine KiCad-Tabelle')
+  ok(+cplRowOf(alt, 'U1')[5] === (base + corr) % 360, 'gleiche Pads aus Altium: gleiche Drehung')
   ok(r.items.some(i => /korrigiert/.test(i.title) && i.level === 'info'), 'Bestellampel meldet die Korrektur als Info statt Warnung')
 }
 
@@ -58,18 +59,79 @@ console.log('Saubere Platine mit Teiledaten')
     (gr_rect (start 0 0) (end 30 20) (stroke (width 0.1) (type default)) (fill none) (layer "Edge.Cuts")))`
   const good = importBoard('gut.kicad_pcb', new TextEncoder().encode(pcb('C25804', 'C25804')))
   const g = show(good)
-  ok(g.level === 'ok' && g.assembled === 2 && g.items.every(i => i.level === 'ok'), 'saubere Platine: grün')
+  const clean = (r: ReturnType<typeof orderCheck>) => r.items.every(i => i.level === 'ok' || i.id === 'unchecked'), areaOf = (r: ReturnType<typeof orderCheck>, id: string) => r.areas.find(a => a.id === id)
+  ok(g.level === 'warn' && g.assembled === 2 && clean(g) && areaOf(g, 'connections')?.state === 'pass' && areaOf(g, 'connections')?.checked === 2 && ['files', 'stock', 'fit', 'current'].every(a => areaOf(g, a)?.state === 'unknown'), 'saubere Platine: kein Mangel, aber Dateien, Bestand und Strom sind nicht geprüft – nicht grün')
   const half = orderCheck(importBoard('halb.kicad_pcb', new TextEncoder().encode(pcb('C25804', ''))))
-  ok(half.level === 'warn' && half.items.some(i => /ohne LCSC/.test(i.title) && i.refs?.join() === 'R2'), 'fehlende Nummer: gelb mit Bezeichner')
-  const part = (stock: number, jlc: PartInfo['jlc']): PartInfo => ({ stock, jlc, price: 0.01, prices: [{ qty: 1, price: 0.01 }, { qty: 10, price: 0.005 }], currency: 'USD' })
+  ok(half.level === 'stop' && half.items.some(i => i.level === 'stop' && /ohne LCSC/.test(i.title) && i.refs?.join() === 'R2') && half.scopes.assembly === 'stop' && half.scopes.board === 'warn' && areaOf(half, 'numbers')?.state === 'fail', 'fehlende Nummer: Sperre für die Bestückung mit Bezeichner, nicht für die Platine')
+  const odd = orderCheck(importBoard('halb.kicad_pcb', new TextEncoder().encode(pcb('C25804', '0603WAF1002T5E'))))
+  ok(odd.items.some(i => i.id === 'no-lcsc' && /R2 „0603WAF1002T5E"/.test(i.detail)), 'Herstellernummer im LCSC-Feld wird als falsche Nummer genannt')
+  const part = (stock: number, jlc: PartInfo['jlc']): PartInfo => ({ stock, jlc, price: 0.01, prices: [{ qty: 1, price: 0.01 }, { qty: 10, price: 0.005 }], currency: 'USD', descr: '±1% 100mW 10kΩ 0603 Chip Resistor', pkg: '0603', category: 'Chip Resistor - Surface Mount', cycle: 'normal' })
   const c1 = orderCheck(good, { C25804: part(5000, 'basic') }, 5)
-  ok(c1.level === 'ok' && !!c1.cost && Math.abs(c1.cost.parts - 10 * 0.005) < 1e-9 && c1.cost.extended === 0, `Kosten aus der Preisstaffel (${c1.cost?.parts.toFixed(3)} USD für 10 Stück)`)
+  ok(clean(c1) && areaOf(c1, 'stock')?.state === 'pass' && areaOf(c1, 'fit')?.state === 'pass' && !!c1.cost && Math.abs(c1.cost.parts - 10 * 0.005) < 1e-9 && c1.cost.extended === 0, `Kosten aus der Preisstaffel (${c1.cost?.parts.toFixed(3)} USD für 10 Stück)`)
   const c2 = orderCheck(good, { C25804: part(0, 'basic') }, 5)
   ok(c2.level === 'stop' && c2.items.some(i => /nicht lieferbar/.test(i.title)), 'kein Bestand: rot')
   const c3 = orderCheck(good, { C25804: part(4, 'extended') }, 5)
   ok(c3.level === 'warn' && c3.items.some(i => /Bestand reicht nicht/.test(i.title)) && c3.cost?.extendedFee === 3 && c3.items.some(i => /Extended/.test(i.title)), 'knapper Bestand und Extended-Pauschale')
-  ok(orderCheck(good, { C25804: null }).items.some(i => /nicht gefunden/.test(i.title)), 'unbekannte Nummer wird gemeldet')
+  ok(orderCheck(good, { C25804: null }).items.some(i => i.level === 'stop' && /nicht gefunden/.test(i.title)), 'unbekannte Nummer sperrt')
+  const mute = orderCheck(good, {})
+  ok(mute.items.some(i => /ohne Antwort/.test(i.title) && /C25804/.test(i.detail)) && areaOf(mute, 'stock')?.state === 'unknown' && areaOf(mute, 'fit')?.unchecked === 2, 'Abfrage ohne Antwort: Nummer genannt, Bestand und Abgleich nicht geprüft')
+  // alles geprüft: erst dann grün
+  const named: Board = { ...good, rules: { ...rulesOf(good), netCurrent: { A: 0.001, B: 0.001 } } }
+  const files = { checks: [{ area: 'Kupfer oben', state: 'ok' as const, count: 1, text: '' }] }
+  const full = orderCheck(named, { C25804: part(5000, 'basic') }, 5, { files })
+  ok(areaOf(full, 'current')?.state === 'pass' && areaOf(full, 'files')?.state === 'pass' && (areaOf(full, 'review')?.state === 'pass' ? full.level === 'ok' : full.level === 'warn' && full.areas.filter(a => a.state === 'unknown').map(a => a.id).join() === 'review'), `Strom, Dateien und Teile geprüft: offen bleibt höchstens die Entwurfsprüfung (${full.areas.map(a => `${a.id} ${a.state}`).join(', ')})`)
+  ok(areaOf(orderCheck(good, undefined, 5, { files: { ...files, stale: true } }), 'files')?.state === 'unknown', 'veraltete Dateiprüfung zählt nicht')
+  const wrong = orderCheck(good, undefined, 5, { files: { checks: [{ area: 'Kupfer unten', state: 'fail', count: 2, text: 'zwei Flächen fehlen' }] } })
+  ok(wrong.items.some(i => i.level === 'stop' && i.id === 'files-differ' && /zwei Flächen fehlen/.test(i.detail)) && areaOf(wrong, 'files')?.state === 'fail', 'Dateien passen nicht zur Platine: rot')
+  const bareBoard = orderCheck(importBoard('halb.kicad_pcb', new TextEncoder().encode(pcb('C25804', ''))), undefined, 5, { assembly: false })
+  ok(!bareBoard.items.some(i => i.level === 'stop') && !bareBoard.areas.some(a => a.scope === 'assembly') && !bareBoard.scopes.assembly && bareBoard.assembled === 0, 'nur die blanke Platine: fehlende Nummer sperrt nicht')
   ok(bomLines(good).length === 1, 'Stückliste fasst zusammen')
+  // dieselbe Nummer in zwei Positionen (Wert verschieden geschrieben): das Lager muss für beide zusammen reichen
+  const two: Board = { ...good, footprints: good.footprints.map(f => f.ref === 'R2' ? { ...f, value: '10 kΩ' } : f) }
+  const c4 = orderCheck(two, { C25804: part(6, 'extended') }, 5)
+  ok(bomLines(two).length === 2 && c4.items.some(i => i.id === 'stock-short' && /6 von 10/.test(i.detail)) && c4.cost?.extended === 1 && c4.cost.extendedFee === 3, `Bestand über alle Positionen summiert, Rüstpauschale nur einmal (${c4.items.find(i => i.id === 'stock-short')?.detail ?? 'keine Meldung'})`)
+  ok(orderCheck(two, { C25804: part(10, 'basic') }, 5).items.every(i => i.id !== 'stock-short'), 'genau 10 Stück reichen für 2 × 5')
+  // Lebenszyklus und Abgleich mit dem Katalog
+  const eol = orderCheck(good, { C25804: { ...part(5000, 'basic'), cycle: 'stop_product' } }, 5)
+  ok(eol.level === 'warn' && eol.items.some(i => i.id === 'part-lifecycle' && /abgekündigt/.test(i.detail)), 'abgekündigtes Teil: gelb')
+  const bad = orderCheck(good, { C25804: { ...part(5000, 'basic'), descr: '±1% 100mW 1kΩ 0402 Chip Resistor', pkg: '0402' } }, 5)
+  ok(bad.level === 'stop' && bad.items.some(i => i.id === 'part-value' && i.refs?.length === 2) && bad.items.some(i => i.id === 'part-package'), 'falscher Wert und falsche Baugröße hinter der Nummer: rot')
+  ok(c1.items.some(i => i.level === 'ok' && i.title === 'Bestellte Teile'), 'passende Teile werden als geprüft genannt')
+  const bare: PartInfo = { stock: 5000, price: 0.01, prices: [], jlc: 'basic' }
+  ok(orderCheck(good, { C25804: bare }, 5).items.some(i => i.level === 'info' && /nicht gegen den Katalog abgeglichen/.test(i.title)) && !orderCheck(good, { C25804: bare }, 5).items.some(i => i.title === 'Bestellte Teile'), 'ohne Katalogangaben: „nicht abgeglichen", nicht „ok"')
+}
+
+console.log('Sperren: Entwurfsprüfung, Verbindungen, Sacklöcher, Strom')
+{
+  const areaOf = (b: Board, id: string) => orderCheck(b).areas.find(a => a.id === id)
+  const fp = (ref: string, lib: string, value: string, x: number, a: string, b: string, y = 10) => `(footprint "${lib}" (layer "F.Cu") (at ${x} ${y}) (property "Reference" "${ref}") (property "Value" "${value}") (property "LCSC" "C25804") (attr smd)
+    (pad "1" smd rect (at -0.8 0) (size 0.8 0.9) (layers "F.Cu" "F.Paste" "F.Mask") (net ${a})) (pad "2" smd rect (at 0.8 0) (size 0.8 0.9) (layers "F.Cu" "F.Paste" "F.Mask") (net ${b})))`
+  const make = (body: string, cu = '(0 "F.Cu" signal) (31 "B.Cu" signal)') => importBoard('t.kicad_pcb', new TextEncoder().encode(`(kicad_pcb (version 20221018) (generator test) (general (thickness 1.6)) (layers ${cu} (44 "Edge.Cuts" user))
+    (net 0 "") (net 1 "GND") (net 2 "+5V") (net 3 "SIG") ${body}
+    (gr_rect (start 0 0) (end 40 20) (stroke (width 0.1) (type default)) (fill none) (layer "Edge.Cuts")))`))
+  // LED ohne Vorwiderstand an 5 V: bisher nur in der Entwurfsprüfung ein Fehler
+  const led = orderCheck(make(fp('D1', 'LED_SMD:LED_0603_1608Metric', 'rot', 10, '1 "GND"', '2 "+5V"') + fp('C1', 'Capacitor_SMD:C_0603_1608Metric', '100n', 20, '1 "GND"', '2 "+5V"')))
+  ok(led.items.some(i => i.level === 'stop' && i.id === 'review-led-resistor' && i.refs?.includes('D1')) && led.areas.find(a => a.id === 'review')?.state === 'fail', 'Fehler der Entwurfsprüfung (LED ohne Vorwiderstand) sperrt')
+  // offene Verbindungen stehen für sich
+  const open = led.items.find(i => i.level === 'stop' && /^Regelprüfung: 2 offene Verbindungen$/.test(i.title))
+  ok(!!open && led.areas.find(a => a.id === 'connections')?.state === 'fail', `offene Verbindungen als eigene Sperre (${open?.title ?? 'fehlt'})`)
+  ok(led.areas.find(a => a.id === 'current')?.state === 'unknown' && /GND.*kein Strom/.test(led.areas.find(a => a.id === 'current')!.text) && !led.items.some(i => i.title === 'Strom je Leiterbahn'), 'Versorgungsnetze ohne Strom: nicht geprüft, kein Satz „alle Leiterbahnen breit genug"')
+  // ohne Umriss nie bestanden
+  const gap: Board = { ...make(''), outline: [], outlineOpen: true } as Board
+  ok(areaOf(gap, 'outline')?.state === 'fail', 'fehlender Umriss: gesperrt')
+  // ohne Netze lassen sich Verbindungen nicht prüfen
+  const no = make(''); const blank: Board = { ...no, nets: [''], tracks: [{ a: { x: 5, y: 5 }, b: { x: 15, y: 5 }, w: 0.3, layer: 'F.Cu', net: 0 }] }
+  ok(areaOf(blank, 'connections')?.state === 'unknown' && /keine Netze/.test(areaOf(blank, 'connections')!.text), 'Platine ohne Netze: Verbindungen nicht geprüft statt in Ordnung')
+  // Sacklöcher: gebohrt mit 0,3 mm gibt es bei JLCPCB nicht, gelasert mit 0,1 mm nur im HDI-Auftrag
+  const four = '(0 "F.Cu" signal) (1 "In1.Cu" signal) (2 "In2.Cu" signal) (31 "B.Cu" signal)', via = (drill: number, d: number, span: [string, string]): Board => { const b = make('', four); return { ...b, vias: [{ at: { x: 10, y: 10 }, d, drill, net: 1, span }] } }
+  const mech = orderCheck(via(0.3, 0.6, ['F.Cu', 'In1.Cu'])), laser = orderCheck(via(0.1, 0.3, ['F.Cu', 'In1.Cu'])), buried = orderCheck(via(0.2, 0.45, ['In1.Cu', 'In2.Cu']))
+  ok(mech.items.some(i => i.level === 'stop' && i.id === 'blind-vias') && mech.areas.find(a => a.id === 'vias')?.state === 'fail', 'Sackloch 0,3 mm: gesperrt')
+  ok([laser, buried].every(r => r.items.some(i => i.level === 'warn' && i.id === 'hdi-vias') && !r.items.some(i => i.id === 'blind-vias') && r.areas.find(a => a.id === 'vias')?.state === 'unknown'), 'Sackloch 0,1 mm und verdecktes Via 0,2 mm: nur als HDI-Auftrag, nicht geprüft')
+  ok(!orderCheck(make('')).areas.some(a => a.id === 'vias'), 'ohne Sacklöcher kein eigener Bereich')
+  ok(orderCheck({ ...make('', four), bbox: { minX: 0, minY: 0, maxX: 60, maxY: 20 } }).items.some(i => /50 × 50 mm/.test(i.detail)) && !orderCheck({ ...make(''), bbox: { minX: 0, minY: 0, maxX: 60, maxY: 20 } }).items.some(i => /^Format/.test(i.title)), 'Kleinformat-Preis: 4 Lagen bis 50 mm, 2 Lagen bis 100 mm')
+  // gleiche Bezeichner nur dort ein Mangel, wo sie in einer Liste stehen
+  const twin = (extra: string) => orderCheck(make(['8', '14'].map(x => fp('TP', 'X:Marke', '', +x, '1 "GND"', '1 "GND"').replace('(attr smd)', `(attr smd${extra})`)).join(' '))).items.some(i => /doppelt/.test(i.title))
+  ok(twin('') && !twin(' exclude_from_pos_files exclude_from_bom'), 'doppelter Bezeichner: Sperre nur für Teile in Stückliste oder Bestückungsliste')
 }
 
 console.log('Lagenaufbau für Impedanz')

@@ -117,8 +117,10 @@ try {
   ok(/R-78E/i.test(ans2), 'neue Frage berücksichtigt die Korrektur')
   const file = join(data, 'wissen', 'wissen.json')
   const kb = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null
-  ok(!!kb && Object.values(kb.docs).some((d: unknown) => (d as { source: string }).source === 'korrektur') && !!kb.learned[model], 'Wissensbasis gespeichert (Korrektur, Lernstand)')
-  if (kb) console.log('  ' + JSON.stringify({ ...kb.learned[model], weak: kb.learned[model]?.weak.length }))
+  // der Lernstand gehört zu Server und Modell (src/main/knowledgeStore.ts); gewählt ist oben „local:ollama:…"
+  const key = 'ollama:' + model
+  ok(!!kb && Object.values(kb.docs).some((d: unknown) => (d as { source: string }).source === 'korrektur') && !!kb.learned[key], 'Wissensbasis gespeichert (Korrektur, Lernstand)')
+  if (kb) console.log('  ' + JSON.stringify({ ...kb.learned[key], weak: kb.learned[key]?.weak.length }))
 } finally { app.kill() }
 console.log(failed ? `\n${failed} Fehler` : '\nWissen in der App: alles in Ordnung')
 process.exit(failed ? 1 : 0)

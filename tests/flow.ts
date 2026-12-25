@@ -6,6 +6,11 @@ import { planFlow, simulateNets, trackFlows, hitFlow, ipc2221Rise, setTerminal, 
 import { defaultCurrentSettings } from '../src/core/current/solver'
 import { ipc2221Current } from '../src/core/checks'
 import type { AutoPower } from '../src/core/thermal/autoPower'
+import { exact, partPowers, thermalRun, TYP_SPREAD } from '../src/core/thermal/partPower'
+import { heatMapsOf } from '../src/core/current/coupled'
+import { defaultThermalSettings, simulateThermal, type PartPower } from '../src/core/thermal/solver'
+import { flowRun, netTemps, noEnd } from '../src/renderer/src/flowRun'
+import type { ResolvedPart } from '../src/core/parts/resolve'
 import { normalizeTab, legacyView, stepNumber, STEPS, TAB_HELP, TAB_LABEL } from '../src/renderer/src/tabs'
 
 let failed = 0
@@ -77,6 +82,7 @@ const eff: Record<string, number> = { U1: 0.85, R1: 0.1, U2: 0.33, U3: 3.3 * (1 
   // ohne Quelle an keinem Netz: nur Wärme
   const plan3 = planFlow(board, {}, auto, eff, volts)
   ok(!plan3.ready.length && plan3.parts.every(p => p.amps === undefined && /nur für die Wärme/.test(p.why)), 'ohne Quelle zählen Bauteile nur für die Wärme')
+  ok(isGroundNet('SGND') && isGroundNet('/Netzteil/GND') && isGroundNet('PE') && !isGroundNet('0V9'), 'Masse nach der gemeinsamen Namensregel: SGND, Name mit Blattpfad, Schutzleiter')
   ok(isGroundNet('GND') && isGroundNet('/AGND') && !isGroundNet('+5V') && isGroundNet('X0', new Map([['X0', 0]])), 'Masse an Name oder 0 V erkannt')
   // Speicherformat: setTerminal ersetzt, löscht und lässt leere Netze weg
   let t: NetTerms = setTerminal({}, 'A', 'J1', '1', { role: 'load', current: 1 })
@@ -122,6 +128,44 @@ const eff: Record<string, number> = { U1: 0.85, R1: 0.1, U2: 0.33, U3: 3.3 * (1 
   ok(!ids.includes('thermal' as never) && !ids.includes('current' as never) && ids.includes('flow'), 'die Leiste hat einen Schritt statt zwei')
   ok(ids.every(k => TAB_HELP[k] && TAB_LABEL[k]), 'jeder Schritt hat Hilfethema und Namen')
   ok(TAB_LABEL.flow === 'Strom & Wärme' && stepNumber('flow') === 7 && stepNumber('emc') === 8 && stepNumber('bom') === 9, 'Nummerierung passt sich an (Strom & Wärme 7, EMV 8, Stückliste 9)')
+}
+
+// ---------- 4) Strom und Wärme zusammen ----------
+{
+  const T = { ...defaultThermalSettings, maxCells: 6000, frames: 8, gridCheck: false }, C = { ...defaultCurrentSettings, maxCells: 20000, gridCheck: false }
+  const terms = (amps: number): NetTerms => ({ '+5V': [{ ref: 'J1', pad: '1', role: 'source', current: 0, volts: 5 }, { ref: 'U1', pad: '1', role: 'load', current: amps }] })
+  const parts: PartPower[] = [{ ref: 'U2', power: 0.3, pLo: 0.15, pHi: 0.6 }]
+  const warm = flowRun(board, terms(4), ['+5V'], parts, C, T), cold = simulateNets(board, terms(4), ['+5V'], { ...C, copperTemp: 20 })
+  ok(warm.state === 'ok' && !!warm.thermal && noEnd(warm) === undefined, `4 A auf 1 mm: Endzustand nach ${warm.coupled.rounds} Runden`)
+  // Bahn 50 mm × 1 mm × 35 µm: 1,724e-8 · 0,05 / 35e-9 = 24,6 mΩ bei 20 °C; der Aufschlag gegen die kalte Rechnung ist 0,393 % je K (IEC 60028)
+  const t = netTemps(warm.coupled).get('+5V')!, up = warm.coupled.results[0].maxDrop / cold.results[0].maxDrop - 1
+  const mean = warm.coupled.temps.find(x => x.net === '+5V' && x.layer === 'F.Cu')!.mean
+  ok(Math.abs(up - 0.00393 * (mean - 20)) < 0.1 * 0.00393 * (mean - 20), `Abfall wächst mit der gerechneten Kupfertemperatur: +${(up * 100).toFixed(1)} % bei im Mittel ${mean.toFixed(0)} °C (erwartet ${(0.393 * (mean - 20)).toFixed(1)} %)`)
+  ok(Math.abs(warm.thermal!.steadyMax - warm.coupled.thermal.steadyMax) < 0.6 && warm.thermal!.times.length > 2, `Verlauf endet beim gefundenen Endzustand (${warm.thermal!.steadyMax.toFixed(1)} °C, heißeste Stelle ${t.max.toFixed(1)} °C)`)
+  const hot = flowRun(board, terms(60), ['+5V'], [], C, T), why = noEnd(hot)
+  ok(hot.state === 'durchgehend' && !hot.thermal && why?.title === 'Kein Endzustand' && why.net === '+5V' && /60,0 A in \+5V/.test(why.text), '60 A auf 1 mm: kein Endzustand, mit Netz und Strom, ohne Temperatur')
+  ok(!!why?.at && Math.abs(why.at.y) < 2 && why.at.x > 0 && why.at.x < 50, `heißeste Stelle liegt auf der Bahn (${why?.at?.x.toFixed(0)} / ${why?.at?.y.toFixed(1)})`)
+  const none = flowRun(board, terms(4), ['GND'], parts, C, T)
+  ok(none.state === 'ohne' && !!none.thermal && none.coupled.errors.length === 1, 'kein Netz rechenbar: Wärme der Bauteile bleibt, der Grund steht dabei')
+  // Fortschritt läuft vorwärts und endet bei 1
+  const f: number[] = []; flowRun(board, terms(1), ['+5V'], parts, C, T, x => f.push(x))
+  ok(f.every((x, i) => !i || x >= f[i - 1]) && Math.abs(f[f.length - 1] - 1) < 1e-6, 'Fortschritt nur vorwärts, am Ende 100 %')
+
+  // Bereich: Nur der Anteil der Bauteile schwankt mit ihrer Leistung. Rechnung mit der oberen Leistung liegt im Bereich
+  const maps = heatMapsOf(cold.results), r = thermalRun(board, parts, T, maps), top = simulateThermal(board, [{ ref: 'U2', power: 0.6 }], T, undefined, maps), u2 = r.parts[0], b2 = top.parts[0]
+  ok(u2.basis!.hi! >= b2.steadyJunction && u2.basis!.lo! < u2.steadyJunction, `U2 ${u2.steadyJunction.toFixed(1)} °C, Bereich bis ${u2.basis!.hi!.toFixed(1)} °C enthält die Rechnung mit doppelter Leistung (${b2.steadyJunction.toFixed(1)} °C)`)
+  // 10 A auf der Bahn, U2 mit 1 mW bis 10 mW: Die heißeste Stelle macht der Strom, der zehnfache Wert von U2 ändert sie kaum
+  const m10 = heatMapsOf(simulateNets(board, terms(10), ['+5V'], C).results), small: PartPower[] = [{ ref: 'U2', power: 0.001, pLo: 0.0005, pHi: 0.01 }]
+  const plain = simulateThermal(board, exact(small), T, undefined, m10), wide = thermalRun(board, small, T, m10), max = simulateThermal(board, [{ ref: 'U2', power: 0.01 }], T, undefined, m10), d0 = plain.basis!.hi! - plain.steadyMax, d1 = wide.basis!.hi! - wide.steadyMax
+  ok(wide.basis!.hi! >= max.steadyMax && d1 < 1.1 * d0, `heißeste Stelle auf der Bahn (${wide.steadyMax.toFixed(0)} °C): + ${d1.toFixed(1)} K, ohne den Bereich von U2 + ${d0.toFixed(1)} K`)
+
+  // Liste für den Rechenkern
+  const res = new Map([['U1', { rb: 20, ra: Infinity, tMax: 125, uRb: 0.5 }], ['U2', { rb: 30, ra: 80, tMax: 85, uRb: 0.25 }]]) as unknown as Map<string, ResolvedPart>
+  const list = partPowers({ U1: 0.85, U2: 0.33, R1: 0.1, U3: 0 }, { R1: 0.1 }, [{ ...auto[0], basis: { method: '', lo: 0.6, hi: 1.2 } }, auto[2], { ref: 'R1', how: 'offen', note: '' }], res)
+  const [a1, a2, a3] = list
+  ok(list.length === 3 && a1.uRb === 0.5 && a1.pLo === 0.6 && a1.pHi === 1.2 && a1.ra === undefined && a1.tMax === 125, 'gerechnete Leistung mit Bereich, Unsicherheit des Wärmewiderstands dabei')
+  ok(near(a2.pLo, 0.33 / TYP_SPREAD) && near(a2.pHi, 0.33 * TYP_SPREAD) && a2.ra === 80, 'typischer Wert ohne Bereich: halb bis doppelt')
+  ok(a3.power === 0.1 && a3.pLo === undefined && a3.pHi === undefined, 'eigener Wert gilt als genau')
 }
 
 if (failed) { console.log(`\n${failed} Prüfung(en) fehlgeschlagen`); process.exit(1) }

@@ -9,6 +9,7 @@ import { addCutout, addPour, flipFootprint, insertOutlinePoint, moveItems, moveO
 import { runDrc } from '../src/core/drc'
 import { loadProject, saveProject } from '../src/core/edit/project'
 import { fabBlockers } from '../src/core/export/gerber'
+import { textStrokes } from '../src/core/export/strokeFont'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -147,6 +148,10 @@ ok(importBoard('x.boardlab', new TextEncoder().encode(saveProject(moved))).footp
   ok(g.side === 'bottom' && g.pads.every(p => p.layers.includes('B.Cu') && !p.layers.includes('F.Cu') && p.layers.includes('B.Mask')), 'Seitenwechsel: Pads liegen auf der Unterseite')
   ok(near(g.pads[0].at.x, 2 * f.at.x - f.pads[0].at.x) && near(g.pads[0].at.y, f.pads[0].at.y) && g.pads[0].net === f.pads[0].net, 'Seitenwechsel spiegelt die Pads um die Bauteilmitte, Netze bleiben')
   ok(g.texts.every(t => t.layer !== 'F.SilkS') && g.graphics.every(x => !x.layer.startsWith('F.')), 'Beschriftung und Grafik wandern mit auf die Unterseite')
+  // Schrift: Jeder Strich liegt danach gespiegelt an der Bauteilmitte, auch bei links- und rechtsbündigem Text
+  const words = (['left', 'center', 'right'] as const).flatMap(justify => [0, 90, 30].map(rot => ({ layer: 'F.SilkS', text: 'R13', at: { x: f.at.x + 1, y: f.at.y + 2 }, rot, size: 1, thickness: 0.15, mirror: false, justify, vAlign: 'bottom' as const })))
+  const lettered = { ...demo, footprints: [{ ...f, texts: words }, ...demo.footprints.slice(1)] }, ink = (t: (typeof words)[number]) => textStrokes(t).lines.flat()
+  ok(flipFootprint(lettered, 0).footprints[0].texts.every((t, k) => { const a = ink(words[k]), c = ink(t as (typeof words)[number]); return a.length === c.length && a.every((p, i) => near(c[i].x, 2 * f.at.x - p.x) && near(c[i].y, p.y)) }), 'Seitenwechsel spiegelt jeden Strich der Schrift, gleich wie sie ausgerichtet ist')
   const back2 = flipFootprint(fl, 0).footprints[0]
   ok(back2.side === 'top' && back2.pads.every((p, k) => near(p.at.x, f.pads[k].at.x) && near(p.local.x, f.pads[k].local.x) && p.layers.includes('F.Cu')), 'zweimal wechseln ergibt die Ausgangslage')
   ok(checkLayout(fl).airwires.length === 1, 'nach dem Seitenwechsel ist die Verbindung auf der Oberseite offen')

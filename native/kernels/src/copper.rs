@@ -54,7 +54,8 @@ fn seg_seg(a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64)) -> (f64, 
     let d1 = cross(c.0, c.1, d.0, d.1, a.0, a.1); let d2 = cross(c.0, c.1, d.0, d.1, b.0, b.1);
     let d3 = cross(a.0, a.1, b.0, b.1, c.0, c.1); let d4 = cross(a.0, a.1, b.0, b.1, d.0, d.1);
     if ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0)) {
-        return (0.0, (a.0 + b.0 + c.0 + d.0) / 4.0, (a.1 + b.1 + c.1 + d.1) / 4.0);
+        let t = d1 / (d1 - d2);
+        return (0.0, a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1));
     }
     let mut best = dist_to_segment(a.0, a.1, c.0, c.1, d.0, d.1); let mut p = a;
     let v = dist_to_segment(b.0, b.1, c.0, c.1, d.0, d.1); if v < best { best = v; p = b; }
@@ -95,7 +96,6 @@ pub extern "C" fn cu_ptr(k: u32) -> usize {
 }
 
 const KIND_PAD: i32 = 2;
-const KIND_ZONE: i32 = 3;
 
 /// Paare suchen. Rückgabe: Anzahl Paare (out_i: a b layer, out_f: gap atx aty).
 #[unsafe(no_mangle)]
@@ -161,7 +161,6 @@ pub extern "C" fn cu_pairs(nl: i32, max_gap: f64, has_reach: i32, all_pairs: i32
                         let q = cell[y] as usize; let ob = po[q] as usize;
                         if oa == ob { continue; }
                         if !all_pairs {
-                            if kind[oa] == KIND_ZONE && kind[ob] == KIND_ZONE { continue; }
                             if kind[oa] == KIND_PAD && kind[ob] == KIND_PAD && fpi[oa] == fpi[ob] && net[oa] != net[ob] { continue; }
                         }
                         let same = net[oa] == net[ob];

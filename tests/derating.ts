@@ -1,0 +1,152 @@
+// Auslastung der Bauteile (review/derating.ts):  npx tsx tests/derating.ts
+// Je Prüfung ein gutes und ein schlechtes Bauteil sowie der Fall „nicht geprüft". Sollwerte sind von Hand gerechnet (Rechenweg im Text).
+import { avrVmin } from '../src/core/review/power'
+import { partChecks } from '../src/core/parts/partChecks'
+import { classify } from '../src/core/packages'
+import { coveredByReview, DERATING, deratingChecks, diodeLimits, fetNets, limitCtx, limitFindings, resPowerAt, show, type LimitCheck } from '../src/core/review/derating'
+import { designReview } from '../src/core/review/review'
+import { emptyBoard } from '../src/core/schematic/toBoard'
+import { rulesOf } from '../src/core/rules'
+import type { Board, Footprint, Pad } from '../src/core/model'
+
+let failed = 0
+const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
+const near = (a: number | undefined, b: number, rel = 0.005) => a !== undefined && Math.abs(a - b) <= rel * Math.abs(b)
+type PartDef = [ref: string, value: string, pads: Record<string, string>, opt?: { lib?: string; props?: Record<string, string>; pins?: Record<string, string>; thru?: boolean }]
+let y = 0
+export function build(nets: string[], parts: PartDef[], currents: Record<string, number> = {}): Board {
+  const b = emptyBoard('t', 80, 60); b.nets = ['', ...nets]
+  for (const [ref, value, pads, opt] of parts) {
+    y += 2
+    const ps: Pad[] = Object.entries(pads).map(([num, net], i) => ({ num, type: opt?.thru ? 'thru' : 'smd', shape: 'rect', at: { x: 5 + i, y }, local: { x: i, y: 0 }, rot: 0, size: { x: 0.6, y: 0.6 }, rratio: 0, ...(opt?.thru ? { drill: { d: 0.3 } } : {}), layers: ['F.Cu', 'F.Mask'], net: net ? b.nets.indexOf(net) : 0, ...(opt?.pins?.[num] ? { pin: opt.pins[num] } : {}) }) as Pad)
+    b.footprints.push({ ref, value, lib: opt?.lib ?? '', at: { x: 5, y }, rot: 0, side: 'top', pads: ps, graphics: [], localGraphics: [], texts: [], models: [], props: opt?.props ?? {}, dnp: false, excludeFromBom: false, excludeFromPos: false, tht: !!opt?.thru } as Footprint)
+  }
+  if (Object.keys(currents).length) b.rules = { ...rulesOf(b), netCurrent: currents }
+  return b
+}
+const one = (b: Board, rule: string, ref?: string): LimitCheck | undefined => deratingChecks(b).find(x => x.rule === rule && (!ref || x.ref === ref))
+const is = (b: Board, rule: string, state: string, msg: string, ref?: string) => { const x = one(b, rule, ref); ok(x?.state === state, `${msg} → ${x?.state ?? 'keine Prüfung'}${x?.value !== undefined ? ` (${show(x.value, x.unit)}${x.limit ? ` von ${show(x.limit, x.unit)}` : ''})` : ''}`); return x }
+const C = 'Capacitor_SMD:C_1206_3216Metric', E = 'Capacitor_SMD:CP_Elec_6.3x7.7', T = 'Capacitor_Tantalum_SMD:CP_EIA-3528-21_Kemet-B', R = (s: string) => `Resistor_SMD:R_${s}_${{ '0402': '1005', '0805': '2012', '1206': '3216', '2512': '6332' }[s]}Metric`, SOT = 'Package_TO_SOT_SMD:SOT-23'
+
+console.log('Kondensatoren: Spannung, Restkapazität, Polung')
+{
+  const cap = (value: string, lib: string, net = '+12V', pads?: Record<string, string>) => build([net, 'GND'], [['C1', value, pads ?? { 1: net, 2: 'GND' }, { lib }]])
+  is(cap('1u 25V', C), 'derate-keramik', 'ok', '12 V an 25-V-Keramik (48 %)')
+  is(cap('1u 25V', C, '+24V'), 'derate-keramik', 'warn', '24 V an 25-V-Keramik (96 %)')
+  is(cap('1u 16V', C, '+24V'), 'derate-keramik', 'error', '24 V an 16-V-Keramik')
+  const open = is(cap('1u', C), 'derate-keramik', 'unknown', 'ohne Nennspannung')
+  ok(open?.missing === 'Nennspannung fehlt' && !!open.inputs.find(i => i.ask), 'fehlende Nennspannung wird als Frage geführt')
+  is(cap('100u 16V', E), 'derate-elko', 'ok', '12 V am 16-V-Elko (75 %)')
+  is(cap('100u 16V', E, '+15V'), 'derate-elko', 'warn', '15 V am 16-V-Elko (94 %)')
+  is(cap('10u 16V', T, '+5V'), 'derate-tantal', 'ok', '5 V am 16-V-Tantal (31 %)')
+  is(cap('10u 16V', T), 'derate-tantal', 'warn', '12 V am 16-V-Tantal (75 %, erlaubt 50 %)')
+  is(cap('10u 10V', T), 'derate-tantal', 'error', '12 V am 10-V-Tantal')
+  is(cap('10u 25V X7R', C, '+5V'), 'derate-bias', 'ok', '10 µF 1206 an 5 V behält über 50 %')
+  is(cap('10u 25V X7R', 'Capacitor_SMD:C_0805_2012Metric'), 'derate-bias', 'warn', '10 µF 0805 an 12 V verliert mehr als die Hälfte')
+  is(cap('100u 25V', E), 'cap-polarity', 'ok', 'Plus (Pad 1 der KiCad-Bibliothek) an +12 V')
+  is(cap('100u 25V', E, '+12V', { 1: 'GND', 2: '+12V' }), 'cap-polarity', 'error', 'Elko verpolt')
+  is(cap('100u 25V', 'Eigene:ELKO_8MM', '+12V', { 1: 'GND', 2: '+12V' }), 'cap-polarity', 'warn', 'Pluspol nicht gekennzeichnet und Pad 1 an Masse: nur Warnung')
+  is(cap('100u 25V', 'Eigene:ELKO_8MM', '+12V', { '-': 'GND', '+': '+12V' }), 'cap-polarity', 'ok', 'Pads mit + und − benannt')
+  ok(limitFindings(deratingChecks(cap('10u 25V X7R', 'Capacitor_SMD:C_0805_2012Metric')), { id: 'x', name: 'x' }).every(f => f.rule !== 'derate-bias'), 'Restkapazität meldet nur physics.ts, nicht doppelt')
+}
+
+console.log('Widerstände: Spannung je Baugröße, Leistung bei Temperatur, Ladeimpuls')
+{
+  // Yageo RC_L V.12 Tabelle 2: 0805 150 V, 1206 200 V. 230-V-Netz + 10 % = 253 V
+  const mains = (n: number, size: string) => build(['L', 'N', ...Array.from({ length: n - 1 }, (_, i) => `Z${i}`)], [['J1', '230V AC L/N', { 1: 'L', 2: 'N' }, { thru: true }], ...Array.from({ length: n }, (_, i): PartDef => [`R${i + 1}`, '470k', { 1: i ? `Z${i - 1}` : 'L', 2: i === n - 1 ? 'N' : `Z${i}` }, { lib: R(size) }])])
+  const a = is(mains(1, '0805'), 'derate-rvolt', 'error', 'ein 0805 direkt an 230 V')
+  ok(near(a?.value, 253) && a?.limit === 150, '253 V gegen 150 V')
+  const b = is(mains(2, '0805'), 'derate-rvolt', 'warn', 'zwei 0805 in Reihe an 230 V')
+  ok(near(b?.value, 126.5), 'je Widerstand die Hälfte: 126,5 V')
+  const c = is(mains(3, '0805'), 'derate-rvolt', 'ok', 'drei 0805 in Reihe an 230 V')
+  ok(near(c?.value, 253 / 3), 'je Widerstand ein Drittel: 84,3 V')
+  const chain = build(['+24V', 'M', 'GND'], [['R1', '1k', { 1: '+24V', 2: 'M' }, { lib: R('0805') }], ['R2', '3k', { 1: 'M', 2: 'GND' }, { lib: R('0805') }]])
+  // R2: 24 V · 3/4 = 18 V, 18²/3000 = 108 mW an 125 mW
+  const p = is(chain, 'derate-rpower', 'warn', '24-V-Teiler 1k/3k, R2 mit 108 von 125 mW', 'R2')
+  ok(near(p?.value, 0.108) && near(p?.limit, 0.125), 'Leistung 18²/3000 = 108 mW gegen 1/8 W')
+  is(build(['+5V', 'GND'], [['R1', '10k', { 1: '+5V', 2: 'GND' }, { lib: R('0402') }]]), 'derate-rpower', 'ok', '10 kΩ an 5 V: 2,5 mW')
+  is(build(['+12V', 'GND'], [['R1', '100', { 1: '+12V', 2: 'GND' }, { lib: R('2512') }]]), 'derate-rpower', 'error', '100 Ω an 12 V: 1,44 W im 2512 (1 W)')
+  ok(near(resPowerAt(0.125, 70), 0.125) && near(resPowerAt(0.125, 112.5), 0.0625) && resPowerAt(0.125, 155) === 0, 'zulässige Leistung: 70 °C voll, 112,5 °C halb, 155 °C null')
+  const hot = deratingChecks(chain, { profile: { ambient: 112.5 } }).find(x => x.rule === 'derate-rpower' && x.ref === 'R2')
+  ok(hot?.state === 'error', 'derselbe Teiler bei 112,5 °C Umgebung: überlastet')
+  const pull = is(build(['+3V3', 'INT_3V3'], [['R1', '10k', { 1: '+3V3', 2: 'INT_3V3' }, { lib: R('0402') }]]), 'derate-rvolt', 'ok', 'Pull-up an „INT_3V3"'); ok(near(pull?.value, 3.3), 'zählt mit 3,3 V (Signal auf Masse), nicht mit 0 V')
+  is(build(['+5V', '+5V_LAST'], [['R1', '0.1', { 1: '+5V', 2: '+5V_LAST' }, { lib: R('2512') }]]), 'derate-rpower', 'unknown', 'Messwiderstand zwischen gleichen Schienen ohne Strom')
+  is(build(['+5V', '+5V_LAST'], [['R1', '0.1', { 1: '+5V', 2: '+5V_LAST' }, { lib: R('2512') }]], { '+5V': 2, '+5V_LAST': 2 }), 'derate-rpower', 'ok', 'Messwiderstand 0,1 Ω mit 2 A: 0,4 W von 1 W')
+  // Ladeimpuls: 12 V über 1 Ω in 100 µF: 144 W Spitze; 10 Ω 2512: 14,4 W > 6,25 · 1 W; 47 Ω 2512: 3,1 W ≤ 6,25 W
+  const pulse = (r: string) => build(['+12V', 'X', 'GND'], [['R1', r, { 1: '+12V', 2: 'X' }, { lib: R('2512') }], ['C1', '100u 25V', { 1: 'X', 2: 'GND' }, { lib: E }]])
+  is(pulse('47'), 'derate-rpulse', 'ok', 'Ladewiderstand 47 Ω 2512 an 12 V')
+  is(pulse('10'), 'derate-rpulse', 'unknown', 'Ladewiderstand 10 Ω: nur mit Impulskennlinie zu beurteilen')
+}
+
+console.log('Halbleiter: Sperrspannung, Gate, Strom, Schutzdiode')
+{
+  const low = (v: string, mpn: string, i?: number) => build([v, 'OUT', 'GND', 'G', '+3V3'], [['Q1', mpn, { 1: 'G', 2: 'GND', 3: 'OUT' }, { lib: SOT }], ['L1', '100u', { 1: v, 2: 'OUT' }], ['U1', 'STM32G030', { 1: '+3V3', 2: 'GND', 3: 'G' }, { pins: { 1: 'VDD', 2: 'VSS', 3: 'PA1' } }]], i ? { OUT: i } : {})
+  const a = is(low('+12V', 'AO3400'), 'derate-vds', 'ok', 'AO3400 (30 V) schaltet 12 V')
+  ok(near(a?.value, 12) && a?.limit === 30, 'Sperrspannung kommt über die Last von der 12-V-Schiene')
+  is(low('+24V', 'SI2302'), 'derate-vds', 'error', 'SI2302 (20 V) an 24 V')
+  is(low('+24V', 'AO3400'), 'derate-vds', 'ok', 'AO3400 an 24 V: genau 80 %')
+  is(low('+12V', 'AO3400'), 'derate-vgs', 'ok', 'Gate mit 3,3 V vom Controller, erlaubt ±12 V')
+  is(low('+12V', 'AO3400'), 'derate-current', 'unknown', 'ohne eingetragenen Strom')
+  is(low('+12V', 'AO3400', 2), 'derate-current', 'ok', '2 A durch AO3400 (5,7 A)')
+  is(low('+12V', '2N7002', 2), 'derate-current', 'error', '2 A durch 2N7002 (0,3 A)')
+  // Gatetreiber an 12 V mit Ableitwiderstand nach Masse und Messwiderstand in der Source: Der Controller an 3,3 V hängt nur an GND mit und zählt nicht
+  const drv = build(['+12V', 'GND', 'G', 'S', 'OUT', '+3V3', 'PWM'], [['Q1', 'AO3400', { 1: 'G', 2: 'S', 3: 'OUT' }, { lib: SOT }], ['R1', '10k', { 1: 'G', 2: 'GND' }], ['R2', '10m', { 1: 'S', 2: 'GND' }], ['U1', 'TC4427', { 6: '+12V', 3: 'GND', 7: 'G', 2: 'PWM' }], ['U2', 'STM32G030', { 1: '+3V3', 2: 'GND', 3: 'PWM' }]])
+  ok(near(is(drv, 'derate-vgs', 'warn', 'AO3400 (±12 V) am 12-V-Gatetreiber')?.value, 12), 'Gate-Spannung = Versorgung des Treibers')
+  // P-Kanal-Schalter an 24 V: Gate über R2 und NPN nach Masse, R1 = 100k Gate–Source
+  const high = (v: string, mpn: string, r2: string, zen?: string) => build([v, 'OUT', 'GND', 'G', 'K', 'B'], [['Q1', mpn, { 1: 'G', 2: v, 3: 'OUT' }, { lib: SOT }], ['R1', '100k', { 1: v, 2: 'G' }], ['R2', r2, { 1: 'G', 2: 'K' }], ['Q2', 'MMBT3904', { 1: 'B', 2: 'GND', 3: 'K' }, { lib: SOT }], ...(zen ? [['D1', zen, { 1: v, 2: 'G' }] as PartDef] : [])])
+  const g = is(high('+24V', 'AO3401', '1k'), 'derate-vgs', 'error', 'AO3401 (±12 V) an 24 V, Gate voll nach Masse', 'Q1')
+  ok(near(g?.value, 24 * 100 / 101), 'Teiler 100k/1k: 23,8 V')
+  is(high('+24V', 'AO3401', '220k'), 'derate-vgs', 'ok', 'Teiler 100k/220k: 7,5 V', 'Q1')
+  is(high('+24V', 'AO3401', '1k', 'BZX84C10V0'), 'derate-vgs', 'ok', 'Z-Diode 10 V zwischen Gate und Source', 'Q1')
+  is(high('+12V', 'AO3401', '1k'), 'derate-vgs', 'warn', 'AO3401 an 12 V: 11,9 von 12 V', 'Q1')
+  // SOT-23-Belegung G S D, Drain über Messwiderstand
+  const f = fetNets(limitCtx(low('+12V', 'AO3400')), low('+12V', 'AO3400').footprints[0]); ok(f.g === 4 && f.s === 3 && f.d === 2, 'SOT-23: 1 = Gate, 2 = Source, 3 = Drain')
+  const dio = (v: string, mpn: string, i?: number) => build([v, 'VB', 'GND'], [['D1', mpn, { 1: 'VB', 2: v }, { lib: 'Diode_SMD:D_SMA' }]], i ? { [v]: i, VB: i } : {})
+  const s = diodeLimits(limitCtx(dio('+12V', 'SS210')), dio('+12V', 'SS210').footprints[0]); ok(s?.vr === 100 && s?.i === 2, 'SS210 = 2 A, 100 V')
+  is(dio('+12V', 'SS14'), 'derate-vrrm', 'ok', 'SS14 (40 V) an 12 V')
+  is(dio('+48V', 'SS14'), 'derate-vrrm', 'error', 'SS14 (40 V) an 48 V')
+  is(dio('+12V', 'SS14', 0.5), 'derate-current', 'ok', '0,5 A durch SS14 (1 A)')
+  is(dio('+12V', 'SS14', 2), 'derate-current', 'error', '2 A durch SS14 (1 A)')
+  const free = (i: number) => build(['+24V', 'OUT', 'GND', 'G'], [['Q1', 'AO3400', { 1: 'G', 2: 'GND', 3: 'OUT' }, { lib: SOT }], ['D1', 'SS54', { 1: '+24V', 2: 'OUT' }, { lib: 'Diode_SMD:D_SMA' }]], { '+24V': i, OUT: i })
+  is(free(6), 'derate-current', 'unknown', 'Freilaufdiode 5 A bei 6 A Laststrom: hängt vom Tastgrad ab', 'D1'); is(free(3), 'derate-current', 'ok', 'Freilaufdiode 5 A bei 3 A', 'D1')
+  const tvs = (v: string, t: string) => build([v, 'GND'], [['D1', t, { 1: v, 2: 'GND' }, { lib: 'Diode_SMD:D_SMB' }]])
+  is(tvs('+12V', 'SMBJ15A'), 'derate-tvs', 'ok', 'SMBJ15A an 12 V')
+  is(tvs('+24V', 'SMBJ15A'), 'derate-tvs', 'error', 'SMBJ15A an 24 V leitet dauernd')
+  is(tvs('+12V', 'SMBJ12A'), 'derate-tvs', 'ok', 'SMBJ12A an 12 V: genau VRWM')
+}
+
+console.log('Regler, Speicherdrossel, Spulen')
+{
+  // LM2596-5.0 an 24 V: ΔI = 5·(1 − 5/24)/(33 µH · 150 kHz) = 0,800 A; Spitze bei 2 A = 2,400 A
+  const buck = (l: string, props: Record<string, string>, i?: number) => build(['+24V', '+5V', 'SW', 'GND'], [['U1', 'LM2596-5.0', { 1: '+24V', 2: 'SW', 3: 'GND', 4: '+5V', 5: 'GND' }, { pins: { 1: 'VIN', 2: 'OUT', 3: 'GND', 4: 'FB', 5: 'ON/OFF' } }], ['L1', l, { 1: 'SW', 2: '+5V' }, { props }], ['D1', 'SS34', { 1: 'SW', 2: 'GND' }], ['C1', '100u 50V', { 1: '+24V', 2: 'GND' }, { lib: E, props: { 'Ripple Current': '1A' } }], ['C2', '220u 10V', { 1: '+5V', 2: 'GND' }, { lib: E }]], i ? { '+5V': i } : {})
+  const a = is(buck('33u', { 'Saturation Current': '4A' }, 2), 'derate-isat', 'ok', '33 µH mit 4 A Sättigung bei 2 A Last')
+  ok(near(a?.value, 2 + 0.7996 / 2, 0.01), `Spitzenstrom ${a?.value?.toFixed(3)} A, von Hand 2,400 A`)
+  is(buck('33u', { 'Saturation Current': '2.2A' }, 2), 'derate-isat', 'error', 'Sättigung 2,2 A bei 2,4 A Spitze')
+  is(buck('33u', {}, 2), 'derate-isat', 'unknown', 'ohne Sättigungsstrom')
+  const w = is(buck('33u', {}, 2), 'derate-ripple', 'ok', 'Welligkeit im Eingangselko'); ok(near(w?.value, 2 * Math.sqrt(5 / 24 * 19 / 24), 0.01), 'I(eff) = 2 A · √(D·(1−D)) = 0,812 A')
+  is(buck('33u', {}, 2.8), 'derate-regulator', 'warn', '2,8 A am LM2596 (3 A)')
+  is(buck('33u', {}, 1), 'derate-regulator', 'ok', '1 A am LM2596')
+  is(buck('33u', {}), 'derate-regulator', 'unknown', 'ohne eingetragenen Strom')
+  const fb = (i: number) => build(['+5V', 'VCC', 'GND'], [['FB1', '600R 1A', { 1: '+5V', 2: 'VCC' }]], { '+5V': i, VCC: i })
+  is(fb(0.5), 'derate-current', 'ok', '0,5 A durch Ferrit mit 1 A'); is(fb(1.5), 'derate-current', 'error', '1,5 A durch Ferrit mit 1 A')
+}
+
+console.log('Zusammenfassung: nicht geprüft ist nie in Ordnung')
+{
+  const b = build(['+12V', 'GND', 'X'], [['C1', '1u 25V', { 1: '+12V', 2: 'GND' }, { lib: C }], ['C2', '1u', { 1: '+12V', 2: 'GND' }, { lib: C }], ['C3', '1u 10V', { 1: '+12V', 2: 'GND' }, { lib: C }], ['C4', '1u 10V', { 1: '+12V', 2: 'GND' }, { lib: C }]])
+  const r = designReview(b), bad = r.filter(f => f.rule === 'derate-keramik')
+  ok(bad.length === 1 && bad[0].severity === 'error' && bad[0].refs!.join() === 'C3,C4', 'gleiche Verstöße zu einem Befund zusammengefasst')
+  const open = r.find(f => f.rule === 'derating-offen'), good = r.find(f => f.rule === 'derating-ok')
+  ok(open?.severity === 'info' && /C2/.test(open.detail) && /Nennspannung fehlt/.test(open.detail) && !/C2/.test(good?.detail.split('Restkapazität')[0] ?? ''), 'C2 ohne Nennspannung steht unter „nicht geprüft", nicht unter „in Ordnung"')
+  ok(good?.severity === 'ok' && /C1/.test(good.detail), 'C1 steht unter „in Ordnung"')
+  ok(r.every(f => f.source.length > 10), 'jeder Befund nennt eine Quelle')
+  const strict = deratingChecks(b, { profile: { mlcc: 0.4 } }).find(x => x.ref === 'C1'); ok(strict?.state === 'warn' && DERATING.mlcc === 0.8, 'Profil ändert den geforderten Anteil, nicht die Vorgabe')
+  // Dieselbe Überschreitung meldet auch parts/partChecks.ts: Listen mit beiden Prüfungen können sie weglassen
+  const pc = partChecks(b, new Map(b.footprints.map(f => [f.ref, classify(f)])), {}, {}).filter(f => /Spannungsfestigkeit/.test(f.title))
+  ok(pc.length === 2 && pc.every(f => coveredByReview(r, f)) && !coveredByReview(r, { ...pc[0], refs: ['C1'] }) && !coveredByReview(r, { title: 'U1: Eingangsspannung überschritten', refs: ['C3'] }), 'doppelte Meldungen aus partChecks werden erkannt, andere bleiben')
+  b.footprints[2].dnp = true; ok(!deratingChecks(b).some(x => x.ref === 'C3'), 'nicht bestückte Bauteile zählen nicht')
+}
+ok(near(avrVmin(16), 3.78) && avrVmin(20) === 4.5 && avrVmin(4) === 1.8 && near(avrVmin(10), 2.7), 'ATmega328P: 16 MHz erst ab 3,78 V (Datenblatt, lineare Grenze 2,7 V/10 MHz bis 4,5 V/20 MHz)')
+
+console.log(failed ? `${failed} FEHLER` : 'alles in Ordnung')
+process.exit(failed ? 1 : 0)

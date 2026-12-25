@@ -1,6 +1,6 @@
 // Layout: Prüfpunkte und Passermarken. Ein Klick schlägt Plätze vor (Ringe auf der Platine), Klick auf einen anderen
 // Ring wählt ihn, Klick woanders sucht dort; „Setzen" übernimmt als ein Rückgängig-Schritt und füllt die Flächen neu.
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { Board, Side, Vec2 } from '@core/model'
 import { isFiducial, isTestPoint } from '@core/model'
 import { removeItems } from '@core/edit/edit'
@@ -8,6 +8,7 @@ import { applyTestPoint, testPointFootprint, testPointPlan, tpLibId, TP_SIZES, t
 import { FID, FID_LIB_ID } from '@core/edit/fiducials'
 import { loadFootprint } from './partSource'
 import { useFiducialProposal } from './fiducialProposal'
+import { useNow, useOnce } from './asyncGuard'
 import { fmt } from './util'
 import { P } from './palette'
 
@@ -43,7 +44,7 @@ export function useTestpoints(o: {
   const [pend, setPend] = useState<{ base: Board; plan: TpPlan; pick: number } | null>(null)
   const [info, setInfo] = useState('')
   const [open, setOpen] = useState(false)
-  const cur = useRef(board); cur.current = board
+  const now = useNow({ board, pend }), once = useOnce()
   const fid = useFiducialProposal(board, b => o.apply(b))
   useEffect(() => { if (pend && pend.base !== board) { setPend(null); setInfo('Platine hat sich geändert – bitte neu vorschlagen.') } }, [board]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { o.requestDraw() }, [pend, fid.plan]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -61,17 +62,19 @@ export function useTestpoints(o: {
     void loadFootprint(tpLibId(d))
     show(testPointPlan(board, useNet, { d, side, near }), 0)
   }
-  const place = async () => {
+  // Während der Footprint lädt: ein zweites Enter setzte den Prüfpunkt doppelt, Esc oder ein anderer Ring gelten noch.
+  const place = () => once.run(async () => {
     if (!pend) return
-    const fp = await loadFootprint(tpLibId(pend.plan.d))
-    if (cur.current !== pend.base) { setPend(null); setInfo('Platine hat sich geändert – bitte neu vorschlagen.'); return }
-    const s = pend.plan.spots[pend.pick]; if (!s) return
-    const b = applyTestPoint(pend.base, pend.plan, fp ?? testPointFootprint(pend.plan.d), pend.pick)
+    const fp = await loadFootprint(tpLibId(pend.plan.d)), p = now.current?.pend
+    if (!p || p.plan !== pend.plan) return
+    if (now.current?.board !== p.base) { setPend(null); setInfo('Platine hat sich geändert – bitte neu vorschlagen.'); return }
+    const s = p.plan.spots[p.pick]; if (!s) return
+    const b = applyTestPoint(p.base, p.plan, fp ?? testPointFootprint(p.plan.d), p.pick)
     setPend(null); setInfo('')
-    o.setMsg(`${pend.plan.ref} an ${pend.plan.netName} gesetzt (${s.side === 'top' ? 'oben' : 'unten'}). Strg+Z nimmt ihn zurück.`)
+    o.setMsg(`${p.plan.ref} an ${p.plan.netName} gesetzt (${s.side === 'top' ? 'oben' : 'unten'}). Strg+Z nimmt ihn zurück.`)
     o.apply(b)
     o.select(b.footprints.length - 1)
-  }
+  })
   const other = () => { if (pend && pend.plan.spots.length > 1) { const pick = (pend.pick + 1) % pend.plan.spots.length; setPend({ ...pend, pick }); o.focus(pend.plan.spots[pick].at) } }
   const del = (fi: number) => { o.removed(fi); o.apply(removeItems(board, [{ k: 'fp', i: fi }])); o.setMsg(`${board.footprints[fi]?.ref || 'Bauteil'} gelöscht. Strg+Z holt es zurück.`) }
 

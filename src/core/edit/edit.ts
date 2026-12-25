@@ -1,8 +1,9 @@
 // Bearbeitungsfunktionen des Layout-Editors. Alle Funktionen sind rein: Sie geben eine neue Platine zurück und
 // lassen die alte unverändert – so funktioniert Rückgängig einfach über eine Liste früherer Stände.
-import type { Board, Footprint, Pad, Pour, Shape, Track, Vec2, Via } from '../model'
-import { isFiducial, isTestPoint } from '../model'
-import { add, angleOff, arcPoints, distToSegment, padPolygon, pointInPoly, rotate } from '../geom'
+import type { Board, Cutout, Footprint, Pad, Pour, Shape, Track, Vec2, Via } from '../model'
+import { isFiducial, isTestPoint, viaLayers, viaOn } from '../model'
+import { add, angleOff, arcPoints, distToSegment, padOutline, pointInPoly, rotate } from '../geom'
+import { ownOutline } from '../contour'
 const sub = (a: Vec2, b: Vec2): Vec2 => ({ x: a.x - b.x, y: a.y - b.y })
 
 export type Pick = { k: 'fp' | 'track' | 'via'; i: number }
@@ -25,8 +26,20 @@ function transformFootprint(b: Board, i: number, d: Vec2, deg: number): Board {
   }
   const footprints = b.footprints.slice(); footprints[i] = nf
   const models3d = f.ref && b.models3d ? b.models3d.map(m => m.ref === f.ref ? { ...m, at: tf(m.at), rot: m.rot + deg } : m) : b.models3d
-  return { ...b, footprints, models3d, edited: true }
+  return { ...b, footprints, models3d, ...ownAreas(b, f, tf), edited: true }
 }
+/** Sperrbereiche, die zu einem Bauteil gehören. Auf einem Nutzen gibt es denselben Bezeichner mehrmals: dann zählt das nächste Bauteil dieses Namens. */
+function ownArea(b: Board, f: Footprint): (c: Cutout) => boolean {
+  if (!f.ref || !b.pourCutouts?.some(c => c.part === f.ref)) return () => false
+  const twins = b.footprints.filter(q => q !== f && q.ref === f.ref)
+  return c => {
+    if (c.part !== f.ref || !twins.length) return c.part === f.ref
+    const n = c.poly.length || 1, x = c.poly.reduce((s, p) => s + p.x, 0) / n, y = c.poly.reduce((s, p) => s + p.y, 0) / n, d = (q: Footprint) => Math.hypot(q.at.x - x, q.at.y - y), mine = d(f)
+    return twins.every(q => mine <= d(q))
+  }
+}
+/** Sperrbereiche, die zu einem Bauteil gehören (Antennenfeld eines Moduls), ziehen mit ihm mit */
+const ownAreas = (b: Board, f: Footprint, to: (p: Vec2) => Vec2, layer = (l: string) => l): Partial<Board> => { const own = ownArea(b, f); return b.pourCutouts?.some(own) ? { pourCutouts: b.pourCutouts.map(c => own(c) ? { ...c, layer: layer(c.layer), poly: c.poly.map(to) } : c) } : {} }
 export const moveFootprint = (b: Board, i: number, d: Vec2) => d.x || d.y ? transformFootprint(b, i, d, 0) : b
 export const rotateFootprint = (b: Board, i: number, deg: number) => transformFootprint(b, i, { x: 0, y: 0 }, deg)
 
@@ -34,11 +47,12 @@ export function removeItems(b: Board, picks: Pick[]): Board {
   const idx = (k: Pick['k']) => new Set(picks.filter(p => p.k === k).map(p => p.i))
   const fp = idx('fp'), tr = idx('track'), vi = idx('via')
   if (!fp.size && !tr.size && !vi.size) return b
-  const refs = new Set([...fp].map(i => b.footprints[i]?.ref).filter(Boolean))
+  const refs = new Set([...fp].map(i => b.footprints[i]?.ref).filter(Boolean)), gone = [...fp].flatMap(i => b.footprints[i] ? [ownArea(b, b.footprints[i])] : [])
   return {
     ...b, edited: true,
     footprints: fp.size ? b.footprints.filter((_, i) => !fp.has(i)) : b.footprints,
     models3d: fp.size && b.models3d ? b.models3d.filter(m => !m.ref || !refs.has(m.ref)) : b.models3d,
+    ...(b.pourCutouts?.some(c => gone.some(own => own(c))) ? { pourCutouts: b.pourCutouts.filter(c => !gone.some(own => own(c))) } : {}),
     tracks: tr.size ? b.tracks.filter((_, i) => !tr.has(i)) : b.tracks,
     vias: vi.size ? b.vias.filter((_, i) => !vi.has(i)) : b.vias
   }
@@ -74,7 +88,7 @@ export function placeFootprint(b: Board, src: Footprint, at: Vec2, rot: number, 
     texts: src.texts.map(t => ({ ...t, text: src.ref && t.text === src.ref ? ref : t.text.replace(/REF\*\*|\$\{REFERENCE\}/g, ref) }))
   }
   const placed = transformFootprint({ ...b, footprints: [...b.footprints, fp] }, b.footprints.length, { x: at.x - src.at.x, y: at.y - src.at.y }, rot)
-  return { ...placed, edited: true }
+  return { ...placed, ...(b.pourCutouts ? { pourCutouts: b.pourCutouts } : {}), edited: true }
 }
 /** Legt ein Netz an (oder findet es) und gibt seinen Index zurück. */
 export function addNet(b: Board, name: string): { board: Board; net: number } {
@@ -113,7 +127,8 @@ export function adoptNet(b: Board, at: Vec2, layer: string | undefined, net: num
     const { k, layer: L } = todo.pop()!, id = k + '|' + (L ?? '*')
     if (seen.has(id)) continue
     seen.add(id)
-    vias.forEach((v, i) => { if (!v.net && key(v.at) === k) { vias[i] = { ...v, net }; changed = true; todo.push({ k }) } })
+    // ein Sackloch verbindet nur die Lagen, durch die es geht
+    vias.forEach((v, i) => { if (!v.net && key(v.at) === k && (!L || viaOn(v, L, b))) { vias[i] = { ...v, net }; changed = true; for (const layer of v.span ? viaLayers(v, b.copperLayers) : [undefined]) todo.push({ k, layer }) } })
     tracks.forEach((t, i) => {
       if (t.net || (L && t.layer !== L)) return
       const ka = key(t.a), kb = key(t.b)
@@ -143,12 +158,12 @@ export function corner45(a: Vec2, b: Vec2, diagFirst: boolean): Vec2 {
 /** Häufigste Leiterbahnbreite eines Netzes (sonst der ganzen Platine, sonst 0,25 mm). */
 export function usualWidth(b: Board, net: number): number {
   const count = (ts: Track[]) => { const m = new Map<number, number>(); for (const t of ts) m.set(t.w, (m.get(t.w) ?? 0) + 1); return [...m].sort((x, y) => y[1] - x[1])[0]?.[0] }
-  return count(b.tracks.filter(t => t.net === net)) ?? count(b.tracks) ?? 0.25
+  return count(b.tracks.filter(t => t.net === net)) ?? count(b.tracks) ?? b.rules?.trackStd ?? 0.25
 }
 export function usualVia(b: Board): { d: number; drill: number } {
   const m = new Map<string, number>(); for (const v of b.vias) { const k = v.d + '/' + v.drill; m.set(k, (m.get(k) ?? 0) + 1) }
   const k = [...m].sort((x, y) => y[1] - x[1])[0]?.[0]
-  if (!k) return { d: 0.6, drill: 0.3 }
+  if (!k) return b.rules?.viaStd ?? { d: 0.6, drill: 0.3 }
   const [d, drill] = k.split('/').map(Number); return { d, drill }
 }
 
@@ -159,7 +174,7 @@ const trackDist = (t: Track, p: Vec2) => {
   return d
 }
 const padHit = (f: Footprint, p: Vec2, layers: Set<string> | null) => f.pads.findIndex(pd => pd.type !== 'np_thru' && (!layers || pd.layers.some(l => layers.has(l)))
-  && pointInPoly(p.x, p.y, padPolygon(pd.at, pd.size, pd.rot, pd.shape, pd.rratio)))
+  && pointInPoly(p.x, p.y, padOutline(pd)))
 
 /** Umriss eines Bauteils (Pads und Grafik) als Rechteck – zum Anklicken und Hervorheben. */
 export function footprintBox(f: Footprint): [number, number, number, number] { return fpBox(f, /SilkS|Fab|CrtYd/) }
@@ -168,7 +183,7 @@ export function bodyBox(f: Footprint): [number, number, number, number] { return
 function fpBox(f: Footprint, layers: RegExp): [number, number, number, number] {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
   const ext = (p: Vec2) => { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y }
-  for (const p of f.pads) for (const q of padPolygon(p.at, p.size, p.rot, p.shape, p.rratio)) ext(q)
+  for (const p of f.pads) for (const q of padOutline(p)) ext(q)
   for (const g of f.graphics) {
     if (!layers.test(g.layer)) continue
     const s = g.shape
@@ -179,9 +194,11 @@ function fpBox(f: Footprint, layers: RegExp): [number, number, number, number] {
   return [x0, y0, x1, y1]
 }
 
+/** Sackloch oder verdecktes Via nur anfassen, wenn wenigstens eine seiner Lagen eingeblendet ist */
+const viaSeen = (b: Board, v: Via, visible: Set<string>) => !v.span || viaLayers(v, b.copperLayers).some(l => visible.has(l))
 /** Was liegt unter dem Punkt? Reihenfolge: Via, Leiterbahn (sichtbare Lagen, aktive zuerst), Bauteil. */
 export function pickAt(b: Board, p: Vec2, tol: number, visible: Set<string>, active: string): Pick | null {
-  for (let i = b.vias.length - 1; i >= 0; i--) if (Math.hypot(b.vias[i].at.x - p.x, b.vias[i].at.y - p.y) <= b.vias[i].d / 2 + tol) return { k: 'via', i }
+  for (let i = b.vias.length - 1; i >= 0; i--) if (Math.hypot(b.vias[i].at.x - p.x, b.vias[i].at.y - p.y) <= b.vias[i].d / 2 + tol && viaSeen(b, b.vias[i], visible)) return { k: 'via', i }
   let best = -1, bestD = Infinity
   b.tracks.forEach((t, i) => {
     if (!visible.has(t.layer)) return
@@ -210,9 +227,9 @@ export function snapAt(b: Board, p: Vec2, tol: number, visible: Set<string>, net
     const cu = pd.layers.filter(l => l.endsWith('.Cu'))
     if (!cu.some(l => visible.has(l))) continue
     const d = Math.hypot(pd.at.x - p.x, pd.at.y - p.y)
-    if (d <= tol || pointInPoly(p.x, p.y, padPolygon(pd.at, pd.size, pd.rot, pd.shape, pd.rratio))) take({ at: pd.at, net: pd.net, layer: cu.length === 1 ? cu[0] : undefined, kind: 'pad', pad: [fi, pi] }, d * 0.5)
+    if (d <= tol || pointInPoly(p.x, p.y, padOutline(pd))) take({ at: pd.at, net: pd.net, layer: cu.length === 1 ? cu[0] : undefined, kind: 'pad', pad: [fi, pi] }, d * 0.5)
   }
-  for (const v of b.vias) { if (!ok(v.net)) continue; const d = Math.hypot(v.at.x - p.x, v.at.y - p.y); if (d <= Math.max(tol, v.d / 2)) take({ at: v.at, net: v.net, kind: 'via' }, d * 0.5) }
+  for (const v of b.vias) { if (!ok(v.net) || !viaSeen(b, v, visible)) continue; const d = Math.hypot(v.at.x - p.x, v.at.y - p.y); if (d <= Math.max(tol, v.d / 2)) take({ at: v.at, net: v.net, kind: 'via' }, d * 0.5) }
   for (const t of b.tracks) {
     if (!visible.has(t.layer) || !ok(t.net)) continue
     for (const e of [t.a, t.b]) { const d = Math.hypot(e.x - p.x, e.y - p.y); if (d <= Math.max(tol, t.w / 2)) take({ at: e, net: t.net, layer: t.layer, kind: 'track' }, d * 0.7) }
@@ -253,25 +270,31 @@ export function trackPath(b: Board, i: number): { tracks: number[]; vias: number
   const key = (p: Vec2) => Math.round(p.x * 1000) + ':' + Math.round(p.y * 1000)
   const ends = new Map<string, number[]>()
   b.tracks.forEach((t, k) => { if (t.net !== t0.net) return; for (const e of [t.a, t.b]) { const a = ends.get(key(e)); if (a) a.push(k); else ends.set(key(e), [k]) } })
-  const viaAt = new Map<string, number>()
-  b.vias.forEach((v, k) => { if (v.net === t0.net) viaAt.set(key(v.at), k) })
+  const viaAt = new Map<string, number[]>()
+  b.vias.forEach((v, k) => { if (v.net === t0.net) { const l = viaAt.get(key(v.at)); if (l) l.push(k); else viaAt.set(key(v.at), [k]) } })
+  /** Vias an der Stelle, die von dieser Lage aus erreichbar sind (auch übereinander gesetzte Sacklöcher), und ihre Lagen */
+  const through = (k: string, layer: string): { vias: number[]; on: Set<string> } | null => {
+    const all = viaAt.get(k); if (!all) return null
+    const on = new Set([layer]), got = new Set<number>()
+    for (let grew = true; grew;) { grew = false; for (const v of all) { const l = viaLayers(b.vias[v], b.copperLayers); if (!got.has(v) && l.some(x => on.has(x))) { got.add(v); l.forEach(x => on.add(x)); grew = true } } }
+    return got.size ? { vias: [...got], on } : null
+  }
   const pads = new Set<string>()
   for (const f of b.footprints) for (const p of f.pads) pads.add(key(p.at))
   const run = new Set([i]), vias = new Set<number>(), todo = [i]
   while (todo.length) {
     const t = b.tracks[todo.pop()!]
     for (const e of [t.a, t.b]) {
-      const k = key(e), at = ends.get(k) ?? []
+      const k = key(e), v = through(k, t.layer), at = (ends.get(k) ?? []).filter(j => !v || v.on.has(b.tracks[j].layer))
       if (pads.has(k)) continue
-      const v = viaAt.get(k)
       // an einem Via: weiter, wenn höchstens eine Bahn je Lage dort endet (Lagenwechsel ohne Abzweig)
-      if (v !== undefined) {
+      if (v) {
         const perLayer = new Map<string, number>()
         for (const j of at) perLayer.set(b.tracks[j].layer, (perLayer.get(b.tracks[j].layer) ?? 0) + 1)
         if ([...perLayer.values()].some(n => n > 1) || at.length > 2) continue
-        vias.add(v)
+        v.vias.forEach(i => vias.add(i))
       } else if (at.filter(j => b.tracks[j].layer === t.layer).length !== 2) continue // Abzweig oder Ende
-      for (const j of at) if (!run.has(j) && (v !== undefined || b.tracks[j].layer === t.layer)) { run.add(j); todo.push(j) }
+      for (const j of at) if (!run.has(j) && (v || b.tracks[j].layer === t.layer)) { run.add(j); todo.push(j) }
     }
   }
   return { tracks: [...run], vias: [...vias] }
@@ -307,16 +330,16 @@ export function moveItems(b: Board, picks: Pick[], d: Vec2, anyAngle = !!b.rules
   // Woran hängt ein Leiterbahnende? Pad (Punkt liegt im Pad, gleiches Netz, gleiche Lage) oder Via (gleiche Stelle, gleiches Netz)
   const padsOf = new Map<number, { fi: number; pd: Pad; poly?: Vec2[] }[]>()
   b.footprints.forEach((f, fi) => { for (const pd of f.pads) if (pd.net > 0 && pd.type !== 'np_thru') { const l = padsOf.get(pd.net) ?? []; l.push({ fi, pd }); padsOf.set(pd.net, l) } })
-  const viaAt = new Map<string, boolean>()
-  b.vias.forEach((v, i) => { const key = v.net + '|' + k(v.at); viaAt.set(key, (viaAt.get(key) ?? false) || vi.has(i)) })
+  const viaAt = new Map<string, number[]>()
+  b.vias.forEach((v, i) => { const key = v.net + '|' + k(v.at), l = viaAt.get(key); if (l) l.push(i); else viaAt.set(key, [i]) })
   const anchor = (t: Track, p: Vec2): 'moved' | 'fixed' | null => {
-    const v = viaAt.get(t.net + '|' + k(p))
-    if (v !== undefined) return v ? 'moved' : 'fixed'
+    const v = viaAt.get(t.net + '|' + k(p))?.filter(i => viaOn(b.vias[i], t.layer, b))
+    if (v?.length) return v.some(i => vi.has(i)) ? 'moved' : 'fixed'
     for (const c of padsOf.get(t.net) ?? []) {
       if (c.pd.type !== 'thru' && !c.pd.layers.includes(t.layer)) continue
       const r = Math.max(c.pd.size.x, c.pd.size.y)
       if (Math.abs(p.x - c.pd.at.x) > r || Math.abs(p.y - c.pd.at.y) > r) continue
-      c.poly ??= padPolygon(c.pd.at, c.pd.size, c.pd.rot, c.pd.shape, c.pd.rratio)
+      c.poly ??= padOutline(c.pd)
       if (pointInPoly(p.x, p.y, c.poly) || Math.hypot(p.x - c.pd.at.x, p.y - c.pd.at.y) < 1e-3) return fps.has(c.fi) ? 'moved' : 'fixed'
     }
     return null
@@ -353,22 +376,31 @@ export function moveItems(b: Board, picks: Pick[], d: Vec2, anyAngle = !!b.rules
 }
 
 const flipLayer = (l: string) => l.startsWith('F.') ? 'B.' + l.slice(2) : l.startsWith('B.') ? 'F.' + l.slice(2) : l
-/** Setzt ein Bauteil auf die andere Platinenseite: gespiegelt um die senkrechte Achse durch seinen Ursprung, Lagen getauscht. */
+/**
+ * Setzt ein Bauteil auf die andere Platinenseite: gespiegelt um die senkrechte Achse durch seinen Ursprung, Lagen getauscht.
+ * Lokale Koordinaten und Drehung folgen der Vereinbarung von KiCad (siehe sideView): Die Bauform wird an ihrer x-Achse
+ * gespiegelt und um 180° − Winkel gedreht – auf der Platine ist das dieselbe Spiegelung.
+ */
 export function flipFootprint(b: Board, i: number): Board {
   const f = b.footprints[i]
   if (!f) return b
-  const mx = (p: Vec2): Vec2 => ({ x: 2 * f.at.x - p.x, y: p.y }), lx = (p: Vec2): Vec2 => ({ x: -p.x, y: p.y })
+  const mx = (p: Vec2): Vec2 => ({ x: 2 * f.at.x - p.x, y: p.y }), ly = (p: Vec2): Vec2 => ({ x: p.x, y: -p.y })
+  const turn = (deg: number) => (((180 - deg) % 360) + 360) % 360
   const side = f.side === 'top' ? 'bottom' as const : 'top' as const
   const nf: Footprint = {
-    ...f, side, rot: -f.rot,
-    pads: f.pads.map(p => ({ ...p, at: mx(p.at), local: lx(p.local), rot: -p.rot, layers: p.layers.map(flipLayer) })),
+    ...f, side, rot: turn(f.rot),
+    pads: f.pads.map(p => ({
+      ...p, at: mx(p.at), local: ly(p.local), rot: turn(p.rot), layers: p.layers.map(flipLayer), ...(p.bare ? { bare: p.bare.map(flipLayer) } : {}),
+      ...(p.poly ? { poly: p.poly.map(ly) } : {}), ...(p.drill?.off ? { drill: { ...p.drill, off: ly(p.drill.off) } } : {})
+    })),
     graphics: f.graphics.map(g => ({ layer: flipLayer(g.layer), shape: mapShape(g.shape, mx) })),
-    localGraphics: f.localGraphics.map(g => ({ layer: flipLayer(g.layer), shape: mapShape(g.shape, lx) })),
-    texts: f.texts.map(t => ({ ...t, layer: flipLayer(t.layer), at: mx(t.at), rot: -t.rot, mirror: !t.mirror, justify: t.justify === 'left' ? 'right' as const : t.justify === 'right' ? 'left' as const : t.justify }))
+    localGraphics: f.localGraphics.map(g => ({ layer: flipLayer(g.layer), shape: mapShape(g.shape, ly) })),
+    ...(f.solids ? { solids: f.solids.map(s => ({ ...s, pts: s.pts.map(ly) })) } : {}),
+    texts: f.texts.map(t => ({ ...t, layer: flipLayer(t.layer), at: mx(t.at), rot: -t.rot, mirror: !t.mirror })) // linksbündig bleibt linksbündig: Gespiegelte Schrift läuft vom Ankerpunkt aus schon in die andere Richtung
   }
   const footprints = b.footprints.slice(); footprints[i] = nf
-  const models3d = f.ref && b.models3d ? b.models3d.map(m => m.ref === f.ref ? { ...m, at: mx(m.at), rot: -m.rot, side } : m) : b.models3d
-  return { ...b, footprints, models3d, edited: true }
+  const models3d = f.ref && b.models3d ? b.models3d.map(m => m.ref === f.ref ? { ...m, at: mx(m.at), rot: turn(m.rot), side } : m) : b.models3d
+  return { ...b, footprints, models3d, ...ownAreas(b, f, mx, flipLayer), edited: true }
 }
 
 // ---------- Platinenumriss ----------
@@ -377,7 +409,7 @@ const boxOf = (pts: Vec2[]) => { const bb = { minX: Infinity, minY: Infinity, ma
 /** Ersetzt die Außenkontur (mindestens drei Ecken). Ausschnitte bleiben erhalten. */
 export function setOutline(b: Board, pts: Vec2[]): Board {
   if (pts.length < 3) return b
-  return { ...b, outline: [pts, ...b.outline.slice(1)], bbox: boxOf(pts), edited: true }
+  return { ...ownOutline(b), outline: [pts, ...b.outline.slice(1)], bbox: boxOf(pts), edited: true }
 }
 export const rectOutline = (x: number, y: number, w: number, h: number): Vec2[] => [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }]
 /** Rechteck mit abgerundeten Ecken (Radius r) als Vieleck. */

@@ -114,6 +114,27 @@ const usdIn = (t: string) => { const m = /\+(\d+),(\d\d) \$ je Platine/.exec(t);
   ok(r7.p.state === 'fertig' && r7.p.revisable === true && r7.p.folder === r1.p.folder && r7.p.score?.score === r1.p.score?.score && /Abgebrochen/.test(r7.p.message ?? '') && !r7.calls.includes('build_design') && r7.p.log.some(l => /Nachtrag ist verworfen/.test(l.text)), `Abbruch während der Rückfrage zum Nachtrag: Entwurf bleibt, wie er war (${r7.p.state}, Ordner ${r7.p.folder ?? '–'}, ${r7.p.message})`)
 }
 {
+  // A-165: Eine Bemerkung ohne Änderung hält den laufenden Entwurf nicht auf; nur echte Änderungen planen neu
+  const text = 'ESP32 Steuerung an 12 V mit 2 Relais je 1 A'
+  /** Nachträge der Reihe nach, je einer nach jedem Bauen */
+  const during = (list: string[][], opts: Partial<EntwurfOptions> = {}) => {
+    let built = 0, sent = 0
+    return runFast(text, (q, o, c) => c ? 'Ohne Ergänzungen' : o[0], { onCall: n => { if (n === 'build_design') built++ }, notes: () => sent < built && sent < list.length ? list[sent++] : [] }, opts)
+  }
+  const count = (r: Awaited<ReturnType<typeof runFast>>, name: string) => r.calls.filter(c => c === name).length
+  const n1 = await during([['das sieht ja schon gut aus', 'danke!']])
+  ok(n1.p.state === 'fertig' && count(n1, 'plan_design') === 1 && count(n1, 'build_design') === 1 && n1.asked.filter(q => /So bauen/.test(q)).length === 1 && n1.p.log.filter(l => /nichts erkannt/.test(l.text)).length === 2 && !n1.p.log.some(l => /plane ab der Architektur neu/.test(l.text)), 'Bemerkung während des Laufs: im Protokoll beantwortet, Entwurf läuft weiter ohne neue Freigabe')
+  const n2 = await during([['doch 24 V', 'nein, doch 12 V']])
+  ok(n2.p.state === 'fertig' && count(n2, 'build_design') === 1 && n2.p.req?.power.vMax === n1.p.req?.power.vMax, 'zwei Nachträge, die sich aufheben: keine Neuplanung')
+  const n3 = await during([['doch 24 V'], ['10 Stück']])
+  ok(n3.p.state === 'fertig' && count(n3, 'build_design') === 3 && n3.p.req!.power.vMax > 20 && n3.p.req?.qty === 10, 'zwei echte Änderungen nacheinander: je einmal neu geplant, beide gelten')
+  // eine Änderung je Neubau, ohne Ende: Es hört mit einer Erklärung auf, und der letzte Stand lässt sich fortsetzen
+  const n4 = await during(Array.from({ length: 20 }, (_, i) => [`${i + 20} Stück`]))
+  ok(n4.p.state === 'fehler' && /Nach 9 Änderungen/.test(n4.p.message ?? '') && n4.p.revisable === true && n4.p.req?.qty === 28 && count(n4, 'build_design') === 9, `neun Änderungen in einem Lauf: verständliche Meldung (${n4.p.message})`)
+  const n5 = await runFast(text, (q, o, c) => c ? 'Ohne Ergänzungen' : o[0], {}, { resume: { last: n4.p, note: '30 Stück' } })
+  ok(n5.p.state === 'fertig' && n5.p.req?.qty === 30, 'danach geht es mit einem Nachtrag weiter')
+}
+{
   // flow#1: Abbrechen an „So bauen?" → ein Nachtrag fragt die Freigabe erneut, ohne sie wird nichts gebaut
   const text = 'ESP32 mit USB-C und 2 Relais je 1 A'
   const no = (q: string, o: string[], c?: ChooseSpec) => c ? 'Ohne Ergänzungen' : /So bauen/.test(q) ? 'Abbrechen' : o[0]
@@ -731,7 +752,7 @@ if (lauf1) {
   // Rückmeldung des Nutzers (Dimmer mit ESP8266, 4 × 6 A, gemeinsame Masse): Der Controller ist wählbar, die eigene Antwort
   // wird gelesen (und ehrlich abgelehnt, wenn sie nicht baubar ist), Sperren kommen VOR dem Mitdenken, und „bestellfertig"
   // steht nicht allein da, wenn der Auftrag nur teilweise umgesetzt ist.
-  const { gradeLine, describe } = await import('../src/assistant/entwurf')
+  const { gradeLine, describe, betterScore, scoreBasis } = await import('../src/assistant/entwurf')
   // Seit Arbeitspaket C ist der High-Side-Schalter baubar; der Ablauf „nicht baubar → Rückfrage → Ersatz" wird hier mit
   // ausgeschaltetem Baustein geprüft (LOAD_SWITCH.high), der echte Dimmer-Lauf mit High-Side steht am Ende des Blocks.
   LOAD_SWITCH.high = false
@@ -756,6 +777,11 @@ if (lauf1) {
   ok(/^90 Punkte – Layout bestellfertig, Auftrag teilweise \(\d von \d\)$/.test(bew) && /^Layout bestellfertig, Auftrag nur teilweise/.test(r.p.message ?? '') && r.p.coverage?.complete === false, `Phase „Bewerten" ehrlich: ${bew}`)
   ok(gradeLine({ score: 87, grade: 'bestellfertig' }, { complete: true, covered: 4, total: 4 }) === '87 Punkte – bestellfertig' && gradeLine({ score: 87, grade: 'bestellfertig' }) === '87 Punkte – bestellfertig'
     && gradeLine({ score: 87, grade: 'bestellfertig' }, { complete: false, covered: 3, total: 4 }) === '87 Punkte – Layout bestellfertig, Auftrag teilweise (3 von 4)', 'gradeLine: „bestellfertig" allein nur bei ganz abgedecktem Auftrag')
+  { // Sperren vor Punkten: ein Kurzschluss mehr wiegt schwerer als jede Punktzahl
+    const v = (score: number, open: number, bad: number) => ({ score, facts: { openConnections: open }, gates: Array.from({ length: 3 }, (_, i) => ({ ok: i >= bad, title: 'g', detail: '' })) })
+    ok(!betterScore(v(95, 0, 1), v(60, 0, 0)) && betterScore(v(60, 0, 0), v(95, 0, 1)) && betterScore(v(40, 0, 2), v(90, 1, 0)) && betterScore(v(70, 0, 0), v(60, 0, 0)) && !betterScore(v(60.2, 0, 0), v(60, 0, 0)), 'Verbesserungsrunde: offen, dann Sperren, dann Punkte')
+    ok(/Eine Sperre/.test(scoreBasis({ score: 41, facts: { blockedGates: 1, pointsBeforeGates: 82, checkedPoints: 95 } })) && /Nur 95/.test(scoreBasis({ score: 82, facts: { blockedGates: 0, checkedPoints: 95 } })) && scoreBasis({ score: 90, facts: { blockedGates: 0, checkedPoints: 100 } }) === '', 'Bericht nennt Sperren und Prüfabdeckung')
+  }
   ok(/Mikrocontroller STM32 \(fehlt im Baukasten, ersetzt durch ESP32-S3\)/.test(r.reports[0] ?? '') && /6 A je Lastausgang/.test(r.reports[0] ?? ''), 'Bericht nennt die ersetzten Wünsche unter Auftragserfüllung')
   // der Auftrag des Nutzers: Der ESP8266 wird gebaut, keine Controller-Frage, kein Ersatz
   const r8 = await runFast(T8, (q, o, c) => c ? 'Ohne Ergänzungen'

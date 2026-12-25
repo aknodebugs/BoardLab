@@ -59,6 +59,30 @@ ok(mr.mech.some(m => m.level === 'error' && /Raster/.test(m.text)), 'Mechanik: R
 const T = mk(hdr('J8', 'Connector_PinSocket_2.54mm:PinSocket_1x04_P2.54mm_Vertical', 2.54, [1, 2, 3, 4]), n6)
 ok(checkMate(P, 'J5', T, 'J8', 'straight').mech.some(m => m.level === 'warn' && /Pinzahl verschieden: 6 gegen 4/.test(m.text)), 'Mechanik: 6 auf 4 Pins = Warnung (kleiner Stecker in größerer Buchse kann gewollt sein)')
 
+// (c2) Stift/Buchse, gedrehte Footprints, Unterseite, Kupferfläche, Signalnamen, Toleranz
+{
+  const g = (lib: string) => connInfo(mk(hdr('J1', lib, 2.54, [1, 2]), n6), hdr('J1', lib, 2.54, [1, 2])).gender
+  ok(g('x:PinHeader_1x04_P2.54mm F1') === 'male' && g('x:PinHeader_1x04_P2.54mm F2') === 'male' && g('x:Conn_1x04_F') === 'female' && g('x:Female Header 1x4') === 'female', 'PinHeader … F1/F2 bleibt Stiftleiste, Kürzel _F ist Buchse')
+  // J9: derselbe 2×3-Stecker, im Footprint um 90° gedreht gezeichnet; die Zuordnung darf sich dadurch nicht ändern
+  const turn = (f: Footprint, r: (x: number, y: number) => [number, number]): Footprint => ({ ...f, pads: f.pads.map(p => { const [x, y] = r(p.local.x, p.local.y); return { ...p, local: { x, y }, at: { x, y } } }) })
+  const all = (m: Map<string, string | undefined>) => ['1', '2', '3', '4', '5', '6'].map(k => m.get(k)).join()
+  for (const [w, r] of [['90°', (x, y) => [-y, x]], ['270°', (x, y) => [y, -x]], ['180°', (x, y) => [-x, -y]]] as [string, (x: number, y: number) => [number, number]][]) {
+    const T2 = mk(turn(hdr('J9', 'PinHeader_2x03', 2.54, [1, 2, 3, 4, 5, 6]), r), n6), it = connInfo(T2, T2.footprints[0])
+    ok(all(pairPins(ip, it, 'mirror')) === '2,1,4,3,6,5' && all(pairPins(ip, it, 'reverse')) === '5,6,3,4,1,2', `Gegenfootprint um ${w} gedreht: gleiche Zuordnung (${all(pairPins(ip, it, 'mirror'))} / ${all(pairPins(ip, it, 'reverse'))})`)
+  }
+  const bot = turn({ ...hdr('J9', 'PinHeader_2x03', 2.54, [1, 2, 3, 4, 5, 6]), side: 'bottom' }, (x, y) => [x, -y]), ib2 = connInfo(mk(bot, n6), bot)
+  ok(all(pairPins(ip, ib2, 'mirror')) === '2,1,4,3,6,5', 'Gegenstecker auf der Unterseite: gleiche Zuordnung')
+  const one = (net: string, extra: Partial<Board> = {}) => ({ ...mk(hdr('J1', 'PinHeader_1x02', 2.54, [1, 2]), ['', net, 'GND']), ...extra }) as Board
+  const j = (a: string, b: string, ea: Partial<Board> = {}) => { const t = { tracks: [1, 1].map(n => ({ a: { x: 0, y: 0 }, b: { x: 1, y: 0 }, w: 0.2, layer: 'F.Cu', net: n })) } as Partial<Board>; return checkMate(one(a, { ...t, ...ea }), 'J1', one(b, t), 'J1', 'straight').rows[0] }
+  const zone = { tracks: [], zones: [{ layer: 'F.Cu', net: 1, filled: true, polys: [[{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 5 }]] }] } as unknown as Partial<Board>
+  ok(j('SIG', 'SIG', { tracks: [] }).fa.kind === 'nc' && j('SIG', 'SIG', zone).fa.kind === 'signal', 'Pin nur an einer Kupferfläche ist belegt')
+  ok(j('SPI_MOSI', 'SPI_MOSI').level === 'ok' && j('MOSI', 'MISO').level === 'warn' && j('SDA', 'SCL').level === 'warn', 'MOSI auf MOSI passt, MOSI auf MISO und SDA auf SCL nicht')
+  ok(j('UART_TX', 'UART_TX').level === 'warn' && !/Sender/.test(j('LED_TX', 'LED_TX').text) && !/gekreuzt/.test(j('TX_EN', 'RX_EN').text), 'TX auf TX gemeldet; LED_TX und TX_EN sind keine Datenleitungen')
+  ok(j('+5V', '4V55').level === 'warn' && j('+5V', '+4.9V').level === 'ok' && j('+5V', '+3V3').level === 'error', '5 V auf 4,55 V: Warnung; 4,9 V in Ordnung; 3,3 V Fehler')
+  const dup = mk({ ...hdr('J1', 'PinHeader', 2.54, [1, 2, 3]), pads: [pad('1', 0, 0, 1), pad('1', 2, 0, 2), pad('2', 0, 2.54, 3)] }, n6)
+  ok(connInfo(dup, dup.footprints[0]).twice?.join() === '1', 'gleiche Pinnummer an zwei Netzen wird gemeldet')
+}
+
 // (d) Verweis im Projekt, MCP
 const withM: Board = { ...A, mates: [{ path: 'C:/Platinen/Sensor.boardlab', name: 'Sensorplatine', ref: 'J1', otherRef: 'J2', mode: 'custom', map: { '1': '1', '2': '3' } }] }
 const re = loadProject(saveProject(withM))

@@ -40,7 +40,7 @@ self.onmessage = async (e: MessageEvent<CaseJob>) => {
       post({ type: 'file', id: job.id, bytes, info: t.info }, [bytes.buffer])
     } else if (job.kind === 'heat') {
       // Wärme im Gehäuse: Knotennetz + Platinen-Thermik (rechnet hier, nicht im Fenster)
-      const r = caseHeat(job.board, normalizeCase(job.settings), job.geo, job.parts)
+      const s = normalizeCase(job.settings), r = caseHeat(job.board, s, job.geo, job.parts, { lage: s.heat.lage })
       post({ type: 'heat', id: job.id, result: r }, r.board ? [r.board.field.buffer] : [])
     } else if (job.kind === 'collide') {
       const d = deriveCase(job.board, normalizeCase(job.settings))

@@ -5,6 +5,18 @@ import { searchTopics } from './help/topics'
 
 export interface Command { id: string; label: string; group: string; keys?: string; hint?: string; run: () => void }
 
+/** Werkzeuge der 3D-Ansicht: Kennung, Name des Knopfs in der Leiste (viewTools.tsx), Befehl, Suchwörter */
+export const VIEW_CMDS: readonly (readonly [string, string, string, string])[] = [
+  ['xray', 'Röntgenbild', 'Röntgenbild: Kupferlagen und Vias zeigen', 'durchsichtig innenlagen kupfer lagen 3d'],
+  ['explode', 'Lagen auseinander', 'Lagen auseinanderziehen', 'explosion schichten lagenaufbau 3d'],
+  ['measure', 'Messen', 'Abstand und Bauhöhe messen', 'maß lineal länge höhe entfernung mm 3d'],
+  ['keep', 'Sperrbereiche', 'Sperrbereiche zeigen', 'keepout verbot sperrfläche 3d'],
+  ['dim', 'Bauteile abblenden', 'Bauteile abblenden', 'durchscheinend transparent ausblenden 3d'],
+  ['tags', 'Beschriften', 'Bauteile beschriften', 'schilder bezeichner wert namen 3d'],
+  ['pop', 'Bestücken', 'Bestücken Schritt für Schritt', 'löten reihenfolge aufbau einbauen 3d'],
+  ['pic', 'Bild speichern', 'Bild der 3D-Ansicht speichern', 'foto png screenshot export auflösung 3d']
+]
+
 /** Trefferwert: alle Wörter müssen vorkommen; Wortanfänge und Treffer im Namen zählen mehr. */
 export function scoreCommand(c: Pick<Command, 'label' | 'group' | 'hint'>, q: string): number {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean)

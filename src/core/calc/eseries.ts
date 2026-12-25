@@ -76,27 +76,40 @@ export interface DividerHit {
 export function findDivider(a: { ratio: number; series: ESeries; sum: number; rmin?: number; rmax?: number; n?: number }): DividerHit[] {
   const vals = E_VALUES[a.series], rmin = a.rmin ?? 10, rmax = a.rmax ?? 10e6, n = a.n ?? 5
   if (!(a.ratio > 0 && a.ratio < 1) || !(a.sum > 0)) return []
-  const all: (DividerHit & { dist: number })[] = []
-  for (const m1 of vals) for (const m2 of vals) for (const k of [-1, 0, 1]) {
-    const s0 = m1 + m2 * 10 ** k
-    const d = Math.round(Math.log10(a.sum / s0))
-    for (const dd of [d - 1, d, d + 1]) {
-      const r1 = eValue(m1, dd), r2 = eValue(m2, dd + k)
-      if (r1 < rmin || r2 < rmin || r1 > rmax || r2 > rmax) continue
-      const sum = r1 + r2, ratio = r2 / sum
-      all.push({ r1, r2, ratio, sum, err: ratio / a.ratio - 1, dist: Math.abs(Math.log(sum / a.sum)) })
+  // Verhältnis und Abweichung hängen nur vom Mantissenpaar ab: erst alle Abweichungen, dann nur die kleinsten ausrechnen
+  const pairs = vals.length * vals.length * 3, errs = new Float64Array(pairs)
+  let at = 0
+  for (const m1 of vals) for (const m2 of vals) for (const k of [-1, 0, 1]) { const q = m2 * 10 ** k; errs[at++] = Math.abs(q / (m1 + q) / a.ratio - 1) }
+  const sorted = errs.slice().sort()
+  const best = (limit: number): DividerHit[] => {
+    const all: (DividerHit & { dist: number })[] = []
+    let i = 0
+    for (const m1 of vals) for (const m2 of vals) for (const k of [-1, 0, 1]) {
+      if (errs[i++] > limit) continue
+      const d = Math.round(Math.log10(a.sum / (m1 + m2 * 10 ** k)))
+      for (const dd of [d - 1, d, d + 1]) {
+        const r1 = eValue(m1, dd), r2 = eValue(m2, dd + k)
+        if (r1 < rmin || r2 < rmin || r1 > rmax || r2 > rmax) continue
+        const sum = r1 + r2, ratio = r2 / sum
+        all.push({ r1, r2, ratio, sum, err: ratio / a.ratio - 1, dist: Math.abs(Math.log(sum / a.sum)) })
+      }
     }
+    // je Mantissenpaar nur die Dekade mit der Summe am nächsten am Wunsch. Dasselbe Verhältnis aus verschiedenen Dekaden
+    // (44,2/106,1 und 442/1061) weicht nur im Rundungsrest ab (~1e-16) – das zählt als gleich, dann entscheidet die Summe.
+    all.sort((x, y) => { const de = Math.abs(x.err) - Math.abs(y.err); return Math.abs(de) > 1e-12 ? de : x.dist - y.dist })
+    const out: DividerHit[] = []
+    for (const h of all) {
+      if (out.some(o => Math.abs(o.ratio - h.ratio) < 1e-9)) continue
+      if (Math.abs(h.err) > limit - 1e-9) break // kurz vor der Grenze könnte ein gleich guter Kandidat fehlen
+      out.push({ r1: h.r1, r2: h.r2, ratio: h.ratio, err: h.err, sum: h.sum })
+      if (out.length >= n) break
+    }
+    return out
   }
-  // je Mantissenpaar nur die Dekade mit der Summe am nächsten am Wunsch. Dasselbe Verhältnis aus verschiedenen Dekaden
-  // (44,2/106,1 und 442/1061) weicht nur im Rundungsrest ab (~1e-16) – das zählt als gleich, dann entscheidet die Summe.
-  all.sort((x, y) => { const de = Math.abs(x.err) - Math.abs(y.err); return Math.abs(de) > 1e-12 ? de : x.dist - y.dist })
-  const out: DividerHit[] = []
-  for (const h of all) {
-    if (out.some(o => Math.abs(o.ratio - h.ratio) < 1e-9)) continue
-    out.push({ r1: h.r1, r2: h.r2, ratio: h.ratio, err: h.err, sum: h.sum })
-    if (out.length >= n) break
+  for (let take = 40 * n; ; take *= 4) {
+    const hits = best(take >= pairs ? Infinity : sorted[take])
+    if (hits.length >= n || take >= pairs) return hits
   }
-  return out
 }
 
 export interface DividerOut {

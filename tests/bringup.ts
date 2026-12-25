@@ -106,7 +106,7 @@ function sourced(c: BringupChecklist, name: string) {
   console.log(`LM317: VOUT ${out?.v} V (${out?.min?.toFixed(3)}–${out?.max?.toFixed(3)} V) aus ${out?.source}`)
   ok(near(out?.v, 5.0, 1e-6), 'VOUT = 1,25 V · (1 + 720/240) = 5,0 V aus dem Teiler am ADJ-Pin')
   ok(near(out?.min, 1.2 * kMin, 1e-6) && near(out?.max, 1.3 * kMax, 1e-6), 'Toleranz aus VREF 1,20–1,30 V (Datenblatt) und Widerständen ± 1 % (angenommen)')
-  ok(!!out && /Spannungsteiler am Regler U1/.test(out.source) && /LM317 Datenblatt/.test(out.source) && /angenommen/.test(out.source) && out.estimated, 'Herkunft: Teiler am Regler, Datenblatt, Annahme gekennzeichnet')
+  ok(!!out && /Spannungsteiler am Regler U1/.test(out.source) && /TI LM317 \(SLVS044/.test(out.source) && /angenommen/.test(out.source) && out.estimated, 'Herkunft: Teiler am Regler, Datenblatt, Annahme gekennzeichnet')
   ok(out?.from === '+12V' && out?.via === 'U1', 'VOUT wird aus +12V über U1 versorgt')
   const v = steps(c, 'volt').find(s => s.id === 'volt:VOUT')
   ok(!!v && v.where[0]?.label === 'TP1', `Messort: Prüfpunkt TP1 vor Kondensatorpin (${v?.where.map(w => w.label).join(', ')})`)
@@ -158,7 +158,7 @@ function sourced(c: BringupChecklist, name: string) {
   const want = 1.204 * (1 + 100 / 30)
   console.log(`Boost-Mux: 5V2_BOOST ${boost?.v?.toFixed(3)} V (${boost?.min?.toFixed(3)}–${boost?.max?.toFixed(3)}), V_MUX ${mux?.v?.toFixed(3)} V`)
   ok(near(boost?.v, want, 1e-6) && boost?.via === 'R42' && boost?.from === 'VOUT_RAW', `TPS61088: 5V2_BOOST = 1,204 V · (1 + 100k/30k) = ${want.toFixed(3)} V aus dem Teiler am FB-Pin, über die 0-Ω-Brücke R42`)
-  ok(!!boost && /Spannungsteiler am Regler U7/.test(boost.source) && /TPS61088 Datenblatt \(TI\): VREF typ\. 1,204 V/.test(boost.source) && /Richtwert/.test(boost.source) && boost.estimated, 'Herkunft: Teiler, Datenblatt (typ. Wert), Toleranz als Richtwert, geschätzt')
+  ok(!!boost && /Spannungsteiler am Regler U7/.test(boost.source) && /nicht nachgeschlagen/.test(boost.source) && /Richtwert/.test(boost.source) && boost.estimated, 'Herkunft: Teiler, Datenblatt (typ. Wert), Toleranz als Richtwert, geschätzt')
   const outRail = rail('VOUT_RAW')
   ok(near(outRail?.v, want, 1e-6) && outRail?.via === 'U7' && outRail?.from === 'V_MUX', 'Ausgang des Wandlers: Eingang ist V_MUX (Aufwärtswandler: Eingang unter dem Ausgang, Schaltknoten SW zählt nicht)')
   ok(near(mux?.v, 5 - 0.05, 1e-9) && mux?.via === 'U2' && mux?.from === 'VBUS_5V', 'TPS2121: V_MUX = 5,0 V (VBUS_5V) − 0,05 V Abfall = 4,95 V; der andere Eingang ist unbekannt')
@@ -177,6 +177,81 @@ function sourced(c: BringupChecklist, name: string) {
   const nameOff = mini('BAT_IN'); const idx = nameOff.nets.indexOf('5V2_BOOST'); nameOff.nets[idx] = '3V3_BOOST'
   const cn = bringupChecklist(nameOff, { pkgs: new Map(nameOff.footprints.map(f => [f.ref, classify(f)])), simulate: false })
   ok(cn.notes.some(n => /3V3_BOOST/.test(n) && /Teiler/.test(n)) && near(cn.rails.find(r => r.net === '3V3_BOOST')?.v, want, 1e-6), 'Netzname 3V3 gegen Teiler 5,22 V: Wert aus dem Regler, Widerspruch als Hinweis')
+}
+
+// ---------------------------------------------------------------- Strom der Einspeisung, Teiler, Schnittstellen (kleine Platinen)
+{
+  const R = 'Resistor_SMD:R_0603_1608Metric'
+  const make = (parts: [string, string, string, [string, string][], number?][]): Board => {
+    const nets = ['', 'GND', ...new Set(parts.flatMap(p => p[3].map(x => x[1])).filter(n => n !== 'GND'))]
+    return {
+      name: 'Klein', source: 'kicad', thickness: 1.6, copperLayers: ['F.Cu', 'B.Cu'], copperThickness: { 'F.Cu': 0.035, 'B.Cu': 0.035 },
+      outline: [[{ x: 0, y: 0 }, { x: 90, y: 0 }, { x: 90, y: 40 }, { x: 0, y: 40 }]], bbox: { minX: 0, minY: 0, maxX: 90, maxY: 40 }, graphics: [], texts: [], tracks: [], vias: [], zones: [], warnings: [], nets,
+      footprints: parts.map(([ref, value, lib, pads, size = 1], k) => ({
+        ref, value, lib, at: { x: 5 + (k % 8) * 10, y: 5 + Math.floor(k / 8) * 10 }, rot: 0, side: 'top',
+        pads: pads.map(([num, net], i): Pad => { const local = { x: i * 1.6, y: 0 }; return { num, type: 'smd', shape: 'rect', at: { x: 5 + (k % 8) * 10 + local.x, y: 5 + Math.floor(k / 8) * 10 }, local, rot: 0, size: { x: size, y: size }, rratio: 0, layers: ['F.Cu'], net: nets.indexOf(net) } }),
+        graphics: [], localGraphics: [], texts: [], models: [], props: {}, dnp: false, excludeFromBom: false, excludeFromPos: false, tht: false
+      }))
+    } as Board
+  }
+  const run = (b: Board, powers?: Record<string, number>) => bringupChecklist(b, { pkgs: new Map(b.footprints.map(f => [f.ref, classify(f)])), simulate: false, powers })
+  const j = (net: string): [string, string, string, [string, string][]] => ['J1', 'Conn_01x02', 'TerminalBlock:TerminalBlock_2P', [['1', net], ['2', 'GND']]]
+  const ldo = (inp: string): [string, string, string, [string, string][]] => ['U1', 'AMS1117-3.3', 'Package_TO_SOT_SMD:SOT-223-3_TabPin2', [['1', 'GND'], ['2', '+3V3'], ['3', inp]]]
+  const load: [string, string, string, [string, string][]] = ['U2', 'STM32F103C8T6', 'Package_QFP:LQFP-48_7x7mm_P0.5mm', [['1', '+3V3'], ['8', 'GND']]]
+
+  // Linearregler hinter einer Sicherung mit automatisch benanntem Zwischennetz: 330 mW an 3,3 V = 100 mA, am Eingang ebenfalls 100 mA
+  for (const [what, parts] of [
+    ['ohne Sicherung', [j('+24V'), ldo('+24V'), load]],
+    ['Sicherung', [j('+24V'), ['F1', '1A', 'Fuse:Fuse_1206', [['1', '+24V'], ['2', 'Net-(F1-Pad2)']]], ldo('Net-(F1-Pad2)'), load]],
+    ['Sicherung und Ferrit', [j('+24V'), ['F1', '1A', 'Fuse:Fuse_1206', [['1', '+24V'], ['2', 'Net-(F1-Pad2)']]], ['FB1', '600R', 'Inductor_SMD:L_0603', [['1', 'Net-(F1-Pad2)'], ['2', 'Net-(FB1-Pad2)']]], ldo('Net-(FB1-Pad2)'), load]]
+  ] as [string, Parameters<typeof make>[0]][]) {
+    const c = run(make(parts), { U2: 0.33 }), p = c.supply.find(s => s.net === '+24V')
+    ok(near(p?.amps, 0.1, 1e-6) && near(p?.limit, 0.2, 1e-6), `Linearregler, ${what}: 100 mA an +24V, Begrenzung 200 mA (${p?.amps?.toFixed(4)} A, ${p?.limit} A)`)
+    ok(c.rails.find(r => r.net === '+3V3')?.from === '+24V' && !p?.derivation.some(d => /Versorgung nicht erkannt/.test(d)), `Linearregler, ${what}: +3V3 kommt aus +24V`)
+  }
+  // Verbraucher direkt am Netz hinter der Sicherung zählt an der Einspeisung
+  {
+    const c = run(make([j('+24V'), ['F1', '1A', 'Fuse:Fuse_1206', [['1', '+24V'], ['2', 'Net-(F1-Pad2)']]], ['U3', 'XYZ123', 'Package_SO:SOIC-8', [['1', 'Net-(F1-Pad2)'], ['4', 'GND']]]]), { U3: 2.4 })
+    ok(near(c.supply.find(s => s.net === '+24V')?.amps, 0.1, 1e-6), 'Verbraucher hinter der Sicherung: 2,4 W an 24 V = 100 mA an der Einspeisung')
+  }
+  // Eigene Leistung an einem Widerstand: I aus P = I²·R (4 W an 1 Ω = 2 A), nicht P / 12 V
+  {
+    const b = make([j('+12V'), ['R1', '1R', R, [['1', '+12V'], ['2', 'LAST']]], ['Q1', 'XYZ', 'Package_TO_SOT_SMD:SOT-23', [['1', 'STEUER'], ['2', 'GND'], ['3', 'LAST']]]])
+    const c = run(b, { R1: 4 }), p = c.supply.find(s => s.net === '+12V')
+    ok(near(p?.amps, 2, 1e-6), `eigene Leistung am Widerstand: 4 W an 1 Ω sind 2 A (${p?.amps?.toFixed(3)} A)`)
+    ok(!!p?.derivation.some(d => /R1 4 W \(eigener Wert\)/.test(d)), 'Herleitung nennt den eigenen Wert')
+    // unbekannter Transistor zwischen +12V und Last: aus der Leistung folgt kein Strom
+    const q = run(make([j('+12V'), ['Q1', 'XYZ', 'Package_TO_SOT_SMD:SOT-23', [['1', 'STEUER'], ['2', '+12V'], ['3', 'LAST']]]]), { Q1: 0.1 }).supply.find(s => s.net === '+12V')
+    ok(q?.amps === undefined && !!q?.derivation.some(d => /nicht bestimmbar.*Q1/.test(d)), 'Transistor mit eigener Leistung ohne Kennwert: kein erfundener Strom, Q1 als nicht mitgezählt genannt')
+  }
+  // Teiler mit parallelen Widerständen am FB-Pin (LM317-Kehrform: R1 oben 240 Ω, unten 1440 ‖ 1440 = 720 Ω → 5 V)
+  {
+    const lm = (extra: Parameters<typeof make>[0]) => run(make([j('+12V'), ['U1', 'LM317', 'Package_TO_SOT_SMD:SOT-223-3_TabPin2', [['1', 'ADJ'], ['2', 'VOUT'], ['3', '+12V']]], ...extra]))
+    const v = lm([['R1', '240', R, [['1', 'VOUT'], ['2', 'ADJ']]], ['R2', '1.44k', R, [['1', 'ADJ'], ['2', 'GND']]], ['R3', '1.44k', R, [['1', 'ADJ'], ['2', 'GND']]]]).rails.find(r => r.net === 'VOUT')
+    ok(near(v?.v, 5, 1e-6) && /R2‖R3/.test(v?.source ?? ''), `zwei untere Teilerwiderstände parallel: 5,0 V (${v?.v})`)
+    const w = lm([['R1', '480', R, [['1', 'VOUT'], ['2', 'ADJ']]], ['R4', '480', R, [['1', 'VOUT'], ['2', 'ADJ']]], ['R2', '720', R, [['1', 'ADJ'], ['2', 'GND']]]]).rails.find(r => r.net === 'VOUT')
+    ok(near(w?.v, 5, 1e-6), `zwei obere Teilerwiderstände parallel: 5,0 V (${w?.v})`)
+  }
+  // LED mit einem Widerstand, dessen beide Pads am selben Netz liegen: kein Absturz
+  {
+    let err = ''; try { run(make([j('+5V'), ['D1', 'LED rot', 'LED_SMD:LED_0603_1608Metric', [['1', 'GND'], ['2', 'LED_A']]], ['R1', '1k', R, [['1', 'LED_A'], ['2', 'LED_A']]]])) } catch (e) { err = String(e) }
+    ok(!err, `überbrückter Widerstand an der LED: Checkliste entsteht (${err || 'ohne Fehler'})`)
+  }
+  // Schnittstellen: beide Rollen nötig; Relais ist kein Taster
+  {
+    const ids = (nets: string[], more: Parameters<typeof make>[0] = []) => steps(run(make([j('+5V'), ['J2', 'Conn', 'Connector_PinHeader_2.54mm:PinHeader_1x04', nets.map((n, i): [string, string] => [String(i + 1), n])], ...more])), 'func').map(s => s.id)
+    ok(!ids(['TX', 'TXD']).includes('if:prog:uart') && ids(['TXD', 'RXD']).includes('if:prog:uart') && ids(['UART1_TX', 'UART1_RX']).includes('if:prog:uart') && ids(['U0TXD', 'U0RXD']).includes('if:prog:uart'), 'UART nur mit Sende- und Empfangsleitung')
+    ok(!ids(['SWDIO', 'A_SWDIO']).includes('if:prog:swd') && ids(['SWDIO', 'SWCLK']).includes('if:prog:swd'), 'SWD nur mit Daten und Takt')
+    ok(!ids(['TCK', 'A_TCK', 'TMS', 'TDI']).includes('if:prog:jtag') && ids(['TCK', 'TMS', 'TDI', 'TDO']).includes('if:prog:jtag'), 'JTAG nur mit allen vier Leitungen')
+    const two = (ref: string, value: string, lib: string): Parameters<typeof make>[0] => [[ref, value, lib, [['1', 'SIG'], ['2', 'GND']]]]
+    ok(!ids([], two('K1', 'G5LE-1', 'Relay_THT:Relay_SPDT_Omron-G5LE-1')).includes('if:btn:K1') && !ids([], two('K1', 'G5LE-1', 'xyz:G5LE')).includes('if:btn:K1'), 'Relais K1 mit Spule an GND ist kein Taster')
+    ok(ids([], two('SW1', 'Reset', 'Button_Switch_SMD:SW_SPST')).includes('if:btn:SW1') && ids([], two('K2', 'Taster', 'xyz:TS-1187A')).includes('if:btn:K2'), 'Taster SW1 und K2 (Wert „Taster") bleiben Taster')
+  }
+  // Einpolige Anschlüsse: Bolzen ja, Messstift an einem Signal nein
+  {
+    const c = run(make([['J1', 'Bolzen M4', 'x:Bolzen', [['1', 'EINGANG']], 6], ['J2', 'Pin', 'x:Pin', [['1', 'DA0']]], ['J3', 'Pin', 'x:Pin', [['1', 'VBAT']]], ['J4', 'Bolzen', 'x:Bolzen', [['1', 'unconnected-(J4-Pad1)']], 6]]))
+    ok(c.supply.map(s => s.net).sort().join() === 'EINGANG,VBAT', `Einspeisepunkte: Bolzen und benannte Versorgung, nicht Signal DA0 oder ein freies Pad (${c.supply.map(s => s.net).join(', ')})`)
+  }
 }
 
 // ---------------------------------------------------------------- Eigene Projekte (optional)

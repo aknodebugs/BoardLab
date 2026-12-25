@@ -1,12 +1,18 @@
 // BoardLab-Projektdatei (.boardlab): die Platine im eigenen Modell als JSON – damit Änderungen aus dem
 // Layout-Editor gespeichert und wieder geöffnet werden können. Binärdaten (eingebettete STEP-Modelle) stehen als Base64 darin.
-import type { Board } from '../model'
+import { viaSpan, type Board, type Footprint, type Pad, type Shape, type TextItem, type Track, type Vec2, type Via, type Zone } from '../model'
+import { emptyBBox, shapeBBox } from '../geom'
 import { sanitizeChecks } from '../review/expect'
 import { sanitizeWaivers } from '../review/waivers'
 import { sanitizeDatasheets } from '../datasheet/store'
 import { sanitizeFabCompare } from '../export/fabCompare'
 import { sanitizeThermalMeasure } from '../thermal/measure'
+import { cleanLoss } from '../thermal/partPower'
 import { sanitizeMates } from '../review/mate'
+import { sanitizeRules } from '../rules'
+import { cleanExtras } from './projectExtras'
+import type { Schematic, SchSymbol } from '../schematic/schematic'
+import type { LibSymbol } from '../library/kicadLib'
 
 export const PROJECT_EXT = 'boardlab'
 /**
@@ -34,6 +40,16 @@ function fromB64(s: string): Uint8Array {
   return out
 }
 
+/** {$u8: Base64} überall im Baum durch die Binärdaten ersetzen (viel schneller als ein Umwandler, den JSON.parse je Wert aufruft) */
+function unpackBytes(root: unknown): void {
+  const open: Record<string, unknown>[] = root && typeof root === 'object' ? [root as Record<string, unknown>] : []
+  for (let o = open.pop(); o; o = open.pop()) for (const k of Object.keys(o)) {
+    const v = o[k] as Record<string, unknown> | null
+    if (!v || typeof v !== 'object') continue
+    if (typeof v.$u8 === 'string') Object.defineProperty(o, k, { value: fromB64(v.$u8), writable: true, enumerable: true, configurable: true }); else open.push(v)
+  }
+}
+
 /** app: Version der schreibenden Anwendung (nur zur Auskunft, ältere Versionen übergehen das Feld) */
 export function saveProject(board: Board, app?: string): string {
   // „boardlab" muss vorne stehen – isProject erkennt die Datei am Anfang
@@ -54,14 +70,106 @@ export function migrateProject(doc: ProjectDoc, migrations: Migrations = MIGRATI
   return d
 }
 
+const SOURCES: readonly unknown[] = ['kicad', 'altium', 'easyeda', 'eagle', 'pads', 'pcad', 'boardlab'] satisfies Board['source'][]
+const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const isPt = (p: unknown): p is Vec2 => !!p && typeof p === 'object' && fin((p as Vec2).x) && fin((p as Vec2).y)
+const isLoop = (l: unknown): l is Vec2[] => Array.isArray(l) && l.length >= 3 && l.every(isPt)
+const isShape = (s: Shape | undefined): boolean => !!s && typeof s === 'object' && (s.t === 'line' ? isPt(s.a) && isPt(s.b) : s.t === 'arc' ? isPt(s.a) && isPt(s.m) && isPt(s.b) : s.t === 'circle' ? isPt(s.c) && fin(s.r) : s.t === 'poly' && Array.isArray(s.pts) && s.pts.every(isPt))
+/**
+ * Schaltplan der Projektdatei: Ein kaputter Eintrag würde sonst Schaltplan und Netzliste beim Öffnen abbrechen. Unlesbares fällt weg
+ * und wird gezählt; ein Symbol ohne Zeichnung bleibt stehen (seine Angaben sind noch da), nur ohne Pins.
+ */
+function repairSchematic(raw: unknown): { sch?: Schematic; lost: number } {
+  if (raw === undefined || raw === null) return { lost: 0 }
+  if (typeof raw !== 'object' || Array.isArray(raw)) return { lost: 1 }
+  const s = raw as Partial<Schematic>
+  let lost = 0
+  const keep = <T>(a: unknown, good: (x: T) => boolean): T[] => { if (!Array.isArray(a)) { lost++; return [] } const o = a.filter(x => !!x && typeof x === 'object' && good(x)); lost += a.length - o.length; return o }
+  const str = (v: unknown) => typeof v === 'string' ? v : typeof v === 'number' ? String(v) : ''
+  const defs: Schematic['defs'] = {}
+  if (!s.defs || typeof s.defs !== 'object') lost++
+  else for (const [k, d] of Object.entries(s.defs)) {
+    if (!d || typeof d !== 'object') { lost++; continue }
+    const pins = keep<LibSymbol['pins'][number]>(d.pins, p => isPt(p.at) && fin(p.rot) && fin(p.len)).map(p => typeof p.num === 'string' && typeof p.name === 'string' && fin(p.unit) ? p : { ...p, num: str(p.num), name: str(p.name), unit: fin(p.unit) ? p.unit : 0 })
+    const shapes = keep<LibSymbol['shapes'][number]>(d.shapes, h => h.t === 'rect' ? isPt(h.a) && isPt(h.b) : h.t === 'poly' ? Array.isArray(h.pts) && h.pts.every(isPt) : h.t === 'circle' ? isPt(h.c) && fin(h.r) : isPt(h.at))
+    defs[k] = { ...d, name: str(d.name), props: d.props && typeof d.props === 'object' ? d.props : {}, pins, shapes }
+  }
+  const symbols = keep<SchSymbol>(s.symbols, y => typeof y.def === 'string' && isPt(y.at)).map(y => ({ ...y, ref: str(y.ref), value: str(y.value), footprint: str(y.footprint), rot: fin(y.rot) ? y.rot : 0, mirror: !!y.mirror, unit: fin(y.unit) ? y.unit : 1 }))
+  lost += symbols.filter(y => !defs[y.def]).length
+  return { sch: {
+    ...s, defs, symbols, wires: keep(s.wires, w => isPt(w.a) && isPt(w.b)), labels: keep(s.labels, l => isPt(l.at) && typeof l.text === 'string'), nc: keep<Vec2>(s.nc, isPt),
+    ...(s.sheets === undefined ? {} : { sheets: keep(s.sheets, q => [q.x0, q.y0, q.x1, q.y1].every(fin)) }), ...(s.notes === undefined ? {} : { notes: keep(s.notes, n => isPt(n.at) && typeof n.text === 'string' && fin(n.size)) })
+  }, lost }
+}
+/**
+ * Bringt eine gelesene Platine in einen Zustand, mit dem alles Weitere rechnen kann: Fehlendes wird ergänzt, einzelne
+ * unlesbare Einträge fallen weg und werden gezählt. Eine unbemerkt halb gelesene Platine wäre schlimmer als die Meldung.
+ */
+function repairBoard(b: Board): void {
+  let lost = 0, wide = 0
+  /** Lagenliste, soweit es Kupferlagen dieser Platine sind; undefined, wenn nichts übrig bleibt */
+  const onlyCopper = (l: unknown): string[] | undefined => { const o = Array.isArray(l) ? l.filter((x): x is string => b.copperLayers.includes(x)) : []; return o.length ? o : undefined }
+  const keep = <T>(a: T[] | undefined, good: (x: T) => boolean): T[] => { const l = Array.isArray(a) ? a : [], r = l.filter(x => !!x && typeof x === 'object' && good(x)); lost += l.length - r.length; return r }
+  const netOf = <T extends { net: number }>(x: T): T => Number.isInteger(x.net) && x.net >= 0 && x.net < b.nets.length ? x : (x.net !== undefined && lost++, { ...x, net: 0 })
+  b.nets = b.nets.map(n => typeof n === 'string' ? n : String(n ?? ''))
+  if (!b.nets.length) b.nets = ['']
+  b.copperLayers = b.copperLayers.filter(l => typeof l === 'string' && l)
+  if (!b.copperLayers.length) b.copperLayers = ['F.Cu', 'B.Cu']
+  b.name = typeof b.name === 'string' ? b.name : 'Platine'
+  if (!SOURCES.includes(b.source)) b.source = 'boardlab'
+  const rules = sanitizeRules(b.rules)
+  if (rules) b.rules = rules; else delete b.rules
+  if (!fin(b.thickness) || b.thickness <= 0) b.thickness = 1.6
+  const cu = b.copperThickness && typeof b.copperThickness === 'object' ? b.copperThickness : {}
+  b.copperThickness = Object.fromEntries(b.copperLayers.map(l => [l, fin(cu[l]) && cu[l] > 0 ? cu[l] : /^(F|B)\.Cu$/.test(l) ? 0.035 : 0.0175]))
+  // ein neues Projekt hat noch keinen Umriss: leere Einträge zählen nicht als verloren
+  b.outline = (b.outline as unknown[]).filter((l): l is Vec2[] => { const good = isLoop(l); if (!good && !(Array.isArray(l) && !l.length)) lost++; return good })
+  const text = (t: TextItem) => isPt(t.at) && typeof t.text === 'string' && fin(t.size), graphic = (g: { layer: string; shape: Shape }) => typeof g.layer === 'string' && isShape(g.shape)
+  b.graphics = keep(b.graphics, graphic)
+  b.texts = keep(b.texts, text)
+  b.tracks = keep<Track>(b.tracks, t => typeof t.layer === 'string' && isPt(t.a) && isPt(t.b) && (t.m === undefined || t.m === null || isPt(t.m)) && fin(t.w) && t.w > 0).map(netOf)
+  b.vias = keep<Via>(b.vias, v => isPt(v.at) && fin(v.d) && v.d > 0 && fin(v.drill) && v.drill >= 0).map(netOf)
+    .map(v => {
+      const { span, bare, ...rest } = v, on = onlyCopper(bare)
+      // Eine Spanne mit unbekannter Lage lässt sich nicht deuten: Das Via gilt dann als durchgehend, und das wird gesagt
+      const known = Array.isArray(span) && span.length === 2 && span.every(l => b.copperLayers.includes(l))
+      if (span !== undefined && span !== null && !known) wide++
+      return { ...rest, ...(known ? viaSpan(span[0], span[1], b.copperLayers) : {}), ...(on ? { bare: on } : {}) }
+    })
+  b.zones = keep<Zone>(b.zones, z => typeof z.layer === 'string' && Array.isArray(z.polys) && z.polys.every(p => Array.isArray(p) && p.every(isPt)) && (z.holes === undefined || (Array.isArray(z.holes) && z.holes.every(h => !h || (Array.isArray(h) && h.every(l => Array.isArray(l) && l.every(isPt))))))).map(netOf)
+  if (b.pours) b.pours = keep(b.pours, p => typeof p.layer === 'string' && isLoop(p.outline)).map(netOf)
+  if (b.pourCutouts) b.pourCutouts = keep(b.pourCutouts, c => typeof c.layer === 'string' && isLoop(c.poly))
+  b.footprints = keep<Footprint>(b.footprints, f => isPt(f.at)).map(f => ({
+    ...f, ref: typeof f.ref === 'string' ? f.ref : '', value: typeof f.value === 'string' ? f.value : '', lib: typeof f.lib === 'string' ? f.lib : '',
+    rot: fin(f.rot) ? f.rot : 0, side: f.side === 'bottom' ? 'bottom' as const : 'top' as const,
+    pads: keep<Pad>(f.pads, p => isPt(p.at) && isPt(p.local) && isPt(p.size) && Array.isArray(p.layers)).map(p => { const { bare, pin, ...q } = netOf(p), on = onlyCopper(bare)?.filter(l => !q.layers.includes(l)); return { ...q, num: typeof p.num === 'string' ? p.num : String(p.num ?? ''), rot: fin(p.rot) ? p.rot : 0, ...(on?.length ? { bare: on } : {}), ...(typeof pin === 'string' && pin ? { pin } : {}) } }),
+    graphics: keep(f.graphics, graphic), localGraphics: keep(f.localGraphics, graphic), texts: keep(f.texts, text),
+    models: Array.isArray(f.models) ? f.models : [], props: f.props && typeof f.props === 'object' ? f.props : {}
+  }))
+  lost += cleanExtras(b)
+  const plan = repairSchematic(b.schematic)
+  if (plan.sch) b.schematic = plan.sch; else delete b.schematic
+  const bb = b.bbox
+  if (!bb || ![bb.minX, bb.minY, bb.maxX, bb.maxY].every(fin)) {
+    const n = emptyBBox(), dot = (p: Vec2) => shapeBBox({ t: 'line', a: p, b: p, w: 0 }, n)
+    if (b.outline[0]) b.outline[0].forEach(dot); else { b.footprints.forEach(f => { dot(f.at); f.pads.forEach(p => dot(p.at)) }); b.tracks.forEach(t => { dot(t.a); dot(t.b) }) }
+    b.bbox = fin(n.minX) ? n : { minX: 0, minY: 0, maxX: 0, maxY: 0 }
+  }
+  b.warnings = (Array.isArray(b.warnings) ? b.warnings : []).filter(w => typeof w === 'string')
+  if (wide) b.warnings.push(`${wide} Via(s) nannten Lagen, die es auf dieser Platine nicht gibt. Sie gelten jetzt als durchgehend – bitte die Regelprüfung ansehen.`)
+  if (plan.lost) b.warnings.push(`Schaltplan: In der Projektdatei ${plan.lost === 1 ? 'war ein Eintrag' : `waren ${plan.lost} Einträge`} unlesbar oder unvollständig. Bitte den Schaltplan mit einer Sicherung vergleichen, bevor du die Platine aktualisierst.`)
+  if (lost) b.warnings.push(`${lost} Einträge der Projektdatei waren unlesbar und fehlen jetzt. Bitte die Platine mit einer Sicherung vergleichen, bevor du sie speicherst.`)
+}
+
 export function loadProject(text: string, migrations: Migrations = MIGRATIONS): Board {
   let doc: Partial<ProjectDoc> | null
-  try { doc = JSON.parse(text.replace(/^﻿/, ''), (_k, v) => v && typeof v === 'object' && typeof v.$u8 === 'string' ? fromB64(v.$u8) : v) }
+  try { doc = JSON.parse(text.replace(/^﻿/, '')); if (text.includes('"$u8"')) unpackBytes(doc) }
   catch { throw new Error('Die Projektdatei ist beschädigt und lässt sich nicht lesen.') }
   if (!doc || typeof doc !== 'object' || typeof doc.boardlab !== 'number' || !Number.isInteger(doc.boardlab) || doc.boardlab < 0 || !doc.board || typeof doc.board !== 'object') throw new Error('Das ist keine BoardLab-Projektdatei.')
   if (doc.boardlab > VERSION) throw new Error(`Diese Projektdatei stammt aus einer neueren BoardLab-Version${typeof doc.app === 'string' ? ` (${doc.app})` : ''}. Bitte BoardLab aktualisieren.`)
   const b = migrateProject(doc as ProjectDoc, migrations).board as unknown as Board
   for (const k of ['copperLayers', 'tracks', 'vias', 'zones', 'footprints', 'nets', 'outline'] as const) if (!Array.isArray(b[k])) throw new Error(`Die Projektdatei ist unvollständig (${k} fehlt).`)
+  repairBoard(b)
   // Prüfungen und Freigaben kamen mit 0.7.1 dazu: ältere Projekte haben sie nicht (bleibt leer), kaputte Einträge fallen weg
   const checks = sanitizeChecks(b.checks), waivers = sanitizeWaivers(b.waivers)
   if (checks) b.checks = checks; else delete b.checks
@@ -72,6 +180,8 @@ export function loadProject(text: string, migrations: Migrations = MIGRATIONS): 
   // Fertiger-Vergleich (0.7.1): eigene Preise, kaputte Einträge fallen weg
   const fabCompare = sanitizeFabCompare(b.fabCompare)
   if (fabCompare) b.fabCompare = fabCompare; else delete b.fabCompare
+  // Verlustdaten je Bauteil: Unlesbares fällt weg, sonst zeigt die Bauteilkarte etwas anderes, als gerechnet wird
+  b.footprints = b.footprints.map(f => { if (f.loss === undefined) return f; const { loss, ...rest } = f, l = cleanLoss(loss); return l ? { ...rest, loss: l } : rest })
   // Wärme-Messpunkte und Steckverbinder zu anderen Platinen (0.7.3): ältere Projekte haben keine, kaputte Einträge fallen weg
   const tm = sanitizeThermalMeasure(b.thermalMeasure)
   if (tm) b.thermalMeasure = tm; else delete b.thermalMeasure

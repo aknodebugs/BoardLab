@@ -1,15 +1,46 @@
+// 3D-Ansicht der bestückten Platine. Diese Datei hält Szene, Kamera und Bedienung zusammen; die einzelnen Aufgaben liegen daneben:
+//   paint/art/holes  Oberfläche als Textur          light     Licht und weiche Schatten
+//   batch            Bauteile als Stapel zeichnen    stepLook  Farben echter Modelle      fileBody  Körper aus der Datei
+//   layers           Röntgenbild und Lagenauszug     measure   Fangpunkte und Maße        tags      Schilder
+//   fit              Kamera einpassen                populate  Bestückungsfolge           keepout   Sperrbereiche
+//
+// Zusätzliche Ansichten (alle frei kombinierbar, gelten bis zum nächsten setBoard mit einer anderen Platine):
+//   setXray(on, { layers, vias })     Trägermaterial durchsichtig, Kupferlagen in Lagenfarben; layers = gezeigte Lagen (null = alle)
+//   setExplode(t)                     Lagen auseinanderziehen, t = 0 … 1; die Bauteile heben mit ab
+//   setDim(opacity, except)           Bauteile abblenden (null = aus), except = Bezeichner, die voll sichtbar bleiben
+//   setTags([{ ref, text, tone }])    Schilder an Bauteilen, wichtige zuerst; [] = keine
+//   setMeasure(on, onChange)          Messen mit zwei Klicks; onChange liefert Punkte und Maße
+//   setKeepouts(on)                   Sperrbereiche einfärben (Legende: keepoutKinds)
+//   setPopulation(steps, i)           Bestücken Schritt für Schritt: steps = Bezeichner je Schritt, i = aktueller Schritt; null = aus
+//   picture({ scale, background })    Bild in 1- bis 4-facher Größe, durchsichtig oder weiß
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import type { Board, Footprint, Model3D, Vec2 } from '@core/model'
+import type { Board, Footprint, Model3D, Side, Vec2 } from '@core/model'
 import { classify, type PkgInfo } from '@core/packages'
+import { useFileBody } from '@core/partBody'
 import type { ThermalResult } from '@core/thermal/solver'
 import type { CurrentResult, LayerField } from '@core/current/solver'
 import type { TrackFlow } from '@core/current/flow'
-import { add, arcPoints, rotate } from '@core/geom'
-import { paintSide, VIA_HOLES, type BoardStyle, type PaintRegion } from './paint'
-import { buildPart } from './parts'
+import { add, arcPoints, rotate, pointInPoly } from '@core/geom'
+import { isGround } from '@core/netNames'
+import { basePpm, FR4, freeCanvases, MASKS, paintSide, type BoardStyle, type PaintRegion } from './paint'
+import { buildPart, partContext, releaseParts } from './parts'
+import { fileBody } from './fileBody'
+import { collect, PartStacks, type BatchItem } from './batch'
+import { stepLooks, type Look, type RGB, type StepMeshData } from './stepLook'
+import { groundShadow, KEY_BOTTOM, KEY_TOP, SoftShadow, studioEnv } from './light'
+import { faceGeometry, LayerStack, plainShape, wallGeometry } from './layers'
+import { boardWalls, drillRing, drills } from './holes'
+import { corners, fitCamera, type Inset, type V3 } from './fit'
+import { measure, mm, Snapper, stillThere, type Measurement, type SnapPoint } from './measure'
+import { columnTags, drawTag, layoutTags, TAG_COLORS, TAG_FONT, TAG_H, tagWidth, type Placed, type Tag, type Tone } from './tags'
+import { keepoutKinds, sidesOf } from './keepout'
+import { freeMaterial, freeTree } from './free'
 import { flowColor, turbo } from './colormap'
+
+export type { StepMeshData } from './stepLook'
+export type { Tag, Tone } from './tags'
+export type { Measurement, SnapPoint } from './measure'
 
 /** Was die 3D-Ansicht im Schritt „Strom & Wärme" an Strömen zeigt */
 export interface CurrentView {
@@ -29,8 +60,7 @@ export interface CurrentView {
   /** Wärmebild liegt darunter */
   underlay: boolean
 }
-
-interface PartEntry { f: Footprint; pk: PkgInfo; group: THREE.Group; center: Vec2; alt?: THREE.Group }
+interface PartEntry { f: Footprint; pk: PkgInfo; group: THREE.Group; center: Vec2; alt?: THREE.Group; /** Höhe aus: Datei, Bauform (geschätzt) */ fromFile: boolean }
 /** Wärmekarte des Gehäuses (Gehäuse-Lage, mm, °C) */
 export interface CaseHeatView {
   min: [number, number, number]; max: [number, number, number]
@@ -38,7 +68,13 @@ export interface CaseHeatView {
   spots: { x: number; y: number; z: number; r: number; t: number }[]
   lo: number; hi: number
 }
-export interface StepMeshData { position: Float32Array; normal?: Float32Array; index: Uint32Array; color: [number, number, number]; groups: { start: number; count: number; color: [number, number, number] }[] }
+export type ViewKind = 'iso' | 'top' | 'bottom' | 'front'
+/** Schild intern: an einem Bauteil oder an einer Stelle der Platine (h = Höhe über der Seite) */
+interface Label { text: string; tone: Tone; ref?: string; at?: Vec2; side?: Side; y?: number; near?: boolean }
+/** Angaben, die der Shader der Platinenoberfläche zusätzlich braucht */
+interface BoardUniforms { uBake: { value: THREE.Texture | null }; uBakeBox: { value: THREE.Vector4 }; uBakeK: { value: number }; uCut: { value: THREE.Vector4 } }
+const NO_CUT = () => new THREE.Vector4(1e9, 1e9, -1e9, -1e9)
+const SIDES = ['top', 'bottom'] as const
 
 export class Viewer {
   renderer: THREE.WebGLRenderer
@@ -48,239 +84,219 @@ export class Viewer {
   onSelect: (ref: string | null) => void = () => {}
   onPickNet: (net: string) => void = () => {}
 
-  /** Netz des Pads oder der Leiterbahn an einer Board-Koordinate. */
-  private netAt(x: number, y: number, layer: string): string | undefined {
-    const b = this.board!
-    let best = 0, bd = Infinity
-    for (const f of b.footprints) for (const p of f.pads) {
-      if (!p.net || !p.layers.includes(layer)) continue
-      const d = Math.hypot(p.at.x - x, p.at.y - y) - Math.max(p.size.x, p.size.y) / 2
-      if (d < 0.25 && d < bd) { bd = d; best = p.net }
-    }
-    if (!best) for (const t of b.tracks) {
-      if (!t.net || t.layer !== layer) continue
-      const dx = t.b.x - t.a.x, dy = t.b.y - t.a.y, l2 = dx * dx + dy * dy
-      const u = l2 ? Math.max(0, Math.min(1, ((x - t.a.x) * dx + (y - t.a.y) * dy) / l2)) : 0
-      const d = Math.hypot(x - (t.a.x + u * dx), y - (t.a.y + u * dy)) - t.w / 2
-      if (d < 0.3 && d < bd) { bd = d; best = t.net }
-    }
-    return best ? b.nets[best] : undefined
-  }
-
   private root = new THREE.Group()
   private boardGroup = new THREE.Group()
+  /** Bauteile als Baum: nicht gezeichnet, nur zum Anklicken und für die Maße. Gezeichnet werden die Stapel (batch.ts). */
+  private pickRoot = new THREE.Group()
   private partsGroup = new THREE.Group()
+  private modelsGroup = new THREE.Group()
+  private stacks?: PartStacks
+  private partsDirty = false
+  private partsAt = 0
+  private partsOn = true
+  /** Hüllquader je Bauteil in Platinenkoordinaten (x, Höhe, y), ohne Hub */
+  private boxes: THREE.Box3[] = []
   private overlayGroup = new THREE.Group()
-  private labelGroup = new THREE.Group()
   private parts: PartEntry[] = []
   private board?: Board
   private style: BoardStyle = { mask: 'green', finish: 'enig' }
-  private topMat?: THREE.MeshStandardMaterial
-  private botMat?: THREE.MeshStandardMaterial
-  private selBox?: THREE.BoxHelper
+  private faceMats: Partial<Record<Side, THREE.MeshStandardMaterial>> = {}
+  private faceUni: Record<Side, BoardUniforms> = { top: this.uniforms(), bottom: this.uniforms() }
+  private bakes: Partial<Record<Side, SoftShadow>> = {}
+  private bakeDirty = false
+  private selBox?: THREE.Box3Helper
+  private selRef: string | null = null
+  /** zuletzt angeklicktes Bauteil (Nummer): Bei doppelten Bezeichnern gilt die Auswahl diesem, nicht dem ersten */
+  private picked = -1
   private overlayTex?: THREE.DataTexture
   private overlayMats: THREE.MeshBasicMaterial[] = []
-  private thermalMats = new Map<string, THREE.MeshStandardMaterial>()
-  private origMats = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>()
-  private thermalOn = false
+  private overlayGrid = ''
+  /** Farbe je Bauteil im Wärmebild (Nummer wie parts) */
+  private heat: THREE.Color[] | null = null
   private dirty = true
   private raf = 0
+  private dead = false
   private ro: ResizeObserver
-  private key: THREE.DirectionalLight
+  private keys: THREE.DirectionalLight[] = []
+  private env: THREE.WebGLRenderTarget
   private size = 60
   private plain?: THREE.Shape
   private ground?: THREE.Mesh
-  /** zuletzt gewählte Draufsicht, solange der Nutzer die Kamera nicht bewegt hat */
-  private fitKind?: 'top' | 'bottom'
+  /** zuletzt gewählte Ansicht, solange der Nutzer die Kamera nicht bewegt hat – bei neuer Fenstergröße wird sie neu eingepasst */
+  private viewKind?: ViewKind
+  /** Blick aufs Gehäuse (viewCase), seither unberührt: Verschwindet das Gehäuse, kommt wieder die ganze Platine ins Bild */
+  private caseView = false
+  /** Zeichnung über dem 3D-Bild: Schilder, Maße */
+  private over: HTMLCanvasElement
 
   constructor(private el: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' })
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.05
+    this.renderer.debug.checkShaderErrors = !!import.meta.env?.DEV // die Abfrage hält beim ersten Bild auf
+    // Neutral gibt Farben so wieder, wie sie angelegt sind, und dämpft nur Glanzlichter – der Lack bleibt satt
+    this.renderer.toneMapping = THREE.NeutralToneMapping
     this.renderer.shadowMap.enabled = true
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
-    el.appendChild(this.renderer.domElement)
+    this.renderer.shadowMap.type = THREE.VSMShadowMap
+    // Schattenkarten nur rechnen, wenn sich an den Bauteilen etwas ändert – nicht bei jedem Bild
+    this.renderer.shadowMap.autoUpdate = false
+    const dom = this.renderer.domElement
+    el.appendChild(dom)
+    this.over = document.createElement('canvas')
+    this.over.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none'
+    el.appendChild(this.over)
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer)
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.03).texture
-    this.scene.environmentIntensity = 0.9
+    this.env = studioEnv(this.renderer)
+    this.scene.environment = this.env.texture
+    this.scene.environmentIntensity = 0.86
 
     this.camera = new THREE.PerspectiveCamera(32, 1, 0.5, 6000)
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement)
+    this.controls = new OrbitControls(this.camera, dom)
     this.controls.enableDamping = true
     this.controls.dampingFactor = 0.12
     this.controls.zoomToCursor = true
     this.controls.addEventListener('change', () => { this.dirty = true; this.scheduleDetail() })
-    this.controls.addEventListener('start', () => { this.fitKind = undefined })
+    this.controls.addEventListener('start', () => { this.viewKind = undefined; this.caseView = false })
 
-    this.key = new THREE.DirectionalLight(0xffffff, 2.2)
-    this.key.castShadow = true
-    this.key.shadow.mapSize.set(4096, 4096)
-    this.key.shadow.bias = -0.0004
-    this.key.shadow.normalBias = 0.02
-    this.scene.add(this.key, this.key.target)
-    const fill = new THREE.DirectionalLight(0xbfd4ff, 0.5); fill.position.set(-60, 40, -80); this.scene.add(fill)
-
-    this.root.add(this.boardGroup, this.partsGroup, this.overlayGroup, this.labelGroup)
+    // je ein Hauptlicht von oben und unten: Beide Seiten der Platine sind gleich gut zu sehen
+    for (const d of [KEY_TOP, KEY_BOTTOM]) {
+      const l = new THREE.DirectionalLight(0xfffaf2, 1.05)
+      l.position.copy(d); l.castShadow = true
+      l.shadow.mapSize.set(2048, 2048); l.shadow.radius = 5; l.shadow.blurSamples = 12; l.shadow.bias = -0.0006
+      this.keys.push(l); this.scene.add(l, l.target)
+    }
+    this.root.add(this.boardGroup, this.overlayGroup, this.canvasGroup, this.curGroup, this.caseGroup, this.keepGroup)
     this.scene.add(this.root)
+    this.pickRoot.add(this.partsGroup, this.modelsGroup)
+    this.modelsGroup.rotation.x = -Math.PI / 2 // Modelle rechnen mit z nach oben
+    this.caseGroup.rotation.x = -Math.PI / 2; this.caseGroup.add(this.caseMarks)
 
     // Klick = Auswahl (nur wenn nicht gezogen wurde)
     let down: { x: number; y: number } | null = null
-    const dom = this.renderer.domElement
     dom.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY } })
     dom.addEventListener('pointerup', e => {
-      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return
-      const r = dom.getBoundingClientRect()
-      const ray = new THREE.Raycaster()
-      ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera)
-      if (this.pickCase(ray)) return
-      if (this.onBoardPoint) { const h = this.boardPoint(ray); if (h && this.onBoardPoint('click', h.pt, h.layer, { x: e.clientX, y: e.clientY })) return }
-      const hit = ray.intersectObjects(this.partsGroup.visible ? [this.partsGroup, this.modelsGroup] : [], true).filter(h => { let q: THREE.Object3D | null = h.object; while (q) { if (!q.visible) return false; q = q.parent } return true })[0]
-      let o: THREE.Object3D | null = hit?.object ?? null
-      while (o && !o.userData.ref) o = o.parent
-      this.onSelect(o ? o.userData.ref as string : null)
-      // kein Bauteil getroffen: Netz unter dem Mauszeiger bestimmen (Pad oder Leiterbahn)
-      if (!o && this.board) {
-        const T = this.board.thickness, above = this.camera.position.y >= -T / 2
-        const pt = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), above ? 0 : T), new THREE.Vector3())
-        if (pt) { const net = this.netAt(pt.x - this.root.position.x, pt.z - this.root.position.z, above ? 'F.Cu' : 'B.Cu'); if (net) this.onPickNet(net) }
-      }
+      if (!down || e.button !== 0 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return
+      this.click(e)
     })
-
-    // Maus über der Platine (für Hinweise zu Bahnen und Pads), höchstens einmal je Bild
+    // Maus über der Platine (für Hinweise zu Bahnen und Pads, Fangpunkte beim Messen), höchstens einmal je Bild
     let moveAt: PointerEvent | null = null
     dom.addEventListener('pointermove', e => {
-      if (!this.onBoardPoint || e.buttons) return
+      if (!(this.onBoardPoint || this.meas) || e.buttons) return
       if (!moveAt) requestAnimationFrame(() => {
         const ev = moveAt; moveAt = null
-        if (!ev || !this.onBoardPoint) return
-        const r = dom.getBoundingClientRect()
-        const ray = new THREE.Raycaster()
-        ray.setFromCamera(new THREE.Vector2((ev.clientX - r.left) / r.width * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1), this.camera)
+        if (!ev || this.dead) return
+        const ray = this.rayAt(ev)
+        if (this.meas) { this.meas.hover = this.snapAt(ray, ev); this.dirty = true; return }
         const h = this.boardPoint(ray)
-        this.onBoardPoint('move', h?.pt ?? null, h?.layer ?? '', { x: ev.clientX, y: ev.clientY })
+        this.onBoardPoint?.('move', h?.pt ?? null, h?.layer ?? '', { x: ev.clientX, y: ev.clientY })
       })
       moveAt = e
     })
-    dom.addEventListener('pointerleave', e => { moveAt = null; this.onBoardPoint?.('move', null, '', { x: e.clientX, y: e.clientY }) })
+    dom.addEventListener('pointerleave', e => { moveAt = null; if (this.meas) { this.meas.hover = null; this.dirty = true } this.onBoardPoint?.('move', null, '', { x: e.clientX, y: e.clientY }) })
+    // Grafikkarte zurückgesetzt (Ruhezustand, Treiber): Lichtumgebung und Texturen neu malen – beides gab es nur im Grafikspeicher
+    dom.addEventListener('webglcontextrestored', () => {
+      this.env.dispose(); this.env = studioEnv(this.renderer); this.scene.environment = this.env.texture; this.dirty = true
+      if (!this.board) return
+      this.paint(); this.bakeDirty = true; this.partsDirty = true
+      this.layerStack?.dispose(); this.layerStack = undefined; this.applyStack()
+    })
 
     this.ro = new ResizeObserver(() => this.resize())
     this.ro.observe(el)
     this.resize()
     const loop = (now = 0) => {
+      if (this.dead) return
       this.raf = requestAnimationFrame(loop)
       const dt = Math.min(0.05, (now - this.lastT) / 1000); this.lastT = now
       if (this.flow && this.curGroup.visible) { this.stepFlow(dt); this.dirty = true }
-      if (this.controls.update() || this.dirty) { this.dirty = false; this.updateGround(); this.renderer.render(this.scene, this.camera) }
+      // Modelle treffen einzeln ein: Stapel höchstens alle 150 ms neu bauen
+      if (this.partsDirty && now - this.partsAt > 150) { this.partsAt = now; this.buildStacks() }
+      if (this.controls.update() || this.dirty) this.draw()
     }
     loop()
   }
 
-  /**
-   * Schattenfänger nur bei Blick von schräg oben zeigen: Von der Seite wird die Ebene zu einem harten dunklen
-   * Streifen, der von der Platine abgesetzt wirkt; von unten gehört dort gar kein Schatten hin.
-   */
+  private draw() {
+    this.dirty = false
+    this.clip(); this.updateGround()
+    this.layerStack?.order(this.above())
+    if (this.bakeDirty) this.bake()
+    this.renderer.render(this.scene, this.camera)
+    this.drawOver()
+  }
+  /** Nah- und Ferngrenze der Kamera am Abstand ausrichten: sonst flimmern eng übereinander liegende Flächen auf großen Platinen */
+  private clip() {
+    const d = this.camera.position.distanceTo(this.controls.target), near = Math.max(0.05, d * 0.02), far = d + this.size * 14 + 400
+    if (Math.abs(this.camera.near / near - 1) > 0.1 || Math.abs(this.camera.far / far - 1) > 0.1) { this.camera.near = near; this.camera.far = far; this.camera.updateProjectionMatrix() }
+  }
+  /** Steht die Kamera über der Platine? */
+  private above() { return this.camera.position.y >= -(this.board?.thickness ?? 0) / 2 }
+
+  /** Schatten der Unterlage bei flachem Blick ausblenden: Von der Seite würde die Ebene zu einem dunklen Streifen. */
   private updateGround() {
     const g = this.ground
     if (!g) return
-    const off = this.camera.position.clone().sub(this.controls.target)
-    const el = off.y / Math.max(1e-6, off.length()) // sin(Höhenwinkel): 1 = senkrecht von oben
-    const above = this.camera.position.y > g.getWorldPosition(new THREE.Vector3()).y
-    const k = above ? THREE.MathUtils.smoothstep(el, 0.45, 0.8) : 0
-    const mat = g.material as THREE.ShadowMaterial
-    mat.opacity = 0.22 * k
+    const off = this.camera.position.clone().sub(this.controls.target), el = off.y / Math.max(1e-6, off.length()) // sin(Höhenwinkel)
+    const k = this.exploded() ? 0 : THREE.MathUtils.smoothstep(el, 0.1, 0.45)
+    ;(g.material as THREE.MeshBasicMaterial).opacity = 0.62 * k
     g.visible = k > 0.01
   }
 
-  dispose() { cancelAnimationFrame(this.raf); this.ro.disconnect(); this.renderer.dispose(); this.renderer.domElement.remove() }
+  dispose() {
+    this.dead = true
+    cancelAnimationFrame(this.raf); clearTimeout(this.detailTimer); this.ro.disconnect(); this.controls.dispose()
+    this.clearBoard()
+    for (const c of this.caseItems) { c.mesh.geometry.dispose(); freeMaterial(c.mesh.material) }
+    freeTree(this.caseMarks); this.sinkMat.dispose()
+    this.keys.forEach(l => l.dispose()); this.env.dispose()
+    this.renderer.dispose(); this.renderer.domElement.remove(); this.over.remove()
+  }
   invalidate() { this.dirty = true }
   private resize() {
-    const w = Math.max(50, this.el.clientWidth), h = Math.max(50, this.el.clientHeight)
+    const w = this.el.clientWidth, h = this.el.clientHeight
+    // ausgeblendet: Größe behalten, sonst würde die Ansicht auf ein winziges Fenster eingepasst
+    if (w < 2 || h < 2) return
     this.renderer.setSize(w, h)
+    const pr = this.renderer.getPixelRatio()
+    this.over.width = Math.round(w * pr); this.over.height = Math.round(h * pr); this.over.style.width = w + 'px'; this.over.style.height = h + 'px'
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix()
-    // Draufsicht noch unberührt: bei geänderter Fenstergröße neu einpassen (Panel war beim Laden evtl. anders groß)
-    if (this.fitKind && this.board) this.view(this.fitKind)
-    this.dirty = true; this.scheduleDetail()
+    // Ansicht noch unberührt: bei geänderter Fenstergröße neu einpassen (die Leisten waren beim Laden evtl. anders groß)
+    if (this.viewKind && this.board) this.view(this.viewKind)
+    this.scheduleDetail()
+    this.draw()
   }
 
-  // ---------- Board ----------
+  // ---------- Platine ----------
+  private uniforms(): BoardUniforms { return { uBake: { value: null }, uBakeBox: { value: new THREE.Vector4(0, 0, 1, 1) }, uBakeK: { value: 0 }, uCut: { value: NO_CUT() } } }
+  /** Material der Platinenoberfläche: dazu gebackene Schatten und ein Ausschnitt, den die Nahansicht ersetzt */
+  private boardMat(side: Side, u: BoardUniforms): THREE.MeshStandardMaterial {
+    const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 1, bumpScale: 1.5, alphaTest: 0.5, side: side === 'top' ? THREE.FrontSide : THREE.BackSide })
+    m.onBeforeCompile = s => {
+      Object.assign(s.uniforms, u)
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vBoard;').replace('#include <begin_vertex>', '#include <begin_vertex>\n vBoard = vec2(position.x, -position.y);')
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vBoard; uniform sampler2D uBake; uniform vec4 uBakeBox; uniform float uBakeK; uniform vec4 uCut;')
+        .replace('#include <map_fragment>', 'if (vBoard.x > uCut.x && vBoard.y > uCut.y && vBoard.x < uCut.z && vBoard.y < uCut.w) discard;\n#include <map_fragment>')
+        .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+          vec4 bake = texture2D(uBake, vec2((vBoard.x - uBakeBox.x) / uBakeBox.z, 1.0 - (vBoard.y - uBakeBox.y) / uBakeBox.w));
+          float kKey = mix(1.0, bake.r, uBakeK), kSky = mix(1.0, bake.g, uBakeK);
+          reflectedLight.directDiffuse *= kKey; reflectedLight.directSpecular *= kKey;
+          reflectedLight.indirectDiffuse *= kSky; reflectedLight.indirectSpecular *= mix(1.0, kSky, 0.75);`)
+    }
+    m.customProgramCacheKey = () => 'platine'
+    return m
+  }
+
   setBoard(board: Board, style: BoardStyle) {
+    const old = this.board, same = !!old && old.name === board.name && (['minX', 'minY', 'maxX', 'maxY'] as const).every(k => Math.abs(old.bbox[k] - board.bbox[k]) < 0.01)
+    this.clearBoard()
     this.board = board; this.style = style
-    this.dropDetail()
-    this.clear(this.boardGroup); this.clear(this.partsGroup); this.clear(this.overlayGroup); this.clear(this.labelGroup)
-    for (const c of [...this.modelsGroup.children]) this.modelsGroup.remove(c)
-    for (const g of this.modelGeo.values()) for (const x of g) { x.geo.dispose(); x.mats.forEach(m => m.dispose()) }
-    this.modelGeo.clear()
-    this.parts = []; this.origMats.clear(); this.thermalOn = false; this.overlayTex = undefined; this.overlayMats = []
-    if (this.selBox) { this.scene.remove(this.selBox); this.selBox = undefined }
-    const bb = board.bbox, W = bb.maxX - bb.minX, H = bb.maxY - bb.minY
-    const cx = (bb.minX + bb.maxX) / 2, cy = (bb.minY + bb.maxY) / 2
-    this.root.position.set(-cx, 0, -cy)
+    const bb = board.bbox, W = bb.maxX - bb.minX, H = bb.maxY - bb.minY, cx = (bb.minX + bb.maxX) / 2, cy = (bb.minY + bb.maxY) / 2, T = board.thickness
+    this.root.position.set(-cx, 0, -cy); this.pickRoot.position.copy(this.root.position)
     this.size = Math.max(W, H)
-    const T = board.thickness
-
-    // Kontur + Bohrungen
-    const toPath = (pts: Vec2[], P: THREE.Path) => { P.moveTo(pts[0].x, -pts[0].y); for (let i = 1; i < pts.length; i++) P.lineTo(pts[i].x, -pts[i].y); P.closePath(); return P }
-    const shape = toPath(board.outline[0], new THREE.Shape()) as THREE.Shape
-    const plain = toPath(board.outline[0], new THREE.Shape()) as THREE.Shape
-    for (let i = 1; i < board.outline.length; i++) { shape.holes.push(toPath(board.outline[i], new THREE.Path())); plain.holes.push(toPath(board.outline[i], new THREE.Path())) }
-    const barrels: { x: number; y: number; r: number }[] = []
-    const circle = (x: number, y: number, r: number) => { const p = new THREE.Path(); p.absarc(x, -y, r, 0, Math.PI * 2, true); shape.holes.push(p) }
-    for (const f of board.footprints) for (const p of f.pads) {
-      if (!p.drill) continue
-      const d = Math.min(p.drill.d, p.drill.w ?? p.drill.d), long = Math.max(p.drill.d, p.drill.w ?? p.drill.d)
-      if (long > d + 0.05) {
-        const alongX = p.drill.d >= (p.drill.w ?? 0)
-        const dir = rotate(alongX ? { x: 1, y: 0 } : { x: 0, y: 1 }, p.rot), a = (long - d) / 2, r = d / 2
-        const ang = Math.atan2(-dir.y, dir.x)
-        const P = new THREE.Path()
-        P.absarc(p.at.x + dir.x * a, -(p.at.y + dir.y * a), r, ang - Math.PI / 2, ang + Math.PI / 2, false)
-        P.absarc(p.at.x - dir.x * a, -(p.at.y - dir.y * a), r, ang + Math.PI / 2, ang + Math.PI * 1.5, false)
-        P.closePath(); shape.holes.push(P)
-      } else { circle(p.at.x, p.at.y, d / 2); if (p.type === 'thru') barrels.push({ x: p.at.x, y: p.at.y, r: d / 2 }) }
-    }
-    if (board.vias.length <= VIA_HOLES) for (const v of board.vias) if (v.drill > 0) { circle(v.at.x, v.at.y, v.drill / 2); barrels.push({ x: v.at.x, y: v.at.y, r: v.drill / 2 }) }
-
-    // Bohrungen rund genug für die Nahansicht; bei sehr vielen Löchern gröber (Triangulierung wird sonst langsam)
-    const seg = shape.holes.length > 600 ? 16 : shape.holes.length > 250 ? 24 : 40
-    const face = new THREE.ShapeGeometry(shape, seg)
-    const pos = face.attributes.position, uv = face.attributes.uv
-    for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) - bb.minX) / W, 1 - (-pos.getY(i) - bb.minY) / H)
-    this.topMat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 1 })
-    this.botMat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 1, side: THREE.BackSide })
-    const top = new THREE.Mesh(face, this.topMat); top.rotation.x = -Math.PI / 2; top.receiveShadow = true
-    const bot = new THREE.Mesh(face, this.botMat); bot.rotation.x = -Math.PI / 2; bot.position.y = -T; bot.receiveShadow = true
-    // ExtrudeGeometry richtet die Bohrungen nur dann neu aus, wenn es die Außenkontur umdrehen muss – ist die Kontur
-    // schon im Uhrzeigersinn, bleiben im Uhrzeigersinn gezeichnete Bohrungen falsch herum und ihre Lochwände zeigen
-    // nach innen ins Material (Backface-Culling: Wände unsichtbar, man sieht durch das Loch). Darum Umlaufsinn selbst festlegen.
-    const pts = shape.extractPoints(seg)
-    const outer = THREE.ShapeUtils.isClockWise(pts.shape) ? pts.shape : [...pts.shape].reverse()
-    const wall = new THREE.Shape(outer)
-    for (const h of pts.holes) wall.holes.push(new THREE.Path(THREE.ShapeUtils.isClockWise(h) ? [...h].reverse() : h))
-    const edge = new THREE.Mesh(new THREE.ExtrudeGeometry(wall, { depth: T, bevelEnabled: false, curveSegments: 1 }),
-      [new THREE.MeshBasicMaterial({ visible: false }), new THREE.MeshStandardMaterial({ color: 0x7d7448, roughness: 0.85 })])
-    edge.rotation.x = -Math.PI / 2; edge.position.y = -T; edge.castShadow = true
-    this.boardGroup.add(top, bot, edge)
-    if (barrels.length) {
-      const inst = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, seg * 2, 1, true), new THREE.MeshStandardMaterial({ color: style.finish === 'enig' ? 0xb48a35 : 0xaeb2b5, metalness: 1, roughness: 0.4, side: THREE.BackSide }), barrels.length)
-      const m = new THREE.Matrix4()
-      barrels.forEach((b, i) => { m.makeScale(b.r * 0.98, T, b.r * 0.98); m.setPosition(b.x, -T / 2, b.y); inst.setMatrixAt(i, m) })
-      this.boardGroup.add(inst)
-    }
-    // Schattenfänger dicht unter der Platine; wird je nach Blickwinkel ausgeblendet (siehe updateGround)
-    const gap = Math.max(2, Math.min(8, this.size * 0.06))
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(this.size * 8, this.size * 8), new THREE.ShadowMaterial({ opacity: 0.22, depthWrite: false }))
-    ground.rotation.x = -Math.PI / 2; ground.position.set(cx, -T - gap, cy); ground.receiveShadow = true; ground.renderOrder = -1
-    this.boardGroup.add(ground)
-    this.ground = ground
-    this.paint()
-
-    this.plain = plain
-    this.setCurrents(null)
-    this.setCanvasOverlay(null, null)
+    this.plain = plainShape(board)
+    this.buildSurface()
+    this.setCurrents(null); this.setCanvasOverlay(null, null)
     // Wärmebild-Ebenen (oben und unten)
-    const og = new THREE.ShapeGeometry(plain, 16)
+    const og = new THREE.ShapeGeometry(this.plain, 16)
     for (const side of [0, 1]) {
       const mat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.86, depthWrite: false, toneMapped: false, side: side ? THREE.BackSide : THREE.FrontSide })
       const mesh = new THREE.Mesh(og, mat); mesh.rotation.x = -Math.PI / 2; mesh.position.y = side ? -T - 0.03 : 0.03; mesh.renderOrder = 2
@@ -288,262 +304,425 @@ export class Viewer {
     }
     this.overlayGroup.visible = false
 
-    // Bauteile
+    // Bauteile. Reihenfolge: echtes Modell (setModels) vor erzeugtem Körper einer bekannten Bauform vor dem Körper aus der Datei
+    const ctx = partContext(board, n => isGround(board.nets[n] ?? ''))
     for (const f of board.footprints) {
       if (f.dnp) continue
-      const pk = classify(f)
-      if (pk.kind === 'none') continue
+      const pk = classify(f), own = useFileBody(f, pk)
+      if (pk.kind === 'none' && !own) continue
       let g: THREE.Group
-      try { g = buildPart(f, pk, { thickness: T, isGnd: n => /^\/?(GND|AGND|DGND|PGND|VSS|0V)/i.test(board.nets[n] ?? '') }) } catch (e) { console.warn('Bauteil', f.ref, e); continue }
+      // durchscheinende Körper der Datei (z. B. Prüfpunkte mit 25 % Deckkraft) behalten genau ihre Deckkraft
+      try { g = own && f.solids!.some(s => (s.opacity ?? 1) < 0.9) ? fileBody(f, pk) : buildPart(f, pk, ctx(f, pk)) } catch (e) { console.warn('Bauteil', f.ref, e); continue }
       g.position.set(f.at.x, f.side === 'bottom' ? -T : 0, f.at.y)
       g.rotation.y = f.rot * Math.PI / 180
       if (f.side === 'bottom') g.scale.y = -1
       g.userData.ref = f.ref
       this.partsGroup.add(g)
-      this.parts.push({ f, pk, group: g, center: add(rotate({ x: pk.cx, y: pk.cy }, f.rot), f.at) })
+      this.parts.push({ f, pk, group: g, center: add(rotate({ x: pk.cx, y: pk.cy }, f.rot), f.at), fromFile: own || f.height !== undefined })
     }
+    this.buildStacks()
 
-    // Licht und Kamera an Platinengröße anpassen
-    const s = this.size
-    this.key.position.set(s * 0.55, s * 1.5, s * 0.75); this.key.target.position.set(0, 0, 0)
-    this.key.updateMatrixWorld(); this.key.target.updateMatrixWorld()
-    // Schattenkamera eng um Platine, Bauteile und Fänger legen: höhere Auflösung, weniger Akne/Peter-Panning
-    const sc = this.key.shadow.camera
-    const lv = new THREE.Matrix4().lookAt(this.key.position, this.key.target.position, new THREE.Vector3(0, 1, 0))
-    lv.setPosition(this.key.position).invert()
-    this.root.updateMatrixWorld(true)
-    const wb = new THREE.Box3().setFromObject(this.partsGroup)
-    wb.expandByPoint(new THREE.Vector3(-W / 2, 5, -H / 2)).expandByPoint(new THREE.Vector3(W / 2, -T - gap, H / 2))
-    const lb = new THREE.Box3(), v = new THREE.Vector3()
-    for (const x of [wb.min.x, wb.max.x]) for (const z of [wb.min.z, wb.max.z]) for (const y of [wb.min.y, wb.max.y]) lb.expandByPoint(v.set(x, y, z).applyMatrix4(lv))
-    const pad = s * 0.08
-    sc.left = lb.min.x - pad; sc.right = lb.max.x + pad; sc.bottom = lb.min.y - pad; sc.top = lb.max.y + pad
-    sc.near = Math.max(0.1, -lb.max.z - pad); sc.far = -lb.min.z + s * 0.5; sc.updateProjectionMatrix()
-    this.key.shadow.needsUpdate = true
-    this.controls.minDistance = s * 0.08; this.controls.maxDistance = s * 8
-    // Standard: senkrecht von oben, Platinenkanten parallel zum Bildschirm (wie "Oben")
-    this.view('top')
+    this.controls.minDistance = Math.max(0.5, this.size * 0.03); this.controls.maxDistance = this.size * 9 + 60
+    // Dieselbe Platine, nur geändert (Modell zugeordnet, Wert bearbeitet): Blick behalten. Sonst senkrecht von oben, Kanten parallel.
+    if (!same) { this.resetModes(); this.view('top') } else { if (this.viewKind) this.view(this.viewKind); this.applyStack(); this.setKeepouts(this.keepOn, this.keepKeys); this.markPop(); this.checkMeasure() }
+    this.dirty = true
   }
 
-  private paint() {
-    if (!this.board || !this.topMat || !this.botMat) return
-    const maxPx = Math.min(8192, this.renderer.capabilities.maxTextureSize)
-    const aniso = this.renderer.capabilities.getMaxAnisotropy()
-    for (const [side, mat] of [['top', this.topMat], ['bottom', this.botMat]] as const) {
-      const p = paintSide(this.board, side, this.style, maxPx)
-      const tex = (c: HTMLCanvasElement, srgb: boolean) => { const t = new THREE.CanvasTexture(c); t.anisotropy = aniso; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t }
-      for (const k of ['map', 'roughnessMap', 'metalnessMap', 'bumpMap'] as const) mat[k]?.dispose()
-      mat.map = tex(p.color, true)
-      const orm = tex(p.orm, false)
-      mat.roughnessMap = orm; mat.metalnessMap = orm
-      mat.bumpMap = tex(p.bump, false); mat.bumpScale = 2.2
-      mat.needsUpdate = true
-      this.basePpm = p.ppm
+  /** Alles zur bisherigen Platine wegräumen, auch im Grafikspeicher */
+  private clearBoard() {
+    clearTimeout(this.detailTimer); this.dropDetail()
+    this.setCurrents(null); this.setCanvasOverlay(null, null)
+    this.stacks?.dispose(); this.stacks = undefined
+    this.layerStack?.dispose(); this.layerStack = undefined
+    const seen = new Set<unknown>()
+    for (const g of [this.boardGroup, this.partsGroup, this.modelsGroup, this.overlayGroup, this.keepGroup]) freeTree(g, seen)
+    releaseParts()
+    for (const e of this.modelGeo.values()) for (const x of e.list) { x.geo.dispose(); x.mats.forEach(m => m.dispose()) }
+    this.modelGeo.clear()
+    for (const s of SIDES) { this.bakes[s]?.dispose(); this.bakes[s] = undefined; this.faceUni[s].uBake.value = null; this.faceUni[s].uBakeK.value = 0; this.faceMats[s] = undefined }
+    if (this.popLines) { this.popLines.parent?.remove(this.popLines); this.popLines.geometry.dispose(); freeMaterial(this.popLines.material); this.popLines = undefined }
+    this.parts = []; this.boxes = []; this.picked = -1; this.heat = null; this.overlayTex?.dispose(); this.overlayTex = undefined; this.overlayMats = []; this.overlayGrid = ''; this.ground = undefined
+    this.labels.delete('heat'); this.placed.clear(); this.snapper = undefined
+    if (this.selBox) { this.scene.remove(this.selBox); this.selBox.dispose(); this.selBox = undefined }
+  }
+
+  /** Ober- und Unterseite, Kanten, Lochwände und der Schatten auf der Unterlage */
+  private buildSurface() {
+    const b = this.board!, T = b.thickness, bb = b.bbox, face = faceGeometry(b)
+    for (const s of SIDES) {
+      const m = this.faceMats[s] = this.boardMat(s, this.faceUni[s]), mesh = new THREE.Mesh(face, m)
+      mesh.rotation.x = -Math.PI / 2; mesh.position.y = s === 'top' ? 0 : -T; mesh.name = 'face'
+      this.boardGroup.add(mesh)
     }
+    const area = { x0: bb.minX, y0: bb.minY, w: bb.maxX - bb.minX, h: bb.maxY - bb.minY }
+    for (const s of SIDES) { this.bakes[s] = new SoftShadow(s, area); this.faceUni[s].uBake.value = this.bakes[s]!.target.texture; this.faceUni[s].uBakeBox.value.set(area.x0, area.y0, area.w, area.h) }
+    const wall = (rings: { ring: Vec2[]; y0: number; y1: number; open?: boolean; turn?: 1 | -1 }[], mat: THREE.Material, name: string) => { if (!rings.length) { mat.dispose(); return } const m = new THREE.Mesh(wallGeometry(rings), mat); m.name = name; this.boardGroup.add(m) }
+    // Lochwände: Hülsen aus Metall, blanke Löcher im Trägermaterial; ein Hauch kleiner als das Loch, damit nichts übersteht
+    const all = drills(b).filter(d => d.top || d.bottom), n = all.length > 2500 ? 10 : all.length > 800 ? 16 : 28
+    const walls = boardWalls(b, all, d => d.slot ? drillRing(d) : drillRing({ ...d, r: d.r * 0.985 }, d.r > 0.6 ? Math.max(n, 32) : n))
+    wall(walls.edge.map(w => ({ ...w, y0: 0, y1: -T })), new THREE.MeshStandardMaterial({ map: this.edgeTexture(), roughness: 0.85, side: THREE.DoubleSide }), 'edge')
+    const rings = (plated: boolean) => all.filter(d => d.plated === plated).flatMap(d => walls.of.get(d)!.map(w => ({ ...w, y0: -d.z0, y1: -d.z1 })))
+    wall(rings(true), new THREE.MeshStandardMaterial({ color: this.style.finish === 'enig' ? 0xd9ae62 : 0xc9ccce, metalness: 1, roughness: 0.42, side: THREE.DoubleSide }), 'barrel')
+    wall(rings(false), new THREE.MeshStandardMaterial({ color: FR4, roughness: 0.9, side: THREE.DoubleSide }), 'hole')
+    // Boden einseitig offener Bohrungen: Sackloch (Kupfer) oder von der Gegenseite mit Lack verschlossen
+    const caps = all.filter(d => d.top !== d.bottom)
+    if (caps.length) {
+      const geo: number[] = []
+      for (const d of caps) { const r = drillRing(d, 14), y = d.top ? -d.z1 + 0.012 : -d.z0 - 0.012; for (let i = 0; i < r.length; i++) { const q = r[(i + 1) % r.length]; geo.push(d.c.x, y, d.c.y, r[i].x, y, r[i].y, q.x, y, q.y) } }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(geo, 3)); g.computeVertexNormals()
+      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: MASKS[this.style.mask]?.base ?? '#0b4a2b', roughness: 0.7, side: THREE.DoubleSide })); m.name = 'caps'; this.boardGroup.add(m)
+    }
+    // Schatten auf der Unterlage: weich und dicht unter der Platine
+    const gs = groundShadow(b.outline[0], area, this.size), tex = new THREE.CanvasTexture(gs.image)
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(gs.area.w, gs.area.h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false }))
+    ground.rotation.x = -Math.PI / 2; ground.position.set(gs.area.x0 + gs.area.w / 2 + this.size * 0.008, -T - Math.max(1.2, this.size * 0.02), gs.area.y0 + gs.area.h / 2 + this.size * 0.012); ground.renderOrder = -1; ground.name = 'ground'
+    this.boardGroup.add(ground); this.ground = ground
+    this.paint()
+  }
+
+  /** Platinenkante: Trägermaterial mit den Glasgewebelagen, oben und unten die dünne Lackschicht */
+  private edgeTexture(): THREE.CanvasTexture {
+    const c = document.createElement('canvas'), H = 64; c.width = 64; c.height = H
+    const x = c.getContext('2d')!, col = new THREE.Color(FR4), m = MASKS[this.style.mask] ?? MASKS.green
+    for (let y = 0; y < H; y++) { const k = 0.93 + 0.1 * Math.sin(y * 1.05) + (y % 7 === 0 ? -0.06 : 0), q = col.clone().multiplyScalar(k); x.fillStyle = '#' + q.getHexString(); x.fillRect(0, y, 64, 1) }
+    x.fillStyle = m.base; x.fillRect(0, 0, 64, 2); x.fillRect(0, H - 2, 64, 2)
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.repeat.set(0.25, 1); t.anisotropy = 8
+    return t
+  }
+
+  /** Zeichenfläche als Textur; nach dem Hochladen wird ihr Arbeitsspeicher freigegeben */
+  private texture(c: HTMLCanvasElement, srgb: boolean): THREE.CanvasTexture {
+    const t = new THREE.CanvasTexture(c)
+    t.anisotropy = this.renderer.capabilities.getMaxAnisotropy()
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace
+    t.onUpdate = () => { t.onUpdate = () => {}; c.width = c.height = 1 }
+    return t
+  }
+  private skin(m: THREE.MeshStandardMaterial, p: { color: HTMLCanvasElement; data: HTMLCanvasElement }) {
+    m.map?.dispose(); m.roughnessMap?.dispose()
+    m.map = this.texture(p.color, true)
+    m.roughnessMap = m.metalnessMap = m.bumpMap = this.texture(p.data, false)
+    m.needsUpdate = true
+  }
+  private paint() {
+    if (!this.board || !this.faceMats.top) return
+    // so fein, dass die ganze Platine auf dem Bildschirm scharf ist; näher heran übernimmt die Nahansicht
+    const px = Math.max(this.renderer.domElement.width, this.renderer.domElement.height) * 1.4, max = Math.min(this.renderer.capabilities.maxTextureSize, px > 6144 ? 8192 : px > 4096 ? 6144 : 4096)
+    for (const s of SIDES) this.skin(this.faceMats[s]!, paintSide(this.board, s, this.style, max))
+    this.basePpm = basePpm(this.board, max)
+    freeCanvases()
     this.dirty = true
     this.dropDetail(); this.scheduleDetail()
   }
-  setStyle(style: BoardStyle) { this.style = style; this.paint() }
+  setStyle(style: BoardStyle) {
+    const old = this.style
+    this.style = style
+    if (!this.board) return
+    // Kante, Hülsen und Lochböden tragen Lack- bzw. Oberflächenfarbe
+    if (old.mask !== style.mask || old.finish !== style.finish) for (const c of this.boardGroup.children) {
+      const m = (c as THREE.Mesh).material as THREE.MeshStandardMaterial
+      if (c.name === 'edge') { m.map?.dispose(); m.map = this.edgeTexture(); m.needsUpdate = true }
+      if (c.name === 'barrel') m.color.set(style.finish === 'enig' ? 0xd9ae62 : 0xc9ccce)
+      if (c.name === 'caps') m.color.set(MASKS[style.mask]?.base ?? '#0b4a2b')
+    }
+    this.paint()
+    if (this.layerStack) { this.layerStack.dispose(); this.layerStack = undefined; this.applyStack() }
+  }
 
   // ---------- Nahansicht: sichtbaren Ausschnitt in Bildschirmauflösung nachzeichnen ----------
   private basePpm = 64
-  private detail?: { mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial; key: string }
+  private detail?: { mesh: THREE.Mesh; mat: THREE.MeshStandardMaterial; key: string; side: Side }
   private detailTimer = 0
-  private scheduleDetail() { clearTimeout(this.detailTimer); this.detailTimer = window.setTimeout(() => this.updateDetail(), 220) }
+  private scheduleDetail() { clearTimeout(this.detailTimer); if (!this.dead) this.detailTimer = window.setTimeout(() => this.updateDetail(), 160) }
   private dropDetail() {
-    if (!this.detail) return
-    this.detail.mesh.parent?.remove(this.detail.mesh); this.detail.mesh.geometry.dispose()
-    for (const k of ['map', 'roughnessMap', 'bumpMap'] as const) this.detail.mat[k]?.dispose()
-    this.detail.mat.dispose(); this.detail = undefined; this.dirty = true
+    const d = this.detail
+    if (!d) return
+    d.mesh.parent?.remove(d.mesh); d.mesh.geometry.dispose(); d.mat.map?.dispose(); d.mat.roughnessMap?.dispose(); d.mat.dispose()
+    this.faceUni[d.side].uCut.value.copy(NO_CUT())
+    this.detail = undefined; this.dirty = true
   }
-  /** Ausschnitt und nötige Auflösung aus der Kamera bestimmen; ist die Grundtextur fein genug, gibt es keine Auflage. */
-  private updateDetail() {
+  /**
+   * Ausschnitt und nötige Auflösung aus der Kamera bestimmen; ist die Grundtextur fein genug, gibt es keine Auflage.
+   * hPx = Höhe des ganzen Bildes in Bildpunkten, limit = größte Textur.
+   */
+  private updateDetail(hPx = this.renderer.domElement.height, limit = 3072) {
     const b = this.board
-    if (!b || !this.topMat) return
-    const T = b.thickness, top = this.camera.position.y >= -T / 2
-    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), top ? 0 : T)
-    const ray = new THREE.Raycaster(), hit = new THREE.Vector3()
-    const rx = this.root.position.x, rz = this.root.position.z
-    const pts: { x: number; y: number; d: number }[] = []
+    if (!b || !this.faceMats.top || this.stackOn()) return
+    const T = b.thickness, side: Side = this.above() ? 'top' : 'bottom', top = side === 'top'
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), top ? 0 : T), ray = new THREE.Raycaster(), hit = new THREE.Vector3()
+    const rx = this.root.position.x, rz = this.root.position.z, pts: { x: number; y: number; d: number }[] = []
+    this.camera.updateMatrixWorld()
     for (let i = 0; i <= 6; i++) for (let j = 0; j <= 6; j++) {
       ray.setFromCamera(new THREE.Vector2(i / 3 - 1, j / 3 - 1), this.camera)
       if (ray.ray.intersectPlane(plane, hit)) pts.push({ x: hit.x - rx, y: hit.z - rz, d: hit.distanceTo(this.camera.position) })
     }
     if (!pts.length) { this.dropDetail(); return }
     // Bildschirmpixel je mm an der nächsten sichtbaren Stelle
-    const hPx = this.renderer.domElement.height, tanHalf = Math.tan(this.camera.fov * Math.PI / 360)
-    const need = hPx / (2 * Math.min(...pts.map(p => p.d)) * tanHalf)
-    if (need <= this.basePpm * 1.3) { this.dropDetail(); return }
-    const bb = b.bbox, maxPx = Math.min(3072, this.renderer.capabilities.maxTextureSize)
-    const ppm = Math.min(need * 1.1, 2000)
+    const need = hPx / (2 * Math.min(...pts.map(p => p.d)) * Math.tan(this.camera.fov * Math.PI / 360))
+    if (need <= this.basePpm * 1.15) { this.dropDetail(); return }
+    const bb = b.bbox, maxPx = Math.min(limit, this.renderer.capabilities.maxTextureSize), ppm = Math.min(need * 1.1, 2000)
     let x0 = Math.min(...pts.map(p => p.x)), x1 = Math.max(...pts.map(p => p.x)), y0 = Math.min(...pts.map(p => p.y)), y1 = Math.max(...pts.map(p => p.y))
     const mx = (x1 - x0) * 0.12, my = (y1 - y0) * 0.12
     x0 = Math.max(bb.minX, x0 - mx); x1 = Math.min(bb.maxX, x1 + mx); y0 = Math.max(bb.minY, y0 - my); y1 = Math.min(bb.maxY, y1 + my)
     // schräger Blick: Ausschnitt um die Bildmitte begrenzen, damit die Auflösung reicht
-    const side = maxPx / ppm
+    const span = maxPx / ppm
     ray.setFromCamera(new THREE.Vector2(0, 0), this.camera)
     const c = ray.ray.intersectPlane(plane, hit) ? { x: hit.x - rx, y: hit.z - rz } : { x: (x0 + x1) / 2, y: (y0 + y1) / 2 }
-    if (x1 - x0 > side) { x0 = Math.max(x0, c.x - side / 2); x1 = Math.min(x1, x0 + side) }
-    if (y1 - y0 > side) { y0 = Math.max(y0, c.y - side / 2); y1 = Math.min(y1, y0 + side) }
+    const cut = (a: number, z: number, m: number): [number, number] => { if (z - a <= span) return [a, z]; const s = Math.min(z - span, Math.max(a, m - span / 2)); return [s, s + span] }
+    ;[x0, x1] = cut(x0, x1, c.x); [y0, y1] = cut(y0, y1, c.y)
     if (x1 - x0 < 0.05 || y1 - y0 < 0.05) { this.dropDetail(); return }
-    const r: PaintRegion = { x0, y0, x1, y1 }
-    const px = Math.round(Math.min(maxPx, Math.max(x1 - x0, y1 - y0) * ppm))
-    if (px / Math.max(x1 - x0, y1 - y0) <= this.basePpm * 1.3) { this.dropDetail(); return }
-    const key = [top, ...[x0, y0, x1, y1].map(v => v.toFixed(2)), px, this.style.mask, this.style.finish].join('|')
+    const r: PaintRegion = { x0, y0, x1, y1 }, px = Math.round(Math.min(maxPx, Math.max(x1 - x0, y1 - y0) * ppm))
+    if (px / Math.max(x1 - x0, y1 - y0) <= this.basePpm * 1.15) { this.dropDetail(); return }
+    const key = [side, ...[x0, y0, x1, y1].map(v => v.toFixed(2)), px, this.style.mask, this.style.finish].join('|')
     if (this.detail?.key === key) return
-    const p = paintSide(b, top ? 'top' : 'bottom', this.style, px, r)
-    const aniso = this.renderer.capabilities.getMaxAnisotropy()
-    const tex = (cv: HTMLCanvasElement, srgb: boolean) => { const t = new THREE.CanvasTexture(cv); t.anisotropy = aniso; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t }
+    const p = paintSide(b, side, this.style, px, r)
     this.dropDetail()
-    const orm = tex(p.orm, false)
-    const mat = new THREE.MeshStandardMaterial({
-      map: tex(p.color, true), roughnessMap: orm, metalnessMap: orm, bumpMap: tex(p.bump, false), bumpScale: 2.2,
-      roughness: 1, metalness: 1, alphaTest: 0.5, side: top ? THREE.FrontSide : THREE.BackSide,
-      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
-    })
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, y1 - y0), mat)
-    mesh.rotation.x = -Math.PI / 2; mesh.position.set((x0 + x1) / 2, top ? 0.0005 : -T - 0.0005, (y0 + y1) / 2); mesh.receiveShadow = true
+    // dieselbe Beleuchtung wie die Grundfläche, aber ohne deren Ausschnitt
+    const u = this.faceUni[side], mat = this.boardMat(side, { ...u, uCut: { value: NO_CUT() } })
+    this.skin(mat, p)
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([x0, -y1, 0, x1, -y1, 0, x1, -y0, 0, x0, -y0, 0], 3))
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2)); geo.setIndex([0, 1, 2, 0, 2, 3])
+    // zwei Bildpunkte Überlappung: Der Ausschnitt in der Grundfläche ist etwas kleiner als die Auflage, sonst blitzt der Hintergrund durch
+    mat.polygonOffset = true; mat.polygonOffsetFactor = mat.polygonOffsetUnits = -1
+    const mesh = new THREE.Mesh(geo, mat), m = Math.min(2 / need, (x1 - x0) / 8, (y1 - y0) / 8); mesh.rotation.x = -Math.PI / 2; mesh.position.y = top ? 0 : -T
     this.boardGroup.add(mesh)
-    this.detail = { mesh, mat, key }
+    u.uCut.value.set(x0 + m, y0 + m, x1 - m, y1 - m)
+    this.detail = { mesh, mat, key, side }
     this.dirty = true
   }
-  setPartsVisible(v: boolean) { this.partsGroup.visible = v; this.labelGroup.visible = v && this.thermalOn; this.modelsGroup.visible = v && this.realOn; this.dirty = true }
 
-  view(kind: 'iso' | 'top' | 'bottom' | 'front') {
-    const s = this.size
-    const d = s * 2.05
-    this.controls.target.set(0, 0, 0)
-    this.fitKind = kind === 'top' || kind === 'bottom' ? kind : undefined
-    if (kind === 'top' || kind === 'bottom') {
-      // senkrecht auf die Platine, Kanten parallel zum Bildrand, Platine füllt das Bild mit etwas Rand
-      const bb = this.board?.bbox, W = bb ? bb.maxX - bb.minX : s, H = bb ? bb.maxY - bb.minY : s
-      const tan = Math.tan(this.camera.fov * Math.PI / 360), m = 1.12
-      const fit = Math.max(H * m / 2 / tan, W * m / 2 / (tan * this.camera.aspect)) + (this.board?.thickness ?? 1.6)
-      const T = this.board?.thickness ?? 0
-      if (kind === 'bottom') this.controls.target.set(0, -T, 0)
-      this.camera.position.set(0, kind === 'top' ? fit : -T - fit, 1e-4 * fit)
-    }
-    else {
-      // Schrägansichten: Hüllkugel der Platine (mit Bauteilhöhe) passt ganz ins Bild – auch im schmalen Fenster
-      const bb = this.board?.bbox, W = bb ? bb.maxX - bb.minX : s, H = bb ? bb.maxY - bb.minY : s
-      const r = 0.5 * Math.hypot(W + 16, H + 16, 12)   // Stecker ragen oft über den Rand
-      const vh = this.camera.fov * Math.PI / 360, hh = Math.atan(Math.tan(vh) * this.camera.aspect)
-      const dist = Math.max(r / Math.sin(Math.min(vh, hh)) * 1.05, d * 0.5)
-      const dir = kind === 'front' ? new THREE.Vector3(0, 0.28, 0.95) : new THREE.Vector3(-0.42, 0.62, 0.66)
-      this.camera.position.copy(dir.normalize().multiplyScalar(dist))
-    }
-    this.camera.up.set(0, 1, 0)
-    this.controls.update(); this.dirty = true
+  // ---------- Bauteile ----------
+  /** Baum des gezeigten Körpers: echtes Modell oder erzeugter Körper */
+  private shown(p: PartEntry): THREE.Group { return this.realOn && p.alt ? p.alt : p.group }
+  private touchParts() { this.partsDirty = true; this.dirty = true }
+  /** Ausstehende Umbauten sofort erledigen (vor einem Bild) */
+  private flush() { if (this.partsDirty) this.buildStacks() }
+  private buildStacks() {
+    this.partsDirty = false
+    const T = this.board?.thickness ?? 0
+    this.pickRoot.updateMatrixWorld(true)
+    const items: BatchItem[] = [], base = this.pickRoot.matrixWorld, n = this.parts.length
+    this.parts.forEach((p, i) => collect(this.shown(p), base, i, p.f.side === 'bottom' ? 1 : 0, items))
+    // Modelle ohne Bauteil (nur in der Datei platziert) laufen unter eigenen Nummern mit
+    const free = this.realOn ? this.modelsGroup.children.filter(c => c.userData.free) : []
+    free.forEach((c, k) => collect(c, base, n + k, c.userData.side === 'bottom' ? 1 : 0, items))
+    this.stacks?.dispose()
+    this.stacks = new PartStacks(items, n + free.length, T)
+    this.root.add(this.stacks.group)
+    this.boxes = Array.from({ length: n + free.length }, () => new THREE.Box3())
+    const q = new THREE.Box3()
+    for (const i of items) this.boxes[i.part].union(q.copy(i.geo.boundingBox!).applyMatrix4(i.matrix))
+    this.applyParts()
+    if (this.stackOn()) this.applyStack()
+    this.shadowFrame()
+    this.select(this.selRef); this.markPop()
+    // Bauteile ragen vielleicht weiter hinaus als vorher (Modelle geladen): unberührte Ansicht neu einpassen
+    if (this.viewKind && this.board) this.view(this.viewKind)
+  }
+  /** Sichtbarkeit, Abblenden und Farben auf die Stapel übertragen */
+  private applyParts(moved = true) {
+    const s = this.stacks
+    if (!s) return
+    const pop = this.pop && new Set(this.pop.steps.slice(0, this.pop.i + 1).flat()), all = this.pop && new Set(this.pop.steps.flat())
+    const ref = (i: number) => this.parts[i]?.f.ref ?? ''
+    const dim = this.dim, ghost = dim !== null ? dim.op : this.stackOpt.xray ? 0.2 : null
+    s.state(i => this.partsOn && (!pop || pop.has(ref(i)) || !all!.has(ref(i))), i => ghost !== null && !(dim?.keep.has(ref(i))), ghost ?? 0.2, this.heat)
+    if (moved) { this.renderer.shadowMap.needsUpdate = true; this.bakeDirty = true }
+    this.dirty = true
+  }
+  /** Schattenkameras eng um die Bauteile legen */
+  private shadowFrame() {
+    const b = this.board
+    if (!b) return
+    const wb = new THREE.Box3(new THREE.Vector3(b.bbox.minX, -b.thickness - 1, b.bbox.minY), new THREE.Vector3(b.bbox.maxX, 1, b.bbox.maxY))
+    for (const x of this.boxes) if (!x.isEmpty()) wb.union(x)
+    wb.translate(this.root.position)
+    const c = wb.getCenter(new THREE.Vector3()), r = wb.getSize(new THREE.Vector3()).length() / 2 + 2
+    this.keys.forEach((l, i) => {
+      l.position.copy(c).addScaledVector(i ? KEY_BOTTOM : KEY_TOP, r * 2); l.target.position.copy(c); l.updateMatrixWorld(); l.target.updateMatrixWorld()
+      const s = l.shadow.camera; s.left = s.bottom = -r; s.right = s.top = r; s.near = r * 0.5; s.far = r * 3.5; s.updateProjectionMatrix()
+    })
+    this.renderer.shadowMap.needsUpdate = true
+  }
+  /** Weiche Schatten auf der Platine neu rechnen: nur die Bauteile zeichnen, alles andere kurz ausblenden */
+  private bake() {
+    this.bakeDirty = false
+    const b = this.board, s = this.stacks
+    if (!b || !s || !this.bakes.top) return
+    const on = this.partsOn && !this.exploded() && !this.stackOpt.xray, hide = this.root.children.filter(c => c !== s.group && c.visible), ground = this.selBox
+    for (const k of SIDES) this.faceUni[k].uBakeK.value = on ? 1 : 0
+    if (!on) return
+    hide.forEach(c => { c.visible = false }); if (ground) ground.visible = false
+    this.scene.updateMatrixWorld()
+    s.withoutGhosts(() => SIDES.forEach((k, i) => this.bakes[k]!.update(this.renderer, this.scene, { x: this.root.position.x, z: this.root.position.z }, i ? -b.thickness : 0, Math.max(0.5, s.reach[i]))))
+    hide.forEach(c => { c.visible = true }); if (ground) ground.visible = true
   }
 
+  setPartsVisible(v: boolean) { if (this.popLines) this.popLines.visible = v; if (this.partsOn === v) return; this.partsOn = v; this.applyParts() }
+
+  // ---------- Kamera ----------
+  /** Ecken von allem, was im Bild sein soll (Weltkoordinaten) */
+  private fitPoints(): V3[] {
+    const b = this.board, o = this.root.position, out: V3[] = []
+    if (!b) return corners([-30, -2, -30], [30, 2, 30])
+    const [up, dn] = this.lift, T = b.thickness, m = this.exploded() ? 1 : 0
+    out.push(...corners([b.bbox.minX + o.x, -T - dn * m, b.bbox.minY + o.z], [b.bbox.maxX + o.x, up * m, b.bbox.maxY + o.z]))
+    if (this.partsOn) this.boxes.forEach((x, i) => {
+      if (x.isEmpty()) return
+      // Neben der Platine geparkte Teile sollen sie nicht winzig machen; der Import nennt sie
+      if (x.max.x < b.bbox.minX - 2 || x.min.x > b.bbox.maxX + 2 || x.max.z < b.bbox.minY - 2 || x.min.z > b.bbox.maxY + 2) return
+      // Überstehende Stecker gehören ins Bild, lange Anschlusskabel nur ein Stück weit
+      const y = this.liftOf(i), lim = Math.max(12, 0.25 * Math.max(b.bbox.maxX - b.bbox.minX, b.bbox.maxY - b.bbox.minY))
+      out.push(...corners([Math.max(x.min.x, b.bbox.minX - lim) + o.x, x.min.y + y, Math.max(x.min.z, b.bbox.minY - lim) + o.z], [Math.min(x.max.x, b.bbox.maxX + lim) + o.x, x.max.y + y, Math.min(x.max.z, b.bbox.maxY + lim) + o.z]))
+    })
+    // im Schritt „Gehäuse" gehört das Gehäuse ganz ins Bild, nicht nur die Platine darin
+    this.caseGroup.updateWorldMatrix(true, false)
+    for (const c of this.caseItems) if (!c.ghost) { c.mesh.updateMatrixWorld(); const x = new THREE.Box3().setFromObject(c.mesh); if (!x.isEmpty()) out.push(...corners([x.min.x, x.min.y, x.min.z], [x.max.x, x.max.y, x.max.z])) }
+    return out
+  }
+  /** Streifen des Bildes, die Bedienleisten verdecken (Klassen der App oder data-inset="t|r|b|l") */
+  private insets(fit = false): Inset {
+    const i: Inset = { l: 0, r: 0, t: 0, b: 0 }, host = this.el.parentElement, c = this.el.getBoundingClientRect()
+    if (!host?.querySelectorAll || c.width < 50 || c.height < 50) return i
+    for (const e of host.querySelectorAll<HTMLElement>('.viewbar, .legend, .timeline, [data-inset]')) {
+      const r = e.getBoundingClientRect()
+      if (r.width < 2 || r.height < 2 || r.right < c.left || r.left > c.right || r.bottom < c.top || r.top > c.bottom) continue
+      const at = e.dataset.inset ?? (e.classList.contains('viewbar') ? 't' : e.classList.contains('timeline') ? 'b' : 'r')
+      if (at === 't') i.t = Math.max(i.t, (r.bottom - c.top + 6) / c.height)
+      if (at === 'b') i.b = Math.max(i.b, (c.bottom - r.top + 6) / c.height)
+      if (at === 'l') i.l = Math.max(i.l, (r.right - c.left + 6) / c.width)
+      if (at === 'r') i.r = Math.max(i.r, (c.right - r.left + 6) / c.width)
+    }
+    // Schilder dagegen gehören nie unter eine Leiste
+    if (!fit) return { l: Math.min(i.l, 0.7), r: Math.min(i.r, 0.7), t: Math.min(i.t, 0.6), b: Math.min(i.b, 0.6) }
+    // Leisten dürfen nicht beliebig viel kosten: in kleinen Fenstern liegt die Platine lieber teilweise darunter
+    const side = c.width > 600 ? 0.43 : 0.28
+    // auseinandergezogene Lagen: rechts zusätzlich Platz für ihre Beschriftung
+    const names = this.exploded() ? Math.min(0.36, 220 / c.width) : 0
+    return { l: Math.min(i.l, side), r: Math.min(i.r, side) + names, t: Math.min(i.t, 0.3), b: Math.min(i.b, c.height > c.width ? 0.48 : 0.3) }
+  }
+  /** Ganze Platine samt Bauteilen ins Bild: schräg, senkrecht von oben oder unten (Seite wie beim Umblättern gewendet), flach von vorn */
+  view(kind: ViewKind, inset?: Inset) {
+    const dir: V3 = kind === 'top' ? [0, 1, 0] : kind === 'bottom' ? [0, -1, 0] : kind === 'front' ? [0, 0.28, 0.95] : [-0.42, 0.62, 0.66], flat = kind === 'top' || kind === 'bottom'
+    const T = this.board?.thickness ?? 0, f = fitCamera(this.fitPoints(), dir, flat ? [0, 0, -1] : [0, 1, 0], this.camera.fov, this.camera.aspect, flat ? 0.035 : 0.05, inset ?? this.insets(true), kind === 'bottom' ? -T : 0)
+    this.place(f.target, f.eye, kind)
+  }
+  /** Unberührte Ansicht neu einpassen, z. B. nachdem eine Bedienkarte auf- oder zugegangen ist */
+  refit() { if (this.viewKind && this.board) this.view(this.viewKind) }
+  /** Schaut die Kamera (fast) senkrecht auf eine Seite der Platine, dann diese Seite; sonst null */
+  facing(): Side | null {
+    const o = this.camera.position.clone().sub(this.controls.target).normalize()
+    return o.y > 0.97 ? 'top' : o.y < -0.97 ? 'bottom' : null
+  }
+  private place(target: V3, eye: V3, kind?: ViewKind) {
+    // Nachlauf der letzten Mausbewegung anhalten, sonst rutscht die neue Ansicht weg
+    const c = this.controls as unknown as { _sphericalDelta?: THREE.Spherical; _panOffset?: THREE.Vector3; _scale?: number }
+    c._sphericalDelta?.set(0, 0, 0); c._panOffset?.set(0, 0, 0); c._scale = 1
+    const d = Math.hypot(eye[0] - target[0], eye[1] - target[1], eye[2] - target[2])
+    this.controls.minDistance = Math.min(this.controls.minDistance, d); this.controls.maxDistance = Math.max(this.controls.maxDistance, d)
+    this.controls.target.set(...target); this.camera.position.set(...eye)
+    // winziger Versatz legt fest, was im Bild oben ist: Die Unterseite erscheint seitlich gespiegelt wie im Layout, Schrift ist lesbar
+    if (kind === 'top') this.camera.position.z += 1e-4 * d
+    if (kind === 'bottom') this.camera.position.z -= 1e-4 * d
+    this.camera.up.set(0, 1, 0)
+    this.controls.update()
+    this.viewKind = kind; this.caseView = false; this.dirty = true
+    this.scheduleDetail()
+  }
+
+  /** Nummer des Bauteils; bei doppelten Bezeichnern (mehrfach aufgebaute Schaltungsteile) des zuletzt angeklickten */
+  private indexOf(ref: string) { return this.parts[this.picked]?.f.ref === ref ? this.picked : this.parts.findIndex(e => e.f.ref === ref) }
   select(ref: string | null) {
     if (this.selBox) { this.scene.remove(this.selBox); this.selBox.dispose(); this.selBox = undefined }
-    const p = ref ? this.parts.find(e => e.f.ref === ref) : undefined
-    if (p) { this.selBox = new THREE.BoxHelper(this.realOn && p.alt ? p.alt : p.group, 0x4cc2ff); this.scene.add(this.selBox) }
+    this.selRef = ref
+    const i = ref ? this.indexOf(ref) : -1, b = this.boxes[i]
+    if (b && !b.isEmpty()) { this.selBox = new THREE.Box3Helper(b.clone().expandByScalar(0.06).translate(new THREE.Vector3(this.root.position.x, this.liftOf(i), this.root.position.z)), 0x4cc2ff); this.scene.add(this.selBox) }
     this.dirty = true
   }
   focus(ref: string) {
-    const p = this.parts.find(e => e.f.ref === ref)
-    if (!p) return
-    const c = new THREE.Box3().setFromObject(this.realOn && p.alt ? p.alt : p.group).getCenter(new THREE.Vector3())
+    this.flush()
+    const i = this.indexOf(ref), p = this.parts[i], b = this.boxes[i]
+    if (!p || !b || b.isEmpty()) return
+    const c = b.getCenter(new THREE.Vector3()).add(this.root.position); c.y += this.liftOf(i)
     const off = this.camera.position.clone().sub(this.controls.target)
-    const dist = Math.max(this.size * 0.35, Math.max(p.pk.l, p.pk.w) * 6)
-    this.controls.target.copy(c); this.camera.position.copy(c).add(off.setLength(dist))
-    this.fitKind = undefined
-    this.dirty = true
+    // Bauteil auf der abgewandten Seite: Platine wenden, sonst sähe man nur das Trägermaterial
+    if ((p.f.side === 'bottom') === (off.y > 0)) off.y = -off.y
+    off.setLength(Math.max(this.size * 0.35, Math.max(p.pk.l, p.pk.w) * 6))
+    this.place([c.x, c.y, c.z], [c.x + off.x, c.y + off.y, c.z + off.z])
   }
 
   /** Gegenstecker mit Kabeln an den genannten Steckverbindern einblenden. */
   setPlugged(refs: Set<string>) {
-    for (const p of this.parts) { const plug = p.group.getObjectByName('plug'); if (plug) plug.visible = refs.has(p.f.ref) }
-    this.dirty = true
+    let changed = false
+    for (const p of this.parts) { const plug = p.group.getObjectByName('plug'); if (plug && plug.visible !== refs.has(p.f.ref)) { plug.visible = refs.has(p.f.ref); changed = true } }
+    if (changed) this.touchParts()
   }
 
   // ---------- Echte 3D-Modelle (STEP) ----------
-  private modelsGroup = new THREE.Group()
-  private modelGeo = new Map<string, { geo: THREE.BufferGeometry; mats: THREE.Material[] }[]>()
+  private modelGeo = new Map<string, { src: StepMeshData[]; kind: string; list: { geo: THREE.BufferGeometry; mats: THREE.Material[] }[] }>()
   private realOn = true
   /** Netz eines STEP-Modells als three.js-Geometrie (je Modell einmal, von allen Platzierungen geteilt). */
-  private geometryFor(key: string, meshes: StepMeshData[]) {
-    let g = this.modelGeo.get(key)
-    if (g) return g
-    const matFor = (c: [number, number, number]) => {
-      const [r, gr, b] = c, mx = Math.max(r, gr, b), mn = Math.min(r, gr, b)
-      // Gold: gelblich und wenig gesättigt (Kontakte) – nicht Braun/Orange von Bauteilkörpern
-      const gold = r > 0.7 && gr / r > 0.75 && gr / r < 0.93 && b / r > 0.3 && b / r < 0.68
-      const metal = gold || (mx - mn < 0.06 && mx > 0.62)
-      return new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(r, gr, b, THREE.SRGBColorSpace), metalness: metal ? 0.9 : 0, roughness: metal ? 0.32 : mx < 0.2 ? 0.6 : 0.5 })
-    }
-    g = meshes.map(m => {
-      const geo = new THREE.BufferGeometry()
+  private geometryFor(key: string, meshes: StepMeshData[], pk: PkgInfo | undefined, up: RGB) {
+    const old = this.modelGeo.get(key), kind = pk ? pk.kind + '/' + (pk.style ?? '') : ''
+    // dieselbe Datei wie zuvor; ein ausgetauschtes Modell trägt denselben Schlüssel, aber neue Netze
+    if (old && old.src === meshes) return old.list
+    if (old) for (const x of old.list) { x.geo.dispose(); x.mats.forEach(m => m.dispose()) }
+    // Aufdrucke liegen in vielen Modellen genau in der Fläche des Körpers und flimmern dann: kleinere Netze eine Spur nach vorn holen
+    const vol = meshes.map(m => new THREE.Box3().setFromArray(m.position).getSize(new THREE.Vector3())).map(v => v.x * v.y * v.z), big = vol.indexOf(Math.max(...vol))
+    const mat = (l: Look, i: number) => new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(...l.rgb, THREE.SRGBColorSpace), metalness: l.metal, roughness: l.rough, ...(i !== big ? { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 } : {}) })
+    const looks = stepLooks(meshes, pk, up)
+    const list = meshes.map((m, i) => {
+      const geo = new THREE.BufferGeometry(), l = looks[i]
       geo.setAttribute('position', new THREE.BufferAttribute(m.position, 3))
-      geo.setIndex(new THREE.BufferAttribute(m.index, 1))
+      geo.setIndex(new THREE.BufferAttribute(l.index ?? m.index, 1))
       if (m.normal) geo.setAttribute('normal', new THREE.BufferAttribute(m.normal, 3)); else geo.computeVertexNormals()
-      const mats: THREE.Material[] = [matFor(m.color)]
-      if (m.groups.length) {
-        // Flächen mit eigener Farbe als Materialgruppen; der Rest behält die Grundfarbe
-        const byColor = new Map<string, number>()
-        let cursor = 0
-        for (const gr of [...m.groups].sort((a, b) => a.start - b.start)) {
-          if (gr.start > cursor) geo.addGroup(cursor, gr.start - cursor, 0)
-          const k = gr.color.map(v => v.toFixed(3)).join(',')
-          let mi = byColor.get(k)
-          if (mi === undefined) { mi = mats.length; mats.push(matFor(gr.color)); byColor.set(k, mi) }
-          geo.addGroup(gr.start, gr.count, mi)
-          cursor = gr.start + gr.count
-        }
-        if (cursor < m.index.length) geo.addGroup(cursor, m.index.length - cursor, 0)
-      }
-      return { geo, mats }
+      for (const g of l.groups) geo.addGroup(g.start, g.count, g.look)
+      return { geo, mats: l.looks.map(x => mat(x, i)) }
     })
-    this.modelGeo.set(key, g)
-    return g
+    this.modelGeo.set(key, { src: meshes, kind, list })
+    return list
   }
   /** Platzierte STEP-Modelle anzeigen; das generierte Modell des zugehörigen Bauteils wird ausgeblendet. */
   setModels(placements: Model3D[], data: Map<string, StepMeshData[]>) {
-    if (!this.modelsGroup.parent) { this.root.add(this.modelsGroup); this.modelsGroup.rotation.x = -Math.PI / 2 } // Modelle rechnen mit z nach oben
-    for (const c of [...this.modelsGroup.children]) this.modelsGroup.remove(c)
-    for (const p of this.parts) { p.alt = undefined; p.group.visible = true }
+    this.modelsGroup.clear()
+    for (const p of this.parts) p.alt = undefined
+    this.touchParts()
     if (!this.board) return
-    const T = this.board.thickness
+    const T = this.board.thickness, F = this.board.footprints, byRef = new Map<string, PartEntry[]>(), byPart = new Map(this.parts.map(p => [p.f, p]))
+    for (const p of this.parts) { const l = byRef.get(p.f.ref); if (l) l.push(p); else byRef.set(p.f.ref, [p]) }
+    // Mehrfach aufgebaute Schaltungsteile tragen dieselben Bezeichner: Dann gilt der Platz des Bauteils (fp), ohne diese Angabe das
+    // nächstgelegene Bauteil der Seite – sonst stünden Modell und erzeugter Körper ineinander
+    const partOf = (pl: Model3D) => {
+      const own = pl.fp !== undefined && F[pl.fp]?.ref === pl.ref ? byPart.get(F[pl.fp]) : undefined
+      if (own) return own
+      const l = pl.ref ? byRef.get(pl.ref) : undefined
+      if (!l || l.length < 2) return l?.[0]
+      const d = (p: PartEntry) => Math.min(Math.hypot(p.f.at.x - pl.at.x, p.f.at.y - pl.at.y), Math.hypot(p.center.x - pl.at.x, p.center.y - pl.at.y)) + (p.f.side === pl.side ? 0 : 1e6)
+      return l.reduce((a, p) => d(p) < d(a) ? p : a)
+    }
     for (const pl of placements) {
       const meshes = data.get(pl.key)
       if (!meshes) continue
-      const holder = new THREE.Group()
-      const inner = new THREE.Group()
-      inner.rotation.set(pl.rx * Math.PI / 180, pl.ry * Math.PI / 180, pl.rz * Math.PI / 180, 'ZYX')
-      for (const { geo, mats } of this.geometryFor(pl.key, meshes)) {
-        const mesh = new THREE.Mesh(geo, mats.length > 1 ? mats : mats[0]); mesh.castShadow = true; mesh.receiveShadow = true
-        inner.add(mesh)
-      }
+      const holder = new THREE.Group(), inner = new THREE.Group(), part = partOf(pl), rad = Math.PI / 180
+      inner.rotation.set(pl.rx * rad, pl.ry * rad, pl.rz * rad, 'ZYX')
+      const up: RGB = [-Math.sin(pl.ry * rad), Math.cos(pl.ry * rad) * Math.sin(pl.rx * rad), Math.cos(pl.ry * rad) * Math.cos(pl.rx * rad)]
+      for (const { geo, mats } of this.geometryFor(pl.key, meshes, part?.pk, up)) inner.add(new THREE.Mesh(geo, mats))
       holder.add(inner)
-      holder.rotation.z = pl.rot * Math.PI / 180
-      if (pl.side === 'bottom') { holder.rotation.y = Math.PI; holder.position.set(pl.at.x, -pl.at.y, -T - pl.dz) }
-      else holder.position.set(pl.at.x, -pl.at.y, pl.dz)
-      holder.userData.ref = pl.ref
-      this.modelsGroup.add(holder)
-      const part = pl.ref ? this.parts.find(e => e.f.ref === pl.ref) : undefined
-      if (part) { (part.alt ??= new THREE.Group()).add(holder); this.modelsGroup.add(part.alt); part.alt.userData.ref = pl.ref }
+      // Unterseite: erst um x wenden, dann in der Platinenebene drehen (wie modelPlacement im STEP-Export)
+      holder.rotation.set(pl.side === 'bottom' ? Math.PI : 0, 0, pl.rot * rad, 'ZYX')
+      holder.position.set(pl.at.x, -pl.at.y, pl.side === 'bottom' ? -T - pl.dz : pl.dz)
+      holder.userData.ref = pl.ref; holder.userData.side = pl.side
+      if (part) { if (!part.alt) { part.alt = new THREE.Group(); part.alt.userData.ref = pl.ref; this.modelsGroup.add(part.alt) } part.alt.add(holder) }
+      else { holder.userData.free = true; this.modelsGroup.add(holder) }
     }
-    this.applyReal()
   }
-  setRealModels(on: boolean) { this.realOn = on; this.applyReal() }
-  private applyReal() {
-    this.modelsGroup.visible = this.realOn && this.partsGroup.visible
-    for (const p of this.parts) p.group.visible = !(this.realOn && p.alt)
-    if (this.selBox) this.selBox.update()
-    this.dirty = true
-  }
+  setRealModels(on: boolean) { if (this.realOn === on) return; this.realOn = on; this.touchParts() }
 
   // ---------- Allgemeines Bild-Overlay (z. B. EMV) ----------
   private canvasGroup = new THREE.Group()
   setCanvasOverlay(top: HTMLCanvasElement | null, bottom: HTMLCanvasElement | null) {
-    if (!this.canvasGroup.parent) this.root.add(this.canvasGroup)
-    for (const c of [...this.canvasGroup.children]) {
-      this.canvasGroup.remove(c)
-      const m = c as THREE.Mesh; m.geometry.dispose()
-      const mat = m.material as THREE.MeshBasicMaterial; mat.map?.dispose(); mat.dispose()
-    }
+    freeTree(this.canvasGroup)
     this.dirty = true
     if (!this.board || !this.plain) return
     const bb = this.board.bbox, W = bb.maxX - bb.minX, H = bb.maxY - bb.minY, T = this.board.thickness
@@ -569,13 +748,12 @@ export class Viewer {
   onBoardPoint: ((kind: 'move' | 'click', pt: Vec2 | null, layer: string, client: { x: number; y: number }) => boolean) | null = null
 
   /** Punkt der Platinenoberfläche unter dem Strahl, dazu die Lage, die dort gezeigt wird. */
-  private boardPoint(ray: THREE.Raycaster): { pt: Vec2; layer: string } | null {
+  private boardPoint(ray: THREE.Raycaster): { pt: Vec2; layer: string; side: Side } | null {
     if (!this.board) return null
-    const T = this.board.thickness, above = this.camera.position.y >= -T / 2
+    const T = this.board.thickness, above = this.above()
     const p = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), above ? 0 : T), new THREE.Vector3())
     if (!p) return null
-    const layer = this.curLayer === 'outer' ? (above ? 'F.Cu' : 'B.Cu') : this.curLayer
-    return { pt: { x: p.x - this.root.position.x, y: p.z - this.root.position.z }, layer }
+    return { pt: { x: p.x - this.root.position.x, y: p.z - this.root.position.z }, layer: this.curLayer === 'outer' ? (above ? 'F.Cu' : 'B.Cu') : this.curLayer, side: above ? 'top' : 'bottom' }
   }
 
   /**
@@ -584,15 +762,9 @@ export class Viewer {
    * underlay = Wärmebild liegt darunter (Platine nicht abdunkeln).
    */
   setCurrents(v: CurrentView | null) {
-    if (!this.curGroup.parent) this.root.add(this.curGroup)
-    for (const c of [...this.curGroup.children]) {
-      this.curGroup.remove(c)
-      const m = c as THREE.Mesh
-      if (m.geometry) m.geometry.dispose()
-      const mat = m.material as THREE.MeshBasicMaterial | undefined
-      mat?.map?.dispose(); mat?.dispose()
-    }
+    freeTree(this.curGroup)
     this.flow = undefined
+    this.labels.delete('cur')
     this.dirty = true
     this.curLayer = v?.layer ?? 'outer'
     if (!v || !this.board || !this.plain) return
@@ -676,6 +848,10 @@ export class Viewer {
         this.curGroup.add(ring)
       }
     }
+    const tags: Label[] = []
+    // Engstelle (gewähltes Netz, sonst das mit der höchsten Stromdichte)
+    const worst = (v.sel ? v.results.filter(r => r.net === v.sel) : v.results).reduce<CurrentResult | null>((a, r) => !a || r.maxJ > a.maxJ ? r : a, null)
+    if (worst && worst.maxJ > 0) tags.push({ text: `Engstelle ${worst.net.replace(/^\//, '')}: ${worst.maxJ.toFixed(0)} A/mm²`, tone: 'warn', at: worst.maxJAt, side: worst.maxJLayer === 'B.Cu' ? 'bottom' : 'top' })
     // Vias nach Auslastung: grün → gelb → rot (über 100 %), beidseitig sichtbar
     for (const vm of v.vias ?? []) {
       const q = vm.q ?? 0, color = vm.q === undefined ? 0x9fb3c8 : q > 1 ? 0xff3b3b : q > 0.8 ? 0xffc83d : 0x3ddc84
@@ -685,37 +861,9 @@ export class Viewer {
         ring.rotation.x = -Math.PI / 2; ring.position.set(vm.at.x, yOf(side, 0.095), vm.at.y); ring.renderOrder = 9
         this.curGroup.add(ring)
       }
-      if (vm.label) {
-        const c = document.createElement('canvas'); c.width = 420; c.height = 96
-        const x = c.getContext('2d')!
-        x.fillStyle = 'rgba(12,14,18,0.88)'; x.beginPath(); x.roundRect(4, 4, 412, 88, 18); x.fill()
-        x.strokeStyle = q > 1 ? 'rgba(255,90,90,0.8)' : 'rgba(255,255,255,0.3)'; x.lineWidth = 2; x.stroke()
-        x.fillStyle = '#fff'; x.font = '600 32px "Segoe UI", Arial'; x.textAlign = 'center'; x.textBaseline = 'middle'
-        x.fillText(vm.label, 210, 50, 396)
-        const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace
-        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, toneMapped: false }))
-        const w = this.size * 0.2
-        sp.scale.set(w, w * 96 / 420, 1)
-        sp.position.set(vm.at.x, w * 0.24 + w * 0.12, vm.at.y); sp.renderOrder = 10
-        this.curGroup.add(sp)
-      }
+      if (vm.label) tags.push({ text: vm.label, tone: q > 1 ? 'error' : q > 0.8 ? 'warn' : 'ok', at: vm.at })
     }
-    // Markierung der Engstelle (gewähltes Netz, sonst das mit der höchsten Stromdichte)
-    const worst = (v.sel ? v.results.filter(r => r.net === v.sel) : v.results).reduce<CurrentResult | null>((a, r) => !a || r.maxJ > a.maxJ ? r : a, null)
-    if (worst && worst.maxJ > 0) {
-      const c = document.createElement('canvas'); c.width = 420; c.height = 96
-      const x = c.getContext('2d')!
-      x.fillStyle = 'rgba(12,14,18,0.88)'; x.beginPath(); x.roundRect(4, 4, 412, 88, 18); x.fill()
-      x.strokeStyle = 'rgba(255,255,255,0.3)'; x.lineWidth = 2; x.stroke()
-      x.fillStyle = '#fff'; x.font = '600 32px "Segoe UI", Arial'; x.textAlign = 'center'; x.textBaseline = 'middle'
-      x.fillText(`Engstelle ${worst.net.replace(/^\//, '')}: ${worst.maxJ.toFixed(0)} A/mm²`, 210, 50, 396)
-      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace
-      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, toneMapped: false }))
-      const w = this.size * 0.2, bottom = worst.maxJLayer === 'B.Cu'
-      sp.scale.set(w, w * 96 / 420, 1)
-      sp.position.set(worst.maxJAt.x, bottom ? -T - w * 0.24 : w * 0.24, worst.maxJAt.y); sp.renderOrder = 10
-      this.curGroup.add(sp)
-    }
+    if (tags.length) this.labels.set('cur', tags)
     if (!v.flow) return
     // Partikel: je Netz und Seite eine Quelle, Startzellen nach Stromdichte gewichtet
     const srcs: NonNullable<Viewer['flow']>['srcs'] = []
@@ -768,15 +916,16 @@ export class Viewer {
   private sinkMat = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, metalness: 0.7, roughness: 0.42 })
   /** Kühlkörper je Bauteil anzeigen: size = [Breite, Höhe/Länge, Tiefe] in mm. */
   setHeatsinks(sinks: Map<string, { size: [number, number, number]; fits: string }>) {
-    if (this.thermalOn) this.setThermal(null, null, null)
+    let changed = false
     for (const p of this.parts) {
       const old = p.group.getObjectByName('heatsink')
-      if (old) p.group.remove(old)
+      if (old) { p.group.remove(old); freeTree(old); changed = true }
       const s = sinks.get(p.f.ref)
       if (!s) continue
+      changed = true
       const g = new THREE.Group(); g.name = 'heatsink'
       const box = (l: number, h: number, w: number, x: number, y: number, z: number) => {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(l, h, w), this.sinkMat); m.position.set(x, y + h / 2, z); m.castShadow = true; g.add(m)
+        const m = new THREE.Mesh(new THREE.BoxGeometry(l, h, w), this.sinkMat); m.position.set(x, y + h / 2, z); g.add(m)
       }
       const anchor = p.group.userData.sinkAnchor as { x: number; z: number; rotY: number } | undefined
       if (s.fits === 'to220' && anchor) {
@@ -796,18 +945,16 @@ export class Viewer {
       }
       p.group.add(g)
     }
-    this.dirty = true
+    if (changed) this.touchParts()
   }
 
   // ---------- Thermik ----------
   /** frame: Temperaturfeld; partTemps: Temperatur je Bauteil (Sperrschicht), tLo/tHi: Farbskala. */
   setThermal(res: ThermalResult | null, frame: Float32Array | null, partTemps: Map<string, number> | null, tLo = 25, tHi = 100, opacity = 0.86) {
+    this.dirty = true
     if (!res || !frame) {
-      if (this.thermalOn) {
-        for (const [mesh, m] of this.origMats) mesh.material = m
-        this.origMats.clear(); this.thermalOn = false
-      }
-      this.overlayGroup.visible = false; this.clear(this.labelGroup); this.dirty = true
+      this.overlayGroup.visible = false
+      if (this.heat) { this.heat = null; this.applyParts(false) }
       return
     }
     const { nx, ny } = res
@@ -816,12 +963,15 @@ export class Viewer {
       this.overlayTex = new THREE.DataTexture(new Uint8Array(nx * ny * 4), nx, ny, THREE.RGBAFormat)
       this.overlayTex.magFilter = THREE.LinearFilter; this.overlayTex.minFilter = THREE.LinearFilter
       this.overlayTex.colorSpace = THREE.SRGBColorSpace
-      // UV der Overlay-Geometrie auf das Rechengitter abbilden
-      const geo = (this.overlayGroup.children[0] as THREE.Mesh).geometry
-      const pos = geo.attributes.position, uv = geo.attributes.uv
+      for (const m of this.overlayMats) { m.map = this.overlayTex; m.needsUpdate = true }
+    }
+    // Lage des Rechengitters: Auch bei gleicher Zellenzahl kann ein anderes Ergebnis anders liegen (Gehäuse-Wärme, neues Raster)
+    const grid = [nx, ny, res.ox, res.oy, res.dx].join('|')
+    if (grid !== this.overlayGrid) {
+      this.overlayGrid = grid
+      const geo = (this.overlayGroup.children[0] as THREE.Mesh).geometry, pos = geo.attributes.position, uv = geo.attributes.uv
       for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) - res.ox) / (nx * res.dx), (-pos.getY(i) - res.oy) / (ny * res.dx))
       uv.needsUpdate = true
-      for (const m of this.overlayMats) { m.map = this.overlayTex; m.needsUpdate = true }
     }
     const data = this.overlayTex.image.data as Uint8Array
     const span = Math.max(1e-6, tHi - tLo)
@@ -831,53 +981,419 @@ export class Viewer {
     }
     this.overlayTex.needsUpdate = true
     for (const m of this.overlayMats) m.opacity = opacity
-    this.overlayGroup.visible = true
+    this.overlayGroup.visible = !this.stackOn()
 
-    // Bauteile nach Temperatur einfärben
+    // Bauteile nach Temperatur einfärben – gilt für die Stapel und damit auch für Modelle, die erst später geladen sind
     const sample = (p: Vec2) => {
       const i = Math.min(nx - 1, Math.max(0, Math.floor((p.x - res.ox) / res.dx))), j = Math.min(ny - 1, Math.max(0, Math.floor((p.y - res.oy) / res.dx)))
       return frame[j * nx + i]
     }
-    for (const p of this.parts) {
-      const t = partTemps?.get(p.f.ref) ?? sample(p.center)
-      let m = this.thermalMats.get(p.f.ref)
-      if (!m) { m = new THREE.MeshStandardMaterial({ roughness: 0.55, metalness: 0.05 }); this.thermalMats.set(p.f.ref, m) }
-      const [r, g, b] = turbo((t - tLo) / span)
-      m.color.setRGB(r, g, b, THREE.SRGBColorSpace)
-      m.emissive.setRGB(r * 0.25, g * 0.25, b * 0.25, THREE.SRGBColorSpace)
-      if (!this.thermalOn) for (const root of [p.group, p.alt]) root?.traverse(o => {
-        const mesh = o as THREE.Mesh
-        if (!mesh.isMesh) return
-        this.origMats.set(mesh, mesh.material); mesh.material = m!
-      })
-    }
-    this.thermalOn = true
+    this.heat = this.parts.map(p => { const [r, g, b] = turbo(((partTemps?.get(p.f.ref) ?? sample(p.center)) - tLo) / span); return new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace) })
+    this.applyParts(false)
+  }
 
-    // Temperaturschilder an den heißesten Bauteilen
-    this.clear(this.labelGroup)
-    if (partTemps) {
-      const hot = [...partTemps].sort((a, b) => b[1] - a[1]).slice(0, 6)
-      for (const [ref, t] of hot) {
-        const p = this.parts.find(e => e.f.ref === ref)
-        if (!p) continue
-        const c = document.createElement('canvas'); c.width = 256; c.height = 96
-        const x = c.getContext('2d')!
-        x.fillStyle = 'rgba(12,14,18,0.86)'; x.beginPath(); x.roundRect(4, 4, 248, 88, 18); x.fill()
-        x.strokeStyle = 'rgba(255,255,255,0.25)'; x.lineWidth = 2; x.stroke()
-        x.fillStyle = '#fff'; x.font = '600 40px "Segoe UI", Arial'; x.textAlign = 'center'; x.textBaseline = 'middle'
-        x.fillText(`${ref}  ${t.toFixed(0)} °C`, 128, 50)
-        const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace
-        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, toneMapped: false }))
-        const w = this.size * 0.13
-        sp.scale.set(w, w * 96 / 256, 1)
-        const side = p.f.side === 'bottom' ? -1 : 1
-        sp.position.set(p.center.x, side > 0 ? p.pk.h + w * 0.42 : -this.board!.thickness - p.pk.h - w * 0.42, p.center.y)
-        sp.renderOrder = 10
-        this.labelGroup.add(sp)
-      }
-    }
-    this.labelGroup.visible = this.partsGroup.visible
+  // ---------- Röntgenbild und Lagenauszug ----------
+  private layerStack?: LayerStack
+  private stackOpt: { xray: boolean; t: number; layers: ReadonlySet<string> | null; vias: boolean } = { xray: false, t: 0, layers: null, vias: true }
+  /** Hub der Bauteile über und unter der Platine beim Auseinanderziehen (mm) */
+  private lift: [number, number] = [0, 0]
+  private exploded() { return this.stackOpt.t > 0.005 }
+  private stackOn() { return this.stackOpt.xray || this.exploded() }
+  private liftOf(i: number) { const p = this.parts[i], bottom = p ? p.f.side === 'bottom' : false; return bottom ? -this.lift[1] : this.lift[0] }
+  /** Röntgenbild: Trägermaterial durchsichtig, Kupferlagen in Lagenfarben. layers = gezeigte Kupferlagen (null = alle), vias = Hülsen zeigen */
+  setXray(on: boolean, o: { layers?: readonly string[] | null; vias?: boolean } = {}) {
+    this.stackOpt = { ...this.stackOpt, xray: on, ...(o.layers !== undefined ? { layers: o.layers ? new Set(o.layers) : null } : {}), ...(o.vias !== undefined ? { vias: o.vias } : {}) }
+    this.applyStack()
+  }
+  /** Lagen auseinanderziehen: 0 = zusammen, 1 = weit auseinander. Reihenfolge und Dicken wie im Lagenaufbau. */
+  setExplode(t: number) { this.stackOpt = { ...this.stackOpt, t: Math.max(0, Math.min(1, t)) }; this.applyStack() }
+  private applyStack() {
+    const b = this.board, o = this.stackOpt, on = this.stackOn()
+    if (!b) return
+    for (const c of this.boardGroup.children) if (c !== this.ground) c.visible = !on
+    this.overlayGroup.visible = this.heat !== null && !on
+    this.canvasGroup.visible = this.curGroup.visible = !on
+    if (on) {
+      this.dropDetail()
+      if (!this.layerStack) { this.layerStack = new LayerStack(b, this.style, this.size, this.renderer.capabilities.getMaxAnisotropy()); this.root.add(this.layerStack.group) }
+      this.lift = this.layerStack.set(o.t, o.xray, o.layers, o.vias)
+      if (!this.exploded()) this.lift = [0, 0]
+    } else { this.lift = [0, 0]; if (this.layerStack) this.layerStack.group.visible = false; this.scheduleDetail() }
+    if (this.layerStack) this.layerStack.group.visible = on
+    if (this.stacks) { this.stacks.sides[0].position.y = this.lift[0]; this.stacks.sides[1].position.y = -this.lift[1] }
+    this.labels.set('layers', on && this.exploded() ? this.layerStack!.labels().map(l => ({ text: l.text, tone: 'info' as const, y: l.y })) : [])
+    this.applyParts(); this.select(this.selRef)
+    this.keepGroup.visible = this.keepOn
+    if (this.viewKind) this.view(this.viewKind)
     this.dirty = true
+  }
+
+  // ---------- Abblenden, Bestücken ----------
+  private dim: { op: number; keep: Set<string> } | null = null
+  /** Bauteile durchscheinend zeigen: opacity 0…1 (0 = weg), except bleibt voll sichtbar; null = aus */
+  setDim(opacity: number | null, except: Iterable<string> = []) { this.dim = opacity === null || opacity >= 0.99 ? null : { op: Math.max(0, opacity), keep: new Set(except) }; this.applyParts() }
+  private pop: { steps: readonly (readonly string[])[]; i: number } | null = null
+  /** Bestücken Schritt für Schritt: Teile bis zum Schritt i sind da, die des Schritts selbst sind markiert. Teile, die in keinem Schritt vorkommen, bleiben sichtbar. */
+  setPopulation(steps: readonly (readonly string[])[] | null, i = 0) {
+    this.pop = steps ? { steps, i } : null
+    this.labels.set('pop', (steps?.[i] ?? []).map(ref => ({ ref, text: ref, tone: 'warn' as const })))
+    this.applyParts(); this.markPop()
+  }
+  private popLines?: THREE.LineSegments
+  /** Rahmen um die Teile des aktuellen Schritts, auch durch höhere Teile hindurch sichtbar */
+  private markPop() {
+    if (this.popLines) { this.popLines.parent?.remove(this.popLines); this.popLines.geometry.dispose(); freeMaterial(this.popLines.material); this.popLines = undefined }
+    const now = new Set(this.pop?.steps[this.pop.i] ?? []), P: number[] = []
+    if (!now.size) return
+    this.parts.forEach((p, i) => {
+      const b = this.boxes[i]
+      if (!now.has(p.f.ref) || !b || b.isEmpty()) return
+      const m = 0.12, y = this.liftOf(i), lo = [b.min.x - m, b.min.y + y, b.min.z - m], hi = [b.max.x + m, b.max.y + y + m, b.max.z + m]
+      const c = [0, 1, 2, 3, 4, 5, 6, 7].map(k => [k & 1 ? hi[0] : lo[0], k & 2 ? hi[1] : lo[1], k & 4 ? hi[2] : lo[2]])
+      for (const [u, v] of [[0, 1], [1, 3], [3, 2], [2, 0], [4, 5], [5, 7], [7, 6], [6, 4], [0, 4], [1, 5], [2, 6], [3, 7]]) P.push(...c[u], ...c[v])
+    })
+    if (!P.length) return
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3))
+    this.popLines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xffa24a, transparent: true, opacity: 0.95, depthTest: false, toneMapped: false }))
+    this.popLines.renderOrder = 30; this.popLines.visible = this.partsOn
+    this.root.add(this.popLines)
+  }
+  private resetModes() {
+    this.stackOpt = { xray: false, t: 0, layers: null, vias: true }; this.lift = [0, 0]; this.dim = null; this.pop = null
+    if (this.meas) { this.meas.a = this.meas.b = this.meas.hover = null; this.meas.on(null) }
+    this.labels.clear(); this.placed.clear(); this.keepOn = false; this.selRef = null
+    this.applyParts(); this.markPop()
+  }
+
+  // ---------- Sperrbereiche ----------
+  private keepGroup = new THREE.Group()
+  private keepOn = false
+  private keepKeys?: readonly string[]
+  /** Sperrbereiche schraffiert einfärben; keys = nur diese Arten (KeepoutKind.key), sonst alle */
+  setKeepouts(on: boolean, keys?: readonly string[]) {
+    this.keepOn = on; this.keepKeys = keys
+    freeTree(this.keepGroup); this.keepGroup.visible = on; this.dirty = true
+    const b = this.board
+    if (!on || !b) return
+    const kinds = keepoutKinds(b).filter(k => !keys || keys.includes(k.key)), all = kinds.flatMap(k => k.areas.map(a => ({ a, color: k.color })))
+    if (!all.length) return
+    let x0 = b.bbox.minX, y0 = b.bbox.minY, x1 = b.bbox.maxX, y1 = b.bbox.maxY
+    for (const { a } of all) for (const p of a.poly) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y) }
+    const m = 0.5; x0 -= m; y0 -= m; x1 += m; y1 += m
+    const W = x1 - x0, H = y1 - y0, k = Math.min(24, 3072 / Math.max(W, H)), line = Math.max(0.12, this.size * 0.0022)
+    for (const side of SIDES) {
+      const c = document.createElement('canvas'); c.width = Math.max(2, Math.round(W * k)); c.height = Math.max(2, Math.round(H * k))
+      const x = c.getContext('2d')!; x.setTransform(k, 0, 0, k, -x0 * k, -y0 * k)
+      for (const { a, color } of all) {
+        if (!sidesOf(a)[side]) continue
+        x.save(); x.beginPath(); a.poly.forEach((p, i) => i ? x.lineTo(p.x, p.y) : x.moveTo(p.x, p.y)); x.closePath()
+        x.globalAlpha = 0.3; x.fillStyle = color; x.fill()
+        x.globalAlpha = 0.9; x.strokeStyle = color; x.lineWidth = line; x.lineJoin = 'round'
+        // nur auf Innenlagen: gestrichelter Rand
+        x.setLineDash(a.layer !== '*' && a.layer !== 'F.Cu' && a.layer !== 'B.Cu' ? [line * 5, line * 3] : []); x.stroke(); x.setLineDash([])
+        x.clip()
+        const ax = Math.min(...a.poly.map(p => p.x)), ay = Math.min(...a.poly.map(p => p.y)), bx = Math.max(...a.poly.map(p => p.x)), by = Math.max(...a.poly.map(p => p.y)), step = line * 7
+        x.lineWidth = line * 0.8; x.globalAlpha = 0.65; x.beginPath()
+        for (let s = Math.floor((ax - by) / step) * step; s < bx - ay; s += step) { x.moveTo(s + ay, ay); x.lineTo(s + by, by) }
+        x.stroke(); x.restore()
+      }
+      const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy()
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false, side: side === 'top' ? THREE.FrontSide : THREE.BackSide }))
+      mesh.rotation.x = -Math.PI / 2; mesh.position.set(x0 + W / 2, side === 'top' ? 0.06 : -b.thickness - 0.06, y0 + H / 2); mesh.renderOrder = 12
+      this.keepGroup.add(mesh)
+    }
+  }
+
+  // ---------- Klicken und Messen ----------
+  private rayAt(e: { clientX: number; clientY: number }): THREE.Raycaster {
+    const r = this.renderer.domElement.getBoundingClientRect(), ray = new THREE.Raycaster()
+    ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera)
+    return ray
+  }
+  /** Bauteil unter dem Strahl (Nummer und Treffer); abgehobene Bauteile werden dort gesucht, wo sie gezeigt werden */
+  private pickPart(ray: THREE.Raycaster): { i: number; point: THREE.Vector3 } | null {
+    if (!this.partsOn) return null
+    this.flush()
+    const pop = this.pop && new Set(this.pop.steps.slice(0, this.pop.i + 1).flat()), all = this.pop && new Set(this.pop.steps.flat())
+    let best: { i: number; point: THREE.Vector3; d: number } | null = null
+    const box = new THREE.Box3(), o = ray.ray.origin.clone()
+    this.parts.forEach((p, i) => {
+      if (pop && all!.has(p.f.ref) && !pop.has(p.f.ref)) return
+      if (this.dim && this.dim.op < 0.05 && !this.dim.keep.has(p.f.ref)) return
+      const b = this.boxes[i], y = this.liftOf(i)
+      if (!b || b.isEmpty()) return
+      // erst der Hüllquader, dann die Dreiecke: So bleibt der Klick auch bei Hunderten Bauteilen sofort
+      ray.ray.origin.set(o.x, o.y - y, o.z)
+      if (ray.ray.intersectsBox(box.copy(b).translate(this.root.position))) {
+        const h = ray.intersectObject(this.shown(p), true).find(q => { let c: THREE.Object3D | null = q.object; while (c) { if (!c.visible) return false; c = c.parent } return true })
+        if (h && (!best || h.distance < best.d)) best = { i, point: h.point.clone().setY(h.point.y + y), d: h.distance }
+      }
+    })
+    ray.ray.origin.copy(o)
+    // Bauteile auf der abgewandten Seite verdeckt die Platine: nicht durch sie hindurch wählen (außer bei Röntgenbild und Lagenauszug)
+    const hit = best as { i: number; point: THREE.Vector3; d: number } | null, b = this.board, h = hit && b && !this.stackOn() ? this.boardPoint(ray) : null
+    if (hit && b && h) {
+      const y = h.side === 'top' ? 0 : -b.thickness, d = o.distanceTo(new THREE.Vector3(h.pt.x + this.root.position.x, y, h.pt.y + this.root.position.z))
+      if (hit.d > d + 0.05 && b.outline.reduce((n, r) => pointInPoly(h.pt.x, h.pt.y, r) ? !n : n, false)) return null
+    }
+    return best
+  }
+  private click(e: PointerEvent) {
+    const ray = this.rayAt(e)
+    if (this.pickCase(ray)) return
+    if (this.meas) { this.measureClick(this.snapAt(ray, e)); return }
+    if (this.onBoardPoint) { const h = this.boardPoint(ray); if (h && this.onBoardPoint('click', h.pt, h.layer, { x: e.clientX, y: e.clientY })) return }
+    const hit = this.pickPart(ray), ref = hit ? this.parts[hit.i].f.ref : null
+    this.picked = hit?.i ?? -1
+    this.onSelect(ref)
+    // kein Bauteil getroffen: Netz unter dem Mauszeiger bestimmen (Pad oder Leiterbahn)
+    if (!hit) { const p = this.boardPoint(ray); if (p) { const net = this.netAt(p.pt.x, p.pt.y, p.side === 'top' ? 'F.Cu' : 'B.Cu'); if (net) this.onPickNet(net) } }
+  }
+  /** Netz des Pads oder der Leiterbahn an einer Board-Koordinate. */
+  private netAt(x: number, y: number, layer: string): string | undefined {
+    const b = this.board!
+    let best = 0, bd = Infinity
+    for (const f of b.footprints) for (const p of f.pads) {
+      if (!p.net || !p.layers.includes(layer)) continue
+      const d = Math.hypot(p.at.x - x, p.at.y - y) - Math.max(p.size.x, p.size.y) / 2
+      if (d < 0.25 && d < bd) { bd = d; best = p.net }
+    }
+    if (!best) for (const t of b.tracks) {
+      if (!t.net || t.layer !== layer) continue
+      const dx = t.b.x - t.a.x, dy = t.b.y - t.a.y, l2 = dx * dx + dy * dy
+      const u = l2 ? Math.max(0, Math.min(1, ((x - t.a.x) * dx + (y - t.a.y) * dy) / l2)) : 0
+      const d = Math.hypot(x - (t.a.x + u * dx), y - (t.a.y + u * dy)) - t.w / 2
+      if (d < 0.3 && d < bd) { bd = d; best = t.net }
+    }
+    return best ? b.nets[best] : undefined
+  }
+
+  private snapper?: Snapper
+  private meas: { a: SnapPoint | null; b: SnapPoint | null; hover: SnapPoint | null; on: (m: Measurement | null, first?: SnapPoint | null) => void } | null = null
+  /**
+   * Messen ein- oder ausschalten. Zwei Klicks ergeben ein Maß, der dritte beginnt neu. onChange(Maß, erster Punkt) meldet jeden Schritt.
+   * Gefangen werden Pad-Mitten, Bohrungen, Vias, Ecken und Kanten; auf einem Bauteil dessen Bauhöhe. Mit Umschalt misst man durch Bauteile hindurch.
+   */
+  setMeasure(on: boolean, onChange: (m: Measurement | null, first?: SnapPoint | null) => void = () => {}) {
+    if (on && this.meas) this.meas.on = onChange
+    else this.meas = on ? { a: null, b: null, hover: null, on: onChange } : null
+    this.renderer.domElement.style.cursor = on ? 'crosshair' : ''
+    this.dirty = true
+  }
+  clearMeasure() { if (this.meas) { this.meas.a = this.meas.b = null; this.meas.on(null); this.dirty = true } }
+  /** Nach einer Änderung derselben Platine: Maß verwerfen, wenn einer seiner Punkte nicht mehr da ist, wo er war */
+  private checkMeasure() {
+    const m = this.meas
+    if (!m?.a) return
+    this.snapper = new Snapper(this.board!); m.hover = null
+    if (![m.a, m.b].every(p => !p || stillThere(this.snapper!, p))) this.clearMeasure()
+  }
+  private measureClick(p: SnapPoint | null) {
+    const m = this.meas!
+    if (!p) return
+    if (!m.a || m.b) { m.a = p; m.b = null; m.on(null, p) } else { m.b = p; m.on(measure(m.a, p), m.a) }
+    this.dirty = true
+  }
+  private snapAt(ray: THREE.Raycaster, e: { shiftKey?: boolean }): SnapPoint | null {
+    const b = this.board
+    if (!b) return null
+    const part = e.shiftKey ? null : this.pickPart(ray), h = this.boardPoint(ray)
+    if (part) {
+      const p = this.parts[part.i], box = this.boxes[part.i], bottom = p.f.side === 'bottom'
+      // Bauhöhe über der Seite, auf der das Teil sitzt, und woher sie stammt
+      const top = bottom ? -b.thickness - box.min.y : box.max.y, src = this.realOn && p.alt ? 'aus dem 3D-Modell' : p.fromFile ? 'aus der Datei' : 'geschätzt aus der Bauform'
+      return { pt: { x: part.point.x - this.root.position.x, y: part.point.z - this.root.position.z }, kind: 'part', text: p.f.ref || 'Bauteil', side: p.f.side, h: Math.max(0, top), hSrc: src, ref: p.f.ref }
+    }
+    if (!h) return null
+    this.snapper ??= new Snapper(b)
+    if (this.snapper.board !== b) this.snapper = new Snapper(b)
+    const d = this.camera.position.distanceTo(new THREE.Vector3(h.pt.x + this.root.position.x, h.side === 'top' ? 0 : -b.thickness, h.pt.y + this.root.position.z))
+    const perPx = 2 * d * Math.tan(this.camera.fov * Math.PI / 360) / Math.max(1, this.el.clientHeight)
+    const s = this.snapper.snap(h.pt, h.side, perPx * 11)
+    // weit neben der Platine gibt es nichts zu messen
+    const m = this.size * 0.5
+    return s.kind === 'free' && (h.pt.x < b.bbox.minX - m || h.pt.x > b.bbox.maxX + m || h.pt.y < b.bbox.minY - m || h.pt.y > b.bbox.maxY + m) ? null : s
+  }
+
+  // ---------- Zeichnung über dem Bild: Schilder und Maße ----------
+  /** Schilder je Quelle: Wärme, Ströme, Lagen, Bestücken, frei gesetzte */
+  private labels = new Map<string, Label[]>()
+  /** letzte Lage je Schild relativ zum Anker, damit beim Drehen nichts springt */
+  private placed = new Map<string, { dx: number; dy: number }>()
+  /** Schilder an Bauteilen, wichtige zuerst. Was nicht hineinpasst, entfällt – tagCount nennt gezeigt/gesamt. */
+  setTags(tags: readonly Tag[]) { this.labels.set('user', tags.map(t => ({ ref: t.ref, text: t.text, tone: t.tone ?? 'neutral', near: t.near }))); this.dirty = true }
+  /** Wie viele Schilder zuletzt Platz fanden; onTagCount meldet Änderungen */
+  tagCount = { shown: 0, total: 0 }
+  onTagCount: (c: { shown: number; total: number }) => void = () => {}
+  private tagBoxes: { x: number; y: number; w: number; h: number }[] = []
+
+  /** Punkt der Platine (x, y, Höhe) → Bildpunkt in CSS-Pixeln */
+  private screen(x: number, h: number, y: number, W: number, H: number): { x: number; y: number; ok: boolean } {
+    const v = new THREE.Vector3(x + this.root.position.x, h, y + this.root.position.z).project(this.camera)
+    return { x: (v.x + 1) / 2 * W, y: (1 - v.y) / 2 * H, ok: v.z > -1 && v.z < 1 }
+  }
+  private drawOver() {
+    const pr = this.renderer.getPixelRatio(), x = this.over.getContext('2d')
+    if (!x) return
+    x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, this.over.width, this.over.height)
+    x.setTransform(pr, 0, 0, pr, 0, 0)
+    const old = this.tagCount
+    this.annotate(x, this.el.clientWidth, this.el.clientHeight, document.documentElement.dataset?.theme === 'light' ? 'light' : 'dark')
+    if (old.shown !== this.tagCount.shown || old.total !== this.tagCount.total) this.onTagCount(this.tagCount)
+  }
+  /** Schilder und Maße zeichnen; W × H in CSS-Pixeln (auch für Bilder in anderer Größe) */
+  private annotate(x: CanvasRenderingContext2D, W: number, H: number, theme: 'light' | 'dark', whole = false) {
+    const b = this.board, C = TAG_COLORS[theme]
+    if (!b) return
+    this.tagCount = { shown: 0, total: 0 }; this.tagBoxes = []
+    const T = b.thickness, above = this.above(), byRef = new Map<string, number[]>(), used = new Map<string, number>()
+    this.parts.forEach((p, i) => { const l = byRef.get(p.f.ref); if (l) l.push(i); else byRef.set(p.f.ref, [i]) })
+    x.font = TAG_FONT
+    const list: { key: string; text: string; tone: Tone; far: boolean; x: number; y: number; w: number; h: number }[] = []
+    // Beschriftung der Schichten: an der Plattenecke, die im Bild am weitesten rechts (oder links: lx) liegt
+    const lx: { x: number; y: number }[] = []
+    const cs = [[b.bbox.minX, b.bbox.minY], [b.bbox.maxX, b.bbox.minY], [b.bbox.maxX, b.bbox.maxY], [b.bbox.minX, b.bbox.maxY]]
+    for (const [src, ls] of this.labels) for (const l of ls) {
+      let p: { x: number; y: number; ok: boolean }, far = false, text = l.text, nr = 0
+      if (l.ref !== undefined) {
+        // doppelte Bezeichner: Das zweite Schild mit demselben Namen gehört zum zweiten Bauteil
+        const id = src + '|' + l.ref; nr = used.get(id) ?? 0; used.set(id, nr + 1)
+        const same = byRef.get(l.ref), i = same?.[nr % same.length], q = i === undefined ? undefined : this.boxes[i]
+        if (i === undefined || !q || q.isEmpty()) continue
+        const bottom = this.parts[i].f.side === 'bottom', y = this.liftOf(i), c = q.getCenter(new THREE.Vector3())
+        far = bottom === above
+        if (far && l.near) continue
+        // auf der abgewandten Seite: Anker auf der sichtbaren Oberfläche über dem Teil und Hinweis im Text
+        p = this.screen(c.x, far && !this.stackOn() ? (above ? 0 : -T) : (!this.partsOn ? (bottom ? -T : 0) : bottom ? q.min.y : q.max.y) + y, c.z, W, H) // ohne Bauteile: auf der Platine an ihrer Stelle
+        if (far) text += above ? ' · unten' : ' · oben'
+      } else if (l.at) { far = !!l.side && (l.side === 'bottom') === above; p = this.screen(l.at.x, above ? 0.1 : -T - 0.1, l.at.y, W, H); if (far) text += above ? ' · unten' : ' · oben' }
+      else { const at = cs.map(([u, v]) => this.screen(u, l.y ?? 0, v, W, H)); p = at.reduce((a, q) => q.x > a.x ? q : a); lx.push(at.reduce((a, q) => q.x < a.x ? q : a)) }
+      if (!p.ok) continue
+      list.push({ key: src + '|' + (l.ref ?? l.text) + (nr ? '|' + nr : ''), text, tone: l.tone, far, x: p.x, y: p.y, w: tagWidth(x, text), h: TAG_H })
+    }
+    if (list.length) {
+      const k = whole ? { l: 0, r: 0, t: 0, b: 0 } : this.insets(), frame = { x0: 4 + k.l * W, y0: 4 + k.t * H, x1: W - 4 - k.r * W, y1: H - 4 - k.b * H }
+      // Lagen als Spalte neben dem Stapel, alles andere frei am Bauteil; die Spalte bleibt frei
+      const cols = list.map((_, i) => i).filter(i => list[i].key.startsWith('layers|')), rest = list.map((_, i) => i).filter(i => !cols.includes(i))
+      const wide = Math.max(0, ...cols.map(i => list[i].w)) + 30, room = frame.x1 - Math.max(...cols.map(i => list[i].x)), left = cols.length > 0 && room < wide && Math.min(...lx.map(p => p.x)) - frame.x0 > room
+      if (left) cols.forEach((i, k) => { list[i].x = lx[k].x; list[i].y = lx[k].y })
+      const side = columnTags(cols.map(i => list[i]), frame, left).map(p => ({ ...p, i: cols[p.i] }))
+      const put: Placed[] = [...side, ...layoutTags(rest.map(i => list[i]), frame, i => this.placed.get(list[rest[i]].key), side).map(p => ({ ...p, i: rest[p.i] }))]
+      this.placed.clear()
+      for (const p of put) { const t = list[p.i]; this.placed.set(t.key, { dx: p.x + p.w / 2 - t.x, dy: p.y + p.h / 2 - t.y }); drawTag(x, p, t, t.text, t.tone, C, t.far) }
+      this.tagCount = { shown: put.length, total: list.length }; this.tagBoxes = put
+    }
+    this.drawMeasure(x, W, H, C)
+  }
+  private drawMeasure(x: CanvasRenderingContext2D, W: number, H: number, C: (typeof TAG_COLORS)['dark']) {
+    const m = this.meas, b = this.board
+    if (!m || !b) return
+    const T = b.thickness, at = (p: SnapPoint, h = p.h) => this.screen(p.pt.x, (p.side === 'top' ? h : -T - h) + (this.exploded() ? (p.side === 'top' ? this.lift[0] : -this.lift[1]) : 0), p.pt.y, W, H)
+    const col = '#ff8a3d', line = (a: { x: number; y: number }, c: { x: number; y: number }, w: number, dash: number[] = [], s = col) => { x.setLineDash(dash); x.lineCap = 'round'; for (const [lw, st] of [[w + 2.4, C.halo], [w, s]] as const) { x.lineWidth = lw; x.strokeStyle = st; x.beginPath(); x.moveTo(a.x, a.y); x.lineTo(c.x, c.y); x.stroke() } x.setLineDash([]) }
+    const dot = (p: { x: number; y: number }, r: number, fill = true) => { x.beginPath(); x.arc(p.x, p.y, r, 0, Math.PI * 2); if (fill) { x.fillStyle = col; x.fill() } x.lineWidth = 1.6; x.strokeStyle = fill ? C.halo : col; x.stroke() }
+    const box = (s: string, cx: number, cy: number, big = false) => {
+      x.font = big ? '700 14px "Segoe UI Variable", "Segoe UI", Arial, sans-serif' : TAG_FONT
+      const w = x.measureText(s).width + 16, h = big ? 26 : 21, px = Math.max(4, Math.min(W - w - 4, cx - w / 2)), py = Math.max(4, Math.min(H - h - 4, cy - h / 2))
+      x.beginPath(); x.roundRect(px, py, w, h, 6); x.fillStyle = C.bg; x.fill(); x.lineWidth = 1; x.strokeStyle = big ? col : C.line; x.stroke()
+      x.fillStyle = C.text; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(s, px + w / 2, py + h / 2 + 0.5); x.textAlign = 'left'
+    }
+    const hov = m.hover, end = m.b ?? (m.a ? hov : null)
+    if (m.a && end) {
+      const a = at(m.a), c = at(end), r = measure(m.a, end)
+      // dx und dy als rechter Winkel, wenn beide nennenswert sind
+      if (Math.abs(r.dx) > 0.005 && Math.abs(r.dy) > 0.005) {
+        const k = at({ ...m.a, pt: { x: end.pt.x, y: m.a.pt.y }, side: m.a.side }, m.a.h)
+        line(a, k, 1.2, [5, 4], C.tone.info); line(k, c, 1.2, [5, 4], C.tone.info)
+      }
+      line(a, c, 2); dot(a, 4); dot(c, 4)
+      // Beschriftung neben den Seiten des Dreiecks, von seiner Mitte weg – sonst verdeckt sie Linien und Punkte
+      const k = at({ ...m.a, pt: { x: end.pt.x, y: m.a.pt.y } }, m.a.h), two = Math.abs(r.dx) > 0.005 && Math.abs(r.dy) > 0.005, g = { x: (a.x + c.x + k.x) / 3, y: (a.y + c.y + k.y) / 3 }
+      const beside = (p: { x: number; y: number }, q: { x: number; y: number }, s: string, big = false) => {
+        x.font = big ? '700 14px "Segoe UI Variable", "Segoe UI", Arial, sans-serif' : TAG_FONT
+        const w = x.measureText(s).width + 16, l = Math.hypot(q.x - p.x, q.y - p.y) || 1, mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2
+        let nx = -(q.y - p.y) / l, ny = (q.x - p.x) / l
+        if (two ? nx * (mx - g.x) + ny * (my - g.y) < 0 : ny > 0) { nx = -nx; ny = -ny }
+        const d = Math.abs(nx) * w / 2 + Math.abs(ny) * 13 + 9
+        box(s, mx + nx * d, my + ny * d, big)
+      }
+      if (two) {
+        if (Math.hypot(k.x - a.x, k.y - a.y) > 14) beside(a, k, 'dx ' + mm(Math.abs(r.dx)))
+        if (Math.hypot(k.x - c.x, k.y - c.y) > 14) beside(k, c, 'dy ' + mm(Math.abs(r.dy)))
+      }
+      beside(a, c, mm(r.dist), true)
+    } else if (m.a) dot(at(m.a), 4)
+    // Fangpunkt unter der Maus mit Namen
+    if (hov && !m.b) {
+      const p = at(hov)
+      dot(p, hov.kind === 'free' ? 3 : 7, false)
+      box(hov.kind === 'part' ? `${hov.text} · Höhe ${mm(hov.h)}` : hov.text, p.x + 8, p.y + 26)
+    }
+  }
+
+  // ---------- Bilder ----------
+  /** Bild der Ansicht in Bildschirmgröße (PNG als Daten-URL, Hintergrund durchsichtig) */
+  screenshot(): string {
+    this.flush(); this.dirty = true; this.draw()
+    const g = this.renderer.domElement
+    if (![...this.labels.values()].some(l => l.length) && !this.meas) return g.toDataURL('image/png')
+    const c = document.createElement('canvas'); c.width = g.width; c.height = g.height
+    const x = c.getContext('2d')!; x.drawImage(g, 0, 0); x.drawImage(this.over, 0, 0)
+    return c.toDataURL('image/png')
+  }
+  /**
+   * Bild in mehrfacher Bildschirmgröße (scale 1 … 4). Gezeichnet wird in Kacheln mit Überlappung, damit auch große Bilder auf jeder
+   * Grafikkarte gehen; die Platinentextur wird je Kachel in voller Schärfe neu gemalt. background 'white' oder 'transparent',
+   * crop = auf die Platine mit ihren Bauteilen zuschneiden. Eine eingepasste Ansicht wird dafür in die Bildmitte gerückt.
+   */
+  async picture(o: { scale?: number; background?: 'transparent' | 'white'; crop?: boolean } = {}): Promise<Blob> {
+    this.flush()
+    const kind = this.viewKind
+    if (kind) this.view(kind, { l: 0, t: 0, b: 0, r: this.exploded() ? Math.min(0.36, 220 / Math.max(1, this.el.clientWidth)) : 0 })
+    const r = this.renderer, k = Math.max(1, Math.min(4, o.scale ?? 2)), w = this.el.clientWidth, h = this.el.clientHeight, W = Math.round(w * k), H = Math.round(h * k)
+    const out = document.createElement('canvas'); out.width = W; out.height = H
+    const x = out.getContext('2d')!, pr = r.getPixelRatio(), border = 12, step = Math.min(2048, r.capabilities.maxTextureSize - 2 * border)
+    if (o.background === 'white') { x.fillStyle = '#ffffff'; x.fillRect(0, 0, W, H) }
+    clearTimeout(this.detailTimer)
+    const pts = this.flow?.pts.material as THREE.PointsMaterial | undefined, size = pts?.size ?? 0
+    const theme = document.documentElement.dataset?.theme === 'light' || o.background === 'white' ? 'light' : 'dark'
+    try {
+      r.setPixelRatio(1)
+      this.clip(); this.updateGround()
+      if (this.bakeDirty) this.bake()
+      for (let y0 = 0; y0 < H; y0 += step) for (let x0 = 0; x0 < W; x0 += step) {
+        const tw = Math.min(step, W - x0), th = Math.min(step, H - y0), cw = tw + 2 * border, ch = th + 2 * border
+        this.camera.setViewOffset(W, H, x0 - border, y0 - border, cw, ch)
+        r.setSize(cw, ch, false)
+        // Partikelgröße hängt an der Höhe der Zeichenfläche, nicht an der des ganzen Bildes
+        if (pts) pts.size = size * H / ch
+        this.updateDetail(H, 4096)
+        r.render(this.scene, this.camera)
+        x.drawImage(r.domElement, border, border, tw, th, x0, y0, tw, th)
+      }
+    } finally {
+      this.camera.clearViewOffset(); if (pts) pts.size = size
+      r.setPixelRatio(pr); r.setSize(w, h)
+      this.dropDetail(); this.dirty = true; this.draw(); this.scheduleDetail()
+    }
+    x.setTransform(k, 0, 0, k, 0, 0)
+    this.annotate(x, w, h, theme, true)
+    const cut = o.crop ? this.frameOf(w, h) : { x: 0, y: 0, w, h }
+    if (kind) this.view(kind)
+    let end = out
+    if (cut.w < w || cut.h < h) { end = document.createElement('canvas'); end.width = Math.round(cut.w * k); end.height = Math.round(cut.h * k); end.getContext('2d')!.drawImage(out, -Math.round(cut.x * k), -Math.round(cut.y * k)) }
+    return new Promise((ok, fail) => end.toBlob(b => b ? ok(b) : fail(new Error('Bild konnte nicht erzeugt werden.')), 'image/png'))
+  }
+
+  /** Rechteck im Bild (CSS-Pixel), das Platine, Bauteile und ihre Schilder umfasst, mit etwas Rand */
+  private frameOf(w: number, h: number): { x: number; y: number; w: number; h: number } {
+    let x0 = w, y0 = h, x1 = 0, y1 = 0
+    const v = new THREE.Vector3(), add = (x: number, y: number) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y) }
+    this.camera.updateMatrixWorld()
+    for (const p of this.fitPoints()) { v.set(...p).project(this.camera); if (v.z < 1) add((v.x + 1) / 2 * w, (1 - v.y) / 2 * h) }
+    for (const b of this.tagBoxes) { add(b.x, b.y); add(b.x + b.w, b.y + b.h) }
+    const m = Math.max(12, Math.min(w, h) * 0.035)
+    x0 = Math.max(0, x0 - m); y0 = Math.max(0, y0 - m); x1 = Math.min(w, x1 + m); y1 = Math.min(h, y1 + m)
+    return x1 - x0 > 20 && y1 - y0 > 20 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : { x: 0, y: 0, w, h }
   }
 
   // ---------- Gehäuse (Schritt „Gehäuse") ----------
@@ -887,7 +1403,6 @@ export class Viewer {
   private caseMarks = new THREE.Group()
   /** Klick auf eine Gehäusefläche (Punkt und Flächennormale in Gehäuse-Lage); null = aus */
   onCasePick: ((p: [number, number, number], n: [number, number, number]) => void) | null = null
-  private caseLayer() { if (!this.caseGroup.parent) { this.root.add(this.caseGroup); this.caseGroup.rotation.x = -Math.PI / 2; this.caseGroup.add(this.caseMarks) } }
   private caseMesh(m: { position: Float32Array; index: Uint32Array }, color: string, opacity: number) {
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.BufferAttribute(m.position, 3)); geo.setIndex(new THREE.BufferAttribute(m.index, 1)); geo.computeVertexNormals()
@@ -926,11 +1441,15 @@ export class Viewer {
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
     mat.vertexColors = true; mat.color.set(0xffffff); mat.needsUpdate = true
   }
+  /** Gehäuseteile einer Art wegräumen */
+  private dropCase(ghost: boolean) {
+    for (const c of this.caseItems.filter(x => x.ghost === ghost)) { this.caseGroup.remove(c.mesh); c.mesh.geometry.dispose(); freeMaterial(c.mesh.material) }
+    this.caseItems = this.caseItems.filter(x => x.ghost !== ghost)
+  }
   /** Gehäuseteile zeigen; mode: geschlossen, offen (Deckel um lift angehoben) oder Platine (Gehäuse durchsichtig) */
   setCase(parts: { id: string; color: string; withLid: boolean; mesh: { position: Float32Array; index: Uint32Array } }[] | null, mode: 'closed' | 'open' | 'board' = 'closed', lift = 0) {
-    this.caseLayer()
-    for (const c of this.caseItems.filter(x => !x.ghost)) { this.caseGroup.remove(c.mesh); c.mesh.geometry.dispose(); (c.mesh.material as THREE.Material).dispose() }
-    this.caseItems = this.caseItems.filter(x => x.ghost)
+    const had = this.caseItems.length > 0
+    this.dropCase(false)
     for (const p of parts ?? []) {
       const mesh = this.caseMesh(p.mesh, p.color, mode === 'board' ? 0.22 : 1)
       if (mode === 'open' && p.withLid) mesh.position.z = lift
@@ -938,24 +1457,22 @@ export class Viewer {
       if (this.caseHeat) this.paintCase(mesh)
       this.caseGroup.add(mesh); this.caseItems.push({ id: p.id, mesh, withLid: p.withLid, ghost: false })
     }
-    this.dirty = true
+    if (!parts && this.caseView) this.view('iso'); else if (!parts && had) this.refit()
+    this.renderer.shadowMap.needsUpdate = true; this.dirty = true
   }
   /** Fremdes Gehäuse / Anbauteil-Vorschau: durchsichtig, Lage schon eingerechnet */
   setCaseGhost(items: { id: string; color: string; opacity: number; mesh: { position: Float32Array; index: Uint32Array } }[]) {
-    this.caseLayer()
-    for (const c of this.caseItems.filter(x => x.ghost)) { this.caseGroup.remove(c.mesh); c.mesh.geometry.dispose(); (c.mesh.material as THREE.Material).dispose() }
-    this.caseItems = this.caseItems.filter(x => !x.ghost)
+    this.dropCase(true)
     for (const g of items) {
       const mesh = this.caseMesh(g.mesh, g.color, g.opacity)
       mesh.userData.caseId = g.id
       this.caseGroup.add(mesh); this.caseItems.push({ id: g.id, mesh, withLid: false, ghost: true })
     }
-    this.dirty = true
+    this.renderer.shadowMap.needsUpdate = true; this.dirty = true
   }
   /** Markierte Bauteilquader (Kollision rot, Auswahl blau) */
   setCaseMarks(boxes: { c: { x: number; y: number }; rot: number; hl: number; hw: number; z0: number; z1: number; color: string }[]) {
-    this.caseLayer()
-    for (const c of [...this.caseMarks.children]) { this.caseMarks.remove(c); const m = c as THREE.Mesh; m.geometry.dispose(); (m.material as THREE.Material).dispose() }
+    freeTree(this.caseMarks)
     for (const b of boxes) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(2 * b.hl + 0.1, 2 * b.hw + 0.1, b.z1 - b.z0 + 0.1), new THREE.MeshBasicMaterial({ color: b.color, transparent: true, opacity: 0.45, depthWrite: false }))
       m.position.set(b.c.x, b.c.y, (b.z0 + b.z1) / 2); m.rotation.z = b.rot * Math.PI / 180; m.renderOrder = 3
@@ -965,8 +1482,7 @@ export class Viewer {
     }
     this.dirty = true
   }
-  /** Gehäuse im Bild: Schrägansicht, die das ganze Gehäuse fasst */
-  /** padLeft: Breite (px) einer Tafel, die links über der Ansicht liegt – das Gehäuse rückt in den freien Teil */
+  /** Gehäuse im Bild: Schrägansicht, die das ganze Gehäuse fasst; padLeft: Breite (px) einer Tafel links über der Ansicht – das Gehäuse rückt in den freien Teil */
   viewCase(size: { w: number; d: number; h: number }, padLeft = 0) {
     const r = 0.5 * Math.hypot(size.w + 10, size.d + 10, size.h * 2 + 10)
     const cw = Math.max(50, this.el.clientWidth), free = Math.min(0.45, Math.max(0, padLeft) / cw)
@@ -976,33 +1492,17 @@ export class Viewer {
     // Blickziel nach links verschieben, damit die Mitte des Gehäuses in der Mitte des freien Bereichs liegt
     const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), dir).normalize()
     const halfW = dist * Math.tan(vh) * this.camera.aspect
-    const target = new THREE.Vector3(0, size.h * 0.15, 0).addScaledVector(right, -halfW * free)
-    this.controls.target.copy(target)
-    this.camera.position.copy(target).addScaledVector(dir, dist)
-    this.fitKind = undefined; this.camera.up.set(0, 1, 0); this.controls.update(); this.dirty = true
+    const target = new THREE.Vector3(0, size.h * 0.15, 0).addScaledVector(right, -halfW * free), eye = target.clone().addScaledVector(dir, dist)
+    this.place([target.x, target.y, target.z], [eye.x, eye.y, eye.z]); this.caseView = true
   }
   /** Treffer auf dem Gehäuse unter dem Mauszeiger (für das Setzen von Anbauteilen) */
   private pickCase(ray: THREE.Raycaster): boolean {
     if (!this.onCasePick || !this.caseItems.length) return false
     const hit = ray.intersectObjects(this.caseItems.filter(x => !x.ghost).map(x => x.mesh), false)[0]
     if (!hit || !hit.face) return false
-    const p = this.caseGroup.worldToLocal(hit.point.clone())
-    const n = hit.face.normal.clone()
+    // Punkt am Bauteil selbst: Der angehobene Deckel (Ansicht „offen") sitzt in Wirklichkeit um den Hub tiefer
+    const p = hit.object.worldToLocal(hit.point.clone()), n = hit.face.normal
     this.onCasePick([p.x, p.y, p.z], [n.x, n.y, n.z])
     return true
-  }
-
-  screenshot(): string { this.renderer.render(this.scene, this.camera); return this.renderer.domElement.toDataURL('image/png') }
-
-  private clear(g: THREE.Group) {
-    for (const c of [...g.children]) {
-      g.remove(c)
-      c.traverse(o => {
-        const m = o as THREE.Mesh
-        if (m.isMesh && !(m.geometry as THREE.BufferGeometry & { userData: { shared?: boolean } }).userData.shared) { /* Geometrien werden zwischen Bauteilen geteilt – nicht freigeben */ }
-        const sp = o as THREE.Sprite
-        if (sp.isSprite) { sp.material.map?.dispose(); sp.material.dispose() }
-      })
-    }
   }
 }

@@ -19,7 +19,9 @@ const client = new Client({ name: 'test', version: '1' })
 const viaCmd = process.argv[2] === 'cmd'
 // Ohne „env" reicht das SDK nur eine Grundumgebung (PATH, APPDATA …) durch – BOARDLAB_LIB käme beim Server nicht an,
 // und der Test prüfte eine andere Bibliothek als die, nach der oben gefragt wird.
-const env = Object.fromEntries(Object.entries(process.env).filter((kv): kv is [string, string] => kv[1] !== undefined))
+// Schreiben darf der Server nur in freigegebene Ordner – hier in einen eigenen Testordner
+const dir = mkdtempSync(join(tmpdir(), 'boardlab-mcp-'))
+const env = { ...Object.fromEntries(Object.entries(process.env).filter((kv): kv is [string, string] => kv[1] !== undefined)), BOARDLAB_MCP_DIRS: dir }
 await client.connect(new StdioClientTransport(viaCmd
   ? { command: 'cmd', args: ['/c', join(process.cwd(), 'boardlab-mcp.cmd')], cwd: tmpdir(), env, stderr: 'ignore' }
   : { command: process.execPath, args: ['--import', 'tsx', 'src/mcp/server.ts'], env, stderr: 'ignore' }))
@@ -70,7 +72,7 @@ let nl = await call('schematic_netlist')
 ok(nl.issues.filter((i: { text: string }) => /nicht angeschlossen/.test(i.text)).length === 4, `offene Pins werden gemeldet (${nl.issues.length} Hinweise)`)
 await call('schematic_mark_unconnected', { pins: ['U1.2', 'U1.5', 'U1.6', 'U1.7'] })
 nl = await call('schematic_netlist')
-ok(nl.issues.length === 1 && /Netz \+5V hat keine Quelle/.test(nl.issues[0].text) && nl.nets.length === 4 && nl.parts.length === 4, 'danach bleibt ein Hinweis: +5V hat noch keine Quelle (kein Stecker im Entwurf); 4 Netze, 4 Bauteile')
+ok(nl.issues.length === 1 && /Versorgungsnetze ohne Quelle/.test(nl.issues[0].text) && /\+5V/.test(nl.issues[0].text) && /GND/.test(nl.issues[0].text) && nl.nets.length === 4 && nl.parts.length === 4, 'danach bleibt ein Hinweis: +5V und GND haben noch keine Quelle (kein Stecker im Entwurf); 4 Netze, 4 Bauteile')
 const dis = await call('schematic_disconnect', { pins: ['C1.1'] })
 ok(!dis.nets.find((n: { name: string }) => n.name === '+5V').pins.some((p: string) => p.startsWith('C1.1')), 'Lösen entfernt den Pin aus dem Netz')
 await call('schematic_connect', { net: '+5V', pins: ['C1.1'] })
@@ -122,7 +124,6 @@ ok(drc.errors > 0 && drc.summary.some((x: { kind: string }) => x.kind === 'open'
 ok(/gibt es nicht/.test(await fails('set_rules', { fab: 'nix' })), 'unbekanntes Fertigungsprofil wird abgelehnt')
 
 console.log('Speichern und wieder öffnen')
-const dir = mkdtempSync(join(tmpdir(), 'boardlab-mcp-'))
 const saved = await call('save_project', { path: join(dir, 'blinker') })
 ok(saved.saved.endsWith('blinker.boardlab') && existsSync(saved.saved), 'Projektdatei geschrieben')
 const board = importBoard('blinker.boardlab', new Uint8Array(readFileSync(saved.saved)))
@@ -154,7 +155,7 @@ ok(pv.to.length === 4 && pv.added.length === 2 && pv.from.length === 2 && re.boa
 const l4 = await call('set_layers', { count: 4 })
 ok(l4.layers.length === 4 && (await call('project_summary')).board.layers.length === 4, `auf 4 Lagen umgestellt (${l4.planes.join(', ') || 'ohne Flächen'})`)
 const l2 = await call('set_layers', { count: 2, content: 'move' })
-ok(l2.layers.length === 2 && (await call('project_summary')).layout_check.open_connections === re.layout_check.open_connections, 'zurück auf 2 Lagen, Verbindungen unverändert')
+ok(l2.layers.length === 2 && (await call('project_summary')).layout_check.open_connections <= re.layout_check.open_connections && l2.rerouted_nets.includes('GND'), 'zurück auf 2 Lagen: Netze der weggefallenen Flächen werden als Bahnen verlegt, keine Verbindung mehr offen als vorher')
 ok(/gibt es nicht/.test(await fails('set_layers', { count: 2, remove: ['In9.Cu'], preview: true })), 'unbekannte Lage wird abgelehnt')
 console.log('Prüfpunkte und Passermarken')
 ok(['add_test_point', 'add_fiducials'].every(n => tools.some(t => t.name === n)), 'Werkzeuge add_test_point und add_fiducials vorhanden')
@@ -172,7 +173,7 @@ ok(Array.isArray(fv.fiducials) && JSON.stringify(await call('project_summary')) 
 await call('open_project', { path: join(process.cwd(), 'resources', 'demo.kicad_pcb') })
 const imR1 = await call('schematic_add_part', { symbol: 'Device:R', ref: 'R1' })
 const imR2 = await call('schematic_add_part', { symbol: 'Device:R' })
-ok(imR1.ref === 'R1' && imR2.ref === 'R2', `eingelesene Platine: R1 ausdrücklich und ${imR2.ref} automatisch vergeben (wie vorhandene Bauteile)`)
+ok(imR1.ref === 'R1' && imR2.ref === 'R10', `eingelesene Platine: R1 ausdrücklich, automatisch vergeben wird mit ${imR2.ref} ein freier Bezeichner – R2 der Platine bleibt unberührt`)
 const n6 = await call('new_project', { name: 'Sechs', layers: 6 })
 ok(n6.board.layers.length === 6, 'neues Projekt mit 6 Lagen')
 
@@ -303,6 +304,37 @@ console.log('Rückfragen, eigene Antworten und Neustart der Sitzung (Nachtrag)')
   const smallV = bV.vias.filter(v => !planeV.has(v.net) && (curV.get(v.net)?.current ?? 0) > viaCurrent(v.drill) + 1e-9)
   ok(smallV.length === 0 && !(sV.scoreDesign({}) as unknown as { gates: { title: string }[] }).gates.some(g => g.title === 'Vias tragen den Strom'), `Vias in Stromnetzen tragen den Strom (${bV.vias.filter(v => v.drill > 0.3).length} vergrößert), keine Sperre „Vias tragen den Strom"`)
 }
+console.log('Eingelesene Platine ohne Schaltplan')
+{
+  await call('open_project', { path: 'demo' })
+  const all = async () => await call('list_components') as { ref: string; pads: { net: string }[] }[]
+  const before = new Map((await all()).map(c => [c.ref, c.pads.map(p => p.net).join()]))
+  const chk = await call('run_checks')
+  ok(chk.schematic.errors === undefined && /nicht geprüft/.test(chk.schematic.status), 'run_checks: ohne Schaltplan steht dort „nicht geprüft“ statt 0 Fehler')
+  const r = await call('schematic_add_part', { symbol: 'Device:R', footprint: 'Resistor_SMD:R_0603_1608Metric', value: '10k' }), blk = await call('place_block', { id: 'led' })
+  ok(!before.has(r.ref) && !r.warning && Object.values(blk.parts as Record<string, string>).every(x => !before.has(x)), `neue Bauteile bekommen freie Bezeichner: ${r.ref}, ${Object.values(blk.parts).join(', ')}`)
+  await call('schematic_connect', { net: '+3V3', pins: [r.ref + '.1'] }); await call('schematic_connect', { net: 'GND', pins: [r.ref + '.2'] })
+  const s = await call('sync_to_board'), now = new Map((await all()).map(c => [c.ref, c.pads.map(p => p.net).join()]))
+  ok(s.check.shorts === 0 && [...before].every(([ref, n]) => now.get(ref) === n), 'sync_to_board lässt die vorhandenen Bauteile an ihren Netzen')
+  const fab = await call('export_fab')
+  ok(fab.ok === false && /Regelprüfung/.test(fab.do_not_order) && existsSync(fab.zip), 'export_fab mit offenen Verbindungen: Dateien ja, ok nein – ' + fab.do_not_order)
+  ok(/liegt schon auf der Platine/.test((await call('schematic_add_part', { symbol: 'Device:R', ref: 'R2' })).warning), 'ein ausdrücklich genannter Bezeichner der Platine wird angenommen, mit Hinweis')
+}
+console.log('Bahnen entfernen')
+{
+  await call('open_project', { path: 'demo' })
+  const lay = async () => { const c = await call('check_layout'); return [c.open_total, c.problems_total] as [number, number] }, len = async () => (await call('net_overview', { name: 'USB_DP' })).nets[0]
+  const full = await len()
+  ok((await call('add_track', { net: 'GND', layer: 'top', points: [{ x: 110, y: 70 }, { x: 120, y: 70 }] })).check.shorts > 0, 'falsche Bahn gibt einen Kurzschluss')
+  const one = await call('remove_tracks', { net: 'GND', at: { x: 115, y: 70 } })
+  ok(one.removed_tracks === 1 && one.removed_vias === 0 && (await lay()).join() === '0,0', 'remove_tracks an einem Punkt nimmt genau diese Bahn weg')
+  const some = await call('remove_tracks', { net: 'USB_DP', area: { x: 140, y: 80, width: 40, height: 40 } })
+  ok(some.removed_tracks > 0 && (await len()).length_mm < full.length_mm && some.segments.every((q: { from: { x: number }; to: { x: number } }) => q.from.x >= 140 && q.to.x >= 140), `im Rechteck: ${some.removed_tracks} Abschnitte`)
+  await call('remove_tracks', { net: 'USB_DP' }); ok((await len()).length_mm === 0 && (await lay())[0] > 0, 'ganzes Netz entfernt, die Verbindungen gelten wieder als offen')
+  ok(/keine Bahn/.test(await fails('remove_tracks', { net: 'USB_DP' })), 'nichts zu entfernen wird gesagt')
+  await call('route_all'); ok((await lay()).join() === '0,0', 'neu verlegt')
+}
+
 rmSync(dir, { recursive: true, force: true })
 await client.close()
 

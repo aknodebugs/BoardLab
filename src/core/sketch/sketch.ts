@@ -267,8 +267,11 @@ export function drag(s: Sketch, targets: { id: number; to: P }[]): Sketch {
   if (!mov.length) return s
   // erst mit dem Ziel als Gleichung; geht das nicht ganz, so nah wie möglich (Ziel als schwache Gleichung)
   const k = keepRadii(s)
+  // keepRadii braucht den Variablenvektor: Der Radius eines Kreises ist eine eigene Variable, kein Punktabstand
   const target = (Pf: (id: number) => P, out: number[]) => { for (const t of mov) { const p = Pf(t.id); out.push(p.x - t.to.x, p.y - t.to.y) } }
-  const hardK = residuals(s, v, s.constraints, (Pf, out) => { target(Pf, out); k(Pf, out) })
+  let now: number[] = v.x
+  const withK = residuals(s, v, s.constraints, (Pf, out) => { target(Pf, out); k(Pf, out, now, v) })
+  const hardK = (x: number[]) => { now = x; return withK(x) }
   const rk = gaussNewton(hardK, v.x, 30)
   if (rk.ok) return writeBack(s, v, rk.x)
   const hard = residuals(s, v, s.constraints, target)
@@ -411,6 +414,9 @@ export function mergePoints(s: Sketch, p: number, q: number): { sketch: Sketch; 
   const P = pt(s, p), Q = pt(s, q)
   if (P.proj && Q.proj) return { sketch: s, ok: false, why: 'Beide Punkte sind projiziert.' }
   const [keep, drop] = Q.proj ? [q, p] : [p, q]
+  // Beide Enden derselben Linie oder ein Bogenende mit seinem Mittelpunkt: Übrig bliebe ein Element ohne Länge
+  const flat = s.entities.find(e => entPoints(e).includes(p) && entPoints(e).includes(q))
+  if (flat) return { sketch: s, ok: false, why: flat.t === 'line' ? 'Die Punkte sind die beiden Enden derselben Linie – sie hätte dann keine Länge mehr. Die Linie stattdessen löschen.' : 'Die Punkte gehören zum selben Bogen – er wäre danach kein Bogen mehr. Für einen Vollkreis einen Kreis zeichnen.' }
   const m = (id: number) => id === drop ? keep : id
   const next: Sketch = {
     ...s,
@@ -420,11 +426,25 @@ export function mergePoints(s: Sketch, p: number, q: number): { sketch: Sketch; 
       const k: any = { ...c }
       for (const f of ['p', 'q']) if (typeof k[f] === 'number') k[f] = m(k[f])
       return k as SkConstraint
-    }).filter(c => !(c.t === 'distance' && c.p === c.q))
+    })
   }
+  // Abhängigkeiten, die durch das Zusammenlegen nichts mehr aussagen, fallen weg; doppelte bleiben nur einmal
+  const seen = new Set<string>()
+  next.constraints = next.constraints.flatMap((c): SkConstraint[] => {
+    if ((c.t === 'distance' || c.t === 'horizontal' || c.t === 'vertical') && c.p !== undefined && c.p === c.q) return []
+    // Punkt spiegelt sich selbst: Er liegt auf der Achse
+    if (c.t === 'symmetric' && c.p === c.q) c = { id: c.id, t: 'onCurve', p: c.p, e: c.l }
+    if (c.t === 'equalOffset' && c.p === c.q && c.l === c.k) return []
+    if (c.t === 'onCurve') { const o = c, e = next.entities.find(x => x.id === o.e); if (e && e.t !== 'circle' && (e.a === o.p || e.b === o.p)) return [] }
+    if (!isDim(c)) { const key = JSON.stringify({ ...c, id: 0 }); if (seen.has(key)) return []; seen.add(key) }
+    return [c]
+  })
   // zusammengelegter Punkt muss für beide passen: erst an die Stelle des bleibenden Punkts, dann lösen
   const r = solve(next)
-  return r.ok ? { sketch: r.sketch, ok: true } : { sketch: s, ok: false, why: 'Die Punkte lassen sich nicht zusammenlegen, ohne andere Abhängigkeiten zu verletzen.' }
+  // Löst sich die Skizze nur, indem eine Linie oder ein Kreis auf einen Punkt zusammenfällt, widersprechen sich die Abhängigkeiten
+  const size = (k: Sketch, e: SkEntity) => e.t === 'line' ? Math.hypot(pt(k, e.a).x - pt(k, e.b).x, pt(k, e.a).y - pt(k, e.b).y) : Math.abs(radiusOf(k, e))
+  const gone = r.ok && r.sketch.entities.some(e => size(r.sketch, e) < 1e-6 && size(s, s.entities.find(o => o.id === e.id)!) >= 1e-6)
+  return r.ok && !gone ? { sketch: r.sketch, ok: true } : { sketch: s, ok: false, why: 'Die Punkte lassen sich nicht zusammenlegen, ohne andere Abhängigkeiten zu verletzen.' }
 }
 
 // ---------------------------------------------------------------- Anlegen

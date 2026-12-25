@@ -2,10 +2,11 @@
 // (einzeln installiert oder in der Claude-Desktop-App enthalten) – angemeldet mit seinem Claude-Abo.
 // Es wird KEIN API-Schlüssel benutzt: Schlüssel und Cloud-Zugänge werden aus der Umgebung entfernt, und meldet
 // Claude Code beim Start trotzdem eine Schlüssel-Abrechnung, wird der Lauf sofort abgebrochen.
-import { spawn, execFile, type ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, isAbsolute, join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
+import { pathDirs, startProgram, stopProgram, systemExe } from '../net/programs'
 
 const WIN = process.platform === 'win32'
 
@@ -21,12 +22,10 @@ const dirs = (d: string) => { try { return readdirSync(d).map(n => join(d, n)).f
 
 /** Claude Code suchen: eigener Pfad aus den Einstellungen, die Einzelinstallation, der Suchpfad, zuletzt die Claude-Desktop-App. */
 export function findClaude(custom?: string, env: NodeJS.ProcessEnv = process.env): string | null {
-  if (custom && existsSync(custom)) return custom
+  if (custom && isAbsolute(custom) && existsSync(custom)) return custom
   const names = WIN ? ['claude.exe', 'claude.cmd'] : ['claude']
   const home = [join(homedir(), '.local', 'bin'), join(homedir(), '.claude', 'local')]
-  // nur absolute Einträge: ein „." im Suchpfad würde sonst eine fremde claude.exe im aktuellen Ordner finden
-  const path = (env.PATH ?? env.Path ?? '').split(delimiter).map(d => d.trim().replace(/^"|"$/g, '')).filter(d => d && isAbsolute(d))
-  for (const d of [...home, ...path]) for (const n of names) { const f = join(d, n); if (existsSync(f)) return f }
+  for (const d of [...home, ...pathDirs(env)]) for (const n of names) { const f = join(d, n); if (existsSync(f)) return f }
   if (WIN) {
     // Claude-Desktop-App: …\Claude-Data\<paket>\claude-code\<version>\<kennung>\claude.exe (ältere: …\Roaming\Claude\claude-code\<version>\claude.exe)
     const found: string[] = []
@@ -44,12 +43,8 @@ export function findClaude(custom?: string, env: NodeJS.ProcessEnv = process.env
   return null
 }
 
-const quote = (a: string) => a === '' ? '""' : /[\s"&|<>^]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a
-/** Startet Claude Code; .cmd/.bat brauchen unter Windows die Shell. */
-export function startClaude(exe: string, args: string[], cwd?: string): ChildProcess {
-  const opts = { cwd, env: cleanEnv(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] as ('pipe')[] }
-  return /\.(cmd|bat)$/i.test(exe) ? spawn(quote(exe), args.map(quote), { ...opts, shell: true }) : spawn(exe, args, opts)
-}
+/** Startet Claude Code ohne Shell (auch hinter einer .cmd-Datei, siehe programs.ts). */
+export const startClaude = (exe: string, args: string[], cwd?: string): ChildProcess => startProgram(exe, args, { cwd, env: cleanEnv(), stdio: 'pipe' })
 
 export interface AuthStatus {
   loggedIn: boolean
@@ -70,10 +65,17 @@ export function parseAuth(text: string): AuthStatus {
   } catch { return { loggedIn: false, subscription: false, method: 'none', error: text.trim().slice(0, 200) || 'keine Antwort' } }
 }
 /** Anmeldestand von Claude Code lesen (kostet nichts, kein Aufruf an Claude). */
-export function authStatus(exe: string): Promise<AuthStatus> {
+export function authStatus(exe: string, timeout = 20000): Promise<AuthStatus> {
   return new Promise(resolve => {
-    const cmd = /\.(cmd|bat)$/i.test(exe)
-    execFile(cmd ? quote(exe) : exe, ['auth', 'status'], { env: cleanEnv(), timeout: 20000, windowsHide: true, shell: cmd }, (_err, out, errOut) => resolve(parseAuth(String(out || errOut || ''))))
+    let out = '', err = '', timer: NodeJS.Timeout | undefined
+    const end = (text = out || err) => { clearTimeout(timer); resolve(parseAuth(text)) }
+    try {
+      const c = startClaude(exe, ['auth', 'status'])
+      c.stdin!.on('error', () => undefined).end()
+      c.stdout!.setEncoding('utf8').on('data', d => { out += d }); c.stderr!.setEncoding('utf8').on('data', d => { err += d })
+      c.on('error', e => end(e.message)); c.on('close', () => end())
+      timer = setTimeout(() => { stopProgram(c); end() }, timeout)
+    } catch (e) { end((e as Error).message) }
   })
 }
 
@@ -152,6 +154,8 @@ export interface ChatOptions {
   model?: string
   cwd: string
 }
+/** Gesprächskennung und Modellname kommen aus der Oberfläche: nur in dieser Form, nie als weiterer Schalter („--…"). */
+const SESSION = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i, MODEL = /^[a-z0-9][a-z0-9.-]{0,80}$/i
 export const chatArgs = (o: ChatOptions): string[] => [
   '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
   '--tools', '',                         // keine eingebauten Werkzeuge: kein Dateizugriff, keine Shell
@@ -159,28 +163,30 @@ export const chatArgs = (o: ChatOptions): string[] => [
   '--allowedTools', 'mcp__boardlab',     // nur die BoardLab-Werkzeuge, ohne Rückfrage
   '--setting-sources', '',               // keine Einstellungen, Plugins oder Hooks laden – die Abo-Anmeldung gilt trotzdem
   '--append-system-prompt-file', o.systemFile,
-  ...(o.model ? ['--model', o.model] : []),
-  ...(o.resume ? ['--resume', o.resume] : [])
+  ...(o.model && MODEL.test(o.model) ? ['--model', o.model] : []),
+  ...(o.resume && SESSION.test(o.resume) ? ['--resume', o.resume] : [])
 ]
 
 /** Ein Auftrag an Claude Code. Die Frage geht über die Standardeingabe (keine Probleme mit Sonderzeichen). */
 export function runChat(o: ChatOptions, emit: (e: ChatEvent) => void): { stop: () => void; done: Promise<void> } {
   const st = newParseState()
   let finished = false, errText = '', buf = ''
-  const child = startClaude(o.exe, chatArgs(o), o.cwd)
   const end = (e?: ChatEvent) => { if (finished) return; finished = true; if (e) emit(e) }
+  const failed = (e: Error) => end({ type: 'error', text: 'Claude Code ließ sich nicht starten: ' + e.message })
+  let child: ChildProcess
+  try { child = startClaude(o.exe, chatArgs(o), o.cwd) } catch (e) { failed(e as Error); return { stop: () => undefined, done: Promise.resolve() } }
   const feed = (line: string) => {
     for (const e of parseLine(line, st)) {
       if (finished) return
       if (e.type === 'done' || e.type === 'error') end(e); else emit(e)
-      if (st.blocked) { try { child.kill() } catch { /* schon beendet */ } }
+      if (st.blocked) stopProgram(child)
     }
   }
   child.stdout!.setEncoding('utf8'); child.stderr!.setEncoding('utf8')
   child.stdout!.on('data', (d: string) => { buf += d; let i: number; while ((i = buf.indexOf('\n')) >= 0) { feed(buf.slice(0, i)); buf = buf.slice(i + 1) } })
   child.stderr!.on('data', (d: string) => { errText = (errText + d).slice(-2000) })
   const done = new Promise<void>(resolve => {
-    child.on('error', e => { end({ type: 'error', text: 'Claude Code ließ sich nicht starten: ' + e.message }); resolve() })
+    child.on('error', e => { failed(e); resolve() })
     child.on('close', code => {
       if (buf.trim()) feed(buf)
       end(code === 0 ? { type: 'done', ok: true, text: '', session: st.session } : { type: 'error', text: errText.trim() || `Claude Code wurde beendet (Code ${code}).`, login: /not logged in|\/login/i.test(errText) })
@@ -189,12 +195,22 @@ export function runChat(o: ChatOptions, emit: (e: ChatEvent) => void): { stop: (
   })
   child.stdin!.on('error', () => undefined)
   child.stdin!.end(o.prompt, 'utf8')
-  return { stop: () => { if (!finished) { end({ type: 'done', ok: false, text: 'Angehalten.', session: st.session }); try { child.kill() } catch { /* schon beendet */ } } }, done }
+  return { stop: () => { if (!finished) { end({ type: 'done', ok: false, text: 'Angehalten.', session: st.session }); stopProgram(child) } }, done }
 }
 
+/**
+ * Aufruf für das Anmeldefenster. Windows: Der Pfad geht als Umgebungsvariable mit und wird erst im neuen Fenster eingesetzt
+ * (verzögerte Erweiterung, !…!) – so deutet cmd.exe kein Zeichen darin. Der Fenstertitel braucht Anführungszeichen, sonst
+ * hält „start" das erste Wort für das Programm. macOS: Der Pfad ist ein Argument des Skripts, nicht Teil davon.
+ */
+export function loginSpec(exe: string): { file: string; args: string[]; env: NodeJS.ProcessEnv } {
+  const env = cleanEnv(), cmd = systemExe('cmd.exe')
+  if (WIN) return { file: cmd, args: ['/d', '/v:off', '/s', '/c', `"start "Claude anmelden" "${cmd}" /d /v:on /s /k ""!BOARDLAB_CLAUDE!" auth login --claudeai""`], env: { ...env, BOARDLAB_CLAUDE: exe } }
+  if (process.platform === 'darwin') return { file: '/usr/bin/osascript', args: ['-e', 'on run argv', '-e', 'set c to quoted form of (item 1 of argv) & " auth login --claudeai"', '-e', 'tell application "Terminal" to do script c', '-e', 'end run', exe], env }
+  return { file: 'x-terminal-emulator', args: ['-e', exe, 'auth', 'login', '--claudeai'], env }
+}
 /** Anmeldefenster öffnen: Claude Code fragt im Browser nach dem Abo-Konto. Der Nutzer meldet sich selbst an. */
 export function openLogin(exe: string): void {
-  if (WIN) spawn('cmd.exe', ['/c', 'start', 'Claude anmelden', 'cmd', '/k', `"${exe}" auth login --claudeai`], { env: cleanEnv(), detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref()
-  else if (process.platform === 'darwin') spawn('osascript', ['-e', `tell application "Terminal" to do script "'${exe}' auth login --claudeai"`], { env: cleanEnv(), detached: true, stdio: 'ignore' }).unref()
-  else spawn('x-terminal-emulator', ['-e', exe, 'auth', 'login', '--claudeai'], { env: cleanEnv(), detached: true, stdio: 'ignore' }).unref()
+  const l = loginSpec(exe)
+  spawn(l.file, l.args, { env: l.env, detached: true, stdio: 'ignore', windowsVerbatimArguments: WIN }).on('error', () => undefined).unref()
 }

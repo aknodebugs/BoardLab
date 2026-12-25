@@ -12,14 +12,17 @@ import { importBoard } from '../src/core/importBoard'
 import { demoKicadPcb } from '../src/core/demo'
 import { runDrc } from '../src/core/drc'
 import { routeAll } from '../src/core/edit/routeAll'
+import { rulesOf } from '../src/core/rules'
 import type { Vec2 } from '../src/core/model'
 
 const OUT = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'src', 'core', 'demoRoutes.ts')
-const b0 = importBoard('demo.kicad_pcb', new TextEncoder().encode(demoKicadPcb(true)))
+const file = importBoard('demo.kicad_pcb', new TextEncoder().encode(demoKicadPcb(true)))
+// 0,15 mm Abstand gelten hier fest, ohne Rückfall auf die Fertigungsgrenze
+const b0 = { ...file, rules: { ...rulesOf(file), clearance: 0.15, clearanceStd: undefined } }
 const VIA = { d: 0.6, drill: 0.3 }
-const WIDTH: Record<string, number> = { MOTA: 2.0, MOTB: 2.0, '+12V': 1.0, SENSE: 1.2, '+3V3': 0.4, GATE_A: 0.4, GATE_B: 0.4, VBUS: 0.5, GND: 0.4 }
-// Reihenfolge, mit der die Suche beim letzten Mal ohne offene Verbindung fertig wurde (spart Zeit; die Suche läuft trotzdem)
-const ORDER = ['+3V3', '#fan', 'USB_DM', 'SENSE~', 'GATE_A', 'LED2', 'GATE_B', 'XI', 'XO', 'NRST', 'VBUS', 'LED1', 'PWM_B', 'USB_DP', 'BTN', 'PWM_A', 'SWDIO', 'SWCLK', 'LA1', 'LA2', 'CC1']
+const WIDTH: Record<string, number> = { MOTA: 2.0, MOTB: 2.0, '+12V': 1.8, SENSE: 1.2, '+3V3': 0.4, GATE_A: 0.4, GATE_B: 0.4, VBUS: 0.5, GND: 0.4 }
+// beste von rund 200 ausprobierten Reihenfolgen: zerschneidet die Massefläche am wenigsten (193 mm Bahn unten, 69 Vias)
+const ORDER = ['USB_DP', '#fan', 'MOTB~', 'SENSE~', 'XI', 'CC1', 'LED2', 'GATE_B', 'PWM_B', 'USB_DM', 'PWM_A', 'GATE_A', 'BOOT0', 'NRST', 'XO', 'CC2', 'SWCLK', 'VBUS', '+3V3', 'LA2', 'SWDIO', 'LA1', 'BTN', '+12V~', 'MOTA~', 'LED1']
 const res = routeAll({ ...b0, tracks: [], vias: [] }, { width: n => WIDTH[b0.nets[n]] ?? 0.25, via: VIA, passes: 40, order: ORDER, onPass: (p, open) => console.log(`Durchgang ${p}: ${open} offen`) })
 const b = res.board
 if (res.open) throw new Error(`${res.open} Verbindungen offen – nichts geschrieben`)

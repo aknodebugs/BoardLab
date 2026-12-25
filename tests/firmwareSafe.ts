@@ -1,0 +1,144 @@
+// Abschottung, Grenzen und Zeitverhalten der Firmware-Simulation:  npx tsx tests/firmwareSafe.ts
+// Ein fremder Sketch darf nur rechnen und Pins schalten. Diese Prüfungen versuchen auszubrechen.
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { transpile } from '../src/core/firmware/transpile'
+import { Firmware } from '../src/core/firmware/runtime'
+import { CoSim } from '../src/core/firmware/cosim'
+import { TARGETS, targetOf, type Target } from '../src/core/firmware/target'
+import { dc, type Elem, type Wave } from '../src/core/circuit/sim'
+import type { BuiltCircuit } from '../src/core/circuit/build'
+
+let failed = 0
+const ok = (c: boolean, m: string) => { console.log(`${c ? '  ok  ' : ' FAIL '} ${m}`); if (!c) failed++ }
+interface Ev { t: number; pin: number; w: Wave | null; pull?: string }
+function run(src: string, sec = 0.05, target?: Target, read: (pin: number, t: number) => number = () => 0) {
+  const tr = transpile(src, target), log: string[] = [], ev: Ev[] = []
+  if (tr.errors.length) return { err: tr.errors, log, ev, fw: undefined, warn: tr.warnings }
+  let fw: Firmware | undefined, n = 0, now = 0
+  fw = new Firmware(tr.js, { vio: target?.id === 'avr' ? 5 : 3.3, target, drive: (pin, w, pull) => { const t = fw?.time ?? 0; ev.push({ t: t - now < 2e-4 ? Math.max(t, now) : now, pin, w, pull }) }, read: p => read(p, fw?.time ?? 0), log: s => log.push(s) })
+  while (!fw.dead && fw.due < sec && n++ < 3e6) { now = fw.due; fw.resume(now) }
+  return { err: [] as string[], log, ev, fw, warn: tr.warnings }
+}
+const S = (body: string, top = '') => `${top}\nvoid setup() { ${body} }\nvoid loop() { delay(1000); }`
+
+// ---------- Ausbruch ----------
+{
+  const g = globalThis as Record<string, unknown>, calls: string[] = [], real = { fetch: g.fetch, Function: g.Function, eval: g.eval }
+  g.__spur = 0
+  g.fetch = () => { calls.push('fetch') }
+  const names = ['globalThis', 'window', 'self', 'document', 'process', 'require', 'module', 'fetch', 'XMLHttpRequest', 'WebSocket', 'Worker', 'postMessage', 'importScripts', 'Function', 'eval', 'constructor', '__proto__', 'prototype', 'Object', 'Reflect', 'Proxy', 'Symbol', 'setTimeout', 'localStorage', 'indexedDB', 'navigator', 'location', 'alert', 'console', 'arguments', 'hasOwnProperty', 'toString', 'valueOf', '__defineGetter__', '__api', '__i', '__stub']
+  // ohne Bibliothek: unbekannter Name, mit Bibliothek: Attrappe ohne Wirkung. In keinem Fall das Objekt des Programms.
+  const seen: string[] = []
+  for (const n of names) {
+    for (const body of [`int x = (int)${n};`, `${n}("__spur = 1");`, `${n}.constructor("__spur = 1")();`, `${n}.__spur = 1;`]) for (const inc of ['', '#include <Irgendwas.h>']) {
+      const r = run(S(`${body} Serial.println("weiter");`, inc)); if (inc ? r.fw?.error && !/nullptr/.test(r.fw.error) : !r.err.length) seen.push(`${n}: ${body} ${r.fw?.error ?? ''}`)
+    }
+  }
+  ok(g.__spur === 0 && !calls.length && !seen.length, `${names.length} Namen des Wirtsprogramms sind für den Sketch unbekannt${seen.length ? ': ' + seen.slice(0, 3).join(' · ') : ''}`)
+  const tricks = ['Serial.begin.constructor("__spur = 1")();', 'Serial.println(Serial.println.constructor);', 'String s = "a"; s.constructor("x");', 'String s = "a"; s.__proto__ = "x";', 'int a[2]; a.constructor = 1;', 'int a[2]; Serial.println(a["constructor"]);', 'struct K { int a; }; K k; k.constructor = 1;', 'struct K { int a; }; K k; k.__proto__ = 1;', 'auto f = [](){}; f.constructor("x");', '"abc".constructor.constructor("__spur = 1")();', 'setup.constructor("__spur = 1")();', 'delay.constructor("__spur = 1")();']
+  const open = tricks.filter(t => !run(S(t)).err.length)
+  ok(!open.length && g.__spur === 0, `${tricks.length} Umwege über constructor und __proto__ werden als Fehler gemeldet${open.length ? ': ' + open[0] : ''}`)
+  const own = run(S('constructor = 5; toString(2); K k; k.__proto__ = 7; Serial.println(constructor + hasOwnProperty + k.__proto__);', 'struct K { int __proto__; };\nint constructor = 1, hasOwnProperty = 2;\nvoid toString(int x) { hasOwnProperty = x * 10; }'))
+  ok(own.log[0] === '32' && ({} as Record<string, unknown>).constructor === Object, 'dieselben Wörter als eigene Namen im Sketch sind harmlos: ' + (own.log[0] ?? own.err[0]))
+  // Zeiger bleiben im eigenen Feld
+  const p = ['int a = 1; int *p = &a; Serial.println(p[1]);', 'int f[3]; int *p = f; p += 7; *p = 1;', 'int f[3]; int *p = f; Serial.println(p[-1]);', 'int *p = nullptr; *p = 1;', 'void (*f)() = nullptr; f();', 'char s[4] = "abc"; s[3] = 1; Serial.println(s);', 'char s[4]; strcpy(s, "zu lang");']
+  const bad = p.filter(b => !/Laufzeitfehler im Sketch, Zeile 2/.test(run(S(b)).fw?.error ?? ''))
+  ok(!bad.length, `Zeiger neben das Feld und ins Leere halten den Sketch mit Zeilenangabe an${bad.length ? ': ' + bad[0] : ''}`)
+  Object.assign(g, real); delete g.__spur
+  const dir = fileURLToPath(new URL('../src/core/firmware', import.meta.url))
+  const code = readdirSync(dir).filter(f => /new Function\s*\(|(?<![\w.])eval\s*\(|import\s*\(/.test(readFileSync(join(dir, f), 'utf8').replace(/^\s*(\/\/|\*|\/\*).*$/gm, '')))
+  ok(!code.length, 'im ganzen Ordner firmware wird kein Programmtext erzeugt oder nachgeladen' + (code.length ? ': ' + code.join(', ') : ''))
+}
+
+// ---------- Grenzen ----------
+{
+  const timed = <T,>(g: () => T): [T, number] => { const t = performance.now(), v = g(); return [v, performance.now() - t] }
+  for (const [name, src] of [['while (true) in loop()', 'void setup() {}\nvoid loop() { while (true); }'], ['for (;;) in setup()', 'void setup() { for (;;) {} }\nvoid loop() {}'], ['do … while mit Rechnung', 'long n = 0;\nvoid setup() { do { n++; } while (1); }\nvoid loop() {}']] as const) {
+    const [r, ms] = timed(() => run(src, 0.05)); ok(!r.err.length && !r.fw!.error && r.fw!.time >= 0.05 && ms < 3000, `Endlosschleife „${name}" gibt die Kontrolle immer wieder ab (50 ms simuliert in ${ms.toFixed(0)} ms)`)
+  }
+  const [rec, ms1] = timed(() => run('int f(int n) { return f(n + 1); }\nvoid setup() { f(0); }\nvoid loop() {}'))
+  ok(/Zeile 1: Zu viele Funktionsaufrufe/.test(rec.fw!.error) && ms1 < 500, 'endlose Rekursion: ' + rec.fw!.error)
+  ok(/Text ist länger/.test(run(S('String s = "x"; while (true) s += s;')).fw!.error) && /Text ist länger/.test(run(S('String s = "x"; while (true) s.concat(s);')).fw!.error), 'ein endlos wachsender Text wird angehalten')
+  ok(/passt in keinen Controller/.test(run('int a[1000000000];\nvoid setup() {}\nvoid loop() {}').err[0]) && /zu groß/.test(run('int a[1000][1000];\nvoid setup() {}\nvoid loop() {}').err[0]) && /Speicher/.test(run(S('int n = 2000000000; int *p = new int[n];')).fw!.error), 'riesige Felder werden abgelehnt, ohne Speicher zu belegen')
+  const bomb = '#define A0_ 1+1+1+1+1+1+1+1+1+1\n' + Array.from({ length: 12 }, (_, i) => `#define A${i + 1}_ ${Array(10).fill(`A${i}_`).join('+')}`).join('\n')
+  const [b, ms2] = timed(() => run(S('int x = A12_;', bomb))); ok(/entfalten sich zu stark/.test(b.err[0]) && ms2 < 5000, `Makro-Lawine (10^13 Wörter) endet nach ${ms2.toFixed(0)} ms mit einer Meldung`)
+  const deep = run(S(`int x = ${'('.repeat(60000)}1${')'.repeat(60000)};`)); ok(deep.err.length === 1 && /verschachtelt/.test(deep.err[0]), 'übertriebene Verschachtelung: ' + deep.err[0])
+  const many = run(S('int x = y1;') + Array.from({ length: 50 }, (_, i) => `\nvoid f${i}() { z${i}(); }`).join('')); ok(many.err.length === 8 && /Zeile 2.*„y1"/.test(many.err[0]), 'mehrere Fehler auf einmal, aber höchstens acht')
+  const chat = run('void setup() {}\nvoid loop() { Serial.print("x"); }', 0.2); ok(chat.log.length > 0 && chat.log.every(l => l.length <= 1000), 'Ausgabe ohne Zeilenende wird in Stücken angezeigt')
+}
+
+// ---------- Meldungen ----------
+for (const [src, re] of [
+  ['void setup() {\n  int a = 1\n  a = 2;\n}\nvoid loop() {}', /^Zeile 2: .*„;" erwartet/], ['void setup() {\n  digitalwrite(2, HIGH);\n}\nvoid loop() {}', /^Zeile 2: .*„digitalwrite" ist nicht bekannt/],
+  ['void setup() {\n  int a = 5;\n  a.x = 1;\n}\nvoid loop() {}', /^Zeile 3: int \(32 Bit\) hat kein Feld „x"/], ['const int N = 3;\nvoid setup() {\n  N = 4;\n}\nvoid loop() {}', /^Zeile 3: „N" ist eine Konstante/],
+  ['int f(int a, int b) { return a; }\nvoid setup() { f(1); }\nvoid loop() {}', /^Zeile 2: „f" braucht 2 Angabe/], ['void setup() {\n  int x = 5 / 0;\n}\nvoid loop() {}', /Laufzeitfehler im Sketch, Zeile 2: Division durch null/],
+  ['template <typename T> T f(T a) { return a; }\nvoid setup() {}\nvoid loop() {}', /^Zeile 1: Vorlagen/], ['class A { public: int x; };\nclass B : public A {};\nvoid setup() {}\nvoid loop() {}', /^Zeile 2: .*Vererbung/],
+  ['void setup() { PORTB |= 1 << 5; }\nvoid loop() {}', /Register/], ['void t(void *p) {}\nvoid setup() { xTaskCreate(t, "t", 1000, NULL, 1, NULL); }\nvoid loop() {}', /Tasks/], ['int x = 3;\nvoid setup() {\n  if (x == 3) {\n  }\nvoid loop() {}', /^Zeile 5: Die Funktion „loop" steht innerhalb einer anderen Funktion/],
+  ['WebServer server(80);\nvoid setup() {}\nvoid loop() {}', /^Zeile 1: Der Typ „WebServer" ist nicht bekannt/], ['void setup() { Serial.println("a" "b" + 1.5); }\nvoid loop() {}', /^Zeile 1: „\+" passt nicht/]
+] as const) { const r = run(src), m = r.err[0] ?? r.fw?.error ?? r.log.join(); ok(re.test(m), m) }
+
+// ---------- Zeitverhalten und Pins ----------
+{
+  // Rechteck mit micros(): ohne Nachrücken der Schaltung hätte der Puls die Breite null
+  const r = run('void setup() { pinMode(4, OUTPUT); }\nvoid loop() { digitalWrite(4, HIGH); unsigned long t = micros(); while (micros() - t < 300) {} digitalWrite(4, LOW); delay(1); }', 0.01)
+  const up = r.ev.find(e => e.w?.v1 === 3.3)!, down = r.ev.find(e => e.t > up.t && e.w?.v1 === 0)!
+  ok(Math.abs(down.t - up.t - 300e-6) < 5e-6, `Puls mit Warteschleife über micros(): ${((down.t - up.t) * 1e6).toFixed(1)} µs statt 300 µs`)
+  const ms = run(S('delay(100); unsigned long a = millis(); delay(200); Serial.println(millis() - a); Serial.println(a);'), 0.5); ok(ms.log[0] === '200' && ms.log[1] === '100', 'millis() zählt über mehrere delay() genau')
+  const relay = run(S('digitalWrite(5, HIGH); pinMode(5, OUTPUT);'), 0.01, TARGETS.avr); ok(relay.ev.filter(e => e.pin === 5 && e.w).every(e => e.w!.v1 === 5), 'ATmega: digitalWrite vor pinMode setzt den Startpegel, kein kurzer Low-Puls am Relais')
+  const forgot = run(S('digitalWrite(5, HIGH);')); ok(!forgot.ev.length && forgot.log.some(l => /fehlt pinMode\(5, OUTPUT\)/.test(l)), 'vergessenes pinMode: der Pin treibt nichts, und es gibt einen Hinweis')
+}
+{
+  // Tastgrade: LEDC Wert / 2^Bits, Höchstwert = ganz an (ledcWrite im Arduino-Kern für ESP32); Timer 0 des ATmega (v + 1) / 256
+  const d = (body: string, t?: Target) => { const w = run(S(body), 0.01, t).ev.filter(e => e.w).pop()?.w; return w ? w.kind === 'pwm' ? w.duty : w.v1 > 0 ? 1 : 0 : NaN }
+  ok(d('ledcAttach(4, 5000, 10); ledcWrite(4, 256);') === 0.25 && d('ledcAttach(4, 5000, 10); ledcWrite(4, 1023);') === 1 && d('ledcSetup(0, 5000, 8); ledcAttachPin(4, 0); ledcWrite(0, 64);') === 0.25 && d('analogWrite(4, 128);') === 0.5, 'ESP32: Tastgrad = Wert / 2^Bits, Höchstwert schaltet ganz ein')
+  ok(d('analogWrite(9, 51);', TARGETS.avr) === 0.2 && d('analogWrite(6, 127);', TARGETS.avr) === 0.5 && d('analogWrite(9, 255);', TARGETS.avr) === 1 && d('analogWrite(4, 200);', TARGETS.avr) === 1, 'ATmega: Tastgrad je Timer, Pins ohne PWM schalten nur')
+  for (const [f, b] of [[5000, 0], [5000, 31], [5000, 32], [0, 8], [40000, 12]]) { const r = run(S(`bool g = ledcAttach(4, ${f}, ${b}); Serial.println(g); ledcWrite(4, 100);`)); ok(r.log.includes('0') && r.log.some(l => /LEDC/.test(l)) && !r.ev.some(e => e.w?.kind === 'pwm') && r.ev.every(e => !e.w || Number.isFinite(e.w.duty)), `ledcAttach mit ${f} Hz und ${b} Bit schlägt wie auf dem ESP32 fehl: ${r.log.find(l => /LEDC/.test(l))?.slice(13, 90)} …`) }
+  const n = d('tone(4, 440);'), stop = run(S('tone(4, 440, 100); delay(500);'), 0.4).ev; ok(n === 0.5 && stop.length === 2 && stop[1].w?.v1 === 0 && Math.abs(stop[1].t - 0.1) < 1e-4, 'tone() mit Dauer endet von selbst')
+}
+{
+  const adc = (t: Target) => run(S('Serial.println(analogRead(A0)); Serial.println(A0);'), 0.01, t, () => t.id === 'avr' ? 2.5 : 1.65).log.join()
+  ok(adc(TARGETS.esp32) === '2048,36' && adc(TARGETS.avr) === '512,14' && adc(TARGETS.rp2040) === '512,26', 'halbe Versorgung: analogRead() liefert 2048 (ESP32, 12 Bit) oder 512 (ATmega und RP2040, 10 Bit)')
+  ok(targetOf('ATMEGA328P-AU').id === 'avr' && targetOf('ESP32-S3-WROOM-1').name === 'ESP32-S3' && targetOf('ESP-12F').id === 'esp8266' && targetOf('RP2040').id === 'rp2040' && targetOf('STM32F103C8T6').id === 'arm' && targetOf('').id === 'esp32', 'Controller wird am Bauteilnamen erkannt')
+  // 700 µs Puls ab 2 ms
+  const p = run(S('Serial.println(pulseIn(4, HIGH));'), 0.05, undefined, (_, t) => t >= 2e-3 && t < 2.7e-3 ? 3.3 : 0).log[0]; ok(Math.abs(+p - 700) <= 7, `pulseIn(): ${p} µs statt 700 µs`)
+  const none = run(S('Serial.println(pulseIn(4, HIGH, 5000)); Serial.println(millis());'), 0.05).log; ok(none[0] === '0' && +none[1] >= 5 && +none[1] <= 6, 'pulseIn() ohne Puls gibt nach der Zeitgrenze 0 zurück')
+}
+
+// ---------- Mit Schaltung: Taster löst Interrupt aus, Endlosschleife wartet darauf ----------
+{
+  const elems: Elem[] = [{ t: 'V', ref: 'U1.4', a: 1, b: 0, wave: dc(0), rs: 1e9 }, { t: 'V', ref: 'U1.5', a: 2, b: 0, wave: dc(0), rs: 1e9 }, { t: 'R', ref: 'R1', a: 2, b: 0, r: 1000 }, { t: 'SW', ref: 'SW1', a: 1, b: 0, closed: false, ron: 0.05 }]
+  const built = { circuit: { nodes: ['GND', 'BTN', 'OUT'], elems }, parts: [{ ref: 'U1', value: 'ESP32-WROOM-32E', model: '', status: 'ok', elems: [] }], netNode: new Map([['GND', 0], ['BTN', 1], ['OUT', 2]]), ground: 'GND', switches: ['SW1'],
+    pins: [{ key: 'U1.4', ref: 'U1', pad: '4', net: 'BTN', vio: 3.3, gpio: 4, elem: 0, node: 1 }, { key: 'U1.5', ref: 'U1', pad: '5', net: 'OUT', vio: 3.3, gpio: 5, elem: 1, node: 2 }] } as unknown as BuiltCircuit
+  const src = 'volatile bool da = false; volatile unsigned long wann = 0;\nvoid IRAM_ATTR isr() { da = true; wann = micros(); }\nvoid setup() { pinMode(4, INPUT_PULLUP); pinMode(5, OUTPUT); attachInterrupt(digitalPinToInterrupt(4), isr, FALLING); delay(1); }\nvoid loop() { while (!da) {} da = false; digitalWrite(5, HIGH); Serial.println(wann); delay(1000); }'
+  const co = new CoSim(built, transpile(src).js), sw = elems[3] as Extract<Elem, { t: 'SW' }>
+  const t0 = performance.now(), a = co.advance(0.02, 1e-4); sw.closed = true; const b = co.advance(0.04, 1e-4)
+  ok(a.v[1] > 3 && a.v[2] < 0.01 && !co.fw!.error, 'vor dem Druck: Pull-up hält den Taster auf 3,3 V, Ausgang aus – trotz leerer Warteschleife rechnet die Schaltung weiter')
+  // Ausgang über 30 Ω an 1 kΩ: 3,3 V · 1000/1030 = 3,204 V
+  ok(Math.abs(co.sim.v(2) - 3.3 * 1000 / 1030) < 0.01 && Math.abs(+co.serial[0] - 20000) < 200, `Tastendruck bei 20 ms: Interrupt nach ${co.serial[0]} µs, Ausgang ${co.sim.v(2).toFixed(3)} V`)
+  ok(performance.now() - t0 < 5000 && b.v[2] > 3, `Rechenzeit für 40 ms: ${(performance.now() - t0).toFixed(0)} ms`)
+  sw.closed = false; co.advance(0.06, 1e-4); sw.closed = true; co.advance(0.08, 1e-4)
+  ok(co.fw!.time > 1 && co.serial.length === 1, 'ein Interrupt während delay() verkürzt die Wartezeit nicht')
+}
+// ---------- Alltagsmuster ----------
+// Erwartungswerte aus demselben Quelltext, mit avr-g++ und dem Arduino-Kern 1.8.8 übersetzt und auf einem nachgebildeten ATmega328P ausgeführt
+{
+  const T = TARGETS.avr
+  const same = (name: string, src: string, want: string, t: Target = T) => { const r = run(src, 0.05, t), got = r.err[0] ?? r.fw?.error ?? ''; ok(!got && r.log.join('/') === want, name + ': ' + (got || r.log.join('/'))) }
+  for (const c of ['flags & M', 'flags & bit(2)', 'flags & f(4)', 'flags * M']) same('if (' + c + ') ist eine Rechnung, keine Variable', S('if (' + c + ') Serial.println("ja");', 'byte flags = 5; const byte M = 4; int f(int a) { return a; }'), 'ja')
+  same('if (int k = …) deklariert', S('if (int k = f(7)) Serial.println(k);', 'int f(int a) { return a; }'), '7')
+  same('statische Klassenvariable mit Startwert außerhalb', S('Serial.println(A::n); Serial.println(A::t[2]); Serial.println(n);', 'class A { public: static int n; static int t[]; A() { n++; } };\nconst int Y = 7; int A::n = Y; int A::t[] = {1, 2, 3}; A a; int n = 100;'), '8/3/100')
+  same('constrain, min, max, abs und sq rechnen ihre Angabe mehrfach aus wie die Makros', S('Serial.println(constrain(nx(), 0, 5)); Serial.println(max(nx(), 1)); Serial.println(abs(nx())); Serial.println(sq(nx())); Serial.println(min(c++, 100)); Serial.println(c);', 'int c = 0; int nx() { return ++c; }'), '3/5/7/72/10/11')
+  same('auf dem ESP32 ist nur constrain ein Makro', S('Serial.println(max(nx(), 1)); Serial.println(constrain(nx(), 0, 5));', 'int c = 0; int nx() { return ++c; }'), '1/4', TARGETS.esp32)
+  ok(transpile(S('int x = constrain(nx(), 0, 5);', 'int c = 0; int nx() { return ++c; }'), T).warnings.some(w => /mehrfach/.test(w)) && !transpile(S('int x = constrain(5 + 2, 0, 5);'), T).warnings.length, 'Hinweis auf mehrfaches Ausrechnen nur, wenn es eine Wirkung hat')
+  same('String(-1, HEX) und itoa: 16 Bit', S('char b[20]; Serial.println(String(-1, HEX)); Serial.println(String(-1L, HEX)); Serial.println(itoa(-255, b, 16));'), 'ffff/ffffffff/ff01')
+  same('String(1.5, 0) hat wie im Arduino-Kern ein Leerzeichen davor', S('Serial.println(String(1.5f, 0)); Serial.println(String(-2.5, 0)); Serial.println(String(0.125, 2));'), ' 2/-3/0.13')
+  same('B00111111 und memset über ein zweidimensionales Feld', S('Serial.println(B00111111); memset(g, 0xFF, sizeof(g)); Serial.println(g[1][3]);', 'byte g[2][4];'), '63/255')
+  same('Texte im Programmspeicher', S('char b[10]; strcpy_P(b, m); Serial.println(b); Serial.println(pgm_read_byte(m + 1)); Serial.println(nm(1));', 'const char m[] PROGMEM = "Hallo"; const __FlashStringHelper *nm(int d) { return d ? F("Mo") : F("So"); }'), 'Hallo/97/Mo')
+  const pin = (body: string) => { const e = run(S(body), 0.05, T).ev.filter(x => x.w); return e.map(x => ((x.w as { v0?: number; v?: number }).v ?? (x.w as { v0?: number }).v0 ?? 0) > 2 ? 1 : 0).join('') }
+  ok(pin('pinMode(6, INPUT_PULLUP); pinMode(6, OUTPUT);') === '1' && pin('digitalWrite(7, HIGH); pinMode(7, INPUT); pinMode(7, OUTPUT);') === '0', 'ATmega: INPUT_PULLUP lässt den Ausgang auf HIGH, INPUT setzt ihn auf LOW')
+}
+
+console.log(failed ? `\n${failed} Test(s) fehlgeschlagen` : '\nAlle Tests bestanden')
+process.exit(failed ? 1 : 0)

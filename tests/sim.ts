@@ -3,7 +3,7 @@
 import { expd, lnd, sinTurn, Rng } from '../src/core/sim/math'
 import { dcWave, squareWave, toSpice, injectFault, type SimNetlist, type SimElem } from '../src/core/sim/netlist'
 import { runSim } from '../src/core/sim/run'
-import { evaluate, monteCarlo, faultAnalysis, metricOf, signalOf, type Spec } from '../src/core/sim/analysis'
+import { evaluate, monteCarlo, faultAnalysis, metricOf, type Spec } from '../src/core/sim/analysis'
 import { translate, parseHenries, type SimPart } from '../src/core/sim/translate'
 import { kernels } from '../src/core/native/kernels'
 import { Session } from '../src/mcp/session'
@@ -152,7 +152,7 @@ console.log('=== Übersetzer aus Bauteilen')
   const t = translate(parts)
   const st = (ref: string) => t.parts.find(p => p.ref === ref)!
   ok(st('R1').status === 'simuliert' && st('C1').status === 'simuliert' && st('D1').status === 'angenommen' && !!st('D1').est?.Vf, 'Widerstand/Kondensator simuliert, LED „angenommen“ mit geschätzter Vf')
-  ok(st('U2').status === 'nicht simuliert' && st('D2').status === 'nicht simuliert' && st('Q9').status === 'nicht simuliert' && st('R9').status === 'nicht bestückt' && st('TP1').status === 'ohne Wirkung' && st('J1').status === 'nicht simuliert', 'IC, TVS-Diode, Bipolartransistor und Stecker stehen als „nicht simuliert“, nicht bestückt und Prüfpunkt getrennt')
+  ok(st('U2').status === 'nicht simuliert' && st('D2').status === 'angenommen' && /Durchbruch/.test(st('D2').model) && st('Q9').status === 'nicht simuliert' && /Pinbelegung fehlt/.test(st('Q9').model) && st('R9').status === 'nicht bestückt' && st('TP1').status === 'ohne Wirkung' && st('J1').status === 'nicht simuliert', 'IC, Transistor ohne Pinbelegung und Stecker stehen als „nicht simuliert“, die Schutzdiode hat ein Modell, nicht bestückt und Prüfpunkt getrennt')
   ok(t.warnings.some(w => w.includes('U2') && w.includes('nicht simuliert')) && t.sources.length === 1 && t.sources[0].assumed && t.sources[0].net === '+5V', `Auto-Einspeisung +5V als „angenommen“ gekennzeichnet; Hinweis zum IC: ${t.warnings.find(w => w.includes('U2'))?.slice(0, 40)}…`)
   const e = evaluate(t.netlist, { probe: { kind: 'i', ref: 'D1' }, metric: 'dc' })
   // LED: Vf 2,0 V bei 10 mA (n = 2) → mit 330 Ω aus 5 V knapp 9 mA
@@ -195,7 +195,7 @@ console.log('=== MCP-Werkzeuge auf der Demo-Platine')
   const run = s.simRun({ nets: ['+3V3', '+12V'], currents: ['U2', 'D1'], loads: [{ net: '+3V3', amp: 0.1 }] })
   const get = (sig: string) => run.results.find(x => x.signal === sig)!
   ok(Math.abs(get('U(+3V3)').final! - 3.3 * 33 / 33.05) < 0.01 && get('U(+12V)').final! > 11.9 && Math.abs(get('I(U2)').final! - 0.1) < 0.01, `sim_run: +3V3 = ${get('U(+3V3)').final} V, +12V = ${get('U(+12V)').final} V, I(U2) = ${get('I(U2)').final} A bei 100 mA Last`)
-  ok(run.model.not_simulated.some(p => p.ref === 'U1') && run.model.sources[0].assumed && run.convergence.ok && run.model.simulated.some(p => p.ref === 'D1' && p.estimated), 'Bericht nennt den STM32 als nicht simuliert, die Einspeisung als angenommen und die LED-Werte als geschätzt')
+  ok(run.model.simulated.some(p => p.ref === 'U1' && /Funktion nicht simuliert.*Last an \+3V3 ersetzt/.test(p.model)) && run.model.sources[0].assumed && run.convergence.ok && run.model.simulated.some(p => p.ref === 'D1' && p.estimated), 'Bericht sagt, dass der STM32 ohne Funktion und mit der vorgegebenen Last gerechnet ist, die Einspeisung als angenommen und die LED-Werte als geschätzt')
   const tv = s.simRun({ nets: ['+3V3'], tstop_ms: 5, start_from_zero: true, loads: [{ net: '+3V3', amp: 0.1 }] })
   ok(tv.waveforms!.length === 1 && tv.waveforms![0].points_t_s_value.length === 100 && Math.abs(tv.results[0].final! - 3.3 * 33 / 33.05) < 0.02, `sim_run Zeitverlauf ab 0: ${tv.waveforms![0].points_t_s_value.length} Punkte, Endwert ${tv.results[0].final} V`)
   const mc = s.simMonteCarlo({ net: '+3V3', runs: 200, seed: 7, loads: [{ net: '+3V3', amp: 0.1 }] })

@@ -9,6 +9,7 @@ import type { PartLibrary } from '../parts/resolve'
 import { CircuitSim, dc, nextEdge, type Elem, type SimResult } from '../circuit/sim'
 import { buildCircuit, type BoardSim, type BuiltCircuit, type CircuitConfig } from '../circuit/build'
 import { Firmware } from './runtime'
+import { targetOf } from './target'
 
 type VElem = Extract<Elem, { t: 'V' }>
 
@@ -18,7 +19,6 @@ export class CoSim {
   serial: string[] = []
   private acc: Float64Array; private accI: Float64Array; private accT = 0
   pSum: Float64Array; pTime = 0
-  private stall = 0
 
   constructor(public built: BuiltCircuit, js?: string) {
     this.sim = new CircuitSim(built.circuit)
@@ -31,6 +31,8 @@ export class CoSim {
       const missing = new Set<number>()
       this.fw = new Firmware(js, {
         vio,
+        // Breite von int, Auflösung von analogRead() und PWM-Vorgaben richten sich nach dem Controller der Platine
+        target: targetOf(built.parts.find(p => p.ref === built.pins[0]?.ref)?.value ?? ''),
         drive: (gpio, wave, pull) => {
           const p = byGpio.get(gpio)
           if (!p) { if (!missing.has(gpio)) { missing.add(gpio); this.serial.push(`[Simulation] GPIO ${gpio} ist auf der Platine nicht angeschlossen.`) } return }
@@ -52,19 +54,20 @@ export class CoSim {
     const { sim, fw } = this, c = this.built.circuit
     let guard = 0
     while (sim.time < tEnd - 1e-12 && guard++ < 2_000_000) {
-      if (fw && !fw.dead && fw.time <= sim.time + 1e-12) {
-        const before = fw.time
-        fw.resume()
-        // Firmware, die keine Zeit verbraucht, darf die Simulation nicht anhalten
-        if (fw.time <= before) { if (++this.stall > 200) { fw.time = sim.time + 1e-6; this.stall = 0 } else continue } else this.stall = 0
+      if (fw && !fw.dead && fw.due <= sim.time + 1e-12) {
+        fw.resume(sim.time)
+        // Jeder Schritt der Firmware kostet Zeit, deshalb kommt die Schaltung auch bei Endlosschleifen wieder dran
+        if (!fw.dead && fw.due <= sim.time + 1e-12) continue
       }
       let next = Math.min(tEnd, sim.time + dtMax)
-      if (fw && !fw.dead && fw.time > sim.time) next = Math.min(next, fw.time)
+      if (fw && !fw.dead) next = Math.min(next, fw.due)
       for (const e of c.elems) if (e.t === 'V' && e.wave.kind === 'pwm' && e.rs < 1e6) { const t = nextEdge(e.wave, sim.time); if (t < next) next = t }
       const h = Math.max(next - sim.time, 2e-9)
       sim.step(h)
-      for (let n = 1; n < c.nodes.length; n++) this.acc[n] += sim.v(n) * h
-      for (let k = 0; k < c.elems.length; k++) { this.accI[k] += sim.cur[k] * h; this.pSum[k] += sim.pow[k] * h }
+      fw?.poll(sim.time)
+      // Mittelwerte über den Schritt, nicht der Wert am Schrittende: sonst kippt der Mittelwert mit der Lage der PWM-Flanken
+      for (let n = 1; n < c.nodes.length; n++) this.acc[n] += sim.vAvg[n] * h
+      for (let k = 0; k < c.elems.length; k++) { this.accI[k] += sim.iAvg[k] * h; this.pSum[k] += sim.pow[k] * h }
       this.accT += h; this.pTime += h
     }
     const v = new Float64Array(c.nodes.length), i = new Float64Array(c.elems.length), T = this.accT || 1

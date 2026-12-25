@@ -1,10 +1,10 @@
 // Freie Stelle für ein rundes Pad (Prüfpunkt, Passermarke) finden. Alles, was den Platz einschränkt, wird einmal
 // vorberechnet: Kupfer anderer Netze über die Sperrkarte der Wegsuche, Bauteile, Druck, Kanten und Sperrbereiche
 // in einem groben Eimer-Raster. Jede Punktabfrage schaut danach nur noch in die Umgebung.
-import type { Board, Footprint, Shape, Side, Vec2 } from '../model'
-import { arcPoints, circlePoints, distToLoop, distToSegment, padPolygon, pointInPoly } from '../geom'
-import { fabOf, netRules, rulesOf } from '../rules'
-import { textStrokes } from '../export/strokeFont'
+import { isBanned, maskGrowOf, type Board, type Footprint, type Shape, type Side, type Vec2 } from '../model'
+import { arcPoints, circlePoints, distToLoop, distToSegment, padOutline, pointInPoly } from '../geom'
+import { limitsOf, netRules, rulesOf } from '../rules'
+import { textLines } from '../export/strokeFont'
 import { buildRouteGrid, type RouteGrid } from './pathfind'
 
 export interface SpotOptions {
@@ -72,14 +72,14 @@ function hull(pts: Vec2[]): Vec2[] {
 function shapePts(s: Shape): Vec2[][] {
   if (s.t === 'line') return [[s.a, s.b]]
   if (s.t === 'arc') return [arcPoints(s.a, s.m, s.b, 0.2)]
-  if (s.t === 'circle') { const c = circlePoints(s.c, s.r, 32); return [[...c, c[0]]] }
+  if (s.t === 'circle') { const c = circlePoints(s.c, s.r); return [[...c, c[0]]] }
   return s.pts.length ? [[...s.pts, s.pts[0]]] : []
 }
 const isHole = (f: Footprint) => /MountingHole/i.test(f.lib)
 const who = (f: Footprint) => isHole(f) ? 'Befestigungsloch' : `Bauteil ${f.ref || f.value || '?'}`
 
 export function spotChecker(board: Board, o: SpotOptions): SpotChecker {
-  const rules = rulesOf(board), fab = fabOf(rules, board), nr = netRules(board, rules)
+  const rules = rulesOf(board), fab = limitsOf(rules, board), nr = netRules(board, rules)
   const own = o.clearance ?? 0, netClr = nr[o.net]?.clearance ?? rules.clearance
   const clr = Math.max(own, netClr)
   // Sperrkarte: Mitte einer „Bahn" mit Pad-Durchmesser; eigener größerer Abstand macht sie breiter
@@ -93,7 +93,7 @@ export function spotChecker(board: Board, o: SpotOptions): SpotChecker {
   for (const f of board.footprints) {
     if (f.side !== o.side && !isHole(f)) continue
     let pts = f.graphics.filter(g => /\.CrtYd$/.test(g.layer) && (g.layer.startsWith(sideL) || isHole(f))).flatMap(g => shapePts(g.shape).flat())
-    if (pts.length < 3) pts = f.pads.flatMap(p => padPolygon(p.at, p.size, p.rot, p.shape, p.rratio))
+    if (pts.length < 3) pts = f.pads.flatMap(p => padOutline(p))
     const h = hull(pts)
     if (h.length < 3) continue
     const [x0, y0, x1, y1] = boxOf(h)
@@ -103,11 +103,11 @@ export function spotChecker(board: Board, o: SpotOptions): SpotChecker {
   const ownPads: Vec2[][] = [], ownB = new Buckets(2), masks: Vec2[][] = [], maskB = new Buckets(2)
   for (const f of board.footprints) for (const p of f.pads) {
     if (p.type !== 'np_thru' && o.net && p.net === o.net && (p.type === 'thru' || p.layers.includes(o.layer))) {
-      const poly = padPolygon(p.at, p.size, p.rot, p.shape, p.rratio), [x0, y0, x1, y1] = boxOf(poly)
+      const poly = padOutline(p), [x0, y0, x1, y1] = boxOf(poly)
       ownB.add(ownPads.length, x0, y0, x1, y1); ownPads.push(poly)
     }
     if (o.silk && p.layers.includes(sideL + 'Mask')) {
-      const poly = padPolygon(p.at, p.size, p.rot, p.shape, p.rratio, p.maskGrow ?? exp), [x0, y0, x1, y1] = boxOf(poly)
+      const poly = padOutline(p, maskGrowOf(p, exp)), [x0, y0, x1, y1] = boxOf(poly)
       maskB.add(masks.length, x0, y0, x1, y1); masks.push(poly)
     }
   }
@@ -117,12 +117,12 @@ export function spotChecker(board: Board, o: SpotOptions): SpotChecker {
   const addLine = (pts: Vec2[], w: number) => { for (let k = 1; k < pts.length; k++) { const a = pts[k - 1], b = pts[k]; silkB.add(silk.length, Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)); silk.push({ a, b, w }) } }
   const silkLayer = sideL + 'SilkS'
   const addShape = (s: Shape) => { for (const l of shapePts(s)) addLine(l, s.w > 0 ? s.w : 0.12) }
-  const addText = (t: Footprint['texts'][number]) => { if (!t.text.trim()) return; const s = textStrokes(t); for (const l of s.lines) addLine(l, s.width) }
+  const addText = (t: Footprint['texts'][number]) => { if (t.text.trim()) for (const l of textLines(t)) addLine(l.pts, l.w) }
   for (const g of board.graphics) if (g.layer === silkLayer) addShape(g.shape)
   for (const t of board.texts) if (t.layer === silkLayer) addText(t)
   for (const f of board.footprints) { for (const g of f.graphics) if (g.layer === silkLayer) addShape(g.shape); for (const t of f.texts) if (t.layer === silkLayer) addText(t) }
   // Sperrbereiche auf dieser Lage
-  const keep = (board.pourCutouts ?? []).filter(k => k.keepout && k.poly.length >= 3 && (k.layer === '*' || k.layer === o.layer)).map(k => k.poly)
+  const keep = (board.pourCutouts ?? []).filter(k => (isBanned(k, 'pad') || isBanned(k, 'track')) && k.poly.length >= 3 && (k.layer === '*' || k.layer === o.layer)).map(k => k.poly)
   const outer = board.outline[0], cuts = board.outline.slice(1)
 
   const why = (p: Vec2): string => {

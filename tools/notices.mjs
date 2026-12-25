@@ -10,6 +10,7 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const nm = join(root, 'node_modules')
@@ -28,20 +29,31 @@ function packageOf(spec) {
   return s.startsWith('@') ? (parts.length > 1 ? parts[0] + '/' + parts[1] : null) : parts[0]
 }
 
+/** Module, die eine Quelldatei zur Laufzeit einbindet: import, export … from, import(), require() – ohne reine Typ-Importe */
+function runtimeImports(name, text) {
+  const found = [], add = n => { if (n && ts.isStringLiteralLike(n)) found.push(n.text) }
+  const onlyTypes = list => list?.elements?.length > 0 && list.elements.every(e => e.isTypeOnly)
+  const visit = n => {
+    if (ts.isImportDeclaration(n)) { const c = n.importClause; if (!c || !(c.isTypeOnly || (!c.name && onlyTypes(c.namedBindings)))) add(n.moduleSpecifier) }
+    else if (ts.isExportDeclaration(n)) { if (!n.isTypeOnly && !onlyTypes(n.exportClause)) add(n.moduleSpecifier) }
+    else if (ts.isCallExpression(n) && (n.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(n.expression) && n.expression.text === 'require'))) add(n.arguments[0])
+    ts.forEachChild(n, visit)
+  }
+  visit(ts.createSourceFile(name, text, ts.ScriptTarget.Latest, false))
+  return found
+}
+
 /** devDependencies, die src/ als Wert importiert (reine Typ-Importe zählen nicht) */
 function importedDevDeps() {
   const dev = new Set(Object.keys(pkg.devDependencies ?? {}))
   const found = new Set()
-  const re = /(?:^|[^\w$.])(?:import|export)\s+(type\s+)?(?:[^'"`;]*?\sfrom\s*)?['"]([^'"]+)['"]|(?:import|require)\s*\(\s*['"]([^'"]+)['"]\s*\)/g
   const walk = dir => {
     for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) => cmp(a.name, b.name))) {
       const p = join(dir, e.name)
       if (e.isDirectory()) { if (e.name !== 'node_modules') walk(p); continue }
       if (!/\.(m?[jt]sx?|cjs|cts|mts)$/.test(e.name) || /\.d\.ts$/.test(e.name)) continue
-      const text = readFileSync(p, 'utf8')
-      for (const m of text.matchAll(re)) {
-        if (m[1]) continue // import type … / export type …
-        const name = packageOf(m[2] ?? m[3])
+      for (const spec of runtimeImports(p, readFileSync(p, 'utf8'))) {
+        const name = packageOf(spec)
         if (name && dev.has(name) && !EXCLUDE.has(name)) found.add(name)
       }
     }

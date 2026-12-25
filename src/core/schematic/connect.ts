@@ -1,7 +1,8 @@
 // Schaltplan einfacher: Pins per Text verbinden („R1.2 > LED1.A", „GND: C1.2 C2.2"), Gruppen vervielfältigen und
 // Prüfregeln, die Anfängerfehler sofort am Bauteil zeigen (LED ohne Vorwiderstand, I²C ohne Pull-up, fehlender
-// Abblockkondensator, Versorgung ohne Quelle).
+// Abblockkondensator).
 import type { Vec2 } from '../model'
+import { isGnd, isSupplyName } from './powerNames'
 import {
   addLabel, addPower, addWires, buildNetlist, isPowerDef, nextSchRef, pinEnd, powerKey, symbolBox, symbolPins, toSheet,
   type Netlist, type SchIssue, type SchPick, type Schematic, type SchSymbol
@@ -9,8 +10,8 @@ import {
 
 const r2 = (v: number) => Math.round(v * 100) / 100
 const eq = (a: Vec2, b: Vec2) => Math.abs(a.x - b.x) < 0.02 && Math.abs(a.y - b.y) < 0.02
-export const POWER_NET = /^(A|D|P)?GND\d*$|^VSS$|^[+-]\d+V\d*$|^V(CC|DD|EE|BUS|IN|BAT|SYS)$|^\+?\d+V\d*$|^\+?\d+V\d+$|^\+3V3$/i
-const isGnd = (n: string) => /^(A|D|P)?GND|^VSS|^0V$/i.test(n)
+/** Masse oder Versorgungsschiene am Namen */
+export const isPowerName = (n: string) => isGnd(n) || isSupplyName(n)
 
 export interface PinRef { ref: string; num: string; name: string; at: Vec2; dir: Vec2; sym: number }
 
@@ -65,7 +66,7 @@ export function connectPins(s: Schematic, pins: PinRef[], net?: string): { sch: 
     const end = path[path.length - 1], pe = path[path.length - 2]
     const dir = { x: Math.sign(end.x - pe.x), y: Math.sign(end.y - pe.y) }
     s = addWires(s, path)
-    if (POWER_NET.test(name)) {
+    if (isPowerName(name)) {
       let n = powerKey(name) === 'power:GND' ? { x: 0, y: 1 } : { x: 0, y: -1 }, rot = 0
       while ((n.x !== dir.x || n.y !== dir.y) && rot < 360) { n = { x: n.y, y: -n.x }; rot += 90 }
       s = addPower(s, name, end, rot % 360)
@@ -265,7 +266,7 @@ export function duplicate(s: Schematic, picks: SchPick[], n: number, dir: 'right
   for (const i of la) {
     const name = s.labels[i].text, net = nl0.nets.find(x => x.name.toUpperCase() === name.toUpperCase())
     const outsideLabel = s.labels.some((l, j) => !la.includes(j) && l.text.toUpperCase() === name.toUpperCase())
-    if (!POWER_NET.test(name) && !outsideLabel && (!net || net.pins.every(p => inRefs.has(p.ref)))) own.add(name)
+    if (!isPowerName(name) && !outsideLabel && (!net || net.pins.every(p => inRefs.has(p.ref)))) own.add(name)
   }
   const used = new Set(s.labels.map(l => l.text.toUpperCase()))
   const rename = (name: string, k: number) => { let t = `${name}_${k + 1}`, m = k + 1; while (used.has(t.toUpperCase())) t = `${name}_${++m}`; used.add(t.toUpperCase()); return t }
@@ -311,6 +312,8 @@ export function schematicLint(s: Schematic, nl: Netlist = buildNetlist(s)): SchI
   const netOf = (ref: string, num: string) => nl.pinNet.get(ref + ':' + num) ?? ''
   const netPins = new Map(nl.nets.map(n => [n.name, n.pins]))
   const powerNames = new Set(s.symbols.filter(y => isPowerDef(s.defs[y.def])).map(y => y.value.toUpperCase()))
+  /** Versorgung (ohne Masse): Versorgungssymbol, Versorgungspin am Netz oder Name einer Schiene */
+  const isRail = (n: string) => !!n && !isGnd(n) && (powerNames.has(n.toUpperCase()) || isSupplyName(n) || (netPins.get(n) ?? []).some(p => p.type === 'power_in' || p.type === 'power_out'))
   const isRes = (ref: string) => /^R\d/i.test(ref)
   const isCap = (ref: string) => /^C\d/i.test(ref)
   const partPins = new Map<string, { num: string; name: string; type: string; at: Vec2 }[]>()
@@ -328,26 +331,25 @@ export function schematicLint(s: Schematic, nl: Netlist = buildNetlist(s)): SchI
     if (pins.length !== 2) continue
     const nets = pins.map(p => netOf(y.ref, p.num)).filter(Boolean)
     if (nets.length < 2) continue
-    const hasR = nets.some(n => (netPins.get(n) ?? []).some(p => isRes(p.ref)))
+    // Liegt die LED mit beiden Seiten fest an Plus und Masse, begrenzt kein Widerstand ihren Strom – einer am selben Netz gehört zu einem anderen Zweig
+    const hasR = nets.some(n => !isRail(n) && !isGnd(n)) && nets.some(n => (netPins.get(n) ?? []).some(p => isRes(p.ref)))
     // nur eine echte Versorgung treibt Strom hinein – Masse allein (Kathode an GND) ist normal
-    const driven = nets.some(n => (powerNames.has(n.toUpperCase()) || POWER_NET.test(n)) && !/^(A|D|P)?GND\d*$|^VSS$/i.test(n))
+    const driven = nets.some(isRail)
     if (!hasR && driven) out.push({ level: 'warn', text: `${y.ref}: LED ohne Vorwiderstand – ohne Strombegrenzung brennt sie durch`, at: y.at })
   }
   // I²C ohne Pull-up
   for (const n of nl.nets) {
     if (!/(^|[_\W])(SDA|SCL)(\d|$|[_\W])/i.test(n.name) || !n.pins.some(p => !isRes(p.ref))) continue // schon ein einzelner IC-Pin braucht einen Pull-up
-    const pull = n.pins.some(p => isRes(p.ref) && (partPins.get(p.ref) ?? []).some(q => q.num !== p.num && POWER_NET.test(netOf(p.ref, q.num)) && !isGnd(netOf(p.ref, q.num))))
+    const pull = n.pins.some(p => isRes(p.ref) && (partPins.get(p.ref) ?? []).some(q => q.num !== p.num && isRail(netOf(p.ref, q.num))))
     if (!pull) out.push({ level: 'warn', text: `${n.name}: I²C-Leitung ohne Pull-up-Widerstand zur Versorgung (typisch 4,7 kΩ)`, at: n.pins[0].at })
   }
-  // Versorgungspins: Abblockkondensator und Quelle
+  // Versorgungspins: Abblockkondensator (eine fehlende Quelle meldet buildNetlist, siehe erc.ts – hier käme sie doppelt)
   const capsBetween = (net: string) => (netPins.get(net) ?? []).some(p => isCap(p.ref) && (partPins.get(p.ref) ?? []).some(q => q.num !== p.num && isGnd(netOf(p.ref, q.num))))
   const warned = new Set<string>()
   for (const n of nl.nets) {
     if (isGnd(n.name) || !n.pins.length) continue
     const pwrIn = n.pins.filter(p => p.type === 'power_in' && !isCap(p.ref) && !isRes(p.ref))
     if (!pwrIn.length) continue
-    const source = n.pins.some(p => p.type === 'power_out') || powerNames.has(n.name.toUpperCase()) || n.pins.some(p => /^(J|P|CN|BT|X)\d/i.test(p.ref))
-    if (!source) out.push({ level: 'warn', text: `${n.name}: Versorgungspins (${pwrIn.slice(0, 3).map(p => p.ref + '.' + p.num).join(', ')}) ohne Quelle – kein Regler, Stecker oder Versorgungssymbol`, at: pwrIn[0].at })
     const ics = [...new Set(pwrIn.filter(p => /^(U|IC)\d/i.test(p.ref)).map(p => p.ref))]
     if (ics.length && !capsBetween(n.name)) for (const r of ics) if (!warned.has(r + n.name)) { warned.add(r + n.name); const p = pwrIn.find(q => q.ref === r)!; out.push({ level: 'warn', text: `${r}: kein Abblockkondensator an ${n.name} (typisch 100 nF nah am Pin)`, at: p.at }) }
   }

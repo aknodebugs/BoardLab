@@ -10,7 +10,7 @@ export type { SimOptions, SimRun } from './engine'
  * tstop = 0: nur Gleichstrom-Arbeitspunkt (eine Zeile). native: false erzwingt TypeScript (Vergleichstests).
  */
 export function runSim(nl: SimNetlist, o: SimOptions, probes: number[], native = true): SimRun & { engine: 'rust' | 'ts' } {
-  const c = compile(nl), opts = packOptions(o), pr = Int32Array.from(probes)
+  const c = compile(nl), opts = packOptions(o, c, probes.length), pr = Int32Array.from(probes)
   if (native) { const r = simNative(c, opts, pr); if (r) return { ...r, engine: 'rust' } }
   return { ...runSimTs(c, opts, pr), engine: 'ts' }
 }

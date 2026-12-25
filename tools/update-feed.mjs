@@ -46,22 +46,22 @@ const store = createServer((req, res) => {
   if (req.headers.authorization) { res.writeHead(400); return res.end('Only one auth mechanism allowed') }
   if (id === '2') { res.writeHead(200, { 'Content-Length': manifest.length }); return res.end(manifest) }
   if (id !== '1') { res.writeHead(404); return res.end() }
-  let start = 0
-  const r = /bytes=(\d+)-/.exec(req.headers.range ?? '')
-  if (r) { start = Number(r[1]); res.writeHead(206, { 'Content-Length': data.length - start, 'Content-Range': `bytes ${start}-${data.length - 1}/${data.length}` }) }
-  else res.writeHead(200, { 'Content-Length': data.length })
-  let pos = start
+  const r = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '')
+  let pos = r ? Number(r[1]) : 0
+  const stop = r?.[2] ? Math.min(data.length, Number(r[2]) + 1) : data.length // hinter dem letzten Byte
+  if (r && pos >= stop) { res.writeHead(416, { 'Content-Range': `bytes */${data.length}` }); return res.end() }
+  res.writeHead(r ? 206 : 200, { 'Content-Length': stop - pos, ...(r ? { 'Content-Range': `bytes ${pos}-${stop - 1}/${data.length}` } : {}) })
   const pump = () => {
-    while (pos < data.length) {
-      const end = Math.min(data.length, pos + 65536)
+    while (pos < stop) {
+      const end = Math.min(stop, pos + 65536)
       const more = res.write(data.subarray(pos, end)); pos = end
-      const next = SLOW && pos < data.length ? () => setTimeout(pump, SLOW) : pump
+      const next = SLOW && pos < stop ? () => setTimeout(pump, SLOW) : pump
       if (!more) { res.once('drain', next); return }
-      if (SLOW && pos < data.length) { next(); return }
+      if (SLOW && pos < stop) { next(); return }
     }
     res.end()
   }
-  res.on('close', () => { pos = data.length })
+  res.on('close', () => { pos = stop })
   pump()
 })
 api.listen(PORT, '127.0.0.1', () => store.listen(PORT + 1, '127.0.0.1', () =>

@@ -2,6 +2,8 @@
 // damit F1 das passende Thema öffnet. Bilder (shot) werden mit „npm run help:shots" aus der laufenden App erzeugt;
 // die Nummern in marks gehören zu den Markierungen, die das Skript tools/help-shots.cjs dabei ausmisst.
 
+import { REVIEW_BLIND } from '../../../core/review/blind'
+
 export type HelpBlock =
   | { p: string }
   | { h: string }
@@ -30,21 +32,50 @@ export const TOPICS: HelpTopic[] = [
     id: 'start', title: 'Überblick: so ist BoardLab aufgebaut', group: 'Einstieg',
     summary: 'Links die Arbeitsschritte in ihrer Reihenfolge und darunter der Assistent, in der Mitte die Platine, rechts die Einstellungen zum gewählten Schritt.',
     body: [
-      { p: 'BoardLab führt eine Platine von der Idee bis zur Bestellung: **Schaltplan** zeichnen, auf die **Platine** übernehmen, **verlegen**, **prüfen** und die **Fertigungsdaten** für JLCPCB erzeugen. Fertige Platinen aus KiCad, Altium oder EasyEDA lassen sich genauso öffnen und prüfen.' },
-      { shot: 'start', caption: 'Das Hauptfenster mit geladener Demo-Platine', marks: { 1: 'Datei öffnen, neuen Entwurf beginnen, Demo-Platine laden, Bibliothek', 2: 'Schrittleiste: die Arbeitsschritte von oben nach unten, mit Stand unter jedem Namen', 3: 'Arbeitsfläche – hier die 3D-Ansicht', 4: 'Seitenleiste: gehört immer zum gewählten Schritt', 5: 'Hilfe (auch mit F1)', 6: 'Assistent: in Worten sagen, was gebaut oder geprüft werden soll' } },
+      { p: 'BoardLab führt eine Platine von der Idee bis zur Bestellung: **Schaltplan** zeichnen, auf die **Platine** übernehmen, **verlegen**, **prüfen** und die **Fertigungsdaten** für JLCPCB erzeugen. Fertige Platinen aus KiCad, Altium, EAGLE, Fusion, EasyEDA, PADS oder P-CAD lassen sich genauso öffnen und prüfen. Über Ansicht, Layout und Schaltplan steht die **Kopfleiste** mit Freigaben, vier Häkchen und „Elektrik".' },
+      { shot: 'start', caption: 'Das Hauptfenster mit geladener Demo-Platine', marks: { 1: 'Öffnen und Speichern, neuen Entwurf beginnen (Plus), Demo-Platine laden (Würfel), Bibliothek', 2: 'Schrittleiste: die Arbeitsschritte von oben nach unten, mit Stand unter jedem Namen', 3: 'Arbeitsfläche – hier die 3D-Ansicht', 4: 'Seitenleiste: gehört immer zum gewählten Schritt', 5: 'Hilfe (auch mit F1)', 6: 'Assistent: in Worten sagen, was gebaut oder geprüft werden soll' } },
       { h: 'Die Schritte' },
       { p: 'Die Leiste links ist in drei Abschnitte geteilt. Unter jedem Namen steht der Stand – zum Beispiel die Zahl der Bauteile, der offenen Verbindungen oder der Befunde. Der Pfeil oben in der Leiste klappt sie zu einer schmalen Nummernspalte zusammen; in schmalen Fenstern (unter etwa 1180 Pixel) geschieht das von selbst.' },
       { p: 'Rechts neben dem Namen zeigt ein **Punkt** den Stand der Prüfungen: **grün** in Ordnung, **gelb** Warnung, **rot** Fehler, **Ring** noch offen (zum Beispiel noch nicht gerechnet). Fährst du mit der Maus darüber, steht der Grund im Tooltip. Die Punkte rechnen kurz nach jeder Änderung neu.' },
       { h: 'Seitenleiste, Hell und Dunkel' },
       { p: 'Das Symbol mit dem geteilten Rechteck oben rechts (oder **Strg+B**) blendet die rechte Seitenleiste aus, wenn die Platine mehr Platz braucht. Daneben wechselt das Sonnen-/Mondsymbol das Design: **System** (folgt dem Betriebssystem), **Hell** oder **Dunkel**. Die Platinenansichten (Layout, Schaltplan, 3D, Zeichnungen und Datenblattvorschau) folgen dem Design: In Hell sind Hintergrund, Druck, Hervorhebungen und Beschriftung abgedunkelt, damit sie auf hellem Grund gut lesbar sind; Kupfer, Lötstopplack und 3D-Bauteile behalten ihre Farben. Das Umschalten gilt sofort, auch bei „System“. Die Wahl steht auch in der Befehlspalette unter „Design“.' },
       { list: [
-        '**Entwurf** – **Schaltplan** (Bauteile setzen, verdrahten, auf die Platine übernehmen), **Layout** (platzieren, Leiterbahnen verlegen, Regelprüfung) und **Ansicht** (die bestückte Platine in 3D).',
-        '**Prüfen und simulieren** – **Prüfung** (alle Befunde in einer Liste), **Messen** (Oszilloskop, Multimeter, Firmware), **Strom & Wärme** (Ströme, Verluste, Erwärmung) und **EMV**.',
+        '**Entwurf** – **Schaltplan** (Bauteile setzen, verdrahten, auf die Platine übernehmen), **Layout** (platzieren, Leiterbahnen verlegen, Regelprüfung) **Ansicht** (die bestückte Platine in 3D) und **Gehäuse** (zum Drucken, mit Öffnungen).',
+        '**Prüfen und simulieren** – **Prüfung** (alle Befunde in einer Liste), **Messen** (Prüfstand, Oszilloskop, Firmware), **Strom & Wärme** (Ströme, Verluste, Erwärmung) und **EMV**.',
         '**Fertigen** – **Stückliste & Export**: Bestellampel, Preis, Gerber, Stückliste und Bestückungsdaten.'
       ] },
       { tip: 'F1 öffnet die Hilfe immer zu dem, worüber die Maus gerade steht oder was gerade ausgewählt ist. Unter „Tutorials" führt dich BoardLab Schritt für Schritt durch die App.' }
     ],
-    see: ['assistant', 'open', 'help', 'shortcuts'], tour: 'first'
+    see: ['head-bar', 'assistant', 'open', 'help', 'shortcuts'], tour: 'first'
+  },
+  {
+    id: 'head-bar', title: 'Kopfleiste: Freigaben, vier Häkchen und Elektrik', group: 'Einstieg',
+    summary: 'Die Zeile über der Platine zeigt, was freigegeben ist, was die Prüfungen sagen und ob die Leiterbahnen ihren Strom tragen.',
+    body: [
+      { p: 'Die Zeile steht in jedem Schritt über der Arbeitsfläche. Ein Klick auf einen Eintrag öffnet eine Karte. **Esc** oder derselbe Knopf schließt sie.' },
+      { shot: 'head-bar', caption: 'Die Kopfleiste mit geöffneter Karte „Elektrik"', marks: { 1: 'Freigaben', 2: 'Vier Häkchen, daneben der Knopf „Elektrik"', 3: 'Ströme und Differenzpaare; ein „?" heißt: Angabe fehlt' } },
+      { h: 'Vier Häkchen' },
+      { list: [
+        '**Verbindungen**: offene Verbindungen und Kurzschlüsse.',
+        '**Schaltung**: Schaltplan und typische Beschaltungsfehler.',
+        '**Regeln**: Abstände, Leiterbahnen, Sperrbereiche, Netzspannung.',
+        '**Fertigung**: Bohren, Fräsen, Lötstopp, Druck und Bestücken.'
+      ] },
+      { p: '**Grün** heißt: alles geprüft, kein Befund. **Gelb** heißt Warnung, **Rot** heißt Fehler. Ein **Strich** heißt: kein Befund, aber mindestens eine Prüfung ist unvollständig, weil eine Angabe fehlt. Ein **leerer Kreis** heißt: noch nicht geprüft oder nichts zu prüfen. Ein Klick auf einen Befund in der Karte springt zur Stelle.' },
+      { h: 'Elektrik' },
+      { p: 'Die Karte zeigt je Netz Dauerstrom, Spannungsabfall und Erwärmung, dazu die Differenzpaare mit ihrer Impedanz. Fehlt ein Strom, trägst du ihn direkt in der Zeile ein.' },
+      { list: [
+        '**≤** vor einem Wert heißt Obergrenze: Gerechnet ist mit dem vollen Netzstrom in jedem Stück. Den wirklichen Verlauf rechnet **Strom & Wärme**.',
+        'Neben dem Strom steht seine Herkunft: am Netz eingetragen, aus Strom & Wärme, aus der Simulation oder aus der Netzklasse. Es gilt der größere Wert.',
+        'Bei einer zu schmalen Bahn steht die nötige Breite dabei.',
+        '„Nichts zu beheben" steht nur da, wenn jedes Netz und jedes Paar bewertet ist.'
+      ] },
+      { h: 'Freigaben' },
+      { p: '**Vorgabe**, **Schaltplan**, **Platzierung**, **Leiterbahnen** und **Fertigung** kannst du einzeln bestätigen. BoardLab merkt sich den Stand. Ändert sich daran später etwas, steht da, welches Bauteil, welches Netz oder welche Regel anders ist. Freigeben kannst nur du, der Assistent nicht. Eine Freigabe sperrt nichts, sie ist eine Gedächtnisstütze. Sie wird mit dem Projekt gespeichert.' },
+      { keys: [['Strg+Umschalt+E', 'Elektrik'], ['Strg+Umschalt+F', 'Freigaben'], ['Strg+Umschalt+1 bis 4', 'Verbindungen, Schaltung, Regeln, Fertigung']] },
+      { warn: 'Ein grünes Häkchen gilt nur für das, was geprüft wird. Was die Prüfungen nicht sehen, steht unter „Nicht geprüft: was das heißt und was offen bleibt".' }
+    ],
+    see: ['checks', 'check-open', 'layout-current', 'flow', 'release-bundle']
   },
   {
     id: 'assistant', title: 'Assistent: in Worten sagen, was gebaut werden soll', group: 'Einstieg',
@@ -63,9 +94,26 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Ohne geöffnetes Projekt steht auf dem Startbildschirm ein Feld **Bauen lassen**: Beschreibe die Platine in einem Satz, der Assistent legt Projekt, Schaltplan und Platine an.' },
       { warn: 'Der Assistent nimmt dir Arbeit ab, nicht die Verantwortung: Pinbelegung, Bauteilwerte und Footprints vor der Bestellung mit dem Datenblatt abgleichen und **Prüfung** sowie **Regelprüfung** ansehen.' },
       { tip: 'Ohne Internet oder ohne Abo: oben im Assistenten auf **Lokal** umschalten – dann rechnet ein Modell auf deinem eigenen Rechner (siehe „Lokale KI").' },
-      { tip: 'Wer lieber im Claude-Fenster arbeitet: BoardLab bringt weiterhin einen eigenen MCP-Server mit, der `.boardlab`-Dateien bearbeitet. Der Assistent in der App ist bequemer, weil er am offenen Projekt arbeitet.' }
+      { tip: 'Wer lieber im Claude-Fenster arbeitet, verbindet BoardLab mit einem Klick (siehe „Mit Claude verbinden“). Der Assistent in der App ist bequemer, weil er am offenen Projekt arbeitet.' }
     ],
-    see: ['assistant-local', 'start', 'sch-blocks', 'layout-route', 'checks']
+    see: ['claude-connect', 'assistant-local', 'start', 'sch-blocks', 'layout-route', 'checks']
+  },
+  {
+    id: 'claude-connect', title: 'Mit Claude verbinden: BoardLab in der Claude-App benutzen', group: 'Einstieg',
+    summary: 'Ein Klick trägt BoardLab in die Claude-Desktop-App oder in Claude Code ein. Danach kann Claude dort Platinen öffnen, prüfen, rechnen und bauen.',
+    body: [
+      { p: 'Auf dem Startbildschirm oder über **Strg+K** → „Mit Claude verbinden …" öffnen. Es genügt dein Claude-Abo. Node oder andere Zusatzprogramme brauchst du nicht.' },
+      { h: 'So geht es' },
+      { steps: ['Bei der **Claude-Desktop-App** (oder bei **Claude Code**) auf **Verbinden** klicken. Vorher steht da, was genau geändert wird.', 'Claude ganz beenden – Rechtsklick auf das Symbol neben der Uhr, **Beenden** – und neu starten.', 'In Claude schreiben: „Öffne in BoardLab die Beispielplatine demo und prüfe sie."'] },
+      { list: ['BoardLab ändert nur den Eintrag „boardlab". Die alte Datei der Desktop-App wird vorher mit Datum daneben gesichert; ist sie beschädigt, ändert BoardLab nichts und nennt die Stelle.', '**Verbindung prüfen** startet genau den eingetragenen Befehl und nennt die Zahl der Werkzeuge.', '**Trennen** entfernt nur den Eintrag von BoardLab.', 'Ein vorhandener anderer Eintrag „boardlab" wird angezeigt und nur nach einem Klick ersetzt.', 'Nach einem Update von BoardLab Claude neu starten.', 'Speichern darf Claude im Ordner der geöffneten Platine und in „Dokumente\\BoardLab". Weitere Ordner gibst du im Dialog frei.'] },
+      { h: 'Was Claude damit kann' },
+      { list: ['Platinen in allen Formaten öffnen, die BoardLab liest, und sie als Bild ansehen: Lagen, Bezeichner, offene Verbindungen, mit Maßstab.', 'Prüfen, rechnen, simulieren, verlegen und Fertigungsdaten schreiben.', 'Deine Originaldateien bleiben unverändert. Änderungen landen erst beim Speichern in einer `.boardlab`-Datei. Hast du diese inzwischen in BoardLab gespeichert, überschreibt Claude sie nicht ungefragt.', 'PDF-Datenblätter liest Claude nur aus freigegebenen Ordnern.', 'Netzwerkpfade der Form `\\\\Rechner\\Freigabe` öffnet es nicht. Als Laufwerk verbundene Ordner gehen.'] },
+      { h: 'Zweiter Weg: Datei zum Doppelklicken' },
+      { p: 'Die Datei `BoardLab-Claude-….mcpb` installiert die Claude-Desktop-App als Erweiterung, auch auf einem Rechner ohne BoardLab. Auf einem Rechner nur einen der beiden Wege benutzen, sonst erscheinen alle Werkzeuge doppelt.' },
+      { tip: 'Claude arbeitet über diese Verbindung an einer eigenen Kopie im Hintergrund, nicht im offenen Fenster. Für das offene Projekt gibt es den Assistenten in BoardLab.' },
+      { warn: 'Gerechnet wird auf deinem Rechner. Was Claude von einer Platine liest, wird aber wie jede Nachricht im Gespräch an Claude übertragen.' }
+    ],
+    see: ['assistant', 'start']
   },
   {
     id: 'assistant-local', title: 'Lokale KI: Assistent ohne Internet', group: 'Einstieg',
@@ -97,7 +145,7 @@ export const TOPICS: HelpTopic[] = [
       { h: 'Wer was macht' },
       { list: ['Das **Sprachmodell** versteht den Auftrag, stellt Fragen und schreibt am Ende eine Einschätzung. Es setzt keine Koordinaten und keine Leiterbahnen.', 'Ein **Stichwort-Parser** prüft, was das Modell verstanden hat: Spannungen, Anzahlen und Funktionen, die eindeutig im Text stehen, gehen vor. So dichtet auch ein kleines Modell nichts dazu.', '**Geprüfter BoardLab-Code** wählt die Bausteine (Versorgung, Verpolschutz, Regler, Controller, CAN, RS-485, Lastausgänge, Motortreiber, Steckverbinder), verteilt die GPIOs, platziert (Stecker an die Kante, Antenne nach außen mit Sperrfläche), legt GND-Flächen an, verlegt nur in 0°/45°/90° und berechnet Bahnbreiten aus den Strömen.'] },
       { h: 'Selbstbewertung: Layout-Qualität und Auftrag' },
-      { shot: 'assistant-entwurf', caption: 'Fertig: Layout-Qualität, Abdeckung des Auftrags, Fertigungsdaten – hier ein Lauf ohne Sprachmodell, bei dem die gewünschte SD-Karte im Baukasten fehlt', marks: { 1: 'Alle Phasen erledigt – darunter je eine Zeile, was herauskam', 2: 'Layout-Qualität (0–100) und Stufe', 3: 'Die Teilnoten: verlegt, Regelprüfung, Entwurfsprüfung, Bestellampel/LCSC, EMV, Kompaktheit/Kosten, Strombelastbarkeit', 4: 'Auftrag abgedeckt: 8 von 9 – darunter, was nicht umgesetzt ist; „umgesetzt“ klappt den Rest auf', 5: 'Ergebnis in einem Satz: Layout bestellfertig, Auftrag nur teilweise umgesetzt. Mit Sprachmodell steht darüber dessen Einschätzung', 6: 'Ordner mit Gerber-ZIP, Projekt und Bericht' } },
+      { shot: 'assistant-entwurf', caption: 'Fertig: Layout-Qualität, Abdeckung des Auftrags, Fertigungsdaten – hier ein Lauf ohne Sprachmodell, bei dem die gewünschte SD-Karte im Baukasten fehlt', marks: { 1: 'Die Phasen – darunter je eine Zeile, was herauskam. Rot bei den Fertigungsdaten heißt: Die Dateien sind geschrieben, die Bestellampel meldet aber noch etwas, das vor dem Bestellen zu klären ist', 2: 'Layout-Qualität (0–100) und Stufe', 3: 'Die Teilnoten: verlegt, Regelprüfung, Entwurfsprüfung, Bestellampel/LCSC, EMV, Kompaktheit/Kosten, Strombelastbarkeit', 4: 'Auftrag abgedeckt: 8 von 9 – darunter, was nicht umgesetzt ist; „umgesetzt“ klappt den Rest auf', 5: 'Ergebnis in einem Satz: Layout bestellfertig, Auftrag nur teilweise umgesetzt. Mit Sprachmodell steht darüber dessen Einschätzung', 6: 'Ordner mit Gerber-ZIP, Projekt und Bericht' } },
       { list: ['**Harte Sperren:** offene Verbindungen, Kurzschlüsse, Fehler der Regelprüfung, falsche Pinbelegung, Netzlistenfehler und alles, was die Fertigung ablehnt. Ist eine verletzt, ist der Entwurf nie „bestellfertig“.', '**Layout-Qualität** (0–100) bewertet nur das Layout: verlegt, Regeln, EMV, Bestellbarkeit. Ob die Platine tut, was du beschrieben hast, zeigt daneben **Auftrag abgedeckt: x von y** mit der Liste, was umgesetzt ist und was nicht.', '**Bestellfertig** heißt: keine Sperre, mindestens 85 Punkte und der Auftrag ist vollständig abgedeckt – sonst heißt es z. B. „Layout bestellfertig, Auftrag nur teilweise umgesetzt (fehlt: SD-Karte)“. Darunter heißt es „fast fertig“ oder „nicht fertig“, mit den wichtigsten Punkten zum Nachbessern.', '**Verbessern:** Fehlt etwas, probiert der Assistent andere Abstände und Anordnungen und fragt bei Bedarf, ob 4 Lagen in Ordnung sind. Behalten wird die beste Runde.', 'Bei 4 Lagen liegt GND auf beiden Innenlagen, die Signale außen; Strompfade bleiben auf den dickeren Außenlagen.'] },
       { shot: 'assistant-entwurf-board', caption: 'Das Ergebnis im Layout – jeder Schritt ist mit Strg+Z rückgängig zu machen' },
       { h: 'Was der Entwurf baut – und was er meldet' },
@@ -176,24 +224,61 @@ export const TOPICS: HelpTopic[] = [
   },
   {
     id: 'open', title: 'Platine öffnen, neu beginnen, speichern', group: 'Einstieg',
-    summary: 'KiCad, Altium, EasyEDA und BoardLab-Projekte öffnen – per Knopf oder durch Hineinziehen der Datei.',
+    summary: 'KiCad, Altium, EAGLE, Fusion, EasyEDA, PADS, P-CAD und BoardLab-Projekte öffnen – per Knopf oder durch Hineinziehen der Datei.',
     body: [
-      { steps: ['**Öffnen…** wählen oder die Datei ins Fenster ziehen.', 'Die Platine erscheint in 3D im Schritt „Ansicht". Hinweise aus dem Einlesen stehen unter „Prüfung".', '**Neu** beginnt einen leeren Entwurf mit Schaltplan und einer Platine von 80 × 60 mm.', 'Gespeichert wird mit **Strg+S**, **Speichern** oben in der Kopfzeile oder „Projekt speichern" im Schaltplan und im Layout – als eine Datei `.boardlab` mit Schaltplan und Platine.'] },
+      { steps: ['**Öffnen…** wählen oder die Datei ins Fenster ziehen.', 'Die Platine erscheint in 3D im Schritt „Ansicht". Hinweise aus dem Einlesen stehen oben im Schritt „Ansicht" und unter „Prüfung", gegliedert in „Wichtig", „Bitte beachten" und „Zur Kenntnis".', 'Liegen mehrere Platinen in einer Datei, fragt BoardLab, welche geöffnet werden soll. Pfeiltasten wählen, Enter öffnet.', 'Große Dateien liest BoardLab im Hintergrund. **Abbrechen** oder Esc beendet das Lesen, die bisherige Platine bleibt offen.', '**Neu** beginnt einen leeren Entwurf mit Schaltplan und einer Platine von 80 × 60 mm.', 'Gespeichert wird mit **Strg+S**, **Speichern** oben in der Kopfzeile oder „Projekt speichern" im Schaltplan und im Layout – als eine Datei `.boardlab` mit Schaltplan und Platine.'] },
       { h: 'Speichern und Speichern unter' },
-      { list: ['Ist das Projekt aus einer `.boardlab`-Datei geöffnet oder schon einmal gespeichert, schreibt **Strg+S** ohne Nachfrage in genau diese Datei. Der Tooltip von **Speichern** zeigt, wohin.', 'Eine eingelesene KiCad-, Altium- oder EasyEDA-Platine, ein neuer Entwurf und die Demo fragen beim ersten Speichern nach Ort und Namen.', '**Speichern unter …** (**Strg+Umschalt+S**) fragt immer – für eine Kopie oder einen neuen Stand. Danach speichert Strg+S in die neue Datei.', 'Gespeichert wird sicher: erst vollständig daneben schreiben und auf den Datenträger zwingen, dann tauschen. Bricht Netz oder Strom mittendrin ab, bleibt die alte Datei heil; liegengebliebene Zwischendateien räumt das nächste Speichern weg.', 'Dauert das Schreiben (Netzlaufwerk), steht neben Speichern **Speichert …**; ein weiteres Strg+S wird vorgemerkt und danach nachgeholt. Hängt das Laufwerk, sichert **Speichern unter …** sofort an einen anderen Ort.', 'Ersetzt der Assistent das Projekt durch ein neues, gehört die bisherige Datei nicht mehr dazu – Strg+S fragt dann nach dem Ort. Strg+Z zurück zum alten Projekt stellt auch dessen Datei wieder her.'] },
+      { list: ['Ist das Projekt aus einer `.boardlab`-Datei geöffnet oder schon einmal gespeichert, schreibt **Strg+S** ohne Nachfrage in genau diese Datei. Der Tooltip von **Speichern** zeigt, wohin.', 'Eine eingelesene Platine aus einem anderen Programm, ein neuer Entwurf und die Demo fragen beim ersten Speichern nach Ort und Namen.', '**Speichern unter …** (**Strg+Umschalt+S**) fragt immer – für eine Kopie oder einen neuen Stand. Danach speichert Strg+S in die neue Datei.', 'Gespeichert wird sicher: erst vollständig daneben schreiben und auf den Datenträger zwingen, dann tauschen. Bricht Netz oder Strom mittendrin ab, bleibt die alte Datei heil; liegengebliebene Zwischendateien räumt das nächste Speichern weg.', 'Dauert das Schreiben (Netzlaufwerk), steht neben Speichern **Speichert …**; ein weiteres Strg+S wird vorgemerkt und danach nachgeholt. Hängt das Laufwerk, sichert **Speichern unter …** sofort an einen anderen Ort.', 'Ersetzt der Assistent das Projekt durch ein neues, gehört die bisherige Datei nicht mehr dazu – Strg+S fragt dann nach dem Ort. Strg+Z zurück zum alten Projekt stellt auch dessen Datei wieder her.'] },
       { h: 'Projekt auf dem Netzlaufwerk' },
       { p: 'Neben einem geöffneten Projekt legt BoardLab eine kleine Sperrdatei `.~<Name>.boardlab.lock` an und löscht sie beim Schließen wieder. Öffnet jemand die Datei ein zweites Mal – auf einem anderen Rechner oder in einem zweiten BoardLab-Fenster –, erscheint unten ein Hinweis: seit wann, auf welchem Rechner und von wem sie schon geöffnet ist. Wer zuletzt speichert, überschreibt den Stand des anderen. Darum fragt Strg+S dort einmal nach; **Speichern unter …** legt stattdessen eine eigene Datei an und schlägt dafür den bisherigen Namen mit „(Kopie)“ vor. Ist das gewählte Ziel selbst anderswo geöffnet, fragt BoardLab vor dem Überschreiben. Eine fremde Sperre löscht BoardLab nie.' },
       { shot: 'open-lock', caption: 'Dasselbe Projekt ist schon auf einem anderen Rechner geöffnet', marks: { 1: 'Der Hinweis: seit wann, auf welchem Rechner und von wem die Datei geöffnet ist', 2: 'Speichern unter … legt den eigenen Stand als neue Datei ab', 3: 'Ausblenden schließt nur den Hinweis – die Sperre bleibt', 4: 'Solange die Sperre besteht, steht es auch hier; ein Klick holt den Hinweis zurück' } },
       { tip: 'Solange das Projekt offen ist, frischt BoardLab seine Sperre bei jedem Speichern und etwa stündlich auf. Bleibt eine Sperre liegen (z. B. nach einem Absturz), übernimmt BoardLab sie von selbst: auf demselben Rechner sofort, von einem anderen Rechner aus erst nach 24 Stunden ohne Lebenszeichen – bis dahin erscheint dort weiter der Hinweis. Ist der Ordner schreibgeschützt, entfällt die Sperre still – Öffnen und Speichern gehen trotzdem.' },
       { h: 'Lesbare Formate' },
-      { list: ['KiCad `.kicad_pcb`', 'Altium Designer `.PcbDoc`', 'EasyEDA Pro `.epro2`, `.epru` und Zip-Sicherungen – mit Schaltplan', 'EasyEDA Pro im älteren Format `.epro` („V2") – Schaltplan samt Bauformen; eine Platine darin wird noch nicht gelesen, dafür als `.epro2` speichern', 'EasyEDA-Pro-Arbeitsdatei `.eprj2` (die Datenbank der Desktop-App, mit Schaltplan)', 'EasyEDA-Pro-Ordnerprojekt `.eprj3` (Desktop-App: liest die Platine aus dem Unterordner `pcb` und die Blätter aus `sch`), einzelne `.epcb2` oder der Projektordner als Zip', 'EasyEDA Standard `.json`', 'BoardLab-Projekt `.boardlab`'] },
+      { list: [
+        '**KiCad** `.kicad_pcb` bis KiCad 10. Die `.kicad_pro` mit gleichem Namen daneben wird mitgelesen: Entwurfsregeln und Netzklassen.',
+        '**Altium Designer** `.PcbDoc`',
+        '**EAGLE** `.brd` ab Version 6 und **Fusion Electronics** `.fbrd`',
+        '**EasyEDA Pro** `.epro2`, `.epro`, `.epru`, `.eprj3`, `.eprj2`, `.eprj` und `.epcb2`, mit Schaltplan, soweit enthalten',
+        '**EasyEDA Standard** `.json`',
+        '**PADS** Layout als Textdatei `.asc`. In PADS: Datei → Exportieren, Format ASCII, alle Abschnitte ankreuzen.',
+        '**P-CAD** als Textdatei `.pcb`. In P-CAD: Speichern unter, Typ ASCII.',
+        '**Zip-Archiv** mit einer dieser Platinen, bis 800 MB ausgepackt. RAR und 7z vorher entpacken.',
+        '**BoardLab-Projekt** `.boardlab`'
+      ] },
+      { h: 'Was je Format zu beachten ist' },
+      { list: [
+        '**EAGLE** speichert bei Kupferflächen nur Umriss und Regeln. BoardLab füllt sie selbst, am Rand können Feinheiten abweichen. Dateien vor Version 6 erst in EAGLE oder Fusion neu speichern.',
+        '**EAGLE und PADS**: Stehen Kupferdicke oder Lagenaufbau noch auf den Vorgabewerten, nimmt BoardLab übliche Werte an und sagt es. Die echten Werte gehören in den Lagen-Dialog.',
+        '**PADS**: Regeln zwischen zwei Netzklassen gelten nur beim Füllen. Die Regelprüfung kennt sie nicht, ein Hinweis nennt sie. Eine PADS-Netzliste endet auch auf `.asc`, enthält aber keine Platine.',
+        '**Altium**: „Nicht bestücken" steht in den Varianten des Projekts und fehlt darum. Regeln nur zwischen zwei Netzklassen stehen als Hinweis da und werden nicht geprüft.',
+        '**Zu große oder beschädigte Dateien** meldet BoardLab, statt sie still mit weniger Bauteilen zu öffnen.',
+        '**Nutzen aus mehreren Platinen**: Übernommen wird der Umriss einer Platine. Der Hinweis nennt, wie viele Bauteile daneben liegen. Stückliste und Preise zählen sie mit. Besser die einzelne Platine öffnen.'
+      ] },
+      { warn: 'Der **kleinste Abstand** aus EAGLE-, PADS- und P-CAD-Dateien gilt für Leiterbahnen, Vias und Durchsteckpads. Erlaubt die Datei zwischen SMD-Pads weniger, prüft BoardLab dort strenger und sagt es im Hinweis.' },
       { warn: 'Eine eingelesene Platine wird nie in ihrer Ursprungsdatei verändert. Änderungen landen nur im BoardLab-Projekt.' },
       { h: 'Schaltplan aus EasyEDA Pro' },
       { p: 'Projekte aus EasyEDA Pro bringen ihren Schaltplan mit: Bauteile mit ihrer Symbolzeichnung, Pins mit Nummer und Name, Drähte, Netznamen, Netzports, Versorgungs- und Massesymbole, „nicht angeschlossen“-Marken und die Felder Wert, LCSC-Nummer, Hersteller-Teilenummer, Footprint und „nicht bestücken“. Mehrere Blätter liegen nebeneinander, jedes mit Rahmen und Namen; freie Texte erscheinen als Notiz. Enthält das Projekt nur einen Schaltplan, öffnet BoardLab ihn mit leerer Platine.' },
       { list: ['Nach dem Einlesen vergleicht BoardLab die Netze des Schaltplans Pin für Pin mit den Pads der Platine. Das Ergebnis steht unter „Prüfung“ in den Hinweisen („Abgleich Schaltplan ↔ Platine“): stimmen alle Pins oder welches Pad in einem anderen Netz liegt. Eine Abweichung heißt meist, dass die Platine in EasyEDA nicht mehr aus dem aktuellen Schaltplan aktualisiert wurde.', 'Netznamen, die EasyEDA selbst vergibt (`$1N34`), zählen nicht als Abweichung – nur die Verbindungen.', 'Was BoardLab nicht übernimmt (Busse als Grafik, Zeichnungen und Grafik auf dem Blatt), steht mit Anzahl in den Hinweisen; Busverbindungen selbst laufen über die Netznamen und bleiben erhalten.', 'Mit Schaltplan gelten dessen Pinnamen: Die Polung von Dioden und LEDs (A/K, A/C) nehmen Simulation, Spannungsverfolgung und Inbetriebnahme aus dem Schaltplan statt aus der Annahme „Pad 1 = Kathode“ – die stimmt bei EasyEDA-Bauteilen nicht immer.'] },
-      { tip: '`.eprj`/`.eprj2` sind Datenbanken mit verschlüsseltem Änderungsprotokoll. BoardLab liest sie direkt (ohne Internet). Schreibt EasyEDA gerade noch an der Datei, fehlen eventuell die letzten Änderungen – EasyEDA vorher schließen. Lässt sich eine Datei nicht lesen, in EasyEDA über „Datei → Exportieren → EasyEDA Pro" eine `.epro2` erzeugen und die öffnen.' }
+      { tip: 'Die Arbeitsdatei `.eprj2` öffnet BoardLab auch, während EasyEDA läuft. Geöffnet wird der in EasyEDA gewählte Speicherstand. Gibt es neuere, steht das in den Hinweisen. Lässt sich eine Datei nicht lesen, in EasyEDA eine `.epro2` exportieren.' },
+      { list: ['Drähte an einem Bus ohne eigenen Netznamen sind nicht verbunden. Sie werden mit ihrer Anzahl genannt.', 'Bauteilwerte stehen so da, wie sie am Bauteil eingetragen sind, nicht wie in der Bibliothek.'] },
     ],
-    see: ['start', 'view', 'backup']
+    see: ['inputs', 'pin-names', 'kicad-export', 'view', 'backup']
+  },
+  {
+    id: 'inputs', title: 'Eigene Eingaben: was mit der Platine gespeichert wird', group: 'Einstieg',
+    summary: 'Leistungen, Ströme, Kühlkörper und Schalterstellungen gehören zum Inhalt der Platine, nicht zu ihrem Dateinamen.',
+    body: [
+      { p: 'Manche Angaben stehen nicht in einer Platinendatei: wie viel Watt ein Bauteil verheizt, wo der Strom herkommt, welcher Kühlkörper sitzt. BoardLab merkt sich diese Eingaben auf diesem Rechner und schreibt sie in die Projektdatei `.boardlab`.' },
+      { list: [
+        'Erkannt wird die Platine an ihren Bauteilen (Bezeichner, Wert, Bauform) und Netznamen. Zwei verschiedene Dateien mit dem Namen `main.kicad_pcb` vererben sich also keine Werte.',
+        'Verschieben und Verlegen ändern die Zuordnung nicht. Auch eine umbenannte Datei findet ihre Eingaben wieder.',
+        'Gespeichert werden Leistungen und Ströme für **Typische Last** und **Volllast**, Kühlkörper und die Einstellungen aus dem Schritt Messen.',
+        'Gibt es auf dem Rechner und in der Projektdatei verschiedene Stände, gilt der jüngere.',
+        'Werte aus älteren Versionen hingen nur am Namen. BoardLab übernimmt sie einmal und bittet dich, sie zu prüfen.'
+      ] },
+      { warn: 'Der **Quelltext der Firmware** kommt nicht in die Projektdatei, weil dort oft Zugangsdaten stehen (WLAN, Passwörter). Er bleibt nur auf diesem Rechner. Wer das Projekt weitergibt, muss den Sketch getrennt mitgeben.' }
+    ],
+    see: ['open', 'flow', 'measure', 'firmware']
   },
   {
     id: 'backup', title: 'Automatische Sicherung und Wiederherstellen', group: 'Einstieg',
@@ -243,59 +328,139 @@ export const TOPICS: HelpTopic[] = [
     id: 'palette', title: 'Befehlspalette (Strg+K)', group: 'Einstieg',
     summary: 'Ein Suchfeld für alles: Arbeitsschritte, Befehle, Hilfethemen – und mit „?" am Anfang ein Auftrag an den Assistenten.',
     body: [
-      { p: 'Mit **Strg+K** öffnet sich mitten im Fenster ein Suchfeld. Ein paar Buchstaben genügen: „lay" findet das Layout, „rech" den Rechner, „spei" das Speichern. Pfeiltasten wählen, **Enter** führt aus, **Esc** schließt.' },
-      { list: ['**Schritte und Befehle:** alle Arbeitsschritte der Leiste, Öffnen, Neu, Demo, Speichern, Rückgängig, Bibliothek, Rechner, Assistent, Design (Hell, Dunkel, System) und die Seitenleiste.', '**Hilfe:** ab zwei Buchstaben stehen passende Hilfethemen darunter – Enter öffnet das Thema.', '**Assistent:** Beginnt der Text mit **?**, geht der Rest als Auftrag an den Assistenten, z. B. „? Prüfe die Platine und nenne die drei wichtigsten Probleme".'] },
-      { tip: 'Wer von KiCad oder Altium kommt und eine Funktion sucht, tippt einfach ihren Namen – die Palette findet auch Hilfethemen mit diesem Wort.' }
+      { p: 'Mit **Strg+K** oder **Strg+F** öffnet sich mitten im Fenster ein Suchfeld. Ein paar Buchstaben genügen: „lay" findet das Layout, „rech" den Rechner, „spei" das Speichern. Pfeiltasten wählen, **Enter** führt aus, **Esc** schließt.' },
+      { list: ['**Netze und Bauteile** der offenen Platine. In Schaltplan und Ansicht werden sie dort hervorgehoben, sonst springt BoardLab ins Layout.', '**Schritte und Befehle:** alle Arbeitsschritte der Leiste, Öffnen, Neu, Demo, Speichern, Rückgängig, Bibliothek, Rechner, Assistent, Design (Hell, Dunkel, System) und die Seitenleiste.', '**Hilfe:** ab zwei Buchstaben stehen passende Hilfethemen darunter – Enter öffnet das Thema.', '**Assistent:** Beginnt der Text mit **?**, geht der Rest als Auftrag an den Assistenten, z. B. „? Prüfe die Platine und nenne die drei wichtigsten Probleme".'] },
+      { tip: 'Wer eine Funktion sucht, tippt einfach ihren Namen – die Palette findet auch Hilfethemen mit diesem Wort.' }
     ],
     see: ['shortcuts', 'assistant']
   },
   {
     id: 'shortcuts', title: 'Tastenkürzel', group: 'Einstieg',
-    summary: 'Die wichtigsten Tasten in Schaltplan und Layout.',
+    summary: 'Die wichtigsten Tasten in Kopfleiste, Layout, Schaltplan und 3D-Ansicht.',
     body: [
       { h: 'Überall' },
-      { keys: [['F1', 'Hilfe zum aktuellen Ort'], ['Strg+K', 'Befehlspalette: jeden Befehl, Schritt und jedes Hilfethema suchen'], ['F8', 'in der Prüfung: zum nächsten Befund im Layout springen (Umschalt+F8 zurück)'], ['Strg+S', 'Projekt speichern'], ['Strg+B', 'rechte Seitenleiste ein- oder ausblenden'], ['Strg+Z / Strg+Y', 'Rückgängig / Wiederholen'], ['F', 'Alles zeigen (Einpassen)'], ['Esc', 'Werkzeug oder Vorgang abbrechen – im Layout zuletzt auch die Netz-Hervorhebung aufheben'], ['Rechte oder mittlere Maustaste ziehen', 'Ansicht verschieben'], ['Mausrad', 'Zoomen']] },
-      { h: 'Layout' },
-      { keys: [['S', 'Auswahl'], ['L', 'Leiterbahn'], ['V', 'Via – beim Verlegen: Via setzen und Lage wechseln'], ['K', 'Knickrichtung beim Verlegen wechseln'], ['R', 'Bauteil drehen'], ['W', 'Bauteil auf die andere Seite'], ['Entf', 'Auswahl löschen'], ['Umschalt+Klick', 'beim Verlegen: weitere Startpunkte für parallele Bahnen'], ['N', 'Netzübersicht ein/aus']] },
+      { keys: [['F1', 'Hilfe zum aktuellen Ort'], ['Strg+K oder Strg+F', 'Suche: Befehle, Schritte, Hilfethemen, dazu Netze und Bauteile der offenen Platine'], ['F8', 'in der Prüfung: zum nächsten Befund im Layout springen (Umschalt+F8 zurück)'], ['Strg+S', 'Projekt speichern'], ['Strg+Umschalt+S', 'Speichern unter …'], ['Strg+B', 'rechte Seitenleiste ein- oder ausblenden'], ['Strg+Z / Strg+Y', 'Rückgängig / Wiederholen'], ['Strg+Umschalt+E', 'Karte „Elektrik" öffnen'], ['Strg+Umschalt+F', 'Freigaben öffnen'], ['Strg+Umschalt+1 bis 4', 'Verbindungen, Schaltung, Regeln, Fertigung'], ['F', 'Alles zeigen (Einpassen)'], ['Esc', 'Werkzeug oder Vorgang abbrechen'], ['Rechte oder mittlere Maustaste ziehen', 'Ansicht verschieben'], ['Mausrad', 'Zoomen']] },
+      { h: 'Layout: Werkzeuge' },
+      { keys: [['S', 'Auswahl'], ['L', 'Leiterbahn'], ['V', 'Via; beim Verlegen: Via setzen und Lage wechseln'], ['P', 'Kupferfläche'], ['U', 'Umriss'], ['X', 'Skizze'], ['T', 'Text'], ['B', 'Bauteil aus der Bibliothek'], ['K', 'Knickrichtung beim Verlegen wechseln'], ['+ / −', 'Breite der gewählten Bahnen oder der neuen Bahn'], ['R / Umschalt+R', 'Auswahl drehen'], ['W', 'Bauteil auf die andere Seite'], ['Entf', 'Auswahl löschen'], ['Umschalt+Klick', 'beim Verlegen: weitere Startpunkte für parallele Bahnen']] },
+      { h: 'Layout: Anzeige' },
+      { keys: [['1 bis 9', 'Kupferlage aktiv machen'], ['Umschalt+Ziffer', 'Kupferlage ein- oder ausblenden'], ['Bild ↑ / Bild ↓', 'vorige oder nächste Kupferlage'], ['G', 'Raster'], ['H', 'Netznamen auf den Bahnen'], ['D', 'inaktive Lagen abdunkeln'], ['E / A / N', 'Tafel Eigenschaften, Anzeige oder Netze; dieselbe Taste schließt sie'], ['J / Umschalt+J', 'zur nächsten oder vorigen offenen Verbindung']] },
       { h: 'Schaltplan' },
-      { keys: [['S', 'Auswahl'], ['B', 'Bauteil aus der Bibliothek'], ['W', 'Draht'], ['L', 'Netzname'], ['P', 'Versorgung (GND, +3V3 …)'], ['Q', 'Pin als „nicht angeschlossen" markieren'], ['R / X', 'Drehen / Spiegeln'], ['Entf', 'Auswahl löschen']] }
+      { keys: [['S', 'Auswahl'], ['B', 'Bauteil aus der Bibliothek'], ['W', 'Draht'], ['L', 'Netzname'], ['P', 'Versorgung (GND, +3V3 …)'], ['Q', 'Pin als „nicht angeschlossen" markieren'], ['R / X', 'Drehen / Spiegeln'], ['K', 'Knickrichtung des Drahts wechseln'], ['+ / −', 'Zoomen'], ['Pfeiltasten', 'Ausschnitt verschieben; mit gewähltem Bauteil das Bauteil'], ['Punkt / Komma', 'nächstes oder voriges Bauteil'], ['G', 'gewähltes Bauteil im Layout zeigen'], ['V', 'Zeichnung über das ganze Fenster (Esc zurück)'], ['M', 'Übersichtskarte ein oder aus'], ['Strg+P', 'Drucken oder als PDF speichern'], ['Entf', 'Auswahl löschen']] }
     ],
-    see: ['help']
+    see: ['help', 'palette', 'layout', 'sch-basics']
   },
 
   // ------------------------------------------------------------------ Ansicht
   {
     id: 'view', title: '3D-Ansicht', group: 'Ansicht',
-    summary: 'Die bestückte Platine drehen, Bauteile anklicken, Darstellung umschalten.',
+    summary: 'Die bestückte Platine ansehen, durchleuchten, ausmessen und als Bild speichern.',
     body: [
-      { steps: ['Mit der **linken Maustaste** drehen, mit der **rechten** verschieben, mit dem **Mausrad** zoomen.', 'Die Knöpfe über der Platine springen auf feste Blickrichtungen (3D, Oben, Unten, Flach) und blenden die Bauteile aus.', 'Ein **Klick auf ein Bauteil** zeigt rechts Wert, Gehäuse, Netze und Wärmedaten.', '„Bild" speichert die Ansicht als PNG.'] },
-      { tip: 'Ohne eigenes 3D-Modell erzeugt BoardLab das Bauteil aus Gehäusetyp und Pads – von Chip-Widerständen über SOIC, QFN, TO-220 und Elkos bis zu Stecker, RJ45, Hohlbuchse, microSD, Relais, Summer, Poti, Knopfzellen- und 18650-Halter und RGB-LEDs (WS2812B). Nur bei völlig unbekannten Bauformen steht ein Klotz in Gehäusegröße. Unter „Auswahl → Lage des Modells" lässt sich ein eigenes STEP-Modell zuweisen und ausrichten.' },
-      { tip: 'Für die Gehäusekonstruktion: „Als STEP speichern" gibt Platine und Bauteile an Fusion 360 & Co. weiter.' },
-      { tip: 'Ein Netz in 3D zeigen: im Layout in der **Netzübersicht** (Taste N) das Netz anklicken und **In 3D zeigen** wählen. Das Netz bleibt hell, alles andere wird dunkel. Ein Klick auf Kupfer wechselt zu dessen Netz, **Netz … ✕** oben hebt die Markierung auf.' }
+      { steps: [
+        'Mit der **linken Maustaste** drehen, mit der **rechten** verschieben, mit dem **Mausrad** zoomen.',
+        '**3D**, **Oben**, **Unten** und **Flach** springen auf feste Blickrichtungen. Von unten ist die Platine gewendet wie in der Hand.',
+        'Ein **Klick auf ein Bauteil** wählt es. Rechts unter **Modelle** stehen Bauform, Datenblattwerte und 3D-Modell.'
+      ] },
+      { shot: 'view-tools', caption: 'Der Schritt Ansicht', marks: { 1: 'Kopfleiste mit Freigaben und Häkchen', 2: 'Feste Blickrichtungen', 3: 'Werkzeuge der Ansicht, von oben: Röntgenbild bis Bild speichern', 4: 'Reiter Platine, Beschriftung und Modelle' } },
+      { h: 'Werkzeuge links in der Ansicht' },
+      { list: [
+        '**Röntgenbild**: Das Trägermaterial wird durchsichtig, die Kupferlagen erscheinen in ihren Farben. Lagen und Vias lassen sich einzeln wählen. Violette Hülsen sind Sacklöcher und verdeckte Vias.',
+        '**Lagen auseinander**: Ein Schieberegler zieht Lack, Kupfer und Träger auseinander, in der Reihenfolge und Dicke des Lagenaufbaus. „angenommen" steht dabei, wenn die Dicke nicht aus der Datei stammt.',
+        '**Messen**: zwei Punkte anklicken. Gefangen werden Pad-Mitten, Bohrungen, Vias, Ecken und Kanten. Du siehst Abstand, waagerechten und senkrechten Anteil. Umschalt misst durch Bauteile hindurch, Esc löscht das Maß. Ein Klick auf ein Bauteil zeigt seine Bauhöhe und woher sie stammt: 3D-Modell, Datei oder geschätzt.',
+        '**Sperrbereiche**: eingefärbt nach Verbot, mit Legende. Ein gestrichelter Rand gilt nur auf Innenlagen.',
+        '**Bauteile abblenden**: macht Bauteile durchscheinend, damit du die Bahnen darunter siehst.',
+        '**Beschriften**: Schilder mit Bezeichner und Wert. Näher heranzoomen zeigt mehr davon.',
+        '**Bestücken**: Reihenfolge beim Löten Schritt für Schritt. Flache SMD-Teile zuerst, dann hohe, danach die Unterseite, bedrahtete Teile zuletzt. Nicht bestückte Teile fehlen.',
+        '**Bild speichern**: 1-, 2- oder 4-fache Größe, Hintergrund durchsichtig oder weiß. Schilder und Maße kommen mit aufs Bild.'
+      ] },
+      { tip: 'Alle Werkzeuge findest du auch über Strg+K, zum Beispiel mit „röntgen", „messen" oder „löten".' },
+      { warn: 'Die Bauhöhe eines gezeichneten Körpers ist eine Schätzung aus Bauform und Name. Für ein enges Gehäuse die Höhe mit dem Datenblatt vergleichen.' },
+      { tip: 'Ein Netz in 3D zeigen: im Layout in der **Netzübersicht** (Taste N) das Netz anklicken und **In 3D zeigen** wählen. Das ✕ am Netznamen über der Platine hebt die Markierung auf.' }
     ],
-    see: ['open', 'checks', 'auto-models', 'step-export', 'layout-nets']
+    see: ['view-board', 'view-labels', 'auto-models', 'step-export', 'layout-nets']
+  },
+  {
+    id: 'view-board', title: 'Aussehen und Aufbau der Platine', group: 'Ansicht',
+    summary: 'Lack, Oberfläche, Plattendicke und Kupfer wählen, Differenzpaare ansehen und die Bestellangaben kopieren.',
+    body: [
+      { p: 'Im Schritt **Ansicht** hat die Seitenleiste drei Reiter: **Platine**, **Beschriftung** und **Modelle**. Dieses Thema beschreibt den Reiter **Platine**.' },
+      { list: [
+        '**Lötstopplack** und **Oberfläche** (HASL oder ENIG). Steht nichts in der Datei, sagt BoardLab, was es nur zur Anzeige gewählt hat. Die Druckfarbe folgt aus dem Lack.',
+        '**Vias** mit Lack abgedeckt oder offen.',
+        '**Plattendicke** und **Kupfer außen**, bei vier und mehr Lagen auch der Lagenaufbau. Änderst du die Dicke einer solchen Platine, musst du den Lagenaufbau neu wählen.',
+        '**Differenzpaare, wie gebaut**: Impedanz aus den verlegten Bahnen mit Spanne. „im Ziel" steht nur da, wenn die ganze Spanne im Ziel liegt. Für USB gilt 90 Ω ± 15 %. Ein eigenes Ziel von 20 bis 250 Ω gilt mit ± 10 %.',
+        '**Preis und Bestellung**: grobe Schätzung ohne Versand, Zoll und Steuern.'
+      ] },
+      { p: '**Bestellangaben kopieren** legt alle Angaben als Text in die Zwischenablage und nennt, was noch offen ist. Jede Wahl wird mit der Platine gespeichert, Strg+Z nimmt sie zurück.' }
+    ],
+    see: ['view', 'layers', 'calc', 'bom-order']
+  },
+  {
+    id: 'view-labels', title: 'Beschriftung in der Ansicht: alle Texte in einer Liste', group: 'Ansicht',
+    summary: 'Alle aufgedruckten Texte finden, ausblenden, sperren und auf Lesbarkeit prüfen.',
+    body: [
+      { p: 'Der Reiter **Beschriftung** im Schritt **Ansicht** führt jeden Text und jeden Bezeichner auf. Zum Verschieben den Text wählen und **Im Layout** drücken.' },
+      { keys: [['Pfeile, Bild ↑ / Bild ↓, Pos1, Ende', 'durch die Liste gehen; mit Umschalt oder Strg mehrere wählen'], ['Strg+A', 'alle wählen'], ['H oder Leertaste', 'drucken oder ausblenden'], ['L', 'sperren'], ['F2 oder Eingabe', 'Text ändern'], ['/', 'zur Suche springen'], ['Esc', 'Auswahl aufheben']] },
+      { p: '**Achtung** steht bei einem Text, der auf einem Pad oder offenen Via liegt, kleiner ist als der Fertiger verlangt, über die Kante ragt, unter einem Bauteil liegt oder einen anderen Text überdeckt.' },
+      { warn: 'Ausgeblendete Texte werden nicht gedruckt und stehen nicht in den Fertigungsdaten. In einer exportierten KiCad-Datei liegen sie auf einer Benutzerlage.' }
+    ],
+    see: ['layout-labels', 'view-board', 'view']
   },
   {
     id: 'auto-models', title: 'Echte 3D-Modelle automatisch zuordnen', group: 'Ansicht',
-    summary: 'Bauteile ohne 3D-Modell (z. B. aus EasyEDA Pro) bekommen ohne Knopfdruck das Modell des Herstellerteils oder einer passenden KiCad-Bauform.',
+    summary: 'BoardLab sucht für jedes Bauteil ein passendes 3D-Modell. Passt keines, zeichnet es einen Körper aus Bauform und Maßen.',
     body: [
-      { steps: ['Projekt öffnen oder Schaltplan auf die Platine übernehmen. Im Hintergrund sucht BoardLab für jedes Bauteil ohne Modell eines – je Bauteiltyp einmal.', 'Zuerst die **KiCad-Bibliothek** (offline): gesucht wird die Bauform mit denselben Pads, unabhängig vom Namen (EasyEDA „C0603" findet KiCad „C_0603_1608Metric").', 'Danach über die **LCSC-Nummer** das Modell des Herstellerteils bei EasyEDA (Internet nötig). Fehlt die Nummer, sucht BoardLab sie über die Hersteller-Teilenummer – nur bei eindeutigem Treffer. Ein Herstellermodell ersetzt das KiCad-Modell.', 'Unter **Ansicht → Je Bauteil** steht für jedes Bauteil die Quelle und der Grund, falls keins passte.'] },
-      { list: ['Ein Modell wird nur genommen, wenn seine **Pads auf die des Bauteils passen**: alle Pads höchstens 0,4 mm daneben, mindestens 80 % höchstens 0,15 mm (große Kühlflächen dürfen kleiner oder größer sein). Drehung und Lage des Modells folgen aus den Pads.', 'Nennen beide Bauform-Namen Gehäusemaße (EasyEDA „L3.0-W3.0", KiCad „3x3mm"), müssen sie übereinstimmen.', 'Passt nichts, erzeugt BoardLab den Körper aus Gehäusetyp und Pads – lieber das als ein schief sitzendes Modell.', 'Die Zuordnung wird mit dem Projekt gespeichert; KiCad-Modelle und geladene EasyEDA-Modelle liegen danach im Bibliotheksordner und gehen auch offline.'] },
-      { tip: 'Bremst EasyEDA nach vielen Abfragen (Meldung „online nicht erreichbar"), später **Erneut suchen** klicken. BoardLab fragt höchstens zwei Teile gleichzeitig und pausiert nach einer Sperre selbst.' },
-      { warn: 'Eigene Modelle (Auswahl → Lage des Modells) und in die Datei eingebettete Modelle bleiben immer unberührt.' }
+      { p: 'Die Suche läuft nach dem Öffnen im Hintergrund, in dieser Reihenfolge:' },
+      { steps: [
+        'Modelle aus der Platinendatei selbst, auch gepackte aus KiCad.',
+        'Modelle aus dem Ordner der Platine. Das geht nur in der Desktop-Anwendung, nur unterhalb dieses Ordners und nur für `.step`, `.stp` und `.stpz` bis 100 MB.',
+        'Die **KiCad-Bibliothek**, falls eingerichtet. Gesucht wird die Bauform mit denselben Pads, der Name darf anders sein.',
+        'Über die **LCSC-Nummer** das Modell bei EasyEDA (Internet nötig). Bremst EasyEDA die Abfragen, macht die Suche von selbst Pause.'
+      ] },
+      { p: 'Unter **Ansicht → Modelle** steht „x von y mit echtem Modell". Nicht bestückte Teile, Prüfpunkte, Passermarken, Löcher, Lötbrücken und Logos zählen nicht mit.' },
+      { h: 'Wenn ein Modell fehlt' },
+      { list: [
+        'Die Liste der Bauteile ohne echtes Modell nennt je Bauform den Grund.',
+        '**Datei zuweisen …** gilt für alle Bauteile mit dieser Bauform, auch auf anderen Platinen.',
+        '**Gezeichneter Körper genügt** beendet die Suche für diese Bauform. Das wird mit dem Projekt gespeichert.',
+        '**Erneut suchen** fragt Bibliothek und EasyEDA noch einmal.'
+      ] },
+      { p: 'Ein Modell wird nur genommen, wenn Pads, Art des Bauteils und Maße passen: alle Pads höchstens 0,4 mm daneben, mindestens 80 % höchstens 0,15 mm.' },
+      { p: 'Gezeichnete Körper gibt es für die üblichen Bauformen, zum Beispiel USB, HDMI, RJ45, D-Sub, JST, Klemmen, Relais, Batteriehalter und Funkmodule. Aufdruck und Farbringe erscheinen nur, wenn der Wert lesbar ist.' },
+      { warn: 'Die Höhe eines nur über die Pads gefundenen Modells kann abweichen. Modelle aus Bibliotheken sind manchmal 0,1 bis 0,5 mm niedriger als das Höchstmaß im Datenblatt. Wichtige Teile vergleichen, bevor du ein Gehäuse druckst.' },
+      { tip: 'VRML-Modelle (`.wrl`) enthalten nur Flächen und werden nicht gezeigt. BoardLab nimmt die STEP-Datei gleichen Namens, wenn es sie gibt.' }
     ],
-    see: ['view', 'step-export', 'open']
+    see: ['view', 'step-export', 'case', 'open']
   },
   {
     id: 'step-export', title: '3D-Modell für Fusion 360 & Co. (STEP)', group: 'Ansicht',
     summary: 'Platine mit allen Bauteilen als STEP-Datei – für Gehäusekonstruktion in Fusion 360, SolidWorks, FreeCAD.',
     body: [
-      { steps: ['Schritt **Ansicht** öffnen und warten, bis die echten 3D-Modelle geladen sind (Zeile unter „Echte 3D-Modelle verwenden").', 'Unter **Für die Gehäusekonstruktion** auf **Als STEP speichern (Fusion 360)** klicken und einen Dateinamen wählen.', 'In Fusion 360: **Datei → Hochladen** (eigenes Design) oder in einem offenen Design **Einfügen → In aktuelles Design einfügen**.'] },
-      { list: ['Die **Leiterplatte** ist ein exakter Volumenkörper: Kontur, Ausschnitte, Befestigungs- und Bauteilbohrungen als echte Zylinder, Langlöcher als Langloch. Maße lassen sich in Fusion direkt abgreifen.', 'Jedes **Bauteil** ist eine eigene Komponente mit seinem Bezeichner. Ist ein echtes 3D-Modell geladen (KiCad-Bibliothek, aus der Altium-Datei, EasyEDA, eigene Bibliothek), steckt genau dieses Modell unverändert drin – sonst ein Quader oder Zylinder in Gehäusegröße und -höhe.', 'Lage: x nach rechts, y nach oben, **Oberseite der Platine bei z = 0**, die Platine reicht nach unten bis −Dicke. Bauteile der Unterseite hängen nach unten.'] },
+      { steps: ['Schritt **Ansicht** öffnen und rechts den Reiter **Modelle** wählen und warten, bis die echten 3D-Modelle geladen sind.', 'Unter **Für die Gehäusekonstruktion** auf **Als STEP speichern (Fusion 360)** klicken und einen Dateinamen wählen.', 'In Fusion 360: **Datei → Hochladen** (eigenes Design) oder in einem offenen Design **Einfügen → In aktuelles Design einfügen**.'] },
+      { list: ['Die **Leiterplatte** ist ein exakter Volumenkörper: Kontur, Ausschnitte, Befestigungs- und Bauteilbohrungen als echte Zylinder, Langlöcher als Langloch. Maße lassen sich in Fusion direkt abgreifen.', 'Jedes **Bauteil** ist eine eigene Komponente mit seinem Bezeichner. Ist ein echtes 3D-Modell geladen (KiCad-Bibliothek, aus der Altium-Datei, EasyEDA, eigene Bibliothek), steckt genau dieses Modell unverändert drin – sonst ein Quader oder Zylinder in Gehäusegröße und -höhe.', 'Lage: x nach rechts, y nach oben, **Oberseite der Platine bei z = 0**, die Platine reicht nach unten bis −Dicke. Bauteile der Unterseite hängen nach unten.', 'Teile mit „nicht bestücken" sind enthalten. Die Dateiliste weist darauf hin.'] },
       { tip: 'Für die Gehäusekonstruktion zählen Höhen und Bohrungen: Die Ersatzquader nutzen die Höhe aus der Quelldatei oder dem Footprint-Namen. Bei hohen Bauteilen ohne Modell lohnt es, unter „Auswahl" ein STEP zuzuweisen.' },
+      { warn: 'STEP-Dateien aus Version 0.7.3 und älter zeigten Modelle auf der **Unterseite** falsch gedreht, wenn das Bauteil um 90° oder schräg saß. Wer danach ein Gehäuse gebaut hat, sollte die Datei neu erzeugen und vergleichen.' },
       { warn: 'Vias sind nicht gebohrt (das wären tausende Flächen ohne Nutzen fürs Gehäuse). Bohrungen, die sich überschneiden oder die Kante schneiden, lässt der Export weg und nennt ihre Anzahl.' }
     ],
     see: ['view', 'case']
+  },
+  {
+    id: 'kicad-export', title: 'Für KiCad speichern: Platine und Regeln', group: 'Bestellen',
+    summary: 'Zwei Dateien mit gleichem Namen: die Platine und die Projektdatei mit Regeln und Netzklassen.',
+    body: [
+      { steps: [
+        'Schritt **Stückliste & Export** öffnen.',
+        'Unter **Einzeldateien** auf **Für KiCad speichern (Platine und Regeln)** klicken.',
+        'Beide Dateien, `.kicad_pcb` und `.kicad_pro`, im selben Ordner lassen. Fehlt die Projektdatei, gelten in KiCad die Vorgaben statt deiner Regeln. Gibt es sie schon, fragt BoardLab vor dem Ersetzen.'
+      ] },
+      { list: [
+        'Geschrieben wird das Format von KiCad 8. Das Format von KiCad 9 kommt nur, wenn die Platine es braucht, zum Beispiel wegen einzelner offener Vias.',
+        'Pinnamen, Pads mit eigener Form je Lage, Sperrflächen und die Reihenfolge der Kupferflächen gehen mit.',
+        'Lagen, die KiCad nicht kennt, kommen auf User.1 bis User.9 und behalten dort ihren Namen.',
+        '**Es fehlen** eigene STEP-Modelle aus Altium und EasyEDA, Bauteilhöhen, Längengruppen und Stromangaben. Der Bericht am Knopf nennt jede Lücke.'
+      ] },
+      { tip: 'Beim Öffnen einer KiCad-Platine liest BoardLab die `.kicad_pro` mit gleichem Namen mit. Regeln aus einer `.kicad_dru` nennt es, wertet sie aber nicht aus.' }
+    ],
+    see: ['open', 'bom-fab', 'pin-names', 'layout-rules']
   },
   {
     id: 'case', title: 'Gehäuse zum Drucken', group: 'Ansicht',
@@ -306,8 +471,11 @@ export const TOPICS: HelpTopic[] = [
       { h: 'Was aus der Platine kommt' },
       { list: ['**Schale:** Wand 2,25 mm (5 Linien à 0,45 mm), Boden und Deckel 2 mm, 0,5 mm Spiel zur Platine, 2 mm Luft über dem höchsten Bauteil. Das sind Startwerte für FDM mit 0,4-mm-Düse – die Punkte neben den Feldern markieren sie.', '**Dome:** Jedes Befestigungsloch bekommt einen Dom. Die Platine liegt darauf, die Schraube geht von oben durch die Platine in einen Gewindeeinsatz oder als gewindeformende Schraube direkt in den Kunststoff. Rippen zum Boden sind abschaltbar.', '**Öffnungen:** USB, Hohlbuchse, RJ45, Stiftleisten und Klemmen an der Kante bekommen eine Öffnung in der Wand, LEDs ein Lichtloch oder einen Lichtleiter, Taster einen Durchbruch oder eine Tastenkappe. Jede Öffnung ist einzeln schaltbar und hat eine eigene Beschriftung.', '**Folgt der Platine:** Verschiebst du ein Bauteil im Layout, wandert seine Öffnung mit. Eigene Einstellungen bleiben am Bezeichner (z. B. J1) bzw. an der Lage des Lochs hängen und werden mit dem Projekt gespeichert.'] },
       { shot: 'gehaeuse-offen', caption: 'Offen: Deckel abgehoben, Öffnung J4 gewählt', marks: { 1: 'gewählte Öffnung', 2: 'Unterschale mit Platine, Deckel darüber', 3: 'Einstellungen der Öffnung: an/aus, Beschriftung, Spiel' } },
+      { h: 'Grundriss, Auflagen und Schrift' },
+      { list: ['**Grundriss**: automatisch, Rechteck oder Kontur der Platine. **Kantenfase** und Eckenradius sind einstellbar.', '**Platinen ohne Befestigungslöcher** liegen auf Rippen am Rand. Gegenstücke im Deckel halten sie unten. Ist am Rand zu wenig Platz, sagt BoardLab es.', '**Schrift neben den Öffnungen**: BoardLab graviert Namen wie USB-C oder den Netznamen in den Deckel, bei Klemmen je Pol einen. Jede Schrift lässt sich ändern oder abschalten. Fehlt der Platz, steht der Grund da.', '**Taschen für Gegenstecker**: Aussparungen außen für den Steckerkörper von USB und Hohlbuchse. Die Maße sind Richtwerte, das eigene Kabel nachmessen.'] },
+      { warn: 'Die Schraubsäulen des Deckels stehen jetzt außerhalb der Platinenecken. Ein Deckel aus einer älteren Version passt nicht auf eine neu gespeicherte Unterschale: beide Teile neu ausgeben und drucken.' },
       { h: 'Deckel' },
-      { list: ['**Verschraubt:** vier Schraubsäulen in den Ecken, Deckelschrauben von oben mit Senkung für den Kopf; Einsatz oder Kernloch wie bei den Domen.', '**Schnapphaken:** Haken innen an der Deckellippe, Fenster in der Wand. Ohne Stützmaterial druckbar; Spiel des Falzes einstellbar.', 'Deckel und Unterschale greifen mit einem **Falz** ineinander; der Deckel wird umgedreht gedruckt.'] },
+      { list: ['**Verschraubt:** vier Schraubsäulen außerhalb der Platinenecken, Deckelschrauben von oben mit Senkung für den Kopf; Einsatz oder Kernloch wie bei den Domen.', '**Schnapphaken:** Haken innen an der Deckellippe, Fenster in der Wand. Ohne Stützmaterial druckbar; Spiel des Falzes einstellbar.', 'Deckel und Unterschale greifen mit einem **Falz** ineinander; der Deckel wird umgedreht gedruckt.'] },
       { shot: 'gehaeuse-platine', caption: 'Platine: Gehäuse durchsichtig, Dom gewählt', marks: { 1: 'gewählter Dom', 2: 'Platine im durchsichtigen Gehäuse', 3: 'Loch, Dom und Aufnahme mit Maßen' } },
       { h: 'Gewindeeinsätze und Schrauben' },
       { p: 'Unter **Befestigungslöcher → Dome** steht die Tabelle der Einsätze. Bohrung, Länge und Mindestwand der CNC-Kitchen-Einsätze (M2, M2,5, M3, M3 kurz) stammen aus der Maßtabelle des Herstellers; die Bohrungen für Ruthex-Einsätze sind als **Startwert** markiert. Tasche unter dem Einsatz (1 mm), Fase (0,5 mm) und Boden unter dem Dom (0,8 mm) sind ebenfalls Startwerte. Schraubenköpfe nach ISO 4762, Durchgangslöcher nach ISO 273 (fein/mittel), Schraubenlänge aus den Normlängen 3 … 30 mm.' },
@@ -318,16 +486,16 @@ export const TOPICS: HelpTopic[] = [
       { list: ['**Lüftungsschlitze:** schlägt Reihen über warmen Bauteilen vor (aus der Thermik, sonst aus den Gehäusen der Leistungsbauteile). **Lüfter:** Ausschnitt mit Schraublöchern für 25, 30, 40, 50 oder 60 mm, mit Richtung, Spannung, Drehzahlklasse oder eigenen Datenblattwerten.', '**Beschriftung:** Strichschrift erhaben oder vertieft, wahlweise als eigener Körper für den Mehrfarbdruck.', '**Gummifuß-Mulden**, **Wandlaschen** zum Anschrauben, **Clip für Hutschiene TS 35** (eigenes Teil), **Zugentlastung** unter Klemmen.', '**Anbauteil aus STEP:** laden, mit „Fläche anklicken" auf eine Gehäusefläche setzen, verschieben, in 90°-Schritten drehen; vereinigt oder als eigenes Teil. Kollisionen mit Platine und Bauteilen erscheinen unter „Prüfungen".', '**Eigenes Gehäuse (STEP) prüfen:** ein fertiges Gehäuse über die Platine legen; Bauteile, die es schneiden, werden rot markiert.'] },
       { h: 'Wärme im Gehäuse' },
       { shot: 'gehaeuse-waerme', caption: 'Wärme im Gehäuse: Ergebnis, Vergleich und Wärmekarte', marks: { 1: 'Merkmal „Wärme im Gehäuse" mit Innenlufttemperatur', 2: 'Wärmekarte: Platine aus der Platinen-Thermik, Gehäuse je Fläche mit heißen Stellen an Domen', 3: 'Ergebnissatz', 4: 'Vergleich geschlossen / mit Schlitzen / mit Lüfter' } },
-      { p: 'BoardLab schätzt, wie warm es im geschlossenen Gehäuse wird – mit einem einfachen, nachvollziehbaren Wärmenetz statt einer Strömungssimulation. Die Leistung je Bauteil kommt aus dem Schritt **Thermik** (bzw. der Strom-/Lastrechnung, „Leistungen übernehmen"); fehlt sie, fragt die Tafel danach, statt zu raten.' },
-      { steps: ['Merkmal **Wärme im Gehäuse** anklicken. Die Ansicht springt auf „Offen" und färbt Platine und Gehäuse nach Temperatur.', '**Betriebsfall** wählen: Volllast (Leistungen aus der Thermik) oder typisch (eigener Wert je Bauteil; fehlende Werte werden erfragt und bis dahin mit Volllast gerechnet).', '**Umgebung** einstellen: 25 °C (Raum) oder 40 °C (Schaltschrank) oder eigener Wert. **Material** wählen – PLA, PETG, ABS, ASA, PC mit Wärmeleitfähigkeit und Erweichung samt Quelle.', 'Oben steht der **Ergebnissatz**, darunter der **Vergleich** geschlossen / mit Schlitzen / mit Lüfter (Vorschläge, wenn noch nichts gesetzt ist), die Temperaturen jedes warmen Bauteils mit seiner Grenze, die Wand- und Deckeltemperaturen und die Lüftung.', 'Unter **Vorschläge** steht, wie viel Öffnungsfläche für das **Ziel Innenluft** nötig ist und welcher Lüfter reicht.'] },
+      { p: 'BoardLab schätzt, wie warm es im Gehäuse wird, mit einem Wärmenetz statt einer Strömungssimulation. Die Leistung je Bauteil kommt aus dem Schritt **Strom & Wärme**. Fehlt sie, fragt die Tafel danach. 0 W heißt „gibt keine Wärme ab", ein leeres Feld heißt „nicht bekannt". „hält" steht nur da, wenn für alle üblicherweise warmen Bauteile eine Leistung bekannt ist.' },
+      { steps: ['Merkmal **Wärme im Gehäuse** anklicken. Die Ansicht springt auf „Offen" und färbt Platine und Gehäuse nach Temperatur.', '**Betriebsfall** wählen: Volllast (Leistungen aus Strom & Wärme) oder typisch (eigener Wert je Bauteil; fehlende Werte werden erfragt und bis dahin mit Volllast gerechnet).', '**Aufstellung** wählen: Tisch, Wand, Hutschiene oder frei. Auf dem Tisch gibt das Gehäuse weniger Wärme ab als frei hängend.', '**Umgebung** einstellen: 25 °C (Raum) oder 40 °C (Schaltschrank) oder eigener Wert. **Material** wählen – PLA, PETG, ABS, ASA, PC mit Wärmeleitfähigkeit und Erweichung samt Quelle.', 'Oben steht der **Ergebnissatz**, darunter der **Vergleich** geschlossen / mit Schlitzen / mit Lüfter (Vorschläge, wenn noch nichts gesetzt ist), die Temperaturen jedes warmen Bauteils mit seiner Grenze, die Wand- und Deckeltemperaturen und die Lüftung.', 'Unter **Vorschläge** steht, wie viel Öffnungsfläche für das **Ziel Innenluft** nötig ist und welcher Lüfter reicht.'] },
       { list: ['**Wärmeweg:** Bauteil → Platine (vorhandene Platinen-Thermik, Innenluft statt Umgebung) → Innenluft → Wand innen → Leitung durch den Kunststoff → Wand außen → Umgebung (freie Konvektion je Fläche und Lage, Strahlung mit ε = 0,9). Dazu Strahlung der Platine an Deckel und Boden, Leitung über die Dome zum Boden und ein direkter Weg Bauteil → Wand bei höchstens 5 mm Luftspalt.', '**Schlitze:** Kamineffekt Q = Cd·A*·√(2·g·H·ΔT/Ti) mit wirksamer Fläche aus Zu- und Abluft, Höhenunterschied und Ausflusszahl 0,6 (Annahme, einstellbar). Schlitze nur auf einer Höhe bringen kaum etwas – Zuluft unten, Abluft oben.', '**Lüfter:** Kennlinie linear zwischen Q_max und p_max. Ohne Datenblatt aus einer Tabelle je Baugröße (25–60 mm, je ein belegter Lüfter, andere Drehzahlklassen über die Ähnlichkeitsgesetze geschätzt); mit Datenblatt eigene Werte. Der Arbeitspunkt ergibt sich mit dem Widerstand der übrigen Öffnungen. Warnungen bei Kurzschluss-Strömung (Schlitze direkt neben dem Lüfter), Lüfter ohne Zu-/Abluft und zu kleinen Öffnungen.', '**Erweichung:** Warnung, wenn Wand, Deckel oder ein Dom näher als der eingestellte Abstand (Standard 15 K) an die Erweichung kommt (kleinerer Wert aus Glasübergang und HDT bei 0,45 MPa). Der Domkopf liegt an der Platine und wird so warm wie sie an der Stelle – oft die heißeste Kunststoffstelle.'] },
       { shot: 'gehaeuse-waerme-details', caption: 'Gehäuse, Lüftung und Prüfungen', marks: { 1: 'Wände innen/außen, Wärme je Fläche, heiße Stellen (Dome an der Platine)', 2: 'Lüftung: Durchsatz mit Formel bzw. Lüfter-Arbeitspunkt', 3: 'Prüfungen: Erweichung, Bauteilgrenzen, Lüftungsfehler' } },
-      { warn: 'Die Rechnung ist grob (Größenordnung ±20–30 % auf die Erwärmung): stationärer Endzustand, gut durchmischte Innenluft, Gehäuse frei stehend mit dem Deckel oben, Wände massiv (Füllgrad einstellbar), sonst dicht. Alle Annahmen stehen aufklappbar unter **Annahmen**, alle Kennwerte mit Quelle unter **Kennwerte und Quellen**. Für Grenzfälle am fertigen Gerät nachmessen.' },
+      { warn: 'Gegen vier gemessene Kunststoffgehäuse lag die Erwärmung zwischen 32 % zu niedrig und 19 % zu hoch. Die Innenluft ist ein Mittelwert, nahe an einem heißen Teil ist sie wärmer. Für warme Bauteile die Höchsttemperatur aus dem Datenblatt eintragen, sonst ist die Grenze nur geschätzt. Schmale gedruckte Schlitze lassen viel weniger Luft durch, als ihre Fläche vermuten lässt. Für Grenzfälle am fertigen Gerät nachmessen.' },
       { h: 'Ausgabe' },
       { list: ['**3MF:** alle Teile mit Namen und Farbe, in Drucklage auf einer 256-mm-Druckplatte verteilt; Schrift-Einlagen als eigener Körper im Teil.', '**STL** je Teil.', 'In **Stückliste & Export** stehen die Gehäuseteile mit Schrauben, Einsätzen, Füßen und geschätztem Filamentgewicht.'] },
       { warn: 'Alle Maße sind Startwerte für FDM-Drucker mit 0,4-mm-Düse. Drucker, Filament und Einstellungen streuen – das Passstück zeigt, ob Spiel und Bohrungen am eigenen Drucker passen.' }
     ],
-    see: ['view', 'step-export', 'thermal', 'bom-order']
+    see: ['view', 'step-export', 'thermal', 'accuracy', 'bom-order']
   },
 
   // ------------------------------------------------------------------ Schaltplan
@@ -339,7 +507,29 @@ export const TOPICS: HelpTopic[] = [
       { steps: ['**Bauteil …** (B) öffnet die Bibliothek. Symbol suchen, „In den Schaltplan setzen" wählen.', 'Das Symbol hängt am Mauszeiger: **R** dreht, **X** spiegelt, ein Klick setzt es ab. Esc beendet.', 'Mit **Auswahl** (S) ein Bauteil anklicken: rechts stehen Bezeichner, Wert und Footprint zum Ändern.', 'Ziehen verschiebt – angeschlossene Drähte gehen mit.', 'Ziehen auf freier Fläche spannt einen **Rahmen** auf und wählt alles darin. Die Ansicht verschiebst du mit der rechten oder mittleren Maustaste.'] },
       { tip: 'Ohne Footprint kann ein Bauteil nicht auf die Platine. Rechts unter „Auswahl" steht ein Knopf, der die Bibliothek zur Footprint-Wahl öffnet.' }
     ],
-    see: ['sch-wire', 'sch-blocks', 'sch-sync', 'library'], tour: 'design'
+    see: ['sch-print', 'sch-wire', 'sch-blocks', 'sch-sync', 'library'], tour: 'design'
+  },
+  {
+    id: 'sch-print', title: 'Schaltplan ansehen, drucken und als PDF speichern', group: 'Schaltplan',
+    summary: 'Netze hervorheben, durch die Bauteile blättern und den Plan auf A4 oder A3 ausgeben.',
+    body: [
+      { h: 'Ansehen' },
+      { list: [
+        'Ein Klick auf Draht, Fähnchen oder Versorgungszeichen hebt das Netz überall hervor. Esc hebt es auf.',
+        'Die Maus über einem Bauteil zeigt seine Angaben: Toleranz, Spannung, Dielektrikum, Leistung. Sie stammen aus Wert, Feldern oder Bestellnummer. Fehlt etwas, steht dort „unbekannt". Widersprechen sich Wert und Bestellnummer, wird das gemeldet.',
+        '**G** oder Doppelklick auf ein Bauteil zeigt es im Layout. **V** zeigt die Zeichnung über das ganze Fenster. **M** schaltet die Übersichtskarte, die es ab 25 Symbolen gibt.',
+        'Zeichen: Ring = Pin nicht angeschlossen, Kreuz = bewusst offen, Punkt = verbunden, Fähnchen = Netzname.'
+      ] },
+      { h: 'Drucken' },
+      { steps: [
+        '**Strg+P** oder den Druckknopf im Schaltplan drücken.',
+        'Papier **A4** oder **A3** wählen und die Aufteilung: **Je Blatt**, **Alles auf eine Seite** oder in Originalgröße auf mehrere Seiten.',
+        '**Farbig** oder **Schwarz** wählen und das Schriftfeld ausfüllen: Projekt, Bearbeiter, Datum, Revision. Es wird im Projekt gespeichert.',
+        '**Drucken …** oder **Als PDF speichern …**. Das PDF enthält Linien, keine Bildpunkte, und bleibt beim Vergrößern scharf.'
+      ] },
+      { warn: 'Der Dialog nennt die kleinste Schrift auf dem Papier und warnt unter 0,75 mm. Große Pläne passen dann nicht lesbar auf eine Seite A4: A3 nehmen oder je Blatt drucken. Für 1 : 1 am Drucker „Tatsächliche Größe" einstellen.' }
+    ],
+    see: ['sch-basics', 'shortcuts', 'release-bundle']
   },
   {
     id: 'sch-wire', title: 'Schaltplan: verdrahten, Netze benennen, Versorgung', group: 'Schaltplan',
@@ -353,24 +543,39 @@ export const TOPICS: HelpTopic[] = [
   },
   {
     id: 'sch-erc', title: 'Schaltplan-Prüfung: Pin-Arten, Versorgung, offene Pins', group: 'Schaltplan',
-    summary: 'Die Prüfung läuft beim Zeichnen mit und meldet, was elektrisch nicht zusammenpasst – ohne Zusatzsymbole wie in KiCad.',
+    summary: 'Die Prüfung läuft beim Zeichnen mit und meldet, was elektrisch nicht zusammenpasst – ohne Zusatzsymbole.',
     body: [
       { p: 'Rechts unter **Prüfung** steht jede Auffälligkeit als Zeile; ein Klick springt zur Stelle. Rot ist ein Fehler, gelb ein Hinweis. Die Liste aktualisiert sich bei jeder Änderung.' },
       { shot: 'sch-erc', caption: 'USB-C-Eingang und 3,3-V-Regler, noch nicht miteinander verbunden', marks: { 1: 'Prüfung: der Regler-Eingang +5V hat keine Quelle – die Buchse liefert VBUS', 2: 'Bezeichner neu nummerieren', 3: 'Die Stelle im Schaltplan: Klick auf die Zeile springt dorthin' } },
       { h: 'Was geprüft wird' },
       { list: [
         '**Pin-Arten gegeneinander:** zwei Ausgänge auf einem Netz, Ausgang gegen Versorgung, zwei Regler-Ausgänge zusammen, Gegentakt-Ausgang an einer Open-Collector-Leitung (Fehler); Ausgang mit bidirektionalem oder Tri-State-Pin (Hinweis). Je Netz erscheint eine Zeile mit den beiden Pins und ihrer Art.',
-        '**Versorgung ohne Quelle:** Ein Versorgungspin (VCC, VIN, GND …) hängt an einem Netz, an dem weder ein Regler-Ausgang noch ein Stecker, eine Batterie oder ein Prüfpunkt sitzt.',
-        '**Nur Eingänge:** Ein Netz verbindet ausschließlich Eingänge – niemand legt den Pegel fest.',
+        '**Versorgung ohne Quelle:** Ein Versorgungspin (VCC, VIN, GND …) hängt an einem Netz, an dem weder ein Regler-Ausgang noch ein Stecker, eine Klemme oder eine Batterie sitzt. Ein Prüfpunkt ist keine Quelle.',
+        '**Nur Eingänge:** Ein Netz verbindet ausschließlich Eingänge – niemand legt den Pegel fest. Prüfpunkte zählen nicht als Quelle. Hängt ein Kondensator daran, bleibt die Prüfung still.',
         '**Beschalteter NC-Pin:** Ein Pin, der laut Symbol frei bleiben muss, ist angeschlossen.',
         '**Offene Pins, einzelne Anschlüsse, lose Drähte, doppelte oder fehlende Bezeichner, fehlende Footprints.**'
       ] },
       { h: 'Kein PWR_FLAG nötig' },
-      { p: 'KiCad verlangt an jedem Versorgungsnetz ein Hilfssymbol, sonst gibt es Fehlermeldungen. BoardLab erkennt die Quelle selbst: **Stecker, Klemmen, Batterien und Prüfpunkte** speisen ihr Netz, und die Versorgung gilt als weitergereicht über **Sicherung, Drossel, Ferrit, Diode, Widerstand, Schalter, Brücke und Transistor** – also auch hinter einem Verpolschutz oder der Drossel eines Schaltreglers.' },
+      { p: 'Ein Hilfssymbol an der Versorgung brauchst du nicht. BoardLab erkennt die Quelle selbst: **Stecker, Klemmen und Batterien** speisen ihr Netz, und die Versorgung gilt als weitergereicht über **Sicherung, Drossel, Ferrit, Diode, Widerstand, Schalter, Brücke und Transistor** – also auch hinter einem Verpolschutz oder der Drossel eines Schaltreglers.' },
       { tip: 'Ein Pin, der absichtlich frei bleibt, bekommt mit **✕ offen** eine Marke – dann meldet ihn die Prüfung nicht mehr.' },
       { warn: 'Die Prüfung stützt sich auf die Pin-Arten aus der Bibliothek. Sind sie dort falsch eingetragen (häufig bei „passiv" gezeichneten Reglern), kann eine Meldung fehlen. Das Datenblatt bleibt maßgeblich.' }
     ],
-    see: ['sch-wire', 'sch-connect', 'sch-number', 'checks']
+    see: ['pin-names', 'sch-wire', 'sch-connect', 'sch-number', 'checks']
+  },
+  {
+    id: 'pin-names', title: 'Pinnamen: woher sie kommen und warum sie zählen', group: 'Schaltplan',
+    summary: 'Viele Prüfungen brauchen die Namen der Anschlüsse (VIN, SW, GND). Nicht jede Datei enthält sie.',
+    body: [
+      { p: 'Mit Schaltplan gelten dessen Pinnamen. Ohne Schaltplan nimmt BoardLab die Namen aus der Platinendatei, soweit sie darin stehen.' },
+      { list: [
+        '**Enthalten** in KiCad, EasyEDA Pro, PADS und P-CAD, wenn das Programm sie mitgeschrieben hat.',
+        '**Nicht enthalten** in Altium-Platinen, EasyEDA Standard und einer EAGLE-Platine allein.',
+        'Beim KiCad-Export stehen die Pinnamen wieder an den Pads.'
+      ] },
+      { p: 'Fehlt ein Name, bleibt er leer. Dann helfen nur Bauteile, deren Belegung in BoardLab hinterlegt ist. Alles andere steht in der Prüfung als „nicht geprüft".' },
+      { warn: 'Die Polung von Dioden ohne Pinnamen ist eine Annahme und als solche gekennzeichnet. „Pad 1 = Kathode" stimmt bei EasyEDA-Bauteilen nicht immer. Im Zweifel die Belegung im Datenblatt nachsehen.' }
+    ],
+    see: ['checks', 'check-open', 'measure', 'open']
   },
   {
     id: 'sch-number', title: 'Bezeichner neu nummerieren', group: 'Schaltplan',
@@ -461,7 +666,7 @@ export const TOPICS: HelpTopic[] = [
     summary: 'Änderungen sauber übertragen: neue und überzählige Bauteile, Werte, Bauformen, umbenannte Netze, Pads in anderen Netzen.',
     body: [
       { p: 'Statt blind zu überschreiben, zeigt BoardLab zuerst jede Abweichung als eigene Zeile. Nur angehakte Zeilen werden übernommen.' },
-      { list: ['**hinzufügen** – Bauteil steht im Schaltplan, fehlt auf der Platine. Es landet rechts neben der Platine.', '**entfernen** – Bauteil liegt nur auf der Platine. Standardmäßig **nicht** angehakt, weil das oft Absicht ist (Befestigungslöcher, Testpunkte, Logos).', '**Wert** und **Bauform** – mit **→ Platine** gilt der Schaltplan, mit **→ Schaltplan** wird der Schaltplan an die Platine angepasst (Rückannotation). Eine getauschte Bauform sitzt an derselben Stelle, mit gleicher Drehung und Seite.', '**Netz umbenennen** – alle Pads eines Netzes heißen jetzt anders. Leiterbahnen, Vias und Flächen bleiben angeschlossen, nichts muss neu verlegt werden.', '**Pads in ein anderes Netz** – einzelne Pins wurden umverdrahtet. Hängt an einem solchen Pad eine Leiterbahn, die sonst nirgends hinführt, wandert sie mit. Verbindet sie dagegen noch Pads des alten Netzes, ist die Zeile rot markiert: Das Kupfer bleibt, wie es ist, und die Regelprüfung zeigt die Stelle als Kurzschluss – diese Bahn neu führen.'] },
+      { list: ['**hinzufügen** – Bauteil steht im Schaltplan, fehlt auf der Platine. Es landet rechts neben der Platine.', '**entfernen** – Bauteil liegt nur auf der Platine. Standardmäßig **nicht** angehakt, weil das oft Absicht ist (Befestigungslöcher, Testpunkte, Logos).', '**Wert** und **Bauform** – mit **→ Platine** gilt der Schaltplan, mit **→ Schaltplan** wird der Schaltplan an die Platine angepasst (Rückannotation). Eine getauschte Bauform sitzt an derselben Stelle, mit gleicher Drehung und Seite.', '**Netz umbenennen** – alle Pads eines Netzes heißen jetzt anders. Leiterbahnen, Vias und Flächen bleiben angeschlossen, nichts muss neu verlegt werden.', '**Pads in ein anderes Netz** – einzelne Pins wurden umverdrahtet. Hängt an einem solchen Pad eine Leiterbahn, die sonst nirgends hinführt, wandert sie mit. Verbindet sie dagegen noch Pads des alten Netzes, ist die Zeile rot markiert: Bahnen, Vias und Flächen gehen mit der Mehrheit ihrer Pads. Wo Kupfer danach zwei Netze verbindet, nennt es ein Hinweis, und die Regelprüfung zeigt einen Kurzschluss. Diese Bahn neu führen.', 'Netzklasse, Strom, Farbe, Längengruppe und Differenzpaar ziehen beim Umbenennen mit. Zwei vertauschte Netze lassen sich nur zusammen übernehmen.'] },
       { tip: 'Strg+Z im Layout oder Schaltplan nimmt den ganzen Abgleich in einem Schritt zurück.' },
       { warn: 'Pins ohne passendes Pad (z. B. Symbol mit Pins A/K, Footprint mit 1/2) stehen unter der Liste. Dann passt Symbol und Footprint nicht zusammen – im Schaltplan den richtigen Footprint wählen.' }
     ],
@@ -471,18 +676,30 @@ export const TOPICS: HelpTopic[] = [
   // ------------------------------------------------------------------ Layout
   {
     id: 'layout', title: 'Layout: Überblick', group: 'Layout',
-    summary: 'Werkzeuge oben, Lagen und Regelprüfung rechts, Hinweiszeile unten.',
+    summary: 'Links die Tafel mit Eigenschaften, Anzeige und Netzen, unten die Werkzeuge, rechts die Regelprüfung.',
     body: [
-      { shot: 'layout', caption: 'Der Layout-Editor', marks: { 1: 'Werkzeuge: Auswahl, Leiterbahn, Via, Fläche, Umriss, Bauteil', 2: 'Platine: rot = oben, blau = unten, weiße Linien = offene Verbindungen', 3: 'Lagen ein- und ausblenden, aktive Lage wählen', 4: 'Regelprüfung – ein Klick springt zur Stelle', 5: 'Hinweiszeile: sagt, was das Werkzeug gerade erwartet' } },
-      { list: ['Die **aktive Lage** (rechts mit „aktiv" markiert) ist die, auf der neu verlegt wird.', 'Weiße dünne Linien sind **offene Verbindungen** (Luftlinien): Diese Pads gehören zusammen, sind aber noch nicht verbunden.', 'Kreise mit Strich markieren **Regelverstöße**.', 'Die Zeile unten erklärt immer das gewählte Werkzeug.', 'Netze und Netzklassen können eine eigene **Farbe** bekommen; dann sind ihre Bahnen, Flächen und Luftlinien in dieser Farbe gezeichnet. Alle Netze auf einen Blick zeigt die **Netzübersicht** (Knopf „Netze" oder N).'] }
+      { shot: 'layout-editor', caption: 'Das Layout mit der Demo-Platine', marks: { 1: 'Tafel links: Eigenschaften (E), Anzeige (A), Netze (N)', 2: 'Aktive Lage, Bahnbreite mit Herkunft, Verhalten beim Verlegen, Raster', 3: 'Werkzeuge mit ihren Tasten', 4: 'Statuszeile: Werkzeug, Auswahl, Hinweis, offene Verbindungen, Speicherstand', 5: 'Regelprüfung, Feinschliff und Kupferflächen' } },
+      { list: [
+        '**Eigenschaften** zeigt die Daten der Auswahl. **Anzeige** schaltet Lagen und Objekte ein und aus. **Netze** ist die Netzübersicht. Dieselbe Taste schließt die Tafel. Ihre Breite ziehst du am Rand; Doppelklick stellt sie zurück.',
+        'Oben stehen die **aktive Lage**, die **Bahnbreite**, das **Verhalten beim Verlegen** und das **Raster**.',
+        'Rot ist Kupfer oben, Blau ist Kupfer unten. Weiße dünne Linien sind **offene Verbindungen**.',
+        '**J** springt zur nächsten offenen Verbindung, Umschalt+J zur vorigen. Ein Klick auf „n offen" in der Statuszeile tut dasselbe.',
+        'Ausgeblendetes und Gesperrtes nennt die Statuszeile in Gelb. Offene Verbindungen werden auch gezählt, wenn die Luftlinien ausgeschaltet sind.'
+      ] },
+      { h: 'Auswählen' },
+      { list: [
+        'Rahmen nach **rechts** ziehen: gewählt wird nur, was ganz darin liegt. Rahmen nach **links** ziehen: auch, was er berührt.',
+        'Ein Klick auf eine Bahn wählt die **ganze Bahn** oder nur einen **Abschnitt**, je nach Einstellung unter **Anzeige**. Alt+Klick tut das jeweils andere.',
+        'Der **Auswahlfilter** legt fest, was sich überhaupt anklicken lässt.'
+      ] }
     ],
-    see: ['layout-move', 'layout-route', 'layout-drc', 'layout-nets', 'shortcuts'], tour: 'route'
+    see: ['layout-move', 'layout-route', 'layout-drc', 'layout-layers', 'layout-nets', 'shortcuts'], tour: 'route'
   },
   {
     id: 'layout-move', title: 'Bauteile platzieren und verschieben', group: 'Layout',
     summary: 'Mit „Auswahl" anklicken und ziehen; R dreht, W wechselt die Seite.',
     body: [
-      { steps: ['Werkzeug **Auswahl** (S).', 'Bauteil anklicken und ziehen. Die Luftlinien zeigen, wohin es verbunden wird – so platzieren, dass sie kurz sind und sich wenig kreuzen.', '**R** dreht um 90°, **W** setzt das Bauteil auf die andere Seite.', 'Ziehen im Leeren spannt einen **Rahmen** auf und wählt mehrere Teile.', 'Rechts unter „Auswahl" lassen sich Position, Drehung und die Netze der Pads eintragen.'] },
+      { steps: ['Werkzeug **Auswahl** (S).', 'Bauteil anklicken und ziehen. Die Luftlinien zeigen, wohin es verbunden wird – so platzieren, dass sie kurz sind und sich wenig kreuzen.', '**R** dreht um 90°, **W** setzt das Bauteil auf die andere Seite.', 'Ziehen im Leeren spannt einen **Rahmen** auf: nach rechts nur, was ganz darin liegt, nach links auch, was er berührt.', 'In der Tafel **Eigenschaften** (E) lassen sich Position, Drehung und die Netze der Pads eintragen.'] },
       { tip: 'Schon verlegte Leiterbahnen bleiben beim Verschieben am Pad hängen und werden mitgezogen.' },
       { tip: 'Zuerst Stecker und alles mit fester Lage setzen, dann die großen ICs, zuletzt die Kleinteile dicht an ihre Pins.' }
     ],
@@ -492,17 +709,16 @@ export const TOPICS: HelpTopic[] = [
     id: 'layout-route', title: 'Leiterbahnen verlegen', group: 'Layout',
     summary: 'Auf ein Pad klicken, Knicke setzen, auf dem Ziel beenden – die Bahn weicht fremdem Kupfer aus.',
     body: [
-      { shot: 'route', caption: 'Einstellungen zum Verlegen', marks: { 1: 'Werkzeug „Leiterbahn"', 2: 'Raster und Leiterbahnbreite', 3: 'Größe neuer Vias', 4: '„Hindernissen ausweichen" – die Bahn hält den Regelabstand von selbst' } },
       { steps: ['Werkzeug **Leiterbahn** (L).', 'Auf ein **Pad**, ein Via oder eine vorhandene Bahn klicken. Die Ziele desselben Netzes bekommen einen weißen Ring. Oder einfach **frei auf die Platine** klicken – siehe unten „Frei ziehen“.', 'Jeder Klick setzt einen **Knick**. **K** wechselt, ob erst gerade oder erst schräg gelaufen wird.', '**V** setzt ein Via und wechselt die Lage.', '**Ohne Via-Setzen:** Liegt das Ziel auf der anderen Lage (z. B. ein SMD-Pad unten oder das Ende einer Bahn unten), einfach darauf klicken. Die Vorschau zeigt vorher, wo das Via hinkommt: bei einer Bahn direkt auf ihr Ende, sonst nahe am Ziel auf einem freien Platz. Ein roter Ring heißt: kein Platz für ein Via.', '**+ / −** ändert die Breite ab dem nächsten Knick – so kann eine Bahn unterwegs breiter oder schmaler werden.', 'Ein Klick auf ein **Ziel** beendet die Bahn. Esc oder Rechtsklick bricht ab.'] },
       { p: '**Frei ziehen (ohne Netz beginnen):** Ein Klick ins Freie, auf ein Pad ohne Netz oder auf eine Bahn ohne Netz beginnt eine Bahn mit eigenem Netz **„Frei-1“**, „Frei-2“ … So prüft die Regelprüfung sie schon jetzt gegen alles andere Kupfer. Endet die Bahn auf einem Pad, Via oder einer Bahn **mit Netz**, übernimmt der ganze Zug dieses Netz. Umgekehrt geht eine frei gezogene Bahn, auf der eine normale Bahn endet, im Netz dieser Bahn auf. Strg+Z nimmt jeden Schritt zurück.' },
       { p: 'Endet oder beginnt eine breite Bahn in einem **kleinen Pad**, wird das letzte Stück von selbst schmal (Einschnürung, siehe „Leiterbahnbreite ändern").' },
-      { p: 'Mit **Fremde Bahnen wegschieben** (Push-and-Shove) räumt die neue Bahn fremde Leiterbahnen im Regelabstand zur Seite – siehe eigenes Thema. Geht das nicht, greift **Hindernissen ausweichen**.' },
-      { p: 'Mit **Hindernissen ausweichen** sucht BoardLab den kürzesten Weg um fremdes Kupfer herum. Wird die Vorschau **rot**, gibt es auf dieser Lage keinen Weg: Ein Klick setzt die Bahn dann **nicht**, damit kein Kurzschluss entsteht. Mit V die Lage wechseln – oder mit **Strg+Klick** bewusst trotzdem setzen.' },
+      { p: 'Oben steht das **Verhalten beim Verlegen**: **Wegschieben** räumt fremde Bahnen zur Seite und läuft sonst außen herum. **Ausweichen** läuft nur außen herum. **Nur wegschieben** weicht nicht aus. **Frei** nimmt den direkten Weg ohne Rücksicht auf fremdes Kupfer, Verstöße meldet dann nur die Regelprüfung.' },
+      { p: 'Beim Ausweichen sucht BoardLab den kürzesten Weg um fremdes Kupfer herum. Wird die Vorschau **rot**, gibt es auf dieser Lage keinen Weg: Ein Klick setzt die Bahn dann **nicht**, damit kein Kurzschluss entsteht. Mit V die Lage wechseln – oder mit **Strg+Klick** bewusst trotzdem setzen.' },
       { p: 'Bahnen laufen nur **waagerecht, senkrecht oder im 45°-Winkel**. Wird ein Bauteil verschoben, bekommt eine gedehnte Bahn einen 45°-Knick statt eines schiefen Stücks. Andere Winkel lassen sich unter „Regeln und Netzklassen" freischalten.' },
       { p: 'Ein **Via** setzt BoardLab nur dort, wo es den Abstand zu fremdem Kupfer, zu Bohrungen und zur Kante hält; sonst steht unten der Grund. Strg+Klick setzt es trotzdem.' },
       { h: 'Mehrere Bahnen parallel' },
       { p: 'Mit **Umschalt+Klick** mehrere Startpads sammeln, dann ohne Umschalt weiterklicken: Die Bahnen laufen als Bündel im eingestellten Abstand.' },
-      { tip: 'Die Breite „wie im Netz üblich" übernimmt die Breite, die das Netz schon hat – oder die der Netzklasse.' }
+      { tip: 'Oben neben der Breite steht ihre Herkunft: eigene, wie Netz, Netzklasse, wie Platine, Regel, Standard oder diese Bahn.' }
     ],
     see: ['layout-shove', 'layout-open', 'layout-rules', 'layout-current', 'layout-pour'], tour: 'route'
   },
@@ -510,8 +726,7 @@ export const TOPICS: HelpTopic[] = [
     id: 'layout-width', title: 'Leiterbahnbreite ändern, ganzen Pfad wählen, Einschnürung', group: 'Layout',
     summary: 'Klick auf eine Bahn wählt den ganzen Pfad bis zu den Pads; Breite per Knopf, Zahl oder + / −.',
     body: [
-      { shot: 'layout-width', caption: 'Ein Klick hat den ganzen Pfad gewählt', marks: { 1: 'Gewählter Pfad – weiß, über Vias hinweg', 2: 'Stücke, Länge und Breite des Pfads', 3: 'Breite mit einem Klick setzen', 4: 'Eigene Breite eintippen (Enter)' } },
-      { steps: ['Werkzeug **Auswahl** (S), dann auf eine Leiterbahn klicken. Gewählt wird der **ganze Pfad** von Pad zu Pad – auch über Vias auf die andere Lage, solange er sich nicht verzweigt.', 'Rechts unter „Auswahl" einen Wert anklicken (0,15 bis 3 mm) oder eine eigene Breite eintippen.', '**+ / −** macht die gewählten Bahnen eine Stufe breiter oder schmaler.', 'Nur ein Stück ändern: mit **Umschalt+Klick** einzelne Stücke wählen.'] },
+      { steps: ['Werkzeug **Auswahl** (S), dann auf eine Leiterbahn klicken. Steht unter **Anzeige** die Auswahl auf **Ganze Bahn**, ist der ganze Pfad von Pad zu Pad gewählt, auch über Vias, solange er sich nicht verzweigt. Bei **Abschnitte und Ecken** ist es nur das Stück. Alt+Klick tut das jeweils andere.', 'In der Tafel **Eigenschaften** (E) einen Wert anklicken (0,15 bis 3 mm) oder eine eigene Breite eintippen.', '**+ / −** macht die gewählten Bahnen eine Stufe breiter oder schmaler.', 'Nur ein Stück ändern: mit **Umschalt+Klick** einzelne Stücke wählen.'] },
       { p: 'Beim **Verlegen** ändert **+ / −** die Breite ab dem nächsten Knick. Eine Bahn kann so unterwegs breiter oder schmaler werden, z. B. breit am Stecker und schmal zwischen den IC-Pins.' },
       { h: 'Einschnürung am kleinen Pad' },
       { p: 'Endet eine breite Bahn in einem Pad, das schmaler ist als sie, läuft sie bis kurz vor das Pad in voller Breite und das **letzte Stück schmal** hinein (höchstens 80 % der kleineren Pad-Seite, nie unter der Mindestbreite). Das gilt auch am Anfang. Die Vorschau zeigt es schon vor dem Klick, unten steht, wie schmal es wird.' },
@@ -521,12 +736,15 @@ export const TOPICS: HelpTopic[] = [
   },
   {
     id: 'layout-view', title: 'Ansicht drehen und von unten ansehen', group: 'Layout',
-    summary: '⟳ 90° dreht die Ansicht, „Ansicht: unten" zeigt die Platine gespiegelt von unten – die Platine selbst bleibt unverändert.',
+    summary: 'Die Knöpfe oben links drehen die Ansicht oder zeigen die Platine von unten. Die Platine selbst bleibt unverändert.',
     body: [
-      { shot: 'layout-view', caption: 'Gedreht und von unten gesehen', marks: { 1: 'Ansicht um 90° drehen', 2: 'Von unten ansehen (gespiegelt)', 3: 'Untere Lage oben, unterer Druck violett', 4: 'Aktive Lage wechselt auf unten' } },
-      { steps: ['**⟳ 90°** dreht die Ansicht im Uhrzeigersinn, z. B. um Beschriftung bequem zu setzen. Daneben steht der Winkel.', '**Ansicht: oben/unten** dreht die Platine um wie in der Hand: alles erscheint **gespiegelt**, die untere Kupferlage und der untere Bestückungsdruck liegen obenauf, die untere Lage wird aktiv.', 'Zurück mit denselben Knöpfen. **Einpassen** passt die gedrehte Ansicht ins Fenster.'] },
-      { p: 'Es ändert sich nur die **Ansicht** – Koordinaten, Gerber-Daten und Bestückung bleiben gleich. Verlegen, Auswählen, Ziehen und Zoomen funktionieren in jeder Lage der Ansicht wie gewohnt.' },
-      { tip: 'Der untere Bestückungsdruck ist violett, der obere weiß – so sieht man auch in der Ansicht von unten sofort, auf welcher Seite ein Text steht.' }
+      { steps: [
+        'Der Drehpfeil oben links dreht die Ansicht um 90° im Uhrzeigersinn.',
+        '**Von unten ansehen** wendet die Platine wie in der Hand: Alles erscheint gespiegelt, die untere Kupferlage liegt obenauf und wird aktiv.',
+        'Zurück mit denselben Knöpfen. **Einpassen** (F) zeigt wieder die ganze Platine.'
+      ] },
+      { p: 'Es ändert sich nur die **Ansicht**. Koordinaten, Gerber-Daten und Bestückung bleiben gleich. Verlegen, Auswählen und Zoomen funktionieren in jeder Lage.' },
+      { tip: 'Der untere Bestückungsdruck ist violett, der obere weiß. So siehst du auch von unten, auf welcher Seite ein Text steht.' }
     ],
     see: ['layout-layers', 'layout-move', 'layout-route']
   },
@@ -534,8 +752,8 @@ export const TOPICS: HelpTopic[] = [
     id: 'layout-shove', title: 'Fremde Bahnen wegschieben (Push-and-Shove)', group: 'Layout',
     summary: 'Beim Verlegen weichen vorhandene Leiterbahnen anderer Netze im Regelabstand zur Seite – immer im 45°-Raster.',
     body: [
-      { steps: ['Werkzeug **Leiterbahn** (L), rechts **Fremde Bahnen wegschieben** einschalten (Standard).', 'Einfach durch eine Gasse ziehen, in der schon Bahnen liegen: Die Vorschau zeigt, wohin sie ausweichen (gestrichelt), ihre alte Lage wird ausgeblendet.', 'Klick setzt die neue Bahn **und** übernimmt die verschobenen. **Strg+Z** nimmt beides in einem Schritt zurück.'] },
-      { list: ['Geschoben werden ganze **Leiterbahnzüge** zwischen Pads, Vias und Abzweigen. Ihre Enden bleiben an den Pads, nur das Stück neben der neuen Bahn macht einen 45°-Bogen.', 'Wer geschoben wird, schiebt weiter (bis zu vier Bahnen hintereinander).', '**Pads, Vias und die Platinenkante** bewegen sich nie. Müsste eine Bahn dorthin ausweichen, quer über die neue Bahn springen oder sitzt ihr Pad direkt daneben, wird nicht geschoben – dann gilt „Hindernissen ausweichen" (Weg außen herum) oder die Vorschau wird rot.', 'Der Abstand richtet sich nach den Regeln und Netzklassen beider Netze.'] },
+      { steps: ['Werkzeug **Leiterbahn** (L), oben beim Verhalten **Wegschieben** wählen (Standard).', 'Einfach durch eine Gasse ziehen, in der schon Bahnen liegen: Die Vorschau zeigt, wohin sie ausweichen (gestrichelt), ihre alte Lage wird ausgeblendet.', 'Klick setzt die neue Bahn **und** übernimmt die verschobenen. **Strg+Z** nimmt beides in einem Schritt zurück.'] },
+      { list: ['Geschoben werden ganze **Leiterbahnzüge** zwischen Pads, Vias und Abzweigen. Ihre Enden bleiben an den Pads, nur das Stück neben der neuen Bahn macht einen 45°-Bogen.', 'Wer geschoben wird, schiebt weiter (bis zu vier Bahnen hintereinander).', '**Pads, Vias und die Platinenkante** bewegen sich nie. Müsste eine Bahn dorthin ausweichen, quer über die neue Bahn springen oder sitzt ihr Pad direkt daneben, wird nicht geschoben – dann läuft die Bahn außen herum (Weg außen herum) oder die Vorschau wird rot.', 'Der Abstand richtet sich nach den Regeln und Netzklassen beider Netze.'] },
       { tip: 'Kreuzt die neue Bahn eine vorhandene, lässt sich das durch Schieben nicht lösen – mit V die Lage wechseln.' }
     ],
     see: ['layout-route', 'layout-rules'], tour: 'route'
@@ -547,7 +765,7 @@ export const TOPICS: HelpTopic[] = [
       { steps: ['Rechts den Abschnitt **Offene Verbindungen** aufklappen. Er listet die Netze, denen noch etwas fehlt.', '**verlegen** neben einem Netz verlegt genau dieses – auf dem kürzesten freien Weg, bei Bedarf mit Vias.', '**Alle … Netze verlegen** geht vor wie von Hand: breite Netze zuerst, dann die Masse-Pads an die Fläche anbinden, dann die Signale, zuletzt die Reste der Masse. Bleibt etwas offen, rücken diese Netze nach vorn und es wird bis zu dreimal neu verlegt.', 'Was danach offen bleibt, hat keinen freien Weg: von Hand verlegen, Bauteile umstellen oder den Autorouter nehmen.'] },
       { h: 'Fortschritt, Abbrechen, Stoppen und behalten' },
       { p: '**verlegen**, **Alle … Netze verlegen** und „Lagen übernehmen + neu verlegen“ rechnen im Hintergrund. Ein Fenster zeigt den Schritt, das Netz, den Durchgang und wie viele Verbindungen im bisher besten Durchgang offen blieben. Die Platine ist so lange gesperrt.' },
-      { shot: 'layout-routejob', caption: '„Alle 23 Netze verlegen“ auf der Demo-Platine ohne Leiterbahnen, im zweiten Durchgang', marks: { 1: 'Was gerechnet wird, darunter der Fortschritt über alle Durchgänge', 2: 'Schritt, gerade verlegtes Netz und die Zeit seit dem Start', 3: 'Durchgang und wie viele Verbindungen im bisher besten offen blieben', 4: 'Stoppen und behalten übernimmt den besten Zwischenstand', 5: 'Abbrechen (Esc) lässt die Platine, wie sie war' } },
+      { shot: 'layout-routejob', caption: '„Alle 26 Netze verlegen“ auf der Demo-Platine ohne Leiterbahnen, im zweiten Durchgang', marks: { 1: 'Was gerechnet wird, darunter der Fortschritt über alle Durchgänge', 2: 'Schritt, gerade verlegtes Netz und die Zeit seit dem Start', 3: 'Durchgang und wie viele Verbindungen im bisher besten offen blieben', 4: 'Stoppen und behalten übernimmt den besten Zwischenstand', 5: 'Abbrechen (Esc) lässt die Platine, wie sie war' } },
       { list: ['**Abbrechen** oder **Esc** beendet die Rechnung – die Platine bleibt unverändert.', '**Stoppen und behalten** übernimmt den besten Zwischenstand. Der Knopf wird frei, sobald es einen gibt.', 'Während der Rechnung bleiben Rechner, Assistent, Hilfe und Befehlspalette bedienbar.', 'Wer das Layout verlässt, bricht die Rechnung ab – die Platine bleibt unverändert, eine Meldung weist darauf hin.'] },
       { h: 'Pads an die Fläche anbinden' },
       { p: 'Hat ein Netz eine Kupferfläche auf der anderen Lage (typisch: Masse unten), bekommt mit **…-Pads an Fläche anbinden** jedes SMD-Pad eine kurze Zuleitung und ein Via. Gesetzt wird nur, wo beides den Regelabstand hält – und möglichst so, dass die Nachbarpins ihren Weg nach außen behalten. Pads ohne Platz werden genannt.' },
@@ -568,6 +786,20 @@ export const TOPICS: HelpTopic[] = [
     see: ['layout-finish', 'layout-labels', 'emc']
   },
   {
+    id: 'blind-vias', title: 'Sacklöcher und verdeckte Vias', group: 'Layout',
+    summary: 'Vias, die nicht durch die ganze Platine gehen: Einlesen, Rechnen und Fertigungsdaten beherrscht BoardLab, bestellen kannst du sie nur als HDI-Auftrag.',
+    body: [
+      { p: 'Ein **Sackloch** verbindet eine Außenlage mit einer Innenlage. Ein **verdecktes Via** verbindet nur Innenlagen. BoardLab übernimmt sie aus KiCad, Altium und den anderen lesbaren Formaten mit ihren Lagen.' },
+      { list: [
+        'Regelprüfung, Kriechstrecken, Strom und Wärme rechnen das Via nur auf den Lagen, die es wirklich verbindet.',
+        'Im **Röntgenbild** der 3D-Ansicht sind sie violett.',
+        'In den Fertigungsdaten bekommt jede Lagenspanne eine eigene Bohrdatei.'
+      ] },
+      { warn: 'JLCPCB fertigt sie nur im HDI-Auftrag: Sacklöcher mit 0,075 bis 0,15 mm, verdeckte Vias mit 0,1 bis 0,55 mm Bohrung (abgelesen am 25.12.2026). Die Bestellampel weist darauf hin. Für normale Platinen bis vier Lagen sind durchgehende Vias billiger und genügen fast immer.' }
+    ],
+    see: ['layout-pour', 'current-vias', 'bom-order', 'view']
+  },
+  {
     id: 'layout-outline', title: 'Platinenumriss – auch frei geformt aus SVG oder DXF', group: 'Layout',
     summary: 'Rechteck, abgerundet, frei gezeichnet oder aus einer Zeichnung übernommen.',
     body: [
@@ -578,10 +810,10 @@ export const TOPICS: HelpTopic[] = [
     see: ['layout-fillet', 'layout-finish', 'bom-fab']
   },
   {
-    id: 'layout-fillet', title: 'Ecken abrunden – mit Radius wie im CAD', group: 'Layout',
+    id: 'layout-fillet', title: 'Ecken abrunden', group: 'Layout',
     summary: 'Jede Ecke von Umriss und Ausschnitten mit einem Radius runden, ändern oder wieder spitz machen.',
     body: [
-      { steps: ['Im Werkzeug **Auswahl** auf eine Ecke der Platine klicken – am Umriss oder an einem Ausschnitt. Ein kleines Fenster fragt: **Nur diese Ecke** oder **Alle Ecken**.', 'An der Ecke erscheint ein Maßfeld wie in Fusion: **Radius eintippen** – die Rundung ist sofort gestrichelt zu sehen. Oder den **Griff** an der Bogenmitte schräg nach innen ziehen, wie eine Bildecke in Word.', 'Solange noch nicht bestätigt ist: **weitere Ecken anklicken**, sie bekommen denselben Radius. **Strg+Klick** auf eine gewählte Ecke wählt sie wieder ab – wie beim Abrunden in Fusion und Inventor.', '**Enter** oder ✓ übernimmt alles in einem Schritt, **Esc** bricht ab. Strg+Z nimmt es zurück.'] },
+      { steps: ['Im Werkzeug **Auswahl** auf eine Ecke der Platine klicken – am Umriss oder an einem Ausschnitt. Ein kleines Fenster fragt: **Nur diese Ecke** oder **Alle Ecken**.', 'An der Ecke erscheint ein Maßfeld: **Radius eintippen** – die Rundung ist sofort gestrichelt zu sehen. Oder den **Griff** an der Bogenmitte schräg nach innen ziehen, wie eine Bildecke in Word.', 'Solange noch nicht bestätigt ist: **weitere Ecken anklicken**, sie bekommen denselben Radius. **Strg+Klick** auf eine gewählte Ecke wählt sie wieder ab.', '**Enter** oder ✓ übernimmt alles in einem Schritt, **Esc** bricht ab. Strg+Z nimmt es zurück.'] },
       { shot: 'layout-fillet', caption: 'Alle Ecken gewählt, Radius 6 mm eingetippt, die Ecke unten rechts mit Strg+Klick abgewählt', marks: { 1: 'Maßfeld an der Ecke: Radius, Zahl der Ecken, größter möglicher Radius, ✓ übernimmt', 2: 'Abgewählte Ecke (Strg+Klick) – sie bleibt, wie sie ist', 3: 'Vorschau der neuen Kontur, gestrichelt; Griffe an den Bogenmitten zum Ziehen' } },
       { p: 'Rechts unter **Ecken abrunden** gibt es weiter **Alle Ecken runden** mit einem festen Radius. Der Höchstwert im Maßfeld berücksichtigt, dass sich zwei gewählte Nachbarecken die Kante dazwischen teilen.' },
       { list: ['**Radius ändern:** Klick auf eine schon runde Ecke ersetzt die alte Rundung durch den neuen Radius – auch bei Rundungen aus „Rechteck setzen" oder aus einer DXF.', '**Wieder spitz:** runde Ecke anklicken und Radius 0 eintippen.', '**Innenecken** (L-Form, Ausschnitte) werden als Hohlkehle gerundet – nötig, weil der Fräser ohnehin nur runde Innenecken schafft.', '**Zu großer Radius:** Ist eine anschließende Kante zu kurz, nennt BoardLab den größten möglichen Radius. „Alle Ecken runden" überspringt solche Ecken und sagt, wie viele.'] },
@@ -596,7 +828,7 @@ export const TOPICS: HelpTopic[] = [
     body: [
       { steps: ['Ein Bauteil, ein Via, einen Text oder ein Logo anklicken.', 'Rechts unter **Auswahl** (bzw. bei der Beschriftung) **Position X / Y** eintippen – das Teil springt sofort dorthin. Bei Bauteilen gehen angeschlossene Leiterbahnen mit.', 'Bei Bauteilen auch die **Drehung** als Zahl, z. B. 45°.', 'Mehrere Teile gewählt: Weg in X und Y eintragen und **Verschieben um** – alles wandert genau so weit.'] },
       { shot: 'layout-coords', caption: 'Kondensator C1 gewählt: Position und Drehung als Zahl', marks: { 1: 'Position X / Y und Drehung – eintippen, das Bauteil springt hin', 2: 'Nullpunkt der Koordinaten', 3: 'Das gewählte Bauteil' } },
-      { list: ['**Nullpunkt** wählen: *Platine links unten* mit y nach oben (wie Fusion und Altium, Standard), *links oben* mit y nach unten, oder *absolut* wie in der KiCad-Datei.', 'Die Statuszeile unten rechts zeigt die Mausposition im selben Bezug – so lassen sich Maße aus der Gehäusezeichnung direkt übernehmen.', 'Das Bauteil sitzt mit seinem **Ursprung** auf der Koordinate (bei KiCad-Footprints meist die Mitte), Texte mit ihrem Ankerpunkt, Logos mit der Mitte.'] },
+      { list: ['**Nullpunkt** wählen: *Platine links unten* mit y nach oben (Standard), *links oben* mit y nach unten, oder *absolut* wie in der KiCad-Datei.', 'Die Statuszeile unten rechts zeigt die Mausposition im selben Bezug – so lassen sich Maße aus der Gehäusezeichnung direkt übernehmen.', 'Das Bauteil sitzt mit seinem **Ursprung** auf der Koordinate (bei KiCad-Footprints meist die Mitte), Texte mit ihrem Ankerpunkt, Logos mit der Mitte.'] },
       { tip: 'Für Befestigungslöcher, Stecker an der Gehäusekante oder Taster unter einer Frontplatte: Maß aus Fusion ablesen, Nullpunkt „links unten" wählen und eintippen.' }
     ],
     see: ['layout-move', 'layout-labels', 'layout-outline']
@@ -621,25 +853,30 @@ export const TOPICS: HelpTopic[] = [
       { steps: ['Oben **Neu** klicken.', 'Name und Größe eintragen.', 'Eine der vier Karten wählen – jede zeigt den Querschnitt, wofür sie gedacht ist und was 5 Platinen bei JLC ungefähr kosten.', '**Entwurf mit … Lagen anlegen**.'] },
       { shot: 'layers-new', caption: 'Neuer Entwurf mit Lagenwahl', marks: { 1: 'Name und Größe', 2: 'Die vier Möglichkeiten mit Querschnitt, Zweck und Preis', 3: 'Anlegen' } },
       { h: 'Im laufenden Projekt ändern' },
-      { steps: ['Schritt **Layout**: links oben in der Lagenleiste auf die gewünschte Zahl klicken (**1 · 2 · 4 · 6**).', 'Das Fenster zeigt den neuen Querschnitt (grün = kommt dazu, rot durchgestrichen = fällt weg), den Preis vorher → nachher und eine **Empfehlung** für deine Platine.', 'Bei neuen Innenlagen wählen, welche Fläche drauf kommt (Vorschlag: oben GND, darunter die Versorgung) – oder „frei für Leiterbahnen".', 'Fallen Lagen weg, steht da, was dort liegt. Leiterbahnen werden auf die nächste Lage **verschoben, wo Platz ist** – der Rest wird gleich **neu verlegt**. Alternativ alles neu verlegen oder nur löschen.', '**Auf … Lagen umstellen**. Gefällt es nicht: **Strg+Z**.'] },
-      { shot: 'layers-change', caption: 'Von 2 auf 4 Lagen', marks: { 1: 'Lagenzahl in der Lagenleiste – Klick öffnet die Vorschau', 2: 'Neue Lagenzahl', 3: 'Querschnitt: grün umrandet = neu', 4: 'Preis für 5 Platinen vorher → nachher', 5: 'Fläche je neuer Innenlage' } },
-      { shot: 'layers-bar', caption: 'Nach der Umstellung', marks: { 1: 'Die Innenlagen mit ihrer Aufgabe – Klick macht sie zur Arbeitslage', 2: 'GND-Fläche auf Innenlage 1 (grün), schon gefüllt' } },
-      { list: ['**Bedrahtete Pads und Vias** reichen automatisch durch alle Lagen.', '**Innenlagen** werden immer lückenlos durchnummeriert (Innen 1, Innen 2 …). Fällt eine mittlere weg, rücken die anderen nach.', 'Flächen auf wegfallenden Innenlagen verschwinden mit der Lage – die Platine hat dann ja keine solche Fläche mehr.', 'Hat eine Innenlage noch keine Fläche, erscheint in der Lagenleiste ein Knopf **„+ GND / … -Fläche innen"** – z. B. nachdem der Schaltplan auf die Platine übernommen wurde.', 'Bei **1 Lage** gibt es keine Vias und keine Bauteile unten; BoardLab sagt vorher, was dem im Weg steht.'] },
+      { steps: ['Schritt **Layout**: links die Tafel **Anzeige** (A) öffnen und bei **Kupferlagen** auf die gewünschte Zahl klicken.', 'Das Fenster zeigt den neuen Querschnitt (grün = kommt dazu, rot durchgestrichen = fällt weg), den Preis vorher → nachher und eine **Empfehlung** für deine Platine.', 'Bei neuen Innenlagen wählen, welche Fläche drauf kommt (Vorschlag: oben GND, darunter die Versorgung) – oder „frei für Leiterbahnen".', 'Fallen Lagen weg, steht da, was dort liegt. Leiterbahnen werden auf die nächste Lage **verschoben, wo Platz ist** – der Rest wird gleich **neu verlegt**. Alternativ alles neu verlegen oder nur löschen.', '**Auf … Lagen umstellen**. Gefällt es nicht: **Strg+Z**.'] },
+      { shot: 'layers-change', caption: 'Von 2 auf 4 Lagen', marks: { 1: 'Lagenzahl – Klick öffnet die Vorschau', 2: 'Neue Lagenzahl', 3: 'Querschnitt: grün umrandet = neu', 4: 'Preis für 5 Platinen vorher → nachher', 5: 'Fläche je neuer Innenlage' } },
+      { list: ['**Bedrahtete Pads und Vias** reichen automatisch durch alle Lagen.', '**Innenlagen** werden immer lückenlos durchnummeriert (Innen 1, Innen 2 …). Fällt eine mittlere weg, rücken die anderen nach.', 'Flächen auf wegfallenden Innenlagen verschwinden mit der Lage – die Platine hat dann ja keine solche Fläche mehr.', 'Hat eine Innenlage noch keine Fläche, erscheint bei den Lagen ein Knopf **„+ GND / … -Fläche innen"** – z. B. nachdem der Schaltplan auf die Platine übernommen wurde.', 'Bei **1 Lage** gibt es keine Vias und keine Bauteile unten; BoardLab sagt vorher, was dem im Weg steht.'] },
       { tip: 'Unsicher? Mit 2 Lagen anfangen. Wird es beim Verlegen zu eng, auf 4 umstellen – die bisherigen Leiterbahnen bleiben, und „Alle verlegen" hat dann viel mehr Platz.' }
     ],
     see: ['layout-layers', 'layout-route', 'layout-pour', 'bom-price']
   },
   {
-    id: 'layout-layers', title: 'Lagen – Kupfer, Druck und Umriss per Klick wählen', group: 'Layout',
-    summary: 'Die Lagenleiste oben links ist immer da: Klick auf eine Lage, und du arbeitest dort weiter.',
+    id: 'layout-layers', title: 'Lagen und Anzeige', group: 'Layout',
+    summary: 'In der Tafel „Anzeige" (Taste A) Lagen aktiv machen, ausblenden und Objekte ein- und ausschalten.',
     body: [
-      { list: ['**1 · 2 · 4 · 6** ganz oben: Anzahl der Kupferlagen – Klick zeigt vorher, was sich ändert (siehe „Kupferlagen").', '**Kupfer oben / unten (und Innenlagen):** Klick macht die Lage aktiv – neue Leiterbahnen, Flächen und Vias landen dort.', '**Druck oben / unten:** Klick startet das Textwerkzeug. Auf die Platine klicken, Text tippen, Enter – fertig. Weitere Stellen klicken, Esc beendet.', '**Umriss:** Klick öffnet die Skizze auf dem Umriss.', '**Häkchen** blendet eine Lage aus oder ein, ohne sie zu wählen.'] },
-      { tip: 'Taste **T** startet die Beschriftung auf der zuletzt gewählten Druck-Lage. Texte und Linien auf dem Druck lassen sich auch skizzieren – siehe „Skizzieren".' }
+      { list: [
+        'Ein Klick auf eine Kupferlage macht sie **aktiv**: Neue Bahnen und Flächen landen dort. Die Tasten **1 bis 9** tun dasselbe.',
+        'Das **Auge** blendet eine Lage aus oder ein, ebenso Umschalt+Ziffer. **Nur aktive** blendet die anderen Kupferlagen aus.',
+        'Ein Klick auf **Druck oben** oder **Druck unten** startet das Textwerkzeug. Ein Klick auf **Umriss** öffnet die Skizze auf dem Umriss.',
+        'Unter **Objekte** schaltest du Raster (G), Pads, Vias, Flächen, Luftlinien, Sperrflächen und Netznamen (H). **Inaktive Lagen abdunkeln** (D) hebt die aktive Lage hervor.',
+        '**Kupferlagen 1 · 2 · 4 · 6** ändert die Lagenzahl. BoardLab zeigt vorher, was sich ändert.'
+      ] },
+      { tip: 'Taste **T** startet die Beschriftung auf der Druck-Lage der aktiven Seite.' }
     ],
-    see: ['layers', 'sketch', 'layout-route', 'layout-finish']
+    see: ['layers', 'layout', 'sketch', 'layout-finish']
   },
   {
-    id: 'sketch', title: 'Skizzieren wie in Inventor und Fusion', group: 'Layout',
+    id: 'sketch', title: 'Skizzieren mit Maßen und Abhängigkeiten', group: 'Layout',
     summary: 'Linien, Rechtecke, Kreise und Bögen zeichnen, mit Abhängigkeiten festlegen, bemaßen – und als Umriss oder Bestückungsdruck übernehmen.',
     body: [
       { steps: ['Werkzeug **Skizze** (oder in der Lagenleiste auf **Umriss** klicken). Oben rechts wählen: Skizze auf Umriss, Druck oben oder Druck unten.', 'Zeichnen: **Linie (L)** zeichnet einen Linienzug, Klick auf den Startpunkt schließt ihn. **Rechteck (R)** über zwei Ecken oder von der Mitte, **Kreis (C)** fragt gleich den Durchmesser, **Bogen (A)** über drei Punkte, **Abrunden** mit Radius auf eine Ecke klicken.', 'Fast waagerechte und senkrechte Linien bekommen die Abhängigkeit von selbst; Punkte und Kurven rasten ein.', '**Bemaßen (D)** und Abhängigkeiten setzen, bis oben „vollständig bestimmt" steht.', '**Skizze als Umriss übernehmen** – die größte geschlossene Kontur wird die Platine, Konturen darin werden Ausschnitte. Auf dem Druck wird die Skizze zu Linien.'] },
@@ -650,7 +887,7 @@ export const TOPICS: HelpTopic[] = [
   },
   {
     id: 'sketch-constraints', title: 'Skizze: Abhängigkeiten', group: 'Layout',
-    summary: 'Geometrische Bedingungen wie waagerecht, tangential oder gleich – genau wie in Inventor und Fusion.',
+    summary: 'Geometrische Bedingungen wie waagerecht, tangential oder gleich.',
     body: [
       { steps: ['Abhängigkeit rechts wählen (oder Taste).', 'Die passenden Elemente nacheinander anklicken – die Skizze rechnet sofort nach.', 'Gesetzte Abhängigkeiten stehen als kleine Symbole an der Geometrie. Symbol anklicken und Entf löscht sie.'] },
       { list: ['**Waagerecht (H) / Senkrecht (V):** eine Linie oder zwei Punkte.', '**Koinzident:** zwei Punkte zusammenlegen.', '**Parallel / Rechtwinklig / Kollinear:** zwei Linien.', '**Tangential (T):** Linie und Bogen oder zwei Kreise/Bögen.', '**Gleich (=):** zwei Linien gleich lang oder zwei Kreise/Bögen gleicher Radius.', '**Konzentrisch:** gleicher Mittelpunkt.', '**Mittelpunkt:** Punkt auf die Mitte einer Linie.', '**Symmetrie:** zwei Punkte spiegelbildlich zu einer Linie.', '**Fixieren:** Punkt festhalten.'] },
@@ -679,7 +916,7 @@ export const TOPICS: HelpTopic[] = [
   },
   {
     id: 'sketch-params', title: 'Skizze: Parameter und Formeln', group: 'Layout',
-    summary: 'Benannte Größen wie in Fusion – jedes Maß darf eine Formel sein, eine Änderung zieht alles nach.',
+    summary: 'Benannte Größen – jedes Maß darf eine Formel sein, eine Änderung zieht alles nach.',
     body: [
       { steps: ['Rechts unter **Parameter** in die leere Zeile Name und Wert eintragen, z. B. `breite` und `72`, dann Enter oder **+**.', 'Ein Maß doppelklicken und statt einer Zahl eine Formel tippen: `breite - 6`, `breite/2`, `Ø loch`, `max(rand; 2)`. Das Maß zeigt dann **fx:** vor dem Wert.', 'Wert eines Parameters in der Tabelle ändern – alle Maße, die ihn verwenden, rechnen nach und die Skizze folgt.'] },
       { list: ['**Formeln:** + − * / ^ und Klammern, Komma oder Punkt als Dezimalzeichen, Funktionen sqrt, abs, min, max, round, floor, ceil, sin, cos, tan (Grad), Konstante pi. Mehrere Werte in Funktionen mit **;** trennen.', '**Parameter auf Parameter:** `hoehe = breite*0,64` ist erlaubt; Zirkelbezüge meldet BoardLab.', '**Maße als Größe:** Jedes Maß hat einen Namen **d** + Nummer (steht beim Bearbeiten über dem Feld und unter „Maße dieser Skizze"). `d12/2` setzt ein Loch mittig zu einem anderen Maß.', '**Umbenennen** in der Tabelle ändert alle Formeln mit. **Löschen** geht erst, wenn nichts mehr den Parameter verwendet.', '**Zahl statt Formel** in ein Maß tippen löst die Bindung wieder.', 'Ergibt ein neuer Wert eine unmögliche Skizze, bleibt alles beim Alten und BoardLab sagt, welches Maß nicht passt.'] },
@@ -710,20 +947,23 @@ export const TOPICS: HelpTopic[] = [
     summary: 'Prüft laufend Abstände, Breiten, Bohrungen, Kanten und offene Verbindungen gegen die Grenzen von JLCPCB.',
     body: [
       { p: 'Die Regelprüfung läuft bei jeder Änderung mit. Oben steht die Summe, darunter jede Art von Befund zum Aufklappen. **Ein Klick auf einen Eintrag springt zur Stelle.**' },
-      { list: ['**Rot (Fehler)**: so nicht fertigbar oder elektrisch falsch – Kurzschluss, zu kleiner Abstand, offene Verbindung.', '**Gelb (Hinweis)**: fertigbar, aber ansehen – etwa knapper Restring, Druck über einem Pad oder eine Leiterbahn, die nicht waagerecht, senkrecht oder 45° läuft.'] },
+      { list: ['**Rot (Fehler)**: so nicht fertigbar oder elektrisch falsch – Kurzschluss, zu kleiner Abstand, offene Verbindung.', '**Gelb (Hinweis)**: fertigbar, aber ansehen – etwa knapper Restring, Druck über einem Pad oder eine Leiterbahn, die nicht waagerecht, senkrecht oder 45° läuft.', '**Vorgabe der Datei**: Die eingelesene Datei verlangt mehr als der Fertiger. Das ist ein Hinweis, solange der Fertiger es bauen kann.', 'Gemeldet werden auch: Löcher ohne Hülse, die fremdes Kupfer anschneiden, Kupfer neben der Platine oder in einem Ausschnitt, Lötpads ohne Öffnung im Lötstopp, ein Umriss, der sich selbst kreuzt, und zwei Vias an einer Stelle.'] },
       { h: 'Netzspannung' },
       { p: 'Führt die Platine 230 V (Netze wie L, N, AC_L oder über Sicherung und Varistor erkannt), prüft BoardLab die **Kriechstrecken** nach IEC 60664-1 (250 V, Verschmutzungsgrad 2, FR4):' },
-      { list: ['Unter **2,5 mm** zur Kleinspannung (GND, +5V, 3V3, Signale): **Fehler** – nicht einmal Basisisolierung.', 'Unter **5 mm**: **Hinweis** – reicht nur, wenn die Kleinspannungsseite nicht berührbar ist (kein USB, kein Stecker, kein Taster nach außen).', 'Liegt ein **Frässchlitz** (mindestens 1 mm breit) dazwischen, zählt die Luftstrecke: 1,5 mm Basis-, 3 mm verstärkte Isolierung.', 'Zwischen L und N wird ab 2,5 mm nicht mehr gemeldet; darunter ein Hinweis.', 'Netze, die nicht eindeutig Kleinspannung sind (z. B. hinter dem Gleichrichter), bekommen nur einen Hinweis. Eindeutige Netznamen machen die Prüfung genauer.'] },
+      { list: ['Unter **2,5 mm** zur Kleinspannung (GND, +5V, 3V3, Signale): **Fehler** – nicht einmal Basisisolierung.', 'Unter **5 mm**: **Hinweis** – reicht nur, wenn die Kleinspannungsseite nicht berührbar ist (kein USB, kein Stecker, kein Taster nach außen).', 'Liegt ein **Frässchlitz** (mindestens 1 mm breit) dazwischen, wird der Kriechweg um den Schlitz herum gemessen; dazu kommt die Luftstrecke quer darüber: 1,5 mm Basis-, 3 mm verstärkte Isolierung.', 'Die Zahlen gelten für Geräte mit Stecker. Bei **fest verdrahteten** Geräten (Regeln und Netzklassen → Netzanschluss) sind es 3 mm und 5,5 mm Luftstrecke.', 'Zwischen L und N wird ab 2,5 mm nicht mehr gemeldet; darunter ein Hinweis.', 'Hinter einem Gleichrichter gilt die Spannung aus dem Netznamen, zum Beispiel +325V. Fehlt sie, wird mit 250 V geprüft und eine offene Frage gestellt. An 230 V mit Elko sind es rund 325 V, hinter einer Leistungsfaktorkorrektur etwa 400 V, an Drehstrom etwa 565 V. Darum das Netz nach seiner Spannung benennen.'] },
+      { h: 'Kupfer ohne Netz, Lotpaste, Sperrbereiche' },
+      { list: ['**Kupferzeichnungen, Texte und Flächen ohne Netz** zählen mit: Verbinden sie zwei Netze, ist das ein Kurzschluss. Liegt so ein Teil nur auf einem Netz, kommt der Hinweis, es dem Netz zuzuweisen.', '**Lotpaste**: SMD-Pads ohne Öffnung in der Schablone werden genannt – dort fehlt im Reflow-Ofen das Lot.', '**Sperrbereiche** aus KiCad und EasyEDA gelten je Art: Bahnen, Vias, Pads, Flächen oder Bauteile.'] },
       { warn: 'Die Prüfung ist eine Hilfe mit Normstelle, keine Sicherheitsfreigabe. Für Geräte am Netz gelten zusätzlich die Produktnormen (z. B. EN 62368-1) – im Zweifel prüfen lassen.' },
-      { tip: 'Geprüft wird gegen das Fertigungsprofil unter „Regeln und Netzklassen". Dort stehen die Grenzen des Herstellers und woher sie stammen.' }
+      { tip: 'Geprüft wird gegen das Fertigungsprofil unter „Regeln und Netzklassen". Dort stehen die Grenzen des Herstellers und woher sie stammen.' },
+      { warn: 'Nennt kein Netzname Netzspannung, prüft BoardLab auch keine Kriechstrecken. Steht auf der Platine zum Beispiel „AC_LINE", weist der Import darauf hin.' }
     ],
-    see: ['layout-rules', 'checks', 'bom-order']
+    see: ['check-dfm', 'layout-rules', 'checks', 'bom-order']
   },
   {
     id: 'layout-rules', title: 'Regeln und Netzklassen', group: 'Layout',
     summary: 'Mindestabstand, Bahnbreite und Via-Größe festlegen – allgemein und für einzelne Netze.',
     body: [
-      { steps: ['Im Layout rechts **Regeln und Netzklassen** aufklappen.', 'Oben die **Fertigung** wählen (Lagenzahl, Kupferdicke). Darunter stehen die Grenzen des Herstellers.', '**Kupferabstand**, **Leiterbahnbreite ab**, **Via** und **Abstand zur Kante** gelten für alle Netze.', '**Beliebige Winkel zulassen** ist normalerweise aus: Leiterbahnen nur in 0°, 45° und 90°.', '**Netzklasse anlegen**: Namen vergeben, Netze eintragen (z. B. `+5V, GND, V*`), dann Abstand, Breite und Strom für diese Netze.'] },
+      { steps: ['Im Layout rechts **Regeln und Netzklassen** aufklappen.', 'Oben die **Fertigung** wählen (Lagenzahl, Kupferdicke). Darunter stehen die Grenzen des Herstellers.', '**Kupferabstand**, **Leiterbahn ab / neu**, **Via Ø / Bohrung ab** und **Abstand zur Kante** gelten für alle Netze. Bei der Leiterbahn steht links die schmalste erlaubte Breite (gegen sie prüft die Regelprüfung), rechts die Breite für neue Bahnen.', '**Restring Via ab**, **Bohrung zu Bohrung** und **Kupfer zu Bohrung** leer lassen, dann gilt die Grenze des Fertigers.', 'Unter jeder Regel steht, woher der Wert kommt: aus der Datei, vom Fertiger, als Vorgabe oder von Hand. Fehlt bei KiCad die Projektdatei `.kicad_pro`, erscheint ein Hinweis.', '**Beliebige Winkel zulassen** ist normalerweise aus: Leiterbahnen nur in 0°, 45° und 90°.', '**Netzklasse anlegen**: Namen vergeben, Netze eintragen (z. B. `+5V, GND, V*`), dann Abstand, Breite, Strom und Größe neuer Vias für diese Netze. **intern** ist der Abstand zwischen den Netzen der Klasse, etwa L gegen N.', 'Führt die Platine Netzspannung, steht hier auch der **Netzanschluss**: „mit Stecker“ (Überspannungskategorie II) oder „fest verdrahtet“ (Kategorie III, größere Luftstrecken).'] },
       { tip: 'Das Sternchen steht für beliebige Zeichen: `V*` trifft VBUS und VIN. Trifft ein Netz mehrere Klassen, gilt die obere.' },
       { tip: '„Mit Reserve" setzt bequeme Werte (0,15 mm), „Fertigungsgrenze" das, was der Hersteller gerade noch kann. Klassen, Farben, Netzströme und Längengruppen bleiben dabei stehen.' },
       { tip: 'Das Kästchen vor dem Klassennamen gibt der Klasse eine **Farbe** im Layout – praktisch, um Versorgung und Signale auseinanderzuhalten.' }
@@ -737,36 +977,48 @@ export const TOPICS: HelpTopic[] = [
       { shot: 'current', caption: 'Strom je Leiterbahn im Layout', marks: { 1: 'Netz wählen, Strom in Ampere eintragen, „A setzen"', 2: 'Ergebnis: nötige Breite und was die schmalste Stelle trägt', 3: 'Zu schmale Stücke sind rot mit hellem Rand', 4: '„verbreitern" setzt die nötige Breite' } },
       { p: '**Klick auf ein Netz in der Liste** wählt seine zu schmalen Stücke (sonst die knappen, sonst alle) – sie leuchten im Layout dreimal hell auf, und die Ansicht schwenkt hin, falls sie außerhalb liegen. Das gilt für jede Auswahl: Bauteile, Bahnen, Vias, Beschriftung, Befunde der Regelprüfung und Netze aus der Netzübersicht blinken kurz, damit du sofort siehst, wo sie sind.' },
       { steps: ['Im Layout rechts **Strom je Leiterbahn** aufklappen.', 'Netz wählen, den **Dauerstrom** in Ampere eintragen und **A setzen** drücken.', 'Zu schmale Stücke werden **rot mit hellem Rand** gezeichnet, knappe (unter 25 % Reserve) **gelb**.', '**verbreitern** setzt die zu schmalen Stücke auf die nötige Breite. Die Meldung darunter sagt, ob dabei Abstände verletzt wurden.'] },
-      { p: 'Gerechnet wird nach IPC-2221 für die eingestellte Erwärmung (üblich +10 °C). Angenommen ist der volle Netzstrom in jedem Stück – wo sich der Strom verzweigt, ist das streng. Die genaue Verteilung zeigt der Schritt **Strom**.' },
-      { p: '**Vias:** Ist das Netz in **Strom & Wärme** gerechnet (und die Platine seither unverändert), zählt der tatsächliche Strom je Via. Sonst steht dort „ohne Stromverteilung: Abschätzung, Worst Case" – ein einzelnes Via müsste den ganzen Netzstrom tragen. Als **zu schwach** gilt es dann nur, wenn auch alle Vias des Netzes im Umkreis von 2,5 mm zusammen nicht reichen.' },
+      { p: 'Gerechnet wird nach IPC-2221 für die eingestellte Erwärmung (üblich +10 °C). Angenommen ist der volle Netzstrom in jedem Stück – wo sich der Strom verzweigt, ist das streng. Die genaue Verteilung rechnet der Schritt **Strom & Wärme**.' },
+      { p: '**Vias:** Ist das Netz in **Strom & Wärme** gerechnet (und die Platine seither unverändert), zählt der tatsächliche Strom je Via. Sonst steht dort „ohne Stromverteilung: Abschätzung, Worst Case" – ein einzelnes Via müsste den ganzen Netzstrom tragen. Als **zu schwach** gilt es dann nur, wenn auch alle Vias des Netzes im Umkreis von 5 mm zusammen nicht reichen (Richtwert).' },
+      { warn: 'Liegt unter einer breiten Außenbahn keine Kupferfläche, wird sie deutlich wärmer, als die Norm IPC-2221 vermuten lässt. Der Rechner berücksichtigt das mit dem Häkchen **Unter der Bahn liegt keine Kupferfläche**. „nicht bewertet" steht bei Bahnen und Vias neben einer Leistungsfläche: Die rechnet erst **Strom & Wärme**.' },
       { tip: 'Der Strom lässt sich auch in einer Netzklasse angeben – dann gilt er für alle Netze der Klasse.' }
     ],
     see: ['layout-rules', 'current', 'bom-order', 'calc']
   },
   {
     id: 'calc', title: 'Rechner: Leiterbahn, Via, Impedanz, Abstand, Widerstände', group: 'Layout',
-    summary: 'Bahnbreite für einen Strom, was ein Via trägt, Breite für 50 Ω oder ein Differenzpaar, Abstand nach Spannung, Normwerte und Spannungsteiler – das Ergebnis mit einem Klick als Regel.',
+    summary: 'Bahnbreite für einen Strom, was ein Via trägt, Breite für 50 Ω, Abstand nach Spannung, Normwerte und Spannungsteiler – mit Bereich und als Regel übernehmbar.',
     body: [
-      { p: 'Der Knopf **Rechner** oben neben **Bibliothek** öffnet eine Schublade am rechten Rand. Sie bleibt offen, während im Layout oder Schaltplan weitergearbeitet wird; **Esc** oder **✕** schließt sie. Die Eingaben bleiben bis zum nächsten Mal erhalten. Im Layout öffnen auch **Rechner …** unter **Strom je Leiterbahn** und **Breite für Ω …** bei einem Differenzpaar den passenden Reiter.' },
-      { shot: 'calc', caption: 'Der Rechner, Reiter Leiterbahn, mit dem Netz +12V', marks: { 1: 'Die sechs Rechner', 2: 'Eingaben: Netz, Strom, Erwärmung, Kupfer, Länge, Umgebung', 3: 'Ergebnis: nötige Breite und der aufgerundete Wert für die Regel', 4: 'Als Regel übernehmen: Ziel wählen, Vorschau ansehen, ein Klick' } },
+      { p: 'Der Knopf **Rechner** in der Kopfzeile öffnet eine Tafel am rechten Rand. Sie bleibt offen, während du weiterarbeitest. **Esc** schließt sie. Die Eingaben bleiben bis zum nächsten Mal erhalten.' },
+      { shot: 'calc', caption: 'Der Rechner mit dem Netz +12V', marks: { 1: 'Die sechs Rechner', 2: 'Eingaben: Netz, Strom, Erwärmung, Kupfer, Länge, Umgebung', 3: 'Ergebnis: nötige Breite und der aufgerundete Wert für die Regel', 4: 'Als Regel übernehmen: Ziel wählen, Vorschau ansehen, ein Klick' } },
       { h: 'Leiterbahn' },
-      { steps: ['**Dauerstrom** und erlaubte **Erwärmung** eintragen (üblich +10 °C).', 'Kupferdicke und Außen-/Innenlage kommen aus dem Projekt, lassen sich aber ändern.', 'Oben steht die nötige Breite und der Regelwert, auf 0,05 mm aufgerundet. Mit einer **Länge** kommen Widerstand, Spannungsabfall und Verlustleistung dazu.'] },
+      { list: [
+        '**Dauerstrom** und erlaubte **Erwärmung** eintragen, üblich sind 10 °C. Mit einer **Länge** kommen Widerstand, Spannungsabfall und Verlust dazu.',
+        'Liegt unter der Bahn keine Kupferfläche, das Häkchen **Unter der Bahn liegt keine Kupferfläche** setzen. BoardLab rechnet dann auch nach den Messungen der IPC-2152 und nimmt die größere Breite.'
+      ] },
       { h: 'Via' },
-      { steps: ['**Bohrung** und Hülsendicke eintragen (JLC: mindestens 18 µm).', 'Der Rechner zeigt, was ein Via dauerhaft trägt, und mit einem Strom, wie viele Vias nebeneinander nötig sind.'] },
+      { p: '**Bohrung** und Wanddicke eintragen. Der Rechner zeigt, was ein Via dauerhaft trägt und wie viele du für deinen Strom brauchst.' },
       { h: 'Impedanz' },
-      { steps: ['Den **Lagenaufbau** wählen – bei 4 und 6 Lagen die JLC-Aufbauten, bei 2 Lagen FR4 1,6 mm. Die Liste der Schichten zeigt Dicke und Dielektrizitätszahl.', '**Lage** der Leiterbahn wählen. Außen rechnet der Rechner als Mikrostreifen über der nächsten Fläche, innen als Streifenleiter zwischen zwei Flächen. Fehlt die Fläche darunter, steht ein Hinweis da.', '**Ziel** in Ohm eintragen (50 einzeln, 90 für USB, 100 für Ethernet oder LVDS) oder umgekehrt eine Breite und den Wert ablesen.', 'Für ein **Differenzpaar** zusätzlich den Spalt eintragen oder ein Paar aus dem Projekt wählen.'] },
-      { p: 'Ein anderer Aufbau zeigt erst eine Vorschau; **Lagenaufbau übernehmen** setzt ihn ins Projekt. Das Innenkupfer bekommt dabei den Wert aus der Tabelle, Außenkupfer mit 2 oz bleibt. Bei der Bestellung erinnert ein Punkt daran, genau diesen Aufbau mit Impedanzkontrolle zu wählen.' },
+      { steps: [
+        'Den **Lagenaufbau** wählen, bei vier und sechs Lagen die Aufbauten von JLCPCB.',
+        '**Lage** und **Ziel** eintragen: 50 Ω einzeln, 90 Ω für USB, 100 Ω für Ethernet. Oder umgekehrt eine Breite eingeben und den Wert ablesen.',
+        'Für ein **Differenzpaar** den Abstand der Bahnen eintragen oder ein Paar aus dem Projekt wählen.',
+        '**Masse daneben im Abstand** immer eintragen, wenn auf derselben Lage Massefläche neben der Bahn liegt.'
+      ] },
+      { p: 'Gerechnet wird das elektrische Feld im Querschnitt, mit Lötstopplack und schrägen Ätzkanten. Der Bereich zeigt, was die üblichen Fertigungstoleranzen ausmachen.' },
+      { warn: 'Auf zwei Lagen ändert die Masse daneben sehr viel. Beispiel: eine 1 mm breite Bahn hat 82 Ω ohne und 48 Ω mit Masse im Abstand von 0,2 mm.' },
       { h: 'Abstand nach Spannung' },
-      { steps: ['**Spannung** zwischen den Leitern eintragen, bei Wechselspannung den Haken setzen (gerechnet wird mit der Spitze).', 'Die Tabelle zeigt den Mindestabstand außen ohne Lack, außen mit Lack, innen und außen über 3050 m Höhe. Ein Klick wählt die Zeile, deren Wert übernommen wird.', 'Bei Netzspannung steht darunter zusätzlich die Kriech- und Luftstrecke.', 'Der Wert ist ein Mindestabstand: Gilt im Projekt schon ein größerer Abstand, bleibt er beim Übernehmen stehen – kleiner wird ein Abstand dadurch nie.'] },
+      { list: [
+        '**Spannung** eintragen, bei Wechselspannung den Haken setzen. Die Tabelle zeigt den Mindestabstand für Bahnen ohne Lack, blanke Pads und Anschlüsse, Lötstopplack, Schutzlack, Innenlagen und große Höhe. Ein Klick wählt die Zeile.',
+        'Für blanke Pads gilt mehr als für Bahnen unter Lack: bei 24 V zum Beispiel 0,25 mm. Unter Lötstopplack verlangt die neuere Ausgabe C von 2023 bei 230 V Wechselspannung 1,6 mm. Diese Spalte stützt sich auf eine Zweitquelle, die Norm selbst lag nicht vor.',
+        'Bei Netzspannung stehen darunter Kriech- und Luftstrecke für Basis- und verstärkte Isolierung: Gerät mit Stecker an 230 V Kriechstrecke 2,5 / 5,0 mm und Luftstrecke 1,5 / 3,0 mm. Fest angeschlossen, zum Beispiel im Schaltschrank, 3,0 / 5,5 mm für beide. Zwischen Außenleitern mit 400 V beträgt die Kriechstrecke 4,0 / 8,0 mm. Das gilt für FR4, Verschmutzungsgrad 2, bis 2000 m Höhe.'
+      ] },
       { h: 'E-Reihen und Spannungsteiler' },
-      { steps: ['**E-Reihen**: einen Wert wie `4k7` oder `5,1 k` eintragen – der Rechner nennt den nächsten Normwert darunter und darüber. Ein Klick auf einen Wert der Dekade kopiert ihn.', '**Teiler**: Eingangs- und Ausgangsspannung eintragen, oder bei einem Regler die Referenzspannung. Die Liste zeigt passende Paare R1 (oben) und R2 (unten) mit Abweichung und Querstrom.'] },
+      { p: 'Unter **E-Reihen** einen Wert wie `4k7` eintragen, der Rechner nennt den nächsten Normwert darunter und darüber. Unter **Teiler** stehen passende Paare R1 und R2 mit Abweichung und Querstrom, auch für die Rückführung eines Reglers.' },
       { h: 'Als Regel übernehmen' },
-      { p: 'Unter Leiterbahn, Via, Impedanz und Abstand steht **Als Regel übernehmen**: Ziel wählen – ein Netz, eine vorhandene Netzklasse, eine **neue Netzklasse** oder die Grundregel. Die Liste darunter zeigt vorher, was sich ändert; **Regelprüfung vorher/nachher** zählt die Befunde mit den alten und den neuen Regeln. Erst **als Regel übernehmen** ändert das Projekt.' },
-      { tip: '**als Regel übernehmen** setzt den Wert in Netz, Netzklasse oder Differenzpaar – **Rückgängig** im Rechner oder Strg+Z im Layout macht es wieder weg. **Rückgängig** im Rechner steht nur da, solange danach nichts anderes geändert wurde. Bei einem Differenzpaar legt der Rechner die Klasse „Paar <Name>" an, damit der Spalt im Paar kleiner sein darf als der Grundabstand; **Entfernen** beim Paar im Layout nimmt sie wieder mit.' },
-      { warn: 'Die Formeln sind Näherungen: Impedanz etwa ±5 %, die Lötstoppmaske senkt außen den Wert noch um einige Ohm. Für eine bestellte Impedanzkontrolle zählt der Rechner des Herstellers.' },
-      { p: 'Quellen: IPC-2221A (Strom und Abstand), IPC-2141A (Differenzpaare), Hammerstad und Jensen 1980 (Mikrostreifen), Wheeler 1978 und Wadell 1991 (Streifenleiter), IEC 60063 (E-Reihen), JLC-Lagenaufbau abgelesen am 05.12.2026.' }
+      { p: 'Ziel wählen: ein Netz, eine Netzklasse oder die Grundregel. Die Liste zeigt vorher, was sich ändert. **Regelprüfung vorher/nachher** zählt die Befunde. Strg+Z im Layout macht es rückgängig.' },
+      { p: 'Quellen: IPC-2221A und IPC-2221C (Strom und Abstand), IPC-2152 (Messungen an Bahnen), IEC 60664-1 (Kriech- und Luftstrecken), IEC 60063 (E-Reihen), Lagenaufbauten von JLCPCB.' }
     ],
-    see: ['layout-current', 'layout-rules', 'layout-length']
+    see: ['layout-current', 'layout-rules', 'layout-length', 'basis', 'accuracy']
   },
   {
     id: 'layout-length', title: 'Längenabgleich und Differenzpaare', group: 'Layout',
@@ -779,8 +1031,8 @@ export const TOPICS: HelpTopic[] = [
       { p: '**Angleichen** ersetzt gerade Stücke der zu kurzen Netze durch **Mäander** (Zickzack), bis die Länge stimmt – die längsten Stücke zuerst. Jeder Mäander wird gegen fremdes Kupfer und die Platinenkante geprüft; passt er nicht, wird der Ausschlag kleiner oder die andere Seite genutzt. **Mäander bis** begrenzt den Ausschlag.' },
       { warn: 'Zu lange Netze kann BoardLab nicht kürzen – die müssen kürzer verlegt werden. Die Meldung darunter nennt sie.' },
       { h: 'Differenzpaare' },
-      { steps: ['Heißen Netze wie `USB_DP`/`USB_DM`, `D+`/`D−`, `CANH`/`CANL` oder `…_P`/`…_N`, bietet BoardLab sie als **Paar** an – **übernehmen** drücken.', '**Abstand** ist der freie Spalt zwischen den beiden Bahnen, **Breite** die Bahnbreite im Paar (0 = wie eingestellt). Beides kommt aus dem Datenblatt bzw. dem Impedanzrechner des Herstellers.', 'Mit dem Werkzeug **Leiterbahn** auf ein Pad des Paars klicken: Der Partner startet am Nachbarpad mit, beide laufen im festen Abstand. Kurz vor dem Ziel mit Doppelklick beenden und die letzten Stücke einzeln verlegen.', '**Unterschied bis** ist der erlaubte Längenunterschied; **Angleichen** verlängert das kürzere Netz.'] },
-      { tip: 'Die Länge zählt alle Leiterbahnstücke des Netzes und je Via die Platinendicke. Bei Netzen mit mehr als zwei Anschlüssen ist es die Summe aller Äste.' },
+      { steps: ['Heißen Netze wie `USB_DP`/`USB_DM`, `D+`/`D−`, `CANH`/`CANL` oder `…_P`/`…_N`, bietet BoardLab sie als **Paar** an – **übernehmen** drücken.', '**Abstand** ist der freie Spalt zwischen den beiden Bahnen, **Breite** die Bahnbreite im Paar (0 = wie eingestellt). Beides liefert der **Rechner** unter Impedanz. Masse neben dem Paar misst BoardLab an der Platine und rechnet sie mit.', 'Mit dem Werkzeug **Leiterbahn** auf ein Pad des Paars klicken: Der Partner startet am Nachbarpad mit, beide laufen im festen Abstand. Kurz vor dem Ziel mit Doppelklick beenden und die letzten Stücke einzeln verlegen.', '**Unterschied bis** ist der erlaubte Längenunterschied; **Angleichen** verlängert das kürzere Netz.'] },
+      { tip: 'Gemessen wird der **Signalweg** von Bauteil zu Bauteil, in Vias der Höhenunterschied der benutzten Lagen. Stichleitungen zu Prüfpunkten, Widerständen und Kondensatoren zählen nicht mit. Hängen mehr als zwei Bauteile am Netz, gilt der längste Weg; der Zeiger auf dem Eintrag zeigt, von wo nach wo. Lässt sich kein eindeutiger Weg bestimmen, steht dort „Summe aller Bahnen“.' },
       { p: 'Abweichungen erscheinen auch in der **Regelprüfung** unter „Länge und Paare".' }
     ],
     see: ['layout-route', 'layout-drc', 'layout-rules', 'layout-nets', 'calc']
@@ -790,7 +1042,7 @@ export const TOPICS: HelpTopic[] = [
     summary: 'Tabelle aller Netze zum Suchen, Sortieren und Hervorheben – dazu eigene Farben für Netze und Netzklassen.',
     body: [
       { steps: [
-        'Im Layout oben auf **Netze** klicken oder **N** drücken. Rechts erscheint die Netzübersicht; ✕ oder N schließt sie wieder.',
+        'Im Layout **N** drücken oder links den Reiter **Netze** wählen. Doppelklick auf den Rand macht die Tafel breit genug für die ganze Tabelle.',
         'Oben steht, wie viele Netze es gibt, wie viele noch **offen** sind und wie viele nur **einen Anschluss** haben.',
         'Im **Suchfeld** einen Teil des Namens tippen (`VCC`) oder ein Muster mit * (`D*`). Daneben nach **Klasse** und **Stand** filtern (Alle, Offen, Fertig, Einzeln).',
         'Ein Klick auf eine **Spaltenüberschrift** sortiert, ein zweiter Klick dreht die Richtung.',
@@ -813,7 +1065,7 @@ export const TOPICS: HelpTopic[] = [
         'Farbe eines Netzes: Kästchen in seiner Zeile oder in der Detailzeile unter der Tabelle.',
         'Farbe einer Klasse: unter **Regeln und Netzklassen** das Kästchen vor dem Klassennamen. Eine eigene Netzfarbe geht der Klassenfarbe vor.',
         '**Klassen einfärben** gibt jeder Klasse ohne Farbe eine eigene aus der Palette.',
-        'In der Lagenleiste schaltet **Netzfarben** die Farben aus und wieder an.'
+        'In der Tafel **Anzeige** schaltet **Netzfarben** die Farben aus und wieder an.'
       ] },
       { tip: 'Farben sind reine Anzeige. Sie werden im Projekt gespeichert, ändern aber weder Gerber noch Bestückungsdaten, und eine Farbänderung verwirft keine Simulationsergebnisse. Der Assistent kann die Übersicht ebenso lesen und Farben setzen.' },
       { p: 'In der 3D-Ansicht sind nur die Außenlagen zu sehen; Bahnen auf Innenlagen zeigt die Hervorhebung dort nicht.' }
@@ -849,34 +1101,119 @@ export const TOPICS: HelpTopic[] = [
   // ------------------------------------------------------------------ Prüfen und Simulieren
   {
     id: 'checks', title: 'Prüfung: alle Befunde auf einen Blick', group: 'Prüfen und Simulieren',
-    summary: 'Sammelt Regelprüfung, Strombelastbarkeit, Bauteildaten, Wärme und EMV in einer Liste.',
+    summary: 'Sammelt Regelprüfung, Fertigung, Schaltung, Strom, Wärme und EMV in einer Liste – mit Grenze, Quelle und Abhilfe.',
     body: [
-      { p: 'Der Schritt **Prüfung** ist die Zusammenfassung vor der Bestellung. Jede Zeile hat eine Stufe (Fehler, Warnung, Hinweis, in Ordnung), eine Kategorie und eine Erklärung, was zu tun ist. Befunde mit Ort lassen sich **anklicken**: BoardLab springt ins Layout, zoomt auf die Stelle und wählt das Bauteil. **F8** geht zum nächsten Befund.' },
-      { list: ['**Fertigung** – Ergebnis der Regelprüfung, Platinengröße.', '**Strom** – Versorgungsnetze mit schmalen Engstellen.', '**Wärme** – Bauteile über ihrer Grenztemperatur (nach einer Thermik-Rechnung).', '**EMV** – Befunde aus der EMV-Analyse.', '**Schaltung** – Entwurfsprüfung mit Quelle, u. a. die **Anschlussbelegung**: Passt die Pin-Reihenfolge des Schaltplansymbols zum Bauteil laut Datenblatt (z. B. AO3400 im SOT-23 = Gate, Source, Drain)? Eine falsche Belegung sperrt die Bestellung.'] },
-      { tip: 'Die einzelnen Stellen der Regelprüfung stehen im Layout, wo man sie anklicken kann.' }
+      { p: 'Oben stehen vier Zahlen: **Fehler**, **Warnungen**, **Hinweise** und **nicht geprüft**. Darunter steht jeder Befund mit Erklärung, geprüfter Größe, Grenze und Quelle. Befunde mit Ort lassen sich **anklicken**: BoardLab springt ins Layout und zoomt auf die Stelle. **F8** geht zum nächsten.' },
+      { list: [
+        '**Fehler**: muss vor der Bestellung weg. Fehler lassen sich nicht freigeben.',
+        '**Warnung**: vor der Bestellung klären. Mit Begründung kannst du sie freigeben.',
+        '**Hinweis**: viele Platinen werden so gebaut, ansehen lohnt sich.',
+        '**nicht geprüft**: Eine Angabe fehlt. Das ist weder „in Ordnung" noch ein Fehler.',
+        '**In Ordnung** steht nur bei Prüfungen, die wirklich gelaufen sind.'
+      ] },
+      { h: 'Was zusammenkommt' },
+      { list: [
+        '**Fertigung**: Regelprüfung im Layout und die Prüfungen für Fertiger und Bestücker.',
+        '**Schaltung**: Entwurfsprüfung mit Beschaltung, Auslastung der Bauteile und Energiepfad.',
+        '**Strom**: Versorgungsnetze mit schmalen Engstellen. Dafür brauchen die Netze eine Stromangabe.',
+        '**Wärme** und **EMV**: erst nachdem du dort gerechnet hast.'
+      ] },
+      { p: 'Unten steht die Tabelle **Netze und Strombelastbarkeit**: Dauerstrom, den die schwächste Bahn des Netzes bei 10 °C Erwärmung trägt. Das ist nicht immer die schmalste Bahn, denn innen ist das Kupfer oft dünner.' },
+      { warn: 'Eine Liste ohne Fehler ist keine Zusage, dass die Platine funktioniert. Was die Prüfungen nicht sehen, steht im Thema „Nicht geprüft: was das heißt und was offen bleibt".' }
     ],
-    see: ['check-voltages', 'check-esp32', 'check-physics', 'layout-drc', 'thermal', 'emc', 'bom-order']
+    see: ['check-open', 'check-dfm', 'check-wiring', 'check-voltages', 'check-physics', 'layout-drc', 'waivers', 'bom-order']
+  },
+  {
+    id: 'check-open', title: 'Nicht geprüft: was das heißt und was offen bleibt', group: 'Prüfen und Simulieren',
+    summary: 'BoardLab unterscheidet „in Ordnung" von „nicht geprüft". Hier steht, wie du offene Punkte füllst und was keine Prüfung sieht.',
+    body: [
+      { p: 'Fehlt eine Angabe, rechnet BoardLab nicht einfach mit einer Annahme weiter. Der Punkt steht dann als **nicht geprüft** da, mit dem Grund.' },
+      { h: 'So wird mehr geprüft' },
+      { list: [
+        'Versorgungsnetze mit ihrer Spannung benennen: `+12V`, `3V3`.',
+        'Den Dauerstrom je Netz eintragen, in der Karte **Elektrik** oder unter **Strom je Leiterbahn**.',
+        'Die Nennspannung in den Wert schreiben: „10 µF 25 V".',
+        'Mit Schaltplan arbeiten oder eine Datei öffnen, die Pinnamen enthält.',
+        'Datenblattwerte eintragen oder das Datenblatt einlesen.'
+      ] },
+      { h: 'Was die Entwurfsprüfung grundsätzlich nicht sieht' },
+      { list: REVIEW_BLIND.map(b => b.text) },
+      { h: 'Wie viel sie findet' },
+      { p: 'In einem eigenen Versuch wurden 40 Schaltungsfehler in Kopien von sieben echten Platinen eingebaut. Die Entwurfsprüfung meldete zuerst 14 davon, nach Verbesserungen 26. **14 von 40 blieben also unbemerkt.** Danach kamen weitere Regeln dazu. Wie viele Fehler jetzt noch durchrutschen, ist nicht neu gemessen. Rechne damit, dass es einige sind, vor allem auf Platinen ohne Schaltplan und ohne Pinnamen.' },
+      { warn: 'Den Schaltplan darum immer selbst mit den Datenblättern vergleichen: Versorgung, Masse, Polung, Reihenfolge der Leitungen und Steckerbelegung.' }
+    ],
+    see: ['checks', 'pin-names', 'accuracy', 'bringup']
+  },
+  {
+    id: 'check-wiring', title: 'Beschaltung, Auslastung und Energiepfad', group: 'Prüfen und Simulieren',
+    summary: 'Was die Entwurfsprüfung an Controllern, Reglern, Kondensatoren, Transistoren und der Einspeisung nachsieht.',
+    body: [
+      { h: 'Controller' },
+      { p: 'Geprüft werden Pegel der Startpins, Reset, Versorgungspins mit Kondensatoren, Quarz und Programmieranschluss. Regeln gibt es für STM32 (F0, F1, F3, F4, G0, G4, L4, H74x/H75x), RP2040, RP2350, nRF52832, nRF52840, die üblichen ATmega, CH32V003 und SAMD21. Der ESP32 hat eigene Regeln.' },
+      { list: [
+        'Beim Start zählen Taster, Brücken und Stecker als offen. Nur Widerstände und feste Verbindungen bestimmen den Pegel.',
+        'Befunde zu BOOT0 gelten nicht, wenn du die Option-Bytes des STM32 geändert hast. Das steht dabei.'
+      ] },
+      { h: 'Auslastung der Bauteile' },
+      { list: [
+        'Kondensatoren: Spannung bis 80 % der Nennspannung bei Keramik und Elko, bis 50 % bei Tantal mit Braunstein. Dazu die Polung.',
+        'Widerstände: Spannung und Leistung. Die Leistung nur, wenn beide Spannungen bekannt sind oder ein Messwiderstand in einer Leitung mit Stromangabe sitzt.',
+        'Transistoren und Dioden: Sperrspannung und Gate-Spannung. Dazu Ströme von Spulen und Reglern.'
+      ] },
+      { h: 'Energiepfad' },
+      { list: [
+        'Kapazität direkt an VBUS (10 µF, geduldet bis 12 µF), Spannungsspitze beim Einstecken, Sicherungen, Strom je Kontakt.',
+        'Zwei Einspeisungen am selben Netz, Verpolschutz, Schutzdiode an Schraubklemmen, Reserve von Linearreglern, niedrigste Spannung des Controllers.'
+      ] },
+      { h: 'Häufige Fehlerbilder' },
+      { p: 'Dazu kommen vertauschte oder offene Versorgungspins, ein Regler mit falscher Ausgangsspannung für das Netz, EN an Masse, verpolte LEDs und Schutzdioden, eine fehlende Freilaufdiode am Relais, vertauschte USB-Leitungen und falsche Kondensatoren am Quarz. Die meisten davon brauchen Pinnamen.' },
+      { warn: 'Die Anteile an der Reserve sind Richtwerte, keine Normwerte. Die Leitungsdaten für das Einstecken sind Annahmen und stehen im Befund.' }
+    ],
+    see: ['checks', 'check-open', 'check-esp32', 'check-physics', 'pin-names']
+  },
+  {
+    id: 'check-dfm', title: 'Fertigung und Bestückung: was der Fertiger beanstanden würde', group: 'Prüfen und Simulieren',
+    summary: '20 Prüfungen für Leiterplattenfertiger und Bestücker, jede mit Grenze und Quelle.',
+    body: [
+      { p: 'Diese Prüfungen laufen im Schritt **Prüfung** mit. Sie gehen über Abstände und Bahnbreiten hinaus. Ein Klick zeigt die erste Stelle im Layout, die Knöpfe darunter zeigen die einzelnen Stellen.' },
+      { list: [
+        '**Bauteile**: Abstand untereinander, Platz zum Handlöten, Höhe unter überstehenden Teilen, aufgestellte kleine Bauteile durch ungleiche Wärme.',
+        '**Schrauben**: Kopf und Scheibe über Kupfer oder Bauteilen.',
+        '**Lötstellen**: Via im Pad oder nah daran, Lötstoppsteg, Lotpaste, Wärmeanbindung der Pads.',
+        '**Druck**: Beschriftung auf Pads, sichtbare Kennzeichnung von Pin 1 und Polung.',
+        '**Platine**: Langlöcher und Randbohrungen, Kupfer an Kante und V-Nut, spitze Winkel, Bohrung im Verhältnis zur Dicke, Nutzen und Passermarken.'
+      ] },
+      { list: [
+        'Bei einer V-Nut braucht JLCPCB 0,4 mm Abstand zum Kupfer, an gefrästen Kanten 0,2 mm.',
+        'Vias im Pad müssen bei zwei und vier Lagen gefüllt bestellt werden, das kostet extra. Ab sechs Lagen füllt JLCPCB sie serienmäßig.',
+        'Der Steg im Lötstopp muss bei schwarzem und weißem Lack 0,13 mm breit sein, sonst 0,10 mm.'
+      ] },
+      { p: 'Warnungen gibst du je Stelle mit Begründung frei. Kommt eine neue Stelle dazu, meldet sich die Prüfung wieder.' },
+      { warn: 'Viel zu kleine Pads für ein Bauteil fallen hier nicht auf. Das findet nur der Vergleich mit der Katalog-Bauform nach **Bestand und Preise abrufen**.' }
+    ],
+    see: ['checks', 'layout-drc', 'waivers', 'bom-order', 'layout-testpoints']
   },
   {
     id: 'check-voltages', title: 'Spannungen durch die Schaltung verfolgen', group: 'Prüfen und Simulieren',
     summary: 'BoardLab leitet die Spannung jedes Netzes her – auch wenn es nicht „3V3" heißt – und prüft alle Grenzwerte damit.',
     body: [
       { p: 'Viele Netze tragen keinen Spannungsnamen („SYS", „VDDIO", „Net-(D1-K)"). Damit Spannungsfestigkeit, Pegel und Grenzwerte trotzdem geprüft werden, verfolgt BoardLab die Spannung von den Quellen aus:' },
-      { list: ['**Netznamen** wie +5V, 3V3, 12V, GND.', '**USB**: VBUS = 5 V. **Akku**: Li-Ion 4,2 V je Zelle (voll geladen – für Grenzwerte zählt der Höchstwert).', '**Reglerausgänge** aus der Typbezeichnung: AMS1117-3.3, LM7805, HT7333, XC6206P332, ME6211C33, MCP1700-3302, LM2596-5.0 … Welcher Pin der Ausgang ist, kommt aus dem Schaltplan oder der Anschlussbelegung der Datenbank.', 'weiter über **Sicherungen, Ferrite, Spulen und 0-Ω-Brücken** (gleiche Spannung) und **Dioden** (Anode → Kathode, −0,3 V Schottky, −0,7 V Silizium).', '**Spannungsteiler**: zwei Widerstände zwischen bekannter Spannung und Masse.'] },
+      { list: ['**Netznamen** wie +5V, 3V3, +3,3V, 12V, GND. Namen wie 5V_PG oder EN1V8 gelten als Steuerleitung, nicht als Versorgung.', '**USB**: VBUS = 5 V. **Akku**: Li-Ion 4,2 V je Zelle (voll geladen – für Grenzwerte zählt der Höchstwert).', '**Reglerausgänge** aus der Typbezeichnung: AMS1117-3.3, LM7805, HT7333, XC6206P332, ME6211C33, MCP1700-3302, LM2596-5.0 … Welcher Pin der Ausgang ist, kommt aus dem Schaltplan oder der Anschlussbelegung der Datenbank.', 'weiter über **Sicherungen, Ferrite, Spulen und 0-Ω-Brücken** (gleiche Spannung) und **Dioden** (Anode → Kathode, −0,3 V Schottky, −0,7 V Silizium).', '**Spannungsteiler**: zwei Widerstände zwischen bekannter Spannung und Masse.'] },
       { p: 'In der Prüfung steht eine Zeile „Spannung an n Netzen hergeleitet" mit jedem Wert und seiner Herkunft. Diese Werte nutzen die Bauteilprüfung (z. B. 6,3-V-Kondensator an 7 V), die Entwurfsprüfung (LED-Strom, I²C-Pull-ups) und die ESP32-Regeln.' },
+      { p: 'Ein Netz kann mehrere Quellen haben, zum Beispiel USB und Akku über zwei Dioden. Für Grenzwerte zählt die höchste. Was sich nicht herleiten lässt, bleibt ohne Angabe. Nicht bestückte Bauteile verbinden nichts.' },
       { tip: 'Stimmt eine hergeleitete Spannung nicht, das Netz eindeutig benennen – ein Name wie „+5V" hat immer Vorrang.' }
     ],
     see: ['checks', 'check-esp32']
   },
   {
     id: 'check-esp32', title: 'ESP32-Pinregeln', group: 'Prüfen und Simulieren',
-    summary: 'Strapping-Pins, Flash-Pins, reine Eingänge, ADC2 mit WLAN, USB-Pins und Pegel über 3,6 V – für ESP32, -S2, -S3, -C3 und -C6.',
+    summary: 'Strapping-Pins, Flash-Pins, reine Eingänge, ADC2 mit WLAN, USB-Pins und Pegel über 3,6 V – für ESP32, S2, S3, C2, C3, C6 und H2.',
     body: [
       { p: 'Sitzt ein ESP32 oder ein ESP32-Modul auf der Platine, prüft BoardLab jede Beschaltung gegen das Espressif-Datenblatt. Die Pin-Namen kommen aus dem Schaltplan; ohne Schaltplan gelten die Pad-Tabellen von ESP32-WROOM-32/-32E, ESP32-S3-WROOM-1 und ESP32-C3-WROOM-02.' },
       { list: ['**Strapping-Pins** bestimmen beim Einschalten Startart und Flash-Spannung. Fehler etwa: Pull-up an **GPIO12** (ESP32 – Flash bekommt 1,8 V, Modul startet nicht), Pull-up an **GPIO45/46** (S3), fester Pull-down an **GPIO0** oder **GPIO9** (C3). Ein BOOT-Taster nach GND ist in Ordnung.', '**Flash-/PSRAM-Pins** (ESP32: GPIO6–11 bzw. SD0–SD3/CMD/CLK am Modul, S3 mit Octal-PSRAM: GPIO35–37) dürfen nicht beschaltet sein.', '**Nur Eingang**: GPIO34–39 beim ESP32 können keine LED und keinen Transistor treiben und haben keine internen Pull-ups.', '**ADC2** liefert bei aktivem WLAN keine Messwerte – Hinweis, wenn ein Mess-Netz (ADC, VBAT, NTC, Poti …) an ADC2 hängt.', '**Pegel**: Liegt an einem GPIO mehr als 3,6 V (z. B. 5-V-Signal ohne Teiler), ist das ein Fehler. Die Spannung kommt aus der Spannungsverfolgung.', '**EN** braucht 10 kΩ nach 3,3 V und 1 µF nach GND, die **Versorgung** 3,0–3,6 V.', '**Strapping beim Reset**: Zählt auch Pulls über einen Serienwiderstand (z. B. Gate-Vorwiderstand plus 10-kΩ-Ableitwiderstand eines MOSFETs an GPIO8 des C3). Hängen Pull-up und Pull-down zugleich am Pin, rechnet BoardLab den Teiler aus und vergleicht mit den Schwellen 0,75 · VDD (High) und 0,25 · VDD (Low) – dazwischen ist der Startmodus Zufall.', '**ADC-Bereich**: Liegt an einem ADC-Pin ein Spannungsteiler, wird seine Höchstspannung gegen den nutzbaren Bereich der höchsten Dämpfung geprüft (ESP32 2,45 V, ESP32-S3 3,1 V, ESP32-C3 2,5 V laut ESP-IDF-Dokumentation). Darüber wird der Messwert nichtlinear und sättigt; die Meldung schlägt einen passenden unteren Widerstand vor.'] },
       { tip: 'Jede Meldung nennt das zuständige Datenblatt-Kapitel, damit sich der Befund nachprüfen lässt.' }
     ],
-    see: ['check-voltages', 'checks', 'check-physics']
+    see: ['check-wiring', 'check-voltages', 'checks', 'check-physics']
   },
   {
     id: 'check-physics', title: 'Bauteil-Physik: was der Schaltplan nicht zeigt', group: 'Prüfen und Simulieren',
@@ -897,32 +1234,127 @@ export const TOPICS: HelpTopic[] = [
     see: ['checks', 'check-voltages', 'check-esp32']
   },
   {
-    id: 'measure', title: 'Messen: Schaltung simulieren', group: 'Prüfen und Simulieren',
-    summary: 'Oszilloskop, Multimeter und Firmware-Simulation auf der eigenen Schaltung.',
+    id: 'basis', title: 'Woher ein Wert kommt und was der Bereich bedeutet', group: 'Prüfen und Simulieren',
+    summary: 'Rechenwerte tragen einen Bereich und eine Herkunft. Für Entscheidungen zählt der ungünstige Rand.',
     body: [
-      { p: 'BoardLab baut aus der Platine eine Schaltung und rechnet sie durch. Oben steht, wie viele Bauteile ein Modell haben.' },
-      { list: ['**Oszilloskop**: Netz wählen, der Verlauf erscheint über der Zeit.', '**Multimeter**: zwei Punkte wählen – Spannung, Strom oder Widerstand.', '**Taster und Schalter** lassen sich während der Simulation betätigen.', '**Firmware**: ein kleines Programm für den Controller eintragen; die Pins schalten in der Simulation, der serielle Monitor zeigt Ausgaben.'] },
-      { h: 'Anschlüsse' },
-      { p: 'Unter **Anschlüsse** steht jeder Stecker als Schnittstelle mit seinen Pins nach Rolle: bei USB-C zum Beispiel VBUS, CC1/CC2, D+/D−, SBU und GND, bei Stiftleisten und Klemmen die Versorgung oder das Signal dahinter („über F2 an PWR_IN_RAW"). Die Rolle kommt aus dem Pad-Namen (A4B9 = VBUS, A5 = CC1), dem Netznamen oder der USB-Standardbelegung. Je Netz wählst du offen, Quelle in V oder Last in Ω gegen Masse.' },
+      { p: 'Unter einem Rechenwert steht der **Bereich**, in dem der wahre Wert erwartet wird. Daneben steht, ob die Eingaben belegt sind. Aufklappen zeigt Verfahren, Eingaben mit Quelle und Grenzen der Rechnung.' },
+      { h: 'Herkunft einer Eingabe, von sicher nach unsicher' },
       { list: [
-        '**USB:** VBUS wird als Einspeisung mit 5 V vorbelegt (USB 2.0 Spec 7.2.1: 4,75–5,25 V am Host-Port). An CC1/CC2 sucht BoardLab das Rd von 5,1 kΩ gegen GND (USB Type-C Spec 4.11.1, ±20 %); fehlt es, erscheint ein Hinweis – eine USB-C-Quelle schaltet VBUS sonst nicht ein. D+/D− und SBU bleiben offen, Daten werden nicht simuliert.',
-        '**Versorgung aus dem Netznamen:** Heißt das Netz (oder das Netz hinter einer Sicherung) z. B. +12V, wird es mit 12 V eingespeist. Ein Netz hinter einer Sicherung, deren Eingang schon versorgt wird, bekommt keine zweite Einspeisung.',
-        '**Batterie:** Knopfzelle CR… mit 3,0 V (IEC 60086-1), Li-Ionen-Zelle mit 3,7 V (geschätzt).',
-        'Jede Vorgabe trägt ihre Begründung; ein eigener Wert ersetzt sie.'
+        '**aus der Platine**: gemessen an der Datei, zum Beispiel eine Bahnbreite.',
+        '**eingegeben**: von dir eingetragen.',
+        '**Datenblatt** oder **Norm**: mit Fundstelle.',
+        '**gerechnet**: aus anderen Werten abgeleitet.',
+        '**Richtwert**: üblicher Wert für diese Art Bauteil.',
+        '**geschätzt**: Annahme von BoardLab.',
+        '**fehlt**: nicht bekannt. Der Punkt ist dann nicht oder nur teilweise gerechnet.'
       ] },
-      { h: 'Expertenmodus: jeden Steckerpin einzeln' },
-      { p: 'Mit **Expertenmodus: jeden Steckerpin einzeln** stellst du jeden Pin für sich ein: **Spannungsquelle** (Spannung und Innenwiderstand), **Last** als Widerstand in Ω oder als Konstantstrom in A, **Signal** als Rechteck (Low- und High-Pegel, Frequenz, Tastgrad, Innenwiderstand) oder **mit GND verbunden**. „wie Netz" übernimmt die Vorgabe des Netzes.' },
+      { h: 'Richtig lesen' },
       { list: [
-        'Eine Pin-Einstellung gilt vor der Vorgabe seines Netzes; die Netzzeile zeigt dann „Netz-Vorgabe ruht".',
-        'Stehen an Pins desselben Netzes verschiedene Quellen, Signale oder GND (z. B. A4B9 mit 5 V und B4A9 mit 9 V), erscheint eine Warnung, und die Pins sind markiert.',
-        'Die Konstantstromlast zieht ihren Strom ab 0,5 V; darunter verhält sie sich wie ein Widerstand (geschätzt, typisch für elektronische Lasten) – an einem unversorgten Netz zieht sie die Spannung nicht ins Negative.',
-        'Die Rp-Pull-ups einer USB-C-Quelle bildest du so nach: CC1 als Spannungsquelle 5 V mit 56 kΩ Innenwiderstand (Standard-USB-Strom, USB Type-C Spec 4.11.1).',
-        '**in Ansicht zeigen** rückt den Stecker in der 3D-Ansicht in die Mitte. Ein Klick auf ein Pad setzt weiterhin die Messspitzen.',
-        'Ausgeschaltet bleiben die Pin-Einstellungen gespeichert, wirken aber nicht.'
+        'Bei Temperaturen das **obere** Ende nehmen, bei der Strombelastbarkeit das **untere**.',
+        '**≥** heißt Mindestwert: Der Strom eines Bausteins fehlt, der wahre Wert liegt höher.',
+        '**≤** heißt Obergrenze: gerechnet mit dem ungünstigsten Fall.',
+        '„bisher ok" heißt: gerechnet nur mit den bekannten Leistungen. „ungenau" heißt: Zu diesem Modell ist kein Bereich bekannt.',
+        '**Veraltet** heißt: Seit der Rechnung hat sich etwas geändert. Neu rechnen.'
       ] },
-      { warn: 'Bauteile ohne Modell werden ausgelassen. Unter „Bauteilmodelle" steht, welche das sind – das Ergebnis gilt dann nur für den Rest. Schutzdioden (TVS, ESD) leiten im Normalbetrieb nicht und werden nicht simuliert.' }
+      { p: '**Was BoardLab noch wissen möchte** im Schritt Strom & Wärme sammelt die fehlenden Angaben mit einem Eingabefeld. Deine Antworten gelten ab der nächsten Rechnung.' },
+      { warn: 'Der Bereich deckt bekannte Unsicherheiten ab, keine Fehler im Aufbau: eine falsch eingetragene Leistung, ein falscher Lagenaufbau oder eine schlechte Lötstelle stehen nicht darin.' }
     ],
-    see: ['flow', 'thermal', 'current', 'bringup']
+    see: ['accuracy', 'flow', 'thermal', 'calc']
+  },
+  {
+    id: 'accuracy', title: 'Wie genau sind die Rechnungen?', group: 'Prüfen und Simulieren',
+    summary: 'Der Vergleich mit Messungen, Datenblättern und exakten Lösungen – mit den Fällen, in denen BoardLab danebenliegt.',
+    body: [
+      { h: 'Wärme der Platine' },
+      { p: 'Verglichen mit 53 veröffentlichten Werten aus Datenblättern und Messungen an Platinen. **87 %** davon liegen im angezeigten Bereich, also etwa jeder achte nicht.' },
+      { list: [
+        'Einzelne Leiterbahnen gegen die Messungen der IPC-2152: 5 % zu warm bis 12 % zu kühl.',
+        'Große Innenflächen mit vielen Vias unter einer Wärmefläche: bis 16 % zu kühl.',
+        'Kleine Gehäuse mit drei Beinen (SOT-23, SuperSOT-3): eher zu warm, im schlechtesten Fall 42 %.',
+        'Ein Spannungsregler im TO-252 auf vier vollen Kupferlagen: 15 statt gemessener 26 K je Watt, also deutlich **zu kühl**. Dieser Fall liegt außerhalb des Bereichs.',
+        'Eine gemessene Reglerplatine: gerechnet 89 °C mit Bereich 71 bis 108 °C, gemessen 85,8 °C.'
+      ] },
+      { h: 'Wärme im Gehäuse' },
+      { p: 'Gegen vier gemessene Kunststoffgehäuse lag die Erwärmung der Innenluft zwischen 32 % zu niedrig und 19 % zu hoch. Die Zahl ist ein Mittelwert. Direkt neben einem heißen Teil ist die Luft wärmer.' },
+      { h: 'Strom und Spannungsabfall' },
+      { p: 'Gegen exakte Lösungen (gerade Bahn, Trapez, Ecke, Ring, Via-Kette) liegt die Rechnung meist unter 1,5 % daneben, bei einem einzelnen gefüllten Loch bis 7 %. Der wirkliche Fehler kommt von Kupferdicke, Klemmen und Steckern.' },
+      { h: 'Impedanz' },
+      { p: 'Der Rechenfehler liegt unter 0,1 %. Neun Werte des Impedanzrechners von JLCPCB stimmen auf 2 % überein. Entscheidend ist die Fertigung: Ohne Impedanzkontrolle streut eine einzelne Bahn um etwa ± 13 %, ein Paar um etwa ± 16 %. Mit bestellter Kontrolle sagt JLCPCB ± 10 % zu.' },
+      { h: 'Schaltungssimulation' },
+      { p: 'Gegen geschlossene Lösungen liegen Laden, Schwingkreis, Diode und Schaltregler unter 0,1 %, die Welligkeit bis etwa 1 % zu klein. Das gilt für die Rechnung, nicht für die Bauteile. Durchlassspannung, Rds(on) und Innenwiderstände sind oft Richtwerte und bestimmen den wahren Fehler.' },
+      { h: 'Heiße Schleife und EMV' },
+      { p: 'Die Induktivität einer Schleife stimmt gegen exakte Formeln auf 0,5 %, mit Massefläche in der Nähe auf etwa 10 %. Einen Vergleich mit einer Messung gibt es nicht. Die Abstrahlung ist nur eine Größenordnung zum Vergleichen von Varianten.' },
+      { warn: 'Für Entscheidungen, von denen Sicherheit oder Geld abhängt, den ungünstigen Rand des Bereichs nehmen und am Muster nachmessen.' }
+    ],
+    see: ['basis', 'thermal', 'current', 'calc', 'circuit-sim', 'emc', 'thermal-measure']
+  },
+  {
+    id: 'measure', title: 'Messen: der Prüfstand', group: 'Prüfen und Simulieren',
+    summary: 'Die Schaltung im Rechner einschalten: Spannungen, Ströme, Verluste und Befunde – dazu Änderungen ausprobieren, ohne das Projekt zu ändern.',
+    body: [
+      { p: 'BoardLab baut aus Platine und Schaltplan ein Rechenmodell und rechnet es auf diesem Rechner. Der Prüfstand hat fünf Bereiche: **Schaltung**, **Versorgung**, **Kupfer**, **Wärme** und **Firmware**. Daneben gibt es **Prüfungen**, **Inbetriebnahme** und **Datenblätter**.' },
+      { steps: [
+        'Unter **Versorgung** nachsehen, womit die Platine versorgt wird. Erkennt BoardLab keine Einspeisung, schlägt es Netz und Spannung mit Begründung vor. Gerechnet wird erst, wenn du zustimmst.',
+        'Fehlende Ströme der Bausteine unter **Verbraucher** eintragen (im Datenblatt „Supply Current").',
+        '**Typische Last** oder **Volllast** wählen und die Umgebungstemperatur einstellen.',
+        'Oben die Befunde lesen, das Wichtigste steht zuerst.'
+      ] },
+      { list: [
+        '**≥** vor einem Strom heißt Mindestwert: Der Strom eines Bausteins fehlt.',
+        'Ein **?** an einer Spannung heißt unsicher: Am Netz hängt ein Baustein ohne Modell, der es treiben kann. „nicht bekannt" heißt: kein Gleichstrompfad.',
+        'Zahlenfelder nehmen `0,25` oder `250 mA`. Enter übernimmt, Esc verwirft.'
+      ] },
+      { shot: 'bench', caption: 'Der Prüfstand mit der Demo-Platine: Lastfall, Bereiche und Befunde rechts' },
+      { h: 'Ausprobieren' },
+      { p: 'Änderst du am Prüfstand einen Wert, eine Last oder eine Bahnbreite, gilt das zuerst nur dort. **Ausprobiert** zeigt den Vergleich. Erst **behalten** schreibt Bauteilwerte in Schaltplan und Platine und Spannungen, Lasten und Umgebung ins Projekt. Bei breiteren Bahnen läuft vorher die Regelprüfung.' },
+      { h: 'Steuert ein Controller einen Transistor?' },
+      { p: 'Die Simulation kennt den Pegel am Pin nicht. Alle Netze dahinter stehen als „unsicher". Für den eingeschalteten Zustand am Steuernetz eine Einspeisung vorgeben, zum Beispiel 3,3 V, oder die Firmware laufen lassen.' },
+      { warn: 'Ein Rechenmodell ersetzt keine Messung am Muster. Unter **Woher die Zahlen kommen** steht, welche Bauteile kein Modell haben und welche Kennwerte geschätzt sind.' }
+    ],
+    see: ['bench-findings', 'circuit-sim', 'firmware', 'bringup', 'expect', 'accuracy']
+  },
+  {
+    id: 'bench-findings', title: 'Prüfstand: Befunde, Vorschläge und Bericht', group: 'Prüfen und Simulieren',
+    summary: 'Was auffällt, woran die Grenze hängt und wie du das Ergebnis als PDF oder Tabelle ablegst.',
+    body: [
+      { list: [
+        '**Befunde** nennen Wert, Grenze und Herkunft der Grenze. Geprüft werden Versorgungsspannungen, Belastung der Bauteile, Gate-Spannung von MOSFETs, Sperrspannung von Dioden, Leiterbahnen und Temperaturen.',
+        '**Nicht beurteilt** heißt: Angaben fehlen. Diese Punkte zählen nicht als in Ordnung.',
+        'Die Liste wird kürzer, wenn du Ströme der Bausteine, Nennspannungen („10 µF 25 V") und eine Firmware-Aufnahme ergänzt.',
+        '**ausprobieren** an einem Befund setzt den vorgeschlagenen Wert am Prüfstand ein und rechnet nach.'
+      ] },
+      { list: [
+        'Fehlt der Datenblattwert für das Gate, gilt ein Richtwert von 20 V, und der Punkt bleibt „nicht beurteilt".',
+        'Widerstände über 70 °C Umgebung werden mit verminderter Belastbarkeit beurteilt.',
+        'Vorschläge für breitere Bahnen enthalten ein Viertel Reserve.'
+      ] },
+      { h: 'Bericht' },
+      { p: '**Bericht als PDF …** enthält Befunde, Annahmen, offene Fragen, Ergebnisse mit Bereich, Kurven und was nicht geprüft wurde. **Kurven als CSV …** schreibt Strichpunkt und Dezimalkomma, passend für eine deutsche Tabellenkalkulation. Der Knopf wird aktiv, sobald unter **Untersuchen** etwas gerechnet ist.' },
+      { warn: 'Die Gate-Prüfung sieht nur den Gleichstromzustand, keine Spitzen beim Schalten. Einzelfehler decken Unterbrechung, Kurzschluss zwischen den Hauptanschlüssen und Toleranzgrenzen ab, nicht den Kurzschluss zwischen Nachbarpins.' }
+    ],
+    see: ['measure', 'circuit-sim', 'waivers', 'bringup']
+  },
+  {
+    id: 'firmware', title: 'Firmware: Arduino-Sketch auf der eigenen Schaltung', group: 'Prüfen und Simulieren',
+    summary: 'Der Sketch läuft im Programm selbst, schaltet die Pins der Schaltung und schreibt in den seriellen Monitor.',
+    body: [
+      { steps: [
+        'Im Schritt **Messen** den Bereich **Firmware** wählen.',
+        'Den Quelltext eintragen, mit **Datei laden …** holen oder das Beispiel für diese Platine nehmen.',
+        '**GPIO-Nummern prüfen**: Die Zuordnung von Nummer zu Pin muss zum Controller passen.',
+        'Laufen lassen. **Oszilloskop** und **Multimeter** zeigen Spannungen und Ströme, Taster lassen sich drücken. Der serielle Monitor zeigt die Ausgaben.'
+      ] },
+      { p: 'Der Sketch wird gelesen und Schritt für Schritt gerechnet. Er kann rechnen und Pins schalten, aber nichts an deinem Computer verändern. Gerechnet wird mit den Zahlenregeln des Controllers: ESP32 mit 32 Bit, ATmega mit 16 Bit. `1000 * 60` läuft dort über, `1000L * 60` nicht.' },
+      { list: [
+        '**Unterstützt**: Felder, struct, einfache Klassen, Zeiger, `#define`, `#if`, String, printf, millis, delay, PWM, tone, pulseIn, shiftOut und attachInterrupt.',
+        '**Nicht unterstützt**: goto, union, template, Vererbung, namespace, statische Funktionen in Klassen, eigene Tasks, Hardware-Timer und direkte Register. Es erscheint eine Meldung mit Zeilennummer.',
+        'delay, millis und PWM stimmen. Die Dauer reiner Rechenbefehle ist ein Richtwert.'
+      ] },
+      { warn: 'Bibliotheken sind Attrappen. Ein Sensor liefert feste Werte wie 0,00 oder 255, die im Monitor echt aussehen. WLAN und Bluetooth tun nichts. Fertige `.bin`- oder `.hex`-Dateien laufen nicht.' },
+      { h: 'Steckerpins einzeln einstellen' },
+      { p: '**Expertenmodus: jeden Steckerpin einzeln** gibt jedem Pin eine eigene Rolle: Spannungsquelle mit Innenwiderstand, Last in Ω oder A, Signal als Rechteck oder Verbindung mit GND. Eine Pin-Einstellung gilt vor der Vorgabe des Netzes. An CC1/CC2 einer USB-C-Buchse sucht BoardLab die 5,1 kΩ gegen GND. Fehlen sie, erscheint ein Hinweis.' }
+    ],
+    see: ['measure', 'inputs', 'check-esp32', 'bringup']
   },
   {
     id: 'bringup', title: 'Inbetriebnahme-Checkliste', group: 'Prüfen und Simulieren',
@@ -955,14 +1387,14 @@ export const TOPICS: HelpTopic[] = [
       { steps: [
         '**Teilenummer eintragen** (oder unter „Ohne Datenblatt“ ein Bauteil anklicken) und **PDF wählen …**.',
         '**Auszug ansehen:** Jede Zeile nennt Seite, Lesung (hoch, mittel, niedrig) und – per Klick – das gelesene Zitat. Mit dem Suchfeld findet man Begriffe im Datenblatt (deutsch oder englisch, Umlaute und Einheiten egal), mit „Seite ansehen“ die Originalseite.',
-        '**Prüfen:** Alle Werte sind **automatisch gelesen – bitte prüfen**. Was BoardLab nicht sicher lesen kann, bleibt weg und steht unter „Nicht gefunden“.'
+        '**Prüfen:** Alle Werte sind **automatisch gelesen – bitte prüfen**. Was BoardLab nicht sicher lesen kann, bleibt weg und steht unter „Hinweise“.'
       ] },
       { list: [
         '**Entwurfsprüfung:** Die Absolute-Maximum-Spannungen werden gegen die Netzspannung am Pin geprüft (Warnung ab 80 % als Faustregel, Fehler über der Grenze). Nur bei sicher passendem Pinnamen im Schaltplan, sonst „Zuordnung prüfen“.',
         '**Inbetriebnahme-Checkliste:** Eine eindeutig gelesene Referenzspannung ersetzt den Tabellenwert samt Toleranz; Herkunft „Datenblatt <Datei> S. n, automatisch gelesen – bitte prüfen“.',
         '**Im Projekt** steht nur der Auszug mit Dateiname und Prüfsumme, nicht das PDF. Die Volltextsuche geht, solange das PDF in dieser Sitzung geöffnet ist; danach über „PDF erneut wählen“.',
         '**Für dein Wiki (Markdown):** speichert den Auszug mit Quelle und Seitenangaben als Datei; ablegen musst du sie selbst.',
-        '**Grenzen:** Gescannte PDFs (nur Bild) bleiben leer, es gibt keine Texterkennung. Tabellen mit mehreren Bauteilvarianten übernehmen die strengste Grenze mit Lesung „niedrig“. Strom- und Temperaturgrenzen werden angezeigt, aber noch nicht geprüft.',
+        '**Umgebung und Strom:** Der Ausgangsstrom eines Reglers wird gegen den Strom des Netzes geprüft, wenn einer angegeben ist. Temperatur und Ströme ohne Angabe stehen als „nicht geprüft" da. Relative Grenzen wie „VIN + 0,3 V" werden mit der bekannten Spannung gerechnet.', 'Datenblätter aus älteren Versionen neu einlesen, damit die verbesserte Erkennung greift.', '**Grenzen:** Gescannte PDFs (nur Bild) bleiben leer, es gibt keine Texterkennung. Tabellen mit mehreren Bauteilvarianten übernehmen die strengste Grenze mit Lesung „niedrig“.',
         '**Technik:** PDF-Lesen mit pdf.js (Apache-2.0), läuft komplett lokal.'
       ] }
     ]
@@ -992,25 +1424,32 @@ export const TOPICS: HelpTopic[] = [
     see: ['measure', 'bringup', 'waivers']
   },
   {
-    id: 'circuit-sim', title: 'Schaltungsanalyse: Verlauf, Streuung, Fehler', group: 'Prüfen und Simulieren',
-    summary: 'Die Schaltung aus dem Schaltplan als Modell rechnen: Spannungen und Ströme über der Zeit, Streuung durch Bauteiltoleranzen und was bei Unterbrechung oder Kurzschluss passiert.',
+    id: 'circuit-sim', title: 'Untersuchen: Einschalten, Verlauf, Kennlinie, Streuung, Fehler', group: 'Prüfen und Simulieren',
+    summary: 'Sieben Rechnungen am Prüfstand, vom Einschaltstrom bis zur Frage, was ein defektes Bauteil anrichtet.',
     body: [
-      { p: 'Im Schritt **Messen** auf **Schaltungsanalyse** umschalten. BoardLab übersetzt den Schaltplan in ein Rechenmodell (Widerstände, Kondensatoren, Spulen, Dioden und LEDs, MOSFET als Schalter, Linear- und Schaltregler, Einspeisungen) und rechnet es lokal – ohne Zusatzprogramm und ohne Internet.' },
-      { steps: [
-        '**Messgröße wählen:** Spannung an einem Netz oder Strom durch ein Bauteil. Zeitbereich 0 ms ergibt den Gleichstrom-Arbeitspunkt, sonst einen Verlauf mit angepasster Schrittweite.',
-        '**Einspeisung und Lasten prüfen:** Einspeisungen werden aus Steckern mit benannten Netzen (z. B. +5V) abgeleitet und als angenommen gekennzeichnet; Spannung änderbar. ICs haben kein Modell – ihren Strom als Last (Strom oder Widerstand) nachtragen.',
-        '**Rechnen:** Kurven, Mittelwert, Effektivwert und Spitze-Spitze erscheinen mit einem Konvergenzbericht. **Toleranzen streuen lassen** zeigt Verteilung, Perzentile und die Bauteile mit dem größten Anteil; **Einzelfehler durchspielen** listet, welche Unterbrechung, welcher Kurzschluss oder welche Wertabweichung die Messgröße aus dem Sollband bringt.',
-        '**SPICE-Netzliste (.cir)** speichert das Modell als Textdatei für andere Programme.'
-      ] },
+      { p: 'Im Schritt **Messen** unter **Untersuchen** eine Rechnung wählen:' },
       { list: [
-        '**Toleranzen:** Steht im Wert „1%“, gilt das. Sonst ist es je Bauteilart **geschätzt**: Widerstand 1 %, Kondensator 5–20 %, Spule 20 %, Regler 2 %, Einspeisung 5 %. Das Band zählt als ±3σ (Annahme). Gleicher Seed, gleiches Ergebnis.',
-        '**Nicht simuliert** (ausklappbare Liste im Panel): ICs, Schutzdioden (TVS, Z), Bipolartransistoren, Stecker und Mehrpol-Bauteile. Geschätzte Werte (z. B. Durchlassspannung einer LED nach Farbe, Schwellspannung eines MOSFET) sind je Bauteil aufgeführt.',
-        '**Rechenkern:** Rust (WebAssembly) mit identischem TypeScript-Ersatz; beide liefern bitgleiche Ergebnisse.',
-        'Auch per MCP: `sim_run`, `sim_montecarlo`, `sim_faults`, `sim_spice`.'
+        '**Einschalten**: Wie schnell stehen die Spannungen, wie groß ist der Einschaltstrom? Er hängt stark davon ab, wie schnell die Einspeisung ansteigt. Ein Netzteil braucht einige Millisekunden, ein Einstecken unter Spannung weniger als 0,1 ms.',
+        '**Lastsprung**: Wie weit bricht die Spannung ein, wenn eine Last dazukommt?',
+        '**Zeitverlauf**: Spannungen und Ströme über der Zeit. Für Netzteile mit Gleichrichter immer diese Rechnung nehmen, der Ruhezustand gilt dort nicht.',
+        '**Kennlinie**: eine Größe über einem Bauteilwert, der Versorgung oder der Last.',
+        '**Frequenzgang** und Stabilität von Operationsverstärkern. Üblich sind mindestens 45° Phasenreserve, besser 60°. Der gezeigte Wert ist eine Obergrenze.',
+        '**Streuung**: Verteilung durch Bauteiltoleranzen und die Bauteile mit dem größten Einfluss.',
+        '**Einzelfehler**: was eine Unterbrechung, ein Kurzschluss oder ein Wert an der Toleranzgrenze bewirkt.'
       ] },
-      { warn: 'Ein Modell mit idealisierten Bauteilen (Kondensatoren und Spulen ohne ESR und Sättigung, Regler ohne Anlaufverhalten, MOSFET ohne Kapazitäten). Es ersetzt weder die Messung an der bestückten Platine noch eine SPICE-Simulation mit Herstellermodellen.' }
+      { keys: [['M', 'Messlinien im Diagramm'], ['+ / −', 'Ausschnitt vergrößern oder verkleinern'], ['Pfeile', 'Ausschnitt verschieben'], ['0', 'alles zeigen'], ['Strg+Mausrad', 'zoomen'], ['Umschalt+Mausrad', 'verschieben']] },
+      { h: 'Bauteilmodelle' },
+      { list: [
+        'Modelle gibt es für Widerstände, Kondensatoren, Spulen, Dioden, Z- und Schutzdioden, LEDs, Transistoren, MOSFETs, Operationsverstärker, Komparatoren, Optokoppler, Relais, Regler und Akkus.',
+        'MOSFETs folgen der wirklichen Gate-Spannung. Ein IRFZ44N ist mit 3,3 V nur teilweise eingeschaltet.',
+        'Regler haben Strombegrenzung, Anlauf und Freigabepin. Schaltregler sind Mittelwertmodelle ohne Welligkeit. Einstellbare Regler nehmen ihre Spannung aus dem Teiler im Plan.',
+        'Bausteine ohne Modell zählen mit ihrem Strom, wenn er bekannt ist. Transformatoren haben kein Modell: Die Sekundärspannung als Wechselspannung einspeisen.',
+        'Jeder Wert nennt seine Herkunft: Datenblatt, Richtwert oder geschätzt.'
+      ] },
+      { p: '**SPICE-Netzliste …** speichert das Modell für andere Programme. Die Kommentarzeilen darin nennen, was nicht übertragen ist.' },
+      { warn: 'Kondensatoren rechnen ohne Innenwiderstand und Spannungsverlust, Spulen ohne Sättigung. Findet die Rechnung keine Lösung, steht dort der Grund und keine Zahl.' }
     ],
-    see: ['measure', 'expect', 'bringup']
+    see: ['measure', 'bench-findings', 'expect', 'accuracy']
   },
   {
     id: 'waivers', title: 'Warnungen freigeben', group: 'Prüfen und Simulieren',
@@ -1037,70 +1476,109 @@ export const TOPICS: HelpTopic[] = [
   },
   {
     id: 'flow', title: 'Strom & Wärme: Ströme, Verluste, Erwärmung', group: 'Prüfen und Simulieren',
-    summary: 'Ein Schritt für beides: festlegen, wo Strom herein- und abfließt und welche Leistung die Bauteile verheizen – dann Stromdichte je Leiterbahn und Temperatur der Platine sehen.',
+    summary: 'Festlegen, wo Strom herein- und abfließt und was die Bauteile verheizen – dann Ströme und Temperaturen gemeinsam rechnen.',
     body: [
-      { p: 'Thermik und Strom brauchen dieselbe Angabe: was wo fließt und wo Leistung entsteht. Darum stehen beide in einem Schritt. Eine Angabe speist beides – der Strom wird zur Last im Kupfer, die Verlustleistung zur Wärmequelle.' },
       { steps: [
-        'Unter **Was fließt wo → Anschlüsse** die Steckerpins festlegen: **Quelle** (hier kommt der Strom herein, optional mit Spannung) oder **Last** mit Strom in A. Pins anderer Netze holt „Pads eines weiteren Netzes zeigen" in die Liste. Ein Klick auf ein Pad in der Ansicht öffnet dieselbe Auswahl: Quelle … V, Last … A, Leistung des Bauteils in W oder A, offen.',
-        'Unter **Bauteile** steht die Leistung je Bauteil schon geschätzt (siehe Wärme). Hängt ein Bauteil an einem Netz mit Quelle, wird sein Strom dort zur Last – die Zeile zeigt „→ Last … A an …".',
-        '**Ströme und Wärme berechnen** rechnet zuerst alle Netze mit Quelle und Last, dann die Temperatur. Die Kupferwärme der Bahnen geht von selbst ein („Kupferwärme einrechnen", Standard an).',
-        'Oben unter **Ansicht** zwischen **Ströme**, **Wärme** und **Beides** wechseln. Bei Beides liegt das Wärmebild unter den farbigen Bahnen; die Deckkraft stellt der Regler in der Zeitleiste ein.'
+        'Unter **Was fließt wo** je Netz mindestens eine **Quelle** und eine **Last** mit Strom festlegen. Das geht in der Liste oder mit einem Klick auf ein Pad.',
+        'Unter **Bauteile** die Verlustleistungen ansehen. **geschätzt** heißt aus Schaltung oder Datenblatt vorbelegt. **offen** heißt unbekannt und nicht eingerechnet.',
+        '**Umgebung und Kühlung** einstellen: Temperatur, Einbaulage, Luftstrom, Gehäuse.',
+        '**Was BoardLab noch wissen möchte** beantworten. Jede Antwort macht das Ergebnis genauer.',
+        'Rechnen. Der Knopf heißt **Strom und Wärme berechnen**, wenn Quelle und Last festgelegt sind, sonst **Wärme berechnen**. Strg+Eingabe startet, Esc bricht ab.'
       ] },
-      { h: 'Bahnen lesen' },
+      { p: 'Bei der gemeinsamen Rechnung wechseln sich Strom und Temperatur ab, bis sich nichts mehr ändert. Warmes Kupfer hat mehr Widerstand, das ist enthalten. **Nur Ströme** rechnet mit überall gleich warmem Kupfer. **Nur Wärme** rechnet mit den Bauteilen und vorhandenen Strömen.' },
+      { warn: 'Meldet BoardLab keinen Endzustand („So kann die Platine nicht betrieben werden"), wird das Kupfer bei diesem Strom immer heißer. Es nennt dann Netz, Lage und Stelle, aber keine Temperatur.' },
+      { h: 'Ergebnis lesen' },
+      { shot: 'heat', caption: 'Wärmebild der Demo-Platine: U2 ist zu heiß, fünf Bauteile fehlen in der Rechnung', marks: { 1: 'Kennzahl mit Bereich, erlaubter Temperatur und dem, was fehlt', 2: 'Verlauf über die Zeit, Lage und Deckkraft', 3: 'Anschlüsse, Leistungen, Kühlung und offene Fragen' } },
       { list: [
-        'Jede Leiterbahn eines gerechneten Netzes ist ein farbiges Band – nach **Stromdichte** (A/mm²), **Strom** (A) oder **Spannungsabfall** (ΔU); die Skala steht rechts oben. Flächen und Pads zeigen die Stromdichte aus dem Rechenraster.',
-        'Die **Lage** wählt Außenlagen (oben/unten) oder eine einzelne Lage, auch Innenlagen.',
-        'Maus über einer Bahn: Netz, Strom, Stromdichte, Breite und Kupferdicke, was die Bahn nach IPC-2221 bei 10 K Erwärmung trägt, die geschätzte Erwärmung und die Auslastung. Maus über einem Pad: seine Rolle.',
-        'Klick auf eine Bahn wählt das Netz und hebt es hervor (heller Rand), die übrigen werden blass. Noch ein Klick hebt die Auswahl auf.',
-        'Grüne Ringe sind Quellen, orange Ringe Lasten, hellorange Ringe Bauteillasten aus der Leistungsliste.'
+        'Die Ansicht wechselt zwischen **Ströme**, **Wärme** und **Beides**. Die Farbe zeigt **Dichte**, **Strom** oder **Abfall**.',
+        'Am Wärmebild stehen Schilder an den wärmsten Bauteilen: Gelb ist grenzwertig, Rot ist zu heiß.',
+        '**ok** steht nur da, wenn auch das obere Ende des Bereichs unter der erlaubten Temperatur liegt und keine Leistung fehlt.',
+        '**Typische Last** und **Volllast** haben eigene Eingaben und Ergebnisse.',
+        'Ändert sich eine Angabe, wird das Ergebnis als **Veraltet** markiert.'
       ] },
-      { warn: 'Der Strom je Bahn ist aus dem Rechenraster längs der Bahn gemittelt (Stromdichte · Breite · Kupferdicke) – eine Näherung, bei sehr schmalen oder schrägen Bahnen ungenauer. Erwärmung und Auslastung nach IPC-2221 sind Richtwerte und als geschätzt gekennzeichnet. Bauteilströme werden nur am Versorgungsnetz angesetzt; den Rückstrom über Masse rechnet BoardLab nur, wenn dort selbst Quelle und Lasten festgelegt sind.' }
+      { tip: 'Strg+Z nimmt hier auch eingetragene Verlustdaten, Netzströme und den Lagenaufbau zurück.' }
     ],
-    see: ['current', 'thermal', 'layout-current']
+    see: ['thermal', 'current', 'losses', 'basis', 'accuracy', 'layout-current']
   },
   {
     id: 'thermal', title: 'Wärme: wie warm wird die Platine?', group: 'Prüfen und Simulieren',
-    summary: 'Im Schritt Strom & Wärme: Verlustleistung je Bauteil – automatisch geschätzt oder eingetragen – und die Temperaturverteilung berechnen.',
+    summary: 'Temperatur je Bauteil und je Kupferlage, mit Bereich. Was die Rechnung enthält und worauf du achten musst.',
     body: [
-      { steps: ['Im Schritt **Strom & Wärme** unter **Bauteile** steht die Liste schon gefüllt (siehe unten). Werte prüfen, fehlende („offen") eintragen – in W oder, per Klick auf die Einheit, in A.', 'Unter **Umgebung und Kühlung** Temperatur und Kühlung (freie Luft, Lüfter, Gehäuse) einstellen.', '**Simulation starten** bzw. **Ströme und Wärme berechnen**. Mit der Ansicht **Wärme** färbt sich die Platine nach Temperatur; rechts stehen die heißesten Bauteile.', 'Nach einer Änderung zeigt **Vorher / Nachher** den Unterschied.'] },
-      { h: 'Automatisch vorbelegt' },
+      { p: 'Jede Kupferlage hat eine eigene Temperatur. Die Wärme eines Bauteils geht an seinen Pads in die Platine, bei Bauteilen mit Wärmefläche vor allem dort. Vias leiten zwischen ihren Lagen. Oberseite, Unterseite und Rand kühlen getrennt.' },
       { list: [
-        'Jede Zeile trägt ihre Herkunft: **Simulation** (wenn im Schritt Messen simuliert wurde), **berechnet** aus der Schaltung, **typisch** aus der Bauteildatenbank oder **offen**. Alle automatischen Werte sind **geschätzt**; die Maus über der Zeile bzw. ein Klick aufs Bauteil zeigt den Rechenweg.',
-        'Formeln: Linearregler (Uein − Uaus) · I · Schaltregler/Netzteil Paus · (1/η − 1) · Widerstand U²/R, wenn beide Spannungen bekannt sind, sonst I²·R · LED und Diode Uf · I (LED-Strom aus dem Vorwiderstand) · MOSFET I² · Rds(on), mit × 1,5 für die heiße Sperrschicht, ohne Schaltverluste.',
-        'Spannungen kommen aus der Spannungsverfolgung (Netznamen, Reglerausgänge, Teiler), Ströme aus den Vorgaben je Netz in den Regeln (Layout, **Strom je Leiterbahn**) bzw. der Netzklasse. Gerechnet wird ungünstig: der ganze Netzstrom fließt durch das Bauteil.',
-        '**offen** heißt: Strom oder Spannung sind unbekannt, oder das Bauteil hängt an einem Stecker ohne Lastvorgabe. Dann den Netzstrom unter **Strom je Leiterbahn** im Layout vorgeben oder den Wert hier eintragen.',
-        'Ein **eigener Wert** gilt vor dem geschätzten und bleibt gespeichert (auch 0). **↺** setzt eine Zeile auf berechnet zurück, „Alle … auf berechnet zurücksetzen" alle.',
-        '**W/A** je Zeile: In Ampere rechnet BoardLab über die bekannte Spannung, den Widerstand bzw. Uf in Watt um und zeigt beides.',
-        'Liegt ein Wert über der **Grenze** aus den Datenblattwerten – Ptot, Nennleistung des Widerstands (aus dem Wert, sonst typisch für die Baugröße), RθJA · (Tj,max − Tumgebung) –, steht die Zeile rot markiert und oben eine Warnung.'
+        'Zu jeder Temperatur steht ein Bereich. Für Entscheidungen das **obere** Ende nehmen.',
+        'Bei Lüfter oder stehender Platine lässt sich angeben, längs welcher Seite die Luft strömt. Ohne Angabe gilt die lange Seite, das ist ungünstiger.',
+        'Bauteile mit unbekannter Leistung sind **nicht eingerechnet**. Der Knopf **offen** zeigt nur diese Bauteile.',
+        'Nicht bestückte Bauteile heizen und kühlen nicht.'
       ] },
-      { tip: 'Kupferfläche unter dem Bauteil und Vias zur Rückseite sind die wirksamsten Mittel gegen Wärme. Was die Vias bringen, zeigt die Rechnung je Lage (siehe „Wärme je Lage").' }
+      { h: 'FR4 ist nicht gleich FR4' },
+      { p: 'Je nach Laminat leitet das Trägermaterial in der Ebene mit 0,45 bis 0,8 W/(m·K). BoardLab rechnet mit 0,6. Auf Platinen mit wenig Kupfer ändert das die Temperatur deutlich, bei großen Kupferflächen kaum. Der Bereich enthält das. Einstellen lässt es sich unter **Wärmeleitung des Trägers**.' },
+      { h: 'RθJA aus dem Datenblatt' },
+      { p: 'Der Wert gilt nur für die Testplatine des Herstellers. Ein Beispiel: Ein kleiner Spannungsregler ist mit 231 K/W angegeben, auf wirklichen Platinen maß der Hersteller je nach Kupfer 104 bis 227 K/W. Trägst du RθJC (unten) oder RθJB ein, wird das Ergebnis für dieses Bauteil genauer.' },
+      { h: 'Vorher und nachher' },
+      { p: '**Kühlkörper vorschlagen, einsetzen und neu rechnen** probiert einen Kühlkörper aus. **Vorher / Nachher** zeigt den Unterschied.' },
+      { tip: 'Kupferfläche unter dem Bauteil und Vias zur Rückseite helfen am meisten.' },
+      { warn: 'Große Innenflächen mit vielen Vias rechnet BoardLab bis 16 % zu kühl, einen Regler im TO-252 auf vier vollen Lagen noch stärker. Bei knapper Auslegung nachmessen.' }
     ],
-    see: ['flow', 'current', 'checks', 'thermal-layers']
+    see: ['flow', 'losses', 'thermal-layers', 'thermal-measure', 'accuracy', 'case']
+  },
+  {
+    id: 'losses', title: 'Verlustleistung: woher sie kommt und was fehlt', group: 'Prüfen und Simulieren',
+    summary: 'Wie BoardLab die Leistung je Bauteil vorbelegt, welche Angaben es braucht und was es nicht rechnet.',
+    body: [
+      { p: 'Die Reihenfolge ist: Wert aus der Simulation, dann gerechnet aus Netzspannung, Strom und Datenblatt, zuletzt ein typischer Wert. Dein **eigener Wert** gilt immer vor allen anderen, auch 0. **↺** stellt auf berechnet zurück.' },
+      { list: [
+        'Eingeben kannst du Watt oder Ampere. Aus Ampere rechnet BoardLab Watt, wenn die Spannung bekannt ist.',
+        'Ein Netzstrom aus den Regeln gilt für ein Bauteil nur, wenn er wirklich hindurch muss. Für einen Zweig den Strom am Teilnetz vorgeben.',
+        'Ein typischer Wert ohne Bereich zählt im Ergebnis mit halb bis doppelt.'
+      ] },
+      { h: 'Verluste im Betrieb' },
+      { p: 'Klickst du ein Bauteil an, stehen unter **Verluste im Betrieb** Schaltfrequenz, Einschaltanteil, Schaltzeiten, Ruhestrom, Wirkungsgrad und Drahtwiderstand. Die Werte werden im Projekt gespeichert und auf Wunsch für gleiche Bauteile übernommen. Gelesen werden auch die Bauteilfelder „DCR", „Iq", „Wirkungsgrad" und „fsw".' },
+      { list: [
+        '**Schaltregler**: Den Wirkungsgrad aus dem Diagramm im Datenblatt für deine Spannungen und deinen Strom ablesen. BoardLab setzt keinen Wert von selbst ein.',
+        '**MOSFET mit PWM**: Die Schaltfrequenz allein genügt nicht. Ohne Schaltzeiten steht nur der Durchlassverlust da, der wahre Verlust liegt höher. Aus dem Datenblatt die Schaltladung **Qsw** nehmen, mit Qgd kommt zu wenig heraus.'
+      ] },
+      { warn: 'Nicht gerechnet werden beim unteren Transistor eines synchronen Abwärtswandlers Totzeit, Sperrverzug und Ausgangsladung. Der Verlust kann dort etwa doppelt so hoch sein.' }
+    ],
+    see: ['thermal', 'flow', 'basis', 'layout-current']
   },
   {
     id: 'current', title: 'Ströme: Spannungsabfall und Stromdichte', group: 'Prüfen und Simulieren',
-    summary: 'Im Schritt Strom & Wärme: wie sich der Strom in allen Netzen mit Vorgaben verteilt und wo es eng wird.',
+    summary: 'Wie sich der Strom durch Bahnen, Flächen und Vias verteilt, wo es eng wird und was an der Last noch ankommt.',
     body: [
-      { steps: ['Im Schritt **Strom & Wärme** unter **Anschlüsse** je Netz mindestens eine **Quelle** und eine **Last** festlegen – an den Steckerpins, über „Pads eines weiteren Netzes zeigen" oder per Klick auf ein Pad. Bauteile mit Leistung an diesem Netz zählen als Last mit.', '**Ströme und Wärme berechnen**. Gerechnet werden alle Netze mit Quelle und Last.', 'Ansicht **Ströme**: Bahnen und Flächen nach Stromdichte, Strom oder Spannungsabfall gefärbt; Maus über einer Bahn zeigt die Werte.', 'Unter **Ströme** stehen je Netz Strom, größter Spannungsabfall, Verlust im Kupfer und Stromdichte. Ein Netz anklicken zeigt Abfall und Widerstand je Last und hebt es hervor; darunter die am stärksten belasteten Bahnen nach IPC-2221.'] },
-      { tip: 'Für die schnelle Frage „ist die Bahn breit genug?" reicht **Strom je Leiterbahn** im Layout. Dieser Schritt rechnet die tatsächliche Verteilung.' }
+      { steps: [
+        'Je Netz eine **Quelle** und eine **Last** festlegen. Bauteile mit Leistung an diesem Netz zählen als Last mit.',
+        'Rechnen und die Ansicht **Ströme** wählen.',
+        'Ein Netz in der Liste anklicken: Abfall und Widerstand je Last erscheinen, das Netz wird hervorgehoben.'
+      ] },
+      { list: [
+        'Gerechnet wird auf zwei Rastern. Der Unterschied ergibt die angezeigte Genauigkeit. Ist sie schlechter als 3 %, rechnet BoardLab von selbst feiner nach. Große Masseflächen brauchen dann bis etwa 12 Sekunden.',
+        'Der Bereich enthält den Rasterfehler und die zulässige Kupferdicke, aber keine Klemmen und Stecker.',
+        'Vias rechnen mit dem wahren Abstand der Lagen und der Wanddicke der Hülse. Durchsteck-Pads zählen mit Lot im ganzen Loch, nicht bestückte als leeres Loch.',
+        'Ohne gewählten Lagenaufbau nimmt BoardLab Richtwerte und fragt nach dem bestellten Aufbau.'
+      ] },
+      { h: 'Norm und Messung' },
+      { p: 'IPC-2221 ist ein Normwert für eine einzelne Bahn. Breite Bahnen ohne Kupferfläche darunter werden nach den Messungen der IPC-2152 deutlich wärmer: bei 12 A rund 25 K statt 10 K. Für Innenlagen setzt IPC-2221 nur den halben Strom an. Das ist ein Sicherheitsabschlag, keine Messung.' },
+      { warn: 'Gerechnet ist Gleichstrom. Stromverdrängung bei hohen Frequenzen ist nicht enthalten. Der Rückstrom über Masse zählt nur, wenn dort selbst Quelle und Last festgelegt sind.' }
     ],
-    see: ['flow', 'layout-current', 'thermal', 'current-vias']
+    see: ['flow', 'layout-current', 'current-vias', 'via-plating', 'accuracy']
   },
   {
     id: 'current-vias', title: 'Strom je Via', group: 'Prüfen und Simulieren',
-    summary: 'Wie viel Strom durch jedes Via und jedes Durchsteck-Pad fließt, was es verheizt und ob es das trägt.',
+    summary: 'Wie viel Strom durch jedes Via fließt, was es verheizt und ob es das trägt.',
     body: [
-      { p: 'Nach **Ströme und Wärme berechnen** steht unter dem Ergebnis die Tabelle **Strom je Via**: die am stärksten ausgelasteten Vias zuerst, dahinter Durchsteck-Pads. Klick auf eine Zeile wählt ihr Netz. In der 3D-Ansicht hat jedes Via mit Strom einen Ring – **grün** bis 80 %, **gelb** knapp, **rot** über der Grenze; das höchstbelastete trägt ein Schild mit Strom und Auslastung.' },
+      { p: 'Nach der Stromrechnung steht unter dem Ergebnis die Tabelle **Strom je Via**, das am stärksten ausgelastete zuerst. In der 3D-Ansicht hat jedes Via mit Strom einen Ring: **grün** bis 80 %, **gelb** knapp, **rot** über der Grenze.' },
       { list: [
-        '**Strom** ist der größte Strom zwischen zwei benachbarten Lagen in der Hülse (bei Innenlagen kann der Strom unterwegs ab- oder zufließen; die Maus über der Zeile zeigt jeden Lagenübergang).',
-        '**Verlust** ist I²·R der Hülse über alle Lagenübergänge. Er geht als Wärme auf die beiden Lagen des Übergangs in die Wärmerechnung ein.',
-        '**IPC 10 K** ist der Strom geteilt durch das, was das Via nach IPC-2221 (Querschnitt der Hülse wie eine Innenlage) bei 10 K Erwärmung trägt. Über 80 % erscheint eine Warnung über der Tabelle.',
-        'Durchsteck-Pads haben keine IPC-Grenze: Lot und Anschlussdraht tragen mit. Für den Widerstand ist die Hülse mit Faktor 4 gerechnet (**geschätzt**).'
+        '**Strom** ist der größte Strom zwischen zwei benachbarten Lagen.',
+        '**Verlust** ist I²·R der Hülse. Er geht in die Wärmerechnung ein.',
+        '**IPC 10 K** ist der Anteil an dem Strom, den das Via nach IPC-2221 bei 10 K Erwärmung trägt. Das ist ein Richtwert, die Norm hat keine Vias gemessen.',
+        'Bohrungen sind fertige Löcher. Die Kupferwand liegt außen herum.',
+        'Durchsteck-Pads haben keine solche Grenze, weil Lot und Draht mittragen.'
       ] },
-      { p: 'Die Wanddicke der Hülse stellt **Hülse (Via-Kupfer)** unter **Regeln und Netzklassen** ein; leer gilt der Wert des Fertigungsprofils (JLCPCB: 18 µm Durchschnitt).' },
-      { warn: 'Gerechnet ist Gleichstrom in einer Hülse mit gleichmäßiger Wand. Gefüllte oder verschlossene Vias, Übergangswiderstand am Restring und Stromverdrängung bei hohen Frequenzen sind nicht enthalten.' }
+      { p: 'Ohne gerechnete Stromverteilung ist eine Aussage nur grob: Dann zählen Vias im Umkreis von 5 mm um eine Stelle zusammen (Richtwert).' },
+      { p: 'Die Wanddicke stellst du mit **Hülse (Via-Kupfer)** unter **Regeln und Netzklassen** ein. Leer gilt der Wert des Fertigers, bei JLCPCB im Mittel 18 µm.' }
     ],
-    see: ['current', 'via-plating', 'layout-current']
+    see: ['current', 'via-plating', 'layout-current', 'blind-vias']
   },
   {
     id: 'via-plating', title: 'Hülse: Kupferdicke in Vias', group: 'Layout',
@@ -1108,40 +1586,55 @@ export const TOPICS: HelpTopic[] = [
     body: [
       { p: 'Unter **Regeln und Netzklassen** im Feld **Hülse (Via-Kupfer)** in µm. Leer bleibt der Wert des Fertigungsprofils: bei JLCPCB **18 µm** („Average Hole Plating Thickness", jlcpcb.com/capabilities/pcb-capabilities, abgelesen 09.12.2026). Zum Vergleich verlangt IPC-6012 im Mittel mindestens 20 µm (Klasse 2) bzw. 25 µm (Klasse 3).' },
       { p: 'Derselbe Wert gilt für die Stromverteilung (Widerstand jeder Hülse), für **Strom je Leiterbahn** (was ein Via trägt) und für die Wärmerechnung (Wärmeleitung durch die Hülse von oben nach unten). Projekte ohne eigenen Wert rechnen mit dem Profilwert.' },
-      { tip: 'Bis Version 0.7.1 rechnete die Stromverteilung mit 25 µm und die Belastbarkeit mit 20 µm. Seit 0.7.2 ist es ein gemeinsamer Wert.' }
+      { tip: 'Die Bohrung in der Datei gilt als fertiges Loch. Die Kupferwand liegt außen herum.' }
     ],
     see: ['layout-rules', 'current-vias', 'thermal-layers']
   },
   {
-    id: 'thermal-layers', title: 'Wärme je Lage: Ober- und Unterseite', group: 'Prüfen und Simulieren',
-    summary: 'Die Wärmerechnung führt Ober- und Unterseite (und die Innenlagen) getrennt – verbunden durch FR4 und Via-Hülsen. So zeigt sich, was Thermal-Vias bringen.',
+    id: 'thermal-layers', title: 'Wärme je Lage: Ober- und Unterseite, Innenlagen', group: 'Prüfen und Simulieren',
+    summary: 'Jede Kupferlage hat eine eigene Temperatur. So zeigt sich, was Vias unter einem heißen Bauteil bringen.',
     body: [
-      { p: 'Bei Platinen ab zwei Lagen rechnet BoardLab für die Oberseite, die Unterseite und – ab vier Lagen – die Innenlagen gemeinsam je eine eigene Temperatur. Zwischen ihnen leitet das FR4 quer zur Platine mit 0,3 W/(m·K) (**geschätzt**, typischer Wert für FR4 in Dickenrichtung) und jede Via-Hülse mit Kupfer; Durchsteck-Pads mit Lot und Draht leiten geschätzt viermal so gut. Die Wärme eines Bauteils kommt auf seiner Bestückungsseite an, Luft und Abstrahlung kühlen beide Seiten.' },
+      { p: 'Zwischen den Lagen leitet das Trägermaterial quer zur Platine mit 0,3 W/(m·K) (typischer Wert) und jede Via-Hülse mit Kupfer. Sacklöcher und verdeckte Vias leiten nur zwischen ihren Lagen.' },
       { list: [
-        '**Lage wählen:** In der Zeitleiste des Wärmebilds wählt das Feld neben „Endzustand" **heißeste Lage** (je Stelle der höchste Wert), **Oberseite**, **Innenlagen** oder **Unterseite**.',
-        '**Thermal-Vias unter …** im Ergebnis zeigt am heißesten Bauteil die Temperatur seiner Seite gegen die Gegenseite und wie viele Vias unter ihm sitzen. Ist der Unterschied groß und sind es wenige Vias, kommt die Wärme kaum zur Rückseite.',
-        'In der Bauteiltabelle zeigt die Maus über **Platine** dieselben Werte für jedes Bauteil.',
-        '**Wärmemodell** unter **Umgebung und Kühlung**: „2D (Dicke gleich warm)" ist das Modell bis 0.7.1 – zum Vergleich.'
+        'Im Wärmebild wählst du die Lage: heißeste Lage, Oberseite, eine Innenlage oder Unterseite.',
+        'Die Tabelle **Temperatur je Ebene** nennt heißeste Stelle und Mittel.',
+        'Ist die Seite des Bauteils viel wärmer als die Gegenseite, kommt die Wärme kaum hindurch. Dann helfen mehr Vias.',
+        'Unter **Wärmemodell** steht zum Vergleich das ältere 2D-Modell. Es nimmt beide Seiten gleich warm an und gibt darum keinen Bereich an. Auf der Demo-Platine zeigte es 91 °C statt 137 °C.'
       ] },
-      { warn: 'Grenzen: Die Innenlagen sind ein gemeinsames Feld; Vias zählen als durchgehende Hülsen ohne Füllung; Lötstopplack, Bestückungsdruck und Bauteilkörper leiten nicht quer; die Luft ist auf beiden Seiten gleich warm. Ohne Thermal-Vias wird es im Lagenmodell deutlich wärmer als im 2D-Modell – das ist der Zweck: das 2D-Modell nahm an, die Rückseite sei so warm wie die Vorderseite.' }
+      { warn: 'Vias zählen als leere Hülsen. Lack, Druck und Bauteilkörper leiten in dieser Rechnung nicht quer.' }
     ],
-    see: ['thermal', 'current-vias', 'via-plating']
+    see: ['thermal', 'current-vias', 'via-plating', 'blind-vias']
   },
   {
     id: 'emc', title: 'EMV-Analyse', group: 'Prüfen und Simulieren',
-    summary: 'Schleifenflächen, Abblockkondensatoren, Rückstrompfade und Abstände bei Netzspannung.',
+    summary: 'Findet im Layout die üblichen Ursachen für Störungen: fehlende Rückwege, Schlitze, große Schleifen, weit entfernte Abblockkondensatoren.',
     body: [
-      { list: ['**Netze nach Schleifenfläche**: große Schleifen strahlen ab und fangen Störungen ein. Anklicken hebt das Netz hervor.', '**Abblockkondensatoren**: Abstand jedes Kondensators zu seinem Versorgungspin.', '**Netzspannung**: Kriech- und Luftstrecken zwischen Netz- und Kleinspannungsseite.', '**Befunde** fasst zusammen, was auffällt – sie erscheinen auch unter „Prüfung".'] },
-      { tip: 'Die wirksamste Einzelmaßnahme ist eine durchgehende Massefläche direkt unter den Signalleitungen.' }
+      { steps: [
+        'Schritt **EMV** öffnen und **EMV-Analyse starten**.',
+        'Oben steht die Zahl der Fehler, Warnungen, Hinweise und ungeprüften Punkte. Die Warnungen stehen zuerst.',
+        'Eine Zeile anklicken zeigt die Stelle mit Ring und Fadenkreuz. Esc hebt die Auswahl auf.'
+      ] },
+      { list: [
+        '**Rückweg der Bahnen**: Jede Signalbahn braucht eine Masse- oder große Versorgungsfläche höchstens 1 mm darunter oder darüber, oder Masse höchstens 1 mm daneben. Ringe mit Nummer sind Lücken.',
+        '**Schlitze**: Trennt eine Leiterbahn die Massefläche unter einem Signal und muss der Rückstrom mehr als 10 mm außen herum, wird die Stelle gemeldet. Rauten mit Nummer sind Schlitze.',
+        '**Abblockkondensatoren**: Gemessen wird der Weg im Kupfer vom ungünstigsten Versorgungspin zum nächsten geeigneten Kondensator und über Masse zurück. Grenze 6 mm, nach dem Datenblatt eines Controllers; für andere Bausteine ist das ein Richtwert.',
+        '**Schaltschleifen der Regler**: siehe „Schaltregler: heiße Schleife".',
+        '**Netze, größte Schleife zuerst**: Große Schleifen strahlen ab und fangen Störungen ein.',
+        '**Lagenaufbau** und Abstand zur Netzspannung.'
+      ] },
+      { h: 'Überschlag der Abstrahlung' },
+      { p: 'Dafür braucht BoardLab Schaltfrequenz, geschalteten Strom und Flankenzeit. Ohne diese Angaben gibt es keine Zahl. Das Ergebnis taugt nur zum Vergleichen von Varianten. Kabel, Gehäuse und Gleichtaktströme fehlen und überwiegen oft.' },
+      { tip: 'Die wirksamste Einzelmaßnahme ist eine durchgehende Massefläche direkt unter den Signalleitungen.' },
+      { warn: 'Das ist keine Feldsimulation und ersetzt keine EMV-Messung. Antennennetze werden genannt, aber nicht beurteilt. Regler, Module und nicht erkannte Bausteine stehen unter „nicht geprüft".' }
     ],
-    see: ['layout-pour', 'checks']
+    see: ['hot-loop', 'layout-pour', 'layers', 'accuracy', 'checks']
   },
 
   {
     id: 'thermal-measure', title: 'Wärme: Messung gegen Rechnung', group: 'Prüfen und Simulieren',
     summary: 'Gemessene Temperaturen der echten Platine eintragen, mit der Rechnung vergleichen und das Wärmemodell daran kalibrieren.',
     body: [
-      { steps: ['Im Schritt **Strom & Wärme** rechnen (Simulation starten).', 'Unter **Messung gegen Rechnung** je Messpunkt ein **Bauteil** (Gehäuse oder Platine daneben) oder einen **Punkt** (x/y in mm) wählen, Seite, gemessene Temperatur und Umgebung eintragen. Dazu Betriebsdauer (leer = eingeschwungen), Zeitpunkt, Betrieb (z. B. „12 V, 2 A") und den an der Kamera eingestellten Emissionsgrad.', 'Die Tabelle zeigt je Punkt gemessen, gerechnet und die Abweichung in K und in Prozent der gemessenen Erwärmung, darunter eine **Gesamtbewertung**.', 'Bei mehreren Punkten **Kalibrierung vorschlagen**: BoardLab sucht die drei Modellgrößen, mit denen die Rechnung am besten zur Messung passt, und zeigt die Abweichung vorher und nachher. **Übernehmen** gilt nur für dieses Projekt.'] },
+      { steps: ['Im Schritt **Strom & Wärme** rechnen.', 'Unter **Messung gegen Rechnung** je Messpunkt ein **Bauteil** (Gehäuse oder Platine daneben) oder einen **Punkt** (x/y in mm) wählen, Seite, gemessene Temperatur und Umgebung eintragen. Dazu Betriebsdauer (leer = eingeschwungen), Zeitpunkt, Betrieb (z. B. „12 V, 2 A") und den an der Kamera eingestellten Emissionsgrad.', 'Die Tabelle zeigt je Punkt gemessen, gerechnet und die Abweichung in K und in Prozent der gemessenen Erwärmung, darunter eine **Gesamtbewertung**.', '**Messmittel** wählen: **Wärmebildkamera** oder **Thermoelement**. Kamerawerte rechnet BoardLab auf den Emissionsgrad der Fläche um und zeigt ihre Unsicherheit. Auf blankem Metall zählt nur das Thermoelement.', 'Bei mehreren Punkten **Kalibrierung vorschlagen**: BoardLab sucht die drei Modellgrößen, mit denen die Rechnung am besten zur Messung passt, und zeigt die Abweichung vorher und nachher. **Übernehmen** gilt nur für dieses Projekt.'] },
       { h: 'Was verglichen wird' },
       { list: [
         'Die Rechnung wird auf die Umgebung der Messung verschoben (gleiche Erwärmung über der Umgebung). War die Umgebung bei der Messung 22 °C statt 25 °C, zählt das nicht als Abweichung.',
@@ -1153,6 +1646,7 @@ export const TOPICS: HelpTopic[] = [
       { h: 'Wärmebild' },
       { p: '**Wärmebild importieren** (JPG/PNG) legt das Bild als Hintergrund über die Platine: vier Ecken anklicken (gleicht auch eine schräge Aufnahme aus) oder zwei (oben links, unten rechts – nur Verschieben, Drehen, Maßstab). Danach setzt ein Klick ins Bild den Messort. **Temperaturen liest BoardLab nicht aus den Farben ab** – ohne die Farbskala und Einstellungen der Kamera wäre das geraten; den Wert aus der Kamera-Software eintragen.' },
       { h: 'Kalibrierung' },
+      { warn: 'Nur kalibrieren, wenn die Leistungen gemessen sind. Eine falsche Leistung sieht genauso aus wie ein anderer Wärmeübergang. BoardLab nennt den Leistungsfaktor, der die Messung ebenso erklärt. Eine Kalibrierung aus Version 0.7.3 oder älter neu bestimmen, weil sich die Rechnung geändert hat.' },
       { list: [
         '**FR4 quer (k_z)**: Wärmeleitung durch das Basismaterial (Standard 0,3 W/(m·K), geschätzt). Wirkt auf den Unterschied Ober-/Unterseite (Modell „Lagen getrennt").',
         '**Faktor Durchsteck-Pad**: wie viel besser ein Durchsteck-Pad Wärme durch die Platine leitet als seine Kupferhülse allein (Lot, Pin). Ohne Durchsteck-Pads ohne Einfluss – bleibt dann unverändert.',
@@ -1173,9 +1667,11 @@ export const TOPICS: HelpTopic[] = [
       { list: [
         'Regler aus der Bauteildatenbank oder am Typnamen (z. B. TPS54…, TLV62…, TPS61088, MT3608), fertige Module zählen nicht. Pins nach Namen (SW/LX/PH, VIN/PVIN, GND); fehlt der Name, gilt das Netz mit der Spule als Schaltknoten.',
         'Eingangs- bzw. Ausgangskondensator: der am nächsten liegende Kondensator zwischen dem Netz und Masse. Diode am Schaltknoten = asynchron, sonst synchron (Schalter im IC).',
-        'Jeder Abschnitt folgt dem kürzesten Weg durchs Kupfer seines Netzes – Leiterbahnen, Vias, Flächen (als gerade Verbindung zwischen ihren Anschlüssen) –, auch über die Masselage auf der Rückseite. Lagenwechsel werden gezählt. Nicht verlegte Abschnitte zählen als Luftlinie und sind markiert; im IC zählt die Luftlinie zwischen den Pins.',
-        'Fläche aus dem Umlauf der Wege (Schnürsenkelformel), Länge als Summe der Wege.'
+        'Jeder Abschnitt folgt dem kürzesten Weg durch das wirkliche Kupfer, um Schlitze und Freistellungen herum, über Vias auch in die Nachbarlage. Lagenwechsel werden gezählt. Nicht verlegte Abschnitte zählen als Luftlinie und sind markiert; im IC zählt die Luftlinie zwischen den Pins.',
+        'Fläche in der Draufsicht und dazu die Fläche zwischen den Lagen. Kreuzt sich die Schleife, zählen alle Teile.'
       ] },
+      { h: 'Induktivität' },
+      { p: 'Auf Wunsch rechnet BoardLab die Induktivität der Schleife, das dauert einige Sekunden. Sie bestimmt die Spannungsspitze am Schaltknoten: Bei 1 nH und 1 A in einer Nanosekunde entsteht 1 V. Eine durchgehende Massefläche direkt darunter senkt sie deutlich. Beispiel für eine Schleife von 8 × 4 mm: 13,5 nH ohne Fläche, 7,1 nH mit Fläche 0,21 mm darunter, 9,4 nH mit einem Schlitz in dieser Fläche, 12,2 nH mit der Fläche auf der Rückseite einer 1,6-mm-Platine.' },
       { h: 'Bewertung (geschätzt)' },
       { p: 'Grün bis 25 mm², gelb bis 75 mm², darüber orange; ab 150 mm² deutlich zu groß. Diese Grenzen sind **geschätzte Richtwerte** – die Quelle (TI AN-1149 „Layout Guidelines for Switching Power Supplies", SNVA021C, Abschnitte 3 und 5) fordert die Schleife so klein wie möglich, nennt aber keine Zahl. Daraus übernommen: Eingangskondensator direkt an VIN und GND des Reglers (BoardLab meldet mehr als 3 mm, geschätzt), Masse des Leistungsteils eng zusammen, mehrere Vias bei Lagenwechseln im Leistungsweg (Richtwert aus AN-1149: etwa 200 mA je Via bei 0,3-mm-Bohrung).' },
       { p: 'Die Schleife erscheint in der **EMV-Analyse** (Tabelle, Hervorhebung im Layout: durchgezogen auf der eigenen Lage, gestrichelt auf anderen Lagen bzw. im IC) und als Befund in der **Prüfung**. Lässt sie sich nicht bestimmen (Schaltknoten oder Kondensator nicht erkennbar), steht der Grund dabei.' }
@@ -1186,7 +1682,7 @@ export const TOPICS: HelpTopic[] = [
     id: 'connector-mate', title: 'Steckverbinder zwischen Platinen', group: 'Prüfen und Simulieren',
     summary: 'Zwei (oder mehr) Platinen über ihre Stecker abgleichen: Pin für Pin Netz, Spannung, Masse, Strom und Mechanik.',
     body: [
-      { steps: ['Im Schritt **Prüfung** unter **Steckverbinder zu anderen Platinen** auf **Gegenplatine hinzufügen …** klicken und die Datei der anderen Platine wählen (jedes Format, das BoardLab öffnet). Das eigene Projekt bleibt offen.', 'Stecker hier und Stecker dort wählen; BoardLab schlägt einen Gegenstecker mit gleicher Pinzahl vor.', '**Zuordnung** wählen: **gerade** (Pin 1 auf Pin 1, z. B. Stiftleiste in Buchse, gleich ausgerichtet), **gespiegelt** (Gegenplatine um die Längsachse gewendet, Reihen getauscht – Platinen gegenüber, Sandwich), **umgekehrt** (um die Querachse gewendet, 1 ↔ letzter Pin) oder **eigene** (je Pin eintragen, z. B. für ein gekreuztes Kabel).', 'Die Tabelle zeigt je Pin Funktion hier und dort und die Bewertung. **Bericht speichern** legt sie als Markdown ab.'] },
+      { steps: ['Im Schritt **Prüfung** unter **Steckverbinder zu anderen Platinen** auf **Gegenplatine hinzufügen …** klicken und die Datei der anderen Platine wählen (jedes Format, das BoardLab öffnet). Das eigene Projekt bleibt offen.', 'Stecker hier und Stecker dort wählen; BoardLab schlägt einen Gegenstecker mit gleicher Pinzahl vor.', '**Zuordnung** wählen: **gerade** (Pin 1 auf Pin 1, z. B. Stiftleiste in Buchse, gleich ausgerichtet), **gespiegelt** (Gegenplatine um die Längsachse gewendet, Reihen getauscht – Platinen gegenüber, Sandwich), **umgekehrt** (um die Querachse gewendet, 1 ↔ letzter Pin) oder **eigene** (je Pin eintragen, z. B. für ein gekreuztes Kabel).', 'Die Tabelle zeigt je Pin Funktion hier und dort und die Bewertung. **Bericht speichern** legt sie als Markdown ab.', '**Andere Datei …** tauscht die Gegenplatine. Stecker und eigene Zuordnung bleiben nur, wenn es sie dort gibt.'] },
       { h: 'Was geprüft wird' },
       { list: [
         '**Fehler**: Masse auf Versorgung (Kurzschluss), zwei verschiedene Spannungen aufeinander (z. B. 5 V auf 3V3), Raster verschieden.',
@@ -1204,14 +1700,24 @@ export const TOPICS: HelpTopic[] = [
   // ------------------------------------------------------------------ Bestellen
   {
     id: 'bom-order', title: 'Bestellampel: kann das so zu JLCPCB?', group: 'Bestellen',
-    summary: 'Eine Ampel mit allen Punkten, die vor der Bestellung zu klären sind.',
+    summary: 'Je Bereich: bestanden, nicht bestanden oder nicht geprüft – mit der Zahl der geprüften Dinge.',
     body: [
-      { shot: 'order', caption: 'Bestellampel und Preisschätzung', marks: { 1: 'Ampel: grün = bestellbar, gelb = ansehen, rot = so nicht', 2: 'Jeder Punkt mit Erklärung; „Im Layout zeigen" springt zur Stelle', 3: 'Stückzahl und Abruf von Bestand und Preisen', 4: 'Preisschätzung für Platine, Bestückung und Bauteile' } },
-      { list: ['**Rot – so noch nicht bestellen**: Fehler in der Regelprüfung, gesperrte Fertigungsdaten, doppelte Bezeichner, Bauteile ohne Bestand.', '**Gelb – vorher ansehen**: fehlende LCSC-Nummern, Bauteile auf beiden Seiten, Gehäuse mit anderer Nulllage, zu schmale Leiterbahnen.', '**Grün**: Alle Punkte sind erledigt.'] },
-      { p: '**Bestand und Preise abrufen** fragt für jede LCSC-Nummer die öffentliche Teileseite ab – kostenlos, ohne Anmeldung. Danach zeigt die Ampel auch fehlenden Bestand und „Extended"-Teile.' },
-      { p: '**Hinweis – Feinraster ohne Passermarken**: Bauteile mit sehr feinem Raster (Pad-Mitten 0,65 mm und enger, BGA) lassen sich mit Passermarken genauer setzen. **Passermarken vorschlagen** zeigt den Vorschlag in der Bestückungsvorschau.' }
+      { list: [
+        '**Rot**: so nicht bestellen. Zum Beispiel Fehler in der Regelprüfung oder Entwurfsprüfung, offene Verbindungen, Bauteile ohne LCSC-Nummer oder eine Datei, die nicht zur Platine passt.',
+        '**Gelb**: vorher ansehen.',
+        '**Grün**: alles geprüft und in Ordnung. **Nicht geprüft ist nie grün.**'
+      ] },
+      { p: 'Die Tabelle zeigt für Platine und Bestückung, wie viele Dinge geprüft und wie viele offen sind. Damit der Strom geprüft werden kann, für die Versorgungsnetze einen Strom angeben. Damit die Dateien geprüft werden, erst **Dateien erzeugen und prüfen**.' },
+      { h: 'Teile ohne LCSC-Nummer' },
+      { p: 'Sie sperren die Bestückung, weil der Fertiger sie sonst weglässt. Es gibt drei Auswege: Nummer eintragen, das Teil auf „nicht bestücken" setzen oder **Nur blanke Platine bestellen**. Dann bleiben Teilenummern, Bestand und Drehung außer Acht.' },
+      { h: 'Bestand und Preise abrufen' },
+      { p: 'Fragt für jede LCSC-Nummer die öffentliche Teileseite ab, kostenlos und ohne Anmeldung. Danach vergleicht BoardLab das bestellte Teil mit der Platine: Wert, Baugröße, Nennspannung, Leistung, Reglerspannung, N- oder P-Kanal, Quarzfrequenz und Anschlussbelegung. Es warnt auch bei abgekündigten Teilen.' },
+      { h: 'Drehung' },
+      { p: 'Wo die Drehung nicht belegt ist, steht das Bauteil unter „Drehung in der Bestellvorschau prüfen". Das betrifft vor allem Dioden, LEDs, gepolte Kondensatoren, QFN, Buchsen und Module.' },
+      { p: '**Angaben für die Bestellung**: Lagen, Dicke, Lackfarbe und Oberfläche wählst du hier. Sie sind dieselben wie im Schritt Ansicht.' },
+      { warn: 'Die Ampel ersetzt nicht den Blick in die Bestellvorschau. Pin 1 und Polung dort immer selbst ansehen.' }
     ],
-    see: ['bom-price', 'bom-assembly', 'bom-fab', 'layout-drc', 'layout-testpoints', 'sch-fields']
+    see: ['bom-fab', 'package-check', 'bom-assembly', 'bom-price', 'check-dfm', 'sch-fields']
   },
   {
     id: 'bom-price', title: 'Preisschätzung und günstigere Teile', group: 'Bestellen',
@@ -1223,7 +1729,7 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Vorschläge für andere Teile gibt es an einer einzigen Stelle: unter der Stückliste im Abschnitt **Rüstgebühr sparen und günstigere Teile** (der JLC-Optimierer, Beschreibung im Thema „Stückliste mit Preisen"). Er macht dort alles in einem Zug, mit denselben strengen Kriterien: Ersatz für Extended-Teile, ein Nummernvorschlag für Widerstände und Kondensatoren ohne LCSC-Nummer und gleichwertige, deutlich günstigere Teile ohne Klassenwechsel.' },
       { tip: '„Basic"-Teile liegen bei JLCPCB fest in den Automaten. Für jedes „Extended"-Teil fällt eine Rüstpauschale an – bei kleinen Stückzahlen oft mehr als das Bauteil kostet.' }
     ],
-    see: ['bom-prices', 'bom-compare', 'bom-order', 'bom-assembly', 'sch-fields']
+    see: ['view-board', 'bom-prices', 'bom-compare', 'bom-order', 'bom-assembly', 'sch-fields']
   },
   {
     id: 'bom-compare', title: 'Fertiger vergleichen (Preis-Richtwert)', group: 'Bestellen',
@@ -1246,7 +1752,7 @@ export const TOPICS: HelpTopic[] = [
     summary: 'Die Stückliste zeigt zu jeder Position den Stückpreis, die Summe je Platine und die Summe für die ganze Bestellung – oben zusammengefasst mit Rüstgebühr.',
     body: [
       { p: 'Im Schritt **Stückliste & Export** steht über der Stückliste eine Zusammenfassung, in der Tabelle hat jede Position drei Preisspalten. Gleiche Bauteile (gleicher Wert, gleiche Bauform, gleiche LCSC-Nummer) sind eine Position.' },
-      { shot: 'bom-prices', caption: 'Stückliste der Demo-Platine mit Preisen für 50 Platinen', marks: { 1: 'Zusammenfassung: Bauteile je Platine, ganze Bestellung, Rüstgebühr, Summe', 2: 'Für wie viele Platinen gerechnet wird', 3: 'Je Position: Stückpreis mit Staffel, Summe je Platine (Anzahl × Stückpreis), Summe der Bestellung' } },
+      { shot: 'bom-prices', caption: 'Stückliste der Demo-Platine mit Preisen für 50 Platinen', marks: { 1: 'Zusammenfassung: Bauteile je Platine, ganze Bestellung, Summe; bei Extended-Teilen dazu die Rüstgebühr', 2: 'Für wie viele Platinen gerechnet wird', 3: 'Je Position: Stückpreis mit Staffel, Summe je Platine (Anzahl × Stückpreis), Summe der Bestellung' } },
       { list: [
         '**Stückpreis**: Preis eines einzelnen Bauteils, mit der Staffel, die für die ganze Bestellung gilt („ab 100 St.“). Wer 4 Widerstände je Platine braucht und 50 Platinen bestellt, bekommt den Preis für 200 Stück.',
         '**Summe je Platine**: Anzahl auf einer Platine × Stückpreis, z. B. „4 × 0,0005 $“.',
@@ -1281,26 +1787,93 @@ export const TOPICS: HelpTopic[] = [
     see: ['bom-price', 'bom-order', 'sch-fields', 'assistant-mitdenken']
   },
   {
-    id: 'bom-assembly', title: 'Bestückungsvorschau und Pin 1', group: 'Bestellen',
-    summary: 'Zeigt, was der Bestücker setzt, und wo Pin 1 liegt.',
+    id: 'bom-assembly', title: 'Bestückungsvorschau, Drehung und Pin 1', group: 'Bestellen',
+    summary: 'Zeigt, was der Bestücker setzt, wo Pin 1 liegt und wo die Drehung nicht belegt ist.',
     body: [
-      { list: ['**Grün**: wird bestückt. **Orange**: SMD ohne LCSC-Nummer. **Blau**: bedrahtet, bleibt Handarbeit. **Grau**: nicht bestückt. **Violett**: Passermarke (gestrichelt = Vorschlag, noch nicht gesetzt).', 'Der **weiße Punkt** markiert Pin 1.', 'Die Maus über einem Bauteil zeigt Wert und Drehung.'] },
-      { h: 'Drehung für JLCPCB' },
-      { p: 'JLCPCB zählt die Nulllage mancher Gehäuse anders als die KiCad-Bibliothek (SOT-23, SOT-223, SOIC, QFN, Elkos, WS2812B …). BoardLab rechnet das in der **Bestückungsliste (CPL)** automatisch um; die **blaue Gradzahl** an einem Bauteil zeigt die Korrektur.' },
-      { steps: ['Bei der Bestellung die Bestückungsvorschau von JLCPCB mit dieser Vorschau vergleichen.', 'Sitzt der Pin-1-Punkt dort an einer anderen Ecke: hier das Bauteil **anklicken**. Die Korrektur dreht sich um 90° weiter – für alle Bauteile mit diesem Gehäuse – und erscheint **gelb**.', 'Die Bestückungsliste neu herunterladen. Die eigenen Korrekturen werden mit dem Projekt gespeichert.'] },
-      { warn: 'Auf der Unterseite rechnet BoardLab nur eigene Korrekturen ein, keine Tabellenwerte – dafür gibt es keine verlässliche Umrechnung. Die Bestellampel weist darauf hin.' }
+      { list: [
+        'Farben: Grün wird bestückt. Weitere Farben zeigen Teile ohne LCSC-Nummer, Handbestückung und nicht bestückte Teile. Die Legende steht darunter.',
+        'Der **weiße Punkt** markiert Pin 1. Er steht nur, wo ein Pad wirklich „1" oder „A1" heißt.',
+        '**Orange gestrichelt** heißt: Drehung nicht belegt.'
+      ] },
+      { p: 'JLCPCB zählt die Nulllage mancher Gehäuse anders als die Bibliotheken. BoardLab vergleicht die Lage der Pads mit der Nulllage im Katalog, für Ober- und Unterseite und unabhängig davon, aus welchem Programm die Platine stammt. Die **blaue Gradzahl** ist diese Korrektur, die gelbe eine eigene.' },
+      { steps: [
+        'Bei der Bestellung die Vorschau von JLCPCB mit dieser Vorschau vergleichen.',
+        'Sitzt der Punkt dort an einer anderen Ecke, hier das Bauteil **anklicken**. Die Korrektur dreht sich um 90° weiter, für alle Bauteile mit diesem Gehäuse.',
+        'Stimmt sie, **Drehung stimmt** drücken. Das gilt für alle Teile dieser Bauform.',
+        'Die Bestückungsliste neu speichern.'
+      ] },
+      { list: [
+        'Die Bestückungsliste nennt die **Mitte der gelöteten Pads**, nicht den Bezugspunkt der Bibliothek.',
+        'Buchsen mit SMD-Pads und Durchsteck-Laschen stehen in der Liste. Die Laschen musst du eventuell von Hand löten.'
+      ] },
+      { warn: 'Auf der **Unterseite** schreiben verschiedene Programme die Drehung verschieden. Bei Teilen mit 0° oder 180° kann das eine halbe Umdrehung ausmachen. Die Bestellampel weist darauf hin. Diese Teile in der Vorschau besonders genau ansehen.' }
     ],
     see: ['bom-order', 'bom-fab', 'layout-testpoints']
   },
   {
-    id: 'bom-fab', title: 'Fertigungsdaten erzeugen (Gerber, Stückliste, Bestückung)', group: 'Bestellen',
-    summary: 'Ein Zip mit Gerber- und Bohrdaten, dazu BOM und CPL als CSV für JLCPCB.',
+    id: 'bom-fab', title: 'Dateien für die Fertigung erzeugen und prüfen', group: 'Bestellen',
+    summary: 'Alle Dateien in einer Liste, jede nach dem Erzeugen wieder eingelesen und mit der Platine verglichen.',
     body: [
-      { steps: ['Schritt **Stückliste & Export** öffnen.', 'Unter **Fertigungsdaten für JLCPCB** die Dateien erzeugen. Jede Datei wird dabei gegen das Layout gegengeprüft.', 'Das Zip bei JLCPCB hochladen. Für die Bestückung zusätzlich **BOM (CSV)** und **Bestückung / CPL (CSV)** unter „Einzeldateien".'] },
-      { tip: 'Unter „Gegenprobe mit dem Layoutprogramm" lassen sich Gerber aus KiCad oder Altium daneben legen und vergleichen.' },
-      { warn: 'Ist die Bestellampel rot, sind die Fertigungsdaten gesperrt oder fehlerhaft. Erst die roten Punkte erledigen.' }
+      { steps: [
+        'Schritt **Stückliste & Export** öffnen und **Dateien erzeugen und prüfen** drücken.',
+        'Jede Zeile zeigt Zustand, Grund und Größe. Das Auge öffnet die Vorschau, die Diskette speichert die Datei.',
+        '**Alle als ZIP** speichern und bei JLCPCB hochladen. Für die Bestückung braucht JLCPCB zusätzlich Stückliste und Bestückungsliste.'
+      ] },
+      { shot: 'fab-files', caption: 'Dateiliste nach dem Erzeugen', marks: { 1: 'Je Datei: Zustand, Größe, Vorschau und Speichern' } },
+      { list: [
+        'Erzeugt werden Gerber, Bohrdateien, Prüfnetzliste, Jobdatei, Stückliste, Bestückungsliste, Zeichnungen als PDF, KiCad-Projekt und STEP.',
+        'Zustände: bereit, mit Hinweis, passt nicht, fehlt etwas, entfällt. Eine Datei, die nicht zur Platine passt, lässt sich nicht speichern.',
+        'Änderst du danach die Platine, gelten die Dateien als veraltet.',
+        'Im ZIP liegen auch die Bestellangaben als Text und, wenn eine Drehung nicht belegt ist, die Liste `…_CPL_bitte_pruefen.txt`.',
+        'Teile mit gleichem Wert, aber verschiedener Hersteller-Teilenummer stehen in getrennten Zeilen der Stückliste.'
+      ] },
+      { tip: 'Die Stückliste trennt mit Komma, weil JLCPCB das verlangt. Eine deutsche Tabellenkalkulation zeigt beim Doppelklick alles in einer Spalte: dort über „Daten importieren" öffnen.' },
+      { warn: 'Ist die Bestellampel rot, erst die roten Punkte erledigen.' }
     ],
-    see: ['bom-order', 'bom-assembly', 'sch-fields']
+    see: ['package-check', 'release-bundle', 'bom-order', 'bom-assembly', 'kicad-export']
+  },
+  {
+    id: 'package-check', title: 'Fertigungspaket prüfen: Passen die Dateien zur Platine?', group: 'Bestellen',
+    summary: 'Ein ZIP aus BoardLab oder einem anderen Layoutprogramm wieder einlesen und mit der offenen Platine vergleichen.',
+    body: [
+      { steps: [
+        'Die Platine öffnen, zu der das Paket gehört.',
+        'In **Stückliste & Export** unter **Fertiges Paket prüfen** auf **ZIP wählen …** klicken.',
+        'Die Ergebnisse lesen: in Ordnung, Fehler oder nicht geprüft. Mängel der Platine selbst stehen getrennt.'
+      ] },
+      { list: [
+        'Verglichen werden Kupfer, Lötstopp, Paste, Druck, Umriss, Bohrungen, Prüfnetzliste, Stückliste und Bestückungsliste.',
+        'Die Verbindungen werden aus den Kupferbildern und Bohrdateien neu ermittelt. Kurzschlüsse und Unterbrechungen in den Dateien fallen so auf.',
+        'Bei Fehlern nennt BoardLab nach Möglichkeit den Grund: Lagen vertauscht, spiegelverkehrt, Zoll statt Millimeter, verschoben.',
+        'Ein eigener Nullpunkt stört nicht, solange er in allen Dateien gleich ist.'
+      ] },
+      { h: 'Grenzen' },
+      { list: [
+        'Bei Dateien anderer Programme gelten gröbere Grenzen: Kupferkanten 0,05 mm, Öffnungen im Lötstopp 0,1 mm, Bohrungen 0,02 mm. Sehr kleine Abweichungen bleiben unbemerkt.',
+        'Schrift wird nicht verglichen.',
+        'Wie der Bestücker ein Teil in seiner Bibliothek ausrichtet, lässt sich nicht prüfen. Pin 1 und Polung in seiner Vorschau ansehen.'
+      ] },
+      { tip: 'Einzelne Gerber-Dateien aus einem anderen Programm vergleicht **Gegenprobe mit einzelnen Gerber-Dateien**.' }
+    ],
+    see: ['bom-fab', 'release-bundle', 'bom-order']
+  },
+  {
+    id: 'release-bundle', title: 'Freigabebündel: ein Stand zum Ablegen', group: 'Bestellen',
+    summary: 'Ein ZIP mit allem, was zu einer Revision gehört, samt Prüfbericht, Prüfsummen und Unterschied zum vorigen Stand.',
+    body: [
+      { steps: [
+        'Unter **Freigabebündel** Revision, Projekt und Bearbeiter eintragen.',
+        '**Bündel speichern …** drücken.'
+      ] },
+      { p: 'Darin stecken die Fertigungsdaten zum Hochladen, Stück- und Bestückungsliste, Bestückungsplan beider Seiten und Schaltplan als PDF, KiCad, STEP, Prüfbericht, Hinweise aus dem Import, Prüfsummen (SHA-256) und der Unterschied zum vorigen Bündel. Der letzte Stand wird im Projekt gespeichert.' },
+      { list: [
+        'Gibt es die Revision schon und hat sich etwas geändert, warnt BoardLab. Dann eine neue Revision vergeben.',
+        'Auch eine andere Drehung, ein weggelassenes Teil oder eine andere Teilenummer zählt als Unterschied.',
+        'Das eigene Bündel lässt sich später unter **Fertiges Paket prüfen** wieder prüfen, dort zählen zusätzlich die Prüfsummen.'
+      ] },
+      { tip: 'Das Bündel passt gut zu den **Freigaben** in der Kopfleiste: erst alle Schritte ansehen und freigeben, dann das Bündel ablegen.' }
+    ],
+    see: ['head-bar', 'bom-fab', 'package-check', 'sch-print']
   },
 
   // ------------------------------------------------------------------ Bibliothek

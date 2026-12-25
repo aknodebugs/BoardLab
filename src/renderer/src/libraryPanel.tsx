@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Footprint, Shape, Vec2 } from '@core/model'
-import { arcPoints, padPolygon } from '@core/geom'
+import { arcPoints, drillOutline, padOutline } from '@core/geom'
 import {
   fpFromRow, fpPath, mergeExtends, parseKicadFootprint, parseKicadSymbols, PIN_TYPES, searchable, searchLib, symFromRow, symPath,
   type FpEntry, type FpRow, type LibFootprint, type LibIndexFile, type LibSymbol, type Searchable, type SymEntry, type SymPin, type SymRow
@@ -229,7 +229,7 @@ function FootprintDetail({ e, idx, go, onPreview, onPlace, pickFor, onPick }: { 
   const size = useMemo(() => {
     if (!lf) return null
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
-    for (const p of lf.footprint.pads) for (const q of padPolygon(p.at, p.size, p.rot, p.shape, p.rratio)) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y) }
+    for (const p of lf.footprint.pads) for (const q of padOutline(p)) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y) }
     return Number.isFinite(x0) ? { w: x1 - x0, h: y1 - y0 } : null
   }, [lf])
   return (
@@ -263,7 +263,7 @@ const layerStyle = (): [RegExp, string, number][] => [[/CrtYd/, '#c06bd6', 0.5],
 export function FootprintSvg({ fp }: { fp: Footprint }) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
   const grow = (p: Vec2, m = 0) => { x0 = Math.min(x0, p.x - m); x1 = Math.max(x1, p.x + m); y0 = Math.min(y0, p.y - m); y1 = Math.max(y1, p.y + m) }
-  const pads = fp.pads.map(p => ({ p, poly: padPolygon(p.at, p.size, p.rot, p.shape, p.rratio) }))
+  const pads = fp.pads.map(p => ({ p, poly: padOutline(p) }))
   for (const { poly } of pads) poly.forEach(q => grow(q))
   const gfx = fp.graphics.filter(g => g.layer.startsWith('F.') && layerStyle().some(([re]) => re.test(g.layer)))
   for (const g of gfx) { const s = g.shape; if (s.t === 'line') { grow(s.a); grow(s.b) } else if (s.t === 'arc') arcPoints(s.a, s.m, s.b).forEach(q => grow(q)); else if (s.t === 'circle') grow(s.c, s.r); else s.pts.forEach(q => grow(q)) }
@@ -282,9 +282,7 @@ export function FootprintSvg({ fp }: { fp: Footprint }) {
       {pads.map(({ p, poly }, i) => (
         <g key={i}>
           <polygon points={poly.map(q => `${q.x},${q.y}`).join(' ')} fill={p.type === 'np_thru' ? P.lib.npth : '#d9ad45'} />
-          {p.drill && (p.drill.w && p.drill.w !== p.drill.d
-            ? <rect x={p.at.x - p.drill.d / 2} y={p.at.y - p.drill.w / 2} width={p.drill.d} height={p.drill.w} rx={Math.min(p.drill.d, p.drill.w) / 2} fill={P.lib.hole} transform={`rotate(${-p.rot} ${p.at.x} ${p.at.y})`} />
-            : <circle cx={p.at.x} cy={p.at.y} r={p.drill.d / 2} fill={P.lib.hole} />)}
+          {p.drill && <polygon points={drillOutline(p).map(q => `${q.x},${q.y}`).join(' ')} fill={P.lib.hole} />}
         </g>
       ))}
       {gfx.map((g, i) => { const st = layerStyle().find(([re]) => re.test(g.layer))!; return draw(g.shape, st[1], st[2], i) })}

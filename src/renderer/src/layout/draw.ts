@@ -11,17 +11,23 @@ import { toScreen, viewMatrix, type View } from '../viewXform'
 import type { useTestpoints } from '../testpointTool'
 import type { useCornerRound, useLabels } from '../labelTool'
 import type { useSketch } from '../sketchMode'
-import { FLASH_MS, layerColor, polyPath, shapePath, type Bundle, type Geo, type Ptr, type Route, type Tool } from './geo'
+import { FLASH_MS, layerColor, polyPath, trackLine, type Bundle, type Geo, type Ptr, type Route, type Tool } from './geo'
 import { P } from '../palette'
 import type { RouteTools } from './routing'
 import type { Flash } from './useFlash'
 import { bodyBox } from './pick'
+import { isTouch } from './frame'
+import { FONT, paintBoard } from './paint'
+import type { BoardImage } from './cache'
+import type { ShowPrefs } from './prefs'
 
 /** Alles, was das Zeichnen braucht: Werte des laufenden Renderdurchgangs und die Refs der Ansicht (zur Zeichenzeit gelesen) */
 export interface DrawState {
   canvas: { readonly current: HTMLCanvasElement | null }; view: { readonly current: View }; ptr: { readonly current: Ptr | null }
   hover: { readonly current: Vec2 | null }; flashRef: { readonly current: Flash | null }
-  board: Board; geo: Geo; hiGeo: Geo | null; grid: number; hidden: Set<string>; visible: Set<string>; active: string; tool: Tool; skLayer: string
+  board: Board; /** wie board, aber dasselbe Objekt, solange sich nur 3D-Angaben ändern (still.ts) */ still: Board; geo: Geo; hiGeo: Geo | null; grid: number; hidden: Set<string>; visible: Set<string>; active: string; show: ShowPrefs; tool: Tool; skLayer: string
+  /** fertiges Bild der Platine und der Wunsch nach einem neuen Zeichnen, wenn die Ansicht ruht */
+  image: BoardImage; again(): void
   previewColor: string | null; selNet: number; hi: number; loads: NetLoad[]; check: DrcResult; netCols: (string | undefined)[] | null
   selPour: number; picks: Pick[]; draft: Vec2[] | null; fillet: { on: boolean; r: number }; cornerHandles: [number, number][]
   meaPts: Vec2[] | null; meaTrack: Track | null; bundle: Bundle | null; diagFirst: boolean; route: Route | null; viaSize: { d: number; drill: number }
@@ -33,101 +39,21 @@ export interface DrawState {
 
 /** Zeichnet die ganze Layout-Ansicht neu (wird über requestAnimationFrame gebündelt aufgerufen). */
 export function drawLayout(s: DrawState) {
-  const { canvas, view, ptr, hover, flashRef, board, geo, hiGeo, grid, hidden, visible, active, tool, skLayer, previewColor, selNet, hi, loads, check, netCols,
+  const { canvas, view, ptr, hover, flashRef, board, geo, hiGeo, grid, hidden, visible, active, show, tool, skLayer, previewColor, selNet, hi, loads, check, netCols, image, again,
     selPour, picks, draft, fillet, cornerHandles, meaPts, meaTrack, bundle, diagFirst, route, viaSize, placing, ghost, placeRot,
     dragDelta, snapG, bundlePath, bundleGap, crossTarget, autoVia, routeTarget, adoptTarget, routePts, tps, corners, labs, skt } = s
   const c = canvas.current; if (!c) return
   const ctx = c.getContext('2d')!, dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight
   if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr) }
   const v = view.current, px = 1 / v.s
-  const world = () => ctx.setTransform(...viewMatrix(v, W, H, dpr))
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = 1; ctx.fillStyle = P.bg; ctx.fillRect(0, 0, W, H)
-  world()
-  ctx.fillStyle = P.board; ctx.fill(geo.outline, 'evenodd')
-  // Raster
-  if (grid * v.s >= 14) {
-    const R = Math.max(W, H) / 2 * px, x0 = Math.ceil((v.x - R) / grid), x1 = Math.floor((v.x + R) / grid), y0 = Math.ceil((v.y - R) / grid), y1 = Math.floor((v.y + R) / grid)
-    ctx.fillStyle = P.grid
-    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) ctx.fillRect(x * grid - px / 2, y * grid - px / 2, px, px)
-  }
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round'
-  const silkB = () => { if (!hidden.has('B.SilkS')) { ctx.strokeStyle = P.silkB; ctx.globalAlpha = v.flip ? 0.9 : 0.5; ctx.lineWidth = 0.12; ctx.stroke(geo.silk.bottom); ctx.globalAlpha = 1 } }
-  const silkT = () => { if (!hidden.has('F.SilkS')) { ctx.strokeStyle = P.silkT; ctx.globalAlpha = v.flip ? 0.3 : 0.55; ctx.lineWidth = 0.12; ctx.stroke(geo.silk.top); ctx.globalAlpha = 1 } }
-  // von unten gesehen liegt der obere Druck hinten, der untere vorn
-  if (v.flip) silkT(); else silkB()
-  // Kupferlagen von unten nach oben, die aktive zuletzt
-  const order = (v.flip ? board.copperLayers.filter(l => visible.has(l)) : board.copperLayers.filter(l => visible.has(l)).reverse()).sort((a, b) => (a === active ? 1 : 0) - (b === active ? 1 : 0))
-  // full: hervorgehobenes Netz in voller Deckkraft; over: Farbe der Vorschau statt Netz- oder Lagenfarbe
-  const copper = (g: typeof geo, full = false, over?: string | null) => { for (const l of order) {
-    const col = layerColor(board, l)
-    ctx.globalAlpha = full ? 0.6 : l === active ? 0.3 : 0.16
-    for (const z of g.zones.get(l) ?? []) { ctx.fillStyle = over || z.col || col; ctx.fill(z.path, 'evenodd') }
-    ctx.globalAlpha = full ? 1 : l === active ? 0.95 : 0.55
-    for (const t of g.tracks.get(l)?.values() ?? []) { ctx.strokeStyle = over || t.col || col; ctx.lineWidth = t.w; ctx.stroke(t.path) }
-    const s = g.smd.get(l); if (s) { ctx.globalAlpha = full || l === active ? 1 : 0.6; for (const [k, path] of s) { ctx.fillStyle = over || k || col; ctx.fill(path) } }
-  } }
-  copper(geo)
-  ctx.globalAlpha = 1
-  ctx.fillStyle = P.thru; ctx.fill(geo.thru)
-  ctx.fillStyle = P.via; ctx.fill(geo.vias)
-  ctx.fillStyle = P.bg; ctx.fill(geo.holes); ctx.fill(geo.viaHoles)
-  if (v.flip) silkB(); else silkT()
-  if (!hidden.has('Edge.Cuts')) { ctx.strokeStyle = P.edge; ctx.globalAlpha = tool === 'sketch' && skLayer === 'Edge.Cuts' ? 0.35 : 1; ctx.lineWidth = 1.5 * px; ctx.stroke(geo.outline); ctx.globalAlpha = 1 }
-  // Hervorgehobenes Netz (Netzübersicht): alles andere abdunkeln, das Netz in voller Deckkraft darüber
-  if (hiGeo) {
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = 0.6; ctx.fillStyle = P.bg; ctx.fillRect(0, 0, W, H); world()
-    copper(hiGeo, true, previewColor)
-    ctx.globalAlpha = 1
-    ctx.fillStyle = P.thru; ctx.fill(hiGeo.thru)
-    ctx.fillStyle = P.via; ctx.fill(hiGeo.vias)
-    ctx.fillStyle = P.bg; ctx.fill(hiGeo.holes); ctx.fill(hiGeo.viaHoles)
-  }
-
-  // Pads und Vias des aktiven bzw. hervorgehobenen Netzes markieren (Ziele beim Verlegen)
-  const ringNet = selNet || hi
-  if (ringNet) {
-    ctx.strokeStyle = P.hi; ctx.lineWidth = 1.5 * px
-    for (const f of board.footprints) for (const p of f.pads) if (p.net === ringNet) { const r = Math.max(p.size.x, p.size.y) / 2 + 3 * px; ctx.beginPath(); ctx.arc(p.at.x, p.at.y, r, 0, Math.PI * 2); ctx.stroke() }
-  }
-  // Strom je Leiterbahn: zu schmale Stücke rot, knappe gelb
-  for (const n of loads) {
-    const mark = (idx: number[], col: string, grow = 0) => {
-      if (!idx.length) return
-      ctx.strokeStyle = col; ctx.globalAlpha = 1
-      for (const i of idx) {
-        const t = board.tracks[i]; if (!t || !visible.has(t.layer)) continue
-        const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.2) : [t.a, t.b]
-        ctx.lineWidth = Math.max(t.w, 3 * px) + grow; ctx.beginPath(); pts.forEach((q, k) => k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke()
-      }
-    }
-    mark(n.tight, P.warn); mark(n.weak, P.hi, 4 * px); mark(n.weak, P.weak)
-    ctx.strokeStyle = P.warn; ctx.lineWidth = 1.5 * px
-    for (const i of n.weakVias) { const v = board.vias[i]; if (v) { ctx.beginPath(); ctx.arc(v.at.x, v.at.y, v.d / 2 + 2 * px, 0, Math.PI * 2); ctx.stroke() } }
-  }
-  ctx.globalAlpha = 1
-  // Offene Verbindungen – in der Netzfarbe; ist ein Netz hervorgehoben, die anderen blass und seine gelb obenauf
-  const wires = new Map<string, Path2D>()
-  for (const a of check.airwires) { if (hi && a.net === hi) continue; const k = netCols?.[a.net] ?? P.air; let w = wires.get(k); if (!w) wires.set(k, w = new Path2D()); w.moveTo(a.a.x, a.a.y); w.lineTo(a.b.x, a.b.y) }
-  ctx.lineWidth = px; ctx.globalAlpha = hi ? 0.2 : 0.85
-  for (const [k, w] of wires) { ctx.strokeStyle = k; ctx.stroke(w) }
-  if (hi) {
-    ctx.strokeStyle = P.warn; ctx.lineWidth = 2 * px; ctx.globalAlpha = 1; ctx.beginPath()
-    for (const a of check.airwires) if (a.net === hi) { ctx.moveTo(a.a.x, a.a.y); ctx.lineTo(a.b.x, a.b.y) }
-    ctx.stroke()
-  }
-  ctx.globalAlpha = 1
+  // Platine, Kupfer, Namen und Marken kommen aus dem fertigen Bild (cache.ts), hier folgt nur, was sich mit der Maus ändert
+  image.draw(ctx, [s.still, geo, hiGeo, grid, hidden, visible, active, show, tool === 'sketch' ? skLayer : '', previewColor, selNet, hi, loads, check, netCols, P.bg], v, W, H, dpr, board.bbox, (c2, v2, W2, H2, d2, coarse) => paintBoard(c2, s, v2, W2, H2, d2, coarse), again)
+  ctx.setTransform(...viewMatrix(v, W, H, dpr)); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.globalAlpha = 1
   tps.draw(ctx, px)
-  // Abstandsfunde
-  for (const k of check.violations) {
-    if (k.kind === 'open' || k.kind === 'rules' || k.kind === 'board') continue
-    const r = Math.max(0.35, 7 * px), err = k.severity === 'error'
-    ctx.strokeStyle = k.kind === 'short' ? P.short : err ? P.errv : P.warn; ctx.lineWidth = (err ? 2 : 1.2) * px; ctx.globalAlpha = err ? 1 : 0.7
-    ctx.beginPath(); ctx.arc(k.at.x, k.at.y, err ? r : r * 0.7, 0, Math.PI * 2); if (err) { ctx.moveTo(k.at.x - r * 0.6, k.at.y - r * 0.6); ctx.lineTo(k.at.x + r * 0.6, k.at.y + r * 0.6) } ctx.stroke()
-  }
   ctx.globalAlpha = 1
   // Umrisse der Kupferflächen (Vorgabe, nicht die Füllung)
   board.pours?.forEach((q, i) => {
-    if (!visible.has(q.layer)) return
+    if (!visible.has(q.layer) || (!show.pours && i !== selPour)) return
     const path = new Path2D(); polyPath(path, q.outline)
     ctx.strokeStyle = i === selPour ? P.hi : layerColor(board, q.layer); ctx.globalAlpha = i === selPour ? 1 : 0.55; ctx.lineWidth = (i === selPour ? 2 : 1) * px; ctx.setLineDash([6 * px, 4 * px]); ctx.stroke(path); ctx.setLineDash([])
   })
@@ -139,14 +65,14 @@ export function drawLayout(s: DrawState) {
     // Vorschau des Ergebnisses: alles, was sich an Leiterbahnen ändert (mitgezogene und am Pad gehaltene Enden eingeschlossen)
     const pv = moveItems(board, picks, dd), old = new Set(board.tracks)
     ctx.strokeStyle = P.hi; ctx.globalAlpha = 0.9
-    for (const t of pv.tracks) if (!old.has(t)) { ctx.lineWidth = Math.max(t.w, 2 * px); ctx.beginPath(); ctx.moveTo(t.a.x, t.a.y); ctx.lineTo(t.b.x, t.b.y); ctx.stroke() }
+    for (const t of pv.tracks) if (!old.has(t)) { ctx.lineWidth = Math.max(t.w, 2 * px); const path = new Path2D(); trackLine(path, t); ctx.stroke(path) }
     ctx.globalAlpha = 1
   }
   for (const p of picks) {
     ctx.strokeStyle = P.hi; ctx.fillStyle = P.hi
     if (dd && p.k === 'track') continue
     if (dd && p.k !== 'fp') { ctx.save(); ctx.translate(dd.x, dd.y) }
-    if (p.k === 'track') { const t = board.tracks[p.i]; const path = new Path2D(); shapePath(path, t.m ? { t: 'arc', a: t.a, m: t.m, b: t.b, w: t.w } : { t: 'line', a: t.a, b: t.b, w: t.w }); ctx.lineWidth = Math.max(t.w, 2 * px); ctx.globalAlpha = 0.9; ctx.stroke(path); ctx.globalAlpha = 1 }
+    if (p.k === 'track') { const t = board.tracks[p.i]; const path = new Path2D(); trackLine(path, t); ctx.lineWidth = Math.max(t.w, 2 * px); ctx.globalAlpha = 0.9; ctx.stroke(path); ctx.globalAlpha = 1 }
     else if (p.k === 'via') { const q = board.vias[p.i]; ctx.lineWidth = 2 * px; ctx.beginPath(); ctx.arc(q.at.x, q.at.y, q.d / 2 + 2 * px, 0, Math.PI * 2); ctx.stroke() }
     else {
       const f = board.footprints[p.i], [x0, y0, x1, y1] = bodyBox(f)
@@ -159,9 +85,14 @@ export function drawLayout(s: DrawState) {
     if (dd && p.k !== 'fp') ctx.restore()
   }
   const h = hover.current
-  // Auswahlrahmen
+  // Auswahlrahmen: nach rechts durchgezogen (nur ganz darin), nach links gestrichelt (auch Berührtes)
   const bx = ptr.current?.mode === 'box' && ptr.current.moved && h ? ptr.current : null
-  if (bx && h) { ctx.strokeStyle = P.box; ctx.fillStyle = P.boxFill; ctx.lineWidth = px; ctx.setLineDash([4 * px, 3 * px]); ctx.fillRect(bx.w0.x, bx.w0.y, h.x - bx.w0.x, h.y - bx.w0.y); ctx.strokeRect(bx.w0.x, bx.w0.y, h.x - bx.w0.x, h.y - bx.w0.y); ctx.setLineDash([]) }
+  if (bx && h) {
+    const touch = isTouch(toScreen(v, bx.w0, W, H).x, toScreen(v, h, W, H).x)
+    ctx.strokeStyle = touch ? P.sk.pour : P.box; ctx.fillStyle = touch ? P.sk.pour : P.box; ctx.lineWidth = 1.5 * px; ctx.setLineDash(touch ? [6 * px, 4 * px] : [])
+    ctx.globalAlpha = touch ? 0.16 : 0.12; ctx.fillRect(bx.w0.x, bx.w0.y, h.x - bx.w0.x, h.y - bx.w0.y); ctx.globalAlpha = 1
+    ctx.lineCap = 'butt'; ctx.strokeRect(bx.w0.x, bx.w0.y, h.x - bx.w0.x, h.y - bx.w0.y); ctx.setLineDash([]); ctx.lineCap = 'round'
+  }
   // Vieleck, das gerade gezeichnet wird (Kupferfläche, Umriss, Ausschnitt)
   if (draft) {
     const at = h ? snapG(h) : null
@@ -255,15 +186,13 @@ export function drawLayout(s: DrawState) {
     ctx.restore()
   }
   if (tool === 'select' || (tool === 'outline' && fillet.on)) corners.draw(ctx, px, h)
-  // Bauteilnamen
-  if (v.s >= 9) {
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.font = '11px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
-    for (const f of board.footprints) {
-      if (!f.ref) continue
-      const { x, y } = toScreen(v, f.at, W, H)
-      if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue
-      ctx.fillStyle = P.refBg; const tw = ctx.measureText(f.ref).width; ctx.fillRect(x - tw / 2 - 3, y - 7, tw + 6, 14)
-      ctx.fillStyle = f.side === 'top' ? P.refT : P.refB; ctx.fillText(f.ref, x, y)
+  // Bezeichner der gewählten Bauteile bleiben über der Markierung lesbar (die übrigen stehen im fertigen Bild)
+  if (v.s >= 9 && !dd) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.font = `11px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+    for (const p of picks) {
+      const f = p.k === 'fp' ? board.footprints[p.i] : null; if (!f?.ref) continue
+      const { x, y } = toScreen(v, f.at, W, H), tw = ctx.measureText(f.ref).width
+      ctx.fillStyle = P.refBg; ctx.fillRect(x - tw / 2 - 3, y - 7, tw + 6, 14); ctx.fillStyle = f.side === 'top' ? P.refT : P.refB; ctx.fillText(f.ref, x, y)
     }
   }
   if (tps.hint) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); tps.label(ctx, p => toScreen(v, p, W, H)) }

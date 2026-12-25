@@ -64,4 +64,4 @@ console.log(`docs/ANLEITUNG.md: ${TOPICS.length} Themen`)
 }
 
 // Grundwissen-Paket mitbauen, damit Programm und wissen/*.md gleich bleiben
-{ const w = buildPack(root); console.log(`wissen: ${w.files} Themen, ${w.sections} Abschnitte, ${w.quiz} Prüffragen`); for (const p of w.problems) console.log("  ! " + p) }
+{ const w = buildPack(root); console.log(`wissen: ${w.files} Themen, ${w.sections} Abschnitte, ${w.quiz} Prüffragen`); for (const p of w.problems) console.log("  ! " + p); if (w.problems.length) process.exitCode = 1 }

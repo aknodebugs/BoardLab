@@ -7,7 +7,8 @@
 import type { Board, Footprint, Shape, Vec2 } from '../model'
 import { isFiducial, isTestPoint } from '../model'
 import { footprintBox, moveFootprint, rotateFootprint } from '../edit/edit'
-import { padPolygon, pointInPoly, rotate } from '../geom'
+import { padOutline, pointInPoly, rotate } from '../geom'
+import { isGround } from '../netNames'
 import { setBoardRect } from '../schematic/toBoard'
 
 /**
@@ -64,7 +65,7 @@ function boxOf(fill: (e: (p: Vec2) => void) => void): Box | null {
   return x0 > x1 ? null : [x0, y0, x1, y1]
 }
 const fabBox = (f: Footprint) => boxOf(e => { for (const g of f.graphics) if (/\.Fab$/.test(g.layer)) shapeBox(g.shape, e) })
-const padsBox = (f: Footprint) => boxOf(e => { for (const p of f.pads) padPolygon(p.at, p.size, p.rot, p.shape, p.rratio).forEach(e) })
+const padsBox = (f: Footprint) => boxOf(e => { for (const p of f.pads) padOutline(p).forEach(e) })
 const sideVal = (b: Box, s: Side) => s === 'left' ? b[0] : s === 'top' ? b[1] : s === 'right' ? b[2] : b[3]
 
 /**
@@ -171,7 +172,7 @@ export function antennaArea(f: Footprint): Vec2[] | null {
     if (g.shape.t === 'line') lines.push([g.shape.a, g.shape.b])
   }
   let py = Infinity
-  for (const p of f.pads) for (const q of padPolygon(p.local, p.size, p.rot - f.rot, p.shape, p.rratio)) py = Math.min(py, q.y)
+  for (const p of f.pads) for (const q of padOutline({ ...p, at: p.local, rot: p.rot - f.rot })) py = Math.min(py, q.y)
   if (!(x1 > x0) || !(py > y0 + 1)) return null
   let sep = -Infinity
   for (const [a, b] of lines) {
@@ -262,7 +263,7 @@ export function autoPlace(board: Board, o: PlaceOptions = {}): PlaceResult {
   board.footprints.forEach((f, i) => { if (f.ref) byRef.set(f.ref, [...(byRef.get(f.ref) ?? []), i]) })
   // Flächen-Netze (Masse) verlegt die Fläche – ihr Halbumfang zählt nur wenig
   const plane = new Set((board.pours ?? []).map(p => p.net))
-  const wNet = board.nets.map((n, i) => i === 0 ? 0 : plane.has(i) || /GND|VSS/i.test(n) ? 0.25 : 1)
+  const wNet = board.nets.map((n, i) => i === 0 ? 0 : plane.has(i) || isGround(n) ? 0.25 : 1)
 
   // ── Gruppen und ihre Lagen (Drehungen) ──
   const groups: Group[] = []

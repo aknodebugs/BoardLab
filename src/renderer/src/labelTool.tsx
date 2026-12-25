@@ -7,12 +7,16 @@ import {
   allLabels, arrangeRefs, boxCenter, flipLabels, labelAt, labelBox, labelLayer, labelLocked, labelsInRect, labelText, logoParts, moveLabels,
   removeLabels, rotateLabels, sameLabel, scaleLabels, setLabelKind, setLabelLock, setLabelRotation, setLabelSide, setLogoWidth, setTextProps, unionBox, type Label
 } from '@core/edit/labels'
+import { bodyBoxes, partBodies } from '@core/edit/labelList'
+import { classify } from '@core/packages'
 import { arcMiddle, boardCornerAt, contourCorners, cornerByTip, cornerRef, cornersMaxR, radiusFromDrag, roundCornersAt, type CornerRef } from '@core/edit/fillet'
 import { SILK_MIN } from '@core/edit/finish'
 import { toScreen, type View } from './viewXform'
 import { P } from './palette'
 import { fmt } from './util'
 import { grabFocus } from './sketchMode'
+import { readRadius } from './radiusInput'
+import './labelTool.css'
 
 interface Common {
   board: Board; commit(b: Board): void; setMsg(m: string): void
@@ -28,6 +32,7 @@ export function useLabels(c: Common & { vis(layer: string): boolean; onSelect():
   const { board } = c
   const [sel, setSelRaw] = useState<Label[]>([])
   const [edit, setEdit] = useState<{ kind: 'text' | 'angle'; at: Vec2; value: string } | null>(null)
+  const editDone = useRef<Vec2 | null>(null)
   const drag = useRef<{ mode: 'move' | 'scale'; start: Vec2; cur: Vec2; center: Vec2; moved: boolean } | null>(null)
   const valid = sel.filter(l => !!labelBox(board, l))
   const setSel = (s: Label[]) => { setSelRaw(s); if (s.length) c.onSelect() }
@@ -75,7 +80,10 @@ export function useLabels(c: Common & { vis(layer: string): boolean; onSelect():
     return true
   }
   const preview2 = (d: NonNullable<typeof drag.current>) => d.mode === 'move' ? moveLabels(board, valid, c.snapG({ x: d.cur.x - d.start.x, y: d.cur.y - d.start.y })) : scaleLabels(board, valid, scaleOf(d))
-  const rectSelect = (a: Vec2, b: Vec2, add: boolean) => { const got = labelsInRect(board, a, b, c.vis); if (got.length || !add) setSelRaw(add ? [...valid, ...got.filter(g => !valid.some(x => sameLabel(x, g)))] : got) }
+  /** touch: nach links aufgezogen – dann zählt auch, was der Rahmen nur berührt */
+  const rectSelect = (a: Vec2, b: Vec2, add: boolean, touch = false) => {
+    const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y)
+    const got = touch ? allLabels(board, c.vis).filter(l => { const k = labelBox(board, l); return !!k && k.minX <= x1 && k.maxX >= x0 && k.minY <= y1 && k.maxY >= y0 }) : labelsInRect(board, a, b, c.vis); if (got.length || !add) setSelRaw(add ? [...valid, ...got.filter(g => !valid.some(x => sameLabel(x, g)))] : got) }
   const clear = () => { setSelRaw([]); setEdit(null) }
   const apply = (fn: (b: Board, ls: Label[]) => Board, what?: string) => { if (!valid.length) return; const nb = fn(board, valid); if (nb !== board) { c.commit(nb); if (what) c.setMsg(what) } else if (locked) c.setMsg('Gesperrt – erst rechts die Sperre aufheben.') }
   const startText = () => {
@@ -118,7 +126,7 @@ export function useLabels(c: Common & { vis(layer: string): boolean; onSelect():
       ctx.strokeStyle = P.hi; ctx.globalAlpha = 0.9; ctx.lineCap = 'round'
       for (const l of valid) {
         const t = labelText(pv, l)
-        if (t) { const s = textStrokes(t); ctx.lineWidth = Math.max(s.width, p); for (const ln of s.lines) { ctx.beginPath(); ln.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke() } }
+        if (t) { const s = textStrokes(t); ctx.lineWidth = s.areas.length ? p : Math.max(s.width, p); for (const ln of [...s.lines, ...s.areas]) { ctx.beginPath(); ln.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke() } }
         else if (l.k === 'logo') for (const g of logoParts(pv, l.id)) if (g.shape.t === 'line') { ctx.lineWidth = Math.max(g.shape.w, p); ctx.beginPath(); ctx.moveTo(g.shape.a.x, g.shape.a.y); ctx.lineTo(g.shape.b.x, g.shape.b.y); ctx.stroke() }
       }
     }
@@ -139,8 +147,11 @@ export function useLabels(c: Common & { vis(layer: string): boolean; onSelect():
   }
   const hover = (p: Vec2) => valid.length && handleAt(p) ? 'nwse-resize' : labelAt(board, p, 2 * px(), c.vis) ? 'move' : ''
 
-  const finishEdit = () => {
-    if (!edit) return
+  // Enter und Esc nehmen das Feld weg, und das meldet noch „Fokus verloren": Jede Eingabe zählt nur einmal, Verworfenes gar nicht
+  const finishEdit = (keep = true) => {
+    if (!edit || editDone.current === edit.at) return
+    editDone.current = edit.at
+    if (!keep) { setEdit(null); return }
     if (edit.kind === 'text') { if (edit.value.trim()) apply((b, ls) => setTextProps(b, ls, { text: edit.value })) }
     else { const a = parseFloat(edit.value.replace(',', '.')); if (Number.isFinite(a)) apply((b, ls) => setLabelRotation(b, ls, a), `Gedreht auf ${fmt(a, 1)}°.`) }
     setEdit(null)
@@ -151,7 +162,7 @@ export function useLabels(c: Common & { vis(layer: string): boolean; onSelect():
       placeholder={edit.kind === 'angle' ? 'Winkel in °' : 'Text …'}
       ref={el => { if (el && !el.dataset.f) { el.dataset.f = '1'; grabFocus(el, true) } }}
       onChange={e => setEdit({ ...edit, value: e.target.value })}
-      onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') finishEdit(); else if (e.key === 'Escape') setEdit(null) }} onBlur={finishEdit} />
+      onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') finishEdit(); else if (e.key === 'Escape') finishEdit(false) }} onBlur={() => finishEdit()} />
   ) : null
 
   // ---------- Eigenschaften ----------
@@ -166,6 +177,9 @@ export function useLabels(c: Common & { vis(layer: string): boolean; onSelect():
     <input type="number" title={title} min={min} step={step} placeholder={v === undefined ? 'gemischt' : undefined} value={v === undefined ? '' : r2(v)}
       onChange={e => { const n = parseFloat(e.target.value); if (Number.isFinite(n) && n >= min) set(n) }} />
   )
+  // „gemischt" ist nur eine Anzeige, keine Wahl – sonst entstünde eine Lage oder Seite ohne Namen
+  const pick = <T extends string>(set: (v: T) => void) => (e: { target: { value: string } }) => { if (e.target.value) set(e.target.value as T) }
+  const mixed = <option value="" disabled>gemischt</option>
   const one = valid.length === 1 ? valid[0] : null
   const panel: ReactNode = valid.length ? (
     <div className="netclass labelprops">
@@ -178,12 +192,12 @@ export function useLabels(c: Common & { vis(layer: string): boolean; onSelect():
       {texts.some(t => t.layer.endsWith('SilkS') && (t.size < SILK_MIN.height || t.thickness < SILK_MIN.width)) && <div className="advice">Unter {fmt(SILK_MIN.height, 1)} mm Höhe oder {fmt(SILK_MIN.width, 2)} mm Strich wird der Druck bei vielen Fertigern unleserlich.</div>}
       {logos.length > 0 && <label className="field"><span>Logo-Breite</span><span className="pair">{numIn(same(logos.map(g => r2(g!.width))), w => apply((b, ls) => setLogoWidth(b, ls, w)), 1, 0.5)}<em>mm</em></span></label>}
       <label className="field" title="Freier Winkel; R dreht um 90°, Umschalt+R fragt den Winkel ab"><span>Drehung</span><span className="pair">{numIn(rot, a => apply((b, ls) => setLabelRotation(b, ls, a)), -360, 1)}<em>°</em></span></label>
-      <label className="field" title="W wechselt die Seite"><span>Seite</span><select value={side ?? ''} onChange={e => apply((b, ls) => setLabelSide(b, ls, e.target.value as 'top' | 'bottom'))}>
-        {!side && <option value="">gemischt</option>}<option value="top">oben</option><option value="bottom">unten (gespiegelt)</option></select></label>
-      <label className="field" title="Kupfer: Schrift aus Kupfer; Lötstopp frei: Kupfer bzw. Platine schaut durch"><span>Lage</span><select value={kind ?? ''} onChange={e => apply((b, ls) => setLabelKind(b, ls, e.target.value as 'SilkS' | 'Cu' | 'Mask'))}>
-        {!kind && <option value="">gemischt</option>}<option value="SilkS">Bestückungsdruck</option><option value="Cu">Kupfer</option><option value="Mask">Lötstopp frei</option></select></label>
-      {texts.length > 0 && <label className="field"><span>Ausrichtung</span><select value={same(texts.map(t => t.justify ?? 'center')) ?? ''} onChange={e => apply((b, ls) => setTextProps(b, ls.filter(l => l.k !== 'logo'), { justify: e.target.value as 'left' | 'center' | 'right' }))}>
-        {!same(texts.map(t => t.justify ?? 'center')) && <option value="">gemischt</option>}<option value="left">links</option><option value="center">Mitte</option><option value="right">rechts</option></select></label>}
+      <label className="field" title="W wechselt die Seite"><span>Seite</span><select value={side ?? ''} onChange={pick<'top' | 'bottom'>(v => apply((b, ls) => setLabelSide(b, ls, v)))}>
+        {!side && mixed}<option value="top">oben</option><option value="bottom">unten (gespiegelt)</option></select></label>
+      <label className="field" title="Kupfer: Schrift aus Kupfer; Lötstopp frei: Kupfer bzw. Platine schaut durch"><span>Lage</span><select value={kind ?? ''} onChange={pick<'SilkS' | 'Cu' | 'Mask'>(v => apply((b, ls) => setLabelKind(b, ls, v)))}>
+        {!kind && mixed}<option value="SilkS">Bestückungsdruck</option><option value="Cu">Kupfer</option><option value="Mask">Lötstopp frei</option></select></label>
+      {texts.length > 0 && <label className="field"><span>Ausrichtung</span><select value={same(texts.map(t => t.justify ?? 'center')) ?? ''} onChange={pick<'left' | 'center' | 'right'>(justify => apply((b, ls) => setTextProps(b, ls.filter(l => l.k !== 'logo'), { justify })))}>
+        {!same(texts.map(t => t.justify ?? 'center')) && mixed}<option value="left">links</option><option value="center">Mitte</option><option value="right">rechts</option></select></label>}
       <label className="check" title="Gesperrtes lässt sich nicht verschieben, drehen oder löschen"><input type="checkbox" checked={locked} onChange={e => apply((b, ls) => setLabelLock(b, ls, e.target.checked))} /> gesperrt</label>
       <div className="row">
         <button onClick={() => { const nb = removeLabels(board, valid); if (nb !== board) { c.commit(nb); setSelRaw([]) } }} disabled={locked}>Löschen</button>
@@ -193,7 +207,8 @@ export function useLabels(c: Common & { vis(layer: string): boolean; onSelect():
     </div>
   ) : null
   const arrange = (only?: number[]) => {
-    const r = arrangeRefs(board, only)
+    // auch fremde Bauteilkörper meiden: Darunter wäre die Schrift nach dem Bestücken nicht mehr zu lesen
+    const r = arrangeRefs(board, only, bodyBoxes(partBodies(board, classify)))
     if (r.moved) c.commit(r.board)
     c.setMsg(r.moved ? `${r.moved} Bezeichner neben ihr Bauteil gesetzt${r.stuck.length ? `; ohne freien Platz: ${r.stuck.slice(0, 8).join(', ')}${r.stuck.length > 8 ? ' …' : ''}` : ''}. Strg+Z nimmt es zurück.` : r.stuck.length ? `Kein freier Platz für ${r.stuck.slice(0, 8).join(', ')}.` : 'Nichts zu ordnen.')
   }
@@ -230,7 +245,13 @@ export function useCornerRound(c: Common & { radius: number; setRadius(r: number
   const cancel = () => { setAsk(null); setSel(null); drag.current = null; c.setMsg('') }
   const confirm = () => {
     if (!sel?.length) { cancel(); return }
-    const v = parseFloat(text.replace(',', '.')), rad = Number.isFinite(v) ? v : r
+    const q = readRadius(text, cornersMaxR(board, sel))
+    if ('why' in q) {
+      // nicht still kürzen: den größten möglichen eintragen, übernommen wird erst mit dem nächsten Enter
+      if (q.use !== undefined) { setR(q.use); setText(String(q.use).replace('.', ',')); c.setMsg(`R ${text.trim()} mm passt an ${sel.length === 1 ? 'dieser Ecke' : 'diesen Ecken'} nicht – ${fmt(q.use, 2)} mm ist das Höchste und jetzt eingetragen. Enter übernimmt.`) } else c.setMsg(q.why)
+      return
+    }
+    const rad = q.r
     const res = roundCornersAt(board, sel, rad)
     if (res.done) c.commit(res.board)
     c.setRadius(rad)
@@ -299,6 +320,7 @@ export function useCornerRound(c: Common & { radius: number; setRadius(r: number
   // Frage und Maßfeld an der Ecke (Bildschirmkoordinaten)
   const at = ask ? screenOf(c, ask.tip) : sel?.length ? (() => { const s = sel[0], o = board.outline[s.loop], k = cornerByTip(board, s); return screenOf(c, o && k ? arcMiddle(o, k, r) : s.tip) })() : null
   const maxR = sel ? cornersMaxR(board, sel) : 0
+  const badR = !!sel && 'why' in readRadius(text, maxR)
   // am rechten bzw. unteren Rand nach innen klappen, damit nichts unter dem Seitenfeld verschwindet
   const place = (q: Vec2, gap: number) => {
     const cv = c.canvas.current, W = cv?.clientWidth ?? 9999, H = cv?.clientHeight ?? 9999
@@ -315,7 +337,7 @@ export function useCornerRound(c: Common & { radius: number; setRadius(r: number
   ) : sel ? (
     <div className="cornerask dim" style={place(at, 14)} onPointerDown={e => e.stopPropagation()}>
       <span>R</span>
-      <input value={text} ref={el => { if (el && !el.dataset.f) { el.dataset.f = '1'; grabFocus(el, true) } }}
+      <input value={text} aria-label="Radius in mm" aria-invalid={badR || undefined} className={badR ? 'bad' : undefined} ref={el => { if (el && !el.dataset.f) { el.dataset.f = '1'; grabFocus(el, true) } }}
         onChange={e => { setText(e.target.value); const v = parseFloat(e.target.value.replace(',', '.')); if (Number.isFinite(v) && v >= 0) setR(Math.min(v, maxR)) }}
         onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') confirm(); else if (e.key === 'Escape') cancel() }} />
       <em>mm</em>

@@ -6,8 +6,10 @@ import type { FabFile } from './gerber'
 import { rulesOf } from '../rules'
 import { stackupOf } from '../stackup'
 import { INNER_CU, isInner, OUTER_CU } from '../edit/layers'
+import { version } from '../../../package.json'
 
-export const BOARDLAB_VERSION = '0.2'
+/** Programmversion in allen Fertigungsdateien, immer die aus package.json */
+export const BOARDLAB_VERSION: string = version
 
 export interface GbrJobOptions {
   date?: Date

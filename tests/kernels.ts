@@ -156,7 +156,7 @@ async function main() {
   console.log('=== Thermik: Rust-Zeitschritte = TypeScript (bitgenau, auch Fortschritt und Zwischenbilder)')
   {
     const powers = [{ ref: 'Q1', power: 1.2 }, { ref: 'Q2', power: 1.2 }, { ref: 'R1', power: 0.9 }, { ref: 'U2', power: 0.7, ra: 60 }, { ref: 'U1', power: 0.15 }]
-    const mota = simulateCurrent(board, 'MOTA', [{ ref: 'Q1', pad: '2', role: 'source', current: 0 }, { ref: 'J5', pad: '1', role: 'load', current: 10 }])
+    const mota = simulateCurrent(board, 'MOTA', [{ ref: 'Q1', pad: '2', role: 'source', current: 0 }, { ref: 'J5', pad: '2', role: 'load', current: 10 }])
     const heat: HeatMap[] = [{ ox: mota.ox, oy: mota.oy, dx: mota.dx, nx: mota.nx, ny: mota.ny, data: mota.heat }]
     // Lagenmodell mit drei Feldern: vier Lagen, Innenlage mit Fläche, Bauteil auf der Unterseite, Wärme je Lage
     const bb = board.bbox
@@ -188,7 +188,7 @@ async function main() {
 
   console.log('=== Strom: Rust-Löser = TypeScript (bitgenau)')
   {
-    const [a, b, ta, tb] = both(() => simulateCurrent(board, 'MOTA', [{ ref: 'Q1', pad: '2', role: 'source', current: 0 }, { ref: 'J5', pad: '1', role: 'load', current: 10 }]))
+    const [a, b, ta, tb] = both(() => simulateCurrent(board, 'MOTA', [{ ref: 'Q1', pad: '2', role: 'source', current: 0 }, { ref: 'J5', pad: '2', role: 'load', current: 10 }]))
     const d = differs(a, b)
     ok(!d && a.iterations > 10, `MOTA 10 A: ${a.cells} Zellen, ${a.iterations} Schritte, Abfall ${(a.loads[0].drop * 1e3).toFixed(2)} mV – gleich${d ? ' – ' + d : ''} · Rust ${ta.toFixed(0)} ms, TypeScript ${tb.toFixed(0)} ms`)
     // Netze mit Lagenverbindungen (Vias, Durchsteck-Pads), Quelle und mehreren Lasten

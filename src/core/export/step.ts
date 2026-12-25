@@ -4,12 +4,18 @@
 // sonst entsteht ein Ersatzkörper (Quader oder Zylinder) mit den Maßen aus der Gehäuseerkennung.
 // Koordinaten im STEP: x nach rechts, y nach oben (= −y der Platine), z nach oben; Oberseite der Platine bei z = 0.
 import type { Board, Footprint, Vec2 } from '../model'
+import { drillOutline, drillPos } from '../geom'
 import { classify } from '../packages'
+import { bodyPrisms } from '../partBody'
 
 /** Starre Platzierung: Spalten von R und Verschiebung t, alles in mm im STEP-System. */
 export interface Placement3 { r: [number, number, number, number, number, number, number, number, number]; t: [number, number, number] }
 /** Eingebettetes Modell: STEP-Text und Lage im Platinensystem. */
-export interface StepInstance { ref: string; key: string; name: string; place: Placement3 }
+export interface StepInstance {
+  ref: string; key: string; name: string; place: Placement3
+  /** Index des Bauteils in board.footprints. Ohne ihn entscheidet der Bezeichner und bei mehreren gleichen Bezeichnern die Lage. */
+  fp?: number
+}
 export interface StepExportInput {
   /** STEP-Text je Modellschlüssel (unkomprimiert). */
   models?: Record<string, string>
@@ -23,7 +29,7 @@ export interface StepExportResult { text: string; parts: number; embedded: numbe
 
 type Loop = { poly: Vec2[] } | { c: Vec2; r: number }
 
-const num = (v: number) => { const s = (Math.abs(v) < 1e-12 ? 0 : v).toPrecision(12); const t = s.includes('e') ? s.replace(/\.?0+e/, 'e') : s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '.') : s + '.'; return t.replace('e', 'E') }
+const num = (v: number) => { const s = (Math.abs(v) < 1e-12 ? 0 : v).toPrecision(12); const t = s.includes('e') ? s.replace(/0+e/, 'e') : s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '.') : s + '.'; return t.replace('e', 'E') }
 const str = (s: string) => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "''").replace(/[^\x20-\x7e]/g, c => ({ ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss', '°': 'deg', 'Ω': 'Ohm', 'µ': 'u' } as Record<string, string>)[c] ?? '_')}'`
 
 /** Matrix (Spalten von R, Verschiebung) aus Drehungen in Grad: R = Rz·Ry·Rx. */
@@ -43,14 +49,15 @@ export const compose = (a: Placement3, b: Placement3): Placement3 => { const t =
 export const IDENT: Placement3 = { r: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0] }
 
 /**
- * Lage eines platzierten Modells wie in der 3D-Ansicht: Modell um rx/ry/rz drehen, dann um rot (Platinendrehung),
- * auf der Unterseite um 180° um y wenden; at in Platinenkoordinaten (y nach unten), dz = Abstand von der Oberfläche.
+ * Lage eines platzierten Modells wie in der 3D-Ansicht: Modell um rx/ry/rz drehen, auf der Unterseite um 180° um die
+ * x-Achse wenden, dann um rot (Platinendrehung); at in Platinenkoordinaten (y nach unten), dz = Abstand von der Oberfläche.
+ * So rechnen KiCad (dort 180° um y und um z, das ist dasselbe) und Altium (Drehung des Körpers in der Platinenebene).
  * norm: Vorbehandlung des Modells (z. B. EasyEDA: drehen und auf die Grundflächenmitte schieben).
  */
 export function modelPlacement(pl: { at: Vec2; rot: number; rx: number; ry: number; rz: number; dz: number; side: 'top' | 'bottom' }, thickness: number, norm?: Placement3): Placement3 {
   const inner: Placement3 = { r: rotZYX(pl.rx, pl.ry, pl.rz), t: [0, 0, 0] }
   let holder: Placement3 = { r: rotZYX(0, 0, pl.rot), t: [pl.at.x, -pl.at.y, pl.dz] }
-  if (pl.side === 'bottom') holder = { r: mulR(rotZYX(0, 180, 0), rotZYX(0, 0, pl.rot)), t: [pl.at.x, -pl.at.y, -thickness - pl.dz] }
+  if (pl.side === 'bottom') holder = { r: mulR(rotZYX(0, 0, pl.rot), rotZYX(180, 0, 0)), t: [pl.at.x, -pl.at.y, -thickness - pl.dz] }
   return compose(compose(holder, inner), norm ?? IDENT)
 }
 
@@ -148,17 +155,12 @@ export function boardLoops(board: Board, vias = false): { outer: Vec2[]; holes: 
   const want: H[] = []
   for (const f of board.footprints) for (const p of f.pads) {
     if (!p.drill || p.drill.d <= 0) continue
-    const c = { x: p.at.x, y: -p.at.y }, w = p.drill.w ?? p.drill.d
+    const q = drillPos(p), c = { x: q.x, y: -q.y }, w = p.drill.w ?? p.drill.d
     if (Math.abs(w - p.drill.d) < 1e-3) { want.push({ c, r: p.drill.d / 2, loop: { c, r: p.drill.d / 2 } }); continue }
     // Langloch als Polygon (Stadion), Lage folgt der Pad-Drehung
-    const L = Math.max(w, p.drill.d), W = Math.min(w, p.drill.d), r = W / 2, half = (L - W) / 2
-    const ang = -(p.rot * Math.PI / 180) + (w >= p.drill.d ? 0 : Math.PI / 2), ca = Math.cos(ang), sa = Math.sin(ang)
-    const pts: Vec2[] = []
-    for (let k = 0; k <= 12; k++) { const t = -Math.PI / 2 + Math.PI * k / 12; pts.push({ x: half + r * Math.cos(t), y: r * Math.sin(t) }) }
-    for (let k = 0; k <= 12; k++) { const t = Math.PI / 2 + Math.PI * k / 12; pts.push({ x: -half + r * Math.cos(t), y: r * Math.sin(t) }) }
-    want.push({ c, r: L / 2, loop: { poly: pts.map(q => ({ x: c.x + q.x * ca - q.y * sa, y: c.y + q.x * sa + q.y * ca })) } })
+    want.push({ c, r: Math.max(w, p.drill.d) / 2, loop: { poly: drillOutline(p, 0, 24).map(v => ({ x: v.x, y: -v.y })).reverse() } })
   }
-  if (vias) for (const v of board.vias) { const c = { x: v.at.x, y: -v.at.y }; want.push({ c, r: v.drill / 2, loop: { c, r: v.drill / 2 } }) }
+  if (vias) for (const v of board.vias) if (!v.span) { const c = { x: v.at.x, y: -v.at.y }; want.push({ c, r: v.drill / 2, loop: { c, r: v.drill / 2 } }) }
   const taken: H[] = []
   let skipped = 0
   for (const h of want.sort((a, b) => b.r - a.r)) {
@@ -170,18 +172,17 @@ export function boardLoops(board: Board, vias = false): { outer: Vec2[]; holes: 
   return { outer, holes, skipped }
 }
 
-/** Ersatzkörper eines Bauteils (Quader oder Zylinder) gleich an seinem Platz im STEP-System, z-Bereich [z0, z1]. */
-export function partBody(f: Footprint, thickness: number): { loop: Loop; z0: number; z1: number; label: string } | null {
+/** Ersatzkörper eines Bauteils (Prismen und Zylinder) gleich an seinem Platz im STEP-System, je mit z-Bereich [z0, z1]. */
+export function partBodies(f: Footprint, thickness: number): { loop: Loop; z0: number; z1: number; rgb: [number, number, number] }[] {
   const pk = classify(f)
-  if (pk.kind === 'none' || pk.h <= 0.05 || pk.l <= 0.05 || pk.w <= 0.05) return null
-  const round = /^(elecTHT|elecSMD|radial|ledTHT|buzzer)$/.test(pk.kind)
   // Footprint-lokal (unrotiert, y nach unten) → Platine wie in der 3D-Ansicht (auch auf der Unterseite) → STEP (y nach oben)
   const a = f.rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a)
   const place = (x: number, y: number): Vec2 => ({ x: f.at.x + x * c + y * s, y: -(f.at.y - x * s + y * c) })
-  const loop: Loop = round ? { c: place(pk.cx, pk.cy), r: Math.min(pk.l, pk.w) / 2 }
-    : { poly: [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => place(pk.cx + u * pk.l / 2, pk.cy + v * pk.w / 2)) }
   const top = f.side !== 'bottom'
-  return { loop, z0: top ? 0 : -thickness - pk.h, z1: top ? pk.h : -thickness, label: pk.label }
+  return bodyPrisms(f, pk).map(p => ({
+    loop: p.c ? { c: place(p.c.x, p.c.y), r: p.r! } : { poly: p.poly!.map(q => place(q.x, q.y)) },
+    z0: top ? p.z0 : -thickness - p.z1, z1: top ? p.z1 : -thickness - p.z0, rgb: p.rgb
+  }))
 }
 
 // ---------- Einbetten fremder STEP-Dateien ----------
@@ -190,7 +191,7 @@ interface Parsed { ents: { id: number; body: string }[]; roots: { pd: number; re
 /** DATA-Abschnitt in Entitäten zerlegen (Zeichenketten beachten) und Wurzel-Produkte mit ihrer Form finden. */
 export function parseStepData(text: string): Parsed {
   const start = text.search(/\bDATA\s*;/i), end = text.search(/\bENDSEC\s*;\s*END-ISO-10303-21/i)
-  const data = start < 0 ? '' : text.slice(text.indexOf(';', start) + 1, end < 0 ? undefined : text.lastIndexOf('ENDSEC', end + 6))
+  const data = start < 0 ? '' : text.slice(text.indexOf(';', start) + 1, end < 0 ? undefined : end)
   const ents: Parsed['ents'] = []
   let cur = '', inStr = false, inCom = false
   for (let i = 0; i < data.length; i++) {
@@ -281,6 +282,8 @@ export function boardStep(board: Board, input: StepExportInput = {}): StepExport
   const { outer, holes, skipped } = boardLoops(board, !!input.vias)
   const skippedNotes: string[] = []
   if (skipped) skippedNotes.push(`${skipped} Bohrung(en) überschneiden sich oder liegen am Rand – im STEP weggelassen`)
+  const blind = input.vias ? board.vias.filter(v => v.span).length : 0
+  if (blind) skippedNotes.push(`${blind} Sackloch-Via(s) gehen nicht durch die Platine – im STEP nicht gebohrt`)
   if (outer.length >= 3) {
     const brep = prism(w, 'Leiterplatte', { poly: outer }, holes, -T, 0)
     colour([0.08, 0.35, 0.16], brep)
@@ -291,7 +294,14 @@ export function boardStep(board: Board, input: StepExportInput = {}): StepExport
   // eingebettete Modelle
   const modelPd = new Map<string, { pd: string; rep: string }[]>()
   let embedded = 0
-  const withModel = new Set<string>()
+  // Auf einem Nutzen kommt ein Bezeichner mehrmals vor: Gemerkt wird das Bauteil, nicht sein Name
+  const withModel = new Set<Footprint>(), named = new Map<string, Footprint[]>()
+  for (const f of board.footprints) { const l = named.get(f.ref); if (l) l.push(f); else named.set(f.ref, [f]) }
+  const partOf = (i: StepInstance): Footprint | undefined => {
+    if (i.fp !== undefined) return board.footprints[i.fp]
+    const d = (f: Footprint) => Math.hypot(f.at.x - i.place.t[0], f.at.y + i.place.t[1]), l = named.get(i.ref)
+    return l?.reduce((a, b) => d(b) < d(a) ? b : a)
+  }
   for (const inst of input.instances ?? []) {
     const text = input.models?.[inst.key]
     if (!text) continue
@@ -308,21 +318,23 @@ export function boardStep(board: Board, input: StepExportInput = {}): StepExport
     }
     if (!roots.length) continue
     for (const r of roots) attach(r.pd, r.rep, inst.place, inst.ref)
-    embedded++; withModel.add(inst.ref)
+    embedded++; const of = partOf(inst); if (of) withModel.add(of)
   }
 
   // Ersatzkörper
   let boxes = 0
   if (input.boxes !== false) for (const f of board.footprints) {
-    if (!f.ref || withModel.has(f.ref)) continue
-    const b = partBody(f, T)
-    if (!b) continue
-    const brep = prism(w, f.ref, b.loop, [], b.z0, b.z1)
-    colour(/^(LED|D)\d/i.test(f.ref) ? [0.85, 0.85, 0.8] : [0.12, 0.12, 0.13], brep)
-    const rep = w.add(`ADVANCED_BREP_SHAPE_REPRESENTATION('',(${brep},${w.axis([0, 0, 0])}),${ctx})`)
+    if (!f.ref || withModel.has(f)) continue
+    const bodies = partBodies(f, T)
+    if (!bodies.length) continue
+    const breps = bodies.map(b => { const id = prism(w, f.ref, b.loop, [], b.z0, b.z1); colour(b.rgb, id); return id })
+    const rep = w.add(`ADVANCED_BREP_SHAPE_REPRESENTATION('',(${breps.join(',')},${w.axis([0, 0, 0])}),${ctx})`)
     attach(product(`${f.ref} ${f.value}`.trim(), rep), rep, IDENT, f.ref)
     boxes++
   }
+
+  const left = board.footprints.filter(f => f.dnp && f.ref && (withModel.has(f) || input.boxes !== false)).length
+  if (left) skippedNotes.push(`${left} ${left === 1 ? 'Bauteil ist' : 'Bauteile sind'} als „nicht bestücken" markiert, ${left === 1 ? 'steht' : 'stehen'} aber mit im STEP`)
 
   w.lines[asmRepIdx] = `${asmRep}=SHAPE_REPRESENTATION('',(${asmItems.join(',')}),${ctx});`
   if (styles.length) w.add(`MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',(${styles.join(',')}),${ctx})`)

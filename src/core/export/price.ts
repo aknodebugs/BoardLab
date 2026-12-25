@@ -40,6 +40,8 @@ export function boardPrice(board: Board, qty: number): BoardPrice {
   if (board.copperLayers.length > 6) note += ' – mehr als 6 Lagen: deutlich teurer, hier nicht hinterlegt'
   const oz = Math.max(...board.copperLayers.map(l => board.copperThickness[l] ?? 0.035))
   if (oz >= 0.06) { usd = usd * 1.6 + 10; promo = false; note += ', 2 oz Kupfer mit Aufschlag' }
+  // Sacklöcher gibt es nur im HDI-Auftrag, dessen Preis hier nicht hinterlegt ist
+  if (board.vias.some(v => v.span)) { promo = false; note += ' – ohne den Aufpreis für Sacklöcher oder verdeckte Vias (HDI-Auftrag, deutlich teurer, hier nicht hinterlegt)' }
   return { usd: Math.round(usd * 100) / 100, areaCm2: outline / 100, w, h, layers, promo, note }
 }
 

@@ -8,10 +8,10 @@
 // Bleibt etwas offen, rücken die betroffenen Netze nach vorn und alles wird neu verlegt; behalten wird der beste Durchgang.
 import type { Board } from '../model'
 import { checkLayout } from './copper'
-import { autoRouteNet, dropUnusedBones, escapeInterleaved, fanoutPads, stitchIslands } from './pathfind'
+import { autoRouteNet, dropUnusedBones, escapeInterleaved, fanoutPads, stitchIslands, type AutoRouteOptions, type AutoRouteResult } from './pathfind'
 import { refillZones } from './pour'
 import { neckSegments } from '../drc'
-import { rulesOf } from '../rules'
+import { forRouting, rulesOf } from '../rules'
 import { usualWidth } from './edit'
 
 export interface RouteAllOptions {
@@ -50,6 +50,25 @@ export interface RouteProgress {
   open: number
 }
 
+/** Ein Netz mit dem Standardabstand verlegen; was dann noch offen ist, mit dem Mindestabstand der Regeln. */
+function routeNet(b: Board, n: number, o: AutoRouteOptions): AutoRouteResult {
+  const soft = forRouting(b)
+  if (soft === b) return autoRouteNet(b, n, o)
+  const r = autoRouteNet(soft, n, o), back = { ...r.board, rules: b.rules }
+  if (!r.open) return { ...r, board: r.board === soft ? b : back }
+  const r2 = autoRouteNet(r.board === soft ? b : back, n, o)
+  return { ...r2, routed: r.routed + r2.routed, vias: r.vias + r2.vias, tracks: r.tracks + r2.tracks, ms: r.ms + r2.ms }
+}
+/** Pads anbinden mit Standardabstand, die übrigen mit dem Mindestabstand */
+function fanout(b: Board, n: number, o: Parameters<typeof fanoutPads>[2]): ReturnType<typeof fanoutPads> {
+  const soft = forRouting(b)
+  if (soft === b) return fanoutPads(b, n, o)
+  const r = fanoutPads(soft, n, o), back = r.board === soft ? b : { ...r.board, rules: b.rules }
+  if (!r.failed.length) return { ...r, board: back }
+  const r2 = fanoutPads(back, n, o)
+  return { ...r2, added: r.added + r2.added }
+}
+
 export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
   const t0 = Date.now()
   const open0 = checkLayout(board).airwires
@@ -83,7 +102,7 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
   if (planes.size && !order.includes('#fan')) order = ['#fan', ...order]
   const narrow = (w: number) => [...new Set([w, 0.25, 0.2].filter(x => x <= w))]
   const hasPours = !!board.pours?.length
-  const routePlane = (b: Board, p: number) => { for (const w of narrow(Math.min(o.width(p), 0.4))) { const r = autoRouteNet(b, p, { w, via: o.via }); b = r.board; if (!r.open) break } return b }
+  const routePlane = (b: Board, p: number) => { for (const w of narrow(Math.min(o.width(p), 0.4))) { const r = routeNet(b, p, { w, via: o.via }); b = r.board; if (!r.open) break } return b }
 
   // Flächen-Netze aus guard, deren Nachbessern in einem Durchgang gescheitert ist: ab dem nächsten Durchgang zuerst anbinden
   const promoted = new Set<number>()
@@ -112,17 +131,17 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
       if (!step(name(n), steps - k++)) break
       const via = o.viaFor?.(n) ?? o.via
       // trägt kein Via den Strom: zuerst auf einer Lage, was dann noch offen ist, mit Via
-      if (o.layerFirst?.(n)) b = autoRouteNet(b, n, { w: o.width(n), via, vias: false }).board
-      b = autoRouteNet(b, n, { w: o.width(n), via }).board
+      if (o.layerFirst?.(n)) b = routeNet(b, n, { w: o.width(n), via, vias: false }).board
+      b = routeNet(b, n, { w: o.width(n), via }).board
     }
     for (const s of ord) {
       if (!step(s === '#fan' ? 'Pads an Flächen anbinden' : s.replace('~', ''), steps - k++)) break
-      if (s === '#fan') { for (const p of new Set([...planes, ...promoted])) { const r = fanoutPads(b, p, { w: Math.min(o.width(p), 0.4), via: o.via }); b = r.board; fan += r.added } continue }
+      if (s === '#fan') { for (const p of new Set([...planes, ...promoted])) { const r = fanout(b, p, { w: Math.min(o.width(p), 0.4), via: o.via }); b = r.board; fan += r.added } continue }
       const n = byName.get(s.replace('~', '')); if (n === undefined) continue
       // schmal nur als Notbehelf: wo die Sollbreite Platz hat, wird die schmal gefundene Bahn breit (full)
       for (const w of s.endsWith('~') ? narrow(0.25) : narrow(o.width(n))) {
-        if (o.layerFirst?.(n)) { const r1 = autoRouteNet(b, n, { w, via: o.viaFor?.(n) ?? o.via, full: o.width(n), vias: false }); b = r1.board; if (!r1.open) break }
-        const r = autoRouteNet(b, n, { w, via: o.viaFor?.(n) ?? o.via, full: o.width(n) }); b = r.board; if (!r.open) break
+        if (o.layerFirst?.(n)) { const r1 = routeNet(b, n, { w, via: o.viaFor?.(n) ?? o.via, full: o.width(n), vias: false }); b = r1.board; if (!r1.open) break }
+        const r = routeNet(b, n, { w, via: o.viaFor?.(n) ?? o.via, full: o.width(n) }); b = r.board; if (!r.open) break
       }
     }
     // gestoppt: nur noch aufräumen und füllen, kein Nachbessern der Flächen mehr
@@ -223,8 +242,8 @@ export function routeNets(board: Board, nets: number[], o: RouteNetsOptions): Ro
     if (o.shouldStop?.()) { stopped = true; break }
     const n = nets[i]
     o.onProgress?.({ done: i, total: nets.length, pass: 1, passes: 1, step: board.nets[n] ?? '', open: -1 })
-    if (o.planes.includes(n)) b = fanoutPads(b, n, { w: Math.min(o.width(b, n), 0.4), via: o.via }).board
-    const r = autoRouteNet(b, n, { w: o.width(b, n), via: o.via, vias: o.vias }); b = r.board; routed += r.routed; vias += r.vias; ms += r.ms
+    if (o.planes.includes(n)) b = fanout(b, n, { w: Math.min(o.width(b, n), 0.4), via: o.via }).board
+    const r = routeNet(b, n, { w: o.width(b, n), via: o.via, vias: o.vias, fine: true }); b = r.board; routed += r.routed; vias += r.vias; ms += r.ms
     if (o.onSnapshot && i + 1 < nets.length) o.onSnapshot({ ...part(), stopped: true })
   }
   o.onProgress?.({ done: i, total: i, pass: 1, passes: 1, step: stopped ? 'gestoppt' : 'fertig', open: -1 })

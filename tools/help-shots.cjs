@@ -1,17 +1,21 @@
-// Erzeugt die Bilder der Hilfe aus der laufenden App: stellt je Bild eine Ansicht her, vermisst die markierten
-// Bedienelemente und legt Bild + Maße unter src/renderer/public/help ab. Die Nummern, Rahmen und Pfeile zeichnet
-// die Hilfe selbst darüber (HelpView.tsx) – so bleiben die Markierungen scharf und lassen sich ohne neues Bild ändern.
-//
-// Aufruf:  npm run help:shots      (startet bei Bedarf den Web-Dev-Server auf Port 5183)
-const { app, BrowserWindow } = require('electron')
+// Erneuert alle Bilder der Hilfe mit einem Befehl:  npm run help:shots
+//   einzelne Bilder:            npx electron tools/help-shots.cjs start calc …
+//   Stand behalten/wiederverwenden (spart das Bauen):  … --stand=<Ordner>
+// Ablauf: Oberfläche in einen Temp-Ordner bauen, Beispieldaten erzeugen (tools/help-shots-data.ts), beides ausliefern
+// (tools/help-shots-server.ts), je Bild ein frisches unsichtbares Fenster öffnen, die Ansicht herstellen, die markierten Bedienelemente
+// vermessen und Bild + Maße unter src/renderer/public/help ablegen. Was der Hauptprozess liefern würde (Assistent, Update,
+// Sperre), kommt aus tools/help-chat-stub.cjs. Die Nummern und Rahmen zeichnet die Hilfe selbst darüber (HelpView.tsx) –
+// so bleiben sie scharf und lassen sich ohne neues Bild ändern. In den Bildern stehen nur die Beispielplatine und erzeugte Daten.
+const { app, BrowserWindow, nativeTheme } = require('electron')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 
-const URL = 'http://localhost:5183/'
-const OUT = path.join(__dirname, '..', 'src', 'renderer', 'public', 'help')
+const ROOT = path.join(__dirname, '..'), PORT = 5193, URL = `http://127.0.0.1:${PORT}/`
+const OUT = path.join(ROOT, 'src', 'renderer', 'public', 'help')
 // Bilder mit eingezeichneten Nummern für die Anleitung auf GitHub (docs/ANLEITUNG.md, erzeugt von tools/docs.ts)
-const DOCS = path.join(__dirname, '..', 'docs', 'img')
+const DOCS = path.join(ROOT, 'docs', 'img')
 const W = 1440, H = 960
 
 // Hilfsfunktionen, die in der Seite laufen
@@ -30,26 +34,40 @@ const HELPERS = `
   /** Abschnitt der Seitenleiste: Überschrift mit diesem Text bis vor die nächste Überschrift */
   const section = (title, scope = 'aside') => { const h = all(scope + ' h3').find(x => x.textContent.startsWith(title)); if (!h) return null; const els = [h]; for (let n = h.nextElementSibling; n && n.tagName !== 'H3'; n = n.nextElementSibling) els.push(n); return box(els) };
   const top = (sel, title) => { const a = document.querySelector(sel); const h = all(sel + ' h3').find(x => x.textContent.startsWith(title)); if (a && h) a.scrollTop = h.offsetTop - 8 };
-  const loadDemo = async () => { for (const k of ['boardlab:nets', 'boardlab:calc']) localStorage.removeItem(k); await click('Demo-Platine', 'header', 2500) };   // gemerkte Tafeln (Netzübersicht, Rechner) nicht ins nächste Bild mitnehmen
+  const until = async (f, ms = 90000) => { const t = Date.now(); while (Date.now() - t < ms) { if (f()) return true; await sleep(100) } throw new Error('Zeit abgelaufen: ' + f) };
+  /** Layout: Reiter der linken Tafel, Werkzeug, aufklappbarer Abschnitt rechts */
+  const panel = async t => { const b = document.querySelector('.le-panel [data-tab=' + t + ']'); if (b.getAttribute('aria-selected') !== 'true') b.click(); await sleep(500) };
+  const fold = async t => { for (const x of all('.le-side details')) x.open = false; const d = all('.le-side details').find(x => x.querySelector('summary').textContent.startsWith(t)); if (!d) throw new Error('Abschnitt fehlt: ' + t); d.open = true; await sleep(300); const a = document.querySelector('.le-side'); a.scrollTop += d.getBoundingClientRect().top - a.getBoundingClientRect().top - 12; await sleep(300); return d };
+  /** Schaltplan: alles mit einem Rahmen wählen, falls nichts gewählt ist */
+  const pickAll = async () => { if (document.querySelector('aside .dupbox')) return; const cv = document.querySelector('.layoutstage canvas'), r = cv.getBoundingClientRect(), ev = (t, x, y) => cv.dispatchEvent(new PointerEvent(t, { bubbles: true, clientX: x, clientY: y, button: 0, buttons: t === 'pointerup' ? 0 : 1, pointerId: 1, isPrimary: true, pointerType: 'mouse' }));
+    ev('pointerdown', r.left + 12, r.top + 70); await sleep(80); ev('pointermove', r.left + r.width / 2, r.top + r.height / 2); await sleep(80); ev('pointermove', r.right - 12, r.bottom - 60); await sleep(80); ev('pointerup', r.right - 12, r.bottom - 60); await sleep(400) };
+  const loadDemo = async () => { for (const k of ['boardlab:nets', 'boardlab:calc']) localStorage.removeItem(k); await click('Demo-Platine', 'header', 2500); await until(() => document.querySelector('.boardname')) };   // gemerkte Tafeln (Netzübersicht, Rechner) nicht ins nächste Bild mitnehmen
 `
 
 // Je Bild: Ansicht herstellen und die Markierungen (Nummer → Rechteck) zurückgeben
 const SHOTS = {
-  start: `
-    await loadDemo(); await tab('Ansicht'); await sleep(2500);
-    return { 1: box(['Öffnen…', 'Neu', 'Demo-Platine', 'Bibliothek'].map(t => btn(t, 'header'))), 2: q('nav.rail .steps'), 3: q('.stage .canvas'), 4: q('main > aside'), 5: box([btn('Hilfe', 'header')]), 6: q('nav.rail .assist') }`,
-  schematic: `
+  'start': `
+    await loadDemo(); await tab('Ansicht'); await sleep(4000);
+    return { 1: box(['Öffnen…', 'Neu', 'Demo-Platine', 'Bibliothek'].map(t => btn(t, 'header'))), 2: q('nav.rail .steps'), 3: q('.stage .canvas'), 4: q('main > aside'), 5: q('header .helpbtn'), 6: q('nav.rail .assist') }`,
+  'view-tools': `
+    await loadDemo(); await tab('Ansicht'); await sleep(4000);
+    return { 1: q('.headbar'), 2: q('main .stage > .viewbar'), 3: q('.vtools'), 4: q('main > aside') }`,
+  'head-bar': `
+    await loadDemo(); await tab('Ansicht'); await sleep(4000);
+    await click('Elektrik', '.headbar', 2500);
+    return { 1: q('.headbar .apstrip'), 2: box([document.querySelector('.headbar .marks'), document.querySelector('.headbar .elbtn')]), 3: q('.headbar table') }`,
+  'schematic': `
     await click('Neu', 'header', 500); await click('Entwurf mit', '.dlg', 1500);
     await click('Baustein', '.viewbar'); await click('In den Schaltplan setzen', 'aside', 2500);
     await click('Baustein', '.viewbar'); await sleep(400);
-    await click('Einpassen', '.viewbar', 600);
+    document.querySelector('button[aria-label="Ganzen Schaltplan zeigen"]').click(); await sleep(600);
     document.querySelector('.layoutview aside').scrollTop = 260; await sleep(300);   // Seitenleiste ist länger geworden: Prüfung und Platine müssen beide im Bild stehen
     return { 1: q('.layoutview .viewbar'), 2: q('.layoutstage canvas'), 3: section('Prüfung'), 4: section('Platine') }`,
-  blocks: `
+  'blocks': `
     await click('Neu', 'header', 500); await click('Entwurf mit', '.dlg', 1500);
     await click('Baustein', '.viewbar');
     const sel = document.querySelector('aside select.search'); setVal(sel, 'ldo3v3'); await sleep(500);
-    const fields = all('aside label.field'); const hints = all('aside .advice');
+    const go = btn('In den Schaltplan setzen', 'aside'), vor = e => go.compareDocumentPosition(e) & 2, fields = all('aside label.field').filter(vor), hints = all('aside .advice').filter(e => !vor(e)).slice(0, 1);
     return { 1: box([btn('Baustein', '.viewbar')]), 2: box([sel, document.querySelector('aside .list.checks')]), 3: box(fields), 4: box([btn('In den Schaltplan setzen', 'aside')]), 5: box(hints) }`,
   'sch-erc': `
     await click('Neu', 'header', 500); await click('Entwurf mit', '.dlg', 1500);
@@ -57,13 +75,9 @@ const SHOTS = {
     setVal(document.querySelector('aside select.search'), 'ldo3v3'); await sleep(400);
     await click('In den Schaltplan setzen', 'aside', 2500);
     await click('Baustein', '.viewbar'); await sleep(300);
-    await click('Einpassen', '.viewbar', 600);
+    document.querySelector('button[aria-label="Ganzen Schaltplan zeigen"]').click(); await sleep(600);
     top('aside', 'Prüfung'); await sleep(300);
     return { 1: section('Prüfung'), 2: section('Bezeichner'), 3: q('.layoutstage canvas') }`,
-  backup: `
-    for (let i = 0; i < 20 && !document.querySelector('.advice.restore'); i++) await sleep(300);
-    const c = document.querySelector('.advice.restore');
-    return { 1: box([c]), 2: box([btn('Wiederherstellen')]), 3: box([btn('Verwerfen')]) }`,
   'sch-connect': `
     await click('Neu', 'header', 500); await click('Entwurf mit', '.dlg', 1500);
     await click('Baustein', '.viewbar');
@@ -75,12 +89,12 @@ const SHOTS = {
     const ta = document.querySelector('textarea.connbox');
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, ['LED: U1.IO2', 'SDA: U1.IO8; SCL: U1.IO9', 'GND: U1.IO99'].join(String.fromCharCode(10))); ta.dispatchEvent(new Event('input', { bubbles: true })); await sleep(200);
     await click('Verbinden', 'aside', 800);
-    await click('Einpassen', '.viewbar', 600);
+    document.querySelector('button[aria-label="Ganzen Schaltplan zeigen"]').click(); await sleep(600);
     // an den Chip heranzoomen, damit die Fähnchen ihren Text zeigen
     const cv = document.querySelector('.layoutstage canvas'), r = cv.getBoundingClientRect();
     for (let i = 0; i < 4; i++) { cv.dispatchEvent(new WheelEvent('wheel', { deltaY: -160, clientX: r.left + r.width * 0.62, clientY: r.top + r.height * 0.45, bubbles: true, cancelable: true })); await sleep(120) }
     await sleep(500);
-    const res = ta.nextElementSibling.nextElementSibling;
+    const res = document.querySelector('textarea.connbox').nextElementSibling.nextElementSibling;
     return { 1: box([ta, ta.nextElementSibling]), 2: box([res]), 3: q('.layoutstage canvas'), 4: q('aside .dupbox') }`,
   'sch-dup': `
     await click('Neu', 'header', 500); await click('Entwurf mit', '.dlg', 1500);
@@ -88,38 +102,26 @@ const SHOTS = {
     setVal(document.querySelector('aside select.search'), 'led'); await sleep(400);
     await click('In den Schaltplan setzen', 'aside', 2500);
     await click('Baustein', '.viewbar'); await sleep(300);
+    await pickAll();
     setVal(document.querySelector('aside .dupbox input'), '3'); await sleep(200);
     await click('Kopieren', 'aside .dupbox', 800);
-    await click('Einpassen', '.viewbar', 600);
+    document.querySelector('button[aria-label="Ganzen Schaltplan zeigen"]').click(); await sleep(600);
     document.querySelector('.layoutview aside').scrollTop = 120; await sleep(300);
     return { 1: q('aside .dupbox'), 2: q('.layoutstage canvas'), 3: section('Netze') }`,
-  layout: `
-    await loadDemo(); await tab('Layout'); await sleep(800);
-    return { 1: q('.layoutview .viewbar'), 2: q('.layoutstage canvas'), 3: q('.layerbar'), 4: section('Regelprüfung'), 5: q('.layouthint') }`,
-  route: `
-    await loadDemo(); await tab('Layout'); await click('Leiterbahn', '.viewbar', 500);
-    const f = all('.layoutview aside label.field');
-    const avoid = all('.layoutview aside label.check').find(l => l.textContent.includes('Hindernissen'));
-    return { 1: box([btn('Leiterbahn', '.viewbar')]), 2: box(f.slice(0, 2)), 3: box([f[2]]), 4: box([avoid]) }`,
-  assistant: `
+  'sch-fields': `
+    await loadDemo(); await tab('Stückliste & Export'); await sleep(900);
+    await click('In der Tabelle eintragen', 'body', 1500);
+    return { 1: q('.dlg.fields h2'), 2: q('.dlg.fields .fieldhead'), 3: q('.dlg.fields .fieldbar'), 4: q('.dlg.fields .fieldscroll'), 5: q('.dlg.fields .dlgbtns') }`,
+  'backup': `
+    await until(() => document.querySelector('.advice.restore')); await sleep(500);
+    return { 1: q('.advice.restore'), 2: box([btn('Wiederherstellen')]), 3: box([btn('Verwerfen')]) }`,
+  'assistant': `
     await loadDemo(); await tab('Layout'); await sleep(1200);
     const a = document.querySelector('nav.rail .assist');
     return { 1: box([a.querySelector('.ahead')]), 2: box([a.querySelector('.aideas')]), 3: box([a.querySelector('.ainput textarea')]), 4: box([a.querySelector('.arow select')]), 5: box([a.querySelector('.arow button')]), 6: q('.layoutstage canvas') }`,
-  'layout-width': `
-    await loadDemo(); await tab('Layout'); await sleep(600);
-    // eine Leiterbahn anklicken, deren Pfad über mehrere Stücke läuft (wie ein Mausklick)
-    const cv = document.querySelector('.layoutstage canvas'), r = cv.getBoundingClientRect();
-    const ev = (t, x, y) => cv.dispatchEvent(new PointerEvent(t, { bubbles: true, clientX: x, clientY: y, button: 0, buttons: t === 'pointerup' ? 0 : 1, pointerId: 1, isPrimary: true, pointerType: 'mouse' }));
-    let hit = false;
-    for (let fy = 0.3; fy <= 0.8 && !hit; fy += 0.035) for (let fx = 0.2; fx <= 0.8; fx += 0.022) {
-      const x = r.left + r.width * fx, y = r.top + r.height * fy;
-      ev('pointerdown', x, y); ev('pointerup', x, y); await sleep(35);
-      const m = (document.querySelector('aside .widthbox .hint')?.textContent ?? '').match(/^(\\d+) Stücke/);
-      if (m && +m[1] >= 4) { hit = true; break }
-    }
-    await sleep(400);
-    const wb = document.querySelector('aside .widthbox');
-    return { 1: q('.layoutstage canvas'), 2: box([wb.querySelector('.hint')]), 3: box([wb.querySelector('.libchips')]), 4: box([wb.querySelector('label.field')]) }`,
+  'layout-editor': `
+    await loadDemo(); await tab('Layout'); await sleep(3000);
+    return { 1: q('.layoutview .le-panel'), 2: q('.layoutview .le-top'), 3: q('.layoutview .le-tools'), 4: q('.layoutview .le-status'), 5: q('.layoutview .le-side') }`,
   'layout-fillet': `
     await loadDemo(); await tab('Layout'); await sleep(800);
     const cv = document.querySelector('.layoutstage canvas'), B = window.__boardlab;
@@ -143,6 +145,7 @@ const SHOTS = {
     cv.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: s.x, clientY: s.y, button: 0, buttons: 1, pointerId: 1, isPrimary: true, pointerType: 'mouse' }));
     cv.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: s.x, clientY: s.y, button: 0, buttons: 0, pointerId: 1, isPrimary: true, pointerType: 'mouse' }));
     await sleep(600);
+    await panel('props');
     const lp = document.querySelector('.labelprops'); lp.scrollIntoView({ block: 'center' }); await sleep(400);
     return { 1: [Math.round(s.x - 45), Math.round(s.y - 30), 90, 60], 2: box([lp]), 3: box([btn('Bezeichner ordnen', 'aside')]) }`,
   'layout-coords': `
@@ -152,10 +155,11 @@ const SHOTS = {
     cv.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: s.x, clientY: s.y, button: 0, buttons: 1, pointerId: 1, isPrimary: true, pointerType: 'mouse' }));
     cv.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: s.x, clientY: s.y, button: 0, buttons: 0, pointerId: 1, isPrimary: true, pointerType: 'mouse' }));
     await sleep(600);
-    const lab = t => all('aside label.field').find(l => shown(l) && l.textContent.startsWith(t));
+    await panel('props');
+    const lab = t => all('.le-panel label.field').find(l => shown(l) && l.textContent.startsWith(t));
     const pos = lab('Position X / Y'); pos.scrollIntoView({ block: 'center' }); await sleep(300);
     return { 1: box([pos, lab('Drehung')]), 2: box([lab('Nullpunkt')]), 3: [Math.round(s.x - 30), Math.round(s.y - 40), 60, 80] }`,
-  gehaeuse: `
+  'gehaeuse': `
     await loadDemo(); await tab('Gehäuse'); await sleep(4000);
     return { 1: q('.casefeat'), 2: q('.stage .canvas'), 3: box([btn('Geschlossen', 'aside'), btn('Offen', 'aside'), btn('Platine', 'aside')]), 4: q('aside .cchecks') }`,
   'gehaeuse-offen': `
@@ -171,8 +175,8 @@ const SHOTS = {
   'gehaeuse-waerme': `
     await loadDemo(); await tab('Gehäuse'); await sleep(4000);
     const f = all('.casefeat .cfeat').find(e => e.textContent.startsWith('Wärme im Gehäuse')); f.dispatchEvent(new MouseEvent("click", { bubbles: true })); await sleep(5000);
-    const h = all('aside .cheat h3').find(x => x.textContent.startsWith('Vergleich')); document.querySelector('main > aside').scrollTop = 0; f.scrollIntoView({ block: 'center' }); await sleep(600);
-    return { 1: box([f]), 2: q('.stage .canvas'), 3: q('aside .heatsent'), 4: box([h, document.querySelector('aside .heatcmp')]) }`,
+    document.querySelector('main > aside').scrollTop = 0; f.scrollIntoView({ block: 'center' }); await sleep(600);
+    return { 1: box([f]), 2: q('.stage .canvas'), 3: q('aside .heatsent'), 4: box([all('aside .cheat h3').find(x => x.textContent.startsWith('Vergleich')), document.querySelector('aside .heatcmp')]) }`,
   'gehaeuse-waerme-details': `
     await loadDemo(); await tab('Gehäuse'); await sleep(4000);
     const f = all('.casefeat .cfeat').find(e => e.textContent.startsWith('Wärme im Gehäuse')); f.dispatchEvent(new MouseEvent("click", { bubbles: true })); await sleep(5000);
@@ -180,88 +184,73 @@ const SHOTS = {
     const sec = t => { const h = hs(t); const els = [h]; for (let n = h.nextElementSibling; n && n.tagName !== 'H3' && n.tagName !== 'DETAILS'; n = n.nextElementSibling) els.push(n); return els };
     hs('Gehäuse').scrollIntoView({ block: 'start' }); await sleep(500);
     return { 1: box(sec('Gehäuse')), 2: box(sec('Lüftung')), 3: box(sec('Prüfungen')) }`,
-  'layout-view': `
-    await loadDemo(); await tab('Layout'); await sleep(600);
-    await click('⟳ 90°', '.viewbar', 400); await click('Einpassen', '.viewbar', 300);
-    await click('Ansicht: oben', '.viewbar', 900);
-    return { 1: box([btn('⟳ 90°', '.viewbar')]), 2: box([btn('Ansicht: unten', '.viewbar')]), 3: q('.layoutstage canvas'), 4: q('.layerbar') }`,
-  current: `
-    await loadDemo(); await tab('Layout');
-    const d = all('.layoutview aside details').find(x => x.querySelector('summary').textContent.startsWith('Strom')); d.open = true; await sleep(300);
-    const s = d.querySelector('select'); const opt = [...s.options].find(o => /^(VM|VIN|\\+12V|\\+24V|VBUS|\\+5V)$/i.test(o.textContent)) ?? s.options[1];
+  'current': `
+    await loadDemo(); await tab('Layout'); await sleep(1500);
+    let d = await fold('Strom je');
+    const s = d.querySelector('select'), opt = [...s.options].find(o => /^(VM|VIN|\\+12V|\\+24V|VBUS|\\+5V)$/i.test(o.textContent)) ?? s.options[1];
     setVal(s, opt.value); await sleep(200); setVal(d.querySelector('input[type=number]'), '4'); await sleep(200);
-    await click('A setzen', 'aside details', 900);
-    document.querySelector('.layoutview aside').scrollTop = d.offsetTop - 60; await sleep(400);
-    return { 1: box([d.querySelector('.row')]), 2: q('.layoutview aside .list.loads'), 3: q('.layoutstage canvas'), 4: box([btn('verbreitern', 'aside details')]) }`,
+    await click('A setzen', '.le-side details', 1500);
+    d = await fold('Strom je');
+    return { 1: box([d.querySelector('.row')]), 2: q('.le-side .list.loads'), 3: q('.layoutstage canvas'), 4: box([btn('verbreitern', '.le-side details')]) }`,
   'layers-new': `
     await click('Neu', 'header', 600);
     all('.lcard').find(c => c.textContent.startsWith('4 Lagen')).click(); await sleep(400);
     return { 1: q('.dlg .dlgrow'), 2: q('.dlg .lcards'), 3: box([btn('Entwurf mit', '.dlg')]) }`,
   'layers-change': `
     await loadDemo(); await tab('Layout'); await sleep(600);
-    const seg = all('.lbsegs button').find(b => b.textContent === '4'); seg.click(); await sleep(700);
-    return { 1: q('.layerbar .lbsegs'), 2: q('.dlg .segs'), 3: q('.dlg .stackpic'), 4: q('.dlg .pricebox'), 5: box(all('.dlg label.field')) }`,
-  'layers-bar': `
-    await loadDemo(); await tab('Layout'); await sleep(600);
-    all('.lbsegs button').find(b => b.textContent === '4').click(); await sleep(700);
-    await click('Auf 4 Lagen', '.dlg', 1800);
-    const rows = all('.layerbar .lrow').filter(r => r.textContent.startsWith('Kupfer innen'));
-    return { 1: box(rows), 2: q('.layoutstage canvas') }`,
-  order: `
-    await loadDemo(); await tab('Stückliste & Export'); await sleep(800);
-    const qty = all('main > aside label.field').find(l => l.textContent.startsWith('Stückzahl'));
-    return { 1: q('.orderlight'), 2: q('table.tbl.order'), 3: box([qty?.parentElement]), 4: q('table.tbl.price') }`,
-  length: `
-    await loadDemo(); await tab('Layout');
-    const find = () => all('.layoutview aside details').find(x => x.querySelector('summary').textContent.startsWith('Längen'));
-    for (const x of all('.layoutview aside details')) x.open = false;
-    find().open = true; await sleep(300);
-    await click('Paar USB', 'aside details', 600);
-    const d = find(); const inp = all('input', d).filter(i => !i.type || i.type === 'text');
+    const seg = all('.le-count button').find(b => b.textContent === '4'); seg.click(); await sleep(700);
+    return { 1: q('.le-count'), 2: q('.dlg .segs'), 3: q('.dlg .stackpic'), 4: q('.dlg .pricebox'), 5: box(all('.dlg label.field')) }`,
+  'length': `
+    await loadDemo(); await tab('Layout'); await sleep(1500);
+    await fold('Längen'); await click('Paar USB', '.le-side details', 600);
+    let d = await fold('Längen'); const inp = all('input', d).filter(i => !i.type || i.type === 'text');
     setVal(inp[0], 'PWM'); await sleep(100); setVal(inp[1], 'PWM_*'); await sleep(300);
-    await click('Gruppe anlegen', 'aside details', 900);
-    const e = find(); e.scrollIntoView({ block: 'start' }); await sleep(500);
-    const groups = all('.lengroup', e), form = all('.netclass', e).find(x => !x.classList.contains('lengroup'));
-    return { 1: box([groups[0]?.querySelector('.list')]), 2: box([btn('Angleichen', '.lengroup')]), 3: box([groups[1]]), 4: box([form]) }`,
+    await click('Gruppe anlegen', '.le-side details', 900);
+    d = await fold('Längen');
+    const groups = all('.lengroup', d), form = all('.netclass', d).find(x => !x.classList.contains('lengroup')), of = t => groups.find(g => new RegExp(t).test(g.textContent + all('input', g).map(i => i.value).join()));
+    return { 1: box([of('PWM')?.querySelector('.list')]), 2: box([btn('Angleichen', '.lengroup')]), 3: box([of('USB')]), 4: box([form]) }`,
   'layout-nets': `
     await loadDemo(); await tab('Layout'); await sleep(600);
-    await click('Netze', '.viewbar', 900);
+    await panel('nets'); await sleep(600);
     const row = all('table.nets tbody tr').find(t => t.querySelector('td.name')?.textContent.trim() === '+12V');
     row.querySelector('td.name').click(); await sleep(1200);
-    return { 1: box([btn('Netze', '.viewbar')]), 2: q('.netpanel .filters'), 3: q('table.nets thead'), 4: box([row]), 5: q('.netpanel .netdetail'), 6: q('.layoutstage canvas') }`,
+    return { 1: box([document.querySelector('.le-panel [data-tab=nets]')]), 2: q('.netpanel .filters'), 3: q('table.nets thead'), 4: box([row]), 5: q('.netpanel .netdetail'), 6: q('.layoutstage canvas') }`,
   'layout-testpoints': `
     await loadDemo(); await tab('Layout'); await sleep(600);
-    for (const x of all('.layoutview aside details')) x.open = false;
-    const d = all('.layoutview aside details').find(x => x.querySelector('summary').textContent.startsWith('Prüfpunkte')); d.open = true; await sleep(300);
+    const d = await fold('Prüfpunkte');
     const s = d.querySelector('select'); setVal(s, [...s.options].find(o => o.textContent === '+3V3').value); await sleep(300);
     await click('Prüfpunkt an Netz', 'aside details', 1500);
-    document.querySelector('.layoutview aside').scrollTop = d.offsetTop - 60; await sleep(500);
+    await fold('Prüfpunkte');
     return { 1: box(all('label.field', d)), 2: box([btn('Prüfpunkt an Netz', 'aside details')]), 3: box([d.querySelector('.advice')]), 4: q('.layoutstage canvas'), 5: box([btn('Passermarken vorschlagen', 'aside details')]) }`,
-  calc: `
+  'calc': `
     await loadDemo(); await tab('Layout'); await sleep(600);
     await click('Rechner', 'header', 900);
     const p = document.querySelector('.calcpanel'), s = p.querySelector('label.field select');
     setVal(s, [...s.options].find(o => o.textContent === '+12V').value); await sleep(700);
     const inputs = all('label.field', p).filter(l => !l.closest('.applyrule'));
     return { 1: q('.calcpanel .calctabs'), 2: box(inputs), 3: q('.calcpanel .calcres'), 4: q('.calcpanel .applyrule') }`,
+  'bench': `
+    await loadDemo(); await tab('Messen'); await sleep(7000); document.querySelector('main > aside').scrollTop = 0; await sleep(300);
+    return {}`,
+  'heat': `
+    await loadDemo(); await tab('Strom & Wärme'); await sleep(1500); await click('Wärme berechnen', 'main > aside', 1000);
+    await until(() => document.querySelector('main .stage .timeline')); await until(() => !/berechnen? ?…|Wärme … /.test(document.querySelector('main > aside').innerText)); await sleep(3500);
+    return { 1: q('main .stage .heatkey'), 2: q('main .stage .timeline'), 3: q('main > aside') }`,
   'bom-prices': `
     await loadDemo(); await tab('Stückliste & Export'); await sleep(900);
     // die Demo hat keine LCSC-Nummern: wie ein Nutzer im JLC-Optimierer (unter der Stückliste) alle fehlenden Nummern eintragen, dann rechnet die Stückliste
-    let fill; for (let i = 0; i < 40 && !fill; i++) { fill = all('main > aside button').find(b => /^Alle \\d+ fehlenden Nummern eintragen/.test(b.textContent.trim())); if (!fill) await sleep(250) }
+    let fill; for (let i = 0; i < 360 && !fill; i++) { fill = all('main > aside button').find(b => /^Alle \\d+ fehlenden Nummern eintragen/.test(b.textContent.trim())); if (!fill) await sleep(250) }
     if (!fill) throw new Error('Knopf „Alle … fehlenden Nummern eintragen“ fehlt (JLC-Sortiment der Bibliothek nicht geladen?)');
     fill.click(); await sleep(2500);
     const sum = document.querySelector('.bomsum'); const sel = sum.querySelector('select'); setVal(sel, '50'); await sleep(900);
     // nach dem Eintragen rechnet die Seitenleiste noch nach und springt dabei nach oben: erst warten, dann scrollen
     await sleep(3000); sum.scrollIntoView({ block: 'start' }); await sleep(1200); sum.scrollIntoView({ block: 'start' }); await sleep(600);
-    const heads = all('table.tbl.bom thead th.pr'), body = all('table.tbl.bom tbody tr').slice(0, 7).flatMap(r => [...r.querySelectorAll('td.pr')]);
-    return { 1: box(all('.bomsum > div')), 2: box([sel.closest('label')]), 3: box([...heads, ...body]), 4: q('table.tbl.bom tfoot') }`,
-  'sch-fields': `
-    await loadDemo(); await tab('Stückliste & Export'); await sleep(900);
-    await click('In der Tabelle eintragen', 'body', 1500);
-    return { 1: q('.dlg.fields h2'), 2: q('.dlg.fields .fieldhead'), 3: q('.dlg.fields .fieldbar'), 4: q('.dlg.fields .fieldscroll'), 5: q('.dlg.fields .dlgbtns') }`,
-  // Fortschrittsfenster beim Verlegen: ein echter Lauf auf der Demo-Platine ohne Leiterbahnen (FILES). Das Fenster steht nur
-  // rund 3 s – deshalb wird die Anzeige im zweiten Durchgang angehalten: Ab da kommen die Meldungen des Hintergrund-Fadens
-  // nicht mehr an und die Sekundenanzeige bleibt stehen. Gezeigt wird also der letzte echte Stand, nichts Eingetragenes.
+    const heads = all('table.tbl.bom:not(.opt) thead th.pr'), body = all('table.tbl.bom:not(.opt) tbody tr').slice(0, 7).flatMap(r => [...r.querySelectorAll('td.pr')]);
+    return { 1: box(all('.bomsum > div')), 2: box([sel.closest('label')]), 3: box([...heads, ...body]) }`,
+  'fab-files': `
+    await loadDemo(); await tab('Stückliste & Export'); await sleep(1500); await click('Dateien erzeugen und prüfen', 'main > aside', 500);
+    await until(() => /Neu erzeugen und prüfen/.test(document.querySelector('main > aside').innerText)); document.querySelector('main > aside').scrollTop = 140; await sleep(500);
+    return { 1: q('main > aside .fl') }`,
   'layout-routejob': `
     for (let i = 0; i < 40 && !document.querySelector('nav.rail button.step'); i++) await sleep(250);
     await tab('Layout'); await sleep(800);
@@ -286,97 +275,141 @@ const SHOTS = {
     const d = document.querySelector('.routejob .dlg'), b = t => all('button', d).find(x => x.textContent.trim().startsWith(t));
     // nach links erweitert: Die Nummer sitzt auf der linken oberen Ecke und verdeckte sonst den Textanfang
     const wide = r => r && [r[0] - 18, r[1], r[2] + 18, r[3]];
-    return { 1: wide(box([d.querySelector('h2'), d.querySelector('.progress')])), 2: wide(box([d.querySelector('.rjline')])), 3: wide(box([d.querySelector('.hint')])), 4: box([b('Stoppen und behalten')]), 5: box([b('Abbrechen')]) }`
+    return { 1: wide(box([d.querySelector('h2'), d.querySelector('.progress')])), 2: wide(box([d.querySelector('.rjline')])), 3: wide(box([d.querySelector('.hint')])), 4: box([b('Stoppen und behalten')]), 5: box([b('Abbrechen')]) }`,
+  'open-lock': `
+    await until(() => document.querySelector('.advice[role=alert]')); await tab('Layout'); await sleep(2500);
+    const b = all('.advice[role=alert] .row button');
+    return { 1: q('.advice[role=alert]'), 2: box([b[0]]), 3: box([b.at(-1)]), 4: q('header .boardname small span') }`,
+  'update-offer': `
+    await until(() => document.querySelector('.dlg.upd')); await sleep(600);
+    return { 1: box([...all('.dlg.upd > h2'), all('.dlg.upd > .hint')[0]]), 2: q('.ulog.notes'), 3: box([btn('Jetzt aktualisieren', '.dlg.upd'), btn('Später', '.dlg.upd')]), 4: box([btn('Diese Version', '.dlg.upd')]), 5: q('.uset summary') }`,
+  'update': `
+    await loadDemo(); await sleep(2500); if (!document.querySelector('.dlg.upd')) { document.querySelector('header .uchip').click(); await sleep(800) }
+    return { 1: q('header .uchip'), 2: q('.usteps'), 3: q('.uprog'), 4: q('.ulog.lines'), 5: q('.dlg.upd .dlgbtns') }`,
+  'update-done': `
+    await until(() => document.querySelector('.dlg.upd')); await sleep(600);
+    return { 1: box([...all('.dlg.upd > h2'), all('.dlg.upd > .hint')[0]]), 2: q('.ulog.notes') }`,
+  'assistant-local': `
+    await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Lokal', '.assist', 1200);
+    setVal(document.querySelector('.assist .arow select'), [...document.querySelectorAll('.assist .arow select option')].find(o => /einrichten/i.test(o.textContent)).value); await until(() => document.querySelector('.lsrecs')); await sleep(400);
+    return { 1: q('.lshw'), 2: q('.lsrecs'), 3: box([btn('Schließen', '.dlg')?.parentElement.querySelector('.primary')]), 4: q('.assist .amode') }`,
+  'assistant-local-chat': `
+    await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Lokal', '.assist', 1200); document.querySelector('.assist button[title^="Groß über"]').click(); await sleep(600);
+    const ta = document.querySelector('.assist .ainput textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'Gib dem Netz GND die Farbe #3b82f6 und sag mir dann in einem Satz, wie viele Pads GND hat.'); ta.dispatchEvent(new Event('input', { bubbles: true })); await sleep(300);
+    await click('Senden', '.assist', 1500);
+    return { 1: q('.assist .amode'), 2: q('.assist .tcall'), 3: q('.assist .arow') }`,
+  'assistant-wissen-chat': `
+    await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Lokal', '.assist', 1200); document.querySelector('.assist button[title^="Groß über"]').click(); await sleep(600);
+    const ta = document.querySelector('.assist .ainput textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'Soll ich für 12 V auf 3,3 V bei 300 mA einen LDO oder einen Schaltregler nehmen?'); ta.dispatchEvent(new Event('input', { bubbles: true })); await sleep(300);
+    await click('Senden', '.assist', 1500);
+    return {}`,
+  'assistant-tune': `
+    await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Lokal', '.assist', 1200); document.querySelector('.assist .atune').click(); await until(() => document.querySelector('.tunetasks')); await sleep(400);
+    return { 1: box([document.querySelector('.tuneprog .lstext'), document.querySelector('.tuneprog .lsbar')]), 2: q('.tunetab'), 3: q('.tunetasks'), 4: q('.tunedlg .dlgbtns'), 5: q('.assist .atune') }`,
+  'assistant-wissen': `
+    await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Lokal', '.assist', 1200); document.querySelector('.assist .atune').click(); await until(() => document.querySelector('.wrecent')); await sleep(400);
+    return { 1: q('.wfacts'), 2: box([document.querySelector('.tuneprog .lstext'), document.querySelector('.tuneprog .lsbar')]), 3: q('.wscore'), 4: q('.wrecent') }`,
+  'assistant-entwurf-start': `
+    document.querySelector('.assist button[aria-label="Entwerfen"]').click(); await until(() => document.querySelector('.entwurfdlg textarea')); await sleep(300);
+    const ta = document.querySelector('.entwurfdlg textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'ESP32-Steuerung mit CAN-Bus und zwei Relais-Ausgängen, Versorgung 24 V von der Hutschiene, eine Status-LED'); ta.dispatchEvent(new Event('input', { bubbles: true })); await sleep(300);
+    return { 1: box([ta]), 2: q('.entwurfdlg .eexamples'), 3: box([btn('Entwerfen', '.entwurfdlg')]) }`,
+  'assistant-entwurf-ask': `
+    await sleep(800); if (!document.querySelector('.entwurfdlg')) document.querySelector('.assist button[aria-label="Entwerfen"]').click(); await until(() => document.querySelector('.entwurfdlg .ephases')); await sleep(900);
+    return { 1: q('.entwurfdlg .ephases'), 2: (() => { const r = q('.entwurfdlg .elog'), a = q('.entwurfdlg .aask'); return r && a && [r[0], r[1], r[2], a[1] - r[1] - 14] })(), 3: q('.entwurfdlg .aask') }`,
+  'assistant-entwurf': `
+    await sleep(800); if (!document.querySelector('.entwurfdlg')) document.querySelector('.assist button[aria-label="Entwerfen"]').click(); await until(() => document.querySelector('.entwurfdlg .ephases')); await sleep(900);
+    const d = document.querySelector('.entwurfdlg'); d.scrollTop = d.scrollHeight; await sleep(500);
+    return { 1: q('.entwurfdlg .ephases'), 2: q('.entwurfdlg .ebig'), 3: q('.entwurfdlg .eparts'), 4: q('.entwurfdlg [data-entwurf-coverage]'), 5: q('.entwurfdlg .anote:not([data-entwurf-coverage])'), 6: q('.entwurfdlg .dlgbtns button.left') }`,
+  'assistant-mitdenken': `
+    await sleep(800); if (!document.querySelector('.entwurfdlg')) document.querySelector('.assist button[aria-label="Entwerfen"]').click(); await until(() => document.querySelector('.entwurfdlg .ephases')); await sleep(900);
+    const g = document.querySelector('.entwurfdlg .echg'); g.querySelector('button.link').click(); await sleep(400); document.querySelector('.entwurfdlg .echoose').scrollIntoView({ block: 'start' }); await sleep(400);
+    return { 1: box([g.querySelector('h4')]), 2: box([...g.querySelector('.echt').querySelectorAll('.etag')]), 3: box([g.querySelector('.echc')]), 4: box([g.querySelector('.echd')]) }`,
+  'assistant-mitdenken-sum': `
+    await sleep(800); if (!document.querySelector('.entwurfdlg')) document.querySelector('.assist button[aria-label="Entwerfen"]').click(); await until(() => document.querySelector('.entwurfdlg .ephases')); await sleep(900);
+    document.querySelector('.entwurfdlg .echsum').scrollIntoView({ block: 'end' }); document.querySelector('.entwurfdlg .echoose .aaskopts').scrollIntoView({ block: 'end' }); await sleep(400);
+    return { 1: box([all('.entwurfdlg .echoose input').filter(i => i.type !== 'checkbox').at(-1)]), 2: q('.entwurfdlg .echsum'), 3: q('.entwurfdlg .echoose .aaskopts') }`,
+  'assistant-entwurf-board': `
+    await until(() => document.querySelector('.boardname')); await tab('Layout'); await sleep(3500);
+    return {}`
 }
 
-// Vorlauf vor einem Bild: läuft in der Seite, danach wird sie neu geladen (z. B. Arbeit ohne Speichern → Sicherung)
-const PREP = {
-  backup: `
-    await click('Neu', 'header', 500); await click('Entwurf mit', '.dlg', 1500);
-    await click('Baustein', '.viewbar'); await click('In den Schaltplan setzen', 'aside', 2500);
-    await sleep(7000);   // die Sicherung wird einige Sekunden nach der letzten Änderung geschrieben
-    return 1`
-}
-// Bilder, die das Chatfenster im angemeldeten Zustand brauchen (tools/help-chat-stub.cjs)
-const PRELOADED = ['start', 'assistant']
-// Bilder mit eigener Platine: Die Datei liegt für die Aufnahme unter src/renderer/public/_dev (nicht eingecheckt) und wird
-// über ?file=… geladen (siehe README, „Im Browser eine Datei direkt laden“); danach wird sie wieder gelöscht.
-const FILES = {
-  // die Demo-Platine ohne Leiterbahnen, Vias und Bögen: 23 offene Netze
-  'layout-routejob': { name: 'Demo-ohne-Bahnen.kicad_pcb', text: () => fs.readFileSync(path.join(__dirname, '..', 'resources', 'demo.kicad_pcb'), 'utf8').split(/\r?\n/).filter(l => !/^\s*\((segment|via|arc) /.test(l)).join('\n') }
-}
-const DEV = path.join(__dirname, '..', 'src', 'renderer', 'public', '_dev')
-/** Legt die Platine eines Bildes ab und wartet, bis der Dev-Server sie ausliefert. Rückgabe: Adresse der Seite mit ?file=… */
-async function serveFile(f) {
-  fs.mkdirSync(DEV, { recursive: true })
-  fs.writeFileSync(path.join(DEV, f.name), f.text())
-  const u = '/_dev/' + encodeURIComponent(f.name)
-  for (let i = 0; i < 40; i++) {
-    try { if ((await (await fetch(URL + u.slice(1))).text()).startsWith('(kicad_pcb')) break } catch { /* Server noch nicht so weit */ }
-    await new Promise(r => setTimeout(r, 500))
-  }
-  return URL + '?file=' + encodeURIComponent(u)
-}
+// Bilder mit eigener Platine aus den Beispieldaten (Adresse mit ?file=…)
+const FILES = { 'layout-routejob': 'Demo ohne Bahnen.kicad_pcb', 'assistant-entwurf-board': 'Entwurf.boardlab' }
+// höhere Bilder, damit das Entwurfsfenster und die Wärme-Angaben ganz zu sehen sind
+const HIGH = { 'assistant-entwurf': 1280, 'gehaeuse-waerme': 1500, 'sch-dup': 1200 }
 
 // Auf manchen Rechnern (Netzlaufwerk, Fernsitzung) startet der GPU-Prozess sonst nicht
 app.commandLine.appendSwitch('no-sandbox')
 app.commandLine.appendSwitch('disable-gpu-sandbox')
 
-async function serverUp() { try { return (await fetch(URL)).ok } catch { return false } }
+const wait = ms => new Promise(r => setTimeout(r, ms))
+const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_ENV: 'development' }
+/** Werkzeug mit Electrons eigenem Node statt über npx: kill() am Ende träfe sonst nur die Shell */
+const node = (...a) => spawn(process.execPath, a, { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'inherit'] })
+const TSX = path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs')
+const run = (...a) => new Promise((ok, bad) => { const p = node(...a); p.stdout.resume(); p.on('exit', c => c ? bad(new Error(`${path.basename(a[0])} endet mit ${c}`)) : ok()) })
+
+/** Rahmen und Nummern einzeichnen, wie sie die Hilfe zeigt */
+const DRAW = marks => `(() => { const m = ${JSON.stringify(marks)}; for (const [k, r] of Object.entries(m)) { if (!r) continue;
+  const x = Math.max(3, r[0] - 3), y = Math.max(3, r[1] - 3), x1 = Math.min(innerWidth - 8, r[0] + r[2] + 1), y1 = Math.min(innerHeight - 8, r[1] + r[3] + 1);
+  const d = document.createElement('div'); d.className = 'docmark'; d.style.cssText = 'position:fixed;z-index:9999;pointer-events:none;border:2.5px solid #ff7a1a;border-radius:7px;box-shadow:0 0 0 2px #0008;left:' + x + 'px;top:' + y + 'px;width:' + (x1 - x) + 'px;height:' + (y1 - y) + 'px';
+  const n = document.createElement('b'); n.textContent = k; n.style.cssText = 'position:absolute;left:' + (x < 13 ? 0 : -13) + 'px;top:' + (y < 13 ? 0 : -13) + 'px;width:26px;height:26px;border-radius:50%;background:#ff7a1a;color:#111;font:700 15px/26px system-ui;text-align:center;box-shadow:0 2px 6px #000a';
+  d.appendChild(n); document.body.appendChild(d) } })()`
 
 app.whenReady().then(async () => {
-  let vite = null
-  if (!(await serverUp())) {
-    console.log('Starte den Web-Dev-Server …')
-    vite = spawn(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['vite', '--config', 'vite.web.config.ts'], { cwd: path.join(__dirname, '..'), stdio: 'ignore', shell: true })
-    for (let i = 0; i < 60 && !(await serverUp()); i++) await new Promise(r => setTimeout(r, 1000))
-  }
-  fs.mkdirSync(OUT, { recursive: true })
-  const only = process.argv.slice(2).filter(a => SHOTS[a])
-  const metaFile = path.join(OUT, 'shots.json')
-  const meta = fs.existsSync(metaFile) ? JSON.parse(fs.readFileSync(metaFile, 'utf8')) : {}
-  const open = preload => new BrowserWindow({ width: W, height: H, useContentSize: true, show: false, paintWhenInitiallyHidden: true, webPreferences: { backgroundThrottling: false, ...(preload ? { preload, sandbox: false } : {}) } })
-  const plain = open(), chat = open(path.join(__dirname, 'help-chat-stub.cjs'))
-  for (const [name, body] of Object.entries(SHOTS)) {
-    if (only.length && !only.includes(name)) continue
-    const win = PRELOADED.includes(name) ? chat : plain
-    await win.loadURL(FILES[name] ? await serveFile(FILES[name]) : URL)
-    await new Promise(r => setTimeout(r, 2000))
-    if (PREP[name]) {
-      try { await win.webContents.executeJavaScript(`(async () => { ${HELPERS} ${PREP[name]} })()`) } catch (e) { console.error(`${name} (Vorlauf): ${e.message}`) }
-      await win.loadURL(URL)
-      await new Promise(r => setTimeout(r, 2000))
+  let server = null, failed = 0
+  nativeTheme.themeSource = 'dark'
+  const args = process.argv.slice(2), only = args.filter(a => SHOTS[a]), keep = args.find(a => a.startsWith('--stand='))?.slice(8)
+  const typo = args.filter(a => /^[a-z]/.test(a) && !SHOTS[a] && !/help-shots\.cjs$/.test(a)); if (typo.length) console.error('Unbekannte Bilder: ' + typo.join(', '))
+  const stand = keep ? path.resolve(keep) : fs.mkdtempSync(path.join(os.tmpdir(), 'boardlab-bilder-')), web = path.join(stand, 'web'), data = path.join(stand, 'daten')
+  const used = new Set([...fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'src', 'help', 'topics.ts'), 'utf8').matchAll(/\bshot: '([a-z0-9-]+)'/g)].map(m => m[1]))
+  try {
+    for (const n of used) if (!SHOTS[n]) { failed++; console.error(`${n}: Die Hilfe nutzt dieses Bild, hier fehlt aber die Aufnahme`) }
+    if (!fs.existsSync(path.join(web, 'index.html'))) {
+      console.log('Baue die Oberfläche …')
+      // Entwicklungsfassung: nur sie gibt window.__boardlab heraus (Bildschirmort von Bauteilen)
+      const build = { configFile: 'vite.web.config.ts', mode: 'development', logLevel: 'error', worker: { format: 'es' }, build: { outDir: web, emptyOutDir: true } }
+      await run('--input-type=module', '-e', `import { build } from 'vite'; await build(${JSON.stringify(build)})`)
+      fs.rmSync(path.join(web, '_dev'), { recursive: true, force: true })
     }
-    try {
-      const marks = await win.webContents.executeJavaScript(`(async () => { ${HELPERS} ${body} })()`)
+    if (!fs.existsSync(path.join(data, 'entwurf.json'))) { console.log('Erzeuge die Beispieldaten …'); await run(TSX, 'tools/help-shots-data.ts', data) }
+    server = node(path.join(ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'tools/help-shots-server.ts', web, data, String(PORT))
+    await new Promise((ok, bad) => { server.stdout.once('data', ok); server.once('exit', () => bad(new Error(`Der Bilder-Server startet nicht (Port ${PORT} belegt?)`))) })
+    fs.mkdirSync(OUT, { recursive: true }); fs.mkdirSync(DOCS, { recursive: true })
+    const metaFile = path.join(OUT, 'shots.json'), old = fs.existsSync(metaFile) ? JSON.parse(fs.readFileSync(metaFile, 'utf8')) : {}, meta = {}
+    // nach jedem Bild sichern: Ein abgebrochener Lauf hinterlässt sonst Bilder mit fremden Maßen
+    const save = () => fs.writeFileSync(metaFile, JSON.stringify(Object.fromEntries([...used].sort().flatMap(n => meta[n] ?? old[n] ? [[n, meta[n] ?? old[n]]] : [])), null, 1))
+    for (const [name, body] of Object.entries(SHOTS)) {
+      if (only.length ? !only.includes(name) : !used.has(name)) continue
+      const h = HIGH[name] ?? H
+      // je Bild ein eigenes Fenster mit leerem Speicher: Tafeln, Themen und Sicherungen des vorigen Bilds bleiben draußen
+      const win = new BrowserWindow({ width: W, height: h, useContentSize: true, enableLargerThanScreen: true, show: false, paintWhenInitiallyHidden: true, webPreferences: { partition: 'bild-' + name, backgroundThrottling: false, preload: path.join(__dirname, 'help-chat-stub.cjs'), sandbox: false, additionalArguments: ['--bild=' + name, '--daten=' + data] } })
+      win.setContentSize(W, h)
+      const js = code => win.webContents.executeJavaScript(`(async () => { ${HELPERS} ${code} })()`)
       // unsichtbares Fenster: Neuzeichnen erzwingen, sonst kann das Bild hinter dem Zustand der Seite zurückliegen
-      win.webContents.invalidate(); await new Promise(r => setTimeout(r, 900))
-      // auf Fensterbreite verkleinern: Bildschirmskalierung spielt keine Rolle, die Dateien bleiben klein
-      const raw = await win.webContents.capturePage()
-      const img = raw.getSize().width > W ? raw.resize({ width: W, quality: 'best' }) : raw
-      const size = img.getSize()
-      fs.writeFileSync(path.join(OUT, name + '.jpg'), img.toJPEG(88))
-      // Bildschirmskalierung: Maße sind in CSS-Pixeln, das Bild in Gerätepixeln
-      const f = size.width / W
-      const kept = Object.fromEntries(Object.entries(marks).filter(([, r]) => r).map(([k, r]) => [k, r.map(v => Math.round(v * f))]))
-      const lost = Object.keys(marks).filter(k => !marks[k])
-      meta[name] = { w: size.width, h: size.height, marks: kept }
-      // dieselbe Ansicht mit Rahmen und Nummern für die Anleitung
-      await win.webContents.executeJavaScript(`(() => { const m = ${JSON.stringify(marks)}; for (const [k, r] of Object.entries(m)) { if (!r) continue;
-        const d = document.createElement('div'); d.className = 'docmark'; d.style.cssText = 'position:fixed;z-index:9999;pointer-events:none;border:2.5px solid #ff7a1a;border-radius:7px;box-shadow:0 0 0 2px #0008;left:' + (r[0] - 3) + 'px;top:' + (r[1] - 3) + 'px;width:' + (r[2] + 6) + 'px;height:' + (r[3] + 6) + 'px';
-        const n = document.createElement('b'); n.textContent = k; n.style.cssText = 'position:absolute;left:-13px;top:-13px;width:26px;height:26px;border-radius:50%;background:#ff7a1a;color:#111;font:700 15px/26px system-ui;text-align:center;box-shadow:0 2px 6px #000a';
-        d.appendChild(n); document.body.appendChild(d) } })()`)
-      win.webContents.invalidate(); await new Promise(r => setTimeout(r, 600))
-      const raw2 = await win.webContents.capturePage()
-      const img2 = raw2.getSize().width > W ? raw2.resize({ width: W, quality: 'best' }) : raw2
-      fs.mkdirSync(DOCS, { recursive: true })
-      fs.writeFileSync(path.join(DOCS, name + '.jpg'), img2.toJPEG(84))
-      console.log(`${name}: ${size.width}×${size.height}, ${Object.keys(kept).length} Markierungen${lost.length ? ' – nicht gefunden: ' + lost.join(', ') : ''}`)
-    } catch (e) { console.error(`${name}: ${e.message}`) }
-  }
-  fs.writeFileSync(metaFile, JSON.stringify(meta, null, 1))
-  for (const f of Object.values(FILES)) fs.rmSync(path.join(DEV, f.name), { force: true })
-  try { fs.rmdirSync(DEV) } catch { /* nicht leer: dort liegen eigene Dateien des Entwicklers */ }
-  vite?.kill()
-  app.quit()
+      const grab = async q => { let i; for (let k = 0; k < 6; k++) { win.webContents.invalidate(); i = await win.webContents.capturePage(undefined, { stayHidden: true }); await wait(100) }
+        return (i.getSize().width !== W ? i.resize({ width: W, height: h, quality: 'best' }) : i).toJPEG(q) }   // Bildschirmskalierung herausrechnen
+      const url = URL + (FILES[name] ? '?file=' + encodeURIComponent('/daten/' + FILES[name]) : '')
+      try {
+        await win.loadURL(url); await wait(1500)
+        const marks = await js(body), lost = Object.keys(marks).filter(k => !marks[k])
+        const jpg = await grab(88)
+        await win.webContents.executeJavaScript(DRAW(marks))
+        const doc = await grab(84)
+        fs.writeFileSync(path.join(OUT, name + '.jpg'), jpg); fs.writeFileSync(path.join(DOCS, name + '.jpg'), doc)
+        meta[name] = { w: W, h, marks: Object.fromEntries(Object.entries(marks).filter(([, r]) => r)) }
+        save(); if (lost.length) failed++
+        console.log(`${name}: ${Object.keys(meta[name].marks).length} Markierungen${lost.length ? ' – NICHT GEFUNDEN: ' + lost.join(', ') : ''}`)
+      } catch (e) { failed++; console.error(`${name}: ${e.message}`) }
+      win.destroy()
+    }
+    // Bilder, die kein Thema mehr zeigt, gehören weder in die Hilfe noch in die Anleitung
+    for (const dir of [OUT, DOCS]) for (const f of fs.readdirSync(dir)) if (f.endsWith('.jpg') && !used.has(f.slice(0, -4))) { fs.rmSync(path.join(dir, f)); console.log('gelöscht: ' + f) }
+    save()
+  } catch (e) { failed++; console.error(e.message) }
+  server?.kill()
+  if (!keep) fs.rmSync(stand, { recursive: true, force: true })
+  app.exit(failed ? 1 : 0)
 })
+// das Schließen des Fensters nach jedem Bild beendet das Programm nicht
+app.on('window-all-closed', () => {})

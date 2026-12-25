@@ -6,6 +6,8 @@ import { boxSymbol, dipSides, parsePinList, type PinSide, type SymSpec, type Sym
 import { defaultFpSpec, fpSpecIssues, genFootprint, specPads, type FpKind, type FpSpec, type FpSpecPad } from '@core/library/fpgen'
 import { FootprintSvg, SymbolSvg } from './libraryPanel'
 import { deleteUser, saveUser, userLib, type UserLib } from './partSource'
+import { errText, useNow, useOnce } from './asyncGuard'
+import { landed, savePlan } from './ownPartsRules'
 
 const de = (v: number) => String(+v.toFixed(4)).replace('.', ',')
 /** Zahlenfeld, das bei Enter oder beim Verlassen übernimmt. */
@@ -19,6 +21,8 @@ const SIDES: [PinSide, string][] = [['L', 'links'], ['R', 'rechts'], ['T', 'oben
 const SHAPES: [PadShape, string][] = [['roundrect', 'abgerundet'], ['rect', 'eckig'], ['oval', 'oval'], ['circle', 'rund']]
 const newSym = (): SymSpec => ({ name: '', prefix: 'U', footprint: '', descr: '', datasheet: '', pins: dipSides([{ num: '1', name: 'VCC', type: 'power_in' }, { num: '2', name: 'IN', type: 'input' }, { num: '3', name: 'OUT', type: 'output' }, { num: '4', name: 'GND', type: 'power_in' }]) })
 type Edit = { kind: 'sym'; spec: SymSpec; orig: string } | { kind: 'fp'; spec: FpSpec; orig: string }
+/** Angefangenes überlebt den Wechsel zu einem anderen Katalog und zurück */
+let draft: Edit | null = null
 
 export function OwnBrowser({ head, onPreview, onPlace, onPlaceSymbol, pickFor, onPick }: {
   head: ReactNode; onPreview(lf: LibFootprint): void; onPlace?(lf: LibFootprint): void
@@ -26,28 +30,45 @@ export function OwnBrowser({ head, onPreview, onPlace, onPlaceSymbol, pickFor, o
 }) {
   const [lib, setLib] = useState<UserLib | null>(null)
   const [err, setErr] = useState('')
-  const [edit, setEdit] = useState<Edit | null>(null)
-  const [dirty, setDirty] = useState(false)
+  const [edit, setEdit] = useState<Edit | null>(draft)
+  const [dirty, setDirty] = useState(!!draft)
   const [note, setNote] = useState('')
   const [paste, setPaste] = useState('')
-  const load = () => userLib(true).then(l => { setLib(l); setErr('') }).catch(e => setErr((e as Error).message))
-  useEffect(() => { load() }, [])
-  const open = (e: Edit) => { setEdit(e); setDirty(false); setNote(''); setPaste('') }
+  const once = useOnce(), now = useNow({ edit })
+  const load = () => userLib(true).then(l => { setLib(l); setErr(''); return l }).catch(e => { setErr(errText(e)); return null })
+  const namesOf = (l: UserLib | null, kind: Edit['kind']) => (kind === 'sym' ? l?.symbols : l?.footprints)?.map(x => x.name) ?? []
+  useEffect(() => { void load() }, [])
+  useEffect(() => { draft = dirty ? edit : null }, [dirty, edit])
+  const leave = () => !dirty || window.confirm(`Die Änderungen an „${edit?.spec.name.trim() || 'neues Bauteil'}“ sind nicht gespeichert. Verwerfen?`)
+  const open = (e: Edit) => {
+    if (!leave()) return
+    setEdit(e); setDirty(false); setNote(''); setPaste('') }
   const change = (e: Edit) => { setEdit(e); setDirty(true); setNote('') }
-  const exists = edit ? !!(edit.kind === 'sym' ? lib?.symbols : lib?.footprints)?.some(x => x.name === edit.spec.name.trim()) : false
+  const replaces = edit ? savePlan(edit.spec.name, edit.orig, namesOf(lib, edit.kind)).replaces : undefined
 
-  const save = async (): Promise<boolean> => {
+  const save = async (): Promise<boolean> => await once.run(async () => {
     if (!edit) return false
-    const spec = { ...edit.spec, name: edit.spec.name.trim() }
+    const spec = { ...edit.spec, name: edit.spec.name.trim() }, what = edit.kind === 'sym' ? 'Das Symbol' : 'Der Footprint'
     try {
+      // gegen den Stand auf der Platte, nicht gegen die Liste von vorhin (zweites Fenster, gemeinsamer Ordner)
+      const plan = savePlan(spec.name, edit.orig, namesOf(await userLib(true), edit.kind))
+      if (plan.replaces && !window.confirm(`${what} „${plan.replaces}“ ist schon in deiner Bibliothek${plan.replaces === spec.name ? '' : ' (Groß- und Kleinschreibung zählt bei Dateinamen nicht)'}. Überschreiben? Der bisherige Inhalt geht dabei verloren.`)) return false
       await saveUser(edit.kind, spec)
-      if (edit.orig && edit.orig !== spec.name) await deleteUser(edit.kind, edit.orig)
-      setEdit({ ...edit, spec, orig: spec.name } as Edit); setDirty(false); setNote('Gespeichert.'); await load(); return true
-    } catch (e) { setNote((e as Error).message); return false }
-  }
+      if (plan.drop) await deleteUser(edit.kind, plan.drop)
+      const after = await userLib(true)
+      if (!landed(spec.name, namesOf(after, edit.kind))) throw new Error(`${what} „${spec.name}“ steht nach dem Speichern nicht in der Bibliothek. Bitte noch einmal speichern.`)
+      // Weitergetipptes nicht überschreiben: Es gilt als noch nicht gespeichert
+      setLib(after); setErr('')
+      const more = now.current?.edit?.spec !== edit.spec
+      setEdit(e => e && e.kind === edit.kind && e.orig === edit.orig ? { ...e, ...(e.spec === edit.spec ? { spec } : {}), orig: spec.name } as Edit : e)
+      setDirty(more); setNote(more ? 'Gespeichert – seitdem geändert.' : 'Gespeichert.'); return true
+    } catch (e) { setNote(errText(e)); return false }
+  }) ?? false
   const remove = async () => {
-    if (!edit?.orig) { setEdit(null); return }
-    try { await deleteUser(edit.kind, edit.orig); setEdit(null); await load() } catch (e) { setNote((e as Error).message) }
+    if (!edit) return
+    if (!edit.orig) { if (leave()) { setEdit(null); setDirty(false) } return }
+    if (!window.confirm(`„${edit.orig}“ endgültig aus den eigenen Bauteilen löschen? ${edit.kind === 'sym' ? 'Schaltpläne, in denen es schon steht, behalten ihre Kopie.' : 'Platinen, auf denen er schon sitzt, behalten ihn. Schaltpläne, die ihn nur nennen, finden ihn dann nicht mehr.'}`)) return
+    await once.run(async () => { try { await deleteUser(edit.kind, edit.orig); setEdit(null); setDirty(false); await load() } catch (e) { setNote(errText(e)) } })
   }
   const saved = async () => !dirty && !!edit?.orig || await save()
 
@@ -104,7 +125,7 @@ export function OwnBrowser({ head, onPreview, onPlace, onPlaceSymbol, pickFor, o
               {symIssues.length > 0 && <div className="advice err">{symIssues.map((t, i) => <div key={i}>{t}</div>)}</div>}
               {noPad.length > 0 && <div className="advice"><b>Pins ohne Pad</b>Der Footprint {sym.footprint} hat kein Pad {noPad.slice(0, 8).join(', ')}{noPad.length > 8 ? ' …' : ''}.</div>}
               <div className="row">
-                <button className="primary" disabled={symIssues.length > 0 || (!dirty && !!edit!.orig)} onClick={save}>{exists && edit!.orig !== sym.name.trim() ? 'Überschreiben' : 'Speichern'}</button>
+                <button className="primary" disabled={symIssues.length > 0 || (!dirty && !!edit!.orig)} onClick={() => void save()}>{replaces ? 'Überschreiben …' : 'Speichern'}</button>
                 {onPlaceSymbol && !pickFor && <button disabled={symIssues.length > 0} onClick={async () => { if (await saved()) onPlaceSymbol({ id: 'Eigene:' + sym.name.trim(), def: boxSymbol({ ...sym, name: sym.name.trim() }), footprint: sym.footprint }) }}>In den Schaltplan setzen</button>}
                 <button onClick={remove}>{edit!.orig ? 'Löschen' : 'Verwerfen'}</button>
               </div>
@@ -150,7 +171,7 @@ export function OwnBrowser({ head, onPreview, onPlace, onPlaceSymbol, pickFor, o
               <label className="field" title="Gehäuse ohne Anschlüsse; 0 = um die Pads herum"><span>Körper B × H</span><span className="pair"><Num min={0} value={fp.bodyW} onCommit={v => setFp({ bodyW: v })} /><Num min={0} value={fp.bodyH} onCommit={v => setFp({ bodyH: v })} /></span></label>
               {fpIssues.length > 0 && <div className="advice err">{fpIssues.map((t, i) => <div key={i}>{t}</div>)}</div>}
               <div className="row">
-                <button className="primary" disabled={fpIssues.length > 0 || (!dirty && !!edit!.orig)} onClick={save}>{exists && edit!.orig !== fp.name.trim() ? 'Überschreiben' : 'Speichern'}</button>
+                <button className="primary" disabled={fpIssues.length > 0 || (!dirty && !!edit!.orig)} onClick={() => void save()}>{replaces ? 'Überschreiben …' : 'Speichern'}</button>
                 {pickFor && onPick ? <button disabled={fpIssues.length > 0} onClick={async () => { if (await saved()) onPick('Eigene:' + fp.name.trim()) }}>{pickFor} zuweisen</button>
                   : onPlace && <button disabled={fpIssues.length > 0} onClick={async () => { if (await saved()) onPlace({ footprint: genFootprint({ ...fp, name: fp.name.trim() }), descr: fp.descr, tags: '' }) }}>Auf Platine platzieren</button>}
                 <button disabled={fpIssues.length > 0} onClick={() => onPreview({ footprint: fpGen, descr: fp.descr, tags: '' })}>In 3D ansehen</button>

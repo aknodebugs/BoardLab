@@ -3,12 +3,19 @@
 // Jedes Bauteil hat zwei Wärmepfade ab der Sperrschicht:
 //   rb: → Platine (Lötflächen, Anschlussbeine)      ra: → Umgebungsluft (Gehäuseoberfläche, Kühlkörper)
 // SMD-Leistungsbauteile geben fast alles an die Platine ab (ra = ∞ ohne Kühlkörper).
-// Stehende/bedrahtete Bauteile (TO-220, TO-92, axial …) kühlen überwiegend an der Luft: RθJA aus dem Datenblatt.
-import type { Board, Footprint } from '../model'
+// Stehende/bedrahtete Bauteile (TO-220, TO-92, axial …) kühlen an der Luft und über ihre Beine: RθJA aus dem Datenblatt, aufgeteilt
+// nach dem, was der Körper allein an die Luft abgeben kann.
+import { isPin, type Board, type Footprint } from '../model'
 import type { PkgInfo, PkgKind } from '../packages'
-import { findSeed, type PartClass, type PartData } from './db'
+import { findSeed, seedOrigin, withOwn, type PartClass, type PartData } from './db'
+import { GND_RE, isEarthName, mainsName, netLeaf } from '../netNames'
+import { T_ABS, air, hRad } from '../thermal/film'
+import type { Basis, Input } from '../calc/basis'
+import type { LossData } from '../thermal/losses'
+import { partValue, readValue } from '../circuit/values'
 
-export interface PartOverride extends Partial<PartData> {
+/** Datenbankwerte, eigene Werte und Angaben für die Verlustrechnung (Ruhestrom, DCR, Schaltzeiten …) */
+export interface PartOverride extends Partial<PartData>, LossData {
   rthJB?: number
   path?: 'board' | 'air'
   datasheetUrl?: string
@@ -38,6 +45,53 @@ const T_MAX_KIND: Partial<Record<PkgKind, number>> = {
   module: 85, connector: 105, terminal: 105, usb: 85, header: 105, socket: 105, switch: 85, crystalSMD: 85, crystalTHT: 85, fuseTHT: 125, chipF: 125,
   led5050: 85, battery: 60, buzzer: 85, pot: 85, jack: 85, rj45: 85, sdcard: 85, relay: 85
 }
+/** Anzeigen (OLED/LCD) sind üblicherweise nur bis 70 °C zugelassen. */
+const T_MAX_STYLE: Partial<Record<NonNullable<PkgInfo['style']>, number>> = { display: 70, seg7: 85 }
+/** Wärmewiderstand Sperrschicht → Umgebung in K/W mit Bereich; ohne src geschätzt */
+interface RthJA { v: number; lo: number; hi: number; src?: string }
+/** Stehende Leistungsgehäuse ohne Kühlkörper. Datenblätter nennen Höchstwerte; darunter liegen vor allem Teile auf viel Kupfer. */
+const RTH_JA_STAND: Partial<Record<NonNullable<PkgInfo['style']>, RthJA>> = {
+  to220: { v: 62, lo: 50, hi: 65, src: 'TO-220: Vishay IRF540 62, ST L78 50 K/W' },
+  full: { v: 65, lo: 60, hi: 70 },   // nur ein Datenblatt geprüft: ST L78 TO-220FP 60
+  to247: { v: 40, lo: 32, hi: 42, src: 'TO-247: Vishay IRFP460 40, onsemi FDH055N15A 40 K/W' },
+  to264: { v: 30, lo: 25, hi: 32, src: 'TO-264: onsemi FDL100N50F 30, FQL40N50 30 K/W' },
+  to126: { v: 100, lo: 80, hi: 105, src: 'TO-126: onsemi BD135 100, ST BD135 100 K/W' },
+  to251: { v: 110, lo: 90, hi: 115, src: 'TO-251: Vishay IRFU024 110, onsemi FQU13N06L 110 K/W' }
+}
+const TO92: RthJA = { v: 200, lo: 160, hi: 210, src: 'TO-92: onsemi 2N3904 200, TI LM4040-N 166 K/W' }
+/** 5 mm: Vishay TLCR5800 300 K/W (ein Datenblatt), kleinere Körper und dünnere Beine schlechter */
+const LED_THT: RthJA = { v: 300, lo: 250, hi: 400 }
+/** Axiale Widerstände nach Körperlänge; je Baugröße aus Nennlast und Schichttemperatur (155 − 70 °C)/P70 bzw. Rth-Angabe */
+const AXIAL_R: [maxLen: number, r: RthJA][] = [
+  [4.6, { v: 215, lo: 180, hi: 260 }],   // nur Vishay MBA 0204: 85 K/0,4 W = 212
+  [8, { v: 140, lo: 115, hi: 230, src: 'Bauform 0207: Vishay MBB 0207 142 (85 K bei 0,6 W), PR01 135 K/W' }],
+  [Infinity, { v: 85, lo: 60, hi: 115, src: 'Bauform 0414 und größer: Vishay MBE 0414 85 (85 K bei 1 W), PR02 75 (Kupfer) bis 115 (Stahldraht), PR03 60 … 75 K/W' }]
+]
+/** kleine Glasdioden: Vishay 1N4148 (DO-35) 350 K/W bei 4 mm Beinlänge */
+const DO35: RthJA = { v: 350, lo: 250, hi: 400 }
+
+/** Was ein frei stehender Körper dieser Größe allein an die Luft abgibt, als Widerstand in K/W: freie Konvektion um beliebig geformte
+ *  Körper Nu = 3,47 + 0,51·Ra^¼, Bezugslänge √Oberfläche (Lee, Yovanovich, Jafarpur, J. Thermophysics 5 (1991) 208), Strahlung mit ε 0,9;
+ *  60 K wärmer als Luft von 40 °C. */
+export function bodyToAir(pk: Pick<PkgInfo, 'l' | 'w' | 'h'>): number {
+  const A = 2e-6 * ((pk.l + pk.w) * Math.max(0.5, pk.h) + pk.l * pk.w), L = Math.sqrt(A), a = air(70)
+  const nu = 3.47 + 0.51 * (9.80665 * 60 * L ** 3 / ((70 + T_ABS) * a.nu * a.alpha)) ** 0.25
+  return 1 / ((nu * a.k / L + hRad(0.9, 100, 40)) * A)
+}
+/** RθJA nach Bauform, wenn das Datenblatt fehlt. Unbekannte Bauformen: aus der Oberfläche. Dort nehmen die Beine einen Teil der Wärme
+ *  mit: DIP-8 (LM2904B P 80,9 K/W) und DIP-16 (SN74HC595 N 67 K/W) kommen auf das 0,50- und 0,68-fache des Körpers allein,
+ *  Widerstände der Baugröße 0207 auf ein Drittel. Bereich daher 0,35 bis 1,0. */
+function rthDefault(pk: PkgInfo, cls: PartClass): RthJA {
+  if (pk.kind === 'to220') return RTH_JA_STAND[pk.style ?? 'to220'] ?? RTH_JA_STAND.to220!
+  if (pk.kind === 'to92') return TO92
+  if (pk.kind === 'ledTHT') return LED_THT
+  if (pk.kind === 'axial' && pk.style !== 'loop') { const len = Math.max(pk.l, pk.w); return cls === 'diode' && len < 4.6 ? DO35 : AXIAL_R.find(x => len <= x[0])![1] }
+  const r = Math.max(3, Math.min(600, bodyToAir(pk)))
+  return { v: 0.65 * r, lo: 0.35 * r, hi: r }
+}
+/** Grenzen der Schätzung von RθJB aus der Gehäuseform, am Vergleich mit 17 Datenblättern (tests/thermalJedec.ts): ohne Wärmefläche
+ *  0,53- bis 1,43-fach, mit Wärmefläche liegt der wahre Wert bis herunter zum 0,14-fachen, also meist auf der sicheren Seite */
+const RB_EST = { leads: [0.5, 1.5], pad: [0.14, 1.1] }
 
 export interface ResolvedPart {
   ref: string
@@ -55,6 +109,10 @@ export interface ResolvedPart {
   ratedPower?: number                   // W (Widerstände)
   ratedVoltage?: number                 // V (Kondensatoren)
   thermalNote: string
+  /** Herkunft und Bereich: von RθJA (path 'air') bzw. von rb (path 'board') in K/W */
+  rth: Basis
+  /** Unsicherheit von rb (±, relativ) für die Wärmerechnung (PartPower.uRb) */
+  uRb: number
 }
 
 function classOf(f: Footprint, pk: PkgInfo, d?: PartOverride): PartClass {
@@ -62,7 +120,9 @@ function classOf(f: Footprint, pk: PkgInfo, d?: PartOverride): PartClass {
   const p = (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
   if (pk.kind === 'chipR' || p === 'R' && pk.kind === 'axial') return 'resistor'
   if (['chipC', 'elecSMD', 'elecTHT', 'tantal'].includes(pk.kind) || p === 'C') return 'capacitor'
-  if (pk.kind === 'chipLED' || pk.kind === 'ledTHT') return 'led'
+  if (pk.kind === 'chipLED' || pk.kind === 'ledTHT' || pk.kind === 'led5050' && f.pads.filter(isPin).length <= 3) return 'led'
+  // adressierbare und mehrfarbige LEDs sind keine Diode an zwei Netzen
+  if (pk.kind === 'led5050') return 'other'
   if (pk.kind === 'diode' || p === 'D') return 'diode'
   if (pk.kind === 'module') return 'module'
   if (p === 'Q' || p === 'T') return 'mosfet'
@@ -78,19 +138,32 @@ export function resistorRating(f: Footprint, pk: PkgInfo): number {
   if (pk.kind === 'axial') return long <= 5 ? 0.125 : long <= 8 ? 0.25 : long <= 11 ? 0.5 : 1
   return long <= 0.7 ? 0.05 : long <= 1.2 ? 0.0625 : long <= 1.8 ? 0.1 : long <= 2.3 ? 0.125 : long <= 3.5 ? 0.25 : long <= 5.3 ? 0.5 : 1
 }
+/** Widerstand eines Bauteils in Ω aus Wertfeld, Datenfeldern oder Beschreibung; Ferrite (Ω bei Messfrequenz) sind keiner */
+export const ohmOf = (f: Pick<Footprint, 'ref' | 'value' | 'props' | 'descr'>): number | undefined => { const v = partValue(f, 'Ω').value; return v && !v.hz ? v.v : undefined }
+/** Kapazität eines Bauteils in F aus Wertfeld, Datenfeldern oder Beschreibung */
+export const faradOf = (f: Pick<Footprint, 'ref' | 'value' | 'props' | 'descr'>): number | undefined => partValue(f, 'F').value?.v
+/** Nennspannung aus einem Kondensator-Text („10µF/16V", „1 kV"); Bestellnummern liest die gemeinsame Werterkennung mit. */
 export function capVoltage(value: string): number | undefined {
-  const m = value.replace(',', '.').match(/(\d+(?:\.\d+)?)\s*V\b/i)
-  return m ? +m[1] : undefined
+  const v = readValue(value, 'F').value?.volts; if (v !== undefined) return v
+  const m = value.replace(/(\d),(\d)/g, '$1.$2').match(/(?<![\d.])(\d+(?:\.\d+)?)\s*(k?)V(?![A-Z0-9])/i)
+  return m ? +m[1] * (m[2] ? 1000 : 1) : undefined
+}
+/** Nennspannung eines Kondensators: Wertfeld, dann Spannungsfeld der Bibliothek, dann Bestellnummer und Beschreibung. */
+export function capRating(f: Pick<Footprint, 'ref' | 'value' | 'props' | 'descr'>): number | undefined {
+  const own = partValue(f, 'F').value?.volts ?? capVoltage(f.value); if (own !== undefined) return own
+  const props = Object.entries(f.props ?? {}).filter(([, v]) => v)
+  for (const [k, v] of props) if (/^(voltage|rated voltage|voltage rat(ing|ed).*|spannung|nennspannung)$/i.test(k.trim())) { const x = capVoltage(/[a-z]\s*$/i.test(v) ? v : `${v}V`); if (x) return x }
+  for (const [k, v] of [...props, ['Beschreibung', f.descr ?? ''] as [string, string]]) if (/value|comment|desc|beschreib|part|mpn|characteristics/i.test(k)) { const x = readValue(v, 'F').value?.volts; if (x) return x }
+  return undefined
 }
 
 export function resolvePart(f: Footprint, pk: PkgInfo, lib: PartLibrary = {}, sinkId?: string): ResolvedPart {
   const key = libKey(f.value)
   const seed = findSeed(f.value, f.props.LibRef ?? '', f.lib.split(':').pop() ?? '')
   const own = key ? lib[key] : undefined
-  const data: PartOverride | undefined = seed || own ? { ...(seed ?? {}), ...(own ?? {}) } : undefined
+  const data: PartOverride | undefined = withOwn(seed, own)
   const source: ResolvedPart['source'] = own && Object.keys(own).length ? 'eigene' : seed ? 'eingebaut' : 'geschätzt'
   const cls = classOf(f, pk, data)
-  const area = Math.max(1, pk.l * pk.w)
   const smd = f.pads.some(p => p.type === 'smd')
   const standingTo220 = pk.kind === 'to220' && !smd
   const raisedModule = pk.kind === 'module' && f.pads.some(p => p.type === 'thru')
@@ -99,27 +172,47 @@ export function resolvePart(f: Footprint, pk: PkgInfo, lib: PartLibrary = {}, si
   const sinkFits: ResolvedPart['sinkFits'] = pk.kind === 'none' || noTab ? null : standingTo220 ? 'to220' : pk.kind === 'dpak' ? 'smd'
     : ['gullwing', 'qfn', 'bga', 'generic'].includes(pk.kind) && Math.min(pk.l, pk.w) >= 4 ? 'ic' : null
   const sink = sinkFits ? heatsinkById(sinkId) : undefined
-  const tMax = data?.tjMax ?? T_MAX_KIND[pk.kind] ?? 125
-  let rb: number, ra: number, rthJA = data?.rthJA, note: string
+  const tMax = data?.tjMax ?? (pk.style && T_MAX_STYLE[pk.style]) ?? T_MAX_KIND[pk.kind] ?? 125
+  let rb: number, ra: number, rthJA = data?.rthJA, note: string, rth: Basis, uRb: number
   const rthJC = data?.rthJC
+  /** Herkunft eines Datenblattwerts: selbst eingetragen oder aus den eingebauten Daten */
+  const from = (k: 'rthJA' | 'rthJB' | 'rthJC'): Pick<Input, 'trust' | 'source'> => own?.[k] !== undefined ? { trust: 'eingabe' } : seed && k !== 'rthJB' ? seedOrigin(seed, k) : { trust: 'richtwert', source: 'eingebaute Bauteildaten' }
+  const input = (name: string, v: number, x: Pick<Input, 'trust' | 'source' | 'ask'>): Input => ({ name, value: `${fmtR(v)} K/W`, ref: f.ref, ...x })
+  const what = f.value ? `${f.ref} (${f.value})` : f.ref
   if (path === 'air') {
-    if (rthJA === undefined) rthJA = standingTo220 ? 62 : pk.kind === 'to92' ? 200 : pk.kind === 'ledTHT' ? 300 : pk.kind === 'axial' ? 160
-      : Math.max(5, Math.min(250, 600 / Math.sqrt(area)))
-    // RθJA teilt sich in Gehäuseoberfläche (≈ 85 %) und Anschlussbeine zur Platine (≈ 15 %)
-    rb = rthJA / 0.15
-    ra = sink ? (rthJC ?? (standingTo220 ? 3 : rthJA * 0.3)) + 0.5 + sink.rth : rthJA / 0.85
-    note = sink ? `über Kühlkörper: RθJC ${fmtR(rthJC ?? (standingTo220 ? 3 : rthJA * 0.3))} + 0,5 + ${sink.rth} K/W` : `frei an der Luft: RθJA ${fmtR(rthJA)} K/W`
+    const d = rthJA === undefined ? rthDefault(pk, cls) : { v: rthJA, lo: 0.75 * rthJA, hi: 1.25 * rthJA }, known = data?.rthJA !== undefined
+    rthJA = d.v
+    // RθJA teilt sich auf in den Körper (gibt an die Luft ab) und die Beine zur Platine. Messbar ist der Anteil der Beine an baugleichen
+    // Widerständen mit Kupfer- und Stahldraht (Vishay PR02: 75 und 115 K/W) – bei Kupfer sind es mindestens 35 %.
+    const share = Math.min(0.85, Math.max(0.15, rthJA / bodyToAir(pk)))
+    rb = rthJA / (1 - share)
+    ra = sink ? (rthJC ?? (standingTo220 ? 3 : rthJA * 0.3)) + 0.5 + sink.rth : rthJA / share
+    note = sink ? `über Kühlkörper: RθJC ${fmtR(rthJC ?? (standingTo220 ? 3 : rthJA * 0.3))} + 0,5 + ${sink.rth} K/W` : `frei an der Luft: RθJA ${fmtR(rthJA)} K/W${known ? '' : ` (${d.src ? 'Richtwert' : 'geschätzt'}, ${fmtR(d.lo)} … ${fmtR(d.hi)})`}`
+    uRb = (d.hi - d.lo) / 2 / d.v
+    rth = {
+      method: `RθJA aufgeteilt in Körper → Luft (${Math.round(share * 100)} %, aus der Oberfläche) und Beine → Platine`, lo: d.lo, hi: d.hi,
+      inputs: [input('RθJA', d.v, known ? from('rthJA') : d.src ? { trust: 'richtwert', source: d.src } : { trust: 'geschaetzt', ask: `Welchen Wärmewiderstand RθJA nennt das Datenblatt von ${what}?` })],
+      limits: ['RθJA gilt für die Prüfplatine des Herstellers; wie viel Wärme über die Beine geht, hängt von Beinlänge und Kupfer ab.']
+    }
   } else {
+    const areas = f.pads.filter(isPin).map(p => (p.size?.x ?? 0) * (p.size?.y ?? 0)).sort((a, b) => a - b), pad = pk.kind === 'dpak' || pk.kind === 'qfn' || areas.length > 2 && areas[areas.length - 1] >= 2 * areas[areas.length >> 1]
     const tab = pk.kind === 'dpak' || pk.kind === 'qfn' || (pk.kind === 'gullwing' && rthJC !== undefined && rthJC <= 20)
-    rb = data?.rthJB ?? (rthJC !== undefined && tab ? rthJC + 1 : pk.theta)
+    const byJC = data?.rthJB === undefined && rthJC !== undefined && tab, known = data?.rthJB !== undefined || byJC
+    rb = data?.rthJB ?? (byJC ? rthJC! + 1 : pk.theta)
     ra = sink ? (rthJC ?? pk.theta * 0.4) + 8 + sink.rth : Infinity
-    note = `über die Platine: Rθ ${fmtR(rb)} K/W${data?.rthJB !== undefined ? ' (eigener Wert)' : rthJC !== undefined && tab ? ' (RθJC + Lötstelle)' : ' (Schätzwert Gehäuse)'}${sink ? `, zusätzlich Kühlkörper ${sink.rth} K/W` : ''}`
+    note = `über die Platine: Rθ ${fmtR(rb)} K/W${data?.rthJB !== undefined ? ' (eigener Wert)' : byJC ? ' (RθJC + Lötstelle)' : ' (Schätzwert Gehäuse)'}${sink ? `, zusätzlich Kühlkörper ${sink.rth} K/W` : ''}`
+    const [lo, hi] = known ? [0.75, 1.25] : pad ? RB_EST.pad : RB_EST.leads
+    uRb = known ? 0.25 : 0.5
+    rth = {
+      method: byJC ? 'RθJC der Wärmefläche plus 1 K/W für die Lötstelle' : known ? 'Sperrschicht → Platine' : 'Sperrschicht → Platine, aus Bauform und Größe geschätzt', lo: lo * rb, hi: hi * rb,
+      inputs: [known ? input(byJC ? 'RθJC' : 'RθJB', byJC ? rthJC! : rb, from(byJC ? 'rthJC' : 'rthJB')) : input('RθJB', rb, { trust: 'geschaetzt', ask: `Welchen Wärmewiderstand ${pad ? 'RθJC(bottom)' : 'RθJB'} nennt das Datenblatt von ${what}?` })]
+    }
   }
   return {
     ref: f.ref, key, data, source, cls, path, rb, ra, tMax, rthJA, rthJC, sink, sinkFits,
     ratedPower: cls === 'resistor' ? resistorRating(f, pk) : undefined,
-    ratedVoltage: cls === 'capacitor' ? capVoltage(f.value) : undefined,
-    thermalNote: note
+    ratedVoltage: cls === 'capacitor' ? capRating(f) : undefined,
+    thermalNote: note, rth, uRb
   }
 }
 const fmtR = (v: number) => (v >= 10 ? v.toFixed(0) : v.toFixed(1)).replace('.', ',')
@@ -138,11 +231,16 @@ export function suggestHeatsink(r: ResolvedPart, power: number, ambient: number,
   return { sink: best, enough: false, tj: tjWith(best) }
 }
 
-/** Spannung einer Versorgungsschiene aus dem Netznamen (+12V, 3V3, VCC_5V, +3.3V …). */
-export function railVoltage(net: string): number | undefined {
-  const s = net.replace(/^\//, '').toUpperCase()
-  if (/^(GND|AGND|DGND|PGND|VSS|0V|EARTH|PE)/.test(s)) return 0
-  if (/AC|~|^L\d?$|^N$|MAINS|NETZ/.test(s)) return undefined
+/** Steuer- und Messleitungen, die eine Schiene nur nennen (EN1V8, 5V_PG, 12V_SENSE), und Anschlüsse des Wandlers, der sie erzeugt (5V_BOOT,
+ *  3V3_COMP, 5V_VIN = Eingang des 5-V-Wandlers): An ihnen liegt nicht diese Spannung. */
+const SIGNAL = /(?:^|[-_. ])N?(?:EN|ENABLE|PG|PGOOD|PWRGD|FLT|FAULT|SENSE|SNS|VSNS|FB|MON|MONITOR|ADC|DIV|MEAS|DET|STAT|CTRL)(?:\d?(?=[-_. ]|$)|(?=\d+V))|\dV\d?[-_](?:R[-_]?C[-_])?(?:BOOT|BST|COMP|SS|FSW|RT|ILIM|MODE|PHASE|PH|LX|VIN)$/
+/** Spannung einer Versorgungsschiene aus dem Netznamen (+12V, 3V3, VCC_5V, +3.3V, +3,3V …). */
+export function railVoltage(net: string | undefined): number | undefined {
+  if (!net) return undefined   // Pad mit einer Netznummer, zu der es keinen Namen gibt
+  const s = netLeaf(net).replace(/(\d),(\d)/g, '$1.$2')   // Dezimalkomma: sonst läse sich „+5,0V" als 0 V, also als Masse
+  if (GND_RE.test(s) || isEarthName(s)) return 0
+  if (SIGNAL.test(s)) return undefined
+  if (/(?:^|[^A-Z])V?AC(?:[^A-Z]|$)|~/.test(s) || mainsName(s)?.sure) return undefined
   let m = s.match(/(?:^|[^0-9.])([+-]?\d{1,3})V(\d{1,2})(?![0-9])/)
   if (m) return parseFloat(`${m[1]}.${m[2]}`)
   m = s.match(/(?:^|[^0-9.])([+-]?\d{1,3}(?:\.\d+)?)V(?![A-Z0-9])/)
@@ -156,7 +254,7 @@ export function partRails(board: Board, f: Footprint, volts?: Map<number, { v: n
   const nets: string[] = []
   for (const p of f.pads) {
     const n = board.nets[p.net]; if (!n) continue
-    const v = volts?.get(p.net)?.v ?? railVoltage(n); if (v === undefined) continue
+    const v = volts ? volts.get(p.net)?.v : railVoltage(n); if (v === undefined) continue
     if (!nets.includes(n)) nets.push(n)
     if (max === undefined || v > max) max = v
     if (min === undefined || v < min) min = v

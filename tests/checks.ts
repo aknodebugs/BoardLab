@@ -7,7 +7,7 @@ import { demoKicadPcb } from '../src/core/demo'
 import { classify } from '../src/core/packages'
 import { emptyConfig, simulateBoard } from '../src/core/circuit/build'
 import { bringupChecklist } from '../src/core/bringup/checklist'
-import { bandText, checkBand, checkProblem, checksFromBringup, editedCheck, IQ_FACTOR, judge, resultText, runSimChecks, sanitizeChecks, summarize, type SimCheck } from '../src/core/review/expect'
+import { bandText, checkBand, checkProblem, checksFromBringup, editedCheck, IQ_FACTOR, judge, resultText, runSimChecks, sameBasis, sanitizeChecks, summarize, type SimCheck } from '../src/core/review/expect'
 import { loadProject, saveProject } from '../src/core/edit/project'
 import { orderCheck } from '../src/core/export/order'
 import { Session } from '../src/mcp/session'
@@ -60,6 +60,10 @@ console.log('Spannung gegen die Simulation')
 
 console.log('Unbekannt mit Grund')
 {
+  const nan = judge(mk({ nom: 3.3, tolPct: 5 }), NaN), inf = judge(mk({ max: 1 }), Infinity), lim = judge(mk({ max: NaN }), 0.5)
+  ok(nan.status === 'unknown' && !!nan.why && inf.status === 'unknown' && lim.status === 'unknown', `keine Zahl gibt kein Urteil: ${nan.why}`)
+  const iMax = (max: number) => mk({ q: 'I', target: { kind: 'part', ref: 'R1' }, max })
+  ok(!sameBasis(iMax(1e-10), iMax(1e-9)) && sameBasis(iMax(1e-9), iMax(1e-9 * (1 + 1e-12))) && !sameBasis(iMax(1e-12), iMax(0)), 'gleiche Grundlage: 0,1 nA und 1 nA sind verschieden, Rundung nicht')
   const none = one(mk({ target: { kind: 'net', net: 'GIBTS_NICHT' }, min: 0, max: 1 }))
   ok(none.status === 'unknown' && /nicht vor/.test(none.why ?? ''), `unbekanntes Netz: ${none.why}`)
   const noPart = one(mk({ q: 'I', target: { kind: 'part', ref: 'X99' }, min: 0, max: 1 }))
@@ -88,7 +92,7 @@ console.log('Strom und Leistung')
     ok(fb.status === 'ok' && near(fb.actual, 0.25) && /Strom & Wärme/.test(fb.how ?? ''), `${noModel.ref}: Leistung aus Strom & Wärme (0,25 W)`)
   } else ok(true, '(alle Bauteile haben ein Modell – Rückfall auf Strom & Wärme nicht prüfbar)')
   const pinMulti = board.footprints.find(f => f.pads.filter(p => p.type !== 'np_thru').length > 2 && sim.built.parts.find(p => p.ref === f.ref)?.elems.length)!
-  const rm = one(mk({ q: 'I', target: { kind: 'pin', ref: pinMulti.ref, pad: pinMulti.pads[0].num }, max: 1 }))
+  const rm = one(mk({ q: 'I', target: { kind: 'pin', ref: pinMulti.ref, pad: pinMulti.pads.find(p => p.num)!.num }, max: 1 }))
   ok(rm.status === 'unknown' && /zwei Anschlüssen/.test(rm.why ?? ''), `Strom an einem Pin von ${pinMulti.ref} (mehr als zwei Anschlüsse): unbekannt mit Grund`)
   const fuse = board.footprints.find(f => f.pads.filter(p => p.type !== 'np_thru').length === 2 && /^R/.test(f.ref))!
   const drop = one(mk({ target: { kind: 'part', ref: fuse.ref }, min: 0, max: 100 }))

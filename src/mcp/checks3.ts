@@ -4,39 +4,49 @@ import type { Board } from '../core/model'
 import { classify } from '../core/packages'
 import { resolvePart } from '../core/parts/resolve'
 import { autoPowers, effectivePowers } from '../core/thermal/autoPower'
-import { defaultThermalSettings, simulateThermal, type PartPower, type ThermalSettings } from '../core/thermal/solver'
+import { defaultThermalSettings, simulateThermal, type ThermalSettings } from '../core/thermal/solver'
+import { calibSettings, exact, lossOf, partPowers, powerAssumptions, thermalRun } from '../core/thermal/partPower'
+import { questions } from '../core/calc/basis'
 import { calibrate, compareMeasurements, withCalib, CALIB_DEFAULT, CALIB_LABEL, type CalibKey, type ThermalPoint, type CompareResult } from '../core/thermal/measure'
 import { analyzeHotLoops, hotLoopMarkdown, HOT_LOOP_SOURCE, LOOP_LIMITS } from '../core/emc/hotLoop'
 import { checkMate, connInfo, connectors, mateMarkdown, MATE_MODES, pinFnText, suggestPartner, type MateMode, type MateRef } from '../core/review/mate'
 
+/** Zahl im erlaubten Bereich, sonst eine Meldung mit dem Bereich */
+const within = (v: number | undefined, lo: number, hi: number, what: string) => { if (v !== undefined && !(v >= lo && v <= hi)) throw new Error(`${what}: ${v} ist nicht möglich (erlaubt ${lo} bis ${hi}).`) }
 const r1 = (v: number, d = 2) => Number.isFinite(v) ? +v.toFixed(d) : null
 
-export interface PointArg { ref?: string; x?: number; y?: number; side?: 'top' | 'bottom'; target?: 'case' | 'board'; temp_c: number; ambient_c: number; minutes?: number; when?: string; condition?: string; current_a?: number; emissivity?: number; surface?: ThermalPoint['surface']; note?: string }
+export interface PointArg { method?: 'camera' | 'contact'; ref?: string; x?: number; y?: number; side?: 'top' | 'bottom'; target?: 'case' | 'board'; temp_c: number; ambient_c: number; minutes?: number; when?: string; condition?: string; current_a?: number; emissivity?: number; surface?: ThermalPoint['surface']; note?: string }
 export interface ThermalCompareArgs { points?: PointArg[]; save_points?: boolean; powers?: Record<string, number>; ambient_c?: number; use_calibration?: boolean; calibrate?: boolean; apply_calibration?: boolean; format?: 'json' | 'markdown' }
 
-/** Wärmerechnung wie in der App (Leistungen automatisch, eigene Werte gehen vor) */
+/** Wärmerechnung wie in der App: Leistungen automatisch mit Bereich und den Verlustdaten der Bauteile, eigene Werte gehen vor */
 function thermalRunner(board: Board, powers: Record<string, number>, settings: ThermalSettings) {
   const pkgs = new Map(board.footprints.map(f => [f.ref, classify(f)]))
   let auto: ReturnType<typeof autoPowers> = []
-  try { auto = autoPowers({ board, pkgs, ambient: settings.ambient }) } catch { auto = [] }
-  const eff = effectivePowers(auto, powers)
-  const pp: PartPower[] = Object.entries(eff).filter(([, w]) => w > 0).flatMap(([ref, power]) => {
-    const f = board.footprints.find(x => x.ref === ref)
-    if (!f) return []
-    const r = resolvePart(f, pkgs.get(ref)!)
-    return [{ ref, power, rb: r.rb, ...(Number.isFinite(r.ra) ? { ra: r.ra } : {}), tMax: r.tMax }]
-  })
+  try { auto = autoPowers({ board, pkgs, ambient: settings.ambient, loss: lossOf(board) }) } catch { auto = [] }
+  const eff = Object.fromEntries(Object.entries(effectivePowers(auto, powers)).filter(([ref]) => board.footprints.some(f => f.ref === ref)))
+  const res = new Map(board.footprints.filter(f => f.ref).map(f => [f.ref, resolvePart(f, pkgs.get(f.ref)!)]))
+  const pp = partPowers(eff, powers, auto, res)
   if (!pp.length) throw new Error('Keine Verlustleistung bekannt – powers angeben (W je Bauteil), sonst gibt es nichts zu rechnen.')
-  return { pp, run: (s: ThermalSettings) => simulateThermal(board, pp, s) }
+  return { pp, auto, assumed: powerAssumptions(eff, powers, auto), full: (s: ThermalSettings) => thermalRun(board, pp, s),
+    // zum Kalibrieren genügt der Endzustand ohne Bereich und Rasterfehler
+    quick: (s: ThermalSettings) => simulateThermal(board, exact(pp), s) }
 }
 
-const rowsOut = (c: CompareResult) => c.rows.map(r => ({ id: r.id, point: r.label, side: r.side, measured_c: r.measured, ambient_c: r.ambient, predicted_c: r.predicted !== undefined ? r1(r.predicted, 1) : null, deviation_k: r.dev !== undefined ? r1(r.dev, 1) : null, deviation_pct_of_rise: r.devPct !== undefined ? r1(r.devPct, 0) : null, compared_with: r.basis, ...(r.why ? { not_comparable: r.why } : {}), ...(r.warn ? { warning: r.warn } : {}) }))
+const rowsOut = (c: CompareResult) => c.rows.map(r => ({ id: r.id, point: r.label, side: r.side, measured_c: r.measured, ambient_c: r.ambient, predicted_c: r.predicted !== undefined ? r1(r.predicted, 1) : null, predicted_lo_c: r.lo !== undefined ? r1(r.lo, 1) : null, predicted_hi_c: r.hi !== undefined ? r1(r.hi, 1) : null, corrected_c: r1(r.corrected, 1), uncertainty_k: r1(r.u, 1), fits: r.fits ?? null, ...(r.unfit ? { does_not_count: r.unfit } : {}), deviation_k: r.dev !== undefined ? r1(r.dev, 1) : null, deviation_pct_of_rise: r.devPct !== undefined ? r1(r.devPct, 0) : null, compared_with: r.basis, ...(r.why ? { not_comparable: r.why } : {}), ...(r.warn ? { warning: r.warn } : {}) }))
 
 export function thermalCompare(board: Board, a: ThermalCompareArgs): { out: unknown; board?: Board } {
-  let points = board.thermalMeasure?.points ?? []
+  const stored = board.thermalMeasure?.points ?? []
+  let points = stored
+  within(a.ambient_c, -60, 150, 'ambient_c (°C)')
+  for (const [ref, w] of Object.entries(a.powers ?? {})) {
+    if (!board.footprints.some(f => f.ref === ref)) throw new Error(`powers: Bauteil ${ref} gibt es auf der Platine nicht. Vorhandene liefert list_components.`)
+    within(w, 0, 1000, `powers: Leistung von ${ref} (W)`)
+  }
   if (a.points?.length) points = a.points.map((p, i) => {
     if (!p.ref && (p.x === undefined || p.y === undefined)) throw new Error(`Messpunkt ${i + 1}: ref (Bauteil) oder x/y (mm) angeben.`)
     if (p.ref && !board.footprints.some(f => f.ref === p.ref)) throw new Error(`Messpunkt ${i + 1}: Bauteil ${p.ref} gibt es nicht.`)
+    within(p.temp_c, -60, 600, `Messpunkt ${i + 1}: temp_c (°C)`); within(p.ambient_c, -60, 150, `Messpunkt ${i + 1}: ambient_c (°C)`); within(p.minutes, 0, 1e6, `Messpunkt ${i + 1}: minutes`); within(p.emissivity, 0.01, 1, `Messpunkt ${i + 1}: emissivity`)
+    if (!p.ref) { const o = board.bbox; within(p.x, o.minX, o.maxX, `Messpunkt ${i + 1}: x (mm, auf der Platine)`); within(p.y, o.minY, o.maxY, `Messpunkt ${i + 1}: y (mm, auf der Platine)`) }
     const q: ThermalPoint = { id: `m${i + 1}`, side: p.side ?? (p.ref ? (board.footprints.find(f => f.ref === p.ref)!.side === 'bottom' ? 'bottom' : 'top') : 'top'), t: p.temp_c, ambient: p.ambient_c }
     if (p.ref) q.ref = p.ref; else q.at = { x: p.x!, y: p.y! }
     if (p.target) q.target = p.target
@@ -46,23 +56,26 @@ export function thermalCompare(board: Board, a: ThermalCompareArgs): { out: unkn
     if (p.current_a !== undefined) q.current = p.current_a
     if (p.emissivity !== undefined) q.emissivity = p.emissivity
     if (p.surface) q.surface = p.surface
+    if (p.method) q.method = p.method
     if (p.note) q.note = p.note
     return q
   })
   if (!points.length) throw new Error('Keine Messpunkte: points angeben (Bauteil oder x/y, Seite, gemessene Temperatur, Umgebung) oder zuerst in der App erfassen.')
+  // Die Kalibrierung nennt, an wie vielen Punkten sie hängt – dann müssen genau diese Punkte im Projekt stehen
+  if (a.apply_calibration && a.points?.length && !a.save_points && stored.length) throw new Error(`Im Projekt stehen schon ${stored.length} andere Messpunkte. Für apply_calibration mit eigenen points auch save_points: true angeben (ersetzt sie) – oder points weglassen und an den gespeicherten kalibrieren.`)
   const ambient = a.ambient_c ?? 25
   const calib = a.use_calibration === false ? undefined : board.thermalMeasure?.calib
   const base: ThermalSettings = { ...defaultThermalSettings, ambient, frames: 40 }
-  const { run } = thermalRunner(board, a.powers ?? {}, base)
-  const res = run(withCalib(base, calib))
+  const { pp, auto, assumed, full, quick } = thermalRunner(board, a.powers ?? {}, base)
+  const res = full(withCalib(base, calib))
   const cmp = compareMeasurements(board, res, points, ambient)
   let next: Board | undefined = a.save_points && a.points?.length ? { ...board, thermalMeasure: { ...board.thermalMeasure, points } } : undefined
   let cal: unknown
   if (a.calibrate || a.apply_calibration) {
-    const c = calibrate(board, points, ambient, p => run(withCalib({ ...base, frames: 20 }, p)), { start: calib ? { kz: calib.kz, tht: calib.tht, conv: calib.conv } : undefined })
+    const c = calibrate(board, points, ambient, p => quick(withCalib(calibSettings(base, points), p)), { start: calib ? { kz: calib.kz, tht: calib.tht, conv: calib.conv } : undefined })
     cal = {
-      proposal: Object.fromEntries((Object.keys(CALIB_DEFAULT) as CalibKey[]).map(k => [k, { label: CALIB_LABEL[k], default: CALIB_DEFAULT[k], value: r1(c.params[k], 3), fixed: c.fixed.includes(k), at_bound: c.atBound.includes(k) }])),
-      rms_before_k: r1(c.before.rms, 2), rms_after_k: r1(c.after.rms, 2), rows_after: rowsOut(c.after), note: c.note, applied: !!a.apply_calibration
+      proposal: Object.fromEntries((Object.keys(CALIB_DEFAULT) as CalibKey[]).map(k => [k, { label: CALIB_LABEL[k], default: CALIB_DEFAULT[k], value: r1(c.params[k], 3), fixed: c.fixed.includes(k), at_bound: c.atBound.includes(k), ...(c.spread?.[k] !== undefined && !c.fixed.includes(k) ? { range: [r1(c.params[k] / c.spread[k]!, 3), r1(c.params[k] * c.spread[k]!, 3)] } : {}) }])),
+      rms_before_k: r1(c.before.rms, 2), rms_after_k: r1(c.after.rms, 2), rows_after: rowsOut(c.after), note: c.note, ...(c.powerScale !== undefined ? { same_fit_by_power_factor: r1(c.powerScale, 2) } : {}), applied: !!a.apply_calibration
     }
     if (a.apply_calibration) {
       const tm = (next ?? board).thermalMeasure ?? { points }
@@ -73,11 +86,17 @@ export function thermalCompare(board: Board, a: ThermalCompareArgs): { out: unkn
     note: 'Vergleich Messung (Wärmebildkamera o. ä.) gegen das Wärmemodell. Gerechnete Werte auf die Umgebung der Messung umgerechnet; Abweichung = gemessen − gerechnet, Prozent bezogen auf die gemessene Erwärmung. Kamerawerte auf blankem Kupfer sind unzuverlässig (Emissionsgrad).',
     model: res.model, calibration_used: calib ? `kalibriert an ${calib.n} Messpunkten (k_z ${r1(calib.kz, 3)}, Durchsteck-Pad ${r1(calib.tht, 2)}, Konvektion ${r1(calib.conv, 2)})` : 'Standardwerte (geschätzt)',
     verdict: cmp.verdict, rms_k: r1(cmp.rms, 2), bias_k: r1(cmp.bias, 2), max_abs_k: r1(cmp.maxAbs, 2), rows: rowsOut(cmp),
+    ...(cmp.powerScale !== undefined ? { best_power_factor: r1(cmp.powerScale, 2) } : {}),
+    board_max_c: { value: r1(res.steadyMax, 1), lo: res.basis?.lo !== undefined ? r1(res.basis.lo, 1) : null, hi: res.basis?.hi !== undefined ? r1(res.basis.hi, 1) : null },
+    powers_w: pp.map(p => ({ ref: p.ref, w: r1(p.power, 4), ...(p.pLo !== undefined ? { lo: r1(p.pLo, 4), hi: r1(p.pHi!, 4) } : {}) })),
+    not_included: auto.filter(x => x.how === 'offen' && !(x.ref in (a.powers ?? {}))).map(x => x.ref).slice(0, 40),
+    ...(auto.some(x => x.how === 'offen' && !(x.ref in (a.powers ?? {}))) ? { not_included_note: 'Diese Bauteile und ihre Nachbarn werden wärmer als gerechnet; auch der Bereich enthält sie nicht. Leistung mit powers angeben.' } : {}),
+    assumptions: assumed.map(i => `${i.name}: ${i.value}`), open_questions: questions([res.basis, ...auto.map(x => x.basis)]).map(q => q.ask).slice(0, 12),
     ...(cal ? { calibration: cal } : {}), ...(next ? { saved: 'Messpunkte/Kalibrierung im Projekt gespeichert' } : {})
   }
   if (a.format === 'markdown') {
     const L = ['# Wärme: Messung gegen Rechnung', '', cmp.verdict.text, '', '| Messpunkt | gemessen | gerechnet | Abweichung | Vergleich |', '|---|---|---|---|---|',
-      ...cmp.rows.map(r => `| ${r.label} | ${r.measured} °C | ${r.predicted !== undefined ? r.predicted.toFixed(1) + ' °C' : '–'} | ${r.dev !== undefined ? `${r.dev.toFixed(1)} K${r.devPct !== undefined ? ` (${r.devPct.toFixed(0)} %)` : ''}` : r.why ?? '–'} | ${r.basis} |`)]
+      ...cmp.rows.map(r => `| ${r.label} | ${r.unfit ? `${r.measured} °C, zählt nicht` : `${r.corrected.toFixed(1)} ± ${r.u.toFixed(1)} °C`} | ${r.predicted !== undefined ? r.predicted.toFixed(1) + (r.lo !== undefined && r.hi !== undefined ? ` (${r.lo.toFixed(0)}–${r.hi.toFixed(0)})` : '') + ' °C' : '–'} | ${r.unfit ? r.unfit : r.dev !== undefined ? `${r.dev.toFixed(1)} K${r.devPct !== undefined ? ` (${r.devPct.toFixed(0)} %)` : ''}` : r.why ?? '–'} | ${r.basis} |`)]
     return { out: { markdown: L.join('\n'), ...(cal ? { calibration: cal } : {}) }, board: next }
   }
   return { out, board: next }
@@ -111,8 +130,13 @@ export function connectorCheck(board: Board, a: ConnectorCheckArgs, load: (path:
   const other = load(a.other_path)
   const ref = a.ref ?? list[0]?.ref
   if (!ref) throw new Error('Auf dieser Platine ist kein Steckverbinder erkannt.')
-  const otherRef = a.other_ref ?? suggestPartner(connInfo(board, board.footprints.find(f => f.ref === ref)!), other)
+  const here = board.footprints.find(f => f.ref === ref)
+  const some = (b: Board) => connectors(b).map(f => f.ref).slice(0, 30).join(', ') || 'keine erkannt'
+  if (!here) throw new Error(`Stecker ${ref} gibt es auf dieser Platine nicht. Steckverbinder hier: ${some(board)}.`)
+  const otherRef = a.other_ref ?? suggestPartner(connInfo(board, here), other)
   if (!otherRef) throw new Error('Auf der Gegenplatine ist kein Steckverbinder erkannt.')
+  if (!other.footprints.some(f => f.ref === otherRef)) throw new Error(`Stecker ${otherRef} gibt es auf der Gegenplatine nicht. Steckverbinder dort: ${some(other)}.`)
+  if (a.mode === 'custom' && !Object.keys(a.map ?? {}).length) throw new Error('mode "custom" braucht map: Pin hier → Pin dort, z. B. {"1": "2"}.')
   const mode = a.mode ?? 'straight'
   const name = other.name || a.other_path
   const rep = checkMate(board, ref, other, otherRef, mode, a.map, name)

@@ -4,7 +4,8 @@
 // rechtshändig wie STEP und 3MF, gleich der Lage der 3D-Modelle in der Ansicht.
 import type { Board, Footprint, Vec2 } from '../model'
 import { classify, type PkgInfo, type PkgKind } from '../packages'
-import { rotate, add, polyArea, pointInPoly } from '../geom'
+import { bodySpan } from '../partBody'
+import { rotate, add, drillPos, polyArea, pointInPoly } from '../geom'
 import { DEFAULT_INSERT, INSERTS, INSERT_EXTRA, SCREWS, SCREW_LENGTHS, TAPPING, insertById, type InsertType } from './tables'
 import type { CaseSettings, OpeningOverride } from './types'
 
@@ -66,12 +67,14 @@ const de = (v: number) => v.toLocaleString('de-DE', { maximumFractionDigits: 1 }
 const toFrame = (p: Vec2): Vec2 => ({ x: p.x, y: -p.y })
 
 export function partBox(f: Footprint, pk: PkgInfo, T: number): PartBox {
-  const c = add(rotate({ x: pk.cx, y: pk.cy }, f.rot), f.at)
+  const s = bodySpan(f, pk) ?? { cx: pk.cx, cy: pk.cy, l: pk.l, w: pk.w, z0: 0, z1: pk.h }
+  const c = add(rotate({ x: s.cx, y: s.cy }, f.rot), f.at)
   const bottom = f.side === 'bottom'
-  return {
-    ref: f.ref, kind: pk.kind, label: pk.label, value: f.value, c: toFrame(c), rot: f.rot, hl: pk.l / 2, hw: pk.w / 2,
-    z0: bottom ? -T - pk.h : 0, z1: bottom ? -T : pk.h, side: bottom ? 'bottom' : 'top'
-  }
+  // z der Bauteilseite → Gehäuse-Lage; durchgesteckte Leisten haben ihren Körper auf der anderen Seite
+  let z0 = bottom ? -T - s.z1 : s.z0, z1 = bottom ? -T - s.z0 : s.z1
+  const side = bottom ? (z0 >= -0.3 ? 'top' : 'bottom') : z1 <= -T + 0.3 ? 'bottom' : 'top'
+  if (side === 'top') z0 = Math.max(0, z0); else z1 = Math.min(-T, z1)
+  return { ref: f.ref, kind: pk.kind, label: pk.label, value: f.value, c: toFrame(c), rot: f.rot, hl: s.l / 2, hw: s.w / 2, z0, z1, side }
 }
 /** Ecken eines Bauteilquaders (Gehäuse-Lage) */
 export function boxCorners(b: { c: Vec2; rot: number; hl: number; hw: number }, grow = 0): Vec2[] {
@@ -96,12 +99,13 @@ function threadFor(drill: number): Thread | undefined {
 export function mountHoles(board: Board, s: CaseSettings): MountHole[] {
   const out: MountHole[] = []
   for (const f of board.footprints) {
-    const isMh = /MOUNTINGHOLE|MOUNTING_HOLE/i.test(f.lib) || /^(H|MH)\d+$/i.test(f.ref)
-    if (!isMh) continue
+    const isMh = /MOUNT(?:ING)?[-_ ]?HOLE|BEFESTIGUNGSLOCH/i.test(f.lib + ' ' + f.value) || /^(H|MH)\d+$/i.test(f.ref)
+      || /(?:^|[:_ -])M[2-4](?:[.,]5)?(?![0-9])[-_ ]?(?:MOUNT|HOLE|BOHR|SCREW)/i.test(f.lib)
+    if (!isMh || /SPADE|TERMINAL/i.test(f.lib)) continue
     const pad = f.pads.filter(p => p.drill && p.drill.d >= 1.5 && (p.drill.w ?? p.drill.d) === p.drill.d).sort((a, b) => b.drill!.d - a.drill!.d)[0]
     if (!pad) continue
     const key = f.ref || `H@${f.at.x.toFixed(2)},${f.at.y.toFixed(2)}`
-    out.push({ key, ref: f.ref || undefined, at: toFrame(pad.at), drill: pad.drill!.d, thread: threadFor(pad.drill!.d), on: s.domes[key]?.on !== false })
+    out.push({ key, ref: f.ref || undefined, at: toFrame(drillPos(pad)), drill: pad.drill!.d, thread: threadFor(pad.drill!.d), on: s.domes[key]?.on !== false })
   }
   // runde Ausschnitte im Platinenumriss (gezeichnete Bohrungen)
   for (const loop of board.outline.slice(1)) {
@@ -117,8 +121,8 @@ export function mountHoles(board: Board, s: CaseSettings): MountHole[] {
   return out
 }
 
-/** Nächste Kante des Platinenumrisses zu einem Quader: Abstand und Außennormale */
-function nearestEdge(outline: Vec2[], corners: Vec2[], c: Vec2): { dist: number; n: Vec2; t: Vec2 } {
+/** Nächste Kante des Platinenumrisses zu einem Quader: Abstand und Außennormale; mit toward nur Kanten, zu denen diese Richtung zeigt */
+function nearestEdge(outline: Vec2[], corners: Vec2[], c: Vec2, toward?: Vec2): { dist: number; n: Vec2; t: Vec2 } {
   let best = { dist: Infinity, n: { x: 0, y: -1 }, t: { x: 1, y: 0 } }
   const ccw = polyArea(outline) > 0
   for (let i = 0; i < outline.length; i++) {
@@ -127,6 +131,7 @@ function nearestEdge(outline: Vec2[], corners: Vec2[], c: Vec2): { dist: number;
     if (L < 1e-6) continue
     const t = { x: dx / L, y: dy / L }
     const n = ccw ? { x: t.y, y: -t.x } : { x: -t.y, y: t.x }
+    if (toward && toward.x * n.x + toward.y * n.y < 0.7) continue
     // Abstand: kleinster Abstand der Ecken bzw. Mitte zur Kante (Ecken außerhalb zählen negativ)
     const along = (c.x - a.x) * t.x + (c.y - a.y) * t.y
     if (along < -2 || along > L + 2) continue
@@ -138,6 +143,15 @@ function nearestEdge(outline: Vec2[], corners: Vec2[], c: Vec2): { dist: number;
 }
 
 const SIDE_KINDS: Partial<Record<PkgKind, Opening['what']>> = { usb: 'usb', jack: 'jack', rj45: 'rj45', sdcard: 'card', connector: 'connector', xt: 'connector', terminal: 'terminal' }
+
+/** Verbindungen im Inneren (Koax-Mikrobuchse, Platine auf Platine, Federkontakt): Öffnung nur auf Wunsch */
+const INTERNAL = new Set(['ufl', 'b2b', 'pogo'])
+/** Steckrichtung in Gehäuse-Lage; undefined = nach oben oder unbekannt */
+function plugDir(f: Footprint, pk: PkgInfo): Vec2 | undefined {
+  if (pk.open === undefined) return undefined
+  const a = pk.open * Math.PI / 180
+  return toFrame(rotate({ x: Math.cos(a), y: -Math.sin(a) }, f.rot))
+}
 
 function netLabel(board: Board, f: Footprint): string {
   const names = [...new Set(f.pads.map(p => board.nets[p.net] ?? '').filter(n => n && !/^(Net-|unconnected|\$)/i.test(n)).map(n => n.replace(/^\//, '')))]
@@ -153,8 +167,9 @@ export function deriveCase(board: Board, s: CaseSettings, powers: Record<string,
   const pks = new Map<string, PkgInfo>()
   for (const f of board.footprints) {
     if (f.dnp || !f.ref) continue
-    const pk = classify(f)
-    if (pk.kind === 'none' || pk.h <= 0) continue
+    const pk = classify(f), span = bodySpan(f, pk)
+    // flache Teile ohne Körper (Prüfpunkt, Lötkuppe) stören im Gehäuse nicht
+    if (!span || pk.kind === 'none' && Math.max(span.z1, -T - span.z0) < 0.5) continue
     pks.set(f.ref, pk)
     boxes.push(partBox(f, pk, T))
   }
@@ -208,9 +223,16 @@ export function deriveCase(board: Board, s: CaseSettings, powers: Record<string,
     if (!pk) continue
     const b = boxes.find(x => x.ref === f.ref)!
     const corners = boxCorners(b)
-    const edge = nearestEdge(outline, corners, b.c)
-    const atEdge = edge.dist <= (pk.kind === 'terminal' ? 4 : 2.5)
-    const what = SIDE_KINDS[pk.kind]
+    const dir = plugDir(f, pk), limit = pk.kind === 'terminal' ? 4 : 2.5
+    // in einer Ecke entscheidet die Steckrichtung, zu welcher Wand die Öffnung gehört
+    const facing = dir && nearestEdge(outline, corners, b.c, dir), faces = !!facing && facing.dist <= limit
+    const edge = faces ? facing! : nearestEdge(outline, corners, b.c)
+    const atEdge = edge.dist <= limit
+    // steht der Stecker senkrecht, wird von oben gesteckt: dann gehört die Öffnung in den Deckel
+    const upright = !dir && !pk.flat && (pk.kind === 'usb' || pk.kind === 'rj45' || pk.kind === 'jack' || pk.kind === 'xt' || pk.kind === 'connector' && !!pk.style && pk.style !== 'box' && !INTERNAL.has(pk.style))
+    const what = upright ? undefined : SIDE_KINDS[pk.kind]
+    // zeigt die Steckseite nicht zu dieser Wand, ist die Öffnung nur ein Vorschlag (die Prüfung meldet sie als ausgeschaltet)
+    const reach = !INTERNAL.has(pk.style ?? '') && (!dir || faces)
     const label0 = (k: string) => ov(k).label ?? ((pk.kind === 'terminal' ? netLabel(board, f) : '') || f.value || f.ref)
     if (what && atEdge) {
       const key = f.ref, c = ov(key).clearance ?? s.openingClearance
@@ -218,7 +240,7 @@ export function deriveCase(board: Board, s: CaseSettings, powers: Record<string,
       const ts = corners.map(p => (p.x - b.c.x) * edge.t.x + (p.y - b.c.y) * edge.t.y)
       const mid = (Math.min(...ts) + Math.max(...ts)) / 2
       openings.push({
-        key, ref: f.ref, kind: 'side', what, label: label0(key), on: ov(key).on !== false, clearance: c, strain: what === 'terminal' ? ov(key).strain === true : undefined,
+        key, ref: f.ref, kind: 'side', what, label: label0(key), on: ov(key).on ?? reach, clearance: c, strain: what === 'terminal' ? ov(key).strain === true : undefined,
         c: { x: b.c.x + edge.t.x * mid, y: b.c.y + edge.t.y * mid }, n: edge.n, t: edge.t, width: Math.max(...ts) - Math.min(...ts) + 2 * c,
         z0: b.z0 - c, z1: b.z1 + c, partTop: b.z1
       })
@@ -229,9 +251,9 @@ export function deriveCase(board: Board, s: CaseSettings, powers: Record<string,
       continue
     }
     if (b.side !== 'top') continue
-    if ((pk.kind === 'header' || pk.kind === 'socket') && atEdge) {
+    if ((pk.kind === 'header' || pk.kind === 'socket') && atEdge && !pk.flat || upright) {
       const key = f.ref, c = ov(key).clearance ?? s.openingClearance
-      openings.push({ key, ref: f.ref, kind: 'top', what: 'header', label: label0(key), on: ov(key).on !== false, clearance: c, c: b.c, hl: b.hl + c, hw: b.hw + c, rot: b.rot, z0: b.z1 + 0.2, z1: zTop + 1, partTop: b.z1 })
+      openings.push({ key, ref: f.ref, kind: 'top', what: upright ? 'connector' : 'header', label: label0(key), on: ov(key).on !== false, clearance: c, c: b.c, hl: b.hl + c, hw: b.hw + c, rot: b.rot, z0: b.z1 + 0.2, z1: zTop + 1, partTop: b.z1 })
     } else if (pk.kind === 'switch') {
       const key = f.ref, c = ov(key).clearance ?? s.openingClearance, mode = ov(key).mode === 'pass' ? 'pass' : 'cap'
       const act = Math.min(7, Math.max(2.5, Math.min(b.hl, b.hw) * 2 * 0.5))
@@ -248,7 +270,7 @@ export function deriveCase(board: Board, s: CaseSettings, powers: Record<string,
   const hot: Derived['hot'] = []
   for (const b of boxes) {
     const p = powers[b.ref] ?? 0
-    const powerKind = b.kind === 'to220' || b.kind === 'dpak' || b.kind === 'relay' || /Netzteil|SOT-?223/i.test(b.label)
+    const powerKind = b.kind === 'to220' || b.kind === 'dpak' || b.kind === 'relay' || /Netzteil|SOT-?223|Brückengleichrichter|Leistungsmodul/i.test(b.label)
     if (p >= 0.25 || (!Object.keys(powers).length && powerKind)) hot.push({ ref: b.ref, c: b.c, power: p || 1 })
   }
   if (!outline.length) warnings.push('Die Platine hat keinen Umriss.')

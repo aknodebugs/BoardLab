@@ -63,7 +63,7 @@ ok(!fanErr.short && !fanErr.clearance && !fanErr.holeCu && !fanErr.holes, 'Anbin
 ok(allOcti(fan.board), 'Zuleitungen im 45°-Raster')
 ok(fanoutPads(fan.board, gnd, { w: 0.4, via: { d: 0.6, drill: 0.3 } }).added === 0, 'zweiter Aufruf ändert nichts')
 const nr = netRules(bare)
-const all = routeAll({ ...bare, tracks: [], vias: [] }, { width: n => nr[n].trackWidth, via: { d: 0.6, drill: 0.3 }, passes: 4 })
+const all = routeAll({ ...bare, tracks: [], vias: [] }, { width: n => nr[n].width, via: { d: 0.6, drill: 0.3 }, passes: 20 })
 const ae = kinds(all.board, 'error')
 console.log(`   Alle verlegen: ${all.open} offen, ${all.passes} Durchgänge, ${all.fanout} angebunden, ${all.ms} ms; Fehler ${JSON.stringify(ae)}`)
 ok(all.open === 0 && Object.keys(ae).length === 0, 'Alle Netze verlegen: nichts offen, keine Fehler')

@@ -1,0 +1,10 @@
+// Zahl der offenen Befunde für die Punkte in der Schrittleiste, im Hintergrund: Bei großen Platinen rechnet die
+// Regelprüfung über eine Sekunde, so lange stünde sonst das Fenster (Aufruf: statusJob.ts).
+import { stepCounts, type StepCounts } from './statusJob'
+import type { Board } from '@core/model'
+
+self.onmessage = (e: MessageEvent<{ id: number; board: Board }>) => {
+  let counts: StepCounts | null = null
+  try { counts = stepCounts(e.data.board) } catch { /* unvollständige Platine: kein Punkt statt eines falschen */ }
+  ;(self as unknown as { postMessage(m: unknown): void }).postMessage({ id: e.data.id, counts })
+}

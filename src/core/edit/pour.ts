@@ -1,25 +1,27 @@
 // Kupferflächen neu füllen: aus Umriss und Regeln jeder Fläche (Board.pours) wird die Füllung (Board.zones) berechnet.
 // Ablauf je Fläche: Umriss auf die Platine beschneiden → eigene Pads freistellen und über Stege anschließen (Wärmefallen)
 // → fremdes Kupfer samt Abstand ausstanzen → zu schmale Stege entfernen → Inseln ohne Anschluss ans eigene Netz entfernen.
-import ClipperLib from 'clipper-lib'
-import type { Board, Pad, Pour, Shape, Vec2, Zone } from '../model'
-import { add, arcPoints, circlePoints, padPolygon, rotate } from '../geom'
-import { netRules } from '../rules'
+import { CL } from '../clip'
+import { isBanned, isPin, viaOn, type Board, type Footprint, type Pad, type Pour, type Shape, type Vec2, type Zone } from '../model'
+import { add, arcPoints, arcSteps, circlePoints, circleSteps, drillOutline, padOutline, rotate } from '../geom'
+import { restoreRings } from './barrels'
+import { limitsOf, netRules, pairClearance, rulesOf } from '../rules'
 import { textStrokes } from '../export/strokeFont'
+import { widestPath } from '../calc/widest'
 
 type Pt = { X: number; Y: number }
 type Path = Pt[]
 /* eslint-disable @typescript-eslint/no-explicit-any */
-const CL = ClipperLib as any
 const S = 1e4 // 1 Einheit = 0,1 µm
 
 const toP = (pts: Vec2[]): Path => { const p = pts.map(q => ({ X: Math.round(q.x * S), Y: Math.round(q.y * S) })); if (!CL.Clipper.Orientation(p)) p.reverse(); return p }
 const fromP = (p: Path): Vec2[] => p.map(q => ({ x: q.X / S, y: q.Y / S }))
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
-const circle = (c: Vec2, r: number) => circlePoints(c, r, clamp(Math.ceil(2 * Math.PI * r / 0.12), 12, 72))
+/** Abweichung der Rundungen vom Kreis; bleibt unter der Reserve von 0,004 mm, mit der die Abstände gerechnet werden */
+const ROUND = 0.003
+const circle = (c: Vec2, r: number) => circlePoints(c, r, circleSteps(r, ROUND))
 function capsule(a: Vec2, b: Vec2, r: number): Vec2[] {
   if (Math.hypot(a.x - b.x, a.y - b.y) < 1e-6) return circle(a, r)
-  const ang = Math.atan2(b.y - a.y, b.x - a.x), n = clamp(Math.ceil(Math.PI * r / 0.12), 6, 36), pts: Vec2[] = []
+  const ang = Math.atan2(b.y - a.y, b.x - a.x), n = Math.max(6, arcSteps(r, Math.PI, ROUND)), pts: Vec2[] = []
   for (let i = 0; i <= n; i++) { const t = ang + Math.PI / 2 + Math.PI * i / n; pts.push({ x: a.x + r * Math.cos(t), y: a.y + r * Math.sin(t) }) }
   for (let i = 0; i <= n; i++) { const t = ang - Math.PI / 2 + Math.PI * i / n; pts.push({ x: b.x + r * Math.cos(t), y: b.y + r * Math.sin(t) }) }
   return pts
@@ -35,13 +37,31 @@ function bool(type: 'union' | 'diff' | 'inter', subj: Path[], clip: Path[] = [])
 }
 function offset(paths: Path[], d: number): Path[] {
   if (!paths.length || Math.abs(d) < 1e-6) return paths
-  const co = new CL.ClipperOffset(2, 0.004 * S)
+  const co = new CL.ClipperOffset(2, ROUND * S)
   co.AddPaths(paths, CL.JoinType.jtRound, CL.EndType.etClosedPolygon)
   const out = new CL.Paths()
   co.Execute(out, d * S)
   return out
 }
+/**
+ * Viele Hindernisse vorab feldweise vereinigen: Der Aufwand steigt mit der Zahl der Ecken mal der Zahl gleichzeitig offener
+ * Kanten – in kleinen Feldern sind das wenige, und danach bleiben nur die Ecken, die wirklich am Rand liegen.
+ * Nur für einzelne Vielecke ohne Löcher: Ein Loch, das von seiner Außenkontur getrennt würde, gälte als gefüllt.
+ */
+function merged(paths: Path[]): Path[] {
+  if (paths.length < 300) return paths
+  const boxes = paths.map(boxOf), x0 = Math.min(...boxes.map(b => b[0])), x1 = Math.max(...boxes.map(b => b[2])), y0 = Math.min(...boxes.map(b => b[1])), y1 = Math.max(...boxes.map(b => b[3]))
+  const side = Math.max(1, Math.sqrt((x1 - x0) * (y1 - y0) / (paths.length / 60))), cells = new Map<string, Path[]>()
+  paths.forEach((p, i) => { const b = boxes[i], k = Math.floor((b[0] + b[2]) / 2 / side) + ':' + Math.floor((b[1] + b[3]) / 2 / side), l = cells.get(k); if (l) l.push(p); else cells.set(k, [p]) })
+  return [...cells.values()].flatMap(l => l.length > 1 ? bool('union', l) : l)
+}
 const area = (paths: Path[]) => paths.reduce((s, p) => s + CL.Clipper.Area(p), 0) / (S * S)
+
+/**
+ * Pad-Umriss mit Abstand rundum. Ein rechteckiges Pad bekommt runde Ecken: Mit spitzen läge die Fläche dort bis zu 41 %
+ * weiter weg als verlangt, und schmale Streifen zwischen zwei Pads gingen verloren.
+ */
+const padRoom = (p: Pad, c: number): Path => toP(padOutline(p.shape === 'rect' && !p.poly && c > 0 ? { ...p, shape: 'roundrect', rratio: 0 } : p, c))
 
 /** Kupfer einer Grafik, um grow aufgeweitet. Gefüllte Vielecke kommen roh zurück und werden vom Aufrufer aufgeweitet. */
 function shapeCopper(s: Shape, grow: number, out: Path[], raw: Path[]) {
@@ -49,7 +69,7 @@ function shapeCopper(s: Shape, grow: number, out: Path[], raw: Path[]) {
   const line = (pts: Vec2[], closed = false) => { for (let i = closed ? 0 : 1; i < pts.length; i++) out.push(toP(capsule(pts[(i + pts.length - 1) % pts.length], pts[i], r))) }
   if (s.t === 'line') line([s.a, s.b])
   else if (s.t === 'arc') line(arcPoints(s.a, s.m, s.b, 0.15))
-  else if (s.t === 'circle') { if (s.fill) out.push(toP(circle(s.c, s.r + r))); else line(circlePoints(s.c, s.r, 48), true) }
+  else if (s.t === 'circle') { if (s.fill) out.push(toP(circle(s.c, s.r + r))); else line(circlePoints(s.c, s.r), true) }
   else if (s.fill) raw.push(toP(s.pts)); else line(s.pts, true)
 }
 
@@ -64,7 +84,8 @@ function spokes(p: Pad, gap: number, width: number): Vec2[][] {
   return out
 }
 
-export interface RefillResult { board: Board; pours: number; islandsRemoved: number; ms: number }
+/** reused: so viele Flächen kamen unverändert aus dem Speicher */
+export interface RefillResult { board: Board; pours: number; islandsRemoved: number; reused: number; ms: number }
 
 /**
  * Fingerabdruck der Eingaben einer Fläche: alle Pfade Punkt für Punkt (ganzzahlig, wie Clipper sie bekommt) und die
@@ -91,7 +112,7 @@ class Print {
 interface FillMemo { print: Int32Array; polys: Vec2[][]; holes: Vec2[][][]; kept: Path[]; islands: number }
 /** zuletzt gerechnete Füllungen (Schlüssel: Kurzform des Fingerabdrucks; Treffer werden voll verglichen) */
 const fillMemo = new Map<string, FillMemo>()
-const MEMO_MAX = 48
+const MEMO_MIN = 48
 /** Gemerkte Füllungen vergessen (Vergleichstests: frisch gerechnet = aus dem Speicher) */
 export function clearFillMemo() { fillMemo.clear() }
 const sameInts = (a: Int32Array, b: Int32Array, n: number) => { if (a.length !== n) return false; for (let k = 0; k < n; k++) if (a[k] !== b[k]) return false; return true }
@@ -105,14 +126,17 @@ const boxOf = (p: Path): [number, number, number, number] => {
 
 /** Berechnet alle Kupferflächen mit Vorgabe neu. Füllungen ohne Vorgabe (freie Kupferformen) bleiben unverändert. */
 export function refillZones(board: Board): RefillResult {
-  const t0 = Date.now(), nr = netRules(board)
+  const t0 = Date.now(), rules = rulesOf(board), nr = netRules(board, rules), fab = limitsOf(rules, board), npth = fab.npthToTrack
   const pours = board.pours ?? []
-  if (!pours.length) return { board, pours: 0, islandsRemoved: 0, ms: 0 }
+  board = restoreRings(board)
+  if (!pours.length) return { board, pours: 0, islandsRemoved: 0, reused: 0, ms: 0 }
   const fixed = board.zones.filter(z => z.pour === undefined)
   const order = pours.map((_, i) => i).sort((a, b) => pours[b].priority - pours[a].priority || a - b)
   const done: { pour: Pour; paths: Path[] }[] = []
   const zones: Zone[] = []
-  let islandsRemoved = 0
+  let islandsRemoved = 0, reused = 0
+  // Alle Flächen dieser Platine im Stand vor und nach einer Änderung (Rückgängig) sollen Platz haben
+  const memoMax = Math.max(MEMO_MIN, 2 * pours.length)
   const edgeAreas = new Map<number, Path[]>()
   const boardArea = (edge: number): Path[] | null => {
     if (!board.outline.length) return null
@@ -126,9 +150,23 @@ export function refillZones(board: Board): RefillResult {
     if (pour.outline.length < 3) continue
     const foreign = (net: number) => !pour.net || net !== pour.net
     // Nie enger als die Regeln der Platine: gilt für ein Netz (oder das der Fläche) ein größerer Abstand, zählt der – mit etwas Luft für die Rundung von Bögen
-    const ruleClr = (net: number) => Math.max(nr[net]?.clearance ?? 0, nr[pour.net]?.clearance ?? 0)
+    const ruleClr = (net: number) => pairClearance(nr, net, pour.net, 0)
     const clr = (net: number) => { const own = pour.netClearance?.[net] ?? pour.clearance, need = ruleClr(net); return need > own - 0.004 ? Math.max(own, need + 0.004) : own }
-    const obstacles: Path[] = [], own: Path[] = [], gaps: Path[] = [], bridges: Path[] = []
+    // Abstand am Pad: der größere aus Netzregel und Pad – bei clearanceOnly der des Pads allein
+    const padClr = (p: Pad) => p.clearanceOnly && p.clearance ? p.clearance + 0.004 : Math.max(clr(p.net), p.clearance ?? 0)
+    // Abstand zu Bohrungen ohne Kupfer: nie unter dem, was der Fertiger verlangt; Stege nie schmaler als die Mindestbreite
+    // der Fläche – das Ausdünnen unten würde sie sonst wieder entfernen und das Pad ganz abtrennen
+    const hole = Math.max(pour.clearance, npth + 0.004), spokeW = Math.max(pour.spokeWidth, pour.minWidth + 0.004)
+    const free = clr(0) // Kupfer ohne Netz: Zeichnungen und Texte
+    // Netzbrücke: Ihr Kupfer verbindet Netze mit Absicht – für die Fläche eines dieser Netze gehört es zum eigenen Netz
+    const tied = (f: Footprint, s: Shape) => {
+      if (!f.netTie || !pour.net) return false
+      const pads = f.pads.filter(p => p.net === pour.net && isPin(p) && p.layers.includes(L)); if (!pads.length) return false
+      const cu: Path[] = []; shapeCopper(s, 0, cu, cu)
+      return bool('inter', cu, pads.map(p => toP(padOutline(p)))).length > 0
+    }
+    // rings: Hindernisse, die selbst Löcher haben können (andere Flächen)
+    const obstacles: Path[] = [], rings: Path[] = [], own: Path[] = [], gaps: Path[] = [], bridges: Path[] = []
     const rawByClr = new Map<number, Path[]>()
     const raw = (c: number) => { let a = rawByClr.get(c); if (!a) rawByClr.set(c, a = []); return a }
 
@@ -137,58 +175,75 @@ export function refillZones(board: Board): RefillResult {
       const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.15) : [t.a, t.b], f = foreign(t.net), r = t.w / 2 + (f ? clr(t.net) : 0)
       for (let k = 1; k < pts.length; k++) (f ? obstacles : own).push(toP(capsule(pts[k - 1], pts[k], r)))
     }
-    for (const v of board.vias) { const f = foreign(v.net); (f ? obstacles : own).push(toP(circle(v.at, v.d / 2 + (f ? clr(v.net) : 0)))) }
+    for (const v of board.vias) {
+      // ohne Restring auf dieser Lage: Abstand zur Hülse, nie unter dem, was der Fertiger zwischen Bohrung und Kupfer verlangt
+      if (!viaOn(v, L, board)) continue
+      const f = foreign(v.net), bare = v.bare?.includes(L)
+      ;(f ? obstacles : own).push(toP(circle(v.at, bare ? v.drill / 2 + (f ? Math.max(clr(v.net), fab.viaToTrack + 0.004) : 0) : v.d / 2 + (f ? clr(v.net) : 0))))
+    }
     for (const fp of board.footprints) {
       for (const p of fp.pads) {
-        if (p.type === 'np_thru') { obstacles.push(toP(circle(p.at, (p.drill?.d ?? Math.max(p.size.x, p.size.y)) / 2 + pour.clearance))); continue }
-        if (!p.layers.includes(L)) continue
-        if (foreign(p.net)) { obstacles.push(toP(padPolygon(p.at, p.size, p.rot, p.shape, p.rratio, Math.max(clr(p.net), p.clearance ?? 0)))); continue }
-        own.push(toP(padPolygon(p.at, p.size, p.rot, p.shape, p.rratio)))
+        if (p.type === 'np_thru') { const h = Math.max(hole, p.clearance ?? 0); obstacles.push(toP(p.drill ? drillOutline(p, h) : circle(p.at, Math.max(p.size.x, p.size.y) / 2 + h))); continue }
+        if (!p.layers.includes(L)) {
+          if (p.type === 'thru' && p.drill) { if (foreign(p.net)) obstacles.push(toP(drillOutline(p, Math.max(padClr(p), fab.pthToTrack + 0.004)))); else own.push(toP(drillOutline(p))) }
+          continue
+        }
+        if (foreign(p.net)) { obstacles.push(padRoom(p, padClr(p))); continue }
+        own.push(toP(padOutline(p)))
+        // eigene Vorgabe des Pads geht der Fläche vor (KiCad: Anbindung je Pad oder Bauteil)
+        const how = p.join?.how ?? (p.drill ? pour.connect : pour.connectSmd ?? pour.connect), gap = p.join?.gap ?? pour.thermalGap
         // Klemmen, die Strom tragen, voll anbinden: Die Stege einer Wärmefalle wären dort die Engstelle
-        if (pour.connect === 'relief' && pour.solidDrill && p.drill && p.drill.d >= pour.solidDrill - 1e-6) continue
-        if (pour.connect === 'relief') { gaps.push(toP(padPolygon(p.at, p.size, p.rot, p.shape, p.rratio, pour.thermalGap))); for (const s of spokes(p, pour.thermalGap, pour.spokeWidth)) bridges.push(toP(s)) }
-        else if (pour.connect === 'none') gaps.push(toP(padPolygon(p.at, p.size, p.rot, p.shape, p.rratio, pour.clearance)))
+        if (how === 'relief' && !p.join?.how && pour.solidDrill && p.drill && p.drill.d >= pour.solidDrill - 1e-6) continue
+        if (how === 'relief') { gaps.push(padRoom(p, gap)); for (const s of spokes(p, gap, p.join?.width ? Math.max(p.join.width, pour.minWidth + 0.004) : spokeW)) bridges.push(toP(s)) }
+        else if (how === 'none') gaps.push(padRoom(p, pour.clearance))
       }
-      for (const g of fp.graphics) if (g.layer === L) shapeCopper(g.shape, pour.clearance, obstacles, raw(pour.clearance))
+      for (const g of fp.graphics) if (g.layer === L) { if (tied(fp, g.shape)) shapeCopper(g.shape, 0, own, own); else shapeCopper(g.shape, free, obstacles, raw(free)) }
     }
-    for (const g of board.graphics) if (g.layer === L) shapeCopper(g.shape, pour.clearance, obstacles, raw(pour.clearance))
+    for (const g of board.graphics) if (g.layer === L) shapeCopper(g.shape, free, obstacles, raw(free))
     for (const t of [...board.texts, ...board.footprints.flatMap(f => f.texts)]) {
       if (t.layer !== L) continue
       const st = textStrokes(t)
-      for (const l of st.lines) for (let k = 1; k < l.length; k++) obstacles.push(toP(capsule(l[k - 1], l[k], st.width / 2 + pour.clearance)))
+      for (const l of st.lines) for (let k = 1; k < l.length; k++) obstacles.push(toP(capsule(l[k - 1], l[k], st.width / 2 + free)))
+      if (st.areas.length) raw(free).push(...st.areas.map(toP))
     }
     for (const z of fixed) {
       if (z.layer !== L || !z.filled) continue
-      if (foreign(z.net)) raw(clr(z.net)).push(...z.polys.map(toP)); else own.push(...z.polys.map(toP))
+      const cu = zoneCopper(z)
+      if (foreign(z.net)) raw(clr(z.net)).push(...cu); else own.push(...cu)
     }
     for (const d of done) {
       if (d.pour.layer !== L) continue
-      if (foreign(d.pour.net)) raw(clr(d.pour.net)).push(...d.paths); else { obstacles.push(...d.paths); own.push(...d.paths) }
+      if (foreign(d.pour.net)) raw(clr(d.pour.net)).push(...d.paths); else { rings.push(...d.paths); own.push(...d.paths) }
     }
-    const outline = [toP(pour.outline)], ba = boardArea(pour.edgeClearance), cutouts = (board.pourCutouts ?? []).filter(c => c.layer === L || c.layer === '*').map(c => toP(c.poly))
+    const outline = [toP(pour.outline)], ba = boardArea(pour.edgeClearance), cutouts = (board.pourCutouts ?? []).filter(c => (c.layer === L || c.layer === '*') && c.poly.length >= 3 && isBanned(c, 'pour')).map(c => toP(c.poly))
+    // Was die Fläche nicht erreicht, ändert sie nicht – große Platinen haben viele kleine Flächen
+    const [bx0, by0, bx1, by1] = boxOf(outline[0]), reach = (l: Path[], m = 0) => { let k = 0; for (const p of l) { const q = boxOf(p); if (q[0] - m <= bx1 && q[2] + m >= bx0 && q[1] - m <= by1 && q[3] + m >= by0) l[k++] = p } l.length = k }
+    for (const l of [cutouts, obstacles, gaps, bridges, own]) reach(l)
+    for (const [c, l] of rawByClr) { reach(l, c * S + 1); if (!l.length) rawByClr.delete(c) }
     // schon einmal mit genau diesen Eingaben gefüllt? Dann dasselbe Ergebnis ohne neue Rechnung
     const pr = new Print()
-    pr.f.push(pour.minWidth, pour.net ? 1 : 0, pour.removeIslands ? 1 : 0, ba ? 1 : 0)
-    for (const ps of [outline, ba ?? [], cutouts, gaps, bridges, obstacles, own]) pr.paths(ps)
+    pr.f.push(pour.minWidth, pour.net ? 1 : 0, pour.removeIslands ? 1 + (pour.islandMin ?? 0) : 0, ba ? 1 : 0)
+    for (const ps of [outline, ba ?? [], cutouts, gaps, bridges, obstacles, rings, own]) pr.paths(ps)
     for (const [c, paths] of rawByClr) { pr.f.push(c); pr.paths(paths) }
     const key = pr.ok ? pr.key() : null, hit = key !== null ? fillMemo.get(key) : undefined
     if (hit && sameInts(hit.print, pr.i, pr.n)) {
       fillMemo.delete(key!); fillMemo.set(key!, hit) // zuletzt genutzt: bleibt am längsten
-      islandsRemoved += hit.islands
+      islandsRemoved += hit.islands; reused++
       done.push({ pour, paths: hit.kept })
       if (hit.polys.length) zones.push({ layer: L, net: pour.net, polys: hit.polys, holes: hit.holes, filled: true, pour: idx })
       continue
     }
     const islands0 = islandsRemoved
 
-    for (const [c, paths] of rawByClr) obstacles.push(...offset(bool('union', paths), c))
+    // etwas weiter, weil die Sehnen der Rundungen bis zu ROUND innen liegen und das Ausdünnen unten noch einmal so viel zugibt
+    for (const [c, paths] of rawByClr) rings.push(...offset(bool('union', paths), c + ROUND))
 
     let fill: Path[] = outline
     if (ba) fill = bool('inter', fill, ba)
     fill = bool('diff', fill, cutouts)
     const region = fill
     if (gaps.length) { fill = bool('diff', fill, gaps); fill = bool('union', [...fill, ...bool('inter', bridges, region)]) }
-    fill = bool('diff', fill, obstacles)
+    fill = bool('diff', fill, [...merged(obstacles), ...rings])
     if (pour.minWidth > 0) fill = offset(offset(fill, -pour.minWidth / 2), pour.minWidth / 2)
 
     // Inseln: Außenkontur mit ihren Löchern; behalten wird, was das eigene Netz berührt
@@ -204,7 +259,7 @@ export function refillZones(board: Board): RefillResult {
         const hs: Path[] = ch.Childs().map((h: any) => h.Contour())
         const island: Path[] = [ch.Contour(), ...hs]
         if (Math.abs(area(island)) < 0.01) { islandsRemoved++; for (const h of ch.Childs()) walk(h); continue }
-        if (pour.net && pour.removeIslands && touchArea(island) < 1e-4) islandsRemoved++
+        if (pour.net && pour.removeIslands && !(pour.islandMin !== undefined && Math.abs(area(island)) >= pour.islandMin) && touchArea(island) < 1e-4) islandsRemoved++
         else { polys.push(fromP(ch.Contour())); holes.push(hs.map(fromP)); kept.push(...island) }
         for (const h of ch.Childs()) walk(h)
       }
@@ -218,11 +273,45 @@ export function refillZones(board: Board): RefillResult {
     done.push({ pour, paths: kept })
     if (key !== null) {
       fillMemo.set(key, { print: pr.i.slice(0, pr.n), polys, holes, kept, islands: islandsRemoved - islands0 })
-      while (fillMemo.size > MEMO_MAX) fillMemo.delete(fillMemo.keys().next().value!)
+      while (fillMemo.size > memoMax) fillMemo.delete(fillMemo.keys().next().value!)
     }
     if (polys.length) zones.push({ layer: L, net: pour.net, polys, holes, filled: true, pour: idx })
   }
-  return { board: { ...board, zones: [...fixed, ...zones] }, pours: order.length, islandsRemoved, ms: Date.now() - t0 }
+  return { board: { ...board, zones: [...fixed, ...zones] }, pours: order.length, islandsRemoved, reused, ms: Date.now() - t0 }
+}
+
+/**
+ * Reihenfolge der Flächen nach den Füllungen, die in der Datei stehen: Überlappen sich die Umrisse zweier Flächen und liegt
+ * dort nur das Kupfer der einen Fläche, wurde sie zuerst gefüllt. Manche Dateien nennen eine andere Reihenfolge als die,
+ * in der wirklich gefüllt wurde – beim Neufüllen verdrängte die eine Fläche dann die andere und trennte ihr Netz auf.
+ * Für Importe: Widerspricht nichts, kommen die Flächen unverändert zurück, sonst mit neuer `priority`.
+ */
+export function orderByFills(pours: Pour[], zones: Zone[]): Pour[] {
+  const loops = pours.map(p => p.outline.length >= 3 ? toP(p.outline) : null), boxes = loops.map(l => l && boxOf(l)), copper = new Map<number, Path[]>()
+  const cu = (i: number) => { let c = copper.get(i); if (!c) copper.set(i, c = zones.filter(z => z.pour === i && z.filled).flatMap(zoneCopper)); return c }
+  const before = (i: number, j: number) => pours[i].priority > pours[j].priority || (pours[i].priority === pours[j].priority && i < j)
+  const after: number[][] = pours.map(() => []), waits = pours.map(() => 0)
+  let wrong = false
+  for (let i = 0; i < pours.length; i++) for (let j = i + 1; j < pours.length; j++) {
+    const a = boxes[i], b = boxes[j]
+    if (!a || !b || pours[i].layer !== pours[j].layer || a[0] > b[2] || a[2] < b[0] || a[1] > b[3] || a[3] < b[1]) continue
+    const both = bool('inter', [loops[i]!], [loops[j]!])
+    if (area(both) < 0.5) continue
+    const x = area(bool('inter', cu(i), both)), y = area(bool('inter', cu(j), both)), first = x > y ? i : j, second = x > y ? j : i
+    // nur, wo es eindeutig ist: Teilen sich beide die Überlappung, kann auch eine dritte Fläche dazwischen liegen
+    if (Math.max(x, y) < 0.3 || Math.min(x, y) > 0.1 * Math.max(x, y)) continue
+    after[first].push(second); waits[second]++
+    if (!before(first, second)) wrong = true
+  }
+  if (!wrong) return pours
+  // der Reihe nach die Fläche, vor der keine andere mehr kommen muss; sonst zählt die Vorgabe der Datei (auch bei einem Ringschluss)
+  const open = new Set(pours.keys()), rank: number[] = []
+  while (open.size) {
+    const list = [...open], free = list.filter(i => waits[i] <= 0), next = (free.length ? free : list).reduce((m, i) => before(i, m) ? i : m)
+    open.delete(next); rank[next] = pours.length - open.size
+    for (const k of after[next]) waits[k]--
+  }
+  return pours.map((p, i) => ({ ...p, priority: -rank[i] }))
 }
 
 /**
@@ -246,14 +335,13 @@ export function freeWidthNet(board: Board, net: number, layer: string, extra: Ve
     if (z.net !== net || z.layer !== layer || !z.filled) continue
     z.polys.forEach((p, i) => { base = [...base, ...bool('diff', [toP(p)], (z.holes?.[i] ?? []).map(toP))] })
   }
-  if (!base.length) return 0
-  // nur die Umgebung der beiden Anschlüsse zählt (60 mm ringsum) – eine Massefläche über die ganze Platine mit allen
-  // Aussparungen zu schrumpfen kostet sonst Sekunden je Messung
-  const pts = [...from, ...to].flat(), m = 60
-  const x0 = Math.min(...pts.map(q => q.x)) - m, y0 = Math.min(...pts.map(q => q.y)) - m, x1 = Math.max(...pts.map(q => q.x)) + m, y1 = Math.max(...pts.map(q => q.y)) + m
-  return freeWidthOf(bool('inter', bool('union', base), [toP([{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }])]), from, to, max)
+  return base.length ? freeWidthOf(bool('union', base), from, to, max) : 0
 }
-function freeWidthOf(base: Path[], from: Vec2[][], to: Vec2[][], max: number): number {
+/** slow: nur mit dem Schrumpfen rechnen (Vergleich in den Tests); sonst dient es nur für Fälle, die widestPath offen lässt */
+export function freeWidthOf(base: Path[], from: Vec2[][], to: Vec2[][], max: number, slow = false): number {
+  if (!base.length) return 0
+  const est: { w?: number; lo: number; hi: number } = slow ? { lo: 0, hi: max } : widestPath(base.map(fromP), from, to, max)
+  if (est.w === max) return max
   const A = bool('union', from.map(toP)), B = bool('union', to.map(toP))
   const fits = (w: number): boolean => {
     const er = offset(base, -w / 2)
@@ -276,12 +364,32 @@ function freeWidthOf(base: Path[], from: Vec2[][], to: Vec2[][], max: number): n
     walk(tree)
     return hit
   }
-  let lo = 0.02, hi = max
-  if (!fits(lo)) return 0
-  if (fits(hi)) return hi
-  for (let i = 0; i < 12; i++) { const m = (lo + hi) / 2; if (fits(m)) lo = m; else hi = m }
+  // Gegenprobe an der ganzen Fläche: Liegen zwei fast gleich enge Stellen hintereinander, kann das Raster die falsche
+  // gewählt haben (nebeneinander: höchstens drei Zellen zu wenig, also auf der sicheren Seite)
+  if (est.w !== undefined && fits(est.w - 0.01)) return Math.round(est.w * 100) / 100
+  let lo = Math.max(0.02, est.lo), hi = Math.min(max, Math.max(est.w ?? est.hi, 0.04))
+  if (!fits(lo)) { if (lo <= 0.02 || !fits(0.02)) return 0; hi = lo; lo = 0.02 }
+  while (fits(hi)) { if (hi >= max) return max; lo = hi; hi = Math.min(max, 2 * hi) }
+  while (hi - lo > 0.005) { const m = (lo + hi) / 2; if (fits(m)) lo = m; else hi = m }
   return Math.round(lo * 100) / 100
 }
+
+/** Kupfer einer Füllung ohne ihre Löcher */
+function zoneCopper(z: Zone): Path[] {
+  return z.polys.flatMap((p, i) => { const h = (z.holes?.[i] ?? []).filter(l => l.length >= 3); return p.length < 3 ? [] : h.length ? bool('diff', [toP(p)], h.map(toP)) : [toP(p)] })
+}
+/** Wie viel Kupfer (mm²) einer Fläche in einem Bereich liegt; tol = am Rand erlaubte Überdeckung (gerundete Bögen) */
+export function fillInside(z: Zone, poly: Vec2[], tol = 0.02): number {
+  const a = offset([toP(poly)], -tol)
+  if (!a.length) return 0
+  // nur Teilflächen und Löcher rechnen, die in die Nähe des Bereichs reichen
+  const [x0, y0, x1, y1] = loopBox(poly), near = (l: Vec2[]) => { const b = loopBox(l); return b[0] <= x1 && b[2] >= x0 && b[1] <= y1 && b[3] >= y0 }
+  const at = z.polys.flatMap((p, i) => near(p) ? [i] : [])
+  if (!at.length) return 0
+  return Math.abs(area(bool('inter', zoneCopper({ ...z, polys: at.map(i => z.polys[i]), ...(z.holes ? { holes: at.map(i => (z.holes![i] ?? []).filter(near)) } : {}) }), a)))
+}
+const boxMemo = new WeakMap<Vec2[], [number, number, number, number]>()
+const loopBox = (l: Vec2[]) => { let b = boxMemo.get(l); if (!b) { b = [Infinity, Infinity, -Infinity, -Infinity]; for (const p of l) { if (p.x < b[0]) b[0] = p.x; if (p.y < b[1]) b[1] = p.y; if (p.x > b[2]) b[2] = p.x; if (p.y > b[3]) b[3] = p.y } boxMemo.set(l, b) } return b }
 
 /** Kupferflächen einer Lage als bereinigte Pfade (Löcher abgezogen). */
 function zonePaths(board: Board, layer: string, onlyPours: boolean): Path[] {

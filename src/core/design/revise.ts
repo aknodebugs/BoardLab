@@ -676,6 +676,10 @@ function applySeg(r: Requirements, seg: Seg, ctx?: Ctx): Requirements {
     if (v !== undefined) setCount(out, ck, v)
   }
   if (p.known.includes('motorVoltage')) out.motorVoltage = p.req.motorVoltage
+  if (p.known.includes('motorCurrent') && !less) out.motorCurrent = p.req.motorCurrent
+  if (p.known.includes('loadVoltage') && !less) out.loadVoltage = p.req.loadVoltage
+  // „Trafo 24 V AC" im Nachtrag hält den Plan an wie im Auftrag; eine neue Gleichspannungsquelle löst das auf
+  if (p.known.includes('acInput') && !less) out.acInput = p.req.acInput; else if (powered) delete out.acInput
   // Strom je Last: ausdrücklich genannt gilt (beim Dazunehmen nie kleiner als bisher); die Annahme „Relaisspule 0,2 A"
   // nur, wenn es vorher keine Lasten gab
   const amp = AMP.test(text)
@@ -773,10 +777,17 @@ export function diffRequirements(a: Requirements, b: Requirements): string[] {
     if (b.loadCurrent) out.push(`Strom je Last: ${de(b.loadCurrent)} A`)
     else if (b.features.includes('load')) out.push(`Strom je Last: ${de(a.loadCurrent!)} A → nicht angegeben (geplant mit 0,5 A)`)
   }
-  if ((a.motorVoltage ?? 0) !== (b.motorVoltage ?? 0) && b.motorVoltage) out.push(`Motorspannung: ${de(b.motorVoltage)} V`)
+  // auch eine Angabe, die wegfällt, ist eine Änderung – sonst baut der Entwurf anders, ohne dass es jemand liest
+  if ((a.motorVoltage ?? 0) !== (b.motorVoltage ?? 0) && b.features.includes('motor')) out.push(b.motorVoltage ? `Motorspannung: ${de(b.motorVoltage)} V` : `Motorspannung: ${de(a.motorVoltage!)} V → nicht angegeben (die Motoren laufen aus dem Eingang)`)
+  if ((a.motorCurrent ?? 0) !== (b.motorCurrent ?? 0) && b.features.includes('motor')) out.push(b.motorCurrent ? `Strom je Motor: ${de(b.motorCurrent)} A` : `Strom je Motor: ${de(a.motorCurrent!)} A → nicht angegeben`)
+  if (a.acInput !== b.acInput) out.push(b.acInput === undefined ? '− Wechselspannung am Eingang (jetzt Gleichspannung)' : `+ Wechselspannung am Eingang${b.acInput ? ` (${de(b.acInput)} V AC)` : ''} – noch nicht baubar`)
+  if ((a.loadVoltage ?? 0) !== (b.loadVoltage ?? 0) && b.features.includes('load')) out.push(b.loadVoltage ? `Spannung der Lasten: ${de(b.loadVoltage)} V` : `Spannung der Lasten: ${de(a.loadVoltage!)} V → nicht angegeben (Eingangsspannung)`)
   if (a.qty !== b.qty) out.push(`Stückzahl: ${a.qty} → ${b.qty}`)
   if ((a.board.layers ?? 2) !== (b.board.layers ?? 2)) out.push(`Lagen: ${a.board.layers ?? 2} → ${b.board.layers ?? 2}`)
-  if ((a.board.w ?? 0) !== (b.board.w ?? 0) || (a.board.h ?? 0) !== (b.board.h ?? 0)) if (b.board.w && b.board.h) out.push(`Platinengröße: ${de(b.board.w)} × ${de(b.board.h)} mm`)
+  if ((a.board.w ?? 0) !== (b.board.w ?? 0) || (a.board.h ?? 0) !== (b.board.h ?? 0)) {
+    const size = (x: Requirements['board']) => x.w || x.h ? `${x.w ? de(x.w) : 'offen'} × ${x.h ? de(x.h) : 'offen'} mm` : ''
+    out.push(size(b.board) ? `Platinengröße: ${size(b.board)}` : `Platinengröße: ${size(a.board)} → nicht vorgegeben (richtet sich nach den Bauteilen)`)
+  }
   for (const m of b.missing ?? []) if (!a.missing?.includes(m)) out.push(`noch nicht baubar: ${m}`)
   for (const m of a.missing ?? []) if (!b.missing?.includes(m)) out.push(`− ${missingLabel(m)} (war noch nicht baubar, entfällt)`)
   return out
@@ -835,7 +846,7 @@ export const REVISE_SCHEMA: object = (() => {
       extras: { type: 'array', items: { type: 'string', enum: EXTRAS }, description: 'gewählte Ergänzungen aus dem Baukasten' },
       missing: { type: 'array', items: { type: 'string' }, description: 'Gewünschtes, das der Baukasten nicht bauen kann – je ein Satz' }
     },
-    required: [...base.required, 'extras', 'missing']
+    required: [...new Set([...base.required, 'extras', 'missing'])]   // missing steht schon in der Grundform – doppelt wäre das Schema ungültig
   }
 })()
 

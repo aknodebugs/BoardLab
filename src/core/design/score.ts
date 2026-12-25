@@ -1,7 +1,9 @@
 // Bewertung eines Entwurfs (Phase 6): harte Sperren, Punkte 0–100 und konkrete Hinweise.
 // Nur vorhandene Prüfungen zusammengeführt – keine eigene Geometrie. Punkte gleiten, damit die
 // Verbesserungsrunden (Phase 7) auch kleine Fortschritte sehen und den besseren Stand behalten.
-import type { Board } from '../model'
+// Punkte gibt es nur für Geprüftes: Was nicht zu prüfen war oder abbrach, zählt 0 und steht in `coverage` – nie als
+// geschenkte Punkte. Eine verletzte Sperre halbiert die Gesamtzahl, damit die Zahl allein nie gut aussieht.
+import { isPin, type Board } from '../model'
 import { runDrc, DRC_LABEL, type DrcKind, type Violation } from '../drc'
 import { checkLayout } from '../edit/copper'
 import { footprintBox } from '../edit/edit'
@@ -12,15 +14,34 @@ import { orderCheck, assemblyKind, type OrderLevel, type OrderItem } from '../ex
 import { lcscOf } from '../export/jlc'
 import { priceEstimate, type BoardPrice } from '../export/price'
 import { analyzeEmc, type EmcResult, type DecapInfo } from '../emc/analyze'
+import { DECAP_MAX_MM } from '../emc/decoupling'
 import { railVoltage } from '../parts/resolve'
 import { isPlane } from '../stackup'
-import { trackLoads } from '../current/ampacity'
+import { trackLoads, type ViaFlowInput } from '../current/ampacity'
 import { findPowerStage, pathText, powerPaths, stageCooling } from './powerStage'
 import { DT_MAX, pfetRth } from './loads'
 import { netStats } from '../checks'
+import { GND_RE } from '../netNames'
 
-export interface ScorePart { key: string; label: string; points: number; max: number; detail: string }
-export interface DesignScore { score: number; grade: 'bestellfertig' | 'fast fertig' | 'nicht fertig'; gates: { ok: boolean; title: string; detail: string }[]; parts: ScorePart[]; hints: string[]; facts: Record<string, number> }
+export interface ScorePart {
+  key: string; label: string; points: number; max: number; detail: string
+  /** Punkte von max, hinter denen keine Prüfung steht (nichts zu prüfen, keine Angabe, abgebrochen) – sie sind nicht vergeben */
+  open: number
+  /** Die Rechnung hätte laufen müssen, lief aber nicht (abgebrochen oder ausgelassen) – so nie „bestellfertig" */
+  failed?: true
+}
+export interface ScoreGate { ok: boolean; title: string; detail: string; /** false: nicht geprüft – auch ok = true heißt dann nicht „in Ordnung" */ checked?: false }
+/** Prüfabdeckung: zu wie vielen der 100 Punkte es eine Prüfung gab, und was fehlt */
+export interface ScoreCoverage { checked: number; open: string[]; text: string }
+export interface DesignScore {
+  /** 0–100; mit verletzter Sperre die halbe Punktsumme, also höchstens 50 */
+  score: number
+  /** Summe der Teilpunkte vor den Sperren */
+  sum: number
+  grade: 'bestellfertig' | 'fast fertig' | 'nicht fertig'; gates: ScoreGate[]; parts: ScorePart[]; hints: string[]; facts: Record<string, number>; coverage: ScoreCoverage
+}
+/** Anteil der Punktsumme, der mit einer verletzten Sperre bleibt. Halbiert statt gedeckelt: Verbesserungen bleiben sichtbar. */
+export const BLOCKED_FACTOR = 0.5
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v))
 const r1 = (v: number) => Math.round(v * 10) / 10
@@ -32,9 +53,6 @@ const refSort = (a: string, b: string) => a.localeCompare(b, undefined, { numeri
 export const EMC_MAX_TRACKS = 20000
 /** Feste Bezugsstückzahl für den Preisanteil der Punkte – sonst würde eine größere Bestellung den Entwurf schlechter machen */
 export const PRICE_REF_QTY = 5
-/** Abblockkondensator: Ziel unter 3 mm; ein Hinweis kommt ab 4 mm (wie die Info-Stufe der EMV-Prüfung) */
-export const DECAP_TARGET_MM = 3, DECAP_HINT_MM = 4
-const GND_RE = /^(GND|AGND|DGND|PGND|SGND|VSS|0V|EARTH|MASSE)/i
 const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** DRC-Verstöße nach Art gruppiert, häufigste zuerst (ein Durchlauf, keine Array-Kopien je Element) */
@@ -75,31 +93,38 @@ export function priceCause(board: Board, p: BoardPrice): string {
   return causes.length ? causes.join('; ') : p.note
 }
 
-/** Bestellampel ohne die Punkte, die schon eigene Sperren oder Teilwertungen haben (sonst doppelt gezählt) */
-export function ampelItems(items: OrderItem[], pinoutTitles: Iterable<string> = []): OrderItem[] {
-  const pin = new Set(pinoutTitles)
-  return items.filter(i => !/LCSC/.test(i.title) && !/^Regelprüfung/.test(i.title) && !/^Fertigungsdaten gesperrt/.test(i.title) && !/^Leiterbahnen zu schmal|^Strom je Leiterbahn/.test(i.title) && !pin.has(i.title))
+/**
+ * Bestellampel ohne die Punkte, die schon eigene Sperren oder Teilwertungen haben (sonst doppelt gezählt). Erkannt an
+ * Bereich und Kennung, nicht am Text: In diesen Bereichen sind Zeilen ohne Kennung Regelprüfung und Fertigungsdaten.
+ */
+export function ampelItems(items: OrderItem[]): OrderItem[] {
+  const own = new Set(['drc-warn', 'no-lcsc', 'review-pinout', 'unchecked'])
+  return items.filter(i => i.id ? !own.has(i.id) && i.area !== 'current' : !['outline', 'data', 'connections', 'rules', 'current'].includes(i.area ?? ''))
 }
 
-export const decapHint = (d: DecapInfo) => `${d.cap} näher an ${d.ref} setzen (${de(d.distance)} mm, Ziel unter ${DECAP_TARGET_MM} mm).`
+/** Hinweis zu einem Kondensator, den die EMV-Prüfung beanstandet; Grenze wie dort */
+export const decapHint = (d: DecapInfo) => d.bulkOnly ? `100 nF Keramik direkt an ${d.ref} (${d.rail}) setzen – dort sitzt nur ${d.cap}.`
+  : `${d.cap} näher an ${d.ref} setzen (${de(d.distance)} mm ${d.routed === false ? 'Luftlinie' : 'im Kupfer'}, höchstens ${DECAP_MAX_MM} mm).`
 
-/** EMV-Anteil (10 Punkte). Nicht berechnet oder fehlgeschlagen = neutral 5 Punkte, mit eigenem Text je Fall. */
+/** EMV-Anteil (10 Punkte). Nicht berechnet, abgebrochen oder ohne Signalbahnen = 0 Punkte, mit eigenem Text je Fall. */
 export function scoreEmc(board: Board, open: number, o: { maxTracks?: number; analyze?: (b: Board) => EmcResult } = {}) {
   const maxTracks = o.maxTracks ?? EMC_MAX_TRACKS, analyze = o.analyze ?? analyzeEmc
   const hints: { w: number; text: string }[] = []
   const hint = (w: number, text: string) => hints.push({ w, text })
-  const NEUTRAL = 5
-  let emc: EmcResult | undefined, status: 'ok' | 'skipped' | 'failed' = 'ok', points = 0, detail = ''
-  if (board.tracks.length > maxTracks) { status = 'skipped'; points = NEUTRAL; detail = `nicht berechnet: ${board.tracks.length} Bahnen (Grenze ${maxTracks}) – neutral mit ${NEUTRAL} Punkten bewertet` }
+  let emc: EmcResult | undefined, status: 'ok' | 'skipped' | 'failed' | 'none' = 'ok', points = 0, detail = ''
+  if (board.tracks.length > maxTracks) {
+    status = 'skipped'; detail = `nicht geprüft: ${board.tracks.length} Bahnen (Grenze ${maxTracks}) – keine Punkte`
+    hint(10, `EMV nicht berechnet (über ${maxTracks} Bahnen) – die Platine im Schritt EMV prüfen.`)
+  }
   else try { emc = analyze(board) } catch (e) {
-    status = 'failed'; points = NEUTRAL
-    detail = `Berechnung fehlgeschlagen (${e instanceof Error ? e.message : String(e)}) – neutral mit ${NEUTRAL} Punkten bewertet`
-    hint(1, 'EMV-Berechnung fehlgeschlagen – die EMV-Punkte sind nur geschätzt; Platine im Reiter EMV prüfen.')
+    status = 'failed'
+    detail = `nicht geprüft: Berechnung fehlgeschlagen (${e instanceof Error ? e.message : String(e)}) – keine Punkte`
+    hint(10, 'EMV-Berechnung fehlgeschlagen – dafür gibt es keine Punkte; Platine im Schritt EMV prüfen.')
   }
   if (emc) {
     if (emc.totalLength <= 0) {
-      // ohne Bahnen nichts zu bewerten – nur geschenkt, wenn auch nichts offen ist (alles über Flächen)
-      points = open ? 0 : 10; detail = open ? 'noch keine Bahnen' : 'keine Signalbahnen'
+      // ohne Signalbahnen (noch nicht verlegt oder alles über Flächen) gibt es weder Bezug noch Schleifen zu messen
+      status = 'none'; detail = open ? 'nicht geprüft: noch keine Bahnen' : 'nicht geprüft: keine Signalbahnen'
     } else {
       const refFrac = clamp01(1 - emc.unrefLength / emc.totalLength)
       const loopFrac = emc.loopArea > 0 ? clamp01(emc.loopIdeal / emc.loopArea) : 1
@@ -112,12 +137,12 @@ export function scoreEmc(board: Board, open: number, o: { maxTracks?: number; an
       const loops = [...emc.nets].filter(n => n.loopArea > n.loopIdeal * 3 && n.loopArea > 20).sort((a, b) => (b.loopArea - b.loopIdeal) - (a.loopArea - a.loopIdeal)).slice(0, 3)
       if (loops.length) hint(4 * (1 - Math.sqrt(loopFrac)), `Große Stromschleifen: ${loops.map(n => `${clean(n.name)} ${de(n.loopArea, 0)} mm²`).join(', ')} – Rückweg direkt unter der Bahn, Lagenwechsel mit GND-Via daneben.`)
     }
-    for (const d of emc.decaps.filter(d => d.cap && d.distance > DECAP_HINT_MM).slice(0, 3)) hint(1, decapHint(d))
+    for (const d of emc.decaps.filter(d => d.cap && d.level === 'warn').slice(0, 3)) hint(1, decapHint(d))
   }
   return { emc, status, points, detail, hints }
 }
 
-export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High-Side-Schalter (W) aus dem Plan – dann wird die Erwärmung mit der wirklichen Kühlfläche geprüft */ switchLoss?: number } = {}): DesignScore {
+export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High-Side-Schalter (W) aus dem Plan – dann wird die Erwärmung mit der wirklichen Kühlfläche geprüft */ switchLoss?: number; /** gerechnete Ströme je Via aus „Strom & Wärme" – sonst gilt der ganze Netzstrom je Via-Verbund */ flows?: ViaFlowInput } = {}): DesignScore {
   const qty = o.qty ?? 5
   const gates: DesignScore['gates'] = []
   const parts: ScorePart[] = []
@@ -139,15 +164,20 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   const nlIssues = board.schematic ? buildNetlist(board.schematic).issues : []
   const trackLen = stats.reduce((s, n) => s + n.length, 0)
   const vias = board.vias.length
+  const copper = board.tracks.length + vias + board.zones.length, pins = board.footprints.some(f => f.pads.some(isPin))
 
   // ---------- Harte Sperren ----------
   const openNets = [...new Set(layout.airwires.map(a => a.net))].map(netName).sort()
-  gates.push({ ok: open === 0, title: 'Alle Verbindungen verlegt', detail: open ? `${open} offene Verbindung${open === 1 ? '' : 'en'} in ${list(openNets)}` : `${connections} Verbindungen geschlossen` })
+  // ohne Netze lässt sich weder eine offene Verbindung noch ein Kurzschluss feststellen – das ist kein „verlegt"
+  if (!connections && !open) {
+    gates.push({ ok: false, checked: false, title: 'Alle Verbindungen verlegt', detail: 'nicht prüfbar: Kein Netz verbindet zwei Anschlüsse' })
+    hint(100, 'Die Platine enthält keine Verbindungen – ob etwas fehlt oder kurzgeschlossen ist, lässt sich nicht prüfen.')
+  } else gates.push({ ok: open === 0, title: 'Alle Verbindungen verlegt', detail: open ? `${open} offene Verbindung${open === 1 ? '' : 'en'} in ${list(openNets)}` : `${connections} Verbindungen geschlossen` })
   if (open) hint(100, `Offene Verbindungen verlegen (${open}): ${list(openNets)} – Autorouter erneut laufen lassen, Platine vergrößern oder 4 Lagen.`)
 
   const drcShorts = drc.violations.filter(v => v.kind === 'short')
   const nShort = Math.max(shorts.length, drcShorts.length)
-  gates.push({ ok: nShort === 0, title: 'Keine Kurzschlüsse', detail: nShort ? (shorts[0]?.what ?? drcShorts[0].text) + (nShort > 1 ? ` (+${nShort - 1})` : '') : 'keine Kupferberührung fremder Netze' })
+  gates.push({ ok: nShort === 0, ...(!connections && !nShort ? { checked: false as const } : {}), title: 'Keine Kurzschlüsse', detail: !connections && !nShort ? 'nicht prüfbar ohne Netze' : nShort ? (shorts[0]?.what ?? drcShorts[0].text) + (nShort > 1 ? ` (+${nShort - 1})` : '') : 'keine Kupferberührung fremder Netze' })
   if (nShort) hint(100, `Kurzschluss beheben: ${shorts.length ? list(shorts.map(s => `${s.what} (${s.layer})`), 3) : list(drcShorts.map(v => v.text), 3)}.`)
 
   // offen und Kurzschluss haben eigene Sperren – hier nur die übrigen Fehlerarten, sonst doppelt gezählt
@@ -165,7 +195,7 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   for (const f of pinBad.slice(0, 3)) hint(100, `${f.title} – ${(f.refs ?? []).join(', ')}: Symbol mit passender Pin-Reihenfolge wählen.`)
 
   const nlErr = nlIssues.filter(i => i.level === 'error')
-  gates.push({ ok: nlErr.length === 0, title: 'Netzliste fehlerfrei', detail: !board.schematic ? 'kein Schaltplan – nicht geprüft' : nlErr.length ? list(nlErr.map(i => i.text), 3) : `${nlIssues.length} Hinweis${nlIssues.length === 1 ? '' : 'e'}, keine Fehler` })
+  gates.push({ ok: nlErr.length === 0, ...(board.schematic ? {} : { checked: false as const }), title: 'Netzliste fehlerfrei', detail: !board.schematic ? 'kein Schaltplan – nicht geprüft' : nlErr.length ? list(nlErr.map(i => i.text), 3) : `${nlIssues.length} Hinweis${nlIssues.length === 1 ? '' : 'e'}, keine Fehler` })
   for (const i of nlErr.slice(0, 3)) hint(100, `Schaltplan: ${i.text}.`)
 
   gates.push({ ok: blockers.length === 0, title: 'Fertigungsdaten erzeugbar', detail: blockers.length ? blockers[0] : 'Gerber und Bohrdaten möglich' })
@@ -190,21 +220,24 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
 
   // ---------- Punkte ----------
   // 1 Vollständig verlegt (30): Anteil geschlossener Verbindungen
-  const routedFrac = connections ? clamp01(1 - open / connections) : 1
-  parts.push({ key: 'routed', label: 'Vollständig verlegt', max: 30, points: 30 * routedFrac, detail: `${connections - Math.min(open, connections)} von ${connections} Verbindungen` })
+  const routedFrac = connections ? clamp01(1 - open / connections) : 0
+  parts.push({ key: 'routed', label: 'Vollständig verlegt', max: 30, points: 30 * routedFrac, open: connections ? 0 : 30, detail: connections ? `${connections - Math.min(open, connections)} von ${connections} Verbindungen` : 'nicht geprüft: keine Verbindungen vorhanden' })
 
   // 2 DRC sauber (20): jeder Fehler kostet 20 %, jeder Hinweis 3 % – multiplikativ, damit viele Fehler nicht ins Negative laufen
-  // Eine leere Platine besteht die Regelprüfung trivial: nur die Hälfte fest, der Rest wächst mit dem Verlegungsgrad
-  const routedW = 0.5 + 0.5 * routedFrac
+  // Unverlegtes Kupfer besteht die Regelprüfung trivial – die Punkte wachsen darum mit dem Verlegungsgrad. Ohne Netze sind
+  // Abstände zwischen Netzen und Kurzschlüsse nicht prüfbar, nur Maße: halbe Wertung, der Rest gilt als nicht geprüft.
+  const drcOpen = connections ? 0 : copper ? 10 : 20
+  const routedW = connections ? routedFrac : 1 - drcOpen / 20
   const drcPts = 20 * routedW * Math.pow(0.8, drcErr.length + nShort) * Math.pow(0.97, drcWarn.length)
-  parts.push({ key: 'drc', label: 'Regelprüfung', max: 20, points: drcPts, detail: `${drcErr.length + nShort} Fehler, ${drcWarn.length} Hinweise (offene Verbindungen nicht mitgezählt)` + (routedFrac < 1 ? `, gewichtet mit ${Math.round(routedW * 100)} % wegen offener Verbindungen` : '') })
+  parts.push({ key: 'drc', label: 'Regelprüfung', max: 20, points: drcPts, open: drcOpen, detail: drcOpen === 20 ? 'nicht geprüft: kein Kupfer vorhanden' : `${drcErr.length + nShort} Fehler, ${drcWarn.length} Hinweise (offene Verbindungen nicht mitgezählt)` + (!connections ? ', ohne Netze nur Maße geprüft' : routedFrac < 1 ? `, gewichtet mit ${Math.round(routedW * 100)} % wegen offener Verbindungen` : '') })
   for (const [k, v] of byKind(drcWarn).slice(0, 2)) hint(20 * 0.03 * v.length, `${DRC_LABEL[k]} (${v.length} Hinweis${v.length === 1 ? '' : 'e'}): ${v[0].text}${v[0].refs?.length ? ' – ' + list(v[0].refs) : ''}.`)
 
   // 3 Entwurfsprüfung (15): Fehler 40 %, Warnungen 10 %; Infos sind Erläuterungen, kein Abzug
   const rvErr = review.filter(f => f.severity === 'error'), rvWarn = review.filter(f => f.severity === 'warn')
-  const rvPts = 15 * Math.pow(0.6, rvErr.length) * Math.pow(0.9, rvWarn.length)
-  parts.push({ key: 'review', label: 'Entwurfsprüfung', max: 15, points: rvPts, detail: `${rvErr.length} Fehler, ${rvWarn.length} Warnungen` + (rvErr.length + rvWarn.length ? ': ' + list([...rvErr, ...rvWarn].map(f => f.rule), 4) : '') })
-  for (const f of rvErr) hint(15 * 0.4, withRefs(f.title, f.refs))
+  const rvPts = pins ? 15 * Math.pow(0.6, rvErr.length) * Math.pow(0.9, rvWarn.length) : 0
+  // Regeln, denen eine Angabe fehlt, stehen als eigene Zeile dabei: kein Abzug, aber auch kein „alles in Ordnung"
+  const rvOpen = review.filter(f => f.unknown)
+  parts.push({ key: 'review', label: 'Entwurfsprüfung', max: 15, points: rvPts, open: pins ? 0 : 15, detail: !pins ? 'nicht geprüft: keine Bauteile mit Anschlüssen' : `${rvErr.length} Fehler, ${rvWarn.length} Warnungen` + (rvErr.length + rvWarn.length ? ': ' + list([...rvErr, ...rvWarn].map(f => f.rule), 4) : '') + (rvOpen.length ? `; ohne Urteil: ${list(rvOpen.map(f => f.title), 2)}` : '') })
   for (const f of rvWarn) hint(15 * 0.1, withRefs(f.title, f.refs))
 
   // 4 Bestellampel (5) und LCSC-Abdeckung (5). Ampelzeilen, die schon Sperre oder Teilwertung sind (LCSC, Regelprüfung,
@@ -212,20 +245,30 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   // orderCheck rechnet Regelprüfung, Entwurfsprüfung und Strom intern erneut (Signatur bleibt, siehe Bericht).
   const order = orderCheck(board, undefined, qty)
   const RANK: Record<OrderLevel, number> = { ok: 0, info: 0, warn: 1, stop: 2 }
-  const ampelList = ampelItems(order.items, pinBad.map(f => f.title))
+  const ampelList = ampelItems(order.items)
   const ampel = ampelList.reduce((m, i) => Math.max(m, RANK[i.level]), 0)
   const smd = board.footprints.filter(f => f.ref && assemblyKind(f) === 'smd')
   const noLcsc = smd.filter(f => !lcscOf(f.props)).map(f => f.ref).sort(refSort)
-  const lcscFrac = smd.length ? 1 - noLcsc.length / smd.length : 1
-  parts.push({ key: 'order', label: 'Bestellampel und LCSC', max: 10, points: [5, 2.5, 0][ampel] + 5 * lcscFrac, detail: `Ampel ${['grün', 'gelb', 'rot'][ampel]}, ${smd.length - noLcsc.length} von ${smd.length} SMD-Teilen mit LCSC-Nummer` })
+  // Ohne SMD-Teile wird nur die blanke Platine bestellt: Dann zählt allein die Ampel. Ohne Anschlüsse und Kupfer gibt es nichts zu bestellen.
+  const content = pins || copper > 0, ampelMax = smd.length ? 5 : 10
+  const ampelPts = content ? [ampelMax, ampelMax / 2, 0][ampel] : 0, lcscPts = smd.length ? 5 * (1 - noLcsc.length / smd.length) : 0
+  // die Ampel kennt mehr Bereiche als hier prüfbar sind (Bestand, Dateien …) – was sie nicht geprüft hat, steht dabei
+  const ampelOpen = order.areas.filter(a => a.state === 'unknown' && a.id !== 'connections' && a.id !== 'current').map(a => a.label)
+  parts.push({ key: 'order', label: 'Bestellampel und LCSC', max: 10, points: ampelPts + lcscPts, open: content ? 0 : 10, detail: !content ? 'nicht geprüft: nichts zu bestellen' : `Ampel ${['grün', 'gelb', 'rot'][ampel]}, ${smd.length ? `${smd.length - noLcsc.length} von ${smd.length} SMD-Teilen mit LCSC-Nummer` : 'keine SMD-Teile'}` + (ampelOpen.length ? `; noch nicht geprüft: ${list(ampelOpen, 6)}` : '') })
+  // Was die Bestellung sperrt (Fehler der Entwurfsprüfung, doppelte Bezeichner, nicht fertigbare Vias), sperrt auch hier
+  const stops = ampelList.filter(i => i.level === 'stop')
+  if (stops.length) {
+    gates.push({ ok: false, title: 'Bestellampel ohne Sperre', detail: list(stops.map(i => withRefs(i.title, i.refs).slice(0, -1)), 3) })
+    for (const i of stops.slice(0, 3)) hint(100, withRefs(i.title, i.refs))
+  }
   if (noLcsc.length) hint(5 * noLcsc.length / Math.max(1, smd.length), `LCSC-Nummern fehlen bei ${list(noLcsc, 8)} – in der Stückliste zuordnen, sonst Handzuordnung bei JLCPCB.`)
-  for (const i of ampelList.filter(i => i.level === 'warn' || i.level === 'stop').slice(0, 2)) hint(i.level === 'stop' ? 5 : 2.5, `${i.title}${i.refs?.length ? ' (' + list(i.refs) + ')' : ''}.`)
+  for (const i of ampelList.filter(i => i.level === 'warn').slice(0, 2)) hint(ampelMax / 2, `${i.title}${i.refs?.length ? ' (' + list(i.refs) + ')' : ''}.`)
 
   // 5 EMV (10): 6 für Bahnlänge mit Bezugsfläche, 4 für Schleifenfläche gegen den Idealwert (durchgehende Masse)
   const emcRes = scoreEmc(board, open)
   const emc = emcRes.emc
   for (const h of emcRes.hints) hints.push(h)
-  parts.push({ key: 'emc', label: 'EMV', max: 10, points: emcRes.points, detail: emcRes.detail })
+  parts.push({ key: 'emc', label: 'EMV', max: 10, points: emcRes.points, open: emcRes.status === 'ok' ? 0 : 10, ...(emcRes.status === 'failed' || emcRes.status === 'skipped' ? { failed: true as const } : {}), detail: emcRes.detail })
 
   // 6 Kompaktheit und Kosten (10): Belegung 4, Vias je Verbindung 3, Platinenpreis 3
   const area = Math.max(0, (board.bbox.maxX - board.bbox.minX) * (board.bbox.maxY - board.bbox.minY))
@@ -243,8 +286,8 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   const price = priceEstimate(board, qty)
   const refPrice = qty === PRICE_REF_QTY ? price.board : priceEstimate(board, PRICE_REF_QTY).board
   // Kleinformat-Aktion = Bestwert; darüber bis 50 $ für die Platinen linear auf 0
-  const pricePts = refPrice.promo ? 3 : 3 * clamp01(1 - (refPrice.usd - 5) / 45)
-  parts.push({ key: 'compact', label: 'Kompaktheit und Kosten', max: 10, points: fillPts + viaPts + pricePts, detail: `${de(area / 100)} cm², Belegung ${Math.round(fill * 100)} %, ${sigVias} Signal-Vias von ${vias} (${de(viaRate, 2)} je Verbindung), Platinen ${de(refPrice.usd, 2)} $ für ${PRICE_REF_QTY} Stück` + (qty !== PRICE_REF_QTY ? ` (bei ${qty} Stück ${de(price.board.usd, 2)} $, nicht bewertet)` : '') })
+  const pricePts = !content || !(area > 0) ? 0 : refPrice.promo ? 3 : 3 * clamp01(1 - (refPrice.usd - 5) / 45)
+  parts.push({ key: 'compact', label: 'Kompaktheit und Kosten', max: 10, points: fillPts + viaPts + pricePts, open: (content && area > 0 ? 0 : 7) + (connections ? 0 : 3), detail: `${de(area / 100)} cm², Belegung ${Math.round(fill * 100)} %, ${sigVias} Signal-Vias von ${vias} (${de(viaRate, 2)} je Verbindung), Platinen ${de(refPrice.usd, 2)} $ für ${PRICE_REF_QTY} Stück` + (qty !== PRICE_REF_QTY ? ` (bei ${qty} Stück ${de(price.board.usd, 2)} $, nicht bewertet)` : '') })
   if (fill < 0.35 && area) hint(4 - fillPts, `Platine ${de(board.bbox.maxX - board.bbox.minX)} × ${de(board.bbox.maxY - board.bbox.minY)} mm ist nur zu ${Math.round(fill * 100)} % belegt – enger platzieren und Größe anpassen (autoPlace mit fit).`)
   if (viaPts < 3 * routedFrac - 1e-9) {
     const top = [...stats].filter(s => s.vias && !exempt.has(s.net)).sort((a, b) => b.vias - a.vias).slice(0, 3)
@@ -252,30 +295,45 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   }
   if (!refPrice.promo) hint(3 - pricePts, `Platinenpreis ${de(refPrice.usd, 2)} $ für ${PRICE_REF_QTY} Stück: ${priceCause(board, refPrice)}.`)
 
-  // 7 Strombelastbarkeit (5): Anteil der Netze mit Stromangabe, die nirgends zu schmal sind; knapp zählt halb
-  const loads = trackLoads(board)
-  const weak = loads.filter(l => l.level === 'weak'), tight = loads.filter(l => l.level === 'tight')
-  const curPts = (loads.length ? 5 * clamp01(1 - (weak.length + 0.3 * tight.length) / loads.length) : 5) * routedW
-  parts.push({ key: 'current', label: 'Strombelastbarkeit', max: 5, points: curPts, detail: loads.length ? `${loads.length} Netze mit Stromangabe, ${weak.length} zu schmal, ${tight.length} knapp` : 'keine Stromangaben – nichts zu prüfen' })
+  // 7 Strombelastbarkeit (5): Anteil der Netze mit Stromangabe, die nirgends zu schmal sind; knapp zählt halb. Bewertet ist
+  // ein Netz nur mit Bahnen – oder mit einer Leistungsfläche, deren Strompfade oben gemessen sind. Alles andere (kein Strom
+  // angegeben, nicht verlegt, nur Kupferfläche) ist nicht geprüft und bringt keine Punkte.
+  const linked = new Set(stats.filter(s => s.pads > 1).map(s => s.net))
+  const loads = trackLoads(board, 10, undefined, o.flows).filter(l => linked.has(l.net))
+  const judged = loads.filter(l => l.area ? stage !== null : Number.isFinite(l.minWidth) || !!l.necks?.length || l.weakVias.length > 0)
+  const unjudged = loads.filter(l => !judged.includes(l))
+  // Vias, deren ganzer Verbund den Netzstrom nicht trägt: ab 1 A eine Sperre (unten), darunter zählt das Netz als zu schwach
+  const viaWeak = loads.filter(l => l.weakVias.length && !l.area), viaSmall = viaWeak.filter(l => l.current < 1)
+  const weak = judged.filter(l => l.level === 'weak'), tight = judged.filter(l => l.level === 'tight' && !viaWeak.includes(l))
+  const poor = judged.filter(l => l.level === 'weak' || viaWeak.includes(l)).length
+  const curPts = loads.length ? 5 * clamp01((judged.length - poor - 0.3 * tight.length) / loads.length) * routedFrac : 0
+  parts.push({ key: 'current', label: 'Strombelastbarkeit', max: 5, points: curPts, open: loads.length ? r1(5 * unjudged.length / loads.length) : 5, detail: loads.length ? `${loads.length} Netze mit Stromangabe, ${weak.length} zu schmal, ${tight.length} knapp` + (viaWeak.length ? `, ${viaWeak.length} mit zu schwachen Vias` : '') + (unjudged.length ? `; nicht geprüft (keine Leiterbahn): ${list(unjudged.map(l => clean(l.name)))}` : '') : 'nicht geprüft: keine Stromangaben' })
+  if (!loads.length && connections) hint(5, 'Für kein Netz ist ein Strom angegeben – die Strombelastbarkeit ist nicht geprüft. Strom je Netz oder Netzklasse eintragen (set_net_current).')
   for (const l of weak.slice(0, 3)) hint(5 / loads.length + 10, `${clean(l.name)} soll ${de(l.current)} A tragen, schmalste Stelle ${de(l.minWidth, 2)} mm${l.at ? ` (x ${de(l.at.x)}, y ${de(l.at.y)})` : ''} trägt ${de(l.minCap)} A – auf ${de(l.needOuter, 2)} mm verbreitern (widenWeak); solange bleibt die Platine „fast fertig".`)
 
-  // Vias im Strompfad: sperrt nur, wenn auch der ganze Via-Verbund (Umkreis 2,5 mm) den Netzstrom nicht trägt – ohne
-  // Stromverteilung ist das die Abschätzung (Worst Case); ab 1 A, darunter bleibt es ein Hinweis über die Punkte.
-  const viaBad = loads.filter(l => l.weakVias.length && l.current >= 1 && !l.area)
-  if (viaBad.length) {
-    const at = (l: typeof loads[number]) => { const v = board.vias[l.weakVias[0]]; return `${clean(l.name)}: ${l.weakVias.length} Via${l.weakVias.length === 1 ? '' : 's'} (Bohrung ${de(v.drill, 2)} mm bei x ${de(v.at.x)}, y ${de(v.at.y)}) für ${de(l.current)} A, trägt einzeln ${de(l.viaCap)} A, auch zusammen mit Nachbar-Vias zu wenig (Abschätzung, Worst Case)` }
-    gates.push({ ok: false, title: 'Vias tragen den Strom', detail: list(viaBad.map(at), 3) })
-    for (const l of viaBad.slice(0, 3)) hint(100, `Via zu klein für den Strom – ${at(l)}: größeres Via setzen (Bohrung bis 1,0 mm), mehrere Vias nebeneinander oder das Netz auf einer Lage führen.`)
+  // Vias im Strompfad: beanstandet nur, wenn auch der ganze Via-Verbund den Netzstrom nicht trägt – ohne Stromverteilung ist
+  // das die Abschätzung (Worst Case). Ab 1 A eine Sperre, darunter Punktabzug, Hinweis und höchstens „fast fertig".
+  const viaBad = viaWeak.filter(l => l.current >= 1)
+  if (viaWeak.length) {
+    const at = (l: typeof loads[number]) => { const v = board.vias[l.weakVias[0]]; return `${clean(l.name)}: ${l.weakVias.length} Via${l.weakVias.length === 1 ? '' : 's'} (Bohrung ${de(v.drill, 2)} mm bei x ${de(v.at.x)}, y ${de(v.at.y)}) für ${de(l.current)} A, trägt einzeln ${de(l.viaCap, 2)} A${l.viaSolved ? ' (Strom je Via gerechnet)' : ', auch zusammen mit Nachbar-Vias zu wenig (Abschätzung, Worst Case)'}` }
+    if (viaBad.length) gates.push({ ok: false, title: 'Vias tragen den Strom', detail: list(viaBad.map(at), 3) })
+    for (const l of viaWeak.slice(0, 3)) hint(l.current >= 1 ? 100 : 5 / loads.length + 10, `Via zu klein für den Strom – ${at(l)}: größeres Via setzen (Bohrung bis 1,0 mm), mehrere Vias nebeneinander oder das Netz auf einer Lage führen.`)
   }
 
   // ---------- Ergebnis ----------
   for (const p of parts) p.points = r1(p.points)
   // Summe der gerundeten Teile, damit Anzeige und Gesamtwert exakt übereinstimmen
-  const score = r1(parts.reduce((s, p) => s + p.points, 0))
+  const sum = r1(parts.reduce((s, p) => s + p.points, 0))
   const free = gates.every(g => g.ok)
+  const score = free ? sum : r1(sum * BLOCKED_FACTOR)
+  // Prüfabdeckung: welche Punkte gar nicht zu holen waren, weil es nichts zu prüfen gab oder die Rechnung ausfiel
+  const openParts = [...parts.filter(p => p.open > 0).map(p => p.label), ...(board.schematic ? [] : ['Netzliste (kein Schaltplan)'])]
+  const checked = Math.round(100 - parts.reduce((s, p) => s + p.open, 0))
+  const coverage: ScoreCoverage = { checked, open: openParts, text: openParts.length ? `${checked} von 100 Punkten beruhen auf einer Prüfung; nicht oder nur teilweise geprüft: ${openParts.join(', ')}` : 'Zu allen 100 Punkten gab es eine Prüfung' }
   // Ein Netz mit Bahnstücken, die seinen Strom nicht tragen, ist nicht bestellfertig – höchstens „fast fertig" (keine
-  // Sperre: Gerechnet wird mit dem vollen Netzstrom in jedem Stück, an Abzweigen ist das strenger als nötig)
-  const grade: DesignScore['grade'] = free && score >= 85 && !weak.length ? 'bestellfertig' : free ? 'fast fertig' : 'nicht fertig'
+  // Sperre: Gerechnet wird mit dem vollen Netzstrom in jedem Stück, an Abzweigen ist das strenger als nötig). Dasselbe
+  // gilt, wenn eine Rechnung ausfiel oder eine Sperre nicht geprüft werden konnte.
+  const grade: DesignScore['grade'] = free && score >= 85 && !weak.length && !viaSmall.length && !parts.some(p => p.failed) && gates.every(g => g.checked !== false) ? 'bestellfertig' : free ? 'fast fertig' : 'nicht fertig'
 
   const facts: Record<string, number> = {
     connections, openConnections: open, shorts: nShort,
@@ -287,8 +345,9 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
     smdParts: smd.length, missingLcsc: noLcsc.length,
     unrefPercent: emc && emc.totalLength > 0 ? Math.round(100 * emc.unrefLength / emc.totalLength) : 0,
     loopAreaMm2: emc ? Math.round(emc.loopArea) : 0, refGaps: emc?.gaps ?? 0, emcComputed: emc ? 1 : 0,
-    weakNets: weak.length, tightNets: tight.length,
+    weakNets: weak.length, tightNets: tight.length, weakViaNets: viaWeak.length, uncheckedCurrentNets: unjudged.length,
+    blockedGates: gates.filter(g => !g.ok).length, pointsBeforeGates: sum, checkedPoints: checked,
     layers: board.copperLayers.length, parts: board.footprints.filter(f => f.ref).length, qty
   }
-  return { score, grade, gates, parts, hints: hints.sort((a, b) => b.w - a.w).slice(0, 8).map(h => h.text), facts }
+  return { score, sum, grade, gates, parts, coverage, hints: hints.sort((a, b) => b.w - a.w).slice(0, 8).map(h => h.text), facts }
 }

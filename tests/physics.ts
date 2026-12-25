@@ -1,7 +1,7 @@
 // Bauteil-Physik in der Entwurfsprüfung:  npx tsx tests/physics.ts
 // Je Regel mindestens ein Treffer und ein Nicht-Treffer.
 import { designReview } from '../src/core/review/review'
-import { mlccRetention, dielectricOf, caseSize, inputFamily } from '../src/core/review/physics'
+import { mlccRetention, dielectricOf, caseSize, inputFamily, isTantalMpn } from '../src/core/review/physics'
 import { emptyBoard } from '../src/core/schematic/toBoard'
 import { rulesOf } from '../src/core/rules'
 import type { Board, Footprint, Pad } from '../src/core/model'
@@ -115,6 +115,34 @@ console.log('Tantal an Steckereingängen')
   ok(has(mk('22u 16V'), 'warn', 'tantal-hotplug'), '16-V-Tantal an 12-V-Steckereingang (75 %): Warnung')
   ok(find(mk('22u 35V'), 'tantal-hotplug').length === 0, '35-V-Tantal an 12 V (34 %): kein Befund')
   ok(find(mk('22u 16V Polymer'), 'tantal-hotplug').length === 0, 'Polymer-Tantal: kein Befund')
+}
+
+console.log('Leistung nur mit bekanntem Strom')
+{
+  const mk = (value: string, i: number, nets = ['VSCHIENE', 'SIGNAL']) => { const b = build([...nets, 'GND'], [['R1', value, { 1: nets[0], 2: nets[1] }, { lib: R0603 }]]); b.rules = { ...rulesOf(b), netCurrent: { [nets[0]]: i, [nets[1]]: i } }; return b }
+  ok(find(mk('10k', 5), 'resistor-power').length === 0, '10 kΩ zwischen zwei 5-A-Netzen: keine 250 kW')
+  ok(find(mk('1R', 5), 'resistor-power').length === 0, '1 Ω bei 5 A wären 5 V Abfall: kein Messwiderstand, keine Zahl')
+  const s = find(mk('0.1R', 2), 'resistor-power')
+  ok(s.length === 1 && s[0].severity === 'warn' && /400 mW/.test(s[0].title), '0,1 Ω mit 2 A (0,2 V Abfall): bis 400 mW als Warnung')
+}
+console.log('Regler am Kondensator')
+{
+  const b = build(['+12V', '+5V', '+3V3', 'GND'], [['U1', 'AMS1117-3.3', { 1: 'GND', 2: '+3V3', 3: '+5V' }], ['C1', '2.2u', { 1: '+12V', 2: 'GND' }, { lib: C0603 }]])
+  const f = find(b, 'mlcc-dc-bias')
+  ok(f.length === 1 && f[0].severity === 'info' && !/U1/.test(f[0].detail), 'Kondensator an 12 V hängt nicht am Regler, nur weil beide an GND liegen')
+}
+console.log('Kathode, Versorgungspins, Tantal-Teilenummern')
+{
+  const solar = (pins: Record<string, [string, string]>, nets: Record<string, string>) => build(['VBAT', 'SOLAR', 'GND'], [['BT1', 'LiPo', { 1: 'VBAT', 2: 'GND' }], ['D2', 'SS14', nets, { pins }]])
+  ok(find(solar({ 1: ['A', 'passive'], 2: ['C', 'passive'] }, { 1: 'SOLAR', 2: 'VBAT' }), 'schottky-leak').length === 1, 'Kathode heißt C und liegt an Pad 2: erkannt')
+  ok(find(solar({ 1: ['A', 'passive'], 2: ['C', 'passive'] }, { 1: 'VBAT', 2: 'SOLAR' }), 'schottky-leak').length === 0, 'Anode am Akku: kein Befund')
+  const back = (pin: string, numbered = false) => build(['+5V', '+3V3', 'GND', 'EN_S', 'V_SENS', 'SDA'], [
+    ['U1', 'MCU', { 1: '+3V3', 2: 'GND', 3: 'EN_S', 4: 'SDA' }, { pins: { 1: ['VDD', 'power_in'], 2: ['GND', 'power_in'], 3: ['PA1', 'bidirectional'], 4: ['PA2', 'bidirectional'] } }],
+    ['Q1', 'AO3401', { 1: 'EN_S', 2: '+3V3', 3: 'V_SENS' }, { lib: 'SOT-23', ...(numbered ? { pins: { 1: ['1', 'passive'], 2: ['2', 'passive'], 3: ['3', 'passive'] } } : { pins: { 1: ['G', 'input'], 2: ['S', 'passive'], 3: ['D', 'passive'] } }) }],
+    ['U3', 'Sensor', { 1: 'V_SENS', 2: 'GND', 3: 'SDA', 4: '+3V3' }, { pins: { 1: [pin, 'passive'], 2: ['GND', 'power_in'], 3: ['SDA', 'bidirectional'], 4: ['CFG', 'passive'] } }]])
+  ok(['VSYS', 'VBAT', 'VBUS', 'VIN', 'PVIN', '5V', '1V8', 'VDD'].every(p => find(back(p), 'backfeed').length === 1), 'Rückspeisung auch bei VSYS, VBAT, VBUS, VIN, PVIN, 5V, 1V8')
+  ok(find(back('VDD', true), 'backfeed').length === 1, 'P-Kanal-MOSFET, dessen Symbol die Pins nur 1/2/3 nennt: Belegung aus der Datenbank')
+  ok(['TPS61088RHLR', 'TPS2121RUXR', 'TPS2553DBVR', 'TPS54360DDAR', 'TCM809'].every(x => !isTantalMpn(x)) && ['TPSD107K010R0050', 'TAJB106K016RNJ', 'TAP106K016SCS', 'T491B106K016AT'].every(isTantalMpn), 'TPS-Bausteine von TI sind kein Tantal, TPSD107K010R0050 schon')
 }
 
 console.log(failed ? `\n${failed} Fehler` : '\nAlle Tests der Bauteil-Physik bestanden')

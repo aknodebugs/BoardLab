@@ -6,17 +6,20 @@
 //   - Netzströme der Netzklassen (current/ampacity.ts), Steckerpins mit Rolle (circuit/connectors.ts), Prüfpunkte
 // Jeder Sollwert trägt seine Herkunft. Was nicht aus dem Projekt oder einer genannten Quelle stammt, ist als
 // „geschätzt" bzw. „Richtwert" gekennzeichnet (estimated = true).
+import { isPin } from '../model'
 import type { Board, Footprint, Pad, Side, Vec2 } from '../model'
 import { isFiducial, isTestPoint } from '../model'
 import { classify, type PkgInfo } from '../packages'
-import { railVoltage, resolvePart, type PartLibrary } from '../parts/resolve'
+import { ohmOf, railVoltage, resolvePart, type PartLibrary } from '../parts/resolve'
 import { findSeed } from '../parts/db'
-import { findMuxes, netVoltages, padRoles, regulatorOut, type NetVoltage } from '../review/voltages'
+import { findMuxes, netVoltages, padRoles, regulatorNets, regulatorOut, type NetVoltage } from '../review/voltages'
 import { emptyConfig, parseOhm, simulateBoard, type CircuitConfig } from '../circuit/build'
+import { regRow, vrefOf } from '../sim/models'
 import { autoNet, describeConnectors, type ConnInfo } from '../circuit/connectors'
-import { autoPowers, effectivePowers, type AutoPower } from '../thermal/autoPower'
+import { ampsFromWatts, autoPowers, effectivePowers, type AutoPower } from '../thermal/autoPower'
 import { netCurrents } from '../current/ampacity'
-import { datasheetVref } from '../datasheet/limits'
+import { GND_RE } from '../netNames'
+import { datasheetVref, datasheetVrefConflict } from '../datasheet/limits'
 
 // ---------------------------------------------------------------- Typen
 
@@ -134,19 +137,13 @@ export interface BringupOptions {
 }
 
 // ---------------------------------------------------------------- Bezugsspannung einstellbarer Regler
-// Nur Werte, die im Datenblatt des Herstellers stehen; Toleranz nur, wo sie dort als Grenzwert angegeben ist.
 /** top: Bezugsspannung liegt zwischen Ausgang und ADJ (LM317, 1117-ADJ): U = Uref · (1 + Runten/Roben); sonst zwischen FB und GND: U = Uref · (1 + Roben/Runten) */
-interface VrefEntry { re: RegExp; vref: number; min?: number; max?: number; kind: 'ldo' | 'switcher'; src: string; top?: boolean; /** Aufwärtswandler: Der Eingang liegt unterhalb des Ausgangs */ boost?: boolean }
-const VREF: VrefEntry[] = [
-  { re: /LM317/i, vref: 1.25, min: 1.2, max: 1.3, kind: 'ldo', src: 'LM317 Datenblatt (TI): VREF 1,20–1,30 V, typ. 1,25 V', top: true },
-  { re: /(AMS|LM|LD|NCP|AZ)1117.*ADJ|1117-?ADJ/i, vref: 1.25, min: 1.238, max: 1.262, kind: 'ldo', src: 'AMS1117/LM1117-ADJ Datenblatt: VREF 1,238–1,262 V', top: true },
-  { re: /TPS5436\d/i, vref: 0.8, min: 0.792, max: 0.808, kind: 'switcher', src: 'TPS54360 Datenblatt (TI): VFB 0,792–0,808 V' },
-  { re: /TLV6256[89]/i, vref: 0.6, kind: 'switcher', src: 'TLV62568/TLV62569 Datenblatt (TI): VFB typ. 0,6 V' },
-  { re: /MP1584/i, vref: 0.8, kind: 'switcher', src: 'MP1584 Datenblatt (MPS): VFB typ. 0,8 V' },
-  { re: /LM2596.*ADJ/i, vref: 1.23, kind: 'switcher', src: 'LM2596-ADJ Datenblatt (TI): VFB typ. 1,23 V' },
-  { re: /MT3608/i, vref: 0.6, kind: 'switcher', boost: true, src: 'MT3608 Datenblatt: VREF typ. 0,6 V' },
-  { re: /TPS61088/i, vref: 1.204, kind: 'switcher', boost: true, src: 'TPS61088 Datenblatt (TI): VREF typ. 1,204 V' }
-]
+interface VrefEntry { vref: number; min?: number; max?: number; kind: 'ldo' | 'switcher'; src: string; top?: boolean; /** Aufwärtswandler: Der Eingang liegt unterhalb des Ausgangs */ boost?: boolean }
+/** Aus der gemeinsamen Tabelle (sim/models.ts); Typen mit fester Spannung („AMS1117-3.3") haben hier keinen Eintrag */
+function vrefEntry(vt: string): VrefEntry | undefined {
+  const v = vrefOf(vt), r = regRow(vt); if (!v || !r || !/ADJ/i.test(vt) && regulatorOut(vt) !== undefined) return undefined
+  return { vref: v.typ, min: v.min, max: v.max, kind: r.kind === 'ldo' ? 'ldo' : 'switcher', src: v.src + (v.trust === 'richtwert' && !/Richtwert/i.test(v.src) ? ' (Richtwert)' : ''), ...(v.iadj ? { top: true } : {}), ...(r.kind === 'boost' ? { boost: true } : {}) }
+}
 /** Richtwert, wenn das Datenblatt nicht ausgewertet ist: ± 5 % auf die Sollspannung */
 const RAIL_TOL = 0.05
 /** Richtwert für Widerstandstoleranz im Teiler, wenn nichts bekannt ist */
@@ -158,7 +155,8 @@ const USB_VBUS = { min: 4.75, max: 5.25, src: 'USB 2.0 Spec 7.2.1, Tab. 7-7 (4,7
 
 // ---------------------------------------------------------------- Hilfen
 
-const GND_RE = /^\/?(GND\w*|[ADPS]GND\w*|VSS\w*|0V|MASSE|EARTH|PE)$/i
+/** Netzname nach Versorgung (für einpolige Anschlüsse ohne Spannungsangabe) */
+const SUPPLY_NAME = /(^|[_\/+])(V(IN|CC|DD|BAT\w*|BUS|SYS|M|S|SUPPLY|_\w*)|BAT\w*|PWR\w*|POWER\w*|SUPPLY|KL\d+|DC|AKKU|PLUS)([_+\d-]|$)|^\+/i
 const prefixOf = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
 const de = (v: number, d = 2) => (+v.toFixed(d)).toLocaleString('de-DE', { maximumFractionDigits: d })
 /** Pinname der Kathode einer Diode (Schaltplan): K, C (EasyEDA/LCSC-Symbole), −, Cathode/Kathode */
@@ -168,12 +166,12 @@ export function fmtA(a: number): string { return a >= 1 ? `${de(a, 2)} A` : a >=
 export function fmtW(w: number): string { return w >= 1 ? `${de(w, 2)} W` : `${de(w * 1e3, w < 0.01 ? 1 : 0)} mW` }
 export function fmtOhm(o: number): string { return !Number.isFinite(o) ? '∞' : o >= 1e6 ? `${de(o / 1e6, 2)} MΩ` : o >= 1e3 ? `${de(o / 1e3, 2)} kΩ` : `${de(o, 1)} Ω` }
 const padOrder = (a: Pad, b: Pad) => a.num.localeCompare(b.num, undefined, { numeric: true })
-const realPads = (f: Footprint) => f.pads.filter(p => p.type !== 'np_thru')
+const realPads = (f: Footprint) => f.pads.filter(p => isPin(p))
 const placed = (f: Footprint) => !!f.ref && !f.dnp && !isFiducial(f)
 
 function isLed(f: Footprint, pk: PkgInfo): boolean {
   const t = `${f.value} ${f.lib}`
-  return pk.kind === 'chipLED' || pk.kind === 'ledTHT' || prefixOf(f) === 'LED' || (prefixOf(f) === 'D' && /LED/i.test(t))
+  return pk.kind === 'chipLED' || pk.kind === 'ledTHT' || pk.kind === 'led5050' && realPads(f).length <= 3 || prefixOf(f) === 'LED' || (prefixOf(f) === 'D' && /LED/i.test(t))
 }
 const isAddressable = (f: Footprint) => /WS281[1-5]|SK6812|SK6805|APA10[2-6]|NEOPIXEL/i.test(`${f.value} ${f.lib}`)
 const isProtection = (f: Footprint) => /TVS|ESD|SMAJ|SMBJ|SMCJ|SMDJ|SMF\d|P6KE|P4SMA|PESD|USBLC|TPD\d|PRTR|SRV05/i.test(`${f.value} ${f.lib}`)
@@ -182,7 +180,7 @@ const isBidirectional = (f: Footprint) => /\d+CA\b|\dCA$|PESD\w*BA\b|PESD\w*B$|b
 
 function isPolarCap(f: Footprint, pk: PkgInfo): boolean {
   if (prefixOf(f) !== 'C' && prefixOf(f) !== 'CP' && prefixOf(f) !== 'TC' && prefixOf(f) !== 'EC') return false
-  if (['tantal', 'elecSMD', 'elecTHT', 'radial'].includes(pk.kind)) return true
+  if (['tantal', 'elecSMD', 'elecTHT'].includes(pk.kind)) return true
   if (/(^|:)CP_|Elec|Tantal|TANT|CASE-[A-E]|POLAR|CAP-SMD_BD|ELKO/i.test(f.lib)) return true
   if (realPads(f).some(p => /^[+-]$/.test(p.num))) return true
   return /tant|elko|elec/i.test(f.value)
@@ -242,7 +240,7 @@ export function passiveResistance(board: Board, net: number, isGnd: (n: number) 
     const nets = [...new Set(ps.map(p => p.net).filter(Boolean))]
     if (nets.length !== 2) continue
     const p = prefixOf(f)
-    const ohm = parseOhm(f.value)
+    const ohm = ohmOf(f)
     if (p === 'F' || p === 'FB' || p === 'JP' || (p === 'L' && !/coupled|trafo|transformer/i.test(f.lib)) || ((p === 'R' || p === 'RN') && ohm !== undefined && ohm <= 0.5)) uf.join(nets[0], nets[1])
     else if ((p === 'R') && ohm && ohm > 0.5) res.push({ a: nets[0], b: nets[1], r: ohm })
   }
@@ -372,16 +370,18 @@ function findRegulators(c: Ctx): Reg[] {
     if (!placed(f) || !/^(U|IC|VR|PS|REG|N)$/.test(prefixOf(f))) continue
     const seed = findSeed(f.value, f.props.LibRef ?? '', f.lib)
     const vt = `${f.value} ${f.props.LibRef ?? ''}`
-    let vref: VrefEntry | undefined = VREF.find(e => e.re.test(vt))
+    let vref: VrefEntry | undefined = vrefEntry(vt)
     // Datenblatt-Auszug des Projekts (Reiter „Datenblätter“): eindeutig gelesene Referenzspannung ersetzt den Tabellenwert samt Herkunft
     const dsv = datasheetVref(b, f)
     if (dsv && (vref || (dsv.symbol === 'VFB' && (seed?.cls === 'switcher' || seed?.cls === 'ldo')))) {
-      vref = { re: vref?.re ?? /./, kind: vref?.kind ?? (seed?.cls === 'ldo' ? 'ldo' : 'switcher'), top: vref?.top, boost: vref?.boost, vref: dsv.vref, min: dsv.min, max: dsv.max, src: dsv.label }
+      vref = { kind: vref?.kind ?? (seed?.cls === 'ldo' ? 'ldo' : 'switcher'), top: vref?.top, boost: vref?.boost, vref: dsv.vref, min: dsv.min, max: dsv.max, src: dsv.label }
     }
     const fixed = seed?.vout ?? (seed?.cls === 'ldo' || seed?.cls === 'switcher' || /regulator|regler|LDO/i.test(`${f.lib} ${f.props.Description ?? ''}`) ? regulatorOut(f.value) ?? regulatorOut(f.props.LibRef ?? '') : undefined)
     if (!seed || !['ldo', 'switcher', 'psu'].includes(seed.cls)) if (!vref && fixed === undefined) continue
     const kind: Reg['kind'] = seed && ['ldo', 'switcher', 'psu'].includes(seed.cls) ? seed.cls as Reg['kind'] : vref ? vref.kind : 'unknown'
     const roles = padRoles(b, f)
+    // Ein- und Ausgang wie in Simulation, Wärme und Prüfungen; was dort offen bleibt, sucht die Liste über Teiler und Drossel
+    const rn = regulatorNets(b, f, c.isGnd, roles)
     const pads = realPads(f)
     const touched = [...new Set(pads.map(p => p.net).filter(n => n && !c.isGnd(n)))]
     const reg: Reg = { f, kind, src: '', estimated: true, eta: seed?.efficiency }
@@ -397,12 +397,14 @@ function findRegulators(c: Ctx): Reg[] {
       for (const n of fbNets.length ? fbNets : touched) {
         const rs = b.footprints.filter(x => placed(x) && prefixOf(x) === 'R' && realPads(x).length === 2 && realPads(x).some(p => p.net === n))
         if (rs.length < 2) continue
-        const bot = rs.find(r => realPads(r).some(p => c.isGnd(p.net)))
-        const tops = rs.filter(r => r !== bot && !realPads(r).some(p => c.isGnd(p.net)))
-        if (!bot || tops.length !== 1) continue
-        const top = tops[0]
-        const outNet = realPads(top).find(p => p.net !== n)?.net
-        const rt = parseOhm(top.value), rb = parseOhm(bot.value)
+        // mehrere Widerstände nebeneinander (Feinabgleich) zählen als Parallelschaltung; oben müssen alle am selben Netz liegen
+        const far = (r: Footprint) => realPads(r).find(p => p.net !== n)?.net
+        const bots = rs.filter(r => { const o = far(r); return !!o && c.isGnd(o) }), tops = rs.filter(r => { const o = far(r); return !!o && !c.isGnd(o) })
+        const outNet = tops.length ? far(tops[0]) : undefined
+        if (!bots.length || !outNet || tops.some(r => far(r) !== outNet)) continue
+        const par = (list: Footprint[]) => { let g = 0; for (const r of list) { const o = ohmOf(r); if (!o) return undefined; g += 1 / o } return 1 / g }
+        const top = { ref: tops.map(r => r.ref).join('‖') }, bot = { ref: bots.map(r => r.ref).join('‖') }
+        const rt = par(tops), rb = par(bots)
         if (!outNet || !rt || !rb) continue
         if (!fbNets.length && !c.volts.has(outNet) && !viaL(outNet)) continue
         // Verhältnis über dem Bezug: FB-Typ Roben/Runten, ADJ-Typ (Bezug zwischen OUT und ADJ) Runten/Roben
@@ -420,10 +422,11 @@ function findRegulators(c: Ctx): Reg[] {
       }
     }
     if (reg.out === undefined && fixed !== undefined) {
-      const out = outRole?.net ?? touched.find(n => { const nv = c.volts.get(n); return nv !== undefined && Math.abs(nv.v - fixed) < 0.06 }) ?? touched.find(n => railVoltage(b.nets[n]) !== undefined && Math.abs(railVoltage(b.nets[n])! - fixed) < 0.06)
+      const out = rn?.out ?? outRole?.net ?? touched.find(n => { const nv = c.volts.get(n); return nv !== undefined && Math.abs(nv.v - fixed) < 0.06 }) ?? touched.find(n => railVoltage(b.nets[n]) !== undefined && Math.abs(railVoltage(b.nets[n])! - fixed) < 0.06)
       if (out) { reg.out = out; reg.v = fixed; reg.min = fixed * (1 - RAIL_TOL); reg.max = fixed * (1 + RAIL_TOL); reg.src = `Festspannungsregler ${f.ref} (${f.value}): ${fmtV(fixed)} aus der Typbezeichnung${seed?.vout ? ' bzw. Bauteildatenbank' : ''}; Toleranz ± 5 % Richtwert`; reg.estimated = true }
     }
     // Ausgang über eine Speicherdrossel (Schaltregler): Netz am Pin → L → benanntes Netz
+    if (reg.out === undefined && kind === 'switcher' && rn?.out !== undefined && c.volts.has(rn.out)) reg.out = rn.out
     if (reg.out === undefined && kind === 'switcher') {
       for (const n of touched) {
         const l = b.footprints.find(x => placed(x) && prefixOf(x) === 'L' && realPads(x).some(p => p.net === n))
@@ -436,9 +439,9 @@ function findRegulators(c: Ctx): Reg[] {
     const outV = reg.v ?? c.volts.get(reg.out)?.v
     // Aufwärtswandler: Eingang = Netz mit der höchsten bekannten Spannung unterhalb des Ausgangs, ohne Schaltknoten (über die Drossel erreicht)
     const boostIn = vref?.boost && outV !== undefined
-      ? touched.filter(n => n !== reg.out && c.volts.get(n) && !/^(Teiler|über L)/.test(c.volts.get(n)!.how) && c.volts.get(n)!.v > 0 && c.volts.get(n)!.v < outV && !/FB|SW|LX|BOOT|BST|COMP|RT|SS|PG/i.test(b.nets[n])).sort((x, y) => c.volts.get(y)!.v - c.volts.get(x)!.v)[0]
+      ? touched.filter(n => n !== reg.out && c.volts.get(n) && !/^(Teiler|Schaltknoten|über L)/.test(c.volts.get(n)!.how) && c.volts.get(n)!.v > 0 && c.volts.get(n)!.v < outV && !/FB|SW|LX|BOOT|BST|COMP|RT|SS|PG/i.test(b.nets[n])).sort((x, y) => c.volts.get(y)!.v - c.volts.get(x)!.v)[0]
       : undefined
-    reg.inp = inRole?.net ?? boostIn
+    reg.inp = rn?.inp ?? inRole?.net ?? boostIn
       ?? touched.filter(n => n !== reg.out && (c.volts.get(n)?.v ?? -1) > (outV ?? 0) && !/FB|SW|LX|BOOT|BST|COMP|RT|SS|PG/i.test(b.nets[n])).sort((x, y) => (c.volts.get(y)?.v ?? 0) - (c.volts.get(x)?.v ?? 0))[0]
       ?? touched.find(n => n !== reg.out && /VIN|_IN|IN_|^IN|VCC|VBAT|VBUS|KL\d|PWR|SUPPLY|VSYS|VMUX|V_MUX/i.test(b.nets[n]) && !/FB|SW|LX|BOOT|BST|COMP|RT|SS|PG|EN$/i.test(b.nets[n]))
     if (reg.inp === reg.out) reg.inp = undefined
@@ -479,7 +482,7 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
   const vt = netVoltages(board)
   const isGnd = (n: number) => n > 0 && (GND_RE.test(board.nets[n]) || railVoltage(board.nets[n]) === 0)
   const notes: string[] = []
-  const connFps = board.footprints.filter(f => placed(f) && pkgs.get(f.ref) && !isTestPoint(f) && (/^(J|X|CN|P|BT|CON|USB)$/.test(prefixOf(f)) || ['connector', 'terminal', 'header', 'socket', 'usb', 'jack', 'rj45', 'battery'].includes(pkgs.get(f.ref)!.kind)))
+  const connFps = board.footprints.filter(f => placed(f) && pkgs.get(f.ref) && !isTestPoint(f) && (/^(J|X|CN|P|BT|CON|USB)$/.test(prefixOf(f)) || ['connector', 'terminal', 'header', 'socket', 'usb', 'jack', 'rj45', 'xt', 'battery'].includes(pkgs.get(f.ref)!.kind)))
   let conns: ConnInfo[] = []
   try { conns = describeConnectors(board, connFps.map(f => ({ f, pk: pkgs.get(f.ref)! })), isGnd, parseOhm) } catch { conns = [] }
   const c: Ctx = { board, pkgs, lib, isGnd, volts: vt, conns, regs: [] }
@@ -490,6 +493,7 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
       : 'Keine Simulation verwertbar (keine Einspeisung erkannt oder Rechnung nicht konvergiert) – Sollwerte stammen aus Netznamen, Reglern und Teilern. Eine Einspeisung lässt sich im Messen-Tab unter „Anschlüsse" festlegen.')
   }
   c.regs = findRegulators(c)
+  for (const g of c.regs) { const t = datasheetVrefConflict(board, g.f); if (t) notes.push(t) }
 
   // ---------- Versorgungsnetze ----------
   const rails = new Map<number, RailInfo>()
@@ -497,7 +501,7 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
   const seriesHow = (how: string) => /^über (F|FB|JP|R)\w* von /.test(how)
   for (const [n, nv] of vt) {
     if (!n || isGnd(n) || nv.v <= 0) continue
-    if (/^Teiler /.test(nv.how) || /^über L\d/i.test(nv.how)) continue // Rückkopplungs- und Schaltknoten sind keine Versorgung
+    if (/^(Teiler|Schaltknoten) /.test(nv.how) || /^über L\d/i.test(nv.how)) continue // Rückkopplungs- und Schaltknoten sind keine Versorgung
     if (/(^|_)(SW|LX|BOOT|BST|FB)(\d|_|$)/i.test(board.nets[n]) && nv.how !== 'Netzname') continue
     const named = railVoltage(board.nets[n])
     const r: RailInfo = { net: board.nets[n], v: nv.v, source: '', estimated: true, depth: 99, entry: false, named }
@@ -535,7 +539,7 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
       if (!placed(f)) continue
       const ps = realPads(f), nets = [...new Set(ps.map(p => p.net).filter(Boolean))]
       if (nets.length !== 2 || !nets.includes(g.out)) continue
-      const pf = prefixOf(f), ohm = parseOhm(f.value)
+      const pf = prefixOf(f), ohm = ohmOf(f)
       if (!(pf === 'F' || pf === 'FB' || pf === 'JP' || (pf === 'R' && ohm !== undefined && ohm <= 0.5))) continue
       const o = nets.find(x => x !== g.out)!
       const ro = rails.get(o)
@@ -561,7 +565,9 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
   for (const f of board.footprints) {
     if (!placed(f) || !/^(J|X|CN|P|BT|CON)$/.test(prefixOf(f))) continue
     const ps = realPads(f)
-    if (ps.length === 1 && ps[0].net && !isGnd(ps[0].net) && !rails.has(ps[0].net)) rails.set(ps[0].net, { net: board.nets[ps[0].net], source: `Einspeisepunkt ${f.ref} (${f.value}) – Spannung nicht im Projekt angegeben`, estimated: true, depth: 0, entry: true })
+    // Bolzen und Lötösen: am Namen oder an der Größe erkennbar. Ein einzelner Messstift am Signal DA0 ist keine Einspeisung.
+    if (ps.length === 1 && !(Math.min(ps[0].size.x, ps[0].size.y) >= 3 || SUPPLY_NAME.test(board.nets[ps[0].net] ?? ''))) continue
+    if (ps.length === 1 && ps[0].net && !isGnd(ps[0].net) && !/^unconnected-/i.test(board.nets[ps[0].net]) && !rails.has(ps[0].net)) rails.set(ps[0].net, { net: board.nets[ps[0].net], source: `Einspeisepunkt ${f.ref} (${f.value}) – Spannung nicht im Projekt angegeben`, estimated: true, depth: 0, entry: true })
   }
   for (const cn of conns) for (const p of cn.pins) {
     const n = board.nets.indexOf(p.net)
@@ -582,7 +588,7 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
     if (!placed(f)) continue
     const ps = realPads(f), nets = [...new Set(ps.map(p => p.net).filter(Boolean))]
     if (nets.length !== 2 || nets.some(isGnd)) continue
-    const p = prefixOf(f), ohm = parseOhm(f.value)
+    const p = prefixOf(f), ohm = ohmOf(f)
     if (p === 'F' || p === 'FB' || p === 'JP' || ((p === 'R') && ohm !== undefined && ohm <= 0.5)) edges.push({ a: nets[0], b: nets[1], via: f.ref, dir: false })
     else if (p === 'D' && !isLed(f, pkgs.get(f.ref) ?? classify(f)) && !isProtection(f) && ps.length === 2) {
       const roles = padRoles(board, f)
@@ -636,8 +642,16 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
   for (const r of rails.values()) if (r.depth >= 99) r.depth = 2
   // Simulierte Spannung dazu (nur, wo die Simulation das Netz versorgt sieht)
   if (c.sim) for (const r of rails.values()) { const v = c.sim.volts.get(r.net); if (v !== undefined) r.sim = v }
+  /** weggelassenes Netz → Netz davor; series: Längsglieder, deren Strom schon mit der Schiene dahinter gezählt wird */
+  const hop = new Map<string, string>(), series = new Set<string>()
   // Netze mit automatischem Namen, die nur über eine Sicherung bzw. 0 Ω an einem anderen hängen, nicht eigens führen
-  for (const [n, r] of rails) if (!r.entry && autoNet(r.net) && !fedOnBoard.has(n) && r.via && /^(F|FB|JP|R)\d/i.test(r.via)) rails.delete(n)
+  for (const [n, r] of rails) if (!r.entry && autoNet(r.net) && !fedOnBoard.has(n) && r.via && /^(F|FB|JP|R)\d/i.test(r.via)) {
+    if (r.from) { hop.set(r.net, r.from); series.add(r.via) }
+    rails.delete(n)
+  }
+  // was dahinter hängt (Regler, Verbraucher), gehört dann zum Netz vor der Sicherung
+  const upNet = (net: string): string => { for (let k = 0; k < 20 && hop.has(net); k++) net = hop.get(net)!; return net }
+  for (const r of rails.values()) if (r.from) r.from = upNet(r.from)
   const railList = [...rails.values()].sort((a, b) => a.depth - b.depth || (b.v ?? 0) - (a.v ?? 0) || a.net.localeCompare(b.net))
   /** Anzeigename: automatische Netznamen mit Herkunft */
   const railLabel = (r: RailInfo) => autoNet(r.net) ? `${r.net} (${r.entry ? 'Einspeisung' : r.via ? `Ausgang ${r.via}` : 'ohne Namen'})` : r.net
@@ -776,21 +790,26 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
     const entries = railList.filter(r => r.entry)
     // Strom je Versorgungsnetz aus den Leistungen der Verbraucher, nach oben über die Regler getragen (geschätzt)
     const amps = new Map<string, number>()
-    const counted: string[] = [], skipped: string[] = []
+    const counted: string[] = [], skipped: string[] = [], noAmps: string[] = []
     const regRefs = new Set(c.regs.map(g => g.f.ref))
+    for (const r of railList) if (r.via && r.from) series.add(r.via)
     for (const f of board.footprints) {
-      if (!placed(f) || regRefs.has(f.ref)) continue
+      if (!placed(f) || regRefs.has(f.ref) || series.has(f.ref)) continue
       const w = eff[f.ref], a = autoBy.get(f.ref)
       if (!(w > 0)) { if (a?.how === 'offen' && /^(U|IC|M|A)\d/.test(f.ref)) skipped.push(f.ref); continue }
       if (a && a.how === 'berechnet' && a.currentNet !== undefined && opts.powers?.[f.ref] === undefined) continue // gilt nur mit Last
       // Versorgungsnetz: höchste bekannte Schiene an den Pads
-      const rl = realPads(f).map(p => railList.find(r => r.net === board.nets[p.net] && r.v)).filter(Boolean) as RailInfo[]
+      const rl = realPads(f).map(p => { const nm = upNet(board.nets[p.net]); return railList.find(r => r.net === nm && r.v) }).filter(Boolean) as RailInfo[]
       const rail = rl.sort((x, y) => (y.v ?? 0) - (x.v ?? 0))[0]
       if (!rail) continue
-      // LED/Widerstand: Strom aus dem Simulations- oder Formelwert direkt
-      const i = a?.current ?? w / rail.v!
+      // I = P / U gilt nur, wenn am Bauteil die ganze Schienenspannung liegt (Bausteine, Relais). Widerstand, Diode, Transistor und Spule
+      // haben nur einen Teil davon: Strom aus dem Formelwert bzw. über das Modell des Bauteils aus der Leistung, sonst nicht zählen.
+      const own = opts.powers?.[f.ref] !== undefined
+      const viaModel = a?.amp ? ampsFromWatts(a.amp, w) : 0
+      const i = !own && a?.current !== undefined ? a.current : viaModel > 0 ? viaModel : /^(R|RN|RV|L|F|FB|JP|D|LED|Q|T|C)$/.test(prefixOf(f)) ? undefined : w / rail.v!
+      if (i === undefined) { noAmps.push(f.ref); continue }
       amps.set(rail.net, (amps.get(rail.net) ?? 0) + i)
-      if (w >= 1e-3) counted.push(`${f.ref} ${fmtW(w)}${a ? ` (${a.how})` : ' (eigener Wert)'}`)
+      if (w >= 1e-3) counted.push(`${f.ref} ${fmtW(w)}${a ? ` (${own ? 'eigener Wert' : a.how})` : ' (eigener Wert)'}`)
     }
     // nach oben tragen
     const order = [...railList].sort((a, b) => b.depth - a.depth)
@@ -841,13 +860,14 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
       const estA = amps.get(e.net)
       if (simA !== undefined && simA > 1e-6) { a = simA; aSource = 'Simulation (Strom der Einspeisung, Modell ohne Firmware und ohne Verbraucher)'; deriv.push(`Simulation: ${fmtA(simA)} aus ${e.net}.`) }
       if (estA !== undefined && estA > 0) {
-        deriv.push(`Aus den Verlustleistungen (Strom & Wärme), Verbraucher ab 1 mW: ${counted.slice(0, 8).join(', ')}${counted.length > 8 ? ' …' : ''}; je Verbraucher I = P / U der versorgenden Schiene.`)
+        deriv.push(`Aus den Verlustleistungen (Strom & Wärme), Verbraucher ab 1 mW: ${counted.slice(0, 8).join(', ') || 'keine'}${counted.length > 8 ? ' …' : ''}; je Baustein I = P / U der versorgenden Schiene, bei Widerständen, Dioden und Transistoren aus deren eigener Spannung.`)
         if (carried.length) deriv.push(`Über die Regler nach oben getragen: ${carried.join('; ')}.`)
         if (orphanText && e === main) deriv.push(orphanText)
         deriv.push(`Summe an ${e.net}: ${fmtA(estA)} (geschätzt).`)
         if (a === undefined || estA > a) { if (a !== undefined) deriv.push('Gerechnet wird mit dem größeren Wert – die Simulation kennt nicht jedes Bauteil.'); a = estA; aSource = 'Summe der Verbraucher aus Strom & Wärme (geschätzt)' }
       }
       if (skipped.length) deriv.push(`Ohne Leistungsangabe und daher nicht mitgezählt: ${skipped.slice(0, 10).join(', ')}${skipped.length > 10 ? ' …' : ''} – im Schritt Strom & Wärme eintragen.`)
+      if (noAmps.length) deriv.push(`Strom aus der Leistung nicht bestimmbar und daher nicht mitgezählt: ${noAmps.slice(0, 10).join(', ')}${noAmps.length > 10 ? ' …' : ''} (Spannung am Bauteil unbekannt).`)
       if (a === undefined) deriv.push('Kein Strom bestimmbar (keine Simulation mit dieser Einspeisung, keine Leistungsangaben).')
       // Strombegrenzung
       let limit: number | undefined
@@ -960,15 +980,17 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
     // Netze an Reglern (U6_BOOT …) gehören nicht zur Programmierschnittstelle
     const has = (re: RegExp) => board.nets.map((n, i) => ({ n, i })).filter(x => x.i > 0 && re.test(netsU[x.i]) && !/^U\d+_/.test(netsU[x.i]))
     const prog: { id: string; name: string; nets: { n: string; i: number }[] }[] = []
-    const swd = [...has(/(^|_)SWDIO$|(^|_)SWD$/), ...has(/(^|_)SWCLK$|(^|_)SWCK$/)]
-    if (swd.length >= 2) prog.push({ id: 'swd', name: 'SWD', nets: [...swd, ...has(/(^|_)(NRST|RESET|RST)$/)] })
-    const jtag = ['TCK', 'TMS', 'TDI', 'TDO'].flatMap(s => has(new RegExp(`(^|_)(JTAG_)?${s}$`)))
-    if (jtag.length >= 4) prog.push({ id: 'jtag', name: 'JTAG', nets: jtag })
+    // jede Rolle muss vorkommen: zwei Sendeleitungen (TX und TXD) sind noch keine serielle Schnittstelle
+    const swdio = has(/(^|_)SWDIO$|(^|_)SWD$/), swclk = has(/(^|_)SWCLK$|(^|_)SWCK$/), swd = [...swdio, ...swclk]
+    if (swdio.length && swclk.length) prog.push({ id: 'swd', name: 'SWD', nets: [...swd, ...has(/(^|_)(NRST|RESET|RST)$/)] })
+    const jtag = ['TCK', 'TMS', 'TDI', 'TDO'].map(s => has(new RegExp(`(^|_)(JTAG_)?${s}$`)))
+    if (jtag.every(x => x.length)) prog.push({ id: 'jtag', name: 'JTAG', nets: jtag.flat() })
     const uart = has(/(^|_)(U\d?_?)?(TXD?|RXD?)(\d)?$|(^|_)UART\d?_(TX|RX)D?$/).filter(x => !/CAN|LIN|RS485|485/.test(netsU[x.i]))
-    if (uart.length >= 2) prog.push({ id: 'uart', name: 'UART', nets: [...uart, ...has(/(^|_)(BOOT|IO0|GPIO0)$/), ...has(/(^|_)(EN|CHIP_EN|RESET|RST|NRST)$/)] })
+    const uartRole = (r: 'T' | 'R') => uart.some(x => new RegExp(`(^|_)(U\\d?_?)?${r}XD?\\d?$`).test(netsU[x.i]))
+    if (uartRole('T') && uartRole('R')) prog.push({ id: 'uart', name: 'UART', nets: [...uart, ...has(/(^|_)(BOOT|IO0|GPIO0)$/), ...has(/(^|_)(EN|CHIP_EN|RESET|RST|NRST)$/)] })
     const usbD = has(/(^|_)USB_?(DP|DN|DM|D\+|D-)$/)
     const mcu = board.footprints.find(f => placed(f) && (resolvePart(f, pkgs.get(f.ref) ?? classify(f), lib).cls === 'mcu' || pkgs.get(f.ref)?.kind === 'module') && f.pads.some(p => usbD.some(u => u.i === p.net)))
-    if (usbD.length >= 2 && mcu) prog.push({ id: 'usb', name: `USB direkt am Controller ${mcu.ref}`, nets: [...usbD, ...has(/(^|_)(BOOT|IO0|GPIO0|GPIO9)$/)] })
+    if (usbD.some(x => /(DP|D\+)$/.test(netsU[x.i])) && usbD.some(x => /(DN|DM|D-)$/.test(netsU[x.i])) && mcu) prog.push({ id: 'usb', name: `USB direkt am Controller ${mcu.ref}`, nets: [...usbD, ...has(/(^|_)(BOOT|IO0|GPIO0|GPIO9)$/)] })
     for (const pg of prog) {
       const pins: BringupSpot[] = []
       for (const x of pg.nets) {
@@ -986,7 +1008,9 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
         onFail: 'Keine Antwort: Versorgung und Reset des Controllers, Belegung des Adapters (TX↔RX gekreuzt bei UART), Boot-Pin prüfen.' }))
     }
     // Taster
-    for (const f of board.footprints.filter(x => placed(x) && /^(SW|S|BTN|K)$/.test(prefixOf(x)))) {
+    // K und S stehen auch für Relais und Schütze (Spule an GND): K nur mit eindeutigem Text, Relais nie
+    const isButton = (x: Footprint) => { const t = `${x.value} ${x.lib}`; return /^(SW|S|BTN|K)$/.test(prefixOf(x)) && !/rel(ay|ais)|sch(ü|ue)tz|contactor/i.test(t) && (prefixOf(x) !== 'K' || /tast|button|switch|push|tact|(^|[^A-Z])SW[_\d]/i.test(t)) }
+    for (const f of board.footprints.filter(x => placed(x) && isButton(x))) {
       const ps = realPads(f)
       const nets = [...new Set(ps.map(p => p.net).filter(Boolean))]
       if (nets.length !== 2 || !nets.some(isGnd)) continue
@@ -1006,9 +1030,9 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
       const gndPad = ps.find(p => isGnd(p.net)), other = ps.find(p => p !== gndPad)
       if (!gndPad || !other) { steps.push(mk({ id: `if:led:${f.ref}`, text: `${f.ref}: LED wird geschaltet (Transistor bzw. Controller) – leuchtet nur, wenn die Schaltung sie einschaltet`, where: [fSpot(f)], expect: { text: 'hängt von der Ansteuerung ab', source: 'Netzliste: kein Pin direkt an GND', estimated: false } })); continue }
       const rs = board.footprints.filter(r => placed(r) && prefixOf(r) === 'R' && realPads(r).length === 2 && realPads(r).some(p => p.net === other.net))
-      const toRail = rs.map(r => ({ r, far: realPads(r).find(p => p.net !== other.net)!.net })).find(x => (vt.get(x.far)?.v ?? 0) > 0 && rails.has(x.far))
+      const toRail = rs.map(r => ({ r, far: realPads(r).find(p => p.net !== other.net)?.net ?? 0 })).find(x => (vt.get(x.far)?.v ?? 0) > 0 && rails.has(x.far))
       if (toRail) {
-        const u = vt.get(toRail.far)!.v, ohm = parseOhm(toRail.r.value)
+        const u = vt.get(toRail.far)!.v, ohm = ohmOf(toRail.r)
         const blue = /blau|blue|wei[sß]|white|gr[uü]n.*(rein|true)|true.?green/i.test(f.value + ' ' + f.lib)
         const uf = blue ? 3.0 : 2.0
         const i = ohm ? Math.max(0, (u - uf) / ohm) : undefined
@@ -1022,7 +1046,7 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
       if (cn.type === 'usb' || cn.type === 'usb-c' || cn.type === 'battery') continue
       const f = board.footprints.find(x => x.ref === cn.ref)
       if (!f || !placed(f) || steps.some(s => s.where.some(w => w.ref === cn.ref))) continue
-      const sig = cn.pins.filter(p => p.net && !p.gnd)
+      const sig = cn.pins.filter(p => p.net && !p.gnd && !/^unconnected-/i.test(p.net))
       if (!sig.length || sig.every(p => railList.some(r => r.net === p.net))) continue // reine Einspeisung: schon in Schritt 3
       steps.push(mk({ id: `if:${cn.ref}`, text: `${cn.ref} (${cn.title}): Gegenstück anschließen und jedes Signal einzeln prüfen (${sig.slice(0, 6).map(p => p.net).join(', ')}${sig.length > 6 ? ' …' : ''})`, where: [fSpot(f)],
         expect: { text: 'Funktion wie im Schaltplan', source: 'Belegung aus der Netzliste', estimated: false }, onFail: 'Belegung und Lötstellen prüfen; Ausgänge zuerst mit kleiner Last testen.' }))

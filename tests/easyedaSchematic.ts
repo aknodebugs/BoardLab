@@ -4,6 +4,7 @@
 // Mit BOARDLAB_EASYEDA_DIR=<Ordner> werden zusätzlich alle EasyEDA-Projekte darin (.epro2, .epru, .eprj2, .zip)
 // geöffnet und Schaltplan ↔ Platine abgeglichen (nur Bericht; ohne Variable übersprungen). Eigene Projekte gehören
 // nicht ins Repo – der Pflichttest nutzt nur die kleinen, hier gebauten Dateien.
+import { partFields } from '../src/core/easyeda/importProSch'
 import { createCipheriv, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -28,7 +29,7 @@ const attr = (id: string, parentId: string, key: string, value: unknown, extra: 
 
 // ---------------------------------------------------------------- kleines Projekt: 2 Blätter
 // Blatt „Versorgung": J1 (1 = VIN, 2 = GND über Masse-Symbol), Netzport VIN
-// Blatt „Anzeige":    VIN → R1 → Draht → LED1 (Pin 1 = A, Pin 2 = K wie die KT-0603R im Projekt TC-PWR) → GND;
+// Blatt „Anzeige":    VIN → R1 → Draht → LED1 (Pin 1 = A, Pin 2 = K wie die KT-0603R) → GND;
 //                     R2 mit Pin 2 „nicht angeschlossen"
 const sym2 = (uuid: string, title: string, a: [string, string], b: [string, string]) => [
   line('DOCHEAD', '', { docType: 'SYMBOL', uuid }),
@@ -132,6 +133,14 @@ ok(s.symbols.filter(y => y.def === 'power:GND').length === 3, 'Masse-Symbole wer
 ok(s.labels.filter(l => l.text === 'VIN').length === 2, 'Netzports werden Netzlabels')
 ok(s.nc.length === 1, 'Nicht-angeschlossen-Marke am Pin übernommen')
 ok(!!s.notes?.some(n => n.text === 'Anzeige-LED'), 'freier Text als Notiz')
+{
+  // Der Punkt der Datei gilt für den ganzen Block; die Notiz nennt die Grundlinie der ersten Zeile (10 Einheiten = 2,54 mm, je Zeile 3,175 mm)
+  const t = (id: string, more: Record<string, unknown>) => line('TEXT', id, { x: 0, y: 40, fontSize: 10, value: id + '\nzwei\ndrei', ...more })
+  const q = importEasyedaProText(project().split('\n').flatMap(l => l.includes('Anzeige-LED') ? [l, t('unten', {}), t('oben', { align: 'LEFT_TOP' }), t('mitte', { align: 'CENTER_MIDDLE' })] : [l]).join('\n'), 'T').schematic!, at = (n: string) => q.notes!.find(x => x.text.startsWith(n))!.at, ref = q.notes!.find(x => x.text === 'Anzeige-LED')!.at
+  const nah = (a: number, b: number) => Math.abs(a - b) < 0.02
+  ok(nah(at('unten').y, ref.y - 2 * 3.175) && nah(at('oben').y, ref.y + 0.7 * 2.54) && nah(at('mitte').y, ref.y + 0.35 * 2.54 - 3.175), 'mehrzeilige Notiz: ohne Angabe steht die letzte Zeile am Punkt, sonst nach der Ausrichtung')
+  ok(nah(at('unten').x, ref.x) && at('mitte').x < ref.x - 3, 'mittig ausgerichteter Text beginnt links vom Punkt')
+}
 const r1 = s.symbols.find(y => y.ref === 'R1')!, r2 = s.symbols.find(y => y.ref === 'R2')!
 ok(r1.value === '1k' && r1.props?.LCSC === 'C21190' && r1.props?.MPN === '0603WAF1001T5E' && r1.footprint === 'EasyEDA:R0603', `Felder vom Bauteiltyp: Wert, LCSC, MPN, Footprint (${r1.value}, ${r1.props?.LCSC}, ${r1.footprint})`)
 ok(!!r2.dnp, '„Add into BOM: no" → nicht bestücken')
@@ -150,6 +159,44 @@ ok((b.warnings ?? []).some(w => /Abgleich Schaltplan ↔ Platine: alle/.test(w))
 const bad = importEasyedaProText(project({ ledPad1: 'VIN' }), 'Fixture')
 const cmpBad = compareSchematicBoard(bad)
 ok(cmpBad.pins.length > 0 && compareLines(cmpBad).join(' ').includes('LED1'), `abweichendes Pad (LED1.1 auf VIN) wird gemeldet: ${compareLines(cmpBad).slice(1, 2).join('').trim()}`)
+
+console.log('Symbole: Bezugspunkt, Pin-Art, Drehung, Spiegelung, Fahnen, Kurzschluss, Bus')
+{
+  /** Symbol mit beliebig vielen Pins; type je Pin, origin = Bezugspunkt der Zeichnung */
+  const symN = (uuid: string, pins: [string, string, string, number, number][], origin = [0, 0], kind = 2, title = uuid) => [
+    line('DOCHEAD', '', { docType: 'SYMBOL', uuid }), line('META', 'META', { docType: kind, title }), line('CANVAS', 'CANVAS', { originX: origin[0], originY: origin[1] }), line('RECT', 'r', { dotX1: origin[0] - 5, dotY1: origin[1] + 5, dotX2: origin[0] + 5, dotY2: origin[1] - 5, rotation: 0 }),
+    ...pins.flatMap(([num, name, type, x, y], i) => [line('PIN', 'p' + i, { x: x + origin[0], y: y + origin[1], length: 10, rotation: x < 0 ? 0 : 180, display: true }), attr('n' + i, 'p' + i, 'Pin Number', num), attr('m' + i, 'p' + i, 'Pin Name', name), ...(type ? [attr('t' + i, 'p' + i, 'Pin Type', type)] : [])])]
+  const at = (id: string, ref: string, sym: string, x: number, y: number, rotation = 0, isMirror = false) => [line('COMPONENT', id, { x, y, rotation, isMirror, partId: '' }), ...(sym ? [attr(id + 's', id, 'Symbol', sym)] : []), attr(id + 'd', id, 'Designator', ref)]
+  const net = (id: string, name: string, x1: number, y1: number, x2: number, y2: number) => [...wire(id, x1, y1, x2, y2), ...(name ? [attr(id + 'n', id, 'NET', name)] : [])]
+  const k = 20 * Math.SQRT1_2
+  const x = importEasyedaProText([
+    ...symN('ic', [['1', '~RST~/PA0', 'IN', -20, 10], ['2', '~CS', 'IN', -20, -10], ['3', 'VOUT', 'IN', 20, 0]], [10, -100]), ...symN('typ', [['1', 'EN', 'IN', -20, 0], ['2', 'VDD', 'Power', 20, 10], ['3', 'Q', 'OUT', 20, -10]]), ...symN('zwei', [['1', '1', 'IN', -20, 0], ['2', '2', 'IN', 20, 0]]),
+    ...symN('fahne', [['1', '1', '', 0, 0]], [0, 0], 18, 'Power-VCC'), ...symN('kurz', [['1', '1', 'IN', -10, 0], ['2', '2', 'IN', 10, 0]], [0, 0], 22, 'Short-Symbol'),
+    line('DOCHEAD', '', { docType: 'DEVICE', uuid: 'dZwei' }), line('META', 'META', { title: '4k7', attributes: { Symbol: 'zwei' } }), line('DOCHEAD', '', { docType: 'DEVICE', uuid: 'dVcc' }), line('META', 'META', { title: 'Power-VCC', attributes: { 'Global Net Name': 'VCC' } }),
+    line('DOCHEAD', '', { docType: 'SCH_PAGE', uuid: 'seite' }), line('META', 'META', { title: 'S', yAxisDirection: 'up' }),
+    ...at('a', 'U1', 'ic', 0, 0), ...net('w1', 'RESET', -20, 10, -60, 10), ...net('w2', 'AUS', 20, 0, 60, 0), ...at('b', 'U2', 'typ', 0, 100),
+    // gleiche Kondensatoren: 90° gedreht und gespiegelt – Pin 1 muss unten liegen (erst drehen, dann spiegeln)
+    ...at('c', 'C1', 'zwei', 200, 0, 90, true), ...net('w3', 'OBEN', 200, 20, 200, 60), ...net('w4', 'UNTEN', 200, -20, 200, -60),
+    // schräg gedreht: Die Drähte enden an den gedrehten Pins
+    ...at('d', 'R3', 'zwei', 300, 0, 45), ...net('w5', 'LINKS', 300 - k, -k, 260, -k), ...net('w6', 'RECHTS', 300 + k, k, 340, k),
+    // Symbol nur beim Bauteiltyp bzw. in der Namensangabe
+    ...at('e', 'R4', '', 0, 200), attr('ev', 'e', 'Device', 'dZwei'), line('COMPONENT', 'f', { x: 100, y: 200, rotation: 0, isMirror: false, partId: '', attrs: { SymbolName: JSON.stringify({ name: 'zwei', uuid: 'zwei' }) } }), attr('fd', 'f', 'Designator', 'R5'),
+    // Kurzschlusszeichen zwischen A und B, Versorgungsfahne mit eigenem Zeichennamen
+    ...net('w7', 'A', 20, 200, 40, 200), ...at('g', '', 'kurz', 50, 200), ...net('w8', 'B', 60, 200, 80, 200), line('COMPONENT', 'h', { x: 120, y: 200, rotation: 0, isMirror: false, partId: '' }), attr('hs', 'h', 'Symbol', 'fahne'), attr('hv', 'h', 'Device', 'dVcc'),
+    // Bus mit zwei Abzweigen, einer ohne Namen; dazu der Rest eines gelöschten Drahts
+    line('BUS', 'bus', { busEntry: { e1: { order: 0, pointX: 400, pointY: 10 }, e2: { order: 1, pointX: 400, pointY: 30 } } }), line('LINE', 'busl', { lineGroup: 'bus', startX: 410, startY: 0, endX: 410, endY: 60 }), attr('busn', 'bus', 'NET', 'D[0:1]', { x: 410, y: 60 }),
+    ...net('w9', 'D0', 400, 10, 360, 10), ...net('wa', '', 400, 30, 360, 30), line('LINE', 'rest', { lineGroup: 'gibtsnicht', startX: 0, startY: -200, endX: 50, endY: -200 })
+  ].join('\n'), 'Symbole'), y = x.schematic!, n2 = buildNetlist(y), pn = (r: string) => n2.pinNet.get(r), def = (ref: string) => y.defs[y.symbols.find(q => q.ref === ref)!.def]
+  ok(pn('U1:1') === 'RESET' && pn('U1:3') === 'AUS', 'verschobener Bezugspunkt der Zeichnung: Pins liegen an ihren Drähten')
+  ok(def('U1').pins.every(p => p.type === 'unspecified') && def('C1').pins.every(p => p.type === 'passive') && def('U2').pins.map(p => p.type).join() === 'input,power_in,output', 'nur „IN" an allen Pins heißt „ohne Angabe", echte Pin-Arten bleiben')
+  ok(def('U1').pins[0].name === '~{RST}/PA0' && def('U1').pins[1].name === '~{CS}', 'Überstrich in Pin-Namen')
+  ok(pn('C1:1') === 'UNTEN' && pn('C1:2') === 'OBEN', 'gedreht und gespiegelt: Pin 1 auf der richtigen Seite')
+  ok(pn('R3:1') === 'LINKS' && pn('R3:2') === 'RECHTS' && y.symbols.find(q => q.ref === 'R3')!.rot === 0 && !x.warnings.some(w => /schräg/.test(w)), 'um 45° gedrehtes Bauteil bleibt angeschlossen')
+  ok(!!y.symbols.find(q => q.ref === 'R4') && !!y.symbols.find(q => q.ref === 'R5') && !x.warnings.some(w => /ohne Symbol/.test(w)), 'Symbol vom Bauteiltyp oder aus der Namensangabe')
+  ok(pn('R4:2') === pn('R5:1') && !!pn('R4:2'), 'Kurzschlusszeichen verbindet seine beiden Netze')
+  ok(pn('R5:2') === 'VCC', 'Versorgungsfahne: Netzname vom Bauteiltyp, nicht der Name des Zeichens')
+  ok(!!y.notes?.some(t => t.text === 'Bus D[0:1]') && x.warnings.some(w => /^Schaltplan: 1 × Draht am Bus „D\[0:1\]" ohne eigenen Netznamen/.test(w)) && !x.warnings.some(w => /freie Linie/.test(w)), 'Bus als Notiz; Draht am Bus ohne Namen wird genannt, Reste gelöschter Drähte nicht')
+}
 
 console.log('Protokoll: spätere Zeile ersetzt, leere löscht')
 const docs = parseDocs(project({ extraLines: [] }) + '\n' + [
@@ -239,5 +286,10 @@ else {
   }
 }
 
+{ // Wert am Bauteil gegen Wert der Bibliothek
+  const f = (own: Record<string, string>, da: Record<string, string> = {}, title = '1K5') => partFields(k => own[k] ?? '', da, { title }).value
+  ok(f({ Name: '120R' }) === '120R' && f({ Name: '10µF' }, {}, 'CAP_1') === '10µF' && f({ Name: '120R' }, { Value: '1.5k' }) === '120R', 'der Wert am Bauteil gilt, nicht der des Bauteiltyps')
+  ok(f({ Name: '={Value}' }, { Value: '1.5k' }) === '1.5k' && f({ Name: '={Value}' }) === '1K5' && f({ Name: 'CL10A106', Value: '10uF' }) === '10uF' && f({ Name: 'CL10A106' }, { Value: '10uF' }) === '10uF', 'Vorlagen und Teilenummern verdrängen keinen Wert')
+}
 console.log(failed ? `\n${failed} FEHLER` : '\nalle Prüfungen ok')
 process.exit(failed ? 1 : 0)

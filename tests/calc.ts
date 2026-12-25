@@ -3,9 +3,11 @@
 import { trackCalc, traceCopper, viaCalc, copperResistance } from '../src/core/calc/trace'
 import { ipc2221Width } from '../src/core/checks'
 import { viaCurrent } from '../src/core/current/ampacity'
-import { lineZ, microstrip, pairZ, stripline, striplineCohn, striplineIpc, striplineSym, widthFor, z01, type LineGeom } from '../src/core/calc/impedance'
+import { noPlaneBasis, widthNoPlane } from '../src/core/calc/noPlane'
+import { ipc2152Rise } from '../src/core/checks'
+import { lineZ, microstrip, pairFormula, pairZ, stripline, striplineCohn, striplineIpc, striplineSym, widthFor, z01, type LineGeom } from '../src/core/calc/impedance'
 import { decadeValues, dividerOut, E_VALUES, findDivider, formatOhm, nearestE } from '../src/core/calc/eseries'
-import { mainsAdvice, peakOf, spacingFor } from '../src/core/calc/clearance'
+import { mainsAdvice, peakOf, spacingFor, SPACING_COLS } from '../src/core/calc/clearance'
 import { allowedTargets, applyCalc, drcDelta, removePair, upsertClass } from '../src/core/calc/apply'
 import { isPlane, layerRole, lineGeometry, setStackup, stackupChoices, stackupOf } from '../src/core/stackup'
 import { parseOhms } from '../src/core/export/passiveValues'
@@ -34,18 +36,19 @@ console.log('Leiterbahn (IPC-2221)')
   const c0 = traceCopper(null, true), c2 = traceCopper(two, true), c4 = traceCopper(four, true)
   ok(c0.inner && c0.t === 0.0175 && !c2.inner && c2.t === 0.035 && c4.inner && c4.t === four.copperThickness['In1.Cu'], `Kupfer: ohne Platine innen ${c0.t * 1000} µm, 2 Lagen innen → außen ${c2.t * 1000} µm, 4 Lagen innen ${c4.t * 1000} µm`)
   ok(near(ipc2221Width(3, 0.07, 20, true), 0.4488, 0.0005), `3 A, 70 µm, 20 K: ${f(ipc2221Width(3, 0.07, 20, true), 4)} mm`)
-  ok(near(copperResistance(0.035, 100, 20) * 1000, 49.14, 0.01) && near(copperResistance(0.035, 100, 35) * 1000, 52.04, 0.01), `1 mm × 35 µm × 100 mm: ${f(copperResistance(0.035, 100) * 1000, 2)} mΩ bei 20 °C, ${f(copperResistance(0.035, 100, 35) * 1000, 2)} mΩ bei 35 °C`)
+  ok(near(copperResistance(0.035, 100, 20) * 1000, 49.26, 0.01) && near(copperResistance(0.035, 100, 35) * 1000, 52.17, 0.01), `1 mm × 35 µm × 100 mm: ${f(copperResistance(0.035, 100) * 1000, 2)} mΩ bei 20 °C, ${f(copperResistance(0.035, 100, 35) * 1000, 2)} mΩ bei 35 °C`)
   const l = trackCalc({ current: 1, t: 0.035, outer: true, length: 50 })
-  ok(l.tempC === 35 && near(l.resistance! * 1000, 86.6, 0.2) && near(l.drop!, l.resistance!, 1e-12) && near(l.power!, l.resistance!, 1e-12), `1 A über 50 mm: ${f(l.resistance! * 1000, 1)} mΩ, ${f(l.drop! * 1000, 1)} mV, ${f(l.power! * 1000, 1)} mW bei ${l.tempC} °C`)
+  ok(l.tempC === 35 && near(l.resistance! * 1000, 86.81, 0.05) && near(l.drop!, l.resistance!, 1e-12) && near(l.power!, l.resistance!, 1e-12), `1 A über 50 mm: ${f(l.resistance! * 1000, 1)} mΩ, ${f(l.drop! * 1000, 1)} mV, ${f(l.power! * 1000, 1)} mW bei ${l.tempC} °C`)
 }
 
 console.log('Via')
 {
   const v = viaCalc({ drill: 0.3, plating: 0.018, length: 1.6 })
-  ok(near(v.capacity, 1.4147, 0.001) && near(v.resistance * 1000, 1.530, 0.005), `0,3 mm: trägt ${f(v.capacity, 4)} A, ${f(v.resistance * 1000, 3)} mΩ`)
+  // Kupferwand π·(0,3 + 0,018)·0,018 = 0,01798 mm²: 0,048·10^0,44·(27,87 mil²)^0,725 = 1,476 A; 1,6 mm/(58·0,01798) = 1,534 mΩ
+  ok(near(v.capacity, 1.4760, 0.001) && near(v.resistance * 1000, 1.534, 0.002), `0,3 mm: trägt ${f(v.capacity, 4)} A, ${f(v.resistance * 1000, 3)} mΩ`)
   ok(viaCalc({ drill: 0.3, length: 1.6, current: 3 }).count === 3, 'für 3 A: 3 Vias')
-  ok(near(viaCalc({ drill: 0.2, length: 1.6 }).capacity, 1.0544, 0.001) && near(viaCalc({ drill: 0.3, plating: 0.025, length: 1.6 }).capacity, 1.7951, 0.001), 'Bohrung 0,2 mm → 1,054 A, Hülse 25 µm → 1,795 A')
-  ok(near(viaCurrent(0.3), 1.4147, 0.001) && near(viaCurrent(0.3, 10), 1.4147, 0.001), 'viaCurrent mit zwei Argumenten unverändert')
+  ok(near(viaCalc({ drill: 0.2, length: 1.6 }).capacity, 1.1224, 0.001) && near(viaCalc({ drill: 0.3, plating: 0.025, length: 1.6 }).capacity, 1.9023, 0.001), 'Bohrung 0,2 mm → 1,122 A, Hülse 25 µm → 1,902 A')
+  ok(near(viaCurrent(0.3), 1.4760, 0.001) && near(viaCurrent(0.3, 10), 1.4760, 0.001) && viaCurrent(0) === 0, 'viaCurrent rechnet mit derselben Kupferwand, ohne Loch 0 A')
 }
 
 console.log('Mikrostreifen (Hammerstad-Jensen)')
@@ -79,13 +82,14 @@ console.log('Streifenleiter (Wheeler/Wadell)')
   ok(near(stripline(0.15, 0.2, 0.2, 4.4, 0.0152).z, striplineSym(0.15, 0.4152, 4.4, 0.0152), 1e-9) && near(stripline(0.15, 0.2, 0.2, 4.4, 0.0152).z, 51.6, 0.05), 'mittig = symmetrisch mit b = 0,4152 → 51,60 Ω')
 }
 
-console.log('Differenzpaare (IPC-2141A)')
+// Formelwerte nach IPC-2141A nur noch als Vergleich; gerechnet wird mit der Feldrechnung (tests/impedanceRef.ts prüft sie)
+console.log('Differenzpaare')
 {
-  ok(near(pairZ({ kind: 'micro', h: 0.2, er: 4.5, t: 0.035 }, 0.3, 0.2).z, 88.16, 0.05), `Mikrostreifen w 0,3 s 0,2: ${f(pairZ({ kind: 'micro', h: 0.2, er: 4.5, t: 0.035 }, 0.3, 0.2).z, 2)} Ω`)
+  ok(near(pairFormula({ kind: 'micro', h: 0.2, er: 4.5, t: 0.035 }, 0.3, 0.2).z, 88.16, 0.05), `IPC-Formel w 0,3 s 0,2: ${f(pairFormula({ kind: 'micro', h: 0.2, er: 4.5, t: 0.035 }, 0.3, 0.2).z, 2)} Ω`)
   const g7628: LineGeom = { kind: 'micro', h: 0.2104, er: 4.4, t: 0.035 }
-  ok(near(pairZ(g7628, 0.2, 0.2).z, 109.69, 0.05), `7628 w 0,2 s 0,2: ${f(pairZ(g7628, 0.2, 0.2).z, 2)} Ω`)
-  ok(near(widthFor(g7628, 90, 0.2)?.w, 0.304, 0.002) && near(widthFor({ kind: 'micro', h: 0.0994, er: 4.1, t: 0.035 }, 90, 0.127)?.w, 0.16, 0.002), `USB 90 Ω: 7628 ${f(widthFor(g7628, 90, 0.2)?.w)} mm, 3313 mit 0,127 mm ${f(widthFor({ kind: 'micro', h: 0.0994, er: 4.1, t: 0.035 }, 90, 0.127)?.w)} mm`)
-  const sp = pairZ({ kind: 'strip', h1: (0.5 - 0.0152) / 2, h2: (0.5 - 0.0152) / 2, er: 4.6, t: 0.0152 }, 0.15, 0.2).z
+  ok(near(pairFormula(g7628, 0.2, 0.2).z, 109.69, 0.05) && near(pairZ(g7628, 0.2, 0.2).z, 110.35, 0.1), `7628 w 0,2 s 0,2: IPC-Formel ${f(pairFormula(g7628, 0.2, 0.2).z, 2)} Ω, Feldrechnung ${f(pairZ(g7628, 0.2, 0.2).z, 2)} Ω`)
+  ok(near(widthFor(g7628, 90, 0.2)?.w, 0.321, 0.002) && near(widthFor({ kind: 'micro', h: 0.0994, er: 4.1, t: 0.035 }, 90, 0.127)?.w, 0.157, 0.002), `USB 90 Ω: 7628 ${f(widthFor(g7628, 90, 0.2)?.w)} mm, 3313 mit 0,127 mm ${f(widthFor({ kind: 'micro', h: 0.0994, er: 4.1, t: 0.035 }, 90, 0.127)?.w)} mm`)
+  const sp = pairFormula({ kind: 'strip', h1: (0.5 - 0.0152) / 2, h2: (0.5 - 0.0152) / 2, er: 4.6, t: 0.0152 }, 0.15, 0.2).z
   ok(near(sp, 98.8, 0.05), `Streifenleiter-Paar (Beiwert 0,347): ${f(sp, 2)} Ω`)
 }
 
@@ -113,11 +117,12 @@ const b6 = setLayerCount(emptyBoard('sechs'), { n: 6 }).board
   ok(back.ok && back.board.stackup === undefined && setLayerCount(x4, { n: 4 }).board === x4, '4 → 2 Lagen löscht den Aufbau, 4 → 4 lässt die Platine unverändert')
   // 6 Lagen
   ok(stackupOf(b6).id === 'JLC06161H', '6 Lagen: JLC06161H')
+  // h2 = Prepreg 2116 zwischen den Kernen 0,1088 + Innenkupfer 0,0175 (danach 0,0152) + Kern 0,55 mm
   const s = lineGeometry(b6, 'In2.Cu')
-  ok(s.kind === 'strip' && near(s.h1, 0.55, 1e-9) && near(s.h2, 0.6839, 1e-4) && near(s.er, 4.554, 0.005) && s.refs.join() === 'In1.Cu,In4.Cu', `In2.Cu: Streifenleiter h1 ${s.kind === 'strip' ? f(s.h1, 4) : '?'} / h2 ${s.kind === 'strip' ? f(s.h2, 4) : '?'} mm, εr ${s.kind === 'strip' ? f(s.er) : '?'}`)
+  ok(s.kind === 'strip' && near(s.h1, 0.55, 1e-9) && near(s.h2, 0.1088 + 0.0175 + 0.55, 1e-4) && near(s.er, 4.554, 0.005) && s.refs.join() === 'In1.Cu,In4.Cu', `In2.Cu: Streifenleiter h1 ${s.kind === 'strip' ? f(s.h1, 4) : '?'} / h2 ${s.kind === 'strip' ? f(s.h2, 4) : '?'} mm, εr ${s.kind === 'strip' ? f(s.er) : '?'}`)
   const b6s = setStackup(b6, 'JLC06161H').board
   const s6 = lineGeometry(b6s, 'In2.Cu'), t6 = lineGeometry(b6s, 'F.Cu')
-  ok(s6.kind === 'strip' && near(s6.h2, 0.6816, 1e-4) && t6.kind === 'micro' && t6.h === 0.0994 && t6.er === 4.1, 'nach setStackup: Innenkupfer 15,2 µm → h2 0,6816; F.Cu h 0,0994, εr 4,1')
+  ok(s6.kind === 'strip' && near(s6.h2, 0.1088 + 0.0152 + 0.55, 1e-4) && t6.kind === 'micro' && t6.h === 0.0994 && t6.er === 4.1, 'nach setStackup: Innenkupfer 15,2 µm → h2 0,6740; F.Cu h 0,0994, εr 4,1')
 }
 
 console.log('Flächen erkennen')
@@ -210,8 +215,15 @@ console.log('Abstand nach Spannung (IPC-2221A Tab. 6-1)')
   ok(spacingFor(1000, 'B2') === 5 && spacingFor(1000, 'B1') === 1.5 && near(spacingFor(1000, 'B4'), 2.325, 1e-9), '1000 V: 5,0 / 1,5 / 2,325 mm')
   ok(spacingFor(30, 'B2') === 0.1 && spacingFor(30.1, 'B2') === 0.6, 'Zeilengrenze 30 V')
   const m = mainsAdvice(230, true)
-  ok(m.length === 1 && /2,5 mm/.test(m[0]) && /5,0 mm/.test(m[0]), 'Netzspannung nennt 2,5 und 5,0 mm')
-  ok(mainsAdvice(24, false).length === 0 && mainsAdvice(400, true).some(s => /bis 250 V/.test(s)), '24 V: nichts; 400 V: gilt bis 250 V')
+  ok(m.length === 2 && /kategorie II\).*2,5 mm.*5,0 mm.*1,5\/3,0 mm/.test(m[0]) && /Kategorie III\).*3,0\/5,5 mm.*3,0\/5,5 mm/.test(m[1]), '230 V: Kriechstrecke 2,5/5,0 und Luftstrecke 1,5/3,0 mm mit Stecker, je 3,0/5,5 mm fest angeschlossen')
+  // IEC 60664-1 Tab. F.4 (Verschmutzungsgrad 2, Gruppe III): 400 V 4,0 mm, 800 V 8,0 mm, dazwischen linear; Tab. F.2: 4 kV 3,0 mm, 6 kV 5,5 mm, 8 kV 8,0 mm
+  const h = mainsAdvice(400, true), g = mainsAdvice(325, false), x = mainsAdvice(690, true)
+  ok(mainsAdvice(24, false).length === 0 && /für 400 V.*4,0 mm.*8,0 mm.*1,5\/3,0 mm/.test(h[0]) && /4,0\/8,0 mm, Luftstrecke 3,0\/5,5 mm/.test(h[1]), '24 V: nichts; 400 V zwischen Außenleitern: Kriechstrecke 4,0/8,0 mm statt der Werte für 250 V')
+  ok(/3,3 mm.*6,5 mm/.test(g[0]) && /6,9 mm.*13,8 mm.*3,0\/5,5 mm/.test(x[0]) && /5,5\/8,0 mm/.test(x[1]), 'Zwischenkreis 325 V Gleichspannung 3,3/6,5 mm; 690 V: 6,9/13,8 mm und Luftstrecke eine Stufe höher')
+  ok(mainsAdvice(1500, false).length === 1 && !/\d,\d mm/.test(mainsAdvice(1500, false)[0]), 'über 1000 V: keine Zahl, Verweis auf die Norm')
+  // Tab. 6-1 Spalte A6 (Anschlüsse ohne Lack) und Ausgabe C, Spalte B4 (Lötstopplack)
+  ok(spacingFor(12, 'A6') === 0.13 && spacingFor(24, 'A6') === 0.25 && spacingFor(48, 'A6') === 0.4 && spacingFor(p, 'A6') === 1.5, '24 V: blanke Pads 0,25 mm, nicht 0,1 mm wie blanke Bahnen')
+  ok(spacingFor(24, 'B4C') === 0.075 && spacingFor(48, 'B4C') === 0.3 && spacingFor(p, 'B4C') === 1.6 && SPACING_COLS.every(c => spacingFor(48, c.col) > 0), 'Lötstopplack nach Ausgabe C: 0,075 / 0,3 / 1,6 mm')
 }
 
 console.log('Als Regel übernehmen')
@@ -255,6 +267,25 @@ console.log('Als Regel übernehmen')
   const rf = applyCalc(poured, { kind: 'base' }, { clearance: 0.3 })
   const z0 = poured.zones.find(z => z.pour !== undefined), z1 = rf.board.zones.find(z => z.pour !== undefined)
   ok(!!z0 && !!z1 && z0 !== z1 && rf.changes.some(c => /neu gefüllt/.test(c)), 'Abstand geändert: Kupferflächen neu gefüllt')
+}
+
+console.log('Leiterbahn ohne Kupferfläche darunter')
+{
+  // Umkehrung der Ausgleichsformel: Mit der gefundenen Breite muss genau die erlaubte Erwärmung herauskommen
+  for (const [I, t, dT] of [[1, 0.035, 10], [10, 0.035, 10], [20, 0.07, 30]]) { const w = widthNoPlane(I, t, dT); ok(near(ipc2152Rise(I, w, t), dT, 1e-6), `${I} A, ${t * 1000} µm, +${dT} K: ${f(w)} mm`) }
+  // von Hand: B = (215,3·10²/(1,378·10))^(1/1,15) = 598,7 mil = 15,21 mm
+  ok(near(widthNoPlane(10, 0.035, 10), 15.21, 0.01), '10 A auf 35 µm mit 10 K: 15,21 mm (von Hand gerechnet)')
+  ok(widthNoPlane(0, 0.035, 10) === 0, 'ohne Strom keine Breite')
+  const b = noPlaneBasis(trackCalc({ current: 10, t: 0.035, outer: true }).basis)
+  ok(/IPC-2152/.test(b.method) && !b.limits!.some(l => /Kupferfläche auf der Gegenseite/.test(l)) && b.inputs!.some(i => /Kupfer/.test(i.name)), 'Herkunft: IPC-2152, ohne den Vorbehalt der anderen Formel')
+}
+
+console.log('Paar ohne eigene Vorgabe für den Längenunterschied')
+{
+  const b: Board = { ...emptyBoard('p', 40, 30), nets: ['', 'D+', 'D-'] }
+  const mk = (v: object) => rulesOf(applyCalc(b, { kind: 'pair', name: 'D', p: 'D+', n: 'D-' }, { pairWidth: 0.2, pairGap: 0.2, ...v }).board).diffPairs![0]
+  ok(!('skew' in mk({})), 'der Richtwert wird nicht als eingetragene Grenze gespeichert')
+  ok(mk({ skew: 0.1 }).skew === 0.1, 'eine eigene Vorgabe bleibt')
 }
 
 console.log('Differenzpaar mit Paarklasse')
@@ -303,6 +334,11 @@ console.log('MCP-Sitzung (ohne Bibliothek)')
   let msg = ''
   try { s.calcImpedance({ layer: 'F.Cu', target_ohm: 50 }) } catch (e) { msg = (e as Error).message }
   ok(/Projekt/.test(msg), 'layer ohne Projekt: Meldung nennt das Projekt')
+  // ohne layer fehlt der Lack – das muss dabeistehen, ebenso Spanne und Annahmen
+  ok(z.range_ohm![0] < 50 && z.range_ohm![1] > 50 && z.limits!.some(l => /Ohne Lötstopplack/.test(l)) && z.assumptions.length > 2 && !('source' in z), `calc_impedance nennt Spanne ${z.range_ohm!.join(' bis ')} Ω, Annahmen und Grenzen`)
+  ok(s.calcImpedance({ width: 0.372, height: 0.2104, er: 4.4, coplanar_gap: 0.15 }).ohm < 49, 'Masse daneben senkt den Wert')
+  const wide = s.calcTrace({ current: 10 })
+  ok(near(wide.rise_without_plane_k, 23.7, 0.5) && /24 K warm statt 10 K/.test(wide.note), `calc_trace 10 A: ohne Fläche ${wide.rise_without_plane_k} K, mit Warnung`)
   const c = s.calcClearance({ volts: 230, ac: true })
   ok(c.outer === 2.5 && c.inner === 0.25 && c.mains.length > 0, 'calc_clearance 230 V: außen 2,5, innen 0,25, Netzhinweis')
   const e = s.calcResistors({ value: '4k7', series: 'E12' }) as { nearest_ohm: number }
@@ -314,7 +350,8 @@ console.log('MCP-Sitzung (ohne Bibliothek)')
   const pv = s.setStackup({ id: 'JLC04161H-1080', preview: true }) as { applied: boolean }
   ok(!pv.applied && s.getRules().stackup.id === 'JLC04161H-3313', 'set_stackup mit preview ändert nichts')
   const zi = s.calcImpedance({ layer: 'top', target_ohm: 90, differential: true, gap: 0.127 })
-  ok(near(zi.width_mm, 0.16, 0.002) && zi.stackup?.id === 'JLC04161H-3313', `calc_impedance mit Lage: USB 90 Ω → ${zi.width_mm} mm`)
+  // mit Lötstopplack und Ätzprofil aus lineGeometry; ohne beides wären es 0,157 mm
+  ok(near(zi.width_mm, 0.132, 0.002) && near(zi.common_ohm, 31.3, 0.3) && zi.stackup?.id === 'JLC04161H-3313', `calc_impedance mit Lage: USB 90 Ω → ${zi.width_mm} mm`)
   s.setDiffPair({ name: 'USB', p: 'USB_D+', n: 'USB_D-', width: 0.16, gap: 0.127 })
   const rules = s.getRules().rules
   ok(rules.diffPairs?.[0]?.width === 0.16 && rules.diffPairs[0].gap === 0.127 && rules.classes[0].name === 'Paar USB' && rules.classes[0].inner === 0.127, 'set_diff_pair: Paar und Klasse „Paar USB"')

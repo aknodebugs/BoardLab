@@ -1,8 +1,8 @@
 # BoardLab
 
 Desktop-Anwendung (Windows) für Leiterplatten: ansehen, prüfen, simulieren, bearbeiten und bis zu den
-Fertigungsdaten für JLCPCB bringen. Platinen aus KiCad, Altium und EasyEDA werden eingelesen; neue Platinen
-entstehen im eigenen Schaltplan- und Layout-Editor oder per Assistent aus einem Satz.
+Fertigungsdaten für JLCPCB bringen. Platinen aus KiCad, Altium, EAGLE, Fusion, EasyEDA, PADS und P-CAD werden
+eingelesen; neue Platinen entstehen im eigenen Schaltplan- und Layout-Editor oder per Assistent aus einem Satz.
 
 ![BoardLab: Schrittleiste links, Platine in der Mitte, Assistent unten links](docs/img/start.jpg)
 
@@ -19,14 +19,14 @@ Tests), [Stand und Grenzen](#stand) und der [Härtetest des Entwurfs](docs/HAERT
    dann braucht er keine Administratorrechte. Der Installer ist nicht signiert – Windows SmartScreen fragt nach: *Weitere Informationen* →
    *Trotzdem ausführen*. Deinstallieren über *Einstellungen → Apps*.
 2. **Demo in fünf Minuten:** Startseite → *Demo-Platine laden* → *Ansicht* (3D, drehen mit der Maus) →
-   *Thermik* (Erwärmung über die Zeit) → *Prüfung* (Fertigungsregeln, Strombelastbarkeit, Schaltungsregeln) →
+   *Strom & Wärme* (Ströme, Erwärmung) → *Prüfung* (Fertigung, Schaltung, Strom) →
    *Stückliste & Export* (Gerber-ZIP, Stückliste mit Preisen). **F1** erklärt jederzeit, was unter der Maus liegt.
 3. **Neue Platine aus einem Satz:** im Assistenten unten links das Platinen-Symbol in seiner Kopfzeile anklicken –
    mit eingerichteter KI steht dort auch der Knopf *Neue Platine entwerfen …*. Zum Ausprobieren am einfachsten
    **ohne KI** (der Auftrag wird dann nach Stichworten gelesen, z. B. „ESP32 mit CAN-Bus, zwei Relais-Ausgängen und
    24 V“); alternativ mit einem lokalen Modell (Ollama, Einrichtung per Klick) oder einem Claude-Abo. Es entstehen
    Schaltplan, Platine, Bewertung und Fertigungsordner; bestellt wird nichts.
-4. **Eigene Platinen:** *Platine öffnen …* liest `.kicad_pcb`, Altium `.PcbDoc` (binär) und EasyEDA (`.epro2`, `.epro`, `.json`).
+4. **Eigene Platinen:** *Platine öffnen …* liest die Formate aus der [Tabelle unten](#lesbare-formate).
 
 Was ohne Zusatz läuft und was nicht: Mitgeliefert ist eine **Grundbibliothek** mit den Bauteilen der Schaltungsbausteine
 und des Entwurfs. Für die ganze KiCad-Bibliothek (rund 23.000 Symbole, 15.000 Footprints, 3D-Modelle) siehe
@@ -43,11 +43,60 @@ Weiter: [Stand und Grenzen](#stand) · [Aufbau des Codes](#aufbau) · [Aus dem Q
 
 Die Abschnitte stehen in der Reihenfolge, in der sie entstanden sind – neueste zuerst.
 
+### Version 0.8: mehr Formate, geprüfte Rechnungen, „nicht geprüft“ als eigener Zustand
+
+| Strom & Wärme: Kennzahl mit Bereich, Grenze und dem, was fehlt | Dateien für die Fertigung: jede zurückgelesen und verglichen |
+|---|---|
+| ![Wärmebild der Demo-Platine mit Schildern an den wärmsten Bauteilen und Temperaturbereich](docs/img/heat.jpg) | ![Dateiliste mit Zustand, Größe, Vorschau und Speichern](docs/img/fab-files.jpg) |
+
+- **Kopfleiste:** Freigaben für fünf Arbeitsschritte, vier Häkchen (Verbindungen, Schaltung, Regeln, Fertigung) und die Karte „Elektrik“ mit Strom, Spannungsabfall, Erwärmung und Differenzpaaren.
+- **Ehrliche Ergebnisse:** Rechenwerte tragen Bereich, Verfahren und Herkunft der Eingaben. Fehlt eine Angabe, steht „nicht geprüft“ da und BoardLab fragt nach.
+- **Prüfstand** im Schritt Messen: Befunde, Einschalten, Lastsprung, Zeitverlauf, Kennlinie, Frequenzgang, Streuung, Einzelfehler. Änderungen erst ausprobieren, dann behalten. Bericht als PDF.
+- **Mehr Prüfungen:** Startpins und Beschaltung der Controller, Auslastung der Bauteile, Energiepfad, dazu 20 Prüfungen für Fertiger und Bestücker.
+- **Pakete prüfen:** ein ZIP aus einem beliebigen Layoutprogramm mit der offenen Platine vergleichen. Das Freigabebündel legt einen Stand mit Prüfbericht und Prüfsummen ab.
+- **3D-Ansicht:** Röntgenbild, Lagen auseinander, Messen, Bestücken Schritt für Schritt.
+
+**Wer mit 0.7.3 oder älter bestellt oder ein Gehäuse gebaut hat:** bitte die Liste oben im [Änderungsverlauf](CHANGELOG.md) lesen. Sie nennt behobene Fehler, die fertige Platinen betreffen können, und was zu prüfen ist.
+
+### Lesbare Formate
+
+| Programm | Datei | Hinweise |
+|---|---|---|
+| KiCad | `.kicad_pcb` | bis KiCad 10; `.kicad_pro` daneben wird mitgelesen, `.kicad_dru` nur genannt |
+| Altium Designer | `.PcbDoc` | „nicht bestücken“ steht in den Varianten des Projekts und fehlt |
+| EAGLE | `.brd` | ab Version 6; Kupferflächen füllt BoardLab selbst |
+| Fusion Electronics | `.fbrd` | |
+| EasyEDA Pro | `.epro2`, `.epro`, `.epru`, `.eprj3`, `.eprj2`, `.eprj`, `.epcb2` | mit Schaltplan, soweit enthalten |
+| EasyEDA Standard | `.json` | |
+| PADS Layout | `.asc` | Textausgabe mit allen Abschnitten, geprüft mit Version 5 bis 10 |
+| P-CAD | `.pcb` | nur Textdatei, geprüft mit P-CAD 2000 und 2004 |
+| Zip-Archiv | `.zip` | mit einer oder mehreren dieser Platinen |
+
+Geschrieben werden `.boardlab`, KiCad (`.kicad_pcb` und `.kicad_pro`), Gerber und Excellon, IPC-D-356A, Jobdatei, Stück- und
+Bestückungsliste, STEP, PDF und 3MF/STL für Gehäuse.
+
+### Wie genau die Rechnungen sind
+
+| Rechnung | Verglichen mit | Ergebnis |
+|---|---|---|
+| Wärme der Platine | 53 veröffentlichte Werte aus Datenblättern und Messungen | 87 % liegen im angezeigten Bereich |
+| Einzelne Leiterbahnen | Messungen der IPC-2152 | 5 % zu warm bis 12 % zu kühl |
+| Große Innenflächen, viele Vias | Datenblattwerte | bis 16 % zu kühl; ein Regler im TO-252 auf vier vollen Lagen noch deutlich mehr |
+| Luft im Gehäuse | vier gemessene Kunststoffgehäuse | 32 % zu niedrig bis 19 % zu hoch |
+| Strom im Kupfer | exakte Lösungen | meist unter 1,5 %, einzelnes gefülltes Loch bis 7 % |
+| Impedanz | exakte Lösungen, Rechner von JLCPCB | unter 0,1 % bzw. 2 %; die Fertigung streut ohne Kontrolle um ± 13 bis 16 % |
+| Schaltungssimulation | geschlossene Lösungen | unter 0,1 %, Welligkeit bis 1 % zu klein; die Bauteilwerte sind ungenauer |
+| Induktivität der Schaltschleife | exakte Formeln | 0,5 %, mit Massefläche etwa 10 %; keine Messung zum Vergleich |
+| Abstrahlung (EMV) | – | nur Größenordnung zum Vergleichen von Varianten |
+
+Was jede Rechnung und jede Prüfung nicht erfasst, steht in der Anleitung:
+[Wie genau sind die Rechnungen?](docs/ANLEITUNG.md#t-accuracy) · [Nicht geprüft](docs/ANLEITUNG.md#t-check-open).
+
 ### Verlegen im Hintergrund, Speichern direkt in die Datei, Sperre auf dem Netzlaufwerk
 
 | Fortschrittsfenster: „Alle 23 Netze verlegen“ im zweiten Durchgang | Hinweis: Das Projekt ist schon auf einem anderen Rechner geöffnet |
 |---|---|
-| ![Fortschrittsfenster beim Verlegen mit Balken, Schritt 25 von 72, Netz BTN, Durchgang 2 von 3, bisher bester Durchgang 1 offen, Knöpfe Stoppen und behalten und Abbrechen](docs/img/layout-routejob.jpg) | ![Hinweisleiste unten: Projekt ist schon anderswo geöffnet, mit Rechner, Benutzer und Uhrzeit, Knöpfe Speichern unter und Ausblenden](docs/img/open-lock.jpg) |
+| ![Fortschrittsfenster beim Verlegen mit Balken, Netz, Durchgang und offene Verbindungen des besten Durchgangs, Knöpfe Stoppen und behalten und Abbrechen](docs/img/layout-routejob.jpg) | ![Hinweisleiste unten: Projekt ist schon anderswo geöffnet, mit Rechner, Benutzer und Uhrzeit, Knöpfe Speichern unter und Ausblenden](docs/img/open-lock.jpg) |
 
 - **Verlegen im Hintergrund:** „Alle Netze verlegen“, „verlegen“ je Netz und „Lagen übernehmen + neu verlegen“ rechnen in einem eigenen Faden (Web Worker), die Oberfläche bleibt bedienbar. Ein Fenster zeigt Schritt, Netz, Durchgang und den bisher besten Durchgang. **Abbrechen** (Esc) lässt die Platine unverändert, **Stoppen und behalten** übernimmt den besten Zwischenstand. Die Platine ist so lange gesperrt; Hilfe, Befehlspalette, Rechner und Assistent bleiben bedienbar. Gemessen: Demo-Platine ohne Bahnen, 23 Netze, 2 Durchgänge, 3,3 s, danach keine Regelverletzung.
 - **Strg+S speichert direkt** in die geöffnete oder einmal gespeicherte `.boardlab`-Datei, **Speichern unter …** (Strg+Umschalt+S) wählt einen neuen Ort. Geschrieben wird erst in eine Zwischendatei, auf den Datenträger gezwungen und dann getauscht – bricht Netz oder Strom mittendrin ab, bleibt die alte Datei heil. Dauert das Schreiben, steht „Speichert …“ neben dem Knopf; ein weiteres Strg+S wird vorgemerkt.
@@ -90,9 +139,9 @@ Mehr: [Mitdenken](docs/ANLEITUNG.md#t-assistant-mitdenken) · [Stückliste mit P
 |---|---|
 | ![Alle Ecken gewählt, Maßfeld R 6 mm an der Ecke, eine Ecke abgewählt](docs/img/layout-fillet.jpg) | ![Bezeichner U1 gewählt mit Eckgriff, rechts seine Eigenschaften](docs/img/layout-labels.jpg) |
 
-- **Ecken runden wie in Fusion:** Ecke der Platine anklicken, „nur diese" oder „alle". An der Ecke steht ein Maßfeld: Radius eintippen oder den Griff an der Bogenmitte schräg ziehen. Weitere Ecken dazuklicken, **Strg+Klick** wählt ab, Enter übernimmt alles in einem Schritt. Der Höchstwert berücksichtigt Nachbarecken.
+- **Ecken runden mit Maßfeld:** Ecke der Platine anklicken, „nur diese" oder „alle". An der Ecke steht ein Maßfeld: Radius eintippen oder den Griff an der Bogenmitte schräg ziehen. Weitere Ecken dazuklicken, **Strg+Klick** wählt ab, Enter übernimmt alles in einem Schritt. Der Höchstwert berücksichtigt Nachbarecken.
 - **Beschriftung direkt bearbeiten:** Texte, Bezeichner und Logos anklicken, ziehen, mit dem Eckgriff skalieren, **R** dreht (Umschalt+R: freier Winkel), **W** wechselt die Seite (unten gespiegelt), Doppelklick schreibt um. Rechts Höhe, Strich, Lage (Druck, Kupfer, Lötstopp frei), Ausrichtung und Sperre, auch für viele zugleich. **Bezeichner ordnen** setzt alle neben ihr Bauteil, ohne Pads zu überdecken.
-- **Genaue Koordinaten:** Bauteile, Vias, Texte und Logos per X/Y und Drehung setzen oder um einen festen Weg verschieben; Nullpunkt links unten wie in Fusion, links oben oder absolut.
+- **Genaue Koordinaten:** Bauteile, Vias, Texte und Logos per X/Y und Drehung setzen oder um einen festen Weg verschieben; Nullpunkt links unten, links oben oder absolut.
 
 Mehr: [Ecken abrunden](docs/ANLEITUNG.md#t-layout-fillet) · [Beschriftung bearbeiten](docs/ANLEITUNG.md#t-layout-labels) · [Koordinaten](docs/ANLEITUNG.md#t-layout-coords).
 
@@ -136,7 +185,7 @@ Mehr: [Anleitung → Wissen des Assistenten](docs/ANLEITUNG.md#t-assistant-wisse
 - **Als KiCad-Platine speichern:** .kicad_pcb im KiCad-8-Format (liest auch KiCad 9), mit Bericht, was übernommen, angenähert oder nicht übertragbar ist. Geprüft im Rundlauf: Schreiben, Wiedereinlesen, Vergleichen.
 - **Vollständige Fertigungsdaten:** Prüfnetzliste IPC-D-356A für den elektrischen Test beim Fertiger, Gerber-Jobdatei (.gbrjob), X2-Attribute, Pastenfenster-Gitter für Wärmepads – und alles wird nach dem Erzeugen wieder eingelesen und gegen das Layout geprüft.
 
-### Aus KiCad übernommen, einfacher gemacht: Netzübersicht, Bauteiltabelle, Rechner, Prüfpunkte
+### Netzübersicht, Bauteiltabelle, Rechner, Prüfpunkte
 
 | Netzübersicht: alle Netze, eines hervorgehoben | Bauteiltabelle: Stückliste direkt bearbeiten |
 |---|---|
@@ -184,14 +233,14 @@ Mehr: [Anleitung → Updates](docs/ANLEITUNG.md#t-update).
 | ![Hauptfenster mit Schrittleiste und Assistent](docs/img/start.jpg) | ![Assistent im Layout](docs/img/assistant.jpg) |
 
 - **Schrittleiste:** Die Arbeitsschritte stehen links in ihrer Reihenfolge – *Entwurf* (Schaltplan, Layout, Ansicht), *Prüfen und simulieren* (Prüfung, Messen, Thermik, Strom, EMV), *Fertigen* (Stückliste & Export). Unter jedem Namen steht der Stand; die Leiste lässt sich zu einer Nummernspalte zusammenklappen.
-- **Assistent:** Chatfenster unter der Schrittleiste. Claude arbeitet mit <!--werkzeuge:app-->69<!--/--> BoardLab-Werkzeugen direkt am offenen Projekt (Bausteine setzen, verbinden, auf die Platine übernehmen, alle Verbindungen verlegen, prüfen). Jeder Schritt erscheint sofort und ist ein Rückgängig-Schritt (Strg+Z).
+- **Assistent:** Chatfenster unter der Schrittleiste. Claude arbeitet mit <!--werkzeuge:app-->73<!--/--> BoardLab-Werkzeugen direkt am offenen Projekt (Bausteine setzen, verbinden, auf die Platine übernehmen, alle Verbindungen verlegen, prüfen). Jeder Schritt erscheint sofort und ist ein Rückgängig-Schritt (Strg+Z).
 - **Keine API-Kosten:** Der Assistent startet das Programm *Claude Code* (steckt in der Claude-Desktop-App), das mit dem **Claude-Abo** angemeldet ist. Es gibt keinen API-Schlüssel und keine Abrechnung je Aufruf. BoardLab entfernt API-Schlüssel aus der Umgebung, bricht ab, sobald Claude Code eine API-Abrechnung meldet, und startet bei einer API-Anmeldung gar nicht erst.
 - **Einmal anmelden:** im Assistenten **Mit Claude-Abo anmelden** – das öffnet die Anmeldung von Claude Code im Browser. Danach ist der Punkt neben „Assistent" grün.
 - **Nur BoardLab-Werkzeuge:** kein Dateizugriff, kein Internet, keine Programme. Die Verbindung läuft nur auf dem eigenen Rechner (127.0.0.1) mit einem Schlüssel, der bei jedem Start neu ist.
 
 Mehr: [Anleitung → Überblick](docs/ANLEITUNG.md#t-start) · [Assistent](docs/ANLEITUNG.md#t-assistant).
 
-### Aus KiCad übernommen, einfacher gemacht: Schaltplan-Prüfung, Nummerieren, Sicherung
+### Schaltplan-Prüfung, Nummerieren, Sicherung
 
 | Prüfung nach Pin-Arten und „Neu nummerieren" | Nicht gespeicherte Arbeit wiederherstellen |
 |---|---|
@@ -233,7 +282,7 @@ Mehr: [Anleitung → Schaltplan schneller](docs/ANLEITUNG.md#t-sch-connect).
 
 | Klick wählt den ganzen Pfad, Breite per Knopf | Ansicht gedreht und von unten (gespiegelt) |
 |---|---|
-| ![Ganzer Pfad gewählt, Breitenknöpfe](docs/img/layout-width.jpg) | ![Platine um 90° gedreht und von unten gesehen](docs/img/layout-view.jpg) |
+| ![Layout-Editor mit Werkzeugen links und Tafel rechts](docs/img/layout-editor.jpg) | ![Koordinaten und Maße im Layout](docs/img/layout-coords.jpg) |
 
 - **Ganzer Pfad:** Ein Klick auf eine Leiterbahn wählt alles von Pad zu Pad – auch über Vias auf die andere Lage. Umschalt+Klick wählt einzelne Stücke.
 - **Breite:** rechts 0,15 … 3 mm anklicken, eigene Breite eintippen oder **+ / −**. Beim Verlegen ändert + / − die Breite ab dem nächsten Knick.
@@ -265,8 +314,14 @@ npm test           # alle Tests (je Datei ein Prozess, parallel)
   STEP-Leser (`occt-import-js`, WebAssembly) nachladen dürfen. Prüfen lässt sich das mit `--enable-logging`:
   im Log erscheint `[BoardLab] n 3D-Modelle aus der Datei`.
 - Entwicklung im Browser (ohne Electron-Fenster): `npm run web` → http://localhost:5183
-- Tests: `npm test` startet alle rund 75 Testdateien unter `tests/`, je in einem eigenen Prozess, 8 gleichzeitig und mit
-  Zeitlimit (`tools/test-all.ts`; einzelne per Name: `npm test -- drc project`, Tests mit Internet nur mit `--alle`).
+- Tests: `npm test` startet alle Testdateien unter `tests/`, je in einem eigenen Prozess, höchstens 12 gleichzeitig (halbe
+  Kernzahl) und mit Zeitlimit (`tools/test-all.ts`; einzelne per Name: `npm test -- drc project`). `--alle` nimmt Tests mit
+  Internet dazu, `--streng` wertet übersprungene Teile als Fehler, `--nur-projekt` tut so, als gäbe es nur den Projektordner,
+  `--prozesse <Zahl>` legt die Zahl fest, `--json <Datei>` schreibt das Ergebnis.
+- Referenztests vergleichen mit exakten Lösungen, Normen und veröffentlichten Messungen statt mit früheren Ausgaben:
+  `currentRef`, `thermalRef`, `thermalTracks`, `thermalJedec`, `impedanceRef`, `loopL`, `simRef`, `caseHeatRef`.
+- `npx tsx tests/golden.ts` prüft 13 selbst gebaute Platinen ohne Fehler und baut 205 Fehler ein. Am Ende stehen die
+  Erkennungsrate, die bekannten Lücken und die Prüfungen ohne Gegenprobe.
   Die schnellen Kern-Tests allein: `npm run test:kern` (optional mit Pfaden zu `.kicad_pcb`-Dateien). Jede Testdatei
   ist auch einzeln mit `npx tsx tests/<name>.ts` aufrufbar. Zeiten für Regelprüfung, Flächen und Verlegen misst
   `npm run perf -- <Platine>`. GitHub Actions (`.github/workflows/tests.yml`) führt Typprüfung und Tests bei jedem Push
@@ -328,8 +383,8 @@ oder ohne echte Gegenstelle geprüft wurde, steht es dabei. Offene Punkte stehen
 | --- | --- |
 | Import KiCad `.kicad_pcb` (v5–v9) | fertig |
 | 3D-Ansicht: Lötstopp, Kupfer, Pads, Bestückungsdruck, Bohrungen, parametrische Bauteile (auch Relais, RJ45, Hohlbuchse, microSD, Summer, Poti, Batteriehalter, WS2812B); beim Hineinzoomen scharf (Ausschnitt in Bildschirmauflösung) | fertig |
-| Thermik: transient + Endzustand, Kupfer aller Lagen, Konvektion/Strahlung, Lüfter, Gehäuse | fertig |
-| Prüfung: JLCPCB-Fertigungsregeln, Strombelastbarkeit (IPC-2221), Datenqualität | fertig |
+| Wärme: Zeitverlauf und Endzustand, je Kupferlage eine eigene Temperatur, gekoppelt mit dem Strom, Konvektion/Strahlung, Lüfter, Gehäuse | fertig |
+| Prüfung: Fertigungsregeln von JLCPCB, Bestückbarkeit, Strombelastbarkeit (IPC-2221), Datenqualität | fertig |
 | Export: JLCPCB-BOM und -CPL (CSV) | fertig |
 | Export: Gerber RS-274X und Excellon als ZIP, mit Gegenprüfung (zurücklesen, mit Layout vergleichen) und Vergleich gegen Referenz-Gerber aus dem Layoutprogramm | fertig |
 | Import Altium `.PcbDoc` (binär): Kontur, Lagenaufbau, Leiterbahnen, Vias, Pads, Polygonfüllungen mit Aussparungen, Texte, Körperhöhen | fertig |
@@ -341,14 +396,14 @@ oder ohne echte Gegenstelle geprüft wurde, steht es dabei. Offene Punkte stehen
 | Layout-Editor: Kupferflächen neu füllen (Umriss, Abstände je Netz, Wärmefallen, Sperrbereiche und Inselentfernung aus den Regeln der Quelldatei) | fertig |
 | Layout-Editor: Bauteile aus der Bibliothek platzieren (KiCad-Footprints und LCSC/EasyEDA), Netz je Pad zuweisen, neue Netze anlegen; eine Leiterbahn auf ein Pad ohne Netz weist es zu | fertig |
 | Schaltplan-Editor (Reiter „Schaltplan"): Bauteile aus der KiCad-Bibliothek setzen, Drähte, Netznamen, Versorgungssymbole, Netzliste mit Prüfung, Footprint-Zuweisung, Übernahme auf die Platine, neuer Entwurf ohne Importdatei | fertig (ein Blatt je Schaltplan) |
-| Regeln und DRC: Fertigungsprofile JLCPCB (Werte mit Quelle), Entwurfsregeln, Netzklassen, Übernahme der Regeln aus Altium, volle Regelprüfung mit 16 Prüfarten, Regel-Editor, MCP-Werkzeuge | fertig, an zwei echten Platinen geprüft |
-| Entwurfsprüfung: neun Schaltungsregeln mit Quellenangabe, Prüfauftrag als Text, MCP-Werkzeug | fertig |
+| Regeln und DRC: Fertigungsprofile JLCPCB (Werte mit Quelle), Entwurfsregeln, Netzklassen, Übernahme der Regeln aus Altium, volle Regelprüfung, Regel-Editor, MCP-Werkzeuge | fertig, an zwei echten Platinen geprüft |
+| Entwurfsprüfung: Beschaltung, Startpins, Auslastung und Energiepfad mit Quellenangabe, Prüfauftrag als Text, MCP-Werkzeug | fertig |
 | Layout-Editor: Rahmenauswahl, gemeinsames Verschieben (angrenzende Leiterbahnen ziehen mit), Seitenwechsel, Platinenumriss (Ecken ziehen, Rechteck mit Eckenradius, frei zeichnen, Ausschnitte), Kupferflächen zeichnen und einstellen, Sprung Schaltplan ↔ Layout | fertig |
 | Eigene Bauteile (Reiter „Eigene"): Symbole aus einer Pin-Tabelle, Footprints aus Maßen (zweipolig, zweireihig, vierseitig, Stiftleiste, freie Pad-Tabelle); LCSC-Teile mit EasyEDA-Symbol, Footprint und LCSC-Nummer in den Schaltplan setzen | fertig |
 | Autorouter: Übergabe an Freerouting als Specctra-DSN, Ergebnis (SES) zurücklesen; direkter Aufruf der Freerouting-CLI (liegt unter `BoardLab-Bibliothek/tools`, braucht kein Java) | fertig, mit Freerouting 2.6.0 an drei Platinen geprüft |
 | Bibliothek: JLCPCB-Sortiment (alle Basic- und Preferred-Teile, rund 1.600) offline durchsuchbar, wöchentlich aktualisiert | fertig |
 | MCP-Server: Projekte öffnen/speichern, Bibliothek durchsuchen, Schaltplan anlegen und verbinden, auf die Platine übernehmen, Bauteile setzen, Leiterbahnen/Vias, Layout und Regeln prüfen, Rechner, ganzer Entwurf bis zu den Fertigungsdaten (Werkzeugliste im Abschnitt „MCP-Server") | fertig |
-| Speichern als KiCad-Platine (`.kicad_pcb`, Format KiCad 8; was dabei nur angenähert wird, nennt der Knopf) | fertig |
+| Speichern für KiCad (`.kicad_pcb` und `.kicad_pro` mit Regeln und Netzklassen, Format KiCad 8; was dabei nur angenähert wird, nennt der Knopf) | fertig |
 | Assistent mit lokalem Modell (Ollama) statt Claude: Modellwahl nach Grafikspeicher, Wissensbasis, Anlernen | fertig |
 | Assistent in der Anwendung: Chatfenster über das Claude-Abo (Claude Code, kein API-Schlüssel), Live-Verbindung zum offenen Projekt, Bausteine setzen (`place_block`) und alle Verbindungen verlegen (`route_all`) als Werkzeuge, jeder Schritt mit Strg+Z rücknehmbar | fertig (Gespräch mit echter Anmeldung noch nicht erprobt) |
 | Oberfläche: Schrittleiste links in drei Abschnitten mit Stand je Schritt, Karten, Kupfer-Akzent | fertig |
@@ -358,20 +413,22 @@ oder ohne echte Gegenstelle geprüft wurde, steht es dabei. Offene Punkte stehen
 | Bauteiltabelle: Wert, Footprint, LCSC, Hersteller-Teilenummer, Hersteller, eigene Felder und „nicht bestücken“ für viele Bauteile auf einmal, in Schaltplan und Platine zugleich | fertig |
 | Rechner: Leiterbahnbreite, Via-Strom, Impedanz und Differenzpaar mit JLCPCB-Lagenaufbau, Abstand nach Spannung, E-Reihen, Spannungsteiler – Ergebnis als Regel übernehmen | fertig |
 | Prüfpunkte an Netz (freier Platz auf Bahn, Fläche oder Stich) und Passermarken (Vorschlag je bestückter Seite, freier Hof, Regelprüfung) | fertig |
-| Import EasyEDA Pro (`.epro2`, `.epru`) und EasyEDA Standard (`.json`, Zip) | fertig; Pro an einer echten Platine geprüft, Standard nur an nachgebauten Daten |
-| Import EasyEDA Pro im älteren Format (`.epro`) | Schaltplan mit Symbolen und Bauformen fertig, an einem echten Projekt gegen dieselbe Datei als `.epro2` geprüft; Platine darin noch nicht |
+| Import EasyEDA Pro (alle Formen) und EasyEDA Standard, mit Schaltplan bei Pro | fertig; Standard an acht, Pro an sechs öffentlichen Platinen und eigenen Projekten mit eigenen Lesern verglichen |
+| Import EAGLE, Fusion Electronics, PADS und P-CAD | fertig; Lage, Netze und Bohrungen mit eigenen Lesern verglichen (14 EAGLE-, 23 PADS-, 1 P-CAD-Platine) |
+| Fertigungspaket prüfen (auch aus anderen Programmen) und Freigabebündel | fertig |
+| Schaltplan drucken und als PDF speichern (A4, A3) | fertig |
 | Layout: Umriss aus SVG/DXF (freie Platinenform mit Ausschnitten), Logo aus SVG/DXF, Beschriftung, Teardrops, Via-Stitching | fertig |
 | Bestellampel, Bestückungsvorschau mit Pin 1, Bauteilkosten aus der LCSC-Preisstaffel, Stückliste mit Stückpreis, Summe je Platine und Bestellung (Reiter „Stückliste & Export", `src/core/export/bomPrice.ts`, Test `tests/suggest.ts`) | fertig |
 | 15 Schaltungsbausteine im Schaltplan (USB-C, LDO, Abwärtsregler 3,3 V und 5 V, ESP32-S3, LED, I²C, Verpolschutz, Lastschalter, Li-Ion-Lader, Motortreiber, USB-Seriell, CAN, RS-485, Quarz) mit JLC-Teilen | fertig |
 | Hilfe mit F1 (bezogen auf die Stelle unter der Maus), Bilder mit Markierungen, geführte Tutorials in der App | fertig |
 | Echte 3D-Modelle: in Altium eingebettete STEP-Modelle; eigene Modellbibliothek (STEP je Footprint zuweisen, drehen, verschieben); XT30/60/90 mit ansteckbarem Gegenstecker und Kabeln | fertig |
 | STEP-Export für Fusion 360 & Co. (Reiter „Ansicht"): Platine als exakter Volumenkörper mit allen Bohrungen und Ausschnitten, jedes Bauteil als eigene Komponente – geladene STEP-Modelle unverändert eingebettet, sonst Ersatzkörper in Gehäusegröße | fertig |
-| Ecken abrunden wie in Fusion: Ecke anklicken, „nur diese" oder „alle", Radius ins Maßfeld tippen oder am Griff ziehen, weitere Ecken dazuklicken, Strg+Klick wählt ab; Radius später ändern oder mit 0 wieder spitz; Innenecken als Hohlkehle | fertig |
+| Ecken abrunden: Ecke anklicken, „nur diese" oder „alle", Radius ins Maßfeld tippen oder am Griff ziehen, weitere Ecken dazuklicken, Strg+Klick wählt ab; Radius später ändern oder mit 0 wieder spitz; Innenecken als Hohlkehle | fertig |
 | Beschriftung direkt bearbeiten: Texte, Bezeichner und Logos ziehen, skalieren, drehen (frei), Seite wechseln, sperren, mehrere zugleich; „Bezeichner ordnen" | fertig |
 | Genaue Koordinaten für Bauteile, Vias, Texte, Logos; Verschieben um einen festen Weg; Nullpunkt wählbar | fertig |
-| Skizzieren wie in Inventor/Fusion (Werkzeug „Skizze"): Linie, Rechteck, Kreis, Bogen, Punkt, Abrunden; Abhängigkeiten (waagerecht, senkrecht, koinzident, parallel, rechtwinklig, tangential, gleich, konzentrisch, Mittelpunkt, kollinear, Symmetrie, fixieren); Bemaßung für Länge, Abstand, Winkel, R/Ø (umschaltbar), getriebene Maße; Freiheitsgrade farbig; Umriss und Bohrungen projizieren (Bogenmittelpunkte sichtbar); Skizze als Umriss mit Ausschnitten oder als Bestückungsdruck übernehmen | fertig |
+| Skizzieren mit Maßen und Abhängigkeiten (Werkzeug „Skizze"): Linie, Rechteck, Kreis, Bogen, Punkt, Abrunden; Abhängigkeiten (waagerecht, senkrecht, koinzident, parallel, rechtwinklig, tangential, gleich, konzentrisch, Mittelpunkt, kollinear, Symmetrie, fixieren); Bemaßung für Länge, Abstand, Winkel, R/Ø (umschaltbar), getriebene Maße; Freiheitsgrade farbig; Umriss und Bohrungen projizieren (Bogenmittelpunkte sichtbar); Skizze als Umriss mit Ausschnitten oder als Bestückungsdruck übernehmen | fertig |
 | Skizze ändern: Stutzen (rote Vorschau), Dehnen, Versatz (ein Maß für die ganze Kontur), Spiegeln (bleibt symmetrisch), Rechteck- und Kreismuster (Abstand bzw. Teilung als Maß) | fertig |
-| Parameter wie in Fusion: Tabelle im Skizzen-Panel (`breite = 72`, `hoehe = breite*0,64`), jedes Maß als Formel (`breite/2 - rand`, `Ø loch`, `d12/2`, sqrt/min/max/sin …), Änderung zieht alle Maße nach; Umbenennen ändert alle Formeln | fertig |
+| Parameter: Tabelle im Skizzen-Panel (`breite = 72`, `hoehe = breite*0,64`), jedes Maß als Formel (`breite/2 - rand`, `Ø loch`, `d12/2`, sqrt/min/max/sin …), Änderung zieht alle Maße nach; Umbenennen ändert alle Formeln | fertig |
 | Skizze → Platine, fest verknüpft: Kreis → Bohrung (NPTH oder durchkontaktiert mit Ring und Netz, H1 …), geschlossene Kontur → Kupferfläche (Netz, Lage) oder Sperrbereich (eine/alle Kupferlagen); Maße und Parameter bewegen alles mit, Regelprüfung meldet Kupfer im Sperrbereich | fertig |
 | Kupferlagen 1/2/4/6: Wahl beim neuen Entwurf (Karten mit Querschnitt, Zweck, Preis), Umstellen im Projekt über die Lagenleiste mit Vorschau (neu/wegfallend, Inhalt, Preis, Empfehlung aus den Bauteilen), Flächen auf neuen Innenlagen, Bahnen verschieben wo Platz ist oder neu verlegen, Innenlagen lückenlos nummeriert; MCP `set_layers`, `add_inner_planes`, `new_project` mit `layers` (`src/core/edit/layers.ts`, Test `tests/layers.ts`) | fertig |
 | Lagenleiste im Layout (immer sichtbar): Klick auf Kupfer macht die Lage aktiv, auf Druck startet die Beschriftung (klicken, tippen, Enter), auf Umriss die Skizze; Häkchen blendet aus | fertig |
@@ -388,15 +445,15 @@ oder ohne echte Gegenstelle geprüft wurde, steht es dabei. Offene Punkte stehen
 | EMV-Analyse aus der Geometrie: Bezugsfläche/Rückstrompfad je Bahn, Schleifenflächen, Abblockkondensatoren, Lagenaufbau mit 4-Lagen-Vergleich, Überschlag der Abstrahlung, Abstand Netzspannung ↔ Kleinspannung | fertig |
 | Schaltungssimulation aus der Platine (ohne Schaltplandatei): R, C, L, Dioden, LEDs, Transistoren, MOSFETs, Regler, Netzteile, Taster, einstellbare Controller-Pins, externe Quellen/Lasten | fertig |
 | Messen: Oszilloskop (Momentaufnahme und laufende Aufnahme) mit Mittelwert, Spitze-Spitze, Frequenz, Tastgrad; Multimeter; Belastungsprüfung; Verlustleistungen in die Thermik übernehmen | fertig |
-| Firmware: Arduino-Sketch (Quelltext) läuft gekoppelt mit der Schaltung – GPIO, PWM/LEDC, delay/millis, Serial; WLAN & Co. als Leerlauf-Attrappen; serieller Monitor; GPIO-Zuordnung | fertig |
+| Firmware: Arduino-Sketch (Quelltext) läuft gekoppelt mit der Schaltung – GPIO, PWM/LEDC, tone, Interrupts, delay/millis, Serial, Zahlenregeln je Controller; WLAN & Co. als Leerlauf-Attrappen; serieller Monitor; GPIO-Zuordnung | fertig |
 | Neue Platine entwerfen aus einem Satz (Anforderungen, Mitdenken mit Kosten, Schaltplan, Platzierung, Verlegen, Selbstbewertung, Fertigungsordner), Nachträge nach dem Ende | fertig; auf 40 fremden Aufträgen geprüft, nicht jeder Entwurf ist bestellfertig ([Härtetest](docs/HAERTETEST.md)) |
 | Mitgelieferte Grundbibliothek (Bauteile der Bausteine und des Entwurfs) | fertig |
 | Verlegen im Hintergrund (Web Worker) mit Fortschrittsfenster, Abbrechen und „Stoppen und behalten“ (`src/renderer/src/routeWorker.ts`, Test `tests/routeall-progress.ts`) | fertig |
 | Projektdatei: Strg+S direkt in die Datei, „Speichern unter …“, sicheres Schreiben über Zwischendatei, Sperrdatei auf dem Netzlaufwerk, Formatversion mit Umstellung älterer Dateien (`src/main/atomic.ts`, `src/main/lock.ts`, `src/core/edit/project.ts`, Test `tests/project.ts`) | fertig |
-| **Offen:** Emulation fertiger Binärdateien (ESP32 .bin, AVR .hex), Interrupts, I²C/SPI/UART-Geräte, adressierbare LEDs | offen |
-| **Offen:** Schaltplan mit mehreren Blättern, Bussen und Hierarchie; Import fremder Schaltpläne (KiCad, Altium, EasyEDA); Rückweg Platine → Schaltplan | offen |
+| **Offen:** Emulation fertiger Binärdateien (ESP32 .bin, AVR .hex), I²C/SPI/UART-Geräte, adressierbare LEDs | offen |
+| **Offen:** Schaltplan mit mehreren Blättern, Bussen und Hierarchie; Import fremder Schaltpläne aus KiCad und Altium; Rückweg Platine → Schaltplan | offen |
 | **Offen:** Datenblattwerte automatisch aus PDF/Distributor in Bauteildatenbank und Simulation übernehmen | offen |
-| **Offen:** Simulation als MCP-Werkzeug; Widerstandsmessung zwischen zwei Punkten im Kupfer; Logik-ICs in der Simulation | offen |
+| **Offen:** Widerstandsmessung zwischen zwei Punkten im Kupfer; Logik-ICs in der Simulation | offen |
 | **Offen:** Gehäuse aus Fusion (STEP/STL) in Ansicht und Thermik; Altium-ASCII-PcbDoc | offen |
 | **Offen:** Netzspannungs-Bausteine (230/400 V), Motortreiber 12–24 V, Weitbereichs-Abwärtsregler, STEP-Export mit allen echten 3D-Modellen | offen |
 
@@ -410,13 +467,13 @@ immer im Code. Alle Bearbeitungsfunktionen sind rein (neue Platine statt Änderu
 | Ordner | Aufgabe | Wichtige Dateien | Tests |
 | --- | --- | --- | --- |
 | `src/core` | Board-Modell, Gehäuseerkennung, Regeln, Regelprüfung | `model.ts`, `packages.ts`, `rules.ts`, `drc.ts`, `checks.ts` | `run.ts`, `drc.ts` |
-| `src/core/kicad`, `altium`, `easyeda`, `import` | Einlesen (KiCad v5–v9, Altium binär, EasyEDA Pro/Standard, SVG/DXF) und KiCad schreiben | `importPcb.ts`, `importPcbDoc.ts`, `importPro.ts`, `exportPcb.ts` | `altium.ts`, `easyeda.ts`, `kicad-export.ts` |
+| `src/core/kicad`, `altium`, `eagle`, `easyeda`, `pads`, `pcad`, `import` | Einlesen aller Formate, Zip-Archive, SVG/DXF; KiCad-Platine und -Projekt schreiben | `importPcb.ts`, `importPcbDoc.ts`, `importPro.ts`, `archive.ts`, `exportPcb.ts`, `exportProject.ts` | `altium.ts`, `eagle.ts`, `easyeda.ts`, `pads.ts`, `pcad.ts`, `archive.ts`, `kicad-export.ts` |
 | `src/core/edit` | Layout-Editor: Bearbeiten, Kupferprüfung, Flächen füllen, Wegsuche, Verlegen, Shove, Lagen, Prüfpunkte | `edit.ts`, `copper.ts`, `pour.ts`, `pathfind.ts`, `routeAll.ts`, `shove.ts` | `edit.ts`, `pour.ts`, `pathfind.ts`, `shove.ts` |
 | `src/core/schematic` | Schaltplan, Netzliste, ERC, Bausteine, Abgleich mit der Platine | `schematic.ts`, `toBoard.ts`, `blocks.ts`, `erc.ts`, `eco.ts` | `schematic.ts`, `blocks.ts` |
 | `src/core/design` | Neue Platine aus einem Satz: Anforderungen, Plan, Mitdenken, Bauen, Platzieren, Bewerten, Nachträge | `requirements.ts`, `plan.ts`, `suggest.ts`, `build.ts`, `place.ts`, `score.ts`, `revise.ts` | `design.ts`, `suggest.ts`, `revise.ts` |
-| `src/core/thermal`, `current`, `circuit`, `emc`, `firmware` | Thermik (2D-Platte, ADI), Gleichstrom im Kupfer, Schaltungssimulation (MNA), EMV aus der Geometrie, Arduino-Sketch gekoppelt | `solver.ts`, `sim.ts`, `analyze.ts`, `cosim.ts` | `run.ts`, `current.ts`, `circuit.ts`, `emc.ts`, `firmware.ts` |
+| `src/core/thermal`, `current`, `circuit`, `sim`, `emc`, `firmware` | Wärme je Lage, Gleichstrom im Kupfer, Schaltungssimulation und Untersuchungen, EMV aus der Geometrie, Arduino-Sketch gekoppelt | `solver.ts`, `engine.ts`, `studies.ts`, `analyze.ts`, `cosim.ts` | `thermalRef.ts`, `currentRef.ts`, `simRef.ts`, `emc.ts`, `firmware.ts` |
 | `src/core/export` | Gerber/Excellon mit Gegenprüfung, BOM/CPL, IPC-356, STEP, Specctra-DSN, Preise | `gerber.ts`, `verify.ts`, `jlc.ts`, `step.ts`, `dsn.ts`, `bomPrice.ts` | `gerber.ts`, `step.ts`, `dsn.ts` |
-| `src/core/review`, `parts`, `calc`, `sketch`, `library` | Schaltungsregeln, Bauteildatenbank, Rechner, Skizzen-Löser, KiCad-Bibliothek | `review.ts`, `db.ts`, `sketch.ts`, `kicadLib.ts` | `review.ts`, `parts.ts`, `sketch.ts`, `library.ts` |
+| `src/core/review`, `dfm`, `parts`, `calc`, `sketch`, `library` | Schaltungsregeln, Freigaben, Fertigbarkeit, Bauteildatenbank, Rechner, Skizzen-Löser, KiCad-Bibliothek | `review.ts`, `db.ts`, `sketch.ts`, `kicadLib.ts` | `review.ts`, `parts.ts`, `sketch.ts`, `library.ts` |
 | `src/assistant` | Assistent: Claude Code als Unterprozess (Abo, kein API-Schlüssel), lokale Modelle, Wissensbasis, Entwurfsablauf | `claude.ts`, `local.ts`, `live.ts`, `entwurf.ts`, `knowledge.ts` | `assistant.ts`, `local.ts`, `entwurf.ts` |
 | `src/mcp` | MCP-Server und gemeinsame Werkzeugliste für Assistent und externe KI | `session.ts`, `tools.ts`, `server.ts` | `mcp.ts` |
 | `src/net`, `src/update` | Online-Bauteilquellen; Updates aus GitHub-Releases | `ext.ts`, `core.ts` | `online.ts`, `update.ts` |
@@ -430,9 +487,10 @@ Planungsnotizen aus der Entwicklung (teils überholt): [docs/entwicklung/](docs/
 
 Gleichstromfeld im Kupfer eines Netzes: jede Lage als leitfähiges Blech, Lagen über Vias und Durchsteck-Pads
 gekoppelt, gelöst mit konjugierten Gradienten. Quellen-Pads liegen auf 0 V, Last-Pads entnehmen ihren Strom.
-Geprüft gegen Handrechnungen (gerade Bahn, Bahn schmaler als das Raster, Via, Parallelpfad) auf wenige Prozent.
+Geprüft gegen exakte Lösungen (gerade Bahn, Trapez, Ecke, Kreisring, Via-Kette; `tests/currentRef.ts`), meist unter 1,5 %.
+Zwei Raster ergeben die angezeigte Genauigkeit; ab 3 % wird feiner nachgerechnet.
 Grenzen: nur Gleichstrom (kein Skin-Effekt, keine Induktivität), ein Netz je Lauf, Ströme gibt man vor,
-Anzeige nur für Ober- und Unterseite (Innenlagen rechnen mit). Rechenzeit wächst mit der Länge des Netzes;
+Rechenzeit wächst mit der Länge des Netzes;
 lange dünne Netze brauchen einige Sekunden.
 
 ## Schaltungssimulation (`src/core/circuit/`)
@@ -444,10 +502,13 @@ lange dünne Netze brauchen einige Sekunden.
   und Bauteildatenbank. MOSFETs treffen Rds(on) aus dem Datenblatt (nie besser). Annahmen werden ausgewiesen:
   Pinbelegung dreipoliger Halbleiter nach Gehäusestandard, Diodenpolung aus der Pad-Nummer (KiCad 1 = Kathode,
   sonst 1 = Anode) – beides in der Oberfläche umstellbar.
+- `src/core/sim/` – die Untersuchungen des Prüfstands (Arbeitspunkt, Zeitverlauf mit Trapezregel und Fehlersteuerung, Kennlinie,
+  Frequenzgang, Streuung, Einzelfehler). Rust-Kern mit bitgleichem TypeScript-Zwilling, geprüft in `tests/simRef.ts`,
+  `simModels.ts`, `simAnalyses.ts` und `simPraxis.ts`.
 - `measure.ts` – Messwerte aus Signalverläufen, Belastungsprüfung gegen Datenblatt-Grenzwerte.
 - Ganze Platine prüfen: `npx tsx tests/circuit-board.ts <datei> [pin=U1.5:pwm@1000@0.3] [last=OUT1:6] [quelle=+5V:5] [taster=SW1]`
-- Nicht enthalten: Logik-ICs und Treiber (Ausgänge offen), Firmware (Pins von Hand einstellen), Netzspannungsseite,
-  Schaltverluste und parasitäre Kapazitäten der Halbleiter, Temperaturabhängigkeit.
+- Nicht enthalten: Logik-ICs und Treiber (Ausgänge offen), Transformatoren, Sättigung von Spulen,
+  Innenwiderstand von Kondensatoren und Temperaturabhängigkeit der Halbleiter.
 
 ## Fertigungsdaten (`src/core/export/`)
 
@@ -467,7 +528,9 @@ lange dünne Netze brauchen einige Sekunden.
   Kupfer oben/unten, Lötstopp oben/unten, Kontur und alle 73 Bohrungen sind identisch. Die älteren
   Referenzen im Projektordner weichen nur ab, weil das Layout danach geändert wurde. Noch nicht so
   belegt: Sternenhimmel (EasyEDA-Referenz ist älter als die PcbDoc), Lotpaste, Bestückungsdruck.
-- Nicht enthalten: Blind-/Buried-Vias, Bestückungsdruck wird nicht an Pads freigestellt, eigene Schrift statt
+- Sacklöcher und verdeckte Vias bekommen je Lagenspanne eine eigene Bohrdatei.
+- `packageCheck.ts` liest ein ganzes Paket, auch aus anderen Programmen, und ermittelt die Verbindungen neu (`tests/packageCheck.ts`).
+- Nicht enthalten: Bestückungsdruck wird nicht an Pads freigestellt, eigene Schrift statt
   der des Layoutprogramms.
 
 ## Bauteilbibliothek (`src/core/library/kicadLib.ts`)
@@ -522,13 +585,13 @@ Der Reiter „Layout" zeigt die Platine in 2D und lässt sie ändern. Jede Ände
 - **Paralleles Verlegen und Mäander** (`src/core/edit/routeTools.ts`, Test `npx tsx tests/routetools.ts`): Im Leiterbahn-Werkzeug sammelt Umschalt+Klick mehrere Startpunkte; danach führen Klicks das ganze Bündel mit gleichem Abstand (Gehrung in den Knicken, gestaffelter Einlauf), Enter übernimmt. Eine einzelne gerade Leiterbahn lässt sich unter „Mäander (Zickzack)" durch einen Mäander ersetzen (Ausschlag, Schenkelabstand, Seite, Ziellänge). Das Bündel endet frei, nicht auf Zielpads; Kollisionen zeigt die Regelprüfung.
 - **Freie Platinenform** (`src/core/import/outlineFile.ts`, Test `npx tsx tests/outline.ts`): Im Werkzeug „Umriss" übernimmt „Umriss aus SVG oder DXF …" die größte geschlossene Kontur als Umriss und die Konturen darin als Ausschnitte; „Zeichnung: Breite" skaliert. Beispiel: `beispiele/Umriss-Herz.svg`.
 - **Feinschliff** (`src/core/edit/finish.ts`, Test `npx tsx tests/finish.ts`): Teardrops sind feste Kupferformen mit Kennung (`Zone.tear`) und werden nach dem Verschieben von Bahnen neu gesetzt; Stitching-Vias tragen `Via.stitch` und entstehen nur, wo das Netz auf zwei Lagen Fläche hat und auf jeder Lage der Regelabstand passt. Text wird per Klick gesetzt und in der Liste bearbeitet, ein Logo wird zeilenweise aus Strichen gefüllt (Innenkonturen bleiben frei).
-- **EasyEDA** (`src/core/easyeda/importPro.ts`, `importStd.ts`, Tests `tests/easyeda.ts`, `tests/easyeda-std.ts`): Pro rechnet in mil mit y nach oben, Standard in 10 mil mit y nach unten und fertig gedrehten Bauteilteilen. Kupferflächen aus Standard-Dateien werden mit Umriss und Abstand übernommen und neu gefüllt. Die Arbeitsdatei `.eprj` ist eine Datenbank und wird nicht gelesen.
+- **EasyEDA** (`src/core/easyeda/importPro.ts`, `importStd.ts`, Tests `tests/easyeda.ts`, `tests/easyeda-std.ts`): Pro rechnet in mil mit y nach oben, Standard in 10 mil mit y nach unten und fertig gedrehten Bauteilteilen. Kupferflächen aus Standard-Dateien werden mit Umriss und Abstand übernommen und neu gefüllt. Die Arbeitsdateien `.eprj` und `.eprj2` sind Datenbanken und werden direkt gelesen (`tests/easyedaDb.ts`).
 - **Ausweichen und Netz fertig verlegen** (`src/core/edit/pathfind.ts`, Test `npx tsx tests/pathfind.ts [Platinen]`): Sperrraster je Lage aus fremdem Kupfer plus Regelabstand und halber Bahnbreite, A*-Suche in acht Richtungen, danach auf wenige 45°-Stücke gezogen. Im Leiterbahn-Werkzeug weicht die Bahn damit aus (Haken „Hindernissen ausweichen"); unter „Offene Verbindungen" verlegt „verlegen" ein Netz samt Vias. Gegossene Flächen gelten nicht als Hindernis (sie werden neu gefüllt). An Feinraster-Pads wird die Bahn auf die Padbreite verschmälert. Kein Ersatz für Freerouting bei dichten Platinen – es wird Netz für Netz verlegt, nichts verdrängt.
 - **Sauber bauen** (`pathfind.ts`, `routeAll.ts`, Test `npx tsx tests/clean.ts`): `fanoutPads` bindet SMD-Pads eines Netzes mit Fläche über Stichleitung und Via an (nur mit Regelabstand, Fluchtwege der Nachbarpins bleiben frei, bereits angebundene Pads bleiben); `routeAll` verlegt alle Netze in der Reihenfolge Leistung → Anbinden → Signale → Masse-Reste und versucht es mit umgestellter Reihenfolge erneut, wenn etwas offen bleibt; `viaFits` prüft ein Via vor dem Setzen. Das Leiterbahn-Werkzeug setzt einen gesperrten Weg nicht (Strg+Klick erzwingt).
 - **Demo-Platine** (`src/core/demo.ts`, `demoRoutes.ts`): Bauteile und Umriss stehen im Code, die Verdrahtung erzeugt `npx tsx tools/build-demo.ts` mit genau diesen Werkzeugen und schreibt nur ein Ergebnis ohne Fehler in der Regelprüfung. Nach Änderungen an Bauteilen der Demo das Skript neu laufen lassen.
 - **Strom je Leiterbahn** (`src/core/current/ampacity.ts`, Test `npx tsx tests/ampacity.ts [Platinen]`): Stromangabe je Netz (`rules.netCurrent`) oder je Netzklasse (`current`); bewertet jedes Stück nach IPC-2221 für 10/20/30 K Erwärmung mit dem vollen Netzstrom (strenger Fall, keine Verzweigung). Vias zählen als abgewickelte Hülse mit 18 µm; ein zu schwaches Via ist nur ein Hinweis, weil mehrere sich den Strom teilen. „verbreitern" ändert nur die Breite – ob der Platz reicht, zeigt danach die Regelprüfung.
 - **Preisschätzung und günstigere Teile** (`src/core/export/price.ts`, Test `npx tsx tests/price.ts`; Teilevorschläge siehe JLC-Optimierer): Die Preise stehen als Tabelle `JLC_PRICES` im Code (Stand im Feld `checked`) und sind eine grobe Schätzung – bei Preisänderungen dort anpassen. Teilevorschläge kommen nur aus `src/core/export/jlcOptimize.ts` (Test `npx tsx tests/jlcOptimize.ts`): Ersatz für Extended-Teile, Nummernvorschlag für SMD-R/C ohne LCSC-Nummer und günstigere gleichwertige Teile ohne Klassenwechsel – alles mit denselben strengen Kriterien auf dem wöchentlich gespeicherten Basic-/Preferred-Sortiment (`/ext/jlc/stock`). Werte lesen (`parseOhms`, `parseFarads`): `passiveValues.ts`.
-- **Bestellampel** (`src/core/export/order.ts`, `orderPanel.tsx`, Test `npx tsx tests/order.ts`): rechnet ohne Netz; „Bestand und Preise abrufen" fragt je LCSC-Nummer die öffentliche Teileseite ab. Die Bestückungsliste selbst wird nicht umgerechnet – bei KiCad-Gehäusen mit anderer JLC-Nulllage steht ein Hinweis.
+- **Bestellampel** (`src/core/export/order.ts`, `orderPanel.tsx`, Test `npx tsx tests/order.ts`): rechnet ohne Netz; „Bestand und Preise abrufen" fragt je LCSC-Nummer die öffentliche Teileseite ab. Die Bestückungsliste nennt die Mitte der gelöteten Pads und die auf die Katalog-Nulllage umgerechnete Drehung; nicht belegte Drehungen werden einzeln genannt (`cplZero.ts`, Test `tests/cpl.ts`).
 - **Autorouter** (`src/core/export/dsn.ts`, `routePanel.tsx`, Route `/ext/route/*`): schreibt Specctra-DSN (je Bauteil ein Bild mit fertig gedrehten Pads, Netzklassen aus den Regeln, vorhandene Verdrahtung auf Wunsch geschützt, Kupferflächen auf Wunsch als Versorgungsflächen – der Router führt deren Pins dann nur kurz an die Fläche; Abstand innerhalb einer Netzklasse als eigene Paare der Abstandstabelle) und liest die Session zurück. Freerouting wird unter `BoardLab-Bibliothek/tools`, am eingetragenen Pfad oder an den üblichen Installationsorten gesucht; die .jar braucht Java, die `freerouting-cli.exe` (Windows-Paket der Freerouting-Releases) nicht. Hat die Platine keine eigenen Regeln, wird mit den Maßen verlegt, die sie schon hat (häufigste Breite und Via-Größe), nicht an der Fertigungsgrenze. Geprüft: Schreiben und Lesen (`tests/dsn.ts`) und der echte Lauf mit Freerouting 2.6.0 (`npx tsx tests/freerouting.ts [Platinen]`, nicht Teil von `npm test`): Demo-Platine und beide Altium-Platinen werden ohne ihre Verdrahtung vollständig neu verlegt, die Regelprüfung meldet danach nichts, was das Original nicht auch hat. Ohne Einrichtung geht es über „DSN speichern" und „SES einlesen".
 - **JLCPCB-Sortiment** (Route `/ext/jlc/stock`): alle Basic- und Preferred-Teile in einer Datei (`online/jlc-sortiment.json`, rund 1,5 MB), im Reiter „LCSC" ohne Netz filterbar; Preise und Bestand tragen das Datum des Abrufs.
 - Tests: `npx tsx tests/edit.ts`, `tests/ownparts.ts`, `tests/dsn.ts`.
@@ -537,17 +600,17 @@ Der Reiter „Layout" zeigt die Platine in 2D und lässt sie ändern. Jede Ände
 
 - **Fertigungsprofil** (`FAB_PROFILES`): JLCPCB für 1–2 Lagen und Multilayer, je 1 oz und 2 oz. Die Zahlen stammen von jlcpcb.com/capabilities/pcb-capabilities (abgelesen 12/2026) und stehen mit Quelle im Profil. Das passende Profil wird aus Lagenzahl und Kupferdicke gewählt.
 - **Entwurfsregeln** (`Board.rules`): Kupferabstand, Mindestbreite, Via-Maße, Kantenabstand, dazu **Netzklassen** (Netze oder Muster wie `V*` mit eigenem Abstand, internem Abstand und Mindestbreite) und eigener Abstand an einzelnen Bauteilen (Feinraster). Neue Entwürfe starten mit Reserve (0,15 mm), eingelesene Platinen an der Fertigungsgrenze.
-- **Aus Altium** werden übernommen: Grundregeln (Clearance, Width, RoutingVias, BoardOutlineClearance mit Geltungsbereich All), Netzklassen samt Klassenregeln (`InNetClass`), Regeln über aufgezählte Netze (`InNet('A') or InNet('B')` wird zur Klasse mit dem Regelnamen), Abstand innerhalb einer Klasse und `InComponent`-Abstände. KiCad-Netzklassen stehen in der `.kicad_pro` und werden noch nicht gelesen.
+- **Aus Altium** werden übernommen: Grundregeln (Clearance, Width, RoutingVias, BoardOutlineClearance mit Geltungsbereich All), Netzklassen samt Klassenregeln (`InNetClass`), Regeln über aufgezählte Netze (`InNet('A') or InNet('B')` wird zur Klasse mit dem Regelnamen), Abstand innerhalb einer Klasse und `InComponent`-Abstände. KiCad-Regeln und -Netzklassen kommen aus der `.kicad_pro` neben der Platine.
 - **DRC** (`runDrc`): Kurzschlüsse, offene Verbindungen, Kupferabstand je Netzpaar (auch netzloses Kupfer), Leiterbahnbreite, Via-Bohrung/-Durchmesser/-Restring, Restring an Durchsteckpads (Minimum = Fehler, Empfehlung = Hinweis), Bohrungsgrößen, Bohrabstand, Bohrung zu fremder Leiterbahn, Kantenabstand von Bahnen/Vias/Pads/Flächen, Bauteile neben der Platine, Bauteilkollision (Courtyard, sonst Hülle der Pads), Lötstoppsteg zwischen Pads, Bestückungsdruck (auf Pads, Linienbreite, Schrifthöhe), Platinengröße, Längengruppen und Differenzpaare, Leiterbahnen außerhalb des 45°-Rasters (Hinweis, abschaltbar mit `rules.anyAngle`). Läuft auf den Testplatinen in 40–180 ms und deshalb nach jeder Änderung.
 - **Oberfläche**: Reiter Layout → „Regelprüfung" (nach Art gruppiert, Klick springt zur Stelle, Markierung in der Zeichnung) und „Regeln und Netzklassen". Der Reiter Prüfung zeigt je Art eine Zeile. MCP: `run_drc`, `get_rules`, `set_rules`, `set_net_class`.
-- **Grenzen**: Schlitze zählen beim Bohrabstand mit ihrer schmalen Seite; Kollision ohne Courtyard nur über die Pads; Druck-zu-Druck, Stichleitungen und spitze Winkel fehlen; die Regelprüfung prüft keine Impedanz (die Breite dafür liefert der Rechner).
+- **Grenzen**: Schlitze zählen beim Bohrabstand mit ihrer schmalen Seite; Kollision ohne Courtyard nur über die Pads; Druck-zu-Druck und Stichleitungen fehlen (spitze Winkel prüft `src/core/dfm`); die Regelprüfung prüft keine Impedanz (die Breite dafür liefert der Rechner).
 
 ## Entwurfsprüfung (`src/core/review/`)
 
 - **Regelbasis** (`designReview`): arbeitet auf der Netzliste der Platine (Bezeichner, Werte, Pad-Nummern, Netznamen; Pin-Namen aus dem Schaltplan, wenn vorhanden). Regeln: USB-C-Abschluss an CC1/CC2, I²C-Pull-ups samt Mindestwert, LED-Vorwiderstand und Strom, adressierbare LEDs (Stützkondensator, 3,3-V-Signal an 5-V-LEDs), Quarz-Lastkondensatoren, Reglerkondensatoren, MOSFET-Gate ohne Ableitwiderstand, Reset/Enable ohne Pull, benannte Netze mit nur einem Anschluss. Jeder Befund trägt seine **Quelle** (Spezifikation oder Datenblattstelle) und erscheint im Reiter Prüfung.
 - **MCP**: `design_review` liefert Regelbefunde, Schaltungstext und Auftrag – damit prüft Claude in Claude Code ohne eigenen API-Schlüssel.
-- **Stand**: Regelbasis mit Tests (`tests/review.ts`) und an zwei echten Platinen geprüft (keine Fehlalarme). Einen eigenen KI-Aufruf gibt es bewusst nicht (er würde Geld kosten); im Reiter Prüfung lässt sich der Prüfauftrag als Text kopieren.
-- **Grenzen**: Eingelesene Platinen haben keine Pin-Namen, die Regeln erkennen Bauteile dort über Bezeichner und Wert. Datenblätter gibt es nur für Bauteile mit LCSC-Nummer; die Datenblattwerte fließen noch nicht in die Bauteildatenbank zurück.
+- **Stand**: Regelbasis mit Tests (`tests/review.ts`) und an 15 echten Platinen auf Fehlalarme angesehen. Von 40 absichtlich eingebauten Schaltungsfehlern meldete sie zuletzt 26 (`tests/pruefung-fehlerbilder.ts` hält die gefundenen fest). Einen eigenen KI-Aufruf gibt es bewusst nicht (er würde Geld kosten); im Reiter Prüfung lässt sich der Prüfauftrag als Text kopieren.
+- **Grenzen**: Was die Prüfung grundsätzlich nicht sieht, steht als Liste in `blind.ts` und erscheint in der Hilfe. Ohne Pinnamen (Altium, EasyEDA Standard, EAGLE-Platine allein) greifen viele Regeln nicht und melden „nicht geprüft“.
 
 ## Schaltplan-Editor (`src/core/schematic/`, `src/renderer/src/schematicView.tsx`)
 
@@ -564,8 +627,9 @@ Der Reiter „Layout" zeigt die Platine in 2D und lässt sie ändern. Jede Ände
 
 - **Inhalte:** `topics.ts` (Themen mit Absätzen, Schrittfolgen, Tipps, Tastentabellen und Bildern), `tours.ts` (Tutorials). Neue Bedienelemente bekommen `data-help="<Themen-Kennung>"`; in Seitenleisten genügt die Marke an der Abschnittsüberschrift (`h3`), alles darunter gehört dazu.
 - **F1:** `context.ts` sucht vom Element unter dem Mauszeiger nach außen die nächste Marke, sonst die des fokussierten Feldes, sonst das Thema des offenen Reiters. Esc oder F1 schließt.
-- **Bilder:** `npm run help:shots [Name …]` startet bei Bedarf den Web-Dev-Server, stellt je Bild die Ansicht in einem unsichtbaren Electron-Fenster her (Skript `tools/help-shots.cjs`), vermisst die markierten Elemente und legt `src/renderer/public/help/<Name>.jpg` und `shots.json` ab. Nummern, Rahmen und Pfeile zeichnet die Hilfe darüber – Legendentexte lassen sich ohne neues Bild ändern. Bilder, die den Hauptprozess brauchen (Sperrhinweis `open-lock`, fertiger Entwurf `assistant-entwurf`), entstehen in der gebauten App: `npx tsx tools/help-shots-app.ts [Name …]`.
+- **Bilder:** `npm run help:shots [Name …]` baut die Oberfläche in einen temporären Ordner, erzeugt eigene Beispieldaten, stellt je Bild die Ansicht in einem unsichtbaren Electron-Fenster her (Skript `tools/help-shots.cjs`), vermisst die markierten Elemente und legt `src/renderer/public/help/<Name>.jpg` und `shots.json` ab. Nummern, Rahmen und Pfeile zeichnet die Hilfe darüber – Legendentexte lassen sich ohne neues Bild ändern. Mit `--stand=<Ordner>` bleibt der Bau für weitere Läufe liegen.
 - **Tutorials:** Jeder Schritt zeigt auf ein Element (`find`), gilt als erledigt, wenn `done()` wahr wird oder das Ziel angeklickt wurde; Erklärschritte (`info`) gehen mit „Weiter". Das Overlay lässt alle Klicks zur App durch; liegt das Ziel außerhalb des sichtbaren Bereichs, wird einmal hingescrollt.
+- **Woher die Zahlen stammen:** Genauigkeitsangaben in Hilfe und README kommen aus den Referenztests; ändert sich dort etwas, beide Stellen anpassen.
 - **Prüfen:** `npx tsx tests/help.ts` – alle Marken, Verweise, Tutorials und Bildmarkierungen gehören zu vorhandenen Themen.
 
 ## Assistent in der Anwendung (`src/assistant/`, `src/main/assistant.ts`, `src/renderer/src/assistantPanel.tsx`)
@@ -587,10 +651,12 @@ Das Chatfenster spricht mit Claude, ohne dass BoardLab einen API-Schlüssel kenn
 BoardLab lässt sich von einer KI (Claude Code, Claude Desktop oder jedem anderen MCP-Programm) bedienen. Der Server arbeitet ohne Fenster direkt auf Projektdateien und nutzt denselben Kern wie die Anwendung.
 
 - **Einrichten in Claude Code:** `claude mcp add boardlab -- cmd /c <Projektordner>\boardlab-mcp.cmd` (einmalig; danach stehen die Werkzeuge in jeder Sitzung bereit). Für andere Programme: Befehl `cmd`, Argumente `/c <Projektordner>\boardlab-mcp.cmd`, Übertragung stdio.
-- **Arbeitsweise:** Es ist immer ein Projekt im Speicher geöffnet (`open_project` für `.boardlab`, `.kicad_pcb`, `.PcbDoc` oder `new_project`). Erst `save_project` schreibt eine `.boardlab`-Datei; KiCad-/Altium-Dateien werden nie überschrieben. Die laufende Anwendung sieht Änderungen dieses Servers nicht live (dafür gibt es den Assistenten in der Anwendung, siehe oben) – die Datei wird dort geöffnet.
-- **Werkzeuge:** Projekt (`new_project`, `open_project`, `save_project`, `project_summary`, `set_layers`, `add_inner_planes`, `snapshot`), Bibliothek (`search_library`, `get_symbol`, `get_footprint`, `list_blocks`, `place_block`), Schaltplan (`schematic_add_part`, `schematic_connect`, `schematic_disconnect`, `schematic_mark_unconnected`, `schematic_set_part`, `schematic_remove_part`, `schematic_netlist`, `renumber_refs`, `sync_to_board`), Bauteiltabelle (`parts_table`, `set_part_fields`), Platine (`list_components`, `list_nets`, `net_overview`, `move_component`, `set_board_size`, `route_all`, `add_track`, `add_via`, `add_pour`, `add_test_point`, `add_fiducials`, `check_layout`), Prüfung und Regeln (`run_checks`, `design_review`, `run_drc`, `get_rules`, `set_rules`, `set_net_class`, `set_net_color`, `set_net_current`, `set_diff_pair`, `set_stackup`), Rechner (`calc_trace`, `calc_impedance`, `calc_clearance`, `calc_resistors`), Simulation (`sim_run`, `sim_montecarlo`, `sim_faults`, `sim_spice`), Entwurf (`plan_design`, `suggest_design`, `build_design`, `auto_place`, `score_design`, `export_fab`). Die Wissenssuche (`search_knowledge`) gibt es nur im Assistenten der Anwendung, nicht im eigenständigen Server.
+- **Arbeitsweise:** Es ist immer ein Projekt im Speicher geöffnet (`open_project` für alle lesbaren Formate oder `new_project`). Erst `save_project` schreibt eine `.boardlab`-Datei; KiCad-/Altium-Dateien werden nie überschrieben. Die laufende Anwendung sieht Änderungen dieses Servers nicht live (dafür gibt es den Assistenten in der Anwendung, siehe oben) – die Datei wird dort geöffnet.
+- **Werkzeuge:** Projekt (`new_project`, `open_project`, `save_project`, `project_summary`, `set_layers`, `add_inner_planes`, `snapshot`), Bibliothek (`search_library`, `get_symbol`, `get_footprint`, `list_blocks`, `place_block`), Schaltplan (`schematic_add_part`, `schematic_connect`, `schematic_disconnect`, `schematic_mark_unconnected`, `schematic_set_part`, `schematic_remove_part`, `schematic_netlist`, `renumber_refs`, `sync_to_board`), Bauteiltabelle (`parts_table`, `set_part_fields`), Platine (`list_components`, `list_nets`, `net_overview`, `move_component`, `set_board_size`, `route_all`, `add_track`, `add_via`, `add_pour`, `add_test_point`, `add_fiducials`, `check_layout`), Prüfung und Regeln (`run_checks`, `design_review`, `run_drc`, `get_rules`, `set_rules`, `set_net_class`, `set_net_color`, `set_net_current`, `set_diff_pair`, `set_stackup`), Rechner (`calc_trace`, `calc_impedance`, `calc_clearance`, `calc_resistors`), Simulation (`sim_analyze`, `sim_run`, `sim_montecarlo`, `sim_faults`, `sim_spice`), Entwurf (`plan_design`, `suggest_design`, `build_design`, `auto_place`, `score_design`, `export_fab`, `check_fab_package`), Bild (`view_board`). Die Wissenssuche (`search_knowledge`) gibt es nur im Assistenten der Anwendung, nicht im eigenständigen Server.
 - **Schaltplan per KI:** `schematic_connect` zeichnet keine langen Drähte, sondern gibt jedem Pin eine kurze Stichleitung mit Netznamen bzw. bei GND, +5V usw. ein Versorgungssymbol – das bleibt lesbar und lässt sich im Reiter „Schaltplan" von Hand weiterbearbeiten. Ein Pin, der schon an einem benannten Netz hängt, wird nicht stillschweigend an ein zweites gelegt.
-- **Grenzen:** keine Simulation als Werkzeug, Bauteile nur aus der KiCad-Bibliothek, keine Verbindung zur laufenden Anwendung (dafür gibt es den Assistenten in der Anwendung).
+- **Schreiben** darf der Server nur in freigegebene Ordner (`BOARDLAB_MCP_DIRS`, mit `;` getrennt), in `Dokumente\BoardLab` und in den Ordner des offenen Projekts.
+- **Erweiterung für die Claude-Desktop-App:** `npm run mcpb` baut `dist/BoardLab-Claude-<Version>.mcpb` mit Selbstprüfung; `npm run dist` erzeugt sie mit.
+- **Grenzen:** Bauteile nur aus der KiCad-Bibliothek, keine Verbindung zur laufenden Anwendung (dafür gibt es den Assistenten in der Anwendung).
 - **Prüfen:** `npx tsx tests/mcp.ts` spielt über das echte Protokoll einen kleinen Entwurf durch (mit `cmd` als Argument über das Startskript).
 
 ## Online-Bauteilquellen (`src/net/ext.ts`, `src/core/library/online.ts`)
@@ -616,14 +682,14 @@ BoardLab lässt sich von einer KI (Claude Code, Claude Desktop oder jedem andere
 
 ## Firmware (`src/core/firmware/`)
 
-- `transpile.ts` – übersetzt eine C++-Teilmenge (Arduino-Sketch) nach JavaScript: Variablen, Arrays, `#define`,
-  `enum`, Funktionen, `static`, Ganzzahl-Abschneiden und 8-Bit-Überlauf. Nicht: Klassen, Structs, Zeiger, Templates.
-- `runtime.ts` – Arduino-Funktionen und Ablauf als Koroutine mit eigener Uhr; unbekannte Bibliotheksobjekte
-  werden zu Attrappen, deren Methoden nichts tun (`WiFi.status()` meldet „verbunden").
+- `lexer.ts`, `parser.ts`, `compile.ts` – lesen eine C++-Teilmenge (Arduino-Sketch) und führen sie in einem eigenen Interpreter
+  aus. Es entsteht kein JavaScript, ein Sketch kann nichts außerhalb der Simulation erreichen (`tests/firmwareSafe.ts`).
+- `target.ts` – Zahlenregeln je Controller (ESP32 32 Bit, ATmega 16 Bit).
+- `api.ts`, `runtime.ts` – Arduino-Funktionen, Uhr, Interrupts; Bibliotheken sind Attrappen mit festen Werten.
 - `cosim.ts` – koppelt Firmware und Schaltung. Zeitschritte liegen auf den PWM-Flanken (Tastgrad exakt),
   aufgezeichnet werden Mittelwerte je Abtastintervall (grobe Zeitfenster zeigen die Dimmkurve statt Aliasing).
-- Es wird der **Quelltext** ausgeführt, kein kompiliertes Binary. Laufzeiten einzelner Befehle sind pauschal
-  (20 µs je `loop()`-Durchlauf), Interrupts und Busse fehlen.
+- Es wird der **Quelltext** ausgeführt, kein kompiliertes Binary. Die Dauer reiner Rechenbefehle ist ein
+  Richtwert. Nicht unterstützt: template, Vererbung, eigene Tasks, Hardware-Timer, direkte Register, Busse.
 - Prüfen: `npx tsx tests/firmware.ts [datei.PcbDoc]`
 
 ## EMV (`src/core/emc/analyze.ts`)
@@ -631,19 +697,23 @@ BoardLab lässt sich von einer KI (Claude Code, Claude Desktop oder jedem andere
 Keine Feldsimulation. Je Bahnstück wird der Abstand zum nächsten Bezugskupfer (Masse- und große Versorgungsflächen)
 bestimmt – Lagenabstand und seitlicher Versatz – und daraus Status und Schleifenfläche abgeleitet. Geprüft gegen
 konstruierte Fälle (volle Fläche, Schlitz, keine Fläche, Kondensator nah/fern/fehlend, Netzspannungsabstand).
-Annahmen: Lagenhöhen bei Multilayer 0,2 mm außen, sonst gleichmäßig; Rückleiter am Netznamen (GND …) erkannt;
+Dazu Weg der Abblockkondensatoren im Kupfer, Schlitze und die Induktivität der Schaltschleife (`tests/hotLoop.ts`, `loopL.ts`).
+Lagenhöhen kommen aus dem Lagenaufbau; ist keiner gewählt, gilt ein Richtwert mit Rückfrage. Rückleiter am Netznamen (GND …) erkannt;
 Netzspannung am Namen oder an Bauteilwerten („230V", „L/N") erkannt und über Sicherungen/Varistoren fortgesetzt.
 Der Abstrahlungs-Überschlag (Ott, kleine Schleife, 3 m, Klasse B) dient nur zum Vergleichen von Varianten.
 Prüfen: `npx tsx tests/emc.ts [datei.PcbDoc …]`
 
 ## Grenzen des thermischen Modells
 
-Die Platine wird über ihre Dicke als gleich warm angenommen (bei 1,6 mm FR4 gut erfüllt). Jedes Bauteil hat zwei
+Jede Kupferlage hat eine eigene Temperatur, verbunden durch FR4 und Via-Hülsen. FR4 leitet in der Ebene mit angenommen
+0,6 W/(m·K), wirklich je nach Laminat 0,45 bis 0,8. Geprüft in `tests/thermalRef.ts` (exakte Lösungen), `thermalTracks.ts`
+(IPC-2152) und `thermalJedec.ts` (53 veröffentlichte Werte); Zahlen siehe [oben](#wie-genau-die-rechnungen-sind). Jedes Bauteil hat zwei
 Wärmepfade ab der Sperrschicht: zur Platine und zur Luft (`src/core/parts/resolve.ts`). Die Werte kommen aus der
 eingebauten Datenbank (`src/core/parts/db.ts`, typische Datenblattwerte – gegenprüfen), aus der eigenen Bibliothek
 (im Programm je Bauteiltyp editierbar) oder als Schätzung je Gehäusetyp. Kühlkörper sind Richtwerte je Bauform bei
 freier Konvektion; Kollisionen benachbarter Kühlkörper werden nicht geprüft. Wärmeabgabe über Kabel und Stecker ist
-nicht modelliert. Die Verlustleistungen gibt man selbst vor (Rechner mit Datenblattwerten vorbelegt).
+nicht modelliert. Verlustleistungen werden aus Schaltung und Datenblattwerten vorbelegt; was fehlt, wird erfragt und
+nicht eingerechnet. Beim unteren Transistor synchroner Wandler fehlen Totzeit und Sperrverzug.
 
 ## Entstehung und Lizenz
 

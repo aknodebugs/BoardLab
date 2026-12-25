@@ -13,12 +13,13 @@ import { pageTexts } from '../src/core/datasheet/pdf'
 import { datasheetFor, makeEntry, sanitizeDatasheets, withDatasheet, withoutDatasheet, samePart, MAX_ENTRY_BYTES } from '../src/core/datasheet/store'
 import { datasheetFindings, datasheetVref } from '../src/core/datasheet/limits'
 import { datasheetMarkdown } from '../src/core/datasheet/markdown'
-import { numTok } from '../src/core/datasheet/units'
+import { numTok, toBase } from '../src/core/datasheet/units'
 import { loadProject, saveProject } from '../src/core/edit/project'
 import { designReview } from '../src/core/review/review'
 import { netVoltages } from '../src/core/review/voltages'
 import { bringupChecklist } from '../src/core/bringup/checklist'
 import { classify } from '../src/core/packages'
+import { rulesOf } from '../src/core/rules'
 import type { Board, Footprint, Pad } from '../src/core/model'
 import type { LibSymbol } from '../src/core/library/kicadLib'
 import { Session } from '../src/mcp/session'
@@ -207,10 +208,11 @@ const entry = makeEntry('TPS54360', pdf, 'TPS54360_Test.pdf', '2026-12-09')
   const fnd = (b: Board) => designReview(b).filter(f => f.rule === 'datasheet-limit')
   const base = withDatasheet(mkBoard('TPS54360'), entry)
   ok(fnd(base).length === 0, 'VIN = 12 V (Grenze 65 V): kein Befund')
-  const warn = fnd(withDatasheet(mkBoard('TPS54360', '+60V'), entry))
+  const vin = (l: ReturnType<typeof fnd>) => l.filter(f => /VIN/.test(f.title)) // am Schaltknoten SW liegt dieselbe Spannung an und wird eigens gemeldet
+  const warn = vin(fnd(withDatasheet(mkBoard('TPS54360', '+60V'), entry)))
   ok(warn.length === 1 && warn[0].severity === 'warn' && /über 80 % der Absolute-Maximum-Grenze/.test(warn[0].title) && /VIN/.test(warn[0].title) && /Richtwert/.test(warn[0].detail) && /Faustregel/.test(warn[0].detail), `VIN = 60 V: Warnung ab 80 % mit Kennzeichnung als Richtwert (${warn[0]?.title})`)
   ok(/Datenblatt TPS54360_Test\.pdf S\. 3, automatisch gelesen – bitte prüfen/.test(warn[0]?.source ?? ''), 'Herkunft: Datenblatt, Seite, „automatisch gelesen – bitte prüfen“')
-  const err = fnd(withDatasheet(mkBoard('TPS54360', '+70V'), entry))
+  const err = vin(fnd(withDatasheet(mkBoard('TPS54360', '+70V'), entry)))
   ok(err.length === 1 && err[0].severity === 'error' && /über der Absolute-Maximum-Grenze/.test(err[0].title), `VIN = 70 V: Fehler (${err[0]?.title})`)
   ok(err[0].refs?.[0] === 'U1' && !!err[0].at, 'Befund nennt Bauteil und Ort des Pins')
   // ohne Pinnamen im Schaltplan: keine Prüfung, Hinweis „Zuordnung prüfen“
@@ -234,7 +236,7 @@ const entry = makeEntry('TPS54360', pdf, 'TPS54360_Test.pdf', '2026-12-09')
   const plain = mkBoard('TPS54360')
   const c0 = bringupChecklist(plain, { pkgs: pk(plain) })
   const r0 = c0.rails.find(r => r.net === 'VOUT')
-  ok(near(r0?.v, 0.8 * (1 + 52.3 / 10), 1e-6) && /TPS54360 Datenblatt \(TI\)/.test(r0?.source ?? ''), `ohne Auszug: Tabellenwert (VFB 0,8 V) – ${r0?.v?.toFixed(3)} V`)
+  ok(near(r0?.v, 0.8 * (1 + 52.3 / 10), 1e-6) && /TI TPS54360/.test(r0?.source ?? ''), `ohne Auszug: Tabellenwert (VFB 0,8 V) – ${r0?.v?.toFixed(3)} V`)
   const withDs = withDatasheet(plain, makeEntry('TPS54360', await pdfOf(sheet(['0.790', '0.803', '0.816'])), 'TPS54360_Test.pdf'))
   const c1 = bringupChecklist(withDs, { pkgs: pk(withDs) })
   const r1 = c1.rails.find(r => r.net === 'VOUT')
@@ -246,6 +248,124 @@ const entry = makeEntry('TPS54360', pdf, 'TPS54360_Test.pdf', '2026-12-09')
   const lowE = makeEntry('TPS54360', pdf, 'x.pdf'); lowE.extract.refs = lowE.extract.refs.map(r => ({ ...r, conf: 'niedrig' as const, typ: 0.9 }))
   const c2 = bringupChecklist(withDatasheet(plain, lowE), { pkgs: pk(plain) })
   ok(near(c2.rails.find(r => r.net === 'VOUT')?.v, 0.8 * k, 1e-6), 'unsicher gelesene Referenz ersetzt den Tabellenwert nicht')
+}
+
+// ---------------------------------------------------------------- Lesefehler, die an echten Datenblättern aufgefallen sind (nachgestellte Zeilen)
+{
+  const H = row(720, [[200, 'MIN'], [300, 'MAX'], [400, 'UNIT']])
+  type Cells = [number, string][]
+  /** Abschnitt „Absolute Maximum Ratings“ mit den Zeilen untereinander */
+  const absOf = async (rows: Cells[], head: PageSpec | null = H, title = '6.1 Absolute Maximum Ratings', size = 13) => extractDatasheet(await pdfOf([[T(60, 740, title, size), ...(head ?? []), ...rows.flatMap((r, i) => row(704 - i * 14, r))]]))
+  const V = (name: string, min: string, max: string, unit = 'V'): Cells => [[60, name], [200, min], [300, max], ...(unit ? [[400, unit] as [number, string]] : [])]
+
+  // Bedingung hinter der Einheit: °C gehört zur 25, nicht zu 7,0
+  const c1 = (await absOf([[[60, 'Supply voltage'], [200, '-0.3'], [240, '7.0'], [270, 'V'], [300, 'TA'], [315, '='], [325, '25'], [340, '\xB0C']]], null)).abs[0]
+  ok(c1?.unit === 'V' && c1.kind === 'spannung' && c1.min === -0.3 && c1.max === 7, `Einheit der Bedingung (25 °C) überschreibt V nicht (${c1?.min} … ${c1?.max} ${c1?.unit})`)
+  // relative Obergrenze „VIN + 0.3“ ist nicht 0,3 V
+  const rel = await absOf([[[60, 'VOUT to GND'], [200, '-0.3'], [280, 'VIN'], [300, '+'], [310, '0.3'], [400, 'V']], [[60, 'EN to GND'], [200, '-0.3'], [285, 'VIN+0.3'], [400, 'V']], [[60, 'PG to GND'], [200, '0'], [295, 'VIN'], [400, 'V']]])
+  const vo = rel.abs[0]
+  ok(vo?.max === undefined && vo?.min === -0.3 && vo?.rel?.pin === 'VIN' && vo.rel.add === 0.3 && /VIN \+ 0,3 V/.test(vo.note ?? ''), `„VIN + 0.3 V“: Obergrenze relativ zu VIN statt 0,3 V (max ${vo?.max}, ${vo?.note})`)
+  ok(rel.abs[1]?.rel?.add === 0.3 && rel.abs[2]?.rel?.pin === 'VIN' && rel.abs[2].rel.add === 0, '„VIN+0.3“ in einem Wort und „VIN“ allein in der Spalte MAX: ebenfalls relativ')
+  const cm = extractDatasheet(await pdfOf([[T(60, 740, '6.3 Recommended Operating Conditions', 13), ...H, ...row(704, [[60, 'Common-mode voltage'], [200, 'V\x96'.replace('\x96', '-')], [270, '(V+)'], [292, '-'], [300, '2'], [400, 'V']])]]))
+  ok(!cm.rec.some(r => r.max === 2), '„(V+) – 2 V“ ist keine Obergrenze von 2 V')
+  // verbundene Einheitenzelle
+  const mg = await absOf([V('VIN to GND', '-0.3', '38', ''), V('EN to GND', '-0.3', '7', ''), V('FB to GND', '-0.3', '5.5'), V('PG to GND', '0', '22', ''), V('Junction temperature, TJ', '-40', '150', '\xB0C')])
+  ok(mg.abs.length === 5 && mg.abs[0].max === 38 && mg.abs[0].unit === 'V' && mg.abs[0].conf !== 'hoch' && /verbundenen Zelle/.test(mg.abs[0].note ?? '') && mg.abs[3].unit === 'V', `Einheit in einer verbundenen Zelle: Spannungszeilen bekommen V, als unsicher vermerkt (${mg.abs.length} Zeilen)`)
+  const mg2 = await absOf([V('Latch-up level', '-200', '200', ''), V('Storage temperature', '-65', '150', '\xB0C')])
+  ok(mg2.abs.length === 1 && mg2.notes.some(n => /1 Zeile unter „Absolute Maximum Ratings“ nicht sicher lesbar.*Latch-up/.test(n)), 'ohne erkennbare Einheit: nicht geraten, sondern als nicht lesbar genannt')
+  // Überschrift aus Kopfwörtern bzw. in Fließtextgröße
+  const h1 = await absOf([[[60, 'Input Voltage'], [200, '15V']], [[60, 'Storage temperature'], [180, '-'], [186, '65\xB0C'], [215, 'to'], [230, '+150\xB0C']]], null, 'ABSOLUTE MAXIMUM RATINGS (Note 1)')
+  ok(h1.abs[0]?.max === 15 && h1.abs[1]?.min === -65 && h1.abs[1].max === 150, '„ABSOLUTE MAXIMUM RATINGS“ ist Überschrift, nicht Tabellenkopf; „- 65°C to +150°C“ mit abgesetztem Minus')
+  const h2 = await absOf([V('Drain-Source Voltage', '', '30'), V('Gate-Source Voltage', '', '\xB112')], row(720, [[60, 'Parameter'], [300, 'Maximum'], [400, 'Units']]), 'Absolute Maximum Ratings TA=25\xB0C unless otherwise noted', 9)
+  ok(h2.abs.length === 2 && h2.abs[0].max === 30 && h2.abs[1].min === -12, 'Überschrift in Fließtextgröße mit Messbedingung')
+  const h3 = await absOf([V('VIN to GND', '-0.3', '6')], [...row(728, [[60, 'Over the recommended operating junction temperature range']]).map(x => ({ ...x, s: x.s })), ...H])
+  ok(h3.abs.length === 1, 'Untertitel „Over the … range“ beendet den Abschnitt nicht')
+  // Schreibweisen
+  const w = await absOf([[[60, 'Collector voltage VCEO'], [300, '40'], [400, 'Vdc']], [[60, 'Voltage rate of change dV/dt'], [295, '10'], [306.5, '000'], [400, 'V/\xB5s']], [[60, 'Peak surge current'], [290, '8.3'], [310, 'ms']], [[60, 'Output voltage to ground'], [300, '-1'], [400, 'V']], [[60, 'Gate voltage VGS'], [290, '\xB1'], [300, '20'], [400, 'V']], [[60, 'Maximum input voltage (VIN to GND)'], [300, '20'], [400, 'V']]])
+  const by = (re: RegExp) => w.abs.find(r => re.test(r.name))
+  ok(by(/Collector/)?.unit === 'V' && by(/Collector/)?.max === 40 && by(/Collector/)?.symbol === 'VCEO', '„40 Vdc“ = 40 V, Formelzeichen am Namensende')
+  ok(by(/rate/)?.max === 10000 && by(/rate/)?.min === undefined, `„10 000“ mit schmalem Leerzeichen = 10000 (${by(/rate/)?.min}/${by(/rate/)?.max})`)
+  ok(!by(/surge/), 'Pulsdauer „8.3 ms“ in der Stromzeile ist kein Stromwert')
+  ok(by(/to ground/)?.min === -1 && by(/to ground/)?.max === undefined, '„–1 V“ in der Spalte MAX ist eine Untergrenze')
+  ok(by(/Gate/)?.min === -20 && by(/Gate/)?.max === 20, '„± 20“ mit Abstand')
+  ok(by(/input voltage/)?.symbol === 'VIN', '„(VIN to GND)“ in Klammern: Pin VIN')
+  const dots = await absOf([[[60, 'VDD..................+6.5V']], [[60, 'ESD protection'], [200, '4'], [212, 'kV;'], [240, '400V']]], null)
+  ok(dots.abs.length === 1 && dots.abs[0].name === 'VDD' && dots.abs[0].max === 6.5, 'Führungspunkte „VDD......+6.5V“ sind kein Inhaltsverzeichnis; „4 kV; 400 V“ wird nicht zu 4 … 400')
+  // Einheit der Folgezeile nur auf derselben Seite
+  const pg = extractDatasheet(await pdfOf([[T(60, 740, '6.1 Absolute Maximum Ratings', 13), ...H, ...row(60, [[60, 'Sink level'], [200, '0'], [300, '5']])], row(52, [[60, 'mA']])]))
+  ok(!pg.abs.some(r => r.unit === 'mA'), 'Einheit von der nächsten Seite wird nicht übernommen')
+
+  // Pins: A0/D1/IO2 sind Namen, wenn schon eine Zahl dasteht
+  const pins = async (hd: Cells, rows: Cells[]) => extractDatasheet(await pdfOf([[T(60, 740, '5 Pin Functions', 13), ...row(720, hd), ...rows.flatMap((r, i) => row(704 - i * 14, r))]])).pins
+  const nf = await pins([[60, 'NO.'], [110, 'NAME'], [170, 'TYPE'], [230, 'DESCRIPTION']], [[[60, '3'], [110, 'A0'], [170, 'I'], [230, 'Address input 0']], [[60, '4'], [110, 'IO2'], [170, 'I/O'], [230, 'I2C data']], [[60, '5'], [110, 'P0'], [170, 'I/O'], [230, 'Port pin']]])
+  ok(nf.map(p => `${p.num}=${p.name}/${p.type}`).join() === '3=A0/I,4=IO2/I/O,5=P0/I/O', `Pinnamen A0, IO2, P0 hinter der Nummer (${nf.map(p => `${p.num}=${p.name}`).join(', ')})`)
+  const nn = await pins([[60, 'NAME'], [110, 'NO.'], [170, 'TYPE'], [230, 'DESCRIPTION']], [[[60, 'Q0'], [110, '15'], [170, 'O'], [230, 'Output 0']], [[60, 'D1'], [110, '2'], [170, 'I'], [230, 'Data input 1']]])
+  ok(nn.map(p => `${p.num}=${p.name}`).join() === '15=Q0,2=D1', 'Pinnamen Q0, D1 vor der Nummer')
+  const bga = await pins([[60, 'WCSP'], [110, 'NO.'], [150, 'NAME'], [200, 'TYPE'], [250, 'DESCRIPTION']], [[[60, 'A1'], [110, '3'], [150, 'VIN'], [200, 'P'], [250, 'Supply input']], [[60, 'B2'], [110, '4'], [150, 'IN'], [200, 'I'], [250, 'Signal input']]])
+  ok(bga.map(p => `${p.num}=${p.name}`).join() === 'A1 / 3=VIN,B2 / 4=IN', `echte Rasternummern bleiben Nummern (${bga.map(p => `${p.num}=${p.name}`).join(', ')})`)
+  const pk = await pins([[60, 'NAME'], [110, 'NO.'], [240, 'TYPE'], [290, 'DESCRIPTION']], [[[60, 'NC'], [110, '-'], [140, '4'], [170, '2,'], [180, '5'], [240, '-'], [290, 'No internal connection']], [[60, 'AGND'], [110, '6'], [140, '7'], [170, '8'], [290, 'Analog ground']]])
+  ok(pk[0]?.num === '– / 4 / 2,5' && pk[0].type === undefined, `Gehäuse ohne den Pin bleibt als Strich stehen, „2, 5“ ist eine Angabe (${pk[0]?.num})`)
+  ok(pk[1]?.name === 'AGND' && pk[1].type === undefined && /^Analog/.test(pk[1].func ?? ''), '„Analog ground“ in der Beschreibung ist kein Typ')
+}
+
+// ---------------------------------------------------------------- Einheiten und Suche in beide Richtungen
+{
+  ok(numTok('10\u2126')?.unit === 'Ω' && numTok('5m\u2126')?.unit === 'mΩ' && near(toBase(100, 'uΩ')?.v, 1e-4, 1e-12) && near(toBase(100, 'uOhm')?.v, 1e-4, 1e-12), 'Ohm-Zeichen U+2126, uΩ und uOhm')
+  ok(near(toBase(500, '°F')?.v, 260, 1e-9) && toBase(32, '℉')?.v === 0 && toBase(212, '°F')?.base === '°C', '°F wird in °C umgerechnet (500 °F = 260 °C)')
+  const de = buildIndex([{ page: 1, text: 'Die Spannung am Eingang' }, { page: 2, text: 'Ruhestrom 5 µA' }, { page: 3, text: 'Unterspannung schaltet ab' }, { page: 4, text: 'Bezug ist Masse' }])
+  const find = (q: string) => search(de, q).map(h => h.page).join()
+  ok(find('voltage') === '1,3' || find('voltage') === '1', `englisches Suchwort findet deutschen Text: voltage → ${find('voltage')}`)
+  ok(find('quiescent') === '2' && find('uvlo') === '3' && find('ground') === '4' && find('input voltage') === '1', 'quiescent, uvlo, ground, input voltage ebenso')
+}
+
+// ---------------------------------------------------------------- Grenzwerte: Strom, empfohlener Bereich, relative Grenzen, Nichtgeprüftes
+{
+  const R = (name: string, o: Partial<typeof entry.extract.abs[number]>): typeof entry.extract.abs[number] => ({ name, unit: 'V', kind: 'spannung', page: 3, quote: name, conf: 'hoch', ...o })
+  const run = (b: Board, abs: ReturnType<typeof R>[], rec: ReturnType<typeof R>[] = []) => { const x = withDatasheet(b, { ...entry, extract: { ...entry.extract, abs, rec } }); return datasheetFindings(x, netVoltages(x)) }
+  const bad = (l: ReturnType<typeof run>) => l.filter(f => f.severity !== 'info')
+  // 5 V an einem Eingang mit 5,5 V empfohlen und 6 V Grenze: kein Hinweis auf 80 %
+  const five = mkBoard('TPS54360', '+5V')
+  ok(bad(run(five, [R('VIN to GND', { min: -0.3, max: 6 })], [R('VIN Input voltage', { symbol: 'VIN', min: 2.5, max: 5.5 })])).length === 0 && bad(run(five, [R('VIN to GND', { min: -0.3, max: 6 })])).some(f => /80 %/.test(f.title)), '5 V bei empfohlenen 5,5 V und Grenze 6 V: keine 80-%-Warnung; ohne empfohlenen Bereich schon')
+  const over = bad(run(mkBoard('TPS54360'), [R('VIN to GND', { max: 20 })], [R('VIN Input voltage', { symbol: 'VIN', min: 2.5, max: 10 })]))
+  ok(over.length === 1 && over[0].severity === 'warn' && /über dem empfohlenen Betriebsbereich/.test(over[0].title), `12 V bei empfohlenen 10 V: Warnung (${over.map(f => f.title).join(' | ')})`)
+  const under = bad(run(five, [R('VIN to GND', { max: 65 })], [R('VIN Input voltage', { symbol: 'VIN', min: 8, max: 60 })]))
+  ok(under.length === 1 && /unter dem empfohlenen/.test(under[0].title), '5 V bei empfohlenen mindestens 8 V: Warnung')
+  // „EN ≤ VIN + 0,3 V“
+  const relRow = R('EN to GND', { min: -0.3, rel: { pin: 'VIN', add: 0.3 }, note: 'Obergrenze: VIN + 0,3 V' })
+  const e12 = bad(run(mkBoard('TPS54360', '+5V', true, '+12V'), [relRow]))
+  ok(e12.length === 1 && e12[0].severity === 'error' && /EN an \+12V/.test(e12[0].title) && /5,3 V \(VIN \+ 0,3 V\)/.test(e12[0].detail), `EN an 12 V bei VIN = 5 V: über VIN + 0,3 V (${e12[0]?.detail.slice(0, 90)})`)
+  ok(bad(run(mkBoard('TPS54360', '+12V', true, '+5V'), [relRow])).length === 0, 'EN an 5 V bei VIN = 12 V: in Ordnung')
+  // mehrere Pins in einer Zeile
+  ok(bad(run(mkBoard('TPS54360', '+12V'), [R('EN, VIN, FB', { max: 7, symbol: 'FB' })])).some(f => /VIN an \+12V/.test(f.title)), '„EN, VIN, FB“: alle genannten Pins werden geprüft')
+  // Ausgangsstrom gegen die Netzvorgabe
+  const reg = mkBoard('LM1117-3.3'), out = reg.nets.indexOf('VOUT')
+  reg.schematic!.defs['X:TPS54360'].pins.forEach((p, i) => { p.name = ['GND', 'VIN', 'NC', 'NC2', 'GND', 'VOUT'][i] })
+  const u1 = reg.footprints.find(f => f.ref === 'U1')!
+  u1.pads.forEach((p, i) => { p.net = [1, reg.nets.indexOf('+12V'), 0, 0, 1, out][i] })
+  const amps = (a: number, rows: ReturnType<typeof R>[]) => { const b = { ...reg, rules: { ...rulesOf(reg), netCurrent: { VOUT: a } } } as Board, x = withDatasheet(b, { ...entry, mpn: 'LM1117-3.3', extract: { ...entry.extract, abs: [], rec: rows } }); return datasheetFindings(x, netVoltages(x)) }
+  const io = R('IOUT Output current', { symbol: 'IOUT', kind: 'strom', unit: 'mA', min: 0, max: 800 })
+  const a15 = bad(amps(1.5, [io]))
+  ok(a15.length === 1 && /Ausgangsstrom an VOUT/.test(a15[0].title) && /1,5 A/.test(a15[0].detail) && /0,8 A/.test(a15[0].detail), `Ausgangsstrom 1,5 A bei höchstens 800 mA: gemeldet (${a15[0]?.title})`)
+  ok(bad(amps(0.5, [io])).length === 0, 'Ausgangsstrom 0,5 A: kein Befund')
+  // Nichtgeprüftes steht da
+  const open = run(mkBoard('TPS54360'), [R('VIN to GND', { max: 65 }), R('Sink current', { kind: 'strom', unit: 'mA', max: 10 }), R('Operating junction temperature, TJ', { symbol: 'TJ', kind: 'temperatur', unit: '°C', max: 150 })]).filter(f => f.rule === 'datasheet-offen')
+  ok(open.length === 1 && open[0].unknown === true && open[0].severity === 'info' && /Strom, Temperatur/.test(open[0].title) && /TJ max\. 150 °C/.test(open[0].detail), `Strom und Temperatur ohne Angabe: „nicht geprüft“ statt Schweigen (${open[0]?.title})`)
+  const twin = mkBoard('TPS54360'); twin.footprints.push({ ...twin.footprints.find(f => f.ref === 'U1')!, ref: 'U2' })
+  const tw = run(twin, [R('Sink current', { kind: 'strom', unit: 'mA', max: 10 })]).filter(f => f.rule === 'datasheet-offen')
+  ok(tw.length === 1 && tw[0].refs?.join() === 'U1,U2' && /^U1, U2 \(/.test(tw[0].title), `gleiche Bauteile in einer Meldung (${tw[0]?.title})`)
+  ok(run(mkBoard('TPS54360'), []).some(f => f.unknown && /keine gelesen/.test(f.detail)), 'Datenblatt ohne lesbare Grenzspannung: als nicht geprüft genannt')
+}
+
+// ---------------------------------------------------------------- Referenzspannung aus mehreren Zeilen
+{
+  const ref = (o: { min?: number; typ?: number; max?: number }) => ({ symbol: 'VFB', name: 'Feedback voltage', unit: 'V', page: 4, quote: 'x', conf: 'hoch' as const, ...o })
+  const withRefs = (refs: ReturnType<typeof ref>[]) => withDatasheet(mkBoard('TPS54360'), { ...entry, extract: { ...entry.extract, refs } })
+  const u = (b: Board) => b.footprints.find(f => f.ref === 'U1')!
+  // 25 °C: 0,8 V typ.; ganzer Temperaturbereich nur 0,74–0,82 V ohne Nennwert (Mitte 0,78 V, 2,5 % daneben)
+  const same = withRefs([ref({ typ: 0.8 }), ref({ min: 0.74, max: 0.82 })])
+  ok(datasheetVref(same, u(same))?.vref === 0.8 && datasheetVref(same, u(same))?.min === 0.74, 'Nennwert 0,8 V und Band 0,74–0,82 V ohne Nennwert: dieselbe Referenz')
+  const two = withRefs([ref({ typ: 0.8 }), ref({ min: 1.18, typ: 1.2, max: 1.22 })])
+  ok(datasheetVref(two, u(two)) === undefined && bringupChecklist(two, { simulate: false }).notes.some(n => /verschiedene Referenzspannungen.*0,8 V.*1,2 V/.test(n)), 'zwei verschiedene Referenzen: keine verwendet, Hinweis in der Checkliste')
 }
 
 // ---------------------------------------------------------------- Markdown

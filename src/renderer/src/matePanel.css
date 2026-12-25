@@ -1,0 +1,14 @@
+/* Gegenplatine: Der Pfad steht unter dem Namen und bricht um – ein langer Pfad schob sonst die ganze Leiste zur Seite */
+details.mates .matecard .big { display: block; overflow-wrap: break-word; }
+details.mates .matecard .big small { display: block; margin: 3px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+details.mates .matecard .field > span { flex: none; }
+details.mates .matecard .field select { min-width: 0; flex: 0 1 auto; max-width: 100%; }
+details.mates .matecard .dlgbtns { flex-wrap: wrap; justify-content: flex-start; }
+/* Je Pin zwei Zeilen: oben die Verbindung, darunter das Urteil in voller Breite – fünf Spalten passen nicht in die Leiste */
+details.mates .matetbl { table-layout: fixed; width: 100%; font-size: 12.5px; }
+details.mates .matetbl th:nth-child(1), details.mates .matetbl th:nth-child(3) { width: 48px; }
+details.mates .matetbl th, details.mates .matetbl td { padding-left: 4px; padding-right: 4px; overflow-wrap: break-word; }
+details.mates .matetbl tr:not(.matewhy) td { border-bottom: 0; padding-bottom: 2px; }
+details.mates .matetbl .matewhy td { padding-top: 0; }
+details.mates .matetbl .chip { margin: 0 4px 0 0; padding: 1px 7px; font-size: 11px; }
+details.mates .matetbl .matemap input { width: 100%; min-width: 0; box-sizing: border-box; }

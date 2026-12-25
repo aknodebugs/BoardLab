@@ -93,6 +93,25 @@ const mn = buildNetlist(m)
 ok(mn.parts.length === 1 && !mn.issues.some(i => /doppelt/.test(i.text)), 'zwei Teile, ein Bauteil')
 ok(mn.pinNet.get('U1:4') === 'GND', 'verdeckter Versorgungspin hängt am Netz seines Namens')
 ok(mn.issues.some(i => /zwei Ausgänge/.test(i.text)), 'zwei Ausgänge auf einem Netz werden gemeldet')
+/** Felder von U1 in der Netzliste, wenn Teil A und Teil B diese Felder tragen */
+const partOf = (a: Record<string, string> | undefined, b: Record<string, string> | undefined, defProps: Record<string, string> = {}) =>
+  buildNetlist({ ...m, defs: { ...m.defs, 'X:Dual': { ...OP, props: { ...OP.props, ...defProps } } }, symbols: m.symbols.map(y => y.ref !== 'U1' ? y : { ...y, props: y.unit === 1 ? a : b }) }).parts.find(p => p.ref === 'U1')!.props ?? {}
+const pB = partOf(undefined, { LCSC: 'C7950', MPN: 'LM358DR', Bemerkung: 'nur B' })
+ok(pB.LCSC === 'C7950' && pB.MPN === 'LM358DR' && pB.Bemerkung === 'nur B', 'Teilenummern und eigene Felder an Teil B gelten für das Bauteil')
+const pAB = partOf({ LCSC: 'C1', MPN: '' }, { 'LCSC Part #': 'C2', MPN: 'LM358' })
+ok(pAB.LCSC === 'C1' && !('LCSC Part #' in pAB) && pAB.MPN === 'LM358', 'Widerspruch: der erste Teil mit einem Wert gilt, ein leeres Feld an Teil A verdeckt Teil B nicht')
+const pDel = partOf({ LCSC: '' }, undefined, { LCSC: 'C99' })
+ok(pDel.LCSC === '' && partOf({ MPN: 'X1' }, { MPN: 'X1' }, { LCSC: 'C99' }).LCSC === 'C99', 'am Bauteil gelöschte Nummer kommt nicht über Teil B aus der Symbolzeichnung zurück, sonst gilt die Zeichnung')
+const dupl = buildNetlist({ ...m, symbols: [...m.symbols.filter(y => y.unit !== 2), { ...m.symbols[0], at: { x: 0, y: 60.96 }, props: { MPN: 'FREMD' } }] })
+ok(dupl.issues.some(i => /U1 ist doppelt/.test(i.text)) && !dupl.parts.find(p => p.ref === 'U1')!.props?.MPN, 'doppelt vergebener Bezeichner mischt keine Nummern')
+
+console.log('Netznamen in Groß- und Kleinschreibung')
+const joined = (a: string, b: string) => {
+  let q = addSymbol(emptySchematic(), 'X:Dual', OP, { x: 0, y: 0 }); q = addWires(q, [{ x: 5.08, y: 0 }, { x: 20.32, y: 0 }]); q = addPower(q, a, { x: 5.08, y: 0 }); q = addLabel(q, { x: 20.32, y: 0 }, b)
+  return buildNetlist(q).issues.filter(i => /miteinander verbunden/.test(i.text)).map(i => i.text).join()
+}
+ok(joined('GND', 'gnd') === '' && joined('+3V3', '+3v3') === '', 'GND und gnd sind dasselbe Netz, keine Warnung')
+ok(joined('GND', 'VCC') === 'Die Netze GND und VCC sind miteinander verbunden', 'GND und VCC verbunden: Warnung')
 
 console.log('Übernahme auf die Platine')
 const fp = parseKicadFootprint(`(footprint "R_0603" (layer "F.Cu")

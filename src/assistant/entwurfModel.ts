@@ -2,7 +2,7 @@
 // Lokal über Ollama mit JSON-Schema als „format" (strukturierte Ausgabe, auch kleine Modelle halten sich daran),
 // bei OpenAI-kompatiblen Servern über response_format. Claude (Abo) bekommt dieselbe Aufgabe als Text.
 import type { LocalServer } from './local'
-import { thinkFor } from './local'
+import { localFetch, thinkFor } from './local'
 import { LIMITS, LOAD_SWITCH, REQUIREMENTS_SCHEMA } from '../core/design/requirements'
 import { availableControllers, CONTROLLERS, DEFAULT_MCU } from '../core/design/controllers'
 
@@ -47,7 +47,7 @@ async function localCall(o: { server: LocalServer; model: string; system: string
   const body = ollama
     ? { model: o.model, messages, stream: false, ...(o.schema ? { format: o.schema } : {}), options: { temperature: o.temperature ?? 0.1, num_ctx: 8192 }, keep_alive: '30m', ...thinkFor(o.model, false) }
     : { model: o.model, messages, stream: false, temperature: o.temperature ?? 0.1, ...(o.schema ? { response_format: { type: 'json_schema', json_schema: { name: 'anforderungen', schema: o.schema } } } : {}) }
-  const r = await f(o.server.base + (ollama ? '/api/chat' : '/v1/chat/completions'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: o.signal })
+  const r = await localFetch(f, o.server.base + (ollama ? '/api/chat' : '/v1/chat/completions'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: o.signal })
   if (!r.ok) throw new Error(`lokaler Server ${r.status}: ${(await r.text().catch(() => '')).slice(0, 200)}`)
   const j = await r.json() as { message?: { content?: string }; choices?: { message?: { content?: string } }[] }
   return (ollama ? j.message?.content : j.choices?.[0]?.message?.content) ?? ''

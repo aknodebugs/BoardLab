@@ -6,12 +6,17 @@
 //
 // Vias: Ist für ein Netz die Stromverteilung gerechnet (Strom & Wärme), zählt der tatsächliche Strom je Via. Ohne sie
 // ist der volle Netzstrom je Via nur der ungünstigste Fall (Abschätzung, „viaRisk"); als zu schwach (weakVias) gilt ein
-// Via dann erst, wenn selbst sein ganzer Verbund (Vias desselben Netzes in VIA_GROUP mm Abstand) zusammen den Netzstrom
-// nicht trägt – das einzelne Via als Lagenwechsel einer Bahn, nicht das Via-Feld unter einer Fläche.
+// Via dann erst, wenn selbst sein Verbund (Vias desselben Netzes in VIA_GROUP mm Abstand, höchstens VIA_REACH mm um eine
+// Stelle) zusammen den Netzstrom nicht trägt – das einzelne Via als Lagenwechsel einer Bahn, nicht das Via-Feld unter einer
+// Fläche.
 import type { Board, Vec2 } from '../model'
-import { ipc2221Current, ipc2221Width } from '../checks'
+import { ipc2152Rise, ipc2221Current, ipc2221Limits, ipc2221Width } from '../checks'
+import type { Basis } from '../calc/basis'
 import { rulesOf, viaPlatingOf, type DesignRules } from '../rules'
 import { neckSegments } from '../drc'
+import { pointInPoly } from '../geom'
+import { trackLen } from '../edit/lengths'
+import { barrelCopper, foil as thick } from './barrel'
 
 /** Reserve, unter der ein Stück als „knapp" gilt (trägt weniger als 1,25 × Netzstrom). */
 export const TIGHT = 1.25
@@ -19,6 +24,13 @@ export const TIGHT = 1.25
 export { JLC_HOLE_PLATING as VIA_PLATING } from '../rules'
 /** Abstand in mm, bis zu dem Vias eines Netzes als ein Verbund (Via-Feld) gelten */
 export const VIA_GROUP = 2.5
+/**
+ * So weit um eine Stelle zählen Vias eines Verbunds zusammen, in mm (Richtwert). Zwischen zwei Lagen wechselt der Strom nicht
+ * gleichmäßig über das ganze Feld: Mit dem Flächenwiderstand Rs beider Lagen und Vias vom Widerstand R im Abstand p klingt er
+ * mit λ = p·√(R/(2·Rs)) ab – bei 35 µm Kupfer und Vias 0,3 mm (1,5 mΩ) etwa 1,2·p, bei 2,5 mm Abstand also 3 mm. Eine 30 mm
+ * lange Via-Reihe trägt darum nicht das Zwölffache eines Vias, nur die Vias in der Nähe des Übergangs arbeiten mit.
+ */
+export const VIA_REACH = 5
 
 export type LoadLevel = 'ok' | 'tight' | 'weak'
 export interface NetLoad {
@@ -37,6 +49,10 @@ export interface NetLoad {
   weakVias: number[]; viaCap: number
   /** ohne Stromverteilung: Vias, die einzeln den vollen Netzstrom nicht trügen (Worst Case, nur Abschätzung) */
   viaRisk: number[]
+  /** ohne Stromverteilung: was der schwächste dieser Verbünde zusammen trägt (A), wenn sich der Strom gleichmäßig aufteilt */
+  viaGroupCap?: number
+  /** Einschnürungen direkt am Pad (Indizes in board.tracks): zählen als knapp, nicht als zu schmal */
+  necks?: number[]
   /** Stromverteilung für dieses Netz gerechnet: Via-Bewertung aus dem tatsächlichen Strom je Via */
   viaSolved: boolean
   /** mit Stromverteilung: höchster Strom durch ein Via (A), welches (Index in board.vias) und was es trägt (A) */
@@ -45,6 +61,11 @@ export interface NetLoad {
   /** Das Netz hat eine Leistungsfläche (Pour.firm): Sie trägt den Strom, Leiterbahnen und Vias sind Abgriffe und werden hier
    *  nicht bewertet. Ob die Fläche reicht, prüft design/powerStage.ts (powerPaths). */
   area?: boolean
+  /** Leistungsfläche (area) ohne Stromverteilung: Stücke außerhalb der Fläche und Vias, die den ganzen Netzstrom allein nicht
+   *  trügen. Wie viel sie wirklich führen, ist nicht bekannt – nicht bewertet heißt nicht „in Ordnung" (Indizes wie oben). */
+  open?: { tracks: number[]; vias: number[] }
+  /** Verfahren und Grenzen des Urteils */
+  basis?: Basis
 }
 
 const clean = (n: string) => n.replace(/^\//, '')
@@ -66,11 +87,10 @@ export function netCurrents(board: Board, rules: DesignRules = rulesOf(board)): 
 }
 
 const isOuter = (board: Board, layer: string) => layer === board.copperLayers[0] || layer === board.copperLayers[board.copperLayers.length - 1]
-const thick = (board: Board, layer: string) => board.copperThickness[layer] ?? 0.035
-const trackLen = (t: { a: Vec2; b: Vec2 }) => Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y)
 
-/** Was ein Via nach IPC-2221 trägt (Hülse als abgewickelter Streifen). Ohne plating: JLCPCB-Mittelwert. */
-export const viaCurrent = (drill: number, dT = 10, plating = 0.018) => ipc2221Current(Math.PI * drill, plating, dT, true)
+/** Was ein Via nach IPC-2221 trägt: Kupferwand um das fertige Loch als abgewickelter Streifen (Querschnitt wie im Widerstand,
+ *  barrel.ts). Ohne plating: JLCPCB-Mittelwert. */
+export const viaCurrent = (drill: number, dT = 10, plating = 0.018) => drill > 0 && plating > 0 ? ipc2221Current(barrelCopper(drill, plating) / plating, plating, dT, true) : 0
 
 /** Gerechneter Strom je Via aus „Strom & Wärme": Netze (Index wie board.nets), deren Verteilung vorliegt, und Strom je Via. */
 export interface ViaFlowInput { nets: Set<number>; amps: Map<number, number> }
@@ -98,16 +118,22 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
       viaRisk: [], viaSolved: !!flows?.nets.has(net)
     })
   }
-  for (const p of board.pours ?? []) if (p.firm) { const n = out.get(p.net); if (n) n.area = true }
+  for (const p of board.pours ?? []) if (p.firm) { const n = out.get(p.net); if (n) { n.area = true; n.open = { tracks: [], vias: [] } } }
+  const firm = board.zones.filter(z => z.pour !== undefined && board.pours?.[z.pour]?.firm && out.has(z.net))
+  const inFirm = (net: number, layer: string, p: Vec2) => firm.some(z => z.net === net && z.layer === layer && z.polys.some((q, i) => pointInPoly(p.x, p.y, q) && !z.holes?.[i]?.some(h => pointInPoly(p.x, p.y, h))))
   // Einschnürungen direkt am Pad (kurze schmale Stücke ab der Padmitte, wie sie Router und Editor an kleinen Pads anlegen):
   // Breiter geht es am Pad oft nicht, und auf so kurzer Strecke führt das Pad die Wärme ab. Sie gelten als knapp, nicht
   // als zu schmal – sonst zeigte „schmalste Stelle" auf den Hals am SOT-23-Pad statt auf das echte Nadelöhr.
   const needOf = (t: Board['tracks'][number]) => { const n = out.get(t.net); return n && !n.area ? ipc2221Width(n.current, thick(board, t.layer), dT, isOuter(board, t.layer)) : 0 }
   const necks = out.size ? neckSegments(board, rules.trackWidth, needOf) : new Set<number>()
   board.tracks.forEach((t, i) => {
-    const n = out.get(t.net); if (!n || n.area) return
+    const n = out.get(t.net); if (!n) return
     const cap = ipc2221Current(t.w, thick(board, t.layer), dT, isOuter(board, t.layer))
-    if (necks.has(i)) { if (cap < n.current * TIGHT) n.tight.push(i); return }
+    if (n.area) {
+      if (cap < n.current - 1e-9 && ![t.a, { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, t.b].every(p => inFirm(t.net, t.layer, p))) n.open!.tracks.push(i)
+      return
+    }
+    if (necks.has(i)) { (n.necks ??= []).push(i); if (cap < n.current * TIGHT) n.tight.push(i); return }
     if (cap < n.minCap) { n.minCap = cap; n.minWidth = t.w; n.at = { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 } }
     if (cap < n.current - 1e-9) { n.weak.push(i); n.weakLen += trackLen(t) }
     else if (cap < n.current * TIGHT) n.tight.push(i)
@@ -118,8 +144,9 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
   let group: Int32Array | undefined
   const groupCap = new Map<number, number>()
   board.vias.forEach((v, i) => {
-    const n = out.get(v.net); if (!n || n.area) return
+    const n = out.get(v.net); if (!n) return
     const cap = caps[i]
+    if (n.area && !n.viaSolved) { if (cap < n.current - 1e-9) n.open!.vias.push(i); return }
     n.viaCap = Math.min(n.viaCap, cap)
     if (n.viaSolved) {
       const a = flows!.amps.get(i) ?? 0
@@ -131,12 +158,34 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
     n.viaRisk.push(i)
     if (!group) group = viaGroups(board)
     const g = group[i]
-    if (!groupCap.has(g)) { let s = 0; board.vias.forEach((_, k) => { if (group![k] === g) s += caps[k] }); groupCap.set(g, s) }
+    if (!groupCap.has(g)) {
+      // die Stelle des Verbunds, an der im Umkreis VIA_REACH am meisten zusammenkommt
+      const m = board.vias.flatMap((_, k) => group![k] === g ? [k] : []), d = (a: number, b: number) => Math.hypot(board.vias[a].at.x - board.vias[b].at.x, board.vias[a].at.y - board.vias[b].at.y)
+      let best = 0
+      for (const a of m) { let s = 0; for (const b of m) if (d(a, b) <= VIA_REACH) s += caps[b]; if (s > best) best = s }
+      groupCap.set(g, best)
+    }
+    n.viaGroupCap = Math.min(n.viaGroupCap ?? Infinity, groupCap.get(g)!)
     if (groupCap.get(g)! < n.current - 1e-9) n.weakVias.push(i)
   })
   for (const n of out.values()) {
     const viaTight = n.viaSolved && !!n.viaMax && n.viaMax.amps * TIGHT > n.viaMax.cap
     n.level = n.weak.length ? 'weak' : n.tight.length || n.weakVias.length || viaTight ? 'tight' : 'ok'
+  }
+  for (const n of out.values()) {
+    const k = board.tracks.findIndex(t => t.net === n.net && t.w === n.minWidth && !n.area && Math.abs((t.a.x + t.b.x) / 2 - n.at!.x) + Math.abs((t.a.y + t.b.y) / 2 - n.at!.y) < 1e-9)
+    const t = board.tracks[k], outer = !!t && isOuter(board, t.layer), r = outer ? ipc2152Rise(n.current, t.w, thick(board, t.layer)) : 0, de = (v: number) => String(+v.toFixed(1)).replace('.', ',')
+    n.basis = {
+      method: `Tragfähigkeit nach IPC-2221 für ${de(dT)} K Erwärmung; durch jedes Stück fließt der volle Netzstrom`,
+      inputs: [{ name: 'Strom', value: `${de(n.current)} A`, trust: 'eingabe', source: n.from === 'net' ? 'für dieses Netz angegeben' : 'aus der Netzklasse', net: n.name }],
+      limits: [
+        ...(n.area ? [`Leistungsfläche: ${n.open!.tracks.length} Bahnen und ${n.open!.vias.length} Vias außerhalb der Fläche sind nicht bewertet`] : []),
+        // Breite Bahnen: Die Kurven der IPC-2221 setzen Kupfer auf der Gegenseite voraus (coupled.ts, trackHeat)
+        ...(n.level !== 'weak' && r > 1.5 * dT ? [`Schmalste Bahn ${de(t.w)} mm: Liegt keine Kupferfläche darunter, wird sie nach den Messungen der IPC-2152 rund ${r.toFixed(0)} K warm – „Strom & Wärme" rechnen`] : []),
+        ...(t ? ipc2221Limits(n.current, t.w, thick(board, t.layer), dT) : []),
+        'Einzelne Bahn in ruhender Luft: Nachbarbahnen und warme Bauteile heizen zusätzlich',
+      ],
+    }
   }
   const rank = { weak: 0, tight: 1, ok: 2 }
   return [...out.values()].sort((a, b) => rank[a.level] - rank[b.level] || b.current - a.current || a.net - b.net)

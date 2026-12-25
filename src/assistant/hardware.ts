@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process'
 import { cpus, totalmem, freemem, homedir } from 'node:os'
 import { statfs } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isFile, onPath, systemExe } from '../net/programs'
 
 export interface Gpu { name: string; vramGB: number; vendor: 'nvidia' | 'amd' | 'intel' | 'apple' | 'other'; integrated: boolean }
 export interface Hardware {
@@ -17,7 +18,9 @@ export interface Hardware {
   diskFreeGB?: number
 }
 
+/** Ausgabe eines Programms, '' wenn es fehlt oder scheitert – mit vollem Pfad aufrufen, damit kein fremdes gleichen Namens startet */
 const run = (cmd: string, args: string[], ms = 8000) => new Promise<string>(resolve => {
+  if (!cmd) { resolve(''); return }
   execFile(cmd, args, { timeout: ms, windowsHide: true, maxBuffer: 4e6 }, (_e, out) => resolve(String(out ?? '')))
 })
 const round1 = (v: number) => Math.round(v * 10) / 10
@@ -34,37 +37,46 @@ export function isIntegrated(name: string, vramGB: number): boolean {
   return vramGB < 2.5 && !/rtx|gtx|rx \d/i.test(name)
 }
 
+/** Grafikkarten aus der Antwort der Registry-Abfrage (JSON): eine, mehrere, `null` oder gar nichts. */
+export function gpusFromRegistry(json: string): Gpu[] {
+  const out: Gpu[] = []
+  let raw: unknown = null
+  try { raw = JSON.parse(json.trim() || 'null') } catch { /* Registry nicht lesbar */ }
+  // manche Treiber legen die Größe als Bytefolge ab (REG_BINARY, niederwertiges Byte zuerst)
+  const bytes = (v: unknown) => (Array.isArray(v) ? v.reduce((s: number, b, i) => s + Number(b) * 256 ** i, 0) : Number(v ?? 0)) || 0
+  for (const g of (Array.isArray(raw) ? raw : [raw]) as (Record<string, unknown> | null)[]) {
+    const name = String(g?.DriverDesc ?? '').trim()
+    if (!g || !name || out.some(x => x.name === name)) continue
+    const vramGB = round1((bytes(g['HardwareInformation.qwMemorySize']) || bytes(g['HardwareInformation.MemorySize'])) / 1024 ** 3)
+    out.push({ name, vramGB, vendor: vendorOf(name), integrated: isIntegrated(name, vramGB) })
+  }
+  return out
+}
 /** Grafikkarten unter Windows aus der Registry (64-Bit-Speichergröße, herstellerunabhängig), nvidia-smi als Gegenprobe. */
 async function gpusWindows(): Promise<Gpu[]> {
   const ps = `Get-ItemProperty 'HKLM:\\SYSTEM\\ControlSet001\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*' -ErrorAction SilentlyContinue | Select-Object DriverDesc, 'HardwareInformation.qwMemorySize', 'HardwareInformation.MemorySize' | ConvertTo-Json -Compress`
-  const out: Gpu[] = []
-  try {
-    const raw = JSON.parse((await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps])).trim() || '[]') as Record<string, unknown> | Record<string, unknown>[]
-    for (const g of Array.isArray(raw) ? raw : [raw]) {
-      const name = String(g.DriverDesc ?? '').trim(); if (!name) continue
-      const bytes = Number(g['HardwareInformation.qwMemorySize'] ?? 0) || Number(g['HardwareInformation.MemorySize'] ?? 0)
-      const vramGB = round1(bytes / 1024 ** 3)
-      if (!out.some(x => x.name === name)) out.push({ name, vramGB, vendor: vendorOf(name), integrated: isIntegrated(name, vramGB) })
-    }
-  } catch { /* Registry nicht lesbar */ }
+  const out = gpusFromRegistry(await run(systemExe('powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', ps]))
   const smi = await nvidiaSmi()
   for (const s of smi) { const g = out.find(x => x.name === s.name); if (g) g.vramGB = s.vramGB; else out.push(s) }
   return out
 }
 async function nvidiaSmi(): Promise<Gpu[]> {
-  const t = await run('nvidia-smi', ['--query-gpu=name,memory.total', '--format=csv,noheader,nounits'], 5000)
+  // unter Windows legt der Treiber es nach System32, ältere in den NVIDIA-Ordner
+  const exe = process.platform !== 'win32' ? onPath(['nvidia-smi'])
+    : [systemExe('nvidia-smi.exe'), join(process.env.ProgramFiles || 'C:\\Program Files', 'NVIDIA Corporation', 'NVSMI', 'nvidia-smi.exe')].find(isFile) ?? ''
+  const t = await run(exe, ['--query-gpu=name,memory.total', '--format=csv,noheader,nounits'], 5000)
   return t.split(/\r?\n/).map(l => l.split(',').map(x => x.trim())).filter(p => p.length === 2 && +p[1] > 0)
     .map(([name, mb]) => ({ name, vramGB: round1(+mb / 1024), vendor: 'nvidia' as const, integrated: false }))
 }
 async function gpusMac(ramGB: number): Promise<{ gpus: Gpu[]; unified: boolean }> {
-  const chip = (await run('sysctl', ['-n', 'machdep.cpu.brand_string'])).trim()
+  const chip = (await run('/usr/sbin/sysctl', ['-n', 'machdep.cpu.brand_string'])).trim()
   if (/apple/i.test(chip)) return { gpus: [{ name: chip + ' (gemeinsamer Speicher)', vramGB: ramGB, vendor: 'apple', integrated: false }], unified: true }
   return { gpus: [], unified: false }
 }
 async function gpusLinux(): Promise<Gpu[]> {
   const smi = await nvidiaSmi()
   if (smi.length) return smi
-  const l = await run('lspci', [])
+  const l = await run(onPath(['lspci']), [])
   return l.split('\n').filter(x => /VGA|3D controller/i.test(x)).map(x => { const name = x.replace(/^.*?:\s*/, '').replace(/^.*?:\s*/, ''); return { name, vramGB: 0, vendor: vendorOf(name), integrated: isIntegrated(name, 0) } })
 }
 

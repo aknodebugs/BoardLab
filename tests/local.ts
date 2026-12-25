@@ -1,10 +1,17 @@
 // Lokaler Assistent (Ollama, LM Studio, llama.cpp …) – ohne laufenden Server, mit nachgebildeten Antworten:
 //   npx tsx tests/local.ts
 // Echter Probelauf gegen einen lokalen Server: npx tsx tools/local-smoke.ts [modell] ["Auftrag"]
-import { callsInText, clipResult, isLocalUrl, localServers, parseChoice, probeLocal, runLocalChat, slimSchema, step, thinkFor, wireMessages, type Message, type ToolRunner } from '../src/assistant/local'
+import { callsInText, clipResult, findServer, isLocalUrl, localServers, parseChoice, probeLocal, runLocalChat, slimSchema, step, thinkFilter, thinkFor, wireMessages, type Message, type ToolRunner } from '../src/assistant/local'
 import type { ChatEvent } from '../src/assistant/claude'
-import { hardwareLine, isIntegrated, recommend, vendorOf, type Hardware } from '../src/assistant/hardware'
+import { detectHardware, gpusFromRegistry, hardwareLine, isIntegrated, recommend, vendorOf, type Hardware } from '../src/assistant/hardware'
 import { pullProgress } from '../src/assistant/ollamaSetup'
+import { localAssess } from '../src/assistant/entwurfModel'
+import { ollamaEmbedder } from '../src/assistant/knowledge'
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -55,6 +62,11 @@ console.log('Server finden')
   ok(ol.length === 2 && !ol.some(m => /embed/.test(m.name)), 'Einbettungsmodell fällt weg')
   ok(ol[0].tools === true && ol[0].params === '14.8B' && ol[1].tools === false, 'Werkzeug-Fähigkeit aus Ollamas capabilities')
   ok(r[1].models.length === 1 && r[1].models[0].tools === true, 'LM Studio: gpt-oss als werkzeugfähig erkannt (Namensmuster)')
+  // Ollama auf einem anderen Port: Der Port allein sagt es nicht
+  const own = 'http://192.168.178.20:12000', other = 'http://192.168.178.20:12001'
+  const o = fakeFetch({ [own + '/api/version']: { version: '0.12.0' }, [own + '/api/tags']: { models: [{ name: 'qwen3:8b', capabilities: ['completion', 'tools'] }] }, [other + '/api/tags']: { models: [] }, [other + '/v1/models']: { data: [{ id: 'qwen3' }] } })
+  ok(localServers(own).at(-1)?.kind === 'openai' && (await findServer('custom', own, o.f))?.kind === 'ollama' && localServers(own + '/').at(-1)?.kind === 'ollama', 'eigener Server: Ollama wird an seiner Antwort erkannt, nicht am Port')
+  ok((await probeLocal(own, o.f)).at(-1)?.models[0]?.name === 'qwen3:8b' && (await findServer('custom', other, o.f))?.kind === 'openai', 'Modelle kommen über die Ollama-Schnittstelle; llama.cpp (kennt /api/version nicht) bleibt OpenAI-kompatibel')
 }
 
 console.log('Nachrichten und Schemata')
@@ -100,6 +112,32 @@ console.log('Ein Schritt: Ollama (NDJSON) und OpenAI (SSE)')
   const u = await step({ server: lm, model: 'gpt-oss', messages: [], tools: [], context: 8192, signal: new AbortController().signal, f: o.f, onText: () => undefined })
   ok(u.text === 'Moment' && u.calls[0]?.id === 'call_1' && u.calls[0].name === 'list_nets' && u.calls[0].args.name === 'GND', 'OpenAI: Aufruf aus Stücken zusammengesetzt')
   ok(o.sent[0].url.endsWith('/v1/chat/completions'), 'OpenAI: /v1/chat/completions')
+
+  // Denkblock an jeder Stelle zerteilt
+  const full = 'Vor <think>geheim < b </think>nach <b>fett</b> <', want = 'Vor nach <b>fett</b> <'
+  let bad = 0
+  for (let i = 0; i <= full.length; i++) for (let k = i; k <= full.length; k++) { const t = thinkFilter(); if (t.push(full.slice(0, i)) + t.push(full.slice(i, k)) + t.push(full.slice(k)) + t.end() !== want) bad++ }
+  const one = thinkFilter()
+  ok(bad === 0 && [...full].map(c => one.push(c)).join('') + one.end() === want, 'Denkblock: Tags dürfen beliebig auf Stücke verteilt sein, nichts geht verloren')
+}
+
+console.log('Weiterleitungen')
+{
+  // „Internet": bekommt nie etwas zu sehen; der lokale Server leitet alles dorthin um
+  let leaked = 0
+  const net = createServer((req, res) => { leaked++; req.resume(); res.end('{}') }), lan = createServer((req, res) => { req.resume(); res.writeHead(307, { Location: `http://127.0.0.1:${(net.address() as AddressInfo).port}/fremd` }).end() })
+  await Promise.all([net, lan].map(s => new Promise<void>(r => s.listen(0, '127.0.0.1', () => r()))))
+  const base = `http://127.0.0.1:${(lan.address() as AddressInfo).port}`, why = async (p: Promise<unknown>) => { try { await p; return 'kein Fehler' } catch (e) { return (e as Error).message } }
+  const signal = new AbortController().signal, msgs: string[] = []
+  for (const kind of ['ollama', 'openai'] as const) {
+    const server = { id: 'custom', name: 'x', kind, base }
+    msgs.push(await why(step({ server, model: 'm', messages: [{ role: 'user', content: 'Projekt' }], tools: [], context: 4096, signal, onText: () => undefined })))
+    msgs.push(await why(localAssess({ server, model: 'm', prompt: 'Projekt', signal })))
+  }
+  msgs.push(await why(ollamaEmbedder(base)(['Projekt'], 'doc')))
+  await probeLocal(base, (u, i) => String(u).startsWith(base) ? fetch(u, i) : Promise.reject(new TypeError('fetch failed')))
+  ok(leaked === 0 && msgs.every(m => /leitet auf eine andere Adresse um/.test(m)), 'Gespräch, Entwurf, Einbettung und Modellsuche folgen keiner Weiterleitung – nichts verlässt den lokalen Server')
+  net.close(); lan.close()
 }
 
 console.log('Ganzer Auftrag')
@@ -134,6 +172,48 @@ console.log('Ganzer Auftrag')
   const hist2: Message[] = []
   await runLocalChat({ server, model: 'm', prompt: 'x', system: 'S', runner, history: hist2, f: h.f }, () => undefined).done
   ok(hist2.some(m => m.role === 'user' && /mehrfach wiederholt/.test(m.content)), 'Wiederholung erkannt, Modell wird zum Abschluss gebeten')
+  /** Regel der OpenAI-Schnittstelle: auf tool_calls folgt je Aufruf genau eine tool-Nachricht; am Ende steht das Modell */
+  const strict = (hist: Message[]) => {
+    const w = wireMessages('openai', hist) as { role: string; tool_calls?: { id: string }[]; tool_call_id?: string }[]
+    for (let i = 0; i < w.length; i++) {
+      const ids = w[i].tool_calls?.map(c => c.id) ?? []
+      if (w.slice(i + 1, i + 1 + ids.length).map(m => m.tool_call_id).join() !== ids.join()) return false
+      if (w[i].role === 'tool' ? i === 0 : w[i + 1 + ids.length]?.role === 'tool') return false
+    }
+    return w.at(-1)?.role === 'assistant'
+  }
+  ok(strict(hist2) && strict(history), 'nach der Wiederholung bleibt der Verlauf gültig: jeder Aufruf hat seine Antwort')
+
+  // Anhalten mitten in den Werkzeugen: zwei Aufrufe, der erste läuft noch
+  const two = nd({ message: { content: 'Ich prüfe.', tool_calls: [{ function: { name: 'run_drc', arguments: { a: 1 } } }, { function: { name: 'run_drc', arguments: { a: 2 } } }] } })
+  let release = () => {}, started = () => {}
+  const begun = new Promise<void>(r => { started = r })
+  const slow: ToolRunner = { list: runner.list, call: () => new Promise(r => { release = () => r({ ok: true, text: 'spät' }); started() }) }
+  const hist3: Message[] = [], ev4: ChatEvent[] = []
+  const r3 = runLocalChat({ server, model: 'm', prompt: 'x', system: 'S', runner: slow, history: hist3, f: fakeFetch({}, [[two]]).f }, e => ev4.push(e))
+  await begun; r3.stop()
+  const len = hist3.length, n4 = ev4.length
+  ok(strict(hist3) && hist3.filter(m => m.role === 'tool').length === 2 && ev4.at(-1)?.type === 'done', 'Anhalten während der Werkzeuge: offene Aufrufe bekommen eine Antwort')
+  const next = runLocalChat({ server, model: 'm', prompt: 'weiter', system: 'S', runner, history: hist3, f: fakeFetch({}, [[nd({ message: { content: 'Gern.' } })]]).f }, () => undefined)
+  release(); await r3.done; await next.done
+  ok(hist3.length === len + 2 && ev4.length === n4 && strict(hist3) && hist3.at(-1)?.content === 'Gern.', 'das verspätete Ergebnis stört das nächste Gespräch nicht')
+
+  // Anhalten mitten im Text und Fehler des Servers: Frage bleibt, Verlauf bleibt gültig
+  const hist4: Message[] = []
+  let cut = () => {}
+  const half = (async (_u: unknown, i?: RequestInit) => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(nd({ message: { content: 'Halb fertig' } }))); i?.signal?.addEventListener('abort', () => c.error(new Error('abgebrochen'))) } }), { status: 200 })) as typeof fetch
+  const r4 = runLocalChat({ server, model: 'm', prompt: 'Frage', system: 'S', runner, history: hist4, f: half }, e => { if (e.type === 'text') cut() })
+  await new Promise<void>(r => { cut = r }); r4.stop(); await r4.done
+  ok(strict(hist4) && /^Halb fertig\n/.test(hist4.at(-1)!.content), 'Anhalten im Text: der angefangene Text bleibt im Verlauf')
+  const hist5: Message[] = []
+  await runLocalChat({ server, model: 'm', prompt: 'Frage', system: 'S', runner, history: hist5, f: (async () => new Response('kaputt', { status: 500 })) as typeof fetch }, () => undefined).done
+  ok(strict(hist5) && hist5.some(m => m.role === 'user' && m.content === 'Frage'), 'Serverfehler: Verlauf bleibt gültig, die Frage bleibt')
+
+  // Schrittgrenze
+  const ev6: ChatEvent[] = [], hist6: Message[] = [], call = (a: number) => [nd({ message: { content: '', tool_calls: [{ function: { name: 'run_drc', arguments: { a } } }] } })]
+  await runLocalChat({ server, model: 'm', prompt: 'x', system: 'S', runner, history: hist6, maxSteps: 3, f: fakeFetch({}, [call(1), call(2), call(3)]).f }, e => ev6.push(e)).done
+  const d6 = ev6.at(-1) as { turns?: number; text?: string }
+  ok(d6.turns === 3 && /Nach 3 Schritten/.test(d6.text ?? '') && strict(hist6), 'Schrittgrenze: 3 von 3 Schritten gemeldet, Verlauf gültig')
 
   // Server weg
   const ev3: ChatEvent[] = []
@@ -155,6 +235,20 @@ console.log('Rechner und Empfehlung')
   const full = recommend({ ...base, diskFreeGB: 8, gpus: [g('NVIDIA GeForce RTX 5080', 15.9)] })
   ok(!!full.find(r => r.model === 'gpt-oss:20b')?.note && full.find(r => r.recommended)?.model === 'qwen3:8b', 'Platte fast voll (8 GB): großes Modell mit Hinweis, Empfehlung weicht aus')
   ok(isIntegrated('Intel(R) Arc(TM) Graphics', 0.1) && !isIntegrated('Intel(R) Arc(TM) A770 Graphics', 16), 'Intel Arc im Prozessor vs. Arc-Grafikkarte')
+  // A-169: Antwort der Registry-Abfrage – `null` und leere Einträge sind keine Grafikkarte und halten die übrigen nicht auf
+  const reg = (v: unknown) => gpusFromRegistry(typeof v === 'string' ? v : JSON.stringify(v)).map(x => `${x.name}|${x.vramGB}|${x.integrated}`).join(' ')
+  const card = { DriverDesc: 'NVIDIA GeForce RTX 5080', 'HardwareInformation.qwMemorySize': 17094934528, 'HardwareInformation.MemorySize': 4293918720 }
+  ok(['', 'null', '[]', '[null]', '{}', '"x"', '17', 'kein JSON'].every(t => reg(t) === '') && reg(card) === 'NVIDIA GeForce RTX 5080|15.9|false' && reg([null, {}, card, card]) === reg(card), 'Registry: null, leer oder unlesbar → keine Karte; Lücken und Doppelte stören nicht')
+  ok(reg({ DriverDesc: 'Intel(R) HD Graphics 520', 'HardwareInformation.qwMemorySize': null, 'HardwareInformation.MemorySize': [0, 0, 0, 64] }) === 'Intel(R) HD Graphics 520|1|true', 'Registry: Speichergröße als Bytefolge')
+  if (process.platform === 'win32') {
+    // ein fremdes powershell.exe/nvidia-smi.exe weiter vorn im Suchpfad kommt nicht zum Zug
+    const dir = mkdtempSync(join(tmpdir(), 'hardware-')), old = process.env.PATH
+    const cards = async () => JSON.stringify((await detectHardware()).gpus)
+    const real = await cards()
+    for (const n of ['powershell.exe', 'nvidia-smi.exe']) copyFileSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe'), join(dir, n))
+    process.env.PATH = dir
+    try { ok(await cards() === real, `Rechner erkannt, auch wenn vorn im Suchpfad fremde Programme liegen (${JSON.parse(real).length} Grafikkarten)`) } finally { process.env.PATH = old; rmSync(dir, { recursive: true, force: true }) }
+  }
   ok(hardwareLine({ ...base, gpus: [g('NVIDIA GeForce RTX 5080', 15.9)] }).startsWith('NVIDIA GeForce RTX 5080 mit 15,9 GB Grafikspeicher'), 'Zeile mit deutschem Komma: ' + hardwareLine({ ...base, gpus: [g('NVIDIA GeForce RTX 5080', 15.9)] }))
 }
 

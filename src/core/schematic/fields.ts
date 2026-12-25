@@ -4,11 +4,12 @@
 // dann schreibt applyFieldEdits alles in EINEN neuen Stand: alle Teile eines Bauteils im Schaltplan und den Footprint
 // auf der Platine. Ein anderer Footprint wird auf der Platine an derselben Stelle getauscht, die Pads behalten ihre Netze.
 // Alles rein: Die Funktionen geben neue Objekte zurück und ändern nichts am Eingang.
+import { isPin } from '../model'
 import type { Board, Footprint, Side } from '../model'
 import { LCSC_KEY, MAN_KEY, MPN_KEY, fpName, lcscOf, manufacturerOf, mpnOf, setAliased } from '../export/jlc'
 import { assemblyKind, type AssemblyKind } from '../export/order'
 import { copperCount, fpId, sameFp, swapFootprint } from './eco'
-import { buildNetlist, isPowerDef, partProps, type Netlist, type SchSymbol, type Schematic } from './schematic'
+import { buildNetlist, isPowerDef, partProps, unitProps, type Netlist, type SchSymbol, type Schematic } from './schematic'
 
 /** Spalten der Tabelle; eigene Felder als „prop:Name". */
 export type FieldKey = 'value' | 'footprint' | 'lcsc' | 'mpn' | 'manufacturer' | 'dnp' | `prop:${string}`
@@ -69,10 +70,10 @@ const realSymbols = (s: Schematic | undefined, ref: string) => s ? s.symbols.fil
 
 function schSide(ys: SchSymbol[], s: Schematic): Partial<Record<FieldKey, string>> {
   const first = (vals: string[]) => vals.find(v => v) ?? ''
-  const nums = ys.map(y => partProps(y, s.defs[y.def]) ?? {})
+  const p = unitProps(ys, s.defs) ?? {}
   const out: Partial<Record<FieldKey, string>> = {
     value: first(ys.map(y => y.value)), footprint: first(ys.map(y => y.footprint)),
-    lcsc: first(nums.map(lcscOf)), mpn: first(nums.map(mpnOf)), manufacturer: first(nums.map(manufacturerOf)),
+    lcsc: lcscOf(p), mpn: mpnOf(p), manufacturer: manufacturerOf(p),
     dnp: ys.some(y => y.dnp) ? '1' : ''
   }
   for (const y of ys) for (const [k, v] of Object.entries(y.props ?? {})) if (!isHiddenProp(k) && v.trim() && !out[`prop:${k}`]) out[`prop:${k}`] = v.trim()
@@ -149,10 +150,12 @@ export const lacksLcsc = (r: PartRow): boolean => !r.dnp && r.kind !== 'none' &&
 
 /**
  * Positionen zählen wie die Stückliste: bestückte Bauteile mit gleichem Wert, gleicher Bauform und gleicher LCSC-Nummer
- * sind eine Position; nicht bestückte und solche ohne Bestückung (Bohrungen, Logos) zählen nicht.
+ * sind eine Position; nicht bestückte und solche ohne Bestückung (Bohrungen, Logos) zählen nicht. Für Bauteile auf der Platine
+ * gelten deren Angaben, denn daraus entsteht die Stückliste; Bauteile nur im Schaltplan kommen mit ihren Angaben dazu.
  */
 export const positionCount = (rows: PartRow[]): number =>
-  new Set(rows.filter(r => !r.dnp && r.kind !== 'none').map(r => `${r.value}|${fpName(r.footprint)}|${r.lcsc}`)).size
+  new Set(rows.map(r => r.onBoard ? { ...r.pcb, no: r.pcb.dnp === '1' || r.kind === 'none' } : { value: r.value, footprint: r.footprint, lcsc: r.lcsc, mpn: r.mpn, no: r.dnp })
+    .filter(r => !r.no).map(r => `${r.value ?? ''}|${fpName(r.footprint ?? '')}|${r.lcsc ?? ''}|${r.lcsc ? '' : (r.mpn ?? '').toUpperCase()}`)).size
 
 /** Natürlich sortieren (R2 vor R10); dir = -1 dreht um. Gleiche Werte bleiben nach Bezeichner geordnet. */
 export function sortRows<T extends PartRow>(rows: T[], key: FieldKey | 'ref', dir: 1 | -1 = 1): T[] {
@@ -231,7 +234,7 @@ const netForOf = (b: Board, nl: Netlist | null, ref: string) => nl ? (num: strin
 } : undefined
 /** Pads der neuen Bauform ohne Netz: weder ein altes Pad gleicher Nummer noch ein Netz im Schaltplan. */
 const padsWithoutNet = (old: Footprint, src: Footprint, netFor?: (n: string) => number | undefined) =>
-  [...new Set(src.pads.filter(p => p.type !== 'np_thru' && p.num && !old.pads.some(q => q.num === p.num && q.net) && !netFor?.(p.num)).map(p => p.num))].sort(natural)
+  [...new Set(src.pads.filter(p => isPin(p) && p.num && !old.pads.some(q => q.num === p.num && q.net) && !netFor?.(p.num)).map(p => p.num))].sort(natural)
 
 /**
  * Änderungen planen. footprints (optional): schon geladene Footprints – dann stehen bei einem Tausch auch die Pads ohne Netz

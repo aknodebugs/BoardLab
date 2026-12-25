@@ -121,7 +121,7 @@ function buildVariants() {
     const out = join(BUILD, v)
     const exe = join(out, `BoardLab-Setup-${v}.exe`)
     // Nur wiederverwenden, wenn der Installer neuer ist als der gebaute Programmstand (sonst würde alter Code getestet)
-    const builtAt = Math.max(...['main/index.js', 'preload/index.mjs', 'preload/index.js', 'renderer/index.html'].map(f => { try { return statSync(join(root, 'out', f)).mtimeMs } catch { return 0 } }))
+    const builtAt = Math.max(...['main/index.js', 'main/liveWorker.js', 'preload/index.cjs', 'renderer/index.html'].map(f => { try { return statSync(join(root, 'out', f)).mtimeMs } catch { return 0 } }))
     if (existsSync(exe) && statSync(exe).mtimeMs > builtAt) { console.log(`  ${v}: schon mit dem aktuellen Stand gebaut`); continue }
     mkdirSync(out, { recursive: true })
     const t0 = Date.now()

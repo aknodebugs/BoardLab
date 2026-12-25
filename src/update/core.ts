@@ -8,7 +8,9 @@
 // Die Prüfdatei nennt Version, Dateiname, Größe und SHA-512 des Installers; geladen wird nur, was dazu passt.
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync, readdirSync, rmSync, statSync, renameSync, mkdirSync, type WriteStream } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { readCapped } from '../net/safeFetch'
+import { within } from '../net/timeLimit'
 import type { UpdateNote, UpdateOffer, UpdateProgress } from './types'
 
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>
@@ -144,21 +146,6 @@ export interface Feed {
 }
 
 const isLoopback = (u: URL) => u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]'
-const signalFor = (feed: Feed, outer?: AbortSignal, ms = feed.timeoutMs ?? 15000) => {
-  const t = AbortSignal.timeout(ms)
-  return outer ? AbortSignal.any([outer, t]) : t
-}
-/**
- * Frist nur bis die Antwort (Kopfzeilen) da ist – danach darf der Inhalt beliebig lange fließen; ob er hängt,
- * überwacht downloadSetup selbst. (AbortSignal.timeout würde auch einen langsamen, aber laufenden Download kappen.)
- */
-function untilHeaders(outer: AbortSignal | undefined, ms: number) {
-  const ac = new AbortController()
-  const timer = setTimeout(() => ac.abort(new DOMException('Zeitüberschreitung', 'TimeoutError')), ms)
-  const onOuter = () => ac.abort(outer!.reason)
-  if (outer?.aborted) ac.abort(outer.reason); else outer?.addEventListener('abort', onOuter, { once: true })
-  return { signal: ac.signal, arrived: () => clearTimeout(timer), done: () => { clearTimeout(timer); outer?.removeEventListener('abort', onOuter) } }
-}
 function headers(feed: Feed, url: string, accept: string): Record<string, string> {
   const h: Record<string, string> = { Accept: accept, 'User-Agent': feed.userAgent, 'X-GitHub-Api-Version': '2022-11-28' }
   // Schlüssel nur an die API selbst
@@ -192,7 +179,7 @@ async function httpError(r: Response, what: string, hasToken: boolean): Promise<
 export async function listReleases(feed: Feed, outer?: AbortSignal): Promise<GhRelease[]> {
   const url = `${feed.api}/repos/${feed.repo}/releases?per_page=30`
   let r: Response
-  try { r = await feed.fetch(url, { headers: headers(feed, url, 'application/vnd.github+json'), signal: signalFor(feed, outer) }) } catch (e) { throw networkError(e, 'Suche nach Updates', outer) }
+  try { r = await feed.fetch(url, { headers: headers(feed, url, 'application/vnd.github+json'), signal: within(feed.timeoutMs ?? 15000, outer) }) } catch (e) { throw networkError(e, 'Suche nach Updates', outer) }
   if (!r.ok) throw await httpError(r, 'Suche nach Updates', !!feed.token)
   let j: unknown
   try { j = await r.json() } catch (e) {
@@ -204,6 +191,19 @@ export async function listReleases(feed: Feed, outer?: AbortSignal): Promise<GhR
 }
 
 /**
+ * GitHub fragen. Lehnt es den Schlüssel ab (abgelaufen), noch einmal ohne: Das öffentliche Repository braucht keinen, und
+ * ein vergessener Schlüssel in der Umgebung oder in gh soll kein Update verhindern. own = in den Einstellungen hinterlegt –
+ * dort soll es auffallen. Rückgabe mit dem Zugang, der ging.
+ */
+export async function withOpenAccess<T>(feed: Feed, own: boolean, ask: (feed: Feed) => Promise<T>): Promise<{ feed: Feed; value: T }> {
+  try { return { feed, value: await ask(feed) } } catch (e) {
+    if (own || !feed.token || !(e instanceof UpdateError && e.kind === 'auth')) throw e
+    const open = { ...feed, token: undefined }
+    return { feed: open, value: await ask(open) }
+  }
+}
+
+/**
  * Datei eines Releases öffnen. Über die API-Adresse der Datei (geht auch bei privaten Repositories); GitHub leitet auf
  * einen Dateispeicher mit signierter Adresse weiter – dorthin geht der Schlüssel nicht mit (der Speicher lehnt ihn ab).
  */
@@ -212,40 +212,42 @@ export async function openAsset(feed: Feed, asset: GhAsset, o: { signal?: AbortS
   const first = asset.url && new URL(asset.url).origin === api.origin ? asset.url : `${feed.api}/repos/${feed.repo}/releases/assets/${asset.id}`
   const extra: Record<string, string> = o.range ? { Range: `bytes=${o.range}-` } : {}
   const ms = o.timeoutMs ?? feed.timeoutMs ?? 15000
-  /** ein Abruf mit Frist bis zur Antwort; der Inhalt bleibt danach an o.signal gebunden */
+  /**
+   * Ein Abruf mit Frist nur bis zur Antwort (Kopfzeilen) – danach darf der Inhalt beliebig lange fließen und bleibt an o.signal
+   * gebunden; ob er hängt, überwacht downloadSetup selbst.
+   */
   const get = async (url: string, h: Record<string, string>, redirect: RequestRedirect) => {
-    const d = untilHeaders(o.signal, ms)
-    try { const r = await feed.fetch(url, { headers: h, redirect, signal: d.signal }); d.arrived(); return { r, d } } catch (e) { d.done(); throw networkError(e, 'Download', o.signal) }
+    const late = new AbortController()
+    const timer = setTimeout(() => late.abort(new DOMException('Zeitüberschreitung', 'TimeoutError')), ms)
+    try { return await feed.fetch(url, { headers: h, redirect, signal: o.signal ? AbortSignal.any([o.signal, late.signal]) : late.signal }) } catch (e) { throw networkError(e, 'Download', o.signal) } finally { clearTimeout(timer) }
   }
-  let { r, d } = await get(first, { ...headers(feed, first, 'application/octet-stream'), ...extra }, 'manual')
-  for (let hop = 0; hop < 5 && r.status >= 300 && r.status < 400; hop++) {
+  let r = await get(first, { ...headers(feed, first, 'application/octet-stream'), ...extra }, 'manual')
+  for (let hop = 0, at = first; hop < 5 && r.status >= 300 && r.status < 400; hop++) {
     const loc = r.headers.get('location')
     if (!loc) break
-    const next = new URL(loc, first)
-    if (next.protocol !== 'https:' && !(next.protocol === 'http:' && isLoopback(next))) { d.done(); throw new UpdateError('download', 'Download: GitHub leitet auf eine unsichere Adresse um.') }
-    void r.body?.cancel().catch(() => undefined); d.done()
-    ;({ r, d } = await get(next.toString(), { 'User-Agent': feed.userAgent, Accept: 'application/octet-stream', ...extra, ...(next.origin === api.origin ? headers(feed, next.toString(), 'application/octet-stream') : {}) }, 'manual'))
+    void r.body?.cancel().catch(() => undefined)
+    const next = new URL(loc, at)
+    if (next.protocol !== 'https:' && !(next.protocol === 'http:' && isLoopback(next))) throw new UpdateError('download', 'Download: GitHub leitet auf eine unsichere Adresse um.')
+    at = next.toString()
+    r = await get(at, { 'User-Agent': feed.userAgent, Accept: 'application/octet-stream', ...extra, ...(next.origin === api.origin ? headers(feed, at, 'application/octet-stream') : {}) }, 'manual')
   }
   // Manche Umgebungen liefern bei redirect: 'manual' nur eine undurchsichtige Antwort – dann folgen lassen
   // (Browser-Fetch entfernt den Schlüssel bei einem Wechsel des Ursprungs selbst).
-  if (r.type === 'opaqueredirect' || r.status === 0) {
-    d.done()
-    ;({ r, d } = await get(first, { ...headers(feed, first, 'application/octet-stream'), ...extra }, 'follow'))
-  }
-  if (!(r.ok || r.status === 206)) { const err = await httpError(r, 'Download', !!feed.token); d.done(); throw err }
+  if (r.type === 'opaqueredirect' || r.status === 0) r = await get(first, { ...headers(feed, first, 'application/octet-stream'), ...extra }, 'follow')
+  if (!(r.ok || r.status === 206)) throw await httpError(r, 'Download', !!feed.token)
   return r
 }
 
 /** Prüfdatei eines Kandidaten laden und prüfen. */
 export async function fetchManifest(feed: Feed, c: Candidate, signal?: AbortSignal): Promise<Manifest> {
   const r = await openAsset(feed, c.manifest, { signal })
-  if (Number(r.headers.get('content-length') ?? 0) > 65536) { void r.body?.cancel().catch(() => undefined); throw new UpdateError('manifest', 'Die Prüfdatei des Updates ist unerwartet groß.') }
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new UpdateError('timeout', 'Prüfdatei: keine Antwort von GitHub (Zeitüberschreitung).')), feed.timeoutMs ?? 15000) })
   try {
-    return parseManifest(await Promise.race([r.text(), late]), c)
+    return parseManifest(new TextDecoder().decode(await Promise.race([readCapped(r, 65536, 'Die Prüfdatei'), late])), c)
   } catch (e) {
     void r.body?.cancel().catch(() => undefined)
+    if ((e as { status?: number }).status === 413) throw new UpdateError('manifest', 'Die Prüfdatei des Updates ist unerwartet groß.')
     throw e instanceof UpdateError ? e : networkError(e, 'Prüfdatei', signal)
   } finally { clearTimeout(timer) }
 }
@@ -275,6 +277,16 @@ export interface DownloadOptions {
   stallMs?: number
 }
 
+/** Installer im Update-Ordner löschen, für die drop gilt – anderes darin gehört nicht BoardLab und bleibt. Rückgabe: Zahl der gesperrten Dateien. */
+export function dropSetups(dir: string, drop: (version: string, name: string) => boolean): number {
+  let locked = 0
+  for (const f of readdirSync(dir)) {
+    const v = setupVersion(f)
+    if (v && drop(v, f)) try { rmSync(join(dir, f), { force: true }) } catch { locked++ }
+  }
+  return locked
+}
+
 const mb = (n: number) => (n / 1048576).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' MB'
 
 /**
@@ -286,8 +298,7 @@ export async function downloadSetup(o: DownloadOptions): Promise<{ path: string;
   const { manifest: m } = o
   const log = (t: string, l?: 'ok' | 'warn' | 'error') => o.onLog?.(t, l)
   try { mkdirSync(o.dir, { recursive: true }) } catch (e) { throw new UpdateError('disk', `Ordner für das Update lässt sich nicht anlegen: ${(e as Error).message}`) }
-  // ältere Installer und fremde Reste entfernen
-  for (const f of readdirSync(o.dir)) if (f !== m.file && f !== m.file + '.part') try { rmSync(join(o.dir, f), { force: true, recursive: true }) } catch { /* in Benutzung – egal */ }
+  dropSetups(o.dir, (_, f) => f !== m.file && f !== m.file + '.part') // andere Installer; ein gerade benutzter bleibt liegen
   const final = join(o.dir, m.file), part = final + '.part'
   if (existsSync(final)) {
     if (statSync(final).size === m.size && await sha512File(final) === m.sha512) {
@@ -361,6 +372,7 @@ export async function downloadSetup(o: DownloadOptions): Promise<{ path: string;
     for (;;) {
       const { done, value } = await read()
       if (done) break
+      if (o.signal?.aborted) throw o.signal.reason
       if (received + value.byteLength > m.size) throw new UpdateError('download', 'Download: mehr Daten als angekündigt.')
       await writeChunk(value)
       received += value.byteLength
@@ -403,4 +415,15 @@ export async function verifySetup(path: string, m: Manifest, sha256?: string): P
     }
   }
   return { path: final, github: !!sha256 }
+}
+
+/**
+ * Unmittelbar vor dem Start: Liegt der Installer noch im Update-Ordner, und ist er noch die geprüfte Datei? Seit der Prüfung
+ * können Stunden („Beim Beenden installieren") oder ein Neustart vergangen sein. Rückgabe: Hinderungsgrund, '' = in Ordnung.
+ */
+export async function installerProblem(file: string, dir: string, version: string, sha512?: string): Promise<string> {
+  const want = parseVersion(version) ? resolve(dir, setupName(version)) : ''
+  if (!want || resolve(file).toLowerCase() !== want.toLowerCase() || !existsSync(want)) return 'Der Installer liegt nicht mehr vor – bitte erneut nach Updates suchen.'
+  if (!sha512 || await sha512File(want).catch(() => '') !== sha512) return 'Der Installer ist nicht mehr die geprüfte Datei und wird nicht gestartet – bitte erneut nach Updates suchen.'
+  return ''
 }

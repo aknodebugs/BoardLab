@@ -1,22 +1,28 @@
 // Schritt „Gehäuse": Merkmalliste (links in der Ansicht), 3D mit Geschlossen/Offen/Platine (Hauptansicht),
 // Einstellungen des gewählten Merkmals, Prüfungen und Ausgabe (rechte Seitenleiste). Gerechnet wird im Worker.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type KeyboardEvent } from 'react'
 import { deflate } from 'pako'
 import type { Board } from '@core/model'
+import { packingOf } from '@core/library/modelData'
 import { normalizeCase, FACE_LABEL, START_NOTES, CASE_MATERIAL_IDS, type CaseAddon, type CaseFace, type CaseSettings, type CaseText, type CaseVent, type OpeningOverride, type FanSize, type FanSpeed } from '@core/case/types'
 import { INSERTS, INSERT_EXTRA, SCREWS, SCREW_ORIGIN, FDM, FOOT, TAPPING, insertById, fmtMm } from '@core/case/tables'
 import type { CaseResult } from '@core/case/studio'
 import type { CaseCheck } from '@core/case/checks'
 import { caseBomCsv, type CaseBomLine } from '@core/case/bom'
 import { placePoints } from '@core/case/collide'
+import { wallBody } from '@core/case/fit'
 import { safeName } from '@core/case/export'
 import type { Viewer, StepMeshData } from './three/viewer'
 import type { ThermalResult } from '@core/thermal/solver'
 import { fanCurve, SPEED_LABEL, type CaseHeatResult, type HeatPart } from '@core/case/heat'
 import { HeatPanel } from './caseHeatPanel'
+import { NumIn } from './caseFields'
+import './caseStudio.css'
 import { saveFile } from './platform'
 
 export type CaseMode = 'closed' | 'open' | 'board'
+/** Zeile der Merkmalliste mit der Tastatur auslösen; Tasten in Feldern und Schaltern der Zeile bleiben dort */
+const keys = { tabIndex: 0, role: 'button', onKeyDown: (e: KeyboardEvent<HTMLElement>) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.currentTarget.click() } } }
 type Sel = { kind: 'board' | 'holes' | 'tallest' | 'shell' | 'lid' | 'dome' | 'openings' | 'opening' | 'vents' | 'fan' | 'text' | 'feet' | 'tabs' | 'din' | 'addon' | 'foreign' | 'output' | 'heat'; key?: string }
 interface Mesh { position: Float32Array; index: Uint32Array }
 
@@ -39,20 +45,23 @@ function joinMeshes(ms: StepMeshData[]): Mesh {
   for (const m of ms) { position.set(m.position, o); for (let i = 0; i < m.index.length; i++) index[oi + i] = m.index[i] + o / 3; o += m.position.length; oi += m.index.length }
   return { position, index }
 }
-/** STEP-Datei im vorhandenen STEP-Worker lesen; Modell mit Grundflächenmitte im Ursprung, Unterkante auf z = 0 */
-function readStep(data: Uint8Array, compressed: boolean): Promise<Mesh> {
+/** STEP-Datei (auch gepackt) im vorhandenen STEP-Worker lesen; Modell mit Grundflächenmitte im Ursprung, Unterkante auf z = 0 */
+function readStep(data: Uint8Array): Promise<Mesh> {
   return new Promise((ok, fail) => {
     const w = new Worker(new URL('./stepWorker.ts', import.meta.url), { type: 'module' })
+    const no = (why: string) => { w.terminate(); fail(new Error(why)) }
     w.onmessage = (e: MessageEvent) => {
-      if (e.data.type === 'model') { w.terminate(); if (e.data.meshes) ok(joinMeshes(e.data.meshes)); else fail(new Error(e.data.error ?? 'STEP-Datei nicht lesbar')) }
-      else if (e.data.type === 'error') { w.terminate(); fail(new Error(e.data.message)) }
+      if (e.data.type === 'model') { if (e.data.meshes) { w.terminate(); ok(joinMeshes(e.data.meshes)) } else no(e.data.error ?? 'STEP-Datei nicht lesbar') }
+      else if (e.data.type === 'error') no(e.data.message)
     }
-    w.postMessage({ models: [{ key: 'x', data, compressed, norm: [0, 0, 0] }] })
+    // Leser lädt nicht oder stürzt an der Datei ab: Ohne diese Antwort wartete der Aufrufer für immer
+    w.onerror = e => { e.preventDefault(); no('Der STEP-Leser ist an dieser Datei gescheitert' + (e.message ? ` (${e.message})` : '') + '.') }
+    w.postMessage({ models: [{ key: 'x', data, norm: [0, 0, 0] }] })
   })
 }
 
 function Num({ label, value, unit = 'mm', step = 0.1, min, max, onChange, note }: { label: string; value: number; unit?: string; step?: number; min?: number; max?: number; onChange: (v: number) => void; note?: string }) {
-  return <label className="field" title={note}><span>{label}{note && <i className="dot" title={note} />}</span><div className="num"><input type="number" value={Math.round(value * 1000) / 1000} step={step} min={min} max={max} onChange={e => { const v = +e.target.value; if (e.target.value !== '' && Number.isFinite(v)) onChange(v) }} />{unit && <em>{unit}</em>}</div></label>
+  return <label className="field" title={note}><span>{label}{note && <i className="dot" title={note} />}</span><div className="num"><NumIn value={value} step={step} min={min} max={max} onCommit={v => { if (v !== undefined) onChange(v) }} />{unit && <em>{unit}</em>}</div></label>
 }
 function Seg<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return <div className="seg small">{options.map(([k, l]) => <button key={k} className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{l}</button>)}</div>
@@ -63,6 +72,8 @@ function Switch({ on, onChange, title }: { on: boolean; onChange: (v: boolean) =
 
 export interface CaseStudioProps {
   board: Board
+  /** zählt hoch, sobald ein anderes Projekt geöffnet wird: Vom bisherigen Gehäuse darf dann nichts stehen bleiben */
+  proj: number
   active: boolean
   viewer: Viewer | undefined
   viewRev: number
@@ -71,12 +82,12 @@ export interface CaseStudioProps {
   onNotice: (s: string) => void
   goThermal: () => void
   /** Wärmepfade und Grenztemperatur je Bauteil aus der Bauteilbibliothek (für die Gehäuse-Wärme) */
-  partInfo?: Record<string, { rb?: number; ra?: number; tMax?: number; tMaxSrc?: string }>
+  partInfo?: Record<string, { rb?: number; ra?: number; tMax?: number; tMaxSrc?: string; uRb?: number; pLo?: number; pHi?: number }>
   /** Leistungen eintragen, wenn sie fehlen (dieselben wie im Schritt Thermik) */
   setPowers?: (p: Record<string, number>) => void
 }
 
-export function useCaseStudio({ board, active, viewer, viewRev, powers, editBoard, onNotice, goThermal, partInfo, setPowers }: CaseStudioProps) {
+export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, editBoard, onNotice, goThermal, partInfo, setPowers }: CaseStudioProps) {
   const s = useMemo(() => normalizeCase(board.case), [board.case])
   const set = useCallback((patch: Partial<CaseSettings>, extra?: Partial<Board>) => editBoard({ ...board, ...extra, case: { ...s, ...patch } }, { view: true }), [board, s, editBoard])
   const [res, setRes] = useState<CaseResult | null>(null)
@@ -87,78 +98,105 @@ export function useCaseStudio({ board, active, viewer, viewRev, powers, editBoar
   const [meshes, setMeshes] = useState<Map<string, Mesh>>(new Map())
   const [placing, setPlacing] = useState<string | null>(null)
   const [hits, setHits] = useState<{ ref: string; tris: number }[] | null>(null)
+  /** warum die Kollisionsprüfung kein Ergebnis hat – „nicht geprüft" darf nicht nach „wird geprüft" oder „frei" aussehen */
+  const [hitsErr, setHitsErr] = useState('')
   const [testInfo, setTestInfo] = useState('')
   const worker = useRef<Worker>()
   const seq = useRef(0)
-  const pending = useRef(new Map<number, (d: { type: string; [k: string]: unknown }) => void>())
+  const pending = useRef(new Map<number, { ok(d: unknown): void; fail(e: Error): void }>())
+  /** Rechner beenden; wer noch auf eine Antwort wartet, bekommt den Grund statt ewiger Stille */
+  const stopWorker = useCallback((why: string) => {
+    worker.current?.terminate(); worker.current = undefined
+    const open = [...pending.current.values()]
+    pending.current.clear()
+    for (const p of open) p.fail(new Error(why))
+  }, [])
   const getWorker = useCallback(() => {
     if (!worker.current) {
       const w = new Worker(new URL('./caseWorker.ts', import.meta.url), { type: 'module' })
-      w.onmessage = (e: MessageEvent) => { const cb = pending.current.get(e.data.id); if (cb) { pending.current.delete(e.data.id); cb(e.data) } }
-      w.onerror = e => { setErr('Gehäuse-Rechnung abgebrochen: ' + (e.message || 'Fehler im Hintergrund')); setBusy(false) }
+      w.onmessage = (e: MessageEvent) => { const p = pending.current.get(e.data.id); if (!p) return; pending.current.delete(e.data.id); if (e.data.type === 'error') p.fail(new Error(String(e.data.message))); else p.ok(e.data) }
+      // abgestürzt (etwa Speicher voll): Der nächste Auftrag bekommt einen neuen Rechner
+      w.onerror = e => { e.preventDefault(); if (worker.current === w) stopWorker('Gehäuse-Rechnung abgebrochen: ' + (e.message || 'Fehler im Hintergrund')) }
       worker.current = w
     }
     return worker.current
-  }, [])
-  useEffect(() => () => worker.current?.terminate(), [])
+  }, [stopWorker])
+  useEffect(() => () => stopWorker('Fenster geschlossen'), [stopWorker])
   const ask = useCallback(<T,>(job: Record<string, unknown>, transfer: Transferable[] = []) => new Promise<T>((ok, fail) => {
     const id = ++seq.current
-    pending.current.set(id, d => d.type === 'error' ? fail(new Error(String(d.message))) : ok(d as T))
-    getWorker().postMessage({ ...job, id }, transfer)
+    pending.current.set(id, { ok: d => ok(d as T), fail })
+    try { getWorker().postMessage({ ...job, id }, transfer) } catch (e) { pending.current.delete(id); fail(e as Error) }
   }), [getWorker])
+  /** Stand von jetzt, für alles, was nach einer Wartezeit weiterarbeitet */
+  const now = useRef({ board, s, set, res, proj }); now.current = { board, s, set, res, proj }
+
+  // Anderes Projekt: Ergebnis, Wärme und eingelesene Anbauteile gehören zum bisherigen (auch die Gehäuse-Teile der Stückliste).
+  // Steht vor den Rechnungen, damit die ersten Aufträge des neuen Projekts nicht gleich wieder verworfen werden.
+  useEffect(() => {
+    stopWorker('Anderes Projekt geöffnet')
+    setRes(null); setErr(''); setBusy(false); setHeat(null); setHeatErr(''); setHeatBusy(false); setMeshes(new Map()); setTestInfo(''); setPlacing(null); setSel({ kind: 'shell' })
+  }, [proj, stopWorker])
 
   // STEP-Daten der Anbauteile und des fremden Gehäuses lesen (einmal je Schlüssel)
   const stepKeys = useMemo(() => [...s.addons.map(a => a.key), ...(s.foreign ? [s.foreign.key] : [])], [s.addons, s.foreign])
+  const asked = useRef(new Set<Uint8Array>())
   useEffect(() => {
     if (!active) return
     for (const k of stepKeys) {
-      if (meshes.has(k) || !board.stepData?.[k]) continue
-      void readStep(board.stepData[k], true).then(m => setMeshes(x => new Map(x).set(k, m))).catch(e => onNotice('STEP nicht lesbar: ' + (e as Error).message))
+      const d = board.stepData?.[k]
+      if (meshes.has(k) || !d || asked.current.has(d)) continue
+      asked.current.add(d)
+      void readStep(d).then(m => { if (now.current.proj === proj) setMeshes(x => new Map(x).set(k, m)) }).catch(e => { if (now.current.proj === proj) onNotice('STEP nicht lesbar: ' + (e as Error).message) }).finally(() => asked.current.delete(d))
     }
   }, [active, stepKeys, board.stepData]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Rechnen: kurz nach der letzten Änderung, nur im Schritt Gehäuse
   const addonMeshes = useMemo(() => s.addons.flatMap(a => { const m = meshes.get(a.key); return m ? [{ key: a.key, position: m.position, index: m.index }] : [] }), [s.addons, meshes])
+  // Eine Antwort gilt nur, solange sich seither nichts geändert hat: Der Rechner arbeitet mehrere Aufträge verschränkt ab, sie können sich überholen
   useEffect(() => {
-    if (!active) return
+    if (!active) { setBusy(false); return }
+    let old = false
     const t = setTimeout(() => {
       setBusy(true)
       const slim = { ...board, stepData: undefined }
       ask<{ result: CaseResult }>({ kind: 'case', board: slim, settings: s, powers, addons: addonMeshes.map(m => ({ key: m.key, position: m.position.slice(), index: m.index.slice() })) })
-        .then(d => { setRes(d.result); setErr(''); setBusy(false) })
-        .catch(e => { setErr((e as Error).message); setBusy(false) })
+        .then(d => { if (old) return; setRes(d.result); setErr(''); setBusy(false) })
+        .catch(e => { if (old) return; setErr((e as Error).message); setBusy(false) })
     }, 220)
-    return () => clearTimeout(t)
+    return () => { old = true; clearTimeout(t) }
   }, [active, board, s, powers, addonMeshes, ask])
 
   // fremdes Gehäuse: Lage und Kollision
   const foreignMesh = s.foreign ? meshes.get(s.foreign.key) : undefined
   const foreignPlaced = useMemo(() => s.foreign && foreignMesh ? { position: placePoints(foreignMesh.position, { dx: s.foreign.dx, dy: s.foreign.dy, dz: s.foreign.dz, rx: s.foreign.rx, ry: s.foreign.ry, rz: s.foreign.rz }), index: foreignMesh.index } : null, [s.foreign, foreignMesh])
   useEffect(() => {
-    setHits(null)
+    setHits(null); setHitsErr('')
     if (!active || !s.foreign || !foreignMesh) return
+    let old = false
     const t = setTimeout(() => {
       ask<{ hits: { ref: string; tris: number }[] }>({ kind: 'collide', board: { ...board, stepData: undefined }, settings: s, mesh: { position: foreignMesh.position.slice(), index: foreignMesh.index.slice() }, place: { dx: s.foreign!.dx, dy: s.foreign!.dy, dz: s.foreign!.dz, rx: s.foreign!.rx, ry: s.foreign!.ry, rz: s.foreign!.rz } })
-        .then(d => setHits(d.hits)).catch(e => onNotice('Kollisionsprüfung: ' + (e as Error).message))
+        .then(d => { if (!old) setHits(d.hits) }).catch(e => { if (!old) setHitsErr((e as Error).message) })
     }, 250)
-    return () => clearTimeout(t)
-  }, [active, s.foreign, foreignMesh]) // eslint-disable-line react-hooks/exhaustive-deps
+    return () => { old = true; clearTimeout(t) }
+  }, [active, board, s, foreignMesh, ask]) // auch ein verschobenes Bauteil oder ein anderes Spiel ändert die Kollisionen
 
   // Wärme im Gehäuse: nach jeder Gehäuse-Rechnung im Worker (Knotennetz + Platinen-Thermik)
   const [heat, setHeat] = useState<CaseHeatResult | null>(null)
   const [heatBusy, setHeatBusy] = useState(false)
   const [heatErr, setHeatErr] = useState('')
-  const heatParts = useMemo<HeatPart[]>(() => Object.entries(powers).filter(([, p]) => p > 0).map(([ref, power]) => ({ ref, power, ...(partInfo?.[ref] ?? {}) })), [powers, partInfo])
+  // 0 W bleibt in der Liste: Das ist eine Antwort, keine fehlende Angabe
+  const heatParts = useMemo<HeatPart[]>(() => Object.entries(powers).filter(([, p]) => p >= 0).map(([ref, power]) => ({ ref, power, ...(partInfo?.[ref] ?? {}) })), [powers, partInfo])
   useEffect(() => {
-    if (!active || !res) return
+    if (!active || !res) { setHeatBusy(false); return }
+    let old = false
     const t = setTimeout(() => {
       setHeatBusy(true)
-      const geo = { size: res.size, bounds: res.bounds, faces: res.faces, levels: res.levels, domes: res.domes, boxes: res.boxes, ventSuggest: res.ventSuggest }
+      const geo = { ...wallBody(res.faces), faces: res.faces, levels: res.levels, domes: res.domes, boxes: res.boxes, ventSuggest: res.ventSuggest }
       ask<{ result: CaseHeatResult }>({ kind: 'heat', board: { ...board, stepData: undefined }, settings: s, geo, parts: heatParts })
-        .then(d => { setHeat(d.result); setHeatErr(''); setHeatBusy(false) })
-        .catch(e => { setHeatErr('Wärmerechnung: ' + (e as Error).message); setHeatBusy(false) })
+        .then(d => { if (old) return; setHeat(d.result); setHeatErr(''); setHeatBusy(false) })
+        .catch(e => { if (old) return; setHeatErr('Wärmerechnung: ' + (e as Error).message); setHeatBusy(false) })
     }, 350)
-    return () => clearTimeout(t)
+    return () => { old = true; clearTimeout(t) }
   }, [active, res, heatParts]) // eslint-disable-line react-hooks/exhaustive-deps
   // Wärmekarte im 3D-Bild, solange „Wärme im Gehäuse" gewählt ist
   const showHeat = active && sel.kind === 'heat' && !!heat && heat.totalPower > 0
@@ -219,16 +257,19 @@ export function useCaseStudio({ board, active, viewer, viewRev, powers, editBoar
 
   // ---------- STEP laden ----------
   const loadStep = useCallback(async (file: File, as: 'addon' | 'foreign') => {
-    const raw = new Uint8Array(await file.arrayBuffer())
-    let mesh: Mesh
-    try { mesh = await readStep(raw, false) } catch (e) { onNotice('STEP nicht lesbar: ' + (e as Error).message); return }
+    const at = now.current.proj
+    let raw: Uint8Array, mesh: Mesh
+    try { raw = new Uint8Array(await file.arrayBuffer()); mesh = await readStep(raw) } catch (e) { onNotice('STEP nicht lesbar: ' + (e as Error).message); return }
+    // Das Einlesen dauert: eintragen in den Stand von jetzt, sonst ginge verloren, was inzwischen geändert wurde
+    const { board, s, set, res, proj } = now.current
+    if (proj !== at) { onNotice(`„${file.name}" nicht übernommen: Inzwischen ist ein anderes Projekt geöffnet.`); return }
     const key = newId(as === 'addon' ? 'case-addon:' : 'case-foreign:')
     setMeshes(x => new Map(x).set(key, mesh))
-    const stepData = { ...(board.stepData ?? {}), [key]: deflate(raw) }
+    const stepData = { ...(board.stepData ?? {}), [key]: packingOf(raw) ? raw : deflate(raw) }
     // nicht mehr gebrauchte STEP-Daten des Gehäuses entfernen
     const keep = new Set([...s.addons.map(a => a.key), key, ...(as === 'addon' && s.foreign ? [s.foreign.key] : [])])
     for (const k of Object.keys(stepData)) if (/^case-(addon|foreign):/.test(k) && !keep.has(k)) delete stepData[k]
-    const name = file.name.replace(/\.(step|stp)$/i, '')
+    const name = file.name.replace(/\.(step|stp|stpz)$/i, '')
     if (as === 'addon') {
       const a: CaseAddon = { id: newId('a'), key, name, face: 'bottom', u: 0, v: 0, rot: 0, merge: false }
       set({ addons: [...s.addons, a] }, { stepData })
@@ -239,21 +280,21 @@ export function useCaseStudio({ board, active, viewer, viewRev, powers, editBoar
       set({ foreign: { key, name, dx: Math.round(c.x * 10) / 10, dy: Math.round(c.y * 10) / 10, dz: Math.round((res?.levels.z0 ?? -8) * 10) / 10, rx: 0, ry: 0, rz: 0, opacity: 0.35 } }, { stepData })
       setSel({ kind: 'foreign' })
     }
-  }, [board, s, set, res, onNotice])
+  }, [onNotice])
 
   const L = res?.levels
   const counts = res ? { error: res.checks.filter(c => c.level === 'error').length, warn: res.checks.filter(c => c.level === 'warn').length, unknown: res.checks.filter(c => c.level === 'unknown').length } : null
 
   // ---------- Merkmalliste ----------
   const item = (k: Sel, label: ReactNode, sub?: ReactNode, sw?: ReactNode, cls = '') =>
-    <div key={k.kind + (k.key ?? '')} className={'cfeat' + (sel.kind === k.kind && sel.key === k.key ? ' on' : '') + (cls ? ' ' + cls : '')} onClick={() => setSel(k)}>
+    <div key={k.kind + (k.key ?? '')} className={'cfeat' + (sel.kind === k.kind && sel.key === k.key ? ' on' : '') + (cls ? ' ' + cls : '')} {...keys} aria-pressed={sel.kind === k.kind && sel.key === k.key} onClick={() => setSel(k)}>
       <span className="cl">{label}{sub && <small>{sub}</small>}</span>{sw}
     </div>
   const ov = (key: string): OpeningOverride => s.openings[key] ?? {}
   const setOv = (key: string, p: OpeningOverride) => set({ openings: { ...s.openings, [key]: { ...ov(key), ...p } } })
   const tallest = res?.boxes.find(b => b.ref === L?.tallest)
   const features = (
-    <div className="casefeat" data-help="case">
+    <div className="casefeat" data-help="case" data-inset="l">
       <div className="cgrp">Aus der Platine</div>
       {item({ kind: 'board' }, 'Platine', res ? `${fmt(board.bbox.maxX - board.bbox.minX)} × ${fmt(board.bbox.maxY - board.bbox.minY)} × ${fmt(board.thickness, 2)} mm` : '')}
       {item({ kind: 'holes' }, 'Befestigungslöcher → Dome', res ? `${res.holes.filter(h => h.on).length} von ${res.holes.length}` : '')}
@@ -263,24 +304,24 @@ export function useCaseStudio({ board, active, viewer, viewRev, powers, editBoar
       {item({ kind: 'shell' }, 'Schale', `Wand ${fmt(s.wall, 2)} · Boden ${fmt(s.floor)} mm`)}
       {item({ kind: 'lid' }, 'Deckel', s.lid === 'screw' ? 'verschraubt' : 'Schnapphaken')}
       {res?.holes.map((h, i) => item({ kind: 'dome', key: h.key }, `Dom ${h.ref ?? i + 1}`, h.thread ? `${res.mount.mode === 'insert' ? res.mount.insertLabel : res.mount.mode === 'tapping' ? 'Kernloch' : 'aus'}` : 'Loch zu klein', <Switch on={h.on} onChange={on => set({ domes: { ...s.domes, [h.key]: { on } } })} />, h.on ? '' : 'off'))}
-      {res?.openings.map(o => item({ kind: 'opening', key: o.key }, `${o.ref} ${o.what === 'terminal-top' ? 'Schrauben' : ''}`, `${o.label}${o.kind === 'side' ? ' · Seite' : ' · Deckel'}${o.mode === 'pipe' ? ' · Lichtleiter' : o.mode === 'cap' ? ' · Kappe' : ''}`, <Switch on={o.on} onChange={on => setOv(o.key, { on })} />, o.on ? '' : 'off'))}
+      {res?.openings.map(o => item({ kind: 'opening', key: o.key }, `${o.ref} ${o.what === 'terminal-top' ? 'Schrauben' : ''}`, `${o.marks?.map(m => m.text).join(' · ') ?? o.label}${o.kind === 'side' ? ' · Seite' : ' · Deckel'}${o.mode === 'pipe' ? ' · Lichtleiter' : o.mode === 'cap' ? ' · Kappe' : ''}`, <Switch on={o.on} onChange={on => setOv(o.key, { on })} />, o.on ? '' : 'off'))}
       {item({ kind: 'vents' }, 'Lüftungsschlitze', s.ventsOn ? `${s.vents.length} Reihe(n)` : 'aus', <Switch on={s.ventsOn} onChange={on => set({ ventsOn: on, vents: on && !s.vents.length && res ? res.ventSuggest : s.vents })} />)}
       {item({ kind: 'fan' }, 'Lüfter', s.fan?.on ? `${s.fan.size} mm · ${FACE_LABEL[s.fan.face]}` : 'aus', <Switch on={!!s.fan?.on} onChange={on => set({ fan: { size: 30, face: 'back', u: 0, v: 0, ...s.fan, on } })} />)}
       {(() => {
         const bad = heat?.checks.filter(c => c.level === 'error').length ?? 0, warn = heat?.checks.filter(c => c.level === 'warn').length ?? 0
         const sub = !heat ? 'rechnet …' : heat.totalPower <= 0 ? 'Leistung fehlt' : `Innenluft ${fmt(heat.air, 0)} °C${bad ? ` · ${bad} Fehler` : warn ? ` · ${warn} Hinweis${warn > 1 ? 'e' : ''}` : ''}`
-        return <div key="heat" className={'cfeat' + (sel.kind === 'heat' ? ' on' : '') + (bad ? ' heaterr' : warn ? ' heatwarn' : '')} onClick={() => { setSel({ kind: 'heat' }); if (mode === 'closed') setMode('open') }}>
+        return <div key="heat" className={'cfeat' + (sel.kind === 'heat' ? ' on' : '') + (bad ? ' heaterr' : warn ? ' heatwarn' : '')} {...keys} aria-pressed={sel.kind === 'heat'} onClick={() => { setSel({ kind: 'heat' }); if (mode === 'closed') setMode('open') }}>
           <span className="cl">Wärme im Gehäuse<small>{sub}</small></span></div>
       })()}
       {s.texts.map(t => item({ kind: 'text', key: t.id }, `Text „${t.text}"`, `${FACE_LABEL[t.face]} · ${t.mode === 'raised' ? 'erhaben' : 'vertieft'}${t.separate ? ' · eigener Körper' : ''}`))}
-      <div className="cfeat add" onClick={() => { const t: CaseText = { id: newId('t'), text: board.name.slice(0, 16) || 'BoardLab', face: 'top', u: 0, v: 0, size: 6, rot: 0, depth: 0.6, mode: 'engraved', separate: false }; set({ texts: [...s.texts, t] }); setSel({ kind: 'text', key: t.id }) }}>+ Beschriftung</div>
+      <div className="cfeat add" {...keys} onClick={() => { const t: CaseText = { id: newId('t'), text: board.name.slice(0, 16) || 'BoardLab', face: 'top', u: 0, v: 0, size: 6, rot: 0, depth: 0.6, mode: 'engraved', separate: false }; set({ texts: [...s.texts, t] }); setSel({ kind: 'text', key: t.id }) }}>+ Beschriftung</div>
       {item({ kind: 'feet' }, 'Gummifuß-Mulden', s.feet.on ? '4 × Ø 7,9 mm' : 'aus', <Switch on={s.feet.on} onChange={on => set({ feet: { ...s.feet, on } })} />)}
       {item({ kind: 'tabs' }, 'Wandlaschen', s.tabs.on ? `Loch Ø ${fmt(s.tabs.hole)} mm` : 'aus', <Switch on={s.tabs.on} onChange={on => set({ tabs: { ...s.tabs, on } })} />)}
       {item({ kind: 'din' }, 'Hutschienen-Clip TS35', s.din.on ? 'eigenes Teil' : 'aus', <Switch on={s.din.on} onChange={on => set({ din: { on } })} />)}
       {s.addons.map(a => item({ kind: 'addon', key: a.id }, a.name, `${FACE_LABEL[a.face]} · ${a.merge ? 'vereinigt' : 'eigenes Teil'}${meshes.has(a.key) ? '' : ' · wird gelesen …'}`))}
-      <label className="cfeat add">+ Anbauteil aus STEP laden …<input type="file" accept=".step,.stp,.STEP,.STP" hidden onChange={e => { const f = e.target.files?.[0]; if (f) void loadStep(f, 'addon'); e.target.value = '' }} /></label>
+      <label className="cfeat add" {...keys}>+ Anbauteil aus STEP laden …<input type="file" accept=".step,.stp,.stpz,.STEP,.STP,.STPZ" hidden onChange={e => { const f = e.target.files?.[0]; if (f) void loadStep(f, 'addon'); e.target.value = '' }} /></label>
       {s.foreign ? item({ kind: 'foreign' }, 'Fremdes Gehäuse', `${s.foreign.name}${hits ? ` · ${hits.length} Kollision${hits.length === 1 ? '' : 'en'}` : ''}`)
-        : <label className="cfeat add" title="Ein eigenes, fertiges Gehäuse als STEP über die Platine legen und Kollisionen mit Bauteilen zeigen">+ Eigenes Gehäuse (STEP) prüfen …<input type="file" accept=".step,.stp,.STEP,.STP" hidden onChange={e => { const f = e.target.files?.[0]; if (f) void loadStep(f, 'foreign'); e.target.value = '' }} /></label>}
+        : <label className="cfeat add" {...keys} title="Ein eigenes, fertiges Gehäuse als STEP über die Platine legen und Kollisionen mit Bauteilen zeigen">+ Eigenes Gehäuse (STEP) prüfen …<input type="file" accept=".step,.stp,.stpz,.STEP,.STP,.STPZ" hidden onChange={e => { const f = e.target.files?.[0]; if (f) void loadStep(f, 'foreign'); e.target.value = '' }} /></label>}
       <div className="cgrp">Ausgabe</div>
       {item({ kind: 'output' }, '3MF, STL, Passstück', res ? `${res.parts.length} Teile` : '')}
     </div>
@@ -305,6 +346,7 @@ export function useCaseStudio({ board, active, viewer, viewRev, powers, editBoar
       <div className="field"><span>Befestigung</span><Seg value={s.mount} options={[['insert', 'Einsatz'], ['tapping', 'gewindeformend'], ['none', 'keine']]} onChange={v => set({ mount: v })} /></div>
       {s.mount === 'insert' && <label className="field"><span>Einsatz</span><select value={s.insert} onChange={e => set({ insert: e.target.value })}><option value="">passend zum Loch{res?.mount.insertLabel ? ` (${res.mount.insertLabel})` : ''}</option>{INSERTS.map(i => <option key={i.id} value={i.id}>{i.label}</option>)}</select></label>}
       <Num label="Domwand" value={s.domeWall} onChange={v => set({ domeWall: v })} note={startNote('domeWall')} />
+      <label className="check line" title="Nur ohne Dome: Rippen am Rand tragen die Platine, Gegenstücke im Deckel halten sie unten (0,15 mm Luft)"><input type="checkbox" checked={s.rest} onChange={e => set({ rest: e.target.checked })} />Auflagen am Rand, wenn nichts verschraubt ist</label>
       <label className="check line"><input type="checkbox" checked={s.ribs} onChange={e => set({ ribs: e.target.checked })} />Rippen zum Boden</label>
       <InsertTable current={res?.mount.insert} />
       {res?.pcbScrew && <p className="hint">Schraube: <b>{res.pcbScrew.count} × {res.pcbScrew.thread} × {res.pcbScrew.length}</b> {res.pcbScrew.norm}. {res.pcbScrew.note}.</p>}
@@ -329,6 +371,8 @@ export function useCaseStudio({ board, active, viewer, viewRev, powers, editBoar
       <Num label="Boden" value={s.floor} step={0.2} onChange={v => set({ floor: v })} note={startNote('floor')} />
       <Num label="Deckel" value={s.top} step={0.2} onChange={v => set({ top: v })} note={startNote('top')} />
       <Num label="Spiel zur Platine" value={s.clearance} onChange={v => set({ clearance: v })} note={startNote('clearance')} />
+      <div className="field" title="Rechteck: glatte Wände rund um die Platine. Kontur: folgt Aussparungen und runden Platinen. Automatisch: Rechteck, wenn die Platine es gut füllt und kein Stecker dadurch zu weit nach innen rückt."><span>Grundriss</span><Seg value={s.shape} options={[['auto', 'automatisch'], ['rect', 'Rechteck'], ['contour', 'Kontur']]} onChange={v => set({ shape: v })} /></div>
+      <Num label="Kantenfase" value={s.edge} step={0.2} min={0} max={3} onChange={v => set({ edge: v })} note={startNote('edge')} />
       <Num label="Eckenradius außen" value={s.cornerR} step={0.5} onChange={v => set({ cornerR: v })} />
       <Num label="Luft über Bauteilen" value={s.airTop} step={0.5} onChange={v => set({ airTop: v })} note={startNote('airTop')} />
       <Num label="Luft unter der Platine" value={s.airBottom} step={0.5} onChange={v => set({ airBottom: v })} note={startNote('airBottom')} />
@@ -349,13 +393,31 @@ export function useCaseStudio({ board, active, viewer, viewRev, powers, editBoar
     </>; break
     case 'openings': detail = <>
       <Num label="Spiel an Öffnungen" value={s.openingClearance} onChange={v => set({ openingClearance: v })} note={startNote('openingClearance')} />
+      <label className="check line" title="Vertiefung außen, damit das Gehäuse des Gegensteckers bis an die Buchse kommt. Maße der Stecker sind Richtwerte – das eigene Kabel nachmessen."><input type="checkbox" checked={s.pockets} onChange={e => set({ pockets: e.target.checked })} />Taschen für Gegenstecker</label>
+      <label className="check line"><input type="checkbox" checked={s.labels.on} onChange={e => set({ labels: { ...s.labels, on: e.target.checked } })} />Schrift neben den Öffnungen</label>
+      {s.labels.on && <>
+        <Num label="Schrifthöhe" value={s.labels.size} step={0.5} min={2.8} max={12} onChange={v => set({ labels: { ...s.labels, size: v } })} note={startNote('labels')} />
+        <Num label="Schrifttiefe" value={s.labels.depth} step={0.2} min={0.2} max={2} onChange={v => set({ labels: { ...s.labels, depth: v } })} />
+        <label className="check line"><input type="checkbox" checked={s.labels.separate} onChange={e => set({ labels: { ...s.labels, separate: e.target.checked } })} />als farbige Einlage (Mehrfarbdruck)</label>
+      </>}
+      {res && res.openings.length > 0 && <table className="tbl cotab"><thead><tr><th>Bauteil</th><th>Schrift</th><th>Öffnung mm</th><th title="So weit sitzt die Steckfläche hinter der Außenwand; negativ: sie steht über">zurück</th></tr></thead><tbody>
+        {res.openings.filter(o => o.what !== 'terminal-top').map(o => { const lost = o.marks?.find(m => !m.ok); return <tr key={o.key} className={o.on ? '' : 'off'}>
+          <td><button className="link" onClick={() => setSel({ kind: 'opening', key: o.key })}>{o.ref}</button></td>
+          <td title={lost?.why}>{!o.on ? 'aus' : !s.labels.on || ov(o.key).text === false ? 'ohne' : lost ? <span className="lost">{lost.text}: kein Platz</span> : o.marks?.map(m => m.text).join(' · ') ?? 'ohne'}</td>
+          <td>{o.kind === 'side' ? `${fmt(o.width ?? 0)} × ${fmt(o.z1 - o.z0)}` : o.d ? `Ø ${fmt(o.d)}` : `${fmt((o.hl ?? 0) * 2)} × ${fmt((o.hw ?? 0) * 2)}`}</td>
+          <td>{o.recess === undefined ? '–' : fmt(o.recess)}</td></tr> })}
+      </tbody></table>}
       <p className="hint">Stecker an der Kante (USB, Hohlstecker, Klemmen, Steckverbinder) bekommen eine Seitenöffnung aus Footprint und 3D-Körper, Stiftleisten an der Kante, Taster und LEDs eine Öffnung im Deckel. Jede Öffnung lässt sich links abschalten und hat eine eigene Beschriftung.</p>
     </>; break
     case 'opening': {
       const o = res?.openings.find(x => x.key === sel.key)
       detail = o ? <>
         <label className="check line"><input type="checkbox" checked={o.on} onChange={e => setOv(o.key, { on: e.target.checked })} />Öffnung {o.kind === 'side' ? 'in der Wand' : 'im Deckel'}</label>
-        <label className="field"><span>Beschriftung</span><input value={o.label} onChange={e => setOv(o.key, { label: e.target.value })} /></label>
+        <label className="field" title="Leer lassen heißt: keine Schrift. Vorschlag aus Netznamen, Wert und Bezeichner."><span>Beschriftung</span><input value={ov(o.key).label ?? o.marks?.map(m => m.text).join(' ') ?? o.label} onChange={e => setOv(o.key, { label: e.target.value })} /></label>
+        {ov(o.key).label !== undefined && <button className="link" onClick={() => { const { label: _, ...rest } = ov(o.key); set({ openings: { ...s.openings, [o.key]: rest } }) }}>wieder den Vorschlag nehmen</button>}
+        {s.labels.on && o.what !== 'terminal-top' && <label className="check line"><input type="checkbox" checked={ov(o.key).text !== false} onChange={e => setOv(o.key, { text: e.target.checked })} />Schrift auf das Gehäuse setzen</label>}
+        {o.marks?.filter(m => !m.ok).map((m, i) => <p key={i} className="hint warn">Schrift „{m.text}“ fehlt: {m.why}.</p>)}
+        {o.recess !== undefined && <p className="hint">{o.recess <= 0 ? `Der Stecker steht ${fmt(-o.recess)} mm über die Wand.` : `Die Steckfläche sitzt ${fmt(o.recess)} mm hinter der Außenwand.`}{o.pocket ? ` Tasche ${fmt(o.pocket.w)} × ${fmt(o.pocket.h)} mm, ${fmt(o.pocket.depth)} mm tief, für ${o.pocket.what} (Richtwert, eigenes Kabel nachmessen).` : ''}</p>}
         <Num label="Spiel ringsum" value={o.clearance} step={0.05} onChange={v => setOv(o.key, { clearance: v })} />
         {o.what === 'led' && <div className="field"><span>LED</span><Seg value={o.mode === 'pipe' ? 'pipe' : 'hole'} options={[['hole', 'Lichtloch'], ['pipe', 'Lichtleiter']]} onChange={v => setOv(o.key, { mode: v })} /></div>}
         {o.what === 'switch' && <div className="field"><span>Taster</span><Seg value={o.mode === 'pass' ? 'pass' : 'cap'} options={[['pass', 'Durchführung'], ['cap', 'Tastenkappe']]} onChange={v => setOv(o.key, { mode: v })} /></div>}
@@ -365,7 +427,7 @@ export function useCaseStudio({ board, active, viewer, viewRev, powers, editBoar
     }
     case 'vents': detail = <>
       <label className="check line"><input type="checkbox" checked={s.ventsOn} onChange={e => set({ ventsOn: e.target.checked, vents: e.target.checked && !s.vents.length && res ? res.ventSuggest : s.vents })} />Lüftungsschlitze</label>
-      <p className="hint">Vorschlag über den heißesten Bauteilen ({Object.keys(powers).length ? 'Leistung aus der Thermik' : 'Leistungsbauformen – für genauere Lage Verlustleistungen in der Thermik eintragen'}) und Zuluft unten an der nächsten Seitenwand. {res && res.ventSuggest.length > 0 && <button className="link" onClick={() => set({ ventsOn: true, vents: res.ventSuggest })}>Vorschlag übernehmen</button>} {!Object.keys(powers).length && <button className="link" onClick={goThermal}>zur Thermik</button>}</p>
+      <p className="hint">Vorschlag über den heißesten Bauteilen ({Object.keys(powers).length ? 'Leistung aus der Thermik' : 'Leistungsbauformen – für genauere Lage Verlustleistungen in der Thermik eintragen'}) und Zuluft unten: an der nächsten freien Seitenwand oder im Boden, an Wand und Hutschiene vorn und hinten. Öffnungen, Dome und Säulen bleiben frei. {res && !res.ventSuggest.length && 'Zurzeit kein Vorschlag: Es ist kein warmes Bauteil bekannt oder kein Platz frei. '}{res && res.ventSuggest.length > 0 && <button className="link" onClick={() => set({ ventsOn: true, vents: res.ventSuggest })}>Vorschlag übernehmen</button>} {!Object.keys(powers).length && <button className="link" onClick={goThermal}>zur Thermik</button>}</p>
       {s.vents.map((v, i) => <div key={v.id} className="cbox">
         <div className="row" style={{ justifyContent: 'space-between' }}><b>Reihe {i + 1}{v.auto ? ' (Vorschlag)' : ''}</b><button className="link" onClick={() => set({ vents: s.vents.filter(x => x.id !== v.id) })}>entfernen</button></div>
         {faceSel(v.face, f => set({ vents: s.vents.map(x => x.id === v.id ? { ...x, face: f, auto: false } : x) }))}
@@ -373,7 +435,7 @@ export function useCaseStudio({ board, active, viewer, viewRev, powers, editBoar
         <div className="field"><span>Richtung</span><Seg value={v.along} options={[['u', 'längs'], ['v', 'quer']]} onChange={a => set({ vents: s.vents.map(x => x.id === v.id ? { ...x, along: a } : x) })} /></div>
       </div>)}
       <button onClick={() => { const v: CaseVent = { id: newId('v'), face: 'top', u: 0, v: 0, n: 5, w: 1.6, l: 14, pitch: 3.6, along: 'u' }; set({ ventsOn: true, vents: [...s.vents, v] }) }}>+ Schlitzreihe</button>
-      <p className="hint">Schlitze im Deckel drucken stützenfrei (Deckel liegt umgedreht); Seitenschlitze bis ca. 2 mm Breite überbrückt der Drucker. Die Wirkung auf die Temperatur rechnet später die Gehäuse-Thermik.</p>
+      <p className="hint">Schlitze im Deckel drucken stützenfrei (Deckel liegt umgedreht); Seitenschlitze bis ca. 2 mm Breite überbrückt der Drucker. Die Wirkung auf die Temperatur steht unter „Wärme im Gehäuse“.</p>
     </>; break
     case 'heat': detail = <HeatPanel s={s} set={set} res={res} heat={heat} busy={heatBusy} err={heatErr} powers={powers} setPowers={setPowers} goThermal={goThermal} />; break
     case 'fan': detail = <>
@@ -455,7 +517,7 @@ export function useCaseStudio({ board, active, viewer, viewRev, powers, editBoar
         <Num label="Verschieben Z" value={f.dz} step={0.5} onChange={v => up({ dz: v })} />
         <div className="row">{(['rx', 'ry', 'rz'] as const).map(k => <button key={k} onClick={() => up({ [k]: ((f[k] + 90) % 360) as 0 })}>{k.toUpperCase().replace('R', 'um ')} +90° ({f[k]}°)</button>)}</div>
         <label className="field"><span>Deckkraft</span><input type="range" min={0.1} max={0.9} step={0.05} value={f.opacity} onChange={e => up({ opacity: +e.target.value })} /></label>
-        <p className="hint">{hits === null ? 'Prüfe …' : hits.length ? <span className="warn">Kollision: {hits.map(h => h.ref).join(', ')}</span> : 'Keine Kollision mit Bauteilen oder der Platine (Bauteile als Quader aus Footprint und Höhe).'}</p>
+        <p className="hint">{hitsErr ? <span className="warn">Kollisionen nicht geprüft: {hitsErr}</span> : !foreignMesh ? 'Das Gehäuse wird eingelesen …' : hits === null ? 'Prüfe …' : hits.length ? <span className="warn">Kollision: {hits.map(h => h.ref).join(', ')}</span> : 'Keine Kollision mit Bauteilen oder der Platine (Bauteile als Quader aus Footprint und Höhe).'}</p>
         <button onClick={() => { const stepData = { ...(board.stepData ?? {}) }; delete stepData[f.key]; set({ foreign: undefined }, { stepData }); setSel({ kind: 'shell' }) }}>Fremdes Gehäuse entfernen</button>
       </> : null; break
     }
@@ -480,7 +542,12 @@ export function useCaseStudio({ board, active, viewer, viewRev, powers, editBoar
       {res?.notes.map((n, i) => <p key={i} className="hint warn">{n}</p>)}
       <div className="cdetail">{detail}</div>
       <h2>Prüfungen {counts && <>{counts.error > 0 && <span className="chip error">{counts.error} Fehler</span>}{counts.warn > 0 && <span className="chip warn">{counts.warn} Hinweise</span>}{counts.unknown > 0 && <span className="chip info">{counts.unknown} nicht geprüft</span>}{!counts.error && !counts.warn && !counts.unknown && <span className="chip ok">alles ok</span>}</>}</h2>
-      {res && <ul className="cchecks">{res.checks.map((c, i) => <li key={i} className={LEVEL[c.level]}><span className={'chip ' + LEVEL[c.level]}>{LEVEL_TXT[c.level]}</span> <b>{c.title}</b><div>{c.detail}</div></li>)}</ul>}
+      {res && (() => {
+        // was zu tun ist, steht oben; das Bestandene bleibt nachlesbar
+        const list = (l: CaseCheck[]) => <ul className="cchecks">{l.map((c, i) => <li key={i} className={LEVEL[c.level]}><span className={'chip ' + LEVEL[c.level]}>{LEVEL_TXT[c.level]}</span> <b>{c.title}</b><div>{c.detail}</div>{c.origin && <small className="corigin">Grundlage: {c.origin}</small>}</li>)}</ul>
+        const rank = { error: 0, warn: 1, unknown: 2, ok: 3 }, open = res.checks.filter(c => c.level !== 'ok').sort((a, b) => rank[a.level] - rank[b.level]), good = res.checks.filter(c => c.level === 'ok')
+        return <>{open.length > 0 && list(open)}{good.length > 0 && <details className="cgood"><summary>{good.length} {good.length === 1 ? 'Prüfung' : 'Prüfungen'} in Ordnung</summary>{list(good)}</details>}</>
+      })()}
       {bom && <>
         <h2>Stückliste Gehäuse <small><button className="link" onClick={() => void saveFile(`${safeName(title)}_Gehaeuse_Stueckliste.csv`, caseBomCsv(bom))}>CSV</button></small></h2>
         <table className="tbl"><tbody>{bom.map((l, i) => <tr key={i}><td>{l.qty}</td><td><b>{l.name}</b><div className="sub">{l.spec}</div></td></tr>)}</tbody></table>

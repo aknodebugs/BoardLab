@@ -11,7 +11,7 @@ import {
 } from '../src/core/edit/labels'
 import { arcMiddle, contourCorners, cornerByTip, cornersMaxR, radiusFromDrag, roundCornersAt, type CornerRef } from '../src/core/edit/fillet'
 import { rectOutline, setOutline } from '../src/core/edit/edit'
-import { padPolygon } from '../src/core/geom'
+import { padOutline } from '../src/core/geom'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -37,6 +37,10 @@ console.log('Texte')
   const f = flipLabels(b, [T])
   ok(f.texts[ti].layer === 'B.SilkS' && f.texts[ti].mirror, 'Seite gewechselt: unten, gespiegelt')
   ok(flipLabels(f, [T]).texts[ti].layer === 'F.SilkS' && !flipLabels(f, [T]).texts[ti].mirror, 'und zurück')
+  ok((['left', 'center', 'right'] as const).every(justify => [0, 90].every(rot => {
+    const one = { ...b, texts: b.texts.map((t, i) => i === ti ? { ...t, justify, rot } : t) }, p = labelBox(one, T)!, q = labelBox(flipLabels(one, [T]), T)!
+    return Math.abs(p.minX - q.minX) < 0.2 && Math.abs(p.maxX - q.maxX) < 0.2 && Math.abs(p.minY - q.minY) < 0.2 && Math.abs(p.maxY - q.maxY) < 0.2
+  })), 'Seitenwechsel lässt die Schrift an ihrer Stelle, gleich wie sie ausgerichtet ist')
   ok(setLabelKind(b, [T], 'Cu').texts[ti].layer === 'F.Cu' && setLabelKind(f, [T], 'Mask').texts[ti].layer === 'B.Mask', 'Lage: Kupfer bzw. Lötstopp, Seite bleibt')
   const l = setLabelLock(b, [T], true)
   ok(moveLabels(l, [T], { x: 5, y: 0 }) === l || moveLabels(l, [T], { x: 5, y: 0 }).texts[ti].at.x === l.texts[ti].at.x, 'gesperrt: lässt sich nicht verschieben')
@@ -58,7 +62,7 @@ console.log('Bezeichner')
   ok(refs.every(r => near(big.footprints[r.fp].texts[r.t].size, b.footprints[r.fp].texts[r.t].size * 1.5, 1e-3)), 'Mehrfachauswahl: alle gemeinsam größer')
   // ordnen: kein Bezeichner überdeckt danach ein Pad
   const a = arrangeRefs(b)
-  const padBoxes = a.board.footprints.flatMap(x => x.pads.map(p => { const q = padPolygon(p.at, p.size, p.rot, p.shape, p.rratio); return { x0: Math.min(...q.map(v => v.x)), x1: Math.max(...q.map(v => v.x)), y0: Math.min(...q.map(v => v.y)), y1: Math.max(...q.map(v => v.y)) } }))
+  const padBoxes = a.board.footprints.flatMap(x => x.pads.map(p => { const q = padOutline(p); return { x0: Math.min(...q.map(v => v.x)), x1: Math.max(...q.map(v => v.x)), y0: Math.min(...q.map(v => v.y)), y1: Math.max(...q.map(v => v.y)) } }))
   const hits = (allLabels(a.board).filter(l => l.k === 'ref') as Extract<Label, { k: 'ref' }>[]).filter(r => !a.stuck.includes(a.board.footprints[r.fp].ref)).filter(r => {
     const x = textBox(a.board.footprints[r.fp].texts[r.t]); return padBoxes.some(p => x.minX < p.x1 && x.maxX > p.x0 && x.minY < p.y1 && x.maxY > p.y0)
   })

@@ -1,15 +1,20 @@
 // Update-Kern gegen einen nachgestellten GitHub-Server:  npx tsx tests/update.ts
 // API und Dateispeicher laufen auf zwei Ports (= zwei Ursprünge). Der Speicher lehnt wie der echte jeden Abruf ab,
 // der noch den Schlüssel trägt, kann Teilabrufe und lässt sich anweisen, die Verbindung zu kappen oder zu hängen.
+import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { WriteStream, chmodSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { WriteStream, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type { AddressInfo } from 'node:net'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
+import { countWindows, systemExe, windowsByCommand, windowsByName } from '../src/net/programs'
+import { within } from '../src/net/timeLimit'
 import {
-  MANIFEST_NAME, UpdateError, candidates, compareVersions, downloadSetup, fetchManifest, listReleases, parseManifest, parseVersion,
-  githubSha256, pickUpdate, setupName, setupVersion, toOffer, verifySetup, type Feed, type GhRelease
+  MANIFEST_NAME, UpdateError, candidates, compareVersions, downloadSetup, dropSetups, fetchManifest, installerProblem, listReleases, parseManifest, parseVersion,
+  githubSha256, pickUpdate, setupName, setupVersion, toOffer, verifySetup, withOpenAccess, type Feed, type GhRelease
 } from '../src/update/core'
 
 let failed = 0
@@ -57,9 +62,9 @@ const sha = createHash('sha512').update(payload).digest('hex')
 const sha256 = createHash('sha256').update(payload).digest('hex')
 const VERSION = '0.2.0', FILE = setupName(VERSION)
 const manifestText = JSON.stringify({ version: VERSION, file: FILE, size: SIZE, sha512: sha })
-interface Mode { requireToken: boolean; range: boolean; dropAt: number; hangAt: number; corrupt: boolean; apiStatus: number; apiHang: boolean; ratelimit: boolean; /** Pause je 64-KB-Block (ms) */ slowMs: number }
-const mode: Mode = { requireToken: true, range: true, dropAt: 0, hangAt: 0, corrupt: false, apiStatus: 200, apiHang: false, ratelimit: false, slowMs: 0 }
-const seen = { apiAuth: [] as string[], storeAuth: [] as string[], storeRanges: [] as string[], apiCalls: 0, storeCalls: 0 }
+interface Mode { /** abgelaufener Schlüssel: 401, ohne Schlüssel geht es */ rejectToken: boolean; /** Speicher leitet noch einmal weiter, mit Adresse ohne Rechnernamen */ detour: boolean; /** Prüfdatei ohne Ende und ohne Längenangabe */ endless: boolean; requireToken: boolean; range: boolean; dropAt: number; hangAt: number; corrupt: boolean; apiStatus: number; apiHang: boolean; ratelimit: boolean; /** Pause je 64-KB-Block (ms) */ slowMs: number }
+const mode: Mode = { rejectToken: false, detour: false, endless: false, requireToken: true, range: true, dropAt: 0, hangAt: 0, corrupt: false, apiStatus: 200, apiHang: false, ratelimit: false, slowMs: 0 }
+const seen = { endless: 0, apiAuth: [] as string[], storeAuth: [] as string[], storeRanges: [] as string[], apiCalls: 0, storeCalls: 0 }
 const listen = (s: Server) => new Promise<number>(r => s.listen(0, '127.0.0.1', () => r((s.address() as AddressInfo).port)))
 
 let storePort = 0
@@ -69,7 +74,8 @@ const api = createServer((req: IncomingMessage, res: ServerResponse) => {
   if (mode.apiHang) return // antwortet nie
   if (mode.ratelimit) { res.writeHead(403, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 600) }); return res.end('{}') }
   if (mode.apiStatus !== 200) { res.writeHead(mode.apiStatus); return res.end('{}') }
-  if (mode.requireToken && req.headers.authorization !== `Bearer ${TOKEN}`) { res.writeHead(404); return res.end('{"message":"Not Found"}') }
+  if (mode.rejectToken && req.headers.authorization) { res.writeHead(401); return res.end('{"message":"Bad credentials"}') }
+  if (mode.requireToken && !mode.rejectToken && req.headers.authorization !== `Bearer ${TOKEN}`) { res.writeHead(404); return res.end('{"message":"Not Found"}') }
   const u = new URL(req.url!, 'http://x')
   if (u.pathname === '/repos/aknodebugs/BoardLab/releases') {
     const base = `http://127.0.0.1:${(api.address() as AddressInfo).port}`
@@ -79,7 +85,7 @@ const api = createServer((req: IncomingMessage, res: ServerResponse) => {
   }
   const m = /^\/repos\/aknodebugs\/BoardLab\/releases\/assets\/(\d+)$/.exec(u.pathname)
   if (m && req.headers.accept === 'application/octet-stream') {
-    res.writeHead(302, { Location: `http://127.0.0.1:${storePort}/blob/${m[1]}?sig=abc` }); return res.end()
+    res.writeHead(302, { Location: `http://127.0.0.1:${storePort}/${mode.detour ? 'umweg' : 'blob'}/${m[1]}?sig=abc` }); return res.end()
   }
   res.writeHead(404); res.end('{}')
 })
@@ -87,7 +93,14 @@ const store = createServer((req, res) => {
   seen.storeCalls++
   seen.storeAuth.push(String(req.headers.authorization ?? ''))
   if (req.headers.authorization) { res.writeHead(400); return res.end('<Error>Only one auth mechanism allowed</Error>') }
-  const id = /\/blob\/(\d+)/.exec(req.url!)?.[1]
+  const away = /^\/umweg\/(\d+)/.exec(req.url!)
+  if (away) { res.writeHead(307, { Location: `../blob/${away[1]}?sig=abc` }); return res.end() }
+  const id = /^\/blob\/(\d+)/.exec(req.url!)?.[1]
+  if (id === '12' && mode.endless) {
+    res.writeHead(200)
+    const more = () => { let on = true; while (on && !res.destroyed) { on = res.write(' '.repeat(16384)); seen.endless += 16384 } }
+    res.on('drain', more); more(); return
+  }
   if (id === '12') { res.writeHead(200, { 'Content-Length': manifestText.length }); return res.end(manifestText) }
   const data = mode.corrupt ? Buffer.concat([payload.subarray(0, SIZE - 1), Buffer.from([payload[SIZE - 1] ^ 1])]) : payload
   let start = 0
@@ -145,6 +158,20 @@ try {
   const man = await fetchManifest(feed(), cand)
   ok(man.sha512 === sha && man.size === SIZE, 'Prüfdatei über die API geladen, Weiterleitung zum Speicher gefolgt')
   ok(seen.storeAuth.slice(before).every(a => a === ''), 'der Schlüssel geht nicht an den Dateispeicher (der würde ablehnen)')
+  mode.detour = true
+  ok((await fetchManifest(feed(), cand).catch(() => null))?.sha512 === sha, 'zweite Weiterleitung ohne Rechnernamen gilt ab der ersten, nicht ab der API')
+  mode.detour = false; mode.endless = true
+  ok(await kindOf(fetchManifest(feed(), cand)) === 'manifest' && seen.endless < 32 * 1048576, `Prüfdatei ohne Ende: abgebrochen (${Math.round(seen.endless / 1024)} kB gesendet)`)
+  mode.endless = false
+
+  console.log('Abgelaufener Schlüssel aus Umgebung oder gh')
+  mode.rejectToken = true
+  const access = await withOpenAccess(feed(), false, f => listReleases(f))
+  ok(access.value.length === 2 && !access.feed.token, 'Suche geht ohne Schlüssel weiter')
+  ok((await withOpenAccess(feed(), false, f => fetchManifest(f, cand))).value.sha512 === sha, 'das Laden ebenso')
+  ok(await kindOf(withOpenAccess(feed(), true, f => fetchManifest(f, cand))) === 'auth', 'ein in den Einstellungen hinterlegter Schlüssel wird gemeldet')
+  mode.rejectToken = false
+  ok((await withOpenAccess(feed(), false, f => listReleases(f))).feed.token === TOKEN && await kindOf(withOpenAccess(feed({ token: undefined }), false, f => listReleases(f))) === 'notfound', 'gültiger Schlüssel bleibt, andere Fehler bleiben Fehler')
 
   console.log('Laden')
   const prog: number[] = [], speeds: number[] = []
@@ -167,12 +194,16 @@ try {
   console.log('Unterbrechung und Fortsetzen')
   rmSync(fin)
   writeFileSync(join(dir, 'BoardLab-Setup-0.1.0.exe'), 'alt')
+  writeFileSync(join(dir, 'Notizen.txt'), 'eigene Datei'); mkdirSync(join(dir, 'Ordner')); writeFileSync(join(dir, 'Ordner', 'BoardLab-Setup-0.1.0.exe'), 'fremd')
   mode.dropAt = 1048576
   const k1 = await kindOf(downloadSetup({ feed: feed(), asset: cand.setup, manifest: man, dir }))
   const partFile = join(dir, FILE + '.part')
   const partSize = existsSync(partFile) ? statSync(partFile).size : 0
   ok(k1 === 'download' && partSize >= 1048576 && partSize < SIZE, `Verbindung bricht ab: Fehler, ${(partSize / 1048576).toFixed(1)} MB bleiben liegen`)
   ok(!existsSync(join(dir, 'BoardLab-Setup-0.1.0.exe')), 'alter Installer im Update-Ordner wird aufgeräumt')
+  writeFileSync(join(dir, 'BoardLab-Setup-0.1.5.exe.part'), 'alt')
+  ok(dropSetups(dir, v => compareVersions(v, '0.1.9') <= 0) === 0 && existsSync(join(dir, 'Notizen.txt')) && existsSync(join(dir, 'Ordner', 'BoardLab-Setup-0.1.0.exe')) && !existsSync(join(dir, 'BoardLab-Setup-0.1.5.exe.part')) && existsSync(partFile), 'Aufräumen: fremde Dateien und Ordner bleiben, das neue Update auch')
+  rmSync(join(dir, 'Notizen.txt')); rmSync(join(dir, 'Ordner'), { recursive: true })
   mode.dropAt = 0
   const logs: string[] = []
   d = await downloadSetup({ feed: feed(), asset: cand.setup, manifest: man, dir, onLog: t => logs.push(t) })
@@ -240,7 +271,49 @@ try {
   const reqs = seen.storeAuth.length
   const d2 = await downloadSetup({ feed: feed(), asset: cand.setup, manifest: man, dir })
   ok(d2.cached && d2.path === d.path && seen.storeAuth.length === reqs && (await verifySetup(d2.path, man)).path.endsWith(FILE), 'fertig geladene Teildatei wird geprüft statt neu geladen')
+
+  console.log('Vor dem Start des Installers')
+  const exe = join(dir, FILE), gone = /liegt nicht mehr vor/, changed = /nicht mehr die geprüfte Datei/
+  ok(await installerProblem(exe, dir, VERSION, sha) === '' && (process.platform !== 'win32' || await installerProblem(exe.toUpperCase(), dir + '\\', VERSION, sha) === ''), 'geprüfter Installer im Update-Ordner darf starten')
+  ok(changed.test(await installerProblem(exe, dir, VERSION, 'a'.repeat(128))) && changed.test(await installerProblem(exe, dir, VERSION)), 'andere oder fehlende Prüfsumme: nicht starten')
+  const else1 = join(tmpdir(), `boardlab-fremd-${process.pid}`); mkdirSync(else1); copyFileSync(exe, join(else1, FILE)); copyFileSync(exe, join(dir, 'anders.exe'))
+  ok(gone.test(await installerProblem(join(else1, FILE), dir, VERSION, sha)) && gone.test(await installerProblem(join(dir, 'anders.exe'), dir, VERSION, sha)) && gone.test(await installerProblem(join(else1, FILE), dir, `x/../../${basename(else1)}/BoardLab-Setup-0.2.0`, sha)) && gone.test(await installerProblem(exe, dir, '0.3.0', sha)) && gone.test(await installerProblem('', dir, VERSION, sha)), 'anderer Ordner, anderer Name, andere Version: nicht starten')
+  rmSync(else1, { recursive: true }); rmSync(join(dir, 'anders.exe'))
+  writeFileSync(exe, 'x', { flag: 'a' })
+  ok(changed.test(await installerProblem(exe, dir, VERSION, sha)), 'nach der Prüfung verändert: nicht starten')
   rmSync(join(dir, FILE), { force: true })
+
+  if (process.platform === 'win32') {
+    console.log('Weitere Fenster zählen')
+    // ein harmloses Programm unter eigenem Namen, je zwei Läufe – einer davon zählt als dieses Fenster
+    const images = [`BoardLab-Test-${process.pid}.exe`, `Board'Lab-Test-${process.pid}.exe`]
+    const runs = images.map(image => { const f = join(dir, image); copyFileSync(systemExe('ping.exe'), f); return [1, 2].map(() => spawn(f, ['-n', '40', '127.0.0.1'], { stdio: 'ignore', windowsHide: true })) })
+    const n = await Promise.all([...images.map((image, i) => windowsByCommand(image, () => [runs[i][0].pid!])), windowsByName(images[0], () => [runs[0][0].pid!]), windowsByName(`gibtsnicht-${process.pid}.exe`, () => [])])
+    ok(n[0] === 1 && n[1] === 1, `ein weiteres Fenster, auch mit Hochkomma im Programmnamen (${n[0]}, ${n[1]})`)
+    ok(n[2] === 0 && n[3] === 0, `ohne PowerShell: Prozesse ohne Fenster (wie der Server für Claude) halten kein Update auf (${n[2]}), ohne Treffer ${n[3]}`)
+    await Promise.all(runs.flat().map(p => new Promise(r => { if (p.exitCode !== null) r(0); else { p.once('exit', r); p.kill() } })))
+    for (const f of images.map(i => join(dir, i))) for (let i = 0; i < 20 && existsSync(f); i++) try { rmSync(f, { force: true }) } catch { await new Promise(r => setTimeout(r, 100)) }
+  }
+
+  {
+    // tasklist /v: Was bei „kein Fenster" steht, hängt von der Sprache ab und wird am Systemprozess abgelesen
+    const row = (pid: number, title: string) => `"BoardLab.exe","${pid}","Console","1","9.000 K","Running","PC\\ich","0:00:01","${title}"`
+    const all = [row(11, 'BoardLab – Netzteil'), row(12, 'Nicht zutreffend'), row(13, 'a ""b""'), row(14, 'N/A'), ''].join('\r\n'), sys = (t: string) => `"System","4","Services","0","18 K","Unknown","${t}","1:00:00","${t}"\r\n`
+    ok(countWindows(all, sys('Nicht zutreffend'), []) === 3 && countWindows(all, sys('N/A'), [11]) === 2 && countWindows(all, sys('Nicht zutreffend'), [11, 13, 14]) === 0, 'ohne PowerShell zählt nur, was ein Fenster hat')
+    ok(countWindows(all, '', [11]) === 3 && countWindows('INFORMATION: Es werden keine Aufgaben ausgeführt.', sys('N/A'), []) === 0, 'ist der Vergleichswert nicht lesbar, zählt jeder Prozess')
+  }
+
+  console.log('Fristen')
+  setFlagsFromString('--expose-gc')
+  const gc = runInNewContext('gc') as () => void, outer = new AbortController()
+  let late = 0
+  within(400, outer.signal).addEventListener('abort', () => { late = Date.now() })
+  const tw = Date.now(), collect = setInterval(gc, 40)
+  await new Promise(r => setTimeout(r, 800)); clearInterval(collect)
+  ok(late - tw >= 390 && late - tw < 790, `Frist übersteht die Speicherbereinigung (${late ? late - tw + ' ms' : 'kam nie'})`)
+  const early = within(5000, outer.signal)
+  outer.abort(new Error('Nutzer'))
+  ok(early.aborted && (early.reason as Error).message === 'Nutzer' && within(5000, outer.signal).aborted, 'Abbruch von außen wirkt sofort')
 
   ok(seen.storeAuth.every(a => a === ''),`in keinem der ${seen.storeAuth.length} Abrufe ging der Schlüssel an den Dateispeicher`)
   ok(readdirSync(dir).every(f => f.startsWith(FILE)), 'im Update-Ordner liegt nur der aktuelle Installer')

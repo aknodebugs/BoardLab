@@ -2,13 +2,30 @@
 // scheitert (dann ist das Ergebnis unbekannt, nicht schlecht).
 import type { Manifold } from 'manifold-3d'
 import type { Board, Vec2 } from '../model'
-import { distToSegment, pointInPoly } from '../geom'
+import { distToSegment, padOutline, pointInPoly } from '../geom'
 import { boxCorners, distToBox, pcbScrew, type PartBox } from './derive'
 import { FANS, INSERT_EXTRA, SCREWS } from './tables'
 import type { CaseBuild, CaseMesh, CasePart } from './build'
 
 export type CheckLevel = 'ok' | 'warn' | 'error' | 'unknown'
-export interface CaseCheck { id: string; level: CheckLevel; title: string; detail: string; refs?: string[] }
+/** origin: woher Grenzwert und Verfahren der Prüfung kommen */
+export interface CaseCheck { id: string; level: CheckLevel; title: string; detail: string; refs?: string[]; origin?: string }
+
+/** Herkunft der Prüfungen: gerechnet am Körpermodell, Norm, Herstellerangabe oder Startwert für den Druck */
+export const CHECK_ORIGIN: Record<string, string> = {
+  solid: 'gerechnet: jede Netzkante genau zweimal, in entgegengesetzter Richtung',
+  clear: 'gerechnet am Körpermodell; Bauteile als Quader aus Footprint und Höhe (Höhe aus Datenblatt oder Bauform geschätzt); 0,2 mm = eine Druckschicht, Startwert',
+  fan: 'gerechnet; Rahmenmaß und Bautiefe der hinterlegten Lüfter (Datenblätter, siehe Wärme im Gehäuse)',
+  pcbfit: 'gerechnet am Körpermodell',
+  colfloor: 'Länge des Einsatzes laut Hersteller; Tasche 1 mm und Restboden 0,8 mm sind Startwerte',
+  hold: 'Richtwert: mindestens zwei Befestigungspunkte',
+  wall: 'Startwerte für 0,4-mm-Düse (Wand 1,2 mm, Boden 0,8 mm); Wand um den Einsatz laut Hersteller',
+  print: 'Richtwert: Überhänge flacher als 45° und lange Brücken brauchen Stützen',
+  hole: 'Durchgangsloch nach ISO 273, Reihe fein',
+  head: 'Kopfdurchmesser nach ISO 4762 plus 0,3 mm; Kupfer der Außenlagen einschließlich Flächen',
+  screw: 'Normlängen ISO 4762; Einschraubtiefe laut Einsatz bzw. Richtwert 2 × d bei gewindeformenden Schrauben',
+  open: 'gerechnet: Querschnitt des Steckers in der Wand gegen den Ausschnitt',
+}
 
 /** Mindestmaße für FDM (Startwerte): Wand 1,2 mm (≈ 3 Linien), Boden/Decke 0,8 mm (4 Schichten) */
 export const MIN_WALL = 1.2, MIN_FLOOR = 0.8
@@ -34,7 +51,8 @@ export function printTransform(print: CasePart['print']): (x: number, y: number,
 }
 
 /** Überhänge in Drucklage: waagerechte Unterseiten (Brücken) und schräge Unterseiten flacher als 45° */
-export function overhangs(part: CasePart): { bridge: number; slope: number } {
+/** ignoreTo: waagrechte Flächen bis zu dieser Höhe über dem Bett nicht zählen (Grund vertiefter Schrift, nur strichbreit) */
+export function overhangs(part: CasePart, ignoreTo = 0): { bridge: number; slope: number } {
   const f = printTransform(part.print), p = part.mesh.position, ix = part.mesh.index
   const pts: [number, number, number][] = []
   let zmin = Infinity
@@ -48,25 +66,39 @@ export function overhangs(part: CasePart): { bridge: number; slope: number } {
     const cz = nz / len
     if (cz > -0.72) continue
     if (Math.min(a[2], b[2], c[2]) < zmin + 0.25) continue // liegt auf dem Bett
-    if (cz < -0.98) bridge += len / 2; else slope += len / 2
+    if (cz < -0.98) { if (Math.max(a[2], b[2], c[2]) > zmin + ignoreTo) bridge += len / 2 } else slope += len / 2
   }
   return { bridge, slope }
 }
 
-/** Kupfer einer Seite im Kreis um einen Punkt (Platinen-Koordinaten) */
-function copperNear(board: Board, at: Vec2, r: number, side: 'top' | 'bottom', skipRef?: string) {
+/** Abstand eines Punkts zu einer Fläche; 0 = liegt darin */
+const distPoly = (at: Vec2, poly: Vec2[]) => pointInPoly(at.x, at.y, poly) ? 0 : distLoop(at, poly)
+/** Reicht das Kupfer einer Fläche (mit Aussparungen) näher als r an den Punkt? */
+function zoneNear(z: Board['zones'][number], at: Vec2, r: number): boolean {
+  return z.polys.some((p, i) => {
+    if (p.length < 3) return false
+    const hs = z.holes?.[i] ?? [], hole = hs.find(h => h.length >= 3 && pointInPoly(at.x, at.y, h))
+    // Punkt in einer Aussparung: nächstes Kupfer ist deren Rand; sonst Rand der Fläche (0, wenn der Punkt darauf liegt)
+    return (hole ? distLoop(at, hole) : distPoly(at, p)) < r
+  })
+}
+/** Kupfer einer Seite im Kreis um einen Punkt (Platinen-Koordinaten): Pads, Vias, Leiterbahnen und Kupferflächen. Kupfer im
+ *  Netz des Befestigungslochs selbst zählt nicht: Die Schraube liegt ohnehin auf diesem Netz. */
+export function copperNear(board: Board, at: Vec2, r: number, side: 'top' | 'bottom', skipRef?: string) {
   const pre = side === 'top' ? 'F.' : 'B.', cu = side === 'top' ? board.copperLayers[0] : board.copperLayers[board.copperLayers.length - 1]
   const out: { what: string; net: string; exposed: boolean }[] = []
+  const own = new Set(board.footprints.flatMap(f => f.pads).filter(p => p.net > 0 && p.type === 'thru' && Math.hypot(p.at.x - at.x, p.at.y - at.y) < 0.05).map(p => p.net))
   for (const f of board.footprints) {
     if (f.ref && f.ref === skipRef) continue
     for (const p of f.pads) {
       if (Math.hypot(p.at.x - at.x, p.at.y - at.y) < 0.05) continue // das Befestigungsloch selbst
       if (!p.layers.some(l => l === cu || l === '*.Cu' || (l.startsWith(pre) && l.endsWith('.Cu')))) continue
-      if (Math.hypot(p.at.x - at.x, p.at.y - at.y) - Math.max(p.size.x, p.size.y) / 2 < r) out.push({ what: `Pad ${f.ref}.${p.num}`, net: board.nets[p.net] ?? '', exposed: true })
+      if (!own.has(p.net) && distPoly(at, padOutline(p)) < r) out.push({ what: `Pad ${f.ref}.${p.num}`, net: board.nets[p.net] ?? '', exposed: true })
     }
   }
-  for (const v of board.vias) if (Math.hypot(v.at.x - at.x, v.at.y - at.y) - v.d / 2 < r) out.push({ what: 'Via', net: board.nets[v.net] ?? '', exposed: side === 'top' ? v.tentTop === false : v.tentBottom === false })
-  for (const t of board.tracks) if (t.layer === cu && distToSegment(at, t.a, t.b) - t.w / 2 < r) out.push({ what: 'Leiterbahn', net: board.nets[t.net] ?? '', exposed: false })
+  for (const v of board.vias) if (!own.has(v.net) && Math.hypot(v.at.x - at.x, v.at.y - at.y) - v.d / 2 < r) out.push({ what: 'Via', net: board.nets[v.net] ?? '', exposed: side === 'top' ? v.tentTop === false : v.tentBottom === false })
+  for (const t of board.tracks) if (t.layer === cu && !own.has(t.net) && distToSegment(at, t.a, t.b) - t.w / 2 < r) out.push({ what: 'Leiterbahn', net: board.nets[t.net] ?? '', exposed: false })
+  for (const z of board.zones) if (z.layer === cu && !own.has(z.net) && zoneNear(z, at, r)) out.push({ what: 'Kupferfläche', net: board.nets[z.net] ?? '', exposed: false })
   return out
 }
 
@@ -74,8 +106,8 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
   const out: CaseCheck[] = []
   const w = b.wasm, d = b.derived, L = d.levels
   const run = (id: string, title: string, fn: () => Omit<CaseCheck, 'id' | 'title'> | Omit<CaseCheck, 'id' | 'title'>[]) => {
-    try { const r = fn(); for (const x of Array.isArray(r) ? r : [r]) out.push({ id, title, ...x }) }
-    catch (e) { out.push({ id, title, level: 'unknown', detail: 'konnte nicht prüfen: ' + (e as Error).message }) }
+    try { const r = fn(); for (const x of Array.isArray(r) ? r : [r]) out.push({ id, title, origin: CHECK_ORIGIN[id], ...x }) }
+    catch (e) { out.push({ id, title, origin: CHECK_ORIGIN[id], level: 'unknown', detail: 'konnte nicht prüfen: ' + (e as Error).message }) }
   }
   const fmt = (v: number, n = 2) => v.toLocaleString('de-DE', { maximumFractionDigits: n })
 
@@ -99,19 +131,26 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
         if (inter > 1e-3) { hits.push(`${x.ref} ↔ ${s.name} (${fmt(inter, 1)} mm³)`); refsHit.push(x.ref); continue }
         const g = bs.minGap(s.m, 1)
         if (g < minGap) minGap = g
-        if (g < 0.2) { tight.push(`${x.ref} ↔ ${s.name} ${fmt(g)} mm`); refsTight.push(x.ref) }
+        if (g < 0.2 - 1e-6) { tight.push(`${x.ref} ↔ ${s.name} ${fmt(g)} mm`); refsTight.push(x.ref) }
       }
     }
     const res: Omit<CaseCheck, 'id' | 'title'>[] = []
     if (hits.length) res.push({ level: 'error', detail: `Kollision: ${hits.slice(0, 8).join('; ')}${hits.length > 8 ? ' …' : ''}`, refs: [...new Set(refsHit)] })
     if (tight.length) res.push({ level: 'warn', detail: `knapp (< 0,2 mm): ${tight.slice(0, 8).join('; ')}`, refs: [...new Set(refsTight)] })
+    if (!d.boxes.length) return { level: 'unknown', detail: 'konnte nicht prüfen: keine Bauteilkörper bekannt' }
     if (!res.length) res.push({ level: 'ok', detail: `${d.boxes.length} Bauteilkörper frei, kleinster Abstand ${Number.isFinite(minGap) ? fmt(Math.min(minGap, 1)) + (minGap >= 1 ? '+' : '') : '–'} mm (Bauteile als Quader aus Footprint und Höhe)` })
     return res
   })
   // 2b. Lüfterkörper (Bautiefe je Baugröße) innen gegen Platine, Bauteile, Dome und Säulen
   if (b.s.fan?.on) run('fan', 'Lüfter hat innen Platz', () => {
     const fan = b.s.fan!
-    if (fan.mount === 'outside') return { level: 'ok', detail: `Lüfter ${fan.size} mm außen aufgesetzt – belegt keinen Innenraum. Hinweis: außen braucht er ein Schutzgitter und eigene Schrauben/Muttern.` }
+    if (fan.mount === 'outside') {
+      const { w: bw, d: bd, h: bh } = b.size, [fu, fv] = fan.face === 'top' || fan.face === 'bottom' ? [bw, bd] : fan.face === 'front' || fan.face === 'back' ? [bw, bh] : [bd, bh]
+      const over = Math.max(Math.abs(fan.u) + fan.size / 2 - fu / 2, Math.abs(fan.v) + fan.size / 2 - fv / 2)
+      return over > 1e-6
+        ? { level: 'error', detail: `Lüfter ${fan.size} mm steht außen ${fmt(over, 1)} mm über die Fläche ${fmt(fu, 0)} × ${fmt(fv, 0)} mm hinaus – kleinere Baugröße, verschieben oder andere Fläche.` }
+        : { level: 'ok', detail: `Lüfter ${fan.size} mm außen aufgesetzt, Rahmen passt auf die Fläche und belegt keinen Innenraum. Hinweis: außen braucht er ein Schutzgitter und eigene Schrauben/Muttern.` }
+    }
     const body = b.solids.fan
     if (!body) return { level: 'unknown', detail: 'konnte nicht prüfen: Lüfterbaugröße unbekannt' }
     const hits: string[] = [], refs: string[] = []
@@ -148,6 +187,10 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
   // 3. Platine wird gehalten
   run('hold', 'Platine wird gehalten', () => {
     const n = b.domes.length
+    const held = b.rests.filter(q => q.top).length
+    if (!n && b.rests.length >= 3) return held >= 2
+      ? { level: 'ok', detail: `Nicht verschraubt: ${b.rests.length} Auflagen am Rand tragen die Platine, ${held} Niederhalter im Deckel halten sie fest.` }
+      : { level: 'warn', detail: `Die Platine liegt auf ${b.rests.length} Auflagen am Rand, aber nur ${held} Niederhalter im Deckel halten sie nach oben.` }
     if (d.mount.mode === 'none') return { level: 'warn', detail: 'Ohne Befestigung eingestellt – die Platine liegt lose.' }
     if (!d.holes.length) return { level: 'warn', detail: 'Keine Befestigungslöcher gefunden (MountingHole/H1 …) – Platine liegt lose. Löcher im Layout setzen.' }
     if (n < 2) return { level: 'warn', detail: `Nur ${n} Dom aktiv – mindestens zwei, besser drei oder vier Befestigungspunkte.` }
@@ -172,17 +215,18 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
   })
 
   // 5. Druckbarkeit grob
+  const engraved = Math.max(0, b.s.labels.on ? b.s.labels.depth : 0, ...b.s.texts.filter(t => t.face === 'top' && t.mode === 'engraved').map(t => t.depth)) + 0.05
   run('print', 'Druckbarkeit (Überhänge grob)', () => b.parts.map(p => {
-    const o = overhangs(p)
+    const o = overhangs(p, p.withLid && p.print === 'flip' ? engraved : 0)
     // Schalen: waagrechte Unterseiten sind meist Brücken zwischen Wänden (bis 400 mm² unkritisch). Kleine Drehteile und
     // Einlagen (Lichtleiter, Tastenkappe, Schrift) haben keine zweite Auflage: jede nach unten zeigende Fläche hängt dort
     // frei (Ring, Kragen) – schon wenige mm² brauchen Stützen.
-    const small = /^(pipe|cap|text):/.test(p.id)
+    const small = /^(pipe|cap|text):|^labels$/.test(p.id)
     const level = small ? (o.slope + o.bridge > 1 ? 'warn' : 'ok') : o.slope > 15 || o.bridge > 400 ? 'warn' : 'ok'
     return { level, detail: `${p.name} (${p.print === 'flip' ? 'umgedreht' : p.print === 'side' ? 'auf der Seite' : 'aufrecht'}): ${small ? 'frei hängende Unterseiten' : 'Brücken'} ${fmt(o.bridge, 0)} mm², schräge Überhänge < 45° ${fmt(o.slope, 0)} mm²${level === 'warn' ? ' – Stützen nötig oder Merkmal ändern' : ''}` } as const
   }))
   const raisedTop = b.s.texts.filter(t => t.face === 'top' && t.mode === 'raised')
-  if (raisedTop.length) out.push({ id: 'print', title: 'Druckbarkeit (Überhänge grob)', level: 'warn', detail: `Erhabene Schrift auf der Deckeloberseite (${raisedTop.map(t => t.text).join(', ')}): der Deckel liegt beim Druck mit der Oberseite auf dem Bett – vertieft oder als Einlage wählen.` })
+  if (raisedTop.length) out.push({ id: 'print', origin: CHECK_ORIGIN.print, title: 'Druckbarkeit (Überhänge grob)', level: 'warn', detail: `Erhabene Schrift auf der Deckeloberseite (${raisedTop.map(t => t.text).join(', ')}): der Deckel liegt beim Druck mit der Oberseite auf dem Bett – vertieft oder als Einlage wählen.` })
 
   // 6. Befestigung: Loch, Schraubenkopf, Dom, Länge
   if (d.mount.mode !== 'none') {
@@ -205,9 +249,9 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
         if (nearB.length) res.push({ level: 'error', detail: `${name}: Dom (Ø ${fmt(d.mount.domeR * 2)} mm) trifft Bauteile unten: ${nearB.map(x => x.ref).join(', ')}`, refs: nearB.map(x => x.ref) })
         const exT = cuT.filter(x => x.exposed), exB = cuB.filter(x => x.exposed)
         if (exT.length || exB.length) res.push({ level: 'warn', detail: `${name}: blankes Kupfer unter ${exT.length ? 'Schraubenkopf' : 'Domauflage'} (${[...exT, ...exB].map(x => x.what).slice(0, 4).join(', ')}${nets([...exT, ...exB]) ? '; Netz ' + nets([...exT, ...exB]) : ''}) – Kurzschluss über die Schraube möglich` })
-        else if (cuT.length || cuB.length) res.push({ level: 'warn', detail: `${name}: Leiterbahn/Kupfer unter Lötstopplack im Auflagebereich (${nets([...cuT, ...cuB]) || 'ohne Netz'}) – Lack isoliert nur bedingt, Abstand vergrößern` })
+        else if (cuT.length || cuB.length) res.push({ level: 'warn', detail: `${name}: Leiterbahn/Kupfer unter Lötstopplack im Auflagebereich (${nets([...cuT, ...cuB]) || 'ohne Netz'}) – ${cuT.length ? 'unter dem Schraubenkopf' : 'auf dem Dom'}; Lack isoliert nur bedingt, Abstand vergrößern oder Fläche dort aussparen` })
       }
-      return res.length ? res : { level: 'ok', detail: `Kopf Ø ${fmt(SCREWS[d.mount.thread].head)} mm oben, Dom Ø ${fmt(d.mount.domeR * 2)} mm unten: kein Bauteil, kein Kupfer` }
+      return res.length ? res : { level: 'ok', detail: `Kopf Ø ${fmt(SCREWS[d.mount.thread].head)} mm oben, Dom Ø ${fmt(d.mount.domeR * 2)} mm unten: kein Bauteil, kein fremdes Kupfer (Pads, Vias, Leiterbahnen, Flächen)` }
     })
     run('screw', 'Schraubenlänge', () => {
       const sc = pcbScrew(d, b.domes.length)
@@ -223,7 +267,7 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
     const res: Omit<CaseCheck, 'id' | 'title'>[] = []
     for (const o of d.openings.filter(x => x.on && x.kind === 'side')) {
       const x = d.boxes.find(q => q.ref === o.ref)
-      if (!x || !o.t || !o.width) continue
+      if (!x || !o.t || !o.width) { res.push({ level: 'unknown', detail: `${o.ref}: konnte nicht prüfen, Maße des Steckers fehlen`, refs: [o.ref] }); continue }
       // Stecker-Querschnitt dort, wo er in der Wand steckt: Quader (Ebene) auf den Wandstreifen [Innenseite, Außenseite]
       // längs n beschnitten und auf die Wandrichtung t projiziert. Reicht der Stecker nicht bis zur Wand, zählt seine
       // ganze Stirnfläche (sie muss durch die Öffnung erreichbar sein).

@@ -3,6 +3,8 @@
 // Gespeichert wird im Benutzerordner, nicht im Programm: Ein Update ersetzt nur das Grundwissen-Paket, alles Eigene,
 // Korrekturen und Gelerntes (Fragen-Anker) bleiben erhalten.
 import { createHash } from 'node:crypto'
+import { within } from '../net/timeLimit'
+import { localFetch } from './local'
 
 export type Source = 'grund' | 'hilfe' | 'eigen' | 'korrektur'
 export interface Chunk {
@@ -121,13 +123,13 @@ export const cosine = (a: number[], b: number[]) => {
 // ---------- Einbettung (Ollama) ----------
 export type Embedder = (texts: string[], kind: 'doc' | 'query') => Promise<number[][]>
 export const EMBED_MODEL = 'nomic-embed-text'
-/** nomic-embed-text erwartet Vorsilben für Dokumente und Suchanfragen */
-export function ollamaEmbedder(base: string, model = EMBED_MODEL, f: typeof fetch = fetch, signal?: AbortSignal): Embedder {
+/** nomic-embed-text erwartet Vorsilben für Dokumente und Suchanfragen. ms: Zeitgrenze je Anfrage (höchstens 16 Texte) */
+export function ollamaEmbedder(base: string, model = EMBED_MODEL, f: typeof fetch = fetch, signal?: AbortSignal, ms = 180000): Embedder {
   return async (texts, kind) => {
     const out: number[][] = []
     for (let i = 0; i < texts.length; i += 16) {
       const input = texts.slice(i, i + 16).map(t => (/nomic/.test(model) ? (kind === 'doc' ? 'search_document: ' : 'search_query: ') : '') + t.slice(0, 6000))
-      const r = await f(base + '/api/embed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, input, keep_alive: '10m' }), ...(signal ? { signal } : {}) })
+      const r = await localFetch(f, base + '/api/embed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, input, keep_alive: '10m' }), signal: within(ms, signal) })
       if (!r.ok) throw new Error(`Einbettung mit ${model} fehlgeschlagen (${r.status}): ${(await r.text().catch(() => '')).slice(0, 200)}`)
       const j = await r.json() as { embeddings?: number[][] }
       if (!j.embeddings?.length) throw new Error(`${model} lieferte keine Vektoren.`)
@@ -208,9 +210,13 @@ export class Knowledge {
   freshSince(at: string | undefined, source: Source = 'grund') { return Object.entries(this.st.docs).filter(([, d]) => d.source === source && (!at || d.at > at)).map(([id]) => id) }
   remove(doc: string) { this.st.chunks = this.st.chunks.filter(c => c.doc !== doc); delete this.st.docs[doc]; this.dirty() }
 
-  /** Abschnitte ohne passende Vektoren nachrechnen. full = alle neu (anderes Modell, „komplett"). */
+  /** Abschnitte ohne Vektoren nachrechnen. full = alle neu („komplett"). */
   async embed(e: Embedder, model: string, onProgress?: (done: number, total: number) => void, full = false, signal?: AbortSignal) {
-    if (this.st.embedModel !== model) { full = true; this.st.embedModel = model }
+    if (this.st.embedModel !== model) {
+      // Vektoren zweier Modelle passen nicht zusammen: erst alle alten weg – nach einem Abbruch fehlen sie nur und werden nachgerechnet
+      for (const c of this.st.chunks) { delete c.vec; for (const a of c.anchors ?? []) delete a.vec }
+      this.st.embedModel = model
+    }
     const todo = this.st.chunks.filter(c => full || !c.vec)
     for (let i = 0; i < todo.length; i += 16) {
       if (signal?.aborted) return
@@ -219,7 +225,7 @@ export class Knowledge {
       part.forEach((c, k) => { c.vec = vs[k] })
       onProgress?.(Math.min(i + 16, todo.length), todo.length)
     }
-    // Anker ohne Vektor (oder mit altem Modell) nachrechnen
+    // Anker ohne Vektor nachrechnen
     const anchors = this.st.chunks.flatMap(c => (c.anchors ?? []).filter(a => full || !a.vec))
     for (let i = 0; i < anchors.length; i += 16) {
       if (signal?.aborted) return
@@ -248,7 +254,9 @@ export class Knowledge {
       const l = maxL > 0 ? lex[i] / maxL : 0, s = semOn && maxS > mean ? Math.max(0, (sem[i] - mean) / (maxS - mean)) : 0
       return { chunk, lex: lex[i], sem: sem[i], score: semOn ? 0.55 * l + 0.45 * s : l }
     })
-    return hits.filter(h => (h.lex > 0.5 || h.sem > 0.55) && (!only || only.includes(h.chunk.source))).sort((a, b) => b.score - a.score).slice(0, k)
+    // Untergrenze gegen Allerweltswörter; bei wenigen Abschnitten sind die Werte der Wortsuche von sich aus klein
+    const least = Math.min(0.5, 0.15 * Math.log(1 + cs.length))
+    return hits.filter(h => (h.lex > least || h.sem > 0.55) && (!only || only.includes(h.chunk.source))).sort((a, b) => b.score - a.score).slice(0, k)
   }
 
   /** Frage als Anker an einen Abschnitt hängen (Gelerntes; übersteht Updates des Abschnitts). */
@@ -286,7 +294,15 @@ export function quizOk(answer: string, expect: string[][]): boolean {
   // Formelschreibweise (LaTeX) und Bindestriche zwischen Zahl und Einheit („100-nF“) wie Fließtext behandeln
   const plain = answer.replace(/\\text\{([^}]*)\}/g, '$1').replace(/\{,\}/g, ',').replace(/\\[,;! ]/g, ' ').replace(/\\(times|cdot)/g, '·').replace(/\$/g, '').replace(/(\d)-(?=[A-Za-zµΩ])/g, '$1 ')
   const a = fold(plain).replace(/\s+/g, ' ').replace(/(\d) (?=[a-z])/g, '$1')
-  return expect.every(g => g.some(x => { const f = fold(x).replace(/(\d) (?=[a-z])/g, '$1'); return a.includes(f) }))
+  return expect.every(g => g.some(x => hasTerm(a, fold(x).replace(/(\d) (?=[a-z])/g, '$1'))))
+}
+/** Kommt der Begriff vor? Wörter auch als Teil („abblockkondensator"), Zahlen nur ganz: „1a" steckt nicht in „11a" oder „0,1a", „10" nicht in „100". */
+function hasTerm(text: string, term: string): boolean {
+  for (let i = text.indexOf(term); i >= 0; i = text.indexOf(term, i + 1)) {
+    const before = /^\d/.test(term) && /\d[.,]?$/.test(text.slice(Math.max(0, i - 2), i)), after = /\d$/.test(term) && /^[.,]?\d/.test(text.slice(i + term.length))
+    if (!before && !after) return true
+  }
+  return false
 }
 
 // ---------- Entscheidungen ----------

@@ -11,7 +11,7 @@ import { addNet, addPour, boardOnlyRefs, flipFootprint, newPour, nextRef, placeF
 import { exportDsn } from '../src/core/export/dsn'
 import { autoRouteNet, buildRouteGrid } from '../src/core/edit/pathfind'
 import { checkLayout } from '../src/core/edit/copper'
-import { angleOff, distToLoop, distToSegment, padPolygon, pointInPoly } from '../src/core/geom'
+import { angleOff, distToLoop, distToSegment, padOutline, pointInPoly } from '../src/core/geom'
 import { parseKicadFootprint, refPrefixFor } from '../src/core/library/kicadLib'
 import { classify } from '../src/core/packages'
 import { assemblyKind, orderCheck } from '../src/core/export/order'
@@ -111,7 +111,8 @@ console.log('Bestellampel')
     (gr_rect (start 0 0) (end 30 20) (stroke (width 0.1) (type default)) (fill none) (layer "Edge.Cuts")))`
   const good = importBoard('gut.kicad_pcb', new TextEncoder().encode(pcb('')))
   const g = orderCheck(good)
-  ok(g.level === 'ok' && !g.items.some(i => i.fix), '0603-Platine bleibt grün, kein Passermarken-Punkt')
+  // Ganz grün wird die Ampel erst mit geprüften Dateien und Bestand; hier zählt: kein Fehler, keine Warnung zum Layout
+  ok(!g.items.some(i => i.fix || i.level === 'stop' || i.level === 'warn'), `0603-Platine ohne Fehler und Warnung, kein Passermarken-Punkt (${g.items.map(i => i.id + ':' + i.level).join(', ')})`)
   const tiny = importBoard('klein.kicad_pcb', new TextEncoder().encode(pcb(c0201)))
   ok(fiducialNeed(tiny)[0]?.fine === false && !orderCheck(tiny).items.some(i => i.fix), '0201 (Pad-Mitten 0,64 mm) gilt nicht als Feinraster')
   const need = fiducialNeed(demo)
@@ -138,7 +139,7 @@ const fp1 = testPointFootprint(1)
   ok(ms < 1000, `Vorschlag in ${ms} ms`)
   ok(plan.spots.filter(s => s.stub).every(s => angleOff(s.stub![0], s.stub![1]) <= 0.5), 'Stichleitungen nur 0°/45°/90°')
   const net = idx('+3V3'), vias = demo.vias.filter(v => v.net === net), pads = demo.footprints.flatMap(f => f.pads.filter(p => p.net === net && p.type !== 'np_thru'))
-  const offPad = (q: Vec2, layer: string) => pads.every(p => { if (p.type !== 'thru' && !p.layers.includes(layer)) return true; const poly = padPolygon(p.at, p.size, p.rot, p.shape, p.rratio); return !pointInPoly(q.x, q.y, poly) && distToLoop(q, poly) >= 0.5 })
+  const offPad = (q: Vec2, layer: string) => pads.every(p => { if (p.type !== 'thru' && !p.layers.includes(layer)) return true; const poly = padOutline(p); return !pointInPoly(q.x, q.y, poly) && distToLoop(q, poly) >= 0.5 })
   ok(plan.spots.every(s => vias.every(v => Math.hypot(v.at.x - s.at.x, v.at.y - s.at.y) >= 0.5 + v.d / 2) && offPad(s.at, s.layer)), 'kein Platz auf einem eigenen Via oder Pad')
   ok(plan.ref === 'TP1' && nextRef(demo, 'FID') === 'FID1', 'nächste Bezeichner TP1 und FID1')
   const again = testPointPlan(demo, idx('+3V3'), { d: 1, side: 'auto' })
@@ -194,7 +195,7 @@ console.log('Bezeichner')
   ok(withTp2.footprints.some(f => f.ref === 'TP1') && nextRef(withTp2, 'TP') === 'TP2', 'applyTestPoint vergibt TP1 auf der leeren Demo')
   const b2 = { ...withTp2, footprints: withTp2.footprints.map(f => f.ref === 'TP1' ? { ...f, ref: 'TP2' } : f) }
   ok(nextRef(b2, 'TP') === 'TP3', 'Platine TP2 + Schaltplan TP1 → TP3')
-  ok(nextRef(demo, 'R') === 'R6', 'nextRef(demo, R) unverändert R6')
+  ok(nextRef(demo, 'R') === 'R10', 'nextRef(demo, R) = R10 nach R1…R9')
   ok(nextSchRef(emptySchematic(), 'TP', ['TP1']) === 'TP2', 'Schaltplan zählt Bauteile, die nur auf der Platine stehen')
   const only = boardOnlyRefs(applyTestPoint(demo, plan, fp1))
   ok(only.join() === 'TP1', `eingelesene Platine ohne Schaltplan: nur der Prüfpunkt ist gesperrt (${only.join()}), R1 usw. bleiben verknüpfbar`)
@@ -204,7 +205,8 @@ console.log('Bezeichner')
   const schFp = { ...onlyBoard.footprints[onlyBoard.footprints.length - 1], ref: 'TP2', role: undefined }
   const rb = { ...onlyBoard, footprints: [...onlyBoard.footprints, { ...schFp, at: { x: 165, y: 70 } }], schematic: s }
   const rp = renumberPlan(s)
-  const after = applyRenumber(rb, rp)
+  const area = { layer: '*', poly: [{ x: 1, y: 1 }, { x: 2, y: 1 }, { x: 2, y: 2 }] }, after = applyRenumber({ ...rb, pourCutouts: [{ ...area, part: 'TP2' }, { ...area, part: 'ANT9' }, area] }, rp)
+  ok(after.pourCutouts!.map(c => c.part ?? '-').join() === 'TP1,ANT9,-', 'der Sperrbereich eines Bauteils behält seinen Besitzer')
   const refs = after.footprints.map(f => f.ref).filter(Boolean)
   ok(rp.changes.some(c => c.from === 'TP2' && c.to === 'TP1') && new Set(refs).size === refs.length, 'nach dem Nummerieren sind alle Bezeichner eindeutig')
   ok(after.schematic!.symbols[0].ref === 'TP1' && after.footprints.some(f => f.ref === 'TP3' && f.role === 'test'), 'Schaltplan-Bauteil heißt TP1, der Prüfpunkt TP3')
@@ -280,7 +282,8 @@ console.log('Freiraum der Passermarke')
   ok(kp.items.length === 3 && kp.items.every(i => !pointInPoly(i.at.x, i.at.y, k.poly) && distToLoop(i.at, k.poly) >= 1), 'Marken halten Abstand zum Sperrbereich')
   const keep = (b: Board) => runDrc(b).violations.filter(v => v.kind === 'keepout')
   const kAfter = keep(fill(applyFiducials(kb, kp)))
-  ok(!kAfter.some(v => /FID/.test(v.text)) && kAfter.length === keep(kb).length, `keine neue Meldung „Sperrbereich" (vorher schon ${keep(kb).length} durch Bauteile der Demo)`)
+  ok(!kAfter.some(v => /FID/.test(v.text)) && kAfter.length === keep(fill(kb)).length, `keine neue Meldung „Sperrbereich" (vorher schon ${kAfter.length} durch Bauteile der Demo)`)
+  ok(keep(kb).some(v => /Flächen neu füllen/.test(v.text)) && !kAfter.some(v => /Flächen neu füllen/.test(v.text)), 'veraltete Füllung im Sperrbereich wird gemeldet und ist nach dem Füllen weg')
 
   // kleine Platine: zu wenig Platz
   let tiny = emptyBoard('x', 8, 8)

@@ -1,8 +1,12 @@
 // Entwurfsbewertung (scoreDesign):  npx tsx tests/score.ts
 import { importBoard } from '../src/core/importBoard'
 import { demoKicadPcb } from '../src/core/demo'
-import { scoreDesign, type DesignScore, byKind, withRefs, viaExemptNets, priceCause, ampelItems, scoreEmc, decapHint, PRICE_REF_QTY } from '../src/core/design/score'
+import { scoreDesign, type DesignScore, byKind, withRefs, viaExemptNets, priceCause, ampelItems, scoreEmc, decapHint, PRICE_REF_QTY, BLOCKED_FACTOR } from '../src/core/design/score'
 import type { Violation } from '../src/core/drc'
+import type { Board } from '../src/core/model'
+import { rulesOf } from '../src/core/rules'
+import { viaCurrent } from '../src/core/current/ampacity'
+import { outermost } from '../src/core/design/powerStage'
 import type { BoardPrice } from '../src/core/export/price'
 import type { OrderItem } from '../src/core/export/order'
 
@@ -25,7 +29,7 @@ show('Demo unverlegt', bare.s, bare.ms)
 console.log('Prüfungen')
 for (const [n, { s }] of [['verlegt', routed], ['unverlegt', bare]] as const) {
   ok(s.score >= 0 && s.score <= 100, `${n}: Punkte im Bereich 0..100 (${s.score})`)
-  ok(Math.abs(s.parts.reduce((a, p) => a + p.points, 0) - s.score) < 1e-6, `${n}: Teilpunkte ergeben die Summe`)
+  ok(Math.abs(s.parts.reduce((a, p) => a + p.points, 0) - s.sum) < 1e-6 && Math.abs(s.score - s.sum * (s.gates.every(g => g.ok) ? 1 : BLOCKED_FACTOR)) <= 0.051, `${n}: Teilpunkte ergeben die Summe, mit Sperre zählt die Hälfte (${s.sum} → ${s.score})`)
   ok(s.parts.reduce((a, p) => a + p.max, 0) === 100, `${n}: Höchstwerte ergeben 100`)
   ok(s.parts.every(p => p.points >= 0 && p.points <= p.max), `${n}: jeder Teil innerhalb seines Höchstwerts`)
   ok(s.hints.length > 0 && s.hints.length <= 8, `${n}: ${s.hints.length} Hinweise`)
@@ -37,7 +41,10 @@ ok(openGate(bare.s)?.ok === false && bare.s.facts.openConnections > 0, `unverleg
 ok(openGate(routed.s)?.ok === true && routed.s.facts.openConnections === 0, 'verlegt: keine offenen Verbindungen')
 ok(bare.s.grade === 'nicht fertig', 'unverlegt: nicht fertig')
 ok(/Offene Verbindungen/.test(bare.s.hints[0]) && /GND|\+3V3|VBUS/.test(bare.s.hints[0]), 'unverlegt: erster Hinweis nennt offene Netze')
-ok(routed.s.hints.some(h => /J1/.test(h)), 'verlegt: Hinweis nennt Bauteil (J1, USB-C-CC)')
+{ // ohne R6 fehlt der USB-C-Buchse der Abschlusswiderstand an CC1
+  const b = load(false), s = scoreDesign({ ...b, footprints: b.footprints.filter(f => f.ref !== 'R6') })
+  ok(s.hints.some(h => /J1/.test(h)) && !routed.s.hints.some(h => /J1.*CC/.test(h)), 'fehlender USB-C-Abschluss: Hinweis nennt J1')
+}
 ok(routed.s.facts.vias > 0 && routed.s.facts.trackLengthMm > 0 && bare.s.facts.trackLengthMm === 0, 'Vias und Bahnlänge gezählt')
 ok(routed.ms < 3000 && bare.ms < 3000, `schnell genug (${routed.ms} / ${bare.ms} ms)`)
 {
@@ -84,19 +91,24 @@ const part = (s: DesignScore, k: string) => s.parts.find(p => p.key === k)!
 }
 {
   // 4 Ampel ohne Zeilen, die schon Sperren oder Teilwertungen sind
-  const it = (level: OrderItem['level'], title: string): OrderItem => ({ level, title, detail: '' })
-  const items = [it('stop', 'Fertigungsdaten gesperrt'), it('stop', 'Regelprüfung: 3 Fehler'), it('warn', 'Regelprüfung: 2 Hinweise'), it('stop', 'U1: Pinbelegung weicht ab'), it('warn', '3 Bauteile ohne LCSC-Nummer'), it('warn', 'Leiterbahnen zu schmal für den Strom: VBUS'), it('stop', 'Bezeichner doppelt vergeben'), it('warn', 'SMD-Bauteile auf beiden Seiten')]
-  const kept = ampelItems(items, ['U1: Pinbelegung weicht ab']).map(i => i.title)
-  ok(kept.length === 2 && kept.includes('Bezeichner doppelt vergeben') && kept.includes('SMD-Bauteile auf beiden Seiten'), 'Ampel filtert Fertigungsdaten, Regelprüfung, Pinbelegung, LCSC, Strom: ' + kept.join(' | '))
+  const it = (level: OrderItem['level'], title: string, o: Partial<OrderItem> = {}): OrderItem => ({ level, title, detail: '', ...o })
+  const items = [it('stop', 'Fertigungsdaten gesperrt', { area: 'data' }), it('stop', 'Regelprüfung: 3 Fehler', { area: 'rules' }), it('stop', 'Umriss offen', { area: 'outline' }), it('warn', 'Regelprüfung: 2 Hinweise', { id: 'drc-warn' }), it('stop', 'U1: Pinbelegung weicht ab', { id: 'review-pinout', area: 'review' }),
+    it('stop', '3 Bauteile ohne LCSC-Nummer', { id: 'no-lcsc', area: 'numbers' }), it('warn', 'Leiterbahnen zu schmal für den Strom: VBUS', { id: 'weak-tracks', area: 'current' }), it('info', 'Nicht geprüft: Bestand', { id: 'unchecked' }),
+    it('stop', 'Bezeichner doppelt vergeben', { area: 'placement' }), it('warn', 'SMD-Bauteile auf beiden Seiten', { id: 'both-sides', area: 'placement' }), it('warn', 'Regeln unter der Fertigungsgrenze', { id: 'below-fab', area: 'rules' }), it('stop', 'USB-C ohne CC', { id: 'review-usb-cc', area: 'review' })]
+  const kept = ampelItems(items).map(i => i.title)
+  ok(kept.join('|') === 'Bezeichner doppelt vergeben|SMD-Bauteile auf beiden Seiten|Regeln unter der Fertigungsgrenze|USB-C ohne CC', 'Ampel filtert nach Bereich und Kennung: ' + kept.join(' | '))
+  ok(ampelItems(items.map(i => ({ ...i, title: 'anderer Text' }))).length === 4, 'anderer Wortlaut ändert die Auswahl nicht')
 }
 {
-  // 5 EMV übersprungen oder fehlgeschlagen: neutral, eigener Text
+  // 5 EMV übersprungen, fehlgeschlagen oder ohne Signalbahnen: keine Punkte, eigener Text
   const b = load(false)
   const skip = scoreEmc(b, 0, { maxTracks: 0 })
   const fail = scoreEmc(b, 0, { analyze: () => { throw new Error('Raster zu groß') } })
-  ok(skip.status === 'skipped' && skip.points === 5 && /nicht berechnet/.test(skip.detail), 'übersprungen: 5 Punkte – ' + skip.detail)
-  ok(fail.status === 'failed' && fail.points === 5 && /fehlgeschlagen/.test(fail.detail) && /Raster zu groß/.test(fail.detail), 'fehlgeschlagen: 5 Punkte – ' + fail.detail)
+  ok(skip.status === 'skipped' && skip.points === 0 && /nicht geprüft/.test(skip.detail) && skip.hints.length === 1, 'übersprungen: 0 Punkte – ' + skip.detail)
+  ok(fail.status === 'failed' && fail.points === 0 && fail.hints.length === 1 && /fehlgeschlagen/.test(fail.detail) && /Raster zu groß/.test(fail.detail), 'fehlgeschlagen: 0 Punkte – ' + fail.detail)
   ok(skip.detail !== fail.detail, 'unterschiedliche Texte je Fall')
+  const none = scoreEmc({ ...b, tracks: [] }, 0)
+  ok(none.status === 'none' && none.points === 0 && /nicht geprüft/.test(none.detail), 'ohne Signalbahnen: 0 Punkte – ' + none.detail)
   const real = scoreEmc(b, 0)
   ok(real.status === 'ok' && real.emc !== undefined, `berechnet: ${real.points.toFixed(1)} Punkte`)
 }
@@ -114,9 +126,48 @@ const part = (s: DesignScore, k: string) => s.parts.find(p => p.key === k)!
   ok(withRefs('R10 wird heiß', ['R1']) === 'R10 wird heiß (R1).', 'R1 wird bei Titel mit R10 angehängt')
   ok(withRefs('R1 wird heiß', ['R1']) === 'R1 wird heiß.', 'R1 im Titel nicht doppelt')
   const t = decapHint({ ref: 'U1', value: '', rail: '+3V3', pad: '1', at: { x: 0, y: 0 }, cap: 'C4', distance: 4.5, bulkOnly: false })
-  ok(/Ziel unter 3 mm/.test(t) && !/gut unter/.test(t), 'Abblock-Hinweis nennt das Ziel: ' + t)
-  const dists = [...routed.s.hints, ...bare.s.hints].map(h => h.match(/\(([\d,]+) mm, Ziel unter/)?.[1]).filter((x): x is string => !!x).map(x => +x.replace(',', '.'))
-  ok(dists.every(d => d > 4), `Abblock-Hinweise erst ab 4 mm (${dists.join(', ') || 'keine'})`)
+  ok(/höchstens 6 mm/.test(t), 'Abblock-Hinweis nennt die Grenze: ' + t)
+  const dists = [...routed.s.hints, ...bare.s.hints].map(h => h.match(/\(([\d,]+) mm [^)]*, höchstens/)?.[1]).filter((x): x is string => !!x).map(x => +x.replace(',', '.'))
+  ok(dists.every(d => d > 6), `Abblock-Hinweise erst über 6 mm (${dists.join(', ') || 'keine'})`)
+}
+
+{
+  // 7 Keine geschenkten Punkte, Sperren vor Punkten, Prüfabdeckung
+  const b0 = load(true)
+  const empty = scoreDesign({ ...b0, footprints: [], tracks: [], vias: [], zones: [], pours: [], nets: [''] })
+  ok(empty.score === 0 && empty.parts.every(p => p.points === 0) && empty.coverage.checked === 0 && empty.grade === 'nicht fertig', `leere Platine: ${empty.score} Punkte, ${empty.coverage.checked} geprüft, ${empty.grade}`)
+  ok(part(bare.s, 'drc').points < 3, `unverlegt: Regelprüfung schenkt nicht die halbe Punktzahl (${part(bare.s, 'drc').points}/20)`)
+  // ohne Strom: 0 von 5 und als nicht geprüft genannt
+  ok(part(routed.s, 'current').points === 0 && part(routed.s, 'current').open === 5 && /nicht geprüft/.test(part(routed.s, 'current').detail) && routed.s.coverage.checked === 95 && /Strombelastbarkeit/.test(routed.s.coverage.text), 'keine Stromangabe: 0/5, ' + routed.s.coverage.text)
+  ok(routed.s.hints.some(h => /Strom angegeben/.test(h)), 'Hinweis: Strom eintragen')
+  const nl = routed.s.gates.find(g => /Netzliste/.test(g.title))!
+  ok(nl.checked === false && routed.s.grade !== 'bestellfertig', 'ohne Schaltplan ist die Netzliste nicht geprüft und die Platine nicht „bestellfertig"')
+
+  // Strom angegeben: Netz mit Bahnen zählt, Netz ganz ohne Bahn ist nicht geprüft
+  const amps = (b: Board, c: Record<string, number>): Board => ({ ...b, rules: { ...rulesOf(b), netCurrent: c } })
+  const b = load(false), nets = [...new Set(b.tracks.map(t => t.net))].filter(n => n > 0 && b.footprints.flatMap(f => f.pads).filter(p => p.net === n).length > 1 && !b.vias.some(v => v.net === n))
+  const [n1, n2] = nets, name = (n: number) => b.nets[n]
+  const good = scoreDesign(amps(b, { [name(n1)]: 0.01 }))
+  ok(part(good, 'current').points === 5 && part(good, 'current').open === 0, 'Netz mit Strom und breiter Bahn: 5/5')
+  const area = amps({ ...b, tracks: b.tracks.filter(t => t.net !== n2) }, { [name(n1)]: 0.01, [name(n2)]: 0.01 }), half = scoreDesign(area)
+  ok(part(half, 'current').points <= 2.5 && part(half, 'current').open === 2.5 && /nicht geprüft/.test(part(half, 'current').detail) && half.facts.uncheckedCurrentNets === 1, 'Netz ohne Leiterbahn gilt nicht als tragfähig: ' + part(half, 'current').detail)
+
+  // Vias unter 1 A: Punktabzug, Hinweis, nicht bestellfertig – aber keine Sperre
+  const vn = nets[0], at = b.tracks.find(t => t.net === vn)!.a, v: Board = { ...b, vias: [...b.vias, { at: { ...at }, d: 0.3, drill: 0.1, net: vn }] }
+  const cap = viaCurrent(0.1), small = amps(v, { [name(vn)]: 0.9 }), sm = scoreDesign(small)
+  ok(cap < 0.9 && sm.facts.weakViaNets === 1 && part(sm, 'current').points === 0 && /zu schwachen Vias/.test(part(sm, 'current').detail) && sm.hints.some(h => /Via zu klein/.test(h)) && !sm.gates.some(g => /^Vias/.test(g.title)) && sm.grade !== 'bestellfertig', `Via mit ${cap.toFixed(2)} A bei 0,9 A: beanstandet`)
+  // gerechnete Stromverteilung geht vor der Abschätzung
+  const fl = scoreDesign(small, { flows: { nets: new Set([vn]), amps: new Map([[v.vias.length - 1, 0.05]]) } })
+  ok(fl.facts.weakViaNets === 0, 'mit gerechnetem Strom je Via (0,05 A): nicht beanstandet')
+
+  // Sperre schlägt Punkte: dieselbe Platine mit doppeltem Bezeichner ist gesperrt und liegt höchstens bei 50
+  const dup = load(false), two = dup.footprints.filter(f => f.ref && f.pads.length); two[1].ref = two[0].ref
+  const d = scoreDesign(dup)
+  ok(d.gates.some(g => !g.ok && g.title === 'Bestellampel ohne Sperre' && g.detail.includes(two[0].ref)) && d.grade === 'nicht fertig' && d.score <= 50 && d.sum > d.score, `doppelter Bezeichner sperrt: ${d.sum} → ${d.score} Punkte`)
+
+  // Leistungsteil: äußerster Kanal nach der Mitte seiner Pads, nicht nach der linken Kante (Einspeisung bei x = 0)
+  ok(outermost([0, 1], [[[-12, 0, -2, 1]], [[-11, 0, -9, 1]]], 0) === 1, 'links: schmales Pad bei −10 liegt weiter außen als breites mit Mitte −7')
+  ok(outermost([0, 1], [[[9, 0, 10, 1]], [[8, 0, 14, 1]]], 0) === 1 && outermost([0, 1], [[[5, 0, 6, 1], [11, 0, 12, 1]], [[7, 0, 8, 1]]], 0) === 0, 'rechts: Mitte aller Pads zählt')
 }
 
 console.log(failed ? `\n${failed} FEHLER` : '\nalle Prüfungen bestanden')

@@ -1,11 +1,14 @@
 // Lagenzahl wählen und im laufenden Projekt ändern (1, 2, 4, 6 Kupferlagen). Außenlagen bleiben F.Cu/B.Cu, Innenlagen
 // heißen In1.Cu … und werden nach jeder Änderung lückenlos neu nummeriert. Was auf wegfallenden Lagen liegt, wird
 // vorher gezählt und dann verschoben oder gelöscht; gelöschte Bahnen kann „Alle verlegen" neu ziehen.
-import type { Board, Pour, Vec2 } from '../model'
+import { viaLayers, viaSpan, type Board, type Pour, type Vec2, type Via } from '../model'
+import { arcPoints } from '../geom'
+import { checkLayout } from './copper'
 import { newPour } from './edit'
 import { boardPrice } from '../export/price'
+import { isEarthName, isGround, netLeaf } from '../netNames'
 import { refillZones } from './pour'
-import { buildRouteGrid, segmentFree } from './pathfind'
+import { buildRouteGrid, pathFree } from './pathfind'
 
 export const LAYER_CHOICES = [1, 2, 4, 6] as const
 export const OUTER_CU = 0.035, INNER_CU = 0.0175
@@ -49,7 +52,15 @@ export function guessPowerNet(b: Board): string {
   cand.sort((a, c) => (count.get(c.i) ?? 0) - (count.get(a.i) ?? 0))
   return cand[0]?.n ?? ''
 }
-export const guessGround = (b: Board) => b.nets.find(n => /^(GND|DGND|VSS|0V)$/i.test(n)) ?? b.nets.find(n => /GND/i.test(n)) ?? ''
+/** Masse für die Massefläche: nach der gemeinsamen Regel für Massenamen (netNames.ts), bei mehreren die mit den meisten Anschlüssen */
+export function guessGround(b: Board): string {
+  const count = new Map<number, number>()
+  for (const f of b.footprints) for (const p of f.pads) if (p.net > 0) count.set(p.net, (count.get(p.net) ?? 0) + 1)
+  const cand = b.nets.map((n, i) => ({ n, i })).filter(x => x.i > 0 && isGround(x.n) && !isEarthName(x.n))
+  const main = (n: string) => /^(GND|DGND|VSS|0V)$/.test(netLeaf(n)) ? 1 : 0
+  cand.sort((a, c) => (count.get(c.i) ?? 0) - (count.get(a.i) ?? 0) || main(c.n) - main(a.n))
+  return cand[0]?.n ?? ''
+}
 
 export interface LayerAdvice { n: number; reasons: string[] }
 /** Empfehlung aus Bauteilen von Platine und Schaltplan */
@@ -186,28 +197,52 @@ export function setLayerCount(b: Board, c: LayerChange): LayerResult {
   const orphans = b.tracks.filter(t => dead.has(t.layer))
   // Flächen: Füllungen werden neu berechnet. Flächen von Innenlagen sind Lagen-Flächen (GND/Versorgung) und fallen mit der
   // Lage weg – außer es ist ausdrücklich eine Ziellage gewählt; dann ziehen sie um, wenn dort keine des gleichen Netzes liegt
+  const mayPour = (l: string) => dispose === 'move' && (!isInner(l) || !!c.moveTo)
+  /** Netze, die eine Fläche verloren haben: was dadurch offen ist, wird unten zum Verlegen gemeldet */
+  const lost = new Set<number>()
   const pours: Pour[] = (b.pours ?? []).filter(p => !dead.has(p.layer)).map(p => ({ ...p, layer: ren(p.layer) }))
   for (const p of b.pours ?? []) if (dead.has(p.layer)) {
     const to = target(p.layer)
-    const may = dispose === 'move' && (!isInner(p.layer) || !!c.moveTo)
-    if (may && !pours.some(q => q.layer === to && q.net === p.net)) { moved++; pours.push({ ...p, layer: to }) } else deleted++
+    if (mayPour(p.layer) && !pours.some(q => q.layer === to && q.net === p.net)) { moved++; pours.push({ ...p, layer: to }) } else { deleted++; if (p.net > 0) lost.add(p.net) }
+  }
+  // Füllungen ohne Vorgabe (Import) auf wegfallenden Lagen genauso: Nach außen verschoben träfen sie dort unverändert auf
+  // Pads und Bahnen – deshalb ziehen sie nur als Fläche mit Vorgabe um, die unten passend zur neuen Lage gefüllt wird
+  for (const z of b.zones) if (dead.has(z.layer) && z.pour === undefined && !z.tear) {
+    const to = target(z.layer)
+    if (mayPour(z.layer) && !pours.some(q => q.layer === to && q.net === z.net)) { moved++; for (const p of z.polys) if (p.length >= 3) pours.push(newPour(b, to, z.net, p)) } else { deleted++; if (z.net > 0) lost.add(z.net) }
   }
   const mvItem = <T extends { layer: string }>(arr: T[]): T[] => arr.flatMap(g => !isCopper(g.layer) ? [g] : !dead.has(g.layer) ? [{ ...g, layer: ren(g.layer) }] : dispose === 'move' ? (moved++, [{ ...g, layer: target(g.layer) }]) : (deleted++, []))
   const graphics = mvItem(b.graphics), texts = mvItem(b.texts)
   const cutouts = (b.pourCutouts ?? []).flatMap(q => q.layer === '*' || !isCopper(q.layer) ? [q] : dead.has(q.layer) ? (dispose === 'move' ? [{ ...q, layer: target(q.layer) }] : []) : [{ ...q, layer: ren(q.layer) }])
   const toSet = plan.to
+  /** Lagen ohne Restring unter ihren neuen Namen */
+  const bareOf = (l?: string[]) => (l ?? []).filter(x => isCopper(x) && !dead.has(x)).map(ren)
   const footprints = b.footprints.map(f => ({
     ...f,
     pads: f.pads.map(p => {
       const rest = p.layers.filter(l => !isCopper(l))
-      if (p.type === 'thru' || p.type === 'np_thru') return { ...p, layers: [...toSet, ...rest] }
+      if (p.type === 'thru') {
+        // Lagen ohne Restring behalten ihn nicht: Neu nummeriert bleiben sie frei, neue Lagen bekommen einen Ring
+        const { bare, ...q } = p, no = bareOf(bare)
+        return { ...q, layers: [...toSet.filter(l => !no.includes(l)), ...rest], ...(no.length ? { bare: no } : {}) }
+      }
+      if (p.type === 'np_thru') return { ...p, layers: p.layers.some(isCopper) ? [...toSet, ...rest] : rest }
       const cu = p.layers.filter(isCopper).flatMap(l => dead.has(l) ? [target(l)] : [ren(l)])
       return { ...p, layers: [...new Set(cu), ...rest] }
     }),
     graphics: mvItem(f.graphics), texts: mvItem(f.texts)
   }))
-  const viasRemoved = toSet.length === 1 ? b.vias.length : 0
+  let viasRemoved = toSet.length === 1 ? b.vias.length : 0
   if (viasRemoved) for (const v of b.vias) if (v.net > 0) reroute.add(v.net)
+  const vias = viasRemoved ? [] : b.vias.flatMap((v): Via[] => {
+    const { span, bare, ...rest } = v, no = bareOf(bare), out: Via = { ...rest, ...(no.length ? { bare: no } : {}) }
+    if (!span) return [out]
+    // Sackloch oder verdecktes Via: reicht weiter durch seine bleibenden Lagen und dorthin, wo der Inhalt der wegfallenden
+    // hinzieht. Bleibt nur eine Lage, verbindet es nichts mehr und entfällt.
+    const at = viaLayers(v, b.copperLayers).flatMap(l => !dead.has(l) ? [ren(l)] : dispose === 'move' ? [target(l)] : []).map(l => toSet.indexOf(l)), lo = Math.min(...at), hi = Math.max(...at)
+    if (!at.length || lo === hi) { viasRemoved++; return [] }
+    return [{ ...out, ...viaSpan(toSet[lo], toSet[hi], toSet) }]
+  })
   const copperThickness: Record<string, number> = {}
   for (const l of toSet) {
     const old = Object.keys(map).find(o => map[o] === l)
@@ -219,9 +254,10 @@ export function setLayerCount(b: Board, c: LayerChange): LayerResult {
   } : s]))
   let out: Board = {
     ...b, copperLayers: toSet, copperThickness, tracks, pours, graphics, texts, footprints, sketches,
-    pourCutouts: cutouts, vias: viasRemoved ? [] : b.vias,
+    pourCutouts: cutouts,
+    vias,
     // Füllungen von Flächen werden unten neu berechnet; freie Kupferformen (Import, Teardrops) wandern mit
-    zones: b.zones.flatMap(z => z.pour !== undefined ? [] : !dead.has(z.layer) ? [{ ...z, layer: ren(z.layer) }] : dispose === 'move' && !z.tear ? [{ ...z, layer: target(z.layer) }] : []),
+    zones: b.zones.flatMap(z => z.pour !== undefined ? [] : !dead.has(z.layer) ? [{ ...z, layer: ren(z.layer) }] : []),
     edited: true,
     // ein gewählter Lagenaufbau gilt nur für seine Lagenzahl
     ...(toSet.length !== b.copperLayers.length ? { stackup: undefined } : {})
@@ -232,7 +268,7 @@ export function setLayerCount(b: Board, c: LayerChange): LayerResult {
     for (const t of orphans) byNet.set(t.net, [...(byNet.get(t.net) ?? []), t])
     for (const [net, ts] of byNet) {
       const g = buildRouteGrid(out, net, Math.max(...ts.map(t => t.w)))
-      const fits = ts.map(t => { const to = target(t.layer); return { t: { ...t, layer: to }, free: (t.m ? segmentFree(g, to, t.a, t.m) && segmentFree(g, to, t.m, t.b) : segmentFree(g, to, t.a, t.b)) } })
+      const fits = ts.map(t => { const to = target(t.layer); return { t: { ...t, layer: to }, free: pathFree(g, to, t.m ? arcPoints(t.a, t.m, t.b, 0.05) : [t.a, t.b]) } })
       if (fits.every(f => f.free)) { out = { ...out, tracks: [...out.tracks, ...fits.map(f => f.t)] }; moved += ts.length }
       else { deleted += ts.length; if (net > 0) reroute.add(net) }
     }
@@ -245,5 +281,6 @@ export function setLayerCount(b: Board, c: LayerChange): LayerResult {
     if (net > 0) out = { ...out, pours: [...(out.pours ?? []), newPour(out, l, net, loop)] }
   })
   if (out.pours?.length) out = refillZones(out).board
+  if (lost.size) for (const a of checkLayout(out).airwires) if (lost.has(a.net)) reroute.add(a.net)
   return { ok: true, board: out, reroute: [...reroute], moved, deleted, viasRemoved, map }
 }

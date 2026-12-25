@@ -159,7 +159,7 @@ const mini = sortimentPrices(jlcJson('2026-12-10T05:00:00.000Z', [
   ok(heard === 1, 'nach dem Schließen (Abmeldung) keine Meldung mehr')
   // Quelltextprüfung: jemand muss die Meldung auch senden – der Reiter LCSC nach „Jetzt aktualisieren"
   const src = (p: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'renderer', 'src', p), 'utf8')
-  const online = src('onlinePanel.tsx'), panels = src('panels.tsx')
+  const online = src('onlinePanel.tsx'), panels = src('bomPanel.tsx')
   ok(/if \(refresh\) announceSortiment\(window\)/.test(online), 'Reiter LCSC meldet ein neu geholtes Sortiment (announceSortiment nach ?refresh=1)')
   ok(/onSortiment\(window,/.test(panels), 'Stückliste hört auf die Meldung')
 }
@@ -265,7 +265,7 @@ const mini = sortimentPrices(jlcJson('2026-12-10T05:00:00.000Z', [
   }
   ok(!bad, `jede Nummer ohne Preis in genau einer Hinweisliste (128 Lagen)${bad ? ': ' + bad : ''}`)
   // Quelltextprüfung: die Stückliste nimmt Listen und Antworten aus diesen Funktionen, nicht aus eigenen Mengenfiltern
-  const panels = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'renderer', 'src', 'panels.tsx'), 'utf8')
+  const panels = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'renderer', 'src', 'bomPanel.tsx'), 'utf8')
   ok(/priceGaps\(price, answers\.noData\)/.test(panels) && /fetchOnlinePrices\(codes, answers, /.test(panels) && /gapReason\(l, answers/.test(panels) && !/notAtLcsc\.has\(/.test(panels), 'Stückliste: Hinweislisten aus priceGaps, Abfrage über fetchOnlinePrices (darin noteLcscAnswer), Grund je Position aus gapReason')
 }
 
@@ -375,7 +375,7 @@ const mini = sortimentPrices(jlcJson('2026-12-10T05:00:00.000Z', [
 {
   console.log('Ursachen fehlender Preise')
   const fp = (ref: string, value: string, props: Record<string, string>, extra: Partial<Footprint> = {}) =>
-    ({ ref, value, lib: 'EasyEDA:SOT-23-5', props, pads: [{ num: '1', type: 'smd', net: 0 }], ...extra }) as unknown as Footprint
+    ({ ref, value, lib: 'EasyEDA:SOT-23-5', props, pads: [{ num: '1', type: 'smd', net: 0, layers: ['F.Cu'] }], ...extra }) as unknown as Footprint
   const board = { footprints: [
     fp('U1', 'TLV62568DBVR', { LCSC: 'C163219', 'JLCPCB Part Class': 'Extended Part' }),
     fp('U2', 'TLV62568', { LCSC: 'C163219', 'JLCPCB Part Class': 'Extended Part' }),

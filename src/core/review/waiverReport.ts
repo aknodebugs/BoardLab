@@ -4,6 +4,7 @@
 // Bauteilprüfung), reicht sie als `check` mit; ohne diese Liste bleiben solche Freigaben unbeurteilt („aktiv").
 import type { Board } from '../model'
 import { drcAll, drcWaivable, runDrc } from '../drc'
+import { dfmReport } from '../dfm/findings'
 import { designReviewSplit, reviewWaivable } from './review'
 import { orderCheck, orderWaivable } from '../export/order'
 import { buildNetlist } from '../schematic/schematic'
@@ -32,7 +33,9 @@ export function ercIssues(board: Board) {
 /** Alle offenen Warnungen, die sich freigeben lassen (Regelprüfung, Entwurfsprüfung, Schaltplanprüfung, Bestellampel), mit Schlüssel */
 export function openWarnings(board: Board): (Waivable & { key: string })[] {
   const all: Waivable[] = []
-  for (const v of runDrc(board).violations) all.push(drcWaivable(v))
+  const drc = runDrc(board)
+  for (const v of drc.violations) all.push(drcWaivable(v))
+  for (const f of dfmReport(board, drc).warnings) all.push(...f.waive)
   for (const f of designReviewSplit(board).open) all.push(reviewWaivable(f))
   for (const i of splitWaived(ercIssues(board), board.waivers, ercWaivable).open) all.push(ercWaivable(i))
   for (const it of orderCheck(board).items) all.push(orderWaivable(it))
@@ -60,6 +63,8 @@ export function waiverEntries(board: Board, extra: {
   if (list.some(w => w.area === 'review')) { if (extra.review) all.review = [...extra.review]; else { const r = designReviewSplit(board); all.review = [...r.open, ...r.waived.map(x => x.item)].map(reviewWaivable) } }
   if (list.some(w => w.area === 'erc')) all.erc = ercIssues(board).map(ercWaivable)
   if (list.some(w => w.area === 'order')) { const o = orderCheck(board); all.order = [...o.items, ...o.waived.map(x => x.item)].map(orderWaivable); if (extra.order) all.order.push(...extra.order) }
+  // Ohne Regelprüfung, damit eine Freigabe nicht verwaist, nur weil die Stelle auch dort steht
+  if (list.some(w => w.area === 'dfm')) all.dfm = dfmReport(board).all
   if (extra.check) all.check = [...extra.check]
   return list.map((w): WaiverEntry => {
     const pool = all[w.area]

@@ -203,9 +203,9 @@ Auswahl über eine Galerie mit Vorschaubild statt eines einzelnen Knopfs.
 
 Jeder Abschnitt der README bekommt Bilder aus der echten App, erzeugt vom vorhandenen Bildwerkzeug (`npm run help:shots`): **Lagen wählen und ändern, Schaltplan zeichnen, Verlegen (als GIF der Animation), Prüfung, Skizze, Bestellung**. Aufbau je Thema: ein Satz wofür → Bild mit nummerierten Markierungen → 3–5 Schritte. Die Bilder werden bei jeder Version neu erzeugt, damit sie nie veralten.
 
-#### H9. Ideen aus Flux (flux.ai) – was sich lohnt, ohne Abo und lokal
+#### H9. Weitere Ideen – was sich lohnt, ohne Abo und lokal
 
-Flux ist ein Browser-Werkzeug mit eigener KI (Abrechnung über „Agent Compute Units"). Was dort stark ist und zu BoardLab passt:
+Was bei Werkzeugen mit eigener KI stark ist und zu BoardLab passt:
 
 | Idee | Wie bei uns | Nutzen |
 |---|---|---|

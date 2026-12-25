@@ -1,31 +1,44 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Board, Vec2 } from '@core/model'
-import { importBoard } from '@core/importBoard'
+import { boardName, importBoard, kicadProjectOf, kicadRulesOf } from '@core/importBoard'
+import { importNotes } from '@core/import/notes'
+import { askBoard, closeChoice, LoadingBox } from './boardChoice'
+import { ImportStopped, readImport, stopImport } from './importJob'
+import { ViewTools } from './viewTools'
 import { demoKicadPcb } from '@core/demo'
 import { classify } from '@core/packages'
 import { defaultThermalSettings, type ThermalResult, type ThermalSettings } from '@core/thermal/solver'
 import { resolvePart, suggestHeatsink, heatsinkById, type PartLibrary, type ResolvedPart } from '@core/parts/resolve'
 import { Viewer, type StepMeshData } from './three/viewer'
-import { applyAuto, autoCandidates, findModels, type AutoModel } from './modelAuto'
-import { defaultTransform, deleteModel, libModelKey, libraryPlacements, loadLibrary, saveModel, type LibraryModel, type ModelTransform } from './modelLibrary'
+import { applyAuto, autoKey, findModels, wantsModel, type AutoModel } from './modelAuto'
+import { defaultTransform, deleteModel, libModelKey, libraryPlacement, loadLibrary, saveModel, type LibraryModel, type ModelTransform } from './modelLibrary'
+import { keepModels, ModelStore } from './modelLoad'
+import { quiet, sameParts, sameState } from './quiet'
+import { styleOf } from './boardStyle'
 import { MASKS, type BoardStyle, type MaskColor } from './three/paint'
 import { turboCss } from './three/colormap'
-import { attachProject, backupClear, backupRead, backupWrite, backupWriteStrict, chatApi, initialBoardFile, ipcMessage, onLiveRequest, openBoardFile, saveFile, saveProjectAs, saveProjectFile, updateApi, type Backup, type ProjectLock } from './platform'
+import { attachProject, backupClear, backupRead, backupWrite, backupWriteStrict, chatApi, droppedFiles, initialBoardFile, ipcMessage, onLiveRequest, openBoardFile, saveFile, saveProjectAs, saveProjectFile, updateApi, type Backup, type OpenedFile, type ProjectLock } from './platform'
 import { replacesProject } from '../../assistant/entwurf'
 import { version as APP_VERSION } from '../../../package.json'
 import { UpdateChip, UpdateDialog } from './updateDialog'
+import { ClaudeDialog } from './claudeDialog'
 import type { UpdateStatus } from '../../update/types'
 import { AssistantPanel, type AssistantHandle } from './assistantPanel'
 import { LayoutEditor } from './layoutView'
-import { isPowerDef } from '@core/schematic/schematic'
+import { buildNetlist, isPowerDef } from '@core/schematic/schematic'
 import { loadProject, saveProject } from '@core/edit/project'
 import { boardStep, modelPlacement, rotZYX, type StepInstance } from '@core/export/step'
-import { inflate } from 'pako'
+import { deflate } from 'pako'
+import { stepText } from '@core/library/modelData'
+import { planModels, withBodies, type Box3 } from '@core/library/partModels'
 import { SchematicEditor, type PlacingSymbol } from './schematicView'
 import { emptyBoard } from '@core/schematic/toBoard'
 import { NewProjectDialog } from './layerDialog'
 import { CalcPanel, lastCalcTab, type CalcPreset, type CalcTab } from './calcPanel'
-import { ViewPanel, ThermalPanel, ChecksPanel, BomPanel } from './panels'
+import { ViewPanel } from './viewPanel'
+import { ThermalPanel } from './thermalPanel'
+import { ChecksPanel } from './checksPanel'
+import { BomPanel } from './bomPanel'
 import { FlowViewBar, PinsSection, CurrentResults, PinMenu, hoverLines, viaLoads, type CurMode } from './flowPanel'
 import { planFlow, trackFlows, hitFlow, type NetTerms } from '@core/current/flow'
 import { viaFlowInput } from '@core/current/ampacity'
@@ -43,7 +56,7 @@ import { colorsOnly, netRules, rulesOf } from '@core/rules'
 import { MeasurePanel, type Probe, type ScopeData } from './measurePanel'
 import { BringupPanel } from './bringupPanel'
 import { DatasheetPanel } from './datasheetPanel'
-import { SimPanel } from './simPanel'
+import { Workbench } from './bench/workbench'
 import { ExpectPanel } from './expectPanel'
 import type { CheckResult, ExpectRun } from '@core/review/expect'
 import { buildCircuit, emptyConfig, type BuiltCircuit, type CircuitConfig } from '@core/circuit/build'
@@ -51,19 +64,28 @@ import type { FirmwareRun } from '@core/firmware/cosim'
 import { transpile } from '@core/firmware/transpile'
 import { simChecks } from '@core/circuit/measure'
 import { autoPowers, effectivePowers, userFromEffective } from '@core/thermal/autoPower'
+import { lossOf, partPowers } from '@core/thermal/partPower'
+import { heatMapsOf, trackHeat } from '@core/current/coupled'
+import { noEnd, type FlowRun } from './flowRun'
+import { tjState } from './thermalText'
 import { analyzeEmc, type EmcResult } from '@core/emc/analyze'
-import { KICAD_3D_DIR, kicadModelRel, kicadPlacements, previewBoard, type LibFootprint } from '@core/library/kicadLib'
-import { easyedaKey, easyedaPlacements, isEasyedaModel } from '@core/library/online'
+import { previewBoard, type LibFootprint } from '@core/library/kicadLib'
 import { LibraryBrowser } from './libraryPanel'
 import { HelpView } from './help/HelpView'
 import { TourOverlay } from './help/Tour'
 import { tourById } from './help/tours'
 import { contextTopic } from './help/context'
-import { CommandPalette, type Command } from './commandPalette'
+import { CommandPalette, VIEW_CMDS, type Command } from './commandPalette'
 import { Icon } from './icons'
 import { useTheme, THEME_LABEL } from './theme'
-import { runDrc } from '@core/drc'
-import { designReviewSplit } from '@core/review/review'
+import { countFindings, type StepCounts } from './statusJob'
+import { HeadBar, ELECTRIC_KEY, type HeadCard } from './headBar'
+import { readInputs, withInputs, writeInputs } from './boardInputs'
+import { useElectrics } from './electricPanel'
+import { ApprovalReminder, APPROVAL_KEY } from './approvals'
+import { MARKS } from './checkMarks'
+import { HeatKey, LOAD_LABEL, useHeatTags, type LoadCase } from './heatTags'
+import { approvalStates, type ApprovalStep } from '@core/review/approvals'
 import { defaultCurrentSettings, type CurrentResult, type CurrentSettings } from '@core/current/solver'
 
 export type { Tab }
@@ -71,6 +93,8 @@ const NO_FINDINGS: import('@core/checks').Finding[] = []
 /** Platzhalter, solange keine Platine geladen ist (Hooks laufen immer) */
 const EMPTY_BOARD: Board = { name: '', source: 'boardlab', thickness: 1.6, copperLayers: [], copperThickness: {}, outline: [], bbox: { minX: 0, minY: 0, maxX: 0, maxY: 0 }, graphics: [], texts: [], tracks: [], vias: [], zones: [], footprints: [], nets: [], warnings: [] }
 const DEMO_FILE = 'Demo Motortreiber.kicad_pcb'
+/** Warten, bis das Fenster neu gezeichnet ist (ein verdecktes Fenster zeichnet nicht – dann nach kurzer Zeit weiter) */
+const painted = () => new Promise<void>(resolve => { const t = window.setTimeout(resolve, 250); requestAnimationFrame(() => window.setTimeout(() => { window.clearTimeout(t); resolve() }, 0)) })
 const DEMO_POWER: Record<string, number> ={ Q1: 1.2, Q2: 1.2, R1: 0.9, U2: 0.7, U1: 0.15, U3: 0.1, D3: 0.3 }
 const fmt = (v: number, d = 1) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d })
 /** Hinweis zu einer fremden Sperre: wer die Datei seit wann offen hat */
@@ -81,11 +105,24 @@ const lockText = (l: ProjectLock) => {
   return `Diese Datei ist seit ${when} auf ${l.host}${l.user ? ` (${l.user})` : ''} geöffnet – wer zuletzt speichert, überschreibt den Stand des anderen.`
 }
 
+/** Einstellung merken; ein voller oder gesperrter Speicher darf nichts anderes aufhalten (es geht nur um Komfort) */
+const remember = (key: string, value: string) => { try { localStorage.setItem(key, value) } catch { /* beim nächsten Start eben die Vorgabe */ } }
+
 /** Unterscheiden sich zwei Stände nur in Netz-/Klassenfarben? Dann bleiben Rechenergebnisse gültig. */
-/** Unterscheiden sich zwei Stände nur in den Gehäuse-Einstellungen (und deren STEP-Daten)? Platine und Rechnungen bleiben dann gültig. */
-const caseOnly = (a: Board, b: Board) => a !== b && (Object.keys({ ...a, ...b }) as (keyof Board)[]).every(k => k === 'case' || k === 'stepData' || k === 'bringup' || k === 'checks' || k === 'waivers' || a[k] === b[k])
+/** Unterscheiden sich zwei Stände nur in den Gehäuse-Einstellungen (und deren STEP-Daten), im Aussehen oder in den 3D-Modellen der Bauteile? Platine und Rechnungen bleiben dann gültig. */
+const caseOnly = (a: Board, b: Board) => a !== b && (Object.keys({ ...a, ...b }) as (keyof Board)[]).every(k => k === 'case' || k === 'stepData' || k === 'bringup' || k === 'checks' || k === 'waivers' || k === 'approvals' || k === 'look' || a[k] === b[k] || k === 'footprints' && sameParts(a.footprints, b.footprints))
 const viewOnly = (a: Board, b: Board) => caseOnly(a, b) ||
   a.rules !== b.rules && (Object.keys({ ...a, ...b }) as (keyof Board)[]).every(k => k === 'rules' || a[k] === b[k]) && colorsOnly(rulesOf(a), rulesOf(b))
+
+/** Nur Angaben für die Rechnung geändert (Verlustdaten der Bauteile, Strom je Netz)? Die Platine bleibt, ein Ergebnis gilt als veraltet. */
+const inputsOnly = (a: Board, b: Board) => a !== b && (Object.keys({ ...a, ...b }) as (keyof Board)[]).every(k => a[k] === b[k]
+  || k === 'footprints' && a.footprints.length === b.footprints.length && a.footprints.every((f, i) => { const g = b.footprints[i]; return f === g || (Object.keys({ ...f, ...g }) as (keyof typeof f)[]).every(x => x === 'loss' || f[x] === g[x]) })
+  || k === 'rules' && JSON.stringify({ ...rulesOf(a), netCurrent: undefined }) === JSON.stringify({ ...rulesOf(b), netCurrent: undefined }))
+type RunKind = 'zusammen' | 'strom' | 'waerme'
+/** Zurückgelegter Lastfall: Eingaben und Ergebnis; das Ergebnis gilt nur für dieselbe Platine */
+interface LoadSnap { powers: Record<string, number>; terms: NetTerms; board: Board; result: ThermalResult | null; flowRes: FlowRun | null; curResults: CurrentResult[]; curErrors: { net: string; message: string }[]; curSig: string }
+const caseKey = (k: 'power' | 'current', l: LoadCase) => k + (l === 'voll' ? '.voll' : '')
+const readText = <T,>(t: string | undefined, d: T): T => { try { return JSON.parse(t ?? '') as T ?? d } catch { return d } }
 
 /** Temperaturfeld des Wärmebilds: höchster Wert aller Lagen (−1) oder ein Feld des Lagenmodells */
 function heatFieldOf(r: ThermalResult, field: number, steady: boolean, frame: number): Float32Array {
@@ -112,7 +149,8 @@ export function App() {
   const [spot, setSpot] = useState<{ at?: Vec2; ref?: string; n: number } | null>(null)
   /** In der Netzübersicht hervorgehobenes Netz (Name wie in board.nets); gilt im Layout und in der 3D-Ansicht */
   const [netFocus, setNetFocus] = useState('')
-  const [style, setStyle] = useState<BoardStyle>({ mask: 'green', finish: 'enig' })
+  // Lötstoppfarbe und Oberfläche gehören zur Platine: aus der Datei übernommen, änderbar, mit dem Projekt gespeichert
+  const style = useMemo(() => styleOf(board?.look), [board?.look])
   const [showParts, setShowParts] = useState(true)
   const [selected, setSelected] = useState<string | null>(null)
   const [powers, setPowers] = useState<Record<string, number>>({})
@@ -145,6 +183,7 @@ export function App() {
   const [placingSym, setPlacingSym] = useState<PlacingSymbol | null>(null)
   const [fpFor, setFpFor] = useState<string | null>(null)
   const shownBoard = useRef<Board | null>(null)
+  const shownStyle = useRef<BoardStyle | null>(null)
   const editBoardRef = useRef<(b: Board, o?: { view?: boolean }) => void>(() => undefined)
   // Hilfe (F1) und geführtes Tutorial
   const [help, setHelp] = useState<string | null>(null)
@@ -160,7 +199,7 @@ export function App() {
         const c = ctx.current
         setHelp(c.help ? null : contextTopic(c.tab, c.board, c.lib))
       } else if (e.key === 'Escape' && ctx.current.help) { e.preventDefault(); e.stopPropagation(); setHelp(null) }
-      else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); e.stopPropagation(); setPalette(p => !p) }
+      else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === 'k' || e.key.toLowerCase() === 'f')) { e.preventDefault(); e.stopPropagation(); setPalette(p => !p) }
       // Strg+S speichert, Strg+Umschalt+S fragt immer nach dem Ort – überall, nicht nur in Schaltplan und Layout
       // (hier abgefangen, damit die Editoren nicht zusätzlich speichern). In Eingabefeldern bleibt es wie dort: nichts.
       else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
@@ -174,6 +213,8 @@ export function App() {
     window.addEventListener('keydown', on, true)
     return () => window.removeEventListener('keydown', on, true)
   }, [])
+  /** gemerkte Eingaben der offenen Platine je Feld; oldInputs: aus einer früheren Version nur unter dem gleichen Namen gefunden */
+  const inputsV = useRef<Record<string, string>>({}), oldInputs = useRef(false)
   const readJson = <T,>(k: string, d: T): T => { try { return JSON.parse(localStorage.getItem(k) ?? '') as T } catch { return d } }
   const [lib, setLib] = useState<PartLibrary>(() => readJson('boardlab:parts', {}))
   const [sinks, setSinks] = useState<Record<string, string>>({})
@@ -187,6 +228,11 @@ export function App() {
   /** Vorgaben, mit denen zuletzt gerechnet wurde (zum Erkennen veralteter Ergebnisse) */
   const [curSig, setCurSig] = useState('')
   const [curProgress, setCurProgress] = useState<number | null>(null)
+  /** letzter gemeinsamer Lauf (core/current/coupled.ts), auch wenn es keinen Endzustand gibt */
+  const [flowRes, setFlowRes] = useState<FlowRun | null>(null)
+  const [runKind, setRunKind] = useState<RunKind>('zusammen')
+  /** laufende Rechnung und die letzte mit Wärme; again wird mit dem nächsten Stand der Platine neu gestartet */
+  const running = useRef<RunKind | null>(null), lastRun = useRef<RunKind | null>(null), again = useRef<RunKind | null>(null)
   const [curMode, setCurMode] = useState<CurMode>('j')
   const [curLayer, setCurLayer] = useState('outer')
   const [curFlow, setCurFlow] = useState(true)
@@ -194,26 +240,52 @@ export function App() {
   const [flowTip, setFlowTip] = useState<{ x: number; y: number; lines: string[] } | null>(null)
   const [pinMenu, setPinMenu] = useState<{ ref: string; pad: string; net: string; x: number; y: number } | null>(null)
   const [joule, setJoule] = useState(true)
-  const [stepMeshes, setStepMeshes] = useState<Map<string, StepMeshData[]>>(new Map())
-  const stepSrc = useRef(new Map<string, { data: Uint8Array; compressed: boolean; norm?: [number, number, number]; shift?: [number, number, number] }>())
-  const [modelStatus, setModelStatus] = useState('')
+  /** Lastfall, dessen Eingaben und Ergebnis gerade gelten; der andere liegt in otherCase */
+  const [loadCase, setLoadCase] = useState<LoadCase>('typ')
+  const otherCase = useRef<LoadSnap | null>(null)
+  /** offene Karte der Kopfleiste */
+  const [card, setCard] = useState<HeadCard>('')
+  // Echte 3D-Modelle: Dateien holen und einlesen (modelLoad.ts); modelRev zählt jeden neuen Stand
+  const [modelRev, setModelRev] = useState(0)
+  const [models] = useState(() => new ModelStore(() => setModelRev(r => r + 1)))
+  useEffect(() => () => models.dispose(), [models])
+  /** gemessene Modellhüllen je Modell und Lage (partModels.ts) */
+  const boxes = useRef(new Map<string, Box3 | undefined>())
+  /** Pfad der geöffneten Datei: Modelle neben der Platine zählen ab ihrem Ordner. back: der des hinter einer Vorschau geparkten Projekts */
+  const modelBase = useRef<{ now: string | null; back: string | null }>({ now: null, back: null })
   const [realModels, setRealModels] = useState(true)
   const [modelLib, setModelLib] = useState<Record<string, LibraryModel>>({})
-  useEffect(() => { loadLibrary().then(setModelLib) }, [])
-  // nur Dateiwechsel lösen neues Einlesen aus, nicht das Verschieben/Drehen eines Modells
-  const libSig = Object.values(modelLib).map(m => `${m.key}|${m.file}|${m.bytes.length}`).sort().join(';')
+  useEffect(() => { void loadLibrary().then(r => { setModelLib(r.models); if (r.error) setError('Die eigenen 3D-Modelle ließen sich nicht lesen: ' + r.error) }) }, [])
   const assignModel = useCallback(async (footprint: string, file: File | null, tf?: ModelTransform) => {
-    const key = libModelKey(footprint)
-    if (!file && !tf) { await deleteModel(key); setModelLib(l => { const n = { ...l }; delete n[key]; return n }); return }
-    const cur = modelLib[key]
-    const m: LibraryModel = { key, file: file ? file.name : cur.file, bytes: file ? new Uint8Array(await file.arrayBuffer()) : cur.bytes, tf: tf ?? cur?.tf ?? defaultTransform() }
-    await saveModel(m); setModelLib(l => ({ ...l, [key]: m }))
-  }, [modelLib])
+    const key = libModelKey(footprint), cur = modelLib[key]
+    try {
+      if (!file && !tf) { setModelLib(l => { const n = { ...l }; delete n[key]; return n }); await deleteModel(key); return }
+      if (!file && !cur) return
+      const m: LibraryModel = { key, file: file ? file.name : cur.file, bytes: file ? new Uint8Array(await file.arrayBuffer()) : cur.bytes, tf: tf ?? cur?.tf ?? defaultTransform() }
+      // andere Datei unter demselben Schlüssel: neu einlesen und neu messen (Verschieben und Drehen braucht das nicht)
+      if (file) { models.drop(k => k === 'lib:' + key); boxes.current.clear() }
+      setModelLib(l => ({ ...l, [key]: m }))
+      await saveModel(m)
+    } catch (e) { setError((e as Error).message) }
+  }, [modelLib, models])
+  /** Ergebnisse der automatischen Modellsuche je Bauteiltyp (modelAuto.ts); known im Zustand ist die Fassung für die Anzeige */
+  const autoKnown = useRef(new Map<string, AutoModel>())
+  const autoRun = useRef({ turn: 0, busy: false, tries: 0 })
+  const [autoState, setAutoState] = useState<{ msg: string; known: Map<string, AutoModel> }>({ msg: '', known: new Map() })
+  /** Andere Platine: ihre Modelle neu holen. Am Netz gescheiterte Suchen dürfen es noch einmal versuchen. */
+  const freshModels = useCallback((base: string | null) => {
+    models.drop(); boxes.current.clear(); modelBase.current.now = base
+    autoRun.current = { turn: autoRun.current.turn + 1, busy: false, tries: 0 }
+    for (const [k, v] of autoKnown.current) if (v.retry) autoKnown.current.delete(k)
+    setAutoState({ msg: '', known: new Map(autoKnown.current) })
+  }, [models])
+  /** Inhalt der Projektdatei. Modelle, die neben der Platine lagen, kommen mit hinein – sonst fehlten sie an einem anderen Ort. */
+  const projectText = useCallback((b: Board, app?: string) => saveProject(keepModels(withInputs(b), models.files, deflate), app), [models])
   const [emc, setEmc] = useState<EmcResult | null>(null)
   /** Rechenergebnisse, die eine Änderung verworfen hat: die Prüfung zeigt „veraltet – neu rechnen" statt „fehlt noch" */
   const [staleRes, setStaleRes] = useState<{ thermal?: boolean; emc?: boolean }>({})
   const haveRes = useRef({ thermal: false, emc: false })
-  haveRes.current = { thermal: !!result, emc: !!emc }
+  haveRes.current = { thermal: !!result || !!flowRes || !!running.current, emc: !!emc }
   useEffect(() => { if (result) setStaleRes(s => s.thermal ? { ...s, thermal: false } : s) }, [result])
   useEffect(() => { if (emc) setStaleRes(s => s.emc ? { ...s, emc: false } : s) }, [emc])
   const [emcNet, setEmcNet] = useState<number | null>(null)
@@ -224,8 +296,6 @@ export function App() {
   const keepLive = useRef(false)
   const [simCfg, setSimCfg] = useState<CircuitConfig>(emptyConfig())
   /** Messen: Simulation, Soll/Ist-Prüfungen oder Inbetriebnahme-Checkliste */
-  const [measureView, setMeasureView] = useState<'sim' | 'circuit' | 'checks' | 'bringup' | 'datasheets'>(() => { const v = localStorage.getItem('boardlab:measureView'); return v === 'bringup' || v === 'circuit' || v === 'checks' || v === 'datasheets' ? v : 'sim' })
-  useEffect(() => { localStorage.setItem('boardlab:measureView', measureView) }, [measureView])
   const [simData, setSimData] = useState<ScopeData | null>(null)
   const [simPower, setSimPower] = useState<Record<string, number> | null>(null)
   const [simRunning, setSimRunning] = useState(false)
@@ -248,8 +318,7 @@ export function App() {
     return m
   }, [board, pkgs, lib])
   const resolved = useMemo(() => resolveAll(sinks), [resolveAll, sinks])
-  useEffect(() => { localStorage.setItem('boardlab:parts', JSON.stringify(lib)) }, [lib])
-  useEffect(() => { if (board) localStorage.setItem('boardlab:sinks:' + board.name, JSON.stringify(sinks)) }, [sinks, board])
+  useEffect(() => { remember('boardlab:parts', JSON.stringify(lib)) }, [lib])
 
   useEffect(() => {
     const v = new Viewer(host.current!)
@@ -285,6 +354,7 @@ export function App() {
   const docSeq = useRef(0)
   /** Das offene Projekt gehört jetzt zu path (oder zu keiner Datei): der Hauptprozess sperrt sie bzw. gibt die alte Sperre frei */
   const attach = useCallback((path: string | null) => {
+    if (oldInputs.current) { oldInputs.current = false; window.setTimeout(() => notifyRef.current('Eigene Leistungen und Ströme aus einer früheren Version übernommen. Damals zählte nur der Dateiname: Bitte im Schritt „Strom & Wärme“ prüfen, ob sie zu dieser Platine gehören.', 'info'), 1200) }
     const n = ++attachSeq.current
     docSeq.current++
     filePathRef.current = path
@@ -298,152 +368,180 @@ export function App() {
    * Datei des neuen (oder umgekehrt).
    */
   const docEdges = useRef<{ last: Board; first: Board; fileA: string | null; cleanA: Board | null; fileB: string | null; cleanB: Board | null }[]>([])
-  const adopt = useCallback((b: Board, presetPower?: Record<string, number>) => {
+  /** base: Pfad der Datei, aus der die Platine kommt (für 3D-Modelle, die neben ihr liegen) */
+  const adopt = useCallback((b: Board, presetPower?: Record<string, number>, base: string | null = null) => {
     {
       setClean(b); setProj(p => p + 1)
+      freshModels(base)
+      // Was für die bisherige Platine noch rechnet, darf sein Ergebnis nicht in die neue schreiben
+      worker.current?.terminate(); curWorker.current?.terminate(); setProgress(null); setCurProgress(null)
       setError(''); setResult(null); setSelected(null); setFrame(0); setPlaying(false)
       let pw = presetPower ?? {}
-      if (!presetPower) try { pw = JSON.parse(localStorage.getItem('boardlab:power:' + b.name) ?? '{}') } catch { /* leer */ }
-      setPowers(pw)
-      setSinks(presetPower ? {} : readJson('boardlab:sinks:' + b.name, {}))
+      const kept = readInputs(b), { v } = kept
+      if (presetPower) { delete v.power; delete v.sinks; kept.old = false } else pw = readText(v.power, {})
+      inputsV.current = v; oldInputs.current = kept.old
+      setPowers(pw); setLoadCase('typ'); otherCase.current = null; setCard('')
+      setSinks(readText(v.sinks, {}))
       setBaseline(null)
       simWorker.current?.terminate(); setSimLive(false); setSimRunning(false); setSimData(null); setSimPower(null); setProbes([]); setRed(''); setBlack('')
-      setSimCfg({ ...emptyConfig(), ...readJson<Partial<CircuitConfig>>('boardlab:sim:' + b.name, {}) })
-      const fw = readJson<{ src: string; on: boolean }>('boardlab:fw:' + b.name, { src: '', on: false })
+      setSimCfg({ ...emptyConfig(), ...readText<Partial<CircuitConfig>>(v.sim, {}) })
+      const fw = readText<{ src: string; on: boolean }>(v.fw, { src: '', on: false })
       setFwSrc(fw.src); setFwOn(fw.on); setSerial([]); setFwError('')
       setCurResults([]); setCurErrors([]); setCurSig(''); setFlowSel(''); setPinMenu(null); setFlowTip(null); setEmc(null); setEmcNet(null); setStaleRes({}); setChkRun(null); setChkBusy(false); chkWorker.current?.terminate()
       // Speicherformat wie bisher; leere Netzlisten (früher Vorbelegung bei der Netzwahl) fallen weg
-      setCurTerms(Object.fromEntries(Object.entries(readJson<NetTerms>('boardlab:current:' + b.name, {}) ?? {}).filter(([, l]) => Array.isArray(l) && l.length)))
+      setCurTerms(Object.fromEntries(Object.entries(readText<NetTerms>(v.current, {})).filter(([, l]) => Array.isArray(l) && l.length)))
       setPast([]); setFuture([]); setNetFocus(''); docEdges.current = []
       setBoard(b)
     }
   }, [])
-  /** path: Datei aus dem Öffnen-Dialog bzw. Startdatei – nur eine .boardlab-Datei wird beim Speichern direkt überschrieben */
-  const load = useCallback((name: string, bytes: Uint8Array, presetPower?: Record<string, number>, path?: string) => {
-    try {
-      adopt(importBoard(name, bytes), presetPower); setPreview(false); setBack(null); setLibOpen(false)
-      attach(path && /\.boardlab$/i.test(path) ? path : null)
-    } catch (e) { setError((e as Error).message) }
+  /** path: Datei aus dem Öffnen-Dialog bzw. Startdatei – nur eine .boardlab-Datei wird beim Speichern direkt überschrieben.
+   *  base: Pfad, neben dem 3D-Modelle gesucht werden (auch bei einer hineingezogenen Datei) */
+  const show = useCallback((b: Board, presetPower?: Record<string, number>, path?: string, base?: string | null) => {
+    adopt(b, presetPower, path ?? base ?? null); setPreview(false); setBack(null); setLibOpen(false)
+    attach(path && /\.boardlab$/i.test(path) ? path : null)
   }, [adopt, attach])
+  /** Datei, die gerade gelesen wird – sichtbar über dem ganzen Fenster, damit nichts Altes mehr bearbeitet wird */
+  const [loading, setLoading] = useState<{ name: string; size: number; step: 'lesen' | 'bauen' } | null>(null)
+  const openSeq = useRef(0), notifyRef = useRef<(text: string, kind?: 'ok' | 'info') => void>(() => undefined)
+  /** Platinendatei öffnen (Dialog, Ablegen, Startdatei): im Hintergrund lesen, bei mehreren Platinen fragen, dann zeigen */
+  // Eine andere Datei ersetzt das offene Projekt; die laufende Sicherung kennt danach nur noch das neue
+  const mayLeave = () => { const b = dirtyBoard.current; return !b || window.confirm(`„${b.name}“ hat ungespeicherte Änderungen. Beim Öffnen gehen sie verloren.\n\nOK: ohne Speichern weiter\nAbbrechen: zurück, dann mit Strg+S speichern`) }
+  const load = useCallback(async (f: OpenedFile, base?: string | null) => {
+    if (!mayLeave()) return
+    const n = ++openSeq.current, mine = () => openSeq.current === n, step = (s: 'lesen' | 'bauen') => setLoading({ name: f.name, size: f.bytes.length, step: s })
+    closeChoice(); setError('')
+    try {
+      step('lesen')
+      let r = await readImport(f)
+      if ('choice' in r) {
+        if (!mine()) return
+        setLoading(null)
+        const board = await askBoard(f, r.choice)
+        if (board === null || !mine()) return
+        step('lesen'); r = await readImport({ ...f, board })
+      }
+      if (!mine() || !('board' in r)) return
+      // Der Aufbau der Ansicht läuft im Fenster selbst: Die Anzeige muss vorher stehen
+      step('bauen'); await painted()
+      show(r.board, undefined, f.path, base); await painted()
+      const big = importNotes(r.board.warnings).filter(x => x.level === 'wichtig').length
+      notifyRef.current(`„${r.board.name}“ geöffnet${big ? ` – ${big === 1 ? 'ein wichtiger Hinweis' : `${big} wichtige Hinweise`} zum Import im Schritt „Ansicht“` : ''}`, big ? 'info' : 'ok')
+    } catch (e) { if (mine() && !(e instanceof ImportStopped)) setError((e as Error).message) } finally { if (mine()) setLoading(null) }
+  }, [show])
+  const stopLoading = () => { openSeq.current++; stopImport(); setLoading(null) }
   const showLibPart = useCallback((lf: LibFootprint) => {
     if (!preview) {
-      setBack(board); setBackClean(clean)
+      setBack(board); setBackClean(clean); modelBase.current.back = modelBase.current.now
       // Die Sicherung wenige Sekunden nach der letzten Änderung entfällt mit der Vorschau – Ungespeichertes gleich sichern
-      if (board && board !== clean && tourDemoDoc.current !== docSeq.current) void backupWrite(board.name, saveProject(board))
+      if (board && !sameState(board, clean) && tourDemoDoc.current !== docSeq.current) void backupWrite(board.name, projectText(board))
     }
     adopt(previewBoard(lf), {}); setPreview(true); setLibOpen(false); setTab('view')
   }, [adopt, board, clean, preview])
   // Zurück zum Projekt: ungespeichert bleibt ungespeichert (adopt allein hielte es für gespeichert)
-  const goBack = useCallback(() => { if (back) { adopt(back); setClean(backClean) } else setBoard(null); setPreview(false); setBack(null) }, [adopt, back, backClean])
+  const goBack = useCallback(() => { if (back) { adopt(back, undefined, modelBase.current.back); setClean(backClean) } else setBoard(null); setPreview(false); setBack(null) }, [adopt, back, backClean])
 
   // Im Layout-Reiter wird die 3D-Ansicht nicht bei jedem Schritt neu aufgebaut, sondern erst beim Verlassen
   const inLayout = tab === 'layout' || tab === 'schematic'
   useEffect(() => {
     if (!board || inLayout || shownBoard.current === board) return
     // nur Gehäuse geändert: 3D-Platine bleibt, Kamera auch
-    if (shownBoard.current && caseOnly(shownBoard.current, board)) { shownBoard.current = board; return }
-    shownBoard.current = board; viewer.current?.setBoard(board, style); setViewRev(r => r + 1)
+    if (shownBoard.current && (caseOnly(shownBoard.current, board) || inputsOnly(shownBoard.current, board))) { shownBoard.current = board; return }
+    shownBoard.current = board; shownStyle.current = style; viewer.current?.setBoard(board, style); setViewRev(r => r + 1)
   }, [board, inLayout]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (board) viewer.current?.setStyle(style) }, [style]) // eslint-disable-line react-hooks/exhaustive-deps
-  // Welche Modelle gebraucht werden, ändert sich beim Verschieben oder Verdrahten nicht – dann auch nichts neu einlesen
-  const modelSig = useMemo(() => board ? [board.name, ...(board.models3d ?? []).map(m => m.key), ...board.footprints.map(f => f.ref + '|' + f.lib + '|' + (f.models[0]?.path ?? ''))].join(';') : '', [board])
-  // Echte 3D-Modelle: eingebettete STEP-Dateien im Hintergrund einlesen
+  // eine frisch gezeigte Platine ist schon in ihren Farben gemalt
+  useEffect(() => { if (shownBoard.current && shownStyle.current !== style) { shownStyle.current = style; viewer.current?.setStyle(style) } }, [style])
+  // ---------- Echte 3D-Modelle ----------
+  /** Welche Modelle jedes Bauteil hat, welche Dateien noch unterwegs sind und welche es hier nicht gibt */
+  const plan = useMemo(() => board ? planModels(board, models.have, f => libraryPlacement(f, modelLib)) : null, [board, modelLib, models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (board && plan) models.want(plan.want.values(), { board, lib: modelLib, base: modelBase.current.now }) }, [plan]) // eslint-disable-line react-hooks/exhaustive-deps
+  const placements = useMemo(() => plan ? [...plan.parts.flatMap(p => p.use), ...plan.loose] : [], [plan])
+  const stepMeshes = useMemo(() => new Map([...models.files].flatMap(([k, f]): [string, StepMeshData[]][] => f.state === 'ok' ? [[k, f.meshes!]] : [])), [models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
+  const modelStatus = useMemo(() => {
+    const busy = models.count('fetch', 'read'), ok = models.count('ok'), bad = models.count('bad')
+    return busy ? `Lese 3D-Modelle … ${ok + bad} von ${ok + bad + busy}` : ok || bad ? `${ok} 3D-Modell${ok === 1 ? '' : 'e'} geladen${bad ? `, ${bad} nicht lesbar` : ''}` : ''
+  }, [models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** Ergänzung, die keine Bearbeitung ist (gefundenes Modell, gemessene Maße); sie gilt nur für den Stand, aus dem sie entstand */
+  const quietly = useCallback((from: Board, next: Board) => { if (next !== from) setBoard(b => b === from ? quiet(b, next) : b) }, [])
+  // Gemessen wird, wenn jedes Modell da ist – so ist es eine stille Änderung statt vieler
   useEffect(() => {
-    setStepMeshes(new Map()); setModelStatus('')
-    const emb = board?.models3d ? [...new Set(board.models3d.map(m => m.key))].filter(k => board.stepData?.[k]) : []
-    const own = board ? [...new Set(board.footprints.map(f => libModelKey(f.lib)))].filter(k => modelLib[k]) : []
-    if (!board) return
-    // Modelle aus der KiCad-Bibliothek für Bauteile, die weder ein eigenes noch ein eingebettetes Modell haben
-    const taken = new Set<string | undefined>([...(board.models3d ?? []).map(m => m.ref), ...board.footprints.filter(f => modelLib[libModelKey(f.lib)]).map(f => f.ref)])
-    const kic = [...new Set(board.footprints.filter(f => f.ref && !taken.has(f.ref)).map(f => kicadModelRel(f.models[0]?.path ?? '')).filter(Boolean))]
-    // Modelle von EasyEDA (Bauteile aus der Online-Bibliothek), je Drehung einmal
-    const ee = new Map(board.footprints.filter(f => f.ref && !taken.has(f.ref) && isEasyedaModel(f.models[0]?.path)).map(f => [easyedaKey(f.models[0]), f.models[0]]))
-    if (!emb.length && !own.length && !kic.length && !ee.size) return
-    let dead = false, w: Worker | undefined
-    ;(async () => {
-      const fetched = [...await Promise.all(kic.map(async rel => {
-        try { const r = await fetch(`/lib/${KICAD_3D_DIR}/${rel.split('/').map(encodeURIComponent).join('/')}.step`); return r.ok ? { key: 'kicad:' + rel, data: new Uint8Array(await r.arrayBuffer()), compressed: false } : null } catch { return null }
-      })), ...await Promise.all([...ee].map(async ([key, m]) => {
-        try { const r = await fetch('/ext/model?uuid=' + m.path.slice(8)); return r.ok ? { key, data: new Uint8Array(await r.arrayBuffer()), compressed: false, norm: m.rotate } : null } catch { return null }
-      }))].flatMap(m => m ? [m] : [])
-      if (dead) return
-      const models = [...emb.map(k => ({ key: k, data: board.stepData![k], compressed: true })), ...own.map(k => ({ key: 'lib:' + k, data: modelLib[k].bytes, compressed: false })), ...fetched]
-      if (!models.length) return
-      // Für den STEP-Export: Rohdaten behalten
-      stepSrc.current = new Map(models.map(m => [m.key, { data: m.data, compressed: m.compressed, norm: (m as { norm?: [number, number, number] }).norm }]))
-      w = new Worker(new URL('./stepWorker.ts', import.meta.url), { type: 'module' })
-      const got = new Map<string, StepMeshData[]>()
-      let failed = 0
-      const src = fetched.length === models.length ? 'aus der Bibliothek' : fetched.length ? `(${fetched.length} aus der Bibliothek)` : 'aus der Datei'
-      setModelStatus(`Lese 3D-Modelle … 0 von ${models.length}`)
-      w.onmessage = (e: MessageEvent) => {
-        if (e.data.type === 'model') {
-          if (e.data.meshes) { got.set(e.data.key, e.data.meshes); const src = stepSrc.current.get(e.data.key); if (src && e.data.shift) src.shift = e.data.shift } else failed++
-          setStepMeshes(new Map(got))
-          setModelStatus(`Lese 3D-Modelle … ${got.size + failed} von ${models.length}`)
-        } else if (e.data.type === 'done') { setModelStatus(failed ? `${got.size} 3D-Modelle geladen, ${failed} nicht lesbar` : `${got.size} 3D-Modelle ${src}`); w?.terminate() }
-        else if (e.data.type === 'error') { setModelStatus('3D-Modelle konnten nicht gelesen werden: ' + e.data.message); w?.terminate() }
-      }
-      w.postMessage({ models })
-    })()
-    return () => { dead = true; w?.terminate() }
-  }, [modelSig, libSig]) // eslint-disable-line react-hooks/exhaustive-deps
-  // Platzierungen: eigene Modelle haben Vorrang vor eingebetteten, diese vor der KiCad-Bibliothek und alle vor den generierten Bauteilen
-  const placements = useMemo(() => {
-    if (!board) return []
-    const own = libraryPlacements(board, modelLib), refs = new Set(own.map(p => p.ref))
-    const emb = (board.models3d ?? []).filter(m => !m.ref || !refs.has(m.ref))
-    const skip = new Set([...own, ...emb].map(p => p.ref).filter((r): r is string => !!r))
-    return [...emb, ...own, ...kicadPlacements(board, k => stepMeshes.has(k), skip), ...easyedaPlacements(board, k => stepMeshes.has(k), skip)]
-  }, [board, modelLib, stepMeshes])
-  // Automatische 3D-Modellsuche für Bauteile ohne Modell (EasyEDA-Import u. a.): je Bauteiltyp einmal, Ergebnis im Projekt.
-  // Ohne Verlaufsschritt eingetragen – nach „Rückgängig" trägt sie die bekannten Modelle sofort wieder ein, ohne erneut zu suchen.
-  const autoKnown = useRef(new Map<string, AutoModel>())
-  const autoBusy = useRef(false)
-  const [autoState, setAutoState] = useState<{ msg: string; found: Map<string, AutoModel> }>({ msg: '', found: new Map() })
-  const [autoRev, setAutoRev] = useState(0)
-  const autoBoardName = useRef('')
+    if (!board || !plan || plan.parts.some(p => p.open)) return
+    const next = withBodies(board, plan, models.points, boxes.current)
+    // Andere Körpermaße ändern die Wärmerechnung: Lauf oder Ergebnis mit den alten gilt nicht mehr und wird mit den neuen von selbst
+    // neu gerechnet (nach dem Übernehmen der Maße, siehe again). Ströme allein, EMV und Schaltung hängen nicht daran.
+    if (next !== board && (result || flowRes || running.current && running.current !== 'strom')) {
+      worker.current?.terminate(); curWorker.current?.terminate()
+      again.current = lastRun.current ?? 'zusammen'; running.current = null
+      setResult(null); setFlowRes(null); setBaseline(null); setProgress(null); setCurProgress(null); setPlaying(false); setFrame(0)
+    }
+    quietly(board, next)
+  }, [plan]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Automatische 3D-Modellsuche für Bauteile, zu denen es hier keine Modelldatei gibt: je Bauteiltyp einmal, Ergebnis im Projekt.
+  // Still eingetragen – nach „Rückgängig" stehen die bekannten Modelle sofort wieder da, ohne erneut zu suchen.
   useEffect(() => {
-    if (!board || !realModels || autoBusy.current) return
-    // neues Projekt: gescheiterte Online-Suchen (Netz weg, EasyEDA bremst) dürfen erneut versucht werden
-    if (autoBoardName.current !== board.name) { autoBoardName.current = board.name; for (const [k, v] of autoKnown.current) if (v.retry) autoKnown.current.delete(k) }
-    const embedded = new Set((board.models3d ?? []).map(m => m.ref))
-    const cands = autoCandidates(board, f => !!modelLib[libModelKey(f.lib)] || embedded.has(f.ref))
+    const R = autoRun.current
+    if (!board || !plan || !realModels || models.count('fetch')) return
+    const bare = new Set(plan.parts.filter(p => !p.open && !p.use.length).map(p => p.f)), next = applyAuto(board, autoState.known, f => bare.has(f))
+    if (next !== board) { quietly(board, next); return }
+    if (R.busy) return
+    const cands = plan.parts.filter(p => !p.open && !p.f.dnp && !p.f.drawn && (!p.use.length || p.from === 'auto' && p.f.found?.src === 'kicad')).map(p => p.f).filter(f => wantsModel(f) && !autoState.known.has(autoKey(f)))
     if (!cands.length) return
-    if (applyAuto(board, autoKnown.current) !== board) { setBoard(b => b && applyAuto(b, autoKnown.current)); return }
-    autoBusy.current = true
-    void findModels(cands, autoKnown.current, {
-      onResult: found => { for (const [k, v] of found) autoKnown.current.set(k, v); setAutoState(s => ({ ...s, found: new Map(autoKnown.current) })); setBoard(b => b && applyAuto(b, autoKnown.current)) },
-      onProgress: msg => setAutoState(s => ({ ...s, msg }))
-    }).finally(() => { autoBusy.current = false; setAutoState(s => ({ ...s, msg: '', found: new Map(autoKnown.current) })); setAutoRev(r => r + 1) })
-  }, [board, realModels, modelLib, autoRev])
-  const retryAuto = useCallback(() => {
-    for (const [k, v] of autoKnown.current) if (v.retry || v.src !== 'easyeda') autoKnown.current.delete(k)
-    setAutoRev(r => r + 1)
-  }, [])
+    const turn = R.turn, stale = () => turn !== R.turn
+    let late = 0, first = true
+    const show = (msg?: string) => { clearTimeout(late); late = 0; if (!stale()) setAutoState(s => ({ msg: msg ?? s.msg, known: new Map(autoKnown.current) })) }
+    R.busy = true
+    void findModels(cands, autoState.known, {
+      isStale: stale,
+      onProgress: msg => { if (!stale()) setAutoState(s => ({ ...s, msg })) },
+      // Treffer gesammelt eintragen: Jede Änderung am Projekt rechnet Schaltung und Prüfungen neu
+      onResult: found => { if (stale()) return; for (const [k, v] of found) autoKnown.current.set(k, v); if (first) { first = false; show() } else late ||= window.setTimeout(show, 1500) }
+    }).catch(e => { if (!stale()) setError('Die Suche nach 3D-Modellen ist gescheitert: ' + (e as Error).message) }).finally(() => { if (!stale()) { R.busy = false; show('') } })
+  }, [plan, realModels, autoState.known]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** Erneut suchen: alles ohne Herstellermodell, oder nur, was am Netz scheiterte */
+  const retryAuto = useCallback((all = true) => {
+    for (const [k, v] of autoKnown.current) if (v.retry || all && v.src !== 'easyeda') autoKnown.current.delete(k)
+    models.drop((_, f) => !!f.retry || all && (f.state === 'bad' || f.state === 'missing'))
+    setAutoState({ msg: '', known: new Map(autoKnown.current) })
+  }, [models])
+  // EasyEDA bremst oder das Netz war kurz weg: von selbst weitersuchen, aber nicht endlos
+  const autoWaits = !autoState.msg && ([...autoState.known.values()].some(v => v.retry) || [...models.files.values()].some(f => f.retry))
+  useEffect(() => {
+    if (!autoWaits || !realModels || autoRun.current.tries >= 4) return
+    const t = window.setTimeout(() => { autoRun.current.tries++; retryAuto(false) }, 95_000)
+    return () => window.clearTimeout(t)
+  }, [autoWaits, realModels, autoState, retryAuto])
   // nicht bestückte Bauteile zeigt die 3D-Ansicht ohne Modell (wie die erzeugten Körper); der STEP-Export bleibt vollständig
-  const dnpRefs = useMemo(() => new Set((board?.footprints ?? []).filter(f => f.dnp && f.ref).map(f => f.ref)), [board])
-  useEffect(() => { if (board) viewer.current?.setModels(placements.filter(p => !p.ref || !dnpRefs.has(p.ref)), stepMeshes) }, [stepMeshes, board, placements, viewRev, dnpRefs])
+  const shownModels = useMemo(() => plan ? [...plan.parts.flatMap((p, fp) => p.f.dnp ? [] : p.use.map(m => ({ ...m, fp }))), ...plan.loose] : [], [plan])
+  useEffect(() => { if (board) viewer.current?.setModels(shownModels, stepMeshes) }, [stepMeshes, shownModels, viewRev]) // eslint-disable-line react-hooks/exhaustive-deps
   /** Platine mit allen Bauteilen als STEP (für Fusion 360 & Co.): geladene 3D-Modelle werden eingebettet, der Rest als Ersatzkörper. */
+  const stepModels = useCallback((withModels: boolean) => {
+    const texts: Record<string, string> = {}, instances: StepInstance[] = [], notes: string[] = []
+    let resized = 0
+    const own = new Map(plan?.parts.flatMap(p => p.use.map(u => [u, board?.footprints.indexOf(p.f) ?? -1] as const)) ?? [])
+    if (board && withModels && realModels) for (const pl of placements) {
+      const file = models.files.get(pl.key)
+      if (file?.state !== 'ok' || !file.data) continue
+      // STEP kennt keine verzerrte Einbaulage: Skalierte Modelle stehen als Quader in ihrer gemessenen Größe da
+      if (file.spot.scale) { resized++; continue }
+      if (!(pl.key in texts)) try { texts[pl.key] = stepText(file.data) } catch { continue }
+      const norm = file.spot.norm ? { r: rotZYX(...file.spot.norm), t: (file.shift ?? [0, 0, 0]).map(v => -v) as [number, number, number] } : undefined
+      instances.push({ ref: pl.ref || pl.name, key: pl.key, name: pl.name, place: modelPlacement(pl, board.thickness, norm), ...((own.get(pl) ?? -1) >= 0 ? { fp: own.get(pl) } : {}) })
+    }
+    const busy = withModels && realModels ? models.count('fetch', 'read') : 0
+    if (resized) notes.push(`${resized} in der Größe angepasste${resized === 1 ? 's Modell' : ' Modelle'} als Quader`)
+    if (busy) notes.push(`${busy} Modell${busy === 1 ? '' : 'e'} noch nicht geladen – kurz warten und erneut speichern`)
+    return { input: { models: texts, instances }, notes }
+  }, [board, placements, plan, models, realModels])
   const exportStep = useCallback(async (withModels: boolean) => {
     if (!board) return ''
-    const models: Record<string, string> = {}, instances: StepInstance[] = []
-    if (withModels && realModels) for (const pl of placements) {
-      const src = stepSrc.current.get(pl.key)
-      if (!src || !pl.ref || !stepMeshes.has(pl.key)) continue
-      if (!(pl.key in models)) models[pl.key] = new TextDecoder('latin1').decode(src.compressed ? inflate(src.data) : src.data)
-      const norm = src.norm ? { r: rotZYX(...src.norm), t: (src.shift ?? [0, 0, 0]).map(v => -v) as [number, number, number] } : undefined
-      instances.push({ ref: pl.ref, key: pl.key, name: pl.name, place: modelPlacement(pl, board.thickness, norm) })
-    }
-    const r = boardStep(board, { models, instances })
+    const { input, notes } = stepModels(withModels), r = boardStep(board, input)
     // als Datei-URL (Bytes 1:1, ohne BOM) – eingebettete Modelle dürfen Latin-1-Zeichen enthalten
     const bytes = new Uint8Array(r.text.length)
     for (let i = 0; i < r.text.length; i++) bytes[i] = r.text.charCodeAt(i) & 255
     let bin = ''
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
     if (!await saveFile(`${board.name}.step`, 'data:application/step;base64,' + btoa(bin), true)) return ''
-    return `Gespeichert: ${board.name}.step – Platine mit ${r.holes} Bohrungen/Ausschnitten, ${r.embedded} echte 3D-Modelle, ${r.boxes} Ersatzkörper.${r.skipped.length ? ' ' + r.skipped.join('; ') + '.' : ''}`
-  }, [board, placements, stepMeshes, realModels])
+    return `Gespeichert: ${board.name}.step – Platine mit ${r.holes} Bohrungen/Ausschnitten, ${r.embedded} echte 3D-Modelle, ${r.boxes} Ersatzkörper.${[...r.skipped, ...notes].map((n, i) => (i ? '; ' : ' ') + n).join('')}${r.skipped.length + notes.length ? '.' : ''}`
+  }, [board, stepModels])
   useEffect(() => { viewer.current?.setRealModels(realModels) }, [realModels, board, stepMeshes, viewRev])
   const curShown = tab === 'flow' && flowView !== 'waerme' && curResults.length > 0
   const heatShown = tab === 'flow' && flowView !== 'strom' && !!result
@@ -452,11 +550,11 @@ export function App() {
   useEffect(() => {
     const v = viewer.current
     if (!v) return
-    const fi = tab === 'view' && board && netFocus ? netIndexByName(board, netFocus) : 0
+    const fi = (tab === 'view' || card === 'el') && board && netFocus ? netIndexByName(board, netFocus) : 0
     if (emcShown && board && emc) v.setCanvasOverlay(paintEmc(board, emc, 'top', emcNet, emcLoop), paintEmc(board, emc, 'bottom', emcNet, emcLoop))
     else if (board && fi > 0) { const col = netRules(board)[fi]?.color ?? '#ffd24a'; v.setCanvasOverlay(paintNet(board, fi, 'top', col), paintNet(board, fi, 'bottom', col)) }
     else v.setCanvasOverlay(null, null)
-  }, [emcShown, emc, emcNet, emcLoop, board, tab, netFocus, viewRev])
+  }, [emcShown, emc, emcNet, emcLoop, board, tab, netFocus, viewRev, card])
   // ---------- Messen ----------
   const fw = useMemo(() => fwSrc.trim() ? transpile(fwSrc) : null, [fwSrc])
   const fwActive = fwOn && !!fw && fw.errors.length === 0
@@ -468,8 +566,6 @@ export function App() {
   useEffect(() => {
     viewer.current?.setPlugged(new Set(circuit.b?.plugged ?? []))
   }, [circuit.b, board])
-  useEffect(() => { if (board) localStorage.setItem('boardlab:fw:' + board.name, JSON.stringify({ src: fwSrc, on: fwOn })) }, [fwSrc, fwOn, board])
-  useEffect(() => { if (board) localStorage.setItem('boardlab:sim:' + board.name, JSON.stringify(simCfg)) }, [simCfg, board])
   // Messspitzen vorbelegen: rot an die höchste Versorgung, schwarz an Masse
   useEffect(() => {
     const b = circuit.b
@@ -498,7 +594,7 @@ export function App() {
         const r = e.data.res as FirmwareRun
         setSerial(r.serial); setFwError(r.fwError)
         const d = { t: r.result.t, v: r.result.v, i: r.result.i }
-        setSimData(d); setSimPower(r.power); setSimFailed(r.result.failed); setSimRunning(false); w.terminate()
+        setSimData(d); setSimPower(r.result.failed ? null : r.power); setSimFailed(r.result.failed); setSimRunning(false); w.terminate()
         setProbes(p => { if (!p.length) autoProbes(d, b); return p })
       } else if (e.data.type === 'error') { setError('Simulation fehlgeschlagen: ' + e.data.message); setSimRunning(false); w.terminate() }
     }
@@ -523,7 +619,7 @@ export function App() {
       const d: ScopeData = { t: cat(c => c.t), v: e.data.v.map((_: Float32Array, k: number) => cat(c => c.v[k])), i: e.data.i.map((_: Float32Array, k: number) => cat(c => c.i[k])) }
       const pw: Record<string, number> = {}
       for (const p of b.parts) { let s = 0; for (const el of p.elems) for (const c of buf) s += c.p[el] / buf.length * (p.lossFactor ?? 1); if (s > 1e-6) pw[p.ref] = s }
-      setSimData(d); setSimPower(pw); setSimFailed(e.data.failed)
+      setSimData(d); setSimPower(e.data.failed ? null : pw); setSimFailed(e.data.failed)
       if (e.data.serial?.length) setSerial(s => [...s, ...e.data.serial].slice(-200))
       if (e.data.fwError) setFwError(e.data.fwError)
       setProbes(p => { if (!p.length && buf.length > 3) autoProbes(d, b); return p })
@@ -546,7 +642,7 @@ export function App() {
     if (!board) return []
     // Die Lasten an den Pins fließen bewusst nicht als Netzstrom in die Schätzung: Sie nimmt für Bauteile in Reihe den
     // ganzen Netzstrom an – für einen 100-kΩ-Teiler am Versorgungsnetz ergäbe das absurde Werte.
-    try { return autoPowers({ board, pkgs, lib, sim: simPower, ext: simCfg.ext, connPins: simCfg.connPins, connExpert: simCfg.connExpert, ambient: settings.ambient }) } catch { return [] }
+    try { return autoPowers({ board, pkgs, lib, sim: simPower, ext: simCfg.ext, connPins: simCfg.connPins, connExpert: simCfg.connExpert, ambient: settings.ambient, loss: lossOf(board) }) } catch { return [] }
   }, [board, pkgs, lib, simPower, simCfg.ext, simCfg.connPins, simCfg.connExpert, settings.ambient])
   const effPowers = useMemo(() => effectivePowers(autoPower, powers), [autoPower, powers])
   const setEffPowers = useCallback((next: Record<string, number>) => setPowers(userFromEffective(next, autoPower, powers)), [autoPower, powers])
@@ -597,7 +693,10 @@ export function App() {
   const flowPlan = useMemo(() => board ? planFlow(board, curTerms, autoPower, effPowers, netVolts) : { terms: {}, parts: [], ready: [], open: [] }, [board, curTerms, autoPower, effPowers, netVolts])
   const planSig = useMemo(() => JSON.stringify(flowPlan.ready.map(n => [n, flowPlan.terms[n]])) + '|' + (settings.outerCopperOz ?? ''), [flowPlan, settings.outerCopperOz])
   const partLoads = useMemo(() => new Map(flowPlan.parts.map(p => [p.ref, p])), [flowPlan])
+  const curAsks = useMemo(() => [...(flowRes ? [flowRes.coupled.basis] : []), ...curResults.map(r => r.basis)], [curResults, flowRes])
   const tracksFlow = useMemo(() => board && curResults.length ? trackFlows(board, curResults, settings.outerCopperOz) : [], [board, curResults, settings.outerCopperOz])
+  /** Temperatur je Bahn aus dem gemeinsamen Lauf (nur, solange die gezeigten Ströme aus ihm stammen) */
+  const tracksHeat = useMemo(() => board && flowRes?.state === 'ok' && flowRes.coupled.results === curResults ? new Map(trackHeat(board, tracksFlow, flowRes.coupled).map(t => [t.i, t])) : undefined, [board, flowRes, curResults, tracksFlow])
   const viaFlows = useMemo(() => board && curResults.length ? viaFlowInput(board, curResults) : undefined, [board, curResults])
   const curScale = useMemo(() => ({
     j: Math.max(1e-9, ...curResults.map(r => r.maxJ)), v: Math.max(1e-12, ...curResults.map(r => r.maxDrop)), i: Math.max(1e-9, ...tracksFlow.map(t => t.amps))
@@ -614,9 +713,9 @@ export function App() {
   }
 
   // Wärmepfade und Grenztemperatur je Bauteil für die Wärme im Gehäuse (Quelle der Grenze sichtbar machen)
-  const casePartInfo = useMemo(() => Object.fromEntries([...resolved].map(([ref, r]) => [ref, { rb: r.rb, ...(Number.isFinite(r.ra) ? { ra: r.ra } : {}), tMax: r.tMax,
-    tMaxSrc: r.data?.tjMax !== undefined ? (r.source === 'eigene' ? 'eigene Bauteilbibliothek' : 'eingebaute Bauteildaten (Datenblatt)') : 'Schätzwert der Bauform' }])), [resolved])
-  const caseStudio = useCaseStudio({ board: board ?? EMPTY_BOARD, active: tab === 'case' && !!board, viewer: viewer.current, viewRev, powers: effPowers, editBoard: (b, o) => editBoardRef.current(b, o), onNotice: setError, goThermal: () => setTab('thermal'), partInfo: casePartInfo, setPowers: setEffPowers })
+  const casePartInfo = useMemo(() => { const pp = new Map(partPowers(effPowers, powers, autoPower, resolved).map(p => [p.ref, p])); return Object.fromEntries([...resolved].map(([ref, r]) => [ref, { rb: r.rb, uRb: r.uRb, ...(pp.get(ref)?.pLo !== undefined ? { pLo: pp.get(ref)!.pLo, pHi: pp.get(ref)!.pHi } : {}), ...(Number.isFinite(r.ra) ? { ra: r.ra } : {}), tMax: r.tMax,
+    tMaxSrc: r.data?.tjMax !== undefined ? (r.source === 'eigene' ? 'eigene Bauteilbibliothek' : 'eingebaute Bauteildaten (Datenblatt)') : 'Schätzwert der Bauform' }])) }, [resolved, effPowers, powers, autoPower])
+  const caseStudio = useCaseStudio({ board: board ?? EMPTY_BOARD, proj, active: tab === 'case' && !!board, viewer: viewer.current, viewRev, powers: effPowers, editBoard: (b, o) => editBoardRef.current(b, o), onNotice: setError, goThermal: () => setTab('thermal'), partInfo: casePartInfo, setPowers: setEffPowers })
   const runEmc = useCallback(() => { if (!board) return; try { setEmc(analyzeEmc(board)); setEmcNet(null) } catch (e) { setError('EMV-Analyse fehlgeschlagen: ' + (e as Error).message) } }, [board])
   // Ströme in der Ansicht: Bahnen farbig, Anschlüsse markiert; die Wärme liegt bei „Beides" darunter
   const curView = tab === 'flow' && flowView !== 'waerme' && !!board
@@ -639,7 +738,7 @@ export function App() {
       label: l === top ? `Via ${l.net.replace(/^\//, '')}: ${l.v.amps < 1 ? (l.v.amps * 1000).toFixed(0) + ' mA' : l.v.amps.toFixed(2).replace('.', ',') + ' A'} (${Math.round(l.q! * 100)} %)` : undefined }))
   }, [board, curView, curResults, flowSel])
   useEffect(() => {
-    viewer.current?.setCurrents(curView ? { results: curResults, tracks: tracksFlow, mode: curMode, layer: curLayer, flow: curFlow, sel: flowSel, marks: flowMarks, vias: viaMarks, max: curScale, underlay: heatShown } : null)
+    viewer.current?.setCurrents(curView ? { results: curResults, tracks: tracksFlow, mode: curMode, layer: curLayer, flow: curFlow, sel: flowSel, marks: flowMarks, vias: viaMarks, max: curScale, underlay: heatShown || !curResults.length } : null)
   }, [curView, curResults, tracksFlow, curMode, curLayer, curFlow, flowSel, flowMarks, viaMarks, curScale, heatShown, board, viewRev])
   // Maus und Klick auf der Platine: Hinweis zu Bahn/Pad, Klick auf ein Pad öffnet die Auswahl, auf eine Bahn wählt das Netz
   useEffect(() => {
@@ -652,7 +751,7 @@ export function App() {
       const tol = Math.max(0.15, Math.max(board.bbox.maxX - board.bbox.minX, board.bbox.maxY - board.bbox.minY) * 0.002)
       const hit = pt ? hitFlow(board, tracksFlow, pt, layer, tol) : null
       if (kind === 'move') {
-        setFlowTip(hit ? { x: client.x - host.left, y: client.y - host.top, lines: hoverLines(hit, flowPlan, curTerms, curResults, netVolts) } : null)
+        setFlowTip(hit ? { x: client.x - host.left, y: client.y - host.top, lines: hoverLines(hit, flowPlan, curTerms, curResults, netVolts, tracksHeat) } : null)
         return false
       }
       if (!hit) { setPinMenu(null); return false }
@@ -660,15 +759,19 @@ export function App() {
       setPinMenu(null); setFlowSel(s => s === hit.net ? '' : hit.net); return true
     }
     return () => { v.onBoardPoint = null }
-  }, [tab, board, tracksFlow, flowPlan, curTerms, curResults, netVolts])
-  useEffect(() => { if (board) localStorage.setItem('boardlab:current:' + board.name, JSON.stringify(curTerms)) }, [curTerms, board])
+  }, [tab, board, tracksFlow, tracksHeat, flowPlan, curTerms, curResults, netVolts])
   useEffect(() => {
     const m = new Map<string, { size: [number, number, number]; fits: string }>()
     for (const [ref, id] of Object.entries(sinks)) { const h = heatsinkById(id); if (h && resolved.get(ref)?.sinkFits) m.set(ref, h) }
     viewer.current?.setHeatsinks(m)
   }, [sinks, board, viewRev]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { viewer.current?.select(selected) }, [selected, board, sinks, viewRev])
-  useEffect(() => { if (board) localStorage.setItem('boardlab:power:' + board.name, JSON.stringify(powers)) }, [powers, board])
+  // Eingaben merken: zum Inhalt der Platine, nicht zu ihrem Namen (boardInputs.ts)
+  useEffect(() => {
+    if (!board) return
+    Object.assign(inputsV.current, { [caseKey('power', loadCase)]: JSON.stringify(powers), [caseKey('current', loadCase)]: JSON.stringify(curTerms), sinks: JSON.stringify(sinks), sim: JSON.stringify(simCfg) }, fwSrc || inputsV.current.fw ? { fw: JSON.stringify({ src: fwSrc, on: fwOn }) } : {})
+    if (!preview) writeInputs(board, inputsV.current, Date.now())
+  }, [board, preview, loadCase, powers, curTerms, sinks, simCfg, fwSrc, fwOn])
 
   // Farbskala und aktuelles Temperaturbild
   const scale = useMemo(() => {
@@ -681,7 +784,8 @@ export function App() {
     if (!v) return
     if (!result || !heatShown) { v.setThermal(null, null, null); return }
     const field = heatFieldOf(result, heatField, steady, frame)
-    const temps = new Map(result.parts.map(p => [p.ref, steady ? p.steadyJunction : p.junction[frame]]))
+    const temps = new Map<string, number>()
+    for (const p of result.parts) temps.set(p.ref, steady ? p.steadyJunction : p.junction[frame])
     v.setThermal(result, field, temps, scale.lo, scale.hi, opacity)
   }, [result, heatShown, frame, steady, scale, opacity, sinks, heatField])
 
@@ -692,74 +796,107 @@ export function App() {
     return () => clearInterval(id)
   }, [playing, result])
 
-  /** Wärme rechnen; cur = Ströme, deren Kupferwärme eingeht (Standard: die vorhandenen Ergebnisse) */
-  const runThermal = useCallback((sinkOverride?: Record<string, string>, cur?: CurrentResult[]) => {
+  /** Ergebnis der Wärme zeigen: Verlauf von vorn */
+  const showHeat = useCallback((r: ThermalResult) => {
+    setResult(r); setSteady(false); setFrame(0); setPlaying(true)
+    // Wer „Wärme berechnen“ drückt, soll das Wärmebild auch sehen
+    setFlowView(v => v === 'strom' ? r.copperPower > 0.0005 ? 'beides' : 'waerme' : v)
+  }, [])
+  /** Wärme rechnen; cur = Ströme, deren Kupferwärme eingeht */
+  const runThermal = useCallback((sinkOverride: Record<string, string> | undefined, cur: CurrentResult[]) => {
     if (!board) return
-    const rs = sinkOverride ? resolveAll(sinkOverride) : resolved
-    const heat = joule ? cur ?? curResults : []
-    const parts = Object.entries(effPowers).filter(([, p]) => p > 0)
-    if (!parts.length && !heat.some(r => r.power > 0)) return
+    const heat = joule ? cur : [], parts = partPowers(effPowers, powers, autoPower, sinkOverride ? resolveAll(sinkOverride) : resolved)
+    if (!parts.length && !heat.some(r => r.power > 0)) { running.current = null; return }
     worker.current?.terminate()
     const w = new Worker(new URL('./thermalWorker.ts', import.meta.url), { type: 'module' })
     worker.current = w
     setProgress(0)
     w.onmessage = (e: MessageEvent) => {
-      if (e.data.type === 'progress') setProgress(e.data.f)
-      else if (e.data.type === 'done') { setResult(e.data.res); setProgress(null); setSteady(false); setFrame(0); setPlaying(true); w.terminate() }
-      else { setError('Simulation fehlgeschlagen: ' + e.data.message); setProgress(null); w.terminate() }
+      if (e.data.type === 'progress') { setProgress(e.data.f); return }
+      running.current = null; setProgress(null); w.terminate()
+      if (e.data.type === 'done') showHeat(e.data.res as ThermalResult)
+      else setError('Wärmerechnung fehlgeschlagen: ' + e.data.message)
     }
-    w.postMessage({
-      board, settings: withCalib(settings, board.thermalMeasure?.calib),
-      // Stromwärme je Kupferlage (Via-Hülsen je zur Hälfte auf ihre beiden Lagen); das Lagenmodell speist sie dort ein
-      heatMaps: heat.flatMap(r => r.layers.every(l => l.heat) ? r.layers.map(l => ({ ox: r.ox, oy: r.oy, dx: r.dx, nx: r.nx, ny: r.ny, data: l.heat!, layer: l.layer })) : [{ ox: r.ox, oy: r.oy, dx: r.dx, nx: r.nx, ny: r.ny, data: r.heat }]),
-      powers: parts.map(([ref, power]) => {
-        const r = rs.get(ref)
-        return r ? { ref, power, rb: r.rb, ra: Number.isFinite(r.ra) ? r.ra : undefined, tMax: r.tMax } : { ref, power }
-      })
-    })
-  }, [board, effPowers, settings, resolved, resolveAll, joule, curResults])
+    w.postMessage({ board, settings: withCalib(settings, board.thermalMeasure?.calib), heatMaps: heatMapsOf(heat), powers: parts })
+  }, [board, effPowers, powers, autoPower, settings, resolved, resolveAll, joule, showHeat])
 
   /** Kalibrierung des Wärmemodells an den Messpunkten: mehrere Wärmerechnungen im Hintergrund (Worker) */
-  const calibrateThermal = useCallback((points: ThermalPoint[]) => new Promise<CalibResult>((done, fail) => {
+  const calibrateThermal = useCallback((points: ThermalPoint[], onProgress: (f: number) => void, signal: AbortSignal) => new Promise<CalibResult>((done, fail) => {
     if (!board) { fail(new Error('Kein Projekt')); return }
-    const heat = joule ? curResults : []
-    const parts = Object.entries(effPowers).filter(([, p]) => p > 0)
     const w = new Worker(new URL('./thermalWorker.ts', import.meta.url), { type: 'module' })
+    signal.addEventListener('abort', () => { w.terminate(); fail(new DOMException('abgebrochen', 'AbortError')) })
     w.onmessage = (e: MessageEvent) => {
-      if (e.data.type === 'done') { done(e.data.res as CalibResult); w.terminate() }
+      if (e.data.type === 'progress') onProgress(e.data.f)
+      else if (e.data.type === 'done') { done(e.data.res as CalibResult); w.terminate() }
       else if (e.data.type === 'error') { fail(new Error(e.data.message)); w.terminate() }
     }
     const c = board.thermalMeasure?.calib
-    w.postMessage({
-      kind: 'calibrate', board, settings, points, start: c ? { kz: c.kz, tht: c.tht, conv: c.conv } : undefined,
-      heatMaps: heat.flatMap(r => r.layers.every(l => l.heat) ? r.layers.map(l => ({ ox: r.ox, oy: r.oy, dx: r.dx, nx: r.nx, ny: r.ny, data: l.heat!, layer: l.layer })) : [{ ox: r.ox, oy: r.oy, dx: r.dx, nx: r.nx, ny: r.ny, data: r.heat }]),
-      powers: parts.map(([ref, power]) => { const r = resolved.get(ref); return r ? { ref, power, rb: r.rb, ra: Number.isFinite(r.ra) ? r.ra : undefined, tMax: r.tMax } : { ref, power } })
-    })
-  }), [board, effPowers, settings, resolved, joule, curResults])
+    w.postMessage({ kind: 'calibrate', board, settings, points, start: c ? { kz: c.kz, tht: c.tht, conv: c.conv } : undefined, heatMaps: heatMapsOf(joule ? curResults : []), powers: partPowers(effPowers, powers, autoPower, resolved) })
+  }), [board, effPowers, powers, autoPower, settings, resolved, joule, curResults])
 
-  /** Strom & Wärme: erst die Ströme aller Netze mit Vorgaben, dann die Wärme mit deren Kupferwärme */
-  const runFlow = useCallback(() => {
+  /**
+   * Strom & Wärme. Normalfall „zusammen": Ströme, Kupferverluste, Temperatur und Widerstand im Wechsel bis zum Endzustand. Ohne Netz mit
+   * Quelle und Last bleibt die Wärme der Bauteile; ohne Haken „Stromwärme" laufen beide Rechnungen getrennt nacheinander.
+   */
+  const startRun = useCallback((kind: RunKind, sinkOverride?: Record<string, string>) => {
     if (!board) return
-    const nets = flowPlan.ready
-    if (!nets.length) { setCurResults([]); setCurErrors([]); setCurSig(planSig); runThermal(undefined, []); return }
-    curWorker.current?.terminate()
-    const w = new Worker(new URL('./thermalWorker.ts', import.meta.url), { type: 'module' })
+    worker.current?.terminate(); curWorker.current?.terminate()
+    setProgress(null); setCurProgress(null); setRunKind(kind)
+    running.current = kind
+    if (kind !== 'strom') lastRun.current = kind
+    const nets = flowPlan.ready, sig = planSig
+    if (kind === 'waerme') { setFlowRes(null); runThermal(sinkOverride, curSig === planSig ? curResults : []); return }
+    if (!nets.length) { setFlowRes(null); setCurResults([]); setCurErrors([]); setCurSig(planSig); if (kind === 'strom') running.current = null; else runThermal(sinkOverride, []); return }
+    const w = new Worker(new URL('./thermalWorker.ts', import.meta.url), { type: 'module' }), both = kind === 'zusammen' && joule
     curWorker.current = w
     setCurProgress(0)
-    const sig = planSig
     w.onmessage = (e: MessageEvent) => {
-      if (e.data.type === 'progress') setCurProgress(e.data.f)
-      else if (e.data.type === 'done') {
-        const { results, errors } = e.data.res as { results: CurrentResult[]; errors: { net: string; message: string }[] }
-        setCurResults(results); setCurErrors(errors); setCurSig(sig); setCurProgress(null); w.terminate()
-        const big = results.filter(r => r.cells > 2000 && r.iterations > 20)
-        if (big.length) { const ns = big.reduce((s, r) => s + r.ms * 1e6 / (r.cells * r.iterations), 0) / big.length; localStorage.setItem('boardlab:nsCurrent', JSON.stringify(ns)) }
-        runThermal(undefined, results)
-      } else { setError('Stromberechnung fehlgeschlagen: ' + e.data.message); setCurProgress(null); w.terminate() }
+      if (e.data.type === 'progress') { setCurProgress(e.data.f); return }
+      setCurProgress(null); w.terminate()
+      if (e.data.type !== 'done') { running.current = null; setError('Stromberechnung fehlgeschlagen: ' + e.data.message); return }
+      if (both) {
+        const r = e.data.res as FlowRun, good = r.state === 'ok' || r.state === 'ohne'
+        running.current = null
+        setFlowRes(r); setCurResults(good ? r.coupled.results : []); setCurErrors(r.coupled.errors); setCurSig(sig)
+        if (r.thermal) showHeat(r.thermal); else { setResult(null); setBaseline(null); setPlaying(false) }
+        return
+      }
+      const { results, errors } = e.data.res as { results: CurrentResult[]; errors: { net: string; message: string }[] }
+      setFlowRes(null); setCurResults(results); setCurErrors(errors); setCurSig(sig)
+      if (kind === 'strom') running.current = null; else runThermal(sinkOverride, results)
     }
-    w.postMessage({ kind: 'currents', board, nets, terms: flowPlan.terms, settings: { ...curSettings, outerCopperOz: settings.outerCopperOz } })
-  }, [board, flowPlan, planSig, curSettings, settings.outerCopperOz, runThermal])
-
+    const cur = { ...curSettings, outerCopperOz: settings.outerCopperOz }
+    w.postMessage(both
+      ? { kind: 'coupled', board, nets, terms: flowPlan.terms, powers: partPowers(effPowers, powers, autoPower, sinkOverride ? resolveAll(sinkOverride) : resolved), current: cur, settings: withCalib(settings, board.thermalMeasure?.calib) }
+      : { kind: 'currents', board, nets, terms: flowPlan.terms, settings: cur })
+  }, [board, flowPlan, planSig, curSig, curResults, curSettings, settings, runThermal, joule, effPowers, powers, autoPower, resolved, resolveAll, showHeat])
+  const cancelRun = useCallback(() => {
+    if (!running.current) return
+    worker.current?.terminate(); curWorker.current?.terminate()
+    running.current = null; setProgress(null); setCurProgress(null)
+    notifyRef.current('Rechnung abgebrochen', 'info')
+  }, [])
+  // Maße aus den 3D-Modellen sind übernommen: Rechnung mit ihnen neu beginnen
+  useEffect(() => {
+    const kind = again.current
+    if (!kind || !board) return
+    again.current = null; startRun(kind)
+    notifyRef.current('3D-Modelle geladen: Rechnung mit ihren Maßen neu begonnen', 'info')
+  }, [board]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** Anderen Lastfall zeigen. Beim ersten Mal beginnt die Volllast mit den Eingaben der typischen Last. */
+  const switchLoad = useCallback((to: LoadCase) => {
+    if (!board || to === loadCase) return
+    worker.current?.terminate(); curWorker.current?.terminate(); running.current = again.current = null; setProgress(null); setCurProgress(null)
+    const own: LoadSnap = { powers, terms: curTerms, board, result, flowRes, curResults, curErrors, curSig }, o = otherCase.current
+    const inputs = o ?? { powers: readText<Record<string, number>>(inputsV.current[caseKey('power', to)], powers), terms: readText<NetTerms>(inputsV.current[caseKey('current', to)], curTerms) }
+    const good = o && (o.board === board || inputsOnly(o.board, board) || viewOnly(o.board, board)) ? o : null
+    otherCase.current = own
+    setLoadCase(to); setPowers(inputs.powers); setCurTerms(inputs.terms)
+    setResult(good?.result ?? null); setFlowRes(good?.flowRes ?? null); setCurResults(good?.curResults ?? []); setCurErrors(good?.curErrors ?? []); setCurSig(good?.curSig ?? '')
+    setBaseline(null); setPlaying(false); setFrame(0); setSteady(true)
+    if (!good?.result && !good?.curResults.length) notifyRef.current(to === 'voll' ? 'Volllast: Ströme und Leistungen dafür eintragen, dann rechnen' : 'Typische Last ist noch nicht gerechnet', 'info')
+  }, [board, loadCase, powers, curTerms, result, flowRes, curResults, curErrors, curSig]) // eslint-disable-line react-hooks/exhaustive-deps
+  const canRun = flowPlan.ready.length > 0 || Object.values(effPowers).some(p => p > 0)
   /** Für zu heiße Bauteile den kleinsten ausreichenden Kühlkörper einsetzen und neu rechnen. */
   const suggest = useCallback((): number => {
     if (!result) return 0
@@ -771,16 +908,17 @@ export function App() {
       const s = suggestHeatsink(r, p.power, result.ambientEff, p.steadyBoard)
       if (s && s.sink.id !== sinks[p.ref] && (!r.sink || s.sink.rth < r.sink.rth)) { next[p.ref] = s.sink.id; n++ }
     }
-    if (n) { if (!baseline) setBaseline(result); setSinks(next); runThermal(next) }
+    if (n) { if (!baseline) setBaseline(result); setSinks(next); startRun(lastRun.current === 'waerme' ? 'waerme' : 'zusammen', next) }
     return n
-  }, [result, sinks, resolved, baseline, runThermal])
+  }, [result, sinks, resolved, baseline, startRun])
 
   // ---------- Layout-Editor ----------
   /** Übernimmt einen bearbeiteten Stand. Rechenergebnisse gelten für die alte Platine und werden verworfen. */
   const dropResults = useCallback(() => {
     worker.current?.terminate(); curWorker.current?.terminate(); simWorker.current?.terminate()
     { const h = haveRes.current; if (h.thermal || h.emc) setStaleRes(s => ({ thermal: s.thermal || h.thermal, emc: s.emc || h.emc })) }
-    setResult(null); setBaseline(null); setProgress(null); setPlaying(false); setFrame(0); setCurResults([]); setCurErrors([]); setCurSig(''); setCurProgress(null); setEmc(null); setEmcNet(null)
+    running.current = again.current = null
+    setResult(null); setFlowRes(null); setBaseline(null); setProgress(null); setPlaying(false); setFrame(0); setCurResults([]); setCurErrors([]); setCurSig(''); setCurProgress(null); setEmc(null); setEmcNet(null)
     setSimLive(false); setSimRunning(false); setSimData(null); setSimPower(null)
   }, [])
   /** o.view: reine Anzeigeänderung (z. B. Netzfarben) – Rechenergebnisse bleiben stehen */
@@ -792,17 +930,38 @@ export function App() {
   const undo = useCallback(() => {
     if (!board || !past.length) return
     const to = past[past.length - 1]
-    setFuture(f => [board, ...f]); setPast(past.slice(0, -1)); if (!viewOnly(board, to)) dropResults(); setBoard(to)
+    setFuture(f => [board, ...f]); setPast(past.slice(0, -1)); if (!viewOnly(board, to) && !inputsOnly(board, to)) dropResults(); setBoard(to)
     // zurück in das Dokument vor dem Ersetzen: dessen Datei und gespeicherter Stand gelten wieder
-    const edge = docEdges.current.find(d => d.last === to && d.first === board)
+    const edge = docEdges.current.find(d => sameState(d.last, to) && sameState(d.first, board))
     if (edge) { edge.fileB = filePathRef.current; edge.cleanB = clean; attach(edge.fileA); setClean(edge.cleanA) }
   }, [board, past, dropResults, clean, attach])
   const redo = useCallback(() => {
     if (!board || !future.length) return
-    setPast(p => [...p, board]); setFuture(future.slice(1)); if (!viewOnly(board, future[0])) dropResults(); setBoard(future[0])
-    const edge = docEdges.current.find(d => d.last === board && d.first === future[0])
+    setPast(p => [...p, board]); setFuture(future.slice(1)); if (!viewOnly(board, future[0]) && !inputsOnly(board, future[0])) dropResults(); setBoard(future[0])
+    const edge = docEdges.current.find(d => sameState(d.last, board) && sameState(d.first, future[0]))
     if (edge) { edge.fileA = filePathRef.current; edge.cleanA = clean; attach(edge.fileB); setClean(edge.cleanB) }
   }, [board, future, dropResults, clean, attach])
+  // Strg+Eingabe rechnet, Esc bricht ab (nicht aus einem Dialog heraus)
+  useEffect(() => {
+    if (tab !== 'flow') return
+    const on = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('.dlgback')) return
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && canRun && !running.current) {
+        e.preventDefault();
+        // offenes Zahlenfeld erst übernehmen; gerechnet wird mit dem Stand danach
+        (document.activeElement as HTMLElement | null)?.blur?.(); window.setTimeout(() => startRef.current('zusammen'), 30)
+      } else if (e.key === 'Escape' && running.current) { e.preventDefault(); cancelRun() }
+      // Hier eingetragene Angaben (Verlustdaten, Netzstrom, Lagenaufbau) stehen in derselben Liste wie jede Bearbeitung
+      else if ((e.ctrlKey || e.metaKey) && !e.altKey && /^[zy]$/i.test(e.key) && !/^(INPUT|SELECT|TEXTAREA)$/.test((e.target as HTMLElement | null)?.tagName ?? '')) {
+        e.preventDefault()
+        if (e.shiftKey || /y/i.test(e.key)) redo(); else undo()
+      }
+    }
+    window.addEventListener('keydown', on)
+    return () => window.removeEventListener('keydown', on)
+  }, [tab, canRun, cancelRun, undo, redo])
+  const startRef = useRef(startRun)
+  startRef.current = startRun
   /**
    * Speichern: in die Datei des Projekts ohne Dialog; ohne Datei (Import, neu, Demo) oder mit as („Speichern unter …")
    * mit Dialog. Eine Bibliotheks-Vorschau gehört nicht zur Datei des geparkten Projekts – sie fragt immer.
@@ -830,8 +989,8 @@ export function App() {
       if (!window.confirm(lockText(lock) + '\n\nTrotzdem jetzt speichern?')) return
       lockConfirmed.current = true
     }
-    const text = saveProject(board, APP_VERSION)
-    const base = board.name.replace(/\.(boardlab|kicad_pcb|pcbdoc|epro2?|epru|eprj[23]?|epcb2|json|zip)$/i, '') + '.boardlab'
+    const text = projectText(board, APP_VERSION)
+    const base = boardName(board.name) + '.boardlab'
     // Welches Dokument gespeichert wird: Nach dem Warten (Dialog, Netzlaufwerk) kann ein anderes offen sein
     const doc = docSeq.current, n = ++S.seq
     let busy = 0, saved = false
@@ -867,45 +1026,46 @@ export function App() {
       S.cleanSeq = n
       setClean(board); setBackup(null)
       // Lief das Speichern noch, als eine Bibliotheks-Vorschau aufging: das geparkte Projekt ist damit ebenfalls gespeichert
-      if (backRef.current === board) setBackClean(board)
+      if (sameState(backRef.current, board)) setBackClean(board)
       // Ist noch ein anderer Stand ungespeichert (inzwischen weiter bearbeitet oder hinter der Vorschau geparkt), bleibt
       // dessen Sicherung – sonst wäre sie bis zur nächsten Änderung weg
       const other = dirtyBoard.current
-      if (other && other !== board) void backupWrite(other.name, saveProject(other)); else void backupClear()
+      if (other && !sameState(other, board)) void backupWrite(other.name, projectText(other)); else void backupClear()
     }
     // vorgemerkter Wunsch: den inzwischen neueren Stand nachholen
     if (again) saveAgain.current(board)
-  }, [board, preview, filePath, lock])
+  }, [board, preview, filePath, lock, projectText])
   const saveNow = useCallback(() => void saveBoard(), [saveBoard])
   const saveAsNow = useCallback(() => void saveBoard(true), [saveBoard])
   saveKey.current = as => { if (board) void saveBoard(as) }
-  saveAgain.current = saved => { if (board && board !== saved && !preview) void saveBoard() }
+  saveAgain.current = saved => { if (board && !sameState(board, saved) && !preview) void saveBoard() }
   // Automatische Sicherung: wenige Sekunden nach der letzten Änderung, und noch einmal beim Schließen
   // Die Demo-Platine eines Tutorials wird nicht gesichert: das geparkte Projekt liegt in seinem eigenen Platz, und die
   // Sicherung des letzten Stands soll nicht mit Demo-Änderungen überschrieben werden
   const onTourDemo = tourDemoDoc.current !== null && tourDemoDoc.current === docSeq.current
-  const dirty = !!board && !preview && board !== clean
+  const dirty = !!board && !preview && !sameState(board, clean)
   const backupDirty = dirty && !onTourDemo
   const dirtyBoard = useRef<Board | null>(null)
   // auch das hinter einer Bibliotheks-Vorschau geparkte Projekt – das Update und das Schließen sichern es sonst nicht
-  dirtyBoard.current = backupDirty ? board : preview && back && back !== backClean ? back : null
+  dirtyBoard.current = backupDirty ? board : preview && back && !sameState(back, backClean) ? back : null
   useEffect(() => {
     if (!backupDirty || !board) return
-    const t = window.setTimeout(() => { void backupWrite(board.name, saveProject(board)) }, 4000)
+    const t = window.setTimeout(() => { void backupWrite(board.name, projectText(board)) }, 4000)
     return () => window.clearTimeout(t)
-  }, [board, backupDirty])
+  }, [board, backupDirty, projectText])
   useEffect(() => {
     const flush = () => {
-      const b = dirtyBoard.current; if (b) void backupWrite(b.name, saveProject(b))
+      const b = dirtyBoard.current; if (b) void backupWrite(b.name, projectText(b))
       // Tutorial läuft: das geparkte ungespeicherte Projekt (noch einmal) in seinen eigenen Platz – der nächste Start bietet es an
-      const st = tourStash.current; if (st?.parked) void backupWrite(st.board.name, saveProject(st.board), 'parked')
+      const st = tourStash.current; if (st?.parked) void backupWrite(st.board.name, projectText(st.board), 'parked')
     }
     window.addEventListener('pagehide', flush); window.addEventListener('beforeunload', flush)
     return () => { window.removeEventListener('pagehide', flush); window.removeEventListener('beforeunload', flush) }
-  }, [])
+  }, [projectText])
   // Update von GitHub: Stand vom Hauptprozess; bei neuer Version öffnet sich die Meldung einmal von selbst
   const [upd, setUpd] = useState<UpdateStatus | null>(null)
   const [updOpen, setUpdOpen] = useState(false)
+  const [claudeOpen, setClaudeOpen] = useState(false)
   const updShown = useRef('')
   useEffect(() => {
     if (!updateApi) return
@@ -923,13 +1083,13 @@ export function App() {
       if (!b && !st?.parked) return 'clean'
       // Scheitert das Sichern (Platte voll, Datei gesperrt), hält das Update an – sonst wäre die Arbeit nach dem Neustart weg
       try {
-        if (b) await backupWriteStrict(b.name, saveProject(b))
-        if (st?.parked) await backupWriteStrict(st.board.name, saveProject(st.board), 'parked')
+        if (b) await backupWriteStrict(b.name, projectText(b))
+        if (st?.parked) await backupWriteStrict(st.board.name, projectText(st.board), 'parked')
         return 'saved'
       } catch { return 'failed' }
     })
     return () => { off(); offFlush() }
-  }, [])
+  }, [projectText])
   const restoreBackup = () => {
     if (!backup) return
     try { adopt(loadProject(backup.text)); setClean(null); setPreview(false); setBack(null); setLibOpen(false); setBackup(null); attach(null) } catch (e) { setError('Die Sicherung ließ sich nicht lesen: ' + (e as Error).message) }
@@ -949,7 +1109,7 @@ export function App() {
   /** Neuer Entwurf: leere Platine, Einstieg über den Schaltplan. */
   const [newDlg, setNewDlg] = useState(false)
   const newProject = () => setNewDlg(true)
-  const createProject = (b: Board) => { setNewDlg(false); adopt(b, {}); setPreview(false); setBack(null); setLibOpen(false); setTab('schematic'); attach(null) }
+  const createProject = (b: Board) => { if (!mayLeave()) return; setNewDlg(false); adopt(b, {}); setPreview(false); setBack(null); setLibOpen(false); setTab('schematic'); attach(null) }
 
   // Assistent: Claude arbeitet über die Live-Brücke am offenen Projekt. Jede Änderung ist ein Rückgängig-Schritt.
   const liveRef = useRef({ board, preview, version: 0 })
@@ -964,7 +1124,7 @@ export function App() {
     const edge = (last: Board, cleanA: Board | null) => ({ last, first: next, fileA: filePathRef.current, cleanA, fileB: null, cleanB: null })
     if (cur) {
       setPast(p => [...p.slice(-199), cur]); setFuture([]); if (!look) dropResults(); setBoard(next)
-      if (other) docEdges.current = [...docEdges.current.slice(-19), edge(cur, clean)]
+      if (other) { docEdges.current = [...docEdges.current.slice(-19), edge(cur, clean)]; freshModels(null) }
     } else {
       // Während einer Bibliotheks-Vorschau: das geparkte Projekt bleibt mit Strg+Z erreichbar (wie sonst auch)
       const parked = L.preview ? back : null
@@ -978,7 +1138,7 @@ export function App() {
   }
   useEffect(() => onLiveRequest(req => {
     const L = liveRef.current
-    if (req.op === 'get') return req.have === L.version ? { version: L.version } : { version: L.version, board: L.board && !L.preview ? L.board : null }
+    if (req.op === 'get') return { version: L.version, file: L.board && !L.preview ? filePathRef.current ?? '' : '', ...(req.have === L.version ? {} : { board: L.board && !L.preview ? L.board : null }) }
     return liveApply.current(req.board as Board, req.fresh, req.tool)
   }), [])
   const [narrowPref, setNarrow] = useState(() => localStorage.getItem('boardlab:rail') === 'narrow')
@@ -987,7 +1147,7 @@ export function App() {
   useEffect(() => { const on = () => setVw(window.innerWidth); window.addEventListener('resize', on); return () => window.removeEventListener('resize', on) }, [])
   const narrow = narrowPref || vw < 1180
   const [asideOpen, setAsideOpen] = useState(() => { const s = localStorage.getItem('boardlab:aside'); return s ? s === 'open' : window.innerWidth >= 900 })
-  const toggleAside = useCallback(() => setAsideOpen(o => { localStorage.setItem('boardlab:aside', o ? 'closed' : 'open'); return !o }), [])
+  const toggleAside = useCallback(() => setAsideOpen(o => { remember('boardlab:aside', o ? 'closed' : 'open'); return !o }), [])
   // Kurze Rückmeldungen (Gespeichert, Design gewechselt …); Fehler laufen weiter über `error`
   const [notes, setNotes] = useState<{ id: number; text: string; kind: 'ok' | 'info' }[]>([])
   const noteSeq = useRef(0)
@@ -996,6 +1156,7 @@ export function App() {
     setNotes(n => [...n.slice(-2), { id, text, kind }])
     window.setTimeout(() => setNotes(n => n.filter(x => x.id !== id)), 3400)
   }, [])
+  notifyRef.current = notify
   const themeCtl = useTheme()
   const cycleTheme = () => { const n = themeCtl.next(); notify(`Design: ${THEME_LABEL[n]}${n === 'system' ? ' (folgt dem Betriebssystem)' : ''}`, 'info') }
   useEffect(() => {
@@ -1010,31 +1171,75 @@ export function App() {
   // Status je Schritt (Punkt in der Schrittleiste), aus denselben Prüfungen wie der Schritt „Prüfung“; verzögert, damit Bearbeiten flüssig bleibt
   type StepSt = { k: 'ok' | 'warn' | 'bad' | 'open'; t: string }
   const [stepSt, setStepSt] = useState<Partial<Record<Tab, StepSt>>>({})
+  const [counts, setCounts] = useState<StepCounts | null>(null)
+  // Anderer Schritt oder andere Platine: Seitenleiste von vorn – oben stehen die wichtigen Hinweise
+  const asideRef = useRef<HTMLElement>(null)
+  useEffect(() => { if (asideRef.current) asideRef.current.scrollTop = 0 }, [tab, proj])
+  // Andere Platine: Bis sie geprüft ist, zeigt die Leiste nichts an statt der Punkte der vorigen
+  useEffect(() => setCounts(null), [proj])
   useEffect(() => {
-    if (!board || preview) { setStepSt({}); return }
-    const h = window.setTimeout(() => {
-      try {
-        const drc = runDrc(board), rv = designReviewSplit(board).open
-        const n = (s: string, f: { severity: string }[]) => f.filter(x => x.severity === s).length
-        const txt = (e: number, w: number, ok: string) => e ? `${e} Fehler${w ? `, ${w} Warnung${w === 1 ? '' : 'en'}` : ''}` : w ? `${w} Warnung${w === 1 ? '' : 'en'}` : ok
-        const kind = (e: number, w: number): StepSt['k'] => e ? 'bad' : w ? 'warn' : 'ok'
-        const st: Partial<Record<Tab, StepSt>> = {}
-        const sc = board.schematic, parts = new Set(sc?.symbols.filter(y => !isPowerDef(sc.defs[y.def])).map(y => y.ref)).size
-        const rs = rv.filter(x => x.category === 'Schaltung')
-        st.schematic = parts ? { k: kind(n('error', rs), n('warn', rs)), t: txt(n('error', rs), n('warn', rs), 'Schaltungsregeln ohne Befund') } : { k: 'open', t: 'Noch leer' }
-        const de = drc.violations.filter(v => v.severity === 'error').length, dw = drc.violations.filter(v => v.severity === 'warn').length
-        st.layout = !board.tracks.length && board.footprints.some(f => f.ref) ? { k: 'open', t: 'Noch nicht verlegt' } : { k: kind(de, dw), t: txt(de, dw, 'Regelprüfung ohne Befund') }
-        const ce = de + n('error', rv), cw = dw + n('warn', rv)
-        st.checks = { k: kind(ce, cw), t: txt(ce, cw, 'Keine offenen Befunde') }
-        if (result) { const hot = result.parts.filter(p => p.steadyJunction > p.tMax).length, warm = result.parts.filter(p => p.steadyJunction <= p.tMax && p.steadyJunction > p.tMax - 20).length; st.flow = { k: kind(hot, warm), t: hot ? `${hot} Bauteil${hot === 1 ? '' : 'e'} zu heiß` : warm ? `${warm} grenzwertig` : 'Wärme gerechnet, alles im Rahmen' } }
-        else st.flow = { k: 'open', t: 'Noch nicht gerechnet' }
-        if (emc) { const e = n('error', emc.findings), w = n('warn', emc.findings); st.emc = { k: kind(e, w), t: txt(e, w, 'Keine Befunde') } }
-        else st.emc = { k: 'open', t: 'Noch nicht analysiert' }
-        setStepSt(st)
-      } catch { setStepSt({}) }
-    }, 700)
-    return () => window.clearTimeout(h)
-  }, [board, preview, result, emc])
+    if (!board || preview) { setCounts(null); return }
+    let on = true
+    const h = window.setTimeout(() => void countFindings(board).then(c => { if (on) setCounts(c) }), 700)
+    return () => { on = false; window.clearTimeout(h) }
+  }, [board, preview])
+  useEffect(() => {
+    if (!board || preview || !counts) { setStepSt({}); return }
+    const n = (s: string, f: { severity: string }[]) => f.filter(x => x.severity === s).length
+    const txt = (e: number, w: number, ok: string) => e ? `${e} Fehler${w ? `, ${w} Warnung${w === 1 ? '' : 'en'}` : ''}` : w ? `${w} Warnung${w === 1 ? '' : 'en'}` : ok
+    const kind = (e: number, w: number): StepSt['k'] => e ? 'bad' : w ? 'warn' : 'ok'
+    const st: Partial<Record<Tab, StepSt>> = {}
+    const sc = board.schematic, parts = new Set(sc?.symbols.filter(y => !isPowerDef(sc.defs[y.def])).map(y => y.ref)).size
+    st.schematic = parts ? { k: kind(...counts.circuit), t: txt(...counts.circuit, 'Schaltungsregeln ohne Befund') } : { k: 'open', t: 'Noch leer' }
+    const [de, dw] = counts.drc
+    st.layout = !board.tracks.length && board.footprints.some(f => f.ref) ? { k: 'open', t: 'Noch nicht verlegt' } : { k: kind(de, dw), t: txt(de, dw, 'Regelprüfung ohne Befund') }
+    const ce = de + counts.review[0] + counts.dfm[0], cw = dw + counts.review[1] + counts.dfm[1]
+    st.checks = { k: kind(ce, cw), t: txt(ce, cw, 'Keine offenen Befunde') }
+    if (result) {
+      // Dasselbe Urteil wie in der Tabelle: Die obere Grenze des Bereichs zählt, nicht nur der mittlere Wert
+      const by = (c: string) => result.parts.filter(p => tjState(p).cls === c).length, hot = by('error'), warm = by('warn')
+      // Bauteile ohne bekannte Leistung fehlen in der Rechnung: Dann ist „alles im Rahmen" nicht geprüft
+      const lost = autoPower.filter(a => a.how === 'offen' && !(a.ref in powers)), rs = lost.filter(a => /^R\d/i.test(a.ref)).length, other = lost.length - rs
+      const miss = [other ? `${other} Bauteil${other === 1 ? '' : 'e'}` : '', rs ? `${rs} Widerst${rs === 1 ? 'and' : 'ände'}` : ''].filter(Boolean).join(' und ')
+      st.flow = hot || warm || !lost.length ? { k: kind(hot, warm), t: hot ? `${hot} Bauteil${hot === 1 ? '' : 'e'} zu heiß` : warm ? `${warm} grenzwertig` : 'Wärme gerechnet, alles im Rahmen' }
+        : { k: 'open', t: `Gerechnet, aber ohne ${miss}: Leistung unbekannt` }
+    }
+    else if (flowRes && noEnd(flowRes)) st.flow = { k: 'bad', t: 'Kein Endzustand: Leiterbahn wird immer heißer' }
+    else st.flow = { k: 'open', t: 'Noch nicht gerechnet' }
+    if (emc) { const e = n('error', emc.findings), w = n('warn', emc.findings); st.emc = { k: kind(e, w), t: txt(e, w, 'Keine Befunde') } }
+    else st.emc = { k: 'open', t: 'Noch nicht analysiert' }
+    setStepSt(st)
+  }, [board, preview, counts, result, flowRes, emc, autoPower, powers])
+  // ---------- Kopfleiste: Freigaben, Häkchen, Elektrik ----------
+  const curFresh = curResults.length > 0 && curSig === planSig
+  const curOpts = useMemo(() => ({
+    volts: netVolts, estimated: new Set(flowPlan.parts.filter(p => p.estimated && p.net).map(p => p.net!)),
+    ...(curFresh ? flowRes?.state === 'ok' && flowRes.coupled.results === curResults ? { coupled: flowRes.coupled } : { results: curResults } : {})
+  }), [netVolts, flowPlan, curFresh, curResults, flowRes])
+  const electrics = useElectrics(preview ? null : board, curOpts, [curFresh, curResults, flowRes])
+  const approvals = useMemo(() => board ? approvalStates(board) : [], [board])
+  const stepFindings = useMemo(() => {
+    const m = (id: string) => counts?.marks.find(x => x.id === id), t = (...ids: string[]) => { const l = ids.map(m).filter(x => x && (x.errors || x.warns)); return l.length ? 'Noch offen: ' + l.map(x => `${MARKS.find(d => d.id === x!.id)!.label} ${x!.text}`).join('; ') : undefined }
+    const o: Partial<Record<ApprovalStep, string>> = {}
+    for (const [k, v] of [['schematic', t('circuit')], ['routing', t('conn', 'rules')], ['fab', t('conn', 'rules', 'fab')]] as const) if (v) o[k] = v
+    return o
+  }, [counts])
+  const barOn = !!board && !preview, barRef = useRef(barOn)
+  barRef.current = barOn
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (!barRef.current || !(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey || document.querySelector('.dlgback')) return
+      const n = /^Digit([1-4])$/.exec(e.code), k: HeadCard = e.code === 'KeyE' ? 'el' : e.code === 'KeyF' ? 'ap' : n ? MARKS[+n[1] - 1].id : ''
+      if (!k) return
+      e.preventDefault(); e.stopPropagation(); setLibOpen(false); setCard(c => c === k ? '' : k)
+    }
+    window.addEventListener('keydown', on, true)
+    return () => window.removeEventListener('keydown', on, true)
+  }, [])
+  useHeatTags(viewer.current, result, steady ? null : frame, heatShown, viewRev)
+  const missingPower = useMemo(() => autoPower.filter(a => a.how === 'offen' && !(a.ref in powers)).length, [autoPower, powers])
+  const other = otherCase.current, otherDone = !!other && !!board && (other.board === board || inputsOnly(other.board, board) || viewOnly(other.board, board)) && (!!other.result || other.curResults.length > 0)
+  const caseDone = !!result || curResults.length > 0, keyOn = tab === 'flow' && (caseDone || otherDone)
   const [chatBig, setChatBig] = useState(false)
   const assistant = useRef<AssistantHandle | null>(null)
   const [wish, setWish] = useState('')
@@ -1050,16 +1255,16 @@ export function App() {
 
   const onDrop = async (e: React.DragEvent) => {
     e.preventDefault(); setDrag(false)
-    const f = e.dataTransfer.files[0]
-    if (f) load(f.name, new Uint8Array(await f.arrayBuffer()))
+    const files = [...e.dataTransfer.files]
+    try { const r = await droppedFiles(files); if (r) await load(r.file, r.base) } catch (x) { setError(ipcMessage(x)) }
   }
-  const open = async () => { const r = await openBoardFile(); if (r) load(r.name, r.bytes, undefined, r.path) }
-  const demo = () => { load(DEMO_FILE, new TextEncoder().encode(demoKicadPcb()), DEMO_POWER); notify('Demo-Platine geladen', 'info') }
+  const open = async () => { try { const r = await openBoardFile(); if (r) await load(r) } catch (x) { setError(ipcMessage(x)) } }
+  const demo = () => { stopLoading(); try { show(importBoard(DEMO_FILE, new TextEncoder().encode(demoKicadPcb())), DEMO_POWER); setError(''); notify('Demo-Platine geladen', 'info') } catch (e) { setError((e as Error).message) } }
 
   // Tutorial mit Demo-Platine: das offene Projekt (auch ein ungespeichertes) wird geparkt und beim Beenden zurückgeholt
   // Ungespeichertes geparktes Projekt: liegt im eigenen Sicherungsplatz 'parked' (parked: true). Die Auto-Sicherung sichert
   // die Demo nicht, das Speichern löscht nur 'last'; bei Absturz/Schließen bietet der nächste Start das Projekt an.
-  const tourStash = useRef<{ board: Board; clean: Board | null; filePath: string | null; tab: Tab; past: Board[]; future: Board[]; edges: typeof docEdges.current; parked: boolean } | null>(null)
+  const tourStash = useRef<{ board: Board; clean: Board | null; filePath: string | null; base: string | null; tab: Tab; past: Board[]; future: Board[]; edges: typeof docEdges.current; parked: boolean } | null>(null)
   const tourDemo = useRef<Board | null>(null)
   const startTour = (id: string) => {
     const t = tourById(id)
@@ -1068,10 +1273,10 @@ export function App() {
     if (t.demo) {
       // Während einer Bibliotheks-Vorschau ist das eigentliche Projekt das geparkte
       const own = preview ? back : board, ownClean = preview ? backClean : clean
-      const unsaved = !!own && own !== ownClean
+      const unsaved = !!own && !sameState(own, ownClean)
       if (own && unsaved && !window.confirm(`Das Tutorial lädt die Demo-Platine.\n\n„${own.name}“ hat ungespeicherte Änderungen. Sie gehen nicht verloren: BoardLab legt das Projekt beiseite, sichert es in einem eigenen Platz und öffnet es beim Beenden des Tutorials wieder. Stürzt BoardLab ab oder wird es vorher geschlossen, bietet der nächste Start das Projekt zum Wiederherstellen an.\n\nTutorial starten?`)) return
-      if (own && unsaved) void backupWrite(own.name, saveProject(own), 'parked')
-      tourStash.current = own ? { board: own, clean: ownClean, filePath: filePathRef.current, tab, past, future, edges: docEdges.current, parked: unsaved } : null
+      if (own && unsaved) void backupWrite(own.name, projectText(own), 'parked')
+      tourStash.current = own ? { board: own, clean: ownClean, filePath: filePathRef.current, base: preview ? modelBase.current.back : modelBase.current.now, tab, past, future, edges: docEdges.current, parked: unsaved } : null
       try {
         const d = importBoard(DEMO_FILE, new TextEncoder().encode(demoKicadPcb()))
         adopt(d, DEMO_POWER); setPreview(false); setBack(null); setLibOpen(false); attach(null)
@@ -1086,33 +1291,43 @@ export function App() {
   }
   const endTour = () => {
     setTour(null)
-    const s = tourStash.current, d = tourDemo.current
+    // Hat der Nutzer während des Tutorials ein anderes Projekt geöffnet, nicht ungefragt schließen. Der Name genügt nicht:
+    // Auch ein eigenes Projekt kann so heißen wie die Demo-Platine.
+    const s = tourStash.current, onDemo = !!board && !preview && tourDemo.current !== null && tourDemoDoc.current === docSeq.current
     tourStash.current = null; tourDemo.current = null; tourDemoDoc.current = null
     if (!s) return
-    // Hat der Nutzer während des Tutorials ein anderes Projekt geöffnet, nicht ungefragt schließen
-    const onDemo = !!board && !!d && board.name === d.name && !preview
-    const otherDirty = !onDemo && !!board && board !== clean
+    const otherDirty = !onDemo && !!board && !sameState(board, clean)
     if (!onDemo && board && !window.confirm(`Zurück zu „${s.board.name}“?\n\nDas jetzt offene Projekt „${board.name}“ wird dabei geschlossen${otherDirty ? ' – seine ungespeicherten Änderungen werden beiseitegelegt und auf der Startseite zum Wiederherstellen angeboten' : ''}.${s.parked ? `\n\nAbbrechen: „${board.name}“ bleibt offen; „${s.board.name}“ bleibt gesichert und wird auf der Startseite zum Wiederherstellen angeboten.` : ''}`)) {
-      if (board !== clean) void backupWrite(board.name, saveProject(board))
+      if (!sameState(board, clean)) void backupWrite(board.name, projectText(board))
       // das geparkte Projekt bleibt im eigenen Platz und wird angeboten
-      if (s.parked) setParked({ name: s.board.name, time: Date.now(), text: saveProject(s.board) })
+      if (s.parked) setParked({ name: s.board.name, time: Date.now(), text: projectText(s.board) })
       return
     }
     // Das geschlossene, ungespeicherte Projekt rückt in den Platz 'parked' (es ist jetzt das beiseitegelegte); sonst wird
     // der Platz frei – das zurückgeholte Projekt ist wieder offen und wird ab jetzt normal gesichert
-    if (otherDirty) { const text = saveProject(board!); void backupWrite(board!.name, text, 'parked'); setParked({ name: board!.name, time: Date.now(), text }) }
+    if (otherDirty) { const text = projectText(board!); void backupWrite(board!.name, text, 'parked'); setParked({ name: board!.name, time: Date.now(), text }) }
     else if (s.parked) void backupClear('parked')
-    adopt(s.board); setClean(s.clean); setPast(s.past); setFuture(s.future); docEdges.current = s.edges
+    adopt(s.board, undefined, s.base); setClean(s.clean); setPast(s.past); setFuture(s.future); docEdges.current = s.edges
     setPreview(false); setBack(null); attach(s.filePath); setTab(s.tab)
-    if (s.parked) void backupWrite(s.board.name, saveProject(s.board))
+    if (s.parked) void backupWrite(s.board.name, projectText(s.board))
   }
-  useEffect(() => { initialBoardFile().then(r => { if (r) load(r.name, r.bytes, undefined, r.path) }) }, [load])
+  useEffect(() => { initialBoardFile().then(r => { if (r) void load(r) }, e => setError(ipcMessage(e))) }, [load])
   useEffect(() => { if (modelStatus) console.info('[BoardLab] ' + modelStatus) }, [modelStatus])
   // Entwicklung: Datei direkt per URL laden (?file=/pfad im Dev-Server)
   useEffect(() => {
     const u = new URLSearchParams(location.search).get('file')
-    if (u) fetch(u).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error('Datei nicht gefunden: ' + u))).then(b => load(u.split('/').pop()!, new Uint8Array(b))).catch(e => setError(e.message))
+    if (!u) return
+    // Fehlt eine Datei, antwortet der Server mit der Startseite: Nur annehmen, was wie die gesuchte Datei beginnt
+    const near = (p: string, is: RegExp) => p ? fetch(p).then(r => r.ok ? r.text() : '').then(t => is.test(t) ? t : undefined, () => undefined) : undefined
+    fetch(u).then(r => r.ok ? r.arrayBuffer() : Promise.reject(new Error('Datei nicht gefunden: ' + u))).then(async b => load({ name: u.split('/').pop()!, bytes: new Uint8Array(b), project: await near(kicadProjectOf(u), /^\s*\{/), rules: await near(kicadRulesOf(u), /^\s*\(/) })).catch(e => setError(e.message))
   }, [load])
+  /** Werkzeug der 3D-Ansicht aus der Befehlspalette: Schritt „Ansicht" zeigen und den Knopf der Leiste (viewTools.tsx) drücken */
+  const viewTool = (label: string) => {
+    setTab('view'); setLibOpen(false)
+    let left = 20
+    const press = () => { const b = host.current?.parentElement?.querySelector<HTMLButtonElement>(`.vtools button[aria-label="${label}"]`); if (!b) { if (left--) window.setTimeout(press, 50); return } if (b.disabled) notify(b.title, 'info'); else if (b.getAttribute('aria-pressed') !== 'true') b.click() }
+    window.setTimeout(press, 0)
+  }
   const shot = () => { const v = viewer.current; if (v && board) saveFile(`${board.name}.png`, v.screenshot(), true) }
 
   const W = board ? board.bbox.maxX - board.bbox.minX : 0, H = board ? board.bbox.maxY - board.bbox.minY : 0
@@ -1126,10 +1341,10 @@ export function App() {
   }, [result, frame, steady, heatField])
 
   return (
-    <div className={'app' + (narrow ? ' narrow' : '') + (asideOpen ? '' : ' noaside')} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
+    <div className={'app' + (board && !preview ? ' hashead' : '') + (narrow ? ' narrow' : '') + (asideOpen ? '' : ' noaside')} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
       <header>
         <div className="brand"><span className="logo" /><span className="brandname">BoardLab</span></div>
-        <button onClick={open} title="Projekt oder Platine öffnen (KiCad, Altium, EasyEDA, BoardLab)"><Icon name="open" /><span className="lbl">Öffnen…</span></button>
+        <button onClick={open} title="Projekt oder Platine öffnen (KiCad, Altium, EAGLE, Fusion, EasyEDA, PADS, P-CAD, BoardLab)"><Icon name="open" /><span className="lbl">Öffnen…</span></button>
         {board && !preview && <button className={dirty ? 'save-dirty' : ''} onClick={saveNow} data-help="open" title={filePath ? `Speichert nach ${filePath} (Strg+S)` : 'Als BoardLab-Projekt speichern – fragt nach Ort und Namen (Strg+S)'}><Icon name="save" /><span className="lbl">Speichern</span></button>}
         {board && !preview && saveBusy && <span className="savebusy" role="status" title={`Schreibt noch nach ${filePath ?? 'die Projektdatei'}. Ein weiteres Strg+S ist vorgemerkt und wird danach nachgeholt. Hängt das Netzlaufwerk, sichert „Speichern unter …" sofort an einen anderen Ort.`}>Speichert …</span>}
         {board && !preview && <button className="xopt" onClick={() => void saveBoard(true)} data-help="open" title="Projekt unter neuem Namen oder an anderem Ort speichern (Strg+Umschalt+S)"><Icon name="saveas" /><span className="lbl">Speichern unter …</span></button>}
@@ -1142,7 +1357,7 @@ export function App() {
         {preview && <button className="ghost" onClick={goBack}>{back ? `← Zurück zu ${back.name}` : 'Vorschau schließen'}</button>}
         {board && <div className="boardname" title={board.name}>{board.name}{dirty && <i className="dirty" title="Ungespeicherte Änderungen – Strg+S speichert. Bis dahin läuft eine Sicherung im Hintergrund mit." />}<small>{preview ? 'Vorschau aus der Bibliothek · ' : ''}{!preview && lock ? <span title={lockText(lock)} style={{ color: 'var(--warn)', cursor: 'pointer' }} onClick={() => setLockHidden(false)}>auch auf {lock.host} geöffnet · </span> : null}{fmt(W)} × {fmt(H)} mm · {board.copperLayers.length} Lagen · {board.footprints.filter(f => f.ref).length} Bauteile</small></div>}
         <span className="grow" />
-        <button className="hsearch" data-help="palette" aria-label="Befehle und Hilfe durchsuchen" data-tip="Befehle, Schritte und Hilfe durchsuchen" onClick={() => setPalette(true)}><Icon name="search" /><span className="lbl">Suchen oder Befehl …</span><kbd>Strg K</kbd></button>
+        <button className="hsearch" data-help="palette" aria-label="Netze, Bauteile, Befehle und Hilfe durchsuchen" data-tip="Netz, Bauteil, Befehl oder Hilfe suchen (Strg+F)" onClick={() => setPalette(true)}><Icon name="search" /><span className="lbl">Suchen oder Befehl …</span><kbd>Strg K</kbd></button>
         <UpdateChip s={upd} onClick={() => setUpdOpen(true)} />
         {board && <button className={asideOpen ? 'icon asidebtn on' : 'icon asidebtn'} aria-pressed={asideOpen} aria-label="Rechte Seitenleiste ein- oder ausblenden" data-tip={(asideOpen ? 'Seitenleiste ausblenden' : 'Seitenleiste einblenden') + ' (Strg+B)'} onClick={toggleAside}><Icon name="sidebar" /></button>}
         <button className="icon themebtn" aria-label={`Design wechseln, aktuell ${THEME_LABEL[themeCtl.pref]}`} data-tip={`Design: ${THEME_LABEL[themeCtl.pref]} – klicken zum Wechseln`} onClick={cycleTheme}><Icon name={themeCtl.pref === 'system' ? 'auto' : themeCtl.pref === 'light' ? 'sun' : 'moon'} /></button>
@@ -1153,7 +1368,7 @@ export function App() {
       <nav className="rail">
         <div className="steps">
           {STEPS.map((g, gi) => <div key={g.group} className="stepgrp">
-            <div className="grp">{g.group}{gi === 0 && <button className="mini" title={narrow ? 'Leiste breit zeigen' : 'Leiste schmal machen (mehr Platz für die Platine)'} onClick={() => { setNarrow(!narrowPref); localStorage.setItem('boardlab:rail', narrowPref ? 'wide' : 'narrow') }}>{narrow ? '»' : '«'}</button>}</div>
+            <div className="grp">{g.group}{gi === 0 && <button className="mini" title={narrow ? 'Leiste breit zeigen' : 'Leiste schmal machen (mehr Platz für die Platine)'} onClick={() => { setNarrow(!narrowPref); remember('boardlab:rail', narrowPref ? 'wide' : 'narrow') }}>{narrow ? '»' : '«'}</button>}</div>
             {g.items.map(([k, l, note]) => { const n = STEPS.slice(0, gi).reduce((c, x) => c + x.items.length, 0) + g.items.findIndex(x => x[0] === k) + 1
               return <button key={k} className={tab === k ? 'step on' : 'step'} disabled={!board} onClick={() => setTab(k)} data-help={TAB_HELP[k]} data-label={l} title={[narrow ? l : '', stepSt[k] ? (narrow ? ': ' : '') + stepSt[k]!.t : ''].join('') || undefined} aria-current={tab === k ? 'step' : undefined}><i>{n}</i><span><b>{l}</b><small>{stepNote(k, note)}</small></span>{board && !preview && stepSt[k] && <em className={'st ' + stepSt[k]!.k} role="img" aria-label={stepSt[k]!.t} />}</button> })}
           </div>)}
@@ -1164,6 +1379,10 @@ export function App() {
         <div className={narrow && !chatBig ? 'assistwrap hidden' : 'assistwrap'}><AssistantPanel context={chatContext} big={chatBig} setBig={setChatBig} handle={h => { assistant.current = h }} /></div>
       </nav>
 
+      <div className="work">
+      {board && !preview && <HeadBar key={proj} board={board} card={card} setCard={setCard} counts={counts} states={approvals} findings={stepFindings} electrics={electrics} netFocus={netFocus} setNetFocus={setNetFocus}
+        onNote={b => editBoard(b, { view: true })} goChecks={() => { setCard(''); setTab('checks') }} goFlow={() => { setCard(''); setTab('flow') }}
+        show={r => { if (r.sch) { setTab('schematic'); if (r.ref) setProbe(r.ref) } else { setSpot({ ...(r.at ? { at: r.at } : {}), ...(r.ref ? { ref: r.ref } : {}), n: Date.now() }); setTab('layout') } }} />}
       <main>
         <section className={board ? 'stage' : 'stage blank'}>
           <div className="canvas" ref={host} data-help={board ? TAB_HELP[tab] : 'start'} />
@@ -1182,17 +1401,18 @@ export function App() {
                   <div>{parked.name} · Stand {new Date(parked.time).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })} · ungespeichert (z. B. während eines Tutorials geparkt)</div>
                   <div className="row"><button className="primary" onClick={restoreParked}>Wiederherstellen</button><button onClick={() => { if (window.confirm(`„${parked.name}“ endgültig verwerfen? Die ungespeicherten Änderungen sind dann weg.`)) { setParked(null); void backupClear('parked') } }}>Verwerfen</button></div>
                 </div>}
-                <div className="row"><button className="primary" onClick={open}>Platine öffnen…</button><button onClick={newProject}>Neuer Entwurf</button><button onClick={demo}>Demo-Platine laden</button></div>
+                <div className="row"><button className="primary" onClick={open}>Platine öffnen…</button><button onClick={newProject}>Neuer Entwurf</button><button onClick={demo}>Demo-Platine laden</button><button data-help="claude-connect" title="BoardLab in der Claude-Desktop-App oder in Claude Code benutzen" onClick={() => setClaudeOpen(true)}>Mit Claude verbinden …</button></div>
                 {chatApi && <div className="wish">
                   <textarea rows={2} value={wish} placeholder="Oder beschreiben, was gebaut werden soll – z. B. „Dimmer für einen 12-V-LED-Streifen bis 3 A mit Hohlbuchse“" onChange={e => setWish(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); askAssistant(wish) } }} />
                   <button className="primary" disabled={!wish.trim()} onClick={() => askAssistant(wish)}>Bauen lassen</button>
                 </div>}
-                <ul className="formats"><li className="ok">KiCad <code>.kicad_pcb</code></li><li className="ok">Altium Designer <code>.PcbDoc</code></li><li className="ok">EasyEDA Pro <code>.epro2</code>, <code>.epro</code>, <code>.eprj3</code> und Standard <code>.json</code></li><li className="ok">BoardLab-Projekt <code>.boardlab</code></li></ul>
+                <ul className="formats"><li className="ok">KiCad <code>.kicad_pcb</code></li><li className="ok">Altium Designer <code>.PcbDoc</code></li><li className="ok">EAGLE <code>.brd</code> und Fusion <code>.fbrd</code></li><li className="ok">EasyEDA Pro <code>.epro2</code>, <code>.epro</code>, <code>.eprj3</code>, <code>.eprj2</code>, <code>.eprj</code> und Standard <code>.json</code></li><li className="ok">PADS <code>.asc</code> und P-CAD <code>.pcb</code> (Textdateien)</li><li className="ok">Zip-Archiv <code>.zip</code> mit einer dieser Dateien</li><li className="ok">BoardLab-Projekt <code>.boardlab</code></li></ul>
                 <ul className="quick" aria-label="Wichtige Tastenkürzel"><li><kbd>Strg K</kbd>Befehle suchen</li><li><kbd>F1</kbd>Hilfe zu dieser Stelle</li><li><kbd>Strg S</kbd>Speichern</li><li><kbd>Strg B</kbd>Seitenleiste</li></ul>
               </div>
             </div>
           )}
           {newDlg && <NewProjectDialog make={emptyBoard} onCreate={createProject} onClose={() => setNewDlg(false)} />}
+          {claudeOpen && <ClaudeDialog onClose={() => setClaudeOpen(false)} />}
           {updOpen && upd && updateApi && <UpdateDialog api={updateApi} s={upd} onClose={() => setUpdOpen(false)} />}
           {error && <div className="toast" role="alert" onClick={() => setError('')} title="Klicken zum Schließen"><Icon name="warn" />{error}</div>}
           {drag && <div className="dropping">Datei hier ablegen</div>}
@@ -1204,11 +1424,11 @@ export function App() {
               <button onClick={() => viewer.current?.view('front')}>Flach</button>
               <span className="sep" />
               <label className="check"><input type="checkbox" checked={showParts} onChange={e => setShowParts(e.target.checked)} />Bauteile</label>
-              <span className="sep" />
-              {tab === 'view' && netFocus && netIndexByName(board, netFocus) > 0 && <><button className="on" data-help="layout-nets" title="Hervorhebung aufheben" onClick={() => setNetFocus('')}>Netz {netFocus.replace(/^\//, '')} ✕</button><span className="sep" /></>}
-              <button onClick={shot} title="Bild speichern">Bild</button>
+              {tab === 'view' && netFocus && netIndexByName(board, netFocus) > 0 && <><span className="sep" /><button className="on" data-help="layout-nets" title="Hervorhebung aufheben" onClick={() => setNetFocus('')}>Netz {netFocus.replace(/^\//, '')} ✕</button></>}
+              {tab !== 'view' && <><span className="sep" /><button onClick={shot} title="Bild speichern">Bild</button></>}
             </div>
           )}
+          {board && tab === 'view' && <ViewTools key={proj} viewer={viewer.current} board={board} viewRev={viewRev} pkgs={pkgs} selected={selected} onSelect={setSelected} onSave={(name, dataUrl) => saveFile(name, dataUrl, true)} />}
           {board && tab === 'case' && caseStudio.features}
           {board && tab === 'case' && caseStudio.overlay}
           {board && curShown && (
@@ -1219,6 +1439,9 @@ export function App() {
               <b className="cap">{curMode === 'j' ? 'Stromdichte' : curMode === 'i' ? 'Strom' : 'ΔU'}</b>
             </div>
           )}
+          {board && keyOn && <HeatKey result={result} currents={curShown ? curResults : []} heat={heatShown || !curShown} load={loadCase} setLoad={switchLoad} missing={missingPower}
+            known={loadCase === 'typ' ? { typ: caseDone, voll: otherDone } : { typ: otherDone, voll: caseDone }} same={loadCase === 'voll' && !!other && JSON.stringify([other.powers, other.terms]) === JSON.stringify([powers, curTerms])}
+            showAt={c => { setSpot({ at: c.maxJAt, n: Date.now() }); setTab('layout') }} />}
           {board && tab === 'flow' && flowTip && !pinMenu && <div className="flowtip" style={{ left: flowTip.x + 14, top: flowTip.y + 14 }}>{flowTip.lines.map((l, i) => i ? <div key={i}>{l}</div> : <b key={i}>{l}</b>)}</div>}
           {board && tab === 'flow' && pinMenu && <PinMenu at={pinMenu} own={curTerms} setOwn={setCurTerms} volts={netVolts} auto={autoPower} powers={powers} eff={effPowers} setPower={setOnePower} onClose={() => setPinMenu(null)} />}
           {board && heatShown && result && (
@@ -1244,57 +1467,67 @@ export function App() {
         </section>
 
         {board && (
-          <aside data-help={TAB_HELP[tab]}>
-            {tab === 'view' && <ViewPanel board={board} pkgs={pkgs} style={style} setStyle={setStyle} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} placements={placements} exportStep={exportStep} autoState={autoState} retryAuto={retryAuto} onChange={editBoard} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
+          <aside ref={asideRef} data-help={TAB_HELP[tab]}>
+            {tab === 'view' && <ViewPanel key={proj} board={board} pkgs={pkgs} style={style} viewer={viewer.current ?? null} viewRev={viewRev} undo={undo} redo={redo} mark={setSelected} go={setTab} showSpot={at => setSpot({ at, n: Date.now() })} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} plan={plan} files={models.files} exportStep={exportStep} autoState={autoState} autoWaits={autoWaits} retryAuto={retryAuto} onChange={editBoard} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
             {tab === 'case' && caseStudio.panel}
             {tab === 'flow' && <>
               <FlowViewBar view={flowView} setView={setFlowView} mode={curMode} setMode={setCurMode} layer={curLayer} setLayer={setCurLayer} layers={board.copperLayers}
                 anim={curFlow} setAnim={setCurFlow} joule={joule} setJoule={setJoule} hasCur={curResults.length > 0} />
-              <ThermalPanel board={board} pkgs={pkgs} powers={powers} setPowers={setPowers} auto={autoPower} settings={settings} setSettings={setSettings}
-                result={result} progress={progress} run={runFlow} selected={selected} setSelected={r => { setSelected(r); if (r && !curShown) viewer.current?.focus(r) }}
+              <ThermalPanel key={proj} board={board} pkgs={pkgs} powers={powers} setPowers={setPowers} auto={autoPower} settings={settings} setSettings={setSettings}
+                result={result} progress={progress} run={() => startRun('zusammen')} cancel={cancelRun} coupled={joule && flowPlan.ready.length > 0}
+                others={[
+                  { text: 'Nur Ströme', title: `Ströme und Spannungsabfall allein, Kupfer überall ${curSettings.copperTemp} °C`, run: () => startRun('strom'), disabled: flowPlan.ready.length ? undefined : 'Erst an einem Netz Quelle und Last festlegen' },
+                  { text: 'Nur Wärme', title: 'Wärme der Bauteile allein; vorhandene, nicht veraltete Ströme heizen mit', run: () => startRun('waerme'), disabled: Object.values(effPowers).some(p => p > 0) ? undefined : 'Keine Verlustleistung bekannt' }]}
+                onView={b => editBoard(b, { view: true })}
+                selected={selected} setSelected={r => { setSelected(r); if (r && !curShown) viewer.current?.focus(r) }}
                 resolved={resolved} lib={lib} setLib={setLib} sinks={sinks} setSinks={setSinks} baseline={baseline} suggest={suggest} clearBaseline={() => setBaseline(null)}
-                copperHeat={joule ? curResults.reduce((s, r) => s + r.power, 0) : 0} partLoads={partLoads}
+                copperHeat={joule ? curResults.reduce((s, r) => s + r.power, 0) : 0} partLoads={partLoads} onChange={editBoard} asks={curAsks} dropped={!!staleRes.thermal}
                 pins={<PinsSection board={board} pkgs={pkgs} own={curTerms} setOwn={setCurTerms} plan={flowPlan} volts={netVolts} sel={flowSel} setSel={setFlowSel} />}
-                busy={curProgress !== null ? curProgress * 0.5 : progress !== null ? (flowPlan.ready.length ? 0.5 : 0) + progress * (flowPlan.ready.length ? 0.5 : 1) : null}
-                busyText={curProgress !== null ? `Ströme … ${Math.round(curProgress * 100)} %` : progress !== null ? `Wärme … ${Math.round(progress * 100)} %` : undefined}
-                runDisabled={!flowPlan.ready.length && Object.values(effPowers).every(p => !(p > 0))}
-                runText={!flowPlan.ready.length && Object.values(effPowers).every(p => !(p > 0)) ? 'Erst Quelle/Last oder Leistung festlegen' : flowPlan.ready.length ? `Ströme (${flowPlan.ready.length} Netz${flowPlan.ready.length === 1 ? '' : 'e'}) und Wärme berechnen` : 'Simulation starten'}
-                afterRun={<CurrentResults results={curResults} errors={curErrors} tracks={tracksFlow} sel={flowSel} setSel={setFlowSel} stale={!!curSig && curSig !== planSig} temp={curSettings.copperTemp} />}
+                {...(() => {
+                  const twice = runKind === 'zusammen' && !joule && flowPlan.ready.length > 0, both = runKind === 'zusammen' && joule, pct = (f: number) => `${Math.round(f * 100)} %`
+                  return curProgress !== null ? { busy: twice ? curProgress * 0.5 : curProgress, busyText: `${both ? 'Strom und Wärme' : 'Ströme'} … ${pct(curProgress)}` }
+                    : progress !== null ? { busy: twice ? 0.5 + progress * 0.5 : progress, busyText: `Wärme … ${pct(progress)}` } : { busy: null }
+                })()}
+                runDisabled={!canRun}
+                runText={!canRun ? 'Erst Quelle/Last oder Leistung festlegen' : flowPlan.ready.length ? `Strom und Wärme berechnen (${flowPlan.ready.length} Netz${flowPlan.ready.length === 1 ? '' : 'e'})` : 'Wärme berechnen'}
+                afterRun={<CurrentResults results={curResults} errors={curErrors} tracks={tracksFlow} sel={flowSel} setSel={setFlowSel} stale={!!curSig && curSig !== planSig} temp={curSettings.copperTemp} run={flowRes} heat={tracksHeat} />}
                 kz={board.thermalMeasure?.calib && result?.model === 'lagen' ? { value: board.thermalMeasure.calib.kz, calibrated: board.thermalMeasure.calib.n } : undefined}
                 measure={<ThermalMeasurePanel board={board} result={result} simAmbient={settings.ambient} onChange={b => editBoard(b, { view: true })} calibrate={calibrateThermal} selected={selected} />} />
             </>}
-            {tab === 'measure' && <div className="seg measureseg">
-              <button className={measureView === 'sim' ? 'on' : ''} onClick={() => setMeasureView('sim')}>Simulation</button>
-              <button className={measureView === 'circuit' ? 'on' : ''} onClick={() => setMeasureView('circuit')} data-help="circuit-sim">Schaltungsanalyse</button>
-              <button className={measureView === 'checks' ? 'on' : ''} onClick={() => setMeasureView('checks')} data-help="expect">Prüfungen{board.checks?.length ? ` (${board.checks.length})` : ''}</button>
-              <button className={measureView === 'bringup' ? 'on' : ''} onClick={() => setMeasureView('bringup')}>Inbetriebnahme</button>
-              <button className={measureView === 'datasheets' ? 'on' : ''} onClick={() => setMeasureView('datasheets')} data-help="datasheets">Datenblätter{board.datasheets ? ` (${Object.keys(board.datasheets).length})` : ''}</button>
-            </div>}
-            {tab === 'measure' && measureView === 'checks' && <ExpectPanel board={board} pkgs={pkgs} lib={lib} cfg={simCfg} powers={effPowers} thermal={result} ambient={settings.ambient}
-              run={{ results: chkRun?.results ?? [], busy: chkBusy, stale: chkStale, error: chkRun?.error, ms: chkRun?.ms, runNow: startChecks }}
-              onChange={b => editBoard(b, { view: true })} showSpot={r => { setSelected(r); viewer.current?.focus(r) }} quickNets={quickNets} />}
-            {tab === 'measure' && measureView === 'circuit' && <SimPanel board={board} showPart={r => { setSelected(r); viewer.current?.focus(r) }} />}
-            {tab === 'measure' && measureView === 'bringup' && <BringupPanel board={board} pkgs={pkgs} lib={lib} cfg={simCfg} powers={powers} thermal={result} ambient={settings.ambient}
-              onChange={b => editBoard(b, { view: true })} showSpot={s => { setSelected(s.ref); viewer.current?.focus(s.ref) }} />}
-            {tab === 'measure' && measureView === 'datasheets' && <DatasheetPanel board={board} onChange={b => editBoard(b, { view: true })} />}
-            {tab === 'measure' && measureView === 'sim' && <MeasurePanel built={circuit.b} buildError={circuit.err} data={simData} live={simLive} running={simRunning} runSnap={runSnap} toggleLive={toggleLive}
+            {tab === 'measure' && <Workbench key={proj} board={board} lib={lib} ambient={settings.ambient} onChange={preview ? undefined : editBoard} undo={preview ? undefined : undo} redo={preview ? undefined : redo} showPart={r => { setSelected(r); viewer.current?.focus(r) }}
+              switches={{ closed: simCfg.closed, toggle: toggleSwitch }}
+              onSources={(own, gone) => setSimCfg(c => { const ext = { ...c.ext }; for (const n of gone) delete ext[n]; for (const [n, value] of Object.entries(own)) ext[n] = { role: 'source', value }; return { ...c, ext } })}
+              goCopper={() => { setFlowView('strom'); setTab('flow') }} goHeat={() => { setFlowView('waerme'); setTab('flow') }}
+              exact={result && !staleRes.thermal ? result.parts.map(p => ({ ref: p.ref, t: p.steadyJunction })) : undefined}
+              applyPowers={w => { setPowers(p => ({ ...p, ...Object.fromEntries(Object.entries(w).filter(([, v]) => v >= 0.001).map(([k, v]) => [k, Math.round(v * 1000) / 1000])) })); setFlowView('waerme'); setTab('flow') }}
+              firmware={<MeasurePanel board={board} built={circuit.b} buildError={circuit.err} data={simData} live={simLive} running={simRunning} runSnap={runSnap} toggleLive={toggleLive}
               windowMs={windowMs} setWindowMs={setWindowMs} cfg={simCfg} setCfg={setSimCfg} probes={probes} setProbes={setProbes} red={red} black={black} setRed={setRed} setBlack={setBlack}
               selected={selected} toggleSwitch={toggleSwitch} power={simPower} applyPowers={applyPowers} findings={simFindings} simTime={simData ? simData.t[simData.t.length - 1] : 0} failed={simFailed}
               fwSrc={fwSrc} setFwSrc={setFwSrc} fwOn={fwOn} setFwOn={setFwOn} fw={fw} fwActive={fwActive} serial={serial} fwError={fwError}
               showPart={r => { setSelected(r); viewer.current?.focus(r) }} />}
+              more={[
+                { id: 'checks', label: `Prüfungen${board.checks?.length ? ` (${board.checks.length})` : ''}`, help: 'expect', node: <ExpectPanel board={board} pkgs={pkgs} lib={lib} cfg={simCfg} powers={effPowers} thermal={result} ambient={settings.ambient}
+              run={{ results: chkRun?.results ?? [], busy: chkBusy, stale: chkStale, error: chkRun?.error, ms: chkRun?.ms, runNow: startChecks }}
+              onChange={b => editBoard(b, { view: true })} showSpot={r => { setSelected(r); viewer.current?.focus(r) }} quickNets={quickNets} /> },
+                { id: 'bringup', label: 'Inbetriebnahme', node: <BringupPanel board={board} pkgs={pkgs} lib={lib} cfg={simCfg} powers={powers} thermal={result} ambient={settings.ambient}
+              onChange={b => editBoard(b, { view: true })} showSpot={s => { setSelected(s.ref); viewer.current?.focus(s.ref) }} /> },
+                { id: 'datasheets', label: `Datenblätter${board.datasheets ? ` (${Object.keys(board.datasheets).length})` : ''}`, help: 'datasheets', node: <DatasheetPanel board={board} onChange={b => editBoard(b, { view: true })} /> }
+              ]} />}
             {tab === 'emc' && <EmcPanel board={board} result={emc} run={runEmc} selNet={emcNet} setSelNet={setEmcNet} selLoop={emcLoop} setSelLoop={setEmcLoop} />}
             {tab === 'checks' && <ChecksPanel board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onChange={b => editBoard(b, { view: true })} stale={staleRes} onShow={f => { setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
             {tab === 'checks' && <MatePanel board={board} onChange={b => editBoard(b, { view: true })} />}
-            {tab === 'bom' && <BomPanel key={proj} board={board} go={setTab} onChange={editBoard} caseBom={caseStudio.bom} simChecks={orderChecks} />}
+            {tab === 'bom' && !preview && <ApprovalReminder states={approvals} open={() => setCard('ap')} />}
+            {tab === 'bom' && <BomPanel key={proj} board={board} go={setTab} onChange={editBoard} caseBom={caseStudio.bom} simChecks={orderChecks} current={curOpts} step={() => stepModels(true)} />}
           </aside>
         )}
       </main>
       </div>
-      {tab === 'layout' && board && <LayoutEditor key={board.name + '|' + proj} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
+      </div>
+      {tab === 'layout' && board && <LayoutEditor key={board.name + '|' + proj} dirty={dirty} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
         placing={placing} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')}
         netFocus={netFocus} onNetFocus={setNetFocus} goView={() => setTab('view')} onNotice={setError}
         openCalc={(t, p) => { setLibOpen(false); setCalcPreset(p ?? null); setCalc(t) }} />}
-      {tab === 'schematic' && board && <SchematicEditor key={board.name + '|' + proj} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
+      {tab === 'schematic' && board && <SchematicEditor key={board.name + '|' + proj} netFocus={netFocus} onNetFocus={setNetFocus} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
         placing={placingSym} onPlaced={() => setPlacingSym(null)} openLibrary={() => { setFpFor(null); setLibOpen(true) }} pickFootprint={ref => { setFpFor(ref); setLibOpen(true) }} goLayout={() => setTab('layout')} probe={probe} onProbe={setProbe} />}
       {libOpen && <LibraryBrowser onClose={() => { setLibOpen(false); setFpFor(null) }} onPreview={showLibPart} onPlace={board && !preview ? lf => { setPlacing(lf); setLibOpen(false); setTab('layout') } : undefined}
         onPlaceSymbol={board && !preview ? p => { setPlacingSym(p); setLibOpen(false); setTab('schematic') } : undefined}
@@ -1306,23 +1539,40 @@ export function App() {
       {calc && <CalcPanel board={preview ? null : board} onChange={editBoard} undo={undo} canUndo={past.length > 0} tab={calc} setTab={setCalc} preset={calcPreset} onClose={() => { setCalc(null); setCalcPreset(null) }} />}
       {palette && <CommandPalette onClose={() => setPalette(false)} onHelp={id => setHelp(id)} onAsk={chatApi ? askAssistant : undefined} commands={[
         ...STEPS.flatMap(g => g.items.map(([k, l, d]): Command => ({ id: 'tab:' + k, label: l, group: 'Schritt', hint: d + ' ' + g.group + (TAB_WORDS[k] ? ' ' + TAB_WORDS[k] : ''), run: () => setTab(k) }))),
-        { id: 'open', label: 'Öffnen …', group: 'Datei', hint: 'KiCad Altium EasyEDA laden', run: () => void open() },
+        { id: 'open', label: 'Öffnen …', group: 'Datei', hint: 'KiCad Altium EAGLE Fusion EasyEDA PADS P-CAD Zip laden importieren', run: () => void open() },
         { id: 'new', label: 'Neuer Entwurf', group: 'Datei', hint: 'neu leer projekt', run: newProject },
         { id: 'demo', label: 'Demo-Platine laden', group: 'Datei', hint: 'beispiel motortreiber', run: demo },
         ...(board ? [{ id: 'save', label: 'Projekt speichern', group: 'Datei', keys: 'Strg+S', hint: 'sichern boardlab' + (filePath ? ' ' + filePath : ''), run: () => void saveBoard() },
           { id: 'saveas', label: 'Projekt speichern unter …', group: 'Datei', keys: 'Strg+Umschalt+S', hint: 'sichern boardlab neue datei kopie', run: () => void saveBoard(true) }] : []),
+        ...(board ? VIEW_CMDS.map(([id, tool, label, hint]): Command => ({ id: 'view:' + id, label, group: '3D-Ansicht', hint, run: () => viewTool(tool) })) : []),
         ...(past.length ? [{ id: 'undo', label: 'Rückgängig', group: 'Bearbeiten', keys: 'Strg+Z', hint: 'zurück undo', run: undo }] : []),
         ...(future.length ? [{ id: 'redo', label: 'Wiederherstellen', group: 'Bearbeiten', keys: 'Strg+Y', hint: 'redo vor', run: redo }] : []),
+        ...(barOn ? [
+          { id: 'electric', label: 'Elektrik: Ströme, Abfall und Erwärmung je Netz', group: 'Prüfen', keys: ELECTRIC_KEY, hint: 'netz strom spannungsabfall impedanz differenzpaar übersicht', run: () => setCard('el') },
+          ...MARKS.map((m): Command => ({ id: 'mark:' + m.id, label: `Prüfung ${m.label}: Befunde zeigen`, group: 'Prüfen', keys: m.key, hint: m.about, run: () => setCard(m.id) })),
+          { id: 'approvals', label: 'Freigaben zeigen', group: 'Prüfen', keys: APPROVAL_KEY, hint: 'freigeben genehmigen stand vorgabe schaltplan platzierung leiterbahnen fertigung', run: () => setCard('ap') },
+          ...(keyOn ? [{ id: 'loadcase', label: `Lastfall wechseln: ${LOAD_LABEL[loadCase === 'typ' ? 'voll' : 'typ']}`, group: 'Prüfen', hint: 'typische last volllast wärme strom', run: () => switchLoad(loadCase === 'typ' ? 'voll' : 'typ') }] : [])
+        ] : []),
         { id: 'lib', label: 'Bibliothek', group: 'Werkzeug', hint: 'bauteile symbole footprints suchen', run: () => setLibOpen(true) },
         { id: 'calc', label: 'Rechner', group: 'Werkzeug', hint: 'leiterbahnbreite via impedanz abstand e-reihe spannungsteiler', run: () => { setLibOpen(false); setCalcPreset(null); setCalc(lastCalcTab()) } },
+        { id: 'claude', label: 'Mit Claude verbinden …', group: 'Assistent', hint: 'mcp claude desktop code anbinden einrichten werkzeuge ki erweiterung mcpb', run: () => setClaudeOpen(true) },
         ...(chatApi ? [{ id: 'chat', label: 'Assistent groß öffnen', group: 'Assistent', hint: 'chat ki claude lokal', run: () => setChatBig(true) }] : []),
-        { id: 'rail', label: narrowPref ? 'Schrittleiste breit zeigen' : 'Schrittleiste schmal machen', group: 'Ansicht', hint: 'leiste platz', run: () => { setNarrow(!narrowPref); localStorage.setItem('boardlab:rail', narrowPref ? 'wide' : 'narrow') } },
+        { id: 'rail', label: narrowPref ? 'Schrittleiste breit zeigen' : 'Schrittleiste schmal machen', group: 'Ansicht', hint: 'leiste platz', run: () => { setNarrow(!narrowPref); remember('boardlab:rail', narrowPref ? 'wide' : 'narrow') } },
         ...(board ? [{ id: 'aside', label: asideOpen ? 'Rechte Seitenleiste ausblenden' : 'Rechte Seitenleiste einblenden', group: 'Ansicht', keys: 'Strg+B', hint: 'panel leiste platz einklappen', run: toggleAside }] : []),
         { id: 'theme-system', label: 'Design: dem System folgen', group: 'Ansicht', hint: 'hell dunkel farbe theme modus automatisch', run: () => { themeCtl.set('system'); notify('Design: System (folgt dem Betriebssystem)', 'info') } },
         { id: 'theme-light', label: 'Design: Hell', group: 'Ansicht', hint: 'hell dunkel farbe theme modus tag', run: () => { themeCtl.set('light'); notify('Design: Hell', 'info') } },
         { id: 'theme-dark', label: 'Design: Dunkel', group: 'Ansicht', hint: 'hell dunkel farbe theme modus nacht', run: () => { themeCtl.set('dark'); notify('Design: Dunkel', 'info') } },
-        { id: 'help', label: 'Hilfe zu dieser Stelle', group: 'Hilfe', keys: 'F1', hint: 'anleitung', run: () => setHelp(contextTopic(tab, !!board, libOpen)) }
+        { id: 'help', label: 'Hilfe zu dieser Stelle', group: 'Hilfe', keys: 'F1', hint: 'anleitung', run: () => setHelp(contextTopic(tab, !!board, libOpen)) },
+        // zuletzt: Netze und Bauteile der Platine, damit die leere Suche bei den Befehlen bleibt
+        ...(board && !preview ? [
+          ...[...new Set([...board.nets.slice(1), ...(board.schematic ? buildNetlist(board.schematic).nets.filter(n => n.pins.length > 1).map(n => n.name) : [])])].filter(Boolean).map((n): Command => ({ id: 'net:' + n, label: n.replace(/^\//, ''), group: 'Netz', run: () => { if (tab !== 'schematic' && tab !== 'view') setTab('layout'); setNetFocus(n) } })),
+          ...[...new Set([...board.footprints.map(f => f.ref), ...(board.schematic?.symbols.map(x => x.ref) ?? [])])].filter(Boolean).map((r): Command => ({ id: 'part:' + r, label: r, group: 'Bauteil', hint: board.footprints.find(f => f.ref === r)?.value, run: () => {
+            if (tab === 'schematic') setProbe(r)
+            else if (tab === 'view') { setSelected(null); requestAnimationFrame(() => setSelected(r)) }
+            else { setSpot({ ref: r, n: Date.now() }); setTab('layout') }
+          } }))] : [])
       ]} />}
+      {loading && <LoadingBox {...loading} stop={loading.step === 'lesen' ? stopLoading : undefined} />}
       {/* Fremde Sperre: gut sichtbar über allen Ansichten, blockiert aber nichts */}
       {board && !preview && lock && !lockHidden && <div className="advice" role="alert" data-help="open" style={{ position: 'fixed', left: '50%', bottom: 18, transform: 'translateX(-50%)', zIndex: 40, width: 'min(680px, 80vw)', margin: 0, background: 'var(--panel)', borderColor: 'var(--warn-line)', boxShadow: 'var(--sh-3)' }}>
         <b>Projekt ist schon anderswo geöffnet</b>

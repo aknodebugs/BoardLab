@@ -1,22 +1,25 @@
 // Volle Regelprüfung (DRC) der Platine gegen Entwurfsregeln, Netzklassen und Fertigungsprofil.
 // Rein geometrisch auf dem Board-Modell; Kupferflächen zählen so, wie sie gefüllt sind.
 import type { Board, Footprint, Pad, Shape, Vec2 } from './model'
-import { isFiducial } from './model'
+import { isBanned, isFiducial, isPin, isTestPoint, maskGrowOf, viaLayers, viaOn } from './model'
 import { lengthReport, netSpot } from './edit/lengths'
-import { angleOff, arcPoints, circlePoints, distToSegment, padPolygon, pointInPoly } from './geom'
-import { analyzeCopper, ratsnest, segSeg, type Airwire, type Owner } from './edit/copper'
-import { fabOf, netRules, rulesBelowFab, rulesOf, type DesignRules, type FabProfile } from './rules'
-import { textStrokes } from './export/strokeFont'
-import { mainsNets } from './emc/analyze'
-import { railVoltage } from './parts/resolve'
+import { angleOff, arcPoints, circlePoints, distToLoop, distToSegment, drillAxis, drillPos, padOutline, padRing, pointInPoly } from './geom'
+import { analyzeCopper, ratsnest, segSeg, shapeSegs, type Airwire, type Owner } from './edit/copper'
+import { moreOutlines, selfCross } from './contour'
+import { classesWithoutNet, fabOf, limitsOf, netRules, pairClearance, rulesBelowFab, rulesOf, skewLimit, type DesignRules, type FabProfile } from './rules'
+import { missingChars, textLines } from './export/strokeFont'
+import { padsWithoutPaste } from './export/paste'
+import { fillInside } from './edit/pour'
+import { restoreRings } from './edit/barrels'
+import { mainsChecks } from './safety/mains'
 import { splitWaived, type Waived } from './review/waivers'
 
-export type DrcKind = 'short' | 'open' | 'clearance' | 'width' | 'via' | 'ring' | 'drill' | 'holes' | 'holeCu' | 'edge' | 'outside' | 'overlap' | 'mask' | 'silk' | 'board' | 'rules' | 'length' | 'angle' | 'mains' | 'keepout'
-export const DRC_ORDER: DrcKind[] = ['short', 'open', 'mains', 'keepout', 'clearance', 'width', 'via', 'ring', 'drill', 'holes', 'holeCu', 'edge', 'outside', 'overlap', 'mask', 'silk', 'board', 'rules', 'length', 'angle']
+export type DrcKind = 'short' | 'open' | 'clearance' | 'width' | 'via' | 'ring' | 'drill' | 'holes' | 'holeCu' | 'edge' | 'outside' | 'overlap' | 'mask' | 'paste' | 'silk' | 'board' | 'rules' | 'length' | 'angle' | 'mains' | 'keepout'
+export const DRC_ORDER: DrcKind[] = ['short', 'open', 'mains', 'keepout', 'clearance', 'width', 'via', 'ring', 'drill', 'holes', 'holeCu', 'edge', 'outside', 'overlap', 'mask', 'paste', 'silk', 'board', 'rules', 'length', 'angle']
 export const DRC_LABEL: Record<DrcKind, string> = {
   short: 'Kurzschluss', open: 'Offene Verbindung', clearance: 'Kupferabstand', width: 'Leiterbahnbreite', via: 'Via', ring: 'Restring',
   drill: 'Bohrung', holes: 'Bohrabstand', holeCu: 'Bohrung zu Kupfer', edge: 'Abstand zur Kante', outside: 'Außerhalb der Platine',
-  overlap: 'Bauteilkollision', mask: 'Lötstoppsteg', silk: 'Bestückungsdruck', board: 'Platine', rules: 'Regeln', length: 'Länge und Paare', angle: 'Winkel', mains: 'Netzspannung', keepout: 'Sperrbereich'
+  overlap: 'Bauteilkollision', mask: 'Lötstoppsteg', paste: 'Lotpaste', silk: 'Bestückungsdruck', board: 'Platine', rules: 'Regeln', length: 'Länge und Paare', angle: 'Winkel', mains: 'Netzspannung', keepout: 'Sperrbereich'
 }
 export interface Violation {
   kind: DrcKind; severity: 'error' | 'warn'
@@ -36,6 +39,10 @@ const EPS = 0.002
 /** erlaubte Abweichung vom 45°-Raster in Grad (Rundung der Koordinaten) */
 const ANGLE_TOL = 0.5
 const mm = (v: number, d = 3) => v.toFixed(d).replace(/\.?0+$/, '').replace('.', ',') || '0'
+/** Verletzung einer Grenze: Was der Fertiger nicht kann, ist ein Fehler; was nur die Datei strenger verlangt, ein Hinweis */
+const grade = (v: number, need: number, maker: number): { severity: 'error' | 'warn'; min: string; limit: number } => v < maker - EPS || need <= maker + 1e-9
+  ? { severity: 'error', min: `Minimum ${mm(maker)} mm`, limit: maker } : { severity: 'warn', min: `Vorgabe der Datei ${mm(need)} mm (der Fertiger kann ${mm(maker)} mm)`, limit: need }
+const toCu = (h: { kind: 'via' | 'pth' | 'npth' }, f: FabProfile) => h.kind === 'via' ? f.viaToTrack : h.kind === 'pth' ? f.pthToTrack : f.npthToTrack
 
 /** Größte Bohrung, die als Via im Pad gilt (JLCPCB füllt Via-in-Pad bis 0,5 mm Bohrung). */
 export const PAD_VIA_MAX_DRILL = 0.5
@@ -49,7 +56,7 @@ export const PAD_VIA_MAX_DRILL = 0.5
 export function isPadVia(f: Footprint, p: Pad): boolean {
   if (p.type !== 'thru' || !p.drill || p.drill.w !== undefined && Math.abs(p.drill.w - p.drill.d) > 1e-6 || p.drill.d > PAD_VIA_MAX_DRILL + 1e-6) return false
   return f.pads.some(q => q !== p && q.type === 'smd' && q.num === p.num && q.net === p.net && q.size.x * q.size.y > p.size.x * p.size.y
-    && pointInPoly(p.at.x, p.at.y, padPolygon(q.at, q.size, q.rot, q.shape, q.rratio)))
+    && pointInPoly(p.at.x, p.at.y, padOutline(q)))
 }
 
 /** Raster über Strecken: liefert zu einem Rechteck die Strecken in der Nähe. */
@@ -67,10 +74,10 @@ class SegGrid {
     this.each(x0, y0, x1, y1, k => { const a = this.cells.get(k); if (!a) return; if (!one && !many) one = a; else { if (!many) many = new Set(one); for (const i of a) many.add(i) } })
     return many ? [...many] : one ?? []
   }
-  /** Kleinster Abstand der Strecke a–b zu einer Strecke des Rasters (nur bis reach verlässlich). */
-  dist(a: Vec2, b: Vec2): { d: number; p: Vec2 } {
+  /** Kleinster Abstand der Strecke a–b zu einer Strecke des Rasters, verlässlich bis r + reach (r: halbe Breite der Strecke). */
+  dist(a: Vec2, b: Vec2, r = 0): { d: number; p: Vec2 } {
     let best = Infinity, p = a
-    for (const i of this.near(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y))) {
+    for (const i of this.near(Math.min(a.x, b.x) - r, Math.min(a.y, b.y) - r, Math.max(a.x, b.x) + r, Math.max(a.y, b.y) + r)) {
       const s = segSeg(a, b, { x: this.ax[i], y: this.ay[i] }, { x: this.bx[i], y: this.by[i] })
       if (s.d < best) { best = s.d; p = s.p }
     }
@@ -95,10 +102,12 @@ function polyPoly(P: Vec2[], Q: Vec2[]): { d: number; p: Vec2 } {
   for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const s = segPoly(P[j], P[i], Q); if (s.d < best) { best = s.d; p = s.p; if (!best) break } }
   return { d: best, p }
 }
+/** Abstand einer Strecke zum Rand eines Vielecks */
+const segRing = (a: Vec2, b: Vec2, poly: Vec2[]) => { let d = Infinity; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) d = Math.min(d, segSeg(a, b, poly[j], poly[i]).d); return d }
 function shapeLines(s: Shape): Vec2[][] {
   if (s.t === 'line') return [[s.a, s.b]]
   if (s.t === 'arc') return [arcPoints(s.a, s.m, s.b, 0.2)]
-  if (s.t === 'circle') { const c = circlePoints(s.c, s.r, 32); return [[...c, c[0]]] }
+  if (s.t === 'circle') { const c = circlePoints(s.c, s.r); return [[...c, c[0]]] }
   return s.pts.length ? [[...s.pts, s.pts[0]]] : []
 }
 /**
@@ -147,11 +156,16 @@ function convexOverlap(A: Vec2[], B: Vec2[]): number {
 }
 
 const fpName = (f: Footprint) => f.ref || f.value || 'Bauteil'
-const hasCopper = (p: Pad) => p.type !== 'np_thru'
+/** Bauteile, deren Pads verschiedene Netze gewollt verbinden (auch die Leiterbahn als Sicherung) */
+const BRIDGE = /net.?tie|netzbr|solder.?jumper|l(?:ö|oe)tbr|bridged|shorted|kurzschlussbr|star.?ground|sternpunkt|(?:pcb|trace).?fuse|leiterbahn.?sicherung/i
+/** Pads, die es nur auf Lack oder Lotpaste gibt, sind Öffnungen und kein Kupfer */
+const hasCopper = isPin
 
 export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcResult {
+  board = restoreRings(board)
   const t0 = Date.now()
-  const fab = fabOf(rules, board), nr = netRules(board, rules)
+  // fab: was geprüft wird (Fertiger, dazu strengere Vorgaben der Datei); maker: was der Fertiger allein verlangt
+  const maker = fabOf(rules, board), fab = limitsOf(rules, board), nr = netRules(board, rules)
   const out: Violation[] = []
   const netName = (n: number) => board.nets[n] || (n ? `Netz ${n}` : 'ohne Netz')
   const rule = (n: number) => nr[n] ?? { cls: '', clearance: rules.clearance, trackWidth: rules.trackWidth, viaDrill: rules.viaDrill, viaDia: rules.viaDia }
@@ -159,40 +173,89 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
 
   for (const t of rulesBelowFab(rules, fab)) out.push({ kind: 'rules', severity: 'warn', text: t, at: { x: board.bbox.minX, y: board.bbox.minY } })
 
+  for (const c of classesWithoutNet(board, rules)) out.push({ kind: 'rules', severity: 'warn', at: { x: board.bbox.minX, y: board.bbox.minY },
+    text: `Netzklasse ${c.cls}: ${c.nets.slice(0, 6).map(n => `„${n}"`).join(', ')}${c.nets.length > 6 ? ` und ${c.nets.length - 6} weitere` : ''} ${c.nets.length === 1 ? 'gibt' : 'geben'} es auf der Platine nicht`.replace('geben es', 'gibt es') + (c.all ? ' – die Klasse wirkt auf kein Netz.' : ' – dort wirkt die Klasse nicht.') + ' Schreibweise prüfen oder den Eintrag entfernen.' })
+
   // ---------- Platine ----------
   const outer = board.outline[0], cutouts = board.outline.slice(1)
   const inBoard = (p: Vec2) => !outer || (pointInPoly(p.x, p.y, outer) && !cutouts.some(c => pointInPoly(p.x, p.y, c)))
+  /** wie inBoard, der Rand zählt mit – sonst hinge das Ergebnis davon ab, ob links oder rechts */
+  const onBoard = (p: Vec2) => inBoard(p) || board.outline.some(l => distToLoop(p, l) < 0.01)
   const bw = board.bbox.maxX - board.bbox.minX, bh = board.bbox.maxY - board.bbox.minY
   const mid = { x: (board.bbox.minX + board.bbox.maxX) / 2, y: (board.bbox.minY + board.bbox.maxY) / 2 }
   if (!outer) out.push({ kind: 'board', severity: 'error', text: 'Keine geschlossene Platinenkontur – Kantenabstände lassen sich nicht prüfen.', at: mid })
   else {
     if (Math.min(bw, bh) < fab.minSize - EPS) out.push({ kind: 'board', severity: 'error', text: `Platine ${mm(bw, 1)} × ${mm(bh, 1)} mm ist kleiner als das Minimum ${fab.minSize} × ${fab.minSize} mm.`, at: mid })
     if (Math.max(bw, bh) > fab.maxSize[0] || Math.min(bw, bh) > fab.maxSize[1]) out.push({ kind: 'board', severity: 'error', text: `Platine ${mm(bw, 1)} × ${mm(bh, 1)} mm ist größer als das Maximum ${fab.maxSize[0]} × ${fab.maxSize[1]} mm.`, at: mid })
+    board.outline.forEach((l, i) => { const at = selfCross(l); if (at) out.push({ kind: 'board', severity: 'error', text: `${i ? 'Der Rand eines Ausschnitts' : 'Der Platinenumriss'} kreuzt sich selbst. Was dort Platine ist und was weggefräst wird, ist nicht eindeutig – Umriss im Entwurf berichtigen.`, at }) })
+    // Umriss neben der Platine statt Ausschnitt darin: eine zweite Platine
+    const apart = cutouts.filter(c => c.length > 2 && !c.some(p => pointInPoly(p.x, p.y, outer)) && !outer.some(p => pointInPoly(p.x, p.y, c)))
+    if (apart.length) out.push({ kind: 'board', severity: 'error', text: `${apart.length === 1 ? 'Ein zweiter Umriss liegt' : apart.length + ' weitere Umrisse liegen'} neben der Platine. Gefertigt wird ein Stück je Auftrag – Platinen in eigene Dateien trennen oder als Nutzen anlegen.`, at: apart[0][0] })
+    const more = moreOutlines(board)
+    if (more) out.push({ kind: 'board', severity: 'warn', text: `Die Datei enthält ${more === 1 ? 'einen weiteren Umriss' : more + ' weitere Umrisse'} neben der Platine (mehrere Platinen in einer Datei?). Geprüft und exportiert wird nur die größte.`, at: mid })
   }
-  const inside = board.footprints.map(f => !outer || inBoard(f.at) || f.pads.some(p => inBoard(p.at)))
+  const inside = board.footprints.map(f => !outer || onBoard(f.at) || f.pads.some(p => onBoard(p.at)))
   board.footprints.forEach((f, i) => { if (!inside[i]) out.push({ kind: 'outside', severity: 'warn', text: `${fpName(f)} liegt neben der Platine.`, at: f.at, refs: [f.ref] }) })
 
   // ---------- Kupfer: Abstände, Kurzschlüsse, offene Verbindungen ----------
-  const maxClear = Math.max(rules.clearance, ...nr.map(r => Math.max(r.clearance, r.inner ?? 0)))
-  const copper = analyzeCopper(board, maxClear, true, n => { const r = rule(n); return Math.max(r.clearance, r.inner ?? 0) })
+  // Gesucht wird mindestens bis zur Fertigungsgrenze: Erlaubt die eigene Regel weniger, muss das trotzdem auffallen
+  const maxClear = Math.max(rules.clearance, fab.space, ...nr.map(r => Math.max(r.clearance, r.inner ?? 0)))
+  const copper = analyzeCopper(board, maxClear, true, n => { const r = rule(n); return Math.max(r.clearance, r.inner ?? 0, fab.space) })
   const airwires = ratsnest(copper)
   const label = (o: Owner) => {
     if (o.kind === 'pad') { const f = board.footprints[o.i]; return `${fpName(f)} Pad ${f.pads[o.j].num || '?'} (${netName(o.net)})` }
-    return `${o.kind === 'track' ? 'Leiterbahn' : o.kind === 'via' ? 'Via' : 'Kupferfläche'} ${netName(o.net)}`
+    if (o.kind === 'graphic') return `Kupferzeichnung${o.i >= 0 ? ' in ' + fpName(board.footprints[o.i]) : ''} (${o.net ? 'an ' + netName(o.net) : o.bridges ? 'verbindet ' + o.bridges.map(netName).join(', ') : 'ohne Netz'})`
+    return `${o.kind === 'track' ? 'Leiterbahn' : o.kind === 'via' ? 'Via' : 'Kupferfläche'} ${o.free ? `ohne Netz${o.net ? ` (an ${netName(o.net)})` : o.bridges ? ` (verbindet ${o.bridges.map(netName).join(', ')})` : ''}` : netName(o.net)}`
   }
+  // Freies Kupfer, das an einem Netz hängt: kein Fehler, aber als Verbindung zählt es nicht (Zeichnungen im Bauteil gehören dazu)
+  const loose = new Map<number, Owner[]>()
+  for (const o of copper.owners) if (o.free && o.net && !(o.kind === 'graphic' && o.i >= 0)) loose.set(o.net, [...(loose.get(o.net) ?? []), o])
+  for (const [n, l] of loose) out.push({ kind: 'board', severity: 'warn', text: `${l.length === 1 ? 'Ein Kupferteil' : l.length + ' Kupferteile'} ohne Netz ${l.length === 1 ? 'liegt' : 'liegen'} auf ${netName(n)} – dem Netz zuweisen, sonst zählt das Kupfer nicht als Verbindung.`, at: (l[0].probe ?? l[0].pts)[0], layer: board.copperLayers[l[0].layers[0]] })
+  // Pads eines Bauteils mit verschiedenen Netzen dürfen sich nicht berühren – außer bei Netz- und Lötbrücken
+  board.footprints.forEach((f, fi) => {
+    if (!inside[fi] || f.netTie || BRIDGE.test(`${f.lib} ${f.value}`)) return
+    const ps = f.pads.filter(p => hasCopper(p) && p.net).map(p => { const poly = padOutline(p); return { p, poly, box: polyBox(poly) } })
+    for (let a = 0; a < ps.length; a++) for (let b = a + 1; b < ps.length; b++) {
+      const A = ps[a], B = ps[b]
+      if (A.p.net === B.p.net || A.box[0] > B.box[2] || B.box[0] > A.box[2] || A.box[1] > B.box[3] || B.box[1] > A.box[3]) continue
+      const layer = board.copperLayers.find(l => A.p.layers.includes(l) && B.p.layers.includes(l))
+      // das eine kann ganz im anderen liegen, gleich in welcher Reihenfolge
+      if (!layer || (polyPoly(A.poly, B.poly).d > 1e-3 && !pointInPoly(B.poly[0].x, B.poly[0].y, A.poly))) continue
+      out.push({ kind: 'short', severity: 'error', text: `${fpName(f)}: Pad ${A.p.num || '?'} (${netName(A.p.net)}) und Pad ${B.p.num || '?'} (${netName(B.p.net)}) überlappen`, at: B.p.at, layer, value: 0, limit: 0, refs: [f.ref] })
+    }
+  })
+  // Gezeichnetes Kupfer, das Pads verschiedener Netze verbindet, ohne dass das Bauteil als Netz- oder Lötbrücke gekennzeichnet ist
+  const joins = new Map<number, Owner>()
+  for (const o of copper.owners) if (o.kind === 'graphic' && o.i >= 0 && o.allow && !joins.has(o.i) && inside[o.i]) { const f = board.footprints[o.i]; if (!f.netTie && !BRIDGE.test(`${f.lib} ${f.value}`)) joins.set(o.i, o) }
+  for (const [i, o] of joins) out.push({ kind: 'short', severity: 'warn', text: `${fpName(board.footprints[i])}: Gezeichnetes Kupfer im Bauteil verbindet ${[...o.allow!].map(netName).join(' und ')}. Gewollt ist das nur bei einer Netzbrücke oder geschlossenen Lötbrücke.`, at: (o.probe ?? o.pts)[0], layer: board.copperLayers[o.layers[0]], refs: [board.footprints[i].ref] })
+  /** Pad ganz in einer gefüllten Fläche fremden Netzes: So füllt kein Programm – die gespeicherte Füllung ist älter als das Netz am Pad */
+  const stale = (P: Owner, Z: Owner) => {
+    if (P.kind !== 'pad' || Z.kind !== 'zone' || board.zones[Z.i].pour === undefined || !P.poly!.every(q => pointInPoly(q.x, q.y, Z.poly!) && !Z.holes?.some(h => pointInPoly(q.x, q.y, h)))) return ''
+    return '. Das Pad liegt ganz in der gespeicherten Füllung; sie ist vermutlich älter als die letzte Änderung am Netz. So gefertigt ist es ein Kurzschluss – Flächen neu füllen und das Netz am Pad prüfen'
+  }
+  const fine = new Map<number, { n: number; gap: number; need: number; own: number; at: Vec2; layer: string }>()
+  /** Stellen, die nach den eigenen Regeln erlaubt sind, aber enger, als der Fertiger zusagt */
+  const tight = { n: 0, gap: Infinity, at: mid, layer: '', what: '' }
   for (const p of copper.pairs) {
     const A = copper.owners[p.a], B = copper.owners[p.b]
     if (A.net === B.net) continue
-    const ra = rule(A.net), rb = rule(B.net)
-    let limit = ra.cls && ra.cls === rb.cls && ra.inner !== undefined ? ra.inner : Math.max(ra.clearance, rb.clearance)
-    // Eigener Abstand an den Pads einzelner Bauteile (Feinraster) geht vor
-    if (rules.partClearance) for (const o of [A, B]) { const pc = o.kind === 'pad' ? rules.partClearance[board.footprints[o.i].ref] : undefined; if (pc !== undefined) limit = Math.min(limit, pc) }
-    if (p.gap >= limit - EPS) continue
-    const layer = board.copperLayers[p.layer]
-    if (p.gap <= 1e-3) out.push({ kind: 'short', severity: 'error', text: `${label(A)} berührt ${label(B)}`, at: p.at, layer, value: 0, limit })
+    const need = pairClearance(nr, A.net, B.net, rules.clearance), layer = board.copperLayers[p.layer]
+    let limit = need
+    // Eigener Abstand an den Pads einzelner Bauteile (Feinraster) geht vor. Verlangt ein Pad mehr als die Netzregel, prüft das weiter unten.
+    const own = [A, B].filter(o => o.kind === 'pad' && board.footprints[o.i].pads[o.j].clearanceOnly && board.footprints[o.i].pads[o.j].clearance)
+    if (own.length) limit = Math.min(need, Math.max(...own.map(o => board.footprints[o.i].pads[o.j].clearance!)))
+    else if (rules.partClearance) for (const o of [A, B]) { const pc = o.kind === 'pad' ? rules.partClearance[board.footprints[o.i].ref] : undefined; if (pc !== undefined) limit = Math.min(limit, pc) }
+    if (p.gap >= limit - EPS) {
+      if (p.gap < fab.space - EPS) { tight.n++; if (p.gap < tight.gap) Object.assign(tight, { gap: p.gap, at: p.at, layer, what: `${label(A)} ↔ ${label(B)}` }) }
+      if (own.length && p.gap < need - EPS) { const f = fine.get(own[0].i); if (!f) fine.set(own[0].i, { n: 1, gap: p.gap, need, own: limit, at: p.at, layer }); else { f.n++; if (p.gap < f.gap) Object.assign(f, { gap: p.gap, need, own: limit, at: p.at, layer }) } }
+      continue
+    }
+    if (p.gap <= 1e-3) out.push({ kind: 'short', severity: 'error', text: `${label(A)} berührt ${label(B)}${stale(A, B) || stale(B, A)}`, at: p.at, layer, value: 0, limit })
     else out.push({ kind: 'clearance', severity: 'error', text: `${label(A)} ↔ ${label(B)}: ${mm(p.gap)} mm, verlangt ${mm(limit)} mm`, at: p.at, layer, value: p.gap, limit })
   }
-  for (const a of airwires) out.push({ kind: 'open', severity: 'error', text: `${netName(a.net)}: ${mm(Math.hypot(a.a.x - a.b.x, a.a.y - a.b.y), 1)} mm nicht verbunden`, at: { x: (a.a.x + a.b.x) / 2, y: (a.a.y + a.b.y) / 2 } })
+  for (const [i, f] of fine) out.push({ kind: 'clearance', severity: 'warn', text: `${fpName(board.footprints[i])}: ${f.n === 1 ? 'ein Abstand' : f.n + ' Abstände'} unter der Netzregel (kleinster ${mm(f.gap)} mm, Regel ${mm(f.need)} mm). Am Pad ist ein eigener Abstand von ${mm(f.own)} mm hinterlegt, deshalb kein Fehler.`, at: f.at, layer: f.layer, value: f.gap, limit: f.need, refs: [board.footprints[i].ref] })
+  if (tight.n) out.push({ kind: 'clearance', severity: 'warn', text: `${tight.n === 1 ? 'Ein Abstand ist' : tight.n + ' Abstände sind'} nach den eigenen Regeln erlaubt, aber enger, als der Fertiger zusagt (${mm(fab.space)} mm) – ${tight.n === 1 ? '' : 'der kleinste '}${mm(tight.gap)} mm: ${tight.what}.`, at: tight.at, layer: tight.layer, value: tight.gap, limit: fab.space })
+  for (const a of airwires) out.push({ kind: 'open', severity: 'error', text: Math.hypot(a.a.x - a.b.x, a.a.y - a.b.y) < 0.05 ? `${netName(a.net)}: Lagenwechsel ohne Via – die Enden liegen übereinander, sind aber nicht verbunden` : `${netName(a.net)}: ${mm(Math.hypot(a.a.x - a.b.x, a.a.y - a.b.y), 1)} mm nicht verbunden`, at: { x: (a.a.x + a.b.x) / 2, y: (a.a.y + a.b.y) / 2 } })
 
   out.push(...mainsChecks(board))
 
@@ -209,12 +272,21 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
     const r = rule(v.net), ring = (v.d - v.drill) / 2, who = `Via ${netName(v.net)}${cls(v.net)}`
     if (v.drill < r.viaDrill - EPS) out.push({ kind: 'via', severity: 'error', text: `${who}: Bohrung ${mm(v.drill)} mm, verlangt ${mm(r.viaDrill)} mm`, at: v.at, value: v.drill, limit: r.viaDrill })
     if (v.d < r.viaDia - EPS) out.push({ kind: 'via', severity: 'error', text: `${who}: Durchmesser ${mm(v.d)} mm, verlangt ${mm(r.viaDia)} mm`, at: v.at, value: v.d, limit: r.viaDia })
-    if (ring < fab.viaRing - EPS) out.push({ kind: 'ring', severity: 'error', text: `${who}: Restring ${mm(ring)} mm, Minimum ${mm(fab.viaRing)} mm`, at: v.at, value: ring, limit: fab.viaRing })
+    if (ring < fab.viaRing - EPS) { const g = grade(ring, fab.viaRing, maker.viaRing); out.push({ kind: 'ring', severity: g.severity, text: `${who}: Restring ${mm(ring)} mm, ${g.min}`, at: v.at, value: ring, limit: g.limit }) }
+  }
+
+  const partial = board.vias.filter(v => v.span)
+  if (partial.length) {
+    const spans = [...new Set(partial.map(v => v.span!.join('–')))].join(', ')
+    out.push({ kind: 'via', severity: 'warn', text: `${partial.length} ${partial.length === 1 ? 'Via geht' : 'Vias gehen'} nicht durch die ganze Platine (Sackloch oder verdeckt, ${spans}). Das ist eine Sonderfertigung und im Standardauftrag nicht enthalten – vor der Bestellung mit dem Fertiger klären oder durchgehende Vias verwenden.`, at: partial[0].at })
   }
 
   // ---------- Bohrungen: Größe, Restring, Abstände ----------
-  interface Hole { at: Vec2; r: number; kind: 'via' | 'pth' | 'npth'; net: number; who: string }
-  const holes: Hole[] = board.vias.map(v => ({ at: v.at, r: v.drill / 2, kind: 'via' as const, net: v.net, who: `Via ${netName(v.net)}` }))
+  // a–b: Fräsweg eines Langlochs (beim Rundloch derselbe Punkt), r: Radius des Werkzeugs, reach: größte Ausdehnung ab at
+  // on: Kupferlagen, durch die sie geht (fehlt = alle), bare: Lagen, auf denen kein Kupferring um sie liegt
+  interface Hole { at: Vec2; a: Vec2; b: Vec2; r: number; reach: number; kind: 'via' | 'pth' | 'npth'; net: number; who: string; fi?: number; on?: string[]; bare?: string[] }
+  const holes: Hole[] = board.vias.map(v => ({ at: v.at, a: v.at, b: v.at, r: v.drill / 2, reach: v.drill / 2, kind: 'via' as const, net: v.net, who: `Via ${netName(v.net)}`, ...(v.span ? { on: viaLayers(v, board.copperLayers) } : {}), ...(v.bare?.length ? { bare: v.bare.filter(l => viaOn(v, l, board)) } : {}) }))
+  const hole = (p: Pad) => { const x = drillAxis(p), at = drillPos(p); return { at, a: x.a, b: x.b, r: x.r, reach: Math.hypot(x.a.x - at.x, x.a.y - at.y) + x.r } }
   board.footprints.forEach((f, fi) => {
     if (!inside[fi]) return
     for (const p of f.pads) {
@@ -223,18 +295,18 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       if (isPadVia(f, p)) {
         // Wärmevia im Pad: Grenzen wie ein Via (Bohrung, Restring), Abstände wie ein Via
         const vw = `${who} (Via im Pad)`, ring = (Math.min(p.size.x, p.size.y) - d) / 2
-        holes.push({ at: p.at, r: d / 2, kind: 'via', net: p.net, who: vw })
+        holes.push({ ...hole(p), kind: 'via', net: p.net, who: vw })
         if (d < fab.viaDrill - EPS) out.push({ kind: 'via', severity: 'error', text: `${vw}: Bohrung ${mm(d)} mm, Minimum ${mm(fab.viaDrill)} mm`, at: p.at, value: d, limit: fab.viaDrill })
-        if (ring < fab.viaRing - EPS) out.push({ kind: 'ring', severity: 'error', text: `${vw}: Restring ${mm(ring)} mm, Minimum ${mm(fab.viaRing)} mm`, at: p.at, value: ring, limit: fab.viaRing })
+        if (ring < fab.viaRing - EPS) { const g = grade(ring, fab.viaRing, maker.viaRing); out.push({ kind: 'ring', severity: g.severity, text: `${vw}: Restring ${mm(ring)} mm, ${g.min}`, at: p.at, value: ring, limit: g.limit }) }
         continue
       }
-      holes.push({ at: p.at, r: d / 2, kind: p.type === 'np_thru' ? 'npth' : 'pth', net: p.net, who })
+      const bare = p.type === 'np_thru' ? board.copperLayers : board.copperLayers.filter(l => !p.layers.includes(l))
+      holes.push({ ...hole(p), kind: p.type === 'np_thru' ? 'npth' : 'pth', net: p.net, who, fi, ...(bare.length ? { bare } : {}) })
       const min = p.type === 'np_thru' ? fab.npthMin : fab.drillMin
       if (d < min - EPS) out.push({ kind: 'drill', severity: 'error', text: `${who}: ${p.type === 'np_thru' ? 'Bohrung ohne Kupfer' : 'Bohrung'} ${mm(d)} mm, Minimum ${mm(min)} mm`, at: p.at, value: d, limit: min })
       if (d > fab.drillMax + EPS && !p.drill.w) out.push({ kind: 'drill', severity: 'warn', text: `${who}: Bohrung ${mm(d)} mm wird ab ${mm(fab.drillMax)} mm gefräst statt gebohrt (größere Toleranz).`, at: p.at, value: d, limit: fab.drillMax })
       if (p.type === 'thru') {
-        const hw = p.drill.w ?? p.drill.d
-        const val = Math.min(Math.max(p.size.x, p.size.y) - Math.max(p.drill.d, hw), Math.min(p.size.x, p.size.y) - Math.min(p.drill.d, hw)) / 2
+        const val = padRing(p)
         if (val < fab.pthRing - EPS) out.push({ kind: 'ring', severity: 'error', text: `${who}: Restring ${mm(val)} mm, Minimum ${mm(fab.pthRing)} mm${fab.copperOz >= 2 ? ' (bei 2 oz Kupfer) – Pad um die Bohrung vergrößern oder 1 oz wählen' : ''}`, at: p.at, value: val, limit: fab.pthRing })
         else if (val < fab.pthRingGood - EPS) out.push({ kind: 'ring', severity: 'warn', text: `${who}: Restring ${mm(val)} mm – fertigbar, empfohlen sind ${mm(fab.pthRingGood)} mm`, at: p.at, value: val, limit: fab.pthRingGood })
       }
@@ -242,37 +314,85 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   })
   {
     const idx = holes.map((_, i) => i).sort((a, b) => holes[a].at.x - holes[b].at.x)
-    const maxR = Math.max(0, ...holes.map(h => h.r))
+    const maxR = holes.reduce((m, h) => Math.max(m, h.reach), 0)
     for (let x = 0; x < idx.length; x++) {
       const A = holes[idx[x]]
       for (let y = x + 1; y < idx.length; y++) {
         const B = holes[idx[y]]
-        if (B.at.x - A.at.x > A.r + maxR + fab.holeToHolePad) break
-        const c = Math.hypot(A.at.x - B.at.x, A.at.y - B.at.y)
-        if (c < 0.01) continue // dieselbe Bohrung (Via im Pad)
-        const limit = A.kind === 'via' && B.kind === 'via' ? fab.holeToHoleVia : fab.holeToHolePad, gap = c - A.r - B.r
-        if (gap < limit - EPS) out.push({ kind: 'holes', severity: 'error', text: `${A.who} ↔ ${B.who}: Bohrungen ${mm(Math.max(0, gap))} mm auseinander, Minimum ${mm(limit)} mm`, at: { x: (A.at.x + B.at.x) / 2, y: (A.at.y + B.at.y) / 2 }, value: gap, limit })
+        if (B.at.x - A.at.x > A.reach + maxR + fab.holeToHolePad) break
+        const c0 = Math.hypot(A.at.x - B.at.x, A.at.y - B.at.y)
+        if (A.on && B.on && !A.on.some(l => B.on!.includes(l))) continue // liegen übereinander, nicht nebeneinander
+        if (c0 < 0.01) { // dieselbe Bohrung (Via im Pad) – zwei Vias an einer Stelle stehen aber doppelt in der Bohrdatei
+          if (idx[x] < board.vias.length && idx[y] < board.vias.length) out.push({ kind: 'holes', severity: 'warn', text: `Zwei Vias liegen genau übereinander (${netName(A.net)}${A.net === B.net ? '' : ' und ' + netName(B.net)}) – die Stelle würde zweimal gebohrt. Eines davon löschen.`, at: A.at, value: 0 })
+          continue
+        }
+        const c = A.a === A.b && B.a === B.b ? c0 : segSeg(A.a, A.b, B.a, B.b).d
+        const need = (x: FabProfile) => A.kind === 'via' && B.kind === 'via' ? x.holeToHoleVia : x.holeToHolePad, limit = need(fab), g = (gap: number) => grade(gap, limit, need(maker)), gap = c - A.r - B.r
+        if (gap < limit - EPS) out.push({ kind: 'holes', severity: g(gap).severity, text: `${A.who} ↔ ${B.who}: Bohrungen ${mm(Math.max(0, gap))} mm auseinander, ${g(gap).min}`, at: { x: (A.at.x + B.at.x) / 2, y: (A.at.y + B.at.y) / 2 }, value: gap, limit: g(gap).limit })
       }
     }
     // Bohrung zu Leiterbahnen anderer Netze (durch alle Lagen)
-    const tr = board.tracks.filter(t => t.layer.endsWith('.Cu'))
+    const tr = board.tracks.filter(t => t.layer.endsWith('.Cu')).flatMap(t => { const p = t.m ? arcPoints(t.a, t.m, t.b, 0.2) : [t.a, t.b]; return p.slice(1).map((b, k) => ({ ...t, a: p[k], b })) })
     if (tr.length && holes.length) {
       const reach = Math.max(fab.pthToTrack, fab.viaToTrack, fab.npthToTrack) + Math.max(...tr.map(t => t.w)) / 2
       const grid = new SegGrid(tr.map(t => t.a.x), tr.map(t => t.a.y), tr.map(t => t.b.x), tr.map(t => t.b.y), reach)
       for (const h of holes) {
-        const limit = h.kind === 'via' ? fab.viaToTrack : h.kind === 'pth' ? fab.pthToTrack : fab.npthToTrack
+        const limit = toCu(h, fab)
         let worst = Infinity, wt = -1
-        for (const i of grid.near(h.at.x - h.r, h.at.y - h.r, h.at.x + h.r, h.at.y + h.r)) {
+        for (const i of grid.near(h.at.x - h.reach, h.at.y - h.reach, h.at.x + h.reach, h.at.y + h.reach)) {
           const t = tr[i]
-          if (h.kind !== 'npth' && t.net === h.net) continue
-          const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.2) : [t.a, t.b]
-          let d = Infinity
-          for (let k = 1; k < pts.length; k++) d = Math.min(d, distToSegment(h.at, pts[k - 1], pts[k]))
-          const gap = d - t.w / 2 - h.r
+          if (h.kind !== 'npth' && t.net === h.net || h.on && !h.on.includes(t.layer)) continue
+          const gap = (h.a === h.b ? distToSegment(h.at, t.a, t.b) : segSeg(h.a, h.b, t.a, t.b).d) - t.w / 2 - h.r
           if (gap < worst) { worst = gap; wt = i }
         }
-        if (wt >= 0 && worst < limit - EPS) out.push({ kind: 'holeCu', severity: 'error', text: `${h.who}: Bohrung ${mm(Math.max(0, worst))} mm neben Leiterbahn ${netName(tr[wt].net)}, Minimum ${mm(limit)} mm`, at: h.at, layer: tr[wt].layer, value: worst, limit })
+        if (wt >= 0 && worst < limit - EPS) { const g = grade(worst, limit, toCu(h, maker)); out.push({ kind: 'holeCu', severity: g.severity, text: `${h.who}: Bohrung ${mm(Math.max(0, worst))} mm neben Leiterbahn ${netName(tr[wt].net)}, ${g.min}`, at: h.at, layer: tr[wt].layer, value: worst, limit: g.limit }) }
       }
+    }
+    // Loch ohne Hülse zu Pads und Vias: Es hat keinen Ring, dessen Abstand schon geprüft wäre. Im eigenen Bauteil ist ein Loch
+    // mitten im Pad gewollt (Befestigungsloch mit Kupferring), dort zählt nur ein angeschnittenes Pad.
+    const blank = holes.filter(h => h.kind === 'npth')
+    if (blank.length) {
+      const grid = new SegGrid(blank.map(h => h.a.x), blank.map(h => h.a.y), blank.map(h => h.b.x), blank.map(h => h.b.y), Math.max(...blank.map(h => h.r)) + fab.npthToTrack)
+      const near = blank.map(() => ({ gap: Infinity, who: '', layer: '' }))
+      const take = (q: number, gap: number, who: () => string, layer: string) => { if (gap < near[q].gap) near[q] = { gap, who: who(), layer } }
+      board.footprints.forEach((f, fi) => {
+        if (inside[fi]) for (const p of f.pads) {
+          if (!hasCopper(p)) continue
+          const reach = Math.hypot(p.size.x, p.size.y) / 2, layer = p.layers.find(l => l.endsWith('.Cu')) ?? ''; let poly: Vec2[] | undefined
+          for (const q of grid.near(p.at.x - reach, p.at.y - reach, p.at.x + reach, p.at.y + reach)) {
+            const h = blank[q]; poly ??= padOutline(p)
+            const mid = pointInPoly(h.at.x, h.at.y, poly), gap = mid ? -h.r : segRing(h.a, h.b, poly) - h.r
+            if (h.fi !== fi ? true : !mid && gap < 0) take(q, gap, () => `${fpName(f)} Pad ${p.num || '?'} (${netName(p.net)})`, layer)
+          }
+        }
+      })
+      for (const v of board.vias) for (const q of grid.near(v.at.x - v.d / 2, v.at.y - v.d / 2, v.at.x + v.d / 2, v.at.y + v.d / 2)) take(q, distToSegment(v.at, blank[q].a, blank[q].b) - v.d / 2 - blank[q].r, () => `Via ${netName(v.net)}`, viaLayers(v, board.copperLayers)[0])
+      blank.forEach((h, i) => {
+        const n = near[i], limit = toCu(h, fab), g = grade(n.gap, limit, toCu(h, maker)); if (!(n.gap < limit - EPS)) return
+        out.push({ kind: 'holeCu', severity: g.severity, text: n.gap < 0 ? `${h.who}: Das Loch ohne Hülse schneidet ${n.who} an.` : `${h.who}: Bohrung ${mm(n.gap)} mm neben ${n.who}, ${g.min}`, at: h.at, layer: n.layer, value: n.gap, limit: g.limit })
+      })
+    }
+    // Bohrung zu Kupferflächen, wo kein Ring um sie liegt (Loch ohne Hülse, Lage ohne Restring): Mit Ring hält schon dessen
+    // Abstand die Fläche fern, ohne ihn zählt die Bohrungswand
+    const open = holes.filter(h => h.bare?.length)
+    if (open.length) {
+      const grid = new SegGrid(open.map(h => h.a.x), open.map(h => h.a.y), open.map(h => h.b.x), open.map(h => h.b.y), Math.max(...open.map(h => h.r)) + Math.max(fab.pthToTrack, fab.viaToTrack, fab.npthToTrack))
+      const near = open.map(() => ({ gap: Infinity, net: 0, layer: '', on: new Set<string>() }))
+      const need = (h: Hole) => toCu(h, fab)
+      const take = (i: number, gap: number, z: Board['zones'][number]) => { const n = near[i]; if (gap < need(open[i]) - EPS) n.on.add(z.layer); if (gap < n.gap) { n.gap = gap; n.net = z.net; n.layer = z.layer } }
+      for (const z of board.zones) if (z.filled) z.polys.forEach((outer, k) => {
+        const inner = z.holes?.[k] ?? [], mine = (h: Hole) => h.bare!.includes(z.layer) && (h.kind === 'npth' || h.net !== z.net)
+        for (const l of [outer, ...inner]) for (let i = 0, j = l.length - 1; i < l.length; j = i++) {
+          for (const q of grid.near(Math.min(l[i].x, l[j].x), Math.min(l[i].y, l[j].y), Math.max(l[i].x, l[j].x), Math.max(l[i].y, l[j].y))) if (mine(open[q])) take(q, segSeg(open[q].a, open[q].b, l[j], l[i]).d - open[q].r, z)
+        }
+        // Loch mitten im Kupfer: Die Ränder sind weit weg (bei Hülsen meldet das schon die Abstandsprüfung als Kurzschluss)
+        const [x0, y0, x1, y1] = polyBox(outer)
+        open.forEach((h, q) => { if (h.kind === 'npth' && mine(h) && h.at.x > x0 && h.at.x < x1 && h.at.y > y0 && h.at.y < y1 && pointInPoly(h.at.x, h.at.y, outer) && !inner.some(p => pointInPoly(h.at.x, h.at.y, p))) take(q, 0, z) })
+      })
+      open.forEach((h, i) => {
+        const n = near[i], g = grade(n.gap, need(h), toCu(h, maker)); if (!n.on.size) return
+        out.push({ kind: 'holeCu', severity: g.severity, text: `${h.who}: Bohrung ${mm(Math.max(0, n.gap))} mm neben Kupferfläche ${netName(n.net)}, ${g.min}${n.on.size > 1 ? ` (${n.on.size} Lagen)` : ''}`, at: h.at, layer: n.layer, value: n.gap, limit: g.limit })
+      })
     }
   }
 
@@ -283,19 +403,19 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       if (!t.layer.endsWith('.Cu')) continue
       const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.2) : [t.a, t.b]
       let best = Infinity, at = t.a
-      for (let k = 1; k < pts.length; k++) { const s = grid.dist(pts[k - 1], pts[k]); if (s.d < best) { best = s.d; at = s.p } }
+      for (let k = 1; k < pts.length; k++) { const s = grid.dist(pts[k - 1], pts[k], t.w / 2); if (s.d < best) { best = s.d; at = s.p } }
       const gap = best - t.w / 2
       if (gap < rules.edge - EPS) out.push({ kind: 'edge', severity: 'error', text: `Leiterbahn ${netName(t.net)}: ${mm(Math.max(0, gap))} mm zur Kante, verlangt ${mm(rules.edge)} mm`, at, layer: t.layer, value: gap, limit: rules.edge })
     }
     for (const v of board.vias) {
-      const gap = grid.dist(v.at, v.at).d - v.d / 2
+      const gap = grid.dist(v.at, v.at, v.d / 2).d - v.d / 2
       if (gap < rules.edge - EPS) out.push({ kind: 'edge', severity: 'error', text: `Via ${netName(v.net)}: ${mm(Math.max(0, gap))} mm zur Kante, verlangt ${mm(rules.edge)} mm`, at: v.at, value: gap, limit: rules.edge })
     }
     board.footprints.forEach((f, fi) => {
       if (!inside[fi]) return
       for (const p of f.pads) {
         if (!hasCopper(p)) continue
-        const poly = padPolygon(p.at, p.size, p.rot, p.shape, p.rratio)
+        const poly = padOutline(p)
         let best = Infinity
         for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) best = Math.min(best, grid.dist(poly[j], poly[i]).d)
         if (!inBoard(p.at)) best = 0
@@ -305,9 +425,35 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
     board.zones.forEach(z => {
       if (!z.filled || !z.layer.endsWith('.Cu')) return
       let best = Infinity, at: Vec2 | undefined
-      for (const poly of z.polys) for (const q of poly) { const d = grid.dist(q, q).d; if (d < best) { best = d; at = q } }
+      z.polys.forEach((poly, i) => {
+        if (poly.length < 3) return
+        const holes = z.holes?.[i] ?? []
+        for (const l of [poly, ...holes]) for (let k = 0, j = l.length - 1; k < l.length; j = k++) { const s = grid.dist(l[j], l[k]); if (s.d < best) { best = s.d; at = s.p } }
+        // Kupfer, das über die Kante oder einen Ausschnitt hinweggeht, ohne dass sich die Ränder nahe kommen
+        for (const l of board.outline) if (l.length && pointInPoly(l[0].x, l[0].y, poly) && !holes.some(h => pointInPoly(l[0].x, l[0].y, h))) { best = 0; at = l[0] }
+      })
       if (at && best < rules.edge - 0.02) out.push({ kind: 'edge', severity: 'error', text: `Kupferfläche ${netName(z.net)}: ${mm(best)} mm zur Kante, verlangt ${mm(rules.edge)} mm`, at, layer: z.layer, value: best, limit: rules.edge })
     })
+    // Kupfer ganz neben der Platine oder mitten in einem Ausschnitt: Die Kante ist weit weg, aber auf der fertigen Platine fehlt es
+    const used = new Set(board.footprints.flatMap((f, fi) => inside[fi] ? f.pads.filter(p => p.net && hasCopper(p)).map(p => p.net) : []))
+    const off = [...board.tracks.filter(t => t.layer.endsWith('.Cu') && !onBoard(t.a) && !onBoard(t.b)).map(t => ({ t: 0, net: t.net, at: t.a, layer: t.layer })),
+      ...board.vias.filter(v => !onBoard(v.at)).map(v => ({ t: 1, net: v.net, at: v.at, layer: board.copperLayers[0] })),
+      ...board.zones.filter(z => z.filled && z.layer.endsWith('.Cu')).flatMap(z => z.polys.filter(p => p.length > 2 && p.every(q => !inBoard(q))).map(p => ({ t: 2, net: z.net, at: p[0], layer: z.layer })))]
+    for (const hot of [true, false]) {
+      const l = off.filter(o => used.has(o.net) === hot); if (!l.length) continue
+      const n = [0, 1, 2].map(t => l.filter(o => o.t === t).length), what = [[n[0], 'Leiterbahn', 'Leiterbahnen'], [n[1], 'Via', 'Vias'], [n[2], 'Kupferfläche', 'Kupferflächen']].filter(w => w[0]).map(w => `${w[0]} ${w[0] === 1 ? w[1] : w[2]}`).join(', ')
+      out.push({ kind: 'outside', severity: hot ? 'error' : 'warn', at: l[0].at, layer: l[0].layer, text: `${what} ${l.length === 1 ? 'liegt' : 'liegen'} neben der Platine oder in einem Ausschnitt. Dieses Kupfer gibt es auf der fertigen Platine nicht${hot ? ` (z. B. Netz ${netName(l[0].net)}) – Verbindungen darüber fehlen` : ''}.` })
+    }
+    // Zeichnungen und Texte auf Kupfer: je Lage ein Hinweis (Antennen und Kontaktflächen dürfen bis an die Kante)
+    const drawn = new Map<number, { n: number; d: number; at: Vec2 }>()
+    for (const o of copper.owners) {
+      if (o.kind !== 'graphic' || !o.segs) continue
+      let d = Infinity, at = o.segs[0].a
+      for (const s of o.segs) { const g = grid.dist(s.a, s.b, s.r); if (g.d - s.r < d) { d = g.d - s.r; at = g.p } }
+      if (d >= rules.edge - 0.02) continue
+      const e = drawn.get(o.layers[0]); if (!e) drawn.set(o.layers[0], { n: 1, d, at }); else { e.n++; if (d < e.d) { e.d = d; e.at = at } }
+    }
+    for (const [l, e] of drawn) out.push({ kind: 'edge', severity: 'warn', text: `${e.n === 1 ? 'Kupferzeichnung' : e.n + ' Kupferzeichnungen'} auf ${board.copperLayers[l]}: ${mm(Math.max(0, e.d))} mm zur Kante, verlangt ${mm(rules.edge)} mm (bei Antennen und Kontaktflächen gewollt)`, at: e.at, layer: board.copperLayers[l], value: e.d, limit: rules.edge })
   }
 
   // ---------- Bauteilkollisionen (Courtyard, sonst Hülle der Pads) ----------
@@ -317,7 +463,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       const side = f.side === 'top' ? 'F' : 'B'
       const lines = f.graphics.filter(g => g.layer === `${side}.CrtYd`).flatMap(g => shapeLines(g.shape))
       let pts = lines.flat()
-      if (pts.length < 3) pts = f.pads.flatMap(p => padPolygon(p.at, p.size, p.rot, p.shape, p.rratio))
+      if (pts.length < 3) pts = f.pads.flatMap(p => padOutline(p))
       const h = hull(pts)
       return h.length >= 3 ? { pieces: courtyardPieces(lines) ?? [h], box: polyBox(h), f } : null
     })
@@ -335,8 +481,40 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
     }
   }
 
+  // ---------- Lotpaste: SMD-Pads ohne Schablonenöffnung (je Footprint eine Zeile) ----------
+  const bare = new Map<string, ReturnType<typeof padsWithoutPaste>>()
+  for (const m of padsWithoutPaste(board)) if (inside[board.footprints.indexOf(m.f)]) { const k = `${m.f.lib}|${m.pads.length}`; bare.set(k, [...(bare.get(k) ?? []), m]) }
+  for (const l of bare.values()) {
+    const { pads, of, f } = l[0], refs = l.map(m => fpName(m.f))
+    out.push({ kind: 'paste', severity: 'warn', at: pads[0].at, refs: l.map(m => m.f.ref),
+      text: `${refs.slice(0, 4).join(', ')}${refs.length > 4 ? ` und ${refs.length - 4} weitere` : ''}: ${pads.length === of ? (of === 1 ? 'das SMD-Pad hat' : `alle ${of} SMD-Pads haben`) : `${pads.length} von ${of} SMD-Pads (${pads.slice(0, 5).map(p => p.num || '?').join(', ')}${pads.length > 5 ? ' …' : ''}) ${pads.length === 1 ? 'hat' : 'haben'}`} keine Öffnung in der Lotpasten-Schablone – im Reflow-Ofen fehlt dort das Lot (Footprint ${f.lib || '?'} prüfen).` })
+  }
+
+  // ---------- Lötpads unter Lötstopplack: Kupfer ohne Öffnung (je Bauform eine Zeile) ----------
+  // Es zählt der Anschluss: Hat ein Pad derselben Nummer eine Öffnung, ist die übrige Fläche nur Kupfer zur Wärmeabfuhr.
+  const shut = new Map<string, { f: Footprint; pads: Pad[] }[]>()
+  board.footprints.forEach((f, fi) => {
+    // Nähvia als Bauteil, einzelne Kupferfläche, Platzhalter ohne Teil: Dort wird nichts angelötet
+    if (!inside[fi] || f.dnp || f.noBody || f.netTie || (f.excludeFromBom && f.excludeFromPos) || (f.pads.length === 1 && !isTestPoint(f)) || f.pads.every(p => p.type === 'thru' && Math.max(p.drill?.d ?? 0, p.drill?.w ?? 0) <= PAD_VIA_MAX_DRILL) || /net.?tie|netzbr/i.test(`${f.lib} ${f.value}`)) return
+    const cu = f.pads.filter(p => p.num && hasCopper(p) && (p.layers.includes('F.Cu') || p.layers.includes('B.Cu')))
+    const open = (p: Pad) => ['F', 'B'].some(s => p.layers.includes(`${s}.Cu`) && (p.layers.includes(`${s}.Mask`)
+      || f.pads.some(q => q !== p && q.layers.includes(`${s}.Mask`) && !hasCopper(q) && pointInPoly(p.at.x, p.at.y, padOutline(q)))
+      || [...f.graphics, ...board.graphics].some(g => g.layer === `${s}.Mask` && (q => !!q && pointInPoly(p.at.x, p.at.y, q))(shapeSegs(g.shape).poly))))
+    const bad: Pad[] = [], groups = new Map<string, Pad[]>()
+    for (const p of cu) { const g = groups.get(p.num); if (g) g.push(p); else groups.set(p.num, [p]) }
+    for (const g of groups.values()) if (g.some(p => p.net) && !g.some(open)) bad.push(g[0])
+    if (bad.length) { const k = `${f.lib}|${bad.length}`; shut.set(k, [...(shut.get(k) ?? []), { f, pads: bad }]) }
+  })
+  for (const l of shut.values()) {
+    const { f, pads } = l[0], refs = l.map(m => fpName(m.f)), n = pads.length
+    out.push({ kind: 'mask', severity: l.every(m => isTestPoint(m.f)) ? 'warn' : 'error', at: pads[0].at, refs: l.map(m => m.f.ref),
+      text: `${refs.slice(0, 4).join(', ')}${refs.length > 4 ? ` und ${refs.length - 4} weitere` : ''}: Pad ${pads.slice(0, 5).map(p => p.num).join(', ')}${n > 5 ? ' …' : ''} ${n === 1 ? 'hat' : 'haben'} keine Öffnung im Lötstopp – dort liegt Lack auf dem Kupfer, es lässt sich nichts anlöten oder messen (Footprint ${f.lib || '?'} prüfen).` })
+  }
+
   // ---------- Lötstopp und Bestückungsdruck je Seite ----------
-  const exp = board.maskExpansion ?? 0.05
+  const exp = board.maskExpansion ?? 0.05, allTexts = [...board.texts, ...board.footprints.flatMap((f, fi) => inside[fi] ? f.texts : [])]
+  const lost = allTexts.filter(t => board.copperLayers.includes(t.layer) && missingChars(t))
+  if (lost.length) out.push({ kind: 'board', severity: 'warn', at: lost[0].at, layer: lost[0].layer, text: `${lost.length === 1 ? 'Ein Text' : lost.length + ' Texte'} auf Kupfer ${lost.length === 1 ? 'enthält' : 'enthalten'} Zeichen, die BoardLab nicht zeichnen kann (${[...new Set(lost.flatMap(t => [...missingChars(t)]))].slice(0, 12).join(' ')}) – geätzt wird dort ein Fragezeichen.` })
   for (const side of ['F', 'B'] as const) {
     const sideName = side === 'F' ? 'oben' : 'unten', maskLayer = `${side}.Mask`, silkLayer = `${side}.SilkS`
     interface Open { poly: Vec2[]; box: readonly [number, number, number, number]; fp: number; pad: Pad }
@@ -346,7 +524,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       const mine: Open[] = []
       for (const p of f.pads) {
         if (!p.layers.includes(maskLayer)) continue
-        const poly = padPolygon(p.at, p.size, p.rot, p.shape, p.rratio, p.maskGrow ?? exp)
+        const poly = padOutline(p, maskGrowOf(p, exp))
         if (poly.length >= 3) mine.push({ poly, box: polyBox(poly), fp: fi, pad: p })
       }
       // Lötstoppsteg zwischen benachbarten Pads verschiedener Netze
@@ -369,15 +547,16 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
     let thin = 0, thinAt: Vec2 | undefined, thinMin = Infinity, small = 0, smallAt: Vec2 | undefined, smallMin = Infinity
     const addShape = (s: Shape) => {
       const w = s.w > 0 ? s.w : 0
-      if (w > 0 && w < fab.silkWidth - EPS) { thin++; if (w < thinMin) { thinMin = w; thinAt = shapeLines(s)[0]?.[0] } }
+      // der Rand einer gefüllten Form darf dünn sein
+      if (w > 0 && w < fab.silkWidth - EPS && !((s.t === 'circle' || s.t === 'poly') && s.fill)) { thin++; if (w < thinMin) { thinMin = w; thinAt = shapeLines(s)[0]?.[0] } }
       for (const l of shapeLines(s)) lines.push({ pts: l, w })
     }
     const addText = (t: Footprint['texts'][number]) => {
       if (!t.text.trim()) return
-      const s = textStrokes(t)
-      if (s.width < fab.silkWidth - EPS) { thin++; if (s.width < thinMin) { thinMin = s.width; thinAt = t.at } }
+      const s = textLines(t)
+      if (s.some(l => l.w > 0 && l.w < fab.silkWidth - EPS)) { thin++; if (s[0].w < thinMin) { thinMin = s[0].w; thinAt = t.at } }
       if (t.size < fab.silkHeight - EPS) { small++; if (t.size < smallMin) { smallMin = t.size; smallAt = t.at } }
-      for (const l of s.lines) lines.push({ pts: l, w: s.width })
+      lines.push(...s)
     }
     for (const g of board.graphics) if (g.layer === silkLayer) addShape(g.shape)
     for (const t of board.texts) if (t.layer === silkLayer) addText(t)
@@ -386,6 +565,8 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       for (const g of f.graphics) if (g.layer === silkLayer) addShape(g.shape)
       for (const t of f.texts) if (t.layer === silkLayer) addText(t)
     })
+    const blind = allTexts.filter(t => t.layer === silkLayer).map(t => ({ t, c: missingChars(t) })).filter(x => x.c)
+    if (blind.length) out.push({ kind: 'silk', severity: 'warn', at: blind[0].t.at, layer: silkLayer, text: `Bestückungsdruck ${sideName}: ${blind.length === 1 ? 'Ein Text enthält' : blind.length + ' Texte enthalten'} Zeichen, die BoardLab nicht zeichnen kann (${[...new Set(blind.flatMap(x => [...x.c]))].slice(0, 12).join(' ')}) – gedruckt wird dort ein Fragezeichen.` })
     if (thin && thinAt) out.push({ kind: 'silk', severity: 'warn', text: `Bestückungsdruck ${sideName}: ${thin} Linie${thin === 1 ? '' : 'n'}/Schrift${thin === 1 ? '' : 'en'} dünner als ${mm(fab.silkWidth)} mm (dünnste ${mm(thinMin)} mm) – wird unsauber oder fehlt.`, at: thinAt, layer: silkLayer, value: thinMin, limit: fab.silkWidth })
     if (small && smallAt) out.push({ kind: 'silk', severity: 'warn', text: `Bestückungsdruck ${sideName}: ${small} Schrift${small === 1 ? '' : 'en'} niedriger als ${mm(fab.silkHeight)} mm (kleinste ${mm(smallMin)} mm) – schlecht lesbar.`, at: smallAt, layer: silkLayer, value: smallMin, limit: fab.silkHeight })
     if (opens.length && lines.length) {
@@ -432,8 +613,8 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
     for (const p of lr.pairs) {
       if (p.missing) out.push({ kind: 'length', severity: 'warn', text: `Differenzpaar ${p.pair.name}: ${p.missing}.`, at: mid })
       else if (!p.ok && p.p && p.n && p.p.state !== 'open' && p.n.state !== 'open') out.push({
-        kind: 'length', severity: 'warn', at: netSpot(board, (p.p.length < p.n.length ? p.p : p.n).net), value: p.skew, limit: p.pair.skew,
-        text: `Differenzpaar ${p.pair.name}: ${p.p.name} ${mm(p.p.length, 2)} mm, ${p.n.name} ${mm(p.n.length, 2)} mm – Unterschied ${mm(p.skew, 2)} mm, erlaubt ${mm(p.pair.skew, 2)} mm.`
+        kind: 'length', severity: 'warn', at: netSpot(board, (p.p.length < p.n.length ? p.p : p.n).net), value: p.skew, limit: skewLimit(p.pair),
+        text: `Differenzpaar ${p.pair.name}: ${p.p.name} ${mm(p.p.length, 2)} mm, ${p.n.name} ${mm(p.n.length, 2)} mm – Unterschied ${mm(p.skew, 2)} mm, ${p.pair.skew === undefined ? 'Richtwert' : 'erlaubt'} ${mm(skewLimit(p.pair), 2)} mm.`
       })
     }
   }
@@ -454,69 +635,90 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   }
 
   // Eigener Freiraum einzelner Pads (Passermarke, Pad mit eigenem Abstand): fremdes Kupfer muss weiter weg bleiben als die Netzregel
-  for (const f of board.footprints) for (const p of f.pads) {
+  const wide = board.footprints.flatMap((f, fi) => f.pads.filter(p => hasCopper(p) && (p.clearance ?? 0) > rule(p.net).clearance + EPS).map(p => ({ f, fi, p })))
+  // Viele Dateien geben jedem Pad einen eigenen Abstand: Kupfer über Raster suchen statt alles mit allem zu vergleichen
+  const around = wide.length ? (() => {
+    type Box = readonly [number, number, number, number]
+    const grid = (l: Box[]) => new SegGrid(l.map(b => b[0]), l.map(b => b[1]), l.map(b => b[2]), l.map(b => b[3]), 0), up = (a: number, b: number) => a - b
+    const segs = board.tracks.flatMap(t => { const q = t.m ? arcPoints(t.a, t.m, t.b, 0.2) : [t.a, t.b]; return q.slice(1).map((b, i) => ({ t, a: q[i], b })) })
+    const pads = board.footprints.flatMap((f, fi) => f.pads.filter(hasCopper).map(q => { const poly = padOutline(q); return { fi, q, poly, box: polyBox(poly) } })).filter(x => x.poly.length > 2)
+    const fills = board.zones.flatMap(z => z.polys.flatMap((outer, i) => outer.length < 3 ? [] : [{ z, outer, holes: z.holes?.[i] ?? [], box: polyBox(outer) }]))
+    const rims = fills.flatMap(k => [k.outer, ...k.holes].flatMap(l => l.map((w, a) => ({ z: k.z, u: l[(a || l.length) - 1], w }))))
+    const box2 = (a: Vec2, b: Vec2, h: number): Box => [Math.min(a.x, b.x) - h, Math.min(a.y, b.y) - h, Math.max(a.x, b.x) + h, Math.max(a.y, b.y) + h]
+    const g = [grid(segs.map(s => box2(s.a, s.b, s.t.w / 2))), grid(board.vias.map(v => box2(v.at, v.at, v.d / 2))), grid(pads.map(x => x.box)), grid(rims.map(r => box2(r.u, r.w, 0)))]
+    const pick = (k: number, b: Box) => g[k].near(...b).slice().sort(up)
+    return { segs: (b: Box) => pick(0, b).map(i => segs[i]), vias: (b: Box) => pick(1, b).map(i => board.vias[i]), pads: (b: Box) => pick(2, b).map(i => pads[i]), rims: (b: Box) => pick(3, b).map(i => rims[i]), fills }
+  })() : undefined
+  for (const { f, fi, p } of wide) {
     const need = p.clearance ?? 0
-    if (!hasCopper(p) || need <= rule(p.net).clearance + EPS) continue
     const lay = p.type === 'thru' ? board.copperLayers : p.layers.filter(l => board.copperLayers.includes(l))
     if (!lay.length) continue
-    const P = padPolygon(p.at, p.size, p.rot, p.shape, p.rratio), [x0, y0, x1, y1] = polyBox(P)
+    const P = padOutline(p), [x0, y0, x1, y1] = polyBox(P)
     const near = (bx0: number, by0: number, bx1: number, by1: number) => bx1 >= x0 - need && bx0 <= x1 + need && by1 >= y0 - need && by0 <= y1 + need
-    const other = (n: number) => !p.net || n !== p.net
+    const other = (n: number) => !p.net || n !== p.net, zone = [x0 - need, y0 - need, x1 + need, y1 + need] as const
     let best = Infinity, at = p.at
     const take = (d: number, q: Vec2) => { if (d < best) { best = d; at = q } }
-    for (const t of board.tracks) {
-      if (!other(t.net) || !lay.includes(t.layer)) continue
-      const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.2) : [t.a, t.b]
-      for (let i = 1; i < pts.length; i++) {
-        const a = pts[i - 1], b = pts[i], h = t.w / 2
-        if (!near(Math.min(a.x, b.x) - h, Math.min(a.y, b.y) - h, Math.max(a.x, b.x) + h, Math.max(a.y, b.y) + h)) continue
-        const r = segPoly(a, b, P); take(Math.max(0, r.d - h), r.p)
-      }
+    for (const { t, a, b } of around!.segs(zone)) {
+      const h = t.w / 2
+      if (!other(t.net) || !lay.includes(t.layer) || !near(Math.min(a.x, b.x) - h, Math.min(a.y, b.y) - h, Math.max(a.x, b.x) + h, Math.max(a.y, b.y) + h)) continue
+      const r = segPoly(a, b, P); take(Math.max(0, r.d - h), r.p)
     }
-    for (const v of board.vias) {
-      if (!other(v.net) || !near(v.at.x - v.d / 2, v.at.y - v.d / 2, v.at.x + v.d / 2, v.at.y + v.d / 2)) continue
+    for (const v of around!.vias(zone)) {
+      if (!other(v.net) || !lay.some(l => viaOn(v, l, board)) || !near(v.at.x - v.d / 2, v.at.y - v.d / 2, v.at.x + v.d / 2, v.at.y + v.d / 2)) continue
       const r = segPoly(v.at, v.at, P); take(Math.max(0, r.d - v.d / 2), r.p)
     }
-    for (const g of board.footprints) if (g !== f) for (const q of g.pads) {
-      if (!hasCopper(q) || !other(q.net) || !(q.type === 'thru' || q.layers.some(l => lay.includes(l)))) continue
-      const Q = padPolygon(q.at, q.size, q.rot, q.shape, q.rratio)
-      if (!near(...polyBox(Q))) continue
+    for (const { fi: gi, q, poly: Q, box } of around!.pads(zone)) {
+      if (gi === fi || !other(q.net) || !(q.type === 'thru' || q.layers.some(l => lay.includes(l))) || !near(...box)) continue
       const r = polyPoly(P, Q); take(r.d, r.p)
     }
     // Kupferflächen: liegt das Pad in fremdem Kupfer, ist der Abstand 0; sonst zählt der Rand (außen und Aussparungen)
-    for (const z of board.zones) {
-      if (!other(z.net) || !lay.includes(z.layer)) continue
-      z.polys.forEach((outer, i) => {
-        if (outer.length < 3 || !near(...polyBox(outer))) return
-        const holes = z.holes?.[i] ?? []
-        if (pointInPoly(p.at.x, p.at.y, outer) && !holes.some(h => pointInPoly(p.at.x, p.at.y, h))) { take(0, p.at); return }
-        for (const loop of [outer, ...holes]) for (let a = 0, b = loop.length - 1; a < loop.length; b = a++) {
-          const u = loop[b], w = loop[a]
-          if (!near(Math.min(u.x, w.x), Math.min(u.y, w.y), Math.max(u.x, w.x), Math.max(u.y, w.y))) continue
-          for (let k = 0, m = P.length - 1; k < P.length; m = k++) { const r = segSeg(u, w, P[m], P[k]); take(r.d, r.p) }
-        }
-      })
+    for (const { z, u, w } of around!.rims(zone)) {
+      if (!other(z.net) || !lay.includes(z.layer) || !near(Math.min(u.x, w.x), Math.min(u.y, w.y), Math.max(u.x, w.x), Math.max(u.y, w.y))) continue
+      for (let k = 0, m = P.length - 1; k < P.length; m = k++) { const r = segSeg(u, w, P[m], P[k]); take(r.d, r.p) }
     }
+    // Punkt-in-Fläche ist teuer (tausende Ecken): nur, wenn das Ergebnis noch nicht 0 ist
+    if (best > 0) for (const k of around!.fills) if (other(k.z.net) && lay.includes(k.z.layer) && p.at.x >= k.box[0] && p.at.x <= k.box[2] && p.at.y >= k.box[1] && p.at.y <= k.box[3]
+      && pointInPoly(p.at.x, p.at.y, k.outer) && !k.holes.some(h => pointInPoly(p.at.x, p.at.y, h))) { take(0, p.at); break }
     // kleine Rundungsreserve: gegossene Flächen nähern Kreise mit Vielecken an
     if (best >= need - 0.02 || best < rule(p.net).clearance - EPS) continue
+    // Ersetzt der Wert am Pad die Netzregel, ist er selbst die Regel; sonst ist er ein zusätzlicher Wunsch
     out.push({
-      kind: 'clearance', severity: 'warn', at, layer: lay[0], value: best, limit: need, refs: [f.ref],
+      kind: 'clearance', severity: p.clearanceOnly ? 'error' : 'warn', at, layer: lay[0], value: best, limit: need, refs: [f.ref],
       text: isFiducial(f)
         ? `Passermarke ${fpName(f)}: Kupfer ${mm(best, 2)} mm daneben, frei bleiben sollten ${mm(need, 2)} mm`
         : `${fpName(f)} Pad ${p.num || '?'}: Kupfer ${mm(best, 2)} mm daneben, eigener Abstand ${mm(need, 2)} mm`
     })
   }
 
-  // Sperrbereiche: kein Kupfer (Leiterbahnen, Vias, Pads) auf der gesperrten Lage
+  // Sperrbereiche: was auf der gesperrten Lage verboten ist (Leiterbahnen, Vias, Pads, Flächen, Bauteile)
   for (const k of board.pourCutouts ?? []) {
-    if (!k.keepout || k.poly.length < 3) continue
+    if (k.poly.length < 3) continue
     const onL = (l: string) => k.layer === '*' || k.layer === l
     const where = k.layer === '*' ? '' : ` (${k.layer})`
-    for (const t of board.tracks) if (onL(t.layer)) { const r = segPoly(t.a, t.b, k.poly); if (r.d < t.w / 2 - EPS) out.push({ kind: 'keepout', severity: 'error', text: `Leiterbahn ${netName(t.net)} im Sperrbereich${where}`, at: r.p, layer: t.layer }) }
-    for (const v of board.vias) { const r = segPoly(v.at, v.at, k.poly); if (r.d < v.d / 2 - EPS) out.push({ kind: 'keepout', severity: 'error', text: `Via ${netName(v.net)} im Sperrbereich${where}`, at: v.at }) }
-    for (const f of board.footprints) for (const p of f.pads) {
-      if (!hasCopper(p) || !p.layers.some(onL)) continue
-      const poly = padPolygon(p.at, p.size, p.rot, p.shape, p.rratio)
+    if (isBanned(k, 'track')) for (const t of board.tracks) if (onL(t.layer) && t.layer.endsWith('.Cu')) {
+      const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.2) : [t.a, t.b]
+      let r = { d: Infinity, p: t.a }
+      for (let i = 1; i < pts.length; i++) { const s = segPoly(pts[i - 1], pts[i], k.poly); if (s.d < r.d) r = s }
+      if (r.d < t.w / 2 - EPS) out.push({ kind: 'keepout', severity: 'error', text: `Leiterbahn ${netName(t.net)} im Sperrbereich${where}`, at: r.p, layer: t.layer })
+    }
+    if (isBanned(k, 'pour')) for (const z of board.zones) if (onL(z.layer) && z.filled && z.pour !== undefined && fillInside(z, k.poly) > 0.001) out.push({ kind: 'keepout', severity: 'error', text: `Kupferfläche ${netName(z.net)} im Sperrbereich${where} – Flächen neu füllen`, at: k.poly[0], layer: z.layer })
+    if (isBanned(k, 'part')) {
+      const side = k.layer === '*' ? null : k.layer === 'F.Cu' ? 'top' : k.layer === 'B.Cu' ? 'bottom' : ''
+      // Kleines Feld um ein Befestigungsloch (Platz für den Schraubenkopf): Es hält Bauteile vom Loch fern, nicht das Loch selbst
+      const [kx0, ky0, kx1, ky1] = polyBox(k.poly), screw = (f: Footprint) => f.pads.every(p => p.type === 'np_thru' && pointInPoly(p.at.x, p.at.y, k.poly) && Math.max(kx1 - kx0, ky1 - ky0) <= 4 * (p.drill?.d ?? p.size.x))
+      if (side !== '') board.footprints.forEach((f, fi) => {
+        if (!inside[fi] || !f.pads.length || (side && f.side !== side) || (k.part && k.part === f.ref) || screw(f)) return // das eigene Feld eines Moduls gilt nicht für es selbst
+        const lines = f.graphics.filter(g => g.layer === `${f.side === 'top' ? 'F' : 'B'}.CrtYd`).flatMap(g => shapeLines(g.shape)).flat()
+        const h = hull(lines.length >= 3 ? lines : f.pads.flatMap(p => padOutline(p)))
+        if (h.length < 3) return
+        const r = polyPoly(h, k.poly)
+        if (r.d < EPS && (convexOverlap(h, hull(k.poly)) > 0.02 || pointInPoly(k.poly[0].x, k.poly[0].y, h))) out.push({ kind: 'keepout', severity: 'error', text: `${fpName(f)} steht im Sperrbereich für Bauteile${where}`, at: f.at, refs: [f.ref] })
+      })
+    }
+    if (isBanned(k, 'via')) for (const v of board.vias) { if (k.layer !== '*' && !viaOn(v, k.layer, board)) continue; const r = segPoly(v.at, v.at, k.poly); if (r.d < v.d / 2 - EPS) out.push({ kind: 'keepout', severity: 'error', text: `Via ${netName(v.net)} im Sperrbereich${where}`, at: v.at }) }
+    if (isBanned(k, 'pad')) for (const f of board.footprints) for (const p of f.pads) {
+      if (!hasCopper(p) || !p.layers.some(l => l.endsWith('.Cu') && onL(l))) continue
+      const poly = padOutline(p)
       const r = polyPoly(poly, k.poly)
       if (r.d < EPS || pointInPoly(k.poly[0].x, k.poly[0].y, poly)) out.push({ kind: 'keepout', severity: 'error', text: `${fpName(f)} Pad ${p.num || '?'} im Sperrbereich${where}`, at: p.at, refs: [f.ref] })
     }
@@ -542,61 +744,7 @@ export function drcSummary(r: DrcResult): { kind: DrcKind; label: string; errors
   }).filter(s => s.errors || s.warnings)
 }
 
-/**
- * Netzspannung (230 V): Kriech- und Luftstrecken nach IEC 60664-1 für 250 V eff., Verschmutzungsgrad 2,
- * Werkstoffgruppe IIIb (FR4), Überspannungskategorie II. Hinweis mit Normstelle, keine Freigabe.
- */
-export const MAINS_LIMITS = { creepBasic: 2.5, creepReinforced: 5.0, airBasic: 1.5, airReinforced: 3.0, slotMin: 1.0 }
-export function mainsChecks(board: Board): Violation[] {
-  const mains = mainsNets(board)
-  if (!mains.size) return []
-  const L = MAINS_LIMITS, out: Violation[] = []
-  const netName = (n: number) => board.nets[n] || 'ohne Netz'
-  // nur Paare verschiedener Netze, von denen mindestens eines Netzspannung führt – alle anderen verwirft die Schleife unten ohnehin
-  const copper = analyzeCopper(board, L.creepReinforced, true, n => mains.has(n) ? L.creepReinforced : 0, true, (a, b) => a.net !== b.net && (mains.has(a.net) || mains.has(b.net)))
-  // sicher als Kleinspannung erkennbar: Spannung aus dem Namen bis 60 V oder typische Signal-/Versorgungsnamen
-  const selv = (n: number) => { const name = board.nets[n] ?? ''; const v = railVoltage(name); return (v !== undefined && v <= 60) || /^\/?(A|D|P)?GND|^\/?(VCC|VDD|VBUS|VBAT|VIN|USB|SDA|SCL|SCK|MOSI|MISO|TX|RX|LED|DATA|DIN|DOUT|GPIO|IO\d|EN\b|RST|RESET|BOOT|SWD|SWCLK|SWDIO|CAN|RS485|ADC|PWM|\+\d)/i.test(name) }
-  // Frässchlitze: Ausschnitte der Platine, mindestens 1 mm breit
-  const slots = board.outline.slice(1).filter(poly => {
-    const xs = poly.map(p => p.x), ys = poly.map(p => p.y)
-    return Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) >= L.slotMin - 1e-6
-  })
-  const nearSlot = (at: Vec2, gap: number) => slots.some(poly => pointInPoly(at.x, at.y, poly) || poly.some((q, i) => distToSegment(at, q, poly[(i + 1) % poly.length]) <= gap / 2 + 0.05))
-  const seen = new Map<string, Violation>()
-  for (const p of copper.pairs) {
-    const A = copper.owners[p.a], B = copper.owners[p.b]
-    if (A.net === B.net) continue
-    const ma = mains.has(A.net), mb = mains.has(B.net)
-    if (!ma && !mb) continue
-    if (A.kind === 'zone' && B.kind === 'zone' && A.i === B.i) continue
-    // Pads desselben Bauteils, beide auf der Netzseite: Abstand legt das Bauteil fest (Sicherung, Varistor)
-    if (ma && mb && A.kind === 'pad' && B.kind === 'pad' && A.i === B.i) continue
-    const slot = nearSlot(p.at, p.gap)
-    const layer = board.copperLayers[p.layer]
-    let v: Violation | undefined
-    if (ma && mb) {
-      // zwischen zwei Netzspannungsnetzen (L–N): Funktionsisolierung, Empfehlung wie Basisisolierung
-      const need = slot ? L.airBasic : L.creepBasic
-      if (p.gap < need - EPS) v = { kind: 'mains', severity: 'warn', text: `${netName(A.net)} ↔ ${netName(B.net)}: ${mm(p.gap)} mm ${slot ? 'Luftstrecke über Schlitz' : 'Kriechstrecke'}, empfohlen ${mm(need)} mm (IEC 60664-1, 250 V, VG 2)`, at: p.at, layer, value: p.gap, limit: need }
-    } else {
-      const other = ma ? B.net : A.net, hot = ma ? A.net : B.net
-      const basic = slot ? L.airBasic : L.creepBasic, reinf = slot ? L.airReinforced : L.creepReinforced
-      const what = slot ? 'Luftstrecke über Schlitz' : 'Kriechstrecke'
-      if (!selv(other)) {
-        // Netz unklar (z. B. hinter dem Gleichrichter): nur Hinweis
-        if (p.gap < basic - EPS) v = { kind: 'mains', severity: 'warn', text: `Netzspannung ${netName(hot)} ↔ ${netName(other)}: ${mm(p.gap)} mm ${what}. Führt ${netName(other)} Kleinspannung, sind mindestens ${mm(basic)} mm nötig (Basisisolierung) bzw. ${mm(reinf)} mm, wenn berührbar; gehört es zur Netzseite (z. B. hinter dem Gleichrichter), ist das nur ein Funktionsabstand. Netz eindeutig benennen.`, at: p.at, layer, value: p.gap, limit: basic }
-      } else if (p.gap < basic - EPS) v = { kind: 'mains', severity: 'error', text: `Netzspannung ${netName(hot)} ↔ ${netName(other)}: ${mm(p.gap)} mm ${what}, nötig mindestens ${mm(basic)} mm (Basisisolierung, IEC 60664-1, 250 V, VG 2, FR4)${slot ? '' : ' – Abstand vergrößern oder Frässchlitz (≥ 1 mm) dazwischen'}`, at: p.at, layer, value: p.gap, limit: basic }
-      else if (p.gap < reinf - EPS) v = { kind: 'mains', severity: 'warn', text: `Netzspannung ${netName(hot)} ↔ ${netName(other)}: ${mm(p.gap)} mm ${what} – reicht für Basisisolierung; ist ${netName(other)} berührbar (USB, Stecker, Taster), sind ${mm(reinf)} mm nötig (verstärkte Isolierung)`, at: p.at, layer, value: p.gap, limit: reinf }
-    }
-    if (!v) continue
-    // je Netzpaar und Lage nur die engste Stelle melden
-    const key = [Math.min(A.net, B.net), Math.max(A.net, B.net), p.layer].join('|')
-    const old = seen.get(key)
-    if (!old || (v.value ?? 0) < (old.value ?? 0)) seen.set(key, v)
-  }
-  out.push(...seen.values())
-  return out
-}
+export { MAINS_LIMITS, mainsChecks } from './safety/mains'
 
 /**
  * Einschnürungen („Neck-down"): schmale Stücke, die an der Mitte eines Pads desselben Netzes beginnen und höchstens

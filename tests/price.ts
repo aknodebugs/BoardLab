@@ -30,6 +30,9 @@ ok(!boardPrice(big, 5).promo && boardPrice(big, 5).usd > boardPrice(small, 5).us
 const four = pcb(45, 45, '', '(1 "In1.Cu" signal) (2 "In2.Cu" signal)'), four80 = pcb(80, 60, '', '(1 "In1.Cu" signal) (2 "In2.Cu" signal)')
 ok(boardPrice(four, 5).layers === 4 && boardPrice(four, 5).promo && boardPrice(four80, 5).usd === JLC_PRICES.small4L && boardPrice(four80, 20).usd > boardPrice(small, 20).usd, '4 Lagen: Aktion bis 50 mm, darüber teurer als 2 Lagen')
 
+const hdi = boardPrice({ ...four, vias: [{ at: { x: 10, y: 10 }, d: 0.3, drill: 0.1, net: 0, span: ['F.Cu', 'In1.Cu'] }] }, 5)
+ok(!hdi.promo && /HDI-Auftrag/.test(hdi.note) && !/HDI/.test(boardPrice(four, 5).note), 'Sacklöcher: Hinweis, dass der Aufpreis nicht enthalten ist')
+
 console.log('Bestückungslohn')
 const a5 = assemblyPrice(small, 5)!, a50 = assemblyPrice(small, 50)!
 ok(a5.kind === 'economic' && a5.joints === 4 && a5.parts === 2 && near(a5.usd, +(JLC_PRICES.setupEconomic + JLC_PRICES.stencil + 4 * 5 * JLC_PRICES.joint).toFixed(2)), `eine Seite: Economic, ${a5.joints} Lötstellen, ${a5.usd} $`)

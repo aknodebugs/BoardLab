@@ -1,8 +1,9 @@
 // Übergabe an einen Autorouter im Specctra-Format: DSN schreiben (Platine, Bauteile, Netze, Regeln) und die
 // Antwort (SES, „Session") wieder einlesen. Erprobtes Gegenstück ist Freerouting; das Format lesen auch andere Router.
-import type { Board, Pad, Track, Vec2, Via } from '../model'
-import { arcPoints, padPolygon } from '../geom'
-import { netRules, rulesOf, type DesignRules } from '../rules'
+import { isBanned, viaLayers, viaSpan, type Board, type Pad, type Track, type Vec2, type Via } from '../model'
+import { arcPoints, capsule, circlePoints, drillOutline, drillPos, padOutline } from '../geom'
+import { limitsOf, netRules, pairClearance, rulesOf, type DesignRules } from '../rules'
+import { analyzeCopper } from '../edit/copper'
 import { parseSExpr, type SExpr } from '../sexpr'
 
 export interface DsnOptions {
@@ -23,13 +24,17 @@ const mode = (v: number[]) => { const c = new Map<number, number>(); for (const 
 /** Regeln für den Router. Hat die Platine keine eigenen Regeln, wäre die Vorgabe die Fertigungsgrenze – verlegt wird dann so, wie die Platine schon verlegt ist, sonst mit üblichen Maßen. */
 export function routeRules(board: Board): DesignRules {
   const r = rulesOf(board)
-  if (board.rules) return { ...r, viaDia: viaFor(r.viaDia, r.viaDrill) }
+  if (board.rules) {
+    // verlegt wird mit den Standardmaßen, geprüft gegen die Untergrenzen
+    const viaDrill = Math.max(r.viaDrill, r.viaStd?.drill ?? 0), viaDia = Math.max(r.viaDia, r.viaStd?.d ?? 0)
+    return { ...r, trackWidth: Math.max(r.trackWidth, r.trackStd ?? 0), viaDrill, viaDia: viaFor(viaDia, viaDrill), classes: r.classes.map(c => c.trackStd ? { ...c, trackWidth: Math.max(c.trackWidth ?? r.trackWidth, c.trackStd) } : c) }
+  }
   const drill = mode(board.vias.map(v => v.drill)) ?? 0.3, dia = mode(board.vias.filter(v => Math.abs(v.drill - drill) < 1e-3).map(v => v.d)) ?? 0.6
   return { ...r, clearance: Math.max(r.clearance, 0.15), trackWidth: Math.max(r.trackWidth, mode(board.tracks.map(t => t.w)) ?? 0.25), viaDrill: Math.max(r.viaDrill, drill), viaDia: viaFor(Math.max(r.viaDia, dia), Math.max(r.viaDrill, drill)) }
 }
 /** Paare der Abstandstabelle innerhalb einer Netzklasse – so liest Freerouting den Abstand von Netzen derselben Klasse untereinander. */
 const INNER_PAIRS = ['wire_wire', 'wire_pin', 'wire_smd', 'wire_via', 'pin_pin', 'pin_smd', 'pin_via', 'smd_smd', 'smd_via', 'via_via'].join(' ')
-export const viaName = (b: Board, d: number, drill: number) => `Via[0-${b.copperLayers.length - 1}]_${Math.round(d * 1000)}:${Math.round(drill * 1000)}_um`
+export const viaName = (b: Board, d: number, drill: number, on = b.copperLayers) => `Via[${b.copperLayers.indexOf(on[0])}-${b.copperLayers.indexOf(on[on.length - 1])}]_${Math.round(d * 1000)}:${Math.round(drill * 1000)}_um`
 
 /**
  * Pads mit eigenem, größerem Abstand (Passermarke): Sperrfläche um das Pad auf seinen Kupferlagen, damit der Router den
@@ -43,10 +48,31 @@ function padKeepouts(board: Board, rules: DesignRules): string[] {
     if (p.type === 'np_thru' || p.net || need <= rules.clearance + 1e-6) continue
     const layers = p.type === 'thru' ? ['signal'] : p.layers.filter(l => board.copperLayers.includes(l))
     const circle = p.shape === 'circle' || (p.shape === 'oval' && Math.abs(p.size.x - p.size.y) < 1e-6)
-    const poly = circle ? [] : padPolygon(p.at, p.size, p.rot, p.shape, p.rratio, need)
+    const poly = circle ? [] : padOutline(p, need)
     for (const l of layers) out.push(circle
       ? `    (keepout "" (circle ${l} ${um(p.size.x + 2 * need)} ${P(p.at)}))`
       : `    (keepout "" (polygon ${l} 0 ${[...poly, poly[0]].map(v => P(v)).join(' ')}))`)
+  }
+  return out
+}
+
+const loop = (l: Vec2[]) => [...l, l[0]].map(v => P(v)).join(' ')
+/**
+ * Sperrbereiche der Platine und Kupfer ohne Netz (Zeichnungen, Texte, lose Bahnen). Wo Bahnen verboten sind, darf auch
+ * kein Via hin (keepout); ist nur das Via verboten, sperrt via_keepout. Kupfer, das an einem Netz oder an den Pads des
+ * eigenen Bauteils hängt, bleibt frei – sonst käme auch die eigene Bahn nicht mehr heran.
+ */
+function areaKeepouts(board: Board): string[] {
+  const cu = board.copperLayers, out: string[] = []
+  for (const k of board.pourCutouts ?? []) {
+    const kind = isBanned(k, 'track') ? 'keepout' : isBanned(k, 'via') ? 'via_keepout' : null
+    if (kind && k.poly.length >= 3 && (k.layer === '*' || cu.includes(k.layer))) out.push(`    (${kind} "" (polygon ${k.layer === '*' ? 'signal' : k.layer} 0 ${loop(k.poly)}))`)
+  }
+  for (const o of analyzeCopper(board, 0, true).owners) {
+    if (!o.free || o.net || o.allow || o.bridges) continue
+    const t = o.kind === 'track' ? board.tracks[o.i] : null, v = o.kind === 'via' ? board.vias[o.i] : null
+    const polys = o.poly ? [o.poly] : t ? (t.m ? arcPoints(t.a, t.m, t.b, 0.15) : [t.a, t.b]).flatMap((p, i, l) => i ? [capsule(l[i - 1], p, t.w / 2)] : []) : v ? [circlePoints(v.at, v.d / 2)] : (o.segs ?? []).map(s => capsule(s.a, s.b, Math.max(s.r, 0.01)))
+    for (const l of o.layers) for (const p of polys) if (p.length >= 3) out.push(`    (keepout "" (polygon ${cu[l]} 0 ${loop(p)}))`)
   }
   return out
 }
@@ -66,9 +92,12 @@ export function exportDsn(board: Board, opt: DsnOptions = { keepWiring: true, po
   const outer = board.outline[0] ?? [{ x: board.bbox.minX, y: board.bbox.minY }, { x: board.bbox.maxX, y: board.bbox.minY }, { x: board.bbox.maxX, y: board.bbox.maxY }, { x: board.bbox.minX, y: board.bbox.maxY }]
   L.push(`    (boundary (path pcb 0 ${[...outer, outer[0]].map(p => P(p)).join(' ')}))`)
   for (const cut of board.outline.slice(1)) L.push(`    (keepout "" (polygon signal 0 ${[...cut, cut[0]].map(p => P(p)).join(' ')}))`)
-  // Bohrungen ohne Kupfer: Sperrfläche auf allen Lagen
-  for (const f of board.footprints) for (const p of f.pads) if (p.type === 'np_thru') L.push(`    (keepout "" (circle signal ${um((p.drill?.d ?? Math.max(p.size.x, p.size.y)) + 2 * rules.clearance)} ${P(p.at)}))`)
-  L.push(...padKeepouts(board, rules))
+  // Bohrungen ohne Kupfer: Sperrfläche auf allen Lagen, Langlöcher in ihrer Form
+  const hole = Math.max(rules.clearance, limitsOf(rules, board).npthToTrack)
+  for (const f of board.footprints) for (const p of f.pads) if (p.type === 'np_thru') L.push(p.drill?.w && p.drill.w !== p.drill.d
+    ? `    (keepout "" (polygon signal 0 ${loop(drillOutline(p, hole))}))`
+    : `    (keepout "" (circle signal ${um((p.drill?.d ?? Math.max(p.size.x, p.size.y)) + 2 * hole)} ${P(drillPos(p))}))`)
+  L.push(...padKeepouts(board, rules), ...areaKeepouts(board))
   for (const p of board.pours ?? []) if (pourNets.has(p.net) && cu.includes(p.layer)) L.push(`    (plane ${q(board.nets[p.net])} (polygon ${p.layer} 0 ${[...p.outline, p.outline[0]].map(x => P(x)).join(' ')}))`)
   L.push(`    (via ${q(via)})`)
   L.push('    (rule', `      (width ${um(rules.trackWidth)})`, `      (clearance ${um(rules.clearance)})`, `      (clearance ${um(rules.clearance)} (type default_smd))`, `      (clearance ${um(Math.min(rules.clearance, 0.1))} (type smd_smd))`, '    )', '  )')
@@ -77,12 +106,12 @@ export function exportDsn(board: Board, opt: DsnOptions = { keepWiring: true, po
   const stacks = new Map<string, string>()
   const stackOf = (p: Pad): string => {
     const layers = p.type === 'thru' ? cu : p.layers.filter(l => l.endsWith('.Cu') && cu.includes(l))
-    const key = `${p.shape}|${p.size.x}|${p.size.y}|${((p.rot % 360) + 360) % 360}|${p.rratio}|${layers.join(',')}`
+    const key = `${p.shape}|${p.size.x}|${p.size.y}|${((p.rot % 360) + 360) % 360}|${p.rratio}|${p.poly ? p.poly.map(v => `${um(v.x)},${um(v.y)}`).join(' ') : ''}|${layers.join(',')}`
     let name = stacks.get(key)
     if (!name) {
       name = `Pad_${stacks.size + 1}_${Math.round(p.size.x * 1000)}x${Math.round(p.size.y * 1000)}`
       const circle = p.shape === 'circle' || (p.shape === 'oval' && Math.abs(p.size.x - p.size.y) < 1e-6)
-      const poly = circle ? [] : padPolygon({ x: 0, y: 0 }, p.size, p.rot, p.shape, p.rratio)
+      const poly = circle ? [] : padOutline({ ...p, at: { x: 0, y: 0 } })
       const shapes = layers.map(l => circle ? `      (shape (circle ${l} ${um(p.size.x)}))` : `      (shape (polygon ${l} 0 ${[...poly, poly[0]].map(v => P(v)).join(' ')}))`)
       stacks.set(key, name); stackDefs.push(`    (padstack ${q(name)}`, ...shapes, '      (attach off)', '    )')
     }
@@ -106,11 +135,10 @@ export function exportDsn(board: Board, opt: DsnOptions = { keepWiring: true, po
     places.push(`    (component ${q('B_' + ref)}`, `      (place ${id(ref)} ${P(f.at)} front 0 (PN ${q(f.value || ref)}))`, '    )')
   })
   L.push('  (placement', ...places, '  )')
-  const viaSizes = new Map<string, [number, number]>([[via, [rules.viaDia, rules.viaDrill]]])
-  viaSizes.set(via, [rules.viaDia, rules.viaDrill])
-  for (const r of nr) viaSizes.set(viaName(board, r.viaDia, r.viaDrill), [r.viaDia, r.viaDrill])
-  if (opt.keepWiring) for (const v of board.vias) viaSizes.set(viaName(board, v.d, v.drill), [v.d, v.drill])
-  for (const [name, [d]] of viaSizes) stackDefs.push(`    (padstack ${q(name)}`, ...cu.map(l => `      (shape (circle ${l} ${um(d)}))`), '      (attach off)', '    )')
+  const viaSizes = new Map<string, { d: number; on: string[] }>([[via, { d: rules.viaDia, on: cu }]])
+  for (const r of nr) viaSizes.set(viaName(board, r.viaDia, r.viaDrill), { d: r.viaDia, on: cu })
+  if (opt.keepWiring) for (const v of board.vias) { const on = viaLayers(v, board.copperLayers); viaSizes.set(viaName(board, v.d, v.drill, on), { d: v.d, on }) }
+  for (const [name, { d, on }] of viaSizes) stackDefs.push(`    (padstack ${q(name)}`, ...on.map(l => `      (shape (circle ${l} ${um(d)}))`), '      (attach off)', '    )')
   L.push('  (library', ...images, ...stackDefs, '  )')
 
   // Netze und Klassen
@@ -121,7 +149,11 @@ export function exportDsn(board: Board, opt: DsnOptions = { keepWiring: true, po
   const nets = [...members.keys()].sort((a, b) => a - b)
   for (const n of nets) L.push(`    (net ${q(netName(n))}`, `      (pins ${members.get(n)!.join(' ')})`, '    )')
   const groups = new Map<string, number[]>()
-  for (const n of nets) { const r = nr[n], k = `${r.trackWidth}|${r.clearance}|${r.viaDia}|${r.viaDrill}|${r.inner !== undefined && r.inner < r.clearance ? r.inner : ''}`; const g = groups.get(k) ?? []; g.push(n); groups.set(k, g) }
+  for (const n of nets) {
+    // Paare, deren Bahnen enger liegen dürfen als die Klasse es verlangt, bekommen eine eigene Klasse
+    const r = nr[n], q = r.pair, close = q && pairClearance(nr, n, q.net, rules.clearance), tight = q && close! < (r.inner ?? r.clearance) - 1e-9
+    const k = `${r.trackWidth}|${r.clearance}|${r.viaDia}|${r.viaDrill}|${tight ? close : r.inner !== undefined && r.inner !== r.clearance ? r.inner : ''}|${tight ? Math.min(n, q.net) : ''}`; const g = groups.get(k) ?? []; g.push(n); groups.set(k, g)
+  }
   let ci = 0
   for (const [k, g] of groups) {
     const [w, c, vd, vdr] = k.split('|').map(Number), inner = k.split('|')[4], cname = ci++ ? 'K' + ci : 'default'
@@ -138,7 +170,7 @@ export function exportDsn(board: Board, opt: DsnOptions = { keepWiring: true, po
       const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.15) : [t.a, t.b]
       for (let i = 1; i < pts.length; i++) L.push(`    (wire (path ${t.layer} ${um(t.w)} ${P(pts[i - 1])} ${P(pts[i])}) (net ${q(netName(t.net))}) (type protect))`)
     }
-    for (const v of board.vias) if (routed(v.net)) L.push(`    (via ${q(viaName(board, v.d, v.drill))} ${P(v.at)} (net ${q(netName(v.net))}) (type protect))`)
+    for (const v of board.vias) if (routed(v.net)) L.push(`    (via ${q(viaName(board, v.d, v.drill, viaLayers(v, board.copperLayers)))} ${P(v.at)} (net ${q(netName(v.net))}) (type protect))`)
   }
   L.push('  )', ')')
   return { text: L.join('\n') + '\n', nets: nets.length, planes: [...pourNets].filter(n => members.has(n)).map(netName), pins, rules }
@@ -168,11 +200,12 @@ export function importSes(board: Board, text: string, opt: { keepWiring: boolean
   const lib = kid(routes, 'library_out'), viaD = new Map<string, number>()
   for (const ps of lib ? kids(lib, 'padstack') : []) { const c = kid(kid(ps, 'shape'), 'circle'); if (c) viaD.set(String(ps[1]), Number(c[2]) * k) }
   const rules = rulesOf(board)
-  const viaSize = (name: string): [number, number] => {
-    const m = /_(\d+):(\d+)_um$/.exec(name)
-    if (m) return [Number(m[1]) / 1000, Number(m[2]) / 1000]
+  const viaSize = (name: string): { d: number; drill: number; span?: [string, string] } => {
+    // Name wie von viaName: Lagen von–bis, Durchmesser und Bohrung
+    const m = /_(\d+):(\d+)_um$/.exec(name), l = /\[(\d+)-(\d+)\]/.exec(name), span = l ? viaSpan(board.copperLayers[+l[1]] ?? '', board.copperLayers[+l[2]] ?? '', board.copperLayers) : {}
+    if (m) return { d: Number(m[1]) / 1000, drill: Number(m[2]) / 1000, ...span }
     const d = viaD.get(name) ?? rules.viaDia
-    return [d, Math.min(rules.viaDrill, d / 2)]
+    return { d, drill: Math.min(rules.viaDrill, d / 2), ...span }
   }
   const netIdx = new Map(board.nets.map((n, i) => [n || `Netz_${i}`, i] as const))
   const tracks: Track[] = [], vias: Via[] = [], unknownNets: string[] = [], seenNets = new Set<number>()
@@ -185,7 +218,7 @@ export function importSes(board: Board, text: string, opt: { keepWiring: boolean
       if (!board.copperLayers.includes(layer)) continue
       for (let i = 3; i + 3 < p.length; i += 2) { const a = pt(p[i], p[i + 1]), b = pt(p[i + 2], p[i + 3]); if (Math.hypot(a.x - b.x, a.y - b.y) > 1e-5) { tracks.push({ layer, a, b, w: width, net: n }); seenNets.add(n) } }
     }
-    for (const v of kids(net, 'via')) { const [d, drill] = viaSize(String(v[1])); vias.push({ at: pt(v[2], v[3]), d, drill, net: n }); seenNets.add(n) }
+    for (const v of kids(net, 'via')) { vias.push({ at: pt(v[2], v[3]), ...viaSize(String(v[1])), net: n }); seenNets.add(n) }
   }
   const key = (t: { layer: string; a: Vec2; b: Vec2 }) => { const a = `${Math.round(t.a.x * 1000)},${Math.round(t.a.y * 1000)}`, b = `${Math.round(t.b.x * 1000)},${Math.round(t.b.y * 1000)}`; return t.layer + '|' + (a < b ? a + '|' + b : b + '|' + a) }
   let outTracks: Track[], outVias: Via[], addedT: number, addedV: number
@@ -193,8 +226,9 @@ export function importSes(board: Board, text: string, opt: { keepWiring: boolean
     // was schon da ist (auch als Teilstück eines Bogens), nicht doppelt aufnehmen
     const have = new Set<string>()
     for (const t of board.tracks) { const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.15) : [t.a, t.b]; for (let i = 1; i < pts.length; i++) have.add(key({ layer: t.layer, a: pts[i - 1], b: pts[i] })) }
-    const haveV = new Set(board.vias.map(v => `${Math.round(v.at.x * 1000)},${Math.round(v.at.y * 1000)}`))
-    const nt = tracks.filter(t => !have.has(key(t))), nv = vias.filter(v => !haveV.has(`${Math.round(v.at.x * 1000)},${Math.round(v.at.y * 1000)}`))
+    // Vias an derselben Stelle können verschiedene Lagen verbinden (übereinander gesetzte Sackloch-Vias)
+    const keyV = (v: Via) => `${Math.round(v.at.x * 1000)},${Math.round(v.at.y * 1000)},${viaLayers(v, board.copperLayers).join()}`, haveV = new Set(board.vias.map(keyV))
+    const nt = tracks.filter(t => !have.has(key(t))), nv = vias.filter(v => !haveV.has(keyV(v)))
     outTracks = [...board.tracks, ...nt]; outVias = [...board.vias, ...nv]; addedT = nt.length; addedV = nv.length
   } else {
     outTracks = [...board.tracks.filter(t => !seenNets.has(t.net)), ...tracks]; outVias = [...board.vias.filter(v => !seenNets.has(v.net)), ...vias]; addedT = tracks.length; addedV = vias.length

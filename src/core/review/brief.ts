@@ -1,5 +1,6 @@
 // Prüfauftrag für eine Durchsicht durch eine KI (oder einen Kollegen): die Schaltung als Text –
 // Bauteile, Netze mit allen Anschlüssen, was die Regelprüfungen schon gefunden haben.
+import { isPin } from '../model'
 import type { Board } from '../model'
 import { runDrc, drcSummary } from '../drc'
 import { designReview } from './review'
@@ -25,7 +26,7 @@ export function datasheetParts(board: Board): { ref: string; value: string; code
 export function reviewBrief(board: Board): string {
   const pinName = new Map<string, string>()
   if (board.schematic) for (const s of board.schematic.symbols) { const d = board.schematic.defs[s.def]; if (d) for (const p of unitPins(d, s.unit)) pinName.set(`${s.ref}.${p.num}`, p.name) }
-  const parts = board.footprints.filter(f => f.ref && f.pads.some(p => p.type !== 'np_thru')).sort((a, b) => natural(a.ref, b.ref))
+  const parts = board.footprints.filter(f => f.ref && f.pads.some(p => isPin(p))).sort((a, b) => natural(a.ref, b.ref))
   const L: string[] = []
   const w = board.bbox.maxX - board.bbox.minX, h = board.bbox.maxY - board.bbox.minY
   L.push(`# Platine „${board.name}"`, '', `${w.toFixed(1)} × ${h.toFixed(1)} mm, ${board.copperLayers.length} Kupferlagen, ${parts.length} Bauteile, ${board.nets.length - 1} Netze.`, '')
@@ -35,7 +36,7 @@ export function reviewBrief(board: Board): string {
   const byNet = new Map<number, string[]>()
   let open = 0
   for (const f of parts) for (const p of f.pads) {
-    if (p.type === 'np_thru') continue
+    if (!isPin(p)) continue
     if (!p.net) { open++; continue }
     const n = pinName.get(`${f.ref}.${p.num}`), l = byNet.get(p.net) ?? []
     l.push(`${f.ref}.${p.num}${n && n !== '~' && n !== p.num ? `(${n})` : ''}`); byNet.set(p.net, l)
@@ -45,8 +46,8 @@ export function reviewBrief(board: Board): string {
     L.push(`- **${board.nets[n] || 'Netz ' + n}**${v !== undefined ? ` (${v} V)` : ''}: ${[...new Set(l)].sort(natural).join(', ')}`)
   }
   if (open) L.push('', `${open} Pads haben kein Netz (unbeschaltet).`)
-  const noNet = parts.filter(f => f.pads.some(p => p.type !== 'np_thru' && !p.net) && f.pads.filter(p => p.type !== 'np_thru').length > 2)
-  if (noNet.length) L.push('', 'Unbeschaltete Pads: ' + noNet.map(f => `${f.ref}: ${f.pads.filter(p => p.type !== 'np_thru' && !p.net).map(p => p.num + (pinName.get(`${f.ref}.${p.num}`) ? `(${pinName.get(`${f.ref}.${p.num}`)})` : '')).join(' ')}`).join('; '))
+  const noNet = parts.filter(f => f.pads.some(p => isPin(p) && !p.net) && f.pads.filter(p => isPin(p)).length > 2)
+  if (noNet.length) L.push('', 'Unbeschaltete Pads: ' + noNet.map(f => `${f.ref}: ${f.pads.filter(p => isPin(p) && !p.net).map(p => p.num + (pinName.get(`${f.ref}.${p.num}`) ? `(${pinName.get(`${f.ref}.${p.num}`)})` : '')).join(' ')}`).join('; '))
   const rv = designReview(board)
   L.push('', '## Was die Regelprüfung schon gefunden hat', '')
   if (!rv.length) L.push('Die eingebauten Schaltungsregeln (USB-C-Abschluss, I²C-Pull-ups, LED-Vorwiderstände, adressierbare LEDs, Quarze, Regler, Gates, Reset-Leitungen, lose Netze) melden nichts.')

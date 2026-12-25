@@ -25,7 +25,8 @@ for (const file of process.argv.slice(2)) {
     ok(pads.length === 0 || inside / pads.length > 0.98, `Pads innerhalb der Kontur: ${inside}/${pads.length}`)
     ok(pads.every(p => p.size.x > 0.05 && p.size.x < 30 && p.size.y > 0.05 && p.size.y < 30), 'Pad-Größen plausibel')
     ok(b.tracks.every(t => t.w > 0.02 && t.w < 20), 'Leiterbahnbreiten plausibel')
-    ok(b.vias.every(v => v.d > v.drill && v.drill > 0.05 && v.d < 10), 'Via-Maße plausibel')
+    // Durchmesser gleich Bohrung ist erlaubt: ein Via ohne Restring, meist nur ein Loch zur Wärmeabfuhr
+    ok(b.vias.every(v => v.d >= v.drill - 1e-6 && v.drill > 0.05 && v.d < 10), 'Via-Maße plausibel')
     const netted = pads.filter(p => p.net > 0).length
     ok(pads.length === 0 || netted / pads.length > 0.2, `Pads mit Netz: ${netted}/${pads.length}`)
     const loc = b.footprints.filter(f => f.ref && f.pads.length).every(f => f.pads.every(p => Math.hypot(p.local.x, p.local.y) < 80))

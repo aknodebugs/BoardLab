@@ -1,0 +1,546 @@
+// Auslastung der Bauteile (Derating): Spannung, Strom und Leistung jedes Bauteils gegen seine Grenze, mit Reserve.
+// Jede Prüfung nennt Wert, Grenze und Quelle und hat genau eines von drei Ergebnissen: in Ordnung, Reserve zu klein bzw. Grenze
+// überschritten, oder nicht geprüft (Angabe fehlt). „Nicht geprüft" wird immer mitgezählt und nie als in Ordnung ausgegeben.
+// Werte kommen aus den gemeinsamen Lesern (circuit/values.ts, parts/resolve.ts), Grenzen aus parts/db.ts, den Feldern des Bauteils oder
+// einem hier genannten Datenblatt; der geforderte Anteil der Grenze (Profil) ist eine Entwurfsregel und als Richtwert gekennzeichnet.
+import { isPin } from '../model'
+import type { Board, Footprint, Pad, Vec2 } from '../model'
+import type { Input, Trust } from '../calc/basis'
+import { netCurrents } from '../current/ampacity'
+import { mpnOf } from '../export/jlc'
+import { classify, type PkgInfo } from '../packages'
+import { partValue } from '../circuit/values'
+import { findSeed, seedOrigin as origin, withOwn, type PartData } from '../parts/db'
+import { isRead, NOT_READ } from '../parts/origin'
+import { capRating, faradOf, libKey, ohmOf, resistorRating, type PartLibrary } from '../parts/resolve'
+import { mainsOf } from '../safety/mains'
+import { icLoad, PROTECT_RE, regRow, tvsModel } from '../sim/models'
+import { caseSize, dielectricOf, isTantalMpn, mlccRetention, YAGEO_RC, type PhysFinding } from './physics'
+import { netVoltages, padRoles, regulatorNets, withNetNames, type NetVoltage } from './voltages'
+
+export type LimitState = 'ok' | 'warn' | 'error' | 'unknown'
+export interface LimitCheck {
+  rule: string
+  ref: string; refs: string[]
+  /** was geprüft wurde, z. B. „Spannung am Keramikkondensator" */
+  what: string
+  /** eigene Überschrift, wenn kein Zahlenvergleich vorliegt */
+  title?: string
+  state: LimitState
+  /** Die Grenze ist ein Höchstwert oder ein Mindestwert */
+  dir: 'max' | 'min'
+  value?: number; limit?: number; unit: string
+  /** geforderter Anteil der Grenze im Dauerbetrieb (0,8 = 20 % Reserve); bei Mindestwerten 1 */
+  share: number
+  inputs: Input[]
+  detail: string
+  todo?: string
+  /** warum nicht geprüft – Sammelbegriff für die Übersicht, z. B. „Nennspannung fehlt" */
+  missing?: string
+  source: string
+  at?: Vec2
+}
+
+/** Geforderte Anteile der Grenzwerte. Entwurfsregeln (Richtwerte), keine Bauteilgrenzen – je Projekt änderbar. */
+export interface DeratingProfile {
+  mlcc: number; elko: number; tantal: number; polymer: number
+  /** Restkapazität eines Keramikkondensators unter Gleichspannung, unter der gewarnt wird */
+  bias: number
+  resV: number; resP: number
+  /** Halbleiter: Sperrspannung, Dauerstrom, Gate-Spannung */
+  semiV: number; semiI: number; gate: number
+  /** Ausgangsstrom eines Reglers: Der Datenblattwert ist zugesichert, die Reserve deckt nur Lastspitzen */
+  regI: number
+  isat: number; contact: number; fuse: number
+  /** Umgebungstemperatur am Bauteil, °C (Widerstände: ab 70 °C sinkt die zulässige Leistung) */
+  ambient: number
+}
+export const DERATING: DeratingProfile = { mlcc: 0.8, elko: 0.8, tantal: 0.5, polymer: 0.8, bias: 0.5, resV: 0.8, resP: 0.5, semiV: 0.8, semiI: 0.8, gate: 0.9, regI: 0.9, isat: 0.8, contact: 0.8, fuse: 0.75, ambient: 40 }
+
+export const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
+const sig = (v: number, d = 3) => String(+v.toPrecision(d)).replace('.', ',')
+/** Wert mit passendem Vorsatz und Dezimalkomma */
+export function show(v: number, unit: string): string {
+  const a = Math.abs(v)
+  if (unit === '%') return `${sig(v, 2)} %`
+  if (!a) return `0 ${unit}`
+  if (unit === 'Ω') return a >= 1e6 ? `${sig(v / 1e6)} MΩ` : a >= 1e3 ? `${sig(v / 1e3)} kΩ` : `${sig(v)} Ω`
+  if (a >= 0.9995 || unit === 'V' && a >= 0.0995 || unit === 'A²s') return `${sig(v)} ${unit}`
+  if (a >= 1e-3 && unit !== 'F') return `${sig(v * 1e3)} m${unit}`
+  if (a >= 1e-6) return `${sig(v * 1e6)} µ${unit}`
+  return `${sig(v * 1e9)} n${unit}`
+}
+
+// ---------------------------------------------------------------- gemeinsamer Blick auf die Platine
+export interface LimitCtx {
+  board: Board; volts: Map<number, NetVoltage>; prof: DeratingProfile
+  parts: Footprint[]
+  v(n: number): number | undefined
+  gnd(n: number): boolean
+  name(n: number): string
+  on(n: number): { f: Footprint; pad: Pad }[]
+  nets(f: Footprint): number[]
+  far(f: Footprint, n: number): number[]
+  pk(f: Footprint): PkgInfo
+  roles(f: Footprint): Map<string, string>
+  /** Datenblattwerte: eigene Bibliothek vor eingebauter Datenbank */
+  data(f: Footprint): Partial<PartData> | undefined
+  text(f: Footprint): string
+  /** eingetragener Strom eines Netzes */
+  amps(n: number): number | undefined
+  isIC(f: Footprint): boolean
+  /** Spannung eines Netzes, auch hinter einem Messwiderstand bis 1 Ω */
+  near(n: number): number | undefined
+  /** Netz ist ein Schaltknoten: seine Spannung springt, der Mittelwert taugt nicht für eine Spannungsdifferenz */
+  sw(n: number): boolean
+}
+export function limitCtx(raw: Board, o: { volts?: Map<number, NetVoltage>; lib?: PartLibrary; profile?: Partial<DeratingProfile> } = {}): LimitCtx {
+  const board = withNetNames(raw), volts = o.volts ?? netVoltages(board), parts = board.footprints.filter(f => f.ref && !f.dnp && f.pads.some(p => isPin(p) && p.net))
+  const at = new Map<number, { f: Footprint; pad: Pad }[]>()
+  for (const f of parts) for (const pad of f.pads) if (pad.net && isPin(pad)) { const l = at.get(pad.net); if (l) l.push({ f, pad }); else at.set(pad.net, [{ f, pad }]) }
+  const pks = new Map<Footprint, PkgInfo>(), rl = new Map<Footprint, Map<string, string>>(), cur = netCurrents(board)
+  const nets = (f: Footprint) => [...new Set(f.pads.filter(p => isPin(p) && p.net).map(p => p.net))]
+  const v = (n: number) => n ? volts.get(n)?.v : undefined
+  return {
+    board, volts, parts, prof: { ...DERATING, ...o.profile }, v,
+    near: n => { const own = v(n); if (own !== undefined) return own; for (const { f } of at.get(n) ?? []) if (prefix(f) === 'R' && (ohmOf(f) ?? 9) <= 1) { const l = nets(f), w = l.length === 2 ? v(l[0] === n ? l[1] : l[0]) : undefined; if (w !== undefined) return w } return undefined },
+    gnd: n => volts.get(n)?.v === 0,
+    name: n => (board.nets[n] ?? '').replace(/^\//, ''),
+    on: n => at.get(n) ?? [], nets, far: (f, n) => nets(f).filter(x => x !== n),
+    pk: f => { let p = pks.get(f); if (!p) pks.set(f, p = classify(f)); return p },
+    roles: f => { let r = rl.get(f); if (!r) rl.set(f, r = padRoles(board, f)); return r },
+    data: f => { const s = findSeed(f.value, f.props.LibRef ?? '', f.lib.split(':').pop() ?? ''), own = o.lib?.[libKey(f.value)]; return withOwn(s, own) },
+    text: f => `${f.value} ${f.lib.split(':').pop() ?? ''} ${f.props.LibRef ?? ''} ${mpnOf(f.props)}`,
+    amps: n => cur.get(n)?.current,
+    isIC: f => /^(U|IC|VR)$/.test(prefix(f)),
+    sw: n => volts.get(n)?.sources.some(s => s.kind === 'schaltknoten') ?? false
+  }
+}
+
+/** Zustand aus Wert, Grenze und gefordertem Anteil. Beruht die Grenze oder der Wert auf einer Schätzung, wird höchstens gewarnt. */
+export function judgeMax(value: number, limit: number, share: number, soft = false): LimitState {
+  const u = value / limit
+  return u > 1.0005 ? soft ? 'warn' : 'error' : u > share + 5e-4 ? 'warn' : 'ok'
+}
+type Draft = Partial<LimitCheck> & Pick<LimitCheck, 'rule' | 'what' | 'unit' | 'source'>
+/** Sammler: ergänzt die immer gleichen Felder */
+export function collector(out: LimitCheck[]) {
+  return (f: Footprint, d: Draft) => {
+    const share = d.share ?? 1, dir = d.dir ?? 'max'
+    const soft = (d.inputs ?? []).some(i => i.trust === 'geschaetzt')
+    const state = d.state ?? (d.missing || d.value === undefined || d.limit === undefined ? 'unknown' : dir === 'max' ? judgeMax(d.value, d.limit, share, soft) : d.value >= d.limit * (1 - 1e-6) ? 'ok' : soft ? 'warn' : 'error')
+    out.push({ ref: f.ref, refs: [f.ref], at: f.at, ...d, inputs: d.inputs ?? [], detail: d.detail ?? '', share, dir, state })
+  }
+}
+const inp = (name: string, value: string, trust: Trust, x: Partial<Input> = {}): Input => ({ name, value, trust, ...x })
+const NO_V = 'Netzspannung nicht bekannt', NO_I = 'Strom nicht eingetragen', NO_LIM = 'Grenzwert nicht bekannt'
+const voltIn = (c: LimitCtx, n: number): Input => { const x = c.volts.get(n); return x ? inp(`Spannung ${c.name(n)}`, show(x.v, 'V'), x.derived ? 'gerechnet' : 'platine', { source: x.how, net: c.board.nets[n] }) : inp(`Spannung ${c.name(n)}`, '', 'fehlt', { net: c.board.nets[n], ask: `Welche Spannung führt ${c.name(n)}? Netz eindeutig benennen, z. B. „+5V".` }) }
+
+/** Spannung zwischen zwei Netzen; tragen beide laut Namen dieselbe, zählt der Fall, dass eine Seite aus ist oder auf Masse gezogen wird */
+const between = (a: number, b: number) => { const d = Math.abs(a - b); return d < 0.05 ? Math.max(Math.abs(a), Math.abs(b)) : d }
+
+// ---------------------------------------------------------------- Kondensatoren
+export type CapKind = 'keramik' | 'elko' | 'tantal' | 'polymer' | 'folie'
+export function capKind(c: LimitCtx, f: Footprint): CapKind {
+  const t = `${f.value} ${f.lib} ${f.props.Description ?? ''}`, m = mpnOf(f.props).replace(/\s/g, ''), k = c.pk(f).kind
+  const poly = /polymer|OS-?CON|POSCAP|SP-?CAP/i.test(t) || /^(T52\d|T53\d|T54\d|TCJ|TCM|TCQ|TCN|T55)/i.test(m)
+  if (k === 'tantal' || /tantal|CP_Tantalum|CASE-[A-E]_/i.test(t) || isTantalMpn(m)) return poly ? 'polymer' : 'tantal'
+  if (k === 'elecSMD' || k === 'elecTHT' || /(^|:)CP_|elko|electrolytic|CAP-SMD_BD/i.test(t)) return poly ? 'polymer' : 'elko'
+  if (/film|folie|MKP|MKT|MKS|(^|[^A-Z0-9])[XY][12]([^A-Z0-9]|$)|C_Rect|C_Axial/i.test(t)) return 'folie'
+  return 'keramik'
+}
+/** Nennspannung: gemeinsamer Leser, sonst die Angabe im Footprintnamen („…100V47UF…") */
+export function ratedVolts(f: Footprint): { v: number; from: string } | undefined {
+  const r = capRating(f); if (r) return { v: r, from: 'Wert oder Bauteilfeld' }
+  const m = /(?<![\d.])(\d{1,3}(?:\.\d)?)V\d+(?:\.\d+)?UF/i.exec(f.lib.split(':').pop() ?? ''); return m ? { v: +m[1], from: 'Footprintname' } : undefined
+}
+const CAP: Record<CapKind, { key: 'mlcc' | 'elko' | 'tantal' | 'polymer'; what: string; src: string }> = {
+  keramik: { key: 'mlcc', what: 'Spannung am Keramikkondensator', src: 'Nennspannung = zulässige Dauerspannung (IEC 60384-21/-22); Reserve als Richtwert, weil Keramik der Klasse 2 dicht an der Nennspannung den größten Teil der Kapazität verliert' },
+  folie: { key: 'mlcc', what: 'Spannung am Folienkondensator', src: 'Nennspannung = zulässige Dauerspannung (IEC 60384); Reserve als Richtwert' },
+  elko: { key: 'elko', what: 'Spannung am Elko', src: 'Nennspannung = zulässige Dauerspannung einschließlich Welligkeit (IEC 60384-4); 20 % Reserve als Richtwert für Überschwingen und Netzteiltoleranz' },
+  tantal: { key: 'tantal', what: 'Spannung am Tantalkondensator', src: 'KYOCERA AVX, „Voltage Derating Rules for Solid Tantalum and Niobium Capacitors": MnO2-Tantal in niederohmigen Schaltungen höchstens 50 % der Nennspannung' },
+  polymer: { key: 'polymer', what: 'Spannung am Polymerkondensator', src: 'Richtwert 20 % Reserve; KEMET nennt für Polymer-Tantal 10 % bis 10 V Nennspannung, darüber 20 %' }
+}
+const biasCheck = (c: LimitCtx, f: Footprint, u: number, add: ReturnType<typeof collector>) => {
+  const far = faradOf(f), d = dielectricOf(f), size = caseSize(f)
+  if (!far || far < 1e-7 || d === 'C0G' || d === 'other') return
+  const what = 'Restkapazität unter Gleichspannung', source = 'Richtwert-Modell für Klasse-2-Keramik (physics.ts, angepasst an Kennlinien von Murata und KYOCERA AVX); genau steht es in der Kennlinie des Herstellers'
+  const r = size && mlccRetention(far, size, d ?? 'X5R', u)
+  if (!r) { add(f, { rule: 'derate-bias', what, unit: '%', source, missing: 'Baugröße nicht erkannt' }); return }
+  add(f, { rule: 'derate-bias', what, unit: '%', dir: 'min', value: r * 100, limit: c.prof.bias * 100, state: r >= c.prof.bias ? 'ok' : 'warn', source,
+    inputs: [inp('Dielektrikum', d ?? 'X5R', d ? 'platine' : 'geschaetzt'), inp('Baugröße', size!, 'platine')],
+    detail: `${show(far, 'F')} ${size} behält bei ${show(u, 'V')} etwa ${Math.round(r * 100)} %, wirksam also rund ${show(far * r, 'F')}.` })
+}
+/** Pluspol eines gepolten Kondensators: Pinname, sonst die Regel der KiCad-Bibliothek (Pad 1 = Plus), sonst nur vermutet */
+export function plusPad(c: LimitCtx, f: Footprint): { pad: Pad; how: 'Pinname' | 'Bibliothek' | 'vermutet' } | undefined {
+  const ps = f.pads.filter(p => isPin(p)), r = c.roles(f), is = (p: Pad, re: RegExp) => re.test(p.num) || re.test(r.get(p.num) ?? '')
+  const plus = ps.filter(p => is(p, /^(\+|P\+?|POS|PLUS|ANODE|A)$/i)), minus = ps.filter(p => is(p, /^(-|N|NEG|MINUS|CATHODE|K|C)$/i))
+  if (plus.length === 1) return { pad: plus[0], how: 'Pinname' }
+  if (minus.length === 1 && ps.length === 2) return { pad: ps.find(p => p !== minus[0])!, how: 'Pinname' }
+  const one = ps.find(p => p.num === '1'); if (!one) return undefined
+  return { pad: one, how: /(^|:)CP_/.test(f.lib) ? 'Bibliothek' : 'vermutet' }
+}
+function capacitors(c: LimitCtx, add: ReturnType<typeof collector>) {
+  for (const f of c.parts) {
+    if (!/^(C|CE|EC|TC|CP)$/.test(prefix(f))) continue
+    const n = c.nets(f); if (n.length !== 2 || faradOf(f) === undefined && !ratedVolts(f)) continue
+    const k = capKind(c, f), K = CAP[k], share = c.prof[K.key], va = c.v(n[0]), vb = c.v(n[1]), rule = `derate-${k === 'folie' ? 'keramik' : k}`
+    if (n.every(c.gnd)) continue
+    const rated = ratedVolts(f), known = va !== undefined && vb !== undefined && !n.some(x => c.sw(x)), u = known ? between(va!, vb!) : undefined
+    const base = { rule, what: K.what, unit: 'V', source: K.src, share, inputs: [...n.map(x => voltIn(c, x)), rated ? inp('Nennspannung', show(rated.v, 'V'), 'platine', { source: rated.from, ref: f.ref }) : inp('Nennspannung', '', 'fehlt', { ref: f.ref, ask: `Welche Nennspannung hat ${f.ref}? In den Wert schreiben, z. B. „${f.value || '10 µF'} 25 V".` })] }
+    if (u === undefined) add(f, { ...base, limit: rated?.v, missing: NO_V })
+    else if (!rated) add(f, { ...base, value: u, missing: 'Nennspannung fehlt' })
+    else {
+      const need = u / share
+      add(f, { ...base, value: u, limit: rated.v, detail: `An ${f.ref} (${f.value}) liegen ${show(u, 'V')} zwischen ${c.name(n[0])} und ${c.name(n[1])}, die Nennspannung ist ${show(rated.v, 'V')}. Empfohlen sind höchstens ${Math.round(share * 100)} %${k === 'tantal' ? ': MnO2-Tantal fällt bei Stromstößen mit Kurzschluss aus, oft mit Brand' : ''}.`, todo: `Typ ab ${show([4, 6.3, 10, 16, 25, 35, 50, 63, 80, 100, 160, 200, 250, 400, 450, 630, 1000].find(x => x >= need - 1e-6) ?? need, 'V')} Nennspannung nehmen.` })
+    }
+    if (k === 'keramik' && u) biasCheck(c, f, u, add)
+    // Polung: nur bei gepolten Typen; ein Netz ohne bekannte Spannung bleibt offen, außer Plus liegt an Masse
+    if ((k === 'elko' || k === 'tantal' || k === 'polymer') && !/bipolar|(^|[^A-Z])NP([^A-Z]|$)|non-?polar/i.test(`${f.value} ${f.lib}`)) {
+      const p = plusPad(c, f), what = 'Polung', source = 'Gepolte Kondensatoren vertragen dauerhaft keine Gegenspannung (Elko kurzzeitig etwa 1 V, Tantal wenige Prozent der Nennspannung – Datenblatt)'
+      const m = p && n.find(x => x !== p.pad.net), vp = p && c.v(p.pad.net), vm = m !== undefined ? c.v(m) : undefined, neg = m !== undefined && /^-|^V-|NEG|^VEE|MINUS|-$/i.test(c.name(m))
+      const d = vp !== undefined && vm !== undefined ? vp - vm : vp === 0 && !neg ? -Infinity : vm === 0 ? Infinity : undefined
+      if (!p || d === undefined || d === 0) { add(f, { rule: 'cap-polarity', what, unit: 'V', source, missing: p ? NO_V : 'Pluspol nicht erkennbar' }); continue }
+      const at = `Plus (Pad ${p.pad.num}, ${p.how === 'Bibliothek' ? 'Pad 1 = Plus laut KiCad-Bibliothek' : p.how}) an ${c.name(p.pad.net)}${vp !== undefined ? ` (${show(vp, 'V')})` : ''}, Minus an ${c.name(m!)}${vm !== undefined ? ` (${show(vm, 'V')})` : ''}`
+      if (d > 0) add(f, { rule: 'cap-polarity', what, unit: 'V', source, state: p.how === 'vermutet' ? 'unknown' : 'ok', missing: p.how === 'vermutet' ? 'Pluspol nicht gekennzeichnet' : undefined, value: Number.isFinite(d) ? d : undefined, limit: 0, dir: 'min', detail: at })
+      else add(f, { rule: 'cap-polarity', what, unit: 'V', source, state: p.how === 'vermutet' || !Number.isFinite(d) ? 'warn' : 'error', value: Number.isFinite(d) ? d : undefined, limit: 0, dir: 'min', detail: `${at}.${p.how === 'vermutet' ? ' Der Pluspol ist im Footprint nicht benannt; am Bestückungsdruck prüfen.' : ''} Verpolte Elkos und Tantal werden heiß und können platzen oder brennen.`, todo: 'Anschlüsse tauschen.' })
+    }
+  }
+}
+
+// ---------------------------------------------------------------- Widerstände
+/** Höchste Betriebs- und Überlastspannung sowie Leistung je Baugröße. Yageo RC_L, Datenblatt V.12 (02.08.2022), Tabelle 2. */
+export const RES_V: Record<string, { u: number; over: number; p?: number }> = {
+  '0201': { u: 25, over: 50, p: 1 / 20 }, '0402': { u: 50, over: 100 }, '0603': { u: 75, over: 150 }, '0805': { u: 150, over: 300 }, '1206': { u: 200, over: 400 },
+  '1210': { u: 200, over: 500 }, '2010': { u: 200, over: 500, p: 0.75 }, '2512': { u: 200, over: 500, p: 1 }
+}
+const YAGEO = 'Yageo RC_L, Datenblatt V.12 (08/2022), Tabelle 2 (nachgelesen 2026-12-25)'
+export const resSize = (f: Footprint): string | undefined => caseSize(f) ?? /(?:^|[^0-9])(2010|2512)(?![0-9])/.exec(`${f.lib.split(':').pop()} ${f.value} ${mpnOf(f.props)}`)?.[1]
+/** Zulässige Leistung bei der Umgebungstemperatur t: bis 70 °C voll, linear auf 0 bei 155 °C (Yageo RC_L, Bild „Power derating") */
+export const resPowerAt = (p: number, t: number) => p * Math.max(0, Math.min(1, (155 - t) / 85))
+/**
+ * Spannung über einem Widerstand. Ist ein Ende unbekannt und hängen dort genau zwei Widerstände, wird die Reihe weiterverfolgt und die
+ * Gesamtspannung nach den Werten geteilt (Reihenschaltung). Netzspannung: Außenleiter–Neutral 253 V, zwischen Außenleitern 440 V.
+ */
+export function resistorVolts(c: LimitCtx, f: Footprint, hot: Map<number, { role: string }>): { u: number; how: string; mains: boolean } | undefined {
+  const n = c.nets(f), own = ohmOf(f); if (n.length !== 2) return undefined
+  const known = (x: number) => hot.has(x) && hot.get(x)!.role !== 'prim' || c.v(x) !== undefined && !c.sw(x)
+  let sum = own ?? 0; const chain = [f.ref]
+  const walk = (x: number): number | undefined => {
+    let prev = f
+    for (let i = 0; i < 12; i++) {
+      if (known(x)) return x
+      const l = c.on(x).filter(q => q.f !== prev && !/^(TP|MP|H)$/.test(prefix(q.f)))
+      if (l.length !== 1 || prefix(l[0].f) !== 'R' || c.nets(l[0].f).length !== 2) return undefined
+      const r = ohmOf(l[0].f); if (r === undefined || own === undefined) return undefined
+      sum += r; chain.push(l[0].f.ref); prev = l[0].f; x = c.far(prev, x)[0]
+    }
+    return undefined
+  }
+  const a = walk(n[0]), b = walk(n[1]); if (a === undefined || b === undefined || a === b) return undefined
+  const ha = hot.get(a)?.role, hb = hot.get(b)?.role, share = chain.length > 1 ? own! / sum : 1
+  let u: number, mains = false
+  if (ha || hb) {
+    if (ha === 'prim' || hb === 'prim') return undefined
+    const line = (r?: string) => !!r && r !== 'N'
+    if (!line(ha) && !line(hb)) return undefined
+    u = line(ha) && line(hb) && ha !== hb ? 440 : 253; mains = true
+  } else {
+    u = Math.abs(c.v(a)! - c.v(b)!)
+    // Pull-up an einem Signal, das die Schienenspannung im Namen trägt („INT_3V3"): Es wird auf Masse gezogen. Messwiderstände bleiben offen.
+    if (u < 0.05) { if (sum < 100) return undefined; u = between(c.v(a)!, c.v(b)!) }
+  }
+  return { u: u * share, mains, how: `${c.name(a)} – ${c.name(b)}: ${show(u, 'V')}${mains ? ' (Netzspannung + 10 %, Effektivwert)' : ''}${chain.length > 1 ? `, Anteil ${sig(share * 100)} % der Reihe ${chain.join(' + ')}` : ''}` }
+}
+function resistors(c: LimitCtx, add: ReturnType<typeof collector>) {
+  const hot = mainsOf(c.board).hot
+  for (const f of c.parts) {
+    if (prefix(f) !== 'R') continue
+    const r = ohmOf(f), n = c.nets(f); if (r === undefined || r < 0.05 || n.length !== 2) continue
+    const size = resSize(f), lim = size ? RES_V[size] : undefined, x = resistorVolts(c, f, hot)
+    const V = { rule: 'derate-rvolt', what: 'Spannung am Widerstand', unit: 'V', share: c.prof.resV, source: `${YAGEO}: höchste Betriebsspannung je Baugröße; bei Netzspannung zählt der Effektivwert. Hochspannungstypen vertragen mehr.` }
+    const pn = size && (YAGEO_RC[size as keyof typeof YAGEO_RC]?.p ?? RES_V[size]?.p), own = /\d\s*m?W\b|\d\/\d\s*W/i.test(f.value), thru = f.pads.some(p => p.type === 'thru')
+    const rated = own || thru ? resistorRating(f, c.pk(f)) : pn || undefined, allowed = rated && resPowerAt(rated, c.prof.ambient)
+    const P = { rule: 'derate-rpower', what: 'Leistung am Widerstand', unit: 'W', share: c.prof.resP, source: `${own ? 'Nennleistung aus dem Wert' : thru ? 'Nennleistung nach Bauform (Richtwert)' : `${YAGEO}: Nennleistung bis 70 °C, linear auf 0 bei 155 °C`}; Auslastung höchstens ${Math.round(c.prof.resP * 100)} % (Richtwert, NASA EEE-INST-002)` }
+    // Impuls: Widerstand lädt einen Kondensator nach Masse (Einschaltstrombegrenzung, RC-Glied an einer Versorgung)
+    for (const [src, cn] of [[n[0], n[1]], [n[1], n[0]]]) {
+      const us = c.v(src); if (!us || us <= 0 || c.volts.get(cn)?.sources.some(s => !['weiter', 'teiler', 'name'].includes(s.kind))) continue
+      const far = c.on(cn).filter(q => /^C/.test(prefix(q.f)) && c.far(q.f, cn).some(c.gnd)).reduce((s, q) => s + (faradOf(q.f) ?? 0), 0)
+      if (far < 1e-6 || !allowed) continue
+      const pk = us * us / r, over = 6.25 * allowed, tau = r * far
+      if (pk <= allowed) continue
+      add(f, { rule: 'derate-rpulse', what: 'Ladeimpuls am Widerstand', unit: 'W', value: pk, limit: over, state: pk <= over ? 'ok' : 'unknown', missing: pk <= over ? undefined : 'Impulskennlinie des Widerstands nötig',
+        detail: `Beim Einschalten lädt ${f.ref} ${show(far, 'F')} auf ${show(us, 'V')}: Spitze ${show(pk, 'W')}, Zeitkonstante ${show(tau, 's')}, Energie ${show(0.5 * far * us * us, 'J')}. Sicher abgedeckt ist nur die Kurzzeitüberlast (${show(over, 'W')} für 5 s).`,
+        source: `${YAGEO} und Prüfung „Short time overload" (IEC 60115-1, 8.1): 2,5-fache Nennspannung für 5 s = 6,25-fache Leistung` })
+      break
+    }
+    // Strom durch einen Messwiderstand: nur, wenn beide Seiten einen eingetragenen Strom haben
+    const ia = c.amps(n[0]), ib = c.amps(n[1]), i = ia !== undefined && ib !== undefined ? Math.min(ia, ib) : undefined
+    if (!x && i === undefined) { add(f, { ...V, limit: lim?.u, missing: NO_V }); add(f, { ...P, limit: allowed, missing: NO_V }); continue }
+    if (x) {
+      if (!lim) add(f, { ...V, value: x.u, missing: 'Baugröße nicht erkannt' })
+      else add(f, { ...V, value: x.u, limit: lim.u, inputs: [inp('Spannung', show(x.u, 'V'), 'gerechnet', { source: x.how })], detail: `${x.how}. Ein Widerstand der Größe ${size} ist für höchstens ${show(lim.u, 'V')} Dauerspannung gebaut, unabhängig von der Leistung${x.mains ? '. Bei Stoßspannungen aus dem Netz schlägt er sonst über' : ''}.`, todo: x.mains ? 'Zwei bis drei gleiche Widerstände in Reihe schalten (auch wegen Einzelfehler) oder eine größere Bauform nehmen.' : 'Größere Bauform oder mehrere Widerstände in Reihe.' })
+    }
+    const p = x ? x.u * x.u / r : i! * i! * r
+    if (!allowed) add(f, { ...P, value: p, missing: 'Baugröße nicht erkannt' })
+    else add(f, { ...P, value: p, limit: allowed, detail: `${x ? `${x.how}, P = U²/R` : `${show(i!, 'A')} durch ${show(r, 'Ω')}, P = I²·R`} = ${show(p, 'W')}. Zulässig sind ${show(allowed, 'W')} bei ${sig(c.prof.ambient)} °C Umgebung${size ? ` (${size})` : ''}.`, todo: 'Größere Bauform, höherer Widerstandswert oder auf mehrere Widerstände aufteilen.' })
+  }
+}
+
+// ---------------------------------------------------------------- Halbleiter
+/** Höchste Gate-Source-Spannung (Betrag) des Erstherstellers. Nachbauten weichen ab. */
+export const VGS_MAX: Record<string, number> = {
+  'IRF4905': 20, 'IRF9540N': 20, 'IRF5305': 20, 'IRFZ44N': 20, 'IRLZ44N': 16, 'IRLZ34N': 16, 'IRF540N': 20, 'IRF3205': 20, 'IRLB8721': 20, 'IRLR7843': 20, 'AO3400': 12, 'AO3401': 12,
+  'SI2302': 8, '2N7002': 20, 'BSS138': 20, '2N7000': 20, 'BS170': 20, 'IRF520N': 20, 'IRF640N': 20, 'IRF740': 20, 'IRF840': 20, 'IRF3710': 20, 'IRF1404': 20, 'IRF1405': 20, 'IRLB3034': 20,
+  'IRFB4110': 20, 'IRFP250N': 20, 'IRFP260N': 20, 'STP55NF06': 20, 'IRLML6344': 12, 'IRLML2502': 12, 'IRLML6402': 12, 'SI2301': 8, 'AO3407': 20, 'AO4407': 25, 'DMG2305UX': 8, 'BSS84': 20
+}
+const FET_RE = /MOSFET|N-?MOS|P-?MOS|[NP]-?FET|^(AO[DN]?\d|IRF|IRL|CSD\d|BSS|BSC|BSZ|DM[GNP]\d|FD[NSVB]\d|NTR|PSMN|IP[DBPT]\d|2N700|STP|FQP|SI[0-9RSHZ]\d|SU[DMPBV]\d|SQ[A-Z0-9]\d|BUK|PMV|NVM|HY\d|NCE|TPH|TPN)/i
+const BJT_RE = /NPN|PNP|^(BC\d|MMBT|MMSS|2N[2-6]\d{3}|S[S]?8[05]50|BCX|BD\d|TIP|FMMT|KSC|SBC)/i
+export const isFet = (c: LimitCtx, f: Footprint) => { const d = c.data(f); return d?.cls ? d.cls === 'mosfet' : /^(Q|T|M)$/.test(prefix(f)) && !BJT_RE.test(f.value) && (FET_RE.test(f.value) || [...c.roles(f).values()].some(x => /^(G|GATE)$/.test(x))) }
+export const fetChannel = (c: LimitCtx, f: Footprint): 'N' | 'P' | undefined => c.data(f)?.channel ?? (/P-?MOS|P-?CH|P-?FET|MOSFET_P|P-?Kanal|^(BSS8[34]|SU[DMP]\d+P|IRF9|DMP|AO34(01|07|15)|FDN3(38|60))|^BSC\d+P/i.test(`${f.value} ${f.lib.split(':').pop()}`) ? 'P' : /N-?MOS|N-?CH|N-?FET|MOSFET_N|N-?Kanal/i.test(`${f.value} ${f.lib.split(':').pop()}`) ? 'N' : undefined)
+/** Gate, Drain, Source als Netze: Pinnamen, sonst die übliche Belegung der Bauform (SOT-23: G S D, TO-220/DPAK: G D S, SO-8/PowerSO-8: S S S G D D D D) */
+export function fetNets(c: LimitCtx, f: Footprint): { g?: number; d?: number; s?: number; sure: boolean } {
+  const r = c.roles(f), ps = f.pads.filter(p => isPin(p) && p.net), by = (re: RegExp) => ps.find(p => re.test(r.get(p.num) || p.num.toUpperCase()))?.net
+  const x = { g: by(/^(G|GATE)$/), d: by(/^(D\d?|DRAIN|TAB)$/), s: by(/^(S\d?|SOURCE)$/) }
+  if (x.g && x.d && x.s) return { ...x, sure: true }
+  const at = (...n: number[]) => { const l = [...new Set(ps.filter(p => n.includes(+p.num)).map(p => p.net))]; return l.length === 1 ? l[0] : undefined }, k = c.pk(f).kind, nums = new Set(ps.map(p => p.num)).size
+  if (k === 'gullwing' && nums === 3) return { g: at(1), s: at(2), d: at(3), sure: false }
+  if (k === 'dpak' || k === 'to220') return { g: at(1), d: at(2) ?? at(4), s: at(3), sure: false }
+  if (nums >= 8 && at(1, 2, 3) && at(5, 6, 7, 8)) return { s: at(1, 2, 3), g: at(4), d: at(5, 6, 7, 8), sure: false }
+  return { sure: false }
+}
+/** Größte Spannung, die im gesperrten Zustand am Netz ansteht: eigene Spannung, sonst die einer Schiene hinter der Last (Spule, Widerstand, Diode, LED, Stecker) */
+function offVolts(c: LimitCtx, n: number, self: Footprint): { v: number; how: string } | undefined {
+  const own = c.near(n); if (own !== undefined) return { v: own, how: `${c.name(n)} ${show(own, 'V')}` }
+  let best: { v: number; how: string } | undefined
+  for (const q of c.on(n)) {
+    if (q.f === self || c.isIC(q.f) || /^(C|TP|H)$/.test(prefix(q.f)) || isFet(c, q.f)) continue
+    for (const m of c.nets(q.f)) { const v = c.v(m); if (m !== n && v !== undefined && v > (best?.v ?? 0)) best = { v, how: `über ${q.f.ref} an ${c.name(m)} (${show(v, 'V')})` } }
+  }
+  return best
+}
+/** Betragsmäßig größte Gate-Source-Spannung aus der Beschaltung; undefined, wenn sie sich nicht sicher ergibt */
+export function gateVolts(c: LimitCtx, f: Footprint, g: number, s: number, ch: 'N' | 'P' | undefined): { u: number; how: string } | undefined {
+  const vs = c.near(s), vg = c.v(g), res = c.on(g).filter(q => prefix(q.f) === 'R').map(q => ({ f: q.f, r: ohmOf(q.f), to: c.far(q.f, g)[0] }))
+  const zen = c.on(g).map(q => q.f).find(z => /^(D|ZD|DZ)$/.test(prefix(z)) && c.nets(z).includes(s) && /zener|^BZ|^MM.?Z|^1N(47|52)|^\d+V\d/i.test(z.value))
+  const clamp = (x: { u: number; how: string }) => { const m = zen && /(\d{1,2})V(\d)|(\d{1,2}(?:[.,]\d)?)\s*V/i.exec(zen.value), z = m ? m[1] ? +`${m[1]}.${m[2]}` : +m[3].replace(',', '.') : undefined; return z && z < x.u ? { u: z, how: `${zen!.ref} begrenzt auf ${show(z, 'V')}` } : x }
+  if (vg !== undefined && vs !== undefined && !c.sw(s)) return clamp({ u: Math.abs(vg - vs), how: `Gate ${c.name(g)} ${show(vg, 'V')}, Source ${c.name(s)} ${show(vs, 'V')}` })
+  if (vs === undefined) return undefined
+  const rgs = res.find(x => x.to === s)?.r
+  if (ch === 'P' && vs > 0) {
+    // Wer zieht das Gate nach unten: Masse, ein Transistor nach Masse oder ein Baustein – direkt oder über einen Widerstand
+    const pulls = (n: number) => c.gnd(n) || c.v(n) === undefined && c.on(n).some(q => q.f !== f && (c.isIC(q.f) || /^(Q|T|SW|S|BTN)$/.test(prefix(q.f)) && c.nets(q.f).some(c.gnd)))
+    const path = pulls(g) ? { r: 0, ref: '' } : res.filter(x => x.to !== s && x.r !== undefined && pulls(x.to)).map(x => ({ r: x.r!, ref: x.f.ref }))[0]
+    if (!path) return undefined
+    const u = rgs ? vs * rgs / (rgs + path.r) : vs
+    return clamp({ u, how: `Source an ${c.name(s)} (${show(vs, 'V')}), Gate wird ${path.ref ? `über ${path.ref} ` : ''}nach Masse gezogen${rgs && path.r ? `, Teiler ${show(rgs, 'Ω')} / ${show(path.r, 'Ω')}` : ''}` })
+  }
+  if (ch === 'N' && vs === 0) {
+    const from = [g, ...res.map(x => x.to)].flatMap(n => n && n !== s && c.v(n) === undefined ? c.on(n).filter(q => c.isIC(q.f)).map(q => q.f) : [])
+    if (!from.length) return undefined
+    const rails = [...new Set(from.flatMap(u => c.nets(u)).map(c.v).filter((x): x is number => x !== undefined && x > 0))]
+    // Mehrere Versorgungen am Treiber: Es ist nicht zu erkennen, welche das Gate speist
+    if (!rails.length || rails.length > 1 && Math.max(...rails) > 1.2 * Math.min(...rails)) return undefined
+    return clamp({ u: Math.max(...rails), how: `Gate von ${from[0].ref} an ${show(Math.max(...rails), 'V')} getrieben` })
+  }
+  return undefined
+}
+/** Sperrspannung und Strom aus dem Bezeichnungsschlüssel üblicher Schottky-Dioden (SS34 = 3 A/40 V, SS210 = 2 A/100 V, 1N5817–19/B5817–19W = 1 A) */
+export function diodeLimits(c: LimitCtx, f: Footprint): { vr?: number; i?: number; from: string; trust: Trust } | undefined {
+  const d = c.data(f); if (d?.cls === 'diode') return { vr: d.vrrm, i: d.ifMax, from: origin(d, 'vrrm', 'ifMax').source, trust: origin(d, 'vrrm', 'ifMax').trust }
+  const t = f.value.toUpperCase(); let m = /^S[SK](\d)(\d{1,2})(?!\d)/.exec(t); if (m) return { vr: +m[2] * 10, i: +m[1], from: 'Bezeichnungsschlüssel SSxy: x A, y · 10 V', trust: 'richtwert' }
+  m = /(?:B|1N)58(17|18|19)/.exec(t); return m ? { vr: { '17': 20, '18': 30, '19': 40 }[m[1]], i: 1, from: 'Reihe 1N5817–1N5819', trust: 'richtwert' } : undefined
+}
+const isLed = (c: LimitCtx, f: Footprint) => /^LED/.test(prefix(f)) || /led/i.test(c.pk(f).kind) || /LED/i.test(f.lib)
+const isZener = (f: Footprint) => /zener|^BZ[XTVG]|^MM.?Z|^1N(47|52)\d\d/i.test(`${f.value} ${f.lib.split(':').pop()}`)
+/** Sperrspannung VRWM einer Schutzdiode aus der Typbezeichnung und kleinste Durchbruchspannung */
+export function tvsLimits(f: Footprint): { vwm: number; vbr: number; model?: ReturnType<typeof tvsModel> } | undefined {
+  const t = `${f.value} ${mpnOf(f.props)}`.toUpperCase().replace(/,/g, '.'), model = tvsModel(t)
+  let m = /(?:SMF|SMAJ|SMBJ|SMCJ|SMDJ)(\d+(?:\.\d+)?)/.exec(t), v = m ? +m[1] : undefined
+  if (v === undefined && (m = /(?:P4SMA|P6SMB|P6KE|1\.5KE)(\d+(?:\.\d+)?)/.exec(t))) v = 0.855 * +m[1]
+  if (v === undefined && (m = /PESD(\d{1,2})V(\d)/.exec(t))) v = +`${m[1]}.${m[2]}`
+  if (v === undefined && (m = /TVS\D{0,3}(\d+(?:\.\d+)?)\s*V/.exec(t))) v = +m[1]
+  return v ? { vwm: v, vbr: model?.par.Vbr.min ?? 1.11 * v, model } : undefined
+}
+/** Strom durch ein Bauteil: kleinster eingetragener Strom seiner Netze ohne Masse; fehlt einer, bleibt er unbekannt */
+function through(c: LimitCtx, nets: number[]): number | undefined {
+  const l = nets.filter(n => !c.gnd(n)).map(c.amps)
+  return l.length && l.every(x => x !== undefined) ? Math.min(...l as number[]) : undefined
+}
+const askAmps = (c: LimitCtx, n: number[]): Input[] => n.filter(x => !c.gnd(x) && c.amps(x) === undefined).map(x => inp(`Strom ${c.name(x)}`, '', 'fehlt', { net: c.board.nets[x], ask: `Welcher Strom fließt über ${c.name(x)}? Unter „Strom" am Netz eintragen.` }))
+function semis(c: LimitCtx, add: ReturnType<typeof collector>) {
+  const rule = `Reserve als Richtwert (NASA EEE-INST-002: Transistoren und Dioden 70–80 % der Grenzwerte)`
+  for (const f of c.parts) {
+    const p = prefix(f), d = c.data(f)
+    if (isFet(c, f)) {
+      const x = fetNets(c, f), ch = fetChannel(c, f), V = { rule: 'derate-vds', what: 'Drain-Source-Spannung', unit: 'V', share: c.prof.semiV, source: `${d?.vdsMax ? origin(d, 'vdsMax').source : 'Datenblatt nötig'}: VDS max; ${rule}` }
+      if (!x.d || !x.s) { add(f, { ...V, missing: 'Anschlüsse nicht erkennbar' }); continue }
+      const a = offVolts(c, x.d, f), b = offVolts(c, x.s, f)?.v
+      // Halbbrücke: Der Ausgang wechselt zwischen Masse und Schiene, gesperrt liegt die volle Schiene an
+      const mid = (n: number) => c.near(n) === undefined || c.sw(n), hi = Math.max(a?.v ?? 0, b ?? 0), u = a === undefined && b === undefined ? undefined : mid(x.d) || mid(x.s) ? hi : Math.abs((a?.v ?? 0) - (b ?? 0)) || hi
+      const max = d?.vdsMax
+      if (!u) add(f, { ...V, limit: max, missing: NO_V })
+      else if (!max) add(f, { ...V, value: u, missing: NO_LIM })
+      else add(f, { ...V, value: u, limit: max, detail: `Gesperrt liegen bis zu ${show(u, 'V')} an (${a?.how ?? `Source ${c.name(x.s)}`}), erlaubt sind ${show(max, 'V')}. Abschaltspitzen induktiver Lasten kommen dazu.`, todo: 'Typ mit höherer Sperrspannung nehmen.' })
+      const G = { rule: 'derate-vgs', what: 'Gate-Source-Spannung', unit: 'V', share: c.prof.gate }, gm = d?.mpn ? VGS_MAX[d.mpn] : undefined, gv = x.g ? gateVolts(c, f, x.g, x.s, ch) : undefined
+      const gs = `${gm ? `Bauteildatenbank ${d!.mpn} (${isRead(d!.src) && d!.read?.includes('vdsMax') ? d!.src : NOT_READ}): VGS ±${gm} V; Nachbauten weichen ab` : 'Datenblatt nötig: VGS max (üblich ±8, ±12 oder ±20 V)'}`
+      if (!gv) add(f, { ...G, limit: gm, missing: 'Gate-Ansteuerung nicht erkennbar', source: gs })
+      else if (!gm) add(f, { ...G, value: gv.u, missing: NO_LIM, source: gs })
+      else add(f, { ...G, value: gv.u, limit: gm, source: gs, detail: `${gv.how}: ${show(gv.u, 'V')} zwischen Gate und Source, erlaubt sind ±${gm} V. Darüber schlägt das Gate-Oxid durch, der Transistor ist sofort defekt.`, todo: `Gate-Spannung mit Widerstandsteiler oder Z-Diode (Gate–Source) begrenzen oder einen Typ mit höherer Gate-Spannung nehmen.` })
+      const i = through(c, [x.d, x.s]), I = { rule: 'derate-current', what: 'Drain-Strom', unit: 'A', share: c.prof.semiI, source: `${d?.idMax ? origin(d, 'idMax').source : 'Datenblatt nötig'}: ID max (bei Leistungstypen für 25 °C Gehäuse; in der Praxis begrenzt die Wärme früher); ${rule}` }
+      if (i === undefined) add(f, { ...I, limit: d?.idMax, missing: NO_I, inputs: askAmps(c, [x.d, x.s]) })
+      else if (!d?.idMax) add(f, { ...I, value: i, missing: NO_LIM })
+      else add(f, { ...I, value: i, limit: d.idMax, detail: `${show(i, 'A')} am Netz eingetragen, erlaubt sind ${show(d.idMax, 'A')}.`, todo: 'Stärkeren Typ nehmen oder parallel schalten; Verlustwärme unter „Wärme" prüfen.' })
+    } else if (d?.cls === 'bjt') {
+      const n = c.nets(f), r = c.roles(f), by = (re: RegExp) => f.pads.find(q => q.net && re.test(r.get(q.num) || q.num.toUpperCase()))?.net, cn = by(/^(C|COLLECTOR)$/), en = by(/^(E|EMITTER)$/)
+      const V = { rule: 'derate-vce', what: 'Kollektor-Emitter-Spannung', unit: 'V', share: c.prof.semiV, source: `${origin(d, 'vceMax').source}: VCEO; ${rule}` }
+      // Ohne Pinnamen zählt die höchste Spannung, die an einem Anschluss ansteht
+      const l = (cn && en ? [cn, en] : n).map(x => offVolts(c, x, f)?.v).filter((x): x is number => x !== undefined), u = l.length ? Math.max(...l) - Math.min(0, ...l) : undefined
+      if (!u) add(f, { ...V, limit: d.vceMax, missing: NO_V })
+      else if (d.vceMax) add(f, { ...V, value: u, limit: d.vceMax, detail: `Gesperrt liegen bis zu ${show(u, 'V')} an, erlaubt sind ${show(d.vceMax, 'V')}.`, todo: 'Typ mit höherer Sperrspannung nehmen.' })
+      const i = cn && en ? through(c, [cn, en]) : undefined, I = { rule: 'derate-current', what: 'Kollektorstrom', unit: 'A', share: c.prof.semiI, source: `${origin(d, 'icMax').source}: IC max; ${rule}` }
+      if (i === undefined) add(f, { ...I, limit: d.icMax, missing: NO_I, inputs: cn ? askAmps(c, [cn]) : [] })
+      else if (d.icMax) add(f, { ...I, value: i, limit: d.icMax, detail: `${show(i, 'A')} am Netz eingetragen, erlaubt sind ${show(d.icMax, 'A')}.`, todo: 'Stärkeren Typ nehmen.' })
+    } else if (/^(D|ZD|TVS|CR)$/.test(p) && !isLed(c, f) && c.nets(f).length === 2) {
+      const n = c.nets(f)
+      if (PROTECT_RE.test(c.text(f)) || /TVS/i.test(f.value)) {
+        const t = tvsLimits(f), known = n.every(x => c.v(x) !== undefined), T = { rule: 'derate-tvs', what: 'Betriebsspannung an der Schutzdiode', unit: 'V', share: 1, source: 'Sperrspannung VRWM steht in der Typbezeichnung (SMAJ24A: 24 V); darüber beginnt die Diode zu leiten (Vishay 88390, Tabelle)' }
+        const u = known ? Math.abs(c.v(n[0])! - c.v(n[1])!) : undefined
+        if (u === undefined || !t) { add(f, { ...T, value: u, limit: t?.vwm, missing: t ? NO_V : NO_LIM }); continue }
+        add(f, { ...T, value: u, limit: t.vwm, state: u <= t.vwm * 1.02 ? 'ok' : u < t.vbr ? 'warn' : 'error', detail: `Im Betrieb liegen ${show(u, 'V')} an, die Diode sperrt sicher bis ${show(t.vwm, 'V')} und bricht ab ${show(t.vbr, 'V')} durch. Dann leitet sie dauernd und brennt durch.`, todo: 'Typ mit VRWM über der höchsten Betriebsspannung nehmen.' })
+        continue
+      }
+      if (isZener(f)) continue
+      const lim = diodeLimits(c, f), vs = n.map(c.v).filter((x): x is number => x !== undefined), u = vs.length ? Math.max(...vs.map(Math.abs), Math.abs(Math.max(...vs) - Math.min(...vs))) : undefined
+      const V = { rule: 'derate-vrrm', what: 'Sperrspannung der Diode', unit: 'V', share: c.prof.semiV, source: `${lim?.from ?? 'Datenblatt nötig'}: VRRM; ${rule}` }
+      if (!u) add(f, { ...V, limit: lim?.vr, missing: NO_V })
+      else if (!lim?.vr) add(f, { ...V, value: u, missing: NO_LIM })
+      else add(f, { ...V, value: u, limit: lim.vr, detail: `Sperrt die Diode, liegen bis zu ${show(u, 'V')} an (${n.filter(x => c.v(x) !== undefined).map(x => `${c.name(x)} ${show(c.v(x)!, 'V')}`).join(', ')}), erlaubt sind ${show(lim.vr, 'V')}.`, todo: 'Typ mit höherer Sperrspannung nehmen.' })
+      const i = through(c, n), I = { rule: 'derate-current', what: 'Diodenstrom', unit: 'A', share: c.prof.semiI, source: `${lim?.from ?? 'Datenblatt nötig'}: IF; ${rule}` }
+      if (i === undefined) add(f, { ...I, limit: lim?.i, missing: NO_I, inputs: askAmps(c, n) })
+      else if (!lim?.i) add(f, { ...I, value: i, missing: NO_LIM })
+      // Freilaufdiode am Schalter: leitet nur in den Pausen, der eingetragene Laststrom ist die Obergrenze
+      else if (i > lim.i * c.prof.semiI && n.some(x => c.sw(x) || c.on(x).some(q => isFet(c, q.f)))) add(f, { ...I, value: i, limit: lim.i, missing: 'Freilaufdiode: Mittelwert hängt vom Tastgrad ab', detail: `Laststrom ${show(i, 'A')}, die Diode führt ihn nur bei gesperrtem Transistor.` })
+      else add(f, { ...I, value: i, limit: lim.i, detail: `${show(i, 'A')} an beiden Netzen eingetragen, erlaubt sind ${show(lim.i, 'A')}.`, todo: 'Stärkere Diode nehmen; Verlustwärme unter „Wärme" prüfen.' })
+    }
+  }
+}
+
+// ---------------------------------------------------------------- Regler und Spulen
+/** Zahl mit Einheit A/mA aus einem Bauteilfeld, dessen Name re trifft */
+export function fieldAmps(f: Footprint, re: RegExp): number | undefined {
+  for (const [k, v] of Object.entries(f.props ?? {})) { if (!v || !re.test(k)) continue; const m = /(\d+(?:[.,]\d+)?)\s*(m?)A\b/i.exec(v); if (m) return +m[1].replace(',', '.') * (m[2] ? 1e-3 : 1) }
+  return undefined
+}
+/** Strombedarf eines Netzes: eingetragen, sonst Summe der bekannten Höchstströme der Bausteine daran (dann nur eine Untergrenze) */
+export function railLoad(c: LimitCtx, n: number, self: Footprint): { a: number; sure: boolean; how: string } | undefined {
+  const own = c.amps(n); if (own !== undefined) return { a: own, sure: true, how: `${show(own, 'A')} am Netz eingetragen` }
+  let a = 0, miss = 0; const l: string[] = []
+  for (const u of new Set(c.on(n).map(q => q.f))) {
+    if (u === self || !c.isIC(u) && c.pk(u).kind !== 'module') continue
+    const r = c.roles(u), pins = u.pads.filter(p => p.net === n), sup = pins.some(p => /^(V(CC|DD|IN|IO|BUS|BAT|M|S)?\w*|AV\w+|DV\w+|IOV\w+|\+?\d+V\d?|3V3|5V)$/.test(r.get(p.num) ?? '')) || !r.size && pins.length > 0
+    if (!sup) continue
+    const m = icLoad(u.value, undefined, c.v(n)); if (m) { const x = (m.i.max ?? m.i.typ) * 1e-3; a += x; l.push(`${u.ref} ${show(x, 'A')}`) } else miss++
+  }
+  return l.length ? { a, sure: false, how: `Höchststrom der bekannten Bausteine: ${l.slice(0, 5).join(' + ')}${miss ? `; ${miss} weitere ohne Angabe` : ''}` } : undefined
+}
+function regulators(c: LimitCtx, add: ReturnType<typeof collector>) {
+  const coils = new Set<Footprint>()
+  for (const f of c.parts) {
+    if (!c.isIC(f)) continue
+    const g = regulatorNets(c.board, f, c.gnd, c.roles(f)); if (!g) continue
+    const d = c.data(f)
+    // Dauernde Eingangsspannung: Die Grenze ist die höchste Betriebsspannung. Bei 5,5-V-Typen ist der Betrieb an 5 V vorgesehen, dort erst ab 96 % warnen
+    {
+      const neg = /negativ/i.test(d?.desc ?? '') || (d?.vout ?? 0) < 0, vi = g.inp === undefined ? undefined : c.v(g.inp), u = vi === undefined ? undefined : neg ? -vi : vi, lim = d?.vinMax
+      const V = { rule: 'derate-vin', what: 'Eingangsspannung des Reglers', unit: 'V', limit: lim, share: (lim ?? 0) <= 6 ? 0.96 : 0.9, source: `${lim ? origin(d!, 'vinMax').source : 'Datenblatt nötig'}: höchste Betriebsspannung am Eingang; Reserve als Richtwert` }
+      if (!lim) add(f, { ...V, value: u, missing: 'größte Eingangsspannung nicht bekannt', inputs: [inp('größte Eingangsspannung', '', 'fehlt', { ref: f.ref, ask: `Wie viel Eingangsspannung verträgt ${f.value || f.ref} laut Datenblatt?` })] })
+      else if (g.inp === undefined) add(f, { ...V, missing: 'Eingang nicht erkennbar' })
+      else if (u === undefined || u <= 0) add(f, { ...V, missing: NO_V, inputs: [voltIn(c, g.inp)] })
+      else add(f, { ...V, value: u, inputs: [voltIn(c, g.inp)], detail: `${c.name(g.inp)} führt dauernd ${show(u, 'V')} (${c.volts.get(g.inp)!.how}), ${f.ref} (${f.value}) verträgt höchstens ${show(lim, 'V')}.${u > lim ? ' Der Regler geht kaputt und kann die volle Eingangsspannung an den Ausgang durchlassen.' : ''}`, todo: 'Regler mit höherer Eingangsspannung nehmen oder die Spannung vorher senken.' })
+    }
+    if (!g.out) continue
+    const row = regRow(c.text(f)), need = railLoad(c, g.out, f), max = d?.ioutMax
+    const I = { rule: 'derate-regulator', what: 'Ausgangsstrom des Reglers', unit: 'A', share: c.prof.regI, source: `${max ? origin(d!, 'ioutMax').source : 'Datenblatt nötig'}: höchster Ausgangsstrom; Linearregler begrenzt meist vorher die Wärme` }
+    if (!max) add(f, { ...I, value: need?.a, missing: NO_LIM })
+    else if (!need || !need.sure && need.a <= max * c.prof.regI) add(f, { ...I, value: need?.a, limit: max, missing: NO_I, detail: need?.how, inputs: askAmps(c, [g.out]) })
+    else add(f, { ...I, value: need.a, limit: max, inputs: need.sure ? [] : [inp('Strombedarf', show(need.a, 'A'), 'geschaetzt', { source: need.how })], detail: `${need.how}, ${f.ref} liefert höchstens ${show(max, 'A')}.`, todo: 'Stärkeren Regler nehmen oder die Last aufteilen.' })
+    // Speicherdrossel: Spitzenstrom gegen Sättigung
+    if (g.topo !== 'buck' && g.topo !== 'boost' || !g.sw || !g.inp) continue
+    const L = c.on(g.sw).map(q => q.f).find(x => /^(L|DR)$/.test(prefix(x)) && c.nets(x).length === 2); if (!L) continue
+    coils.add(L)
+    const h = partValue(L, 'H').value, vi = c.v(g.inp), vo = c.v(g.out), isat = fieldAmps(L, /sat/i), amp = isat ?? h?.amps ?? fieldAmps(L, /current|strom/i), fsw = row?.fsw
+    const S = { rule: 'derate-isat', what: 'Spitzenstrom der Speicherdrossel', unit: 'A', share: c.prof.isat, refs: [L.ref, f.ref], source: `ΔI = Uaus · (1 − Uaus/Uein) / (L · f) beim Abwärtswandler, Uein · (1 − Uein/Uaus) / (L · f) beim Aufwärtswandler${row?.fsw ? `; Schaltfrequenz ${row.src}` : ''}; Reserve als Richtwert` }
+    if (!h || !fsw || !vi || !vo || vi <= 0 || vo <= 0) { add(L, { ...S, limit: amp, missing: !fsw ? 'Schaltfrequenz des Reglers nicht bekannt' : !h ? 'Induktivität nicht lesbar' : NO_V }); continue }
+    const buck = vo < vi, dI = buck ? vo * (1 - vo / vi) / (h.v * fsw) : vi * (1 - vi / vo) / (h.v * fsw), peak = (io: number) => (buck ? io : io * vo / (0.9 * vi)) + dI / 2
+    const io = c.amps(g.out), full = max !== undefined ? peak(max) : undefined, val = io !== undefined ? peak(io) : undefined
+    const how = `Stromwelligkeit ${show(dI, 'A')} bei ${show(vi, 'V')} → ${show(vo, 'V')}, ${show(h.v, 'H')} und ${sig(fsw / 1e3)} kHz`
+    if (!amp) add(L, { ...S, value: val ?? full, missing: 'Sättigungsstrom fehlt', detail: `${how}; Spitze ${val !== undefined ? show(val, 'A') : full !== undefined ? `bis ${show(full, 'A')} bei vollem Reglerstrom` : 'nicht berechenbar'}.`, inputs: [inp('Sättigungsstrom', '', 'fehlt', { ref: L.ref, ask: `Welchen Sättigungsstrom hat ${L.ref}?` })] })
+    else if (val !== undefined || full !== undefined && full <= amp * c.prof.isat) add(L, { ...S, value: val ?? full, limit: amp, inputs: [inp(isat ? 'Sättigungsstrom' : 'Nennstrom', show(amp, 'A'), isat ? 'platine' : 'richtwert', { ref: L.ref })], detail: `${how}; Spitze ${show((val ?? full)!, 'A')}${val === undefined ? ' bei vollem Reglerstrom' : ''}, ${isat ? 'Sättigung' : 'Nennstrom'} ${show(amp, 'A')}. Eine gesättigte Drossel verliert ihre Induktivität, der Strom steigt schlagartig und der Regler schaltet ab oder wird zerstört.`, todo: 'Drossel mit höherem Sättigungsstrom nehmen.' })
+    else add(L, { ...S, value: full, limit: amp, missing: NO_I, inputs: askAmps(c, [g.out]), detail: how })
+    // Welligkeitsstrom im Eingangselko des Abwärtswandlers
+    if (buck) for (const q of c.on(g.inp)) {
+      if (!/^C/.test(prefix(q.f)) || !['elko', 'polymer'].includes(capKind(c, q.f))) continue
+      const D = vo / vi, load = io ?? max, rip = load !== undefined ? load * Math.sqrt(D * (1 - D)) : undefined, own = fieldAmps(q.f, /ripple|wellig/i)
+      const W = { rule: 'derate-ripple', what: 'Welligkeitsstrom im Eingangselko', unit: 'A', refs: [q.f.ref, f.ref], source: 'I(eff) = Iaus · √(D · (1 − D)) am Eingang des Abwärtswandlers; Grenze aus dem Datenblatt des Elkos. Keramik parallel übernimmt einen Teil' }
+      if (own === undefined || rip === undefined) add(q.f, { ...W, value: rip, limit: own, missing: own === undefined ? 'Welligkeitsstrom fehlt' : NO_I })
+      else if (io !== undefined || rip <= own) add(q.f, { ...W, value: rip, limit: own, state: rip <= own ? 'ok' : 'warn', detail: `Bis zu ${show(rip, 'A')} effektiv, erlaubt sind ${show(own, 'A')}.`, todo: 'Keramikkondensatoren parallel dicht an den Regler setzen oder Elko mit höherem Welligkeitsstrom nehmen.' })
+      else add(q.f, { ...W, value: rip, limit: own, missing: NO_I })
+    }
+  }
+  for (const f of c.parts) if (/^(L|FB)$/.test(prefix(f)) && !coils.has(f) && c.nets(f).length === 2 && c.nets(f).some(n => (c.v(n) ?? 0) > 0)) {
+    const n = c.nets(f), i = through(c, n), amp = partValue(f, 'H').value?.amps ?? partValue(f, 'Ω').value?.amps ?? fieldAmps(f, /current|strom/i), I = { rule: 'derate-current', what: 'Strom durch Spule oder Ferrit', unit: 'A', share: c.prof.isat, source: 'Nennstrom aus Wert oder Bauteilfeld; Reserve als Richtwert, weil Ferrite schon weit unter dem Nennstrom an Wirkung verlieren' }
+    if (i === undefined || !amp) add(f, { ...I, value: i, limit: amp, missing: i === undefined ? NO_I : 'Nennstrom fehlt', inputs: askAmps(c, n) })
+    else add(f, { ...I, value: i, limit: amp, detail: `${show(i, 'A')} eingetragen, Nennstrom ${show(amp, 'A')}.`, todo: 'Typ mit höherem Nennstrom nehmen.' })
+  }
+}
+
+/** Alle Auslastungsprüfungen der Platine, auch die bestandenen und die nicht geprüften */
+export function deratingChecks(board: Board, o: { volts?: Map<number, NetVoltage>; lib?: PartLibrary; profile?: Partial<DeratingProfile>; ctx?: LimitCtx } = {}): LimitCheck[] {
+  const c = o.ctx ?? limitCtx(board, o), out: LimitCheck[] = [], add = collector(out)
+  capacitors(c, add); resistors(c, add); semis(c, add); regulators(c, add)
+  return out
+}
+
+// ---------------------------------------------------------------- Befunde für die Prüfliste
+/** Regeln der Bauteil-Physik, die denselben Punkt schon melden – dort bleibt der Befund, hier zählt er nur mit */
+const COVERED: Record<string, string> = { 'derate-bias': 'mlcc-dc-bias', 'derate-rpower': 'resistor-power', 'derate-tantal': 'tantal-hotplug' }
+const refList = (l: string[], n = 6) => l.length > n ? `${l.slice(0, n).join(', ')} und ${l.length - n} weitere` : l.join(', ')
+export function limitTitle(x: LimitCheck, refs: string[]): string {
+  if (x.title) return x.title
+  if (x.state === 'unknown') return `${refList(refs, 4)}: ${x.what} nicht geprüft (${x.missing ?? 'Angabe fehlt'})`
+  if (x.value === undefined || x.limit === undefined || !x.limit) return `${refList(refs, 4)}: ${x.what} ${x.state === 'ok' ? 'in Ordnung' : 'nicht in Ordnung'}`
+  return x.dir === 'max' ? `${refList(refs, 4)}: ${x.what} ${show(x.value, x.unit)} bei höchstens ${show(x.limit, x.unit)} (${Math.round(x.value / x.limit * 100)} %)` : `${refList(refs, 4)}: ${x.what} ${show(x.value, x.unit)}, nötig sind ${show(x.limit, x.unit)}`
+}
+/**
+ * Prüfungen als Befunde: Verstöße einzeln (gleiche Fälle zusammengefasst), dazu je eine Zeile „nicht geprüft" und „mit Reserve in Ordnung".
+ * done = schon gemeldete Befunde anderer Regeln, damit derselbe Punkt nicht zweimal erscheint.
+ */
+export function limitFindings(checks: LimitCheck[], area: { id: string; name: string }, done: { rule: string; refs?: string[] }[] = []): PhysFinding[] {
+  const out: PhysFinding[] = [], groups = new Map<string, LimitCheck[]>()
+  const twice = (x: LimitCheck) => done.some(d => d.rule === COVERED[x.rule] && d.refs?.includes(x.ref))
+  for (const x of checks) if (x.state === 'error' || x.state === 'warn') {
+    if (x.rule === 'derate-bias' || twice(x)) continue // Restkapazität meldet immer physics.ts
+    const k = `${x.rule}|${x.state}|${x.title ?? x.what}|${x.value?.toPrecision(3)}|${x.limit?.toPrecision(3)}`, l = groups.get(k); if (l) l.push(x); else groups.set(k, [x])
+  }
+  for (const l of groups.values()) {
+    const x = l[0], refs = [...new Set(l.flatMap(y => y.refs))], est = x.inputs.filter(i => i.trust === 'geschaetzt').map(i => `${i.name} ${i.value} (geschätzt${i.source ? `: ${i.source}` : ''})`)
+    out.push({ severity: x.state as 'error' | 'warn', category: 'Schaltung', rule: x.rule, title: limitTitle(x, l.map(y => y.ref)), detail: [x.detail, est.length ? `Angenommen: ${est.join('; ')}.` : '', x.todo ? `Abhilfe: ${x.todo}` : ''].filter(Boolean).join(' '), source: x.source, refs, at: x.at, checked: x.what, ...(x.limit !== undefined ? { limit: `${x.dir === 'min' ? 'mindestens' : 'höchstens'} ${show(x.limit, x.unit)}${x.share !== undefined && x.share < 1 ? `, empfohlen bis ${Math.round(x.share * 100)} %` : ''}` } : {}) })
+  }
+  const open = checks.filter(x => x.state === 'unknown'), good = checks.filter(x => x.state === 'ok')
+  const list = (l: LimitCheck[], key: (x: LimitCheck) => string) => { const m = new Map<string, string[]>(); for (const x of l) { const k = key(x), r = m.get(k); if (r) r.push(x.ref); else m.set(k, [x.ref]) } return [...m].sort((a, b) => b[1].length - a[1].length).map(([k, r]) => `${k}: ${refList([...new Set(r)])}`).join('; ') + '.' }
+  if (open.length) out.push({ severity: 'info', category: 'Schaltung', rule: `${area.id}-offen`, title: `${area.name}: ${open.length} ${open.length === 1 ? 'Punkt' : 'Punkte'} nicht geprüft`, detail: `Dafür fehlen Angaben, das heißt nicht „in Ordnung". ${list(open, x => `${x.what} – ${x.missing ?? 'Angabe fehlt'}`)}`, source: 'Nennspannung und Nennstrom in den Wert oder ein Bauteilfeld schreiben, Ströme am Netz eintragen, Netze mit Spannung benennen (z. B. „+12V")', refs: [...new Set(open.map(x => x.ref))].slice(0, 12) })
+  if (good.length) out.push({ severity: 'ok', category: 'Schaltung', rule: `${area.id}-ok`, title: `${area.name}: ${good.length} ${good.length === 1 ? 'Punkt' : 'Punkte'} geprüft und in Ordnung`, detail: list(good, x => x.what), source: 'Grenzwerte aus Bauteilfeldern, Bauteildatenbank und den bei den Prüfungen genannten Datenblättern; geforderte Reserve nach dem Derating-Profil (Richtwerte)' })
+  return out
+}
+
+/** Regeln hier und die gleichlautenden Meldungen aus parts/partChecks.ts (Titelmuster) */
+const SAME: [RegExp, string[]][] = [
+  [/Spannungsfestigkeit/, ['derate-keramik', 'derate-elko', 'derate-tantal', 'derate-polymer', 'tantal-hotplug']], [/Drain-Source-Spannung/, ['derate-vds']], [/Kollektor-Emitter-Spannung/, ['derate-vce']],
+  [/Sperrspannung/, ['derate-vrrm']], [/Eingangsspannung/, ['derate-vin']], [/Widerstand (überlastet|zu \d+ % ausgelastet)/, ['derate-rpower', 'resistor-power']]
+]
+/** Meldet die Entwurfsprüfung denselben Punkt am selben Bauteil schon? Für Listen, die beide Prüfungen zusammen zeigen. */
+export function coveredByReview(review: { rule: string; refs?: string[] }[], f: { title: string; refs?: string[] }): boolean {
+  const rules = SAME.find(([re]) => re.test(f.title))?.[1]
+  return !!rules && !!f.refs?.length && f.refs.every(r => review.some(x => rules.includes(x.rule) && x.refs?.includes(r)))
+}

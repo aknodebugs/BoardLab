@@ -13,6 +13,13 @@ export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   return j
 }
 
+/** Auftrag mit Daten. Die Kopfzeile gehört dazu: Ohne sie weist der Online-Zugriff die Anfrage ab (Schutz vor fremden Seiten). */
+export const post = <T,>(url: string, body: unknown): Promise<T> => api<T>(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+/** „Bibliothek:Name" am ersten Doppelpunkt teilen – im Namen selbst darf einer vorkommen */
+export const splitId = (id: string): [lib: string, name: string] => { const i = id.indexOf(':'); return i < 0 ? ['', id] : [id.slice(0, i), id.slice(i + 1)] }
+const libFile = (path: string) => fetch('/lib/' + path.split('/').map(encodeURIComponent).join('/')).catch(() => { throw new Error('Die Bauteilbibliothek ist gerade nicht erreichbar.') })
+
 // ---------- Eigene Bauteile ----------
 export interface UserLib { symbols: SymSpec[]; footprints: FpSpec[] }
 let userCache: Promise<UserLib> | undefined
@@ -21,11 +28,11 @@ export const userLib = (fresh = false): Promise<UserLib> => {
   return userCache ??= api<UserLib>('/ext/user/list').catch(e => { userCache = undefined; throw e })
 }
 export async function saveUser(kind: 'sym' | 'fp', spec: SymSpec | FpSpec): Promise<void> {
-  await api('/ext/user/save', { method: 'POST', body: JSON.stringify({ kind, spec }) })
+  await post('/ext/user/save', { kind, spec })
   userCache = undefined; if (kind === 'fp') fpCache.delete('Eigene:' + spec.name)
 }
 export async function deleteUser(kind: 'sym' | 'fp', name: string): Promise<void> {
-  await api('/ext/user/delete', { method: 'POST', body: JSON.stringify({ kind, name }) })
+  await post('/ext/user/delete', { kind, name })
   userCache = undefined; if (kind === 'fp') fpCache.delete('Eigene:' + name)
 }
 export const userSymbol = (s: SymSpec): LibSymbol => boxSymbol(s)
@@ -37,7 +44,7 @@ const lcscCache = new Map<string, Promise<LcscData>>()
 export function lcscPart(code: string): Promise<LcscData> {
   let p = lcscCache.get(code)
   if (!p) {
-    p = api<{ lcsc: unknown; easyeda: unknown }>('/ext/part?code=' + code).then(d => {
+    p = api<{ lcsc: unknown; easyeda: unknown }>('/ext/part?code=' + encodeURIComponent(code)).then(d => {
       const part = parseLcscPart(d.lcsc)
       const ee: EasyedaPart = d.easyeda ? parseEasyeda(d.easyeda) : { lf: null, model: null, pins: [], pkgName: '', notes: ['EasyEDA führt dieses Bauteil nicht – kein Footprint verfügbar.'] }
       const sym = d.easyeda ? easyedaSymbol(d.easyeda, code) : null
@@ -57,16 +64,19 @@ const symCache = new Map<string, Promise<LibSymbol>>()
 export function loadSymbol(id: string): Promise<LibSymbol> {
   let p = symCache.get(id)
   if (!p) {
-    const [lib, name] = id.split(':')
-    const read = async (n: string): Promise<LibSymbol> => {
-      let s: LibSymbol | undefined
+    const [lib, name] = splitId(id)
+    const read = async (n: string, chain: string[] = []): Promise<LibSymbol> => {
+      // eine beschädigte Bibliothek kann im Kreis erben
+      if (chain.includes(n)) throw new Error(`Symbol ${lib}:${n} erbt im Kreis (${[...chain, n].join(' → ')}).`)
+      let s: LibSymbol | undefined, status = 0
       for (const file of ['', '*']) {
-        const r = await fetch('/lib/' + symPath({ lib, name: n, file }).split('/').map(encodeURIComponent).join('/'))
+        const r = await libFile(symPath({ lib, name: n, file }))
+        if (r.status !== 404) status = r.status
         if (r.ok) try { s = parseKicadSymbols(await r.text()).find(x => x.name === n) } catch { /* andere Ablageform versuchen */ }
         if (s) break
       }
-      if (!s) throw new Error('Symbol ' + lib + ':' + n + ' fehlt in der Bibliothek')
-      return s.extends ? mergeExtends(s, await read(s.extends)) : s
+      if (!s) throw new Error(status >= 400 ? `Symbol ${lib}:${n} ließ sich nicht lesen (Fehler ${status}).` : `Symbol ${lib}:${n} fehlt in der Bibliothek`)
+      return s.extends ? mergeExtends(s, await read(s.extends, [...chain, n])) : s
     }
     p = read(name); p.catch(() => symCache.delete(id)); symCache.set(id, p)
   }
@@ -74,16 +84,17 @@ export function loadSymbol(id: string): Promise<LibSymbol> {
 }
 
 // ---------- Footprint zu einem Kürzel ----------
+/** null nur, wenn es den Footprint sicher nicht gibt (404) – ein Aussetzer des Netzlaufwerks darf nicht bis zum Neustart „fehlt" heißen */
 const fpCache = new Map<string, Footprint | null>()
 export async function loadFootprint(id: string): Promise<Footprint | null> {
   if (fpCache.has(id)) return fpCache.get(id)!
-  let fp: Footprint | null = null
-  const cut = id.indexOf(':'), lib = id.slice(0, cut), name = id.slice(cut + 1)
-  if (cut > 0 && name) try {
+  let fp: Footprint | null = null, gone = false
+  const [lib, name] = splitId(id)
+  if (lib && name) try {
     if (lib === 'LCSC') fp = (await lcscPart(name)).ee.lf?.footprint ?? null
     else if (lib === 'Eigene') { const s = (await userLib()).footprints.find(f => f.name === name); fp = s ? genFootprint(s) : null }
-    else { const r = await fetch('/lib/' + fpPath(lib, name).split('/').map(encodeURIComponent).join('/')); if (r.ok) fp = parseKicadFootprint(await r.text(), lib).footprint }
+    else { const r = await libFile(fpPath(lib, name)); gone = r.status === 404; if (r.ok) fp = parseKicadFootprint(await r.text(), lib).footprint }
   } catch { /* nicht erreichbar */ }
-  if (fp || (lib !== 'LCSC' && lib !== 'Eigene')) fpCache.set(id, fp)
+  if (fp || gone) fpCache.set(id, fp)
   return fp
 }

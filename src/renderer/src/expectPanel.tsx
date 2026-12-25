@@ -1,6 +1,7 @@
 // Messen → Prüfungen: Soll/Ist-Prüfungen an Netz, Bauteilpin oder Bauteil. Die Erwartungen stehen im Projekt (Board.checks);
 // das Ergebnis rechnet die App nach jeder Änderung entprellt im Hintergrund neu und zeigt ✓ / ✗ mit Ist-Wert und Abstand zur Grenze.
 import { useMemo, useState } from 'react'
+import { isPin } from '@core/model'
 import type { Board } from '@core/model'
 import type { PkgInfo } from '@core/packages'
 import type { PartLibrary } from '@core/parts/resolve'
@@ -74,7 +75,7 @@ function CheckForm({ board, init, onSave, onCancel }: { board: Board; init: Draf
   const [d, setD] = useState(init)
   const set = (p: Partial<Draft>) => setD(x => ({ ...x, ...p }))
   const refs = useMemo(() => board.footprints.filter(f => f.ref).map(f => f.ref).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [board.footprints])
-  const pads = useMemo(() => board.footprints.find(f => f.ref === d.ref)?.pads.filter(p => p.type !== 'np_thru').map(p => p.num) ?? [], [board.footprints, d.ref])
+  const pads = useMemo(() => board.footprints.find(f => f.ref === d.ref)?.pads.filter(p => isPin(p)).map(p => p.num) ?? [], [board.footprints, d.ref])
   const scales = SCALES[d.q]
   const draftCheck = checkOf(d, 'x')
   const problem = checkProblem(draftCheck)

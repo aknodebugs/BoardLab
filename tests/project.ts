@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PROJECT_VERSION, isProject, loadProject, migrateProject, saveProject, type ProjectDoc } from '../src/core/edit/project'
 import { emptyBoard } from '../src/core/schematic/toBoard'
+import { buildNetlist } from '../src/core/schematic/schematic'
 import { importBoard } from '../src/core/importBoard'
 import { LOCK_MAX_AGE, LOCK_REFRESH, acquireLock, foreignLock, judgeLock, lockFileOf, parseLock, refreshLock, releaseLock, releaseLockSync } from '../src/main/lock'
 import { TEMP_MAX_AGE, cleanTemps, tempNameOf, writeAtomic } from '../src/main/atomic'
@@ -47,7 +48,7 @@ ok(/unvollständig/.test(ePart) && /tracks/.test(ePart), `unvollständige Datei 
 
 // Umstellungen
 console.log('Umstellung alter Dateien')
-const old: ProjectDoc = { boardlab: 0, board: { ...(JSON.parse(text).board as Record<string, unknown>), traces: [{ w: 0.3 }] } }
+const old: ProjectDoc = { boardlab: 0, board: { ...(JSON.parse(text).board as Record<string, unknown>), traces: [{ layer: 'F.Cu', a: { x: 1, y: 1 }, b: { x: 5, y: 1 }, w: 0.3, net: 0 }] } }
 delete (old.board as Record<string, unknown>).tracks
 const calls: number[] = []
 const m01 = { 0: (d: ProjectDoc): ProjectDoc => { calls.push(0); const { traces, ...rest } = d.board; return { ...d, board: { ...rest, tracks: traces } } } }
@@ -184,6 +185,46 @@ try {
     try { back = importBoard('BOM-Test.boardlab', bytes) } catch (e) { ok(false, 'BOM: importBoard wirft: ' + (e as Error).message) }
     ok(!!back && back.name === b0.name && back.copperLayers.length === b0.copperLayers.length, 'BOM: gespeichertes Projekt lässt sich wieder öffnen')
   } finally { rmSync(dir2, { recursive: true, force: true }) }
+}
+
+// Beschädigte Einträge: alles Lesbare bleibt, der Rest wird gezählt und gemeldet
+{
+  const { demoKicadPcb } = await import('../src/core/demo')
+  const { runDrc } = await import('../src/core/drc')
+  const demo = importBoard('Demo.kicad_pcb', new TextEncoder().encode(demoKicadPcb()))
+  const raw = () => JSON.parse(saveProject(demo)) as { board: any }
+  const same = loadProject(JSON.stringify(raw()))
+  ok(same.warnings.length === demo.warnings.length && saveProject(same) === saveProject(demo), 'heile Datei: nichts verändert, keine Meldung')
+  const d = raw(), b = d.board
+  delete b.bbox; delete b.copperThickness; delete b.thickness; delete b.graphics; delete b.texts; delete b.warnings
+  b.tracks[0].a = null; b.tracks[1].w = 'x'; b.tracks[2].net = 9999
+  b.vias.push({ at: { x: 1 }, d: 0.6, drill: 0.3, net: 1 })
+  b.footprints[0].pads[0].size = null; b.footprints[1].rot = null; b.footprints.push(null)
+  b.zones.push({ layer: 'F.Cu', net: 1, polys: 'kaputt', filled: true })
+  const r = loadProject(JSON.stringify(d))
+  ok(r.tracks.length === demo.tracks.length - 2 && r.tracks[0].net === 0 && r.vias.length === demo.vias.length && r.footprints.length === demo.footprints.length && r.footprints[0].pads.length === demo.footprints[0].pads.length - 1, 'unlesbare Bahnen, Vias, Pads und Bauteile fallen weg, der Rest bleibt')
+  ok(Math.abs(r.bbox.maxX - demo.bbox.maxX) < 0.2 && r.copperThickness['F.Cu'] === 0.035 && r.thickness === 1.6, 'fehlende Maße, Kupferdicken und Grenzen werden ergänzt')
+  ok(/^7 Einträge/.test(r.warnings.at(-1) ?? ''), 'Verlust wird gemeldet: ' + r.warnings.at(-1))
+  let worked = true; try { runDrc(r) } catch { worked = false }
+  ok(worked, 'die Regelprüfung läuft auf der geretteten Platine')
+}
+
+// Schaltplan in der Datei: kaputte Einträge dürfen Schaltplan und Netzliste nicht abbrechen, der Verlust wird gemeldet
+{
+  const pin = (num: string, x: number) => ({ num, name: num, type: 'passive', at: { x, y: 0 }, rot: 0, len: 1.27, unit: 0, hidden: false })
+  const def = { name: 'R', extends: '', props: { Reference: 'R' }, units: 1, pins: [pin('1', -2.54), pin('2', 2.54)], shapes: [{ unit: 0, t: 'rect' as const, a: { x: -1, y: 1 }, b: { x: 1, y: -1 }, fill: 'none' }] }
+  const sym = (ref: string, x: number) => ({ def: 'X:R', ref, value: '1k', footprint: '', at: { x, y: 0 }, rot: 0, mirror: false, unit: 1 })
+  const board = { ...emptyBoard('sch'), schematic: { defs: { 'X:R': def }, symbols: [sym('R1', 0), sym('R2', 10.16)], wires: [{ a: { x: 2.54, y: 0 }, b: { x: 7.62, y: 0 } }], labels: [{ at: { x: 2.54, y: 0 }, text: 'A' }], nc: [{ x: -2.54, y: 0 }] } }
+  const good = loadProject(saveProject(board))
+  ok(JSON.stringify(good.schematic) === JSON.stringify(board.schematic) && !good.warnings.length, 'heiler Schaltplan kommt unverändert zurück')
+  type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
+  const harm: [string, (s: Any, b: Any) => void][] = [['nc fehlt', s => delete s.nc], ['labels fehlt', s => delete s.labels], ['defs fehlt', s => delete s.defs], ['Symbol null', s => { s.symbols[1] = null }], ['Symbol ohne Ort', s => delete s.symbols[1].at], ['Draht ohne Enden', s => { s.wires[0] = {} }],
+    ['Zeichnung ohne Pins', s => delete s.defs['X:R'].pins], ['Beschriftung ohne Text', s => { s.labels[0].text = null }], ['Schaltplan ist ein Text', (_, b) => { b.schematic = 'x' }]]
+  for (const [name, f] of harm) {
+    const d = JSON.parse(saveProject(board)); f(d.board.schematic, d.board)
+    let got = ''; try { const l = loadProject(JSON.stringify(d)); if (l.schematic) buildNetlist(l.schematic); got = l.warnings.at(-1) ?? '' } catch (e) { got = 'Absturz: ' + (e as Error).message }
+    ok(/^Schaltplan: .*unlesbar/.test(got), `${name}: ${got.slice(0, 80)}`)
+  }
 }
 
 console.log(failed ? `\n${failed} Fehler` : '\nProjektdatei: alles in Ordnung')

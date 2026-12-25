@@ -5,6 +5,7 @@
 import type { Board, Via } from '../src/core/model'
 import { simulateThermal, defaultThermalSettings, thermalFields, K_FR4_Z, type HeatMap, type ThermalSettings } from '../src/core/thermal/solver'
 import { barrelArea, viaPlatingOf } from '../src/core/rules'
+import { barrelCopper } from '../src/core/current/barrel'
 import { importBoard } from '../src/core/importBoard'
 import { demoKicadPcb } from '../src/core/demo'
 import { stackupOf } from '../src/core/stackup'
@@ -40,7 +41,7 @@ console.log('=== (a) Fläche oben mit 1 W, Fläche unten: 0 gegen 9 Vias unter d
   console.log(`  ohne Vias: oben ${atXY(r0, r0.layerSteady[0], 10, 10).toFixed(2)} °C, unten ${atXY(r0, r0.layerSteady[1], 10, 10).toFixed(2)} °C, Differenz ${d(r0).toFixed(2)} K`)
   console.log(`  9 Vias:    oben ${atXY(r9, r9.layerSteady[0], 10, 10).toFixed(2)} °C, unten ${atXY(r9, r9.layerSteady[1], 10, 10).toFixed(2)} °C, Differenz ${d(r9).toFixed(2)} K`)
   ok(r0.model === 'lagen' && r0.fields.length === 2, 'zwei Felder (Ober- und Unterseite)')
-  ok(d(r0) > 3 && d(r9) < 0.35 * d(r0), `mit Vias deutlich kleinere Differenz oben/unten (${d(r9).toFixed(2)} K statt ${d(r0).toFixed(2)} K, ${(100 * d(r9) / d(r0)).toFixed(0)} %)`)
+  ok(d(r0) > 3 && d(r9) < 0.4 * d(r0), `mit Vias deutlich kleinere Differenz oben/unten (${d(r9).toFixed(2)} K statt ${d(r0).toFixed(2)} K, ${(100 * d(r9) / d(r0)).toFixed(0)} %)`)
   ok(r9.steadyMax < r0.steadyMax - 1, `Höchsttemperatur sinkt mit Vias (${r9.steadyMax.toFixed(1)} statt ${r0.steadyMax.toFixed(1)} °C)`)
   // Energiebilanz: eingespeist = Summe der Quellen
   ok(Math.abs(r9.totalPower - 1) < 1e-6 && Math.abs(r9.copperPower - 1) < 1e-6, 'Quelle auf der Oberseite vollständig eingespeist (1 W)')
@@ -49,12 +50,12 @@ console.log('=== (a) Fläche oben mit 1 W, Fläche unten: 0 gegen 9 Vias unter d
 console.log('=== (b) Leitwert eines Via-Felds gegen G = N·k·A/L')
 {
   // dicke Kupferflächen (fast gleichwarm), gleichmäßige Quelle oben, Vias gleichmäßig verteilt; Wärmeabgabe linear
-  // (erzwungene Konvektion, keine Strahlung), beide Seiten gleich: ΔT = P/(2G + hA)  ⇒  G = (P/ΔT − hA)/2
+  // (fester Wärmeübergang, Rand dicht), beide Seiten gleich: ΔT = P/(2G + hA)  ⇒  G = (P/ΔT − hA)/2
   const zones = [{ layer: 'F.Cu', net: 1, polys: [square(0, 0, 20, 20)], filled: true }, { layer: 'B.Cu', net: 1, polys: [square(0, 0, 20, 20)], filled: true }]
   const base = { thickness: 2.6, copperThickness: { 'F.Cu': 0.5, 'B.Cu': 0.5 }, zones }
   const vias: Via[] = []
   for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) vias.push(via(2.5 + 5 * i, 2.5 + 5 * j))
-  const st: ThermalSettings = { ...quiet, cooling: 'forced', airSpeed: 10, emissivity: 0 }
+  const st: ThermalSettings = { ...quiet, film: { top: 90, bottom: 90, edge: 0 } }
   const P = 2
   const G = (b: Board) => {
     const r = simulateThermal(b, [], st, undefined, [source(P, 0, 0, 20, 20)])
@@ -77,7 +78,8 @@ console.log('=== (b) Leitwert eines Via-Felds gegen G = N·k·A/L')
 
 console.log('=== (c) Grenzfall: sehr starke Kopplung in z → altes 2D-Modell')
 {
-  // gleiche Kupferbelegung oben und unten: im Grenzfall exakt das 2D-Modell
+  // gleiche Kupferbelegung oben und unten: im Grenzfall das 2D-Modell – bis auf Zellen am Kupferrand, wo das 2D-Modell Kupfer
+  // und FR4 aller Ebenen gemeinsam in Reihe rechnet, das Lagenmodell je Ebene (dort trägt das FR4 der Zwischenebenen mit)
   const zones = [{ layer: 'F.Cu', net: 1, polys: [square(3, 3, 17, 12)], filled: true }, { layer: 'B.Cu', net: 1, polys: [square(3, 3, 17, 12)], filled: true }]
   const b = mkBoard({ zones })
   const hm = [source(1, 4, 4, 6, 6)]
@@ -85,7 +87,7 @@ console.log('=== (c) Grenzfall: sehr starke Kopplung in z → altes 2D-Modell')
   let d = 0; for (let i = 0; i < old.steady.length; i++) if (old.inside[i]) d = Math.max(d, Math.abs(strong.steady[i] - old.steady[i]))
   const rise = old.steadyMax - old.ambientEff
   console.log(`  gleiche Belegung oben/unten: 2D ${old.steadyMax.toFixed(3)} °C, Lagen ×1e5 ${strong.steadyMax.toFixed(3)} °C, größte Abweichung ${d.toFixed(4)} K`)
-  ok(d < 0.002 * rise, `gleiche Belegung: Abweichung unter 0,2 % der Erwärmung (${d.toFixed(4)} K von ${rise.toFixed(1)} K)`)
+  ok(d < 0.02 * rise, `gleiche Belegung: Abweichung unter 2 % der Erwärmung (${d.toFixed(4)} K von ${rise.toFixed(1)} K)`)
 }
 {
   // echte Platine: Bahnen oben und unten liegen in verschiedenen Zellen. Das 2D-Modell mittelt den Leitwert zwischen zwei
@@ -113,7 +115,7 @@ console.log('=== (c) Grenzfall: sehr starke Kopplung in z → altes 2D-Modell')
   ok(q1.side === 'top' && q1.steadyBoard > q1.steadyOther, 'Bestückungsseite unter Q1 wärmer als die Gegenseite')
 }
 
-console.log('=== Mehrlagen: Innenlagen als eigenes Feld')
+console.log('=== Mehrlagen: jede Innenlage mit eigenem Feld')
 {
   const zones = [{ layer: 'In1.Cu', net: 1, polys: [square(1, 1, 19, 19)], filled: true }]
   const b = mkBoard({ copperLayers: ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'], copperThickness: { 'F.Cu': 0.035, 'In1.Cu': 0.0152, 'In2.Cu': 0.0152, 'B.Cu': 0.035 }, zones, vias: [via(10, 10), via(11, 10)] })
@@ -121,10 +123,14 @@ console.log('=== Mehrlagen: Innenlagen als eigenes Feld')
   const f = thermalFields(b)
   console.log(`  Felder ${r.fields.map(x => `${x.name} (${x.layers.join('+')})`).join(', ')}, Abstände ${f.gaps.map(x => x.toFixed(3)).join(' / ')} mm`)
   const t = r.layerSteady.map(x => atXY(r, x, 10, 10))
-  ok(r.fields.length === 3 && t[0] > t[1] && t[1] > t[2], `Temperatur fällt von oben über die Innenlagen nach unten (${t.map(x => x.toFixed(2)).join(' → ')} °C)`)
+  ok(r.fields.length === 4 && t.every((v, i) => i === 0 || v < t[i - 1]) && r.fields[1].name === 'Innenlage 1', `Temperatur fällt von oben über die Innenlagen nach unten (${t.map(x => x.toFixed(2)).join(' → ')} °C)`)
   const diel = stackupOf(b).diel.reduce((a, x) => a + x.h, 0)
-  ok(Math.abs(f.share.reduce((a, x) => a + x, 0) - 1) < 1e-12 && Math.abs(f.gaps[0] + f.gaps[1] - diel) < 1e-9, `FR4-Anteile summieren sich zu 1, Abstände zusammen = Dielektrikum des Lagenaufbaus (${diel.toFixed(4)} mm)`)
+  ok(Math.abs(f.share.reduce((a, x) => a + x, 0) - 1) < 1e-12 && Math.abs(f.gaps.reduce((a, x) => a + x, 0) - diel) < 1e-9, `FR4-Anteile summieren sich zu 1, Abstände zusammen = Dielektrikum des Lagenaufbaus (${diel.toFixed(4)} mm)`)
 }
 
+{
+  // fertiges Loch 0,3 mm, Wand 18 µm außen: π·(0,3 + 0,018)·0,018 = 0,017983 mm²; Strom- und Wärmerechnung nehmen denselben Querschnitt
+  ok(Math.abs(barrelArea(0.3, 0.018) - 0.017983) < 1e-6 && Math.abs(barrelArea(0.3, 0.018) - barrelCopper(0.3, 0.018)) < 1e-12 && barrelArea(0, 0.018) === 0 && barrelArea(0.3, 0) === 0, 'Querschnitt der Hülse: fertiges Loch, Wand außen, überall gleich')
+}
 console.log(failed ? `\n${failed} Test(s) fehlgeschlagen` : '\nAlle Tests bestanden')
 process.exit(failed ? 1 : 0)

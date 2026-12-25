@@ -5,7 +5,7 @@ import { readFileSync, mkdtempSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { rotate } from '../src/core/geom'
+import { padOutline, polyArea, rotate } from '../src/core/geom'
 import { easyedaKey, easyedaPlacements, matchEasyedaModel, parseDigikeySearch, parseEasyeda, parseJlcSearch, parseLcscPart, svgArcMid } from '../src/core/library/online'
 import { previewBoard } from '../src/core/library/kicadLib'
 import { classify } from '../src/core/packages'
@@ -45,6 +45,24 @@ async function main() {
   ok(near(h.model!.z, -3.0) && near(h.model!.center.x, 0, 0.02), 'Stiftleiste: Stifte ragen 3 mm unter die Platine, Modell mittig über den Pads')
   ok(parseEasyeda({}).lf === null && parseEasyeda(null).notes.length > 0, 'leere Antwort: kein Footprint, aber ein Hinweis')
 
+  console.log('=== EasyEDA: freie Pad-Formen und Sonderfälle (selbst gebaut)')
+  {
+    const U = 0.254, pad = (...f: (string | number)[]) => ['PAD', ...f].join('~')
+    // Ursprung des Bauteils bei 4000/3000 (10 mil), Pad-Mitte der ersten Freiform steht absichtlich neben dem Umriss
+    const mini = parseEasyeda({ title: 'X1', packageDetail: { title: 'MINI', dataStr: { head: { x: 4000, y: 3000 }, shape: [
+      pad('POLYGON', 4000, 3000, 0, 0, 1, '', '1', 0, '4010 2990 4030 2990 4030 2996 4016 2996 4016 3010 4010 3010', 0, 'a', 0, '', 'Y', 0, 0, 0.2), pad('POLYGON', 4050, 3000, 8, 6, 1, '', '2', 0, '', 0, 'b', 0, '', 'Y'),
+      pad('ELLIPSE', 4080, 3000, 10, 6, 1, '', '3', 0, '', 0, 'c', 0, '', 'Y'), pad('ELLIPSE', 4100, 3000, 8, 8, 11, '', '', 2, '', 0, 'd', 0, '', 'N'), pad('OVAL', 4120, 3000, 8, 14, 11, '', '4', 2, '', 0, 'e', 9, '4120 2997.5 4120 3002.5', 'Y'),
+      pad('RECT', 4150, 3000, 20, 20, 1, '', 'EP', 0, '4140 2990 4160 2990 4160 3010 4140 3010', 0, 'f', 0, '', 'Y', 0, 0, 1), 'VIA~4150~3000~2.4~~0.6~v~0', 'VIA~4300~3000~2.4~~0.6~w~0',
+      'SOLIDREGION~11~~M 4200 2990 L 4210 2990 L 4210 3010 L 4200 3010 Z~npth~n', 'SOLIDREGION~1~~M 4220 2990 L 4230 2990 L 4230 3010 Z~cutout~s', 'SOLIDREGION~3~~M 4240 2990 L 4250 2990 L 4250 3000 L 4240 3000 Z~solid~k'] } } }), f = mini.lf!.footprint, p = (n: string) => f.pads.find(q => q.num === n)!
+    const o = padOutline(p('1')), xs = o.map(q => q.x / U), ys = o.map(q => q.y / U)
+    ok(p('1').shape === 'custom' && near(Math.abs(polyArea(o)) / U / U, 20 * 6 + 6 * 14, 0.1) && near(Math.min(...xs), 10) && near(Math.max(...xs), 30) && near(Math.min(...ys), -10) && near(Math.max(...ys), 10) && near(p('1').at.x, 20 * U) && near(p('1').at.y, 0), 'freie Form genau nach Umriss, Bezugspunkt in der Mitte des Umrisses')
+    ok(near(p('2').at.x, 50 * U) && near(p('2').size.x, 8 * U) && mini.notes.some(n => /^1 Pad\(s\) mit freier Form haben bei EasyEDA keinen gespeicherten Umriss/.test(n)), 'freie Form ohne Punkte: Rechteck an der richtigen Stelle, mit Hinweis (kein Punkt bei 0/0)')
+    const np = f.pads.find(q => q.type === 'np_thru')!
+    ok(np.layers.join() === 'F.Mask,B.Mask' && p('3').shape === 'custom' && near(p('4').drill!.d, 4 * U) && near(p('4').drill!.w!, 9 * U), 'nicht durchkontaktiertes Loch ohne Kupfer, Ellipse, Langloch in Fräsrichtung')
+    ok(p('1').maskGrow === undefined && near(p('EP').maskGrow!, U) && f.pads.filter(q => q.num === 'EP').length === 2 && !f.tht, 'Lötstopp nur bei eigenem Wert; Wärmevia bekommt die Nummer seines Pads')
+    ok(f.graphics.some(g => g.layer === 'Edge.Cuts') && f.graphics.some(g => g.layer === 'F.SilkS' && g.shape.t === 'poly' && g.shape.fill) && mini.notes.some(n => /^1 Sperrbereich/.test(n)) && mini.notes.some(n => /^1 Via/.test(n)), 'Ausfräsung und gefüllte Druckfläche übernommen, Sperrbereich und Via daneben genannt')
+  }
+
   console.log('=== Echtes Modell für ein eingelesenes Bauteil (EasyEDA Pro) über die LCSC-Nummer')
   {
     const m0 = fp.models[0]
@@ -56,7 +74,7 @@ async function main() {
     const turned = { ...fp, models: [], pads: fp.pads.map(p => ({ ...p, local: rotate(p.local, 90) })) }
     const mt = matchEasyedaModel(turned, fp)
     const c = rotate({ x: m0.offset[0], y: -m0.offset[1] }, 90)
-    ok(!!mt && near(mt.offset[0], c.x) && near(-mt.offset[1], c.y) && mt.rotate[2] === m0.rotate[2] - 90, 'um 90° gedrehter Footprint: Lage und Drehung des Modells folgen')
+    ok(!!mt && near(mt.offset[0], c.x) && near(-mt.offset[1], c.y) && mt.rotate[2] === m0.rotate[2] + 90, 'um 90° gedrehter Footprint: Lage und Drehung des Modells folgen (EasyEDA zählt gegen den Uhrzeigersinn)')
     const other = { ...fp, models: [], pads: fp.pads.slice(1) }
     ok(matchEasyedaModel(other, fp) === null, 'andere Pads: kein Modell (lieber erzeugter Körper als ein schiefes Modell)')
   }

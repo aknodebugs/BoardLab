@@ -69,5 +69,31 @@ console.log('Grenzen')
   ok(!e.ok && /kante/i.test(e.why ?? ''), 'nicht über die Platinenkante schieben – ' + e.why)
 }
 
+console.log('Sperrbereich, Breiten und Bögen')
+{
+  const b0 = board([[2, 5, 20, 55, 20]], [[1, 20, 25], [1, 40, 25]]), route = { layer: 'F.Cu', net: 1, w: 0.25, pts: [{ x: 20, y: 20.3 }, { x: 40, y: 20.3 }] }
+  const zone = (y0: number, y1: number, more = {}) => ({ ...b0, pourCutouts: [{ layer: 'F.Cu', poly: [{ x: 25, y: y0 }, { x: 35, y: y0 }, { x: 35, y: y1 }, { x: 25, y: y1 }], ...more }] })
+  const k1 = shoveRoute(zone(17, 19.9, { keepout: true }), route)
+  ok(!k1.ok && /Sperrbereich/.test(k1.why ?? ''), 'nicht in einen Sperrbereich schieben – ' + k1.why)
+  const k2 = shoveRoute(zone(20.35, 22, { keepout: true }), route)
+  ok(!k2.ok && /Sperrbereich/.test(k2.why ?? ''), 'neue Bahn darf nicht in den Sperrbereich – ' + k2.why)
+  ok(shoveRoute(zone(17, 19.9), route).ok && shoveRoute(zone(17, 19.9, { keepout: true, bans: ['via', 'pour'] }), route).ok, 'nur für Kupferflächen oder Vias gesperrt: Bahn darf hinein')
+  ok(!shoveRoute({ ...b0, zones: [{ layer: 'F.Cu', net: 3, polys: [[{ x: 25, y: 17 }, { x: 35, y: 17 }, { x: 35, y: 19.8 }, { x: 25, y: 19.8 }]], filled: true }] }, route).ok, 'feste Kupferform eines fremden Netzes hält die Bahn auf')
+
+  // dicke Strombahn mit dünnem Ansatz am Pad: 5…10 mm schmal, der Rest 1 mm breit
+  const w = board([[2, 5, 20, 10, 20, 55, 20]], [[1, 20, 25], [1, 40, 25]])
+  const wide: Board = { ...w, tracks: w.tracks.map(t => ({ ...t, w: Math.max(t.a.x, t.b.x) > 10.01 ? 1 : 0.25 })) }
+  const r = shoveRoute(wide, { layer: 'F.Cu', net: 1, w: 0.25, pts: [{ x: 7, y: 20.4 }, { x: 40, y: 20.4 }] })
+  const at = (x: number, y0 = 0, y1 = 40) => r.board.tracks.filter(t => t.net === 2 && Math.min(t.a.x, t.b.x) <= x && Math.max(t.a.x, t.b.x) >= x && Math.min(t.a.y, t.b.y) >= y0 && Math.max(t.a.y, t.b.y) <= y1).map(t => t.w)
+  ok(r.ok && at(50).join() === '1' && at(30).every(x => x === 1), `die breite Bahn bleibt breit (bei x = 30: ${at(30).join('/')} mm, x = 50: ${at(50).join('/')} mm) ${r.why ?? ''}`)
+  ok(r.ok && at(5.5).join() === '0.25', 'der schmale Ansatz am Pad bleibt schmal')
+  ok(r.ok && clean({ ...r.board, tracks: [...r.board.tracks, { layer: 'F.Cu', a: { x: 7, y: 20.4 }, b: { x: 40, y: 20.4 }, w: 0.25, net: 1 }] }), 'Abstände gelten auch mit der größeren Breite')
+
+  // Bogen im Weg: wird nicht zur Geraden, sondern bleibt liegen
+  const arc: Board = { ...b0, tracks: [{ layer: 'F.Cu', a: { x: 25, y: 22 }, m: { x: 30, y: 20.2 }, b: { x: 35, y: 22 }, w: 0.25, net: 3 }] }
+  const a = shoveRoute(arc, route)
+  ok(!a.ok && /Bogen/.test(a.why ?? '') && a.board === arc, 'Bogen im Weg: abgelehnt statt begradigt – ' + a.why)
+}
+
 console.log(failed ? `\n${failed} FEHLER` : '\nPush-and-Shove: alles in Ordnung')
 process.exit(failed ? 1 : 0)

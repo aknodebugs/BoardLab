@@ -45,6 +45,8 @@ export interface LearnOptions {
   mode: LearnMode
   server: LocalServer
   model: string
+  /** unter diesem Schlüssel steht der Lernstand (Vorgabe: Modellname) */
+  key?: string
   embedder?: Embedder
   prev?: LearnState
   pack: string
@@ -116,6 +118,18 @@ export async function learn(o: LearnOptions, emit: (p: LearnProgress) => void): 
     eta: done ? Math.round((now() - tStart) / 1000 / done * (total - done)) : null, first, ok, learnedNow, anchors: anchors(), recent: recent.slice(-12), ...over
   })
   let weak: string[] = [], seconds = 0, asked = 0
+  const key = o.key ?? o.model
+  /** Angehalten: Gelerntes (Anker) bleibt; im Dauerlauf gilt die letzte vollständige Runde */
+  const halted = (): LearnState | null => {
+    o.save()
+    if (o.mode === 'dauer' && round > 1) {
+      const state = o.kb.st.learned[key]
+      emit(p({ state: 'fertig', phase: '', eta: 0, ...(state ? { result: state } : {}), message: `Dauerlauf gestoppt nach ${round - 1} vollständigen Runden. Gelerntes ist gespeichert.` }))
+      return state ?? null
+    }
+    emit(p({ state: 'abgebrochen', message: 'Abgebrochen – was bis hier gelernt wurde, bleibt gespeichert.' }))
+    return null
+  }
   try {
     if (!set.length) throw new Error('Keine Prüffragen gefunden – ist das Grundwissen geladen?')
     for (; ; round++) {
@@ -150,7 +164,7 @@ export async function learn(o: LearnOptions, emit: (p: LearnProgress) => void): 
       }
       if (o.signal.aborted) break
       const state = result()
-      o.kb.st.learned[o.model] = state
+      o.kb.st.learned[key] = state
       o.save()
       if (o.mode !== 'dauer' || (o.maxRounds && round >= o.maxRounds)) {
         emit(p({ state: 'fertig', phase: '', eta: 0, result: state, message: `Fertig: ${state.ok} von ${state.total} Fragen sitzen (beim ersten Fragen ${first.ok}), ${learnedNow} dazugelernt.` }))
@@ -158,16 +172,9 @@ export async function learn(o: LearnOptions, emit: (p: LearnProgress) => void): 
       }
       emit(p({ phase: `Runde ${round} fertig: ${ok} von ${total} richtig – nächste Runde mit umformulierten Fragen …` }))
     }
-    // abgebrochen: Gelerntes (Anker) bleibt; im Dauerlauf gilt die letzte vollständige Runde
-    if (o.mode === 'dauer' && round > 1) {
-      const state = o.kb.st.learned[o.model]
-      emit(p({ state: 'fertig', phase: '', eta: 0, ...(state ? { result: state } : {}), message: `Dauerlauf gestoppt nach ${round - 1} vollständigen Runden. Gelerntes ist gespeichert.` }))
-      return state ?? null
-    }
-    o.save()
-    emit(p({ state: 'abgebrochen', message: 'Abgebrochen – was bis hier gelernt wurde, bleibt gespeichert.' }))
-    return null
+    return halted()
   } catch (e) {
+    if (o.signal.aborted) return halted() // der Abbruch kappt meist eine laufende Anfrage und kommt dann hier als Fehler an
     o.save()
     emit(p({ state: 'fehler', message: (e as Error).message }))
     return null

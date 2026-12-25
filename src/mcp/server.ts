@@ -1,17 +1,128 @@
-// BoardLab als MCP-Server (stdio): eine KI kann Projekte öffnen, Bauteile suchen, einen Schaltplan anlegen,
-// ihn auf die Platine übernehmen, Bauteile setzen und das Ergebnis prüfen.
-// Start:  npx tsx src/mcp/server.ts      (Bibliothek: BOARDLAB_LIB oder der in BoardLab gemerkte Ordner)
+// BoardLab als MCP-Server (stdio): Claude kann Projekte öffnen, ansehen, prüfen, entwerfen und Fertigungsdaten erzeugen.
+// Start:  node server.mjs [freigegebener Ordner …]     im Projekt:  npx tsx src/mcp/server.ts
+//   BOARDLAB_MCP_DIRS    weitere freigegebene Ordner, mit ; getrennt (ohne Angabe: Dokumente/BoardLab)
+//   BOARDLAB_RESOURCES   Ordner mit grundbibliothek/ und demo.kicad_pcb (sonst neben der Datei gesucht)
+//   BOARDLAB_LIB         volle KiCad-Bauteilbibliothek
+//   BOARDLAB_MCP_BEAT    Abstand der Fortschrittsmeldungen in ms (Standard 2500, für Tests)
+// Gerechnet wird in einem Arbeits-Thread: Der Haupt-Thread bleibt frei, meldet bei langen Rechnungen den Fortschritt,
+// beantwortet „ping" und übersteht einen Absturz des Werkzeugs (voller Speicher) mit einer Fehlermeldung statt mit dem Ende.
 // In der laufenden App gibt es dieselben Werkzeuge „live" am offenen Projekt (src/main/assistant.ts).
+import { wire } from './quiet'
+import { StringDecoder } from 'node:string_decoder'
+import { fileURLToPath } from 'node:url'
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { Session } from './session'
+import { z } from 'zod'
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
+import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js'
+import { Files, rootsFrom } from './files'
+import { appVersion } from './resources'
+import { onPdf, Session } from './session'
 import { INSTRUCTIONS, registerTools } from './tools'
 
-// stdout gehört dem Protokoll – alles andere nach stderr
-console.log = console.info = console.warn = (...a: unknown[]) => console.error(...a)
+type Msg = { id?: string | number; method?: string; params?: { name?: string; _meta?: { progressToken?: string | number } }; result?: unknown; error?: unknown }
+type FromWorker = { t: 'ready' } | { t: 'msg'; m: Msg } | { t: 'step'; text: string }
 
-const server = new McpServer({ name: 'boardlab', version: '0.1.0' }, { instructions: INSTRUCTIONS(false) })
-registerTools(server, new Session())
+/** Server über einer beliebigen Leitung: gibt die Funktion zurück, die ankommende Nachrichten annimmt */
+async function serve(roots: string[], post: (m: FromWorker) => void): Promise<(m: Msg) => void> {
+  // Meldungen zu falschen Angaben auf Deutsch
+  z.config(z.locales.de())
+  // pdf.js lädt sonst eine zweite Datei nach, die es neben der gebündelten Datei nicht gibt
+  onPdf(() => import('pdfjs-dist/legacy/build/pdf.worker.mjs' as string).catch(() => undefined))
+  const server = new McpServer({ name: 'boardlab', title: 'BoardLab', version: appVersion() }, { instructions: INSTRUCTIONS(false) })
+  const session = new Session()
+  session.files = new Files(roots, true)
+  session.step = text => post({ t: 'step', text })
+  registerTools(server, session)
+  const transport: Transport = { start: async () => undefined, close: async () => undefined, send: async m => post({ t: 'msg', m: m as Msg }) }
+  await server.connect(transport)
+  return m => transport.onmessage?.(m as JSONRPCMessage)
+}
 
-await server.connect(new StdioServerTransport())
-console.error('[BoardLab] MCP-Server bereit')
+function main() {
+  const roots = rootsFrom(process.argv.slice(2))
+  /** laufende Werkzeugaufrufe */
+  const open = new Map<string | number, { name: string; token?: string | number; t0: number; n: number }>()
+  const out = (m: object) => wire(JSON.stringify({ jsonrpc: '2.0', ...m }))
+  const RESTART = 'boardlab-neustart'
+  let hello: Msg | null = null, step = '', deaths: number[] = [], ended = false
+  let send: (m: Msg) => void = () => undefined
+
+  const receive = (m: FromWorker) => {
+    if (m.t === 'step') { step = m.text; return }
+    if (m.t !== 'msg' || m.m.id === RESTART) return
+    if (m.m.id !== undefined && !m.m.method && open.delete(m.m.id)) step = ''
+    wire(JSON.stringify(m.m))
+    if (ended && !open.size) process.exit(0)
+  }
+  const start = (again: boolean) => {
+    const wait: Msg[] = []
+    let ready = false, over = false
+    send = m => { wait.push(m) }
+    const go = (f: (m: Msg) => void) => { send = f; if (again && hello) { f({ ...hello, id: RESTART }); f({ jsonrpc: '2.0', method: 'notifications/initialized' } as Msg) } for (const m of wait.splice(0)) f(m) }
+    /** ohne Arbeits-Thread: im Haupt-Thread, dann ohne Fortschrittsmeldung */
+    const here = (why: string) => { over = true; console.error('[BoardLab] kein Arbeits-Thread: ' + why); void serve(roots, receive).then(go, e => { console.error(e); process.exit(1) }) }
+    let w: Worker
+    // Bündel als CommonJS kennt import.meta.url nicht – dann gilt die gestartete Datei
+    let file = process.argv[1]; try { if (import.meta.url) file = fileURLToPath(import.meta.url) } catch { /* CommonJS */ }
+    try { w = new Worker(file, { workerData: { boardlabMcp: { roots } }, stdout: true, name: 'boardlab-mcp' }) } catch (e) { here((e as Error).message); return }
+    w.stdout.on('data', d => process.stderr.write(d))
+    w.on('message', (m: FromWorker) => { if (m.t === 'ready') { ready = true; go(x => w.postMessage(x)) } else receive(m) })
+    let why = ''
+    w.on('error', e => { why = (e as NodeJS.ErrnoException).code === 'ERR_WORKER_OUT_OF_MEMORY' ? 'der Speicher reicht nicht' : (e as Error).message; console.error('[BoardLab] Arbeits-Thread:', e) })
+    w.on('exit', code => {
+      if (over || ended) return
+      over = true
+      if (!ready) { here(why || 'Ende mit Code ' + code); return }
+      for (const [id, c] of open) out({ id, result: { isError: true, content: [{ type: 'text', text: `${c.name} ist abgebrochen (${why || 'Code ' + code}). BoardLab wurde neu gestartet: Das Projekt muss mit open_project neu geöffnet werden, nicht gespeicherte Änderungen sind verloren.` }] } })
+      open.clear()
+      deaths = [...deaths.filter(t => Date.now() - t < 60_000), Date.now()]
+      if (deaths.length > 3) { console.error('[BoardLab] zu viele Abstürze, Server beendet'); process.exit(1) }
+      start(true)
+    })
+  }
+  start(false)
+
+  // Lebenszeichen bei langen Rechnungen – nur, wenn der Aufrufer es wünscht (progressToken)
+  const beat = Math.max(20, Number(process.env.BOARDLAB_MCP_BEAT) || 2500)
+  setInterval(() => {
+    const now = Date.now()
+    for (const c of open.values()) if (c.token !== undefined && now - c.t0 > beat * 0.8) out({ method: 'notifications/progress', params: { progressToken: c.token, progress: ++c.n, message: `${c.name} rechnet seit ${Math.round((now - c.t0) / 1000)} s${step ? ' – ' + step : ''}` } })
+  }, beat).unref()
+
+  const take = (line: string) => {
+    if (!line.trim()) return
+    let j: unknown
+    try { j = JSON.parse(line) } catch { console.error('[BoardLab] unlesbare Zeile übergangen (' + line.length + ' Zeichen)'); return }
+    for (const m of (Array.isArray(j) ? j : [j]) as Msg[]) {
+      if (!m || typeof m !== 'object') continue
+      if (m.method === 'ping' && m.id !== undefined) { out({ id: m.id, result: {} }); continue }
+      if (m.method === 'initialize') hello = m
+      // abgebrochene Aufrufe beantwortet der Server nicht mehr – auch kein Fortschritt mehr
+      if (m.method === 'notifications/cancelled') open.delete((m.params as { requestId?: string | number } | undefined)?.requestId ?? '')
+      if (m.method === 'tools/call' && m.id !== undefined) open.set(m.id, { name: String(m.params?.name ?? 'Werkzeug'), token: m.params?._meta?.progressToken, t0: Date.now(), n: 0 })
+      send(m)
+    }
+  }
+  const dec = new StringDecoder('utf8')
+  let buf = ''
+  process.stdin.on('data', (d: Buffer) => {
+    buf += dec.write(d)
+    for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) { const l = buf.slice(0, i); buf = buf.slice(i + 1); take(l) }
+    if (buf.length > 64e6) { console.error('[BoardLab] Zeile zu lang, verworfen'); buf = '' }
+  })
+  // Claude beendet die Verbindung: laufende Aufrufe (Speichern) noch höchstens 5 s zu Ende führen, dann schließen
+  const stop = () => { if (ended) return; ended = true; if (!open.size) process.exit(0); setTimeout(() => process.exit(0), 5000) }
+  process.stdin.on('end', stop); process.stdin.on('close', stop); process.stdout.on('error', () => process.exit(0))
+  process.on('uncaughtException', e => console.error('[BoardLab]', e)); process.on('unhandledRejection', e => console.error('[BoardLab]', e))
+  console.error(`[BoardLab] MCP-Server ${appVersion()} bereit, Ordner: ${roots.join('; ')}`)
+}
+
+const job = (workerData as { boardlabMcp?: { roots: string[] } } | null)?.boardlabMcp
+if (!isMainThread && parentPort && job) {
+  const port = parentPort, early: Msg[] = []
+  let take = (m: Msg) => { early.push(m) }
+  port.on('message', (m: Msg) => take(m))
+  process.on('unhandledRejection', e => console.error('[BoardLab]', e))
+  void serve(job.roots, m => port.postMessage(m)).then(f => { take = f; for (const m of early.splice(0)) f(m); port.postMessage({ t: 'ready' }) }, e => { console.error('[BoardLab] Start gescheitert:', e); process.exit(1) })
+} else main()

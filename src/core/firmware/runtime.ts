@@ -1,10 +1,17 @@
-// Laufzeit für übersetzte Arduino-Sketche: stellt die Arduino-Funktionen bereit und führt setup()/loop()
-// als Koroutine aus. Die Firmware hat eine eigene Uhr; an jedem delay() und jeder Pin-Abfrage gibt sie
-// die Kontrolle ab, damit die Schaltung bis zu diesem Zeitpunkt nachgerechnet werden kann.
+// Laufzeit für Arduino-Sketche: führt das übersetzte Programm Schritt für Schritt aus, mit eigener Uhr.
+// An jedem delay(), jeder Pin-Abfrage und spätestens alle 50 µs gibt die Firmware die Kontrolle ab, damit die Schaltung bis
+// zu diesem Zeitpunkt nachgerechnet werden kann. Eine Endlosschleife hält deshalb nichts auf: Sie verbraucht nur simulierte Zeit.
+// Der Sketch kennt nur seine eigenen Variablen und die Funktionen aus api.ts.
 import { dc, type Wave } from '../circuit/sim'
+import type { Rt } from './api'
+import { compile, Fn, type Op } from './compile'
+import { fromBytes } from './lexer'
+import { TARGETS, type Target } from './target'
 
 export interface FwIO {
   vio: number
+  /** Controller, auf dem der Sketch läuft (Breite von int, Auflösung von analogRead …); ohne Angabe ESP32. */
+  target?: Target
   /** Pin treiben (wave) oder hochohmig schalten (null); pull: interner Pull-Widerstand. */
   drive(gpio: number, wave: Wave | null, pull?: 'up' | 'down'): void
   /** Spannung am Pin in Volt (aktueller Stand der Schaltung). */
@@ -12,127 +19,210 @@ export interface FwIO {
   log(text: string): void
 }
 
-const SYNC = Symbol('sync')
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Gen = Generator<typeof SYNC, any, unknown>
+const SLICE = 50_000          // ns: spätestens dann darf die Schaltung wieder rechnen
+const FIRST = 20_000_000      // ns: Anlauf bis zur ersten Pause am Stück, damit die Pins ihre Startzustände haben
+const BEHIND = 1_000          // ns: Pinwechsel in engerem Abstand gelten als gleichzeitig
+const LOOP = 20_000           // ns: Aufschlag je loop()-Durchlauf (Richtwert)
+const DEPTH = 200             // Aufrufe ineinander; ein ESP32 hat 8 kB Stapel, ein ATmega328P 2 kB insgesamt
 
-export class Firmware {
-  time = 0                 // Sekunden seit Start
+interface Frame { code: Op[]; lines: number[]; f: unknown[]; pc: number; ret: number; irq?: number }
+
+interface Irq { fn: Fn; mode: number; last: number; pin: number }
+
+export class Firmware implements Rt {
   dead = false
   error = ''
   usedPins = new Set<number>()
-  private gen: Gen
-  private line = ''
+  target: Target
+  private base = 0; private steps = 0; private limit = 0; private synced = 0
+  private stack: Frame[] = []
+  private code: Op[] | null = null; private lines: number[] = []; private f: unknown[] = []; private pc = 0; private sw = false; private irq?: number; private retSlot = -1
+  private queue: Fn[] = []; private loopFn?: Fn; private started = false
+  private text = new Map<string, string>(); private noted = new Set<string>()
+  // Pins
+  private mode = new Map<number, number>(); private latch = new Map<number, number>()
+  private pwms = new Map<number, { f: number; res: number }>(); private chan = new Map<number, { f: number; res: number; pins: number[] }>()
+  private def = { f: 0, max: 255 }; private bits: number
+  private tones = new Map<number, number>()
+  private irqs = new Map<number, Irq>(); private pending: Fn[] = []; private irqEnabled = true
+  private rnd = 0x1f123bb5
 
   constructor(js: string, private io: FwIO) {
-    const self = this
-    const mode = new Map<number, number>(), pwm = new Map<number, { f: number; res: number; duty: number }>()
-    const chan = new Map<number, { f: number; res: number; pins: number[] }>()
-    const INPUT = 0, OUTPUT = 1, INPUT_PULLUP = 2, INPUT_PULLDOWN = 3
-    const out = (pin: number, wave: Wave) => { this.usedPins.add(pin); io.drive(pin, wave) }
-    const pwmWave = (f: number, res: number, duty: number): Wave => {
-      const max = (1 << res) - 1, d = Math.max(0, Math.min(max, Math.round(duty))) / max
-      return d <= 0 ? dc(0) : d >= 1 ? dc(io.vio) : { kind: 'pwm', v0: 0, v1: io.vio, f, duty: d, tr: Math.min(50e-9, 0.02 / f) }
-    }
-    let seed = 12345
-    const flush = () => { io.log(this.line); this.line = '' }
-    const print = (v: unknown, base?: number) => { this.line += typeof v === 'number' && base ? Math.trunc(v).toString(base) : typeof v === 'number' && !Number.isInteger(v) ? v.toFixed(base ?? 2) : String(v) }
-    const fmt = (f: string, a: unknown[]) => { let k = 0; return String(f).replace(/%(-?\d*)(?:\.(\d+))?(l{0,2})([dufsxXc%])/g, (_, w: string, p: string, _l: string, t: string) => {
-      if (t === '%') return '%'
-      const v = a[k++]
-      const s = t === 'f' ? Number(v).toFixed(p ? +p : 2) : t === 'x' || t === 'X' ? Math.trunc(Number(v)).toString(16) : t === 's' || t === 'c' ? String(v) : String(Math.trunc(Number(v)))
-      return w ? (w.startsWith('-') ? s.padEnd(-+w) : s.padStart(+w, w.startsWith('0') ? '0' : ' ')) : s }) }
-
-    const api: Record<string, unknown> = {
-      HIGH: 1, LOW: 0, INPUT, OUTPUT, INPUT_PULLUP, INPUT_PULLDOWN, LED_BUILTIN: 2, PI: Math.PI, WL_CONNECTED: 3, WIFI_STA: 1, WIFI_AP: 2,
-      CHANGE: 1, RISING: 2, FALLING: 3, LSBFIRST: 0, MSBFIRST: 1,
-      pinMode: (pin: number, m: number) => {
-        mode.set(pin, m); this.usedPins.add(pin)
-        if (m === OUTPUT) io.drive(pin, dc(0)); else io.drive(pin, null, m === INPUT_PULLUP ? 'up' : m === INPUT_PULLDOWN ? 'down' : undefined)
-      },
-      digitalWrite: (pin: number, v: number | boolean) => { if (mode.get(pin) === OUTPUT || !mode.has(pin)) out(pin, dc(v ? io.vio : 0)); else io.drive(pin, null, v ? 'up' : undefined) },
-      analogWrite: (pin: number, v: number) => { const p = pwm.get(pin) ?? { f: 1000, res: 8, duty: 0 }; p.duty = v; pwm.set(pin, p); out(pin, pwmWave(p.f, p.res, v)) },
-      analogWriteFrequency: (pin: number, f: number) => { const p = pwm.get(pin) ?? { f, res: 8, duty: 0 }; p.f = f; pwm.set(pin, p) },
-      analogWriteResolution: (a: number, b?: number) => { if (b !== undefined) { const p = pwm.get(a) ?? { f: 1000, res: b, duty: 0 }; p.res = b; pwm.set(a, p) } },
-      // LEDC, alte Schnittstelle (Kanäle) und neue (Pins, ab Arduino-ESP32 3.x)
-      ledcSetup: (ch: number, f: number, res: number) => { chan.set(ch, { f, res, pins: chan.get(ch)?.pins ?? [] }); return f },
-      ledcAttachPin: (pin: number, ch: number) => { const c = chan.get(ch) ?? { f: 5000, res: 8, pins: [] }; if (!c.pins.includes(pin)) c.pins.push(pin); chan.set(ch, c); out(pin, dc(0)) },
-      ledcAttach: (pin: number, f: number, res: number) => { pwm.set(pin, { f, res, duty: 0 }); out(pin, dc(0)); return true },
-      ledcAttachChannel: (pin: number, f: number, res: number) => { pwm.set(pin, { f, res, duty: 0 }); out(pin, dc(0)); return true },
-      ledcWrite: (a: number, duty: number) => {
-        const c = chan.get(a)
-        if (c && c.pins.length) { for (const p of c.pins) out(p, pwmWave(c.f, c.res, duty)); return }
-        const p = pwm.get(a) ?? { f: 5000, res: 8, duty: 0 }; p.duty = duty; pwm.set(a, p); out(a, pwmWave(p.f, p.res, duty))
-      },
-      ledcDetach: (pin: number) => io.drive(pin, null), ledcDetachPin: (pin: number) => io.drive(pin, null),
-      ledcWriteTone: (a: number, f: number) => { const c = chan.get(a); for (const p of c?.pins.length ? c.pins : [a]) out(p, f > 0 ? { kind: 'pwm', v0: 0, v1: io.vio, f, duty: 0.5, tr: Math.min(50e-9, 0.02 / f) } : dc(0)) },
-      delay: function* (ms: number): Gen { self.time += Math.max(0, ms) / 1000; yield SYNC },
-      delayMicroseconds: function* (us: number): Gen { self.time += Math.max(0, us) / 1e6; yield SYNC },
-      yield_: function* (): Gen { self.time += 1e-6; yield SYNC },
-      digitalRead: function* (pin: number): Gen { self.usedPins.add(pin); self.time += 2e-6; yield SYNC; return io.read(pin) > io.vio / 2 ? 1 : 0 },
-      analogRead: function* (pin: number): Gen { self.usedPins.add(pin); self.time += 10e-6; yield SYNC; return Math.max(0, Math.min(4095, Math.round(io.read(pin) / io.vio * 4095))) },
-      pulseIn: function* (): Gen { self.time += 1e-3; yield SYNC; return 0 },
-      millis: () => { this.time += 1e-6; return Math.floor(this.time * 1000) },
-      micros: () => { this.time += 1e-6; return Math.floor(this.time * 1e6) },
-      map: (x: number, a: number, b: number, c: number, d: number) => Math.trunc((x - a) * (d - c) / (b - a) + c),
-      constrain: (x: number, a: number, b: number) => Math.min(b, Math.max(a, x)),
-      min: Math.min, max: Math.max, abs: Math.abs, sq: (x: number) => x * x, sqrt: Math.sqrt, pow: Math.pow, sin: Math.sin, cos: Math.cos, tan: Math.tan,
-      exp: Math.exp, log: Math.log, floor: Math.floor, ceil: Math.ceil, round: Math.round, fabs: Math.abs, fmod: (a: number, b: number) => a % b,
-      random: (a: number, b?: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; const lo = b === undefined ? 0 : a, hi = b === undefined ? a : b; return lo + (hi > lo ? seed % (hi - lo) : 0) },
-      randomSeed: (s: number) => { seed = s | 0 },
-      bitRead: (v: number, b: number) => (v >> b) & 1, bit: (b: number) => 1 << b, lowByte: (v: number) => v & 0xff, highByte: (v: number) => (v >> 8) & 0xff,
-      attachInterrupt: () => {}, detachInterrupt: () => {}, digitalPinToInterrupt: (p: number) => p, noInterrupts: () => {}, interrupts: () => {},
-      isnan: Number.isNaN, int: Math.trunc, float: Number, byte: (v: number) => v & 0xff,
-      Serial: {
-        begin: () => {}, end: () => {}, flush: () => {}, setTimeout: () => {}, available: () => 0, read: () => -1, peek: () => -1,
-        print: (v: unknown, b?: number) => print(v, b),
-        println: (v: unknown = '', b?: number) => { print(v, b); flush() },
-        printf: (f: string, ...a: unknown[]) => { const parts = fmt(f, a).split('\n'); parts.forEach((p, k) => { this.line += p; if (k < parts.length - 1) flush() }) },
-        write: (v: unknown) => print(typeof v === 'number' ? String.fromCharCode(v) : v)
-      }
-    }
-    // Unbekannte Bibliotheksobjekte: jede Methode lässt sich aufrufen und tut nichts
-    const stub = (name: string): unknown => {
-      const known: Record<string, Record<string, unknown>> = {
-        WiFi: { status: () => 3, isConnected: () => true, localIP: () => '192.168.0.50', RSSI: () => -55, macAddress: () => '00:00:00:00:00:00', getMode: () => 1 },
-        Preferences: { getInt: (_k: string, d = 0) => d, getUInt: (_k: string, d = 0) => d, getUChar: (_k: string, d = 0) => d, getBool: (_k: string, d = false) => d, getFloat: (_k: string, d = 0) => d, getString: (_k: string, d = '') => d, isKey: () => false },
-        EEPROM: { read: () => 255, get: () => 0 }
-      }
-      const f = function () { return p }
-      const p: unknown = new Proxy(f, {
-        get: (_t, k) => k === Symbol.toPrimitive ? () => 0 : k === 'valueOf' ? () => 0 : k === 'toString' ? () => '' : known[name]?.[k as string] ?? p,
-        apply: () => p, construct: () => p as object
-      })
-      return p
-    }
-    const warned = new Set<string>()
-    const scope = new Proxy(api, {
-      has: (t, k) => typeof k === 'string' && (k in t || !(k in globalThis)) && k !== '__api' && k !== '__i' && k !== '__u8' && k !== '__stub',
-      get: (t, k) => {
-        if (k === Symbol.unscopables) return undefined
-        if (typeof k !== 'string' || k in t) return t[k as string]
-        if (!warned.has(k)) { warned.add(k); if (!/^(WiFi|Wire|SPI|EEPROM|ArduinoOTA|MDNS|ESP|server|client)$/.test(k)) io.log(`[Simulation] „${k}" ist nicht bekannt und wird ignoriert.`) }
-        const v = /^[A-Z][A-Z0-9_]*$/.test(k) ? 0 : stub(k)
-        t[k] = v
-        return v
-      },
-      set: (t, k, v) => { t[k as string] = v; return true }
-    })
-    const i32 = (v: number) => { const n = Math.trunc(Number(v)); return Number.isFinite(n) ? n : 0 }
-    const u8 = (v: number) => i32(v) & 0xff
-    let entry: { setup: (() => Gen) | null; loop: (() => Gen) | null }
-    try { entry = new Function('__api', '__i', '__u8', '__stub', js)(scope, i32, u8, stub) } catch (e) { this.dead = true; this.error = `Fehler beim Start: ${(e as Error).message}`; this.gen = (function* (): Gen {})(); return }
-    this.gen = (function* (): Gen {
-      if (entry.setup) yield* entry.setup()
-      if (!entry.loop) return
-      for (;;) { yield* entry.loop(); self.time += 20e-6; yield SYNC }
-    })()
+    this.target = io.target ?? TARGETS.esp32
+    this.def.f = this.target.pwmF; this.bits = this.target.adc
+    const p = compile(js, this.target, this)
+    if (p.errors.length || !p.init) { this.dead = true; this.error = `Der Sketch läuft auf diesem Controller (${this.target.name}) nicht: ${p.errors[0] ?? 'leer'}`; return }
+    this.queue = [p.init, ...(p.setup ? [p.setup] : [])]; this.loopFn = p.loop
   }
 
-  /** Firmware weiterlaufen lassen, bis sie die Kontrolle abgibt (delay, Pin-Abfrage, Ende von loop()). */
-  resume(): void {
+  // ---------- Uhr ----------
+  /** Sekunden seit Start: bis hierher ist der Sketch gelaufen. */
+  get time(): number { return this.now() / 1e9 }
+  now(): number { return this.base + this.steps * this.target.opNs }
+  adv(ns: number): void { this.base += ns }
+  behind(): boolean { return this.now() - this.synced > BEHIND }
+  /** Nächster Zeitpunkt, an dem die Firmware etwas zu tun hat (auch das Ende eines Tons). */
+  get due(): number { let t = this.now(); for (const e of this.tones.values()) if (e < t) t = e; return t / 1e9 }
+
+  // ---------- Ablauf ----------
+  call(fn: Fn, nf: unknown[], f: unknown[], ret: number, next: number): void {
+    if (this.stack.length >= DEPTH) throw new Error(`Zu viele Funktionsaufrufe ineinander (über ${DEPTH}) – ruft sich „${fn.n}" endlos selbst auf?`)
+    this.stack.push({ code: this.code!, lines: this.lines, f, pc: next, ret: this.retSlot, irq: this.irq })
+    this.code = fn.code; this.lines = fn.lines; this.f = nf; this.pc = 0; this.retSlot = ret; this.irq = undefined; this.sw = true
+  }
+  leave(v: unknown): void {
+    const back = this.stack.pop(), slot = this.retSlot, until = this.irq
+    this.sw = true
+    if (!back) { this.code = null; return }
+    if (slot >= 0) back.f[slot] = v
+    this.code = back.code; this.lines = back.lines; this.f = back.f; this.pc = back.pc; this.retSlot = back.ret; this.irq = back.irq
+    // Nach einem Interrupt läuft die unterbrochene Wartezeit weiter
+    if (until !== undefined && until > this.now()) { this.base += until - this.now(); this.limit = 0 }
+  }
+  private enter(fn: Fn) { this.code = fn.code; this.lines = fn.lines; this.f = fn.tmpl.slice(); this.pc = 0; this.retSlot = -1; this.irq = undefined }
+
+  /** Firmware weiterlaufen lassen, bis sie die Kontrolle abgibt (delay, Pin-Abfrage, 50 µs Rechenzeit). simTime: Stand der Schaltung in s. */
+  resume(simTime = this.time): void {
     if (this.dead) return
-    try { if (this.gen.next().done) this.dead = true }
-    catch (e) { this.dead = true; this.error = `Laufzeitfehler im Sketch: ${(e as Error).message}`; this.io.log('[Simulation] ' + this.error) }
+    const at = simTime * 1e9 + 1e-3
+    for (const [pin, end] of this.tones) if (end <= at) { this.tones.delete(pin); this.io.drive(pin, dc(0)) }
+    if (this.now() > at) return
+    this.synced = this.now()
+    let pc = 0
+    try {
+      this.startIrq()
+      this.limit = this.steps + Math.ceil((this.started ? SLICE : FIRST) / this.target.opNs)
+      this.started = true
+      for (;;) {
+        if (!this.code) { // nichts mehr offen: nächste Funktion
+          const fn = this.queue.shift()
+          if (fn) this.enter(fn)
+          else if (!this.loopFn) { this.flushAll(); if (!this.irqs.size && !this.tones.size) this.dead = true; this.adv(1e6); return }
+          else { this.enter(this.loopFn); this.adv(LOOP); if (this.now() - this.synced >= SLICE) return }
+        }
+        let code = this.code!, f = this.f
+        pc = this.pc
+        for (;;) {
+          if (++this.steps >= this.limit) { this.pc = pc; return }
+          pc = code[pc](f)
+          if (pc >= 0) continue
+          if (!this.sw) { this.pc = ~pc; return }
+          this.sw = false
+          if (!this.code) break
+          code = this.code; f = this.f; pc = this.pc
+        }
+      }
+    } catch (e) {
+      const line = this.lines[pc], m = e instanceof RangeError ? 'Der Speicher reicht nicht.' : (e as Error).message
+      this.flushAll(); this.dead = true; this.error = `Laufzeitfehler im Sketch${line ? `, Zeile ${line}` : ''}: ${m}`; this.io.log('[Simulation] ' + this.error)
+    }
   }
+  /** Nach jedem Rechenschritt der Schaltung: Pins mit Interrupt auf Flanken prüfen. */
+  poll(simTime: number): void {
+    if (!this.irqs.size || this.dead) return
+    for (const q of this.irqs.values()) q.last = this.edge(q)
+    if (this.pending.length && this.irqEnabled && this.irq === undefined && !this.stack.some(s => s.irq !== undefined) && this.now() > simTime * 1e9) {
+      const until = this.now(); this.base -= until - simTime * 1e9; this.wake = until
+    }
+  }
+  private wake = 0
+  private edge(q: Irq): number {
+    const v = this.io.read(q.pin) > this.io.vio / 2 ? 1 : 0
+    if (v !== q.last) { const esp = this.target.id === 'esp32', rising = esp ? 1 : 3, change = esp ? 3 : 1; if (q.mode === change || (q.mode === rising || q.mode === 5) === (v === 1)) if (this.pending.length < 8) this.pending.push(q.fn) }
+    return v
+  }
+  private startIrq() {
+    if (!this.pending.length || !this.irqEnabled || !this.code || this.irq !== undefined || this.stack.some(s => s.irq !== undefined)) return
+    const fn = this.pending.shift()!, until = Math.max(this.wake, this.now()); this.wake = 0
+    this.call(fn, fn.tmpl.slice(), this.f, -1, this.pc); this.irq = until; this.sw = false
+  }
+
+  // ---------- Serielle Ausgabe ----------
+  out(port: string, s: string): void {
+    let t = (this.text.get(port) ?? '') + s, k: number
+    while ((k = t.indexOf('\n')) >= 0) { this.line(port, t.slice(0, k)); t = t.slice(k + 1) }
+    while (t.length > 1000) { this.line(port, t.slice(0, 1000)); t = t.slice(1000) }
+    this.text.set(port, t)
+  }
+  private line(port: string, s: string) { this.io.log((port === 'Serial' ? '' : `[${port}] `) + fromBytes(s.replace(/\r$/, ''))) }
+  private flushAll() { for (const [p, t] of this.text) if (t) this.line(p, t); this.text.clear() }
+  note(s: string): void { if (this.noted.size < 50 && !this.noted.has(s)) { this.noted.add(s); this.io.log('[Simulation] ' + s) } }
+
+  // ---------- Pins ----------
+  private drive(pin: number, w: Wave) { this.usedPins.add(pin); this.tones.delete(pin); this.io.drive(pin, w) }
+  private wave(f: number, duty: number): Wave {
+    const v = this.io.vio
+    return !(duty > 0) || !(f > 0) ? dc(0) : duty >= 1 ? dc(v) : { kind: 'pwm', v0: 0, v1: v, f, duty, tr: Math.min(50e-9, 0.02 / f) }
+  }
+  private drop(pin: number) { this.pwms.delete(pin); for (const c of this.chan.values()) c.pins = c.pins.filter(p => p !== pin) }
+  pinMode(pin: number, m: number): void {
+    this.usedPins.add(pin); this.drop(pin); this.mode.set(pin, m); this.tones.delete(pin)
+    if (this.target.id === 'avr' && m !== 1) this.latch.set(pin, m === 2 ? 1 : 0) // Pull-up und Ausgangspegel sind dort dasselbe Bit (wiring_digital.c)
+    if (m === 1 || m === 4) this.level(pin); else this.io.drive(pin, null, m === 2 ? 'up' : m === 3 ? 'down' : undefined)
+  }
+  private level(pin: number) { const v = this.latch.get(pin) ?? 0; if (this.mode.get(pin) === 4 && v) this.io.drive(pin, null); else this.drive(pin, dc(v ? this.io.vio : 0)) }
+  write(pin: number, v: number): void {
+    this.latch.set(pin, v ? 1 : 0)
+    const m = this.mode.get(pin)
+    if (m === 1 || m === 4) { this.drop(pin); this.level(pin); return }
+    if (this.target.id === 'avr') { this.io.drive(pin, null, v ? 'up' : undefined); if (m === undefined) this.note(`digitalWrite(${pin}, …) ohne pinMode(${pin}, OUTPUT): Der Pin ist ein Eingang und schaltet nur den schwachen Pull-up.`); return }
+    this.note(`digitalWrite(${pin}, …) wirkt nicht: Der Pin ist kein Ausgang. Es fehlt pinMode(${pin}, OUTPUT).`)
+  }
+  read(pin: number): number { this.usedPins.add(pin); return this.io.read(pin) > this.io.vio / 2 ? 1 : 0 }
+  volts(pin: number): number { this.usedPins.add(pin); return Math.max(0, Math.min(this.io.vio, this.io.read(pin))) }
+  analog(pin: number): number {
+    if (this.target.id === 'avr' && pin < 8) pin += 14 // analogRead(0) meint A0
+    const n = 2 ** this.bits; return Math.min(n - 1, Math.floor(this.volts(pin) / this.io.vio * n))
+  }
+  adcRes(b: number): void { if (b >= 1 && b <= 16) this.bits = b; else this.note(`analogReadResolution(${b}) gibt es nicht.`) }
+  pwm(pin: number, v: number): void {
+    this.mode.set(pin, 1); this.latch.set(pin, v > 0 ? 1 : 0)
+    const max = this.def.max, own = this.pwms.get(pin), f = own?.f ?? this.def.f
+    if (this.target.id === 'esp32') { const res = own?.res ?? 8; if (!own) this.pwms.set(pin, { f, res }); this.drive(pin, this.wave(f, this.ledcDuty(v, res))); return }
+    if (this.target.id === 'avr') { // Timer 0 (Pins 5 und 6) schaltet einen Takt später ab; Pins ohne Timer kennen nur an und aus
+      const d = v <= 0 ? 0 : v >= 255 ? 1 : pin === 5 || pin === 6 ? (v + 1) / 256 : v / 255
+      if (![3, 5, 6, 9, 10, 11].includes(pin)) { this.note(`analogWrite(${pin}, …): Dieser Pin kann am ATmega328P kein PWM. Ab 128 schaltet er ein, darunter aus.`); this.drive(pin, dc(v >= 128 ? this.io.vio : 0)); return }
+      this.drive(pin, this.wave(pin === 5 || pin === 6 ? f * 2 : f, d)); return
+    }
+    this.drive(pin, this.wave(f, v / max))
+  }
+  /** Tastgrad der LEDC-Einheit: Wert / 2^Auflösung; der Höchstwert schaltet laut Arduino-Kern ganz ein. */
+  private ledcDuty(v: number, res: number) { const n = 2 ** res; return v >= n - 1 && n > 2 ? 1 : Math.min(1, Math.max(0, v) / n) }
+  pwmSet(what: 'f' | 'res' | 'range', pin: number | undefined, v: number): void {
+    if (what === 'f') { if (!(v > 0)) { this.note('Eine PWM-Frequenz von 0 Hz gibt es nicht.'); return } if (pin === undefined) this.def.f = v; else this.pwms.set(pin, { f: v, res: this.pwms.get(pin)?.res ?? 8 }) }
+    else if (what === 'range') { if (v > 0) this.def.max = v } else if (!(v >= 1 && v <= 20)) this.note(`Eine PWM-Auflösung von ${v} Bit gibt es nicht.`)
+    else if (pin === undefined) this.def.max = 2 ** v - 1; else this.pwms.set(pin, { f: this.pwms.get(pin)?.f ?? this.def.f, res: v })
+  }
+  /** Frequenz und Auflösung müssen zusammen in den 80-MHz-Takt der LEDC-Einheit passen (ESP-IDF, LEDC: „requested frequency and duty resolution can not be achieved"). */
+  private ledcOk(f: number, res: number): boolean {
+    if (!(res >= 1 && res <= 20) || !(f > 0)) { this.note(`LEDC: ${f} Hz mit ${res} Bit gibt es nicht (1 bis 14 Bit, beim klassischen ESP32 bis 20 Bit). Der Pin gibt kein PWM aus.`); return false }
+    if (f * 2 ** res > 80e6) { this.note(`LEDC: ${f} Hz mit ${res} Bit schafft der ESP32 nicht, er bräuchte dafür ${Math.round(f * 2 ** res / 1e6)} MHz statt 80 MHz Takt. Der Pin gibt kein PWM aus – weniger Bit oder weniger Hertz wählen.`); return false }
+    return true
+  }
+  ledc(what: 'setup' | 'pin' | 'attach' | 'write' | 'tone' | 'detach', a: number, b = 0, c = 0): number {
+    if (this.target.id !== 'esp32') this.note(`Die ledc-Funktionen gibt es nur beim ESP32. Auf diesem Controller (${this.target.name}) analogWrite() verwenden.`)
+    switch (what) {
+      case 'setup': if (!this.ledcOk(b, c)) return 0; this.chan.set(a, { f: b, res: c, pins: this.chan.get(a)?.pins ?? [] }); return b
+      case 'pin': { const q = this.chan.get(b); if (!q) { this.note(`ledcAttachPin(${a}, ${b}): Kanal ${b} ist nicht eingerichtet (ledcSetup fehlt oder schlug fehl).`); return 0 } this.drop(a); q.pins.push(a); this.mode.set(a, 1); this.drive(a, dc(0)); return 1 }
+      case 'attach': if (!this.ledcOk(b, c)) return 0; this.drop(a); this.pwms.set(a, { f: b, res: c }); this.mode.set(a, 1); this.drive(a, dc(0)); return 1
+      case 'write': {
+        const q = this.chan.get(a); if (q?.pins.length) { for (const p of q.pins) this.drive(p, this.wave(q.f, this.ledcDuty(b, q.res))); return 1 }
+        const p = this.pwms.get(a); if (!p) { this.note(`ledcWrite(${a}, …) wirkt nicht: Pin oder Kanal ${a} ist nicht eingerichtet (ledcAttach fehlt oder schlug fehl).`); return 0 }
+        this.drive(a, this.wave(p.f, this.ledcDuty(b, p.res))); return 1
+      }
+      case 'tone': { const q = this.chan.get(a), pins = q?.pins.length ? q.pins : this.pwms.has(a) ? [a] : []; if (!pins.length) this.note(`ledcWriteTone(${a}, …) wirkt nicht: Pin oder Kanal ${a} ist nicht eingerichtet.`); for (const p of pins) this.drive(p, this.wave(b, b > 0 ? 0.5 : 0)); return pins.length ? b : 0 }
+      default: this.drop(a); this.mode.delete(a); this.io.drive(a, null); return 1
+    }
+  }
+  tone(pin: number, f: number, ms: number): void { this.mode.set(pin, 1); this.latch.set(pin, 0); this.drive(pin, this.wave(f, f > 0 ? 0.5 : 0)); if (f > 0 && ms > 0) this.tones.set(pin, this.now() + ms * 1e6) }
+
+  // ---------- Interrupts und Zufall ----------
+  irqOn(on: boolean): void { this.irqEnabled = on }
+  setIrq(pin: number, fn: Fn | null, mode: number): void {
+    if (!fn) { this.irqs.delete(pin); return }
+    this.usedPins.add(pin); this.irqs.set(pin, { fn, mode, last: this.io.read(pin) > this.io.vio / 2 ? 1 : 0, pin })
+  }
+  /** Gleiche Folge bei jedem Lauf, damit sich Ergebnisse vergleichen lassen (xorshift32, 31 Bit). */
+  random(): number { let x = this.rnd; x ^= x << 13; x ^= x >>> 17; x ^= x << 5; this.rnd = x; return x >>> 1 }
+  seed(s: number): void { this.rnd = (s ^ 0x5bd1e995) | 0 || 1; for (let i = 0; i < 4; i++) this.random() }
 }

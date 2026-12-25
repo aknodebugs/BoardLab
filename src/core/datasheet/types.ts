@@ -20,6 +20,8 @@ export interface DsRow extends Fund, Werte {
   kind: Art
   /** Hinweis zur Zeile, z. B. mehrere Spaltengruppen (Varianten) – dann gilt die strengste Grenze */
   note?: string
+  /** Obergrenze relativ zu einem anderen Pin („VIN + 0.3 V“): gilt zusätzlich zu max, sofern beides dasteht; add in unit */
+  rel?: { pin: string; add: number }
 }
 export interface DsPin extends Fund { /** Pinnummer; bei mehreren Gehäusen die Nummern der Spalten, getrennt durch „ / “ */ num: string; name: string; type?: string; func?: string }
 /** Referenz-/Rückkopplungsspannung (VREF, VFB, VADJ) */

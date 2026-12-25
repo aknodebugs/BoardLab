@@ -1,9 +1,11 @@
 // Auswertung auf dem Löser: Messgrößen, Monte-Carlo über Bauteiltoleranzen und Einzelfehler (Unterbrechung, Kurzschluss, Wert ± Toleranz).
 // Zufall nur aus dem Seed (xoshiro in math.ts) – gleicher Seed, gleiches Ergebnis.
 import { Rng } from './math'
-import { compile, faultsFor, FAULT_TEXT, injectFault, PW, toleranceOf, valueOf, type Compiled, type FaultKind, type SimElem, type SimNetlist } from './netlist'
+import { checkNetlist, compile, faultsFor, FAULT_TEXT, injectFault, PW, toleranceOf, valueOf, type Compiled, type FaultKind, type SimElem, type SimNetlist } from './netlist'
 import { packOptions, type SimOptions, type SimRun } from './engine'
 import { simNative } from '../native/kernels'
+import type { Basis } from '../calc/basis'
+import { LIMITS, METHOD_DC, METHOD_TRAN, simBasis } from './origin'
 import { runSimTs } from './engine'
 
 /** Messort: Netzspannung (gegen Masse) oder Strom durch ein Bauteil (a → b; bei Quellen der abgegebene Strom) */
@@ -32,33 +34,68 @@ export function signalOf(nl: SimNetlist, p: Probe): { idx: number; sign: number;
   return { idx: nl.nodes.length + i, sign: nl.elems[i].t === 'V' ? -1 : 1, label: `I(${p.ref})` }
 }
 
-/** Kennwert aus einem aufgezeichneten Verlauf (zeitgewichtet, trapezförmig) */
-export function metricOf(t: Float64Array, y: Float64Array, stride: number, col: number, metric: Metric, window = 0.5, sign = 1): number {
+/**
+ * Messgröße aus der Aufzeichnung. window: Anteil der Zeit vom Ende; der Anfang des Fensters wird zwischen zwei Zeitpunkten interpoliert,
+ * Werte davor zählen nicht. Mittel- und Effektivwert über die Zeit (die Schritte sind verschieden lang).
+ */
+export function metricOf(t: ArrayLike<number>, y: ArrayLike<number>, stride: number, col: number, metric: Metric, window = 0.5, sign = 1): number {
   const n = t.length
   const at = (k: number) => sign * y[k * stride + col]
   if (n === 0) return NaN
   if (metric === 'dc' || metric === 'final' || n === 1) return at(n - 1)
-  const tEnd = t[n - 1], t0 = tEnd - (tEnd - t[0]) * window
+  const tEnd = t[n - 1], t0 = Math.max(t[0], tEnd - (tEnd - t[0]) * window)
   let k0 = 0
-  while (k0 < n - 1 && t[k0 + 1] <= t0) k0++
+  while (k0 < n - 2 && t[k0 + 1] <= t0) k0++
+  const v0 = at(k0) + (at(k0 + 1) - at(k0)) * (t[k0 + 1] > t[k0] ? Math.min(1, Math.max(0, (t0 - t[k0]) / (t[k0 + 1] - t[k0]))) : 0)
   if (metric === 'min' || metric === 'max' || metric === 'pp') {
-    let lo = Infinity, hi = -Infinity
-    for (let k = k0; k < n; k++) { const v = at(k); if (v < lo) lo = v; if (v > hi) hi = v }
+    let lo = v0, hi = v0
+    for (let k = k0 + 1; k < n; k++) { const v = at(k); if (v < lo) lo = v; if (v > hi) hi = v }
     return metric === 'min' ? lo : metric === 'max' ? hi : hi - lo
   }
-  let acc = 0, span = 0
-  for (let k = k0; k < n - 1; k++) {
-    const a = Math.max(t[k], t0), b = t[k + 1]
-    if (b <= a) continue
-    const va = at(k), vb = at(k + 1)
-    acc += metric === 'mean' ? (va + vb) / 2 * (b - a) : (va * va + va * vb + vb * vb) / 3 * (b - a)
-    span += b - a
+  let acc = 0, span = 0, va = v0, a = t0
+  for (let k = k0 + 1; k < n; k++) {
+    const b = t[k], vb = at(k)
+    if (b > a) { acc += metric === 'mean' ? (va + vb) / 2 * (b - a) : (va * va + va * vb + vb * vb) / 3 * (b - a); span += b - a }
+    va = vb; a = b
   }
   if (!(span > 0)) return at(n - 1)
   return metric === 'mean' ? acc / span : Math.sqrt(acc / span)
 }
 
-export interface Eval { value: number; ok: boolean; status: number; run?: SimRun }
+/** gemeinsame Periode aller Wechselquellen und Taktschalter in s (undefined: keine, oder kein ganzzahliges Verhältnis) */
+export function periodOf(nl: SimNetlist): number | undefined {
+  const ps: number[] = []
+  for (const e of nl.elems) {
+    if (e.t === 'SW' && e.mode === 'pwm' && e.f > 0) ps.push(1 / e.f)
+    if (e.t !== 'V' && e.t !== 'I') continue
+    if (e.wave.kind === 'sin' && e.wave.f > 0 && e.wave.va !== 0) ps.push(1 / e.wave.f)
+    if (e.wave.kind === 'pulse' && e.wave.per > 0 && e.wave.v1 !== e.wave.v2) ps.push(e.wave.per)
+  }
+  if (!ps.length) return undefined
+  const T = Math.max(...ps)
+  return ps.every(p => Math.abs(T / p - Math.round(T / p)) < 1e-6 * (T / p)) ? T : undefined
+}
+/** Auswertefenster (Anteil vom Ende) auf ganze Perioden abrunden, mindestens eine: sonst hängen Mittel- und Effektivwert davon ab, wo die Rechnung aufhört */
+export function windowOf(nl: SimNetlist, tstop: number, window = 0.5): number {
+  const T = periodOf(nl)
+  if (!T || !(tstop >= T * (1 - 1e-9))) return window
+  return Math.min(1, Math.max(1, Math.floor(window * tstop / T + 1e-6)) * T / tstop)
+}
+
+/** Warum ein Lauf keinen verlässlichen Wert liefert (undefined = in Ordnung) */
+export function statusText(r: Pick<SimRun, 'status' | 'stats'>, nl?: SimNetlist): string | undefined {
+  const st = r.stats
+  switch (r.status) {
+    case 0: return undefined
+    case 1: return st[5] === 4 ? 'Das Netz ist nicht lösbar: ideale Quellen oder Spulen ohne Widerstand liegen parallel (Kurzschlussschleife).' : 'Der Gleichstrom-Arbeitspunkt hat nicht konvergiert.'
+    case 2: return st[3] > 0 ? !(st[9] > 0) ? 'Schon für den ersten Zeitschritt fand der Löser keine Lösung.' : `Ab ${(st[9] * 1000).toPrecision(4).replace('.', ',')} ms fand der Löser keine Lösung mehr; der Verlauf endet dort.` : `Gesteuerte Schalter fanden in ${st[7]} Schritt(en) keinen eindeutigen Zustand (pendeln um ihre Schwelle).`
+    case 3: return `Die Schrittgrenze wurde bei ${(st[9] * 1000).toPrecision(4).replace('.', ',')} ms erreicht (${Math.round(st[0])} Schritte), vor der Endzeit. Bis dahin ist der Verlauf richtig gerechnet, Mittelwerte und Endwerte gelten nur für diesen Teil. Abhilfe: Zeitbereich verkürzen; bei getakteten Schaltungen genügen meist 20 bis 50 Takte.`
+    default: { const c = nl ? checkNetlist(nl) : []; return `Eingaben unbrauchbar, nicht gerechnet${c.length ? ': ' + c.slice(0, 5).join('; ') + (c.length > 5 ? ` und ${c.length - 5} weitere` : '') : ''}.` }
+  }
+}
+
+/** value ist NaN, wenn der Lauf nicht sauber durchging (ok = false, why nennt den Grund) */
+export interface Eval { value: number; ok: boolean; status: number; why?: string; run?: SimRun }
 /** Optionen aus der Spezifikation */
 export function optionsOf(s: Spec): SimOptions { return { tstop: s.metric === 'dc' ? 0 : s.tstop ?? 0, ...s.opts } }
 
@@ -70,10 +107,11 @@ export function runCompiled(c: Compiled, opts: Float64Array, probes: Int32Array,
 /** Eine Auswertung rechnen */
 export function evaluate(nl: SimNetlist, s: Spec, c = compile(nl)): Eval {
   const sig = signalOf(nl, s.probe)
-  if (!sig) return { value: NaN, ok: false, status: -1 }
-  const r = runCompiled(c, packOptions(optionsOf(s)), Int32Array.of(sig.idx), !!s.ts)
-  const value = metricOf(r.t, r.data, 1, 0, s.metric, s.window, sig.sign)
-  return { value, ok: Number.isFinite(value) && r.status !== 1 && r.status !== 3, status: r.status, run: r }
+  if (!sig) return { value: NaN, ok: false, status: -1, why: 'Messort kommt im Simulationsnetz nicht vor.' }
+  const r = runCompiled(c, packOptions(optionsOf(s), c), Int32Array.of(sig.idx), !!s.ts)
+  const value = r.status === 0 ? metricOf(r.t, r.data, 1, 0, s.metric, windowOf(nl, s.tstop ?? 0, s.window), sig.sign) : NaN
+  const ok = r.status === 0 && Number.isFinite(value)
+  return { value, ok, status: r.status, run: r, ...(ok ? {} : { why: statusText(r, nl) ?? 'Das Ergebnis ist keine Zahl.' }) }
 }
 
 // ------------------------------------------------------------------ Monte-Carlo
@@ -86,7 +124,7 @@ export function mcSlots(nl: SimNetlist, c: Compiled, values: Record<string, stri
     const t = toleranceOf(e, values[e.ref] ?? '')
     const tol = tolOverride[e.ref] ?? t?.tol
     if (!tol || !(tol > 0)) return
-    const off = e.t === 'V' ? 1 : 0
+    const off = e.t === 'V' ? 1 : e.t === 'REG' && e.vref ? 11 : 0
     if (e.t === 'V' && e.wave.kind !== 'dc') return
     res.push({ ref: e.ref, idx: i, off, base: c.par[i * PW + off], tol, why: tolOverride[e.ref] !== undefined ? 'vorgegeben' : t!.why })
   })
@@ -111,6 +149,8 @@ export interface McResult {
   influence: { ref: string; tol: number; why: string; corr: number; share: number }[]
   assumptions: string[]
   engine: 'rust' | 'ts'
+  /** lo/hi: 1- und 99-%-Punkt der Verteilung */
+  basis?: Basis
 }
 
 const PCT = [1, 5, 25, 50, 75, 95, 99]
@@ -132,9 +172,11 @@ export function monteCarlo(nl: SimNetlist, spec: Spec, o: McOptions): McResult {
   if (!sig) throw new Error(spec.probe.kind === 'v' ? `Netz „${spec.probe.net}“ gibt es im Simulationsnetz nicht.` : `Bauteil „${spec.probe.ref}“ gibt es im Simulationsnetz nicht.`)
   const dist = o.dist ?? 'gauss', sigmaDiv = o.sigmaDiv ?? 3
   const slots = mcSlots(nl, c, o.values, o.tol, o.only)
-  const opts = packOptions(optionsOf(spec)), probes = Int32Array.of(sig.idx)
+  const opts = packOptions(optionsOf(spec), c), probes = Int32Array.of(sig.idx)
   const nomRun = runCompiled(c, opts, probes, !!spec.ts)
-  const nominal = metricOf(nomRun.t, nomRun.data, 1, 0, spec.metric, spec.window, sig.sign)
+  if (nomRun.status !== 0) throw new Error(`Der Nennfall lässt sich nicht rechnen, Monte-Carlo daher nicht möglich. ${statusText(nomRun, nl)}`)
+  const win = windowOf(nl, spec.tstop ?? 0, spec.window)
+  const nominal = metricOf(nomRun.t, nomRun.data, 1, 0, spec.metric, win, sig.sign)
   const rng = new Rng(o.seed)
   const par0 = c.par
   const values: number[] = []
@@ -153,8 +195,8 @@ export function monteCarlo(nl: SimNetlist, spec: Spec, o: McOptions): McResult {
       cc.par[s.idx * PW + s.off] = s.base * (1 + x)
     })
     const rr = runCompiled(cc, opts, probes, !!spec.ts)
-    const v = metricOf(rr.t, rr.data, 1, 0, spec.metric, spec.window, sig.sign)
-    if (!Number.isFinite(v) || rr.status === 1 || rr.status === 3) { failed++; continue }
+    const v = rr.status === 0 ? metricOf(rr.t, rr.data, 1, 0, spec.metric, win, sig.sign) : NaN
+    if (!Number.isFinite(v)) { failed++; continue }
     values.push(v); slots.forEach((_, k) => factors[k].push(f[k]))
     if (o.onProgress && r % 50 === 0) o.onProgress(r / o.runs)
   }
@@ -181,11 +223,13 @@ export function monteCarlo(nl: SimNetlist, spec: Spec, o: McOptions): McResult {
   for (const i of infl) i.share = tot > 0 ? i.share / tot : 0
   infl.sort((a, b) => b.share - a.share)
   const assumptions = [
+    ...(failed ? [`${failed} von ${o.runs} Läufen ohne Lösung: Sie fehlen in der Statistik, die Verteilung ist deshalb unvollständig.`] : []),
     dist === 'gauss' ? `Normalverteilt: das Toleranzband eines Bauteils gilt als ±${sigmaDiv}σ (Annahme; echte Fertigungsverteilungen sind meist enger oder abgeschnitten).` : 'Gleichverteilt über das ganze Toleranzband (pessimistisch).',
     'Bauteile streuen unabhängig voneinander; Temperatur, Alterung, Gleichspannungsabhängigkeit und Gehäusestörungen sind nicht enthalten.',
     ...[...new Set(slots.map(s => s.why))].filter(w => w.startsWith('geschätzt')).map(w => 'Toleranz ' + w)
   ]
-  return { spec, unit: unitOf(spec.probe), label: sig.label, nominal, runs: o.runs, failed, seed: o.seed, dist, sigmaDiv, stats, hist: { lo, hi, counts }, influence: infl, assumptions, engine: nomRun.engine }
+  return { spec, unit: unitOf(spec.probe), label: sig.label, nominal, runs: o.runs, failed, seed: o.seed, dist, sigmaDiv, stats, hist: { lo, hi, counts }, influence: infl, assumptions, engine: nomRun.engine,
+    basis: simBasis(nl, `Monte-Carlo mit ${values.length} Läufen über die Bauteiltoleranzen; je Lauf: ${spec.metric === 'dc' ? METHOD_DC : METHOD_TRAN}`, { lo: stats.p.p1, hi: stats.p.p99 }) }
 }
 
 // ------------------------------------------------------------------ Einzelfehler
@@ -200,20 +244,29 @@ export interface FaultOptions {
 export interface FaultRow {
   ref: string; fault: FaultKind; text: string
   value: number; delta: number; deltaRel: number
+  /** außerhalb des Sollbereichs; auch wahr, wenn der Fall nicht berechenbar ist (unknown) – er gilt nie als „in Ordnung“ */
   outside: boolean
-  /** Simulation lief nicht sauber durch (Konvergenz) – Wert mit Vorsicht */
+  /** kein Ergebnis (value ist NaN), Grund in note */
+  unknown?: boolean
   note?: string
 }
-export interface FaultResult { label: string; unit: string; nominal: number; lo: number; hi: number; rows: FaultRow[]; checked: number; skipped: string[]; engine: 'rust' | 'ts' }
+export interface FaultResult {
+  label: string; unit: string; nominal: number; lo: number; hi: number; rows: FaultRow[]
+  /** gerechnete Fälle insgesamt, davon ohne Ergebnis */
+  checked: number; unknown: number
+  skipped: string[]; engine: 'rust' | 'ts'; basis?: Basis
+}
 
 export function faultAnalysis(nl: SimNetlist, spec: Spec, o: FaultOptions = {}): FaultResult {
   const sig = signalOf(nl, spec.probe)
   if (!sig) throw new Error(spec.probe.kind === 'v' ? `Netz „${spec.probe.net}“ gibt es im Simulationsnetz nicht.` : `Bauteil „${spec.probe.ref}“ gibt es im Simulationsnetz nicht.`)
   const base = evaluate(nl, spec)
-  if (!base.ok) throw new Error('Der Normalfall ohne Fehler lässt sich nicht rechnen (keine Konvergenz) – Fehlerliste daher nicht möglich.')
+  if (!base.ok) throw new Error(`Der Normalfall ohne Fehler lässt sich nicht rechnen, Fehlerliste daher nicht möglich. ${base.why}`)
   const nominal = base.value
   const rel = o.rel ?? 0.05
-  const lo = o.min ?? (nominal - Math.abs(nominal) * rel), hi = o.max ?? (nominal + Math.abs(nominal) * rel)
+  // Bei einem Sollwert um 0 wäre das Band null breit und schon Rundungsrauschen ein Fehler: mindestens ±1 mV bzw. ±1 µA
+  const band = Math.max(Math.abs(nominal) * rel, unitOf(spec.probe) === 'V' ? 1e-3 : 1e-6)
+  const lo = o.min ?? nominal - band, hi = o.max ?? nominal + band
   const refs = [...new Set(nl.elems.filter(e => !e.meta?.aux && !e.ref.startsWith('Quelle ') && !e.ref.startsWith('Last ')).map(e => e.ref))].filter(r => !o.only || o.only.includes(r))
   const rows: FaultRow[] = [], skipped: string[] = []
   let k = 0
@@ -228,16 +281,18 @@ export function faultAnalysis(nl: SimNetlist, spec: Spec, o: FaultOptions = {}):
       const ev = evaluate(m, spec)
       const v = ev.value
       const delta = v - nominal
-      const out = !Number.isFinite(v) || v < lo || v > hi
+      const out = !ev.ok || v < lo || v > hi
       rows.push({
         ref, fault: kind, text: FAULT_TEXT[kind] + (kind === 'low' || kind === 'high' ? ` (${kind === 'low' ? '−' : '+'}${+(tol * 100).toPrecision(2)} %)` : ''),
         value: v, delta, deltaRel: nominal !== 0 ? delta / Math.abs(nominal) : NaN, outside: out,
-        ...(!ev.ok ? { note: 'keine saubere Konvergenz – Wert unsicher' } : {})
+        ...(!ev.ok ? { unknown: true, note: `nicht berechenbar: ${ev.why}` } : {})
       })
     }
     o.onProgress?.(++k / refs.length)
   }
-  rows.sort((a, b) => Math.abs(b.delta || 0) - Math.abs(a.delta || 0))
-  return { label: sig.label, unit: unitOf(spec.probe), nominal, lo, hi, rows, checked: rows.length, skipped, engine: base.run ? (base.run as SimRun & { engine: 'rust' | 'ts' }).engine : 'ts' }
+  // größte Abweichung zuerst, Fälle ohne Ergebnis ganz oben
+  const key = (r: FaultRow) => r.unknown ? Infinity : Math.abs(r.delta)
+  rows.sort((a, b) => key(a) === key(b) ? 0 : key(b) - key(a))
+  return { label: sig.label, unit: unitOf(spec.probe), nominal, lo, hi, rows, checked: rows.length, unknown: rows.filter(r => r.unknown).length, skipped, basis: simBasis(nl, `Einzelfehler nacheinander eingebaut und neu gerechnet; je Fall: ${spec.metric === 'dc' ? METHOD_DC : METHOD_TRAN}`, { lo, hi, limits: ['Je Bauteil werden Unterbrechung, Kurzschluss der Hauptanschlüsse (Drain–Source, Kollektor–Emitter, Eingang–Ausgang) und die Toleranzgrenzen geprüft. Kurzschlüsse zwischen benachbarten Pins, Mehrfachfehler und Folgeschäden durch Überlast sind nicht enthalten.', ...LIMITS] }), engine: base.run ? (base.run as SimRun & { engine: 'rust' | 'ts' }).engine : 'ts' }
 }
 

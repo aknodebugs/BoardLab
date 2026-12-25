@@ -4,7 +4,8 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
-import { TOPICS, topicById, searchTopics } from '../src/renderer/src/help/topics'
+import { REVIEW_BLIND } from '../src/core/review/blind'
+import { HELP_GROUPS, TOPICS, topicById, searchTopics } from '../src/renderer/src/help/topics'
 import { TOURS, tourById } from '../src/renderer/src/help/tours'
 
 const fail: string[] = []
@@ -16,6 +17,15 @@ for (const t of TOPICS) {
   if (t.tour && !tourById(t.tour)) fail.push(`${t.id}: Tutorial ${t.tour} fehlt`)
 }
 
+// PFLICHT: Themen, die erklären, woher Zahlen kommen, was geprüft wird und was nicht – sie dürfen nicht verloren gehen
+for (const id of ['head-bar', 'inputs', 'check-open', 'check-wiring', 'check-dfm', 'basis', 'accuracy', 'measure', 'bench-findings', 'firmware', 'losses', 'pin-names', 'blind-vias', 'sch-print', 'kicad-export', 'bom-fab', 'package-check', 'release-bundle', 'view-board', 'view-labels', 'case'])
+  if (!topicById(id)) fail.push(`Thema ${id} fehlt`)
+// Was die Entwurfsprüfung nicht sieht, steht vollständig in der Hilfe
+const openText = JSON.stringify(topicById('check-open')?.body)
+for (const b of REVIEW_BLIND) if (!openText.includes(JSON.stringify(b.text).slice(1, -1))) fail.push(`check-open: „${b.id}" fehlt`)
+// jedes Thema ist über einen Verweis, eine F1-Marke oder die Gruppenliste sinnvoll einsortiert; Gruppe muss es geben
+for (const t of TOPICS) if (!HELP_GROUPS.includes(t.group)) fail.push(`${t.id}: Gruppe „${t.group}" gibt es nicht`)
+
 // data-help in den Oberflächendateien (feste Werte und Werte in Ausdrücken)
 const dir = join(here, '..', 'src', 'renderer', 'src')
 const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? files(join(d, e.name)) : /\.tsx?$/.test(e.name) ? [join(d, e.name)] : [])
@@ -23,8 +33,20 @@ let marks = 0
 for (const f of files(dir)) {
   const src = readFileSync(f, 'utf8')
   for (const m of src.matchAll(/data-help="([^"<]+)"/g)) { marks++; if (!topicById(m[1])) fail.push(`${f}: data-help="${m[1]}" ohne Thema`) }
-  for (const m of src.matchAll(/data-help=\{([^}]+)\}/g)) for (const q of m[1].matchAll(/[?:]s*'([a-z-]+)'/g)) if (!topicById(q[1])) fail.push(`${f}: data-help → '${q[1]}' ohne Thema`)
+  for (const m of src.matchAll(/data-help=\{([^}]+)\}/g)) for (const q of m[1].matchAll(/[?:]\s*'([a-z0-9-]+)'/g)) if (!topicById(q[1])) fail.push(`${f}: data-help → '${q[1]}' ohne Thema`)
   for (const m of src.matchAll(/\[data-help="([^"]+)"\]/g)) if (!topicById(m[1])) fail.push(`${f}: Selektor auf ${m[1]} ohne Thema`)
+}
+// F1 öffnet an diesen Stellen das eigene Thema und nicht das allgemeine der Umgebung
+const at: [string, string][] = [
+  ['approvals.tsx', 'head-bar'], ['headBar.tsx', 'head-bar'], ['electricPanel.tsx', 'head-bar'], ['checkMarks.tsx', 'checks'], ['basisNote.tsx', 'basis'], ['lossFields.tsx', 'losses'],
+  ['bench/findings.tsx', 'bench-findings'], ['bench/workbench.tsx', 'bench-findings'], ['bench/workbench.tsx', 'circuit-sim'], ['bench/workbench.tsx', 'firmware'], ['bench/studies.tsx', 'circuit-sim'], ['measurePanel.tsx', 'firmware'],
+  ['schematicView.tsx', 'sch-print'], ['packageCheckPanel.tsx', 'package-check'], ['fabPanel.tsx', 'package-check'], ['fabPanel.tsx', 'release-bundle'], ['bomPanel.tsx', 'kicad-export'],
+  ['viewPanel.tsx', 'view-board'], ['viewPanel.tsx', 'view-labels'], ['finishPanel.tsx', 'view-board'], ['printPanel.tsx', 'view-labels'], ['dfmRows.tsx', 'check-dfm'], ['checksPanel.tsx', 'check-open']
+]
+for (const [f, id] of at) {
+  if (!topicById(id)) fail.push(`F1-Marke ${id}: Thema fehlt`)
+  const v = [...readFileSync(join(dir, f), 'utf8').matchAll(/data-help=("[^"]*"|\{[^}]*\})/g)].map(m => m[1])
+  if (!v.some(x => x === `"${id}"` || x.includes(`'${id}'`))) fail.push(`${f}: data-help für „${id}" fehlt`)
 }
 // Reiter → Thema (tabs.ts, context.ts)
 for (const f of ['tabs.ts', 'help/context.ts']) {
@@ -49,11 +71,33 @@ for (const t of TOPICS) for (const b of t.body) if ('shot' in b) {
   }
 }
 
+// ein Befehl (npm run help:shots) erneuert jedes Bild; was kein Thema zeigt, liegt auch nicht herum
+{
+  const used = new Set(TOPICS.flatMap(t => t.body.flatMap(b => 'shot' in b ? [b.shot] : []))), cjs = readFileSync(join(here, '..', 'tools', 'help-shots.cjs'), 'utf8')
+  for (const n of used) if (!cjs.includes(`\n  '${n}': \``)) fail.push(`tools/help-shots.cjs: Aufnahme für ${n} fehlt`)
+  for (const m of cjs.matchAll(/^  '([a-z0-9-]+)': `/gm)) if (!used.has(m[1])) fail.push(`tools/help-shots.cjs: Aufnahme ${m[1]} nutzt kein Thema`)
+  for (const d of [pub, join(here, '..', 'docs', 'img')]) {
+    const have = readdirSync(d).filter(f => f.endsWith('.jpg')).map(f => f.slice(0, -4))
+    for (const n of have) if (!used.has(n)) fail.push(`${d}: Bild ${n}.jpg nutzt kein Thema`)
+    for (const n of used) if (!have.includes(n)) fail.push(`${d}: Bild ${n}.jpg fehlt`)
+  }
+  for (const n of Object.keys(shots)) if (!used.has(n)) fail.push(`shots.json: ${n} nutzt kein Thema`)
+  // jede Markierung im Bild steht auch in der Legende
+  for (const t of TOPICS) for (const b of t.body) if ('shot' in b) for (const k of Object.keys(shots[b.shot]?.marks ?? {})) if (!b.marks || !(k in b.marks)) fail.push(`${t.id}: Bild ${b.shot} – Nummer ${k} steht nicht in der Legende`)
+}
+
 // Tutorials: Schritte vollständig, Ziele beschrieben
 for (const tour of TOURS) {
   if (!tour.steps.length) fail.push(`Tutorial ${tour.id} ohne Schritte`)
   tour.steps.forEach((s, i) => { if (!s.info && !s.find) fail.push(`Tutorial ${tour.id}, Schritt ${i + 1}: verlangt einen Klick, zeigt aber auf nichts`) })
 }
+
+// Ziele der Tutorials: Klassen in den Selektoren muss es in der Oberfläche geben (sonst zeigt der Rahmen ins Leere)
+const ui = files(dir).filter(f => !/[\\/]help[\\/]/.test(f)).map(f => readFileSync(f, 'utf8')).join('\n')
+for (const m of readFileSync(join(dir, 'help', 'tours.ts'), 'utf8').matchAll(/(?:sel|section)\('([^']+)'\)/g))
+  for (const c of m[1].matchAll(/\.([a-z][\w-]*)/g)) if (!new RegExp(`[\"'\`\\s]${c[1]}[\"'\`\\s$]`).test(ui)) fail.push(`Tutorials: Klasse .${c[1]} gibt es in der Oberfläche nicht mehr`)
+// „übernommen" steht schon im Hinweistext der Änderungsliste: Der Schritt darf erst nach dem Übernehmen als erledigt gelten
+if (/asideHas\(\/übernommen\/\)/.test(readFileSync(join(dir, 'help', 'tours.ts'), 'utf8'))) fail.push('Tutorial design: „übernommen" trifft schon den Hinweistext')
 
 // Suche
 if (searchTopics('leiterbahn breite')[0]?.id.startsWith('layout') !== true) fail.push('Suche „leiterbahn breite" findet kein Layout-Thema zuerst')

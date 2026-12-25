@@ -11,3 +11,6 @@ release/
 *.tmp
 
 tools/.msys*
+
+# Probeskripte (enthalten Pfade des eigenen Rechners)
+tools/_*

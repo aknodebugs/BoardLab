@@ -1,6 +1,7 @@
-// Automatische Sicherung im Browser: darf der 3D-Modellbibliothek nicht in die Quere kommen.
+// Automatische Sicherung: im Browser darf sie der 3D-Modellbibliothek nicht in die Quere kommen, auf der Platte muss sie
+// Abbrüche und gleichzeitige Aufträge überstehen.
 //   npx tsx tests/backup.ts
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
@@ -19,8 +20,6 @@ ok(backupDb.length === 1 && modelDb.length >= 1 && !modelDb.includes(backupDb[0]
 const b = { ...emptyBoard('Sicherungstest'), edited: true }
 const back = loadProject(saveProject(b))
 ok(back.name === 'Sicherungstest' && back.copperLayers.join() === b.copperLayers.join() && back.edited === true, 'der gesicherte Text ist ein vollständiges Projekt und lässt sich wieder öffnen')
-const store = src('main/backupStore.ts')
-ok(/rename\(tmp, join\(dir, f \+ '\.boardlab'\)\)/.test(store), 'Desktop: erst vollständig schreiben, dann umbenennen – nie eine halbe Sicherung')
 
 console.log('Tutorial: eigener Platz für das geparkte Projekt')
 {
@@ -36,11 +35,34 @@ console.log('Tutorial: eigener Platz für das geparkte Projekt')
     ok(slotOf(undefined) === 'last' && slotOf('x') === 'last' && slotOf('parked') === 'parked', 'unbekannter Platz → „last“ (ältere Aufrufe ohne Platz)')
     await clearBackup(dir, 'parked')
     ok((await readBackup(dir, 'parked')) === null, 'geparktes Projekt lässt sich einzeln löschen')
+
+    console.log('Sicherung auf der Platte: Reihenfolge und Abbrüche')
+    const big = (c: string) => c.repeat(3_000_000), file = (n: string) => join(dir, n)
+    void writeBackup(dir, 'last', 'Netzteil', big('a')); void writeBackup(dir, 'last', 'Netzteil', big('b'))
+    const done = clearBackup(dir, 'last'), after = readBackup(dir, 'last')
+    ok((await after) === null && (await done, !readdirSync(dir).some(n => n.startsWith('stand'))), 'Löschen (Projekt gespeichert) überholt laufende Sicherungen nicht: danach ist keine mehr da')
+    const both = await Promise.all([writeBackup(dir, 'last', 'Netzteil', big('c')), writeBackup(dir, 'last', 'Netzteil', big('d')), readBackup(dir, 'last')])
+    ok(both[2]?.text === big('d'), 'zwei Sicherungen zugleich: die letzte steht vollständig da')
+    // Fassungen bis 0.7.3 schrieben beide über dieselbe stand.tmp – ein Hindernis dort darf nicht mehr stören
+    mkdirSync(file('stand.tmp'))
+    await writeBackup(dir, 'last', 'Netzteil', 'STAND')
+    ok((await readBackup(dir, 'last'))?.text === 'STAND' && !readdirSync(dir).some(n => /\.\d+\.\d+\.tmp$/.test(n)), 'eigene Zwischendatei je Schreibvorgang, keine bleibt liegen')
+    rmSync(file('stand.tmp'), { recursive: true }); writeFileSync(file('stand.tmp'), 'Rest einer älteren Fassung')
+    for (const [text, what] of [['', 'leer'], ['{"name":"Netz', 'abgeschnitten'], ['null', 'ohne Inhalt'], [null, 'fehlt']] as const) {
+      if (text === null) rmSync(file('stand.json')); else writeFileSync(file('stand.json'), text)
+      const r = await readBackup(dir, 'last')
+      ok(r?.text === 'STAND' && r.name === 'Unbenanntes Projekt' && Math.abs(Date.now() - r.time) < 60000, `Angaben zur Sicherung ${what}: der Stand selbst kommt trotzdem zurück`)
+    }
+    await clearBackup(dir, 'last')
+    ok(!readdirSync(dir).length, 'Löschen räumt alles auf, auch die Zwischendatei älterer Fassungen')
+    writeFileSync(file('stand.json'), '{"name":"Alt","time":1}')
+    ok((await readBackup(dir, 'last')) === null && (writeFileSync(file('stand.boardlab'), ''), (await readBackup(dir, 'last')) === null), 'nur die Angaben oder ein leerer Stand: keine Sicherung')
+    ok(await writeBackup(join(file('stand.json'), 'unmöglich'), 'last', 'x', 'y').then(() => false, () => true) && await writeBackup(dir, 'last', 'Neu', 'GUT').then(() => true, () => false), 'ein Fehler wird gemeldet und hält die nächsten Aufträge nicht auf')
   } finally { await rm(dir, { recursive: true, force: true }) }
   const app = src('renderer/src/App.tsx')
-  ok(/backupWrite\(own\.name, saveProject\(own\), 'parked'\)/.test(app), 'Tutorial-Start sichert das ungespeicherte Projekt in den Platz „parked“')
+  ok(/backupWrite\(own\.name, projectText\(own\), 'parked'\)/.test(app), 'Tutorial-Start sichert das ungespeicherte Projekt in den Platz „parked“')
   ok(/const backupDirty = dirty && !onTourDemo/.test(app) && /dirtyBoard\.current = backupDirty \?/.test(app), 'während des Tutorials sichert die Auto-Sicherung die Demo nicht')
-  ok(/st\?\.parked\) void backupWrite\(st\.board\.name, saveProject\(st\.board\), 'parked'\)/.test(app) && /st\?\.parked\) await backupWriteStrict\(st\.board\.name, saveProject\(st\.board\), 'parked'\)/.test(app), 'Schließen und Update-Neustart sichern das geparkte Projekt')
+  ok(/st\?\.parked\) void backupWrite\(st\.board\.name, projectText\(st\.board\), 'parked'\)/.test(app) && /st\?\.parked\) await backupWriteStrict\(st\.board\.name, projectText\(st\.board\), 'parked'\)/.test(app), 'Schließen und Update-Neustart sichern das geparkte Projekt')
   ok(/backupRead\('parked'\)\.then\(setParked\)/.test(app) && /onClick=\{restoreParked\}/.test(app), 'der nächste Start bietet das geparkte Projekt zum Wiederherstellen an')
   ok(/else void backupClear\(\)\r?\n/.test(app), 'Speichern löscht nur „last“ (backupClear ohne Platz)')
   const plat = src('renderer/src/platform.ts')

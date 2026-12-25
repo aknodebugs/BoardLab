@@ -1,0 +1,72 @@
+/* Schritt „EMV" (emcPanel.tsx): Zahlen rechtsbündig, Befunde als aufklappbare Zeilen */
+.emcp button.run { margin-top: 0; }
+.emcp .advice { margin-bottom: 10px; }
+.emcsum { display: grid; grid-template-columns: repeat(4, 1fr); margin: 12px 0; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--panel2); }
+.emcsum > div { padding: 8px 4px; text-align: center; border-left: 1px solid var(--line-soft); }
+.emcsum > div:first-child { border-left: 0; }
+.emcsum b { display: block; font-size: 18px; line-height: 1.2; font-variant-numeric: tabular-nums; color: var(--dim); }
+.emcsum .error b { color: var(--error); } .emcsum .warn b { color: var(--warn); } .emcsum .info b { color: var(--info); } .emcsum .open b { color: var(--text); }
+.emcsum span { font-size: 11.5px; color: var(--dim); }
+
+.emcfind { display: flex; flex-direction: column; gap: 6px; }
+.emcfind .finding { padding: 0; }
+.emcfind summary, .emcfold > summary { display: grid; grid-template-columns: 5px minmax(0, 1fr) auto; gap: 0 9px; align-items: start; cursor: pointer; list-style: none; border-radius: var(--r-m); }
+.emcfind summary { padding: 8px 10px; font-size: 12.5px; line-height: 1.4; }
+.emcfind summary::-webkit-details-marker, .emcfold > summary::-webkit-details-marker { display: none; }
+.emcfind summary:hover, .emcfold > summary:hover { background: var(--hover); }
+.emcfind summary:focus-visible, .emcfold > summary:focus-visible, .emctbl tr:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.emcfind summary b { font-weight: 600; overflow-wrap: anywhere; }
+.emcfind summary .chip { margin: 0; }
+.emcfind p { margin: 0; padding: 0 10px 8px 24px; overflow-wrap: anywhere; }
+.emcfind button.link { padding: 0 10px 9px 24px; font-size: 12px; }
+.emcfind details[open] > summary .bntri, .emcfold[open] > summary .bntri { transform: rotate(90deg); }
+.emcfind .where { font-size: 11.5px; color: var(--dim); }
+.emcfold { margin: 8px 0 0; }
+.emcfold > summary { padding: 6px 10px; font-size: 12.5px; }
+.emcfold > summary b { font-weight: 500; }
+.emcfold > summary span { color: var(--dim); font-variant-numeric: tabular-nums; }
+.emcfold[open] { padding-bottom: 4px; }
+.emcwhy { margin: 2px 0 6px; padding: 0 10px 0 24px; list-style: none; font-size: 12px; line-height: 1.45; color: var(--dim); }
+.emcwhy li { margin: 5px 0; }
+.emcwhy b { display: block; color: var(--text); font-weight: 600; }
+
+.emcleg { display: flex; flex-direction: column; gap: 5px; font-size: 12px; line-height: 1.35; }
+.emcleg > div { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 0 9px; align-items: center; }
+/* dunkler Grund wie im Bild, in beiden Themen: Die Farben gelten für das Bild, nicht für die Seitenleiste */
+.emcleg svg { width: 34px; height: 16px; border-radius: 3px; background: #0b0e14; }
+
+.emcmark { width: 16px; height: 16px; margin-right: 6px; border-radius: 3px; background: #0b0e14; vertical-align: -3px; }
+
+.emckv { display: flex; flex-direction: column; gap: 8px; }
+.emckv > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px; align-items: baseline; }
+.emckv b { font-size: 14px; font-variant-numeric: tabular-nums; text-align: right; }
+.emckv b.warn { color: var(--warn); } .emckv b.error { color: var(--error); }
+.emckv small { grid-column: 1 / -1; font-size: 11.5px; line-height: 1.4; color: var(--dim); }
+
+.emchead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 16px 0 4px; min-height: 28px; }
+aside .emchead h3 { margin: 0; padding: 0; border: 0; text-transform: none; letter-spacing: 0; font-size: 12.5px; color: var(--text); }
+.emchead input.search { flex: 0 1 150px; width: auto; min-width: 90px; padding: 4px 8px; font-size: 12px; }
+.emctbl { font-size: 12.5px; }
+.emctbl .r { text-align: right; white-space: nowrap; }
+.emctbl .r .sub { white-space: normal; word-break: normal; }
+.emctbl .way { white-space: nowrap; }
+.emctbl td.r .chip { margin-left: 0; }
+.tbl.emctbl th, .tbl.emctbl td { padding-inline: 4px; }
+.emctbl th { vertical-align: bottom; line-height: 1.3; }
+.emctbl th small { display: block; font-size: 11px; color: var(--dim); font-weight: 400; }
+.emctbl .brk { overflow-wrap: anywhere; }
+.emctbl .sub { word-break: normal; overflow-wrap: anywhere; line-height: 1.35; }
+.emctbl .sub.parts { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.emctbl .r .sub.parts { justify-content: flex-end; }
+.emctbl .sub.parts span { overflow-wrap: anywhere; }
+.emctbl .sub.parts span:last-child, .emctbl .r .sub.parts span { white-space: nowrap; }
+.emctbl tfoot td { border-bottom: 0; padding-top: 2px; }
+.emctbl tfoot button.link { font-size: 12px; padding: 4px 0; }
+.emcp .none { color: var(--dim); font-style: italic; }
+
+.emcem .num input { width: 88px; }
+.emcem .num em { width: 30px; }
+.emcloop { margin: 8px 0; }
+.emcloop ul.do { margin: 6px 0; padding-left: 16px; font-size: 12.5px; line-height: 1.45; }
+.emcloop p.sub { font-size: 11.5px; }
+.emcloop .row { margin: 8px 0 4px; }

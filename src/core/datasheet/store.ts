@@ -76,7 +76,9 @@ function row(v: unknown): DsRow | undefined {
   if (!isObj(v) || typeof v.unit !== 'string' || typeof v.name !== 'string') return undefined
   const r: DsRow = { ...fund(v), name: v.name.slice(0, 160), unit: v.unit.slice(0, 12), kind: KINDS.includes(v.kind as string) ? v.kind as DsRow['kind'] : 'sonst' }
   for (const k of ['min', 'typ', 'max'] as const) { const n = num(v[k]); if (n !== undefined) r[k] = n }
-  if (r.min === undefined && r.typ === undefined && r.max === undefined) return undefined
+  const rl = isObj(v.rel) && typeof v.rel.pin === 'string' && num(v.rel.add) !== undefined ? { pin: v.rel.pin.slice(0, 24), add: num(v.rel.add)! } : undefined
+  if (rl) r.rel = rl
+  if (r.min === undefined && r.typ === undefined && r.max === undefined && !rl) return undefined
   const sy = str(v.symbol, 24), gr = str(v.group, 80), no = str(v.note, 200)
   if (sy) r.symbol = sy; if (gr) r.group = gr; if (no) r.note = no
   return r

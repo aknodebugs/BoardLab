@@ -3,7 +3,7 @@
 // mit freiem Hof ohne Kupfer und Druck. Wie bei Prüfpunkten: nur auf der Platine, nicht in den Bestückungsdaten.
 // Ob ein Fertiger Passermarken verlangt, hängt vom Auftrag ab – die Werte hier sind vorsichtig gewählt.
 import type { Board, Footprint, Graphic, Side, Vec2 } from '../model'
-import { isFiducial } from '../model'
+import { isFiducial, isPin } from '../model'
 import { flipFootprint, nextRef, placeFootprint } from './edit'
 import { spotChecker } from './freeSpot'
 import { cplParts } from '../export/jlc'
@@ -41,9 +41,10 @@ export interface FidNeed {
 
 /** Kleinster Mittenabstand zweier SMD-Pads eines Bauteils. */
 function padPitch(f: Footprint): number {
-  const pads = f.pads.filter(p => p.type === 'smd')
+  const pads = f.pads.filter(p => p.type === 'smd' && isPin(p))
   let best = Infinity
-  for (let a = 0; a < pads.length; a++) for (let b = a + 1; b < pads.length; b++) best = Math.min(best, Math.hypot(pads[a].at.x - pads[b].at.x, pads[a].at.y - pads[b].at.y))
+  // USB-C-Buchsen führen zwei Kontakte auf dasselbe Pad: Deckungsgleiche Pads sind kein Rastermaß
+  for (let a = 0; a < pads.length; a++) for (let b = a + 1; b < pads.length; b++) { const d = Math.hypot(pads[a].at.x - pads[b].at.x, pads[a].at.y - pads[b].at.y); if (d > 0.1) best = Math.min(best, d) }
   return best
 }
 

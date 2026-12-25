@@ -76,8 +76,9 @@ export function genFootprint(s: FpSpec): Footprint {
   rect('F.Fab', bx, by, bw, bh, 0.1)
   const ex0 = Math.min(x0, bx) - 0.25, ey0 = Math.min(y0, by) - 0.25, ex1 = Math.max(x1, bx + bw) + 0.25, ey1 = Math.max(y1, by + bh) + 0.25
   rect('F.CrtYd', ex0, ey0, ex1 - ex0, ey1 - ey0, 0.05)
-  // Bestückungsdruck: Körperkanten, aber nur dort, wo kein Pad in der Nähe liegt
-  const clear = 0.25, lw = 0.15
+  // Bestückungsdruck: Körperkanten, aber nur dort, wo kein Pad in der Nähe liegt. Gemessen wird bis zur Öffnung im Lötstopp:
+  // 0,15 mm Abstand (Fertiger) + 0,05 mm Öffnung um das Pad + halbe Strichbreite, dazu etwas Luft
+  const clear = 0.3, lw = 0.15
   const free = (a: Vec2, b: Vec2) => !sp.some(p => Math.max(a.x, b.x) > p.x - p.w / 2 - clear && Math.min(a.x, b.x) < p.x + p.w / 2 + clear && Math.max(a.y, b.y) > p.y - p.h / 2 - clear && Math.min(a.y, b.y) < p.y + p.h / 2 + clear)
   const edge = (a: Vec2, b: Vec2) => {
     // in kurze Stücke teilen und die freien wieder zusammenfassen

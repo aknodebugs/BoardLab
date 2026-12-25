@@ -1,18 +1,23 @@
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron'
-import { readFile } from 'node:fs/promises'
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, session, shell } from 'electron'
 import { writeAtomic } from './atomic'
 import { clearBackup, readBackup, slotOf, writeBackup } from './backupStore'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { homedir, hostname, userInfo } from 'node:os'
-import { basename, dirname, join, normalize, resolve, sep } from 'node:path'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { datasheetFile, defaultSettingsFile, handleExt } from '../net/ext'
+import { datasheetFile, handleExt, type ExtCtx } from '../net/ext'
+import { fileIn } from '../net/incoming'
+import { defaultSettingsFile, readSettings, updateSettings } from '../net/settings'
 import { setupAssistant } from './assistant'
+import { setupClaude } from './claudeIpc'
 import { setupUpdater } from './update'
 import { findGrundbibliothek, isGrundbibliothek, libraryDataDir } from '../net/grundbibliothek'
 import { setAppLibraryDir } from '../mcp/session'
-import { eprj3Board } from '../mcp/eprj3'
+import { readBoardFile as readBoard } from '../mcp/boardFile'
+import { BOARD_EXTENSIONS } from '../core/importBoard'
 import { LOCK_REFRESH, acquireLock, foreignLock, refreshLock, releaseLock, releaseLockSync, type LockInfo, type LockOwner } from './lock'
+import { fileContent, fileKey, knownMate, rememberMate } from './userFiles'
+import { readNearModel } from './nearModels'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const rendererDir = join(here, '../renderer')
@@ -20,11 +25,8 @@ const rendererDir = join(here, '../renderer')
 // auch der MCP-Server. Abgeleitete Fassungen wie die Update-Testvariante bekommen eigene Einstellungen, damit sie nie
 // den Bibliotheksordner oder die DigiKey-Zugangsdaten der echten Anwendung lesen oder überschreiben.
 const settingsFile = /^boardlab$/i.test(app.getName()) ? defaultSettingsFile() : join(app.getPath('userData'), 'settings.json')
-const readSettings = (): Record<string, unknown> => { try { return JSON.parse(readFileSync(settingsFile, 'utf8').replace(/^\uFEFF/, '')) } catch { return {} } }
 const hasLibrary = (dir: string) => existsSync(join(dir, 'index', 'footprints.json'))
-const rememberLibrary = (dir: string) => {
-  try { mkdirSync(dirname(settingsFile), { recursive: true }); writeFileSync(settingsFile, JSON.stringify({ ...readSettings(), libraryDir: dir }, null, 2)) } catch { /* nur Komfort */ }
-}
+const rememberLibrary = (dir: string) => { try { updateSettings(settingsFile, s => { s.libraryDir = dir }) } catch { /* nur Komfort */ } }
 /**
  * Bauteilbibliothek (KiCad-Footprints, -Symbole, -3D-Modelle, Suchindex). Reihenfolge: BOARDLAB_LIB, der in den
  * Einstellungen gemerkte Ordner, dann „BoardLab-Bibliothek" neben dem Projekt, neben dem Programm oder unter Dokumente.
@@ -34,7 +36,7 @@ const rememberLibrary = (dir: string) => {
  */
 function findLibrary(): string {
   if (process.env.BOARDLAB_LIB) return resolve(process.env.BOARDLAB_LIB)
-  const saved = typeof readSettings().libraryDir === 'string' ? readSettings().libraryDir as string : ''
+  const { libraryDir: set } = readSettings(settingsFile), saved = typeof set === 'string' ? set : ''
   const usual = [join(here, '../../..'), dirname(process.execPath), join(homedir(), 'Documents')].map(d => join(d, 'BoardLab-Bibliothek'))
   const found = [saved, ...usual].find(d => d && hasLibrary(d))
   if (found && found !== saved) rememberLibrary(resolve(found))
@@ -59,8 +61,10 @@ useLibrary(libraryDir)
 // weitere Dateien nachladen (z. B. den STEP-Leser als WebAssembly).
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }])
 
+const isBoardName = (p: string) => new RegExp(`\\.(${BOARD_EXTENSIONS.join('|')})$`, 'i').test(p)
+const boardFilter: Electron.FileFilter = { name: 'Platinen (KiCad, Altium, EAGLE, Fusion, EasyEDA, PADS, P-CAD, BoardLab)', extensions: BOARD_EXTENSIONS }
 /** Datei, die beim Start mitgegeben wurde (Doppelklick / „Öffnen mit" / Kommandozeile). */
-const initialFile = process.argv.slice(1).find(a => /\.(kicad_pcb|pcbdoc|boardlab|epro2?|epru|eprj[23]?|epcb2|json)$/i.test(a) && existsSync(a))
+const initialFile = process.argv.slice(1).find(a => isBoardName(a) && existsSync(a))
 
 let mainWin: BrowserWindow | null = null
 function createWindow() {
@@ -70,13 +74,12 @@ function createWindow() {
     webPreferences: { preload: join(here, '../preload/index.cjs'), contextIsolation: true, sandbox: true }
   })
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' } })
+  // Dieses Fenster zeigt nur die eigene Oberfläche: Eine andere Seite darin bekäme die Schnittstelle aus dem Preload
+  win.webContents.on('will-navigate', e => { if (!e.url.startsWith(process.env.ELECTRON_RENDERER_URL || 'app://boardlab/')) e.preventDefault() })
   win.on('closed', () => { if (mainWin === win) { mainWin = null; attachedFile = null; unlockProjectSync() } })
   if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else win.loadURL('app://boardlab/index.html')
 }
-
-// .eprj3 (EasyEDA-Pro-Ordnerprojekt): Platine aus dem Unterordner pcb lesen, Name und Pfad bleiben die der .eprj3
-const readBoard = async (path: string) => ({ name: basename(path), path, bytes: eprj3Board(path)?.bytes ?? new Uint8Array(await readFile(path)) })
 
 // Dialoge hängen am Hauptfenster (modal): Solange einer offen ist, lässt sich das Fenster nicht bedienen – sonst könnte
 // z. B. während „Speichern unter …" ein anderes Projekt geöffnet werden.
@@ -86,29 +89,44 @@ const saveDialog = (o: Electron.SaveDialogOptions) => mainWin ? dialog.showSaveD
 ipcMain.handle('board:open', async () => {
   const r = await openDialog({
     title: 'Platine öffnen',
-    filters: [{ name: 'Platinen (KiCad, Altium, EasyEDA, BoardLab)', extensions: ['kicad_pcb', 'PcbDoc', 'epro2', 'epro', 'epru', 'eprj', 'eprj2', 'eprj3', 'epcb2', 'json', 'zip', 'boardlab'] }, { name: 'Alle Dateien', extensions: ['*'] }],
+    filters: [boardFilter, { name: 'Alle Dateien', extensions: ['*'] }],
     properties: ['openFile']
   })
   if (r.canceled || !r.filePaths[0]) return null
   const b = await readBoard(r.filePaths[0])
-  rememberProject(b.path)
+  rememberProject(b.path); openedBoards.add(fileKey(b.path))
   return b
 })
-// Gegenplatine für die Steckverbinder-Prüfung: nur lesen, kein Projektwechsel; Lesen per Pfad nur für Platinendateien
-const BOARD_FILE = /\.(kicad_pcb|pcbdoc|epro2?|epru|eprj|eprj2|eprj3|epcb2|json|zip|boardlab)$/i
+/**
+ * Platinen, die der Nutzer selbst geöffnet hat (Dialog, Startdatei, ins Fenster gezogen): Nur neben ihnen sucht BoardLab die
+ * 3D-Modelle, auf die sie verweisen (nearModels.ts).
+ */
+const openedBoards = new Set<string>()
+ipcMain.handle('board:model', (_e, board: unknown, rel: unknown) => typeof board === 'string' && openedBoards.has(fileKey(board)) ? readNearModel(board, rel) : null)
+/** Der Pfad kommt aus dem Preload zu einer Datei, die der Nutzer wirklich hineingezogen hat – die Oberfläche kann keinen nennen. */
+ipcMain.handle('board:dropped', (_e, path: unknown) => {
+  if (typeof path !== 'string' || !isBoardName(path) || !existsSync(path)) return null
+  openedBoards.add(fileKey(path))
+  return path
+})
+/** Hineingezogene Platine lesen wie aus dem Dialog, also samt den Dateien daneben; nur Pfade, die board:dropped angenommen hat */
+ipcMain.handle('board:readDropped', async (_e, path: unknown) => typeof path === 'string' && openedBoards.has(fileKey(path)) && isBoardName(path) ? readBoard(path) : null)
+// Gegenplatine für die Steckverbinder-Prüfung: nur lesen, kein Projektwechsel; per Pfad nur, was hier schon gewählt wurde
 ipcMain.handle('board:pick', async () => {
   const r = await openDialog({
     title: 'Gegenplatine wählen',
-    filters: [{ name: 'Platinen (KiCad, Altium, EasyEDA, BoardLab)', extensions: ['kicad_pcb', 'PcbDoc', 'epro2', 'epro', 'epru', 'eprj', 'eprj2', 'eprj3', 'epcb2', 'json', 'zip', 'boardlab'] }],
+    filters: [boardFilter],
     properties: ['openFile']
   })
-  return r.canceled || !r.filePaths[0] ? null : readBoard(r.filePaths[0])
+  if (r.canceled || !r.filePaths[0]) return null
+  try { rememberMate(settingsFile, r.filePaths[0]) } catch { /* dann beim nächsten Öffnen neu wählen */ }
+  return readBoard(r.filePaths[0])
 })
-ipcMain.handle('board:read', async (_e, path: unknown) => typeof path === 'string' && BOARD_FILE.test(path) && existsSync(path) ? readBoard(path) : null)
+ipcMain.handle('board:read', async (_e, path: unknown) => knownMate(settingsFile, path) && existsSync(path) ? readBoard(path) : null)
 ipcMain.handle('board:initial', async () => {
   if (!initialFile) return null
   const b = await readBoard(initialFile)
-  rememberProject(b.path)
+  rememberProject(b.path); openedBoards.add(fileKey(b.path))
   return b
 })
 
@@ -118,7 +136,6 @@ ipcMain.handle('board:initial', async () => {
  * Öffnen-Dialog, der Startdatei oder dem Speichern-Dialog. Ein beliebiger Pfad aus der Oberfläche wird abgelehnt.
  */
 const projectFiles = new Set<string>()
-const fileKey = (p: string) => { const r = resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r }
 const rememberProject = (p: string) => { if (/\.boardlab$/i.test(p)) projectFiles.add(fileKey(p)) }
 const knownProject = (p: unknown): p is string => typeof p === 'string' && projectFiles.has(fileKey(p))
 let owner: LockOwner | null = null
@@ -247,7 +264,21 @@ ipcMain.handle('project:saveAs', async (_e, name: string, content: string) => {
 })
 
 // Online-Zwischenspeicher, Datenblätter, eigene Bauteile: bei der Grundbibliothek nicht in den Programmordner (Update ersetzt ihn)
-const extCtx = { libDir: libraryDataDir(libraryDir, settingsFile), settingsFile }
+const extCtx: ExtCtx = {
+  libDir: libraryDataDir(libraryDir, settingsFile), settingsFile,
+  // erst nach dem Start verfügbar, darum bei jeder Anfrage neu
+  get safe() {
+    return safeStorage.isEncryptionAvailable() ? { seal: (t: string) => safeStorage.encryptString(t).toString('base64'), open: (t: string) => safeStorage.decryptString(Buffer.from(t, 'base64')) } : undefined
+  },
+  // Den Pfad schickt die Oberfläche – starten darf BoardLab das Programm erst nach dieser Rückfrage
+  confirmProgram: async path => {
+    const opts = {
+      type: 'question' as const, title: 'Autorouter eintragen', buttons: ['Verwenden', 'Abbrechen'], defaultId: 1, cancelId: 1, noLink: true,
+      message: 'Dieses Programm als Autorouter verwenden?', detail: `${path}\n\nBoardLab startet es bei jedem Autorouting mit Freerouting. Nur bestätigen, wenn du es selbst heruntergeladen und ausgewählt hast.`
+    }
+    return (await (mainWin ? dialog.showMessageBox(mainWin, opts) : dialog.showMessageBox(opts))).response === 0
+  }
+}
 const libraryInfo = () => ({ dir: libraryDir, found: hasLibrary(libraryDir), grund: isGrundbibliothek(libraryDir) })
 ipcMain.handle('library:info', libraryInfo)
 /** Bibliotheksordner auswählen; gilt sofort und wird in den Einstellungen gemerkt. */
@@ -266,19 +297,46 @@ ipcMain.handle('datasheet:open', async (_e, code: string) => {
 })
 
 ipcMain.handle('file:save', async (_e, name: string, content: string, isDataUrl: boolean) => {
-  const r = await saveDialog({ title: 'Speichern', defaultPath: name })
+  const r = await saveDialog({ title: 'Speichern', defaultPath: String(name) })
   if (r.canceled || !r.filePath) return false
-  await writeAtomic(r.filePath, isDataUrl ? Buffer.from(content.split(',')[1], 'base64') : '﻿' + content)
+  await writeAtomic(r.filePath, fileContent(extname(r.filePath) ? r.filePath : String(name), String(content), !!isDataUrl))
   return true
 })
-// Bericht (eigenständige HTML-Seite) als PDF: in einem unsichtbaren Fenster ohne Skripte laden und drucken lassen
+/**
+ * KiCad-Platine und Projektdatei zusammen speichern: ein Dialog, derselbe Ordner und Name – nur dann liest KiCad die
+ * Entwurfsregeln mit. Eine vorhandene Projektdatei nennt der Dialog nicht, darum die eigene Frage. null = abgebrochen.
+ */
+ipcMain.handle('file:saveKicad', async (_e, name: unknown, pcb: unknown, project: unknown) => {
+  const r = await saveDialog({ title: 'Als KiCad-Platine speichern', defaultPath: String(name).replace(/\.kicad_pcb$/i, '') + '.kicad_pcb', filters: [{ name: 'KiCad-Platine', extensions: ['kicad_pcb'] }] })
+  if (r.canceled || !r.filePath) return null
+  const file = /\.kicad_pcb$/i.test(r.filePath) ? r.filePath : r.filePath + '.kicad_pcb', pro = file.replace(/\.kicad_pcb$/i, '.kicad_pro')
+  if (file !== r.filePath && existsSync(file)) throw new Error(`„${basename(file)}" gibt es dort schon. Bitte die Datei im Dialog auswählen oder einen anderen Namen nehmen.`)
+  let both = true
+  if (existsSync(pro)) {
+    const q: Electron.MessageBoxOptions = {
+      type: 'question', title: 'BoardLab', buttons: ['Projektdatei ersetzen', 'Nur die Platine speichern', 'Abbrechen'], defaultId: 1, cancelId: 2, noLink: true,
+      message: `„${basename(pro)}" gibt es in diesem Ordner schon.`,
+      detail: 'Darin stehen Entwurfsregeln und Netzklassen, aber auch eigene Einstellungen aus KiCad (z. B. Bibliotheken des Projekts). Beim Ersetzen gehen diese verloren.'
+    }
+    const a = (mainWin ? await dialog.showMessageBox(mainWin, q) : await dialog.showMessageBox(q)).response
+    if (a === 2) return null
+    both = a === 0
+  }
+  await writeAtomic(file, String(pcb))
+  if (both) await writeAtomic(pro, String(project))
+  return { name: basename(file), project: both }
+})
+// Bericht (eigenständige HTML-Seite) als PDF: in einem unsichtbaren Fenster ohne Skripte und ohne Netz (Bilder, Stile und
+// Schriften von außen verrieten sonst, dass und wo der Bericht gedruckt wird) laden und drucken lassen
 ipcMain.handle('file:pdf', async (_e, name: string, html: string) => {
   const r = await saveDialog({ title: 'Als PDF speichern', defaultPath: name, filters: [{ name: 'PDF', extensions: ['pdf'] }] })
   if (r.canceled || !r.filePath) return false
-  const w = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true } })
+  const offline = session.fromPartition('boardlab-pdf')
+  offline.webRequest.onBeforeRequest((d, done) => done({ cancel: !d.url.startsWith('data:') }))
+  const w = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true, session: offline } })
   try {
     await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
-    await writeAtomic(r.filePath, await w.webContents.printToPDF({ pageSize: 'A4', printBackground: true }))
+    await writeAtomic(r.filePath, await w.webContents.printToPDF({ pageSize: 'A4', preferCSSPageSize: true, printBackground: true }))
   } finally { w.destroy() }
   return true
 })
@@ -292,21 +350,16 @@ ipcMain.handle('backup:clear', async (_e, slot?: string) => { await clearBackup(
 
 app.whenReady().then(() => {
   protocol.handle('app', async req => {
-    const rel = decodeURIComponent(new URL(req.url).pathname)
-    if (rel.startsWith('/ext/')) {
-      const r = await handleExt(req.method, rel.slice(4) + new URL(req.url).search, req.method === 'POST' ? await req.text() : '', extCtx)
+    const { pathname, search } = new URL(req.url)
+    if (pathname.startsWith('/ext/')) {
+      const r = await handleExt(req.method, pathname.slice(4) + search, req.method === 'POST' ? await req.text() : '', extCtx)
       return new Response(r.body as BodyInit, { status: r.status, headers: { 'Content-Type': r.type } })
     }
-    if (rel.startsWith('/lib/')) {
-      const f = normalize(join(libraryDir, rel.slice(5)))
-      if (!f.startsWith(libraryDir + sep) || !existsSync(f)) return new Response('Nicht gefunden', { status: 404 })
-      return net.fetch(pathToFileURL(f).toString())
-    }
-    const file = normalize(join(rendererDir, rel))
-    if (file !== rendererDir && !file.startsWith(rendererDir + sep)) return new Response('Nicht erlaubt', { status: 403 })
-    return net.fetch(pathToFileURL(file).toString())
+    const file = pathname.startsWith('/lib/') ? fileIn(libraryDir, pathname.slice(4)) : fileIn(rendererDir, pathname)
+    return file ? net.fetch(pathToFileURL(file).toString()) : new Response('Nicht gefunden', { status: 404 })
   })
-  setupAssistant(() => mainWin, readSettings)
+  setupAssistant(() => mainWin, () => readSettings(settingsFile))
+  try { setupClaude(() => mainWin, () => readSettings(settingsFile)) } catch (e) { console.error('Claude-Einrichtung:', e) }
   // Ein Fehler in der Update-Einrichtung darf nie das Fenster verhindern
   // Die mitgelieferte Grundbibliothek liegt absichtlich im Programmordner und kommt mit jedem Update neu – sie darf die
   // Warnung „Bibliothek liegt im Programmordner" nicht auslösen, darum bekommt die Update-Prüfung dann keinen Ordner.

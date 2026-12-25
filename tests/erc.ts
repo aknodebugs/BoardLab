@@ -22,6 +22,11 @@ ok(!has([net('SDA', pin('U1', '1', 'open_collector'), pin('U2', '1', 'open_colle
 ok(!has([net('A', pin('U1', '1', 'output'), pin('U2', '1', 'input'), pin('U3', '1', 'input'), pin('R1', '1', 'passive'))], /Netz A/), 'ein Ausgang, mehrere Eingänge: in Ordnung')
 ok(has([net('A', pin('U1', '9', 'no_connect', 'NC'), pin('U2', '1', 'output'))], /darf laut Symbol nicht beschaltet/, 'error'), 'beschalteter NC-Pin: Fehler')
 ok(ercCheck([net('A', pin('U1', '1', 'output'), pin('U2', '1', 'output'), pin('U3', '1', 'output'))]).filter(i => /Netz A/.test(i.text)).length === 1, 'je Netz nur eine Zeile, auch bei drei Ausgängen')
+const lineOf = (nets: ErcNet[], re: RegExp) => ercCheck(nets).filter(i => re.test(i.text)).map(i => i.text).join(' | ')
+const three = lineOf([net('A', pin('U1', '1', 'output'), pin('U2', '1', 'output'), pin('U3', '7', 'output'), pin('U4', '2', 'input'))], /Netz A/)
+ok(/U1 Pin 1/.test(three) && /U2 Pin 1/.test(three) && /ebenso U3 Pin 7 \[Ausgang\]$/.test(three), 'drei Ausgänge: die Zeile nennt alle drei, den Eingang nicht')
+ok(/ebenso U3 Pin 5 \(VO\) \[Versorgungsausgang\]/.test(lineOf([net('A', pin('U1', '1', 'output'), pin('U2', '1', 'output'), pin('U3', '5', 'power_out', 'VO'))], /Netz A/)), 'dazu ein Versorgungsausgang: ebenfalls genannt')
+ok(!/ebenso/.test(lineOf([net('A', pin('U1', '1', 'output'), pin('U2', '1', 'output'), pin('U3', '2', 'bidirectional')), net('B', pin('U1', '2', 'output'), pin('U4', '1', 'bidirectional'), pin('U5', '1', 'bidirectional'))], /Netz [AB]/)), 'bloße Warnungen am selben Netz verlängern die Zeile nicht')
 
 console.log('Versorgung ohne Quelle – ohne PWR_FLAG')
 const vcc = (...extra: ErcPin[]) => net('+3V3', pin('U1', '8', 'power_in', 'VCC'), pin('C1', '1', 'passive'), ...extra)
@@ -33,6 +38,24 @@ ok(!has([vcc(pin('F1', '2', 'passive')), net('VIN', pin('F1', '1', 'passive'), p
 ok(!has([vcc(pin('L1', '2', 'passive')), net('SW', pin('L1', '1', 'passive'), pin('U2', '6', 'output', 'SW'))], /Quelle/), 'über die Drossel vom Schaltregler: gespeist')
 ok(!has([vcc(pin('D1', 'K', 'passive')), net('A', pin('D1', 'A', 'passive'), pin('Q1', '3', 'passive')), net('B', pin('Q1', '2', 'passive'), pin('J1', '1', 'passive'))], /Quelle/), 'über Diode und Transistor (Verpolschutz): gespeist')
 ok(has([vcc(pin('R1', '2', 'passive')), net('X', pin('R1', '1', 'passive'), pin('U3', '1', 'input'))], /Quelle/), 'Widerstand zu einem Netz ohne Quelle hilft nicht')
+// Prüfpunkte messen, sie speisen nicht
+ok(has([vcc(pin('TP1', '1', 'passive'))], /\+3V3 hat keine Quelle.*Prüfpunkt TP1 zählt nicht als Quelle/, 'warn'), 'nur ein Prüfpunkt an der Schiene: Warnung, die ihn nennt')
+ok(!has([vcc(pin('TP1', '1', 'passive'), pin('J1', '1', 'passive'))], /Quelle/), 'Prüfpunkt und Stecker: gespeist')
+const val = (p: ErcPin, value: string): ErcPin => ({ ...p, value })
+/** Signalnetz X, über das Bauteil (a an X, b an +3V3) mit der Schiene verbunden */
+const via = (a: ErcPin, b: ErcPin, ...x: ErcPin[]) => [vcc(b), net('X', a, ...x)]
+ok(has(via(pin('R1', '1', 'passive'), pin('R1', '2', 'passive'), pin('U3', '1', 'output', 'PG')), /Quelle/), 'Pull-up von einem Signalausgang speist die Schiene nicht')
+ok(has(via(val(pin('R1', '1', 'passive'), '4k7'), val(pin('R1', '2', 'passive'), '4k7'), pin('J1', '3', 'passive', 'SDA'), pin('U3', '1', 'bidirectional', 'SDA')), /Quelle/), 'Pull-up einer Steckerleitung (SDA) speist die Schiene nicht')
+ok(!has(via(val(pin('R1', '1', 'passive'), '10'), val(pin('R1', '2', 'passive'), '10'), pin('U2', '5', 'power_out', 'VO')), /Quelle/), 'Filterwiderstand vom Regler: gespeist')
+ok(!has(via(val(pin('R1', '1', 'passive'), '0R01'), val(pin('R1', '2', 'passive'), '0R01'), pin('J1', '1', 'passive'), pin('U3', '1', 'input', 'IN+')), /Quelle/), 'Messwiderstand hinter dem Stecker, Verstärkereingang am selben Netz: gespeist')
+ok(!has(via(val(pin('R1', '1', 'passive'), '47k'), val(pin('R1', '2', 'passive'), '47k'), pin('J1', '1', 'passive')), /Quelle/), 'Vorwiderstand direkt vom Stecker: gespeist')
+ok(!has([vcc(val(pin('R1', '2', 'passive'), '100')), net('+5V', pin('U2', '5', 'output', 'VOUT'), val(pin('R1', '1', 'passive'), '100'), pin('U3', '1', 'power_in'))], /Quelle/), 'Regler, dessen Symbol VOUT als „Ausgang" führt: auch über einen Widerstand gespeist')
+ok(has([vcc(pin('R1', '2', 'passive')), net('LA', pin('R1', '1', 'passive'), pin('D1', '2', 'passive', 'A')), net('X', pin('D1', '1', 'passive', 'K'), pin('U3', '1', 'output'))], /Quelle/), 'LED von der Schiene in einen Ausgang: speist nicht')
+ok(!has([vcc(pin('D1', '1', 'passive', 'K')), net('SW', pin('D1', '2', 'passive', 'A'), pin('L1', '2', 'passive'), pin('U2', '1', 'output', 'SW'))], /Quelle/), 'Diode am Schaltknoten eines Aufwärtswandlers: gespeist')
+ok(has(via(pin('Q1', '1', 'input', 'G'), pin('Q1', '2', 'passive', 'S'), pin('J1', '1', 'passive')), /Quelle/) && !has(via(pin('Q1', '3', 'passive', 'D'), pin('Q1', '2', 'passive', 'S'), pin('J1', '1', 'passive')), /Quelle/), 'Transistor: über Drain und Source gespeist, über das Gate nicht')
+ok(has(via(pin('K1', 'A1', 'passive'), pin('K1', '11', 'passive'), pin('J1', '1', 'passive')), /Quelle/) && !has(via(pin('K1', '14', 'passive'), pin('K1', '11', 'passive'), pin('J1', '1', 'passive')), /Quelle/), 'Relais: über den Kontakt gespeist, über die Spule nicht')
+ok(has([net('GND', pin('U1', '4', 'power_in', 'GND'), pin('C1', '2', 'passive'), pin('U2', '9', 'output', 'LDO2'))], /GND hat keine Quelle/), 'stillgelegter Ausgang an Masse: keine Quelle für Masse')
+ok(!has([net('UCAP', pin('U1', '27', 'power_in', 'UCAP'), pin('C3', '1', 'passive'))], /Quelle/), 'Stützpin UCAP: keine Meldung')
 ok(!has([net('VINT', pin('U1', '14', 'power_in', 'VINT'), pin('C3', '1', 'passive'))], /Quelle/), 'Stützpin eines eingebauten Reglers (VINT nur am Kondensator): keine Meldung')
 const two = ercCheck([vcc(), net('GND', pin('U1', '4', 'power_in', 'GND'), pin('C1', '2', 'passive'))]).filter(i => /Quelle/.test(i.text))
 ok(two.length === 1 && /\+3V3 \(U1 Pin 8\)/.test(two[0].text) && /GND \(U1 Pin 4\)/.test(two[0].text), 'mehrere Netze ohne Quelle: eine Zeile, die alle nennt')
@@ -40,6 +63,12 @@ ok(two.length === 1 && /\+3V3 \(U1 Pin 8\)/.test(two[0].text) && /GND \(U1 Pin 4
 console.log('Nur Eingänge')
 ok(has([net('EN', pin('U1', '2', 'input', 'RE'), pin('U1', '3', 'input', 'DE'))], /nur Eingänge/, 'warn'), 'zwei Eingänge ohne Treiber: Warnung')
 ok(!has([net('EN', pin('U1', '2', 'input'), pin('R1', '1', 'passive'))], /nur Eingänge/), 'Eingang mit Pull-up: in Ordnung')
+const inR = [net('EN', pin('U1', '2', 'input', 'EN'), pin('R1', '1', 'passive'))]
+ok(has([net('EN', pin('U1', '2', 'input', 'EN'), pin('TP1', '1', 'passive'))], /Netz EN: nur ein Eingang \(U1 Pin 2 \(EN\)\) – niemand legt den Pegel fest, auch TP1 nicht/, 'warn'), 'Eingang nur mit Prüfpunkt: Warnung')
+ok(ercCheck([...inR, net('Y', pin('R1', '2', 'passive'), pin('U2', '3', 'input'))]).filter(i => /niemand legt/.test(i.text) && /U1 Pin 2/.test(i.text) && /U2 Pin 3/.test(i.text) && /auch R1 nicht/.test(i.text)).length === 1, 'zwei Eingänge, nur über einen Widerstand verbunden: eine Warnung')
+for (const [far, what] of [[net('+3V3', pin('R1', '2', 'passive'), pin('C1', '1', 'passive')), 'Versorgung'], [net('Y', pin('R1', '2', 'passive'), pin('U2', '3', 'output')), 'Ausgang'], [net('Y', pin('R1', '2', 'passive'), pin('J1', '3', 'passive')), 'Stecker'], [net('Y', pin('R1', '2', 'passive')), 'offenes Ende (eigene Meldung)']] as const)
+  ok(!has([...inR, far], /niemand legt/), `Eingang über Widerstand an: ${what} – keine Meldung`)
+ok(!has([net('NRST', pin('U1', '7', 'input', 'NRST'), pin('C1', '1', 'passive')), net('GND', pin('C1', '2', 'passive'), pin('U1', '8', 'power_in'))], /niemand legt/), 'Eingang nur mit Kondensator (Reset, Sanftanlauf): keine Meldung')
 
 console.log('Im Schaltplan')
 const P = (num: string, name: string, type: string, x: number, y: number, rot: number): SymPin => ({ num, name, type, at: { x, y }, rot, len: 2.54, unit: 1, hidden: false })
@@ -53,6 +82,14 @@ for (const u of ['U1', 'U2']) { s = addPower(s, '+3V3', at(s, u, '3')); s = addP
 const nl = buildNetlist(s)
 ok(nl.issues.some(i => i.level === 'error' && /zwei Ausgänge/.test(i.text) && /U1 Pin 2 \(Y\)/.test(i.text)), 'buildNetlist meldet die Ausgänge gegeneinander mit Pin-Namen')
 ok(nl.issues.some(i => /Versorgungsnetze ohne Quelle/.test(i.text) && /\+3V3/.test(i.text) && /GND/.test(i.text)), 'buildNetlist meldet die fehlende Versorgung')
+
+// Werte der Widerstände kommen bis zur Prüfung: derselbe Plan mit 0-Ω-Brücke und mit Pull-up
+const viaR = (value: string) => {
+  let x = addSymbol(emptySchematic(), 'X:BUF', BUF, { x: 50.8, y: 50.8 }); x = addSymbol(x, 'X:BUF', BUF, { x: 101.6, y: 50.8 }); x = addSymbol(x, 'X:R', R, { x: 76.2, y: 25.4 }, { value })
+  x = addLabel(x, at(x, 'U1', '2'), 'PG'); x = addLabel(x, at(x, 'R1', '1'), 'PG'); x = addPower(x, '+3V3', at(x, 'R1', '2')); x = addPower(x, '+3V3', at(x, 'U2', '3'))
+  return buildNetlist(x).issues.some(i => /Quelle/.test(i.text) && /\+3V3/.test(i.text))
+}
+ok(viaR('10k') && !viaR('0R'), 'buildNetlist: Ausgang mit 10-kΩ-Pull-up speist +3V3 nicht, über eine 0-Ω-Brücke schon')
 
 console.log('Neu durchnummerieren')
 let a = emptySchematic()

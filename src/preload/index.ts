@@ -1,15 +1,20 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
-type BoardFile = { name: string; path: string; bytes: Uint8Array } | null
+type BoardFile = { name: string; path: string; bytes: Uint8Array; project?: string; rules?: string; schematic?: string } | null
 contextBridge.exposeInMainWorld('boardlab', {
   openBoard: (): Promise<BoardFile> => ipcRenderer.invoke('board:open'),
   initialBoard: (): Promise<BoardFile> => ipcRenderer.invoke('board:initial'),
   pickBoard: (): Promise<BoardFile> => ipcRenderer.invoke('board:pick'),
   readBoard: (path: string): Promise<BoardFile> => ipcRenderer.invoke('board:read', path),
+  // 3D-Modelle neben der geöffneten Platine; droppedBoard meldet eine hineingezogene Datei an und nennt ihren Pfad
+  nearModel: (board: string, rel: string): Promise<{ bytes?: Uint8Array; error?: string } | null> => ipcRenderer.invoke('board:model', board, rel),
+  droppedBoard: (file: File): Promise<string | null> => ipcRenderer.invoke('board:dropped', webUtils.getPathForFile(file)),
+  readDropped: (path: string): Promise<BoardFile> => ipcRenderer.invoke('board:readDropped', path),
   libraryInfo: (): Promise<{ dir: string; found: boolean; grund?: boolean }> => ipcRenderer.invoke('library:info'),
   chooseLibrary: (): Promise<{ dir: string; found: boolean; grund?: boolean } | null> => ipcRenderer.invoke('library:choose'),
   openDatasheet: (code: string): Promise<string> => ipcRenderer.invoke('datasheet:open', code),
   saveFile: (name: string, content: string, isDataUrl = false): Promise<boolean> => ipcRenderer.invoke('file:save', name, content, isDataUrl),
+  saveKicad: (name: string, pcb: string, project: string): Promise<{ name: string; project: boolean } | null> => ipcRenderer.invoke('file:saveKicad', name, pcb, project),
   savePdf: (name: string, html: string): Promise<boolean> => ipcRenderer.invoke('file:pdf', name, html),
   // Projektdatei: direkt in die bekannte Datei speichern, „Speichern unter …", Sperre auf dem Netzlaufwerk
   project: {
@@ -80,6 +85,17 @@ contextBridge.exposeInMainWorld('boardlab', {
       const h = (_e: unknown, id: number) => { void cb().catch(() => 'failed' as const).then(r => ipcRenderer.send('update:flushed', id, r)) }
       ipcRenderer.on('update:flush', h); return () => { ipcRenderer.removeListener('update:flush', h) }
     }
+  },
+  // „Mit Claude verbinden": Eintrag in der Claude-Desktop-App und in Claude Code (src/main/claudeIpc.ts)
+  claude: {
+    status: (): Promise<unknown> => ipcRenderer.invoke('claude:status'),
+    connect: (id: string, seen: string): Promise<unknown> => ipcRenderer.invoke('claude:connect', id, seen),
+    disconnect: (id: string, seen: string): Promise<unknown> => ipcRenderer.invoke('claude:disconnect', id, seen),
+    folder: (id: string, seen: string, remove?: string): Promise<unknown> => ipcRenderer.invoke('claude:folder', id, seen, remove),
+    test: (id: string): Promise<unknown> => ipcRenderer.invoke('claude:test', id),
+    saveBundle: (): Promise<string | null> => ipcRenderer.invoke('claude:saveBundle'),
+    openBundle: (): Promise<string> => ipcRenderer.invoke('claude:openBundle'),
+    reveal: (file: string): Promise<boolean> => ipcRenderer.invoke('claude:reveal', file)
   },
   live: {
     onRequest: (cb: (req: unknown) => void) => { const h = (_e: unknown, req: unknown) => cb(req); ipcRenderer.on('live:req', h); return () => { ipcRenderer.removeListener('live:req', h) } },

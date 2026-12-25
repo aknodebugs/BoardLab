@@ -3,13 +3,14 @@
 import type { ManifoldToplevel } from 'manifold-3d'
 import type { Board } from '../model'
 import { deriveCase } from './derive'
+import { caseBoard } from './fit'
 import { INSERT_EXTRA } from './tables'
 import { toMesh, textCS, type CasePart } from './build'
 import type { CaseSettings } from './types'
 
 export function buildTestPiece(w: ManifoldToplevel, board: Board, s: CaseSettings): { part: CasePart; info: string } {
   const { Manifold: M } = w
-  const d = deriveCase(board, s)
+  const d = deriveCase(caseBoard(board), s)
   const fl = s.floor, T = d.levels.T
   const side = d.openings.find(o => o.kind === 'side' && o.on)
   // Ausschnitt: erster Stecker an der Kante, sonst USB-C-Größe (8,94 × 3,26 mm, Startwert) mit eingestelltem Spiel

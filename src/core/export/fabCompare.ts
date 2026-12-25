@@ -4,7 +4,8 @@
 // Der Nutzer kann jede Zeile überschreiben (Board.fabCompare.overrides, wird mit dem Projekt gespeichert).
 // Alle Preise in US-Dollar; Euro-Richtwerte sind mit etwa 1,10 $ je € umgerechnet (geschätzt).
 import type { Board } from '../model'
-import { rulesOf } from '../rules'
+import { padRing } from '../geom'
+import { FAB_PROFILES, rulesOf } from '../rules'
 import { assemblyKind } from './order'
 import { JLC_PRICES } from './price'
 
@@ -43,7 +44,9 @@ export interface FabCompareState {
 
 /*
 Schlüssel der Zeilen
-  lim.track / lim.space / lim.drill / lim.ring   Mindestmaße in mm (min = Grenze; max gleich)
+  lim.track / lim.space / lim.drill / lim.ring   Mindestmaße in mm (min = Grenze; max gleich); lim.ring = Lötauge bedrahteter Teile
+  lim.viaRing                                    Ringbreite an Vias (dort lassen manche Fertiger weniger zu)
+  … .ml / .2oz / .ml.2oz                         dieselbe Grenze ab 4 Lagen, bei 2 oz Kupfer, bei beidem
   lim.layers                                     höchste Lagenzahl
   lim.sizeLong / lim.sizeShort                   größte Platine, lange / kurze Seite in mm
   lim.thickMin / lim.thickMax (optional)         erlaubte Dicke in mm
@@ -84,7 +87,7 @@ const LEAD_TITLE = (a: string, b: string, c: string) => [['lead.std', `Lieferzei
 const JLC_SRC = 'jlcpcb.com (Preisseite, Hilfe „PCB assembly price“) – wie in price.ts (JLC_PRICES)'
 const JLC_CAP = 'https://jlcpcb.com/capabilities/pcb-capabilities'
 const jlcModel = (): FabModel => {
-  const P = JLC_PRICES, S = (note?: string) => src(JLC_SRC, P.checked + '-01', note)
+  const P = JLC_PRICES, S = (note?: string) => src(JLC_SRC, P.checked + '-01', note), F = (id: string) => FAB_PROFILES.find(f => f.id === 'jlc-' + id)! // dieselben Zahlen wie in den Regeln
   const C = (note?: string) => src(JLC_CAP, '2026-12-09', note)
   return {
     id: 'jlcpcb', name: 'JLCPCB', region: 'china', assembly: true,
@@ -95,7 +98,14 @@ const jlcModel = (): FabModel => {
       row('lim.space', 'kleinster Abstand (1–2 Lagen)', 'mm', pt(0.1), C('1 oz')),
       row('lim.space.ml', 'kleinster Abstand (Multilayer)', 'mm', pt(0.09), C('1 oz')),
       row('lim.drill', 'kleinste Bohrung', 'mm', pt(0.15), C()),
-      row('lim.ring', 'kleinste Ringbreite (Lötauge)', 'mm', pt(0.15), C('absolutes Minimum bei Multilayer; empfohlen 0,2–0,25')),
+      row('lim.track.2oz', 'kleinste Leiterbahnbreite (1–2 Lagen, 2 oz)', 'mm', pt(F('2l-2oz').track), C('2 oz')),
+      row('lim.track.ml.2oz', 'kleinste Leiterbahnbreite (Multilayer, 2 oz)', 'mm', pt(F('ml-2oz').track), C('2 oz')),
+      row('lim.space.2oz', 'kleinster Abstand (1–2 Lagen, 2 oz)', 'mm', pt(F('2l-2oz').space), C('2 oz')),
+      row('lim.space.ml.2oz', 'kleinster Abstand (Multilayer, 2 oz)', 'mm', pt(F('ml-2oz').space), C('2 oz')),
+      row('lim.ring', 'kleinste Ringbreite Lötauge (1–2 Lagen)', 'mm', pt(F('2l-1oz').pthRing), C('absolutes Minimum; empfohlen 0,25')),
+      row('lim.ring.ml', 'kleinste Ringbreite Lötauge (Multilayer)', 'mm', pt(F('ml-1oz').pthRing), C('absolutes Minimum; empfohlen 0,2')),
+      row('lim.ring.2oz', 'kleinste Ringbreite Lötauge (2 oz)', 'mm', pt(F('2l-2oz').pthRing), C('2 oz')),
+      row('lim.viaRing', 'kleinste Ringbreite an Vias', 'mm', pt(F('ml-1oz').viaRing), C('kleinstes Via 0,15 mm Bohrung mit 0,25 mm Durchmesser')),
       row('lim.layers', 'höchste Lagenzahl', 'Lagen', pt(32), C()),
       row('lim.sizeLong', 'größte Platine, lange Seite', 'mm', pt(663), C('Multilayer 4 Lagen; 2 Lagen bis 670')),
       row('lim.sizeShort', 'größte Platine, kurze Seite', 'mm', pt(593), C()),
@@ -144,6 +154,7 @@ const pcbwayModel = (): FabModel => {
       row('lim.space', 'kleinster Abstand', 'mm', pt(0.1), C()),
       row('lim.drill', 'kleinste Bohrung', 'mm', pt(0.15), C('unter 0,2 mm mit Aufpreis')),
       row('lim.ring', 'kleinste Ringbreite (Lötauge)', 'mm', pt(0.15), C()),
+      row('lim.viaRing', 'kleinste Ringbreite an Vias', 'mm', pt(0.15), C('„Min Width of Annular Ring", ohne Unterschied zwischen Via und Lötauge')),
       row('lim.layers', 'höchste Lagenzahl', 'Lagen', pt(14), C('darüber „Advanced PCB“')),
       row('lim.sizeLong', 'größte Platine, lange Seite', 'mm', pt(1150), C('Multilayer 560 × 1150 mm; 1–2 Lagen bis 600 × 1200')),
       row('lim.sizeShort', 'größte Platine, kurze Seite', 'mm', pt(560), C()),
@@ -186,6 +197,7 @@ const euModel = (): FabModel => ({
     row('lim.space', 'kleinster Abstand', 'mm', pt(0.15), est()),
     row('lim.drill', 'kleinste Bohrung', 'mm', pt(0.2), est()),
     row('lim.ring', 'kleinste Ringbreite (Lötauge)', 'mm', pt(0.125), est()),
+    row('lim.viaRing', 'kleinste Ringbreite an Vias', 'mm', pt(0.125), est()),
     row('lim.layers', 'höchste Lagenzahl', 'Lagen', pt(16), est()),
     row('lim.sizeLong', 'größte Platine, lange Seite', 'mm', pt(500), est()),
     row('lim.sizeShort', 'größte Platine, kurze Seite', 'mm', pt(400), est()),
@@ -231,6 +243,7 @@ const oshModel = (): FabModel => {
       row('lim.space', 'kleinster Abstand', 'mm', pt(0.1524), D('6 mil')),
       row('lim.drill', 'kleinste Bohrung', 'mm', pt(0.254), D('10 mil')),
       row('lim.ring', 'kleinste Ringbreite (Lötauge)', 'mm', pt(0.127), D('5 mil')),
+      row('lim.viaRing', 'kleinste Ringbreite an Vias', 'mm', pt(0.127), D('5 mil, ohne Unterschied zwischen Via und Lötauge')),
       row('lim.layers', 'höchste Lagenzahl', 'Lagen', pt(4), P('Angebot: 2 und 4 Lagen')),
       row('lim.sizeLong', 'größte Platine, lange Seite', 'mm', pt(558.8), D('22 in (2 Lagen)')),
       row('lim.sizeShort', 'größte Platine, kurze Seite', 'mm', pt(406.4), D('16 in')),
@@ -291,20 +304,22 @@ export interface BoardFabStats {
   /** kleinster Regelabstand (aus den Entwurfsregeln, nicht gemessen) */
   minSpace: number
   minDrill?: number
-  minRing?: number
+  /** schmalste Ringbreite an Lötaugen (auch am Ende von Langlöchern) und an Vias */
+  minRing?: number; minViaRing?: number
   cu2: boolean
   areaM2: number
   smdParts: number; joints: number; bothSides: boolean
 }
+const least = (a: number[]) => a.length ? a.reduce((m, v) => Math.min(m, v), Infinity) : undefined
 export function boardFabStats(board: Board): BoardFabStats {
   const w = board.bbox.maxX - board.bbox.minX, h = board.bbox.maxY - board.bbox.minY
-  const drills: number[] = [], rings: number[] = []
-  for (const v of board.vias) { if (v.drill > 0) drills.push(v.drill); if (v.drill > 0 && v.d > 0) rings.push((v.d - v.drill) / 2) }
+  const drills: number[] = [], rings: number[] = [], viaRings: number[] = []
+  for (const v of board.vias) { if (v.drill > 0) drills.push(v.drill); if (v.drill > 0 && v.d > 0) viaRings.push((v.d - v.drill) / 2) }
   for (const f of board.footprints) for (const p of f.pads) {
     if (!p.drill || p.drill.d <= 0) continue
     const d = p.drill.w ? Math.min(p.drill.d, p.drill.w) : p.drill.d
     drills.push(d)
-    if (p.type === 'thru') rings.push((Math.min(p.size.x, p.size.y) - d) / 2)
+    if (p.type === 'thru') rings.push(padRing(p))
   }
   const rules = rulesOf(board)
   const space = Math.min(rules.clearance, ...rules.classes.flatMap(c => [c.clearance, c.inner].filter((x): x is number => typeof x === 'number' && x > 0)))
@@ -312,10 +327,10 @@ export function boardFabStats(board: Board): BoardFabStats {
   const top = smd.filter(f => f.side === 'top').length
   return {
     layers: board.copperLayers.length, long: Math.max(w, h), short: Math.min(w, h), thickness: board.thickness,
-    minTrack: board.tracks.length ? Math.min(...board.tracks.map(t => t.w)) : undefined,
+    minTrack: least(board.tracks.map(t => t.w)),
     minSpace: space,
-    minDrill: drills.length ? Math.min(...drills) : undefined,
-    minRing: rings.length ? Math.min(...rings) : undefined,
+    minDrill: least(drills),
+    minRing: least(rings), minViaRing: least(viaRings),
     cu2: Math.max(0, ...board.copperLayers.map(l => board.copperThickness[l] ?? 0.035)) >= 0.06,
     areaM2: Math.max(0, w * h) * 1e-6,
     smdParts: smd.length,
@@ -328,15 +343,29 @@ const get = (m: FabModel, key: string): FabRow => m.rows.find(r => r.key === key
 const has = (m: FabModel, key: string) => m.rows.some(r => r.key === key)
 const mm = (v: number) => (Math.round(v * 1000) / 1000).toString().replace('.', ',')
 
+/** Zeile einer Grenze, wie sie für Lagenzahl und Kupferdicke gilt */
+const limitRow = (m: FabModel, s: BoardFabStats, k: string): FabRow => {
+  const ml = s.layers > 2, v = [...(s.cu2 ? ml ? ['.ml.2oz', '.2oz'] : ['.2oz'] : []), ...(ml ? ['.ml'] : []), ''].find(x => has(m, k + x))
+  return get(m, k + (v ?? ''))
+}
+/** Was sich gegen diesen Fertiger nicht prüfen lässt – das darf nicht wie „passt" aussehen. */
+export function uncheckedLimits(m: FabModel, s: BoardFabStats): string[] {
+  const out: string[] = []
+  if (s.cu2 && get(m, 'lim.cu2').min >= 1 && !m.rows.some(r => r.key.startsWith('lim.') && r.key.endsWith('.2oz'))) out.push(`Bahnbreite, Abstand und Ringbreite bei 2 oz Kupfer: Grenzen von ${m.name} nicht hinterlegt, verglichen ist mit 1 oz`)
+  if (s.minViaRing !== undefined && !has(m, 'lim.viaRing')) out.push('Ringbreite an Vias: keine Grenze hinterlegt')
+  return out
+}
+
 /** Grenzen des Fertigers gegen die Platine: Liste der Verstöße (leer = passt) */
 export function checkLimits(m: FabModel, s: BoardFabStats): string[] {
-  const out: string[] = [], ml = s.layers > 2, lim = (k: string) => get(m, ml && has(m, k + '.ml') ? k + '.ml' : k).min
-  const why = (k: string) => { const r = get(m, k); return r.own ? 'eigener Wert' : r.geschaetzt ? 'Grenze geschätzt' : `Stand ${r.stand}` }
+  const out: string[] = [], of = (k: string) => limitRow(m, s, k), lim = (k: string) => of(k).min
+  const why = (k: string) => { const r = of(k); return r.own ? 'eigener Wert' : r.geschaetzt ? 'Grenze geschätzt' : `Stand ${r.stand}` }
   if (s.layers > lim('lim.layers')) out.push(`${s.layers} Lagen – ${m.name} fertigt höchstens ${lim('lim.layers')} (${why('lim.layers')})`)
   if (s.minTrack !== undefined && s.minTrack < lim('lim.track') - 1e-9) out.push(`Leiterbahn ${mm(s.minTrack)} mm – ${m.name} braucht mindestens ${mm(lim('lim.track'))} mm (${why('lim.track')})`)
   if (s.minSpace < lim('lim.space') - 1e-9) out.push(`Regelabstand ${mm(s.minSpace)} mm – ${m.name} braucht mindestens ${mm(lim('lim.space'))} mm (${why('lim.space')}; Abstand aus den Entwurfsregeln, nicht gemessen)`)
   if (s.minDrill !== undefined && s.minDrill < lim('lim.drill') - 1e-9) out.push(`Bohrung ${mm(s.minDrill)} mm – ${m.name} bohrt ab ${mm(lim('lim.drill'))} mm (${why('lim.drill')})`)
-  if (s.minRing !== undefined && s.minRing < lim('lim.ring') - 1e-9) out.push(`Ringbreite ${mm(s.minRing)} mm – ${m.name} braucht mindestens ${mm(lim('lim.ring'))} mm (${why('lim.ring')})`)
+  if (s.minRing !== undefined && s.minRing < lim('lim.ring') - 1e-9) out.push(`Ringbreite am Lötauge ${mm(s.minRing)} mm – ${m.name} braucht mindestens ${mm(lim('lim.ring'))} mm (${why('lim.ring')})`)
+  if (s.minViaRing !== undefined && has(m, 'lim.viaRing') && s.minViaRing < lim('lim.viaRing') - 1e-9) out.push(`Ringbreite an Vias ${mm(s.minViaRing)} mm – ${m.name} braucht mindestens ${mm(lim('lim.viaRing'))} mm (${why('lim.viaRing')})`)
   if (s.long > lim('lim.sizeLong') + 1e-6 || s.short > lim('lim.sizeShort') + 1e-6) out.push(`Platine ${mm(s.long)} × ${mm(s.short)} mm – größtes Maß bei ${m.name} ${mm(lim('lim.sizeLong'))} × ${mm(lim('lim.sizeShort'))} mm (${why('lim.sizeLong')})`)
   if (has(m, 'lim.thickMin') && (s.thickness < lim('lim.thickMin') - 0.05 || s.thickness > get(m, 'lim.thickMax').min + 0.05)) out.push(`Dicke ${mm(s.thickness)} mm – ${m.name} fertigt nur ${mm(lim('lim.thickMin'))}–${mm(get(m, 'lim.thickMax').min)} mm (${why('lim.thickMin')})`)
   if (s.cu2 && lim('lim.cu2') < 1) out.push(`2 oz Kupfer – bei ${m.name} nicht im Standardangebot (${why('lim.cu2')})`)
@@ -399,7 +428,7 @@ export function fabPrice(m: FabModel, s: BoardFabStats, qty: number, o: CompareO
   return { qty, ordered, pcb: round2(pcb), assembly: assembly && round2(assembly), shipping: round2(shipping), total: round2(total), perPiece: round2(scale(total, 1 / Math.max(1, qty))), notes }
 }
 
-export interface FabColumn { fab: FabModel; warnings: string[]; results: FabResult[]; /** Anteil geschätzter Zeilen im Modell */ estimatedRows: number; ownRows: number }
+export interface FabColumn { fab: FabModel; warnings: string[]; /** nicht prüfbar, siehe uncheckedLimits */ unchecked: string[]; results: FabResult[]; /** Anteil geschätzter Zeilen im Modell */ estimatedRows: number; ownRows: number }
 export interface FabComparison { stats: BoardFabStats; options: CompareOptions; columns: FabColumn[]; note: string }
 
 export function defaultOptions(state?: FabCompareState, extended = 0): CompareOptions {
@@ -411,7 +440,7 @@ export function compareFabs(board: Board, state?: FabCompareState, extended = 0,
   const stats = boardFabStats(board), options = defaultOptions(state, extended)
   const columns = FAB_MODELS.map(base => {
     const fab = applyOverrides(base, state?.overrides)
-    return { fab, warnings: checkLimits(fab, stats), results: qtys.map(q => fabPrice(fab, stats, q, options)), estimatedRows: fab.rows.filter(r => r.geschaetzt).length, ownRows: fab.rows.filter(r => r.own).length }
+    return { fab, warnings: checkLimits(fab, stats), unchecked: uncheckedLimits(fab, stats), results: qtys.map(q => fabPrice(fab, stats, q, options)), estimatedRows: fab.rows.filter(r => r.geschaetzt).length, ownRows: fab.rows.filter(r => r.own).length }
   })
   return { stats, options, columns, note: FAB_COMPARE_NOTE }
 }
@@ -451,6 +480,7 @@ export function fabCompareMarkdown(c: FabComparison): string {
     L.push('', `## ${k.fab.name}`)
     for (const r of k.results) L.push(`- ${r.qty} Stück: Platine ${fmtRange(r.pcb)}, Bestückung ${r.assembly ? fmtRange(r.assembly) : '–'}, Versand ${fmtRange(r.shipping)}, Summe ${fmtRange(r.total)}${r.notes.length ? ' (' + r.notes.join('; ') + ')' : ''}`)
     for (const w of k.warnings) L.push(`- WARNUNG: ${w}`)
+    for (const w of k.unchecked) L.push(`- NICHT GEPRÜFT: ${w}`)
     L.push(`- Zoll/Steuer (geschätzt): ${k.fab.importNote}`)
   }
   return L.join('\n')

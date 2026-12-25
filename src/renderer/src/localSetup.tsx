@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react'
 import { Modal } from './layerDialog'
 import { chatApi, type LocalInfo, type SetupProgress } from './platform'
+import { errText, useOnce } from './asyncGuard'
+import { stepBefore, stepState } from './localModels'
 
 const FIT: Record<LocalInfo['recs'][number]['fit'], { label: string; cls: string }> = {
   gpu: { label: 'passt auf die Grafikkarte', cls: 'ok' },
@@ -20,23 +22,27 @@ export function LocalSetupDialog({ onClose, onReady }: { onClose: () => void; on
   const [prog, setProg] = useState<SetupProgress | null>(null)
   const [seen, setSeen] = useState<Set<SetupProgress['step']>>(new Set())
   const [busy, setBusy] = useState(false)
+  /** der letzte wirkliche Schritt – geht es schief, wird er markiert */
+  const [at, setAt] = useState<SetupProgress['step']>('check')
+  const once = useOnce()
   const [done, setDone] = useState<{ model: string; tps?: number } | null>(null)
 
   useEffect(() => {
     if (!chatApi) return
-    chatApi.localInfo().then(i => { setInfo(i); setPick((i.recs.find(r => r.recommended) ?? i.recs[i.recs.length - 1]).model) }).catch(e => setErr((e as Error).message))
-    return chatApi.onLocalProgress(p => { setProg(p); setSeen(s => s.has(p.step) ? s : new Set([...s, p.step])) })
+    chatApi.localInfo().then(i => { setInfo(i); setPick((i.recs.find(r => r.recommended) ?? i.recs[i.recs.length - 1])?.model ?? '') }).catch(e => setErr('Der Rechner ließ sich nicht prüfen: ' + errText(e)))
+    return chatApi.onLocalProgress(p => { setProg(p); setAt(a => stepBefore(a, p.step)); setSeen(s => s.has(p.step) ? s : new Set([...s, p.step])) })
   }, [])
 
   const have = (m: string) => !!info?.ollama.models.some(x => x === m || x === m + ':latest')
-  const start = async () => {
+  const start = () => once.run(async () => {
     if (!chatApi || !pick) return
-    setBusy(true); setErr(''); setSeen(new Set()); setProg({ step: 'check', text: 'Wird vorbereitet …' })
-    const r = await chatApi.localSetup(pick)
-    setBusy(false)
-    if (r.ok) setDone({ model: pick, ...(r.tokensPerSec ? { tps: r.tokensPerSec } : {}) }); else setErr(r.error ?? 'Unbekannter Fehler')
-  }
-  const close = () => { if (busy) void chatApi?.localCancel(); onClose() }
+    setBusy(true); setErr(''); setSeen(new Set()); setAt('check'); setProg({ step: 'check', text: 'Wird vorbereitet …' })
+    try {
+      const r = await chatApi.localSetup(pick)
+      if (r.ok) setDone({ model: pick, ...(r.tokensPerSec ? { tps: r.tokensPerSec } : {}) }); else setErr(r.error ?? 'Unbekannter Fehler')
+    } catch (e) { setErr(errText(e)) } finally { setBusy(false) }
+  })
+  const close = () => { if (busy) chatApi?.localCancel().catch(() => {}); onClose() }
   const rec = info?.recs.find(r => r.model === pick)
 
   return <Modal onClose={close}>
@@ -68,11 +74,11 @@ export function LocalSetupDialog({ onClose, onReady }: { onClose: () => void; on
 
       {(busy || prog) && !done && <div className="lsprog">
         <div className="lssteps">{STEPS.filter(([s]) => s !== 'download' && s !== 'install' || seen.has(s) || (info && !info.ollama.installed)).map(([s, l]) => {
-          const order = STEPS.findIndex(x => x[0] === s), cur = STEPS.findIndex(x => x[0] === prog?.step || (prog?.step === 'verify' && x[0] === 'install'))
-          return <span key={s} className={prog?.step === 'error' && cur === order ? 'bad' : cur > order || prog?.step === 'done' ? 'ok' : cur === order ? 'run' : ''}>{l}</span>
+          const failed = !busy && !!err, z = stepState(STEPS.map(x => x[0]), s, at, prog?.step, failed)
+          return <span key={s} className={z} title={z === 'bad' ? 'Bei diesem Schritt ging es schief' : undefined}>{l}</span>
         })}</div>
-        <div className="lstext">{prog?.text}{prog?.detail && <small>{prog.detail}</small>}</div>
-        {prog?.pct !== undefined && prog.step !== 'done' && <div className="lsbar"><i style={{ width: `${Math.round(prog.pct * 100)}%` }} /></div>}
+        <div className="lstext">{!busy && err ? 'Abgebrochen.' : prog?.text}{prog?.detail && <small>{prog.detail}</small>}</div>
+        {busy && prog?.pct !== undefined && prog.step !== 'done' && <div className="lsbar"><i style={{ width: `${Math.round(prog.pct * 100)}%` }} /></div>}
       </div>}
       {done && <div className="advice ok"><b>Fertig – die lokale KI läuft.</b>{done.model}{done.tps ? ` antwortet mit etwa ${done.tps} Token je Sekunde` : ''}. Im Chatfenster ist jetzt „Lokal" gewählt; umschalten kannst du jederzeit oben im Assistenten.</div>}
       {err && <div className="advice err" style={{ whiteSpace: 'pre-line' }}><b>Das hat nicht geklappt</b>{err}{/ollama\.com\/download/.test(err) && <div><a href="https://ollama.com/download" target="_blank" rel="noreferrer">ollama.com/download öffnen</a></div>}</div>}

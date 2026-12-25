@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { importBoard } from '../src/core/importBoard'
 import { bomLines, lcscOf, manufacturerOf, mpnOf } from '../src/core/export/jlc'
 import { bomPriceSource, importClasses, priceBom, sortimentPrices, type PriceSource } from '../src/core/export/bomPrice'
+import { plainWatts } from '../src/core/export/passiveValues'
 import { applySwaps, baseMpn, CHEAPER_MIN, equalSwaps, optimizeJlc, pkgKey, sizeOf, tantalCase } from '../src/core/export/jlcOptimize'
 import { JLC_PRICES } from '../src/core/export/price'
 import { parseJlcSearch, type OnlinePart } from '../src/core/library/online'
@@ -133,6 +134,34 @@ ok(Math.abs(opt.saving - (3.188 + 3.2395 + 3.1)) < 1e-9 && opt.feeSaved === 3 * 
   ok(Math.abs(o2.saving - opt.saving - ls[1].candidates[0].partsDelta!) < 1e-9, 'Gesamt: Gebühr der Nummer einmal, wenn alle Positionen gleichwertig ersetzt werden')
 }
 
+console.log('Sammeltausch: Lager und Ersparnis über alle Positionen')
+{
+  // zwei Extended-Nummern (je 5 St.), derselbe Ersatz: einzeln reicht das Lager, zusammen nicht
+  const run = (st: number, basic: [number, number][], old = 0.02, more: OnlinePart[] = []) => {
+    const mk = (code: string) => P(code, { jlc: 'extended', category: RES, pkg: '0603', descr: '10kΩ 100mW ±1% 0603', prices: [[1, old]] }), src = new Map([['C1001', mk('C1001')], ['C1002', mk('C1002')]])
+    const l = [{ value: '10k', refs: ['R1'], footprint: 'R_0603_1608Metric', lcsc: 'C1001' }, { value: '10k', refs: ['R2'], footprint: 'R_0603_1608Metric', lcsc: 'C1002' }]
+    const pr = priceBom(l, 5, c => src.has(c) ? { prices: src.get(c)!.prices, jlc: 'extended', stock: 1e5, from: 'jlc' } : undefined)
+    return optimizeJlc({ board, price: pr, stock: [P('C2001', { category: RES, pkg: '0603', descr: '10kΩ 100mW ±1% 0603', stock: st, prices: basic }), ...more], info: c => src.get(c) })
+  }
+  const few = run(8, [[1, 0.01]]), eq = equalSwaps(few)
+  ok(few.lines.every(l => l.candidates[0]?.status === 'gleichwertig') && eq.length === 1 && /Lager/.test(few.lines[1].pickNote ?? ''), `8 St. für 2 × 5: nur ein Tausch (${eq.length}, „${few.lines[1].pickNote}")`)
+  ok(Math.abs(few.saving - (FEE + 5 * 0.01)) < 1e-9 && equalSwaps(run(10, [[1, 0.01]])).length === 2, `Ersparnis zählt nur, was getauscht wird (${few.saving} $); 10 St. reichen für beide`)
+  // teurer Basic-Ersatz: 5 × (0,02 − 1,02) = −5 $ gegen 3 $ Rüstgebühr
+  const dear = run(1000, [[1, 1.02]])
+  ok(dear.lines[0].candidates[0]?.saving === -2 && !equalSwaps(dear).length && dear.saving === 0 && dear.feeSaved === 0 && /nichts/.test(dear.lines[0].pickNote ?? ''), `Netto −2 $: Vorschlag bleibt sichtbar, wird aber nicht mitgetauscht (${dear.saving} $)`)
+  ok(equalSwaps(run(1000, [[1, 0.52]])).length === 2, 'Netto +0,50 $ (2,50 $ teurer, 3 $ Gebühr gespart): getauscht')
+  // gibt es daneben ein billigeres Preferred-Teil, wird das genommen
+  const other = run(1000, [[1, 1.02]], 0.02, [P('C2002', { jlc: 'preferred', category: RES, pkg: '0603', descr: '10kΩ 100mW ±1% 0603', prices: [[1, 0.02]] })])
+  ok(equalSwaps(other).every(s => s.candidate.part.code === 'C2002') && Math.abs(other.saving - 2 * FEE) < 1e-9, `statt des teuren Basic-Teils das günstige Preferred-Teil (${other.saving} $)`)
+}
+console.log('Nennleistung als Bruch')
+{
+  const one = (alt: string, neu: string, v = '10k') => { const o = P('C1001', { jlc: 'extended', category: RES, pkg: '0603', descr: alt, prices: [[1, 0.02]] }); const pr = priceBom([{ value: v, refs: ['R1'], footprint: 'R_0603_1608Metric', lcsc: 'C1001' }], 5, () => ({ prices: o.prices, jlc: 'extended', stock: 1e5, from: 'jlc' })); return optimizeJlc({ board, price: pr, stock: [P('C2001', { category: RES, pkg: '0603', descr: neu })], info: () => o }).lines[0] }
+  ok(plainWatts('1/4W 1/10 W 0603 1/16W') === '0.25W 0.1 W 0603 0.0625W' && plainWatts('±100ppm/℃ 1 1/2W') === '±100ppm/℃ 1 1/2W', 'Bruch wird gelesen, „1 1/2W" bleibt offen')
+  ok(one('10kΩ ±1% 1/10W', '10kΩ 100mW ±1%').candidates[0]?.status === 'gleichwertig', '1/10 W bisher, 100 mW neu: gleichwertig')
+  ok(/Leistung|Belastbarkeit/.test(one('10kΩ ±1% 1/4W', '10kΩ 100mW ±1%').rejected[0]?.why ?? ''), '1/4 W bisher, 100 mW neu: verworfen')
+}
+
 console.log('Tausch')
 const swaps = equalSwaps(opt)
 ok(swaps.length === 3 && swaps.every(s => s.candidate.status === 'gleichwertig'), '„Alle gleichwertigen" nimmt nur gleichwertige')
@@ -185,6 +214,9 @@ console.log('Ohne Nummer und günstiger (eine Quelle für alle Teilevorschläge)
   ok(!ln('U10') && o2.withNumber === 2, 'IC ohne Nummer wird nicht geraten; 2 Positionen mit Nummernvorschlag')
   const cheap = ln('R20')
   ok(cheap?.reason === 'cheaper' && cheap.candidates[0]?.part.code === 'C25804' && cheap.candidates[0].status === 'gleichwertig' && cheap.candidates[0].feeSaved === 0 && cheap.candidates[0].partsDelta === 0.976, `günstiger ohne Klassenwechsel: Basic-Doppelgänger 0,05 $ → 0,0012 $, 20 St. = 0,976 $ (${cheap?.candidates[0]?.partsDelta})`)
+  // C25804 ist für R30 schon verplant (5 St.): 22 St. am Lager reichen für die 20 St. von R20 allein, nicht für beide zusammen
+  const withStock = (n: number) => optimizeJlc({ board: board2, price: price2, stock: stock2.map(x => x.code === 'C25804' ? { ...x, stock: n } : x), info: () => undefined }).lines.find(l => l.line.refs.includes('R20'))?.candidates.find(c => c.part.code === 'C25804')
+  ok(cheap?.line.order === 20 && withStock(25)?.status === 'gleichwertig' && withStock(22)?.status !== 'gleichwertig', 'Lager des Ersatzteils zählt die Menge mit, die eine andere Position schon braucht')
   ok(!ln('R24') && !ln('R30'), `Unterschied unter der Schwelle (${CHEAPER_MIN.usd} $) und schon das günstigste Teil: kein Vorschlag`)
   const cap = ln('C20')
   ok(cap?.reason === 'cheaper' && cap.candidates[0]?.part.code === 'C14663' && !cap.candidates.some(c => c.jlc === 'preferred'), 'Basic wird nie durch Preferred ersetzt, auch wenn das billiger wäre')

@@ -4,6 +4,8 @@
 // Alle Bearbeitungsfunktionen sind rein: Sie geben einen neuen Schaltplan zurück.
 import { ercCheck } from './erc'
 import type { Vec2 } from '../model'
+import { isEarthName } from '../netNames'
+import { isGnd } from './powerNames'
 import { distToSegment } from '../geom'
 import type { LibSymbol, SymPin } from '../library/kicadLib'
 import { LCSC_KEY, MAN_KEY, MPN_KEY } from '../export/jlc'
@@ -71,7 +73,8 @@ export const unitName = (u: number) => String.fromCharCode(64 + Math.max(1, Math
 
 // ---------- Versorgungssymbole (eingebaut, unabhängig von der Bibliothek) ----------
 
-const isGround = (name: string) => /^(A|D|P)?GND|^VSS|^0V$|^Earth/i.test(name)
+/** Massezeichen: dieselbe Namensregel wie Prüfung und Rechnung (netNames.ts), dazu Schutzleiter */
+const isGround = (name: string) => isGnd(name) || isEarthName(name) || /^(VSS|Earth)/i.test(name)
 export const powerKey = (name: string) => isGround(name) ? 'power:GND' : 'power:VCC'
 /** Masse-Symbol bzw. Versorgungspfeil. Der Netzname steht im Wert des platzierten Symbols. */
 export function powerDef(name: string): LibSymbol {
@@ -226,6 +229,20 @@ export function partProps(y: SchSymbol, d: LibSymbol | undefined): Record<string
   }
   return Object.keys(add).length ? { ...add, ...own } : y.props
 }
+/**
+ * Felder eines mehrteiligen Bauteils: Was an irgendeinem Teil steht, gilt für das ganze Bauteil (die LCSC-Nummer kann auch an
+ * Teil B hängen). Bei Widersprüchen gilt der erste Teil mit einem Wert. Die Nummern der Symbolzeichnung kommen erst danach –
+ * sonst brächte ein Teil ohne Eintrag eine Nummer zurück, die am anderen Teil bewusst gelöscht wurde.
+ */
+export function unitProps(ys: SchSymbol[], defs: Schematic['defs']): Record<string, string> | undefined {
+  if (ys.length < 2 || !ys.some(y => y.props)) return ys.length ? partProps(ys[0], defs[ys[0].def]) : undefined
+  const own = new Map<string, [string, string]>() // Feld (Teilenummern unabhängig von der Schreibweise) → Schlüssel, Wert
+  for (const y of ys) for (const [k, v] of Object.entries(y.props ?? {})) {
+    const id = LCSC_KEY.test(k.trim()) ? '\0lcsc' : MPN_KEY.test(k.trim()) ? '\0mpn' : MAN_KEY.test(k.trim()) ? '\0man' : k, have = own.get(id)
+    if (!have || (!have[1].trim() && v.trim())) own.set(id, [k, v])
+  }
+  return partProps({ ...ys[0], props: Object.fromEntries(own.values()) }, defs[ys[0].def])
+}
 const onSeg = (p: Vec2, w: SchWire) => distToSegment(p, w.a, w.b) < 0.02
 
 /**
@@ -271,9 +288,10 @@ export function buildNetlist(s: Schematic): Netlist {
   const nets: SchNet[] = [], netOfRoot = new Map<number, number>()
   const order = [...groups].map(([root, g]) => {
     g.pins.sort((a, b) => natural(a.ref, b.ref) || natural(a.num, b.num))
-    const uniq = [...new Set(g.names.map(n => n.toUpperCase()))].length
     const ns = [...new Set(g.names)].sort((a, b) => natural(a, b))
-    return { root, g, name: ns[0]?.slice(1) ?? '', clash: uniq > 1 ? [...new Set(ns.map(n => n.slice(1)))] : [] }
+    // verschiedene Namen ohne Rücksicht auf Groß/klein: „GND" und „gnd" sind hier überall dasselbe Netz, kein Zusammenschluss
+    const clash = [...new Map(ns.map(n => n.slice(1)).reverse().map(n => [n.toUpperCase(), n])).values()].reverse()
+    return { root, g, name: ns[0]?.slice(1) ?? '', clash }
   }).filter(e => e.g.pins.length > 0)
   for (const e of order) {
     const name = e.name || `Net-(${e.g.pins[0].ref}-${e.g.pins[0].num})`
@@ -291,7 +309,7 @@ export function buildNetlist(s: Schematic): Netlist {
     }
   }
   // Pin-Arten gegeneinander, Versorgung ohne Quelle, Netze nur aus Eingängen (erc.ts)
-  issues.push(...ercCheck(order.map(e => ({ name: e.name || `Net-(${e.g.pins[0].ref}-${e.g.pins[0].num})`, pins: e.g.pins }))))
+  issues.push(...ercCheck(order.map(e => ({ name: e.name || `Net-(${e.g.pins[0].ref}-${e.g.pins[0].num})`, pins: e.g.pins.map(p => ({ ...p, value: s.symbols[p.sym].value })) }))))
   // sortiert ausgeben, Indizes mitführen
   const idx = nets.map((_, i) => i).sort((a, b) => natural(nets[a].name, nets[b].name))
   const pos = new Map(idx.map((old, neu) => [old, neu]))
@@ -315,9 +333,13 @@ export function buildNetlist(s: Schematic): Netlist {
     others.push(y); seen.set(y.ref, others)
     if (/\?$/.test(y.ref)) issues.push({ level: 'error', text: `${y.ref}: Bezeichner fehlt`, at: y.at })
     const have = parts.get(y.ref)
-    const props = partProps(y, s.defs[y.def])
-    if (!have) parts.set(y.ref, { ref: y.ref, value: y.value, footprint: y.footprint, def: y.def, ...(props ? { props } : {}), ...(y.place ? { place: y.place } : {}), ...(y.dnp ? { dnp: true } : {}) })
-    else { if (!have.footprint && y.footprint) have.footprint = y.footprint; if (y.dnp) have.dnp = true }
+    if (!have) parts.set(y.ref, { ref: y.ref, value: y.value, footprint: y.footprint, def: y.def, ...(y.place ? { place: y.place } : {}), ...(y.dnp ? { dnp: true } : {}) })
+    else { if (!have.footprint && y.footprint) have.footprint = y.footprint; if (!have.place && y.place) have.place = y.place; if (y.dnp) have.dnp = true }
+  }
+  for (const p of parts.values()) {
+    // nur die Teile desselben Bauteils – ein doppelt vergebener Bezeichner (oben gemeldet) mischt keine Nummern
+    const props = unitProps(seen.get(p.ref)!.filter((y, i, a) => y.def === p.def && a.findIndex(o => o.def === y.def && o.unit === y.unit) === i), s.defs)
+    if (props) p.props = props
   }
   for (const p of parts.values()) if (!p.footprint) issues.push({ level: 'warn', text: `${p.ref} (${p.value}) hat noch keinen Footprint`, at: s.symbols.find(y => y.ref === p.ref)?.at })
   issues.sort((a, b) => (a.level === b.level ? 0 : a.level === 'error' ? -1 : 1))

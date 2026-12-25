@@ -7,13 +7,13 @@ export type FlowView = 'strom' | 'waerme' | 'beides'
 /** Linke Leiste: die Arbeitsschritte in der Reihenfolge, in der eine Platine entsteht. */
 export const STEPS: { group: string; items: [Tab, string, string][] }[] = [
   { group: 'Entwurf', items: [['schematic', 'Schaltplan', 'Schaltung zeichnen'], ['layout', 'Layout', 'Platzieren und verlegen'], ['view', 'Ansicht', 'Bestückt in 3D'], ['case', 'Gehäuse', 'Zum Drucken, mit Öffnungen']] },
-  { group: 'Prüfen und simulieren', items: [['checks', 'Prüfung', 'Fertigung und Entwurf'], ['measure', 'Messen', 'Oszilloskop, Multimeter'], ['flow', 'Strom & Wärme', 'Ströme, Verluste, Erwärmung'], ['emc', 'EMV', 'Rückstrom, Schleifen']] },
+  { group: 'Prüfen und simulieren', items: [['checks', 'Prüfung', 'Fertigung und Entwurf'], ['measure', 'Messen', 'Prüfstand, Oszilloskop'], ['flow', 'Strom & Wärme', 'Ströme, Verluste, Erwärmung'], ['emc', 'EMV', 'Rückstrom, Schleifen']] },
   { group: 'Fertigen', items: [['bom', 'Stückliste & Export', 'Gerber, Bestellung']] }
 ]
 export const TAB_LABEL = Object.fromEntries(STEPS.flatMap(g => g.items.map(([k, l]) => [k, l]))) as Record<Tab, string>
 export const TAB_HELP: Record<Tab, string> = { view: 'view', case: 'case', schematic: 'sch-basics', layout: 'layout', measure: 'measure', flow: 'flow', emc: 'emc', checks: 'checks', bom: 'bom-order' }
 /** Suchbegriffe der Befehlspalette je Schritt (alte Namen finden den neuen Schritt) */
-export const TAB_WORDS: Partial<Record<Tab, string>> = { flow: 'thermik wärme temperatur strom stromdichte spannungsabfall leistung verlust' }
+export const TAB_WORDS: Partial<Record<Tab, string>> = { measure: 'prüfstand simulation einschaltstrom lastsprung oszilloskop multimeter firmware versorgung toleranz frequenzgang', flow: 'thermik wärme temperatur strom stromdichte spannungsabfall leistung verlust' }
 
 /** Frühere Kennungen: Thermik und Strom sind im Schritt „Strom & Wärme" zusammengefasst. */
 const LEGACY: Record<string, { tab: Tab; view: FlowView }> = {

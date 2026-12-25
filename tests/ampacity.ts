@@ -13,6 +13,12 @@ const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); el
 
 console.log('Formel')
 ok(Math.abs(ipc2221Current(ipc2221Width(2, 0.035), 0.035) - 2) < 1e-9, 'Breite und Strom sind Umkehrungen')
+{
+  // 12 A auf 9,3 mm (35 µm): IPC-2221 sagt 10 K, die Messungen der IPC-2152 ohne Kupfer darunter 215,3·144/(366^1,15·1,378) = 25 K
+  const w = Math.ceil(ipc2221Width(12, 0.035) * 10) / 10, b = { name: 't', source: 'boardlab', thickness: 1.6, copperLayers: ['F.Cu', 'B.Cu'], copperThickness: { 'F.Cu': 0.035, 'B.Cu': 0.035 }, outline: [], bbox: { minX: 0, minY: 0, maxX: 60, maxY: 20 }, graphics: [], texts: [], tracks: [{ layer: 'F.Cu', a: { x: 5, y: 10 }, b: { x: 55, y: 10 }, w, net: 1 }], vias: [], zones: [], footprints: [], nets: ['', 'P'], warnings: [] } as unknown as Board
+  const n = trackLoads({ ...b, rules: setNetCurrent(rulesOf(b), 'P', 12) })[0], hint = n.basis?.limits?.find(l => /IPC-2152/.test(l))
+  ok(n.level !== 'weak' && !!hint && Math.abs(+hint.match(/rund (\d+) K/)![1] - 25) <= 1, `breite Bahn ${w} mm reicht nach IPC-2221, Hinweis auf die Messungen der IPC-2152: ${hint}`)
+}
 const w1 = ipc2221Width(1, 0.035)
 ok(w1 > 0.25 && w1 < 0.35, `1 A außen bei 10 K braucht etwa 0,3 mm (${w1.toFixed(3)} mm)`)
 ok(ipc2221Width(1, 0.035, 10, false) > 2 * w1, 'innen deutlich breiter')
@@ -73,6 +79,27 @@ ok(wide.changed === 1 && after.weak.length === 0 && wide.board.tracks[vin.weak[0
 ok(widenWeak(wide.board).changed === 0 && widenWeak(b, 3).changed === 0, 'nichts zu tun: Platine bleibt')
 ok(!rulesOf({ ...b, rules: setNetCurrent(rules, '/vin', undefined) }).netCurrent, 'Stromangabe löschen (Groß/Klein, führender Schrägstrich)')
 ok(!orderCheck(wide.board).items.some(i => /zu schmal/.test(i.title)) && orderCheck(wide.board).items.some(i => i.title === 'Strom je Leiterbahn'), 'danach grün in der Bestellampel')
+
+{
+  // A-61: 30 mm lange Reihe aus Vias im Abstand 2 mm zählt nicht als ein Verbund: im Umkreis von 5 mm arbeiten höchstens fünf mit
+  const one = viaCurrent(0.3), row = (n: number, p: number): Board => ({ ...b, tracks: [], vias: Array.from({ length: n }, (_, i) => ({ at: { x: 5 + i * p, y: 20 }, d: 0.6, drill: 0.3, net: 1 })) })
+  const load = (x: Board, amps: number) => trackLoads({ ...x, rules: setNetCurrent(rules, 'VIN', amps) }).find(n => n.name === 'VIN')!
+  const long = row(16, 2)
+  ok(load(long, 5.2 * one).weakVias.length === 16 && load(long, 4.8 * one).weakVias.length === 0, `Via-Reihe 30 mm: trägt als Verbund ${(5 * one).toFixed(1)} A, nicht ${(16 * one).toFixed(1)} A`)
+  ok(load(row(9, 0.7), 8.5 * one).weakVias.length === 0, 'enges Feld (9 Vias auf 5,6 mm) zählt weiter ganz')
+  // A-61: Eine Leistungsfläche schaltet die Prüfung nicht mehr stumm ab
+  const sq = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }]
+  const tr = (x0: number, x1: number, w: number) => ({ layer: 'F.Cu', a: { x: x0, y: 5 }, b: { x: x1, y: 5 }, w, net: 1 })
+  const fb: Board = { ...b, tracks: [tr(1, 9, 0.2), tr(9, 25, 0.2), tr(9, 25, 5)], vias: [{ at: { x: 5, y: 5 }, d: 0.6, drill: 0.3, net: 1 }],
+    pours: [{ layer: 'F.Cu', net: 1, outline: sq, clearance: 0.2, firm: true } as NonNullable<Board['pours']>[number]], zones: [{ layer: 'F.Cu', net: 1, polys: [sq], filled: true, pour: 0 }] }
+  const n = load(fb, 3)
+  ok(!!n.area && n.weak.length === 0 && n.open!.tracks.join() === '1' && n.open!.vias.join() === '0', 'Leistungsfläche: dünne Bahn außerhalb und Via sind als „nicht bewertet" genannt, Bahn in der Fläche und breite Bahn nicht')
+  const s = trackLoads({ ...fb, rules: setNetCurrent(rules, 'VIN', 3) }, 10, undefined, { nets: new Set([1]), amps: new Map([[0, 2.5]]) }).find(x => x.name === 'VIN')!
+  ok(s.weakVias.join() === '0' && s.viaMax!.amps === 2.5 && s.level === 'tight', 'mit Stromverteilung werden auch Vias einer Leistungsfläche bewertet')
+  // Bögen zählen mit ihrer Länge: Halbkreis Radius 5
+  const arcLoad = load({ ...b, vias: [], tracks: [{ layer: 'F.Cu', a: { x: 0, y: 0 }, m: { x: 5, y: 5 }, b: { x: 0, y: 10 }, w: 0.2, net: 1 }] }, 5)
+  ok(Math.abs(arcLoad.weakLen - 5 * Math.PI) < 0.02, `Länge zu schmaler Bögen ${arcLoad.weakLen.toFixed(2)} mm statt Sehne 10 mm`)
+}
 
 for (const file of process.argv.slice(2)) {
   if (!existsSync(file)) continue

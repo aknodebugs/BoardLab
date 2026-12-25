@@ -3,6 +3,74 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.8.0
+
+### Bitte prüfen: Fehler, die schon bestellte Platinen oder gebaute Gehäuse betreffen
+Diese Fehler sind behoben. Wer mit 0.7.3 oder älter bestellt oder gebaut hat, sollte die Punkte durchgehen, bevor er nachbestellt oder ein Gerät weitergibt.
+
+- **Fehlendes Kupfer in den Gerber-Dateien:** Lag eine Kupferinsel in der Aussparung einer anderen Fläche, fehlte sie in der Datei. Die Verbindung war im Layout da, auf der gefertigten Platine nicht. *Prüfen:* Platinen mit Flächen verschiedener Netze ineinander (typisch: Versorgungsinsel in der Massefläche). Das alte ZIP unter „Fertiges Paket prüfen“ gegen die Platine vergleichen oder die Dateien neu erzeugen.
+- **Lotpaste und Schablone:** Pads ohne Namen oder mit dem Namen „0“, zum Beispiel Haltelaschen von Steckern, konnten wie eine Wärmefläche behandelt werden. Sie bekamen dann ein Raster aus kleinen Öffnungen und zu wenig Lot. *Prüfen:* mechanisch belastete Stecker auf fertigen Platinen ansehen, für die nächste Schablone die Dateien neu erzeugen.
+- **3D-Modelle auf der Unterseite, auch im STEP-Export:** Saß ein Bauteil der Unterseite um 90° oder schräg gedreht, stand sein Modell falsch über den Pads. *Prüfen:* Wer nach so einer STEP-Datei ein Gehäuse gebaut hat, erzeugt sie neu und vergleicht Stecker, Aussparungen und hohe Bauteile auf der Unterseite.
+- **Bestückungsliste:** SMD-Bauteile mit zusätzlichen Durchsteck-Laschen (zum Beispiel USB-Buchsen) fehlten. Die Lage war der Bezugspunkt der Bibliothek statt der Mitte der Pads, bei unsymmetrischen Teilen bis zu 7 mm daneben. Drehungen auf der Unterseite wurden nicht umgerechnet. *Prüfen:* Liste vor jeder Nachbestellung neu erzeugen. Eigene Drehkorrekturen für die Unterseite einmal neu ansehen.
+- **Pin 1 in der Bestückungsvorschau:** Heißt kein Pad „1“ oder „A1“, wurde irgendein Pad als Pin 1 markiert. Jetzt steht dort kein Punkt. *Prüfen:* Bausteine, deren Drehung du nach diesem Punkt freigegeben hast.
+- **Stückliste fasste verschiedene Teile zusammen:** Gleicher Wert, aber verschiedene Hersteller-Teilenummer ergab eine gemeinsame Zeile ohne die Nummer. In einem Beispiel standen so 0,1 µF und 1 µF zusammen. *Prüfen:* Zeilen ohne LCSC-Nummer mit mehreren Bezeichnern.
+- **Bauteilwerte aus EasyEDA:** Statt des Werts am Bauteil konnte der Wert aus der Bibliothek erscheinen, zum Beispiel 1K5 statt 120R oder „CAP_1“ statt 10 µF. *Prüfen:* Stückliste gegen das EasyEDA-Projekt vergleichen, die Datei neu einlesen.
+- **Kupferflächen aus EasyEDA:** Sie waren ringsum etwa 0,1 mm zu klein. Schmale Stege konnten dadurch fehlen. *Prüfen:* Platinen neu einlesen, wenn eine Fläche nennenswerten Strom führt oder knapp verbunden ist.
+- **Abstände bei Netzspannung, besonders 400 V:** Der Abstandsrechner nannte auch über 250 V die Kriechstrecken für 250 V, nur mit dem Hinweis, in der Norm nachzusehen. Für fest angeschlossene Geräte fehlten die größeren Werte. Richtig sind auf FR4 bei Verschmutzungsgrad 2 zwischen 400-V-Außenleitern 4,0 mm (Basis) und 8,0 mm (verstärkt) Kriechstrecke, im Schaltschrank an 230 V 3,0 und 5,5 mm. *Prüfen:* alle Entwürfe für 400 V oder Schaltschrank. Zu kleine Abstände vor dem Einsatz von einer Fachkraft beurteilen lassen.
+- **Höchster Strom je Netz zu hoch:** Die Tabelle in der Prüfung nahm die schmalste Bahn, nicht die schwächste. Auf Platinen mit Bahnen auf Innenlagen stand dort bis zum 3,7-Fachen des richtigen Werts. *Prüfen:* mehrlagige Platinen, bei denen du dich auf diese Spalte verlassen hast.
+- **Impedanz von Differenzpaaren:** Auf zwei Lagen konnte der Wert bis 45 % zu hoch sein. Dazu fehlte die Wirkung von Masse auf derselben Lage. *Prüfen:* USB-, Ethernet- und CAN-Paare neu rechnen, die nach dem Rechner ausgelegt sind.
+- **Temperaturen:** Die Wärmerechnung ist neu gegen exakte Lösungen, Datenblätter und Messungen geprüft. Werte ändern sich in beide Richtungen. *Prüfen:* Platinen neu rechnen, bei denen ein Bauteil knapp unter der Grenze lag, und das obere Ende des Bereichs nehmen. Eine übernommene Kalibrierung neu bestimmen.
+- **Simulation mit P-Kanal und PNP:** Viele P-Kanal-MOSFETs und PNP-Transistoren wurden als N-Kanal und NPN gerechnet, zum Teil auch umgekehrt. *Prüfen:* Verpolschutz, High-Side-Schalter und Lastschalter neu simulieren.
+
+Nur wer Vorabstände nach 0.7.3 benutzt hat:
+
+- **Kleinster Abstand bei EAGLE, PADS und P-CAD viel zu klein:** Als Grundregel galt der kleinste Abstand der Datei, oft der zwischen zwei SMD-Pads. Auf zwei Platinen wurde mit 0,025 statt 0,127 mm geprüft, zu enge Leiterbahnen fielen nicht auf. *Prüfen:* solche Dateien neu einlesen und die Regelprüfung ansehen.
+- **Falsche Pin-Tabellen:** Für STM32F4 im LQFP64 (F401, F410 bis F413, F423, F446) und den ATmega328PB stimmte die hinterlegte Belegung nicht. *Prüfen:* Befunde zu diesen Bausteinen noch einmal ansehen.
+
+### Neu
+- **Import:** EAGLE (`.brd` ab Version 6), Fusion Electronics (`.fbrd`), PADS (`.asc`), P-CAD (`.pcb` als Text), das ältere EasyEDA-Pro-Format mit Platine und Zip-Archive mit einer Platine in jedem lesbaren Format. Liegen mehrere Platinen in einer Datei, fragt BoardLab. Große Dateien werden im Hintergrund gelesen.
+- **Kopfleiste:** Freigaben für fünf Arbeitsschritte, vier Häkchen für Verbindungen, Schaltung, Regeln und Fertigung und die Karte „Elektrik“ mit Strom, Spannungsabfall, Erwärmung und Differenzpaaren.
+- **„Nicht geprüft“ ist ein eigener Zustand** in Prüfung, Bestellampel und Prüfstand. Es sieht nirgends mehr wie „in Ordnung“ aus. Rechenwerte zeigen Bereich, Verfahren und Herkunft der Eingaben, fehlende Angaben werden erfragt.
+- **Prüfstand im Schritt Messen:** Befunde mit Grenze und Herkunft, Einschalten, Lastsprung, Kennlinie, Frequenzgang, Streuung und Einzelfehler. Änderungen lassen sich ausprobieren, bevor sie ins Projekt kommen. Bericht als PDF, Kurven als CSV.
+- **Entwurfsprüfung:** Startpins und Grundbeschaltung vieler Controller, Auslastung der Bauteile, Energiepfad, vertauschte Versorgungspins, falsche Reglerspannung, verpolte Dioden und weitere Fehlerbilder.
+- **Fertigung und Bestückung:** 20 Prüfungen mit Grenze und Quelle, Freigabe je Stelle.
+- **Dateien für die Fertigung:** Liste mit Zustand und Vorschau. Jede Datei wird zurückgelesen und verglichen. Fertige Pakete aus anderen Programmen lassen sich gegen die offene Platine prüfen. Das Freigabebündel legt einen Stand mit Prüfbericht, Prüfsummen und Unterschied zum vorigen ab.
+- **Bestellampel:** vergleicht das bestellte Teil mit der Platine (Wert, Baugröße, Spannung, Kanal, Belegung) und die Drehung mit der Katalog-Bauform.
+- **Strom und Wärme gemeinsam:** Warmes Kupfer hat mehr Widerstand, das wird bis zum Endzustand gerechnet. Jede Kupferlage hat eine eigene Temperatur. Typische Last und Volllast getrennt, Verluste im Betrieb je Bauteil.
+- **Impedanz mit Feldrechnung**, Lötstopplack, Ätzprofil und Masse daneben. Leiterbahnen ohne Kupferfläche nach den Messungen der IPC-2152.
+- **EMV:** Weg der Abblockkondensatoren im Kupfer, Lücken und Schlitze als Marken, Induktivität der Schaltschleife.
+- **3D-Ansicht:** Röntgenbild, Lagen auseinander, Messen, Bestücken Schritt für Schritt, Beschriften, Bild in hoher Auflösung. Neue Bauteilkörper. Lack, Oberfläche und Aufbau wählbar, Liste aller aufgedruckten Texte.
+- **Layout:** Tafel mit Eigenschaften, Anzeige und Netzen, Herkunft der Bahnbreite, Sprung zur nächsten offenen Verbindung, neue Tasten.
+- **Schaltplan:** neu gezeichnet, Drucken und PDF auf A4 und A3, Übersichtskarte, Netz-Hervorhebung.
+- **Gehäuse:** Schrift neben den Öffnungen, Auflagerippen für Platinen ohne Löcher, Taschen für Stecker, Kantenfase, Aufstellung in der Wärmerechnung.
+- **Für KiCad speichern** schreibt jetzt auch die Projektdatei mit Regeln und Netzklassen. Pinnamen bleiben erhalten.
+- **Firmware:** eigener Interpreter mit den Zahlenregeln des Controllers, Interrupts, Klassen und Zeigern.
+- **Mit Claude verbinden:** ein Klick für die Claude-Desktop-App und Claude Code, dazu eine Erweiterung zum Doppelklicken. Claude kann die Platine als Bild ansehen.
+- **Eigene Eingaben** (Leistungen, Ströme, Kühlkörper) gehören zum Inhalt der Platine und reisen in der Projektdatei mit. Der Quelltext der Firmware bleibt auf dem Rechner.
+
+### Geändert
+- **Deckel der Gehäuse:** Die Schraubsäulen stehen jetzt außerhalb der Platinenecken. Ein früher gedruckter Deckel passt nicht auf eine neu gespeicherte Unterschale: beide Teile neu drucken.
+- **Impedanz:** Mit Lötstopplack und Ätzprofil ergeben 50 Ω auf dem Aufbau 7628 eine Breite von 0,35 mm statt 0,37 mm.
+- **Regelprüfung** meldet neu: Löcher ohne Hülse, die fremdes Kupfer anschneiden, Kurzschlüsse innerhalb eines Bauteils, Kupfer neben der Platine oder im Ausschnitt, Pads ohne Öffnung im Lötstopp, sich kreuzende Umrisse.
+- **Bestellampel:** Fehler der Entwurfsprüfung und Teile ohne LCSC-Nummer sperren die Bestellung. Für blanke Platinen gibt es einen eigenen Schalter.
+- **Bewertung im Entwurf:** Punkte gibt es nur für Geprüftes.
+- Die Wärmerechnung dauert länger (Demo-Platine etwa 6 statt 2 Sekunden).
+
+### Behoben
+- **Sicherheit:** Ein fremder Arduino-Sketch konnte in der Simulation beliebigen Programmcode ausführen. Das ist geschlossen. Datenblatt-Links ins eigene Netz werden nicht mehr abgerufen.
+- Beim Seitenwechsel eines Bauteils bleibt die Beschriftung an der richtigen Stelle.
+- Altium: Sacklöcher bis zu einer Versorgungsebene galten als durchgehend, schräge Langlöcher lagen falsch, Kupferringe um Löcher ohne Hülse fehlten.
+- Aufwärtswandler und Linearregler wurden in manchen Schaltungen verkehrt herum gerechnet, Messwiderstände in Milliohm falsch gelesen.
+- Netztausch zwischen Schaltplan und Platine berichtigt, Netzklassen gehen beim Umbenennen nicht mehr verloren.
+- Ein beschädigter Schaltplan im Projekt verhindert das Öffnen nicht mehr. Unlesbare Einträge werden genannt.
+- Umbenennen eines eigenen Bauteils nur in Groß- und Kleinschreibung löscht es nicht mehr.
+- Das geführte Tutorial „Vom Schaltplan zur Platine“ übersprang einen Schritt, die Zeiger im Layout zeigten ins Leere.
+
+### Grenzen, die du kennen solltest
+- 87 % von 53 veröffentlichten Vergleichswerten liegen im angezeigten Temperaturbereich, die übrigen nicht. Große Innenflächen mit vielen Vias rechnet BoardLab bis 16 % zu kühl.
+- Die Entwurfsprüfung findet bekannte Fehlerbilder, nicht jeden Fehler. Die Hilfe „Nicht geprüft: was das heißt und was offen bleibt“ nennt, was sie nicht sieht.
+- Bei Teilen auf der Unterseite mit 0° oder 180° Drehung ist die Zählweise des Bestückers nicht bestätigt. In der Bestellvorschau ansehen.
+
 ## 0.7.3
 
 ### Neu

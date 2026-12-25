@@ -11,8 +11,8 @@ const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); el
 /** Musterlösung je Aufgabe: Werkzeugaufrufe und Antwort */
 const SOLUTIONS: Record<string, { calls: [string, Record<string, unknown>][]; answer: string }> = {
   farbe: { calls: [['set_net_color', { net: '+3V3', color: '#22c55e' }]], answer: 'Erledigt.' },
-  pads: { calls: [['net_overview', { name: '+12V' }]], answer: 'Das Netz +12V hat 7 Pads.' },
-  bauteile: { calls: [['project_summary', {}]], answer: 'Auf der Platine sind 27 Bauteile.' },
+  pads: { calls: [['net_overview', { name: '+12V' }]], answer: 'Das Netz +12V hat 10 Pads.' },
+  bauteile: { calls: [['project_summary', {}]], answer: 'Auf der Platine sind 36 Bauteile.' },
   schieben: { calls: [['move_component', { ref: 'R4', x: 150, y: 98 }]], answer: 'R4 steht jetzt bei 150/98.' },
   drehen: { calls: [['move_component', { ref: 'C4', x: 130.6, y: 89.3, rotation: 90 }]], answer: 'Gedreht.' },
   regel: { calls: [['set_rules', { track_width: 0.2 }]], answer: 'Gesetzt.' },
@@ -164,6 +164,18 @@ console.log('Abbrechen')
   const prog: TuneProgress[] = []
   const t = await tune({ server, model: 'test', system: 'Rolle', signal: ctl.signal, f }, p => { prog.push(p); if (p.done === 3) ctl.abort() })
   ok(t === null && prog.at(-1)!.state === 'abgebrochen', 'Abbrechen hält an und übernimmt nichts')
+
+  // in der allerletzten Aufgabe der letzten Variante abgebrochen: das unvollständige Ergebnis gilt nicht als fertig
+  const task = EVAL_TASKS.slice(0, 1), all = fakeOllama(() => true), c2 = new AbortController(), end: TuneProgress[] = []
+  await tune({ server, model: 'test', system: 'Rolle', tasks: task, signal: new AbortController().signal, f: all.f }, () => {})
+  const last = all.count()
+  let n = 0
+  const f2 = (async (u: string, i: RequestInit) => { if (++n === last) c2.abort(); return all.f(u, i) }) as typeof fetch
+  const t2 = await tune({ server, model: 'test', system: 'Rolle', tasks: task, signal: c2.signal, f: f2 }, p => end.push(p))
+  ok(n >= last && t2 === null && end.at(-1)!.state === 'abgebrochen', `Abbruch in der letzten Aufgabe: „${end.at(-1)!.state}" statt „fertig"`)
+  const c3 = new AbortController(), warm: TuneProgress[] = []
+  await tune({ server, model: 'test', system: 'Rolle', tasks: task, signal: c3.signal, f: all.f, warmup: async () => { c3.abort(); throw new Error('aborted') } }, p => warm.push(p))
+  ok(warm.at(-1)!.state === 'abgebrochen', 'Abbruch beim Laden des Modells ist kein Fehler')
 }
 
 console.log(failed ? `\n${failed} Fehler` : '\nEinlernen: alles in Ordnung')

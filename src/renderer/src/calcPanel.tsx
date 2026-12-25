@@ -1,9 +1,10 @@
 // Rechner: Schublade am rechten Rand mit Leiterbahnbreite, Via, Impedanz (auf dem Lagenaufbau der Platine), Abstand nach
 // Spannung, E-Reihen und Spannungsteiler. Ein Ergebnis lässt sich mit einem Klick als Regel übernehmen – mit Vorschau,
 // als ein Rückgängig-Schritt. Gerechnet wird in src/core/calc und src/core/stackup.ts; hier steht nur die Oberfläche.
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { Board } from '@core/model'
-import { trackCalc, traceCopper, viaCalc } from '@core/calc/trace'
+import { copperResistance, trackCalc, traceCopper, viaCalc } from '@core/calc/trace'
+import { noPlaneBasis, widthNoPlane } from '@core/calc/noPlane'
 import { lineZ, pairZ, widthFor, type LineGeom } from '@core/calc/impedance'
 import { decadeValues, dividerOut, findDivider, formatOhm, nearestE, SERIES_NAMES, type ESeries } from '@core/calc/eseries'
 import { IPC2221_SPACING, mainsAdvice, peakOf, spacingAll, SPACING_COLS, type SpacingCol } from '@core/calc/clearance'
@@ -11,13 +12,16 @@ import { allowedTargets, applyCalc, drcDelta, type CalcApply, type CalcSet, type
 import { dielText, layerRole, lineGeometry, setStackup, stackupChoices, stackupOf, STACKUPS, type Dielectric, type LineGeometry } from '@core/stackup'
 import { parseOhms } from '@core/export/passiveValues'
 import { fabOf, rulesOf } from '@core/rules'
-import { netCurrents } from '@core/current/ampacity'
+import { netCurrents, roundUpWidth } from '@core/current/ampacity'
 import { suggestPairs } from '@core/edit/lengths'
 import { setLayerCount } from '@core/edit/layers'
 import { emptyBoard } from '@core/schematic/toBoard'
+import { BasisNote, OpenQuestions, type Answer } from './basisNote'
+import { collectQuestions, type Question } from './basisText'
 import { fmt } from './util'
 import { Num } from './rulesPanel'
 import { cuLabel } from './layerDialog'
+import './calcPanel.css'
 
 export type CalcTab = 'track' | 'via' | 'impedance' | 'clearance' | 'eseries' | 'divider'
 /** Vorbelegung beim Öffnen aus dem Layout: Netz und Strom, Differenzpaar, ausgewählte Netze (für „Neue Netzklasse"). */
@@ -63,10 +67,12 @@ function NumRow({ label, value, unit, onCommit, title, allowZero, allowNegative 
   return <label className="field" title={title}><span>{label}</span><span className="pair"><Num value={value} allowZero={allowZero} allowNegative={allowNegative} onCommit={v => v !== undefined && onCommit(v)} />{unit && <em>{unit}</em>}</span></label>
 }
 function Seg<T extends string | number>({ value, options, onPick }: { value: T; options: [T, string][]; onPick(v: T): void }) {
-  return <div className="seg small">{options.map(([k, l]) => <button key={String(k)} className={k === value ? 'on' : ''} onClick={() => onPick(k)}>{l}</button>)}</div>
+  return <div className="seg small">{options.map(([k, l]) => <button key={String(k)} className={k === value ? 'on' : ''} aria-pressed={k === value} onClick={() => onPick(k)}>{l}</button>)}</div>
 }
+/** Tabellenzeile, die sich auch mit der Tastatur wählen lässt */
+const rowKeys = (on: boolean, pick: () => void, title: string) => ({ className: on ? 'on' : '', tabIndex: 0, 'aria-selected': on, title: `${title} (Eingabetaste)`, onClick: pick, onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick() } } })
 function Chips<T extends number | string>({ values, label, on, onPick }: { values: T[]; label(v: T): string; on?(v: T): boolean; onPick(v: T): void }) {
-  return <div className="calcchips">{values.map(v => <button key={String(v)} className={on?.(v) ? 'on' : ''} onClick={() => onPick(v)}>{label(v)}</button>)}</div>
+  return <div className="calcchips">{values.map(v => <button key={String(v)} className={on?.(v) ? 'on' : ''} aria-pressed={on ? on(v) : undefined} onClick={() => onPick(v)}>{label(v)}</button>)}</div>
 }
 
 // ---------- Als Regel übernehmen ----------
@@ -148,7 +154,7 @@ function ApplyRule({ ctx, tab, values, only, extra = [], newName, defaultNet, fi
 
 function TrackCalc({ ctx }: { ctx: Ctx }) {
   const { board, preset } = ctx
-  const [s, set] = useStored('track', { current: 1, dT: 10, cu: 0, inner: false, length: 0, ambient: 25, net: '' })
+  const [s, set] = useStored('track', { current: 1, dT: 10, cu: 0, inner: false, length: 0, ambient: 25, net: '', bare: false })
   useEffect(() => { if ((preset?.net || preset?.current) && firstUse(preset, 'track')) set({ ...(preset.net ? { net: preset.net.replace(/^\//, '') } : {}), ...(preset.current ? { current: preset.current } : {}) }) }, [preset]) // eslint-disable-line react-hooks/exhaustive-deps
   const multi = !board || board.copperLayers.length > 2
   const boardCu = (inner: boolean) => traceCopper(board, inner).t
@@ -156,11 +162,15 @@ function TrackCalc({ ctx }: { ctx: Ctx }) {
   const inner = s.inner && multi
   const r = trackCalc({ current: s.current, dT: s.dT, t: t(inner), outer: !inner, length: s.length || undefined, ambient: s.ambient })
   const other = multi ? trackCalc({ current: s.current, dT: s.dT, t: t(!inner), outer: inner }) : null
+  // Außenlage ohne Kupferfläche auf der Gegenseite: Die Formel der IPC-2221 wäre dort zu günstig
+  const bareW = widthNoPlane(s.current, t(false), s.dT), hot = r.rise2152 !== undefined && r.rise2152 > 1.2 * s.dT, bare = s.bare && !inner
+  const width = bare ? Math.max(r.width, bareW) : r.width, ruleWidth = bare ? roundUpWidth(width) : r.ruleWidth
+  const ohm = s.length > 0 ? copperResistance(width * t(inner), s.length, r.tempC) : undefined
   const nc = useMemo(() => board ? netCurrents(board) : new Map<number, { current: number }>(), [board])
   const nets = board ? board.nets.map((n, i) => ({ n: n.replace(/^\//, ''), i })).filter(x => x.i > 0 && x.n).sort((a, b) => a.n.localeCompare(b.n, 'de', { numeric: true })) : []
   // gemerktes Netz nur, wenn es auf dieser Platine vorkommt (die Eingaben bleiben über Projekte hinweg)
   const net = nets.some(x => x.n === s.net) ? s.net : ''
-  const outerW = inner ? other!.ruleWidth : r.ruleWidth, innerW = inner ? r.ruleWidth : other?.ruleWidth
+  const outerW = inner ? other!.ruleWidth : ruleWidth, innerW = inner ? r.ruleWidth : other?.ruleWidth
   const extra = [
     ...(s.dT !== 10 ? [`„Strom je Leiterbahn" und die Bestellampel rechnen mit +10 °C – bei +${s.dT} °C gerechnete Breiten gelten dort als zu schmal.`] : []),
     ...(board && board.copperLayers.length > 2 && !inner && innerW ? [`Die Klasse kennt eine Breite für alle Lagen – Bahnen innen brauchen ${mm(innerW)}.`] : [])
@@ -173,19 +183,23 @@ function TrackCalc({ ctx }: { ctx: Ctx }) {
       <option value={0}>{board ? `wie Platine (${um(boardCu(inner))} µm)` : `üblich (${um(boardCu(inner))} µm)`}</option>
       <option value={17.5}>17,5 µm (½ oz)</option><option value={35}>35 µm (1 oz)</option><option value={70}>70 µm (2 oz)</option><option value={15.2}>15,2 µm (JLC innen)</option>
     </select></label>
+    {!inner && <label className="check line" title="Eine Kupferfläche auf der Nachbar- oder Gegenseite verteilt die Wärme. Ohne sie braucht dieselbe Bahn deutlich mehr Breite."><input type="checkbox" checked={s.bare} onChange={e => set({ bare: e.target.checked })} />Unter der Bahn liegt keine Kupferfläche</label>}
     {multi && <Seg value={inner ? 'in' : 'out'} options={[['out', 'außen'], ['in', 'innen']]} onPick={k => set({ inner: k === 'in' })} />}
     <div className="two">
       <NumRow label="Länge (optional)" value={s.length} unit="mm" allowZero onCommit={v => set({ length: v })} title="Für Widerstand, Spannungsabfall und Verlust; 0 = ohne" />
       <NumRow label="Umgebung" value={s.ambient} unit="°C" allowZero allowNegative onCommit={v => set({ ambient: v })} />
     </div>
     <div className="calcres">
-      <div className="big">{mm(r.width)} → {mm(r.ruleWidth)}<small>{inner ? 'innen' : 'außen'}, auf 0,05 mm aufgerundet</small></div>
-      {r.resistance !== undefined && <div className="hint">Widerstand {nf(r.resistance * 1000, 1)} mΩ · Abfall {nf(r.drop! * 1000, 1)} mV · Verlust {nf(r.power! * 1000, 1)} mW bei {nf(r.tempC, 0)} °C</div>}
+      <div className="big">{mm(ruleWidth)}<small>{inner ? 'innen' : bare ? 'außen, ohne Fläche darunter' : 'außen'} · gerechnet {mm(width, 3)}, auf 0,05 mm aufgerundet</small></div>
+      {ohm !== undefined && <dl className="calcvals"><div><dt>Widerstand</dt><dd>{nf(ohm * 1000, 1)} mΩ</dd></div><div><dt>Spannungsabfall</dt><dd>{nf(ohm * s.current * 1000, 1)} mV</dd></div><div><dt>Verlust</dt><dd>{nf(ohm * s.current ** 2 * 1000, 1)} mW</dd></div></dl>}
+      {ohm !== undefined && <div className="hint">bei {nf(s.length, 1)} mm Länge, {mm(width, 3)} Breite und {nf(r.tempC, 0)} °C Kupfertemperatur</div>}
       {board && board.copperLayers.length > 2 && <div className="hint">außen {mm(outerW)} · innen {mm(innerW!)}</div>}
     </div>
-    <div className="hint">IPC-2221, Dauerstrom. Flächen und Nachbarbahnen kühlen mit – der Wert ist vorsichtig.</div>
+    {!bare && hot && <div className="advice"><b>Gilt nur mit einer Kupferfläche darunter</b>Ohne Fläche wird diese Bahn rund {fmt(r.rise2152!, 0)} K wärmer als die Umgebung statt {s.dT} K (Messungen der IPC-2152). Dann {mm(roundUpWidth(bareW))} Breite nehmen – oben ankreuzen.</div>}
+    <BasisNote hideValue label="Genauigkeit" value={width} unit="mm" digits={2} basis={bare ? noPlaneBasis(r.basis) : r.basis} />
+    <div className="hint">Dauerstrom, eine einzelne Bahn {bare ? 'ohne Kupferfläche darunter (IPC-2152)' : inner ? 'auf einer Innenlage (IPC-2221)' : 'über einer Kupferfläche (IPC-2221)'}. Was die Bahn auf dieser Platine wirklich erreicht, rechnet „Strom & Wärme".</div>
     {board && <ApplyRule ctx={ctx} tab="track" newName="Versorgung" defaultNet={net || undefined} extra={extra}
-      values={k => k === 'net' ? { current: s.current } : { trackWidth: r.ruleWidth, current: s.current }}
+      values={k => k === 'net' ? { current: s.current } : { trackWidth: ruleWidth, current: s.current }}
       note={<>Vorhandene Bahnen bleiben, wie sie sind – zu schmale zeigt „Strom je Leiterbahn" im Layout und verbreitert sie dort. Die Breite der Klasse gilt beim Verlegen für Netze, die noch keine Bahn haben.</>} />}
   </>
 }
@@ -212,7 +226,7 @@ function ViaCalc({ ctx }: { ctx: Ctx }) {
     <div className="calcres">
       <div className="big">trägt {nf(r.capacity)} A<small>{nf(r.resistance * 1000, 2)} mΩ{r.count ? ` · für ${nf(s.current)} A: ${r.count} Via${r.count === 1 ? '' : 's'}` : ''}</small></div>
     </div>
-    <div className="hint">IPC-2221 mit der Hülse als abgewickeltem Streifen – wie „Strom je Leiterbahn".</div>
+    <BasisNote hideValue label="Genauigkeit" value={r.capacity} unit="A" digits={2} basis={r.basis} />
     {board && <>
       <NumRow label={<>Via Ø für die Regel</>} value={dia} unit="mm" onCommit={v => set({ dia: v })} title={`Mindestens Bohrung + 2 × Restring = ${nf(minDia, 3)} mm`} />
       <ApplyRule ctx={ctx} tab="via" newName="Versorgung" values={() => ({ viaDrill: drill, viaDia: dia })}
@@ -231,11 +245,12 @@ function geoText(b: Board, g: LineGeometry): ReactNode {
   if (g.kind === 'plane') return <>Diese Lage ist eine Fläche ({g.what}){g.planned ? ' – vorgesehene Fläche, noch nicht angelegt' : ''}.</>
   return g.why
 }
-const asGeom = (g: LineGeometry): LineGeom | null => g.kind === 'micro' ? { kind: 'micro', h: g.h, er: g.er, t: g.t } : g.kind === 'strip' ? { kind: 'strip', h1: g.h1, h2: g.h2, er: g.er, t: g.t } : null
+/** ganze Geometrie weitergeben: Lötstopplack, Ätzprofil, Schichten und die Herkunft der Eingaben gehören zur Rechnung */
+const asGeom = (g: LineGeometry): LineGeom | null => g.kind === 'micro' || g.kind === 'strip' ? g : null
 
 function ImpedanceCalc({ ctx }: { ctx: Ctx }) {
   const { board, preset } = ctx
-  const [s, set] = useStored('imp', { layers: 4, stack: '', layer: 'F.Cu', pair: false, target: 50, gap: 0, find: true, width: 0.2 })
+  const [s, set] = useStored('imp', { layers: 4, stack: '', layer: 'F.Cu', pair: false, target: 50, gap: 0, find: true, width: 0.2, cop: 0 })
   const [pending, setPending] = useState('')
   const [pairSel, setPairSel] = useState(preset?.pair ?? '')
   const [custom, setCustom] = useState<Dielectric[] | null>(null)
@@ -255,7 +270,9 @@ function ImpedanceCalc({ ctx }: { ctx: Ctx }) {
   const b = preview?.board ?? board ?? virt!
   const st = stackupOf(b), L = b.copperLayers
   const layer = L.includes(s.layer) ? s.layer : L[0]
-  const g = lineGeometry(b, layer, st), geom = asGeom(g)
+  // Masse auf derselben Lage neben der Bahn senkt den Wert; nur mit eingetragenem Abstand
+  const beside = (x: LineGeom | null): LineGeom | null => x && s.cop > 0 ? { ...x, coplanar: s.cop } : x
+  const g = lineGeometry(b, layer, st), geom = beside(asGeom(g))
   const rules = board ? rulesOf(board) : null, fab = board && rules ? fabOf(rules, board) : null
   // Paare der Platine: gespeicherte und aus den Netznamen erkannte
   const pairs = useMemo(() => board && rules ? [...(rules.diffPairs ?? []).map(p => ({ p, stored: true })), ...suggestPairs(board, rules).map(p => ({ p, stored: false }))] : [], [board, rules])
@@ -265,12 +282,17 @@ function ImpedanceCalc({ ctx }: { ctx: Ctx }) {
   const w = s.find ? found?.w : s.width
   const res = geom && w ? (gap === undefined ? lineZ(geom, w) : pairZ(geom, w, gap)) : null
   // Breite je Signallage (DiffPair und Netzklasse kennen nur eine Breite)
-  const perLayer = s.find ? L.map(l => { const gg = asGeom(lineGeometry(b, l, st)); const x = gg ? widthFor(gg, s.target, gap) : null; return x ? { l, w: x.w } : null }).filter((x): x is { l: string; w: number } => !!x) : []
+  const perLayer = s.find ? L.map(l => { const gg = beside(asGeom(lineGeometry(b, l, st))); const x = gg ? widthFor(gg, s.target, gap) : null; return x ? { l, w: x.w } : null }).filter((x): x is { l: string; w: number } => !!x) : []
   const spread = perLayer.length > 1 && Math.max(...perLayer.map(x => x.w)) - Math.min(...perLayer.map(x => x.w)) > 0.01
   const ruleW = w ? +w.toFixed(2) : 0
   const choices = stackupChoices(L.length)
   const selValue = pending || st.id
   const own = board ? stackupOf(board) : st
+  const stackSel = useRef<HTMLSelectElement>(null)
+  // Fragen nur zur Platine: ohne Platine ist der Aufbau oben frei gewählt. Beantwortet wird im Feld „Lagenaufbau" ganz oben.
+  const asks = board && res && !pending ? collectQuestions([res.basis]) : []
+  const answer = (q: Question): Answer => ({ field: q.kind === 'aufbau' ? <button onClick={() => stackSel.current?.focus()}>Oben wählen</button>
+    : <span className="hint">Fläche im Layout anlegen, dann rechnet der Rechner mit ihr.</span> })
   const pick = (v: string) => {
     if (v === 'custom') { setPending('custom'); setCustom(own.diel.map(d => ({ ...d }))); return }
     setCustom(null)
@@ -279,7 +301,7 @@ function ImpedanceCalc({ ctx }: { ctx: Ctx }) {
   }
   return <>
     {board ? <>
-      <label className="field"><span>Lagenaufbau</span><select value={selValue} onChange={e => pick(e.target.value)}>
+      <label className="field"><span>Lagenaufbau</span><select ref={stackSel} value={selValue} onChange={e => pick(e.target.value)}>
         {!choices.some(c => c.id === own.id) && own.id !== 'custom' && <option value={own.id}>{own.name}</option>}
         {choices.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
         {L.length > 1 && <option value="custom">Eigene Werte …</option>}
@@ -300,7 +322,7 @@ function ImpedanceCalc({ ctx }: { ctx: Ctx }) {
 
     <label className="field"><span>Lage</span><select value={layer} onChange={e => set({ layer: e.target.value })}>{L.map(l => <option key={l} value={l}>{cuLabel(l)}</option>)}</select></label>
     <div className="hint">{geoText(b, g)}</div>
-    {'warn' in g && g.warn && !(g.kind === 'micro' && g.twoLayer) && <div className="advice">{g.warn}</div>}
+    {'warn' in g && g.warn && <div className="advice">{g.warn}</div>}
 
     <Seg value={s.pair ? 'pair' : 'one'} options={[['one', 'Einzeln'], ['pair', 'Paar']]} onPick={k => set({ pair: k === 'pair', target: k === 'pair' ? 90 : 50, gap: 0 })} />
     <Seg value={s.find ? 'find' : 'ohm'} options={[['find', 'Breite suchen'], ['ohm', 'Ω ausrechnen']]} onPick={k => set({ find: k === 'find' })} />
@@ -310,17 +332,24 @@ function ImpedanceCalc({ ctx }: { ctx: Ctx }) {
     </> : <NumRow label="Breite" value={s.width} unit="mm" onCommit={v => set({ width: v })} />}
     {s.pair && board && pairs.length > 0 && <label className="field"><span>Paar</span><select value={pairObj?.name ?? ''} onChange={e => { setPairSel(e.target.value); set({ gap: 0 }) }}>{pairs.map(x => <option key={x.p.name} value={x.p.name}>{x.p.name} ({x.p.p} / {x.p.n}){x.stored ? '' : ' – erkannt'}</option>)}</select></label>}
     {s.pair && <NumRow label="Abstand im Paar" value={gap!} unit="mm" onCommit={v => set({ gap: v })} title="Freier Spalt zwischen den beiden Bahnen" />}
+    {geom && <label className="field" title="Freier Abstand zwischen der Bahn und einer Massefläche auf derselben Lage. Leer lassen, wenn dort keine liegt oder sie weiter weg ist als der dreifache Lagenabstand."><span>Masse daneben im Abstand</span><span className="pair"><Num value={s.cop || undefined} optional placeholder="ohne" onCommit={v => set({ cop: v ?? 0 })} /><em>mm</em></span></label>}
 
     {geom && <div className="calcres">
       {s.find && !found ? <div className="big">nicht erreichbar<small>{s.target} Ω geht mit Breiten zwischen 0,01 und 20 mm nicht</small></div>
         : res && w ? <>
-          <div className="big">{s.find ? <>Breite {mm(w, 3)} → {nf(res.z, 1)} Ω</> : <>{nf(res.z, 1)} Ω</>}{fab && w < fab.track - 1e-9 && <span className="chip error">unter {mm(fab.track)}</span>}</div>
-          <div className="hint">{s.pair ? 'differentiell, ' : ''}Laufzeit {nf(res.delay)} ps/mm · εeff {nf(res.eeff)}{res.ipc !== undefined ? ` · IPC-2141A ${nf(res.ipc, 1)} Ω` : ''}</div>
+          <div className="big">{s.find ? <>{mm(w, 3)}<small>Breite für {nf(res.z, 1)} Ω{s.pair ? ' differentiell' : ''}</small></> : <>{nf(res.z, 1)} Ω<small>{s.pair ? 'differentiell ' : ''}bei {mm(w, 3)} Breite</small></>}{fab && w < fab.track - 1e-9 && <span className="chip error">unter {mm(fab.track)}</span>}</div>
+          <dl className="calcvals">
+            {res.zCommon !== undefined && <div title="Beide Leiter parallel gegen Masse; wichtig für die Störungen, die das Paar abstrahlt"><dt>Gleichtakt</dt><dd>{nf(res.zCommon, 1)} Ω</dd></div>}
+            <div title="So lange braucht das Signal für einen Millimeter"><dt>Laufzeit</dt><dd>{nf(res.delay)} ps/mm</dd></div>
+            <div title="Wirksame Dielektrizitätszahl: Mittel aus Platine, Lötstopplack und Luft"><dt>εeff</dt><dd>{nf(res.eeff)}</dd></div>
+          </dl>
           {perLayer.length > 1 && <div className="hint">Je Lage: {perLayer.map(x => `${short(x.l)} ${mm(x.w)}`).join(' · ')}</div>}
           {g.kind === 'micro' && g.twoLayer && s.find && <div className="advice">Auf 2 Lagen liegt die Gegenseite {mm(g.h)} tiefer – {s.target} Ω bräuchte {mm(w)} Breite. Für Impedanz 4 Lagen wählen.</div>}
         </> : null}
     </div>}
-    <div className="hint">Geschlossene Formeln, etwa ±5 %. Lötstopplack senkt den Wert um etwa 1–3 Ω. Bei JLC mit diesem Aufbau „Impedanzkontrolle" bestellen (Toleranz ±10 %).</div>
+    {res && w && <BasisNote label={s.pair ? 'Wellenwiderstand des Paars' : 'Wellenwiderstand'} value={res.z} unit="Ω" digits={1} basis={res.basis} />}
+    <OpenQuestions list={asks} answer={answer} />
+    <div className="hint">Feldrechnung im Querschnitt{g.kind === 'micro' && g.mask ? ' mit Lötstopplack und Ätzprofil' : ''}. Der Bereich folgt aus den üblichen Fertigungstoleranzen; mit bestellter „Impedanzkontrolle" hält JLC ±10 % ein.</div>
     {board && geom && w && res && (pending ? <div className="hint">Erst den Lagenaufbau übernehmen oder verwerfen – dann lässt sich die Breite als Regel übernehmen.</div> : s.pair
       ? pairObj ? <ApplyRule ctx={ctx} tab="impedance" newName="" fixed={{ target: { kind: 'pair', name: pairObj.name }, label: `Paar ${pairObj.name} (${pairObj.p} / ${pairObj.n})` }}
         values={() => ({ pairWidth: ruleW, pairGap: gap })} extra={spread ? [`Ein Paar hat eine Breite für alle Lagen – ${perLayer.map(x => `${short(x.l)} ${mm(x.w)}`).join(', ')}. Verlegt das Paar auf einer Lage, gilt deren Wert.`] : []}
@@ -341,7 +370,7 @@ function ClearanceCalc({ ctx }: { ctx: Ctx }) {
   return <>
     <NumRow label="Spannung" value={s.volts} unit="V" onCommit={v => set({ volts: v })} title="Spannung zwischen den beiden Leitern" />
     <label className="check line"><input type="checkbox" checked={s.ac} onChange={e => set({ ac: e.target.checked })} />Wechselspannung (Effektivwert){s.ac && <em className="calcdim"> · Spitze {nf(peak, 0)} V</em>}</label>
-    <table className="tbl calctbl"><tbody>{SPACING_COLS.map(c => <tr key={c.col} className={c.col === s.col ? 'on' : ''} onClick={() => set({ col: c.col })}><td>{c.label} ({c.col})</td><td>{mm(all[c.col], all[c.col] < 0.1 ? 3 : 2)}</td></tr>)}</tbody></table>
+    <table className="tbl calctbl"><tbody>{SPACING_COLS.map(c => <tr key={c.col} {...rowKeys(c.col === s.col, () => set({ col: c.col }), 'Diesen Abstand als Regel vormerken')}><td>{c.label} ({c.col})</td><td>{mm(all[c.col], all[c.col] < 0.1 ? 3 : 2)}</td></tr>)}</tbody></table>
     <div className="hint">{IPC2221_SPACING.source} für {nf(peak, 0)} V Spitze. IPC-2221 ist eine Funktionsregel, keine Sicherheitsnorm.</div>
     {mains.length > 0 && <div className="advice">{mains.map((m, i) => <div key={i}>{m}</div>)}</div>}
     {ctx.board && <>
@@ -397,7 +426,7 @@ function DividerCalc() {
       : <table className="tbl calctbl"><thead><tr><th>R1 oben</th><th>R2 unten</th><th>Vout</th><th>Abw.</th><th>Strom</th></tr></thead>
         <tbody>{hits.map((h, i) => {
           const vo = s.fb ? s.vref / h.ratio : s.vin * h.ratio
-          return <tr key={i} className={r1 === h.r1 && r2 === h.r2 ? 'on' : ''} onClick={() => set({ r1: code(h.r1), r2: code(h.r2) })} title="In die Prüfung unten übernehmen">
+          return <tr key={i} {...rowKeys(r1 === h.r1 && r2 === h.r2, () => set({ r1: code(h.r1), r2: code(h.r2) }), 'In die Prüfung unten übernehmen')}>
             <td>{formatOhm(h.r1)}</td><td>{formatOhm(h.r2)}</td><td>{nf(vo, 3)} V</td><td>{pct(vo / s.vout - 1, 2)}</td><td>{amps((s.fb ? vo : s.vin) / h.sum)}</td>
           </tr>
         })}</tbody></table>}
@@ -430,7 +459,7 @@ export function CalcPanel({ board, onChange, undo, canUndo, tab, setTab, preset,
     if (!e.ctrlKey && !e.metaKey) e.stopPropagation()
   }}>
     <div className="calchead"><h3>Rechner</h3><button className="ghost" title="Schließen (Esc)" onClick={onClose}>✕</button></div>
-    <div className="seg small calctabs">{TABS.map(([k, l]) => <button key={k} className={k === tab ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
+    <div className="seg small calctabs">{TABS.map(([k, l]) => <button key={k} className={k === tab ? 'on' : ''} aria-pressed={k === tab} onClick={() => setTab(k)}>{l}</button>)}</div>
     {tab === 'track' && <TrackCalc ctx={ctx} />}
     {tab === 'via' && <ViaCalc ctx={ctx} />}
     {tab === 'impedance' && <ImpedanceCalc ctx={ctx} />}

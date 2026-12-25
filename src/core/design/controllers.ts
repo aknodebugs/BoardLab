@@ -242,6 +242,13 @@ const SPEC_ATMEGA328: ControllerSpec = {
   source: 'Microchip ATmega328P Datenblatt (Pin Configurations, Speed Grades, System Clock, ADC)'
 }
 
+/** Bauteile, die man zählt – „Pico 2 Relais" kann „Pico und 2 Relais" heißen, „4 Stück Relais" ist keine Stückzahl der Platine. */
+export const COUNTED_PART = '(?:(?:dc|status|rote|grüne|gelbe|blaue|weiße|kleine|große|\\d+\\s*-?\\s*v)[\\s-]+)?[a-zäöüß-]*(?:relais|relay|motor|\\bleds?\\b|taster|button|ventil|lüfter|pumpe|lampe|eingäng|ausgäng|optokoppler|sensor|servo|kan[aä]l|outputs?\\b|inputs?\\b|leuchtdiode|streifen|endschalter|klemme|last(?:en)?\\b)'
+/** „Pico 2 Relais" ohne Komma: Ob der Pico 2 (RP2350) oder ein Pico und zwei Relais gemeint sind, steht nicht da. */
+export const PICO_2_WHAT = new RegExp(`\\bpico[- ]?2\\s+${COUNTED_PART}`)
+/** Platinennamen, die es mit ESP8266 und mit ESP32 gibt („NodeMCU ESP32", „Wemos D1 mini ESP32", „Lolin32") – der Chip entscheidet. */
+const NOT_ESP32 = '(?<!esp-?\\s?32[^.;,]{0,20})', NOT_ESP32_AFTER = '(?![^.;,]{0,20}(?:esp-?\\s?32|lolin-?32|\\bs[23]\\b|\\bc3\\b|32s\\b))'
+
 /** Reihenfolge = Erkennungsreihenfolge: genaue Bezeichnungen vor allgemeinen. */
 export const CONTROLLERS: Controller[] = [
   { id: 'esp32s3', short: 'ESP32-S3', name: 'ESP32-S3-WROOM-1', available: true, block: 'esp32s3', radio: 'WLAN und Bluetooth LE', usb: true, re: '\\besp[- ]?32[- ]?s3\\w*', spec: SPEC_ESP32S3 },
@@ -250,10 +257,10 @@ export const CONTROLLERS: Controller[] = [
   { id: 'esp32s2', short: 'ESP32-S2', name: 'ESP32-S2 (Modul)', available: false, radio: 'WLAN', usb: true, re: '\\besp[- ]?32[- ]?s2\\w*' },
   // weitere ESP32-Familien ohne Baustein: erkannt und ehrlich gemeldet, statt still als ESP32-S3 gebaut
   { id: 'esp32other', short: 'ESP32 (andere Variante)', name: 'ESP32-C2/C5/H2/P4, ESP32-PICO, ESP32-CAM, WROVER', available: false, re: '\\besp[- ]?32[- ]?(?:c[25]|h[24]|p4|pico|cam|wrover)\\w*' },
-  { id: 'esp32wroom32', short: 'ESP32 (WROOM-32)', name: 'ESP32-WROOM-32E', available: true, block: 'esp32wroom32', spec: SPEC_ESP32, radio: 'WLAN und Bluetooth', usb: false, re: '\\besp[- ]?32[- ]?wroom(?:[- ]?32\\w*)?(?![- ]?1)\\b|\\bwroom[- ]?32[a-z]?\\b|\\besp[- ]?32[- ]?dev[- ]?kit\\w*' },
-  { id: 'esp8266', short: 'ESP8266', name: 'ESP8266 (ESP-12F)', available: true, block: 'esp8266', spec: SPEC_ESP8266, radio: 'WLAN', usb: false, re: '\\besp[- ]?8266\\w*|\\besp-?(?:12[efs]?|01s?|07s?)\\b|\\bnodemcu\\w*|\\bd1[- ]?mini\\b|\\bwemos\\b' },
+  { id: 'esp32wroom32', short: 'ESP32 (WROOM-32)', name: 'ESP32-WROOM-32E', available: true, block: 'esp32wroom32', spec: SPEC_ESP32, radio: 'WLAN und Bluetooth', usb: false, re: '\\besp[- ]?32[- ]?wroom(?:[- ]?32\\w*)?(?![- ]?1)\\b|\\bwroom[- ]?32[a-z]?\\b|\\besp[- ]?32[- ]?dev[- ]?kit\\w*|\\bnodemcu[- ]?(?:esp[- ]?)?32s?\\b|\\blolin[- ]?32\\w*|\\bd1[- ]?mini[- ]?esp[- ]?32\\b|\\besp[- ]?32[- ]?(?:nodemcu|d1[- ]?mini)\\b' },
+  { id: 'esp8266', short: 'ESP8266', name: 'ESP8266 (ESP-12F)', available: true, block: 'esp8266', spec: SPEC_ESP8266, radio: 'WLAN', usb: false, re: '\\besp[- ]?8266\\w*|\\besp-?(?:12[efs]?|01s?|07s?)\\b|' + NOT_ESP32 + '(?:\\bnodemcu\\b|\\bd1[- ]?mini\\b|\\bwemos\\b)' + NOT_ESP32_AFTER },
   // Pico 2 / RP2350 ist ein anderer Chip – eigener Eintrag vor dem Pico, damit er nicht still als Pico gebaut wird
-  { id: 'rp2350', short: 'Raspberry Pi Pico 2 / RP2350', name: 'RP2350 bzw. Raspberry Pi Pico 2', available: false, usb: true, re: '\\brp235\\d\\w*|\\bpico-?2(?:-?w)?\\b|\\bpico 2(?: ?w)?(?=\\s*(?:$|[,.;:)]|mit\\b|als\\b|und\\b|an\\b|für\\b))' },
+  { id: 'rp2350', short: 'Raspberry Pi Pico 2 / RP2350', name: 'RP2350 bzw. Raspberry Pi Pico 2', available: false, usb: true, re: `\\brp235\\d\\w*|\\bpico[- ]?2(?:[- ]?w)?\\b(?![.,]\\d)(?!\\s*(?:x\\b|×|-?kanal|-?fach|-?\\s*(?:v|volt|a|ma|w|watt|mm|cm)(?![a-zäöüß])))(?!\\s+${COUNTED_PART})` },
   { id: 'picow', short: 'Raspberry Pi Pico W', name: 'Raspberry Pi Pico W (Steckmodul, RP2040)', available: true, block: 'picow', spec: picoSpec(true), radio: 'WLAN und Bluetooth LE', usb: true, re: '\\bpico[- ]?w\\b' },
   { id: 'pico', short: 'Raspberry Pi Pico', name: 'Raspberry Pi Pico (Steckmodul, RP2040)', available: true, block: 'pico', spec: picoSpec(false), radio: '', usb: true, re: '\\brp2040\\b|raspberry[- ]?pi[- ]?pico\\w*|\\bpi[- ]pico\\b' },
   { id: 'arduino', short: 'Arduino-Platine', name: 'Arduino Uno/Nano/Mega als Steckmodul', available: false, re: '\\barduino[- ](?:uno|nano|mega|micro|leonardo|due|pro[- ]?mini)\\b' },

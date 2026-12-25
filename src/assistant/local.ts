@@ -9,6 +9,9 @@ export type LocalKind = 'ollama' | 'openai'
 export interface LocalServer { id: string; name: string; kind: LocalKind; base: string }
 export interface LocalModel { server: string; name: string; label: string; size?: number; params?: string; tools?: boolean; context?: number }
 
+/** Eigene Adressen, hinter denen Ollama antwortet (der Port allein sagt es nicht) – merkt sich findServer/probeLocal */
+const ollamaAt = new Set<string>()
+const baseOf = (custom?: string) => custom?.trim().replace(/\/+$/, '').replace(/\/v1$/, '') ?? ''
 /** Bekannte Standard-Adressen; eine eigene Adresse aus den Einstellungen kommt dazu. */
 export function localServers(custom?: string): LocalServer[] {
   const out: LocalServer[] = [
@@ -17,9 +20,23 @@ export function localServers(custom?: string): LocalServer[] {
     { id: 'llamacpp', name: 'llama.cpp', kind: 'openai', base: 'http://127.0.0.1:8080' },
     { id: 'jan', name: 'Jan', kind: 'openai', base: 'http://127.0.0.1:1337' }
   ]
-  const c = custom?.trim().replace(/\/+$/, '').replace(/\/v1$/, '')
-  if (c && isLocalUrl(c) && !out.some(s => s.base === c)) out.push({ id: 'custom', name: 'Eigener Server', kind: /:11434$/.test(c) ? 'ollama' : 'openai', base: c })
+  const c = baseOf(custom)
+  if (c && isLocalUrl(c) && !out.some(s => s.base === c)) out.push({ id: 'custom', name: 'Eigener Server', kind: /:11434$/.test(c) || ollamaAt.has(c) ? 'ollama' : 'openai', base: c })
   return out
+}
+/** Antwortet an der eigenen Adresse Ollama? /api/version kennen llama.cpp und LM Studio nicht, /api/tags andere Oberflächen nicht. */
+async function detectOllama(custom: string | undefined, f: Fetch): Promise<void> {
+  const s = localServers(custom).find(x => x.id === 'custom')
+  if (s?.kind !== 'openai') return
+  try {
+    const [v, t] = await Promise.all([getJson(f, s.base + '/api/version'), getJson(f, s.base + '/api/tags')]) as [{ version?: unknown }, { models?: unknown }]
+    if (typeof v.version === 'string' && Array.isArray(t.models)) ollamaAt.add(s.base)
+  } catch { /* kein Ollama */ }
+}
+/** Server zu einer Modellwahl; bei der eigenen Adresse wird zuerst geklärt, was dort läuft. */
+export async function findServer(id: string, custom?: string, f: Fetch = fetch): Promise<LocalServer | undefined> {
+  if (id === 'custom') await detectOllama(custom, f)
+  return localServers(custom).find(s => s.id === id)
 }
 
 /**
@@ -35,9 +52,19 @@ export function isLocalUrl(u: string): boolean {
   return /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h)
 }
 
-type Fetch = typeof fetch
+export type Fetch = typeof fetch
+/**
+ * Abruf bei einem lokalen Server. Weiterleitungen werden abgelehnt: Sonst könnte er die Anfrage samt Projektinhalt an eine
+ * Adresse im Internet schicken lassen, und die Prüfung mit isLocalUrl wäre wertlos.
+ */
+export async function localFetch(f: Fetch, url: string, init: RequestInit = {}): Promise<Response> {
+  const r = await f(url, { ...init, redirect: 'manual' })
+  if (r.type !== 'opaqueredirect' && (r.status < 300 || r.status > 399)) return r
+  await r.body?.cancel().catch(() => undefined)
+  throw new Error(`Der lokale Server ${new URL(url).host} leitet auf eine andere Adresse um. Das lehnt BoardLab ab, damit dein Projekt nicht aus dem eigenen Netz gelangt.`)
+}
 const getJson = async (f: Fetch, url: string, ms = 1500): Promise<unknown> => {
-  const r = await f(url, { signal: AbortSignal.timeout(ms) })
+  const r = await localFetch(f, url, { signal: AbortSignal.timeout(ms) })
   if (!r.ok) throw new Error(`HTTP ${r.status}`)
   return r.json()
 }
@@ -49,6 +76,7 @@ export const TOOL_FAMILIES = /gpt-oss|qwen3|qwen2\.5|qwen-?2\.5|llama3\.[123]|ll
 
 /** Fragt alle bekannten lokalen Server ab (je 1,5 s) und liefert, was antwortet, samt Modellen. */
 export async function probeLocal(custom?: string, f: Fetch = fetch): Promise<{ server: LocalServer; models: LocalModel[] }[]> {
+  await detectOllama(custom, f)
   const res = await Promise.all(localServers(custom).map(async (server): Promise<{ server: LocalServer; models: LocalModel[] } | null> => {
     try {
       if (server.kind === 'ollama') {
@@ -153,6 +181,26 @@ async function* lines(body: ReadableStream<Uint8Array>): AsyncGenerator<string> 
 
 export interface Turn { text: string; calls: Call[] }
 
+/** Blendet Denkblöcke (<think>…</think>) aus – auch wenn ein Tag auf zwei Stücke verteilt ankommt. */
+export function thinkFilter(): { push(s: string): string; end(): string } {
+  let inside = false, hold = ''
+  return {
+    push: s => {
+      let rest = hold + s, out = ''
+      for (;;) {
+        const tag = inside ? '</think>' : '<think>', i = rest.indexOf(tag)
+        if (i >= 0) { if (!inside) out += rest.slice(0, i); inside = !inside; rest = rest.slice(i + tag.length); continue }
+        // Das Ende könnte der Anfang des Tags sein: bis zum nächsten Stück zurückhalten
+        let k = Math.min(tag.length - 1, rest.length)
+        while (k && !tag.startsWith(rest.slice(-k))) k--
+        hold = rest.slice(rest.length - k)
+        return inside ? out : out + rest.slice(0, rest.length - k)
+      }
+    },
+    end: () => { const h = inside ? '' : hold; hold = ''; return h }
+  }
+}
+
 /**
  * Nachdenken vor der Antwort (Ollama „think"): kostet bei Werkzeugarbeit viel Zeit und bringt wenig. Qwen3/DeepSeek-R1
  * lassen sich abschalten, gpt-oss nur auf „low" stellen; andere Modelle bekommen den Schalter nicht (sonst Fehler).
@@ -171,7 +219,7 @@ export async function step(o: { server: LocalServer; model: string; messages: Me
   const body = ollama
     ? { model: o.model, messages: wireMessages('ollama', o.messages), tools: o.tools, stream: true, options: { num_ctx: o.context, temperature: o.temperature ?? 0.2 }, keep_alive: '30m', ...thinkFor(o.model, o.think) }
     : { model: o.model, messages: wireMessages('openai', o.messages), tools: o.tools, stream: true, temperature: o.temperature ?? 0.2 }
-  const r = await f(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: o.signal })
+  const r = await localFetch(f, url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: o.signal })
   if (!r.ok || !r.body) {
     const t = await r.text().catch(() => '')
     if (/does not support tools|tools.*not supported/i.test(t)) throw new Error(`Das Modell ${o.model} kann keine Werkzeuge aufrufen. Bitte ein Modell mit Werkzeug-Unterstützung wählen (z. B. qwen3, gpt-oss).`)
@@ -181,18 +229,9 @@ export async function step(o: { server: LocalServer; model: string; messages: Me
   let text = ''
   const calls: Call[] = []
   const partial = new Map<number, { id: string; name: string; args: string }>()
-  let inThink = false
-  const emit = (s: string) => {
-    // Denkblöcke (<think>…</think>) einiger Modelle nicht anzeigen
-    let out = ''
-    for (let rest = s; rest;) {
-      if (inThink) { const e = rest.indexOf('</think>'); if (e < 0) { rest = ''; break } inThink = false; rest = rest.slice(e + 8) }
-      const b = rest.indexOf('<think>')
-      if (b < 0) { out += rest; break }
-      out += rest.slice(0, b); inThink = true; rest = rest.slice(b + 7)
-    }
-    if (out) { text += out; o.onText(out) }
-  }
+  const think = thinkFilter()
+  const show = (s: string) => { if (s) { text += s; o.onText(s) } }
+  const emit = (s: string) => show(think.push(s))
   for await (const l of lines(r.body)) {
     if (ollama) {
       let j: { message?: { content?: string; tool_calls?: { id?: string; function?: { name?: string; arguments?: unknown } }[] }; error?: string; done?: boolean }
@@ -218,6 +257,7 @@ export async function step(o: { server: LocalServer; model: string; messages: Me
       }
     }
   }
+  show(think.end())
   for (const [k, p] of [...partial].sort((a, b) => a[0] - b[0])) if (p.name) calls.push({ id: p.id || 'c' + k, name: p.name, args: parseArgs(p.args) })
   return { text, calls }
 }
@@ -243,51 +283,68 @@ export interface LocalChatOptions {
   f?: Fetch
 }
 
+/**
+ * Verlauf nach einem vorzeitigen Ende in Ordnung bringen: Jeder Werkzeugaufruf bekommt seine Antwort, und das Gespräch endet
+ * mit einer Nachricht des Modells. Sonst lehnen strenge Server (OpenAI-Schnittstelle) jede weitere Anfrage ab.
+ */
+export function settleHistory(h: Message[], note: string, text = ''): void {
+  let i = h.length - 1
+  while (i >= 0 && h[i].role === 'tool') i--
+  const a = h[i]
+  if (a?.role === 'assistant') for (const c of (a.calls ?? []).slice(h.length - 1 - i)) h.push({ role: 'tool', id: c.id, name: c.name, content: note })
+  if (h[h.length - 1]?.role !== 'assistant') h.push({ role: 'assistant', content: [text.trim(), `(${note})`].filter(Boolean).join('\n') })
+}
+
 /** Ein Auftrag an das lokale Modell: Modell → Werkzeuge → Modell …, bis es ohne Werkzeug antwortet. */
 export function runLocalChat(o: LocalChatOptions, emit: (e: ChatEvent) => void): { stop: () => void; done: Promise<void> } {
-  const ctl = new AbortController()
-  let finished = false
+  const ctl = new AbortController(), h = o.history
+  let finished = false, streamed = ''
   const end = (e: ChatEvent) => { if (!finished) { finished = true; emit(e) } }
   const t0 = Date.now()
   const done = (async () => {
     try {
       const all = await o.runner.list(), defs = o.only ? all.filter(d => o.only!.includes(d.name)) : all
+      // nach „Anhalten" gehört der Verlauf schon dem nächsten Auftrag: ab hier nach jedem Warten prüfen, nichts mehr anfügen
+      if (ctl.signal.aborted) return
       const tools = asFunctions(defs), names = new Set(defs.map(d => d.name))
-      if (!o.history.length) o.history.push({ role: 'system', content: o.system })
-      o.history.push({ role: 'user', content: o.prompt })
+      if (!h.length) h.push({ role: 'system', content: o.system })
+      h.push({ role: 'user', content: o.prompt })
       emit({ type: 'start', session: 'lokal', model: o.model })
       const max = o.maxSteps ?? 40
       let turns = 0, repeat = '', same = 0
       for (; turns < max; turns++) {
-        let streamed = ''
-        const turn = await step({ server: o.server, model: o.model, messages: o.history, tools, context: o.context ?? 32768, signal: ctl.signal, think: o.think, temperature: o.temperature, f: o.f, onText: t => { streamed += t; emit({ type: 'text', text: t }) } })
+        const turn = await step({ server: o.server, model: o.model, messages: h, tools, context: o.context ?? 32768, signal: ctl.signal, think: o.think, temperature: o.temperature, f: o.f, onText: t => { if (ctl.signal.aborted) return; streamed += t; emit({ type: 'text', text: t }) } })
+        if (ctl.signal.aborted) return
         let { text, calls } = turn
         if (!calls.length) { const t = callsInText(text, names); if (t.calls.length) { calls = t.calls; text = t.rest } }
-        o.history.push({ role: 'assistant', content: text, ...(calls.length ? { calls } : {}) })
+        h.push({ role: 'assistant', content: text, ...(calls.length ? { calls } : {}) })
+        const said = streamed.trim(); streamed = ''
         if (!calls.length) break
-        if (streamed.trim()) emit({ type: 'text', text: '\n\n' })
+        if (said) emit({ type: 'text', text: '\n\n' })
         // dreimal derselbe Aufruf hintereinander: das Modell dreht sich im Kreis
         const key = JSON.stringify(calls.map(c => [c.name, c.args]))
         same = key === repeat ? same + 1 : 0; repeat = key
-        if (same >= 2) { o.history.push({ role: 'user', content: 'Du hast denselben Aufruf mehrfach wiederholt. Hör damit auf und fasse zusammen, was erreicht ist und was offen bleibt.' }); continue }
+        if (same >= 2) { settleHistory(h, 'nicht ausgeführt: derselbe Aufruf wie eben'); h.push({ role: 'user', content: 'Du hast denselben Aufruf mehrfach wiederholt. Hör damit auf und fasse zusammen, was erreicht ist und was offen bleibt.' }); continue }
         for (const c of calls) {
-          if (ctl.signal.aborted) return
           const id = `${turns}-${c.id}`
           emit({ type: 'tool', id, name: c.name, input: c.args })
           const r = names.has(c.name) ? await o.runner.call(c.name, c.args) : { ok: false, text: `Werkzeug ${c.name} gibt es nicht. Verfügbar: ${[...names].join(', ')}` }
+          if (ctl.signal.aborted) return
           emit({ type: 'tool_result', id, ok: r.ok, text: r.text.slice(0, 4000) })
           // lange Ergebnisse kürzen, damit der Kontext kleiner Modelle reicht – das Wichtige (Sperren, Rückfragen, nächster Schritt) bleibt
-          o.history.push({ role: 'tool', id: c.id, name: c.name, content: clipResult(r.text) })
+          h.push({ role: 'tool', id: c.id, name: c.name, content: clipResult(r.text) })
         }
       }
-      end({ type: 'done', ok: true, text: turns >= max ? `Nach ${max} Schritten angehalten – mit „weiter" geht es weiter.` : '', session: 'lokal', turns: turns + 1, seconds: Math.round((Date.now() - t0) / 100) / 10 })
+      if (turns >= max) settleHistory(h, `nach ${max} Schritten angehalten`)
+      end({ type: 'done', ok: true, text: turns >= max ? `Nach ${max} Schritten angehalten – mit „weiter" geht es weiter.` : '', session: 'lokal', turns: Math.min(turns + 1, max), seconds: Math.round((Date.now() - t0) / 100) / 10 })
     } catch (e) {
       if (ctl.signal.aborted) return
+      if (h.length) settleHistory(h, 'abgebrochen: Fehler des lokalen Servers', streamed)
       const m = (e as Error).message
       end({ type: 'error', text: /fetch failed|ECONNREFUSED/i.test(m) ? `${o.server.name} antwortet nicht (${o.server.base}). Läuft der Server?` : m })
     }
   })()
-  return { stop: () => { if (!finished) { end({ type: 'done', ok: false, text: 'Angehalten.', session: 'lokal' }); ctl.abort() } }, done }
+  return { stop: () => { if (!finished) { ctl.abort(); if (h.length) settleHistory(h, 'vom Nutzer angehalten', streamed); end({ type: 'done', ok: false, text: 'Angehalten.', session: 'lokal' }) } }, done }
 }
 
 /** Felder eines Werkzeugergebnisses, die ein Modell auf jeden Fall lesen muss – sie stehen nach dem Kürzen vorn. */

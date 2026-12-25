@@ -1,10 +1,23 @@
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { libraryPlugin } from './libPlugin'
 import pkg from './package.json'
 
 const alias = { '@core': resolve(__dirname, 'src/core') }
+
+/**
+ * pdf.js (Datenblätter und Wissensbasis im Hauptprozess und im Arbeits-Thread) lädt seinen Arbeitsteil erst zur Laufzeit als
+ * „./pdf.worker.mjs" neben der eigenen Datei. Der Bündler sieht diesen Aufruf nicht – ohne die Datei scheitert im
+ * installierten Programm jedes PDF.
+ */
+const pdfWorker = () => ({
+  name: 'boardlab-pdf-worker',
+  generateBundle(this: { emitFile(f: { type: 'asset'; fileName: string; source: Uint8Array }): string }) {
+    this.emitFile({ type: 'asset', fileName: 'pdf.worker.mjs', source: readFileSync(resolve(__dirname, 'node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs')) })
+  }
+})
 
 export default defineConfig({
   // Der Installer liefert kein node_modules mit: alles, was der Hauptprozess braucht (MCP-Server des Assistenten
@@ -12,7 +25,7 @@ export default defineConfig({
   // Zwei Einstiegspunkte: index (Hauptprozess) und liveWorker (Arbeits-Thread des Assistenten, src/main/liveHost.ts
   // startet ihn als out/main/liveWorker.js) – die schwere Rechnung der Werkzeuge blockiert so das Fenster nicht.
   main: {
-    plugins: [externalizeDepsPlugin({ exclude: Object.keys(pkg.dependencies ?? {}) })], resolve: { alias },
+    plugins: [externalizeDepsPlugin({ exclude: Object.keys(pkg.dependencies ?? {}) }), pdfWorker()], resolve: { alias },
     build: { lib: { entry: { index: resolve(__dirname, 'src/main/index.ts'), liveWorker: resolve(__dirname, 'src/main/liveWorker.ts') } } }
   },
   preload: {

@@ -2,10 +2,10 @@
 // Mitte einer Leiterbahn dieses Netzes den Regelabstand zu fremdem Kupfer oder zur Kante verletzen würde.
 // Darauf sucht A* den kürzesten Weg (waagrecht, senkrecht, 45°), auf Wunsch mit Lagenwechsel über Vias.
 // Genutzt vom Leiterbahn-Werkzeug („Hindernissen ausweichen") und von „Netz fertig verlegen".
-import type { Board, Pad, Track, Vec2, Via } from '../model'
-import { arcPoints, padPolygon, pointInPoly } from '../geom'
-import { netRules, rulesOf } from '../rules'
-import { analyzeCopper, checkLayout, netAirwires, netComponents, segSeg } from './copper'
+import { isBanned, viaLayers, viaOn, type Board, type Pad, type Track, type Vec2, type Via } from '../model'
+import { arcPoints, drillAxis, drillPos, padOutline, pointInPoly } from '../geom'
+import { limitsOf, netRules, padClearance, pairClearance, rulesOf } from '../rules'
+import { analyzeCopper, netAirwires, netComponents, segSeg } from './copper'
 import { corner45 } from './edit'
 import { neededWidth } from '../current/ampacity'
 import { neckedTracks } from './neck'
@@ -107,13 +107,13 @@ let nativeGridFailed = false
  * sie werden nach dem Verlegen neu gefüllt; feste Kupferformen fremder Netze schon. Eigene Pads sind betretbar
  * (`ownFree`); ohne das ist auch im eigenen Pad gesperrt, wo eine Bahn dieser Breite fremdem Kupfer zu nahe käme.
  */
-export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: number; drill: number }, maxCells = 1.5e6, ownFree = true): RouteGrid {
-  const rules = rulesOf(board), nr = netRules(board, rules), bb = board.bbox
+export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: number; drill: number }, maxCells = 1.5e6, ownFree = true, area?: { minX: number; minY: number; maxX: number; maxY: number; pitch: number }): RouteGrid {
+  const rules = rulesOf(board), nr = netRules(board, rules), bb = area ?? board.bbox
   const W = bb.maxX - bb.minX, H = bb.maxY - bb.minY
-  const pitch = Math.max(0.05, Math.sqrt(Math.max(1, W * H) / maxCells))
+  const pitch = Math.max(area?.pitch ?? 0.05, Math.sqrt(Math.max(area ? 0 : 1, W * H) / maxCells))
   const base: RouteGridBase = { pitch, x0: bb.minX, y0: bb.minY, nx: Math.max(1, Math.ceil(W / pitch)), ny: Math.max(1, Math.ceil(H / pitch)) }
   const n = base.nx * base.ny, margin = pitch * 0.75
-  const clr = (other: number) => Math.max(nr[net]?.clearance ?? rules.clearance, nr[other]?.clearance ?? rules.clearance)
+  const clr = (other: number) => pairClearance(nr, net, other, rules.clearance)
   const layers = board.copperLayers, NL = layers.length, VIA = NL, EDGE = NL + 1
   // Rust-Kern: Befehle sammeln und dort zeichnen (gleiche Bytes); sonst gleich hier in TypeScript
   const cmd = !nativeGridFailed && routeGridKernel() ? new CmdOps(pitch) : null
@@ -126,16 +126,16 @@ export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: 
     for (const cut of board.outline.slice(1)) ops.poly(m, cut, 1)
     for (const loop of board.outline) for (let i = 0; i < loop.length; i++) ops.capsule(m, loop[i], loop[(i + 1) % loop.length], r)
   }
-  const half = w / 2 + margin
+  const half = w / 2 + margin, npth = limitsOf(rules, board).npthToTrack
   edgeMap(EDGE, rules.edge + half)
   for (let l = 0; l < NL; l++) ops.copyEdge(l)
   const viaR = via ? via.d / 2 + margin : 0
   if (via) edgeMap(VIA, rules.edge + viaR)
   const li = (l: string) => layers.indexOf(l)
   /** Kupfer eintragen: in die Bahnkarte der Lage und – über alle Lagen – in die Via-Karte */
-  const poly = (l: number, at: Vec2, size: Vec2, rot: number, shape: string, rratio: number, c: number) => {
-    ops.poly(l, padPolygon(at, size, rot, shape, rratio, c + half), 1)
-    if (via) ops.poly(VIA, padPolygon(at, size, rot, shape, rratio, c + viaR), 1)
+  const poly = (l: number, p: Pad, c: number) => {
+    ops.poly(l, padOutline(p, c + half), 1)
+    if (via) ops.poly(VIA, padOutline(p, c + viaR), 1)
   }
   for (const t of board.tracks) {
     if (t.net === net) continue
@@ -145,33 +145,34 @@ export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: 
   }
   // Sperrbereiche (z. B. unter einer Funkantenne): keine Bahn und kein Via hinein – Fläche plus Rand der Bahnbreite
   for (const k of board.pourCutouts ?? []) {
-    if (!k.keepout || k.poly.length < 3) continue
-    for (let l = 0; l < NL; l++) if (k.layer === '*' || k.layer === layers[l]) {
+    if (k.poly.length < 3) continue
+    if (isBanned(k, 'track')) for (let l = 0; l < NL; l++) if (k.layer === '*' || k.layer === layers[l]) {
       ops.poly(l, k.poly, 1)
       for (let i = 0; i < k.poly.length; i++) ops.capsule(l, k.poly[i], k.poly[(i + 1) % k.poly.length], half)
     }
-    if (via) { ops.poly(VIA, k.poly, 1); for (let i = 0; i < k.poly.length; i++) ops.capsule(VIA, k.poly[i], k.poly[(i + 1) % k.poly.length], viaR) }
+    if (via && isBanned(k, 'via')) { ops.poly(VIA, k.poly, 1); for (let i = 0; i < k.poly.length; i++) ops.capsule(VIA, k.poly[i], k.poly[(i + 1) % k.poly.length], viaR) }
   }
   for (const v of board.vias) {
-    if (v.net !== net) { const c = clr(v.net); for (let l = 0; l < NL; l++) ops.disc(l, v.at, v.d / 2 + c + half); if (via) ops.disc(VIA, v.at, v.d / 2 + c + viaR) }
+    if (v.net !== net) { const c = clr(v.net); for (let l = 0; l < NL; l++) if (viaOn(v, layers[l], board)) ops.disc(l, v.at, v.d / 2 + c + half); if (via) ops.disc(VIA, v.at, v.d / 2 + c + viaR) }
     // Bohrung zu Bohrung, auch im eigenen Netz
     if (via) ops.disc(VIA, v.at, Math.max(v.d / 2 + via.d / 2 + 0.1, (v.drill + via.drill) / 2 + 0.3))
   }
   const own: { l: number; poly: Vec2[] }[] = []
   for (const f of board.footprints) for (const p of f.pads) {
     if (p.type === 'np_thru') {
-      const r = (p.drill?.d ?? Math.max(p.size.x, p.size.y)) / 2 + rules.clearance
-      for (let l = 0; l < NL; l++) ops.disc(l, p.at, r + half); if (via) ops.disc(VIA, p.at, r + viaR + 0.1)
+      // Bohrung ohne Kupfer: Abstand der Regeln, mindestens der des Fertigers; Langlöcher in ihrer wahren Form
+      const h = p.drill ? drillAxis(p) : { a: p.at, b: p.at, r: Math.max(p.size.x, p.size.y) / 2 }, r = h.r + Math.max(clr(0), npth)
+      for (let l = 0; l < NL; l++) ops.capsule(l, h.a, h.b, r + half); if (via) ops.capsule(VIA, h.a, h.b, r + viaR + 0.1)
       continue
     }
     const ls = p.type === 'thru' ? layers.map((_, i) => i) : p.layers.map(li).filter(i => i >= 0)
-    if (p.net !== net || !net) { const c = Math.max(clr(p.net), p.clearance ?? 0); for (const l of ls) poly(l, p.at, p.size, p.rot, p.shape, p.rratio, c) }
+    if (p.net !== net || !net) { const c = padClearance(rules, clr(p.net), f.ref, p); for (const l of ls) poly(l, p, c) }
     else {
-      for (const l of ls) own.push({ l, poly: padPolygon(p.at, p.size, p.rot, p.shape, p.rratio) })
+      for (const l of ls) own.push({ l, poly: padOutline(p) })
       // kein Via in eigene Pads
-      if (via) ops.poly(VIA, padPolygon(p.at, p.size, p.rot, p.shape, p.rratio, viaR + 0.1), 1)
+      if (via) ops.poly(VIA, padOutline(p, viaR + 0.1), 1)
     }
-    if (via && p.drill) ops.disc(VIA, p.at, (p.drill.d + via.drill) / 2 + 0.3 + margin)
+    if (via && p.drill) ops.disc(VIA, drillPos(p), (Math.max(p.drill.d, p.drill.w ?? 0) + via.drill) / 2 + 0.3 + margin)
   }
   for (const z of board.zones) {
     // gegossene Flächen werden nach dem Verlegen neu gefüllt – außer Leistungsflächen (firm): Sie tragen den Strom und
@@ -191,7 +192,7 @@ export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: 
   const amps = nr[net]?.current
   if (amps && amps > 0) for (let l = 0; l < NL; l++) if (layers[l] !== 'F.Cu' && layers[l] !== 'B.Cu' && neededWidth(board, layers[l], amps) > w + 1e-6) ops.fill(l, 1)
   const nat = cmd ? routeGridNative(base, NL, !!via, cmd.a, cmd.n) : undefined
-  if (cmd && !nat) { nativeGridFailed = true; return buildRouteGrid(board, net, w, via, maxCells, ownFree) }
+  if (cmd && !nat) { nativeGridFailed = true; return buildRouteGrid(board, net, w, via, maxCells, ownFree, area) }
   const grid: RouteGrid = { ...base, layers, blocked: nat ? nat.blocked : maps.slice(0, NL), viaBlocked: nat ? nat.viaBlocked : via ? maps[VIA] : null, net, w, via }
   if (nat) adoptGrid(grid)
   return grid
@@ -245,7 +246,7 @@ function pull(g: RouteGrid, layer: string, pts: Vec2[], diagFirst: boolean, pen?
       if (k) { best = j; knee = k; miss = 0 } else miss++
     }
     // kein freier Knick: trotzdem im 45°-Raster bleiben (das Stück ist höchstens eine Zelle lang)
-    if (best < 0 || !knee) { const k = corner45(v[i], v[i + 1], diagFirst); push({ x: r4(k.x), y: r4(k.y) }); push(v[i + 1]); i++; continue }
+    if (best < 0 || !knee) { const [k0, k1] = [diagFirst, !diagFirst].map(df => corner45(v[i], v[i + 1], df)), open = (c: Vec2) => segmentFree(g, layer, v[i], c) && segmentFree(g, layer, c, v[i + 1]), k = !open(k0) && open(k1) ? k1 : k0; push({ x: r4(k.x), y: r4(k.y) }); push(v[i + 1]); i++; continue }
     push({ x: r4(knee.x), y: r4(knee.y) }); push(v[best]); i = best
   }
   // gerade Läufe, die beim Zusammensetzen entstanden sind, verschmelzen
@@ -367,6 +368,8 @@ export const pathTracks = (pts: Vec2[], layer: string, w: number, net: number): 
 // ---------- ein Netz fertig verlegen ----------
 
 export interface AutoRouteOptions {
+  /** kurze Verbindungen ohne Weg noch einmal auf feinem Raster suchen (für einzelne Netze, kostet Zeit) */
+  fine?: boolean
   w: number; via: { d: number; drill: number }; vias?: boolean
   /** Sollbreite des Netzes, wenn w nur ein schmaler Notbehelf ist: wo sie Platz hat, wird die Bahn so breit */
   full?: number
@@ -413,12 +416,14 @@ function widenRun(gw: RouteGrid, layer: string, pts: Vec2[], w: number, full: nu
 function layersAt(b: Board, p: Vec2, net: number): string[] {
   const near = (q: Vec2, tol = 0.02) => Math.hypot(q.x - p.x, q.y - p.y) <= tol
   const out = new Set<string>()
-  for (const v of b.vias) if (v.net === net && near(v.at)) return b.copperLayers
+  for (const v of b.vias) if (v.net === net && near(v.at)) for (const l of viaLayers(v, b.copperLayers)) out.add(l)
   for (const f of b.footprints) for (const pd of f.pads) if (pd.net === net && pd.type !== 'np_thru' && near(pd.at)) { if (pd.type === 'thru') return b.copperLayers; for (const l of pd.layers) if (l.endsWith('.Cu')) out.add(l) }
   for (const t of b.tracks) if (t.net === net && (near(t.a) || near(t.b))) out.add(t.layer)
   return [...out].filter(l => b.copperLayers.includes(l))
 }
 
+/** feiner Nachversuch: Raster in mm, längste Luftlinie in mm */
+const FINE = { pitch: 0.0125, span: 10 }
 /**
  * Verlegt die offenen Verbindungen eines Netzes: kürzeste zuerst, mit Lagenwechsel über Vias, ohne fremdes Kupfer
  * anzutasten. Was keinen freien Weg findet, bleibt offen.
@@ -462,6 +467,12 @@ export function autoRouteNet(board: Board, net: number, o: AutoRouteOptions): Au
           if (f) break
         }
       }
+    }
+    // Engstellen, die genau den Regelabstand haben, verschwinden im 0,05-mm-Raster samt Zuschlag: rund um die kurze offene
+    // Verbindung noch einmal fein suchen
+    if (o.fine && !f && la.length && lb.length && span < FINE.span) {
+      const m = Math.max(1.5, span * 0.6), area = { minX: Math.min(a.a.x, a.b.x) - m, minY: Math.min(a.a.y, a.b.y) - m, maxX: Math.max(a.a.x, a.b.x) + m, maxY: Math.max(a.a.y, a.b.y) + m, pitch: FINE.pitch }
+      f = findPath(buildRouteGrid(b, net, o.w, o.via, 1.5e6, true, area), a.a, la, a.b, lb, { vias: o.vias !== false }); forgetGrid()
     }
     if (!f) { failed.add(k); continue }
     // an kleinen Pads (Feinraster) nur das letzte Stück schmal (Einschnürung) – der Rest behält die volle Breite,
@@ -581,7 +592,7 @@ export interface Bone { net: number; via: Vec2; pad: Vec2; padR: number; layer: 
  * Nur, solange die Pads des Netzes hier noch frei sind, und nur bei Reihen in 0°/45°/90°.
  */
 export function escapeInterleaved(board: Board, nets: number[], o: { width: (net: number) => number; via: { d: number; drill: number } }): { board: Board; added: number; bones: Bone[] } {
-  const clr = rulesOf(board).clearance, want = new Set(nets), bones: Bone[] = []
+  const rules = rulesOf(board), nr = netRules(board, rules), want = new Set(nets), bones: Bone[] = []
   let b = board
   if (board.copperLayers.length < 2) return { board, added: 0, bones }
   const octi = (v: Vec2) => Math.abs(v.x) < 1e-6 || Math.abs(v.y) < 1e-6 || Math.abs(Math.abs(v.x) - Math.abs(v.y)) < 1e-6
@@ -612,7 +623,7 @@ export function escapeInterleaved(board: Board, nets: number[], o: { width: (net
       // das eingeschlossene Pad bekommt sein Via dicht vor der Reihe, die übrigen Pads des Netzes weiter draußen: Das andere
       // Netz läuft dazwischen um das erste Via herum (Via + Bahn + zweimal Abstand), sonst schlössen zwei Vias auf gleicher
       // Höhe dessen Pad zwischen sich ein
-      const room = o.via.d + 2 * clr + Math.max(rulesOf(b).trackWidth, o.width(r.lo.net)) + 0.1
+      const clr = pairClearance(nr, N, r.lo.net, rules.clearance), room = o.via.d + 2 * clr + Math.max(rules.trackWidth, o.width(r.lo.net)) + 0.1
       for (const q of [p, ...mine.filter(x => x !== p)]) {
         const rq = row(q); if (!rq) continue
         const layer = q.layers.find(l => b.copperLayers.includes(l))!
@@ -682,10 +693,11 @@ export function stitchIslands(board: Board, net: number, via: { d: number; drill
   const parent = owners.map((_, i) => i)
   const find = (i: number): number => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i] } return i }
   for (const p of pairs) if (owners[p.a].net === net && owners[p.b].net === net && p.gap <= 1e-3) parent[find(p.a)] = find(p.b)
+  owners.forEach((o, i) => { if (o.link !== undefined && o.net === net) parent[find(i)] = find(o.link) })
   const pads = new Map<number, Vec2[]>()
   owners.forEach((o, i) => { if (o.net === net && o.kind === 'pad') { const r = find(i); pads.set(r, [...(pads.get(r) ?? []), ...o.pts]) } })
   const zones = owners.map((o, i) => i).filter(i => owners[i].net === net && owners[i].kind === 'zone')
-  const partsLeft = () => new Set([...pads.keys()].map(find)).size
+  const partsLeft = () => pads.size
   if (pads.size < 2 || !zones.length) return { board, added: 0, parts: pads.size }
   const g = buildRouteGrid(board, net, 0.1, via)
   const vb = g.viaBlocked!
@@ -698,8 +710,8 @@ export function stitchIslands(board: Board, net: number, via: { d: number; drill
   const order = [...pads.keys()].sort((p, q) => pads.get(p)!.length - pads.get(q)!.length)
   for (const root of order) {
     if (partsLeft() < 2) break
-    const r = find(root), mine = pads.get(root)!
-    const big = [...pads.keys()].map(find).sort((p, q) => (pads.get(q)?.length ?? 0) - (pads.get(p)?.length ?? 0))[0]
+    const r = find(root), mine = pads.get(r)!
+    const big = [...pads.keys()].sort((p, q) => pads.get(q)!.length - pads.get(p)!.length)[0]
     // der größte Teil sucht nicht selbst: seine Flächenpaare mit den übrigen wurden von deren Seite schon geprüft
     if (r === big) continue
     let hit: { c: Vec2; other: number } | null = null
@@ -725,7 +737,8 @@ export function stitchIslands(board: Board, net: number, via: { d: number; drill
     if (!hit) continue
     b = { ...b, vias: [...b.vias, { at: hit.c, d: via.d, drill: via.drill, net }], edited: true }
     disc(vb, g, hit.c, Math.max(via.d + 0.1, via.drill + 0.3))
-    parent[find(root)] = find(hit.other)
+    // zusammengelegte Teile zählen ihre Pads gemeinsam
+    const to = find(hit.other); parent[r] = to; pads.set(to, [...(pads.get(to) ?? []), ...mine]); pads.delete(r)
     added++
   }
   return { board: b, added, parts: partsLeft() }

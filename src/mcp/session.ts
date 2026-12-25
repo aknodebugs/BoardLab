@@ -2,9 +2,8 @@
 // Ohne MCP-Abhängigkeit, damit sich alles direkt testen lässt. Koordinaten in mm.
 import { applyRenumber, renumberPlan } from '../core/schematic/annotate'
 import { compareLines, compareSchematicBoard } from '../core/schematic/compare'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 import { applyAnswerEx, blockQuestion, BUTTON_MAX, checkRequirements, coerceRequirements, controllerInText, coverage, INPUT_MAX, keepsUnbuildable, LIMITS, LOAD_SWITCH, missingLabel, namedSwitchSide, openQuestions, parseRequirements, validateRequirements, type Question, type Requirements } from '../core/design/requirements'
 import { availableControllers, availableText, CONTROLLERS, controllerFromValue, controllerShort, findController, gpioTable, type ControllerSpec } from '../core/design/controllers'
 const PROG_TEXT: Record<ControllerSpec['prog'], string> = {
@@ -21,12 +20,17 @@ import { autoPlace } from '../core/design/place'
 import { netCurrents, trackLoads, viaCurrent } from '../core/current/ampacity'
 import { arrangePowerStage, clearPowerCopper, findPowerStage, pathText, powerCopper, powerPaths, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import { scoreDesign } from '../core/design/score'
-import { fabPackage } from '../core/export/fabPackage'
+import { boardForFab, fabPackage } from '../core/export/fabPackage'
+import { openPackage } from '../core/export/bundle'
+import { checkPackage, type PackageCheck } from '../core/export/packageCheck'
 import { ipc2221Width } from '../core/checks'
-import { fileURLToPath } from 'node:url'
-import type { Board, Footprint, Vec2 } from '../core/model'
-import { importBoard } from '../core/importBoard'
-import { eprj3Board } from './eprj3'
+import type { Board, Footprint, Track, Vec2 } from '../core/model'
+import { distToSegment } from '../core/geom'
+import { boardName, listBoards } from '../core/importBoard'
+import { Files, openFiles } from './files'
+import { drawBoard, partBox } from './picture'
+import { HERE as here, resourcePath } from './resources'
+import { loadBoardFile } from './boardFile'
 import { saveProject } from '../core/edit/project'
 import { readPdfFile } from '../core/datasheet/pdfNode'
 import { pageTexts } from '../core/datasheet/pdf'
@@ -36,8 +40,10 @@ import type { DsRow } from '../core/datasheet/types'
 import { checkLayout } from '../core/edit/copper'
 import { refillZones } from '../core/edit/pour'
 import { runDrc, drcSummary, type DrcKind } from '../core/drc'
+import { mainsLimits, mainsNets } from '../core/safety/mains'
 import { designReview, designReviewSplit } from '../core/review/review'
 import { addWaiver, canWaive, makeWaiver, removeWaiver, WAIVER_AREA } from '../core/review/waivers'
+import { dfmReport } from '../core/dfm/findings'
 import { checksMarkdown, openWarnings, waiverEntries, waiverMarkdown } from '../core/review/waiverReport'
 import { bandText, checkBand, checkName, checkProblem, newCheckId, resultText, runSimChecks, summarize, targetText, unitOf, type CheckTarget, type Quantity, type SimCheck } from '../core/review/expect'
 import { bringupChecklist } from '../core/bringup/checklist'
@@ -46,7 +52,7 @@ import { bringupMarkdown } from '../core/bringup/report'
 import { REVIEW_TASK, datasheetParts, reviewBrief } from '../core/review/brief'
 import { fabById, fabOf, ownNetColor, rulesOf, pattern, setNetColor, viaPlatingOf, FAB_PROFILES, type DesignRules } from '../core/rules'
 import { filterNets, netIndexByName, netOverview, sortNets, type NetState } from '../core/edit/netOverview'
-import { addNet, addTracks, addVia, moveFootprint, rotateFootprint } from '../core/edit/edit'
+import { addNet, addTracks, addVia, moveFootprint, removeItems, rotateFootprint } from '../core/edit/edit'
 import {
   fpFromRow, fpPath, mergeExtends, parseKicadFootprint, parseKicadSymbols, searchable, searchLib, symFromRow, symPath,
   type FpEntry, type FpRow, type LibIndexFile, type LibSymbol, type Searchable, type SymEntry, type SymRow
@@ -74,17 +80,25 @@ import { stackupOf } from '../core/stackup'
 import { applyFieldEdits, changeText, fieldLabel, groupRows, partRows, planFieldEdits, planLines, positionCount, type FieldEdit, type FieldKey, type PartRow } from '../core/schematic/fields'
 import { lcscOf } from '../core/export/jlc'
 
-const here = dirname(fileURLToPath(import.meta.url))
+/** Vorbereitung vor dem Lesen eines PDF (gebündelter Server: Rechenteil von pdf.js mitgeben) */
+let pdfPrep: (() => Promise<unknown>) | undefined
+export const onPdf = (f: () => Promise<unknown>) => { pdfPrep = f }
+/** Ergebnis mit Bild: PNG als Bildinhalt, info als Text dazu */
+export class Shot { constructor(readonly png: Buffer, readonly info: object) {} }
 /**
  * Eingaben von plan_design/build_design/suggest_design: Wunsch in Worten, Anforderungen als Objekt, Antworten des Nutzers
  * auf Rückfragen (Feld aus open_questions → Antwort) und „fehlt im Baukasten"-Punkte, die bewusst wegbleiben.
  */
 export interface DesignArgs { text?: string; requirements?: unknown; answers?: Record<string, string>; drop_missing?: string[] }
 const r2 = (v: number) => Math.round(v * 100) / 100
+/** Name als Dateiname: Umlaute bleiben, was Windows nicht zulässt, wird zu _ */
+const safeName = (n: string) => (n || 'Entwurf').replace(/[^\p{L}\p{N}_.-]+/gu, '_').replace(/^\.+|\.+$/g, '').slice(0, 80) || 'Entwurf'
 const natural = (a: string, b: string) => a.localeCompare(b, 'de', { numeric: true })
 const POWER_NET = /^(A|D|P)?GND\d*$|^VSS$|^[+-]\d+V\d*$|^V(CC|DD|EE|BUS|IN|BAT|SYS)$|^\+?\d+V\d*$/i
 /** Netzname ohne führendes '/' und ohne Groß/klein – „SDA" und „/sda" meinen dasselbe KiCad-Netz */
 const bare = (n: string) => n.replace(/^\//, '').toUpperCase()
+/** So lange verlegt route_all höchstens am Stück (ms); danach gilt der beste Stand, ein weiterer Aufruf macht weiter */
+const ROUTE_MS = 50_000
 /** Braucht die Stromschiene mit 35 µm Kupfer mehr als diese Breite (mm), baut build_design mit 70 µm (2 oz). */
 const THICK_FROM = 12
 /** Kupferflächen, deren Umriss die alte Platinenkontur war (Masse über die ganze Platine), auf die neue Kontur setzen. */
@@ -110,12 +124,14 @@ export function setAppLibraryDir(dir: string) { appLibrary = dir }
  */
 export function libraryDir(o: { settingsFile?: string; near?: string } = {}): string {
   if (appLibrary) return appLibrary
-  if (process.env.BOARDLAB_LIB) return resolve(process.env.BOARDLAB_LIB)
+  // ein leeres Feld der Claude-Erweiterung kommt als Platzhalter ${…} an und zählt nicht
+  const lib = process.env.BOARDLAB_LIB?.trim()
+  if (lib && !lib.includes('${')) return resolve(lib)
   try { const s = JSON.parse(readFileSync(o.settingsFile ?? defaultSettingsFile(), 'utf8').replace(/^﻿/, '')); if (typeof s.libraryDir === 'string' && existsSync(s.libraryDir)) return s.libraryDir } catch { /* keine Einstellungen */ }
   const near = o.near ?? resolve(here, '../../..', 'BoardLab-Bibliothek')
   if (hasLibraryIndex(near)) return near
-  // Quelltext liegt unter src/mcp, gebündelt unter out/main – beide zwei Ebenen unter dem Projektordner
-  return findGrundbibliothek(resolve(here, '../..')) || near
+  // Quelltext liegt unter src/mcp, gebündelt unter out/main – beide zwei Ebenen unter dem Projektordner; im Claude-Paket liegt sie daneben
+  return (process.env.BOARDLAB_RESOURCES ? resourcePath('library') : '') || findGrundbibliothek(resolve(here, '../..')) || resourcePath('library') || near
 }
 
 /** Zusatz zu „gibt es nicht", solange nur die mitgelieferte Grundbibliothek eingerichtet ist. */
@@ -131,6 +147,10 @@ export interface SessionMemo { lastWish: string; lastArgs: unknown; decisions: M
 export class Session {
   board: Board | null = null
   file = ''
+  /** Dateizugriff; ohne Angabe nur für Aufrufe aus eigenem Code – registerTools setzt für eine KI immer die engen Regeln */
+  files: Files = openFiles()
+  /** Zwischenmeldung bei langen Rechnungen */
+  step?: (text: string) => void
   private idx?: { dir: string; sym: Searchable<SymEntry>; fp: Searchable<FpEntry> }
 
   // ---------- Bibliothek ----------
@@ -193,8 +213,11 @@ export class Session {
   private sch(): Schematic { return this.need().schematic ?? emptySchematic() }
   private setSch(s: Schematic) { this.board = { ...this.need(), schematic: s } }
   newProject(a: { name: string; width?: number; height?: number; layers?: number }) {
-    this.board = emptyBoard(a.name, a.width ?? 80, a.height ?? 60); this.file = ''; this.built = null; this.planFor = null
-    if (a.layers && a.layers !== 2) { const r = setLayerCount(this.board, { n: a.layers }); if (!r.ok) throw new Error(r.why); this.board = r.board }
+    const w = a.width ?? 80, h = a.height ?? 60
+    if (!(w >= 3 && h >= 3 && w <= 1500 && h <= 1500)) throw new Error('Breite und Höhe müssen zwischen 3 und 1500 mm liegen.')
+    let b = emptyBoard(a.name.trim() || 'Entwurf', w, h)
+    if (a.layers && a.layers !== 2) { const r = setLayerCount(b, { n: a.layers }); if (!r.ok) throw new Error(r.why); b = r.board }
+    this.board = b; this.file = ''; this.files.project = ''; this.built = null; this.planFor = null
     return this.summary()
   }
   /** Lagenzahl ändern (oder nur vorab ansehen) */
@@ -208,7 +231,7 @@ export class Session {
     const r = setLayerCount(b, { n: a.count, remove: a.remove, dispose: how === 'move' ? 'move' : 'delete', planes: a.planes })
     if (!r.ok) throw new Error(r.why)
     let nb = r.board, open = 0
-    if (how !== 'delete' && r.reroute.length) { const nr = netRules(nb); const rr = routeAll(nb, { width: n => nr[n]?.trackWidth ?? 0.25, via: { d: 0.6, drill: 0.3 }, nets: r.reroute, passes: 2 }); nb = rr.board; open = rr.open }
+    if (how !== 'delete' && r.reroute.length) { const rr = routeAll(nb, { ...this.routing(nb), nets: r.reroute, passes: 2 }); nb = rr.board; open = rr.open }
     this.board = nb
     return { layers: nb.copperLayers, moved: r.moved, deleted: r.deleted, vias_removed: r.viasRemoved, rerouted_nets: how !== 'delete' ? r.reroute.map(n => nb.nets[n]) : [], open_after_reroute: open, nets_left_open: how === 'delete' ? r.reroute.map(n => nb.nets[n]) : [], price_5_boards_usd: plan.price.after, planes: (nb.pours ?? []).filter(p => /^In\d/.test(p.layer)).map(p => `${p.layer}: ${nb.nets[p.net]}`) }
   }
@@ -219,18 +242,40 @@ export class Session {
     this.board = addPlanes(b, list)
     return { added: list.map(p => `${p.layer}: ${p.net}`) }
   }
-  openProject(a: { path: string }) {
-    const p = resolve(a.path)
-    if (!existsSync(p)) throw new Error(`Datei nicht gefunden: ${p}`)
-    this.board = importBoard(basename(p), eprj3Board(p)?.bytes ?? new Uint8Array(readFileSync(p))); this.file = p; this.built = null; this.planFor = null
-    return this.summary()
+  /** Platinendatei lesen; Meldungen nennen nur, was los ist, nie Ausschnitte einer Datei, die gar keine Platine ist */
+  private load(p: string, board?: string): Board {
+    let b: Board
+    try { b = loadBoardFile(p, board) } catch (e) {
+      if (e instanceof SyntaxError || e instanceof TypeError || e instanceof RangeError) { console.error('[BoardLab]', e); throw new Error(`${basename(p)} ist keine Platinendatei, die BoardLab lesen kann, oder sie ist beschädigt.`) }
+      const m = (e as Error).message
+      throw new Error((e as Error).name === 'BoardChoice' ? m + ' In open_project: board mit einem dieser Namen angeben.' : m)
+    }
+    // abgeschnittene Datei: der Leser findet nichts und meldet auch nichts – eine leere Platine wäre eine falsche Auskunft
+    const noEdge = !b.outline.length || b.warnings.some(w => /Platinenkontur/.test(w)) // sonst angenommenes Rechteck
+    if (noEdge && !b.footprints.length && !b.tracks.length && !b.vias.length && !b.zones.length && !b.graphics.length && !b.texts.length && !b.schematic?.symbols.length) throw new Error(`${basename(p)} enthält keine Platine (kein Umriss, keine Bauteile, kein Kupfer) oder ist unvollständig.`)
+    return b
   }
-  saveProject(a: { path?: string }) {
+  /** Datei öffnen. path "demo" = mitgelieferte Beispielplatine; board = welche, wenn die Datei mehrere enthält. */
+  openProject(a: { path: string; board?: string }) {
+    const demo = /^demo$/i.test(a.path.trim())
+    const p = demo ? resourcePath('demo') : this.files.read(a.path, 'board')
+    if (!p) throw new Error('Die Beispielplatine ist hier nicht dabei.')
+    const b = this.load(p, a.board)
+    this.board = b; this.file = demo ? '' : p; this.built = null; this.planFor = null
+    // der Ordner des offenen Projekts darf beschrieben werden (.boardlab daneben, Fertigungsdaten)
+    this.files.project = demo ? '' : dirname(p)
+    if (!demo) this.files.keep(p)
+    let more: { name: string; id: string }[] = []
+    if (!a.board && /\.(zip|epro2?|epru|eprj[23]?|json)$/i.test(p)) try { more = listBoards(basename(p), new Uint8Array(readFileSync(p))).map(x => ({ name: x.name, id: x.id })) } catch { /* Ordnerprojekt oder nur eine */ }
+    return { ...this.summary(), ...(b.warnings.length ? { import_notes: b.warnings.slice(0, 12), ...(b.warnings.length > 12 ? { import_notes_total: b.warnings.length } : {}) } : {}), ...(more.length > 1 ? { boards_in_file: more.slice(0, 30), hint: 'Die Datei enthält mehrere Platinen – eine andere mit board (Name oder id) öffnen.' } : {}) }
+  }
+  saveProject(a: { path?: string; overwrite?: boolean }) {
     const b = this.need()
-    let p = a.path ? resolve(a.path) : this.file
-    if (!p) throw new Error('Für ein neues Projekt ist beim ersten Speichern ein Pfad nötig (path).')
-    if (!/\.boardlab$/i.test(p)) p = p.replace(/\.(kicad_pcb|pcbdoc|epro2?|epru|eprj[23]?|epcb2|json|zip)$/i, '') + '.boardlab' // Originaldateien werden nie überschrieben
-    writeFileSync(p, saveProject(b)); this.file = p
+    let p = a.path?.trim() || this.file
+    if (!p) p = join(this.files.home(), safeName(b.name) + '.boardlab')
+    if (!/\.boardlab$/i.test(p)) p = join(dirname(p), boardName(basename(p))) + '.boardlab' // Originaldateien werden nie überschrieben
+    p = this.files.target(p, ['.boardlab'], a.overwrite)
+    this.files.write(p, saveProject(b)); this.file = p; if (!this.files.project) this.files.project = dirname(p)
     return { saved: p, hint: 'In BoardLab über „Öffnen…" laden (oder Doppelklick auf die Datei).' }
   }
   summary() {
@@ -310,18 +355,24 @@ export class Session {
     const b = this.need(), lim = a.limit ?? 5
     const lay = checkLayout(b, rulesOf(b).clearance), drc = runDrc(b), nl = buildNetlist(this.sch())
     const rv = designReviewSplit(b), review = rv.open, errs = review.filter(f => f.severity === 'error'), warns = review.filter(f => f.severity === 'warn')
-    const top = drc.violations.filter(v => v.severity === 'error').slice(0, lim)
+    const top = drc.violations.filter(v => v.severity === 'error').slice(0, lim), dfm = dfmReport(b, drc)
     // Soll/Ist-Prüfungen (Messen → Prüfungen): nicht erfüllte sind Hinweise, keine Sperre
     const run = b.checks?.length ? runSimChecks(b, b.checks) : undefined
     const sum = run ? summarize(run.results) : undefined
-    const verdict = drc.errors || errs.length || lay.airwires.length ? 'nicht bestellfertig' : drc.warnings || warns.length || sum?.fail ? 'bestellfertig mit Hinweisen' : 'bestellfertig'
+    const verdict = drc.errors || errs.length || lay.airwires.length ? 'nicht bestellfertig' : drc.warnings || warns.length || dfm.warnings.length || sum?.fail ? 'bestellfertig mit Hinweisen' : 'bestellfertig'
     return {
       verdict,
       layout: { open_connections: lay.airwires.length, shorts: lay.clashes.filter(k => k.short).length, clearance: lay.clashes.filter(k => !k.short).length },
       drc: { errors: drc.errors, warnings: drc.warnings, summary: drcSummary(drc), first_errors: top.map(v => ({ kind: v.kind, text: v.text, at: { x: r2(v.at.x), y: r2(v.at.y) } })) },
-      schematic: { parts: nl.parts.length, errors: nl.issues.filter(i => i.level === 'error').length, warnings: nl.issues.filter(i => i.level !== 'error').length, first: nl.issues.slice(0, lim).map(i => i.text) },
+      schematic: !nl.parts.length ? { parts: 0, status: 'nicht geprüft – zu dieser Platine gehört kein Schaltplan' } : { parts: nl.parts.length, errors: nl.issues.filter(i => i.level === 'error').length, warnings: nl.issues.filter(i => i.level !== 'error').length, first: nl.issues.slice(0, lim).map(i => i.text) },
       review: { errors: errs.length, warnings: warns.length, first: [...errs, ...warns].slice(0, lim).map(f => f.title) },
-      accepted: { warnings: drc.waived.length + rv.waived.length, hint: 'Freigegebene Warnungen (accept_warning) zählen nicht mehr gegen „bestellfertig". Fehler lassen sich nicht freigeben.' },
+      // Fertigung und Bestückung: was schon in der Regelprüfung steht, fehlt hier; nicht Geprüftes steht ausdrücklich da
+      manufacturing: {
+        warnings: dfm.warnings.length, hints: dfm.hints.length,
+        first: [...dfm.warnings, ...dfm.hints].slice(0, lim).map(f => ({ level: f.severity, title: f.title, detail: f.detail, ...(f.at ? { at: { x: r2(f.at.x), y: r2(f.at.y) } } : {}) })),
+        not_checked: dfm.open.map(i => i.text)
+      },
+      accepted: { warnings: drc.waived.length + rv.waived.length + dfm.waived.length, hint: 'Freigegebene Warnungen (accept_warning) zählen nicht mehr gegen „bestellfertig". Fehler lassen sich nicht freigeben.' },
       ...this.currentCheck(b, lim),
       ...(run && sum ? { checks: { ok: sum.ok, failed: sum.fail, unknown: sum.unknown, first_failed: b.checks!.filter(c => run.results.find(r => r.id === c.id)?.status === 'fail').slice(0, lim).map(c => `${checkName(c)}: ${resultText(c, run.results.find(r => r.id === c.id)!)}`) } } : {}),
       next: verdict === 'bestellfertig' ? 'Nichts zu tun.' : 'Einzelheiten: run_drc, check_layout, schematic_netlist, design_review.'
@@ -402,12 +453,13 @@ export class Session {
     return { saved: c.id, check: row }
   }
   /** Warnungen auflisten, freigeben (mit Begründung) oder die Freigabe zurücknehmen. Fehler lassen sich nie freigeben. */
-  acceptWarning(a: { action?: 'list' | 'accept' | 'remove'; keys?: string[]; reason?: string }) {
+  acceptWarning(a: { action?: 'list' | 'accept' | 'remove'; keys?: string[]; reason?: string; limit?: number }) {
     const b = this.need(), action = a.action ?? 'list'
     if (action === 'list') {
-      const open = openWarnings(b), ent = waiverEntries(b)
+      const open = openWarnings(b), ent = waiverEntries(b), lim = a.limit ?? 60
       return {
-        open_warnings: open.map(w => ({ key: w.key, area: WAIVER_AREA[w.area], title: w.title, objects: w.objs })),
+        open_total: open.length, not_shown: open.length > lim ? open.length - lim : undefined,
+        open_warnings: open.slice(0, lim).map(w => ({ key: w.key, area: WAIVER_AREA[w.area], title: w.title, objects: w.objs })),
         accepted: ent.filter(e => e.state === 'aktiv').map(e => ({ key: e.waiver.key, area: WAIVER_AREA[e.waiver.area], title: e.waiver.title, reason: e.waiver.reason, date: e.waiver.date })),
         orphaned: ent.filter(e => e.state === 'verwaist').map(e => ({ key: e.waiver.key, title: e.waiver.title, reason: e.waiver.reason, why: e.why })),
         note: 'accept mit keys und reason gibt Warnungen frei (Pflichtfeld Begründung), remove nimmt Freigaben zurück bzw. entfernt verwaiste.'
@@ -446,13 +498,37 @@ export class Session {
     return { restored: name, summary: this.summary() }
   }
 
+  /** Platine als Bild (PNG): Lagen, Ausschnitt, hervorgehobene Netze, offene Verbindungen, Fehlerstellen */
+  viewBoard(a: { layer?: string; area?: { x: number; y: number; width: number; height: number }; around?: string; margin?: number; nets?: string[]; size?: number; mirror?: boolean; refs?: boolean; airwires?: boolean; errors?: boolean }): Shot {
+    const b = this.need(), layer = !a.layer || a.layer.toLowerCase() === 'all' ? 'all' : this.layer(a.layer)
+    let area = a.area ? { x: a.area.x, y: a.area.y, w: a.area.width, h: a.area.height } : undefined
+    if (a.around) {
+      const f = b.footprints[this.fpIndex(a.around)], r = partBox(f) ?? { x0: f.at.x, y0: f.at.y, x1: f.at.x, y1: f.at.y }, m = a.margin ?? 5
+      area = { x: r.x0 - m, y: r.y0 - m, w: r.x1 - r.x0 + 2 * m, h: r.y1 - r.y0 + 2 * m }
+    }
+    if (area && !(area.w >= 0.5 && area.h >= 0.5)) throw new Error('Der Ausschnitt muss mindestens 0,5 × 0,5 mm groß sein.')
+    const nets = a.nets?.map(n => this.net(n)), airwires = a.airwires === false ? [] : checkLayout(b).airwires
+    const errs = a.errors ? runDrc(b).violations.filter(v => v.severity === 'error' && (!area || (v.at.x >= area.x && v.at.x <= area.x + area.w && v.at.y >= area.y && v.at.y <= area.y + area.h))) : []
+    const draw = (size: number) => drawBoard(b, { layer, area, nets, size, mirror: a.mirror, refs: a.refs, airwires, marks: errs.slice(0, 40).map((v, i) => ({ at: v.at, label: String(i + 1) })) })
+    let size = Math.max(400, Math.min(2000, Math.round(a.size ?? 1400))), p = draw(size)
+    // Claude nimmt Bilder nur bis rund 1 MB (als Text verpackt) an
+    for (let i = 0; i < 6 && p.png.length > 700_000; i++) p = draw(size = Math.round(size * 0.82))
+    return new Shot(p.png, {
+      layer, pixels: [p.width, p.height], shown_mm: { x: r2(p.area.x), y: r2(p.area.y), width: r2(p.area.w), height: r2(p.area.h) }, pixels_per_mm: r2(p.scale), ...(a.mirror ? { mirrored: true } : {}), colors: p.legend,
+      open_connections: airwires.length, ...(p.hiddenLabels ? { labels_hidden: p.hiddenLabels, hint: 'Nicht alle Bezeichner passen ins Bild – mit area oder around näher heran.' } : {}),
+      ...(a.errors ? { drc_errors: errs.slice(0, 40).map((v, i) => ({ nr: i + 1, kind: v.kind, text: v.text, x: r2(v.at.x), y: r2(v.at.y) })), drc_errors_total: errs.length } : {})
+    })
+  }
+
   // ---------- Entwurfsprüfung ----------
   designReview(a: { brief?: boolean }) {
-    const b = this.need()
+    const b = this.need(), circuit = a.brief === false ? '' : reviewBrief(b)
+    // eine große Schaltung füllt als Text die ganze Antwort – dann nur auf ausdrücklichen Wunsch
+    const big = a.brief === undefined && circuit.length > 20_000
     return {
       findings: designReview(b).map(f => ({ severity: f.severity, rule: f.rule, title: f.title, detail: f.detail, source: f.source, parts: f.refs })),
       datasheets: datasheetParts(b).map(p => ({ ...p, hint: 'Datenblatt über die LCSC-Nummer' })),
-      ...(a.brief === false ? {} : { task: REVIEW_TASK, circuit: reviewBrief(b) })
+      ...(a.brief === false ? {} : big ? { circuit_note: `Schaltung als Text ist ${Math.round(circuit.length / 1000)} 000 Zeichen lang und hier weggelassen; mit brief: true kommt sie mit.` } : { task: REVIEW_TASK, circuit })
     }
   }
 
@@ -484,24 +560,24 @@ export class Session {
   hotLoop(a: { ref?: string; format?: 'json' | 'markdown' }) { return hotLoop(this.need(), a) }
   /** Steckverbinder zwischen Platinen; die Gegenplatine wird nur gelesen */
   connectorCheck(a: ConnectorCheckArgs) {
-    const base = this.file ? dirname(this.file) : process.cwd()
-    const r = connectorCheck(this.need(), a, path => {
-      const p = resolve(base, path)
-      if (!existsSync(p)) throw new Error(`Gegenplatine nicht gefunden: ${p}`)
-      return importBoard(basename(p), eprj3Board(p)?.bytes ?? new Uint8Array(readFileSync(p)))
-    })
+    // Gegenplatinen, die im Projekt schon hinterlegt sind, hat der Nutzer in der App selbst gewählt
+    const known = new Set((this.need().mates ?? []).map(m => m.path))
+    const r = connectorCheck(this.need(), a, path => this.load(this.files.read(path, 'board', known.has(path))))
     if (r.board) this.board = r.board
     return r.out
   }
 
-  bringupChecklist(a: { format?: 'json' | 'markdown' }) {
+  /** section: nur dieser Abschnitt (Nummer ab 1), ungekürzt; sonst höchstens steps Schritte je Abschnitt */
+  bringupChecklist(a: { format?: 'json' | 'markdown'; section?: number; steps?: number }) {
     const c = bringupChecklist(this.need())
+    if (a.section !== undefined && !c.sections[a.section - 1]) throw new Error(`Abschnitt ${a.section} gibt es nicht (1 bis ${c.sections.length}).`)
+    const max = a.section === undefined ? a.steps ?? Infinity : Infinity
     if (a.format === 'markdown') return { markdown: bringupMarkdown(c) }
     return {
       title: c.title, notes: c.notes,
       rails: c.rails.map(r => ({ net: r.net, volts: r.v, min: r.min, max: r.max, source: r.source, estimated: r.estimated, from: r.from, via: r.via, entry: r.entry })),
       supply: c.supply,
-      sections: c.sections.map(sec => ({ title: sec.title, steps: sec.steps.map(st => ({ id: st.id, text: st.text, where: st.where.map(w => w.label), reference: st.ref?.label, expect: st.expect, on_fail: st.onFail, detail: st.detail, status: st.status })) }))
+      sections: c.sections.map((sec, i) => ({ sec, nr: i + 1 })).filter(x => a.section === undefined || x.nr === a.section).map(({ sec, nr }) => ({ ...(Number.isFinite(max) || a.section ? { section: nr } : {}), title: sec.title, ...(sec.steps.length > max ? { steps_total: sec.steps.length, hint: `mit section: ${nr} alle zeigen` } : {}), steps: sec.steps.slice(0, max).map(st => ({ id: st.id, text: st.text, where: st.where.map(w => w.label), reference: st.ref?.label, expect: st.expect, on_fail: st.onFail, detail: st.detail, status: st.status })) }))
     }
   }
 
@@ -518,12 +594,17 @@ export class Session {
   getRules() {
     const b = this.need(), r = rulesOf(b), f = fabOf(r, b)
     const vp = viaPlatingOf(b, r)
-    return { rules: r, fab_limits: f, via_plating: { um: +(vp.mm * 1000).toFixed(1), source: vp.source, compare: 'IPC-6012 Mindest-Durchschnitt: Klasse 2 20 µm, Klasse 3 25 µm' }, profiles: FAB_PROFILES.map(p => ({ id: p.id, name: p.name })), stackup: stackupOf(b) }
+    return { rules: r, fab_limits: f, ...(mainsNets(b).size ? { mains: { category: r.mainsOvc === 3 ? 'III' : 'II', nets: [...mainsNets(b)].map(n => b.nets[n]), limits_mm: mainsLimits(r.mainsOvc === 3 ? 3 : 2) } } : {}), via_plating: { um: +(vp.mm * 1000).toFixed(1), source: vp.source, compare: 'IPC-6012 Mindest-Durchschnitt: Klasse 2 20 µm, Klasse 3 25 µm' }, profiles: FAB_PROFILES.map(p => ({ id: p.id, name: p.name })), stackup: stackupOf(b) }
   }
-  setRules(a: { fab?: string; clearance?: number; track_width?: number; via_drill?: number; via_diameter?: number; edge?: number; via_plating_um?: number }) {
+  setRules(a: { fab?: string; clearance?: number; track_width?: number; via_drill?: number; via_diameter?: number; edge?: number; via_plating_um?: number; mains_category?: 'II' | 'III' }) {
     const b = this.need(), r = rulesOf(b)
     if (a.fab && !fabById(a.fab)) throw new Error(`Fertigungsprofil ${a.fab} gibt es nicht. Vorhanden: ${FAB_PROFILES.map(p => p.id).join(', ')}`)
     const next: DesignRules = { ...r, fab: a.fab ?? r.fab, clearance: a.clearance ?? r.clearance, trackWidth: a.track_width ?? r.trackWidth, viaDrill: a.via_drill ?? r.viaDrill, viaDia: a.via_diameter ?? r.viaDia, edge: a.edge ?? r.edge }
+    // eine ausdrücklich gesetzte Breite gilt auch für neue Bahnen, nicht nur als Untergrenze
+    if (a.track_width !== undefined) next.trackStd = undefined
+    if (a.clearance !== undefined) next.clearanceStd = undefined
+    if (a.via_drill !== undefined || a.via_diameter !== undefined) next.viaStd = undefined
+    if (a.mains_category) next.mainsOvc = a.mains_category === 'III' ? 3 : undefined
     if (a.via_plating_um !== undefined) next.viaPlating = a.via_plating_um > 0 ? a.via_plating_um / 1000 : undefined
     this.board = { ...b, rules: next }
     return this.getRules().rules
@@ -533,7 +614,7 @@ export class Session {
     if (a.remove) { if (i < 0) throw new Error(`Netzklasse ${a.name} gibt es nicht.`); this.board = { ...b, rules: { ...r, classes: r.classes.filter((_, k) => k !== i) } }; return this.getRules().rules }
     if (i < 0 && !a.nets?.length) throw new Error('Eine neue Netzklasse braucht Netze (nets), z. B. ["+5V", "GND"] oder Muster wie "V*".')
     const old = i >= 0 ? r.classes[i] : { name: a.name, nets: [] }
-    const c = { ...old, nets: a.nets ?? old.nets, clearance: a.clearance ?? old.clearance, inner: a.inner_clearance ?? old.inner, trackWidth: a.track_width ?? old.trackWidth, current: a.current ?? old.current, viaDrill: a.via_drill ?? old.viaDrill, viaDia: a.via_diameter ?? old.viaDia, color: a.color === '' ? undefined : a.color?.toLowerCase() ?? old.color }
+    const c = { ...old, nets: a.nets ?? old.nets, clearance: a.clearance ?? old.clearance, inner: a.inner_clearance ?? old.inner, trackWidth: a.track_width ?? old.trackWidth, ...(a.track_width !== undefined ? { trackStd: undefined } : {}), current: a.current ?? old.current, viaDrill: a.via_drill ?? old.viaDrill, viaDia: a.via_diameter ?? old.viaDia, color: a.color === '' ? undefined : a.color?.toLowerCase() ?? old.color }
     this.board = { ...b, rules: { ...r, classes: i >= 0 ? r.classes.map((k, x) => x === i ? c : k) : [...r.classes, c] } }
     const known = new Set(b.nets.map(bare))
     const unknown = c.nets.filter(n => !n.includes('*') && !known.has(bare(n)))
@@ -585,12 +666,32 @@ export class Session {
   }
   addTrack(a: { net: string; layer: string; points: { x: number; y: number }[]; width?: number }) {
     if (a.points.length < 2) throw new Error('Eine Leiterbahn braucht mindestens zwei Punkte.')
-    const net = this.net(a.net), layer = this.layer(a.layer), w = a.width ?? 0.25
+    const net = this.net(a.net), layer = this.layer(a.layer), w = a.width ?? netRules(this.need())[net]?.width ?? rulesOf(this.need()).trackWidth
+    const skew = a.points.slice(1).filter((p, i) => { const dx = Math.abs(p.x - a.points[i].x), dy = Math.abs(p.y - a.points[i].y); return dx > 1e-3 && dy > 1e-3 && Math.abs(dx - dy) > 1e-3 }).length
+    if (skew) throw new Error(`${skew} Abschnitt(e) liegen schräg. Leiterbahnen nur waagerecht, senkrecht oder im 45°-Winkel – einen Eckpunkt dazwischen setzen.`)
     this.commit(addTracks(this.need(), a.points.slice(1).map((p, i) => ({ layer, a: a.points[i], b: p, w, net }))))
-    return { added_segments: a.points.length - 1, check: this.summary().layout_check }
+    return { added_segments: a.points.length - 1, width: w, check: this.summary().layout_check }
+  }
+  /** Bahnen und Vias eines Netzes entfernen – alle, in einem Rechteck oder die eine an einem Punkt. Ohne das ließe sich eine falsche Bahn nicht mehr zurücknehmen. */
+  removeTracks(a: { net: string; layer?: string; area?: { x: number; y: number; width: number; height: number }; at?: { x: number; y: number }; vias?: boolean }) {
+    const b = this.need(), net = this.net(a.net), layer = a.layer ? this.layer(a.layer) : undefined
+    const dist = (t: Track, p: Vec2) => t.m ? Math.min(distToSegment(p, t.a, t.m), distToSegment(p, t.m, t.b)) : distToSegment(p, t.a, t.b)
+    const inside = (p: Vec2) => !a.area || p.x >= a.area.x - 1e-6 && p.x <= a.area.x + a.area.width + 1e-6 && p.y >= a.area.y - 1e-6 && p.y <= a.area.y + a.area.height + 1e-6
+    let tracks = b.tracks.map((t, i) => ({ t, i })).filter(({ t }) => t.net === net && (!layer || t.layer === layer) && inside(t.a) && inside(t.b))
+    let vias = b.vias.map((v, i) => ({ v, i })).filter(({ v }) => v.net === net && a.vias !== false && !layer && inside(v.at))
+    if (a.at) {
+      const p = a.at, t = tracks.map(x => ({ ...x, d: dist(x.t, p) - x.t.w / 2 })).sort((x, y) => x.d - y.d)[0], v = vias.map(x => ({ ...x, d: Math.hypot(x.v.at.x - p.x, x.v.at.y - p.y) - x.v.d / 2 })).sort((x, y) => x.d - y.d)[0]
+      const via = !!v && v.d <= 0.2 && (!t || v.d <= t.d)
+      tracks = !via && t && t.d <= 0.2 ? [t] : []; vias = via ? [v] : []
+    }
+    if (!tracks.length && !vias.length) throw new Error(`Dort liegt keine Bahn${a.vias === false || layer ? '' : ' und kein Via'} von ${this.netName(net)}. Mit area zählen nur Abschnitte, die ganz im Rechteck liegen.`)
+    this.commit(removeItems(b, [...tracks.map(x => ({ k: 'track' as const, i: x.i })), ...vias.map(x => ({ k: 'via' as const, i: x.i }))]))
+    return { removed_tracks: tracks.length, removed_vias: vias.length, segments: tracks.slice(0, 20).map(({ t }) => ({ layer: t.layer, from: { x: r2(t.a.x), y: r2(t.a.y) }, to: { x: r2(t.b.x), y: r2(t.b.y) }, width: r2(t.w) })), check: this.summary().layout_check }
   }
   addVia(a: { net: string; x: number; y: number; diameter?: number; drill?: number }) {
-    this.commit(addVia(this.need(), { at: { x: a.x, y: a.y }, d: a.diameter ?? 0.6, drill: a.drill ?? 0.3, net: this.net(a.net) }))
+    const { via } = this.routing(this.need()), drill = a.drill ?? Math.min(via.drill, a.diameter ?? Infinity), d = a.diameter ?? Math.max(via.d, r2(drill + via.d - via.drill))
+    if (!(drill < d)) throw new Error(`Die Bohrung (${drill} mm) muss kleiner als der Außendurchmesser (${d} mm) sein.`)
+    this.commit(addVia(this.need(), { at: { x: a.x, y: a.y }, d, drill, net: this.net(a.net) }))
     return { check: this.summary().layout_check }
   }
   /** Prüfpunkt an einem Netz: Vorschläge (preview) oder setzen (choice = Index aus der Vorschau, sonst der beste). */
@@ -639,6 +740,8 @@ export class Session {
     const f = this.need().footprints.find(x => x.ref === ref)
     throw new Error(`Bezeichner ${ref} gehört ${f && isFiducial(f) ? 'einer Passermarke' : 'einem Prüfpunkt'} auf der Platine. Anderen Bezeichner wählen oder ref weglassen (wird dann frei vergeben).`)
   }
+  /** Alle Bezeichner auf der Platine: Ein neues Bauteil bekommt nie den Namen eines vorhandenen, sonst hängte sync_to_board dieses um. */
+  private boardRefs(): string[] { return this.need().footprints.map(f => f.ref).filter(Boolean) }
   schematicAddPart(a: { symbol: string; value?: string; footprint?: string; ref?: string }) {
     const def = this.loadSymbol(a.symbol)
     if (a.footprint && !this.loadFootprint(a.footprint)) throw new Error(`Footprint ${a.footprint} gibt es in der Bibliothek nicht. Mit search_library (kind "footprint") suchen.${grundNote()}`)
@@ -648,12 +751,13 @@ export class Session {
     for (let unit = 1; unit <= def.units; unit++) {
       const probe: SchSymbol = { def: a.symbol, ref: '', value: '', footprint: '', at: { x: 0, y: 0 }, rot: 0, mirror: false, unit }
       const at = this.freeSpot(symbolBox({ ...emptySchematic(), defs: { [a.symbol]: def } }, probe))
-      const s = addSymbol(this.sch(), a.symbol, def, at, { unit, ref, value: a.value, footprint: a.footprint, taken: boardOnlyRefs(this.need()) })
+      const s = addSymbol(this.sch(), a.symbol, def, at, { unit, ref, value: a.value, footprint: a.footprint, taken: this.boardRefs() })
       ref = s.symbols[s.symbols.length - 1].ref
       this.setSch(s)
     }
-    const y = this.sch().symbols.find(q => q.ref === ref)!
+    const y = this.sch().symbols.find(q => q.ref === ref)!, there = a.ref ? this.need().footprints.find(f => f.ref === ref) : undefined
     return {
+      ...(there ? { warning: `${ref} (${there.value || there.lib}) liegt schon auf der Platine und wird mit diesem Schaltplan-Bauteil gleichgesetzt: sync_to_board hängt seine Pads an die Netze des Schaltplans. Soll es ein neues Bauteil sein, ref weglassen.` } : {}),
       ref, value: y.value, footprint: y.footprint || null, ...(y.footprint ? {} : { note: 'Noch kein Footprint – mit schematic_set_part zuweisen, sonst kann das Bauteil nicht auf die Platine.' }),
       pins: [...def.pins].sort((p, q) => natural(p.num, q.num)).map(p => ({ number: p.num, name: p.name === '~' ? '' : p.name, type: p.type }))
     }
@@ -735,17 +839,18 @@ export class Session {
   private dsText = new Map<string, PageIndex>()
   /** Ein PDF-Datenblatt lesen und dem Bauteiltyp zuordnen: Auszug (Absolute Maximum, Betriebsbedingungen, Pins, Referenzspannung) mit Seite und Zitat. Nur der Auszug kommt ins Projekt. */
   async datasheetImport(a: { path: string; mpn?: string }) {
-    const b = this.need()
-    const path = resolve(a.path)
-    if (!existsSync(path)) throw new Error(`Datei nicht gefunden: ${a.path}`)
+    this.need()
+    const path = this.files.read(a.path, 'pdf')
+    await pdfPrep?.()
     const pdf = await readPdfFile(path)
     const entry = makeEntry(a.mpn?.trim() || '', pdf, pdf.file)
     const mpn = a.mpn?.trim() || entry.extract.part?.text || pdf.file.replace(/\.pdf$/i, '')
     const e = { ...entry, mpn }
-    this.board = withDatasheet(b, e)
+    // am jetzigen Stand anhängen: Während des Lesens kann ein anderes Werkzeug das Projekt geändert haben
+    this.board = withDatasheet(this.need(), e)
     this.dsText.set(dskey(mpn), buildIndex(pageTexts(pdf)))
     const x = e.extract
-    const row = (r: DsRow) => ({ name: r.name, ...(r.symbol ? { symbol: r.symbol } : {}), ...(r.min !== undefined ? { min: r.min } : {}), ...(r.typ !== undefined ? { typ: r.typ } : {}), ...(r.max !== undefined ? { max: r.max } : {}), unit: r.unit, page: r.page, confidence: r.conf, ...(r.note ? { note: r.note } : {}), quote: r.quote })
+    const row = (r: DsRow) => ({ name: r.name, ...(r.symbol ? { symbol: r.symbol } : {}), ...(r.min !== undefined ? { min: r.min } : {}), ...(r.typ !== undefined ? { typ: r.typ } : {}), ...(r.max !== undefined ? { max: r.max } : {}), ...(r.rel ? { max_relative: `${r.rel.pin} ${r.rel.add < 0 ? '-' : '+'} ${Math.abs(r.rel.add)}` } : {}), unit: r.unit, page: r.page, confidence: r.conf, ...(r.note ? { note: r.note } : {}), quote: r.quote })
     return {
       mpn, file: pdf.file, pages: pdf.numPages, sha256: pdf.sha, parts_using: partsOf(this.board, e).map(f => f.ref),
       warning: 'Alle Werte sind automatisch aus dem PDF gelesen (Textregeln, keine KI) und müssen im Datenblatt geprüft werden – Seite und Zitat stehen dabei.',
@@ -935,37 +1040,52 @@ export class Session {
     if (!a.preview && plan.changes.length) this.board = applyRenumber({ ...this.need(), schematic: this.sch() }, plan)
     return { parts: plan.parts, changed: plan.changes.length, applied: !a.preview && plan.changes.length > 0, changes: plan.changes.map(c => `${c.from} → ${c.to}`) }
   }
+  /** Belegte Bezeichner und die Netze, die es nur auf der Platine gibt. */
+  private boardNames() {
+    const b = this.need(), own = new Set(buildNetlist(this.sch()).nets.map(n => n.name))
+    return { taken: this.boardRefs(), nets: b.nets.filter(n => n && !own.has(n)) }
+  }
   placeBlock(a: { id: string; rename?: Record<string, string> }) {
     this.need()
     const blk = blockById(a.id)
     if (!blk) throw new Error(`Baustein ${a.id} gibt es nicht. Vorhandene Kennungen liefert list_blocks.`)
     const defs = new Map(blockSymbols(blk).map(id => [id, this.loadSymbol(id)] as const))
-    const r = insertBlock(this.sch(), blk, defs, a.rename ?? {})
+    const r = insertBlock(this.sch(), blk, defs, a.rename ?? {}, this.boardNames())
     this.setSch(r.sch)
     return { block: blk.title, parts: r.refs, nets: r.nets, notes: blk.notes, next: 'Mit sync_to_board auf die Platine übernehmen.' }
   }
   /** Alle offenen Verbindungen verlegen – wie „Alle verlegen" in der App. */
   routeAll(a: { nets?: string[]; passes?: number }) {
-    const b = this.need(), nr = netRules(b), rules = rulesOf(b)
+    const b = this.need()
     const ids = a.nets?.map(n => this.net(n))
     const outside = b.footprints.filter(f => f.ref && (f.at.x < b.bbox.minX || f.at.x > b.bbox.maxX || f.at.y < b.bbox.minY || f.at.y > b.bbox.maxY)).map(f => f.ref)
     if (outside.length) throw new Error(`Diese Bauteile liegen noch neben der Platine: ${outside.slice(0, 20).join(', ')}. Erst mit move_component setzen, dann verlegen.`)
     const before = checkLayout(b).airwires.length
+    const t0 = Date.now()
+    const r = routeAll(b, {
+      ...this.routing(b), nets: ids, passes: a.passes ?? 3, shouldStop: () => Date.now() - t0 > ROUTE_MS,
+      onProgress: p => this.step?.(`Durchgang ${p.pass} von ${p.passes}, ${p.step}${p.open >= 0 ? `, noch ${p.open} offen` : ''}`)
+    })
+    this.commit(r.board)
+    const left = checkLayout(this.need()).airwires
+    return { open_before: before, open_after: left.length, passes: r.passes, pads_connected_to_planes: r.fanout, seconds: r2(r.ms / 1000), still_open: [...new Set(left.map(w => this.netName(w.net)))].slice(0, 30), ...(r.stopped && left.length ? { note: 'Nach 50 s angehalten, der beste Stand ist übernommen. Nochmal aufrufen verlegt die offenen Verbindungen weiter.' } : {}) }
+  }
+  /** Breiten und Vias zum Verlegen aus Regeln, Netzklassen und Strömen der Platine */
+  private routing(b: Board) {
+    const nr = netRules(b), rules = rulesOf(b)
+    const cur = netCurrents(b), planeNets = new Set((b.pours ?? []).map(p => p.net))
+    const via = { d: Math.max(rules.viaDia, rules.viaStd?.d ?? 0), drill: Math.max(rules.viaDrill, rules.viaStd?.drill ?? 0) }
     // Netze mit Stromangabe: Trägt das Standard-Via den Strom nicht, bekommt das Netz ein größeres (Bohrung bis 1,0 mm) –
     // sonst flösse der Laststrom durch ein einzelnes 0,3-mm-Via. Flächennetze (Masse, Leistungsflächen) sind ausgenommen.
-    const cur = netCurrents(b), planeNets = new Set((b.pours ?? []).map(p => p.net))
     const viaFor = (n: number) => {
       const c = cur.get(n)?.current ?? 0
-      if (!c || planeNets.has(n) || viaCurrent(rules.viaDrill) >= c) return undefined
-      const drill = [0.4, 0.5, 0.6, 0.8, 1.0].find(d => d > rules.viaDrill && viaCurrent(d) >= c) ?? 1.0
-      return { d: Math.max(rules.viaDia, r2(drill + 0.5)), drill }
+      if (!c || planeNets.has(n) || viaCurrent(via.drill) >= c) return undefined
+      const drill = [0.4, 0.5, 0.6, 0.8, 1.0].find(d => d > via.drill && viaCurrent(d) >= c) ?? 1.0
+      return { d: Math.max(via.d, r2(drill + 0.5)), drill }
     }
     // trägt auch das größte Via (1,0 mm) den Strom nicht, wird das Netz möglichst auf einer Lage geführt
     const layerFirst = (n: number) => { const c = cur.get(n)?.current ?? 0; return c > 0 && !planeNets.has(n) && viaCurrent(1.0) < c }
-    const r = routeAll(b, { width: n => nr[n]?.trackWidth ?? rules.trackWidth, via: { d: rules.viaDia, drill: rules.viaDrill }, viaFor, layerFirst, nets: ids, passes: a.passes ?? 3 })
-    this.commit(r.board)
-    const left = checkLayout(this.need()).airwires
-    return { open_before: before, open_after: left.length, passes: r.passes, pads_connected_to_planes: r.fanout, seconds: r2(r.ms / 1000), still_open: [...new Set(left.map(w => this.netName(w.net)))].slice(0, 30) }
+    return { width: (n: number) => nr[n]?.width ?? rules.trackWidth, via, viaFor, layerFirst }
   }
   /** Legt ein Netz auf der Platine an (für Leiterbahnen ohne Schaltplan). */
   addBoardNet(a: { name: string }) { const r = addNet(this.need(), a.name); this.board = r.board; return { net: this.netName(r.net) } }
@@ -1358,26 +1478,44 @@ export class Session {
     // Auftragserfüllung neben der Note: die Punkte bewerten nur das Layout, nicht, ob der Wunsch erfüllt ist
     // (nur für die Platine, die build_design aus diesem Plan gebaut hat – nicht für eine geöffnete oder eine Planvariante)
     const cov = this.built ? coverage(this.built.req, this.built.blocks.map(b => b.block.id), this.builtDropped) : undefined
-    return { score: s.score, grade: s.grade, coverage: cov?.text, gates: s.gates, parts: s.parts.map(p => ({ part: p.label, points: p.points, max: p.max, detail: p.detail })), hints: s.hints, facts: s.facts }
+    return { score: s.score, grade: s.grade, ...(s.sum !== s.score ? { points_before_gates: s.sum } : {}), checked: s.coverage.text, coverage: cov?.text, gates: s.gates, parts: s.parts.map(p => ({ part: p.label, points: p.points, max: p.max, detail: p.detail })), hints: s.hints, facts: s.facts }
   }
   /** Fertigungsdaten (Gerber, Bohrdaten, IPC-356, Stückliste, Bestückungsliste) als ZIP in einen Ordner, dazu Projekt und Bericht. */
-  async exportFab(a: { folder?: string; qty?: number; report?: string }) {
-    const b = this.need(), safe = (b.name || 'Entwurf').replace(/[^\w.-]+/g, '_')
+  /** Fertiges Paket gegen die offene Platine; ändert nichts */
+  async checkFabPackage(a: { path: string }) {
+    const b = this.need(), p = this.files.read(a.path, 'board')
+    if (extname(p).toLowerCase() !== '.zip') throw new Error(`${basename(p)}: Erwartet wird ein ZIP mit Fertigungsdaten.`)
+    const o = await openPackage(new Uint8Array(readFileSync(p)))
+    if (!o.files.length) throw new Error(`${basename(p)}: Im ZIP sind keine Dateien.`)
+    const checks = [...(o.sums ? [o.sums] : []), ...checkPackage(boardForFab(b), o.files)], pick = (f: (c: PackageCheck) => boolean) => checks.filter(f).map(c => `${c.area}${c.file ? ` (${c.file})` : ''}: ${c.text}`)
+    const errors = pick(c => c.state === 'fail' && !c.layout), open = pick(c => c.state === 'unknown' && !c.layout), layout = pick(c => !!c.layout), good = checks.filter(c => c.state === 'ok').map(c => c.area)
+    return { ok: !errors.length && !open.length && !layout.length && good.length > 0, files: o.files.length, matches: good, errors, not_checked: open, board_defects: layout, ...(o.state ? { bundle_revision: o.state.rev || 'ohne Angabe', bundle_date: o.state.date } : {}) }
+  }
+  async exportFab(a: { folder?: string; qty?: number; report?: string; overwrite?: boolean }) {
+    const b = this.need()
+    // Name ohne Umlaute und Sonderzeichen: Er geht mit dem ZIP zum Fertiger
+    const safe = (b.name || 'Entwurf').replace(/[äöüÄÖÜß]/g, c => ({ ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss' })[c]!).replace(/[^\w.-]+/g, '_').replace(/^\.+|\.+$/g, '').slice(0, 80) || 'Entwurf'
     const day = new Date().toISOString().slice(0, 10)
-    const dir = resolve(a.folder ?? join(homedir(), 'Documents', 'BoardLab', `${safe}-${day}`))
+    let dir = this.files.folder(a.folder?.trim() || join(this.files.home(), `${safe}-${day}`))
+    // Vorgabeordner heute schon benutzt: daneben einen neuen anlegen statt etwas zu ersetzen
+    if (!a.folder?.trim() && !a.overwrite) for (let n = 2; existsSync(dir) && n < 200; n++) dir = this.files.folder(join(this.files.home(), `${safe}-${day}-${n}`))
+    // alle Ziele prüfen, bevor gerechnet und das erste geschrieben wird
+    const file = (name: string) => this.files.target(join(dir, name), [extname(name).toLowerCase()], a.overwrite)
+    const zip = file(`${safe}_Fertigung.zip`), proj = file(`${safe}.boardlab`), md = file('Bericht.md'), free = file('Freigaben.md')
     const pkg = await fabPackage(b, { qty: a.qty ?? this.built?.req.qty })
-    mkdirSync(dir, { recursive: true })
-    const zip = join(dir, `${safe}_Fertigung.zip`), proj = join(dir, `${safe}.boardlab`)
-    writeFileSync(zip, pkg.zip)
-    writeFileSync(proj, saveProject(pkg.board ?? b))
+    this.files.write(zip, pkg.zip)
+    this.files.write(proj, saveProject(pkg.board ?? b))
     // Freigegebene Warnungen und Soll/Ist-Prüfungen gehören in den Bericht – wer die Fertigung freigibt, sieht, was bewusst hingenommen wurde
     const accepted = [waiverMarkdown(b), b.checks?.length ? checksMarkdown(b.checks, runSimChecks(b, b.checks).results) : ''].filter(Boolean).join('\n')
-    if (a.report || accepted) writeFileSync(join(dir, 'Bericht.md'), (a.report ?? '') + (a.report && accepted ? '\n\n' : '') + accepted)
-    if (accepted) writeFileSync(join(dir, 'Freigaben.md'), accepted)
+    if (a.report || accepted) this.files.write(md, (a.report ?? '') + (a.report && accepted ? '\n\n' : '') + accepted)
+    if (accepted) this.files.write(free, accepted)
+    // Dateien, die sich schreiben ließen, sind noch keine bestellbare Platine: Ein Regelfehler steht als Erstes in der Antwort
+    const stop = pkg.order.items.filter(i => i.level === 'stop'), rest = pkg.order.items.filter(i => i.level !== 'stop' && i.level !== 'ok')
     return {
-      ok: pkg.ok, folder: dir, zip, project: proj, files: pkg.files.length, blockers: pkg.blockers,
+      ok: pkg.ok && !stop.length, ...(stop.length ? { do_not_order: `Die Dateien sind geschrieben, die Platine ist so aber nicht bestellfertig: ${stop.map(i => i.title).join('; ')}.` } : {}), folder: dir, zip, project: proj, files: pkg.files.length, blockers: pkg.blockers,
+      ...(pkg.refilled ? { refilled: 'Die Füllung der Kupferflächen war veraltet oder fehlte. Die Dateien und das gespeicherte Projekt enthalten die neue, die hier offene Platine noch die alte.' } : {}),
       checks_failed: pkg.checks.filter(c => !c.ok).map(c => `${c.file}: ${c.detail}`),
-      order: { level: pkg.order.level, items: pkg.order.items.filter(i => i.level !== 'ok').slice(0, 8).map(i => `${i.title}: ${i.detail}`) },
+      order: { level: pkg.order.level, items: [...stop, ...rest].slice(0, 8).map(i => `${i.title}: ${i.detail}`) },
       ...(b.waivers?.length ? { accepted_warnings: b.waivers.length } : {}),
       price_usd: { boards: pkg.price.board.usd, assembly: pkg.price.assembly?.usd ?? null, qty: pkg.price.qty }
     }

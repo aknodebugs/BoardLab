@@ -4,12 +4,15 @@
 // einem Pin (5 V auf einen 3V3-Pin), zwei Quellen gegeneinander, Versorgung auf Signal, TX auf TX, unbelegte Gegenpins,
 // Strom je Pin (wo das Netz einen Strom in seiner Netzklasse hat) und die Mechanik aus dem Footprint (Pinzahl, Raster,
 // Reihen, Stift/Buchse). Spannungen kommen aus Netznamen und der Spannungsverfolgung (review/voltages.ts).
+import { isPin } from '../model'
 import type { Board, Footprint, Vec2 } from '../model'
 import type { Finding } from '../checks'
 import { netVoltages, padRoles } from './voltages'
 import { railVoltage } from '../parts/resolve'
 import { findSeed } from '../parts/db'
 import { netCurrents } from '../current/ampacity'
+import { GND_RE, isEarthName } from '../netNames'
+import { sideView } from '../geom'
 
 /** straight: gleiche Pinnummer; mirror: Platine um die Längsachse des Steckers gewendet (Reihen getauscht);
  *  reverse: um die Querachse gewendet (1 ↔ n); custom: eigene Zuordnung */
@@ -23,6 +26,7 @@ export const MATE_MODES: Record<MateMode, string> = {
 /** Verweis im Projekt: Gegenplatine (Pfad), Stecker hier und dort, Zuordnung */
 export interface MateRef { path: string; name?: string; ref: string; otherRef: string; mode: MateMode; map?: Record<string, string> }
 
+/** local: Lage in der Ansicht auf die Steckseite (Bibliotheksansicht), auch bei Steckern auf der Unterseite */
 export interface ConnPin { num: string; net: string; local: Vec2 }
 export interface ConnInfo {
   ref: string; value: string; lib: string
@@ -32,32 +36,42 @@ export interface ConnInfo {
   rows: number
   gender: 'male' | 'female' | 'unknown'
   genderWhy: string
+  /** Pinnummern, die mehrfach mit verschiedenen Netzen vorkommen */
+  twice?: string[]
 }
 
 const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
 const de = (v: number, d = 2) => (+v.toFixed(d)).toLocaleString('de-DE', { maximumFractionDigits: d })
-const GND_RE = /^\/?(GND\w*|[ADPS]GND\w*|VSS\w*|0V|MASSE|EARTH|PE)$/i
+/** Masse oder Schutzleiter */
+const isGndNet = (n: string) => GND_RE.test(n) || isEarthName(n)
 const plain = (n: string) => n.replace(/^\//, '')
 
 export function isConnector(f: Footprint): boolean {
-  if (!f.ref || f.pads.filter(p => p.type !== 'np_thru').length < 2) return false
+  if (!f.ref || f.pads.filter(p => isPin(p)).length < 2) return false
   const p = prefix(f), t = `${f.lib} ${f.value}`
   return /^(J|P|X|CN|CON|XS|XP|K)$/.test(p) && !/relay|relais/i.test(t) || /connector|header|socket|pinheader|pinsocket|JST|molex|terminal|steck|buchse|IDC|FPC|FFC/i.test(t) && !/^(U|IC|R|C|L|D|Q)$/.test(p)
 }
 export const connectors = (b: Board) => b.footprints.filter(isConnector)
 
 function genderOf(f: Footprint): { g: ConnInfo['gender']; why: string } {
-  const t = `${f.lib} ${f.value}`
-  if (/socket|female|buchse|receptacle|PinSocket|[_-]F(?:[_-]|$)|\bF\d+\b/i.test(t)) return { g: 'female', why: `Buchse laut „${t.match(/socket|female|buchse|receptacle|PinSocket|[_-]F(?:[_-]|$)|\bF\d+\b/i)![0].replace(/[_-]/g, '')}" im Footprint/Wert` }
-  if (/PinHeader|header|male|stift|plug|stecker|[_-]M(?:[_-]|$)/i.test(t)) return { g: 'male', why: `Stiftleiste/Stecker laut „${t.match(/PinHeader|header|male|stift|plug|stecker|[_-]M(?:[_-]|$)/i)![0].replace(/[_-]/g, '')}" im Footprint/Wert` }
+  // erst eindeutige Wörter, dann das Kürzel F/M; „F1" als Zusatz im Namen sagt nichts
+  const t = `${f.lib} ${f.value}`, fem = /socket|female|buchse|receptacle/i.exec(t) ?? (/header|male|stift|plug|stecker/i.test(t) ? null : /[_-]F(?=[_-]|\s|$)/i.exec(t))
+  if (fem) return { g: 'female', why: `Buchse laut „${fem[0].replace(/[_-]/g, '')}" im Footprint/Wert` }
+  const mal = /PinHeader|header|male|stift|plug|stecker|[_-]M(?=[_-]|\s|$)/i.exec(t)
+  if (mal) return { g: 'male', why: `Stiftleiste/Stecker laut „${mal[0].replace(/[_-]/g, '')}" im Footprint/Wert` }
   return { g: 'unknown', why: 'aus Footprint-Name und Wert nicht erkennbar' }
 }
 
 export function connInfo(board: Board, f: Footprint): ConnInfo {
-  const pads = f.pads.filter(p => p.type !== 'np_thru' && p.num !== '')
-  // gleiche Nummer mehrfach (Befestigungslaschen, Schirm): erstes Pad zählt
-  const seen = new Set<string>(), pins: ConnPin[] = []
-  for (const p of pads) { if (seen.has(p.num)) continue; seen.add(p.num); pins.push({ num: p.num, net: p.net ? board.nets[p.net] ?? '' : '', local: { ...p.local } }) }
+  const pads = f.pads.filter(p => isPin(p) && p.num !== '')
+  // gleiche Nummer mehrfach (Befestigungslaschen, Schirm): erstes Pad mit Netz zählt; verschiedene Netze werden gemeldet
+  const pins: ConnPin[] = [], twice = new Set<string>()
+  for (const p of pads) {
+    const net = p.net ? board.nets[p.net] ?? '' : '', old = pins.find(q => q.num === p.num)
+    if (!old) pins.push({ num: p.num, net, local: { ...sideView(f, p.local) } })
+    else if (!old.net) old.net = net
+    else if (net && net !== old.net) twice.add(p.num)
+  }
   pins.sort((a, b) => a.num.localeCompare(b.num, undefined, { numeric: true }))
   // Raster: kleinster Abstand gleich großer Pads (Laschen und Schirm sind größer)
   const sz = (p: typeof pads[number]) => p.size.x * p.size.y
@@ -68,7 +82,7 @@ export function connInfo(board: Board, f: Footprint): ConnInfo {
   const { long } = axes(pins)
   const across = new Set(sig.map(p => Math.round((long === 'x' ? p.local.y : p.local.x) * 10)))
   const g = genderOf(f)
-  return { ref: f.ref, value: f.value, lib: f.lib, pins, pitch: Number.isFinite(pitch) ? Math.round(pitch * 1000) / 1000 : undefined, rows: Math.max(1, across.size), gender: g.g, genderWhy: g.why }
+  return { ref: f.ref, value: f.value, lib: f.lib, pins, pitch: Number.isFinite(pitch) ? Math.round(pitch * 1000) / 1000 : undefined, rows: Math.max(1, across.size), gender: g.g, genderWhy: g.why, ...(twice.size ? { twice: [...twice] } : {}) }
 }
 
 function axes(pins: ConnPin[]): { long: 'x' | 'y'; cx: number; cy: number } {
@@ -85,12 +99,19 @@ export function pairPins(a: ConnInfo, b: ConnInfo, mode: MateMode, map?: Record<
   // geometrisch: Lage relativ zur Mitte, A gewendet, nächster Pin von B
   const ga = axes(a.pins), gb = axes(b.pins)
   const tol = Math.max(0.3, (Math.min(a.pitch ?? 2.54, b.pitch ?? 2.54)) * 0.4)
+  const turned = (v: Vec2): [number, number] => {
+    const x = v.x - ga.cx, y = v.y - ga.cy
+    return (mode === 'mirror') === (ga.long === 'x') ? [x, -y] : [-x, y] // um die Längsachse x wenden → y spiegeln
+  }
+  // Liegt der Gegenstecker im Footprint anders herum, wird gedreht (nie gespiegelt – sonst tauschten die Reihen ein zweites Mal).
+  // Von den zwei möglichen Drehungen gilt die, bei der Pin 1 an der erwarteten Seite ankommt: gewendet um die Längsachse bei Pin 1,
+  // um die Querachse am anderen Ende.
+  const rots: ((x: number, y: number) => [number, number])[] = ga.long === gb.long ? [(x, y) => [x, y], (x, y) => [-x, -y]] : [(x, y) => [-y, x], (x, y) => [y, -x]]
+  const along = (x: number, y: number) => gb.long === 'x' ? x : y
+  const oneB = b.pins[0] ? along(b.pins[0].local.x - gb.cx, b.pins[0].local.y - gb.cy) : 0
+  const rot = a.pins[0] ? rots.find(r => Math.sign(along(...r(...turned(a.pins[0].local)))) === Math.sign(oneB) * (mode === 'mirror' ? 1 : -1)) ?? rots[0] : rots[0]
   for (const p of a.pins) {
-    let x = p.local.x - ga.cx, y = p.local.y - ga.cy
-    const flipY = (mode === 'mirror') === (ga.long === 'x') // um die Längsachse x wenden → y spiegeln
-    if (flipY) y = -y; else x = -x
-    // Achse der Gegenseite angleichen, falls ihr Stecker im Footprint gedreht liegt
-    if (ga.long !== gb.long) [x, y] = [y, x]
+    const [x, y] = rot(...turned(p.local))
     let best: string | undefined, bd = tol
     for (const q of b.pins) { const d = Math.hypot(q.local.x - gb.cx - x, q.local.y - gb.cy - y); if (d < bd) { bd = d; best = q.num } }
     out.set(p.num, best)
@@ -99,7 +120,7 @@ export function pairPins(a: ConnInfo, b: ConnInfo, mode: MateMode, map?: Record<
 }
 
 /** Funktion eines Netzes auf seiner Platine */
-export interface PinFn { kind: 'gnd' | 'supply' | 'signal' | 'nc'; net: string; v?: number; vHow?: string; source?: string; current?: number; pinsOfNet: number }
+export interface PinFn { kind: 'gnd' | 'supply' | 'signal' | 'nc'; net: string; v?: number; /** Nennspannung, wenn sie abweicht (Akku) */ vn?: number; vHow?: string; source?: string; current?: number; pinsOfNet: number }
 
 function pinFunctions(board: Board, info: ConnInfo): Map<string, PinFn> {
   const volts = netVoltages(board)
@@ -114,7 +135,7 @@ function pinFunctions(board: Board, info: ConnInfo): Map<string, PinFn> {
       const roles = padRoles(board, f)
       for (const p of f.pads) if (p.net && /^(OUT|VOUT|VO|OUTPUT)$/.test(roles.get(p.num) ?? '')) src.set(p.net, `Ausgang ${f.ref} (${f.value})`)
     }
-    if (prefix(f) === 'BT' || /battery|akku|18650|lipo/i.test(`${f.value} ${f.lib}`)) for (const p of f.pads) if (p.net && !GND_RE.test(board.nets[p.net] ?? '')) src.set(p.net, `Akku ${f.ref}`)
+    if (prefix(f) === 'BT' || /battery|akku|18650|lipo/i.test(`${f.value} ${f.lib}`)) for (const p of f.pads) if (p.net && !isGndNet(board.nets[p.net] ?? '')) src.set(p.net, `Akku ${f.ref}`)
   }
   const count = new Map<string, number>()
   for (const p of info.pins) if (p.net) count.set(p.net, (count.get(p.net) ?? 0) + 1)
@@ -124,14 +145,15 @@ function pinFunctions(board: Board, info: ConnInfo): Map<string, PinFn> {
     const n = idx.get(p.net) ?? 0
     const nv = volts.get(n)
     const named = railVoltage(p.net)
-    const isGnd = GND_RE.test(plain(p.net)) || named === 0
+    const isGnd = isGndNet(plain(p.net)) || named === 0
     // nur ein Pad im ganzen Netz: der Pin hängt nirgends dran
     const used = board.footprints.reduce((s, f) => s + f.pads.filter(q => q.net === n).length, 0) + board.tracks.filter(t => t.net === n).length
+      + board.vias.filter(x => x.net === n).length + board.zones.filter(z => z.net === n && z.polys.length > 0).length   // Pin nur an einer Kupferfläche
     const lonely = used <= 1 && !isGnd
     const supply = !isGnd && nv && nv.v > 0 && (named !== undefined || /^(Ausgang|USB-VBUS|Akku)/.test(nv.how) || src.has(n))
     out.set(p.num, {
       kind: lonely ? 'nc' : isGnd ? 'gnd' : supply ? 'supply' : 'signal', net: p.net,
-      ...(nv && !isGnd ? { v: nv.v, vHow: nv.how } : {}), ...(src.has(n) ? { source: src.get(n) } : {}),
+      ...(nv && !isGnd ? { v: nv.v, vHow: nv.how, ...(Math.abs(nv.nom - nv.v) > 0.05 ? { vn: nv.nom } : {}) } : {}), ...(src.has(n) ? { source: src.get(n) } : {}),
       ...(amps.get(n)?.current ? { current: amps.get(n)!.current } : {}), pinsOfNet: count.get(p.net) ?? 1
     })
   }
@@ -140,7 +162,7 @@ function pinFunctions(board: Board, info: ConnInfo): Map<string, PinFn> {
 
 /** Strom je Pin – Richtwert nach Raster (geschätzt: typische Stiftleisten/Buchsen; Datenblatt des Steckers gilt) */
 export function pinRating(pitch?: number): number {
-  if (!pitch) return 1
+  if (!pitch || !Number.isFinite(pitch)) return 1
   return pitch < 1.5 ? 1 : pitch < 2.2 ? 2 : pitch < 3.2 ? 3 : 5
 }
 
@@ -157,8 +179,14 @@ export interface MateReport {
 
 const fnText = (f?: PinFn) => !f ? '–' : f.kind === 'nc' ? 'unbelegt' : f.kind === 'gnd' ? `${plain(f.net)} (Masse)` : f.kind === 'supply' ? `${plain(f.net)} (${f.v !== undefined ? de(f.v) + ' V' : 'Versorgung'})` : `${plain(f.net)}${f.v !== undefined ? ` (${de(f.v)} V)` : ''}`
 const sigKey = (n: string) => plain(n).toUpperCase().replace(/[^A-Z0-9]/g, '')
-const isTx = (n: string) => /(^|[^A-Z])(TX|TXD|MOSI|SDO|DOUT)(\d|$|[^A-Z])/i.test(plain(n))
-const isRx = (n: string) => /(^|[^A-Z])(RX|RXD|MISO|SDI|DIN)(\d|$|[^A-Z])/i.test(plain(n))
+// TX/RX und SDO/SDI heißen aus Sicht des Bausteins, müssen also gekreuzt werden. Nebensignale (LED_TX, TX_EN) sind keine Datenleitungen.
+const side = /LED|(^|[^A-Z])(EN|ENABLE|DIS|SEL|INT|IRQ|ACT|PWR)\d*($|[^A-Z])/i
+const isTx = (n: string) => !side.test(plain(n)) && /(^|[^A-Z])(TXD?|SDO|DOUT)(\d|$|[^A-Z])/i.test(plain(n))
+const isRx = (n: string) => !side.test(plain(n)) && /(^|[^A-Z])(RXD?|SDI|DIN)(\d|$|[^A-Z])/i.test(plain(n))
+/** Leitungen mit fester Aufgabe auf dem Bus: MOSI gehört auf MOSI, SDA auf SDA */
+const fixedLine = (n: string) => /(^|[^A-Z])(MOSI|MISO|COPI|CIPO|SCLK|SCK|SDA|SCL)(\d|$|[^A-Z])/i.exec(plain(n))?.[2].toUpperCase().replace('COPI', 'MOSI').replace('CIPO', 'MISO').replace('SCLK', 'SCK')
+/** Kleinster Abstand zweier Spannungen; ein Akku darf mit Nenn- oder Ladeschlussspannung verglichen werden */
+const gap = (a: PinFn, b: PinFn) => Math.min(...[a.v!, a.vn ?? a.v!].flatMap(x => [b.v!, b.vn ?? b.v!].map(y => Math.abs(x - y))))
 
 function judge(fa: PinFn, fb: PinFn | undefined, rating: number, nameB: string): { level: MateRow['level']; text: string } {
   if (!fb) return fa.kind === 'nc' ? { level: 'ok', text: 'unbelegt, kein Gegenpin' } : { level: 'warn', text: `Kein Gegenpin auf ${nameB} – das Signal endet offen` }
@@ -180,9 +208,13 @@ function judge(fa: PinFn, fb: PinFn | undefined, rating: number, nameB: string):
     return o.kind === 'supply' ? { level: 'error', text: `Kurzschluss: Masse auf Versorgung ${fnText(o)}` } : { level: 'warn', text: `Masse auf Signal ${plain(o.net)} – Signal liegt dauerhaft auf 0 V` }
   }
   if (fa.kind === 'supply' && fb.kind === 'supply') {
-    if (fa.v !== undefined && fb.v !== undefined && Math.abs(fa.v - fb.v) > Math.max(0.3, 0.1 * Math.max(fa.v, fb.v)))
-      return { level: 'error', text: `Spannungskonflikt: ${de(fa.v)} V (${plain(fa.net)}) auf ${de(fb.v)} V (${plain(fb.net)})` }
+    const d = fa.v !== undefined && fb.v !== undefined ? gap(fa, fb) : 0, top = Math.max(fa.v ?? 0, fb.v ?? 0)
+    if (d > Math.max(0.3, 0.1 * top))
+      return { level: 'error', text: `Spannungskonflikt: ${de(fa.v!)} V (${plain(fa.net)}) auf ${de(fb.v!)} V (${plain(fb.net)})` }
     if (fa.source && fb.source) return withCur({ level: 'warn', text: `Versorgung auf Versorgung: beide Platinen erzeugen die Spannung (${fa.source} / ${fb.source}) – zwei Quellen gegeneinander, nur eine speisen lassen` })
+    // 5 bis 10 % Unterschied: außerhalb der üblichen Versorgungstoleranz, aber kein sicherer Schaden
+    if (d > Math.max(0.1, 0.05 * top)) return withCur({ level: fa.vHow === 'Netzname' && fb.vHow === 'Netzname' ? 'warn' : 'info', text: `Versorgungen weichen ab: ${de(fa.v!)} V (${plain(fa.net)}) auf ${de(fb.v!)} V (${plain(fb.net)}) – mehr als die üblichen ± 5 %` })
+    if (fa.v === undefined || fb.v === undefined) return withCur({ level: 'info', text: `Versorgung ${plain(fa.net)} auf ${plain(fb.net)}: Spannung nicht bekannt, nicht geprüft` })
     return withCur({ level: 'ok', text: `Versorgung ${fa.v !== undefined ? de(fa.v) + ' V' : ''} durchgereicht${fa.source ? ` (Quelle hier: ${fa.source})` : fb.source ? ` (Quelle dort: ${fb.source})` : ''}` })
   }
   if (fa.kind === 'supply' || fb.kind === 'supply') {
@@ -192,6 +224,8 @@ function judge(fa: PinFn, fb: PinFn | undefined, rating: number, nameB: string):
   // Signal ↔ Signal
   if (fa.v !== undefined && fb.v !== undefined && Math.abs(fa.v - fb.v) > Math.max(0.3, 0.1 * Math.max(fa.v, fb.v)))
     return { level: 'warn', text: `Pegel unterschiedlich: ${de(fa.v)} V gegen ${de(fb.v)} V` }
+  const la = fixedLine(fa.net), lb = fixedLine(fb.net)
+  if (la && lb && la !== lb) return { level: 'warn', text: `${plain(fa.net)} auf ${plain(fb.net)}: verschiedene Busleitungen – ${la} gehört auf ${la}` }
   if ((isTx(fa.net) && isTx(fb.net)) || (isRx(fa.net) && isRx(fb.net))) return { level: 'warn', text: `${plain(fa.net)} auf ${plain(fb.net)}: Sender auf Sender bzw. Empfänger auf Empfänger – meist muss gekreuzt werden (TX ↔ RX)` }
   if (sigKey(fa.net) === sigKey(fb.net)) return withCur({ level: 'ok', text: 'gleiches Signal' })
   if ((isTx(fa.net) && isRx(fb.net)) || (isRx(fa.net) && isTx(fb.net))) return withCur({ level: 'ok', text: 'gekreuzt (TX ↔ RX)' })
@@ -218,6 +252,7 @@ export function checkMate(boardA: Board, refA: string, boardB: Board, refB: stri
   else mech.push({ level: 'ok', text: `Pinzahl gleich (${a.pins.length})` })
   if (a.pitch && b.pitch) mech.push(Math.abs(a.pitch - b.pitch) > 0.05 ? { level: 'error', text: `Raster verschieden: ${de(a.pitch)} mm gegen ${de(b.pitch)} mm – passt mechanisch nicht` } : { level: 'ok', text: `Raster gleich (${de(a.pitch)} mm)` })
   else mech.push({ level: 'info', text: 'Raster nicht bestimmbar (zu wenige Pins)' })
+  for (const [i, n] of [[a, refA], [b, refB]] as const) if (i.twice) mech.push({ level: 'warn', text: `${n}: Pin ${i.twice.join(', ')} ist mehrfach vorhanden und liegt an verschiedenen Netzen – geprüft ist nur das erste` })
   if (a.rows !== b.rows) mech.push({ level: 'warn', text: `Reihenzahl verschieden: ${a.rows} gegen ${b.rows}` })
   if (a.gender !== 'unknown' && a.gender === b.gender) mech.push({ level: 'warn', text: `Beide ${a.gender === 'male' ? 'Stiftleiste/Stecker' : 'Buchse'} – direkt stecken geht nicht, nur über Kabel oder Zwischenstück (dann Zuordnung des Kabels wählen)` })
   else if (a.gender === 'unknown' || b.gender === 'unknown') mech.push({ level: 'info', text: `Stift/Buchse nicht sicher erkennbar: ${refA} ${a.genderWhy}; ${refB} ${b.genderWhy}` })
