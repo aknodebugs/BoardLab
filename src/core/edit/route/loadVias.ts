@@ -64,7 +64,9 @@ export function spokeLoads(board: Board, width?: (n: number) => number, filled =
   const amps = (n: number) => cur.get(n)?.current ?? (width && width(n) >= 0.8 ? ampsOf(width(n), cu(outer[0])) : 0), out: SpokeLoad[] = []
   for (const f of board.footprints) {
     if (!LOAD.test(f.ref) || f.pads.length > 8) continue
-    const all = Math.max(0, ...f.pads.filter(p => p.net > 0).map(p => amps(p.net))); if (!all) continue
+    // Teil mit nur zwei Netzen (Klemme, Diode, Spule): Durch beide fließt derselbe Strom, höchstens der kleinere der beiden
+    const known = [...new Set(f.pads.map(p => p.net))].filter(n => n > 0), a = known.map(amps).filter(x => x > 0); if (!a.length) continue
+    const all = known.length === 2 ? Math.min(...a) : Math.max(...a)
     for (const p of f.pads) {
       if (p.net <= 0 || p.type === 'np_thru') continue
       let carry = 0, n = 0, w = 0, solid = false
@@ -82,7 +84,7 @@ export function spokeLoads(board: Board, width?: (n: number) => number, filled =
       }
       // Bahnen am Pad führen den Strom ebenfalls
       if (filled) for (const t of board.tracks) if (t.net === p.net && p.layers.includes(t.layer) && [t.a, t.b].some(q => Math.hypot(q.x - p.at.x, q.y - p.at.y) < Math.max(p.size.x, p.size.y) / 2)) carry += ipc2221Current(t.w, cu(t.layer), 10, outer.includes(t.layer))
-      if (!solid && n) out.push({ ref: f.ref, pad: p, amps: (amps(p.net) && f.pads.length > 2 ? Math.min(amps(p.net), all) : all) / f.pads.filter(q => q.net === p.net).length, carry, n, w })
+      if (!solid && n) out.push({ ref: f.ref, pad: p, amps: (amps(p.net) ? Math.min(amps(p.net), all) : all) / f.pads.filter(q => q.net === p.net).length, carry, n, w })
     }
   }
   return out
