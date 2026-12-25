@@ -8,7 +8,7 @@ import { isThermalPad, padArea, pasteApertures } from '../export/paste'
 import { isPadVia } from '../drc'
 import { AREA_RATIO, SRC, STENCIL, STENCIL_THIN } from './limits'
 import { boxOf, perimeter, pointGap, polyGap, segGap, walk } from './shapes'
-import { isLeg, listRefs, many, mm, nameOf, type Contact, type Ctx, type DfmItem, type DfmSpot, type Open } from './types'
+import { isLeg, listRefs, many, mm, nameOf, type Contact, type Ctx, type DfmItem, type DfmSpot, type Open, viaDepth } from './types'
 
 const SIDES = ['top', 'bottom'] as const, sideName = (s: Side) => s === 'top' ? 'oben' : 'unten'
 const maskL = (s: Side) => s === 'top' ? 'F.Mask' : 'B.Mask', silkL = (s: Side) => s === 'top' ? 'F.SilkS' : 'B.SilkS'
@@ -105,7 +105,7 @@ export function viaPadCheck(c: Ctx, out: DfmItem[]) {
   const b = c.board, exp = b.maskExpansion ?? 0.05
   const filled = b.copperLayers.length >= 6 && /^jlc/.test(c.fab.id)
   const bad: DfmSpot[] = [], fine: DfmSpot[] = [], cut: DfmSpot[] = [], raw: DfmSpot[] = [], close: DfmSpot[] = []
-  let smd = 0; const loss = (d: number, o: Open, th: boolean) => Math.PI / 4 * d * d * c.T / (padArea(o.pad) * STENCIL * 0.5 * (th ? 0.57 : 1))
+  let smd = 0; const loss = (d: number, depth: number, o: Open, th: boolean) => Math.PI / 4 * d * d * depth / (padArea(o.pad) * STENCIL * 0.5 * (th ? 0.57 : 1))
   for (const side of SIDES) {
     const lay = c.outer[side]
     smd += c.opens[side].filter(o => o.pad.type === 'smd' && cu(o.pad)).length
@@ -115,7 +115,7 @@ export function viaPadCheck(c: Ctx, out: DfmItem[]) {
       const r = v.drill / 2
       for (const o of c.openGrid[side].near([v.at.x - r - 0.5, v.at.y - r - 0.5, v.at.x + r + 0.5, v.at.y + r + 0.5])) {
         const f = b.footprints[o.fp]; if (o.pad.type !== 'smd' || !cu(o.pad) || isFiducial(f) || isTestPoint(f) || f.dnp) continue
-        if (pointInPoly(v.at.x, v.at.y, o.copper)) { inPad.set(o, (inPad.get(o) ?? 0) + loss(v.drill, o, heatPad(f, o.pad))); continue }
+        if (pointInPoly(v.at.x, v.at.y, o.copper)) { inPad.set(o, (inPad.get(o) ?? 0) + loss(v.drill, viaDepth(c, v), o, heatPad(f, o.pad))); continue }
         const hole = pointGap(v.at, o.poly) - r, refs = [nameOf(f)], open = (side === 'top' ? v.tentTop : v.tentBottom) === false
         if (hole < -0.05) cut.push({ at: v.at, refs, value: hole, layer: lay })
         else if (open && hole + r - v.d / 2 - exp < c.fab.maskBridge - 0.005) raw.push({ at: v.at, refs, value: Math.max(0, hole + r - v.d / 2 - exp), layer: lay })
@@ -125,7 +125,7 @@ export function viaPadCheck(c: Ctx, out: DfmItem[]) {
     for (const o of c.opens[side]) {
       const f = b.footprints[o.fp]; if (f.dnp || o.pad.type !== 'smd' || !cu(o.pad)) continue
       const th = heatPad(f, o.pad)
-      for (const p of f.pads) if (p.num === o.pad.num && isPadVia(f, p) && pointInPoly(p.at.x, p.at.y, o.copper)) inPad.set(o, (inPad.get(o) ?? 0) + loss(p.drill!.d, o, th))
+      for (const p of f.pads) if (p.num === o.pad.num && isPadVia(f, p) && pointInPoly(p.at.x, p.at.y, o.copper)) inPad.set(o, (inPad.get(o) ?? 0) + loss(p.drill!.d, c.T, o, th))
     }
     for (const [o, share] of inPad) { const f = b.footprints[o.fp], s = { at: o.pad.at, refs: [nameOf(f)], value: share, layer: lay }; (heatPad(f, o.pad) || share < 1 || padArea(o.pad) > 4 ? fine : bad).push(s) }
   }
@@ -146,13 +146,15 @@ export function viaPadCheck(c: Ctx, out: DfmItem[]) {
 
 /** Wie viel des Padumfangs hängt auf einer Lage an Kupfer desselben Netzes? */
 export function contact(c: Ctx, p: Pad, layer: string): Contact {
-  const key = `${p.at.x},${p.at.y},${p.rot},${p.size.x},${layer},${p.net}`, had = c.touch.get(key); if (had) return had
+  // je Pad gemerkt, nicht je Lage und Größe: Übereinanderliegende Pads verschiedener Form haben verschiedene Umrisse
+  let mine = c.touch.get(p); if (!mine) c.touch.set(p, mine = new Map())
+  const had = mine.get(layer); if (had) return had
   const ring = padOutline(p, 0.06), pts = walk(ring, 0.1), b = c.board, area = c.area(layer), near = c.tracks(layer).near(boxOf(ring)).map(i => b.tracks[i]).filter(t => t.net === p.net)
   let z = 0, t = 0, runs = 0
   const on = pts.map(q => { const a = area.at(q.x, q.y) === p.net, k = near.some(s => distToSegment(q, s.a, s.b) <= s.w / 2); if (a) z++; else if (k) t++; return a || k })
   on.forEach((v, i) => { if (v && !on[(i + on.length - 1) % on.length]) runs++ })
   const n = pts.length || 1, r = { frac: (z + t) / n, zone: z / n, tracks: t / n, runs: runs || (on[0] ? 1 : 0), per: perimeter(ring), solid: z / n > 0.7 }
-  c.touch.set(key, r); return r
+  mine.set(layer, r); return r
 }
 
 /** Kleine Zweipoler, von denen ein Pad voll an einer Fläche hängt und das andere nur an einer Leiterbahn */
@@ -174,6 +176,7 @@ export function tombstoneCheck(c: Ctx, out: DfmItem[]) {
 /** Beine ohne Wärmefalle in großen Flächen (kalte Lötstelle) und große Pads, die nur an einem Steg hängen */
 export function heatPadCheck(c: Ctx, out: DfmItem[]) {
   const cold: DfmSpot[] = [], one: DfmSpot[] = []; let legs = 0, big = 0
+  const viaIn = (q: Pad, lay: string) => { const o = padOutline(q), b = boxOf(o); return c.board.vias.some(v => v.net === q.net && v.at.x > b[0] && v.at.x < b[2] && v.at.y > b[1] && v.at.y < b[3] && viaOn(v, lay, c.board) && pointInPoly(v.at.x, v.at.y, o)) }
   for (const p of c.parts) {
     if (p.pk.kind === 'mech') continue
     let worst = 0, at: Vec2 | undefined
@@ -183,7 +186,7 @@ export function heatPadCheck(c: Ctx, out: DfmItem[]) {
       else if (q.type === 'smd' && padArea(q) > 4) {
         const lay = c.outer[p.f.side], k = contact(c, q, lay); big++
         // nur ein schmaler Steg, keine Vias im Pad
-        if (k.runs === 1 && k.zone > 0 && k.frac * k.per < 0.6 && !c.board.vias.some(v => v.net === q.net && Math.abs(v.at.x - q.at.x) < q.size.x && Math.abs(v.at.y - q.at.y) < q.size.x && pointInPoly(v.at.x, v.at.y, padOutline(q)))) one.push({ at: q.at, refs: [p.name], value: k.frac * k.per, layer: lay })
+        if (k.runs === 1 && k.zone > 0 && k.frac * k.per < 0.6 && !viaIn(q, lay)) one.push({ at: q.at, refs: [p.name], value: k.frac * k.per, layer: lay })
       }
     }
     if (worst) cold.push({ at: at!, refs: [p.name], value: worst })
@@ -218,11 +221,11 @@ export function acidCheck(c: Ctx, out: DfmItem[]) {
 /** Lotpaste: löst sie sich aus der Schablone, und wie viel liegt auf Wärmepads? */
 export function pasteCheck(c: Ctx, out: DfmItem[]) {
   const thin: DfmSpot[] = [], tiny: DfmSpot[] = [], full: DfmSpot[] = [], few: DfmSpot[] = []; let n = 0
-  const byRef = new Map(c.board.footprints.map(f => [f.ref, f]))
+
   for (const a of pasteApertures(c.board)) {
-    const f = byRef.get(a.ref), refs = [a.ref || '?']
+    const f = a.f, refs = [a.ref || '?']
     let worst = Infinity
-    for (const q of a.apertures) { n++; const o = q.shape === 'circle' ? circlePoints(q.at, Math.min(q.size.x, q.size.y) / 2) : padOutline(q); worst = Math.min(worst, Math.abs(polyArea(o)) / perimeter(o)) }
+    for (const q of a.apertures) { n++; const o = q.shape === 'circle' && !q.poly && Math.abs(q.size.x - q.size.y) < 1e-6 ? circlePoints(q.at, q.size.x / 2) : padOutline(q); worst = Math.min(worst, Math.abs(polyArea(o)) / perimeter(o)) }
     if (worst / STENCIL_THIN < AREA_RATIO - 0.01) tiny.push({ at: a.pad.at, refs, value: worst / STENCIL_THIN }); else if (worst / STENCIL < AREA_RATIO - 0.01) thin.push({ at: a.pad.at, refs, value: worst / STENCIL })
     if (f && isThermalPad(f, a.pad) && c.parts.some(p => p.f === f && (p.pk.kind === 'qfn' || p.pk.kind === 'gullwing'))) { if (a.coverage > 0.85) full.push({ at: a.pad.at, refs, value: a.coverage }); else if (a.coverage < 0.3) few.push({ at: a.pad.at, refs, value: a.coverage }) }
   }
