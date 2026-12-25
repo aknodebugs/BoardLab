@@ -6,6 +6,7 @@ import { Later, loadRest } from '../src/renderer/src/later'
 import { brokenParts, dropBroken, exportBlockers, safeDrc } from '../src/renderer/src/safeDrc'
 import { stepCounts } from '../src/renderer/src/statusJob'
 import { verdictView } from '../src/renderer/src/verdictJob'
+import { swapSaving } from '../src/renderer/src/swapText'
 import { Asked, sendJob } from '../src/renderer/src/workerJob'
 import { recall, remember } from '../src/renderer/src/store'
 import { plainShape } from '../src/renderer/src/three/layers'
@@ -80,6 +81,12 @@ console.log('Ansichten nachladen')
   ok(!eager.length, `nachgeladene Ansichten sind nirgends doch fest eingebunden${eager.length ? ': ' + eager.join(' ') : ''}`)
 }
 const thrown = (f: () => unknown) => { try { f(); return '' } catch (e) { return (e as Error).message } }
+console.log('Ersparnis beim Tausch')
+{
+  const usd = (v: number) => v + ' $'
+  ok(swapSaving({ partsDelta: -1, saving: 2, feeSaved: 3, unit: 1 }, usd, true).head === '2 $' && swapSaving({ saving: 3, feeSaved: 3, unit: 1 }, usd, false).head === 'unbekannt', 'ohne Preis steht „unbekannt" statt der Gebühr')
+  ok(swapSaving({ saving: 3, feeSaved: 3, unit: 1 }, usd, false).open === 'Preis bisher unbekannt, 3 $ Gebühr entfiele' && swapSaving({ saving: 0, feeSaved: 0 }, usd, true).open === 'Preis des Ersatzteils unbekannt' && swapSaving({ saving: 0, feeSaved: 0 }, usd, false).open === 'Beide Preise unbekannt', 'genannt wird, welcher Preis fehlt')
+}
 console.log('Unbrauchbare Maße')
 {
   const demo = await importBoard('demo.kicad_pcb', new TextEncoder().encode(demoKicadPcb()))

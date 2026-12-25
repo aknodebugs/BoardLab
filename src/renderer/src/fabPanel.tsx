@@ -51,7 +51,7 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
   const [built, setBuilt] = useState<Kept | null>(() => kept && kept.name === board.name && kept.built.base.copperLayers.length === board.copperLayers.length ? kept.built : null)
   const [busy, setBusy] = useState(''), [err, setErr] = useState(''), [note, setNote] = useState('')
   const [pack, setPack] = useState<{ name: string; base: Board; checks?: PackageCheck[]; diff?: { rev: string; date: string; lines: string[] } } | null>(null)
-  const [cmp, setCmp] = useState<{ base: Board; list: RefCompare[] } | null>(null)
+  const [cmp, setCmp] = useState<{ base: Board; list: RefCompare[]; skipped: { name: string; why: string }[] } | null>(null)
   const [prev, setPrev] = useState<{ name: string; label: string; view?: Preview; error?: string } | null>(null)
   const [clash, setClash] = useState<Bundle | null>(null)
   const tb = board.titleBlock, vars = board.textVars ?? {}
@@ -129,7 +129,7 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
   const compare = async (list: File[]) => {
     if (!list.length) return
     const base = board; setErr(''); setCmp(null); setBusy('Vergleiche mit den Referenzdateien …')
-    try { const refs = await Promise.all(list.map(async f => ({ name: f.name, text: new TextDecoder('latin1').decode(await f.arrayBuffer()) }))); if (now.current) ask({ op: 'compare', board: base, refs }, 'compare', r => { setBusy(''); setCmp({ base, list: r.list }) }) }
+    try { const refs = await Promise.all(list.map(async f => ({ name: f.name, text: new TextDecoder('latin1').decode(await f.arrayBuffer()) }))); if (now.current) ask({ op: 'compare', board: base, refs }, 'compare', r => { setBusy(''); setCmp({ base, list: r.list, skipped: r.skipped }) }) }
     catch (e) { setBusy(''); setErr('Die Referenzdateien ließen sich nicht lesen. ' + errText(e)) }
   }
   const moreCase = board.case && go ? <button className="link" onClick={() => go('case')}>Zum Gehäuse</button> : go ? <button className="link" onClick={() => go('case')}>Gehäuse anlegen</button> : undefined
@@ -182,6 +182,7 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
       <div className="row"><FileButton label="Gerber-Dateien wählen …" multiple off={!!busy} title="Dateien, die das Layoutprogramm für dieselbe Platine erzeugt hat" pick={l => void compare(l)} /></div>
       <p className="hint">Legt die Dateien deines Layoutprogramms über den eigenen Export und zeigt je Lage die Übereinstimmung. Beide müssen vom selben Stand stammen, sonst zeigt sich genau das als Abweichung. Der Bestückungsdruck sieht anders aus, weil BoardLab eine eigene Strichschrift benutzt.</p>
       {cmp && !sameForFab(cmp.base, board) && <p className="hint stale">Verglichen mit einem früheren Stand der Platine.</p>}
+      {cmp && cmp.skipped.length > 0 && <div className="advice"><b>Nicht geprüft: {cmp.skipped.length} {cmp.skipped.length === 1 ? 'Datei' : 'Dateien'}</b>{cmp.skipped.map((x, i) => <div key={i}>{x.name}: {x.why}</div>)}</div>}
       {cmp && (cmp.list.length ? <table className="tbl"><thead><tr><th>Lage</th><th>gleich</th><th>Befund</th></tr></thead><tbody>{cmp.list.map(c => <tr key={c.layer}><td><b>{c.layer}</b><div className="sub">{c.refFile}</div></td>
         <td><span className={`chip ${c.blobs === 0 ? 'ok' : c.agreement > 0.9 ? 'warn' : 'error'}`}>{fmt(c.agreement * 100, 2)} %</span></td>
         <td>{c.note}{c.box ? ` (x ${fmt(c.box.x0)}…${fmt(c.box.x1)} / y ${fmt(c.box.y0)}…${fmt(c.box.y1)} mm, ${c.blobs} Stelle${c.blobs === 1 ? '' : 'n'})` : ''}</td></tr>)}</tbody></table>

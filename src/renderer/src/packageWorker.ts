@@ -9,7 +9,7 @@ import { svgPdf } from '@core/export/svgPdf'
 import type { StepExportInput } from '@core/export/step'
 import type { FabFile } from '@core/export/gerber'
 import { drawGerber, readDrill, readGerber } from '@core/export/gerberRead'
-import { compareWithReference, makeRaster, type RefCompare, type Reference } from '@core/export/verify'
+import { compareWithReference, makeRaster, referenceFiles, type RefCompare, type Reference } from '@core/export/verify'
 import { buildNetlist } from '@core/schematic/schematic'
 import { buildScene } from './schematic/scene'
 import { pageSvg, planPages, READABLE, smallestText } from './schematic/sheets'
@@ -31,7 +31,7 @@ export type PackResult =
   | { op: 'build'; built: Built; ms: number }
   | { op: 'check'; checks: PackageCheck[]; diff?: { rev: string; date: string; lines: string[] } }
   | { op: 'draw'; rows: Row[] }
-  | { op: 'compare'; list: RefCompare[] }
+  | { op: 'compare'; list: RefCompare[]; /** gewählte Dateien, die nicht verglichen wurden, mit Grund */ skipped: { name: string; why: string }[] }
   | { op: 'bundle'; bundle: Bundle }
   | { op: 'preview'; name: string; view: Preview }
   | { op: 'file'; name: string; data: Uint8Array }
@@ -114,7 +114,7 @@ self.onmessage = async (e: MessageEvent<(PackJob | { op: 'file'; name: string })
       for (const [name, data] of made) if (/\.(kicad_pcb|kicad_pro|step)$/i.test(name)) extra.push({ path: `CAD/${name}`, data })
       post({ op: 'bundle', bundle: await releaseBundle(pkg, { rev: j.titles.rev, project: j.titles.project, author: j.titles.author, date: new Date(), last: j.last }, extra, sch && plan!.reason ? [`Schaltplan: ${plan!.reason}`] : []) })
     } else if (j.op === 'draw') { if (!pkg) throw new Error('Die Dateien sind nicht mehr da. Bitte neu erzeugen.'); const next: Drawn = { pdf: new Map(), svg: new Map() }, rows = drawings(pkg.board, j.titles, next); drawn = next; post({ op: 'draw', rows }) }
-    else if (j.op === 'compare') { const p = pkg ?? await fabPackage(j.board, { dx: 0.2 }); post({ op: 'compare', list: compareWithReference(p.board, p.data.filter((f): f is FabFile => !!f.role), j.refs) }) }
+    else if (j.op === 'compare') { const p = pkg ?? await fabPackage(j.board, { dx: 0.2 }); post({ op: 'compare', list: compareWithReference(p.board, p.data.filter((f): f is FabFile => !!f.role), j.refs), skipped: referenceFiles(p.board, j.refs).skipped }) }
     else if (j.op === 'preview') post({ op: 'preview', name: j.name, view: preview(j.name) })
     else { const d = made.get(j.name) ?? drawn.pdf.get(j.name); if (!d) throw new Error('Die Datei ist nicht mehr da. Bitte neu erzeugen.'); post({ op: 'file', name: j.name, data: d }) }
   } catch (err) { post({ op: 'error', of: j.op, error: (err as Error).message || String(err) }) }
