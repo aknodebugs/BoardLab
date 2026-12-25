@@ -2,6 +2,7 @@
 // (Steckverbinder zwischen Platinen). Logik in src/core; hier nur Ein-/Ausgabe.
 import type { Board } from '../core/model'
 import { classify } from '../core/packages'
+import { FolderError } from './files'
 import { resolvePart } from '../core/parts/resolve'
 import { autoPowers, effectivePowers } from '../core/thermal/autoPower'
 import { defaultThermalSettings, simulateThermal, type ThermalSettings } from '../core/thermal/solver'
@@ -125,7 +126,7 @@ export function connectorCheck(board: Board, a: ConnectorCheckArgs, load: (path:
   if (!a.other_path) {
     const saved = board.mates ?? []
     if (!saved.length) return { out: { connectors: list.map(c => ({ ref: c.ref, value: c.value, pins: c.pins.length, pitch_mm: c.pitch, rows: c.rows, gender: c.gender })), note: 'other_path (Gegenplatine) angeben, dazu ref (Stecker hier) und other_ref (Stecker dort). Ohne Angabe werden im Projekt gespeicherte Verbindungen geprüft – es gibt keine.' } }
-    return { out: { checks: saved.map(m => { try { return reportOut(checkMate(board, m.ref, load(m.path), m.otherRef, m.mode, m.map, m.name ?? m.path), m) } catch (e) { return { path: m.path, ref: m.ref, other_ref: m.otherRef, error: (e as Error).message } } }) } }
+    return { out: { checks: saved.map(m => { try { return reportOut(checkMate(board, m.ref, load(m.path), m.otherRef, m.mode, m.map, m.name ?? m.path), m) } catch (e) { if (e instanceof FolderError) throw e; /* erst den Nutzer fragen */ return { path: m.path, ref: m.ref, other_ref: m.otherRef, error: (e as Error).message } } }) } }
   }
   const other = load(a.other_path)
   const ref = a.ref ?? list[0]?.ref

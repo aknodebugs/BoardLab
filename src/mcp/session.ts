@@ -92,6 +92,7 @@ import { addPairRules } from '../core/edit/route/pair'
 import { liftRings } from '../core/edit/rings'
 import { netRules } from '../core/rules'
 import { defaultSettingsFile } from '../net/ext'
+import { knownMate } from '../main/userFiles'
 import { readShared } from '../net/heim'
 import { openNote } from './offen'
 import { findGrundbibliothek, hasLibraryIndex, isGrundbibliothek } from '../net/grundbibliothek'
@@ -680,9 +681,8 @@ export class Session {
   hotLoop(a: { ref?: string; format?: 'json' | 'markdown' }) { return hotLoop(this.need(), a) }
   /** Steckverbinder zwischen Platinen; die Gegenplatine wird nur gelesen */
   connectorCheck(a: ConnectorCheckArgs) {
-    // Gegenplatinen, die im Projekt schon hinterlegt sind, hat der Nutzer in der App selbst gewählt
-    const known = new Set((this.need().mates ?? []).map(m => m.path))
-    const r = connectorCheck(this.need(), a, path => this.load(this.files.read(path, 'board', known.has(path))))
+    // Frei ist nur, was der Nutzer in der App selbst als Gegenplatine gewählt hat (Einstellungen) – der Pfad im Projekt allein beweist das nicht
+    const r = connectorCheck(this.need(), a, path => this.load(this.files.read(path, 'board', knownMate(defaultSettingsFile(), path))))
     if (r.board) this.board = r.board
     return r.out
   }

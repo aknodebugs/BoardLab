@@ -120,7 +120,7 @@ export class Files {
   private allowed(real: string, write = false): boolean { return !this.roots || this.granted.some(g => (g.write || !write) && inside(real, g.place)) || [...this.folders(), ...(write ? this.out : [])].some(r => { try { return inside(real, realOf(r)) } catch { return false } }) }
   private where(): string { return `Freigegeben: ${this.folders().map(f => `„${f}"`).join(', ') || '(nichts)'}. Weitere Ordner gibt der Nutzer frei: in den Einstellungen der BoardLab-Erweiterung in Claude oder über BOARDLAB_MCP_DIRS.` }
 
-  /** Datei zum Lesen prüfen; trusted = Pfad, den der Nutzer selbst im Projekt hinterlegt hat. Liefert den vollständigen Pfad. */
+  /** Datei zum Lesen prüfen; trusted = Gegenplatine, die der Nutzer selbst in der App gewählt hat (Einstellungen, nicht der Pfad in der Projektdatei). Liefert den vollständigen Pfad. */
   read(path: string, kind: ReadKind, trusted = false): string {
     const p = this.abs(path), k = KINDS[kind]
     if (!k.ext.includes(extname(p).toLowerCase())) throw new Error(`${basename(p)}: Diese Dateiart liest dieses Werkzeug nicht, nur ${k.what}.`)
