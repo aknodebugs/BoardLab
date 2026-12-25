@@ -20,7 +20,7 @@ export class Clearance {
   private stamp = new WeakMap<Obs, number>()
   private li: Map<string, number>
   private noVia: Vec2[][]
-  private iso: Set<number>
+  private iso: Map<number, number>
   constructor(private b: Board) {
     const rules = rulesOf(b), fab = limitsOf(rules, b)
     this.nr = netRules(b, rules); this.std = rules.clearance; this.hh = Math.max(0.3, fab.holeToHoleVia)
