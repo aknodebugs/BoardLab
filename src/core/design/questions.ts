@@ -300,8 +300,21 @@ function exitFor(req: Requirements, text: string): Exit | undefined {
     field: 'exit.eingang', question: 'Diese Eingangsspannung passt nicht zu den Reglern im Baukasten. Womit wird versorgt?', why: text.slice(0, 220),
     options: [{ text: 'fertiges Netzteil 24 V', set: vin(24) }, { text: 'fertiges Netzteil 12 V', set: vin(12) }, { text: 'USB-C (5 V)', set: r => ({ ...r, power: { source: 'usb', vMin: 4.5, vMax: 5.5 } }) }, STOP]
   }
+  if (/^Strommessung: Der Messwiderstand/.test(text)) return {
+    field: 'exit.strommessung', question: 'Strom messen geht im Baukasten nur an einer Versorgung über die Klemme. Was ist wichtiger?', why: text.slice(0, 220),
+    options: [{ text: 'Versorgung wie gewünscht, ohne Strommessung', set: without('isense') }, { text: 'mit Strommessung, Versorgung 12 V über die Klemme', set: vin(12) }, { text: 'mit Strommessung, Versorgung 24 V über die Klemme', set: vin(24) }, STOP]
+  }
+  if (/^Strommessung: Die Messeingänge/.test(text)) return {
+    field: 'exit.strommessung', question: 'Diese Spannung verträgt der Messbaustein nicht. Wie weiter?', why: text.slice(0, 220),
+    options: [{ text: 'Versorgung wie gewünscht, ohne Strommessung', set: without('isense') }, { text: 'mit Strommessung, Versorgung 24 V über die Klemme', set: vin(24) }, STOP]
+  }
+  if (/^RFID\/NFC: Am /.test(text)) return {
+    field: 'exit.rfid', question: `Am ${controllerShort(req.mcu)} geht der RFID-/NFC-Anschluss nicht. Was ist wichtiger?`, why: text.slice(0, 220),
+    options: [...availableControllers().filter(c => c.id !== req.mcu).map((c): Opt => ({ text: `mit RFID/NFC, dafür ${c.short}`, set: r => ({ ...r, mcu: c.id, ...(r.mcu !== MCU_NONE ? { mcuWish: r.mcuWish ?? r.mcu } : {}) }) })).slice(0, 3), { text: `beim ${controllerShort(req.mcu)}, ohne RFID/NFC`, set: without('rfid') }, STOP]
+  }
   return undefined
 }
+const without = (x: Extra) => (r: Requirements): Requirements => ({ ...r, extras: r.extras?.filter(e => e !== x) })
 const vin = (v: number) => (r: Requirements): Requirements => ({ ...r, power: { source: 'dc', vMin: Math.round(v * 9) / 10, vMax: Math.round(v * 11) / 10 } })
 const FEATURE_NAME: Partial<Record<Feature, string>> = { can: 'CAN', rs485: 'RS-485', wifi: 'Bluetooth/WLAN' }
 
@@ -309,6 +322,7 @@ const FEATURE_NAME: Partial<Record<Feature, string>> = { can: 'CAN', rs485: 'RS-
 const EXIT_OPEN: [RegExp, string, string][] = [
   [/motortreiber-modul außen/, 'Steuersignale für das Motortreiber-Modul', `PWM und Richtung auf eine Stiftleiste führen. ${HAND_HEADER}`],
   [/^beim .*, ohne (.+)$/, '$1', 'Dafür einen Controller mit dieser Schnittstelle wählen (answers "exit.mcu").'],
+  [/^versorgung wie gewünscht, ohne strommessung/, 'Strommessung', 'Fertiges INA219-Modul in die Plus-Leitung schleifen und an den I²C-Anschluss stecken (3,3 V).'],
   [/nur ein und aus/, 'Dimmen (PWM)', 'Dimmer außen verwenden oder Minus schalten.'],
   [/^ohne 5 v/, '5-V-Versorgung', `Aufwärtswandler setzen. ${HAND_PART}`],
   [/ohne laderegler/, 'Akku laden auf der Platine', 'Fertiges Ladegerät verwenden.'],

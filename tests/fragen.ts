@@ -34,12 +34,14 @@ const WISHES: [string, string][] = [
   ['Smarte Steckdose mit ESP32, 230 V, Strommessung', 'exit.fehlt.Netzspannung'],
   ['Platine mit einem ESP32-C3 und einer LED', 'power'],
   ['Ich brauche eine Steuerung für mein Garagentor', 'relais.aufgabe'],
-  ['12 V auf 5 V, 3 A', 'exit.schiene'],
+  // 3 A schafft seit dem TPS54360B (3,5 A) der Baukasten selbst, 5 A nicht
+  ['12 V auf 5 V, 3 A', ''], ['12 V auf 5 V, 5 A', 'exit.schiene'],
   ['USB-Hub mit 4 Ports', 'offen'],
   ['6 Servos am Pico, 5 V', 'motor.servo'],
   ['CAN-Knoten fürs Auto mit ESP32', 'bus.fahrzeug'],
   ['STM32 Board mit USB-C, CAN und 2 LEDs', 'mcuAlt'],
-  ['mach mal was mit nem stm32f103 und nem display', 'mcuAlt'],
+  // den STM32F103 gibt es als Baustein, den F407 nicht
+  ['mach mal was mit nem stm32f103 und nem display', 'anzeige.typ'], ['mach mal was mit nem stm32f407 und nem display', 'mcuAlt'],
   ['RFID Leser für die haustür', 'rfid.aktion'],
   ['will mein led streifen im wohnzimmer übers handy dimmen', 'led.art'],
   ['ladegerät für 18650 zellen', 'lader.zellen'],
@@ -52,7 +54,8 @@ const WISHES: [string, string][] = [
   ['ESP32-S3 mit RS485 mit TVS am Bus, 24 V', ''],
   ['ESP32-C3 mit USB-C, Befestigungslöcher M3 und Prüfpunkte', ''],
   ['ESP32-C3 mit USB-C, 4 Bohrungen M3, Beschriftung Version 1.0', ''],
-  ['ESP32-C3 mit USB-C und Strommessung INA219', ''],
+  // Strommessung gibt es jetzt, aber nur an der Klemme: am USB-Eingang ist das eine Entscheidung
+  ['ESP32-C3 mit USB-C und Strommessung INA219', 'exit.strommessung'], ['ESP32-C3 mit Strommessung INA219, 12 V', ''], ['ATmega328P mit RFID-Leser, 12 V', 'exit.rfid'],
   ['ESP32-C3 mit LiPo 2000 mAh und Tiefentladeschutz', ''],
   ['Türsensor mit Reedkontakt und Knopfzelle, 3 Jahre Laufzeit', 'mcu'],
   ['ESP32 schaltet eine Pumpe 12 V mit 40 W, Kabel 5 m lang', 'switchSide'],
@@ -113,7 +116,7 @@ ok(true, 'durchgespielt')
 }
 
 console.log('Gewünschter Controller wird nie still ersetzt')
-for (const t of ['STM32 mit USB-C', 'stm32 blackpill mit 2 leds usb', 'Platine mit STM32F103 und CAN, 12 V, entscheide selbst', 'mach was mit nem STM32G431, usb, mir egal was, entscheide du']) {
+for (const t of ['STM32 mit USB-C', 'stm32 blackpill mit 2 leds usb', 'Platine mit STM32F407 und CAN, 12 V, entscheide selbst', 'mach was mit nem STM32G431, usb, mir egal was, entscheide du']) {
   const s = new Session(), p = plan(s, t), e = refused(s, { approval: 'decide' })
   ok(p.requirements.mcu === 'stm32' && p.open_questions.some(q => q.field === 'mcuAlt') && /Nicht gebaut/.test(e), `„${t}": bleibt STM32, fragt, baut nicht – auch nicht mit „entscheide selbst"`)
 }
