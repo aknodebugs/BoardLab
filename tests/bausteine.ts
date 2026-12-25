@@ -11,6 +11,7 @@ import { designReview } from '../src/core/review/review'
 import { runDrc } from '../src/core/drc'
 import { padOutline } from '../src/core/geom'
 import type { Board, Vec2 } from '../src/core/model'
+import { mouthOf } from '../src/core/design/place'
 import { Session } from '../src/mcp/session'
 import { stressTest } from '../src/core/quality/stress'
 import { flybackDiode } from '../src/core/design/loads'
@@ -111,9 +112,16 @@ const NEW: [string, RegExp[], number][] = [
   ['ESP32-S3 mit 2 DC-Motoren 24 V je 1,2 A, Netzteil 24 V', [/^motor_hv$/], 2]
 ]
 for (const [text, want] of NEW) {
-  const { s, r, b } = build(text), ids = (s as unknown as { built: { blocks: { block: { id: string } }[] } }).built.blocks.map(x => x.block.id)
+  // verlegt werden nur Drohne und LED-Streifen (Laufzeit); die übrigen Entwürfe prüfen Bausteine, Anordnung und Belastung
+  const route = /Drohne|WS2812/.test(text), { s, r, b } = build(text, { route }), ids = (s as unknown as { built: { blocks: { block: { id: string } }[] } }).built.blocks.map(x => x.block.id)
   const miss = want.filter(w => !ids.some(i => w.test(i))), hot = stressTest(b).probes.filter(p => p.state === 'hält nicht' && /°C|heiß|Erwärmung|Temperatur/.test(p.title + p.how + p.unit)), bad = unsafe(b)
-  ok(!miss.length && !hot.length && !bad.length, `${text}: ${ids.length} Bausteine, offen ${r.routing.open_after}` + (miss.length ? ' · fehlt ' + miss.join(' ') + ' in ' + ids.join(' ') : '') + hot.map(p => ' · zu heiß: ' + p.title).join('') + bad.map(x => ' · ' + x).join(''))
+  if (ids.includes('sdcard')) {
+    // Kartenöffnung an der Kante, kein Teil im Weg der Karte
+    const j = b.footprints.find(f => /microSD/.test(f.lib + f.value))!, m = mouthOf(j), { minX, minY, maxX, maxY } = b.bbox, at = j.at
+    const d = m === 'left' ? at.x - minX : m === 'right' ? maxX - at.x : m === 'top' ? at.y - minY : maxY - at.y
+    ok(!!m && d < 8.5, `Kartenhalter ${j.ref}: Öffnung nach ${m}, Mitte ${d.toFixed(1)} mm von der Kante`)
+  }
+  ok(!miss.length && !hot.length && !bad.length, `${text}: ${ids.length} Bausteine${route ? `, offen ${r.routing.open_after}` : ''}` + (miss.length ? ' · fehlt ' + miss.join(' ') + ' in ' + ids.join(' ') : '') + hot.map(p => ' · zu heiß: ' + p.title).join('') + bad.map(x => ' · ' + x).join(''))
 }
 
 console.log(failed ? `\n${failed} FEHLER` : '\nalles in Ordnung')

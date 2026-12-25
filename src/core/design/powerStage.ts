@@ -53,7 +53,13 @@ export interface PowerStage {
   cap?: { group: string; ref: string }
   /** Verpolschutz zwischen Einspeiseklemme und Schiene: Gruppe, MOSFETs (parallel) und das Netz an der Klemme */
   feed?: { group: string; refs: string[]; raw: number }
+  /** Überspannungsschutz an der Einspeisung: Gruppe und Diode – sie sitzt unmittelbar neben der Klemme */
+  tvs?: { group: string; ref: string }
+  /** Freilaufdiode je Kanal (Reihenfolge wie channels), sie sitzt neben der Lastklemme */
+  fly?: (string | undefined)[]
 }
+/** Leistungsdiode (SMA bis SMC) zwischen zwei Netzen */
+const bridge = (f: Footprint, a: number, other: (n: number) => boolean) => /D_SM[ABC](?:_|$)/.test(f.props.FootprintId ?? f.lib) && f.pads.some(p => p.net === a) && f.pads.some(p => p.net !== a && p.net > 0 && other(p.net))
 export interface PowerPath { name: string; net: string; layer: string; amps: number; /** nötige und vorhandene Kupferbreite in mm */ need: number; have: number; ok: boolean }
 
 type Box = [number, number, number, number]
@@ -115,7 +121,9 @@ export function findPowerStage(board: Board, amps?: Map<number, number>): PowerS
     if (!inputs.length) continue
     // Pufferkondensator: einzelner Elko (CP_…) zwischen Schiene und Masse in einer eigenen Gruppe
     const capG = gs.find(g => !g.conn && g.fps.length === 1 && /:CP_/i.test(g.fps[0].props.FootprintId ?? g.fps[0].lib) && g.fps[0].pads.some(p => p.net === bus) && g.fps[0].pads.every(p => p.net === bus || GND_RE.test(board.nets[p.net] ?? '')))
-    return { side, bus, busAmps, input: inputs[0].g.id, inputRef: inputs[0].f.ref, channels, ...(capG ? { cap: { group: capG.id, ref: capG.fps[0].ref } } : {}), ...(feed ? { feed } : {}) }
+    const isGnd = (n: number) => GND_RE.test(board.nets[n] ?? ''), tg = gs.find(g => !g.conn && g.fps.length === 1 && bridge(g.fps[0], inNet, isGnd))
+    const fly = channels.map(c => gs.find(g => g.id === c.sw)?.fps.find(f => bridge(f, c.out, side === 'high' ? isGnd : n => n === bus))?.ref)
+    return { side, bus, busAmps, ...(tg ? { tvs: { group: tg.id, ref: tg.fps[0].ref } } : {}), ...(fly.some(Boolean) ? { fly } : {}), input: inputs[0].g.id, inputRef: inputs[0].f.ref, channels, ...(capG ? { cap: { group: capG.id, ref: capG.fps[0].ref } } : {}), ...(feed ? { feed } : {}) }
   }
   return null
 }
@@ -141,7 +149,7 @@ export const stageNeed = (b: Board, layer: string, amps: number) => ipc2221Width
 interface Geo {
   side: Side; toL: (p: Vec2) => Vec2; toB: (p: Vec2) => Vec2
   /** Pads in Rahmenkoordinaten */
-  inPads: Box[]; chBus: Box[][]; chOutQ: Box[][]; chOutT: Box[][]
+  inPads: Box[]; chBus: Box[][]; chOutQ: Box[][]; chOutT: Box[][]; /** Pad der Freilaufdiode am Ausgang */ chOutD: Box[][]
   /** Spalte je Kanal: Schalter und Klemme zusammen (so breit darf die Ausgangsfläche werden) */
   chCol: Box[]
   /** Strom links und rechts der Einspeisung, Kanäle je Seite (Index) */
@@ -185,8 +193,10 @@ function stageGeo(b: Board, st: PowerStage): Geo | null {
     const px1 = gRight ? (gu[0] + inU[2]) / 2 : Math.min(inU[2] + (low ? 6 : 3.2), low ? Math.max(body[2] - 0.2, box[2]) : body[2] - 0.2), ym = (tU[3] + inU[1]) / 2
     // Die Fläche an den Fahnen reicht bis knapp vor die Stifte; darunter nur noch so breit wie die Plus-Stifte mit Rand
     feed = { tabs, src, box, raw: [Math.min(box[0], px0), tU[1], Math.max(box[2], px1), Math.max(ym, inU[1] - 1)], rawPins: [px0, tU[1], px1, inU[3] + 0.6], rj: { x: (Math.max(px0, tU[0]) + Math.min(px1, tU[2])) / 2, y: tU[3] + 0.4 } }
+    const tp = st.tvs ? pads([by.get(st.tvs.ref)], st.feed.raw) : []
+    if (tp.length) { const u = unite(tp); if (u[3] <= feed.raw[3] + 0.5) feed.raw = [Math.min(feed.raw[0], u[0] - 0.3), feed.raw[1], Math.max(feed.raw[2], u[2] + 0.3), feed.raw[3]] }
   }
-  const chOutQ = st.channels.map(c => pads([by.get(c.q)], c.out)), chOutT = st.channels.map(c => pads(fpsOf(c.term), c.out))
+  const chOutQ = st.channels.map(c => pads([by.get(c.q)], c.out)), chOutT = st.channels.map(c => pads(fpsOf(c.term), c.out)), chOutD = st.channels.map((c, k) => st.fly?.[k] ? pads([by.get(st.fly[k]!)], c.out) : [])
   const chBus = st.channels.map(c => st.side === 'high' ? pads([by.get(c.q)], st.bus) : pads(fpsOf(c.term), st.bus))
   if (chBus.some(x => !x.length) || chOutQ.some(x => !x.length) || chOutT.some(x => !x.length)) return null
   const chCol = st.channels.map(c => unite([lbox(boxCorners(footprintBox(by.get(c.q)!))), ...fpsOf(c.term).filter((f): f is Footprint => !!f).map(f => lbox(boxCorners(placeBoxOf(f))))]))
@@ -214,7 +224,7 @@ function stageGeo(b: Board, st: PowerStage): Geo | null {
     const tx0 = feed ? feed.box[0] : Math.max(inU[0] - 3.2, body[0] + 0.2), tx1 = feed ? feed.box[2] : Math.min(inU[2] + 3.2, body[2] - 0.2)
     const trunk: Box = [tx0, yb - H, tx1, inU[3] + 0.6]
     const band: Box = [Math.min(all[0], tx0, capU ? capU[0] - 0.3 : Infinity) - 0.8, yb - H, Math.max(all[2] + 0.8, tx1 + 0.8, capU ? capU[2] + 0.3 : -Infinity), yb + 0.1]
-    return { side, toL, toB, inPads, chBus, chOutQ, chOutT, chCol, left, right, leftCh, rightCh, band, ...(feed ? { feed } : { trunk }), jun: { x: (tx0 + tx1) / 2, y: yb - H / 2 }, ...G }
+    return { side, toL, toB, inPads, chBus, chOutQ, chOutT, chOutD, chCol, left, right, leftCh, rightCh, band, ...(feed ? { feed } : { trunk }), jun: { x: (tx0 + tx1) / 2, y: yb - H / 2 }, ...G }
   }
   // Schiene auf der Unterseite über die Reihe der Klemmenstifte. Die Stifte der geschalteten Ausgänge stanzen Löcher
   // hinein – die nötige Breite liegt deshalb als durchgehender Streifen ganz hinter der Stiftreihe (zur Platinenmitte),
@@ -245,7 +255,7 @@ function stageGeo(b: Board, st: PowerStage): Geo | null {
     // 0,1 mm über die Pad-Mitte hinaus: genau auf ihr entschiede der Rundungsrest, ob das Pad in der Fläche sitzt
     gcu = { gtrunk: [tx0, ys - H, tx1, inU[3] + 0.6], gband: [Math.min(sa[0], tx0) - 0.8, ys - H, Math.max(sa[2], tx1) + 0.8, ys + 0.1], gjun: { x: (tx0 + tx1) / 2, y: ys - H / 2 } }
   }
-  return { side, toL, toB, inPads, chBus, chOutQ, chOutT, chCol, left, right, leftCh, rightCh, band, jun: { x: xin, y: yPin }, ...G, ...gcu, ...(feed ? { feed } : {}) }
+  return { side, toL, toB, inPads, chBus, chOutQ, chOutT, chOutD, chCol, left, right, leftCh, rightCh, band, jun: { x: xin, y: yPin }, ...G, ...gcu, ...(feed ? { feed } : {}) }
 }
 /** Breite (mm) der Masse-Zuleitung neben den MOSFETs des Verpolschutzes (nur Minus-Schalter): ganzer Strom auf der Oberseite */
 const feedTrunk = (b: Board, st: PowerStage) => Math.max(4, Math.ceil((stageNeed(b, 'F.Cu', st.busAmps) + 2.2) * 10) / 10)
@@ -285,6 +295,15 @@ export function arrangePowerStage(board: Board, st: PowerStage, o: { gap?: numbe
   }
   const faceDown = (fis: number[]) => { const a = fis.find(i => isConnector(b.footprints[i])); if (a !== undefined) bestTurn(fis, () => mouthOf(b.footprints[a]) === 'bottom' ? 1 : 0) }
 
+  /** Diode di neben die Klemme tf, auf der Seite ihres Stifts am Netz n: Pad an n auf Höhe vor den Stiften, das andere zur Kante */
+  const beside = (di: number, tf: number[], n: number) => {
+    bestTurn([di], () => { const p1 = padC([di], x => x === n), p2 = padC([di], x => x !== n); return p1 && p2 ? p2.y - p1.y : 0 })
+    const u = boxU(tf), d = footprintBox(b.footprints[di]), t = padC(tf, x => x === n)!, left = t.x <= (u[0] + u[2]) / 2 + 1e-6
+    const pin = Math.min(...tf.flatMap(i => b.footprints[i].pads.filter(p => p.net === n).map(p => p.at.y - p.size.y / 2))), pad = Math.max(...b.footprints[di].pads.filter(p => p.net === n).map(p => boxOfPts(padPoly(p))[3]))
+    // das Pad endet 1 mm vor den Stiften, dort endet auch die Fläche; bei langen Gehäusen so, dass der Hof auf der Platine bleibt
+    shift([di], { x: left ? u[0] - 0.3 - d[2] : u[2] + 0.3 - d[0], y: Math.min(pin - 1 - pad, u[3] - 0.5 - d[3]) })
+  }
+
   // 1. je Kanal: Klemme an die Kante, Schalter mit dem Ausgang zur Klemme davor
   const cols: { fis: number[]; k: number }[] = []
   st.channels.forEach((ch, k) => {
@@ -296,7 +315,9 @@ export function arrangePowerStage(board: Board, st: PowerStage, o: { gap?: numbe
     tb = boxU(tf)
     const tp = padC(tf, n => n === ch.out)!, qp = padC([qi], n => n === ch.out)!, qb = footprintBox(b.footprints[qi])
     shift([qi], { x: tp.x - qp.x, y: tb[1] - tight - qb[3] })
-    cols.push({ fis: [...tf, qi], k })
+    const di = st.fly?.[k] ? fi(st.fly[k]!) : -1
+    if (di >= 0) beside(di, tf, ch.out)
+    cols.push({ fis: [...tf, qi, ...(di >= 0 ? [di] : [])], k })
   })
   const inF = fisOf(st.input)
   faceDown(inF)
@@ -315,6 +336,7 @@ export function arrangePowerStage(board: Board, st: PowerStage, o: { gap?: numbe
     const p = padC(inF, n => n === raw)!, g0 = padC(inF, n => GND_RE.test(b.nets[n] ?? '')), w = x - 0.5
     const to = st.side === 'high' || !g0 ? p.x - w / 2 : g0.x < p.x ? (g0.x + p.x) / 2 + 0.2 : (g0.x + p.x) / 2 - 0.2 - w
     shift(fqs, { x: to, y: 0 })
+    if (st.tvs && fi(st.tvs.ref) >= 0) { const ti = fi(st.tvs.ref); beside(ti, [...inF], raw); inF.push(ti) }
     inF.push(...fqs)
   }
   // Source-Reihe auf einer Linie: Die Schalter richten sich nach dem, der am weitesten von der Kante liegt
@@ -337,7 +359,7 @@ export function arrangePowerStage(board: Board, st: PowerStage, o: { gap?: numbe
   // 2. Steuerteil je Kanal hinter die Schiene (high) bzw. hinter den Schalter (low): schmalste Drehung, Gate-Seite zum Schalter
   const g = stageGeo(b, st)
   for (const c of cols) {
-    const ch = st.channels[c.k], qi = fi(ch.q), cf = fisOf(ch.sw).filter(i => i !== qi)
+    const ch = st.channels[c.k], qi = fi(ch.q), cf = fisOf(ch.sw).filter(i => i !== qi && b.footprints[i].ref !== st.fly?.[c.k])
     if (!cf.length) continue
     const qNets = new Set(b.footprints[qi].pads.map(p => p.net).filter(n => n > 0 && n !== ch.out && n !== st.bus && !GND_RE.test(b.nets[n] ?? '')))
     bestTurn(cf, () => { const u = boxU(cf), gc = padC(cf, n => qNets.has(n)); return -Math.round((u[2] - u[0]) * 10) * 100 + (gc ? gc.y - (u[1] + u[3]) / 2 : 0) })
@@ -376,7 +398,7 @@ export function arrangePowerStage(board: Board, st: PowerStage, o: { gap?: numbe
   // 3. frei zu haltende Zone: von der Kante bis über die Schiene (dort entstehen die Flächen)
   const g2 = stageGeo(b, st), all = boxU(order.flatMap(c => c.fis))
   const reserve: Box[] = g2 && st.side === 'high' ? [[all[0], g2.band[1] - 0.3, all[2], all[3]]] : g2?.gband ? [[all[0], g2.gband[1] - 0.3, all[2], all[3]]] : []
-  return { board: b, join: { groups: [st.input, ...(st.feed ? [st.feed.group] : []), ...st.channels.flatMap(c => [c.term, c.sw]), ...(st.cap ? [st.cap.group] : [])], reserve, ...(o.side ? { side: o.side } : {}) } }
+  return { board: b, join: { groups: [st.input, ...(st.feed ? [st.feed.group] : []), ...st.channels.flatMap(c => [c.term, c.sw]), ...(st.cap ? [st.cap.group] : []), ...(st.feed && st.tvs ? [st.tvs.group] : [])], reserve, ...(o.side ? { side: o.side } : {}) } }
 }
 
 /** Leistungsflächen und ihre Verbindungs-Vias entfernen (vor dem Neuplatzieren). */
@@ -406,7 +428,7 @@ export function powerCopper(board: Board, st: PowerStage): Board {
   const pours: Pour[] = []
   st.channels.forEach((c, k) => {
     // so breit wie die Spalte des Kanals: Die Fläche ist zugleich Kühlfläche des Schalters (Kühlfahne = Ausgang)
-    const u = unite([...g.chOutQ[k], ...g.chOutT[k]]), col = g.chCol[k]
+    const u = unite([...g.chOutQ[k], ...g.chOutT[k], ...g.chOutD[k]]), col = g.chCol[k]
     pours.push(mk('F.Cu', c.out, boxCorners([Math.min(u[0] - 0.4, col[0] + 0.2), u[1], Math.max(u[2] + 0.4, col[2] - 0.2), u[3] + 0.3]), 12))
   })
   const vias: Via[] = []

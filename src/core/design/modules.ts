@@ -258,8 +258,8 @@ export function sdBlock(): CircuitBlock {
     id: 'sdcard', title: 'microSD-Karte (SPI)', descr: 'Kartenhalter mit Pull-ups und Stützkondensatoren, 3,3 V.',
     parts: [
       { key: 'J', symbol: 'Connector:Micro_SD_Card', value: 'microSD', footprint: 'Connector_Card:microSD_HC_Molex_104031-0811', lcsc: 'C585350', at: [0, 0], board: [0, 0, 0] },
-      ...(['R1', 'R2', 'R3', 'R4'] as const).map((k, i) => res(k, '10k', 'C25804', [-24 + 4 * i, 12], [-6 + 1.9 * i, -9.4, 90])),
-      c10u('C1', [20, 12], [2.2, -9.4, 90]), c100('C2', [24, 12], [4.4, -9.4, 90])
+      ...(['R1', 'R2', 'R3', 'R4'] as const).map((k, i) => res(k, '10k', 'C25804', [-24 + 4 * i, 12], [-6 + 1.9 * i, 8.6, 90])), // auf der Rückseite des Halters: Vor den Kontakten liegt die Karte
+      c10u('C1', [20, 12], [2.2, 8.6, 90]), c100('C2', [24, 12], [4.4, 8.6, 90])
     ],
     nets: [
       { name: '+3V3', kind: 'power', pins: ['J.VDD', 'R1.1', 'R2.1', 'R3.1', 'R4.1', 'C1.1', 'C2.1'] }, { name: 'GND', kind: 'power', pins: ['J.VSS', 'J.SHIELD', 'C1.2', 'C2.2'] },
