@@ -47,6 +47,9 @@ const MARGIN = 0.012
 const MARGIN_NEW = 0.002
 /** So viel teurer (mm) als die billigste Richtung wird eine Zelle noch weiterverfolgt (etwas mehr als ein Knick) */
 const SLACK = 0.9
+/** Umstrittene Zellen werden je Runde um HIST teurer, der Druck durch fremde Belegung endet bei PRESS: Das Gedächtnis muss ihn
+ * überholen können, sonst streiten dieselben Netze endlos um dieselbe Stelle (an dichten Platinen ermittelt) */
+const HIST = 5, PRESS = 6
 /** Gewicht der Restweg-Schätzung: über 1 sucht zielstrebiger und nimmt dafür einen etwas teureren Weg in Kauf */
 const AIM = 1.4, AIM_POLISH = 1.15
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4
@@ -357,10 +360,14 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
   // ---------- Verhandeln ----------
   const span = (t: Net) => { let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (const x of t.terms) for (const q of x.cells) { const u = q.c % nx, v = (q.c - u) / nx; a = Math.min(a, u); b = Math.max(b, u); c = Math.min(c, v); d = Math.max(d, v) } return b - a + d - c }
   const order = nets.map(t => ({ t, s: span(t) })).sort((p, q) => q.t.w - p.t.w || p.s - q.s).map(x => x.t)
-  const total = o.ms, tNeg = total * 0.65
+  const total = o.ms, tNeg = total * 0.8
   const out = (): Board => ({ ...board, tracks: [...board.tracks, ...nets.flatMap(tracksOf)], vias: [...board.vias, ...nets.flatMap(viasOf)], edited: true })
   function tracksOf(t: Net): Track[] { return t.conns.flatMap(cn => cn.segs.map(s => ({ layer: L[s.l], a: at(s.a), b: at(s.b), w: s.wide ? t.w : t.wn, net: t.net })).concat(cn.stub ? pathTracks([cn.stub.a, corner45(cn.stub.a, cn.stub.b, true), cn.stub.b], L[cn.stub.l], t.wn, t.net) : [])) }
   function viasOf(t: Net): Via[] { const seen = new Set<number>(); return t.conns.flatMap(cn => cn.vias).filter(v => !seen.has(v) && !!seen.add(v)).map(v => ({ at: at(v), d: t.via.d, drill: t.via.drill, net: t.net })) }
+  // Kacheln von etwa 2 mm für die Umgebung der Engstellen
+  const TILE = Math.max(1, Math.round(2 / P)), tx = Math.ceil(nx / TILE), rank = new Map(order.map((t, i) => [t, i]))
+  const tile = (l: number, c: number) => { const x = c % nx; return (l * 4096 + Math.floor((c - x) / nx / TILE)) * tx + Math.floor(x / TILE) }
+  const crosses = (s: Seg, hot: Set<number>) => { const x0 = s.a % nx, y0 = (s.a - x0) / nx, x1 = s.b % nx, y1 = (s.b - x1) / nx, n = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)) / TILE * 2)); for (let i = 0; i <= n; i++) if (hot.has(tile(s.l, Math.round(y0 + (y1 - y0) * i / n) * nx + Math.round(x0 + (x1 - x0) * i / n)))) return true; return false }
   let it = 0, best = Infinity, bestIt = 0
   const rounds = o.rounds ?? 60
   let keep: { conns: Conn[]; open: number }[] | null = null
@@ -370,15 +377,18 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
     if (!it) todo = order
     else {
       todo = []
-      for (const t of order) { stamp(t, -1); const n = conflicts(t, (l, c) => { hist[l * N + c] += 0.5 }); stamp(t, 1); if (n) todo.push(t) }
+      const hot = new Set<number>()
+      for (const t of order) { stamp(t, -1); const n = conflicts(t, (l, c) => { hist[l * N + c] += HIST; hot.add(tile(l, c)) }); stamp(t, 1); if (n) todo.push(t) }
       if (todo.length < best) { best = todo.length; bestIt = it; keep = nets.map(t => ({ conns: t.conns, open: t.open })) }
       o.onRound?.(it, todo.length, 'verhandeln')
       if (!todo.length || Date.now() - t0 > tNeg || it - bestIt > 18) break
+      // Stillstand: Die Streitenden kommen allein nicht aus der Lage heraus – auch die Nachbarn an den Engstellen neu suchen
+      if ((it - bestIt) % 4 === 3) { const has = new Set(todo); for (const t of order) if (!has.has(t) && t.conns.some(cn => cn.segs.some(s => crosses(s, hot)))) todo.push(t); todo.sort((p, q) => rank.get(p)! - rank.get(q)!) }
       if (it % 2) todo.reverse()
     }
     for (const t of todo) { if (it) stamp(t, -1); route(t); stamp(t, 1); if (it && stopped()) { halted = true; break } }
     if (!it) o.onBoard?.(out())
-    pf = Math.min(20, pf * 1.3)
+    pf = Math.min(PRESS, pf * 1.3)
   }
   // Rest, der nicht aufging: den besten Stand nehmen, kollidierende Netze herausnehmen und nur noch durch freien Platz verlegen
   if (best > 0 && keep) { for (const t of nets) stamp(t, -1); nets.forEach((t, i) => { t.conns = keep![i].conns; t.open = keep![i].open }); for (const t of nets) stamp(t, 1) }

@@ -225,7 +225,7 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
     const budget = o.budget ?? 50000, tries: { pitch?: number; pairs?: boolean }[] = [{}, { pitch: 0.0625 }, { pitch: 0.05, pairs: false }]
     for (const v of tries) {
       if (best && (o.shouldStop?.() || Date.now() - t0 > budget * 0.55)) break
-      const r = run(order, { ...v, ms: Math.max(4000, (budget - (Date.now() - t0)) * 0.45) }); pass++
+      const r = run(order, { ...v, ms: Math.max(4000, (budget - (Date.now() - t0)) * 0.7) }); pass++
       if (!best || (!halted && r.left.length < best.left.length)) { best = r; bestOpen = r.left.length }
       o.onPass?.(pass, r.left.length)
       if (!r.left.length || halted) break
