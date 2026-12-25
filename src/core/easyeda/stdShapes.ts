@@ -2,26 +2,27 @@
 // 10 mil (0,254 mm), y nach unten, Winkel gegen den Uhrzeigersinn. Feldfolge nach der veröffentlichten Formatbeschreibung
 // des Herstellers (docs.easyeda.com, „EasyEDA Standard Edition Document Format"), an acht echten Platinen geprüft.
 // Gemeinsam für den Platinenimport (importStd.ts) und die Online-Bauteilsuche (library/online.ts).
+import { realOf } from '../import/number'
 import type { Pad, TextItem, Vec2 } from '../model'
 import { circlePoints, customPad, evenOdd, keyhole, padPolygon, pointInPoly, rotate } from '../geom'
 import { svgPath } from '../import/outlineFile'
 import { textStrokes } from '../export/strokeFont'
 
 export const U = 0.254
-export const N = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
+export const N = (v: unknown) => realOf(typeof v === 'number' ? v : typeof v === 'string' ? v : Number(v))
 export const S = (v: unknown) => typeof v === 'string' ? v : typeof v === 'number' ? String(v) : ''
 /** Maß in mm, auf 0,1 µm gerundet: Die Datei rechnet mm in 10 mil um, aus 0,7 mm würde sonst 0,6999986 */
 export const size = (v: unknown) => Math.round(N(v) * U * 1e4) / 1e4
 export const norm = (a: number) => { const r = ((a % 360) + 360) % 360; return Math.abs(r - 360) < 1e-6 ? 0 : Math.round(r * 1000) / 1000 }
 /** Umrechnung eines Dateipunkts in mm, je nach Bezugspunkt (Platine: 0/0, Bibliotheksteil: sein Ursprung) */
 export type ToMm = (x: unknown, y: unknown) => Vec2
-/** Mehr als 1e9 ist eine beschädigte Zahl; die Flächenrechnung käme damit nicht zurecht */
-const sane = (n: number) => Math.abs(n) < 1e9 ? n : 0
+/** Mehr als 4e5 (gut 100 m) ist eine beschädigte Zahl; begrenzt statt auf 0 gesetzt, damit das Teil auffällt und wegfällt (import/usable.ts) */
+const sane = (n: number) => Math.max(-4e5, Math.min(4e5, n))
 export const toMm = (ox = 0, oy = 0): ToMm => (x, y) => ({ x: sane(N(x) - ox) * U, y: sane(N(y) - oy) * U })
 /** Punktliste „x y x y …" → mm. Leere Felder zählen nicht als Null. */
 export function ptsOf(s: string | undefined, P: ToMm): Vec2[] {
   const n = (s ?? '').trim().split(/[\s,]+/).filter(Boolean).map(Number), o: Vec2[] = []
-  for (let i = 0; i + 1 < n.length; i += 2) if (Number.isFinite(n[i]) && Number.isFinite(n[i + 1])) o.push(P(n[i], n[i + 1]))
+  for (let i = 0; i + 1 < n.length; i += 2) if (!Number.isNaN(n[i]) && !Number.isNaN(n[i + 1])) o.push(P(n[i], n[i + 1]))
   return o
 }
 /** Bögen feiner teilen, als der Leser für Zeichnungen es täte: So bleibt die Sehne auch bei Kupfer unter 1 µm neben dem Bogen */
@@ -31,7 +32,8 @@ export interface Loop { pts: Vec2[]; closed: boolean }
 export function loopsOf(d: string | undefined, P: ToMm): Loop[] {
   if (!d) return []
   if (!/[a-z]/i.test(d)) { const pts = ptsOf(d, P); return pts.length > 1 ? [{ pts, closed: false }] : [] }
-  return svgPath(d, FINE).map(l => {
+  // Bei 1e400 bräche der Pfad still ab; begrenzt bleibt die Fläche als unbrauchbar erkennbar
+  return svgPath(d.replace(/([-+]?)(?:\d+\.?\d*|\.\d+)e\+?\d{2,}/gi, (_, s) => s + '1e9'), FINE).map(l => {
     const closed = l.length > 3 && Math.hypot(l[0].x - l[l.length - 1].x, l[0].y - l[l.length - 1].y) < 1e-6
     return { pts: (closed ? l.slice(0, -1) : l).map(p => P(p.x, p.y)), closed }
   })

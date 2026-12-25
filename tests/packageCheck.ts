@@ -3,7 +3,9 @@
 import { exportGerbers, fabOptionsFor } from '../src/core/export/gerber'
 import { jlcBomCsv, jlcCplCsv } from '../src/core/export/jlc'
 import { fabFileInfo, roleOfInfo } from '../src/core/export/fabFiles'
-import { readDrill } from '../src/core/export/gerberRead'
+import { readDrill, readGerber } from '../src/core/export/gerberRead'
+import { checkForeignImage } from '../src/core/export/fabForeign'
+import { layoutBox } from '../src/core/export/verify'
 import { strToU8, zipSync } from 'fflate'
 import { checkPackage, packageFiles, readCsv, type PackageFile } from '../src/core/export/packageCheck'
 import { emptyBoard } from '../src/core/schematic/toBoard'
@@ -85,6 +87,15 @@ console.log('Unvollständige und fremde Dateien')
   const extra = checkPackage(b, [...files, { name: 'liesmich.pdf', content: '%PDF-1.4 …' }], opts); ok(extra.some(x => x.state === 'unknown' && /liesmich\.pdf/.test(x.text)), 'fremde Datei wird genannt')
   const top = files.find(f => /FileFunction,Copper,L1/.test(f.content))!; ok(checkPackage(b, [...files, { ...top, name: 'kopie.gbr' }], opts).some(x => x.state === 'fail' && /zwei Dateien/.test(x.text)), 'zwei Dateien für dieselbe Lage')
   const none = checkPackage(b, [], opts); ok(!none.some(x => x.state === 'ok') && none.filter(x => x.state === 'fail').length >= 9, 'leeres Paket: nichts ist in Ordnung')
+}
+
+console.log('Langloch ohne Hülse im fremden Lötstopp')
+{
+  // Loch 3 × 1 mm im Pad 3,2 × 2 mm: Die Öffnung darf so groß sein wie das Pad, nicht rundum um den größeren Überstand
+  const s = pad('', 20, 15, 0, { type: 'np_thru', shape: 'rect', size: P(3.2, 2), drill: { d: 3, w: 1 }, layers: ['F.Mask', 'B.Mask'] }), sb: Board = { ...emptyBoard('Schlitz', 40, 30), footprints: [fp('H1', '', P(20, 15), [s])] }
+  const o = fabOptionsFor(sb), g = (w: number, h: number) => readGerber(`%FSLAX46Y46*%\n%MOMM*%\n%ADD10O,${w}X${h}*%\nD10*\nX20000000Y-15000000D03*\nM02*`), look = (w: number, h: number) => checkForeignImage(sb, 'Lötstopp oben', g(w, h), o, 0.05, layoutBox(sb))
+  ok(look(3.2, 2).state === 'ok' && look(3, 1).state === 'ok', `Öffnung so groß wie das Pad oder wie das Loch: in Ordnung (${look(3.2, 2).detail})`)
+  ok(look(3.2, 4).state === 'fail' && look(5.5, 2).state === 'fail', 'quer oder längs deutlich größer: gemeldet')
 }
 
 // ---------- Beschädigte Pakete ----------

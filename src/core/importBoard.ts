@@ -9,6 +9,7 @@ import { importEasyedaStdText, isEasyedaStd, listEasyedaBoards } from './easyeda
 import { EAGLE_OLD, importEagleBrd, isEagleBinary, isEagleXml } from './eagle/importBrd'
 import { importPads, isPadsAscii } from './pads/importPads'
 import { importPcad, isPcadAscii, isPcadBinary, PCAD_BINARY } from './pcad/importPcad'
+import { dropEmptyPours, dropUnusable } from './import/usable'
 import { archiveBoards, openArchive, type BoardItem } from './import/archive'
 
 /** Endungen aller Dateien, die importBoard liest – für Dateidialoge und zum Kürzen von Dateinamen */
@@ -57,7 +58,10 @@ export function listBoards(fileName: string, bytes: Uint8Array): BoardItem[] {
   return listEasyedaBoards(bytes).map(b => ({ id: b.id, name: b.title || 'ohne Namen', kind: 'EasyEDA', parts: b.parts }))
 }
 
-export function importBoard(fileName: string, bytes: Uint8Array, side: SideFiles = {}): Board {
+/** Liest eine Platine in jedem Format; Teile mit unbrauchbaren Maßen fallen weg und stehen in den Hinweisen (import/usable.ts). */
+export const importBoard = (fileName: string, bytes: Uint8Array, side: SideFiles = {}): Board => dropEmptyPours(dropUnusable(readBoard(fileName, bytes, side)))
+
+function readBoard(fileName: string, bytes: Uint8Array, side: SideFiles = {}): Board {
   // UTF-8-BOM (EF BB BF) vorne abschneiden: BoardLab speichert Projekte mit BOM, andere Editoren tun es auch –
   // sonst erkennt die Formatprüfung am Dateianfang (latin1) die Datei nicht
   if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) bytes = bytes.subarray(3)

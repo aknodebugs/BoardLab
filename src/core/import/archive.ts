@@ -138,7 +138,11 @@ function boardsIn(outer: string, bytes: Uint8Array, open: Open, budget: { left: 
   // EasyEDA Standard neben anderen Platinen: jede Datei mit einer Platine (docType 3) zählt einzeln, Schaltpläne nicht
   if (found.length) {
     const type = (t: string) => /"docType"\s*:\s*"?(\d)/.exec(t)?.[1]
-    for (const f of std) if ((type(headOf(bytes, f)) ?? type(new TextDecoder('latin1').decode(read(f)))) === '3') found.push({ name: prefix + f.name, kind: 'EasyEDA', size: f.size, open: side => open(base(f.name), read(f), side) })
+    for (const f of std) {
+      // einmal ausgepackt genügt: Ein zweites Mal zählte die Größe doppelt gegen die Grenze des Archivs
+      let data: Uint8Array | undefined; const all = () => data ??= read(f)
+      if ((type(headOf(bytes, f)) ?? type(new TextDecoder('latin1').decode(all()))) === '3') found.push({ name: prefix + f.name, kind: 'EasyEDA', size: f.size, open: side => open(base(f.name), all(), side) })
+    }
     return found
   }
   if (level < ZIP_LIMITS.depth) for (const f of files.filter(f => /\.zip$/i.test(f.name)).slice(0, 20)) { try { found.push(...boardsIn(base(f.name), read(f), open, budget, prefix + f.name + '/', level + 1)) } catch (e) { if (e instanceof TooBig) throw e /* sonst: anderes Archiv ohne Platine */ } }

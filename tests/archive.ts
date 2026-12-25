@@ -122,6 +122,11 @@ console.log('Beschädigte und böswillige Archive')
   ok(says(() => open(Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`${i}.txt`, 'x']))), /enthält 6 Dateien/), 'zu viele Dateien')
   Object.assign(ZIP_LIMITS, keep, { total: 1500 })
   ok(says(() => open({ 'x.zip': new Uint8Array(1200), 'y.zip': zip({ 'c.brd': eagle() }) }), /„y\.zip" ist ausgepackt zu groß/), 'Grenze zählt über alle Dateien zusammen, auch in Archiven im Archiv')
+  // EasyEDA Standard neben einer anderen Platine, die Art steht erst hinter dem Anfang der Datei: ausgepackt wird sie trotzdem nur einmal
+  const late = JSON.stringify({ head: { x: ' '.repeat(3000), docType: '3' }, canvas: 'CA~1000~1000', shape: ['TRACK~1~10~~0 0 100 0 100 100 0 100 0 0~g1~0'], layers: ['1~TopLayer~#FF0000~true~true~true~'] })
+  Object.assign(ZIP_LIMITS, keep, { total: 1.5 * late.length + eagle().length })
+  { const f = fails(() => importBoard('two.zip', zip({ 'a.brd': eagle(), 'b.json': late }))); ok(f instanceof BoardChoice, 'zwei Platinen im Archiv, die zweite EasyEDA Standard')
+    ok(importBoard('two.zip', zip({ 'a.brd': eagle(), 'b.json': late }), { board: 'b.json' }).source === 'easyeda', 'Größe einer Datei zählt nur einmal gegen die Grenze des Archivs') }
   Object.assign(ZIP_LIMITS, keep)
   // Zip64: Zahl und Lage des Verzeichnisses stehen in einem eigenen Block
   const v = new DataView(z.buffer, z.byteOffset, z.byteLength), dir = v.getUint32(z.length - 6, true), n = v.getUint16(z.length - 12, true), big = new Uint8Array(z.length + 76), w = new DataView(big.buffer), end = z.length - 22

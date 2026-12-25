@@ -3,14 +3,15 @@
 // („Bibliothekskoordinaten"); auf die Platine gesetzt wird mit einer Lage (Place).
 import type { Shape, Vec2 } from '../model'
 import { add, arcPoints, dist, rotate } from '../geom'
+import { realOf } from '../import/number'
 import { all, type XmlNode } from './xml'
 
-export const num = (v: string | undefined, d = 0): number => { const n = v === undefined || v.trim() === '' ? NaN : Number(v); return Number.isFinite(n) ? n : d }
+export const num = (v: string | undefined, d = 0): number => realOf(v, d)
 const UNIT: Record<string, number> = { mm: 1, mic: 0.001, mil: 0.0254, inch: 25.4, in: 25.4 }
 /** Maß mit Einheit wie in den Entwurfsregeln („10mil", „0.35mm"); ohne Einheit gilt mm */
 export const len = (v: string | undefined, d = 0): number => {
   const m = /^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(mm|mic|mil|inch|in)?\s*$/i.exec(v ?? '')
-  return m ? Number(m[1]) * UNIT[(m[2] ?? 'mm').toLowerCase()] : d
+  return m ? realOf(m[1]) * UNIT[(m[2] ?? 'mm').toLowerCase()] : d
 }
 export const r4 = (v: number) => Math.round(v * 1e4) / 1e4
 export const norm = (a: number) => { const r = ((a % 360) + 360) % 360; return Math.abs(r - 360) < 1e-6 ? 0 : r }

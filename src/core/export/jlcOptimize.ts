@@ -54,7 +54,7 @@ export interface OptCandidate {
   partsDelta?: number
   /** wegfallende Rüstgebühr: nur, wenn das alte Teil danach in keiner anderen Position mehr steht */
   feeSaved: number
-  /** Ersparnis für die Bestellung: feeSaved + partsDelta (ohne bekannten Preisunterschied nur die Gebühr) */
+  /** Ersparnis für die Bestellung: feeSaved + partsDelta. Fehlt partsDelta, steht hier nur die Gebühr, und ob der Tausch spart, ist offen. */
   saving: number
 }
 export interface OptOld { code: string; mpn: string; manufacturer: string; pkg: string; descr: string }
@@ -337,7 +337,9 @@ export function optimizeJlc(inp: OptimizeInput): JlcOptimization {
       if (!found.length) continue
     }
     const rank = (c: OptCandidate) => (c.status === 'gleichwertig' ? 0 : 2) + (c.jlc === 'basic' ? 0 : 1)
-    found.sort((a, b) => rank(a) - rank(b) || b.saving - a.saving || cmpQuality(quality.get(a), quality.get(b)) || b.part.stock - a.part.stock)
+    // unbekannter Preisunterschied hinter jedem bekannten: Er ist nicht „kostet gleich viel"
+    const blind = (c: OptCandidate) => reason !== 'none' && c.partsDelta === undefined ? 1 : 0
+    found.sort((a, b) => rank(a) - rank(b) || blind(a) - blind(b) || b.saving - a.saving || cmpQuality(quality.get(a), quality.get(b)) || b.part.stock - a.part.stock)
     res.candidates = found.slice(0, max)
     out.push(res)
   }
@@ -345,13 +347,14 @@ export function optimizeJlc(inp: OptimizeInput): JlcOptimization {
   // Sammeltausch: Er darf nie Geld kosten und ein Ersatzteil nie öfter verplanen, als im Lager liegt. Die Rüstgebühr einer Nummer
   // entfällt einmal und nur, wenn alle Positionen mit dieser Nummer ersetzt werden; „günstigere" kennen keine Gebühr.
   let saving = 0, feeSaved = 0
-  const planned = new Map<string, number>(), delta = (c: OptCandidate) => c.partsDelta ?? 0
+  // Ohne Preis auf einer der beiden Seiten lässt sich nicht sagen, ob ein Tausch spart: Solche Teile nimmt der Sammeltausch nie
+  const planned = new Map<string, number>(), priced = (c: OptCandidate) => c.partsDelta !== undefined, delta = (c: OptCandidate) => c.partsDelta ?? NaN
   const free = (c: OptCandidate) => c.part.stock - (orderOf.get(c.part.code) ?? 0) - (planned.get(c.part.code) ?? 0)
   /** je Position der erste passende Ersatz, dessen Lager neben den schon verplanten Stücken reicht */
   const plan = (ls: OptLine[], order: (a: OptCandidate, b: OptCandidate) => number, ok: (c: OptCandidate) => boolean = () => true) => {
     const use = new Map<string, number>()
     return ls.map(l => {
-      const c = l.candidates.filter(c => c.status === 'gleichwertig' && ok(c)).sort(order).find(c => free(c) - (use.get(c.part.code) ?? 0) >= l.line.order)
+      const c = l.candidates.filter(c => c.status === 'gleichwertig' && priced(c) && ok(c)).sort(order).find(c => free(c) - (use.get(c.part.code) ?? 0) >= l.line.order)
       if (c) use.set(c.part.code, (use.get(c.part.code) ?? 0) + l.line.order)
       return c
     })
@@ -367,7 +370,8 @@ export function optimizeJlc(inp: OptimizeInput): JlcOptimization {
     ls.forEach((l, i) => {
       const c = best.sum > 0 ? best.p[i] : undefined, same = l.candidates.filter(x => x.status === 'gleichwertig')
       if (c) { l.pick = c; planned.set(c.part.code, (planned.get(c.part.code) ?? 0) + l.line.order) }
-      else if (same.length) l.pickNote = same.every(x => free(x) < l.line.order) ? 'Das Lager des Ersatzteils reicht nicht für alle Tausche zusammen.' : 'Der Tausch spart unter dem Strich nichts: Das Ersatzteil kostet mehr, als an Rüstgebühr entfällt.'
+      else if (same.length) l.pickNote = same.every(x => free(x) < l.line.order) ? 'Das Lager des Ersatzteils reicht nicht für alle Tausche zusammen.'
+        : !same.some(x => priced(x) && free(x) >= l.line.order) ? `Preis unbekannt (${l.line.unit === undefined ? 'bisheriges Teil' : 'Ersatzteil'}): Ob der Tausch spart, lässt sich nicht sagen.` : 'Der Tausch spart unter dem Strich nichts: Das Ersatzteil kostet mehr, als an Rüstgebühr entfällt.'
     })
   }
   const gain = out.filter(l => l.reason !== 'none')

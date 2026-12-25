@@ -5,6 +5,7 @@ import { viaSpan } from '../model'
 import type { Ban, Board, Cutout, Footprint, Graphic, Model3D, Pad, Pour, Shape, SolidBody, TextItem, Track, Vec2, Zone } from '../model'
 import { add, boardOutline, chainLoops, circlePoints, customPad, distToSegment, emptyBBox, keyhole, padOutline, pointInPoly, polyArea, rotate, shapeAreas, shapeBBox, uniteAreas } from '../geom'
 import { trimRings } from '../edit/barrels'
+import { dropUnusable } from '../import/usable'
 import { orderByFills, refillZones } from '../edit/pour'
 import { LCSC_KEY } from '../export/jlc'
 import { besideNote, mainsNote } from '../import/boardNotes'
@@ -428,6 +429,7 @@ export function importAltiumPcbDoc(bytes: Uint8Array, name = 'Board'): Board {
   }
   board.rules = rules.design(board)
   warnings.push(...rules.warnings, ...besideNote(board, 0), ...mainsNote(board))
+  dropUnusable({ ...board, pours: [...sorted, ...planePours] })
   if (file.ascii && empty.length) {
     const keep = zones.map(({ pour: _, ...z }) => z), b = refillZones({ ...board, pours: empty.map(i => sorted[i]), zones: keep }).board
     board = { ...board, zones: [...zones, ...b.zones.slice(keep.length).map(z => ({ ...z, pour: empty[z.pour!] }))] }

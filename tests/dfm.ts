@@ -1,10 +1,12 @@
 // Fertigungs- und Bestückungsprüfung:  npx tsx tests/dfm.ts
 import { runDfm, DFM_ORDER, type DfmId, type DfmItem } from '../src/core/dfm'
 import { ecGap, gapGroup, jlcGap, screwFor } from '../src/core/dfm/limits'
-import { AreaIndex, overlapDepth, polyGap } from '../src/core/dfm/shapes'
+import { AreaIndex, overlapDepth, perimeter, polyGap } from '../src/core/dfm/shapes'
+import { contact } from '../src/core/dfm/solder'
+import { buildCtx } from '../src/core/dfm/types'
 import { bodySig } from '../src/core/modelBody'
 import { emptyBoard } from '../src/core/schematic/toBoard'
-import { add, rotate } from '../src/core/geom'
+import { add, padOutline, polyArea, rotate } from '../src/core/geom'
 import type { Board, Footprint, Graphic, Pad, Side, Vec2, Zone } from '../src/core/model'
 
 let failed = 0
@@ -158,6 +160,47 @@ console.log('Platine')
   ok(!hit(cut(5), 'panel', 'warn') && hit(cut(5, 60, 60), 'panel', 'warn', 'bad'), 'Nutzen mit V-Nut: 80 × 80 mm gut, 60 × 60 mm zu klein')
   const con = base(); con.footprints.push(R0402('R1', o.minX + 2, 20), R0402('R2', o.maxX - 2, 30), R0402('R3', 20, o.minY + 1), R0402('R4', 20, o.maxY - 1))
   ok(hit(con, 'conveyor', 'info') && state((() => { const b = base(); b.footprints.push(R0402('R1', (o.minX + o.maxX) / 2, (o.minY + o.maxY) / 2)); return b })(), 'conveyor') === 'ok', 'Teile an allen Kanten: Rand nötig, in der Mitte nicht')
+}
+
+console.log('Grenzfälle')
+{
+  const G = (b: Board) => { b.copperLayers = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu']; return b }, o = base().bbox
+  // Großes Pad, das nur an einem Steg hängt; Via weit unten im hohen, schmalen Pad
+  const tall = (rot: number, via?: Vec2) => { const b = base(); b.footprints.push(fp('U1', 'x:TAB', { x: 20, y: 20 }, [pad('1', 0, 0, 1, 6, 1), pad('2', 6, 0, 1, 1, 2)], { rot })); const e = add({ x: 20, y: 20 }, rotate({ x: 0, y: -3.4 }, rot)); b.zones.push(zone(1, rect(e.x - 0.2, e.y - 0.45, e.x + 0.2, e.y + 0.45))); if (via) b.vias.push({ at: add({ x: 20, y: 20 }, rotate(via, rot)), d: 0.5, drill: 0.3, net: 1 }); return b }
+  ok(hit(tall(0), 'heatPads', 'info', 'one') && !hit(tall(0, { x: 0, y: 2.5 }), 'heatPads') && !hit(tall(90, { x: 0, y: 2.5 }), 'heatPads'), 'hohes Pad 1 × 6 mm: Via 2,5 mm neben der Mitte zählt, auch gedreht')
+  // Zwei Pads derselben Stelle, Drehung und Breite, aber verschieden hoch
+  const same = base(), c = (h: number) => pad('1', 0, 0, 1, h, 1); same.footprints.push(fp('U1', 'x:A', { x: 20, y: 20 }, [c(1)]), fp('U2', 'x:B', { x: 20, y: 20 }, [c(4)])); same.zones.push(zone(1, rect(15, 21.9, 25, 24)))
+  const ctx = buildCtx(same), low = contact(ctx, same.footprints[0].pads[0], 'F.Cu'), high = contact(ctx, same.footprints[1].pads[0], 'F.Cu')
+  ok(low.frac === 0 && high.frac > 0, `gestapelte Pads: Anbindung je Pad gerechnet (${low.frac} und ${high.frac.toFixed(2)})`)
+  // Wärmepad auf einem Nutzen: zwei Bauteile gleichen Namens
+  const qfn = (ref: string, x: number, paste: boolean) => fp(ref, 'x:QFN-8_EP', { x, y: 20 }, [...[-1.5, -0.5, 0.5, 1.5].flatMap((y, i) => [pad(String(i + 1), -2.5, y, 0.6, 0.3, 1), pad(String(8 - i), 2.5, y, 0.6, 0.3, 2)]), pad('9', 0, 0, 3, 3, 3, { layers: ['F.Cu', 'F.Mask'] }), pad('', 0, 0, paste ? 2.9 : 2.2, paste ? 2.9 : 2.2, 0, { layers: ['F.Paste'] })])
+  const twin = (a: string, z: string) => { const b = base(); b.footprints.push(qfn(a, 20, true), z ? fp(z, 'x:R', { x: 50, y: 20 }, [pad('1', 0, 0, 1, 1, 1)]) : fp('', 'x:R', { x: 50, y: 20 }, [pad('1', 0, 0, 1, 1, 1)])); return b }
+  ok(hit(twin('U1', 'R1'), 'paste', 'warn', 'full') && hit(twin('U1', 'U1'), 'paste', 'warn', 'full') && hit(twin('', ''), 'paste', 'warn', 'full'), 'zu viel Paste am Wärmepad: auch bei doppeltem oder leerem Bezeichner gemeldet')
+  // Flaches Sackloch im Pad: 0,1 mm Bohrung, eine Lage tief
+  const blind = (span?: [string, string]) => { const b = G(base()); b.footprints.push(R0402('R1', 20, 20)); for (const y of [19.85, 20, 20.15]) b.vias.push({ at: { x: 20.5, y }, d: 0.3, drill: 0.12, net: 2, ...(span ? { span } : {}) }); return b }
+  const lossOf = (b: Board) => of(b, 'viaInPad')[0].spots![0].value!
+  ok(lossOf(blind()) / lossOf(blind(['F.Cu', 'In1.Cu'])) > 4 && !hit(blind(['In1.Cu', 'In2.Cu']), 'viaInPad'), `Sackloch im Pad nimmt nur Lot für seine Tiefe auf (${lossOf(blind()).toFixed(2)} gegen ${lossOf(blind(['F.Cu', 'In1.Cu'])).toFixed(2)})`)
+  // Sackloch unter dem Schraubenkopf: nur dort gemeldet, wo sein Kupfer liegt
+  const screw = (more: object) => { const b = G(base()); b.footprints.push(fp('H1', 'MountingHole:MountingHole_3.2mm_M3', { x: 20, y: 20 }, [pad('', 0, 0, 3.2, 3.2, 0, { type: 'np_thru', shape: 'circle', drill: { d: 3.2 }, layers: ['F.Mask', 'B.Mask'] })])); b.vias.push({ at: { x: 22.3, y: 20 }, d: 0.4, drill: 0.2, net: 1, ...more }); return of(b, 'screw').flatMap(i => i.state === 'finding' ? i.spots!.map(s => s.layer) : []).join() }
+  ok(screw({}) === 'F.Cu,B.Cu' && screw({ span: ['F.Cu', 'In1.Cu'] }) === 'F.Cu' && screw({ span: ['In1.Cu', 'In2.Cu'] }) === '' && screw({ bare: ['B.Cu'] }) === 'F.Cu', 'Via unter dem Schraubenkopf zählt nur auf Lagen mit Restring')
+  // Pads an der Kante, ohne V-Nut und an der V-Nut
+  const rim = (x: number, more: Partial<Footprint> = {}) => { const b = base(); b.footprints.push(R0402('R1', o.minX + x, 20, 1, 2, more)); return b }
+  ok(hit(rim(0.9), 'edgeCopper', 'warn', 'pad') && hit(rim(0.9, { dnp: true }), 'edgeCopper', 'warn', 'pad') && state(rim(2), 'edgeCopper') === 'ok', 'Pad 0,125 mm neben der Kante gemeldet, auch bei nicht bestücktem Teil')
+  const vcut = (f: Partial<Footprint>, lib = 'x:R') => { const b = base(80, 80), q = b.bbox, m = (q.minX + q.maxX) / 2; b.graphics.push(line('Cmts.User', m, q.minY, m, q.maxY, 0.1)); b.texts.push({ layer: 'Cmts.User', text: 'V-CUT', at: { x: m, y: q.minY - 2 }, rot: 0, size: 1, thickness: 0.15, mirror: false }); b.footprints.push(fp('X1', lib, { x: m + 0.7, y: 20 }, [pad('1', 0, 0, 1, 1, 1)], f)); return of(b, 'edgeCopper').filter(i => i.key === 'vcut') }
+  ok(vcut({ dnp: true })[0]?.spots!.length === 1 && vcut({ role: 'fiducial' }).length === 1, 'V-Nut: Pads von nicht bestückten Teilen und Passermarken zählen, jedes Pad einmal')
+  // Pastenöffnung mit ungleichen Seiten: Fläche der wirklichen Öffnung, nicht des kleineren Kreises
+  const ell = base(); ell.footprints.push(fp('U1', 'x:IC', { x: 20, y: 20 }, [pad('1', 0, 0, 0.26, 0.6, 1, { shape: 'circle' }), pad('2', 1, 0, 0.6, 0.6, 2, { shape: 'circle' })]))
+  const outl = padOutline(ell.footprints[0].pads[0]), want = Math.abs(polyArea(outl)) / perimeter(outl) / 0.12
+  ok(Math.abs((of(ell, 'paste')[0].spots?.[0].value ?? want) - want) < 1e-6, `ovales Pad mit Form „circle": Verhältnis ${want.toFixed(2)} aus dem wirklichen Umriss`)
+  // Nur Schrift im Bestückungsdruck
+  const txt = (t: string) => { const b = base(); b.footprints.push(fp('D1', 'LED_SMD:LED_0603_1608Metric', { x: 20, y: 20 }, [pad('1', -0.8, 0, 0.8, 0.95, 1), pad('2', 0.8, 0, 0.8, 0.95, 2)])); b.texts.push({ layer: 'F.SilkS', text: t, at: { x: 18.4, y: 20 }, rot: 0, size: 1, thickness: 0.15, mirror: false }); return b }
+  ok(['K', '+', '-', '1'].every(t => state(txt(t), 'polarity') === 'ok') && hit(txt('Version 3'), 'polarity', 'warn', 'none') && state(txt(' '), 'polarity') === 'open', 'reine Schrift ist Bestückungsdruck: „K", „+", „-" oder „1" am Pad reicht, fremder Text nicht')
+  // Abbrechlöcher: gerade Reihen ja, Lochkranz und Lochfeld nein
+  const bites = (l: { x: number; y: number; d?: number }[][]) => { const b = base(), pads = l.flat().map(q => pad('', q.x, q.y, q.d ?? 0.6, q.d ?? 0.6, 0, { type: 'np_thru', shape: 'circle', drill: { d: q.d ?? 0.6 }, layers: ['F.Mask', 'B.Mask'] })); b.footprints.push(fp('', 'x:LOCH', { x: 0, y: 0 }, pads)); return b }
+  const row = (y: number, d2 = 0.6) => [0, 1, 2, 3, 4].map(i => ({ x: 20 + i, y, d: i === 2 ? d2 : 0.6 })), ring = (x: number) => [...Array(8)].map((_, i) => ({ x: x + 1.2 * Math.cos(i * Math.PI / 4), y: 20 + 1.2 * Math.sin(i * Math.PI / 4) })), field = (x: number) => [...Array(16)].map((_, i) => ({ x: x + i % 4, y: 40 + (i >> 2) }))
+  const isPanel = (b: Board) => !of(b, 'panel').some(i => i.na)
+  ok(isPanel(bites([row(20), row(40)])) && isPanel(bites([[...row(20), ...row(21.2)], row(40)])) && !isPanel(bites([ring(20), ring(40)])) && !isPanel(bites([field(20), field(40)])), 'Lochreihen (auch doppelte) sind Abbrechstege, Lochkränze und Lochfelder nicht')
+  ok(/mit 1 mm \(empfohlen/.test(of(bites([row(20, 1), row(40)]), 'panel').map(i => i.text).join()) && /nur 0,1 mm Steg/.test(of(bites([row(20, 1).map(q => ({ ...q, x: 20 + (q.x - 20) * 0.9 })), row(40)]), 'panel').map(i => i.text).join()), 'ungleiche Löcher einer Reihe: größtes genannt, Steg zwischen den Rändern gemessen')
 }
 
 console.log('Zeit')

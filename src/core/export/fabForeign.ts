@@ -141,7 +141,8 @@ export function checkForeignImage(board: Board, role: string, g: GerberFile, opt
   const inside = (p: Vec2) => p.x > got.ox && p.y > got.oy && p.x < got.ox + got.w / got.ppm && p.y < got.oy + got.h / got.ppm
   const set = (r: Raster, p: Vec2) => inside(p) && !!r.data[Math.floor((p.y - got.oy) * got.ppm) * got.w + Math.floor((p.x - got.ox) * got.ppm)], open = (p: Vec2) => set(got, p)
   const grid = (p: Pad): Vec2[] => { const l = padOutline(p), c = padPoint(p); return [c, ...l.filter((_, i) => i % Math.max(1, Math.ceil(l.length / 8)) === 0).map(q => ({ x: c.x + (q.x - c.x) * 0.6, y: c.y + (q.y - c.y) * 0.6 }))] }
-  const wide = (p: Pad, g: number) => { if (p.size.x + 2 * g > 0 && p.size.y + 2 * g > 0) out.fillPoly(padOutline(p, g)); if (p.drill) out.fillPoly(drillOutline(p, Math.max(g, 0) + (p.type === 'np_thru' ? Math.max(0, (p.size.x - p.drill.d) / 2) : 0))) }
+  // Loch ohne Hülse: Um die Bohrung gilt die Padgröße, je Achse für sich (Langloch)
+  const wide = (p: Pad, g: number) => { if (p.size.x + 2 * g > 0 && p.size.y + 2 * g > 0) out.fillPoly(padOutline(p, g)); if (p.drill) out.fillPoly(drillOutline(p.type === 'np_thru' ? { ...p, drill: { ...p.drill, d: Math.max(p.drill.d, p.size.x), w: Math.max(p.drill.w ?? p.drill.d, p.size.y) } } : p, Math.max(g, 0))) }
   const label = (f: { ref: string }, p: Pad) => `${f.ref || 'Bauteil'} Pad ${p.num || '–'}`
   if (paste) {
     const aps = pasteApertures(board, { pasteMargin: opts.pasteMargin }).filter(a => a.side === side)

@@ -12,9 +12,9 @@
 //  75–80  „L01L02" = von Lage bis Lage (nur 307)
 // Einheiten: „UNITS CUST 1" = metrisch, Koordinaten und Maße in 0,001 mm; CUST 0 = Zoll in 0,0001" (der Standard, den
 // jedes Programm liest).
-// Das Format ist knapp: 14 Zeichen je Netz, 6 je Bezeichner, 4 je Pin, Pads bis 25,4 mm (metrisch 9,999 mm), keine
+// Das Format ist knapp: 14 Zeichen je Netz, 6 je Bezeichner, 4 je Pin, Pads und Bohrungen bis 25,4 mm (metrisch 9,999 mm), keine
 // Langlöcher, nur ASCII. Was nicht hineinpasst, wird eindeutig gekürzt und steht vollständig in Kommentarzeilen am Anfang
-// (C NET, REF, PIN, SIZE, SLOT); der Leser setzt es daraus wieder ein.
+// (C NET, REF, PIN, SIZE, DRILL, SLOT); der Leser setzt es daraus wieder ein.
 import { isPin, viaLayers, type Board, type Pad, type Vec2 } from '../model'
 import { distToLoop, drillPos, innerPoint, padOutline, pointInPoly, shapeAreas } from '../geom'
 import { viaRing } from '../edit/barrels'
@@ -147,6 +147,7 @@ export function exportIpc356(board: Board, opts: Ipc356Options = {}): string {
     const surface = `A${two(p.access)}${xy}${size('X', p.size.x)}${p.round ? 'Y0000' : size('Y', p.size.y)}R${String(p.round ? 0 : Math.round(((p.rot % 360) + 360) % 360) % 360).padStart(3, '0')} S${p.mask}`
     const hole = p.drill !== undefined ? size('D', p.drill) + (p.plated ? 'P' : 'U') : '      ', dims = (s: Vec2) => `${s.x.toFixed(3)} x ${s.y.toFixed(3)} mm`, name = `${shortRef(p)}${p.pin ? '-' + shortPin(p) : ''} ${xy}`
     if (u(p.size.x) > 9999 || u(p.size.y) > 9999) note('SIZE', name, dims(p.size))
+    if (p.drill !== undefined && u(p.drill) > 9999) note('DRILL', name, `${p.drill.toFixed(3)} mm`)
     if (p.slot) note('SLOT', name, dims(p.slot))
     const lines = [p.layers ? `307${who}M${hole}A${two(p.access)}${xy}${' '.repeat(14)} S${p.mask}L${two(p.layers[0])}L${two(p.layers[1])}` : p.type + who + (p.mid ? 'M' : ' ') + hole + surface]
     if (p.layers && (p.layers[0] === 1 || p.layers[1] === board.copperLayers.length)) lines.push(`027${who}       ${surface}`)
@@ -175,7 +176,7 @@ export function exportIpc356(board: Board, opts: Ipc356Options = {}): string {
 /** IPC-D-356A-Datei einlesen (Testsätze 3x7 mit Folgesätzen) – für Gegenprüfung und Tests. */
 export function readIpc356(text: string): Ipc356File {
   const lines = text.split(/\r?\n/), units = lines.some(l => /^P\s+UNITS\s+(CUST\s+1|SI)\b/.test(l)) ? 'mm' : 'inch', k = units === 'mm' ? 1 / 1000 : 25.4 / 10000
-  const aliases = new Map<string, string>(), nets = new Map<string, string>(), refs = new Map<string, string>(), pins = new Map<string, string>(), sizes = new Map<string, Vec2>(), slots = new Map<string, Vec2>()
+  const aliases = new Map<string, string>(), nets = new Map<string, string>(), refs = new Map<string, string>(), pins = new Map<string, string>(), sizes = new Map<string, Vec2>(), slots = new Map<string, Vec2>(), drills = new Map<string, number>()
   const records: Ipc356Record[] = [], unknown: string[] = [], keys: string[] = []
   const strange = (s: string) => { if (!unknown.includes(s) && unknown.length < 20) unknown.push(s) }
   if (!lines.some(l => /^P\s+UNITS\s+(CUST(\s+[012])?|SI)\s*$/.test(l))) strange('keine oder unbekannte Einheit')
@@ -185,9 +186,10 @@ export function readIpc356(text: string): Ipc356File {
     if (!l.trim() || end) continue
     if (l[0] === 'P') { const m = /^P\s+(NNAME\d+)\s+(\S+)/.exec(l); if (m) aliases.set(m[1], m[2]); continue }
     if (l[0] === 'C') {
-      const m = /^C  (NET|REF|PIN|SIZE|SLOT) +(\S+) (\S.*)$/.exec(l); if (!m) continue
+      const m = /^C  (NET|REF|PIN|SIZE|DRILL|SLOT) +(\S+) (\S.*)$/.exec(l); if (!m) continue
       if (m[1] === 'NET') more(nets, m[2], m[3]); else if (m[1] === 'REF') more(refs, m[2], m[3])
       else if (m[1] === 'PIN') { const [, p, s] = /^(\S+) (\S+)$/.exec(m[3]) ?? []; if (p) more(pins, m[2] + ' ' + p, s) }
+      else if (m[1] === 'DRILL') { const q = /^(\S+) ([\d.]+) mm$/.exec(m[3]); if (q) drills.set(m[2] + ' ' + q[1], +q[2]) }
       else { const q = /^(\S+) ([\d.]+) x ([\d.]+) mm$/.exec(m[3]); if (q) (m[1] === 'SIZE' ? sizes : slots).set(m[2] + ' ' + q[1], { x: +q[2], y: +q[3] }) }
       continue
     }
@@ -203,7 +205,7 @@ export function readIpc356(text: string): Ipc356File {
     const big = sizes.get(key), slot = slots.get(key), from = num(76, 77), to = num(79, 80), d = num(34, 37)
     records.push({
       type: c(1, 3), net: nets.get(net) ?? aliases.get(net) ?? net, ref: refs.get(ref) ?? ref, pin: pins.get(ref + ' ' + pin) ?? pin, mid: c(32) === 'M',
-      ...(c(33) === 'D' && d !== undefined ? { drill: d * k, plated: c(38) === 'P' } : {}), ...(slot ? { slot } : {}), access: num(40, 41) ?? 0, x: x * k, y: -y * k, ...surface, ...(big ? { w: big.x, h: big.y } : {}), mask: num(74, 74) ?? 0,
+      ...(c(33) === 'D' && d !== undefined ? { drill: drills.get(key) ?? d * k, plated: c(38) === 'P' } : {}), ...(slot ? { slot } : {}), access: num(40, 41) ?? 0, x: x * k, y: -y * k, ...surface, ...(big ? { w: big.x, h: big.y } : {}), mask: num(74, 74) ?? 0,
       ...(c(75) === 'L' && from !== undefined && to !== undefined ? { layers: [from, to] as [number, number] } : {})
     })
     keys.push(key)

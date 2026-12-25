@@ -2,6 +2,7 @@
 // Die Platine ist hier selbst gebaut und wird in mil und in mm geschrieben; beide Male müssen dieselben Maße herauskommen.
 // Angaben im Bauplan: mm, y nach oben, Winkel gegen den Uhrzeigersinn.
 import { importPcad, isPcadAscii, isPcadBinary } from '../src/core/pcad/importPcad'
+import { importBoard } from '../src/core/importBoard'
 import { checkLayout } from '../src/core/edit/copper'
 import { runDrc } from '../src/core/drc'
 import { loadProject, saveProject } from '../src/core/edit/project'
@@ -183,6 +184,36 @@ ok(distToLoop({ x: 25, y: -30 }, b.outline[0]) < 1e-3, 'Umriss liegt auf der Mit
 {
   const x = importPcad(source().replaceAll('(attr "PadToLineClearance"', '(attr "PadToPadClearance" "0.03mm" (textStyleRef "T")) (attr "PadToLineClearance"'), 'x')
   ok(near(x.rules?.clearance, 0.15) && says(x, /Von Pad zu Pad erlaubt die Datei 0,03 mm, sonst mindestens 0,15 mm/), 'sehr kleiner Abstand von Pad zu Pad wird nicht zur Grundregel für Leiterbahnen')
+}
+
+{
+  // eigener kleiner Abstand eines Netzes von Pad zu Pad: gilt nicht für Leiterbahnen; größer als sonst zählt er
+  const own = (l: string) => importPcad(source().replace('(attr "Width" "0.5mm")', `(attr "Width" "0.5mm") ${l}`), 'x').rules!.classes.find(c => c.nets.join() === 'VCC')!.clearance
+  ok(own('(attr "PadToPadClearance" "0.05mm")') === undefined && near(own('(attr "PadToPadClearance" "0.05mm") (attr "LineToLineClearance" "0.4mm")'), 0.4) && near(own('(attr "PadToPadClearance" "0.6mm")'), 0.6), 'Pad zu Pad senkt den Abstand einer Netzklasse nicht')
+}
+
+console.log('Lack, Stege, Ausschnitte, Lagenaufbau')
+{
+  const src = source('mm', { stack: true }), swell = (g: number) => importPcad(src.replace('(localSwell 0.2)', `(localSwell ${g})`), 'x'), offen = (g: number) => fp(swell(g), 'X1').pads.find(p => p.num === '2')!
+  ok(near(offen(-0.1).maskGrow, -0.1) && offen(-0.1).layers.includes('F.Mask') && !offen(-0.3).layers.includes('F.Mask'), 'negative Lack-Aufweitung: kleinere Öffnung, ab der halben Breite geschlossen')
+  const viel = (g: number) => fp(importPcad(src.replace('(padStyleDef "VIELECK" (holeDiam 0.0)', `(padStyleDef "VIELECK" (holeDiam 0.0) (useGlobalSwell False) (localSwell ${g})`), 'x'), 'X1').pads.filter(p => p.layers.includes('F.Mask') && Math.hypot(p.at.x - 39, p.at.y + 20) < 0.6).map(p => Math.abs(polyArea(padOutline(p))))
+  // Dreieck 2 × 1 mm: Umfang 5,24 mm; rundum 0,1 mm mehr gibt 1 + 0,52 + 0,03 mm²
+  ok(!viel(-0.4).length && viel(0.1).length === 1 && near(viel(0.1)[0], 1.555, 0.01), 'Vieleck-Pad: Aufweitung wird beachtet')
+  const via = (g: number) => importPcad(src.replace('(viaStyleDef "V" (holeDiam 0.3)', `(viaStyleDef "V" (holeDiam 0.3) (useGlobalSwell False) (localSwell ${g})`), 'x').vias.find(v => at(v.at, 15, -10.5))!
+  ok(via(0.05).tentTop === false && via(-0.1).tentTop === false && via(-0.15).tentTop === undefined && via(-0.15).tentBottom === undefined, 'Via: Aufweitung bis auf die Bohrung heißt zugedeckt')
+  // Steg ohne eigene Breite: 0,4 mm der Fläche
+  const z = importPcad(src.replace(/(\(thermal \(pt [^)]*\) \(pt [^)]*\)) \(thermalWidth 0\.4\)/, '$1'), 'x'), g = z.zones.find(q => q.pour === z.pours!.findIndex(p => p.layer === 'B.Cu' && z.nets[p.net] === 'GND'))!
+  ok(near(area(g), area(g1), 0.01), 'Steg ohne Breite nimmt die der Fläche')
+  const bau = (more = '') => importPcad(src.replaceAll('"Kern ', '"Isolierung ').replace('(layerStackupName "Isolierung 1")', '(layerStackupName "Isolierung 1") ' + more), 'x').stackup!.diel!.map(d => d.kind).join()
+  ok(bau() === 'prepreg,core,prepreg' && bau('(layerStackupMaterial "FR4 Core")') === 'core,core,prepreg', 'vier Lagen: Prepreg außen, Kern innen; ein Materialname geht vor')
+  // Ausschnitt einer Bauform auf allen Lagen: Fläche unten mit 0,2 mm Strich, Versorgungslage ohne
+  const alle = importPcad(src.replace('(pickpoint (pt 0 0))', `(pickpoint (pt 0 0)) (polyCutOut (pcbPoly (pt -1 -6) (pt 1 -6) (pt 1 -4) (pt -1 -4)))`), 'x').pourCutouts!.filter(c => c.part === 'R1' && c.bans?.join() === 'pour'), wide = (l: string) => { const c = alle.find(q => q.layer === l && near(Math.min(...q.poly.map(p => p.y)), 5, 0.2) || q.layer === l && q.poly.some(p => p.y > -7 && p.y < -3)); return c && Math.max(...c.poly.map(p => p.x)) - Math.min(...c.poly.map(p => p.x)) }
+  ok(near(wide('B.Cu'), 1.8) && near(wide('In1.Cu'), 2) && near(wide('F.Cu'), 2), `Ausschnitt über alle Lagen: nur dort kleiner, wo ein Strich hineinreicht (${wide('B.Cu')}, ${wide('In1.Cu')})`)
+}
+
+{
+  const x = importBoard('x.pcb', new TextEncoder().encode(source().replace('(layerContents (layerNumRef 1)\n', '(layerContents (layerNumRef 1)\n(line (pt 1 1) (pt 1000000000 1) (width 0.2) (netNameRef "GND"))')))
+  ok(says(x, /^Unbrauchbare Maße.*1 Leiterbahn\(en\)/) && x.zones.length > 0 && x.tracks.length === b.tracks.length, 'Leiterbahn weiter als 100 m: weggelassen und genannt, Flächen gefüllt')
 }
 
 console.log('Weiterverarbeitung')

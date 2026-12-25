@@ -146,7 +146,7 @@ function fromBinary(file: PcbFile): PcbObjects {
       const n = dv.getUint32(q, true); q += 4
       if (n > 2_000_000 || q + n * 16 > end) return undefined
       const pts: Vec2[] = []
-      for (let i = 0; i < n; i++, q += 16) { const p = { x: dv.getFloat64(q, true) * U, y: -dv.getFloat64(q + 8, true) * U }; if (Number.isFinite(p.x) && Number.isFinite(p.y)) pts.push(p) }
+      for (let i = 0; i < n; i++, q += 16) pts.push({ x: dv.getFloat64(q, true) * U, y: -dv.getFloat64(q + 8, true) * U }) // unbrauchbare Zahlen: import/usable.ts
       return pts
     }
     const outline = ring(); if (!outline) return undefined

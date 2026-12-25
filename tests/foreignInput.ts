@@ -78,6 +78,9 @@ async function main() {
 
   { const g = gzipSync(new Uint8Array(3e6)), lie = g.slice(); new DataView(lie.buffer).setUint32(lie.length - 4, 4e9, true)
     ok(gunzipMax(g).length === 3e6 && /beschädigt/.test(await why(() => gunzipMax(lie))) && /zu groß/.test(await why(() => gunzipMax(g, { left: 1e6 }))), 'EasyEDA-Datei: gepackter Stand mit gelogener Größe oder über der Grenze wird abgelehnt') }
+  { const g = gzipSync(new Uint8Array(200e6)), lie = g.slice(), harm = gzipSync(new Uint8Array(3e6).map((_, i) => i * i >> 3)); new DataView(lie.buffer).setUint32(lie.length - 4, 1000, true); harm[harm.length >> 1] ^= 4
+    const budget = { left: 600e6 }, t0 = performance.now(), m = await why(() => gunzipMax(lie, budget)), ms = performance.now() - t0
+    ok(/beschädigt/.test(m) && ms < 500 && /beschädigt/.test(await why(() => gunzipMax(harm))), `Zip-Bombe mit klein gelogener Größe: Abbruch beim Auspacken nach ${ms.toFixed(0)} ms; veränderte Daten fallen auf, statt still gekürzt zu werden`) }
   { const dir = mkdtempSync(join(tmpdir(), 'boardlab-fremd-')), pro = join(dir, 'projekt'), out = join(dir, 'draussen'); mkdirSync(join(pro, 'pcb'), { recursive: true }); mkdirSync(out)
     writeFileSync(join(pro, 'x.eprj3'), '{}'); writeFileSync(join(pro, 'pcb', 'a.epcb2'), 'a'); writeFileSync(join(out, 'geheim.epcb2'), 'geheim')
     try { symlinkSync(out, join(pro, 'pcb', 'link'), 'junction'); symlinkSync(pro, join(pro, 'pcb', 'kreis'), 'junction'); const z = eprj3Board(join(pro, 'x.eprj3'))!; ok(Object.keys(unzipSync(z.bytes)).sort().join() === 'pcb/a.epcb2,x.eprj3', 'Ordnerprojekt: Verknüpfungen nach draußen und im Kreis werden nicht verfolgt') } finally { rmSync(dir, { recursive: true, force: true }) } }

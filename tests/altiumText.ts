@@ -2,6 +2,7 @@
 // Erwartet wird, was die Angaben in Altium bedeuten: Maße in mil, y nach oben, Winkel gegen den Uhrzeigersinn, die erste
 // passende Regel nach Rang gilt. (Echte Dateien prüft tests/altium.ts.)
 import * as CFB from 'cfb'
+import { placeAltiumText } from '../src/core/altium/pcbText'
 import { importAltiumPcbDoc, isAltiumPcbDoc } from '../src/core/altium/importPcbDoc'
 import { loadProject, saveProject } from '../src/core/edit/project'
 import { drillPos, padOutline, pointInPoly, polyArea, rotate } from '../src/core/geom'
@@ -308,6 +309,16 @@ console.log('Speichern als Projekt')
   ok(!!one(a, 'U1').solids && one(a, 'NT1').netTie === true && a.pours!.some(p => p.connectSmd === 'solid') && one(a, 'U1').pads[0].join?.how === 'solid' && !!a.vias[0].span, 'Vorlage enthält Körper, Netzbrücke, SMD-Anbindung, Pad-Anschluss und Sackloch')
   const b = loadProject(saveProject({ ...a, textVars: { KUNDE: 'Muster' } })), bad = diff({ ...a, textVars: { KUNDE: 'Muster' } }, b)
   ok(!bad.length, `nichts geht beim Speichern verloren${bad.length ? ': ' + bad.slice(0, 5).join(' | ') : ''}`)
+}
+
+{ // Regel mit unklarem Geltungsbereich: Flächen halten sie vorsichtshalber ein, und das steht im Hinweis
+  const b = load([rec('Polygon', { ID: 1, POLYGONTYPE: 'Polygon', HATCHSTYLE: 'Solid', LAYER: 'TOP', NET: 0, ...loop([[2, 2], [40, 2], [40, 30], [2, 30]]) }), gap('Raum', 1, "InRoom('Netzteil')", 2), gap('Grund', 2, 'All', 0.2)])
+  ok(near(b.pours![0].clearance, 2) && near(rulesOf(b).clearance, 0.2) && warned(b, /„Raum" \(2 mm\)/) && warned(b, /Die Prüfung kennt sie nicht; neu gefüllte Kupferflächen halten vorsichtshalber/), 'unklarer Geltungsbereich: Kupferfläche mit dem größeren Abstand, mit Hinweis')
+}
+
+{ // Negativschrift ohne eigenen Kasten: Breite der breitesten Zeile, nicht der mit den meisten Zeichen
+  const box = (text: string, trueType: boolean) => { const r = placeAltiumText({ layer: 'F.SilkS', text, at: { x: 0, y: 0 }, rot: 0, mirror: false, height: 2, stroke: 0.2, trueType, font: 'Arial', bold: false, inverted: true, margin: 0.1 } as Parameters<typeof placeAltiumText>[0]), xs = r.areas!.flatMap(a => a.outer.map(p => p.x)); return Math.max(...xs) - Math.min(...xs) }
+  ok([false, true].every(t => box('iiii\nMMM', t) >= box('MMM', t) - 1e-6), `Negativschrift: Kasten fasst die breiteste Zeile (${box('iiii\nMMM', false).toFixed(2)} mm)`)
 }
 
 console.log(failed ? `\n${failed} Test(s) fehlgeschlagen` : '\nAlle Tests bestanden')

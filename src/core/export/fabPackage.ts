@@ -146,7 +146,7 @@ export function fabFiles(board: Board, o: FabFilesOptions = {}): FabFileEntry[] 
   const judge = (name: string, area: string, extra: string[] = []): { state: FabFileState; reason: string } => {
     if (!o.checks) return { state: 'notes', reason: [...extra, 'Noch nicht mit der Platine verglichen.'].join(' ') }
     // ob die Drehung stimmt, sagt cplToCheck genauer als die Paketprüfung (die nennt immer jedes Teil)
-    const own = o.checks.filter(c => (c.file ? c.file === name : c.area === area) && !/^Drehung/.test(c.area)), bad = own.filter(c => c.state === 'fail' && !c.layout), open = own.filter(c => c.state === 'unknown' || c.layout)
+    const own = o.checks.filter(c => (c.file ? c.file === name : c.area === area) && c.kind !== 'rotation'), bad = own.filter(c => c.state === 'fail' && !c.layout), open = own.filter(c => c.state === 'unknown' || c.layout)
     if (bad.length) return { state: 'wrong', reason: some(bad.map(c => c.text)) }
     const notes = [...extra, ...open.map(c => c.text), ...(own.length ? [] : ['Noch nicht mit der Platine verglichen.'])]
     return notes.length ? { state: 'notes', reason: some(notes) } : { state: 'ready', reason: '' }

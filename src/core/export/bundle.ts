@@ -136,13 +136,14 @@ export async function openPackage(zip: Uint8Array): Promise<{ files: PackageFile
   let own: ReleaseState | undefined
   try { const s = JSON.parse(fileText(at('Stand.json') ?? new Uint8Array())); if (s?.boardlab === 'Freigabe') own = cleanRelease(s) ?? undefined } catch { /* fremdes Paket */ }
   let sums: PackageCheck | undefined
-  const list = at('SHA256SUMS.txt')
-  if (own && list) {
-    const want = new Map(fileText(list).split(/\r?\n/).map(l => /^([0-9a-f]{64}) [ *](.+)$/.exec(l)).filter(m => !!m).map(m => [m[2], m[1]])), bad: string[] = []
+  const list = at('SHA256SUMS.txt'), want = new Map(fileText(list ?? new Uint8Array()).split(/\r?\n/).map(l => /^([0-9a-f]{64}) [ *](.+)$/.exec(l)).filter(m => !!m).map(m => [m[2], m[1]]))
+  // Eigenes Bündel auch dann, wenn nur noch die Prüfsummen vom Stand wissen: Er fehlt dann oder ist unlesbar
+  if ((own || want.has('Stand.json')) && list) {
+    const bad: string[] = []
     for (const f of top) if (f.name !== 'SHA256SUMS.txt' && want.get(f.name) !== await sha256(f.data)) bad.push(f.name)
     bad.push(...[...want.keys()].filter(k => !top.some(f => f.name === k)).map(k => k + ' (fehlt)'))
-    sums = bad.length ? { area: 'Prüfsummen', state: 'fail', count: bad.length, file: 'SHA256SUMS.txt', text: `Seit dem Erstellen verändert: ${bad.slice(0, 6).join(', ')}${bad.length > 6 ? ` und ${bad.length - 6} weitere` : ''}` } : { area: 'Prüfsummen', state: 'ok', count: want.size, file: 'SHA256SUMS.txt', text: `alle ${want.size} Dateien des Bündels unverändert` }
-  }
+    sums = bad.length ? { area: 'Prüfsummen', kind: 'sums', state: 'fail', count: bad.length, file: 'SHA256SUMS.txt', text: `Seit dem Erstellen verändert: ${bad.slice(0, 6).join(', ')}${bad.length > 6 ? ` und ${bad.length - 6} weitere` : ''}` } : { area: 'Prüfsummen', kind: 'sums', state: 'ok', count: want.size, file: 'SHA256SUMS.txt', text: `alle ${want.size} Dateien des Bündels unverändert` }
+  } else if (own) sums = { area: 'Prüfsummen', kind: 'sums', state: 'unknown', count: 1, text: 'nicht geprüft: SHA256SUMS.txt fehlt im Bündel. Ob nach dem Erstellen etwas geändert wurde, lässt sich nicht feststellen.' }
   const files = top.filter(f => !own || /^(Fertigung|Bestueckung)\//.test(f.name) && !/\.txt$/i.test(f.name)).flatMap(f => /\.zip$/i.test(f.name) ? read(f.data).map(x => ({ name: x.name, content: fileText(x.data) })) : [{ name: f.name, content: fileText(f.data) }])
   return { files, ...(own ? { state: own } : {}), ...(sums ? { sums } : {}) }
 }
