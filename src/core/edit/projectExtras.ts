@@ -1,6 +1,7 @@
 // Zusatzangaben einer Projektdatei auf ihre Form prüfen: Schriftfeld, Skizzen, Lagenaufbau, 3D-Modelle, Freigabestand, Nebenangaben
 // an Pads und Bauteilen. Eine beschädigte oder fremde Datei kann dort alles Mögliche enthalten – ohne die Prüfung brächen Ansicht,
 // Export oder Freigabe erst später ab. Lesbares bleibt unverändert stehen, Unlesbares fällt weg und wird gezählt.
+import type { Want } from '../design/built'
 import type { Board, Footprint, Model3D, ModelRef, Pad, TextItem, Vec2 } from '../model'
 import type { SkConstraint, SkEntity, Sketch } from '../sketch/sketch'
 import { cleanRelease } from '../export/release'
@@ -105,7 +106,7 @@ export function cleanExtras(b: Board): number {
     const { notes, at, ...rest } = v, n = notes === undefined ? undefined : entries(notes, str, lose)
     return { ...rest, status: entries(v.status, str, lose) ?? {}, ...(n ? { notes: n } : {}), ...(str(at) ? { at } : {}) } as Board['bringup']
   })
-  set('design', v => { if (!isObj(v) || !str(v.wish)) { lose(1); return undefined } const l = (x: unknown) => Array.isArray(x) ? x.filter(str) : []; return { wish: v.wish, assumptions: l(v.assumptions), open: l(v.open) } })
+  set('design', v => { if (!isObj(v) || !str(v.wish)) { lose(1); return undefined } const l = (x: unknown) => Array.isArray(x) ? x.filter(str) : []; return { wish: v.wish, assumptions: l(v.assumptions), open: l(v.open), ...(Array.isArray(v.want) ? { want: v.want.filter((w): w is Want => isObj(w) && str(w.key) && (['n', 'v', 'rail'] as const).every(k => w[k] === undefined || fin(w[k])) && (['id', 'quote'] as const).every(k => w[k] === undefined || str(w[k]))) } : {}) } })
   set('release', v => cleanRelease(v) ?? (lose(1), undefined))
   set('models3d', v => { if (!Array.isArray(v)) { lose(1); return undefined } const l = v.filter(placed); lose(v.length - l.length); return l.length < v.length ? l : v })
   set('stepData', v => entries(v, (x): x is Uint8Array => x instanceof Uint8Array, lose))

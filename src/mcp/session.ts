@@ -15,7 +15,8 @@ const PROG_TEXT: Record<ControllerSpec['prog'], string> = {
 import { decisionText, planDesign, type DesignPlan } from '../core/design/plan'
 import { DT_MAX, GATE_DRIVER, HIGHSIDE_PWM_VMAX, HIGHSIDE_VMAX, HIGHSIDE_VMIN, highSideDesign, highSideMaxAmps, PFET, pfetRth } from '../core/design/loads'
 import { applySuggestions, fmtCost, resolvePick, suggest } from '../core/design/suggest'
-import { ASK_MAX, briefing, catalogAnswer, fixedAssumptions, knownAfter, leavesOpen, stopped, runtimeText, suggestionFor, unknownQuestion, wantsAuto, type Assumption, type Briefing, type DesignQuestion } from '../core/design/questions'
+import { ASK_MAX, briefing, catalogAnswer, fixedAssumptions, knownAfter, leavesOpen, stopped, runtimeText, suggestionFor, unknownQuestion, countQuestion, wantsAuto, type Assumption, type Briefing, type DesignQuestion } from '../core/design/questions'
+import { countsInText, deviations, settledBy, strayCount, wantsOf, wishDeviations } from '../core/design/built'
 import { fullCoverage, wishItems, type FullCoverage } from '../core/design/wish'
 import { approveText, askText, notYet, showAssumption, showQuestion, stageOf, type Approval, type AskVia } from './stages'
 import { buildFromPlan, planSymbols } from '../core/design/build'
@@ -560,6 +561,14 @@ export class Session {
       for (const k of keys) list = removeWaiver(list, k)
       this.board = { ...b, waivers: list }
       return { removed: keys.length, remaining: list?.length ?? 0 }
+    }
+    // Der Nutzer will es inzwischen anders als im Wunsch: Forderung streichen, Änderung zur Platine schreiben
+    if (action === 'accept' && keys.length === 1 && keys[0] === 'wish') {
+      const off = (wishDeviations(b) ?? []).filter(x => x.key !== 'blind')
+      if (!off.length || !b.design) throw new Error('Keine Abweichung vom Wunsch, die sich freigeben lässt.')
+      if (!a.reason || a.reason.trim().length < 3) throw new Error('Ohne Begründung (reason) keine Freigabe: aufschreiben, was der Nutzer stattdessen will.')
+      this.board = { ...b, design: { ...b.design, want: b.design.want!.filter(w => !off.some(x => x.key === w.key)), assumptions: [...b.design.assumptions, ...off.map(x => `Geändert gegenüber dem Wunsch: ${x.text} (${a.reason!.trim()})`)] } }
+      return { accepted: off.map(x => x.text), note: 'Steht als Änderung bei den Annahmen des Projekts.' }
     }
     const open = openWarnings(b)
     const wanted = keys.map(k => ({ k, w: open.find(x => x.key === k) }))
@@ -1471,6 +1480,10 @@ export class Session {
     // Wörter, mit denen der Baukasten nichts anfangen kann: einmal fragen, statt sie wegzulassen
     const strange = b.more || dec.answers.has('offen') ? [] : wishItems(wish, b.req, planDesign(b.req), b.effective).filter(i => i.unknown).map(i => i.what)
     if (strange.length && !dec.auto) { if (b.questions.length < ASK_MAX) b.questions.push(unknownQuestion(strange)); else b.more++ }
+    // eine Zahl, die größer ist als alles Geplante: Sonst wird still zu wenig gebaut
+    const stray = dec.answers.has('anzahl') ? undefined : strayCount(wish, b.req)
+    if (stray && !dec.auto) { const q = countQuestion(stray.n, stray.quote); if (b.questions.length < ASK_MAX) b.questions.unshift(q); else b.more++ }
+    else if (stray) b.assumptions.push({ field: 'anzahl', text: `„${stray.quote}" im Wunsch ist keinem Bauteil zugeordnet` })
     const now = b.questions.length ? b.base : b.req, plan = planDesign(now), list: Assumption[] = [...fixedAssumptions(now, known, plan, b.effective), ...b.assumptions], sig = JSON.stringify(list.map(x => x.text))
     // freigegeben wird genau diese Liste: Ändert sich danach etwas, fragt BoardLab noch einmal
     if (approval === 'confirmed' && !b.questions.length && !plan.blocking.length) dec.approved = sig
@@ -1495,7 +1508,7 @@ export class Session {
       approved: !!dec?.auto || (!!dec?.approved && dec.approved === JSON.stringify(this.lastAssumptions.map(x => x.text))),
       schParts: nl?.parts.length ?? 0, schErrors: nl?.issues.filter(i => i.level === 'error').length ?? 0, parts: parts.length,
       unplaced: b ? parts.filter(f => f.at.x < b.bbox.minX || f.at.x > b.bbox.maxX || f.at.y < b.bbox.minY || f.at.y > b.bbox.maxY).length : 0, overlaps: count('overlap', 'outside'),
-      tracks: b?.tracks.length ?? 0, open: drc?.airwires.length ?? 0, ruleErrors: (drc?.errors ?? 0) - count('overlap', 'outside', 'open'), reviewErrors: rv,
+      tracks: b?.tracks.length ?? 0, open: drc?.airwires.length ?? 0, ruleErrors: (drc?.errors ?? 0) - count('overlap', 'outside', 'open'), reviewErrors: rv, wrong: (b && wishDeviations(b) || []).map(w => w.text),
       seen: seen('view_board', 'critique_board'), ...(this.lastScore && this.lastScore.board === b && this.lastScore.score !== null ? { score: this.lastScore.score } : {}), rounds: this.rounds,
       released: this.toolNames.has('release_check') ? !!b && this.readyBoard === b : seen('run_checks'), exported: seen('export_fab')
     }, n => this.toolNames.has(n), this.askVia)
@@ -1616,8 +1629,11 @@ export class Session {
     // erst jetzt gilt die Platine als aus diesem Plan gebaut (newProject oben hat den alten Stand zurückgesetzt)
     this.built = plan; this.tight = tight; this.builtDropped = this.planDropped; this.builtAnswers = brief?.effective ?? new Map(); this.builtUnseen = brief?.unseen ? brief.list.map(x => x.text) : []; this.rounds = 0
     const cov = this.builtCoverage()!
+    // Abgleich am Ergebnis: Was hat der Nutzer verlangt, was ist wirklich drauf? Antworten gehen dem Wortlaut vor.
+    const said = settledBy(brief?.effective.keys() ?? []), want = wantsOf(plan.req, strict ? [] : countsInText(plan.req.summary).filter(w => !said.has(w.key)))
+    const wrong = deviations(this.need(), want)
     // Annahmen und Offenes gehören zur Platine: Sie stehen im gespeicherten Projekt und im Bericht
-    this.board = { ...this.need(), design: { wish: plan.req.summary, assumptions: brief?.list.map(x => x.text) ?? [], open: cov.by_hand.map(x => `${x.what}: ${x.how}`) } }
+    this.board = { ...this.need(), design: { wish: plan.req.summary, assumptions: brief?.list.map(x => x.text) ?? [], open: cov.by_hand.map(x => `${x.what}: ${x.how}`), want } }
     return {
       name: this.need().name, parts: this.need().footprints.filter(f => f.ref).length,
       blocks: plan.blocks.map(b => b.block.title), schematic_warnings: built.issues.filter(i => i.level !== 'error').map(i => i.text),
@@ -1631,8 +1647,9 @@ export class Session {
       ...(thick ? { copper: '70 µm Kupfer (2 oz) auf beiden Lagen – beim Bestellen so angeben; mit 35 µm trüge die Zuleitung den Strom nicht.'
         + (lifted?.changed.length ? ` Restring für 2 oz (JLCPCB: 0,254 mm) angehoben: ${[...new Set(lifted.changed.map(c => `${c.ref} Pad ${c.pad} ${String(+c.from.toFixed(3)).replace('.', ',')} → ${String(+c.to.toFixed(3)).replace('.', ',')} mm`))].join(', ')} – Kupfer um die Bohrung vergrößert, Bohrung unverändert.` : '') } : {}),
       coverage: cov,
+      ...(wrong.length ? { not_as_wished: wrong.map(w => w.text) } : {}),
       ...(brief ? { assumptions: brief.list.map(x => x.text) } : {}), ...(brief?.runtime ? { runtime: brief.runtime } : {}),
-      next: `${cov.open.length ? 'Dem Nutzer sagen, was nicht umgesetzt ist (coverage.by_hand nennt den Weg von Hand). ' : ''}Noch nicht fertig: jetzt ${this.toolNames.has('critique_board') ? 'critique_board' : 'view_board'}, dann score_design und nachbessern; design_status nennt immer den nächsten Schritt.`
+      next: `${wrong.length ? 'FALSCH GEBAUT (not_as_wished): Das ist nicht, was der Nutzer wollte – nicht weiter verfeinern. Mit plan_design und passenden answers neu planen (counts.load, counts.led … nehmen eine Zahl), dann build_design. ' : ''}${cov.open.length ? 'Dem Nutzer sagen, was nicht umgesetzt ist (coverage.by_hand nennt den Weg von Hand). ' : ''}Noch nicht fertig: jetzt ${this.toolNames.has('critique_board') ? 'critique_board' : 'view_board'}, dann score_design und nachbessern; design_status nennt immer den nächsten Schritt.`
     }
   }
   /** Netzklassen aus den Strömen des Plans: Breite nach IPC-2221 (10 K Erwärmung, 35 µm außen), mindestens 0,25 mm. */

@@ -3,7 +3,7 @@
 // hier kommen der Katalog je Geräteart, die Rahmenbedingungen und die Auswege aus Sperren dazu.
 //   prio 1 = ohne Antwort wird nicht gebaut · prio 2 = es gilt der Vorschlag, der Nutzer gibt ihn mit den Annahmen frei
 // Reine Funktionen: Welche Fragen offen sind, folgt nur aus Wunsch, Anforderungen und Antworten.
-import { availableControllers, controllerById, controllerShort, isAvailable, MCU_NONE } from './controllers'
+import { availableControllers, controllerById, controllerShort, controllerSpec, isAvailable, MCU_NONE } from './controllers'
 import { fpArea, planDesign, type DesignPlan } from './plan'
 import { applyAnswerEx, blockQuestion, checkRequirements, LIMITS, sharedLoadLimit, missingLabel, normalizeRequirements, openQuestions, type Extra, type Feature, type Question, type Requirements } from './requirements'
 
@@ -182,6 +182,7 @@ export const DEVICES: Device[] = [
 /** Rahmenbedingungen, die jede Platine hat – als Vorschlag, den der Nutzer mit den Annahmen freigibt */
 const COMMON: Q[] = [
   { field: 'umgebung', prio: 2, question: 'Wo wird das Gerät betrieben?', why: 'Temperatur, Feuchte und Bauteilauswahl.', suggest: 0, match: [/innen|trocken|haus|wohn|büro/, /außen|draußen|feucht|garten|regen/, /schaltschrank|heiß|warm/], when: t => !/draußen|außenbereich|im freien/.test(t), options: [{ text: 'innen, trocken, 0 bis 40 °C' }, { text: 'draußen oder feucht', open: 'Schutz gegen Feuchte', hand: 'Dichtes Gehäuse (IP65) und Schutzlack; Klemmen und Lüftung im Gehäuse lösen.' }, { text: 'Schaltschrank bis 55 °C', effect: 'weniger Reserve bei Reglern und Schaltern' }] },
+  { field: 'usb.daten', prio: 2, question: 'Wie kommt die Firmware auf den Controller?', why: 'Dieser Controller hat kein USB; ohne Wandler liefert die Buchse nur Strom.', suggest: 0, match: [/usb|wandler|ja/, /stift|adapter|nein/], when: (t, r) => r.power.source !== 'dc' && controllerSpec(r.mcu)?.prog === 'uart' && !r.features.includes('usb-serial') && !/ohne\s+(?:usb-?seriell|ch340|wandler)/.test(t), options: [{ text: 'über die USB-Buchse, mit USB-Seriell-Wandler auf der Platine', set: withF('usb-serial') }, { text: 'über eine Stiftleiste mit externem Adapter', effect: 'die USB-Buchse liefert nur Strom' }] },
   { field: 'befestigung', prio: 2, question: 'Wie wird die Platine befestigt?', why: 'Löcher brauchen Platz.', suggest: 0, match: [/m3|loch|löcher|schraub/, /hutschiene/, /kein|ohne|klemm/], when: t => !/hutschiene|bohrung|befestigungsl|\bm[2345]\b|rahmen/.test(t), options: [{ text: '4 Löcher M3 in den Ecken', effect: 'der Bau setzt sie mit Platz für den Schraubenkopf', set: r => ({ ...r, board: { ...r.board, holes: r.board.holes?.pitch ? r.board.holes : { n: 4, d: 'M3' } } }) }, { text: 'Hutschiene', open: 'Hutschienenhalter', hand: 'Platinenmaß an ein Hutschienengehäuse anpassen (set_board_size), Klemmen an die langen Kanten.' }, { text: 'keine Löcher', set: r => ({ ...r, board: { ...r.board, holes: { n: 0, d: 'M3' } } }) }] },
   { field: 'bestueckung', prio: 2, question: 'Wer bestückt?', why: 'Bestimmt Bauformen und Passermarken.', suggest: 0, match: [/fertiger|jlc|bestück(?:en|er)?\s*lassen/, /selbst|hand|lot/], options: [{ text: 'Fertiger bestückt SMD, Stecker selbst gelötet' }, { text: 'alles von Hand gelötet', effect: 'Bauform 0603 und Fine-Pitch-Teile brauchen Übung', open: 'handlötfreundliche Bauformen', hand: 'Footprints mit set_part_fields auf 0805 ändern.' }] },
   { field: 'budget', prio: 2, question: 'Gibt es ein Budget je Platine?', why: 'Lagen, Größe und Bestückung treiben den Preis.', suggest: 0, options: [{ text: 'keine Vorgabe' }] }
@@ -415,6 +416,11 @@ const SAME = (r: Requirements) => normalizeRequirements(r)
 export function catalogAnswer(req: Requirements, field: string, answer: string): CatalogResult | undefined {
   const stop = plain(answer) === plain(STOP.text) || /nicht baubar/.test(low(answer))
   if (field === 'aendern') { if (stop) return { req, understood: true, note: 'Der Entwurf wird beendet, gebaut wird nichts.' }; const r = applyAnswerEx(req, 'aendern', answer); return { req: r.req, understood: r.understood, ...(r.note ? { note: r.note } : {}) } }
+  if (field === 'anzahl') {
+    const a = low(answer), k = COUNT_KINDS.find(([, re]) => re.test(a)), n = Number(/\d+/.exec(a)?.[0])
+    if (/nichts|lassen|egal/.test(a)) return { req, understood: true }
+    return k && n > 0 ? { req: normalizeRequirements(k[2](n)(req)), understood: true } : { req, understood: false, note: 'Bitte Zahl und Art nennen, zum Beispiel „4 Eingänge".' }
+  }
   if (field === 'offen') {
     if (stop) return { req, understood: true, note: 'Der Entwurf wird beendet, gebaut wird nichts.' }
     if (leavesOpen(answer) || /^(?:ja\b|ohne\b|weg|lass)/.test(plain(answer))) return { req, understood: true }
@@ -448,6 +454,18 @@ export function catalogAnswer(req: Requirements, field: string, answer: string):
   return { req: free.understood ? free.req : req, understood: true, note: `Eigene Vorgabe zu „${q.question}": „${answer.slice(0, 80)}" ${free.understood ? 'gelesen' : 'steht als offener Punkt im Ergebnis – BoardLab setzt sie nicht selbst um'}.` }
 }
 /** Pflichtfrage zu Wörtern des Wunsches, die zu keinem Baustein gehören */
+/** Welche Bauteile meint eine Zahl, die niemand zuordnen konnte? */
+const COUNT_KINDS: [string, RegExp, (n: number) => (r: Requirements) => Requirements][] = [
+  ['Lastausgänge', /ausg|relais|last|ventil|pumpe|lampe/, n => r => ({ ...r, features: [...new Set<Feature>([...r.features, 'load'])], counts: { ...r.counts, load: n } })],
+  ['Eingänge', /eing|schalter|kontakt/, n => r => ({ ...r, extras: [...new Set<Extra>([...(r.extras ?? []), 'inputs'])], counts: { ...r.counts, input: n } })],
+  ['Status-LEDs', /led|leucht/, n => r => ({ ...r, features: [...new Set<Feature>([...r.features, 'led'])], counts: { ...r.counts, led: n } })],
+  ['Taster', /taster|knopf|knöpf/, n => r => ({ ...r, extras: [...new Set<Extra>([...(r.extras ?? []), 'button'])], counts: { ...r.counts, button: n } })]
+]
+const NO_COUNT = 'nichts davon, so lassen'
+export const countQuestion = (n: number, quote: string): DesignQuestion => ({
+  field: 'anzahl', question: `Im Wunsch steht „${quote}", geplant ist davon weniger. Was soll ${n}-mal auf die Platine?`, options: [...COUNT_KINDS.map(([k]) => `${n} ${k}`), NO_COUNT], prio: 1,
+  why: 'Sonst fehlt still ein Teil der Anschlüsse.', suggest: `${n} ${COUNT_KINDS.find(([, re]) => re.test(low(quote)))?.[0] ?? (/schranke|kontakt|melder|sensor|geber/.test(low(quote)) ? 'Eingänge' : 'Lastausgänge')}`, effects: [...COUNT_KINDS.map(() => ''), 'die Zahl bleibt unberücksichtigt']
+})
 export const unknownQuestion = (what: string[]): DesignQuestion => ({
   field: 'offen', prio: 1, question: `Das kann ich keinem Baustein zuordnen: ${what.slice(0, 5).join(', ')}. Wie weiter?`, why: 'Sonst fehlte es am Ende, ohne dass es jemand merkt.',
   options: ['ohne das bauen, von Hand ergänzen', STOP.text], suggest: 'ohne das bauen, von Hand ergänzen', effects: ['steht als „nicht umgesetzt" im Ergebnis, mit dem Weg von Hand', 'es wird nichts gebaut']
@@ -487,7 +505,7 @@ export interface Briefing {
   dropped: string[]
 }
 /** Reihenfolge der Pflichtfragen: Sperren und Gerät vor Einzelheiten */
-const RANK = ['mcuAlt', 'exit', 'aendern', 'relais.aufgabe', 'drohne.motor', 'power', 'cells', 'acSupply', 'lader', 'railCurrent', 'motorCurrent', 'motorVoltage', 'relais', 'sensor.fuehler', 'loadCurrent', 'led', 'switchSide']
+const RANK = ['mcuAlt', 'anzahl', 'exit', 'aendern', 'relais.aufgabe', 'drohne.motor', 'power', 'cells', 'acSupply', 'lader', 'railCurrent', 'motorCurrent', 'motorVoltage', 'relais', 'sensor.fuehler', 'loadCurrent', 'led', 'switchSide']
 const rank = (f: string) => { const i = RANK.findIndex(r => f === r || f.startsWith(r + '.')); return i < 0 ? RANK.length : i }
 
 /**
@@ -538,6 +556,10 @@ export function fixedAssumptions(req: Requirements, known: string[], plan: Desig
   if (c && !new RegExp(c.re, 'i').test(low(req.summary)) && !['mcu', 'mcuAlt', 'exit.mcu', 'audio.quelle'].some(f => effective.has(f))) out.push({ field: 'mcu', text: `Mikrocontroller: ${c.short} (${c.radio || 'ohne Funk'})` })
   if (req.features.includes('load') && !k.has('loadCurrent')) out.push({ field: 'loadCurrent', text: `Strom je Lastausgang: ${de(req.loadCurrent ?? 0.5)} A` })
   else if (/relais|relay/i.test(req.summary) && req.loadCurrent === 0.2) out.push({ field: 'loadCurrent', text: 'Relaisspulen: höchstens 0,2 A je Ausgang (Richtwert)' })
+  const f = new Set(req.features), x = new Set(req.extras ?? []), many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`
+  const parts = [...(f.has('load') ? [many(req.counts.load, 'Lastausgang', 'Lastausgänge')] : []), ...(f.has('motor') ? [many(req.counts.motor, 'Motor', 'Motoren')] : []), ...(x.has('inputs') ? [many(req.counts.input ?? 4, 'Eingang', 'Eingänge')] : []), ...(x.has('button') ? [many(req.counts.button ?? 1, 'Taster', 'Taster')] : []), ...(f.has('led') ? [many(req.counts.led, 'Status-LED', 'Status-LEDs')] : [])]
+  // immer zeigen: Hier fällt eine falsch gelesene Zahl auf, bevor gebaut wird
+  if (parts.length) out.push({ field: 'anzahl', text: `Anzahl: ${parts.join(', ')}` })
   if (!k.has('qty')) out.push({ field: 'qty', text: `Stückzahl: ${req.qty}` })
   out.push({ field: 'board', text: `Platine: ${req.board.w && req.board.h ? `${plan.board.w} × ${plan.board.h} mm wie gewünscht` : `etwa ${plan.board.w} × ${plan.board.h} mm (Schätzung, kein Gehäusemaß genannt)`}, ${plan.board.layers} Lagen` })
   return out

@@ -4,6 +4,7 @@
 // Verbesserungsrunden (Phase 7) auch kleine Fortschritte sehen und den besseren Stand behalten.
 // Punkte gibt es nur für Geprüftes: Was nicht zu prüfen war oder abbrach, zählt 0 und steht in `coverage` – nie als
 // geschenkte Punkte. Eine verletzte Sperre halbiert die Gesamtzahl, damit die Zahl allein nie gut aussieht.
+import { wishDeviations } from './built'
 import { isPin, type Board } from '../model'
 import { runDrc, DRC_LABEL, type DrcKind, type Violation } from '../drc'
 import { checkLayout } from '../edit/copper'
@@ -193,6 +194,13 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   for (const [k, v] of errKinds.slice(0, 3)) {
     const refs = [...new Set(v.flatMap(x => x.refs ?? []))].sort(refSort)
     hint(100, `${DRC_LABEL[k]} (${v.length}): ${v[0].text}${refs.length ? ' – betrifft ' + list(refs) : ''}.`)
+  }
+
+  // Ist gebaut, was gewünscht war? An der Platine gezählt, nicht am Plan (nur bei Platinen aus einem Wunsch)
+  const wrong = wishDeviations(board)
+  if (wrong) {
+    gates.push({ ok: !wrong.length, title: 'Platine entspricht dem Wunsch', detail: wrong.length ? list(wrong.map(w => w.text), 4) : 'Anzahl, Schnittstellen und Ströme am Ergebnis nachgezählt' })
+    for (const w of wrong) hint(100, `Anders gebaut als gewünscht – ${w.text}. Mit plan_design neu planen oder von Hand ergänzen.`)
   }
 
   const pinBad = review.filter(f => f.rule === 'pinout' && f.severity === 'error')

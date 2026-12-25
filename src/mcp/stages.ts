@@ -41,6 +41,8 @@ export interface StageFacts {
   schParts: number; schErrors: number; parts: number; unplaced: number; overlaps: number
   tracks: number; open: number; ruleErrors: number
   reviewErrors: number
+  /** Abweichungen vom Wunsch, an der Platine gezählt (design/built.ts) */
+  wrong?: string[]
   /** Bild des jetzigen Stands angesehen */
   seen: boolean
   /** Note des jetzigen Stands; undefined = nicht bewertet */
@@ -77,6 +79,7 @@ export function stageOf(f: StageFacts, has: (tool: string) => boolean, via: AskV
   if (f.schErrors) return at(4, [`${f.schErrors} Fehler im Schaltplan beheben`], { tool: 'schematic_netlist', why: 'nennt die Fehler mit Pins' })
   if (f.schParts) done.push('Schaltplan ohne Fehler')
   if (f.schParts && !f.parts) return at(4, ['Schaltplan auf die Platine übernehmen'], { tool: 'sync_to_board', why: 'die Platine ist noch leer' })
+  if (f.wrong?.length) return at(4, f.wrong.map(w => `anders gebaut als gewünscht: ${w}`), { tool: 'plan_design', args: { answers: { 'counts.load': '<Anzahl>' } }, why: 'erst das Richtige bauen, dann verfeinern; hat der Nutzer es seitdem selbst so gewollt: accept_warning mit key "wish"' })
   if (f.reviewErrors) return at(5, [`${f.reviewErrors} Fehler in der Schaltungsprüfung klären`], { tool: 'design_review', why: 'Schaltungsfehler vor dem Verlegen beheben' })
   done.push('Schaltungsprüfung ohne Fehler (Pinbelegungen trotzdem mit dem Datenblatt abgleichen)')
   if (f.unplaced || f.overlaps) return at(6, [...(f.unplaced ? [`${f.unplaced} Bauteile liegen neben der Platine`] : []), ...(f.overlaps ? [`${f.overlaps} Kollisionen`] : [])], f.tracks ? { tool: 'place_parts', why: 'einzelne Teile setzen; auto_place entfernt alle Leiterbahnen' } : { tool: 'auto_place', why: 'erst anordnen, dann verlegen' }, PLACE_RULES)
