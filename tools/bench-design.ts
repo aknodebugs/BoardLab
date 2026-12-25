@@ -35,7 +35,7 @@ export const WISHES: Record<string, string> = {
 /** Kennzahl → [Richtung (1 = mehr ist besser), erlaubte Verschlechterung absolut]. Ohne Eintrag wird nur angezeigt. */
 export const WATCH: Record<string, [1 | -1, number]> = {
   open: [-1, 0], errors: [-1, 0], score: [1, 3], padDiag: [-1, 5], between: [-1, 3], under: [-1, 3], detour90: [-1, 0.15], bends: [-1, 0.5], vias: [-1, 0.2],
-  railOhm: [-1, 15], railThin: [-1, 8], pairCoupling: [1, 0.1], decap: [-1, 1], cohesion: [-1, 1], looseEnds: [-1, 0]
+  railOhm: [-1, 15], railThin: [-1, 8], pairRun: [1, 0.1], underPower: [-1, 2], decap: [-1, 1], cohesion: [-1, 1], flyback: [-1, 2], powerIn: [-1, 4], empty: [-1, 5], conLabels: [1, 1], looseEnds: [-1, 0], uncovered: [-1, 0]
 }
 export type Result = Record<string, number | null>
 
@@ -44,6 +44,7 @@ export function measure(b: Board): Result {
   return {
     open: checkLayout(b).airwires.length, errors: runDrc(b).violations.filter(v => v.severity === 'error' && v.kind !== 'open').length, score: q.score, ...Object.fromEntries(q.parts.map(x => ['note_' + x.key, x.score])),
     padDiag: n(r.padDiag.value), between: n(r.between.value), under: n(r.under.value), detour90: n(r.detour90.value), bends: n(r.bends.value), vias: n(r.vias.value), railOhm: n(r.railOhm.value), railThin: n(r.railThin.value), pairCoupling: n(r.pairCoupling.value), looseEnds: n(r.looseEnds.value),
+    pairRun: n(r.pairRun.value), underPower: n(r.underPower.value), flyback: n(p.flyback.value), powerIn: n(p.powerIn.value), empty: n(p.empty.value), conLabels: n(p.conLabels.value),
     decap: n(p.decap.value), cohesion: n(p.cohesion.value), parts: b.footprints.length, area: Math.round((b.bbox.maxX - b.bbox.minX) * (b.bbox.maxY - b.bbox.minY))
   }
 }
@@ -53,13 +54,17 @@ export function buildWish(text: string): Session {
   if (plan.blocking?.length) for (const q of plan.open_questions ?? []) if (q.options?.length) answers[q.field] = q.options[0]
   s.buildDesign({ text, approval: 'decide', ...(Object.keys(answers).length ? { answers } : {}) }); return s
 }
+/** Was vom Wunsch nicht gebaut wurde – eine gute Note für die falsche Platine ist nichts wert */
+export const uncovered = (s: Session): string[] => (s.releaseCheck({}) as { task: { open?: string[] } }).task.open ?? []
+export const measureWish = (s: Session): Result => ({ ...measure(s.board!), uncovered: uncovered(s).length })
 export interface Change { key: string; was: number | null; now: number | null; worse: boolean }
 /** Vergleich mit dem gespeicherten Stand; gemessen → nicht mehr messbar zählt als schlechter */
 export function compare(was: Result, now: Result): Change[] {
   const out: Change[] = []
   for (const [key, [dir, tol]] of Object.entries(WATCH)) {
     const a = was[key] ?? null, b = now[key] ?? null; if (a === b) continue
-    if (a === null || b === null) { out.push({ key, was: a, now: b, worse: b === null }); continue }
+    if (a === null) continue   // neu messbar: nichts zu vergleichen
+    if (b === null) { out.push({ key, was: a, now: b, worse: true }); continue }
     const d = (b - a) * dir; if (Math.abs(d) > tol + 1e-9) out.push({ key, was: a, now: b, worse: d < 0 })
   }
   return out
@@ -71,12 +76,12 @@ async function main() {
   const a = process.argv.slice(2), opt = (n: string) => { const i = a.indexOf(n); return i < 0 ? undefined : a.splice(i, 2)[1] }
   const dir = opt('--bilder'), jobs = Math.max(1, +(opt('--prozesse') ?? 4)), one = opt('--einzeln'), save = a.includes('--speichern')
   if (one) {
-    const t = Date.now(), s = buildWish(WISHES[one]), sec = (Date.now() - t) / 1000, m = measure(s.board!)
+    const t = Date.now(), s = buildWish(WISHES[one]), sec = (Date.now() - t) / 1000, m = measureWish(s), missing = uncovered(s)
     if (dir) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, one + '.png'), s.critiqueBoard({ size: 1300 }).png); writeFileSync(join(dir, one + '.json'), JSON.stringify(s.board, (_, v: unknown) => v instanceof Uint8Array ? undefined : v)) }
-    process.stdout.write('\n@@' + JSON.stringify({ m, sec })); return
+    process.stdout.write('\n@@' + JSON.stringify({ m, sec, missing })); return
   }
   const want = a.filter(x => !x.startsWith('--')), bad = want.filter(x => !WISHES[x]); if (bad.length) throw new Error(`Unbekannt: ${bad.join(', ')}. Es gibt: ${Object.keys(WISHES).join(', ')}`)
-  const queue = want.length ? [...want] : Object.keys(WISHES), names = [...queue], got: Record<string, { m: Result; sec: number }> = {}, failed: string[] = []
+  const queue = want.length ? [...want] : Object.keys(WISHES), names = [...queue], got: Record<string, { m: Result; sec: number; missing: string[] }> = {}, failed: string[] = []
   const work = async () => {
     for (let k = queue.shift(); k; k = queue.shift()) await new Promise<void>(done => {
       const c = spawn(process.execPath, ['--import', 'tsx', fileURLToPath(import.meta.url), '--einzeln', k!, ...(dir ? ['--bilder', resolve(dir)] : [])], { stdio: ['ignore', 'pipe', 'pipe'] }); let o = '', e = ''
@@ -86,11 +91,12 @@ async function main() {
   }
   await Promise.all(Array.from({ length: jobs }, work))
   const old = stored(); let worse = failed.length
-  const col = ['score', 'open', 'errors', 'padDiag', 'between', 'under', 'detour90', 'vias', 'railOhm', 'pairCoupling', 'decap', 'cohesion']
+  const col = ['score', 'open', 'errors', 'padDiag', 'between', 'under', 'detour90', 'vias', 'railOhm', 'pairRun', 'flyback', 'powerIn', 'empty', 'uncovered']
   console.log(['Wunsch'.padEnd(12), ...col.map(c => c.slice(0, 9).padStart(9)), '      s'].join(' '))
   for (const k of names) {
     const g = got[k]; if (!g) continue
     console.log([k.padEnd(12), ...col.map(c => String(g.m[c] ?? '–').padStart(9)), g.sec.toFixed(1).padStart(7)].join(' '))
+    if (g.missing.length) console.log(`             NICHT GEBAUT: ${g.missing.join(', ')}`)
     if (!old[k]) { console.log('             kein gespeicherter Stand'); continue }
     for (const c of compare(old[k], g.m)) { if (c.worse) worse++; console.log(`             ${c.worse ? 'SCHLECHTER' : 'besser'}: ${c.key} ${c.was ?? '–'} → ${c.now ?? '–'}`) }
   }

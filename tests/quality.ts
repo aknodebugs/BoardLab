@@ -1,7 +1,7 @@
 // Kennzahlen der Verlegung und Anordnung an selbst gebauten Platinen mit bekanntem Ergebnis:  npx tsx tests/quality.ts
 import { placeMetrics } from '../src/core/quality/placeMetrics'
-import { routeMetrics, type RouteMetrics } from '../src/core/quality/routeMetrics'
-import { pairsOf } from '../src/core/quality/common'
+import { pairRun, routeMetrics, type RouteMetrics } from '../src/core/quality/routeMetrics'
+import { isSlowPair, isUsb2Pair, pairsOf } from '../src/core/quality/common'
 import { importBoard } from '../src/core/importBoard'
 import { demoKicadPcb } from '../src/core/demo'
 import { Mini } from './fixtures/miniBoard'
@@ -68,13 +68,26 @@ console.log('Anordnung')
   ok(b.empty.value! > 20 && b.holes.value === 0 && b.labels.ok === false, `leere Fläche ${b.empty.value} %, keine Löcher, kein Text`)
   const x = new Mini(); two(x, 'A', 5, 5, 25, 25, 1); two(x, 'B', 25, 5, 5, 25, 3); ok(placeMetrics(x.board).crossings.value === 0.5, 'zwei gekreuzte Luftlinien: 0,5 je Verbindung')
 }
+console.log('Strompfad, Beschriftung, Paare nach Länge')
+{
+  const relay = (dy: number, lab = false) => { const m = new Mini(60, 40); m.part('Q1', { x: 30, y: 20 }, [{ n: '1', x: -1, y: 1, net: 'GATE' }, { n: '2', x: 1, y: 1, net: 'GND' }, { n: '3', x: 0, y: -1, net: 'LAST' }]).two('D1', 30, 17 - dy, 'LAST', '+24V', { value: 'SS54' }).part('J1', { x: 50, y: 20 }, [{ n: '1', x: 0, y: 0, net: 'LAST' }, { n: '2', x: 0, y: 5, net: '+24V' }, { n: '3', x: 0, y: 10, net: 'GND' }], { lib: 'Connector:Klemme', body: [8, 14], thru: 1.2 }); if (lab) m.board.texts.push({ text: '24V', at: { x: 50, y: 11 }, layer: 'F.SilkS', size: 1, thickness: 0.15, rot: 0, justify: 'center' } as never); return placeMetrics({ ...m.board }) }
+  ok(relay(0).flyback.ok === true && relay(10).flyback.ok === false && relay(10).flyback.worst[0].refs.join() === 'D1,Q1', `Freilaufdiode: ${relay(0).flyback.value} mm gut, ${relay(10).flyback.value} mm gemeldet`)
+  ok(relay(0).powerIn.ok === false && /J1.*24V/.test(relay(0).powerIn.worst[0].text), `Versorgungsstecker weit weg: ${relay(0).powerIn.worst[0]?.text}`)
+  ok(relay(0).conLabels.value === 0 && relay(0, true).conLabels.value === 100, 'Stecker ohne und mit Text im Druck')
+  const reg = new Mini(); reg.part('U1', { x: 20, y: 20 }, [{ n: '1', x: -2.3, y: 3, net: 'GND' }, { n: '2', x: 0, y: 3, net: 'V' }, { n: '3', x: 2.3, y: 3, net: 'W' }, { n: '4', x: 0, y: -3, net: 'V' }]); two(reg, 'S', 5, 20, 35, 20, 2); reg.track('S', [[5, 20], [35, 20]]); const up = routeMetrics(reg.board)
+  ok(near(up.underPower.value, 4.6, 0.3) && up.underPower.ok === false && up.underPower.worst[0].refs.join() === 'U1', `Bahn quer unter dem Regler: ${up.underPower.worst[0]?.text}`)
+  const run = (len: number, coupled: number, p = 'USB_DP') => pairRun({ p, lenP: len, lenN: len, coupled })
+  ok(run(12, 0.16) > 0.5 && run(12, 0.16) < 0.8 && run(5, 0) > 0.9 && run(60, 0.8) === 1, 'USB kurz und halb gekoppelt: mittel; sehr kurz oder lang und gekoppelt: gut')
+  ok(run(23, 0) === 0 && run(28.7, 0.06) < 0.05 && run(56, 0.03) === 0, 'über 20 mm getrenntes USB-Paar: schlecht')
+  ok(run(12, 0.1, 'HDMI_D0_P') < 0.2 && isSlowPair('RS485_A') && !isSlowPair('USB_DP') && isUsb2Pair('MCU/USB_D+') && !isUsb2Pair('USBSS_TX1_P') && !isUsb2Pair('HDMI_D0_P'), 'schnellere Paare zählen weiter nach Anteil, RS-485 ist wie CAN langsam')
+}
 console.log('Beispielplatine')
 {
   const b = importBoard('demo.kicad_pcb', new TextEncoder().encode(demoKicadPcb(false))); let t = performance.now(); const r = routeMetrics(b); const a = performance.now() - t; t = performance.now(); placeMetrics(b); const p = performance.now() - t
   ok(a < 300 && p < 300, `${b.footprints.length} Teile: Verlegung ${a.toFixed(0)} ms, Anordnung ${p.toFixed(0)} ms`)
   ok(routeMetrics(b) === r, 'dieselbe Platine wird nur einmal gerechnet')
   const all = Object.values(r).filter(x => x && typeof x === 'object' && 'worst' in x) as RouteMetrics['detour'][]
-  ok(all.every(m => m.worst.every(s => Number.isFinite(s.at.x) && s.text.length > 5)) && all.length === 20, `${all.length} Kennzahlen, jede Stelle mit Ort und Text`)
+  ok(all.every(m => m.worst.every(s => Number.isFinite(s.at.x) && s.text.length > 5)) && all.length === 22, `${all.length} Kennzahlen, jede Stelle mit Ort und Text`)
 }
 if (failed) { console.log(`${failed} Prüfung(en) fehlgeschlagen`); process.exit(1) }
 console.log('Alles in Ordnung')
