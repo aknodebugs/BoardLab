@@ -62,7 +62,7 @@ const SLACK = 0.9
  * überholen können, sonst streiten dieselben Netze endlos um dieselbe Stelle (an dichten Platinen ermittelt) */
 const HIST = 5, PRESS = 6
 /** Gewicht der Restweg-Schätzung: über 1 sucht zielstrebiger und nimmt dafür einen etwas teureren Weg in Kauf */
-const AIM = 1.4, AIM_POLISH = 1.15
+const AIM = 1.4, AIM_POLISH = 1.35
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4
 
 interface Seg { l: number; a: number; b: number; wide: boolean }
@@ -72,7 +72,7 @@ interface Term { pads: boolean; cells: { l: number; c: number; at?: Vec2 }[] }
 interface Net extends NegNet { id: number; kn: Klass; kw: Klass | null; kt: Klass; kv: Klass; terms: Term[]; pads: { at: Vec2; size: Vec2; rot: number; layers: number[]; round: boolean }[]; conns: Conn[]; open: number; axisNets: boolean }
 
 /** Zielstrebigkeit beim Versuch, lange Schrägen und Vias zu sparen */
-const AIM_ACROSS = 1.25
+const AIM_ACROSS = 1.35
 /** Anteil der weichen Aufpreise, solange es eng zugeht, und Anteil der Netze mit Konflikt nach der ersten Runde, ab dem es als eng gilt */
 const EASE = 0.35
 const CROWD = 0.4
@@ -581,7 +581,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
   // lange Schrägen quer über die Platine und Lagenwechsel: noch ein Versuch mit höherem Preis dafür, behalten nur, was insgesamt besser ist
   const longDiag = (s: Seg) => { const n = Math.abs(s.a % nx - s.b % nx), m = Math.abs(Math.floor(s.a / nx) - Math.floor(s.b / nx)); return n && n === m && n * R2 * P > 10 ? n * R2 * P : 0 }
   const total1 = (t: Net) => { let c = 0; for (const cn of t.conns) { c += cn.vias.length * COST.via * (t.viaFactor ?? 1); for (const s of cn.segs) { let k = 0, q = 0; eachCell(s, i => { k++; q += soft[s.l * N + i] }); const dg = s.a % nx !== s.b % nx && Math.floor(s.a / nx) !== Math.floor(s.b / nx); c += (Math.max(0, k - 1) + q) * P * (dg ? R2 : 1) + COST.bend + longDiag(s) * COST.across } } return c }
-  const lim = Math.min(total, work + total * 0.12); aim = AIM_ACROSS
+  const lim = Math.min(total, work + total * 0.25); aim = AIM_ACROSS
   const slant = (t: Net) => t.conns.reduce((m, cn) => m + cn.segs.reduce((q, x) => q + longDiag(x), 0), 0)
   if ((o.polish ?? 3) > 0) for (const t of [...order].sort((p, q) => slant(q) - slant(p))) {
     if (halted || work > lim || t.plane || t.open) continue

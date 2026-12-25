@@ -63,6 +63,9 @@ export function thinTracks(board: Board, need: (net: number) => number, rules: D
     const w = stripWidth(board, t, limit); if (w < limit - (w > t.w + 1e-6 ? AREA_TOL : 1e-6)) thin.set(t, w)
   }
   if (!thin.size) return []
-  const amps = netCurrents(board, rules), heat = pinchHeat(board, thin, n => amps.get(n)?.current, new Set([...necks].map(i => board.tracks[i]).filter(t => stripWidth(board, t, need(t.net)) < need(t.net) - 1e-6)))
+  const amps = netCurrents(board, rules), I = (n: number) => amps.get(n)?.current, slim = new Map([...necks].map(i => board.tracks[i]).map(t => [t, stripWidth(board, t, need(t.net))] as const).filter(([t, w]) => w < need(t.net) - 1e-6))
+  const heat = pinchHeat(board, thin, I, new Set(slim.keys()))
+  // liegt zwischen der Engstelle und dem breiten Kupfer noch ein Hals am Pad, wird er mitgerechnet
+  if ([...thin.keys()].some(t => !heat.has(t))) for (const [t, h] of pinchHeat(board, new Map([...thin, ...slim]), I, new Set())) if (thin.has(t) && !heat.has(t)) heat.set(t, h)
   return [...thin].map(([t, w]) => { const h = heat.get(t); return { t, w, limit: need(t.net), heat: h, short: !!h && h.dT <= PINCH_DT && t.w >= rules.trackWidth - 1e-6 } })
 }
