@@ -745,7 +745,10 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       for (let i = 1; i < pts.length; i++) { const s = segPoly(pts[i - 1], pts[i], k.poly); if (s.d < r.d) r = s }
       if (r.d < t.w / 2 - EPS) out.push({ kind: 'keepout', severity: 'error', text: `Leiterbahn ${netName(t.net)} im Sperrbereich${where}`, at: r.p, layer: t.layer })
     }
-    if (isBanned(k, 'pour')) for (const z of board.zones) if (onL(z.layer) && z.filled && z.pour !== undefined && fillInside(z, k.poly) > 0.001) out.push({ kind: 'keepout', severity: 'error', text: `Kupferfläche ${netName(z.net)} im Sperrbereich${where} – Flächen neu füllen`, at: k.poly[0], layer: z.layer })
+    // Ohne Vorgabe kann es eine eingelesene Füllung sein oder gezeichnetes Kupfer (Antenne), das dort liegen darf: nachfragen. Teardrops gehören zur Bahn.
+    if (isBanned(k, 'pour')) for (const z of board.zones) if (onL(z.layer) && z.filled && !z.tear && fillInside(z, k.poly) > 0.001) out.push(z.pour !== undefined
+      ? { kind: 'keepout', severity: 'error', text: `Kupferfläche ${netName(z.net)} im Sperrbereich${where} – Flächen neu füllen`, at: k.poly[0], layer: z.layer }
+      : { kind: 'keepout', severity: 'warn', text: `Kupferform ${netName(z.net)} liegt im Sperrbereich für Flächen${where}. Gezeichnetes Kupfer (z. B. eine Antenne) darf dort liegen, eine Kupferfläche nicht – neu füllen lässt sie sich ohne Vorgabe nicht, also in der Quelldatei prüfen.`, at: k.poly[0], layer: z.layer })
     if (isBanned(k, 'part')) {
       const side = k.layer === '*' ? null : k.layer === 'F.Cu' ? 'top' : k.layer === 'B.Cu' ? 'bottom' : ''
       // Kleines Feld um ein Befestigungsloch (Platz für den Schraubenkopf): Es hält Bauteile vom Loch fern, nicht das Loch selbst
@@ -819,7 +822,7 @@ export function neckSegments(board: Board, minW: number, classW: (t: Board['trac
         done.push(at)
         for (const n of mine) {
           const a = same(n.t.a, at); if (!a && !same(n.t.b, at)) continue
-          const d = Math.hypot(n.t.b.x - n.t.a.x, n.t.b.y - n.t.a.y)
+          const q = n.t.m ? arcPoints(n.t.a, n.t.m, n.t.b, 0.05) : [n.t.a, n.t.b], d = q.slice(1).reduce((s, p, i) => s + Math.hypot(p.x - q[i].x, p.y - q[i].y), 0)
           if (len + d > lim) continue
           out.add(n.i); open.push({ at: a ? n.t.b : n.t.a, len: len + d })
         }

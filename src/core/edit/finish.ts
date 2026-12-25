@@ -94,12 +94,12 @@ export function addTeardrops(board: Board, o: TeardropOptions = defaultTeardrops
   })
   const bad = new Set<number>()
   // Kante, unbeschichtete Bohrungen und Sperrbereiche
-  const npth = b.footprints.flatMap(f => f.pads.filter(p => p.type === 'np_thru' && p.drill).map(drillAxis)), keep = (b.pourCutouts ?? []).filter(k => isBanned(k, 'track') && k.poly.length >= 3)
+  const npth = b.footprints.flatMap(f => f.pads.filter(p => p.type === 'np_thru' && p.drill).map(p => ({ ...drillAxis(p), own: p.clearance ?? 0 }))), keep = (b.pourCutouts ?? []).filter(k => isBanned(k, 'track') && k.poly.length >= 3)
   cand.forEach((z, i) => {
     const poly = z.polys[0], bx = boxOf(poly, 0.5 + rules.edge)
     const near = (l: Vec2[]) => boxesMeet(bx, boxOf(l))
     if (b.outline.some((l, k) => near(l) && polyLoopDist(poly, l, k > 0) < rules.edge - 1e-6)
-      || npth.some(h => polySegDist(poly, h.a, h.b) - h.r < Math.max(clrOf(z.net), fab.npthToTrack) - 1e-6)
+      || npth.some(h => polySegDist(poly, h.a, h.b) - h.r < Math.max(clrOf(z.net), fab.npthToTrack, h.own) - 1e-6)
       || keep.some(k => (k.layer === '*' || k.layer === z.layer) && near(k.poly) && polyLoopDist(poly, k.poly, true) < 1e-6)) bad.add(i)
   })
   // Fremdes Kupfer: gegossene Flächen zählen nicht mit, sie werden danach neu gefüllt. Zuerst fallen die Übergänge weg, die
@@ -147,7 +147,11 @@ export function stitchVias(board: Board, o: StitchOptions): { board: Board; adde
   if (own.size < 2) return { board: b, added: 0, reason: 'Das Netz braucht Kupferflächen auf mindestens zwei Lagen – erst die Flächen anlegen und füllen.' }
   const inZone = (z: Zone, p: Vec2, margin: number) => z.polys.some((poly, i) => pointInPoly(p.x, p.y, poly) && distToLoop(p, poly) >= margin && !(z.holes?.[i] ?? []).some(h => pointInPoly(p.x, p.y, h) || distToLoop(p, h) < margin))
   const keep = (b.pourCutouts ?? []).filter(k => isBanned(k, 'via') && k.poly.length >= 3)
-  const pads = b.footprints.flatMap(f => f.pads.map(p => ({ p, own: p.net === o.net && p.type !== 'np_thru', poly: padOutline(p), r: Math.hypot(p.size.x, p.size.y) / 2 })))
+  const pads = b.footprints.flatMap(f => f.pads.map(p => ({ p, own: p.net === o.net && p.type !== 'np_thru', poly: padOutline(p) })).map(x => {
+    // Reichweite um die Pad-Mitte: Kupfer und Bohrung (versetzt oder als Langloch auch über das Pad hinaus)
+    const h = x.p.drill ? drillAxis(x.p) : undefined, far = Math.max(0, ...x.poly.map(q => len(q, x.p.at)), ...(h ? [len(h.a, x.p.at) + h.r, len(h.b, x.p.at) + h.r] : []))
+    return { ...x, far, need: x.own ? 0.15 : Math.max(pairClearance(nr, x.p.net, o.net, rules.clearance), x.p.clearance ?? 0, x.p.type === 'np_thru' ? fab.npthToTrack : 0) }
+  }))
   const bb = b.bbox, edge = Math.max(rules.edge, 0.3), spots: Via[] = []
   let row = 0
   for (let y = bb.minY + o.pitch / 2; y < bb.maxY; y += o.pitch, row++) {
@@ -159,9 +163,8 @@ export function stitchVias(board: Board, o: StitchOptions): { board: Board; adde
       for (const zs of own.values()) if (zs.some(z => inZone(z, p, R + 0.05))) layers++
       if (layers < 2) continue
       let okay = true
-      for (const { p: pad, own: mine, poly, r } of pads) {
-        const d = len(p, pad.at); if (d > r + R + 1.5 + (pad.clearance ?? 0)) continue
-        const need = mine ? 0.15 : Math.max(pairClearance(nr, pad.net, o.net, rules.clearance), pad.clearance ?? 0, pad.type === 'np_thru' ? fab.npthToTrack : 0)
+      for (const { p: pad, poly, far, need } of pads) {
+        if (len(p, pad.at) > far + R + Math.max(need, 0.3)) continue
         if (pointInPoly(p.x, p.y, poly) || distToLoop(p, poly) < R + need) { okay = false; break }
         if (pad.drill) { const h = drillAxis(pad); if (distToSegment(p, h.a, h.b) < Math.max(o.drill / 2 + h.r + 0.3, pad.type === 'np_thru' ? R + h.r + need : 0)) { okay = false; break } }
       }

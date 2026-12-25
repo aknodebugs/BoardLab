@@ -10,7 +10,7 @@
 // steht „unknown" mit dem Grund da. Der Spannungsabfall geht nur mit einer angegebenen Grenze ins Urteil ein, eine Norm dafür gibt
 // es bei Leiterplatten nicht.
 import { isPin, type Board, type Track, type Vec2 } from '../model'
-import { distToSegment, pointInPoly } from '../geom'
+import { arcPoints, distToSegment, pointInPoly } from '../geom'
 import { stageFlow, type StageFlow } from '../design/spreadPaths'
 import { pathText, type PowerPath } from '../design/powerStage'
 import { netRules, rulesOf, skewLimit, viaPlatingOf, type DesignRules, type DiffPair } from '../rules'
@@ -180,7 +180,7 @@ export function netElectrics(board: Board, o: ElectricsOptions = {}): Electrics 
   const covered = new Map<number, boolean>()
   const overPlane = (i: number) => {
     let c = covered.get(i)
-    if (c === undefined) { const t = board.tracks[i], P = [0.1, 0.3, 0.5, 0.7, 0.9].map(u => t.m ? t.m : { x: t.a.x + (t.b.x - t.a.x) * u, y: t.a.y + (t.b.y - t.a.y) * u }); covered.set(i, c = P.filter(p => inFill(p, l => l !== t.layer)).length >= 3) }
+    if (c === undefined) { const t = board.tracks[i], arc = t.m && arcPoints(t.a, t.m, t.b, 0.2), P = [0.1, 0.3, 0.5, 0.7, 0.9].map(u => arc ? arc[Math.round(u * (arc.length - 1))] : { x: t.a.x + (t.b.x - t.a.x) * u, y: t.a.y + (t.b.y - t.a.y) * u }); covered.set(i, c = P.filter(p => inFill(p, l => l !== t.layer)).length >= 3) }
     return c
   }
   /** Erwärmung einer Bahn in K beim Strom I: Norm, außen ohne Fläche darunter der größere Wert aus Norm und Messung */
@@ -247,7 +247,8 @@ export function netElectrics(board: Board, o: ElectricsOptions = {}): Electrics 
         const heat = trackHeat(board, F, o.coupled!), warm = tempIn(o.coupled!.thermal), cold = o.coupled!.partsOnly && tempIn(o.coupled!.partsOnly), air = o.coupled!.thermal.ambientEff
         const grow = (k: number, lo?: number, hi?: number, at?: Vec2, tC?: number) => { if (!r.rise || (hi ?? k) > (r.rise.hi ?? r.rise.k)) r.rise = { k, from: 'Strom & Wärme', bound: false, lo, hi, at: at!, temp: tC } }
         for (const h of heat) { const x = h.riseBoard > 0 ? h.riseAmps / h.riseBoard : 0; grow(h.riseAmps, h.basis.lo !== undefined ? h.basis.lo * x : undefined, h.basis.hi !== undefined ? Math.max(h.riseAmps * 1.4, h.riseAmps + (h.basis.hi - h.riseBoard)) : undefined, mid(board.tracks[h.i]), h.temp) }
-        for (const l of res.layers) { const p = res.maxJAt, tC = warm(l.layer, p.x, p.y); if (Number.isFinite(tC)) { const k = Math.max(0, tC - (cold ? cold(l.layer, p.x, p.y) : air)); grow(k, undefined, k * 1.4, p, tC) } }
+        // die dichteste Stelle liegt auf einer bestimmten Lage; die übrigen deckt temps ab
+        for (const l of res.layers) if (l.layer === res.maxJLayer) { const p = res.maxJAt, tC = warm(l.layer, p.x, p.y); if (Number.isFinite(tC)) { const k = Math.max(0, tC - (cold ? cold(l.layer, p.x, p.y) : air)); grow(k, undefined, k * 1.4, p, tC) } }
         for (const c of o.coupled!.temps) if (c.net === res.net) grow(c.amps, undefined, c.amps * 1.4, r.rise?.at ?? res.maxJAt, c.max)
         const q = r.rise
         if (q && q.k > dT) say.fail.push({ t: `Der Strom erwärmt das Kupfer um rund ${de(q.k, 0)} K (erlaubt ${de(dT, 0)} K).`, at: q.at })
@@ -497,8 +498,14 @@ function besideOf(board: Board, s: Section, max: number, quiet: (net: number) =>
 interface Section { layer: string; w: number; gap: number; len: number; at: Vec2; pts: Vec2[]; /** je Punkt: Richtung quer zur Bahn, vom Partner weg */ away: Vec2[] }
 /** Abschnitte, in denen zwei Netze parallel auf derselben Lage laufen, nach Bahnbreite und freiem Abstand zusammengefasst (längster zuerst). */
 function coupledRun(board: Board, p: number, n: number): { sections: Section[]; total: number } {
-  const P = board.tracks.filter(t => t.net === p && !t.m), N = board.tracks.filter(t => t.net === n && !t.m), out = new Map<string, Section & { l1: number }>()
-  const total = Math.max(1e-9, board.tracks.filter(t => t.net === p).reduce((s, t) => s + Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y), 0))
+  // Bögen in Sehnen von höchstens 0,02 rad: So gelten zwei Sehnen gleichlaufender Bögen noch als parallel
+  const segs = (net: number): Pick<Track, 'a' | 'b' | 'w' | 'layer'>[] => board.tracks.filter(t => t.net === net).flatMap(t => {
+    if (!t.m) return [t]
+    const { a, m, b } = t, A = Math.hypot(b.x - m.x, b.y - m.y), B = Math.hypot(b.x - a.x, b.y - a.y), C = Math.hypot(m.x - a.x, m.y - a.y), F = Math.abs((m.x - a.x) * (b.y - a.y) - (m.y - a.y) * (b.x - a.x))
+    const q = arcPoints(a, m, b, F > 1e-9 ? 0.02 * (A * (B || C) * C) / (2 * F) : 1); return q.slice(1).map((e, i) => ({ a: q[i], b: e, w: t.w, layer: t.layer }))
+  })
+  const P = segs(p), N = segs(n), out = new Map<string, Section & { l1: number }>()
+  const total = Math.max(1e-9, P.reduce((s, t) => s + Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y), 0))
   for (const a of P) {
     const L = Math.hypot(a.b.x - a.a.x, a.b.y - a.a.y); if (L < 1e-6) continue
     const ux = (a.b.x - a.a.x) / L, uy = (a.b.y - a.a.y) / L

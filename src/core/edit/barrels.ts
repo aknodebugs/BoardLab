@@ -2,8 +2,9 @@
 // angeschlossen ist, den Kupferring weg – übrig bleibt die Hülse in der Bohrung. Fremdes Kupfer darf dann näher heran.
 // `bare` (Via und Pad) nennt diese Lagen. Kommt später eigenes Kupfer an die Hülse, muss der Ring zurück: ohne ihn wäre
 // der Anschluss nur die 18 µm dünne Hülsenwand.
-import { viaOn, type Board, type Pad, type Via, type Vec2 } from '../model'
-import { arcPoints, distToSegment, drillAxis, pointInPoly } from '../geom'
+import { isBanned, viaOn, type Board, type Pad, type Via, type Vec2 } from '../model'
+import { arcPoints, distToLoop, drillAxis, pointInPoly } from '../geom'
+import { segSeg } from './copper'
 
 /** Hat das Via auf dieser Lage einen Kupferring? */
 export const viaRing = (v: Via, layer: string, b: Pick<Board, 'copperLayers'>) => !v.bare?.includes(layer) && viaOn(v, layer, b)
@@ -20,15 +21,17 @@ function contact(board: Board) {
     for (const p of poly) { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y }
     put(zones, key(z.layer, z.net), { poly, holes: z.holes?.[i] ?? [], box: [x0, y0, x1, y1] })
   })
+  const noPour = (board.pourCutouts ?? []).filter(c => c.poly.length >= 3 && isBanned(c, 'pour'))
   const pours = (board.pours ?? []).map((p, i) => ({ ...p, i })).sort((a, b) => b.priority - a.priority || a.i - b.i)
   /** pad: Bohrung gehört zu diesem Pad (fehlt = Via) */
   return (layer: string, net: number, a: Vec2, b: Vec2, r: number, pad?: Pad): boolean => {
     const k = key(layer, net), m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
     // Vorgabe einer Fläche des eigenen Netzes, in der die Bohrung liegt: beim Füllen wird sie angebunden – ein Via immer,
-    // ein Pad nur, wenn weder die Fläche noch das Pad selbst das ausschließt
+    // ein Pad nur, wenn weder die Fläche noch das Pad selbst das ausschließt. Liegt sie ganz in einer Aussparung, kommt dort kein Kupfer hin
+    const out = noPour.some(c => (c.layer === '*' || c.layer === layer) && [a, b].every(p => pointInPoly(p.x, p.y, c.poly) && distToLoop(p, c.poly) >= r))
     const top = pours.find(p => p.layer === layer && pointInPoly(m.x, m.y, p.outline))
-    if (top && top.net === net && (!pad || (pad.join?.how ?? top.connect) !== 'none')) return true
-    if (tracks.get(k)?.some(t => Math.min(distToSegment(t.a, a, b), distToSegment(t.b, a, b), distToSegment(m, t.a, t.b)) <= t.r + r)) return true
+    if (top && !out && top.net === net && (!pad || (pad.join?.how ?? top.connect) !== 'none')) return true
+    if (tracks.get(k)?.some(t => segSeg(t.a, t.b, a, b).d <= t.r + r)) return true
     return !!zones.get(k)?.some(z => [m, a, b].some(p => p.x >= z.box[0] && p.x <= z.box[2] && p.y >= z.box[1] && p.y <= z.box[3] && pointInPoly(p.x, p.y, z.poly) && !z.holes.some(h => pointInPoly(p.x, p.y, h))))
   }
 }
