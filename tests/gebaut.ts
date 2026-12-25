@@ -96,6 +96,7 @@ const WISHES: [string, Record<string, number | boolean>][] = [
   ['ESP32 mit 3 Relais, davon eins als Reserve, 24 V', { load: 3 }],
   ['ESP32 24V 4 Relais, ohne LED, ohne Taster', { load: 4, led: 0, button: 0 }],
   ['Kleine Drohne mit ESP32-S3, 4 Motoren, 1S LiPo', { motor: 4, imu: true }],
+  ['ESP32-S3 Steuerung an 24 V mit 4 Lastausgängen je 2 A für Relais', { load: 4, relay: 0 }],
   ['24-V-Relaisplatine mit CAN, 4 Relais auf der Platine', { relay: 4, load: 4, can: true, led: 0 }],
   ['ESP32 mit 2 potentialfreien Relais auf der Platine, 12 V, Kontakte bis 5 A', { relay: 2, load: 2 }],
   ['Ich brauche eine Steuerung für mein Garagentor', { relay: 1, load: 1, input: 2, button: 1 }],

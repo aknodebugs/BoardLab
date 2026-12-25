@@ -4,6 +4,7 @@
 // (25.12.2026): Richtwerte, keine Norm. Hohe Noten heißen: Was hier gemessen wird, ist gut – nicht, dass es ein Mensch nicht besser könnte. Was nicht messbar ist, fällt aus der Rechnung und steht in `notJudged`.
 import type { Board, Vec2 } from '../model'
 import { analyzeEmc, type EmcResult } from '../emc/analyze'
+import { isolatedNets } from '../design/isolation'
 import { netInfo, r2, type Metric, type Spot } from './common'
 import { placeMetrics, type PlaceMetrics } from './placeMetrics'
 import { routeMetrics, type RouteMetrics } from './routeMetrics'
@@ -41,15 +42,17 @@ export function layoutQuality(board: Board, o: QualityInput = {}): LayoutQuality
   const route = o.route ?? routeMetrics(board), place = o.place ?? placeMetrics(board), notJudged: string[] = [], findings: QualityFinding[] = []
   let emc = o.emc
   if (emc === undefined) try { emc = board.tracks.length > 0 && board.tracks.length <= EMC_MAX_TRACKS ? analyzeEmc(board) : null } catch { emc = null }
-  const has = !!emc && emc.totalLength > 0, near = netInfo(board).rails.size > 0
+  // Getrennte Seiten (Relaiskontakte, Optokoppler-Eingänge) dürfen keine Massefläche unter sich haben: Ihr Rückstrom läuft in der Leitung daneben, nicht in der Masse
+  const apart = new Set(isolatedNets(board)), tied = emc ? emc.nets.filter(n => !apart.has(n.net)) : [], total = (k: 'length' | 'unref' | 'loopArea' | 'loopIdeal') => tied.reduce((s, n) => s + n[k], 0)
+  const has = !!emc && emc.totalLength > 0 && total('length') > 0, near = netInfo(board).rails.size > 0
   const plain = (label: string, unit: string, value: number | null, worst: Spot[] = []): Metric => ({ label, unit, value: value === null ? null : r2(value, 2), target: {}, ok: null, n: 1, worst })
   // je Schiene eines Bausteins: bis 2 mm voll, ab 8 mm nichts (DECAP_MAX_MM = 6 mm Weg im Kupfer); ohne Kondensator nichts
   const dn = place.decaps.length + place.decapNone.worst.length
   const M: Record<string, Metric> = {
     ...(route as unknown as Record<string, Metric>), ...(place as unknown as Record<string, Metric>),
     decapScore: plain('Kondensatoren nah am Pin', '', dn ? place.decaps.reduce((s, d) => s + ramp(d.gap, 2, 8), 0) / dn : null, [...place.decapNone.worst, ...place.decap.worst.filter(s => s.value > 2.5)]),
-    unref: plain('Bahn ohne Bezugsfläche', '%', has ? 100 * emc!.unrefLength / emc!.totalLength : null, has ? [...emc!.nets].filter(n => n.unref > 3).sort((a, b) => b.unref - a.unref).slice(0, 5).map(n => ({ at: spotOf(board, n.net), refs: [], net: n.name.replace(/^\//, ''), value: n.unref, text: `${n.name.replace(/^\//, '')}: ${Math.round(n.unref)} mm ohne Massefläche darunter` })) : []),
-    loopRatio: plain('Stromschleifen gegen den Bestwert', '×', has && emc!.loopIdeal > 1 ? Math.min(99, emc!.loopArea / emc!.loopIdeal) : null, has ? [...emc!.nets].filter(n => n.loopArea > n.loopIdeal * 3 && n.loopArea > 20).sort((a, b) => b.loopArea - a.loopArea).slice(0, 5).map(n => ({ at: spotOf(board, n.net), refs: [], net: n.name.replace(/^\//, ''), value: n.loopArea, text: `${n.name.replace(/^\//, '')}: Stromschleife ${Math.round(n.loopArea)} mm²` })) : [])
+    unref: plain('Bahn ohne Bezugsfläche', '%', has ? 100 * total('unref') / total('length') : null, has ? tied.filter(n => n.unref > 3).sort((a, b) => b.unref - a.unref).slice(0, 5).map(n => ({ at: spotOf(board, n.net), refs: [], net: n.name.replace(/^\//, ''), value: n.unref, text: `${n.name.replace(/^\//, '')}: ${Math.round(n.unref)} mm ohne Massefläche darunter` })) : []),
+    loopRatio: plain('Stromschleifen gegen den Bestwert', '×', has && total('loopIdeal') > 1 ? Math.min(99, total('loopArea') / total('loopIdeal')) : null, has ? tied.filter(n => n.loopArea > n.loopIdeal * 3 && n.loopArea > 20).sort((a, b) => b.loopArea - a.loopArea).slice(0, 5).map(n => ({ at: spotOf(board, n.net), refs: [], net: n.name.replace(/^\//, ''), value: n.loopArea, text: `${n.name.replace(/^\//, '')}: Stromschleife ${Math.round(n.loopArea)} mm²` })) : [])
   }
   const parts = PARTS.map((p): QualityPart => {
     const ms = p.rules.map(r => ({ r, x: M[r.m] })).filter(({ x }) => x?.value !== null && x?.value !== undefined).map(({ r, x }) => ({ r, x, s: ramp(x.value!, r.good, r.bad) })), W = ms.reduce((s, m) => s + m.r.w, 0)
