@@ -7,6 +7,7 @@ import { availableControllers, availableText, controllerById, controllerFromValu
 import { REV_PARALLEL, revpolMaxAmps } from './entry'
 import { DRV8871 } from './modules'
 import { F_PWM, highSideDesign, highSideMaxAmps, lowsideFet, NFETS } from './loads'
+import { countOrder } from './countOrder'
 import { SCREWS } from '../edit/mountingHoles'
 import { holesInText, type HoleWish } from './layout/holes'
 
@@ -260,6 +261,8 @@ function countAll(t: string, key: string): CountHit[] {
   const re = new RegExp(`(?:^|[^\\w.,])${NUM}${NOT_UNIT}\\s*(?:x\\s*|-?kanal-?\\s*|-?fach-?\\s*|er[\\s-]+)?(?:st(?:ü|ue)ck\\s+|stk\\.?\\s+)?${VOLT_ADJ}${ONE_WORD}(?:dc-?|status-?)?(${key})`, 'gi')
   const out: CountHit[] = []
   for (const m of t.matchAll(re)) {
+    // „je 5 A LED-Streifen": das „a" ist Ampere, nicht das englische „a"
+    if (m[1] === 'a' && /\d\s*-?\s*$/.test(t.slice(0, m.index! + 1))) continue
     const n = toNum(m[1])
     if (n > 0 && n <= COUNT_READ) out.push({ n, word: !/^\d+$/.test(m[1]), at: m.index! + (m[0].startsWith(m[1]) ? 0 : 1), end: m.index! + m[0].length, key: m[2] })
   }
@@ -608,7 +611,7 @@ const LFP_TEXT = 'LiFePO4-Zelle: Der Laderegler im Baukasten lädt bis 4,2 V (Li
 export function parseRequirements(text: string): { req: Requirements; known: string[] } {
   // Tippfehler in Fachwörtern vorab geradeziehen; der Satz des Nutzers bleibt als summary unverändert
   // Pufferbatterie der Uhr gleich lang ausblenden (die Stellen in raw und t müssen zueinander passen, siehe CAN)
-  const typed = fixTypos(text.trim()).text, raw = plainUnits(typed), t = raw.toLowerCase().replace(BACKUP_CELL, m => ' '.repeat(m.length))
+  const typed = fixTypos(text.trim()).text, raw = plainUnits(countOrder(typed)), t = raw.toLowerCase().replace(BACKUP_CELL, m => ' '.repeat(m.length))
   const r = defaultRequirements(text.trim())
   const known = new Set<string>()
   const f = new Set<Feature>()
@@ -660,7 +663,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // Lasten: Relais, Ventile, LED-Streifen … – alles, was ein Lastschalter gegen Masse schaltet
   // Jedes Stichwort mit Wortanfang: sonst träfe „loads" in „uploads", „last" in „Palast", „fan" in „infant"
   // Zusammensetzungen sind erlaubt, wo das Wort eindeutig ist („Dosierpumpe", „Gehäuselüfter", „Schützspule", „Ankerlicht")
-  const LOAD_KEY = '(?:\\b(?:relais|relay|lastausg[aä]ng\\w*|lastschalter|last(en)?\\b|loads?\\b|valves?\\b|solenoids?\\b|fans?\\b|pumps?\\b|led[- ]?strips?\\b|heaters?\\b|lamps?\\b)|[a-zäöüß]*(?:ventil\\w*|l[üu]fter\\w*|pumpen?\\b|spulen?\\b|schütz\\w*|schuetz\\w*|summer\\b|strahler\\b|leuchten?\\b|heiz\\w*|lampen?\\b|sirenen?\\b|hupen?\\b|buzzer\\b|licht(?:er)?\\b|t[üu]r[öo]ffner\\w*)|led[- ]?(?:streifen|leisten?|b[äa]nder|band)\\b|leuchtstreifen)'
+  const LOAD_KEY = '(?:[a-zäöüß]*relais|\\b(?:relay|lastausg[aä]ng\\w*|lastschalter|last(en)?\\b|loads?\\b|valves?\\b|solenoids?\\b|fans?\\b|pumps?\\b|led[- ]?strips?\\b|heaters?\\b|lamps?\\b)|[a-zäöüß]*(?:ventil\\w*|l[üu]fter\\w*|pumpen?\\b|spulen?\\b|schütz\\w*|schuetz\\w*|summer\\b|strahler\\b|leuchten?\\b|heiz\\w*|lampen?\\b|sirenen?\\b|hupen?\\b|blitzlampen?\\b|(?:ver)?nebler\\b|elektromagnete?n?\\b|magneten?\\b|buzzer\\b|licht(?:er)?\\b|t[üu]r[öo]ffner\\w*)|led[- ]?(?:streifen|leisten?|b[äa]nder|band)\\b|leuchtstreifen)'
   // „Lauflicht", „Blinklicht" sind Anzeigen aus LEDs, keine geschaltete Last („Licht schalten", „Rücklicht" bleiben Lasten)
   // „Tageslicht", „Pflicht", „geschützt", „die LEDs sollen leuchten" sind ebenfalls keine Last
   // Ein adressierbarer Streifen hängt an der Datenleitung, nicht an einem Schalter
@@ -673,7 +676,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // auch ohne Relais oder Lampe im Text – analoge Ausgänge (fehlen im Baukasten) und „5-V-Ausgang" (Schiene) nicht
   const OUT_KEY = '(?:last|schalt|leistungs|power-?|pwm-?)?ausg[aä]ng\\w*|\\boutputs\\b'
   const noAnalog = (s: string) => s.replace(new RegExp(ANALOG_KEY, 'g'), m => ' '.repeat(m.length))
-  const outLoad = present(noAnalog(tl), '(?:schalt|leistungs)ausg[aä]ng\\w*') || (!!countBefore(noAnalog(tcl), OUT_KEY) && present(noAnalog(tl), OUT_KEY))
+  const outLoad = present(noAnalog(tl), '(?:schalt|leistungs)ausg[aä]ng\\w*|schalt-?aktor\\w*|relaisaktor\\w*') || (!!countBefore(noAnalog(tcl), OUT_KEY) && present(noAnalog(tl), OUT_KEY))
   // „8 Kanäle, 24 V, je Kanal 500 mA": Kanäle mit Strom sind Lastausgänge
   const ampChannels = !!countBefore(noAnalog(tcl), 'kan[aä]le?n?\\b') && /(?:je|pro|per)\s+(?:kanal|channel)[^,;.]{0,20}?\d\s*m?a(?![a-zäöüß])|\d\s*m?a\s+(?:je|pro|per)\s+(?:kanal|channel)/.test(tl)
   const relayOnly = /relais|relay/.test(t) && !/ventil|valve|pump|l[üu]fter|fan|heiz|heater|streifen|strip|solenoid/.test(t)
@@ -701,7 +704,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     // „Relais 1 bis 4", „Ausgänge 1-8"
     const span = /(?:relais|relays|ausgäng\w*|kanäle|outputs|channels)\s+1\s*(?:bis|-|–|to)\s*(\d{1,2})(?![\d.,]|\s*(?:v|a|ma|w)(?![a-zäöüß]))/.exec(tl)
     if (!n && span) { r.counts.load = Number(span[1]); known.add('counts.load') }
-    const extra = hits.length ? [...tl.matchAll(new RegExp(LOAD_KEY, 'g'))].filter(m => !generic(m[0]) && !(coilOf && ownCoil(m)) && !hits.some(h => m.index! < h.end && m.index! + m[0].length > h.at)
+    const extra = hits.length ? [...tl.matchAll(new RegExp(LOAD_KEY, 'g'))].filter(m => !generic(m[0]) && !(coilOf && ownCoil(m)) && !/(?:^|\s)für\s+(?:(?:den|die|das|ein|eine|einen)\s+)?$/.test(tl.slice(Math.max(0, m.index! - 12), m.index)) && !hits.some(h => m.index! < h.end && m.index! + m[0].length > h.at)
       && (/(?:^|[^\wäöüß])(?:und|sowie|and|plus)\s+$/.test(tl.slice(Math.max(0, m.index! - 8), m.index)) && hits.some(h => h.end <= m.index! && m.index! - h.end < 16) || hits.some(h => h.at >= m.index! && /^[a-zäöüß]*\s+(?:und|sowie|and|plus)\s+$/.test(tl.slice(m.index! + m[0].length, h.at))))) : []
     if (extra.length) { r.counts.load += extra.length; known.delete('counts.load') }
     if (extra.length || how.unsure || (!n && new RegExp(SOME + LOAD_KEY).test(tcl))) { known.delete('counts.load'); known.add('ask:counts.load') }
@@ -709,8 +712,10 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     if (relayOnly) { r.loadCurrent = 0.2; known.add('loadCurrent') }
   }
   // Status-LEDs: ohne LED-Streifen und ohne Betriebs-LED (die ist die Ergänzung pwrled, keine Status-LED am GPIO)
-  const noLed = (s: string) => s.replace(/led[- ]?(streifen|strips?|leisten?|b[äa]nder|band|strahler|dimmer\w*|str[aä]ng\w*|treiber\w*|beleuchtung\w*)/g, '').replace(PWRLED_RE, ' ')
-  const leds = noLed(t), ledsC = noLed(tc)
+  const noLed = (s: string) => s.replace(/led[- ]?(streifen|strips?|leisten?|b[äa]nder|band|strahler|lampen?|leuchten?|spots?|birnen?|dimmer\w*|str[aä]ng\w*|treiber\w*|beleuchtung\w*)/g, '').replace(PWRLED_RE, ' ')
+  // „WS2812 mit 30 LEDs": Das sind die LEDs des Streifens, keine Status-LEDs
+  const pixLess = (s: string) => pixels ? s.replace(/\d+\s*(?:x\s*)?(?:rgbw?[- ]?)?leds?(?![a-zäöüß])/, m => ' '.repeat(m.length)) : s
+  const leds = pixLess(noLed(t)), ledsC = pixLess(noLed(tc))
   // Lauflicht/Blinklicht ohne das Wort „LED": trotzdem ein LED-Wunsch – die Anzahl steht dann nicht fest und wird nachgefragt
   const show = present(t, SHOW_LIGHT)
   if (present(leds, '\\bleds?\\b|\\bled-|leuchtdiode|status-?anzeige') || show) {
@@ -971,6 +976,11 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // Strom der Schiene: „auf 5 V, 3 A", „5-V-Ausgang mit 2 A" – nicht der Strom einer Last oder des Netzteils
   const rail = /(?:auf\s+|ausgang\w*\s+(?:von\s+|mit\s+)?|liefert\s+|geregelte?\w*\s+)(?:5|3[.,]3)\s*-?\s*v(?:olt)?[\s,/(]*(?:mit|bei|bis(?:\s+zu)?|und|max\.?)?\s*(\d+(?:[.,]\d+)?)\s*(m?)a(?![a-zäöüß])|(?:^|[^\d.,])(?:5|3[.,]3)\s*-?\s*v(?:olt)?[\s-]*(?:ausgang|schiene|regler|versorgung)\w*[\s,(]*(?:mit|bei|für|bis(?:\s+zu)?)?\s*(\d+(?:[.,]\d+)?)\s*(m?)a(?![a-zäöüß])/.exec(t)
   if (rail && r.rails.some(v => v === 5 || v === 3.3)) { r.railCurrent = r2(num(rail[1] ?? rail[3]) / ((rail[2] ?? rail[4]) ? 1000 : 1)); known.add('railCurrent') }
+  // „5-V-Regler von 12 V, 1 A": Hängt sonst nichts an der Platine, ist ein einzelner Strom der des Ausgangs
+  if (regulator && !known.has('railCurrent') && !f.has('load') && !f.has('motor')) {
+    const amps = [...t.matchAll(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s*-?\s*(m?)a(?:mp\w*)?(?![a-zäöüß])/g)].filter(m => !/(?:netzteil|eingang\w*|versorgung\w*|sicherung\w*|ladestrom)[^,;.]{0,12}$/.test(t.slice(Math.max(0, m.index! - 24), m.index)))
+    if (amps.length === 1) { r.railCurrent = r2(num(amps[0][1]) / (amps[0][2] ? 1000 : 1)); known.add('railCurrent') }
+  }
   const toControl = [...f].some(k => k === 'wifi' || NEEDS_MCU.includes(k)) || [...x].some(k => MCU_EXTRAS.includes(k))
   if (regulator) known.add('regulator')
   for (const v of railsNamed) known.add('rail:' + v)
@@ -1421,7 +1431,7 @@ export function checkRequirements(req: Requirements): RequirementIssue[] {
   const withCap = (ok: (id: string) => boolean) => availableControllers().filter(c => ok(c.id)).map(c => c.short).join(', ') || 'keiner'
   if (f.has('usb-serial') && req.mcu === DEFAULT_MCU) note('Der ESP32-S3 hat USB eingebaut (Programmieren und serielle Ausgabe) – ein USB-Seriell-Wandler ist dafür nicht nötig.')
   else if (f.has('usb-serial') && spec && (spec.prog === 'usb' || spec.prog === 'module')) note(`${mc}: USB ist ${spec.prog === 'usb' ? 'im Chip eingebaut' : 'auf dem Modul vorhanden'} (Programmieren und serielle Ausgabe) – ein USB-Seriell-Wandler ist dafür nicht nötig.`)
-  else if (f.has('usb-serial') && spec) note(`USB-Seriell nicht eingesetzt: Der ${mc} hat kein USB, und der USB-Seriell-Baustein (CH340C an 5 V) arbeitet mit 5-V-Pegeln, die der ${mc} nicht verträgt. Programmiert wird über ${spec.prog === 'uart' ? 'eine Stiftleiste mit einem externen USB-Seriell-Adapter (3,3-V-Pegel)' : 'den ISP-Stecker'}.`)
+  else if (f.has('usb-serial') && spec?.prog === 'isp' && f.has('rs485')) note(`USB-Seriell nicht eingesetzt: Der ${mc} hat nur eine serielle Schnittstelle, und die braucht hier RS-485. Programmiert wird über den ISP-Stecker.`)
   if (f.has('wifi') && req.mcu === 'none') block('WLAN/Bluetooth braucht einen Mikrocontroller.')
   if (f.has('wifi') && spec && !ctl?.radio) block(`WLAN/Bluetooth: Der ${mc} hat keinen Funk. Controller mit Funk im Baukasten: ${withCap(id => !!controllerById(id)?.radio)}.`)
   else if (f.has('wifi') && spec && /bluetooth|\bble\b/i.test(req.summary) && !/bluetooth/i.test(ctl?.radio ?? '')) block(`Bluetooth: Der ${mc} hat nur ${ctl?.radio}. Controller mit Bluetooth im Baukasten: ${withCap(id => /bluetooth/i.test(controllerById(id)?.radio ?? ''))}.`)

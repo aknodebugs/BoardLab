@@ -7,6 +7,7 @@ import { checkRequirements, LIMITS, LOAD_SWITCH, type Requirements } from './req
 import { COOL_CM2, DT_MAX, F_PWM, flybackDiode, loadCapBlock, loadCapFor, pfetRth, GATE_DRIVER, highSideDesign, highsideBlock, loadKind, lowsideBlock, lowsideFet, NFETS, PFET, PFET60, RDS_HOT, terminalFor, TERMINAL_SHARE, TERMINALS } from './loads'
 import { BUCK_HV, BUCK_VMAX, buckHvBlock, revpolBlock, revpolDesign, type RevDesign } from './entry'
 import { batFetFor, BAT_FETS, BAT_MAX_A, batteryGuardBlock, batteryPlugBlock, bme280Block, brushedBlock, buckBoostBlock, BUCKBOOST_A, chargerBlock, DRV8871, GUARD_A, imuBlock, JST_PH_MAX, ledStripBlock, motorDriver, motorHvBlock, oledBlock, PIXEL_MA, qwiicBlock, sdBlock } from './modules'
+import { usbSerial33 } from './usbSerial'
 import { supplyTree, type SupplyTree } from './supply'
 import { ipc2221Width } from '../checks'
 import { availableControllers, controllerById, type Controller, type PinCap } from './controllers'
@@ -232,6 +233,8 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   const moduleMcu = spec?.supply === 'module'
   /** USB im Chip: Buchse auf der Platine dient auch zum Programmieren */
   const usbMcu = spec?.prog === 'usb'
+  /** gewünschter USB-Seriell-Wandler für einen Controller ohne USB; der ATmega hat nur eine serielle Schnittstelle, die darf RS-485 nicht schon brauchen */
+  const bridge = !!spec && f.has('usb-serial') && (spec.prog === 'uart' || spec.prog === 'isp' && !f.has('rs485'))
   const add = (block: CircuitBlock, why: string, rename: Record<string, string> = {}) => blocks.push({ block, rename, why })
   let motorOnIn = 0, pixelIn = 0, motorOnCell = 0
   let cellDec: Decision | undefined
@@ -258,7 +261,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     usbData = true
     decisions.push({
       topic: 'Versorgung', choice: 'USB-C-Buchse (VBUS 5 V) mit 5,1-kΩ-Widerständen an CC1/CC2 und ESD-Schutz USBLC6-2SC6',
-      why: 'Ein USB-C-Netzteil schaltet VBUS erst ein, wenn es an CC1/CC2 je 5,1 kΩ nach Masse sieht. Ohne Power Delivery liefert es je nach Kennung 0,5–3 A bei 5 V – für Logik, LEDs und Sensoren reichlich.' + (!mcu || usbMcu ? ' Dieselbe Buchse dient zum Programmieren.' : ` Die Buchse versorgt nur: Der ${MC} hat kein USB, die Datenleitungen enden am ESD-Schutz.`),
+      why: 'Ein USB-C-Netzteil schaltet VBUS erst ein, wenn es an CC1/CC2 je 5,1 kΩ nach Masse sieht. Ohne Power Delivery liefert es je nach Kennung 0,5–3 A bei 5 V – für Logik, LEDs und Sensoren reichlich.' + (!mcu || usbMcu || bridge ? ' Dieselbe Buchse dient zum Programmieren.' : ` Die Buchse versorgt nur: Der ${MC} hat kein USB, die Datenleitungen enden am ESD-Schutz.`),
       alternatives: ['Schraubklemme mit Netzteil 12/24 V, wenn Lasten oder Motoren mehr Leistung brauchen', 'Li-Ion-Zelle mit Laderegler für mobilen Betrieb'],
       risks: ['PC-Anschlüsse liefern oft nur 0,5 A – den Gesamtstrom dagegen prüfen.', 'VBUS kann beim Einstecken kurz überschwingen; nichts Empfindliches direkt an VBUS hängen.']
     })
@@ -281,6 +284,10 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       risks: x.has('protect') && pickTvs(vMax) ? [] : [...(x.has('protect') ? [] : ['Keine Sicherung vorgesehen – bei Fremdversorgung eine Feinsicherung oder PTC in VIN_RAW ergänzen.'])]
     }
     decisions.push(supplyDec)
+    if (bridge) {
+      add(blk('usbc'), `Nur Programmier- und Datenanschluss über den USB-Seriell-Wandler; VBUS versorgt die Schaltung nicht (keine Rückspeisung in den PC)`)
+      usbData = true
+    }
     if (usbMcu) {
       add(blk('usbc'), `Nur Programmier- und Datenanschluss des ${MC}; VBUS versorgt die Schaltung nicht (keine Rückspeisung in den PC)`)
       usbData = true
@@ -294,7 +301,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   } else {
     // hinter dem Lastpfad des Laders: 4,4 V am USB, sonst die Zelle
     IN = 'VSYS_BAT'; inMin = LIMITS.cell[0]; inMax = 4.5
-    add(blk('usbc'), 'Ladeeingang 5 V' + (mcu && !usbMcu ? '' : mcu ? ' und Programmieranschluss' : ''))
+    add(blk('usbc'), 'Ladeeingang 5 V' + (mcu && !usbMcu && !bridge ? '' : mcu ? ' und Programmieranschluss' : ''))
     usbData = true
   }
   // Laderegler: bei Akkubetrieb Pflicht, sonst auf Wunsch (Zelle als Pufferspeicher)
@@ -429,14 +436,24 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       alternatives: [`Andere Controller mit Baustein im Baukasten: ${availableControllers().filter(c => c.id !== req.mcu).map(c => c.short).join(', ')}.`],
       risks: [...spec!.risks]
     })
-    if (spec!.prog === 'uart') {
-      // kein USB im Chip: Stiftleiste für einen USB-Seriell-Adapter mit 3,3-V-Pegel (der CH340C-Baustein arbeitet an 5 V
-      // mit 5-V-Pegeln und passt deshalb nicht direkt an das Modul)
+    if (bridge) {
+      const auto = spec!.prog === 'uart'
+      add(usbSerial33(auto), `USB-Seriell-Wandler zwischen Buchse und ${MC}`)
+      if (!auto) signals.push({ signal: 'MCU_TX', why: 'serielle Ausgabe → RXD des Wandlers', need: 'tx' }, { signal: 'MCU_RX', why: 'TXD des Wandlers → serieller Eingang', need: 'rx' })
+      decisions.push({
+        topic: 'USB-Seriell', choice: `CH340C an 3,3 V${auto ? ', Reset und BOOT schalten zwei Transistoren über DTR/RTS' : ''}`,
+        why: `Der ${MC} hat kein USB. Der Wandler läuft an 3,3 V (V3 an VCC), damit passen die Pegel ohne Wandler dazwischen.${auto ? ' Flashen geht ohne Tastendruck.' : ''}`,
+        alternatives: ['Stiftleiste für einen externen Adapter – spart den Baustein', 'CP2102N, wenn der Treiber des CH340 nicht erwünscht ist'],
+        risks: [auto ? 'Reset und BOOT liegen auch an den Tastern: Beim Flashen keinen Taster halten.' : 'Laden über USB braucht einen Bootloader im Controller; den ersten über den ISP-Stecker brennen.', 'Der PC braucht den Treiber für den CH340 (bei aktuellen Systemen meist vorhanden).']
+      })
+    }
+    if (spec!.prog === 'uart' && !bridge) {
+      // kein USB im Chip und kein Wandler gewünscht: Stiftleiste für einen USB-Seriell-Adapter mit 3,3-V-Pegel
       add(connectorBlock('j_prog', 'Programmieranschluss', 'header', ['GND', 'MCU_TX', 'MCU_RX', 'MCU_RST', 'MCU_BOOT'], ['Pin 1 = Masse, 2 = TX des Moduls (an RX des Adapters), 3 = RX des Moduls (an TX des Adapters), 4 = Reset, 5 = BOOT.', 'Nur Adapter mit 3,3-V-Pegel anschließen; die Platine wird nicht aus dem Adapter versorgt.']), `Programmieren des ${MC} über UART0 mit einem USB-Seriell-Adapter`)
       decisions.push({
         topic: 'Programmieranschluss', choice: 'Stiftleiste 5-polig (GND, TX, RX, Reset, BOOT) für einen USB-Seriell-Adapter mit 3,3-V-Pegel',
         why: `Der ${MC} hat kein USB; geflasht wird über UART0. Zum Programmieren BOOT halten und RESET kurz drücken – oder der Adapter schaltet Reset und BOOT selbst (beide liegen auf der Leiste).`,
-        alternatives: ['USB-Seriell-Wandler auf der Platine (braucht 3,3-V-Pegel – der CH340C-Baustein des Baukastens arbeitet an 5 V und ist dafür nicht eingesetzt)', 'Firmware nach dem ersten Flashen über WLAN aktualisieren (OTA)'],
+        alternatives: ['USB-Seriell-Wandler CH340C auf der Platine (im Wunsch nennen: „mit USB-Seriell-Wandler")', 'Firmware nach dem ersten Flashen über WLAN aktualisieren (OTA)'],
         risks: ['TX und RX nicht vertauschen: TX des Moduls gehört an RX des Adapters.', 'Adapter mit 5-V-Pegel zerstören das Modul.']
       })
     } else if (spec!.prog === 'module') decisions.push({
@@ -449,14 +466,14 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       why: `Der ${MC} wird über SPI programmiert (ISP); darüber lassen sich auch die Fuses und ein Bootloader setzen.`,
       alternatives: ['Bootloader einmal über ISP brennen, danach seriell über PD0/PD1 laden (solange diese Pins frei sind)'], risks: ['Programmiergerät auf 3,3 V stellen.']
     })
-    if (f.has('usb-serial')) decisions.push(usbMcu || moduleMcu ? {
+    if (f.has('usb-serial') && !bridge) decisions.push(usbMcu || moduleMcu ? {
       topic: 'USB-Seriell', choice: usbMcu ? `Kein CH340 – Programmieren und serielle Ausgabe über das eingebaute USB-Serial/JTAG des ${MC}` : `Kein CH340 – die USB-Buchse des ${MC} ist zugleich serielle Schnittstelle`,
       why: `Der ${MC} meldet sich am PC selbst als serielle Schnittstelle (CDC) und kann darüber geflasht werden; ein zweiter Chip brächte nur Kosten und Fläche.`,
       alternatives: usbMcu ? ['CH340C an UART0, wenn die Firmware die USB-Pins anders nutzt oder ein automatischer Reset ohne Treiberwechsel nötig ist'] : [],
       risks: [usbMcu ? 'Hängt die Firmware oder ist USB umkonfiguriert, hilft nur der BOOT-Taster (BOOT halten, RESET drücken).' : 'Hängt die Firmware, hilft BOOTSEL beim Einstecken.']
     } : {
       topic: 'USB-Seriell', choice: 'Kein USB-Seriell-Wandler auf der Platine – nicht eingesetzt',
-      why: `Der ${MC} hat kein USB, und der USB-Seriell-Baustein des Baukastens (CH340C an 5 V) arbeitet mit 5-V-Pegeln, die der ${MC} an 3,3 V nicht verträgt. ${spec!.prog === 'uart' ? 'Programmiert und mitgelesen wird über die Stiftleiste mit einem externen 3,3-V-Adapter.' : 'Programmiert wird über den ISP-Stecker.'}`,
+      why: `Der ${MC} hat nur eine serielle Schnittstelle, und die braucht hier RS-485. Programmiert wird über den ISP-Stecker.`,
       alternatives: ['Externer USB-Seriell-Adapter mit 3,3-V-Pegel', ...availableControllers().filter(c => c.usb).length ? [`Controller mit eingebautem USB: ${availableControllers().filter(c => c.usb).map(c => c.short).join(', ')}`] : []],
       risks: ['Der Wunsch „USB-Seriell auf der Platine“ ist damit nicht erfüllt.']
     })
