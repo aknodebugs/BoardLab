@@ -5,7 +5,7 @@ import { refillZones } from '../src/core/edit/pour'
 import { routeAll, type RouteAllOptions } from '../src/core/edit/routeAll'
 import { Clearance } from '../src/core/edit/route/clear'
 import { negotiate } from '../src/core/edit/route/negotiate'
-import { addPairRules } from '../src/core/edit/route/pair'
+import { addPairRules, offsetInner, routePairs } from '../src/core/edit/route/pair'
 import { reroute, unroute } from '../src/core/edit/route/reroute'
 import { stitchGround } from '../src/core/edit/route/stitch'
 import { dropBad, pruneLoose } from '../src/core/edit/route/tidy'
@@ -79,13 +79,27 @@ console.log('Paar: Breite und Spalt aus dem Aufbau, gekoppelt verlegt')
   ok((q.pairCoupling.value ?? 0) > 0.7 && r.board.vias.length === 0, `gekoppelt auf ${Math.round((q.pairCoupling.value ?? 0) * 100)} % der Länge, ohne Via`)
 }
 
+{
+  // ESD-Baustein mit Masse zwischen den Datenpins: hinein an der einen Reihe, heraus an der anderen
+  const m = new Mini(44, 30), six = (n: string, x: number, y: number, net: string): PadSpec => ({ n, x, y, w: 0.6, h: 1.1, net })
+  m.part('J1', { x: 6, y: 20 }, [{ n: '1', x: 0, y: -0.25, w: 1, h: 0.3, net: 'USB_DP' }, { n: '2', x: 0, y: 0.25, w: 1, h: 0.3, net: 'USB_DM' }, { n: '3', x: 0, y: 2, w: 1, h: 0.3, net: 'GND' }])
+    .part('U1', { x: 18, y: 15 }, [six('1', -0.95, 1.15, 'USB_DP'), six('2', 0, 1.15, 'GND'), six('3', 0.95, 1.15, 'USB_DM'), six('4', 0.95, -1.15, 'USB_DM'), six('5', 0, -1.15, '5V'), six('6', -0.95, -1.15, 'USB_DP')])
+    .part('U2', { x: 36, y: 8 }, [{ n: '1', x: 0, y: -0.64, w: 1.5, h: 0.6, net: 'USB_DM' }, { n: '2', x: 0, y: 0.64, w: 1.5, h: 0.6, net: 'USB_DP' }, { n: '3', x: 0, y: 3, w: 1.5, h: 0.6, net: 'GND' }])
+  const b = addPairRules(m.board).board, r = routePairs(b, { nets: [m.net('USB_DP'), m.net('USB_DM')], via: VIA })
+  ok(r.legs.length === 2 && r.legs.every(l => l.ok) && !errors(r.board).length && on45(r.board), `über den ESD-Baustein: ${r.legs.map(l => l.from + ' → ' + l.to + (l.ok ? '' : ' ' + l.why)).join(', ')}`)
+}
+
 console.log('Bausteine')
 {
+  const oi = offsetInner([{ x: 0, y: 0 }, { x: 5, y: 5 }, { x: 5.1, y: 5 }, { x: 8, y: 2.1 }], -0.2)
+  ok(oi.length === 3 && oi.every((p, i) => i === 0 || p.x > oi[i - 1].x), 'Paar innen um einen kurzen Knick: kein Überschlag')
   const m = new Mini(20, 20); m.track('A', [[2, 5], [18, 5]]).track('B', [[2, 5.5], [18, 5.5]])
   const c = new Clearance(m.board), A = m.net('A'), a = { x: 2, y: 8 }, b = { x: 18, y: 8 }
   ok(c.free('F.Cu', a, b, 0.2, A) && !c.free('F.Cu', { x: 2, y: 5.3 }, { x: 18, y: 5.3 }, 0.2, m.net('C')), 'genauer Abstand: freie Bahn frei, zu nahe Bahn gesperrt')
   const bad: Track = { layer: 'F.Cu', a: { x: 5, y: 4 }, b: { x: 5, y: 7 }, w: 0.2, net: m.net('C') }, d = dropBad({ ...m.board, tracks: [...m.board.tracks, bad] }, new Set([bad]), new Set<Via>())
   ok(d.nets.length === 1 && d.board.tracks.length === 2, 'kreuzende neue Bahn wird entfernt statt als Kurzschluss stehen zu bleiben')
+  const k: Board = { ...new Mini(20, 20).board, pourCutouts: [{ layer: '*', poly: [{ x: 4, y: 4 }, { x: 8, y: 4 }, { x: 8, y: 8 }, { x: 4, y: 8 }], bans: ['via'] }] as Board['pourCutouts'] }, kc = new Clearance(k)
+  ok(!kc.viaFree({ x: 6, y: 6 }, 0.6, 0.3, 1) && !kc.viaFree({ x: 8.2, y: 6 }, 0.6, 0.3, 1) && kc.viaFree({ x: 10, y: 6 }, 0.6, 0.3, 1) && kc.free('F.Cu', { x: 2, y: 6 }, { x: 10, y: 6 }, 0.2, 1), 'Sperrfläche nur für Vias: Via abgewiesen, Bahn frei')
   const l = new Mini(20, 20); l.part('U1', { x: 2, y: 5 }, [{ n: '1', x: 0, y: 0, net: 'A' }]).part('U2', { x: 12, y: 5 }, [{ n: '1', x: 0, y: 0, net: 'A' }]).track('A', [[2, 5], [12, 5]]).track('A', [[7, 5], [7, 9], [9, 11]])
   const p = pruneLoose(l.board); ok(routeMetrics(p).looseEnds.value === 0 && open(p) === 0 && p.tracks.every(t => t.a.y === 5 && t.b.y === 5), 'loser Abzweig entfernt, Verbindung bleibt')
   ok(stitchGround(l.board, VIA) === l.board, 'ohne Masseflächen wird nichts genäht')

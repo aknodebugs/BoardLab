@@ -10,7 +10,7 @@ import { widthFor, pairZ } from '../../calc/impedance'
 import { netRules, rulesOf, type DiffPair } from '../../rules'
 import { netLeaf } from '../../netNames'
 import { pairsOf } from '../../quality/common'
-import { offsetPolyline, simplify } from '../routeTools'
+import { simplify } from '../routeTools'
 import { Clearance } from './clear'
 import { negotiate } from './negotiate'
 
@@ -18,9 +18,8 @@ const r4 = (v: number) => Math.round(v * 1e4) / 1e4
 const D = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y)
 const add = (a: Vec2, u: Vec2, k: number): Vec2 => ({ x: a.x + u.x * k, y: a.y + u.y * k })
 const dot = (a: Vec2, b: Vec2) => a.x * b.x + a.y * b.y
-/** links von u (wie offsetPolyline: y zeigt nach unten) */
-const left = (u: Vec2): Vec2 => offsetDir(u)
-const offsetDir = (u: Vec2): Vec2 => { const q = offsetPolyline([{ x: 0, y: 0 }, { x: u.x * 10, y: u.y * 10 }], 1); return { x: Math.round(q[0].x * 1e6) / 1e6, y: Math.round(q[0].y * 1e6) / 1e6 } }
+/** Seite, zu der offsetInner bei positivem Maß versetzt */
+const left = (u: Vec2): Vec2 => ({ x: -u.y, y: u.x })
 
 // ---------- Regeln ----------
 
@@ -100,6 +99,20 @@ function snap(pts: Vec2[], f: Vec2, e: Vec2): Vec2[] {
   const x = meet(f, e, pts[1], unit(pts[1], pts[2])); return x ? [f, x, ...pts.slice(2)] : pts
 }
 
+/** Linienzug seitlich versetzen; Stücke, die auf der Innenseite kürzer als der Versatz sind und sich dabei umdrehen, entfallen */
+export function offsetInner(pts: Vec2[], off: number): Vec2[] {
+  let seg = pts.slice(1).map((b, i) => ({ a: pts[i], u: unit(pts[i], b) })).map(({ a, u }) => ({ p: add(a, { x: -u.y, y: u.x }, off), u }))
+  const end = (q: Vec2, u: Vec2) => add(q, { x: -u.y, y: u.x }, off)
+  for (;;) {
+    const out = [end(pts[0], seg[0].u)]
+    for (let i = 1; i < seg.length; i++) out.push(meet(seg[i - 1].p, seg[i - 1].u, seg[i].p, seg[i].u) ?? seg[i].p)
+    out.push(end(pts[pts.length - 1], seg[seg.length - 1].u))
+    const k = seg.findIndex((s, i) => i > 0 && i < seg.length - 1 && dot({ x: out[i + 1].x - out[i].x, y: out[i + 1].y - out[i].y }, s.u) < 0)
+    if (k < 0) return out
+    seg = seg.filter((_, i) => i !== k)
+  }
+}
+
 /** Alle Paare der Regeln verlegen, deren Netze noch keine Bahn haben. Was nicht als Paar geht, bleibt für den Router offen. */
 export function routePairs(board: Board, o: { nets: number[]; via: { d: number; drill: number }; shouldStop?: () => boolean }): { board: Board; legs: PairLeg[] } {
   const rules = rulesOf(board), legs: PairLeg[] = []
@@ -143,14 +156,14 @@ export function routePairs(board: Board, o: { nets: number[]; via: { d: number; 
       if (a.layer !== q.layer) { leg.why = 'verschiedene Seiten'; return }
       const twisted = a.pLeft === q.pLeft, back = twisted ? 1.2 : 0, lead = 0.25
       const F = front(a), G = front(q, back), M = b.nets.length, probe: Board = { ...b, nets: [...b.nets, '__paar'] }
-      const r = negotiate(probe, { nets: [{ net: M, w: W, wn: W, via: o.via, narrow: 0, viaFactor: 60, ends: [{ at: add(F, a.e, lead), layer: a.layer }, { at: add(G, q.e, lead), layer: a.layer }] }], ms: 4000, polish: 0, shouldStop: o.shouldStop })
+      const r = negotiate(probe, { nets: [{ net: M, w: W, wn: W, via: o.via, narrow: 0, viaFactor: 60, ends: [{ at: add(F, a.e, lead), layer: a.layer, dir: a.e }, { at: add(G, q.e, lead), layer: a.layer, dir: q.e }] }], ms: 4000, polish: 0, shouldStop: o.shouldStop })
       const ts = r.board.tracks.slice(b.tracks.length)
       if (!ts.length || r.board.vias.length > b.vias.length || ts.some(t => t.layer !== a.layer)) { leg.why = 'kein durchgehender Platz für beide Bahnen'; return }
       let c = [ts[0].a, ...ts.map(t => t.b)]
       c = snap(simplify(c), F, a.e); c = snap([...c].reverse(), G, q.e).reverse(); c = simplify(c.map(v => ({ x: r4(v.x), y: r4(v.y) })))
       const cl = new Clearance(b), res: Track[] = []
       for (const [net, padA, padQ, side] of [[P, a.p, q.p, a.pLeft ? 1 : -1], [N, a.n, q.n, a.pLeft ? -1 : 1]] as const) {
-        const line = offsetPolyline(c, side * h)
+        const line = offsetInner(c, side * h)
         // vom Pad gerade heraus, dann unter 45° auf den Platz im Paar
         const join = (pad: Pad, at: Vec2, e: Vec2) => { const v = { x: at.x - pad.at.x, y: at.y - pad.at.y }, al = dot(v, e), la = Math.abs(v.x * e.y - v.y * e.x); return [pad.at, add(pad.at, e, Math.max(0, al - la)), at] }
         const pts = simplify([...join(padA, line[0], a.e), ...line.slice(1, -1), ...(twisted ? [line[line.length - 1]] : join(padQ, line[line.length - 1], q.e).reverse())].map(v => ({ x: r4(v.x), y: r4(v.y) })))

@@ -188,7 +188,7 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
       let still = ps.filter(p => after.some(a => a.net === p))
       // Rest zuerst mit dem neuen Router um das Vorhandene herum
       while (still.length && neu && again-- > 0 && !o.shouldStop?.()) {
-        b = routeNegotiated(b, { nets: still, width: n => Math.min(o.width(n), Math.max(clsW(n), 0.4)), minWidth: clsW, via: o.via, ms: 3000, pairs: false, planes: [], shouldStop: o.shouldStop }).board
+        b = routeNegotiated(b, { nets: still, width: n => Math.min(o.width(n), Math.max(clsW(n), 0.4)), minWidth: clsW, via: o.via, ms: 3000, pairs: false, strict: true, planes: [], shouldStop: o.shouldStop }).board
         b = refillZones(b).board; after = checkLayout(b).airwires; still = ps.filter(p => after.some(a => a.net === p))
       }
       for (const p of still) b = routePlane(b, p)

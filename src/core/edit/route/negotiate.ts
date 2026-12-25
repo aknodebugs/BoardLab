@@ -25,7 +25,7 @@ export interface NegNet {
   /** Netz mit kleiner örtlicher Fläche: trotzdem Bahnen legen, die Füllung kann beim Verlegen zerfallen */
   noFill?: boolean
   /** diese Punkte verbinden statt der Pads des Netzes (gedachtes Netz, z. B. die Mitte eines Paars) */
-  ends?: { at: Vec2; layer: string }[]
+  ends?: { at: Vec2; layer: string; /** nur in dieser Richtung (±45°) heraus oder hinein */ dir?: Vec2 }[]
 }
 export interface NegOptions {
   nets: NegNet[]
@@ -91,6 +91,14 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
   for (const [k, v] of want) build(k, v.half, v.via, v.nets, v.hard)
   /** Klassen mit nur einem Netz: dort heißt 0 „frei für dieses Netz" */
   const nets1 = new Set([...want].filter(([, v]) => v.nets.length === 1).map(([k]) => k))
+  // Enden mit Richtung: ringsum sperren bis auf den Keil davor, sonst kommt der Weg spitzwinklig an
+  for (const { d, kn } of defs) for (const e of d.ends ?? []) if (e.dir) {
+    const own = klasses.get(kn)!.own, l = li(e.layer), c0 = cell(e.at), x0 = c0 % nx, y0 = (c0 - x0) / nx, R = Math.ceil((d.wn + 0.3) / P)
+    for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) {
+      const x = x0 + i, y = y0 + j, f = i * e.dir.x + j * e.dir.y, q = Math.abs(i * e.dir.y - j * e.dir.x)
+      if ((i || j) && x >= 0 && y >= 0 && x < nx && y < ny && i * i + j * j <= R * R && f < q - 1e-6) own[l * N + y * nx + x] = 1
+    }
+  }
   // Gassen aus eng stehenden Pads: Reicht der Abstand nur genau auf der Pad-Achse, schließt das Raster das Pad ein. Solche
   // Zellen gerade vor dem Pad gibt die genaue Rechnung frei; die Bahn wird danach auf die Achse gezogen (alignPads).
   const cl = new Clearance(board)

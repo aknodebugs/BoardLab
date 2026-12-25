@@ -18,6 +18,7 @@ export class Clearance {
   private seen = 0
   private stamp = new WeakMap<Obs, number>()
   private li: Map<string, number>
+  private noVia: Vec2[][]
   constructor(private b: Board) {
     const rules = rulesOf(b), fab = limitsOf(rules, b)
     this.nr = netRules(b, rules); this.std = rules.clearance; this.hh = Math.max(0.3, fab.holeToHoleVia)
@@ -35,6 +36,8 @@ export class Clearance {
     for (const g of freeCopper(b)) { const ls = g.layers.reduce((m, l) => m | 1 << l, 0), n = (m: number) => g.nets.has(m) ? -1e3 : need(0)(m); if (g.poly) this.put({ net: -3, layers: ls, pts: g.poly, closed: true, fill: true, r: 0, need: n }); for (const s of g.segs) this.put({ net: -3, layers: ls, pts: [s.a, s.b], closed: false, fill: false, r: s.r, need: n }) }
     for (const loop of b.outline) this.put({ net: -2, layers: all, pts: loop, closed: true, fill: false, r: 0, need: () => rules.edge })
     for (const k of b.pourCutouts ?? []) if (k.poly.length >= 3 && isBanned(k, 'track')) this.put({ net: -2, layers: k.layer === '*' ? all : 1 << (this.li.get(k.layer) ?? 31), pts: k.poly, closed: true, fill: true, r: 0, need: () => 0 })
+    // Sperrflächen nur für Vias (Kühlpad-, Näh- und Lagenwechsel-Vias)
+    this.noVia = (b.pourCutouts ?? []).filter(k => k.poly.length >= 3 && isBanned(k, 'via')).map(k => k.poly)
     // gegossene Flächen weichen aus; Leistungsflächen und freie Kupferformen nicht
     for (const z of b.zones) { const l = this.li.get(z.layer); if (l === undefined || !z.filled || (z.pour !== undefined && !b.pours?.[z.pour]?.firm)) continue; for (const p of z.polys) this.put({ net: z.net || -1, layers: 1 << l, pts: p, closed: true, fill: true, r: 0, need: need(z.net) }) }
   }
@@ -73,7 +76,7 @@ export class Clearance {
     return best
   }
   free(layer: string, a: Vec2, b: Vec2, w: number, net: number): boolean { return this.slack(1 << (this.li.get(layer) ?? 31), a, b, w, net, 0.01) >= -EPS }
-  viaFree(at: Vec2, d: number, drill: number, net: number): boolean { return this.slack((1 << this.b.copperLayers.length) - 1, at, at, d, net, 0.01, drill) >= -EPS }
+  viaFree(at: Vec2, d: number, drill: number, net: number): boolean { return !this.noVia.some(k => pointInPoly(at.x, at.y, k) || k.some((p, i) => distToSegment(at, p, k[(i + 1) % k.length]) < d / 2)) && this.slack((1 << this.b.copperLayers.length) - 1, at, at, d, net, 0.01, drill) >= -EPS }
   /** größte Breite aus `ws` (absteigend), mit der die Strecke frei liegt */
   widest(layer: string, a: Vec2, b: Vec2, ws: number[], net: number): number | null { for (const w of ws) if (this.free(layer, a, b, w, net)) return w; return null }
 }

@@ -1,5 +1,6 @@
 // Ablauf des neuen Verlegens: Flächennetze anbinden → alle übrigen Netze verhandeln → Enden und Breiten aufräumen.
 // Füllen, Inseln und der Rückfall auf den bisherigen Router bleiben in routeAll.ts.
+import { neckSegments } from '../../drc'
 import type { Board, Track, Via } from '../../model'
 import { neckWidth } from '../neck'
 import { padsToFan } from '../pathfind'
@@ -25,6 +26,8 @@ export interface EngineOptions {
   local?: Set<number>
   /** Rastermaß (mm) und ob Differenzpaare als Paar geführt werden – für weitere Versuche */
   pitch?: number; pairs?: boolean
+  /** nirgends schmaler als die Mindestbreite der Netzklasse, auch nicht als Hals am Pad */
+  strict?: boolean
   /** Netze mit Fläche, deren Pads je ein Via zur Fläche brauchen */
   planes: number[]
 }
@@ -43,7 +46,7 @@ export function routeNegotiated(board: Board, o: EngineOptions): { board: Board;
   const spec = (n: number): NegNet => {
     const R = o.width(n), w = rails.has(n) ? Math.max(R, RAIL_WISH) : R
     // schmalste Breite: so viel, wie das kleinste Pad als Hals verträgt, höchstens 0,25 mm
-    const wn = Math.min(w, Math.max(rules.trackWidth, neckWidth(b, Math.min(R, Math.max(0.25, Math.min(o.minWidth(n), 0.4))), { min: minPad.get(n) ?? 1 })))
+    const wn = Math.min(w, Math.max(rules.trackWidth, o.strict ? o.minWidth(n) : 0, neckWidth(b, Math.min(R, Math.max(0.25, Math.min(o.minWidth(n), 0.4))), { min: minPad.get(n) ?? 1 })))
     // unter der Mindestbreite der Netzklasse nur als Hals am Pad, unter der Sollbreite nur an Engstellen
     return { net: n, w, wn, via: o.viaFor?.(n) ?? o.via, narrow: o.minWidth(n) > wn + 1e-6 ? 8 : R > wn + 1e-6 ? 4 : 1.2, viaFactor: o.layerFirst?.(n) ? 5 : w > 0.45 ? 1.5 : 1, noFill: o.local?.has(n) }
   }
@@ -59,7 +62,10 @@ export function routeNegotiated(board: Board, o: EngineOptions): { board: Board;
   const pitch = Math.max(o.pitch ?? 0.1, Math.sqrt((b.bbox.maxX - b.bbox.minX) * (b.bbox.maxY - b.bbox.minY) / 1.4e6))
   const al = alignPads(b, new Set(b.tracks.filter(t => !before.has(t))), pitch * 0.5 + 0.005)
   b = evenWidths(al.board, al.fresh, o.width, SIGNAL_STEPS)
+  // unter der Klassenbreite ist nur der Hals am Pad erlaubt (wie in der Regelprüfung); längere schmale Stücke bleiben offen
+  const necks = neckSegments(b, rules.trackWidth, t => o.minWidth(t.net)), thin = new Set(b.tracks.filter((t, i) => !before.has(t) && t.w < o.minWidth(t.net) - 1e-6 && !necks.has(i)))
+  if (thin.size) b = { ...b, tracks: b.tracks.filter(t => !thin.has(t)) }
   const dr = dropBad(b, new Set(b.tracks.filter(t => !before.has(t))), new Set(b.vias.filter(v => !beforeV.has(v)))); b = dr.board
   b = pruneLoose(b, new Set(o.nets))
-  return { board: b, left: [...new Set([...r.left, ...dr.nets])].filter(n => !o.planes.includes(n)), stopped: r.stopped, fan: planes.reduce((s, x) => s + x.plane!.length, 0) }
+  return { board: b, left: [...new Set([...r.left, ...dr.nets, ...[...thin].map(t => t.net)])].filter(n => !o.planes.includes(n)), stopped: r.stopped, fan: planes.reduce((s, x) => s + x.plane!.length, 0) }
 }
