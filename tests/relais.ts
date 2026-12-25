@@ -12,6 +12,7 @@ import { LIMITS } from '../src/core/design/requirements'
 import { crossClearance, netRules } from '../src/core/rules'
 import { runDrc } from '../src/core/drc'
 import { textBox } from '../src/core/edit/labels'
+import { bodyPoly, overlaps, textPoly } from '../src/core/design/slantText'
 import { bomLines, cplCorrection, cplParts, jlcBomCsv } from '../src/core/export/jlc'
 import type { Board } from '../src/core/model'
 import { Session } from '../src/mcp/session'
@@ -62,6 +63,24 @@ for (const [name, b] of [['Garagentor', tor], ['Drohne', drohne]] as const) for 
   const t = b.texts.filter(t => t.layer === l && t.text.trim()).map(t => ({ t: t.text, x: textBox(t) })), hits: string[] = []
   t.forEach((p, i) => t.slice(i + 1).forEach(q => { if (p.x.minX < q.x.maxX && p.x.maxX > q.x.minX && p.x.minY < q.x.maxY && p.x.maxY > q.x.minY) hits.push(p.t + '/' + q.t) }))
   ok(!hits.length, `${name} ${l}: ${t.length} Texte, keiner liegt auf einem anderen ${hits.slice(0, 3).join(' ')}`)
+}
+
+console.log('Drohnenrahmen: Beschriftung an den Armen')
+{
+  const text = 'Platine für eine kleine Drohne mit ESP32-S3', s = new Session(), p = s.planDesign({ text }) as unknown as { open_questions?: { field: string; options?: string[] }[] }, answers: Record<string, string> = {}
+  for (const q of p.open_questions ?? []) if (q.options?.length) answers[q.field] = q.options[0]
+  const f = (s.buildDesign({ text, approval: 'decide', answers }) as unknown as { finish: { texts: string[]; missing?: string[] } }).finish, b = s.board!
+  const arm = b.texts.filter(t => /^(BAT\+|M\d-)$/.test(t.text) && Math.abs(((t.rot % 90) + 90) % 90 - 45) < 0.1)
+  ok(arm.length === 8 || !!f.missing?.some(m => /ohne Aufdruck/.test(m)), `je Arm BAT+ und M− im Winkel des Arms (${arm.length} von 8), sonst als fehlend gemeldet`)
+  // jeder Text steht dem eigenen Anschluss am nächsten
+  const pads = b.footprints.filter(x => /^J[4-7]$/.test(x.ref)).flatMap(x => x.pads), mid = (l: { x: number; y: number }[]) => ({ x: l.reduce((a, v) => a + v.x, 0) / l.length, y: l.reduce((a, v) => a + v.y, 0) / l.length })
+  ok(arm.every(t => { const c = mid(textPoly(t)), q = [...pads].sort((x, y) => Math.hypot(x.at.x - c.x, x.at.y - c.y) - Math.hypot(y.at.x - c.x, y.at.y - c.y))[0]; return (t.text === 'BAT+') === !/M\d_N$/.test(b.nets[q.net]) }), 'jeder Text steht an seinem Anschluss')
+  for (const [l, side] of [['F.SilkS', 'top'], ['B.SilkS', 'bottom']] as const) {
+    const all = [...b.texts.filter(t => t.layer === l && t.text.trim()).map(t => ({ t, own: '' })), ...b.footprints.flatMap(x => x.texts.filter(t => t.layer === l && t.text.trim()).map(t => ({ t, own: x.ref })))].map(x => ({ ...x, p: textPoly(x.t) })), bad: string[] = []
+    all.forEach((x, i) => { all.slice(i + 1).forEach(y => { if (overlaps(x.p, y.p)) bad.push(`${x.t.text}/${y.t.text}`) }); if (!x.own) b.footprints.forEach((g, k) => { if (g.side === side && g.pads.length && overlaps(bodyPoly(b, k, 0), x.p)) bad.push(`${x.t.text} auf ${g.ref}`) }) })
+    ok(!bad.length, `${l}: ${all.length} Texte samt Bezeichnern, keiner auf einem anderen, keiner auf einem Bauteil ${bad.slice(0, 5).join(', ')}`)
+  }
+  ok(b.name === 'Kleine Drohne' && b.texts.some(t => /^Kleine Drohne {2}V/.test(t.text)) && b.texts.filter(t => /VORN/.test(t.text)).length === 1 && !b.texts.some(t => /\bC?CW\b/.test(t.text)), 'Name aus dem Wunsch, VORN einmal, keine erfundene Drehrichtung')
 }
 
 console.log('Weitere Bausteine')

@@ -37,20 +37,32 @@ const crossing = (ax: number, ay: number, bx: number, by: number, cx: number, cy
   return o(ax, ay, bx, by, cx, cy) * o(ax, ay, bx, by, dx, dy) < -1e-9 && o(cx, cy, dx, dy, ax, ay) * o(cx, cy, dx, dy, bx, by) < -1e-9
 }
 
-export function buildCells(board: Board, roles: Roles, geoOut: (fi: number) => PartG[]): Cell[] {
+/** Feststehendes Ankerteil: room prüft ein Rechteck der Einheit (Ankerteil in Drehung d) gegen Umriss und andere feste Teile; skew: schräg gesetzt */
+export interface Held { skew: boolean; room: (r: Box, d: Rot) => boolean; /** Abstand zur Platinenmitte (mm) */ far: (r: Box, d: Rot) => number }
+export function buildCells(board: Board, roles: Roles, geoOut: (fi: number) => PartG[], held: ReadonlyMap<number, Held> = new Map()): Cell[] {
   // innerhalb der Einheit zählt der echte Hof, der Zuschlag für die Trennstrecke gilt nur nach außen
   const own = new Map<number, PartG[]>(), geo = (fi: number) => { let g = own.get(fi); if (!g) own.set(fi, g = geoOut(fi).map(q => { const h = q.halo ?? 0; return h ? { ...q, rects: q.rects.map((r): Box => [r[0] + h, r[1] + h, r[2] - h, r[3] - h]) } : q })); return g }
   const by = new Map<number, PartInfo[]>()
   for (const p of roles.parts.values()) { if (p.kind === 'hole') continue; const r = rootOf(roles, p.fi); if (!by.has(r)) by.set(r, []); if (r !== p.fi) by.get(r)!.push(p) }
-  return [...by].map(([root, sats]) => buildCell(board, roles, geo, root, sats))
+  const out: Cell[] = []
+  for (const [root, sats] of by) {
+    const h = held.get(root), c = buildCell(board, roles, geo, root, sats, h)
+    out.push({ root, parts: c.parts })
+    // was neben einem feststehenden Teil keinen Platz findet, bildet eine eigene Einheit um sein größtes Teil
+    if (c.loose.length) {
+      const size = (p: PartInfo) => { const u = geo(p.fi)[0].u; return (u[2] - u[0]) * (u[3] - u[1]) + (p.kind === 'fet' || p.kind === 'ic' ? 50 : 0) }, l = [...c.loose].sort((a, b) => size(b) - size(a) || a.fi - b.fi)
+      const q = buildCell(board, roles, geo, l[0].fi, l.slice(1)); out.push({ root: l[0].fi, parts: q.parts })
+    }
+  }
+  return out
 }
 
 /** Taster und LEDs stehen später in einer Reihe an der Kante: ihre Kleinteile gehören dahinter, nicht daneben. */
-function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], root: number, sats: PartInfo[]): Cell {
+function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], root: number, sats: PartInfo[], held?: Held): Cell & { loose: PartInfo[] } {
   const { gnd } = roles, me = roles.parts.get(root)!, g0 = geo(root)
   // Ankerteil so drehen, dass die Steckseite unten liegt; Stiftleisten liegen längs zur Kante; das Funkmodul behält die Antenne oben
   let d0: Rot = 0
-  if (me.kind === 'conn') {
+  if (me.kind === 'conn' && !held?.skew) {
     const m = ROTS.find(k => g0[k].mouth === 'bottom')
     if (m !== undefined) d0 = m
     else { const w = (k: Rot) => g0[k].u[2] - g0[k].u[0], h = (k: Rot) => g0[k].u[3] - g0[k].u[1]; d0 = w(0) >= h(0) - 1e-6 ? 0 : 1 }
@@ -58,8 +70,9 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
   const cell: Placed[] = [{ fi: root, d: d0, x: 0, y: 0 }]
   // Eingangsseite von Optokopplern: Pads beider Seiten halten die Trennstrecke; Netze mit Strom brauchen vor ihrem Pin Platz für eine breite Bahn
   const iso = new Set(isolatedNets(board)), amps = netCurrents(board), heavy = (n: number) => (amps.get(n)?.current ?? 0) >= 1
-  if (!sats.length) return { root, parts: cell }
-  const edge = me.kind === 'conn' || me.kind === 'button' || me.kind === 'led', behind = me.kind === 'button' || me.kind === 'led'
+  const loose: PartInfo[] = []
+  if (!sats.length) return { root, parts: cell, loose }
+  const edge = !held?.skew && (me.kind === 'conn' || me.kind === 'button' || me.kind === 'led'), behind = me.kind === 'button' || me.kind === 'led'
   const G = (p: Placed) => geo(p.fi)[p.d]
   const floor = shiftBox(G(cell[0]).body, 0, 0)[3], roof = me.kind === 'rf' ? Math.max(-1e9, ...G(cell[0]).wings.map(w => w[3])) : -1e9
   const left = new Set(sats.map(s => s.fi))
@@ -67,6 +80,7 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
   const free = (r: Box, g = NEAR, mask = 3) => cell.every(c => { const q = G(c); return !(q.mask & mask) || !q.rects.some(z => hits(r, shiftBox(z, c.x, c.y), g)) && !q.wings.some(z => hits(r, shiftBox(z, c.x, c.y), 0)) })
 
   buck(); usb()
+  if (held && cell.length > 1 && !cell.slice(1).every(c => G(c).rects.every(r => held.room(shiftBox(r, c.x, c.y), d0)))) { for (const c of cell.splice(1)) left.add(c.fi) }
 
   // Reihenfolge: erst die Kondensatoren am Versorgungspin, dann Quarz, dann nach Stärke der Bindung
   const order = [...sats].filter(s => left.has(s.fi)).sort((a, b) => b.link - a.link || (a.farad ?? 1) - (b.farad ?? 1) || a.fi - b.fi)
@@ -76,9 +90,9 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
     // nur setzen, wessen Bezugsteil schon steht (Lastkondensatoren nach dem Quarz)
     const k = Math.max(0, order.findIndex(s => cell.some(c => c.fi === s.owner)))
     const s = order.splice(k, 1)[0]
-    place(s)
+    if (loose.some(q => q.fi === s.owner)) loose.push(s); else place(s)
   }
-  return { root, parts: cell }
+  return { root, parts: cell, loose }
 
   function place(s: PartInfo) {
     const own = cell.find(c => c.fi === s.owner) ?? cell[0], pads0 = geo(s.fi)[0].pads
@@ -91,6 +105,10 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
       else { const e = t.filter(q => q.c === own); if (e.length) t = e }
       if (t.length) goal.set(n, t)
     }
+    // Pull-up eines Pins auf der anderen Seite des Moduls: an die Versorgung, das langsame Signal läuft hinüber. Sonst zöge der
+    // Widerstand die Versorgungsleitung an der Antennenkante entlang um das Modul.
+    const nets0 = [...goal.keys()].filter(n => !gnd[n]), railN = nets0.find(n => roles.rail[n]), sigN = nets0.find(n => !roles.rail[n]), at = (n: number) => goal.get(n)!.filter(q => q.c === cell[0]).map(q => q.x)
+    const over = me.kind === 'rf' && own === cell[0] && /^R\d/i.test(s.ref) && nets0.length === 2 && railN !== undefined && sigN !== undefined && at(railN).length > 0 && at(sigN).length > 0 && at(railN).every(a => at(sigN).every(b => a * b < 0 || Math.abs(a - b) > 12))
     const small = s.farad !== undefined && !(s.farad >= 1e-6), wPin = s.pin ? (small ? 5 : 3) : 1.5, wGnd = s.pin ? 1.2 : 0.15
     // Pins, deren Leitung die Einheit verlässt oder zu einem noch fehlenden Teil führt: ihr Ausgang bleibt frei
     const exits: { net: number; b: Box }[] = []
@@ -138,12 +156,12 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
         const b = padBox(p, x, y)
         let m = Infinity
         for (const q of t) { const v = gapOf(b, q.b) + 0.25 * Math.min(Math.abs(b[0] + p.hw - q.x), Math.abs(b[1] + p.hh - q.y)); if (v < m) m = v }
-        c += (gnd[p.net] ? wGnd : wPin) * m
+        c += (gnd[p.net] ? wGnd : over && p.net === sigN ? 0.05 : wPin) * m
         if (c >= limit) return c
       }
       const rs = g.rects.map(r => shiftBox(r, x, y))
       for (const r of rs) {
-        if (!free(r, NEAR, g.mask)) return Infinity
+        if (!free(r, NEAR, g.mask) || (held && !held.room(r, d0))) return Infinity
         if (edge && r[3] > floor - 0.5) return Infinity
         if (r[1] < roof) return Infinity
         // hinter Taster und LED bleiben: die Reihe soll eng stehen
@@ -151,6 +169,8 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
         if (me.kind === 'conn') { const b = G(cell[0]).rects[0]; c += 0.35 * (Math.max(0, b[0] - r[0]) + Math.max(0, r[2] - b[2])) }
         if (behind) { const b = G(cell[0]).rects[0]; c += 4 * (Math.max(0, b[0] - r[0] - 0.2) + Math.max(0, r[2] - b[2] - 0.2)) }
       }
+      // an einem festen Teil am Rand oder auf einem Ausleger: Kleinteile zur Platinenmitte hin
+      if (held) c += 0.4 * held.far(rs[0], d0)
       for (const e of exits) for (const p of rs) if (hits(p, e.b, 0) && !g.pads.some(q => q.net === e.net)) c += heavy(e.net) ? 12 : 1.6
       if (iso.size) for (const p of g.pads) { const b = padBox(p, x, y); for (const q of placed) if (iso.has(p.net) !== iso.has(q.p.net) && gapOf(b, q.b) < ISO_GAP + 0.05) c += 20 }
       // eigene Anschlüsse nicht durch andere Teile verdecken und keine Verbindung kreuzen
@@ -165,6 +185,7 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
       return c + 0.012 * ((a[2] - a[0]) * (a[3] - a[1]) - (all[2] - all[0]) * (all[3] - all[1])) + d * 1e-4
     }
     for (const d of ROTS) for (const [x, y] of cands(d)) { const c = eval1(d, x, y, bc); if (c < bc - 1e-9) { bc = c; best = { fi: s.fi, d, x, y } } }
+    if (!best && held) { loose.push(s); return }
     if (!best) {
       // kein Platz am Pin: neben die Einheit
       const g = geo(s.fi)[0]; best = { fi: s.fi, d: 0, x: all[2] - g.u[0] + NEAR, y: Math.min(all[1] - g.u[1], (edge ? floor - 0.6 : 1e9) - g.u[3]) }

@@ -63,7 +63,7 @@ export interface Requirements {
   motorDrive?: 'single'
   /** Strom, den die geregelte Schiene nach außen liefern soll (A), wenn der Auftrag ihn nennt – geprüft gegen LIMITS.railA (questions.ts) */
   railCurrent?: number
-  board: { w?: number; h?: number; layers?: 2 | 4; /** Befestigungslöcher; n = 0: ausdrücklich keine */ holes?: HoleWish }
+  board: { w?: number; h?: number; layers?: 2 | 4; /** Befestigungslöcher; n = 0: ausdrücklich keine */ holes?: HoleWish; /** Platine ist der Rahmen einer Drohne: Durchmesser der Motoren in mm */ frame?: { motor: number; /** nicht vom Nutzer genannt */ guessed?: boolean } }
   qty: number                        // Stückzahl für Preis
   /** Gewünschtes, das der Baukasten (noch) nicht bauen kann – je ein Satz; der Plan hält dann an, statt still etwas anderes zu bauen. */
   missing?: string[]
@@ -631,9 +631,12 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // Name: der Anfang bis zum ersten „mit/with/für" oder Satzzeichen – kurz genug für einen Dateinamen
   // „Baue mir eine kleine Drohne" heißt „kleine Drohne", nicht „Baue mir eine kleine"
   const wanted = typed.replace(/^\s*(?:bitte\s+)?(?:(?:bau|mach|erstell|entwirf|entwickl|design)\w*|ich\s+(?:brauche|möchte|will|hätte\s+gern\w*))\s+(?:(?:mir|uns)\s+)?(?:bitte\s+)?(?:mal\s+)?(?:(?:eine?n?|den|die|das)\s+)?(?=\S)/i, '').replace(/^[a-zäöü]/, c => c.toUpperCase())
-  const words = (wanted || typed).split(/[,.;:!?]|\s(?:mit|with|für|for|und|and)\s/i)[0].trim().split(/\s+/)
+  // „Platine für eine kleine Drohne" heißt „Kleine Drohne": Der erste Teil sagt nichts über das Gerät
+  const forIt = /^(?:(?:kleine|einfache)\s+)?(?:platine|leiterplatte|board|pcb|schaltung|elektronik)\s+(?:für|for)\s+(?:(?:eine?n?|den|die|das|meine?n?|unsere?n?|an?|the|my)\s+)?(?=\p{L})/iu
+  const plainName = (wanted || typed).replace(forIt, '').replace(/^\p{Ll}/u, c => c.toUpperCase())
+  const words = plainName.split(/[,.;:!?]|\s(?:mit|with|für|for|und|and)\s/i)[0].trim().split(/\s+/)
   const cut = words.findIndex((w, i) => i > 0 && /^\d/.test(w))   // „Motorsteuerung 2 DC-Motoren" → „Motorsteuerung"
-  const head = words.slice(0, Math.min(4, cut > 0 ? cut : 4)).join(' ')
+  const head = words.slice(0, Math.min(4, cut > 0 ? cut : 4)).join(' ').replace(/\s+(?:an|am|auf|in|im|bei|über|per|via|zur?|zum|von|vom|at|on)$/i, '')
   if (head) { r.name = head.slice(0, 40); known.add('name') }
 
   // Mikrocontroller

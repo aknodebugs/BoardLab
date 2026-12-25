@@ -843,9 +843,9 @@ console.log('Nachtrag: Controller, eigene Antworten, Ausgänge, Motorstrom, Tast
   const o1 = R('ESP32-C3 mit 2 Ausgängen je 1 A, 12 V').req, o2 = R('ESP32 mit 4 Schaltausgängen 2 A, 24 V').req
   ok(o1.features.includes('load') && o1.counts.load === 2 && o1.loadCurrent === 1 && o2.features.includes('load') && o2.counts.load === 4 && o2.loadCurrent === 2, '„2 Ausgänge je 1 A" / „4 Schaltausgänge 2 A" werden Lastausgänge mit Strom')
   ok(R('ESP32 mit 1 Lastausgang 3 A für eine Pumpe, 12 V').req.counts.load === 1, '„1 Lastausgang für eine Pumpe" ist eine Last, nicht zwei')
-  // Motorstrom: 6 A je Motor sprengt den DRV8833 – gesperrt; „9 V DC" ist die Versorgung, nicht die Motorspannung
+  // Motorstrom: 6 A je Motor sprengt den DRV8833. Zwischen 8 und 16 V übernimmt seit Runde 2 der VNH5019A, sonst bleibt es gesperrt; „9 V DC" ist die Versorgung, nicht die Motorspannung
   const m6 = R('ESP32-S3 mit 2 Motoren je 6 A, 9 V DC')
-  ok(m6.req.motorCurrent === 6 && m6.req.power.source === 'dc' && blk('ESP32-S3 mit 2 Motoren je 6 A, 9 V DC').some(b => /^Motorstrom 6 A je Motor/.test(b) && /1,5 A/.test(b) && /12-V-Motoren/.test(b)), '2 Motoren je 6 A an 9 V: gesperrt mit Begründung (bis 1,5 A, darüber nur 12-V-Motoren), 9 V DC als Versorgung gelesen')
+  ok(m6.req.motorCurrent === 6 && m6.req.power.source === 'dc' && planDesign(m6.req).blocks.filter(b => b.block.id === 'motor_big').length === 2 && !blk('ESP32-S3 mit 2 Motoren je 6 A, 9 V DC').length && blk('ESP32-S3 mit 2 Motoren je 6 A, 24 V DC').some(b => /^Motorstrom 6 A je Motor/.test(b) && /1,5 A/.test(b) && /12-V-Motoren/.test(b)), '2 Motoren je 6 A: an 9 V mit VNH5019A, an 24 V gesperrt mit Begründung, 9 V DC als Versorgung gelesen')
   ok(!blk('ESP32 mit 2 Motoren je 1 A, 9 V DC').some(b => /^Motorstrom/.test(b)), '2 Motoren je 1 A: keine Motorstrom-Sperre')
   // mehr Taster als der Baukasten kann: nicht stillschweigend gekürzt
   const t6 = planDesign(R('ESP32, 12V DC, 6 Taster').req)

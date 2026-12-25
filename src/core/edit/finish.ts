@@ -137,7 +137,8 @@ export const stitchCount = (b: Board, net = 0) => b.vias.reduce((n, v) => n + (v
  * Früher gesetzte Stitching-Vias dieses Netzes werden ersetzt; danach werden die Flächen neu gefüllt.
  */
 export function stitchVias(board: Board, o: StitchOptions): { board: Board; added: number; reason?: string } {
-  const b = removeStitching(board, o.net)
+  // Vias in einer Leistungsfläche desselben Netzes gehören zu ihr (Rückstrom des Schalters) und bleiben
+  const firm = (board.pours ?? []).filter(p => p.firm && p.net === o.net), held = firm.length ? board.vias.filter(v => v.stitch && v.net === o.net && firm.some(p => pointInPoly(v.at.x, v.at.y, p.outline))) : [], r0 = removeStitching(board, o.net), b = held.length ? { ...r0, vias: [...r0.vias, ...held] } : r0
   if (!o.net || !(o.pitch > 0) || !(o.d > o.drill) || !b.outline[0]) return { board: b, added: 0, reason: 'Netz, Raster und Via-Maße angeben.' }
   const rules = rulesOf(b), nr = netRules(b, rules), fab = limitsOf(rules, b), R = o.d / 2
   const clrOf = (net: number) => nr[net]?.clearance ?? rules.clearance, reach = (n: number) => Math.max(clrOf(n), nr[n]?.inner ?? 0)

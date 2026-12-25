@@ -44,7 +44,7 @@ for (const c of availableControllers()) {
   const twice = [...free, ...fixed].filter((n, i, a) => a.indexOf(n) !== i)
   ok(twice.length === 0 && sp.open.every(n => fixed.includes(n)), `${c.short}: kein Pin doppelt, offene Pins sind fest belegte${twice.length ? ' – doppelt: ' + twice.join(', ') : ''}`)
   // was nicht im Katalog steht, darf nur Versorgung, Masse oder „nicht angeschlossen" sein – sonst fehlt ein Pin in den Regeln
-  const rest = sym.pins.filter(p => !free.includes(p.name) && !fixed.includes(p.name) && !(/^(GND|VDD|VCC|AVCC|3V3|VSYS|VBUS|NC)$/.test(p.name) && /^(power_in|power_out|passive|no_connect)$/.test(p.type)))
+  const rest = sym.pins.filter(p => !free.includes(p.name) && !fixed.includes(p.name) && !(/^(GND|VDDA?|VSSA?|VBAT|VCC|AVCC|3V3|VSYS|VBUS|NC)$/.test(p.name) && /^(power_in|power_out|passive|no_connect)$/.test(p.type)))
   ok(rest.length === 0, `${c.short}: jeder Signalpin des Symbols ist im Katalog frei oder fest${rest.length ? ' – ohne Regel: ' + rest.map(p => p.name).join(', ') : ''}`)
   const noPad = sym.pins.filter(p => !fp?.pads.some(q => q.num === p.num)).map(p => `${p.name} (${p.num})`)
   ok(!!fp && noPad.length === 0, `${c.short}: jeder Pin hat ein Pad im Footprint ${sp.footprint}${noPad.length ? ' – ohne Pad: ' + noPad.join(', ') : ''}`)
@@ -85,7 +85,7 @@ console.log('Pinvergabe nach Fähigkeiten und ehrliche Grenzen')
   const r1 = kOhm(vs.parts.find(x => x.key === 'R1')!.value!), r2 = kOhm(vs.parts.find(x => x.key === 'R2')!.value!), vPin = 26.4 * 1.15 * r2 / (r1 + r2)
   ok(vPin > 0.5 && vPin <= 1.0, `ESP8266, 24 V: Teiler ${r1} kΩ / ${r2} kΩ – bei 26,4 V + 15 % liegen ${vPin.toFixed(2)} V am ADC (Grenze 1,0 V)`)
   const blockOf = (t: string) => plan(t).pl.blocking.join(' | ')
-  ok(/^CAN-Bus: Der ESP8266 hat keinen CAN-Controller.*ESP32-S3, ESP32-C3, ESP32 \(WROOM-32\)\.$/.test(blockOf('ESP8266 mit CAN-Bus und 2 LEDs, 12 V')) && /keinen CAN-Controller/.test(blockOf('Raspberry Pi Pico mit CAN, 12 V')) && /keinen CAN-Controller/.test(blockOf('ATmega328P mit CAN, 12 V')),
+  ok(/^CAN-Bus: Der ESP8266 hat keinen CAN-Controller.*ESP32-S3, ESP32-C3, ESP32 \(WROOM-32\), STM32F103\.$/.test(blockOf('ESP8266 mit CAN-Bus und 2 LEDs, 12 V')) && /keinen CAN-Controller/.test(blockOf('Raspberry Pi Pico mit CAN, 12 V')) && /keinen CAN-Controller/.test(blockOf('ATmega328P mit CAN, 12 V')),
     'CAN an ESP8266, Pico und ATmega328P: ehrlich gesperrt, mit den Controllern, die CAN können')
   ok(/hat keinen Funk.*Raspberry Pi Pico W/.test(blockOf('Raspberry Pi Pico mit WLAN und 2 LEDs, USB')) && /hat keinen Funk/.test(blockOf('ATmega328P mit Bluetooth und LED, 12 V')) && plan('Raspberry Pi Pico W mit WLAN und 2 LEDs, USB').pl.blocking.length === 0,
     'WLAN/Bluetooth an Pico und ATmega328P: gesperrt; am Pico W baubar')

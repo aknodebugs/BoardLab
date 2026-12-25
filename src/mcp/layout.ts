@@ -4,6 +4,7 @@ import type { Board } from '../core/model'
 import { arrangePowerStage, clearPowerCopper, findPowerStage, powerCopper, type PowerStage } from '../core/design/powerStage'
 import { autoPlace, placeGroups, type PlaceResult, type Side } from '../core/design/place'
 import { layoutVariants, type LayoutOptions, type LayoutResult } from '../core/design/layout'
+import { hasArms, motorPlugs, settled } from '../core/design/layout/keep'
 import { arrangeRefs } from '../core/edit/labels'
 import { bodyBox } from '../core/edit/edit'
 import { refillZones } from '../core/edit/pour'
@@ -12,6 +13,7 @@ import { isRectBoard } from '../core/schematic/toBoard'
 export interface PlaceArgs {
   gap?: number; margin?: number; fit?: boolean; seed?: number; aspect?: number; keep_routes?: boolean; power?: boolean; power_edge?: string
   width?: number; height?: number; fixed?: string[]; edges?: Record<string, string>
+  /** auch bewusst gesetzte Stecker, Taster und das Funkmodul neu setzen */ all?: boolean; /** Platine ist ein Rahmen: Motoranschlüsse an die Ecken */ frame?: boolean
   /** Löcher aus dem Entwurf: dürfen in die Ecken gesetzt werden */ holesFree?: boolean; holePitch?: number
 }
 export interface Candidate extends LayoutResult { stage: PowerStage | null; /** Platine mit Flächen, bereit zum Verlegen */ ready: Board }
@@ -24,8 +26,11 @@ export function candidates(board: Board, a: PlaceArgs, o: { variants: number; bu
   let b = board
   if (!a.keep_routes && (b.tracks.length || b.vias.length)) b = { ...b, tracks: [], vias: [], edited: true }
   const hadFirm = !!b.pours?.some(p => p.firm)
-  b = clearPowerCopper(b)
-  const stage = a.power === false ? null : findPowerStage(b)
+  // Rahmen mit feststehenden Motorgruppen: ihre Flächen und Vias bleiben
+  const plugs = a.frame || hasArms(b) ? motorPlugs(b) : [], set = plugs.length > 0 && plugs.every(i => a.fixed?.includes(b.footprints[i].ref))
+  if (set && board.vias.some(v => v.stitch)) b = { ...b, vias: board.vias.filter(v => v.stitch) }
+  if (!set) b = clearPowerCopper(b)
+  let stage = a.power === false ? null : findPowerStage(b)
   const isSide = (s: unknown): s is Side => ['left', 'right', 'bottom', 'top'].includes(String(s))
   const side = isSide(a.power_edge) ? a.power_edge : undefined
   const wrong = Object.entries(a.edges ?? {}).filter(([r, s]) => !isSide(s) || !board.footprints.some(f => f.ref === r))
@@ -33,11 +38,15 @@ export function candidates(board: Board, a: PlaceArgs, o: { variants: number; bu
   const edges = Object.fromEntries(Object.entries(a.edges ?? {}).filter((e): e is [string, Side] => isSide(e[1])))
   // steht ein Teil des Leistungsteils fest, wird er nicht als Einheit gebildet
   const held = new Set(a.fixed ?? [])
-  let arr = stage ? arrangePowerStage(b, stage, { side }) : null
+  // Rahmen: Motoranschlüsse sitzen an ihren Armen, nicht als Reihe eines Leistungsteils
+  const arms = plugs
+  let arr = stage && !arms.length ? arrangePowerStage(b, stage, { side }) : null
   if (arr && held.size) { const g = placeGroups(b); if (arr.join.groups.some(id => (g.get(id) ?? []).some(r => held.has(r)))) arr = null }
+  // Leistungsflächen gibt es nur zu einer Anordnung, die BoardLab selbst gesetzt hat
+  if (!arr && !hadFirm) stage = null
   const fit = !held.size && (a.fit ?? true)
   if (fit && !isRectBoard(b) && a.fit === undefined && b.outline[0]?.length > 4) return candidates(board, { ...a, fit: false }, o)
-  const opt: LayoutOptions = { gap: a.gap, margin: a.margin, fit, seed: a.seed, aspect: a.aspect, width: a.width, height: a.height, fixed: a.fixed, edges, holesFree: a.holesFree, holePitch: a.holePitch, variants: o.variants, budgetMs: o.budgetMs, onProgress: o.onProgress, shouldStop: o.shouldStop, ...(arr ? { join: [arr.join] } : {}) }
+  const opt: LayoutOptions = { gap: a.gap, margin: a.margin, fit, seed: a.seed, aspect: a.aspect, width: a.width, height: a.height, fixed: a.fixed, edges, holesFree: a.holesFree, holePitch: a.holePitch, arms, variants: o.variants, budgetMs: o.budgetMs, onProgress: o.onProgress, shouldStop: o.shouldStop, ...(arr ? { join: [arr.join] } : {}) }
   let list = layoutVariants(arr?.board ?? b, opt)
   if (!list.some(l => l.clean) && !(a.fixed ?? []).length && !a.width && !a.height && (fit || isRectBoard(b))) {
     const r: PlaceResult = autoPlace(arr?.board ?? b, { gap: a.gap, margin: a.margin, fit, seed: a.seed, aspect: a.aspect, ...(arr ? { join: [arr.join] } : {}) })
@@ -49,10 +58,27 @@ export function candidates(board: Board, a: PlaceArgs, o: { variants: number; bu
   })
 }
 
+/**
+ * Was auto_place stehen lässt: festgesetzte und genannte Teile; auf einer schon angeordneten Platine auch alles, was bewusst
+ * sitzt. Wer ausdrücklich ein neues Format oder eine andere Kante für den Leistungsteil will, meint alles – außer bei freiem
+ * Umriss, den gibt das Gehäuse vor.
+ */
+export function heldParts(b: Board, a: PlaceArgs): { fixed: string[]; kept: string[] } {
+  const lock = b.footprints.filter(f => f.locked && f.ref).map(f => f.ref), named = [...new Set([...(a.fixed ?? []), ...lock])], moved = new Set(Object.keys(a.edges ?? {}))
+  const anew = a.all || (isRectBoard(b) && (a.fit === true || !!a.aspect || !!a.width || !!a.height || !!a.power_edge))
+  const kept = anew ? [] : settled(b).filter(r => !moved.has(r) && !named.includes(r))
+  if (kept.length) {
+    // steht eine Klemme des Leistungsteils, bleibt er samt seinen Kupferflächen als Ganzes stehen
+    const st = a.power === false ? null : findPowerStage(b)
+    if (st && b.pours?.some(p => p.firm)) { const g = placeGroups(b), l = [st.input, ...(st.cap ? [st.cap.group] : []), ...st.channels.flatMap(c => [...g].filter(([, r]) => r.includes(c.q) || r.includes(c.term)).map(([id]) => id))].flatMap(id => g.get(id) ?? []); if (l.some(r => kept.includes(r))) for (const r of l) if (!kept.includes(r) && !named.includes(r)) kept.push(r) }
+  }
+  return { fixed: [...named, ...kept], kept }
+}
+
 /** Kleinste Platine, die bei dieser Breite bzw. Höhe reicht – für die ehrliche Meldung, wenn das Wunschmaß zu klein ist. */
 export function smallestFor(board: Board, a: PlaceArgs, w: number, h: number): { w: number; h: number } | null {
-  const stage = a.power === false ? null : findPowerStage(board), arr = stage ? arrangePowerStage(board, stage, {}) : null
-  const l = layoutVariants(arr?.board ?? board, { gap: a.gap, margin: a.margin, fit: true, aspect: w / h, variants: 1, ...(arr ? { join: [arr.join] } : {}) }).find(x => x.clean)
+  const stage = a.power === false ? null : findPowerStage(board), arms = a.frame ? motorPlugs(board) : [], arr = stage && !arms.length ? arrangePowerStage(board, stage, {}) : null
+  const l = layoutVariants(arr?.board ?? board, { gap: a.gap, margin: a.margin, fit: true, aspect: w / h, arms, variants: 1, ...(arr ? { join: [arr.join] } : {}) }).find(x => x.clean)
   return l ? { w: l.w, h: l.h } : null
 }
 

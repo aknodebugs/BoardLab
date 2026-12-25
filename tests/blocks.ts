@@ -213,9 +213,11 @@ console.log('LCSC-Nummern der Bausteine')
      * die es in beiden genau einmal gibt, haben dasselbe Raster und liegen nach einer Drehung um 0/90/180/270° höchstens
      * 0,5 mm daneben. Mehrfach vergebene Nummern (Kühlfahne als „TabPin2", Wärmepad mit Vias) zählen nur über ihr Dasein. '' = passt
      */
-    const padsFit = (kicad: Pt[], ee: Pt[]) => {
+    const padsFit = (kicad: Pt[], ee: Pt[], srd = false) => {
       const ck = counts(kicad), ce = counts(ee), lack = [...ck.keys()].filter(n => !ce.has(n))
       if (lack.length) return `Pad ${lack.join(', ')} fehlt (LCSC-Gehäuse: ${[...ce.keys()].join(',')})`
+      // Leistungsrelais SRD: Das Datenblatt nummeriert die Stifte nicht, jede Bibliothek zählt anders – verglichen wird die Lage aller fünf
+      if (srd) { const c = (l: Pt[]) => { const b = [Math.min, Math.max].map(m => ({ x: m(...l.map(q => q.at.x)), y: m(...l.map(q => q.at.y)) })); return l.map(q => ({ x: q.at.x - (b[0].x + b[1].x) / 2, y: q.at.y - (b[0].y + b[1].y) / 2 })) }, A = c(kicad), E = c(ee); const off = Math.min(...[1, -1].map(s => Math.max(...A.map(p => Math.min(...E.map(q => Math.hypot(s * q.x - p.x, s * q.y - p.y))))))); return A.length === E.length && off <= 0.2 ? '' : `Stifte bis ${off.toFixed(2)} mm daneben` }
       const nums = [...ck.keys()].filter(n => ck.get(n) === 1 && ce.get(n) === 1)
       if (nums.length < 2) return ''
       const a = padMap(kicad, nums), e = padMap(ee, nums)
@@ -273,7 +275,7 @@ console.log('LCSC-Nummern der Bausteine')
       }
       // Gehäuse und Pinbelegung gegen die LCSC-Daten (EasyEDA) – nur bei durchnummerierten Pads und Pins
       const fp = loadFp(p.footprint)
-      if (k.pads?.length && fp && fp.pads.every(q => !q.num || /^\d+$/.test(q.num))) { const why = padsFit(fp.pads, k.pads); if (why) out.push(`${id}: Gehäuse ${k.pkg} passt nicht auf ${p.footprint.split(':')[1]} – ${why}`) }
+      if (k.pads?.length && fp && fp.pads.every(q => !q.num || /^\d+$/.test(q.num))) { const why = padsFit(fp.pads, k.pads, /SANYOU_SRD/.test(p.footprint)); if (why) out.push(`${id}: Gehäuse ${k.pkg} passt nicht auf ${p.footprint.split(':')[1]} – ${why}`) }
       const sym = generic ? undefined : loadSym(p.symbol)
       if (k.pins?.length && sym && sym.pins.every(q => /^\d+$/.test(q.num))) {
         const ee = new Map(k.pins.map(q => [q.num, q.name]))

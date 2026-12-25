@@ -55,7 +55,7 @@ export function unionBox(b: Board, ls: Label[]): Box | null {
 }
 
 /** Bezeichner eines Bauteils sind Texte auf Druck- oder Kupferlagen, die den Bezeichner zeigen (nicht Fab/Courtyard). */
-const isRefText = (ref: string, t: TextItem) => !!ref && /SilkS|\.Cu$/.test(t.layer) && (t.text === ref || /REF\*\*|\$\{REFERENCE\}/.test(t.text))
+export const isRefText = (ref: string, t: TextItem) => !!ref && /SilkS|\.Cu$/.test(t.layer) && (t.text === ref || /REF\*\*|\$\{REFERENCE\}/.test(t.text))
 
 // ---------- Ausblenden ----------
 /**
