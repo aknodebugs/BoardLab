@@ -2,6 +2,7 @@
 // LED-Streifen, Speicherkarte. Pinbelegung, Grenzwerte und Beschaltung am 25.12.2026 in den genannten Hersteller-Datenblättern gelesen,
 // LCSC-Nummern am selben Tag am Lager. Auswahl nach Strom, Spannung und Erwärmung, nicht nach festem Typ.
 import type { BlockNet, BlockPart, CircuitBlock } from '../schematic/blocks'
+import { surgeVolts } from './extras'
 import { lowsideBlock, DT_MAX, RDS_HOT } from './loads'
 
 const R = 'Resistor_SMD:R_0603_1608Metric', C6 = 'Capacitor_SMD:C_0603_1608Metric', C8 = 'Capacitor_SMD:C_0805_2012Metric'
@@ -95,7 +96,7 @@ export function chargerBlock(): CircuitBlock {
     id: 'lipo', title: 'Li-Ion-Laderegler mit Lastpfad (BQ24074, 500 mA)', descr: 'Lädt eine Li-Ion-/LiPo-Zelle aus 5 V und versorgt die Schaltung gleichzeitig aus dem Eingang; ohne Eingang übernimmt die Zelle.',
     parts: [
       { key: 'U', symbol: 'Battery_Management:BQ24074RGT', value: 'BQ24074RGT', footprint: 'Package_DFN_QFN:VQFN-16-1EP_3x3mm_P0.5mm_EP1.6x1.6mm_ThermalVias', lcsc: 'C54313', at: [0, 0], board: [0, 0, 0] },
-      c10u('C1', [-16, -4], [2.4, -4.2, 0]), c10u('C2', [16, -4], [4.6, -0.8, 90]), c10u('C3', [20, -4], [-4.6, -0.6, 90]),
+      c10u('C1', [-16, -4], [2.4, -4.2, 0]), c10u('C2', [16, -4], [3.4, 0, 270]), c10u('C3', [20, -4], [-4.6, -0.6, 90]),
       res('R1', '1k8', 'C4177', [-16, 8], [-1.6, -4.2, 0]), res('R2', '3k', 'C4211', [-12, 10], [3.6, 3, 0]), res('R3', '10k', 'C25804', [-20, 8], [-4.6, -3, 0]),
       res('R4', '1k', 'C21190', [16, 6], [-0.4, 4.4, 180]),
       { key: 'D', symbol: 'Device:LED', value: 'rot', footprint: 'LED_SMD:LED_0603_1608Metric', lcsc: 'C2286', at: [22, 8], rot: 90, board: [2.9, 4.6, 180] }
@@ -128,9 +129,9 @@ export function buckBoostBlock(): CircuitBlock {
     id: 'buckboost3v3', title: '3,3 V Auf-/Abwärtsregler (TPS63001, 0,8 A)', descr: 'Hält 3,3 V über die ganze Entladung einer Li-Ion-Zelle: Eingang 1,8–5,5 V.',
     parts: [
       { key: 'U', symbol: 'Regulator_Switching:TPS63001', value: 'TPS63001DRC', footprint: 'Package_SON:Texas_DRC0010J_ThermalVias', lcsc: 'C28060', at: [0, 0], board: [0, 0, 0] },
-      { key: 'L', symbol: 'Device:L', value: '2,2µH', footprint: 'Inductor_SMD:L_Changjiang_FNR4030S', lcsc: 'C167869', at: [0, -10], board: [-5, 0, 90] },
-      c10u('C1', [-16, 0], [0, 4.6, 0]), c10u('C2', [14, 0], [0, -3.4, 0]), c10u('C3', [18, 0], [0, -5.6, 0]),
-      res('R', '100', 'C22775', [-12, 6], [0, 2.8, 180]), c100('C4', [-12, 10], [3.4, 1.6, 90])
+      { key: 'L', symbol: 'Device:L', value: '2,2µH', footprint: 'Inductor_SMD:L_Changjiang_FNR4030S', lcsc: 'C167869', at: [0, -10], board: [-5.6, 0, 90] },
+      c10u('C1', [-16, 0], [-0.6, 3.2, 0]), c10u('C2', [14, 0], [-0.6, -3.2, 0]), c10u('C3', [18, 0], [-0.6, -5.4, 0]),
+      res('R', '100', 'C22775', [-12, 6], [3.6, 2.6, 0]), c100('C4', [-12, 10], [3.6, -0.6, 90])
     ],
     nets: [
       { name: 'VIN', kind: 'power', pins: ['U.VIN', 'U.EN', 'C1.1', 'R.1'], descr: 'Eingang 1,8–5,5 V' },
@@ -149,6 +150,14 @@ export function buckBoostBlock(): CircuitBlock {
 // ---------- Motoren ----------
 /** DRV8871: Betriebsbereich laut Datenblatt (V), Dauerstrom je Motor, mit dem der Plan rechnet (A), RDS(on) beider Schalter höchstens (Ω), Wärmewiderstand aus dem Rechenbeispiel des Datenblatts (K/W) */
 export const DRV8871 = { v: [6.5, 45], amps: 1.5, rds: 0.72, rth: 48 } as const
+/**
+ * Motortreiber für eine Motorspannung lo–hi (V); terminal = kommt über eine Klemme mit TVS. Bis 10,8 V der DRV8833 (zwei Motoren), darüber – oder wenn
+ * die TVS erst über seiner Stoßgrenze von 11,8 V (Absolute Maximum Ratings) klemmt – der DRV8871 (ein Motor, ab 6,5 V). undefined: im Baukasten keiner.
+ */
+export function motorDriver(lo: number, hi: number, terminal: boolean): 'drv8833' | 'drv8871' | undefined {
+  if (lo >= DRV8871.v[0] && hi <= 30 && (hi > 10.8 || (terminal && surgeVolts(hi) > 11.8))) return 'drv8871'
+  return lo >= 2.7 && hi <= 10.8 ? 'drv8833' : undefined
+}
 /** H-Brücke DRV8871 (TI SLVSCY9B, 07/2016): ein Motor, 6,5–45 V. Strombegrenzung 64 kV / 30 kΩ = 2,1 A. */
 export function motorHvBlock(): CircuitBlock {
   return {
@@ -172,11 +181,11 @@ export function motorHvBlock(): CircuitBlock {
     ]
   }
 }
-/** Dauerstrom (A) je kleinem Bürstenmotor in einer Drehrichtung: AO3400A im SOT-23 bei DT_MAX (125 K/W, 48 mΩ bei 2,5 V) */
-export const BRUSHED_A = Math.floor(Math.sqrt(DT_MAX / (125 * 0.048 * RDS_HOT)) * 10) / 10
+/** Dauerstrom (A) je kleinem Bürstenmotor in einer Drehrichtung: AO3400A im SOT-23 (125 K/W, höchstens 48 mΩ bei 2,5 V) erwärmt sich um 33 K; vier davon und die Steuerung trägt der AON7423 vor der Zelle */
+export const BRUSHED_A = 1.9
 /** Schalter für einen kleinen Bürstenmotor, der nur in einer Richtung läuft (Propeller): N-MOSFET mit Freilaufdiode */
 export function brushedBlock(amps: number, vMax: number): CircuitBlock {
-  const b = lowsideBlock(amps, 'inductive', vMax)
+  const b = lowsideBlock(amps, 'inductive', vMax, true)
   return { ...b, id: 'motor_ls', title: `Motorschalter für eine Drehrichtung (${b.parts.find(p => p.key === 'Q')!.value})`, descr: 'Schaltet einen kleinen Bürstenmotor per PWM gegen Masse, mit Freilaufdiode zum Akku.', notes: [...b.notes, 'Ein Kondensator 100 nF direkt am Motor dämpft das Bürstenfeuer.'] }
 }
 
@@ -235,7 +244,7 @@ export function ledStripBlock(): CircuitBlock {
     ],
     nets: [
       { name: '+5V', kind: 'power', pins: ['U.5', 'C.1'] }, { name: 'GND', kind: 'power', pins: ['U.1', 'U.3', 'C.2', 'R2.2'] },
-      { name: 'PIX_IN', kind: 'port', pins: ['U.2', 'R2.1'], descr: 'Datensignal 3,3 V' }, { name: 'PIX_DRV', kind: 'local', pins: ['U.4', 'R1.1'] }, { name: 'PIX_DATA', kind: 'port', pins: ['R1.2'], descr: 'Datensignal 5 V zum Streifen' }
+      { name: 'PIX_IN', kind: 'port', pins: ['U.2', 'R2.1'], descr: 'Datensignal 3,3 V' }, { name: 'PIX_DRV', kind: 'local', pins: ['U.4', 'R1.1'] }, { name: 'LED_DATA', kind: 'port', pins: ['R1.2'], descr: 'Datensignal 5 V zum Streifen' }
     ],
     notes: ['330 Ω in der Datenleitung dämpfen Reflexionen; der erste Abschnitt zum Streifen bleibt kurz (Richtwert unter 1 m).', `Volles Weiß zieht rund ${PIXEL_MA} mA je LED (Richtwert): Helligkeit in der Firmware begrenzen oder den Streifen selbst einspeisen.`]
   }

@@ -176,7 +176,14 @@ export function highSideMaxAmps(vMin: number, vMax: number, pwm: boolean): numbe
 }
 
 /** Freilaufdiode nach Laststrom: Schottky im SMA-Gehäuse, 40 V oder – wenn der Stoß am Eingang (surge) darüber liegt – 60 V. */
-export function flybackDiode(amps: number, surge = 0): { type: string; symbol: string; lcsc: string; amps: number; vrrm: number } {
+export interface FlyDiode { type: string; symbol: string; lcsc: string; amps: number; vrrm: number; footprint: string }
+export function flybackDiode(amps: number, surge = 0, pwm = false): FlyDiode {
+  // Getaktet leitet sie in jeder Pause. Gerechnet mit halbem Tastgrad: Im SMA (Uf 0,55 V, 88 K/W, Richtwerte) sind das ab 2,5 A mehr als 60 K
+  // Erwärmung – dann das größere SMC-Gehäuse (B560C, 60 V, 5 A)
+  if (pwm && 0.55 * amps / 2 * 88 > 60) return { type: 'B560C', symbol: 'Device:D_Schottky', lcsc: 'C85100', amps: 5, vrrm: 60, footprint: 'Diode_SMD:D_SMC' }
+  return { ...smaDiode(amps, surge), footprint: 'Diode_SMD:D_SMA' }
+}
+function smaDiode(amps: number, surge: number): Omit<FlyDiode, 'footprint'> {
   if (surge > 40) return amps <= 1 ? { type: 'SS16', symbol: 'Diode:SS16', lcsc: 'C2481', amps: 1, vrrm: 60 } : amps <= 3 ? { type: 'SS36', symbol: 'Diode:SS36', lcsc: 'C16015', amps: 3, vrrm: 60 } : { type: 'SS56', symbol: 'Device:D_Schottky', lcsc: 'C65009', amps: 5, vrrm: 60 }
   if (amps <= 1) return { type: 'SS14', symbol: 'Diode:SS14', lcsc: 'C2480', amps: 1, vrrm: 40 }
   if (amps <= 3) return { type: 'SS34', symbol: 'Diode:SS34', lcsc: 'C8678', amps: 3, vrrm: 40 }
@@ -214,10 +221,10 @@ export const lowsideFet = (vMax: number, amps: number): LowFet => [NFETS.small, 
  * Low-Side-Schalter mit Freilaufdiode nur bei induktiver oder unbekannter Last, beide nach Strom und Stoßspannung gewählt.
  * vMax: höchste Lastspannung (V).
  */
-export function lowsideBlock(amps: number, kind: LoadKind, vMax = 12): CircuitBlock {
-  const b = BLOCKS.find(x => x.id === 'lowside')!, f = lowsideFet(vMax, amps), diode = kind === 'resistive' ? undefined : flybackDiode(amps, surgeVolts(vMax))
+export function lowsideBlock(amps: number, kind: LoadKind, vMax = 12, pwm = false): CircuitBlock {
+  const b = BLOCKS.find(x => x.id === 'lowside')!, f = lowsideFet(vMax, amps), diode = kind === 'resistive' ? undefined : flybackDiode(amps, surgeVolts(vMax), pwm)
   const dNote = diode ? [`Freilaufdiode ${diode.type} (${diode.amps} A, ${diode.vrrm} V) dicht an die Klemme der Last – sie fängt die Abschaltspitze von Spulen ab.`] : ['Ohne Freilaufdiode: nur für ohmsche Lasten. Kommt später eine Spule (Relais, Ventil, Motor) an den Ausgang, gehört eine Diode direkt an die Last.']
-  const dPart = (at: [number, number, number]): BlockPart[] => diode ? [{ key: 'D', symbol: diode.symbol, value: diode.type, footprint: 'Diode_SMD:D_SMA', lcsc: diode.lcsc, at: [4, -6], rot: 90, board: at }] : []
+  const dPart = (at: [number, number, number]): BlockPart[] => diode ? [{ key: 'D', symbol: diode.symbol, value: diode.type, footprint: diode.footprint, lcsc: diode.lcsc, at: [4, -6], rot: 90, board: at }] : []
   const load: BlockNet[] = [
     { name: 'LOAD_N', kind: 'port', pins: ['Q.D', ...(diode ? ['D.A'] : [])], descr: 'Minus der Last' },
     ...(diode || f === NFETS.big ? [{ name: 'V_LOAD', kind: 'port' as const, pins: [...(diode ? ['D.K'] : []), ...(f === NFETS.big ? ['R3.1'] : [])], descr: 'Plus der Last' }] : [])
@@ -225,7 +232,7 @@ export function lowsideBlock(amps: number, kind: LoadKind, vMax = 12): CircuitBl
   if (f !== NFETS.big) return {
     ...b, title: `Lastschalter ${diode ? `mit Freilaufdiode ${diode.type}` : 'ohne Freilaufdiode'} (N-MOSFET ${f.type})`,
     descr: diode ? b.descr : 'Schaltet eine ohmsche Last (LED-Streifen, Lampe, Heizung) gegen Masse; Ansteuerung direkt vom 3,3-V-Pin.',
-    parts: [...b.parts.filter(p => p.key !== 'D').map(p => p.key === 'Q' ? { ...p, symbol: f.symbol, value: f.type, lcsc: f.lcsc } : p), ...dPart([0, -4.5, 0])],
+    parts: [...b.parts.filter(p => p.key !== 'D').map(p => p.key === 'Q' ? { ...p, symbol: f.symbol, value: f.type, lcsc: f.lcsc } : p), ...dPart([0, diode?.type === 'B560C' ? -6.2 : -4.5, 0])],
     nets: [...b.nets.filter(n => !/^(LOAD_N|V_LOAD)$/.test(n.name)), ...load],
     notes: [...dNote, 'Der 4,7-kΩ-Widerstand hält den MOSFET aus, solange der Mikrocontroller startet.', `${f.type}: ${f.vds} V, höchstens ${de(f.rds * 1000, 0)} mΩ bei 2,5 V am Gate, im SOT-23 bis ${de(f.amps)} A; Leiterbahnen für LOAD_N und V_LOAD nach Strom auslegen.`]
   }
@@ -242,7 +249,7 @@ export function lowsideBlock(amps: number, kind: LoadKind, vMax = 12): CircuitBl
       { key: 'R3', symbol: 'Device:R', value: low ? '220' : '2k2', footprint: low ? R : R12, lcsc: low ? 'C22962' : 'C17948', at: [-10, -7], board: [-9.2, -4, 0] },
       { key: 'C', symbol: 'Device:C', value: '1µF', footprint: C6, lcsc: 'C15849', at: [-18, -7], board: [-13.2, 1.8, 90] },
       { key: 'DZ', symbol: 'Device:D_Zener', value: 'BZT52C12', footprint: 'Diode_SMD:D_SOD-123', lcsc: 'C173429', at: [-22, -7], rot: 90, board: [-17.2, 0, 90] },
-      ...dPart([0.6, -5.8, 0])
+      ...dPart([0.6, diode?.type === 'B560C' ? -7.4 : -5.8, 0])
     ],
     nets: [
       { name: 'SW_IN', kind: 'port', pins: ['U.IN', 'R1.1'], descr: 'Steuersignal (High = ein), PWM' },
@@ -351,8 +358,8 @@ export function highsideBlock(d: HighSideDesign, amps: number, kind: LoadKind): 
     notes.push(`Z-Diode 18 V zwischen Gate und Source: Beim Stoß klemmt die TVS erst bei ${de(d.surge)} V, das Gate verträgt ±${PF.vgsMax} V.`)
   }
   if (kind !== 'resistive') {
-    const fd = flybackDiode(amps, d.surge)
-    parts.push({ key: 'D', symbol: fd.symbol, value: fd.type, footprint: 'Diode_SMD:D_SMA', lcsc: fd.lcsc, at: [8, 6], rot: 90, board: [0.6, -5.8, 0] })
+    const fd = flybackDiode(amps, d.surge, d.kind === 'driver'), wide = fd.type === 'B560C'
+    parts.push({ key: 'D', symbol: fd.symbol, value: fd.type, footprint: fd.footprint, lcsc: fd.lcsc, at: [8, 6], rot: 90, board: [0.6, wide ? -7.4 : -5.8, 0] })
     gnd.push('D.A'); out.push('D.K')
     notes.push(`Freilaufdiode ${fd.type} (${fd.amps} A, ${fd.vrrm} V) von Masse zum Ausgang: fängt die Abschaltspitze von Spulen ab.`)
   } else notes.push('Ohne Freilaufdiode: nur für ohmsche Lasten (LED-Streifen, Lampen, Heizung). Kommt später eine Spule an den Ausgang, gehört eine Diode direkt an die Last.')

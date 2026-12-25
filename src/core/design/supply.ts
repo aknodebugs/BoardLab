@@ -26,7 +26,7 @@ export interface SupplyTree {
 }
 
 const de = (v: number, d = 1) => (Math.round(v * 10 ** d) / 10 ** d).toString().replace('.', ',')
-const RAIL = /^(VIN_EXT|VIN_RAW|VIN|VBUS|VBAT|VMOT|VSYS|\+5V|\+3V3)$/
+const RAIL = /^(VIN_EXT|VIN_RAW|VIN|VBUS|V_BAT_RAW|VBAT|VSYS_BAT|VMOT_RAW|VMOT|VSYS|\+5V|\+3V3)$/
 /** Bausteine, die aus einem Netz ein anderes machen: Netznamen des Bausteins (vor dem Umbenennen), Text, feste Ausgangsspannung oder Abfall. */
 // {Q}, {U} im Text: Wert des Bauteils mit diesem Schlüssel
 const CONV: Record<string, { in: string; out: string; text: string; v?: [number, number]; drop?: number }> = {
@@ -37,7 +37,10 @@ const CONV: Record<string, { in: string; out: string; text: string; v?: [number,
   buck3v3: { in: 'VIN', out: '+3V3', text: 'Abwärtsregler {U}', v: [3.3, 3.3] },
   ldo3v3: { in: '+5V', out: '+3V3', text: 'Längsregler AMS1117-3.3', v: [3.3, 3.3] },
   ldo3v3_lp: { in: 'VIN', out: '+3V3', text: 'LDO AP2112K-3.3', v: [3.3, 3.3] },
-  lipo: { in: 'VBUS', out: 'VBAT', text: 'Li-Ion-Zelle, geladen vom Laderegler MCP73831', v: [3.0, 4.2] },
+  buckboost3v3: { in: 'VIN', out: '+3V3', text: 'Auf-/Abwärtsregler TPS63001', v: [3.3, 3.3] },
+  bat_guard: { in: 'V_BAT_RAW', out: 'VBAT', text: 'hinter Verpolschutz und Zellenschutz' },
+  bat_rev: { in: 'V_BAT_RAW', out: 'VBAT', text: 'hinter dem Verpolschutz der Zelle ({Q})' },
+  lipo: { in: 'VBAT', out: 'VSYS_BAT', text: 'Lastpfad des Ladereglers BQ24074: 4,4 V bei gestecktem USB, sonst Zellspannung', v: [3.0, 4.5] },
   vsys_feed: { in: 'VFEED', out: 'VSYS', text: 'über die Schottky-Diode SS14', drop: 0.4 }
 }
 /** Steckverbinder, die nur anschließen und keine Verbraucher sind. */
@@ -60,9 +63,9 @@ export function supplyTree(req: Requirements, blocks: PlannedBlock[], currents: 
   const convs = blocks.map(b => ({ b, c: convOf(b) })).filter((x): x is { b: PlannedBlock; c: NonNullable<ReturnType<typeof convOf>> } => !!x.c)
   const all = [...new Set(blocks.flatMap(netsOf))]
   const { source: src, vMin, vMax } = req.power
-  const rootRange = (net: string): [number, number] => net === 'VBUS' ? (src === 'usb' ? [vMin, vMax] : [4.5, 5.5]) : net === 'VBAT' ? [3.0, 4.2] : net === 'VMOT' ? [req.motorVoltage ?? 2.7, req.motorVoltage ?? 10.8] : [vMin, vMax]
+  const rootRange = (net: string): [number, number] => net === 'VBUS' ? (src === 'usb' ? [vMin, vMax] : [4.5, 5.5]) : /BAT/.test(net) ? [3.0, 4.2] : net === 'VMOT' || net === 'VMOT_RAW' ? [req.motorVoltage ?? 2.7, req.motorVoltage ?? 10.8] : [vMin, vMax]
   const rootFrom = (net: string) => net === 'VBUS' ? (blocks.some(b => b.block.id === 'usbc') ? 'von der USB-C-Buchse' : 'vom Pin VBUS des Steckmoduls (dessen USB-Buchse)')
-    : net === 'VBAT' ? 'von der Li-Ion-Zelle an der Akkuklemme' : net === 'VMOT' ? 'von der Klemme der Motorversorgung' : 'von der Schraubklemme'
+    : /BAT/.test(net) ? 'von der Li-Ion-Zelle am Akkuanschluss' : net === 'VMOT' || net === 'VMOT_RAW' ? 'von der Klemme der Motorversorgung' : 'von der Schraubklemme'
   const seen = new Set<string>()
   const build = (net: string, range: [number, number], from: string): SupplyRail => {
     seen.add(net)
@@ -81,7 +84,7 @@ export function supplyTree(req: Requirements, blocks: PlannedBlock[], currents: 
   }
   // Wurzeln: Netze, die kein Baustein aus einem anderen erzeugt – in der Reihenfolge Klemme, USB, Akku, Motorversorgung
   const made = new Set(convs.map(x => x.c.out))
-  const order = ['VIN_EXT', 'VIN_RAW', 'VIN', 'VBUS', 'VBAT', 'VMOT', 'VSYS', '+5V', '+3V3']
+  const order = ['VIN_EXT', 'VIN_RAW', 'VIN', 'VBUS', 'V_BAT_RAW', 'VBAT', 'VSYS_BAT', 'VMOT_RAW', 'VMOT', 'VSYS', '+5V', '+3V3']
   const rails: SupplyRail[] = []
   for (const net of order) if (all.includes(net) && !made.has(net) && !seen.has(net)) rails.push(build(net, rootRange(net), rootFrom(net)))
   // erzeugte Netze ohne Wurzel im Plan (Modul an der eigenen USB-Buchse): eigener Ast

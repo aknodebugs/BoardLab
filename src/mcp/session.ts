@@ -1096,7 +1096,7 @@ export class Session {
       controller_details: 'list_capabilities mit controller (Kennung) liefert die Pinbelegung mit Fähigkeiten, Programmierweg und Grenzen dieses Controllers.',
       controllers_not_available: CONTROLLERS.filter(c => !c.available).map(c => c.short),
       controller_rule: 'Nur controllers_available lässt sich bauen. Nennt der Nutzer einen anderen, das ehrlich sagen und ihn entscheiden lassen – nie still ersetzen und keinen Controller als verfügbar nennen, der hier nicht unter controllers_available steht.',
-      supply: [`USB-C 5 V (höchstens ${de(LIMITS.usbA)} A)`, `Gleichspannung über Klemme bis ${de(Math.min(LIMITS.buck3v3[1], LIMITS.revpolVds))} V`, 'eine Li-Ion-Zelle mit Laderegler', 'keine Netzspannung (230 V) und keine Wechselspannung auf der Platine'],
+      supply: [`USB-C 5 V (höchstens ${de(LIMITS.usbA)} A)`, `Gleichspannung über Klemme bis ${de(Math.min(LIMITS.buck3v3[1], LIMITS.revpolVds))} V`, 'eine Li-Ion-Zelle mit Laderegler, Lastpfad, Verpol- und Tiefentladeschutz', 'keine Netzspannung (230 V) und keine Wechselspannung auf der Platine'],
       rails: ['3,3 V', '5 V'],
       load_outputs: {
         switch: LOAD_SWITCH.high ? 'Minus schalten (Low-Side, N-MOSFET) oder Plus schalten (High-Side, P-MOSFET; für Lasten an gemeinsamer Masse)' : 'nur Minus schalten (Low-Side, N-MOSFET AO3400A; die Lasten hängen gemeinsam an Plus) – Plus schalten (High-Side, P-Kanal) gibt es noch nicht',
@@ -1111,11 +1111,11 @@ export class Session {
         } : { pwm: 'möglich (direkt vom GPIO, ohne Gate-Treiber; Schaltverluste nicht nachgerechnet)' })
       },
       supply_tree: 'plan_design liefert unter supply, woher jede Spannung kommt (Quelle → Schutz → Regler → Schienen → Verbraucher). Wechselspannung (Trafo, „12 V AC") wird erkannt und nachgefragt – gebaut wird nur für Gleichspannung.',
-      motors: `DC-Motoren über DRV8833, ${de(LIMITS.drv8833[0])}–${de(LIMITS.drv8833[1])} V, höchstens 4 Motoren; keine Schrittmotoren, kein BLDC`,
+      motors: `höchstens 4 DC-Motoren: H-Brücke DRV8833 (${de(LIMITS.drv8833[0])}–${de(LIMITS.drv8833[1])} V) oder DRV8871 (bis ${LIMITS.motorVmax} V), je ${de(LIMITS.drv8833A)} A; nur eine Drehrichtung (Propeller, motorDrive "single"): MOSFET bis ${de(LIMITS.brushedA)} A; keine Schrittmotoren, kein BLDC`,
       features: { wifi: 'WLAN/Bluetooth (im Controller)', 'usb-serial': 'USB-Seriell', can: 'CAN-Bus', rs485: 'RS-485', i2c: 'I²C-Stecker für Sensoren', motor: 'DC-Motortreiber', led: 'Status-LED', load: 'Lastausgang', lipo: 'Li-Ion-Laderegler', crystal: 'Quarz' },
-      extras: { protect: 'Sicherung und TVS am Eingang', vsense: 'Eingangsspannung messen (Spannungsteiler am ADC)', pwrled: 'Betriebs-LED', button: `Taster (bis ${BUTTON_MAX})`, signal: 'Signaleingang mit Schmitt-Trigger', preamp: 'Vorverstärker', sma: 'SMA-Buchse', inputs: `Optokoppler-Eingänge (bis ${INPUT_MAX})`, busprotect: 'TVS an CAN/RS-485' },
+      extras: { protect: 'Sicherung und TVS am Eingang', vsense: 'Eingangsspannung messen (Spannungsteiler am ADC)', pwrled: 'Betriebs-LED', button: `Taster (bis ${BUTTON_MAX})`, signal: 'Signaleingang mit Schmitt-Trigger', preamp: 'Vorverstärker', sma: 'SMA-Buchse', inputs: `Optokoppler-Eingänge (bis ${INPUT_MAX})`, busprotect: 'TVS an CAN/RS-485', env: 'Klimasensor BME280 auf der Platine', imu: 'Lagesensor LSM6DS3TR-C auf der Platine', oled: 'Anschluss für OLED 0,96 Zoll (I²C)', sd: 'microSD-Halter (nur ESP32-Familie und Pico)', pixel: 'Datenausgang mit 5-V-Pegelwandler für WS2812, bis 2 A' },
       blocks: BLOCKS.map(b => `${b.id}: ${b.title}`),
-      not_buildable: ['Netzspannung 230/400 V', 'Schrittmotoren', 'BLDC', 'Audio-Verstärker', 'Kamera', 'Display (außer I²C-OLED am I²C-Stecker)', 'analoge Ein-/Ausgänge 0–10 V / 4–20 mA', 'SD-Karte', 'Ethernet', 'Solar-Laderegler', 'LoRa', 'GPS', 'RFID/NFC', 'andere Ausgangsspannungen als 3,3 V und 5 V'],
+      not_buildable: ['Netzspannung 230/400 V', 'Schrittmotoren', 'BLDC', 'Audio-Verstärker', 'Kamera', 'andere Displays als OLED mit I²C', 'analoge Ein-/Ausgänge 0–10 V / 4–20 mA', 'Ethernet', 'Solar-Laderegler', 'LoRa', 'GPS', 'RFID/NFC', 'andere Ausgangsspannungen als 3,3 V und 5 V'],
       next: 'Für eine ganze Platine: plan_design mit dem Wunsch des Nutzers. Steht dort etwas in blocking oder open_questions, ' + (this.askVia === 'chat' ? 'den Nutzer im Chat fragen' : 'den Nutzer mit ask_user fragen') + ' und plan_design mit answers erneut aufrufen. Vor dem Bauen die Annahmen freigeben lassen.'
     }
   }

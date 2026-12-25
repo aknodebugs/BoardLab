@@ -469,6 +469,11 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
             const s = seriesCurrent([a], f)
             return { w: 0, how: 'typisch', note: `Freilaufdiode an ${netName(a)}: leitet nur beim Abschalten der Last, im Dauerbetrieb 0 W`, amp, basis: { method: 'Freilaufdiode ohne PWM', lo: 0, ...(s ? { hi: v.hi * s.i } : {}), inputs: [{ name: `Betriebsart der Last an ${netName(a)}`, value: 'Dauerbetrieb ohne PWM', trust: 'geschaetzt', ref: f.ref, ask: `Wird die Last an ${netName(a)} mit PWM geschaltet? Dann leitet ${me} in jeder Pause: Leistung = Uf · Laststrom · (1 − Tastgrad).` }] } }
           }
+          // High-Side mit PWM: Anode an Masse, Kathode am geschalteten Plus – leitet nur in der Pause. Den Tastgrad kennt die Platine nicht: 50 % angenommen
+          if (a && isGnd(a) && vk === undefined && dcOn(k, f).some(g => /^(Q|T)$/.test(prefix(g)))) {
+            const s = seriesCurrent([k], f)
+            if (s) { const vf = v.at(s.i); return { w: vf * s.i / 2, how: 'berechnet', note: `Freilaufdiode an ${netName(k)}: Uf · I · 0,5 = ${de(vf)} V · ${fmtA(s.i)} · 0,5 (Tastgrad 50 % angenommen, induktive Last)${est}`, amp, current: s.i, currentNet: k, basis: { method: 'Uf · I · (1 − Tastgrad)', lo: 0, hi: v.hi * s.i, inputs: [vfIn(f, v), inI(s, !s.forced), { name: `Tastgrad an ${netName(k)}`, value: '50 %', trust: 'geschaetzt', ref: f.ref, ask: `Mit welchem kleinsten Tastgrad wird die Last an ${netName(k)} geschaltet, und ist sie induktiv? Ohne Spule und ohne PWM bleibt ${me} kalt.` }] } } }
+          }
           const c = chainOf(f, nets)
           if (c) { const vf = v.at(c.i); return { w: vf * c.i, how: 'berechnet', note: `Uf · I = ${de(vf)} V · ${fmtA(c.i)} (${c.how})${est}`, amp, current: c.i, basis: { method: 'Uf · I, Strom aus der Reihenschaltung', lo: c.sure ? v.lo * c.lo : 0, hi: v.hi * c.hi, inputs: c.inputs, limits: [VTOL_TEXT] } } }
         }

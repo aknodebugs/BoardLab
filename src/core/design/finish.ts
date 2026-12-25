@@ -36,7 +36,11 @@ export function pinText(board: Board, net: number, volts = netVoltages(board)): 
   const nom = (k: string) => Object.entries(board.netVolts ?? {}).find(([x]) => bare(x) === k)?.[1].nom
   if (/^(VIN|VIN_RAW|VIN_EXT)$/.test(n)) { const v = nom(n) ?? nom('VIN') ?? nom('VIN_RAW') ?? nom('VIN_EXT') ?? volts.get(net)?.v; return v ? `+${de(v)}V` : 'VIN' }
   if (n === 'VBUS') return '+5V'
-  if (n === 'VBAT') return 'BAT+'
+  if (/^(VBAT|V_BAT_RAW)$/.test(n)) return 'BAT+'
+  if (n === 'BAT_N') return 'BAT-'
+  if (n === 'LED_DATA') return 'DATA'
+  if (n === 'VMOT_RAW') return 'VMOT'
+  if ((m = /^M(\d+)_N$/.exec(n))) return `M${m[1]}-`
   return n.replace(/^(ESP|MCU|USB|SIG)_/, '').slice(0, 9)
 }
 
@@ -82,7 +86,7 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
   const isJumper = (f: Footprint) => /SolderJumper/i.test(f.lib) || /^JP\d/.test(f.ref)
   for (const f of [...b0.footprints.filter(f => !isJumper(f)), ...b0.footprints.filter(isJumper)]) {
     const jumper = isJumper(f)
-    if (!jumper && (!isConnector(f) || /USB|^Module:|RaspberryPi/i.test(f.lib + (f.props.FootprintId ?? '')))) continue
+    if (!jumper && (!isConnector(f) || /USB|^Module:|RaspberryPi|Connector_Card/i.test(f.lib + (f.props.FootprintId ?? '')))) continue
     const side = f.side, layer = side === 'top' ? 'F.SilkS' : 'B.SilkS', ob = obstacles(b, side, true, false), box = fpBox(f), c = { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 }
     if (jumper) {
       const w = f.value || f.ref
@@ -166,7 +170,7 @@ function titleText(b: Board, title: string, rep: FinishReport): Board {
 export function testNets(b: Board): number[] {
   const n = b.nets.map((x, i) => ({ i, n: bare(x) })).filter(x => x.i > 0 && b.footprints.some(f => f.pads.some(p => p.net === x.i)))
   const pick = (re: RegExp) => n.filter(x => re.test(x.n)).map(x => x.i)
-  return [...new Set([...pick(/^GND$/), ...pick(/^\+3V3$/), ...pick(/^\+5V$/), ...pick(/^VIN$/), ...pick(/^(VBUS|VBAT|VSYS|VMOT)$/), ...pick(/^(ESP_EN|MCU_RST)$/), ...pick(/^(ESP_BOOT|MCU_BOOT)$/)])].slice(0, TP_MAX)
+  return [...new Set([...pick(/^GND$/), ...pick(/^\+3V3$/), ...pick(/^\+5V$/), ...pick(/^VIN$/), ...pick(/^(VBUS|VBAT|VSYS|VSYS_BAT|VMOT)$/), ...pick(/^(ESP_EN|MCU_RST)$/), ...pick(/^(ESP_BOOT|MCU_BOOT)$/)])].slice(0, TP_MAX)
 }
 /** Netze, die schon an einem Stecker mit Stiften (Klemme, Stiftleiste) messbar sind, brauchen keinen Prüfpunkt. */
 const probed = (b: Board, net: number) => b.footprints.some(f => (f.role === 'test' || isConnector(f) && !/USB/i.test(f.lib)) && f.pads.some(p => p.net === net && (p.type === 'thru' || f.role === 'test')))

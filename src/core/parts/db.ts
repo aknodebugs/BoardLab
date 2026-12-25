@@ -36,6 +36,8 @@ export interface PartData {
   // --- allgemein ---
   /** höchste Betriebsspannung am Versorgungsanschluss (nicht an Mess- oder Leistungsanschlüssen, siehe pinMax) */
   vccMax?: number
+  /** kurzzeitig zulässige Spannung am Versorgungsanschluss (Absolute Maximum Ratings): gilt für Stöße, nicht für den Betrieb */
+  vPeak?: number
   /** kleinste Betriebsspannung am Versorgungsanschluss; darunter arbeitet das Teil nicht oder unzuverlässig */
   vccMin?: number
   /** Name des Versorgungsanschlusses, wenn er vom Üblichen (VCC, VDD …) abweicht: „VS" beim INA219 */
@@ -219,7 +221,7 @@ const SEEDS: Seed[] = [
   { mpn: 'HLK-PM', re: /HLK-?(PM|5M|10M)/, cls: 'psu', desc: 'AC/DC-Printnetzteil (Hi-Link)', efficiency: 0.72, tjMax: 85 },
   // ---------------- ICs, Controller, Module ----------------
   { mpn: 'MCP1416', re: /MCP141[56](?!R)/, cls: 'ic', desc: 'MOSFET-Gate-Treiber 1,5 A, SOT-23-5', vccMax: 18, tjMax: 150, note: 'MCP1415 invertiert, MCP1416 nicht; die Varianten mit R am Ende haben eine andere Pinfolge' },
-  { mpn: 'DRV8871', re: /DRV8871/, cls: 'ic', desc: 'H-Brücke 3,6 A Spitze, 6,5 … 45 V', vccMax: 45, tjMax: 150, note: 'Dauerstrom durch Erwärmung begrenzt (rund 2 A auf FR-4); Stromgrenze 64 kV / R am Pin ILIM' },
+  { mpn: 'DRV8871', re: /DRV8871/, cls: 'ic', desc: 'H-Brücke 3,6 A Spitze, 6,5 … 45 V', vccMax: 45, vPeak: 50, tjMax: 150, note: 'Dauerstrom durch Erwärmung begrenzt (rund 2 A auf FR-4); Stromgrenze 64 kV / R am Pin ILIM' },
   { mpn: 'TC4427', re: /TC442[0-9]|MCP140[67]/, cls: 'ic', desc: 'MOSFET-Gate-Treiber', vccMax: 18, tjMax: 150 },
   // LVC mit mehreren Gattern geht nur bis 3,6 V; Ausnahmen bis 5,5 V: Open-Drain 06/07, Pegelwandler x245 mit zwei Versorgungen, Einzelgatter (74LVC1G…, ohne Eintrag)
   { mpn: '74LVC245', re: /74LVC(H|R)?(?!0[67](?!\d))(?!C?[34]245)\d{2,5}/, cls: 'ic', desc: 'Logik-IC (3,3-V-Reihe)', vccMax: 3.6, tjMax: 150, pTyp: 0.01, note: 'Eingänge sind bis 5,5 V fest, die Versorgung nicht' },
@@ -253,7 +255,7 @@ const SEEDS: Seed[] = [
   { mpn: 'SX1276', re: /SX127\d|RFM9[56]/, cls: 'ic', desc: 'LoRa-Funkchip/-Modul', vccMin: 1.8, vccMax: 3.7, tjMax: 85, pTyp: 0.1, note: 'Senden bis 120 mA' },
   { mpn: 'W5500', re: /W5500/, cls: 'ic', desc: 'Ethernet-Controller (SPI)', vccMax: 3.6, tjMax: 85, pTyp: 0.43 },
   // ---------------- Motortreiber und Gate-Treiber ----------------
-  { mpn: 'DRV8833', re: /DRV8833/, cls: 'ic', desc: 'Doppel-H-Brücke 1,5 A', vccMax: 10.8, ioutMax: 1.5, rthJA: 40, tjMax: 150, note: 'Thermisches Pad flächig an Masse anbinden' },
+  { mpn: 'DRV8833', re: /DRV8833/, cls: 'ic', desc: 'Doppel-H-Brücke 1,5 A', vccMax: 10.8, vPeak: 11.8, ioutMax: 1.5, rthJA: 40, tjMax: 150, note: 'Thermisches Pad flächig an Masse anbinden' },
   { mpn: 'DRV8825', re: /DRV8825/, cls: 'ic', desc: 'Schrittmotortreiber', vccMax: 45, ioutMax: 1.5, rthJA: 31, tjMax: 150, note: 'Ohne Kühlung ca. 1,5 A je Spule, Spitze 2,5 A' },
   { mpn: 'A4988', re: /A4988/, cls: 'ic', desc: 'Schrittmotortreiber', vccMax: 35, ioutMax: 1, rthJA: 32, tjMax: 150, note: 'Ohne Kühlung ca. 1 A je Spule, Spitze 2 A' },
   { mpn: 'TMC2209', re: /TMC220[89]/, cls: 'ic', desc: 'Leiser Schrittmotortreiber', vccMax: 29, ioutMax: 2, rthJA: 30, tjMax: 150, note: '2 A eff. nur mit guter Kühlung über das Pad' },
@@ -293,6 +295,11 @@ const SEEDS: Seed[] = [
   { mpn: 'MCP23017', re: /MCP230(08|17)|MCP23S(08|17)/, cls: 'ic', desc: 'Port-Erweiterung I²C/SPI', vccMax: 5.5, tjMax: 125 },
   // ---------------- Sensoren und Speicher ----------------
   { mpn: 'DS18B20', re: /DS18B20/, cls: 'ic', desc: 'Temperatursensor 1-Wire', vccMax: 5.5, tjMax: 125 },
+  { mpn: 'LSM6DS3TR-C', re: /LSM6DS3/, cls: 'ic', desc: 'Lagesensor 6 Achsen, I²C/SPI', vccMin: 1.71, vccMax: 3.6, tjMax: 125, pTyp: 0.003 },
+  { mpn: 'BQ24074', re: /BQ2407\d/, cls: 'ic', desc: 'Li-Ion-Laderegler mit Lastpfad', vccMin: 4.35, vccMax: 10.2, vPeak: 28, tjMax: 125, rthJA: 44.5 },
+  { mpn: 'TPS63001', re: /TPS6300[0-2]/, cls: 'switcher', desc: 'Auf-/Abwärtsregler 0,8 A aus einer Zelle', vinMax: 5.5, ioutMax: 0.8, efficiency: 0.88, tjMax: 125, rthJA: 46.8 },
+  { mpn: 'DW01A', re: /DW01/, cls: 'ic', desc: 'Schutz für eine Lithium-Zelle', vccMax: 10, tjMax: 85, pTyp: 0.00002 },
+  { mpn: 'AON7423', re: /AON7423/, cls: 'mosfet', desc: 'P-Kanal-MOSFET 20 V, 4,9 mΩ bei 2,5 V', vdsMax: 20, idMax: 28, rdsOn: 6.5, vgsDrive: 2.5, rthJA: 55, tjMax: 150 },
   { mpn: 'BME280', re: /BME280|BMP280|BME680/, cls: 'ic', desc: 'Umweltsensor I²C/SPI', vccMax: 3.6, tjMax: 85 },
   { mpn: 'SHT4x', re: /SHT4\d(?!I)/, cls: 'ic', desc: 'Feuchte-/Temperatursensor I²C', vccMax: 3.6, tjMax: 125, note: 'Die Ausführung SHT4xI geht bis 5,5 V' },
   { mpn: 'SHT31', re: /SHT3[015]|SHT4\dI/, cls: 'ic', desc: 'Feuchte-/Temperatursensor I²C', vccMax: 5.5, tjMax: 125 },
