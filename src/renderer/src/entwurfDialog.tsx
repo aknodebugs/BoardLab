@@ -79,11 +79,30 @@ function ChoosePanel({ question, choose, onAnswer }: { question: string; choose:
   </div>
 }
 
+/** Rückfrage: warum sie zählt, je Antwort die Folge, der Vorschlag vorn; vor dem Bau die Annahmen zum Bestätigen */
+function AskPanel({ ask, onAnswer }: { ask: EntwurfAsk; onAnswer(a: string): void }) {
+  const [free, setFree] = useState(''), hint = ask.suggest || /\(Vorschlag: (.+)\)$/.exec(ask.question)?.[1] || '', plan = ask.plan
+  // Die Karte steht unter dem Verlauf: in kleinen Fenstern hinrollen, sonst sieht man die Frage nicht
+  const card = useRef<HTMLDivElement>(null)
+  useEffect(() => { card.current?.scrollIntoView({ block: 'nearest' }) }, [])
+  const explained = ask.options.some((_, i) => ask.effects?.[i])
+  return <div className="aask" ref={card}>
+    <b>{ask.question.replace(/ \(Vorschlag: .+\)$/, '')}</b>
+    {ask.why && <span className="askwhy">{ask.why}</span>}
+    {plan && <div className="askplan">
+      {plan.warnings.length > 0 && <><h4>Bitte beachten</h4><ul className="warn">{plan.warnings.map(x => <li key={x}>{x}</li>)}</ul></>}
+      {plan.open.length > 0 && <><h4>Wird nicht umgesetzt</h4><ul className="warn">{plan.open.map(x => <li key={x}>{x}</li>)}</ul></>}
+      {plan.assumptions.length > 0 && <><h4>Das nehme ich an</h4><ul>{plan.assumptions.map(x => <li key={x}>{x}</li>)}</ul><p>Stimmt etwas nicht, unten eintragen, was anders sein soll. „So bauen“ bestätigt die Annahmen.</p></>}
+    </div>}
+    <div className={explained ? 'aaskopts explained' : 'aaskopts'}>{ask.options.map((o, i) => <button key={o} className={o === hint || plan && i === 0 ? 'primary' : ''} onClick={() => onAnswer(o)}><span>{o}{o === hint && <em>Vorschlag</em>}</span>{ask.effects?.[i] && <small>{ask.effects[i]}</small>}</button>)}</div>
+    <div className="aaskfree"><input autoFocus={!plan} value={free} aria-label="Eigene Antwort" placeholder={plan ? 'Etwas ändern, z. B. „ohne Status-LED“ …' : 'Oder eigene Antwort …'} onChange={e => setFree(e.target.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && free.trim()) onAnswer(free.trim()) }} /><button disabled={!free.trim()} onClick={() => onAnswer(free.trim())}>{plan ? 'Ändern' : 'Antworten'}</button></div>
+  </div>
+}
+
 export function EntwurfDialog({ choice, onClose }: { choice: string; onClose: () => void }) {
   const [text, setText] = useState(() => localStorage.getItem('boardlab:entwurfText') ?? '')
   const [prog, setProg] = useState<EntwurfProgress | null>(null)
   const [ask, setAsk] = useState<EntwurfAsk | null>(null)
-  const [free, setFree] = useState('')
   const [note, setNote] = useState('')
   const [err, setErr] = useState('')
   const logRef = useRef<HTMLDivElement>(null)
@@ -97,13 +116,15 @@ export function EntwurfDialog({ choice, onClose }: { choice: string; onClose: ()
     st.ask(chatApi.entwurfState(), (s, fresh) => { if (!fresh) return; if (s?.last) setProg(!s.running && s.last.revisable && !s.revisable ? { ...s.last, revisable: false } : s.last); if (s?.running && s.ask) setAsk(s.ask) }).catch(e => setErr('Stand des Entwurfs nicht lesbar: ' + errText(e)))
     // Ende (fertig, abgebrochen, Fehler): eine offene Rückfrage gilt nicht mehr – sonst verdeckt sie Nachtrag und „Neuer Auftrag"
     const a = chatApi.onEntwurfProgress(p => { st.event(); setProg(p); if (p.state !== 'läuft') setAsk(null) })
-    const b = chatApi.onEntwurfAsk(q => { st.event(); answered.current = ''; setAsk(q); setFree('') })
+    const b = chatApi.onEntwurfAsk(q => { st.event(); answered.current = ''; setAsk(q) })
     return () => { a(); b(); st.close() }
   }, [])
   useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }) }, [prog?.log.length, ask])
   if (!chatApi?.entwurfStart) return null
 
   const running = prog?.state === 'läuft'
+  // Die offene Frage steht in ihrer Karte, nicht noch einmal als letzte Zeile des Verlaufs
+  const last = prog?.log.at(-1), shownLog = !prog ? [] : ask && last?.kind === 'frage' && last.text === ask.question ? prog.log.slice(0, -1) : prog.log
   const who = choice === 'claude' ? 'Claude' : choice.startsWith('local:') ? choice.split(':').slice(2).join(':') : ''
   /** Zweiter Klick, solange der erste noch unterwegs ist: „Es läuft schon ein Entwurf" wäre irreführend, ein Nachtrag stünde doppelt */
   const start = (t = text) => once.run(() => launch(t))
@@ -130,7 +151,13 @@ Nachtrag: ${n}`
     const q = ask; answered.current = q.id; setAsk(null)
     chatApi!.entwurfAnswer(q.id, a).catch(e => { answered.current = ''; setAsk(q); setErr('Die Antwort kam nicht an: ' + errText(e)) })
   }
-  const s = prog?.score
+  const s = prog?.score, done = !!s && !running && !ask
+  const verlauf = prog && <div className={shownLog.length || running && !ask ? 'elog' : 'elog empty'} ref={logRef}>
+          {shownLog.map((l, i) => l.kind === 'entscheidung'
+            ? <details key={i} className="edec"><summary>{l.text.split('\n')[0].replace(/\*\*/g, '')}</summary><Rich text={l.text.split('\n').slice(1).join('\n')} /></details>
+            : <div key={i} className={'eline ' + l.kind}>{l.text}</div>)}
+          {running && !ask && <div className="abusy"><span /><span /><span />arbeitet … {zeit(prog.seconds)}</div>}
+        </div>
   // Auftragserfüllung (kommt mit dem Fortschritt aus dem Entwurf): was vom Auftrag umgesetzt ist – die Punkte bewerten nur das Layout
   const cov = prog?.coverage
   /**
@@ -158,17 +185,20 @@ Nachtrag: ${n}`
         <div className="ephases">{prog.phases.map((p, i) => <div key={p.id} className={'ephase ' + p.state.replace('ä', 'ae').replace('ü', 'ue')}>
           <i>{p.state === 'fertig' ? '✓' : p.state === 'fehler' ? '!' : i + 1}</i><b>{p.title}</b>{p.detail && <span>{p.detail}</span>}
         </div>)}</div>
-        <div className="elog" ref={logRef}>
-          {prog.log.map((l, i) => l.kind === 'entscheidung'
-            ? <details key={i} className="edec"><summary>{l.text.split('\n')[0].replace(/\*\*/g, '')}</summary><Rich text={l.text.split('\n').slice(1).join('\n')} /></details>
-            : <div key={i} className={'eline ' + l.kind}>{l.text}</div>)}
-          {ask && !ask.choose && <div className="aask">
-            <b>{ask.question}</b>
-            {ask.options.length > 0 && <div className="aaskopts">{ask.options.map(o => <button key={o} onClick={() => answer(o)}>{o}</button>)}</div>}
-            <div className="aaskfree"><input autoFocus value={free} placeholder="Oder eigene Antwort …" onChange={e => setFree(e.target.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && free.trim()) answer(free.trim()) }} /><button className="primary" disabled={!free.trim()} onClick={() => answer(free.trim())}>Antworten</button></div>
-          </div>}
-          {running && !ask && <div className="abusy"><span /><span /><span />arbeitet … {zeit(prog.seconds)}</div>}
-        </div>
+        {/* fertig: zuerst das Ergebnis, der Verlauf auf Klick */}
+        {s && <div className="escore">
+          <div className={'ebig ' + (s.grade === 'bestellfertig' ? 'ok' : s.grade === 'fast fertig' ? 'mid' : 'bad')} title="Die Layoutnote bewertet nur Anordnung und Verlegung. Das Urteil berücksichtigt auch Sperren, Auftrag und Bestellung."><strong>{s.grade[0].toUpperCase() + s.grade.slice(1)}</strong><span>Layoutnote {s.score === null ? 'nicht bewertbar' : `${fmt(s.score)} von 100`}</span></div>
+          <div className="eparts">{s.parts.map(x => <div key={x.part} title={x.detail}><span>{x.part}</span><i><em style={{ width: `${Math.round(x.points / Math.max(0.01, x.max) * 100)}%` }} /></i><small>{x.points === 0 && /nicht geprüft/i.test(x.detail) ? 'ungeprüft' : `${fmt(x.points)}/${x.max}`}</small></div>)}</div>
+        </div>}
+        {s && scoreBasis(s) && <div className="hint">{scoreBasis(s)}</div>}
+        {cov && <div className={'anote' + (cov.complete ? '' : ' err')} data-entwurf-coverage={cov.complete ? 'voll' : 'teilweise'}>
+          <b>Auftrag abgedeckt: {cov.covered} von {cov.total}</b>{cov.complete ? ' – alles, was im Auftrag erkannt wurde, steckt im Plan.' : ' – nicht umgesetzt:'}
+          {!cov.complete && <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>{cov.open.map(x => <li key={x}>{x}</li>)}</ul>}
+          <details><summary>umgesetzt ({cov.done.length})</summary><ul style={{ margin: '4px 0 0 18px', padding: 0 }}>{cov.done.map(x => <li key={x}>{x}</li>)}</ul></details>
+        </div>}
+        {s && s.gates.some(g => !g.ok) && <div className="egates">{s.gates.filter(g => !g.ok).map(g => <div key={g.title}>✗ <b>{g.title}</b> {g.detail}</div>)}</div>}
+        {done ? <details className="egpio"><summary>Verlauf und Entscheidungen ({shownLog.length})</summary>{verlauf}</details> : verlauf}
+        {ask && !ask.choose && <AskPanel key={ask.id} ask={ask} onAnswer={answer} />}
         {ask?.choose && <ChoosePanel key={ask.id} question={ask.question} choose={ask.choose} onAnswer={answer} />}
         {!ask && (running ? !!chatApi.entwurfNote : true) && <>
           {!running && <div className="hint small" data-entwurf-mode="aenderung"><b>Änderung an diesem Entwurf</b>{prog.text ? <> („{prog.text.split('\n')[0].slice(0, 80)}{prog.text.length > 80 ? '…' : ''}“)</> : null} – hier nur eintragen, was an <i>dieser</i> Platine anders sein soll. Für eine andere Platine: <b>Neuer Auftrag</b>.</div>}
@@ -184,21 +214,10 @@ Nachtrag: ${n}`
         {prog.plan?.supply && prog.plan.supply.length > 0 && <details className="egpio" data-entwurf-supply><summary>Versorgung: woher die Spannungen kommen</summary>
           {prog.plan.supply.map((t, i) => <div key={i} className="small" style={{ paddingLeft: (t.length - t.trimStart().length) * 8, margin: '3px 0' }}>{t.trim()}</div>)}
         </details>}
-        {s && <div className="escore">
-          <div className={'ebig ' + (s.grade === 'bestellfertig' ? (cov && !cov.complete ? 'mid' : 'ok') : s.grade === 'fast fertig' ? 'mid' : 'bad')} title="Bewertet nur das Layout (Versorgung, Stützkondensatoren, Paare, Rückstrom, Führung, Anordnung). Das Urteil daneben berücksichtigt auch Sperren, Auftrag und Bestellung."><b>{s.score === null ? '–' : fmt(s.score)}</b><span>Layout-Qualität<br />{s.score === null ? 'nicht bewertbar' : 'von 100'} · {s.grade}</span></div>
-          <div className="eparts">{s.parts.map(x => <div key={x.part} title={x.detail}><span>{x.part}</span><i><em style={{ width: `${Math.round(x.points / Math.max(0.01, x.max) * 100)}%` }} /></i><small>{x.points === 0 && /nicht geprüft/i.test(x.detail) ? 'ungeprüft' : `${fmt(x.points)}/${x.max}`}</small></div>)}</div>
-        </div>}
-        {s && scoreBasis(s) && <div className="hint">{scoreBasis(s)}</div>}
-        {cov && <div className={'anote' + (cov.complete ? '' : ' err')} data-entwurf-coverage={cov.complete ? 'voll' : 'teilweise'}>
-          <b>Auftrag abgedeckt: {cov.covered} von {cov.total}</b>{cov.complete ? ' – alles, was im Auftrag erkannt wurde, steckt im Plan.' : ' – nicht umgesetzt:'}
-          {!cov.complete && <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>{cov.open.map(x => <li key={x}>{x}</li>)}</ul>}
-          <details><summary>umgesetzt ({cov.done.length})</summary><ul style={{ margin: '4px 0 0 18px', padding: 0 }}>{cov.done.map(x => <li key={x}>{x}</li>)}</ul></details>
-        </div>}
-        {s && s.gates.some(g => !g.ok) && <div className="egates">{s.gates.filter(g => !g.ok).map(g => <div key={g.title}>✗ <b>{g.title}</b> {g.detail}</div>)}</div>}
         {prog.rounds.length > 1 && <div className="erounds">{prog.rounds.map(r => <span key={r.n} className={r.kept ? 'kept' : ''} title={r.what}>{r.n === 0 ? 'Start' : `R${r.n}`} {r.score === null ? '–' : fmt(r.score)}{r.open ? ` · ${r.open} offen` : ''}</span>)}</div>}
         {prog.suggest && prog.suggest.picked.length > 0 && !running && <div className="echosen"><b>Mitgedacht:</b>{prog.suggest.list.filter(x => prog.suggest!.picked.includes(x.id)).map(x => <span key={x.id} title={x.why}>{x.title} <small>{costShort(x)}</small></span>)}</div>}
         {prog.assessment && <div className="eassess"><Rich text={prog.assessment} /></div>}
-        {prog.message && <div className={'anote' + (prog.state === 'fehler' ? ' err' : '')}>{prog.message}</div>}
+        {prog.message && <div className={'anote' + (prog.state === 'fehler' ? ' err' : '')}>{prog.message.replace(/^[a-z]+(?:_[a-z]+)+: /, '')}</div>}
         {err && <div className="anote err">{err}</div>}
       </>}
 

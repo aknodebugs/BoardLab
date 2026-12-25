@@ -1,12 +1,12 @@
 // Schritt „Prüfung": Befunde aus Regelprüfung, Schaltungsregeln, Bauteilwerten und Wärme an einer Stelle, mit Freigaben.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as Keys } from 'react'
 import type { Board } from '@core/model'
 import type { PartLibrary } from '@core/parts/resolve'
 import { partChecks } from '@core/parts/partChecks'
 import type { ThermalResult } from '@core/thermal/solver'
 import { runChecks, netStats, type Finding } from '@core/checks'
 import { runDrc, drcWaivable } from '@core/drc'
-import { sortFindings, groupFindings } from '@core/checkList'
+import { alikeFindings, sortFindings, groupFindings } from '@core/checkList'
 import { dfmReport, dfmFindings, type DfmFinding } from '@core/dfm/findings'
 import { coveredByReview } from '@core/review/derating'
 import { designReviewSplit, reviewWaivable, REVIEW_BLIND, REVIEW_BLIND_TITLE, REVIEW_RULES, REVIEW_RULE_DATASHEET } from '@core/review/review'
@@ -17,13 +17,27 @@ import { GroupRow, Spots } from './dfmRows'
 import { ReviewBrief } from './aiReview'
 import { ImportNotes } from './importNotes'
 import { ChipCard, StressCard } from './stressPanel'
+import { CritiqueCard, QualityBars, VerdictDetails, VerdictHead } from './verdictPanel'
+import type { VerdictRun } from './verdictJob'
+import './viewPanel.css'
 import { tjState } from './thermalText'
 import { fmt } from './util'
 import type { Pkgs } from './panelParts'
 
 const SEV: Record<Finding['severity'], string> = { error: 'Fehler', warn: 'Warnung', info: 'Hinweis', ok: 'In Ordnung' }
 type CheckRow = Finding & { /** konnte nicht geprüft werden, zählt nicht als in Ordnung */ unknown?: boolean; /** was geprüft wurde, Grenze in Worten */ checked?: string; limit?: string; /** Freigabe dieses Befunds (nur Warnungen) */ w?: Waivable; /** Sammelzeile der Regelprüfung: Freigabe über die einzelnen Verstöße */ bulk?: Waivable[] }
-export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow, onChange, stale }: { board: Board; result: ThermalResult | null; pkgs: Pkgs; lib: PartLibrary; powers: Record<string, number>; extra: Finding[]; onShow?(f: Finding): void
+type ChecksTab = 'urteil' | 'befunde' | 'belastung' | 'chips'
+const TABS: { k: ChecksTab; label: string; title: string; help: string }[] = [
+  { k: 'urteil', label: 'Urteil', title: 'Gesamturteil, Annahmen, Teilnoten und Kritik', help: 'verdict' }, { k: 'befunde', label: 'Befunde', title: 'Alle Befunde aus Regeln, Schaltung, Bauteilen und Fertigung', help: 'checks' },
+  { k: 'belastung', label: 'Belastung', title: 'Belastungsprobe: Kurzschluss, Verpolung, volle Last', help: 'stress-test' }, { k: 'chips', label: 'Chips', title: 'Chip für Chip: jeder Anschluss gegen seine Regel', help: 'chip-review' }
+]
+let lastTab: ChecksTab = 'urteil'
+/** Reiter vorwählen, bevor der Schritt aufgeht (Karten der Kopfleiste, Bestellansicht) */
+export const openChecksTab = (t: ChecksTab) => { lastTab = t; window.dispatchEvent(new CustomEvent('boardlab:checks-tab')) }
+export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow, onChange, stale, verdict, flow, marks, setMarks, onVolts }: { board: Board; result: ThermalResult | null; pkgs: Pkgs; lib: PartLibrary; powers: Record<string, number>; extra: Finding[]; onShow?(f: Finding): void
+  /** Gesamturteil (verdictJob.ts), Nummern der Kritik im Layout, Netzspannungen eintragen */
+  /** wechselt, wenn der Hintergrund die Stromverteilung fertig hat (runChecks nutzt sie) */ flow?: unknown
+  verdict: VerdictRun; marks: boolean; setMarks(on: boolean): void; onVolts?(): void
   /** Projekt ändern (Freigaben); fehlt es, gibt es keine Knöpfe zum Freigeben */
   onChange?(b: Board): void
   /** Rechenergebnisse, die eine Änderung verworfen hat: „veraltet – neu rechnen" statt „fehlt noch" */
@@ -55,7 +69,7 @@ export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow, o
     ]
     const entries = waiverEntries(board, { check: own.map(findingWaivable), drc: [...drc.violations, ...drc.waived.map(x => x.item)].map(drcWaivable), review: [...rv.open, ...rv.waived.map(x => x.item)].map(reviewWaivable) })
     return { findings: sortFindings(open), waived, entries }
-  }, [board, result, pkgs, lib, powers, extra])
+  }, [board, result, pkgs, lib, powers, extra, flow])
   const { findings, waived, entries } = data
   const nets = useMemo(() => netStats(board).filter(n => Number.isFinite(n.minWidth)).sort((a, b) => Number(b.power) - Number(a.power) || a.minWidth - b.minWidth), [board])
   const notChecked = findings.filter(f => (f as CheckRow).unknown).length
@@ -67,7 +81,15 @@ export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow, o
   const where = (f: Finding) => !!onShow && (!!f.at || !!f.refs?.some(r => board.footprints.some(p => p.ref === r)))
   const [cur, setCur] = useState(-1)
   const show = (i: number) => { setCur(i); onShow?.(findings[i]) }
-  const groups = useMemo(() => groupFindings(findings), [findings])
+  const groups = useMemo(() => groupFindings(findings), [findings]), alike = useMemo(() => alikeFindings(findings, groups), [findings, groups])
+  const [tab, setTabRaw] = useState<ChecksTab>(lastTab), bar = useRef<HTMLDivElement>(null)
+  const setTab = (k: ChecksTab) => { lastTab = k; setTabRaw(k); const a = bar.current?.closest('aside'); if (a) a.scrollTop = 0 }
+  useEffect(() => { const on = () => setTabRaw(lastTab); window.addEventListener('boardlab:checks-tab', on); return () => window.removeEventListener('boardlab:checks-tab', on) }, [])
+  const keys = (e: Keys) => {
+    const i = TABS.findIndex(t => t.k === tab), n = TABS.length, to = e.key === 'ArrowRight' ? (i + 1) % n : e.key === 'ArrowLeft' ? (i + n - 1) % n : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1
+    if (to < 0) return
+    e.preventDefault(); e.stopPropagation(); setTab(TABS[to].k); (bar.current?.children[to] as HTMLElement | undefined)?.focus()
+  }
   /** einzelne Stellen eines Fertigungsbefunds */
   const spots = (f: Finding, i: number) => onShow && (f as DfmFinding).spots && <Spots spots={(f as DfmFinding).spots} onShow={s => { setCur(i); onShow({ ...f, at: s.at, refs: s.refs }) }} />
   useEffect(() => {
@@ -84,6 +106,16 @@ export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow, o
   })
   return (
     <>
+      <div className="vptabs" role="tablist" aria-label="Prüfung" ref={bar} onKeyDown={keys}>{TABS.map(t => <button key={t.k} role="tab" data-help={t.help} aria-selected={tab === t.k} tabIndex={tab === t.k ? 0 : -1} className={tab === t.k ? 'on' : ''} title={`${t.title} (Pfeiltasten links und rechts)`} onClick={() => setTab(t.k)}>{t.label}</button>)}</div>
+      {tab === 'urteil' && <>
+        <VerdictHead run={verdict} />
+        <VerdictDetails run={verdict} board={board} onChange={onChange} />
+        <CritiqueCard run={verdict} marks={marks} setMarks={setMarks} onShow={onShow && (i => { setMarks(true); onShow({ severity: 'info', category: 'Layout', title: i.what, detail: i.why, refs: i.refs, at: i.at }) })} />
+        <QualityBars run={verdict} />
+      </>}
+      {tab === 'belastung' && <StressCard board={board} lib={lib} onShow={onShow} />}
+      {tab === 'chips' && <ChipCard board={board} onShow={onShow} />}
+      {tab === 'befunde' && <>
       <h2>Prüfergebnis</h2>
       <div className="cards">
         <div className={`stat ${count('error') ? 'error' : 'ok'}`}><b>{count('error')}</b><span>Fehler</span></div>
@@ -100,17 +132,17 @@ export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow, o
         ? <p className="hint stale">Thermische Prüfung veraltet – die Platine wurde geändert. Im Schritt „Strom & Wärme" neu berechnen.</p>
         : <p className="hint">Thermische Prüfung fehlt noch – im Schritt „Strom & Wärme" berechnen, dann erscheinen Überhitzungen hier.</p>)}
       <div className="findings">
-        {findings.map((f, i) => groups.has(i) ? groups.get(i) && <GroupRow key={'g' + i} g={groups.get(i)!} rows={findings} cur={cur} canShow={where} onPick={show} board={board} onChange={onChange} sub={spots} /> : isImport(f) ? i === firstImport && <ImportNotes key="import" inList warnings={importRows.map(x => x.detail)} action={onChange ? n => <WaiveButton items={importRows.filter(x => n.raw.includes(x.detail)).flatMap(x => x.w ? [x.w] : [])} board={board} onChange={onChange} label="Freigeben …" /> : undefined} /> : (
+        {findings.map((f, i) => groups.has(i) ? groups.get(i) && <GroupRow key={'g' + i} g={groups.get(i)!} rows={findings} cur={cur} canShow={where} onPick={show} board={board} onChange={onChange} sub={spots} /> : alike.get(i) === null ? null : isImport(f) ? i === firstImport && <ImportNotes key="import" inList warnings={importRows.map(x => x.detail)} action={onChange ? n => <WaiveButton items={importRows.filter(x => n.raw.includes(x.detail)).flatMap(x => x.w ? [x.w] : [])} board={board} onChange={onChange} label="Freigeben …" /> : undefined} /> : (
           <div key={i} className={`finding ${f.severity}${where(f) ? ' jump' : ''}${cur === i ? ' cur' : ''}`} onClick={where(f) ? () => show(i) : undefined} title={where(f) ? 'Klick zeigt die Stelle im Layout (F8: nächster Befund)' : undefined} data-help={(f as { rule?: string }).rule?.startsWith('esp32') ? 'check-esp32' : (f as { rule?: string }).rule === 'voltages' ? 'check-voltages' : undefined}>
             <div className="fhead"><span className={`chip ${(f as CheckRow).unknown ? 'open' : f.severity}`}>{(f as CheckRow).unknown ? '? nicht geprüft' : SEV[f.severity]}</span><em>{f.category}</em></div>
-            <b>{f.title}</b><p>{f.detail}</p>{(f as CheckRow).checked && f.severity !== 'ok' && <p className="fsource">Geprüft: {(f as CheckRow).checked}{(f as CheckRow).limit ? ` · Grenze: ${(f as CheckRow).limit}` : ''}</p>}{f.source && <p className="fsource">Quelle: {f.source}</p>}
+            <b>{f.title}</b><p>{f.detail}</p>{alike.get(i) && <p className="alike" onClick={e => e.stopPropagation()}>Ebenso: {alike.get(i)!.map(k => <button key={k} className={'link' + (cur === k ? ' on' : '')} title={findings[k].detail} onClick={() => show(k)}>{findings[k].refs![0]}</button>)}</p>}
+            {(f as { rule?: string }).rule === 'voltages' && onVolts && <button className="link" onClick={e => { e.stopPropagation(); onVolts() }}>Spannungen ansehen und eintragen …</button>}
+            {(f.source || (f as CheckRow).checked && f.severity !== 'ok') && <details className="fsrc" onClick={e => e.stopPropagation()}><summary>Grenze und Quelle</summary>{(f as CheckRow).checked && f.severity !== 'ok' && <p className="fsource">Geprüft: {(f as CheckRow).checked}{(f as CheckRow).limit ? ` · Grenze: ${(f as CheckRow).limit}` : ''}</p>}{f.source && <p className="fsource">Quelle: {f.source}</p>}</details>}
             {spots(f, i)}
-            {onChange && f.severity === 'warn' && (f.w || f.bulk?.length) && <WaiveButton items={f.w ? [f.w] : f.bulk!} board={board} onChange={onChange} />}
+            {onChange && f.severity === 'warn' && (f.w || f.bulk?.length) && <WaiveButton items={f.w ? [f.w, ...(alike.get(i) ?? []).flatMap(k => (findings[k] as CheckRow).w ?? [])] : f.bulk!} board={board} onChange={onChange} />}
           </div>
         ))}
       </div>
-      <StressCard board={board} lib={lib} onShow={onShow} />
-      <ChipCard board={board} onShow={onShow} />
       <details className="blind" data-help="check-open"><summary>{REVIEW_BLIND_TITLE} ({REVIEW_BLIND.length})</summary><ul>{REVIEW_BLIND.map(x => <li key={x.id}>{x.text}</li>)}</ul></details>
       {onChange ? <WaivedList rows={waived} board={board} onChange={onChange} /> : null}
       {onChange ? <WaiverManager entries={entries} board={board} onChange={onChange} /> : null}
@@ -124,6 +156,7 @@ export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow, o
         ))}</tbody>
       </table>
       <p className="hint">Bauteilprüfung: Datenblatt-Grenzwerte gegen die Spannungen der Versorgungsnetze (aus Netznamen wie +12V, 3V3) – erkennt u. a. zu knappe Spannungsfestigkeit, überlastete Widerstände und falsch herum beschaltete N-/P-Kanal-MOSFETs. Signalpegel und Ströme prüft erst die Schaltungssimulation.</p>
+      </>}
     </>
   )
 }

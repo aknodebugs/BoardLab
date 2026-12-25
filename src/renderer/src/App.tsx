@@ -17,12 +17,16 @@ import { quiet, rootOf, sameParts, sameState } from './quiet'
 import { styleOf } from './boardStyle'
 import { MASKS, type BoardStyle, type MaskColor } from './three/paint'
 import { turboCss } from './three/colormap'
+import { stageNow } from './claudeViewRules'
 import { ClaudeStrip, stepFor, useClaudeView, useWeakLink, WeakLink, type ClaudeEnd } from './claudeView'
 import { attachProject, backupClear, backupRead, backupWrite, backupWriteStrict, chatApi, droppedFiles, initialBoardFile, ipcMessage, onLiveRequest, openBoardFile, saveFile, saveProjectAs, saveProjectFile, updateApi, type Backup, type OpenedFile, type ProjectLock } from './platform'
 import { replacesProject } from '../../assistant/entwurf'
 import { version as APP_VERSION } from '../../../package.json'
 import { UpdateChip, UpdateDialog } from './updateDialog'
 import { ClaudeDialog } from './claudeDialog'
+import { openChecksTab } from './checksPanel'
+import { useVerdict, type OrderFacts } from './verdictJob'
+import { VerdictHead } from './verdictPanel'
 import type { UpdateStatus } from '../../update/types'
 import { AssistantPanel, type AssistantHandle } from './assistantPanel'
 import { LayoutEditor } from './layoutView'
@@ -42,7 +46,8 @@ import { ChecksPanel } from './checksPanel'
 import { BomPanel } from './bomPanel'
 import { FlowViewBar, PinsSection, CurrentResults, PinMenu, hoverLines, viaLoads, type CurMode } from './flowPanel'
 import { planFlow, trackFlows, hitFlow, type NetTerms } from '@core/current/flow'
-import { viaFlowInput } from '@core/current/ampacity'
+import { netCurrents, viaFlowInput } from '@core/current/ampacity'
+import { flowInput, mergeFlows, stageFlow } from '@core/design/spreadPaths'
 import { netVoltages } from '@core/review/voltages'
 import { flowCss } from './three/colormap'
 import { STEPS, TAB_LABEL, TAB_HELP, TAB_WORDS, normalizeTab, legacyView, type Tab, type FlowView } from './tabs'
@@ -698,7 +703,6 @@ export function App() {
   const tracksFlow = useMemo(() => board && curResults.length ? trackFlows(board, curResults, settings.outerCopperOz) : [], [board, curResults, settings.outerCopperOz])
   /** Temperatur je Bahn aus dem gemeinsamen Lauf (nur, solange die gezeigten Ströme aus ihm stammen) */
   const tracksHeat = useMemo(() => board && flowRes?.state === 'ok' && flowRes.coupled.results === curResults ? new Map(trackHeat(board, tracksFlow, flowRes.coupled).map(t => [t.i, t])) : undefined, [board, flowRes, curResults, tracksFlow])
-  const viaFlows = useMemo(() => board && curResults.length ? viaFlowInput(board, curResults) : undefined, [board, curResults])
   const curScale = useMemo(() => ({
     j: Math.max(1e-9, ...curResults.map(r => r.maxJ)), v: Math.max(1e-12, ...curResults.map(r => r.maxDrop)), i: Math.max(1e-9, ...tracksFlow.map(t => t.amps))
   }), [curResults, tracksFlow])
@@ -1266,7 +1270,23 @@ export function App() {
     volts: netVolts, estimated: new Set(flowPlan.parts.filter(p => p.estimated && p.net).map(p => p.net!)),
     ...(curFresh ? flowRes?.state === 'ok' && flowRes.coupled.results === curResults ? { coupled: flowRes.coupled } : { results: curResults } : {})
   }), [netVolts, flowPlan, curFresh, curResults, flowRes])
+  // Ein Gesamturteil für Prüfung, Schrittleiste und Bestellansicht; Stückzahl, Bestand und Dateien kommen aus der Bestellansicht dazu
+  const [orderFacts, setOrderFacts] = useState<OrderFacts>({ qty: 5 }), [marks, setMarks] = useState(false)
+  useEffect(() => { setOrderFacts({ qty: 5 }); setMarks(false) }, [proj])
+  const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : board, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts])
+  useEffect(() => {
+    const v = verdict.data; if (!v) return
+    const k = v.verdict === 'nicht fertig' ? 'bad' : v.verdict === 'fast fertig' ? 'warn' : 'ok'
+    setStepSt(s => ({ ...s, bom: { k, t: `Gesamturteil: ${v.verdict}` }, ...(k === 'bad' || s.checks?.k === 'ok' ? { checks: { k, t: `Gesamturteil: ${v.verdict}${s.checks?.k !== 'ok' && s.checks ? `, ${s.checks.t}` : ''}` } } : {}) }))
+  }, [verdict.data, counts])
   const electrics = useElectrics(preview ? null : board, curOpts, [curFresh, curResults, flowRes])
+  // Strom je Bahn und Via: eigene Rechnung, sonst die des Leistungsteils aus dem Hintergrund
+  const viaFlows = useMemo(() => {
+    if (!board) return undefined
+    const amps = netCurrents(board), whole = curResults.filter(r => r.totalCurrent >= 0.99 * (amps.get(board.nets.indexOf(r.net))?.current ?? 0))
+    return mergeFlows(stageFlow(board)?.flows, curResults.length ? { ...viaFlowInput(board, curResults), tracks: flowInput(board, whole).tracks } : undefined)
+  }, [board, curResults, electrics.data])
+  const orderCur = useMemo(() => ({ ...curOpts }), [curOpts, electrics.data])
   const approvals = useMemo(() => board ? approvalStates(board) : [], [board])
   const stepFindings = useMemo(() => {
     const m = (id: string) => counts?.marks.find(x => x.id === id), t = (...ids: string[]) => { const l = ids.map(m).filter(x => x && (x.errors || x.warns)); return l.length ? 'Noch offen: ' + l.map(x => `${MARKS.find(d => d.id === x!.id)!.label} ${x!.text}`).join('; ') : undefined }
@@ -1391,7 +1411,7 @@ export function App() {
   }, [result, frame, steady, heatField])
 
   return (
-    <div className={'app' + (board && !preview ? ' hashead' : '') + (claude.at || claude.offer || endShown || weakShown ? ' claudelive' : '') + (narrow ? ' narrow' : '') + (asideOpen ? '' : ' noaside')} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
+    <div className={'app' + (board && !preview ? ' hashead' : '') + (claude.at || claude.offer || endShown || weakShown ? ' claudelive' : '') + (claude.at && !claude.at.away && stageNow(claude.at) ? ' claudestages' : '') + (narrow ? ' narrow' : '') + (asideOpen ? '' : ' noaside')} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
       <header>
         <div className="brand"><span className="logo" /><span className="brandname">BoardLab</span></div>
         <button onClick={open} title="Projekt oder Platine öffnen (KiCad, Altium, EAGLE, Fusion, EasyEDA, PADS, P-CAD, BoardLab)"><Icon name="open" /><span className="lbl">Öffnen…</span></button>
@@ -1433,7 +1453,7 @@ export function App() {
       <ClaudeStrip v={claude} onFollow={followClaude} end={endShown} onEnd={() => setClaudeEnd(null)} onSave={saveNow} />
       {weakShown && <WeakLink onOpen={() => setClaudeOpen(true)} onLater={weakLink.later} />}
       {board && !preview && <HeadBar key={proj} board={board} card={card} setCard={setCard} counts={counts} states={approvals} findings={stepFindings} electrics={electrics} netFocus={netFocus} setNetFocus={setNetFocus}
-        onNote={b => editBoard(b, { view: true })} goChecks={() => { setCard(''); setTab('checks') }} goFlow={() => { setCard(''); setTab('flow') }}
+        onNote={b => editBoard(b, { view: true })} onVolts={b => editBoard(b)} goChecks={() => { setCard(''); openChecksTab('befunde'); setTab('checks') }} goFlow={() => { setCard(''); setTab('flow') }}
         show={r => { if (r.sch) { setTab('schematic'); if (r.ref) setProbe(r.ref) } else { setSpot({ ...(r.at ? { at: r.at } : {}), ...(r.ref ? { ref: r.ref } : {}), n: Date.now() }); setTab('layout') } }} />}
       <main>
         <section className={board ? 'stage' : 'stage blank'}>
@@ -1566,17 +1586,18 @@ export function App() {
                 { id: 'datasheets', label: `Datenblätter${board.datasheets ? ` (${Object.keys(board.datasheets).length})` : ''}`, help: 'datasheets', node: <DatasheetPanel board={board} onChange={b => editBoard(b, { view: true })} /> }
               ]} />}
             {tab === 'emc' && <EmcPanel board={board} result={emc} run={runEmc} selNet={emcNet} setSelNet={setEmcNet} selLoop={emcLoop} setSelLoop={setEmcLoop} />}
-            {tab === 'checks' && <ChecksPanel board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onChange={b => editBoard(b, { view: true })} stale={staleRes} onShow={f => { setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
+            {tab === 'checks' && <ChecksPanel board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onChange={b => editBoard(b, { view: true })} stale={staleRes} verdict={verdict} flow={electrics.data} marks={marks} setMarks={setMarks} onVolts={() => setCard('el')} onShow={f => { setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
             {tab === 'checks' && <MatePanel board={board} onChange={b => editBoard(b, { view: true })} />}
             {tab === 'bom' && !preview && <ApprovalReminder states={approvals} open={() => setCard('ap')} />}
-            {tab === 'bom' && <BomPanel key={proj} board={board} go={setTab} onChange={editBoard} caseBom={caseStudio.bom} simChecks={orderChecks} current={curOpts} step={() => stepModels(true)} />}
+            {tab === 'bom' && !preview && <div><VerdictHead run={verdict} />{verdict.data && verdict.data.verdict !== 'bestellfertig' && <button className="link" onClick={() => { openChecksTab('urteil'); setTab('checks') }}>Offene Punkte ansehen</button>}</div>}
+            {tab === 'bom' && <BomPanel onFacts={setOrderFacts} key={proj} board={board} go={setTab} onChange={editBoard} caseBom={caseStudio.bom} simChecks={orderChecks} current={orderCur} step={() => stepModels(true)} />}
           </aside>
         )}
       </main>
       </div>
       </div>
       {tab === 'layout' && board && <LayoutEditor key={board.name + '|' + proj} dirty={dirty} raw={claudeRaw} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
-        placing={placing} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')}
+        placing={placing} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')} follow={!!claude.at} marks={marks ? verdict.data?.items : undefined} onMarksOff={() => setMarks(false)}
         netFocus={netFocus} onNetFocus={setNetFocus} goView={() => setTab('view')} onNotice={setError}
         openCalc={(t, p) => { setLibOpen(false); setCalcPreset(p ?? null); setCalc(t) }} />}
       {tab === 'schematic' && board && <SchematicEditor key={board.name + '|' + proj} netFocus={netFocus} onNetFocus={setNetFocus} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}

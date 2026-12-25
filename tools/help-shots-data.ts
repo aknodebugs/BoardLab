@@ -1,6 +1,6 @@
 // Inhalte für die Hilfebilder, die sonst den Hauptprozess brauchen (Aufruf durch tools/help-shots.cjs):
 //   entwurf.json         ein echter Lauf des Entwurfs ohne Sprachmodell (Stichwort-Parser) – je Rückfrage der Stand davor und
-//                        der Endstand; ein Punkt des Auftrags (SD-Karte) fehlt im Baukasten
+//                        der Endstand; ein Punkt des Auftrags (Ethernet) fehlt im Baukasten
 //   Entwurf.boardlab     die Platine, die dabei entsteht
 //   Demo Motortreiber.boardlab, Demo ohne Bahnen.kicad_pcb   die Beispielplatine als Projekt und ohne Leiterbahnen
 //   beispiel.json        Umfang und Prüffragen der mitgelieferten Wissensbasis, Modellwahl für einen erfundenen Rechner, die beiden
@@ -43,7 +43,7 @@ if (want('beispiel')) {
   }))
 }
 if (want('entwurf')) {
-  const text = 'ESP32-Steuerung mit CAN-Bus und zwei Relais-Ausgängen, Versorgung 24 V von der Hutschiene, eine Status-LED und eine SD-Karte'
+  const text = 'ESP32-Steuerung mit CAN-Bus und zwei Relais-Ausgängen, Versorgung 24 V von der Hutschiene, eine Status-LED und Ethernet'
   const s = new Session(), tools = await sessionRunner(s), tmp = mkdtempSync(join(tmpdir(), 'boardlab-bilder-'))
   // im Bild steht ein erfundener Ordner statt des Temp-Ordners dieses Rechners
   const clean = <T,>(v: T): T => JSON.parse(JSON.stringify(v).split(JSON.stringify(tmp).slice(1, -1)).join('D:\\\\Platinen\\\\ESP32-Steuerung')) as T
@@ -52,8 +52,8 @@ if (want('entwurf')) {
   try {
     const last = await runEntwurf({ text, folder: tmp }, {
       tools, signal: AbortSignal.timeout(8 * 60000),
-      ask: async (question, options, choose) => {
-        asks.push(clean({ progress: now, ask: { id: String(asks.length + 1), question, options, ...(choose ? { choose } : {}) } }))
+      ask: async (question, options, choose, more) => {
+        asks.push(clean({ progress: now, ask: { id: String(asks.length + 1), question, options, ...(choose ? { choose } : {}), ...more } }))
         if (choose) return JSON.stringify({ pick: choose.items.filter(i => i.recommended || i.asked).map(i => i.id), other: '' })
         const a = options.find(o => /^Ohne das weiterbauen/.test(o)) ?? options.find(o => /^(Ja|So bauen|4 Lagen)/i.test(o)) ?? options.find(o => !/^(Abbrechen|Anforderung ändern)/.test(o)) ?? ''
         console.log(`  ${question.slice(0, 90).replace(/\n/g, ' ')} → ${a}`)

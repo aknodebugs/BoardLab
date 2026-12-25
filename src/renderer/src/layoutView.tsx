@@ -1,3 +1,4 @@
+import type { CritiqueItem } from '@core/quality/critique'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { usePickedBy } from './picked'
 import type { Board, Vec2 } from '@core/model'
@@ -68,7 +69,11 @@ export { layerColor }
  */
 const seen = { probe: '', self: '', spot: 0 }
 
-export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, onSave, onSaveAs, savePath, onNotice, placing, onPlaced, openLibrary, probe, onProbe, goSchematic, netFocus, onNetFocus, goView, openCalc, spot, viaFlows, dirty, raw }: {
+export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, onSave, onSaveAs, savePath, onNotice, placing, onPlaced, openLibrary, probe, onProbe, goSchematic, netFocus, onNetFocus, goView, openCalc, spot, viaFlows, dirty, raw, follow, marks, onMarksOff }: {
+  /** Live-Ansicht: Der Ausschnitt wächst mit der Platine mit, bis jemand selbst zoomt */
+  follow?: boolean
+  /** Nummern der Kritik (Schritt „Prüfung") auf der Platine */
+  marks?: CritiqueItem[]; onMarksOff?(): void
   /** Claude rechnet gerade an diesem Stand: Flächen sind noch nicht neu gefüllt, eine Prüfung meldete lauter Kurzschlüsse, die keine sind */
   raw?: boolean
   /** ungespeicherte Änderungen (Statuszeile); ohne Angabe steht dort „unbekannt" */
@@ -241,7 +246,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   /** Zu schmale Stücke verbreitern; die Regelprüfung zeigt danach, wo der Platz nicht reicht. */
   const widen = (net?: number) => {
     const before = check.violations.filter(v => v.severity === 'error' && (v.kind === 'clearance' || v.kind === 'short')).length
-    const r = widenWeak(board, net, dT); if (!r.changed) return
+    const r = widenWeak(board, net, dT, viaFlows); if (!r.changed) return
     const after = runDrc(r.board).violations.filter(v => v.severity === 'error' && (v.kind === 'clearance' || v.kind === 'short')).length
     setCurInfo(`${r.changed} Stück${r.changed === 1 ? '' : 'e'} verbreitert.` + (after > before ? ` Dabei sind ${after - before} Abstandsfehler entstanden – dort fehlt Platz: Bahn verlegen oder mit Strg+Z zurück.` : ' Abstände passen weiter.'))
     commit(r.board)
@@ -296,11 +301,13 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   // Gewähltes kurz aufleuchten lassen (drei Pulse); liegt es außerhalb des Bildes, schwenkt die Ansicht hin
   const { flashRef, flash } = useFlash({ board, canvas, view, requestDraw: () => requestDraw() })
 
-  const draw = () => drawLayout({ canvas, view, ptr, hover, flashRef, board, still: calc, geo, hiGeo, grid, hidden, visible, active, show: prefs.show, image: image.current!, again: () => requestDraw(), tool, skLayer, previewColor, selNet, hi, loads, check, netCols,
+  const draw = () => drawLayout({ canvas, view, ptr, hover, flashRef, board, marks, still: calc, geo, hiGeo, grid, hidden, visible, active, show: prefs.show, image: image.current!, again: () => requestDraw(), tool, skLayer, previewColor, selNet, hi, loads, check, netCols,
     selPour, picks, draft, fillet, cornerHandles, meaPts, meaTrack, bundle, diagFirst, route, viaSize, placing, ghost, placeRot,
     dragDelta, snapG, bundlePath, bundleGap, crossTarget, autoVia, routeTarget, adoptTarget, routePts, tps, corners, labs, skt })
   const drawRef = useRef(draw); drawRef.current = draw
   const fitRef = useRef(fit); fitRef.current = fit
+  const extent = useMemo(() => !follow ? '' : [board.bbox.minX, board.bbox.minY, board.bbox.maxX, board.bbox.maxY, ...board.footprints.map(f => f.at.x + '/' + f.at.y)].join(), [follow, board.bbox, board.footprints])
+  useEffect(() => { if (extent && fitted.current === view.current) fitRef.current() }, [extent])
   const raf = useRef(0)
   const requestDraw = () => { if (!raf.current) raf.current = requestAnimationFrame(() => { raf.current = 0; drawRef.current() }) }
   useEffect(() => { requestDraw() })
@@ -805,6 +812,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
         </>}
       </LeftPanel>
       <div className="le-mid">
+        {!!marks?.length && <div className="le-marks">{marks.length === 1 ? 'Eine Stelle' : `${marks.length} Stellen`} der Kritik<button className="link" onClick={onMarksOff}>ausblenden</button></div>}
       <div className="layoutstage">
         <canvas ref={canvas} data-help={toolHelp} className={tool === 'select' && !placing ? '' : 'cross'} onPointerDown={down} onMouseDown={e => { if (tool === 'sketch' || tool === 'mark') e.preventDefault() }} onPointerMove={move} onPointerUp={up} onPointerLeave={() => { hover.current = null; requestDraw() }}
           onDoubleClick={dbl} onContextMenu={e => { e.preventDefault(); if (panned.current) { panned.current = false; return } if (tool === 'sketch') { skt.context(toWorld(e)); return } setRoute(null); if (bundle) { setBundle(bundle.path.length ? { ...bundle, path: bundle.path.slice(0, Math.max(0, bundle.path.length - 2)) } : null); return } if (draft) setDraft(draft.length > 1 ? draft.slice(0, -1) : null); else if (tool === 'outline' && !fillet.on) { const o = outlineAt(board, toWorld(e), 7 / view.current.s); if (o && !o.edge) commit(removeOutlinePoint(board, o.i)) } }} />

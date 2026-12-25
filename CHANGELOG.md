@@ -3,6 +3,43 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.9.0 (in Arbeit)
+
+### Vom Wunsch zur Platine
+- **Fragen, die zum Gerät passen:** Vor dem Bauen fragt BoardLab nach, was wirklich zählt, zum Beispiel nach dem Motorstrom einer Drohne oder dem Einsatzort einer Wetterstation. Bei jeder Frage steht, warum sie kommt und was die Antwort ändert.
+- **Annahmen sichtbar:** Was offen bleibt, nimmt der Entwurf an und zeigt es vor dem Bauen. „So bauen“ bestätigt die Liste. Hat Claude Annahmen selbst getroffen, bleibt die Platine „fast fertig“, bis du sie bestätigst.
+- **Nachgezählt:** Nach dem Bau vergleicht BoardLab den Wunsch mit der Platine. Fehlt ein Relais, sperrt das die Bestellung. Ist es so gewollt, gibst du es in der Prüfung mit Begründung frei.
+- **Neue Bausteine:** Relais auf der Platine, Akku mit Laderegler und Schutz, STM32F103, USB-Seriell-Wandler, Klima- und Lagesensor, OLED-Anschluss, microSD-Karte, Anschluss für ein RC522-Lesemodul, Strommessung, Ausgang für LED-Streifen, stärkere Motortreiber.
+- **Kleine Drohne:** Die Platine kann selbst der Rahmen sein, mit Armen und Haltern für vier Motoren.
+
+### Anordnung und Verlegung
+- **Neue Anordnung:** Zusammengehöriges steht beisammen, Stecker sitzen an der Kante, Kondensatoren am Pin, die Antenne bleibt frei. BoardLab baut mehrere Varianten und behält die beste.
+- **Neuer Verleger:** Bahnen weichen einander aus, statt sich den Weg zu verbauen. USB und CAN laufen als Paar, Strompfade werden so breit wie nötig. Alle Bahnen bleiben bei 0°, 45° und 90°.
+- **Handwerkzeuge für Claude:** Schaltplan, Anordnung, Umriss, Löcher und Netzregeln lassen sich gezielt ändern, einzelne Netze neu verlegen.
+
+### Prüfen
+- **Ein Urteil:** „nicht fertig“, „fast fertig“ oder „bestellfertig“ steht überall gleich, in der Prüfung, bei Stückliste & Export, im Entwurf und bei Claude. Vorher konnte die Prüfung grün sein, während Claude dieselbe Platine sperrte.
+- **Prüfung in vier Reitern:** Urteil, Befunde, Belastung und Chips. Gleiche Befunde an mehreren Bauteilen stehen nur noch einmal da.
+- **Kritik mit Nummern:** Die schlechtesten Stellen stehen als Liste mit Abhilfe da und tragen im Layout dieselbe Nummer.
+- **Belastungsprobe:** Kurzschluss, vertauschte Polung, höchste und niedrigste Spannung, volle Last, blockierter Motor und Einschalten, durchgerechnet je Platine.
+- **Chip für Chip:** Jeder Anschluss eines Bausteins wird gegen die Regel für seine Aufgabe geprüft.
+- **Spannungen eintragen:** Die Karte „Elektrik“ zeigt je Netz die Spannung und woher sie kommt. Stimmt sie nicht oder fehlt sie, trägst du sie dort ein.
+- **Neue Layoutnote:** Sie misst nur noch das Layout, in sechs Teilen, und ist an von Menschen gezeichneten Platinen eingestellt. Noten aus älteren Versionen lassen sich nicht vergleichen.
+
+### Mit Claude arbeiten
+- **Stufen beim Zusehen:** Unter der Leiste stehen die zehn Stufen des Entwurfs. Fertige haben einen Haken, die laufende ist hervorgehoben. Wächst die Platine, passt sich der Ausschnitt an.
+- **Hinweis, Pause, Anhalten:** Während Claude arbeitet, kannst du ihm etwas zurufen, ihn warten lassen oder den Schritt abbrechen.
+- **Verbindung übersteht Updates:** Ein kleines Hilfsprogramm hält die Verbindung zu Claude und öffnet das Projekt danach wieder. Bei älteren Verbindungen fragt BoardLab einmal.
+
+### Schaltplan
+- Bausteine stehen in Reihen statt in einer langen Spalte und tragen verständliche Namen.
+
+### Grenzen
+- Belastungsprobe, Kritik und Urteil sind Rechnungen, keine Messungen. Was nicht geprüft werden konnte, steht als „nicht geprüft“ da.
+- Eine Drohne mit starken Motoren endet derzeit oft bei „nicht fertig“, weil das Kupfer für den Akkustrom nicht reicht. BoardLab nennt die Stellen und mögliche Auswege. Die Flugsteuerung gehört nicht dazu.
+- Ethernet, LoRa, GPS, Solar, Lautsprecher, Schrittmotoren, bürstenlose Motoren und Netzspannung baut der Entwurf nicht. Er sagt es und fragt.
+- Projekte aus 0.8 öffnen sich wie bisher. Ihr Schaltplan wird nicht neu geordnet.
+
 ## 0.8.1
 
 - **Claude live zusehen:** Arbeitet Claude in der Claude-App oder in Claude Code mit BoardLab, zeigt das offene BoardLab-Fenster jeden Schritt mit, auch das Verlegen Netz für Netz. Ohne offenes Projekt beginnt das von selbst, sonst nach einem Klick auf „Live ansehen“. Nach dem Update Claude einmal neu starten; wer die Claude-Erweiterung als Datei installiert hat, installiert die neue Fassung.

@@ -22,7 +22,7 @@ export interface Candidate extends LayoutResult { stage: PowerStage | null; /** 
 type Follow = (before: Board, after: Board) => Board
 
 /** Varianten der Anordnung, beste zuerst. Der alte Packer springt ein, wenn die neue Anordnung nicht sauber aufgeht. */
-export function candidates(board: Board, a: PlaceArgs, o: { variants: number; budgetMs?: number; follow: Follow; onProgress?: (t: string) => void; shouldStop?: () => boolean }): Candidate[] {
+export function candidates(board: Board, a: PlaceArgs, o: { variants: number; from?: number; known?: number; budgetMs?: number; follow: Follow; onProgress?: (t: string) => void; shouldStop?: () => boolean }): Candidate[] {
   let b = board
   if (!a.keep_routes && (b.tracks.length || b.vias.length)) b = { ...b, tracks: [], vias: [], edited: true }
   const hadFirm = !!b.pours?.some(p => p.firm)
@@ -46,9 +46,9 @@ export function candidates(board: Board, a: PlaceArgs, o: { variants: number; bu
   if (!arr && !hadFirm) stage = null
   const fit = !held.size && (a.fit ?? true)
   if (fit && !isRectBoard(b) && a.fit === undefined && b.outline[0]?.length > 4) return candidates(board, { ...a, fit: false }, o)
-  const opt: LayoutOptions = { gap: a.gap, margin: a.margin, fit, seed: a.seed, aspect: a.aspect, width: a.width, height: a.height, fixed: a.fixed, edges, holesFree: a.holesFree, holePitch: a.holePitch, arms, variants: o.variants, budgetMs: o.budgetMs, onProgress: o.onProgress, shouldStop: o.shouldStop, ...(arr ? { join: [arr.join] } : {}) }
+  const opt: LayoutOptions = { gap: a.gap, margin: a.margin, fit, seed: a.seed, aspect: a.aspect, width: a.width, height: a.height, fixed: a.fixed, edges, holesFree: a.holesFree, holePitch: a.holePitch, arms, variants: o.variants, from: o.from, known: o.known, budgetMs: o.budgetMs, onProgress: o.onProgress, shouldStop: o.shouldStop, ...(arr ? { join: [arr.join] } : {}) }
   let list = layoutVariants(arr?.board ?? b, opt)
-  if (!list.some(l => l.clean) && !(a.fixed ?? []).length && !a.width && !a.height && (fit || isRectBoard(b))) {
+  if (!o.from && !list.some(l => l.clean) && !(a.fixed ?? []).length && !a.width && !a.height && (fit || isRectBoard(b))) {
     const r: PlaceResult = autoPlace(arr?.board ?? b, { gap: a.gap, margin: a.margin, fit, seed: a.seed, aspect: a.aspect, ...(arr ? { join: [arr.join] } : {}) })
     if (!r.outside.length) list = [{ ...r, cost: Infinity, wire: 0, crossings: 0, clean: true, aspect: r.w / r.h, seed: 0 }, ...list]
   }

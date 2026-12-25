@@ -3,17 +3,22 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import type { Board, Footprint } from '@core/model'
 import { rulesOf } from '@core/rules'
+import { keepStage, waitForStage, type StageFlow } from '@core/design/spreadPaths'
 import { setNetCurrent } from '@core/current/ampacity'
 import { AMPS_LABEL, type ElectricsOptions, type ElectricState, type NetElectrics, type PairElectrics } from '@core/current/overview'
 import { pairView, splitPairs } from './pairsText'
 import { DecField } from './lossFields'
 import { needText, ampText, boardLine, electricHead, electricOrder, firstNets, FROM_SHORT, relevant, riseText, voltText } from './electricText'
 import { fmt } from './util'
+import { VoltSection } from './voltPanel'
 import './electricPanel.css'
+
+// Die Stromverteilung des Leistungsteils rechnet nur der Hintergrund, das Fenster wartet auf sie
+waitForStage()
 
 export const ELECTRIC_DT = 10
 /** pairs = null: ließen sich nicht rechnen */
-export interface ElectricsRun { data: { nets: NetElectrics[]; pairs: PairElectrics[] | null } | null; busy: boolean; failed: boolean }
+export interface ElectricsRun { data: { nets: NetElectrics[]; pairs: PairElectrics[] | null; stage?: StageFlow } | null; busy: boolean; failed: boolean }
 /** Übersicht im Hintergrund rechnen; der letzte Stand bleibt stehen, bis der neue da ist */
 export function useElectrics(board: Board | null, opts: ElectricsOptions, key: unknown[]): ElectricsRun {
   const [st, setSt] = useState<ElectricsRun & { nets?: string[] }>({ data: null, busy: false, failed: false })
@@ -24,7 +29,7 @@ export function useElectrics(board: Board | null, opts: ElectricsOptions, key: u
     if (!board) { setSt({ data: null, busy: false, failed: false }); return }
     let w: Worker | null = null, over = false
     setSt(s => ({ ...s, busy: true }))
-    const end = (data: ElectricsRun['data']) => { w?.terminate(); w = null; if (!over) setSt({ data, busy: false, failed: !data, nets: board.nets }) }
+    const end = (data: ElectricsRun['data']) => { w?.terminate(); w = null; if (!over) keepStage(board, data?.stage); if (!over) setSt({ data, busy: false, failed: !data, nets: board.nets }) }
     const t = window.setTimeout(() => {
       try {
         w = new Worker(new URL('./thermalWorker.ts', import.meta.url), { type: 'module' })
@@ -77,12 +82,12 @@ function Pairs({ board, pairs, pick, focus }: { board: Board; pairs: PairElectri
   </section>
 }
 
-export function ElectricPanel({ board, run, focus, setFocus, onChange, goFlow }: { board: Board; run: ElectricsRun; /** hervorgehobenes Netz (Name wie in board.nets) */ focus: string; setFocus(n: string): void; onChange(b: Board): void; goFlow(): void }) {
+export function ElectricPanel({ board, run, focus, setFocus, onChange, onVolts, goFlow }: { board: Board; run: ElectricsRun; /** Netzspannung geändert: verwirft Rechenergebnisse */ onVolts(b: Board): void; /** hervorgehobenes Netz (Name wie in board.nets) */ focus: string; setFocus(n: string): void; onChange(b: Board): void; goFlow(): void }) {
   const [all, setAll] = useState(false)
   const { data, busy, failed } = run
-  if (!data) return <div className="elpanel"><div className="pophead"><Dot cls="open" /><div><b>{failed ? 'Übersicht ließ sich nicht rechnen' : 'Wird gerechnet …'}</b><small>{boardLine(board)}</small></div></div></div>
+  const pick = (name: string) => setFocus(focus === name ? '' : name), volts = <VoltSection board={board} onChange={onVolts} pick={pick} focus={focus} />
+  if (!data) return <div className="elpanel"><div className="pophead"><Dot cls="open" /><div><b>{failed ? 'Übersicht ließ sich nicht rechnen' : 'Wird gerechnet …'}</b><small>{boardLine(board)}</small></div></div>{volts}</div>
   const head = electricHead(data.nets, ELECTRIC_DT, data.pairs), list = electricOrder(data.nets), shown = all ? list : firstNets(list), solved = relevant(data.nets).filter(n => n.solved).length, bound = shown.some(n => n.drop?.bound || n.rise?.bound)
-  const pick = (name: string) => setFocus(focus === name ? '' : name)
   return <div className="elpanel" data-help="head-bar" aria-busy={busy}>
     <div className="pophead"><Dot cls={head.tone} /><div><b>{head.title}</b><small>{head.note && <>{head.note}<br /></>}{boardLine(board)}</small></div></div>
     {list.length > 0 && <section>
@@ -91,6 +96,7 @@ export function ElectricPanel({ board, run, focus, setFocus, onChange, goFlow }:
         <tbody>{shown.map(n => { const raw = board.nets[n.net] ?? n.name; return <Fragment key={n.net}><NetRow n={n} on={focus === raw} pick={() => pick(raw)} setAmps={a => onChange({ ...board, rules: setNetCurrent(rulesOf(board), n.name, a) })} />{(n.state === 'fail' || n.state === 'warn') && <tr className="why"><td colSpan={7}>{n.why}{needText(n, ELECTRIC_DT)}</td></tr>}</Fragment> })}</tbody></table>
       {list.length > firstNets(list).length && <button className="link" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'nur die wichtigsten zeigen' : `alle ${list.length} Netze zeigen`}</button>}
     </section>}
+    {volts}
     <Pairs board={board} pairs={data.pairs} pick={pick} focus={focus} />
     <footer>{solved ? `${solved} ${solved === 1 ? 'Netz' : 'Netze'} mit der Stromverteilung aus „Strom & Wärme“. ` : ''}{bound ? '≤ heißt Obergrenze: Es wird gerechnet, als liefe der volle Strom durch jedes Stück. ' : ''}Erwärmung nach IPC-2221, ohne Kupferfläche darunter nach IPC-2152; den Bereich zeigt die Maus auf dem Wert. <button className="link" onClick={goFlow}>Genauer rechnen in „Strom & Wärme“</button></footer>
   </div>

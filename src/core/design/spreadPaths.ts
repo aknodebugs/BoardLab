@@ -10,7 +10,8 @@ import { simulateCurrent, type CurrentResult, type CurrentTerminal } from '../cu
 import { GND_RE } from '../netNames'
 import { padOutline } from '../geom'
 import { freeWidthNet } from '../edit/pour'
-import { powerPaths, stageNeed, type PowerPath, type PowerStage } from './powerStage'
+import { trackFlows } from '../current/flow'
+import { findPowerStage, powerPaths, stageNeed, type PowerPath, type PowerStage } from './powerStage'
 import { fpId, isConnector } from './place'
 
 /** Zellen je Netz: rund 0,3 mm Raster auf einer 90-mm-Platine; Engstellen ab 0,8 mm sind damit aufgelöst */
@@ -25,12 +26,17 @@ export function inLine(board: Board, st: PowerStage): boolean {
   return (['x', 'y'] as const).some(k => { const v = all.map(f => f.at[k]); return Math.max(...v) - Math.min(...v) < 6 })
 }
 
-export interface SpreadResult { paths: PowerPath[]; flows: ViaFlowInput; /** Netze, deren Verteilung nicht gerechnet werden konnte */ failed: string[] }
-const cache = new WeakMap<Board, { key: string; r: SpreadResult }>()
+export interface SpreadResult { paths: PowerPath[]; flows: ViaFlowInput; results: CurrentResult[]; /** Netze, deren Verteilung nicht gerechnet werden konnte */ failed: string[] }
+// Gemerkt je Kupferstand: Beschriftung oder 3D-Modelle ändern keinen Strom, ein neues Board-Objekt mit demselben Kupfer rechnet nicht neu
+interface Seen { b: Board; key: string; r: SpreadResult }
+const cache = new WeakMap<Board['tracks'], Seen>()
+const sameCopper = (a: Board, b: Board) => a === b || (a.vias === b.vias && a.zones === b.zones && a.nets === b.nets && a.rules === b.rules && a.copperThickness === b.copperThickness && a.footprints.length === b.footprints.length && a.footprints.every((f, i) => f.pads === b.footprints[i].pads))
+const keyOf = (st: PowerStage) => JSON.stringify([st.bus, st.busAmps, st.inputRef, st.channels.map(c => [c.q, c.out, c.amps])])
+const seen = (board: Board, key: string) => { const h = cache.get(board.tracks); return h?.key === key && sameCopper(h.b, board) ? h.r : undefined }
 
 export function spreadPaths(board: Board, st: PowerStage): SpreadResult {
-  const key = JSON.stringify([st.bus, st.busAmps, st.inputRef, st.channels.map(c => [c.q, c.out, c.amps])]), hit = cache.get(board)
-  if (hit?.key === key) return hit.r
+  const key = keyOf(st), hit = seen(board, key)
+  if (hit) return hit
   const by = new Map(board.footprints.filter(f => f.ref).map(f => [f.ref, f] as const)), gnd = (n: number) => GND_RE.test(board.nets[n] ?? '')
   const pads = (f: Footprint, net: number) => f.pads.filter(p => p.net === net && p.type !== 'np_thru')
   const term = (f: Footprint, net: number, role: 'source' | 'load', amps: number): CurrentTerminal[] => { const l = pads(f, net), nums = [...new Set(l.map(p => p.num))]; return nums.map(pad => ({ ref: f.ref, pad, role, current: amps / nums.length })) }
@@ -69,8 +75,30 @@ export function spreadPaths(board: Board, st: PowerStage): SpreadResult {
     const w = Math.max(...['F.Cu', 'B.Cu'].filter(l => board.copperLayers.includes(l)).map(l => { const on = (f: Footprint) => pads(f, c.out).filter(x => x.type === 'thru' || x.layers.includes(l)).map(padOutline), tr = board.tracks.filter(t => t.net === c.out && t.layer === l).map(strip); return freeWidthNet(board, c.out, l, [...board.footprints.flatMap(on), ...tr], on(q), on(p)) })), need = stageNeed(board, 'F.Cu', c.amps)
     paths.push({ name: `${c.q} → ${p.ref}`, net: board.nets[c.out], layer: 'F.Cu', amps: r2(c.amps), need: r2(need), have: r2(w), ok: w >= need - 0.05 })
   }
-  const r = { paths, flows: viaFlowInput(board, results), failed }
-  cache.set(board, { key, r }); return r
+  // Nur vollständig gelöste Netze gelten als gerechnet
+  const whole = results.filter(r => r.loads.every(l => l.connected)), r: SpreadResult = { paths, flows: flowInput(board, whole), results: whole, failed }
+  cache.set(board.tracks, { b: board, key, r }); return r
+}
+/** Strom je Via und je Leiterbahnstück aus Ergebnissen der Stromverteilung */
+export const flowInput = (board: Board, results: CurrentResult[]): ViaFlowInput => ({ ...viaFlowInput(board, results), tracks: new Map(trackFlows(board, results).map(f => [f.i, f.amps])) })
+
+let lazy = false
+/** Fenster: die Verteilung nie hier rechnen (rund 2 s), sondern auf das Ergebnis aus dem Hintergrund warten (keepStage) */
+export const waitForStage = () => { lazy = true }
+export interface StageFlow { stage: PowerStage; /** null = noch nicht gerechnet */ r: SpreadResult | null; flows: ViaFlowInput }
+/** Gerechnete Verteilung eines Leistungsteils, der seinen Strom über Flächen verteilt; null = keiner da. */
+export function stageFlow(board: Board): StageFlow | null {
+  if (!board.zones.some(z => z.filled)) return null
+  const stage = findPowerStage(board); if (!stage || inLine(board, stage) || !board.zones.some(z => z.net === stage.bus && z.filled && !z.tear)) return null
+  const r = seen(board, keyOf(stage)) ?? (lazy ? null : spreadPaths(board, stage)), none: ViaFlowInput = { nets: new Set(), amps: new Map() }
+  const flows = r?.flows ?? none; return { stage, r, flows: flows.nets.has(stage.bus) ? flows : { ...flows, pending: new Set([stage.bus]) } }
+}
+/** Ergebnis aus dem Hintergrund übernehmen */
+export function keepStage(board: Board, s: StageFlow | null | undefined) { if (s?.r) cache.set(board.tracks, { b: board, key: keyOf(s.stage), r: s.r }) }
+/** Zusammenführen: Eine eigene Rechnung („Strom & Wärme") geht vor, wenn sie den ganzen Netzstrom enthält */
+export function mergeFlows(base: ViaFlowInput | undefined, own: ViaFlowInput | undefined): ViaFlowInput | undefined {
+  if (!base || !own) return own ?? base
+  return { nets: new Set([...base.nets, ...own.nets]), amps: new Map([...base.amps, ...own.amps]), tracks: new Map([...(base.tracks ?? []), ...(own.tracks ?? [])]), pending: new Set([...(base.pending ?? [])].filter(n => !own.nets.has(n))) }
 }
 /** Strompfade nachmessen: als Reihe an der Kante (powerStage.ts) oder an der gerechneten Verteilung */
 export const stagePaths = (board: Board, st: PowerStage): PowerPath[] => inLine(board, st) ? powerPaths(board, st) : spreadPaths(board, st).paths
