@@ -4,7 +4,7 @@
 import { deflateSync } from 'node:zlib'
 import type { Board, Footprint, Shape, Vec2 } from '../core/model'
 import { arcPoints, capsule, circlePoints, drillOutline, padOutline } from '../core/geom'
-import { textStrokes } from '../core/export/strokeFont'
+import { textLines, textStrokes } from '../core/export/strokeFont'
 import type { Airwire } from '../core/edit/copper'
 
 export interface ViewOptions {
@@ -181,6 +181,8 @@ export function drawBoard(b: Board, o: ViewOptions): Picture {
     const r = f.noBody ? null : partBox(f)
     if (r) { const c = [{ x: r.x0, y: r.y0 }, { x: r.x1, y: r.y0 }, { x: r.x1, y: r.y1 }, { x: r.x0, y: r.y1 }].map(P); for (let i = 0; i < 4; i++) cv.dashed(box, c[i], c[(i + 1) % 4], 1, 3, 3) }
   }
+  // freie Texte der Platine (Klemmenbelegung, Name) – die Seite steht vorn im Lagennamen
+  for (const t of b.texts) if (/\.SilkS$/.test(t.layer) && sides.has(t.layer.startsWith('B') ? 'bottom' : 'top')) for (const l of textLines(t)) cv.stroke(silk, l.pts.map(P), Math.max(1, l.w * scale))
   cv.blend(silk, [226, 226, 218], (dim ? 0.4 : 0.75) * (all ? 0.6 : 1)); cv.blend(box, [150, 200, 190], 0.6)
   if (drawn.length) legend['Bauteile'] = 'helle Linien = Bestückungsdruck, gepunktetes Rechteck = Platzbedarf'
 

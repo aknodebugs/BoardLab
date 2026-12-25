@@ -25,6 +25,8 @@ export interface TextItem {
   italic?: boolean
   /** Negativschrift: gefüllter Kasten mit ausgesparter Schrift; der Wert ist der Rand um die Schrift in mm */
   knockout?: number
+  /** von build_design gesetzt (Klemmenbelegung, Name …): wird nach dem Umräumen neu gesetzt */
+  auto?: boolean
   /** Umrisse aus einer TrueType-Schrift der Quelldatei, je mm Schrifthöhe, bezogen auf den Anker (x in Leserichtung,
    *  y nach unten, nicht gespiegelt). Gelten nur, solange der Text derselbe ist – sonst zeichnet die Strichschrift. */
   glyphs?: { text: string; polys: Vec2[][]; face?: string }
@@ -201,6 +203,8 @@ export interface Board {
   edited?: boolean
   /** Aus einem Wunsch entworfen: der Wunsch, freigegebene Annahmen und was nicht umgesetzt ist (mit Weg von Hand) */
   design?: { wish: string; assumptions: string[]; open: string[] }
+  /** Fertigstellen steht aus: auto_place hat Texte, Prüfpunkte und Passermarken entfernt, nach dem Verlegen kommen sie wieder */
+  refinish?: boolean
   /** Schaltplan zu dieser Platine (Schritt „Schaltplan"); wird mit dem Projekt gespeichert. */
   schematic?: import('./schematic/schematic').Schematic
   /** Entwurfsregeln und Netzklassen; fehlen sie, gelten die Vorgaben des passenden Fertigungsprofils. */

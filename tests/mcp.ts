@@ -189,7 +189,7 @@ console.log('Entwurf über MCP: Sperren, Rückfragen und Antworten')
   ok(tools.some(t => t.name === 'list_capabilities'), 'Werkzeug list_capabilities vorhanden')
   const cap = await call('list_capabilities')
   const capIds = cap.controllers_available.map((c: { id: string }) => c.id).join()
-  ok(capIds === 'esp32s3,esp32c3,esp32wroom32,esp8266,picow,pico,atmega328' && cap.controllers_not_available.includes('STM32') && !cap.controllers_not_available.includes('ESP8266') && cap.load_outputs.max_current_a === 3 && /Plus schalten \(High-Side/.test(cap.load_outputs.switch) && /SUD50P04-08.*bei 12 V bis \d/.test(cap.load_outputs.high_side) && /MCP1415/.test(cap.load_outputs.pwm) && /Wechselspannung/.test(cap.supply_tree) && JSON.stringify(cap).length < 6000,
+  ok(capIds === 'esp32s3,esp32c3,esp32wroom32,esp8266,picow,pico,atmega328' && cap.controllers_not_available.includes('STM32') && !cap.controllers_not_available.includes('ESP8266') && cap.load_outputs.max_current_a === 6.5 && /Plus schalten \(High-Side/.test(cap.load_outputs.switch) && /SUD50P04-08.*bei 12 V bis \d/.test(cap.load_outputs.high_side) && /MCP1415/.test(cap.load_outputs.pwm) && /Wechselspannung/.test(cap.supply_tree) && JSON.stringify(cap).length < 6000,
     `list_capabilities: echte Controllerliste (${capIds}), Grenzen der Lastausgänge, kurz (${JSON.stringify(cap).length} Zeichen)`)
   const c8 = await call('list_capabilities', { controller: 'esp8266' })
   ok(c8.id === 'esp8266' && c8.pins.some((p: string) => /^GPIO4: frei – .*PWM/.test(p)) && c8.pins.some((p: string) => /^ADC: frei – ADC/.test(p)) && c8.pins.some((p: string) => /^GPIO15: fest – Startart/.test(p)) && /UART0/.test(c8.programming) && c8.can === false,
@@ -215,18 +215,19 @@ console.log('Entwurf über MCP: Sperren, Rückfragen und Antworten')
   ok(p2b.requirements.mcu === 'stm32' && p2b.notes?.some((n: string) => /nicht übernommen/.test(n)), 'requirements.mcu gegen den Wunschtext ohne Entscheidung des Nutzers: nicht übernommen, mit Hinweis')
   // Antworten wirken – auch die eigene („N-Channel MOSFET (DPAK)") – und die Sperren verschwinden eine nach der anderen
   const p3 = await call('plan_design', { text: T, answers: { mcuAlt: 'ESP32-S3 stattdessen', switchSideAlt: 'N-Channel MOSFET (DPAK)' } })
-  ok(p3.blocking.length === 1 && p3.blocking[0].startsWith('Laststrom 6 A') && p3.requirements.mcu === 'esp32s3' && p3.requirements.switchSide === 'low' && p3.answers_applied.length === 2, `zwei Antworten übernommen, übrig: ${p3.blocking.map((b: string) => b.slice(0, 20)).join(' | ')}`)
+  // seit dem Low-Side-Schalter bis 6,5 A ist auch die Sperre zum Strom weg
+  ok(p3.blocking.length === 0 && p3.requirements.loadCurrent === 6 && p3.requirements.mcu === 'esp32s3' && p3.requirements.switchSide === 'low' && p3.answers_applied.length === 2, `zwei Antworten übernommen, übrig: ${p3.blocking.map((b: string) => b.slice(0, 20)).join(' | ')}`)
   // derselbe Wunschtext noch einmal, ohne die Antworten zu wiederholen: Die Entscheidungen bleiben – die Sperre kommt nicht aus dem Text zurück
   const p4 = await call('plan_design', { text: T })
-  ok(p4.blocking.length === 1 && p4.requirements.mcu === 'esp32s3' && p4.requirements.switchSide === 'low', 'Entscheidungen bleiben für diesen Wunsch gemerkt')
+  ok(p4.blocking.length === 0 && p4.requirements.mcu === 'esp32s3' && p4.requirements.switchSide === 'low', 'Entscheidungen bleiben für diesen Wunsch gemerkt')
   // nur die letzte Antwort nachreichen (ohne text): gilt für den zuletzt geplanten Wunsch
   const p5 = await call('plan_design', { answers: { loadCurrent: 'bis 3 A' } })
-  ok(p5.buildable === true && p5.blocking.length === 0 && p5.requirements.loadCurrent === 3 && p5.coverage.complete === false && /STM32/.test(p5.coverage.text) && /6 A je Lastausgang/.test(p5.coverage.text) && Array.isArray(p5.supply) && /^Quelle – Schraubklemme: 10,8–13,2 V Gleichspannung/.test(p5.supply[0]) && p5.supply.some((l: string) => /\+3V3: 3,3 V/.test(l)),
+  ok(p5.buildable === true && p5.blocking.length === 0 && p5.requirements.loadCurrent === 3 && p5.coverage.complete === false && /STM32/.test(p5.coverage.text) && Array.isArray(p5.supply) && /^Quelle – Schraubklemme: 10,8–13,2 V Gleichspannung/.test(p5.supply[0]) && p5.supply.some((l: string) => /\+3V3: 3,3 V/.test(l)),
     `nach der dritten Antwort baubar; coverage nennt die ersetzten Wünsche (${p5.coverage.text.slice(0, 90)} …)`)
   const b1 = await call('build_design', { route: false, approval: 'confirmed' })
   ok(b1.parts > 20 && b1.blocks.filter((t: string) => /Lastschalter/.test(t)).length === 4 && b1.coverage.complete === false, `build_design ohne Angaben baut den entschiedenen Plan (${b1.parts} Bauteile, 4 Lastschalter)`)
   // „fehlt im Baukasten" bewusst weglassen: bleibt in der Abdeckung offen, kommt nicht aus dem Text zurück
-  const D = 'ESP32 mit OLED-Display und 2 LEDs, USB-C'
+  const D = 'ESP32 mit TFT-Display und 2 LEDs, USB-C'
   const d1 = await call('plan_design', { text: D })
   const d2 = await call('plan_design', { text: D, drop_missing: ['Display'] })
   const d3 = await call('plan_design', { text: D })
@@ -259,7 +260,7 @@ console.log('Entwurf über MCP: Sperren, Rückfragen und Antworten')
   // seit Arbeitspaket C: der Auftrag ist ohne Rückfrage baubar – 4 High-Side-Schalter mit gerechneter Verlustleistung, Versorgungsbaum
   const ld = q1.decisions.find(d => d.startsWith('**Lastausgänge**')) ?? ''
   ok(q1.buildable === true && q1.blocking.length === 0 && q1.open_questions.length === 0 && q1.requirements.mcu === 'esp8266' && q1.coverage.complete && q1.blocks.filter(b => b.id === 'highside').length === 4
-    && /SUD50P04-08/.test(ld) && /0,44 W Leitverlust/.test(ld) && /K über die Umgebung/.test(ld) && q1.supply.some(l => /^VIN_RAW: 10,8–13,2 V, bis 24,5 A/.test(l)),
+    && /SUD50P04-08/.test(ld) && /0,44 W Leitverlust/.test(ld) && /K über die Umgebung/.test(ld) && q1.supply.some(l => /^VIN_RAW: 10,8–13,2 V, bis 24,18 A/.test(l)) && q1.supply.some(l => /VIN: 10,8–13,2 V, bis 24,18 A/.test(l)),
     `ESP8266-Dimmer: ohne Sperre und ohne Rückfrage baubar, 4 × High-Side mit Rechnung (${q1.blocking.map(b => b.slice(0, 20)).join(' | ') || 'baubar'})`)
   const q2 = s8.planDesign({ text: T8, answers: { switchSideAlt: 'Ja, Minus schalten (Low-Side)', loadCurrent: 'bis 3 A' } }) as unknown as { buildable: boolean; requirements: { mcu: string }; coverage: { text: string } }
   ok(q2.buildable === true && q2.requirements.mcu === 'esp8266' && !/ersetzt durch/.test(q2.coverage.text), 'ESP8266-Dimmer nach zwei Antworten baubar – mit dem gewünschten Controller')

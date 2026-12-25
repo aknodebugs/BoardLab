@@ -733,7 +733,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
         const h = hull(all.length >= 3 ? all : f.pads.flatMap(p => padOutline(p)))
         if (h.length < 3) return
         // Hof in Teilstücken: Bei einem T-förmigen Hof (Funkmodul mit Antennenfeld) zählt nur seine wirkliche Fläche
-        if ((courtyardPieces(lines) ?? [h]).some(q => polyPoly(q, k.poly).d < EPS && (convexOverlap(q, hull(k.poly)) > 0.02 || pointInPoly(k.poly[0].x, k.poly[0].y, q)))) out.push({ kind: 'keepout', severity: 'error', text: `${fpName(f)} steht im Sperrbereich für Bauteile${where}`, at: f.at, refs: [f.ref] })
+        if ((courtyardPieces(lines) ?? [h]).some(q => polyPoly(q, k.poly).d < EPS && (convexOverlap(q, hull(k.poly)) > 0.02 || k.poly.every(p => pointInPoly(p.x, p.y, q))))) out.push({ kind: 'keepout', severity: 'error', text: `${fpName(f)} steht im Sperrbereich für Bauteile${where}`, at: f.at, refs: [f.ref] })
       })
     }
     if (isBanned(k, 'via')) for (const v of board.vias) { if (k.layer !== '*' && !viaOn(v, k.layer, board)) continue; const r = segPoly(v.at, v.at, k.poly); if (r.d < v.d / 2 - EPS) out.push({ kind: 'keepout', severity: 'error', text: `Via ${netName(v.net)} im Sperrbereich${where}`, at: v.at }) }

@@ -60,7 +60,8 @@ try {
   ok(c.notes.some(n => n.method === 'notifications/tools/list_changed'), 'Claude wird gesagt, dass es neue Werkzeuge geben kann')
 
   console.log('Mitten in der Arbeit beendet')
-  await c.tool('auto_place')
+  // auto_place nimmt Prüfpunkte und Passermarken weg, bis wieder verlegt ist: Danach zählen weniger Bauteile
+  await c.tool('auto_place'); const placed = (await c.tool('project_summary')).json.board
   let job = c.tool('route_all'); await wait(800); process.kill(await c.server()); r = await job
   ok(r.error && /route_all wurde unterbrochen/.test(r.text) && r.ms < 2500, `ändernder Aufruf: sofort Bescheid (${r.ms} ms), nicht wiederholt`)
   r = await c.tool('project_summary'); ok(r.json.board.tracks === 0 && /nach auto_place/.test(r.more), 'Stand vor dem unterbrochenen Schritt: ' + r.more.slice(0, 150))
@@ -72,12 +73,12 @@ try {
   process.kill(await c.server()); await wait(300); renameSync(script, script + '.alt')
   setTimeout(() => renameSync(script + '.alt', script), 2500)
   const t0 = Date.now(), ping = await c.ask('ping'); ok(!!ping.result && Date.now() - t0 < 500, 'ping wird auch während des Updates beantwortet')
-  r = await c.tool('project_summary'); ok(!r.error && r.ms > 2500 && r.ms < 12_000 && r.json.board.components === full.components, `Aufruf wartet auf das Ende des Installers: ${r.ms} ms, dann geht es weiter`)
+  r = await c.tool('project_summary'); ok(!r.error && r.ms > 2500 && r.ms < 12_000 && r.json.board.components === placed.components, `Aufruf wartet auf das Ende des Installers: ${r.ms} ms, dann geht es weiter`)
 
   console.log('Zwei Gespräche zugleich')
   Claude.others.add(await c.server()); const d = await new Claude().hello(); await d.tool('new_project', { name: 'Zweites', width: 31, height: 21 })
   const p2 = await d.server(); process.kill([...Claude.others][0]); process.kill(p2); Claude.others.clear()
-  const [x, y] = await Promise.all([c.tool('project_summary'), d.tool('project_summary')]); ok(x.json.board.components === full.components && y.json.board.width === 31, 'beide Server beendet, jedes Gespräch bekommt sein Projekt')
+  const [x, y] = await Promise.all([c.tool('project_summary'), d.tool('project_summary')]); ok(x.json.board.components === placed.components && y.json.board.width === 31, 'beide Server beendet, jedes Gespräch bekommt sein Projekt')
 
   console.log('Ende')
   d.p.stdin!.end(); await d.gone; pid = await c.server(); c.p.stdin!.end(); const t1 = Date.now(); await c.gone; ok(await until(() => !alive(pid), 5000), `Claude fertig: Vermittler und Server sind weg (${Date.now() - t1} ms)`)

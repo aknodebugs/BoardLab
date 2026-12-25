@@ -13,6 +13,9 @@ import { busProtectBlock, buttonBlock, inputBlock, preampBlock, protectBlock, pw
 import { EXTRAS, FEATURES, normalizeRequirements, defaultRequirements, type Extra, type Feature, type PowerSource, type Requirements } from '../src/core/design/requirements'
 import { availableControllers } from '../src/core/design/controllers'
 import { highSideDesign, highsideBlock, lowsideBlock, TERMINALS } from '../src/core/design/loads'
+import { buckHvBlock, revpolBlock, revpolDesign } from '../src/core/design/entry'
+import { LOAD_CAPS, loadCapBlock } from '../src/core/design/loads'
+import { MODULE_BLOCKS } from '../src/core/design/modules'
 import { TP_SIZES, tpLibId } from '../src/core/edit/testpoints'
 import { FID_LIB_ID } from '../src/core/edit/fiducials'
 import { demoKicadPcb } from '../src/core/demo'
@@ -30,6 +33,8 @@ export interface Refs {
   wholeLibs: string[]
   /** Woher die Kennungen stammen (für die Meldung, falls eine fehlt) */
   origin: Map<string, string>
+  /** LCSC-Nummern aller Bausteine und Entwürfe (für tools/preise.ts) */
+  codes: Set<string>
 }
 
 /**
@@ -85,14 +90,14 @@ function requirementSweep(): Requirements[] {
 }
 
 export function collectRefs(): Refs {
-  const symbols = new Set<string>(), footprints = new Set<string>(), loose = new Set<string>(), origin = new Map<string, string>()
+  const symbols = new Set<string>(), footprints = new Set<string>(), loose = new Set<string>(), origin = new Map<string, string>(), codes = new Set<string>()
   const note = (id: string, from: string) => { if (!origin.has(id)) origin.set(id, from) }
   const fromBlock = (b: CircuitBlock, from: string) => {
-    for (const p of b.parts) { symbols.add(p.symbol); footprints.add(p.footprint); note(p.symbol, from); note(p.footprint, from) }
+    for (const p of b.parts) { if (p.lcsc) codes.add(p.lcsc); symbols.add(p.symbol); footprints.add(p.footprint); note(p.symbol, from); note(p.footprint, from) }
   }
 
   // 1. Bausteine und Erzeuger
-  for (const b of BLOCKS) fromBlock(b, `Baustein ${b.id}`)
+  for (const b of [...BLOCKS, ...MODULE_BLOCKS()]) fromBlock(b, `Baustein ${b.id}`)
   // 2–9 polig: so ruft plan.ts connectorBlock auf (eine einpolige Phoenix-Klemme gibt es in KiCad nicht)
   for (let n = 2; n <= 9; n++) {
     const nets = Array.from({ length: n }, (_, i) => `N${i + 1}`)
@@ -102,8 +107,11 @@ export function collectRefs(): Refs {
     fromBlock(connectorBlock('t', 't', 'terminal', nets, [], TERMINALS[TERMINALS.length - 1].amps), `Schraubklemme ${n}-polig für großen Strom (plan.ts)`)
   }
   // Lastschalter in allen Varianten: Low-Side mit/ohne Diode, High-Side mit Gate-Treiber (PWM), mit Pegelwandler, mit Z-Diode
+  for (const v of [5, 9, 12, 15, 20, 24, 27]) for (const a of [0.5, 3, 8, 20]) fromBlock(revpolBlock(revpolDesign(v * 0.9, v * 1.1, a)), 'Verpolschutz (entry.ts)')
+  for (const v of [5, 3.3] as const) fromBlock(buckHvBlock(v), 'Schaltregler 60 V (entry.ts)')
+  for (const c of LOAD_CAPS) fromBlock(loadCapBlock(c), 'Pufferkondensator (loads.ts)')
   for (const amps of [0.5, 2, 5]) for (const kind of ['inductive', 'resistive'] as const) {
-    fromBlock(lowsideBlock(Math.min(amps, 3), kind), 'Lastschalter Low-Side (loads.ts)')
+    for (const v of [12, 26]) fromBlock(lowsideBlock(amps, kind, v), 'Lastschalter Low-Side (loads.ts)')
     for (const [v, pwm] of [[12, true], [12, false], [24, false]] as const) fromBlock(highsideBlock(highSideDesign(v * 0.9, v * 1.1, amps, pwm), amps, kind), 'Lastschalter High-Side (loads.ts)')
   }
   const volts = [...new Set([...TVS_SMAJ.map(t => t[0]), ...TVS_SMAJ.map(t => t[0] + 0.5)])].concat([3.3, 4.2, 40, 60])
@@ -134,5 +142,5 @@ export function collectRefs(): Refs {
     const text = readFileSync(join(ROOT, rel), 'utf8')
     for (const m of text.matchAll(LIB_ID)) if (!notPart(m[1]) && !symbols.has(m[1]) && !footprints.has(m[1])) { loose.add(m[1]); note(m[1], rel) }
   }
-  return { symbols, footprints, loose, wholeLibs: ['power'], origin }
+  return { symbols, footprints, loose, wholeLibs: ['power'], origin, codes }
 }

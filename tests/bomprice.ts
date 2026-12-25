@@ -117,7 +117,9 @@ const mini = sortimentPrices(jlcJson('2026-12-10T05:00:00.000Z', [
   }
   // Ein neueres Sortiment, das ein Tabellenteil nicht mehr führt: zurückgestuft. Ein älteres entscheidet nicht.
   const older = sortimentPrices(jlcJson('2026-11-01T00:00:00.000Z', [{ code: 'C1', type: 'base', prices: [[1, 0.01]], stock: 1 }]))
-  ok(bomPriceSource('C19077542', { sortiment: mini })?.jlc === 'extended', 'neueres Sortiment ohne SMAJ24CA: Extended')
+  // neuer als die Tabelle, egal wann tools/preise.ts zuletzt lief
+  const later = sortimentPrices(jlcJson(`${+JLC_PRICES_BUILT.slice(0, 4) + 1}-01-01T00:00:00.000Z`, [{ code: 'C1', type: 'base', prices: [[1, 0.01]], stock: 1 }]))
+  ok(bomPriceSource('C19077542', { sortiment: later })?.jlc === 'extended', 'neueres Sortiment ohne SMAJ24CA: Extended')
   ok(bomPriceSource('C19077542', { sortiment: older })?.jlc === 'preferred', 'älteres Sortiment ohne SMAJ24CA: Klasse aus der Tabelle')
 
   let n = 0, payload: unknown = jlcJson('2026-12-03T10:00:00.000Z', [{ code: 'C1', type: 'base', prices: [[1, 0.01]], stock: 10 }]), fail = false
