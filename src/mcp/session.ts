@@ -65,6 +65,8 @@ import { emptyBoard, isRectBoard, setBoardRect, syncToBoard } from '../core/sche
 import { BLOCKS, blockById, blockPorts, blockSymbols, insertBlock } from '../core/schematic/blocks'
 import { addPlanes, planLayers, recommendLayers, setLayerCount, suggestPlanes } from '../core/edit/layers'
 import { routeAll } from '../core/edit/routeAll'
+import { reroute } from '../core/edit/route/reroute'
+import { addPairRules } from '../core/edit/route/pair'
 import { liftRings } from '../core/edit/rings'
 import { netRules } from '../core/rules'
 import { defaultSettingsFile } from '../net/ext'
@@ -1064,7 +1066,7 @@ export class Session {
     return { block: blk.title, parts: r.refs, nets: r.nets, notes: blk.notes, next: 'Mit sync_to_board auf die Platine übernehmen.' }
   }
   /** Alle offenen Verbindungen verlegen – wie „Alle verlegen" in der App. */
-  routeAll(a: { nets?: string[]; passes?: number }) {
+  routeAll(a: { nets?: string[]; passes?: number; redo?: boolean }) {
     const b = this.need()
     const ids = a.nets?.map(n => this.net(n))
 // (geprüft werden die Pads – der Ursprung eines Steckers liegt oft jenseits der Kante; Teile ohne Pads brauchen keine Bahn)
@@ -1073,7 +1075,9 @@ export class Session {
     if (outside.length) throw new Error(`Diese Bauteile liegen noch neben der Platine: ${outside.slice(0, 20).join(', ')}. Erst mit move_component setzen, dann verlegen.`)
     const before = checkLayout(b).airwires.length
     const t0 = Date.now()
-    const r = routeAll(b, {
+    if (a.redo && !ids?.length) throw new Error('redo braucht nets: welche Netze sollen neu verlegt werden?')
+    const go = a.redo ? (x: Board, o: Parameters<typeof routeAll>[1]) => reroute(x, ids!, o) : routeAll
+    const r = go(b, {
       ...this.routing(b), nets: ids, passes: a.passes ?? 3, budget: ROUTE_MS, shouldStop: () => Date.now() - t0 > ROUTE_MS,
       onProgress: p => this.step?.(`Durchgang ${p.pass} von ${p.passes}, ${p.step}${p.open >= 0 ? `, noch ${p.open} offen` : ''}`),
       onBoard: x => this.onBoard?.(x)
@@ -1404,6 +1408,8 @@ export class Session {
     if (ground) this.board = addPlanes(this.need(), four ? [{ layer: 'In1.Cu', net: ground }, { layer: 'In2.Cu', net: power || ground }] : [{ layer: 'B.Cu', net: ground }, { layer: 'F.Cu', net: ground }])
     // Schraubklemmen voll an die Massefläche: der Rückstrom der Lasten fließt dort
     if (stage) this.commit(solidTerminals(this.need()))
+    // Differenzpaare (USB, CAN, RS-485) in die Regeln: Breite und Spalt aus dem Lagenaufbau, verlegt werden sie als Paar
+    const pairs = addPairRules(this.need()); this.board = pairs.board
     let routed = a.route === false ? null : this.routeAll({})
     // bleibt etwas offen: einmal mit mehr Abstand neu platzieren und verlegen, das bessere Ergebnis behalten –
     // eine einfache Platine soll nicht mit einer offenen Verbindung abgeliefert werden
@@ -1426,6 +1432,7 @@ export class Session {
       board: { width: placed.width, height: placed.height, layers: this.need().copperLayers.length }, edges: placed.edges,
       ...(routed ? { routing: { open_after: routed.open_after, still_open: routed.still_open, seconds: routed.seconds } } : {}),
       ...(powerRep ? { power: powerRep } : {}),
+      ...(pairs.plans.length ? { diff_pairs: pairs.plans.map(p => p.note) } : {}),
       ...(thick ? { copper: '70 µm Kupfer (2 oz) auf beiden Lagen – beim Bestellen so angeben; mit 35 µm trüge die Zuleitung den Strom nicht.'
         + (lifted?.changed.length ? ` Restring für 2 oz (JLCPCB: 0,254 mm) angehoben: ${[...new Set(lifted.changed.map(c => `${c.ref} Pad ${c.pad} ${String(+c.from.toFixed(3)).replace('.', ',')} → ${String(+c.to.toFixed(3)).replace('.', ',')} mm`))].join(', ')} – Kupfer um die Bohrung vergrößert, Bohrung unverändert.` : '') } : {}),
       coverage: coverage(plan.req, plan.blocks.map(b => b.block.id), this.planDropped),

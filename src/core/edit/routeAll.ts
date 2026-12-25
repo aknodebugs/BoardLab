@@ -14,6 +14,7 @@ import { neckSegments } from '../drc'
 import { forRouting, netRules, rulesOf } from '../rules'
 import { usualWidth } from './edit'
 import { routeNegotiated } from './route/engine'
+import { stitchGround } from './route/stitch'
 
 /** Router ohne Angabe. Umgebungsvariable BOARDLAB_ROUTER=alt|neu nur für Messungen. */
 const ENGINE: 'neu' | 'alt' = ((typeof process !== 'undefined' && process.env?.BOARDLAB_ROUTER) || 'neu') === 'alt' ? 'alt' : 'neu'
@@ -217,7 +218,9 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
   let passes = Math.max(1, o.passes ?? 3)
   const result = (r: ReturnType<typeof run>, ord: string[], n: number, stopped: boolean): RouteAllResult =>
     ({ board: r.b, open: r.left.length, passes: n, fanout: r.fan, ms: Date.now() - t0, order: ord, ...(stopped ? { stopped } : {}) })
-  if ((o.engine ?? ENGINE) === 'neu' && nets.some(n => !planes.has(n))) {
+  // frisch verlegte Platine: Masseflächen zum Schluss nähen
+  const neuOn = (o.engine ?? ENGINE) === 'neu', sew = (r: RouteAllResult): RouteAllResult => fresh && !o.nets && !r.stopped ? { ...r, board: stitchGround(r.board, o.via) } : r
+  if (neuOn && nets.some(n => !planes.has(n))) {
     // Versuche mit dem neuen Router: übliches Raster, dann feiner, dann ohne geführte Paare – der erste vollständige gilt
     const budget = o.budget ?? 50000, tries: { pitch?: number; pairs?: boolean }[] = [{}, { pitch: 0.0625 }, { pitch: 0.05, pairs: false }]
     for (const v of tries) {
@@ -228,7 +231,7 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
       if (!r.left.length || halted) break
       o.onSnapshot?.(result(best, order, pass, true))
     }
-    if (!best!.left.length || halted) { o.onProgress?.({ done, total: done, pass, passes: Math.max(pass, passes), step: halted ? 'gestoppt' : 'fertig', open: best!.left.length }); return result(best!, order, pass, halted) }
+    if (!best!.left.length || halted) { o.onProgress?.({ done, total: done, pass, passes: Math.max(pass, passes), step: halted ? 'gestoppt' : 'fertig', open: best!.left.length }); return sew(result(best!, order, pass, halted)) }
     // Rest offen: der bisherige Router als Gegenprobe – er gewinnt nur mit weniger offenen Verbindungen
     passes += pass
   }
@@ -263,7 +266,7 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
     order = o2
   }
   o.onProgress?.({ done, total: done, pass: Math.min(pass, passes), passes, step: halted ? 'gestoppt' : 'fertig', open: best!.left.length })
-  return result(best!, bestOrder, pass, halted)
+  return neuOn ? sew(result(best!, bestOrder, pass, halted)) : result(best!, bestOrder, pass, halted)
 }
 
 export interface RouteNetsOptions {
