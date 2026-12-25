@@ -15,8 +15,10 @@ import { liveFile } from '../net/liveView'
 import { setupUpdater } from './update'
 import { findGrundbibliothek, isGrundbibliothek, libraryDataDir } from '../net/grundbibliothek'
 import { setAppLibraryDir } from '../mcp/session'
-import { readBoardFile as readBoard } from '../mcp/boardFile'
+import { readBoardFile } from '../mcp/boardFile'
 import { BOARD_EXTENSIONS } from '../core/importBoard'
+import { FileStates } from './fileState'
+import { writeShared } from '../net/heim'
 import { LOCK_REFRESH, acquireLock, foreignLock, refreshLock, releaseLock, releaseLockSync, type LockInfo, type LockOwner } from './lock'
 import { fileContent, fileKey, knownMate, rememberMate } from './userFiles'
 import { readNearModel } from './nearModels'
@@ -56,7 +58,11 @@ let libraryDir = findLibrary()
  * (src/main/update.ts) – deren findLibrary nähme den alten Ordner dann als festen Vorrang und fände eine inzwischen
  * eingerichtete volle Bibliothek nicht.
  */
-const useLibrary = (dir: string) => { libraryDir = dir; setAppLibraryDir(dir) }
+const useLibrary = (dir: string) => {
+  libraryDir = dir; setAppLibraryDir(dir)
+  // Der MCP-Server, den Claude startet, nimmt denselben Ordner; findet das Fenster nur die mitgelieferte, sucht er selbst
+  if (/^boardlab$/i.test(app.getName())) writeShared(isGrundbibliothek(dir) ? {} : { libraryDir: dir })
+}
 useLibrary(libraryDir)
 
 // Die Oberfläche läuft unter app://boardlab statt file:// – nur so dürfen Hintergrund-Threads
@@ -87,6 +93,10 @@ function createWindow() {
 // z. B. während „Speichern unter …" ein anderes Projekt geöffnet werden.
 const openDialog = (o: Electron.OpenDialogOptions) => mainWin ? dialog.showOpenDialog(mainWin, o) : dialog.showOpenDialog(o)
 const saveDialog = (o: Electron.SaveDialogOptions) => mainWin ? dialog.showSaveDialog(mainWin, o) : dialog.showSaveDialog(o)
+
+/** Stand der geöffneten Projektdateien auf der Platte – vor dem Speichern wird verglichen */
+const fileStates = new FileStates()
+const readBoard = async (path: string) => { const at = await fileStates.before(path), b = await readBoardFile(path); if (/\.boardlab$/i.test(path)) fileStates.set(path, at, b.bytes); return b }
 
 ipcMain.handle('board:open', async () => {
   const r = await openDialog({
@@ -234,8 +244,21 @@ ipcMain.handle('project:attach', async (_e, path: unknown) => {
 })
 ipcMain.handle('project:save', async (_e, path: unknown, content: string) => {
   if (!knownProject(path)) throw new Error('In diese Datei darf BoardLab nicht direkt schreiben – bitte „Speichern unter …" wählen.')
+  const when = await fileStates.changed(path)
+  if (when) {
+    const opts = {
+      type: 'warning' as const, title: 'Datei wurde inzwischen geändert', buttons: ['Als Kopie speichern …', 'Neu laden', 'Überschreiben', 'Abbrechen'], defaultId: 0, cancelId: 3, noLink: true,
+      message: `„${basename(path)}" wurde um ${when.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} von einem anderen Programm gespeichert, zum Beispiel von Claude.`,
+      detail: 'Dieses Fenster kennt den neuen Stand der Datei nicht.\n\n„Als Kopie speichern" behält beide Stände. „Neu laden" zeigt den Stand der Datei und verwirft deine nicht gespeicherten Änderungen hier. „Überschreiben" verwirft, was das andere Programm gespeichert hat.'
+    }
+    const box = await (mainWin ? dialog.showMessageBox(mainWin, opts) : dialog.showMessageBox(opts))
+    if (box.response === 0) return { copy: true }
+    if (box.response === 1) return { reload: await readBoard(path) }
+    if (box.response !== 2) return false
+  }
   // writeAtomic reiht mehrere Speichervorgänge derselben Datei hintereinander (schnelles Strg+S)
-  await writeAtomic(path, '﻿' + String(content))
+  const text = '\ufeff' + String(content)
+  await writeAtomic(path, text); await fileStates.wrote(path, text)
   // nicht abwarten: Das Speichern ist fertig, die Sperre ist nur ein Hinweis
   void touchLock(path).catch(() => {})
   return true
@@ -258,7 +281,8 @@ ipcMain.handle('project:saveAs', async (_e, name: string, content: string) => {
     const box = await (mainWin ? dialog.showMessageBox(mainWin, opts) : dialog.showMessageBox(opts))
     if (box.response !== 0) return null
   }
-  await writeAtomic(r.filePath, '﻿' + String(content))
+  const text = '\ufeff' + String(content)
+  await writeAtomic(r.filePath, text); await fileStates.wrote(r.filePath, text)
   projectFiles.add(fileKey(r.filePath))
   // Gehört das Projekt inzwischen nicht mehr zu dieser Datei (in der Oberfläche gewechselt), ordnet sie mit attach neu zu
   attachedFile = r.filePath
@@ -363,11 +387,11 @@ app.whenReady().then(() => {
   setupAssistant(() => mainWin, () => readSettings(settingsFile))
   try { setupClaude(() => mainWin, () => readSettings(settingsFile)) } catch (e) { console.error('Claude-Einrichtung:', e) }
   // Live zusehen bei Claude: nur die echte Anwendung meldet sich an (oder ein Test mit eigener Datei)
-  setupLiveView(() => mainWin, /^boardlab$/i.test(app.getName()) || process.env.BOARDLAB_LIVE_FILE ? liveFile() : '')
+  const claudeTool = setupLiveView(() => mainWin, /^boardlab$/i.test(app.getName()) || process.env.BOARDLAB_LIVE_FILE ? liveFile() : '')
   // Ein Fehler in der Update-Einrichtung darf nie das Fenster verhindern
   // Die mitgelieferte Grundbibliothek liegt absichtlich im Programmordner und kommt mit jedem Update neu – sie darf die
   // Warnung „Bibliothek liegt im Programmordner" nicht auslösen, darum bekommt die Update-Prüfung dann keinen Ordner.
-  try { setupUpdater(() => mainWin, () => isGrundbibliothek(libraryDir) ? '' : libraryDir) } catch (e) { console.error('Update-Einrichtung:', e) }
+  try { setupUpdater(() => mainWin, () => isGrundbibliothek(libraryDir) ? '' : libraryDir, claudeTool) } catch (e) { console.error('Update-Einrichtung:', e) }
   createWindow()
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
 })

@@ -1,6 +1,7 @@
 // Claude-Erweiterung (.mcpb): bauen, auspacken und so starten, wie es die Claude-Desktop-App und das installierte BoardLab tun –
 // ohne node_modules, mit leerem Profil, in Ordnern mit Leerzeichen und Umlauten.
 //   npx tsx tests/mcpb.ts
+import './fixtures/heim'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

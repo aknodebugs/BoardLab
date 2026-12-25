@@ -12,7 +12,7 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 **Layout:** [Layout: Überblick](#t-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route) · [Leiterbahnbreite ändern, ganzen Pfad wählen, Einschnürung](#t-layout-width) · [Ansicht drehen und von unten ansehen](#t-layout-view) · [Fremde Bahnen wegschieben (Push-and-Shove)](#t-layout-shove) · [Offene Verbindungen fertig verlegen lassen](#t-layout-open) · [Kupferflächen und Vias](#t-layout-pour) · [Sacklöcher und verdeckte Vias](#t-blind-vias) · [Platinenumriss – auch frei geformt aus SVG oder DXF](#t-layout-outline) · [Ecken abrunden](#t-layout-fillet) · [Auf genaue Koordinaten setzen](#t-layout-coords) · [Beschriftung bearbeiten: Texte, Bezeichner und Logos verschieben, drehen, skalieren](#t-layout-labels) · [Kupferlagen: 1, 2, 4 oder 6 wählen und jederzeit ändern](#t-layers) · [Lagen und Anzeige](#t-layout-layers) · [Skizzieren mit Maßen und Abhängigkeiten](#t-sketch) · [Skizze: Abhängigkeiten](#t-sketch-constraints) · [Skizze: Bemaßen – Länge, Abstand, Winkel, R und Ø](#t-sketch-dims) · [Skizze ändern: Stutzen, Dehnen, Versatz, Spiegeln, Muster](#t-sketch-modify) · [Skizze: Parameter und Formeln](#t-sketch-params) · [Skizze: Bohrungen, Kupferflächen, Sperrbereiche](#t-sketch-features) · [Skizze: Umriss und Bohrungen projizieren](#t-sketch-project) · [Regelprüfung im Layout](#t-layout-drc) · [Regeln und Netzklassen](#t-layout-rules) · [Strom je Leiterbahn](#t-layout-current) · [Rechner: Leiterbahn, Via, Impedanz, Abstand, Widerstände](#t-calc) · [Längenabgleich und Differenzpaare](#t-layout-length) · [Netzübersicht: alle Netze mit Länge, Vias und Stand](#t-layout-nets) · [Feinschliff: Teardrops, Via-Stitching, Prüfpunkte, Beschriftung, Logo](#t-layout-finish) · [Prüfpunkte und Passermarken](#t-layout-testpoints) · [Hülse: Kupferdicke in Vias](#t-via-plating)
 
-**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Beschaltung, Auslastung und Energiepfad](#t-check-wiring) · [Fertigung und Bestückung: was der Fertiger beanstanden würde](#t-check-dfm) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Woher ein Wert kommt und was der Bereich bedeutet](#t-basis) · [Wie genau sind die Rechnungen?](#t-accuracy) · [Messen: der Prüfstand](#t-measure) · [Prüfstand: Befunde, Vorschläge und Bericht](#t-bench-findings) · [Firmware: Arduino-Sketch auf der eigenen Schaltung](#t-firmware) · [Inbetriebnahme-Checkliste](#t-bringup) · [Datenblätter lesen und zitieren](#t-datasheets) · [Prüfungen: Soll gegen Ist](#t-expect) · [Untersuchen: Einschalten, Verlauf, Kennlinie, Streuung, Fehler](#t-circuit-sim) · [Warnungen freigeben](#t-waivers) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Verlustleistung: woher sie kommt und was fehlt](#t-losses) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Strom je Via](#t-current-vias) · [Wärme je Lage: Ober- und Unterseite, Innenlagen](#t-thermal-layers) · [EMV-Analyse](#t-emc) · [Wärme: Messung gegen Rechnung](#t-thermal-measure) · [Schaltregler: heiße Schleife](#t-hot-loop) · [Steckverbinder zwischen Platinen](#t-connector-mate)
+**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Beschaltung, Auslastung und Energiepfad](#t-check-wiring) · [Belastungsprobe: hält die Platine an ihren Grenzen?](#t-stress-test) · [Chip für Chip: jeder Anschluss einzeln geprüft](#t-chip-review) · [Fertigung und Bestückung: was der Fertiger beanstanden würde](#t-check-dfm) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Woher ein Wert kommt und was der Bereich bedeutet](#t-basis) · [Wie genau sind die Rechnungen?](#t-accuracy) · [Messen: der Prüfstand](#t-measure) · [Prüfstand: Befunde, Vorschläge und Bericht](#t-bench-findings) · [Firmware: Arduino-Sketch auf der eigenen Schaltung](#t-firmware) · [Inbetriebnahme-Checkliste](#t-bringup) · [Datenblätter lesen und zitieren](#t-datasheets) · [Prüfungen: Soll gegen Ist](#t-expect) · [Untersuchen: Einschalten, Verlauf, Kennlinie, Streuung, Fehler](#t-circuit-sim) · [Warnungen freigeben](#t-waivers) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Verlustleistung: woher sie kommt und was fehlt](#t-losses) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Strom je Via](#t-current-vias) · [Wärme je Lage: Ober- und Unterseite, Innenlagen](#t-thermal-layers) · [EMV-Analyse](#t-emc) · [Wärme: Messung gegen Rechnung](#t-thermal-measure) · [Schaltregler: heiße Schleife](#t-hot-loop) · [Steckverbinder zwischen Platinen](#t-connector-mate)
 
 **Bestellen:** [Für KiCad speichern: Platine und Regeln](#t-kicad-export) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Preisschätzung und günstigere Teile](#t-bom-price) · [Fertiger vergleichen (Preis-Richtwert)](#t-bom-compare) · [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Bestückungsvorschau, Drehung und Pin 1](#t-bom-assembly) · [Dateien für die Fertigung erzeugen und prüfen](#t-bom-fab) · [Fertigungspaket prüfen: Passen die Dateien zur Platine?](#t-package-check) · [Freigabebündel: ein Stand zum Ablegen](#t-release-bundle)
 
@@ -159,14 +159,15 @@ Auf dem Startbildschirm oder über **Strg+K** → „Mit Claude verbinden …" �
 - **Verbindung prüfen** startet genau den eingetragenen Befehl und nennt die Zahl der Werkzeuge.
 - **Trennen** entfernt nur den Eintrag von BoardLab.
 - Ein vorhandener anderer Eintrag „boardlab" wird angezeigt und nur nach einem Klick ersetzt.
-- Nach einem Update von BoardLab Claude neu starten.
+- **Verbindung haltbar machen**: Ein Update beendet alle Teile von BoardLab, auch den, mit dem Claude arbeitet. Ein kleines Hilfsprogramm in deinem Benutzerordner hält die Verbindung und öffnet das Projekt danach wieder. Neue Verbindungen haben es von Anfang an; bei älteren fragt BoardLab einmal. Lässt Windows das Hilfsprogramm nicht zu, sagt BoardLab das – dann nach jedem Update Claude neu starten.
+- Was Claude ändert, wird nach jedem Schritt gesichert. Nach einem Absturz geht es dort weiter; aus einem beendeten Gespräch holt Claude den Stand auf Wunsch zurück („öffne den letzten nicht gespeicherten Stand"). Aufgehoben wird er 14 Tage.
 - Speichern darf Claude im Ordner der geöffneten Platine und in „Dokumente\BoardLab". Weitere Ordner gibst du im Dialog frei.
 
 #### Was Claude damit kann
 
 - Platinen in allen Formaten öffnen, die BoardLab liest, und sie als Bild ansehen: Lagen, Bezeichner, offene Verbindungen, mit Maßstab.
 - Prüfen, rechnen, simulieren, verlegen und Fertigungsdaten schreiben.
-- Deine Originaldateien bleiben unverändert. Änderungen landen erst beim Speichern in einer `.boardlab`-Datei. Hast du diese inzwischen in BoardLab gespeichert, überschreibt Claude sie nicht ungefragt.
+- Deine Originaldateien bleiben unverändert. Änderungen landen erst beim Speichern in einer `.boardlab`-Datei. Hast du diese inzwischen in BoardLab gespeichert, überschreibt Claude sie nicht ungefragt. Umgekehrt fragt **Strg+S**, wenn Claude die offene Datei inzwischen gespeichert hat: als Kopie speichern, neu laden oder überschreiben.
 - PDF-Datenblätter liest Claude nur aus freigegebenen Ordnern.
 - Netzwerkpfade der Form `\\Rechner\Freigabe` öffnet es nicht. Als Laufwerk verbundene Ordner gehen.
 
@@ -178,6 +179,8 @@ Die Datei `BoardLab-Claude-….mcpb` installiert die Claude-Desktop-App als Erwe
 
 - Ist BoardLab offen, während Claude arbeitet, zeigt das Fenster jeden Stand mit: Schaltplan, Bauteile, Leiterbahnen. Oben steht, was Claude gerade tut.
 - Ist noch kein Projekt offen, beginnt das von selbst. Sonst erscheint ein Hinweis mit **Live ansehen**; dein offenes Projekt bleibt, bis du klickst.
+- **Hinweis an Claude** oben eintippen: Claude liest ihn vor dem nächsten Schritt. Was du in Layout oder Schaltplan ausgewählt hast, geht mit.
+- **Pause** lässt den laufenden Schritt zu Ende gehen und hält den nächsten an. **Anhalten** bricht sofort ab; die Platine steht dann wie vor diesem Schritt. Mit **Fortsetzen** geht es weiter.
 - Änderst du selbst etwas oder klickst auf **Nicht mehr folgen**, gehört der gezeigte Stand dir. Claude arbeitet an seiner Kopie weiter und übernimmt deine Änderung nicht.
 - Claude und BoardLab brauchen dafür beide die neue Fassung. Nach einem Update Claude neu starten.
 
@@ -2070,6 +2073,40 @@ Dazu kommen vertauschte oder offene Versorgungspins, ein Regler mit falscher Aus
 > ⚠️ **Achtung:** Die Anteile an der Reserve sind Richtwerte, keine Normwerte. Die Leitungsdaten für das Einstecken sind Annahmen und stehen im Befund.
 
 Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Pinnamen: woher sie kommen und warum sie zählen](#t-pin-names)
+
+<a id="t-stress-test"></a>
+### Belastungsprobe: hält die Platine an ihren Grenzen?
+
+*Rechnet Fehlerfälle und volle Last durch. Je Probe steht da: hält, hält nicht oder nicht geprüft.*
+
+Die Probe startet im Schritt **Prüfung** auf Knopfdruck. Sie ist eine Rechnung, keine Messung.
+
+- **Kurzschluss**: was den Strom an jeder Schiene begrenzt und ob die Bahnen ihn bis dahin tragen
+- **Eingang**: Plus und Minus vertauscht, Spannungsstoß, höchste und niedrigste Eingangsspannung
+- **Alles gleichzeitig an**: Strom je Schiene, Stecker und Bahn, Temperatur der Bauteile bei 40 °C Umgebung
+- **Last blockiert**, **Einschalten** und **analoge Wege**
+
+Bei **nicht geprüft** fehlt eine Angabe, zum Beispiel der Strom an einem Stecker oder der Kurzschlussstrom des Netzteils. Die Probe nennt sie. Ströme trägst du im Layout je Netz ein.
+
+Hält etwas im normalen Betrieb nicht, steht es auch im Gesamturteil als offener Punkt. Bei Fehlerfällen entscheidest du, ob du sie hinnimmst.
+
+Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Chip für Chip: jeder Anschluss einzeln geprüft](#t-chip-review) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow)
+
+<a id="t-chip-review"></a>
+### Chip für Chip: jeder Anschluss einzeln geprüft
+
+*Tabelle aller Bausteine mit der Zahl der Anschlüsse, die in Ordnung, auffällig oder nicht geprüft sind.*
+
+Ein Klick auf den Baustein zeigt jeden Anschluss mit Netz und Ergebnis.
+
+- Spannung an der USB-Buchse, solange kein Kabel steckt
+- offene Eingänge von Logik, Verstärkern und Gate-Treibern
+- Freigabe- und Schlafeingänge, Rückkopplung der Regler, Kondensatoren an Hilfsspannungen
+- I²C-Pull-ups an verschiedenen Schienen, 5-V-Ausgänge an 3,3-V-Bausteinen
+
+**In Ordnung** heißt, dass die Regel für diesen Anschluss erfüllt ist. Ohne Regel, Pinnamen oder Grenzwert bleibt er **nicht geprüft**.
+
+Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Belastungsprobe: hält die Platine an ihren Grenzen?](#t-stress-test) · [Beschaltung, Auslastung und Energiepfad](#t-check-wiring) · [Pinnamen: woher sie kommen und warum sie zählen](#t-pin-names)
 
 <a id="t-check-dfm"></a>
 ### Fertigung und Bestückung: was der Fertiger beanstanden würde

@@ -144,6 +144,8 @@ export interface Footprint {
   drawn?: boolean
   /** Am geladenen 3D-Modell gemessene Hülle im Bauteilsystem wie bei den Pads, z0/z1 über der Seite des Bauteils (modelBody.ts). Gilt nur, solange sig zu den Modellen passt */
   body?: { sig: string; minX: number; minY: number; maxX: number; maxY: number; z0: number; z1: number }
+  /** festgesetzt: Werkzeuge verschieben, drehen und entfernen es nicht, bis die Sperre gelöst ist */
+  locked?: boolean
   /** Netzbrücke: verbindet ihre Netze mit Absicht (kein Kurzschluss) */
   netTie?: boolean
   /** Sonderteil nur auf der Platine: Prüfpunkt oder Passermarke (nicht in Stückliste und Bestückungsliste) */

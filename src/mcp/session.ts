@@ -26,7 +26,9 @@ import { finishBoard, hasFinish, stripFinish, type FinishParts, type FinishRepor
 import { ISO_GAP, isolatedNets } from '../core/design/isolation'
 import { arrangePowerStage, clearPowerCopper, findPowerStage, pathText, powerCopper, powerPaths, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import { releaseState, type ReleaseState } from '../core/quality/release'
-import { critiqueView, releaseView, scoreView } from './quality'
+import { critiqueView, releaseView, scoreView, stressView } from './quality'
+import { stressMarkdown, stressTest } from '../core/quality/stress'
+import { chipMarkdown, chipSummary, chipTable } from '../core/review/chipReview'
 import { boardForFab, fabPackage } from '../core/export/fabPackage'
 import { openPackage } from '../core/export/bundle'
 import { checkPackage, type PackageCheck } from '../core/export/packageCheck'
@@ -76,6 +78,8 @@ import { routeAll } from '../core/edit/routeAll'
 import { liftRings } from '../core/edit/rings'
 import { netRules } from '../core/rules'
 import { defaultSettingsFile } from '../net/ext'
+import { readShared } from '../net/heim'
+import { openNote } from './offen'
 import { findGrundbibliothek, hasLibraryIndex, isGrundbibliothek } from '../net/grundbibliothek'
 import { boardOnlyRefs } from '../core/edit/edit'
 import { isFiducial } from '../core/model'
@@ -135,6 +139,8 @@ export function libraryDir(o: { settingsFile?: string; near?: string } = {}): st
   // ein leeres Feld der Claude-Erweiterung kommt als Platzhalter ${…} an und zählt nicht
   const lib = process.env.BOARDLAB_LIB?.trim()
   if (lib && !lib.includes('${')) return resolve(lib)
+  // zuerst, was das Fenster dem Server nennt (%USERPROFILE%\.boardlab) – aus Claude heraus gestartet kann AppData eine alte Kopie zeigen
+  const told = o.settingsFile ? '' : readShared().libraryDir; if (typeof told === 'string' && told && existsSync(told)) return told
   try { const s = JSON.parse(readFileSync(o.settingsFile ?? defaultSettingsFile(), 'utf8').replace(/^﻿/, '')); if (typeof s.libraryDir === 'string' && existsSync(s.libraryDir)) return s.libraryDir } catch { /* keine Einstellungen */ }
   const near = o.near ?? resolve(here, '../../..', 'BoardLab-Bibliothek')
   if (hasLibraryIndex(near)) return near
@@ -154,10 +160,20 @@ const grundSearchNote = () => isGrundbibliothek(libraryDir())
 interface Decisions { answers: Map<string, string>; dropped: Set<string>; approved?: string; auto?: boolean }
 /** Gedächtnis einer Sitzung für den Neustart des Arbeits-Threads (Session.exportMemo/importMemo); reine Daten (Map/Set). */
 export interface SessionMemo { lastWish: string; lastArgs: unknown; decisions: Map<string, Decisions>; chosen: Map<string, Set<string>> }
+/** Alles, was eine Sitzung ausmacht: zum Zurücksetzen nach Abbruch oder Fehler und zum Sichern (sitzung.ts). Platinen werden nie verändert, nur ersetzt. */
+export interface Kept {
+  board: Board | null; savedBoard: Board | null; file: string; docs: number; project: string; own: [string, string][]
+  snaps: [string, { board: Board; at: number }][]; memo: SessionMemo; questions: DesignQuestion[]
+  /** Rückfragen, Annahmen und Freigaben – ohne sie fragte BoardLab nach einem Neustart noch einmal */
+  assumptions: Assumption[]; builtAnswers: ReadonlyMap<string, string>; builtUnseen: string[]; rounds: number; score: number | null; ready: boolean
+  plan: DesignPlan | null; planFor: DesignPlan | null; built: DesignPlan | null; planDropped: string[]; builtDropped: string[]
+}
+/** Der Aufruf wurde abgebrochen (von Claude oder vom Nutzer im Fenster) */
+export class Cancelled extends Error { constructor() { super('Abgebrochen.'); this.name = 'Cancelled' } }
 export class Session {
   private now: Board | null = null
   get board(): Board | null { return this.now }
-  set board(b: Board | null) { if (b === this.now) return; this.now = b; if (b) this.onBoard?.(b) }
+  set board(b: Board | null) { if (b === this.now) return; if (this.cancelled?.()) throw new Cancelled(); this.now = b; if (b) this.onBoard?.(b) }
   /** Zusehen (server.ts): jeder neue Stand, beim Verlegen auch die Zwischenstände. Darf nichts am Stand ändern. */
   onBoard?: (b: Board) => void
   /** zählt hoch, wenn ein anderes Projekt geöffnet oder begonnen wird */
@@ -181,10 +197,31 @@ export class Session {
   called(name: string) { this.last.set(name, this.now) }
   /** Zwischenmeldung bei langen Rechnungen */
   step?: (text: string) => void
+  /** laufenden Aufruf abbrechen? (server.ts) */
+  cancelled?: () => boolean
+  /** Zeitpunkt, bis zu dem der ganze laufende Aufruf rechnen darf (ms); 0 = nur die Grenze je Verlegelauf */
+  deadline = 0
+  /** Verlegen anhalten: Abbruch, Zeit des Aufrufs um, oder dieser Lauf (seit t0) dauert zu lange */
+  stopRouting(t0: number) { return !!this.cancelled?.() || Date.now() > (this.deadline || t0 + ROUTE_MS) }
+  /** gesicherte Stände früherer Sitzungen (nur eigenständiger Server, sitzung.ts) */
+  earlier?: { hint: () => string; open: (which: string) => string }
+  mark(): Kept {
+    return { board: this.now, savedBoard: this.savedBoard, file: this.file, docs: this.docs, project: this.files.project, own: this.files.known(), snaps: [...this.snaps], memo: this.exportMemo(), questions: this.lastQuestions,
+      assumptions: this.lastAssumptions, builtAnswers: this.builtAnswers, builtUnseen: this.builtUnseen, rounds: this.rounds,
+      score: this.lastScore && this.lastScore.board === this.now ? this.lastScore.score : null, ready: !!this.now && this.readyBoard === this.now,
+      plan: this.plan, planFor: this.planFor, built: this.built, planDropped: this.planDropped, builtDropped: this.builtDropped }
+  }
+  reset(k: Kept) {
+    this.now = k.board; if (k.board) this.onBoard?.(k.board)
+    this.savedBoard = k.savedBoard; this.file = k.file; this.docs = k.docs; this.files.project = k.project; this.files.known(k.own); this.snaps = new Map(k.snaps); this.importMemo(k.memo); this.lastQuestions = k.questions
+    this.lastAssumptions = k.assumptions ?? []; this.builtAnswers = k.builtAnswers ?? new Map(); this.builtUnseen = k.builtUnseen ?? []; this.rounds = k.rounds ?? 0
+    this.lastScore = k.score == null ? undefined : { board: k.board, score: k.score }; this.readyBoard = k.ready ? k.board : null
+    this.plan = k.plan; this.planFor = k.planFor; this.built = k.built; this.planDropped = k.planDropped; this.builtDropped = k.builtDropped
+  }
   private idx?: { dir: string; sym: Searchable<SymEntry>; fp: Searchable<FpEntry> }
 
   // ---------- Bibliothek ----------
-  private index() {
+  index() {
     // neu lesen, wenn inzwischen ein anderer Ordner gilt (in der App: „Bibliotheksordner wählen" während der Assistent läuft)
     const root = libraryDir()
     if (this.idx?.dir === root) return this.idx
@@ -200,7 +237,7 @@ export class Session {
     if (!e) throw new Error(`Symbol ${id} gibt es in der Bibliothek nicht. Mit search_library (kind "symbol") suchen; die Kennung hat die Form "Bibliothek:Name", z. B. "Device:R".${grundNote()}`)
     return e
   }
-  private loadSymbol(id: string): LibSymbol {
+  loadSymbol(id: string): LibSymbol {
     const read = (e: SymEntry) => parseKicadSymbols(readFileSync(join(libraryDir(), symPath(e)), 'utf8')).find(s => s.name === e.name)
     const e = this.symEntry(id)
     let s = read(e)
@@ -208,7 +245,7 @@ export class Session {
     if (s.extends) { const p = read(this.symEntry(e.lib + ':' + s.extends)); if (p) s = mergeExtends(s, p) }
     return s
   }
-  private loadFootprint(id: string): Footprint | null {
+  loadFootprint(id: string): Footprint | null {
     // Bauformen aus der importierten Projektdatei (z. B. „EasyEDA:…") stehen am Schaltplan
     const own = this.board?.schematic?.footprints?.[id]; if (own) return own
     const [lib, name] = id.split(':')
@@ -236,11 +273,11 @@ export class Session {
   }
 
   // ---------- Projekt ----------
-  private need(): Board {
-    if (!this.board) throw new Error('Es ist kein Projekt geöffnet. Zuerst open_project oder new_project aufrufen.')
+  need(): Board {
+    if (!this.board) throw new Error('Es ist kein Projekt geöffnet. Zuerst open_project oder new_project aufrufen.' + (this.earlier?.hint() ?? ''))
     return this.board
   }
-  private sch(): Schematic { return this.need().schematic ?? emptySchematic() }
+  sch(): Schematic { return this.need().schematic ?? emptySchematic() }
   private setSch(s: Schematic) { this.board = { ...this.need(), schematic: s } }
   newProject(a: { name: string; width?: number; height?: number; layers?: number }) {
     const w = a.width ?? 80, h = a.height ?? 60
@@ -260,10 +297,10 @@ export class Session {
     const how = a.content ?? 'move'
     const r = setLayerCount(b, { n: a.count, remove: a.remove, dispose: how === 'move' ? 'move' : 'delete', planes: a.planes })
     if (!r.ok) throw new Error(r.why)
-    let nb = r.board, open = 0
-    if (how !== 'delete' && r.reroute.length) { const rr = routeAll(nb, { ...this.routing(nb), nets: r.reroute, passes: 2 }); nb = rr.board; open = rr.open }
+    let nb = r.board, open = 0, stopped = false
+    if (how !== 'delete' && r.reroute.length) { const t0 = Date.now(), rr = routeAll(nb, { ...this.routing(nb), nets: r.reroute, passes: 2, shouldStop: () => this.stopRouting(t0) }); nb = rr.board; open = rr.open; stopped = !!rr.stopped }
     this.board = nb
-    return { layers: nb.copperLayers, moved: r.moved, deleted: r.deleted, vias_removed: r.viasRemoved, rerouted_nets: how !== 'delete' ? r.reroute.map(n => nb.nets[n]) : [], open_after_reroute: open, nets_left_open: how === 'delete' ? r.reroute.map(n => nb.nets[n]) : [], price_5_boards_usd: plan.price.after, planes: (nb.pours ?? []).filter(p => /^In\d/.test(p.layer)).map(p => `${p.layer}: ${nb.nets[p.net]}`) }
+    return { layers: nb.copperLayers, moved: r.moved, deleted: r.deleted, vias_removed: r.viasRemoved, rerouted_nets: how !== 'delete' ? r.reroute.map(n => nb.nets[n]) : [], open_after_reroute: open, note: stopped && open ? 'Die Zeit für diesen Aufruf war um, bevor alles neu verlegt war. route_all verlegt den Rest.' : undefined, nets_left_open: how === 'delete' ? r.reroute.map(n => nb.nets[n]) : [], price_5_boards_usd: plan.price.after, planes: (nb.pours ?? []).filter(p => /^In\d/.test(p.layer)).map(p => `${p.layer}: ${nb.nets[p.net]}`) }
   }
   /** Flächen auf freien Innenlagen anlegen (z. B. nach sync_to_board) */
   addInnerPlanes(a: { planes?: { layer: string; net: string }[] }) {
@@ -287,6 +324,8 @@ export class Session {
   }
   /** Datei öffnen. path "demo" = mitgelieferte Beispielplatine; board = welche, wenn die Datei mehrere enthält. */
   openProject(a: { path: string; board?: string }) {
+    const old = this.earlier && /^letzte(?:\s*(\d))?$/i.exec(a.path.trim())
+    if (old) { const note = this.earlier!.open(old[1] ?? '1'); return { restored: note, ...this.summary() } }
     const demo = /^demo$/i.test(a.path.trim())
     const p = demo ? resourcePath('demo') : this.files.read(a.path, 'board')
     if (!p) throw new Error('Die Beispielplatine ist hier nicht dabei.')
@@ -307,7 +346,7 @@ export class Session {
     if (!/\.boardlab$/i.test(p)) p = join(dirname(p), boardName(basename(p))) + '.boardlab' // Originaldateien werden nie überschrieben
     p = this.files.target(p, ['.boardlab'], a.overwrite)
     this.files.write(p, saveProject(b)); this.file = p; this.savedBoard = b; if (!this.files.project) this.files.project = dirname(p)
-    return { saved: p, hint: 'In BoardLab über „Öffnen…" laden (oder Doppelklick auf die Datei).' }
+    return { saved: p, ...openNote(p), hint: 'In BoardLab über „Öffnen…" laden (oder Doppelklick auf die Datei).' }
   }
   summary() {
     const b = this.need(), s = this.sch(), lay = checkLayout(b, 'rules'), nl = buildNetlist(s)
@@ -320,7 +359,7 @@ export class Session {
   }
 
   // ---------- Platine ----------
-  private netName(n: number) { const b = this.need(); return n ? b.nets[n] || `Netz ${n}` : '' }
+  netName(n: number) { const b = this.need(); return n ? b.nets[n] || `Netz ${n}` : '' }
   private fpIndex(ref: string) {
     const i = this.need().footprints.findIndex(f => f.ref === ref)
     if (i < 0) throw new Error(`Bauteil ${ref} liegt nicht auf der Platine. Vorhandene Bezeichner liefert list_components.`)
@@ -368,12 +407,13 @@ export class Session {
       problems_total: c.clashes.length
     }
   }
-  private commit(b: Board) { this.board = b.pours?.length && b !== this.board ? refillZones(b).board : b }
+  commit(b: Board) { this.board = b.pours?.length && b !== this.board ? refillZones(b).board : b }
   /** Bauteil setzen: absolut (x, y), relativ (dx, dy) oder nur drehen – fehlende Angaben behalten die bisherige Lage. */
   moveComponent(a: { ref: string; x?: number; y?: number; dx?: number; dy?: number; rotation?: number }) {
     const i = this.fpIndex(a.ref)
     let b = this.need()
     const f = b.footprints[i]
+    if (f.locked) throw new Error(`${a.ref} ist festgesetzt. Mit place_parts lock: false lösen.`)
     const to = { x: (a.x ?? f.at.x) + (a.dx ?? 0), y: (a.y ?? f.at.y) + (a.dy ?? 0) }
     if (to.x !== f.at.x || to.y !== f.at.y) b = moveFootprint(b, i, { x: to.x - f.at.x, y: to.y - f.at.y })
     if (a.rotation !== undefined) b = rotateFootprint(b, i, a.rotation - b.footprints[i].rot)
@@ -558,8 +598,10 @@ export class Session {
     const b = this.need(), circuit = a.brief === false ? '' : reviewBrief(b)
     // eine große Schaltung füllt als Text die ganze Antwort – dann nur auf ausdrücklichen Wunsch
     const big = a.brief === undefined && circuit.length > 20_000
+    const found = designReview(b), chips = chipTable(b, found)
     return {
-      findings: designReview(b).map(f => ({ severity: f.severity, rule: f.rule, title: f.title, detail: f.detail, source: f.source, parts: f.refs })),
+      ...(chips.length ? { chips: { summary: chipSummary(chips), rows: chips.slice(0, 40).map(r => `${r.ref} ${r.value}: ${r.pins} Anschlüsse, ${r.ok} in Ordnung, ${r.bad} Befund, ${r.unknown} nicht geprüft`) } } : {}),
+      findings: found.map(f => ({ severity: f.severity, rule: f.rule, title: f.title, detail: f.detail, source: f.source, parts: f.refs })),
       datasheets: datasheetParts(b).map(p => ({ ...p, hint: 'Datenblatt über die LCSC-Nummer' })),
       ...(a.brief === false ? {} : big ? { circuit_note: `Schaltung als Text ist ${Math.round(circuit.length / 1000)} 000 Zeichen lang und hier weggelassen; mit brief: true kommt sie mit.` } : { task: REVIEW_TASK, circuit })
     }
@@ -685,13 +727,13 @@ export class Session {
     this.board = setBoardRect(b, a.width, a.height)
     return this.summary().board
   }
-  private layer(l: string) {
+  layer(l: string) {
     const b = this.need(), map: Record<string, string> = { top: b.copperLayers[0], bottom: b.copperLayers[b.copperLayers.length - 1] }
     const r = map[l.toLowerCase()] ?? l
     if (!b.copperLayers.includes(r)) throw new Error(`Lage ${l} gibt es nicht. Möglich: top, bottom oder ${b.copperLayers.join(', ')}.`)
     return r
   }
-  private net(name: string) {
+  net(name: string) {
     const b = this.need(), k0 = b.nets.findIndex((n, k) => k > 0 && n.toUpperCase() === name.toUpperCase())
     // sonst ohne führendes '/': „SDA" findet das KiCad-Netz „/SDA"
     const i = k0 > 0 ? k0 : netIndexByName(b, name) || -1
@@ -707,18 +749,19 @@ export class Session {
     return { added_segments: a.points.length - 1, width: w, check: this.summary().layout_check }
   }
   /** Bahnen und Vias eines Netzes entfernen – alle, in einem Rechteck oder die eine an einem Punkt. Ohne das ließe sich eine falsche Bahn nicht mehr zurücknehmen. */
-  removeTracks(a: { net: string; layer?: string; area?: { x: number; y: number; width: number; height: number }; at?: { x: number; y: number }; vias?: boolean }) {
-    const b = this.need(), net = this.net(a.net), layer = a.layer ? this.layer(a.layer) : undefined
+  removeTracks(a: { net?: string; layer?: string; area?: { x: number; y: number; width: number; height: number }; at?: { x: number; y: number }; vias?: boolean }) {
+    if (a.net === undefined && !a.area) throw new Error('net angeben – ohne Netz nur zusammen mit area (alles ganz im Rechteck).')
+    const b = this.need(), net = a.net === undefined ? 0 : this.net(a.net), mine = (n: number) => a.net === undefined || n === net, layer = a.layer ? this.layer(a.layer) : undefined
     const dist = (t: Track, p: Vec2) => t.m ? Math.min(distToSegment(p, t.a, t.m), distToSegment(p, t.m, t.b)) : distToSegment(p, t.a, t.b)
     const inside = (p: Vec2) => !a.area || p.x >= a.area.x - 1e-6 && p.x <= a.area.x + a.area.width + 1e-6 && p.y >= a.area.y - 1e-6 && p.y <= a.area.y + a.area.height + 1e-6
-    let tracks = b.tracks.map((t, i) => ({ t, i })).filter(({ t }) => t.net === net && (!layer || t.layer === layer) && inside(t.a) && inside(t.b))
-    let vias = b.vias.map((v, i) => ({ v, i })).filter(({ v }) => v.net === net && a.vias !== false && !layer && inside(v.at))
+    let tracks = b.tracks.map((t, i) => ({ t, i })).filter(({ t }) => mine(t.net) && (!layer || t.layer === layer) && inside(t.a) && inside(t.b))
+    let vias = b.vias.map((v, i) => ({ v, i })).filter(({ v }) => mine(v.net) && a.vias !== false && !layer && inside(v.at))
     if (a.at) {
       const p = a.at, t = tracks.map(x => ({ ...x, d: dist(x.t, p) - x.t.w / 2 })).sort((x, y) => x.d - y.d)[0], v = vias.map(x => ({ ...x, d: Math.hypot(x.v.at.x - p.x, x.v.at.y - p.y) - x.v.d / 2 })).sort((x, y) => x.d - y.d)[0]
       const via = !!v && v.d <= 0.2 && (!t || v.d <= t.d)
       tracks = !via && t && t.d <= 0.2 ? [t] : []; vias = via ? [v] : []
     }
-    if (!tracks.length && !vias.length) throw new Error(`Dort liegt keine Bahn${a.vias === false || layer ? '' : ' und kein Via'} von ${this.netName(net)}. Mit area zählen nur Abschnitte, die ganz im Rechteck liegen.`)
+    if (!tracks.length && !vias.length) throw new Error(`Dort liegt keine Bahn${a.vias === false || layer ? '' : ' und kein Via'}${net ? ` von ${this.netName(net)}` : ''}. Mit area zählen nur Abschnitte, die ganz im Rechteck liegen.`)
     this.commit(removeItems(b, [...tracks.map(x => ({ k: 'track' as const, i: x.i })), ...vias.map(x => ({ k: 'via' as const, i: x.i }))]))
     return { removed_tracks: tracks.length, removed_vias: vias.length, segments: tracks.slice(0, 20).map(({ t }) => ({ layer: t.layer, from: { x: r2(t.a.x), y: r2(t.a.y) }, to: { x: r2(t.b.x), y: r2(t.b.y) }, width: r2(t.w) })), check: this.summary().layout_check }
   }
@@ -792,7 +835,7 @@ export class Session {
     const y = this.sch().symbols.find(q => q.ref === ref)!, there = a.ref ? this.need().footprints.find(f => f.ref === ref) : undefined
     return {
       ...(there ? { warning: `${ref} (${there.value || there.lib}) liegt schon auf der Platine und wird mit diesem Schaltplan-Bauteil gleichgesetzt: sync_to_board hängt seine Pads an die Netze des Schaltplans. Soll es ein neues Bauteil sein, ref weglassen.` } : {}),
-      ref, value: y.value, footprint: y.footprint || null, ...(y.footprint ? {} : { note: 'Noch kein Footprint – mit schematic_set_part zuweisen, sonst kann das Bauteil nicht auf die Platine.' }),
+      ref, value: y.value, footprint: y.footprint || null, ...(y.footprint ? {} : { note: 'Noch kein Footprint – mit schematic_apply (parts) zuweisen, sonst kann das Bauteil nicht auf die Platine.' }),
       pins: [...def.pins].sort((p, q) => natural(p.num, q.num)).map(p => ({ number: p.num, name: p.name === '~' ? '' : p.name, type: p.type }))
     }
   }
@@ -819,9 +862,16 @@ export class Session {
     s.symbols.forEach((y, i) => { if (isPowerDef(s.defs[y.def]) && pts.some(p => eq(p, y.at))) picks.push({ k: 'sym', i }) })
     return picks
   }
+  /** Ende der Stichleitung an einem Pin: so lang, dass sie nichts Fremdes berührt – bei zwei Pins, die sich gegenüberliegen, träfen sich sonst beide Enden, und die Netze wären verbunden. */
+  private stubEnd(at: Vec2, dir: Vec2): Vec2 {
+    const s = this.sch(), on = (p: Vec2, a: Vec2, b: Vec2) => distToSegment(p, a, b) < 0.03, eq = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y) < 0.03
+    const pts = [...s.symbols.flatMap(y => symbolPins(s, y).map(q => q.at)), ...s.labels.map(l => l.at), ...s.wires.flatMap(w => [w.a, w.b])].filter(p => !eq(p, at))
+    const ends = [2.54, 1.27, 3.81, 5.08, 0.635].map(l => ({ x: r2(at.x + dir.x * l), y: r2(at.y + dir.y * l) }))
+    return ends.find(e => !pts.some(p => on(p, at, e)) && !s.wires.some(w => !eq(w.a, at) && !eq(w.b, at) && on(e, w.a, w.b))) ?? ends[0]
+  }
   schematicConnect(a: { net?: string; pins: string[] }) {
     if (!a.pins.length) throw new Error('Mindestens ein Pin ist nötig.')
-    const pins = a.pins.map(p => this.pin(p))
+    const pins = a.pins.map(p => this.pin(p)).filter((p, i, l) => l.findIndex(q => q.ref === p.ref && q.at.x === p.at.x && q.at.y === p.at.y) === i) // gestapelte Pins: ein Anschluss genügt
     const before = buildNetlist(this.sch())
     const existing = [...new Set(pins.map(p => before.pinNet.get(p.ref + ':' + p.num)).filter(Boolean))] as string[]
     const name = (a.net ?? existing.find(n => !n.startsWith('Net-(')) ?? `N_${pins[0].ref}_${pins[0].num}`).trim()
@@ -830,8 +880,8 @@ export class Session {
     for (const p of pins) {
       const cur = before.pinNet.get(p.ref + ':' + p.num)
       if (cur && cur.toUpperCase() === name.toUpperCase()) { skipped.push(`${p.ref}.${p.num} (schon an ${name})`); continue }
-      if (cur && !cur.startsWith('Net-(')) throw new Error(`${p.ref}.${p.num} hängt schon am Netz ${cur}. Erst mit schematic_disconnect lösen – oder ist wirklich gemeint, ${cur} und ${name} zu verbinden? Dann denselben Netznamen verwenden.`)
-      const end = { x: r2(p.at.x + p.dir.x * 2.54), y: r2(p.at.y + p.dir.y * 2.54) }
+      if (cur && !cur.startsWith('Net-(')) throw new Error(`${p.ref}.${p.num} hängt schon am Netz ${cur}. Erst über schematic_apply disconnect lösen – oder ist wirklich gemeint, ${cur} und ${name} zu verbinden? Dann denselben Netznamen verwenden.`)
+      const end = this.stubEnd(p.at, p.dir)
       let s = addWires(this.sch(), [p.at, end])
       if (POWER_NET.test(name)) {
         // Symbol so drehen, dass es vom Pin weg zeigt (Masse zeigt von Haus aus nach unten, Versorgung nach oben)
@@ -996,14 +1046,14 @@ export class Session {
   }
   syncToBoard() {
     const b = this.need(), nl = buildNetlist(this.sch())
-    if (!nl.parts.length) throw new Error('Der Schaltplan ist leer – erst mit schematic_add_part Bauteile anlegen.')
+    if (!nl.parts.length) throw new Error('Der Schaltplan ist leer – erst mit schematic_apply Bauteile anlegen.')
     const fps = new Map<string, Footprint>()
     for (const p of nl.parts) if (p.footprint && !fps.has(p.footprint) && !b.footprints.some(f => f.ref === p.ref)) { const f = this.loadFootprint(p.footprint); if (f) fps.set(p.footprint, f) }
     const r = syncToBoard(b, nl, fps)
     this.commit(r.board)
     return {
       placed: r.placed, pads_changed: r.padsChanged, missing_footprint: r.missing, pins_without_pad: r.noPad, only_on_board: r.extra.length, different_footprint_on_board: r.otherFootprint,
-      ...(r.placed.length ? { note: 'Neue Bauteile liegen rechts neben der Platine (outside_board). Mit move_component an ihren Platz setzen.' } : {}),
+      ...(r.placed.length ? { note: 'Neue Bauteile liegen rechts neben der Platine (outside_board). Mit place_parts oder auto_place an ihren Platz setzen.' } : {}),
       check: this.summary().layout_check
     }
   }
@@ -1093,18 +1143,18 @@ export class Session {
     const b = this.need()
     const ids = a.nets?.map(n => this.net(n))
     const outside = b.footprints.filter(f => f.ref && (f.at.x < b.bbox.minX || f.at.x > b.bbox.maxX || f.at.y < b.bbox.minY || f.at.y > b.bbox.maxY)).map(f => f.ref)
-    if (outside.length) throw new Error(`Diese Bauteile liegen noch neben der Platine: ${outside.slice(0, 20).join(', ')}. Erst mit move_component setzen, dann verlegen.`)
+    if (outside.length) throw new Error(`Diese Bauteile liegen noch neben der Platine: ${outside.slice(0, 20).join(', ')}. Erst mit place_parts setzen, dann verlegen.`)
     const before = checkLayout(b).airwires.length
     const t0 = Date.now()
     const r = routeAll(b, {
-      ...this.routing(b), nets: ids, passes: a.passes ?? 3, shouldStop: () => Date.now() - t0 > ROUTE_MS,
+      ...this.routing(b), nets: ids, passes: a.passes ?? 3, shouldStop: () => this.stopRouting(t0),
       onProgress: p => this.step?.(`Durchgang ${p.pass} von ${p.passes}, ${p.step}${p.open >= 0 ? `, noch ${p.open} offen` : ''}`),
       onBoard: x => this.onBoard?.(x)
     })
     this.commit(r.board)
     if (this.refinish) this.finish()
     const left = checkLayout(this.need()).airwires
-    return { open_before: before, open_after: left.length, passes: r.passes, pads_connected_to_planes: r.fanout, seconds: r2(r.ms / 1000), still_open: [...new Set(left.map(w => this.netName(w.net)))].slice(0, 30), ...(r.stopped && left.length ? { note: 'Nach 50 s angehalten, der beste Stand ist übernommen. Nochmal aufrufen verlegt die offenen Verbindungen weiter.' } : {}) }
+    return { open_before: before, open_after: left.length, passes: r.passes, pads_connected_to_planes: r.fanout, seconds: r2(r.ms / 1000), still_open: [...new Set(left.map(w => this.netName(w.net)))].slice(0, 30), ...(r.stopped && left.length ? { note: 'Nach ' + Math.round(r.ms / 1000) + ' s angehalten, der beste Stand ist übernommen. Nochmal aufrufen verlegt die offenen Verbindungen weiter.' } : {}) }
   }
   /** Fertigstellen steht aus: auto_place hat Texte, Prüfpunkte und Passermarken entfernt, nach dem Verlegen kommen sie wieder */
   private refinish = false
@@ -1117,7 +1167,7 @@ export class Session {
     return r.report
   }
   /** Breiten und Vias zum Verlegen aus Regeln, Netzklassen und Strömen der Platine */
-  private routing(b: Board) {
+  routing(b: Board) {
     const nr = netRules(b), rules = rulesOf(b)
     const cur = netCurrents(b), planeNets = new Set((b.pours ?? []).map(p => p.net))
     const via = { d: Math.max(rules.viaDia, rules.viaStd?.d ?? 0), drill: Math.max(rules.viaDrill, rules.viaStd?.drill ?? 0) }
@@ -1506,13 +1556,14 @@ export class Session {
     let routed = a.route === false ? null : this.routeAll({})
     // bleibt etwas offen: einmal mit mehr Abstand neu platzieren und verlegen, das bessere Ergebnis behalten –
     // eine einfache Platine soll nicht mit einer offenen Verbindung abgeliefert werden
-    if (routed && routed.open_after > 0) {
+    // (nur, wenn dafür noch Zeit ist: Ein Aufruf, der zu lange dauert, gilt bei Claude als gescheitert)
+    if (routed && routed.open_after > 0 && !(this.deadline && Date.now() > this.deadline - 8000)) {
       const keep = { board: this.board, placed, routed }
       try {
         const p2 = this.autoPlace({ gap: 2.5 })
         const r2 = this.routeAll({})
         if (r2.open_after < routed.open_after) { placed = p2; routed = r2 } else this.board = keep.board
-      } catch { this.board = keep.board }
+      } catch (e) { if (e instanceof Cancelled) throw e; this.board = keep.board }
     }
     const done = routed && a.finish !== false ? this.finish() : null
     // Leistungsteil nach dem Verlegen noch einmal messen: Masseflächen und Leiterbahnen stehen erst jetzt
@@ -1567,6 +1618,8 @@ export class Session {
    */
   autoPlace(a: { gap?: number; margin?: number; fit?: boolean; seed?: number; aspect?: number; keep_routes?: boolean; power?: boolean; power_edge?: string }) {
     let b = this.need()
+    const fest = b.footprints.filter(f => f.locked).map(f => f.ref)
+    if (fest.length) throw new Error(`auto_place würde festgesetzte Teile verschieben: ${fest.join(', ')}. Entweder mit place_parts von Hand weiter, oder sie lösen (place_parts items [{refs: ${JSON.stringify(fest)}, lock: false}]).`)
     if (!a.keep_routes && (b.tracks.length || b.vias.length)) b = { ...b, tracks: [], vias: [], edited: true }
     if (hasFinish(b)) { this.refinish = true; b = stripFinish(b) }
     const hadFirm = !!b.pours?.some(p => p.firm)
@@ -1607,6 +1660,8 @@ export class Session {
   }
   /** Schlussprüfung vor der Bestellung */
   releaseCheck(a: { qty?: number }) { const r = this.release(a.qty); this.readyBoard = r.verdict === 'bestellfertig' ? this.board : null; return releaseView(r) }
+  /** Belastungsprobe: Kurzschluss, Eingangsspannung, volle Last … */
+  stressTest(a: { ambient_c?: number }) { return stressView(stressTest(this.need(), { ambient: a.ambient_c })) }
   /** Bild mit nummerierten Schwachstellen, je Punkt die Aufrufe, die ihn beheben */
   critiqueBoard(a: { limit?: number; layer?: string; size?: number }): Shot {
     const b = this.need(), { items, info } = critiqueView(b, this.release(), a.limit), pic = this.viewBoard({ layer: a.layer, size: a.size, marks: items.map(x => ({ at: x.at, label: String(x.nr) })) })
@@ -1641,7 +1696,10 @@ export class Session {
     const accepted = [waiverMarkdown(b), b.checks?.length ? checksMarkdown(b.checks, runSimChecks(b, b.checks).results) : ''].filter(Boolean).join('\n')
     // Annahmen und nicht Umgesetztes aus dem Entwurf: Wer bestellt, soll sie noch einmal sehen
     const d = b.design, note = d && (d.assumptions.length || d.open.length) ? [`## Auftrag\n${d.wish}`, ...(d.assumptions.length ? ['### Annahmen\n' + d.assumptions.map(x => '- ' + x).join('\n')] : []), ...(d.open.length ? ['### Nicht umgesetzt\n' + d.open.map(x => '- ' + x).join('\n')] : [])].join('\n\n') : ''
-    if (a.report || accepted || note) this.files.write(md, [a.report ?? '', note, accepted].filter(Boolean).join('\n\n'))
+    // Belastungsprobe und Chip-Tabelle gehören zu jedem Bericht; fällt eine aus, steht das dort
+    const part = (title: string, f: () => string) => { try { return f() } catch { return `## ${title}\n\nNicht geprüft: Die Rechnung ist ausgefallen.` } }
+    const proof = [part('Belastungsprobe', () => stressMarkdown(stressTest(b))), part('Chip für Chip', () => chipMarkdown(chipTable(b, designReview(b))))].join('\n')
+    this.files.write(md, [a.report ?? '', note, proof, accepted].filter(Boolean).join('\n\n'))
     if (accepted) this.files.write(free, accepted)
     // Dateien, die sich schreiben ließen, sind noch keine bestellbare Platine: Das Urteil steht als Erstes in der Antwort
     const rel = this.release(a.qty), stop = pkg.order.items.filter(i => i.level === 'stop'), rest = pkg.order.items.filter(i => i.level !== 'stop' && i.level !== 'ok')

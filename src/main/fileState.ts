@@ -1,0 +1,29 @@
+// Merkt sich, wie eine Projektdatei beim Öffnen und nach jedem eigenen Speichern aussah. Steht vor dem nächsten Speichern etwas
+// anderes darin, hat jemand dazwischen geschrieben – meist Claude, das an derselben Datei arbeitet –, und Strg+S darf das nicht still
+// ersetzen. Reines Node ohne Electron, damit es sich testen lässt (tests/fileState.ts).
+import { createHash } from 'node:crypto'
+import { readFile, stat } from 'node:fs/promises'
+import { fileKey } from './userFiles'
+
+interface Known { mtime: number; size: number; hash: string }
+const hashOf = (d: string | Uint8Array) => createHash('sha1').update(d).digest('hex')
+
+export class FileStates {
+  private known = new Map<string, Known>()
+  /** Vor dem Lesen aufrufen und das Ergebnis danach mit dem Inhalt an set geben: Eine Änderung während des Lesens fällt so auf */
+  async before(path: string) { const s = await stat(path).catch(() => null); return s ? { mtime: s.mtimeMs, size: s.size } : null }
+  set(path: string, at: { mtime: number; size: number } | null, data: string | Uint8Array) { if (at) this.known.set(fileKey(path), { ...at, hash: hashOf(data) }); else this.known.delete(fileKey(path)) }
+  /** Nach dem eigenen Schreiben */
+  async wrote(path: string, data: string | Uint8Array) { this.set(path, await this.before(path), data) }
+  /**
+   * Hat jemand anderes die Datei seitdem geändert? Rückgabe: wann, sonst null. Zeit und Größe allein genügen nicht: Netzlaufwerke
+   * runden Zeiten, und Abgleichprogramme fassen Dateien an, ohne sie zu ändern – dann entscheidet der Inhalt.
+   */
+  async changed(path: string): Promise<Date | null> {
+    const k = this.known.get(fileKey(path)), s = await stat(path).catch(() => null)
+    // unbekannt oder gelöscht: Es gibt nichts, was verloren gehen könnte bzw. womit sich vergleichen ließe
+    if (!k || !s || (s.mtimeMs === k.mtime && s.size === k.size)) return null
+    if (s.size === k.size) { const d = await readFile(path).catch(() => null); if (d && hashOf(d) === k.hash) { this.known.set(fileKey(path), { ...k, mtime: s.mtimeMs }); return null } }
+    return new Date(s.mtimeMs)
+  }
+}

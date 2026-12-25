@@ -24,7 +24,7 @@ const say = (text: string) => ({ content: [{ type: 'text' as const, text }] })
 const NOT_ANSWERED = 'Der Nutzer hat das Formular nicht ausgefüllt. Das ist keine Zustimmung: nichts bauen, im Chat nachfragen, was er möchte.'
 
 /** ask_user für Programme mit Formular; anfangs abgeschaltet, eingeschaltet nach der Anmeldung des Programms */
-export function registerFormAsk(server: McpServer, s: Session, form: FormAsk): string {
+export function registerFormAsk(server: McpServer, s: Session, form: FormAsk, done: () => void = () => undefined): string {
   const tool = server.registerTool('ask_user', {
     description: 'Dem Nutzer ein Formular zeigen und auf die Antwort warten. Ohne Angaben: alle offenen Fragen aus plan_design, sonst die Annahmen zur Freigabe – BoardLab übernimmt die Antworten selbst. Mit question und options: eine eigene Frage. Abbruch ist keine Zustimmung.',
     inputSchema: { question: z.string().max(600).optional(), options: z.array(z.string()).max(12).optional().describe('Antwortvorschläge') }, annotations: { readOnlyHint: true, openWorldHint: false }
@@ -52,7 +52,7 @@ export function registerFormAsk(server: McpServer, s: Session, form: FormAsk): s
         return say(`Noch nicht freigegeben. Der Nutzer möchte etwas ändern: ${r.eigen?.trim() || '(ohne Angabe – im Chat nachfragen)'}. Änderung mit plan_design über answers übernehmen, dann die Annahmen erneut zeigen.`)
       }
       return { isError: true, ...say('Keine offenen Fragen. Für eine eigene Frage question angeben.') }
-    } catch (e) { return { isError: true, ...say(`Das Formular ließ sich nicht zeigen (${(e as Error).message.slice(0, 200)}). Die Frage im Chat stellen und auf die Antwort warten.`) } }
+    } catch (e) { return { isError: true, ...say(`Das Formular ließ sich nicht zeigen (${(e as Error).message.slice(0, 200)}). Die Frage im Chat stellen und auf die Antwort warten.`) } } finally { done() }
   })
   tool.disable()
   const before = server.server.oninitialized

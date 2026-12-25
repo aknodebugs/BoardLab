@@ -1,0 +1,3 @@
+# Laufzeit von Visual C++ einbinden: Auf dem Rechner des Nutzers ist sie nicht unbedingt da
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

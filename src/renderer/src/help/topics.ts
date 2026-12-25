@@ -105,13 +105,13 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Auf dem Startbildschirm oder über **Strg+K** → „Mit Claude verbinden …" öffnen. Es genügt dein Claude-Abo. Node oder andere Zusatzprogramme brauchst du nicht.' },
       { h: 'So geht es' },
       { steps: ['Bei der **Claude-Desktop-App** (oder bei **Claude Code**) auf **Verbinden** klicken. Vorher steht da, was genau geändert wird.', 'Claude ganz beenden – Rechtsklick auf das Symbol neben der Uhr, **Beenden** – und neu starten.', 'In Claude schreiben: „Öffne in BoardLab die Beispielplatine demo und prüfe sie."'] },
-      { list: ['BoardLab ändert nur den Eintrag „boardlab". Die alte Datei der Desktop-App wird vorher mit Datum daneben gesichert; ist sie beschädigt, ändert BoardLab nichts und nennt die Stelle.', '**Verbindung prüfen** startet genau den eingetragenen Befehl und nennt die Zahl der Werkzeuge.', '**Trennen** entfernt nur den Eintrag von BoardLab.', 'Ein vorhandener anderer Eintrag „boardlab" wird angezeigt und nur nach einem Klick ersetzt.', 'Nach einem Update von BoardLab Claude neu starten.', 'Speichern darf Claude im Ordner der geöffneten Platine und in „Dokumente\\BoardLab". Weitere Ordner gibst du im Dialog frei.'] },
+      { list: ['BoardLab ändert nur den Eintrag „boardlab". Die alte Datei der Desktop-App wird vorher mit Datum daneben gesichert; ist sie beschädigt, ändert BoardLab nichts und nennt die Stelle.', '**Verbindung prüfen** startet genau den eingetragenen Befehl und nennt die Zahl der Werkzeuge.', '**Trennen** entfernt nur den Eintrag von BoardLab.', 'Ein vorhandener anderer Eintrag „boardlab" wird angezeigt und nur nach einem Klick ersetzt.', '**Verbindung haltbar machen**: Ein Update beendet alle Teile von BoardLab, auch den, mit dem Claude arbeitet. Ein kleines Hilfsprogramm in deinem Benutzerordner hält die Verbindung und öffnet das Projekt danach wieder. Neue Verbindungen haben es von Anfang an; bei älteren fragt BoardLab einmal. Lässt Windows das Hilfsprogramm nicht zu, sagt BoardLab das – dann nach jedem Update Claude neu starten.', 'Was Claude ändert, wird nach jedem Schritt gesichert. Nach einem Absturz geht es dort weiter; aus einem beendeten Gespräch holt Claude den Stand auf Wunsch zurück („öffne den letzten nicht gespeicherten Stand"). Aufgehoben wird er 14 Tage.', 'Speichern darf Claude im Ordner der geöffneten Platine und in „Dokumente\\BoardLab". Weitere Ordner gibst du im Dialog frei.'] },
       { h: 'Was Claude damit kann' },
-      { list: ['Platinen in allen Formaten öffnen, die BoardLab liest, und sie als Bild ansehen: Lagen, Bezeichner, offene Verbindungen, mit Maßstab.', 'Prüfen, rechnen, simulieren, verlegen und Fertigungsdaten schreiben.', 'Deine Originaldateien bleiben unverändert. Änderungen landen erst beim Speichern in einer `.boardlab`-Datei. Hast du diese inzwischen in BoardLab gespeichert, überschreibt Claude sie nicht ungefragt.', 'PDF-Datenblätter liest Claude nur aus freigegebenen Ordnern.', 'Netzwerkpfade der Form `\\\\Rechner\\Freigabe` öffnet es nicht. Als Laufwerk verbundene Ordner gehen.'] },
+      { list: ['Platinen in allen Formaten öffnen, die BoardLab liest, und sie als Bild ansehen: Lagen, Bezeichner, offene Verbindungen, mit Maßstab.', 'Prüfen, rechnen, simulieren, verlegen und Fertigungsdaten schreiben.', 'Deine Originaldateien bleiben unverändert. Änderungen landen erst beim Speichern in einer `.boardlab`-Datei. Hast du diese inzwischen in BoardLab gespeichert, überschreibt Claude sie nicht ungefragt. Umgekehrt fragt **Strg+S**, wenn Claude die offene Datei inzwischen gespeichert hat: als Kopie speichern, neu laden oder überschreiben.', 'PDF-Datenblätter liest Claude nur aus freigegebenen Ordnern.', 'Netzwerkpfade der Form `\\\\Rechner\\Freigabe` öffnet es nicht. Als Laufwerk verbundene Ordner gehen.'] },
       { h: 'Zweiter Weg: Datei zum Doppelklicken' },
       { p: 'Die Datei `BoardLab-Claude-….mcpb` installiert die Claude-Desktop-App als Erweiterung, auch auf einem Rechner ohne BoardLab. Auf einem Rechner nur einen der beiden Wege benutzen, sonst erscheinen alle Werkzeuge doppelt.' },
       { h: 'Live zusehen' },
-      { list: ['Ist BoardLab offen, während Claude arbeitet, zeigt das Fenster jeden Stand mit: Schaltplan, Bauteile, Leiterbahnen. Oben steht, was Claude gerade tut.', 'Ist noch kein Projekt offen, beginnt das von selbst. Sonst erscheint ein Hinweis mit **Live ansehen**; dein offenes Projekt bleibt, bis du klickst.', 'Änderst du selbst etwas oder klickst auf **Nicht mehr folgen**, gehört der gezeigte Stand dir. Claude arbeitet an seiner Kopie weiter und übernimmt deine Änderung nicht.', 'Claude und BoardLab brauchen dafür beide die neue Fassung. Nach einem Update Claude neu starten.'] },
+      { list: ['Ist BoardLab offen, während Claude arbeitet, zeigt das Fenster jeden Stand mit: Schaltplan, Bauteile, Leiterbahnen. Oben steht, was Claude gerade tut.', 'Ist noch kein Projekt offen, beginnt das von selbst. Sonst erscheint ein Hinweis mit **Live ansehen**; dein offenes Projekt bleibt, bis du klickst.', '**Hinweis an Claude** oben eintippen: Claude liest ihn vor dem nächsten Schritt. Was du in Layout oder Schaltplan ausgewählt hast, geht mit.', '**Pause** lässt den laufenden Schritt zu Ende gehen und hält den nächsten an. **Anhalten** bricht sofort ab; die Platine steht dann wie vor diesem Schritt. Mit **Fortsetzen** geht es weiter.', 'Änderst du selbst etwas oder klickst auf **Nicht mehr folgen**, gehört der gezeigte Stand dir. Claude arbeitet an seiner Kopie weiter und übernimmt deine Änderung nicht.', 'Claude und BoardLab brauchen dafür beide die neue Fassung. Nach einem Update Claude neu starten.'] },
       { tip: 'Claude arbeitet über diese Verbindung an einer eigenen Kopie, das Fenster sieht nur zu. Soll Claude direkt an deinem offenen Projekt arbeiten, nimm den Assistenten in BoardLab.' },
       { warn: 'Gerechnet wird auf deinem Rechner. Was Claude von einer Platine liest, wird aber wie jede Nachricht im Gespräch an Claude übertragen.' }
     ],
@@ -1172,6 +1172,27 @@ export const TOPICS: HelpTopic[] = [
       { warn: 'Die Anteile an der Reserve sind Richtwerte, keine Normwerte. Die Leitungsdaten für das Einstecken sind Annahmen und stehen im Befund.' }
     ],
     see: ['checks', 'check-open', 'check-esp32', 'check-physics', 'pin-names']
+  },
+  {
+    id: 'stress-test', title: 'Belastungsprobe: hält die Platine an ihren Grenzen?', group: 'Prüfen und Simulieren',
+    summary: 'Rechnet Fehlerfälle und volle Last durch. Je Probe steht da: hält, hält nicht oder nicht geprüft.',
+    body: [
+      { p: 'Die Probe startet im Schritt **Prüfung** auf Knopfdruck. Sie ist eine Rechnung, keine Messung.' },
+      { list: ['**Kurzschluss**: was den Strom an jeder Schiene begrenzt und ob die Bahnen ihn bis dahin tragen', '**Eingang**: Plus und Minus vertauscht, Spannungsstoß, höchste und niedrigste Eingangsspannung', '**Alles gleichzeitig an**: Strom je Schiene, Stecker und Bahn, Temperatur der Bauteile bei 40 °C Umgebung', '**Last blockiert**, **Einschalten** und **analoge Wege**'] },
+      { p: 'Bei **nicht geprüft** fehlt eine Angabe, zum Beispiel der Strom an einem Stecker oder der Kurzschlussstrom des Netzteils. Die Probe nennt sie. Ströme trägst du im Layout je Netz ein.' },
+      { p: 'Hält etwas im normalen Betrieb nicht, steht es auch im Gesamturteil als offener Punkt. Bei Fehlerfällen entscheidest du, ob du sie hinnimmst.' }
+    ],
+    see: ['checks', 'check-open', 'chip-review', 'flow']
+  },
+  {
+    id: 'chip-review', title: 'Chip für Chip: jeder Anschluss einzeln geprüft', group: 'Prüfen und Simulieren',
+    summary: 'Tabelle aller Bausteine mit der Zahl der Anschlüsse, die in Ordnung, auffällig oder nicht geprüft sind.',
+    body: [
+      { p: 'Ein Klick auf den Baustein zeigt jeden Anschluss mit Netz und Ergebnis.' },
+      { list: ['Spannung an der USB-Buchse, solange kein Kabel steckt', 'offene Eingänge von Logik, Verstärkern und Gate-Treibern', 'Freigabe- und Schlafeingänge, Rückkopplung der Regler, Kondensatoren an Hilfsspannungen', 'I²C-Pull-ups an verschiedenen Schienen, 5-V-Ausgänge an 3,3-V-Bausteinen'] },
+      { p: '**In Ordnung** heißt, dass die Regel für diesen Anschluss erfüllt ist. Ohne Regel, Pinnamen oder Grenzwert bleibt er **nicht geprüft**.' }
+    ],
+    see: ['checks', 'check-open', 'stress-test', 'check-wiring', 'pin-names']
   },
   {
     id: 'check-dfm', title: 'Fertigung und Bestückung: was der Fertiger beanstanden würde', group: 'Prüfen und Simulieren',

@@ -4,6 +4,8 @@
 //   BOARDLAB_RESOURCES   Ordner mit grundbibliothek/ und demo.kicad_pcb (sonst neben der Datei gesucht)
 //   BOARDLAB_LIB         volle KiCad-Bauteilbibliothek
 //   BOARDLAB_LIVE_FILE   Anmeldung am BoardLab-Fenster zum Zusehen (src/net/liveView.ts); „aus" schaltet es ab
+//   BOARDLAB_SITZUNG     Kennung vom Vermittler (native/bruecke): Unter ihr geht die Arbeit nach einem Neustart weiter (sitzung.ts)
+//   BOARDLAB_HOME        anderer Ort für %USERPROFILE%\.boardlab (Tests)
 //   BOARDLAB_MCP_BEAT    Abstand der Fortschrittsmeldungen in ms (Standard 2500, für Tests)
 // Gerechnet wird in einem Arbeits-Thread: Der Haupt-Thread bleibt frei, meldet bei langen Rechnungen den Fortschritt,
 // beantwortet „ping" und übersteht einen Absturz des Werkzeugs (voller Speicher) mit einer Fehlermeldung statt mit dem Ende.
@@ -18,20 +20,41 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js'
 import { Files, rootsFrom } from './files'
 import { appVersion } from './resources'
-import { onPdf, Session } from './session'
+import { Cancelled, onPdf, Session } from './session'
+import { closeSession, keepAlive, sessionId, Sitzung, tidy } from './sitzung'
 import { INSTRUCTIONS, registerTools } from './tools'
 import { formAsk } from './askForm'
 import { registerPrompts } from './prompts'
+import { HOLD_MS, Zurufe } from './zuruf'
 import { saveProject } from '../core/edit/project'
 import type { Board } from '../core/model'
 import { liveFile, LiveSender, type LiveFrame } from '../net/liveView'
 
 type Msg = { id?: string | number; method?: string; params?: { name?: string; clientInfo?: { name?: string }; _meta?: { progressToken?: string | number } }; result?: unknown; error?: unknown }
 type FromWorker = { t: 'ready' } | { t: 'msg'; m: Msg } | { t: 'step'; text: string } | { t: 'board'; f: LiveFrame } | { t: 'saved'; file: string }
-type ToWorker = Msg | { t: 'show' }
+/** call = Werkzeugaufruf mit laufender Nummer: Über sie bricht der Haupt-Thread genau diesen ab */
+type ToWorker = Msg | { t: 'show' } | { t: 'call'; n: number; m: Msg }
+interface Job { roots: string[]; shared: Int32Array; id: string }
+
+/** So lange darf ein Aufruf insgesamt rechnen (ms). Claude-Programme brechen ab etwa 60 s ab, ein Rest bleibt für den letzten Schritt. */
+const CALL_MS = 45_000
+/** Antwortet eine abgebrochene Rechnung nicht in dieser Zeit (ms), wird der Arbeits-Thread beendet und aus der Sicherung neu gestartet */
+const GRACE_MS = 500
+// Gemeinsamer Speicher beider Threads – so kommt etwas auch mitten in einer Rechnung an:
+// [0] ein Fenster sieht zu · [1] Nummer des laufenden Aufrufs · ab [2] die Nummern der zuletzt abgebrochenen
+const WATCHED = 0, RUNS = 1, STOPS = 2, STOP_SLOTS = 62
+const newShared = () => new Int32Array(new SharedArrayBuffer(4 * (STOPS + STOP_SLOTS)))
+const stopped = (a: Int32Array, n: number) => { if (n) for (let i = 0; i < STOP_SLOTS; i++) if (Atomics.load(a, STOPS + i) === n) return true; return false }
+
+/** Werkzeugliste ohne Angaben, die nur den Standard wiederholen – sie steht in jedem Gespräch */
+function slim(m: Msg): Msg {
+  const tools = (m.result as { tools?: { inputSchema?: Record<string, unknown>; execution?: { taskSupport?: string } }[] } | undefined)?.tools
+  if (Array.isArray(tools)) for (const t of tools) { delete t.inputSchema?.$schema; if (t.execution?.taskSupport === 'forbidden') delete t.execution }
+  return m
+}
 
 /** Server über einer beliebigen Leitung: gibt die Funktion zurück, die ankommende Nachrichten annimmt */
-async function serve(roots: string[], post: (m: FromWorker) => void, watched: Int32Array): Promise<(m: ToWorker) => void> {
+async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void): Promise<(m: ToWorker) => void> {
   // Meldungen zu falschen Angaben auf Deutsch
   z.config(z.locales.de())
   // pdf.js lädt sonst eine zweite Datei nach, die es neben der gebündelten Datei nicht gibt
@@ -44,82 +67,192 @@ async function serve(roots: string[], post: (m: FromWorker) => void, watched: In
   // Mitschicken die Rechnung nicht bremst), nach jedem Werkzeug immer der letzte. Ohne Zuschauer kostet es nichts.
   let shown: Board | null = null, due = 0
   const show = (b: Board | null, now: boolean) => {
-    if (!b || b === shown || !Atomics.load(watched, 0)) return
+    if (!b || b === shown || !Atomics.load(shared, WATCHED)) return
     const t = Date.now()
     if (!now && t < due) return
     try { post({ t: 'board', f: { doc: session.docs, name: b.name, parts: b.footprints.length, text: saveProject(b) } }); shown = b } catch (e) { console.error('[BoardLab] Live-Ansicht:', e) }
     due = Date.now() + Math.max(300, 8 * (Date.now() - t))
   }
+  const kept = new Sitzung(session, id, appVersion())
+  session.earlier = kept
+  kept.resume()
   session.onBoard = b => show(b, false)
-  registerTools(server, session, { form: formAsk(server) })
+  /** Nummer zu jedem Aufruf, der noch nicht fertig ist */
+  const calls = new Map<string | number, number>()
+  registerTools(server, session, {
+    form: formAsk(server), formDone: () => kept.save('ask_user'),
+    feedback: true, news: () => kept.takeNews(),
+    guard: async <T>(name: string, rid: string | number | undefined, run: () => T): Promise<Awaited<T>> => {
+      const n = (rid !== undefined && calls.get(rid)) || 0, before = session.mark()
+      Atomics.store(shared, RUNS, n)
+      session.cancelled = () => stopped(shared, n); session.deadline = Date.now() + CALL_MS
+      try {
+        if (stopped(shared, n)) throw new Cancelled()
+        const out = await run()
+        // fertig geworden, aber nicht mehr gewollt: Der Stand bleibt, wie er war (Geschriebenes auf der Platte bleibt)
+        if (stopped(shared, n) && session.board !== before.board) throw new Cancelled()
+        return out
+      } catch (e) {
+        // ganz oder gar nicht: Nach Abbruch oder Fehler steht die Platine wie vor dem Aufruf
+        if (session.board !== before.board) session.reset(before)
+        throw e
+      } finally {
+        session.cancelled = undefined; session.deadline = 0
+        // vor der Antwort: Was Claude als erledigt gemeldet bekommt, übersteht jeden Absturz
+        kept.save(name)
+        if (rid !== undefined) calls.delete(rid)
+        Atomics.store(shared, RUNS, 0)
+      }
+    }
+  })
   registerPrompts(server, session)
   const transport: Transport = { start: async () => undefined, close: async () => undefined, send: async m => {
     if (!('method' in m)) { show(session.board, true); post({ t: 'saved', file: session.board && session.savedBoard === session.board ? session.file : '' }) }
-    post({ t: 'msg', m: m as Msg })
+    post({ t: 'msg', m: slim(m as Msg) })
   } }
   await server.connect(transport)
-  return m => { if ('t' in m) { shown = null; show(session.board, true) } else transport.onmessage?.(m as JSONRPCMessage) }
+  return m => {
+    if (!('t' in m)) transport.onmessage?.(m as JSONRPCMessage)
+    else if (m.t === 'call') { calls.set(m.m.id!, m.n); transport.onmessage?.(m.m as JSONRPCMessage) }
+    else { shown = null; show(session.board, true); post({ t: 'saved', file: session.board && session.savedBoard === session.board ? session.file : '' }) }
+  }
 }
 
 function main() {
-  const roots = rootsFrom(process.argv.slice(2))
-  /** laufende Werkzeugaufrufe */
-  const open = new Map<string | number, { name: string; token?: string | number; t0: number; n: number }>()
+  const roots = rootsFrom(process.argv.slice(2)), id = sessionId()
+  /** by: abgebrochen von Claude (keine Antwort mehr) oder vom Nutzer im Fenster; held: wartet auf „Fortsetzen" */
+  interface Call { name: string; token?: string | number; t0: number; beats: number; n: number; m: Msg; by?: 'claude' | 'nutzer'; held?: NodeJS.Timeout }
+  /** laufende und wartende Werkzeugaufrufe in der Reihenfolge, in der sie ausgeführt werden */
+  const open = new Map<string | number, Call>()
   const out = (m: object) => wire(JSON.stringify({ jsonrpc: '2.0', ...m }))
   const RESTART = 'boardlab-neustart'
-  let hello: Msg | null = null, step = '', deaths: number[] = [], ended = false
-  let send: (m: ToWorker) => void = () => undefined
-  /** 1, solange ein Fenster zusieht – gemeinsamer Speicher, damit es auch mitten in einer langen Rechnung ankommt */
-  const watched = new Int32Array(new SharedArrayBuffer(4))
-  const live = new LiveSender(liveFile(), on => { Atomics.store(watched, 0, on ? 1 : 0); if (on) send({ t: 'show' }) })
-  let runs = 0
+  let hello: Msg | null = null, step = '', deaths: number[] = [], ended = false, runs = 0, seq = 0
+  let send: (m: ToWorker) => void = () => undefined, kill: () => void = () => undefined
+  const shared = newShared(), job: Job = { roots, shared, id }
+  const live = new LiveSender(liveFile(), on => {
+    Atomics.store(shared, WATCHED, on ? 1 : 0)
+    if (on) send({ t: 'show' })
+    // Fenster zu: Niemand könnte mehr fortsetzen
+    else setHold('')
+  })
+  live.sid = id
+  const user = new Zurufe({ got: ids => live.got(ids) })
+  const busy = () => [...open.values()].some(c => !c.by && !c.held)
+
+  /** Antwort auf einen Werkzeugaufruf, mit dem Vermerk über Zurufe des Nutzers */
+  const answer = (m: Msg) => {
+    const r = m.result as { content?: object[] } | undefined, hint = user.hint()
+    if (hint && Array.isArray(r?.content)) r.content.push({ type: 'text', text: hint })
+    wire(JSON.stringify(m))
+  }
+  const fail = (rid: string | number, text: string) => answer({ jsonrpc: '2.0', id: rid, result: { isError: true, content: [{ type: 'text', text }] } } as Msg)
+  const done = () => { if (!busy()) step = ''; live.tell({ step, running: busy() }); if (ended && !open.size) quit() }
 
   const receive = (m: FromWorker) => {
     if (m.t === 'step') { step = m.text; live.tell({ step }); return }
     if (m.t === 'board') { live.board({ ...m.f, doc: runs * 1e6 + m.f.doc }); return }
     if (m.t === 'saved') { live.tell({ saved: m.file }); return }
     if (m.t !== 'msg' || m.m.id === RESTART) return
-    if (m.m.id !== undefined && !m.m.method && open.delete(m.m.id)) { step = ''; live.tell({ step, running: open.size > 0 }) }
-    wire(JSON.stringify(m.m))
-    if (ended && !open.size) process.exit(0)
+    const c = m.m.id !== undefined && !m.m.method ? open.get(m.m.id) : undefined
+    if (!c) { wire(JSON.stringify(m.m)); return }
+    open.delete(m.m.id!)
+    if (c.by === 'nutzer') fail(m.m.id!, stoppedText(c.name)); else if (!c.by) answer(m.m)
+    done()
   }
+  const stoppedText = (name: string) => `${name} wurde vom Nutzer im BoardLab-Fenster angehalten. Die Platine steht wie vor diesem Aufruf. Jetzt nichts weiter ändern: mit get_user_feedback (wait_s 40) auf seinen Hinweis warten oder ihn im Gespräch fragen.`
+
+  /** Aufruf abbrechen. Hört die Rechnung nicht gleich auf, endet der Arbeits-Thread; der neue öffnet den Stand davor. */
+  const cancel = (rid: string | number, by: 'claude' | 'nutzer') => {
+    const c = open.get(rid)
+    if (!c || c.by) return
+    if (c.held) { clearTimeout(c.held); open.delete(rid); if (by === 'nutzer') fail(rid, user.refusal(c.name)); done(); return }
+    c.by = by
+    Atomics.store(shared, STOPS + c.n % STOP_SLOTS, c.n)
+    live.tell({ running: busy(), step: '' })
+    const run = runs, t0 = Date.now(), timer = setInterval(() => {
+      if (run !== runs || !open.has(rid)) { clearInterval(timer); return }
+      // Wartet er noch hinter einem anderen Aufruf, beginnt er gar nicht erst
+      if (Atomics.load(shared, RUNS) === c.n && Date.now() - t0 >= GRACE_MS) { clearInterval(timer); kill() }
+    }, 50)
+  }
+  const forward = (c: Call) => { c.held = undefined; c.t0 = Date.now(); send({ t: 'call', n: c.n, m: c.m }) }
+  const setHold = (on: '' | 'pause' | 'stop') => {
+    if (on === user.hold) return
+    user.setHold(on); live.tell({ hold: on })
+    if (on === 'stop') { for (const rid of [...open.keys()]) cancel(rid, 'nutzer') }
+    if (!on) for (const c of [...open.values()]) if (c.held) { clearTimeout(c.held); forward(c) }
+    live.tell({ running: busy() })
+  }
+  live.order = m => { if (m.t === 'note') user.add(m.note); else setHold(m.on) }
+
   const start = (again: boolean) => {
     const wait: ToWorker[] = []
     runs++
-    let ready = false, over = false
+    let ready = false, over = false, planned = false
     send = m => { wait.push(m) }
     const go = (f: (m: ToWorker) => void) => { send = f; if (again && hello) { f({ ...hello, id: RESTART }); f({ jsonrpc: '2.0', method: 'notifications/initialized' } as Msg) } for (const m of wait.splice(0)) f(m) }
     /** ohne Arbeits-Thread: im Haupt-Thread, dann ohne Fortschrittsmeldung */
-    const here = (why: string) => { over = true; console.error('[BoardLab] kein Arbeits-Thread: ' + why); void serve(roots, receive, watched).then(go, e => { console.error(e); process.exit(1) }) }
+    const here = (why: string) => { over = true; kill = () => undefined; console.error('[BoardLab] kein Arbeits-Thread: ' + why); void serve(job, receive).then(go, e => { console.error(e); process.exit(1) }) }
     let w: Worker
     // Bündel als CommonJS kennt import.meta.url nicht – dann gilt die gestartete Datei
     let file = process.argv[1]; try { if (import.meta.url) file = fileURLToPath(import.meta.url) } catch { /* CommonJS */ }
-    try { w = new Worker(file, { workerData: { boardlabMcp: { roots, watched } }, stdout: true, name: 'boardlab-mcp' }) } catch (e) { here((e as Error).message); return }
+    try { w = new Worker(file, { workerData: { boardlabMcp: job }, stdout: true, name: 'boardlab-mcp' }) } catch (e) { here((e as Error).message); return }
+    kill = () => { planned = true; void w.terminate() }
     w.stdout.on('data', d => process.stderr.write(d))
-    w.on('message', (m: FromWorker) => { if (m.t === 'ready') { ready = true; go(x => w.postMessage(x)) } else receive(m) })
+    w.on('message', (m: FromWorker) => { if (m.t === 'ready') { ready = true; go(x => w.postMessage(x)) } else if (!over) receive(m) })
     let why = ''
     w.on('error', e => { why = (e as NodeJS.ErrnoException).code === 'ERR_WORKER_OUT_OF_MEMORY' ? 'der Speicher reicht nicht' : (e as Error).message; console.error('[BoardLab] Arbeits-Thread:', e) })
     w.on('exit', code => {
-      if (over || ended) return
+      if (over) return
       over = true
-      if (!ready) { here(why || 'Ende mit Code ' + code); return }
-      for (const [id, c] of open) out({ id, result: { isError: true, content: [{ type: 'text', text: `${c.name} ist abgebrochen (${why || 'Code ' + code}). BoardLab wurde neu gestartet: Das Projekt muss mit open_project neu geöffnet werden, nicht gespeicherte Änderungen sind verloren.` }] } })
-      open.clear(); live.tell({ running: false, step: '' })
-      deaths = [...deaths.filter(t => Date.now() - t < 60_000), Date.now()]
-      if (deaths.length > 3) { console.error('[BoardLab] zu viele Abstürze, Server beendet'); process.exit(1) }
+      if (!ready && !planned) { here(why || 'Ende mit Code ' + code); return }
+      // Nur der laufende Aufruf ist betroffen; die dahinter hatten noch nicht begonnen und kommen noch einmal
+      const at = Atomics.exchange(shared, RUNS, 0), again: Call[] = []
+      for (const [rid, c] of [...open]) {
+        if (c.held) continue
+        if (c.by || c.n === at) open.delete(rid)
+        if (c.by === 'nutzer') fail(rid, stoppedText(c.name))
+        else if (!c.by && c.n === at) fail(rid, `${c.name} ist abgebrochen (${why || 'Code ' + code}). Der Rechenteil wurde neu gestartet, die Platine steht wie vor diesem Aufruf. Denselben Aufruf nicht unverändert wiederholen, sondern kleiner fassen (z. B. weniger Netze oder Durchläufe).`)
+        else if (!c.by) again.push(c)
+      }
+      done()
+      if (ended && !open.size) return
+      if (!planned) {
+        deaths = [...deaths.filter(t => Date.now() - t < 60_000), Date.now()]
+        if (deaths.length > 3) { console.error('[BoardLab] zu viele Abstürze, Server beendet'); process.exit(1) }
+      }
       start(true)
+      for (const c of again) forward(c)
     })
   }
   start(false)
+  keepAlive(id); setTimeout(() => { try { tidy() } catch (e) { console.error('[BoardLab] Aufräumen:', e) } }, 5000).unref()
   setInterval(() => { if (hello) live.look() }, 2000).unref()
 
   // Lebenszeichen bei langen Rechnungen – nur, wenn der Aufrufer es wünscht (progressToken)
   const beat = Math.max(20, Number(process.env.BOARDLAB_MCP_BEAT) || 2500)
   setInterval(() => {
     const now = Date.now()
-    for (const c of open.values()) if (c.token !== undefined && now - c.t0 > beat * 0.8) out({ method: 'notifications/progress', params: { progressToken: c.token, progress: ++c.n, message: `${c.name} rechnet seit ${Math.round((now - c.t0) / 1000)} s${step ? ' – ' + step : ''}` } })
+    for (const c of open.values()) if (c.token !== undefined && !c.by && now - c.t0 > beat * 0.8) out({ method: 'notifications/progress', params: { progressToken: c.token, progress: ++c.beats, message: c.held ? `${c.name} wartet: Der Nutzer hat pausiert` : `${c.name} rechnet seit ${Math.round((now - c.t0) / 1000)} s${step ? ' – ' + step : ''}` } })
   }, beat).unref()
 
+  const call = (m: Msg) => {
+    const rid = m.id!, name = String(m.params?.name ?? 'Werkzeug')
+    if (name === 'get_user_feedback') {
+      const s = Number((m.params as { arguments?: { wait_s?: unknown } }).arguments?.wait_s ?? 0), t = setInterval(() => out({ method: 'notifications/progress', params: { progressToken: m.params?._meta?.progressToken, progress: ++beats, message: 'wartet auf den Nutzer' } }), beat)
+      let beats = 0
+      if (m.params?._meta?.progressToken === undefined) clearInterval(t)
+      void user.feedback(Number.isFinite(s) ? Math.max(0, Math.min(40, s)) : 0).then(r => { clearInterval(t); out({ id: rid, result: { content: [{ type: 'text', text: JSON.stringify(r) }] } }) })
+      return
+    }
+    const c: Call = { name, token: m.params?._meta?.progressToken, t0: Date.now(), beats: 0, n: ++seq, m }
+    live.look()
+    if (user.hold === 'stop') { fail(rid, user.refusal(name)); return }
+    open.set(rid, c)
+    if (user.hold) { c.held = setTimeout(() => { open.delete(rid); fail(rid, user.refusal(name)); done() }, HOLD_MS); return }
+    live.tell({ tool: name, running: true })
+    forward(c)
+  }
   const take = (line: string) => {
     if (!line.trim()) return
     let j: unknown
@@ -128,11 +261,9 @@ function main() {
       if (!m || typeof m !== 'object') continue
       if (m.method === 'ping' && m.id !== undefined) { out({ id: m.id, result: {} }); continue }
       if (m.method === 'initialize') { hello = m; live.who = String(m.params?.clientInfo?.name ?? ''); live.look() }
-      // abgebrochene Aufrufe beantwortet der Server nicht mehr – auch kein Fortschritt mehr
-      if (m.method === 'notifications/cancelled') { open.delete((m.params as { requestId?: string | number } | undefined)?.requestId ?? ''); live.tell({ running: open.size > 0, step: '' }) }
-      if (m.method === 'tools/call' && m.id !== undefined) open.set(m.id, { name: String(m.params?.name ?? 'Werkzeug'), token: m.params?._meta?.progressToken, t0: Date.now(), n: 0 })
-      if (m.method === 'tools/call') { live.look(); live.tell({ tool: String(m.params?.name ?? ''), running: true }) }
-      send(m)
+      // abgebrochene Aufrufe beantwortet der Server nicht mehr und nimmt zurück, was sie schon geändert haben
+      if (m.method === 'notifications/cancelled') { cancel((m.params as { requestId?: string | number } | undefined)?.requestId ?? '', 'claude'); continue }
+      if (m.method === 'tools/call' && m.id !== undefined) call(m); else send(m)
     }
   }
   const dec = new StringDecoder('utf8')
@@ -143,17 +274,24 @@ function main() {
     if (buf.length > 64e6) { console.error('[BoardLab] Zeile zu lang, verworfen'); buf = '' }
   })
   // Claude beendet die Verbindung: laufende Aufrufe (Speichern) noch höchstens 5 s zu Ende führen, dann schließen
-  const stop = () => { if (ended) return; ended = true; if (!open.size) process.exit(0); setTimeout(() => process.exit(0), 5000) }
-  process.stdin.on('end', stop); process.stdin.on('close', stop); process.stdout.on('error', () => process.exit(0))
+  let leaving = false
+  const quit = () => {
+    if (leaving) return
+    leaving = true
+    // Nur ein ordentliches Ende räumt auf und verabschiedet sich; wird der Server beendet, bleibt die Sitzung zum Fortsetzen liegen
+    void live.close().finally(() => { closeSession(id); process.exit(0) })
+  }
+  const stop = () => { if (ended) return; ended = true; for (const [rid, c] of [...open]) if (c.held) { clearTimeout(c.held); open.delete(rid) } if (!open.size) quit(); else setTimeout(quit, 5000) }
+  process.stdin.on('end', stop); process.stdin.on('close', stop); process.stdout.on('error', stop)
   process.on('uncaughtException', e => console.error('[BoardLab]', e)); process.on('unhandledRejection', e => console.error('[BoardLab]', e))
   console.error(`[BoardLab] MCP-Server ${appVersion()} bereit, Ordner: ${roots.join('; ')}`)
 }
 
-const job = (workerData as { boardlabMcp?: { roots: string[]; watched: Int32Array } } | null)?.boardlabMcp
+const job = (workerData as { boardlabMcp?: Job } | null)?.boardlabMcp
 if (!isMainThread && parentPort && job) {
   const port = parentPort, early: ToWorker[] = []
   let take = (m: ToWorker) => { early.push(m) }
   port.on('message', (m: ToWorker) => take(m))
   process.on('unhandledRejection', e => console.error('[BoardLab]', e))
-  void serve(job.roots, m => port.postMessage(m), job.watched).then(f => { take = f; for (const m of early.splice(0)) f(m); port.postMessage({ t: 'ready' }) }, e => { console.error('[BoardLab] Start gescheitert:', e); process.exit(1) })
+  void serve(job, m => port.postMessage(m)).then(f => { take = f; for (const m of early.splice(0)) f(m); port.postMessage({ t: 'ready' }) }, e => { console.error('[BoardLab] Start gescheitert:', e); process.exit(1) })
 } else main()

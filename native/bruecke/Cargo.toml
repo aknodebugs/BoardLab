@@ -1,0 +1,13 @@
+[package]
+name = "boardlab-bruecke"
+version = "1.0.0"
+edition = "2024"
+publish = false
+description = "Vermittler zwischen Claude und dem MCP-Server von BoardLab: hält die Verbindung, wenn der Server bei einem Update endet"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

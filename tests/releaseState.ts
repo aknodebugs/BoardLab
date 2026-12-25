@@ -14,7 +14,7 @@ import { Mini } from './fixtures/miniBoard'
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
 type Res = { isError?: boolean; content: { type: string; text?: string }[] }
-const toolsOf = (s: ReturnType<typeof buildWish>) => { const T: Record<string, (a: object) => Promise<Res>> = {}; registerTools({ registerTool: (n: string, _d: unknown, f: never) => { T[n] = f } } as never, s); return T }
+const toolsOf = (s: ReturnType<typeof buildWish>) => { const T: Record<string, (a: object) => Promise<Res>> = {}; registerTools({ registerTool: (n: string, _d: unknown, f: never) => { T[n] = f }, server: {} } as never, s); return T }
 const json = (r: Res) => JSON.parse(r.content.find(c => c.type === 'text')!.text!) as Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 
 async function main() {

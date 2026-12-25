@@ -53,8 +53,8 @@ const noMotor = (r: Requirements): Requirements => { const { motorCurrent: _c, m
 const loads = (n: number, amps?: number) => (r: Requirements): Requirements => ({ ...r, features: [...new Set<Feature>([...r.features, 'load'])], counts: { ...r.counts, load: Math.max(n, r.counts.load) }, ...(amps !== undefined && r.loadCurrent === undefined ? { loadCurrent: amps } : {}), ...(r.switchSide === undefined ? { switchSide: 'low' as const } : {}) })
 const de = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
 
-const HAND_HEADER = 'Stiftleiste setzen (schematic_add_part "Connector_Generic:Conn_01x04"), freie Controllerpins mit schematic_connect darauf führen, dann sync_to_board, move_component und route_all.'
-const HAND_PART = 'Teil suchen (search_library), mit schematic_add_part setzen, nach Datenblatt mit schematic_connect verdrahten, dann sync_to_board, move_component und route_all.'
+const HAND_HEADER = 'Mit schematic_apply eine Stiftleiste ("Connector_Generic:Conn_01x04") anlegen und freie Controllerpins darauf führen, dann place_parts und route_all.'
+const HAND_PART = 'Teil suchen (search_library), mit schematic_apply setzen und nach Datenblatt verdrahten, dann place_parts und route_all.'
 const HAND_APP = 'im BoardLab-Fenster ergänzen'
 
 // ---------- Katalog je Geräteart ----------
@@ -70,7 +70,7 @@ export const DEVICES: Device[] = [
         when: (_t, r) => r.motorCurrent === undefined,
         options: [
           { text: `4 sehr kleine Bürstenmotoren, höchstens ${de(LIMITS.drv8833A)} A je Motor`, effect: 'Motortreiber kommt auf die Platine; nur für sehr leichte Zimmerdrohnen. Reicht der Schub? Datenblatt der Motoren prüfen.', set: r => ({ ...withF('motor')(r), counts: { ...r.counts, motor: 4 }, motorCurrent: LIMITS.drv8833A }) },
-          { text: 'Größere Bürstenmotoren (z. B. Baugröße 8520)', effect: `Brauchen im Anlauf mehr als ${de(LIMITS.drv8833A)} A (Richtwert 2–3 A): je Motor ein MOSFET mit Freilaufdiode – diese Stufe entsteht von Hand.`, set: noMotor, open: 'Motorstufe für 4 größere Bürstenmotoren', hand: 'place_block "lowside" viermal (N-MOSFET mit Freilaufdiode, bis 3 A), Steuersignale mit schematic_connect an PWM-fähige Controllerpins, Versorgung direkt vom Akku.' },
+          { text: 'Größere Bürstenmotoren (z. B. Baugröße 8520)', effect: `Brauchen im Anlauf mehr als ${de(LIMITS.drv8833A)} A (Richtwert 2–3 A): je Motor ein MOSFET mit Freilaufdiode – diese Stufe entsteht von Hand.`, set: noMotor, open: 'Motorstufe für 4 größere Bürstenmotoren', hand: 'place_block "lowside" viermal (N-MOSFET mit Freilaufdiode, bis 3 A), Steuersignale mit schematic_apply an PWM-fähige Controllerpins, Versorgung direkt vom Akku.' },
           { text: 'Bürstenlose Motoren mit fertigen Reglern (ESC)', effect: 'Die Platine gibt nur Steuersignale aus; die ESC hängen direkt am Akku.', set: r => dropMissing(noMotor(r), 'Bürstenlose Motoren'), open: '4 ESC-Anschlüsse (Signal und Masse)', hand: HAND_HEADER }
         ]
       },
@@ -79,8 +79,8 @@ export const DEVICES: Device[] = [
         match: [/selbst|platine ist|eigener/, /25[,.]5/, /30[,.]5/], when: (t, r) => !(r.board.w && r.board.h) && !/rahmen|frame/.test(t),
         options: [
           { text: 'Platine ist der Rahmen, etwa 90 × 90 mm', effect: 'Motoren sitzen an den Ecken der Platine.', set: r => ({ ...r, board: { ...r.board, w: 90, h: 90 } }), open: 'Umriss mit Auslegern und Motorhaltern', hand: 'Gebaut wird ein Rechteck; Kontur und Ausschnitte im BoardLab-Fenster (Skizze) zeichnen.' },
-          { text: 'Vorhandener Rahmen, Lochbild 25,5 × 25,5 mm', effect: 'Platine höchstens etwa 34 × 34 mm – eng für ein Funkmodul.', set: r => ({ ...r, board: { ...r.board, w: 34, h: 34 } }), open: 'Lochbild 25,5 × 25,5 mm', hand: `4 Löcher ${HAND_APP} oder als Footprint "MountingHole:MountingHole_3.2mm_M3" setzen.` },
-          { text: 'Vorhandener Rahmen, Lochbild 30,5 × 30,5 mm', effect: 'Platine höchstens etwa 38 × 38 mm.', set: r => ({ ...r, board: { ...r.board, w: 38, h: 38 } }), open: 'Lochbild 30,5 × 30,5 mm', hand: `4 Löcher ${HAND_APP} oder als Footprint "MountingHole:MountingHole_3.2mm_M3" setzen.` }
+          { text: 'Vorhandener Rahmen, Lochbild 25,5 × 25,5 mm', effect: 'Platine höchstens etwa 34 × 34 mm – eng für ein Funkmodul.', set: r => ({ ...r, board: { ...r.board, w: 34, h: 34 } }), open: 'Lochbild 25,5 × 25,5 mm', hand: 'Mit add_hole vier Löcher (at) im Quadrat 25,5 mm um die Platinenmitte setzen, meist M2 oder M3.' },
+          { text: 'Vorhandener Rahmen, Lochbild 30,5 × 30,5 mm', effect: 'Platine höchstens etwa 38 × 38 mm.', set: r => ({ ...r, board: { ...r.board, w: 38, h: 38 } }), open: 'Lochbild 30,5 × 30,5 mm', hand: 'Mit add_hole vier Löcher (at) im Quadrat 30,5 mm um die Platinenmitte setzen, meist M3.' }
         ]
       },
       { field: 'drohne.imu', prio: 2, question: 'Woher kommt die Lageregelung?', why: 'Ohne Lagesensor (Beschleunigung und Drehrate) fliegt sie nicht stabil.', suggest: 0, options: [{ text: 'Lagesensor als Modul am I²C-Stecker', effect: 'Modul fest und möglichst in der Mitte befestigen; mit I²C ist die Regelrate begrenzt.', set: withF('i2c') }, { text: 'Lagesensor direkt auf der Platine', set: withF('i2c'), open: 'Lagesensor (IMU) auf der Platine', hand: HAND_PART }] },
@@ -182,7 +182,7 @@ export const DEVICES: Device[] = [
 /** Rahmenbedingungen, die jede Platine hat – als Vorschlag, den der Nutzer mit den Annahmen freigibt */
 const COMMON: Q[] = [
   { field: 'umgebung', prio: 2, question: 'Wo wird das Gerät betrieben?', why: 'Temperatur, Feuchte und Bauteilauswahl.', suggest: 0, match: [/innen|trocken|haus|wohn|büro/, /außen|draußen|feucht|garten|regen/, /schaltschrank|heiß|warm/], when: t => !/draußen|außenbereich|im freien/.test(t), options: [{ text: 'innen, trocken, 0 bis 40 °C' }, { text: 'draußen oder feucht', open: 'Schutz gegen Feuchte', hand: 'Dichtes Gehäuse (IP65) und Schutzlack; Klemmen und Lüftung im Gehäuse lösen.' }, { text: 'Schaltschrank bis 55 °C', effect: 'weniger Reserve bei Reglern und Schaltern' }] },
-  { field: 'befestigung', prio: 2, question: 'Wie wird die Platine befestigt?', why: 'Löcher brauchen Platz.', suggest: 0, match: [/m3|loch|löcher|schraub/, /hutschiene/, /kein|ohne|klemm/], when: t => !/hutschiene|bohrung|befestigungsl|\bm[2345]\b|rahmen/.test(t), options: [{ text: '4 Löcher M3 in den Ecken', effect: 'der Bau meldet, wenn sie noch fehlen' }, { text: 'Hutschiene', open: 'Hutschienenhalter', hand: 'Platinenmaß an ein Hutschienengehäuse anpassen (set_board_size), Klemmen an die langen Kanten.' }, { text: 'keine Löcher' }] },
+  { field: 'befestigung', prio: 2, question: 'Wie wird die Platine befestigt?', why: 'Löcher brauchen Platz.', suggest: 0, match: [/m3|loch|löcher|schraub/, /hutschiene/, /kein|ohne|klemm/], when: t => !/hutschiene|bohrung|befestigungsl|\bm[2345]\b|rahmen/.test(t), options: [{ text: '4 Löcher M3 in den Ecken', effect: 'der Bau meldet, wenn sie noch fehlen' }, { text: 'Hutschiene', open: 'Hutschienenhalter', hand: 'Platinenmaß an ein Hutschienengehäuse anpassen (set_outline), Klemmen an die langen Kanten.' }, { text: 'keine Löcher' }] },
   { field: 'bestueckung', prio: 2, question: 'Wer bestückt?', why: 'Bestimmt Bauformen und Passermarken.', suggest: 0, match: [/fertiger|jlc|bestück(?:en|er)?\s*lassen/, /selbst|hand|lot/], options: [{ text: 'Fertiger bestückt SMD, Stecker selbst gelötet' }, { text: 'alles von Hand gelötet', effect: 'Bauform 0603 und Fine-Pitch-Teile brauchen Übung', open: 'handlötfreundliche Bauformen', hand: 'Footprints mit set_part_fields auf 0805 ändern.' }] },
   { field: 'budget', prio: 2, question: 'Gibt es ein Budget je Platine?', why: 'Lagen, Größe und Bestückung treiben den Preis.', suggest: 0, options: [{ text: 'keine Vorgabe' }] }
 ]

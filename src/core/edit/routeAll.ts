@@ -53,7 +53,7 @@ export interface RouteProgress {
 }
 
 /** Ein Netz mit dem Standardabstand verlegen; was dann noch offen ist, mit dem Mindestabstand der Regeln. */
-function routeNet(b: Board, n: number, o: AutoRouteOptions): AutoRouteResult {
+function routeOne(b: Board, n: number, o: AutoRouteOptions): AutoRouteResult {
   const soft = forRouting(b)
   if (soft === b) return autoRouteNet(b, n, o)
   const r = autoRouteNet(soft, n, o), back = { ...r.board, rules: b.rules }
@@ -72,6 +72,7 @@ function fanout(b: Board, n: number, o: Parameters<typeof fanoutPads>[2]): Retur
 }
 
 export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
+  const routeNet = (b: Board, n: number, q: AutoRouteOptions) => routeOne(b, n, { ...q, stop: o.shouldStop })
   const t0 = Date.now()
   const open0 = checkLayout(board).airwires
   const targets = [...new Set(o.nets ?? open0.map(a => a.net))].filter(n => n > 0)
@@ -155,13 +156,15 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
     if (hasPours) b = refillZones(b).board
     let after = checkLayout(b).airwires
     // abgetrennte Flächenstücke zuerst über ein Via zur Fläche der anderen Lage, was dann noch offen ist, über Leiterbahnen
+    /** auch das Nachbessern hält an: Auf großen Platinen dauert es sonst länger als alles davor */
+    const late = () => halted ||= !!o.shouldStop?.()
     const join = (ps: number[]) => {
       if (!ps.length) return
       let added = 0
-      for (const p of ps) { const s = stitchIslands(b, p, o.via); b = s.board; added += s.added }
+      for (const p of ps) { if (late()) break; const s = stitchIslands(b, p, o.via); b = s.board; added += s.added }
       if (added) { b = refillZones(b).board; after = checkLayout(b).airwires }
       const still = ps.filter(p => after.some(a => a.net === p))
-      for (const p of still) b = routePlane(b, p)
+      for (const p of still) { if (late()) break; b = routePlane(b, p) }
       if (still.length) { b = refillZones(b).board; after = checkLayout(b).airwires }
     }
     const more = (n: number) => after.filter(a => a.net === n).length - (count.get(n) ?? 0)
@@ -247,7 +250,7 @@ export function routeNets(board: Board, nets: number[], o: RouteNetsOptions): Ro
     const n = nets[i]
     o.onProgress?.({ done: i, total: nets.length, pass: 1, passes: 1, step: board.nets[n] ?? '', open: -1 })
     if (o.planes.includes(n)) b = fanout(b, n, { w: Math.min(o.width(b, n), 0.4), via: o.via }).board
-    const r = routeNet(b, n, { w: o.width(b, n), via: o.via, vias: o.vias, fine: true }); b = r.board; routed += r.routed; vias += r.vias; ms += r.ms
+    const r = routeOne(b, n, { w: o.width(b, n), via: o.via, vias: o.vias, fine: true }); b = r.board; routed += r.routed; vias += r.vias; ms += r.ms
     if (o.onSnapshot && i + 1 < nets.length) o.onSnapshot({ ...part(), stopped: true })
   }
   o.onProgress?.({ done: i, total: i, pass: 1, passes: 1, step: stopped ? 'gestoppt' : 'fertig', open: -1 })

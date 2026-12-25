@@ -181,5 +181,20 @@ for (const file of [join(homedir(), 'Documents/Altium/Projects/WS2812B-Controlle
   for (const s of drcSummary(r)) console.log(`     ${s.label}: ${s.errors} Fehler, ${s.warnings} Hinweise – z. B. ${r.violations.find(v => v.kind === s.kind)!.text}`)
   ok(r.ms < 3000, 'läuft in vertretbarer Zeit')
 }
+console.log('Bauteilkollision an gedrehten Höfen')
+{
+  // T-förmiger Hof und ein kleines Teil in der freien Ecke: gerade und um 45° gedreht dieselbe Antwort
+  const T = [[-5, -5], [5, -5], [5, -2], [2, -2], [2, 5], [-2, 5], [-2, -2], [-5, -2]], box = (x: number, y: number) => [[x - 1, y - 1], [x + 1, y - 1], [x + 1, y + 1], [x - 1, y + 1]]
+  const part = (ref: string, loop: number[][], deg: number): Footprint => {
+    const c = Math.cos(deg * Math.PI / 180), n = Math.sin(deg * Math.PI / 180), pts = loop.map(([x, y]) => ({ x: 20 + x * c - y * n, y: 15 + x * n + y * c }))
+    const m = { x: (pts[0].x + pts[2].x) / 2, y: (pts[0].y + pts[2].y) / 2 }
+    return { ...fp(ref, [smd('1', m.x, m.y, 0, 0.2, 0.2)]), graphics: pts.map((p, i) => ({ layer: 'F.CrtYd', shape: { t: 'line', a: p, b: pts[(i + 1) % pts.length], w: 0.05 } })) } as Footprint
+  }
+  for (const deg of [0, 45, 30]) {
+    const at = (x: number, y: number) => { const b = base(); b.footprints = [part('U1', T, deg), part('C1', box(x, y), deg)]; return count(b, 'overlap') }
+    ok(at(3.5, 0) === 0 && at(2.5, 0) === 1, `${deg}°: freie Ecke neben dem T ist frei, im Steg wird gemeldet`)
+  }
+}
+
 console.log(failed ? `\n${failed} Fehler` : '\nAlle DRC-Tests bestanden')
 process.exit(failed ? 1 : 0)

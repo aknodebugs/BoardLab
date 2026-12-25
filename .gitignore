@@ -4,6 +4,7 @@ dist/
 *.log
 src/renderer/public/_dev/
 release/
+native/*/target/
 
 # lokale Einstellungen und Editor
 .claude/settings.local.json

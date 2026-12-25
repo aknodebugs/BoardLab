@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { buildBridge } from './bruecke.mjs'
 import { makeMcpb } from './mcpb.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -42,6 +43,10 @@ rmSync(join(variant?.out ?? out, setup), { force: true })
 const claude = await makeMcpb(variant ? join(variant.out, 'claude') : undefined)
 console.log(`Claude-Erweiterung: ${claude.file}, ${claude.check.tools} Werkzeuge, Selbstprüfung bestanden`)
 
+// Vermittler: hält Claudes Verbindung, während der Installer BoardLab.exe ersetzt
+const bridge = buildBridge()
+console.log(`Vermittler ${bridge.version} gebaut`)
+
 await build({
   projectDir: root,
   targets: Platform.WINDOWS.createTarget('nsis', 1 /* x64 */),
@@ -66,7 +71,8 @@ await build({
       // <Programm>/resources/mcp: src/main/claudeConnect.ts trägt server/index.js in Claude ein, gestartet mit BoardLab.exe als
       // Node (ELECTRON_RUN_AS_NODE). Außerhalb von app.asar, damit der Server ohne Electron-Besonderheiten geladen wird.
       { from: claude.stage, to: 'mcp', filter: ['**/*'] },
-      { from: claude.file, to: 'mcp/BoardLab-Claude.mcpb' }
+      { from: claude.file, to: 'mcp/BoardLab-Claude.mcpb' },
+      { from: bridge.exe, to: 'mcp/boardlab-bruecke.exe' }
     ],
     asar: true,
     npmRebuild: false,
