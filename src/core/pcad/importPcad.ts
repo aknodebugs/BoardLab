@@ -92,7 +92,7 @@ export function importPcad(text: string, name = 'Board'): Board {
 
   // ---------- Lagen ----------
   const lays: Lay[] = children(pcb, 'layerdef').map(e => ({ no: val(e, 'layernum'), name: String(e[1]), plane: /^plane$/i.test(word(e, 'layertype')), nets: children(e, 'netnameref').map(n => String(n[1])), attrs: new Map(attrs(e)), type: word(e, 'layertype').toLowerCase() })).filter(l => l.no === 1 || l.no === 2 || l.type !== 'nonsignal')
-  const rows = child(pcb, 'layersstackup') ? children(child(pcb, 'layersstackup')!, 'layerstackupdata').map(e => ({ name: word(e, 'layerstackupname'), t: dim(word(e, 'layerstackupthickness')), er: Number(word(e, 'layerstackupdielectricconstant')) || 0 })) : []
+  const rows = child(pcb, 'layersstackup') ? children(child(pcb, 'layersstackup')!, 'layerstackupdata').map(e => ({ name: word(e, 'layerstackupname'), t: dim(word(e, 'layerstackupthickness')), mat: word(e, 'layerstackupmaterial'), er: Number(word(e, 'layerstackupdielectricconstant')) || 0 })) : []
   const order = (l: Lay) => l.no === 1 ? -1 : l.no === 2 ? 1e6 : (i => i < 0 ? lays.indexOf(l) + 1e3 : i)(rows.findIndex(r => r.name === l.name))
   lays.sort((a, b) => order(a) - order(b))
   if (!lays.length) lays.push({ no: 1, name: 'Top', plane: false, nets: [], attrs: new Map() }, { no: 2, name: 'Bottom', plane: false, nets: [], attrs: new Map() })
@@ -118,6 +118,12 @@ export function importPcad(text: string, name = 'Board'): Board {
     if (s.kind === 'rndrect') { soft = true; return { ...f, kind: 'rect', corner: Math.min(s.w, s.h) / 4 } }
     return s.kind === 'rect' ? { ...f, kind: 'rect' } : Math.abs(s.w - s.h) < 1e-6 ? f : { ...f, kind: 'oval' }
   }
+  /** Form rundum um g größer (negativ: kleiner); undefined, wenn nichts übrig bleibt */
+  const swollen = (f: Form, g: number): Form | undefined => {
+    if (f.kind !== 'poly') return f.w + 2 * g > 1e-6 && f.h + 2 * g > 1e-6 ? { ...f, w: f.w + 2 * g, h: f.h + 2 * g } : undefined
+    const l = (g ? offsetLoops([f.poly ?? []], g) : [f.poly ?? []]).filter(p => p.length > 2).sort((a, b) => Math.abs(polyArea(b)) - Math.abs(polyArea(a)))[0]
+    return l && Math.abs(polyArea(l)) > 1e-6 ? { ...f, poly: l, w: 2 * Math.max(...l.map(p => Math.abs(p.x))), h: 2 * Math.max(...l.map(p => Math.abs(p.y))) } : undefined
+  }
   /** Stil auf die Lagen der Platine beziehen. Er beschreibt die Bestückungsseite als Lage 1; unten tauschen die Seiten. */
   const resolve = (st: Style, ori: number, back: boolean): Resolved => {
     for (const x of st.extra.splice(0)) miss(`Angabe(n) „${x}" in Pad- und Via-Formen`)
@@ -129,7 +135,15 @@ export function importPcad(text: string, name = 'Board'): Board {
     })
     for (const [no, what, side] of [[4, 'mask', 'F'], [5, 'mask', 'B'], [8, 'paste', 'F'], [9, 'paste', 'B']] as const) {
       const n = back ? swap(no) : no, s = st.shapes.find(x => x.on === String(n)), cu = r.cu.get(side + '.Cu')
-      if (!s) { if (what === 'mask' && st.swell !== undefined && cu && cu.kind !== 'poly') r.mask[side].push({ level: no, f: { ...cu, w: cu.w + 2 * st.swell, h: cu.h + 2 * st.swell } }); continue }
+      // Ohne eigene Form auf der Lacklage ist die Öffnung das Kupfer mit der allgemeinen Aufweitung, auch bei Vias. Zugedeckte Vias
+      // nennt P-CAD ausdrücklich (NoConnect auf Lage 4 und 5): In einer echten Datei stehen solche und Vias ohne Angabe nebeneinander.
+      if (!s) {
+        if (what !== 'mask' || st.swell === undefined || !cu) continue
+        const f = swollen(cu, st.swell)
+        // Bleibt nach einer negativen Aufweitung nicht mehr übrig als die Bohrung, ist der Lack dort geschlossen
+        if (!f || Math.min(f.w, f.h) <= st.hole + 1e-6) r.shut!.push(`mask ${side}`); else r.mask[side].push({ level: no, f })
+        continue
+      }
       const f = formOf(s, ori, back); if (f) r[what][side].push({ level: no, f }); else r.shut!.push(`${what} ${side}`)
     }
     return r
@@ -323,7 +337,10 @@ export function importPcad(text: string, name = 'Board'): Board {
           layer, net: nt, outline, clearance: r4((yes(e, 'usedesignrules') ? nc.get(no) : 0) || len(e, 'pourbackoff') || 0.2), edgeClearance: edgeGap || 0.25, minWidth: Math.max(0.05, r4(w)), connect: how(word(e, 'thermaltype')), thermalGap: r4(len(e, 'pourbackoff') || 0.25), spokeWidth: r4(len(e, 'thermalwidth') || 0.25),
           removeIslands: !!rem && !/^none$/i.test(String(rem[1])), priority: 0
         })
-        const areas = children(e, 'island').flatMap(isl => uniteAreas(pouredAreas({ loop: pts(child(isl, 'islandoutline')).map(flat), w }, children(isl, 'cutout').map(c => ({ loop: pts(child(c, 'cutoutoutline')).map(flat), w }))), children(isl, 'thermal').flatMap(t => { const p = pts(t); return p.length > 1 ? [capsule(flat(p[0]), flat(p[1]), len(t, 'thermalwidth') / 2)] : [] }))).filter(a => Math.abs(polyArea(a.outer)) > 1e-3)
+        const areas = children(e, 'island').flatMap(isl => uniteAreas(pouredAreas({ loop: pts(child(isl, 'islandoutline')).map(flat), w }, children(isl, 'cutout').map(c => ({ loop: pts(child(c, 'cutoutoutline')).map(flat), w }))), children(isl, 'thermal').flatMap(t => {
+          // ohne eigene Breite gilt die der Fläche, sonst die Strichbreite
+          const p = pts(t), b = len(t, 'thermalwidth') || len(e, 'thermalwidth') || w; return p.length > 1 && b > 0 ? [capsule(flat(p[0]), flat(p[1]), b / 2)] : []
+        }))).filter(a => Math.abs(polyArea(a.outer)) > 1e-3)
         if (areas.length) zones.push({ layer, net: nt, polys: areas.map(a => a.outer), holes: areas.map(a => a.holes), filled: true, pour: i })
       } else if (k === 'planeobj') {
         const p = polyOf(child(e, 'pcbpoly') ?? child(e, 'planeoutline') ?? [], flat); if (!cu || p.length < 3) continue
@@ -342,8 +359,13 @@ export function importPcad(text: string, name = 'Board'): Board {
   // halbe Breite hinein. BoardLab rechnet mit dem Rand des Kupfers, der Ausschnitt wird deshalb so viel kleiner.
   const real = cutouts.flatMap(c => {
     if (c.bans?.join() !== 'pour') return [c]
-    const w = Math.max(0, ...pours.filter(p => (c.layer === '*' || p.layer === c.layer) && (c.poly.some(q => pointInPoly(q.x, q.y, p.outline)) || p.outline.some(q => pointInPoly(q.x, q.y, c.poly)))).map(p => p.minWidth))
-    return w ? offsetLoops([c.poly], -w / 2).filter(l => l.length > 2).map(poly => ({ ...c, poly })) : [c]
+    // je Lage für sich: Auf Versorgungslagen (Negativ) gibt es keinen Strich, dort gilt der Ausschnitt in voller Größe. Treffen sich in einem
+    // Ausschnitt mehrere Flächen, zählt der dünnste Strich – so bleibt eher zu viel frei als zu wenig.
+    const over = pours.filter(p => (c.layer === '*' || p.layer === c.layer) && (c.poly.some(q => pointInPoly(q.x, q.y, p.outline)) || p.outline.some(q => pointInPoly(q.x, q.y, c.poly))))
+    const pen = (l: string) => { const v = over.filter(p => p.layer === l).map(p => p.minWidth); return v.length ? Math.min(...v) : 0 }
+    const cut = (layer: string, w: number) => w ? offsetLoops([c.poly], -w / 2).filter(l => l.length > 2).map(poly => ({ ...c, layer, poly })) : [{ ...c, layer }]
+    if (c.layer !== '*') return cut(c.layer, pen(c.layer))
+    const w = CU.map(pen); return w.every(v => v === w[0]) ? cut('*', w[0]) : CU.flatMap((l, i) => cut(l, w[i]))
   })
 
   // ---------- Umriss ----------
@@ -368,7 +390,9 @@ export function importPcad(text: string, name = 'Board'): Board {
   // ---------- Dicke und Lagenaufbau ----------
   const copperThickness: Record<string, number> = {}, diel: Dielectric[] = [], at0 = lays.map(l => rows.findIndex(r => r.name === l.name))
   lays.forEach((l, i) => { const t = rows[at0[i]]?.t ?? 0; copperThickness[CU[i]] = t > 0.004 && t < 0.5 ? r4(t) : i === 0 || i === lays.length - 1 ? OUTER_CU : INNER_CU })
-  for (let i = 1; i < lays.length; i++) if (at0[i - 1] >= 0 && at0[i] > at0[i - 1] + 1) { const between = rows.slice(at0[i - 1] + 1, at0[i]); diel.push({ kind: diel.length % 2 ? 'prepreg' : 'core', h: r4(between.reduce((s, r) => s + r.t, 0)), er: between.find(r => r.er >= 1.5)?.er ?? 4.5 }) }
+  // Kern oder Prepreg: was der Materialname sagt, sonst wie üblich gebaut – außen Prepreg, dann im Wechsel; zwei Lagen sind ein Kern
+  const kindOf = (i: number, name: string): Dielectric['kind'] => /prepreg|\b(1080|2116|3313|7628)\b/i.test(name) ? 'prepreg' : /\b(core|kern)\b/i.test(name) ? 'core' : lays.length > 2 && i % 2 === 0 ? 'prepreg' : 'core'
+  for (let i = 1; i < lays.length; i++) if (at0[i - 1] >= 0 && at0[i] > at0[i - 1] + 1) { const between = rows.slice(at0[i - 1] + 1, at0[i]); diel.push({ kind: kindOf(i - 1, between.map(r => r.mat + ' ' + r.name).join(' ')), h: r4(between.reduce((s, r) => s + r.t, 0)), er: between.find(r => r.er >= 1.5)?.er ?? 4.5 }) }
   const known = diel.length === lays.length - 1 && diel.every(d => d.h > 0.01), sum = diel.reduce((s, d) => s + d.h, 0) + Object.values(copperThickness).reduce((s, t) => s + t, 0), stackup = known ? matchStackup(CU.length, diel) ?? { id: 'pcad', diel } : undefined
   const thickness = known ? [0.4, 0.6, 0.8, 1, 1.2, 1.6, 2, 2.4, 3.2].find(n => Math.abs(n - sum) <= 0.05 * n) ?? Math.round(sum * 1000) / 1000 : 1.6
   if (!known) warnings.push('Die Datei nennt keine Dicke für den Lagenaufbau. BoardLab nimmt 1,6 mm, 35 µm Kupfer und den üblichen Aufbau an.')
@@ -385,7 +409,10 @@ export function importPcad(text: string, name = 'Board'): Board {
   const main = lays.flatMap(l => [...l.attrs].filter(([k]) => CLEAR.test(k) && !/padtopad/i.test(k)).map(([, v]) => dim(v))).filter(v => v > 0), low = gaps.length ? r4(Math.min(...gaps)) : 0, base = main.length ? r4(Math.min(...main)) : low
   if (base || edgeGap) {
     const rules = fileRules(out, { clearance: base || undefined, edge: edgeGap || undefined, origin: 'aus der P-CAD-Datei' }), classes: NetClass[] = []
-    const own = (a: [string, string][]): Partial<NetClass> => { const c = a.filter(([k]) => CLEAR.test(k)).map(([, v]) => dim(v)).filter(v => v > 0), w = dim(a.find(([k]) => /^(min)?width$/i.test(k))?.[1]); return { ...(c.length && Math.abs(Math.min(...c) - base) > 1e-4 ? { clearance: r4(Math.min(...c)) } : {}), ...(w > 0 ? { trackWidth: r4(w) } : {}) } }
+    // auch hier: Pad zu Pad allein senkt den Abstand der Leiterbahnen nicht, größer als sonst zählt es auf der sicheren Seite mit
+    const own = (a: [string, string][]): Partial<NetClass> => {
+      const of = (pads: boolean) => a.filter(([k]) => CLEAR.test(k) && /padtopad/i.test(k) === pads).map(([, v]) => dim(v)).filter(v => v > 0), rest = of(false), c = rest.length ? rest : of(true).filter(v => v > base), w = dim(a.find(([k]) => /^(min)?width$/i.test(k))?.[1]); return { ...(c.length && Math.abs(Math.min(...c) - base) > 1e-4 ? { clearance: r4(Math.min(...c)) } : {}), ...(w > 0 ? { trackWidth: r4(w) } : {}) }
+    }
     for (const [n, a] of netAttrs) { const v = own(a); if (Object.keys(v).length) classes.push({ name: n, nets: [n], ...v }) }
     for (const e of [...children(pcb, 'netclass'), ...children(list, 'netclass')]) { const l = children(e, 'netnameref').map(n => String(n[1])).filter(n => netIdx.has(n)); if (l.length) classes.push({ name: String(e[1]), nets: l, ...own(attrs(e)) }) }
     if (classes.length) rules.classes = classes
