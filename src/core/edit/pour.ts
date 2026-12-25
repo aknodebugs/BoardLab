@@ -330,23 +330,39 @@ export function freeWidth(copper: Vec2[][], holes: Vec2[][], from: Vec2[][], to:
  * Wie freeWidth, aber über alle gefüllten Flächen eines Netzes auf einer Lage zusammen (jede Fläche mit ihren eigenen
  * Löchern – eine Fläche darf im Loch einer anderen desselben Netzes liegen), dazu die Pads des Netzes (`extra`).
  */
-export function freeWidthNet(board: Board, net: number, layer: string, extra: Vec2[][], from: Vec2[][], to: Vec2[][], max = 40): number {
+export function freeWidthNet(board: Board, net: number, layer: string, extra: Vec2[][], from: Vec2[][], to: Vec2[][], max = 40, memo: WidthMemo = {}): number {
   if (!from.length || !to.length) return 0
+  if (memo.base) return memo.base.length ? freeWidthOf(memo.base, from, to, max, false, memo) : 0
   let base: Path[] = extra.filter(p => p.length >= 3).map(toP)
   for (const z of board.zones) {
     if (z.net !== net || z.layer !== layer || !z.filled) continue
     z.polys.forEach((p, i) => { base = [...base, ...bool('diff', [toP(p)], (z.holes?.[i] ?? []).map(toP))] })
   }
-  return base.length ? freeWidthOf(bool('union', base), from, to, max) : 0
+  memo.base = base.length ? bool('union', base) : []
+  return memo.base.length ? freeWidthOf(memo.base, from, to, max, false, memo) : 0
 }
+/** Zwischenergebnisse für mehrere Messungen auf derselben Fläche (gleiche Platine, Netz, Lage und Pads) */
+export interface WidthMemo { base?: Path[]; stages?: { d: number; p: Path[] }[]; er?: Map<number, Path[]> }
 /** slow: nur mit dem Schrumpfen rechnen (Vergleich in den Tests); sonst dient es nur für Fälle, die widestPath offen lässt */
-export function freeWidthOf(base: Path[], from: Vec2[][], to: Vec2[][], max: number, slow = false): number {
+export function freeWidthOf(base: Path[], from: Vec2[][], to: Vec2[][], max: number, slow = false, memo: WidthMemo = {}): number {
   if (!base.length) return 0
   const est: { w?: number; lo: number; hi: number } = slow ? { lo: 0, hi: max } : widestPath(base.map(fromP), from, to, max)
   if (est.w === max) return max
   const A = bool('union', from.map(toP)), B = bool('union', to.map(toP))
+  // Große Fläche mit vielen Löchern: in Stufen abtragen. Das ergibt dieselbe Form, aber die Löcher verschmelzen früh und es bleiben
+  // wenige Ecken – in einem Zug um 8 mm dauerte es bei 38 000 Ecken 8 s je Versuch. Weiterverwendet werden nur die
+  // groben Stufen: Jeder Schritt teilt die Bögen neu, aus vielen kleinen würden immer mehr Ecken.
+  const stages = memo.stages ??= [{ d: 0, p: base }], done = memo.er ??= new Map(), big = base.reduce((s, p) => s + p.length, 0) > 5000
+  const erode = (d: number): Path[] => {
+    if (!big || slow) return offset(base, -d)
+    for (let s = stages[stages.length - 1], to; (to = Math.max(0.25, 2 * s.d)) <= d; stages.push(s)) s = { d: to, p: offset(s.p, s.d - to) }
+    const from = stages.reduce((a, s) => s.d <= d ? s : a), p = done.get(d) ?? offset(from.p, from.d - d)
+    done.delete(d); done.set(d, p)
+    if (done.size > 16) done.delete(done.keys().next().value!)   // die Halbierung trifft bei jeder Messung dieselben Breiten
+    return p
+  }
   const fits = (w: number): boolean => {
-    const er = offset(base, -w / 2)
+    const er = erode(w / 2)
     if (!er.length) return false
     const ga = offset(A, w / 2 + 0.03), gb = offset(B, w / 2 + 0.03)
     const c = new CL.Clipper(), tree = new CL.PolyTree()
