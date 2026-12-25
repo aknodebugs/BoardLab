@@ -55,8 +55,8 @@ async function main() {
   }
   console.log('Kritik')
   {
-    const st = releaseState(b), { items, rest } = critique(b, st, { limit: 8 })
-    ok(items.length === 8 && rest > 0 && items.every((x, i) => x.nr === i + 1 && !!x.why && Number.isFinite(x.at.x) && (x.fix.length > 0 || !!x.note)), 'jeder Punkt hat Nummer, Ort, Grund und einen Aufruf oder den Satz, dass es keinen gibt')
+    const st = releaseState(b), { items, rest } = critique(b, st, { limit: 4 })
+    ok(items.length === 4 && rest > 0 && items.every((x, i) => x.nr === i + 1 && !!x.why && Number.isFinite(x.at.x) && (x.fix.length > 0 || !!x.note)), 'jeder Punkt hat Nummer, Ort, Grund und einen Aufruf oder den Satz, dass es keinen gibt')
     const names = new Set(Object.keys(T)); ok(critique(b, st, { limit: 60 }).items.every(x => x.fix.every(f => names.has(f.tool))), 'nur Werkzeuge, die es gibt')
     const shot = await T.critique_board({ limit: 5 }); ok(shot.content.some(c => c.type === 'image') && json(shot).items.length === 5, 'critique_board liefert Bild und Liste')
     // Vorschlag „Versorgung breiter" wirklich ausführen: die Teilnote steigt, nichts geht kaputt

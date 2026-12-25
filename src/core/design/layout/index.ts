@@ -23,6 +23,7 @@ export interface LayoutOptions {
   /** Bauteile, die stehen bleiben */ fixed?: string[]
   /** Kante je Stecker (Bezeichner → Seite) */ edges?: Record<string, Side>
   /** Zahl der Varianten */ variants?: number
+  /** Befestigungslöcher dürfen in die Ecken gesetzt werden, auch wenn das Maß feststeht (sonst bleiben sie dann stehen) */ holesFree?: boolean
   /** Zeitgrenze für alle Varianten (ms); mindestens eine wird immer gerechnet */ budgetMs?: number
   onProgress?: (text: string) => void
   shouldStop?: () => boolean
@@ -81,7 +82,8 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   const connSides: Side[] = hasRf ? ['left', 'right', 'bottom'] : ['left', 'right', 'bottom', 'top']
 
   /** Einheiten bilden; rows: gleiche Kanäle (Klemme oder Baustein samt Kleinteilen) in einer Reihe */
-  const prepare = (rows: boolean) => {
+  // inner: Taster, LEDs und stehende Stiftleisten dürfen nach innen (nur wenn es an der Kante nicht passt)
+  const prepare = (rows: boolean, inner = false) => {
   items = []
   const onNets = new Map<number, Set<Item>>()
   for (const { join, fis } of rigid) {
@@ -104,12 +106,13 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
       items.push({ unit: makeUnit(id, c.parts, { fixed: { x: f.at.x, y: f.at.y, k: ((k - c.parts[0].d + 4) % 4) as Rot } }), parts: c.parts, refs: c.parts.map(q => board.footprints[q.fi].ref) })
       continue
     }
-    if ((p.kind === 'button' && f.pads.length <= 6 && !/Rotary/i.test(f.lib + f.props.FootprintId)) || p.kind === 'led') { rowCells.push(c); continue }
+    if ((p.kind === 'button' && f.pads.length <= 6 && !/Rotary/i.test(f.lib + f.props.FootprintId)) || p.kind === 'led') { if (!inner) { rowCells.push(c); continue } }
     const want = o.edges?.[f.ref], extra: Partial<Unit> = {}
     if (p.kind === 'rf') Object.assign(extra, { edge: { front: 'top', sides: ['top'], inset: 0 }, radio: true })
     else if (p.kind === 'conn') {
       const m = geo(c.root)[c.parts[0].d].mouth
-      extra.edge = { front: m ?? 'bottom', sides: want ? [want] : connSides, inset: m ? 0 : 0.5 }
+      const u = geo(c.root)[0].u, long = Math.max(u[2] - u[0], u[3] - u[1])
+      if (!inner || m || want || long > 0.5 * Math.max(W0, H0)) extra.edge = { front: m ?? 'bottom', sides: want ? [want] : connSides, inset: m ? 0 : 0.5 }
     }
     if (c.parts.some(q => pinName(q.fi, /^(SW|LX|PH)$/i)) && c.parts.some(q => /^L\d/i.test(board.footprints[q.fi].ref))) extra.noisy = true
     if (/^(signal|preamp|sma|vsense)$/.test(p.block) || c.parts.some(q => /^(signal|preamp)$/.test(roles.parts.get(q.fi)?.block ?? ''))) extra.quiet = true
@@ -140,7 +143,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   }
   // ── Befestigungslöcher ──
   const holes = [...roles.parts.values()].filter(p => p.kind === 'hole').map(p => p.fi)
-  for (const fi of holes) { const f = board.footprints[fi]; items.push({ unit: makeUnit(f.ref, [{ fi, d: 0, x: 0, y: 0 }], { fixed: { x: f.at.x, y: f.at.y, k: 0 }, hole: true }), parts: [{ fi, d: 0, x: 0, y: 0 }], refs: [f.ref], hole: true }) }
+  for (const fi of holes) { const f = board.footprints[fi]; items.push({ unit: makeUnit(f.ref, [{ fi, d: 0, x: 0, y: 0 }], { fixed: { x: f.at.x, y: f.at.y, k: 0 }, hole: !fit && !o.holesFree }), parts: [{ fi, d: 0, x: 0, y: 0 }], refs: [f.ref], hole: true }) }
   for (const it of items) for (const n of new Set(it.unit.g[0].pads.map(p => p.net))) (onNets.get(n) ?? onNets.set(n, new Set()).get(n)!).add(it)
   // Breite der Gasse: Zahl der abgehenden Netze, Netze mit viel Strom zählen nach ihrer Bahnbreite
   const cu = board.copperThickness[board.copperLayers[0]] ?? 0.035
@@ -161,10 +164,13 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     // vier Löcher in vier Ecken der alten Platine behalten ihre Ecke
     const q = (i: Item) => { const p = board.footprints[i.parts[0].fi].at; return (p.y > (bb.minY + bb.maxY) / 2 ? 2 : 0) + (p.x > (bb.minX + bb.maxX) / 2 ? 1 : 0) }
     if (hs.length === 4 && new Set(hs.map(q)).size === 4) hs.sort((a, b) => q(a) - q(b))
+    // Im Freiraum der Antenne soll kein Metall sitzen: Bleibt neben ihm kein Platz für die oberen Löcher, rücken beide darunter
+    const zones = items.filter(i => i.unit.radio).map(i => i.unit.g[0]).filter(g => g.wings.length).map(g => ({ w: Math.max(...g.wings.map(x => x[2])) - Math.min(...g.wings.map(x => x[0])), d: Math.max(...g.wings.map(x => x[3])) - g.u[1] }))
     hs.forEach((it, k) => {
       const u = it.unit.g[0].u, a = Math.max(u[2], -u[0]) + 0.5, b = Math.max(u[3], -u[1]) + 0.5, two = hs.length === 2 ? [0, 3] : [0, 1, 2, 3]
+      const low = zones.find(z => w < z.w + 4 * a + 1)?.d ?? 0
       const c = two[k % two.length], n = Math.floor(k / 4), dx = n * (w - 2 * a) / (Math.ceil(hs.length / 4) || 1)
-      it.unit.fixed = { x: r3(c % 2 ? w - a - dx : a + dx), y: r3(c >= 2 ? h - b : b), k: 0 }
+      it.unit.fixed = { x: r3(c % 2 ? w - a - dx : a + dx), y: r3(c >= 2 ? h - b : b + low), k: 0 }
     })
   }
   // große Platinen: ein Schritt kostet dort mehr (Einheiten × Netze), deshalb ist die Gesamtarbeit gedeckelt – feste
@@ -180,10 +186,11 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     if (v && late()) break
     // gibt es gleiche Kanäle, stehen sie in jeder zweiten Variante in einer Reihe
     const rows = rowed && v % 2 === 0
-    if (rowed) prepare(rows)
+    if (rowed || v) prepare(rows)
     o.onProgress?.(`Anordnung: Variante ${v + 1} von ${n}`)
     const seed = seed0 + v * 101 + 1
     if (!fit) {
+      if (o.holesFree) { holeAt(W0, H0); for (const i of items) if (i.hole) { i.unit.fixed!.x += bb.minX; i.unit.fixed!.y += bb.minY } }
       const area: Area = { x0: bb.minX, y0: bb.minY, x1: bb.maxX, y1: bb.maxY, ...(plain ? {} : { loops: board.outline }) }
       const room = Math.abs(polyArea(board.outline[0] ?? [])) / need, loose = Math.max(0, Math.min(1.2, (room - 1.9) / 2))
       let r = run(area, seed, steps * 6, undefined, loose)
@@ -191,6 +198,12 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
       // passt es nicht: enger zusammen und näher an die Kante (0,2 mm Hofabstand reicht zum Bestücken, Richtwert)
       const tight: [number, number][] = [[gap, margin], [Math.min(gap, 0.4), Math.min(margin, 0.5)], [0.15, Math.min(margin, 0.3)]]
       for (let k = 1; k < 4 && r.bad > 0 && !(k > 1 && late()); k++) { const q = run(area, seed + 13 * k, steps * 6, undefined, 0, ...tight[k - 1]); if (q.bad < r.bad) r = q }
+      if (r.bad > 0 && !stop()) {
+        prepare(rows, true)
+        let q = run(area, seed + 71, steps * 6, undefined, 0, ...tight[1])
+        if (q.bad > 0 && !late()) { const q2 = run(area, seed + 72, steps * 6, undefined, 0, ...tight[2]); if (q2.bad < q.bad) q = q2 }
+        if (q.bad < r.bad) r = q; else prepare(rows)
+      }
       out.push(finish(r.st, W0, H0, r, W0 / H0, seed))
       continue
     }
