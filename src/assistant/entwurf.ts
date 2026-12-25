@@ -62,10 +62,12 @@ export interface EntwurfProgress {
 /** Auswahl-Rückfrage: angehakte Ergänzungen; Antwort als JSON {pick: string[], other: string} oder Text („Empfohlene übernehmen"). */
 export interface ChooseSpec { items: Suggestion[]; ideas: string[]; qty: number }
 
+/** Was zu einer Frage gehört, damit sie sich ohne Vorwissen beantworten lässt. Bei der Freigabe des Plans: Annahmen, Warnungen und was fehlt. */
+export interface AskMore { suggest?: string; why?: string; effects?: string[]; plan?: { assumptions: string[]; warnings: string[]; open: string[] } }
 export interface EntwurfDeps {
   tools: ToolRunner
   /** Rückfrage an den Nutzer; Antwort als Text (Vorschlag oder frei) */
-  ask: (question: string, options: string[], choose?: ChooseSpec) => Promise<string>
+  ask: (question: string, options: string[], choose?: ChooseSpec, more?: AskMore) => Promise<string>
   /** Sprachmodell: Auftrag → Anforderungen als JSON (optional; ohne liest der Stichwort-Parser) */
   understand?: (text: string) => Promise<unknown>
   /** Sprachmodell: Aufgabe mit JSON-Schema → JSON (Empfehlungen beim Mitdenken, Deutung von Nachträgen; optional) */
@@ -265,6 +267,7 @@ export function changedFields(a: Requirements, b: Requirements): string[] {
  * noch einmal liest – sonst kämen per Nachtrag entfernte Ergänzungen und „fehlt im Baukasten"-Einträge aus dem Satz
  * zurück („ohne Display", „ohne Taster"). Leerer text = es gilt nur requirements.
  */
+const komma = (v: number) => String(v).replace('.', ',')
 export const designArgs = (r: Requirements) => ({ text: '', requirements: { ...r, extras: r.extras ?? [], missing: r.missing ?? [] } })
 
 const NB = '(?![\\wäöüß])'
@@ -581,10 +584,12 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     if (!r.ok) throw new Error(`${name}: ${r.text}`)
     try { return JSON.parse(r.text) as T } catch { return r.text as unknown as T }
   }
-  const ask = async (q: string, options: string[]) => { stop(); log(q, 'frage'); const a = (await d.ask(q, options)).trim(); stop(); log(a || '(keine Antwort)', 'antwort'); return a }
+  const ask = async (q: string, options: string[], more?: AskMore) => { stop(); log(q, 'frage'); const a = (await d.ask(q, options, undefined, more)).trim(); stop(); log(a || '(keine Antwort)', 'antwort'); return a }
   let current: PhaseId = 'anforderungen'
   /** die Pflichtfragen sind durch, die Anforderungen stehen (auch wenn danach noch eine Sperre zu entscheiden ist) */
   let reqReady = false
+  /** selbst Angenommenes, das vor „So bauen?" zu bestätigen ist */
+  let assumed: string[] = []
   /** vergebliche Rückfragen an Sperren vor dem Mitdenken – zählen bei der Grenze in der Architektur mit */
   let blockIdle = 0
 
@@ -663,7 +668,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     for (let i = 0; !o.resume && i < 6; i++) {
       const q = briefing(req, known, o.text, devAnswers).questions.find(x => isDeviceQuestion(x.field) && !openQuestions(req, known).some(y => y.field === x.field))
       if (!q) break
-      const a = await ask(`${q.question}${q.suggest ? ` (Vorschlag: ${q.suggest})` : ''}`, q.options), res = catalogAnswer(req, q.field, a)
+      const a = await ask(`${q.question}${q.suggest ? ` (Vorschlag: ${q.suggest})` : ''}`, q.options, { suggest: q.suggest, why: q.why, effects: q.effects }), res = catalogAnswer(req, q.field, a)
       devAnswers.set(q.field, a)
       if (res?.note) log(res.note, 'warnung')
       if (res?.understood) { known = [...new Set([...known, ...knownAfter(req, res.req, q.field)])]; req = res.req }
@@ -694,7 +699,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     else await mitdenken(before)
 
     // Rahmenbedingungen, die niemand genannt hat: als Annahme übernehmen und vor „So bauen?" zeigen
-    if (!o.resume) { const b = briefing(req, known, o.text, devAnswers); if (!b.questions.length) { req = b.req; for (const x of b.assumptions) log('Annahme: ' + x.text, 'entscheidung') } }
+    if (!o.resume) { const b = briefing(req, known, o.text, devAnswers); if (!b.questions.length) { req = b.req; assumed = b.assumptions.map(x => x.text); for (const x of b.assumptions) log('Annahme: ' + x.text, 'entscheidung') } }
 
     for (let attempt = 0; ; attempt++) {
     try {
@@ -717,7 +722,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
       } else if (needOk) {
         if (okAsks++ >= 3) throw new Error('Nicht freigegeben: Die Antworten auf „So bauen?" habe ich nicht verstanden – gebaut wird nichts.')
         showPlan(plan)
-        const a = await ask(`So bauen? ${plan.blocks.length} Bausteine, etwa ${plan.board.w} × ${plan.board.h} mm, ${plan.board.layers} Lagen.`, ['So bauen', 'Abbrechen'])
+        const a = await ask(`So bauen? ${plan.blocks.length} Bausteine, etwa ${komma(plan.board.w)} × ${komma(plan.board.h)} mm, ${plan.board.layers} Lagen.`, ['So bauen', 'Abbrechen'], { plan: { assumptions: assumed, warnings: plan.problems, open: p.coverage?.open ?? [] } })
         if (/^abbrech/i.test(a)) throw new Error('abgebrochen')
         // Freigabe auch mit einem Rest, der nichts ändert („Ja, bitte bauen", „Ja, kannst du so bauen") – nie zum Modell
         if (approvesPlan(a, req)) break
@@ -736,17 +741,17 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
 
     // ---------- 3 Schaltplan und Platzierung ----------
     current = 'schaltplan'; phase(current, 'läuft')
-    const built = await call<{ parts: number; board: { width: number; height: number; layers: number }; edges: string[]; schematic_warnings: string[]; pins_swapped?: string; gpio?: Plan['gpio']; decisions?: string[]; too_small?: string }>('build_design', { ...designArgs(req), route: false })
+    const args = designArgs(req), built = await call<{ parts: number; board: { width: number; height: number; layers: number }; edges: string[]; schematic_warnings: string[]; pins_swapped?: string; gpio?: Plan['gpio']; decisions?: string[]; too_small?: string }>('build_design', { ...args, requirements: { ...args.requirements, assumed }, route: false })
     // die Anordnung hat Pins getauscht: Plan und Bericht zeigen die gebaute Belegung
     if (built.pins_swapped && built.gpio) { plan = { ...plan, gpio: built.gpio, ...(built.decisions ? { decisions: built.decisions } : {}) }; showPlan(plan); log(built.pins_swapped) }
     if (built.too_small) log(built.too_small, 'warnung')
     for (const w of built.schematic_warnings.slice(0, 5)) log('Schaltplan: ' + w, 'warnung')
-    phase(current, 'fertig', `${built.parts} Bauteile auf ${built.board.width} × ${built.board.height} mm, ${built.board.layers} Lagen`)
+    phase(current, 'fertig', `${built.parts} Bauteile auf ${komma(built.board.width)} × ${komma(built.board.height)} mm, ${built.board.layers} Lagen`)
 
     // ---------- 4 Verlegen ----------
     current = 'verlegen'; phase(current, 'läuft')
     let routed = await call<{ open_after: number; still_open: string[]; seconds: number }>('route_all', {})
-    phase(current, routed.open_after ? 'fertig' : 'fertig', routed.open_after ? `${routed.open_after} Verbindungen offen (${routed.still_open.slice(0, 4).join(', ')})` : `alles verlegt in ${routed.seconds} s`)
+    phase(current, routed.open_after ? 'fertig' : 'fertig', routed.open_after ? `${routed.open_after} Verbindungen offen (${routed.still_open.slice(0, 4).join(', ')})` : `alles verlegt in ${komma(Math.round(routed.seconds * 10) / 10)} s`)
 
     // ---------- 5 Bewerten ----------
     current = 'bewerten'; phase(current, 'läuft')
@@ -805,7 +810,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     for (const b of fab.blockers) log('Fertigung gesperrt: ' + b, 'warnung')
     for (const c of fab.checks_failed) log('Gegenprobe der Fertigungsdaten: ' + c, 'warnung')
     if (fab.do_not_order) log(fab.do_not_order, 'warnung')
-    phase(current, fab.ok ? 'fertig' : 'fehler', fab.ok ? `Fertigungsdaten geprüft, ${fab.price_usd.qty} Platinen etwa ${fab.price_usd.boards} $${fab.price_usd.assembly ? ` + Bestückung ${fab.price_usd.assembly} $` : ''}` : fab.do_not_order ?? 'Fertigungsdaten noch nicht freigegeben')
+    phase(current, fab.ok ? 'fertig' : 'fehler', fab.ok ? `Fertigungsdaten geprüft, ${fab.price_usd.qty} Platinen etwa ${komma(fab.price_usd.boards)} $${fab.price_usd.assembly ? `, Bestückung ${komma(fab.price_usd.assembly)} $` : ''}, ohne Bauteile` : fab.do_not_order ?? 'Fertigungsdaten noch nicht freigegeben')
     p.state = 'fertig'; p.revisable = true
     mirror()
     p.message = finalMessage(score, p.coverage)
@@ -1086,8 +1091,8 @@ export function scoreBasis(s: Pick<ScoreView, 'score' | 'facts'> & Partial<Pick<
 
 export function describe(r: Requirements): string {
   const src = r.power.source === 'usb' ? 'USB-C 5 V' : r.power.source === 'battery' ? `Li-Ion-Zelle ${r.power.vMin}–${r.power.vMax} V` : `Netzteil ${r.power.vMin}–${r.power.vMax} V`
-  const load = `${r.counts.load} Lastausgang${r.loadCurrent ? ` je ${String(r.loadCurrent).replace('.', ',')} A` : ''}${r.switchSide === 'high' ? ', Plus geschaltet (High-Side)' : ''}${r.pwm ? ', PWM' : ''}`
-  const f = r.features.map(x => x === 'led' ? `${r.counts.led} LED` : x === 'load' ? load : x === 'motor' ? `${r.counts.motor} Motor` : x).join(', ')
+  const load = `${r.counts.load} ${r.counts.load === 1 ? 'Lastausgang' : 'Lastausgänge'}${r.loadCurrent ? ` je ${String(r.loadCurrent).replace('.', ',')} A` : ''}${r.switchSide === 'high' ? ', Plus geschaltet (High-Side)' : ''}${r.pwm ? ', PWM' : ''}`
+  const f = r.features.map(x => x === 'led' ? `${r.counts.led} LED` : x === 'load' ? load : x === 'motor' ? `${r.counts.motor} ${r.counts.motor === 1 ? 'Motor' : 'Motoren'}` : FEATURE_NAMES[x] ?? x).join(', ')
   const x = (r.extras ?? []).map(e => e === 'button' ? `${r.counts.button ?? 1} Taster` : e === 'inputs' ? `${r.counts.input ?? 4} Optokoppler-Eingänge` : EXTRA_NAMES[e]).join(', ')
   return `${src}${r.mcu === 'none' ? '' : ', ' + controllerShort(r.mcu)}${f ? ', ' + f : ''}${x ? ', ' + x : ''}`
 }
