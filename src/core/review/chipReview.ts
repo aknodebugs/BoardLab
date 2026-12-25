@@ -300,3 +300,9 @@ export function chipSummary(t: ChipRow[]): string {
 }
 /** Tabelle allein, für Werkzeug, Bericht und Oberfläche; done = Befunde der Entwurfsprüfung */
 export const chipTable = (board: Board, done: Done[] = []): ChipRow[] => chipReview(board, { done: done.filter(d => !CHIP_RULES.has(d.rule)) }).table
+/** Abschnitt für Bericht.md */
+export function chipMarkdown(t: ChipRow[]): string {
+  if (!t.length) return '## Chip für Chip\n\nKein Baustein erkannt, nichts geprüft.\n'
+  const cell = (s: string) => s.replace(/\|/g, '/'), bad = t.flatMap(r => r.items.filter(i => i.state === 'warn' || i.state === 'error').map(i => `- ${r.ref}.${i.pin}${i.name && i.name !== i.pin ? ` (${i.name})` : ''}: ${i.text}`))
+  return ['## Chip für Chip', '', `${chipSummary(t)}. „In Ordnung" heißt: Die Regel für diesen Anschluss ist erfüllt.`, '', '| Chip | Anschlüsse geprüft | in Ordnung | Befund | nicht geprüft |', '|---|---|---|---|---|', ...t.map(r => `| ${cell(`${r.ref} ${r.value}`)} | ${r.ok + r.bad} von ${r.pins} | ${r.ok} | ${r.bad} | ${r.unknown} |`), ...(bad.length ? ['', ...bad] : []), ''].join('\n')
+}

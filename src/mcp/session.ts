@@ -23,7 +23,9 @@ import { autoPlace } from '../core/design/place'
 import { netCurrents, trackLoads, viaCurrent } from '../core/current/ampacity'
 import { arrangePowerStage, clearPowerCopper, findPowerStage, pathText, powerCopper, powerPaths, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import { releaseState, type ReleaseState } from '../core/quality/release'
-import { critiqueView, releaseView, scoreView } from './quality'
+import { critiqueView, releaseView, scoreView, stressView } from './quality'
+import { stressMarkdown, stressTest } from '../core/quality/stress'
+import { chipMarkdown, chipSummary, chipTable } from '../core/review/chipReview'
 import { boardForFab, fabPackage } from '../core/export/fabPackage'
 import { openPackage } from '../core/export/bundle'
 import { checkPackage, type PackageCheck } from '../core/export/packageCheck'
@@ -555,8 +557,10 @@ export class Session {
     const b = this.need(), circuit = a.brief === false ? '' : reviewBrief(b)
     // eine große Schaltung füllt als Text die ganze Antwort – dann nur auf ausdrücklichen Wunsch
     const big = a.brief === undefined && circuit.length > 20_000
+    const found = designReview(b), chips = chipTable(b, found)
     return {
-      findings: designReview(b).map(f => ({ severity: f.severity, rule: f.rule, title: f.title, detail: f.detail, source: f.source, parts: f.refs })),
+      ...(chips.length ? { chips: { summary: chipSummary(chips), rows: chips.slice(0, 40).map(r => `${r.ref} ${r.value}: ${r.pins} Anschlüsse, ${r.ok} in Ordnung, ${r.bad} Befund, ${r.unknown} nicht geprüft`) } } : {}),
+      findings: found.map(f => ({ severity: f.severity, rule: f.rule, title: f.title, detail: f.detail, source: f.source, parts: f.refs })),
       datasheets: datasheetParts(b).map(p => ({ ...p, hint: 'Datenblatt über die LCSC-Nummer' })),
       ...(a.brief === false ? {} : big ? { circuit_note: `Schaltung als Text ist ${Math.round(circuit.length / 1000)} 000 Zeichen lang und hier weggelassen; mit brief: true kommt sie mit.` } : { task: REVIEW_TASK, circuit })
     }
@@ -1587,6 +1591,8 @@ export class Session {
   }
   /** Schlussprüfung vor der Bestellung */
   releaseCheck(a: { qty?: number }) { const r = this.release(a.qty); this.readyBoard = r.verdict === 'bestellfertig' ? this.board : null; return releaseView(r) }
+  /** Belastungsprobe: Kurzschluss, Eingangsspannung, volle Last … */
+  stressTest(a: { ambient_c?: number }) { return stressView(stressTest(this.need(), { ambient: a.ambient_c })) }
   /** Bild mit nummerierten Schwachstellen, je Punkt die Aufrufe, die ihn beheben */
   critiqueBoard(a: { limit?: number; layer?: string; size?: number }): Shot {
     const b = this.need(), { items, info } = critiqueView(b, this.release(), a.limit), pic = this.viewBoard({ layer: a.layer, size: a.size, marks: items.map(x => ({ at: x.at, label: String(x.nr) })) })
@@ -1621,7 +1627,10 @@ export class Session {
     const accepted = [waiverMarkdown(b), b.checks?.length ? checksMarkdown(b.checks, runSimChecks(b, b.checks).results) : ''].filter(Boolean).join('\n')
     // Annahmen und nicht Umgesetztes aus dem Entwurf: Wer bestellt, soll sie noch einmal sehen
     const d = b.design, note = d && (d.assumptions.length || d.open.length) ? [`## Auftrag\n${d.wish}`, ...(d.assumptions.length ? ['### Annahmen\n' + d.assumptions.map(x => '- ' + x).join('\n')] : []), ...(d.open.length ? ['### Nicht umgesetzt\n' + d.open.map(x => '- ' + x).join('\n')] : [])].join('\n\n') : ''
-    if (a.report || accepted || note) this.files.write(md, [a.report ?? '', note, accepted].filter(Boolean).join('\n\n'))
+    // Belastungsprobe und Chip-Tabelle gehören zu jedem Bericht; fällt eine aus, steht das dort
+    const part = (title: string, f: () => string) => { try { return f() } catch { return `## ${title}\n\nNicht geprüft: Die Rechnung ist ausgefallen.` } }
+    const proof = [part('Belastungsprobe', () => stressMarkdown(stressTest(b))), part('Chip für Chip', () => chipMarkdown(chipTable(b, designReview(b))))].join('\n')
+    this.files.write(md, [a.report ?? '', note, proof, accepted].filter(Boolean).join('\n\n'))
     if (accepted) this.files.write(free, accepted)
     // Dateien, die sich schreiben ließen, sind noch keine bestellbare Platine: Das Urteil steht als Erstes in der Antwort
     const rel = this.release(a.qty), stop = pkg.order.items.filter(i => i.level === 'stop'), rest = pkg.order.items.filter(i => i.level !== 'stop' && i.level !== 'ok')

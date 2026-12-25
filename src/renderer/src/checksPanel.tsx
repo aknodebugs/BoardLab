@@ -16,6 +16,7 @@ import { findingWaivable, WaiveButton, WaivedList, WaiverManager } from './waive
 import { GroupRow, Spots } from './dfmRows'
 import { ReviewBrief } from './aiReview'
 import { ImportNotes } from './importNotes'
+import { ChipCard, StressCard } from './stressPanel'
 import { tjState } from './thermalText'
 import { fmt } from './util'
 import type { Pkgs } from './panelParts'
@@ -108,6 +109,8 @@ export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow, o
           </div>
         ))}
       </div>
+      <StressCard board={board} lib={lib} onShow={onShow} />
+      <ChipCard board={board} onShow={onShow} />
       <details className="blind" data-help="check-open"><summary>{REVIEW_BLIND_TITLE} ({REVIEW_BLIND.length})</summary><ul>{REVIEW_BLIND.map(x => <li key={x.id}>{x.text}</li>)}</ul></details>
       {onChange ? <WaivedList rows={waived} board={board} onChange={onChange} /> : null}
       {onChange ? <WaiverManager entries={entries} board={board} onChange={onChange} /> : null}
