@@ -1587,7 +1587,10 @@ export class Session {
         const p = this.takePlace(l as Candidate, sized)
         planes()
         const r = this.routeAll({})
-        return { board: this.need(), open: r.open_after, errors: runDrc(this.need()).violations.filter(v => /^(width|clearance|short|overlap)$/.test(v.kind)).length, quality: layoutQuality(this.need()).score ?? 0, info: { p, r } }
+        // Jeder Regelfehler sperrt die Bestellung (auch „Bauteil im Sperrbereich"): Eine Anordnung damit gewinnt nur, wenn keine ohne auskommt.
+        // 25 Punkte sind ein Richtwert – mehr, als sich gute Anordnungen desselben Entwurfs in der Note unterscheiden.
+        const errors = runDrc(this.need()).violations.filter(v => v.severity === 'error' && v.kind !== 'open').length
+        return { board: this.need(), open: r.open_after, errors, quality: (layoutQuality(this.need()).score ?? 0) - (errors ? 25 : 0), info: { p, r } }
       }, { most: 3, budgetMs: Math.min(BUILD_MS, this.rest() - 3000), onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() })!
       if (this.cancelled?.()) throw new Cancelled()
       this.board = best.board; placed = best.info.p; routed = best.info.r
