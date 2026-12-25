@@ -154,6 +154,19 @@ console.log('Sammeltausch: Lager und Ersparnis über alle Positionen')
   const other = run(1000, [[1, 1.02]], 0.02, [P('C2002', { jlc: 'preferred', category: RES, pkg: '0603', descr: '10kΩ 100mW ±1% 0603', prices: [[1, 0.02]] })])
   ok(equalSwaps(other).every(s => s.candidate.part.code === 'C2002') && Math.abs(other.saving - 2 * FEE) < 1e-9, `statt des teuren Basic-Teils das günstige Preferred-Teil (${other.saving} $)`)
 }
+{
+  // Unbekannter Preis ist nicht 0: weder beim Ersatz noch beim bisherigen Teil
+  const mk = (oldPrice: [number, number][], subs: [string, [number, number][]][]) => {
+    const o = P('C1001', { jlc: 'extended', category: RES, pkg: '0603', descr: '10kΩ 100mW ±1% 0603', prices: oldPrice })
+    const pr = priceBom([{ value: '10k', refs: ['R1'], footprint: 'R_0603_1608Metric', lcsc: 'C1001' }], 5, () => ({ prices: o.prices, jlc: 'extended', stock: 1e5, from: 'jlc' }))
+    return optimizeJlc({ board, price: pr, stock: subs.map(([c, prices]) => P(c, { category: RES, pkg: '0603', descr: '10kΩ 100mW ±1% 0603', prices })), info: () => o })
+  }
+  const noNew = mk([[1, 0.02]], [['C2001', []]]), noOld = mk([], [['C2001', [[1, 0.01]]]])
+  ok([noNew, noOld].every(r => r.lines[0].candidates[0]?.status === 'gleichwertig' && r.lines[0].candidates[0].partsDelta === undefined && !equalSwaps(r).length && r.saving === 0 && r.feeSaved === 0), 'Preis einer Seite unbekannt: Vorschlag bleibt sichtbar, wird nicht mitgetauscht, keine Ersparnis behauptet')
+  ok(/Preis unbekannt \(Ersatzteil\)/.test(noNew.lines[0].pickNote ?? '') && /Preis unbekannt \(bisheriges Teil\)/.test(noOld.lines[0].pickNote ?? ''), `Grund genannt: „${noNew.lines[0].pickNote}"`)
+  const both = mk([[1, 0.02]], [['C2001', []], ['C2002', [[1, 0.1]]]])
+  ok(both.lines[0].candidates[0]?.part.code === 'C2002' && equalSwaps(both)[0]?.candidate.part.code === 'C2002' && Math.abs(both.saving - (FEE - 5 * 0.08)) < 1e-9, `Teil mit bekanntem Preis geht vor, auch wenn es etwas teurer ist (${both.saving} $)`)
+}
 console.log('Nennleistung als Bruch')
 {
   const one = (alt: string, neu: string, v = '10k') => { const o = P('C1001', { jlc: 'extended', category: RES, pkg: '0603', descr: alt, prices: [[1, 0.02]] }); const pr = priceBom([{ value: v, refs: ['R1'], footprint: 'R_0603_1608Metric', lcsc: 'C1001' }], 5, () => ({ prices: o.prices, jlc: 'extended', stock: 1e5, from: 'jlc' })); return optimizeJlc({ board, price: pr, stock: [P('C2001', { category: RES, pkg: '0603', descr: neu })], info: () => o }).lines[0] }

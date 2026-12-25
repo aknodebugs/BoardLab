@@ -167,6 +167,10 @@ console.log('Freigabebündel')
   ok(!again.some(c => c.state === 'fail' && !c.layout) && again.length === p.contents.length, `Bündel gegen die Platine: ${again.length} Bereiche wie beim Paket`)
   z.file('Pruefbericht.md', 'geändert'); const bent = await openPackage(await z.generateAsync({ type: 'uint8array' }))
   ok(bent.sums?.state === 'fail' && /Pruefbericht\.md/.test(bent.sums.text), 'nachträglich geänderte Datei fällt auf')
+  z.remove('Stand.json'); const noState = await openPackage(await z.generateAsync({ type: 'uint8array' }))
+  ok(noState.sums?.state === 'fail' && /Stand\.json \(fehlt\)/.test(noState.sums.text), 'Stand herausgenommen: Prüfsummen zählen trotzdem')
+  const y = await JSZip.loadAsync(b1.zip); y.remove('SHA256SUMS.txt'); const noSums = await openPackage(await y.generateAsync({ type: 'uint8array' }))
+  ok(noSums.state?.rev === 'A' && noSums.sums?.state === 'unknown' && /nicht geprüft: SHA256SUMS\.txt fehlt/.test(noSums.sums.text), 'Prüfsummen herausgenommen: „nicht geprüft", nicht stillschweigend in Ordnung')
 
   // Unterschied: gleiche Platine zu anderer Zeit = kein Unterschied; Änderungen werden benannt
   const later = await fabPackage(p.board, { dx: 0.1, date: new Date('2027-02-01T12:34:56Z') }), s1 = b1.state, s2 = await releaseState(later.board, later, 'B', day)

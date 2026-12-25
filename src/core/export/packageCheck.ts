@@ -22,6 +22,8 @@ export interface PackageFile { name: string; content: string }
 export interface PackageCheck {
   /** was geprüft ist, z. B. „Kupfer oben" */
   area: string
+  /** Art des Bereichs, wo andere Prüfungen danach entscheiden: Verbindungen, doppelte Bezeichner, Drehung der Bauteile, Prüfsummen */
+  kind?: 'nets' | 'names' | 'rotation' | 'sums'
   /** ok = geprüft und richtig, fail = falsch oder fehlt, unknown = nicht prüfbar */
   state: 'ok' | 'fail' | 'unknown'
   /** wie viele Dinge verglichen (ok, unknown) bzw. zu beanstanden sind (fail) */
@@ -75,7 +77,7 @@ function compareRefs(want: string[], got: string[]) {
   const n = (l: string[]) => { const m = new Map<string, number>(); for (const r of l) m.set(r, (m.get(r) ?? 0) + 1); return m }, w = n(want), g = n(got)
   return { dup: [...w].filter(([, k]) => k > 1).map(([r]) => r).sort(byName), missing: [...w].filter(([r, k]) => (g.get(r) ?? 0) < k).map(([r]) => r).sort(byName), extra: [...g.keys()].filter(r => !w.has(r)).sort(byName), twice: [...g].filter(([r, k]) => w.has(r) && k > w.get(r)!).map(([r]) => r).sort(byName) }
 }
-const repeatNote = (area: string, dup: string[], file?: string): PackageCheck[] => dup.length ? [{ area: `${area} – Bezeichner`, state: 'fail', count: dup.length, layout: true, text: `${list(dup)}: schon auf der Platine mehrfach vergeben, der Bestücker kann die Teile nicht auseinanderhalten. Im Layout eindeutig benennen.`, file }] : []
+const repeatNote = (area: string, dup: string[], file?: string): PackageCheck[] => dup.length ? [{ area: `${area} – Bezeichner`, kind: 'names', state: 'fail', count: dup.length, layout: true, text: `${list(dup)}: schon auf der Platine mehrfach vergeben, der Bestücker kann die Teile nicht auseinanderhalten. Im Layout eindeutig benennen.`, file }] : []
 const plainValue = (s: string) => s.trim().toLowerCase().replace(/[µμ]/g, 'u').replace(/[Ωω]|\bohms?\b/g, '').replace(/,/g, '.').replace(/\s+/g, '')
 
 /** Stückliste: jedes Teil der Platine genau einmal, mit dem richtigen Wert; fremde Teile fallen auf */
@@ -155,7 +157,7 @@ function checkCpl(board: Board, text: string, own: boolean, shift: Vec2 | null, 
   if (more.length) notes.push(`zusätzlich in der Liste: ${list(more)}`)
   const bad = [...(k.missing.length ? [`es fehlen ${list(k.missing)}`] : []), ...(alien.length ? [`nicht zu bestücken: ${list(alien)}`] : []), ...(k.twice.length ? [`mehrfach: ${list(k.twice)}`] : []), ...(wrong.length ? [list(wrong, 3)] : [])], tail = notes.length ? '. ' + notes.join('; ') : ''
   const main: PackageCheck = bad.length ? { area, state: 'fail', count: k.missing.length + alien.length + k.twice.length + wrong.length, text: bad.join('; ') + tail, file } : { area, state: unsure ? 'unknown' : 'ok', count: rows.length, text: `${rows.length} Bauteile, ${k.dup.length ? 'vollständig' : 'jedes genau einmal'}, Seite und Ort stimmen${own ? ', Drehung wie im Layout' : ''}${tail}`, file }
-  return [main, ...repeatNote(area, k.dup, file), ...(want.size ? [{ area: 'Drehung der Bauteile', state: 'unknown' as const, count: want.size, text: 'nicht geprüft: ' + LOOK, file }] : [])]
+  return [main, ...repeatNote(area, k.dup, file), ...(want.size ? [{ area: 'Drehung der Bauteile', kind: 'rotation' as const, state: 'unknown' as const, count: want.size, text: 'nicht geprüft: ' + LOOK, file }] : [])]
 }
 
 // ---------- Verbindungen ----------
@@ -217,7 +219,7 @@ function layoutHoles(board: Board): NeedHole[] {
  */
 function checkNets(board: Board, copper: Map<string, GerberFile>, barrels: Barrel[], dx: number, opts: FabOptions): PackageCheck[] {
   const area = 'Verbindungen', cu = board.copperLayers, n = cu.length, roles = copperRoles(board), lost = roles.filter(r => !copper.has(r))
-  const skip = (text: string): PackageCheck[] => [{ area, state: 'unknown', count: 0, text: 'nicht geprüft: ' + text }]
+  const skip = (text: string): PackageCheck[] => [{ area, kind: 'nets', state: 'unknown', count: 0, text: 'nicht geprüft: ' + text }]
   if (lost.length) return skip(`${list(lost)} fehlt oder ist nicht lesbar`)
   const rs = rulesOf(board), tight = Math.min(rs.clearance, ...rs.classes.flatMap(c => [c.clearance ?? Infinity, c.inner ?? Infinity]), ...(rs.diffPairs ?? []).map(p => p.gap)), frame = makeRaster(board, Math.min(dx, tight / 3), layoutBox(board))
   if (1 / frame.ppm > tight / 2) return skip(`Die Platine ist zu groß, um Abstände von ${f2(tight)} mm im Bild zu trennen`)
@@ -240,12 +242,12 @@ function checkNets(board: Board, copper: Map<string, GerberFile>, barrels: Barre
   const say = (s: number[]) => s.map(name).join(' mit '), known = (s: number[]) => plan.shorts.some(q => s.every(i => q.includes(i))), pad = (l: string[]) => list(l.map(p => p.split('\n')[0]).sort(byName))
   const shorts = got.shorts.filter(s => real(s) && !known(s)).map(say), opens = [...got.opens].filter(([i, k]) => k > 1 && k > (plan.opens.get(i) ?? 0)).map(([i, k]) => `${name(i)} (${k} Teile${(plan.opens.get(i) ?? 0) > 1 ? `, im Layout ${plan.opens.get(i)}` : ''})`).sort(byName), noCu = [...got.bare].filter(p => !plan.bare.has(p))
   const bad = [...(shorts.length ? [`Kurzschluss ${list(shorts, 3)}`] : []), ...(opens.length ? [`nicht durchgehend verbunden: ${list(opens)}`] : []), ...(noCu.length ? [`ohne Kupfer in der Datei: ${pad(noCu)}`] : [])], out: PackageCheck[] = []
-  if (bad.length) out.push({ area, state: 'fail', count: shorts.length + opens.length + noCu.length, text: bad.join('; ') })
-  else out.push({ area, state: 'ok', count: got.opens.size, text: `${got.opens.size} Netze mit ${spots.filter(s => s.pad).length} Pads über ${got.holes} Bohrungen nachgerechnet: wie im Layout${odd || away.length ? '' : ', durchgehend verbunden, kein Kurzschluss'}${tied.size ? `. Absichtlich verbunden durch Kupfer eines Bauteils: ${list([...tied], 3)}` : ''}` })
+  if (bad.length) out.push({ area, kind: 'nets', state: 'fail', count: shorts.length + opens.length + noCu.length, text: bad.join('; ') })
+  else out.push({ area, kind: 'nets', state: 'ok', count: got.opens.size, text: `${got.opens.size} Netze mit ${spots.filter(s => s.pad).length} Pads über ${got.holes} Bohrungen nachgerechnet: wie im Layout${odd || away.length ? '' : ', durchgehend verbunden, kein Kurzschluss'}${tied.size ? `. Absichtlich verbunden durch Kupfer eines Bauteils: ${list([...tied], 3)}` : ''}` })
   // schon im Layout
   const s0 = plan.shorts.filter(real).map(say), o0 = [...plan.opens].filter(([, k]) => k > 1).map(([i, k]) => `${name(i)} (${k} Teile)`).sort(byName), b0 = [...plan.bare]
   const own = [...(s0.length ? [`Kurzschluss ${list(s0, 3)}`] : []), ...(o0.length ? [`nicht durchgehend verbunden: ${list(o0)}`] : []), ...(b0.length ? [`Pads ohne Kupfer: ${pad(b0)}`] : []), ...(away.length ? [`${away.length} Pads liegen weit neben der Platine, z. B. ${away[0]}`] : [])]
-  if (own.length) out.push({ area: 'Verbindungen im Layout', state: 'fail', count: s0.length + o0.length + b0.length + away.length, layout: true, text: `schon im Layout: ${own.join('; ')}. Die Dateien geben das so wieder – vor dem Bestellen im Layout beheben oder prüfen, ob es Absicht ist.` })
+  if (own.length) out.push({ area: 'Verbindungen im Layout', kind: 'nets', state: 'fail', count: s0.length + o0.length + b0.length + away.length, layout: true, text: `schon im Layout: ${own.join('; ')}. Die Dateien geben das so wieder – vor dem Bestellen im Layout beheben oder prüfen, ob es Absicht ist.` })
   return out
 }
 

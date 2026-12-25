@@ -92,21 +92,26 @@ class Gerber {
 /** Kleinere Löcher (mm) kann niemand bohren – solche Werte sind Platzhalter in der Quelldatei */
 const MIN_HOLE = 0.05
 
+/** Grund einer Exportsperre. Entschieden wird am Feld id, nie am Text. */
+export interface FabBlocker { id: 'unfilled' | 'planes' | 'outline-guessed' | 'outline-missing' | 'tiny-hole' | 'short'; text: string }
+/** Sperren, die den Umriss der Platine betreffen */
+export const isOutlineBlocker = (b: FabBlocker) => b.id === 'outline-guessed' || b.id === 'outline-missing'
 /** Gründe, aus denen ein Export falsche Platinen ergeben würde. Leere Liste = Export zulässig. */
-export function fabBlockers(board: Board): string[] {
-  const out: string[] = []
-  if (board.zones.some(z => !z.filled && z.layer.endsWith('.Cu'))) out.push('Mindestens eine Kupferfläche ist in der Quelldatei nicht gefüllt. Der Export würde sie als Vollfläche schreiben und damit Kurzschlüsse erzeugen. In KiCad alle Zonen füllen (B) und speichern.')
-  if (board.copperLayers.some(l => l.startsWith('InPlane'))) out.push('Die Platine nutzt Versorgungsebenen (Internal Planes), deren Freistellungen nicht eingelesen werden. Diese Lagen können nicht korrekt exportiert werden.')
+export const fabBlockers = (board: Board): string[] => fabBlockerList(board).map(b => b.text)
+export function fabBlockerList(board: Board): FabBlocker[] {
+  const list: FabBlocker[] = [], add = (id: FabBlocker['id'], text: string) => { list.push({ id, text }) }
+  if (board.zones.some(z => !z.filled && z.layer.endsWith('.Cu'))) add('unfilled', 'Mindestens eine Kupferfläche ist in der Quelldatei nicht gefüllt. Der Export würde sie als Vollfläche schreiben und damit Kurzschlüsse erzeugen. In KiCad alle Zonen füllen (B) und speichern.')
+  if (board.copperLayers.some(l => l.startsWith('InPlane'))) add('planes', 'Die Platine nutzt Versorgungsebenen (Internal Planes), deren Freistellungen nicht eingelesen werden. Diese Lagen können nicht korrekt exportiert werden.')
   const guess = guessedOutline(board)
-  if (guess) out.push(`Die Platinenkontur wurde nur geschätzt oder von einer Hilfslage übernommen: ${guess} Im Layout den Umriss selbst festlegen, dann ist der Export frei.`)
-  if (!board.outline.length) out.push('Keine Platinenkontur vorhanden.')
+  if (guess) add('outline-guessed', `Die Platinenkontur wurde nur geschätzt oder von einer Hilfslage übernommen: ${guess} Im Layout den Umriss selbst festlegen, dann ist der Export frei.`)
+  if (!board.outline.length) add('outline-missing', 'Keine Platinenkontur vorhanden.')
   const tiny = board.vias.filter(v => !(v.drill >= MIN_HOLE)).length + board.footprints.reduce((n, f) => n + f.pads.filter(p => p.drill && !(Math.min(p.drill.d, p.drill.w ?? p.drill.d) >= MIN_HOLE)).length, 0)
-  if (tiny) out.push(`${tiny} ${tiny === 1 ? 'Bohrung ist' : 'Bohrungen sind'} in der Datei kleiner als 0,05 mm. So kleine Löcher gibt es nicht – die Lagen wären dort nicht verbunden. Bitte die Bohrung der Vias bzw. Pads eintragen.`)
+  if (tiny) add('tiny-hole', `${tiny} ${tiny === 1 ? 'Bohrung ist' : 'Bohrungen sind'} in der Datei kleiner als 0,05 mm. So kleine Löcher gibt es nicht – die Lagen wären dort nicht verbunden. Bitte die Bohrung der Vias bzw. Pads eintragen.`)
   if (board.edited) {
     const shorts = checkLayout(board, 0.05).clashes.filter(c => c.short)
-    if (shorts.length) out.push(shorts.length + ' Kurzschluss-Stelle(n) nach Änderungen im Layout, z. B. ' + shorts[0].what + '. Im Schritt Layout beheben (dort lassen sich auch die Kupferflächen neu füllen).')
+    if (shorts.length) add('short', shorts.length + ' Kurzschluss-Stelle(n) nach Änderungen im Layout, z. B. ' + shorts[0].what + '. Im Schritt Layout beheben (dort lassen sich auch die Kupferflächen neu füllen).')
   }
-  return out
+  return list
 }
 
 /** Exporteinstellungen der Platine: Lötstopp-Aufweitung aus der Quelldatei, sonst 0,05 mm. */

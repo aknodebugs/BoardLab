@@ -3,7 +3,8 @@ import { readFileSync, existsSync } from 'node:fs'
 import { basename } from 'node:path'
 import { importBoard } from '../src/core/importBoard'
 import { demoKicadPcb } from '../src/core/demo'
-import { assemblyKind, orderCheck, pinOne, type PartInfo } from '../src/core/export/order'
+import { assemblyKind, openPoints, orderCheck, pinOne, type PartInfo } from '../src/core/export/order'
+import { fabBlockerList } from '../src/core/export/gerber'
 import { jlcCplCsv, cplCorrection } from '../src/core/export/jlc'
 import { bomLines } from '../src/core/export/jlc'
 import type { Board } from '../src/core/model'
@@ -68,6 +69,14 @@ console.log('Saubere Platine mit Teiledaten')
   const part = (stock: number, jlc: PartInfo['jlc']): PartInfo => ({ stock, jlc, price: 0.01, prices: [{ qty: 1, price: 0.01 }, { qty: 10, price: 0.005 }], currency: 'USD', descr: '±1% 100mW 10kΩ 0603 Chip Resistor', pkg: '0603', category: 'Chip Resistor - Surface Mount', cycle: 'normal' })
   const c1 = orderCheck(good, { C25804: part(5000, 'basic') }, 5)
   ok(clean(c1) && areaOf(c1, 'stock')?.state === 'pass' && areaOf(c1, 'fit')?.state === 'pass' && !!c1.cost && Math.abs(c1.cost.parts - 10 * 0.005) < 1e-9 && c1.cost.extended === 0, `Kosten aus der Preisstaffel (${c1.cost?.parts.toFixed(3)} USD für 10 Stück)`)
+  const free = orderCheck(good, { C25804: { ...part(5000, 'basic'), price: 0, prices: [] } }, 5)
+  ok(free.cost?.parts === 0 && free.cost.unknown === 1 && areaOf(free, 'stock')?.state === 'pass', 'Teil ohne Preis zählt als „Preis unbekannt", nicht als kostenlos; der Bestand gilt trotzdem')
+  // Sperren tragen eine Kennung: Der Bereich hängt nicht am Wortlaut
+  const noRim = { ...good, outline: [] }, guessed = { ...good, warnings: ['Kein Umriss gefunden, angenommen ist ein Rechteck um alle Bauteile.'] }, unfilled = { ...good, zones: [{ layer: 'F.Cu', net: 1, polys: [[{ x: 1, y: 1 }, { x: 2, y: 1 }, { x: 2, y: 2 }]], filled: false }] }
+  const why = (b: typeof good) => fabBlockerList(b).map(x => x.id).join(), at = (b: typeof good) => orderCheck(b).items.filter(i => i.title === 'Fertigungsdaten gesperrt').map(i => i.area).join()
+  ok(why(noRim) === 'outline-missing' && at(noRim) === 'outline' && why(guessed) === 'outline-guessed' && at(guessed) === 'outline' && why(unfilled) === 'unfilled' && at(unfilled) === 'data', 'Sperren nach Kennung den Bereichen Umriss und Fertigungsdaten zugeordnet')
+  const f = { severity: 'info', category: 'Schaltung', title: 'Beschaltung: 7 Punkte nicht geprüft', detail: '' } as const
+  ok(openPoints([{ ...f, points: 3 }, f]) === 4 && openPoints([]) === 0, 'offene Punkte aus dem Feld, nicht aus der Überschrift gezählt')
   const c2 = orderCheck(good, { C25804: part(0, 'basic') }, 5)
   ok(c2.level === 'stop' && c2.items.some(i => /nicht lieferbar/.test(i.title)), 'kein Bestand: rot')
   const c3 = orderCheck(good, { C25804: part(4, 'extended') }, 5)
