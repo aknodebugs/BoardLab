@@ -26,6 +26,7 @@ import { addHoles, HOLE_FP } from '../core/design/layout/holes'
 import { netCurrents, trackLoads, viaCurrent } from '../core/current/ampacity'
 import { arrangePowerStage, clearPowerCopper, findPowerStage, pathText, powerCopper, powerPaths, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import { releaseState, type ReleaseState } from '../core/quality/release'
+import { layoutQuality } from '../core/quality/quality'
 import { critiqueView, releaseView, scoreView } from './quality'
 import { boardForFab, fabPackage } from '../core/export/fabPackage'
 import { openPackage } from '../core/export/bundle'
@@ -1522,7 +1523,7 @@ export class Session {
         const p = this.takePlace(l as Candidate, sized)
         planes()
         const r = this.routeAll({})
-        return { board: this.need(), open: r.open_after, errors: runDrc(this.need()).violations.filter(v => /^(width|clearance|short|overlap)$/.test(v.kind)).length, info: { p, r } }
+        return { board: this.need(), open: r.open_after, errors: runDrc(this.need()).violations.filter(v => /^(width|clearance|short|overlap)$/.test(v.kind)).length, quality: layoutQuality(this.need()).score ?? 0, info: { p, r } }
       }, { most: 3, budgetMs: BUILD_MS, onProgress: t => this.step?.(t) })!
       this.board = best.board; placed = best.info.p; routed = best.info.r
     }

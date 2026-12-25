@@ -27,6 +27,8 @@ export function candidates(board: Board, a: PlaceArgs, o: { variants: number; bu
   const stage = a.power === false ? null : findPowerStage(b)
   const isSide = (s: unknown): s is Side => ['left', 'right', 'bottom', 'top'].includes(String(s))
   const side = isSide(a.power_edge) ? a.power_edge : undefined
+  const wrong = Object.entries(a.edges ?? {}).filter(([r, s]) => !isSide(s) || !board.footprints.some(f => f.ref === r))
+  if (wrong.length) throw new Error(`edges: ${wrong.map(([r, s]) => `${r} = ${s}`).join(', ')} – erlaubt sind vorhandene Bauteile mit left, right, top oder bottom.`)
   const edges = Object.fromEntries(Object.entries(a.edges ?? {}).filter((e): e is [string, Side] => isSide(e[1])))
   // steht ein Teil des Leistungsteils fest, wird er nicht als Einheit gebildet
   const arr = stage && !(a.fixed ?? []).length ? arrangePowerStage(b, stage, { side }) : null

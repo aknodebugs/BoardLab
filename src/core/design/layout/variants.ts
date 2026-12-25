@@ -1,5 +1,5 @@
 // Auswahl unter mehreren Anordnungen: Erst nach den Anordnungskosten, dann werden die besten verlegt, und es gewinnt, was am
-// wenigsten offen lässt, am wenigsten Vias braucht und die kürzesten Bahnen hat. Der Router kommt als Funktion herein.
+// wenigsten offen lässt, dann nach Layoutnote (ein Punkt wiegt wie 8 mm Bahn, Richtwert), Vias und Bahnlänge. Der Router kommt als Funktion herein.
 import type { Board } from '../../model'
 import type { LayoutResult } from './index'
 
@@ -12,7 +12,7 @@ export const routedScore = (open: number, vias: number, length: number, area: nu
  * Die besten Anordnungen verlegen, bis `most` erreicht oder die Zeit um ist; mindestens eine immer. Bleibt nach `most`
  * Versuchen etwas offen, dürfen die übrigen auch noch ran.
  */
-export function routeBest<T>(list: LayoutResult[], route: (l: LayoutResult) => { board: Board; open: number; /** Regelfehler, die vom Verlegen kommen (zu schmal, zu eng) */ errors?: number; info: T }, o: { most: number; budgetMs: number; onProgress?: (t: string) => void; shouldStop?: () => boolean }): RoutedVariant<T> | null {
+export function routeBest<T>(list: LayoutResult[], route: (l: LayoutResult) => { board: Board; open: number; /** Regelfehler, die vom Verlegen kommen (zu schmal, zu eng) */ errors?: number; /** Layoutnote 0–100 (quality.ts) */ quality?: number; info: T }, o: { most: number; budgetMs: number; onProgress?: (t: string) => void; shouldStop?: () => boolean }): RoutedVariant<T> | null {
   const t0 = Date.now()
   let best: RoutedVariant<T> | null = null, longest = 0, done = 0
   for (const l of list) {
@@ -24,7 +24,7 @@ export function routeBest<T>(list: LayoutResult[], route: (l: LayoutResult) => {
     o.onProgress?.(`Variante ${done + 1} verlegen (${l.w} × ${l.h} mm)`)
     const t = Date.now(), r = route(l), length = trackLength(r.board)
     longest = Math.max(longest, Date.now() - t); done++
-    const v: RoutedVariant<T> = { layout: l, board: r.board, open: r.open, vias: r.board.vias.length, length, score: routedScore(r.open, r.board.vias.length, length, l.w * l.h) + 15 * (r.errors ?? 0) + (l.clean ? 0 : 1e6), info: r.info }
+    const v: RoutedVariant<T> = { layout: l, board: r.board, open: r.open, vias: r.board.vias.length, length, score: routedScore(r.open, r.board.vias.length, length, l.w * l.h) + 15 * (r.errors ?? 0) - 8 * (r.quality ?? 0) + (l.clean ? 0 : 1e6), info: r.info }
     if (!best || v.score < best.score) best = v
   }
   return best
