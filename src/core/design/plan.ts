@@ -17,7 +17,7 @@ export interface Decision { topic: string; choice: string; why: string; alternat
 export interface DesignPlan {
   req: Requirements
   blocks: PlannedBlock[]
-  gpio: { signal: string; pin: string; why: string }[]   // Pinbelegung des Controllers
+  gpio: { signal: string; pin: string; why: string; /** erlaubte Pins (frei am Controller und mit der nötigen Fähigkeit) */ allowed?: string[] }[]   // Pinbelegung des Controllers
   decisions: Decision[]
   board: { w: number; h: number; layers: 2 | 4 }          // Startgröße (Schätzung aus Bauteilfläche)
   netCurrents: Record<string, number>                     // A je Netz (Versorgung, Lasten) → Leiterbahnbreite
@@ -202,7 +202,8 @@ function inputSpikeRisk(tvs: { type: string; vbr: number; vc: number }, IN: stri
     `Bei harten Störungen (Bordnetz, lange Leitungen) ${listDe(names)} durch ${names.length > 1 ? 'Typen' : 'einen Typ'} mit mindestens ${rating} V ersetzen oder einen Überspannungsbegrenzer (Surge-Stopper) zwischen Klemme und Schaltung setzen, der die Spitzen unter ${de(Math.min(...hit.map(g => g.vmax)))} V hält.`
 }
 
-export function planDesign(req: Requirements): DesignPlan {
+/** pins: gewünschte Pins je Signal (nach dem Platzieren getauscht, layout/pinswap.ts) – gelten nur, wenn der Pin es kann. */
+export function planDesign(req: Requirements, pins: Record<string, string> = {}): DesignPlan {
   const blocks: PlannedBlock[] = [], decisions: Decision[] = []
   const issues = checkRequirements(req)
   const warnings = issues.map(i => i.text)
@@ -797,13 +798,17 @@ export function planDesign(req: Requirements): DesignPlan {
     const needOf = (s: typeof signals[number]): PinCap | 'inpu' => s.adc ? 'adc' : s.need ?? 'out'
     const choice = (s: typeof signals[number]) => free.filter(p => can(p.caps, needOf(s))).length
     const taken = new Set<string>(), pinOf = new Map<string, string>()
+    const switches = (s: typeof signals[number]) => /^(LOAD\d|M\d+_(IN|PWM)|RS485_DE|MOT_|HB_|PWR_)/.test(s.signal)
+    for (const s of signals) { const p = free.find(q => q.pin === pins[s.signal]); if (p && !taken.has(p.pin) && can(p.caps, needOf(s))) { taken.add(p.pin); pinOf.set(s.signal, p.pin) } }
+    const swapped = pinOf.size > 0
     // Schaltausgänge auf Pins, die beim Start nicht High werden; hat der Controller viele solche Pins (ESP8266), wählen sie zuerst
-    const switches = (s: typeof signals[number]) => /^(LOAD\d|M\d+_(IN|PWM)|RS485_DE|MOT_|HB_|PWR_)/.test(s.signal), first = free.filter(p => p.boot).length >= 3
+    const first = free.filter(p => p.boot).length >= 3
     for (const s of signals.map((s, i) => ({ s, i, n: choice(s), w: first && switches(s) ? 0 : 1 })).sort((a, b) => a.w - b.w || a.n - b.n || a.i - b.i).map(q => q.s)) {
+      if (pinOf.has(s.signal)) continue
       const fit = free.filter(q => !taken.has(q.pin) && can(q.caps, needOf(s))), p = (switches(s) ? fit.find(q => !q.boot) : undefined) ?? fit[0]
       if (p) { taken.add(p.pin); pinOf.set(s.signal, p.pin) }
     }
-    for (const s of signals) { const pin = pinOf.get(s.signal); if (pin) gpio.push({ signal: s.signal, pin, why: s.why }) }
+    for (const s of signals) { const pin = pinOf.get(s.signal); if (pin) gpio.push({ signal: s.signal, pin, why: s.why, allowed: free.filter(q => can(q.caps, needOf(s)) && (q.pin === pin || !switches(s) || !q.boot)).map(q => q.pin) }) }
     const lost = signals.filter(s => !pinOf.has(s.signal))
     const NEED_TEXT: Record<string, string> = { adc: 'Analogeingang', pwm: 'PWM-Ausgang', sda: 'I²C SDA', scl: 'I²C SCL', tx: 'freier UART TX', rx: 'freier UART RX', cnt: 'Zähleingang', inpu: 'Eingang mit Pull-up', in: 'Eingang', out: 'Ausgang' }
     if (lost.length) stop(isS3
@@ -822,12 +827,12 @@ export function planDesign(req: Requirements): DesignPlan {
     const straps = spec!.fixed.filter(p => p.role === 'strap').map(p => p.pin)
     if (gpio.length) decisions.push(isS3 ? {
       topic: 'GPIO-Belegung', choice: gpio.map(g => `${g.signal} → ${g.pin}`).join(', '),
-      why: 'Vergeben aus der sicheren Liste IO4–IO18, IO21, IO38–IO42, IO1, IO2 in der Reihenfolge der Bausteine. Über die GPIO-Matrix sind UART, I²C, TWAI und PWM an jeden dieser Pins legbar.',
+      why: `Vergeben aus der sicheren Liste IO4–IO18, IO21, IO38–IO42, IO1, IO2 ${swapped ? 'nach der Lage der Bauteile (weniger Kreuzungen)' : 'in der Reihenfolge der Bausteine'}. Über die GPIO-Matrix sind UART, I²C, TWAI und PWM an jeden dieser Pins legbar.`,
       alternatives: ['Pins nach dem Platzieren tauschen, damit sich die Leitungen nicht kreuzen'],
       risks: ['IO0, IO3, IO45, IO46 (Startart) und IO19/IO20 (USB) bleiben frei; IO35–IO37 sind bei Modulen mit Octal-PSRAM belegt.', 'IO1–IO10 sind die ADC1-Eingänge – wird später ein Analogeingang gebraucht, dort einen frei lassen.']
     } : {
       topic: 'GPIO-Belegung', choice: gpio.map(g => `${g.signal} → ${g.pin}`).join(', '),
-      why: `Vergeben aus den ${free.length} frei nutzbaren Pins des ${MC} (${free.map(p => p.pin).join(', ')}). Jedes Signal liegt auf einem Pin, der kann, was es braucht (Analogeingang, PWM, I²C, UART, Zähler); Signale mit kleiner Auswahl zuerst, der Rest in der Reihenfolge der Bausteine.`,
+      why: `Vergeben aus den ${free.length} frei nutzbaren Pins des ${MC} (${free.map(p => p.pin).join(', ')}). Jedes Signal liegt auf einem Pin, der kann, was es braucht (Analogeingang, PWM, I²C, UART, Zähler); ${swapped ? 'danach nach der Lage der Bauteile getauscht, damit sich weniger Leitungen kreuzen' : 'Signale mit kleiner Auswahl zuerst, der Rest in der Reihenfolge der Bausteine'}.`,
       alternatives: ['Pins nach dem Platzieren tauschen, damit sich die Leitungen nicht kreuzen – dabei die Fähigkeiten der Pins beachten (GPIO-Tabelle des Controllers)'],
       risks: [
         ...(early.length ? [`${listDe(early.map(g => `${g.signal} (${g.pin})`))}: Der Controller zieht ${early.length > 1 ? 'diese Pins' : 'diesen Pin'} beim Start über einen internen Widerstand (30–100 kΩ) hoch. ${early.some(g => /^M/.test(g.signal)) ? 'Ein Motor kann dabei kurz anlaufen – mechanisch absichern oder einen Controller mit mehr Pins nehmen.' : 'Die 4,7 kΩ am Eingang des Schalters halten ihn trotzdem unter 0,5 V, die Last bleibt aus.'}`] : []),

@@ -27,7 +27,7 @@ export function onBoard(b: Board | undefined): { holes: number; testPoints: numb
 }
 
 const CONCEPTS: Concept[] = [
-  { re: /(?:befestigungs|montage|schraub)l[oö]ch\w*|(?:befestigungs)?bohrung\w*|\bm[2-5]\b(?:[- ]?(?:löcher|loch|schrauben?|bohrung\w*))?/g, what: 'Befestigungslöcher', check: c => onBoard(c.board).holes >= 2 ? yes(`${onBoard(c.board).holes} auf der Platine`) : open(c.board ? 'auf der Platine sind keine' : 'nach dem Bau prüfen', 'add_hole mit size "M3" und corners 4 (Abstand der Lochmitten vom Rand in mm).') },
+  { re: /(?:befestigungs|montage|schraub)l[oö]ch\w*|(?:befestigungs)?bohrung\w*|\bm[2-5]\b(?:[- ]?(?:löcher|loch|schrauben?|bohrung\w*))?/g, what: 'Befestigungslöcher', check: c => onBoard(c.board).holes >= (c.req.board.holes?.n || 2) ? yes(`${onBoard(c.board).holes} auf der Platine`) : open(c.board ? `auf der Platine sind ${onBoard(c.board).holes || 'keine'}` : 'nach dem Bau prüfen', 'add_hole mit size "M3" und corners 4 (Abstand der Lochmitten vom Rand in mm).') },
   { re: /(?:prüf|test|mess)punkt\w*|test[- ]?points?/g, what: 'Prüfpunkte', check: c => onBoard(c.board).testPoints ? yes(`${onBoard(c.board).testPoints} gesetzt`) : open('noch nicht gesetzt', 'Nach dem Bau add_test_point für jede Versorgung, GND und wichtige Signale.') },
   { re: /beschriftung\w*|beschriftet\w*|aufdruck\w*|\blogo\b|version\s*\d+(?:[.,]\d+)?/g, what: 'Beschriftung', check: c => onBoard(c.board).texts ? taken('Texte sind auf der Platine – Wortlaut prüfen') : open('noch kein Text auf der Platine', 'Im BoardLab-Fenster Text auf die Lage F.SilkS setzen.') },
   { re: /tiefentlad\w*|unterspannungsabschalt\w*|schutzschaltung\w*|zellenschutz\w*|\bbms\b|dw01\w*/g, what: 'Tiefentladeschutz', check: c => has(c, 'bat_guard') ? yes('Zellenschutz DW01A') : open('kein Zellenschutz im Plan', 'Zelle mit eingebauter Schutzschaltung verwenden.') },
@@ -182,7 +182,7 @@ export interface FullCoverage extends Coverage {
   /** offene Punkte mit dem Weg von Hand */
   by_hand: { what: string; how: string }[]
 }
-export function fullCoverage(req: Requirements, plan: DesignPlan, dropped: string[] = [], answers: ReadonlyMap<string, string> = new Map(), board?: Board): FullCoverage {
+export function fullCoverage(req: Requirements, plan: DesignPlan, dropped: string[] = [], answers: ReadonlyMap<string, string> = new Map(), board?: Board, /** Wunschmaß behalten, aber die Bauteile passen nicht: Begründung */ tight = ''): FullCoverage {
   const base = coverage(req, plan.blocks.map(b => b.block.id), dropped), items = wishItems(req.summary, req, plan, answers, board)
   const done = [...base.done], open = [...base.open], assumed: string[] = []
   const hand: { what: string; how: string }[] = base.open.map(o => { const what = o.replace(/\s*\(.*$/, ''); return { what, how: /^Mikrocontroller/.test(what) ? 'Mit new_project beginnen und den Controller aus der vollen Bibliothek mit schematic_apply setzen (Beschaltung nach Datenblatt).' : /^Sensor/.test(what) ? 'place_block "i2c" für ein Fühlermodul oder suggest_design mit pick ["i2c"].' : handFor(what) } })
@@ -198,6 +198,7 @@ export function fullCoverage(req: Requirements, plan: DesignPlan, dropped: strin
     const w = board.bbox.maxX - board.bbox.minX, h = board.bbox.maxY - board.bbox.minY, d = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
     if (Math.abs(w - req.board.w) > 1 || Math.abs(h - req.board.h) > 1) { open.push(`Platinenmaß ${d(req.board.w)} × ${d(req.board.h)} mm (gebaut ${d(w)} × ${d(h)} mm)`); hand.push({ what: 'Platinenmaß', how: 'set_outline auf das Wunschmaß, Bauteile mit place_parts verteilen.' }) }
   }
+  if (tight && !open.some(x => x.startsWith('Platinenmaß'))) { open.push(`Platinenmaß (${tight})`); hand.push({ what: 'Platinenmaß', how: 'Größer bauen oder Funktionen weglassen; der Nutzer entscheidet.' }) }
   // freigegebene Löcher, die auf der Platine fehlen: Sonst hielte der Nutzer die Annahme für erfüllt
   if (board && /Löcher M3/.test(answers.get('befestigung') ?? '') && onBoard(board).holes < 2 && !open.some(x => x.startsWith('Befestigungslöcher'))) { open.push('Befestigungslöcher (freigegeben, auf der Platine sind noch keine)'); hand.push({ what: 'Befestigungslöcher M3', how: 'add_hole mit size "M3" und corners 4.' }) }
   const total = done.length + assumed.length + open.length

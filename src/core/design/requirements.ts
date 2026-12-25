@@ -7,6 +7,8 @@ import { availableControllers, availableText, controllerById, controllerFromValu
 import { REV_PARALLEL, revpolMaxAmps } from './entry'
 import { DRV8871 } from './modules'
 import { F_PWM, highSideDesign, highSideMaxAmps, lowsideFet, NFETS } from './loads'
+import { SCREWS } from '../edit/mountingHoles'
+import { holesInText, type HoleWish } from './layout/holes'
 
 export type PowerSource = 'usb' | 'dc' | 'battery'
 /** Lastschalter gegen Masse (low: N-MOSFET schaltet Minus) oder gegen Plus (high: P-MOSFET schaltet Plus, Lasten an gemeinsamer Masse) */
@@ -55,7 +57,7 @@ export interface Requirements {
   motorDrive?: 'single'
   /** Strom, den die geregelte Schiene nach außen liefern soll (A), wenn der Auftrag ihn nennt – geprüft gegen LIMITS.buckA (questions.ts) */
   railCurrent?: number
-  board: { w?: number; h?: number; layers?: 2 | 4 }
+  board: { w?: number; h?: number; layers?: 2 | 4; /** Befestigungslöcher; n = 0: ausdrücklich keine */ holes?: HoleWish }
   qty: number                        // Stückzahl für Preis
   /** Gewünschtes, das der Baukasten (noch) nicht bauen kann – je ein Satz; der Plan hält dann an, statt still etwas anderes zu bauen. */
   missing?: string[]
@@ -485,6 +487,8 @@ export function namedSwitchSide(t: string): SwitchSide | undefined {
   const hi = present(t, HIGH_SIDE), lo = present(t, LOW_SIDE)
   return hi && !lo ? 'high' : lo && !hi ? 'low' : undefined
 }
+/** „4 Plus schaltende Ausgänge": Die Schaltseite steht zwischen Zahl und Ausgang – für das Zählen weglassen */
+const sideless = (s: string): string => s.replace(/(\d\s*(?:x\s*|×\s*)?)(?:(?:plus|minus|masse|high-?side|low-?side)[- ]?schaltende\w*|(?:high|low)[- ]?side)[- ](?=[a-zäöüß-]*(?:ausg|kan[aä]l|schalter))/gi, '$1')
 /** „Lauflicht", „Blinklicht": Anzeigen aus LEDs, keine geschaltete Last. */
 export const SHOW_LIGHT = '[a-zäöüß-]*(?:lauf|blink|blitz|flacker)licht\\w*'
 /** Sensor-Wunsch im Text („Temperatursensor", „BME280", „Wetterstation") – Sensoren selbst baut der Entwurf nicht, es gibt nur den I²C-Stecker. */
@@ -614,7 +618,9 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   if (miss.length) r.missing = miss
 
   // Name: der Anfang bis zum ersten „mit/with/für" oder Satzzeichen – kurz genug für einen Dateinamen
-  const words = typed.split(/[,.;:!?]|\s(?:mit|with|für|for|und|and)\s/i)[0].trim().split(/\s+/)
+  // „Baue mir eine kleine Drohne" heißt „kleine Drohne", nicht „Baue mir eine kleine"
+  const wanted = typed.replace(/^\s*(?:bitte\s+)?(?:(?:bau|mach|erstell|entwirf|entwickl|design)\w*|ich\s+(?:brauche|möchte|will|hätte\s+gern\w*))\s+(?:(?:mir|uns)\s+)?(?:bitte\s+)?(?:mal\s+)?(?:(?:eine?n?|den|die|das)\s+)?(?=\S)/i, '').replace(/^[a-zäöü]/, c => c.toUpperCase())
+  const words = (wanted || typed).split(/[,.;:!?]|\s(?:mit|with|für|for|und|and)\s/i)[0].trim().split(/\s+/)
   const cut = words.findIndex((w, i) => i > 0 && /^\d/.test(w))   // „Motorsteuerung 2 DC-Motoren" → „Motorsteuerung"
   const head = words.slice(0, Math.min(4, cut > 0 ? cut : 4)).join(' ')
   if (head) { r.name = head.slice(0, 40); known.add('name') }
@@ -658,8 +664,6 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // „Lauflicht", „Blinklicht" sind Anzeigen aus LEDs, keine geschaltete Last („Licht schalten", „Rücklicht" bleiben Lasten)
   // „Tageslicht", „Pflicht", „geschützt", „die LEDs sollen leuchten" sind ebenfalls keine Last
   const noShow = (s: string) => s.replace(new RegExp(SHOW_LIGHT, 'g'), m => ' '.repeat(m.length)).replace(NOT_A_LOAD, m => ' '.repeat(m.length))
-  // „4 Plus schaltende Ausgänge": Die Schaltseite steht zwischen Zahl und Ausgang
-  const sideless = (s: string) => s.replace(/(\d\s*(?:x\s*|×\s*)?)(?:(?:plus|minus|masse|high-?side|low-?side)[- ]?schaltende\w*|(?:high|low)[- ]?side)[- ](?=[a-zäöüß-]*(?:ausg|kan[aä]l|schalter))/g, '$1')
   const tl = noShow(sideless(t)), tcl = noShow(sideless(tc))
   // „Lichtsteuerung", „Beleuchtung" sind Lasten, zählen aber nicht als eigene Art neben den genannten Lampen
   // Dimmer und PWM-Ausgänge sind ebenfalls Lasten („PWM-Dimmer, 4 Kanäle, 6 A pro Strang") – wie „Lichtsteuerung" keine eigene Art
@@ -899,6 +903,8 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   const size = boardSize(t)
   if (size === 'case') known.add('ask:board')
   else if (size) { r.board = { ...r.board, ...size }; known.add('board') }
+  const holes = holesInText(t)
+  if (holes) r.board = { ...r.board, holes }
   const lay = /(?<![\d.,a-zäöüß])(\d{1,2}|ein|zwei|vier|sechs|acht|one|two|four|six|eight)[- ]?(?:lagen|lagig\w*|layers?|lagen-)(?![a-zäöüß])/.exec(t), layN = lay ? Number(lay[1]) || WORDS[lay[1]] : /(?:doppel|zwei|beid)seitige?\w*\s+(?:platine|leiterplatte|board|pcb)|double[- ]sided/.test(t) ? 2 : 0
   if (layN === 2 || layN === 4) { r.board = { ...r.board, layers: layN }; known.add('board') }
   else if (layN) lack(`${layN} Lage${layN === 1 ? '' : 'n'}: Der Entwurf baut Platinen mit 2 oder 4 Lagen.`)
@@ -1380,7 +1386,7 @@ export function checkRequirements(req: Requirements): RequirementIssue[] {
   else if (f.has('load') && ul !== undefined && source !== 'battery' && ul > vMax * 1.1) note(`Lasten für ${de(ul)} V an ${de(vMin)}–${de(vMax)} V Eingang: Die Lastklemmen führen nur die Eingangsspannung, und einen Aufwärtswandler gibt es im Baukasten nicht. Ein eigenes ${de(ul)}-V-Netzteil für die Lasten geht nicht einfach dazu: Die Freilaufdiode würde die höhere Spannung in den Eingang leiten. Besser die ganze Platine mit ${de(ul)} V versorgen.`)
   else if (f.has('load') && ul !== undefined && source === 'dc' && vMax > vMin * 1.5) note(`Lasten für ${de(ul)} V an ${de(vMin)}–${de(vMax)} V Eingang: Die Lastklemmen führen die Eingangsspannung ungeregelt – die Lasten müssen den ganzen Bereich vertragen.`)
   // Gezählte Dinge, mit denen der Entwurf nichts anfangen kann („4 Weichen"): sagen, statt sie still wegzulassen
-  const lost = unreadParts(req.summary)
+  const lost = unreadParts(sideless(req.summary))
   if (lost.length) note(`Im Auftrag steht ${lost.map(x => `„${x}"`).join(', ')} – das konnte ich keinem Baustein zuordnen, im Entwurf ist es nicht enthalten.`)
   // Controller, den der Auftrag nur ungefähr nennt: sagen, was wirklich gebaut wird
   const st = req.summary.toLowerCase()
@@ -1472,7 +1478,7 @@ export const REQUIREMENTS_SCHEMA: object = {
     motorCurrent: { type: 'number', description: 'Strom je Motor in A, nur wenn der Auftrag ihn nennt' },
     board: {
       type: 'object',
-      properties: { w: { type: 'number' }, h: { type: 'number' }, layers: { type: 'integer', enum: [2, 4] } }
+      properties: { w: { type: 'number' }, h: { type: 'number' }, layers: { type: 'integer', enum: [2, 4] }, holes: { type: 'object', properties: { n: { type: 'integer' }, d: { type: 'string', enum: ['M2', 'M2.5', 'M3', 'M4'] }, pitch: { type: 'number' } }, description: 'Befestigungslöcher, nur wenn genannt' } }
     },
     qty: { type: 'integer', minimum: 1 },
     missing: { type: 'array', items: { type: 'string' }, description: 'Gewünschtes, das der Baukasten nicht bauen kann – je ein kurzer Eintrag „Stichwort: Grund" (z. B. „SD-Karte: kein Kartenhalter im Baukasten"); sonst []' }
@@ -1480,6 +1486,7 @@ export const REQUIREMENTS_SCHEMA: object = {
   required: ['name', 'summary', 'power', 'rails', 'mcu', 'features', 'counts', 'board', 'qty', 'missing']
 }
 
+const holeWish = (v: unknown): HoleWish | undefined => { const o = v as { n?: unknown; d?: unknown; pitch?: unknown } | undefined, n = Number(o?.n), pitch = Number(o?.pitch); return o && typeof o === 'object' && Number.isFinite(n) && n >= 0 ? { n: Math.min(12, Math.round(n)), d: (String(o.d ?? 'M3').toUpperCase().replace(',', '.') in SCREWS ? String(o.d ?? 'M3').toUpperCase().replace(',', '.') : 'M3') as HoleWish['d'], ...(pitch >= 10 && pitch <= 200 ? { pitch } : {}) } : undefined }
 /** Zahl aus Zahl oder Text („24 V", „3,3") – sonst undefined. */
 function asNum(v: unknown): number | undefined {
   if (typeof v === 'number') return Number.isFinite(v) ? v : undefined
@@ -1549,7 +1556,8 @@ export function coerceRequirements(raw: unknown, fallback: Requirements, opt: { 
   const board: Requirements['board'] = {
     ...(bw !== undefined && bw > 0 ? { w: clamp(bw, 1, 5000) } : fb.board.w !== undefined ? { w: fb.board.w } : {}),
     ...(bh !== undefined && bh > 0 ? { h: clamp(bh, 1, 5000) } : fb.board.h !== undefined ? { h: fb.board.h } : {}),
-    ...(bl === 2 || bl === 4 ? { layers: bl as 2 | 4 } : fb.board.layers ? { layers: fb.board.layers } : {})
+    ...(bl === 2 || bl === 4 ? { layers: bl as 2 | 4 } : fb.board.layers ? { layers: fb.board.layers } : {}),
+    ...(holeWish(b.holes) ?? fb.board.holes ? { holes: holeWish(b.holes) ?? fb.board.holes } : {})
   }
   const lc = asNum(o.loadCurrent), mv = asNum(o.motorVoltage), qty = asNum(o.qty)
   const mcuRaw = typeof o.mcu === 'string' ? o.mcu.toLowerCase() : ''

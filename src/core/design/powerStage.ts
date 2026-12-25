@@ -229,7 +229,8 @@ function stageGeo(b: Board, st: PowerStage): Geo | null {
     const H = Math.max(2.5, Math.ceil((stageNeed(b, 'F.Cu', most) + 1.5) * 10) / 10)
     const inU = unite([...inPads, ...G.gndIn]), body = lbox(boxCorners(placeBoxOf(fin)))
     const tx0 = Math.max(inU[0] - 3.2, body[0] + 0.2), tx1 = Math.min(inU[2] + 3.2, body[2] - 0.2)
-    gcu = { gtrunk: [tx0, ys - H, tx1, inU[3] + 0.6], gband: [Math.min(sa[0], tx0) - 0.8, ys - H, Math.max(sa[2], tx1) + 0.8, ys], gjun: { x: (tx0 + tx1) / 2, y: ys - H / 2 } }
+    // 0,1 mm über die Pad-Mitte hinaus: genau auf ihr entschiede der Rundungsrest, ob das Pad in der Fläche sitzt
+    gcu = { gtrunk: [tx0, ys - H, tx1, inU[3] + 0.6], gband: [Math.min(sa[0], tx0) - 0.8, ys - H, Math.max(sa[2], tx1) + 0.8, ys + 0.1], gjun: { x: (tx0 + tx1) / 2, y: ys - H / 2 } }
   }
   return { side, toL, toB, inPads, chBus, chOutQ, chOutT, chCol, left, right, leftCh, rightCh, band, jun: { x: xin, y: yPin }, ...G, ...gcu, ...(feed ? { feed } : {}) }
 }

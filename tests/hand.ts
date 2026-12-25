@@ -79,7 +79,18 @@ r = await call('place_parts', { items: [{ refs: ['C2'], x: 25, y: 20 }], dry_run
 ok(!r.error && r.json.problems.some((t: string) => /C2/.test(t) && /U1/.test(t) && /mm verschieben/.test(t)), 'Kollision mit Weg, der sie löst')
 await call('place_parts', { items: [{ refs: ['U1'], lock: true }] })
 const at = JSON.stringify(fp('U1').at)
-ok((await call('place_parts', { items: [{ refs: ['U1'], dx: 2 }] })).error && (await call('move_component', { ref: 'U1', x: 3 })).error && (await call('auto_place')).error && JSON.stringify(fp('U1').at) === at, 'festgesetztes Teil bleibt liegen, auch bei move_component und auto_place')
+ok((await call('place_parts', { items: [{ refs: ['U1'], dx: 2 }] })).error && (await call('move_component', { ref: 'U1', x: 3 })).error && JSON.stringify(fp('U1').at) === at, 'festgesetztes Teil bleibt liegen, auch bei move_component')
+{
+  // auto_place ordnet um festgesetzte Teile und Löcher herum an, statt abzulehnen
+  const save = s.need(); await call('add_hole', { size: 'M3', corners: 4 })
+  const holes = () => JSON.stringify(s.need().footprints.filter(f => /^H\d/.test(f.ref)).map(f => f.at)), h0 = holes(); r = await call('auto_place')
+  ok(!r.error && r.json.fixed.includes('U1') && r.json.fixed.length === 5 && JSON.stringify(fp('U1').at) === at && holes() === h0 && !runDrc(s.need()).violations.some(v => v.kind === 'overlap'), 'auto_place lässt festgesetzte Teile und Löcher stehen und ordnet den Rest ohne Überdeckung')
+  const before = JSON.stringify(s.need().footprints.map(f => f.at)); s.cancelled = () => true; r = await call('auto_place'); s.cancelled = undefined
+  ok(r.error && JSON.stringify(s.need().footprints.map(f => f.at)) === before, 'Abbruch: auto_place endet, die Platine bleibt, wie sie war')
+  s.deadline = Date.now() + 3000; const t0 = Date.now(); r = await call('auto_place'); s.deadline = 0
+  ok(!r.error && Date.now() - t0 < 6000, `knappe Restzeit: auto_place liefert trotzdem ein Ergebnis (${Date.now() - t0} ms)`)
+  s.board = save
+}
 r = await call('place_parts', { items: [{ refs: ['C1'], nextto: 'U1' }] })
 ok(r.error && /nextto/.test(r.text) && /next_to/.test(r.text) && !/Invalid arguments/.test(r.text), 'falscher Schlüssel: deutsch, mit den möglichen Namen')
 r = await call('place_parts', { items: [{ refs: ['R1'], dx: 0.5 }, { refs: ['C2'], next_to: 'U7.1' }] })

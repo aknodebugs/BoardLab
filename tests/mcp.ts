@@ -295,7 +295,7 @@ console.log('Rückfragen, eigene Antworten und Neustart der Sitzung (Nachtrag)')
   // Pico W: Sperrfläche unter der Antenne (Vieleck aus dem KiCad-Footprint), Versorgung über die USB-Buchse des Moduls zählt als erfüllt
   const sP = new Session()
   const bP = sP.buildDesign({ text: 'Raspberry Pi Pico W mit 2 Tastern, Versorgung über USB', approval: 'confirmed' }) as unknown as { coverage: { done: string[]; open: string[] }; routing: { open_after: number } }
-  const keepP = (sP.board!.pourCutouts ?? []).filter(c => c.keepout && c.layer === '*')
+  const keepP = (sP.board!.pourCutouts ?? []).filter(c => c.keepout && c.layer === '*' && !c.part)   // ohne die Schraubenköpfe der Befestigungslöcher
   ok(keepP.length === 1 && keepP[0].poly.length === 8 && bP.routing.open_after === 0 && bP.coverage.done.some(t => /USB-Buchse des Moduls/.test(t)) && !bP.coverage.open.some(t => /USB/.test(t)),
     'Pico W: Antennen-Sperrfläche angelegt, verlegt; „Versorgung über USB" gilt mit der Buchse des Moduls als erfüllt')
   // Netze mit Stromangabe: kein Via, das weniger trägt als der Strom des Netzes (früher Laststrom durch ein 0,3-mm-Via)

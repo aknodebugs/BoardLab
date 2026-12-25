@@ -19,13 +19,17 @@ import { ASK_MAX, briefing, catalogAnswer, fixedAssumptions, knownAfter, leavesO
 import { fullCoverage, wishItems, type FullCoverage } from '../core/design/wish'
 import { approveText, askText, notYet, showAssumption, showQuestion, stageOf, type Approval, type AskVia } from './stages'
 import { buildFromPlan, planSymbols } from '../core/design/build'
-import { autoPlace } from '../core/design/place'
+import { candidates, smallestFor, tidyRefs, type Candidate, type PlaceArgs } from './layout'
+import { swapPins } from '../core/design/layout/pinswap'
+import { routeBest } from '../core/design/layout/variants'
+import { addHoles } from '../core/design/layout/holes'
 import { netCurrents, trackLoads, viaCurrent } from '../core/current/ampacity'
 import { revpolMaxAmps } from '../core/design/entry'
 import { finishBoard, hasFinish, stripFinish, type FinishParts, type FinishReport } from '../core/design/finish'
 import { ISO_GAP, isolatedNets } from '../core/design/isolation'
-import { arrangePowerStage, clearPowerCopper, findPowerStage, pathText, powerCopper, powerPaths, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
+import { findPowerStage, pathText, powerPaths, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import { releaseState, type ReleaseState } from '../core/quality/release'
+import { layoutQuality } from '../core/quality/quality'
 import { critiqueView, releaseView, scoreView, stressView } from './quality'
 import { stressMarkdown, stressTest } from '../core/quality/stress'
 import { chipMarkdown, chipSummary, chipTable } from '../core/review/chipReview'
@@ -34,7 +38,7 @@ import { openPackage } from '../core/export/bundle'
 import { checkPackage, type PackageCheck } from '../core/export/packageCheck'
 import { ipc2221Width } from '../core/checks'
 import type { Board, Footprint, Track, Vec2 } from '../core/model'
-import { distToSegment } from '../core/geom'
+import { distToSegment, polyArea } from '../core/geom'
 import { boardName, listBoards } from '../core/importBoard'
 import { Files, openFiles } from './files'
 import { drawBoard, partBox } from './picture'
@@ -111,6 +115,8 @@ const POWER_NET = /^(A|D|P)?GND\d*$|^VSS$|^[+-]\d+V\d*$|^V(CC|DD|EE|BUS|IN|BAT|S
 const bare = (n: string) => n.replace(/^\//, '').toUpperCase()
 /** So lange verlegt route_all höchstens am Stück (ms); danach gilt der beste Stand, ein weiterer Aufruf macht weiter */
 const ROUTE_MS = 50_000
+/** build_design: so lange dürfen die Varianten der Anordnung zusammen verlegt werden */
+const BUILD_MS = 40_000
 /** Braucht die Stromschiene mit 35 µm Kupfer mehr als diese Breite (mm), baut build_design mit 70 µm (2 oz). */
 const THICK_FROM = 12
 /** Kupferflächen, deren Umriss die alte Platinenkontur war (Masse über die ganze Platine), auf die neue Kontur setzen. */
@@ -118,8 +124,10 @@ function followOutline(before: Board, after: Board): Board {
   const o0 = before.outline[0], o1 = after.outline[0]
   if (!o0 || !o1 || !after.pours?.length) return after
   const same = (a: Vec2[], b: Vec2[]) => a.length === b.length && a.every((p, i) => Math.abs(p.x - b[i].x) < 1e-6 && Math.abs(p.y - b[i].y) < 1e-6)
-  if (same(o0, o1) || !after.pours.some(p => same(p.outline, o0))) return after
-  return { ...after, pours: after.pours.map(p => same(p.outline, o0) ? { ...p, outline: o1 } : p) }
+  // auch Flächen, die fast die ganze Platine bedeckten (importierte Platinen: Umriss selten genau gleich) – ab 40 % der Platine
+  const whole = (p: { outline: Vec2[]; firm?: boolean }) => same(p.outline, o0) || (!p.firm && Math.abs(polyArea(p.outline)) > 0.4 * Math.abs(polyArea(o0)))
+  if (same(o0, o1) || !after.pours.some(whole)) return after
+  return { ...after, pours: after.pours.map(p => whole(p) ? { ...p, outline: o1 } : p) }
 }
 
 let appLibrary = ''
@@ -201,6 +209,8 @@ export class Session {
   cancelled?: () => boolean
   /** Zeitpunkt, bis zu dem der ganze laufende Aufruf rechnen darf (ms); 0 = nur die Grenze je Verlegelauf */
   deadline = 0
+  /** Restzeit des laufenden Aufrufs in ms (ohne Grenze: unendlich) */
+  private rest() { return this.deadline ? Math.max(0, this.deadline - Date.now()) : Infinity }
   /** Verlegen anhalten: Abbruch, Zeit des Aufrufs um, oder dieser Lauf (seit t0) dauert zu lange */
   stopRouting(t0: number) { return !!this.cancelled?.() || Date.now() > (this.deadline || t0 + ROUTE_MS) }
   /** gesicherte Stände früherer Sitzungen (nur eigenständiger Server, sitzung.ts) */
@@ -1492,14 +1502,14 @@ export class Session {
   /** Projektzähler beim letzten plan_design: Der Plan zählt, bis gebaut oder etwas anderes geöffnet wird */
   private planDoc = -1
   private builtAnswers: ReadonlyMap<string, string> = new Map()
-  private builtCoverage(): FullCoverage | undefined { return this.built ? fullCoverage(this.built.req, this.built, this.builtDropped, this.builtAnswers, this.board ?? undefined) : undefined }
+  private builtCoverage(): FullCoverage | undefined { return this.built ? fullCoverage(this.built.req, this.built, this.builtDropped, this.builtAnswers, this.board ?? undefined, this.tight) : undefined }
   /** Ganzen Entwurf aufbauen: neues Projekt, Schaltplan aus Bausteinen, Platine, Platzierung, Masseflächen, Netzklassen für Ströme. */
   buildDesign(a: DesignArgs & { route?: boolean; finish?: boolean }) {
     // ohne Angaben gilt der letzte plan_design – neu gerechnet, damit Antworten des Nutzers seitdem (ask_user) zählen
     const args: DesignArgs | null = a.text || a.requirements ? a : this.lastArgs ? { ...this.lastArgs, ...(a.answers ? { answers: a.answers } : {}), ...(a.drop_missing ? { drop_missing: a.drop_missing } : {}) } : null
     const got = args ? this.requirementsOf(args) : null
     const strict = args?.text === '', brief = got && !strict ? this.brief(got.req, got.known, String(args?.text || got.req.summary), got.kept, a.approval) : undefined
-    const plan = got ? planDesign(brief ? brief.now : got.req) : this.plan
+    let plan = got ? planDesign(brief ? brief.now : got.req) : this.plan!
     if (!plan) throw new Error('Kein Plan – erst plan_design mit dem Wunsch des Nutzers (text) aufrufen oder text/requirements angeben. Wurde gerade abgebrochen oder angehalten, ist die Sitzung neu gestartet: Plan und Zwischenstände von vorher sind dann weg.')
     const kept = got?.kept ?? []
     if (plan.blocking?.length || (brief && stopped(kept, []))) {
@@ -1547,30 +1557,55 @@ export class Session {
       .sort((x, y) => y[1] - x[1])[0]?.[0] : undefined
     this.netClassesFor(plan, heavy, stageNets)
     this.planFor = plan
-    let placed = this.autoPlace({})
+    const wish = plan.req.board
+    if (wish.holes?.n) this.board = addHoles(this.need(), wish.holes)
+    // Wunschmaß: beide Maße fest = Umriss bleibt, nur eines = das andere richtet sich nach den Bauteilen
+    const sized: PlaceArgs = { ...(wish.w && wish.h ? { fit: false, holesFree: true } : wish.w ? { width: wish.w } : wish.h ? { height: wish.h } : {}), ...(wish.holes?.pitch ? { holePitch: wish.holes.pitch } : {}) }
+    let list = this.placeList(sized, 5, 10_000)
+    // Pins am Controller tauschen, wenn sich dadurch klar weniger kreuzt: Plan und Schaltplan neu, danach noch einmal anordnen
+    const better = this.rest() > 25_000 ? this.swapPlan(plan, list[0]) : null
+    let pinNote = ''
+    if (better) {
+      const keep = { sch: this.sch(), board: this.need(), list, plan }
+      this.setSch(buildFromPlan({ ...this.sch(), symbols: [], wires: [], labels: [], nc: [] }, better.plan, defs).sch)
+      this.syncToBoard()
+      const l2 = this.placeList(sized, 5, 10_000)
+      if (l2[0].clean && l2[0].cost < list[0].cost * 0.97) { list = l2; plan = better.plan; pinNote = better.text } else { this.board = keep.board }
+    }
+    this.plan = this.planFor = plan
+    let placed = this.takePlace(list[0], sized), tight = ''
+    if (!list[0].clean && wish.w && wish.h) {
+      const min = this.rest() > 20_000 ? smallestFor(this.need(), sized, wish.w, wish.h) : null
+      tight = `Auf ${String(wish.w).replace('.', ',')} × ${String(wish.h).replace('.', ',')} mm passen die Bauteile einseitig nicht ohne Überdeckung${list[0].outside.length ? ` (über der Kante: ${list[0].outside.slice(0, 8).join(', ')})` : list[0].overlaps?.length ? ` (${list[0].overlaps.slice(0, 8).join(', ')})` : ''}.${min ? ` Gebraucht werden etwa ${String(min.w).replace('.', ',')} × ${String(min.h).replace('.', ',')} mm.` : ''} Den Nutzer fragen: größere Platine oder weniger Funktionen – so nicht fertigen.`
+    }
     // 4 Lagen: GND auf beiden Innenlagen, Signale außen – jede Signallage hat eine Bezugsfläche direkt daneben (EMV)
     const ground = this.need().nets.find(n => bare(n) === 'GND'), power = heavy && this.need().nets.find(n => bare(n) === bare(heavy))
-    if (ground) this.board = addPlanes(this.need(), four ? [{ layer: 'In1.Cu', net: ground }, { layer: 'In2.Cu', net: power || ground }] : [{ layer: 'B.Cu', net: ground }, { layer: 'F.Cu', net: ground }])
-    // Schraubklemmen voll an die Massefläche: der Rückstrom der Lasten fließt dort
-    if (stage) this.commit(solidTerminals(this.need()))
-    let routed = a.route === false ? null : this.routeAll({})
-    // bleibt etwas offen: einmal mit mehr Abstand neu platzieren und verlegen, das bessere Ergebnis behalten –
-    // eine einfache Platine soll nicht mit einer offenen Verbindung abgeliefert werden
-    // (nur, wenn dafür noch Zeit ist: Ein Aufruf, der zu lange dauert, gilt bei Claude als gescheitert)
-    if (routed && routed.open_after > 0 && !(this.deadline && Date.now() > this.deadline - 8000)) {
-      const keep = { board: this.board, placed, routed }
-      try {
-        const p2 = this.autoPlace({ gap: 2.5 })
-        const r2 = this.routeAll({})
-        if (r2.open_after < routed.open_after) { placed = p2; routed = r2 } else this.board = keep.board
-      } catch (e) { if (e instanceof Cancelled) throw e; this.board = keep.board }
+    // Flächen anlegen; Schraubklemmen voll an die Massefläche: der Rückstrom der Lasten fließt dort
+    const planes = () => {
+      if (ground) this.board = addPlanes(this.need(), four ? [{ layer: 'In1.Cu', net: ground }, { layer: 'In2.Cu', net: power || ground }] : [{ layer: 'B.Cu', net: ground }, { layer: 'F.Cu', net: ground }])
+      if (stage) this.commit(solidTerminals(this.need()))
     }
+    let routed: ReturnType<Session['routeAll']> | null = null
+    if (a.route === false) planes()
+    else {
+      // die besten Anordnungen verlegen und die beste behalten (offen → Vias → Länge)
+      const best = routeBest(list, l => {
+        const p = this.takePlace(l as Candidate, sized)
+        planes()
+        const r = this.routeAll({})
+        return { board: this.need(), open: r.open_after, errors: runDrc(this.need()).violations.filter(v => /^(width|clearance|short|overlap)$/.test(v.kind)).length, quality: layoutQuality(this.need()).score ?? 0, info: { p, r } }
+      }, { most: 3, budgetMs: Math.min(BUILD_MS, this.rest() - 3000), onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() })!
+      if (this.cancelled?.()) throw new Cancelled()
+      this.board = best.board; placed = best.info.p; routed = best.info.r
+    }
+    this.board = tidyRefs(this.need()).board
+    // Texte, Prüfpunkte und Passermarken erst auf die fertige Platine
     const done = routed && a.finish !== false ? this.finish() : null
     // Leistungsteil nach dem Verlegen noch einmal messen: Masseflächen und Leiterbahnen stehen erst jetzt
     const stage2 = placed.power ? findPowerStage(this.need()) : null
     const powerRep = placed.power && stage2 ? this.powerInfo(stage2, placed.power.edge) : placed.power
     // erst jetzt gilt die Platine als aus diesem Plan gebaut (newProject oben hat den alten Stand zurückgesetzt)
-    this.built = plan; this.builtDropped = this.planDropped; this.builtAnswers = brief?.effective ?? new Map(); this.builtUnseen = brief?.unseen ? brief.list.map(x => x.text) : []; this.rounds = 0
+    this.built = plan; this.tight = tight; this.builtDropped = this.planDropped; this.builtAnswers = brief?.effective ?? new Map(); this.builtUnseen = brief?.unseen ? brief.list.map(x => x.text) : []; this.rounds = 0
     const cov = this.builtCoverage()!
     // Annahmen und Offenes gehören zur Platine: Sie stehen im gespeicherten Projekt und im Bericht
     this.board = { ...this.need(), design: { wish: plan.req.summary, assumptions: brief?.list.map(x => x.text) ?? [], open: cov.by_hand.map(x => `${x.what}: ${x.how}`) } }
@@ -1581,6 +1616,8 @@ export class Session {
       ...(routed ? { routing: { open_after: routed.open_after, still_open: routed.still_open, seconds: routed.seconds } } : {}),
       ...(done ? { finish: { ...done, ...(done.missing.length ? {} : { missing: undefined }) } } : {}),
       ...(powerRep ? { power: powerRep } : {}),
+      ...(pinNote ? { pins_swapped: pinNote, decisions: plan.decisions.map(decisionText) } : {}), gpio: plan.gpio.map(g => ({ signal: g.signal, pin: g.pin, why: g.why })),
+      ...(tight ? { too_small: tight } : {}),
       ...(thick ? { copper: '70 µm Kupfer (2 oz) auf beiden Lagen – beim Bestellen so angeben; mit 35 µm trüge die Zuleitung den Strom nicht.'
         + (lifted?.changed.length ? ` Restring für 2 oz (JLCPCB: 0,254 mm) angehoben: ${[...new Set(lifted.changed.map(c => `${c.ref} Pad ${c.pad} ${String(+c.from.toFixed(3)).replace('.', ',')} → ${String(+c.to.toFixed(3)).replace('.', ',')} mm`))].join(', ')} – Kupfer um die Bohrung vergrößert, Bohrung unverändert.` : '') } : {}),
       coverage: cov,
@@ -1616,27 +1653,46 @@ export class Session {
    * Hat die Platine einen Leistungsteil (Netze mit Stromangabe, die als Leiterbahn zu breit würden), wird er als eigene Zone
    * an eine Kante gesetzt und bekommt Kupferflächen statt Leiterbahnen (power: false schaltet das ab).
    */
-  autoPlace(a: { gap?: number; margin?: number; fit?: boolean; seed?: number; aspect?: number; keep_routes?: boolean; power?: boolean; power_edge?: string }) {
-    let b = this.need()
-    const fest = b.footprints.filter(f => f.locked).map(f => f.ref)
-    if (fest.length) throw new Error(`auto_place würde festgesetzte Teile verschieben: ${fest.join(', ')}. Entweder mit place_parts von Hand weiter, oder sie lösen (place_parts items [{refs: ${JSON.stringify(fest)}, lock: false}]).`)
-    if (!a.keep_routes && (b.tracks.length || b.vias.length)) b = { ...b, tracks: [], vias: [], edited: true }
-    if (hasFinish(b)) { this.refinish = true; b = stripFinish(b) }
-    const hadFirm = !!b.pours?.some(p => p.firm)
-    b = clearPowerCopper(b)
-    const stage = a.power === false ? null : findPowerStage(b)
-    const side = a.power_edge && ['left', 'right', 'bottom', 'top'].includes(a.power_edge) ? a.power_edge as 'left' | 'right' | 'bottom' | 'top' : undefined
-    const arr = stage ? arrangePowerStage(b, stage, { side }) : null
-    const r = autoPlace(arr?.board ?? b, { gap: a.gap, margin: a.margin, fit: a.fit ?? true, seed: a.seed, aspect: a.aspect, ...(arr ? { join: [arr.join] } : {}) })
-    // Flächen, die die ganze Platine bedeckten (Masse), folgen dem neuen Umriss
-    const nb = followOutline(b, r.board)
-    this.commit(stage ? powerCopper(nb, stage) : hadFirm ? refillZones(nb).board : nb)
+  autoPlace(a: PlaceArgs) {
+    for (const r of [...(a.fixed ?? []), ...Object.keys(a.edges ?? {})]) if (!this.need().footprints.some(f => f.ref === r)) throw new Error(`Bauteil ${r} gibt es auf der Platine nicht.`)
+    // von selbst gesetzte Texte, Prüfpunkte und Passermarken kommen nach dem Verlegen neu
+    if (hasFinish(this.need())) { this.refinish = true; this.board = stripFinish(this.need()) }
+    // festgesetzte Teile (place_parts lock, add_hole) bleiben stehen, der Rest ordnet sich darum herum
+    const fest = this.need().footprints.filter(f => f.locked && f.ref).map(f => f.ref), b: PlaceArgs = fest.length ? { ...a, fixed: [...new Set([...(a.fixed ?? []), ...fest])] } : a
+    const r = this.takePlace(this.placeList(b, 4, 15_000)[0], b)
+    return b.fixed?.length ? { ...r, fixed: b.fixed, ...(a.fit ? { size: 'Größe nicht angepasst: Feste Teile stehen an ihrem Platz. Größe mit set_outline ändern.' } : {}) } : r
+  }
+  /** Bessere Pinbelegung für die Anordnung l – null, wenn sich nichts klar verbessert */
+  private swapPlan(plan: DesignPlan, l: Candidate): { plan: DesignPlan; text: string } | null {
+    const pads = l.board.footprints.map(f => f.pads.length), group = this.need().schematic?.symbols.filter(y => y.place && plan.gpio.length && y.place.group.startsWith(plan.req.mcu + ':')).map(y => y.ref) ?? []
+    const mcu = l.board.footprints.map((f, i) => i).filter(i => group.includes(l.board.footprints[i].ref)).sort((x, y) => pads[y] - pads[x])[0]
+    if (mcu === undefined || !plan.gpio.length) return null
+    const sig = plan.gpio.filter(g => g.allowed).map(g => ({ signal: g.signal, pin: g.pin, can: (p: string) => g.allowed!.includes(p) }))
+    const r = swapPins(l.board, mcu, sig, [...new Set(plan.gpio.flatMap(g => g.allowed ?? []))])
+    if (!r) return null
+    const next = planDesign(plan.req, r.pins)
+    if (next.blocking?.length || next.gpio.length !== plan.gpio.length) return null
+    return { plan: next, text: `Pins nach der Lage getauscht (Kreuzungen am Controller ${r.crossBefore} → ${r.crossAfter}): ${next.gpio.filter(g => plan.gpio.find(q => q.signal === g.signal)?.pin !== g.pin).map(g => `${g.signal} → ${g.pin}`).join(', ')}` }
+  }
+  /** Varianten der Anordnung, beste zuerst (die Platine bleibt unverändert) */
+  private placeList(a: PlaceArgs, variants: number, budgetMs: number): Candidate[] {
+    const list = candidates(this.need(), a, { variants, budgetMs: Math.min(budgetMs, this.rest() - 2000), follow: followOutline, onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() })
+    if (this.cancelled?.()) throw new Cancelled()
+    if (!list.length) throw new Error('Auf der Platine stehen keine Bauteile, die sich anordnen lassen – erst sync_to_board.')
+    return list
+  }
+  private takePlace(r: Candidate, a: PlaceArgs) {
+    this.commit(tidyRefs(r.ready).board)
     return {
       width: r2(r.w), height: r2(r.h), groups: r.groups.length, edges: r.groups.filter(g => g.edge).map(g => `${g.refs[0]}: ${g.edge}`), outside: r.outside,
-      ...(stage ? { power: this.powerInfo(stage, r.groups.find(g => g.id === stage.input)?.edge) } : {}),
+      ...(r.clean ? {} : { warning: 'Die Bauteile passen auf diese Platine nicht ohne Überdeckung'
+        + (r.overlaps?.length ? ` (${r.overlaps.slice(0, 8).join(', ')})` : '') + ' – größere Platine (fit: true oder set_board_size) oder kleineres gap wählen.' }),
+      ...(r.stage ? { power: this.powerInfo(r.stage, r.groups.find(g => g.id === r.stage!.input)?.edge) } : {}),
       ...(a.keep_routes ? {} : { note: 'Vorhandene Leiterbahnen wurden entfernt – danach route_all.' })
     }
   }
+  /** build_design hat die Bauteile auf dem Wunschmaß nicht unterbekommen (gilt, solange die Platine so groß bleibt) */
+  private tight = ''
   /** Kupferfläche über die ganze Platine auf einer Lage (z. B. GND unten). */
   addPour(a: { layer: string; net: string }) {
     const b = this.need(), layer = /^top$/i.test(a.layer) ? 'F.Cu' : /^bottom$/i.test(a.layer) ? 'B.Cu' : a.layer
