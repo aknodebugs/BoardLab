@@ -120,8 +120,10 @@ export class SegIndex {
 const NO_PAIR = /LOAD|LAST|MOT|OUT\d*[_+-]?[PN]?$|LED|LAMP|BAT|SPK|SPEAK|LS\d|COIL|RELAY|RELAIS|PWR|POWER|VIN|VOUT|VBUS|HEAT|FAN|PUMP|PUMPE|SHUNT|SENSE|ISENS/i
 /** Namen, die auf ein wirkliches Differenzpaar deuten – ohne Eintrag in den Regeln zählen nur sie */
 const PAIR_NAME = /USB|(^|[^A-Z])U?\d?D[+-]$|(^|[^A-Z])D[PMN]$|CAN|ETH|TRD|LAN|WAN|MDI|RX|TX|PCIE|LVDS|HDMI|TMDS|CLK|CK|MIPI|CSI|DSI|EDP|SATA|LANE|DATA|DQS/i
-/** CAN ist langsam und auf der Platine kurz: Gute Platinen führen es oft einzeln. Es zählt nicht in die Note, nur als Hinweis. */
-export const isSlowPair = (name: string) => /CAN[_-]?[HL]?$/i.test(netLeaf(name))
+/** Feldbusse (CAN, RS-485, RS-422) sind langsam und auf der Platine kurz: Alle zwölf gemessenen menschlichen CAN-Paare laufen großteils einzeln. Sie zählen nicht in die Note, nur als Hinweis. */
+export const isSlowPair = (name: string) => /CAN[_-]?[HL]?$/i.test(netLeaf(name)) || /RS-?_?4(85|22)/i.test(netLeaf(name))
+/** USB 2.0 (D+/D−): Full-Speed mit 4–20 ns Flanke, High-Speed ab 0,5 ns. Superspeed, HDMI, Ethernet … gehören nicht dazu */
+export const isUsb2Pair = (name: string) => { const n = netLeaf(name); return !/SS|TX|RX|SBU/i.test(n) && (/(^|[^A-Z])U?\d?D[_-]?[+PN-]?$/i.test(n) || /USB.*D[_-]?[+PN]$/i.test(n)) }
 /** Differenzpaare: aus den Regeln und – auch ohne Eintrag dort – an den Netznamen erkannt */
 export function pairsOf(board: Board, rules: DesignRules = rulesOf(board)): { pair: DiffPair; p: number; n: number; listed: boolean }[] {
   const idx = new Map(board.nets.map((n, i) => [clean(n).toUpperCase(), i] as const)), find = (n: string) => idx.get(clean(n).toUpperCase()) ?? 0

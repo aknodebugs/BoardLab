@@ -28,7 +28,7 @@ export const RAIL_WIDTH = 0.4
 
 const WHY: Record<string, string> = {
   decapScore: 'Je länger der Weg, desto weniger hilft der Kondensator gegen Stromspitzen.', railOhm: 'Dünne, lange Versorgung: Spannung fällt ab, Störungen koppeln über.', railThin: 'Dünne Versorgung wirkt wie ein Widerstand und eine Antenne; Fläche oder breiter Stamm ist üblich.',
-  gndVias: 'Zu wenige Verbindungen zwischen den Masseflächen: Rückströme machen Umwege.', pairCoupling: 'Ein Differenzpaar wirkt nur nebeneinander: gleiche Impedanz, wenig Abstrahlung.', pairVias: 'Ungleiche Via-Zahl macht das Paar unsymmetrisch.', pairSkew: 'Ungleiche Länge verschiebt die beiden Signale gegeneinander.',
+  gndVias: 'Zu wenige Verbindungen zwischen den Masseflächen: Rückströme machen Umwege.', flyback: 'Beim Abschalten springt der Laststrom auf die Diode. Je größer die Schleife bis zum Schalter, desto höher die Spannungsspitze und die Störung.', powerIn: 'Verpolschutz und Eingangskondensator wirken erst hinter der langen Leitung; sie strahlt und fällt ab.', conLabels: 'Wer die Platine anschließt, sieht nicht, wo Plus, Minus oder welches Signal liegt – Verpolungsgefahr.', underPower: 'Die Bahn liegt im Störfeld und auf der Wärmefläche des Bauteils und zerschneidet dessen Kupfer.', pairRun: 'Ein Differenzpaar wirkt nur nebeneinander: gleiche Impedanz, wenig Abstrahlung.', pairVias: 'Ungleiche Via-Zahl macht das Paar unsymmetrisch.', pairSkew: 'Ungleiche Länge verschiebt die beiden Signale gegeneinander.',
   unref: 'Ohne Massefläche darunter nimmt der Rückstrom einen weiten Weg und strahlt ab.', loopRatio: 'Große Stromschleifen strahlen ab und fangen Störungen ein.', padDiag: 'Schräg am Pad: sieht unruhig aus und kann beim Ätzen und Löten stören.', padSide: 'Austritt an der langen Seite nimmt dem Nachbarpad Platz.',
   between: 'Zwischen den Pads entstehen beim Löten leicht Brücken, und die Bahn sperrt den Platz für die eigentliche Verbindung.', under: 'Unter Modulen lässt sich nichts nachmessen, und Funk- oder Quarzteile koppeln ein.', detour90: 'Langer Umweg: mehr Kupfer, mehr Störung, mehr Vias.', longDiag: 'Lange Schräge zerschneidet Platz und Massefläche.',
   cohesion: 'Das Teil gehört zu einem Anschluss und sollte daneben stehen.', protect: 'Schutz wirkt nur direkt am Stecker; dahinter ist die Störung schon auf der Platine.', empty: 'Ungenutzte Fläche: Die Platine kann kleiner oder luftiger aufgeteilt werden.', aligned: 'Einzeln stehende Kleinteile erschweren Bestückung und Prüfung.', edge: 'Ein Kabelstecker mitten auf der Platine ist im Gehäuse nicht erreichbar.', refsHidden: 'Bezeichner auf Pads oder unter Teilen sind nach dem Bestücken nicht lesbar.'
@@ -106,7 +106,8 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
     if (x.metric === 'decapScore') {
       if (x.refs.length < 2) note = 'Kondensator fehlt im Schaltplan: schematic_add_part (100 nF), schematic_connect, sync_to_board.'
       else { const t = near(x.refs[1], n); if (t) ({ fix, note } = move(x.refs[0], n, t)) }
-    } else if (x.metric === 'cohesion' || x.metric === 'protect') { const t = near(x.refs[1], n); if (t) ({ fix, note } = move(x.refs[0], n, t)) }
+    } else if (x.metric === 'powerIn') { const t = near(x.refs[0], n); if (t) ({ fix, note } = move(x.refs[1], n, t)); note = `Besser den Stecker ${x.refs[0]} neben den Eingang der Versorgung setzen oder die ganze Eingangsgruppe mitnehmen.${note ? ' ' + note : ''}` }
+    else if (x.metric === 'cohesion' || x.metric === 'protect' || x.metric === 'flyback') { const t = near(x.refs[1], n); if (t) ({ fix, note } = move(x.refs[0], n, t)) }
     else if (x.part === 'supply') {
       if (x.metric === 'gndVias' || n < 1) note = 'Kein Werkzeug für viele Vias auf einmal: in der App „Via-Stitching", einzeln add_via.'
       else {
@@ -122,6 +123,7 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
       if (g && !poured) fix = [{ tool: 'add_pour', args: { layer: bottom, net: name(g) } }]; else if (n > 0) fix = reroute([n])
     } else if (x.metric === 'edge') { const f = by.get(x.refs[0]); if (f) { const t = toEdge(board, f); fix = [{ tool: 'place_parts', args: { items: [{ refs: [t.ref], x: t.x, y: t.y }] } }, { tool: 'route_all', args: {} }]; note = 'Vorher prüfen, ob an der Kante Platz ist und der Stecker nach außen zeigt.' } }
     else if (x.metric === 'empty') { fix = [{ tool: 'auto_place', args: { fit: true } }, { tool: 'route_all', args: {} }]; note = 'Setzt alle Bauteile neu – vorher snapshot save.' }
+    else if (x.metric === 'conLabels') note = 'Kein Werkzeug: Texte in der App im Layout mit „Text" auf den Bestückungsdruck setzen.'
     else if (x.metric === 'refsHidden') note = 'Kein Werkzeug: in der App „Bezeichner ordnen".'
     else if (x.metric === 'aligned') continue
     else if (n > 0 && !planeNet(n)) { fix = reroute([n]); note = 'Bei unveränderter Anordnung kommt oft derselbe Weg heraus – dann erst die Teile im Weg versetzen.' }
