@@ -53,7 +53,7 @@ export function OwnBrowser({ head, onPreview, onPlace, onPlaceSymbol, pickFor, o
       // gegen den Stand auf der Platte, nicht gegen die Liste von vorhin (zweites Fenster, gemeinsamer Ordner)
       const plan = savePlan(spec.name, edit.orig, namesOf(await userLib(true), edit.kind))
       if (plan.replaces && !window.confirm(`${what} „${plan.replaces}“ ist schon in deiner Bibliothek${plan.replaces === spec.name ? '' : ' (Groß- und Kleinschreibung zählt bei Dateinamen nicht)'}. Überschreiben? Der bisherige Inhalt geht dabei verloren.`)) return false
-      await saveUser(edit.kind, spec)
+      await saveUser(edit.kind, spec, edit.orig)
       if (plan.drop) await deleteUser(edit.kind, plan.drop)
       const after = await userLib(true)
       if (!landed(spec.name, namesOf(after, edit.kind))) throw new Error(`${what} „${spec.name}“ steht nach dem Speichern nicht in der Bibliothek. Bitte noch einmal speichern.`)

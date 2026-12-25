@@ -27,8 +27,9 @@ export const userLib = (fresh = false): Promise<UserLib> => {
   if (fresh) userCache = undefined
   return userCache ??= api<UserLib>('/ext/user/list').catch(e => { userCache = undefined; throw e })
 }
-export async function saveUser(kind: 'sym' | 'fp', spec: SymSpec | FpSpec): Promise<void> {
-  await post('/ext/user/save', { kind, spec })
+/** from: bisheriger Name, wenn ein vorhandenes Bauteil geändert wird */
+export async function saveUser(kind: 'sym' | 'fp', spec: SymSpec | FpSpec, from?: string): Promise<void> {
+  await post('/ext/user/save', { kind, spec, ...(from ? { from } : {}) })
   userCache = undefined; if (kind === 'fp') fpCache.delete('Eigene:' + spec.name)
 }
 export async function deleteUser(kind: 'sym' | 'fp', name: string): Promise<void> {

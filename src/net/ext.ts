@@ -16,6 +16,7 @@ import { existsSync } from 'node:fs'
 import { isFile, onPath } from './programs'
 import { loadPublic, readCapped } from './safeFetch'
 import { readSettings, updateSettings } from './settings'
+import { deleteUserPart, saveUserPart } from './userParts'
 export { defaultSettingsFile } from './settings'
 
 export interface ExtCtx {
@@ -227,9 +228,19 @@ const storeDigikey = (ctx: ExtCtx, a: DigikeyAccess | null) => updateSettings(ct
 })
 /** Zugangsschlüssel von DigiKey, gilt rund zehn Minuten – nur im Arbeitsspeicher */
 let digikeySession: (DigikeyAccess & { token: string; until: number }) | null = null
-async function digikeyLogin(a: DigikeyAccess): Promise<string> {
-  const c = digikeySession
-  if (c && c.id === a.id && c.secret === a.secret && c.until > Date.now()) return c.token
+/** laufende Anmeldung: Mehrere Suchen zugleich (Vergleich einer ganzen Stückliste) melden sich nur einmal an */
+let digikeyPending: (DigikeyAccess & { p: Promise<string> }) | null = null
+function digikeyLogin(a: DigikeyAccess): Promise<string> {
+  const c = digikeySession, w = digikeyPending
+  if (c && c.id === a.id && c.secret === a.secret && c.until > Date.now()) return Promise.resolve(c.token)
+  if (w && w.id === a.id && w.secret === a.secret) return w.p
+  const mine = { id: a.id, secret: a.secret, p: digikeyFresh(a) }
+  digikeyPending = mine
+  const over = () => { if (digikeyPending === mine) digikeyPending = null }
+  mine.p.then(over, over)
+  return mine.p
+}
+async function digikeyFresh(a: DigikeyAccess): Promise<string> {
   const r = await fetch('https://api.digikey.com/v1/oauth2/token', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: AbortSignal.timeout(30000),
     body: new URLSearchParams({ client_id: a.id, client_secret: a.secret, grant_type: 'client_credentials' })
@@ -438,21 +449,15 @@ export async function handleExt(method: string, route: string, body: string, ctx
       }
       if (u.pathname === '/user/list') return json({ symbols: await list('sym'), footprints: await list('fp') })
       if (u.pathname === '/user/save' && method === 'POST') {
-        const b = input<{ kind?: string; spec?: { name?: string } }>()
+        const b = input<{ kind?: string; from?: unknown; spec?: { name?: string } }>()
         if (!okKind(b.kind) || !b.spec || !okName(b.spec.name)) return fail('Name fehlt oder enthält unzulässige Zeichen (erlaubt: Buchstaben, Ziffern, Leerzeichen, . + - _ und Klammern).', 400)
-        await mkdir(dirOf(b.kind), { recursive: true })
-        await writeFile(join(dirOf(b.kind), b.spec.name + '.json'), JSON.stringify(b.spec, null, 1))
+        await saveUserPart(dirOf(b.kind), b.spec as { name: string }, okName(b.from) ? b.from : undefined)
         return json({ ok: true })
       }
       if (u.pathname === '/user/delete' && method === 'POST') {
         const b = input<{ kind?: string; name?: string }>()
         if (!okKind(b.kind) || !okName(b.name)) return fail('Ungültiger Name', 400)
-        // Unter Windows ist „soic8.json" dieselbe Datei wie „SOIC8.json". Nach einem Umbenennen, das nur die Schreibweise
-        // ändert, steht darin schon das neue Bauteil – gelöscht wird darum nur, was wirklich so heißt.
-        const file = join(dirOf(b.kind), b.name + '.json')
-        let name: unknown = b.name
-        try { name = (JSON.parse(await readFile(file, 'utf8')) as { name?: unknown } | null)?.name ?? b.name } catch { /* fehlt oder unlesbar: weg damit */ }
-        if (name === b.name) await rm(file, { force: true })
+        await deleteUserPart(dirOf(b.kind), b.name)
         return json({ ok: true })
       }
       return fail('Unbekannte Anfrage', 404)
