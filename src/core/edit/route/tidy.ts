@@ -3,6 +3,7 @@
 import type { Board, Pad, Track, Vec2, Via } from '../../model'
 import { corner45 } from '../edit'
 import { distToSegment, padOutline, pointInPoly } from '../../geom'
+import { rulesOf } from '../../rules'
 import { Clearance, onSeg } from './clear'
 
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4
@@ -18,7 +19,7 @@ const dir = (a: Vec2, b: Vec2): Vec2 => { const l = D(a, b) || 1; const s = (v: 
 
 /** Enden neuer Bahnen von der Zellenmitte auf die Pad-Mitte ziehen. `fresh`: Bahnen, die geändert werden dürfen. */
 export function alignPads(board: Board, fresh: Set<Track>, tol: number): { board: Board; fresh: Set<Track> } {
-  const cl = new Clearance(board), byNet = new Map<number, Track[]>(), vias = new Map<number, Via[]>(), old = [...fresh]
+  const cl = new Clearance(board), minW = rulesOf(board).trackWidth, byNet = new Map<number, Track[]>(), vias = new Map<number, Via[]>(), old = [...fresh]
   for (const t of board.tracks) { const l = byNet.get(t.net); if (l) l.push(t); else byNet.set(t.net, [t]) }
   for (const v of board.vias) { const l = vias.get(v.net); if (l) l.push(v); else vias.set(v.net, [v]) }
   const now = new Map<Track, Track>(old.map(t => [t, t])), moved = new Map<Via, Via>(), extra: Track[] = []
@@ -57,7 +58,7 @@ export function alignPads(board: Board, fresh: Set<Track>, tol: number): { board
       // sonst ein kurzes Stück im Pad: von außen unsichtbar, die Bahn endet genau in der Mitte
       if (!done && !extra.some(x => x.net === p.net && x.layer === cur.layer && eq(x.b, at) && eq(x.a, e))) {
         const c = corner45(e, at, true), q = [e, { x: r4(c.x), y: r4(c.y) }, at].filter((z, i, l) => !i || !eq(z, l[i - 1], 1e-5))
-        for (let i = 1; i < q.length; i++) extra.push({ layer: cur.layer, a: q[i - 1], b: q[i], w: Math.min(cur.w, Math.max(0.1, Math.min(p.size.x, p.size.y))), net: p.net })
+        for (let i = 1; i < q.length; i++) extra.push({ layer: cur.layer, a: q[i - 1], b: q[i], w: Math.min(cur.w, Math.max(minW, Math.min(p.size.x, p.size.y) - 2 * Math.max(Math.abs(e.x - at.x), Math.abs(e.y - at.y)))), net: p.net })
       }
     }
   }
@@ -117,4 +118,29 @@ export function evenWidths(board: Board, fresh: Set<Track>, rule: (n: number) =>
   }
   const last = (t: Track): Track => { const n = rep.get(t); return n ? last(n) : t }
   return rep.size ? { ...board, tracks: board.tracks.map(last), edited: true } : board
+}
+
+/** Neue Bahnen und Vias, die den Abstand verletzen, wieder entfernen (offen statt Fehler). Grenze wie die Regelprüfung: 2 µm. */
+export function dropBad(board: Board, tracks: Set<Track>, vias: Set<Via>): { board: Board; nets: number[] } {
+  const cl = new Clearance(board), all = (1 << board.copperLayers.length) - 1, bad = new Set<Track>(), badV = new Set<Via>(), nets = new Set<number>()
+  for (const t of tracks) if (cl.slack(1 << board.copperLayers.indexOf(t.layer), t.a, t.b, t.w, t.net, 0.01) < -0.0018) { bad.add(t); nets.add(t.net); cl.removeTrack(t) }
+  for (const v of vias) if (cl.slack(all, v.at, v.at, v.d, v.net, 0.01) < -0.0018) { badV.add(v); nets.add(v.net); cl.removeVia(v) }
+  return bad.size || badV.size ? { board: { ...board, tracks: board.tracks.filter(t => !bad.has(t)), vias: board.vias.filter(v => !badV.has(v)), edited: true }, nets: [...nets] } : { board, nets: [] }
+}
+
+/** Kühlpads (ab 2 × 2 mm) von Flächennetzen ohne eigene Vias: Raster aus Standard-Vias, mindestens 1,2 mm Abstand (Richtwert), zur Fläche der anderen Lage */
+export function coolVias(board: Board, nets: number[], via: { d: number; drill: number }): Board {
+  const cl = new Clearance(board), add: Via[] = [], pitch = Math.max(1.2, via.d + 0.4)
+  if (via.drill > 0.5) return board   // größere Bohrungen saugen das Lot ab
+  for (const f of board.footprints) for (const p of f.pads) {
+    if (p.type !== 'smd' || !nets.includes(p.net) || Math.min(p.size.x, p.size.y) < 2 || f.pads.length < 5 || Math.abs(p.rot % 90) > 0.1) continue
+    const r = Math.max(p.size.x, p.size.y) / 2, near = (q: Vec2) => Math.abs(q.x - p.at.x) < r && Math.abs(q.y - p.at.y) < r
+    if (board.vias.some(v => v.net === p.net && near(v.at)) || f.pads.some(q => q !== p && q.net === p.net && q.type === 'thru' && near(q.at))) continue
+    const turn = Math.abs(p.rot % 180) > 45, w = turn ? p.size.y : p.size.x, h = turn ? p.size.x : p.size.y, nx = Math.max(1, Math.floor((w - via.d - 0.2) / pitch) + 1), ny = Math.max(1, Math.floor((h - via.d - 0.2) / pitch) + 1)
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+      const v: Via = { at: { x: r4(p.at.x + (i - (nx - 1) / 2) * pitch), y: r4(p.at.y + (j - (ny - 1) / 2) * pitch) }, d: via.d, drill: via.drill, net: p.net }
+      if (cl.viaFree(v.at, v.d, v.drill, v.net)) { add.push(v); cl.addVia(v) }
+    }
+  }
+  return add.length ? { ...board, vias: [...board.vias, ...add], edited: true } : board
 }

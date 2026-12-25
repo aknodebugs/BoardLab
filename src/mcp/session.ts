@@ -1067,7 +1067,9 @@ export class Session {
   routeAll(a: { nets?: string[]; passes?: number }) {
     const b = this.need()
     const ids = a.nets?.map(n => this.net(n))
-    const outside = b.footprints.filter(f => f.ref && (f.at.x < b.bbox.minX || f.at.x > b.bbox.maxX || f.at.y < b.bbox.minY || f.at.y > b.bbox.maxY)).map(f => f.ref)
+// (geprüft werden die Pads – der Ursprung eines Steckers liegt oft jenseits der Kante; Teile ohne Pads brauchen keine Bahn)
+    const off = (p: Vec2) => p.x < b.bbox.minX || p.x > b.bbox.maxX || p.y < b.bbox.minY || p.y > b.bbox.maxY
+    const outside = b.footprints.filter(f => f.ref && f.pads.some(p => p.net > 0) && f.pads.every(p => p.net <= 0 || off(p.at))).map(f => f.ref)
     if (outside.length) throw new Error(`Diese Bauteile liegen noch neben der Platine: ${outside.slice(0, 20).join(', ')}. Erst mit move_component setzen, dann verlegen.`)
     const before = checkLayout(b).airwires.length
     const t0 = Date.now()

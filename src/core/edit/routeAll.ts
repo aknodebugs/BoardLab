@@ -11,7 +11,7 @@ import { checkLayout } from './copper'
 import { autoRouteNet, dropUnusedBones, escapeInterleaved, fanoutPads, stitchIslands, type AutoRouteOptions, type AutoRouteResult } from './pathfind'
 import { refillZones } from './pour'
 import { neckSegments } from '../drc'
-import { forRouting, rulesOf } from '../rules'
+import { forRouting, netRules, rulesOf } from '../rules'
 import { usualWidth } from './edit'
 import { routeNegotiated } from './route/engine'
 
@@ -102,6 +102,9 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
   const softNets = new Set((board.pours ?? []).filter(p => !p.firm).map(p => p.net))
   const firmNets = new Set((board.pours ?? []).filter(p => p.firm && !softNets.has(p.net)).map(p => p.net))
   const planes = new Set([...board.zones.filter(z => z.pour === undefined || !board.pours?.[z.pour]?.firm), ...(board.pours ?? []).filter(p => !p.firm)].map(z => z.net).filter(n => nets.includes(n) && !firmNets.has(n)))
+  // örtliche Flächen (unter 30 % der Platine): Das Netz braucht trotzdem Bahnen, die Füllung hilft nur
+  const area = (q: { x: number; y: number }[]) => Math.abs(q.reduce((s, p, i) => { const r = q[(i + 1) % q.length]; return s + p.x * r.y - r.x * p.y }, 0)) / 2, whole = (board.bbox.maxX - board.bbox.minX) * (board.bbox.maxY - board.bbox.minY)
+  const local = new Set([...planes].filter(n => { const a = new Map<string, number>(); for (const p of board.pours ?? []) if (p.net === n && !p.firm) a.set(p.layer, (a.get(p.layer) ?? 0) + area(p.outline)); return a.size > 0 && Math.max(...a.values()) < 0.3 * whole }))
   const pw = o.powerWidth ?? 0.8
   const power = nets.filter(n => !planes.has(n) && o.width(n) >= pw).sort((a, b) => o.width(b) - o.width(a))
   const count = new Map<number, number>(); for (const a of open0) count.set(a.net, (count.get(a.net) ?? 0) + 1)
@@ -110,9 +113,11 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
   const rest = nets.filter(n => !planes.has(n) && !power.includes(n)).sort((a, b) => (count.get(a) ?? 0) - (count.get(b) ?? 0) || a - b)
   let order = o.order?.filter(s => s === '#fan' || byName.has(s.replace('~', ''))) ?? [...(planes.size ? ['#fan'] : []), ...power.map(n => name(n) + '~'), ...rest.map(name)]
   if (planes.size && !order.includes('#fan')) order = ['#fan', ...order]
-  const narrow = (w: number) => [...new Set([w, 0.25, 0.2].filter(x => x <= w))]
+  // Breitenstufen: Sollbreite, dann schmaler bis zur Mindestbreite der Netzklasse – nie darunter
+  const nr = netRules(board), minW = rulesOf(board).trackWidth, clsW = (n: number) => nr[n]?.trackWidth ?? minW
+  const narrow = (n: number, w = o.width(n)) => { const lo = Math.min(w, clsW(n)); return [...new Set([w, 0.25, 0.2, lo].filter(x => x <= w + 1e-9 && x >= lo - 1e-9))].sort((a, b) => b - a) }
   const hasPours = !!board.pours?.length
-  const routePlane = (b: Board, p: number) => { for (const w of narrow(Math.min(o.width(p), 0.4))) { const r = routeNet(b, p, { w, via: o.via }); b = r.board; if (!r.open) break } return b }
+  const routePlane = (b: Board, p: number) => { for (const w of narrow(p, Math.max(clsW(p), Math.min(o.width(p), 0.4)))) { const r = routeNet(b, p, { w, via: o.via }); b = r.board; if (!r.open) break } return b }
 
   // Flächen-Netze aus guard, deren Nachbessern in einem Durchgang gescheitert ist: ab dem nächsten Durchgang zuerst anbinden
   const promoted = new Set<number>()
@@ -132,20 +137,20 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
     done++
     return true
   }
-  const run = (ord: string[], neu = false) => {
+  const run = (ord: string[], neu?: { pitch?: number; pairs?: boolean; ms: number }) => {
     const withBones = bonesOn && !neu
     let b = refillZones(withBones ? esc.board : board).board, fan = 0
     const steps = power.length + ord.length + 1
     let k = 0
     if (neu) {
       const r = routeNegotiated(b, {
-        nets: [...power, ...rest], width: o.width, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, ms: (o.budget ?? 50000) * 0.45, shouldStop: o.shouldStop, onBoard: o.onBoard,
-        fan: x => { let c = x; if (ord.includes('#fan')) for (const p of new Set([...planes, ...promoted])) { const f = fanout(c, p, { w: Math.min(o.width(p), 0.4), via: o.via }); c = f.board; fan += f.added } return c },
+        nets: [...power, ...rest, ...local], local, pitch: neu.pitch, pairs: neu.pairs, width: o.width, minWidth: clsW, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, ms: neu.ms, shouldStop: o.shouldStop, onBoard: o.onBoard,
+        planes: ord.includes('#fan') ? [...new Set([...planes, ...promoted])].filter(n => !local.has(n)) : [],
         onStep: label => { if (!halted) o.onProgress?.({ done, total: Math.max(done + 1, done + steps), pass: 1, passes, step: label, open: bestOpen }) }
       })
-      b = r.board; halted = halted || r.stopped
+      b = r.board; fan = r.fan; halted = halted || r.stopped
       // was der neue Router nicht unterbringt, versucht der bisherige im feineren Raster
-      if (!halted) for (const n of r.left) for (const w of narrow(o.width(n))) { const x = routeNet(b, n, { w, via: o.viaFor?.(n) ?? o.via, full: o.width(n), fine: true }); b = x.board; if (!x.open) break }
+      if (!halted) for (const n of r.left) for (const w of narrow(n)) { const x = routeNet(b, n, { w, via: o.viaFor?.(n) ?? o.via, full: o.width(n), fine: true }); b = x.board; if (!x.open) break }
       done += steps - 1
     } else for (const n of power) {
       if (!step(name(n), steps - k++)) break
@@ -160,12 +165,13 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
       if (s === '#fan') { for (const p of new Set([...planes, ...promoted])) { const r = fanout(b, p, { w: Math.min(o.width(p), 0.4), via: o.via }); b = r.board; fan += r.added } o.onBoard?.(b); continue }
       const n = byName.get(s.replace('~', '')); if (n === undefined) continue
       // schmal nur als Notbehelf: wo die Sollbreite Platz hat, wird die schmal gefundene Bahn breit (full)
-      for (const w of s.endsWith('~') ? narrow(0.25) : narrow(o.width(n))) {
+      for (const w of narrow(n)) {
         if (o.layerFirst?.(n)) { const r1 = routeNet(b, n, { w, via: o.viaFor?.(n) ?? o.via, full: o.width(n), vias: false }); b = r1.board; if (!r1.open) break }
         const r = routeNet(b, n, { w, via: o.viaFor?.(n) ?? o.via, full: o.width(n) }); b = r.board; if (!r.open) break
       }
       o.onBoard?.(b)
     }
+    let again = neu ? 2 : 0
     // gestoppt: nur noch aufräumen und füllen, kein Nachbessern der Flächen mehr
     const cut = halted || !step('Flächen füllen und anbinden', 1)
     if (withBones) b = dropUnusedBones(b, esc.bones)
@@ -178,7 +184,12 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
       let added = 0
       for (const p of ps) { const s = stitchIslands(b, p, o.via); b = s.board; added += s.added }
       if (added) { b = refillZones(b).board; after = checkLayout(b).airwires }
-      const still = ps.filter(p => after.some(a => a.net === p))
+      let still = ps.filter(p => after.some(a => a.net === p))
+      // Rest zuerst mit dem neuen Router um das Vorhandene herum
+      while (still.length && neu && again-- > 0 && !o.shouldStop?.()) {
+        b = routeNegotiated(b, { nets: still, width: n => Math.min(o.width(n), Math.max(clsW(n), 0.4)), minWidth: clsW, via: o.via, ms: 3000, pairs: false, planes: [], shouldStop: o.shouldStop }).board
+        b = refillZones(b).board; after = checkLayout(b).airwires; still = ps.filter(p => after.some(a => a.net === p))
+      }
       for (const p of still) b = routePlane(b, p)
       if (still.length) { b = refillZones(b).board; after = checkLayout(b).airwires }
     }
@@ -198,7 +209,6 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
     return { b, left, fan, thin: thin(b), newly, neu }
   }
   // Bahnstücke unter der Sollbreite außerhalb des Halses am Pad – so zählt sie die Regelprüfung als zu schmal
-  const minW = rulesOf(board).trackWidth
   const thin = (b: Board) => { const nk = neckSegments(b, minW, t => o.width(t.net)); return b.tracks.reduce((s, t, i) => s + (t.net > 0 && t.w < o.width(t.net) - 1e-6 && !nk.has(i) ? 1 : 0), 0) }
 
   let seed = 7
@@ -208,11 +218,19 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
   const result = (r: ReturnType<typeof run>, ord: string[], n: number, stopped: boolean): RouteAllResult =>
     ({ board: r.b, open: r.left.length, passes: n, fanout: r.fan, ms: Date.now() - t0, order: ord, ...(stopped ? { stopped } : {}) })
   if ((o.engine ?? ENGINE) === 'neu' && nets.some(n => !planes.has(n))) {
-    const r = run(order, true); best = r; bestOpen = r.left.length; pass++
-    o.onPass?.(1, r.left.length)
-    if (!r.left.length || halted) { o.onProgress?.({ done, total: done, pass: 1, passes, step: halted ? 'gestoppt' : 'fertig', open: r.left.length }); return result(r, order, 1, halted) }
+    // Versuche mit dem neuen Router: übliches Raster, dann feiner, dann ohne geführte Paare – der erste vollständige gilt
+    const budget = o.budget ?? 50000, tries: { pitch?: number; pairs?: boolean }[] = [{}, { pitch: 0.0625 }, { pitch: 0.05, pairs: false }]
+    for (const v of tries) {
+      if (best && (o.shouldStop?.() || Date.now() - t0 > budget * 0.55)) break
+      const r = run(order, { ...v, ms: Math.max(4000, (budget - (Date.now() - t0)) * 0.45) }); pass++
+      if (!best || (!halted && r.left.length < best.left.length)) { best = r; bestOpen = r.left.length }
+      o.onPass?.(pass, r.left.length)
+      if (!r.left.length || halted) break
+      o.onSnapshot?.(result(best, order, pass, true))
+    }
+    if (!best!.left.length || halted) { o.onProgress?.({ done, total: done, pass, passes: Math.max(pass, passes), step: halted ? 'gestoppt' : 'fertig', open: best!.left.length }); return result(best!, order, pass, halted) }
     // Rest offen: der bisherige Router als Gegenprobe – er gewinnt nur mit weniger offenen Verbindungen
-    o.onSnapshot?.(result(r, order, 1, true)); passes++
+    passes += pass
   }
   for (; pass < passes; pass++) {
     // gestoppt zwischen zwei Durchgängen: der beste bisherige bleibt

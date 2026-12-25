@@ -112,6 +112,27 @@ export function routeGridNative(g: { pitch: number; x0: number; y0: number; nx: 
 /** Das zuletzt mit routeGridNative gebaute Raster liegt so schon im Puffer der Suche. */
 export function adoptGrid(gr: object) { lastGrid = gr }
 
+// ------------------------------------------------------------------ Verhandelnder Router
+interface NgExports { ng_arena(bytes: number): number; ng_io(len: number): number; ng_par(): number; ng_search(nTree: number, nGoal: number): number }
+export interface NegotiateKernel { base: number; buffer(): ArrayBufferLike; /** Weg von einer Zelle des Baums zu einem Ziel (native/kernels/src/negotiate.rs) oder null */ search(tree: Set<number>, goals: number[], par: number[]): number[] | null; free(): void }
+/** Speicherblock für die Karten des verhandelnden Routers; null = Kern nicht verfügbar oder Block zu groß (dann TypeScript) */
+export function negotiateKernel(bytes: number): NegotiateKernel | null {
+  const k = kernels() as unknown as (KernelExports & NgExports) | null
+  if (!k || !('ng_search' in k) || bytes > 1.5e9) return null
+  let base = 0; try { base = k.ng_arena(bytes) } catch { return null }
+  return {
+    base, buffer: () => k.memory.buffer,
+    search(tree, goals, par) {
+      const io = k.ng_io(tree.size + goals.length), pp = k.ng_par(), v = new Int32Array(k.memory.buffer, io, tree.size + goals.length)
+      let i = 0; for (const s of tree) v[i++] = s; for (const s of goals) v[i++] = s
+      new Float64Array(k.memory.buffer, pp, 64).set(par)
+      const n = k.ng_search(tree.size, goals.length)
+      return n < 0 ? null : Array.from(new Int32Array(k.memory.buffer, k.out_ptr(), n))
+    },
+    free: () => { k.ng_arena(0) }
+  }
+}
+
 // ------------------------------------------------------------------ Kupferanalyse (Paarsuche)
 interface CuExports { cu_prep(np: number, no: number): void; cu_ptr(k: number): number; cu_pairs(nl: number, maxGap: number, hasReach: number, allPairs: number): number }
 const KIND: Record<string, number> = { track: 0, via: 1, pad: 2, zone: 3, graphic: 4 }

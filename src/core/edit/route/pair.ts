@@ -1,0 +1,167 @@
+// Differenzpaare als Paar verlegen: Die Mitte des Paars wird wie eine einzige breite Bahn gesucht (zwei Bahnen + Spalt) und
+// danach in beide Bahnen geteilt – so laufen sie überall mit gleichem Abstand. Die Stationen werden der Reihe nach verbunden,
+// wie man es von Hand macht: Buchse → ESD-Schutz (hinein auf der einen, heraus auf der anderen Seite) → Controller.
+// Was am Paar sonst noch hängt (doppelte Kontakte der USB-C-Buchse, Pull-ups), verbindet danach der verhandelnde Router.
+import type { Board, Footprint, Pad, Track, Vec2 } from '../../model'
+import { isConnector } from '../../design/place'
+import { padOutline } from '../../geom'
+import { lineGeometry } from '../../stackup'
+import { widthFor, pairZ } from '../../calc/impedance'
+import { netRules, rulesOf, type DiffPair } from '../../rules'
+import { netLeaf } from '../../netNames'
+import { pairsOf } from '../../quality/common'
+import { offsetPolyline, simplify } from '../routeTools'
+import { Clearance } from './clear'
+import { negotiate } from './negotiate'
+
+const r4 = (v: number) => Math.round(v * 1e4) / 1e4
+const D = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y)
+const add = (a: Vec2, u: Vec2, k: number): Vec2 => ({ x: a.x + u.x * k, y: a.y + u.y * k })
+const dot = (a: Vec2, b: Vec2) => a.x * b.x + a.y * b.y
+/** links von u (wie offsetPolyline: y zeigt nach unten) */
+const left = (u: Vec2): Vec2 => offsetDir(u)
+const offsetDir = (u: Vec2): Vec2 => { const q = offsetPolyline([{ x: 0, y: 0 }, { x: u.x * 10, y: u.y * 10 }], 1); return { x: Math.round(q[0].x * 1e6) / 1e6, y: Math.round(q[0].y * 1e6) / 1e6 } }
+
+// ---------- Regeln ----------
+
+/** Zielimpedanz nach Art des Paars: USB 90 Ω (USB 2.0, 7.1.1.3), CAN und RS-485 120 Ω (ISO 11898-2, Kabel), sonst 100 Ω (LVDS, Ethernet) */
+export const pairTarget = (name: string) => /USB|(^|_)D[PMN+-]?$|D\+/i.test(name) ? 90 : /CAN|485/i.test(name) ? 120 : 100
+/** Breite und Spalt eines Paars, die zwischen Feinraster-Pads noch gehen (mm, Richtwert) */
+const PAIR_W: [number, number] = [0.15, 0.3], PAIR_STD = 0.2
+export interface PairPlan { pair: DiffPair; target: number; /** gerechneter Wellenwiderstand mit den gewählten Maßen, null = nicht berechenbar */ ohm: number | null; reached: boolean; note: string }
+
+/** Breite und Spalt eines Paars aus dem Lagenaufbau; ist die Zielimpedanz nicht erreichbar, übliche Maße und ein Hinweis */
+export function planPair(board: Board, p: DiffPair): PairPlan {
+  const rules = rulesOf(board), target = pairTarget(`${p.name} ${netLeaf(p.p)}`), gap = Math.max(rules.clearance, p.gap || 0.15), g = lineGeometry(board, board.copperLayers[0])
+  const std = Math.max(rules.trackWidth, PAIR_STD), de = (v: number) => String(+v.toFixed(2)).replace('.', ',')
+  if (g.kind !== 'micro' && g.kind !== 'strip') return { pair: { ...p, gap, width: std }, target, ohm: null, reached: false, note: `${p.name}: keine Bezugsfläche, Impedanz nicht berechnet.` }
+  const f = widthFor(g, target, gap), lo = Math.max(rules.trackWidth, PAIR_W[0])
+  if (f && f.w >= lo - 0.01 && f.w <= PAIR_W[1] + 0.01) { const w = Math.max(lo, Math.round(f.w * 100) / 100); return { pair: { ...p, gap, width: w }, target, ohm: pairZ(g, w, gap).z, reached: true, note: `${p.name}: ${de(w)} mm Bahn, ${de(gap)} mm Spalt für ${target} Ω.` } }
+  const w = f && f.w < lo ? lo : std, z = pairZ(g, w, gap).z
+  return { pair: { ...p, gap, width: w }, target, ohm: z, reached: false, note: `${p.name}: ${target} Ω bräuchten hier ${f ? de(f.w) + ' mm breite Bahnen' : 'einen anderen Lagenaufbau'}; geführt mit ${de(w)}/${de(gap)} mm (rund ${Math.round(z)} Ω). Für kurze Strecken bei USB Full Speed, CAN und RS-485 üblich (Richtwert), für USB High Speed 4 Lagen nehmen.` }
+}
+
+/** Erkannte Paare (USB, CAN, RS-485, …) mit Breite und Spalt aus dem Lagenaufbau in die Regeln eintragen; vorhandene Einträge bleiben. */
+export function addPairRules(board: Board): { board: Board; plans: PairPlan[] } {
+  const rules = rulesOf(board), found = pairsOf(board, rules).filter(x => !x.listed).map(x => x.pair), names = new Set(found.flatMap(p => [p.p, p.n]))
+  // RS-485 heißt A/B – diese Endung allein sagt zu wenig, deshalb nur mit „485" im Namen
+  for (const n of board.nets) { const m = /^(.*485.*[_-])A$/i.exec(n), q = m && board.nets.find(x => x.toUpperCase() === (m[1] + 'B').toUpperCase()); if (q && !names.has(n.replace(/^\//, ''))) found.push({ name: m[1].replace(/^\/|[_-]$/g, ''), p: n.replace(/^\//, ''), n: q.replace(/^\//, ''), gap: Math.max(0.15, rules.clearance) }) }
+  const plans = found.map(p => planPair(board, p))
+  return plans.length ? { board: { ...board, rules: { ...rules, diffPairs: [...(rules.diffPairs ?? []), ...plans.map(x => x.pair)] } }, plans } : { board, plans }
+}
+export const withPairs = (b: Board): Board => addPairRules(b).board
+
+// ---------- Verlegen ----------
+
+/** Paar-Anschluss: je ein Pad, Richtung heraus, Punkt davor, an dem die beiden Bahnen nebeneinander liegen */
+interface Port { p: Pad; n: Pad; e: Vec2; m: Vec2; s: number; layer: string; cost: number; /** liegt P links von der Richtung e? */ pLeft: boolean }
+export interface PairLeg { pair: string; from: string; to: string; ok: boolean; why?: string }
+
+function ports(f: Footprint[], P: number, N: number, layers: string[], w: number, gap: number, clr: number): Port[] {
+  const ps = f.flatMap(x => x.pads.filter(p => p.net === P && p.type !== 'np_thru').map(p => ({ p, f: x }))), ns = f.flatMap(x => x.pads.filter(p => p.net === N && p.type !== 'np_thru').map(p => ({ p, f: x })))
+  const cand = ps.flatMap(a => ns.map(b => ({ a, b, d: D(a.p.at, b.p.at) }))), min = Math.min(...cand.map(c => c.d)), out: Port[] = [], h = (w + gap) / 2
+  for (const { a, b, d } of cand) {
+    if (d > min * 1.3 + 0.02 || d < 0.05) continue
+    const u = { x: (b.p.at.x - a.p.at.x) / d, y: (b.p.at.y - a.p.at.y) / d }
+    if (Math.min(Math.abs(u.x), Math.abs(u.y)) > 0.02) continue   // nur Pads in einer waagerechten oder senkrechten Reihe
+    const n: Vec2 = Math.abs(u.x) > Math.abs(u.y) ? { x: 0, y: 1 } : { x: 1, y: 0 }, m = { x: (a.p.at.x + b.p.at.x) / 2, y: (a.p.at.y + b.p.at.y) / 2 }
+    const c = { x: f.reduce((s, x) => s + x.at.x, 0) / f.length, y: f.reduce((s, x) => s + x.at.y, 0) / f.length }
+    const all = f.flatMap(x => x.pads), layer = [a.p, b.p].every(p => p.type === 'thru') ? layers[0] : layers.find(l => [a.p, b.p].every(p => p.type === 'thru' || p.layers.includes(l)))
+    if (!layer) continue
+    // beide Pads zwischen Pads des Paars (USB-C, mittleres Paar): die äußeren kämen nicht mehr ohne Via an ihr Netz
+    const inner = [a.p, b.p].every(q => { const row = all.filter(x => x !== q && Math.abs((x.at.x - q.at.x) * n.x + (x.at.y - q.at.y) * n.y) < 0.05); const near = (s: number) => row.filter(x => dot({ x: x.at.x - q.at.x, y: x.at.y - q.at.y }, u) * s > 0.01).sort((x, y) => D(x.at, q.at) - D(y.at, q.at))[0]; return [1, -1].every(s => { const z = near(s); return z && (z.net === P || z.net === N) }) })
+    for (const sgn of [1, -1]) {
+      const e = { x: n.x * sgn, y: n.y * sgn }, half = Math.max(...[a.p, b.p].map(q => Math.max(...padOutline(q).map(v => dot({ x: v.x - m.x, y: v.y - m.y }, e)))))
+      const outw = dot({ x: m.x - c.x, y: m.y - c.y }, e), lat = Math.abs(d / 2 - h)
+      // liegt ein fremdes Pad dazwischen (Masse am ESD-Teil), braucht es Platz für sein eigenes Via
+      const mid = all.some(x => x !== a.p && x !== b.p && x.net > 0 && D(x.at, m) < d / 2 - 0.1)
+      const s = half + Math.max(lat + 0.12 + (mid ? 0.7 : 0), (2 * w + gap) / 2 + clr + 0.05)
+      const pl = dot({ x: a.p.at.x - m.x, y: a.p.at.y - m.y }, left(e)) > 0
+      out.push({ p: a.p, n: b.p, e, m, s, layer, cost: (outw < -0.05 ? 8 : 0) + (inner ? 5 : 0), pLeft: pl })
+    }
+  }
+  return out
+}
+const front = (q: Port, k = 0) => add(q.m, q.e, q.s + k)
+/** Schnitt der Geraden (p, u) und (q, v) */
+const meet = (p: Vec2, u: Vec2, q: Vec2, v: Vec2): Vec2 | null => { const k = u.x * v.y - u.y * v.x; if (Math.abs(k) < 1e-6) return null; const t = ((q.x - p.x) * v.y - (q.y - p.y) * v.x) / k; return { x: p.x + u.x * t, y: p.y + u.y * t } }
+const unit = (a: Vec2, b: Vec2): Vec2 => { const l = D(a, b) || 1; return { x: (b.x - a.x) / l, y: (b.y - a.y) / l } }
+/** Zellenweg genau an den Punkt vor den Pads anschließen: erstes Stück auf die Achse des Anschlusses legen */
+function snap(pts: Vec2[], f: Vec2, e: Vec2): Vec2[] {
+  if (pts.length < 2) return [f, ...pts]
+  const v = unit(pts[0], pts[1])
+  if (Math.abs(v.x * e.y - v.y * e.x) > 0.01) { const x = meet(f, e, pts[0], v); return x ? [f, x, ...pts.slice(1)] : pts }
+  if (pts.length === 2) {
+    // gerade durch: seitlicher Rest als kleiner 45°-Versatz in der Mitte
+    const off = (pts[1].x - f.x) * -e.y + (pts[1].y - f.y) * e.x, L = dot({ x: pts[1].x - f.x, y: pts[1].y - f.y }, e), k = Math.abs(off)
+    if (k < 1e-4 || L < 3 * k) return [f, add(f, e, L)]
+    return [f, add(f, e, (L - k) / 2), add(add(f, e, (L + k) / 2), { x: -e.y, y: e.x }, off), pts[1]]
+  }
+  const x = meet(f, e, pts[1], unit(pts[1], pts[2])); return x ? [f, x, ...pts.slice(2)] : pts
+}
+
+/** Alle Paare der Regeln verlegen, deren Netze noch keine Bahn haben. Was nicht als Paar geht, bleibt für den Router offen. */
+export function routePairs(board: Board, o: { nets: number[]; via: { d: number; drill: number }; shouldStop?: () => boolean }): { board: Board; legs: PairLeg[] } {
+  const rules = rulesOf(board), legs: PairLeg[] = []
+  let b = board
+  for (const { pair, p: P, n: N } of pairsOf(board, rules)) {
+    if (!o.nets.includes(P) || !o.nets.includes(N) || b.tracks.some(t => t.net === P || t.net === N) || o.shouldStop?.()) continue
+    const nr = netRules(b), w = Math.max(rules.trackWidth, pair.width ?? nr[P].width), gap = Math.max(pair.gap, rules.clearance), W = 2 * w + gap + 0.006, h = (w + gap) / 2 + 0.003   // 3 µm Luft für die Rundung schräger Punkte
+    // Stationen: Bauteile, an denen beide Netze liegen; einzelne Pads (je ein Widerstand in P und N) zu zweit
+    const both = b.footprints.filter(f => f.pads.some(p => p.net === P) && f.pads.some(p => p.net === N) && f.pads.length > 2).map(f => [f])
+    const oneP = b.footprints.filter(f => f.pads.some(p => p.net === P) && !f.pads.some(p => p.net === N)), oneN = b.footprints.filter(f => f.pads.some(p => p.net === N) && !f.pads.some(p => p.net === P))
+    for (const f of oneP) { const g = oneN.filter(x => D(x.at, f.at) < 4).sort((x, y) => D(x.at, f.at) - D(y.at, f.at))[0]; if (g) both.push([f, g]) }
+    const kind = (f: Footprint[]) => f.length === 1 && isConnector(f[0]) ? 0 : f.length === 1 && f[0].pads.length <= 10 ? 1 : 2
+    const first = [...both].sort((x, y) => kind(x) - kind(y) || y[0].pads.length - x[0].pads.length); if (first.length < 2) continue
+    const chain = [first[0]], rest = first.slice(1); while (rest.length) { const c = chain[chain.length - 1][0].at, k = rest.map((f, i) => ({ i, v: kind(f) * 1000 + D(f[0].at, c) })).sort((x, y) => x.v - y.v)[0].i; chain.push(rest.splice(k, 1)[0]) }
+    const cl0 = new Clearance(b), opts = chain.map(f => ports(f, P, N, b.copperLayers, w, gap, rules.clearance).map(x => {
+      // vor den Pads muss Platz für beide Bahnen sein – sonst nur, wenn es keinen anderen Anschluss gibt
+      const l = 1 << b.copperLayers.indexOf(x.layer), z = Math.min(cl0.slack(l, front(x), front(x, 0.25), W, -9))
+      return z < -1e-6 ? { ...x, cost: x.cost + 60 } : x
+    })); if (opts.some(x => !x.length)) { legs.push({ pair: pair.name, from: chain[0][0].ref, to: chain[1][0].ref, ok: false, why: 'Pads liegen nicht nebeneinander' }); continue }
+    // günstigste Folge von Anschlüssen: kurze Wege, Bahnen nicht verdreht, hinein und heraus an verschiedenen Pads
+    const legCost = (a: Port, q: Port) => { const A = front(a), B = front(q), d = { x: B.x - A.x, y: B.y - A.y }, l = Math.hypot(d.x, d.y) || 1; return l + (a.layer !== q.layer ? 30 : 0) + (a.pLeft === q.pLeft ? 12 : 0) + (dot(d, a.e) < -0.1 * l ? 5 : 0) + (dot(d, q.e) > 0.1 * l ? 5 : 0) }
+    interface Way { c: number; out: Port; path: [Port, Port][] }
+    let ways: Way[] = opts[0].map(x => ({ c: x.cost, out: x, path: [] }))
+    for (let k = 1; k < chain.length; k++) {
+      const last = k === chain.length - 1, next: Way[] = []
+      for (const out of last ? [null] : opts[k]) {
+        let best: Way | null = null
+        for (const inp of opts[k]) {
+          if (out) { const shared = inp.p === out.p || inp.n === out.n, alt = opts[k].some(x => x.p !== inp.p && x.n !== inp.n); if (shared && (alt || dot(inp.e, out.e) > -0.5)) continue }
+          for (const y of ways) { const c = y.c + legCost(y.out, inp) + inp.cost + (out?.cost ?? 0); if (!best || c < best.c) best = { c, out: out ?? inp, path: [...y.path, [y.out, inp]] } }
+        }
+        if (best) next.push(best)
+      }
+      ways = next
+    }
+    const best = ways.sort((x, y) => x.c - y.c)[0]; if (!best) continue
+    // Pads desselben Netzes an einer Station (ESD-Teil im Durchlauf) gerade durchverbinden
+    const lay = (ts: Track[]) => { b = { ...b, tracks: [...b.tracks, ...ts], edited: true } }
+    best.path.forEach(([a, q], i) => {
+      const leg: PairLeg = { pair: pair.name, from: chain[i][0].ref, to: chain[i + 1][0].ref, ok: false }; legs.push(leg)
+      if (a.layer !== q.layer) { leg.why = 'verschiedene Seiten'; return }
+      const twisted = a.pLeft === q.pLeft, back = twisted ? 1.2 : 0, lead = 0.25
+      const F = front(a), G = front(q, back), M = b.nets.length, probe: Board = { ...b, nets: [...b.nets, '__paar'] }
+      const r = negotiate(probe, { nets: [{ net: M, w: W, wn: W, via: o.via, narrow: 0, viaFactor: 60, ends: [{ at: add(F, a.e, lead), layer: a.layer }, { at: add(G, q.e, lead), layer: a.layer }] }], ms: 4000, polish: 0, shouldStop: o.shouldStop })
+      const ts = r.board.tracks.slice(b.tracks.length)
+      if (!ts.length || r.board.vias.length > b.vias.length || ts.some(t => t.layer !== a.layer)) { leg.why = 'kein durchgehender Platz für beide Bahnen'; return }
+      let c = [ts[0].a, ...ts.map(t => t.b)]
+      c = snap(simplify(c), F, a.e); c = snap([...c].reverse(), G, q.e).reverse(); c = simplify(c.map(v => ({ x: r4(v.x), y: r4(v.y) })))
+      const cl = new Clearance(b), res: Track[] = []
+      for (const [net, padA, padQ, side] of [[P, a.p, q.p, a.pLeft ? 1 : -1], [N, a.n, q.n, a.pLeft ? -1 : 1]] as const) {
+        const line = offsetPolyline(c, side * h)
+        // vom Pad gerade heraus, dann unter 45° auf den Platz im Paar
+        const join = (pad: Pad, at: Vec2, e: Vec2) => { const v = { x: at.x - pad.at.x, y: at.y - pad.at.y }, al = dot(v, e), la = Math.abs(v.x * e.y - v.y * e.x); return [pad.at, add(pad.at, e, Math.max(0, al - la)), at] }
+        const pts = simplify([...join(padA, line[0], a.e), ...line.slice(1, -1), ...(twisted ? [line[line.length - 1]] : join(padQ, line[line.length - 1], q.e).reverse())].map(v => ({ x: r4(v.x), y: r4(v.y) })))
+        for (let k = 1; k < pts.length; k++) if (D(pts[k - 1], pts[k]) > 1e-5) res.push({ layer: a.layer, a: pts[k - 1], b: pts[k], w, net })
+      }
+      // erst P gegen die Platine, dann N auch gegen P
+      let bad: Track | undefined; for (const net of [P, N]) { bad ??= res.find(t => t.net === net && !cl.free(t.layer, t.a, t.b, t.w, t.net)); for (const t of res) if (t.net === net) cl.addTrack(t) }
+      if (bad) { leg.why = `Abstand am ${D(bad.a, a.m) < D(bad.a, q.m) ? 'Anfang' : 'Ende'} zu klein`; return }
+      lay(res); leg.ok = true; if (twisted) leg.why = 'verdreht: eine Leitung kreuzt vor dem Ziel'
+    })
+    for (let i = 1; i < best.path.length; i++) { const inp = best.path[i - 1][1], out = best.path[i][0]; for (const [x, y] of [[inp.p, out.p], [inp.n, out.n]]) if (x !== y && (Math.abs(x.at.x - y.at.x) < 0.01 || Math.abs(x.at.y - y.at.y) < 0.01)) { const t: Track = { layer: inp.layer, a: x.at, b: y.at, w, net: x.net }; if (new Clearance(b).free(t.layer, t.a, t.b, t.w, t.net)) lay([t]) } }
+  }
+  return { board: b, legs }
+}

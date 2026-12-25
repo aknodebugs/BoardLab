@@ -516,6 +516,21 @@ function reachesVia(b: Board, net: number, layer: string, from: Vec2, maxLen: nu
   return false
 }
 
+/** SMD-Pads eines Flächennetzes, die noch kein Via haben (Auswahl wie fanoutPads; ein Kühlpad mit eigenen Bohrungen ist schon angebunden) */
+export function padsToFan(board: Board, net: number, reach = 3): { ref: string; pad: Pad; layer: string }[] {
+  const planes = new Set([...board.zones, ...(board.pours ?? [])].filter(z => z.net === net && board.copperLayers.includes(z.layer)).map(z => z.layer)), out: { ref: string; pad: Pad; layer: string }[] = []
+  if (!planes.size) return out
+  for (const f of board.footprints) for (const p of f.pads) {
+    if (p.net !== net || p.type !== 'smd') continue
+    const layer = p.layers.find(l => l.endsWith('.Cu') && board.copperLayers.includes(l))
+    if (!layer || planes.has(layer) && planes.size === 1) continue
+    const r = Math.max(p.size.x, p.size.y) / 2, near = (q: Vec2) => Math.hypot(q.x - p.at.x, q.y - p.at.y) <= r
+    if (board.vias.some(v => v.net === net && near(v.at)) || f.pads.some(q => q !== p && q.net === net && q.type === 'thru' && near(q.at)) || reachesVia(board, net, layer, p.at, reach + 1)) continue
+    out.push({ ref: f.ref, pad: p, layer })
+  }
+  return out
+}
+
 /**
  * Bindet die SMD-Pads eines Netzes über ein kurzes Stück Leiterbahn und ein Via an seine Fläche auf einer anderen Lage an
  * (typisch: Masse-Pads oben an die Massefläche unten). Jedes Via sitzt nur dort, wo es samt Zuleitung den Regelabstand

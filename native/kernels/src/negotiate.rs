@@ -1,0 +1,190 @@
+//! Wegsuche des verhandelnden Routers – Gegenstück zu `search` in src/core/edit/route/negotiate.ts.
+//! Zustand = (Lage, Zelle, Laufrichtung 0–7, 8 = steht). Gleiche Reihenfolge, gleiche Fächer der Warteschlange und gleiche
+//! Rundung (Kosten als f32 gespeichert, mit f64 gerechnet): Beide Fassungen liefern denselben Weg.
+//! Karten (Sperren, Belegung, Aufpreise) liegen in einem Speicherblock, den die TypeScript-Seite direkt beschreibt.
+
+use crate::BUF;
+use std::cell::RefCell;
+
+const DX: [i32; 8] = [1, 1, 0, -1, -1, -1, 0, 1];
+const DY: [i32; 8] = [0, 1, 1, 1, 0, -1, -1, -1];
+const BK: usize = 1 << 16;
+const R2: f64 = std::f64::consts::SQRT_2;
+const OCT: f64 = 0.41421356;
+
+#[derive(Default)]
+struct Neg { arena: Vec<u64>, io: Vec<i32>, par: Vec<f64>, gs: Vec<f32>, from: Vec<u8>, ep: Vec<u32>, epoch: u32, head: Vec<i32>, state: Vec<i32>, next: Vec<i32>, goal: Vec<u8>, best: Vec<f32>, bep: Vec<u32> }
+thread_local! { static NEG: RefCell<Neg> = RefCell::new(Neg::default()); }
+
+/// Speicherblock für alle Karten, mit Nullen gefüllt; 0 gibt ihn und die Arbeitsfelder frei.
+#[unsafe(no_mangle)]
+pub extern "C" fn ng_arena(bytes: u32) -> *mut u64 {
+    NEG.with(|n| {
+        let mut n = n.borrow_mut();
+        if bytes == 0 { *n = Neg::default(); return std::ptr::null_mut(); }
+        n.arena = Vec::new();
+        n.arena.resize((bytes as usize).div_ceil(8), 0);
+        n.arena.as_mut_ptr()
+    })
+}
+/// Eingabeliste: Zellen des Baums, dann Zielzellen (Lage·N + Zelle)
+#[unsafe(no_mangle)]
+pub extern "C" fn ng_io(len: u32) -> *mut i32 { NEG.with(|n| { let mut n = n.borrow_mut(); if n.io.len() < len as usize { n.io.resize(len as usize, 0); } n.io.as_mut_ptr() }) }
+/// Zahlenwerte der Suche (Reihenfolge wie in negotiate.ts)
+#[unsafe(no_mangle)]
+pub extern "C" fn ng_par() -> *mut f64 { NEG.with(|n| { let mut n = n.borrow_mut(); if n.par.is_empty() { n.par.resize(64, 0.0); } n.par.as_mut_ptr() }) }
+
+/// Eine Suche; Rückgabe: Länge des Wegs (in out: Lage·N + Zelle, Start zuerst) oder -1.
+/// # Safety
+/// Die Zeiger in `par` zeigen in den Speicherblock aus `ng_arena`; alle Felder sind so lang wie dort beschrieben.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ng_search(n_tree: u32, n_goal: u32) -> i32 { NEG.with(|ng| BUF.with(|b| unsafe {
+    let mut ng = ng.borrow_mut();
+    let Neg { arena, io, par, gs, from, ep, epoch, head, state, next, goal, best, bep } = &mut *ng;
+    let base = arena.as_ptr() as *const u8;
+    let p = |i: usize| par[i];
+    let (nx, nl, n) = (p(0) as i32, p(1) as usize, p(2) as usize);
+    let (wx0, wx1, wy0, wy1) = (p(3) as i32, p(4) as i32, p(5) as i32, p(6) as i32);
+    let (gx0, gx1, gy0, gy1) = (p(7) as i32, p(8) as i32, p(9) as i32, p(10) as i32);
+    let (near, hard, start_l, id) = (p(11) != 0.0, p(12) != 0.0, p(13) as i32, p(14) as u16);
+    let (hw, occ_c, via_c, narrow, alone, tight) = (p(15), p(16), p(17), p(18), p(19), p(20));
+    let bend = [0.0, p(21), p(22)];
+    let (ex_d, ex_s, via_occ) = (p(23), p(24), p(25));
+    let u16p = |i: usize| base.add(p(i) as usize) as *const u16;
+    let (n_own, n_occ, t_own, t_occ, v_own, v_occ, no_via) = (u16p(26), u16p(27), u16p(28), u16p(29), u16p(30), u16p(31), u16p(32));
+    let wide = p(33) >= 0.0;
+    let (w_own, w_occ) = if wide { (u16p(33), u16p(34)) } else { (n_own, n_occ) };
+    let (soft, hist) = (base.add(p(35) as usize) as *const f32, base.add(p(36) as usize) as *const f32);
+    let (ex, bund) = (base.add(p(37) as usize), base.add(p(38) as usize));
+    let bnd = nl * n; let slack = p(39);
+
+    let ww = (wx1 - wx0 + 1) as usize;
+    let wh = (wy1 - wy0 + 1) as usize;
+    let wn = ww * wh;
+    let s_len = wn * nl * 9;
+    if ep.len() < s_len { gs.resize(s_len, 0.0); from.resize(s_len, 0); ep.resize(s_len, 0); }
+    if bep.len() < wn * nl { best.resize(wn * nl, 0.0); bep.resize(wn * nl, 0); }
+    if *epoch >= u32::MAX - 4 { ep.iter_mut().for_each(|e| *e = 0); bep.iter_mut().for_each(|e| *e = 0); *epoch = 0; }
+    *epoch += 2;
+    let open = *epoch; let done = open + 1;
+    if head.len() != BK { head.resize(BK, -1); }
+    head.iter_mut().for_each(|h| *h = -1);
+    state.clear(); next.clear();
+    if goal.len() != bnd { goal.clear(); goal.resize(bnd, 0); }
+    let tree = &io[..n_tree as usize];
+    let goals = &io[n_tree as usize..(n_tree + n_goal) as usize];
+    for &g in goals { goal[g as usize] = 1; }
+
+    let hd = |x: i32, y: i32| -> f64 {
+        if near { return 0.0; }
+        let dx = (if x < gx0 { gx0 - x } else if x > gx1 { x - gx1 } else { 0 }) as f64;
+        let dy = (if y < gy0 { gy0 - y } else if y > gy1 { y - gy1 } else { 0 }) as f64;
+        if dx > dy { dx + OCT * dy } else { dy + OCT * dx }
+    };
+    let mut cur: usize = usize::MAX;
+    let mut live = 0i64;
+    macro_rules! push { ($f:expr, $k:expr) => { {
+        let i = ($f * 2.0).floor() as usize;
+        if i < cur { cur = i; }
+        let h = i & (BK - 1);
+        state.push($k as i32); next.push(*head.get_unchecked(h)); *head.get_unchecked_mut(h) = state.len() as i32 - 1; live += 1;
+    } } }
+    for &s in tree {
+        let l = s as usize / n; let c = s as usize - l * n;
+        let x = c as i32 % nx; let y = c as i32 / nx;
+        if x < wx0 || x > wx1 || y < wy0 || y > wy1 { continue; }
+        let k = (l * wn + (y - wy0) as usize * ww + (x - wx0) as usize) * 9 + 8;
+        gs[k] = 0.0; from[k] = 0; ep[k] = open;
+        push!(hw * hd(x, y), k);
+    }
+    let mut end = usize::MAX;
+    while live > 0 {
+        let mut h = cur & (BK - 1);
+        while *head.get_unchecked(h) < 0 { cur += 1; h = cur & (BK - 1); }
+        let it = *head.get_unchecked(h) as usize;
+        *head.get_unchecked_mut(h) = *next.get_unchecked(it); live -= 1;
+        let k = *state.get_unchecked(it) as usize;
+        if *ep.get_unchecked(k) == done { continue; }
+        *ep.get_unchecked_mut(k) = done;
+        let d0 = k % 9; let sc = k / 9; let l = sc / wn; let wc = sc - l * wn;
+        let xx = wc % ww; let yy = wc / ww;
+        let x = xx as i32 + wx0; let y = yy as i32 + wy0;
+        let c = y as usize * nx as usize + x as usize; let ln = l * n;
+        let g0 = *gs.get_unchecked(k) as f64;
+        if *goal.get_unchecked(ln + c) != 0 || (near && l as i32 != start_l) { end = k; break; }
+        let e0 = *ex.add(ln + c);
+        for d in 0..8usize {
+            let mut turn = 0usize;
+            if d0 < 8 { turn = d.abs_diff(d0); if turn > 4 { turn = 8 - turn; } if turn > 2 { continue; } }
+            let xn = x + DX[d]; let yn = y + DY[d];
+            if xn < wx0 || xn > wx1 || yn < wy0 || yn > wy1 { continue; }
+            let i = ln + yn as usize * nx as usize + xn as usize;
+            let no = *n_own.add(i);
+            if no != 0 && no != id { continue; }
+            let mut u = 1.0 + *soft.add(i) as f64 + *hist.add(i) as f64;
+            let occ = *n_occ.add(i) != 0;
+            if wide {
+                let wo = *w_own.add(i);
+                if wo != 0 && wo != id { u += narrow; if occ { if hard { continue; } u += occ_c; } }
+                else if *w_occ.add(i) != 0 {
+                    if hard { if occ { continue; } u += narrow; }
+                    else { u += if occ { occ_c } else { narrow.min(occ_c) }; }
+                }
+            } else if occ { if hard { continue; } u += occ_c; }
+            let to = *t_own.add(i);
+            if (to != 0 && to != id) || *t_occ.add(i) != 0 { u += tight; }
+            if alone != 0.0 && *bund.add((d & 3) * bnd + i) == 0 { u += alone; }
+            let mut g = g0 + (if d & 1 != 0 { R2 } else { 1.0 }) * u + bend[turn];
+            let e1 = *ex.add(i);
+            if (e0 | e1) != 0 {
+                let e = if e1 & 8 != 0 { if e0 & 8 != 0 { 0 } else { e0 } } else if e1 != 0 { e1 } else if e0 & 8 != 0 { 0 } else { e0 };
+                if e & 3 != 0 {
+                    if if e & 1 != 0 { d != 0 && d != 4 } else { d != 2 && d != 6 } { g += ex_d; }
+                    if e & 4 != 0 { g += ex_s; }
+                }
+            }
+            let nk = (l * wn + (yn - wy0) as usize * ww + (xn - wx0) as usize) * 9 + d;
+            let q = *ep.get_unchecked(nk);
+            if q == done || (q == open && *gs.get_unchecked(nk) as f64 <= g) { continue; }
+            // dieselbe Zelle ist aus anderer Richtung schon deutlich billiger erreicht: diese Richtung nicht weiterverfolgen
+            let bc = nk / 9;
+            if *bep.get_unchecked(bc) == open { let b0 = *best.get_unchecked(bc) as f64; if g > b0 + slack { continue; } if g < b0 { *best.get_unchecked_mut(bc) = g as f32; } }
+            else { *bep.get_unchecked_mut(bc) = open; *best.get_unchecked_mut(bc) = g as f32; }
+            *gs.get_unchecked_mut(nk) = g as f32; *from.get_unchecked_mut(nk) = d0 as u8; *ep.get_unchecked_mut(nk) = open;
+            push!(g + hw * hd(xn, yn), nk);
+        }
+        if nl > 1 {
+            let vo = *v_own.add(c);
+            if (vo == 0 || vo == id) && *no_via.add(c) == 0 {
+                let oc = *v_occ.add(c) != 0;
+                if !(oc && hard) { for m in 0..nl {
+                    if m == l { continue; }
+                    let i = m * n + c; let no = *n_own.add(i);
+                    if no != 0 && no != id { continue; }
+                    let g = g0 + via_c + (if oc { via_occ } else { 0.0 }) + *hist.add(i) as f64 * 4.0;
+                    let nk = (m * wn + wc) * 9 + 8;
+                    let q = *ep.get_unchecked(nk);
+                    if q == done || (q == open && *gs.get_unchecked(nk) as f64 <= g) { continue; }
+                    *gs.get_unchecked_mut(nk) = g as f32; *from.get_unchecked_mut(nk) = d0 as u8 | ((l as u8 + 1) << 4); *ep.get_unchecked_mut(nk) = open;
+                    push!(g + hw * hd(x, y), nk);
+                } }
+            }
+        }
+    }
+    for &g in &io[n_tree as usize..(n_tree + n_goal) as usize] { goal[g as usize] = 0; }
+    if end == usize::MAX { return -1; }
+    let mut out: Vec<i32> = Vec::new();
+    let mut k = end;
+    loop {
+        let d = k % 9; let sc = k / 9; let l = sc / wn; let wc = sc - l * wn; let xx = wc % ww; let yy = wc / ww;
+        out.push((l * n + (yy + wy0 as usize) * nx as usize + xx + wx0 as usize) as i32);
+        if gs[k] == 0.0 && d == 8 { break; }
+        let fr = from[k]; let pd = (fr & 15) as usize;
+        k = if d == 8 { (((fr >> 4) as usize - 1) * wn + wc) * 9 + pd }
+            else { (l * wn + (yy as i32 - DY[d]) as usize * ww + (xx as i32 - DX[d]) as usize) * 9 + pd };
+    }
+    out.reverse();
+    let len = out.len() as i32;
+    b.borrow_mut().out = out;
+    len
+})) }
