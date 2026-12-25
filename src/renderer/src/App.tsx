@@ -1119,7 +1119,7 @@ export function App() {
   liveApply.current = (next, fresh, tool) => {
     const L = liveRef.current, cur = L.board && !L.preview ? L.board : null
     // Netzfarben sind reine Anzeige: Rechenergebnisse bleiben stehen (die Brücke liefert eine Kopie, daher über das Werkzeug)
-    const look = !!cur && (tool === 'set_net_color' || tool === 'set_net_class') && colorsOnly(rulesOf(cur), rulesOf(next))
+    const look = !!cur && (tool === 'set_net_color' || tool === 'set_net_class' || tool === 'set_net_rules') && colorsOnly(rulesOf(cur), rulesOf(next))
     const other = !cur || replacesProject({ tool, fresh }) || tool === 'open_project'
     // Dateibezug des bisherigen Projekts – Strg+Z über das Ersetzen hinweg stellt ihn wieder her (siehe docEdges)
     const edge = (last: Board, cleanA: Board | null) => ({ last, first: next, fileA: filePathRef.current, cleanA, fileB: null, cleanB: null })

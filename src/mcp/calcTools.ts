@@ -11,7 +11,7 @@ export type ToolFn = <T extends Shape>(name: string, description: string, shape:
 export function registerCalcTools(tool: ToolFn, s: Session) {
   tool('calc_trace', 'Leiterbahnbreite für einen Dauerstrom nach IPC-2221 (mm), mit Länge auch Widerstand, Spannungsabfall und Verlust, dazu Belastbarkeit und Zahl der Vias. rise_without_plane_k = Erwärmung ohne Kupferfläche auf der Gegenseite. Breiten immer hiermit rechnen statt schätzen; Kupfer und Dicke kommen aus dem offenen Projekt, sonst 35 µm außen, 17,5 µm innen, 1,6 mm.',
     {
-      current: z.number().positive().max(1000).describe('Dauerstrom in A'), temp_rise: z.number().positive().max(200).optional().describe('zulässige Erwärmung der Bahn über die Umgebung in °C (= K), Standard 10. „bei 20 °C Erwärmung" heißt temp_rise: 20'),
+      current: z.number().positive().max(1000).describe('Dauerstrom in A'), temp_rise: z.number().positive().max(200).optional().describe('Erwärmung über die Umgebung in K, Standard 10'),
       copper_um: z.number().positive().optional().describe('Kupferdicke in µm (17,5 / 35 / 70)'), inner: z.boolean().optional().describe('Innenlage (kühlt schlechter); auf 2 Lagen wird außen gerechnet'),
       length_mm: z.number().positive().optional().describe('Länge der Bahn für Widerstand und Abfall'), ambient_c: z.number().min(-60).max(200).optional().describe('Umgebung in °C, Standard 25'),
       via_drill: z.number().positive().optional().describe('Via-Bohrung in mm'), plating_um: z.number().positive().optional().describe('Hülsendicke in µm, Standard aus dem Projekt, sonst 18 (JLC-Mindestmaß)'), via_length_mm: z.number().positive().max(20).optional().describe('Länge des Vias in mm, Standard Platinendicke')
@@ -21,7 +21,7 @@ export function registerCalcTools(tool: ToolFn, s: Session) {
       layer: z.string().optional().describe('"top", "bottom" oder z. B. "In2.Cu" – braucht ein offenes Projekt'), differential: z.boolean().optional(), target_ohm: z.number().positive().optional().describe('z. B. 50 einzeln, 90 USB, 100 Ethernet/LVDS'),
       width: z.number().positive().optional().describe('Breite in mm (statt target_ohm)'), gap: z.number().positive().optional().describe('freier Spalt im Paar in mm'),
       structure: z.enum(['microstrip', 'stripline']).optional().describe('ohne layer: Bahn außen über Fläche oder innen zwischen zwei Flächen'),
-      height: z.number().positive().optional().describe('ohne layer: Abstand Bahn ↔ Fläche in mm (beim Streifenleiter nach oben)'), height2: z.number().positive().optional().describe('Streifenleiter: Abstand nach unten, Standard wie height'),
+      height: z.number().positive().optional().describe('ohne layer: Abstand zur Fläche in mm'), height2: z.number().positive().optional().describe('Streifenleiter: Abstand nach unten, Standard wie height'),
       er: z.number().min(1).max(30).optional().describe('Dielektrizitätszahl, Standard 4,5'), copper_um: z.number().positive().max(1000).optional().describe('Kupferdicke in µm, Standard aus dem Projekt bzw. 35'),
       coplanar_gap: z.number().positive().max(100).optional().describe('Masse auf derselben Lage neben der Bahn: freier Abstand in mm (senkt den Wert)')
     }, a => s.calcImpedance(a), true)

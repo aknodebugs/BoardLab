@@ -5,19 +5,19 @@ import type { Session } from './session'
 import { simAnalyze } from './sim'
 
 const common = {
-  sources: z.array(z.object({ net: z.string(), volts: z.number(), series_ohm: z.number().min(0).optional().describe('Innenwiderstand, Standard 0,05 Ω (geschätzt)') })).optional().describe('Einspeisungen (Netz, Spannung). Fehlen sie, leitet BoardLab sie aus Netznamen und Steckern ab und kennzeichnet sie als angenommen.'),
-  loads: z.array(z.object({ net: z.string(), ohm: z.number().positive().optional(), amp: z.number().positive().optional().describe('Konstantstrom in A') })).optional().describe('Lasten für Netze, an denen nicht simulierte Bausteine (ICs) hängen – deren Strom fehlt sonst'),
-  closed: z.array(z.string()).optional().describe('Kennungen von Tastern/Schaltern, die geschlossen sind (Standard: offen)'),
-  pots_percent: z.record(z.string(), z.number().min(0).max(100)).optional().describe('Stellung der Potentiometer in % (Kennung → 0 bis 100), Standard 50'),
-  ic_loads: z.boolean().optional().describe('false: Bausteine ohne Modell nicht mit ihrer typischen Stromaufnahme rechnen'),
-  auto_sources: z.boolean().optional().describe('Einspeisung aus Netznamen/Steckern ableiten, auch wenn sources angegeben ist')
+  sources: z.array(z.object({ net: z.string(), volts: z.number(), series_ohm: z.number().min(0).optional().describe('Standard 0,05 (geschätzt)') })).optional().describe('Einspeisungen; fehlen sie, aus Netznamen und Steckern abgeleitet (als angenommen gekennzeichnet)'),
+  loads: z.array(z.object({ net: z.string(), ohm: z.number().positive().optional(), amp: z.number().positive().optional().describe('A') })).optional().describe('Lasten an Netzen mit nicht simulierten ICs, deren Strom sonst fehlt'),
+  closed: z.array(z.string()).optional().describe('geschlossene Taster und Schalter'),
+  pots_percent: z.record(z.string(), z.number().min(0).max(100)).optional().describe('Potentiometer → Stellung, Standard 50'),
+  ic_loads: z.boolean().optional().describe('false = ohne typische Stromaufnahme der ICs'),
+  auto_sources: z.boolean().optional().describe('true = zusätzlich zu sources ableiten')
 }
-const metric = z.enum(['dc', 'final', 'mean', 'rms', 'min', 'max', 'pp']).optional().describe('Kennwert; ohne tstop_ms ist es der Arbeitspunkt (dc), mit tstop_ms der Mittelwert über die zweite Hälfte der Zeit')
+const metric = z.enum(['dc', 'final', 'mean', 'rms', 'min', 'max', 'pp']).optional().describe('Standard dc, mit tstop_ms der Mittelwert der zweiten Hälfte')
 
 export function registerSimTools(tool: ToolFn, s: Session) {
-  tool('sim_run', 'Schaltung simulieren: Arbeitspunkt oder Zeitverlauf (tstop_ms) von Netzspannungen (nets) und Bauteilströmen (currents). Modell mit idealisierten Bauteilen, kein Ersatz für Messung oder SPICE; ICs ohne Modell stehen in model.not_simulated, ihr Strom fehlt, solange loads nicht angegeben ist.',
-    { ...common, nets: z.array(z.string()).optional().describe('Netznamen, an denen die Spannung gemessen wird'), currents: z.array(z.string()).optional().describe('Bauteilkennungen, deren Strom gemessen wird (z. B. "R1", "D1")'), tstop_ms: z.number().positive().max(10000).optional().describe('Zeitbereich in ms; ohne Angabe nur der Arbeitspunkt'), start_from_zero: z.boolean().optional().describe('Zeitverlauf ab 0 V/0 A starten (Einschalten) statt aus dem Arbeitspunkt'), method: z.enum(['euler', 'trapez']).optional().describe('Standard trapez'), points: z.number().int().min(10).max(400).optional().describe('Punkte je Kurve in der Antwort, Standard 100') },
-    a => s.simRun(a), true)
+  tool('sim_run', 'Schaltung simulieren: Arbeitspunkt oder Zeitverlauf (tstop_ms) von Netzspannungen (nets) und Bauteilströmen (currents). Modell mit idealisierten Bauteilen, kein Ersatz für Messung oder SPICE; ICs ohne Modell stehen in model.not_simulated, ihr Strom fehlt, solange loads nicht angegeben ist. spice: true gibt sie stattdessen als SPICE-Netzliste aus.',
+    { ...common, nets: z.array(z.string()).optional().describe('Netznamen, an denen die Spannung gemessen wird'), currents: z.array(z.string()).optional().describe('Bauteilkennungen, deren Strom gemessen wird (z. B. "R1", "D1")'), tstop_ms: z.number().positive().max(10000).optional().describe('Zeitbereich in ms; ohne Angabe nur der Arbeitspunkt'), start_from_zero: z.boolean().optional().describe('Zeitverlauf ab 0 V/0 A starten (Einschalten) statt aus dem Arbeitspunkt'), method: z.enum(['euler', 'trapez']).optional().describe('Standard trapez'), points: z.number().int().min(10).max(400).optional().describe('Punkte je Kurve in der Antwort, Standard 100'), spice: z.boolean().optional().describe('true = nur die Netzliste (.cir); mit LTspice gegengerechnet, nicht simulierte Bauteile fehlen') },
+    ({ spice, ...a }) => spice ? s.simSpice(a) : s.simRun(a), true)
   tool('sim_montecarlo', 'Streuung einer Spannung (net) oder eines Stroms (ref) über die Bauteiltoleranzen: Mittel, Grenzen, Perzentile und welche Bauteile am meisten beitragen. Toleranzen ohne Angabe im Wert sind angenommen und so gekennzeichnet.',
     { ...common, net: z.string().optional().describe('Netz, dessen Spannung ausgewertet wird'), ref: z.string().optional().describe('Bauteil, dessen Strom ausgewertet wird'), metric, tstop_ms: z.number().positive().max(10000).optional(), start_from_zero: z.boolean().optional(), runs: z.number().int().min(10).max(5000).optional().describe('Standard 500'), seed: z.number().int().optional().describe('Standard 1'), distribution: z.enum(['gauss', 'uniform']).optional(), sigma_divisor: z.number().min(1).max(6).optional().describe('Toleranzband = ±σ·dieser Zahl, Standard 3'), tolerances_percent: z.record(z.string(), z.number().min(0).max(100)).optional().describe('eigene Toleranzen je Bauteilkennung in %, 0 = ohne Streuung (z. B. {"Quelle +5V": 0})'), only: z.array(z.string()).optional().describe('nur diese Bauteile streuen lassen') },
     a => s.simMonteCarlo(a), true)

@@ -308,7 +308,7 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   const poor = judged.filter(l => l.level === 'weak' || viaWeak.includes(l)).length
   const curPts = loads.length ? 5 * clamp01((judged.length - poor - 0.3 * tight.length) / loads.length) * routedFrac : 0
   parts.push({ key: 'current', label: 'Strombelastbarkeit', max: 5, points: curPts, open: loads.length ? r1(5 * unjudged.length / loads.length) : 5, detail: loads.length ? `${loads.length} Netze mit Stromangabe, ${weak.length} zu schmal, ${tight.length} knapp` + (viaWeak.length ? `, ${viaWeak.length} mit zu schwachen Vias` : '') + (unjudged.length ? `; nicht geprüft (keine Leiterbahn): ${list(unjudged.map(l => clean(l.name)))}` : '') : 'nicht geprüft: keine Stromangaben' })
-  if (!loads.length && connections) hint(5, 'Für kein Netz ist ein Strom angegeben – die Strombelastbarkeit ist nicht geprüft. Strom je Netz oder Netzklasse eintragen (set_net_current).')
+  if (!loads.length && connections) hint(5, 'Für kein Netz ist ein Strom angegeben – die Strombelastbarkeit ist nicht geprüft. Strom je Netz oder Netzklasse eintragen (set_net_rules).')
   for (const l of weak.slice(0, 3)) hint(5 / loads.length + 10, `${clean(l.name)} soll ${de(l.current)} A tragen, schmalste Stelle ${de(l.minWidth, 2)} mm${l.at ? ` (x ${de(l.at.x)}, y ${de(l.at.y)})` : ''} trägt ${de(l.minCap)} A – auf ${de(l.needOuter, 2)} mm verbreitern (widenWeak); solange bleibt die Platine „fast fertig".`)
 
   // Vias im Strompfad: beanstandet nur, wenn auch der ganze Via-Verbund den Netzstrom nicht trägt – ohne Stromverteilung ist
