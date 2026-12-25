@@ -111,14 +111,14 @@ function tsStepper(s: ThermalSystem): Stepper {
     }
   }
   /** Koeffizienten einer Position: längs = along (Nachbar im Abstand sl, Position p), quer = across (Abstand sb, Linie q) */
-  const fill = (p: number, c: number, r: number, src: Float64Array, along: Float64Array, across: Float64Array, sl: number, sb: number, q: number) => {
+  const fill = (p: number, c: number, r: number, src: Float64Array, along: Float64Array, across: Float64Array, sl: number, sb: number, q: number, len: number, lines: number) => {
     const pm = p * m, pmm = p * mm
     for (let k = 0; k < mm; k++) Dm[pmm + k] = 0
     if (!inside[c]) { for (let l = 0; l < m; l++) { aV[pm + l] = 0; cV[pm + l] = 0; Dm[pmm + l * m + l] = 1; dV[pm + l] = Ta } return }
     for (let f = 0; f < m; f++) {
       const fc = f * n + c
-      const gl = p > 0 ? along[fc - sl] : 0, gr = along[fc]
-      const gu = q > 0 ? across[fc - sb] : 0, gd = across[fc]
+      const gl = p > 0 ? along[fc - sl] : 0, gr = p + 1 < len ? along[fc] : 0
+      const gu = q > 0 ? across[fc - sb] : 0, gd = q + 1 < lines ? across[fc] : 0
       const zu = f > 0 ? gz[(f - 1) * n + c] : 0, zd = f < m - 1 ? gz[f * n + c] : 0
       aV[pm + f] = -gl; cV[pm + f] = -gr
       const cr = C[fc] * r
@@ -136,13 +136,13 @@ function tsStepper(s: ThermalSystem): Stepper {
     updateH()
     // Halbschritt 1: x und z implizit (Zeilen), T → Tn
     for (let j = 0; j < ny; j++) {
-      for (let i = 0; i < nx; i++) fill(i, j * nx + i, r, T, gx, gy, 1, nx, j)
+      for (let i = 0; i < nx; i++) fill(i, j * nx + i, r, T, gx, gy, 1, nx, j, nx, ny)
       solveLine(nx)
       for (let i = 0; i < nx; i++) for (let f = 0; f < m; f++) Tn[f * n + j * nx + i] = ew[i * m + f]
     }
     // Halbschritt 2: y und z implizit (Spalten), Tn → T
     for (let i = 0; i < nx; i++) {
-      for (let j = 0; j < ny; j++) fill(j, j * nx + i, r, Tn, gy, gx, nx, 1, i)
+      for (let j = 0; j < ny; j++) fill(j, j * nx + i, r, Tn, gy, gx, nx, 1, i, ny, nx)
       solveLine(ny)
       for (let j = 0; j < ny; j++) for (let f = 0; f < m; f++) T[f * n + j * nx + i] = ew[j * m + f]
     }
@@ -157,9 +157,9 @@ function tsStepper(s: ThermalSystem): Stepper {
         const fc = f * n + c, t = T[fc]
         let r = Q[fc] - Hh[fc] * (t - Ta)
         if (i > 0) { const g = gx[fc - 1]; if (g !== 0) r += g * (T[fc - 1] - t) }
-        { const g = gx[fc]; if (g !== 0) r += g * (T[fc + 1] - t) }
+        if (i + 1 < nx) { const g = gx[fc]; if (g !== 0) r += g * (T[fc + 1] - t) }
         if (c >= nx) { const g = gy[fc - nx]; if (g !== 0) r += g * (T[fc - nx] - t) }
-        { const g = gy[fc]; if (g !== 0) r += g * (T[fc + nx] - t) }
+        if (c + nx < n) { const g = gy[fc]; if (g !== 0) r += g * (T[fc + nx] - t) }
         if (f > 0) r += gz[(f - 1) * n + c] * (T[fc - n] - t)
         if (f < m - 1) r += gz[f * n + c] * (T[fc + n] - t)
         sum += Math.abs(r)

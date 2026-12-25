@@ -60,7 +60,7 @@ export function spreadPaths(board: Board, st: PowerStage): SpreadResult {
     const src = feed.length ? feed : [input]
     if (feed.length && st.feed) {
       const raw = st.feed.raw, w = Math.max(...board.copperLayers.filter(l => l === 'F.Cu' || l === 'B.Cu').map(l => {
-        const on = (f: Footprint) => pads(f, raw).filter(p => p.type === 'thru' || p.layers.includes(l)).map(padOutline)
+        const on = (f: Footprint) => pads(f, raw).filter(p => p.type === 'thru' || p.layers.includes(l)).map(p => padOutline(p))
         return freeWidthNet(board, raw, l, board.footprints.flatMap(on), on(input), feed.flatMap(on))
       })), need = stageNeed(board, 'F.Cu', total)
       paths.push({ name: 'Klemme → Verpolschutz', net: board.nets[raw], layer: 'F.Cu', amps: r2(total), need: r2(need), have: r2(w), ok: w >= need - 0.05 })
@@ -72,7 +72,7 @@ export function spreadPaths(board: Board, st: PowerStage): SpreadResult {
   // Schalter → Klemme: kurzes eigenes Netz, die freie Breite genügt
   for (const c of st.channels) {
     const q = by.get(c.q), p = plugOf(c.out); if (!q || !p) continue
-    const w = Math.max(...['F.Cu', 'B.Cu'].filter(l => board.copperLayers.includes(l)).map(l => { const on = (f: Footprint) => pads(f, c.out).filter(x => x.type === 'thru' || x.layers.includes(l)).map(padOutline), tr = board.tracks.filter(t => t.net === c.out && t.layer === l).map(strip); return freeWidthNet(board, c.out, l, [...board.footprints.flatMap(on), ...tr], on(q), on(p)) })), need = stageNeed(board, 'F.Cu', c.amps)
+    const w = Math.max(...['F.Cu', 'B.Cu'].filter(l => board.copperLayers.includes(l)).map(l => { const on = (f: Footprint) => pads(f, c.out).filter(x => x.type === 'thru' || x.layers.includes(l)).map(p => padOutline(p)), tr = board.tracks.filter(t => t.net === c.out && t.layer === l).map(strip); return freeWidthNet(board, c.out, l, [...board.footprints.flatMap(on), ...tr], on(q), on(p)) })), need = stageNeed(board, 'F.Cu', c.amps)
     paths.push({ name: `${c.q} → ${p.ref}`, net: board.nets[c.out], layer: 'F.Cu', amps: r2(c.amps), need: r2(need), have: r2(w), ok: w >= need - 0.05 })
   }
   // Nur vollständig gelöste Netze gelten als gerechnet
@@ -160,7 +160,7 @@ function cuts(board: Board, net: number, label: string, r: CurrentResult, terms:
     const bad = c.have < c.need * 0.97 - 0.05
     // jede Engstelle einmal; ist alles breit genug, die drei knappsten als Beleg
     if (kept.some(k => k.layer === c.layer && Math.hypot(k.x - c.x, k.y - c.y) < 6) || (!bad && out.length >= 3)) continue
-    kept.push(c); out.push({ name: `${label}, ${c.layer === 'Via' ? 'Via' : 'Stelle'} x ${de(c.x)}, y ${de(c.y)}`, net: name, layer: c.layer === 'Via' ? 'F.Cu' : c.layer, amps: r2(c.amps), need: r2(c.need), have: r2(c.have), ok: !bad })
+    kept.push(c); out.push({ name: `${label}, ${c.layer === 'Via' ? 'Via' : 'Stelle'} x ${de(c.x)}, y ${de(c.y)}`, net: name, layer: c.layer === 'Via' ? 'F.Cu' : c.layer, amps: r2(c.amps), need: r2(c.need), have: r2(c.have), ok: !bad, at: { x: c.x, y: c.y } })
   }
   return out
 }

@@ -65,7 +65,7 @@ function addPlate(b: Board, n: number, ts: Track[], w: number, via: { d: number;
   const sizes = [{ d: 0.8, drill: 0.4 }, via, { d: 0.6, drill: 0.3 }].filter((v, i, l) => v.d <= 1 && v.d >= via.d - 1e-9 || i === l.length - 1).sort((p, q) => q.d - p.d)
   const pads = b.footprints.flatMap(f => f.pads.filter(p => p.net === n && p.type !== 'np_thru'))
   const joints = [...b.vias.filter(v => v.net === n).map(v => ({ at: v.at, a: viaCurrent(v.drill), d: v.d })), ...pads.filter(p => p.type === 'thru').map(p => ({ at: p.at, a: 99, d: Math.max(p.size.x, p.size.y) }))]
-  const smd = pads.filter(p => p.type === 'smd').map(padOutline), onPad = (c: Vec2, r: number) => smd.some(q => pointInPoly(c.x, c.y, q) || q.some((a, i) => distToSegment(c, a, q[(i + 1) % q.length]) < r))
+  const smd = pads.filter(p => p.type === 'smd').map(p => padOutline(p)), onPad = (c: Vec2, r: number) => smd.some(q => pointInPoly(c.x, c.y, q) || q.some((a, i) => distToSegment(c, a, q[(i + 1) % q.length]) < r))
   const plates = (x: Board, loose = false) => { for (const l of [top, bot]) { const o = ts.filter(t => t.layer !== l); if (o.length) x = withPours(x, n, l, hullOf(o, w), loose) } return x }
   const base = weak(b, n, w).length; let tests = PLATE_TESTS, next = plates(b, true)
   for (let round = 0; round < 3; round++) {

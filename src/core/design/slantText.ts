@@ -55,7 +55,7 @@ export function slantTexts(b: Board, i: number, labels: SlantLabel[], sides: Sid
       for (const t of g.texts) if (t.layer === layer && t.text.trim() && !ignore?.(t)) walls.push(textPoly(t, 0.15))
     })
     for (const t of b.texts) if (t.layer === layer && t.text.trim()) walls.push(textPoly(t, 0.15))
-    const own = f.side === side ? box(bodyPoly(b, i).map(loc)) : box(f.pads.flatMap(padOutline).map(loc), 0.15)
+    const own = f.side === side ? box(bodyPoly(b, i).map(loc)) : box(f.pads.flatMap(p => padOutline(p)).map(loc), 0.15)
     const free = (x: Box, set: Vec2[][]) => {
       const poly = corners(x).map(out)
       if (walls.some(w => overlaps(w, poly)) || set.some(w => overlaps(w, poly))) return false

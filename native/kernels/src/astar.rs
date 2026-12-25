@@ -130,7 +130,7 @@ impl Heap {
 }
 
 /// Sucht im Fenster [wx0..=wx1]×[wy0..=wy1] von (sx,sy) auf den Lagen `from_mask` nach (tx,ty) auf `to_mask`.
-/// Rückgabe: Anzahl Knoten des Wegs (abgelegt in out, Start zuerst), -1 = kein Weg.
+/// Rückgabe: Anzahl Knoten des Wegs (abgelegt in out, Start zuerst), -1 = kein Weg, -2 = Eingaben passen nicht zu den Karten.
 /// `pen_cost` < 0: keine Aufpreis-Karten. `use_vias` = 0/1.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
@@ -144,6 +144,13 @@ pub extern "C" fn astar(
     WORK.with(|wk| BUF.with(|b| {
         let mut wk = wk.borrow_mut();
         let mut b = b.borrow_mut();
+        // Einmal am Eingang: Fenster im Raster, Start und Ziel im Fenster, Karten vollständig, Knotennummern passen in i32.
+        // Darauf verlassen sich die Zugriffe ohne Grenzprüfung unten.
+        if nx < 1 || ny < 1 || !(1..=31).contains(&nl) || wx0 < 0 || wy0 < 0 || wx1 >= nx || wy1 >= ny
+            || sx < wx0 || sx > wx1 || tx < wx0 || tx > wx1 || sy < wy0 || sy > wy1 || ty < wy0 || ty > wy1 { return -2; }
+        let need = nx as u64 * ny as u64;
+        if need * nl as u64 > i32::MAX as u64 || b.grid.len() as u64 != need * nl as u64
+            || (use_vias != 0 && nl > 1 && b.via.len() as u64 != need) || (pen_cost >= 0.0 && b.pen.len() != b.grid.len()) { return -2; }
         let cells = (nx as usize) * (ny as usize);
         let w = (wx1 - wx0 + 1) as usize;
         let h = (wy1 - wy0 + 1) as usize;
@@ -168,8 +175,8 @@ pub extern "C" fn astar(
         let grid = &b.grid;
         let via = &b.via;
         let pen = &b.pen;
-        let use_pen = pen_cost >= 0.0 && pen.len() == grid.len();
-        let use_vias = use_vias != 0 && via.len() == cells && nl > 1;
+        let use_pen = pen_cost >= 0.0;
+        let use_vias = use_vias != 0 && nl > 1;
         if !connected(grid, via, use_vias, nx, nl, cells, sx, sy, tx, ty, from_mask, to_mask, wx0, wx1, wy0, wy1) { return -1; }
         let mut heap = Heap { h: Vec::with_capacity(4096) };
         let cell = |ix: i32, iy: i32| -> usize { iy as usize * nx as usize + ix as usize };

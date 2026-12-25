@@ -100,11 +100,13 @@ console.log('Pull-up am Funkmodul')
   const b = layoutVariants(m.board, { variants: 1 })[0].board, n = b.nets.indexOf('+3V3'), at = (r: string) => fp(b, r).pads.find(p => p.net === n)!.at
   ok(Math.hypot(at('R1').x - at('U1').x, at('R1').y - at('U1').y) < 8, `Pull-up auf der Seite der Versorgung (${Math.hypot(at('R1').x - at('U1').x, at('R1').y - at('U1').y).toFixed(1)} mm)`)
 }
-console.log('Zeit je Variante')
+console.log('Auswahl der Varianten nach Aufwand und Sperren')
 {
-  const shares: number[] = [], L = { clean: true, cost: 1, w: 10, h: 10 } as never, b = new Mini().board
-  routeBest([L, L, L], (_, ms) => { shares.push(ms); return { board: b, open: 1, info: 0 } }, { most: 3, budgetMs: 40_000 })
-  ok(shares.length === 3 && shares.every(s => s <= 30_000), `kein Versuch darf das ganze Budget verbrauchen (${shares.map(s => Math.round(s / 1000)).join(', ')} s)`)
+  const L = { clean: true, cost: 1, w: 10, h: 10 } as never, b = new Mini().board
+  const run = (tries: [hard: number, quality: number][], o: { most: number; work?: number; extra?: number }) => { let n = 0; const r = routeBest(tries.map(() => L), () => { const [hard, quality] = tries[n++]; return { board: b, open: 0, hard, quality, work: 10, info: n } }, o)!; return `${r.info}/${n}` }
+  ok(run([[0, 50], [1, 100], [0, 60]], { most: 3 }) === '3/3', 'eine Sperre wiegt schwerer als jede Note')
+  ok(run([[1, 99], [2, 99], [1, 99], [0, 90], [0, 95]], { most: 3 }) === '4/4', 'solange eine Sperre bleibt, kommen weitere Varianten dran, danach ist Schluss')
+  ok(run([[0, 50], [0, 60], [0, 70]], { most: 3, work: 25 }) === '2/2' && run([[1, 50], [1, 60], [0, 70]], { most: 3, work: 25, extra: 10 }) === '3/3', 'Grenze ist der Rechenaufwand, mit Sperre gibt es einen Zuschlag')
 }
 console.log(failed ? `\n${failed} Fehler` : '\nBewusst Gesetztes: alles in Ordnung')
 process.exit(failed ? 1 : 0)

@@ -26,6 +26,7 @@ import { buildFromPlan, planSymbols } from '../core/design/build'
 import { BODY, buildFrame, type FrameBuild } from '../core/design/frame'
 import { candidates, heldParts, smallestFor, tidyRefs, type Candidate, type PlaceArgs } from './layout'
 import { better as betterLayout } from '../core/design/layout/index'
+import { blockedBy } from '../core/design/blocked'
 import { swapRules } from '../core/design/pinUnits'
 import { swapPins } from '../core/design/layout/pinswap'
 import { routeBest } from '../core/design/layout/variants'
@@ -130,8 +131,12 @@ interface PlanBody {
   blocks: { id: string; title: string; rename: Record<string, string>; why: string }[]; gpio: DesignPlan['gpio']; decisions: string[]; supply: string[]; board: DesignPlan['board']; net_currents: Record<string, number>; warnings: string[]
   suggestions: { id: string; title: string; recommended: boolean; requires?: string; why: string; cost: string }[]; asked_extras: string[]
 }
-/** build_design: so lange dürfen die Varianten der Anordnung zusammen verlegt werden */
-const BUILD_MS = 40_000
+/** Rechenaufwand für alle Anordnungen eines Entwurfs (Einheiten aus layout/floor.ts) */
+const PLACE_WORK = 9e7
+/** Rechenaufwand für das Verlegen der Varianten (besuchte Zustände, route/effort.ts) */
+const TRY_WORK = 1.1e8
+/** … davon höchstens für einen Lauf: 8 Ausgänge brauchen rund 0,7e8, mehr brachte dort nur Zeitverlust; Offenes bekommt danach einen eigenen Lauf */
+const ONE_WORK = 0.9e8
 /** … und so lange darf eine begonnene Variante höchstens laufen: Notbremse, im Normalfall endet sie vorher an der Arbeitsgrenze */
 const FINISH_MS = 120_000
 /** Braucht die Stromschiene mit 35 µm Kupfer mehr als diese Breite (mm), baut build_design mit 70 µm (2 oz). */
@@ -237,6 +242,8 @@ export class Session {
   cancelled?: () => boolean
   /** Zeitpunkt, bis zu dem der ganze laufende Aufruf rechnen darf (ms); 0 = nur die Grenze je Verlegelauf */
   deadline = 0
+  /** Rechenaufwand des letzten Verlegelaufs (route/effort.ts) */
+  private routeWork = 0
   /** Restzeit des laufenden Aufrufs in ms (ohne Grenze: unendlich) */
   private rest() { return this.deadline ? Math.max(0, this.deadline - Date.now()) : Infinity }
   /** Rechenzeit (ms), die ein Verlegelauf ab t0 höchstens hat */
@@ -1184,7 +1191,7 @@ export class Session {
     return { block: blk.title, parts: r.refs, nets: r.nets, notes: blk.notes, next: 'Mit sync_to_board auf die Platine übernehmen.' }
   }
   /** Alle offenen Verbindungen verlegen – wie „Alle verlegen" in der App. */
-  routeAll(a: { nets?: string[]; passes?: number }) {
+  routeAll(a: { nets?: string[]; passes?: number }, work?: number) {
     // alles neu: von selbst gesetzte Prüfpunkte und Passermarken stünden sonst Paaren im Weg, sie kommen danach neu
     if (!a.nets && !this.need().tracks.length && hasFinish(this.need())) this.board = { ...stripFinish(this.need()), refinish: true }
     const b = this.need()
@@ -1196,10 +1203,11 @@ export class Session {
     const before = checkLayout(b).airwires.length
     const t0 = Date.now()
     const r = routeAll(b, {
-      ...this.routing(b), nets: ids, passes: a.passes ?? 3, budget: this.routeBudget(t0), shouldStop: () => this.stopRouting(t0),
+      ...this.routing(b), nets: ids, passes: a.passes ?? 3, work, budget: this.routeBudget(t0), shouldStop: () => this.stopRouting(t0),
       onProgress: p => this.step?.(`Durchgang ${p.pass} von ${p.passes}, ${p.step}${p.open >= 0 ? `, noch ${p.open} offen` : ''}`),
       onBoard: x => this.onBoard?.(x)
     })
+    this.routeWork = r.work ?? 0
     this.commit(r.board)
     if (this.need().refinish) this.finish()
     const left = checkLayout(this.need()).airwires
@@ -1564,7 +1572,6 @@ export class Session {
   private builtCoverage(): FullCoverage | undefined { return this.built ? fullCoverage(this.built.req, this.built, this.builtDropped, this.builtAnswers, this.board ?? undefined, this.tight) : undefined }
   /** Ganzen Entwurf aufbauen: neues Projekt, Schaltplan aus Bausteinen, Platine, Platzierung, Masseflächen, Netzklassen für Ströme. */
   buildDesign(a: DesignArgs & { route?: boolean; finish?: boolean }) {
-    const began = Date.now()
     // ohne Angaben gilt der letzte plan_design – neu gerechnet, damit Antworten des Nutzers seitdem (ask_user) zählen
     const args: DesignArgs | null = a.text || a.requirements ? a : this.lastArgs ? { ...this.lastArgs, ...(a.answers ? { answers: a.answers } : {}), ...(a.drop_missing ? { drop_missing: a.drop_missing } : {}) } : null
     const got = args ? this.requirementsOf(args) : null
@@ -1625,37 +1632,39 @@ export class Session {
     // Wunschmaß: beide Maße fest = Umriss bleibt, nur eines = das andere richtet sich nach den Bauteilen
     const sized: PlaceArgs = { ...(wish.w && wish.h ? { fit: false, holesFree: true } : wish.w ? { width: wish.w } : wish.h ? { height: wish.h } : {}), ...(wish.holes?.pitch ? { holePitch: wish.holes.pitch } : {}), ...(/^Platine ist der Rahmen/.test(brief?.effective.get('drohne.rahmen') ?? '') ? { frame: true } : {}) }
     // zwei Varianten genügen, um zu sehen, ob ein Pintausch lohnt
-    // alle Runden der Anordnung zusammen höchstens rund 14 s, sonst fehlt dem Verlegen die Zeit
-    const t1 = Date.now(), share = () => Math.max(2500, 14_000 - (Date.now() - t1))
+    // alle Runden der Anordnung teilen sich einen festen Rechenaufwand (keine Uhr), sonst fehlt dem Verlegen die Zeit
+    let spent = 0
+    const budget = wish.frame ? 0.5 * PLACE_WORK : PLACE_WORK   // am Rahmen kostet ein Schritt mehr: Umriss mit Armen, viele feste Teile
+    const place = (n: number, work: number, from = 0, known?: number) => { const l = this.placeList(sized, n, work, from, known); spent += l[0]?.work ?? 0; return l }, share = () => Math.max(0.1 * budget, budget - spent)
     let list: Candidate[] = [], frame: FrameBuild | null = null
     // Rahmen: Umriss mit Armen, Motorgruppen, Akku, Funkmodul und Lagesensor stehen fest, der Rest ordnet sich ins Mittelteil
     if (wish.frame && wish.w && wish.h) for (const body of BODY) {
       const f = buildFrame(this.need(), { w: wish.w, h: wish.h, motor: wish.frame.motor, body })
       if (!f) break
       frame = f; this.board = f.board; Object.assign(sized, { fit: false, holesFree: false, all: true, power: false, margin: 1.9, fixed: f.fixed })
-      list = this.placeList(sized, 2, 4000)
+      list = place(2, 0.3 * PLACE_WORK)
       if (list[0].clean) break
     }
-    if (!frame) list = this.placeList(sized, 2, 4000)
+    if (!frame) list = place(2, 0.3 * PLACE_WORK)
     // Pins am Controller tauschen, wenn sich dadurch klar weniger kreuzt: Plan und Schaltplan neu, danach noch einmal anordnen
-    const better = this.rest() > 25_000 ? this.swapPlan(plan, list[0]) : null
+    const better = this.rest() > 20_000 ? this.swapPlan(plan, list[0]) : null
     let pinNote = ''
     if (better) {
       const keep = { sch: this.sch(), board: this.need(), list, plan }
       this.setSch(buildFromPlan({ ...this.sch(), symbols: [], wires: [], labels: [], nc: [] }, better.plan, defs).sch)
       this.syncToBoard()
-      const l2 = this.placeList(sized, 2, share())
+      const l2 = place(2, share())
       if (l2[0].clean && l2[0].cost < list[0].cost * 0.97) { list = l2; plan = better.plan; pinNote = better.text } else { this.board = keep.board }
     }
     // die übrigen Varianten; die ersten beiden liegen schon vor
-    list = frame ? this.placeList(sized, 5, share()) : [...list, ...this.placeList(sized, 5, share(), 2, list[0].known)].sort(betterLayout)
+    if (spent < budget) list = [...list, ...place(5, share(), 2, list[0].known)].sort(betterLayout)
     this.plan = this.planFor = plan
     const t2 = Date.now()
     let placed = this.takePlace(list[0], sized), tight = ''
     // Texte, Prüfpunkte und Prüfungen am Schluss kosten auf einem langsamen Rechner mehr: gemessen an dieser ersten Anordnung
     const tail = Math.max(3000, 4 * (Date.now() - t2))
     if (!list[0].clean && wish.w && wish.h) {
-      const min = this.rest() > 20_000 ? smallestFor(this.need(), sized, wish.w, wish.h) : null
+      const min = this.rest() > 15_000 ? smallestFor(this.need(), sized, wish.w, wish.h) : null
       tight = `Auf ${String(wish.w).replace('.', ',')} × ${String(wish.h).replace('.', ',')} mm passen die Bauteile einseitig nicht ohne Überdeckung${list[0].outside.length ? ` (über der Kante: ${list[0].outside.slice(0, 8).join(', ')})` : list[0].overlaps?.length ? ` (${list[0].overlaps.slice(0, 8).join(', ')})` : ''}.${min ? ` Gebraucht werden etwa ${String(min.w).replace('.', ',')} × ${String(min.h).replace('.', ',')} mm.` : ''} Den Nutzer fragen: größere Platine oder weniger Funktionen – so nicht fertigen.`
     }
     // 4 Lagen: GND innen, Signale außen – jede Signallage hat eine Bezugsfläche direkt daneben (EMV); freier Platz außen wird
@@ -1675,24 +1684,24 @@ export class Session {
     if (a.route === false) planes()
     else {
       // die besten Anordnungen verlegen und die beste behalten (offen → Vias → Länge)
-      const end = this.deadline, until = Math.min(this.rest() - tail, BUILD_MS - (Date.now() - began))
+      const end = this.deadline
       // eine begonnene Variante darf fertig werden: Die Zeit ist nur Notbremse, sonst hinge das Ergebnis an der Rechnerlast (Grenze ist die
       // Arbeit des Verlegers). Was der Schluss braucht (tail), bleibt übrig: Claude bricht einen zu langen Aufruf ganz ab.
-      const within = (ms: number) => { this.deadline = Math.min(end ? end - tail : Infinity, Date.now() + Math.max(ms, FINISH_MS)); try { return this.routeAll({}) } finally { this.deadline = end } }
-      const best = routeBest(list, (l, ms) => {
-        const p = this.takePlace(l as Candidate, sized)
+      let slowest = 0
+      const within = (nets?: string[]) => { this.deadline = Math.min(end ? end - tail : Infinity, Date.now() + FINISH_MS); try { return this.routeAll({ nets }, ONE_WORK) } finally { this.deadline = end } }
+      const best = routeBest(list, l => {
+        const t3 = Date.now(), p = this.takePlace(l as Candidate, sized)
         planes()
-        const r = within(ms)
-        // Jeder Regelfehler sperrt die Bestellung (auch „Bauteil im Sperrbereich"): Eine Anordnung damit gewinnt nur, wenn keine ohne auskommt.
-        // 25 Punkte sind ein Richtwert – mehr, als sich gute Anordnungen desselben Entwurfs in der Note unterscheiden.
-        const errors = runDrc(this.need()).violations.filter(v => v.severity === 'error' && v.kind !== 'open').length
-        return { board: this.need(), open: r.open_after, errors, quality: (layoutQuality(this.need()).score ?? 0) - (errors ? 25 : 0), info: { p, r } }
-      }, { most: 3, budgetMs: Math.min(Math.max(18_000, until), Math.max(5000, this.rest() - tail)), onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() })!
+        const r = within()
+        // Eine Anordnung mit Sperre (offen, Regelfehler, Strompfad, Vias) gewinnt nur, wenn keine ohne auskommt
+        const t = { board: this.need(), open: r.open_after, hard: blockedBy(this.need()).hard, work: this.routeWork, quality: layoutQuality(this.need()).score ?? 0, info: { p, r } }
+        slowest = Math.max(slowest, Date.now() - t3)
+        return t
+      }, { most: 3, work: TRY_WORK, extra: TRY_WORK, onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() || this.rest() < tail + slowest })!
       if (this.cancelled?.()) throw new Cancelled()
       this.board = best.board; placed = best.info.p; routed = best.info.r
-      // was offen blieb, bekommt die übrige Zeit; schlechter darf es nicht werden
-      const left = BUILD_MS - (Date.now() - began)
-      if (best.open && left > 2500 && this.rest() > tail) { const r = within(Math.min(left, Math.max(2500, this.rest() - tail))); if (r.open_after < best.open) routed = r; else this.board = best.board }
+      // was offen blieb, noch einmal für sich; schlechter darf es nicht werden
+      if (best.open && this.rest() > tail + 2500) { const r = within(); if (r.open_after < best.open) routed = r; else this.board = best.board }
     }
     this.board = tidyRefs(this.need()).board
     // Texte, Prüfpunkte und Passermarken erst auf die fertige Platine
@@ -1774,7 +1783,7 @@ export class Session {
     if (hasFinish(this.need())) this.board = { ...stripFinish(this.need()), refinish: true }
     // festgesetzte Teile (place_parts lock, add_hole) bleiben stehen, der Rest ordnet sich darum herum
     const h = heldParts(this.need(), a), b: PlaceArgs = h.fixed.length ? { ...a, fixed: h.fixed } : a
-    const r = this.takePlace(this.placeList(b, 4, 15_000)[0], b)
+    const r = this.takePlace(this.placeList(b, 4, PLACE_WORK)[0], b)
     return b.fixed?.length ? { ...r, fixed: b.fixed, ...(h.kept.length ? { kept: `Bewusst gesetzte Teile stehen geblieben: ${h.kept.join(', ')}. Auch sie neu setzen: all: true.` } : {}), ...(a.fit ? { size: 'Größe nicht angepasst: Feste Teile stehen an ihrem Platz. Größe mit set_outline ändern.' } : {}) } : r
   }
   /** Bessere Pinbelegung für die Anordnung l – null, wenn sich nichts klar verbessert */
@@ -1790,8 +1799,8 @@ export class Session {
     return { plan: next, text: `Pins nach der Lage getauscht (Kreuzungen am Controller ${r.crossBefore} → ${r.crossAfter}): ${next.gpio.filter(g => plan.gpio.find(q => q.signal === g.signal)?.pin !== g.pin).map(g => `${g.signal} → ${g.pin}`).join(', ')}` }
   }
   /** Varianten der Anordnung, beste zuerst (die Platine bleibt unverändert) */
-  private placeList(a: PlaceArgs, variants: number, budgetMs: number, from = 0, known?: number): Candidate[] {
-    const list = candidates(this.need(), a, { variants, from, known, budgetMs: Math.min(budgetMs, this.rest() - 2000), follow: followOutline, onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() })
+  private placeList(a: PlaceArgs, variants: number, work: number, from = 0, known?: number): Candidate[] {
+    const list = candidates(this.need(), a, { variants, from, known, work, follow: followOutline, onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() || (!!this.deadline && this.rest() < 2000) })
     if (this.cancelled?.()) throw new Cancelled()
     if (!list.length && !from) throw new Error('Auf der Platine stehen keine Bauteile, die sich anordnen lassen – erst sync_to_board.')
     return list

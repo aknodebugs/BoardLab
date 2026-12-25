@@ -46,7 +46,7 @@ ok(Math.abs(imu.at.x - c.x) < 0.2 && Math.abs(imu.at.y - c.y) < 1.5 && imu.rot %
 console.log('Strom in die Arme')
 {
   const jack = groups.map(g => g.find(f => f.ref[0] === 'J')!), bus = jack[0].pads.map(q => q.net).find(n => n > 0 && n !== out[0])!, guard = b.footprints.find(f => /^Q\d/.test(f.ref) && !groups.flat().includes(f) && f.pads.some(q => q.net === bus))!
-  const pads = (f: typeof guard) => f.pads.filter(q => q.net === bus).map(padOutline), all = b.footprints.flatMap(pads), w = jack.map(j => freeWidthNet(b, bus, 'F.Cu', all, pads(guard), pads(j))), need = ipc2221Width(1.9, 0.035)
+  const pads = (f: typeof guard) => f.pads.filter(q => q.net === bus).map(p => padOutline(p)), all = b.footprints.flatMap(pads), w = jack.map(j => freeWidthNet(b, bus, 'F.Cu', all, pads(guard), pads(j))), need = ipc2221Width(1.9, 0.035)
   ok(w.every(x => x >= need), `Akkufläche vom Verpolschutz bis zu jedem Motor breit genug: ${w.map(x => x.toFixed(1)).join(', ')} mm, nötig ${need.toFixed(2)} mm`)
   ok(groups.every(g => { const q = g.find(f => f.ref[0] === 'Q')!; return b.vias.filter(v => /GND/.test(b.nets[v.net]) && Math.hypot(v.at.x - q.at.x, v.at.y - q.at.y) < 5).length >= 3 }), 'Rückstrom: mindestens drei Masse-Vias am MOSFET')
 }

@@ -11,6 +11,7 @@ export interface Tok {
   s: string                    // Text; bei 'str' die Bytes (UTF-8) als Zeichenkette
   line: number
   bol?: boolean                // erstes Wort einer Zeile
+  tight?: boolean              // „(" ohne Leerraum direkt am Wort davor: #define F(x) gegen #define F (x)
   v?: number | bigint          // Zahlenwert
   suf?: string                 // Zahlenendung in Kleinbuchstaben: u, l, ul, f …
   hide?: ReadonlySet<string>   // Makros, die hier nicht noch einmal entfaltet werden
@@ -35,18 +36,19 @@ export function fromBytes(s: string): string {
 }
 
 export function tokenize(src: string): Tok[] {
-  const out: Tok[] = []
-  let i = 0, line = 1, bol = true
-  const push = (t: Tok) => { if (bol) t.bol = true; bol = false; out.push(t); if (out.length > MAX_TOKENS) throw new SketchError(line, 'Der Sketch ist zu groß.') }
+  const out: Tok[] = [], word = /[\w\u0080-\uffff]+/y
+  let i = 0, line = 1, bol = true, gap = true // gap: seit dem letzten Wort kam Leerraum oder ein Kommentar
+  const push = (t: Tok) => { if (bol) t.bol = true; else if (!gap && t.s === '(') t.tight = true; bol = gap = false; out.push(t); if (out.length > MAX_TOKENS) throw new SketchError(line, 'Der Sketch ist zu groß.') }
   while (i < src.length) {
     const c = src[i]
     if (c === '\n') { line++; bol = true; i++; continue }
     if (c === '\\' && /^\\[ \t]*\n/.test(src.slice(i, i + 80))) { i = src.indexOf('\n', i) + 1; line++; continue } // Fortsetzungszeile
-    if (c === ' ' || c === '\t' || c === '\f' || c === '\v' || c === '\ufeff' || c === '\u00a0') { i++; continue }
+    if (c === ' ' || c === '\t' || c === '\f' || c === '\v' || c === '\ufeff' || c === '\u00a0') { gap = true; i++; continue }
     if (c === '/' && src[i + 1] === '/') { while (i < src.length && src[i] !== '\n') i++; continue }
     if (c === '/' && src[i + 1] === '*') {
       const e = src.indexOf('*/', i + 2), stop = e < 0 ? src.length : e + 2
       for (; i < stop; i++) if (src[i] === '\n') line++
+      gap = true
       continue
     }
     if (c === '#' && bol) { // Text hinter #error/#pragma ist kein C++ und wird nicht zerlegt
@@ -96,7 +98,7 @@ export function tokenize(src: string): Tok[] {
       }
       continue
     }
-    if (/[A-Za-z_\u0080-\uffff]/.test(c)) { const w = /^[\w\u0080-\uffff]+/.exec(src.slice(i, i + 200))![0]; push({ k: 'id', s: w, line }); i += w.length; continue }
+    if (/[A-Za-z_\u0080-\uffff]/.test(c)) { word.lastIndex = i; const w = word.exec(src)![0]; push({ k: 'id', s: w, line }); i += w.length; continue }
     OPS.lastIndex = i
     const m = OPS.exec(src)
     if (m) { push({ k: 'op', s: m[0], line }); i += m[0].length } else { push({ k: 'err', s: `Unerwartetes Zeichen „${c}".`, line }); i++ }
@@ -177,29 +179,54 @@ export function preprocess(source: string, target: Target): Pre {
     const e = expand(pre)
     let p = 0
     const eat = (s: string) => e[p]?.k === 'op' && e[p].s === s ? (p++, true) : false
-    const prim = (): number => {
+    // Gerechnet wird wie im echten Präprozessor mit 64-Bit-Ganzzahlen (intmax_t, mit u-Endung uintmax_t)
+    type N = { v: bigint; u: boolean }
+    const num = (v: bigint, u: boolean): N => ({ v: u ? BigInt.asUintN(64, v) : BigInt.asIntN(64, v), u }), flag = (b: boolean): N => ({ v: b ? 1n : 0n, u: false })
+    let skip = 0 // > 0: Der Teil zählt nicht (0 && …), eine Division durch null darin ist erlaubt
+    const prim = (): N => {
       const t = e[p++]
       if (!t) throw new SketchError(line, 'Die Bedingung hinter #if ist unvollständig.')
-      if (t.k === 'int' || t.k === 'chr') return Number(t.v)
-      if (t.k === 'id') return t.s === 'true' ? 1 : 0
-      if (t.s === '(') { const v = tern(); if (!eat(')')) throw new SketchError(line, 'In der Bedingung hinter #if fehlt eine schließende Klammer.'); return v }
-      if (t.s === '!') return prim() ? 0 : 1
-      if (t.s === '-') return -prim()
-      if (t.s === '+') return prim()
-      if (t.s === '~') return ~prim()
+      if (t.k === 'int' || t.k === 'chr') { const v = BigInt(t.v!); return num(v, !!t.suf?.includes('u') || v > 9223372036854775807n) }
+      if (t.k === 'id') return flag(t.s === 'true')
+      if (t.s === '(' && t.k === 'op') { const v = tern(); if (!eat(')')) throw new SketchError(line, 'In der Bedingung hinter #if fehlt eine schließende Klammer.'); return v }
+      if (t.k === 'op') switch (t.s) {
+        case '!': return flag(!prim().v)
+        case '-': { const a = prim(); return num(-a.v, a.u) }
+        case '+': return prim()
+        case '~': { const a = prim(); return num(~a.v, a.u) }
+      }
       throw new SketchError(line, `„${t.s}" ist in einer Bedingung hinter #if nicht erlaubt.`)
     }
-    const L: [string, (a: number, b: number) => number][][] = [
-      [['||', (a, b) => a || b ? 1 : 0]], [['&&', (a, b) => a && b ? 1 : 0]], [['|', (a, b) => a | b]], [['^', (a, b) => a ^ b]], [['&', (a, b) => a & b]],
-      [['==', (a, b) => +(a === b)], ['!=', (a, b) => +(a !== b)]], [['<=', (a, b) => +(a <= b)], ['>=', (a, b) => +(a >= b)], ['<', (a, b) => +(a < b)], ['>', (a, b) => +(a > b)]],
-      [['<<', (a, b) => a * 2 ** b], ['>>', (a, b) => Math.floor(a / 2 ** b)]], [['+', (a, b) => a + b], ['-', (a, b) => a - b]],
-      [['*', (a, b) => a * b], ['/', (a, b) => { if (!b) throw new SketchError(line, 'Division durch null hinter #if.'); return Math.trunc(a / b) }], ['%', (a, b) => { if (!b) throw new SketchError(line, 'Division durch null hinter #if.'); return a % b }]]
-    ]
-    const bin = (l: number): number => { if (l === L.length) return prim(); let v = bin(l + 1); for (;;) { const o = L[l].find(([s]) => eat(s)); if (!o) return v; v = o[1](v, bin(l + 1)) } }
-    const tern = (): number => { const c = bin(0); if (!eat('?')) return c; const a = tern(); if (!eat(':')) throw new SketchError(line, 'In der Bedingung hinter #if fehlt „:".'); const b = tern(); return c ? a : b }
+    /** Verschieben: eine negative Weite schiebt in die andere Richtung (so rechnet gcc), ab 64 Bit bleibt nichts übrig */
+    const shift = (a: N, n: bigint): N => n >= 0n ? num(n > 63n ? 0n : a.v << n, a.u) : num(a.v >> (n < -64n ? 64n : -n), a.u)
+    const L = [['||'], ['&&'], ['|'], ['^'], ['&'], ['==', '!='], ['<=', '>=', '<', '>'], ['<<', '>>'], ['+', '-'], ['*', '/', '%']]
+    const calc = (op: string, a: N, b: N): N => {
+      if (op === '<<' || op === '>>') return shift(a, op === '<<' ? b.v : -b.v)
+      const u = a.u || b.u, x = num(a.v, u).v, y = num(b.v, u).v
+      switch (op) {
+        case '||': return flag(!!(x || y)); case '&&': return flag(!!(x && y))
+        case '|': return num(x | y, u); case '^': return num(x ^ y, u); case '&': return num(x & y, u)
+        case '==': return flag(x === y); case '!=': return flag(x !== y); case '<=': return flag(x <= y); case '>=': return flag(x >= y); case '<': return flag(x < y); case '>': return flag(x > y)
+        case '+': return num(x + y, u); case '-': return num(x - y, u); case '*': return num(x * y, u)
+      }
+      if (!y) { if (skip) return num(0n, u); throw new SketchError(line, 'Division durch null hinter #if.') }
+      return num(op === '/' ? x / y : x % y, u)
+    }
+    /** g auswerten; dead: Das Ergebnis zählt nicht */
+    const part = (dead: boolean, g: () => N): N => { if (dead) skip++; const v = g(); if (dead) skip--; return v }
+    const bin = (l: number): N => {
+      if (l === L.length) return prim()
+      let v = bin(l + 1)
+      for (;;) { const o = L[l].find(eat); if (!o) return v; const a = v; v = calc(o, a, part(o === '&&' ? !a.v : o === '||' && !!a.v, () => bin(l + 1))) }
+    }
+    const tern = (): N => {
+      const c = bin(0); if (!eat('?')) return c
+      const a = part(!c.v, tern); if (!eat(':')) throw new SketchError(line, 'In der Bedingung hinter #if fehlt „:".')
+      const b = part(!!c.v, tern); return num((c.v ? a : b).v, a.u || b.u)
+    }
     const v = tern()
     if (p < e.length) throw new SketchError(line, `Die Bedingung hinter #if endet nicht richtig (bei „${e[p].s}").`)
-    return !!v
+    return !!v.v
   }
 
   const cond: { on: boolean; taken: boolean; outer: boolean; line: number; els?: boolean }[] = []
@@ -232,9 +259,8 @@ export function preprocess(source: string, target: Target): Pre {
       if (name?.k !== 'id') throw new SketchError(t.line, 'Hinter #define fehlt ein Name.')
       flush()
       // Parameter nur, wenn die Klammer direkt am Namen steht: „#define X (a)" ist ein Wert
-      const col = source.replace(/\r\n?/g, '\n').split('\n')[name.line - 1] ?? '', direct = new RegExp(`define\\s+${name.s.replace(/[^\w]/g, '.')}\\(`).test(col)
       const m: Macro = { body: rest.slice(1) }
-      if (direct && rest[1]?.s === '(') {
+      if (rest[1]?.tight && rest[1].k === 'op') {
         let k = 2; m.params = []
         for (; k < rest.length && rest[k].s !== ')'; k++) { if (rest[k].s === '...') m.va = true; else if (rest[k].k === 'id') m.params.push(rest[k].s) }
         if (k >= rest.length) throw new SketchError(t.line, `Beim Makro „${name.s}" fehlt die schließende Klammer.`)

@@ -56,7 +56,7 @@ export function buildFrame(board: Board, o: { w: number; h: number; motor: numbe
   const turnTo = (i: number, score: () => number) => { b = rotateFootprint(b, i, -b.footprints[i].rot); let best = 0, bs = -Infinity; for (let k = 0; k < 4; k++) { const s = score(); if (s > bs + 1e-6) { bs = s; best = k } b = rotateFootprint(b, i, 90) } if (best) b = rotateFootprint(b, i, best * 90) }
   const at = (i: number, keep: (n: number) => boolean): Vec2 => { const l = b.footprints[i].pads.filter(p => p.net > 0 && keep(p.net)); return { x: l.reduce((s, p) => s + p.at.x, 0) / l.length, y: l.reduce((s, p) => s + p.at.y, 0) / l.length } }
   const box = (i: number): Box => footprintBox(b.footprints[i]), shift = (i: number, x: number, y: number) => { b = moveFootprint(b, i, { x, y }) }
-  const padBox = (i: number, n: (net: number) => boolean): Box => { const pts = b.footprints[i].pads.filter(p => n(p.net)).flatMap(padOutline); return [Math.min(...pts.map(p => p.x)), Math.min(...pts.map(p => p.y)), Math.max(...pts.map(p => p.x)), Math.max(...pts.map(p => p.y))] }
+  const padBox = (i: number, n: (net: number) => boolean): Box => { const pts = b.footprints[i].pads.filter(p => n(p.net)).flatMap(p => padOutline(p)); return [Math.min(...pts.map(p => p.x)), Math.min(...pts.map(p => p.y)), Math.max(...pts.map(p => p.x)), Math.max(...pts.map(p => p.y))] }
   /** rechte Kante des Platzbedarfs nach x, Mitte (oder Punkt cy) nach y */
   const put = (i: number, right: number, y: number, cy?: number) => { const u = box(i); shift(i, right - u[2], y - (cy ?? (u[1] + u[3]) / 2)) }
   const pour = (layer: string, net: number, pts: Vec2[], priority: number) => pours.push({ ...newPour(b, layer, net, pts), connect: 'solid', minWidth: 0.3, priority, firm: true })

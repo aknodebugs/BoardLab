@@ -60,7 +60,7 @@ export interface PowerStage {
 }
 /** Leistungsdiode (SMA bis SMC) zwischen zwei Netzen */
 const bridge = (f: Footprint, a: number, other: (n: number) => boolean) => /D_SM[ABC](?:_|$)/.test(f.props.FootprintId ?? f.lib) && f.pads.some(p => p.net === a) && f.pads.some(p => p.net !== a && p.net > 0 && other(p.net))
-export interface PowerPath { name: string; net: string; layer: string; amps: number; /** nötige und vorhandene Kupferbreite in mm */ need: number; have: number; ok: boolean }
+export interface PowerPath { name: string; net: string; layer: string; amps: number; /** nötige und vorhandene Kupferbreite in mm */ need: number; have: number; ok: boolean; /** Stelle auf der Platine (nur bei gerechneter Verteilung) */ at?: Vec2 }
 
 type Box = [number, number, number, number]
 const r2 = (v: number) => Math.round(v * 100) / 100
