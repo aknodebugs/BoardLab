@@ -45,6 +45,7 @@ export function layoutQuality(board: Board, o: QualityInput = {}): LayoutQuality
   // Getrennte Seiten (Relaiskontakte, Optokoppler-Eingänge) dürfen keine Massefläche unter sich haben: Ihr Rückstrom läuft in der Leitung daneben, nicht in der Masse
   const apart = new Set(isolatedNets(board)), tied = emc ? emc.nets.filter(n => !apart.has(n.net)) : [], total = (k: 'length' | 'unref' | 'loopArea' | 'loopIdeal') => tied.reduce((s, n) => s + n[k], 0)
   const has = !!emc && emc.totalLength > 0 && total('length') > 0, near = netInfo(board).rails.size > 0
+  if (emc && tied.length < emc.nets.length) notJudged.push('Rückstrom der getrennten Seiten (Optokoppler-Eingänge, Relaiskontakte): Dort liegt absichtlich keine Masse')
   const plain = (label: string, unit: string, value: number | null, worst: Spot[] = []): Metric => ({ label, unit, value: value === null ? null : r2(value, 2), target: {}, ok: null, n: 1, worst })
   // je Schiene eines Bausteins: bis 2 mm voll, ab 8 mm nichts (DECAP_MAX_MM = 6 mm Weg im Kupfer); ohne Kondensator nichts
   const dn = place.decaps.length + place.decapNone.worst.length

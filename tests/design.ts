@@ -351,7 +351,7 @@ console.log('Schaltungsfunde: Signaleingang, PTC-Auslegung, Schutz-Risiken')
   // Sicherheitsprüfung 25.12.2026: Alles hinter der TVS hält ihre Klemmspannung aus, der Verpolschutz Klemm- plus Betriebsspannung, und alle
   // Lasten hängen dahinter. Grenzen hier unabhängig aus den Datenblättern: UDS bzw. größte Eingangsspannung; Klemmspannung Vishay 88390.
   const UC: Record<string, number> = { 'SMAJ6.0CA': 10.3, SMAJ10CA: 17, SMAJ15CA: 24.4, SMAJ18CA: 29.2, SMAJ20CA: 32.4, SMAJ24CA: 38.9, SMAJ26CA: 42.1, SMAJ28CA: 45.4, SMAJ33CA: 53.3 }
-  const VMAX: [RegExp, number][] = [[/^AP6320/, 32], [/^TPS54360/, 60], [/^AMS1117/, 15], [/^AO3400A/, 30], [/^AO3422/, 55], [/^IRLR3636/, 60], [/^SUD50P04/, 40], [/^SQD50P06/, 60], [/^SS[135]4$/, 40], [/^SS[135]6$/, 60]]
+  const VMAX: [RegExp, number][] = [[/^AP6320/, 32], [/^TPS54360/, 60], [/^AMS1117/, 15], [/^AO3400A/, 30], [/^SSM3K2615R/, 60], [/^MMBT3904/, 40], [/^MMBT5551/, 160], [/^IRLR3636/, 60], [/^SUD50P04/, 40], [/^SQD50P06/, 60], [/^SS[135]4$/, 40], [/^SS[135]6$/, 60]]
   const REV: Record<string, number> = { AO3401A: 30, 'SUD50P04-08': 40, 'SQD50P06-15L': 60, 'SQD50P08-25L': 80 }
   for (const v of [5, 9, 12, 15, 18, 20, 22, 24]) for (const switchSide of ['low', 'high'] as const) for (const [amps, load] of [[0.5, 1], [2, 2], [3, 3]] as const) {
     if (v === 5 && switchSide === 'high') continue
@@ -787,8 +787,8 @@ console.log('High-Side-Lastausgang, Versorgungsbaum, Spannungsteiler, Wechselspa
   const led = planDesign(P('ESP32 dimmt 2 LED-Streifen 12 V je 1 A per PWM, Minus schalten').req), rel = planDesign(P('ESP32 mit 2 Relais, 24 V').req)
   const ledOn = planDesign(P('ESP32 schaltet 2 LED-Streifen 12 V je 1 A, Minus schalten').req)
   ok(ledOn.blocks.filter(b => b.block.id === 'lowside').length === 2 && ledOn.blocks.filter(b => b.block.id === 'lowside').every(b => !b.block.parts.some(p => p.key === 'D')) && !ledOn.blocks.some(b => b.block.id === 'loadcap')
-    && rel.blocks.filter(b => b.block.id === 'lowside').every(b => b.block.parts.some(p => p.key === 'D' && p.value === 'SS16') && b.block.parts.some(p => p.key === 'Q' && p.value === 'AO3422')),
-    'Low-Side: LED-Streifen nur geschaltet ohne Freilaufdiode und ohne Pufferkondensator, Relais an 24 V mit SS16 und AO3422 (55 V)')
+    && rel.blocks.filter(b => b.block.id === 'lowside').every(b => b.block.parts.some(p => p.key === 'D' && p.value === 'SS16') && b.block.parts.some(p => p.key === 'Q' && p.value === 'SSM3K2615R')),
+    'Low-Side: LED-Streifen nur geschaltet ohne Freilaufdiode und ohne Pufferkondensator, Relais an 24 V mit SS16 und SSM3K2615R (60 V)')
   // mit PWM bekommt auch die ohmsche Last eine Freilaufdiode (Zuleitungsinduktivität) und die Lastversorgung einen Elko
   const ledDec = led.decisions.find(x => x.topic === 'Lastausgänge')!
   ok(led.blocks.filter(b => b.block.id === 'lowside').every(b => b.block.parts.some(p => p.key === 'D' && p.value === 'SS14')) && led.blocks.filter(b => b.block.id === 'loadcap').length === 1
@@ -843,9 +843,9 @@ console.log('Nachtrag: Controller, eigene Antworten, Ausgänge, Motorstrom, Tast
   const o1 = R('ESP32-C3 mit 2 Ausgängen je 1 A, 12 V').req, o2 = R('ESP32 mit 4 Schaltausgängen 2 A, 24 V').req
   ok(o1.features.includes('load') && o1.counts.load === 2 && o1.loadCurrent === 1 && o2.features.includes('load') && o2.counts.load === 4 && o2.loadCurrent === 2, '„2 Ausgänge je 1 A" / „4 Schaltausgänge 2 A" werden Lastausgänge mit Strom')
   ok(R('ESP32 mit 1 Lastausgang 3 A für eine Pumpe, 12 V').req.counts.load === 1, '„1 Lastausgang für eine Pumpe" ist eine Last, nicht zwei')
-  // Motorstrom: 6 A je Motor sprengt den DRV8833 – gesperrt; „9 V DC" ist die Versorgung, nicht die Motorspannung
+  // Motorstrom: 6 A je Motor sprengt den DRV8833. Zwischen 8 und 16 V übernimmt seit Runde 2 der VNH5019A, sonst bleibt es gesperrt; „9 V DC" ist die Versorgung, nicht die Motorspannung
   const m6 = R('ESP32-S3 mit 2 Motoren je 6 A, 9 V DC')
-  ok(m6.req.motorCurrent === 6 && m6.req.power.source === 'dc' && blk('ESP32-S3 mit 2 Motoren je 6 A, 9 V DC').some(b => /^Motorstrom 6 A je Motor/.test(b) && /1,5 A/.test(b) && /12-V-Motoren/.test(b)), '2 Motoren je 6 A an 9 V: gesperrt mit Begründung (bis 1,5 A, darüber nur 12-V-Motoren), 9 V DC als Versorgung gelesen')
+  ok(m6.req.motorCurrent === 6 && m6.req.power.source === 'dc' && planDesign(m6.req).blocks.filter(b => b.block.id === 'motor_big').length === 2 && !blk('ESP32-S3 mit 2 Motoren je 6 A, 9 V DC').length && blk('ESP32-S3 mit 2 Motoren je 6 A, 24 V DC').some(b => /^Motorstrom 6 A je Motor/.test(b) && /1,5 A/.test(b) && /12-V-Motoren/.test(b)), '2 Motoren je 6 A: an 9 V mit VNH5019A, an 24 V gesperrt mit Begründung, 9 V DC als Versorgung gelesen')
   ok(!blk('ESP32 mit 2 Motoren je 1 A, 9 V DC').some(b => /^Motorstrom/.test(b)), '2 Motoren je 1 A: keine Motorstrom-Sperre')
   // mehr Taster als der Baukasten kann: nicht stillschweigend gekürzt
   const t6 = planDesign(R('ESP32, 12V DC, 6 Taster').req)

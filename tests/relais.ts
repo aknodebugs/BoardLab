@@ -4,14 +4,19 @@ import { fileURLToPath } from 'node:url'
 import { planDesign } from '../src/core/design/plan'
 import { parseRequirements, type Requirements } from '../src/core/design/requirements'
 import { isolatedSides } from '../src/core/design/isolation'
-import { relayDesign, relayFor, RELAY_GAP, RELAYS } from '../src/core/design/relay'
+import { relayBlock, relayDesign, relayFor, RELAY_GAP, RELAYS } from '../src/core/design/relay'
 import { bridgeFits, VNH5019 } from '../src/core/design/bridge'
+import { lowsideFet, NFETS } from '../src/core/design/loads'
+import { usbSerial33 } from '../src/core/design/usbSerial'
+import { stressTest } from '../src/core/quality/stress'
 import { senseFor } from '../src/core/design/sense'
 import { BUCK_HV } from '../src/core/design/entry'
 import { LIMITS } from '../src/core/design/requirements'
 import { crossClearance, netRules } from '../src/core/rules'
 import { runDrc } from '../src/core/drc'
+import { layoutQuality } from '../src/core/quality/quality'
 import { textBox } from '../src/core/edit/labels'
+import { bodyPoly, overlaps, textPoly } from '../src/core/design/slantText'
 import { bomLines, cplCorrection, cplParts, jlcBomCsv } from '../src/core/export/jlc'
 import type { Board } from '../src/core/model'
 import { Session } from '../src/mcp/session'
@@ -42,6 +47,11 @@ console.log('Wunsch')
   ok(planDesign({ ...big, relayAmps: 12 } as Requirements).blocking.some(t => /7 A/.test(t)), '12 A je Kontakt hält an und nennt die Grenze')
 }
 
+{
+  const ort = (t: string) => { const s = new Session(); return (s.planDesign({ text: t }) as unknown as { open_questions: { field: string; suggest?: string }[] }).open_questions.find(q => q.field === 'relais.ort')?.suggest ?? '' }
+  ok(/^extern/.test(ort('ESP32-S3 an 24 V, 4 Lastausgänge je 2 A für Relais')) && /^auf der Platine/.test(ort('ESP32 mit 2 Relais, 12 V')), '„Lastausgänge für Relais" meint Relais außerhalb, „2 Relais" welche auf der Platine')
+}
+
 console.log('Garagentor')
 const tor = build('Ich brauche eine Steuerung für mein Garagentor').b
 {
@@ -49,11 +59,30 @@ const tor = build('Ich brauche eine Steuerung für mein Garagentor').b
   ok(!!k && /G5V-1 DC24/.test(k.value) && rel?.nets.length === 3 && sides.some(s => s.kind === 'input'), `Relais mit drei freien Kontakten, Eingänge getrennt (${k?.value})`)
   ok(!!rel && rel.nets.every(n => nr[n].allLayers && nr[n].clearance === RELAY_GAP) && crossClearance(nr, rel.nets[0], rel.nets[1]) === 0, 'Trennabstand als Netzklasse über alle Lagen, nicht zwischen den Kontakten desselben Relais')
   const e = errors(tor); ok(!e.length, `keine Regelfehler ${e.slice(0, 2).join('; ')}`)
+  const ql = layoutQuality(tor); ok(ql.notJudged.some(t => /getrennten Seiten/.test(t)) && !ql.findings.some(f => /DI_|REL1_/.test(f.text) && /Massefläche|Stromschleife/.test(f.text)), 'Bewertung verlangt keine Masse unter der getrennten Seite und sagt, dass sie dort nicht misst')
   // Gegenprobe: fremde Bahn auf der anderen Lage quer unter der Eingangsseite
   const inp = sides.find(s => s.kind === 'input')!, t = tor.tracks.filter(t => inp.nets.includes(t.net)).sort((a, b) => Math.hypot(b.a.x - b.b.x, b.a.y - b.b.y) - Math.hypot(a.a.x - a.b.x, a.a.y - a.b.y))[0]
   const m = { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, net = tor.nets.findIndex(n => /3V3/.test(n)), other = t.layer === 'F.Cu' ? 'B.Cu' : 'F.Cu'
   const bad = runDrc({ ...tor, tracks: [...tor.tracks, { a: { x: m.x - 0.5, y: m.y - 0.5 }, b: { x: m.x + 0.5, y: m.y + 0.5 }, w: 0.3, layer: other, net }] }).violations.filter(v => v.severity === 'error' && /^Trennstrecke/.test(v.text))
   ok(bad.length >= 1 && new Set(bad.map(v => v.text)).size === bad.length && /anderen Lage/.test(bad[0].text), `fremde Bahn unter der Eingangsseite fällt auf: ${bad.map(v => v.text.slice(0, 95)).join(" | ")}`)
+}
+
+console.log('Stoß am 24-V-Eingang')
+{
+  const bad = stressTest(tor).probes.filter(p => p.state === 'hält nicht'), q = tor.footprints.filter(f => /^Q/.test(f.ref)).map(f => f.value)
+  ok(!bad.length && q.includes('SSM3K2615R') && !q.includes('AO3400A'), `Belastungsprobe des Garagentors ohne Ausfall (${q.join(', ')}) ${bad.map(p => p.title).join(' ')}`)
+  const drv = (v: number) => relayBlock(relayDesign(1, v * 0.9, v * 1.1, false, true)!).parts.find(p => p.key === 'Q')!.value
+  ok(drv(24) === 'SSM3K2615R' && drv(5) === 'AO3400A' && NFETS.small60.vds >= 60 && lowsideFet(26.4, 0.5).vds >= 60 && lowsideFet(26.4, 0.9).vds >= 60, 'jeder Schalter an 24 V sperrt mindestens 60 V')
+  const s = new Session(), t = 'Ich brauche eine Steuerung für mein Garagentor, 24 V', o = (s.planDesign({ text: t }) as unknown as { open_questions: { field: string; options: string[] }[] }).open_questions.find(q => q.field === 'relais.aufgabe')!.options.find(x => /^Motor direkt/.test(x))!
+  s.planDesign({ text: t, answers: { 'relais.aufgabe': o } })
+  const n = (id: string) => s.plan!.blocks.filter(b => b.block.id === id).length; ok(n('relay') === 2 && n('lowside') === 0, '„Motor direkt (2 Relais)": zwei Relais, keine Lastausgänge')
+}
+{
+  // automatischer Reset gegen die Wahrheitstabelle des ESP32-DevKitC V4: DTR RTS → EN IO0 (Pegel am Wandler, aktiv = Low)
+  const b = usbSerial33(true), net = (pin: string) => b.nets.find(n => n.pins.includes(pin))!, via = (q: string) => { const base = net(`${q}.B`), res = base.pins.find(p => /^R/.test(p))!.split('.')[0]; return b.nets.find(n => n !== base && n.pins.some(p => p.startsWith(res + '.')))!.name }
+  const out = (dtr: number, rts: number, name: string) => { const lv: Record<string, number> = { UART_DTR: dtr, UART_RTS: rts }, q = b.nets.find(n => n.name === name)!.pins[0].split('.')[0]; return lv[via(q)] === 1 && lv[net(`${q}.E`).name] === 0 ? 0 : 1 }
+  const table = [[1, 1], [0, 0], [1, 0], [0, 1]].map(([d, r]) => `${out(d, r, 'MCU_RST')}${out(d, r, 'MCU_BOOT')}`).join(' ')
+  ok(table === '11 11 01 10', `automatischer Reset schaltet wie das DevKitC (${table})`)
 }
 
 console.log('Beschriftung')
@@ -62,6 +91,24 @@ for (const [name, b] of [['Garagentor', tor], ['Drohne', drohne]] as const) for 
   const t = b.texts.filter(t => t.layer === l && t.text.trim()).map(t => ({ t: t.text, x: textBox(t) })), hits: string[] = []
   t.forEach((p, i) => t.slice(i + 1).forEach(q => { if (p.x.minX < q.x.maxX && p.x.maxX > q.x.minX && p.x.minY < q.x.maxY && p.x.maxY > q.x.minY) hits.push(p.t + '/' + q.t) }))
   ok(!hits.length, `${name} ${l}: ${t.length} Texte, keiner liegt auf einem anderen ${hits.slice(0, 3).join(' ')}`)
+}
+
+console.log('Drohnenrahmen: Beschriftung an den Armen')
+{
+  const text = 'Platine für eine kleine Drohne mit ESP32-S3', s = new Session(), p = s.planDesign({ text }) as unknown as { open_questions?: { field: string; options?: string[] }[] }, answers: Record<string, string> = {}
+  for (const q of p.open_questions ?? []) if (q.options?.length) answers[q.field] = q.options[0]
+  const f = (s.buildDesign({ text, approval: 'decide', answers }) as unknown as { finish: { texts: string[]; missing?: string[] } }).finish, b = s.board!
+  const arm = b.texts.filter(t => /^(BAT\+|M\d-)$/.test(t.text) && Math.abs(((t.rot % 90) + 90) % 90 - 45) < 0.1)
+  ok(arm.length === 8 || !!f.missing?.some(m => /ohne Aufdruck/.test(m)), `je Arm BAT+ und M− im Winkel des Arms (${arm.length} von 8), sonst als fehlend gemeldet`)
+  // jeder Text steht dem eigenen Anschluss am nächsten
+  const pads = b.footprints.filter(x => /^J[4-7]$/.test(x.ref)).flatMap(x => x.pads), mid = (l: { x: number; y: number }[]) => ({ x: l.reduce((a, v) => a + v.x, 0) / l.length, y: l.reduce((a, v) => a + v.y, 0) / l.length })
+  ok(arm.every(t => { const c = mid(textPoly(t)), q = [...pads].sort((x, y) => Math.hypot(x.at.x - c.x, x.at.y - c.y) - Math.hypot(y.at.x - c.x, y.at.y - c.y))[0]; return (t.text === 'BAT+') === !/M\d_N$/.test(b.nets[q.net]) }), 'jeder Text steht an seinem Anschluss')
+  for (const [l, side] of [['F.SilkS', 'top'], ['B.SilkS', 'bottom']] as const) {
+    const all = [...b.texts.filter(t => t.layer === l && t.text.trim()).map(t => ({ t, own: '' })), ...b.footprints.flatMap(x => x.texts.filter(t => t.layer === l && t.text.trim()).map(t => ({ t, own: x.ref })))].map(x => ({ ...x, p: textPoly(x.t) })), bad: string[] = []
+    all.forEach((x, i) => { all.slice(i + 1).forEach(y => { if (overlaps(x.p, y.p)) bad.push(`${x.t.text}/${y.t.text}`) }); if (!x.own) b.footprints.forEach((g, k) => { if (g.side === side && g.pads.length && overlaps(bodyPoly(b, k, 0), x.p)) bad.push(`${x.t.text} auf ${g.ref}`) }) })
+    ok(!bad.length, `${l}: ${all.length} Texte samt Bezeichnern, keiner auf einem anderen, keiner auf einem Bauteil ${bad.slice(0, 5).join(', ')}`)
+  }
+  ok(b.name === 'Kleine Drohne' && b.texts.some(t => /^Kleine Drohne {2}V/.test(t.text)) && b.texts.filter(t => /VORN/.test(t.text)).length === 1 && !b.texts.some(t => /\bC?CW\b/.test(t.text)), 'Name aus dem Wunsch, VORN einmal, keine erfundene Drehrichtung')
 }
 
 console.log('Weitere Bausteine')

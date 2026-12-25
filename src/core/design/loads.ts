@@ -203,13 +203,16 @@ export function loadKind(text: string): LoadKind {
 
 /**
  * Schalter für Minus (Low-Side). Kleine Ströme schaltet ein SOT-23 direkt vom 3,3-V-Pin; darüber ein MOSFET im DPAK mit Gate-Treiber.
- * AO3400A (AOS Rev. 3.1): 30 V, höchstens 48 mΩ bei 2,5 V am Gate. AO3422 (AOS): 55 V, höchstens 200 mΩ bei 2,5 V, UGS ±12 V, LCSC C37130.
+ * AO3400A (AOS Rev. 3.1): 30 V, höchstens 48 mΩ bei 2,5 V am Gate. 
+ * SSM3K2615R (Toshiba Rev. 2.0, 30.01.2015): 60 V, höchstens 580 mΩ bei 3,3 V am Gate, UGS ±20 V, 1 W auf 645 mm² Kupfer (125 K/W); bis 0,5 A sind das
+ * warm rund 0,23 W. SOT-23F mit der Pinfolge G, S, D passt auf die Pads des SOT-23. LCSC C22371361 (LXGF), 2234 Stück am 25.12.2026. Hinter der TVS für
+ * 24 V stehen beim Stoß 45,4 V: 60 V lassen 20 % Reserve, die 55 V des früheren AO3422 nicht.
  * IRLR3636 (Infineon PD-96224): 60 V, 8,3 mΩ bei 4,5 V und 6,8 mΩ bei 10 V, UGS ±16 V, RthJA 50 K/W auf 1 Zoll², LCSC C67279 (3204 Stück am 25.12.2026).
  */
 export const NFETS = {
-  small: { type: 'AO3400A', symbol: 'Transistor_FET:AO3400A', footprint: 'Package_TO_SOT_SMD:SOT-23', lcsc: 'C20917', vds: 30, rds: 0.048, amps: 3 },
-  small60: { type: 'AO3422', symbol: 'Transistor_FET:Q_NMOS_GSD', footprint: 'Package_TO_SOT_SMD:SOT-23', lcsc: 'C37130', vds: 55, rds: 0.2, amps: 0.9 },
-  big: { type: 'IRLR3636', symbol: 'Transistor_FET:Q_NMOS_GDS', footprint: 'Package_TO_SOT_SMD:TO-252-2', lcsc: 'C67279', vds: 60, rds: 0.0083, amps: 6.5 }
+  small: { type: 'AO3400A', symbol: 'Transistor_FET:AO3400A', footprint: 'Package_TO_SOT_SMD:SOT-23', lcsc: 'C20917', vds: 30, rds: 0.048, ug: 2.5, amps: 3 },
+  small60: { type: 'SSM3K2615R', symbol: 'Transistor_FET:Q_NMOS_GSD', footprint: 'Package_TO_SOT_SMD:SOT-23', lcsc: 'C22371361', vds: 60, rds: 0.58, ug: 3.3, amps: 0.5 },
+  big: { type: 'IRLR3636', symbol: 'Transistor_FET:Q_NMOS_GDS', footprint: 'Package_TO_SOT_SMD:TO-252-2', lcsc: 'C67279', vds: 60, rds: 0.0083, ug: 4.5, amps: 6.5 }
 } as const
 /** Gate-Treiber für den großen Low-Side-Schalter: MCP1416 (nicht invertierend, sonst wie MCP1415), LCSC C83775 (MCP1416T-E/OT), 6872 Stück am 25.12.2026 */
 export const LOW_DRIVER = { type: 'MCP1416', symbol: 'Driver_FET:MCP1416', footprint: 'Package_TO_SOT_SMD:SOT-23-5', lcsc: 'C83775' } as const
@@ -234,7 +237,7 @@ export function lowsideBlock(amps: number, kind: LoadKind, vMax = 12, pwm = fals
     descr: diode ? b.descr : 'Schaltet eine ohmsche Last (LED-Streifen, Lampe, Heizung) gegen Masse; Ansteuerung direkt vom 3,3-V-Pin.',
     parts: [...b.parts.filter(p => p.key !== 'D').map(p => p.key === 'Q' ? { ...p, symbol: f.symbol, value: f.type, lcsc: f.lcsc } : p), ...dPart([0, diode?.type === 'B560C' ? -6.2 : -4.5, 0])],
     nets: [...b.nets.filter(n => !/^(LOAD_N|V_LOAD)$/.test(n.name)), ...load],
-    notes: [...dNote, 'Der 4,7-kΩ-Widerstand hält den MOSFET aus, solange der Mikrocontroller startet.', `${f.type}: ${f.vds} V, höchstens ${de(f.rds * 1000, 0)} mΩ bei 2,5 V am Gate, im SOT-23 bis ${de(f.amps)} A; Leiterbahnen für LOAD_N und V_LOAD nach Strom auslegen.`]
+    notes: [...dNote, 'Der 4,7-kΩ-Widerstand hält den MOSFET aus, solange der Mikrocontroller startet.', `${f.type}: ${f.vds} V, höchstens ${de(f.rds * 1000, 0)} mΩ bei ${de(f.ug)} V am Gate, im SOT-23 bis ${de(f.amps)} A; Leiterbahnen für LOAD_N und V_LOAD nach Strom auslegen.`]
   }
   // Versorgung des Treibers: Z-Diode 12 V hinter einem Vorwiderstand, damit weder Treiber (18 V) noch Gate (±16 V) die Lastspannung sehen
   const low = vMax <= 13.2
@@ -329,7 +332,8 @@ export function highsideBlock(d: HighSideDesign, amps: number, kind: LoadKind): 
     )
   } else {
     parts.push(
-      { key: 'T', symbol: 'Transistor_BJT:MMBT3904', value: 'MMBT3904', footprint: 'Package_TO_SOT_SMD:SOT-23', lcsc: 'C20526', at: [-14, 2], board: [-9.6, 0, 0] },
+      // ausgeschaltet liegt am Kollektor die volle Stoßspannung: über 32 V (80 % von 40 V) der MMBT5551 mit 160 V, gleiche Pinfolge B, E, C
+      { key: 'T', ...(d.surge > 32 ? { symbol: 'Transistor_BJT:MMBT5551L', value: 'MMBT5551', lcsc: 'C2145' } : { symbol: 'Transistor_BJT:MMBT3904', value: 'MMBT3904', lcsc: 'C20526' }), footprint: 'Package_TO_SOT_SMD:SOT-23', at: [-14, 2], board: [-9.6, 0, 0] },
       { key: 'R2', symbol: 'Device:R', value: '1k', footprint: R, lcsc: 'C21190', at: [-20, 2], rot: 90, board: [-13.2, 1.8, 90] },
       { key: 'R3', symbol: 'Device:R', value: ohm(d.rPull), footprint: R, lcsc: lcscR(d.rPull), at: [-4, -6], board: [-13.2, -1.8, 90] }
     )

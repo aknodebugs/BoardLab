@@ -684,7 +684,8 @@ if (lauf1) {
   const h3d = await runFast(sd, (q, o, c) => c ? 'Ohne Ergänzungen' : o[0], {}, { resume: { last: h3c.p, note: 'noch eine Status-LED' } })
   ok(h3d.p.coverage?.complete === true, 'Nachtrag nach zurückgenommenem Wunsch: weiter voll abgedeckt')
   // Schlussreview 9: viele fehlende Punkte – jeder einzeln weglassbar (ohne Abbruch nach vier) oder alle auf einmal
-  const many = 'ESP32 mit E-Paper, Ethernet, GPS, Kamera, LoRa und RFID, 2 LEDs, USB-C'
+  // RFID ist seit Runde 2 ein Baustein; an seine Stelle tritt die Solarzelle
+  const many = 'ESP32 mit E-Paper, Ethernet, GPS, Kamera, LoRa und Solarzelle, 2 LEDs, USB-C'
   const i1 = await runFast(many, (q, o, c) => c ? 'Ohne Ergänzungen' : /weitermachen/.test(q) ? 'Ohne das weiterbauen' : o[0])
   ok(i1.p.state === 'fertig' && i1.asked.filter(q => /weitermachen/.test(q)).length === 6 && i1.p.dropped?.length === 6 && i1.p.coverage?.open.length === 6, `sechs fehlende Punkte einzeln weggelassen: ${i1.p.state}, ${i1.asked.filter(q => /weitermachen/.test(q)).length} Fragen, ${i1.p.dropped?.length} weggelassen (${i1.p.message?.slice(0, 60)})`)
   const i2 = await runFast(many, (q, o, c) => c ? 'Ohne Ergänzungen' : /weitermachen/.test(q) ? o.find(x => /^Ohne alle/.test(x)) ?? 'Abbrechen' : o[0])

@@ -6,13 +6,15 @@ import type { Board, Footprint, Side, TextItem, Vec2 } from '../model'
 import { applyFiducials, fiducialNeed, fiducialPlan } from '../edit/fiducials'
 import { bodyBox, footprintBox } from '../edit/edit'
 import { newText } from '../edit/finish'
-import { arrangeRefs, textBox, type Box, type SideBox } from '../edit/labels'
+import { arrangeRefs, hideLabels, isRefText, textBox, type Box, type SideBox } from '../edit/labels'
 import { applyTestPoint, testPointPlan } from '../edit/testpoints'
 import { padOutline } from '../geom'
 import { GND_RE } from '../netNames'
 import { netVoltages } from '../review/voltages'
 import { boxInOutline, isConnector, mouthOf } from './place'
 import { isRectBoard } from '../schematic/toBoard'
+import { hasArms, motorPlugs } from './layout/keep'
+import { bodyPoly, isSlanted, overlaps, slantTexts, textPoly } from './slantText'
 
 export interface FinishParts { texts?: boolean; testpoints?: boolean; fiducials?: boolean }
 export interface FinishReport { texts: string[]; testpoints: string[]; fiducials: number; missing: string[] }
@@ -106,6 +108,13 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
     const pins = f.pads.filter(p => p.net > 0 && p.type !== 'np_thru' && p.num).filter((p, i, a) => a.findIndex(q => q.num === p.num) === i)
     const labels = pins.map(p => ({ at: p.at, t: pinText(b, p.net, volts) })).filter(p => p.t)
     if (labels.length < 1 || labels.length > 24) continue
+    if (isSlanted(f)) {
+      const got = slantTexts(b, b.footprints.findIndex(g => g.ref === f.ref), labels, f.pads.some(p => p.type === 'thru') ? [side, side === 'top' ? 'bottom' : 'top'] : [side], text, t => isRefText(f.ref, t) || b.footprints.some(g => isRefText(g.ref, t)))
+      b = { ...b, texts: [...b.texts, ...got.filter((t): t is TextItem => !!t)], edited: true }
+      if (got.some(Boolean)) rep.texts.push(`${f.ref}: ${labels.flatMap((p, n) => got[n] ? [p.t + (got[n]!.layer === layer ? '' : ' (Rückseite)')] : []).join(' ')}`)
+      if (!got.every(Boolean)) rep.missing.push(`${f.ref}: ohne Aufdruck ${labels.filter((_, n) => !got[n]).map(p => p.t).join(', ')} (kein Platz im Druck)`)
+      continue
+    }
     const spanX = Math.max(...pins.map(p => p.at.x)) - Math.min(...pins.map(p => p.at.x)), spanY = Math.max(...pins.map(p => p.at.y)) - Math.min(...pins.map(p => p.at.y))
     // Reihe senkrecht: Texte waagerecht links oder rechts daneben; Reihe waagerecht: darüber oder darunter, bei Platzmangel gedreht
     const vertical = spanY > spanX, pitch = labels.length > 1 ? Math.min(...labels.map((p, i) => Math.min(...labels.filter((_, k) => k !== i).map(q => Math.hypot(p.at.x - q.at.x, p.at.y - q.at.y))))) : 5
@@ -156,6 +165,38 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
     if (done.length < labels.length) rep.missing.push(`${f.ref}: ${done.length ? `ohne Aufdruck ${labels.filter(p => !done.includes(p)).map(p => p.t).join(', ')}` : 'Klemmenbelegung nicht aufgedruckt'} (kein Platz im Druck)`)
   }
   return b
+}
+
+/** Bezeichner schräger Bauteile: Überdeckt einer etwas, kommt er im Winkel des Bauteils daneben, sonst vom Druck auf die Fertigungslage (im Bestückungsplan steht er weiter). */
+function slantRefs(b0: Board, rep: FinishReport): Board {
+  let b = b0
+  const off: string[] = []
+  b0.footprints.forEach((f, i) => {
+    const k = f.texts.findIndex(t => isRefText(f.ref, t) && /SilkS$/.test(t.layer))
+    if (k < 0 || !isSlanted(f) || f.texts[k].locked) return
+    const t0 = b.footprints[i].texts[k], lay = t0.layer, side: Side = lay.startsWith('F') ? 'top' : 'bottom', me = textPoly(t0)
+    const body = bodyPoly(b, i), inside = me.every(p => boxInOutline([p.x - 0.2, p.y - 0.2, p.x + 0.2, p.y + 0.2], b.outline))
+    const clash = !inside || b.footprints.some((g, j) => g.side === side && Math.hypot(g.at.x - f.at.x, g.at.y - f.at.y) < 25 && (overlaps(bodyPoly(b, j, 0), me) || g.texts.some(t => t !== t0 && t.layer === lay && t.text.trim() && overlaps(textPoly(t), me)))) || b.texts.some(t => t.layer === lay && t.text.trim() && overlaps(textPoly(t), me))
+    if (!clash) return
+    const [t] = slantTexts(b, i, [{ at: { x: body.reduce((s, p) => s + p.x, 0) / 4, y: body.reduce((s, p) => s + p.y, 0) / 4 }, t: f.ref }], [side], (s, at, size, layer, rot) => ({ ...t0, text: s, at, size: Math.min(size, t0.size), layer, rot, justify: 'center', vAlign: 'middle', thickness: Math.max(0.15, size * 0.15) }), t => t === t0)
+    if (t) b = { ...b, footprints: b.footprints.map((g, j) => j === i ? { ...g, texts: g.texts.map((x, n) => n === k ? t : x) } : g), edited: true }
+    else { b = hideLabels(b, [{ k: 'ref', fp: i, t: k }], true); off.push(f.ref) }
+  })
+  if (off.length) rep.missing.push(`Bezeichner ${off.join(', ')}: kein Platz im Druck, nur im Bestückungsplan`)
+  return b
+}
+/** Drohnenrahmen: vorn ist die Seite der Antenne – eine Festlegung, die Lageregelung muss sie übernehmen. Die Drehrichtung der Motoren bestimmen Propeller und Anschluss, sie wird nicht aufgedruckt. */
+function frontText(b: Board, rep: FinishReport): Board {
+  if (!hasArms(b) || motorPlugs(b).length !== 4) return b
+  const top = Math.min(...b.outline[0].filter(p => Math.abs(p.x - (b.bbox.minX + b.bbox.maxX) / 2) < 12).map(p => p.y)), cx = (b.bbox.minX + b.bbox.maxX) / 2
+  for (const side of ['top', 'bottom'] as const) for (const size of [1.5, 1.2, 1]) {
+    const ob = obstacles(b, side), spots: Vec2[] = []
+    for (let y = b.bbox.minY + 1; y < (b.bbox.minY + b.bbox.maxY) / 2 - 8; y += 0.5) for (let x = cx - 24; x <= cx + 24; x += 0.5) spots.push({ x, y })
+    const far = (p: Vec2) => Math.abs(p.x - cx) + 1.5 * Math.max(0, p.y - (Number.isFinite(top) ? top : b.bbox.minY)); spots.sort((p, q) => far(p) - far(q))
+    const t = spots.map(p => text('^ VORN', p, size, side === 'top' ? 'F.SilkS' : 'B.SilkS')).find(t => ob.free(textBox(t)))
+    if (t) { rep.texts.push(`VORN ${side === 'top' ? 'oben' : '(Rückseite)'}: Seite der Antenne, so in der Lageregelung eintragen`); return { ...b, texts: [...b.texts, t], edited: true } }
+  }
+  rep.missing.push('kein Platz für VORN'); return b
 }
 
 /** Name, Version und Datum auf eine freie Stelle: oben, so groß wie möglich und nahe am Rand; sonst unten. */
@@ -217,7 +258,8 @@ export function finishBoard(board: Board, o: FinishOptions): { board: Board; rep
     // Klemmenbelegung zuerst (Bezeichner weichen aus), dann die Bezeichner, zuletzt der Name auf eine freie Stelle
     b = terminalTexts(b, rep)
     const bodies: SideBox[] = b.footprints.map((f, fp) => ({ ...solid(f), side: f.side, fp }))
-    b = arrangeRefs(b, undefined, bodies).board
+    b = slantRefs(arrangeRefs(b, undefined, bodies).board, rep)
+    b = frontText(b, rep)
     // Prüfpunkte mit ihrem Netz beschriften
     for (const f of b.footprints.filter(f => f.role === 'test' && f.props.Auto === 'finish')) {
       const side = f.side, layer = side === 'top' ? 'F.SilkS' : 'B.SilkS', ob = obstacles(b, side), t0 = pinText(b, f.pads[0].net), p = textBox(text(t0, { x: 0, y: 0 }, 0.8, layer)), w = (p.maxX - p.minX) / 2

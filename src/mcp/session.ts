@@ -1636,7 +1636,7 @@ export class Session {
     // Differenzpaare (USB, CAN, RS-485) in die Regeln: Breite und Spalt aus dem Lagenaufbau, verlegt werden sie als Paar
     let pairNotes: string[] = []
     const planes = () => {
-      if (ground) this.board = addPlanes(this.need(), four ? [{ layer: 'In1.Cu', net: ground }, { layer: 'In2.Cu', net: power || ground }, { layer: 'F.Cu', net: ground }, { layer: 'B.Cu', net: ground }] : [{ layer: 'B.Cu', net: ground }, { layer: 'F.Cu', net: frame ? frame.bus : ground }])
+      if (ground) this.board = addPlanes(this.need(), four ? [{ layer: 'In1.Cu', net: ground }, { layer: 'In2.Cu', net: power || ground }, { layer: 'F.Cu', net: frame ? frame.bus : ground }, { layer: 'B.Cu', net: ground }] : [{ layer: 'B.Cu', net: ground }, { layer: 'F.Cu', net: frame ? frame.bus : ground }])
       // Rahmen: die Akkufläche trägt den Motorstrom, Wärmestege an den Pads wären die Engstelle
       if (frame) { const f = frame, b = this.need(), n = b.nets.indexOf(f.bus); this.board = refillZones({ ...b, pours: b.pours?.map(p => !p.firm && p.net === n ? { ...p, connect: 'solid' as const } : p) }).board }
       if (stage) this.commit(solidTerminals(this.need()))

@@ -1,5 +1,8 @@
 // USB-Seriell-Wandler für Controller ohne USB (ESP32-WROOM, ESP8266, ATmega): CH340C an 3,3 V, damit die Pegel zum Controller passen.
 // V3 liegt bei 3,3 V Versorgung an VCC (WCH CH340, Datenblatt 1, Pin V3). Reset und Startart schalten zwei Transistoren aus DTR und RTS:
+// Geprüft am 25.12.2026: gleiche Schaltung und gleiche Wahrheitstabelle wie im Schaltplan ESP32_DevKitc_V4 von Espressif (06.12.2017, „Auto program“:
+// Q1 Basis über 10 kΩ an DTR, Emitter an RTS, Kollektor an EN; Q2 spiegelbildlich an IO0). DTR# und RTS# sind am CH340C wie dort am CP2102N aktiv Low
+// (WCH CH340DS1, Pintabelle und Kap. 5.2); die 10 kΩ und der Emitter ziehen DTR# beim Anmelden am USB nicht nach Masse, der 4,7-kΩ-Modus bleibt aus.
 //   DTR aktiv, RTS nicht → BOOT Low; RTS aktiv, DTR nicht → Reset Low; beide gleich → beide frei (so erwartet es das Flash-Programm esptool).
 // Der CH340C führt DTR und RTS invertiert heraus (aktiv = Low): Der Transistor, dessen Emitter am aktiven Ausgang liegt, zieht nach Masse.
 import type { CircuitBlock } from '../schematic/blocks'
