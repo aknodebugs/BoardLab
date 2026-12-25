@@ -27,6 +27,7 @@ const STATE: Record<LinkState, { label: string; cls: string; button: string }> =
   free: { label: 'noch nicht verbunden', cls: '', button: 'Verbinden' },
   ok: { label: 'verbunden', cls: 'ok', button: 'Verbindung prüfen' },
   weak: { label: 'verbunden bis zum nächsten Update', cls: 'warn', button: 'Verbindung haltbar machen' },
+  broken: { label: 'Hilfsprogramm fehlt', cls: 'error', button: 'Verbindung reparieren' },
   old: { label: 'älterer Eintrag', cls: 'warn', button: 'Eintrag erneuern' },
   foreign: { label: 'anderer Eintrag', cls: 'warn', button: 'Eintrag ersetzen' },
   blocked: { label: 'Datei nicht lesbar', cls: 'error', button: '' }
@@ -67,6 +68,7 @@ function Card({ id, s, launch, blocked, busy, setBusy, reload }: { id: ClientId;
     {s.found && <>
       {s.state === 'blocked' && <Note kind="err" title="BoardLab ändert hier nichts">{s.problem}</Note>}
       {s.state === 'weak' && <Note kind="warn" title="Bei jedem Update von BoardLab geht die Verbindung verloren">Der Installer beendet dabei auch den Teil von BoardLab, mit dem Claude gerade arbeitet. Ein kleines Hilfsprogramm in deinem Benutzerordner hält die Verbindung und öffnet das Projekt danach wieder. Dafür wird nur der Eintrag „boardlab" geändert, deine freigegebenen Ordner bleiben.</Note>}
+      {s.state === 'broken' && <Note kind="err" title="Claude kann BoardLab gerade nicht starten">Das kleine Hilfsprogramm, über das Claude BoardLab startet, fehlt in deinem Benutzerordner. Vielleicht hat es ein Virenschutz entfernt. „Verbindung reparieren“ legt es wieder hin, am Eintrag und an deinen freigegebenen Ordnern ändert sich nichts.</Note>}
       {(s.state === 'old' || s.state === 'foreign') && <Note kind="warn" title={s.state === 'old' ? 'Eingetragen ist ein anderes oder älteres BoardLab' : 'Unter dem Namen „boardlab" ist etwas anderes eingetragen'}>
         <span style={{ whiteSpace: 'pre-line' }}>{s.entry}</span><br />Das wird nur ersetzt, wenn du unten darauf klickst.
       </Note>}
@@ -86,8 +88,8 @@ function Card({ id, s, launch, blocked, busy, setBusy, reload }: { id: ClientId;
       </Note>}
       {test && <Note kind={test.ok ? 'ok' : 'err'} title={test.ok ? 'Verbindung in Ordnung' : 'Der Server antwortet nicht'}>{test.text}</Note>}
 
-      {s.state !== 'blocked' && <details style={{ fontSize: 12 }}><summary className="hint" style={{ cursor: 'pointer' }}>Genau das {s.state === 'ok' ? 'steht' : 'wird'} eingetragen</summary>
-        <div style={wrap}>{s.state === 'ok' ? s.entry : launch}</div>
+      {s.state !== 'blocked' && <details style={{ fontSize: 12 }}><summary className="hint" style={{ cursor: 'pointer' }}>Genau das {s.state === 'ok' || s.state === 'broken' ? 'steht' : 'wird'} eingetragen</summary>
+        <div style={wrap}>{s.state === 'ok' || s.state === 'broken' ? s.entry : launch}</div>
         <div className="hint" style={wrap}>{s.files.length > 1 ? 'Dateien' : 'Datei'}: {s.files.join(', ')}</div>
       </details>}
       <div style={{ display: 'flex', gap: 8, marginTop: 'auto', flexWrap: 'wrap' }}>

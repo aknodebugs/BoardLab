@@ -135,6 +135,8 @@ interface PlanBody {
 const PLACE_WORK = 9e7
 /** Rechenaufwand für das Verlegen der Varianten (besuchte Zustände, route/effort.ts) */
 const TRY_WORK = 1.1e8
+/** … davon höchstens für einen Lauf: 8 Ausgänge brauchen rund 0,7e8, mehr brachte dort nur Zeitverlust; Offenes bekommt danach einen eigenen Lauf */
+const ONE_WORK = 0.9e8
 /** … und so lange darf eine begonnene Variante höchstens laufen: Notbremse, im Normalfall endet sie vorher an der Arbeitsgrenze */
 const FINISH_MS = 120_000
 /** Braucht die Stromschiene mit 35 µm Kupfer mehr als diese Breite (mm), baut build_design mit 70 µm (2 oz). */
@@ -189,7 +191,10 @@ const grundSearchNote = () => isGrundbibliothek(libraryDir())
   : {}
 
 /** Entscheidungen des Nutzers zu einem Wunsch; approved = Annahmenliste, die er freigegeben hat (eine andere Liste braucht eine neue Freigabe) */
-interface Decisions { answers: Map<string, string>; dropped: Set<string>; approved?: string; auto?: boolean }
+interface Decisions { answers: Map<string, string>; dropped: Set<string>; approved?: string; /** Liste, die ausgegeben wurde – nur sie lässt sich freigeben */ shown?: string; auto?: boolean }
+const sigOf = (l: Assumption[]) => JSON.stringify(l.map(x => x.text))
+/** Rückfragen oder Annahmen, wie sie gerade gezeigt werden */
+export interface OpenForms { wish: string; plan: DesignPlan | null; questions: DesignQuestion[]; assumptions: Assumption[] }
 /** Gedächtnis einer Sitzung für den Neustart des Arbeits-Threads (Session.exportMemo/importMemo); reine Daten (Map/Set). */
 export interface SessionMemo { lastWish: string; lastArgs: unknown; decisions: Map<string, Decisions>; chosen: Map<string, Set<string>> }
 /** Alles, was eine Sitzung ausmacht: zum Zurücksetzen nach Abbruch oder Fehler und zum Sichern (sitzung.ts). Platinen werden nie verändert, nur ersetzt. */
@@ -1186,7 +1191,7 @@ export class Session {
     return { block: blk.title, parts: r.refs, nets: r.nets, notes: blk.notes, next: 'Mit sync_to_board auf die Platine übernehmen.' }
   }
   /** Alle offenen Verbindungen verlegen – wie „Alle verlegen" in der App. */
-  routeAll(a: { nets?: string[]; passes?: number }) {
+  routeAll(a: { nets?: string[]; passes?: number }, work?: number) {
     // alles neu: von selbst gesetzte Prüfpunkte und Passermarken stünden sonst Paaren im Weg, sie kommen danach neu
     if (!a.nets && !this.need().tracks.length && hasFinish(this.need())) this.board = { ...stripFinish(this.need()), refinish: true }
     const b = this.need()
@@ -1198,7 +1203,7 @@ export class Session {
     const before = checkLayout(b).airwires.length
     const t0 = Date.now()
     const r = routeAll(b, {
-      ...this.routing(b), nets: ids, passes: a.passes ?? 3, budget: this.routeBudget(t0), shouldStop: () => this.stopRouting(t0),
+      ...this.routing(b), nets: ids, passes: a.passes ?? 3, work, budget: this.routeBudget(t0), shouldStop: () => this.stopRouting(t0),
       onProgress: p => this.step?.(`Durchgang ${p.pass} von ${p.passes}, ${p.step}${p.open >= 0 ? `, noch ${p.open} offen` : ''}`),
       onBoard: x => this.onBoard?.(x)
     })
@@ -1254,14 +1259,15 @@ export class Session {
     return highSideDesign(r.power.vMin, r.power.vMax, r.loadCurrent ?? 0.5, !!r.pwm).pTot
   }
   /** Leistungsteil nachmessen: Strompfade (Kupferbreite) und – bei Plus-Schaltern – die Erwärmung mit der wirklichen Kühlfläche. */
-  private powerInfo(stage: NonNullable<ReturnType<typeof findPowerStage>>, edge?: string) {
-    const paths = stagePaths(this.need(), stage), de = (v: number, d = 1) => v.toFixed(d).replace('.', ',')
+  /** placed: Bauteile eben gesetzt, noch nicht verlegt – der Rückweg über die Masse steht erst nach dem Verlegen fest */
+  private powerInfo(stage: NonNullable<ReturnType<typeof findPowerStage>>, edge?: string, placed = false) {
+    const paths = stagePaths(this.need(), stage, !placed), de = (v: number, d = 1) => v.toFixed(d).replace('.', ',')
     const loss = stage.side === 'high' ? this.switchLoss() : undefined
     const cool = stage.side === 'high' ? stageCooling(this.need(), stage).map(c => { const rth = pfetRth(c.cm2); return { ...c, rth, dT: loss === undefined ? undefined : loss * rth } }) : []
     const hot = cool.filter(c => c.dT !== undefined && c.dT > DT_MAX + 0.5)
     return {
       switching: stage.side === 'high' ? 'Plus (High-Side)' : 'Minus (Low-Side)', rail: this.netName(stage.bus), amps: stage.busAmps, channels: stage.channels.length, edge,
-      copper_um: Math.round((this.need().copperThickness['F.Cu'] ?? 0.035) * 1000), paths: paths.map(pathText), ok: paths.every(p => p.ok) && !hot.length,
+      copper_um: Math.round((this.need().copperThickness['F.Cu'] ?? 0.035) * 1000), paths: paths.map(pathText), ...(placed ? { not_checked: 'Der Rückweg über die Masse wird erst nach dem Verlegen gemessen (release_check).' } : {}), ok: paths.every(p => p.ok) && !hot.length,
       // ehrlich zur Kühlung: nachgerechnet mit der Fläche, die das Layout wirklich angelegt hat
       ...(cool.length ? {
         cooling: `Kühlfläche je Schalter (Ausgangsfläche oben): ${cool.map(c => `${c.ref} ${de(c.cm2)} cm² → rund ${c.rth} K/W${c.dT !== undefined ? `, bei ${de(loss!, 2)} W rund ${de(c.dT, 0)} K` : ''}`).join('; ')}. ` +
@@ -1371,9 +1377,9 @@ export class Session {
    * plan_design/build_design von selbst; das Modell muss sie nicht noch einmal richtig weiterreichen. Liefert einen Satz
    * für das Modell (übernommen / nicht verstanden / nicht zugeordnet), '' wenn es nichts zuzuordnen gibt.
    */
-  recordAnswer(a: { field?: string; question?: string; answer: string }): string {
-    const answer = String(a.answer ?? '').trim(), qs = this.lastQuestions
-    if (!answer || !this.plan || !qs.length) return ''
+  recordAnswer(a: { field?: string; question?: string; answer: string }, at: OpenForms = this.openForms()): string {
+    const answer = String(a.answer ?? '').trim(), qs = at.questions, plan = at.plan
+    if (!answer || !plan || !qs.length) return ''
     const t = answer.toLowerCase(), q = String(a.question ?? '').trim()
     let field = a.field && qs.some(x => x.field === a.field) ? a.field : qs.find(x => x.question === q)?.field
     if (!field) {
@@ -1397,9 +1403,9 @@ export class Session {
     }
     if (!field) return 'BoardLab konnte diese Antwort keiner offenen Frage aus plan_design zuordnen. Gehört sie zu einer Frage aus open_questions, gib sie mit plan_design über answers {"<field>": "<Antwort>"} zurück.'
     const idea = leavesOpen(answer) ? qs.find(x => x.field === field)?.suggest || answer : answer
-    const res = catalogAnswer(this.plan.req, field, answer) ?? applyAnswerEx(this.plan.req, field, idea)
+    const res = catalogAnswer(plan.req, field, answer) ?? applyAnswerEx(plan.req, field, idea)
     if (!res.understood) return `BoardLab hat die Antwort zur Frage "${field}" nicht übernommen: ${res.note ?? 'nicht verstanden'} Sag das dem Nutzer ehrlich und frag noch einmal – nichts raten.`
-    const dec = this.decisionsFor(this.lastWish)
+    const dec = this.decisionsFor(at.wish)
     dec.answers.delete(field); dec.answers.set(field, answer)
     // bewusst beim nicht Baubaren geblieben: Das ist eine Entscheidung, keine offene Frage – ehrlich beenden statt erneut planen
     if (keepsUnbuildable(answer) && checkRequirements(res.req).some(i => i.blocking))
@@ -1523,17 +1529,23 @@ export class Session {
     const stray = dec.answers.has('anzahl') ? undefined : strayCount(wish, b.req)
     if (stray && !dec.auto) { const q = countQuestion(stray.n, stray.quote); if (b.questions.length < ASK_MAX) b.questions.unshift(q); else b.more++ }
     else if (stray) b.assumptions.push({ field: 'anzahl', text: `„${stray.quote}" im Wunsch ist keinem Bauteil zugeordnet` })
-    const now = b.questions.length ? b.base : b.req, plan = planDesign(now), list: Assumption[] = [...fixedAssumptions(now, known, plan, b.effective), ...b.assumptions], sig = JSON.stringify(list.map(x => x.text))
+    const now = b.questions.length ? b.base : b.req, plan = planDesign(now), list: Assumption[] = [...fixedAssumptions(now, known, plan, b.effective), ...b.assumptions], sig = sigOf(list)
     // freigegeben wird genau diese Liste: Ändert sich danach etwas, fragt BoardLab noch einmal
-    if (approval === 'confirmed' && !b.questions.length && !plan.blocking.length) dec.approved = sig
+    if (approval === 'confirmed' && !b.questions.length && !plan.blocking.length && dec.shown === sig) dec.approved = sig
+    // ohne Formular steht die Liste in dieser Antwort; mit Formular zählt erst, was ask_user gezeigt hat (listShown)
+    if (!b.questions.length && this.askVia !== 'form') dec.shown = sig
     const every = b.effective.get('sensor.intervall'), cell = b.effective.get('sensor.zelle') ?? '', cap = /(\d{3,5})\s*mah/i.exec(cell + ' ' + wish)
     const minutes = every ? /stunde/i.test(every) ? 60 : Number(/\d+/.exec(every)?.[0] ?? 1) : 0
     return { ...b, now, list, approved: !!dec.auto || dec.approved === sig, unseen: dec.approved !== sig, ...(minutes && cap ? { runtime: runtimeText(Number(cap[1]), minutes, wish) } : {}) }
   }
-  /** Freigabe oder Änderung aus dem Formular (ask_user) */
-  approve(): void { const d = this.decisionsFor(this.lastWish); d.approved = JSON.stringify(this.lastAssumptions.map(x => x.text)) }
-  /** Was ask_user ohne Angaben zeigt: offene Fragen, sonst die Annahmen zur Freigabe */
-  openForms(): { questions: DesignQuestion[]; assumptions: Assumption[] } { return { questions: this.lastQuestions, assumptions: this.lastAssumptions } }
+  /** Freigabe aus dem Formular: gilt für genau die Liste, die es gezeigt hat */
+  approve(at: OpenForms): void { this.decisionsFor(at.wish).approved = sigOf(at.assumptions) }
+  /** Der Nutzer hat die Liste gesehen: Stimmt er danach im Chat zu, gilt auch das */
+  listShown(at: OpenForms): void { if (at.assumptions.length) this.decisionsFor(at.wish).shown = sigOf(at.assumptions) }
+  /** Vermerk, wenn während des Formulars ein anderer Wunsch geplant wurde */
+  otherWish(at: OpenForms): string { return at.wish === this.lastWish ? '' : `\nAchtung: Das gilt für „${at.wish.slice(0, 160)}". Geplant ist inzwischen etwas anderes – plan_design mit diesem text noch einmal aufrufen.` }
+  /** Was ask_user ohne Angaben zeigt: offene Fragen, sonst die Annahmen zur Freigabe – samt dem Wunsch, zu dem sie gehören */
+  openForms(): OpenForms { return { wish: this.lastWish, plan: this.plan, questions: this.lastQuestions, assumptions: this.lastAssumptions } }
   /** Stufe, erfüllte Bedingungen und genau ein nächster Schritt */
   designStatus() {
     const planning = !!this.plan && this.built !== this.plan && this.planDoc === this.docs
@@ -1544,7 +1556,7 @@ export class Session {
     const rv = b && parts.length ? designReviewSplit(b).open.filter(f => f.severity === 'error').length : 0
     const r = stageOf({
       project: b?.name ?? '', planned: !!plan, blocking: plan?.blocking.length ?? 0, questions: this.lastQuestions.length,
-      approved: !!dec?.auto || (!!dec?.approved && dec.approved === JSON.stringify(this.lastAssumptions.map(x => x.text))),
+      approved: !!dec?.auto || (!!dec?.approved && dec.approved === sigOf(this.lastAssumptions)),
       schParts: nl?.parts.length ?? 0, schErrors: nl?.issues.filter(i => i.level === 'error').length ?? 0, parts: parts.length,
       unplaced: b ? parts.filter(f => f.at.x < b.bbox.minX || f.at.x > b.bbox.maxX || f.at.y < b.bbox.minY || f.at.y > b.bbox.maxY).length : 0, overlaps: count('overlap', 'outside'),
       tracks: b?.tracks.length ?? 0, open: drc?.airwires.length ?? 0, ruleErrors: (drc?.errors ?? 0) - count('overlap', 'outside', 'open'), reviewErrors: rv, wrong: (b && wishDeviations(b) || []).map(w => w.text),
@@ -1578,7 +1590,7 @@ export class Session {
     if (brief && (brief.questions.length || !brief.approved)) {
       this.lastQuestions = brief.questions; this.lastAssumptions = brief.questions.length ? [] : brief.list
       this.plan = plan; if (args !== a || a.text || a.requirements) this.lastArgs = { ...(args?.text !== undefined ? { text: args.text } : {}), ...(args?.requirements ? { requirements: args.requirements } : {}) }
-      throw new Error(notYet(brief, brief.list, brief.questions.length ? [] : fullCoverage(plan.req, plan, got!.dropped, brief.effective).open, this.askVia))
+      throw new Error(notYet(brief, brief.list, brief.questions.length ? [] : fullCoverage(plan.req, plan, got!.dropped, brief.effective).open, this.askVia) + (a.approval === 'confirmed' && !brief.questions.length ? ' approval "confirmed" gilt nur für eine Liste, die der Nutzer vorher gesehen hat; diese hat er noch nicht gesehen.' : ''))
     }
     this.plan = plan
     if (got) this.planDropped = [...got.dropped, ...(brief?.dropped ?? [])]
@@ -1645,9 +1657,12 @@ export class Session {
       if (l2[0].clean && l2[0].cost < list[0].cost * 0.97) { list = l2; plan = better.plan; pinNote = better.text } else { this.board = keep.board }
     }
     // die übrigen Varianten; die ersten beiden liegen schon vor
-    list = [...list, ...place(5, share(), 2, list[0].known)].sort(betterLayout)
+    if (spent < budget) list = [...list, ...place(5, share(), 2, list[0].known)].sort(betterLayout)
     this.plan = this.planFor = plan
+    const t2 = Date.now()
     let placed = this.takePlace(list[0], sized), tight = ''
+    // Texte, Prüfpunkte und Prüfungen am Schluss kosten auf einem langsamen Rechner mehr: gemessen an dieser ersten Anordnung
+    const tail = Math.max(3000, 4 * (Date.now() - t2))
     if (!list[0].clean && wish.w && wish.h) {
       const min = this.rest() > 15_000 ? smallestFor(this.need(), sized, wish.w, wish.h) : null
       tight = `Auf ${String(wish.w).replace('.', ',')} × ${String(wish.h).replace('.', ',')} mm passen die Bauteile einseitig nicht ohne Überdeckung${list[0].outside.length ? ` (über der Kante: ${list[0].outside.slice(0, 8).join(', ')})` : list[0].overlaps?.length ? ` (${list[0].overlaps.slice(0, 8).join(', ')})` : ''}.${min ? ` Gebraucht werden etwa ${String(min.w).replace('.', ',')} × ${String(min.h).replace('.', ',')} mm.` : ''} Den Nutzer fragen: größere Platine oder weniger Funktionen – so nicht fertigen.`
@@ -1670,30 +1685,38 @@ export class Session {
     else {
       // die besten Anordnungen verlegen und die beste behalten (offen → Vias → Länge)
       const end = this.deadline
-      // eine begonnene Variante darf fertig werden: Die Zeit ist nur Notbremse, sonst hinge das Ergebnis an der Rechnerlast (Grenze ist die Arbeit des Verlegers)
-      const within = (nets?: string[]) => { this.deadline = Math.min(end || Infinity, Date.now() + FINISH_MS); try { return this.routeAll({ nets }) } finally { this.deadline = end } }
+      // eine begonnene Variante darf fertig werden: Die Zeit ist nur Notbremse, sonst hinge das Ergebnis an der Rechnerlast (Grenze ist die
+      // Arbeit des Verlegers). Was der Schluss braucht (tail), bleibt übrig: Claude bricht einen zu langen Aufruf ganz ab.
+      let slowest = 0
+      const within = (nets?: string[]) => { this.deadline = Math.min(end ? end - tail : Infinity, Date.now() + FINISH_MS); try { return this.routeAll({ nets }, ONE_WORK) } finally { this.deadline = end } }
       const best = routeBest(list, l => {
-        const p = this.takePlace(l as Candidate, sized)
+        const t3 = Date.now(), p = this.takePlace(l as Candidate, sized)
         planes()
         const r = within()
         // Eine Anordnung mit Sperre (offen, Regelfehler, Strompfad, Vias) gewinnt nur, wenn keine ohne auskommt
-        return { board: this.need(), open: r.open_after, hard: blockedBy(this.need()).hard, work: this.routeWork, quality: layoutQuality(this.need()).score ?? 0, info: { p, r } }
-      }, { most: 3, work: TRY_WORK, extra: TRY_WORK, onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() || this.rest() < 12_000 })!
+        const t = { board: this.need(), open: r.open_after, hard: blockedBy(this.need()).hard, work: this.routeWork, quality: layoutQuality(this.need()).score ?? 0, info: { p, r } }
+        slowest = Math.max(slowest, Date.now() - t3)
+        return t
+      }, { most: 3, work: TRY_WORK, extra: TRY_WORK, onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() || this.rest() < tail + slowest })!
       if (this.cancelled?.()) throw new Cancelled()
       this.board = best.board; placed = best.info.p; routed = best.info.r
       // was offen blieb, noch einmal für sich; danach eingeschnürte Leistungsflächen frei machen. Schlechter darf es nicht werden
-      if (best.open && this.rest() > 6000) { const r = within(); if (r.open_after < best.open) routed = r; else this.board = best.board }
-      if (best.hard && this.rest() > 6000) {
+      if (best.open && this.rest() > tail + 2500) { const r = within(); if (r.open_after < best.open) routed = r; else this.board = best.board }
+      if (best.hard && this.rest() > tail + 2500) {
         const now = this.need(), x = widenPath(now, (b, nets) => { this.board = b; within(nets.map(n => b.nets[n])); return this.need() })
         this.board = x ?? now
       }
     }
     this.board = tidyRefs(this.need()).board
     // Texte, Prüfpunkte und Passermarken erst auf die fertige Platine
-    const done = routed && a.finish !== false ? this.finish() : null
+    // ist die Zeit um und noch etwas offen, setzt sie das nächste route_all
+    const later = !!routed?.open_after && this.rest() < tail && a.finish !== false
+    if (later) this.board = { ...this.need(), refinish: true }
+    const done = routed && a.finish !== false && !later ? this.finish() : null
     // Leistungsteil nach dem Verlegen noch einmal messen: Masseflächen und Leiterbahnen stehen erst jetzt
     const stage2 = placed.power ? findPowerStage(this.need()) : null
-    const powerRep = placed.power && stage2 ? this.powerInfo(stage2, placed.power.edge) : placed.power
+    // die Messung über alle Bahnen dauert ein Vielfaches der ersten; reicht die Zeit nicht, macht sie die Schlussprüfung
+    const powerRep = placed.power && stage2 ? this.rest() < 3 * tail ? { not_checked: 'Strom und Erwärmung im Leistungsteil sind nach dem Verlegen noch nicht gemessen – das macht release_check.' } : this.powerInfo(stage2, placed.power.edge) : placed.power
     // erst jetzt gilt die Platine als aus diesem Plan gebaut (newProject oben hat den alten Stand zurückgesetzt)
     this.built = plan; this.tight = tight; this.builtDropped = this.planDropped; this.builtAnswers = brief?.effective ?? new Map(); this.builtUnseen = brief?.unseen ? brief.list.map(x => x.text) : []; this.rounds = 0
     const cov = this.builtCoverage()!
@@ -1720,7 +1743,7 @@ export class Session {
       coverage: cov,
       ...(wrong.length ? { not_as_wished: wrong.map(w => w.text) } : {}),
       ...(brief ? { assumptions: brief.list.map(x => x.text) } : {}), ...(brief?.runtime ? { runtime: brief.runtime } : {}),
-      next: `${wrong.length ? 'FALSCH GEBAUT (not_as_wished): Das ist nicht, was der Nutzer wollte – nicht weiter verfeinern. Mit plan_design und passenden answers neu planen (counts.load, counts.led … nehmen eine Zahl), dann build_design. ' : ''}${cov.open.length ? 'Dem Nutzer sagen, was nicht umgesetzt ist (coverage.by_hand nennt den Weg von Hand). ' : ''}Noch nicht fertig: jetzt ${this.toolNames.has('critique_board') ? 'critique_board' : 'view_board'}, dann score_design und nachbessern; design_status nennt immer den nächsten Schritt.`
+      next: `${routed?.open_after && this.rest() < tail ? `Zwischenstand, die Zeit für diesen Aufruf war um: noch ${routed.open_after} Verbindungen offen. Als Nächstes route_all aufrufen, es macht hier weiter (bei Bedarf mehrmals); nicht neu bauen. ` : ''}${wrong.length ? 'FALSCH GEBAUT (not_as_wished): Das ist nicht, was der Nutzer wollte – nicht weiter verfeinern. Mit plan_design und passenden answers neu planen (counts.load, counts.led … nehmen eine Zahl), dann build_design. ' : ''}${cov.open.length ? 'Dem Nutzer sagen, was nicht umgesetzt ist (coverage.by_hand nennt den Weg von Hand). ' : ''}Noch nicht fertig: jetzt ${this.toolNames.has('critique_board') ? 'critique_board' : 'view_board'}, dann score_design und nachbessern; design_status nennt immer den nächsten Schritt.`
     }
   }
   /** Netzklassen aus den Strömen des Plans: Breite nach IPC-2221 (10 K Erwärmung, 35 µm außen), mindestens 0,25 mm. */
@@ -1791,8 +1814,8 @@ export class Session {
     return {
       width: r2(r.w), height: r2(r.h), groups: r.groups.length, edges: r.groups.filter(g => g.edge).map(g => `${g.refs[0]}: ${g.edge}`), outside: r.outside,
       ...(r.clean ? {} : { warning: 'Die Bauteile passen auf diese Platine nicht ohne Überdeckung'
-        + (r.overlaps?.length ? ` (${r.overlaps.slice(0, 8).join(', ')})` : '') + ' – größere Platine (fit: true oder set_board_size) oder kleineres gap wählen.' }),
-      ...(r.stage ? { power: this.powerInfo(r.stage, r.groups.find(g => g.id === r.stage!.input)?.edge) } : {}),
+        + (r.overlaps?.length ? ` (${r.overlaps.slice(0, 8).join(', ')})` : '') + ' – größere Platine (fit: true oder set_outline) oder kleineres gap wählen.' }),
+      ...(r.stage ? { power: this.powerInfo(r.stage, r.groups.find(g => g.id === r.stage!.input)?.edge, true) } : {}),
       ...(a.keep_routes ? {} : { note: 'Vorhandene Leiterbahnen wurden entfernt – danach route_all.' })
     }
   }

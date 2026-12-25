@@ -81,6 +81,8 @@ try {
   const doc0 = frames.at(-1)!.doc, before = frames.length
   await tool('calc_trace', { current: 2 }); await wait(150)
   ok(frames.length === before, 'Rechnen allein schickt keinen neuen Stand')
+  // freigegeben wird nur, was vorher als Liste ausgegeben wurde
+  await tool('plan_design', { text: 'ESP32-S3 mit USB-C und einer Status-LED' })
   await tool('build_design', { text: 'ESP32-S3 mit USB-C und einer Status-LED', approval: 'confirmed' })
   await until(() => !rx.list()[0].running)
   const last = loadProject(frames.at(-1)!.text)

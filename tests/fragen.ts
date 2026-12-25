@@ -146,7 +146,7 @@ console.log('Annahmen und Freigabe')
   ok(refused(s, { approval: 'confirmed' }) === '', 'nach der Freigabe wird gebaut')
   const holes = onBoard(s.board!).holes, cov = s.scoreDesign({}).coverage ?? ''
   ok(holes >= 2 || /Befestigungslöcher \(freigegeben/.test(cov), `freigegebene Löcher: vorhanden oder als offen genannt (${cov})`)
-  const s2 = new Session(); plan(s2, t); s2.approve()
+  const s2 = new Session(); plan(s2, t); s2.approve(s2.openForms())
   ok(plan(s2, t).ready && !plan(s2, t, { umgebung: 'draußen' }).ready && plan(s2, t).coverage.open.some(o => /Feuchte/.test(o)), 'geänderte Annahme: neue Freigabe nötig; was die Antwort offenlässt, steht da')
   const own = plan(new Session(), t, { umgebung: 'im Backofen bei 200 Grad' })
   ok(own.coverage.open.some(o => /Backofen/.test(o)), 'eigene Antwort, die niemand auswertet: steht als offener Punkt da')

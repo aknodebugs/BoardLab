@@ -64,6 +64,16 @@ function clip(subj: { X: number; Y: number }[], cut: { X: number; Y: number }[][
   return out as { X: number; Y: number }[][]
 }
 
+console.log('Große Fläche mit vielen Löchern: in Stufen abgetragen')
+{
+  // 60 × 40 mm, 180 überlappende runde Löcher; frei bleibt ein Streifen, in den ein gedrehtes Quadrat ragt
+  const P = (x: number, y: number) => ({ X: Math.round(x * 1e4), Y: Math.round(y * 1e4) }), sq = (x: number, y: number) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => ({ x: x + a, y: y + b }))
+  const holes = Array.from({ length: 180 }, (_, i) => Array.from({ length: 96 }, (_, k) => P(2 + (i % 60) * 0.95 + 0.7 * Math.cos(k * Math.PI / 48), 25 + Math.floor(i / 60) * 5 + 0.7 * Math.sin(k * Math.PI / 48))))
+  const base = clip([P(0, 0), P(60, 0), P(60, 40), P(0, 40)], [...holes, [P(30, 6), P(34, 10), P(30, 14), P(26, 10)]]) as unknown as Parameters<typeof freeWidthOf>[0]
+  const n = base.reduce((s, p) => s + p.length, 0), A = [sq(3, 12)], B = [sq(57, 12)]
+  const slow = freeWidthOf(base, A, B, 40, true), memo = {}, quick = freeWidthOf(base, A, B, 40, false, memo), again = freeWidthOf(base, A, B, 40, false, memo)
+  ok(n > 5000 && slow > 5 && slow < 30 && Math.abs(quick - slow) <= 0.02 && again === quick, `${n} Ecken: ${quick} mm, in einem Zug ${slow} mm; mit gemerkten Zwischenständen gleich`)
+}
 console.log('Distanztransformation')
 {
   const nx = 40, ny = 30, m = new Uint8Array(nx * ny).fill(1)

@@ -2,10 +2,11 @@
 //  – lesen: nur Platinen- und Projektdateien sowie PDF-Datenblätter, nie andere Dateiarten
 //  – schreiben: nur die Endungen, die das Werkzeug erzeugt, nur in freigegebenen Ordnern, nie stillschweigend über fremde Dateien
 //  – keine Netzwerkpfade (\\Rechner\…), Gerätenamen (CON, \\.\…), Nebenströme (datei:strom) und keine Verknüpfung nach draußen
-import { existsSync, lstatSync, mkdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { BOARD_EXTENSIONS } from '../core/importBoard'
+import { alive, replaceFile } from '../net/heim'
 
 const WIN = process.platform === 'win32'
 export type ReadKind = 'board' | 'pdf'
@@ -68,6 +69,19 @@ const inside = (file: string, dir: string) => {
   const a = WIN ? file.toLowerCase() : file, b = WIN ? dir.toLowerCase() : dir, r = relative(b, a)
   return a === b || (!!r && !r.startsWith('..' + sep) && r !== '..' && !isAbsolute(r))
 }
+/** Laufwerkswurzel, der eigene Benutzerordner und alles darüber: Eine Platine, die zufällig dort liegt, gibt nicht den ganzen Rest frei */
+export function tooWide(dir: string, home = homedir()): boolean {
+  let d = resolve(dir); try { d = realOf(d) } catch { /* zählt, wie er dasteht */ }
+  let h = resolve(home); try { h = realOf(h) } catch { /* ebenso */ }
+  return dirname(d) === d || inside(h, d)
+}
+/** Zwischendateien abgebrochener Schreibvorgänge neben p (replaceFile): nur von beendeten Prozessen und älter als eine Stunde – auf einem Netzlaufwerk schreibt vielleicht ein anderer Rechner */
+function sweep(p: string, now = Date.now()) {
+  const pre = basename(p).toLowerCase() + '.'
+  try {
+    for (const n of readdirSync(dirname(p))) { const m = n.toLowerCase().startsWith(pre) && /^(\d+)\.(?:\d+\.)?tmp$/.exec(n.slice(pre.length)), f = join(dirname(p), n); if (m && !alive(Number(m[1])) && now - statSync(f).mtimeMs > 3600e3) rmSync(f, { force: true }) }
+  } catch { /* nächstes Mal */ }
+}
 const sigOf = (p: string) => { const s = statSync(p); return s.mtimeMs + '|' + s.size }
 const keyOf = (p: string) => WIN ? p.toLowerCase() : p
 
@@ -78,8 +92,10 @@ export class Files {
   /** auf Rückfrage erlaubte Dateien und Ordner (wahrer Ort). Gefragt wird nach Lesen oder nach Schreiben – erlaubt ist nur das Gefragte; aus einem Schreibordner darf auch gelesen werden. */
   private granted: { place: string; write: boolean }[] = []
   grant(e: FolderError) { this.granted.push({ place: e.place, write: e.write }) }
-  /** Ordner des offenen Projekts (darf beschrieben werden) */
-  project = ''
+  private open = ''
+  /** Ordner des offenen Projekts (darf beschrieben werden, außer er ist zu weit: tooWide) */
+  get project(): string { return this.open }
+  set project(dir: string) { this.open = dir && tooWide(dir) ? '' : dir }
   /** Dateien, die diese Sitzung geöffnet oder geschrieben hat, mit Stand – nur sie werden ohne Rückfrage ersetzt */
   private own = new Map<string, string>()
   /**
@@ -146,12 +162,11 @@ export class Files {
     if (why) throw new Error(`${p} wird nicht überschrieben: ${why} Einen anderen Namen nehmen – oder, wenn der Nutzer das Ersetzen will, overwrite: true angeben.`)
     return p
   }
-  /** Geprüftes Ziel schreiben: erst daneben, dann umbenennen – ein Abbruch lässt die alte Datei ganz */
+  /** Geprüftes Ziel schreiben: erst daneben und auf den Datenträger, dann tauschen – ein Abbruch lässt die alte Datei ganz */
   write(p: string, data: string | Uint8Array) {
-    mkdirSync(dirname(p), { recursive: true })
-    const tmp = `${p}.${process.pid}.tmp`
-    try { writeFileSync(tmp, data, { flag: 'wx' }); renameSync(tmp, p) }
-    catch (e) { try { rmSync(tmp, { force: true }) } catch { /* schon weg */ } throw new Error(`${p} lässt sich nicht schreiben (${(e as NodeJS.ErrnoException).code ?? (e as Error).message}). Ist die Datei in einem anderen Programm offen oder der Ordner schreibgeschützt?`) }
+    try { replaceFile(p, data, 0o666) }
+    catch (e) { throw new Error(`${p} lässt sich nicht schreiben (${(e as NodeJS.ErrnoException).code ?? (e as Error).message}). Ist die Datei in einem anderen Programm offen oder der Ordner schreibgeschützt?`) }
+    sweep(p)
     this.keep(p)
   }
 }

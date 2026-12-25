@@ -28,7 +28,7 @@ export function stressView(r: StressResult) {
     fails: r.probes.filter(p => p.state === 'hält nicht').map(p => ({ probe: p.title, group: p.group, ...(probeValue(p) ? { value: probeValue(p) } : {}), parts: p.refs, how: p.how, source: p.source })),
     not_checked: r.probes.filter(p => p.state === 'nicht geprüft').map(p => ({ probe: p.title, group: p.group, ...(probeValue(p) ? { value: probeValue(p) } : {}), missing: p.missing, how: p.how })),
     holds: r.probes.filter(p => p.state === 'hält').map(p => `${p.title}${probeValue(p) ? ` (${probeValue(p)})` : ''}`), assumptions: r.assumptions,
-    next: 'fails und not_checked dem Nutzer nennen. Fehlende Werte beim Nutzer erfragen oder im Datenblatt lesen und eintragen (set_part_fields, set_net_current), nicht schätzen.'
+    next: 'fails und not_checked dem Nutzer nennen. Fehlende Werte beim Nutzer erfragen oder im Datenblatt lesen und eintragen (set_part_fields, set_net_rules mit current), nicht schätzen.'
   }
 }
 /** Was nach der Schlussprüfung hilft: ein Wunsch, den der Baukasten nicht erfüllt, wird durch Nachbessern am Layout nicht besser */

@@ -21,14 +21,14 @@ import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js'
 import { Files, rootsFrom } from './files'
 import { appVersion } from './resources'
 import { Cancelled, onPdf, Session } from './session'
-import { closeSession, keepAlive, sessionId, Sitzung, tidy } from './sitzung'
+import { closeSession, keepAlive, keptHold, keepHold, sessionId, Sitzung, tidy } from './sitzung'
 import { INSTRUCTIONS, registerTools } from './tools'
-import { formAsk } from './askForm'
 import { registerPrompts } from './prompts'
 import { HOLD_MS, Zurufe } from './zuruf'
 import { saveProject } from '../core/edit/project'
 import type { Board } from '../core/model'
 import { liveFile, LiveSender, type LiveFrame } from '../net/liveView'
+import { formAsk, FormIds } from './askForm'
 
 type Msg = { id?: string | number; method?: string; params?: { name?: string; clientInfo?: { name?: string }; _meta?: { progressToken?: string | number } }; result?: unknown; error?: unknown }
 type FromWorker = { t: 'ready' } | { t: 'msg'; m: Msg } | { t: 'step'; text: string } | { t: 'board'; f: LiveFrame } | { t: 'saved'; file: string } | { t: 'stage'; n: number }
@@ -156,13 +156,16 @@ function main() {
   const fail = (rid: string | number, text: string) => answer({ jsonrpc: '2.0', id: rid, result: { isError: true, content: [{ type: 'text', text }] } } as Msg)
   const done = () => { if (!busy()) step = ''; live.tell({ step, running: busy() }); if (ended && !open.size) quit() }
 
+  /** Formulare beim Nutzer (askForm.ts) */
+  const forms = new FormIds()
   const receive = (m: FromWorker) => {
     if (m.t === 'step') { step = m.text; live.tell({ step }); return }
     if (m.t === 'board') { live.board({ ...m.f, doc: runs * 1e6 + m.f.doc }); return }
     if (m.t === 'stage') { live.tell({ stage: m.n }); return }
     if (m.t === 'saved') { live.tell({ saved: m.file }); return }
     if (m.t !== 'msg' || m.m.id === RESTART) return
-    const c = m.m.id !== undefined && !m.m.method ? open.get(m.m.id) : undefined
+    if (m.m.method) { const x = forms.out(m.m); if (x) wire(JSON.stringify(x)); return }
+    const c = m.m.id !== undefined ? open.get(m.m.id) : undefined
     if (!c) { wire(JSON.stringify(m.m)); return }
     open.delete(m.m.id!)
     if (c.by === 'nutzer') fail(m.m.id!, stoppedText(c.name)); else if (!c.by) answer(m.m)
@@ -175,6 +178,8 @@ function main() {
     const c = open.get(rid)
     if (!c || c.by) return
     if (c.held) { clearTimeout(c.held); open.delete(rid); if (by === 'nutzer') fail(rid, user.refusal(c.name)); done(); return }
+    // wartet auf den Nutzer, nicht auf eine Rechnung: gleich antworten und das Formular zurückziehen
+    if (c.name === 'ask_user') { open.delete(rid); send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: rid } } as Msg); if (by === 'nutzer') fail(rid, 'ask_user: Der Nutzer hat im BoardLab-Fenster angehalten, das Formular ist zurückgezogen und nicht beantwortet. Mit get_user_feedback (wait_s 40) warten oder ihn im Gespräch fragen.'); done(); return }
     c.by = by
     Atomics.store(shared, STOPS + c.n % STOP_SLOTS, c.n)
     live.tell({ running: busy(), step: '' })
@@ -187,11 +192,14 @@ function main() {
   const forward = (c: Call) => { c.held = undefined; c.t0 = Date.now(); send({ t: 'call', n: c.n, m: c.m }) }
   const setHold = (on: '' | 'pause' | 'stop') => {
     if (on === user.hold) return
-    user.setHold(on); live.tell({ hold: on })
+    user.setHold(on); live.tell({ hold: on }); keepHold(id, on)
     if (on === 'stop') { for (const rid of [...open.keys()]) cancel(rid, 'nutzer') }
     if (!on) for (const c of [...open.values()]) if (c.held) { clearTimeout(c.held); forward(c) }
     live.tell({ running: busy() })
   }
+  // Angehalten bleibt angehalten, auch wenn der Server dazwischen neu startet – außer es sieht niemand mehr zu, der fortsetzen könnte
+  const was = keptHold(id)
+  if (was) { setHold(was); setTimeout(() => { if (!live.watched) setHold('') }, 15_000).unref() }
   live.order = m => { if (m.t === 'note') user.add(m.note); else setHold(m.on) }
 
   const start = (again: boolean) => {
@@ -214,6 +222,8 @@ function main() {
     w.on('exit', code => {
       if (over) return
       over = true
+      // Antworten auf Formulare des alten Threads passen zu keiner Frage des neuen
+      for (const x of forms.drop()) wire(JSON.stringify(x))
       if (!ready && !planned) { here(why || 'Ende mit Code ' + code); return }
       // Nur der laufende Aufruf ist betroffen; die dahinter hatten noch nicht begonnen und kommen noch einmal
       const at = Atomics.exchange(shared, RUNS, 0), again: Call[] = []
@@ -245,13 +255,16 @@ function main() {
     for (const c of open.values()) if (c.token !== undefined && !c.by && now - c.t0 > beat * 0.8) out({ method: 'notifications/progress', params: { progressToken: c.token, progress: ++c.beats, message: c.held ? `${c.name} wartet: Der Nutzer hat pausiert` : `${c.name} rechnet seit ${Math.round((now - c.t0) / 1000)} s${step ? ' – ' + step : ''}` } })
   }, beat).unref()
 
+  /** laufende get_user_feedback: Wird eines abgebrochen, bleiben die Hinweise für das nächste liegen */
+  const waits = new Map<string | number, AbortController>()
   const call = (m: Msg) => {
     const rid = m.id!, name = String(m.params?.name ?? 'Werkzeug')
     if (name === 'get_user_feedback') {
       const s = Number((m.params as { arguments?: { wait_s?: unknown } }).arguments?.wait_s ?? 0), t = setInterval(() => out({ method: 'notifications/progress', params: { progressToken: m.params?._meta?.progressToken, progress: ++beats, message: 'wartet auf den Nutzer' } }), beat)
       let beats = 0
       if (m.params?._meta?.progressToken === undefined) clearInterval(t)
-      void user.feedback(Number.isFinite(s) ? Math.max(0, Math.min(40, s)) : 0).then(r => { clearInterval(t); out({ id: rid, result: { content: [{ type: 'text', text: JSON.stringify(r) }] } }) })
+      const off = new AbortController(); waits.set(rid, off)
+      void user.feedback(Number.isFinite(s) ? Math.max(0, Math.min(40, s)) : 0, off.signal).then(r => { clearInterval(t); waits.delete(rid); if (r) out({ id: rid, result: { content: [{ type: 'text', text: JSON.stringify(r) }] } }) })
       return
     }
     const c: Call = { name, token: m.params?._meta?.progressToken, t0: Date.now(), beats: 0, n: ++seq, m }
@@ -271,7 +284,9 @@ function main() {
       if (m.method === 'ping' && m.id !== undefined) { out({ id: m.id, result: {} }); continue }
       if (m.method === 'initialize') { hello = m; live.who = String(m.params?.clientInfo?.name ?? ''); live.look() }
       // abgebrochene Aufrufe beantwortet der Server nicht mehr und nimmt zurück, was sie schon geändert haben
-      if (m.method === 'notifications/cancelled') { cancel((m.params as { requestId?: string | number } | undefined)?.requestId ?? '', 'claude'); continue }
+      if (m.method === 'notifications/cancelled') { const rid = (m.params as { requestId?: string | number } | undefined)?.requestId ?? ''; waits.get(rid)?.abort(); cancel(rid, 'claude'); continue }
+      // Antwort auf ein Formular: nur, wenn es noch gilt
+      if (!m.method && m.id !== undefined) { const x = forms.back(m); if (x) send(x); continue }
       if (m.method === 'tools/call' && m.id !== undefined) call(m); else send(m)
     }
   }

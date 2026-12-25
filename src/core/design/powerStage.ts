@@ -16,7 +16,7 @@
 import type { Board, Footprint, Pour, Vec2, Via } from '../model'
 import { footprintBox, moveFootprint, newPour, removePour, rotateFootprint } from '../edit/edit'
 import { padOutline, rotate } from '../geom'
-import { freeWidth, freeWidthNet, refillZones } from '../edit/pour'
+import { freeWidth, freeWidthNet, refillZones, type WidthMemo } from '../edit/pour'
 import { ipc2221Width } from '../checks'
 import { netCurrents, viaCurrent } from '../current/ampacity'
 import { GND_RE } from '../netNames'
@@ -545,7 +545,7 @@ function openEscapes(board: Board): Board {
  * (10 K, Außenlage, Kupferdicke der Platine). Die Zuleitung zählt beide Lagen; die Unterseite nur so weit, wie die
  * Verbindungs-Vias tragen.
  */
-export function powerPaths(board: Board, st: PowerStage): PowerPath[] {
+export function powerPaths(board: Board, st: PowerStage, /** Masse-Rückweg mitmessen: über eine gefüllte Massefläche mehrere Sekunden je Kanal */ ground = true): PowerPath[] {
   const g = stageGeo(board, st)
   if (!g) return []
   const by = new Map(board.footprints.filter(f => f.ref).map(f => [f.ref, f] as const))
@@ -596,8 +596,8 @@ export function powerPaths(board: Board, st: PowerStage): PowerPath[] {
     add(label, st.bus, busLayer, amps, freeWidth(C.polys, C.holes, from, g.chBus[far].map(rect)))
     // die übrigen Kanäle der Seite nur melden, wenn ihr Anschluss an die Schiene den eigenen Strom nicht trägt
     for (const k of ks) if (k !== far) {
-      const w = freeWidth(C.polys, C.holes, from, g.chBus[k].map(rect))
-      if (w < stageNeed(board, busLayer, st.channels[k].amps) - 0.05) add(`Schiene → ${st.channels[k].q}`, st.bus, busLayer, st.channels[k].amps, w)
+      const need = stageNeed(board, busLayer, st.channels[k].amps), w = freeWidth(C.polys, C.holes, from, g.chBus[k].map(rect), need)
+      if (w < need - 0.05) add(`Schiene → ${st.channels[k].q}`, st.bus, busLayer, st.channels[k].amps, w)
     }
   }
   st.channels.forEach((c, k) => {
@@ -607,11 +607,11 @@ export function powerPaths(board: Board, st: PowerStage): PowerPath[] {
   // Masse-Rückweg: derselbe Strom muss zur Einspeisung zurück. low: über die Massefläche oben (Source → Einspeisung);
   // high: über die Massefläche unten (Massepin der Lastklemme → Massepin der Einspeisung). Gemessen wird nur, wo es
   // schon Massekupfer gibt (die Flächen über die ganze Platine entstehen erst nach dem Platzieren).
-  if (g.gnd !== undefined) {
+  if (ground && g.gnd !== undefined) {
     const gl = st.side === 'high' ? 'B.Cu' : 'F.Cu', gp = copper(g.gnd, gl).polys.slice(board.zones.filter(z => z.net === g.gnd && z.layer === gl && z.filled).reduce((s, z) => s + z.polys.length, 0))
     // gemessen wird höchstens bis zum 2,5-Fachen der nötigen Breite (mindestens 6 mm): Mehr Kupfer ändert das Urteil
     // nicht, und die Massefläche über die ganze Platine zu schrumpfen ist teuer
-    const gw = (from: Vec2[][], to: Vec2[][], amps: number) => freeWidthNet(board, g.gnd!, gl, gp, from, to, Math.max(6, Math.ceil(stageNeed(board, gl, amps) * 2.5)))
+    const memo: WidthMemo = {}, gw = (from: Vec2[][], to: Vec2[][], amps: number, max = Math.max(6, Math.ceil(stageNeed(board, gl, amps) * 2.5))) => freeWidthNet(board, g.gnd!, gl, gp, from, to, max, memo)
     if (board.zones.some(z => z.net === g.gnd && z.layer === gl && z.filled)) {
       const gIn = g.gndIn.map(rect)
       let gFrom = gIn
@@ -625,8 +625,9 @@ export function powerPaths(board: Board, st: PowerStage): PowerPath[] {
         const far = outermost(ks, g.chGnd, gx)
         add(label, g.gnd, gl, amps, gw(gFrom, g.chGnd[far].map(rect), amps))
         for (const k of ks) if (k !== far) {
-          const w = gw(gFrom, g.chGnd[k].map(rect), st.channels[k].amps)
-          if (w < stageNeed(board, gl, st.channels[k].amps) - 0.05) add(`Masse → ${st.channels[k].q}`, g.gnd, gl, st.channels[k].amps, w)
+          // hier zählt nur, ob es reicht: bis zur nötigen Breite messen (sonst Minuten bei acht Ausgängen)
+          const need = stageNeed(board, gl, st.channels[k].amps), w = gw(gFrom, g.chGnd[k].map(rect), st.channels[k].amps, need)
+          if (w < need - 0.05) add(`Masse → ${st.channels[k].q}`, g.gnd, gl, st.channels[k].amps, w)
         }
       }
     }

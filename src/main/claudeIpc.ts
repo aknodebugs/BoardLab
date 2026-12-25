@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { findClaude } from '../assistant/claude'
 import { isFile } from '../net/programs'
 import { homeDir, readJson, replaceFile } from '../net/heim'
-import { BRIDGE, bridgeEntry, chooseEntry, claudeStatus, connectClaude, type ConnectResult, disconnectClaude, installBridge, serverEntry, testClaude, type ClientId, type Places } from './claudeConnect'
+import { BRIDGE, bridgeEntry, chooseEntry, claudeStatus, connectClaude, type ConnectResult, disconnectClaude, refreshBridge, serverEntry, testClaude, type ClientId, type Places } from './claudeConnect'
 
 export function setupClaude(getWin: () => BrowserWindow | null, readSettings: () => Record<string, unknown>) {
   const places = (): Places => {
@@ -32,8 +32,8 @@ export function setupClaude(getWin: () => BrowserWindow | null, readSettings: ()
     const r = await connectClaude(id, p, c.entry, seen, dirs)
     return c.note ? { ...r, notes: [c.note, ...r.notes] } : r
   }
-  // Wer ihn schon benutzt, bekommt mit dem Update auch die neue Fassung
-  if (app.isPackaged && isFile(join(bridgeDir(), BRIDGE)) && isFile(bundled())) void installBridge(bundled(), bridgeDir()).catch(e => console.error('Vermittler:', e))
+  // Wer ihn schon benutzt, bekommt mit dem Update auch die neue Fassung; ein fehlender kommt wieder hin
+  if (app.isPackaged && isFile(bundled())) void refreshBridge(bundled(), bridgeDir(), places()).catch(e => console.error('Vermittler:', e))
   /** .mcpb-Datei: installiert neben dem Server, in der Entwicklung die zuletzt gebaute */
   const bundle = () => app.isPackaged ? join(process.resourcesPath, 'mcp', 'BoardLab-Claude.mcpb') : join(app.getAppPath(), 'dist', `BoardLab-Claude-${app.getVersion()}.mcpb`)
   const idOf = (v: unknown): ClientId => { if (v !== 'desktop' && v !== 'code') throw new Error('Unbekanntes Programm'); return v }
@@ -51,7 +51,7 @@ export function setupClaude(getWin: () => BrowserWindow | null, readSettings: ()
   ipcMain.handle('claude:disconnect', async (_e, id: unknown, seen: unknown) => remember(await disconnectClaude(idOf(id), places(), String(seen ?? ''))))
   /** Ordner freigeben (remove leer: Auswahlfenster) oder eine Freigabe zurücknehmen; null = im Auswahlfenster abgebrochen */
   ipcMain.handle('claude:folder', async (_e, id: unknown, seen: unknown, remove: unknown): Promise<ConnectResult | null> => {
-    const which = idOf(id), p = places(), had = (await claudeStatus(p, entry()))[which].dirs, win = getWin()
+    const which = idOf(id), p = places(), had = (await claudeStatus(p, entry(), undefined, direct()))[which].dirs, win = getWin()
     if (typeof remove === 'string' && remove) return remember(await connect(which, String(seen ?? ''), had.filter(d => d !== remove)))
     const o: Electron.OpenDialogOptions = { title: 'Ordner freigeben, in den Claude speichern darf', properties: ['openDirectory', 'createDirectory'] }
     const r = win ? await dialog.showOpenDialog(win, o) : await dialog.showOpenDialog(o)

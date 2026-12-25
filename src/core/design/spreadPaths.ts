@@ -101,7 +101,7 @@ export function mergeFlows(base: ViaFlowInput | undefined, own: ViaFlowInput | u
   return { nets: new Set([...base.nets, ...own.nets]), amps: new Map([...base.amps, ...own.amps]), tracks: new Map([...(base.tracks ?? []), ...(own.tracks ?? [])]), pending: new Set([...(base.pending ?? [])].filter(n => !own.nets.has(n))) }
 }
 /** Strompfade nachmessen: als Reihe an der Kante (powerStage.ts) oder an der gerechneten Verteilung */
-export const stagePaths = (board: Board, st: PowerStage): PowerPath[] => inLine(board, st) ? powerPaths(board, st) : spreadPaths(board, st).paths
+export const stagePaths = (board: Board, st: PowerStage, ground = true): PowerPath[] => inLine(board, st) ? powerPaths(board, st, ground) : spreadPaths(board, st).paths
 
 /** Leiterbahn als Vieleck mit runden Enden (Achteck) */
 const strip = (t: Board['tracks'][number]) => { const a = Math.atan2(t.b.y - t.a.y, t.b.x - t.a.x), r = t.w / 2, end = (p: { x: number; y: number }, a0: number) => [0, 1, 2, 3, 4].map(k => ({ x: p.x + r * Math.cos(a0 + k * Math.PI / 4), y: p.y + r * Math.sin(a0 + k * Math.PI / 4) })); return [...end(t.b, a - Math.PI / 2), ...end(t.a, a + Math.PI / 2)] }

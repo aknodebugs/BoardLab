@@ -19,16 +19,19 @@ mkdirSync(work, { recursive: true }); process.env.BOARDLAB_HOME = home
 
 type Answer = { result?: { isError?: boolean; content: { type: string; text?: string }[] }; error?: unknown }
 class Server {
-  private buf = ''; private n = 0; private open = new Map<number, (m: Answer) => void>(); seen = new Set<number>(); err = ''
+  private buf = ''; private n = 0; private open = new Map<number, (m: Answer) => void>(); private clocks = new Map<number, NodeJS.Timeout>(); seen = new Set<number>(); err = ''
   readonly p: ChildProcess; readonly gone: Promise<unknown>
   constructor(id = '', file = 'aus') {
     this.p = spawn(process.execPath, ['--import', 'tsx', resolve('src/mcp/server.ts'), work], { windowsHide: true, env: { ...process.env, BOARDLAB_SITZUNG: id, BOARDLAB_LIVE_FILE: file, BOARDLAB_LIB: resolve('resources/grundbibliothek') } })
-    this.gone = new Promise(r => this.p.on('exit', r)); this.p.stdin!.on('error', () => undefined)
+    this.gone = new Promise(r => this.p.on('exit', r)); void this.gone.then(() => { for (const id of [...this.clocks.keys()]) this.forget(id) }); this.p.stdin!.on('error', () => undefined)
     this.p.stderr!.on('data', d => { this.err += d })
-    this.p.stdout!.setEncoding('utf8').on('data', (d: string) => { this.buf += d; for (let i; (i = this.buf.indexOf('\n')) >= 0;) { const m = JSON.parse(this.buf.slice(0, i)); this.buf = this.buf.slice(i + 1); if (m.method) continue; this.seen.add(m.id); this.open.get(m.id)?.(m) } })
+    this.p.stdout!.setEncoding('utf8').on('data', (d: string) => { this.buf += d; for (let i; (i = this.buf.indexOf('\n')) >= 0;) { const m = JSON.parse(this.buf.slice(0, i)); this.buf = this.buf.slice(i + 1); if (m.method) continue; this.seen.add(m.id); this.forget(m.id); this.open.get(m.id)?.(m) } })
   }
   send(o: object) { this.p.stdin!.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\n') }
-  ask(method: string, params: object) { const id = ++this.n, r = new Promise<Answer>((res, rej) => { this.open.set(id, res); setTimeout(() => rej(new Error(method + ' ohne Antwort ' + this.err.slice(-300))), 100_000).unref() }); this.send({ id, method, params }); return Object.assign(r, { id }) }
+  /** Auf Abgebrochenes und auf einen beendeten Server wartet niemand mehr – die Uhr liefe sonst weiter und ließe einen langsamen Lauf scheitern */
+  private forget(id: number) { clearTimeout(this.clocks.get(id)); this.clocks.delete(id) }
+  cancel(id: number) { this.forget(id); this.send({ method: 'notifications/cancelled', params: { requestId: id } }) }
+  ask(method: string, params: object) { const id = ++this.n, r = new Promise<Answer>((res, rej) => { this.open.set(id, res); this.clocks.set(id, setTimeout(() => rej(new Error(method + ' ohne Antwort ' + this.err.slice(-300))), 180_000).unref()) }); this.send({ id, method, params }); return Object.assign(r, { id }) }
   async hello() { await this.ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-ai', version: '1' } }); this.send({ method: 'notifications/initialized' }); return this }
   tool(name: string, args: object = {}) {
     const a = this.ask('tools/call', { name, arguments: args })
@@ -120,11 +123,11 @@ try {
 
   console.log('Abbruch')
   await s.tool('auto_place', {}); const placed = await s.tool('project_summary')
-  let job = s.tool('route_all', {}); await wait(900); s.send({ method: 'notifications/cancelled', params: { requestId: job.id } })
+  let job = s.tool('route_all', {}); await wait(900); s.cancel(job.id)
   let t = Date.now(); r = await s.tool('project_summary'); let ms = Date.now() - t
   ok(counts(r) === counts(placed) && ms < 1500, `Verlegen abgebrochen: nächste Antwort nach ${ms} ms, Platine unverändert (${counts(r)})`)
-  job = s.tool('build_design', { text: '4 Lastausgänge mit je 2 A, 24 V, ESP32-S3, CAN und RS-485', approval: 'decide' }); const behind = s.tool('list_nets'), skip = s.tool('set_board_size', { width: 10, height: 10 }); s.send({ method: 'notifications/cancelled', params: { requestId: skip.id } })
-  await wait(500); s.send({ method: 'notifications/cancelled', params: { requestId: job.id } })
+  job = s.tool('build_design', { text: '4 Lastausgänge mit je 2 A, 24 V, ESP32-S3, CAN und RS-485', approval: 'decide' }); const behind = s.tool('list_nets'), skip = s.tool('set_board_size', { width: 10, height: 10 }); s.cancel(skip.id)
+  await wait(500); s.cancel(job.id)
   t = Date.now(); const nets = await behind; ms = Date.now() - t; r = await s.tool('project_summary')
   ok(nets.json.length > 5 && counts(r) === counts(placed) && r.json.board.width === placed.json.board.width && ms < 2500, `Bauen abgebrochen: der Aufruf dahinter kommt nach ${ms} ms, der andere abgebrochene lief nie`)
   await wait(300); ok(!s.seen.has(job.id) && !s.seen.has(skip.id), 'auf abgebrochene Aufrufe kommt keine Antwort')

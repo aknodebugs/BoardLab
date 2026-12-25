@@ -1,10 +1,10 @@
 // „Mit Claude verbinden": Einträge in erfundenen Profilordnern setzen, ersetzen, entfernen – nie im echten Profil.
 //   npx tsx tests/claudeConnect.ts
 import './fixtures/heim'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { BRIDGE, bridgeEntry, chooseEntry, claudeStatus, connectClaude, desktopFiles, disconnectClaude, editConfig, entryText, jsonBreak, judgeEntry, mergeEntry, parseConfig, serverEntry, testClaude, testServer, PROCESS_MARK, type Places, type ServerEntry } from '../src/main/claudeConnect'
+import { BRIDGE, bridgeEntry, chooseEntry, claudeStatus, connectClaude, desktopFiles, disconnectClaude, editConfig, entryText, installBridge, jsonBreak, judgeEntry, mergeEntry, parseConfig, refreshBridge, serverEntry, testClaude, testServer, PROCESS_MARK, type Places, type ServerEntry } from '../src/main/claudeConnect'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -68,6 +68,23 @@ try {
     const js = put(join(p.home, 'server.mjs'), `let b='';process.stdin.on('data',d=>{b+=d;for(let i;(i=b.indexOf('\\n'))>=0;){const m=JSON.parse(b.slice(0,i));b=b.slice(i+1);if(m.id)console.log(JSON.stringify({jsonrpc:'2.0',id:m.id,result:m.id===1?{}:{tools:[1]}}))}})`)
     const direct: ServerEntry = { command: process.execPath, args: [js] }, c = await chooseEntry(direct, put(join(p.home, 'mitgeliefert.exe'), 'kein Programm'), home, p.env, p.home)
     ok(c.entry === direct && /muss Claude neu gestartet werden/.test(c.note ?? ''), 'gesperrt oder defekt: ' + c.note)
+  }
+
+  console.log('Vermittler erneuern und reparieren')
+  {
+    const p = profile(), dir = join(p.home, '.boardlab'), to = join(dir, BRIDGE), neu = put(join(root, 'neu.exe'), 'NEU'), via = bridgeEntry(want, to), exes = () => readdirSync(dir).filter(n => /\.exe$/.test(n)).join()
+    put(join(p.local, 'AnthropicClaude', 'x'), ''); put(want.command, 'x'); put(want.args[0], 'x'); put(join(p.roaming, 'Claude', CFG), JSON.stringify({ mcpServers: { boardlab: via } })); put(to, 'ALT')
+    // Schreiben unmöglich: Unter jedem Namen, den der Tausch benutzen könnte, liegt ein Ordner
+    const now = Date.now; Date.now = () => 1e12; const tag = (1e12).toString(36); mkdirSync(join(dir, `boardlab-bruecke.neu-${tag}.exe`, 'x'), { recursive: true })
+    let why = ''; try { await installBridge(neu, dir) } catch (e) { why = (e as Error).message } finally { Date.now = now }
+    ok(!!why && readFileSync(to, 'utf8') === 'ALT' && !readdirSync(dir).some(n => /\.alt-/.test(n)), 'Schreiben scheitert: der alte bleibt an seinem Platz')
+    rmSync(join(dir, `boardlab-bruecke.neu-${tag}.exe`), { recursive: true })
+    utimesSync(put(join(dir, 'boardlab-bruecke.neu-rest.exe'), 'halb'), 1e9, 1e9); await installBridge(neu, dir); ok(readFileSync(to, 'utf8') === 'NEU' && !/neu-/.test(exes()), 'gelungen: neue Fassung da, Reste weg')
+    ok((await claudeStatus(p, via, undefined, want)).desktop.state === 'ok', 'Stand: verbunden')
+    rmSync(to); const s = await claudeStatus(p, via, undefined, want); ok(s.desktop.state === 'broken' && !s.launchProblem, 'Vermittler fehlt: Der Stand sagt es, statt „verbunden" zu melden')
+    ok(await refreshBridge(neu, dir, p) === 'da' && (await claudeStatus(p, via, undefined, want)).desktop.state === 'ok', 'beim Programmstart kommt er wieder hin')
+    const q = profile(); put(join(q.local, 'AnthropicClaude', 'x'), ''); put(join(q.roaming, 'Claude', CFG), JSON.stringify({ mcpServers: { boardlab: want } }))
+    ok(await refreshBridge(neu, join(q.home, '.boardlab'), q) === 'nicht benutzt' && !existsSync(join(q.home, '.boardlab')), 'wer ihn nicht benutzt, bekommt ihn nicht ungefragt')
   }
 
   console.log('Einträge beurteilen')
