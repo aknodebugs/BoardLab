@@ -9,9 +9,9 @@ import { ipc2221Width } from '../../checks'
 import { netCurrents } from '../../current/ampacity'
 import { isRectBoard, setBoardRect } from '../../schematic/toBoard'
 import { antennaArea, boxInOutline, isConnector, mouthOf, picoAntennaArea, placeGroups, r3, seedOf, type PlaceJoin, type PlaceResult, type Side } from '../place'
-import { buildCells, type Placed } from './cells'
+import { buildCells, type Cell, type Placed } from './cells'
 import { floorplan, type Area, type State, type Unit, type UnitG } from './floor'
-import { partBoxes, partGeo, shiftBox, unite, type Box, type PartG, type Rot } from './geo'
+import { maskOf, partBoxes, partGeo, shiftBox, unite, type Box, type PartG, type Rot } from './geo'
 import { analyse, type Roles } from './roles'
 
 export interface LayoutOptions {
@@ -46,7 +46,10 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   const fit = o.fit ?? true, gap = Math.max(0.2, o.gap ?? 0.8), margin = o.margin ?? 1
   const cache = new Map<number, PartG[]>(), geo = (fi: number) => { let g = cache.get(fi); if (!g) cache.set(fi, g = partGeo(board, fi)); return g }
   const at = (ref: string) => board.footprints.findIndex(f => f.ref === ref)
-  const items: Item[] = [], skip = new Set<number>()
+  const bb = board.bbox, W0 = bb.maxX - bb.minX, H0 = bb.maxY - bb.minY
+  let inRow = 0
+  let items: Item[] = [], units: Unit[] = []
+  const skip = new Set<number>()
 
   // ── Leistungsteil und andere vorab festgelegte Einheiten ──
   const groups = placeGroups(board)
@@ -57,25 +60,30 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   const netW = board.nets.map((n, i) => i === 0 || roles.gnd[i] ? 0 : (roles.rail[i] ? 0.6 : /USB_?D|D[+-]$|CAN[HL_]|RS485_[AB]/i.test(n) ? 1.6 : 1) + Math.min(4, 0.8 * (cur.get(i)?.current ?? 0)))
   const fixed = new Set((o.fixed ?? []).map(at).filter(i => i >= 0))
   for (const fi of fixed) { const p = roles.parts.get(fi); if (p) { p.owner = undefined; delete p.pin } }
-  const onNets = new Map<number, Set<Item>>()
-
   const makeUnit = (id: string, parts: Placed[], extra: Partial<Unit>, reserve: Box[] = [], front?: Side): Unit => {
     const g = [0, 1, 2, 3].map((k): UnitG => {
-      const ps = parts.map(p => turn(p, k)), rects: Box[] = [], wings: Box[] = [], bodies: Box[] = [], pads: UnitG['pads'] = []
+      const ps = parts.map(p => turn(p, k)), rects: Box[] = [], mask: number[] = [], wings: Box[] = [], bodies: Box[] = [], pads: UnitG['pads'] = []
       for (const p of ps) {
         const q = geo(p.fi)[p.d], f = board.footprints[p.fi], info = roles.parts.get(p.fi)
-        rects.push(...q.rects.map(r => shiftBox(r, p.x, p.y))); wings.push(...q.wings.map(r => shiftBox(r, p.x, p.y)))
+        rects.push(...q.rects.map(r => shiftBox(r, p.x, p.y))); mask.push(...q.rects.map(() => q.mask)); wings.push(...q.wings.map(r => shiftBox(r, p.x, p.y)))
         if (info?.kind === 'rf' || (f.pads.length >= 8 && info?.kind !== 'conn') || (info?.kind === 'conn' && f.pads.some(z => z.type === 'thru'))) bodies.push(shiftBox(q.body, p.x, p.y))
         for (const z of q.pads) if (netW[z.net] > 0 && !pads.some(e => e.net === z.net && Math.hypot(e.x - z.x - p.x, e.y - z.y - p.y) < 1.2)) pads.push({ net: z.net, x: p.x + z.x, y: p.y + z.y })
       }
-      for (const r of reserve) { const b = boxTurn(r, k); rects.push(b); bodies.push(b) }
-      return { rects, wings, u: unite(rects), pads, bodies }
+      for (const r of reserve) { const b = boxTurn(r, k); rects.push(b); mask.push(3); bodies.push(b) }
+      // seitlich Platz für den Masse-Rückweg neben den Klemmen
+      if (reserve.length) { const h = unite(ps.map(p => shiftBox(geo(p.fi)[p.d].u, p.x, p.y))), side = extra.edge && (k % 2 === 0) === /top|bottom/.test(front ?? extra.edge.front); rects.push(side ? [h[0] - 2, h[1], h[2] + 2, h[3]] : [h[0], h[1] - 2, h[2], h[3] + 2]); mask.push(3) }
+      return { rects, mask, wings, u: unite(rects), pads, bodies }
     })
     return { id, g, exits: 0, ...extra, ...(front && extra.edge ? { edge: { ...extra.edge, front } } : {}) }
   }
+  const baseCells = buildCells(board, roles, geo), rowed = inRows(baseCells).length < baseCells.length
   const hasRf = [...roles.parts.values()].some(p => p.kind === 'rf')
   const connSides: Side[] = hasRf ? ['left', 'right', 'bottom'] : ['left', 'right', 'bottom', 'top']
 
+  /** Einheiten bilden; rows: gleiche Kanäle (Klemme oder Baustein samt Kleinteilen) in einer Reihe */
+  const prepare = (rows: boolean) => {
+  items = []
+  const onNets = new Map<number, Set<Item>>()
   for (const { join, fis } of rigid) {
     const o0 = board.footprints[fis[0]].at
     const parts = fis.map((fi): Placed => { const f = board.footprints[fi]; return { fi, d: ((Math.round(f.rot / 90) % 4 + 4) % 4) as Rot, x: f.at.x - o0.x, y: f.at.y - o0.y } })
@@ -86,7 +94,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   }
 
   // ── Einheiten aus den Mikro-Anordnungen ──
-  const cells = buildCells(board, roles, geo), rowCells: typeof cells = []
+  const cells = rows ? inRows(baseCells) : baseCells, rowCells: typeof cells = []
   const pinName = (fi: number, re: RegExp) => board.footprints[fi].pads.some(p => re.test(p.pin ?? ''))
   for (const c of cells) {
     const p = roles.parts.get(c.root)!, f = board.footprints[c.root], id = p.group
@@ -133,18 +141,26 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   // ── Befestigungslöcher ──
   const holes = [...roles.parts.values()].filter(p => p.kind === 'hole').map(p => p.fi)
   for (const fi of holes) { const f = board.footprints[fi]; items.push({ unit: makeUnit(f.ref, [{ fi, d: 0, x: 0, y: 0 }], { fixed: { x: f.at.x, y: f.at.y, k: 0 }, hole: true }), parts: [{ fi, d: 0, x: 0, y: 0 }], refs: [f.ref], hole: true }) }
-  if (!items.length) return []
   for (const it of items) for (const n of new Set(it.unit.g[0].pads.map(p => p.net))) (onNets.get(n) ?? onNets.set(n, new Set()).get(n)!).add(it)
   // Breite der Gasse: Zahl der abgehenden Netze, Netze mit viel Strom zählen nach ihrer Bahnbreite
   const cu = board.copperThickness[board.copperLayers[0]] ?? 0.035
   for (const it of items) it.unit.exits = [...new Set(it.unit.g[0].pads.map(p => p.net))].filter(n => onNets.get(n)!.size > 1).reduce((s, n) => { const a = cur.get(n)?.current ?? 0; return s + (a > 0 ? Math.max(1, Math.min(6, 2.5 * ipc2221Width(a, cu))) : 1) }, 0)
 
+  units = items.map(i => i.unit)
+  }
+
   // ── Größe und Varianten ──
-  const units = items.map(i => i.unit), bb = board.bbox, W0 = bb.maxX - bb.minX, H0 = bb.maxY - bb.minY
-  const need = units.reduce((s, u) => s + u.g[0].rects.reduce((a, r) => a + (r[2] - r[0] + gap) * (r[3] - r[1] + gap), 0), 0)
+  prepare(false)
+  if (!items.length) return []
+  // Platzbedarf der stärker belegten Seite
+  const areaOn = (bit: number) => units.reduce((s, u) => s + u.g[0].rects.reduce((a, r, i) => a + (u.g[0].mask[i] & bit ? (r[2] - r[0] + gap) * (r[3] - r[1] + gap) : 0), 0), 0)
+  const need = Math.max(areaOn(1), areaOn(2))
   const plain = isRectBoard(board)
   const holeAt = (w: number, h: number) => {
     const hs = items.filter(i => i.hole)
+    // vier Löcher in vier Ecken der alten Platine behalten ihre Ecke
+    const q = (i: Item) => { const p = board.footprints[i.parts[0].fi].at; return (p.y > (bb.minY + bb.maxY) / 2 ? 2 : 0) + (p.x > (bb.minX + bb.maxX) / 2 ? 1 : 0) }
+    if (hs.length === 4 && new Set(hs.map(q)).size === 4) hs.sort((a, b) => q(a) - q(b))
     hs.forEach((it, k) => {
       const u = it.unit.g[0].u, a = Math.max(u[2], -u[0]) + 0.5, b = Math.max(u[3], -u[1]) + 0.5, two = hs.length === 2 ? [0, 3] : [0, 1, 2, 3]
       const c = two[k % two.length], n = Math.floor(k / 4), dx = n * (w - 2 * a) / (Math.ceil(hs.length / 4) || 1)
@@ -154,12 +170,15 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   const steps = Math.round(4000 + 550 * units.length)
   let known = 0   // Flächenfaktor, mit dem die letzte Variante aufging
   const seed0 = seedOf(o.seed) % 100000
-  const run = (area: Area, seed: number, st: number, start?: State[], loose = 0) => floorplan(units, area, { gap, margin, loose, steps: st, seed, netW, stop, start })
+  const run = (area: Area, seed: number, st: number, start?: State[], loose = 0, g = gap, m = margin) => floorplan(units, area, { gap: g, margin: m, loose, steps: st, seed, netW, stop, start })
   const out: LayoutResult[] = [], n = Math.max(1, o.variants ?? 1)
   const aspects = o.aspect ? [o.aspect] : hasRf ? [1.35, 1.1, 1.6, 0.85] : [1.4, 1.15, 1.7, 1]
   const late = () => stop() || (o.budgetMs !== undefined && Date.now() - t0 > o.budgetMs)
   for (let v = 0; v < n; v++) {
     if (v && late()) break
+    // gibt es gleiche Kanäle, stehen sie in jeder zweiten Variante in einer Reihe
+    const rows = rowed && v % 2 === 0
+    if (rowed) prepare(rows)
     o.onProgress?.(`Anordnung: Variante ${v + 1} von ${n}`)
     const seed = seed0 + v * 101 + 1
     if (!fit) {
@@ -167,7 +186,9 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
       const room = Math.abs(polyArea(board.outline[0] ?? [])) / need, loose = Math.max(0, Math.min(1.2, (room - 1.9) / 2))
       let r = run(area, seed, steps * 6, undefined, loose)
       if (r.bad > 0 && loose) { const q = run(area, seed, steps * 6); if (q.bad < r.bad) r = q }
-      for (let k = 1; k < 3 && r.bad > 0 && !stop(); k++) { const q = run(area, seed + 13 * k, steps * 6); if (q.bad < r.bad) r = q }
+      // passt es nicht: enger zusammen und näher an die Kante (0,2 mm Hofabstand reicht zum Bestücken, Richtwert)
+      const tight: [number, number][] = [[gap, margin], [Math.min(gap, 0.4), Math.min(margin, 0.5)], [0.15, Math.min(margin, 0.3)]]
+      for (let k = 1; k < 4 && r.bad > 0 && !(k > 1 && late()); k++) { const q = run(area, seed + 13 * k, steps * 6, undefined, 0, ...tight[k - 1]); if (q.bad < r.bad) r = q }
       out.push(finish(r.st, W0, H0, r, W0 / H0, seed))
       continue
     }
@@ -202,8 +223,31 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   /** Bauteil in seiner wirklichen, schrägen Lage (nur für feststehende Teile) – für alle vier Drehungen gleich */
   function exactGeo(f: Footprint): PartG[] {
     const g = partBoxes(f), rel = (b: Box) => shiftBox(b, -f.at.x, -f.at.y), rects = [rel(footprintBox(f))]
-    const one: PartG = { rects, wings: g.wings.map(rel), body: rects[0], u: rects[0], pads: f.pads.filter(p => p.net > 0 && p.type !== 'np_thru').map(p => ({ net: p.net, x: p.at.x - f.at.x, y: p.at.y - f.at.y, hw: p.size.x / 2, hh: p.size.y / 2, num: p.num, pin: p.pin ?? '' })) }
+    const one: PartG = { mask: maskOf(f), rects, wings: g.wings.map(rel), body: rects[0], u: rects[0], pads: f.pads.filter(p => p.net > 0 && p.type !== 'np_thru').map(p => ({ net: p.net, x: p.at.x - f.at.x, y: p.at.y - f.at.y, hw: p.size.x / 2, hh: p.size.y / 2, num: p.num, pin: p.pin ?? '' })) }
     return [one, one, one, one]
+  }
+
+  /** Gleiche Einheiten (gleiches Ankerteil, gleiche Kleinteile) nebeneinander als eine Einheit, in der Reihenfolge der Bezeichner */
+  function inRows(list: Cell[]): Cell[] {
+    inRow = 0
+    const sig = (c: Cell) => { const k = roles.parts.get(c.root)!.kind; return c.parts.length < 2 || (k !== 'conn' && k !== 'ic') || c.parts.some(p => fixed.has(p.fi)) || c.root === roles.mcu ? '' : [board.footprints[c.root].side, ...c.parts.map(p => board.footprints[p.fi].lib + '/' + board.footprints[p.fi].value)].join('|') }
+    const by = new Map<string, Cell[]>(), out: Cell[] = []
+    for (const c of list) { const s = sig(c); if (s) (by.get(s) ?? by.set(s, []).get(s)!).push(c); else out.push(c) }
+    for (const l of by.values()) {
+      const u = (c: Cell) => unite(c.parts.flatMap(p => geo(p.fi)[p.d].rects.map(r => shiftBox(r, p.x, p.y))))
+      const w = l.reduce((s, c) => { const b = u(c); return s + b[2] - b[0] + 1 }, 0)
+      if (l.length < 2 || w > (fit ? 110 : 0.94 * Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY))) { out.push(...l); continue }
+      const num = (c: Cell) => Number(/\d+/.exec(board.footprints[c.root].ref)?.[0] ?? 0)
+      let x = 0
+      const parts: Placed[] = []
+      for (const c of [...l].sort((a, b) => num(a) - num(b))) {
+        // jeder Kanal genau wie der erste, wenn die Teile sich entsprechen (gleiche Lage, gleiche Drehung)
+        const b = u(c); parts.push(...c.parts.map(p => ({ ...p, x: r3(p.x + x - b[0]) }))); x += b[2] - b[0] + 1
+      }
+      inRow += l.length
+      out.push({ root: parts[0].fi, parts })
+    }
+    return out
   }
 
   function finish(st: State[], w: number, h: number, r: { cost: number; wire: number; cross: number; bad: number }, aspect: number, seed: number): LayoutResult {
@@ -240,11 +284,13 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
       const cut: Cutout[] = [...(b.pourCutouts ?? []).filter(c => !(c.keepout && c.layer === '*' && !c.sketch && [...oldKeep, ...keep].some(k => same(k, c.poly)))), ...keep.map(poly => ({ layer: '*', poly, keepout: true }))]
       b = { ...b, pourCutouts: cut.length ? cut : undefined }
     }
+    // was feststeht (Löcher, vom Nutzer gesetzt), wird nicht bemängelt
+    const still = new Set(items.filter(i => i.unit.fixed).flatMap(i => i.parts.map(p => p.fi)))
     const outside: string[] = [], boxes = new Map<number, Box[]>()
-    for (const i of placed) { const f = b.footprints[i], bx = partBoxes(f).rects; boxes.set(i, bx); if (!bx.every(x => boxInOutline(x, b.outline))) outside.push(f.ref) }
+    for (const i of placed) { const f = b.footprints[i], bx = partBoxes(f).rects; boxes.set(i, bx); if (!still.has(i) && !bx.every(x => boxInOutline(x, b.outline))) outside.push(f.ref) }
     const touch = (x: Box, y: Box) => x[0] < y[2] && x[2] > y[0] && x[1] < y[3] && x[3] > y[1]
     b.footprints.forEach((f, i) => { if (!placed.has(i) && f.ref && (!boxInOutline(footprintBox(f), b.outline) || ((isFiducial(f) || isTestPoint(f)) && [...boxes.values()].some(l => l.some(x => touch(footprintBox(f), x)))))) outside.push(f.ref) })
-    return { board: b, w, h, groups: groupsOut, outside: [...new Set(outside)], cost: r.cost + 0.08 * w * h, wire: r.wire, crossings: r.cross, clean: r.bad === 0 && !outside.length, aspect, seed }
+    return { board: b, w, h, groups: groupsOut, outside: [...new Set(outside)], cost: r.cost + 0.08 * w * h - (inRow ? 25 * inRow : 0), wire: r.wire, crossings: r.cross, clean: r.bad === 0 && !outside.length, aspect, seed }
   }
 }
 

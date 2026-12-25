@@ -4,12 +4,12 @@
 import type { Board, Footprint, Vec2 } from '../../model'
 import { bodyBox, footprintBox, rotateFootprint } from '../../edit/edit'
 import { padOutline } from '../../geom'
-import { isAntenna, isConnector, mouthOf, type Side } from '../place'
+import { fabBox, isAntenna, isConnector, mouthOf, type Side } from '../place'
 
 export type Box = [number, number, number, number]
 export type Rot = 0 | 1 | 2 | 3
 export interface PadG { net: number; x: number; y: number; hw: number; hh: number; num: string; pin: string }
-export interface PartG { rects: Box[]; /** Sperrflächen neben der Antenne */ wings: Box[]; body: Box; u: Box; pads: PadG[]; mouth?: Side }
+export interface PartG { /** Bestückungsseiten, die das Teil belegt: 1 oben, 2 unten, 3 beide (Durchsteckpads) */ mask: number; rects: Box[]; /** Sperrflächen neben der Antenne */ wings: Box[]; body: Box; u: Box; pads: PadG[]; mouth?: Side }
 
 export const unite = (bs: Box[]): Box => [Math.min(...bs.map(b => b[0])), Math.min(...bs.map(b => b[1])), Math.max(...bs.map(b => b[2])), Math.max(...bs.map(b => b[3]))]
 export const shiftBox = (b: Box, x: number, y: number): Box => [b[0] + x, b[1] + y, b[2] + x, b[3] + y]
@@ -46,7 +46,8 @@ export function courtRects(f: Footprint): Box[] {
 /** Platzbedarf in der Lage, in der das Bauteil steht: Hof, Flügel, an der Steckseite nur bis zum Körper (der Rest liegt vor der Kante). */
 export function partBoxes(f: Footprint): { rects: Box[]; wings: Box[]; mouth?: Side } {
   const ant = isAntenna(f), mouth = ant || isConnector(f) ? mouthOf(f) : undefined
-  const body = bodyBox(f)
+  // ohne Körperzeichnung (fremde Bibliotheken) gilt der ganze Umriss
+  const body = fabBox(f) ? bodyBox(f) : footprintBox(f)
   let rects = courtRects(f), wings: Box[] = []
   if (mouth) rects = rects.map(r => {
     const q = r.slice() as Box
@@ -76,6 +77,7 @@ export function partBoxes(f: Footprint): { rects: Box[]; wings: Box[]; mouth?: S
   return { rects: rects.length ? rects : [footprintBox(f)], wings, mouth }
 }
 
+export const maskOf = (f: Footprint) => f.pads.some(p => p.type === 'thru' || p.type === 'np_thru') ? 3 : f.side === 'bottom' ? 2 : 1
 /** Ein Bauteil in den vier Drehungen (absolut 0/90/180/270°), Koordinaten relativ zu f.at. */
 export function partGeo(board: Board, fi: number): PartG[] {
   const f0 = board.footprints[fi], one: Board = { ...board, footprints: [f0], models3d: undefined, pourCutouts: undefined }
@@ -87,6 +89,6 @@ export function partGeo(board: Board, fi: number): PartG[] {
       return { net: p.net, x: p.at.x - f.at.x, y: p.at.y - f.at.y, hw: (Math.max(...xs) - Math.min(...xs)) / 2, hh: (Math.max(...ys) - Math.min(...ys)) / 2, num: p.num, pin: p.pin ?? '' }
     })
     const rects = g.rects.map(rel)
-    return { rects, wings: g.wings.map(rel), body: rel(bodyBox(f)), u: unite(rects), pads, mouth: g.mouth }
+    return { mask: maskOf(f), rects, wings: g.wings.map(rel), body: rel(fabBox(f) ? bodyBox(f) : footprintBox(f)), u: unite(rects), pads, mouth: g.mouth }
   })
 }

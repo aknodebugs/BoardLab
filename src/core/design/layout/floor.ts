@@ -10,7 +10,7 @@ import type { Box, Rot } from './geo'
 
 /** Eine Einheit in vier Drehungen (Koordinaten relativ zu ihrem Ursprung) */
 export interface UnitG {
-  rects: Box[]; wings: Box[]; u: Box
+  rects: Box[]; /** Bestückungsseite je Rechteck (1 oben, 2 unten, 3 beide) */ mask: number[]; wings: Box[]; u: Box
   pads: { net: number; x: number; y: number }[]
   /** Körper, unter denen keine fremden Leitungen laufen sollen */
   bodies: Box[]
@@ -120,27 +120,30 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
   let W_BAD = 160
   const loose = o.loose ?? 0, gap = o.gap * (1 + loose)
   const halo = units.map(u => u.fixed ? 0 : Math.min(2.2, 0.35 + 0.16 * u.exits) * (1 + 1.5 * loose))
+  // Kleine Helfer stehen außerhalb: Sie laufen millionenfach, eine Funktion je Aufruf zu bilden kostet mehr als die Rechnung
+  const wing = (ws: Box[], rs: Box[], x: number, y: number): number => { let s = 0; for (const p of ws) for (const q of rs) { const w = Math.min(p[2], q[2] + x) - Math.max(p[0], q[0] + x), v = Math.min(p[3], q[3] + y) - Math.max(p[1], q[1] + y); if (w > 1e-3 && v > 1e-3) s += W_BAD * (0.5 + Math.min(w, v)) } return s }
   const pairBad = (i: number, j: number): number => {
     const a = units[i].g[st[i].k], b = units[j].g[st[j].k], dx = st[j].x - st[i].x, dy = st[j].y - st[i].y
     const h = Math.min(3 + 3 * loose, (halo[i] + halo[j]) * 0.8), g = gap, R = Math.max(g, h)
     if (!a.wings.length && !b.wings.length && (a.u[0] > b.u[2] + dx + R || a.u[2] < b.u[0] + dx - R || a.u[1] > b.u[3] + dy + R || a.u[3] < b.u[1] + dy - R)) return 0
     let s = 0
-    for (const p of a.rects) for (const q of b.rects) {
+    for (let ia = 0; ia < a.rects.length; ia++) for (let ib = 0; ib < b.rects.length; ib++) {
+      if (!(a.mask[ia] & b.mask[ib])) continue
+      const p = a.rects[ia], q = b.rects[ib]
       const w = Math.min(p[2], q[2] + dx) - Math.max(p[0], q[0] + dx), v = Math.min(p[3], q[3] + dy) - Math.max(p[1], q[1] + dy)
       if (w + g > 1e-3 && v + g > 1e-3) s += W_BAD * (0.5 + Math.min(w, v) + g)
       // Gasse: weicher Abstand, je länger die Nachbarschaft, desto mehr Platz
       else if (w + h > 0 && v + h > 0) s += 0.35 * (Math.min(w, v) + h) * Math.min(6, 1 + Math.max(0, Math.max(w, v)))
     }
-    const wing = (ws: Box[], rs: Box[], x: number, y: number) => { for (const p of ws) for (const q of rs) { const w = Math.min(p[2], q[2] + x) - Math.max(p[0], q[0] + x), v = Math.min(p[3], q[3] + y) - Math.max(p[1], q[1] + y); if (w > 1e-3 && v > 1e-3) s += W_BAD * (0.5 + Math.min(w, v)) } }
-    if (a.wings.length && !units[j].hole) wing(a.wings, b.rects, dx, dy)
-    if (b.wings.length && !units[i].hole) wing(b.wings, a.rects, -dx, -dy)
+    if (a.wings.length && !units[j].hole) s += wing(a.wings, b.rects, dx, dy)
+    if (b.wings.length && !units[i].hole) s += wing(b.wings, a.rects, -dx, -dy)
     return s
   }
+  const box = (k: number): Box => { const u = units[k].g[st[k].k].u; return [u[0] + st[k].x, u[1] + st[k].y, u[2] + st[k].x, u[3] + st[k].y] }
+  const dist = (a: Box, b: Box) => Math.hypot(Math.max(0, a[0] - b[2], b[0] - a[2]), Math.max(0, a[1] - b[3], b[1] - a[3]))
   const near = (i: number, j: number): number => {
     const A = units[i], B = units[j]
     let s = 0
-    const box = (k: number): Box => { const u = units[k].g[st[k].k].u; return [u[0] + st[k].x, u[1] + st[k].y, u[2] + st[k].x, u[3] + st[k].y] }
-    const dist = (a: Box, b: Box) => Math.hypot(Math.max(0, a[0] - b[2], b[0] - a[2]), Math.max(0, a[1] - b[3], b[1] - a[3]))
     if ((A.noisy && B.quiet) || (A.quiet && B.noisy)) s += 1.5 * Math.max(0, 12 - dist(box(i), box(j)))
     if ((A.noisy && B.radio) || (A.radio && B.noisy)) {
       // Abstand zum Antennenende des Moduls (oben)
@@ -162,12 +165,12 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
     }
     return s
   }
+  const midOf = (k: number, ax: 0 | 1): number => { const u = units[k].g[st[k].k].u; return ax ? st[k].y + (u[1] + u[3]) / 2 : st[k].x + (u[0] + u[2]) / 2 }
   const align = (i: number): number => {
     if (units[i].edge?.sides.length === 1 || units[i].fixed) return 0
-    const c = (k: number): [number, number] => { const u = units[k].g[st[k].k].u; return [st[k].x + (u[0] + u[2]) / 2, st[k].y + (u[1] + u[3]) / 2] }
-    const [x, y] = c(i)
+    const x = midOf(i, 0), y = midOf(i, 1)
     let s = 0
-    for (let j = 0; j < N; j++) if (j !== i) { const [a, b] = c(j); if (Math.abs(a - x) + Math.abs(b - y) < 30 && (Math.abs(a - x) < 0.02 || Math.abs(b - y) < 0.02)) { s = -1.2; break } }
+    for (let j = 0; j < N; j++) if (j !== i) { const a = midOf(j, 0), b = midOf(j, 1); if (Math.abs(a - x) + Math.abs(b - y) < 30 && (Math.abs(a - x) < 0.02 || Math.abs(b - y) < 0.02)) { s = -1.2; break } }
     return s
   }
 
@@ -204,16 +207,18 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
     }
     return out
   }
+  const turnOf = (e: Seg, x: number, y: number) => (e.bx - e.ax) * (y - e.ay) - (e.by - e.ay) * (x - e.ax)
   const cr = (p: Seg, q: Seg): boolean => {
     if (Math.max(p.ax, p.bx) < Math.min(q.ax, q.bx) || Math.max(q.ax, q.bx) < Math.min(p.ax, p.bx) || Math.max(p.ay, p.by) < Math.min(q.ay, q.by) || Math.max(q.ay, q.by) < Math.min(p.ay, p.by)) return false
-    const s = (ax: number, ay: number, bx: number, by: number, x: number, y: number) => (bx - ax) * (y - ay) - (by - ay) * (x - ax)
-    return s(p.ax, p.ay, p.bx, p.by, q.ax, q.ay) * s(p.ax, p.ay, p.bx, p.by, q.bx, q.by) < 0 && s(q.ax, q.ay, q.bx, q.by, p.ax, p.ay) * s(q.ax, q.ay, q.bx, q.by, p.bx, p.by) < 0
+    return turnOf(p, q.ax, q.ay) * turnOf(p, q.bx, q.by) < 0 && turnOf(q, p.ax, p.ay) * turnOf(q, p.bx, p.by) < 0
   }
+  let t0 = 0, t1 = 1
+  const clip = (p: number, q: number) => { if (Math.abs(p) < 1e-12) { if (q < 0) t1 = -1; return } const r = q / p; if (p < 0) { if (r > t0) t0 = r } else if (r < t1) t1 = r }
   /** Länge der Strecke innerhalb eines Rechtecks */
   const inBox = (e: Seg, b0: number, b1: number, b2: number, b3: number): number => {
-    let t0 = 0, t1 = 1
+    if (Math.max(e.ax, e.bx) < b0 || Math.min(e.ax, e.bx) > b2 || Math.max(e.ay, e.by) < b1 || Math.min(e.ay, e.by) > b3) return 0
+    t0 = 0; t1 = 1
     const dx = e.bx - e.ax, dy = e.by - e.ay
-    const clip = (p: number, q: number) => { if (Math.abs(p) < 1e-12) { if (q < 0) t1 = -1; return } const r = q / p; if (p < 0) { if (r > t0) t0 = r } else if (r < t1) t1 = r }
     clip(-dx, e.ax - b0); clip(dx, b2 - e.ax); clip(-dy, e.ay - b1); clip(dy, b3 - e.ay)
     return t1 > t0 ? (t1 - t0) * Math.hypot(dx, dy) : 0
   }

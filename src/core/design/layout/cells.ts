@@ -58,7 +58,7 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
   const floor = shiftBox(G(cell[0]).body, 0, 0)[3], roof = me.kind === 'rf' ? Math.max(-1e9, ...G(cell[0]).wings.map(w => w[3])) : -1e9
   const left = new Set(sats.map(s => s.fi))
   const put = (fi: number, d: Rot, x: number, y: number) => { cell.push({ fi, d, x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 }); left.delete(fi) }
-  const free = (r: Box, g = NEAR) => cell.every(c => { const q = G(c); return !q.rects.some(z => hits(r, shiftBox(z, c.x, c.y), g)) && !q.wings.some(z => hits(r, shiftBox(z, c.x, c.y), 0)) })
+  const free = (r: Box, g = NEAR, mask = 3) => cell.every(c => { const q = G(c); return !(q.mask & mask) || !q.rects.some(z => hits(r, shiftBox(z, c.x, c.y), g)) && !q.wings.some(z => hits(r, shiftBox(z, c.x, c.y), 0)) })
 
   buck(); usb()
 
@@ -103,7 +103,8 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
       if (t) wires.push({ n: p.net, ax: c.x + p.x, ay: c.y + p.y, bx: t.x, by: t.y })
     }
     const mates = cell.filter(c => c !== cell[0] && geo(c.fi)[0].pads.length <= 3), all = unite(cell.flatMap(c => G(c).rects.map(r => shiftBox(r, c.x, c.y))))
-    const step = 0.25
+    // große Teile (Relais) brauchen einen weiteren Suchbereich, dafür gröbere Schritte
+    const u0 = geo(s.fi)[0].u, big = Math.max(u0[2] - u0[0], u0[3] - u0[1]), step = big > 7 ? 0.5 : 0.25, reach = Math.ceil((8.5 + (big > 7 ? big : 0)) / step)
     let best: Placed | null = null, bc = Infinity
     const cands = (d: Rot): [number, number][] => {
       const g = geo(s.fi)[d], out: [number, number][] = [], seen = new Set<string>()
@@ -113,7 +114,7 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
         if (!t || (gnd[p.net] && goal.size > 1)) continue
         for (const q of t.slice(0, 6)) {
           const cx = q.x - p.x, cy = q.y - p.y
-          for (let r = 0; r <= 34; r++) for (const [sx, sy] of [[r, 0], [-r, 0], [0, r], [0, -r]]) for (let k = -12; k <= 12; k++) add(cx + (sx || (sy ? k : 0)) * step, cy + (sy || (sx ? k : 0)) * step)
+          for (let r = 0; r <= reach; r++) for (const [sx, sy] of [[r, 0], [-r, 0], [0, r], [0, -r]]) for (let k = -12; k <= 12; k++) add(cx + (sx || (sy ? k : 0)) * step, cy + (sy || (sx ? k : 0)) * step)
         }
       }
       // bündig in der Reihe schon gesetzter Kleinteile
@@ -136,10 +137,12 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
       }
       const rs = g.rects.map(r => shiftBox(r, x, y))
       for (const r of rs) {
-        if (!free(r)) return Infinity
+        if (!free(r, NEAR, g.mask)) return Infinity
         if (edge && r[3] > floor - 0.5) return Infinity
         if (r[1] < roof) return Infinity
         // hinter Taster und LED bleiben: die Reihe soll eng stehen
+        // an der Kante zählt Breite: lieber hinter den Stecker als daneben
+        if (me.kind === 'conn') { const b = G(cell[0]).rects[0]; c += 0.35 * (Math.max(0, b[0] - r[0]) + Math.max(0, r[2] - b[2])) }
         if (behind) { const b = G(cell[0]).rects[0]; c += 4 * (Math.max(0, b[0] - r[0] - 0.2) + Math.max(0, r[2] - b[2] - 0.2)) }
       }
       for (const e of exits) for (const p of rs) if (hits(p, e.b, 0) && !g.pads.some(q => q.net === e.net)) c += 1.6

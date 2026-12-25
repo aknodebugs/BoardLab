@@ -46,11 +46,18 @@ export function placeGroups(board: Board): Map<string, string[]> {
 // ── Bauteilarten ──
 const fpId = (f: Footprint) => f.props.FootprintId ?? f.lib
 // Steckmodule mit eigener USB-Buchse (Raspberry Pi Pico) zählen wie ein Steckverbinder: die Buchse gehört an die Kante
-export const isConnector = (f: Footprint) => /^J(?!P)/i.test(f.ref) || /Connector|TerminalBlock|USB/i.test(fpId(f)) || /^Module:RaspberryPi_Pico/i.test(fpId(f))
+// (fremde Bibliotheken: am Bezeichner CN/CON/USB oder am Namen der Bauform; Lötbrücken JP/SJ und Lötpunkte zählen nicht)
+export const isConnector = (f: Footprint) => /^J(?!P)/i.test(f.ref) || /Connector|TerminalBlock|USB(?!LC)/i.test(fpId(f)) || /^Module:RaspberryPi_Pico/i.test(fpId(f))
+  // Stiftleisten heißen oft JP oder P: ab drei Durchsteckpins ist es keine Lötbrücke mehr
+  || (f.pads.length > 2 && f.pads.every(p => p.type !== 'smd') && (/^(JP|P)\d/i.test(f.ref) || /(?:^|[:_-])[12]X\d{1,2}(?!\d)/i.test(fpId(f))) && !/Relay|Relais|^K\d/i.test(f.ref + fpId(f)))
+  || (f.pads.length > 1 && !/^(JP|SJ|SW|Y|U|IC|Q|D|R|C|L|K)\d/i.test(f.ref) && (/^(CN|CONN?|USB)\d*$/i.test(f.ref) || /JST|Barrel|DC[-_ ]?(?:Jack|Socket)|RJ-?(?:11|12|45)|Pin_?Header|Pin_?Socket|Screw_?Terminal|Phoenix/i.test(fpId(f))))
 const fpName = (f: Footprint) => { const id = fpId(f); return id.slice(id.indexOf(':') + 1) }
 /** Funkmodul mit Leiterplattenantenne: die Antenne gehört an die Kante (Datenblatt Espressif: Kupfer unter ihr frei).
  *  Die „U"-Varianten (…-1U, -32U, -32UE, -02U) haben einen Antennenstecker statt der Leiterplattenantenne. */
-export const isAntenna = (f: Footprint) => /^RF_Module:/i.test(fpId(f)) && /ESP32|ESP-|WROOM|WROVER/i.test(fpId(f)) && !/\dUE?$/i.test(fpName(f))
+const isRfLib = (f: Footprint) => /^RF_Module:/i.test(fpId(f))
+export const isAntenna = (f: Footprint) => isRfLib(f) ? /ESP32|ESP-|WROOM|WROVER/i.test(fpId(f)) && !/\dUE?$/i.test(fpName(f))
+  // fremde Bibliotheken: am Modulnamen; Entwicklungsplatinen (DevKit) und Module mit Antennenstecker nicht
+  : f.pads.length >= 14 && /WROOM|WROVER|ESP32-?[CSH]\d[A-Z0-9]*-MINI|ESP32-MINI|\bESP-?(?:12[EFS]?|07S?)\b/i.test(fpName(f) + ' ' + f.value) && !/DEV|KIT|BOARD|(?:\d|WROOM|WROVER|MINI)-?\d*U(?:E|\b|_)/i.test(fpName(f) + ' ' + f.value)
 // Stromkette links → rechts: Eingang, Schutz, Regler, MCU, Peripherie (Kennung des Bausteins vor dem Doppelpunkt)
 const RANK: Record<string, number> = { usbc: 0, pwr_in: 0, lipo: 1, revpol: 1, buck5v: 2, buck3v3: 3, ldo3v3: 3, vsys_feed: 3, esp32s3: 4, esp32wroom32: 4, esp32c3: 4, esp8266: 4, pico: 4, picow: 4, atmega328: 4 }
 export const POWER_IN = /^(VBUS|VIN|V_IN|VCC_IN|PWR_IN|\+?VBAT|BAT\+?|VBATT)$/i
@@ -162,7 +169,14 @@ export function picoAntennaArea(f: Footprint): Vec2[] | null {
  * fehlt sie, bis 1 mm vor die obersten Pads. Die Pads des Moduls liegen damit nie im Sperrbereich.
  */
 export function antennaArea(f: Footprint): Vec2[] | null {
-  if (!isAntenna(f) || matingSide(f) !== 'top') return null
+  if (!isAntenna(f)) return null
+  if (matingSide(f) !== 'top') {
+    // fremde Bauform: von der Antennenseite des Körpers bis 1 mm vor die ersten Pads
+    const m = mouthOf(f), b = (fabBox(f) ?? footprintBox(f)).slice() as Box, p = padsBox(f)
+    if (!m || !p) return null
+    if (m === 'top') b[3] = p[1] - 1; else if (m === 'bottom') b[1] = p[3] + 1; else if (m === 'left') b[2] = p[0] - 1; else b[0] = p[2] + 1
+    return b[2] - b[0] > 1 && b[3] - b[1] > 1 ? [{ x: b[0], y: b[1] }, { x: b[2], y: b[1] }, { x: b[2], y: b[3] }, { x: b[0], y: b[3] }].map(q => ({ x: r3(q.x), y: r3(q.y) })) : null
+  }
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity
   const lines: [Vec2, Vec2][] = []
   if (f.pads.some(p => !p.local)) return null

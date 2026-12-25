@@ -28,7 +28,7 @@ import { openPackage } from '../core/export/bundle'
 import { checkPackage, type PackageCheck } from '../core/export/packageCheck'
 import { ipc2221Width } from '../core/checks'
 import type { Board, Footprint, Track, Vec2 } from '../core/model'
-import { distToSegment } from '../core/geom'
+import { distToSegment, polyArea } from '../core/geom'
 import { boardName, listBoards } from '../core/importBoard'
 import { Files, openFiles } from './files'
 import { drawBoard, partBox } from './picture'
@@ -111,8 +111,10 @@ function followOutline(before: Board, after: Board): Board {
   const o0 = before.outline[0], o1 = after.outline[0]
   if (!o0 || !o1 || !after.pours?.length) return after
   const same = (a: Vec2[], b: Vec2[]) => a.length === b.length && a.every((p, i) => Math.abs(p.x - b[i].x) < 1e-6 && Math.abs(p.y - b[i].y) < 1e-6)
-  if (same(o0, o1) || !after.pours.some(p => same(p.outline, o0))) return after
-  return { ...after, pours: after.pours.map(p => same(p.outline, o0) ? { ...p, outline: o1 } : p) }
+  // auch Flächen, die fast die ganze Platine bedeckten (importierte Platinen: Umriss selten genau gleich) – ab 40 % der Platine
+  const whole = (p: { outline: Vec2[]; firm?: boolean }) => same(p.outline, o0) || (!p.firm && Math.abs(polyArea(p.outline)) > 0.4 * Math.abs(polyArea(o0)))
+  if (same(o0, o1) || !after.pours.some(whole)) return after
+  return { ...after, pours: after.pours.map(p => whole(p) ? { ...p, outline: o1 } : p) }
 }
 
 let appLibrary = ''

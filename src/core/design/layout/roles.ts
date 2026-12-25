@@ -41,9 +41,10 @@ export function analyse(board: Board, skip: Set<number> = new Set()): Roles {
   const netsOf = (i: number) => [...new Set(fps[i].pads.filter(p => p.net > 0 && p.type !== 'np_thru').map(p => p.net))]
   const parts = new Map<number, PartInfo>()
   fps.forEach((f, fi) => {
-    if (skip.has(fi) || isFiducial(f) || isTestPoint(f)) return
+    // Logos und Beschriftungen ohne Pads bleiben, wo sie sind
+    if (skip.has(fi) || isFiducial(f) || isTestPoint(f) || !f.pads.length) return
     const id = idOf(f), n = new Set(f.pads.map(p => p.num)).size
-    const kind: Kind = /MountingHole/i.test(id) || (!!f.pads.length && f.pads.every(p => p.type === 'np_thru')) ? 'hole' : isAntenna(f) ? 'rf' : isConnector(f) ? 'conn'
+    const kind: Kind = /MountingHole|Mounting_?Hole/i.test(id) || (!!f.pads.length && f.pads.every(p => p.type === 'np_thru')) || (/^M?H\d/i.test(f.ref) && f.pads.every(p => p.net <= 0 || gnd[p.net])) ? 'hole' : isAntenna(f) ? 'rf' : isConnector(f) ? 'conn'
       : /^(SW|S|ENC)\d/i.test(f.ref) || /Button_Switch|Rotary_Encoder/i.test(id) ? 'button' : /^LED_/i.test(id.slice(id.indexOf(':') + 1)) && n <= 2 ? 'led'
       : /^(Q|T)\d/i.test(f.ref) || (/TO-252|SOT-23\b(?!-)/i.test(id) && n === 3 && !/^(U|IC|D)/i.test(f.ref)) ? 'fet' : /^(U|IC|K|RL)\d/i.test(f.ref) || n >= 5 ? 'ic' : 'pass'
     const group = place.get(f.ref) ?? f.ref
@@ -119,18 +120,31 @@ export function analyse(board: Board, skip: Set<number> = new Set()): Roles {
   const root = (p: PartInfo): boolean => p.kind === 'rf' || p.kind === 'conn' || p.kind === 'button' || (p.kind === 'ic' && !(p.guard && [...parts.values()].some(q => q.kind === 'conn' && signalTo(p.fi, q.fi).length)))
     // Anzeige-LED: eigene Einheit, außer sie hängt unmittelbar an einem Baustein, der nicht der Controller ist (Ladeanzeige)
     || (p.kind === 'led' && !ics.some(u => u.fi !== mcu && signalTo(p.fi, u.fi).some(n => !rail[n])))
+  // Relais mit eigener Klemme: Kontakte und Klemme teilen mindestens zwei Netze, die sonst niemand hat – ein Kanal, eine Einheit
+  for (const k of ics) {
+    if (!/^(K|RL|REL)\d/i.test(k.ref) && !/Relay|Relais/i.test(idOf(fps[k.fi]))) continue
+    const j = [...parts.values()].filter(q => q.kind === 'conn').map(q => ({ q, n: signalTo(k.fi, q.fi).filter(n => on.get(n)!.size === 2).length })).sort((a, b) => b.n - a.n)[0]
+    if (j && j.n >= 2) { k.owner = j.q.fi; k.link = 200 }
+  }
   const done = new Set([...parts.values()].filter(p => root(p) || p.kind === 'hole').map(p => p.fi))
   const size = new Map<number, number>()
   const rootOf = (i: number): number => { let k = i; for (let n = 0; n < 50; n++) { const o = parts.get(k)?.owner; if (o === undefined) return k; k = o } return k }
   for (const p of parts.values()) if (p.owner !== undefined) { done.add(p.fi); size.set(rootOf(p.fi), (size.get(rootOf(p.fi)) ?? 0) + 1) }
+  // nur Teile, die ein Netz außer Masse teilen, kommen in Frage; Schienen mit sehr vielen Teilen tragen nichts bei
+  const mates = new Map<number, Set<number>>([...parts.keys()].map(i => [i, new Set(netsOf(i).filter(n => !gnd[n] && on.get(n)!.size <= 40).flatMap(n => [...on.get(n)!]).filter(j => j !== i && parts.has(j)))]))
+  const links = new Map<number, Map<number, number>>()
   for (;;) {
     let bs = 0, ba: PartInfo | undefined, bb: PartInfo | undefined
     for (const a of parts.values()) {
       if (done.has(a.fi)) continue
-      for (const i of done) {
+      const m = links.get(a.fi) ?? links.set(a.fi, new Map()).get(a.fi)!
+      for (const i of mates.get(a.fi)!) {
+        if (!done.has(i)) continue
         const b = parts.get(i)!
         if (b.kind === 'hole' || (b.farad !== undefined && b.pin)) continue
-        let s = strength(a, b)
+        // die Stärke ändert sich nicht mehr, sobald b zugeordnet ist
+        let s = m.get(i) ?? NaN
+        if (s !== s) m.set(i, s = strength(a, b))
         // sehr große Einheiten nicht weiter wachsen lassen
         if ((size.get(rootOf(i)) ?? 0) > 12) s *= 0.5
         if (s > bs + 1e-9) { bs = s; ba = a; bb = b }
