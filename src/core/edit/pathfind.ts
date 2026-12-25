@@ -8,6 +8,7 @@ import { limitsOf, netRules, padClearance, pairClearance, rulesOf } from '../rul
 import { analyzeCopper, netAirwires, netComponents, segSeg } from './copper'
 import { corner45 } from './edit'
 import { freeCopper } from './freeCopper'
+import { Clearance } from './route/clear'
 import { neededWidth } from '../current/ampacity'
 import { neckedTracks } from './neck'
 import { adoptGrid, astarNative, forgetGrid, routeGridKernel, routeGridNative } from '../native/kernels'
@@ -441,6 +442,8 @@ export function autoRouteNet(board: Board, net: number, o: AutoRouteOptions): Au
   const t0 = Date.now()
   // schmaler Notbehelf: wo die Sollbreite Platz hat, wird der gefundene Weg breit (neues Kupfer gehört zum eigenen Netz und
   // ändert diese Karte nicht)
+  // das Raster rundet: verbreiterte Stücke genau gegen die Platine nachrechnen
+  let cl: Clearance | null = null; const exact = () => cl ??= new Clearance(board)
   const wide = o.full !== undefined && o.full > o.w + 1e-6 ? buildRouteGrid(board, net, o.full, o.via, undefined, false) : null
   // als Letztes gebaut: Mit dem Rust-Kern liegt dieses Raster dann schon im Puffer der Suche
   const g = buildRouteGrid(board, net, o.w, o.via)
@@ -486,7 +489,7 @@ export function autoRouteNet(board: Board, net: number, o: AutoRouteOptions): Au
     if (!f) { failed.add(k); continue }
     // an kleinen Pads (Feinraster) nur das letzte Stück schmal (Einschnürung) – der Rest behält die volle Breite,
     // sonst liefe ein Strompfad über seine ganze Länge so schmal wie das kleinste Pad
-    const pieces = (r: { layer: string; pts: Vec2[] }) => wide ? widenRun(wide, r.layer, r.pts, o.w, o.full!) : [{ pts: r.pts, w: o.w }]
+    const pieces = (r: { layer: string; pts: Vec2[] }) => wide ? widenRun(wide, r.layer, r.pts, o.w, o.full!).map(x => x.w <= o.w || x.pts.every((p, i) => !i || exact().free(r.layer, x.pts[i - 1], p, x.w, net)) ? x : { ...x, w: o.w }) : [{ pts: r.pts, w: o.w }]
     const tracks = f.runs.flatMap(r => pieces(r).flatMap(p => neckedTracks(b, p.pts, r.layer, p.w, net).tracks)), vias: Via[] = f.vias.map(at => ({ at, d: o.via.d, drill: o.via.drill, net }))
     b = { ...b, tracks: [...b.tracks, ...tracks], vias: [...b.vias, ...vias], edited: true }
     // neue Vias sperren ihre Umgebung für weitere Vias

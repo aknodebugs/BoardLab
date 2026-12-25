@@ -14,6 +14,7 @@ import { neckSegments } from '../drc'
 import { forRouting, netRules, rulesOf } from '../rules'
 import { usualWidth } from './edit'
 import { routeNegotiated } from './route/engine'
+import { dropBad } from './route/tidy'
 import { stitchGround } from './route/stitch'
 import { addTrunks, TRUNK } from './route/trunk'
 
@@ -84,7 +85,10 @@ function fanout(b: Board, n: number, o: Parameters<typeof fanoutPads>[2]): Retur
 export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
   if ((o.engine ?? engine()) !== 'neu') return routeCore(board, o)
   const t0 = Date.now(), fresh = !board.vias.some(v => !v.stitch) && !board.tracks.some(t => board.copperLayers.includes(t.layer))
-  const r = routeCore(board, { ...o, engine: 'neu' })
+  let r = routeCore(board, { ...o, engine: 'neu' })
+  // letzte Sicherung: neues Kupfer, das den Abstand verletzt, bleibt offen statt als Fehler liegen
+  const t1 = new Set(board.tracks), v1 = new Set(board.vias), d = dropBad(r.board, new Set(r.board.tracks.filter(t => !t1.has(t))), new Set(r.board.vias.filter(v => !v1.has(v))))
+  if (d.nets.length) { const x = refillZones(d.board).board; r = { ...r, board: x, open: Math.max(r.open, checkLayout(x).airwires.filter(a => !o.nets || o.nets.includes(a.net)).length) } }
   // Versorgung mit hohem Strom, die an Engstellen schmaler wurde: Fläche in Sollbreite dazu; frisch verlegte Platine: Masseflächen zum Schluss nähen
   let b = addTrunks(r.board, new Set(board.tracks), o.width)
   if (fresh && !o.nets && !r.stopped) b = stitchGround(b, o.via)
