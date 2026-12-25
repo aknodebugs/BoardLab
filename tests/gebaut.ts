@@ -97,6 +97,9 @@ const WISHES: [string, Record<string, number | boolean>][] = [
   ['ESP32 24V 4 Relais, ohne LED, ohne Taster', { load: 4, led: 0, button: 0 }],
   ['Kleine Drohne mit ESP32-S3, 4 Motoren, 1S LiPo', { motor: 4, imu: true }],
   ['ESP32-S3 Steuerung an 24 V mit 4 Lastausgängen je 2 A für Relais', { load: 4, relay: 0 }],
+  ['STM32F103 mit CAN, USB-C und USB-Seriell-Wandler, 2 LEDs', { can: true, usbserial: true, led: 2 }],
+  ['ESP32 mit RC522 RFID Leser, 1 Relais, 12 V', { load: 1 }],
+  ['ESP32-S3 mit INA219 Strommessung, 24 V, 2 Lastausgänge', { load: 2 }],
   ['24-V-Relaisplatine mit CAN, 4 Relais auf der Platine', { relay: 4, load: 4, can: true, led: 0 }],
   ['ESP32 mit 2 potentialfreien Relais auf der Platine, 12 V, Kontakte bis 5 A', { relay: 2, load: 2 }],
   ['Ich brauche eine Steuerung für mein Garagentor', { relay: 1, load: 1, input: 2, button: 1 }],
@@ -182,6 +185,8 @@ console.log('Antworten brauchen einen Nachweis')
   const fp = (ref: string, value: string, lib: string, nets: number[]) => ({ ref, value, lib, at: { x: 0, y: 0 }, rot: 0, side: 'top', pads: nets.map((n, i) => pad(String(i + 1), n)), texts: [], props: {} })
   const rel = (com: number) => ({ ...b.board, nets: ['', 'GND', 'VIN', 'REL1', 'REL_G', 'REL_COIL', 'K_COM', 'K_NO'], footprints: [fp('U1', 'ESP32-S3', 'RF_Module:ESP32-S3-WROOM-1', [3, 1]), fp('R1', '100', 'R', [3, 4]), fp('R2', '10k', 'R', [4, 1]), fp('Q1', 'NMOS', 'SOT-23', [4, 1, 5]), fp('K1', 'Relais', 'Relay_THT:X', [2, 5, com, 7]), fp('J1', 'Kontakt', 'TerminalBlock:X', [com, 7])] }) as unknown as Board
   ok(builtFacts(rel(6)).relay === 1 && builtFacts(rel(6)).load === 1 && builtFacts(rel(6)).safeoff && builtFacts(rel(2)).relay === 0, 'Relais mit freien Kontakten zählt, mit einem Kontakt an der Versorgung nicht')
+  const rf = quick('ESP32 mit RC522 RFID Leser und INA219 Strommessung, 1 Lastausgang, 24 V').board, none = { ...rf, footprints: rf.footprints.filter(f => !/^INA/.test(f.value) && !f.pads.some(p => /RFID_/.test(rf.nets[p.net]) && /^J/.test(f.ref))) }
+  ok(!deviations(rf, [{ key: 'isense' }, { key: 'rfid' }]).length && ['isense', 'rfid'].every(k => deviations(none, [{ key: 'isense' }, { key: 'rfid' }]).some(d => d.key === k)), 'Strommessung und RFID-Anschluss: Nachweis gefunden, Fehlen gemeldet')
   const m = quick('ESP32-S3 mit 2 Relais und CAN, 24 V'), w = wantsFromAnswers(new Map([['relais.ausfall', 'alle Ausgänge aus'], ['bus.abschluss', 'egal'], ['sensor.schutz', 'nein, der Schutz auf der Platine genügt']]))
   const d = deviations(m.board, w).map(x => x.key); ok(d.join() === 'cellguard', `Pull-down und Lötbrücke gefunden, fehlender Zellenschutz gemeldet (${d.join()})`)
 }

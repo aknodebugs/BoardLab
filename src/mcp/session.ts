@@ -10,6 +10,7 @@ const PROG_TEXT: Record<ControllerSpec['prog'], string> = {
   usb: 'USB im Chip (USB-C-Buchse an D+/D−, kein Wandler nötig)',
   uart: 'serieller Bootloader über UART0 – Stiftleiste (GND, TX, RX, Reset, BOOT) für einen USB-Seriell-Adapter mit 3,3-V-Pegel',
   module: 'USB-Buchse auf dem Modul (Bootloader per BOOTSEL)',
+  swd: 'SWD-Stiftleiste (ST-LINK oder anderes SWD-Programmiergerät)',
   isp: 'ISP-Stecker 2×3 (Programmer, z. B. USBasp); serieller Bootloader nur, wenn er vorher aufgespielt wurde'
 }
 import { decisionText, planDesign, type DesignPlan } from '../core/design/plan'
@@ -1140,11 +1141,11 @@ export class Session {
         } : { pwm: 'möglich (direkt vom GPIO, ohne Gate-Treiber; Schaltverluste nicht nachgerechnet)' })
       },
       supply_tree: 'plan_design liefert unter supply, woher jede Spannung kommt (Quelle → Schutz → Regler → Schienen → Verbraucher). Wechselspannung (Trafo, „12 V AC") wird erkannt und nachgefragt – gebaut wird nur für Gleichspannung.',
-      motors: `höchstens 4 DC-Motoren: H-Brücke DRV8833 (${de(LIMITS.drv8833[0])}–${de(LIMITS.drv8833[1])} V) oder DRV8871 (bis ${LIMITS.motorVmax} V), je ${de(LIMITS.drv8833A)} A; nur eine Drehrichtung (Propeller, motorDrive "single"): MOSFET bis ${de(LIMITS.brushedA)} A; keine Schrittmotoren, kein BLDC`,
+      motors: `höchstens 4 DC-Motoren: H-Brücke DRV8833 (${de(LIMITS.drv8833[0])}–${de(LIMITS.drv8833[1])} V) oder DRV8871 (bis ${LIMITS.motorVmax} V), je ${de(LIMITS.drv8833A)} A; 12-V-Motoren bis 8 A mit VNH5019A; nur eine Drehrichtung (Propeller, motorDrive "single"): MOSFET bis ${de(LIMITS.brushedA)} A; keine Schrittmotoren, kein BLDC`,
       features: { wifi: 'WLAN/Bluetooth (im Controller)', 'usb-serial': 'USB-Seriell', can: 'CAN-Bus', rs485: 'RS-485', i2c: 'I²C-Stecker für Sensoren', motor: 'DC-Motortreiber', led: 'Status-LED', load: 'Lastausgang oder Relais auf der Platine (potentialfreier Wechsler bis 1 A bzw. 7 A, höchstens 30 V DC, Klemme NO/COM/NC)', lipo: 'Li-Ion-Laderegler', crystal: 'Quarz' },
-      extras: { protect: 'Sicherung und TVS am Eingang', vsense: 'Eingangsspannung messen (Spannungsteiler am ADC)', pwrled: 'Betriebs-LED', button: `Taster (bis ${BUTTON_MAX})`, signal: 'Signaleingang mit Schmitt-Trigger', preamp: 'Vorverstärker', sma: 'SMA-Buchse', inputs: `Optokoppler-Eingänge (bis ${INPUT_MAX})`, busprotect: 'TVS an CAN/RS-485', env: 'Klimasensor BME280 auf der Platine', imu: 'Lagesensor LSM6DS3TR-C auf der Platine', oled: 'Anschluss für OLED 0,96 Zoll (I²C)', sd: 'microSD-Halter (nur ESP32-Familie und Pico)', pixel: 'Datenausgang mit 5-V-Pegelwandler für WS2812, bis 2 A' },
+      extras: { isense: 'Strom und Spannung am Eingang messen (INA219, über 15 V INA228; bis 10 A)', rfid: 'Stiftleiste für ein RC522-Lesemodul', protect: 'Sicherung und TVS am Eingang', vsense: 'Eingangsspannung messen (Spannungsteiler am ADC)', pwrled: 'Betriebs-LED', button: `Taster (bis ${BUTTON_MAX})`, signal: 'Signaleingang mit Schmitt-Trigger', preamp: 'Vorverstärker', sma: 'SMA-Buchse', inputs: `Optokoppler-Eingänge (bis ${INPUT_MAX})`, busprotect: 'TVS an CAN/RS-485', env: 'Klimasensor BME280 auf der Platine', imu: 'Lagesensor LSM6DS3TR-C auf der Platine', oled: 'Anschluss für OLED 0,96 Zoll (I²C)', sd: 'microSD-Halter (nur ESP32-Familie und Pico)', pixel: 'Datenausgang mit 5-V-Pegelwandler für WS2812, bis 2 A' },
       blocks: BLOCKS.map(b => `${b.id}: ${b.title}`),
-      not_buildable: ['Netzspannung 230/400 V', 'Schrittmotoren', 'BLDC', 'Audio-Verstärker', 'Kamera', 'andere Displays als OLED mit I²C', 'analoge Ein-/Ausgänge 0–10 V / 4–20 mA', 'Ethernet', 'Solar-Laderegler', 'LoRa', 'GPS', 'RFID/NFC', 'andere Ausgangsspannungen als 3,3 V und 5 V'],
+      not_buildable: ['Netzspannung 230/400 V', 'Schrittmotoren', 'BLDC', 'Audio-Verstärker', 'Kamera', 'andere Displays als OLED mit I²C', 'analoge Ein-/Ausgänge 0–10 V / 4–20 mA', 'Ethernet', 'Solar-Laderegler', 'LoRa', 'GPS', 'andere Ausgangsspannungen als 3,3 V und 5 V'],
       next: 'Für eine ganze Platine: plan_design mit dem Wunsch des Nutzers. Steht dort etwas in blocking oder open_questions, ' + (this.askVia === 'chat' ? 'den Nutzer im Chat fragen' : 'den Nutzer mit ask_user fragen') + ' und plan_design mit answers erneut aufrufen. Vor dem Bauen die Annahmen freigeben lassen.'
     }
   }
@@ -1581,7 +1582,8 @@ export class Session {
     const stageNets = new Set(stage ? [stage.bus, ...(stage.feed ? [stage.feed.raw] : []), ...stage.channels.map(c => c.out)].map(i => bare(this.need().nets[i])) : [])
     // 70 µm Kupfer (2 oz), wenn die Schiene mit 35 µm breiter als 12 mm sein müsste – so viel Platz hat die Zuleitung von der
     // Einspeiseklemme auf beiden Lagen zusammen nicht
-    const thick = !!stage && ipc2221Width(stage.busAmps, 0.035) > THICK_FROM
+    // Motortreiber im Feinraster: Seine Anschlüsse lassen keine breite Bahn zu, ab 3 A je Motor hilft nur dickeres Kupfer
+    const thick = !!stage && ipc2221Width(stage.busAmps, 0.035) > THICK_FROM || plan.blocks.some(b => b.block.id === 'motor_big') && (plan.req.motorCurrent ?? 0) > 3
     if (thick) this.board = { ...this.need(), copperThickness: { ...this.need().copperThickness, 'F.Cu': 0.07, 'B.Cu': 0.07 } }
     // 2 oz verlangt mehr Restring an Durchsteckpads (JLCPCB 0,254 mm): zu knappe Pads (für 1 oz gezeichnet) bekommen
     // etwas mehr Kupfer um die Bohrung – vor dem Platzieren, damit Abstände und Verlegung schon mit der neuen Größe rechnen
@@ -1663,7 +1665,7 @@ export class Session {
       ...(pairNotes.length ? { diff_pairs: pairNotes } : {}),
       ...(pinNote ? { pins_swapped: pinNote, decisions: plan.decisions.map(decisionText) } : {}), gpio: plan.gpio.map(g => ({ signal: g.signal, pin: g.pin, why: g.why })),
       ...(tight ? { too_small: tight } : {}),
-      ...(thick ? { copper: '70 µm Kupfer (2 oz) auf beiden Lagen – beim Bestellen so angeben; mit 35 µm trüge die Zuleitung den Strom nicht.'
+      ...(thick ? { copper: '70 µm Kupfer (2 oz) auf beiden Lagen – beim Bestellen so angeben; mit 35 µm trügen die Leistungsbahnen den Strom nicht.'
         + (lifted?.changed.length ? ` Restring für 2 oz (JLCPCB: 0,254 mm) angehoben: ${[...new Set(lifted.changed.map(c => `${c.ref} Pad ${c.pad} ${String(+c.from.toFixed(3)).replace('.', ',')} → ${String(+c.to.toFixed(3)).replace('.', ',')} mm`))].join(', ')} – Kupfer um die Bohrung vergrößert, Bohrung unverändert.` : '') } : {}),
       coverage: cov,
       ...(wrong.length ? { not_as_wished: wrong.map(w => w.text) } : {}),

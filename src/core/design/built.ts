@@ -13,7 +13,7 @@ import type { Requirements } from './requirements'
 /** Relais gibt es im Plan nur, wenn ein Baustein eins mitbringt. Sonst steht der Kontakt schon vor dem Bau als offen da und ist keine Überraschung. */
 export const relayPlanned = (blocks: readonly { block: { parts: readonly { key: string; symbol: string }[] } }[]): number => blocks.reduce((n, b) => n + b.block.parts.filter(p => /^Relay:/i.test(p.symbol)).length, 0)
 
-export type WantKey = 'load' | 'motor' | 'input' | 'button' | 'led' | 'can' | 'rs485' | 'i2c' | 'usbserial' | 'mcu' | 'rail' | 'vin' | 'loadAmps' | 'motorAmps' | 'railAmps' | 'high' | 'charger' | 'pixel' | 'env' | 'imu' | 'oled' | 'sd' | 'relay' | 'safeoff' | 'hbridge' | 'cellguard' | 'progheader' | 'term' | 'vsense' | 'protect' | 'signal' | 'busprotect' | 'radio' | 'usbin' | 'size'
+export type WantKey = 'load' | 'motor' | 'input' | 'button' | 'led' | 'can' | 'rs485' | 'i2c' | 'usbserial' | 'mcu' | 'rail' | 'vin' | 'loadAmps' | 'motorAmps' | 'railAmps' | 'high' | 'charger' | 'pixel' | 'env' | 'imu' | 'oled' | 'sd' | 'relay' | 'safeoff' | 'hbridge' | 'cellguard' | 'progheader' | 'term' | 'vsense' | 'protect' | 'signal' | 'busprotect' | 'radio' | 'usbin' | 'size' | 'isense' | 'rfid'
 /** Prüfbare Forderung: n = mindestens so viele, v = Wert (V oder A), rail = Schiene in V; quote = Stelle im Wunsch, wenn sie der Wortlaut verlangt */
 export interface Want { key: WantKey; n?: number; v?: number; rail?: number; id?: string; quote?: string }
 export interface Deviation { key: WantKey | 'blind'; text: string }
@@ -183,7 +183,7 @@ export function wantsOf(r: Requirements, fromText: Want[] = [], fromAnswers: Wan
   if (!c) for (const v of r.rails) if (v === 5 || !f.has('usb-serial') && v === 3.3) add({ key: 'rail', rail: v })
   if (r.railCurrent && !c) add({ key: 'railAmps', v: r.railCurrent, rail: r.rails.includes(5) ? 5 : 3.3 })
   if (f.has('load') && r.relayAmps !== undefined) add({ key: 'relay', n: r.counts.load, v: r.relayAmps })
-  for (const k of ['vsense', 'protect', 'signal'] as const) if (x.has(k)) add({ key: k })
+  for (const k of ['vsense', 'protect', 'signal', 'isense', 'rfid'] as const) if (x.has(k)) add({ key: k })
   if (x.has('busprotect') && (f.has('can') || f.has('rs485'))) add({ key: 'busprotect' })
   if (f.has('wifi') && c) add({ key: 'radio' })
   if (r.power.source !== 'dc') add({ key: 'usbin' })
@@ -217,7 +217,7 @@ export function deviations(b: Board, wants: readonly Want[]): Deviation[] {
       case 'rs485': if (!got.rs485) no('RS-485 gewünscht, aber kein Transceiver zwischen Klemme und Controller'); break
       case 'i2c': if (!got.i2c) no('I²C gewünscht, aber SDA oder SCL führt nicht vom Controller zu einem Anschluss oder Sensor'); break
       case 'usbserial': if (!got.usbserial) no('USB-Seriell gewünscht, aber die Datenleitungen der USB-Buchse kommen nicht beim Controller an'); break
-      case 'mcu': { const c = controllerById(w.id), re = c && { esp32s3: /ESP32-S3/i, esp32c3: /ESP32-C3/i, esp32wroom32: /ESP32-WROOM-32/i, esp8266: /ESP-?12/i, atmega328: /ATmega328/i, pico: /Pico/i, picow: /Pico/i }[c.id as string]; if (re && !has(re)) no(`${c!.short} gewünscht, nicht auf der Platine`); break }
+      case 'mcu': { const c = controllerById(w.id), re = c && { esp32s3: /ESP32-S3/i, esp32c3: /ESP32-C3/i, esp32wroom32: /ESP32-WROOM-32/i, esp8266: /ESP-?12/i, atmega328: /ATmega328/i, stm32f103: /STM32F103/i, pico: /Pico/i, picow: /Pico/i }[c.id as string]; if (re && !has(re)) no(`${c!.short} gewünscht, nicht auf der Platine`); break }
       case 'size': break   // das Maß vergleicht wish.ts; hier merkt es sich die Platine, damit niemand sie kleiner vorschlägt
       case 'relay': if (got.relay < (w.n ?? 1)) no(`${w.n} Relais mit potentialfreiem Kontakt gewünscht, ${got.relay} auf der Platine`); else if (w.v) { const weak = g.parts.filter(f => /^K\d/.test(f.ref) && (RELAYS.find(t => t.coils.some(c => c.value === f.value))?.amps ?? Infinity) < w.v!); if (weak.length) no(`Kontakte bis ${de(w.v)} A gewünscht, ${weak.map(f => f.ref).join(', ')} schafft weniger`) } break
       case 'safeoff': if (!got.safeoff) no('Ausgänge sollen beim Start aus sein, an der Steuerleitung fehlt der Widerstand nach Masse'); break
@@ -227,6 +227,8 @@ export function deviations(b: Board, wants: readonly Want[]): Deviation[] {
       case 'term': if (!g.parts.some(f => /^JP\d/.test(f.ref) && g.nets(f).some(n => /TERM|CANH|CANL|RS485_[AB]/i.test(g.name(n))))) no('Zuschaltbarer Busabschluss gewünscht, fehlt'); break
       case 'vsense': if (![...g.at].some(([n, fs]) => /SENSE$/i.test(g.name(n)) && fs.some(f => MCU.test(id(f))) && fs.some(f => /^R\d/.test(f.ref)))) no('Spannungsmessung gewünscht, kein Teiler am Controller'); break
       case 'protect': if (!g.parts.some(f => /SMAJ|SMBJ|SMCJ|TVS|SMF\d/i.test(id(f)) && g.nets(f).some(n => isSupply(g.name(n)) && !GND_RE.test(g.name(n))))) no('Eingangsschutz gewünscht, keine Schutzdiode an der Versorgung'); break
+      case 'isense': if (!g.parts.some(f => /^INA2\d\d/i.test(f.value) && g.nets(f).some(n => /SDA/i.test(g.name(n)) && g.at.get(n)!.some(x => MCU.test(id(x)))))) no('Strommessung gewünscht, kein Messbaustein am I²C-Bus des Controllers'); break
+      case 'rfid': if (![...g.at.keys()].some(n => /^RFID_/i.test(g.name(n)) && g.at.get(n)!.some(isConnector) && g.at.get(n)!.some(f => MCU.test(id(f))))) no('Anschluss für das RFID-Lesemodul gewünscht, fehlt'); break
       case 'signal': if (![...g.at.keys()].some(n => /FREQ_IN/i.test(g.name(n)) && g.at.get(n)!.some(f => MCU.test(id(f))))) no('Signaleingang gewünscht, fehlt'); break
       case 'busprotect': if (!g.parts.some(f => GUARD.test(id(f)) && g.nets(f).some(n => /CANH|RS485_A/i.test(g.name(n))))) no('Busschutz gewünscht, fehlt'); break
       case 'radio': if (!has(/ESP32|ESP-?12|Pico_?W/i)) no('Funk gewünscht, der Controller hat keinen'); break

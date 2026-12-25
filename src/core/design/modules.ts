@@ -3,6 +3,8 @@
 // LCSC-Nummern am selben Tag am Lager. Auswahl nach Strom, Spannung und Erwärmung, nicht nach festem Typ.
 import type { BlockNet, BlockPart, CircuitBlock } from '../schematic/blocks'
 import { RELAY_BLOCKS } from './relay'
+import { bridgeFits, motorBigBlock, VNH5019 } from './bridge'
+import { currentSenseBlock, rfidBlock } from './sense'
 import { surgeVolts } from './extras'
 import { lowsideBlock, DT_MAX, RDS_HOT } from './loads'
 
@@ -153,9 +155,10 @@ export function buckBoostBlock(): CircuitBlock {
 export const DRV8871 = { v: [6.5, 45], amps: 1.5, rds: 0.72, rth: 48 } as const
 /**
  * Motortreiber für eine Motorspannung lo–hi (V); terminal = kommt über eine Klemme mit TVS. Bis 10,8 V der DRV8833 (zwei Motoren), darüber – oder wenn
- * die TVS erst über seiner Stoßgrenze von 11,8 V (Absolute Maximum Ratings) klemmt – der DRV8871 (ein Motor, ab 6,5 V). undefined: im Baukasten keiner.
+ * die TVS erst über seiner Stoßgrenze von 11,8 V (Absolute Maximum Ratings) klemmt – der DRV8871 (ein Motor, ab 6,5 V). Über 1,5 A je Motor der VNH5019, nur an 12 V (bridge.ts). undefined: im Baukasten keiner.
  */
-export function motorDriver(lo: number, hi: number, terminal: boolean): 'drv8833' | 'drv8871' | undefined {
+export function motorDriver(lo: number, hi: number, terminal: boolean, amps = 0): 'drv8833' | 'drv8871' | 'vnh5019' | undefined {
+  if (amps > DRV8871.amps) return bridgeFits(lo, hi, terminal) && amps <= VNH5019.amps ? 'vnh5019' : undefined
   if (lo >= DRV8871.v[0] && hi <= 30 && (hi > 10.8 || (terminal && surgeVolts(hi) > 11.8))) return 'drv8871'
   return lo >= 2.7 && hi <= 10.8 ? 'drv8833' : undefined
 }
@@ -270,4 +273,4 @@ export function sdBlock(): CircuitBlock {
     notes: ['Karten ziehen beim Schreiben kurz bis 0,2 A (Richtwert): 10 µF direkt am Halter.', 'Halter ohne Kartenerkennung. An den Platinenrand setzen, damit die Karte herausgeht. Vor dem Ausschalten die Datei schließen.']
   }
 }
-export const MODULE_BLOCKS = (): CircuitBlock[] => [...RELAY_BLOCKS(), batteryPlugBlock(), batteryGuardBlock(0.5), batteryGuardBlock(6), chargerBlock(), buckBoostBlock(), motorHvBlock(), brushedBlock(2, 4.2), qwiicBlock(), bme280Block(), imuBlock(), oledBlock(), ledStripBlock(), sdBlock()]
+export const MODULE_BLOCKS = (): CircuitBlock[] => [...RELAY_BLOCKS(), motorBigBlock(), currentSenseBlock(20), currentSenseBlock(45), rfidBlock(), batteryPlugBlock(), batteryGuardBlock(0.5), batteryGuardBlock(6), chargerBlock(), buckBoostBlock(), motorHvBlock(), brushedBlock(2, 4.2), qwiicBlock(), bme280Block(), imuBlock(), oledBlock(), ledStripBlock(), sdBlock()]

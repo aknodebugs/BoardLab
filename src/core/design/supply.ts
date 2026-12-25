@@ -26,13 +26,14 @@ export interface SupplyTree {
 }
 
 const de = (v: number, d = 1) => (Math.round(v * 10 ** d) / 10 ** d).toString().replace('.', ',')
-const RAIL = /^(VIN_EXT|VIN_RAW|VIN|VBUS|V_BAT_RAW|VBAT|VSYS_BAT|VMOT_RAW|VMOT|VSYS|\+5V|\+3V3)$/
+const RAIL = /^(VIN_EXT|VIN_RAW|VIN_S|VIN|VBUS|V_BAT_RAW|VBAT|VSYS_BAT|VMOT_RAW|VMOT|VSYS|\+5V|\+3V3)$/
 /** Bausteine, die aus einem Netz ein anderes machen: Netznamen des Bausteins (vor dem Umbenennen), Text, feste Ausgangsspannung oder Abfall. */
 // {Q}, {U} im Text: Wert des Bauteils mit diesem Schlüssel
 const CONV: Record<string, { in: string; out: string; text: string; v?: [number, number]; drop?: number }> = {
   protect: { in: 'VIN_EXT', out: 'VIN_RAW', text: 'hinter Sicherung (PTC) und TVS' },
   revpol: { in: 'VIN_RAW', out: 'VIN', text: 'hinter dem Verpolschutz (P-MOSFET {Q})' },
   revpol_z: { in: 'VIN_RAW', out: 'VIN', text: 'hinter dem Verpolschutz (P-MOSFET {Q} mit Z-Diode)' },
+  isense: { in: 'VIN_S', out: 'VIN', text: 'hinter dem Messwiderstand 10 mΩ' },
   buck5v: { in: 'VIN', out: '+5V', text: 'Abwärtsregler {U}', v: [5, 5] },
   buck3v3: { in: 'VIN', out: '+3V3', text: 'Abwärtsregler {U}', v: [3.3, 3.3] },
   ldo3v3: { in: '+5V', out: '+3V3', text: 'Längsregler AMS1117-3.3', v: [3.3, 3.3] },
@@ -84,7 +85,7 @@ export function supplyTree(req: Requirements, blocks: PlannedBlock[], currents: 
   }
   // Wurzeln: Netze, die kein Baustein aus einem anderen erzeugt – in der Reihenfolge Klemme, USB, Akku, Motorversorgung
   const made = new Set(convs.map(x => x.c.out))
-  const order = ['VIN_EXT', 'VIN_RAW', 'VIN', 'VBUS', 'V_BAT_RAW', 'VBAT', 'VSYS_BAT', 'VMOT_RAW', 'VMOT', 'VSYS', '+5V', '+3V3']
+  const order = ['VIN_EXT', 'VIN_RAW', 'VIN_S', 'VIN', 'VBUS', 'V_BAT_RAW', 'VBAT', 'VSYS_BAT', 'VMOT_RAW', 'VMOT', 'VSYS', '+5V', '+3V3']
   const rails: SupplyRail[] = []
   for (const net of order) if (all.includes(net) && !made.has(net) && !seen.has(net)) rails.push(build(net, rootRange(net), rootFrom(net)))
   // erzeugte Netze ohne Wurzel im Plan (Modul an der eigenen USB-Buchse): eigener Ast

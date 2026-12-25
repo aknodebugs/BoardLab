@@ -1,0 +1,94 @@
+// Relais, Trennstrecke über alle Lagen und die Bausteine der zweiten Runde:  npx tsx tests/relais.ts [Bibliotheksordner]
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { planDesign } from '../src/core/design/plan'
+import { parseRequirements, type Requirements } from '../src/core/design/requirements'
+import { isolatedSides } from '../src/core/design/isolation'
+import { relayDesign, relayFor, RELAY_GAP, RELAYS } from '../src/core/design/relay'
+import { bridgeFits, VNH5019 } from '../src/core/design/bridge'
+import { senseFor } from '../src/core/design/sense'
+import { BUCK_HV } from '../src/core/design/entry'
+import { LIMITS } from '../src/core/design/requirements'
+import { crossClearance, netRules } from '../src/core/rules'
+import { runDrc } from '../src/core/drc'
+import { textBox } from '../src/core/edit/labels'
+import { bomLines, cplCorrection, cplParts, jlcBomCsv } from '../src/core/export/jlc'
+import type { Board } from '../src/core/model'
+import { Session } from '../src/mcp/session'
+
+let failed = 0
+const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
+process.env.BOARDLAB_LIB = resolve(process.argv[2] ?? resolve(fileURLToPath(new URL('.', import.meta.url)), '..', 'resources', 'grundbibliothek'))
+const build = (text: string) => { const s = new Session(); const r = s.buildDesign({ text, approval: 'decide' }) as unknown as { routing: { open_after: number } }; return { r, b: s.board! } }
+const errors = (b: Board) => runDrc(b).violations.filter(v => v.severity === 'error').map(v => v.text)
+const P = (t: string) => { const q = parseRequirements(t); return { ...q, plan: planDesign(q.req) } }
+const ids = (t: string) => P(t).plan.blocks.map(b => b.block.id)
+
+console.log('Auslegung')
+{
+  ok(relayFor(1)?.type === 'signal' && relayFor(1.1)?.type === 'power' && relayFor(7)?.type === 'power' && !relayFor(7.5), 'bis 1 A Signalrelais, bis 7 A Leistungsrelais, darüber keins')
+  const c = (a: number, lo: number, hi: number, bat = false, b5 = false) => { const d = relayDesign(a, lo, hi, bat, b5); return d ? `${d.coil.v}${d.rail}` : '' }
+  ok(c(1, 21.6, 26.4) === '24in' && c(1, 10.8, 13.2) === '12in' && c(3, 4.5, 5.5) === '5in', 'Spule am Eingang, wenn die Spannung passt')
+  ok(c(3, 9, 28, false, true) === '55V' && c(3, 3, 4.5, true) === '33V3', 'weiter Eingang: Spule an 5 V, Akku: an 3,3 V')
+  ok(RELAYS.every(t => t.coils.every(x => x.amps < 0.15)), 'jede Spule unter dem Dauerstrom der Freilaufdiode 1N4148W (150 mA)')
+}
+
+console.log('Wunsch')
+{
+  const on = P('ESP32 mit 4 Relais auf der Platine, 12 V, Kontakte 5 A')
+  ok(on.req.relayAmps === 5 && on.req.loadCurrent === 0.2 && on.plan.blocks.filter(b => b.block.id === 'relay').length === 4 && !on.plan.blocks.some(b => b.block.id === 'lowside') && !on.plan.blocking.length, 'Relais auf der Platine mit 5 A je Kontakt')
+  ok(ids('ESP32 mit 2 externen Relais an 24 V').filter(i => i === 'lowside').length === 2 && P('ESP32 mit 2 Relais auf der Platine für 230 V, 24 V').req.relayAmps === undefined, 'externe Relais bleiben Lastausgänge, bei 230 V kommt keins auf die Platine')
+  const big = P('ESP32 mit Relais auf der Platine, 12 V').req
+  ok(planDesign({ ...big, relayAmps: 12 } as Requirements).blocking.some(t => /7 A/.test(t)), '12 A je Kontakt hält an und nennt die Grenze')
+}
+
+console.log('Garagentor')
+const tor = build('Ich brauche eine Steuerung für mein Garagentor').b
+{
+  const k = tor.footprints.find(f => /^K\d/.test(f.ref)), sides = isolatedSides(tor), nr = netRules(tor), rel = sides.find(s => s.kind === 'relay')
+  ok(!!k && /G5V-1 DC24/.test(k.value) && rel?.nets.length === 3 && sides.some(s => s.kind === 'input'), `Relais mit drei freien Kontakten, Eingänge getrennt (${k?.value})`)
+  ok(!!rel && rel.nets.every(n => nr[n].allLayers && nr[n].clearance === RELAY_GAP) && crossClearance(nr, rel.nets[0], rel.nets[1]) === 0, 'Trennabstand als Netzklasse über alle Lagen, nicht zwischen den Kontakten desselben Relais')
+  const e = errors(tor); ok(!e.length, `keine Regelfehler ${e.slice(0, 2).join('; ')}`)
+  // Gegenprobe: fremde Bahn auf der anderen Lage quer unter der Eingangsseite
+  const inp = sides.find(s => s.kind === 'input')!, t = tor.tracks.filter(t => inp.nets.includes(t.net)).sort((a, b) => Math.hypot(b.a.x - b.b.x, b.a.y - b.b.y) - Math.hypot(a.a.x - a.b.x, a.a.y - a.b.y))[0]
+  const m = { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, net = tor.nets.findIndex(n => /3V3/.test(n)), other = t.layer === 'F.Cu' ? 'B.Cu' : 'F.Cu'
+  const bad = runDrc({ ...tor, tracks: [...tor.tracks, { a: { x: m.x - 0.5, y: m.y - 0.5 }, b: { x: m.x + 0.5, y: m.y + 0.5 }, w: 0.3, layer: other, net }] }).violations.filter(v => v.severity === 'error' && /^Trennstrecke/.test(v.text))
+  ok(bad.length >= 1 && new Set(bad.map(v => v.text)).size === bad.length && /anderen Lage/.test(bad[0].text), `fremde Bahn unter der Eingangsseite fällt auf: ${bad.map(v => v.text.slice(0, 95)).join(" | ")}`)
+}
+
+console.log('Beschriftung')
+const drohne = build('Drohne mit ESP32, 4 Motoren, LiPo-Akku').b
+for (const [name, b] of [['Garagentor', tor], ['Drohne', drohne]] as const) for (const l of ['F.SilkS', 'B.SilkS']) {
+  const t = b.texts.filter(t => t.layer === l && t.text.trim()).map(t => ({ t: t.text, x: textBox(t) })), hits: string[] = []
+  t.forEach((p, i) => t.slice(i + 1).forEach(q => { if (p.x.minX < q.x.maxX && p.x.maxX > q.x.minX && p.x.minY < q.x.maxY && p.x.maxY > q.x.minY) hits.push(p.t + '/' + q.t) }))
+  ok(!hits.length, `${name} ${l}: ${t.length} Texte, keiner liegt auf einem anderen ${hits.slice(0, 3).join(' ')}`)
+}
+
+console.log('Weitere Bausteine')
+{
+  ok(LIMITS.railA === BUCK_HV.amps && !P('Schaltregler 12 V auf 5 V, 3 A').plan.blocking.length, '5 V mit 3 A: Regler TPS54360B, kein Halt')
+  ok(ids('ESP32 mit RFID Leser RC522, USB-C').includes('rfid') && P('ATmega328P mit RFID Leser, 12 V').plan.blocking.some(t => /RFID/.test(t)), 'RFID-Anschluss am ESP32; am ATmega328P hält der Plan an')
+  ok(senseFor(24.4)?.type === 'INA219' && senseFor(45.4)?.type === 'INA228' && !senseFor(90), 'Messbaustein nach der Stoßspannung')
+  const s = P('ESP32 mit Strommessung an 24 V'), isen = s.plan.blocks.find(b => b.block.id === 'isense')
+  ok(!!isen && /INA228/.test(isen.block.title) && s.req.features.includes('i2c') && s.plan.blocks.find(b => /^revpol/.test(b.block.id))?.rename.VIN === 'VIN_S', 'Strommessung an 24 V: INA228 hinter dem Verpolschutz')
+  ok(P('ESP32 mit Strommessung, USB-C').plan.blocking.some(t => /Strommessung/.test(t)), 'Strommessung am USB-Eingang: hält an statt still zu fehlen')
+  ok(bridgeFits(10.8, 13.2, true) && !bridgeFits(21.6, 26.4, true), 'VNH5019 nur für 12 V')
+  const m = P('ESP32 steuert einen 12-V-Motor mit 6 A, Versorgung 12 V'), m24 = P('ESP32 steuert einen 24-V-Motor mit 5 A, Versorgung 24 V')
+  ok(m.plan.blocks.some(b => b.block.id === 'motor_big') && !m.plan.blocking.length && m.plan.gpio.some(g => g.signal === 'M1_PWM') && m24.plan.blocking.some(t => /12-V-Motoren/.test(t)), `12 V 6 A baubar (bis ${VNH5019.amps} A), 24 V 5 A hält an`)
+}
+
+console.log('STM32F103')
+{
+  const r = P('STM32F103 mit CAN, RS-485, I2C und 2 Relais auf der Platine, 24 V'), pin = (s: string) => r.plan.gpio.find(g => g.signal === s)?.pin
+  ok(r.req.mcu === 'stm32f103' && !r.plan.blocking.length && pin('CAN_TX') === 'PB9' && pin('CAN_RX') === 'PB8' && pin('SDA') === 'PB7' && pin('SCL') === 'PB6', 'CAN und I²C an den Pins, die der Chip dafür hat')
+  ok(P('Platine mit STM32 und 2 LEDs').req.mcu === 'stm32' && P('Blue Pill mit 2 LEDs, USB-C').req.mcu === 'stm32f103', '„STM32" ohne Typ bleibt eine Rückfrage')
+}
+
+console.log('Bestücken und Bestellen')
+{
+  const open = cplParts(tor).filter(f => !cplCorrection(tor, f).sure), q = tor.footprints.find(f => f.lib.endsWith(':SOT-23'))!
+  ok(open.length <= 4 && cplCorrection(tor, q).deg === 180, `Drehung ohne Netz belegt bis auf ${open.map(f => f.ref).join(' ')}`)
+  const other = { ...q, props: { ...q.props, LCSC: 'C1' } }; ok(cplCorrection(tor, other).why !== cplCorrection(tor, q).why, 'die Tabelle gilt nur für ihre Bestellnummer')
+  ok(bomLines(tor).every(l => l.lcsc || l.mpn) && /Manufacturer Part Number/.test(jlcBomCsv(tor)) && /MKDS 1,5\/ 3-5,08/.test(jlcBomCsv(tor)), 'jede Position mit Bestell- oder Herstellernummer')
+}
+console.log(failed ? `\n${failed} FEHLER` : '\nRelais und Bausteine: alles in Ordnung'); process.exit(failed ? 1 : 0)
