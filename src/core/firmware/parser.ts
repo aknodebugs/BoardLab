@@ -16,7 +16,7 @@ export type Expr = { line: number } & (
   | { k: 'cast'; t: TN; a: Expr } | { k: 'make'; t: TN; args: Expr[] } | { k: 'szt'; t: TN } | { k: 'sze'; a: Expr }
   | { k: 'init'; items: { n?: string; v: Expr }[] } | { k: 'new'; t: TN; n?: Expr; args: Expr[] } | { k: 'lam'; fn: FnDecl })
 /** q: Klasse davor bei „int Zaehler::anzahl = 7;" (statische Klassenvariable). */
-export interface VarDecl { n: string; t: TN; init?: Expr; args?: Expr[]; stat?: boolean; q?: string; line: number }
+export interface VarDecl { n: string; t: TN; init?: Expr; args?: Expr[]; stat?: boolean; q?: string; mut?: boolean; line: number }
 export type Stmt = { line: number } & (
   | { k: 'expr'; e: Expr } | { k: 'decl'; ds: VarDecl[] } | { k: 'block'; b: Stmt[] } | { k: 'empty' }
   | { k: 'if'; c: Expr; a: Stmt; b?: Stmt } | { k: 'while'; c: Expr; b: Stmt } | { k: 'do'; c: Expr; b: Stmt }
@@ -102,17 +102,17 @@ export function parse(toks: Tok[]): Top[] {
     return isId(e) && is('=', e + 1)
   }
 
-  interface Spec { t: TN; stat: boolean; con: boolean; ext: boolean }
+  interface Spec { t: TN; stat: boolean; con: boolean; ext: boolean; mut: boolean }
   const attrs = () => { for (;;) { if (is('__attribute__') || is('alignas')) { p++; p += skipPar(0) } else if (is('[') && is('[', 1)) p += skipPar(0, '[', ']'); else return } }
   function spec(): Spec {
-    let stat = false, con = false, ext = false, name = '', uns = false, sig = false, lng = 0, shrt = false, chr = false, any = false
+    let stat = false, con = false, ext = false, mut = false, name = '', uns = false, sig = false, lng = 0, shrt = false, chr = false, any = false
     const line = cur().line
     for (;;) {
       attrs()
       const t = cur()
       if (t.k !== 'id') break
       if (NOT_YET[t.s]) notYet(t.s)
-      if (QUAL.has(t.s)) { p++; if (t.s === 'static') stat = true; if (t.s === 'const' || t.s === 'constexpr') con = true; if (t.s === 'extern') ext = true; continue }
+      if (QUAL.has(t.s)) { p++; if (t.s === 'static') stat = true; if (t.s === 'const' || t.s === 'constexpr') con = true; if (t.s === 'extern') ext = true; if (t.s === 'mutable') mut = true; continue }
       if (name) break
       if (WORDS.has(t.s)) { p++; any = true; if (t.s === 'unsigned') uns = true; else if (t.s === 'signed') sig = true; else if (t.s === 'long') lng++; else if (t.s === 'short') shrt = true; else if (t.s === 'char') chr = true; continue }
       if (any) { if (t.s === 'double' && lng) { p++; name = 'double' } break }
@@ -130,7 +130,7 @@ export function parse(toks: Tok[]): Top[] {
     }
     if (any && !name) name = chr ? (uns ? 'uint8' : sig ? 'int8' : 'char') : shrt ? (uns ? 'uint16' : 'int16') : lng ? (uns ? 'u' : '') + (lng > 1 ? 'llong' : 'long') : uns ? 'uint' : 'int'
     if (!name) fail(`Hier wird ein Typ erwartet (int, float, String …), gefunden ${show(cur())}.`)
-    return { t: { k: 'name', n: name, line, c: con || undefined }, stat, con, ext }
+    return { t: { k: 'name', n: name, line, c: con || undefined }, stat, con, ext, mut }
   }
   interface D { n?: string; q?: string; line: number; wrap: (t: TN) => TN; fn?: Param[] }
   function params(): Param[] { // nach „(" bis einschließlich „)"
@@ -195,7 +195,7 @@ export function parse(toks: Tok[]): Top[] {
         if (d.fn && d.n) { if (s.stat) fail(`Statische Funktionen in „${n}" werden in der Simulation nicht unterstützt.`); top.fns.push(fnRest(d.n, d.wrap(s.t), d.fn, d.line, n)); break }
         if (is(':')) fail('Bitfelder (Felder mit „: Anzahl Bits") werden in der Simulation nicht unterstützt.')
         if (!d.n) fail(`In „${n}" wird ein Feldname erwartet, gefunden ${show(cur())}.`)
-        const v: VarDecl = { n: d.n!, t: d.wrap(s.t), line: d.line }
+        const v: VarDecl = { n: d.n!, t: d.wrap(s.t), mut: s.mut || undefined, line: d.line }
         if (eat('=')) v.init = is('{') ? initList() : assign(); else if (is('{')) v.init = initList()
         ;(s.stat ? top.stats : top.fields).push(v)
         if (eat(',')) continue
@@ -278,7 +278,7 @@ export function parse(toks: Tok[]): Top[] {
       if (eat('[')) { const n = expr(); need(']', 'new'); if (eat('(')) need(')', 'new'); else if (is('{')) initList(); return { k: 'new', t: ty, n, args: [], line } }
       return { k: 'new', t: ty, args: eat('(') ? list(')') : is('{') ? (p++, list('}')) : [], line }
     }
-    if (is('delete')) { p++; if (eat('[')) need(']', 'delete'); return { k: 'cast', t: { k: 'name', n: 'void', line }, a: unary(), line } }
+    if (is('delete')) { p++; if (eat('[')) need(']', 'delete'); return { k: 'un', op: 'delete', a: unary(), line } }
     return postfix(primary())
   }
   function postfix(a: Expr): Expr {
