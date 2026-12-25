@@ -59,7 +59,7 @@ export const isAntenna = (f: Footprint) => isRfLib(f) ? /ESP32|ESP-|WROOM|WROVER
   // fremde Bibliotheken: am Modulnamen; Entwicklungsplatinen (DevKit) und Module mit Antennenstecker nicht
   : f.pads.length >= 14 && /WROOM|WROVER|ESP32-?[CSH]\d[A-Z0-9]*-MINI|ESP32-MINI|\bESP-?(?:12[EFS]?|07S?)\b/i.test(fpName(f) + ' ' + f.value) && !/DEV|KIT|BOARD|(?:\d|WROOM|WROVER|MINI)-?\d*U(?:E|\b|_)/i.test(fpName(f) + ' ' + f.value)
 // Stromkette links → rechts: Eingang, Schutz, Regler, MCU, Peripherie (Kennung des Bausteins vor dem Doppelpunkt)
-const RANK: Record<string, number> = { usbc: 0, pwr_in: 0, lipo: 1, revpol: 1, buck5v: 2, buck3v3: 3, ldo3v3: 3, vsys_feed: 3, esp32s3: 4, esp32wroom32: 4, esp32c3: 4, esp8266: 4, pico: 4, picow: 4, atmega328: 4 }
+const RANK: Record<string, number> = { usbc: 0, pwr_in: 0, lipo: 1, revpol: 1, j_bat: 0, bat_guard: 1, bat_rev: 1, buckboost3v3: 3, buck5v: 2, buck3v3: 3, ldo3v3: 3, vsys_feed: 3, esp32s3: 4, esp32wroom32: 4, esp32c3: 4, esp8266: 4, pico: 4, picow: 4, atmega328: 4 }
 export const POWER_IN = /^(VBUS|VIN|V_IN|VCC_IN|PWR_IN|\+?VBAT|BAT\+?|VBATT)$/i
 
 const shapeBox = (s: Shape, e: (p: Vec2) => void) => {
@@ -71,7 +71,15 @@ function boxOf(fill: (e: (p: Vec2) => void) => void): Box | null {
   fill(p => { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y })
   return x0 > x1 ? null : [x0, y0, x1, y1]
 }
-export const fabBox = (f: Footprint) => boxOf(e => { for (const g of f.graphics) if (/\.Fab$/.test(g.layer)) shapeBox(g.shape, e) })
+export const fabBox = (f: Footprint) => {
+  const b = boxOf(e => { for (const g of f.graphics) if (/\.Fab$/.test(g.layer)) shapeBox(g.shape, e) })
+  if (!b || !CARD.test(fpName(f))) return b
+  // gezeichnet ist auch die eingesteckte Karte: Der Halter steht mit seinem Hof an der Kante, die Karte ragt darüber hinaus und lässt sich greifen
+  const c = boxOf(e => { for (const g of f.graphics) if (/\.CrtYd$/.test(g.layer)) shapeBox(g.shape, e) })
+  return c && [Math.max(b[0], c[0]), Math.max(b[1], c[1]), Math.min(b[2], c[2]), Math.min(b[3], c[3])] as Box
+}
+const CARD = /^microSD_HC_Molex_104031-0811/i
+export const isCardHolder = (f: Footprint) => CARD.test(fpName(f))
 const padsBox = (f: Footprint) => boxOf(e => { for (const p of f.pads) padOutline(p).forEach(e) })
 const sideVal = (b: Box, s: Side) => s === 'left' ? b[0] : s === 'top' ? b[1] : s === 'right' ? b[2] : b[3]
 
@@ -98,7 +106,8 @@ const MATING: { re: RegExp; side: Side | null; /** Bibliothek, für die der Eint
   { re: /^BarrelJack_(CUI_PJ-063AH|CUI_PJ-102AH|GCT_DCJ200|Wuerth_6941xx301002)/i, side: 'bottom' },
   { re: /^ESP32-.*(?<!\dUE?)$/i, side: 'top' },
   { re: /^ESP-(?:12[EFS]?|07S?)$/i, side: 'top' },
-  { re: /^RaspberryPi_Pico/i, side: 'top', lib: /^Module:/i }
+  { re: /^RaspberryPi_Pico/i, side: 'top', lib: /^Module:/i },
+  { re: CARD, side: 'top', lib: /^Connector_Card:/i } // Kartenöffnung an der Seite der acht Kontakte
 ]
 /** Eintrag der Tabelle (undefined = kein Eintrag, null = ausdrücklich keine Steckseite) */
 export function matingSide(f: Footprint): Side | null | undefined {

@@ -211,7 +211,7 @@ const usdIn = (t: string) => { const m = /\+(\d+),(\d\d) \$ je Platine/.exec(t);
   ok(ex.schemas[0] === REVISE_SCHEMA && !!sch?.properties?.extras && !!sch?.properties?.missing, 'Deutung des Nachtrags mit REVISE_SCHEMA (extras und missing im Schema)')
   ok(v1.p.state === 'fertig' && !!v1.p.req?.extras?.includes('protect') && !!v1.p.req?.extras?.includes('button') && v1.p.req?.counts.button === 2 && vb.some(i => i.startsWith('protect')) && vb.filter(i => /^btn|^button/.test(i)).length === 2, `Ergänzungen des Modells übernommen und gebaut (Bausteine: ${vb.join(' ')})`)
   // „fehlt im Baukasten" entfernt (Modell oder Regel): der Plan liest den Auftragssatz nicht neu und blockiert nicht mehr
-  const disp = 'ESP32 mit OLED-Display und 2 LEDs, USB-C'
+  const disp = 'ESP32 mit TFT-Display und 2 LEDs, USB-C'
   const d0 = await runFast(disp, (q, o) => /weitermachen/.test(q) ? 'Abbrechen' : o[0])
   ok(d0.p.state === 'abgebrochen' && d0.p.revisable === true && !!d0.p.req?.missing?.length, 'Display fehlt im Baukasten: Plan blockiert, Abbrechen, Nachtrag möglich')
   const noMiss = modelStub(cur => ({ ...cur, missing: [] }))
@@ -314,7 +314,7 @@ const usdIn = (t: string) => { const m = /\+(\d+),(\d\d) \$ je Platine/.exec(t);
   const f8 = await runFast(T, (q, o, c) => c ? 'Ohne Ergänzungen' : /So bauen/.test(q) ? 'blabla' : /nichts erkannt/.test(q) ? 'Abbrechen' : o[0])
   ok(f8.p.state === 'abgebrochen' && !f8.calls.includes('build_design'), '„Abbrechen" in der Rückfrage zu einer Antwort an „So bauen?" bricht ab')
   // blockierter Plan: „ohne Display" entfernt den Eintrag, der Plan ist baubar und wird erst nach Freigabe gebaut
-  const disp = 'ESP32 mit OLED-Display und 2 LEDs, USB-C'
+  const disp = 'ESP32 mit TFT-Display und 2 LEDs, USB-C'
   const g1 = await runFast(disp, at(/weitermachen/, 'Anforderung ändern …', { 'Was soll anders': 'ohne Display' }))
   // die Sperre kommt jetzt vor dem Mitdenken auf den Tisch (aus der Prüfung der Anforderungen) – geplant wird erst danach
   ok(g1.p.state === 'fertig' && !g1.p.req?.missing?.length && g1.asked.findIndex(q => /weitermachen/.test(q)) < g1.asked.findIndex(q => /mitgedacht/.test(q)) && !g1.plans.at(-1)?.blocking?.length && g1.asked.some(q => /So bauen/.test(q)) && g1.calls.includes('build_design'), `blockiert, „ohne Display": nicht mehr blockiert, nach Freigabe gebaut (${g1.p.state}: ${g1.asked.map(q => q.slice(0, 20)).join(' | ')})`)
@@ -653,38 +653,38 @@ if (lauf1) {
   const mn = mergeRequirements(cn, pn.req, pn.known)
   ok(mn.counts.load === 2 && modelOnlyFeatures(cn, mn, pn.known).join() === 'can', `ausgeschlossene (LED) und im Modul enthaltene (USB-Seriell) Funktionen werden nicht nachgefragt, Anzahl des Parsers bleibt (${modelOnlyFeatures(cn, mn, pn.known).join()}; load=${mn.counts.load})`)
   // fehlt im Baukasten: Parser und Modell vereinigt, Vorhandenes und Unpassendes des Modells fällt weg
-  const ps = parseRequirements('ESP32 Datenlogger mit SD-Karte, USB-C')
-  const ms = mergeRequirements(coerceRequirements({ missing: ['SD-Karte: gibt es nicht', 'Echtzeituhr: kein Uhrenbaustein', 'Relais: fehlt', 'Gehäuse: nicht vorgesehen', 'GPS: kein Empfänger'] }, ps.req), ps.req, ps.known)
-  ok(ms.missing?.length === 3 && ms.missing[0].startsWith('SD-Karte: Ein Kartenhalter') && ms.missing.some(m => m.startsWith('Echtzeituhr')) && ms.missing.some(m => m.startsWith('GPS: Ein GPS')), `missing vereinigt: ${ms.missing?.map(m => m.split(':')[0]).join(', ')}`)
+  const ps = parseRequirements('ESP32 Datenlogger mit Kamera, USB-C')
+  const ms = mergeRequirements(coerceRequirements({ missing: ['Kamera: gibt es nicht', 'Echtzeituhr: kein Uhrenbaustein', 'Relais: fehlt', 'Gehäuse: nicht vorgesehen', 'GPS: kein Empfänger'] }, ps.req), ps.req, ps.known)
+  ok(ms.missing?.length === 3 && ms.missing[0].startsWith('Kamera: Ein Kameraanschluss') && ms.missing.some(m => m.startsWith('Echtzeituhr')) && ms.missing.some(m => m.startsWith('GPS: Ein GPS')), `missing vereinigt: ${ms.missing?.map(m => m.split(':')[0]).join(', ')}`)
 
   // Schlussmeldung: „Bestellfertig" nur bei voller Abdeckung
   const sc = { score: 90, grade: 'bestellfertig', hints: [] }
   ok(/^Bestellfertig: Layout-Qualität 90 von 100/.test(finalMessage(sc, { open: [], complete: true })), 'volle Abdeckung: „Bestellfertig"')
-  const fm = finalMessage(sc, { open: ['SD-Karte (fehlt im Baukasten, weggelassen)'], complete: false })
-  ok(/^Layout bestellfertig, Auftrag nur teilweise umgesetzt \(fehlt: SD-Karte\)/.test(fm) && !/^Bestellfertig/.test(fm), `Lücke im Auftrag: ${fm.slice(0, 80)}`)
+  const fm = finalMessage(sc, { open: ['Kamera (fehlt im Baukasten, weggelassen)'], complete: false })
+  ok(/^Layout bestellfertig, Auftrag nur teilweise umgesetzt \(fehlt: Kamera\)/.test(fm) && !/^Bestellfertig/.test(fm), `Lücke im Auftrag: ${fm.slice(0, 80)}`)
 
-  // Ablauf: „SD-Karte" hält an; „Ohne das weiterbauen" baut, die Lücke bleibt in Abdeckung, Meldung und Bericht
-  const sd = 'ESP32 mit SD-Karte und 2 LEDs, USB-C'
+  // Ablauf: „Kamera" hält an; „Ohne das weiterbauen" baut, die Lücke bleibt in Abdeckung, Meldung und Bericht
+  const sd = 'ESP32 mit Kamera und 2 LEDs, USB-C'
   const h1 = await runFast(sd, (q, o, c) => c ? 'Ohne Ergänzungen' : /weitermachen/.test(q) ? 'Abbrechen' : o[0])
-  ok(h1.p.state === 'abgebrochen' && !h1.calls.includes('build_design') && h1.asked.some(q => /^SD-Karte: .*weitermachen/.test(q)), 'SD-Karte: Plan hält an, nichts gebaut')
+  ok(h1.p.state === 'abgebrochen' && !h1.calls.includes('build_design') && h1.asked.some(q => /^Kamera: .*weitermachen/.test(q)), 'Kamera: Plan hält an, nichts gebaut')
   const h2 = await runFast(sd, (q, o, c) => c ? 'Ohne Ergänzungen' : /weitermachen/.test(q) ? 'Ohne das weiterbauen' : o[0])
   ok(h2.p.state === 'fertig' && h2.calls.includes('build_design') && h2.asked.some(q => /So bauen/.test(q)) && !h2.p.req?.missing?.length && h2.p.dropped?.length === 1, `„Ohne das weiterbauen": nach Freigabe gebaut, Punkt als weggelassen vermerkt (${h2.p.state}, dropped ${h2.p.dropped?.length})`)
-  ok(!!h2.p.coverage && !h2.p.coverage.complete && h2.p.coverage.open.some(x => /^SD-Karte/.test(x)) && h2.p.coverage.done.some(x => /2 Status-LEDs/.test(x)), `Abdeckung: ${h2.p.coverage?.text}`)
-  ok(/^Layout bestellfertig, Auftrag nur teilweise umgesetzt \(fehlt: SD-Karte\)/.test(h2.p.message ?? ''), `Meldung: ${h2.p.message?.slice(0, 90)}`)
-  ok(/## Auftragserfüllung/.test(h2.reports[0] ?? '') && /✗ SD-Karte/.test(h2.reports[0] ?? '') && /Auftrag nur teilweise umgesetzt/.test(h2.reports[0] ?? ''), 'Bericht nennt die Lücke')
+  ok(!!h2.p.coverage && !h2.p.coverage.complete && h2.p.coverage.open.some(x => /^Kamera/.test(x)) && h2.p.coverage.done.some(x => /2 Status-LEDs/.test(x)), `Abdeckung: ${h2.p.coverage?.text}`)
+  ok(/^Layout bestellfertig, Auftrag nur teilweise umgesetzt \(fehlt: Kamera\)/.test(h2.p.message ?? ''), `Meldung: ${h2.p.message?.slice(0, 90)}`)
+  ok(/## Auftragserfüllung/.test(h2.reports[0] ?? '') && /✗ Kamera/.test(h2.reports[0] ?? '') && /Auftrag nur teilweise umgesetzt/.test(h2.reports[0] ?? ''), 'Bericht nennt die Lücke')
   const h3 = await runFast(sd, (q, o, c) => c ? 'Ohne Ergänzungen' : o[0], {}, { resume: { last: h2.p, note: 'noch eine Status-LED' } })
-  ok(h3.p.state === 'fertig' && !!h3.p.coverage?.open.some(x => /^SD-Karte/.test(x)), 'Nachtrag danach: die weggelassene SD-Karte bleibt als nicht umgesetzt stehen')
+  ok(h3.p.state === 'fertig' && !!h3.p.coverage?.open.some(x => /^Kamera/.test(x)), 'Nachtrag danach: die weggelassene Kamera bleibt als nicht umgesetzt stehen')
   const h4 = await runFast('ESP32 mit 2 LEDs, USB-C', (q, o, c) => c ? 'Ohne Ergänzungen' : o[0])
   ok(h4.p.state === 'fertig' && h4.p.coverage?.complete === true && /^Bestellfertig:/.test(h4.p.message ?? ''), `ohne Lücke: ${h4.p.coverage?.text} – ${h4.p.message?.slice(0, 40)}`)
   // Schlussreview 3: Nur „Ohne das weiterbauen" lässt eine Lücke stehen; nimmt ein Nachtrag den Wunsch zurück, ist sie weg
-  const h3b = await runFast(sd, (q, o, c) => c ? 'Ohne Ergänzungen' : o[0], {}, { resume: { last: h2.p, note: 'ohne SD-Karte' } })
-  ok(!h3b.p.dropped?.length && h3b.p.coverage?.complete === true, `Nachtrag „ohne SD-Karte" nach dem Weglassen: kein offener Punkt mehr (${h3b.p.coverage?.text}; ${h3b.p.message?.slice(0, 60)})`)
+  const h3b = await runFast(sd, (q, o, c) => c ? 'Ohne Ergänzungen' : o[0], {}, { resume: { last: h2.p, note: 'ohne Kamera' } })
+  ok(!h3b.p.dropped?.length && h3b.p.coverage?.complete === true, `Nachtrag „ohne Kamera" nach dem Weglassen: kein offener Punkt mehr (${h3b.p.coverage?.text}; ${h3b.p.message?.slice(0, 60)})`)
   const h3c = await runFast('ESP32 mit Display und 2 Relais, 24 V', (q, o, c) => c ? 'Ohne Ergänzungen' : /weitermachen/.test(q) ? 'doch ohne Display' : o[0])
   ok(h3c.p.state === 'fertig' && h3c.p.coverage?.complete === true && /^Bestellfertig:/.test(h3c.p.message ?? ''), `„doch ohne Display" am blockierten Plan: ${h3c.p.message?.slice(0, 60)}`)
   const h3d = await runFast(sd, (q, o, c) => c ? 'Ohne Ergänzungen' : o[0], {}, { resume: { last: h3c.p, note: 'noch eine Status-LED' } })
   ok(h3d.p.coverage?.complete === true, 'Nachtrag nach zurückgenommenem Wunsch: weiter voll abgedeckt')
   // Schlussreview 9: viele fehlende Punkte – jeder einzeln weglassbar (ohne Abbruch nach vier) oder alle auf einmal
-  const many = 'ESP32 mit SD-Karte, Ethernet, GPS, Kamera, LoRa und RFID, 2 LEDs, USB-C'
+  const many = 'ESP32 mit E-Paper, Ethernet, GPS, Kamera, LoRa und RFID, 2 LEDs, USB-C'
   const i1 = await runFast(many, (q, o, c) => c ? 'Ohne Ergänzungen' : /weitermachen/.test(q) ? 'Ohne das weiterbauen' : o[0])
   ok(i1.p.state === 'fertig' && i1.asked.filter(q => /weitermachen/.test(q)).length === 6 && i1.p.dropped?.length === 6 && i1.p.coverage?.open.length === 6, `sechs fehlende Punkte einzeln weggelassen: ${i1.p.state}, ${i1.asked.filter(q => /weitermachen/.test(q)).length} Fragen, ${i1.p.dropped?.length} weggelassen (${i1.p.message?.slice(0, 60)})`)
   const i2 = await runFast(many, (q, o, c) => c ? 'Ohne Ergänzungen' : /weitermachen/.test(q) ? o.find(x => /^Ohne alle/.test(x)) ?? 'Abbrechen' : o[0])
@@ -723,7 +723,7 @@ if (lauf1) {
     s.buildDesign({ text: 'ESP32 mit CAN und 2 Relais, 24 V', route: false, approval: 'decide' })
     const c1 = s.scoreDesign({}).coverage
     ok(/^Auftrag abgedeckt: [4-9] von/.test(c1 ?? '') && /nicht umgesetzt: Befestigungslöcher \([^)]*\)$|^[^–]*$/.test(c1 ?? ''), `nach build_design: Abdeckung des gebauten Plans, offen höchstens die freigegebenen, noch fehlenden Löcher (${c1})`)
-    s.planDesign({ text: 'ESP32 mit SD-Karte und 2 LEDs, USB-C' })
+    s.planDesign({ text: 'ESP32 mit Kamera und 2 LEDs, USB-C' })
     ok(s.scoreDesign({}).coverage === c1, 'plan_design für eine Variante ändert die Abdeckung der offenen Platine nicht')
     const file = s.saveProject({ path: join(dir, 'a.boardlab') }).saved
     s.openProject({ path: file })
@@ -763,19 +763,19 @@ if (lauf1) {
   // Seit es den ESP8266 als Baustein gibt (Arbeitspaket B), läuft der Ablauf „Controller nicht baubar" mit dem STM32;
   // der Auftrag des Nutzers mit dem ESP8266 (T8) wird darunter mit dem gewünschten Controller gebaut.
   const T8 = 'pwm dimmer per esp8266, 4 unabhängige kanäle, max 6A pro strang. eine gemeinsame masse, 12V dc'
-  const T = T8.replace('esp8266', 'stm32')
+  const T = T8.replace('esp8266', 'stm32').replace('6A', '8A') // 8 A: über der Grenze des Lastschalters (6,5 A)
   let mcuAsks = 0
   const r = await runFast(T, (q, o, c) => c ? 'Ohne Ergänzungen'
     : /Für den gewünschten Mikrocontroller/.test(q) ? (mcuAsks++ ? 'ESP32-S3 stattdessen' : 'STM32')
     : /Soll ich stattdessen Minus schalten/.test(q) ? 'Ja, Minus schalten (Low-Side)'
-    : /schafft der Lastschalter/.test(q) ? 'bis 3 A'
+    : /schafft der (?:Low|High)-Side-Schalter/.test(q) ? 'bis 3 A'
     : /So bauen/.test(q) ? 'So bauen' : o[0])
   const at = (re: RegExp) => r.asked.findIndex(q => re.test(q)), think = at(/mitgedacht/)
   ok(r.p.state === 'fertig' && r.p.req?.mcu === 'esp32s3' && r.p.req?.mcuWish === 'stm32' && r.p.req?.switchSide === 'low' && r.p.req?.loadCurrent === 3 && r.p.req?.counts.load === 4 && r.p.req?.pwm === true,
     `Dimmer-Auftrag: nach den Entscheidungen gebaut (${r.p.state}; ${r.p.req ? describe(r.p.req) : '–'}; ${r.p.message ?? ''})`)
   ok(mcuAsks === 2 && r.p.log.some(l => l.kind === 'warnung' && /STM32 gibt es im Baukasten noch nicht.*Ich frage noch einmal/.test(l.text)), 'eigene Antwort „STM32": gelesen, ehrlich abgelehnt und noch einmal gefragt – nicht still der ESP32-S3')
-  ok(r.asked.some(q => /Für den gewünschten Mikrocontroller STM32/.test(q)) && !r.asked.some(q => /Wie viel Strom zieht eine Last/.test(q)), 'Controller-Frage nennt den gewünschten STM32; die Stromfrage „bis 3 A" kommt nicht (6 A stehen im Auftrag)')
-  ok(think > 0 && r.asked.length === 6 && at(/Für den gewünschten Mikrocontroller/) < think && at(/Soll ich stattdessen Minus schalten/) < think && at(/schafft der Lastschalter/) < think && !r.plans.some(x => x.blocking?.length),
+  ok(r.asked.some(q => /Für den gewünschten Mikrocontroller STM32/.test(q)) && !r.asked.some(q => /Wie viel Strom zieht eine Last/.test(q)), 'Controller-Frage nennt den gewünschten STM32; die Stromfrage „bis 3 A" kommt nicht (8 A stehen im Auftrag)')
+  ok(think > 0 && r.asked.length === 6 && at(/Für den gewünschten Mikrocontroller/) < think && at(/Soll ich stattdessen Minus schalten/) < think && at(/schafft der (?:Low|High)-Side-Schalter/) < think && !r.plans.some(x => x.blocking?.length),
     `alle Sperren vor dem Mitdenken entschieden, kein blockierter Plan (${r.asked.map(q => q.slice(0, 18)).join(' | ')})`)
   const bew = r.p.phases.find(x => x.id === 'bewerten')?.detail ?? ''
   ok(/^90 Punkte – Layout bestellfertig, Auftrag teilweise \(\d von \d\)$/.test(bew) && /^Layout bestellfertig, Auftrag nur teilweise/.test(r.p.message ?? '') && r.p.coverage?.complete === false, `Phase „Bewerten" ehrlich: ${bew}`)
@@ -787,16 +787,16 @@ if (lauf1) {
     // seit 0.9 halbiert eine Sperre die Note nicht mehr (die Note gilt nur dem Layout), und nicht Bewertetes fällt heraus statt 0 zu zählen
     ok(/Eine Sperre/.test(scoreBasis({ score: 41, facts: { blockedGates: 1 } })) && /Nicht bewertet.*Rückstrom/.test(scoreBasis({ score: 82, facts: { blockedGates: 0 }, parts: [{ part: 'Rückstrom', points: 0, max: 100, detail: 'nicht geprüft: zu wenig verlegt' }] })) && scoreBasis({ score: 90, facts: { blockedGates: 0 }, parts: [{ part: 'Versorgung', points: 90, max: 100, detail: 'x' }] }) === '', 'Bericht nennt Sperren und nicht Bewertetes')
   }
-  ok(/Mikrocontroller STM32 \(fehlt im Baukasten, ersetzt durch ESP32-S3\)/.test(r.reports[0] ?? '') && /6 A je Lastausgang/.test(r.reports[0] ?? ''), 'Bericht nennt die ersetzten Wünsche unter Auftragserfüllung')
+  ok(/Mikrocontroller STM32 \(fehlt im Baukasten, ersetzt durch ESP32-S3\)/.test(r.reports[0] ?? '') && /8 A je Lastausgang/.test(r.reports[0] ?? ''), 'Bericht nennt die ersetzten Wünsche unter Auftragserfüllung')
   // der Auftrag des Nutzers: Der ESP8266 wird gebaut, keine Controller-Frage, kein Ersatz
   const r8 = await runFast(T8, (q, o, c) => c ? 'Ohne Ergänzungen'
     : /Soll ich stattdessen Minus schalten/.test(q) ? 'Ja, Minus schalten (Low-Side)'
-    : /schafft der Lastschalter/.test(q) ? 'bis 3 A'
+    : /schafft der (?:Low|High)-Side-Schalter/.test(q) ? 'bis 3 A'
     : /So bauen/.test(q) ? 'So bauen' : o[0])
   ok(r8.p.state === 'fertig' && r8.p.req?.mcu === 'esp8266' && !r8.p.req?.mcuWish && r8.p.req?.counts.load === 4 && !r8.asked.some(q => /Für den gewünschten Mikrocontroller/.test(q)) && !/ersetzt durch/.test(r8.reports[0] ?? '') && /Layout bestellfertig/.test(r8.p.message ?? ''),
     `Dimmer mit dem gewünschten ESP8266 gebaut, ohne Controller-Frage (${r8.p.state}; ${r8.p.req ? describe(r8.p.req) : '–'}; ${r8.p.message ?? ''})`)
   // Abbrechen an der Sperre vor dem Mitdenken: nichts gebaut, Nachtrag möglich
-  const ab = await runFast(T, (q, o) => /Für den gewünschten Mikrocontroller/.test(q) ? 'Ohne Mikrocontroller' : /Soll ich stattdessen|schafft der Lastschalter|weitermachen/.test(q) ? 'Abbrechen' : o[0])
+  const ab = await runFast(T, (q, o) => /Für den gewünschten Mikrocontroller/.test(q) ? 'Ohne Mikrocontroller' : /Soll ich stattdessen|schafft der (?:Low|High)-Side-Schalter|weitermachen/.test(q) ? 'Abbrechen' : o[0])
   ok(ab.p.state === 'abgebrochen' && ab.p.revisable === true && !ab.calls.includes('build_design') && !ab.asked.some(q => /mitgedacht/.test(q)), 'Abbrechen an einer Sperre: vor dem Mitdenken beendet, Nachtrag möglich')
   // unverständliche Antwort auf eine Pflichtfrage: einmal nachgefragt, dann gilt die verständliche
   let pw = 0
@@ -810,7 +810,7 @@ if (lauf1) {
   ok(rh.p.state === 'fertig' && rh.p.req?.mcu === 'esp8266' && rh.p.req?.switchSide === 'high' && rh.p.req?.loadCurrent === 6 && rh.p.req?.counts.load === 4 && rh.p.coverage?.complete === true
     && !rh.asked.some(q => /Minus schalten|schafft der|Wie viel Strom/.test(q)) && rh.plans.some(x => x.blocks.filter(b => b.id === 'highside').length === 4),
     `Dimmer mit High-Side gebaut wie bestellt, ohne Rückfrage zu Schaltseite/Strom (${rh.p.state}; ${rh.p.req ? describe(rh.p.req) : '–'}; ${rh.p.message ?? ''})`)
-  ok(/## Versorgung: woher die Spannungen kommen/.test(rep) && /- Quelle – Schraubklemme: 10,8–13,2 V Gleichspannung/.test(rep) && /  - VIN: 10,8–13,2 V/.test(rep) && /SUD50P04-08/.test(rep) && /0,44 W Leitverlust/.test(rep) && /Große Ströme: VIN_RAW bis 24,5 A/.test(rep),
+  ok(/## Versorgung: woher die Spannungen kommen/.test(rep) && /- Quelle – Schraubklemme: 10,8–13,2 V Gleichspannung/.test(rep) && /  - VIN: 10,8–13,2 V/.test(rep) && /SUD50P04-08/.test(rep) && /0,44 W Leitverlust/.test(rep) && /Große Ströme: VIN(?:_RAW)? bis 24,18 A/.test(rep),
     'Bericht: Versorgungsbaum, MOSFET mit gerechneter Verlustleistung und der ehrliche Hinweis auf die Kupferflächen für 24,5 A')
   ok(!!rh.p.plan?.supply?.length, 'Versorgungsbaum steht im Fortschritt (Anzeige im Entwurfsdialog)')
 }

@@ -12,7 +12,7 @@ const B24 = req('ESP32 Steuerung 24 V mit 2 Relais und 2 Status-LEDs')
 const B44 = req('ESP32 Steuerung 24 V mit 4 Relais und 4 Status-LEDs')
 const USB = req('ESP32 mit USB-C und 2 Status-LEDs')
 const AKKU = req('ESP32 mit Akku und 2 Status-LEDs')
-const DISP = req('ESP32 mit USB-C, OLED-Display und 2 LEDs')
+const DISP = req('ESP32 mit USB-C, TFT-Display und 2 LEDs')
 const RS = req('ESP32 Steuerung 24 V mit RS-485, 2 Relais und 2 Status-LEDs')
 const BTN = req('ESP32 mit USB-C, 4 Status-LEDs und 2 Tastern')
 const PWR = req('ESP32 mit USB-C, 4 Status-LEDs und Betriebs-LED')
@@ -125,7 +125,7 @@ ok(!!DISP.missing?.some(m => m.startsWith('Display')), 'Basis Display: „fehlt 
   }
   const s = rev(DISP, 'statt Display lieber 4 LEDs')
   ok(!s.missing && s.counts.led === 4, `„statt Display lieber 4 LEDs": Eintrag weg, 4 LEDs (${show(d(DISP, 'statt Display lieber 4 LEDs'))})`)
-  ok(same(d(USB, 'mit OLED-Display'), ['noch nicht baubar: ' + DISP.missing![0]]), '„mit OLED-Display": noch nicht baubar: Display')
+  ok(same(d(USB, 'mit TFT-Display'), ['noch nicht baubar: ' + DISP.missing![0]]), '„mit TFT-Display": noch nicht baubar: Display')
   // freie Antwort im Ablauf (merge): Fehlendes kommt dazu
   ok(!!applyAnswer(USB, 'frei', 'mit Display').missing?.length, 'freie Antwort „mit Display" setzt „fehlt im Baukasten"')
   // Modell-JSON: allgemein nur dazu (Parser-Fund bleibt), bei Nachträgen gilt die Liste des Modells

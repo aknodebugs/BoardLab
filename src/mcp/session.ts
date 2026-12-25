@@ -24,6 +24,9 @@ import { swapPins } from '../core/design/layout/pinswap'
 import { routeBest } from '../core/design/layout/variants'
 import { addHoles } from '../core/design/layout/holes'
 import { netCurrents, trackLoads, viaCurrent } from '../core/current/ampacity'
+import { revpolMaxAmps } from '../core/design/entry'
+import { finishBoard, hasFinish, stripFinish, type FinishParts, type FinishReport } from '../core/design/finish'
+import { ISO_GAP, isolatedNets } from '../core/design/isolation'
 import { findPowerStage, pathText, powerPaths, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import { releaseState, type ReleaseState } from '../core/quality/release'
 import { layoutQuality } from '../core/quality/quality'
@@ -1106,26 +1109,26 @@ export class Session {
       controller_details: 'list_capabilities mit controller (Kennung) liefert die Pinbelegung mit Fähigkeiten, Programmierweg und Grenzen dieses Controllers.',
       controllers_not_available: CONTROLLERS.filter(c => !c.available).map(c => c.short),
       controller_rule: 'Nur controllers_available lässt sich bauen. Nennt der Nutzer einen anderen, das ehrlich sagen und ihn entscheiden lassen – nie still ersetzen und keinen Controller als verfügbar nennen, der hier nicht unter controllers_available steht.',
-      supply: [`USB-C 5 V (höchstens ${de(LIMITS.usbA)} A)`, `Gleichspannung über Klemme bis ${de(Math.min(LIMITS.buck3v3[1], LIMITS.revpolVds))} V`, 'eine Li-Ion-Zelle mit Laderegler', 'keine Netzspannung (230 V) und keine Wechselspannung auf der Platine'],
+      supply: [`USB-C 5 V (höchstens ${de(LIMITS.usbA)} A)`, `Gleichspannung über Klemme bis ${de(Math.min(LIMITS.buck3v3[1], LIMITS.revpolVds))} V`, 'eine Li-Ion-Zelle mit Laderegler, Lastpfad, Verpol- und Tiefentladeschutz', 'keine Netzspannung (230 V) und keine Wechselspannung auf der Platine'],
       rails: ['3,3 V', '5 V'],
       load_outputs: {
         switch: LOAD_SWITCH.high ? 'Minus schalten (Low-Side, N-MOSFET) oder Plus schalten (High-Side, P-MOSFET; für Lasten an gemeinsamer Masse)' : 'nur Minus schalten (Low-Side, N-MOSFET AO3400A; die Lasten hängen gemeinsam an Plus) – Plus schalten (High-Side, P-Kanal) gibt es noch nicht',
         max_current_a: LIMITS.lowsideA,
         max_voltage_v: LIMITS.revpolVds,
         ...(LOAD_SWITCH.high ? {
-          low_side: `N-MOSFET AO3400A (SOT-23), bis ${de(LIMITS.lowsideA)} A je Ausgang; die Lasten hängen gemeinsam an Plus`,
+          low_side: `N-MOSFET bis ${de(LIMITS.lowsideA)} A je Ausgang (über 3 A im TO-252 mit Gate-Treiber); die Lasten hängen gemeinsam an Plus`,
           high_side: `P-MOSFET ${PFET.type} (TO-252), Lasten an gemeinsamer Masse; Strom je Ausgang aus Erwärmung gerechnet: bei 12 V bis ${de(highSideMaxAmps(10.8, 13.2, false))} A (mit PWM ${de(highSideMaxAmps(10.8, 13.2, true))} A), bei 24 V bis ${de(highSideMaxAmps(21.6, 26.4, false))} A; Eingang ${de(HIGHSIDE_VMIN)}–${de(HIGHSIDE_VMAX)} V`,
-          pwm: `Low-Side direkt vom GPIO; High-Side mit Gate-Treiber ${GATE_DRIVER.type} (nur bis ${de(HIGHSIDE_PWM_VMAX)} V Eingang), Schaltverluste und höchste sinnvolle Frequenz stehen in der Entscheidung „Lastausgänge"`,
-          flyback: 'Freilaufdiode nur bei induktiver oder unbekannter Last (SS14/SS34/SS54 nach Strom), bei LED/Lampe/Heizung entfällt sie',
-          no_lcsc: `${PFET.type} und ${GATE_DRIVER.type} haben keine geprüfte LCSC-Nummer`
+          pwm: `Low-Side direkt vom GPIO oder mit Treiber; High-Side mit Gate-Treiber ${GATE_DRIVER.type} (nur bis ${de(HIGHSIDE_PWM_VMAX)} V Eingang), Schaltverluste und höchste sinnvolle Frequenz stehen in der Entscheidung „Lastausgänge"`,
+          flyback: 'Freilaufdiode nur bei induktiver oder unbekannter Last (SS14/SS34/SS56 nach Strom, ab 16 V Eingang 60-V-Typen), bei LED/Lampe/Heizung entfällt sie',
+          total: `alle Lasten zusammen über den Verpolschutz: bei 12 V bis ${de(Math.floor(revpolMaxAmps(10.8, 13.2)))} A, bei 24 V bis ${de(Math.floor(revpolMaxAmps(21.6, 26.4)))} A`
         } : { pwm: 'möglich (direkt vom GPIO, ohne Gate-Treiber; Schaltverluste nicht nachgerechnet)' })
       },
       supply_tree: 'plan_design liefert unter supply, woher jede Spannung kommt (Quelle → Schutz → Regler → Schienen → Verbraucher). Wechselspannung (Trafo, „12 V AC") wird erkannt und nachgefragt – gebaut wird nur für Gleichspannung.',
-      motors: `DC-Motoren über DRV8833, ${de(LIMITS.drv8833[0])}–${de(LIMITS.drv8833[1])} V, höchstens 4 Motoren; keine Schrittmotoren, kein BLDC`,
+      motors: `höchstens 4 DC-Motoren: H-Brücke DRV8833 (${de(LIMITS.drv8833[0])}–${de(LIMITS.drv8833[1])} V) oder DRV8871 (bis ${LIMITS.motorVmax} V), je ${de(LIMITS.drv8833A)} A; nur eine Drehrichtung (Propeller, motorDrive "single"): MOSFET bis ${de(LIMITS.brushedA)} A; keine Schrittmotoren, kein BLDC`,
       features: { wifi: 'WLAN/Bluetooth (im Controller)', 'usb-serial': 'USB-Seriell', can: 'CAN-Bus', rs485: 'RS-485', i2c: 'I²C-Stecker für Sensoren', motor: 'DC-Motortreiber', led: 'Status-LED', load: 'Lastausgang', lipo: 'Li-Ion-Laderegler', crystal: 'Quarz' },
-      extras: { protect: 'Sicherung und TVS am Eingang', vsense: 'Eingangsspannung messen (Spannungsteiler am ADC)', pwrled: 'Betriebs-LED', button: `Taster (bis ${BUTTON_MAX})`, signal: 'Signaleingang mit Schmitt-Trigger', preamp: 'Vorverstärker', sma: 'SMA-Buchse', inputs: `Optokoppler-Eingänge (bis ${INPUT_MAX})`, busprotect: 'TVS an CAN/RS-485' },
+      extras: { protect: 'Sicherung und TVS am Eingang', vsense: 'Eingangsspannung messen (Spannungsteiler am ADC)', pwrled: 'Betriebs-LED', button: `Taster (bis ${BUTTON_MAX})`, signal: 'Signaleingang mit Schmitt-Trigger', preamp: 'Vorverstärker', sma: 'SMA-Buchse', inputs: `Optokoppler-Eingänge (bis ${INPUT_MAX})`, busprotect: 'TVS an CAN/RS-485', env: 'Klimasensor BME280 auf der Platine', imu: 'Lagesensor LSM6DS3TR-C auf der Platine', oled: 'Anschluss für OLED 0,96 Zoll (I²C)', sd: 'microSD-Halter (nur ESP32-Familie und Pico)', pixel: 'Datenausgang mit 5-V-Pegelwandler für WS2812, bis 2 A' },
       blocks: BLOCKS.map(b => `${b.id}: ${b.title}`),
-      not_buildable: ['Netzspannung 230/400 V', 'Schrittmotoren', 'BLDC', 'Audio-Verstärker', 'Kamera', 'Display (außer I²C-OLED am I²C-Stecker)', 'analoge Ein-/Ausgänge 0–10 V / 4–20 mA', 'SD-Karte', 'Ethernet', 'Solar-Laderegler', 'LoRa', 'GPS', 'RFID/NFC', 'andere Ausgangsspannungen als 3,3 V und 5 V'],
+      not_buildable: ['Netzspannung 230/400 V', 'Schrittmotoren', 'BLDC', 'Audio-Verstärker', 'Kamera', 'andere Displays als OLED mit I²C', 'analoge Ein-/Ausgänge 0–10 V / 4–20 mA', 'Ethernet', 'Solar-Laderegler', 'LoRa', 'GPS', 'RFID/NFC', 'andere Ausgangsspannungen als 3,3 V und 5 V'],
       next: 'Für eine ganze Platine: plan_design mit dem Wunsch des Nutzers. Steht dort etwas in blocking oder open_questions, ' + (this.askVia === 'chat' ? 'den Nutzer im Chat fragen' : 'den Nutzer mit ask_user fragen') + ' und plan_design mit answers erneut aufrufen. Vor dem Bauen die Annahmen freigeben lassen.'
     }
   }
@@ -1164,8 +1167,17 @@ export class Session {
       onBoard: x => this.onBoard?.(x)
     })
     this.commit(r.board)
+    if (this.need().refinish) this.finish()
     const left = checkLayout(this.need()).airwires
     return { open_before: before, open_after: left.length, passes: r.passes, pads_connected_to_planes: r.fanout, seconds: r2(r.ms / 1000), still_open: [...new Set(left.map(w => this.netName(w.net)))].slice(0, 30), ...(r.stopped && left.length ? { note: 'Nach ' + Math.round(r.ms / 1000) + ' s angehalten, der beste Stand ist übernommen. Nochmal aufrufen verlegt die offenen Verbindungen weiter.' } : {}) }
+  }
+  /** Texte, Prüfpunkte und Passermarken setzen (design/finish.ts); vorhandene von selbst gesetzte werden ersetzt */
+  private finish(o: FinishParts = {}): FinishReport {
+    if (this.need().refinish) { const { refinish: _r, ...b } = this.need(); this.board = b }
+    const d = new Date(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    const r = finishBoard(this.need(), { ...o, date, testPoint: this.loadFootprint(tpLibId(1)), fiducial: this.loadFootprint(FID_LIB_ID) })
+    this.commit(r.board)
+    return r.report
   }
   /** Breiten und Vias zum Verlegen aus Regeln, Netzklassen und Strömen der Platine */
   routing(b: Board) {
@@ -1495,7 +1507,7 @@ export class Session {
   private builtAnswers: ReadonlyMap<string, string> = new Map()
   private builtCoverage(): FullCoverage | undefined { return this.built ? fullCoverage(this.built.req, this.built, this.builtDropped, this.builtAnswers, this.board ?? undefined, this.tight) : undefined }
   /** Ganzen Entwurf aufbauen: neues Projekt, Schaltplan aus Bausteinen, Platine, Platzierung, Masseflächen, Netzklassen für Ströme. */
-  buildDesign(a: DesignArgs & { route?: boolean }) {
+  buildDesign(a: DesignArgs & { route?: boolean; finish?: boolean }) {
     const began = Date.now()
     // ohne Angaben gilt der letzte plan_design – neu gerechnet, damit Antworten des Nutzers seitdem (ask_user) zählen
     const args: DesignArgs | null = a.text || a.requirements ? a : this.lastArgs ? { ...this.lastArgs, ...(a.answers ? { answers: a.answers } : {}), ...(a.drop_missing ? { drop_missing: a.drop_missing } : {}) } : null
@@ -1536,7 +1548,7 @@ export class Session {
     const amps = new Map<number, number>()
     for (const [n, x] of Object.entries(plan.netCurrents)) { const i = this.need().nets.findIndex(y => bare(y) === bare(n)); if (i > 0) amps.set(i, x) }
     const stage = findPowerStage(this.need(), amps)
-    const stageNets = new Set(stage ? [stage.bus, ...stage.channels.map(c => c.out)].map(i => bare(this.need().nets[i])) : [])
+    const stageNets = new Set(stage ? [stage.bus, ...(stage.feed ? [stage.feed.raw] : []), ...stage.channels.map(c => c.out)].map(i => bare(this.need().nets[i])) : [])
     // 70 µm Kupfer (2 oz), wenn die Schiene mit 35 µm breiter als 12 mm sein müsste – so viel Platz hat die Zuleitung von der
     // Einspeiseklemme auf beiden Lagen zusammen nicht
     const thick = !!stage && ipc2221Width(stage.busAmps, 0.035) > THICK_FROM
@@ -1606,6 +1618,8 @@ export class Session {
       if (best.open && left > 2500) { const r = within(Math.min(left, Math.max(2500, this.rest() - 3000))); if (r.open_after < best.open) routed = r; else this.board = best.board }
     }
     this.board = tidyRefs(this.need()).board
+    // Texte, Prüfpunkte und Passermarken erst auf die fertige Platine
+    const done = routed && a.finish !== false ? this.finish() : null
     // Leistungsteil nach dem Verlegen noch einmal messen: Masseflächen und Leiterbahnen stehen erst jetzt
     const stage2 = placed.power ? findPowerStage(this.need()) : null
     const powerRep = placed.power && stage2 ? this.powerInfo(stage2, placed.power.edge) : placed.power
@@ -1619,6 +1633,7 @@ export class Session {
       blocks: plan.blocks.map(b => b.block.title), schematic_warnings: built.issues.filter(i => i.level !== 'error').map(i => i.text),
       board: { width: placed.width, height: placed.height, layers: this.need().copperLayers.length }, edges: placed.edges,
       ...(routed ? { routing: { open_after: routed.open_after, still_open: routed.still_open, seconds: routed.seconds } } : {}),
+      ...(done ? { finish: { ...done, ...(done.missing.length ? {} : { missing: undefined }) } } : {}),
       ...(powerRep ? { power: powerRep } : {}),
       ...(pairNotes.length ? { diff_pairs: pairNotes } : {}),
       ...(pinNote ? { pins_swapped: pinNote, decisions: plan.decisions.map(decisionText) } : {}), gpio: plan.gpio.map(g => ({ signal: g.signal, pin: g.pin, why: g.why })),
@@ -1649,6 +1664,9 @@ export class Session {
       const w = area ? TAP_WIDTH : Math.max(0.25, Math.ceil(ipc2221Width(amps, cu) * 20) / 20)
       this.setNetClass({ name: `Strom ${String(amps).replace('.', ',')} A${area ? ' (Fläche)' : ''}`, nets, track_width: w, current: amps })
     }
+    // Eingänge über Optokoppler: Trennstrecke als Netzklasse, sonst liegen Masse und Eingangsseite dicht nebeneinander
+    const iso = isolatedNets(this.need())
+    if (iso.length) this.setNetClass({ name: 'Getrennte Eingänge', nets: iso.map(i => this.need().nets[i]), clearance: ISO_GAP, inner_clearance: 0.2 })
   }
   /**
    * Bauteile automatisch platzieren: Gruppen der Bausteine bleiben zusammen, Steckverbinder an die Kante, Platine passend.
@@ -1657,6 +1675,8 @@ export class Session {
    */
   autoPlace(a: PlaceArgs) {
     for (const r of [...(a.fixed ?? []), ...Object.keys(a.edges ?? {})]) if (!this.need().footprints.some(f => f.ref === r)) throw new Error(`Bauteil ${r} gibt es auf der Platine nicht.`)
+    // von selbst gesetzte Texte, Prüfpunkte und Passermarken kommen nach dem Verlegen neu
+    if (hasFinish(this.need())) this.board = { ...stripFinish(this.need()), refinish: true }
     // festgesetzte Teile (place_parts lock, add_hole) bleiben stehen, der Rest ordnet sich darum herum
     const h = heldParts(this.need(), a), b: PlaceArgs = h.fixed.length ? { ...a, fixed: h.fixed } : a
     const r = this.takePlace(this.placeList(b, 4, 15_000)[0], b)

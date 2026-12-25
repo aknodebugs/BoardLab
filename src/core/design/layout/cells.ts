@@ -18,6 +18,8 @@
 //   Zusammenfassung des Datenblatts, nicht aus dem Dokument selbst gelesen).
 // - Laderegler MCP73831: Datenblatt Microchip DS20001984, „PCB Layout Issues" – Akkuanschluss dicht an VBAT und VSS.
 import type { Board } from '../../model'
+import { netCurrents } from '../../current/ampacity'
+import { ISO_GAP, isolatedNets } from '../isolation'
 import { gapOf, shiftBox, unite, type Box, type PadG, type PartG, type Rot } from './geo'
 import { rootOf, type PartInfo, type Roles } from './roles'
 
@@ -37,7 +39,9 @@ const crossing = (ax: number, ay: number, bx: number, by: number, cx: number, cy
 
 /** Feststehendes Ankerteil: room prüft ein Rechteck der Einheit (Ankerteil in Drehung d) gegen Umriss und andere feste Teile; skew: schräg gesetzt */
 export interface Held { skew: boolean; room: (r: Box, d: Rot) => boolean; /** Abstand zur Platinenmitte (mm) */ far: (r: Box, d: Rot) => number }
-export function buildCells(board: Board, roles: Roles, geo: (fi: number) => PartG[], held: ReadonlyMap<number, Held> = new Map()): Cell[] {
+export function buildCells(board: Board, roles: Roles, geoOut: (fi: number) => PartG[], held: ReadonlyMap<number, Held> = new Map()): Cell[] {
+  // innerhalb der Einheit zählt der echte Hof, der Zuschlag für die Trennstrecke gilt nur nach außen
+  const own = new Map<number, PartG[]>(), geo = (fi: number) => { let g = own.get(fi); if (!g) own.set(fi, g = geoOut(fi).map(q => { const h = q.halo ?? 0; return h ? { ...q, rects: q.rects.map((r): Box => [r[0] + h, r[1] + h, r[2] - h, r[3] - h]) } : q })); return g }
   const by = new Map<number, PartInfo[]>()
   for (const p of roles.parts.values()) { if (p.kind === 'hole') continue; const r = rootOf(roles, p.fi); if (!by.has(r)) by.set(r, []); if (r !== p.fi) by.get(r)!.push(p) }
   const out: Cell[] = []
@@ -64,6 +68,8 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
     else { const w = (k: Rot) => g0[k].u[2] - g0[k].u[0], h = (k: Rot) => g0[k].u[3] - g0[k].u[1]; d0 = w(0) >= h(0) - 1e-6 ? 0 : 1 }
   }
   const cell: Placed[] = [{ fi: root, d: d0, x: 0, y: 0 }]
+  // Eingangsseite von Optokopplern: Pads beider Seiten halten die Trennstrecke; Netze mit Strom brauchen vor ihrem Pin Platz für eine breite Bahn
+  const iso = new Set(isolatedNets(board)), amps = netCurrents(board), heavy = (n: number) => (amps.get(n)?.current ?? 0) >= 1
   const loose: PartInfo[] = []
   if (!sats.length) return { root, parts: cell, loose }
   const edge = !held?.skew && (me.kind === 'conn' || me.kind === 'button' || me.kind === 'led'), behind = me.kind === 'button' || me.kind === 'led'
@@ -165,7 +171,8 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
       }
       // an einem festen Teil am Rand oder auf einem Ausleger: Kleinteile zur Platinenmitte hin
       if (held) c += 0.4 * held.far(rs[0], d0)
-      for (const e of exits) for (const p of rs) if (hits(p, e.b, 0) && !g.pads.some(q => q.net === e.net)) c += 1.6
+      for (const e of exits) for (const p of rs) if (hits(p, e.b, 0) && !g.pads.some(q => q.net === e.net)) c += heavy(e.net) ? 12 : 1.6
+      if (iso.size) for (const p of g.pads) { const b = padBox(p, x, y); for (const q of placed) if (iso.has(p.net) !== iso.has(q.p.net) && gapOf(b, q.b) < ISO_GAP + 0.05) c += 20 }
       // eigene Anschlüsse nicht durch andere Teile verdecken und keine Verbindung kreuzen
       for (const p of g.pads) {
         if (gnd[p.net] || !goal.get(p.net)) continue

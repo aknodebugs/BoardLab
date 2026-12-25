@@ -147,13 +147,15 @@ const LINKS = new Set([...RES, 'F', 'FB', 'PTC', 'L', 'SW', 'S', 'JP'])
 function floating(nets: ErcNet[]): ErcIssue[] {
   const out: ErcIssue[] = [], up = nets.map((_, i) => i)
   const find = (i: number): number => { while (up[i] !== i) i = up[i] = up[up[i]]; return i }
+  // Schaltknoten eines Wandlers („L1", „LX", „SW"): in manchen Symbolen als Eingang gezeichnet, dort schaltet aber der Baustein selbst
+  const coil = (n: ErcNet) => n.pins.some(p => prefix(p.ref) === 'L') && n.pins.some(p => p.type === 'input' && /^(?:L\d?|LX\d?|SW\d?)$/i.test(p.name ?? ''))
   const link = (p: ErcPin) => LINKS.has(prefix(p.ref)) && (p.type === 'passive' || p.type === 'unspecified' || p.type === 'free')
   const at = new Map<string, number[]>()
   nets.forEach((n, i) => { for (const p of n.pins) if (link(p)) { const a = at.get(p.ref); if (a) a.push(i); else at.set(p.ref, [i]) } })
   for (const a of at.values()) for (const i of a) up[find(i)] = find(a[0])
   const level = new Set<number>() // Gruppen, in denen etwas den Pegel festlegen kann
   nets.forEach((n, i) => {
-    if (n.pins.length < 2 || isGnd(n.name) || isSupplyName(n.name) || n.pins.some(p => p.type !== 'input' && prefix(p.ref) !== 'TP' && !(link(p) && at.get(p.ref)!.length > 1))) level.add(find(i))
+    if (n.pins.length < 2 || coil(n) || isGnd(n.name) || isSupplyName(n.name) || n.pins.some(p => p.type !== 'input' && prefix(p.ref) !== 'TP' && !(link(p) && at.get(p.ref)!.length > 1))) level.add(find(i))
   })
   const groups = new Map<number, ErcNet[]>()
   nets.forEach((n, i) => { const r = find(i); if (level.has(r)) return; const g = groups.get(r); if (g) g.push(n); else groups.set(r, [n]) })

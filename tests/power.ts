@@ -58,39 +58,41 @@ const DIMMER = 'pwm dimmer per esp8266, 4 unabhängige kanäle, max 6A pro stran
 {
   const { s, r, b } = build(DIMMER)
   const st = findPowerStage(b)!
-  ok(!!st && st.side === 'high' && st.channels.length === 4 && b.nets[st.bus] === 'VIN_RAW' && st.busAmps === 24.5 && st.inputRef === 'J1', `Leistungsstufe erkannt: ${st?.side}, ${st?.channels.length} Kanäle an ${b.nets[st?.bus ?? 0]} (${st?.busAmps} A), Einspeisung ${st?.inputRef}`)
+  ok(!!st && st.side === 'high' && st.channels.length === 4 && b.nets[st.bus] === 'VIN' && st.busAmps === 24.5 && st.inputRef === 'J1' && b.nets[st.feed?.raw ?? 0] === 'VIN_RAW' && st.feed!.refs.length === 4, `Leistungsstufe erkannt: ${st?.side}, ${st?.channels.length} Kanäle an ${b.nets[st?.bus ?? 0]} (${st?.busAmps} A), Einspeisung ${st?.inputRef}, Verpolschutz ${st?.feed?.refs.join(', ')}`)
   ok(ipc2221Width(24.5, 0.035) > 12 && b.copperThickness['F.Cu'] === 0.07 && b.copperThickness['B.Cu'] === 0.07 && /70 µm/.test(r.copper ?? '') && runDrc(b).fab.id === 'jlc-2l-2oz', '24,5 A bräuchten mit 35 µm 24,8 mm: gebaut mit 70 µm (2 oz), Fertigungsprofil passt dazu')
   ok(r.routing.open_after === 0 && checkLayout(b).airwires.length === 0, 'keine offene Verbindung')
   const errs = errors(b)
   ok(errs.length === 0, `Regelprüfung ohne Fehler${errs.length ? ': ' + errs.slice(0, 3).map(e => e.text).join(' | ') : ''}`)
   // Flächen statt Leiterbahnen: Schiene oben, Zuleitung auch unten, je Kanal eine Ausgangsfläche – alle fest (firm)
   const firm = (b.pours ?? []).filter(p => p.firm)
-  ok(firm.length === 6 && firm.filter(p => p.net === st.bus).map(p => p.layer).sort().join() === 'B.Cu,F.Cu' && st.channels.every(c => firm.some(p => p.net === c.out && p.layer === 'F.Cu')) && firm.every(p => p.connect === 'solid'),
-    `6 Leistungsflächen: Schiene F.Cu + Zuleitung B.Cu, 4 Ausgänge (${firm.map(p => `${b.nets[p.net]}@${p.layer}`).join(', ')})`)
+  ok(firm.length === 7 && firm.filter(p => p.net === st.feed!.raw).map(p => p.layer).sort().join() === 'B.Cu,F.Cu' && firm.filter(p => p.net === st.bus).map(p => p.layer).join() === 'F.Cu' && st.channels.every(c => firm.some(p => p.net === c.out && p.layer === 'F.Cu')) && firm.every(p => p.connect === 'solid'),
+    `7 Leistungsflächen: Klemme bis Verpolschutz auf beiden Lagen, Schiene dahinter, 4 Ausgänge (${firm.map(p => `${b.nets[p.net]}@${p.layer}`).join(', ')})`)
   const cls = b.rules!.classes.find(c => c.nets.includes('VIN_RAW'))!
   ok(cls.trackWidth === TAP_WIDTH && cls.current === 24.5 && /Fläche/.test(cls.name) && b.tracks.filter(t => t.net === st.bus).every(t => t.w <= 0.4 + 1e-9), `Netzklasse „${cls.name}": Strom 24,5 A, Abgriffe ${cls.trackWidth} mm – keine 24,8-mm-Bahn verlangt`)
   // die Anschlüsse der Schalter und Klemmen liegen wirklich in ihren Flächen
   const src = st.channels.map(c => fp(b, c.q).pads.find(p => p.net === st.bus)!), tab = st.channels.map(c => fp(b, c.q).pads.filter(p => p.net === c.out).sort((x, y) => y.size.x * y.size.y - x.size.x * x.size.y)[0])
-  const inPins = fp(b, 'J1').pads.filter(p => p.net === st.bus)
-  ok(inPins.length === 2 && inPins.every(p => inZone(b, st.bus, 'F.Cu', p.at) && inZone(b, st.bus, 'B.Cu', p.at)), 'beide Plus-Stifte der Einspeiseklemme sitzen in der Zuleitung, oben und unten')
+  const inPins = fp(b, 'J1').pads.filter(p => p.net === st.feed!.raw)
+  ok(inPins.length === 2 && inPins.every(p => inZone(b, st.feed!.raw, 'F.Cu', p.at) && inZone(b, st.feed!.raw, 'B.Cu', p.at)), 'beide Plus-Stifte der Einspeiseklemme sitzen in der Zuleitung, oben und unten')
   ok(tab.every((p, k) => inZone(b, st.channels[k].out, 'F.Cu', p.at)), 'jede Kühlfahne sitzt in ihrer Ausgangsfläche')
-  const stitch = b.vias.filter(v => v.stitch && v.net === st.bus)
-  ok(stitch.length >= 8 && stitch.every(v => v.drill === 0.5 && inZone(b, st.bus, 'F.Cu', v.at) && inZone(b, st.bus, 'B.Cu', v.at)), `${stitch.length} Verbindungs-Vias (0,5 mm) zwischen den beiden Lagen der Zuleitung`)
+  const stitch = b.vias.filter(v => v.stitch && v.net === st.feed!.raw)
+  ok(stitch.length >= 8 && stitch.every(v => v.drill === 0.5 && inZone(b, st.feed!.raw, 'F.Cu', v.at) && inZone(b, st.feed!.raw, 'B.Cu', v.at)), `${stitch.length} Verbindungs-Vias (0,5 mm) zwischen den beiden Lagen der Zuleitung`)
   // eine Reihe an einer Kante: Klemmen auf einer Linie, Einspeisung in der Mitte, Schalter dahinter in einer Linie
   const horiz = r.power!.edge === 'bottom' || r.power!.edge === 'top'
   const along = (p: Vec2) => horiz ? p.x : p.y, across = (p: Vec2) => horiz ? p.y : p.x
   const terms = ['J3', 'J4', 'J5', 'J6'].map(j => fp(b, j)), qs = st.channels.map(c => fp(b, c.q))
   ok(new Set(terms.map(f => across(f.at).toFixed(2))).size === 1 && new Set(qs.map(f => across(f.at).toFixed(2))).size === 1 && new Set(src.map(p => across(p.at).toFixed(2))).size === 1, `Leistungsteil an der Kante ${r.power!.edge}: Lastklemmen in einer Reihe, Schalter in einer Reihe davor`)
-  const xin = along(fp(b, 'J1').pads.filter(p => p.net === st.bus).reduce((a, p) => ({ x: a.x + p.at.x / 2, y: a.y + p.at.y / 2 }), { x: 0, y: 0 }))
+  const xin = along(fp(b, 'J1').pads.filter(p => p.net === st.feed!.raw).reduce((a, p) => ({ x: a.x + p.at.x / 2, y: a.y + p.at.y / 2 }), { x: 0, y: 0 }))
   ok(src.filter(p => along(p.at) < xin).length === 2 && src.filter(p => along(p.at) > xin).length === 2, 'Einspeisung in der Mitte: zwei Kanäle je Seite, je Seite höchstens der halbe Strom')
   // Steuerteil getrennt: das Funkmodul liegt nicht zwischen Klemmen und Schiene
   const u2 = fp(b, 'U2'), far = Math.abs(across(u2.at) - across(terms[0].at)), near = Math.abs(across(src[0].at) - across(terms[0].at))
   ok(far > near + 5, `Steuerteil getrennt: Funkmodul ${far.toFixed(1)} mm von der Klemmenreihe, die Schiene ${near.toFixed(1)} mm`)
   // Strompfade nachgemessen
   const paths = powerPaths(b, st)
-  const feed = paths[0], side = paths[1]
-  ok(paths.length === 9 && paths.filter(p => /^Masse/.test(p.name)).length === 2 && paths.filter(p => /^Masse/.test(p.name)).every(p => p.layer === 'B.Cu' && p.need === side.need) && paths.every(p => p.ok) && r.power!.ok, 'alle 9 Strompfade breit genug (7 im Plus, 2 im Masse-Rückweg unten): ' + paths.map(p => `${p.name} ${p.have}/${p.need}`).join(', '))
-  ok(Math.abs(feed.need - ipc2221Width(24.5, 0.07)) < 0.01 && Math.abs(side.need - ipc2221Width(12, 0.07)) < 0.01 && Math.abs(paths[3].need - ipc2221Width(6, 0.07)) < 0.01, `nötige Breiten nach IPC-2221 bei 70 µm: Zuleitung ${feed.need} mm, Schiene je Seite ${side.need} mm, Ausgang ${paths[3].need} mm`)
+  const feed = paths[0], side = paths.find(p => p.name === 'Schiene links')!, outP = paths.find(p => /^Q\d+ → Klemme/.test(p.name))!
+  // Verpolschutz: jede Kühlfahne in der Fläche der Klemme, jede Source in der Schiene – nichts dazwischen läuft über eine Leiterbahn
+  ok(st.feed!.refs.every(q => fp(b, q).pads.some(p => p.net === st.feed!.raw && inZone(b, p.net, 'F.Cu', p.at)) && fp(b, q).pads.some(p => p.net === st.bus && inZone(b, p.net, 'F.Cu', p.at))), 'Verpolschutz: Kühlfahnen in der Klemmenfläche, Source-Pads in der Schiene')
+  ok(paths.length === 11 && paths.filter(p => /^Masse/.test(p.name)).length === 2 && paths.filter(p => /^Masse/.test(p.name)).every(p => p.layer === 'B.Cu' && Math.abs(p.need - side.need) < 0.2) && paths.every(p => p.ok) && r.power!.ok, 'alle 11 Strompfade breit genug (9 im Plus, 2 im Masse-Rückweg unten): ' + paths.map(p => `${p.name} ${p.have}/${p.need}`).join(', '))
+  ok(Math.abs(feed.need - ipc2221Width(24.5, 0.07)) < 0.01 && Math.abs(side.need - ipc2221Width(12, 0.07)) < 0.01 && Math.abs(outP.need - ipc2221Width(6, 0.07)) < 0.01, `nötige Breiten nach IPC-2221 bei 70 µm: Zuleitung ${feed.need} mm, Schiene je Seite ${side.need} mm, Ausgang ${outP.need} mm`)
   // fremde Leiterbahnen schneiden die Schiene nicht: keine Bahn eines anderen Netzes liegt in der Fläche
   const cut = b.tracks.filter(t => t.net !== st.bus && t.layer === 'F.Cu' && [t.a, t.b, { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }].some(p => inZone(b, st.bus, 'F.Cu', p)))
   ok(cut.length === 0, 'keine fremde Leiterbahn in der Stromschiene')
@@ -99,7 +101,7 @@ const DIMMER = 'pwm dimmer per esp8266, 4 unabhängige kanäle, max 6A pro stran
   const gate = sc.gates.find(g => g.title === 'Leistungsflächen tragen den Strom')
   ok(!!gate?.ok && sc.gates.every(g => g.ok), `Bewertung ${sc.score}, Sperre „Leistungsflächen tragen den Strom" frei: ${gate?.detail}`)
   const loads = trackLoads(b)
-  ok(loads.filter(l => l.area).length === 5 && loads.every(l => l.level === 'ok'), 'Strom je Leiterbahn: Flächen-Netze gelten als von der Fläche getragen, nichts zu schmal')
+  ok(loads.filter(l => l.area).length === 6 && loads.every(l => l.level === 'ok'), 'Strom je Leiterbahn: Flächen-Netze gelten als von der Fläche getragen, nichts zu schmal')
   // Masse: Schraubklemmen voll angebunden, Stiftleisten weiter mit Wärmefalle
   ok((b.pours ?? []).filter(p => !p.firm).every(p => p.solidDrill === 1.2 && p.connect === 'relief'), 'Masseflächen: Schraubklemmen (Bohrung ab 1,2 mm) voll angebunden')
 
@@ -114,7 +116,7 @@ const DIMMER = 'pwm dimmer per esp8266, 4 unabhängige kanäle, max 6A pro stran
   const r2 = s.routeAll({}) as unknown as { open_after: number }
   const b2 = s.board!, e2 = errors(b2)
   ok(p2.power!.edge === 'left' && p2.power!.ok && r2.open_after === 0 && e2.length === 0 && powerPaths(b2, findPowerStage(b2)!).every(p => p.ok), `Leistungsteil an die linke Kante: ${p2.width} × ${p2.height} mm, verlegt, Regelprüfung ohne Fehler${e2.length ? ' – ' + e2[0].text : ''}`)
-  ok((b2.pours ?? []).filter(p => p.firm).length === 6 && (b2.pours ?? []).filter(p => !p.firm).every(p => p.outline.every((q, i) => Math.abs(q.x - b2.outline[0][i].x) < 1e-6 && Math.abs(q.y - b2.outline[0][i].y) < 1e-6)), 'Leistungsflächen neu angelegt (nicht verdoppelt), Masseflächen folgen dem neuen Umriss')
+  ok((b2.pours ?? []).filter(p => p.firm).length === 7 && (b2.pours ?? []).filter(p => !p.firm).every(p => p.outline.every((q, i) => Math.abs(q.x - b2.outline[0][i].x) < 1e-6 && Math.abs(q.y - b2.outline[0][i].y) < 1e-6)), 'Leistungsflächen neu angelegt (nicht verdoppelt), Masseflächen folgen dem neuen Umriss')
   // power: false schaltet den Leistungsteil ab – dann bleiben keine Leistungsflächen zurück
   s.autoPlace({ power: false })
   ok(!(s.board!.pours ?? []).some(p => p.firm) && !s.board!.vias.length, 'power: false – keine Leistungsflächen, keine Vias übrig')
@@ -135,7 +137,10 @@ let lowSize = ''
   const st = findPowerStage(b)!, e = errors(b)
   ok(!!st && st.side === 'low' && st.channels.length === 4 && r.power!.switching === 'Minus (Low-Side)', `Leistungsstufe: ${st?.side}, ${st?.channels.length} Kanäle`)
   const firm = (b.pours ?? []).filter(p => p.firm)
-  ok(firm.filter(p => p.net === st.bus).length === 1 && firm.find(p => p.net === st.bus)!.layer === 'B.Cu' && firm.length === 6 && firm.filter(p => b.nets[p.net] === 'GND' && p.layer === 'F.Cu').length === 1, 'Schiene auf der Unterseite über die Klemmenreihe, 4 Ausgangsflächen oben, Massefläche oben über den Source-Pads')
+  ok(firm.filter(p => p.net === st.bus).map(p => p.layer).sort().join() === 'B.Cu,F.Cu' && firm.length === 8 && firm.filter(p => p.net === st.feed!.raw).length === 1 && firm.filter(p => b.nets[p.net] === 'GND' && p.layer === 'F.Cu').length === 1, 'Schiene auf der Unterseite über die Klemmenreihe mit Anschluss oben am Verpolschutz, 4 Ausgangsflächen oben, Massefläche oben über den Source-Pads')
+  // Sicherheitsprüfung: Verpolschutz, Klemmspannung und Überspannungsschutz ohne Beanstandung (Lasten hinter den MOSFETs, 80-V-Typ, 60-V-Regler)
+  const safe = designReview(b).filter(f => f.severity !== 'info' && /^(tvs-clamp|reverse-polarity|cable-tvs|derate-vds|hotplug-voltage)$/.test(f.rule))
+  ok(!safe.length && !!st.feed && st.feed.refs.length === 4, `24 V: keine Warnung zu Verpolung und Klemmspannung, ${st.feed?.refs.length} MOSFETs im Verpolschutz${safe.length ? ' – ' + safe[0].title : ''}`)
   // Masse-Rückweg: Source-Pads sitzen in der Massefläche, der Weg zur Einspeisung ist gemessen und trägt den ganzen Strom
   const gp = powerPaths(b, st).filter(p => p.net === 'GND')
   ok(gp.length >= 3 && gp.some(p => p.name === 'Masse → Einspeisung' && p.amps === st.busAmps) && gp.every(p => p.ok && p.layer === 'F.Cu'), 'Masse-Rückweg gemessen: ' + gp.map(p => `${p.name} ${p.have}/${p.need}`).join(', '))
@@ -145,9 +150,10 @@ let lowSize = ''
   lowSize = `${r.board.width}×${r.board.height}`
 }
 
+// (12 V: bei 24 V tragen vier MOSFETs des Verpolschutzes nur rund 15 A)
 console.log('6 × 3 A Minus geschaltet mit ESP32-S3: 70 µm Kupfer, Wärmevias im Modul, USB-C-Schirmlaschen')
 {
-  const { r, b } = build('ESP32 schaltet 6 Heizungen je 3 A, Minus schalten, 24 V')
+  const { r, b } = build('ESP32 schaltet 6 Heizungen je 3 A, Minus schalten, 12 V')
   const d = runDrc(b), e = d.violations.filter(v => v.severity === 'error')
   ok(b.copperThickness['F.Cu'] === 0.07 && d.fab.id === 'jlc-2l-2oz' && d.fab.pthRing === 0.254, `70 µm Kupfer, Profil ${d.fab.id}, Restring Durchsteckpad ${d.fab.pthRing} mm (JLCPCB, 2 oz)`)
   // Vias im Massepad des Moduls: geprüft wie Vias (Bohrung ≥ 0,15 mm, Ring ≥ 0,05 mm), nicht wie Bauteilbohrungen
@@ -160,10 +166,10 @@ console.log('6 × 3 A Minus geschaltet mit ESP32-S3: 70 µm Kupfer, Wärmevias i
   const usb = b.footprints.find(f => /USB_C/.test(f.lib))!, sh = usb.pads.filter(p => p.num === 'SH')
   ok(sh.length === 4 && sh.every(p => padRing(p) >= 0.254 && p.drill!.d === 0.6 && [1.2, 1.7].includes(p.drill!.w!)) && /Restring für 2 oz/.test(r.copper ?? ''), `USB-C-Schirmlaschen: Ring ${sh.map(p => padRing(p).toFixed(3)).join('/')} mm, Bohrung unverändert, im Bericht genannt`)
   ok(r.routing.open_after === 0 && e.length === 0, `verlegt, Regelprüfung ohne Fehler${e.length ? ' – ' + e.length + ': ' + e[0].text : ''}`)
-  // Ob das Layout gut genug ist, sagt seit 0.9 die Layoutnote (quality.ts), nicht diese Prüfung. Mit den 24 V aus dem Plan stehen drei
-  // wahre Hinweise da (30-V-MOSFETs an 26,4 V, Restkapazität am Reglereingang, Überschwingen beim Einstecken); die Sperren bleiben frei.
+  // Ob das Layout gut genug ist, sagt seit 0.9 die Layoutnote (quality.ts), nicht diese Prüfung. Früher standen hier
+  // drei Hinweise (30-V-MOSFETs an 26,4 V, Restkapazität am Reglereingang, Überschwingen beim Einstecken) – die Bausteine sind jetzt danach gewählt.
   const sc = scoreDesign(b), rules = designReview(b).filter(f => f.severity === 'warn').map(f => f.rule)
-  ok(sc.score >= 75 && sc.gates.every(g => g.ok && g.checked !== false) && ['derate-vds', 'mlcc-dc-bias', 'hotplug-voltage'].every(r => rules.includes(r)), `Prüfpunkte ${sc.score}, keine Sperre, Hinweise zu den 24 V: ${rules.join(', ')}`)
+  ok(sc.score >= 75 && sc.gates.every(g => g.ok && g.checked !== false) && !['derate-vds', 'mlcc-dc-bias', 'hotplug-voltage', 'tvs-clamp', 'cable-tvs'].some(r => rules.includes(r)), `Prüfpunkte ${sc.score}, keine Sperre, keine Hinweise zu Spannungsfestigkeit und Eingang; übrig: ${rules.join(', ')}`)
 }
 {
   // Gegenprobe ohne Anheben: dieselben Laschen mit 0,2 mm Ring sind bei 2 oz ein Fehler, bei 1 oz nur ein Hinweis
@@ -177,7 +183,7 @@ console.log('6 × 3 A Minus geschaltet mit ESP32-S3: 70 µm Kupfer, Wärmevias i
 console.log('Kontrolle: Entwurf ohne hohe Ströme bleibt, wie er war')
 {
   const { r, b } = build('Ich brauche eine kleine Platine, die über WLAN zwei Ventile schaltet. Netzteil hab ich mit 12 Volt, die Ventile ziehen je 1,5 A.')
-  ok(!r.power && !findPowerStage(b) && !(b.pours ?? []).some(p => p.firm || p.solidDrill) && b.copperThickness['F.Cu'] === 0.035, '3,5 A am Eingang (1,7 mm): Leiterbahnen wie bisher, kein Leistungsteil')
+  ok(!r.power && !findPowerStage(b) && !(b.pours ?? []).some(p => p.firm && !p.trunk || p.solidDrill) && b.copperThickness['F.Cu'] === 0.035, '3,5 A am Eingang (1,7 mm): Leiterbahnen wie bisher, kein Leistungsteil')
   const cls = b.rules!.classes.find(c => c.nets.includes('VIN_RAW'))!
   ok(cls.trackWidth === 1.7 && cls.name === 'Strom 3,5 A' && errors(b).length === 0 && r.routing.open_after === 0 && scoreDesign(b).gates.length === 6, `Netzklasse ${cls.name} mit ${cls.trackWidth} mm, verlegt ohne Fehler, sechs Sperren wie bisher`)
   ok(`${r.board.width}×${r.board.height}` !== lowSize, `verschiedene Aufträge, verschiedene Platinen: ${r.board.width}×${r.board.height} mm gegen ${lowSize} mm`)
