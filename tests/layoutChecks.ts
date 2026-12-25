@@ -2,6 +2,8 @@
 import { layoutChecks } from '../src/core/quality/layoutChecks'
 import { runChecks } from '../src/core/checks'
 import { rulesOf } from '../src/core/rules'
+import { runDrc } from '../src/core/drc'
+import { checkLayout } from '../src/core/edit/copper'
 import { Mini } from './fixtures/miniBoard'
 
 let failed = 0
@@ -38,6 +40,19 @@ const find = (m: Mini, re: RegExp) => layoutChecks({ ...m.board }).find(f => re.
   ok(!find(mod(14, 'ESP32-C3-WROOM-02'), /Kondensator/) && !!find(mod(3, 'AP2112K-3.3', 'VIN'), /Kondensator C1 weit/), 'nah am Modul in Ordnung, am Regler gilt dasselbe')
   ok(!find(mod(3, 'AP63203', 'FB'), /Kondensator/), 'Rückführungspin eines Reglers zählt nicht')
   ok(runChecks({ ...mod(3, 'ESP32-C3-WROOM-02').board }).some(f => f.category === 'Layout'), 'Befunde stehen in der Prüfliste der App')
+}
+{
+  // Schnelle Prüfung und Regelprüfung: gleiche Toleranz, gleicher Abstand je Netzpaar
+  const near = (gap: number, inner?: number) => { const m = new Mini(); ends(m, 'A', 10, 1).track('A', [[5, 10], [45, 10]]); ends(m, 'B', 30, 3).track('B', [[5, 30], [10, 30], [10, 10.2 + gap], [40, 10.2 + gap], [40, 30], [45, 30]]); const b = m.board, r = rulesOf(b); return { ...b, rules: { ...r, clearance: 0.2, classes: inner ? [{ name: 'eng', nets: ['A', 'B'], clearance: 0.2, inner }] : [] } } }
+  const both = (b: ReturnType<typeof near>) => [checkLayout(b, 'rules').clashes.length, runDrc(b).violations.filter(v => (v.kind === 'clearance' || v.kind === 'short') && v.severity === 'error').length].join()
+  ok(both(near(0.199)) === '0,0' && both(near(0.15, 0.15)) === '0,0', '1 µm unter dem Sollwert und enger Abstand innerhalb der Klasse: beide ohne Meldung')
+  ok(both(near(0.15)).split(',').every(n => +n > 0) && both(near(-0.05)).split(',').every(n => +n > 0), 'wirklich zu eng und Berührung: beide melden')
+  // Lötbrücke, die eine Bahn schließt
+  const jp = (lib: string, layer = 'F.Cu', extra = false) => { const m = new Mini(); m.part('JP1', { x: 20, y: 20 }, [{ n: '1', x: -0.65, y: 0, net: 'A' }, { n: '2', x: 0.65, y: 0, net: 'B' }], { lib }).track('A', [[19.35, 20], [20.65, 20]], 0.2, layer); if (extra) m.track('A', [[20.65, 20], [30, 20]]).part('U1', { x: 28, y: 20 }, [{ n: '1', x: 0, y: 0, net: 'B' }]); return { ...m.board } }
+  const shorts = (b: ReturnType<typeof jp>, s = 'error') => runDrc(b).violations.filter(v => v.kind === 'short' && v.severity === s).length
+  ok(shorts(jp('Jumper:SolderJumper-2_Bridged')) === 0 && shorts(jp('Jumper:SolderJumper-2_Bridged'), 'warn') === 0 && !checkLayout(jp('Jumper:SolderJumper-2_Bridged'), 'rules').clashes.length, 'geschlossene Lötbrücke: kein Kurzschluss')
+  ok(shorts(jp('Jumper:SolderJumper-2_Open')) === 0 && shorts(jp('Jumper:SolderJumper-2_Open'), 'warn') === 1, 'laut Bauform offene Brücke mit Bahn darüber: nachfragen statt Fehler')
+  ok(shorts(jp('Resistor_SMD:R_0603')) > 0 && shorts(jp('Jumper:SolderJumper-2_Bridged', 'F.Cu', true)) > 0, 'Widerstand überbrückt oder Berührung neben der Brücke: weiterhin Kurzschluss')
 }
 if (failed) { console.log(`${failed} Prüfung(en) fehlgeschlagen`); process.exit(1) }
 console.log('Alles in Ordnung')
