@@ -15,7 +15,7 @@ import { netCurrents } from '../current/ampacity'
 import { padRoles, regulatorNets, type NetVoltage } from './voltages'
 
 /** unknown: Es fehlt eine Angabe – das ist ein eigener Zustand und heißt nie „in Ordnung" */
-export interface PhysFinding extends Finding { rule: string; source: string; unknown?: boolean; /** was geprüft wurde */ checked?: string; /** Grenze in Worten */ limit?: string }
+export interface PhysFinding extends Finding { /** So viele Punkte fasst ein offener Befund zusammen */ points?: number; rule: string; source: string; unknown?: boolean; /** was geprüft wurde */ checked?: string; /** Grenze in Worten */ limit?: string }
 
 const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
 const de = (v: number, d = 1) => v.toFixed(d).replace('.', ',')
