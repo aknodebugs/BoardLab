@@ -201,9 +201,12 @@ export function finishBoard(board: Board, o: FinishOptions): { board: Board; rep
   }
   if (o.testpoints !== false) for (const n of testNets(b)) {
     if (probed(b, n)) continue
-    const plan = testPointPlan(b, n, { d: 1 }), at = b.footprints.length, name = bare(b.nets[n])
+    const at = b.footprints.length, name = bare(b.nets[n])
+    let plan = testPointPlan(b, n, { d: 1 })
     // nur Punkte auf vorhandenem Kupfer: ein Stich wäre eine neue Leitung, die niemand geprüft hat
-    const pick = plan.spots.findIndex(s => s.how !== 'stub')
+    let pick = plan.spots.findIndex(s => s.how !== 'stub')
+    // auf der Prüfseite nur mit Stich: dann lieber direkt auf dem Kupfer der anderen Seite
+    if (pick < 0 && b.copperLayers.length > 1) { plan = testPointPlan(b, n, { d: 1, side: plan.side === 'top' ? 'bottom' : 'top' }); pick = plan.spots.findIndex(s => s.how !== 'stub') }
     if (pick < 0) { rep.missing.push(`Prüfpunkt ${name}: kein freies Kupfer`); continue }
     b = mark(applyTestPoint(b, plan, o.testPoint, pick), at)
     rep.testpoints.push(`${b.footprints[at].ref}: ${name}`)
