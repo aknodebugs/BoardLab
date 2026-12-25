@@ -1,5 +1,6 @@
 // Live zusehen: Leitung zwischen MCP-Server und Fenster (src/net/liveView.ts), dann der echte Server als eigener Prozess.
 //   npx tsx tests/liveView.ts
+import './fixtures/heim'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'

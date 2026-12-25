@@ -1,5 +1,6 @@
 // Vermittler zwischen Claude und dem MCP-Server (native/bruecke): Die Verbindung übersteht das Ende des Servers.
 //   npx tsx tests/bruecke.ts
+import './fixtures/heim'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

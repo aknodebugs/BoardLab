@@ -1,5 +1,6 @@
 // „Mit Claude verbinden": Einträge in erfundenen Profilordnern setzen, ersetzen, entfernen – nie im echten Profil.
 //   npx tsx tests/claudeConnect.ts
+import './fixtures/heim'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'

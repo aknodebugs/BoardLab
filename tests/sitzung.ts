@@ -1,5 +1,6 @@
 // Sitzung des MCP-Servers: Sicherung und Wiederherstellen nach Absturz, Abbruch ohne Spuren, Zurufe des Nutzers.
 //   npx tsx tests/sitzung.ts
+import './fixtures/heim'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

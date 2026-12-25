@@ -2,6 +2,7 @@
 // Bündelt den Server in EINE Datei, startet sie als eigenen Prozess mit reinem Node und mit der Laufzeit von Electron –
 // ohne tsx, ohne node_modules daneben, aus einem Ordner mit Umlaut und Leerzeichen – und spielt übliche Abläufe durch.
 // Geprüft wird jede Zeile auf stdout (nur JSON-RPC), die Länge der Antworten, das Bild und das Verhalten bei Fehlern.
+import './fixtures/heim'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

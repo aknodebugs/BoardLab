@@ -1,6 +1,7 @@
 // Dateizugriff und falsche Angaben der MCP-Werkzeuge:  npx tsx tests/mcpSafe.ts
 // Eine KI nennt Pfade und Zahlen – hier wird geprüft, dass nichts außerhalb der freigegebenen Ordner gelesen oder geschrieben
 // wird, fremde Dateien stehen bleiben und unsinnige Angaben eine Meldung statt einer Zahl ergeben. Alle Dateien sind selbst erzeugt.
+import './fixtures/heim'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
