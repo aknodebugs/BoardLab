@@ -116,6 +116,8 @@ export class Files {
     if (s.size > k.max) throw new Error(`${basename(p)} ist mit ${Math.round(s.size / 1e6)} MB zu groß (Grenze ${k.max / 1e6} MB).`)
     return p
   }
+  /** Stand der eigenen Dateien lesen oder (nach einem Neustart) übernehmen */
+  known(set?: [string, string][]): [string, string][] { if (set) this.own = new Map(set); return [...this.own] }
   /** Datei als eigene merken (geöffnet oder geschrieben) */
   keep(p: string) { try { this.own.set(keyOf(resolve(p)), sigOf(p)) } catch { /* nicht lesbar: gilt weiter als fremd */ } }
   /** Warum die Datei nicht ohne Weiteres ersetzt werden darf; null = frei oder eigene Datei in unserem Stand */

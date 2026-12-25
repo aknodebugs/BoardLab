@@ -142,6 +142,8 @@ export interface Footprint {
   drawn?: boolean
   /** Am geladenen 3D-Modell gemessene Hülle im Bauteilsystem wie bei den Pads, z0/z1 über der Seite des Bauteils (modelBody.ts). Gilt nur, solange sig zu den Modellen passt */
   body?: { sig: string; minX: number; minY: number; maxX: number; maxY: number; z0: number; z1: number }
+  /** festgesetzt: Werkzeuge verschieben, drehen und entfernen es nicht, bis die Sperre gelöst ist */
+  locked?: boolean
   /** Netzbrücke: verbindet ihre Netze mit Absicht (kein Kurzschluss) */
   netTie?: boolean
   /** Sonderteil nur auf der Platine: Prüfpunkt oder Passermarke (nicht in Stückliste und Bestückungsliste) */
@@ -205,6 +207,8 @@ export interface Board {
   stackup?: import('./stackup').StackupRef
   /** Zielimpedanz je Differenzpaar in Ω (Name wie in den Regeln), tol als Anteil; fehlt ein Eintrag, gilt nur, was die Norm am Netznamen vorgibt */
   pairTargets?: Record<string, { ohm: number; tol?: number }>
+  /** Spannung je Netz (Netzname → V), die nicht im Netznamen steht: aus dem Entwurfsplan oder vom Nutzer. Geht jeder Herleitung vor (review/voltages.ts) */
+  netVolts?: Record<string, { min: number; nom: number; max: number; source: 'plan' | 'nutzer' }>
   /** Eigene Drehkorrektur für die JLC-Bestückungsliste je Footprint-Name (Grad, ersetzt den Tabellenwert). */
   cplRot?: Record<string, number>
   /** Nulllage in der Bestückungsliste aus dem Abgleich mit der Katalog-Bauform: 'LCSC-Nummer|Footprintname' → Grad (export/jlc.ts) */

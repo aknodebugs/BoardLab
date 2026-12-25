@@ -2,7 +2,7 @@
 import { layoutVariants, type LayoutOptions } from '../src/core/design/layout'
 import { analyse } from '../src/core/design/layout/roles'
 import { partBoxes } from '../src/core/design/layout/geo'
-import { addHoles, holesInText, HOLE_FP } from '../src/core/design/layout/holes'
+import { addHoles, holesInText } from '../src/core/design/layout/holes'
 import { swapPins } from '../src/core/design/layout/pinswap'
 import { routeBest } from '../src/core/design/layout/variants'
 import { catalogAnswer } from '../src/core/design/questions'
@@ -85,13 +85,11 @@ console.log('Befestigungslöcher')
 {
   const w = holesInText('ESP32 mit 4 Befestigungslöchern M3'), n = holesInText('ohne Befestigungslöcher')
   ok(w?.n === 4 && w.d === 'M3' && n?.n === 0 && holesInText('zwei Montagelöcher M2,5')?.d === 'M2.5' && holesInText('Gehäuse mit Lüftungslöchern') === undefined, 'Wunsch aus dem Text: Zahl und Schraube, „ohne", nichts gesagt')
-  const hole = { ...new Mini().part('H', { x: 0, y: 0 }, [{ n: '', x: 0, y: 0, w: 3.2, h: 3.2 }], { body: [6.4, 6.4], lib: HOLE_FP.M3 }).board.footprints[0] }
-  hole.pads = hole.pads.map(p => ({ ...p, type: 'np_thru', drill: { d: 3.2 } as never }))
-  const l = lay(addHoles(sample(60, 45).board, { n: 4, d: 'M3' }, hole), { fit: false }), hs = l.board.footprints.filter(f => /^H\d/.test(f.ref))
+  const l = lay(addHoles(sample(60, 45).board, { n: 4, d: 'M3' }), { fit: false }), hs = l.board.footprints.filter(f => /^H\d/.test(f.ref))
   ok(l.clean && overlaps(l.board).length === 0 && new Set(hs.map(f => `${f.at.x < 30}${f.at.y < 22}`)).size === 4 && hs.every(f => Math.min(f.at.x, 60 - f.at.x) < 6 && Math.min(f.at.y, 45 - f.at.y) < 6), 'vier Löcher in vier Ecken, kein Bauteil unter dem Schraubenkopf')
-  const p = addHoles(sample(38, 38).board, { n: 4, d: 'M3', pitch: 30.5 }, hole).footprints.filter(f => /^H\d/.test(f.ref))
+  const p = addHoles(sample(38, 38).board, { n: 4, d: 'M3', pitch: 30.5 }).footprints.filter(f => /^H\d/.test(f.ref))
   ok(Math.abs(p[1].at.x - p[0].at.x - 30.5) < 1e-6 && Math.abs(p[2].at.y - p[0].at.y - 30.5) < 1e-6 && Math.abs((p[0].at.x + p[1].at.x) / 2 - 19) < 1e-6, 'Lochbild 30,5 × 30,5 mm mittig')
-  const g = lay(addHoles(sample(38, 38).board, { n: 4, d: 'M3', pitch: 30.5 }, hole), { fit: true, holePitch: 30.5 }), gh = g.board.footprints.filter(f => /^H\d/.test(f.ref))
+  const g = lay(addHoles(sample(38, 38).board, { n: 4, d: 'M3', pitch: 30.5 }), { fit: true, holePitch: 30.5 }), gh = g.board.footprints.filter(f => /^H\d/.test(f.ref))
   ok(g.clean && g.w >= 38 && Math.abs(Math.max(...gh.map(f => f.at.x)) - Math.min(...gh.map(f => f.at.x)) - 30.5) < 0.01 && overlaps(g.board).length === 0, `Lochbild bleibt, auch wenn die Platine ihre Größe selbst sucht (${g.w} × ${g.h} mm)`)
   const req = parseRequirements('Platine für eine kleine Drohne mit ESP32-S3').req, step = (r: typeof req, f: string, t: string) => catalogAnswer(r, f, t)!.req
   const r1 = step(req, 'drohne.rahmen', 'Vorhandener Rahmen, Lochbild 30,5 × 30,5 mm'), r2 = step(step(r1, 'exit.groesse', 'größer werden lassen'), 'befestigung', '4 Löcher M3 in den Ecken')

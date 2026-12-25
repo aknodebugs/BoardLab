@@ -9,7 +9,7 @@
 //  – Ein vorhandener Eintrag wird nur ersetzt, wenn der Nutzer genau diesen gesehen hat (seen).
 //  – Claude Code bekommt den Eintrag über seine eigene Kommandozeile; die Datei dahinter wird hier nur gelesen.
 import { constants } from 'node:fs'
-import { copyFile, mkdir, open, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -22,8 +22,8 @@ export const ENTRY_NAME = 'boardlab'
 export const PROCESS_MARK = '--type=boardlab-mcp'
 
 export interface ServerEntry { command: string; args: string[]; env?: Record<string, string> }
-/** free = kein Eintrag, ok = genau dieses BoardLab, old = anderes/älteres BoardLab, foreign = ganz etwas anderes, blocked = Datei nicht lesbar */
-export type LinkState = 'free' | 'ok' | 'old' | 'foreign' | 'blocked'
+/** free = kein Eintrag, ok = genau dieses BoardLab, weak = dieses BoardLab, aber ohne Vermittler (die Verbindung endet bei jedem Update), old = anderes/älteres BoardLab, foreign = ganz etwas anderes, blocked = Datei nicht lesbar */
+export type LinkState = 'free' | 'ok' | 'weak' | 'old' | 'foreign' | 'blocked'
 export type ClientId = 'desktop' | 'code'
 export interface ClientStatus {
   found: boolean
@@ -74,6 +74,41 @@ export function serverEntry(o: { packaged: boolean; execPath: string; resourcesP
   const args = ['--import', pathToFileURL(join(o.projectDir, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href, join(o.projectDir, 'src', 'mcp', 'server.ts')]
   return node ? { command: node, args } : { command: o.execPath, args, env: { ELECTRON_RUN_AS_NODE: '1' } }
 }
+// ---------------------------------------------------------------- Vermittler
+
+/**
+ * Der Installer beendet jede BoardLab.exe und damit auch den Server, den Claude aus ihr gestartet hat. Darum startet Claude den
+ * Vermittler (native/bruecke): ein kleines Programm mit eigenem Namen außerhalb des Programmordners, das die Verbindung hält und den
+ * Server nach dem Update neu startet.
+ */
+export const BRIDGE = 'boardlab-bruecke.exe'
+export const bridgeEntry = (direct: ServerEntry, bridge: string): ServerEntry => ({ ...direct, command: bridge, args: [direct.command, ...direct.args] })
+/** Mitgelieferten Vermittler nach dir legen. Ein laufender lässt sich nicht überschreiben, aber umbenennen: Er arbeitet weiter, neue Gespräche nehmen den neuen. */
+export async function installBridge(bundled: string, dir: string): Promise<string> {
+  const to = join(dir, BRIDGE), want = await readFile(bundled)
+  await mkdir(dir, { recursive: true })
+  for (const n of await readdir(dir)) if (/^boardlab-bruecke\.alt-\w+\.exe$/.test(n)) await rm(join(dir, n), { force: true }).catch(() => { /* läuft noch */ })
+  if (await readFile(to).then(b => b.equals(want), () => false)) return to
+  if (isFile(to)) await rename(to, join(dir, `boardlab-bruecke.alt-${Date.now().toString(36)}.exe`))
+  await writeAtomic(to, want)
+  return to
+}
+/**
+ * Startbefehl vor dem Eintragen festlegen: Vermittler hinlegen und wirklich einmal starten. Geht das nicht (Virenschutz, gesperrte
+ * unsignierte Programme), bleibt der direkte Weg, und note sagt, was das bedeutet.
+ */
+export async function chooseEntry(direct: ServerEntry, bundled: string, dir: string, env: NodeJS.ProcessEnv, cwd: string): Promise<{ entry: ServerEntry; note?: string }> {
+  let why: string
+  try {
+    const entry = bridgeEntry(direct, await installBridge(bundled, dir)), t = await testServer(entry, env, cwd)
+    if (t.ok) return { entry }
+    why = t.text
+    // Antwortet der Server auch ohne ihn nicht, liegt es nicht am Vermittler
+    if (!(await testServer(direct, env, cwd)).ok) return { entry }
+  } catch (e) { why = (e as Error).message }
+  return { entry: direct, note: `Das Hilfsprogramm, das die Verbindung bei Updates hält, ließ sich hier nicht starten (${why.replace(/\.$/, '')}). Eingetragen ist der direkte Weg: Nach einem Update von BoardLab muss Claude neu gestartet werden.` }
+}
+
 /** Fehlt etwas, das der Startbefehl braucht? '' = alles da */
 export function entryProblem(e: ServerEntry): string {
   const script = e.args.find(a => /\.(js|mjs|ts)$/i.test(a) && isAbsolute(a))
@@ -109,6 +144,8 @@ export function judgeEntry(v: unknown, want: ServerEntry): LinkState {
     Object.entries(want.env ?? {}).every(([k, x]) => String(env[k]) === x) && v.disabled !== true
   return same ? 'ok' : isBoardLab(v) ? 'old' : 'foreign'
 }
+/** Wie judgeEntry; direct = Eintrag dieses BoardLab ohne Vermittler, falls es einen gibt */
+const judge = (v: unknown, want: ServerEntry, direct?: ServerEntry): LinkState => { const s = judgeEntry(v, want); return s === 'old' && direct && judgeEntry(v, direct) === 'ok' ? 'weak' : s }
 /** Neuer Eintrag. War der alte schon ein BoardLab, bleiben eigene Zusätze des Nutzers (z. B. BOARDLAB_LIB) erhalten. */
 export function mergeEntry(old: unknown, want: ServerEntry): Raw {
   if (!isObj(old) || !isBoardLab(old)) return { ...want }
@@ -357,13 +394,13 @@ function changeFile(file: string, seen: string, edit: (old: unknown) => Raw | un
 
 // ---------------------------------------------------------------- Stand
 
-const WORST: LinkState[] = ['ok', 'free', 'old', 'foreign', 'blocked']
-async function desktopStatus(p: Places, want: ServerEntry): Promise<ClientStatus> {
+const WORST: LinkState[] = ['ok', 'weak', 'free', 'old', 'foreign', 'blocked']
+async function desktopStatus(p: Places, want: ServerEntry, direct?: ServerEntry): Promise<ClientStatus> {
   const files = await desktopFiles(p), seen = new Set<string>(), s: ClientStatus = { found: files.length > 0, state: files.length ? 'ok' : 'free', entry: '', files, notes: [], dirs: [usualDir(p)] }
   for (const f of files) {
     let state: LinkState
     try {
-      const v = entryOf(await load(f)); state = judgeEntry(v, want)
+      const v = entryOf(await load(f)); state = judge(v, want, direct)
       if (v !== undefined) { if (!seen.size) s.dirs = dirsOf(v, p); seen.add(entryText(v)) }
     } catch (e) { state = 'blocked'; s.problem = `${(e as Error).message} Datei: ${f}` }
     if (WORST.indexOf(state) > WORST.indexOf(s.state)) s.state = state
@@ -379,19 +416,20 @@ async function codeEntry(p: Places): Promise<{ entry: unknown; local: number }> 
   const projects = isObj(l.json.projects) ? Object.values(l.json.projects) : []
   return { entry: entryOf(l), local: projects.filter(x => isObj(x) && isObj(x.mcpServers) && x.mcpServers[ENTRY_NAME] !== undefined).length }
 }
-async function codeStatus(p: Places, want: ServerEntry): Promise<ClientStatus> {
+async function codeStatus(p: Places, want: ServerEntry, direct?: ServerEntry): Promise<ClientStatus> {
   const s: ClientStatus = { found: !!p.claudeExe, state: 'free', entry: '', files: [codeFile(p)], notes: [], dirs: [usualDir(p)] }
   if (!s.found) return s
   try {
     const c = await codeEntry(p)
-    s.state = judgeEntry(c.entry, want); s.entry = entryText(c.entry); s.dirs = dirsOf(c.entry, p)
+    s.state = judge(c.entry, want, direct); s.entry = entryText(c.entry); s.dirs = dirsOf(c.entry, p)
     if (c.local) s.notes.push(`${c.local === 1 ? 'Ein Projektordner hat' : c.local + ' Projektordner haben'} in Claude Code einen eigenen Eintrag „boardlab". Er gilt dort weiterhin und wird hier nicht geändert.`)
   } catch (e) { s.state = 'blocked'; s.problem = `${(e as Error).message} Datei: ${codeFile(p)}` }
   return s
 }
-export async function claudeStatus(p: Places, want: ServerEntry, bundle?: string): Promise<ClaudeStatus> {
-  const [desktop, code, size] = await Promise.all([desktopStatus(p, want), codeStatus(p, want), bundle ? stat(bundle).then(s => s.size, () => 0) : 0])
-  const problem = entryProblem(want)
+export async function claudeStatus(p: Places, want: ServerEntry, bundle?: string, direct?: ServerEntry): Promise<ClaudeStatus> {
+  const [desktop, code, size] = await Promise.all([desktopStatus(p, want, direct), codeStatus(p, want, direct), bundle ? stat(bundle).then(s => s.size, () => 0) : 0])
+  // den Vermittler legt BoardLab erst beim Verbinden hin
+  const problem = entryProblem(direct ?? want)
   return { desktop, code, launch: entryText(want), ...(problem ? { launchProblem: problem } : {}), ...(size ? { bundle: { name: basename(bundle!), size } } : {}) }
 }
 

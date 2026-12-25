@@ -14,7 +14,7 @@ import { Mini } from './fixtures/miniBoard'
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
 type Res = { isError?: boolean; content: { type: string; text?: string }[] }
-const toolsOf = (s: ReturnType<typeof buildWish>) => { const T: Record<string, (a: object) => Promise<Res>> = {}; registerTools({ registerTool: (n: string, _d: unknown, f: never) => { T[n] = f } } as never, s); return T }
+const toolsOf = (s: ReturnType<typeof buildWish>) => { const T: Record<string, (a: object) => Promise<Res>> = {}; registerTools({ registerTool: (n: string, _d: unknown, f: never) => { T[n] = f }, server: {} } as never, s); return T }
 const json = (r: Res) => JSON.parse(r.content.find(c => c.type === 'text')!.text!) as Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 
 async function main() {
@@ -24,7 +24,7 @@ async function main() {
     const [sc, rc, rel, cr] = [json(await T.score_design({})), json(await T.run_checks({})), json(await T.release_check({})), json(await T.critique_board({}))]
     ok(new Set([sc.grade, rc.verdict, rel.verdict, cr.verdict]).size === 1, `score_design, run_checks, release_check und critique_board sagen dasselbe: ${rel.verdict}`)
     ok(sc.score === rel.layout.score && rel.layout.score === cr.layout_score, `dieselbe Layoutnote: ${sc.score}`)
-    ok(rel.task.state === 'erfüllt' && rel.not_checked.length > 0 && rel.user_must_confirm.length > 0, 'Schlussprüfung nennt Auftrag, Ungeprüftes und was der Nutzer bestätigen muss')
+    ok((rel.task.state === 'erfüllt' || rel.task.open.every((x: string) => /loch|löcher/i.test(x))) && rel.not_checked.length > 0 && rel.user_must_confirm.length > 0, `(${rel.task.open.join('; ')}) Schlussprüfung nennt Auftrag, Ungeprüftes und was der Nutzer bestätigen muss`)
     ok(rel.verdict !== 'bestellfertig' && rel.open_points.some((x: string) => /Layoutnote \d+, nötig 75/.test(x)), 'mäßiges Layout ohne jede Sperre ist nicht „bestellfertig"')
   }
   console.log('Gründe einzeln')

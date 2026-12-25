@@ -5,7 +5,8 @@
 
 import { availableControllers, availableText, controllerById, controllerFromValue, controllerShort, controllerSpec, COUNTED_PART, DEFAULT_MCU, findController, isAvailable, MCU_IDS, MCU_NONE as NO_MCU, PICO_2_WHAT } from './controllers'
 import { F_PWM, highSideDesign, highSideMaxAmps, PFET } from './loads'
-import { HOLE_FP, holesInText, type HoleWish } from './layout/holes'
+import { SCREWS } from '../edit/mountingHoles'
+import { holesInText, type HoleWish } from './layout/holes'
 
 export type PowerSource = 'usb' | 'dc' | 'battery'
 /** Lastschalter gegen Masse (low: N-MOSFET schaltet Minus) oder gegen Plus (high: P-MOSFET schaltet Plus, Lasten an gemeinsamer Masse) */
@@ -1441,7 +1442,7 @@ export const REQUIREMENTS_SCHEMA: object = {
   required: ['name', 'summary', 'power', 'rails', 'mcu', 'features', 'counts', 'board', 'qty', 'missing']
 }
 
-const holeWish = (v: unknown): HoleWish | undefined => { const o = v as { n?: unknown; d?: unknown; pitch?: unknown } | undefined, n = Number(o?.n), pitch = Number(o?.pitch); return o && typeof o === 'object' && Number.isFinite(n) && n >= 0 ? { n: Math.min(12, Math.round(n)), d: (String(o.d ?? 'M3').toUpperCase().replace(',', '.') in HOLE_FP ? String(o.d ?? 'M3').toUpperCase().replace(',', '.') : 'M3') as HoleWish['d'], ...(pitch >= 10 && pitch <= 200 ? { pitch } : {}) } : undefined }
+const holeWish = (v: unknown): HoleWish | undefined => { const o = v as { n?: unknown; d?: unknown; pitch?: unknown } | undefined, n = Number(o?.n), pitch = Number(o?.pitch); return o && typeof o === 'object' && Number.isFinite(n) && n >= 0 ? { n: Math.min(12, Math.round(n)), d: (String(o.d ?? 'M3').toUpperCase().replace(',', '.') in SCREWS ? String(o.d ?? 'M3').toUpperCase().replace(',', '.') : 'M3') as HoleWish['d'], ...(pitch >= 10 && pitch <= 200 ? { pitch } : {}) } : undefined }
 /** Zahl aus Zahl oder Text („24 V", „3,3") – sonst undefined. */
 function asNum(v: unknown): number | undefined {
   if (typeof v === 'number') return Number.isFinite(v) ? v : undefined

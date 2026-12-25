@@ -57,7 +57,7 @@ export const STAGES = ['Anforderungen', 'Rückfragen', 'Annahmen freigeben', 'Sc
 export const GOOD_SCORE = 80, MAX_ROUNDS = 4
 
 const PLACE_RULES = ['Stützkondensator direkt an seinen Versorgungspin, Weg zur Masse kurz.', 'Stecker und Klemmen an die Kante, Schutzbauteile direkt dahinter.', 'Funkmodul mit der Antenne an die Kante, darunter und davor kein Kupfer.', 'Schaltregler: Eingangskondensator, IC und Spule eng zusammen.', 'Teile nach Funktion gruppieren und in Reihen ausrichten.']
-const ROUTE_RULES = ['Versorgung als Fläche oder breiter Stamm, nie als dünne Kette.', 'USB und CAN als Paar nebeneinander (set_diff_pair), gleiche Lage, gleich lang.', 'Gerade aus dem Pad, nur 0°/45°/90°, nicht unter dem Funkmodul und nicht zwischen den Pads kleiner Teile.', 'Masse unten durchgehend, keine langen Schlitze.']
+const ROUTE_RULES = ['Versorgung als Fläche oder breiter Stamm, nie als dünne Kette.', 'USB und CAN als Paar nebeneinander (set_net_rules pair_gap), gleiche Lage, gleich lang.', 'Gerade aus dem Pad, nur 0°/45°/90°, nicht unter dem Funkmodul und nicht zwischen den Pads kleiner Teile.', 'Masse unten durchgehend, keine langen Schlitze.']
 const LOOP_RULE = ['Bild ansehen, die drei schlimmsten Stellen benennen, beheben, mit snapshot vergleichen; schlechter = zurück.']
 
 /** Wo steht der Entwurf, was fehlt, was ist als Nächstes dran? has = ist das Werkzeug angemeldet? */
@@ -79,7 +79,7 @@ export function stageOf(f: StageFacts, has: (tool: string) => boolean, via: AskV
   if (f.schParts && !f.parts) return at(4, ['Schaltplan auf die Platine übernehmen'], { tool: 'sync_to_board', why: 'die Platine ist noch leer' })
   if (f.reviewErrors) return at(5, [`${f.reviewErrors} Fehler in der Schaltungsprüfung klären`], { tool: 'design_review', why: 'Schaltungsfehler vor dem Verlegen beheben' })
   done.push('Schaltungsprüfung ohne Fehler (Pinbelegungen trotzdem mit dem Datenblatt abgleichen)')
-  if (f.unplaced || f.overlaps) return at(6, [...(f.unplaced ? [`${f.unplaced} Bauteile liegen neben der Platine`] : []), ...(f.overlaps ? [`${f.overlaps} Kollisionen`] : [])], f.tracks ? { tool: 'move_component', why: 'einzelne Teile setzen; auto_place entfernt alle Leiterbahnen' } : { tool: 'auto_place', why: 'erst anordnen, dann verlegen' }, PLACE_RULES)
+  if (f.unplaced || f.overlaps) return at(6, [...(f.unplaced ? [`${f.unplaced} Bauteile liegen neben der Platine`] : []), ...(f.overlaps ? [`${f.overlaps} Kollisionen`] : [])], f.tracks ? { tool: 'place_parts', why: 'einzelne Teile setzen; auto_place entfernt alle Leiterbahnen' } : { tool: 'auto_place', why: 'erst anordnen, dann verlegen' }, PLACE_RULES)
   done.push('alle Bauteile ohne Kollision angeordnet')
   if (f.open) return at(7, [`${f.open} Verbindungen offen`], { tool: 'route_all', why: 'vorher prüfen, ob die Anordnung stimmt' }, ROUTE_RULES)
   if (f.ruleErrors) return at(7, [`${f.ruleErrors} Regelfehler beheben`], { tool: 'run_drc', why: 'nennt Ort und Art' }, ROUTE_RULES)
@@ -88,7 +88,7 @@ export function stageOf(f: StageFacts, has: (tool: string) => boolean, via: AskV
   if (!f.seen) return at(8, ['Bild ansehen und die schlimmsten Stellen benennen'], { tool: look, why: 'Prüfungen sehen nicht alles – das Bild zeigt Umwege, dünne Versorgung und schlechte Anordnung' }, [...PLACE_RULES, ...ROUTE_RULES])
   done.push('Bild angesehen')
   if (f.score === undefined) return at(9, ['Layout bewerten'], { tool: 'score_design', why: 'Vergleichswert für die Nachbesserung' }, LOOP_RULE)
-  if (f.score < GOOD_SCORE && f.rounds < MAX_ROUNDS) return at(9, [`Note ${f.score}, Ziel ${GOOD_SCORE} (Runde ${f.rounds + 1} von höchstens ${MAX_ROUNDS})`], { tool: look, why: 'die drei schlimmsten Stellen beheben (move_component, remove_tracks, add_track oder route_all), dann neu bewerten' }, [...LOOP_RULE, ...ROUTE_RULES])
+  if (f.score < GOOD_SCORE && f.rounds < MAX_ROUNDS) return at(9, [`Note ${f.score}, Ziel ${GOOD_SCORE} (Runde ${f.rounds + 1} von höchstens ${MAX_ROUNDS})`], { tool: look, why: 'die drei schlimmsten Stellen beheben (place_parts, reroute_nets, add_pour, add_track), dann neu bewerten' }, [...LOOP_RULE, ...ROUTE_RULES])
   done.push(f.score >= GOOD_SCORE ? `Note ${f.score}` : `Note ${f.score} nach ${f.rounds} Runden – Mängel offen nennen`)
   if (!f.released) return at(10, ['Schlussprüfung'], { tool: has('release_check') ? 'release_check' : 'run_checks', why: 'vorher nichts „fertig" nennen' })
   done.push('Schlussprüfung gelaufen – ihr Urteil gilt')
@@ -100,9 +100,9 @@ export function stageOf(f: StageFacts, has: (tool: string) => boolean, via: AskV
 export const afterStep = (tool: string, out: unknown): string | undefined => {
   const o = out as { open_after?: number; outside?: unknown[] } | null
   if (!o || typeof o !== 'object' || Array.isArray(o) || 'next' in o) return undefined
-  if (tool === 'move_component') return 'Bahnen an diesem Bauteil mit remove_tracks und route_all neu verlegen, dann check_layout und view_board.'
-  if (tool === 'auto_place') return o.outside?.length ? 'Bauteile außerhalb der Platine (outside): set_board_size oder move_component, dann view_board.' : 'Anordnung mit view_board ansehen, dann route_all.'
+  if (tool === 'move_component' || tool === 'place_parts') return 'Netze an diesen Bauteilen mit reroute_nets neu verlegen, dann check_layout und view_board.'
+  if (tool === 'auto_place') return o.outside?.length ? 'Bauteile außerhalb der Platine (outside): set_outline oder place_parts, dann view_board.' : 'Anordnung mit view_board ansehen, dann route_all.'
   if (tool === 'add_track') return 'check_layout: kein neuer Abstandsfehler? Dann view_board.'
-  if (tool === 'route_all') return o.open_after ? `Noch ${o.open_after} offen: Bauteile auseinanderrücken (move_component, auto_place mit größerem gap) und route_all erneut, sonst add_track von Hand.` : 'Bild mit view_board ansehen (Umwege, dünne Versorgung), dann run_checks.'
+  if (tool === 'route_all') return o.open_after ? `Noch ${o.open_after} offen: Bauteile auseinanderrücken (place_parts, auto_place mit größerem gap) und route_all erneut, sonst add_track von Hand.` : 'Bild mit view_board ansehen (Umwege, dünne Versorgung), dann run_checks.'
   return undefined
 }

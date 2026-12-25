@@ -53,8 +53,8 @@ const noMotor = (r: Requirements): Requirements => { const { motorCurrent: _c, m
 const loads = (n: number, amps?: number) => (r: Requirements): Requirements => ({ ...r, features: [...new Set<Feature>([...r.features, 'load'])], counts: { ...r.counts, load: Math.max(n, r.counts.load) }, ...(amps !== undefined && r.loadCurrent === undefined ? { loadCurrent: amps } : {}), ...(r.switchSide === undefined ? { switchSide: 'low' as const } : {}) })
 const de = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
 
-const HAND_HEADER = 'Stiftleiste setzen (schematic_add_part "Connector_Generic:Conn_01x04"), freie Controllerpins mit schematic_connect darauf führen, dann sync_to_board, move_component und route_all.'
-const HAND_PART = 'Teil suchen (search_library), mit schematic_add_part setzen, nach Datenblatt mit schematic_connect verdrahten, dann sync_to_board, move_component und route_all.'
+const HAND_HEADER = 'Mit schematic_apply eine Stiftleiste ("Connector_Generic:Conn_01x04") anlegen und freie Controllerpins darauf führen, dann place_parts und route_all.'
+const HAND_PART = 'Teil suchen (search_library), mit schematic_apply setzen und nach Datenblatt verdrahten, dann place_parts und route_all.'
 const HAND_APP = 'im BoardLab-Fenster ergänzen'
 
 // ---------- Katalog je Geräteart ----------
@@ -70,7 +70,7 @@ export const DEVICES: Device[] = [
         when: (_t, r) => r.motorCurrent === undefined,
         options: [
           { text: `4 sehr kleine Bürstenmotoren, höchstens ${de(LIMITS.drv8833A)} A je Motor`, effect: 'Motortreiber kommt auf die Platine; nur für sehr leichte Zimmerdrohnen. Reicht der Schub? Datenblatt der Motoren prüfen.', set: r => ({ ...withF('motor')(r), counts: { ...r.counts, motor: 4 }, motorCurrent: LIMITS.drv8833A }) },
-          { text: 'Größere Bürstenmotoren (z. B. Baugröße 8520)', effect: `Brauchen im Anlauf mehr als ${de(LIMITS.drv8833A)} A (Richtwert 2–3 A): je Motor ein MOSFET mit Freilaufdiode – diese Stufe entsteht von Hand.`, set: noMotor, open: 'Motorstufe für 4 größere Bürstenmotoren', hand: 'place_block "lowside" viermal (N-MOSFET mit Freilaufdiode, bis 3 A), Steuersignale mit schematic_connect an PWM-fähige Controllerpins, Versorgung direkt vom Akku.' },
+          { text: 'Größere Bürstenmotoren (z. B. Baugröße 8520)', effect: `Brauchen im Anlauf mehr als ${de(LIMITS.drv8833A)} A (Richtwert 2–3 A): je Motor ein MOSFET mit Freilaufdiode – diese Stufe entsteht von Hand.`, set: noMotor, open: 'Motorstufe für 4 größere Bürstenmotoren', hand: 'place_block "lowside" viermal (N-MOSFET mit Freilaufdiode, bis 3 A), Steuersignale mit schematic_apply an PWM-fähige Controllerpins, Versorgung direkt vom Akku.' },
           { text: 'Bürstenlose Motoren mit fertigen Reglern (ESC)', effect: 'Die Platine gibt nur Steuersignale aus; die ESC hängen direkt am Akku.', set: r => dropMissing(noMotor(r), 'Bürstenlose Motoren'), open: '4 ESC-Anschlüsse (Signal und Masse)', hand: HAND_HEADER }
         ]
       },

@@ -7,6 +7,10 @@ import { z } from 'zod'
 import { Shot, type Session } from './session'
 import { registerCalcTools, type ToolMode } from './calcTools'
 import { registerSimTools } from './simTools'
+import { KEEP_LIVE, REPLACED, registerHandTools } from './handTools'
+import { addPourTool } from './hand'
+import { searchLibraryTool } from './libSearch'
+import { slimToolList } from './toolList'
 import { appOutDirs, Files, FolderError, rootsFrom } from './files'
 import { afterStep } from './stages'
 import { fit } from './fit'
@@ -19,10 +23,18 @@ export interface ToolHooks {
   live?: boolean
   /** umschließt jeden Aufruf (z. B. Projekt aus der App holen, danach zurückgeben); changes = das Werkzeug kann das Projekt ändern */
   around?: <T>(name: string, changes: boolean, run: () => T) => Promise<T>
+  /** eigenständiger Server: umschließt jeden Aufruf, wenn er an der Reihe ist (Abbruch, Zeitgrenze, Sitzungssicherung) */
+  guard?: <T>(name: string, id: string | number | undefined, run: () => T) => Promise<Awaited<T>>
+  /** Hinweise, die mit der nächsten Antwort an Claude gehen */
+  news?: () => string[]
+  /** Der Nutzer kann im Fenster Hinweise geben; beantwortet wird das Werkzeug im Haupt-Thread (server.ts) */
+  feedback?: boolean
   /** Rückfrage an den Nutzer (nur in der App): Frage und Antwortvorschläge, liefert seine Antwort */
   ask?: (question: string, options: string[]) => Promise<string>
   /** Formular des Programms, in dem der Server läuft (Elicitation, askForm.ts); undefined = nicht beantwortet */
   form?: FormAsk
+  /** nach einem Formular: Antworten und Freigaben sofort sichern */
+  formDone?: () => void
   /** Wissensbasis der App (nur in der App) */
   knowledge?: (query: string) => Promise<{ title: string; source: string; text: string }[]>
 }
@@ -34,7 +46,8 @@ export const INSTRUCTIONS = (live: boolean) => [
   'Vorhandene Platine: ' + (live ? '' : 'open_project → ') + 'project_summary → view_board (Bild) → run_checks → bei Befunden run_drc, design_review.',
   'Neue Platine in 10 Stufen: 1 Anforderungen (plan_design, Satz des Nutzers unverändert) 2 Rückfragen 3 Annahmen freigeben 4 Schaltplan (build_design) 5 Schaltung prüfen 6 Anordnung 7 Verlegung 8 critique_board: Bild mit nummerierten Schwachstellen 9 die schlimmsten beheben (fix), höchstens 4 Runden 10 release_check. design_status nennt Stufe, Bedingungen und den einen nächsten Schritt – im Zweifel aufrufen.',
   'open_questions entscheidet der Nutzer: ' + (live ? 'mit ask_user' : 'ask_user, falls vorhanden, sonst im Chat') + ' fragen, Vorschlag und Folge nennen, warten; nie selbst beantworten. Was fehlt (coverage.open), offen sagen und den Weg von Hand anbieten; einen gewünschten Controller nie still ersetzen. „fertig" erst nach release_check.',
-  'Von Hand: new_project → place_block oder schematic_add_part → schematic_connect (Pins "R1.2") → schematic_netlist → sync_to_board → auto_place oder move_component → route_all → view_board → run_checks' + (live ? '.' : ' → save_project.'),
+  'Von Hand: new_project → set_outline, add_hole → place_block, schematic_apply (alle Teile und Netze auf einmal) → set_net_rules (Ströme, Paare, Flächen) → place_parts oder auto_place → view_board → route_all → critique_board → run_checks' + (live ? '.' : ' → save_project.'),
+  ...(live ? [] : ['Sieht der Nutzer im BoardLab-Fenster zu, kann er Hinweise geben, pausieren und anhalten: Steht nutzer_hinweis in einer Antwort, zuerst get_user_feedback aufrufen und danach richten. Meldet BoardLab einen Neustart, mit project_summary nachsehen und weiterarbeiten.']),
   'Layout: Stützkondensator an den Pin, Stecker an die Kante, Versorgung als Fläche oder breiter Stamm, USB/CAN als Paar, nur 0°/45°/90°. Einheiten mm und Grad, y nach unten.',
   'Zahlen mit calc_* und sim_* rechnen, „geschätzt" und „Richtwert" weitergeben. „nicht geprüft" ist kein „in Ordnung". Pinbelegungen vor der Fertigung mit dem Datenblatt abgleichen.'
 ].join('\n')
@@ -56,10 +69,11 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
     names.push(name)
     const changes = mode === false || mode === 'replace'
     // eigenständig: unbekannte Angaben ablehnen statt still übergehen; in der App nachsichtig (kleine lokale Modelle)
-    server.registerTool(name, { description, inputSchema: (hooks.live ? shape : z.strictObject(shape)) as T, annotations: { readOnlyHint: mode === true, ...(mode === true ? {} : { destructiveHint: mode === 'replace' }), openWorldHint: false } }, (async (a: unknown) => {
+    server.registerTool(name, { description, inputSchema: (hooks.live ? shape : z.strictObject(shape)) as T, annotations: { readOnlyHint: mode === true, ...(mode === true ? {} : { destructiveHint: mode === 'replace' }), openWorldHint: false } }, (async (a: unknown, extra?: { requestId?: string | number }) => {
+      const say = <R extends { content: object[] }>(r: R): R => { for (const text of hooks.news?.() ?? []) r.content.push({ type: 'text' as const, text }); return r }
       try {
         const call = () => run((a ?? {}) as z.infer<z.ZodObject<T>>) ?? {}
-        const go = async () => await (hooks.around ? hooks.around(name, changes, call) : inTurn(call))
+        const go = async () => await (hooks.around ? hooks.around(name, changes, call) : inTurn(() => hooks.guard ? hooks.guard(name, extra?.requestId, call) : call()))
         const out = await go().then(r => { s.called(name); return r }).catch(async e => {
           // Datei oder Ordner außerhalb der Freigabe: In der App entscheidet der Nutzer mit einem Klick, nicht das Modell
           const yes = 'Ja, für diese Sitzung erlauben'
@@ -67,15 +81,15 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
           s.files.grant(e)
           return go()
         })
-        if (out instanceof Shot) return { content: [{ type: 'image' as const, data: out.png.toString('base64'), mimeType: 'image/png' }, { type: 'text' as const, text: JSON.stringify(out.info) }] }
+        if (out instanceof Shot) return say({ content: [{ type: 'image' as const, data: out.png.toString('base64'), mimeType: 'image/png' }, { type: 'text' as const, text: JSON.stringify(out.info) }] })
         const then = afterStep(name, out)
-        return { content: [{ type: 'text' as const, text: fit(then ? { ...(out as object), next: then } : out) }] }
+        return say({ content: [{ type: 'text' as const, text: fit(then ? { ...(out as object), next: then } : out) }] })
       } catch (e) {
         const m = e instanceof Error ? e.message : String(e)
         // Programmfehler als solche benennen, statt eine englische Fehlermeldung wie einen Befund aussehen zu lassen
         const inner = e instanceof TypeError || e instanceof RangeError || e instanceof ReferenceError
         if (inner) console.error('[BoardLab] ' + name, e)
-        return { isError: true, content: [{ type: 'text' as const, text: inner ? `${name} ist an einem Programmfehler gescheitert (${m.slice(0, 200)}). Das Projekt ist unverändert; ein anderer Weg ist nötig.` : m.slice(0, 4000) }] }
+        return say({ isError: true, content: [{ type: 'text' as const, text: inner ? `${name} ist an einem Programmfehler gescheitert (${m.slice(0, 200)}). Das Projekt ist unverändert; ein anderer Weg ist nötig.` : m.slice(0, 4000) }] })
       }
     }) as never)
   }
@@ -104,7 +118,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
       }) as never)
   }
 
-  if (hooks.form) names.push(registerFormAsk(server, s, hooks.form))
+  if (hooks.form) names.push(registerFormAsk(server, s, hooks.form, hooks.formDone))
 
   if (hooks.knowledge) {
     const kn = hooks.knowledge
@@ -115,6 +129,10 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
         return { content: [{ type: 'text' as const, text: hits.length ? hits.map((h, i) => `[${i + 1}] ${h.title}${h.source === 'korrektur' ? ' (Korrektur des Nutzers – hat Vorrang)' : h.source === 'eigen' ? ' (eigene Unterlage)' : ''}\n${h.text}`).join('\n\n') : 'Nichts Passendes in der Wissensbasis.' }] }
       }) as never)
   }
+
+  // beantwortet der Haupt-Thread (server.ts), damit es auch während einer Rechnung und einer Pause geht; hier nur die Beschreibung
+  if (hooks.feedback) tool('get_user_feedback', 'Hinweise abholen, die der Nutzer beim Zusehen im BoardLab-Fenster geschrieben hat (samt gewählten Bauteilen oder Netzen), und erfahren, ob er pausiert hat. Aufrufen, wenn eine Antwort nutzer_hinweis enthält, sowie nach Pause oder Anhalten.',
+    { wait_s: z.number().min(0).max(40).optional().describe('so lange auf einen Hinweis warten, Standard 0') }, () => ({ notes: [] }), true)
 
   // Projekt
   tool('new_project', 'Neuen, leeren Entwurf beginnen (rechteckige Platine, leerer Schaltplan). ' + (hooks.live ? 'Ersetzt das in der App geöffnete Projekt (dort mit Strg+Z zurückholbar) – nur, wenn der Nutzer etwas Neues bauen will.' : 'Verwirft nicht gespeicherte Änderungen am offenen Projekt.'),
@@ -147,8 +165,8 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
 
   // Bibliothek
   tool('search_library', 'Bauteilbibliothek (KiCad) durchsuchen: Schaltplan-Bauteile (kind "symbol", z. B. "ldo 3.3v sot-223") oder Bauformen (kind "footprint", z. B. "0603", "SOIC-8").',
-    { query: z.string().min(1).max(200), kind: z.enum(['symbol', 'footprint']), limit: z.number().int().min(1).max(50).optional().describe('Standard 15') }, a => s.searchLibrary(a), true)
-  tool('get_symbol', 'Pinbelegung, vorgesehener Footprint und Datenblatt-Link eines Bibliotheks-Bauteils. Vor schematic_connect aufrufen, statt Pins zu raten.', { id: z.string().describe('z. B. "Timer:NE555D"') }, a => s.getSymbol(a), true)
+    { query: z.string().min(1).max(600).describe('mehrere Suchen mit | trennen'), kind: z.enum(['symbol', 'footprint']), limit: z.number().int().min(1).max(50).optional().describe('Standard 15') }, a => searchLibraryTool(s, a), true)
+  tool('get_symbol', 'Pinbelegung, vorgesehener Footprint und Datenblatt-Link eines Bibliotheks-Bauteils. Vor schematic_apply aufrufen, statt Pins zu raten.', { id: z.string().describe('z. B. "Timer:NE555D"; mehrere mit Komma') }, a => { const ids = a.id.split(',').map(x => x.trim()).filter(Boolean); return ids.length > 1 ? { symbols: ids.map(id => { const y = s.getSymbol({ id }); return { id, footprint: y.footprint, footprint_filters: y.footprint_filters, pins: y.pins.map(p => p.number + (p.name ? '=' + p.name : '') + (p.type === 'no_connect' ? ' (nc)' : '')).join(', ') } }) } : s.getSymbol({ id: ids[0] ?? a.id }) }, true)
   tool('get_footprint', 'Pads eines Bibliotheks-Footprints mit Lage und Größe in mm, relativ zum Bauteilursprung.', { id: z.string().describe('z. B. "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm"') }, a => s.getFootprint(a), true)
 
   // Schaltplan
@@ -168,7 +186,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
   tool('schematic_remove_part', 'Bauteil samt seinen Anschlüssen aus dem Schaltplan entfernen.', { ref: z.string() }, a => s.schematicRemovePart(a), 'replace')
   tool('schematic_netlist', 'Netzliste und Prüfung des Schaltplans: Bauteile, Netze mit Pins, Fehler und Hinweise (offene Pins, fehlende Footprints, Versorgung ohne Quelle). Mit Platine zeigt board_compare Abweichungen zu den Pads.', {}, () => s.schematicNetlist(), true)
   tool('renumber_refs', 'Bezeichner neu durchnummerieren, je Buchstabe ab 1 in Leserichtung des Schaltplans; die Platine zieht mit.', { order: z.enum(['rows', 'columns']).optional().describe('zeilenweise (Standard) oder spaltenweise'), preview: z.boolean().optional().describe('true = nur die Änderungen zeigen') }, a => s.renumberRefs(a))
-  tool('sync_to_board', 'Schaltplan auf die Platine übernehmen: fehlende Bauteile neben die Platine legen und die Netze aller Pads setzen. Danach auto_place oder move_component.', {}, () => s.syncToBoard())
+  tool('sync_to_board', 'Schaltplan auf die Platine übernehmen: fehlende Bauteile neben die Platine legen und die Netze aller Pads setzen. schematic_apply macht das selbst. Danach place_parts oder auto_place.', {}, () => s.syncToBoard())
 
   // Stückliste und Datenblätter
   tool('parts_table', 'Alle Bauteile mit Wert, Footprint, LCSC-Nummer, Hersteller-Teilenummer (mpn), nicht bestücken (dnp), eigenen Feldern und Abweichungen zwischen Schaltplan und Platine. Grundlage für Stückliste und Bestellung.',
@@ -192,14 +210,14 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
   tool('auto_place', 'Alle Bauteile neu anordnen: Kondensatoren an ihren Pin, Schutz an den Stecker, Stecker an die Kante, Antenne nach außen, wenig Kreuzungen. Entfernt Leiterbahnen, danach route_all.',
     { gap: z.number().min(0.2).max(50).optional().describe('Mindestabstand der Gruppen in mm, Standard 0,8'), margin: z.number().min(0.5).max(50).optional().describe('Rand in mm, Standard 1'), fit: z.boolean().optional().describe('Platinengröße anpassen; Standard true, bei freiem Umriss false'), seed: z.number().int().optional().describe('andere Zahl = andere Variante'), aspect: z.number().min(0.2).max(5).optional().describe('Breite/Höhe'), power_edge: z.enum(['left', 'right', 'bottom', 'top']).optional().describe('Kante für den Leistungsteil, Standard: die günstigste'), power: z.boolean().optional().describe('false = keinen Leistungsteil bilden'), fixed: z.array(z.string()).optional().describe('bleiben stehen'), edges: z.record(z.string(), z.string()).optional().describe('Kante je Stecker: {"J1": "left"}') }, a => s.autoPlace(a), 'replace')
   tool('set_board_size', 'Größe einer rechteckigen Platine in mm ändern; die linke obere Ecke bleibt.', { width: z.number().min(3).max(1500), height: z.number().min(3).max(1500) }, a => s.setBoardSize(a))
-  tool('add_pour', 'Kupferfläche eines Netzes über die ganze Platine auf einer Lage anlegen, z. B. GND unten. Vor route_all, damit die Pads angebunden werden.',
-    { layer: z.string().describe('"top", "bottom" oder Lagenname'), net: z.string() }, a => s.addPour(a))
-  tool('route_all', 'Offene Verbindungen automatisch verlegen (0°/45°/90°, Regelabstand, Vias nach Bedarf), höchstens etwa 50 s je Aufruf. Bleibt etwas offen: nochmal aufrufen, Bauteile umstellen oder mehr Abstand bei auto_place.',
+  tool('add_pour', 'Kupferfläche eines Netzes auf einer Lage, über die ganze Platine oder nur im Vieleck points (liegt über der großen). Ohne layer und net: leere Innenlagen füllen, oben GND, unten die Hauptversorgung. Vor route_all.',
+    { layer: z.string().optional().describe('"top", "bottom" oder Lagenname'), net: z.string().optional(), points: z.array(z.object({ x: z.number(), y: z.number() })).max(500).optional().describe('Ecken der Teilfläche in mm') }, a => addPourTool(s, a))
+  tool('route_all', 'Offene Verbindungen automatisch verlegen (0°/45°/90°, Regelabstand, Vias nach Bedarf), höchstens etwa 45 s je Aufruf. Bleibt etwas offen: nochmal aufrufen, Bauteile umstellen oder mehr Abstand bei auto_place.',
     { nets: z.array(z.string()).optional().describe('nur diese Netze, Standard: alle offenen'), passes: z.number().int().min(1).max(5).optional().describe('höchstens so viele Durchgänge, Standard 3') }, a => s.routeAll(a))
   tool('add_track', 'Eine Leiterbahn von Hand als Linienzug verlegen, nur waagerecht, senkrecht oder im 45°-Winkel. Weicht nichts aus, danach check_layout.',
     { net: z.string(), layer: z.string().describe('"top", "bottom" oder Lagenname wie "F.Cu"'), points: z.array(z.object({ x: z.number(), y: z.number() })).min(2).max(500).describe('Eckpunkte in mm'), width: mm(100).optional().describe('Breite in mm, Standard aus den Regeln des Netzes') }, a => s.addTrack(a))
-  tool('remove_tracks', 'Leiterbahnen und Vias eines Netzes entfernen: den Abschnitt an einem Punkt (at), alles ganz im Rechteck (area) oder das ganze Netz. Danach route_all oder add_track.',
-    { net: z.string(), at: z.object({ x: z.number(), y: z.number() }).optional().describe('nur der Abschnitt oder das Via an dieser Stelle (mm)'), area: z.object({ x: z.number(), y: z.number(), width: z.number().positive(), height: z.number().positive() }).optional().describe('Rechteck in mm, x/y = linke obere Ecke'), layer: z.string().optional().describe('nur diese Lage, Vias bleiben dann stehen'), vias: z.boolean().optional().describe('false = Vias stehen lassen') }, a => s.removeTracks(a))
+  tool('remove_tracks', 'Leiterbahnen und Vias eines Netzes entfernen: den Abschnitt an einem Punkt (at), alles ganz im Rechteck (area) oder das ganze Netz. Zum Zurücknehmen falscher Bahnen; danach route_all oder add_track. Neu verlegen in einem Schritt: reroute_nets.',
+    { net: z.string().optional().describe('fehlt es, alle Netze in area'), at: z.object({ x: z.number(), y: z.number() }).optional().describe('nur der Abschnitt oder das Via an dieser Stelle (mm)'), area: z.object({ x: z.number(), y: z.number(), width: z.number().positive(), height: z.number().positive() }).optional().describe('Rechteck in mm, x/y = linke obere Ecke'), layer: z.string().optional().describe('nur diese Lage, Vias bleiben dann stehen'), vias: z.boolean().optional().describe('false = Vias stehen lassen') }, a => s.removeTracks(a))
   tool('add_via', 'Durchkontaktierung setzen; Größe ohne Angabe aus den Regeln. Danach check_layout.', { net: z.string(), x: z.number().describe('mm'), y: z.number().describe('mm'), diameter: mm(10).optional().describe('Außendurchmesser in mm'), drill: mm(10).optional().describe('Bohrung in mm') }, a => s.addVia(a))
   tool('add_test_point', 'Prüfpunkt an ein Netz setzen, auf einem freien Platz der Messseite. preview zeigt Vorschläge, choice wählt einen davon.',
     { net: z.string(), side: z.enum(['auto', 'top', 'bottom']).optional().describe('Messseite, Standard auto (meist unten)'), size: z.number().positive().max(5).optional().describe('Durchmesser in mm: 1 (Standard), 1.5 oder 2'), near: z.object({ x: z.number(), y: z.number() }).optional().describe('Wunschort in mm'), choice: z.number().int().min(0).optional().describe('Index aus der Vorschau'), preview: z.boolean().optional().describe('true = nichts ändern') }, a => s.addTestPoint(a))
@@ -223,7 +241,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
 
   // Regeln
   tool('get_rules', 'Entwurfsregeln, Netzklassen, Lagenaufbau und Grenzwerte des Fertigungsprofils lesen (mm).', {}, () => s.getRules(), true)
-  tool('set_rules', 'Grundregeln der Platine ändern (mm); nicht genannte Werte bleiben.', { fab: z.string().optional().describe('Fertigungsprofil aus get_rules, z. B. jlc-2l-1oz, jlc-ml-1oz'), clearance: mm(50).optional().describe('Kupferabstand'), track_width: mm(50).optional().describe('Leiterbahnbreite'), via_drill: mm(10).optional(), via_diameter: mm(10).optional(), edge: mm(50).optional().describe('Abstand zur Platinenkante'), via_plating_um: z.number().min(0).max(200).optional().describe('Kupfer in der Via-Hülse in µm, 0 = Wert des Fertigungsprofils'), mains_category: z.enum(['II', 'III']).optional().describe('Überspannungskategorie bei Netzspannung: II = Gerät mit Stecker, III = fest verdrahtet') }, a => s.setRules(a))
+  tool('set_rules', 'Grundregeln der Platine ändern (mm); nicht genannte Werte bleiben.', { fab: z.string().optional().describe('Fertigungsprofil aus get_rules, z. B. jlc-2l-1oz, jlc-ml-1oz'), clearance: mm(50).optional().describe('Kupferabstand'), track_width: mm(50).optional().describe('Leiterbahnbreite'), via_drill: mm(10).optional(), via_diameter: mm(10).optional(), edge: mm(50).optional().describe('Abstand zur Platinenkante'), via_plating_um: z.number().min(0).max(200).optional().describe('Kupfer in der Via-Hülse in µm, 0 = Wert des Fertigungsprofils'), mains_category: z.enum(['II', 'III']).optional().describe('bei Netzspannung: II = Gerät mit Stecker, III = fest verdrahtet') }, a => s.setRules(a))
   tool('set_net_class', 'Netzklasse anlegen, ändern oder löschen: Netze mit eigenem Abstand, eigener Breite (mm) und Dauerstrom (A), z. B. für Versorgung oder Netzspannung.', { name: z.string().min(1).max(80), nets: z.array(z.string()).optional().describe('Netznamen oder Muster mit *, z. B. ["+5V", "V*"]'), clearance: mm(50).optional().describe('Abstand zu anderen Netzen'), inner_clearance: mm(50).optional().describe('Abstand zwischen Netzen der Klasse'), track_width: mm(50).optional().describe('schmalste erlaubte Leiterbahn'), current: z.number().positive().max(1000).optional().describe('Dauerstrom in A'), via_drill: mm(10).optional(), via_diameter: mm(10).optional(), color: color.optional().describe('Farbe im Layout, "" entfernt sie'), remove: z.boolean().optional() }, a => s.setNetClass(a))
   tool('set_net_color', 'Farbe eines Netzes in der Layout-Ansicht der App setzen oder mit "" entfernen. Reine Anzeige.',
     { net: z.string(), color }, a => s.setNetColor(a))
@@ -269,6 +287,9 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
     a => s.connectorCheck(a))
   registerCalcTools(tool, s)
   registerSimTools(tool, s)
-  s.toolNames = new Set(names)
-  return names
+  registerHandTools(tool, s)
+  const hidden = new Set(Object.keys(REPLACED).filter(n => !hooks.live || !KEEP_LIVE.has(n))), offered = names.filter(n => !hidden.has(n))
+  slimToolList(server, hidden)
+  s.toolNames = new Set(offered)
+  return offered
 }

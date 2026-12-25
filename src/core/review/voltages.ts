@@ -10,15 +10,18 @@ import { findSeed, pinoutFor } from '../parts/db'
 import { partValue } from '../circuit/values'
 import { fixedVout, regulatorOf } from '../circuit/regulator'
 import { netLeaf } from '../netNames'
+import { ZENER_RE, zenerModel } from '../sim/models'
 import { unitPins } from '../schematic/schematic'
 
-export type SourceKind = 'name' | 'usb' | 'batterie' | 'regler' | 'weiter' | 'diode' | 'umschalter' | 'schaltknoten' | 'teiler'
+export type SourceKind = 'vorgabe' | 'name' | 'usb' | 'batterie' | 'regler' | 'weiter' | 'diode' | 'umschalter' | 'schaltknoten' | 'teiler'
 /** Eine Quelle, die ein Netz speist */
 export interface VoltSource {
   /** höchste Spannung, die diese Quelle liefert */
   v: number
   /** Nennspannung (Akku 3,7 statt 4,2 V; Schaltknoten: Mittelwert) */
   nom: number
+  /** kleinste Spannung im Betrieb, nur bei einer Vorgabe bekannt */
+  min?: number
   how: string
   kind: SourceKind
   refs?: string[]
@@ -30,6 +33,8 @@ export interface NetVoltage {
   v: number
   /** Nennspannung – für die Anzeige */
   nom: number
+  /** kleinste Spannung im Betrieb, soweit vorgegeben */
+  min?: number
   /** Wie die Spannung zustande kommt, z. B. „Netzname", „Ausgang U2 (AMS1117-3.3)", „über F1", „Teiler R3/R4". */
   how: string
   /** abgeleitet (nicht direkt am Namen ablesbar) */
@@ -160,7 +165,7 @@ export function batteryVolts(text: string): { v: number; nom: number; li: boolea
 // ---------------------------------------------------------------- Netzspannungen
 
 type Src = VoltSource & { key: string }
-const RANK: Record<SourceKind, number> = { name: 0, usb: 1, regler: 1, batterie: 1, umschalter: 2, weiter: 3, diode: 3, schaltknoten: 3, teiler: 4 }
+const RANK: Record<SourceKind, number> = { vorgabe: -1, name: 0, usb: 1, regler: 1, batterie: 1, umschalter: 2, weiter: 3, diode: 3, schaltknoten: 3, teiler: 4 }
 const PROTECT = /zener|Z\d|TVS|ESD|SMAJ|SMBJ|SMF\d|P6KE|PESD|USBLC|SRV05|BZX|BZT/i
 const SW_NAME = /(^|[^A-Z])(SW|LX|PHASE|PH)(_?NODE)?\d*([^A-Z]|$)/
 /** Namen einer Schiene, die sich um mehr als 15 % unterscheiden, meinen nicht dieselbe Spannung (3,7 und 4,2 V eines Akkus schon) */
@@ -170,6 +175,16 @@ const agree = (a: number, b: number) => Math.abs(a - b) <= 0.15 * Math.max(Math.
 export function withNetNames(board: Board): Board {
   let top = 0; for (const f of board.footprints) for (const p of f.pads) if (p.net > top) top = p.net
   return top < board.nets.length && board.nets.every(n => typeof n === 'string') ? board : { ...board, nets: Array.from({ length: Math.max(top + 1, board.nets.length) }, (_, i) => board.nets[i] ?? '') }
+}
+
+/** Netznummer zu einem Namen, mit oder ohne führenden Schrägstrich; genaue Schreibweise zuerst. −1 = gibt es nicht */
+export function netIndex(board: Board, name: string): number {
+  const i = board.nets.indexOf(name), p = (s: string) => s.replace(/^\//, '').toUpperCase(); return i > 0 ? i : name ? board.nets.findIndex((n, k) => k > 0 && p(n) === p(name)) : -1
+}
+/** Zenerspannung aus Typ oder Wert (BZT52C10, BZX84C5V1, MMSZ5231, 5V1); undefined, wenn es keine Z-Diode oder nicht lesbar ist */
+export function zenerVolts(f: Footprint): number | undefined {
+  const t = `${f.value} ${f.lib.split(':').pop() ?? ''}`
+  return !ZENER_RE.test(t) && !/^\s*\d+([.,]\d+)?V\d*\s*$/i.test(f.value) ? undefined : zenerModel(f.value)?.el.bv ?? zenerModel(f.props?.LibRef ?? '')?.el.bv
 }
 
 export function netVoltages(raw: Board): Map<number, NetVoltage> {
@@ -187,12 +202,20 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
   /** maßgebende Quelle: die höchste; liegen mehrere fast gleichauf, die mit der besseren Herkunft. except = nicht zurück über dasselbe Bauteil */
   const best = (n: number, except?: string): Src | undefined => {
     const l = [...(at.get(n)?.values() ?? [])].filter(s => s.key !== except && !s.doubt); if (!l.length) return undefined
+    const given = l.find(s => s.kind === 'vorgabe'); if (given) return given
     const nm = l.find(s => s.kind === 'name'), same = nm && nm.v < 0 ? l.filter(s => s.v <= 0) : l
     const top = Math.max(...same.map(s => Math.abs(s.v)))
     return same.filter(s => Math.abs(s.v) >= top - 0.05 - 0.01 * top).sort((a, b) => RANK[a.kind] - RANK[b.kind] || Math.abs(b.v) - Math.abs(a.v))[0]
   }
   // 1) Netznamen
   for (const [n, v] of named) put(n, 'name', { v, nom: v, how: 'Netzname', kind: 'name' })
+  // Eintrag im Projekt (Entwurfsplan oder Nutzer): geht Namen und Herleitung vor
+  for (const [name, x] of Object.entries(board.netVolts ?? {})) {
+    const n = netIndex(board, name); if (n <= 0) continue
+    const low = Math.abs(x.min) > Math.abs(x.max), nm = at.get(n)?.get('name')
+    put(n, 'vorgabe', { v: low ? x.min : x.max, nom: x.nom, min: low ? x.max : x.min, how: x.source === 'plan' ? 'Entwurfsplan' : 'Angabe des Nutzers', kind: 'vorgabe' })
+    if (nm && !agree(nm.v, x.nom)) nm.doubt = true
+  }
 
   const parts = board.footprints.filter(f => f.ref && !f.dnp)
   const on = new Map<number, { f: Footprint; num: string }[]>()
@@ -258,13 +281,22 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
   /** Bootstrap-Netz: über einen Kondensator an einen Schaltknoten oder an die Mitte einer Halbbrücke gehängt, liegt also zeitweise weit über seiner Speisung */
   const isBoot = (n: number) => (on.get(n) ?? []).some(x => /^(BOOT|BST|CBOOT|CB|HB|VB|VBST)\d?$/.test(roles(x.f).get(x.num) ?? '') || prefix(x.f) === 'C' && netsOf(x.f).some(m => m !== n && !named.has(m)
     && (isSwitch(m) || new Set((on.get(m) ?? []).filter(y => prefix(y.f) === 'Q').map(y => y.f)).size >= 2)))
-  const links: { f: Footprint; a: number; b: number }[] = [], diodes: { f: Footprint; a: number; k: number; drop: number }[] = []
+  /** Drain und Source eines P-Kanal-MOSFETs, dessen Gate direkt oder über einen Widerstand an Masse liegt */
+  function passFet(f: Footprint): { a: number; b: number } | undefined {
+    if ((findSeed(f.value, f.props.LibRef ?? '', f.lib)?.channel ?? (/P-?MOS|P-?CH|P-?Kanal/i.test(`${f.value} ${f.lib}`) ? 'P' : 'N')) !== 'P') return undefined
+    const r = roles(f), by = (re: RegExp) => f.pads.find(x => x.net && isPin(x) && re.test(r.get(x.num) || x.num.toUpperCase()))?.net, g = by(/^(G|GATE)$/), a = by(/^(D\d?|DRAIN)$/), b = by(/^(S\d?|SOURCE)$/)
+    if (!g || !a || !b || a === b || isGnd(a) || isGnd(b)) return undefined
+    return isGnd(g) || (on.get(g) ?? []).some(x => prefix(x.f) === 'R' && netsOf(x.f).some(isGnd)) ? { a, b } : undefined
+  }
+  const links: { f: Footprint; a: number; b: number; oneWay?: boolean }[] = [], diodes: { f: Footprint; a: number; k: number; drop: number }[] = []
   for (const f of parts) {
     const p = prefix(f), nets = netsOf(f)
     if (nets.length === 2) {
       const [a, b] = nets
       if (p === 'F' || p === 'FB' || (p === 'L' && !/coupled|trafo|transformer/i.test(f.lib) && !isSwitch(a) && !isSwitch(b)) || (p === 'R' || p === 'JP') && (ohm(f) ?? 1) <= 0.5) { links.push({ f, a, b }); continue }
     }
+    // Verpolschutz: P-Kanal-MOSFET, Drain am Eingang, Gate nach Masse. Eingeschaltet reicht er die Spannung an die Source weiter
+    if ((p === 'Q' || p === 'T') && nets.length === 3) { const l = passFet(f); if (l) links.push({ f, ...l, oneWay: true }); continue }
     if (p !== 'D' || nets.length < 2 || nets.length > 3 || /LED/i.test(`${f.value} ${f.lib}`) || PROTECT.test(`${f.value} ${f.lib}`)) continue
     // Diode: Anode → Kathode nach Pinnamen. Ohne Namen gilt „Pad 1 = Kathode" nur bei Footprints nach KiCad-Muster (D_SMA, Diode_SMD:…);
     // andere Bibliotheken zählen auch andersherum, dort bleibt die Richtung offen
@@ -280,13 +312,13 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
     const s = best(from, t.f.ref), nm = named.get(to)
     if (!s || !s.v) return false
     if ([...(at.get(to)?.values() ?? [])].some(x => x.key !== t.f.ref && !['weiter', 'diode', 'teiler'].includes(x.kind) && Math.abs(x.v - s.v) < 0.05)) return false
-    return put(to, t.f.ref, { v: s.v, nom: s.nom, how: `über ${t.f.ref} von ${board.nets[from]}`, kind: 'weiter', refs: [t.f.ref], ...(nm !== undefined && !agree(nm, s.v) ? { doubt: true } : {}) })
+    return put(to, t.f.ref, { v: s.v, nom: s.nom, ...(s.min !== undefined ? { min: s.min } : {}), how: `über ${t.f.ref} von ${board.nets[from]}`, kind: 'weiter', refs: [t.f.ref], ...(nm !== undefined && !agree(nm, s.v) ? { doubt: true } : {}) })
   }
   const run = (): boolean => {
     let any = false
     for (let k = 0, ch = true; ch && k < 200; k++) {
       ch = false
-      for (const t of links) { ch = over(t, t.a, t.b) || ch; ch = over(t, t.b, t.a) || ch }
+      for (const t of links) { ch = over(t, t.a, t.b) || ch; if (!t.oneWay) ch = over(t, t.b, t.a) || ch }
       for (const t of diodes) {
         const s = best(t.a, t.f.ref); if (!s || s.v <= 0 || isBoot(t.k) || isSwitch(t.k)) continue
         ch = put(t.k, `${t.f.ref}.${t.a}`, { v: Math.max(0, s.v - t.drop), nom: Math.max(0, s.nom - t.drop), how: `${de(s.v)} V über ${t.f.ref} (−${de(t.drop)} V)`, kind: 'diode', refs: [t.f.ref] }) || ch
@@ -327,7 +359,7 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
       if (p !== 'D' || !PROTECT.test(`${f.value} ${f.lib}`) && !/BAT54S|BAV99/i.test(f.value) || /LED/i.test(`${f.value} ${f.lib}`)) return false
       // Schutzdiode: sperrt im Betrieb. Eine Z-Diode nach Masse mit lesbarer Spannung und eine Klemmdiode an eine Schiene begrenzen das Netz
       const far = netsOf(f).filter(m => m !== n); if (!far.length || !far.every(m => best(m))) return false
-      const hi = Math.max(...far.map(m => best(m)!.v)), z = /zener|BZX|BZT|MMSZ|MM3Z/i.test(`${f.value} ${f.lib}`) ? (t => t && +`${t[1]}.${t[2] ?? 0}`)(f.value.toUpperCase().match(/(?<![\d.])(\d{1,2})[V.,](\d{1,2})/) ?? f.value.toUpperCase().match(/(?<![\d.])(\d{1,2})V(?!\d)/)) : undefined
+      const hi = Math.max(...far.map(m => best(m)!.v)), z = zenerVolts(f)
       const c = hi > 0 ? hi + 0.3 : z || undefined
       if (c !== undefined && !(clamps.get(n)?.v! <= c)) clamps.set(n, { v: c, ref: f.ref })
       return true
@@ -377,7 +409,7 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
     const b = best(n); if (!b) continue
     const nm = l.get('name')
     out.set(n, {
-      v: b.v, nom: nm && !nm.doubt ? nm.nom : b.nom, how: b.how, derived: b.kind !== 'name', ...(b.refs ? { refs: b.refs } : {}),
+      v: b.v, nom: b.kind !== 'vorgabe' && nm && !nm.doubt ? nm.nom : b.nom, ...(b.min !== undefined ? { min: b.min } : {}), how: b.how, derived: b.kind !== 'name' && b.kind !== 'vorgabe', ...(b.refs ? { refs: b.refs } : {}),
       sources: [...l.values()].map(({ key: _key, ...s }) => s).sort((x, y) => Number(!!x.doubt) - Number(!!y.doubt) || Math.abs(y.v) - Math.abs(x.v) || RANK[x.kind] - RANK[y.kind])
     })
   }

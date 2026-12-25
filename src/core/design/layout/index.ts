@@ -2,7 +2,7 @@
 // übertragen. Mehrere Varianten (Startwert, Seitenverhältnis) werden gerechnet und nach Kosten sortiert; verlegt und
 // ausgewählt wird in variants.ts. Rein und wiederholbar: gleiche Platine und gleiche Optionen = gleiches Ergebnis.
 import type { Board, Cutout, Footprint, Vec2 } from '../../model'
-import { isFiducial, isTestPoint } from '../../model'
+import { isBanned, isFiducial, isTestPoint } from '../../model'
 import { footprintBox, moveFootprint, rotateFootprint } from '../../edit/edit'
 import { polyArea, rotate } from '../../geom'
 import { ipc2221Width } from '../../checks'
@@ -148,6 +148,12 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   const frame = fit && o.holePitch && holes.length === 4 ? o.holePitch / 2 : 0
   if (frame) { const parts = holes.map((fi, k): Placed => ({ fi, d: 0, x: k % 2 ? frame : -frame, y: k >= 2 ? frame : -frame })); items.push({ unit: makeUnit('Lochbild', parts, {}), parts, refs: parts.map(p => board.footprints[p.fi].ref) }) }
   else for (const fi of holes) { const f = board.footprints[fi]; items.push({ unit: makeUnit(f.ref, [{ fi, d: 0, x: 0, y: 0 }], { fixed: { x: f.at.x, y: f.at.y, k: 0 }, hole: !!o.holePitch || (!fit && !o.holesFree) }), parts: [{ fi, d: 0, x: 0, y: 0 }], refs: [f.ref], hole: true }) }
+  // Bereiche, in denen keine Bauteile liegen dürfen (ohne die, die zu einem Bauteil gehören)
+  if (!fit) for (const k of board.pourCutouts ?? []) {
+    if (k.part || !isBanned(k, 'part')) continue
+    const xs = k.poly.map(p => p.x), ys = k.poly.map(p => p.y), r: Box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], g: UnitG = { rects: [r], mask: [3], wings: [], u: r, pads: [], bodies: [] }
+    items.push({ unit: { id: 'Sperrbereich', g: [g, g, g, g], exits: 0, fixed: { x: 0, y: 0, k: 0 } }, parts: [], refs: [] })
+  }
   for (const it of items) for (const n of new Set(it.unit.g[0].pads.map(p => p.net))) (onNets.get(n) ?? onNets.set(n, new Set()).get(n)!).add(it)
   // Breite der Gasse: Zahl der abgehenden Netze, Netze mit viel Strom zählen nach ihrer Bahnbreite
   const cu = board.copperThickness[board.copperLayers[0]] ?? 0.035
@@ -279,7 +285,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     const groupsOut: PlaceResult['groups'] = []
     items.forEach((it, i) => {
       const s = st[i], u = it.unit.g[s.k].u
-      groupsOut.push({ id: it.unit.id, refs: it.refs, x: r3(s.x + u[0]), y: r3(s.y + u[1]), ...(s.side && !it.hole ? { edge: s.side } : {}) })
+      if (it.parts.length) groupsOut.push({ id: it.unit.id, refs: it.refs, x: r3(s.x + u[0]), y: r3(s.y + u[1]), ...(s.side && !it.hole ? { edge: s.side } : {}) })
       for (const p0 of it.parts) {
         placed.add(p0.fi)
         if (fixed.has(p0.fi)) continue

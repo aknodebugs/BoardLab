@@ -2,7 +2,7 @@
 // Die Sitzung reicht nur ihre Platine, den Router und die Meldungen herein.
 import type { Board } from '../core/model'
 import { arrangePowerStage, clearPowerCopper, findPowerStage, powerCopper, type PowerStage } from '../core/design/powerStage'
-import { autoPlace, type PlaceResult, type Side } from '../core/design/place'
+import { autoPlace, placeGroups, type PlaceResult, type Side } from '../core/design/place'
 import { layoutVariants, type LayoutOptions, type LayoutResult } from '../core/design/layout'
 import { arrangeRefs } from '../core/edit/labels'
 import { bodyBox } from '../core/edit/edit'
@@ -32,8 +32,10 @@ export function candidates(board: Board, a: PlaceArgs, o: { variants: number; bu
   if (wrong.length) throw new Error(`edges: ${wrong.map(([r, s]) => `${r} = ${s}`).join(', ')} – erlaubt sind vorhandene Bauteile mit left, right, top oder bottom.`)
   const edges = Object.fromEntries(Object.entries(a.edges ?? {}).filter((e): e is [string, Side] => isSide(e[1])))
   // steht ein Teil des Leistungsteils fest, wird er nicht als Einheit gebildet
-  const arr = stage && !(a.fixed ?? []).length ? arrangePowerStage(b, stage, { side }) : null
-  const fit = a.fit ?? !(a.fixed ?? []).length
+  const held = new Set(a.fixed ?? [])
+  let arr = stage ? arrangePowerStage(b, stage, { side }) : null
+  if (arr && held.size) { const g = placeGroups(b); if (arr.join.groups.some(id => (g.get(id) ?? []).some(r => held.has(r)))) arr = null }
+  const fit = !held.size && (a.fit ?? true)
   if (fit && !isRectBoard(b) && a.fit === undefined && b.outline[0]?.length > 4) return candidates(board, { ...a, fit: false }, o)
   const opt: LayoutOptions = { gap: a.gap, margin: a.margin, fit, seed: a.seed, aspect: a.aspect, width: a.width, height: a.height, fixed: a.fixed, edges, holesFree: a.holesFree, holePitch: a.holePitch, variants: o.variants, budgetMs: o.budgetMs, onProgress: o.onProgress, shouldStop: o.shouldStop, ...(arr ? { join: [arr.join] } : {}) }
   let list = layoutVariants(arr?.board ?? b, opt)

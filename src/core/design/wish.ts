@@ -17,7 +17,7 @@ const yes = (why?: string): Verdict => ({ state: 'umgesetzt', ...(why ? { why } 
 const taken = (why: string): Verdict => ({ state: 'angenommen', why })
 const open = (why: string, hand: string): Verdict => ({ state: 'offen', why, hand })
 const has = (c: Ctx, ...ids: string[]) => c.plan.blocks.some(b => ids.includes(b.block.id))
-const PART = 'search_library, schematic_add_part, nach Datenblatt mit schematic_connect verdrahten, dann sync_to_board, move_component, route_all.'
+const PART = 'search_library, mit schematic_apply setzen und nach Datenblatt verdrahten, dann place_parts, route_all.'
 
 /** Was wirklich auf der gebauten Platine ist (Löcher, Prüfpunkte, freie Texte) – gilt mehr als jede Absicht */
 export function onBoard(b: Board | undefined): { holes: number; testPoints: number; texts: number } {
@@ -27,17 +27,17 @@ export function onBoard(b: Board | undefined): { holes: number; testPoints: numb
 }
 
 const CONCEPTS: Concept[] = [
-  { re: /(?:befestigungs|montage|schraub)l[oö]ch\w*|(?:befestigungs)?bohrung\w*|\bm[2-5]\b(?:[- ]?(?:löcher|loch|schrauben?|bohrung\w*))?/g, what: 'Befestigungslöcher', check: c => onBoard(c.board).holes >= (c.req.board.holes?.n || 2) ? yes(`${onBoard(c.board).holes} auf der Platine`) : open(c.board ? `auf der Platine sind ${onBoard(c.board).holes || 'keine'}` : 'nach dem Bau prüfen', 'Footprint "MountingHole:MountingHole_3.2mm_M3" je Ecke setzen (schematic_add_part mit footprint) oder im BoardLab-Fenster als Loch zeichnen.') },
+  { re: /(?:befestigungs|montage|schraub)l[oö]ch\w*|(?:befestigungs)?bohrung\w*|\bm[2-5]\b(?:[- ]?(?:löcher|loch|schrauben?|bohrung\w*))?/g, what: 'Befestigungslöcher', check: c => onBoard(c.board).holes >= (c.req.board.holes?.n || 2) ? yes(`${onBoard(c.board).holes} auf der Platine`) : open(c.board ? `auf der Platine sind ${onBoard(c.board).holes || 'keine'}` : 'nach dem Bau prüfen', 'add_hole mit size "M3" und corners 4 (Abstand der Lochmitten vom Rand in mm).') },
   { re: /(?:prüf|test|mess)punkt\w*|test[- ]?points?/g, what: 'Prüfpunkte', check: c => onBoard(c.board).testPoints ? yes(`${onBoard(c.board).testPoints} gesetzt`) : open('noch nicht gesetzt', 'Nach dem Bau add_test_point für jede Versorgung, GND und wichtige Signale.') },
   { re: /beschriftung\w*|beschriftet\w*|aufdruck\w*|\blogo\b|version\s*\d+(?:[.,]\d+)?/g, what: 'Beschriftung', check: c => onBoard(c.board).texts ? taken('Texte sind auf der Platine – Wortlaut prüfen') : open('noch kein Text auf der Platine', 'Im BoardLab-Fenster Text auf die Lage F.SilkS setzen.') },
   { re: /tiefentlad\w*|unterspannungsabschalt\w*|schutzschaltung\w*|zellenschutz\w*|\bbms\b|dw01\w*/g, what: 'Tiefentladeschutz', check: () => open('Zellenschutz fehlt im Baukasten', 'Zelle mit eingebauter Schutzschaltung verwenden oder DW01A mit Doppel-MOSFET in die Minusleitung setzen; nach Datenblatt verdrahten.') },
   { re: /strom-?mess\w*|strom\s+messen|\bina\d{3}\w*|energiemess\w*|leistungsmess\w*|stromsensor\w*/g, what: 'Strommessung', check: () => open('fehlt im Baukasten', 'INA219 mit Messwiderstand in die Plusleitung setzen und an SDA/SCL legen, oder ein fertiges INA219-Modul am I²C-Stecker verwenden.') },
   { re: /\bpotis?\b|potentiometer\w*|potenziometer\w*|drehregler\w*|drehknopf\w*/g, what: 'Potentiometer', check: () => open('Analogeingang dafür fehlt im Baukasten', 'Poti (10 kΩ) zwischen 3,3 V und GND, Schleifer mit 100 nF an einen freien ADC-Pin. ' + PART) },
   { re: /\b(?:mikro|modellbau)?-?servos?\b|servomotor\w*/g, what: 'Servo-Anschlüsse', check: () => open('fehlen im Baukasten', 'Je Servo eine 3-polige Stiftleiste (Signal, 5 V, GND) und ausreichend 5-V-Strom vorsehen. ' + PART) },
-  { re: /usb-?\s?hub\w*/g, what: 'USB-Hub', unknown: true, check: () => open('Hub-Baustein fehlt im Baukasten', 'Hub-IC (z. B. USB2514B) mit Quarz und Buchsen nach Datenblatt setzen, Datenleitungen als Paar (set_diff_pair). ' + PART) },
+  { re: /usb-?\s?hub\w*/g, what: 'USB-Hub', unknown: true, check: () => open('Hub-Baustein fehlt im Baukasten', 'Hub-IC (z. B. USB2514B) mit Quarz und Buchsen nach Datenblatt setzen, Datenleitungen als Paar (set_net_rules). ' + PART) },
   { re: /\buhr\b|uhrzeit\w*|echtzeituhr\w*|\brtc\b|ds3231|zeitstempel\w*/g, what: 'Uhrzeit', check: c => c.answers.has('anzeige.uhrzeit') && (has(c, 'i2c') || c.req.features.includes('wifi')) || c.req.features.includes('wifi') ? taken('aus dem Netz über WLAN oder Uhrenmodul am I²C-Stecker (Firmware)') : has(c, 'i2c') ? taken('Uhrenmodul am I²C-Stecker') : open('keine Zeitquelle eingeplant', 'Uhrenmodul (DS3231) am I²C-Stecker oder Zeit über WLAN.') },
   { re: /wecker\w*|alarm\w*|piepser\w*|piezo\w*/g, what: 'Signalton', check: c => has(c, 'lowside', 'highside') ? taken('Summer an einem Lastausgang') : open('kein Ausgang für einen Signalgeber', 'place_block "lowside" und einen aktiven Summer anschließen.') },
-  { re: /hutschiene\w*/g, what: 'Hutschiene', check: () => open('Halter und Gehäusemaß sind nicht ausgelegt', 'Platinenmaß an das Hutschienengehäuse anpassen (set_board_size), Klemmen an die langen Kanten.') },
+  { re: /hutschiene\w*/g, what: 'Hutschiene', check: () => open('Halter und Gehäusemaß sind nicht ausgelegt', 'Platinenmaß an das Hutschienengehäuse anpassen (set_outline), Klemmen an die langen Kanten.') },
   { re: /wasserdicht\w*|wetterfest\w*|\bip\s?[56]\d\b|im freien|draußen|außenbereich\w*|outdoor/g, what: 'Einsatz draußen', check: () => open('Feuchteschutz ist Sache des Gehäuses', 'Dichtes Gehäuse und Schutzlack vorsehen, Temperaturbereich der Bauteile prüfen.') },
   { re: /(?:potential|potenzial)frei\w*|galvanisch\w*\s+getrennt\w*|galvanische\s+trennung/g, what: 'Galvanische Trennung', check: c => c.req.extras?.includes('inputs') ? taken('nur die Eingänge haben Optokoppler – Abstände auf der Platine prüfen') : open('nicht vorgesehen', 'Ausgänge über externe Relais trennen; Bus: isolierten Transceiver setzen. ' + PART) },
   { re: /drehzahl\w*/g, what: 'Drehzahl', check: c => c.req.features.includes('motor') || c.req.pwm ? taken('über PWM in der Firmware') : has(c, 'signal') ? yes('Signaleingang') : open('kein Eingang und kein Ausgang dafür', 'Signaleingang ergänzen (suggest_design, pick "signal").') },
@@ -74,7 +74,7 @@ const EIN: Record<string, number> = { ein: 1, eine: 1, einen: 1, zwei: 2, drei: 
 /** Zahl mit Einheit: gehört sie zu einem Wert der Anforderungen? */
 function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
   const r = c.req, u = unit.toLowerCase(), p = r.power, nom = p.source === 'usb' ? 5 : p.source === 'battery' ? 3.7 : (p.vMin + p.vMax) / 2
-  const HAND = 'Wert prüfen und Bauteil oder Regel von Hand anpassen (set_part_fields, set_net_current).'
+  const HAND = 'Wert prüfen und Bauteil oder Regel von Hand anpassen (set_part_fields, set_net_rules).'
   if (/^(?:v|volt)$/.test(u)) {
     if (v > 60) return open('Netz- und Hochspannung kommt nicht auf die Platine', 'Fertige, geprüfte Geräte außerhalb verwenden; Anschluss durch eine Elektrofachkraft.')
     if (v >= p.vMin * 0.98 && v <= p.vMax * 1.02 || near(nom, v, 0.03)) return yes('Eingangsspannung')
@@ -93,8 +93,8 @@ function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
     if (/sicherung|fuse|ladestrom|netzteil|versorgung/.test(around)) return taken('Angabe zur Versorgung – mit net_currents vergleichen')
     return open('keinem Ausgang und keiner Schiene zugeordnet', HAND)
   }
-  if (/^(?:m?w|watt|kw)$/.test(u)) return r.features.includes('load') && r.loadCurrent && near(v / nom, r.loadCurrent, 0.15) ? yes('in Strom je Ausgang umgerechnet') : open('Leistung ist nirgends nachgewiesen', 'Strom = Leistung / Spannung rechnen und mit set_net_current eintragen.')
-  if (/^(?:mm|cm)$/.test(u)) { const mm = u === 'cm' ? v * 10 : v; return near(r.board.w, mm) || near(r.board.h, mm) ? yes('Platinenmaß') : open('Maß nicht verwendet', 'set_board_size oder Lage von Hand.') }
+  if (/^(?:m?w|watt|kw)$/.test(u)) return r.features.includes('load') && r.loadCurrent && near(v / nom, r.loadCurrent, 0.15) ? yes('in Strom je Ausgang umgerechnet') : open('Leistung ist nirgends nachgewiesen', 'Strom = Leistung / Spannung rechnen und mit set_net_rules eintragen.')
+  if (/^(?:mm|cm)$/.test(u)) { const mm = u === 'cm' ? v * 10 : v; return near(r.board.w, mm) || near(r.board.h, mm) ? yes('Platinenmaß') : open('Maß nicht verwendet', 'set_outline oder Lage von Hand.') }
   if (/^(?:m|meter)$/.test(u)) return open('Leitungslänge ist nicht berücksichtigt', 'Bei langen Leitungen Busschutz und Spannungsabfall prüfen (calc_trace).')
   if (/^(?:mah|ah)$/.test(u)) return taken('Akkukapazität – nur für die Laufzeitschätzung')
   if (/^(?:°c|grad)$/.test(u)) return open('Temperaturbereich wird nicht nachgewiesen', 'Temperaturbereich der Bauteile im Datenblatt prüfen, Wärmerechnung im BoardLab-Fenster.')
@@ -134,7 +134,7 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
   for (const m of c.t.matchAll(/(\d+(?:[.,]\d+)?)\s*(?:mm|cm)?\s*(?:x|×|mal)\s*(\d+(?:[.,]\d+)?)\s*(mm|cm)/g)) {
     const k = m[3] === 'cm' ? 10 : 1, w = num(m[1]) * k, h = num(m[2]) * k
     taken2.push([m.index!, m.index! + m[0].length])
-    add({ what: `${m[1]} × ${m[2]} ${m[3]}`, ...(near(req.board.w, w) && near(req.board.h, h) ? yes('Platinenmaß') : open('die Platine wird anders als gewünscht', 'Weniger Funktionen oder kleinere Bauformen wählen, dann set_board_size.')) })
+    add({ what: `${m[1]} × ${m[2]} ${m[3]}`, ...(near(req.board.w, w) && near(req.board.h, h) ? yes('Platinenmaß') : open('die Platine wird anders als gewünscht', 'Weniger Funktionen oder kleinere Bauformen wählen, dann set_outline.')) })
   }
   for (const m of text.matchAll(UNIT)) {
     const a = m.index!, b = a + m[0].length
@@ -185,7 +185,7 @@ export interface FullCoverage extends Coverage {
 export function fullCoverage(req: Requirements, plan: DesignPlan, dropped: string[] = [], answers: ReadonlyMap<string, string> = new Map(), board?: Board, /** Wunschmaß behalten, aber die Bauteile passen nicht: Begründung */ tight = ''): FullCoverage {
   const base = coverage(req, plan.blocks.map(b => b.block.id), dropped), items = wishItems(req.summary, req, plan, answers, board)
   const done = [...base.done], open = [...base.open], assumed: string[] = []
-  const hand: { what: string; how: string }[] = base.open.map(o => { const what = o.replace(/\s*\(.*$/, ''); return { what, how: /^Mikrocontroller/.test(what) ? 'Mit new_project beginnen und den Controller aus der vollen Bibliothek mit schematic_add_part setzen (Beschaltung nach Datenblatt).' : /^Sensor/.test(what) ? 'place_block "i2c" für ein Fühlermodul oder suggest_design mit pick ["i2c"].' : handFor(what) } })
+  const hand: { what: string; how: string }[] = base.open.map(o => { const what = o.replace(/\s*\(.*$/, ''); return { what, how: /^Mikrocontroller/.test(what) ? 'Mit new_project beginnen und den Controller aus der vollen Bibliothek mit schematic_apply setzen (Beschaltung nach Datenblatt).' : /^Sensor/.test(what) ? 'place_block "i2c" für ein Fühlermodul oder suggest_design mit pick ["i2c"].' : handFor(what) } })
   for (const i of items) {
     if (i.word) continue
     const line = i.why ? `${i.what} (${i.why})` : i.what
@@ -196,11 +196,11 @@ export function fullCoverage(req: Requirements, plan: DesignPlan, dropped: strin
   // gewünschtes Maß gegen das gebaute
   if (board && req.board.w && req.board.h) {
     const w = board.bbox.maxX - board.bbox.minX, h = board.bbox.maxY - board.bbox.minY, d = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
-    if (Math.abs(w - req.board.w) > 1 || Math.abs(h - req.board.h) > 1) { open.push(`Platinenmaß ${d(req.board.w)} × ${d(req.board.h)} mm (gebaut ${d(w)} × ${d(h)} mm)`); hand.push({ what: 'Platinenmaß', how: 'set_board_size auf das Wunschmaß, Bauteile mit move_component verteilen.' }) }
+    if (Math.abs(w - req.board.w) > 1 || Math.abs(h - req.board.h) > 1) { open.push(`Platinenmaß ${d(req.board.w)} × ${d(req.board.h)} mm (gebaut ${d(w)} × ${d(h)} mm)`); hand.push({ what: 'Platinenmaß', how: 'set_outline auf das Wunschmaß, Bauteile mit place_parts verteilen.' }) }
   }
   if (tight && !open.some(x => x.startsWith('Platinenmaß'))) { open.push(`Platinenmaß (${tight})`); hand.push({ what: 'Platinenmaß', how: 'Größer bauen oder Funktionen weglassen; der Nutzer entscheidet.' }) }
   // freigegebene Löcher, die auf der Platine fehlen: Sonst hielte der Nutzer die Annahme für erfüllt
-  if (board && /Löcher M3/.test(answers.get('befestigung') ?? '') && onBoard(board).holes < 2 && !open.some(x => x.startsWith('Befestigungslöcher'))) { open.push('Befestigungslöcher (freigegeben, auf der Platine sind noch keine)'); hand.push({ what: 'Befestigungslöcher M3', how: 'Im BoardLab-Fenster in die Ecken setzen oder als Footprint "MountingHole:MountingHole_3.2mm_M3".' }) }
+  if (board && /Löcher M3/.test(answers.get('befestigung') ?? '') && onBoard(board).holes < 2 && !open.some(x => x.startsWith('Befestigungslöcher'))) { open.push('Befestigungslöcher (freigegeben, auf der Platine sind noch keine)'); hand.push({ what: 'Befestigungslöcher M3', how: 'add_hole mit size "M3" und corners 4.' }) }
   const total = done.length + assumed.length + open.length
   return {
     done, open, assumed, unread: items.filter(i => i.word).map(i => i.what), by_hand: hand, covered: done.length, total, complete: open.length === 0,
