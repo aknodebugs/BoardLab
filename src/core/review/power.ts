@@ -358,6 +358,7 @@ export function powerChecks(board: Board, o: { volts?: Map<number, NetVoltage>; 
   /** niedrigste Betriebsspannung eines Netzes: leerer Akku, USB am Kabelende, Netzteil −5 % */
   const lowest = (n: number): { v: number; how: string } | undefined => {
     const nv = c.volts.get(n); if (!nv) return undefined
+    if (nv.min !== undefined && nv.min > 0) return { v: Math.min(nv.min, nv.nom), how: 'untere Grenze laut Entwurfsplan oder Angabe' }
     const l = inputs.filter(e => stages.get(e)!.nets.includes(n) || root(e.net) === root(n)), bat = l.find(e => e.kind === 'batterie'), usb = l.find(e => e.kind === 'usb'), nom = Math.min(...nv.sources.filter(s => !s.doubt).map(s => s.nom), nv.nom)
     if (bat) { const m = batteryModel(`${bat.f.value} ${bat.f.lib}`)?.par.U, f = m?.min ? m.min / m.typ : 3 / 3.7; return { v: nom * f, how: `Batterie ${bat.f.ref} leer (${pct(f)} der Nennspannung)` } }
     return usb ? { v: nom * 0.9, how: 'USB am Kabelende, 4,5 statt 5 V' } : { v: nom * 0.95, how: 'Netzteil −5 %' }

@@ -14,7 +14,7 @@ import { findSeed, seedOrigin as origin, withOwn, type PartData } from '../parts
 import { isRead, NOT_READ } from '../parts/origin'
 import { capRating, faradOf, libKey, ohmOf, resistorRating, type PartLibrary } from '../parts/resolve'
 import { mainsOf } from '../safety/mains'
-import { icLoad, PROTECT_RE, regRow, tvsModel } from '../sim/models'
+import { icLoad, PROTECT_RE, regRow, tvsModel, ZENER_RE } from '../sim/models'
 import { caseSize, dielectricOf, isTantalMpn, mlccRetention, YAGEO_RC, type PhysFinding } from './physics'
 import { netVoltages, padRoles, regulatorNets, withNetNames, zenerVolts, type NetVoltage } from './voltages'
 
@@ -352,7 +352,7 @@ export function diodeLimits(c: LimitCtx, f: Footprint): { vr?: number; i?: numbe
   m = /(?:B|1N)58(17|18|19)/.exec(t); return m ? { vr: { '17': 20, '18': 30, '19': 40 }[m[1]], i: 1, from: 'Reihe 1N5817–1N5819', trust: 'richtwert' } : undefined
 }
 const isLed = (c: LimitCtx, f: Footprint) => /^LED/.test(prefix(f)) || /led/i.test(c.pk(f).kind) || /LED/i.test(f.lib)
-const isZener = (f: Footprint) => /zener|^BZ[XTVG]|^MM.?Z|^1N(47|52)\d\d/i.test(`${f.value} ${f.lib.split(':').pop()}`)
+const isZener = (f: Footprint) => ZENER_RE.test(f.value) || /zener/i.test(f.lib.split(':').pop() ?? '')
 /** Sperrspannung VRWM einer Schutzdiode aus der Typbezeichnung und kleinste Durchbruchspannung */
 export function tvsLimits(f: Footprint): { vwm: number; vbr: number; model?: ReturnType<typeof tvsModel> } | undefined {
   const t = `${f.value} ${mpnOf(f.props)}`.toUpperCase().replace(/,/g, '.'), model = tvsModel(t)

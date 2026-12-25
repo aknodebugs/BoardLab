@@ -110,6 +110,10 @@ console.log('Eingetragene Netzspannungen')
   const sim = simulateBoard(b, new Map(b.footprints.map(f => [f.ref, classify(f)])), {}, emptyConfig()), src = sim.built.ext.find(x => x.net === 'VIN_EXT')
   ok(src?.applied.role === 'source' && src.applied.value === 24 && sim.built.ext.filter(x => x.applied.role === 'source').length === 1, `Schaltungssimulation: ${src?.why}`)
   ok(translateBoard(b).sources.some(x => x.net === 'VIN_EXT' && x.v === 24), 'zweite Simulation speist mit 24 V')
+  // LDO an einem Akku, dessen untere Grenze im Plan steht
+  const ldo = planNetVolts(build([['J1', 'Akku', JST, { 1: 'BATT_IN', 2: 'GND' }], ['U1', 'AMS1117-3.3', 'Package_TO_SOT_SMD:SOT-223', { 1: 'GND=GND', 2: '+3V3=VOUT', 3: 'BATT_IN=VIN' }]]), { ...supply, rails: [{ net: 'BATT_IN', vMin: 3.4, vMax: 4.2, amps: 1, from: '', users: [], rails: [] }] })
+  const head = powerChecks(ldo).find(x => x.rule === 'reg-headroom')
+  ok(head?.state === 'error' && Math.abs((head.value ?? 0) - 0.1) < 0.02, `Reglerreserve mit der unteren Grenze gerechnet: ${head?.value?.toFixed(2)} V`)
   // Projektdatei
   const back = loadProject(saveProject(b))
   ok(JSON.stringify(back.netVolts) === JSON.stringify(b.netVolts), 'gespeichert und wieder geladen')
