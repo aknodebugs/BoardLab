@@ -722,7 +722,7 @@ if (lauf1) {
     const s = new Session(), dir = mkdtempSync(join(tmpdir(), 'entwurf-cov-'))
     s.buildDesign({ text: 'ESP32 mit CAN und 2 Relais, 24 V', route: false, approval: 'decide' })
     const c1 = s.scoreDesign({}).coverage
-    ok(/^Auftrag abgedeckt: [4-9] von/.test(c1 ?? '') && !/nicht umgesetzt/.test(c1 ?? ''), `nach build_design: Abdeckung des gebauten Plans (${c1})`)
+    ok(/^Auftrag abgedeckt: [4-9] von/.test(c1 ?? '') && /nicht umgesetzt: Befestigungslöcher \([^)]*\)$|^[^–]*$/.test(c1 ?? ''), `nach build_design: Abdeckung des gebauten Plans, offen höchstens die freigegebenen, noch fehlenden Löcher (${c1})`)
     s.planDesign({ text: 'ESP32 mit SD-Karte und 2 LEDs, USB-C' })
     ok(s.scoreDesign({}).coverage === c1, 'plan_design für eine Variante ändert die Abdeckung der offenen Platine nicht')
     const file = s.saveProject({ path: join(dir, 'a.boardlab') }).saved

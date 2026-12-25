@@ -198,8 +198,8 @@ export function fullCoverage(req: Requirements, plan: DesignPlan, dropped: strin
     const w = board.bbox.maxX - board.bbox.minX, h = board.bbox.maxY - board.bbox.minY, d = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
     if (Math.abs(w - req.board.w) > 1 || Math.abs(h - req.board.h) > 1) { open.push(`Platinenmaß ${d(req.board.w)} × ${d(req.board.h)} mm (gebaut ${d(w)} × ${d(h)} mm)`); hand.push({ what: 'Platinenmaß', how: 'set_board_size auf das Wunschmaß, Bauteile mit move_component verteilen.' }) }
   }
-  // angenommene Löcher, die nach dem Bau fehlen: kein unerfüllter Wunsch, aber zu sagen
-  if (board && /Löcher M3/.test(answers.get('befestigung') ?? '') && onBoard(board).holes < 2) { assumed.push('Befestigungslöcher (auf der Platine sind noch keine)'); hand.push({ what: 'Befestigungslöcher M3', how: 'Im BoardLab-Fenster in die Ecken setzen oder als Footprint "MountingHole:MountingHole_3.2mm_M3".' }) }
+  // freigegebene Löcher, die auf der Platine fehlen: Sonst hielte der Nutzer die Annahme für erfüllt
+  if (board && /Löcher M3/.test(answers.get('befestigung') ?? '') && onBoard(board).holes < 2 && !open.some(x => x.startsWith('Befestigungslöcher'))) { open.push('Befestigungslöcher (freigegeben, auf der Platine sind noch keine)'); hand.push({ what: 'Befestigungslöcher M3', how: 'Im BoardLab-Fenster in die Ecken setzen oder als Footprint "MountingHole:MountingHole_3.2mm_M3".' }) }
   const total = done.length + assumed.length + open.length
   return {
     done, open, assumed, unread: items.filter(i => i.word).map(i => i.what), by_hand: hand, covered: done.length, total, complete: open.length === 0,

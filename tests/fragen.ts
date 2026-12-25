@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { Session } from '../src/mcp/session'
 import { parseRequirements } from '../src/core/design/requirements'
 import { ASK_MAX, catalogAnswer, DEVICES, devicesOf, leavesOpen, wantsAuto } from '../src/core/design/questions'
-import { wishItems } from '../src/core/design/wish'
+import { onBoard, wishItems } from '../src/core/design/wish'
 import { afterStep, stageOf, type StageFacts } from '../src/mcp/stages'
 
 let fails = 0
@@ -140,6 +140,8 @@ console.log('Annahmen und Freigabe')
   const e = refused(s, {})
   ok(/Annahmen sind noch nicht freigegeben/.test(e) && /im Chat/.test(e) && !/ask_user/.test(e), 'build_design ohne Freigabe: lehnt ab, nennt die Annahmen und fragt im Chat')
   ok(refused(s, { approval: 'confirmed' }) === '', 'nach der Freigabe wird gebaut')
+  const holes = onBoard(s.board!).holes, cov = s.scoreDesign({}).coverage ?? ''
+  ok(holes >= 2 || /Befestigungslöcher \(freigegeben/.test(cov), `freigegebene Löcher: vorhanden oder als offen genannt (${cov})`)
   const s2 = new Session(); plan(s2, t); s2.approve()
   ok(plan(s2, t).ready && !plan(s2, t, { umgebung: 'draußen' }).ready && plan(s2, t).coverage.open.some(o => /Feuchte/.test(o)), 'geänderte Annahme: neue Freigabe nötig; was die Antwort offenlässt, steht da')
   const own = plan(new Session(), t, { umgebung: 'im Backofen bei 200 Grad' })
