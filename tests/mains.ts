@@ -158,6 +158,53 @@ console.log('Erkennung')
   ok(mainsChecks(plate([], part('R1', '1M', 'AC_L', '+5V'), ['AC_L', '+5V'])).some(v => v.refs?.[0] === 'R1' && /nicht vom Stromnetz getrennt/.test(v.text)), 'dafür gibt es einen Hinweis')
 }
 
+console.log('Kurze Namen (L1, L2, N, PE): Netzspannung nur mit Beleg, sonst Rückfrage')
+{
+  type Pins = Record<string, [net: string, pin?: string]>
+  /** Bauteile mit Pinnamen; jedes Netz bekommt Pads auf eigenem Platz */
+  const mk = (parts: [ref: string, value: string, pins: Pins][], names: string[] = []) => {
+    const nets = ['', ...new Set([...names, ...parts.flatMap(p => Object.values(p[2]).map(x => x[0]))])], b = plate([], '', nets.slice(1))
+    b.nets = nets
+    b.footprints = parts.map(([ref, value, pins], i) => ({ ref, value, lib: 'T:X', at: { x: 5 + 8 * (i % 4), y: 5 + 8 * Math.floor(i / 4) }, rot: 0, side: 'top' as const, graphics: [], localGraphics: [], texts: [], models: [], props: {}, dnp: false, excludeFromBom: false, excludeFromPos: false, tht: false,
+      pads: Object.entries(pins).map(([num, [net, pin]], j) => { const at = { x: 5 + 8 * (i % 4) + (j % 2) * 1.5, y: 5 + 8 * Math.floor(i / 4) + Math.floor(j / 2) * 1.5 }; return { num, type: 'smd' as const, shape: 'rect' as const, at, local: { x: 0, y: 0 }, rot: 0, size: { x: 1, y: 1 }, rratio: 0, layers: ['F.Cu'], net: nets.indexOf(net), ...(pin ? { pin } : {}) } }) }))
+    return b
+  }
+  const see = (b: ReturnType<typeof mk>) => { const m = mainsOf(b); return [[...m.hot.keys()].map(i => b.nets[i]).sort().join(','), m.unclear.map(u => b.nets[u.net]).sort().join(',')].join(' | ') }
+  const says = (b: ReturnType<typeof mk>) => mainsChecks(b)
+  const ic = (pins: Pins): [string, string, Pins] => ['U1', 'TPS63020', { ...pins, 8: ['+5V', 'VIN'], 9: ['GND', 'GND'] }]
+
+  console.log(' Kleinspannung')
+  // Auf-/Abwärtswandler: L1 und L2 sind die Enden der Spule, N ein Signal am Controller
+  const buck = mk([ic({ 1: ['L1', 'L1'], 2: ['L2', 'L2'] }), ['L5', '1uH', { 1: ['L1'], 2: ['L2'] }], ['U2', 'STM32F103', { 1: ['N', 'PA3'], 2: ['+3V3', 'VDD'], 3: ['GND', 'VSS'] }], ['J1', 'Buchse', { 1: ['+5V'], 2: ['GND'], 3: ['PE'] }]])
+  ok(see(buck) === ' | ' && says(buck).length === 0, 'L1/L2 an Spule und Wandler, N am Logikpin, PE am Stecker: weder Netzspannung noch Rückfrage – ' + see(buck))
+  const sw = mk([['U1', 'AP63203', { 1: ['L1', 'SW'], 2: ['+12V', 'VIN'], 3: ['GND', 'GND'] }], ['L1', '10uH', { 1: ['L1'], 2: ['+3V3'] }], ['J1', 'Motor', { 1: ['N'], 2: ['GND'] }]])
+  ok(see(sw) === ' | N' && says(sw).length === 1 && says(sw)[0].severity === 'warn', 'L1 am Schaltknoten, N aber an einer Klemme: Rückfrage zu N – ' + see(sw))
+  const bare = mk([], ['GND', 'L1', 'N', 'PE'])
+  ok(see(bare) === ' | L1,N' && /Offene Frage/.test(says(bare)[0].text) && /NICHT geprüft/.test(says(bare)[0].text), 'nur die Namen GND, L1, N, PE: nicht als Netzspannung behandelt, aber nachgefragt')
+  const inner = mk([['U1', 'LM358', { 1: ['L1', 'OUTA'], 2: ['N', 'INA-'] }], ['R1', '10k', { 1: ['L1'], 2: ['N'] }], ['J1', 'Ein', { 1: ['+12V'], 2: ['GND'] }]])
+  ok(see(inner) === ' | L1,N', 'L1 und N ohne Weg zu einem Anschluss: Rückfrage – ' + see(inner))
+  ok(see(mk([['J1', 'X', { 1: ['L1'], 2: ['L2'] }]])) === ' | ', 'L1 und L2 allein: keine Rückfrage (wie bisher)')
+
+  console.log(' Netzspannung')
+  const term = mk([['J1', 'Klemme', { 1: ['L1'], 2: ['N'], 3: ['PE'] }], ['J2', 'DC', { 1: ['+5V'], 2: ['GND'] }]])
+  ok(see(term) === 'L1,N | ' && [...mainsOf(term).hot.values()].every(h => h.sure), 'L1, N, PE an einer Klemme: Netzspannung')
+  const fused = mk([['J1', 'Klemme', { 1: ['IN_A'], 2: ['IN_B'] }], ['F1', '1A', { 1: ['IN_A'], 2: ['L'] }], ['R1', '10', { 1: ['IN_B'], 2: ['N'] }], ['BR1', 'DB107', { 1: ['L'], 2: ['N'], 3: ['HV+'], 4: ['HV-'] }]])
+  ok(see(fused).startsWith('HV+,HV-,IN_A,IN_B,L,N'), 'L hinter der Sicherung, N hinter einem Widerstand: Netzspannung samt Zuleitung – ' + see(fused))
+  for (const [ref, value] of [['K1', 'Relais'], ['T1', 'Trafo'], ['TP1', ''], ['PS1', 'Netzteil'], ['U7', 'HLK-PM01'], ['XY9', '?'], ['RV1', 'MOV']]) ok(see(mk([[ref, value, { 1: ['L'], 2: ['N'] }]])).startsWith('L,N'), `L und N an ${ref} ${value}: Netzspannung`)
+  // Nichtisoliertes Gerät: Messchip hängt mit seiner Masse an N und über Widerstände an L; Stromsensor liegt mit 5 V versorgt in L
+  const meter = mk([['J1', 'Klemme', { 1: ['L'], 2: ['N'] }], ['U1', 'ACS712', { 1: ['L', 'IP+'], 2: ['L_OUT', 'IP-'], 3: ['+5V', 'VCC'], 4: ['GND', 'GND'] }], ['U2', 'HLW8012', { 1: ['N', 'GND'], 2: ['VS', 'V2P'] }], ['R1', '1M', { 1: ['L'], 2: ['VS'] }]])
+  ok(['L', 'L_OUT', 'N', 'VS'].every(n => mainsOf(meter).hot.has(meter.nets.indexOf(n))), 'Energiemesser ohne Trennung: L, N und Messteiler sind Netzspannung')
+  // Spule eines Wandlers heißt L1, dazu kommt echte Netzspannung auf die Platine: nur diese zählt, und zwar ganz
+  const mixed = mk([ic({ 1: ['L1', 'L1'], 2: ['L2', 'L2'] }), ['L5', '1uH', { 1: ['L1'], 2: ['L2'] }], ['J1', 'Klemme', { 1: ['L'], 2: ['N'] }]])
+  ok(see(mixed) === 'L,N | ', 'Netzklemme und Wandlerspule L1/L2 auf einer Platine: nur L und N – ' + see(mixed))
+  ok(see(mk([['J1', 'X', { 1: ['AC_L', 'SW'], 2: ['N', 'SW'] }]])) === 'AC_L,N | ', 'eindeutiger Name schlägt jeden Pin')
+
+  console.log(' Rückfrage statt Schweigen')
+  ok(see(mk([['J1', 'X', { 1: ['L1'], 2: ['L2'], 3: ['L3'] }]])) === ' | L1,L2,L3', 'drei Außenleiter an einer Klemme ohne N (400 V oder Motor)')
+  ok(see(mk([['J1', 'X', { 1: ['L'], 2: ['PE'] }]])) === ' | L', 'L mit Schutzleiter, ohne N')
+  ok(see(mk([['J1', 'X', { 1: ['230V'], 2: ['GND'] }]])) === ' | 230V', 'Netz „230V" allein')
+}
+
 console.log('Netznamen')
 ok(['GND', '/GND', '/Netzteil/AGND', 'PGND_2', 'GNDA', 'VSS', '0V', 'GND@1'].every(n => GND_RE.test(n)) && ['0V9', '0V5', 'PERIPH_3V3', 'GNDSENSE_A', 'PERM_12V'].every(n => !GND_RE.test(n)), 'Masse am Namen')
 const rails: [string, number | undefined][] = [['PERIPH_3V3', 3.3], ['PERM_12V', 12], ['0V9', 0.9], ['0V5', 0.5], ['DAC_3V3', 3.3], ['BACKUP_5V', 5], ['BACKLIGHT_12V', 12], ['TACH_12V', 12], ['+3V3', 3.3], ['-12V', -12], ['GND', 0], ['/PWR/5V0', 5], ['24VAC', undefined], ['AC_L', undefined], ['N', undefined]]
