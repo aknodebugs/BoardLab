@@ -3,6 +3,7 @@
 import type { Board, Footprint, Pad } from '../src/core/model'
 import { limitCtx } from '../src/core/review/derating'
 import { diodeEnds, diodeRules, silkCathode } from '../src/core/review/diodes'
+import { firstStage, powerChecks } from '../src/core/review/power'
 import { designReview } from '../src/core/review/review'
 import { emptyBoard } from '../src/core/schematic/toBoard'
 
@@ -62,6 +63,21 @@ console.log('Nicht zu beurteilen heißt nicht „in Ordnung"')
   ok(!d.wrong.length && d.open.map(o => `${o.ref} ${o.why}`).join('; ') === 'D1 Kathode nicht erkennbar; D2 Lage in der Schaltung nicht zu beurteilen', d.open.map(o => `${o.ref}: ${o.why}`).join('; '))
   const o = designReview(build([J, U, M, ['D1', 'BAT43', 'eigene:x', '1:SIG 2:IO1']])).find(f => f.rule === 'review-offen')
   ok(/Richtung der Diode – Kathode nicht erkennbar: D1/.test(o?.detail ?? ''), 'steht unter „nicht geprüft"')
+}
+
+console.log('Energiepfad: Pad 1 ist nur in den KiCad-Bibliotheken sicher die Kathode')
+{
+  // Klemme – Diode in Reihe – Regler; der Regler hängt nur hinter der Diode
+  const way = (lib: string, pads: string, bar?: 1 | 2): P[] => [['J1', 'Klemme', 'TerminalBlock', '1:VIN 2:GND'], ['D1', 'SS34', lib, pads, bar], ['C1', '10uF', 'C_1206', '1:VSYS 2:GND'], ['U1', 'AMS1117-3.3', 'SOT-223', '1/GND:GND 2/VO:+3V3 3/VI:VSYS']]
+  const rev = (p: P[]) => { const x = powerChecks(build(p)).find(q => q.rule === 'reverse-polarity'); return `${x?.state} ${x?.missing ?? ''}` }
+  const stage = (p: P[]) => { const b = build(p); return firstStage(limitCtx(b), b.nets.indexOf('VIN')).nets.map(n => b.nets[n]).join() }
+  ok(rev(way('Diode_SMD:D_SMA', '1:VSYS 2:VIN')).startsWith('ok') && rev(way('eigene:SMA', '1/A:VIN 2/K:VSYS')).startsWith('ok'), 'Kathode nach Bibliothek oder Pinname an der Schaltung: Verpolschutz')
+  const a = rev(way('eigene:SMA', '1:VIN 2:VSYS')), b = rev(way('eigene:SMA', '1:VSYS 2:VIN')), d = rev(way('eigene:SMA', '1:VSYS 2:VIN', 1))
+  ok([a, b, d].every(x => /^unknown Richtung von D1 nicht erkennbar/.test(x)), `fremde Bibliothek ohne Pinnamen: nicht geprüft, gleich wie sie sitzt – ${a}`)
+  ok(stage(way('eigene:SMA', '1:VIN 2:VSYS')) === 'VIN,VSYS' && stage(way('Diode_SMD:D_SMA', '1:VIN 2:VSYS')) === 'VIN', 'Einstecken: unbekannte Diode am Anschluss leitet, die sicher verkehrte nicht')
+  // USB lädt den Akku über eine Diode: Fehler nur, wenn die Richtung feststeht
+  const charge = (lib: string) => powerChecks(build([['J1', 'USB_C', 'USB_C_Receptacle', 'A4/VBUS:VBUS A1/GND:GND'], ['BT1', 'LiPo 3,7 V', 'BatteryHolder', '1/+:VBAT 2/-:GND'], ['D1', 'SS34', lib, '1:VBAT 2:VBUS'], ['U1', 'AMS1117-3.3', 'SOT-223', '1/GND:GND 2/VO:+3V3 3/VI:VBAT']])).filter(q => q.rule === 'supply-backfeed').map(q => q.state + (/lädt BT1 ungeregelt/.test(q.title ?? '') ? '!' : '')).join()
+  ok(charge('Diode_SMD:D_SMA') === 'error!' && charge('eigene:SMA') === 'unknown!', `ungeregeltes Laden: ${charge('Diode_SMD:D_SMA')} / ${charge('eigene:SMA')}`)
 }
 
 if (failed) { console.log(`\n${failed} fehlgeschlagen`); process.exit(1) }

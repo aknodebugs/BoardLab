@@ -10,7 +10,7 @@ import { netCurrents } from '../current/ampacity'
 import { mpnOf } from '../export/jlc'
 import { classify, type PkgInfo } from '../packages'
 import { partValue } from '../circuit/values'
-import { findSeed, seedOrigin as origin, withOwn, type PartData } from '../parts/db'
+import { findSeed, pinoutFor, seedOrigin as origin, withOwn, type PartData } from '../parts/db'
 import { isRead, NOT_READ } from '../parts/origin'
 import { capRating, faradOf, libKey, ohmOf, resistorRating, type PartLibrary } from '../parts/resolve'
 import { mainsOf } from '../safety/mains'
@@ -303,6 +303,12 @@ export function fetNets(c: LimitCtx, f: Footprint): { g?: number; d?: number; s?
   const r = c.roles(f), ps = f.pads.filter(p => isPin(p) && p.net), by = (re: RegExp) => ps.find(p => re.test(r.get(p.num) || p.num.toUpperCase()))?.net
   const x = { g: by(/^(G|GATE)$/), d: by(/^(D\d?|DRAIN|TAB)$/), s: by(/^(S\d?|SOURCE)$/) }
   if (x.g && x.d && x.s) return { ...x, sure: true }
+  // Symbol mit bloßen Nummern als Pinnamen: Belegung der Bauteildatenbank vor der üblichen der Bauform (2N7000: S G D, BS170: D G S)
+  const tab = f.pads.every(p => { const n = r.get(p.num) ?? ''; return !n || n === p.num || /^\d+$/.test(n) }) ? pinoutFor(c.data(f) as PartData | undefined, f.lib.split(':').pop() ?? '')?.pins : undefined
+  if (tab) {
+    const of = (k: string) => { const l = [...new Set(ps.filter(p => tab[+p.num - 1] === k).map(p => p.net))]; return l.length === 1 ? l[0] : undefined }, y = { g: of('G'), d: of('D'), s: of('S') }
+    if (y.g && y.d && y.s) return { ...y, sure: true }
+  }
   const at = (...n: number[]) => { const l = [...new Set(ps.filter(p => n.includes(+p.num)).map(p => p.net))]; return l.length === 1 ? l[0] : undefined }, k = c.pk(f).kind, nums = new Set(ps.map(p => p.num)).size
   if (k === 'gullwing' && nums === 3) return { g: at(1), s: at(2), d: at(3), sure: false }
   if (k === 'dpak' || k === 'to220') return { g: at(1), d: at(2) ?? at(4), s: at(3), sure: false }
