@@ -8,6 +8,8 @@ import { mcuSpec, isMcuName, espChip, moduleTable } from '../parts/mcuPins'
 import { mpnOf } from '../export/jlc'
 import { netLeaf } from '../netNames'
 import { fetChannel, fetNets, isFet, type LimitCtx } from './derating'
+import { switchedNets } from './feeds'
+import { galvanicGroups } from './power'
 import type { Part, ReviewFinding } from './review'
 import { regulatorNets, type NetVoltage } from './voltages'
 
@@ -124,6 +126,9 @@ export function wiringRules(c: WireCtx): void {
 
   // ---------- MOSFET als Schalter: Drain und Source ----------
   const driven = (n: number, self: Part) => reachOf(n, 220e3).some(m => on(m).some(x => x.part !== self && !x.part.f.dnp && (x.part.kind === 'IC' && !c.isEsd(x.part) || x.part.kind === 'Q' && !/^(B\d?|G\d?|BASE|GATE)$/.test(role(x.part, x.pad)))))
+  // Anschluss, der das Netz speisen kann, auch hinter Sicherung, Ferrit oder Brücke. Eine Klemme mit einem geschalteten Ausgang ist eine Lastklemme
+  const group = galvanicGroups(c.limits), behind = switchedNets(c.limits)
+  const feed = (n: number) => { const g = group(n); return live.find(x => x.kind === 'CONN' && x.nets.some(m => group(m) === g) && !x.nets.some(m => behind.has(m))) }
   for (const p of live) {
     if (p.kind !== 'Q' || !isFet(c.limits, p.f) || p.nets.length !== 3) continue
     const { g, d, s } = fetNets(c.limits, p.f), ch = fetChannel(c.limits, p.f); if (!g || !d || !s || !ch) continue
@@ -132,8 +137,8 @@ export function wiringRules(c: WireCtx): void {
     if (ch === 'P' && !isGnd(d) && !isGnd(s) && driven(g, p) && pulls.some(r => far(r, g).includes(d)) && !pulls.some(r => far(r, g).includes(s)))
       add('warn', 'fet-direction', `${p.f.ref} (${p.f.value}): Drain und Source vermutlich vertauscht`, `Der Widerstand ${pulls.find(r => far(r, g).includes(d))!.f.ref} zieht das Gate nach ${name(d)}, dort liegt aber der Drain; die Source hängt an ${name(s)}. Bei einem P-Kanal-Schalter gehört die Source an die Plusseite, zu der auch der Gate-Widerstand führt. So leitet die Body-Diode dauernd, die Last lässt sich nicht abschalten.`, src, [p.f.ref], p.f.at)
     // Verpolschutz: Gate fest an Masse, Eingang gehört an den Drain
-    else if (ch === 'P' && !isGnd(d) && !isGnd(s) && !driven(g, p) && (isGnd(g) || resOn(g).some(r => far(r, g).some(isGnd))) && ![g, ...resOn(g).flatMap(r => far(r, g))].some(n => n !== s && n !== d && isRail(n)) && conn(s) && !conn(d))
-      add('warn', 'fet-direction', `${p.f.ref} (${p.f.value}): Verpolschutz liegt verkehrt herum`, `Die Source hängt am Anschluss ${conn(s)!.part.f.ref} (${name(s)}), der Drain an der Schaltung (${name(d)}). Der Schutz wirkt nur umgekehrt: Eingang an Drain, Schaltung an Source. So leitet bei verpolter Spannung die Body-Diode.`, src, [p.f.ref], p.f.at)
+    else if (ch === 'P' && !isGnd(d) && !isGnd(s) && !driven(g, p) && (isGnd(g) || resOn(g).some(r => far(r, g).some(isGnd))) && ![g, ...resOn(g).flatMap(r => far(r, g))].some(n => n !== s && n !== d && isRail(n)) && feed(s) && !feed(d))
+      add('warn', 'fet-direction', `${p.f.ref} (${p.f.value}): Verpolschutz liegt verkehrt herum`, `Die Source hängt am Anschluss ${feed(s)!.f.ref} (${name(s)}), der Drain an der Schaltung (${name(d)}). Der Schutz wirkt nur umgekehrt: Eingang an Drain, Schaltung an Source. So leitet bei verpolter Spannung die Body-Diode.`, src, [p.f.ref], p.f.at)
     else if (ch === 'N' && isGnd(d) && !isGnd(s) && !((volt(s) ?? 1) < 0) && driven(g, p))
       add('warn', 'fet-direction', `${p.f.ref} (${p.f.value}): Drain liegt an Masse`, `Bei einem N-Kanal-Schalter nach Masse gehört die Source an ${name(d)} und der Drain an die Last (${name(s)}). So leitet die Body-Diode dauernd, die Last lässt sich nicht abschalten.`, src, [p.f.ref], p.f.at)
   }

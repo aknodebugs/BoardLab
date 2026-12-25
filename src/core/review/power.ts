@@ -16,6 +16,8 @@ import { batteryModel, biasHalf, diodeModel, esrModel, PROTECT_RE, regRow, tvsMo
 import { VT_DEFAULT, type SimElem, type SimNetlist } from '../sim/netlist'
 import { startup } from '../sim/studies'
 import { capKind, collector, deratingChecks, fetChannel, fetNets, fieldAmps, isFet, limitCtx, limitFindings, prefix, railLoad, ratedVolts, show, type DeratingProfile, type LimitCheck, type LimitCtx } from './derating'
+import { polarityFet, reverseLoads, switchedNets } from './feeds'
+import { clampCheck } from './clamp'
 import { isConnector, pinRating } from './mate'
 import { caseSize, DC_BIAS, dielectricOf, mlccRetention, type PhysFinding } from './physics'
 import { findMuxes, regulatorNets, type NetVoltage, type RegulatorNets } from './voltages'
@@ -59,17 +61,19 @@ function kindOf(c: LimitCtx, f: Footprint): EntryKind | undefined {
   const n = c.nets(f); return n.length === 2 && n.some(c.gnd) ? 'stecker' : 'leiste'
 }
 export function powerEntries(c: LimitCtx, root = galvanicGroups(c), regs = regList(c)): PowerEntry[] {
-  const out: PowerEntry[] = [], hot = mainsOf(c.board).hot, fed = new Set(regs.map(r => r.g.out).filter((n): n is number => !!n).map(root)), mux = new Set(findMuxes(c.board).map(m => root(m.out)))
+  const out: PowerEntry[] = [], hot = mainsOf(c.board).hot, switched = switchedNets(c), fed = new Set(regs.map(r => r.g.out).filter((n): n is number => !!n).map(root)), mux = new Set(findMuxes(c.board).map(m => root(m.out)))
   for (const f of c.parts) {
     const kind = kindOf(c, f); if (!kind || c.nets(f).some(n => hot.has(n))) continue
     const pads = f.pads.filter(p => isPin(p)), gndPins = new Set(pads.filter(p => p.net && c.gnd(p.net)).map(p => p.num)).size
     for (const net of c.nets(f)) {
       const x = c.volts.get(net), v = x?.v, leaf = netLeaf(c.board.nets[net] ?? '')
       if (c.gnd(net) || v !== undefined && v <= 0 || v === undefined && !SUPPLY_NET.test(leaf) || c.sw(net)) continue
+      // „IN1" am Portpin eines Bausteins ist ein Signaleingang, keine Versorgung
+      if (v === undefined && /^IN\d?$/i.test(leaf) && c.on(net).some(q => c.isIC(q.f) && /^(P[A-K]\d|GPIO|IO\d|GP\d|D\d|A\d)/.test(c.roles(q.f).get(q.pad.num) ?? ''))) continue
       if (x && x.sources.every(s => s.kind === 'teiler')) continue
       if (kind === 'usb' && !x?.sources.some(s => s.kind === 'usb')) continue
       const t = `${f.value} ${c.name(net)}`, host = kind === 'usb' && /USB[-_ ]?A([^A-Z]|$)|host/i.test(`${f.value} ${f.lib}`)
-      const role: PowerEntry['role'] = host || /OUT|AUSG|LOAD|LAST|LED|MOTOR|FAN|L(Ü|UE)FTER|RELA|FUSED|SWITCHED|GESICHERT|GESCHALTET/i.test(t) ? 'aus' : kind === 'usb' || kind === 'batterie' ? 'ein' : fed.has(root(net)) || mux.has(root(net)) ? 'aus' : kind === 'leiste' ? 'offen' : 'ein'
+      const role: PowerEntry['role'] = host || switched.has(net) || /OUT|AUSG|LOAD|LAST|LED|MOTOR|FAN|L(Ü|UE)FTER|RELA|FUSED|SWITCHED|GESICHERT|GESCHALTET/i.test(t) ? 'aus' : kind === 'usb' || kind === 'batterie' ? 'ein' : fed.has(root(net)) || mux.has(root(net)) ? 'aus' : kind === 'leiste' ? 'offen' : 'ein'
       out.push({ f, kind, net, v, role, gndPins, pins: new Set(pads.filter(p => p.net === net).map(p => p.num)).size })
     }
   }
@@ -96,12 +100,6 @@ export const CABLE: Record<EntryKind, { len: number; l: number; r: number; text:
 export interface Stage { nets: number[]; elems: SimElem[]; nodes: string[]; /** Summe der Nennkapazitäten in F */ farad: number; caps: Footprint[]; fuses: Footprint[]; diodes: Footprint[] }
 /** Kaltwiderstand einer Sicherung (Richtwert): etwa 0,1 V Abfall bei Nennstrom, PTC das Dreifache */
 const fuseOhm = (f: Footprint) => { const a = fuseRating(f)?.amps ?? 1; return (isPtc(f) ? 0.3 : 0.1) / a }
-/** P-Kanal-MOSFET als Verpolschutz: Drain am Eingang, Source an der Last, Gate fest nach Masse */
-function polarityFet(c: LimitCtx, f: Footprint, n: number): number | undefined {
-  if (!isFet(c, f) || fetChannel(c, f) === 'N') return undefined
-  const x = fetNets(c, f); if (x.d !== n || !x.s || !x.g || c.gnd(x.s)) return undefined
-  return c.gnd(x.g) || c.on(x.g).some(q => prefix(q.f) === 'R' && c.far(q.f, x.g!).some(c.gnd)) ? x.s : undefined
-}
 /** Alles, was beim Einstecken sofort Spannung bekommt: hinter Sicherung, Ferrit, Spule, kleinem Widerstand, Diode in Durchlassrichtung und Verpolschutz-MOSFET. Regler und Lastschalter bilden die Grenze. */
 export function firstStage(c: LimitCtx, start: number): Stage {
   const s: Stage = { nets: [start], elems: [], nodes: ['0', `n${start}`], farad: 0, caps: [], fuses: [], diodes: [] }, id = (n: number) => { if (c.gnd(n)) return 0; const k = `n${n}`; let i = s.nodes.indexOf(k); if (i < 0) { i = s.nodes.length; s.nodes.push(k) } return i }
@@ -306,23 +304,33 @@ export function powerChecks(board: Board, o: { volts?: Map<number, NetVoltage>; 
     const nets = [...new Set(c.parts.flatMap(f => c.nets(f)))].filter(n => root(n) === r), on = [...new Set(nets.flatMap(n => c.on(n).map(q => q.f)))].filter(f => f !== e.f)
     const cathode = (f: Footprint) => f.pads.find(x => /^(K|C|CATHODE|-)$/.test(c.roles(f).get(x.num) || x.num.toUpperCase())) ?? f.pads.find(x => x.num === '1')
     const two = (f: Footprint) => c.nets(f).length === 2, toGnd = (f: Footprint) => c.nets(f).some(c.gnd)
-    const series = on.filter(f => isDiode(f) && !isTvs(f) && two(f) && !toGnd(f) && !nets.includes(cathode(f)?.net ?? -1)), pfet = on.filter(f => nets.some(n => polarityFet(c, f, n) !== undefined)), ideal = on.filter(f => IDEAL.test(c.text(f))), bridge = on.filter(f => BRIDGE.test(f.value) || /bridge/i.test(f.lib))
+    const series = on.filter(f => isDiode(f) && !isTvs(f) && two(f) && !toGnd(f) && !nets.includes(cathode(f)?.net ?? -1)), pfet = on.filter(f => nets.some(n => polarityFet(c, f, n) !== undefined)), ideal = on.filter(f => IDEAL.test(c.text(f))), bridge = on.filter(f => !/^(JP|SJ|R|TP|U|IC)$/.test(prefix(f)) && (BRIDGE.test(f.value) || /bridge.?rect|rectifier|(^|:)Diode_Bridge/i.test(f.lib)))
     // Diode gegen Masse hinter einer Sicherung: leitet bei falscher Polung und löst die Sicherung aus
     const fuse = on.filter(f => /^(F|FU)$/.test(prefix(f))), shunt = on.filter(f => (isDiode(f) || isTvs(f)) && two(f) && toGnd(f) && nets.includes(cathode(f)?.net ?? -1) && !/\d+CA(_|$|\W)/i.test(f.value))
     // N-Kanal-MOSFET in der Masseleitung: Minus des Anschlusses liegt nicht an der Platinenmasse
     const minus = c.nets(e.f).filter(n => n !== e.net && !c.gnd(n)).flatMap(n => c.on(n).map(q => q.f)).filter((f, i, l) => l.indexOf(f) === i && isFet(c, f) && c.nets(f).some(c.gnd))
-    const load = on.filter(f => (c.isIC(f) || isFet(c, f) || /^C/.test(prefix(f)) && ['elko', 'tantal', 'polymer'].includes(capKind(c, f))) && !ideal.includes(f) && !pfet.includes(f))
+    // Was bei falscher Polung trotz der Schutzbauteile leitet: hinter ihnen hängende Teile erreicht die Suche nicht
+    const loads = reverseLoads(c, [e.net, ...nets.filter(n => n !== e.net)], new Set([...ideal, ...pfet, ...bridge])), load = loads.map(l => l.f), hard = loads.filter(l => l.hard)
     const R = { rule: 'reverse-polarity', what: 'Verpolschutz', unit: 'V', refs: [e.f.ref, ...load.map(f => f.ref)].slice(0, 8), source: 'Entwurfsregel: Bei vertauschten Anschlüssen leiten die Schutz- und Body-Dioden aller Halbleiter, Elkos werden verpolt' }
-    const keyed = e.kind === 'stecker' || e.kind === 'batterie' && c.pk(e.f).kind === 'battery', prot = [...pfet.map(f => `${f.ref} (P-Kanal-MOSFET)`), ...minus.map(f => `${f.ref} (MOSFET in der Masseleitung)`), ...ideal.map(f => `${f.ref} (${f.value})`), ...bridge.map(f => `${f.ref} (Gleichrichter)`), ...(load.length ? [] : series.map(f => `${f.ref} (Diode in Reihe)`)), ...(fuse.length && shunt.length ? [`${shunt[0].ref} mit Sicherung ${fuse[0].ref}`] : [])]
-    if (prot.length) add(e.f, { ...R, state: 'ok', refs: [e.f.ref], detail: `Verpolschutz an ${label(e)}: ${prot.join(', ')}.` })
+    const keyed = e.kind === 'stecker' || e.kind === 'batterie' && c.pk(e.f).kind === 'battery'
+    // Diese beiden schützen alles an der Klemme; die übrigen nur, was hinter ihnen liegt
+    const whole = [...minus.map(f => `${f.ref} (MOSFET in der Masseleitung)`), ...(fuse.length && shunt.length ? [`${shunt[0].ref} mit Sicherung ${fuse[0].ref}`] : [])]
+    const part = [...pfet.map(f => `${f.ref} (P-Kanal-MOSFET)`), ...ideal.map(f => `${f.ref} (${f.value})`), ...bridge.map(f => `${f.ref} (Gleichrichter)`), ...(load.length ? [] : series.map(f => `${f.ref} (Diode in Reihe)`))], prot = [...whole, ...part]
+    const behind = [...new Set([...pfet.flatMap(f => nets.map(n => polarityFet(c, f, n)))].filter((n): n is number => !!n && !nets.includes(n)).map(c.name))]
+    const how = hard.length ? ` Bei vertauschten Anschlüssen fließt ein Kurzschlussstrom, den nur Quelle und Leitung begrenzen: ${hard.slice(0, 2).map(l => l.path).join('; ')}${hard.length > 2 ? ` und ${hard.length - 2} weitere Wege` : ''}.` : ''
+    const bare = `ohne Schutz ${[...new Set(load.map(f => f.ref))].slice(0, 8).join(', ')}`, battery = e.kind === 'batterie' || /BAT|AKKU|LIPO/i.test(`${c.name(e.net)} ${e.f.value}`)
+    if (whole.length || part.length && !load.length) add(e.f, { ...R, state: 'ok', refs: [e.f.ref], detail: `Verpolschutz an ${label(e)}: ${prot.join(', ')}.` })
+    else if (part.length && (!keyed || hard.length)) add(e.f, { ...R, state: 'warn', title: `${e.f.ref}: Verpolschutz schützt nur ${behind.join(', ') || 'einen Teil der Platine'}`, detail: `${part.join(', ')} ${part.length === 1 ? 'sperrt' : 'sperren'} zwar bei falscher Polung. Direkt an ${label(e)} hängen aber ${bare}.${how}${hard.length ? '' : ' Werden Plus und Minus vertauscht, sind sie wahrscheinlich zerstört.'}`, todo: `Den Schutz direkt hinter ${e.f.ref} setzen, vor alle Abzweige: P-Kanal-MOSFET für den ganzen Strom, Drain am Anschluss.` })
+    else if (part.length) add(e.f, { ...R, missing: `${part.join(', ')} schützt nur ${behind.join(', ') || 'einen Teil'}; für den Rest hängt es davon ab, ob Stecker oder Halter die Polung erzwingen`, detail: `Direkt an ${label(e)} hängen ${bare}.` })
+    else if (keyed && hard.length && battery) add(e.f, { ...R, state: 'warn', title: `${e.f.ref}: kein Verpolschutz an ${c.name(e.net)}`, detail: `Direkt an ${label(e)} hängen ${bare}.${how} Akkustecker sind je nach Hersteller verschieden belegt.`, todo: 'P-Kanal-MOSFET direkt hinter den Anschluss setzen, oder Polung auf dem Bestückungsdruck kennzeichnen und jeden Akku vor dem Anstecken messen.' })
     else if (!load.length) add(e.f, { ...R, missing: 'keine Verbraucher direkt am Eingang erkannt' })
     else if (keyed) add(e.f, { ...R, missing: 'kein Schutz auf der Platine; hängt davon ab, ob Stecker oder Halter die Polung erzwingen', detail: label(e) })
-    else add(e.f, { ...R, state: 'warn', title: `${e.f.ref}: kein Verpolschutz an ${c.name(e.net)}`, detail: `An ${label(e)} hängen ohne Schutz ${load.slice(0, 6).map(f => f.ref).join(', ')}. Werden Plus und Minus vertauscht, sind sie wahrscheinlich zerstört.${shunt.length && !fuse.length ? ` ${shunt[0].ref} leitet zwar bei falscher Polung, aber ohne Sicherung brennt sie nur mit durch.` : fuse.length ? ` Die Sicherung ${fuse[0].ref} löst dabei aus, begrenzt den Strom durch die Halbleiter aber nicht sicher rechtzeitig.` : ''}`, todo: 'Schottky-Diode oder P-Kanal-MOSFET in die Plusleitung, oder Sicherung mit Diode gegen Masse.' })
+    else add(e.f, { ...R, state: 'warn', title: `${e.f.ref}: kein Verpolschutz an ${c.name(e.net)}`, detail: `An ${label(e)} hängen ohne Schutz ${load.slice(0, 6).map(f => f.ref).join(', ')}. ${how.trim() || 'Werden Plus und Minus vertauscht, sind sie wahrscheinlich zerstört.'}${shunt.length && !fuse.length ? ` ${shunt[0].ref} leitet zwar bei falscher Polung, aber ohne Sicherung brennt sie nur mit durch.` : fuse.length ? ` Die Sicherung ${fuse[0].ref} löst dabei aus, begrenzt den Strom durch die Halbleiter aber nicht sicher rechtzeitig.` : ''}`, todo: 'Schottky-Diode oder P-Kanal-MOSFET in die Plusleitung, oder Sicherung mit Diode gegen Masse.' })
     const T = { rule: 'cable-tvs', what: 'Überspannungsschutz am Eingang', unit: 'V', refs: [e.f.ref], source: 'Entwurfsregel; Störgrößen auf Versorgungsleitungen: IEC 61000-4-4 (Burst), IEC 61000-4-5 (Stoßspannung)' }
     // Akku an der Klemme: keine Leitung nach außen, auf der Störungen ankommen
     if (e.kind !== 'klemme' && e.kind !== 'buchse' || /BAT|AKKU/i.test(`${c.name(e.net)} ${e.f.value}`) || c.volts.get(e.net)?.sources.some(s => s.kind === 'batterie')) continue
     const s = stages.get(e)!, tvs = [...new Set(s.nets.flatMap(n => c.on(n).map(q => q.f)))].filter(isTvs)
-    if (tvs.length) add(e.f, { ...T, state: 'ok', detail: `${tvs.map(f => `${f.ref} (${f.value})`).join(', ')} an ${label(e)}.` })
+    if (tvs.length) add(e.f, { ...T, rule: 'tvs-clamp', refs: [e.f.ref, ...tvs.map(f => f.ref)], ...clampCheck(c, s.nets, tvs, e.v, label(e)) })
     else if (e.kind === 'klemme') add(e.f, { ...T, state: 'warn', title: `${e.f.ref}: keine Schutzdiode an ${c.name(e.net)}`, detail: `An die Schraubklemme ${label(e)} kommt eine Leitung von außen, auf der Netzteil- und Schaltspitzen ankommen. Zwischen Eingang und Masse sitzt weder TVS-Diode noch Varistor.`, todo: 'TVS-Diode mit VRWM knapp über der Betriebsspannung direkt an die Klemme setzen. Bei kurzen Leitungen im selben Gehäuse kann das entfallen.' })
     else add(e.f, { ...T, missing: 'kein Schutz vorhanden; ob nötig, hängt vom Netzteil ab', detail: label(e) })
   }

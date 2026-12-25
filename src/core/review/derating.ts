@@ -16,7 +16,7 @@ import { capRating, faradOf, libKey, ohmOf, resistorRating, type PartLibrary } f
 import { mainsOf } from '../safety/mains'
 import { icLoad, PROTECT_RE, regRow, tvsModel } from '../sim/models'
 import { caseSize, dielectricOf, isTantalMpn, mlccRetention, YAGEO_RC, type PhysFinding } from './physics'
-import { netVoltages, padRoles, regulatorNets, withNetNames, type NetVoltage } from './voltages'
+import { netVoltages, padRoles, regulatorNets, withNetNames, zenerVolts, type NetVoltage } from './voltages'
 
 export type LimitState = 'ok' | 'warn' | 'error' | 'unknown'
 export interface LimitCheck {
@@ -294,7 +294,7 @@ export const VGS_MAX: Record<string, number> = {
   'SI2302': 8, '2N7002': 20, 'BSS138': 20, '2N7000': 20, 'BS170': 20, 'IRF520N': 20, 'IRF640N': 20, 'IRF740': 20, 'IRF840': 20, 'IRF3710': 20, 'IRF1404': 20, 'IRF1405': 20, 'IRLB3034': 20,
   'IRFB4110': 20, 'IRFP250N': 20, 'IRFP260N': 20, 'STP55NF06': 20, 'IRLML6344': 12, 'IRLML2502': 12, 'IRLML6402': 12, 'SI2301': 8, 'AO3407': 20, 'AO4407': 25, 'DMG2305UX': 8, 'BSS84': 20
 }
-const FET_RE = /MOSFET|N-?MOS|P-?MOS|[NP]-?FET|^(AO[DN]?\d|IRF|IRL|CSD\d|BSS|BSC|BSZ|DM[GNP]\d|FD[NSVB]\d|NTR|PSMN|IP[DBPT]\d|2N700|STP|FQP|SI[0-9RSHZ]\d|SU[DMPBV]\d|SQ[A-Z0-9]\d|BUK|PMV|NVM|HY\d|NCE|TPH|TPN)/i
+const FET_RE = /MOSFET|N-?MOS|P-?MOS|[NP]-?FET|^(AO[DN]?\d|IRF|IRL|CSD\d|BSS|BSC|BSZ|DM[GNP]\d|FD[NSVB]\d|NTR|N[TV]MFS|NTD\d|PSMN|IP[DBPT]\d|2N700|STP|FQP|SI[0-9RSHZ]\d|SU[DMPBV]\d|SQ[A-Z0-9]\d|BUK|PMV|NVM|HY\d|NCE|TPH|TPN)/i
 const BJT_RE = /NPN|PNP|^(BC\d|MMBT|MMSS|2N[2-6]\d{3}|S[S]?8[05]50|BCX|BD\d|TIP|FMMT|KSC|SBC)/i
 export const isFet = (c: LimitCtx, f: Footprint) => { const d = c.data(f); return d?.cls ? d.cls === 'mosfet' : /^(Q|T|M)$/.test(prefix(f)) && !BJT_RE.test(f.value) && (FET_RE.test(f.value) || [...c.roles(f).values()].some(x => /^(G|GATE)$/.test(x))) }
 export const fetChannel = (c: LimitCtx, f: Footprint): 'N' | 'P' | undefined => c.data(f)?.channel ?? (/P-?MOS|P-?CH|P-?FET|MOSFET_P|P-?Kanal|^(BSS8[34]|SU[DMP]\d+P|IRF9|DMP|AO34(01|07|15)|FDN3(38|60))|^BSC\d+P/i.test(`${f.value} ${f.lib.split(':').pop()}`) ? 'P' : /N-?MOS|N-?CH|N-?FET|MOSFET_N|N-?Kanal/i.test(`${f.value} ${f.lib.split(':').pop()}`) ? 'N' : undefined)
@@ -322,8 +322,8 @@ function offVolts(c: LimitCtx, n: number, self: Footprint): { v: number; how: st
 /** Betragsmäßig größte Gate-Source-Spannung aus der Beschaltung; undefined, wenn sie sich nicht sicher ergibt */
 export function gateVolts(c: LimitCtx, f: Footprint, g: number, s: number, ch: 'N' | 'P' | undefined): { u: number; how: string } | undefined {
   const vs = c.near(s), vg = c.v(g), res = c.on(g).filter(q => prefix(q.f) === 'R').map(q => ({ f: q.f, r: ohmOf(q.f), to: c.far(q.f, g)[0] }))
-  const zen = c.on(g).map(q => q.f).find(z => /^(D|ZD|DZ)$/.test(prefix(z)) && c.nets(z).includes(s) && /zener|^BZ|^MM.?Z|^1N(47|52)|^\d+V\d/i.test(z.value))
-  const clamp = (x: { u: number; how: string }) => { const m = zen && /(\d{1,2})V(\d)|(\d{1,2}(?:[.,]\d)?)\s*V/i.exec(zen.value), z = m ? m[1] ? +`${m[1]}.${m[2]}` : +m[3].replace(',', '.') : undefined; return z && z < x.u ? { u: z, how: `${zen!.ref} begrenzt auf ${show(z, 'V')}` } : x }
+  const zen = c.on(g).map(q => q.f).find(z => /^(D|ZD|DZ)$/.test(prefix(z)) && c.nets(z).includes(s) && (isZener(z) || zenerVolts(z) !== undefined))
+  const clamp = (x: { u: number; how: string }) => { const z = zen && zenerVolts(zen); return z && z < x.u ? { u: z, how: `${zen!.ref} begrenzt auf ${show(z, 'V')}` } : x }
   if (vg !== undefined && vs !== undefined && !c.sw(s)) return clamp({ u: Math.abs(vg - vs), how: `Gate ${c.name(g)} ${show(vg, 'V')}, Source ${c.name(s)} ${show(vs, 'V')}` })
   if (vs === undefined) return undefined
   const rgs = res.find(x => x.to === s)?.r
