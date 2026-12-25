@@ -19,6 +19,7 @@ import { ASK_MAX, briefing, catalogAnswer, fixedAssumptions, knownAfter, leavesO
 import { fullCoverage, wishItems, type FullCoverage } from '../core/design/wish'
 import { approveText, askText, notYet, showAssumption, showQuestion, stageOf, type Approval, type AskVia } from './stages'
 import { buildFromPlan, planSymbols } from '../core/design/build'
+import { BODY, buildFrame, type FrameBuild } from '../core/design/frame'
 import { candidates, heldParts, smallestFor, tidyRefs, type Candidate, type PlaceArgs } from './layout'
 import { swapPins } from '../core/design/layout/pinswap'
 import { routeBest } from '../core/design/layout/variants'
@@ -1568,7 +1569,16 @@ export class Session {
     // zwei Varianten genügen, um zu sehen, ob ein Pintausch lohnt
     // alle Runden der Anordnung zusammen höchstens rund 14 s, sonst fehlt dem Verlegen die Zeit
     const t1 = Date.now(), share = () => Math.max(2500, 14_000 - (Date.now() - t1))
-    let list = this.placeList(sized, 2, 4000)
+    let list: Candidate[] = [], frame: FrameBuild | null = null
+    // Rahmen: Umriss mit Armen, Motorgruppen, Akku, Funkmodul und Lagesensor stehen fest, der Rest ordnet sich ins Mittelteil
+    if (wish.frame && wish.w && wish.h) for (const body of BODY) {
+      const f = buildFrame(this.need(), { w: wish.w, h: wish.h, motor: wish.frame.motor, body })
+      if (!f) break
+      frame = f; this.board = f.board; Object.assign(sized, { fit: false, holesFree: false, all: true, power: false, margin: 1.9, fixed: f.fixed })
+      list = this.placeList(sized, 2, 4000)
+      if (list[0].clean) break
+    }
+    if (!frame) list = this.placeList(sized, 2, 4000)
     // Pins am Controller tauschen, wenn sich dadurch klar weniger kreuzt: Plan und Schaltplan neu, danach noch einmal anordnen
     const better = this.rest() > 25_000 ? this.swapPlan(plan, list[0]) : null
     let pinNote = ''
@@ -1592,7 +1602,9 @@ export class Session {
     // Differenzpaare (USB, CAN, RS-485) in die Regeln: Breite und Spalt aus dem Lagenaufbau, verlegt werden sie als Paar
     let pairNotes: string[] = []
     const planes = () => {
-      if (ground) this.board = addPlanes(this.need(), four ? [{ layer: 'In1.Cu', net: ground }, { layer: 'In2.Cu', net: power || ground }] : [{ layer: 'B.Cu', net: ground }, { layer: 'F.Cu', net: ground }])
+      if (ground) this.board = addPlanes(this.need(), four ? [{ layer: 'In1.Cu', net: ground }, { layer: 'In2.Cu', net: power || ground }] : [{ layer: 'B.Cu', net: ground }, { layer: 'F.Cu', net: frame ? frame.bus : ground }])
+      // Rahmen: die Akkufläche trägt den Motorstrom, Wärmestege an den Pads wären die Engstelle
+      if (frame) { const f = frame, b = this.need(), n = b.nets.indexOf(f.bus); this.board = refillZones({ ...b, pours: b.pours?.map(p => !p.firm && p.net === n ? { ...p, connect: 'solid' as const } : p) }).board }
       if (stage) this.commit(solidTerminals(this.need()))
       const x = addPairRules(this.need()); this.board = x.board; if (x.plans.length) pairNotes = x.plans.map(p => p.note)
     }

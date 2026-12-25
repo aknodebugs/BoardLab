@@ -26,7 +26,10 @@ export function candidates(board: Board, a: PlaceArgs, o: { variants: number; bu
   let b = board
   if (!a.keep_routes && (b.tracks.length || b.vias.length)) b = { ...b, tracks: [], vias: [], edited: true }
   const hadFirm = !!b.pours?.some(p => p.firm)
-  b = clearPowerCopper(b)
+  // Rahmen mit feststehenden Motorgruppen: ihre Flächen und Vias bleiben
+  const plugs = a.frame || hasArms(b) ? motorPlugs(b) : [], set = plugs.length > 0 && plugs.every(i => a.fixed?.includes(b.footprints[i].ref))
+  if (set && board.vias.some(v => v.stitch)) b = { ...b, vias: board.vias.filter(v => v.stitch) }
+  if (!set) b = clearPowerCopper(b)
   let stage = a.power === false ? null : findPowerStage(b)
   const isSide = (s: unknown): s is Side => ['left', 'right', 'bottom', 'top'].includes(String(s))
   const side = isSide(a.power_edge) ? a.power_edge : undefined
@@ -36,7 +39,7 @@ export function candidates(board: Board, a: PlaceArgs, o: { variants: number; bu
   // steht ein Teil des Leistungsteils fest, wird er nicht als Einheit gebildet
   const held = new Set(a.fixed ?? [])
   // Rahmen: Motoranschlüsse sitzen an ihren Armen, nicht als Reihe eines Leistungsteils
-  const arms = a.frame || hasArms(b) ? motorPlugs(b) : []
+  const arms = plugs
   let arr = stage && !arms.length ? arrangePowerStage(b, stage, { side }) : null
   if (arr && held.size) { const g = placeGroups(b); if (arr.join.groups.some(id => (g.get(id) ?? []).some(r => held.has(r)))) arr = null }
   // Leistungsflächen gibt es nur zu einer Anordnung, die BoardLab selbst gesetzt hat

@@ -158,7 +158,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
         x += w + 0.8
       }
       const want = row.map(c => o.edges?.[board.footprints[c.root].ref]).find(Boolean)
-      items.push({ unit: makeUnit(roles.parts.get(row[0].root)!.group, parts, { edge: { front: 'bottom', sides: want ? [want] : connSides, inset: 0.6 } }), parts, refs: parts.map(p => board.footprints[p.fi].ref) })
+      items.push({ unit: makeUnit(roles.parts.get(row[0].root)!.group, parts, { edge: { front: 'bottom', sides: want ? [want] : connSides, inset: Math.max(0.6, margin > 1.5 ? margin : 0) } }), parts, refs: parts.map(p => board.footprints[p.fi].ref) })
     }
   }
   // ── Befestigungslöcher ──

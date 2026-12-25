@@ -186,7 +186,9 @@ export const BRUSHED_A = 1.9
 /** Schalter für einen kleinen Bürstenmotor, der nur in einer Richtung läuft (Propeller): N-MOSFET mit Freilaufdiode */
 export function brushedBlock(amps: number, vMax: number): CircuitBlock {
   const b = lowsideBlock(amps, 'inductive', vMax, true)
-  return { ...b, id: 'motor_ls', title: `Motorschalter für eine Drehrichtung (${b.parts.find(p => p.key === 'Q')!.value})`, descr: 'Schaltet einen kleinen Bürstenmotor per PWM gegen Masse, mit Freilaufdiode zum Akku.', notes: [...b.notes, 'Ein Kondensator 100 nF direkt am Motor dämpft das Bürstenfeuer.'] }
+  // Kondensator an der Freilaufdiode: Er liefert die Stromspitzen der PWM, sonst laufen sie über die ganze Platine zum Akku
+  const v = b.nets.find(n => b.parts.some(p => p.key === 'D') && n.pins.includes('D.K')), nets = v ? b.nets.map(n => n === v ? { ...n, pins: [...n.pins, 'C.1'] } : n.name === 'GND' ? { ...n, pins: [...n.pins, 'C.2'] } : n) : b.nets
+  return { ...b, ...(v ? { nets, parts: [...b.parts, c10u('C', [10, -6], [4, 0, 90])] } : {}), id: 'motor_ls', title: `Motorschalter für eine Drehrichtung (${b.parts.find(p => p.key === 'Q')!.value})`, descr: 'Schaltet einen kleinen Bürstenmotor per PWM gegen Masse, mit Freilaufdiode zum Akku.', notes: [...b.notes, 'Ein Kondensator 100 nF direkt am Motor dämpft das Bürstenfeuer.'] }
 }
 
 // ---------- Sensoren, Anzeige, Speicher ----------

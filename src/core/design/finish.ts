@@ -11,7 +11,8 @@ import { applyTestPoint, testPointPlan } from '../edit/testpoints'
 import { padOutline } from '../geom'
 import { GND_RE } from '../netNames'
 import { netVoltages } from '../review/voltages'
-import { isConnector, mouthOf } from './place'
+import { boxInOutline, isConnector, mouthOf } from './place'
+import { isRectBoard } from '../schematic/toBoard'
 
 export interface FinishParts { texts?: boolean; testpoints?: boolean; fiducials?: boolean }
 export interface FinishReport { texts: string[]; testpoints: string[]; fiducials: number; missing: string[] }
@@ -69,9 +70,10 @@ function obstacles(b: Board, side: Side, vias = true, refs = true) {
   // Vias liegen unter Lack: Druck darüber ist nur die zweite Wahl
   if (vias) for (const v of b.vias) pads.push({ minX: v.at.x - v.d / 2, minY: v.at.y - v.d / 2, maxX: v.at.x + v.d / 2, maxY: v.at.y + v.d / 2 })
   for (const t of b.texts) if (t.layer === `${s}.SilkS` && t.text.trim()) texts.push(textBox(t))
-  const frame = b.bbox
+  const frame = b.bbox, plain = isRectBoard(b)
   return {
-    free: (x: Box, own?: string) => x.minX > frame.minX + 0.3 && x.minY > frame.minY + 0.3 && x.maxX < frame.maxX - 0.3 && x.maxY < frame.maxY - 0.3
+    // freier Umriss (Rahmen mit Armen, Ausschnitte): der ganze Text muss auf der Platine liegen
+    free: (x: Box, own?: string) => (plain || boxInOutline([x.minX - 0.3, x.minY - 0.3, x.maxX + 0.3, x.maxY + 0.3], b.outline)) && x.minX > frame.minX + 0.3 && x.minY > frame.minY + 0.3 && x.maxX < frame.maxX - 0.3 && x.maxY < frame.maxY - 0.3
       && !pads.some(q => hit(x, q)) && !texts.some(q => hit(x, q, 0.15)) && !bodies.some(q => q.ref !== own && hit(x, q.box)),
     add: (x: Box) => { texts.push(x) }
   }
