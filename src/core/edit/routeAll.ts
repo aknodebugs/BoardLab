@@ -15,6 +15,7 @@ import { forRouting, netRules, rulesOf } from '../rules'
 import { usualWidth } from './edit'
 import { routeNegotiated } from './route/engine'
 import { dropBad } from './route/tidy'
+import { loadVias } from './route/loadVias'
 import { stitchGround } from './route/stitch'
 import { addTrunks, TRUNK } from './route/trunk'
 
@@ -104,12 +105,12 @@ function routeBest(board: Board, o: RouteAllOptions): RouteAllResult {
   // Versorgung mit hohem Strom noch offen: lieber schmal angeschlossen und von der Regelprüfung als zu schmal gemeldet als ein Pin ohne Spannung
   const need = !r.stopped && r.open ? [...new Set(checkLayout(r.board).airwires.map(a => a.net))].filter(n => (!o.nets || o.nets.includes(n)) && o.width(n) > TRUNK + 1e-6) : []
   if (need.length) {
-    const x = refillZones(routeNegotiated(r.board, { nets: need, width: () => TRUNK, minWidth: () => 0.4, via: o.via, viaFor: o.viaFor, ms: 4000, pairs: false, strict: true, planes: [], shouldStop: o.shouldStop }).board).board, n = checkLayout(x).airwires.filter(a => !o.nets || o.nets.includes(a.net)).length
+    const x = refillZones(routeNegotiated(r.board, { nets: need, width: o.width, minWidth: () => 0.4, via: o.via, viaFor: o.viaFor, ms: 4000, pairs: false, strict: true, planes: [], shouldStop: o.shouldStop }).board).board, n = checkLayout(x).airwires.filter(a => !o.nets || o.nets.includes(a.net)).length
     if (n < r.open) r = { ...r, board: x, open: n }
   }
   // Versorgung mit hohem Strom, die an Engstellen schmaler wurde: Fläche in Sollbreite dazu; frisch verlegte Platine: Masseflächen zum Schluss nähen
   let b = addTrunks(r.board, new Set(board.tracks), o.width)
-  if (fresh && !o.nets && !r.stopped) b = stitchGround(b, o.via)
+  if (fresh && !o.nets && !r.stopped) b = stitchGround(loadVias(b, new Set((board.pours ?? []).filter(p => !p.firm).map(p => p.net)), o.width, o.via), o.via)
   return b === r.board ? r : { ...r, board: b, ms: Date.now() - t0 }
 }
 function routeCore(board: Board, o: RouteAllOptions): RouteAllResult {

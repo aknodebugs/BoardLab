@@ -8,6 +8,7 @@ import { negotiate } from '../src/core/edit/route/negotiate'
 import { addPairRules, offsetInner, routePairs } from '../src/core/edit/route/pair'
 import { reroute, unroute } from '../src/core/edit/route/reroute'
 import { stitchGround } from '../src/core/edit/route/stitch'
+import { loadVias } from '../src/core/edit/route/loadVias'
 import { stripWidth, TRUNK } from '../src/core/edit/route/trunk'
 import { dropBad, pruneLoose } from '../src/core/edit/route/tidy'
 import { netRules, rulesOf } from '../src/core/rules'
@@ -103,6 +104,15 @@ console.log('Versorgung mit hohem Strom')
   ok(!errors(r.board).some(v => v.kind !== 'width'), 'kein Abstandsfehler durch die Fläche')
   ok(!unroute(r.board, [n]).pours?.some(p => p.trunk), 'beim Neuverlegen verschwindet die Fläche mit der Bahn')
   const w = gate(8), q = routeAll(w.board, opts(w.board, { width: () => 3 })); ok(q.open === 0 && !q.board.pours?.length && q.board.tracks.every(t => t.w >= 3 - 1e-6), 'wo Platz ist: volle Breite, keine zusätzliche Fläche')
+}
+
+{
+  // Transistor schaltet 3 A nach Masse: ein 0,3-mm-Via am Source-Pad reicht nicht; der Stützkondensator braucht keines dazu
+  const m = new Mini(30, 24), g = m.net('GND'), o = [{ x: 0.5, y: 0.5 }, { x: 29.5, y: 0.5 }, { x: 29.5, y: 23.5 }, { x: 0.5, y: 23.5 }]
+  m.part('Q1', { x: 12, y: 12 }, [{ n: '1', x: -0.95, y: 1.2, w: 0.8, h: 1.2, net: 'G' }, { n: '2', x: 0.95, y: 1.2, w: 0.8, h: 1.2, net: 'GND' }, { n: '3', x: 0, y: -1.2, w: 0.8, h: 1.2, net: 'LAST' }]).two('C1', 22, 12, 'LAST', 'GND')
+  m.board.pours = ['F.Cu', 'B.Cu'].map((layer): Pour => ({ layer, net: g, outline: o, clearance: 0.2, edgeClearance: 0.3, minWidth: 0.2, connect: 'relief', thermalGap: 0.25, spokeWidth: 0.3, removeIslands: true, priority: 0 }))
+  const b = refillZones(m.board).board, r = loadVias(b, new Set([g]), n => n === m.net('LAST') ? 1.4 : 0.25, VIA), at = (x: number, y: number) => r.vias.filter(v => v.net === g && Math.hypot(v.at.x - x, v.at.y - y) < 2.2).length
+  ok(at(12.95, 13.2) >= 2 && at(22.8, 12) === 0 && !errors(r).length && on45(r), `Lastpfad: ${at(12.95, 13.2)} Vias am Source-Pad, keine am Kondensator`)
 }
 
 console.log('Bausteine')
