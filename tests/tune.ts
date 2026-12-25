@@ -88,6 +88,11 @@ console.log('Eine Aufgabe')
   const { f: f2 } = fakeOllama(() => false)
   const r2 = await runTask(EVAL_TASKS[0], { server, model: 'test', system: 'x', settings: DEFAULT_TUNE, signal: new AbortController().signal, f: f2 })
   ok(!r2.ok && /Farbe ist keine/.test(r2.why ?? ''), 'nicht gelöst, mit Grund: ' + r2.why)
+  // Abbruch, bevor die Aufgabe zuhört: Das Modell antwortet nie, die Zeitgrenze läge bei 20 s
+  const ctl = new AbortController(); ctl.abort()
+  const deaf = ((_u: string, i?: RequestInit) => new Promise((_r, no) => { if (i?.signal?.aborted) no(new Error('aborted')); i?.signal?.addEventListener('abort', () => no(new Error('aborted'))) })) as unknown as typeof fetch
+  const t0 = Date.now(), r3 = await runTask(EVAL_TASKS[0], { server, model: 'test', system: 'x', settings: DEFAULT_TUNE, signal: ctl.signal, limit: 20, f: deaf })
+  ok(!r3.ok && Date.now() - t0 < 10_000, 'schon abgebrochen: endet sofort, nicht erst an der Zeitgrenze')
 }
 
 console.log('Einlernen')
