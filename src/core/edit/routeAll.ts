@@ -20,6 +20,7 @@ import { pairsOf } from '../quality/common'
 import { routeMetrics } from '../quality/routeMetrics'
 import { relieve } from './route/relief'
 import { loadVias, solidLoads } from './route/loadVias'
+import { viaClusters } from './route/viaCluster'
 import { stitchGround } from './route/stitch'
 import { addTrunks, TRUNK } from './route/trunk'
 
@@ -129,6 +130,7 @@ function routeBest(board: Board, o: RouteAllOptions): RouteAllResult {
     if (x !== r.board) r = { ...r, board: x }
   }
   let b = trunks(r.board)
+  if (!r.stopped) b = viaClusters(b, new Set((b.pours ?? []).filter(p => !p.firm).map(p => p.net)))
   if (fresh && !o.nets && !r.stopped) b = stitchGround(loadVias(solidLoads(b, o.width), new Set((board.pours ?? []).filter(p => !p.firm).map(p => p.net)), o.width, o.via), o.via)
   return b === r.board ? r : { ...r, board: b, ms: Date.now() - t0 }
 }

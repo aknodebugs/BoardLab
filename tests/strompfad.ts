@@ -10,6 +10,11 @@ import { briefing, catalogAnswer } from '../src/core/design/questions'
 import { isolatedSides } from '../src/core/design/isolation'
 import { runDrc } from '../src/core/drc'
 import { Session } from '../src/mcp/session'
+import { emptyBoard } from '../src/core/schematic/toBoard'
+import { rulesOf } from '../src/core/rules'
+import { viaClusters } from '../src/core/edit/route/viaCluster'
+import { viaCurrent } from '../src/core/current/ampacity'
+import type { Board, Track, Via } from '../src/core/model'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -26,6 +31,19 @@ console.log('Strommessung')
   ok(P('Strommessung bis 15 A bei 12 V mit ESP32-C3').plan.blocking.some(t => /Strommessung: 15 A/.test(t)), '15 A trägt der Messwiderstand nicht: gesperrt')
   const l = P('ESP32-S3 mit Strommessung an 24 V und 2 Lastausgängen je 2 A')
   ok(l.req.senseCurrent === undefined && !has(l.plan, 'j_sense') && l.plan.netCurrents.VIN_S >= 4, 'mit Lastausgängen: keine zweite Klemme, gemessen wird deren Strom')
+}
+console.log('Kupfer im Strompfad')
+{
+  const b = P('Regler 24 V auf 5 V, 3,5 A, Klemme').plan
+  ok(b.netCurrents.SW === 3.5, 'Schaltknoten des Reglers führt den Spulenstrom, nicht 0,2 mm Signalbahn')
+  const i = P('Strommessung INA226 bis 10 A bei 12 V mit ESP32-S3')
+  ok(i.plan.warnings.some(t => /Gewünscht ist der INA226, eingesetzt wird der INA219/.test(t)) && i.req.name === 'Strommessung INA226', 'anderer Messbaustein als gewünscht wird gesagt')
+  // 10 A wechseln die Lage auf einer 3,6-mm-Bahn: Gruppe statt eines Vias
+  const via: Via = { at: { x: 10, y: 10 }, d: 1.5, drill: 1, net: 1 }, tr = (layer: string, x: number, w: number): Track => ({ layer, a: { x: 10, y: 10 }, b: { x, y: 10 }, w, net: 1 })
+  const board = (w: number): Board => { const e = emptyBoard('x'); return { ...e, nets: ['', 'VIN'], tracks: [tr('F.Cu', 20, w), tr('B.Cu', 0, w)], vias: [via], rules: { ...rulesOf(e), netCurrent: { VIN: 10 } } } }
+  const many = viaClusters(board(3.6), new Set()).vias, cap = many.reduce((s, v) => s + viaCurrent(v.drill), 0)
+  ok(many.length > 1 && cap >= 10 && many.every(v => Math.hypot(v.at.x - 10, v.at.y - 10) + v.d / 2 <= 1.8 + 1e-6), `10 A: ${many.length} Vias (${cap.toFixed(1)} A) ganz innerhalb der 3,6-mm-Bahn`)
+  ok(viaClusters(board(1), new Set()).vias.length === 1 && viaClusters(board(3.6), new Set([1])).vias.length === 1, 'schmale Bahn oder Flächennetz: unverändert')
 }
 console.log('LED-Streifen an 5 V')
 {

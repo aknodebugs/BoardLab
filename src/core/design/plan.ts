@@ -295,6 +295,9 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     const sense = x.has('isense') ? senseFor(surgeVolts(vMax)) : undefined
     add(revpolBlock(revpolDesign(vMin, vMax, 0.5)), 'Verpolschutz zwischen Klemme und Schaltung', sense ? { VIN: 'VIN_S' } : {})
     if (sense) {
+      // Genannter Messbaustein: nie still durch einen anderen ersetzen
+      const named = /\bina\s?-?(\d{3})\b/i.exec(req.summary)?.[1]
+      if (named && sense.type !== `INA${named}`) warnings.push(`Strommessung: Gewünscht ist der INA${named}, eingesetzt wird der ${sense.type} (Baustein vorhanden, Messeingänge bis ${sense.vAbs} V). Die Firmware braucht die Bibliothek des ${sense.type}.`)
       add(currentSenseBlock(surgeVolts(vMax)), 'Misst Strom und Spannung der ganzen Platine samt Lasten')
       decisions.push({
         topic: 'Strommessung', choice: `${sense.type} am I²C-Bus (Adresse 0x40) mit Messwiderstand 10 mΩ in der Versorgung, bis ${SENSE_MAX_A} A`,
@@ -1075,6 +1078,10 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       dec.risks = [...dec.risks.filter(t => !/^Eingangskondensator mit Spannungsreserve/.test(t)), 'Mehr Bauteile als beim kleinen Regler (Schottky-Diode, Regelkreis); die Diode führt den Strom, solange der Schalter sperrt, und braucht Kupferfläche.']
     }
   }
+  // Schaltknoten der Regler führen den Spulenstrom: ohne Angabe liefen sie als Signalbahn mit 0,2 mm. insertBlock hängt beim zweiten gleichnamigen Netz _2 an
+  const bucks = blocks.filter(b => /^buck[35]v/.test(b.block.id) && b.block.nets.some(n => n.name === 'SW'))
+  bucks.forEach((b, i) => { currents[i ? `SW_${i + 1}` : 'SW'] = currents[b.block.id === 'buck5v' ? '+5V' : '+3V3'] ?? 0.5 })
+  if (blocks.some(b => b.block.id === 'buckboost3v3')) currents.BB_L1 = currents.BB_L2 = (currents['+3V3'] ?? i3) * 3.3 / (0.85 * LIMITS.cell[0])
   if (IN === 'VBUS' && iIn > LIMITS.usbA) warnings.push(`Strom aus USB bis ${de(iIn, 2)} A: USB-C liefert ohne Power Delivery höchstens ${de(LIMITS.usbA)} A – Netzteil an einer Klemme vorsehen oder Verbraucher reduzieren.`)
 
   // Eingangsschutz erst jetzt auslegen: Die Sicherung richtet sich nach dem ganzen Eingangsstrom
