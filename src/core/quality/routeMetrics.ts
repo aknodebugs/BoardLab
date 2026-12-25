@@ -1,0 +1,235 @@
+// Kennzahlen der Verlegung: wie gerade, gebündelt und kräftig ist das Kupfer geführt? Gemessen wird nur Geometrie am verlegten
+// Kupfer, für automatisch und von Hand verlegte Platinen gleich. Die Zielbereiche sind Richtwerte aus der Verteilung
+// menschlicher Platinen (Messung vom 25.12.2026), keine Norm. Netze mit großer Fläche (Masse, Versorgungsebene) zählen nicht
+// als Bahnen: Ihre Stücke sind Anbindungen.
+import type { Board, Footprint, Vec2 } from '../model'
+import { distToSegment, pointInPoly, polyArea, rotate } from '../geom'
+import { rulesOf } from '../rules'
+import { clean, crosses, D, de, inZone, lerp, median, metric, mid, netInfo, octile, pairsOf, quantile, r2, SegIndex, segsByNet, type Metric, type NetPad, type Seg, type Spot } from './common'
+import { netGraph, shortest, withZones, type Edge } from './netGraph'
+
+export interface PairInfo { name: string; p: string; n: string; /** steht das Paar in den Regeln? */ listed: boolean; lenP: number; lenN: number; /** Anteil der Länge, auf dem beide nebeneinander laufen */ coupled: number; viasP: number; viasN: number; skew: number; /** Mitte des längsten ungekoppelten Abschnitts */ at: Vec2 }
+export interface RailInfo { net: string; /** schlechtester Weg zwischen zwei Verbrauchern oder Quellen in mΩ */ ohm: number; from: string; to: string; at: Vec2; /** Bahnlänge und davon unter 0,3 mm Breite */ length: number; thin: number; /** schmalste Stelle auf dem schlechtesten Weg */ narrow: number }
+export interface RouteMetrics {
+  /** Umweg je Verbindung (Weg im Kupfer / kürzester 45°-Weg), Mitte und oberes Zehntel */
+  detour: Metric; detour90: Metric
+  vias: Metric; bends: Metric; back: Metric; longDiag: Metric
+  /** Pad schräg bzw. an der langen Seite verlassen */
+  padDiag: Metric; padSide: Metric
+  /** fremde Bahnen zwischen den Pads zweipoliger Teile */
+  between: Metric
+  /** Bahnen unter Bausteinen und Modulen auf deren Seite */
+  under: Metric
+  bundle: Metric
+  pairCoupling: Metric; pairVias: Metric; pairSkew: Metric
+  /** schlechtester Versorgungsweg und Anteil dünner Versorgungsbahn */
+  railOhm: Metric; railThin: Metric
+  gndVias: Metric; loops: Metric; looseEnds: Metric; acute: Metric
+  pairs: PairInfo[]; rails: RailInfo[]
+  /** Verbindungen insgesamt und davon gemessene (ab 3 mm, mit Weg in Bahnen) */
+  connections: number; measured: number; trackLength: number
+}
+/** Spezifischer Widerstand von Kupfer bei 20 °C in mΩ·mm */
+const RHO = 0.0172
+/** Unter dieser Breite gilt eine Versorgungsbahn als dünn (mm, Richtwert) */
+export const RAIL_THIN = 0.3
+/** Teile, die kaum Strom ziehen oder deren Lage anderswo gemessen wird (Pull-ups, LEDs, Prüfpunkte, Kondensatoren) */
+const MINOR = /^(R|RN|C|D?LED|TP|FID|H|JP|SW|S)\d/i
+const dirOf = (s: Seg) => ({ x: (s.b.x - s.a.x) / s.len, y: (s.b.y - s.a.y) / s.len })
+/** Innenfeld eines Bausteins: Rahmen der Pad-Mitten, 0,8 mm nach innen (ab 8 Pads und 3 mm) */
+function innerField(f: Footprint) {
+  const p = f.pads.filter(p => p.type === 'smd' && p.num); if (p.length < 8) return null
+  const xs = p.map(q => q.at.x), ys = p.map(q => q.at.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys)
+  return x1 - x0 < 3 || y1 - y0 < 3 ? null : { f, x0: x0 + 0.8, y0: y0 + 0.8, x1: x1 - 0.8, y1: y1 - 0.8 }
+}
+const pct = (x: number, y: number) => y > 0 ? 100 * x / y : 0
+const byValue = (a: Spot[]) => a.sort((x, y) => y.value - x.value)
+/** Ausdruck „U1.3" */
+const padName = (x: NetPad) => `${x.f.ref || '?'}.${x.p.num}`
+
+const cache = new WeakMap<Board, RouteMetrics>()
+/** Kennzahlen der Verlegung. Dasselbe Board-Objekt wird nur einmal gerechnet. Wer Bahnen oder Teile ändert, muss (wie überall) ein neues Board-Objekt übergeben. */
+export function routeMetrics(board: Board): RouteMetrics {
+  const old = cache.get(board); if (old) return old
+  const { ground, plane, rails, pads, area } = netInfo(board), segs = segsByNet(board), rules = rulesOf(board), name = (n: number) => clean(board.nets[n])
+  const viasOf = new Map<number, Board['vias']>(); for (const v of board.vias) { const l = viasOf.get(v.net); if (l) l.push(v); else viasOf.set(v.net, [v]) }
+  const thick = (l: string) => board.copperThickness[l] || 0.035
+  const ohm = (e: Edge) => e.w > 0 ? RHO * e.len / (e.w * thick(e.layer)) : e.w < 0 ? 1 : e.kind === 'via' ? 0.5 : 0
+
+  // ---------- je Verbindung ----------
+  const con: { net: number; a: NetPad; b: NetPad; d: number; len: number; vias: number; bends: number; back: number }[] = [], railList: RailInfo[] = [], loopSpots: Spot[] = []
+  let conns = 0, sigVias = 0
+  for (const [n, ps] of pads) {
+    const S = segs.get(n)
+    if (plane.has(n) || ground.has(n) && board.zones.some(z => z.net === n && z.filled) || ps.length < 2 || !S) continue
+    const vs = (viasOf.get(n) ?? []).filter(v => !v.stitch), g = netGraph(board, S, vs, ps)
+    sigVias += vs.length
+    // Schleifen: Bahn, die einen Kreis mit mindestens 1 mm² schließt
+    const parent = g.nodes.map((_, i) => i), find = (i: number) => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i }, tree: number[][] = g.nodes.map(() => [])
+    for (const e of [...g.edges.filter(e => e.kind !== 'track'), ...g.edges.filter(e => e.kind === 'track').sort((x, y) => x.len - y.len)]) {
+      const x = find(e.a), y = find(e.b)
+      if (x !== y) { parent[x] = y; tree[e.a].push(e.b); tree[e.b].push(e.a); continue }
+      const prev = new Map([[e.a, -1]]), Q = [e.a]; for (let h = 0; h < Q.length && !prev.has(e.b); h++) for (const t of tree[Q[h]]) if (!prev.has(t)) { prev.set(t, Q[h]); Q.push(t) }
+      const ring: Vec2[] = []; for (let c = e.b; c >= 0; c = prev.get(c) ?? -1) ring.push(g.nodes[c].p)
+      const A = ring.length > 2 ? Math.abs(polyArea(ring)) : 0
+      if (A >= 1) loopSpots.push({ at: g.nodes[e.a].p, refs: [], net: name(n), value: r2(A, 1), text: `${name(n)}: Schleife um ${de(A)} mm²` })
+    }
+    // Versorgung: Widerstand zwischen Teilen, die Strom liefern oder ziehen
+    if (rails.has(n)) {
+      const gz = withZones(board, g, n, ps), use = ps.map((x, i) => ({ x, i })).filter(({ x }) => !MINOR.test(x.f.ref)).slice(0, 80)
+      let best: RailInfo | null = null
+      for (const { x, i } of use) {
+        const { dist, from } = shortest(gz, gz.pad[i], ohm)
+        for (const q of use) if (q.i > i && q.x.f !== x.f && Number.isFinite(dist[gz.pad[q.i]]) && dist[gz.pad[q.i]] > (best?.ohm ?? -1)) {
+          let narrow = Infinity, at = q.x.p.at, long = 0
+          for (let c = gz.pad[q.i]; from[c][0] >= 0; c = from[c][0]) { const e = gz.edges[from[c][1]]; if (e.w > 0) { narrow = Math.min(narrow, e.w); const R = ohm(e); if (R > long) { long = R; at = mid(gz.nodes[e.a].p, gz.nodes[e.b].p) } } }
+          best = { net: name(n), ohm: r2(dist[gz.pad[q.i]], 1), from: padName(x), to: padName(q.x), at, length: 0, thin: 0, narrow }
+        }
+      }
+      if (best) railList.push({ ...best, length: r2(S.reduce((s, x) => s + x.len, 0), 1), thin: r2(S.reduce((s, x) => s + (x.w < RAIL_THIN - 1e-6 ? x.len : 0), 0), 1) })
+    }
+    // Verbindungen: Spannbaum der Pads nach kürzestem 45°-Weg
+    const dist = ps.map((x, i) => i ? octile(x.p.at, ps[0].p.at) : 0), par = ps.map(() => 0), done = ps.map((_, i) => !i), pairs: [number, number, number][] = []
+    for (let k = 1; k < ps.length; k++) {
+      let m = -1; for (let i = 0; i < ps.length; i++) if (!done[i] && (m < 0 || dist[i] < dist[m])) m = i
+      done[m] = true; pairs.push([par[m], m, dist[m]])
+      for (let i = 0; i < ps.length; i++) if (!done[i]) { const d = octile(ps[i].p.at, ps[m].p.at); if (d < dist[i]) { dist[i] = d; par[i] = m } }
+    }
+    conns += pairs.length
+    const ways = new Map<number, ReturnType<typeof shortest>>()
+    for (const [i, j, d] of pairs) {
+      if (d < 3) continue   // kürzere Verbindungen sagen über Umweg und Knicke nichts
+      let w = ways.get(i); if (!w) ways.set(i, w = shortest(g, g.pad[i], e => e.len + 1e-6))
+      const end = g.pad[j]; if (!Number.isFinite(w.dist[end])) continue
+      const nodes: number[] = [], es: Edge[] = []; for (let c = end; c >= 0; c = w.from[c][0]) { nodes.push(c); if (w.from[c][1] >= 0) es.push(g.edges[w.from[c][1]]) }
+      nodes.reverse(); es.reverse()
+      let vias = 0, bends = 0, back = 0, prev: Vec2 | null = null; const goal = ps[j].p.at
+      es.forEach((e, k) => {
+        const A = g.nodes[nodes[k]].p, B = g.nodes[nodes[k + 1]]; if (B.l === 'via') vias++
+        if (e.kind !== 'track' || e.len < 0.03) return
+        const u = { x: (B.p.x - A.x) / e.len, y: (B.p.y - A.y) / e.len }; if (prev && prev.x * u.x + prev.y * u.y < 0.996) bends++
+        prev = u; const gd = D(A, goal); if (gd > 0.5) back += Math.max(0, D(B.p, goal) - gd)
+      })
+      con.push({ net: n, a: ps[i], b: ps[j], d, len: w.dist[end], vias, bends, back })
+    }
+  }
+  const cSpot = (c: typeof con[number], value: number, text: string): Spot => ({ at: mid(c.a.p.at, c.b.p.at), refs: [...new Set([c.a.f.ref, c.b.f.ref])].filter(Boolean), net: name(c.net), value: r2(value), text: `${name(c.net)} ${padName(c.a)} → ${padName(c.b)}: ${text}` })
+  const det = con.map(c => c.len / c.d), lenSum = con.reduce((s, c) => s + c.len, 0)
+  const detours = [...con].filter(c => c.len > c.d * 1.3).sort((x, y) => (y.len - y.d) - (x.len - x.d)).map(c => cSpot(c, c.len / c.d, `${de(c.len, 0)} mm statt ${de(c.d, 0)} mm`))
+
+  // ---------- Bahnen ohne Flächennetze ----------
+  const sig = [...segs].filter(([n]) => !plane.has(n) && !ground.has(n)).flatMap(([, s]) => s), L = sig.reduce((s, x) => s + x.len, 0)
+  let longDiag = 0; const diagSpots: Spot[] = []
+  for (const s of sig) { const a = Math.abs(Math.atan2(s.b.y - s.a.y, s.b.x - s.a.x)) * 180 / Math.PI % 90; if (Math.min(a, 90 - a) > 20 && s.len > 10) { longDiag += s.len; diagSpots.push({ at: mid(s.a, s.b), refs: [], net: name(s.net), layer: s.layer, value: r2(s.len, 1), text: `${name(s.net)}: ${de(s.len, 0)} mm schräg` }) } }
+  // unter Bausteinen, gleiche Seite
+  const fields = board.footprints.map(innerField).filter(x => !!x), top = board.copperLayers[0], bottom = board.copperLayers[board.copperLayers.length - 1]
+  let under = 0; const underAt = new Map<string, { l: number; at: Vec2; ref: string; net: string; layer: string }>()
+  for (const { f, x0, y0, x1, y1 } of fields) for (const s of sig) {
+    if (s.layer !== (f.side === 'top' ? top : bottom) || Math.max(s.a.x, s.b.x) < x0 || Math.min(s.a.x, s.b.x) > x1 || Math.max(s.a.y, s.b.y) < y0 || Math.min(s.a.y, s.b.y) > y1) continue
+    const n = Math.max(1, Math.ceil(s.len / 0.25)); for (let k = 0; k < n; k++) {
+      const p = lerp(s.a, s.b, (k + 0.5) / n); if (!(p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1)) continue
+      under += s.len / n; const key = `${f.ref}|${s.net}`, u = underAt.get(key); if (u) { u.l += s.len / n; if (k === n >> 1) u.at = p } else underAt.set(key, { l: s.len / n, at: p, ref: f.ref, net: name(s.net), layer: s.layer })
+    }
+  }
+  // Pad-Austritt
+  let exits = 0, exDiag = 0, sided = 0, exSide = 0; const diagExit: Spot[] = [], sideExit: Spot[] = []
+  for (const [n, ps] of pads) { const S = segs.get(n); if (S) for (const x of ps) {
+    if (x.p.type === 'thru' || x.p.shape === 'circle') continue
+    const hx = x.p.size.x / 2, hy = x.p.size.y / 2, far = Math.hypot(hx, hy)
+    for (const s of S) {
+      if (!x.layers.has(s.layer) || Math.min(s.a.x, s.b.x) > x.p.at.x + far || Math.max(s.a.x, s.b.x) < x.p.at.x - far || Math.min(s.a.y, s.b.y) > x.p.at.y + far || Math.max(s.a.y, s.b.y) < x.p.at.y - far) continue
+      const ia = pointInPoly(s.a.x, s.a.y, x.poly), ib = pointInPoly(s.b.x, s.b.y, x.poly); if (ia === ib) continue
+      const I = ia ? s.a : s.b, O = ia ? s.b : s.a; let lo = 0, hi = 1
+      for (let k = 0; k < 16; k++) { const m = (lo + hi) / 2, p = lerp(I, O, m); if (pointInPoly(p.x, p.y, x.poly)) lo = m; else hi = m }
+      const Q = lerp(I, O, lo), P = rotate({ x: Q.x - x.p.at.x, y: Q.y - x.p.at.y }, -x.p.rot), u = rotate({ x: (O.x - I.x) / s.len, y: (O.y - I.y) / s.len }, -x.p.rot)
+      const onX = Math.abs(Math.abs(P.x) - hx) < Math.abs(Math.abs(P.y) - hy), long = Math.max(hx, hy) / Math.min(hx, hy) > 1.5
+      const spot = (text: string): Spot => ({ at: Q, refs: [x.f.ref].filter(Boolean), net: name(n), layer: s.layer, value: 1, text: `${padName(x)} (${name(n)}): ${text}` })
+      exits++; if ((onX ? Math.abs(u.x) : Math.abs(u.y)) < 0.98) { exDiag++; diagExit.push(spot('Bahn verlässt das Pad schräg')) }
+      if (long) sided++
+      if (long && (onX ? hx < hy : hy < hx)) { exSide++; sideExit.push(spot('Bahn verlässt das Pad an der langen Seite')) }
+    }
+  } }
+  // Bündelung: Nachbar läuft parallel, höchstens 3 Bahnbreiten entfernt
+  const index = new SegIndex(sig, 1.5); let bundle = 0
+  for (const s of sig) { if (s.len < 0.5) continue; const n = Math.max(1, Math.round(s.len / 0.5)), u = dirOf(s); for (let k = 0; k < n; k++) { const p = lerp(s.a, s.b, (k + 0.5) / n); if (index.at(s.layer, p).some(o => { if (o.net === s.net || o.len <= 0.5) return false; const v = dirOf(o); return Math.abs(u.x * v.y - u.y * v.x) < 0.02 && distToSegment(p, o.a, o.b) - o.w / 2 - s.w / 2 < 3 * s.w })) bundle += s.len / n } }
+  // zwischen den Pads zweipoliger SMD-Teile (bis 5 mm Pad-Abstand)
+  const between: Spot[] = []
+  for (const f of board.footprints) {
+    const p = f.pads.filter(p => p.type === 'smd'); if (p.length !== 2 || f.pads.length !== 2 || D(p[0].at, p[1].at) > 5) continue
+    const l = f.side === 'top' ? top : bottom, seen = new Set<number>()
+    for (const s of index.at(l, mid(p[0].at, p[1].at))) if (s.net !== p[0].net && s.net !== p[1].net && !seen.has(s.net) && crosses(s.a, s.b, p[0].at, p[1].at)) { seen.add(s.net); between.push({ at: mid(p[0].at, p[1].at), refs: [f.ref], net: name(s.net), layer: l, value: 1, text: `${name(s.net)} läuft zwischen den Pads von ${f.ref} hindurch` }) }
+  }
+  // spitze Winkel außerhalb von Pads und Vias
+  const acute: Spot[] = []
+  for (const [n, S] of segs) {
+    const at = new Map<string, { p: Vec2; l: string; d: Vec2[] }>()
+    for (const s of S) if (s.len > 0.05) { const u = dirOf(s); for (const [p, d] of [[s.a, u], [s.b, { x: -u.x, y: -u.y }]] as const) { const k = `${s.layer}|${p.x.toFixed(2)}|${p.y.toFixed(2)}`, e = at.get(k); if (e) e.d.push(d); else at.set(k, { p, l: s.layer, d: [d] }) } }
+    for (const { p, l, d } of at.values()) {
+      if (d.length < 2) continue
+      let hit = false; for (let i = 0; i < d.length; i++) for (let j = i + 1; j < d.length; j++) { const c = d[i].x * d[j].x + d[i].y * d[j].y; if (c > 0.05 && c < 0.999) hit = true }
+      if (hit && !(pads.get(n) ?? []).some(x => pointInPoly(p.x, p.y, x.poly)) && !(viasOf.get(n) ?? []).some(v => D(v.at, p) < v.d / 2)) acute.push({ at: p, refs: [], net: name(n), layer: l, value: 1, text: `${name(n)}: spitzer Winkel` })
+    }
+  }
+
+  // ---------- lose Enden ----------
+  const loose = looseEnds(board, segs, pads, viasOf)
+
+  // ---------- Paare ----------
+  const pairList: PairInfo[] = []
+  for (const { pair, p, n, listed } of pairsOf(board, rules)) {
+    const P = segs.get(p) ?? [], N = segs.get(n) ?? [], lp = P.reduce((s, x) => s + x.len, 0), ln = N.reduce((s, x) => s + x.len, 0); if (lp <= 3 || ln <= 3) continue
+    const lim = Math.max(0.35, pair.gap * 1.5), ni = new SegIndex(N, 1); let c = 0, worst = 0, at = P[0].a
+    for (const s of P) { const k = Math.max(1, Math.round(s.len / 0.2)); let off = 0; for (let i = 0; i < k; i++) { const m = lerp(s.a, s.b, (i + 0.5) / k); if (ni.at(s.layer, m).some(o => distToSegment(m, o.a, o.b) - o.w / 2 - s.w / 2 < lim)) c += s.len / k; else off += s.len / k } if (off > worst) { worst = off; at = mid(s.a, s.b) } }
+    const via = (x: number) => (viasOf.get(x) ?? []).length
+    pairList.push({ name: pair.name, p: pair.p, n: pair.n, listed, lenP: r2(lp, 1), lenN: r2(ln, 1), coupled: r2(c / Math.max(lp, ln)), viasP: via(p), viasN: via(n), skew: r2(Math.abs(lp - ln), 2), at })
+  }
+  const pSpot = (x: PairInfo, value: number, text: string): Spot => ({ at: x.at, refs: [], net: x.p, value, text: `${x.p}/${x.n}: ${text}` })
+
+  // ---------- Masse ----------
+  const gndZones = new Set(board.zones.filter(z => ground.has(z.net) && z.filled && !z.tear).map(z => z.layer)), gndV = board.vias.filter(v => ground.has(v.net)).length
+  const railLen = railList.reduce((s, r) => s + r.length, 0), rs = [...railList].sort((a, b) => b.ohm - a.ohm)
+  const N = con.length, out: RouteMetrics = {
+    detour: metric('Umweg je Verbindung (Mitte)', '×', median(det), { max: 1.25 }, N, detours),
+    detour90: metric('Umweg je Verbindung (oberes Zehntel)', '×', quantile(det, 0.9), { max: 2 }, N, detours),
+    vias: metric('Vias je Verbindung', '', sigVias / (conns || 1), { max: 0.5 }, conns, byValue(con.filter(c => c.vias > 2).map(c => cSpot(c, c.vias, `${c.vias} Vias`)))),
+    bends: metric('Knicke je Verbindung', '', con.reduce((s, c) => s + c.bends, 0) / (N || 1), { max: 5 }, N, byValue(con.filter(c => c.bends > 7).map(c => cSpot(c, c.bends, `${c.bends} Knicke auf ${de(c.len, 0)} mm`)))),
+    back: metric('Weg vom Ziel weg', '%', pct(con.reduce((s, c) => s + c.back, 0), lenSum), { max: 4 }, N, byValue(con.filter(c => c.back > 3).map(c => cSpot(c, c.back, `${de(c.back, 0)} mm vom Ziel weg`)))),
+    longDiag: metric('Schräge Stücke über 10 mm', '%', pct(longDiag, L), { max: 5 }, sig.length, byValue(diagSpots)),
+    padDiag: metric('Pad schräg verlassen', '%', pct(exDiag, exits), { max: 20 }, exits, diagExit),
+    padSide: metric('Pad an der langen Seite verlassen', '%', pct(exSide, exits), { max: 15 }, exits, sideExit),
+    between: metric('Bahnen zwischen Pads kleiner Teile je 100 Verbindungen', '', 100 * between.length / (conns || 1), { max: 1 }, conns, between),
+    under: metric('Bahn unter Bausteinen und Modulen', '%', pct(under, L), { max: 3 }, fields.length && sig.length, byValue([...underAt.values()].map(u => ({ at: u.at, refs: [u.ref], net: u.net, layer: u.layer, value: r2(u.l, 1), text: `${u.net} läuft ${de(u.l, 0)} mm unter ${u.ref}` })))),
+    bundle: metric('Gebündelte Bahnlänge', '%', pct(bundle, L), { min: 25 }, sig.length),
+    pairCoupling: metric('Paare: Anteil nebeneinander', '', median(pairList.map(p => p.coupled)), { min: 0.6 }, pairList.length, [...pairList].sort((a, b) => a.coupled - b.coupled).filter(p => p.coupled < 0.6).map(p => pSpot(p, p.coupled, `nur ${Math.round(100 * p.coupled)} % der Länge nebeneinander`))),
+    pairVias: metric('Paare: Unterschied der Via-Zahl', '', Math.max(0, ...pairList.map(p => Math.abs(p.viasP - p.viasN))), { max: 0 }, pairList.length, byValue(pairList.filter(p => p.viasP !== p.viasN).map(p => pSpot(p, Math.abs(p.viasP - p.viasN), `${p.viasP} gegen ${p.viasN} Vias`)))),
+    pairSkew: metric('Paare: Längenunterschied', 'mm', Math.max(0, ...pairList.map(p => p.skew)), { max: 1.25 }, pairList.length, byValue(pairList.filter(p => p.skew > 1.25).map(p => pSpot(p, p.skew, `${de(p.skew)} mm Längenunterschied`)))),
+    railOhm: metric('Versorgung: schlechtester Weg', 'mΩ', rs[0]?.ohm ?? 0, { max: 70 }, rs.length, rs.filter(r => r.ohm > 30).map(r => ({ at: r.at, refs: [...new Set([r.from.split('.')[0], r.to.split('.')[0]])], net: r.net, value: r.ohm, text: `${r.net} ${r.from} → ${r.to}: ${de(r.ohm, 0)} mΩ, schmalste Stelle ${de(r.narrow, 2)} mm` }))),
+    railThin: metric(`Versorgungsbahn unter ${de(RAIL_THIN)} mm Breite`, '%', pct(railList.reduce((s, r) => s + r.thin, 0), railLen), { max: 30 }, rs.length, byValue(railList.filter(r => r.thin > 3).map(r => ({ at: r.at, refs: [], net: r.net, value: r.thin, text: `${r.net}: ${de(r.thin, 0)} von ${de(r.length, 0)} mm unter ${de(RAIL_THIN)} mm breit` })))),
+    gndVias: metric('Masse-Vias je cm²', '', gndV / (area / 100), { min: 1.5 }, gndZones.size >= 2 ? 1 : 0),
+    loops: metric('Schleifen in Bahnen', '', loopSpots.length, { max: 0 }, sig.length, byValue(loopSpots)),
+    looseEnds: metric('Lose Enden', '', loose.length, { max: 0 }, board.tracks.length, loose),
+    acute: metric('Spitze Winkel', '', acute.length, { max: 0 }, sig.length, acute),
+    pairs: pairList, rails: rs, connections: conns, measured: N, trackLength: r2(L, 1)
+  }
+  cache.set(board, out)
+  return out
+}
+
+/** Bahnenden ohne Anschluss (kein Pad, Via, eigenes Stück oder eigene Fläche) und Signal-Vias, die nur eine Lage berühren */
+export function looseEnds(board: Board, segs = segsByNet(board), pads = netInfo(board).pads, viasOf?: Map<number, Board['vias']>): Spot[] {
+  const out: Spot[] = [], { ground, plane } = netInfo(board), vias = (n: number) => viasOf ? viasOf.get(n) ?? [] : board.vias.filter(v => v.net === n)
+  for (const [n, S] of segs) {
+    const net = clean(board.nets[n]), ps = pads.get(n) ?? [], vs = vias(n), zs = board.zones.filter(z => z.net === n && z.filled), ix = new SegIndex(S, 0.1)
+    const isLoose = (s: Seg, p: Vec2) => !ps.some(x => x.layers.has(s.layer) && (pointInPoly(p.x, p.y, x.poly) || x.poly.some((q, i) => distToSegment(p, q, x.poly[(i + 1) % x.poly.length]) <= s.w / 2)))
+      && !vs.some(v => D(v.at, p) <= v.d / 2 + s.w / 2) && !ix.at(s.layer, p).some(o => o !== s && distToSegment(p, o.a, o.b) <= (o.w + s.w) / 2 - 1e-3 && !(D(o.a, s.a) + D(o.b, s.b) < 1e-3 || D(o.a, s.b) + D(o.b, s.a) < 1e-3)) && !zs.some(z => z.layer === s.layer && inZone(z, p))
+    for (const s of S) for (const p of [s.a, s.b]) if (isLoose(s, p)) out.push({ at: p, refs: [], net, layer: s.layer, value: r2(s.len, 1), text: `${net}: Bahn endet ohne Anschluss` })
+    if (ground.has(n) || plane.has(n)) continue
+    for (const v of vs) {
+      if (v.stitch) continue
+      const on = new Set<string>(S.filter(s => distToSegment(v.at, s.a, s.b) <= (v.d + s.w) / 2 - 1e-3).map(s => s.layer)); zs.forEach(z => { if (inZone(z, v.at)) on.add(z.layer) })
+      ps.forEach(x => { if (pointInPoly(v.at.x, v.at.y, x.poly)) x.layers.forEach(l => on.add(l)) })
+      if (on.size < 2) out.push({ at: v.at, refs: [], net, value: 0.1, text: `${net}: Via verbindet nichts (nur ${on.size === 1 ? 'eine Lage' : 'sich selbst'} angeschlossen)` })
+    }
+  }
+  return byValue(out)
+}
