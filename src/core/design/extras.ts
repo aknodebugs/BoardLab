@@ -380,9 +380,30 @@ export function smaBlock(net = 'SIG_IN'): CircuitBlock {
  * Eingang für 24-V- bzw. 12-V-Signale über Optokoppler LTV-817S (Schalter, Sensoren, SPS-Ausgänge). Vorwiderstand 4,7 kΩ
  * (12 V: 2 kΩ, je 1206), 1 kΩ parallel zur LED als Schwelle (aus unter etwa 5,7 V bzw. 3 V), 1N4148W gegen Verpolung,
  * Ausgang mit 10 kΩ nach 3,3 V: aktiv = Low.
+ * LTV-817S: Lite-On DS70-2012-0050 Rev. B (12/2013), gelesen 25.12.2026 – 1 Anode, 2 Kathode, 3 Emitter, 4 Kollektor; höchstens 50 mA, 6 V rückwärts, 35 V.
+ * 5 V (nur trockene Kontakte): 680 Ω und 4,7 kΩ, damit auch 3,3 V rund 3 mA durch die LED treiben.
  */
-export function inputBlock(volts: 12 | 24): CircuitBlock {
-  const r1 = volts === 24 ? { v: '4k7', lcsc: 'C17936' } : { v: '2k', lcsc: 'C17944' }
+export function inputBlock(volts: 5 | 12 | 24, dry = false): CircuitBlock {
+  const b = inputBase(volts)
+  // Trockener Kontakt: Speisung und Bezug kommen von der Platine – die Trennung entfällt damit, und der Baustein sagt es
+  return dry ? {
+    ...b, title: `Eingang für trockenen Kontakt (Optokoppler LTV-817S, ${volts} V)`, descr: `Schalter, Endschalter oder Reedkontakt zwischen Speisung und Eingang; der Optokoppler schützt den Controller vor Störungen der Leitung, trennt aber nicht – aktiv = Low.`,
+    nets: b.nets.flatMap(n => n.name === 'GND' ? [{ ...n, pins: [...n.pins, ...b.nets.find(q => q.name === 'DI_COM')!.pins] }] : n.name === 'DI_COM' ? [] : [n]),
+    notes: [...b.notes.filter(n => !/^Getrennt bleibt/.test(n)), 'Ohne galvanische Trennung: Die Eingänge werden aus der Platine gespeist und beziehen sich auf ihre Masse.']
+  } : b
+}
+/** Speisung für trockene Kontakte: eine rückstellende Sicherung begrenzt den Strom, wenn die Leitung nach außen Masse berührt. */
+export function inputFeedBlock(vMax: number): CircuitBlock {
+  const p = pickPtc(vMax, 0.1) ?? pickPtc(30, 0.1)!
+  return {
+    id: 'di_feed', title: `Speisung der Eingänge (PTC ${de(p.hold, 2)} A)`, descr: 'Versorgung für Schalter und Sensoren an den Eingängen, mit rückstellender Sicherung.',
+    parts: [{ key: 'F', symbol: 'Device:Polyfuse', value: `PTC ${de(p.hold, 2)}A/${p.volts}V`, footprint: 'Fuse:Fuse_1812_4532Metric', lcsc: p.lcsc, at: [0, 0], rot: 90, board: [0, 0, 90] }],
+    nets: [{ name: 'V_FEED', kind: 'power', pins: ['F.1'] }, { name: 'DI_V', kind: 'port', pins: ['F.2'], descr: 'Speisung der Kontakte' }],
+    notes: [`Bei einem Kurzschluss der Leitung nach Masse löst die PTC aus und erholt sich nach dem Beheben. Haltestrom ${de(p.hold, 2)} A.`]
+  }
+}
+function inputBase(volts: 5 | 12 | 24): CircuitBlock {
+  const r1 = volts === 24 ? { v: '4k7', lcsc: 'C17936' } : volts === 12 ? { v: '2k', lcsc: 'C17944' } : { v: '680', lcsc: 'C17975' }
   return {
     id: 'input', title: `Eingang ${volts} V (Optokoppler LTV-817S)`,
     descr: `Galvanisch getrennter Eingang für ${volts}-V-Signale: Vorwiderstand ${r1.v}Ω (1206), Schwelle über 1 kΩ, Verpolschutz 1N4148W, Ausgang mit Pull-up – aktiv = Low.`,
@@ -390,7 +411,7 @@ export function inputBlock(volts: 12 | 24): CircuitBlock {
       { key: 'R1', symbol: 'Device:R', value: r1.v, footprint: R12, lcsc: r1.lcsc, at: [0, 0], rot: 90, board: [-4.8, 0, 90] },
       // Lage auf der Platine: alles links neben bzw. rechts neben den Pad-Reihen des Optokopplers (x = 8 ± 4,77 mm) –
       // früher lagen R2, D und R3 auf dessen Pads (Kurzschluss +3V3 ↔ GND über R3)
-      { key: 'R2', symbol: 'Device:R', value: '1k', footprint: R, lcsc: 'C21190', at: [5, 4], board: [-0.8, 2.2, 0] },
+      { key: 'R2', symbol: 'Device:R', value: volts === 5 ? '4k7' : '1k', footprint: R, lcsc: volts === 5 ? 'C23162' : 'C21190', at: [5, 4], board: [-0.8, 2.2, 0] },
       { key: 'D', symbol: 'Diode:1N4148W', value: '1N4148W', footprint: 'Diode_SMD:D_SOD-123', lcsc: 'C81598', at: [8, 4], rot: 90, board: [-0.8, -2.2, 0] },
       { key: 'U', symbol: 'Isolator:LTV-817S', value: 'LTV-817S', footprint: 'Package_DIP:SMDIP-4_W9.53mm', lcsc: 'C109227', at: [14, 0], board: [8, 0, 0] },
       { key: 'R3', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [20, -4], board: [15.8, 0, 90] }
@@ -408,6 +429,9 @@ export function inputBlock(volts: 12 | 24): CircuitBlock {
       'Bei 30 V fließen rund 6 mA; der 4,7-kΩ-Widerstand setzt dann 0,18 W um – deshalb 1206 (0,25 W).',
       'Optokoppler schalten in einigen 10 µs: für Schalter und Sensoren, nicht für schnelle Impulse (bis etwa 1 kHz).',
       'Getrennt bleibt die Eingangsseite nur, wenn DI_COM nicht mit GND verbunden ist; Abstand zwischen beiden Seiten auf der Platine halten.'
+    ] : volts === 5 ? [
+      'Bei 3,3 V fließen durch den geschlossenen Kontakt rund 3 mA, bei 5 V rund 5,5 mA.',
+      'Optokoppler schalten in einigen 10 µs: für Schalter und Sensoren, nicht für schnelle Impulse (bis etwa 1 kHz).'
     ] : [
       'Schaltschwellen: unter etwa 3 V sicher aus, ab etwa 8 V sicher ein; bei 15 V fließen rund 7 mA.',
       'Optokoppler schalten in einigen 10 µs: für Schalter und Sensoren, nicht für schnelle Impulse (bis etwa 1 kHz).',

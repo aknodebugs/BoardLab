@@ -705,7 +705,7 @@ function rule(id: string, req: Requirements, tp: Set<string>): { show: boolean; 
     case 'pwrled': return x.has('pwrled') ? no : tp.has('industry') ? { show: true, rec: true, why: 'In Anlagen gehört eine Betriebsanzeige dazu – der Elektriker sieht sofort, ob Spannung anliegt.' } : { show: true, rec: false, why: 'Billigste Hilfe bei der Inbetriebnahme.' }
     case 'led': return { show: true, rec: !x.has('pwrled') && !tp.has('battery'), why: 'Es ist noch keine Anzeige vorgesehen.' }
     case 'button': return x.has('button') ? no : { show: true, rec: tp.has('ui'), why: tp.has('ui') ? 'Du hast Bedienung vor Ort erwähnt.' : 'Für Bedienung vor Ort.' }
-    case 'busprotect': return { show: true, rec: true, why: `${f.has('can') ? 'CAN' : 'RS-485'} führt aus dem Gerät heraus.` }
+    case 'busprotect': return no   // gehört bei CAN und RS-485 immer dazu (plan.ts)
     case 'signal': return !tp.has('freq') ? no : genOnly ? { show: true, rec: false, why: 'Falls die Platine auch Frequenzen messen soll.' }
       : { show: true, rec: true, why: 'Für Frequenz- oder Impulsmessung braucht der Zähler ein sauberes Rechteck.' }
     case 'preamp': return !tp.has('freq') || genOnly ? no

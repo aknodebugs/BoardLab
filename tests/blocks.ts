@@ -12,7 +12,7 @@ import { assemblyKind } from '../src/core/export/order'
 import { JLC_PART_PRICES } from '../src/core/design/prices.gen'
 import { buckHvBlock, revpolBlock, revpolDesign } from '../src/core/design/entry'
 import { highSideDesign, highsideBlock, LOAD_CAPS, loadCapBlock, lowsideBlock } from '../src/core/design/loads'
-import { busProtectBlock, buttonBlock, inputBlock, preampBlock, protectBlock, pwrledBlock, signalBlock, smaBlock, tvsBlock, vsenseBlock } from '../src/core/design/extras'
+import { busProtectBlock, buttonBlock, inputBlock, inputFeedBlock, preampBlock, protectBlock, pwrledBlock, signalBlock, smaBlock, tvsBlock, vsenseBlock } from '../src/core/design/extras'
 import { planDesign } from '../src/core/design/plan'
 import { parseRequirements } from '../src/core/design/requirements'
 import { availableControllers } from '../src/core/design/controllers'
@@ -52,7 +52,7 @@ const LOAD_BLOCKS: CircuitBlock[] = [
 
 // Bausteine aus extras.ts und der Pufferkondensator: dieselbe Prüfung (Schaltplan, Footprints, Anordnung ohne Überlappung) –
 // der Optokoppler-Eingang lag früher mit R2, D und R3 auf den Pads des Optokopplers (Kurzschluss +3V3 ↔ GND)
-const EXTRA_BLOCKS: CircuitBlock[] = [inputBlock(24), inputBlock(12), protectBlock(24, 1), vsenseBlock(5), pwrledBlock(), buttonBlock(), signalBlock(), preampBlock(), smaBlock(), busProtectBlock(), loadCapBlock(LOAD_CAPS[0])]
+const EXTRA_BLOCKS: CircuitBlock[] = [inputBlock(24), inputBlock(12), inputBlock(5, true), inputBlock(24, true), inputFeedBlock(24), protectBlock(24, 1), vsenseBlock(5), pwrledBlock(), buttonBlock(), signalBlock(), preampBlock(), smaBlock(), busProtectBlock(), loadCapBlock(LOAD_CAPS[0])]
 
 for (const block of [...BLOCKS, ...LOAD_BLOCKS, ...EXTRA_BLOCKS, ...MODULE_BLOCKS()]) {
   console.log(`${block.title}`)

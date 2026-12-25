@@ -26,7 +26,7 @@ export interface SupplyTree {
 }
 
 const de = (v: number, d = 1) => (Math.round(v * 10 ** d) / 10 ** d).toString().replace('.', ',')
-const RAIL = /^(VIN_EXT|VIN_RAW|VIN_S|VIN|VBUS|V_BAT_RAW|VBAT|VSYS_BAT|VMOT_RAW|VMOT|VSYS|\+5V|\+3V3)$/
+const RAIL = /^(VIN_EXT|VIN_RAW|VIN_S|VIN|VBUS|V_BAT_IN|V_BAT_RAW|VBAT|VSYS_BAT|VMOT_RAW|VMOT|VSYS|\+5V|\+3V3)$/
 /** Bausteine, die aus einem Netz ein anderes machen: Netznamen des Bausteins (vor dem Umbenennen), Text, feste Ausgangsspannung oder Abfall. */
 // {Q}, {U} im Text: Wert des Bauteils mit diesem Schlüssel
 const CONV: Record<string, { in: string; out: string; text: string; v?: [number, number]; drop?: number }> = {
@@ -39,13 +39,14 @@ const CONV: Record<string, { in: string; out: string; text: string; v?: [number,
   ldo3v3: { in: '+5V', out: '+3V3', text: 'Längsregler AMS1117-3.3', v: [3.3, 3.3] },
   ldo3v3_lp: { in: 'VIN', out: '+3V3', text: 'LDO AP2112K-3.3', v: [3.3, 3.3] },
   buckboost3v3: { in: 'VIN', out: '+3V3', text: 'Auf-/Abwärtsregler TPS63001', v: [3.3, 3.3] },
+  bat_fuse: { in: 'V_BAT_IN', out: 'V_BAT_RAW', text: 'hinter der Sicherung {F}' },
   bat_guard: { in: 'V_BAT_RAW', out: 'VBAT', text: 'hinter Verpolschutz und Zellenschutz' },
   bat_rev: { in: 'V_BAT_RAW', out: 'VBAT', text: 'hinter dem Verpolschutz der Zelle ({Q})' },
   lipo: { in: 'VBAT', out: 'VSYS_BAT', text: 'Lastpfad des Ladereglers BQ24074: 4,4 V bei gestecktem USB, sonst Zellspannung', v: [3.0, 4.5] },
   vsys_feed: { in: 'VFEED', out: 'VSYS', text: 'über die Schottky-Diode SS14', drop: 0.4 }
 }
 /** Steckverbinder, die nur anschließen und keine Verbraucher sind. */
-const PLUG = /^(pwr_in|usbc|j_bat|j_vmot|j_out)$/
+const PLUG = /^(pwr_in|usbc|j_bat|j_vmot|j_out|j_sense)$/
 
 /**
  * Baut den Versorgungsbaum aus den geplanten Bausteinen. currents = Strom je Netz (A) aus der Strombilanz des Plans.
@@ -85,7 +86,7 @@ export function supplyTree(req: Requirements, blocks: PlannedBlock[], currents: 
   }
   // Wurzeln: Netze, die kein Baustein aus einem anderen erzeugt – in der Reihenfolge Klemme, USB, Akku, Motorversorgung
   const made = new Set(convs.map(x => x.c.out))
-  const order = ['VIN_EXT', 'VIN_RAW', 'VIN_S', 'VIN', 'VBUS', 'V_BAT_RAW', 'VBAT', 'VSYS_BAT', 'VMOT_RAW', 'VMOT', 'VSYS', '+5V', '+3V3']
+  const order = ['VIN_EXT', 'VIN_RAW', 'VIN_S', 'VIN', 'VBUS', 'V_BAT_IN', 'V_BAT_RAW', 'VBAT', 'VSYS_BAT', 'VMOT_RAW', 'VMOT', 'VSYS', '+5V', '+3V3']
   const rails: SupplyRail[] = []
   for (const net of order) if (all.includes(net) && !made.has(net) && !seen.has(net)) rails.push(build(net, rootRange(net), rootFrom(net)))
   // erzeugte Netze ohne Wurzel im Plan (Modul an der eigenen USB-Buchse): eigener Ast

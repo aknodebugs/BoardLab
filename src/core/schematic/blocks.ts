@@ -191,6 +191,7 @@ export const BLOCKS: CircuitBlock[] = [
       'Programmieren über USB: BOOT halten, RESET kurz drücken. IO18/IO19 sind damit belegt.'
     ]
   },
+  // ESP-12F: Ai-Thinker Produktblatt V1 (2018), gelesen 25.12.2026 – Pinfolge 1 RST … 8 VCC, 9 GND … 16 TXD wie im Symbol; 3,0–3,6 V, Quelle über 500 mA, ADC 0–1 V
   {
     id: 'esp8266', title: 'ESP8266 Grundbeschaltung (ESP-12F)', descr: 'Modul ESP-12F mit Stützkondensatoren, Pull-ups an EN, RST, GPIO0 und GPIO2, Pull-down an GPIO15, Boot- und Reset-Taster; programmiert wird über UART0.',
     parts: [
@@ -472,6 +473,7 @@ export const BLOCKS: CircuitBlock[] = [
       'Rs an Masse = volle Flankensteilheit (bis 1 Mbit/s). Über 10–100 kΩ nach Masse werden die Flanken langsamer und die Abstrahlung geringer.'
     ]
   },
+  // SP3485: Exar SP3485 Rev. 1.0.0 (06/2012), gelesen 25.12.2026 – Pins 1 RO, 2 RE, 3 DE, 4 DI, 5 GND, 6 A, 7 B, 8 VCC; 3,3 V ±5 %, höchstens 6 V, Bus ±15 V
   {
     id: 'rs485', title: 'RS-485 3,3 V (SP3485)', descr: 'Halbduplex-Transceiver für Modbus und lange Leitungen, Senderichtung über ein Signal.',
     parts: [

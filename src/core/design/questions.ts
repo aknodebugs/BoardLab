@@ -9,6 +9,7 @@ import type { Want } from './built'
 import { fpArea, planDesign, type DesignPlan } from './plan'
 import { applyAnswerEx, blockQuestion, checkRequirements, LIMITS, RELAY_STD_A, sharedLoadLimit, missingLabel, normalizeRequirements, openQuestions, type Extra, type Feature, type Question, type Requirements } from './requirements'
 import { mixedLoads } from './relay'
+import { SENSE_MAX_A } from './sense'
 
 export type Prio = 1 | 2
 export interface DesignQuestion extends Question {
@@ -124,7 +125,7 @@ export const DEVICES: Device[] = [
         ]
       },
       { field: 'relais.last', prio: 1, question: 'Was soll die Platine schalten?', why: 'Ohne Ausgang kann sie nichts steuern.', suggest: 0, match: [/^1|ein(?:en|e|s)?\b(?! nichts)/, /mehrere|4|vier/, /nichts|messen|melden/], when: (t, r) => !/garage|\btor\b|toröffner|torantrieb/.test(t) && !r.features.includes('load') && !r.features.includes('motor'), options: [{ text: '1 externes Relais oder Schütz (Spule bis 0,2 A)', effect: 'geprüftes Schaltgerät im Gehäuse, die Platine führt nur Kleinspannung', set: loads(1, 0.2) }, { text: '4 externe Relais oder Schütze', set: loads(4, 0.2) }, { text: 'nichts, nur messen und melden', info: true }] },
-      { field: 'relais.endlage', prio: 2, question: 'Soll die Platine wissen, ob das Tor offen oder zu ist?', why: 'Sonst weiß die App nie den Zustand.', suggest: 0, when: (t, r) => /garage|\btor\b/.test(t) && !r.extras?.includes('inputs'), options: [{ text: 'Ja, 2 Eingänge für Endlagen (auf, zu)', set: r => ({ ...withX('inputs')(r), counts: { ...r.counts, input: 2 } }) }, { text: 'Nein, ohne Rückmeldung', info: true }] },
+      { field: 'relais.endlage', prio: 2, question: 'Soll die Platine wissen, ob das Tor offen oder zu ist?', why: 'Sonst weiß die App nie den Zustand.', suggest: 0, when: (t, r) => /garage|\btor\b/.test(t) && !r.extras?.includes('inputs'), options: [{ text: 'Ja, 2 Eingänge für Endlagen (auf, zu)', effect: 'für trockene Kontakte, aus der Platine gespeist', set: r => ({ ...withX('inputs')(r), inputKind: r.inputKind ?? 'dry', counts: { ...r.counts, input: 2 } }) }, { text: 'Nein, ohne Rückmeldung', info: true }] },
       { field: 'relais.bedienung', prio: 2, question: 'Womit wird bedient?', why: 'Bestimmt Funk und Taster.', suggest: 0, when: (t, r) => /garage|\btor\b|rolll?ad|jalousie/.test(t) && !r.features.includes('wifi'), options: [{ text: 'Handy über WLAN und 1 Taster auf der Platine', set: r => ({ ...withF('wifi')(withX('button')(r)), counts: { ...r.counts, button: r.counts.button ?? 1 } }) }, { text: 'Nur Taster', set: withX('button') }] },
       { field: 'relais.ort', prio: 1, question: 'Sollen die Relais auf der Platine sitzen oder extern an Klemmen?', why: 'Auf der Platine liegt sonst die Spannung der Last, mit allen Abständen dafür.', suggest: t => /ausg[aä]ng[^.;,]{0,40}(?:für|fuer|for)\s+[^.;,]{0,20}relais|ansteuer|extern|spule|schütz|klemme|230|netz/.test(t) || mixedLoads(t) ? 0 : 1, match: [/extern|klemme|sockel|außen/, /auf (?:der|die) platine|\bdrauf\b|onboard|bestück/], when: (t, r) => /relais|relay/.test(t) && r.features.includes('load') && r.relayAmps === undefined, options: [{ text: 'extern an Klemmen (Platine schaltet nur die Spulen)', info: true, effect: 'keine Netzspannung auf der Platine, Relais tauschbar' }, { text: 'auf der Platine', effect: 'je Relais eine Klemme NO/COM/NC, Kontakte nur für Kleinspannung bis 30 V', set: relays(1, RELAY_STD_A) }] },
       { field: 'relais.kontakt', prio: 1, question: 'Was schalten die Relaiskontakte: welche Spannung und welcher Strom?', why: 'Bei 230 V geht es um Berührungsschutz und Abstände, nicht nur um Strom.', suggest: 0, match: [/klein|bis 30|24|12/, /230|netz/], when: (t, r) => /relais|relay/.test(t) && r.features.includes('load') && !r.missing?.some(m => m.startsWith('Netzspannung')), options: [{ text: 'nur Kleinspannung bis 30 V', info: true }, { text: '230 V über externe, geprüfte Relais', effect: 'Die 230 V bleiben ganz außerhalb der Platine; Anschluss durch eine Elektrofachkraft.', set: r => ({ ...r, relayAmps: undefined }) }] },
@@ -138,7 +139,7 @@ export const DEVICES: Device[] = [
       { field: 'motorCurrent', prio: 1, question: 'Wie viel Strom zieht ein Motor höchstens (beim Anlaufen oder Blockieren)?', why: 'Der Treiber muss den Blockierstrom aushalten, nicht nur den Leerlauf.', suggest: 0, when: (_t, r) => r.features.includes('motor') && r.motorCurrent === undefined, options: [{ text: `bis ${de(LIMITS.drv8833A)} A`, set: r => ({ ...r, motorCurrent: LIMITS.drv8833A }) }, { text: 'bis 3 A', set: r => ({ ...r, motorCurrent: 3 }) }, { text: 'mehr als 3 A', set: r => ({ ...r, motorCurrent: 5 }) }] },
       { field: 'motor.servo', prio: 1, question: 'Wie werden die Servos versorgt?', why: 'Mehrere Servos ziehen beim Anlaufen zusammen einige Ampere (Richtwert 0,5–1 A je kleinem Servo); das trägt weder USB noch der Controller.', suggest: 0, match: [/extern|eigen|netzteil/, /platine|regler/], when: t => /servo/.test(t), options: [{ text: 'eigenes 5-V-Netzteil an einer Klemme', effect: 'Masse gemeinsam mit der Platine', open: 'Servo-Anschlüsse (Signal, 5 V, GND)', hand: `Je Servo eine 3-polige Stiftleiste. ${HAND_HEADER}` }, { text: 'aus der Platine', effect: `Regler im Baukasten: höchstens ${de(LIMITS.railA)} A für alle zusammen`, set: r => ({ ...r, rails: [...new Set([...r.rails, 5])] }), open: 'Servo-Anschlüsse (Signal, 5 V, GND)', hand: `Je Servo eine 3-polige Stiftleiste. ${HAND_HEADER}` }] },
       { field: 'motor.richtung', prio: 2, question: 'Dreht der Motor in eine oder beide Richtungen?', why: 'Beide Richtungen brauchen eine H-Brücke.', suggest: 0, when: (_t, r) => r.features.includes('motor'), options: [{ text: 'beide Richtungen, mit Bremsen', want: [{ key: 'hbridge' }] }, { text: 'nur eine Richtung', info: true }] },
-      { field: 'motor.endschalter', prio: 2, question: 'Endschalter oder Drehgeber?', why: 'Ohne Rückmeldung läuft der Motor gegen den Anschlag.', suggest: 0, when: (t, r) => r.features.includes('motor') && !r.extras?.includes('inputs') && !/drohne|drone|copter/.test(t), options: [{ text: 'keine', info: true }, { text: '2 Endschalter', set: r => ({ ...withX('inputs')(r), counts: { ...r.counts, input: 2 } }) }, { text: 'Drehgeber', set: withX('signal') }] }
+      { field: 'motor.endschalter', prio: 2, question: 'Endschalter oder Drehgeber?', why: 'Ohne Rückmeldung läuft der Motor gegen den Anschlag.', suggest: 0, when: (t, r) => r.features.includes('motor') && !r.extras?.includes('inputs') && !/drohne|drone|copter/.test(t), options: [{ text: 'keine', info: true }, { text: '2 Endschalter', set: r => ({ ...withX('inputs')(r), inputKind: r.inputKind ?? 'dry', counts: { ...r.counts, input: 2 } }) }, { text: 'Drehgeber', set: withX('signal') }] }
     ]
   },
   {
@@ -190,6 +191,8 @@ export const DEVICES: Device[] = [
 
 /** Rahmenbedingungen, die jede Platine hat – als Vorschlag, den der Nutzer mit den Annahmen freigibt */
 export const COMMON: Q[] = [
+  { field: 'eingang.art', prio: 1, question: 'Was kommt an die Eingänge?', why: 'Ein trockener Kontakt braucht eine Speisung aus der Platine, ein fremdes 12-/24-V-Signal soll davon getrennt bleiben.', suggest: t => /\bsps\b|näherung|initiator|lichtschrank|optokoppler/.test(t) ? 1 : 0, match: [/trocken|schalter|reed|taster|kontakt/, /sps|fremd|signal|sensor|getrennt/], when: (_t, r) => !!r.extras?.includes('inputs') && !r.inputKind, options: [{ text: 'trockene Kontakte (Endschalter, Taster, Reed)', effect: 'Klemme mit Speisung, je Eingang ein Pol und Masse: zwei Drähte je Kontakt, keine galvanische Trennung', set: r => ({ ...r, inputKind: 'dry' }) }, { text: 'fremde 12-/24-V-Signale (SPS, Näherungsschalter mit eigener Versorgung)', effect: 'galvanisch getrennt, eigener Bezug COM', set: r => ({ ...r, inputKind: 'signal' }) }] },
+  { field: 'senseCurrent', prio: 1, question: 'Welcher Strom fließt höchstens durch die Strommessung?', why: `Danach richten sich Klemmen, Verpolschutz und Kupfer; der Messwiderstand trägt dauerhaft ${SENSE_MAX_A} A.`, suggest: 1, when: (_t, r) => !!r.extras?.includes('isense') && r.power.source === 'dc' && r.senseCurrent === undefined && !r.features.includes('load') && !r.features.includes('motor'), options: [2, 5, SENSE_MAX_A].map(a => ({ text: `bis ${de(a)} A`, set: (r: Requirements) => ({ ...r, senseCurrent: a }) })) },
   { field: 'umgebung', prio: 2, question: 'Wo wird das Gerät betrieben?', why: 'Temperatur, Feuchte und Bauteilauswahl.', suggest: 0, match: [/innen|trocken|haus|wohn|büro/, /außen|draußen|feucht|garten|regen/, /schaltschrank|heiß|warm/], when: t => !/draußen|außenbereich|im freien/.test(t), options: [{ text: 'innen, trocken, 0 bis 40 °C', info: true }, { text: 'draußen oder feucht', open: 'Schutz gegen Feuchte', hand: 'Dichtes Gehäuse (IP65) und Schutzlack; Klemmen und Lüftung im Gehäuse lösen.' }, { text: 'Schaltschrank bis 55 °C', open: 'Nachweis bei 55 °C Umgebung', hand: 'stress_test und die Wärmerechnung im BoardLab-Fenster mit 55 °C Umgebung rechnen.', effect: 'weniger Reserve bei Reglern und Schaltern' }] },
   { field: 'usb.daten', prio: 2, question: 'Wie kommt die Firmware auf den Controller?', why: 'Dieser Controller hat kein USB; ohne Wandler liefert die Buchse nur Strom.', suggest: 0, match: [/usb|wandler|ja/, /stift|adapter|nein/], when: (t, r) => r.power.source !== 'dc' && controllerSpec(r.mcu)?.prog === 'uart' && !r.features.includes('usb-serial') && !/ohne\s+(?:usb-?seriell|ch340|wandler)/.test(t), options: [{ text: 'über die USB-Buchse, mit USB-Seriell-Wandler auf der Platine', set: withF('usb-serial') }, { text: 'über eine Stiftleiste mit externem Adapter', want: [{ key: 'progheader' }], effect: 'die USB-Buchse liefert nur Strom' }] },
   { field: 'befestigung', prio: 2, question: 'Wie wird die Platine befestigt?', why: 'Löcher brauchen Platz.', suggest: 0, match: [/m3|loch|löcher|schraub/, /hutschiene/, /kein|ohne|klemm/], when: (t, r) => !r.board.frame && !/hutschiene|bohrung|befestigungsl|\bm[2345]\b|rahmen/.test(t), options: [{ text: '4 Löcher M3 in den Ecken', effect: 'der Bau setzt sie mit Platz für den Schraubenkopf', set: r => ({ ...r, board: { ...r.board, holes: r.board.holes?.pitch ? r.board.holes : { n: 4, d: 'M3' } } }) }, { text: 'Hutschiene', open: 'Hutschienenhalter', hand: 'Platinenmaß an ein Hutschienengehäuse anpassen (set_board_size), Klemmen an die langen Kanten.' }, { text: 'keine Löcher', set: r => ({ ...r, board: { ...r.board, holes: { n: 0, d: 'M3' } } }) }] },
@@ -307,6 +310,10 @@ function exitFor(req: Requirements, text: string): Exit | undefined {
     field: 'exit.eingang', question: 'Diese Eingangsspannung passt nicht zu den Reglern im Baukasten. Womit wird versorgt?', why: text.slice(0, 220),
     options: [{ text: 'fertiges Netzteil 24 V', set: vin(24) }, { text: 'fertiges Netzteil 12 V', set: vin(12) }, { text: 'USB-C (5 V)', set: r => ({ ...r, power: { source: 'usb', vMin: 4.5, vMax: 5.5 } }) }, STOP]
   }
+  if (/^LED-Streifen: .* A bei 5 V/.test(text)) return {
+    field: 'exit.led', question: 'So viel Strom bei 5 V geht nicht über den Regler der Platine. Wie weiter?', why: text.slice(0, 220),
+    options: [{ text: 'Netzteil 5 V: der Strom geht direkt zum Streifen (bis 10 A)', set: vin(5) }, { text: 'höchstens 2 A, Helligkeit in der Firmware begrenzen', set: r => ({ ...r, pixelCurrent: 2 }) }, STOP]
+  }
   if (/^Strommessung: Der Messwiderstand/.test(text)) return {
     field: 'exit.strommessung', question: 'Strom messen geht im Baukasten nur an einer Versorgung über die Klemme. Was ist wichtiger?', why: text.slice(0, 220),
     options: [{ text: 'Versorgung wie gewünscht, ohne Strommessung', set: without('isense') }, { text: 'mit Strommessung, Versorgung 12 V über die Klemme', set: vin(12) }, { text: 'mit Strommessung, Versorgung 24 V über die Klemme', set: vin(24) }, STOP]
@@ -361,8 +368,9 @@ function dress(q: Question, req: Requirements, text: string): DesignQuestion {
     case 'power': {
       const p = /obere Grenze/.test(q.question) ? undefined : dev.find(d => d.power)?.power
       const m = { ...q, ...(p?.question ? { question: p.question } : {}), ...(p?.options ? { options: p.options } : {}) }
-      const why = p?.why ?? 'Bestimmt Regler, Stecker und Schutz.', u = req.motorVoltage ?? req.loadVoltage ?? 0
-      const suggest = /obere Grenze/.test(q.question) ? '' : u > 18 ? 'Netzteil 24 V' : u > 9 ? 'Netzteil 12 V' : p?.suggest ?? 'USB-C (5 V)'
+      const strip = !!req.extras?.includes('pixel') && m.options.includes('Netzteil 5 V')
+      const why = strip ? 'Adressierbare Streifen laufen mit 5 V: Vom 5-V-Netzteil geht der Strom direkt durch (bis 10 A), ein Regler auf der Platine schafft dafür nur 2 A.' : p?.why ?? 'Bestimmt Regler, Stecker und Schutz.', u = req.motorVoltage ?? req.loadVoltage ?? 0
+      const suggest = /obere Grenze/.test(q.question) ? '' : strip ? 'Netzteil 5 V' : u > 18 ? 'Netzteil 24 V' : u > 9 ? 'Netzteil 12 V' : p?.suggest ?? 'USB-C (5 V)'
       return { ...m, prio: 1, why, suggest: m.options.includes(suggest) ? suggest : '', effects: m.options.map(o => /USB/.test(o) ? 'höchstens 3 A, zugleich zum Programmieren' : /Akku/.test(o) && !/\dS/.test(o) ? 'mit Laderegler; Funk nur kurz einschalten' : /3S/.test(o) ? 'zu viel Spannung für die kleinen Motortreiber' : /24/.test(o) ? 'üblich im Schaltschrank' : '') }
     }
     case 'mcu': {
@@ -409,8 +417,8 @@ const railQuestion = (req: Requirements): DesignQuestion | undefined => (req.rai
 // ---------- Antworten ----------
 /** Felder, die nach einer Antwort feststehen: die Frage selbst und alles, was sie mitentscheidet (dann nicht noch einmal fragen) */
 export function knownAfter(a: Requirements, b: Requirements, field: string): string[] {
-  const at = (r: Requirements, k: 'loadCurrent' | 'switchSide' | 'motorVoltage' | 'motorCurrent' | 'railCurrent' | 'mcu' | 'power') => JSON.stringify(r[k] ?? null)
-  return [field, ...(['loadCurrent', 'switchSide', 'motorVoltage', 'motorCurrent', 'railCurrent', 'mcu', 'power'] as const).filter(k => field !== k && at(a, k) !== at(b, k) && b[k] !== undefined), ...(['led', 'load', 'motor'] as const).filter(k => a.counts[k] !== b.counts[k]).map(k => 'counts.' + k)]
+  const at = (r: Requirements, k: 'loadCurrent' | 'switchSide' | 'motorVoltage' | 'motorCurrent' | 'railCurrent' | 'senseCurrent' | 'mcu' | 'power') => JSON.stringify(r[k] ?? null)
+  return [field, ...(['loadCurrent', 'switchSide', 'motorVoltage', 'motorCurrent', 'railCurrent', 'senseCurrent', 'mcu', 'power'] as const).filter(k => field !== k && at(a, k) !== at(b, k) && b[k] !== undefined), ...(['led', 'load', 'motor'] as const).filter(k => a.counts[k] !== b.counts[k]).map(k => 'counts.' + k)]
 }
 export interface CatalogResult { req: Requirements; understood: boolean; note?: string; drop?: string }
 const plain = (s: string) => low(s).replace(/[„"“.!]/g, '').replace(/\s+/g, ' ').trim()
@@ -465,7 +473,7 @@ export function catalogAnswer(req: Requirements, field: string, answer: string):
   const q = findQ(field)
   if (!q) return undefined
   const o = leavesOpen(answer) && q.suggest !== undefined ? idea(q, req.summary) : pick(q, answer)
-  if ((field === 'motorCurrent' || field === 'railCurrent') && !(o && plain(o.text) === plain(answer))) {
+  if ((field === 'motorCurrent' || field === 'railCurrent' || field === 'senseCurrent') && !(o && plain(o.text) === plain(answer))) {
     const m = MOTOR_A.exec(low(answer).replace(',', '.')), a = m ? parseFloat(m[1]) * (m[2] ? 1e-3 : 1) : NaN
     if (a > 0 && a <= 100) return { req: SAME({ ...req, [field]: a }), understood: true }
     if (!o) return { req, understood: false, note: `In „${answer.slice(0, 60)}" steht kein Strom.` }
@@ -540,7 +548,7 @@ export interface Briefing {
   dropped: string[]
 }
 /** Reihenfolge der Pflichtfragen: Sperren und Gerät vor Einzelheiten */
-const RANK = ['mcuAlt', 'anzahl', 'exit', 'aendern', 'relais.aufgabe', 'drohne.motor', 'power', 'cells', 'acSupply', 'lader', 'railCurrent', 'motorCurrent', 'motorVoltage', 'relais', 'sensor.fuehler', 'loadCurrent', 'led', 'switchSide']
+const RANK = ['mcuAlt', 'anzahl', 'exit', 'aendern', 'relais.aufgabe', 'drohne.motor', 'power', 'cells', 'acSupply', 'lader', 'railCurrent', 'senseCurrent', 'motorCurrent', 'motorVoltage', 'relais', 'sensor.fuehler', 'loadCurrent', 'led', 'switchSide']
 const rank = (f: string) => { const i = RANK.findIndex(r => f === r || f.startsWith(r + '.')); return i < 0 ? RANK.length : i }
 
 /**

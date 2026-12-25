@@ -129,6 +129,8 @@ interface PlanBody {
 const BUILD_MS = 40_000
 /** Braucht die Stromschiene mit 35 µm Kupfer mehr als diese Breite (mm), baut build_design mit 70 µm (2 oz). */
 const THICK_FROM = 12
+/** Ab diesem Strom (A) durch die Strommessung 70 µm Kupfer: 6 A brauchen außen mit 35 µm und 10 K schon rund 3,6 mm (IPC-2221) */
+const THICK_SENSE_A = 6
 /** Kupferflächen, deren Umriss die alte Platinenkontur war (Masse über die ganze Platine), auf die neue Kontur setzen. */
 function followOutline(before: Board, after: Board): Board {
   const o0 = before.outline[0], o1 = after.outline[0]
@@ -1587,6 +1589,7 @@ export class Session {
     // Einspeiseklemme auf beiden Lagen zusammen nicht
     // Motortreiber im Feinraster: Seine Anschlüsse lassen keine breite Bahn zu, ab 3 A je Motor hilft nur dickeres Kupfer
     const thick = !!stage && ipc2221Width(stage.busAmps, 0.035) > THICK_FROM || plan.blocks.some(b => b.block.id === 'motor_big') && (plan.req.motorCurrent ?? 0) > 3
+      || (plan.netCurrents.VIN_S ?? 0) > THICK_SENSE_A
     if (thick) this.board = { ...this.need(), copperThickness: { ...this.need().copperThickness, 'F.Cu': 0.07, 'B.Cu': 0.07 } }
     // 2 oz verlangt mehr Restring an Durchsteckpads (JLCPCB 0,254 mm): zu knappe Pads (für 1 oz gezeichnet) bekommen
     // etwas mehr Kupfer um die Bohrung – vor dem Platzieren, damit Abstände und Verlegung schon mit der neuen Größe rechnen

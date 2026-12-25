@@ -38,6 +38,7 @@ export const EVIDENCE: Evidence[] = [
   [/1N400[1-7]/, 'vrrm ifMax vf tjMax', g('Vishay 1N4001 … 1N4007 (Dok. 88503, 29.04.2020)', MR)], [/1N4148/, 'vrrm ifMax rthJA tjMax', g('Vishay 1N4148 (Dok. 81857 Rev. 1.6)', `${AMR}: Mittelwert 150 mA, reiner Gleichstrom 300 mA`)],
   [/1N581[789]/, 'vrrm ifMax vf rthJA tjMax', g('Vishay 1N5817 … 1N5819 (Dok. 88525, 01.07.2020)', `${MR}, „Electrical" und „Thermal Characteristics"`)], [/1N582[012]/, 'vrrm ifMax vf rthJA tjMax', g('Vishay 1N5820 … 1N5822 (Dok. 88526, 05.04.2019)', `${MR}, „Electrical" und „Thermal Characteristics"`)],
   [/SS1[2-6]/, 'vrrm ifMax vf rthJA', g('Vishay SS12 … SS16 (Dok. 88746, 23.04.2020)', `${MR} und „Thermal Characteristics"`)], [/SS3[2-6]/, 'vrrm ifMax vf rthJA', g('Vishay SS32 … SS36 (Dok. 88751, 23.04.2020)', `${MR} und „Thermal Characteristics"`)],
+  [/SBR8U60P5/, 'vrrm ifMax vf rthJA tjMax', g('Diodes SBR8U60P5 (DS31731 Rev. 8-2, 04/2013)', `S. 2 ${MR} und „Thermal Characteristics" (kleinste Kupferfläche)`)],
   [/1N540[0-8]/, 'vrrm ifMax vf rthJA tjMax', g('Vishay 1N5400 … 1N5408 (Dok. 88516, 19.12.2025)', `${MR}, „Electrical" und „Thermal Characteristics"`)], [/UF400[1-7]/, 'vrrm ifMax vf rthJA tjMax', g('Vishay UF4001 … UF4007 (Dok. 88755, 06.04.2020)', `${MR}, „Electrical" und „Thermal Characteristics"`)],
   [/FR10[67]/, 'vrrm vf rthJA', g('Diodes FR106/FR107 (DS26001 Rev. 5)', `S. 1 ${MR}`)], [/BAT54/, 'vrrm ifMax', g('onsemi BAT54SL (05/2021, Rev. 18)', `S. 1 ${MR}`)],
   // ---------------- Linearregler ----------------

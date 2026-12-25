@@ -3,6 +3,8 @@
 // Parser gar nicht verbraucht hat. Zu jedem offenen Punkt gehört der Weg, ihn von Hand zu bauen.
 import { controllerInText, coverage, LIMITS, loadLimit, parseRequirements, type Coverage, type Requirements } from './requirements'
 import { VNH5019 } from './bridge'
+import { SENSE_MAX_A } from './sense'
+import { DRV8871 } from './modules'
 import { controllerById, findController } from './controllers'
 import type { DesignPlan } from './plan'
 import { builtFacts, relayPlanned } from './built'
@@ -90,9 +92,11 @@ function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
     if (near(r.loadCurrentWish, a) && !near(r.loadCurrent, a)) return open(`gebaut für höchstens ${String(r.loadCurrent ?? 0.5).replace('.', ',')} A`, 'Last über externes Schütz oder Leistungsmodul schalten.')
     if (near(r.loadCurrent, a) && r.features.includes('load')) return a <= loadLimit(r) ? yes('Strom je Lastausgang') : open('mehr, als der Lastschalter im Baukasten schafft', 'Last über externes Schütz oder Leistungsmodul schalten.')
     if (near(r.relayAmps, a)) return yes('Strom je Relaiskontakt')
-    if (near(r.motorCurrent, a)) return a <= (r.motorDrive === 'single' ? LIMITS.brushedA : has(c, 'motor_big') ? VNH5019.amps : LIMITS.drv8833A) && r.features.includes('motor') ? yes('Motorstrom') : open('über der Grenze des Motortreibers', 'Fertiges Motortreiber-Modul außen anschließen.')
+    if (near(r.motorCurrent, a)) return a <= (r.motorDrive === 'single' ? LIMITS.brushedA : has(c, 'motor_big') ? VNH5019.amps : has(c, 'motor_hv') ? DRV8871.peak : LIMITS.drv8833A) && r.features.includes('motor') ? yes('Motorstrom') : open('über der Grenze des Motortreibers', 'Fertiges Motortreiber-Modul außen anschließen.')
     if (near(r.railCurrent, a)) return a <= LIMITS.railA ? yes('Strom der Schiene') : open(`Regler schafft ${LIMITS.railA} A`, handFor(''))
     if (r.railCurrent && a > r.railCurrent && r.mcu === 'none') return open(`gebaut für höchstens ${String(r.railCurrent).replace('.', ',')} A`, 'Regler durch einen stärkeren ersetzen, Leiterbahnen und Klemme anpassen.')
+    if (near(r.pixelCurrent, a) && has(c, 'ledstrip')) return yes('Strom des LED-Streifens')
+    if (near(r.senseCurrent, a) && r.extras?.includes('isense')) return a <= SENSE_MAX_A ? yes('Strom durch die Messung') : open(`der Messwiderstand trägt ${SENSE_MAX_A} A`, 'Kleineren Messwiderstand mit mehr Leistung und stärkere Klemmen von Hand einsetzen.')
     if (/sicherung|fuse|ladestrom|netzteil|versorgung/.test(around)) return taken('Angabe zur Versorgung – mit net_currents vergleichen')
     return open('keinem Ausgang und keiner Schiene zugeordnet', HAND)
   }

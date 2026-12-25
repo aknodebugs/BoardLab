@@ -44,6 +44,7 @@ export const batFetFor = (amps: number): BatFet | undefined => BAT_FETS.find(f =
  * Zellenschutz DW01A (PUOLOP Rev. B, 2016-04-12): trennt unter 2,4–2,6 V, über 4,25–4,35 V und bei 130–170 mV über beiden MOSFETs. Beschaltung
  * nach „Typical Application Circuit": 100 Ω und 0,1 µF an VCC, 1 kΩ an VM. Zwei AO3400A (höchstens 48 mΩ bei 2,5 V) statt eines Doppel-MOSFETs.
  */
+/** Gate-Widerstand der Zelle 1 kΩ statt 10 kΩ: Wird eine verpolte Zelle bei gestecktem USB angeschlossen, steht am MOSFET schon die Ladespannung; er sperrt dann in rund 6 statt 60 µs (5,6 nF, AON7423) */
 export const GUARD_A = Math.floor(0.13 / (2 * 0.048 * RDS_HOT) * 10) / 10
 /** Verpolschutz und – bei guard – Schutz gegen Tiefentladung, Überladung und Kurzschluss. Ohne guard hängt der Minuspol direkt an Masse. */
 export function batteryGuardBlock(amps: number): CircuitBlock {
@@ -54,7 +55,7 @@ export function batteryGuardBlock(amps: number): CircuitBlock {
     descr: guard ? 'Trennt die Zelle bei Tiefentladung, Überladung und Kurzschluss; ein P-MOSFET sperrt bei verpoltem Akku.' : 'P-MOSFET in der Plusleitung der Zelle: sperrt bei verpoltem Akku.',
     parts: [
       { key: 'Q', symbol: f.symbol, value: f.type, footprint: f.footprint, lcsc: f.lcsc, at: [0, 0], board: [0, 0, 0] },
-      res('R', '10k', 'C25804', [-6, 4], big ? [-3.6, 0, 90] : [-3.2, 0, 90]),
+      res('R', '1k', 'C21190', [-6, 4], big ? [-3.6, 0, 90] : [-3.2, 0, 90]),
       ...(guard ? [
         { key: 'U', symbol: 'Battery_Management:DW01A', value: 'DW01A', footprint: SOT6, lcsc: 'C351410', at: [14, 0], board: [5, 0, 0] } as BlockPart,
         { key: 'Q1', symbol: 'Transistor_FET:AO3400A', value: 'AO3400A', footprint: SOT, lcsc: 'C20917', at: [10, 12], board: [3.2, 4.4, 0] } as BlockPart,
@@ -78,12 +79,13 @@ export function batteryGuardBlock(amps: number): CircuitBlock {
     ],
     ...(guard ? { nc: ['U.TD'] } : {}),
     notes: [
+      'Zelle zuerst anschließen, dann USB: Steckt USB schon, ist der MOSFET durchgeschaltet und eine verpolte Zelle zieht den Ladeausgang bis zum Sperren (einige µs) unter Masse. Dass der BQ24074 (BAT höchstens −0,3 V) das übersteht, ist nicht belegt.',
       `${f.type} (${f.source}): höchstens ${de(f.rds * 1000)} mΩ bei 2,5 V am Gate; ${de(amps, 2)} A ergeben ${de(loss, 2)} W und rund ${de(loss * f.rth, 0)} K Erwärmung (${f.rth} K/W).`,
       ...(guard ? [
         'DW01A: trennt unter 2,5 V (±0,1 V) und schaltet erst ab 2,9 V wieder ein; Überladeschutz bei 4,3 V.',
         `Überstrom: abgeschaltet wird bei 150 mV (±20 mV) über beiden MOSFETs, warm und bei leerer Zelle schon ab rund ${de(GUARD_A)} A. Nach dem ersten Anstecken der Zelle bleibt der Ausgang oft aus, bis einmal geladen wird.`,
         'Minuspol der Zelle (BAT_N) nicht mit Masse verbinden, auch nicht über Gehäuse oder Schrauben: Das überbrückt den Schutz.'
-      ] : ['Kein Schutz gegen Tiefentladung und Kurzschluss auf der Platine: Nur Zellen mit eingebauter Schutzschaltung oder eine Sicherung am Akku verwenden, Zellspannung in der Firmware überwachen.'])
+      ] : ['Dieser Baustein sperrt nur bei Verpolung. Tiefentladung und Kurzschluss decken Spannungswächter und Sicherung ab, sofern sie im Plan stehen.'])
     ]
   }
 }
@@ -127,7 +129,52 @@ export function chargerBlock(): CircuitBlock {
  * 2,2 µH, 10 µF am Eingang, 2 × 10 µF am Ausgang, 100 Ω und 0,1 µF an VINA. Spule FNR4030S2R2: 3,2 A Dauer-, 5,8 A Sättigungsstrom (Schalter höchstens 2 A).
  */
 export const BUCKBOOST_A = 0.8
-export function buckBoostBlock(): CircuitBlock {
+/**
+ * Spannungswächter MAX809STRG (onsemi MAX809S/D Rev. 27, 06/2017, gelesen 25.12.2026): schaltet bei 2,93 V ab (2,85–3,00 V von −40 bis 85 °C) und
+ * frühestens 140 ms nach der Rückkehr wieder ein, 0,5 µA, Ausgang Push-Pull, höchstens 6 V. Pins 1 GND, 2 RESET, 3 VCC. LCSC C9965, 24542 Stück.
+ */
+export const UVLO = { typ: 2.93, lo: 2.85, hi: 3.0 } as const
+/** Spannungswächter am Freigabepin des Reglers: Unter rund 3 V geht die Steuerung aus, und mit ihr alle Schalter, deren Gate ein Widerstand nach Masse zieht. */
+function withUvlo(b: CircuitBlock): CircuitBlock {
+  return {
+    ...b, title: '3,3 V Auf-/Abwärtsregler (TPS63001, 0,8 A) mit Abschaltung bei leerer Zelle', descr: b.descr + ' Ein Spannungswächter schaltet ihn unter 2,93 V ab.',
+    parts: [...b.parts,
+      { key: 'U2', symbol: 'Power_Supervisor:LM809', value: 'MAX809STRG', footprint: SOT, lcsc: 'C9965', at: [-28, 4], board: [6.6, -1.4, 0] },
+      res('R2', '10k', 'C25804', [-34, 0], [6.6, 1.4, 0]), { key: 'C5', symbol: 'Device:C', value: '1µF/50V', footprint: C6, lcsc: 'C15849', at: [-34, 8], board: [6.6, 3, 0] }],
+    nets: [...b.nets.map(n => n.name === 'VIN' ? { ...n, pins: [...n.pins.filter(p => p !== 'U.EN'), 'R2.1'] } : n.name === 'GND' ? { ...n, pins: [...n.pins, 'U2.GND', 'C5.2'] } : n),
+      { name: 'BB_EN', kind: 'local', pins: ['U.EN', 'U2.~{RESET}'] }, { name: 'BB_UV', kind: 'local', pins: ['U2.VCC', 'R2.2', 'C5.1'] }],
+    notes: [...b.notes,
+      'Spannungswächter MAX809S: aus unter 2,93 V (2,85–3,00 V), wieder an frühestens 140 ms nach der Rückkehr. 10 kΩ und 1 µF überbrücken Einbrüche von wenigen Millisekunden.',
+      'Er schaltet Regler und Steuerung ab, trennt die Zelle aber nicht: Es bleibt ein Ruhestrom von einigen µA. Entladene Zelle bald laden oder abstecken.']
+  }
+}
+export function buckBoostBlock(uvlo = false): CircuitBlock {
+  const b = buckBoostBase()
+  return uvlo ? withUvlo(b) : b
+}
+/**
+ * Schmelzsicherungen in der Akkuleitung: Littelfuse NANO² 451 (Blatt 2016, gelesen 25.12.2026), sehr flink. Dauernd höchstens 75 % des Nennstroms;
+ * bei doppeltem Strom öffnen sie bis 10 A in höchstens 5 s, ab 12 A in 20 s. Abschaltvermögen 300 A (bis 5 A) bzw. 400 A bei 32 V DC.
+ */
+export const BAT_FUSES = [
+  { amps: 5, value: '451 5A', mpn: '0451005.MRL', lcsc: 'C48467', ohm: 0.0125, breaks: 300 }, { amps: 7, value: '451 7A', mpn: '0451007.MRL', lcsc: 'C99548', ohm: 0.009, breaks: 400 },
+  { amps: 10, value: '451 10A', mpn: '0451010.MRL', lcsc: 'C44479', ohm: 0.0056, breaks: 400 }, { amps: 15, value: '451 15A', mpn: '0451015.MRL', lcsc: 'C44480', ohm: 0.0037, breaks: 400 }
+] as const
+export const batFuseFor = (amps: number) => BAT_FUSES.find(f => f.amps * 0.75 >= amps - 1e-9)
+/** Sicherung zwischen Akkuanschluss (V_BAT_IN) und Verpolschutz (V_BAT_RAW) */
+export function batteryFuseBlock(amps: number): CircuitBlock {
+  const f = batFuseFor(amps) ?? BAT_FUSES[BAT_FUSES.length - 1]
+  return {
+    id: 'bat_fuse', title: `Sicherung der Zelle (${f.amps} A, flink)`, descr: `Schmelzsicherung ${f.mpn} in der Plusleitung der Zelle, öffnet bei Kurzschluss auf der Platine.`,
+    parts: [{ key: 'F', symbol: 'Device:Fuse', value: f.value, footprint: 'Fuse:Fuse_Littelfuse-NANO2-451_453', lcsc: f.lcsc, mpn: [f.mpn, 'Littelfuse'], at: [0, 0], board: [0, 0, 0] }],
+    nets: [{ name: 'V_BAT_IN', kind: 'port', pins: ['F.1'], descr: 'Pluspol der Zelle' }, { name: 'V_BAT_RAW', kind: 'port', pins: ['F.2'], descr: 'hinter der Sicherung' }],
+    notes: [
+      `Ausgelegt für ${de(amps, 1)} A dauernd (höchstens 75 % des Nennstroms). Schaltet Kurzschlussströme bis ${f.breaks} A bei 32 V ab; Widerstand kalt ${de(f.ohm * 1000)} mΩ.`,
+      'Schützt gegen Kurzschluss, nicht gegen einen einzelnen blockierten Motor: Das muss die Firmware erkennen.'
+    ]
+  }
+}
+function buckBoostBase(): CircuitBlock {
   return {
     id: 'buckboost3v3', title: '3,3 V Auf-/Abwärtsregler (TPS63001, 0,8 A)', descr: 'Hält 3,3 V über die ganze Entladung einer Li-Ion-Zelle: Eingang 1,8–5,5 V.',
     parts: [
@@ -152,12 +199,13 @@ export function buckBoostBlock(): CircuitBlock {
 
 // ---------- Motoren ----------
 /** DRV8871: Betriebsbereich laut Datenblatt (V), Dauerstrom je Motor, mit dem der Plan rechnet (A), RDS(on) beider Schalter höchstens (Ω), Wärmewiderstand aus dem Rechenbeispiel des Datenblatts (K/W) */
-export const DRV8871 = { v: [6.5, 45], amps: 1.5, rds: 0.72, rth: 48 } as const
+export const DRV8871 = { v: [6.5, 45], amps: 1.5, /** höchster Anlauf- und Blockierstrom (A): Die Begrenzung bei 30 kΩ liegt je nach Exemplar bei 1,97–2,3 A */ peak: 2, rds: 0.72, rth: 48 } as const
 /**
  * Motortreiber für eine Motorspannung lo–hi (V); terminal = kommt über eine Klemme mit TVS. Bis 10,8 V der DRV8833 (zwei Motoren), darüber – oder wenn
- * die TVS erst über seiner Stoßgrenze von 11,8 V (Absolute Maximum Ratings) klemmt – der DRV8871 (ein Motor, ab 6,5 V). Über 1,5 A je Motor der VNH5019, nur an 12 V (bridge.ts). undefined: im Baukasten keiner.
+ * die TVS erst über seiner Stoßgrenze von 11,8 V (Absolute Maximum Ratings) klemmt – der DRV8871 (ein Motor, ab 6,5 V). Der genannte Strom ist der beim Anlaufen: Bis 2 A reicht der DRV8871, darüber der VNH5019, nur an 12 V (bridge.ts). undefined: im Baukasten keiner.
  */
 export function motorDriver(lo: number, hi: number, terminal: boolean, amps = 0): 'drv8833' | 'drv8871' | 'vnh5019' | undefined {
+  if (amps > DRV8871.amps && amps <= DRV8871.peak && lo >= DRV8871.v[0] && hi <= 30) return 'drv8871'
   if (amps > DRV8871.amps) return bridgeFits(lo, hi, terminal) && amps <= VNH5019.amps ? 'vnh5019' : undefined
   if (lo >= DRV8871.v[0] && hi <= 30 && (hi > 10.8 || (terminal && surgeVolts(hi) > 11.8))) return 'drv8871'
   return lo >= 2.7 && hi <= 10.8 ? 'drv8833' : undefined
@@ -169,7 +217,7 @@ export function motorHvBlock(): CircuitBlock {
     parts: [
       { key: 'U', symbol: 'Driver_Motor:DRV8871DDA', value: 'DRV8871DDA', footprint: 'Package_SO:Texas_HTSOP-8-1EP_3.9x4.9mm_P1.27mm_EP2.95x4.9mm_Mask2.4x3.1mm_ThermalVias', lcsc: 'C75864', at: [0, 0], board: [0, 0, 0] },
       res('R', '30k', 'C22984', [-12, 6], [-1.4, 4, 0]),
-      c100('C1', [12, -4], [2.4, 4, 0])
+      { ...c100('C1', [12, -4], [2.4, 4, 0]), value: '100n/50V' }
     ],
     nets: [
       { name: 'VMOT', kind: 'power', pins: ['U.VM', 'C1.1'], descr: 'Motorspannung 6,5–45 V' },
@@ -275,4 +323,4 @@ export function sdBlock(): CircuitBlock {
     notes: ['Karten ziehen beim Schreiben kurz bis 0,2 A (Richtwert): 10 µF direkt am Halter.', 'Halter ohne Kartenerkennung. An den Platinenrand setzen, damit die Karte herausgeht. Vor dem Ausschalten die Datei schließen.']
   }
 }
-export const MODULE_BLOCKS = (): CircuitBlock[] => [...RELAY_BLOCKS(), motorBigBlock(), currentSenseBlock(20), currentSenseBlock(45), rfidBlock(), batteryPlugBlock(), batteryGuardBlock(0.5), batteryGuardBlock(6), chargerBlock(), buckBoostBlock(), motorHvBlock(), brushedBlock(2, 4.2), qwiicBlock(), bme280Block(), imuBlock(), oledBlock(), ledStripBlock(), sdBlock()]
+export const MODULE_BLOCKS = (): CircuitBlock[] => [...RELAY_BLOCKS(), motorBigBlock(), currentSenseBlock(20), currentSenseBlock(45), rfidBlock(), batteryPlugBlock(), batteryGuardBlock(0.5), batteryGuardBlock(6), ...BAT_FUSES.map(f => batteryFuseBlock(f.amps * 0.75)), chargerBlock(), buckBoostBlock(), buckBoostBlock(true), motorHvBlock(), brushedBlock(2, 4.2), qwiicBlock(), bme280Block(), imuBlock(), oledBlock(), ledStripBlock(), sdBlock()]

@@ -1,0 +1,81 @@
+// Strompfade ganzer Entwürfe: Strommessung mit Last, LED-Streifen an 5 V, Akku über dem Strom des Zellenschutzes, trockene Kontakte, Motorstrom:
+//   npx tsx tests/strompfad.ts
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { planDesign, type DesignPlan } from '../src/core/design/plan'
+import { parseRequirements, type Requirements } from '../src/core/design/requirements'
+import { BAT_FUSES, batFuseFor, DRV8871, GUARD_A, motorDriver, UVLO } from '../src/core/design/modules'
+import { buckHvBlock } from '../src/core/design/entry'
+import { briefing, catalogAnswer } from '../src/core/design/questions'
+import { isolatedSides } from '../src/core/design/isolation'
+import { runDrc } from '../src/core/drc'
+import { Session } from '../src/mcp/session'
+
+let failed = 0
+const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
+process.env.BOARDLAB_LIB = resolve(process.argv[2] ?? resolve(fileURLToPath(new URL('.', import.meta.url)), '..', 'resources', 'grundbibliothek'))
+const P = (t: string, more: Partial<Requirements> = {}) => { const q = parseRequirements(t); return { ...q, plan: planDesign({ ...q.req, ...more }) } }
+/** Netze eines Bausteins mit den Namen im Entwurf */
+const netsOf = (p: DesignPlan, id: string) => { const b = p.blocks.find(x => x.block.id === id); return new Map(b?.block.nets.map(n => [b.rename[n.name] ?? n.name, n.pins]) ?? []) }
+const has = (p: DesignPlan, id: string) => p.blocks.some(b => b.block.id === id)
+
+console.log('Strommessung')
+{
+  const m = P('Strommessung bis 10 A bei 12 V mit INA219 und ESP32-C3'), c = m.plan.netCurrents, out = netsOf(m.plan, 'j_sense')
+  ok(m.req.senseCurrent === 10 && ['VIN_RAW', 'VIN_S', 'VIN', 'GND'].every(n => c[n] >= 10) && out.has('VIN') && out.has('GND'), '10 A: eigene Lastklemme hinter dem Messwiderstand, der Strom gilt für den ganzen Weg')
+  ok(P('Strommessung bis 15 A bei 12 V mit ESP32-C3').plan.blocking.some(t => /Strommessung: 15 A/.test(t)), '15 A trägt der Messwiderstand nicht: gesperrt')
+  const l = P('ESP32-S3 mit Strommessung an 24 V und 2 Lastausgängen je 2 A')
+  ok(l.req.senseCurrent === undefined && !has(l.plan, 'j_sense') && l.plan.netCurrents.VIN_S >= 4, 'mit Lastausgängen: keine zweite Klemme, gemessen wird deren Strom')
+}
+console.log('LED-Streifen an 5 V')
+{
+  const a = P('ESP32-S3 mit WS2812B Streifen, 5 A, Versorgung 12 V'), b = P('ESP32-S3 mit WS2812B Streifen, 5 A, Netzteil 5 V')
+  ok(a.req.pixelCurrent === 5 && a.plan.blocking.some(t => /^LED-Streifen: 5 A/.test(t)), '5 A über den Regler: gesperrt statt still kleiner gebaut')
+  ok(!b.plan.blocking.length && b.plan.netCurrents.VIN >= 5 && !has(b.plan, 'buck5v'), '5 A am 5-V-Netzteil: gebaut, ohne Regler im Weg')
+  const r = catalogAnswer(a.req, 'exit.led', 'Netzteil 5 V: der Strom geht direkt zum Streifen (bis 10 A)')
+  ok(!!r?.understood && !planDesign(r.req).blocking.length, 'Ausweg „Netzteil 5 V" löst die Sperre')
+  const open = parseRequirements('LED-Streifen WS2812B mit ESP32-S3'), q = briefing(open.req, open.known, 'LED-Streifen WS2812B mit ESP32-S3').questions.find(x => x.field === 'power')
+  ok(q?.suggest === 'Netzteil 5 V', `adressierbarer Streifen: Vorschlag ${q?.suggest}`)
+  ok(parseRequirements('ESP32 WS2812B Streifen').req.counts.pixel === undefined, '„ESP32 WS2812B" sind nicht 32 LEDs')
+  const d = buckHvBlock(5).parts.find(p => p.key === 'D')!
+  // Freilaufdiode bei 24 V → 5 V und 3,5 A: 79 % der Zeit, Uf höchstens 0,53 V, 60 K/W auf kleinster Kupferfläche
+  const dT = (1 - 5 / 24) * 3.5 * 0.53 * 60
+  ok(d.value === 'SBR8U60P5' && 60 + dT < 150, `Diode des 3,5-A-Reglers: höchstens ${dT.toFixed(0)} K über der Umgebung, auch bei 60 °C unter 150 °C`)
+}
+console.log('Akku über dem Strom des DW01A')
+{
+  const p = P('ESP32-C3 am Akku mit 1 Lastausgang 3 A').plan, bb = netsOf(p, 'buckboost3v3'), f = p.blocks.find(b => b.block.id === 'bat_fuse')
+  ok(!has(p, 'bat_guard') && !!f && netsOf(p, 'j_bat').has('V_BAT_IN') && netsOf(p, 'bat_rev').has('V_BAT_RAW') && !netsOf(p, 'j_bat').has('V_BAT_RAW'), `${p.netCurrents.VBAT} A: ${f?.block.parts[0].value} zwischen Akkuklemme und Verpolschutz`)
+  ok(bb.get('BB_EN')?.join() === 'U.EN,U2.~{RESET}' && !bb.get('VSYS_BAT')?.includes('U.EN') && UVLO.lo >= 2.8, 'Spannungswächter MAX809S schaltet den Regler unter 2,93 V ab')
+  const small = P('Akku-Sensor mit ESP32-C3, LiPo').plan
+  ok(has(small, 'bat_guard') && !has(small, 'bat_fuse') && !netsOf(small, 'buckboost3v3').has('BB_EN') && small.netCurrents.VBAT <= GUARD_A, 'kleiner Strom: weiter DW01A, kein zweiter Wächter')
+  ok(BAT_FUSES.every(x => batFuseFor(x.amps * 0.75) === x) && batFuseFor(12) === undefined, 'Sicherung dauernd höchstens zu 75 % ausgelastet')
+  const drone = P('Drohne mit ESP32-S3, 4 kleine Bürstenmotoren, Akku', { board: { frame: { motor: 8.5 } } }).plan
+  ok(!has(drone, 'bat_fuse') && drone.warnings.some(t => /^Akkuleitung absichern: Schmelzsicherung/.test(t)), 'Drohnenrahmen: Sicherung gehört in die Akkuleitung und steht als offener Punkt da')
+}
+console.log('Eingänge')
+{
+  const w = 'ESP32-C3 an 24 V mit 2 Endschaltern', dry = P(w, { inputKind: 'dry' }).plan, sig = P(w, { inputKind: 'signal' }).plan
+  ok([...netsOf(dry, 'j_di').keys()].join() === 'DI_V,DI1_IN,DI2_IN,GND' && netsOf(dry, 'di_feed').has('VIN') && !netsOf(dry, 'input').has('DI_COM'), 'trockener Kontakt: Speisung, Eingänge und Masse an einer Klemme')
+  ok(netsOf(sig, 'j_di').has('DI_COM') && !netsOf(sig, 'j_di').has('GND') && !has(sig, 'di_feed'), 'fremde Signale: weiter getrennt mit eigenem Bezug')
+  ok(P('ESP32-S3 an 24 V mit 8 potentialfreien Kontakteingängen', { inputKind: 'dry', extras: ['inputs'], counts: { led: 0, load: 0, motor: 0, input: 8 } }).plan.blocks.filter(b => /^j_di/.test(b.block.id)).length === 2, '8 Kontakte: zwei Klemmen, jede mit Speisung und Masse')
+  const q = parseRequirements(w), g = briefing(q.req, q.known, w).questions.find(x => x.field === 'eingang.art')
+  ok(/^trockene Kontakte/.test(g?.suggest ?? '') && parseRequirements('ESP32-S3 mit 4 SPS-Eingängen 24 V').req.inputKind === 'signal', 'Endschalter: Vorschlag trockener Kontakt; SPS: getrennt')
+}
+console.log('Motoren, Busse')
+{
+  ok(motorDriver(10.8, 13.2, true, 2) === 'drv8871' && motorDriver(10.8, 13.2, true, 2.5) === 'vnh5019' && motorDriver(21.6, 26.4, true, 2) === 'drv8871', `bis ${DRV8871.peak} A Anlaufstrom DRV8871, erst darüber VNH5019`)
+  const m = P('ESP32-S3 mit 2 Motoren, USB').plan, pull = netsOf(m, 'mot_pull')
+  ok(pull.has('MOT_FAULT') && pull.has('+3V3'), 'Fehlermeldung des DRV8833 mit Pull-up auf der Platine')
+  ok(P('ESP32-S3 mit CAN und RS-485 an 12 V').plan.blocks.filter(b => b.block.id === 'busprotect').length === 2, 'CAN und RS-485 bekommen ihre TVS von selbst')
+}
+console.log('Gebaut')
+for (const [t, more] of [['Strommessung bis 10 A bei 12 V mit INA219 und ESP32-C3', {}], ['ESP32-C3 an 24 V mit 2 Endschaltern reed', {}], ['ESP32-C3 am Akku mit 1 Lastausgang 3 A', {}]] as [string, object][]) {
+  const s = new Session(), r = s.buildDesign({ text: t, approval: 'decide', ...more }) as unknown as { routing: { open_after: number } }
+  const e = runDrc(s.board!).violations.filter(v => v.severity === 'error').map(v => v.text)
+  ok(r.routing.open_after === 0 && !e.length, `${t}: ${r.routing.open_after} offen, ${e.length} Fehler ${e.slice(0, 2).join(' | ')}`)
+  if (/reed/.test(t)) ok(!isolatedSides(s.board!).some(x => x.kind === 'input'), 'trockene Kontakte: keine Trennung vorgetäuscht')
+  if (/10 A/.test(t)) ok(s.board!.copperThickness?.['F.Cu'] === 0.07, '10 A: 70 µm Kupfer')
+}
+console.log(failed ? `\n${failed} Fehler` : '\nalles in Ordnung')
+process.exit(failed ? 1 : 0)
