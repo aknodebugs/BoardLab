@@ -36,13 +36,15 @@ export interface RawText {
  */
 export function placeAltiumText(t: RawText): { item?: TextItem; areas?: { outer: Vec2[]; holes: Vec2[][] }[] } {
   const rows = t.text.replace(/\r\n?/g, '\n').split('\n')
+  // breiteste Zeile, nicht die mit den meisten Zeichen: „MMM" ist breiter als „IIII"
+  const long = rows.reduce((a, b) => textWidthUnits(b) > textWidthUnits(a) ? b : a, '')
   let size = t.height, thickness = t.stroke || t.height * 0.12, wscale = 1.05
   if (t.trueType) {
     const f = faceOf(t.font), em = t.height / f.line, bold = t.bold || f.heavy
     size = em * f.cap
     thickness = size * (bold ? 0.23 : 0.13)
     // Laufweite der Zeile in der Originalschrift durch die der Strichschrift
-    const long = rows.reduce((a, b) => b.length > a.length ? b : a, ''), own = textWidthUnits(long) * size
+    const own = textWidthUnits(long) * size
     const want = [...long].reduce((s, ch) => s + (f.mono !== undefined ? f.mono : helv(ch) / 1000 * (f.wide ?? 1) * (t.bold && !f.heavy ? 1.07 : 1)), 0) * em
     wscale = own > 0 ? want / own : 1
   }
@@ -51,7 +53,7 @@ export function placeAltiumText(t: RawText): { item?: TextItem; areas?: { outer:
   if (!t.inverted) return { item }
   // Negativschrift: Kasten um den Text, die Striche bleiben frei
   const map = (x: number, y: number): Vec2 => { const p = rotate({ x: t.mirror ? -x : x, y: -y }, t.rot); return { x: t.at.x + p.x, y: t.at.y + p.y } }
-  const w = textWidthUnits(rows.reduce((a, b) => b.length > a.length ? b : a, '')) * size * wscale, h = size * (1 + (rows.length - 1) * 1.6)
+  const w = textWidthUnits(long) * size * wscale, h = size * (1 + (rows.length - 1) * 1.6)
   const bw = t.box && t.box.x > 0.1 ? t.box.x : w + 2 * t.margin, bh = t.box && t.box.y > 0.1 ? t.box.y : h + 2 * t.margin
   const st = textStrokes({ ...item, at: map((bw - w) / 2, (bh - h) / 2) })
   return { areas: evenOdd([[map(0, 0), map(bw, 0), map(bw, bh), map(0, bh)], ...unionPolys(st.lines.flatMap(l => l.length === 1 ? [capsule(l[0], l[0], st.width / 2, 16)] : l.slice(1).map((b, k) => capsule(l[k], b, st.width / 2, 16))))]) }
