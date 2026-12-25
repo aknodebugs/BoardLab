@@ -3,6 +3,7 @@
 // angesprochen – stimmt ein Name nicht, schlägt das Einsetzen fehl, statt falsch zu verbinden.
 // Die Werte folgen den Datenblatt-Grundschaltungen; vor der Fertigung gehören sie trotzdem gegen das Datenblatt geprüft.
 import type { Vec2 } from '../model'
+import { STM32_BLOCK } from '../design/stm32'
 import type { LibSymbol } from '../library/kicadLib'
 import { addLabel, addPower, addSymbol, addWires, buildNetlist, pinEnd, powerKey, snapGrid, symbolBox, symbolPins, toggleNc, toSheet, type Schematic } from './schematic'
 import { PART_META } from '../design/partMeta.gen'
@@ -245,6 +246,7 @@ export const BLOCKS: CircuitBlock[] = [
       'AGND ist auf dem Modul mit Masse verbunden und bleibt hier offen.'
     ]
   })),
+  STM32_BLOCK,
   {
     id: 'atmega328', title: 'ATmega328P Grundbeschaltung (3,3 V, 8 MHz)', descr: 'ATmega328P-AU im TQFP-32 mit Stützkondensatoren, 8-MHz-Quarz, Reset-Pull-up, RESET-Taster und 6-poligem ISP-Stecker.',
     parts: [

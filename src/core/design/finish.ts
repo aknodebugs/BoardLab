@@ -132,10 +132,10 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
     if (best.length < labels.length && f.pads.some(p => p.type === 'thru')) {
       // Rückseite: direkt neben den Lötstellen, dort ist fast immer Platz
       const lay = side === 'top' ? 'B.SilkS' : 'F.SilkS', o3 = obstacles(b, side === 'top' ? 'bottom' : 'top', false, false), row = boxOf(pins.flatMap(p => padOutline(p)))
-      // nur, was oben noch fehlt; und auch hier darf keiner auf dem Nachbarn liegen
-      const need = labels.filter(p => !best.some(t => t.text === p.t && Math.abs(vertical ? t.at.y - p.at.y : t.at.x - p.at.x) < 0.01))
+      // am besten die ganze Reihe, sonst nur, was oben noch fehlt; keiner darf auf dem Nachbarn liegen
+      const open = labels.filter(p => !best.some(t => t.text === p.t && Math.abs(vertical ? t.at.y - p.at.y : t.at.x - p.at.x) < 0.01))
       let other: TextItem[] = []
-      for (const size of [1, 0.8]) for (const s of vertical ? ['right', 'left'] : ['top', 'bottom']) for (const gap of [0.5, 1.2]) if (other.length < need.length) {
+      for (const need of [labels, open]) if (other.length < need.length && (need === labels || other.length < labels.length)) for (const size of [1, 0.8]) for (const s of vertical ? ['right', 'left'] : ['top', 'bottom']) for (const gap of [0.5, 1.2]) if (other.length < need.length) {
         const own: Box[] = [], got = need.flatMap(p => {
           const probe = textBox(text(p.t, { x: 0, y: 0 }, size, lay)), w = probe.maxX - probe.minX, h = probe.maxY - probe.minY, turn = !vertical && w > pitch - 0.35, len = turn || vertical ? w : h
           const t = text(p.t, vertical ? { x: s === 'right' ? row.maxX + gap + len / 2 : row.minX - gap - len / 2, y: p.at.y } : { x: p.at.x, y: s === 'top' ? row.minY - gap - len / 2 : row.maxY + gap + len / 2 }, size, lay, turn ? 90 : 0)

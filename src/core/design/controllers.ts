@@ -28,9 +28,10 @@ export interface Controller {
 
 /**
  * Fähigkeit eines frei vergebbaren Pins: out/in = digitaler Aus-/Eingang, pu = interner Pull-up, pwm = PWM-Ausgang,
- * adc = Analogeingang (bei WLAN nutzbar), sda/scl = I²C, tx/rx = freie serielle Schnittstelle, cnt = Zähleingang in Hardware.
+ * adc = Analogeingang (bei WLAN nutzbar), sda/scl = I²C, tx/rx = freie serielle Schnittstelle, cnt = Zähleingang in Hardware,
+ * cantx/canrx = Pins des CAN-Controllers, wo sie fest liegen.
  */
-export type PinCap = 'out' | 'in' | 'pu' | 'pwm' | 'adc' | 'sda' | 'scl' | 'tx' | 'rx' | 'cnt'
+export type PinCap = 'out' | 'in' | 'pu' | 'pwm' | 'adc' | 'sda' | 'scl' | 'tx' | 'rx' | 'cnt' | 'cantx' | 'canrx'
 export interface FreePin { pin: string; caps: PinCap[]; note?: string
   /** Pegel vom Einschalten bis zum Start der Firmware, wenn er nicht hochohmig oder Low ist: high = interner Pull-up oder High, pulse = kurzer High-Impuls.
    *  Schaltausgänge (Lasten, Motoren, Senderichtung) bekommen solche Pins zuletzt. */
@@ -56,8 +57,8 @@ export interface ControllerSpec {
   open: string[]
   /** Analogeingang: höchste messbare Spannung am Pin (V) und ein Satz dazu */
   adc: { vMax: number; text: string }
-  /** usb = USB im Chip, uart = serieller Bootloader (Wandler oder Stiftleiste), module = USB-Buchse auf dem Modul, isp = ISP-Stecker */
-  prog: 'usb' | 'uart' | 'module' | 'isp'
+  /** usb = USB im Chip, uart = serieller Bootloader (Wandler oder Stiftleiste), module = USB-Buchse auf dem Modul, isp = ISP-Stecker, swd = SWD-Stiftleiste */
+  prog: 'usb' | 'uart' | 'module' | 'isp' | 'swd'
   /** Pinnamen D+ / D− bei prog 'usb' */
   usbPins?: [string, string]
   /** CAN-Controller im Chip (es fehlt nur der Transceiver) */
@@ -252,6 +253,35 @@ const SPEC_ATMEGA328: ControllerSpec = {
   source: 'Microchip ATmega328P Datenblatt (Pin Configurations, Speed Grades, System Clock, ADC)'
 }
 
+// STM32F103C8T6 im LQFP-48, Pins nach ST DS5319 Rev 20, Tab. 5. PC13–PC15 (höchstens 3 mA), PA11/PA12 (USB) sowie PA15, PB3, PB4 (nach dem Reset JTAG) bleiben offen.
+const STM_IO: PinCap[] = ['out', 'in', 'pu']
+const SPEC_STM32F103: ControllerSpec = {
+  symbol: 'MCU_ST_STM32F1:STM32F103C8Tx', footprint: 'Package_QFP:LQFP-48_7x7mm_P0.5mm', supply: 'rail', vMin: 2.0, iPeak: 0.1, iAvg: 0.05,
+  free: [
+    ...pins(['PB12', 'PB13', 'PB14', 'PB15', 'PB5'], STM_IO), ...pins(['PA4', 'PA5'], [...STM_IO, 'adc']),
+    ...pins(['PA8'], [...STM_IO, 'pwm'], 'TIM1'), ...pins(['PA6', 'PA7', 'PB0', 'PB1'], [...STM_IO, 'pwm', 'adc'], 'TIM3'), ...pins(['PA1'], [...STM_IO, 'pwm', 'adc'], 'TIM2'),
+    ...pins(['PB10'], [...STM_IO, 'tx'], 'USART3 TX'), ...pins(['PB11'], [...STM_IO, 'rx'], 'USART3 RX'), ...pins(['PA2'], [...STM_IO, 'adc', 'tx'], 'USART2 TX'), ...pins(['PA3'], [...STM_IO, 'adc', 'rx'], 'USART2 RX'),
+    ...pins(['PA0'], [...STM_IO, 'adc', 'cnt'], 'TIM2_ETR'), ...pins(['PA9'], [...STM_IO, 'pwm'], 'TIM1, USART1 TX'), ...pins(['PA10'], [...STM_IO, 'pwm'], 'TIM1, USART1 RX'),
+    ...pins(['PB9'], [...STM_IO, 'cantx'], 'CAN TX (umgelegt)'), ...pins(['PB8'], [...STM_IO, 'canrx'], 'CAN RX (umgelegt)'), ...pins(['PB7'], [...STM_IO, 'sda'], 'I²C1 SDA'), ...pins(['PB6'], [...STM_IO, 'scl'], 'I²C1 SCL')
+  ],
+  fixed: [
+    { pin: 'PA13', role: 'prog', note: 'SWDIO' }, { pin: 'PA14', role: 'prog', note: 'SWCLK' }, { pin: 'NRST', role: 'reset', note: '100 nF, RESET-Taster, SWD' },
+    { pin: 'BOOT0', role: 'strap', note: '10 kΩ nach Masse: Start aus dem Flash' }, { pin: 'PB2', role: 'strap', note: 'BOOT1, 10 kΩ nach Masse' },
+    { pin: 'PD0', role: 'clock', note: 'Quarz 8 MHz' }, { pin: 'PD1', role: 'clock', note: 'Quarz 8 MHz' },
+    { pin: 'PC13', role: 'clock', note: 'höchstens 3 mA' }, { pin: 'PC14', role: 'clock', note: 'Uhrenquarz' }, { pin: 'PC15', role: 'clock', note: 'Uhrenquarz' },
+    { pin: 'PA11', role: 'usb', note: 'USB D−' }, { pin: 'PA12', role: 'usb', note: 'USB D+' }, { pin: 'PA15', role: 'prog', note: 'nach dem Reset JTAG' }, { pin: 'PB3', role: 'prog', note: 'nach dem Reset JTAG' }, { pin: 'PB4', role: 'prog', note: 'nach dem Reset JTAG' }
+  ],
+  open: ['PC13', 'PC14', 'PC15', 'PA11', 'PA12', 'PA15', 'PB3', 'PB4'],
+  adc: { vMax: 3.3, text: 'Analogeingänge PA0–PA7, PB0 und PB1, 12 Bit, Referenz VDDA (0 bis 3,3 V)' },
+  prog: 'swd', can: true,
+  count: 'Zähleingang TIM2_ETR (PA0), in Hardware gezählt',
+  pwm: 'PWM an PA1, PA6–PA10, PB0 und PB1.',
+  choice: 'STM32F103C8T6 (LQFP-48, Cortex-M3) an 3,3 V mit 8-MHz-Quarz, RESET-Taster und SWD-Stiftleiste',
+  why: 'Bewährter Controller ohne Funk, mit CAN, 12-Bit-Wandler und vielen Zeitgebern; gleiche Bauart wie die verbreiteten „Blue Pill“-Platinen. Programmiert und gedebuggt wird über SWD mit einem ST-LINK.',
+  risks: ['Kein Funk. Der USB-Anschluss des Chips ist hier nicht beschaltet (Quarz und 1,5 kΩ an D+ wären nötig).', 'USB und CAN teilen sich im STM32F103 Speicher und lassen sich nicht zugleich nutzen.', 'CAN liegt auf PB8/PB9: In der Firmware das Umlegen (Remap) einschalten.', 'Ein ST-LINK zum Programmieren gehört nicht zur Platine.'],
+  source: 'ST DS5319 Rev 20 (STM32F103x8/xB), Tab. 5'
+}
+
 /** Bauteile, die man zählt – „Pico 2 Relais" kann „Pico und 2 Relais" heißen, „4 Stück Relais" ist keine Stückzahl der Platine. */
 export const COUNTED_PART = '(?:(?:dc|status|rote|grüne|gelbe|blaue|weiße|kleine|große|\\d+\\s*-?\\s*v)[\\s-]+)?[a-zäöüß-]*(?:relais|relay|motor|\\bleds?\\b|taster|button|ventil|lüfter|pumpe|lampe|eingäng|ausgäng|optokoppler|sensor|servo|kan[aä]l|outputs?\\b|inputs?\\b|leuchtdiode|streifen|endschalter|klemme|last(?:en)?\\b)'
 /** „Pico 2 Relais" ohne Komma: Ob der Pico 2 (RP2350) oder ein Pico und zwei Relais gemeint sind, steht nicht da. */
@@ -279,6 +309,7 @@ export const CONTROLLERS: Controller[] = [
   { id: 'atmega328', short: 'ATmega328P', name: 'ATmega328P-AU (TQFP-32, 3,3 V / 8 MHz)', available: true, block: 'atmega328', spec: SPEC_ATMEGA328, radio: '', usb: false, re: '\\batmega[- ]?328\\w*' },
   { id: 'atmega', short: 'ATmega (anderer Typ)', name: 'ATmega außer ATmega328P (z. B. ATmega32U4, ATmega2560)', available: false, re: '\\batmega\\w*' },
   { id: 'attiny', short: 'ATtiny', name: 'ATtiny', available: false, re: '\\battiny\\w*' },
+  { id: 'stm32f103', short: 'STM32F103', name: 'STM32F103C8T6 (LQFP-48, Cortex-M3)', available: true, block: 'stm32f103', spec: SPEC_STM32F103, radio: '', usb: false, re: '\\bstm32[- ]?f103\\w*|\\bblue[- ]?pill\\b' },
   { id: 'stm32', short: 'STM32', name: 'STM32/STM8', available: false, re: '\\bstm(?:32|8)\\w*' },
   { id: 'nrf52', short: 'nRF52', name: 'nRF51/nRF52', available: false, re: '\\bnrf5\\d\\w*' },
   { id: 'pic', short: 'PIC', name: 'PIC-Mikrocontroller', available: false, re: '\\bpic(?:1[0268]|32)\\w*' },
@@ -317,7 +348,7 @@ export function controllerLine(c: Controller): string {
 }
 /** Pinregeln eines baubaren Controllers – undefined für 'none' und für Controller ohne Baustein. */
 export const controllerSpec = (id: string | undefined): ControllerSpec | undefined => { const c = controllerById(id); return c?.available ? c.spec : undefined }
-const CAP_TEXT: Record<PinCap, string> = { out: 'Ausgang', in: 'Eingang', pu: 'Pull-up', pwm: 'PWM', adc: 'ADC', sda: 'I²C SDA', scl: 'I²C SCL', tx: 'UART TX', rx: 'UART RX', cnt: 'Zähler' }
+const CAP_TEXT: Record<PinCap, string> = { cantx: 'CAN TX', canrx: 'CAN RX', out: 'Ausgang', in: 'Eingang', pu: 'Pull-up', pwm: 'PWM', adc: 'ADC', sda: 'I²C SDA', scl: 'I²C SCL', tx: 'UART TX', rx: 'UART RX', cnt: 'Zähler' }
 const ROLE_TEXT: Record<FixedPin['role'], string> = { strap: 'Startart (Strapping)', flash: 'Flash/Speicher', usb: 'USB', prog: 'Programmieren', clock: 'Takt', reset: 'Reset/Freigabe', analog: 'Analogteil' }
 /** GPIO-Tabelle eines Controllers: je Pin, ob er frei vergeben wird, was er kann und warum er sonst belegt ist. */
 export function gpioTable(id: string): { pin: string; free: boolean; can: string; note: string }[] {

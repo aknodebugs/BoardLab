@@ -10,6 +10,7 @@ const PROG_TEXT: Record<ControllerSpec['prog'], string> = {
   usb: 'USB im Chip (USB-C-Buchse an D+/D−, kein Wandler nötig)',
   uart: 'serieller Bootloader über UART0 – Stiftleiste (GND, TX, RX, Reset, BOOT) für einen USB-Seriell-Adapter mit 3,3-V-Pegel',
   module: 'USB-Buchse auf dem Modul (Bootloader per BOOTSEL)',
+  swd: 'SWD-Stiftleiste (ST-LINK oder anderes SWD-Programmiergerät)',
   isp: 'ISP-Stecker 2×3 (Programmer, z. B. USBasp); serieller Bootloader nur, wenn er vorher aufgespielt wurde'
 }
 import { decisionText, planDesign, type DesignPlan } from '../core/design/plan'

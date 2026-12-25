@@ -459,6 +459,11 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       why: 'Das Modul meldet sich am PC als Laufwerk (BOOTSEL-Taster beim Einstecken halten) oder als serielle Schnittstelle; auf der Platine ist dafür nichts nötig.',
       alternatives: ['Debug-Stiftleiste (SWD) des Moduls für einen Debugger'], risks: ['Die USB-Buchse des Moduls muss im Gehäuse erreichbar bleiben.']
     })
+    else if (spec!.prog === 'swd') decisions.push({
+      topic: 'Programmieranschluss', choice: 'SWD-Stiftleiste 5-polig (3,3 V, SWCLK, GND, SWDIO, RESET) im Baustein des Controllers',
+      why: 'SWD programmiert und debuggt mit zwei Leitungen; die Reihenfolge entspricht der SWD-Leiste der Nucleo-Platinen von ST.',
+      alternatives: ['Serieller Bootloader im ROM über USART1 (PA9/PA10), dafür BOOT0 auf High legen'], risks: ['Nicht jedes ST-LINK-Kabel hat diese Reihenfolge: nach Aufdruck verdrahten.']
+    })
     else if (spec!.prog === 'isp') decisions.push({
       topic: 'Programmieranschluss', choice: 'ISP-Stecker 2 × 3 (MISO, VCC, SCK, MOSI, RESET, GND) im Baustein des Controllers',
       why: `Der ${MC} wird über SPI programmiert (ISP); darüber lassen sich auch die Fuses und ein Bootloader setzen.`,
@@ -471,13 +476,13 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       risks: [usbMcu ? 'Hängt die Firmware oder ist USB umkonfiguriert, hilft nur der BOOT-Taster (BOOT halten, RESET drücken).' : 'Hängt die Firmware, hilft BOOTSEL beim Einstecken.']
     } : {
       topic: 'USB-Seriell', choice: 'Kein USB-Seriell-Wandler auf der Platine – nicht eingesetzt',
-      why: `Der ${MC} hat kein USB, und der USB-Seriell-Baustein des Baukastens (CH340C an 5 V) arbeitet mit 5-V-Pegeln, die der ${MC} an 3,3 V nicht verträgt. ${spec!.prog === 'uart' ? 'Programmiert und mitgelesen wird über die Stiftleiste mit einem externen 3,3-V-Adapter.' : 'Programmiert wird über den ISP-Stecker.'}`,
+      why: `Der ${MC} hat kein USB, und der USB-Seriell-Baustein des Baukastens (CH340C an 5 V) arbeitet mit 5-V-Pegeln, die der ${MC} an 3,3 V nicht verträgt. ${spec!.prog === 'uart' ? 'Programmiert und mitgelesen wird über die Stiftleiste mit einem externen 3,3-V-Adapter.' : spec!.prog === 'swd' ? 'Programmiert wird über die SWD-Stiftleiste.' : 'Programmiert wird über den ISP-Stecker.'}`,
       alternatives: ['Externer USB-Seriell-Adapter mit 3,3-V-Pegel', ...availableControllers().filter(c => c.usb).length ? [`Controller mit eingebautem USB: ${availableControllers().filter(c => c.usb).map(c => c.short).join(', ')}`] : []],
       risks: ['Der Wunsch „USB-Seriell auf der Platine“ ist damit nicht erfüllt.']
     })
     if (f.has('crystal')) decisions.push(isS3
       ? { topic: 'Takt', choice: 'Kein zusätzlicher Quarz', why: 'Das Modul enthält den 40-MHz-Quarz bereits.', alternatives: ['32,768-kHz-Uhrenquarz an IO15/IO16 (XTAL_32K_P/N, fest vorgegeben), wenn eine genaue Echtzeituhr im Tiefschlaf gebraucht wird – beide Pins müssen dafür aus der GPIO-Vergabe genommen werden'], risks: [] }
-      : { topic: 'Takt', choice: 'Kein zusätzlicher Quarz', why: req.mcu === 'atmega328' ? 'Der 8-MHz-Quarz gehört schon zur Grundbeschaltung des ATmega328P.' : 'Das Modul enthält seinen Quarz bereits.', alternatives: [], risks: [] })
+      : { topic: 'Takt', choice: 'Kein zusätzlicher Quarz', why: /^(atmega328|stm32f103)$/.test(req.mcu) ? `Der 8-MHz-Quarz gehört schon zur Grundbeschaltung des ${MC}.` : 'Das Modul enthält seinen Quarz bereits.', alternatives: [], risks: [] })
   } else {
     if (f.has('usb-serial')) {
       if (usbData) {
@@ -506,12 +511,14 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     risks: ['Grüne und blaue LEDs haben 2,8–3,2 V Flussspannung und leuchten an 3,3 V mit 1 kΩ nur schwach.']
   })
   if (f.has('can')) {
-    add(blk('can'), 'CAN-Transceiver am TWAI-Controller')
+    // liegen die CAN-Pins im Chip fest (STM32), sonst frei über die GPIO-Matrix (ESP32)
+    const canPins = !!spec?.free.some(p => p.caps.includes('cantx'))
+    add(blk('can'), canPins ? 'CAN-Transceiver am CAN-Controller' : 'CAN-Transceiver am TWAI-Controller')
     add(connectorBlock('j_can', 'CAN-Anschluss', 'terminal', ['CANH', 'CANL', 'GND']), 'Busanschluss CANH/CANL/GND')
-    signals.push({ signal: 'CAN_TX', why: 'TWAI-Sender → D des SN65HVD230 (frei über die GPIO-Matrix)', need: 'out' }, { signal: 'CAN_RX', why: 'R des SN65HVD230 → TWAI-Empfänger', need: 'in' })
+    signals.push({ signal: 'CAN_TX', why: canPins ? 'Sender des CAN-Controllers → D des SN65HVD230' : 'TWAI-Sender → D des SN65HVD230 (frei über die GPIO-Matrix)', need: canPins ? 'cantx' : 'out' }, { signal: 'CAN_RX', why: canPins ? 'R des SN65HVD230 → Empfänger des CAN-Controllers' : 'R des SN65HVD230 → TWAI-Empfänger', need: canPins ? 'canrx' : 'in' })
     decisions.push({
-      topic: 'CAN-Bus', choice: `SN65HVD230 (3,3 V)${spec?.can ? ' am TWAI-Controller' : ''}, Klemme CANH/CANL/GND, 120-Ω-Abschluss über eine Lötbrücke`,
-      why: (!spec?.can ? `${mcu ? `Der ${MC}` : 'Die Platine'} hat keinen CAN-Controller, hier entsteht nur der Transceiver.` : `Der ${MC} hat einen CAN-2.0-Controller (TWAI) eingebaut, es fehlt nur der Transceiver.`) + ' Der SN65HVD230 läuft direkt an 3,3 V – kein Pegelwandler, bis 1 Mbit/s.',
+      topic: 'CAN-Bus', choice: `SN65HVD230 (3,3 V)${canPins ? ' am CAN-Controller' : spec?.can ? ' am TWAI-Controller' : ''}, Klemme CANH/CANL/GND, 120-Ω-Abschluss über eine Lötbrücke`,
+      why: (!spec?.can ? `${mcu ? `Der ${MC}` : 'Die Platine'} hat keinen CAN-Controller, hier entsteht nur der Transceiver.` : `Der ${MC} hat einen CAN-2.0-Controller${canPins ? '' : ' (TWAI)'} eingebaut, es fehlt nur der Transceiver.`) + ' Der SN65HVD230 läuft direkt an 3,3 V – kein Pegelwandler, bis 1 Mbit/s.',
       alternatives: ['TJA1051T/3 für robustere Busseite (5 V Versorgung, 3,3-V-Logik)', 'Isolierter Transceiver (ISO1050), wenn die Geräte unterschiedliche Massen haben'],
       risks: ['Die Lötbrücke „120R" ist ab Werk offen: Sitzt die Platine an einem der beiden Busenden, muss sie geschlossen werden.',
         // Busschutz wird unten für CAN immer eingesetzt, wenn er gewählt ist
