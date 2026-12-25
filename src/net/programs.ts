@@ -103,6 +103,16 @@ export async function windowsByCommand(image: string, own: () => number[]): Prom
   return n && /^\s*\d+\s*$/.test(n) ? Number(n) : null
 }
 /**
+ * MCP-Server, die Claude aus diesem Programm gestartet hat (claudeConnect.ts, PROCESS_MARK): alle und davon die hinter dem
+ * Vermittler, der die Verbindung bei einem Update hält. null = nicht feststellbar. Nur Windows.
+ */
+export async function claudeServers(image: string, mark: string, bridge: string): Promise<{ all: number; held: number } | null> {
+  const wql = psText(`Name='${image.replace(/[\\']/g, '\\$&')}'`)
+  const n = await output('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; $l = @(Get-CimInstance Win32_Process -Filter ${wql} | Where-Object { $_.CommandLine -like ${psText('*' + mark + '*')} }); $b = @(Get-CimInstance Win32_Process -Filter ${psText(`Name='${bridge.replace(/[\\']/g, '\\$&')}'`)} | ForEach-Object { $_.ProcessId }); "$($l.Count) $(@($l | Where-Object { $b -contains $_.ParentProcessId }).Count)"`])
+  const m = /^\s*(\d+) (\d+)\s*$/.exec(n ?? '')
+  return m ? { all: Number(m[1]), held: Number(m[2]) } : null
+}
+/**
  * Ersatz, wenn PowerShell gesperrt oder zu langsam ist: jeder Prozess dieses Namens mit einem Fenster, der nicht zu diesem
  * gehört. Ohne Fenster laufen die Hilfsprozesse und der Server, den Claude aus BoardLab.exe startet (claudeConnect.ts) – er
  * hielte sonst jedes Update auf. Was tasklist bei „kein Fenster" anzeigt, hängt von der Sprache ab und wird am

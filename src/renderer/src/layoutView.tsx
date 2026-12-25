@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { usePickedBy } from './picked'
 import type { Board, Vec2 } from '@core/model'
 import { padOutline, pointInPoly } from '@core/geom'
 import { runDrc } from '@core/drc'
@@ -126,6 +127,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   const [width, setWidth] = useState(0)
   const [viaSize, setViaSize] = useState(() => usualVia(board))
   const [sel, setSel] = useState<Pick[]>([])
+  usePickedBy(sel.map(p => p.k === 'fp' ? board.footprints[p.i]?.ref ?? '' : ''), sel.map(p => p.k === 'track' ? board.nets[board.tracks[p.i]?.net] ?? '' : p.k === 'via' ? board.nets[board.vias[p.i]?.net] ?? '' : ''))
   /** Die nächste Auswahl leuchtet nicht auf (aus dem Schaltplan mitgebracht) */
   const quiet = useRef(false)
   const [route, setRoute] = useState<Route | null>(null)

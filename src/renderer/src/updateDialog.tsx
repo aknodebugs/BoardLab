@@ -2,7 +2,8 @@
 // Rückmeldung nach dem Update und die Update-Einstellungen. Die Arbeit selbst macht der Hauptprozess (src/main/update.ts).
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import type { UpdateNote, UpdateSettings, UpdateStatus, UpdateStepId } from '../../update/types'
+import { TOOL_LABEL } from './assistantPanel'
+import type { UpdateClaude, UpdateNote, UpdateSettings, UpdateStatus, UpdateStepId } from '../../update/types'
 import type { UpdateApi } from './platform'
 import { errText } from './asyncGuard'
 
@@ -134,6 +135,13 @@ function Settings({ api, auth }: { api: UpdateApi; auth: UpdateStatus['auth'] })
   </details>
 }
 
+/** Was das Update für ein offenes Gespräch in Claude heißt */
+function ClaudeHint({ c }: { c: UpdateClaude }) {
+  return <p className="uclaude"><b>Claude ist gerade mit BoardLab verbunden.</b> {c.held >= c.servers
+    ? 'Die Verbindung hält: Claude wartet während der Installation, danach ist sein Projekt wieder offen.'
+    : 'Der Installer beendet diese Verbindung. Claudes letzter Stand ist gesichert; nach dem Update Claude neu starten. Unter „Mit Claude verbinden“ lässt sich die Verbindung haltbar machen, dann entfällt das.'}</p>
+}
+
 /** Kleiner Knopf in der Kopfzeile: Version, oder – wenn es etwas gibt – Update-Hinweis bzw. Fortschritt. */
 export function UpdateChip({ s, onClick }: { s: UpdateStatus | null; onClick: () => void }) {
   if (!s) return null
@@ -179,6 +187,7 @@ export function UpdateDialog({ api, s, onClose }: { api: UpdateApi; s: UpdateSta
       <h2>BoardLab {o.version} ist da</h2>
       <p className="hint">Installiert ist {o.current}. Download {mb(o.size)}{o.date ? `, veröffentlicht am ${day(o.date)}` : ''}. {o.notes.length > 1 ? `Die Änderungen der ${o.notes.length} Versionen seit ${o.current}:` : 'Die Änderungen:'}</p>
       <Changelog notes={o.notes} />
+      {s.claude && <ClaudeHint c={s.claude} />}
       <p className="hint">Möchtest du jetzt aktualisieren? BoardLab lädt den Installer, prüft ihn, sichert ungespeicherte Arbeit und startet danach neu – das dauert meist unter einer Minute.</p>
       {s.skipped === o.version && <p className="hint">Diese Version hattest du übersprungen.</p>}
       {s.error && <p className="uerr">{s.error}</p>}
@@ -198,8 +207,9 @@ export function UpdateDialog({ api, s, onClose }: { api: UpdateApi; s: UpdateSta
     body = <>
       <h2>{s.phase === 'ready' ? `BoardLab ${o?.version ?? ''} liegt bereit` : s.phase === 'error' ? 'Update unterbrochen' : `Update auf ${o?.version ?? ''}`}</h2>
       <Steps s={s} />
+      {s.waitsFor && <p className="uclaude"><b>Claude arbeitet gerade: {TOOL_LABEL[s.waitsFor] ?? s.waitsFor}.</b> Die Installation beginnt von selbst, sobald dieser Schritt fertig ist.{s.claude && s.claude.held < s.claude.servers ? ' Danach Claude neu starten.' : ''}</p>}
       <Progress s={s} />
-      {s.phase === 'ready' && <p className="hint">{!s.canInstall ? 'Diese Fassung ist nicht installiert (Entwicklungs- oder Testfassung): Der Installer wurde geladen und geprüft, wird hier aber nicht gestartet.' : s.installAt === 'quit' ? 'Wird beim Beenden von BoardLab still installiert. Beim nächsten Start läuft die neue Version.' : 'Bereit zum Neustart.'}</p>}
+      {s.phase === 'ready' && !s.waitsFor && <p className="hint">{!s.canInstall ? 'Diese Fassung ist nicht installiert (Entwicklungs- oder Testfassung): Der Installer wurde geladen und geprüft, wird hier aber nicht gestartet.' : s.installAt === 'quit' ? 'Wird beim Beenden von BoardLab still installiert. Beim nächsten Start läuft die neue Version.' : 'Bereit zum Neustart.'}</p>}
       {(s.phase === 'error' || s.phase === 'ready') && s.error && <p className="uerr">{s.error}</p>}
       <h3>Was gerade passiert</h3>
       <Log s={s} />
@@ -208,7 +218,8 @@ export function UpdateDialog({ api, s, onClose }: { api: UpdateApi; s: UpdateSta
       {busy && downloading && <button className="ghost left" onClick={() => void api.cancel()}>Abbrechen</button>}
       {s.phase === 'error' && <button onClick={() => void (s.offer ? api.start(s.installAt ?? 'now') : api.check())}>Erneut versuchen</button>}
       <button onClick={onClose}>{busy ? 'Im Hintergrund weiter' : 'Schließen'}</button>
-      {s.phase === 'ready' && s.canInstall && <button className="primary" onClick={() => void api.install()}>Jetzt neu starten</button>}
+      {s.waitsFor && <button onClick={() => void api.later()}>Erst beim Beenden</button>}
+      {s.phase === 'ready' && (s.canInstall || s.waitsFor) && <button className="primary" onClick={() => void api.install()}>{s.waitsFor ? 'Nicht warten, jetzt installieren' : 'Jetzt neu starten'}</button>}
     </>
   } else {
     // aktuell, offline, Fehler bei der Suche, noch nicht gesucht

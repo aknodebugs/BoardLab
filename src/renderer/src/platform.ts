@@ -1,6 +1,6 @@
 // Dateizugriff: in Electron über den Hauptprozess, im Browser über Datei-Dialog/Download.
 import type { UpdateSettings, UpdateStatus } from '../../update/types'
-import type { LiveMeta } from '../../net/liveView'
+import type { LiveMeta, LiveOrder } from '../../net/liveView'
 import type { Suggestion } from '../../core/design/suggest'
 import { docTracker } from '../../assistant/entwurf'
 import { BOARD_EXTENSIONS } from '@core/importBoard'
@@ -49,6 +49,7 @@ export interface UpdateApi {
   skip(version: string): Promise<UpdateStatus>
   unskip(): Promise<UpdateStatus>
   install(): Promise<UpdateStatus>
+  later(): Promise<UpdateStatus>
   seen(): Promise<UpdateStatus>
   runInstaller(): Promise<string>
   settings(): Promise<UpdateSettings>
@@ -302,6 +303,7 @@ export const updateApi: UpdateApi | null = api?.update ?? null
 /** Live zusehen, während Claude außerhalb der Anwendung arbeitet (nur Desktop, claudeView.tsx) */
 export interface ViewApi {
   list(): Promise<LiveMeta[]>; follow(id: number): Promise<void>; /** Stand ist gezeigt, der nächste darf kommen */ done(id: number): void
+  send(id: number, o: LiveOrder): Promise<boolean>
   onList(cb: (l: LiveMeta[]) => void): () => void; onBoard(cb: (f: { id: number; doc: number; text: string }) => void): () => void
 }
 export const viewApi: ViewApi | null = api?.view ?? null

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { usePickedBy } from './picked'
 import { isFiducial, type Board, type Footprint, type Vec2 } from '@core/model'
 import { refillZones } from '@core/edit/pour'
 import type { LibSymbol } from '@core/library/kicadLib'
@@ -84,6 +85,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
   const view = useRef({ x: 60, y: 40, s: 8 })
   const [tool, setTool] = useState<Tool>('select')
   const [sel, setSel] = useState<SchPick[]>([])
+  usePickedBy(sel.map(p => p.k === 'sym' ? sch.symbols[p.i]?.ref ?? '' : ''), sel.map(p => p.k === 'label' ? sch.labels[p.i]?.text ?? '' : ''))
   const [wire, setWire] = useState<Vec2 | null>(null)
   const [vFirst, setVFirst] = useState(false)
   const [labelText, setLabelText] = useState('')

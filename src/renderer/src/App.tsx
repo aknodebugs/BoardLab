@@ -17,7 +17,7 @@ import { quiet, sameParts, sameState } from './quiet'
 import { styleOf } from './boardStyle'
 import { MASKS, type BoardStyle, type MaskColor } from './three/paint'
 import { turboCss } from './three/colormap'
-import { ClaudeStrip, stepFor, useClaudeView } from './claudeView'
+import { ClaudeStrip, stepFor, useClaudeView, useWeakLink, WeakLink, type ClaudeEnd } from './claudeView'
 import { attachProject, backupClear, backupRead, backupWrite, backupWriteStrict, chatApi, droppedFiles, initialBoardFile, ipcMessage, onLiveRequest, openBoardFile, saveFile, saveProjectAs, saveProjectFile, updateApi, type Backup, type OpenedFile, type ProjectLock } from './platform'
 import { replacesProject } from '../../assistant/entwurf'
 import { version as APP_VERSION } from '../../../package.json'
@@ -1153,6 +1153,7 @@ export function App() {
   }), [])
   // Live zusehen: Claude arbeitet außerhalb (Claude-App, Claude Code) an seiner Kopie, dieses Fenster zeigt jeden Stand
   const claudeShown = useRef<Board | null>(null), claudeTab = useRef('')
+  const [claudeEnd, setClaudeEnd] = useState<(ClaudeEnd & { board: Board }) | null>(null)
   const claude = useClaudeView({
     free: !board && !preview && !loading && !newDlg && !claudeOpen && !updOpen && !libOpen,
     show: (next, fresh) => {
@@ -1166,17 +1167,21 @@ export function App() {
       liveRef.current = { board: next, preview: false, version: L.version + 1 }
       return true
     },
-    ended: (why, saved) => {
+    ended: (why, saved, by) => {
       const mine = claudeShown.current, still = sameState(liveRef.current.board, mine)
       claudeShown.current = null; claudeTab.current = ''
       if (!mine) return
       if (still && !saved && !filePathRef.current) setClean(null)
+      // bleibt stehen, bis der Stand gespeichert, geändert oder die Meldung geschlossen ist
+      if (why === 'gone' && still) { setClaudeEnd({ name: mine.name, saved, who: by, board: mine }); return }
       notify(why === 'edited' ? 'Du hast hier selbst weitergemacht: Das Fenster folgt Claude nicht mehr.' : why === 'error' ? 'Der Stand von Claude ließ sich nicht lesen – das Fenster folgt nicht mehr.'
         : why === 'gone' ? `Claude hat BoardLab beendet. ${saved ? 'Gespeichert ist der Stand in ' + saved + '.' : 'Der letzte Stand ist hier offen und noch nicht gespeichert.'}` : 'Das Fenster folgt Claude nicht mehr. Der Stand hier gehört jetzt dir.', 'info')
     }
   })
   // Selbst etwas geändert oder eine andere Datei geöffnet: gleich nicht mehr folgen, nicht erst beim nächsten Stand
   useEffect(() => { if (claudeShown.current && !sameState(board, claudeShown.current)) claude.left() }, [board]) // eslint-disable-line react-hooks/exhaustive-deps
+  const endShown = claudeEnd && board && sameState(board, claudeEnd.board) && (claudeEnd.saved || dirty) ? claudeEnd : null
+  const weakLink = useWeakLink(claudeOpen), weakShown = weakLink.show && !claude.at && !claude.offer && !endShown
   const followClaude = (id: number) => { if (mayLeave()) claude.follow(id) }
   // Der passende Schritt geht mit auf – bis der Nutzer selbst einen anderen wählt
   const claudeStep = claude.at && board && sameState(board, claudeShown.current) ? claudeTab.current ? stepFor(claude.at.tool, board) : stepFor(claude.at.tool, board) || (board.footprints.length ? 'view' : 'schematic') : ''
@@ -1381,7 +1386,7 @@ export function App() {
   }, [result, frame, steady, heatField])
 
   return (
-    <div className={'app' + (board && !preview ? ' hashead' : '') + (claude.at || claude.offer ? ' claudelive' : '') + (narrow ? ' narrow' : '') + (asideOpen ? '' : ' noaside')} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
+    <div className={'app' + (board && !preview ? ' hashead' : '') + (claude.at || claude.offer || endShown || weakShown ? ' claudelive' : '') + (narrow ? ' narrow' : '') + (asideOpen ? '' : ' noaside')} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
       <header>
         <div className="brand"><span className="logo" /><span className="brandname">BoardLab</span></div>
         <button onClick={open} title="Projekt oder Platine öffnen (KiCad, Altium, EAGLE, Fusion, EasyEDA, PADS, P-CAD, BoardLab)"><Icon name="open" /><span className="lbl">Öffnen…</span></button>
@@ -1420,7 +1425,8 @@ export function App() {
       </nav>
 
       <div className="work">
-      <ClaudeStrip v={claude} onFollow={followClaude} />
+      <ClaudeStrip v={claude} onFollow={followClaude} end={endShown} onEnd={() => setClaudeEnd(null)} onSave={saveNow} />
+      {weakShown && <WeakLink onOpen={() => setClaudeOpen(true)} onLater={weakLink.later} />}
       {board && !preview && <HeadBar key={proj} board={board} card={card} setCard={setCard} counts={counts} states={approvals} findings={stepFindings} electrics={electrics} netFocus={netFocus} setNetFocus={setNetFocus}
         onNote={b => editBoard(b, { view: true })} goChecks={() => { setCard(''); setTab('checks') }} goFlow={() => { setCard(''); setTab('flow') }}
         show={r => { if (r.sch) { setTab('schematic'); if (r.ref) setProbe(r.ref) } else { setSpot({ ...(r.at ? { at: r.at } : {}), ...(r.ref ? { ref: r.ref } : {}), n: Date.now() }); setTab('layout') } }} />}

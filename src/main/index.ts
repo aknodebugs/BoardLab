@@ -387,11 +387,11 @@ app.whenReady().then(() => {
   setupAssistant(() => mainWin, () => readSettings(settingsFile))
   try { setupClaude(() => mainWin, () => readSettings(settingsFile)) } catch (e) { console.error('Claude-Einrichtung:', e) }
   // Live zusehen bei Claude: nur die echte Anwendung meldet sich an (oder ein Test mit eigener Datei)
-  setupLiveView(() => mainWin, /^boardlab$/i.test(app.getName()) || process.env.BOARDLAB_LIVE_FILE ? liveFile() : '')
+  const claudeTool = setupLiveView(() => mainWin, /^boardlab$/i.test(app.getName()) || process.env.BOARDLAB_LIVE_FILE ? liveFile() : '')
   // Ein Fehler in der Update-Einrichtung darf nie das Fenster verhindern
   // Die mitgelieferte Grundbibliothek liegt absichtlich im Programmordner und kommt mit jedem Update neu – sie darf die
   // Warnung „Bibliothek liegt im Programmordner" nicht auslösen, darum bekommt die Update-Prüfung dann keinen Ordner.
-  try { setupUpdater(() => mainWin, () => isGrundbibliothek(libraryDir) ? '' : libraryDir) } catch (e) { console.error('Update-Einrichtung:', e) }
+  try { setupUpdater(() => mainWin, () => isGrundbibliothek(libraryDir) ? '' : libraryDir, claudeTool) } catch (e) { console.error('Update-Einrichtung:', e) }
   createWindow()
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
 })

@@ -75,6 +75,7 @@ contextBridge.exposeInMainWorld('boardlab', {
     skip: (version: string): Promise<unknown> => ipcRenderer.invoke('update:skip', version),
     unskip: (): Promise<unknown> => ipcRenderer.invoke('update:unskip'),
     install: (): Promise<unknown> => ipcRenderer.invoke('update:install'),
+    later: (): Promise<unknown> => ipcRenderer.invoke('update:later'),
     seen: (): Promise<unknown> => ipcRenderer.invoke('update:seen'),
     runInstaller: (): Promise<string> => ipcRenderer.invoke('update:runInstaller'),
     settings: (): Promise<unknown> => ipcRenderer.invoke('update:settings'),
@@ -102,6 +103,8 @@ contextBridge.exposeInMainWorld('boardlab', {
     list: (): Promise<unknown> => ipcRenderer.invoke('view:list'),
     follow: (id: number): Promise<void> => ipcRenderer.invoke('view:follow', id),
     done: (id: number) => ipcRenderer.send('view:done', id),
+    /** Hinweis, Pause oder Anhalten an Claude; false = gerade nicht verbunden */
+    send: (id: number, order: unknown): Promise<boolean> => ipcRenderer.invoke('view:send', id, order),
     onList: (cb: (l: unknown) => void) => { const h = (_e: unknown, l: unknown) => cb(l); ipcRenderer.on('view:list', h); return () => { ipcRenderer.removeListener('view:list', h) } },
     onBoard: (cb: (f: unknown) => void) => { const h = (_e: unknown, f: unknown) => cb(f); ipcRenderer.on('view:board', h); return () => { ipcRenderer.removeListener('view:board', h) } }
   },

@@ -1,10 +1,11 @@
 // Vermittler zwischen Claude und dem MCP-Server (native/bruecke): Die Verbindung übersteht das Ende des Servers.
 //   npx tsx tests/bruecke.ts
 import { spawn, type ChildProcess } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { build } from 'esbuild'
+import { BRIDGE, chooseEntry, installBridge } from '../src/main/claudeConnect'
 import { alive, maintenanceFile } from '../src/net/heim'
 
 const { buildBridge, cargo } = await import('../tools/bruecke.mjs' as string) as { buildBridge: (o: { quiet: boolean }) => { exe: string; version: string }; cargo: () => string }
@@ -34,10 +35,19 @@ class Claude {
   async hello() { await this.ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-ai', version: '1' } }); this.send({ method: 'notifications/initialized' }); await this.ask('tools/list'); return this }
   async tool(name: string, args: object = {}) { const t = Date.now(), m = await this.ask('tools/call', { name, arguments: args }), texts = (m.result.content as { type: string; text: string }[]).filter(c => c.type === 'text').map(c => c.text); let json: any = null; try { json = JSON.parse(texts[0]) } catch { /* Meldung */ } return { error: !!m.result.isError, text: texts[0], more: texts.slice(1).join(' | '), json, ms: Date.now() - t } }
   /** Nummern der Server unter diesem Vermittler, aus dessen Kennung in der Sitzungssicherung */
-  async server() { const { readdirSync, readFileSync } = await import('node:fs'); const d = join(home, '.boardlab', 'sitzungen'); for (const n of readdirSync(d)) try { const pid = Number(readFileSync(join(d, n, 'lebt'), 'utf8')); if (alive(pid) && !Claude.others.has(pid)) return pid } catch { /* beendet */ } return 0 }
+  async server() { const d = join(home, '.boardlab', 'sitzungen'); for (const n of readdirSync(d)) try { const pid = Number(readFileSync(join(d, n, 'lebt'), 'utf8')); if (alive(pid) && !Claude.others.has(pid)) return pid } catch { /* beendet */ } return 0 }
   static others = new Set<number>()
 }
 try {
+  console.log('Einrichten')
+  const dir = join(home, '.boardlab'), env = { ...process.env, USERPROFILE: home, HOME: home, APPDATA: join(home, 'AppData') }, direct = { command: node, args: [script, '--type=boardlab-mcp'] }
+  const pick = await chooseEntry(direct, exe, dir, env, root); ok(!pick.note && pick.entry.command === join(dir, BRIDGE) && pick.entry.args[0] === node, 'hingelegt, einmal gestartet, Eintrag über den Vermittler' + (pick.note ?? ''))
+  const run = spawn(pick.entry.command, pick.entry.args, { env, windowsHide: true }), newer = join(root, 'neu.exe'); await wait(500)
+  writeFileSync(newer, Buffer.concat([readFileSync(exe), Buffer.from('neuer')])); await installBridge(newer, dir)
+  ok(readFileSync(join(dir, BRIDGE)).equals(readFileSync(newer)) && run.exitCode === null && readdirSync(dir).some(n => /\.alt-/.test(n)), 'neue Fassung hingelegt, während die alte noch läuft')
+  run.stdin.end(); await new Promise(r => run.on('exit', r)); await wait(100); await installBridge(exe, dir); await installBridge(exe, dir); ok(readdirSync(dir).filter(n => /\.exe$/.test(n)).length === 1, 'die alte wird danach weggeräumt')
+
+  console.log('Durchreichen')
   const c = await new Claude().hello()
   await c.tool('build_design', { text: '4 Lastausgänge mit je 2 A, 24 V, ESP32-S3, CAN und RS-485' }); const full = (await c.tool('project_summary')).json.board
   ok(full.components > 40, `Entwurf über den Vermittler: ${full.components} Bauteile`)

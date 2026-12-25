@@ -54,9 +54,8 @@ export class Sitzung {
 
   /** Stand dieser Sitzung wieder öffnen, falls es einen gibt (Neustart nach Update oder Absturz) */
   resume() {
-    this.beat()
     const l = readLage(this.dir)
-    if (!l) { if (existsSync(join(this.dir, 'lage.json'))) this.aside('Der gesicherte Stand war nicht lesbar'); return }
+    if (l) this.beat(); else { if (existsSync(join(this.dir, 'lage.json'))) this.aside('Der gesicherte Stand war nicht lesbar'); return }
     const mark = join(this.dir, 'laedt'), tries = Number(readJson<number>(mark)) || 0
     if (tries >= 2) { this.aside(`„${l.name}" hat BoardLab beim Öffnen zweimal beendet`); return }
     try {
@@ -87,7 +86,6 @@ export class Sitzung {
   private aside(why: string) {
     const to = `${this.dir}-defekt-${Date.now().toString(36)}`
     try { renameSync(this.dir, to) } catch { try { rmSync(join(this.dir, 'lage.json'), { force: true }) } catch { /* bleibt liegen */ } }
-    this.beat()
     this.news.push(`BoardLab wurde neu gestartet. ${why}; es ist kein Projekt offen. Der Stand liegt noch in ${to}. Das Projekt aus der zuletzt gespeicherten Datei öffnen und dem Nutzer das sagen.`)
   }
 
@@ -100,7 +98,7 @@ export class Sitzung {
     try {
       const k = this.s.mark(), sig = this.sig()
       if (k.board === this.last.board && sig === this.last.sig) return
-      mkdirSync(this.dir, { recursive: true })
+      if (!existsSync(join(this.dir, 'lebt'))) this.beat()
       const file = (b: Board) => {
         let f = this.files.get(b)
         if (!f) { f = `b${++this.seq}.gz`; replaceFile(join(this.dir, f), gzipSync(saveProject(b, this.version), { level: 1 })); this.files.set(b, f) }
@@ -160,11 +158,11 @@ export function tidy(root = sessionsDir(), now = Date.now(), maxBytes = MAX_BYTE
   const gone: string[] = []
   let names: string[] = []; try { names = readdirSync(root) } catch { return gone }
   const all = names.map(n => {
-    const dir = join(root, n); let size = 0, at = 0
-    try { for (const f of readdirSync(dir)) { const s = statSync(join(dir, f)); size += s.size; if (f !== 'lebt') at = Math.max(at, s.mtimeMs) } } catch { /* kein Ordner */ }
-    return { n, dir, size, at: at || mtime(dir), kept: !!readLage(dir)?.gespeichert }
+    const dir = join(root, n); let size = 0, at = 0, bare = true
+    try { for (const f of readdirSync(dir)) { const s = statSync(join(dir, f)); size += s.size; if (f !== 'lebt') { at = Math.max(at, s.mtimeMs); bare = false } } } catch { /* kein Ordner */ }
+    return { n, dir, size, bare, at: at || mtime(dir), kept: !!readLage(dir)?.gespeichert }
   }).filter(x => !inUse(x.dir)).sort((a, b) => Number(b.kept) - Number(a.kept) || a.at - b.at)
   let sum = all.reduce((s, x) => s + x.size, 0)
-  for (const x of all) if (now - x.at > DAYS * 864e5 || sum > maxBytes || (!x.size && now - x.at > 864e5)) try { rmSync(x.dir, { recursive: true, force: true }); gone.push(x.n); sum -= x.size } catch { /* gesperrt: nächstes Mal */ }
+  for (const x of all) if (now - x.at > DAYS * 864e5 || sum > maxBytes || (x.bare && now - x.at > 864e5)) try { rmSync(x.dir, { recursive: true, force: true }); gone.push(x.n); sum -= x.size } catch { /* gesperrt: nächstes Mal */ }
   return gone
 }
