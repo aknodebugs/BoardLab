@@ -9,8 +9,8 @@ import { ipc2221Width } from '../../checks'
 import { netCurrents } from '../../current/ampacity'
 import { isRectBoard, setBoardRect } from '../../schematic/toBoard'
 import { antennaArea, boxInOutline, isConnector, mouthOf, picoAntennaArea, placeGroups, r3, seedOf, type PlaceJoin, type PlaceResult, type Side } from '../place'
-import { buildCells, type Cell, type Placed } from './cells'
-import { floorplan, type Area, type State, type Unit, type UnitG } from './floor'
+import { buildCells, type Cell, type Held, type Placed } from './cells'
+import { floorplan, turnTo, type Area, type State, type Unit, type UnitG } from './floor'
 import { maskOf, partBoxes, partGeo, shiftBox, unite, type Box, type PartG, type Rot } from './geo'
 import { analyse, type Roles } from './roles'
 
@@ -25,6 +25,7 @@ export interface LayoutOptions {
   /** Zahl der Varianten */ variants?: number
   /** Befestigungslöcher dürfen in die Ecken gesetzt werden, auch wenn das Maß feststeht (sonst bleiben sie dann stehen) */ holesFree?: boolean
   /** Lochbild eines vorhandenen Rahmens: Abstand der vier Löcher in mm, bleibt auch, wenn die Platine wächst (dann als starre Gruppe verschiebbar) */ holePitch?: number
+  /** Motoranschlüsse (Index der Bauteile), die je an eine Ecke bzw. einen Arm gehören */ arms?: number[]
   /** Zeitgrenze für alle Varianten (ms); mindestens eine wird immer gerechnet */ budgetMs?: number
   onProgress?: (text: string) => void
   shouldStop?: () => boolean
@@ -51,6 +52,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   const at = (ref: string) => board.footprints.findIndex(f => f.ref === ref)
   const bb = board.bbox, W0 = bb.maxX - bb.minX, H0 = bb.maxY - bb.minY
   let inRow = 0
+  const plain = isRectBoard(board)
   let items: Item[] = [], units: Unit[] = []
   const skip = new Set<number>()
 
@@ -61,6 +63,8 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   const roles = analyse(board, skip)
   const cur = netCurrents(board)
   const netW = board.nets.map((n, i) => i === 0 || roles.gnd[i] ? 0 : (roles.rail[i] ? 0.6 : /USB_?D|D[+-]$|CAN[HL_]|RS485_[AB]/i.test(n) ? 1.6 : 1) + Math.min(4, 0.8 * (cur.get(i)?.current ?? 0)))
+  // Motoranschlüsse stehen weit auseinander an den Ecken: ihre Leitungen zählen mehr, damit der Treiber zu ihnen rückt und nicht zur Mitte
+  for (const fi of o.arms ?? []) for (const n of new Set(board.footprints[fi].pads.map(p => p.net))) if (netW[n] && !roles.rail[n]) netW[n] *= 2
   const fixed = new Set((o.fixed ?? []).map(at).filter(i => i >= 0))
   for (const fi of fixed) { const p = roles.parts.get(fi); if (p) { p.owner = undefined; delete p.pin } }
   const makeUnit = (id: string, parts: Placed[], extra: Partial<Unit>, reserve: Box[] = [], front?: Side): Unit => {
@@ -79,13 +83,23 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     })
     return { id, g, exits: 0, ...extra, ...(front && extra.edge ? { edge: { ...extra.edge, front } } : {}) }
   }
-  const baseCells = buildCells(board, roles, geo), rowed = inRows(baseCells).length < baseCells.length
+  // Kleinteile an einem feststehenden Teil: nur dort, wo Platine ist und kein anderes festes Teil liegt
+  const held = new Map<number, Held>(), firm = [...fixed].filter(fi => roles.parts.has(fi))
+  const square = (f: Footprint) => { const r = ((f.rot % 360) + 360) % 360; return Math.abs(r - Math.round(r / 90) * 90) < 0.01 ? Math.round(r / 90) % 4 : -1 }
+  for (const fi of firm) {
+    const f = board.footprints[fi], q = square(f)
+    if (q < 0) cache.set(fi, exactGeo(f))
+    const others = firm.filter(i => i !== fi).map(i => ({ m: maskOf(board.footprints[i]), r: partBoxes(board.footprints[i]) }))
+    const onBoard = (r: Box, d: Rot) => shiftBox(boxTurn(r, q < 0 ? 0 : (q - d + 4) % 4), f.at.x, f.at.y)
+    held.set(fi, { skew: q < 0, far: (r, d) => { const b = onBoard(r, d); return Math.hypot((b[0] + b[2] - bb.minX - bb.maxX) / 2, (b[1] + b[3] - bb.minY - bb.maxY) / 2) }, room: (r, d) => { const b = onBoard(r, d); return boxInOutline([b[0] - 0.3, b[1] - 0.3, b[2] + 0.3, b[3] + 0.3], board.outline) && !others.some(o => [...o.r.rects, ...o.r.wings].some(z => Math.min(z[2], b[2]) - Math.max(z[0], b[0]) > -0.1 && Math.min(z[3], b[3]) - Math.max(z[1], b[1]) > -0.1)) } })
+  }
+  const baseCells = buildCells(board, roles, geo, held), single = inRows(baseCells, false).length, rowed = single < baseCells.length, stacked = rowed && inRows(baseCells, true).length < single
   const hasRf = [...roles.parts.values()].some(p => p.kind === 'rf')
   const connSides: Side[] = hasRf ? ['left', 'right', 'bottom'] : ['left', 'right', 'bottom', 'top']
 
   /** Einheiten bilden; rows: gleiche Kanäle (Klemme oder Baustein samt Kleinteilen) in einer Reihe */
   // inner: Taster, LEDs und stehende Stiftleisten dürfen nach innen (nur wenn es an der Kante nicht passt)
-  const prepare = (rows: boolean, inner = false) => {
+  const prepare = (rows: number, inner = false) => {
   items = []
   const onNets = new Map<number, Set<Item>>()
   for (const { join, fis } of rigid) {
@@ -98,18 +112,18 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   }
 
   // ── Einheiten aus den Mikro-Anordnungen ──
-  const cells = rows ? inRows(baseCells) : baseCells, rowCells: typeof cells = []
+  const cells = rows ? inRows(baseCells, rows === 2, rows === 3) : baseCells, rowCells: typeof cells = []
   const pinName = (fi: number, re: RegExp) => board.footprints[fi].pads.some(p => re.test(p.pin ?? ''))
   for (const c of cells) {
     const p = roles.parts.get(c.root)!, f = board.footprints[c.root], id = p.group
     if (fixed.has(c.root)) {
-      const rot = ((f.rot % 360) + 360) % 360, k = Math.round(rot / 90) % 4, sq = Math.abs(rot - Math.round(rot / 90) * 90) < 0.01
-      if (!sq) cache.set(c.root, exactGeo(f))
-      items.push({ unit: makeUnit(id, c.parts, { fixed: { x: f.at.x, y: f.at.y, k: ((k - c.parts[0].d + 4) % 4) as Rot } }), parts: c.parts, refs: c.parts.map(q => board.footprints[q.fi].ref) })
+      const q = square(f)
+      items.push({ unit: makeUnit(id, c.parts, { fixed: { x: f.at.x, y: f.at.y, k: (q < 0 ? 0 : (q - c.parts[0].d + 4) % 4) as Rot } }), parts: c.parts, refs: c.parts.map(q => board.footprints[q.fi].ref) })
       continue
     }
     if ((p.kind === 'button' && f.pads.length <= 6 && !/Rotary/i.test(f.lib + f.props.FootprintId)) || p.kind === 'led') { if (!inner) { rowCells.push(c); continue } }
     const want = o.edges?.[f.ref], extra: Partial<Unit> = {}
+    if (o.arms?.includes(c.root)) { extra.arm = true; if (!plain) { items.push({ unit: makeUnit(id, c.parts, extra), parts: c.parts, refs: c.parts.map(q => board.footprints[q.fi].ref) }); continue } }
     if (p.kind === 'rf') Object.assign(extra, { edge: { front: 'top', sides: ['top'], inset: 0 }, radio: true })
     else if (p.kind === 'conn') {
       const m = geo(c.root)[c.parts[0].d].mouth
@@ -163,12 +177,11 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   }
 
   // ── Größe und Varianten ──
-  prepare(false)
+  prepare(0)
   if (!items.length) return []
   // Platzbedarf der stärker belegten Seite
   const areaOn = (bit: number) => units.reduce((s, u) => s + u.g[0].rects.reduce((a, r, i) => a + (u.g[0].mask[i] & bit ? (r[2] - r[0] + gap) * (r[3] - r[1] + gap) : 0), 0), 0)
   const need = Math.max(areaOn(1), areaOn(2))
-  const plain = isRectBoard(board)
   const holeAt = (w: number, h: number) => {
     const hs = items.filter(i => i.hole)
     // vier Löcher in vier Ecken der alten Platine behalten ihre Ecke
@@ -194,8 +207,9 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   const late = () => stop() || (o.budgetMs !== undefined && Date.now() - t0 > o.budgetMs)
   for (let v = 0; v < n; v++) {
     if (v && late()) break
-    // gibt es gleiche Kanäle, stehen sie in jeder zweiten Variante in einer Reihe
-    const rows = rowed && v % 2 === 0
+    // gibt es gleiche Kanäle, kommen zuerst die Varianten mit einer Reihe dran (mit dem Treiber gleich hinter seinem Relais
+    // bzw. seiner Klemme, wenn es ihn gibt), dazwischen eine ohne
+    const rows = !rowed ? 0 : stacked ? [1, 2, 0, 3][v % 4] : [1, 0, 3, 0][v % 4]
     if (rowed || v) prepare(rows)
     o.onProgress?.(`Anordnung: Variante ${v + 1} von ${n}`)
     const seed = seed0 + v * 101 + 1
@@ -204,11 +218,13 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
       const area: Area = { x0: bb.minX, y0: bb.minY, x1: bb.maxX, y1: bb.maxY, ...(plain ? {} : { loops: board.outline }) }
       const room = Math.abs(polyArea(board.outline[0] ?? [])) / need, loose = Math.max(0, Math.min(1.2, (room - 1.9) / 2))
       let r = run(area, seed, steps * 6, undefined, loose)
+      // gibt es schon eine saubere Anordnung, lohnt das lange Nachbessern dieser hier nicht
+      const done = () => late() || out.some(x => x.clean)
       if (r.bad > 0 && loose) { const q = run(area, seed, steps * 6); if (q.bad < r.bad) r = q }
       // passt es nicht: enger zusammen und näher an die Kante (0,2 mm Hofabstand reicht zum Bestücken, Richtwert)
       const tight: [number, number][] = [[gap, margin], [Math.min(gap, 0.4), Math.min(margin, 0.5)], [0.15, Math.min(margin, 0.3)]]
-      for (let k = 1; k < 4 && r.bad > 0 && !(k > 1 && late()); k++) { const q = run(area, seed + 13 * k, steps * 6, undefined, 0, ...tight[k - 1]); if (q.bad < r.bad) r = q }
-      if (r.bad > 0 && !stop()) {
+      for (let k = 1; k < 4 && r.bad > 0 && !(k > 1 && done()); k++) { const q = run(area, seed + 13 * k, steps * 6, undefined, 0, ...tight[k - 1]); if (q.bad < r.bad) r = q }
+      if (r.bad > 0 && !done()) {
         prepare(rows, true)
         let q = run(area, seed + 71, steps * 6, undefined, 0, ...tight[1])
         if (q.bad > 0 && !late()) { const q2 = run(area, seed + 72, steps * 6, undefined, 0, ...tight[2]); if (q2.bad < q.bad) q = q2 }
@@ -256,26 +272,68 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     return [one, one, one, one]
   }
 
-  /** Gleiche Einheiten (gleiches Ankerteil, gleiche Kleinteile) nebeneinander als eine Einheit, in der Reihenfolge der Bezeichner */
-  function inRows(list: Cell[]): Cell[] {
+  /**
+   * Gleiche Einheiten (gleiches Ankerteil, gleiche Kleinteile) nebeneinander als eine Einheit, in der Reihenfolge der
+   * Bezeichner und jede genau wie die erste. stack: Gehört zu jedem Kanal ein zweiter Baustein (Optokoppler zum Relais),
+   * kommt dessen Einheit gleich dahinter. back: Reihen aus Bausteinen in umgekehrter Reihenfolge (sie können der Klemmenreihe
+   * auch um 180° gedreht gegenüberstehen).
+   */
+  function inRows(list: Cell[], stack: boolean, back = false): Cell[] {
     inRow = 0
-    const sig = (c: Cell) => { const k = roles.parts.get(c.root)!.kind; return c.parts.length < 2 || (k !== 'conn' && k !== 'ic') || c.parts.some(p => fixed.has(p.fi)) || c.root === roles.mcu ? '' : [board.footprints[c.root].side, ...c.parts.map(p => board.footprints[p.fi].lib + '/' + board.footprints[p.fi].value)].join('|') }
-    const by = new Map<string, Cell[]>(), out: Cell[] = []
+    const kind = (i: number) => roles.parts.get(i)!.kind, libOf = (i: number) => { const f = board.footprints[i]; return kind(i) === 'conn' ? f.lib : f.lib + '/' + f.value }
+    const sig = (c: Cell) => c.parts.length < 2 || (kind(c.root) !== 'conn' && kind(c.root) !== 'ic') || c.parts.some(p => fixed.has(p.fi)) || c.root === roles.mcu || o.arms?.includes(c.root) ? '' : [board.footprints[c.root].side, libOf(c.root), ...c.parts.filter(p => p.fi !== c.root).map(p => libOf(p.fi)).sort()].join('|')
+    const boxOf = (ps: Placed[]) => unite(ps.flatMap(p => geo(p.fi)[p.d].rects.map(r => shiftBox(r, p.x, p.y))))
+    const num = (c: Cell) => Number(/\d+/.exec(board.footprints[c.root].ref)?.[0] ?? 0)
+    // Kennung eines Teils im Kanal: Bauform, Wert und an welchen Pins des Ankerteils es hängt
+    const role = (c: Cell, fi: number) => libOf(fi) + '#' + board.footprints[fi].pads.map(p => p.num + ':' + (p.net > 0 ? board.footprints[c.root].pads.filter(q => q.net === p.net).map(q => q.num).join('+') : '')).sort().join(',')
+    const like = (first: Cell, c: Cell): Placed[] => {
+      const by = new Map(first.parts.map(p => [role(first, p.fi), p] as const)), ps = c.parts.map(p => { const q = by.get(role(c, p.fi)); return q && { ...q, fi: p.fi } })
+      return by.size === first.parts.length && ps.every(Boolean) && new Set(ps.map(p => `${p!.x}/${p!.y}`)).size === ps.length ? ps as Placed[] : c.parts
+    }
+    const most = fit ? 110 : 0.94 * Math.max(W0, H0), by = new Map<string, Cell[]>(), out: Cell[] = []
     for (const c of list) { const s = sig(c); if (s) (by.get(s) ?? by.set(s, []).get(s)!).push(c); else out.push(c) }
-    for (const l of by.values()) {
-      const u = (c: Cell) => unite(c.parts.flatMap(p => geo(p.fi)[p.d].rects.map(r => shiftBox(r, p.x, p.y))))
-      const w = l.reduce((s, c) => { const b = u(c); return s + b[2] - b[0] + 1 }, 0)
-      if (l.length < 2 || w > (fit ? 110 : 0.94 * Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY))) { out.push(...l); continue }
-      const num = (c: Cell) => Number(/\d+/.exec(board.footprints[c.root].ref)?.[0] ?? 0)
+    const groups = [...by.values()].filter(l => l.length > 1 || (out.push(...l), false)).map(l => { const s = [...l].sort((a, b) => num(a) - num(b)); return s.map(c => ({ root: c.root, parts: like(s[0], c) })) })
+    /** Reihe setzen; false = zu lang */
+    const lay = (chan: Placed[][]): boolean => {
+      const bs = chan.map(boxOf), w = bs.reduce((s, b) => s + b[2] - b[0] + 0.6, -0.6)
+      if (w > most) return false
       let x = 0
       const parts: Placed[] = []
-      for (const c of [...l].sort((a, b) => num(a) - num(b))) {
-        // jeder Kanal genau wie der erste, wenn die Teile sich entsprechen (gleiche Lage, gleiche Drehung)
-        const b = u(c); parts.push(...c.parts.map(p => ({ ...p, x: r3(p.x + x - b[0]) }))); x += b[2] - b[0] + 1
-      }
-      inRow += l.length
-      out.push({ root: parts[0].fi, parts })
+      chan.forEach((ps, i) => { parts.push(...ps.map(p => ({ ...p, x: r3(p.x + x - bs[i][0]) }))); x += bs[i][2] - bs[i][0] + 0.6 })
+      inRow += chan.length
+      out.push({ root: chan[0][0].fi, parts })
+      return true
     }
+    const used = new Set<number>(), netsIn = (c: Cell) => new Set(c.parts.flatMap(p => board.footprints[p.fi].pads.map(q => q.net)).filter(n => n > 0))
+    if (stack) groups.forEach((A, ia) => {
+      if (used.has(ia) || kind(A[0].root) !== 'conn') return
+      for (let ib = 0; ib < groups.length; ib++) {
+        const B = groups[ib]
+        if (ib === ia || used.has(ib) || B.length !== A.length || kind(B[0].root) !== 'ic') continue
+        // Netze, die nur dieser Kanal kennt, verbinden beide Einheiten
+        const nA = A.map(netsIn), nB = B.map(netsIn), only = (n: number) => nA.filter(s => s.has(n)).length === 1 && nB.filter(s => s.has(n)).length === 1
+        const mate = nA.map(s => nB.findIndex(t => [...s].some(n => t.has(n) && only(n))))
+        if (mate.includes(-1) || new Set(mate).size !== mate.length) continue
+        const front = geo(A[0].root)[A[0].parts.find(p => p.fi === A[0].root)!.d].mouth ?? 'bottom', back = turnTo(front, 'bottom'), base = A[0].parts.map(p => turn(p, back)), bA = boxOf(base)
+        // Drehung des hinteren Teils: schmale Reihe, dann kurze Wege zum vorderen
+        const cost = (k: number) => {
+          const ps = B[mate[0]].parts.map(p => turn(p, k)), b = boxOf(ps), dx = (bA[0] + bA[2] - b[0] - b[2]) / 2, dy = bA[1] - 0.6 - b[3]
+          const at = (l: Placed[], n: number, x: number, y: number) => l.flatMap(p => geo(p.fi)[p.d].pads.filter(q => q.net === n).map(q => ({ x: p.x + q.x + x, y: p.y + q.y + y })))
+          let wire = 0
+          for (const n of nA[0]) if (nB[mate[0]].has(n) && only(n)) { let m = Infinity; for (const p of at(base, n, 0, 0)) for (const q of at(ps, n, dx, dy)) m = Math.min(m, Math.abs(p.x - q.x) + Math.abs(p.y - q.y)); wire += m }
+          return { c: 3 * Math.max(b[2] - b[0], bA[2] - bA[0]) + 0.5 * (b[3] - b[1]) + wire, k, dx, dy }
+        }
+        const best = [0, 1, 2, 3].map(cost).reduce((a, b) => b.c < a.c - 1e-6 ? b : a)
+        if (lay(A.map((c, i) => [...c.parts.map(p => turn(p, back)), ...B[mate[i]].parts.map(p => { const q = turn(p, best.k); return { ...q, x: r3(q.x + best.dx), y: r3(q.y + best.dy) } })]))) { used.add(ia); used.add(ib); break }
+      }
+    })
+    groups.forEach((l, i) => {
+      if (used.has(i)) return
+      // Klemmen bleiben, wie sie zur Kante stehen; Bausteine stehen quer zur Reihe, wenn sie so schmaler sind
+      const flat = l.map(c => c.parts), side = l.map(c => c.parts.map(p => turn(p, 1))), width = (r: Placed[][]) => r.reduce((s, ps) => { const b = boxOf(ps); return s + b[2] - b[0] }, 0)
+      const row = kind(l[0].root) === 'ic' && width(side) < width(flat) ? side : flat
+      if (!lay(back && kind(l[0].root) === 'ic' ? [...row].reverse() : row)) out.push(...l)
+    })
     return out
   }
 
@@ -321,7 +379,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     b.footprints.forEach((f, i) => { if (!placed.has(i) && f.ref && (!boxInOutline(footprintBox(f), b.outline) || ((isFiducial(f) || isTestPoint(f)) && [...boxes.values()].some(l => l.some(x => touch(footprintBox(f), x)))))) outside.push(f.ref) })
     const over: string[] = []
     if (r.bad > 0) for (const i of placed) for (const j of placed) if (i < j && maskOf(b.footprints[i]) & maskOf(b.footprints[j]) && boxes.get(i)!.some(p => boxes.get(j)!.some(q => Math.min(p[2], q[2]) - Math.max(p[0], q[0]) > 0.02 && Math.min(p[3], q[3]) - Math.max(p[1], q[1]) > 0.02))) over.push(`${b.footprints[i].ref}/${b.footprints[j].ref}`)
-    return { ...(over.length ? { overlaps: over } : {}), board: b, w, h, groups: groupsOut, outside: [...new Set(outside)], cost: r.cost + 0.08 * w * h - (inRow ? 25 * inRow : 0), wire: r.wire, crossings: r.cross, clean: r.bad === 0 && !outside.length, aspect, seed }
+    return { ...(over.length ? { overlaps: over } : {}), board: b, w, h, groups: groupsOut, outside: [...new Set(outside)], cost: r.cost + 0.08 * w * h - 40 * inRow, wire: r.wire, crossings: r.cross, clean: r.bad === 0 && !outside.length, aspect, seed }
   }
 }
 

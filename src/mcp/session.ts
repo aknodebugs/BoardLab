@@ -19,7 +19,7 @@ import { ASK_MAX, briefing, catalogAnswer, fixedAssumptions, knownAfter, leavesO
 import { fullCoverage, wishItems, type FullCoverage } from '../core/design/wish'
 import { approveText, askText, notYet, showAssumption, showQuestion, stageOf, type Approval, type AskVia } from './stages'
 import { buildFromPlan, planSymbols } from '../core/design/build'
-import { candidates, smallestFor, tidyRefs, type Candidate, type PlaceArgs } from './layout'
+import { candidates, heldParts, smallestFor, tidyRefs, type Candidate, type PlaceArgs } from './layout'
 import { swapPins } from '../core/design/layout/pinswap'
 import { routeBest } from '../core/design/layout/variants'
 import { addHoles } from '../core/design/layout/holes'
@@ -1496,6 +1496,7 @@ export class Session {
   private builtCoverage(): FullCoverage | undefined { return this.built ? fullCoverage(this.built.req, this.built, this.builtDropped, this.builtAnswers, this.board ?? undefined, this.tight) : undefined }
   /** Ganzen Entwurf aufbauen: neues Projekt, Schaltplan aus Bausteinen, Platine, Platzierung, Masseflächen, Netzklassen für Ströme. */
   buildDesign(a: DesignArgs & { route?: boolean }) {
+    const began = Date.now()
     // ohne Angaben gilt der letzte plan_design – neu gerechnet, damit Antworten des Nutzers seitdem (ask_user) zählen
     const args: DesignArgs | null = a.text || a.requirements ? a : this.lastArgs ? { ...this.lastArgs, ...(a.answers ? { answers: a.answers } : {}), ...(a.drop_missing ? { drop_missing: a.drop_missing } : {}) } : null
     const got = args ? this.requirementsOf(args) : null
@@ -1551,7 +1552,7 @@ export class Session {
     const wish = plan.req.board
     if (wish.holes?.n) this.board = addHoles(this.need(), wish.holes)
     // Wunschmaß: beide Maße fest = Umriss bleibt, nur eines = das andere richtet sich nach den Bauteilen
-    const sized: PlaceArgs = { ...(wish.w && wish.h ? { fit: false, holesFree: true } : wish.w ? { width: wish.w } : wish.h ? { height: wish.h } : {}), ...(wish.holes?.pitch ? { holePitch: wish.holes.pitch } : {}) }
+    const sized: PlaceArgs = { ...(wish.w && wish.h ? { fit: false, holesFree: true } : wish.w ? { width: wish.w } : wish.h ? { height: wish.h } : {}), ...(wish.holes?.pitch ? { holePitch: wish.holes.pitch } : {}), ...(/^Platine ist der Rahmen/.test(brief?.effective.get('drohne.rahmen') ?? '') ? { frame: true } : {}) }
     let list = this.placeList(sized, 5, 10_000)
     // Pins am Controller tauschen, wenn sich dadurch klar weniger kreuzt: Plan und Schaltplan neu, danach noch einmal anordnen
     const better = this.rest() > 25_000 ? this.swapPlan(plan, list[0]) : null
@@ -1583,14 +1584,19 @@ export class Session {
     if (a.route === false) planes()
     else {
       // die besten Anordnungen verlegen und die beste behalten (offen → Vias → Länge)
-      const best = routeBest(list, l => {
+      const end = this.deadline, until = Math.min(this.rest() - 3000, BUILD_MS - (Date.now() - began))
+      const within = (ms: number) => { this.deadline = Math.min(end || Infinity, Date.now() + ms); try { return this.routeAll({}) } finally { this.deadline = end } }
+      const best = routeBest(list, (l, ms) => {
         const p = this.takePlace(l as Candidate, sized)
         planes()
-        const r = this.routeAll({})
+        const r = within(ms)
         return { board: this.need(), open: r.open_after, errors: runDrc(this.need()).violations.filter(v => /^(width|clearance|short|overlap)$/.test(v.kind)).length, quality: layoutQuality(this.need()).score ?? 0, info: { p, r } }
-      }, { most: 3, budgetMs: Math.min(BUILD_MS, this.rest() - 3000), onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() })!
+      }, { most: 3, budgetMs: Math.max(5000, until), onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() })!
       if (this.cancelled?.()) throw new Cancelled()
       this.board = best.board; placed = best.info.p; routed = best.info.r
+      // was offen blieb, bekommt die übrige Zeit; schlechter darf es nicht werden
+      const left = BUILD_MS - (Date.now() - began)
+      if (best.open && left > 2500) { const r = within(Math.min(left, Math.max(2500, this.rest() - 3000))); if (r.open_after < best.open) routed = r; else this.board = best.board }
     }
     this.board = tidyRefs(this.need()).board
     // Leistungsteil nach dem Verlegen noch einmal messen: Masseflächen und Leiterbahnen stehen erst jetzt
@@ -1645,9 +1651,9 @@ export class Session {
   autoPlace(a: PlaceArgs) {
     for (const r of [...(a.fixed ?? []), ...Object.keys(a.edges ?? {})]) if (!this.need().footprints.some(f => f.ref === r)) throw new Error(`Bauteil ${r} gibt es auf der Platine nicht.`)
     // festgesetzte Teile (place_parts lock, add_hole) bleiben stehen, der Rest ordnet sich darum herum
-    const fest = this.need().footprints.filter(f => f.locked && f.ref).map(f => f.ref), b: PlaceArgs = fest.length ? { ...a, fixed: [...new Set([...(a.fixed ?? []), ...fest])] } : a
+    const h = heldParts(this.need(), a), b: PlaceArgs = h.fixed.length ? { ...a, fixed: h.fixed } : a
     const r = this.takePlace(this.placeList(b, 4, 15_000)[0], b)
-    return b.fixed?.length ? { ...r, fixed: b.fixed, ...(a.fit ? { size: 'Größe nicht angepasst: Feste Teile stehen an ihrem Platz. Größe mit set_outline ändern.' } : {}) } : r
+    return b.fixed?.length ? { ...r, fixed: b.fixed, ...(h.kept.length ? { kept: `Bewusst gesetzte Teile stehen geblieben: ${h.kept.join(', ')}. Auch sie neu setzen: all: true.` } : {}), ...(a.fit ? { size: 'Größe nicht angepasst: Feste Teile stehen an ihrem Platz. Größe mit set_outline ändern.' } : {}) } : r
   }
   /** Bessere Pinbelegung für die Anordnung l – null, wenn sich nichts klar verbessert */
   private swapPlan(plan: DesignPlan, l: Candidate): { plan: DesignPlan; text: string } | null {

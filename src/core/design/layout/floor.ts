@@ -7,6 +7,7 @@ import type { Vec2 } from '../../model'
 import { pointInPoly } from '../../geom'
 import type { Side } from '../place'
 import type { Box, Rot } from './geo'
+import { tips } from './keep'
 
 /** Eine Einheit in vier Drehungen (Koordinaten relativ zu ihrem Ursprung) */
 export interface UnitG {
@@ -25,6 +26,7 @@ export interface Unit {
   exits: number
   /** Befestigungsloch: darf neben der Antenne sitzen (die Ecke gibt das Gehäuse vor) */ hole?: boolean
   noisy?: boolean; quiet?: boolean; radio?: boolean
+  /** Motoranschluss: gehört an eine Ecke bzw. einen Arm der Platine */ arm?: boolean
 }
 export interface Area { x0: number; y0: number; x1: number; y1: number; /** nicht rechteckiger Umriss oder Ausschnitte */ loops?: Vec2[][] }
 export interface FloorOptions { gap: number; margin: number; steps: number; seed: number; netW: number[]; /** Luft auf einer größeren Platine, 0 = knapp: mehr Abstand, Bauteile mittig verteilt */ loose?: number; stop?: () => boolean; start?: State[] }
@@ -50,22 +52,27 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
   // ── Freier Umriss: Kantenlage entlang einer Seite und Überstand über den Umriss ──
   /** äußerste Lage der Kante auf Seite s zwischen a0 und a1 (die am weitesten innen liegende Stelle, damit nichts übersteht) */
   let uneven = 0
+  // Kantenlage je Seite im Raster von 0,1 mm vorab: Der Umriss (oft viele hundert Punkte) wird sonst bei jedem Schritt abgelaufen
+  const ES = 0.1, edgeOf = new Map<Side, Float64Array>()
+  if (poly) for (const s of SIDES) {
+    const vert = s === 'left' || s === 'right', low = s === 'left' || s === 'top', L = poly[0], from = vert ? area.y0 : area.x0, n = Math.ceil((vert ? H : W) / ES) + 1, t = new Float64Array(n).fill(low ? Infinity : -Infinity)
+    for (let k = 0; k < L.length; k++) {
+      const p = L[k], q = L[(k + 1) % L.length], pa = vert ? p.y : p.x, qa = vert ? q.y : q.x, pb = vert ? p.x : p.y, qb = vert ? q.x : q.y
+      if (pa === qa) continue
+      for (let i = Math.max(0, Math.ceil((Math.min(pa, qa) - from) / ES)); i < n && from + i * ES <= Math.max(pa, qa); i++) { const v = pb + (from + i * ES - pa) / (qa - pa) * (qb - pb); t[i] = low ? Math.min(t[i], v) : Math.max(t[i], v) }
+    }
+    const mid = vert ? (area.x0 + area.x1) / 2 : (area.y0 + area.y1) / 2
+    for (let i = 0; i < n; i++) if (!Number.isFinite(t[i])) t[i] = i && Number.isFinite(t[i - 1]) && i === n - 1 ? t[i - 1] : mid
+    edgeOf.set(s, t)
+  }
   const edgeAt = (s: Side, a0: number, a1: number): number => {
     uneven = 0
     if (!poly) return s === 'left' ? area.x0 : s === 'right' ? area.x1 : s === 'top' ? area.y0 : area.y1
     const vert = s === 'left' || s === 'right', low = s === 'left' || s === 'top'
+    const tab = edgeOf.get(s)!, from = vert ? area.y0 : area.x0
     let out = low ? -Infinity : Infinity, far = low ? Infinity : -Infinity
     for (let i = 0; i <= 8; i++) {
-      const a = a0 + (a1 - a0) * i / 8
-      let hit = low ? Infinity : -Infinity
-      const L = poly[0]
-      for (let k = 0; k < L.length; k++) {
-        const p = L[k], q = L[(k + 1) % L.length], pa = vert ? p.y : p.x, qa = vert ? q.y : q.x, pb = vert ? p.x : p.y, qb = vert ? q.x : q.y
-        if ((pa > a) === (qa > a)) continue
-        const v = pb + (a - pa) / (qa - pa) * (qb - pb)
-        hit = low ? Math.min(hit, v) : Math.max(hit, v)
-      }
-      if (!Number.isFinite(hit)) hit = vert ? (area.x0 + area.x1) / 2 : (area.y0 + area.y1) / 2
+      const hit = tab[Math.max(0, Math.min(tab.length - 1, Math.round((a0 + (a1 - a0) * i / 8 - from) / ES)))]
       out = low ? Math.max(out, hit) : Math.min(out, hit); far = low ? Math.min(far, hit) : Math.max(far, hit)
     }
     uneven = Math.abs(out - far)
@@ -123,6 +130,7 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
   // Kleine Helfer stehen außerhalb: Sie laufen millionenfach, eine Funktion je Aufruf zu bilden kostet mehr als die Rechnung
   const wing = (ws: Box[], rs: Box[], x: number, y: number): number => { let s = 0; for (const p of ws) for (const q of rs) { const w = Math.min(p[2], q[2] + x) - Math.max(p[0], q[0] + x), v = Math.min(p[3], q[3] + y) - Math.max(p[1], q[1] + y); if (w > 1e-3 && v > 1e-3) s += W_BAD * (0.5 + Math.min(w, v)) } return s }
   const pairBad = (i: number, j: number): number => {
+    if (units[i].fixed && units[j].fixed) return 0   // beide stehen fest: nicht Sache der Anordnung
     const a = units[i].g[st[i].k], b = units[j].g[st[j].k], dx = st[j].x - st[i].x, dy = st[j].y - st[i].y
     const h = Math.min(3 + 3 * loose, (halo[i] + halo[j]) * 0.8), g = gap, R = Math.max(g, h)
     if (!a.wings.length && !b.wings.length && (a.u[0] > b.u[2] + dx + R || a.u[2] < b.u[0] + dx - R || a.u[1] > b.u[3] + dy + R || a.u[3] < b.u[1] + dy - R)) return 0
@@ -177,11 +185,18 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
   // Auf einer großen Platine sollen die Bauteile nicht in einer Ecke kleben
   const mass = units.map(u => u.g[0].rects.reduce((s, r) => s + (r[2] - r[0]) * (r[3] - r[1]), 0)), sum = mass.reduce((a, b) => a + b, 0) || 1
   const mid = poly ? centroid(poly[0]) : { x: (area.x0 + area.x1) / 2, y: (area.y0 + area.y1) / 2 }
+  // Motoranschlüsse an ihre Ecke: Jede Ecke zieht den nächstgelegenen Anschluss an, so verteilen sie sich von selbst
+  const arms = units.map((_, i) => i).filter(i => units[i].arm), ends = arms.length === 4 ? tips(poly ? poly[0] : [{ x: area.x0, y: area.y0 }, { x: area.x1, y: area.y0 }, { x: area.x1, y: area.y1 }, { x: area.x0, y: area.y1 }]) : []
+  const spread = (): number => {
+    let s = 0
+    for (const e of ends) { let m = Infinity; for (const i of arms) m = Math.min(m, Math.hypot(midOf(i, 0) - e.x, midOf(i, 1) - e.y)); s += m }
+    return 14 * s
+  }
   const balance = (): number => {
-    if (!loose) return 0
+    if (!loose) return ends.length ? spread() : 0
     let x = 0, y = 0
     for (let i = 0; i < N; i++) { const u = units[i].g[st[i].k].u; x += mass[i] * (st[i].x + (u[0] + u[2]) / 2); y += mass[i] * (st[i].y + (u[1] + u[3]) / 2) }
-    return 14 * loose * Math.hypot(x / sum - mid.x, y / sum - mid.y)
+    return (ends.length ? spread() : 0) + 14 * loose * Math.hypot(x / sum - mid.x, y / sum - mid.y)
   }
 
   // ── Luftlinien je Netz (kleinster Spannbaum über die Anschlüsse der Einheiten) ──
