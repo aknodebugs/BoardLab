@@ -17,6 +17,8 @@ export const EVIDENCE: Evidence[] = [
   ir(/IRLB3034/, 'IRLB3034PbF', '14.01.2009', '; Strom: Grenze des Gehäuses 195 A'), ir(/IRFP250N/, 'IRFP250NPbF', 'Rev. 2.1'), ir(/IRFP260N/, 'IRFP260NPbF', 'Rev. 2.1'),
   [/IRF740(?!\w*[ALB]C)/, FETP, g('Vishay IRF740 (Dok. 91054 Rev. D)', `S. 1 ${AMR}, S. 2 „Thermal Resistance Ratings"`)], [/IRF840(?!\w*[ALB]C)/, FETP, g('Vishay IRF840 (Dok. 91070 Rev. E)', `S. 1 ${AMR}, S. 2 „Thermal Resistance Ratings"`)],
   [/AO3400A/, 'vdsMax idMax tjMax', g('AOS AO3400A (Rev. 3.1)', AMR)], [/AO3400/, 'vdsMax rdsOn vgsDrive rthJA tjMax', g('AOS AO3400 (Rev. 8)', AMR)], [/AO3401A/, FET, g('AOS AO3401A (Rev. 3.1)', AMR)],
+  [/SUD50P04-08/, FET, g('Vishay SUD50P04-08 (Dok. 65594 Rev. B)', `S. 1 ${AMR}`)], [/SQD50P06-15L/, FET, g('Vishay SQD50P06-15L (Dok. 69098 Rev. E)', `S. 1 ${AMR}`)], [/SQD50P08-25L/, FET, g('Vishay SQD50P08-25L (Dok. 72217 Rev. B)', `S. 1 ${AMR}`)],
+  [/AO3422/, FET, g('AOS AO3422', AMR)], [/IRLR3636/, FET, g('Infineon IRLR3636PbF (PD-96224)', `S. 1 ${AMR}`)], [/MCP141[56]/, 'vccMax tjMax', g('Microchip MCP1415/16 (DS20002092G)', 'Tab. 1-1 und 1-2')], [/DRV8871/, 'vccMax tjMax', g('TI DRV8871 (SLVSCY9B)', ROC)],
   [/SI2302CDS/, 'vdsMax idMax tjMax', g('Vishay Si2302CDS (Dok. 68645 Rev. D)', AMR)], [/SI2301[BC]DS/, 'vdsMax idMax tjMax', g('Vishay Si2301CDS/Si2301BDS (Dok. 65181)', 'Vergleichstabelle')],
   [/IRLML6344/, FET, g('Infineon IRLML6344PbF', `S. 1 ${AMR}`)], [/IRLML2502/, FET, g('Infineon IRLML2502PbF (24.04.2014)', `S. 1 ${AMR}`)], [/IRLML6402/, 'vdsMax idMax rdsOn vgsDrive', g('Infineon IRLML6402PbF', `S. 1 ${AMR}`)],
   [/DMG2305UX/, 'vdsMax idMax rdsOn vgsDrive rthJA tjMax', g('Diodes DMG2305UX (DS36196 Rev. 8)', `S. 2 ${MR} und „Thermal Characteristics"`)],
