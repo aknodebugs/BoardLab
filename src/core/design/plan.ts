@@ -6,6 +6,8 @@ import { BLOCKS, type BlockNet, type CircuitBlock } from '../schematic/blocks'
 import { checkRequirements, LIMITS, LOAD_SWITCH, type Requirements } from './requirements'
 import { COOL_CM2, DT_MAX, F_PWM, flybackDiode, loadCapBlock, loadCapFor, pfetRth, GATE_DRIVER, highSideDesign, highsideBlock, loadKind, lowsideBlock, lowsideFet, NFETS, PFET, PFET60, RDS_HOT, terminalFor, TERMINAL_SHARE, TERMINALS } from './loads'
 import { CONTACT_VMAX, RELAY_GAP, relayBlock, relayDesign } from './relay'
+import { motorBigBlock, VNH5019 } from './bridge'
+import { currentSenseBlock, rfidBlock, senseFor, SENSE_MAX_A } from './sense'
 import { BUCK_HV, BUCK_VMAX, buckHvBlock, revpolBlock, revpolDesign, type RevDesign } from './entry'
 import { batFetFor, BAT_FETS, BAT_MAX_A, batteryGuardBlock, batteryPlugBlock, bme280Block, brushedBlock, buckBoostBlock, BUCKBOOST_A, chargerBlock, DRV8871, GUARD_A, imuBlock, JST_PH_MAX, ledStripBlock, motorDriver, motorHvBlock, oledBlock, PIXEL_MA, qwiicBlock, sdBlock } from './modules'
 import { supplyTree, type SupplyTree } from './supply'
@@ -272,7 +274,17 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     if (x.has('protect')) { protect = true; add(protectBlock(vMax, 0.5), 'Sicherung und TVS-Diode direkt hinter der Klemme') }
     else if (pickTvs(vMax)) add(tvsBlock(vMax), 'TVS-Diode an der Klemme: Auf ihre Klemmspannung sind alle Bauteile dahinter ausgelegt')
     // Platzhalter: MOSFET und Zahl stehen erst nach der Strombilanz fest (unten ersetzt)
-    add(revpolBlock(revpolDesign(vMin, vMax, 0.5)), 'Verpolschutz zwischen Klemme und Schaltung')
+    const sense = x.has('isense') ? senseFor(surgeVolts(vMax)) : undefined
+    add(revpolBlock(revpolDesign(vMin, vMax, 0.5)), 'Verpolschutz zwischen Klemme und Schaltung', sense ? { VIN: 'VIN_S' } : {})
+    if (sense) {
+      add(currentSenseBlock(surgeVolts(vMax)), 'Misst Strom und Spannung der ganzen Platine samt Lasten')
+      decisions.push({
+        topic: 'Strommessung', choice: `${sense.type} am I²C-Bus (Adresse 0x40) mit Messwiderstand 10 mΩ in der Versorgung, bis ${SENSE_MAX_A} A`,
+        why: `Der Baustein misst Spannung und Strom hinter dem Verpolschutz, also alles, was die Platine und ihre Lasten ziehen. Seine Messeingänge vertragen ${sense.vAbs} V; die TVS klemmt hier spätestens bei ${de(surgeVolts(vMax))} V.`,
+        alternatives: ['Eigener Messwiderstand je Ausgang, wenn einzelne Lasten interessieren', 'Hallsensor (ACS712 und Nachfolger) für Ströme über 10 A'],
+        risks: ['Der Messwiderstand verliert bei 10 A rund 1 W und 0,1 V.', 'Die Genauigkeit hängt an der Leitungsführung: Messleitungen innen an den Pads des Widerstands.']
+      })
+    }
     // Risiken je nach Eingangsschutz: mit TVS an der Klemme keine Aufforderung, eine zu setzen – aber ehrlich sagen, was
     // ihre Klemmspannung trifft. Das hängt von allen Bausteinen am Eingang ab und steht deshalb erst am Ende fest
     // (inputSpikeRisk); ohne TVS gleich hier der Hinweis, eine zu setzen. Ohne Eingangsschutz der Hinweis auf fehlende Sicherung.
@@ -550,6 +562,11 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     signals.push({ signal: 'SD_CS', why: 'SPI: Auswahl der Karte', need: 'out' }, { signal: 'SD_MOSI', why: 'SPI: Daten zur Karte', need: 'out' }, { signal: 'SD_SCK', why: 'SPI: Takt', need: 'out' }, { signal: 'SD_MISO', why: 'SPI: Daten von der Karte', need: 'in' })
     decisions.push({ topic: 'Speicherkarte', choice: 'Halter für microSD-Karten (Molex 104031-0811) an SPI, Pull-ups 10 kΩ', why: `SPI braucht vier Pins und läuft am ${MC || 'Controller'} auf beliebigen freien Pins${moduleMcu ? ' (über PIO oder in Software)' : ''}.`, alternatives: ['4-Bit-SDIO für höhere Datenrate (nur mit festen Pins)'], risks: ['Karten ziehen beim Schreiben bis 0,2 A (Richtwert).', 'Ohne Kartenerkennung: Die Firmware merkt erst beim Zugriff, ob eine Karte steckt.'] })
   }
+  if (x.has('rfid')) {
+    add(rfidBlock(), 'Anschluss für das Lesemodul')
+    signals.push({ signal: 'RFID_NSS', why: 'SPI: Auswahl des Lesemoduls', need: 'out' }, { signal: 'RFID_SCK', why: 'SPI: Takt', need: 'out' }, { signal: 'RFID_MOSI', why: 'SPI: Daten zum Lesemodul', need: 'out' }, { signal: 'RFID_MISO', why: 'SPI: Daten vom Lesemodul', need: 'in' }, { signal: 'RFID_RST', why: 'setzt das Lesemodul zurück (Low)', need: 'out' })
+    decisions.push({ topic: 'RFID/NFC', choice: 'Stiftleiste 8-polig für ein Lesemodul mit MFRC522 (RC522) an SPI, 3,3 V', why: 'Das fertige Modul bringt Antenne und Abgleich mit; es sitzt abgesetzt an einer Stelle ohne Metall. Es liest 13,56-MHz-Karten nach ISO 14443 A.', alternatives: ['PN532-Modul am I²C-Stecker, wenn auch NFC mit dem Handy gebraucht wird', 'Leser-IC mit eigener Leiterplattenantenne – braucht Abgleich am Muster, nicht im Baukasten'], risks: ['Die Reihenfolge der Stifte ist je nach Modul verschieden: nach Aufdruck verdrahten.', 'Die Kennung einer einfachen Karte lässt sich kopieren – für eine Haustür allein kein sicherer Schlüssel.'] })
+  }
   if (x.has('pixel')) {
     if (five) {
       const n = req.counts.pixel, need = (n ?? 30) * PIXEL_MA / 1000, amps = Math.min(need, PIXEL_A)
@@ -602,12 +619,20 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       // ohne Angabe der Motorspannung ist die Versorgung an der Klemme eine offene Entscheidung
       if (mv === undefined) stop(text + ' Die Motorspannung ist nicht angegeben.'); else warnings.push(text)
     }
-    const drv = motorDriver(mLo, mHi, atTerm) ?? 'drv8833'
+    const drv = motorDriver(mLo, mHi, atTerm, single ? 0 : mAmps) ?? motorDriver(mLo, mHi, atTerm) ?? 'drv8833'
     if (single) for (let m = 1; m <= n; m++) {
       add(brushedBlock(mAmps, mHi), `Schalter für Motor ${m}`, { SW_IN: `M${m}_PWM`, LOAD_N: `M${m}_N`, V_LOAD: vmot })
       add(connectorBlock(`j_m${m}`, `Motor ${m}`, 'header', [vmot, `M${m}_N`], ['Pin 1 = Plus des Motors, Pin 2 = geschaltetes Minus.']), `Anschluss Motor ${m}`)
       signals.push({ signal: `M${m}_PWM`, why: `Motor ${m}: PWM regelt die Drehzahl, Low = aus`, need: 'pwm' })
       currents[`M${m}_N`] = mAmps
+    } else if (drv === 'vnh5019') {
+      for (let m = 1; m <= n; m++) {
+        add(motorBigBlock(), `H-Brücke für Motor ${m}`, { VMOT: vmot, IN1: `M${m}_IN1`, IN2: `M${m}_IN2`, PWM: `M${m}_PWM`, FAULT: 'MOT_FAULT', OUT1: `M${m}_OUT1`, OUT2: `M${m}_OUT2` })
+        add(connectorBlock(`j_m${m}`, `Motor ${m}`, 'terminal', [`M${m}_OUT1`, `M${m}_OUT2`], [], mAmps), `Anschluss Motor ${m}`)
+        signals.push({ signal: `M${m}_PWM`, why: `Motor ${m}: PWM regelt die Drehzahl (bis 20 kHz), Low = aus`, need: 'pwm' }, { signal: `M${m}_IN1`, why: `Motor ${m}: Richtung, Eingang 1`, need: 'out' }, { signal: `M${m}_IN2`, why: `Motor ${m}: Richtung, Eingang 2`, need: 'out' })
+        currents[`M${m}_OUT1`] = mAmps; currents[`M${m}_OUT2`] = mAmps
+      }
+      signals.push({ signal: 'MOT_FAULT', why: 'Fehlermeldung der Motortreiber, Low = Fehler (Pull-up auf der Platine)', need: 'in' })
     } else if (drv === 'drv8871') for (let m = 1; m <= n; m++) {
       add(motorHvBlock(), `H-Brücke für Motor ${m}`, { VMOT: vmot, IN1: `M${m}_IN1`, IN2: `M${m}_IN2`, OUT1: `M${m}_OUT1`, OUT2: `M${m}_OUT2` })
       add(connectorBlock(`j_m${m}`, `Motor ${m}`, 'terminal', [`M${m}_OUT1`, `M${m}_OUT2`]), `Anschluss Motor ${m}`)
@@ -625,7 +650,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
         currents[`M${m}_OUT1`] = 1.5; currents[`M${m}_OUT2`] = 1.5
       }
     }
-    const mcap = single || drv === 'drv8871' ? loadCapFor(mHi) : undefined
+    const mcap = single || drv !== 'drv8833' ? loadCapFor(mHi) : undefined
     if (mcap) add(loadCapBlock(mcap), `Pufferkondensator der Motorversorgung ${vmot}`, { V_LOAD: vmot })
     if (!single && drv === 'drv8833') signals.push({ signal: 'MOT_SLEEP', why: 'High schaltet die Motortreiber ein (intern nach Masse gezogen = aus beim Start)', need: 'out' }, { signal: 'MOT_FAULT', why: 'Fehlermeldung Open-Drain, Low = Fehler; internen Pull-up des GPIO einschalten', need: 'inpu' })
     if (vmot === 'VBAT') motorOnCell = mAmps * n; else if (vmot === IN) motorOnIn = mAmps * n; else currents[vmot] = (vmot === 'VMOT' ? 0 : currents[vmot] ?? 0) + mAmps * n
@@ -634,10 +659,15 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       why: `Propeller laufen nur in einer Richtung: Ein Schalter je Motor genügt, verliert weniger als eine H-Brücke und braucht einen PWM-Pin. Motoren, Freilaufdioden und Schalter liegen hinter dem Verpolschutz – davor wäre ein verpolter Akku über Freilauf- und Body-Dioden kurzgeschlossen. 4,7 kΩ an jedem Gate halten die Motoren beim Start aus.`,
       alternatives: ['Bürstenlose Motoren mit fertigen Reglern (ESC): von der Platine nur Steuersignale'],
       risks: ['Anlauf- und Blockierstrom des Motors am Datenblatt prüfen: Ein blockierter Propeller zieht ein Vielfaches des Laufstroms; die Firmware muss dann abschalten.', 'Ob der Schub zum Fliegen reicht, prüft BoardLab nicht.', 'Je Motor 100 nF direkt an die Bürsten.']
+    } : drv === 'vnh5019' ? {
+      topic: 'Motoren', choice: `${n} × VNH5019A (H-Brücke für 12 V, ausgelegt für ${de(mAmps)} A je Motor), Motorspannung ${vmotWhy}`,
+      why: `Ab 1,5 A Dauerstrom reichen DRV8833 und DRV8871 nicht. Der VNH5019A hat zusammen höchstens ${de((VNH5019.rdsHigh + VNH5019.rdsLow) * 1000, 0)} mΩ (heiß) und verliert bei ${de(mAmps)} A rund ${de((VNH5019.rdsHigh + VNH5019.rdsLow) * mAmps * mAmps)} W; er schützt sich bei Übertemperatur, Kurzschluss sowie Unter- und Überspannung.`,
+      alternatives: ['MOSFET-Brücke mit Gate-Treiber für 24 V oder mehr Strom – nicht im Baukasten', 'Fertiges Motortreiber-Modul an den Steuersignalen'],
+      risks: [`Mehr als ${VNH5019.amps} A dauernd nur mit Kühlung; jede Kühlfläche braucht rund 4 cm² Kupfer.`, 'Keine einstellbare Strombegrenzung: Der Treiber begrenzt erst ab 30–70 A. Sicherung passend zum Motor vorsehen.', 'Bremst der Motor, speist er zurück: Das Netzteil muss das vertragen, sonst schaltet der Treiber bei 24–30 V ab.', 'Bürstenmotoren stören: 100 nF direkt an die Motorklemmen.']
     } : drv === 'drv8871' ? {
       topic: 'Motoren', choice: `${n} × DRV8871 (H-Brücke 6,5–45 V, ${de(DRV8871.amps)} A dauernd, Begrenzung bei 2,1 A), Motorspannung ${vmotWhy}`,
       why: `Je Motor eine H-Brücke: Drehrichtung über IN1/IN2, Drehzahl per PWM. Die TVS an der Klemme klemmt erst bei rund ${de(surgeVolts(mHi), 0)} V – der kleinere DRV8833 verträgt nur 10,8 V. Der DRV8871 begrenzt den Anlaufstrom selbst und schaltet bei Kurzschluss, Übertemperatur und Unterspannung ab.`,
-      alternatives: ['DRV8833 (zwei Motoren je Baustein) an einer geregelten 5-V-Schiene', 'BTN8982 oder MOSFET-Brücke mit Gate-Treiber für mehr Strom – nicht im Baukasten'],
+      alternatives: ['DRV8833 (zwei Motoren je Baustein) an einer geregelten 5-V-Schiene', 'VNH5019A bis 8 A, nur für 12-V-Motoren (Strom je Motor angeben)'],
       risks: [`Dauerstrom ${de(DRV8871.amps)} A bei gut angebundenem Wärmepad (Vias zur Unterseite); mehr Strom schaltet thermisch ab.`, 'Beim Start stehen beide Eingänge auf Low (interne Pull-downs): Motor im Leerlauf.', 'Bürstenmotoren stören: 100 nF direkt an die Motorklemmen.']
     } : {
       topic: 'Motoren', choice: `${Math.ceil(n / 2)} × DRV8833 (zwei H-Brücken, 1,5 A je Kanal, 2,7–10,8 V) für ${n} DC-Motor${n > 1 ? 'en' : ''}, Motorspannung ${vmotWhy}`,
@@ -833,7 +863,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       ? `${signals.length} Signale, aber nur ${free.length} sichere GPIOs – ohne Pin: ${lost.map(s => s.signal).join(', ')}.`
       : `${signals.length} Signale, aber der ${MC} hat nur ${free.length} frei vergebbare Pins – ohne passenden Pin: ${lost.map(s => `${s.signal} (braucht ${NEED_TEXT[needOf(s)]}, davon gibt es ${choice(s)})`).join(', ')}. Weniger Funktionen wählen oder einen Controller mit mehr Pins nehmen.`)
     // Das Modul steht vor den Peripherie-Bausteinen, aber nach der Versorgung – so liest sich der Schaltplan von links nach rechts
-    const at = blocks.findIndex(b => !/^(usbc|pwr_in|protect|tvs|revpol|revpol_z|lipo|bat_guard|bat_rev|j_bat|buck5v|buck3v3|ldo3v3|ldo3v3_lp|buckboost3v3|vsys_feed)$/.test(b.block.id))
+    const at = blocks.findIndex(b => !/^(usbc|pwr_in|protect|tvs|revpol|revpol_z|isense|lipo|bat_guard|bat_rev|j_bat|buck5v|buck3v3|ldo3v3|ldo3v3_lp|buckboost3v3|vsys_feed)$/.test(b.block.id))
     // Steckmodul: Es speist entweder über seine USB-Buchse (VBUS-Pin liefert 5 V, VSYS bleibt offen) oder wird über VSYS
     // gespeist (VBUS bleibt offen). VBUS bleibt auch offen, wenn sonst nichts an diesem Netz hängt.
     const vbusUsed = blocks.some(b => b.block.nets.some(n => (b.rename[n.name] ?? n.name) === 'VBUS'))
@@ -908,6 +938,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     cellDec.risks.unshift(guard ? `Der DW01A trennt bei Überstrom warm schon ab rund ${de(GUARD_A)} A und nach dem ersten Anstecken oft, bis einmal geladen wird.` : `Kein Zellenschutz auf der Platine: Für ${de(a)} A ist der DW01A mit seinen MOSFETs zu klein. Nur Zellen mit eingebauter Schutzschaltung verwenden und die Zellspannung überwachen.`)
   }
   if (source === 'dc') currents.VIN_RAW = currents[IN]
+  if (source === 'dc' && x.has('isense')) { currents.VIN_S = currents[IN]; if (currents[IN] > SENSE_MAX_A) stop(`Strommessung: ${de(currents[IN])} A am Eingang, der Messwiderstand trägt dauerhaft ${SENSE_MAX_A} A – weniger Strom einplanen oder die Strommessung weglassen.`) }
   // Masse führt alles zurück: Eingang, eigene Motorversorgung und – bei Akkubetrieb – den Ladestrom aus VBUS
   currents.GND = (onCell ? currents.VBAT : currents[IN]) + (currents.VMOT ?? 0) + (IN !== 'VBUS' ? currents.VBUS ?? 0 : 0)
   // Eingangsklemme nach dem ganzen Strom: MKDS 1,5 bis 13,5 A, MKDS 3 bis 24 A; darüber Plus und Masse doppelt (4-polig),

@@ -42,7 +42,7 @@ export function pinText(board: Board, net: number, volts = netVoltages(board)): 
   if (n === 'LED_DATA') return 'DATA'
   if (n === 'VMOT_RAW') return 'VMOT'
   if ((m = /^M(\d+)_N$/.exec(n))) return `M${m[1]}-`
-  return n.replace(/^(ESP|MCU|USB|SIG)_/, '').slice(0, 9)
+  return n.replace(/^(ESP|MCU|USB|SIG|RFID)_/, '').slice(0, 9)
 }
 
 /** Von selbst Gesetztes wieder entfernen (vor dem Umräumen) */

@@ -130,7 +130,7 @@ export const DEVICES: Device[] = [
     id: 'motor', title: 'Motorsteuerung', re: /motor|servo|antrieb|h-?brücke|roboter/,
     questions: [
       { field: 'motorCurrent', prio: 1, question: 'Wie viel Strom zieht ein Motor höchstens (beim Anlaufen oder Blockieren)?', why: 'Der Treiber muss den Blockierstrom aushalten, nicht nur den Leerlauf.', suggest: 0, when: (_t, r) => r.features.includes('motor') && r.motorCurrent === undefined, options: [{ text: `bis ${de(LIMITS.drv8833A)} A`, set: r => ({ ...r, motorCurrent: LIMITS.drv8833A }) }, { text: 'bis 3 A', set: r => ({ ...r, motorCurrent: 3 }) }, { text: 'mehr als 3 A', set: r => ({ ...r, motorCurrent: 5 }) }] },
-      { field: 'motor.servo', prio: 1, question: 'Wie werden die Servos versorgt?', why: 'Mehrere Servos ziehen beim Anlaufen zusammen einige Ampere (Richtwert 0,5–1 A je kleinem Servo); das trägt weder USB noch der Controller.', suggest: 0, match: [/extern|eigen|netzteil/, /platine|regler/], when: t => /servo/.test(t), options: [{ text: 'eigenes 5-V-Netzteil an einer Klemme', effect: 'Masse gemeinsam mit der Platine', open: 'Servo-Anschlüsse (Signal, 5 V, GND)', hand: `Je Servo eine 3-polige Stiftleiste. ${HAND_HEADER}` }, { text: 'aus der Platine', effect: `Regler im Baukasten: höchstens ${de(LIMITS.buckA)} A für alle zusammen`, set: r => ({ ...r, rails: [...new Set([...r.rails, 5])] }), open: 'Servo-Anschlüsse (Signal, 5 V, GND)', hand: `Je Servo eine 3-polige Stiftleiste. ${HAND_HEADER}` }] },
+      { field: 'motor.servo', prio: 1, question: 'Wie werden die Servos versorgt?', why: 'Mehrere Servos ziehen beim Anlaufen zusammen einige Ampere (Richtwert 0,5–1 A je kleinem Servo); das trägt weder USB noch der Controller.', suggest: 0, match: [/extern|eigen|netzteil/, /platine|regler/], when: t => /servo/.test(t), options: [{ text: 'eigenes 5-V-Netzteil an einer Klemme', effect: 'Masse gemeinsam mit der Platine', open: 'Servo-Anschlüsse (Signal, 5 V, GND)', hand: `Je Servo eine 3-polige Stiftleiste. ${HAND_HEADER}` }, { text: 'aus der Platine', effect: `Regler im Baukasten: höchstens ${de(LIMITS.railA)} A für alle zusammen`, set: r => ({ ...r, rails: [...new Set([...r.rails, 5])] }), open: 'Servo-Anschlüsse (Signal, 5 V, GND)', hand: `Je Servo eine 3-polige Stiftleiste. ${HAND_HEADER}` }] },
       { field: 'motor.richtung', prio: 2, question: 'Dreht der Motor in eine oder beide Richtungen?', why: 'Beide Richtungen brauchen eine H-Brücke.', suggest: 0, when: (_t, r) => r.features.includes('motor'), options: [{ text: 'beide Richtungen, mit Bremsen' }, { text: 'nur eine Richtung' }] },
       { field: 'motor.endschalter', prio: 2, question: 'Endschalter oder Drehgeber?', why: 'Ohne Rückmeldung läuft der Motor gegen den Anschlag.', suggest: 0, when: (t, r) => r.features.includes('motor') && !r.extras?.includes('inputs') && !/drohne|drone|copter/.test(t), options: [{ text: 'keine' }, { text: '2 Endschalter', set: r => ({ ...withX('inputs')(r), counts: { ...r.counts, input: 2 } }) }, { text: 'Drehgeber', set: withX('signal') }] }
     ]
@@ -176,7 +176,7 @@ export const DEVICES: Device[] = [
   {
     id: 'netzteil', title: 'Netzteil oder Lader', re: /ladegerät|\blader\b|laderegler|netzteil(?:platine|modul)|spannungsregler|step-?down|spannungswandler|\d\s*v(?:olt)?\s+(?:auf|zu|->|→)\s+\d|powerbank/,
     questions: [
-      { field: 'railCurrent', prio: 1, question: 'Wie viel Strom muss der Ausgang dauerhaft liefern?', why: `Der Schaltregler im Baukasten schafft ${de(LIMITS.buckA)} A.`, suggest: 1, when: (t, r) => r.railCurrent === undefined && r.mcu === MCU_NONE && !/ladegerät|\blader\b/.test(t) && r.rails.length > 0, options: [0.5, 1, LIMITS.buckA].map(a => ({ text: `bis ${de(a)} A`, set: (r: Requirements) => ({ ...r, railCurrent: a }) })) },
+      { field: 'railCurrent', prio: 1, question: 'Wie viel Strom muss der Ausgang dauerhaft liefern?', why: `Der Schaltregler im Baukasten schafft ${de(LIMITS.railA)} A.`, suggest: 1, when: (t, r) => r.railCurrent === undefined && r.mcu === MCU_NONE && !/ladegerät|\blader\b/.test(t) && r.rails.length > 0, options: [0.5, 1, LIMITS.railA].map(a => ({ text: `bis ${de(a)} A`, set: (r: Requirements) => ({ ...r, railCurrent: a }) })) },
       { field: 'lader.zellen', prio: 1, question: 'Was wird geladen?', why: 'Falsche Ladeschlussspannung ist bei Lithiumzellen brandgefährlich.', suggest: 0, must: true, match: [/^1|eine|parallel|4,2/, /mehrere|reihe|2s|3s/, /lifepo|3,6/], when: t => /ladegerät|\blader\b|laden\b|laderegler/.test(t) && !/\bbms\b/.test(t) && !/sensor|logger/.test(t), options: [{ text: 'eine Li-Ion-Zelle (3,7 V, Ladeschluss 4,2 V)', effect: 'Laderegler mit höchstens 0,5 A', set: r => ({ ...withF('lipo')(r) }) }, { text: 'mehrere Zellen einzeln oder in Reihe', open: 'Lader für mehrere Zellen', hand: 'Je Zelle ein eigener Laderegler (place_block "lipo"); in Reihe nur mit Balancer – dafür ein fertiges, geprüftes Ladegerät nehmen.' }, { text: 'LiFePO4 (Ladeschluss 3,65 V)', open: 'Lader für LiFePO4', hand: 'Der Laderegler im Baukasten lädt bis 4,2 V und darf dafür nicht verwendet werden – ein IC mit 3,65 V setzen.' }] }
     ]
   }
@@ -234,7 +234,6 @@ const STOP: Opt = { text: 'So nicht bauen, Entwurf beenden (nicht baubar)' }
 /** Was statt eines fehlenden Bausteins geht: Stichwort → Auswege vor „ohne bauen" */
 const INSTEAD: Record<string, Opt[]> = {
   Display: [{ text: 'OLED mit I²C am I²C-Stecker (4 Pins)', effect: 'fertiges Modul, kein weiterer Baustein nötig', set: withF('i2c') }],
-  'RFID/NFC': [{ text: 'fertiges Lesemodul am I²C-Stecker (z. B. PN532 im I²C-Betrieb)', effect: 'Modul abgesetzt, 3,3 V vom Stecker; Modul auf I²C stellen', set: withF('i2c') }],
   'Timer- und Logikschaltungen': [{ text: 'Zeitablauf in der Firmware des Controllers', set: r => isAvailable(r.mcu) ? r : { ...r, mcu: 'esp32c3' } }],
   Netzspannung: [{ text: 'nur Kleinspannung auf der Platine, Netzseite mit fertigen geprüften Geräten', effect: '230 V kommen nicht auf die Platine: fertiges Netzteil, geprüftes Relais- oder Messmodul im Gehäuse, Anschluss durch eine Elektrofachkraft', drop: 'Netzspannung' }]
 }
@@ -381,9 +380,9 @@ function sizeQuestion(req: Requirements, plan: DesignPlan): DesignQuestion | und
     options: [`größer werden lassen (etwa ${free.w} × ${free.h} mm)`, STOP.text], suggest: `größer werden lassen (etwa ${free.w} × ${free.h} mm)`, effects: ['alle Funktionen bleiben', 'es wird nichts gebaut']
   }
 }
-const railQuestion = (req: Requirements): DesignQuestion | undefined => (req.railCurrent ?? 0) > LIMITS.buckA ? {
-  field: 'exit.schiene', prio: 1, question: `${de(req.railCurrent!)} A dauerhaft schafft der Regler im Baukasten nicht (höchstens ${de(LIMITS.buckA)} A). Wie weiter?`, why: 'Ein überlasteter Regler schaltet ab oder überhitzt.',
-  options: [`${de(LIMITS.buckA)} A reichen`, `mit ${de(LIMITS.buckA)}-A-Regler beginnen, stärkeren von Hand einsetzen`, STOP.text], suggest: `${de(LIMITS.buckA)} A reichen`, effects: ['', `${de(req.railCurrent!)} A bleiben bis dahin nicht umgesetzt`, 'es wird nichts gebaut']
+const railQuestion = (req: Requirements): DesignQuestion | undefined => (req.railCurrent ?? 0) > LIMITS.railA ? {
+  field: 'exit.schiene', prio: 1, question: `${de(req.railCurrent!)} A dauerhaft schafft der Regler im Baukasten nicht (höchstens ${de(LIMITS.railA)} A). Wie weiter?`, why: 'Ein überlasteter Regler schaltet ab oder überhitzt.',
+  options: [`${de(LIMITS.railA)} A reichen`, `mit ${de(LIMITS.railA)}-A-Regler beginnen, stärkeren von Hand einsetzen`, STOP.text], suggest: `${de(LIMITS.railA)} A reichen`, effects: ['', `${de(req.railCurrent!)} A bleiben bis dahin nicht umgesetzt`, 'es wird nichts gebaut']
 } : undefined
 
 // ---------- Antworten ----------
@@ -427,7 +426,7 @@ export function catalogAnswer(req: Requirements, field: string, answer: string):
   if (field.startsWith('exit.')) {
     if (stop) return { req, understood: true, note: 'Der Entwurf wird beendet, gebaut wird nichts.' }
     if (field === 'exit.groesse') { const o = applyAnswerEx(req, 'board', /größer|offen|egal/.test(low(answer)) ? 'offen' : answer); return { ...o, req: /größer|offen|egal/.test(low(answer)) ? { ...req, board: { ...(req.board.holes ? { holes: req.board.holes } : {}), ...(req.board.layers ? { layers: req.board.layers } : {}) } } : o.req } }
-    if (field === 'exit.schiene') { const ok = /reich|von hand|2\s*a|begin/.test(low(answer)) || leavesOpen(answer); return ok ? { req: { ...req, railCurrent: LIMITS.buckA }, understood: true } : { req, understood: false, note: 'Bitte eine der Antworten wählen.' } }
+    if (field === 'exit.schiene') { const ok = /reich|von hand|2\s*a|begin/.test(low(answer)) || leavesOpen(answer); return ok ? { req: { ...req, railCurrent: LIMITS.railA }, understood: true } : { req, understood: false, note: 'Bitte eine der Antworten wählen.' } }
     for (const b of planDesign(req).blocking) {
       const e = exitFor(req, b)
       if (e?.field !== field) continue
