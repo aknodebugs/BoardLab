@@ -31,6 +31,7 @@ export function pinText(board: Board, net: number, volts = netVoltages(board)): 
   if ((m = /^M(\d+)_(?:OUT)?([AB12])$/.exec(n))) return `M${m[1]}${m[2] === '1' ? 'A' : m[2] === '2' ? 'B' : m[2]}`
   if ((m = /^DI(\d+)_IN$/.exec(n))) return `E${m[1]}`
   if (n === 'DI_COM') return 'COM'
+  if ((m = /^REL\d+_(COM|NO|NC)$/.exec(n))) return m[1]
   if ((m = /^RS485_([AB])$/.exec(n))) return m[1]
   if ((m = /^\+?(\d+)V(\d*)$/.exec(n))) return `+${m[1]}${m[2] ? ',' + m[2] : ''}V`
   // Nennwert, nicht der Höchstwert, mit dem die Prüfungen rechnen; am Netz vor Sicherung und Verpolschutz gilt der von VIN
@@ -42,7 +43,7 @@ export function pinText(board: Board, net: number, volts = netVoltages(board)): 
   if (n === 'LED_DATA') return 'DATA'
   if (n === 'VMOT_RAW') return 'VMOT'
   if ((m = /^M(\d+)_N$/.exec(n))) return `M${m[1]}-`
-  return n.replace(/^(ESP|MCU|USB|SIG)_/, '').slice(0, 9)
+  return n.replace(/^(ESP|MCU|AVR|RFID|USB|SIG)_/, '').slice(0, 9)
 }
 
 /** Von selbst Gesetztes wieder entfernen (vor dem Umräumen) */
@@ -75,7 +76,9 @@ function obstacles(b: Board, side: Side, vias = true, refs = true) {
     // freier Umriss (Rahmen mit Armen, Ausschnitte): der ganze Text muss auf der Platine liegen
     free: (x: Box, own?: string) => (plain || boxInOutline([x.minX - 0.3, x.minY - 0.3, x.maxX + 0.3, x.maxY + 0.3], b.outline)) && x.minX > frame.minX + 0.3 && x.minY > frame.minY + 0.3 && x.maxX < frame.maxX - 0.3 && x.maxY < frame.maxY - 0.3
       && !pads.some(q => hit(x, q)) && !texts.some(q => hit(x, q, 0.15)) && !bodies.some(q => q.ref !== own && hit(x, q.box)),
-    add: (x: Box) => { texts.push(x) }
+    add: (x: Box) => { texts.push(x) },
+    /** steht zwischen Anschluss und Text ein anderes Bauteil, liest man den Text an diesem */
+    between: (own: string, a: Box, x: Box) => { const c: Box = a.maxX < x.minX || x.maxX < a.minX ? { minX: Math.min(a.maxX, x.maxX), maxX: Math.max(a.minX, x.minX), minY: (x.minY + x.maxY) / 2 - 0.05, maxY: (x.minY + x.maxY) / 2 + 0.05 } : { minY: Math.min(a.maxY, x.maxY), maxY: Math.max(a.minY, x.minY), minX: (x.minX + x.maxX) / 2 - 0.05, maxX: (x.minX + x.maxX) / 2 + 0.05 }; return bodies.some(q => q.ref !== own && hit(c, q.box)) }
   }
 }
 const text = (t: string, at: Vec2, size: number, layer: string, rot = 0): TextItem => ({ ...newText(t, at, size, layer, rot), thickness: Math.max(0.15, size * 0.15), justify: 'center', auto: true })
@@ -122,25 +125,30 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
     let best: TextItem[] = []
     const rear = new Set<string>()
     const loose = obstacles(b, side, false, false)
-    for (const o2 of [ob, loose]) for (const size of [1, 0.9, 0.8]) for (const s of sides) for (const gap of [0.3, 0.8, 1.4, 2]) if (best.length < labels.length) { const got = set(labels, size, s, gap, layer, x => o2.free(x, f.ref)); if (got.length > best.length) best = got }
+    for (const o2 of [ob, loose]) for (const size of [1, 0.9, 0.8]) for (const s of sides) for (const gap of [0.3, 0.8, 1.4, 2]) if (best.length < labels.length) { const got = set(labels, size, s, gap, layer, x => o2.free(x, f.ref) && !loose.between(f.ref, box, x)); if (got.length > best.length) best = got }
     // einzelne fehlende Anschlüsse: bis 4 mm weg, solange nichts dazwischen liegt
     if (best.length < labels.length) for (const p of labels.filter(p => !best.some(t => t.text === p.t && Math.abs(vertical ? t.at.y - p.at.y : t.at.x - p.at.x) < 0.01))) {
-      const got = [2.6, 3.2, 3.8].flatMap(gap => sides.map(s => set([p], 0.8, s, gap, layer, x => loose.free(x, f.ref) && !best.some(t => hit(textBox(t), x, 0.1)))[0])).find(Boolean)
+      const got = [2.6, 3.2, 3.8].flatMap(gap => sides.map(s => set([p], 0.8, s, gap, layer, x => loose.free(x, f.ref) && !loose.between(f.ref, box, x) && !best.some(t => hit(textBox(t), x, 0.1)))[0])).find(Boolean)
       if (got) best = [...best, got]
     }
     if (best.length < labels.length && f.pads.some(p => p.type === 'thru')) {
       // Rückseite: direkt neben den Lötstellen, dort ist fast immer Platz
       const lay = side === 'top' ? 'B.SilkS' : 'F.SilkS', o3 = obstacles(b, side === 'top' ? 'bottom' : 'top', false, false), row = boxOf(pins.flatMap(p => padOutline(p)))
+      // am besten die ganze Reihe, sonst nur, was oben noch fehlt; keiner darf auf dem Nachbarn liegen
+      const open = labels.filter(p => !best.some(t => t.text === p.t && Math.abs(vertical ? t.at.y - p.at.y : t.at.x - p.at.x) < 0.01))
       let other: TextItem[] = []
-      for (const size of [1, 0.8]) for (const s of vertical ? ['right', 'left'] : ['top', 'bottom']) for (const gap of [0.5, 1.2]) if (other.length < labels.length) {
-        const got = labels.flatMap(p => {
+      for (const need of [labels, open]) if (other.length < need.length && (need === labels || other.length < labels.length)) for (const size of [1, 0.8]) for (const s of vertical ? ['right', 'left'] : ['top', 'bottom']) for (const gap of [0.5, 1.2]) if (other.length < need.length) {
+        const own: Box[] = [], got = need.flatMap(p => {
           const probe = textBox(text(p.t, { x: 0, y: 0 }, size, lay)), w = probe.maxX - probe.minX, h = probe.maxY - probe.minY, turn = !vertical && w > pitch - 0.35, len = turn || vertical ? w : h
           const t = text(p.t, vertical ? { x: s === 'right' ? row.maxX + gap + len / 2 : row.minX - gap - len / 2, y: p.at.y } : { x: p.at.x, y: s === 'top' ? row.minY - gap - len / 2 : row.maxY + gap + len / 2 }, size, lay, turn ? 90 : 0)
-          return o3.free(textBox(t), f.ref) ? [t] : []
+          const x = textBox(t)
+          if (!o3.free(x, f.ref) || own.some(q => hit(q, x, 0.1))) return []
+          own.push(x); return [t]
         })
         if (got.length > other.length) other = got
       }
-      if (other.length > best.length || other.length === labels.length) { for (const t of other) if (!best.some(q => q.text === t.text)) rear.add(t.text); best = [...best, ...other] }
+      for (const t of other) rear.add(t.text)
+      best = [...best, ...other]
     }
     const done = labels.filter(p => best.some(t => t.text === p.t && Math.abs(vertical ? t.at.y - p.at.y : t.at.x - p.at.x) < 0.01))
     b = { ...b, texts: [...b.texts, ...best], edited: true }
@@ -195,9 +203,11 @@ export function finishBoard(board: Board, o: FinishOptions): { board: Board; rep
   }
   if (o.testpoints !== false) for (const n of testNets(b)) {
     if (probed(b, n)) continue
-    let plan = testPointPlan(b, n, { d: 1 }); const at = b.footprints.length, name = bare(b.nets[n])
+    const at = b.footprints.length, name = bare(b.nets[n])
+    let plan = testPointPlan(b, n, { d: 1 })
     // nur Punkte auf vorhandenem Kupfer: ein Stich wäre eine neue Leitung, die niemand geprüft hat
     let pick = plan.spots.findIndex(s => s.how !== 'stub')
+    // auf der Prüfseite nur mit Stich: dann lieber direkt auf dem Kupfer der anderen Seite
     if (pick < 0 && b.copperLayers.length > 1) { plan = testPointPlan(b, n, { d: 1, side: plan.side === 'top' ? 'bottom' : 'top' }); pick = plan.spots.findIndex(s => s.how !== 'stub') }
     if (pick < 0) { rep.missing.push(`Prüfpunkt ${name}: kein freies Kupfer`); continue }
     b = mark(applyTestPoint(b, plan, o.testPoint, pick), at)

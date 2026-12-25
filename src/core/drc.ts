@@ -8,7 +8,7 @@ import { lengthReport, netSpot } from './edit/lengths'
 import { angleOff, arcPoints, circlePoints, distToLoop, distToSegment, drillAxis, drillPos, padOutline, padRing, pointInPoly } from './geom'
 import { analyzeCopper, bridgeFinder, GAP_EPS, isBridge, pairLimit, ratsnest, segSeg, shapeSegs, type Airwire, type Owner } from './edit/copper'
 import { moreOutlines, selfCross } from './contour'
-import { classesWithoutNet, fabOf, limitsOf, netRules, rulesBelowFab, rulesOf, skewLimit, type DesignRules, type FabProfile } from './rules'
+import { classesWithoutNet, crossClearance, fabOf, limitsOf, netRules, rulesBelowFab, rulesOf, skewLimit, type DesignRules, type FabProfile } from './rules'
 import { missingChars, textLines } from './export/strokeFont'
 import { padsWithoutPaste } from './export/paste'
 import { fillInside } from './edit/pour'
@@ -263,6 +263,24 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
     if (br) { if (p.gap <= 1e-3) closed.set(br, [...(closed.get(br) ?? []), { a: A.net, b: B.net, at: p.at, layer }]); continue }
     if (p.gap <= 1e-3) out.push({ kind: 'short', severity: 'error', text: `${label(A)} berührt ${label(B)}${stale(A, B) || stale(B, A)}`, at: p.at, layer, value: 0, limit })
     else out.push({ kind: 'clearance', severity: 'error', text: `${label(A)} ↔ ${label(B)}: ${mm(p.gap)} mm, verlangt ${mm(limit)} mm`, at: p.at, layer, value: p.gap, limit })
+  }
+  // Trennstrecke über alle Lagen: Platine flach gelegt, gemeldet wird nur, was auf verschiedenen Lagen liegt (gleiche Lage steht oben)
+  if (nr.some(r => r.allLayers)) {
+    const L0 = board.copperLayers[0], cu = (l: string) => board.copperLayers.includes(l), one = <T extends { layer: string }>(x: T): T => cu(x.layer) ? { ...x, layer: L0 } : x
+    const flat: Board = { ...board, copperLayers: [L0], tracks: board.tracks.map(one), zones: board.zones.map(one), graphics: [], texts: [], vias: board.vias.map(v => ({ ...v, span: undefined, bare: undefined })), footprints: board.footprints.map(f => ({ ...f, graphics: [], texts: [], pads: f.pads.map(p => p.layers.some(cu) ? { ...p, layers: [L0] } : p) })) }
+    const on = (o: Owner): string[] => o.kind === 'track' ? [board.tracks[o.i].layer] : o.kind === 'zone' ? [board.zones[o.i].layer] : o.kind === 'pad' ? board.footprints[o.i].pads[o.j].layers.filter(cu) : board.copperLayers.filter(l => viaOn(board.vias[o.i], l, board))
+    const flatCu = analyzeCopper(flat, maxClear, false, n => nr[n]?.allLayers ? nr[n].clearance : 0, false, (a, b) => crossClearance(nr, a.net, b.net) > 0)
+    const worst = new Map<string, { n: number; gap: number; limit: number; at: Vec2; a: Owner; b: Owner }>()
+    for (const p of flatCu.pairs) {
+      const a = flatCu.owners[p.a], b = flatCu.owners[p.b], limit = crossClearance(nr, a.net, b.net)
+      if (!limit || p.gap >= limit - 0.02 || a.kind === 'graphic' || b.kind === 'graphic') continue
+      const la = on(a), lb = on(b); if (la.some(l => lb.includes(l))) continue
+      // je Netzpaar ein Befund an der engsten Stelle
+      const k = [a.net, b.net].sort((x, y) => x - y).join('|'), old = worst.get(k), n = (old?.n ?? 0) + 1
+      if (old && p.gap >= old.gap) old.n = n
+      else worst.set(k, { n, gap: p.gap, limit, at: p.at, a: nr[a.net]?.allLayers ? a : b, b: nr[a.net]?.allLayers ? b : a })
+    }
+    for (const w of worst.values()) out.push({ kind: 'clearance', severity: 'error', text: `Trennstrecke ${label(w.a)}: ${label(w.b)} auf ${on(w.b).join('/')} ${w.gap < 1e-3 ? 'kreuzt sie auf einer anderen Lage' : `kommt in der Draufsicht auf ${mm(w.gap)} mm heran`}, verlangt ${mm(w.limit)} mm über alle Lagen${w.n > 1 ? ` (${w.n} Stellen)` : ''}`, at: w.at, layer: on(w.b)[0], value: w.gap, limit: w.limit })
   }
   // Kupfer über einer Löt- oder Netzbrücke verbindet gewollt; ist die Brücke laut Bauform offen, gehört das bestätigt
   for (const [f, l] of closed) if (/open|offen/i.test(f.lib + f.value) && !/bridged|closed|tied/i.test(f.lib + f.value)) out.push({ kind: 'short', severity: 'warn', text: `${fpName(f)}: ${OPEN_BRIDGE}, eine Leiterbahn schließt sie aber (${[...new Set(l.flatMap(x => [x.a, x.b]))].map(netName).join(', ')}). Gewollt?`, at: l[0].at, layer: l[0].layer, refs: [f.ref] })

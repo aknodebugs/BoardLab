@@ -424,8 +424,10 @@ console.log('Ehrlichkeit: fehlt im Baukasten, Versorgungsplatine, Abdeckung')
     ['Sensor mit Solarzelle und Akku', 'Solar'], ['Anzeige mit E-Paper-Display', 'E-Paper'], ['Namensschild mit E-Ink', 'E-Paper'],
     ['Shield für den Arduino Nano mit 2 Relais', 'Aufsteckplatine (Shield, HAT)'],
     ['Blinker mit NE555', 'Timer- und Logikschaltungen (NE555, Kippstufen, Logik-ICs)'], ['astabiler Multivibrator, 9 V', 'Timer- und Logikschaltungen (NE555, Kippstufen, Logik-ICs)'],
-    ['Wechselblinker mit zwei Transistoren', 'Transistorstufen'], ['ESP32 mit LoRa, USB-C', 'LoRa'], ['Tracker mit GPS und Akku', 'GPS'], ['Türöffner mit RFID-Leser und Relais', 'RFID/NFC']
+    ['Wechselblinker mit zwei Transistoren', 'Transistorstufen'], ['ESP32 mit LoRa, USB-C', 'LoRa'], ['Tracker mit GPS und Akku', 'GPS']
   ]
+  // der Anschluss für das Lesemodul ist ein Baustein geworden
+  ok(!miss('Türöffner mit RFID-Leser und Relais').length && !!parseRequirements('Türöffner mit RFID-Leser und Relais').req.extras?.includes('rfid'), 'RFID-Leser: im Baukasten')
   for (const [t, want] of hit) ok(miss(t).includes(want), `fehlt im Baukasten erkannt: „${t}" → ${want} (${miss(t).join(', ') || '–'})`)
   // Ein anderer Mikrocontroller ist kein „fehlt"-Satz mehr: Das Feld mcu trägt ihn (Katalog), die Prüfung hält den Plan an
   // und nennt die echte Auswahl – so lässt sich die Sperre mit einer Antwort auflösen, statt für immer im Text zu stecken
@@ -843,7 +845,7 @@ console.log('Nachtrag: Controller, eigene Antworten, Ausgänge, Motorstrom, Tast
   ok(R('ESP32 mit 1 Lastausgang 3 A für eine Pumpe, 12 V').req.counts.load === 1, '„1 Lastausgang für eine Pumpe" ist eine Last, nicht zwei')
   // Motorstrom: 6 A je Motor sprengt den DRV8833 – gesperrt; „9 V DC" ist die Versorgung, nicht die Motorspannung
   const m6 = R('ESP32-S3 mit 2 Motoren je 6 A, 9 V DC')
-  ok(m6.req.motorCurrent === 6 && m6.req.power.source === 'dc' && blk('ESP32-S3 mit 2 Motoren je 6 A, 9 V DC').some(b => /^Motorstrom 6 A je Motor/.test(b) && /DRV8833/.test(b) && /1,5 A/.test(b)), '2 Motoren je 6 A: gesperrt mit Begründung (DRV8833 bis 1,5 A), 9 V DC als Versorgung gelesen')
+  ok(m6.req.motorCurrent === 6 && m6.req.power.source === 'dc' && blk('ESP32-S3 mit 2 Motoren je 6 A, 9 V DC').some(b => /^Motorstrom 6 A je Motor/.test(b) && /1,5 A/.test(b) && /12-V-Motoren/.test(b)), '2 Motoren je 6 A an 9 V: gesperrt mit Begründung (bis 1,5 A, darüber nur 12-V-Motoren), 9 V DC als Versorgung gelesen')
   ok(!blk('ESP32 mit 2 Motoren je 1 A, 9 V DC').some(b => /^Motorstrom/.test(b)), '2 Motoren je 1 A: keine Motorstrom-Sperre')
   // mehr Taster als der Baukasten kann: nicht stillschweigend gekürzt
   const t6 = planDesign(R('ESP32, 12V DC, 6 Taster').req)

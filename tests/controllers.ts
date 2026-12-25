@@ -24,7 +24,7 @@ const probe = new Session() as unknown as { loadSymbol(id: string): { pins: SymP
 console.log('Katalog')
 {
   const ids = availableControllers().map(c => c.id).join()
-  ok(ids === 'esp32s3,esp32c3,esp32wroom32,esp8266,picow,pico,atmega328', `baubare Controller: ${ids}`)
+  ok(ids === 'esp32s3,esp32c3,esp32wroom32,esp8266,picow,pico,atmega328,stm32f103', `baubare Controller: ${ids}`)
   ok(availableControllers().every(c => !!c.spec) && CONTROLLERS.filter(c => !c.available).every(c => !controllerSpec(c.id)), 'jeder baubare Controller hat Pinregeln, die nicht baubaren keine')
   ok(controllerFromValue('ESP-12F')?.id === 'esp8266' && controllerFromValue('ESP32-C3')?.id === 'esp32c3' && controllerFromValue('Pico W')?.id === 'picow' && controllerFromValue('ATmega328P')?.id === 'atmega328' && controllerFromValue('Wemos D1 mini')?.id === 'esp8266' && controllerFromValue('quatsch') === undefined,
     'Namen aus Antworten und Modell-JSON führen auf die Katalogkennung')
@@ -117,7 +117,8 @@ console.log('Je Controller ein Entwurf vom Text bis zur verlegten Platine')
     ['esp8266', 'ESP8266 mit 2 LEDs, I2C-Sensor und Spannungsmessung an 12 V'],
     ['picow', 'Raspberry Pi Pico W mit 2 LEDs über USB'],
     ['pico', 'Raspberry Pi Pico mit RS485, 3 LEDs und I2C an 12 V'],
-    ['atmega328', 'ATmega328P mit 2 Relais, I2C und 2 Tastern an 12 V']
+    ['atmega328', 'ATmega328P mit 2 Relais, I2C und 2 Tastern an 12 V'],
+    ['stm32f103', 'STM32F103 mit CAN, I2C und 2 LEDs an 24 V']
   ]
   for (const [id, text] of cases) {
     const p = parseRequirements(text), plan = planDesign(p.req), sp = controllerSpec(id)!

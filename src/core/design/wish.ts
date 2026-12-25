@@ -2,9 +2,11 @@
 // oder offen – nichts verschwindet still. coverage() in requirements.ts zählt die erkannten Funktionen; hier steht, was der
 // Parser gar nicht verbraucht hat. Zu jedem offenen Punkt gehört der Weg, ihn von Hand zu bauen.
 import { controllerInText, coverage, LIMITS, loadLimit, parseRequirements, type Coverage, type Requirements } from './requirements'
+import { VNH5019 } from './bridge'
 import { controllerById, findController } from './controllers'
 import type { DesignPlan } from './plan'
-import { DEVICES, handFor, openFromAnswers } from './questions'
+import { builtFacts, relayPlanned } from './built'
+import { DEVICES, handFor, openFromAnswers, wantsFromAnswers } from './questions'
 import type { Board } from '../model'
 
 export type WishState = 'umgesetzt' | 'angenommen' | 'offen'
@@ -31,7 +33,7 @@ const CONCEPTS: Concept[] = [
   { re: /(?:prüf|test|mess)punkt\w*|test[- ]?points?/g, what: 'Prüfpunkte', check: c => onBoard(c.board).testPoints ? yes(`${onBoard(c.board).testPoints} gesetzt`) : open('noch nicht gesetzt', 'Nach dem Bau add_test_point für jede Versorgung, GND und wichtige Signale.') },
   { re: /beschriftung\w*|beschriftet\w*|aufdruck\w*|\blogo\b|version\s*\d+(?:[.,]\d+)?/g, what: 'Beschriftung', check: c => onBoard(c.board).texts ? taken('Texte sind auf der Platine – Wortlaut prüfen') : open('noch kein Text auf der Platine', 'Im BoardLab-Fenster Text auf die Lage F.SilkS setzen.') },
   { re: /tiefentlad\w*|unterspannungsabschalt\w*|schutzschaltung\w*|zellenschutz\w*|\bbms\b|dw01\w*/g, what: 'Tiefentladeschutz', check: c => has(c, 'bat_guard') ? yes('Zellenschutz DW01A') : open('kein Zellenschutz im Plan', 'Zelle mit eingebauter Schutzschaltung verwenden.') },
-  { re: /strom-?mess\w*|strom\s+messen|\bina\d{3}\w*|energiemess\w*|leistungsmess\w*|stromsensor\w*/g, what: 'Strommessung', check: () => open('fehlt im Baukasten', 'INA219 mit Messwiderstand in die Plusleitung setzen und an SDA/SCL legen, oder ein fertiges INA219-Modul am I²C-Stecker verwenden.') },
+  { re: /strom-?mess\w*|strom\s+messen|\bina\d{3}\w*|energiemess\w*|leistungsmess\w*|stromsensor\w*/g, what: 'Strommessung', check: c => has(c, 'isense') ? yes('Messwiderstand und Messbaustein in der Versorgung') : open('nicht vorgesehen (nur bei Versorgung über die Klemme)', 'INA219 mit Messwiderstand in die Plusleitung setzen und an SDA/SCL legen, oder ein fertiges INA219-Modul am I²C-Stecker verwenden.') },
   { re: /\bpotis?\b|potentiometer\w*|potenziometer\w*|drehregler\w*|drehknopf\w*/g, what: 'Potentiometer', check: () => open('Analogeingang dafür fehlt im Baukasten', 'Poti (10 kΩ) zwischen 3,3 V und GND, Schleifer mit 100 nF an einen freien ADC-Pin. ' + PART) },
   { re: /\b(?:mikro|modellbau)?-?servos?\b|servomotor\w*/g, what: 'Servo-Anschlüsse', check: () => open('fehlen im Baukasten', 'Je Servo eine 3-polige Stiftleiste (Signal, 5 V, GND) und ausreichend 5-V-Strom vorsehen. ' + PART) },
   { re: /usb-?\s?hub\w*/g, what: 'USB-Hub', unknown: true, check: () => open('Hub-Baustein fehlt im Baukasten', 'Hub-IC (z. B. USB2514B) mit Quarz und Buchsen nach Datenblatt setzen, Datenleitungen als Paar (set_net_rules). ' + PART) },
@@ -39,16 +41,16 @@ const CONCEPTS: Concept[] = [
   { re: /wecker\w*|alarm\w*|piepser\w*|piezo\w*/g, what: 'Signalton', check: c => has(c, 'lowside', 'highside') ? taken('Summer an einem Lastausgang') : open('kein Ausgang für einen Signalgeber', 'place_block "lowside" und einen aktiven Summer anschließen.') },
   { re: /hutschiene\w*/g, what: 'Hutschiene', check: () => open('Halter und Gehäusemaß sind nicht ausgelegt', 'Platinenmaß an das Hutschienengehäuse anpassen (set_outline), Klemmen an die langen Kanten.') },
   { re: /wasserdicht\w*|wetterfest\w*|\bip\s?[56]\d\b|im freien|draußen|außenbereich\w*|outdoor/g, what: 'Einsatz draußen', check: () => open('Feuchteschutz ist Sache des Gehäuses', 'Dichtes Gehäuse und Schutzlack vorsehen, Temperaturbereich der Bauteile prüfen.') },
-  { re: /(?:potential|potenzial)frei\w*|galvanisch\w*\s+getrennt\w*|galvanische\s+trennung/g, what: 'Galvanische Trennung', check: c => c.req.extras?.includes('inputs') ? taken('nur die Eingänge haben Optokoppler – Abstände auf der Platine prüfen') : open('nicht vorgesehen', 'Ausgänge über externe Relais trennen; Bus: isolierten Transceiver setzen. ' + PART) },
+  { re: /(?:potential|potenzial)frei\w*|galvanisch\w*\s+getrennt\w*|galvanische\s+trennung/g, what: 'Galvanische Trennung', check: c => has(c, 'relay') ? yes('Relaiskontakte auf der Platine') : c.req.extras?.includes('inputs') ? taken('nur die Eingänge haben Optokoppler – Abstände auf der Platine prüfen') : open('nicht vorgesehen', 'Ausgänge über externe Relais trennen; Bus: isolierten Transceiver setzen. ' + PART) },
   { re: /drehzahl\w*/g, what: 'Drehzahl', check: c => c.req.features.includes('motor') || c.req.pwm ? taken('über PWM in der Firmware') : has(c, 'signal') ? yes('Signaleingang') : open('kein Eingang und kein Ausgang dafür', 'Signaleingang ergänzen (suggest_design, pick "signal").') },
   { re: /\bfliegen\b|flugfähig\w*|\bfliegt\b/g, what: 'Flugfähigkeit', check: () => open('Schub, Gewicht und Regelung kann BoardLab nicht nachweisen', 'Schub der Motoren gegen Gesamtgewicht rechnen (Richtwert: mindestens doppelter Schub), Firmware mit Lageregelung verwenden.') },
   { re: /\bservice-?life|laufzeit\w*|(?:\d+|ein(?:e|en)?|zwei|drei|halbes?)\s+(?:jahre?n?|monate?n?|wochen?|tage?n?)\b(?:\s+(?:laufen|halten|durchhalten|betrieb))?/g, what: 'Laufzeit', check: () => taken('nur geschätzt (runtime), am Muster messen') },
-  { re: /garagentor\w*|torantrieb\w*|toröffner\w*|rolll?ad\w*|jalousie\w*|markise\w*|türöffner\w*|haustür\w*/g, what: 'Antrieb ansteuern', check: c => has(c, 'lowside', 'highside') ? yes('über Lastausgänge') : open('kein Ausgang eingeplant', 'place_block "lowside" ergänzen und ein externes Relais anschließen.') },
+  { re: /garagentor\w*|torantrieb\w*|toröffner\w*|rolll?ad\w*|jalousie\w*|markise\w*|türöffner\w*|haustür\w*/g, what: 'Antrieb ansteuern', check: c => has(c, 'relay') ? yes('über Relaiskontakt') : has(c, 'lowside', 'highside') ? yes('über Lastausgänge') : open('kein Ausgang eingeplant', 'place_block "lowside" ergänzen und ein externes Relais anschließen.') },
   { re: /bodenfeuchte\w*/g, what: 'Bodenfeuchtefühler', check: c => has(c, 'i2c') ? taken('Fühler mit I²C am gemeinsamen Stecker') : open('kein Anschluss eingeplant', 'I²C-Fühler: place_block "i2c"; analoge Fühler: ADC-Pin mit 1 kΩ und 100 nF.') },
-  { re: /drohnen?\b|quad(?:ro)?copter\w*/g, what: 'Drohne: Motoren', check: c => has(c, 'motor', 'motor_1', 'motor_hv', 'motor_ls') ? yes('Motorstufe') : open('keine Motorstufe im Plan', 'place_block "lowside" je Bürstenmotor oder Stiftleiste für fertige ESC.') },
+  { re: /drohnen?\b|quad(?:ro)?copter\w*/g, what: 'Drohne: Motoren', check: c => has(c, 'motor', 'motor_1', 'motor_hv', 'motor_big', 'motor_ls') ? yes('Motorstufe') : open('keine Motorstufe im Plan', 'place_block "lowside" je Bürstenmotor oder Stiftleiste für fertige ESC.') },
   { re: /bus-?schutz\w*/g, what: 'Busschutz', check: c => c.req.extras?.includes('busprotect') ? undefined : open('ohne CAN oder RS-485 nicht eingesetzt', 'Bus im Wunsch nennen.') },
   { re: /\bpico\b/g, what: 'Pico', check: c => /^pico/.test(c.req.mcu) ? undefined : open('gemeint ist wohl der Raspberry Pi Pico – Controller noch nicht entschieden', 'answers {"mcu": "Raspberry Pi Pico"}') },
-  { re: /relais\w*/g, what: 'Relais', check: c => !has(c, 'lowside', 'highside') ? undefined : /auf der platine/.test(c.answers.get('relais.ort') ?? '') ? undefined : taken('extern an den Lastausgängen, nicht auf der Platine') },
+  { re: /relais\w*/g, what: 'Relais', check: c => has(c, 'relay') ? yes('auf der Platine') : !has(c, 'lowside', 'highside') ? undefined : /auf der platine/.test(c.answers.get('relais.ort') ?? '') ? open('neben anderen Lasten nur als Lastausgang gebaut', 'place_block "relay" je Relais ergänzen oder die Relais außen anschließen.') : taken('extern an den Lastausgängen, nicht auf der Platine') },
   { re: /wandladegerät\w*|ladegerät\w*|\blader\b/g, what: 'Laden', check: c => has(c, 'lipo') ? yes('Laderegler mit Lastpfad für eine Li-Ion-Zelle, höchstens 0,5 A') : open('kein Laderegler im Plan', 'place_block "lipo" ergänzen.') },
   { re: /lastabwurf|load[- ]?dump|\bkfz\b|(?<![\wäöüß-])auto\b|fahrzeug\w*|bordnetz\w*|\b[pl]kw\b/g, what: 'Betrieb im Fahrzeug', check: c => /nein/.test(c.answers.get('bus.fahrzeug') ?? '') ? taken('laut Antwort nicht im Fahrzeug') : open('Lastabwurf, Ruhestrom und Temperatur sind nicht nachgewiesen', 'Eingang mit 40-V-festem Regler und starker TVS auslegen, Ruhestrom messen.') }
 ]
@@ -87,8 +89,9 @@ function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
     const a = /^m/.test(u) ? v / 1000 : v
     if (near(r.loadCurrentWish, a) && !near(r.loadCurrent, a)) return open(`gebaut für höchstens ${String(r.loadCurrent ?? 0.5).replace('.', ',')} A`, 'Last über externes Schütz oder Leistungsmodul schalten.')
     if (near(r.loadCurrent, a) && r.features.includes('load')) return a <= loadLimit(r) ? yes('Strom je Lastausgang') : open('mehr, als der Lastschalter im Baukasten schafft', 'Last über externes Schütz oder Leistungsmodul schalten.')
-    if (near(r.motorCurrent, a)) return a <= (r.motorDrive === 'single' ? LIMITS.brushedA : LIMITS.drv8833A) && r.features.includes('motor') ? yes('Motorstrom') : open('über der Grenze des Motortreibers', 'Fertiges Motortreiber-Modul außen anschließen.')
-    if (near(r.railCurrent, a)) return a <= LIMITS.buckA ? yes('Strom der Schiene') : open(`Regler schafft ${LIMITS.buckA} A`, handFor(''))
+    if (near(r.relayAmps, a)) return yes('Strom je Relaiskontakt')
+    if (near(r.motorCurrent, a)) return a <= (r.motorDrive === 'single' ? LIMITS.brushedA : has(c, 'motor_big') ? VNH5019.amps : LIMITS.drv8833A) && r.features.includes('motor') ? yes('Motorstrom') : open('über der Grenze des Motortreibers', 'Fertiges Motortreiber-Modul außen anschließen.')
+    if (near(r.railCurrent, a)) return a <= LIMITS.railA ? yes('Strom der Schiene') : open(`Regler schafft ${LIMITS.railA} A`, handFor(''))
     if (r.railCurrent && a > r.railCurrent && r.mcu === 'none') return open(`gebaut für höchstens ${String(r.railCurrent).replace('.', ',')} A`, 'Regler durch einen stärkeren ersetzen, Leiterbahnen und Klemme anpassen.')
     if (/sicherung|fuse|ladestrom|netzteil|versorgung/.test(around)) return taken('Angabe zur Versorgung – mit net_currents vergleichen')
     return open('keinem Ausgang und keiner Schiene zugeordnet', HAND)
@@ -194,6 +197,12 @@ export function fullCoverage(req: Requirements, plan: DesignPlan, dropped: strin
     else if (!open.some(o => o.startsWith(i.what))) { open.push(line); hand.push({ what: i.what, how: i.hand ?? PART }) }
   }
   for (const o of openFromAnswers(answers)) if (!open.some(x => x.startsWith(o.what) || o.what.startsWith(x.replace(/\s*\(.*$/, '')))) { open.push(`${o.what} (laut Antwort gewünscht, nicht automatisch gebaut)`); hand.push({ what: o.what, how: o.hand }) }
+  // Antworten, die ein Relais verlangen: Ein Lastausgang schaltet nur Spannung, ein potentialfreier Kontakt ist er nicht
+  const relay = wantsFromAnswers(answers).find(w => w.key === 'relay'), relays = relay ? board ? builtFacts(board).relay : relayPlanned(plan.blocks) : 0
+  if (relay && relays < relay.n!) {
+    open.push(`Relais mit potentialfreiem Kontakt (${relays} von ${relay.n}; der Lastausgang schaltet nur die Versorgungsspannung nach Masse)`)
+    hand.push({ what: 'Relais mit potentialfreiem Kontakt', how: `Kleinrelais mit einer Spule für die Eingangsspannung außen an die Klemme des Lastausgangs anschließen, seinen Kontakt an den Tastereingang. Den Lastausgang nie direkt an einen fremden Tastereingang legen. Oder das Relais auf die Platine setzen: ${PART}` })
+  }
   // gewünschtes Maß gegen das gebaute
   if (board && req.board.w && req.board.h) {
     const w = board.bbox.maxX - board.bbox.minX, h = board.bbox.maxY - board.bbox.minY, d = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')

@@ -4,7 +4,7 @@ import { rulesOf } from '../rules'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import { isBanned } from '../model'
 import { distToSegment, pointInPoly } from '../geom'
-import { bodyBox, rotateFootprint } from '../edit/edit'
+import { bodyBox, footprintBox, rotateFootprint } from '../edit/edit'
 import { checkLayout } from '../edit/copper'
 import { DRC_LABEL, runDrc } from '../drc'
 import { netCurrents } from '../current/ampacity'
@@ -35,6 +35,9 @@ const WHY: Record<string, string> = {
 }
 const TOPIC: Record<string, string> = { supply: 'Versorgung', decap: 'Stützkondensator', pairs: 'Differenzpaar', return: 'Rückstrom', routing: 'Leitungsführung', placement: 'Anordnung' }
 
+/** Platzbedarf: Wer nur auf den Körper achtet, schlägt Plätze vor, die danach als „Bauteile überlappen" gemeldet werden */
+const courtBox = (f: Footprint): Box => { const lines = f.graphics.filter(g => /CrtYd/.test(g.layer)); return lines.length ? footprintBox({ ...f, graphics: lines }) : grown(bodyBox(f), 0.25) }
+const grown = (b: Box, d: number): Box => [b[0] - d, b[1] - d, b[2] + d, b[3] + d]
 /**
  * Freier Platz für ein kleines Teil möglichst nah an einem Ziel-Pad: kein Körper, kein Rand, keine Sperrfläche, möglichst kein fremdes
  * Kupfer unter seinen Pads. Rückgabe sind die Angaben für place_parts; undefined = in 8 mm Umkreis nichts Besseres.
@@ -42,18 +45,18 @@ const TOPIC: Record<string, string> = { supply: 'Versorgung', decap: 'Stützkond
 export function spotNear(board: Board, ref: string, net: number, target: Pad, minGain = 0.5): { x: number; y: number; rotation: number; gap: number; clear: boolean } | undefined {
   const i = board.footprints.findIndex(f => f.ref === ref), f = board.footprints[i], own = f?.pads.find(p => p.net === net); if (!f || !own) return undefined
   const T = padBox(target), now = boxGap(padBox(own), T), hw = target.size.x / 2, hh = target.size.y / 2, bb = board.bbox
-  const others = board.footprints.filter((o, k) => k !== i && (o.side === f.side || o.tht || o.pads.some(p => p.type !== 'smd'))).map(bodyBox).filter(b => b[0] < target.at.x + 14 && b[2] > target.at.x - 14 && b[1] < target.at.y + 14 && b[3] > target.at.y - 14)
+  const others = board.footprints.filter((o, k) => k !== i && (o.side === f.side || o.tht || o.pads.some(p => p.type !== 'smd'))).map(courtBox).filter(b => b[0] < target.at.x + 14 && b[2] > target.at.x - 14 && b[1] < target.at.y + 14 && b[3] > target.at.y - 14)
   const bans = (board.pourCutouts ?? []).filter(c => isBanned(c, 'pad') || isBanned(c, 'part') || c.part), cu = f.side === 'top' ? board.copperLayers[0] : board.copperLayers[board.copperLayers.length - 1]
   const tracks = board.tracks.filter(t => t.layer === cu && distToSegment(target.at, t.a, t.b) < 14), vias = board.vias.filter(v => D(v.at, target.at) < 14)
   const grow = (b: Box, d: number): Box => [b[0] - d, b[1] - d, b[2] + d, b[3] + d]
   let best: { x: number; y: number; rotation: number; gap: number; clear: boolean; cost: number } | undefined
   for (const turn of [0, 90, 180, 270]) {
-    const g = turn ? rotateFootprint(board, i, turn).footprints[i] : f, body = bodyBox(g), pads = g.pads.map(p => ({ net: p.net, b: padBox(p) })), k = g.pads.findIndex(p => p.net === net), o = g.pads[k].at
+    const g = turn ? rotateFootprint(board, i, turn).footprints[i] : f, body = courtBox(g), pads = g.pads.map(p => ({ net: p.net, b: padBox(p) })), k = g.pads.findIndex(p => p.net === net), o = g.pads[k].at
     for (let dx = -8; dx <= 8; dx += 0.25) for (let dy = -8; dy <= 8; dy += 0.25) {
       if (Math.abs(dx) < hw && Math.abs(dy) < hh) continue
       const mx = r2(target.at.x + dx - o.x + g.at.x, 2) - g.at.x, my = r2(target.at.y + dy - o.y + g.at.y, 2) - g.at.y, mv = (b: Box): Box => [b[0] + mx, b[1] + my, b[2] + mx, b[3] + my], pb = mv(pads[k].b), gap = boxGap(pb, T)
       let cost = gap + (turn === 0 ? 0 : 0.1); if (gap > now - minGain || best && cost >= best.cost) continue
-      const q = grow(mv(body), 0.25); if (q[0] < bb.minX + 0.5 || q[1] < bb.minY + 0.5 || q[2] > bb.maxX - 0.5 || q[3] > bb.maxY - 0.5 || others.some(x => boxesMeet(q, x))) continue
+      const q = grow(mv(body), 0.02); if (q[0] < bb.minX + 0.5 || q[1] < bb.minY + 0.5 || q[2] > bb.maxX - 0.5 || q[3] > bb.maxY - 0.5 || others.some(x => boxesMeet(q, x))) continue
       const mid = { x: (q[0] + q[2]) / 2, y: (q[1] + q[3]) / 2 }; if (board.outline[0] && !pointInPoly(mid.x, mid.y, board.outline[0]) || bans.some(c => [mid, { x: q[0], y: q[1] }, { x: q[2], y: q[1] }, { x: q[2], y: q[3] }, { x: q[0], y: q[3] }].some(p => pointInPoly(p.x, p.y, c.poly)))) continue
       let hits = 0; for (const p of pads) { const z = grow(mv(p.b), 0.15); for (const t of tracks) if (t.net !== p.net && segMeets(t.a, t.b, grow(z, t.w / 2))) hits++; for (const v of vias) if (v.net !== p.net && boxesMeet(z, [v.at.x - v.d / 2, v.at.y - v.d / 2, v.at.x + v.d / 2, v.at.y + v.d / 2])) hits++ }
       cost += 3 * hits; if (best && cost >= best.cost) continue
@@ -93,6 +96,17 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
     seen.add(v.kind); out.push({ kind: 'sperre', topic: DRC_LABEL[v.kind], at: v.at, refs: v.refs ?? [], layer: v.layer, what: v.text, why: 'Verstoß gegen Regeln oder Fertigungsgrenze.', fix: [], note: 'Betroffene Bahn mit reroute_nets neu verlegen oder das Bauteil mit place_parts versetzen; Einzelheiten: run_drc.' })
   }
 
+  // Sperren ohne eigenen Ort: Sonst zeigt die Kritik nur Schönheitsfehler, während die Freigabe an etwas anderem hängt
+  for (const g of state.blockers) {
+    if (/Verbindungen verlegt|Kurzschl|Regelprüfung/.test(g.title)) continue
+    const power = /^Leistungsflächen/.test(g.title), names = [...g.detail.matchAll(/\(([A-Z][\w+.-]*)\)/g)].map(m => idx(m[1])).filter(n => n > 0), f = board.footprints.find(f => names.some(n => f.pads.some(p => p.net === n)))
+    out.push({
+      kind: 'sperre', topic: g.title, at: f?.at ?? { x: (board.bbox.minX + board.bbox.maxX) / 2, y: (board.bbox.minY + board.bbox.maxY) / 2 }, refs: [], what: g.detail, why: power ? 'Zu schmales Kupfer wird bei diesem Dauerstrom zu warm.' : 'Sperrt die Freigabe.', fix: [],
+      note: power ? 'Kein Werkzeug ändert die Fläche allein. Den Nutzer fragen, was gilt: 70 µm Außenkupfer (braucht etwa die halbe Breite, kostet mehr) oder weniger Dauerstrom, wenn nicht alle Ausgänge zugleich voll laufen (set_net_current mit dem echten Wert).'
+        : /Wunsch/.test(g.title) ? 'plan_design mit passenden answers, dann build_design – nicht am Layout nachbessern.' : 'Einzelheiten: run_checks.'
+    })
+  }
+
   // ---------- Layout, stärkste Wirkung zuerst; je Netz und Mangel eine Zeile ----------
   const planned = new Map<string, Omit<CritiqueItem, 'nr'>>()   // Netz → Punkt, der es schon neu verlegt
   const used = new Set<string>(), cur = netCurrents(board), nr = netRules(board)
@@ -122,7 +136,7 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
       const g = [...info.ground][0], bottom = board.copperLayers[board.copperLayers.length - 1], poured = g && board.zones.some(z => z.net === g && z.layer === bottom && z.filled)
       if (g && !poured) fix = [{ tool: 'add_pour', args: { layer: bottom, net: name(g) } }]; else if (n > 0) fix = reroute([n])
     } else if (x.metric === 'edge') { const f = by.get(x.refs[0]); if (f) { const t = toEdge(board, f); fix = [{ tool: 'place_parts', args: { items: [{ refs: [t.ref], x: t.x, y: t.y }] } }, { tool: 'route_all', args: {} }]; note = 'Vorher prüfen, ob an der Kante Platz ist und der Stecker nach außen zeigt.' } }
-    else if (x.metric === 'empty') { fix = [{ tool: 'auto_place', args: { fit: true } }, { tool: 'route_all', args: {} }]; note = 'Setzt alle Bauteile neu – vorher snapshot save.' }
+    else if (x.metric === 'empty') { const fixed = board.design?.want?.some(w => w.key === 'size'); fix = [{ tool: 'auto_place', args: fixed ? {} : { fit: true } }, { tool: 'route_all', args: {} }]; note = `Setzt alle Bauteile neu – vorher snapshot save.${fixed ? ' Das Maß ist vom Nutzer vorgegeben: Platine nicht verkleinern, die freie Fläche darf bleiben.' : ''}` }
     else if (x.metric === 'conLabels') note = 'Kein Werkzeug: Texte in der App im Layout mit „Text" auf den Bestückungsdruck setzen.'
     else if (x.metric === 'refsHidden') note = 'Kein Werkzeug: in der App „Bezeichner ordnen".'
     else if (x.metric === 'aligned') continue

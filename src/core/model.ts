@@ -1,4 +1,5 @@
 // Einheitliches Board-Modell. Alle Importer (KiCad, später Altium, EasyEDA) liefern dieses Format.
+import type { Want } from './design/built'
 // Einheiten: Millimeter, Grad. Koordinaten wie in KiCad: x nach rechts, y nach unten.
 
 export interface Vec2 { x: number; y: number }
@@ -202,7 +203,7 @@ export interface Board {
   /** Im Layout-Editor verändert (Kupferflächen sind dann nicht neu gefüllt). */
   edited?: boolean
   /** Aus einem Wunsch entworfen: der Wunsch, freigegebene Annahmen und was nicht umgesetzt ist (mit Weg von Hand) */
-  design?: { wish: string; assumptions: string[]; open: string[] }
+  design?: { wish: string; assumptions: string[]; open: string[]; /** prüfbare Forderungen für den Abgleich mit der Platine (design/built.ts) */ want?: Want[] }
   /** Fertigstellen steht aus: auto_place hat Texte, Prüfpunkte und Passermarken entfernt, nach dem Verlegen kommen sie wieder */
   refinish?: boolean
   /** Schaltplan zu dieser Platine (Schritt „Schaltplan"); wird mit dem Projekt gespeichert. */

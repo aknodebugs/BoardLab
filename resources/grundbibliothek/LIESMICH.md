@@ -2,7 +2,7 @@
 
 Diese Bibliothek liefert BoardLab im Installer mit, damit „Neue Platine entwerfen", die Bausteine, Prüfpunkte und
 Passermarken ohne weiteren Download funktionieren. Sie enthält nur die Teile, die BoardLab selbst verwendet:
-210 Symbole und 96 Footprints (die volle Bibliothek hat 22.933 Symbole und 15.471 Footprints).
+218 Symbole und 101 Footprints (die volle Bibliothek hat 22.933 Symbole und 15.471 Footprints).
 3D-Modelle sind nicht enthalten – die 3D-Ansicht zeigt dafür vereinfachte Gehäuse.
 
 Die Ordnerstruktur und der Suchindex (`index/symbols.json`, `index/footprints.json`) entsprechen der vollen
@@ -12,8 +12,8 @@ Bibliothek. Die Datei `grundbibliothek.json` kennzeichnet den Ordner als Grundbi
 
 Werk: die offiziellen KiCad-Bibliotheken kicad-symbols und kicad-footprints, Urheber: KiCad Libraries Team
 (https://gitlab.com/kicad/libraries). Verwendeter Quellstand:
-- kicad-symbols: Stand des Suchindex 2026-12-02 – https://gitlab.com/kicad/libraries/kicad-symbols
-- kicad-footprints: Stand des Suchindex 2026-12-02 – https://gitlab.com/kicad/libraries/kicad-footprints
+- kicad-symbols: Commit 5ebf9b121dae58139ad8c1040a5fc1b230ad0f85 (laut Archiv `_zip/kicad-symbols.zip`) – https://gitlab.com/kicad/libraries/kicad-symbols/-/tree/5ebf9b121dae58139ad8c1040a5fc1b230ad0f85
+- kicad-footprints: Commit 359d578ab97b719cc0f4b295801458b9f8d25352 (laut Archiv `_zip/kicad-footprints.zip`) – https://gitlab.com/kicad/libraries/kicad-footprints/-/tree/359d578ab97b719cc0f4b295801458b9f8d25352
 
 Die Symbol-Dateien (`*.kicad_sym`) und Footprint-Dateien (`*.kicad_mod`) sind unverändert übernommen; es fehlen nur die nicht benötigten Dateien.
 Den Suchindex (`index/symbols.json`, `index/footprints.json`) hat BoardLab aus den Metadaten dieser Dateien erzeugt:

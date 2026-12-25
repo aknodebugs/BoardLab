@@ -31,6 +31,13 @@ export function stressView(r: StressResult) {
     next: 'fails und not_checked dem Nutzer nennen. Fehlende Werte beim Nutzer erfragen oder im Datenblatt lesen und eintragen (set_part_fields, set_net_current), nicht schätzen.'
   }
 }
+/** Was nach der Schlussprüfung hilft: ein Wunsch, den der Baukasten nicht erfüllt, wird durch Nachbessern am Layout nicht besser */
+function nextAfterRelease(s: ReleaseState): string {
+  if (s.blockers.some(g => /Wunsch/.test(g.title))) return 'Anders gebaut als gewünscht (blockers): plan_design mit passenden answers, dann build_design. Nicht am Layout weiterarbeiten.'
+  if (s.blockers.length || !s.layout.ok) return 'Noch nicht als fertig melden. critique_board nennt je Stelle den Aufruf, der sie behebt; danach erneut release_check.'
+  const more = s.todo.filter(t => !/^(?:Auftrag nicht ganz|Annahme bestätigen)/.test(t)).length
+  return `Das Layout ist in Ordnung, offen bleibt open_points. ${more ? 'Was davon am Layout liegt, beheben (critique_board). ' : ''}Den Rest löst kein weiteres Nachbessern: dem Nutzer open_points, user_must_confirm und not_checked nennen, bei fehlenden Wünschen den Weg von Hand (design_status, not_implemented), und fragen, ob du es ergänzen sollst oder ob er es so will. Nicht „fertig" sagen; export_fab nur, wenn er die Dateien trotzdem möchte.`
+}
 /** release_check: die feste Schlussprüfung */
 export function releaseView(s: ReleaseState) {
   return {
@@ -40,7 +47,7 @@ export function releaseView(s: ReleaseState) {
     layout: { score: s.layout.score, needed: LAYOUT_READY, part_minimum: PART_READY, ok: s.layout.ok, parts: Object.fromEntries(s.layout.parts.map(p => [p.label, p.score])) },
     ...(s.stress ? { stress_test: { summary: stressSummary(s.stress), fails: s.stress.probes.filter(p => p.state === 'hält nicht').map(p => `${p.title}${probeValue(p) ? ` (${probeValue(p)})` : ''}`) } } : {}),
     order: s.order, open_points: s.todo, user_must_confirm: s.confirm, not_checked: s.notChecked,
-    next: s.verdict === 'bestellfertig' ? 'user_must_confirm und not_checked dem Nutzer vollständig nennen; erst nach seiner Bestätigung export_fab.' : 'Noch nicht als fertig melden. critique_board nennt je Stelle den Aufruf, der sie behebt; danach erneut release_check.'
+    next: s.verdict === 'bestellfertig' ? 'user_must_confirm und not_checked dem Nutzer vollständig nennen; erst nach seiner Bestätigung export_fab.' : nextAfterRelease(s)
   }
 }
 export function critiqueView(board: Board, s: ReleaseState, limit?: number): { items: CritiqueItem[]; info: object } {
