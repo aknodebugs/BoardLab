@@ -11,6 +11,9 @@ import { toSpice } from '@core/sim/netlist'
 import type { Probe } from '@core/sim/analysis'
 import { si } from '@core/circuit/measure'
 import { printHtml, saveFile, savePdf } from '../platform'
+import { recall as read, remember as store } from '../store'
+import { typing } from '../util'
+import { docTracker } from '../../../assistant/entwurf'
 import { de, EditNum, Mark, useJob } from './bits'
 import { Controls, Copper, Heat, Model, Supply, Values, type AreaProps, type Change } from './areas'
 import { Findings } from './findings'
@@ -24,8 +27,6 @@ const AREAS: [AreaId, string, string][] = [['schaltung', 'Schaltung', 'Spannunge
 interface Memo { trials: Trial[]; load: LoadCase; closed: string[]; pots: Record<string, number>; study: StudyId }
 /** Ausprobiertes übersteht den Wechsel des Schritts, nicht aber das Schließen des Programms */
 const memory = new Map<string, Memo>()
-const store = (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* Speicher voll oder gesperrt */ } }
-const read = (k: string) => { try { return localStorage.getItem(k) } catch { return null } }
 
 export interface WorkbenchProps {
   board: Board; lib?: PartLibrary; showPart: (ref: string) => void
@@ -46,17 +47,21 @@ export interface WorkbenchProps {
   more?: { id: string; label: string; help?: string; node: ReactNode }[]
 }
 
-export function Workbench(p: WorkbenchProps) {
-  // Name allein genügt nicht: Zwei Projekte können gleich heißen, und eine Änderung am falschen Bauteil wäre ein falscher Wert
-  const { board, onChange } = p, who = `${board.name}|${board.footprints.length}|${board.nets.length}`, mem = memory.get(who)
+/** Name und Bauteilzahl genügen nicht: Zwei Projekte können sich darin gleichen, und eine Änderung am falschen Bauteil wäre ein falscher Wert.
+ *  Bearbeiten ersetzt nur Teile eines Stands, eine geladene Datei teilt keins mit der vorigen. */
+const docs = docTracker('pruefstand')
+export function Workbench(p: WorkbenchProps) { const who = docs.seen(p.board); return <Bench key={who} who={who} {...p} /> }
+
+function Bench(p: WorkbenchProps & { who: string }) {
+  const { board, onChange, who } = p, mem = memory.get(who), LOCAL = `boardlab:benchState:${board.source ?? ''}|${board.name}|${board.footprints.length}|${board.nets.length}`
   const [area, setAreaRaw] = useState<string>(() => read('boardlab:bench') ?? 'schaltung'), setArea = (a: string) => { setAreaRaw(a); store('boardlab:bench', a) }
   const [trials, setTrials] = useState<Trial[]>(mem?.trials ?? []), [load, setLoad] = useState<LoadCase>(mem?.load ?? 'typ'), [ownClosed, setOwnClosed] = useState<string[]>(mem?.closed ?? []), [pots, setPots] = useState<Record<string, number>>(mem?.pots ?? {}), [study, setStudy] = useState<StudyId>(mem?.study ?? 'start')
   // ohne Projektänderung (nur Ansicht) bleibt der Ausgangszustand auf diesem Rechner
-  const [local, setLocal] = useState<BenchState | undefined>(() => { try { return sanitizeBench(JSON.parse(read('boardlab:benchState:' + board.name) ?? 'null')) } catch { return undefined } })
+  const [local, setLocal] = useState<BenchState | undefined>(() => { try { return sanitizeBench(JSON.parse(read(LOCAL) ?? 'null')) } catch { return undefined } })
   const state = useMemo(() => sanitizeBench(board.bench) ?? (onChange ? undefined : local) ?? {}, [board.bench, local, onChange])
   const closed = p.switches ? Object.keys(p.switches.closed).filter(k => p.switches!.closed[k]) : ownClosed
   const [res, setRes] = useState<{ sig: string; r: BenchResult } | null>(null), [extra, setExtra] = useState<{ probe?: Probe; n: number }>(), [curves, setCurves] = useState<Curve[]>([]), [note, setNote] = useState<{ text: string; warn?: boolean; undo?: Board } | null>(null), job = useJob(), id = useRef(0), studyRef = useRef<HTMLDivElement>(null)
-  useEffect(() => { memory.set(who, { trials, load, closed: ownClosed, pots, study }) }, [who, trials, load, ownClosed, pots, study])
+  useEffect(() => { memory.clear(); memory.set(who, { trials, load, closed: ownClosed, pots, study }) }, [who, trials, load, ownClosed, pots, study])
   const slim = useMemo(() => slimBoard(board), [board]), stamp = useRef({ b: board, n: 0 })
   if (stamp.current.b !== board) stamp.current = { b: board, n: stamp.current.n + 1 }
   const sig = JSON.stringify([stamp.current.n, state, trials, load, closed, pots, p.ambient ?? 0, p.lib ? Object.keys(p.lib).length : 0])
@@ -85,7 +90,7 @@ export function Workbench(p: WorkbenchProps) {
   /** Einspeisung zum ersten Mal anschließen: gehört zum Ausgangszustand, sonst gäbe es nichts zum Vergleichen */
   const connect = (sources: Record<string, number>) => {
     const bench = { ...state, sources: { ...state.sources, ...sources } }
-    if (onChange) onChange({ ...board, bench }, { view: true }); else { setLocal(bench); store('boardlab:benchState:' + board.name, JSON.stringify(bench)) }
+    if (onChange) onChange({ ...board, bench }, { view: true }); else { setLocal(bench); store(LOCAL, JSON.stringify(bench)) }
   }
   // Einspeisung an den Zeitlauf im Bereich Firmware weitergeben, damit nicht zwei verschiedene Spannungen gelten
   const fed = useMemo(() => Object.fromEntries(Object.entries(trials.reduce(withTrial, state).sources ?? {}).filter((x): x is [string, number] => x[1] !== null)), [state, trials]), sent = useRef<string[]>([])
@@ -96,7 +101,7 @@ export function Workbench(p: WorkbenchProps) {
     const on = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase(), el = e.target as HTMLElement | null
       if (!(e.ctrlKey || e.metaKey) || e.altKey || (k !== 'z' && k !== 'y') || e.defaultPrevented || document.querySelector('.dlgback')) return
-      if (el && (el.tagName === 'TEXTAREA' || el.isContentEditable || (el.tagName === 'INPUT' && !/^(checkbox|radio|range|button)$/.test((el as HTMLInputElement).type)))) return
+      if (typing(el)) return
       const f = k === 'y' || e.shiftKey ? hist.current.redo : hist.current.undo
       if (f) { e.preventDefault(); f() }
     }

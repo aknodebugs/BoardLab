@@ -9,6 +9,7 @@ import { JLC_PRICES_BUILT } from '../../core/design/prices.gen'
 import { scoreBasis, withoutDependents, withRequires } from '../../assistant/entwurf'
 import { Rich } from './assistantPanel'
 import { errText, Latest, useOnce } from './asyncGuard'
+import { recall, remember } from './store'
 
 const EXAMPLES = [
   'ESP32-Steuerung mit CAN-Bus und 2 Relais-Ausgängen, Versorgung 24 V',
@@ -100,7 +101,7 @@ function AskPanel({ ask, onAnswer }: { ask: EntwurfAsk; onAnswer(a: string): voi
 }
 
 export function EntwurfDialog({ choice, onClose }: { choice: string; onClose: () => void }) {
-  const [text, setText] = useState(() => localStorage.getItem('boardlab:entwurfText') ?? '')
+  const [text, setText] = useState(() => recall('boardlab:entwurfText') ?? '')
   const [prog, setProg] = useState<EntwurfProgress | null>(null)
   const [ask, setAsk] = useState<EntwurfAsk | null>(null)
   const [note, setNote] = useState('')
@@ -129,7 +130,7 @@ export function EntwurfDialog({ choice, onClose }: { choice: string; onClose: ()
   /** Zweiter Klick, solange der erste noch unterwegs ist: „Es läuft schon ein Entwurf" wäre irreführend, ein Nachtrag stünde doppelt */
   const start = (t = text) => once.run(() => launch(t))
   const launch = async (t: string) => {
-    setErr(''); setAsk(null); localStorage.setItem('boardlab:entwurfText', t)
+    setErr(''); setAsk(null); remember('boardlab:entwurfText', t)
     try { const r = await chatApi!.entwurfStart(t.trim(), choice); if (!r.ok) setErr(r.error ?? 'Ging nicht.') } catch (e) { setErr(errText(e)) }
   }
   /** Nachtrag: während des Laufs an den Entwurf (plant ab der Architektur neu), danach als neuer Lauf mit ergänztem Auftrag */

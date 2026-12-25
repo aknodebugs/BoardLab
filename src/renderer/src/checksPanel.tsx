@@ -21,7 +21,7 @@ import { CritiqueCard, QualityBars, VerdictDetails, VerdictHead } from './verdic
 import type { VerdictRun } from './verdictJob'
 import './viewPanel.css'
 import { tjState } from './thermalText'
-import { fmt } from './util'
+import { fmt, typing } from './util'
 import type { Pkgs } from './panelParts'
 
 const SEV: Record<Finding['severity'], string> = { error: 'Fehler', warn: 'Warnung', info: 'Hinweis', ok: 'In Ordnung' }
@@ -92,18 +92,18 @@ export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow, o
   }
   /** einzelne Stellen eines Fertigungsbefunds */
   const spots = (f: Finding, i: number) => onShow && (f as DfmFinding).spots && <Spots spots={(f as DfmFinding).spots} onShow={s => { setCur(i); onShow({ ...f, at: s.at, refs: s.refs }) }} />
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      if (e.key !== 'F8' || !onShow) return
+  const jump = useRef<(e: KeyboardEvent) => void>(() => undefined)
+  jump.current = e => {
+      // nicht hinter einem offenen Dialog und nicht, während in einem Feld getippt wird (Begründung einer Freigabe)
+      const el = e.target as HTMLElement | null
+      if (e.key !== 'F8' || !onShow || e.defaultPrevented || document.querySelector('.dlgback') || typing(el)) return
       const idx = findings.map((f, i) => where(f) ? i : -1).filter(i => i >= 0)
       if (!idx.length) return
       e.preventDefault()
       const next = e.shiftKey ? [...idx].reverse().find(i => i < cur) ?? idx[idx.length - 1] : idx.find(i => i > cur) ?? idx[0]
       show(next)
-    }
-    window.addEventListener('keydown', on)
-    return () => window.removeEventListener('keydown', on)
-  })
+  }
+  useEffect(() => { const on = (e: KeyboardEvent) => jump.current(e); window.addEventListener('keydown', on); return () => window.removeEventListener('keydown', on) }, [])
   return (
     <>
       <div className="vptabs" role="tablist" aria-label="Prüfung" ref={bar} onKeyDown={keys}>{TABS.map(t => <button key={t.k} role="tab" data-help={t.help} aria-selected={tab === t.k} tabIndex={tab === t.k ? 0 : -1} className={tab === t.k ? 'on' : ''} title={`${t.title} (Pfeiltasten links und rechts)`} onClick={() => setTab(t.k)}>{t.label}</button>)}</div>

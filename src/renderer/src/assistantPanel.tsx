@@ -9,6 +9,7 @@ import { looksLikeChange } from '../../core/design/revise'
 import { LocalSetupDialog } from './localSetup'
 import { TuneDialog, dauer } from './tuneDialog'
 import { errText, Hush, Latest, useOnce } from './asyncGuard'
+import { recall, remember } from './store'
 import { learnedOf, localKey, localName, setupChoice } from './localModels'
 
 type Part = { k: 'text'; text: string } | { k: 'tool'; id: string; name: string; input: unknown; ok?: boolean; result?: string } | { k: 'ask'; id: string; question: string; options: string[]; answer?: string }
@@ -122,9 +123,9 @@ export function AssistantPanel({ context, big, setBig, handle }: { context: stri
   const [text, setText] = useState('')
   const [status, setStatus] = useState<ChatStatus | null>(null)
   // Umschalter: Claude (über das Abo, braucht Internet) oder Lokal (Modell auf diesem Rechner, offline); je Art das zuletzt gewählte Modell
-  const [mode, setModeRaw] = useState<'claude' | 'local'>(() => localStorage.getItem('boardlab:chatMode') === 'local' || (localStorage.getItem('boardlab:chatModel') ?? '').startsWith('local:') ? 'local' : 'claude')
-  const [claudeModel, setClaudeModel] = useState(() => { const m = localStorage.getItem('boardlab:chatModel') ?? ''; return m.startsWith('local:') ? '' : m })
-  const [localModel, setLocalModel] = useState(() => localStorage.getItem('boardlab:localModel') ?? ((localStorage.getItem('boardlab:chatModel') ?? '').startsWith('local:') ? localStorage.getItem('boardlab:chatModel')! : ''))
+  const [mode, setModeRaw] = useState<'claude' | 'local'>(() => recall('boardlab:chatMode') === 'local' || (recall('boardlab:chatModel') ?? '').startsWith('local:') ? 'local' : 'claude')
+  const [claudeModel, setClaudeModel] = useState(() => { const m = recall('boardlab:chatModel') ?? ''; return m.startsWith('local:') ? '' : m })
+  const [localModel, setLocalModel] = useState(() => recall('boardlab:localModel') ?? ((recall('boardlab:chatModel') ?? '').startsWith('local:') ? recall('boardlab:chatModel')! : ''))
   const [setupOpen, setSetupOpen] = useState(false)
   // Einlernen lokaler Modelle: läuft im Hauptprozess, hier nur Anzeige
   const [tuneOpen, setTuneOpen] = useState('')
@@ -173,9 +174,9 @@ export function AssistantPanel({ context, big, setBig, handle }: { context: stri
   const swap = () => { cut(); if (busy) setMsgs(m => [...m, { role: 'note', parts: [{ k: 'text', text: 'Modell gewechselt – die laufende Antwort ist angehalten.' }] }]) }
   const setModel = (v: string) => {
     if (v !== model) swap()
-    if (isLocal(v)) { setLocalModel(v); localStorage.setItem('boardlab:localModel', v) } else { setClaudeModel(v); localStorage.setItem('boardlab:chatModel', v) }
+    if (isLocal(v)) { setLocalModel(v); remember('boardlab:localModel', v) } else { setClaudeModel(v); remember('boardlab:chatModel', v) }
   }
-  const setMode = (m: 'claude' | 'local') => { if (m !== mode) swap(); setModeRaw(m); localStorage.setItem('boardlab:chatMode', m) }
+  const setMode = (m: 'claude' | 'local') => { if (m !== mode) swap(); setModeRaw(m); remember('boardlab:chatMode', m) }
   const session = useRef('')
   const list = useRef<HTMLDivElement>(null)
   const poll = useRef(0)

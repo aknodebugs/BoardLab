@@ -40,7 +40,7 @@ function run(op: 'open' | 'list', f: ImportFile): Promise<ImportResult> {
       if ('error' in m) reject(new Error(m.error)); else if ('board' in m) resolve({ board: m.board }); else if ('choice' in m) resolve({ choice: m.choice })
     }
     w.onerror = w.onmessageerror = () => { if (running !== reject) return; drop(); direct() }
-    w.postMessage(request(id, op, f))
+    try { w.postMessage(request(id, op, f)) } catch { drop(); direct() }
   })
 }
 /** Platine lesen; enthält die Datei mehrere und ist keine gewählt, kommt die Liste zurück */
@@ -54,7 +54,7 @@ export function peekBoards(f: ImportFile, items: BoardItem[], onFact: (x: BoardF
   try { w = start() } catch { return () => undefined }
   let left = items.length
   w.onmessage = (e: MessageEvent<ImportReply>) => { if ('fact' in e.data) { onFact(e.data.fact); if (!--left) w.terminate() } }
-  w.onerror = () => w.terminate()
-  w.postMessage(request(0, 'peek', f, items))
+  w.onerror = w.onmessageerror = () => w.terminate()
+  try { w.postMessage(request(0, 'peek', f, items)) } catch { w.terminate() }
   return () => w.terminate()
 }

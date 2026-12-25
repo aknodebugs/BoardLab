@@ -8,6 +8,7 @@ import { TOOL_LABEL } from './assistantPanel'
 import { claudeApi } from './claudeDialog'
 import { usePicked } from './picked'
 import { viewApi } from './platform'
+import { recall, remember } from './store'
 import { STAGE_NAMES, stageNow, stepFor, stepText } from './claudeViewRules'
 import './claudeView.css'
 
@@ -41,9 +42,10 @@ export function useClaudeView(o: { free: boolean; show: (b: Board, fresh: boolea
       if (!cb.current.show(b, f.doc !== now.current.doc)) { end('edited'); return }
       now.current.doc = f.doc
       await painted()
-      viewApi!.done(f.id)
+      // inzwischen einer anderen Sitzung gefolgt: Deren Bild ist noch nicht gezeichnet
+      if (f.id === now.current.id) viewApi!.done(f.id)
     })
-    void viewApi.list().then(take)
+    viewApi.list().then(take).catch(e => console.error('Live-Ansicht:', e))
     return () => { offList(); offBoard() }
   }, [end])
   const follow = useCallback((n: number) => { now.current = { id: n, doc: -1, saved: '', who: 'Claude' }; setId(n); setHidden(h => h.filter(x => x !== n)); void viewApi?.follow(n) }, [])
@@ -124,8 +126,8 @@ const ASKED = 'boardlab:claude-haltbar'
 /** Einmalige Frage: Claude ist eingetragen, verliert die Verbindung aber bei jedem Update. Geändert wird erst im Dialog, nach einem Klick. */
 export function useWeakLink(open: boolean): { show: boolean; /** Claude findet BoardLab gar nicht mehr */ broken: boolean; later: () => void } {
   const [weak, setWeak] = useState(false), [broken, setBroken] = useState(false)
-  useEffect(() => { if (!claudeApi || open) return; let on = true; void claudeApi.status().then(s => { const is = (x: string) => s.desktop.state === x || s.code.state === x; if (on) { setBroken(is('broken')); setWeak(is('weak') && !localStorage.getItem(ASKED)) } }, () => undefined); return () => { on = false } }, [open])
-  return { show: (weak || broken) && !open, broken, later: () => { if (broken) setBroken(false); else { localStorage.setItem(ASKED, '1'); setWeak(false) } } }
+  useEffect(() => { if (!claudeApi || open) return; let on = true; void claudeApi.status().then(s => { const is = (x: string) => s.desktop.state === x || s.code.state === x; if (on) { setBroken(is('broken')); setWeak(is('weak') && !recall(ASKED)) } }, () => undefined); return () => { on = false } }, [open])
+  return { show: (weak || broken) && !open, broken, later: () => { if (broken) setBroken(false); else { remember(ASKED, '1'); setWeak(false) } } }
 }
 export function WeakLink({ broken, onOpen, onLater }: { broken: boolean; onOpen: () => void; onLater: () => void }) {
   return <div className="claudestrip" role="status" data-help="claude-connect">

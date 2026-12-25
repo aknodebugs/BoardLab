@@ -13,6 +13,7 @@ import { FileList, PreviewDialog, saveBytes, type FileMark } from './fileList'
 import { countChecks, PackageChecks } from './packageCheckPanel'
 import type { Built, PackJob, PackResult, Preview, Titles } from './packageWorker'
 import { saveFile } from './platform'
+import { Asked } from './workerJob'
 import { fmt } from './util'
 
 /** Diese Angaben ändern nichts an den erzeugten Dateien */
@@ -56,29 +57,28 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
   const [rev, setRev] = useState(() => tb?.rev ?? board.release?.rev ?? vars.REVISION ?? vars.REV ?? 'A')
   useEffect(() => { if (tb?.rev) setRev(tb.rev) }, [tb?.rev])
   const [project, setProject] = useState(tb?.title ?? board.name), [author, setAuthor] = useState(tb?.author ?? '')
-  const now = useNow({ board, onChange }), worker = useRef<Worker | null>(null), wait = useRef<Map<PackResult['op'], (r: PackResult) => void>>(new Map())
+  const now = useNow({ board, onChange }), worker = useRef<Worker | null>(null), wait = useRef(new Asked<PackResult>())
   const stop = () => { worker.current?.terminate(); worker.current = null; wait.current.clear() }
   const live = useRef(built); live.current = built
   useEffect(() => {
     // Ergebnis von vorhin: Rechner wieder übernehmen, sonst nichts Altes liegen lassen
     if (kept) { if (built) { listen(worker.current = kept.worker); onChecks?.({ checks: built.contents, base: built.base }) } else kept.worker.terminate(); kept = null }
-    return () => { const w = worker.current; if (w && live.current && !wait.current.size) { w.onmessage = w.onerror = null; kept = { built: live.current, worker: w, name: live.current.base.name }; worker.current = null } else stop() }
+    return () => { const w = worker.current; if (w && live.current && !wait.current.size) { w.onmessage = w.onerror = w.onmessageerror = null; kept = { built: live.current, worker: w, name: live.current.base.name }; worker.current = null } else stop() }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const titles = (r = rev): Titles => ({ rev: r.trim(), project: project.trim(), author: author.trim() })
 
   /** Auftrag an den Hintergrund; die Antwort kommt nur an, wenn inzwischen kein neuerer Auftrag alles ersetzt hat */
   const ask = <K extends PackResult['op']>(job: PackJob | { op: 'file'; name: string }, op: K, done: (r: Extract<PackResult, { op: K }>) => void, fail?: (t: string) => void) => {
     if (!worker.current) listen(worker.current = new Worker(new URL('./packageWorker.ts', import.meta.url), { type: 'module' }))
-    wait.current.set(op, r => { if (r.op === 'error') { setBusy(''); (fail ?? setErr)(r.error) } else done(r as Extract<PackResult, { op: K }>) })
-    worker.current!.postMessage(job)
+    // Dateien zum Speichern kommen alle an, sonst zählt je Art nur der jüngste Auftrag
+    const w = worker.current!, bad = (t: string) => { setBusy(''); (fail ?? setErr)(t) }
+    const id = wait.current.add(op, r => { if (r.op === 'error') bad(r.error); else done(r as Extract<PackResult, { op: K }>) }, op === 'file')
+    try { w.postMessage({ ...job, id }) } catch (e) { wait.current.answer(id, { op: 'error', of: op as PackJob['op'], error: `Der Auftrag ließ sich nicht übergeben: ${errText(e)}` }) }
   }
   function listen(w: Worker) {
-      w.onmessage = (e: MessageEvent<PackResult>) => {
-        const r = e.data, key = r.op === 'error' ? r.of : r.op, f = wait.current.get(key)
-        if (worker.current !== w || !f) return
-        wait.current.delete(key); f(r)
-      }
-      w.onerror = e => { if (worker.current !== w) return; stop(); setBusy(''); setErr(`Abgebrochen: ${e.message || 'Die Rechnung im Hintergrund ist gescheitert.'}`); setBuilt(null); onChecks?.(null) }
+      w.onmessage = (e: MessageEvent<PackResult & { id: number }>) => { if (worker.current === w) wait.current.answer(e.data.id, e.data) }
+      const dead = (why: string) => { if (worker.current !== w) return; stop(); setBusy(''); setErr(`Abgebrochen: ${why || 'Die Rechnung im Hintergrund ist gescheitert.'}`); setBuilt(null); onChecks?.(null) }
+      w.onerror = e => dead(e.message); w.onmessageerror = () => dead('Die Antwort aus dem Hintergrund kam beschädigt an.')
   }
   const build = () => {
     if (mask === undefined) return
@@ -103,7 +103,7 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
   const put = async (name: string, data: Uint8Array) => { try { const ok = await saveBytes(name, data); if (ok) setNote(`Gespeichert: ${name}`); return ok } catch (e) { setErr('Speichern fehlgeschlagen: ' + errText(e)); return false } }
   const saveOne = (names: string[]) => {
     const [name, ...rest] = names; if (!name || off) return
-    ask({ op: 'file', name }, 'file', async r => { if (await put(name, r.data)) saveOne(rest) })
+    ask({ op: 'file', name }, 'file', async r => { if (await put(r.name, r.data)) saveOne(rest) })
   }
   const view = (name: string, label: string) => { setPrev({ name, label }); ask({ op: 'preview', name }, 'preview', r => setPrev(p => p?.name === r.name ? { ...p, view: r.view } : p), t => setPrev(p => p && { ...p, error: t })) }
   const keepBundle = async (b: Bundle) => {

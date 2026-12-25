@@ -31,6 +31,7 @@ self.onmessage = async (e: MessageEvent<CaseJob>) => {
       const w = await loadManifold(wasmUrl)
       const b = await buildCase(w, job.board, normalizeCase(job.settings), { powers: job.powers, addons: job.addons })
       const parts = job.part ? b.parts.filter(p => p.id === job.part) : b.parts
+      if (!parts.length) throw new Error('Dieses Gehäuseteil gibt es mit den jetzigen Einstellungen nicht.')
       const bytes = job.kind === '3mf' ? export3mf(parts, job.title) : exportStl(parts[0])
       post({ type: 'file', id: job.id, bytes }, [bytes.buffer])
     } else if (job.kind === 'test') {

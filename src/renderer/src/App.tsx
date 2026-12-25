@@ -50,6 +50,8 @@ import { netCurrents, viaFlowInput } from '@core/current/ampacity'
 import { flowInput, mergeFlows, stageFlow } from '@core/design/spreadPaths'
 import { netVoltages } from '@core/review/voltages'
 import { flowCss } from './three/colormap'
+import { sendJob } from './workerJob'
+import { remember } from './store'
 import { STEPS, TAB_LABEL, TAB_HELP, TAB_WORDS, normalizeTab, legacyView, type Tab, type FlowView } from './tabs'
 import { useCaseStudio } from './caseStudio'
 import { EmcPanel, paintEmc } from './emcPanel'
@@ -112,7 +114,6 @@ const lockText = (l: ProjectLock) => {
 }
 
 /** Einstellung merken; ein voller oder gesperrter Speicher darf nichts anderes aufhalten (es geht nur um Komfort) */
-const remember = (key: string, value: string) => { try { localStorage.setItem(key, value) } catch { /* beim nächsten Start eben die Vorgabe */ } }
 
 /** Unterscheiden sich zwei Stände nur in Netz-/Klassenfarben? Dann bleiben Rechenergebnisse gültig. */
 /** Unterscheiden sich zwei Stände nur in den Gehäuse-Einstellungen (und deren STEP-Daten), im Aussehen oder in den 3D-Modellen der Bauteile? Platine und Rechnungen bleiben dann gültig. */
@@ -381,6 +382,8 @@ export function App() {
       freshModels(base)
       // Was für die bisherige Platine noch rechnet, darf sein Ergebnis nicht in die neue schreiben
       worker.current?.terminate(); curWorker.current?.terminate(); setProgress(null); setCurProgress(null)
+      // sonst gälte die beendete Rechnung weiter als laufend (Strg+Enter gesperrt) oder begänne für die neue Platine von selbst
+      running.current = again.current = null
       setError(''); setResult(null); setSelected(null); setFrame(0); setPlaying(false)
       let pw = presetPower ?? {}
       const kept = readInputs(b), { v } = kept
@@ -604,7 +607,7 @@ export function App() {
         setProbes(p => { if (!p.length) autoProbes(d, b); return p })
       } else if (e.data.type === 'error') { setError('Simulation fehlgeschlagen: ' + e.data.message); setSimRunning(false); w.terminate() }
     }
-    w.postMessage({ kind: 'circuit', ...simMsg(), duration: windowMs / 1000 })
+    sendJob(w, { kind: 'circuit', ...simMsg(), duration: windowMs / 1000 }, why => { setError('Simulation fehlgeschlagen: ' + why); setSimRunning(false) })
   }, [board, circuit.b, simMsg, windowMs, autoProbes])
   const startLive = useCallback(() => {
     if (!board || !circuit.b) return
@@ -631,8 +634,8 @@ export function App() {
       setProbes(p => { if (!p.length && buf.length > 3) autoProbes(d, b); return p })
     }
     setSerial([]); setFwError('')
-    w.postMessage({ kind: 'live', ...simMsg(), window: win })
     setSimLive(true)
+    sendJob(w, { kind: 'live', ...simMsg(), window: win }, why => { setError('Simulation fehlgeschlagen: ' + why); setSimLive(false) })
   }, [board, circuit.b, simMsg, windowMs, autoProbes])
   const toggleLive = useCallback(() => { if (simLive) { simWorker.current?.terminate(); setSimLive(false) } else startLive() }, [simLive, startLive])
   // Einstellungen während der laufenden Aufnahme geändert → Aufnahme mit den neuen Werten neu starten (Taster schalten ohne Neustart)
@@ -679,7 +682,8 @@ export function App() {
       else return
       setChkBusy(false); w.terminate()
     }
-    w.postMessage({ kind: 'checks', board: { ...board, stepData: undefined, models3d: undefined }, checks: board.checks, pkgs, lib, cfg: simCfg, powers: effPowers })
+    sendJob(w, { kind: 'checks', board: { ...board, stepData: undefined, models3d: undefined }, checks: board.checks, pkgs, lib, cfg: simCfg, powers: effPowers },
+      why => { setChkRun({ results: [], ms: 0, error: 'Prüfung fehlgeschlagen: ' + why, sig }); setChkBusy(false) })
   }, [board, pkgs, lib, simCfg, effPowers]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!board?.checks?.length) { chkWorker.current?.terminate(); setChkRun(null); setChkBusy(false); return }
@@ -822,7 +826,7 @@ export function App() {
       if (e.data.type === 'done') showHeat(e.data.res as ThermalResult)
       else setError('Wärmerechnung fehlgeschlagen: ' + e.data.message)
     }
-    w.postMessage({ board, settings: withCalib(settings, board.thermalMeasure?.calib), heatMaps: heatMapsOf(heat), powers: parts })
+    sendJob(w, { board, settings: withCalib(settings, board.thermalMeasure?.calib), heatMaps: heatMapsOf(heat), powers: parts }, why => { running.current = null; setProgress(null); setError('Wärmerechnung fehlgeschlagen: ' + why) })
   }, [board, effPowers, powers, autoPower, settings, resolved, resolveAll, joule, showHeat])
 
   /** Kalibrierung des Wärmemodells an den Messpunkten: mehrere Wärmerechnungen im Hintergrund (Worker) */
@@ -836,7 +840,7 @@ export function App() {
       else if (e.data.type === 'error') { fail(new Error(e.data.message)); w.terminate() }
     }
     const c = board.thermalMeasure?.calib
-    w.postMessage({ kind: 'calibrate', board, settings, points, start: c ? { kz: c.kz, tht: c.tht, conv: c.conv } : undefined, heatMaps: heatMapsOf(joule ? curResults : []), powers: partPowers(effPowers, powers, autoPower, resolved) })
+    sendJob(w, { kind: 'calibrate', board, settings, points, start: c ? { kz: c.kz, tht: c.tht, conv: c.conv } : undefined, heatMaps: heatMapsOf(joule ? curResults : []), powers: partPowers(effPowers, powers, autoPower, resolved) }, why => fail(new Error(why)))
   }), [board, effPowers, powers, autoPower, settings, resolved, joule, curResults])
 
   /**
@@ -871,9 +875,9 @@ export function App() {
       if (kind === 'strom') running.current = null; else runThermal(sinkOverride, results)
     }
     const cur = { ...curSettings, outerCopperOz: settings.outerCopperOz }
-    w.postMessage(both
+    sendJob(w, both
       ? { kind: 'coupled', board, nets, terms: flowPlan.terms, powers: partPowers(effPowers, powers, autoPower, sinkOverride ? resolveAll(sinkOverride) : resolved), current: cur, settings: withCalib(settings, board.thermalMeasure?.calib) }
-      : { kind: 'currents', board, nets, terms: flowPlan.terms, settings: cur })
+      : { kind: 'currents', board, nets, terms: flowPlan.terms, settings: cur }, why => { running.current = null; setCurProgress(null); setError('Stromberechnung fehlgeschlagen: ' + why) })
   }, [board, flowPlan, planSig, curSig, curResults, curSettings, settings, runThermal, joule, effPowers, powers, autoPower, resolved, resolveAll, showHeat])
   const cancelRun = useCallback(() => {
     if (!running.current) return

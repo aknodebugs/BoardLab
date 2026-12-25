@@ -14,7 +14,7 @@ export function PourPanel({ board, onChange, fill, refill, tool, pickTool, activ
 }) {
   const pr = selPour >= 0 ? board.pours?.[selPour] ?? null : null
   const pourAll = () => {
-    const o = board.outline[0]; if (!o) return
+    const o = board.outline[0]; if (!o || !Number.isFinite(board.bbox.minX)) return
     const nb = addPour(board, newPour(board, active, pourNet, rectOutline(board.bbox.minX, board.bbox.minY, board.bbox.maxX - board.bbox.minX, board.bbox.maxY - board.bbox.minY)))
     onChange(fill(nb)); setSelPour(nb.pours!.length - 1)
   }
@@ -23,7 +23,7 @@ export function PourPanel({ board, onChange, fill, refill, tool, pickTool, activ
     <label className="field"><span>Netz neuer Flächen</span><select value={pourNet} onChange={e => setPourNet(+e.target.value)}><option value={0}>– kein Netz –</option>{netOptions}</select></label>
     <div className="row">
       <button className={tool === 'pour' ? 'on' : ''} onClick={() => pickTool(tool === 'pour' ? 'select' : 'pour')}>Fläche zeichnen</button>
-      <button disabled={!board.outline[0]} onClick={pourAll} title={`Ganze Platine auf ${layerName(active)} füllen`}>Ganze Lage</button>
+      <button disabled={!board.outline[0] || !Number.isFinite(board.bbox.minX)} onClick={pourAll} title={`Ganze Platine auf ${layerName(active)} füllen`}>Ganze Lage</button>
     </div>
     {board.pours?.length ? <div className="list pours">{board.pours.map((q, i) => <div key={i} className={i === selPour ? 'item on' : 'item'} onClick={() => { setSelPour(i === selPour ? -1 : i); setSel([]) }}>
       <i style={{ background: layerColor(board, q.layer) }} /><span>{netName(q.net)} · {layerName(q.layer)}</span></div>)}</div> : null}

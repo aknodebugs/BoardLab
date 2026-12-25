@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { ClaudeStatus, ClientId, ClientStatus, ConnectResult, LinkState, TestResult } from '../../main/claudeConnect'
 import { Modal } from './layerDialog'
+import { errText } from './asyncGuard'
 
 export interface ClaudeApi {
   status(): Promise<ClaudeStatus>
@@ -113,8 +114,8 @@ function BundleCard({ b }: { b: { name: string; size: number } }) {
     {err && <Note kind="err" title="Das hat nicht geklappt" flat={false}>{err}</Note>}
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
       <button onClick={() => void save()}>Datei speichern …</button>
-      {file && <><button onClick={() => void claudeApi!.reveal(file)}>Im Ordner zeigen</button>
-        <button onClick={() => void claudeApi!.openBundle().then(e => setErr(e && `Windows konnte die Datei nicht öffnen (${e}). In der Claude-Desktop-App geht es auch über Einstellungen, Erweiterungen, Erweiterte Einstellungen, Erweiterung installieren.`))}>Jetzt in Claude öffnen</button></>}
+      {file && <><button onClick={() => void claudeApi!.reveal(file).catch(e => setErr(errText(e)))}>Im Ordner zeigen</button>
+        <button onClick={() => void claudeApi!.openBundle().then(e => setErr(e && `Windows konnte die Datei nicht öffnen (${e}). In der Claude-Desktop-App geht es auch über Einstellungen, Erweiterungen, Erweiterte Einstellungen, Erweiterung installieren.`)).catch(e => setErr(errText(e)))}>Jetzt in Claude öffnen</button></>}
     </div>
   </div>
 }

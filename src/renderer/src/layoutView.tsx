@@ -22,6 +22,7 @@ import { editorWidth, routeAll, routeNets, type RouteAllResult, type RouteNetsRe
 import { trackLoads, widenWeak, type ViaFlowInput } from '@core/current/ampacity'
 import { lengthReport, pairOf, partnerStart, suggestPairs } from '@core/edit/lengths'
 import { fmt, layerName } from './util'
+import { recall, remember } from './store'
 import { useSketch, grabFocus } from './sketchMode'
 import { LayerDialog } from './layerDialog'
 import type { LayerResult } from '@core/edit/layers'
@@ -257,8 +258,8 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
 
   const snapG = (p: Vec2): Vec2 => ({ x: Math.round(p.x / grid) * grid, y: Math.round(p.y / grid) * grid })
   /** Nullpunkt der Koordinaten: Platinenecke links unten (y nach oben, wie Fusion/Altium), links oben (y nach unten) oder absolut wie in der Datei */
-  const [origin, setOriginRaw] = useState<'bl' | 'tl' | 'abs'>(() => (localStorage.getItem('boardlab:origin') as 'bl' | 'tl' | 'abs') || 'bl')
-  const setOrigin = (o: 'bl' | 'tl' | 'abs') => { setOriginRaw(o); localStorage.setItem('boardlab:origin', o) }
+  const [origin, setOriginRaw] = useState<'bl' | 'tl' | 'abs'>(() => (recall('boardlab:origin') as 'bl' | 'tl' | 'abs') || 'bl')
+  const setOrigin = (o: 'bl' | 'tl' | 'abs') => { setOriginRaw(o); remember('boardlab:origin', o) }
   const obb = Number.isFinite(board.bbox.minX) ? board.bbox : { minX: 0, minY: 0, maxX: 0, maxY: 0 }
   const toUser = (p: Vec2): Vec2 => origin === 'bl' ? { x: p.x - obb.minX, y: obb.maxY - p.y } : origin === 'tl' ? { x: p.x - obb.minX, y: p.y - obb.minY } : p
   const fromUser = (u: Vec2): Vec2 => origin === 'bl' ? { x: u.x + obb.minX, y: obb.maxY - u.y } : origin === 'tl' ? { x: u.x + obb.minX, y: u.y + obb.minY } : u

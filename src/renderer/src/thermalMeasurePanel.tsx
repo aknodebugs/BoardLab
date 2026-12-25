@@ -209,6 +209,8 @@ function ThermalImageDialog({ board, image, points, onImage, onPick, onClose }: 
   /** Zahl der Ecken: vor dem ersten Klick gewählt, damit Anleitung und Reihenfolge zusammenpassen */
   const [mode, setMode] = useState<2 | 4>(image.pts.length === 2 ? 2 : 4)
   const im = { ...image, pts }
+  // Die Klicks sind Stellen im Bild und gelten für beide Seiten; halb gesetzte Ecken sind noch keine Ausrichtung (zwei von vieren sähen später aus wie „Zwei Ecken")
+  const turnTo = (side: 'top' | 'bottom') => onImage({ ...image, side, ...(aligning ? {} : { pts }) })
   const tf = !aligning ? imageTransform(board, im) : undefined
   const svgRef = useRef<SVGSVGElement>(null)
   const toPx = (e: React.MouseEvent) => { const r = svgRef.current!.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * image.w, y: (e.clientY - r.top) / r.height * image.h } }
@@ -235,8 +237,8 @@ function ThermalImageDialog({ board, image, points, onImage, onPick, onClose }: 
         <h2>Wärmebild {image.name}</h2>
         <div className="dlgrow">
           <div className="seg">
-            <button className={image.side === 'top' ? 'on' : ''} onClick={() => onImage({ ...image, side: 'top', pts })}>Oberseite</button>
-            <button className={image.side === 'bottom' ? 'on' : ''} onClick={() => onImage({ ...image, side: 'bottom', pts })}>Unterseite (von unten)</button>
+            <button className={image.side === 'top' ? 'on' : ''} onClick={() => turnTo('top')}>Oberseite</button>
+            <button className={image.side === 'bottom' ? 'on' : ''} onClick={() => turnTo('bottom')}>Unterseite (von unten)</button>
           </div>
           <div>{aligning
             ? <><div className="seg small">

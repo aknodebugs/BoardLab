@@ -23,7 +23,7 @@ const TITLE: Record<StudyId, [string, string]> = {
   fehler: ['Einzelfehler', 'Je Bauteil Unterbrechung, Kurzschluss und Wert an der Toleranzgrenze: Welcher Fehler bringt die Messgröße aus dem Soll?']
 }
 const METRICS: Metric[] = ['mean', 'final', 'rms', 'min', 'max', 'pp']
-interface Out { sig: string; start?: StartupResult; run?: TraceResult & { step?: { net: string; before: number; amps: number; moving?: boolean } }; sweep?: SweepResult; xUnit?: string; ac?: AcResult; loops?: LoopReport; mc?: McResult; fl?: FaultResult }
+interface Out { sig: string; start?: StartupResult; run?: TraceResult & { step?: { net: string; before: number; amps: number; moving?: boolean } }; sweep?: SweepResult; xUnit?: string; ac?: AcResult; loops?: LoopReport; /** Regelschleifen gescheitert: Grund */ loopsErr?: string; mc?: McResult; fl?: FaultResult }
 
 /** Verfahren, Annahmen und Grenzen eines Ergebnisses */
 export function How({ basis, notes }: { basis?: Basis; notes?: string[] }) {
@@ -67,7 +67,11 @@ export function Studies({ netlist, values, rails, showPart, study, setStudy, ext
   const net = useMemo(() => JSON.stringify(netlist), [netlist]), sig = net + inputs, cur = res[study], stale = !!cur && cur.sig !== sig
   const spec: Spec = dyn ? { probe: target, metric, tstop: time, ...(zero ? { opts: { uic: true } } : {}) } : { probe: target, metric: 'dc', tstop: 0 }
 
+  /** Ohne Netz, Quelle oder Bauteil gibt es nichts zu rechnen */
+  const lacks = !nets.length ? 'Die Schaltung hat kein Netz, an dem sich messen ließe.' : study === 'kenn' && !sRef ? 'Es gibt keinen Wert, der sich durchfahren ließe.' : study === 'freq' && !aSrc ? 'Es ist keine Einspeisung eingetragen, von der ein Signal kommen könnte (Bereich Versorgung).' : ''
+  const latest = useRef({ net, study, sig }); latest.current = { net, study, sig }
   const go = (again?: { tstop: number; t0: number }) => {
+    if (lacks) return
     const t0 = again?.t0 ?? performance.now(), put = (o: Partial<Out>) => { took.current[study] = performance.now() - t0; setRes(r => ({ ...r, [study]: { sig, ...o } })) }
     if (study === 'start') job.run<StartupResult>({ kind: 'startup', netlist, opts: { ramp, ...(tEnd > 0 ? { tstop: tEnd } : {}) } }, study, start => put({ start }))
     else if (study === 'sprung') {
@@ -76,7 +80,9 @@ export function Studies({ netlist, values, rails, showPart, study, setStudy, ext
       job.run<TraceResult>({ kind: 'run', netlist: nl, probes: [{ kind: 'v', net: sNet }, ...more.filter(exists)], tstop: again?.tstop ?? 5e-3, zero: false }, study, run => {
         // bewegt sich die Spannung im letzten Fünftel noch, ist der Tiefpunkt nicht gefunden: länger rechnen
         const y = run.traces[0].y, end = y[y.length - 1], T = run.t[run.t.length - 1], moving = run.status === 0 && Array.prototype.some.call(y, (v: number, i: number) => run.t[i] > 0.8 * T && Math.abs(v - end) > Math.max(2e-3, 0.002 * Math.abs(end)))
-        if (moving && T < 4) go({ tstop: 4 * T, t0 }); else put({ run: { ...run, step: { net: sNet, before: y[0], amps: stepA, moving } } })
+        // Inzwischen andere Schaltung oder Eingaben: nicht mit den alten weiterrechnen
+        const l = latest.current, old = l.net !== net || l.study === study && l.sig !== sig
+        if (moving && T < 4 && !old) go({ tstop: 4 * T, t0 }); else put({ run: { ...run, step: { net: sNet, before: y[0], amps: stepA, moving } } })
       })
     } else if (study === 'zeit') {
       const elems = dist.v > 0 ? netlist.elems.map(e => e.ref === aSrc && e.t === 'V' && e.wave.kind === 'dc' ? { ...e, wave: { kind: 'sin' as const, vo: e.wave.v, va: dist.v, f: dist.f, td: 0 } } : e) : netlist.elems
@@ -84,7 +90,8 @@ export function Studies({ netlist, values, rails, showPart, study, setStudy, ext
     } else if (study === 'kenn') job.run<SweepResult>({ kind: 'sweep', netlist, spec: { probe: target, metric: 'dc', tstop: 0 }, opts: { ref: sRef, from: sp.from, to: sp.to, steps: 61 } }, study, sweep => put({ sweep, xUnit: sUnit }))
     else if (study === 'freq') job.run<AcResult>({ kind: 'ac', netlist, opts: { source: aSrc, probe: target, from: 1, to: acTo, perDecade: 20 } }, study, ac => {
       if (!netlist.elems.some(e => e.t === 'OP')) { put({ ac }); return }
-      job.run<LoopReport>({ kind: 'loops', netlist, opts: {} }, study, loops => put({ ac, loops }))
+      // Der Frequenzgang steht schon; scheitern die Regelschleifen, bleibt er stehen
+      put({ ac }); job.run<LoopReport>({ kind: 'loops', netlist, opts: {} }, study, loops => put({ ac, loops }), why => put({ ac, loopsErr: why }))
     })
     else if (study === 'streu') job.run<McResult>({ kind: 'mc', netlist, spec, opts: { runs, seed, values } }, study, mc => put({ mc }))
     else job.run<FaultResult>({ kind: 'faults', netlist, spec, opts: { rel: band / 100, values } }, study, fl => put({ fl }))
@@ -121,10 +128,11 @@ export function Studies({ netlist, values, rails, showPart, study, setStudy, ext
           {study === 'streu' ? <><Row label="Läufe"><EditNum value={runs} unit="" min={10} max={5000} onSet={v => setRuns(Math.round(v))} label="Läufe" /></Row><Row label="Zufallsfolge"><EditNum value={seed} unit="" min={0} max={1e9} onSet={v => setSeed(Math.round(v))} label="Startwert der Zufallsfolge" title="Gleiche Zahl, gleiches Ergebnis" /></Row></> : <Row label="Soll um den Nennwert ±"><EditNum value={band} unit="%" min={0.1} max={100} onSet={setBand} label="Sollband" /></Row>}</>}
       </div>
       <div className="wbgo">
-        <button className="primary" disabled={!!job.busy} onClick={() => go()}>{job.busy ? `Rechnet … ${job.prog ? Math.round(job.prog * 100) + ' %' : ''}` : cur ? 'Neu rechnen' : `${TITLE[study][0]} rechnen`}</button>
+        <button className="primary" disabled={!!job.busy || !!lacks} title={lacks || undefined} onClick={() => go()}>{job.busy ? `Rechnet … ${job.prog ? Math.round(job.prog * 100) + ' %' : ''}` : cur ? 'Neu rechnen' : `${TITLE[study][0]} rechnen`}</button>
         {job.busy && <button onClick={job.stop}>Abbrechen</button>}
         {stale && !job.busy && <span className="chip warn">veraltet: Eingaben geändert</span>}
       </div>
+      {lacks && <p className="wbhint">{lacks}</p>}
       {job.err && <div className="finding error" role="alert"><b>Kein Ergebnis</b><p>{job.err}</p></div>}
       <div className={stale ? 'wbold' : ''}>
         {x?.start && <Startup r={x.start} />}
@@ -136,6 +144,7 @@ export function Studies({ netlist, values, rails, showPart, study, setStudy, ext
         {x?.ac && x.ac.peak.db < -200 && <div className="finding info"><b>Von dieser Quelle kommt an {target.kind === 'v' ? shortNet(target.net) : ''} nichts an</b><p>Dazwischen liegt ein Regler, der hier ideal geregelt gerechnet wird, oder es gibt keine Verbindung. Ein Netz vor dem Regler oder hinter einem Filter wählen.</p></div>}
         {x?.ac && x.ac.peak.db >= -200 && <><Plot canvasId="study" log label="Frequenzgang" x={x.ac.points.map(p => p.f)} xUnit="Hz" stats={false} series={[{ id: 'db', label: 'Verstärkung', unit: 'dB', y: x.ac.points.map(p => Math.max(-200, p.db)) }, { id: 'ph', label: 'Phase', unit: '°', y: x.ac.points.map(p => p.phase), dash: true }]} marks={x.ac.f3dB.slice(0, 1).map(f => ({ x: f, text: `−3 dB: ${si(f, 'Hz', 3)}` }))} />
           <p className="wbhint">Größte Verstärkung {fmt(x.ac.peak.db, 1)} dB bei {si(x.ac.peak.f, 'Hz')}. {x.ac.f3dB.length ? `Grenzfrequenz (−3 dB): ${x.ac.f3dB.map(f => si(f, 'Hz')).join(', ')}.` : 'Im gerechneten Bereich keine Grenzfrequenz.'} −20 dB heißt: Es kommt ein Zehntel an.</p><How basis={x.ac.basis} /></>}
+        {x?.loopsErr && <div className="finding error" role="alert"><b>Regelschleifen nicht gerechnet</b><p>{x.loopsErr} Der Frequenzgang darüber gilt trotzdem.</p></div>}
         {x?.loops && x.loops.loops.length > 0 && <><h3>Regelschleifen der Operationsverstärker</h3><table className="wbt"><thead><tr><th>Verstärker</th><th>Urteil</th><th className="n">Phasenreserve</th><th className="n">Durchtritt</th></tr></thead><tbody>{x.loops.loops.map((l, i) => <tr key={i} title={l.note}><td><button className="link" onClick={() => showPart(l.ref)}>{l.ref}</button> {l.channel > 1 ? `Kanal ${l.channel}` : ''}</td><td><Mark s={l.state === 'stabil' ? 'ok' : l.state === 'knapp' ? 'warn' : l.state === 'schwingt' || l.state === 'kippt' ? 'error' : 'unknown'} title={l.note} /> {l.state}</td><td className="n">{l.pm === undefined ? 'nicht bekannt' : `${fmt(l.pm, 0)}°`}</td><td className="n">{l.fc === undefined ? 'nicht bekannt' : si(l.fc, 'Hz')}</td></tr>)}</tbody></table></>}
         {x?.mc && <Spread r={x.mc} values={values} showPart={showPart} />}
         {x?.fl && <Faults r={x.fl} values={values} showPart={showPart} />}
