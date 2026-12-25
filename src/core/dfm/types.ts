@@ -1,11 +1,12 @@
 // Ergebnis der Fertigungs- und Bestückungsprüfung und gemeinsame Vorarbeit für die einzelnen Prüfungen.
-import type { Board, Footprint, Pad, Side, Vec2 } from '../model'
+import type { Board, Footprint, Pad, Side, Vec2, Via } from '../model'
 import { isFiducial, isPin, maskGrowOf } from '../model'
 import { add, circlePoints, drillOutline, padOutline, pointInPoly, rotate } from '../geom'
 import { classify, type PkgInfo } from '../packages'
 import { bodyPrisms } from '../partBody'
 import { measuredBody } from '../modelBody'
 import { fabOf, rulesOf, type FabProfile } from '../rules'
+import { layerDepths } from '../stackup'
 import type { DrcKind } from '../drc'
 import { gapGroup } from './limits'
 import { AreaIndex, boxOf, Grid, type Box } from './shapes'
@@ -69,7 +70,9 @@ export interface Ctx {
   tracks: (layer: string) => Grid<number>
   outer: Record<Side, string>
   /** einmal gerechnete Anbindung eines Pads je Lage, siehe contact() */
-  touch: Map<string, Contact>
+  touch: Map<Pad, Map<string, Contact>>
+  /** Tiefe der Kupferlagen, beim ersten Sackloch gerechnet, siehe viaDepth() */
+  depths?: number[]
 }
 export interface Contact { /** Anteil des Umfangs, an dem Kupfer desselben Netzes weitergeht */ frac: number; zone: number; tracks: number; runs: number; per: number; /** eigene Fläche ringsum */ solid: boolean }
 
@@ -79,6 +82,14 @@ export const nameOf = (f: Footprint) => f.ref || f.value || f.lib.split(':').pop
 export const listRefs = (r: string[], n = 6) => { const u = [...new Set(r)]; return u.slice(0, n).join(', ') + (u.length > n ? ` und ${u.length - n} weitere` : '') }
 /** Kleine Bohrung mitten im SMD-Pad desselben Bauteils ist ein Via, kein Loch für ein Bein */
 export const isLeg = (p: Pad) => p.type === 'thru' && !!p.drill && Math.max(p.drill.d, p.drill.w ?? 0) >= 0.55
+
+/** Tiefe einer Via-Bohrung in mm: die Platinendicke, bei Sacklöchern und verdeckten Vias nur die Strecke zwischen ihren Lagen */
+export function viaDepth(c: Ctx, v: Via): number {
+  if (!v.span) return c.T
+  c.depths ??= layerDepths(c.board)
+  const L = c.board.copperLayers, i = L.indexOf(v.span[0]), k = L.indexOf(v.span[1])
+  return i >= 0 && k >= 0 && Math.abs(c.depths[k] - c.depths[i]) || c.T
+}
 
 export function buildCtx(board: Board): Ctx {
   const T = board.thickness, outline = board.outline[0]?.length >= 3 ? board.outline[0] : undefined

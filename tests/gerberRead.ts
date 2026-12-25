@@ -98,6 +98,9 @@ console.log('Wiederholung, Blöcke, gedrehte Blenden')
 {
   const sr = draw('%ADD10C,1*%\n%SRX3Y2I4J5*%\nD10*\nX0Y0D03*\n%SR*%\nX-5000000Y0D03*')
   ok(near(sr.mm2, 7 * pi / 4, 0.05) && sr.on(8, 5) && sr.on(4, 0) && sr.on(-5, 0) && !sr.on(-5, 5), 'Muster 3 × 2, danach wieder einzeln')
+  const box = (s: string) => { const g = readGerber(HEAD + '%ADD10C,1*%\n' + s + '\nM02*'); return [g.minX, g.minY, g.maxX, g.maxY].map(v => +v.toFixed(6)).join() + (g.unknown.length ? ' ' + g.unknown.join() : '') }
+  ok(box('D10*\nX-5000000Y0D03*\n%SRX3Y2I4J5*%\nX1000000Y0D03*\n%SR*%\nX2000000Y1000000D03*') === '-5,-5,9,0', 'Ausdehnung zählt die Wiederholungen mit, Einzelnes davor und danach nur einmal')
+  ok(box('%SRX3Y1I-4J0*%\nD10*\nX0Y0D03*') === '-8,0,0,0' && box('%SRX2Y3I4J5*%\n%SR*%\nD10*\nX1000000Y0D03*') === '1,0,1,0' && / %SRX2$/.test(box('%SRX2*%\nD10*\nX0Y0D03*')), 'Schritt nach links, leeres Muster, unvollständige Angabe gemeldet')
   const ab = draw('%ADD10C,1*%\n%ABD12*%\nD10*\nX0Y0D03*\nX2000000Y0D03*\n%AB*%\nD12*\nX5000000Y5000000D03*\nX-5000000Y0D03*')
   ok(near(ab.mm2, pi, 0.05) && ab.on(7, 5) && ab.on(-3, 0) && !ab.on(0, 0), 'Blendenblock wird zweimal gesetzt, nicht dort gezeichnet, wo er steht')
   const t = (cmd: string) => draw(`%AML*21,1,4,1,1,0,0*%\n%ADD10L*%\n%${cmd}*%\nD10*\nX0Y0D03*`)

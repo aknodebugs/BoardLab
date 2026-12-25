@@ -243,7 +243,7 @@ export function readRules(file: PcbFile, nets: string[], byName: Map<string, str
     const names = (l: string[]) => l.slice(0, 6).join(', ') + (l.length > 6 ? ' …' : ''), odd = clearances.filter(r => r !== baseRule && generic(r) > 0 && pair(r, { kind: 'track' }, {}) !== false && r.used.has('?'))
     const lost = clearances.filter(r => r !== baseRule && !odd.includes(r) && generic(r) > 0 && (r.used.has('art') || r.used.has('onlayer')) && pair(r, { kind: 'track' }, {}) !== false).map(r => `„${r.name}" (${de(generic(r))} mm)`)
     if (lost.length) warnings.push(`${lost.length === 1 ? 'Diese Abstandsregel gilt' : 'Diese Abstandsregeln gelten'} nur für bestimmte Lagen oder Objekte und ${lost.length === 1 ? 'wird' : 'werden'} nur beim Füllen der Flächen beachtet, nicht in der Prüfung: ${names(lost)}.`)
-    if (odd.length) warnings.push(`${odd.length === 1 ? 'Den Geltungsbereich dieser Abstandsregel' : 'Den Geltungsbereich dieser Abstandsregeln'} kann BoardLab nicht auswerten, die Prüfung kennt sie nicht: ${names(odd.map(r => `„${r.name}" (${de(generic(r))} mm)`))}.`)
+    if (odd.length) warnings.push(`${odd.length === 1 ? 'Den Geltungsbereich dieser Abstandsregel' : 'Den Geltungsbereich dieser Abstandsregeln'} kann BoardLab nicht auswerten. Die Prüfung kennt sie nicht; neu gefüllte Kupferflächen halten vorsichtshalber überall den größten dieser Abstände ein: ${names(odd.map(r => `„${r.name}" (${de(generic(r))} mm)`))}.`)
     // Gegenprobe: Verlangt die Datei zwischen zwei Netzen mehr, als die Prüfung mit den Klassen oben nimmt (etwa eine Regel
     // zwischen zwei Klassen)? Netze, für die alle Regeln dasselbe sagen, stehen dabei füreinander
     const nr = netRules({ ...board, nets }, out), kinds = new Map<string, number[]>(), less = new Map<Rule, string>()
@@ -264,6 +264,7 @@ export function readRules(file: PcbFile, nets: string[], byName: Map<string, str
       let best = 0
       const b: RuleObj = { net, layer: o.layer }
       for (const r of clearances) {
+        // Unklarer Geltungsbereich (null) zählt hier mit: Kupfer mit zu viel Abstand lässt sich nachfüllen, zu nahes neben Netzspannung nicht
         const m = pair(r, o, b); if (m === false) continue
         const g = span(r, OBJ.poly, COPPER).max
         if (m === true) return Math.max(best, g)

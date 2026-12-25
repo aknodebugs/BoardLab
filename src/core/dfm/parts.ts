@@ -1,6 +1,7 @@
 // Prüfungen rund um den Körper der Bauteile: Abstand und Kollision, Höhe, Handlöten, Schrauben, Polung, Rand für den Transport.
-import type { Footprint, Shape, Side, TextItem, Vec2 } from '../model'
+import type { Board, Footprint, Shape, Side, TextItem, Vec2 } from '../model'
 import { add, circlePoints, padOutline, pointInPoly, rotate } from '../geom'
+import { viaRing } from '../edit/barrels'
 import { shapeSegs } from '../edit/copper'
 import { textLines } from '../export/strokeFont'
 import { mountHoles } from '../case/derive'
@@ -153,7 +154,7 @@ export function screwCheck(c: Ctx, out: DfmItem[]) {
       for (const r of [hr, wr]) {
         const nets = new Map<number, 'Leiterbahn' | 'Fläche' | 'Via'>()
         for (const i of c.tracks(layer).near(box)) { const t = b.tracks[i]; if (t.net && t.net !== net && segGap(t.a, t.b, disc(r)).d < t.w / 2) nets.set(t.net, 'Leiterbahn') }
-        for (const v of b.vias) if (v.net && v.net !== net && Math.hypot(v.at.x - h.at.x, v.at.y - h.at.y) < r + v.d / 2) nets.set(v.net, 'Via')
+        for (const v of b.vias) if (v.net && v.net !== net && viaRing(v, layer, b) && Math.hypot(v.at.x - h.at.x, v.at.y - h.at.y) < r + v.d / 2) nets.set(v.net, 'Via')
         for (const rr of [h.drill / 2 + 0.3, (h.drill / 2 + r) / 2, r - 0.05]) for (const q of circlePoints(h.at, rr, 24)) { const n = c.area(layer).at(q.x, q.y); if (n && n !== net && !nets.has(n)) nets.set(n, 'Fläche') }
         // Masse unter einem Loch ohne Netz ist üblich
         const bad = [...nets].filter(([n]) => net || !isGround(b.nets[n] ?? ''))
@@ -174,8 +175,10 @@ export function screwCheck(c: Ctx, out: DfmItem[]) {
   else if (done && out.length === before + (skip.length ? 1 : 0)) out.push({ id: 'screw', key: 'ok', level: 'info', state: 'ok', text: `${many(done, 'Ein Befestigungsloch', 'Befestigungslöcher')}: unter Kopf und Scheibe stehen keine Teile und kein fremdes Kupfer.`, limit: 'Kopf und Scheibe M2 bis M6', source: SRC.screw })
 }
 
-const strokes = (s: Shape): Vec2[] => shapeSegs(s).segs.flatMap(q => { const n = Math.max(1, Math.round(Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y) / 0.05)); return Array.from({ length: n + 1 }, (_, k) => ({ x: q.a.x + (q.b.x - q.a.x) * k / n, y: q.a.y + (q.b.y - q.a.y) * k / n })) })
-const textPts = (t: TextItem): Vec2[] => textLines(t).flatMap(l => l.pts)
+const dots = (a: Vec2, b: Vec2): Vec2[] => { const n = Math.max(1, Math.round(Math.hypot(b.x - a.x, b.y - a.y) / 0.05)); return Array.from({ length: n + 1 }, (_, k) => ({ x: a.x + (b.x - a.x) * k / n, y: a.y + (b.y - a.y) * k / n })) }
+const strokes = (s: Shape): Vec2[] => shapeSegs(s).segs.flatMap(q => dots(q.a, q.b))
+// auch Schrift in Punkte im festen Abstand: Ein „+", „1" oder „K" hat sonst nur eine Handvoll Eckpunkte und zählt nicht als Zeichen
+const textPts = (t: TextItem): Vec2[] => textLines(t).flatMap(l => l.pts.slice(1).flatMap((p, i) => dots(l.pts[i], p)))
 /** Länge des Musters in mm, die nach einer Drehung um deg kein Gegenstück hat (Punkte alle 0,05 mm) */
 function odd(pts: Vec2[], o: Vec2, deg: number): Vec2[] {
   // eng vergleichen: Ein kleines Diodenzeichen liegt gedreht fast auf sich selbst
@@ -194,7 +197,7 @@ export function polarityCheck(c: Ctx, out: DfmItem[]) {
   const silk = { top: new Grid<Vec2[]>(4), bottom: new Grid<Vec2[]>(4) }, sideOf = (l: string): Side | undefined => l === 'F.SilkS' ? 'top' : l === 'B.SilkS' ? 'bottom' : undefined
   for (const g of b.graphics) { const s = sideOf(g.layer); if (s) { const p = strokes(g.shape); if (p.length) silk[s].add(boxOf(p), p) } }
   for (const t of b.texts) { const s = sideOf(t.layer); if (s && t.text.trim().length <= 2) { const p = textPts(t); if (p.length) silk[s].add(boxOf(p), p) } }
-  let any = b.graphics.some(g => sideOf(g.layer)) || b.footprints.some(f => f.graphics.some(g => sideOf(g.layer)))
+  const drawn = (x: Pick<Board, 'graphics' | 'texts'>) => x.graphics.some(g => sideOf(g.layer)) || x.texts.some(t => sideOf(t.layer) && t.text.trim()), any = drawn(b) || b.footprints.some(drawn)
   for (const p of c.parts) {
     const { f, pk } = p, two = POLAR.has(pk.kind), cu = f.pads.filter(q => q.type !== 'np_thru' && q.layers.some(l => l.endsWith('.Cu')))
     if (!two && !CHIPS.has(pk.kind) || cu.length < 2 || /BIDIR|SM[ABCDF]J?[\d.]+CA|P6KE[\d.]+CA/i.test(`${f.value} ${f.lib}`)) continue

@@ -18,6 +18,8 @@ export interface PasteOptions {
 export interface PasteAperture {
   side: 'F' | 'B'
   ref: string
+  /** Bauteil des Pads; der Bezeichner allein ist auf Nutzen nicht eindeutig. Fehlt nur bei Öffnungen, die auf keinem Pad liegen. */
+  f?: Footprint
   /** Quell-Pad (Kupfer) */
   pad: Pad
   /** Öffnungen in der Schablone, als Pads beschrieben (Lage, Form, Größe, Drehung) */
@@ -118,16 +120,16 @@ export function pasteApertures(board: Board, opts: PasteOptions = {}): PasteAper
   const target = opts.coverage ?? 0.57
   const own = (side: 'F' | 'B', f: Footprint | null, list: Pad[]) => {
     if (!list.length) return
-    const cu = (f ? [f] : board.footprints).flatMap(q => q.pads.filter(p => hasCu(p) && (p.type === 'thru' || p.layers.includes(`${side}.Cu`))).map(p => ({ p, ref: q.ref, poly: padOutline(p) })))
+    const cu = (f ? [f] : board.footprints).flatMap(q => q.pads.filter(p => hasCu(p) && (p.type === 'thru' || p.layers.includes(`${side}.Cu`))).map(p => ({ p, f: q, poly: padOutline(p) })))
     // Öffnung gehört zu dem Pad, auf dem die meisten ihrer Punkte (Mitte und Ecken) liegen
-    const on = new Map<Pad, { ref: string; list: Pad[] }>()
+    const on = new Map<Pad, { f?: Footprint; list: Pad[] }>()
     for (const a of list) {
       const pts = [a.at, ...padOutline(a)]
-      let best = { p: a, ref: f?.ref ?? '' }, n = 0
-      for (const c of cu) { const k = pts.filter(q => pointInPoly(q.x, q.y, c.poly)).length; if (k > n) { n = k; best = { p: c.p, ref: c.ref } } }
-      const e = on.get(best.p); if (e) e.list.push(a); else on.set(best.p, { ref: best.ref, list: [a] })
+      let best: { p: Pad; f?: Footprint } = { p: a, f: f ?? undefined }, n = 0
+      for (const c of cu) { const k = pts.filter(q => pointInPoly(q.x, q.y, c.poly)).length; if (k > n) { n = k; best = { p: c.p, f: c.f } } }
+      const e = on.get(best.p); if (e) e.list.push(a); else on.set(best.p, { f: best.f, list: [a] })
     }
-    for (const [pad, { ref, list: aps }] of on) out.push({ side, ref, pad, apertures: aps, windowed: false, coverage: aps.reduce((s, q) => s + padArea(q), 0) / padArea(pad) })
+    for (const [pad, { f: of, list: aps }] of on) out.push({ side, ref: of?.ref ?? '', f: of, pad, apertures: aps, windowed: false, coverage: aps.reduce((s, q) => s + padArea(q), 0) / padArea(pad) })
   }
   const drawn = (g: Graphic[], side: 'F' | 'B') => g.filter(q => q.layer === `${side}.Paste`).flatMap(q => shapeAreas(q.shape).filter(l => l.length >= 3).map(l => opening(l, side)))
   for (const f of board.footprints) {
@@ -146,10 +148,10 @@ export function pasteApertures(board: Board, opts: PasteOptions = {}): PasteAper
         // schmale Sonderform, in die kein Fenster passt: ganze Fläche, auf die Ziel-Bedeckung verkleinert
         if (!ap.length && p.poly) ap = [{ ...p, ...customPad(p.poly.map(q => ({ x: q.x * Math.sqrt(target), y: q.y * Math.sqrt(target) }))) }]
         const a = ap.reduce((s, q) => s + padArea(q), 0)
-        out.push({ side, ref: f.ref, pad: p, apertures: ap, windowed: true, coverage: a / cu })
+        out.push({ side, ref: f.ref, f, pad: p, apertures: ap, windowed: true, coverage: a / cu })
       } else {
         const ap = withMargin(p, m0, ratio)
-        if (ap.length) out.push({ side, ref: f.ref, pad: p, apertures: ap, windowed: false, coverage: ap.reduce((s, q) => s + padArea(q), 0) / cu })
+        if (ap.length) out.push({ side, ref: f.ref, f, pad: p, apertures: ap, windowed: false, coverage: ap.reduce((s, q) => s + padArea(q), 0) / cu })
       }
     }
   }

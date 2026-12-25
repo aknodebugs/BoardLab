@@ -4,6 +4,7 @@ import { viaSpan, type Ban, type Board, type Cutout, type Footprint, type Graphi
 import { parseSExpr, child, children, num, str, hasAtom, type SExpr } from '../sexpr'
 import { add, rotate, boardOutline, capsule, chainLoops, distToSegment, emptyBBox, evenOdd, keyhole, offsetLoops, shapeAreas, shapeBBox, padOutline, unionPolys } from '../geom'
 import { trimRings } from '../edit/barrels'
+import { dropUnusable } from '../import/usable'
 import { refillZones } from '../edit/pour'
 import { flag, isHidden, oldOverbar, parseDimension, parseShape, parseTable, parseText, parseTextBox, ptsOf, transformShape, xy, type TextCtx } from './pcbShapes'
 import { ownPins, readPad, type PadCtx } from './pcbPads'
@@ -357,6 +358,7 @@ export function importKicadPcb(text: string, name = 'Board', opts: KicadImportOp
   // Hat in der ganzen Datei keine Fläche eine Füllung, wurde sie nie gefüllt – auch wenn „fill yes" dabeisteht
   if (cleared.length && !zones.some(z => z.pour !== undefined)) { empty = [...empty, ...cleared].sort((a, b) => a - b); cleared = [] }
   if (empty.length) {
+    dropUnusable(board)
     // nicht gefüllte Flächen nach den Regeln der Datei füllen, vorhandene Füllungen bleiben, wie sie sind
     const keep = zones.map(({ pour: _, ...z }) => z), r = refillZones({ ...board, pours: empty.map(i => pours[i]), zones: keep }).board
     board = { ...board, zones: [...zones, ...r.zones.slice(keep.length).map(z => ({ ...z, pour: empty[z.pour!] }))] }

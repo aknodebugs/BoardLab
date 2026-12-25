@@ -1,4 +1,5 @@
 // Minimaler, schneller S-Expression-Parser für KiCad-Dateien.
+import { realOf } from './import/number'
 export type SExpr = string | SExpr[]
 
 export function parseSExpr(src: string): SExpr[] {
@@ -70,8 +71,7 @@ export function children(e: SExpr[], name: string): SExpr[][] {
 }
 export const num = (e: SExpr | undefined, d = 0): number => {
   if (typeof e !== 'string') return d
-  const v = Number(e)
-  return Number.isFinite(v) ? v : d
+  return realOf(e, d)
 }
 export const str = (e: SExpr | undefined, d = ''): string => (typeof e === 'string' ? e : d)
 /** Hat die Liste ein Wort (Atom) als direktes Kind? */

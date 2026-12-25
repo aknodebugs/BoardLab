@@ -4,6 +4,7 @@ import ClipperLib from 'clipper-lib'
 import type { Board, Footprint, Pad, Pour, Track, Vec2, Zone } from '../model'
 import { keyhole, padOutline, pointInPoly, rotate } from '../geom'
 import { INNER_CU } from '../edit/layers'
+import { dropUnusable } from '../import/usable'
 import { refillZones } from '../edit/pour'
 import { trimRings } from '../edit/barrels'
 
@@ -79,7 +80,7 @@ export function mergeTracks(list: Track[]): Track[] {
 
 /** Flächen füllen, zu denen die Datei keine Füllung nennt; alle übrigen Füllungen bleiben, wie sie dort stehen. */
 export function fillEmpty(board: Board): { board: Board; filled: number } {
-  const pours = board.pours ?? [], empty = pours.map((_, i) => i).filter(i => !board.zones.some(z => z.pour === i)); if (!empty.length) return { board, filled: 0 }
+  const pours = dropUnusable(board).pours ?? [], empty = pours.map((_, i) => i).filter(i => !board.zones.some(z => z.pour === i)); if (!empty.length) return { board, filled: 0 }
   const rest = board.zones.map(({ pour: _, ...z }) => z), b = refillZones({ ...board, pours: empty.map(i => pours[i]), zones: rest }).board
   return { board: { ...board, zones: [...board.zones, ...b.zones.slice(rest.length).map(z => ({ ...z, pour: empty[z.pour!] }))] }, filled: empty.length }
 }
@@ -88,6 +89,7 @@ export function fillEmpty(board: Board): { board: Board; filled: number } {
  * Anschluss haben auf diesen Lagen keinen Ring; der Abstand der Fläche gilt deshalb ab der Bohrung.
  */
 export function fillPlanes(board: Board, planes: Pour[]): Board {
+  dropUnusable({ ...board, pours: planes })
   const ls = [...new Set(planes.map(p => p.layer))], n = board.pours?.length ?? 0, b = refillZones(trimRings({ ...board, zones: [], pours: planes }, { via: () => ls, pad: () => ls })).board
   return {
     ...board, vias: b.vias, footprints: b.footprints, pours: [...board.pours ?? [], ...planes], zones: [...board.zones, ...b.zones.map(z => ({ ...z, pour: n + z.pour! }))],

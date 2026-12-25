@@ -13,6 +13,7 @@ import type { PinTable } from '../pinNames'
 import type { Schematic } from '../schematic/schematic'
 import { compareLines, compareSchematicBoard } from '../schematic/compare'
 import { emptyBoard } from '../schematic/toBoard'
+import { dropUnusable } from '../import/usable'
 import { refillZones } from '../edit/pour'
 import { contourOf } from './contour'
 import { P, arcTo, dimension, fontTable, imageAreas, inTenths, mm, norm, num, pathAreas, pathLoops, pathOutline, placeText, solid, spokeRects, str, type Area, type FontTable, type Rec } from './proShapes'
@@ -102,8 +103,27 @@ interface Place {
   pn?: Map<string, number>
   /** Lötstopp-Aufweitung der Vias auf der Bestückungsseite und der Gegenseite, wenn das Via keine eigene hat (mm) */
   viaMask?: [number, number]
+  /** Rand der Pastenöffnung oben und unten auf der Platine, wenn das Pad keinen eigenen hat (mil) */
+  paste?: [number, number]
 }
 const NONE = -100 // mil: so weit verkleinert EasyEDA eine Öffnung, um sie wegzulassen (−1000, −3937)
+/**
+ * Ringe einer gespeicherten Füllung → Kupferstücke mit Löchern. Üblich ist ein Umriss mit lauter Löchern nebeneinander. Liegt ein Ring
+ * ganz in einem Loch, ist er wieder Kupfer (Insel), darin das nächste Loch und so weiter. Löcher, die sich nur überschneiden, bleiben
+ * Löcher: Mit „gerade/ungerade" entstünde dort Kupfer, das es nicht gibt. Alles andere (mehrere Umrisse) geht nach gerade/ungerade.
+ */
+function nested(loops: Vec2[][]): Area[] {
+  const size = loops.map(l => Math.abs(polyArea(l))), box = loops.map(l => [Math.min(...l.map(p => p.x)), Math.min(...l.map(p => p.y)), Math.max(...l.map(p => p.x)), Math.max(...l.map(p => p.y))])
+  if (!loops.slice(1).every((l, i) => size[i + 1] < size[0] && pointInPoly(l[0].x, l[0].y, loops[0]))) return evenOdd(loops)
+  const within = (i: number, j: number) => size[i] < size[j] && box[i][0] >= box[j][0] && box[i][1] >= box[j][1] && box[i][2] <= box[j][2] && box[i][3] <= box[j][3] && loops[i].every(p => pointInPoly(p.x, p.y, loops[j]))
+  const up = loops.map((_, i) => i ? loops.map((_, j) => j).filter(j => j && j !== i && within(i, j)) : [])
+  if (up.every(u => !u.length)) return [{ outer: loops[0], holes: loops.slice(1) }]
+  // Tiefe: 0 = Umriss, 1 = Loch, 2 = Insel …; ein Loch gehört zum kleinsten Kupferring um es herum
+  const depth = up.map((u, i) => i ? u.length + 1 : 0), at = new Map<number, Area>()
+  depth.forEach((d, i) => { if (d % 2 === 0) at.set(i, { outer: loops[i], holes: [] }) })
+  depth.forEach((d, i) => { if (d % 2) { const home = up[i].filter(j => depth[j] % 2 === 0).sort((a, b) => size[a] - size[b])[0] ?? 0; at.get(home)!.holes.push(loops[i]) } })
+  return [...at.values()]
+}
 /** Stück einer Versorgungsebene, wie es in der Datei steht */
 interface PlanePiece { layer: string; layerId: number; net: number; areas: Area[] }
 /**
@@ -204,8 +224,9 @@ function padOf(d: Rec, c: Place, note: Note): Pad | null {
   const sides: [string, number | undefined, number | undefined][] = [
     [c.back ? 'B' : 'F', nOr(d.topSolderExpansion), nOr(d.topPasteExpansion)], [c.back ? 'F' : 'B', nOr(d.bottomSolderExpansion), nOr(d.bottomPasteExpansion)]]
   let grow: number | undefined, paste: number | undefined
-  for (const [s, mask, pst] of sides) {
+  for (const [s, mask, ownPaste] of sides) {
     if (!all && s !== pre) continue
+    const pst = ownPaste ?? (all ? undefined : c.paste?.[s === 'F' ? 0 : 1])
     if (mask !== undefined) { if (mask <= NONE) drop(s + '.Mask'); else grow = Math.max(grow ?? -Infinity, mm(mask)) }
     if (pst !== undefined) { if (pst <= NONE) drop(s + '.Paste'); else if (pst) paste = mm(pst) }
   }
@@ -435,7 +456,7 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
       ...blankFootprint(ref, fpName ? 'EasyEDA:' + fpName : ''), value: pf.value, at, rot, side: back ? 'bottom' : 'top', props: pf.props,
       dnp: pf.dnp, excludeFromBom: pf.noBom, excludeFromPos: pf.noBom && !pf.dnp
     }
-    const own = fillFootprint(f, fpDoc, { L, copperLayers, at, org, back, rot, fonts, pn: padNets.get(o.id), viaMask: back ? [rules.viaMaskBottom, rules.viaMaskTop] : [rules.viaMaskTop, rules.viaMaskBottom] }, note, planes)
+    const own = fillFootprint(f, fpDoc, { L, copperLayers, at, org, back, rot, fonts, pn: padNets.get(o.id), paste: rules.paste, viaMask: back ? [rules.viaMaskBottom, rules.viaMaskTop] : [rules.viaMaskTop, rules.viaMaskBottom] }, note, planes)
     // Pinnamen stehen im Symbol des Bauteils; es gehört zum selben Eintrag wie die Bauform
     const sym = [av('Symbol'), jsonUuid(ca.SymbolName), str(da.Symbol), jsonUuid(da.SymbolName)].map(id => find('SYMBOL', id)).find(Boolean)
     if (sym) { let t = pinsOf.get(sym); if (!t) pinsOf.set(sym, t = symbolPins(sym)); t.put(f.pads) }
@@ -460,11 +481,11 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
   if (dnp.length) warnings.push(`Als „nicht bestückt" übernommen: ${dnp.slice(0, 20).join(', ')}${dnp.length > 20 ? ' …' : ''}`)
 
   // ---------- freie Objekte der Platine ----------
-  const I = (p: Vec2) => p, free: Place = { L, copperLayers, at: { x: 0, y: 0 }, rot: 0, back: false, fonts }
+  const I = (p: Vec2) => p, free: Place = { L, copperLayers, at: { x: 0, y: 0 }, rot: 0, back: false, fonts, paste: rules.paste }
   const usedRefs = new Set(footprints.map(f => f.ref)), padObjs = pcb.objs.filter(o => o.type === 'PAD')
   const pourIn: { id: string; area: Vec2[]; layer: string; layerId: number; net: number; order: number; island: boolean; fine: number; plane?: boolean; fill?: Area[] }[] = [], planeRaw: PlanePiece[] = []
   const poured = new Map<string, { areas: { outer: Vec2[]; holes: Vec2[][] }[]; spokes: Vec2[][] }>()
-  let freePads = 0, blind = 0, grid = 0, ruleAreas = 0, boardLoop: Vec2[] | null = null
+  let freePads = 0, blind = 0, grid = 0, ruleAreas = 0, multi = 0, boardLoop: Vec2[] | null = null
   const areaZone = (layer: string, n: number, as: { outer: Vec2[]; holes: Vec2[][] }[], more: Partial<Zone> = {}) => { if (as.length) zones.push({ layer, net: n, polys: as.map(x => x.outer), ...(as.some(x => x.holes.length) ? { holes: as.map(x => x.holes) } : {}), filled: true, ...more }) }
   const planeArea = (layer: string, id: number, n: unknown, path: unknown, tenth: boolean) => { const areas = pathAreas(path, undefined, tenth); if (areas.length) planeRaw.push({ layer, layerId: id, net: net(n), areas }) }
   const edgeLoop = (lp: { pts: Vec2[]; closed: boolean }) => { const pts = lp.closed ? [...lp.pts, lp.pts[0]] : lp.pts; pts.slice(1).forEach((p, k) => edge.push({ t: 'line', a: pts[k], b: p, w: 0 })) }
@@ -499,6 +520,7 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
     else if (o.type === 'TEARDROP') { if (isCu(lay)) areaZone(lay, net(d.netName), pathAreas(d.path), { tear: true }) }
     else if (o.type === 'POUR') {
       const area = pathOutline(d.path), kind = (d.pourType ?? {}) as Rec
+      if (Array.isArray(d.path) && Array.isArray(d.path[0]) && d.path.length > 1) multi++
       if (!isCu(lay) || !area) { skip('Kupferfläche'); continue }
       if (str(kind.pourType) && str(kind.pourType) !== 'SOLID') grid++
       pourIn.push({ id: o.id, area, layer: lay, layerId: num(d.layerId), net: net(d.netName), order: num(d.order, 1), island: !!d.keepIsland, fine: mm(kind.fineness) })
@@ -510,9 +532,7 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
         const w = num(p.strokeWidth) * 0.254
         if (!p.fill) { if (w > 0.01) for (const l of pathLoops(p.path, 0.254)) to.spokes.push(...spokeRects(l.closed ? [...l.pts, l.pts[0]] : l.pts, w)); continue }
         const loops = pathLoops(p.path, 0.254).map(l => l.pts).filter(l => l.length > 2); if (!loops.length) continue
-        const big = Math.abs(polyArea(loops[0]))
-        if (loops.slice(1).every(l => Math.abs(polyArea(l)) < big && pointInPoly(l[0].x, l[0].y, loops[0]))) list.push({ outer: loops[0], holes: loops.slice(1) })
-        else list.push(...evenOdd(loops))
+        list.push(...nested(loops))
       }
     } else if (o.type === 'LAYER_FILL') { // Gebiete einer Versorgungsebene, die Lage steht in der Kennung
       const id = layerId(o), l = L(id); if (isCu(l)) for (const f of Array.isArray(d.fill) ? d.fill as Rec[] : []) planeArea(l, id, f.netName, f.path, true)
@@ -550,6 +570,7 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
   for (const p of planeFills(planeRaw, drilled)) pourIn.push({ id: '', ...p, order: 1, island: true, fine: 0, plane: true }) // auch Inseln bleiben Kupfer
   for (const [k, n] of skipped) warnings.push(`${n} × ${k} nicht übernommen.`)
   if (blind) warnings.push(`${blind} Via(s) sind in EasyEDA als Sack- oder verdeckte Vias angelegt, ihre Lagen sind in der Datei nicht lesbar. BoardLab rechnet mit durchgehenden Vias – Verbindung und Fertigungsdaten bitte prüfen.`)
+  if (multi) warnings.push(`${multi} Kupferfläche(n) mit mehreren Umrissen in einem Stück: BoardLab gießt neu nur im ersten. Bitte mit EasyEDA vergleichen und fehlende Teile als eigene Fläche zeichnen.`)
   if (grid) warnings.push(`${grid} Kupferfläche(n) sind in EasyEDA als Gitter oder Schraffur angelegt, BoardLab zeigt sie voll gefüllt.`)
   if (ruleAreas) warnings.push(`${ruleAreas} Bereich(e) mit eigenen Entwurfsregeln („Constraint Region") nicht übernommen – dort prüft BoardLab mit den Regeln der ganzen Platine.`)
   if (note.fonts?.size) warnings.push(`Text in einer Schriftart, deren Umrisse nicht in der Datei liegen: ${[...note.fonts].map(([f, n]) => `${n} × „${f}"`).join(', ')}. BoardLab zeigt und druckt ihn in seiner Strichschrift – Breite und Aussehen weichen ab.`)
@@ -593,7 +614,9 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
     if (mask || spray) board.look = { ...(mask ? { mask } : {}), ...(/gold/.test(spray) ? { finish: 'enig' as const } : spray ? { finish: 'hasl' as const } : {}) }
   }
   board.rules = rules.design(board, pourIn.length ? Math.min(...pourIn.map(p => rules.pour(nets[p.net], p.layerId, p.plane).edgeClearance)) : undefined)
-  if (rules.padGap) for (const f of footprints) for (const p of f.pads) if (p.type !== 'np_thru') p.clearance = rules.padGap
+  const gaps = new Map<number, number | undefined>(), gapOf = (n: number) => { if (!gaps.has(n)) gaps.set(n, rules.padGap(n ? nets[n] : '')); return gaps.get(n) }
+  for (const f of footprints) for (const p of f.pads) if (p.type !== 'np_thru') { const g = gapOf(p.net); if (g) p.clearance = g }
+  if (rules.unused.length) warnings.push(`${rules.unused.length} Regel(n), die nur für einzelne Gebiete, Lagen, Bauteile oder Flächen gelten, nicht übernommen (${rules.unused.slice(0, 5).join(', ')}${rules.unused.length > 5 ? ' …' : ''}). Dort prüft BoardLab mit den Regeln des Netzes bzw. der ganzen Platine.`)
   const edgeRule = board.rules?.edge ?? 0, close = rules.trackEdge && edgeRule < rules.trackEdge - 1e-6 ? nearEdge(board, rules.trackEdge) : 0, de = (v: number) => String(Math.round(v * 1000) / 1000).replace('.', ',')
   if (close) warnings.push(`${close} Leiterbahn(en) oder Via(s) liegen näher als ${de(rules.trackEdge!)} mm an der Platinenkante. So viel verlangt die Datei für Leiterbahnen, für Kupferflächen genügen ihr ${de(edgeRule)} mm. BoardLab prüft alles Kupfer mit dem kleineren Wert und meldet diese Stellen deshalb nicht.`)
 
@@ -615,7 +638,7 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
     if (missing.size) {
       // in EasyEDA nicht gegossen: hier füllen, damit die Platine vollständig ist
       try {
-        const r = refillZones(board).board.zones.filter(z => z.pour !== undefined && missing.has(z.pour))
+        const r = refillZones(dropUnusable(board)).board.zones.filter(z => z.pour !== undefined && missing.has(z.pour))
         board = { ...board, zones: [...zones, ...r] }
         warnings.push(`${missing.size} von ${pourIn.length} Kupferflächen waren in der Datei nicht gefüllt. BoardLab hat sie nach den Regeln der Datei gegossen.`)
       } catch (e) {

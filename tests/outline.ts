@@ -29,6 +29,13 @@ ok(near(Math.min(...arc.map(p => p.y)), -10, 0.05) && near(arc[arc.length - 1].x
 let msg = ''; try { importOutline('<svg xmlns="http://www.w3.org/2000/svg"><line x1="0" y1="0" x2="5" y2="5"/></svg>') } catch (e) { msg = (e as Error).message }
 ok(/keine geschlossene Kontur/.test(msg), 'offene Zeichnung wird abgelehnt')
 
+{ // Gruppen gehen nicht auf
+  const svg = (s: string) => importOutline(`<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">${s}</svg>`), r = '<rect x="10" y="10" width="40" height="20"/>'
+  const a = svg(`<g></g></g></g></g>${r}`), b = svg(`<g transform="scale(2)"></defs></g>${r}`), c = svg(`<g transform="scale(2)"><g></g></g>${r}`)
+  ok(near(a.width, 40) && near(a.height, 20) && a.notes.some(n => /fehlerhaft aufgebaut \(3 schließende/.test(n)), 'überzähliges </g>: Kontur stimmt, mit Hinweis')
+  ok(near(b.width, 40) && b.notes.some(n => /fehlerhaft/.test(n)) && near(c.width, 40) && !c.notes.some(n => /fehlerhaft/.test(n)), 'fremdes schließendes Element schließt keine Gruppe; saubere Datei ohne Hinweis')
+}
+
 console.log('SVG: Pfade in Kurzschreibweise')
 const same = (a: { x: number; y: number }[][], b: { x: number; y: number }[][]) => a.length === b.length && a.every((l, i) => l.length === b[i].length && l.every((p, k) => near(p.x, b[i][k].x, 1e-9) && near(p.y, b[i][k].y, 1e-9)))
 ok(same(svgPath('M0 0a10 10 0 0110 10'), svgPath('M 0 0 a 10 10 0 0 1 10 10')), 'Bogenschalter ohne Trennzeichen')

@@ -139,16 +139,22 @@ function svgStrokes(text: string): { strokes: Vec2[][]; notes: string[] } {
   const base = frame(ra, PX)
   const strokes: Vec2[][] = []
   const stack: M[] = [base]
-  let skip = 0, texts = 0, others = 0
+  /** offene Gruppen; ein schließendes Element ohne Gegenstück zählt nicht, vergessene schließt das nächsthöhere mit */
+  const open: string[] = [], HIDDEN = /^(defs|clippath|mask|symbol|pattern|marker)$/
+  let skip = 0, texts = 0, others = 0, stray = 0
   for (const m of src.matchAll(/<(\/?)([\w:-]+)\b([^>]*?)(\/?)>/g)) {
     const close = m[1] === '/', name = m[2].replace(/^svg:/, '').toLowerCase(), tree = /^(g|svg|defs|clippath|mask|symbol|pattern|marker|a|switch)$/.test(name)
-    if (close) { if (tree) { if (/^(defs|clippath|mask|symbol|pattern|marker)$/.test(name)) skip = Math.max(0, skip - 1); stack.pop() } continue }
+    if (close) {
+      const k = tree ? open.lastIndexOf(name) : -1
+      if (k >= 0) while (open.length > k) { if (HIDDEN.test(open.pop()!)) skip--; stack.pop() } else if (tree) stray++
+      continue
+    }
     const a = attrsOf(m[0]), t = mul(stack[stack.length - 1], parseTransform(a.transform))
     /** Maß eines Elements in Benutzereinheiten; mit Einheit (width="50mm") über 96 Punkte je Zoll */
     const v = (k: string) => { const mm = lengthMm(a[k]); return mm !== null ? mm / PX : Number.parseFloat(a[k] ?? '0') || 0 }
     if (tree) {
-      if (name === 'svg' && stack.length === 1 && m.index === root.index) { stack.push(base); continue }
-      if (m[4] !== '/') { stack.push(name === 'svg' ? mul(mul(t, [1, 0, 0, 1, v('x'), v('y')]), frame(a, 1)) : t); if (/^(defs|clippath|mask|symbol|pattern|marker)$/.test(name)) skip++ }
+      if (name === 'svg' && stack.length === 1 && m.index === root.index) { stack.push(base); open.push(name); continue }
+      if (m[4] !== '/') { stack.push(name === 'svg' ? mul(mul(t, [1, 0, 0, 1, v('x'), v('y')]), frame(a, 1)) : t); open.push(name); if (HIDDEN.test(name)) skip++ }
       continue
     }
     if (skip || a.display === 'none' || a.visibility === 'hidden') continue
@@ -173,6 +179,7 @@ function svgStrokes(text: string): { strokes: Vec2[][]; notes: string[] } {
     }
     for (const s of subs) strokes.push(s.map(p => ap(t, p)))
   }
+  if (stray) notes.push(`Die SVG ist fehlerhaft aufgebaut (${stray} schließende Gruppe(n) ohne Anfang) – Maße und Lage der Kontur bitte vergleichen.`)
   if (texts) notes.push(`${texts} Textelement(e) übergangen – Schrift vorher in Pfade umwandeln.`)
   if (others) notes.push(`${others} eingebettete(s) Bild(er) oder Verweis(e) übergangen – vorher in Pfade umwandeln.`)
   return { strokes, notes }

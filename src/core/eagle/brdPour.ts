@@ -4,6 +4,7 @@
 import ClipperLib from 'clipper-lib'
 import type { Board, Pad, Pour, Vec2, Zone } from '../model'
 import { dist, offsetLoops, shapeAreas } from '../geom'
+import { dropUnusable } from '../import/usable'
 import { refillZones } from '../edit/pour'
 import { clamp, hatchLines, r4 } from './brdFile'
 import type { BrdRules } from './brdRules'
@@ -55,6 +56,7 @@ export function fillPours(board: Board, list: BrdPour[], rules: BrdRules, edgeHa
     return width < 2 * w - 1e-3 ? { ...p, join: { ...p.join, width } } : p
   }) })) }
 
+  dropUnusable({ ...board, pours })
   let filled = refillZones({ ...board, pours }).board
   // Hat eine Fläche nirgends Anschluss an ihr Signal, lässt EAGLE alle Teile stehen
   const empty = pours.map((_, i) => i).filter(i => pours[i].removeIslands && !filled.zones.some(z => z.pour === i))

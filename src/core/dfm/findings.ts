@@ -12,7 +12,7 @@ const TITLE: Record<string, string> = {
   'solderAccess|near': 'Wenig Platz für den Lötkolben', 'silkPad|on': 'Bestückungsdruck liegt auf Pads', 'polarity|none': 'Polung oder Pin 1 nicht aufgedruckt', 'polarity|under': 'Polungszeichen liegt unter dem Bauteil',
   'maskWeb|none': 'Kein Lötstopplack zwischen Pads', 'maskCopper|bare': 'Blankes Kupfer eines anderen Netzes neben Pads', 'viaInPad|small': 'Via im Lötpad, Lot kann weglaufen', 'viaInPad|large': 'Vias in großen Pads',
   'viaNearPad|cut': 'Via-Bohrung ragt in die Lötfläche', 'viaNearPad|open': 'Offenes Via direkt am Pad', 'viaNearPad|near': 'Vias dicht neben Pads', 'holes|warn': 'Bohrung zu klein für die Platinendicke', 'holes|info': 'Bohrung klein für die Platinendicke',
-  'slots|narrow': 'Langloch zu schmal', 'slots|tight': 'Schmales Langloch', 'slots|short': 'Kurzes Langloch', 'slots|half': 'Bohrung auf der Platinenkante', 'edgeCopper|edge': 'Kupfer zu nah an der Platinenkante', 'edgeCopper|vcut': 'Kupfer zu nah an der V-Nut',
+  'slots|narrow': 'Langloch zu schmal', 'slots|tight': 'Schmales Langloch', 'slots|short': 'Kurzes Langloch', 'slots|half': 'Bohrung auf der Platinenkante', 'edgeCopper|edge': 'Kupfer zu nah an der Platinenkante', 'edgeCopper|pad': 'Pad zu nah an der Platinenkante', 'edgeCopper|vcut': 'Kupfer zu nah an der V-Nut',
   'panel|stress': 'Bauteile dicht an der V-Nut', 'panel|bad': 'Nutzen so nicht fertigbar', 'panel|hint': 'Nutzen: Empfehlungen', 'tombstone|0402 oder kleiner': 'Kleinteil kann sich beim Löten aufstellen', 'tombstone|0603': 'Kleinteil kann sich beim Löten aufstellen',
   'heatPads|solid': 'Pads ohne Wärmefalle, schwer von Hand zu löten', 'heatPads|one': 'Großes Pad hängt nur an einem schmalen Steg', 'acid|bend': 'Leiterbahn knickt spitz ab', 'paste|tiny': 'Pastenöffnung sehr klein', 'paste|thin': 'Dünnere Pastenschablone nötig',
   'paste|full': 'Zu viel Lotpaste am Wärmepad', 'paste|few': 'Wenig Lotpaste am Wärmepad', 'conveyor|rail': 'Kein freier Rand für den Bestückungsautomaten', 'fiducials|few': 'Passermarken fehlen',
@@ -66,7 +66,9 @@ const rank = (id: DfmId) => { const i = FIRST.indexOf(id); return i < 0 ? FIRST.
 
 /** Letztes Ergebnis je Platine: Prüfung, Bestellampel und Freigaben fragen kurz nacheinander dasselbe. Der Schlüssel enthält alles, was die Prüfung liest. */
 const cache = new WeakMap<object, { sig: unknown[]; r: DfmResult }>()
-const sigOf = (b: Board): unknown[] => [b.tracks, b.tracks.length, b.vias, b.vias.length, b.zones, b.zones.length, b.graphics, b.graphics?.length, b.texts, b.texts?.length, b.outline, b.outline[0], b.footprints.length, b.rules, b.stackup, b.copperLayers, b.thickness, b.maskExpansion, b.nets]
+const sigOf = (b: Board): unknown[] => [b.tracks, b.tracks.length, b.vias, b.vias.length, b.zones, b.zones.length, b.graphics, b.graphics?.length, b.texts, b.texts?.length, b.outline, b.outline[0], b.footprints.length, b.rules, b.stackup, b.copperLayers, b.thickness, b.maskExpansion, b.nets,
+  // Lackfarbe und Kupferdicke entscheiden über den kleinsten Lötstoppsteg und das Fertigungsprofil. Als Werte, denn beides wird auch an Ort und Stelle geändert.
+  b.look?.mask, b.copperLayers.map(l => b.copperThickness[l]).join()]
 export function dfmResult(board: Board): DfmResult {
   // Gemessene 3D-Körper kommen nachträglich in neue Bauteil-Objekte, die Liste ist dann eine andere
   const sig = sigOf(board), had = cache.get(board.footprints)

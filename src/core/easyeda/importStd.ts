@@ -7,6 +7,7 @@ import type { Board, Footprint, Graphic, Pad, Pour, Shape, TextItem, Track, Vec2
 import { emptyBBox, evenOdd, keyhole, polyArea, rotate, shapeBBox, sideView } from '../geom'
 import { fileRules, mostCommon, type DesignRules, type NetClass } from '../rules'
 import { INNER_CU, OUTER_CU } from '../edit/layers'
+import { dropUnusable } from '../import/usable'
 import { refillZones } from '../edit/pour'
 import { importEasyedaProDocs, isSqlite, listProPcbs, parseDocs, unzip, type Doc, type ProImportOptions } from './importPro'
 import { addPartVias, blankFootprint, isTht, lostNote, othersNote, padPart, pickBoard, refNote, refPoint, type Lost } from './parts'
@@ -273,7 +274,7 @@ function stdBoard(doc: Rec, name: string, warnings: string[]): Board {
     pours.forEach((p, i) => { if (stored[i].length) zones.push({ layer: p.layer, net: p.net, polys: stored[i].map(a => a.outer), holes: stored[i].map(a => a.holes), filled: true, pour: i }) })
     if (missing.size) {
       try {
-        const r = refillZones(board).board.zones.filter(z => z.pour !== undefined && missing.has(z.pour))
+        const r = refillZones(dropUnusable(board)).board.zones.filter(z => z.pour !== undefined && missing.has(z.pour))
         board = { ...board, zones: [...zones, ...r] }
         warnings.push(`${missing.size} von ${pours.length} Kupferfläche(n) waren in der Datei nicht gefüllt. BoardLab hat sie nach Umriss, Abstand und Wärmefallen der Datei gegossen.`)
       } catch (e) { warnings.push(`${missing.size} Kupferfläche(n) mit Umriss übernommen, aber nicht gefüllt (${(e as Error).message}).`) }
