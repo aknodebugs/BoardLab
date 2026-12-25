@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { MANIFEST_NAME, candidates, setupName, setupVersion, type Feed } from '../src/update/core'
-import { bundleName, changesOf, draftState, releaseArgs, sameBuild, seenByApp } from '../src/update/release'
+import { bundleName, changesOf, draftState, releaseArgs, sameBuild, seenByApp, tagCommit } from '../src/update/release'
 import { kernelSource, kernelsOutdated } from '../tools/build-wasm'
 
 let failed = 0
@@ -32,6 +32,11 @@ console.log('Antwort von „gh release view"')
 const gh = (status: number | null, stdout: string, stderr = '', error?: Error) => ({ status, stdout, stderr, error })
 ok(draftState(gh(0, 'false\n')) === 'false' && draftState(gh(0, 'true\n')) === 'true' && draftState(gh(1, '', 'release not found\n')) === null, 'da, Entwurf, nicht da')
 ok(/no such host/.test(why(() => draftState(gh(1, '', 'error connecting to api.github.com: no such host')))) && /401/.test(why(() => draftState(gh(1, '', 'HTTP 401: Bad credentials')))) && /ENOENT/.test(why(() => draftState(gh(null, '', '', new Error('spawnSync gh ENOENT'))))) && why(() => draftState(gh(null, ''))) !== '', 'Netz-, Zugangs- oder Startfehler gelten nicht als „nicht da"')
+
+console.log('Gibt es den Tag schon?')
+const sha = 'c'.repeat(40)
+ok(tagCommit(gh(0, sha + '\n')) === sha && tagCommit(gh(1, '')) === null, 'da, nicht da')
+ok(/not a git repository/.test(why(() => tagCommit(gh(128, '', 'fatal: not a git repository')))) && /ENOENT/.test(why(() => tagCommit(gh(null, '', '', new Error('spawnSync git ENOENT'))))) && !!why(() => tagCommit(gh(0, 'quatsch'))), 'jeder andere Fehler bricht ab, statt den Tag für frei zu halten')
 
 console.log('Gegenprobe wie die Update-Funktion')
 const S512 = 'a'.repeat(128), S256 = 'b'.repeat(64)
