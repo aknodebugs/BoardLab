@@ -5,6 +5,7 @@
 // Gefragt wird nur, was wirklich beim Nutzer liegt: fehlende Pflichtangaben, Widersprüche, die Freigabe des Plans
 // und Mehrkosten (4 Lagen).
 import type { ToolRunner } from './local'
+import { LAYOUT_READY } from '../core/quality/limits'
 import { applyAnswerEx, blockQuestion, checkRequirements, coerceRequirements, coverage, coverageGaps, defaultRequirements, keepsUnbuildable, mergeMissing, missingLabel, normalizeRequirements, statesMcu, withdrawsMissing, openQuestions, parseRequirements, validateRequirements, type Coverage, type Feature, type Requirements } from '../core/design/requirements'
 import { applySuggestions, costOf, fmtCost, mergeModel, parseChoice, suggest, suggestPrompt, suggestSchema, type Suggestion } from '../core/design/suggest'
 import { availableControllers, controllerById, controllerShort, isAvailable } from '../core/design/controllers'
@@ -27,9 +28,9 @@ export const PHASES: { id: PhaseId; title: string }[] = [
 ]
 export type PhaseState = 'offen' | 'läuft' | 'fertig' | 'fehler' | 'übersprungen'
 export interface LogLine { kind: 'info' | 'entscheidung' | 'frage' | 'antwort' | 'warnung'; text: string }
-export interface ScoreView { score: number; grade: string; gates: { ok: boolean; title: string; detail: string; /** false: nicht geprüft */ checked?: false }[]; parts: { part: string; points: number; max: number; detail: string }[]; hints: string[]; facts: Record<string, number> }
+export interface ScoreView { /** Layoutnote 0–100; null = nicht bewertbar */ score: number | null; grade: string; gates: { ok: boolean; title: string; detail: string; /** false: nicht geprüft */ checked?: false }[]; parts: { part: string; points: number; max: number; detail: string }[]; hints: string[]; facts: Record<string, number> }
 export interface PlanView { blocks: { id: string; title: string; why: string }[]; gpio: { signal: string; pin: string; why: string }[]; decisions: string[]; board: { w: number; h: number; layers: number }; warnings: string[]; /** Versorgungsbaum als eingerückte Zeilen (woher jede Spannung kommt) */ supply?: string[] }
-export interface RoundView { n: number; what: string; score: number; open: number; kept: boolean }
+export interface RoundView { n: number; what: string; score: number | null; open: number; kept: boolean }
 export interface EntwurfProgress {
   state: 'läuft' | 'fertig' | 'abgebrochen' | 'fehler'
   phases: { id: PhaseId; title: string; state: PhaseState; detail?: string }[]
@@ -736,7 +737,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     let best = score, bestOpen = score.facts.openConnections ?? 0, layers = built.board.layers
     const max = o.maxRounds ?? 4
     for (const v of IMPROVE.slice(0, max)) {
-      if (score.grade === 'bestellfertig' || (bestOpen === 0 && best.score >= 85)) break
+      if (score.grade === 'bestellfertig' || (bestOpen === 0 && (best.score ?? 0) >= LAYOUT_READY)) break
       if (bestOpen === 0 && p.rounds.length > 2) break   // verlegt und zwei Versuche ohne Sprung: gut genug
       stop()
       log(`Runde ${p.rounds.length}: ${v.what} …`)
@@ -764,7 +765,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     // immer mit dem besten Stand weiter
     await call('snapshot', { action: 'restore', name: 'entwurf-beste' })
     score = p.score = await call<ScoreView>('score_design', { qty: req.qty })
-    phase(current, 'fertig', p.rounds.length > 1 ? `${p.rounds.length - 1} Varianten probiert, beste: ${score.score} Punkte` : 'nichts zu verbessern')
+    phase(current, 'fertig', p.rounds.length > 1 ? `${p.rounds.length - 1} Varianten probiert, beste: ${short(score.score)}` : 'nichts zu verbessern')
 
     // ---------- 7 Freigabe ----------
     current = 'freigabe'; phase(current, 'läuft')
@@ -1024,14 +1025,15 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
   }
 }
 
+const points = (n: number | null) => n === null ? 'nicht bewertbar' : `${n} von 100 Punkten`, short = (n: number | null) => n === null ? 'Layout nicht bewertbar' : `${n} Punkte`
 /**
  * Schlussmeldung: „Bestellfertig" nur, wenn der Auftrag ganz abgedeckt ist – die Punkte bewerten allein das Layout.
  */
 export function finalMessage(score: Pick<ScoreView, 'score' | 'grade' | 'hints'>, cov?: Pick<Coverage, 'open' | 'complete'>): string {
   const g = score.grade === 'bestellfertig' ? 'Bestellfertig' : score.grade === 'fast fertig' ? 'Fast fertig' : 'Noch nicht fertig'
   const tail = score.grade === 'bestellfertig' ? 'Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.' : score.hints[0] ?? ''
-  if (cov && !cov.complete) return `Layout ${g.toLowerCase()}, Auftrag nur teilweise umgesetzt (fehlt: ${coverageGaps(cov)}). Layout-Qualität ${score.score} von 100 Punkten. ${tail}`.trim()
-  return `${g}: Layout-Qualität ${score.score} von 100 Punkten. ${tail}`.trim()
+  if (cov && !cov.complete) return `Layout ${g.toLowerCase()}, Auftrag nur teilweise umgesetzt (fehlt: ${coverageGaps(cov)}). Layout-Qualität ${points(score.score)}. ${tail}`.trim()
+  return `${g}: Layout-Qualität ${points(score.score)}. ${tail}`.trim()
 }
 
 /**
@@ -1039,20 +1041,20 @@ export function finalMessage(score: Pick<ScoreView, 'score' | 'grade' | 'hints'>
  * Layout und Auftrag („87 Punkte – Layout bestellfertig, Auftrag teilweise (3 von 4)").
  */
 export function gradeLine(score: Pick<ScoreView, 'score' | 'grade'>, cov?: Pick<Coverage, 'complete' | 'covered' | 'total'>): string {
-  if (cov && !cov.complete) return `${score.score} Punkte – Layout ${score.grade}, Auftrag teilweise (${cov.covered} von ${cov.total})`
-  return `${score.score} Punkte – ${score.grade}`
+  if (cov && !cov.complete) return `${short(score.score)} – Layout ${score.grade}, Auftrag teilweise (${cov.covered} von ${cov.total})`
+  return `${short(score.score)} – ${score.grade}`
 }
 
 /** Besser = weniger offene Verbindungen, dann weniger verletzte Sperren, erst dann mehr Punkte. */
 export function betterScore(s: Pick<ScoreView, 'score' | 'gates' | 'facts'>, best: Pick<ScoreView, 'score' | 'gates' | 'facts'>): boolean {
   const open = (x: typeof s) => x.facts.openConnections ?? 0, stops = (x: typeof s) => x.gates.filter(g => !g.ok).length
-  return open(s) !== open(best) ? open(s) < open(best) : stops(s) !== stops(best) ? stops(s) < stops(best) : s.score > best.score + 0.5
+  return open(s) !== open(best) ? open(s) < open(best) : stops(s) !== stops(best) ? stops(s) < stops(best) : (s.score ?? -1) > (best.score ?? -1) + 0.5
 }
-/** Prüfabdeckung der Bewertung und Wirkung der Sperren in einem Satz; leer, wenn alles geprüft und nichts gesperrt ist */
-export function scoreBasis(s: Pick<ScoreView, 'score' | 'facts'>): string {
-  const f = s.facts, L: string[] = []
-  if (f.blockedGates && f.pointsBeforeGates !== undefined) L.push(`${f.blockedGates === 1 ? 'Eine Sperre ist' : `${f.blockedGates} Sperren sind`} verletzt: Von ${String(f.pointsBeforeGates).replace('.', ',')} Punkten zählt die Hälfte.`)
-  if (f.checkedPoints !== undefined && f.checkedPoints < 100) L.push(`Nur ${f.checkedPoints} der 100 Punkte beruhen auf einer Prüfung; nicht Geprüftes bringt keine Punkte und steht in der Tabelle als „nicht geprüft".`)
+/** Was die Layoutnote nicht sagt: Sperren und nicht bewertete Teile; leer, wenn alles bewertet und nichts gesperrt ist */
+export function scoreBasis(s: Pick<ScoreView, 'score' | 'facts'> & Partial<Pick<ScoreView, 'parts'>>): string {
+  const n = s.facts.blockedGates ?? 0, open = (s.parts ?? []).filter(p => p.points === 0 && /^nicht geprüft/.test(p.detail)).map(p => p.part), L: string[] = []
+  if (n) L.push(`${n === 1 ? 'Eine Sperre ist' : `${n} Sperren sind`} verletzt: Bestellt werden kann so nicht, auch wenn das Layout Punkte bekommt.`)
+  if (open.length) L.push(`Nicht bewertet und in der Note nicht enthalten: ${open.join(', ')}.`)
   return L.join(' ')
 }
 
@@ -1075,7 +1077,7 @@ export function assessPrompt(r: Requirements, plan: PlanView, s: ScoreView, cov?
     `Anforderungen: ${describe(r)}`,
     `Bausteine: ${plan.blocks.map(b => b.title).join('; ')}`,
     `GPIO: ${plan.gpio.map(g => `${g.signal}=${g.pin}`).join(', ') || 'keine'}`,
-    `Layout-Qualität: ${s.score}/100, ${s.grade} (bewertet nur das Layout, nicht ob der Auftrag erfüllt ist)`,
+    `Layout-Qualität: ${points(s.score)} (bewertet nur das Layout); Urteil über die Platine: ${s.grade}`,
     ...(scoreBasis(s) ? [scoreBasis(s)] : []),
     ...(cov ? [cov.text] : []),
     `Sperren: ${s.gates.map(g => `${!g.ok ? 'OFFEN' : g.checked === false ? 'NICHT GEPRÜFT' : 'ok'} ${g.title}: ${g.detail}`).join('; ')}`,
@@ -1088,8 +1090,8 @@ export function assessPrompt(r: Requirements, plan: PlanView, s: ScoreView, cov?
 export function report(r: Requirements, plan: PlanView, s: ScoreView, rounds: RoundView[], assessment?: string, sug?: EntwurfProgress['suggest'], cov?: Coverage): string {
   const L: string[] = []
   const cell = (t: string) => t.replace(/\|/g, '/').replace(/\n/g, ' ')
-  L.push(`# ${r.name || 'Entwurf'} – Entwurfsbericht`, '', `> ${r.summary}`, '', `Erstellt von BoardLab (autonomer Entwurf). **Layout-Qualität: ${s.score} von 100 Punkten – ${s.grade}.**${cov ? ` **${cov.complete ? `Auftrag abgedeckt: ${cov.covered} von ${cov.total}.` : `Auftrag nur teilweise umgesetzt (${cov.covered} von ${cov.total}; fehlt: ${coverageGaps(cov)}).`}**` : ''}`, '',
-    'Die Punkte bewerten nur das Layout (verlegt, Regeln, EMV, Bestellbarkeit) – ob die Platine tut, was der Auftrag verlangt, steht unter „Auftragserfüllung".', '')
+  L.push(`# ${r.name || 'Entwurf'} – Entwurfsbericht`, '', `> ${r.summary}`, '', `Erstellt von BoardLab (autonomer Entwurf). **Layout-Qualität: ${points(s.score)} – ${s.grade}.**${cov ? ` **${cov.complete ? `Auftrag abgedeckt: ${cov.covered} von ${cov.total}.` : `Auftrag nur teilweise umgesetzt (${cov.covered} von ${cov.total}; fehlt: ${coverageGaps(cov)}).`}**` : ''}`, '',
+    'Die Punkte bewerten nur das Layout (Versorgung, Stützkondensatoren, Paare, Rückstrom, Führung, Anordnung) – ob die Platine tut, was der Auftrag verlangt, steht unter „Auftragserfüllung".', '')
   if (cov) L.push('## Auftragserfüllung', '', `${cov.covered} von ${cov.total} Punkten des Auftrags sind umgesetzt.`, '', ...cov.done.map(x => `- ✓ ${x}`), ...cov.open.map(x => `- ✗ ${x}`), '')
   if (assessment) L.push('## Einschätzung', '', assessment, '')
   L.push('## Anforderungen', '', `- ${describe(r)}`, `- Stückzahl für den Preis: ${r.qty}`, '')
@@ -1108,7 +1110,7 @@ export function report(r: Requirements, plan: PlanView, s: ScoreView, rounds: Ro
   if (scoreBasis(s)) L.push(scoreBasis(s), '')
   L.push('### Sperren', '', ...s.gates.map(g => `- ${!g.ok ? '✗' : g.checked === false ? '○' : '✓'} ${g.title}: ${g.detail}`), '')
   if (s.hints.length) L.push('### Was noch besser ginge', '', ...s.hints.map(h => `- ${h}`), '')
-  if (rounds.length > 1) L.push('## Verbesserungsrunden', '', '| Runde | Versuch | Punkte | offen | behalten |', '|---|---|---|---|---|', ...rounds.map(x => `| ${x.n} | ${x.what} | ${x.score} | ${x.open} | ${x.kept ? 'ja' : 'nein'} |`), '')
+  if (rounds.length > 1) L.push('## Verbesserungsrunden', '', '| Runde | Versuch | Punkte | offen | behalten |', '|---|---|---|---|---|', ...rounds.map(x => `| ${x.n} | ${x.what} | ${x.score ?? '–'} | ${x.open} | ${x.kept ? 'ja' : 'nein'} |`), '')
   L.push('## Vor dem Bestellen', '', '- Pinbelegung, Footprints und Werte gegen die Datenblätter prüfen (die Bausteine folgen den Datenblatt-Grundschaltungen, ersetzen die Prüfung aber nicht).', '- Bestellampel in BoardLab ansehen (Lagerbestand und Preise der Bauteile).', '- Erstes Muster messen: Versorgungsspannungen, Ruhestrom, Temperatur der Regler.', '')
   return L.join('\n')
 }
