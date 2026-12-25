@@ -1,0 +1,99 @@
+// Verhandelnder Router an selbst gebauten Platinen:  npx tsx tests/router.ts
+import { analyzeCopper, checkLayout } from '../src/core/edit/copper'
+import { runDrc } from '../src/core/drc'
+import { refillZones } from '../src/core/edit/pour'
+import { routeAll, type RouteAllOptions } from '../src/core/edit/routeAll'
+import { Clearance } from '../src/core/edit/route/clear'
+import { negotiate } from '../src/core/edit/route/negotiate'
+import { addPairRules } from '../src/core/edit/route/pair'
+import { reroute, unroute } from '../src/core/edit/route/reroute'
+import { stitchGround } from '../src/core/edit/route/stitch'
+import { dropBad, pruneLoose } from '../src/core/edit/route/tidy'
+import { netRules, rulesOf } from '../src/core/rules'
+import { routeMetrics } from '../src/core/quality/routeMetrics'
+import type { Board, Pour, Track, Via } from '../src/core/model'
+import { Mini, type PadSpec } from './fixtures/miniBoard'
+
+let failed = 0
+const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
+const G = globalThis as { BOARDLAB_NO_WASM?: boolean }
+const VIA = { d: 0.6, drill: 0.3 }
+const opts = (b: Board, o: Partial<RouteAllOptions> = {}): RouteAllOptions => { const nr = netRules(b), w = rulesOf(b).trackWidth; return { width: n => nr[n]?.trackWidth ?? w, via: VIA, engine: 'neu', ...o } }
+const errors = (b: Board) => runDrc(b).violations.filter(v => v.severity === 'error' && ['short', 'clearance', 'width', 'edge', 'keepout', 'holeCu', 'angle'].includes(v.kind))
+const on45 = (b: Board) => b.tracks.every(t => { const x = Math.abs(t.b.x - t.a.x), y = Math.abs(t.b.y - t.a.y); return x < 1e-3 || y < 1e-3 || Math.abs(x - y) < 2e-3 })
+const sig = (t: Track) => [t.layer, t.net, t.a.x, t.a.y, t.b.x, t.b.y, t.w].join()
+const open = (b: Board) => checkLayout(b).airwires.length
+/** Baustein mit n Beinen links und rechts */
+const ic = (n: number, pitch: number, name: (i: number) => string): PadSpec[] => Array.from({ length: 2 * n }, (_, i) => ({ n: String(i + 1), x: i < n ? -3 : 3, y: ((i % n) - (n - 1) / 2) * pitch, w: 1.4, h: 0.5, net: name(i) }))
+
+console.log('Vertauschte Anschlüsse: Netze müssen sich ausweichen')
+const cross = new Mini(40, 30); cross.part('U1', { x: 10, y: 15 }, ic(8, 1.27, i => i < 8 ? '' : 'S' + (i - 8))).part('U2', { x: 28, y: 15 }, ic(8, 1.27, i => i < 8 ? 'S' + ((i * 3) % 8) : ''))
+{
+  const n = Array.from({ length: 8 }, (_, i) => cross.net('S' + i)), run = () => negotiate(cross.board, { nets: n.map(net => ({ net, w: 0.25, wn: 0.25, via: VIA, narrow: 2, viaFactor: 1 })), ms: 20000 })
+  G.BOARDLAB_NO_WASM = false; const a = run(); G.BOARDLAB_NO_WASM = true; const b = run(); G.BOARDLAB_NO_WASM = false
+  ok(!a.left.length && open(a.board) === 0, `alle 8 Netze verlegt (${a.rounds} Runden, ${a.board.vias.length} Vias)`)
+  ok(!errors(a.board).length && on45(a.board), 'keine Regelfehler, nur 0/45/90°')
+  ok(JSON.stringify([a.board.tracks, a.board.vias]) === JSON.stringify([b.board.tracks, b.board.vias]), 'Rechenkern und TypeScript liefern dieselben Bahnen')
+}
+
+console.log('route_all: Platine mit Massefläche, Zeichnung auf Kupfer und Kühlpad')
+const full = () => {
+  const m = new Mini(40, 30)
+  m.part('U1', { x: 12, y: 15 }, [...ic(8, 1.27, i => i === 0 ? '3V3' : i < 8 ? '' : 'S' + (i - 8)), { n: 'EP', x: 0, y: 0, w: 3, h: 6, net: 'GND' }], { body: [6, 11] })
+    .part('U2', { x: 30, y: 15 }, ic(8, 1.27, i => i < 8 ? 'S' + (7 - i) : i === 8 ? '3V3' : i === 15 ? 'GND' : ''), { body: [6, 11] })
+    .two('C1', 6, 8, '3V3', 'GND').two('C2', 35, 6, '3V3', 'GND')
+  m.board.graphics.push({ layer: 'F.Cu', shape: { t: 'line', a: { x: 20, y: 5 }, b: { x: 20, y: 25 }, w: 0.5 } } as Board['graphics'][number])
+  const g = m.net('GND'), o = [{ x: 0.5, y: 0.5 }, { x: 39.5, y: 0.5 }, { x: 39.5, y: 29.5 }, { x: 0.5, y: 29.5 }]
+  m.board.pours = ['F.Cu', 'B.Cu'].map((layer): Pour => ({ layer, net: g, outline: o, clearance: 0.2, edgeClearance: 0.3, minWidth: 0.2, connect: 'relief', thermalGap: 0.25, spokeWidth: 0.3, removeIslands: true, priority: 0 }))
+  return refillZones(m.board).board
+}
+const bare = full(), done = routeAll(bare, opts(bare)).board
+{
+  ok(open(done) === 0, 'vollständig verlegt')
+  const e = errors(done); ok(!e.length, `keine Regelfehler${e.length ? ': ' + e[0].text : ''}`)
+  ok(on45(done), 'nur 0/45/90°')
+  const g = done.nets.indexOf('GND'), ep = done.vias.filter(v => v.net === g && Math.abs(v.at.x - 12) < 1.5 && Math.abs(v.at.y - 15) < 3)
+  ok(ep.length >= 4, `Kühlpad mit ${ep.length} Vias zur Massefläche`)
+  const area = 12, n = done.vias.filter(v => v.net === g).length; ok(n / area >= 1.5, `Masse genäht: ${(n / area).toFixed(1)} Vias je cm²`)
+  const m = routeMetrics(done); ok(m.looseEnds.value === 0, 'keine losen Bahnenden')
+  const w = netRules(done); ok(done.tracks.every(t => t.w >= Math.min(w[t.net].trackWidth, rulesOf(done).trackWidth) - 1e-9), 'nie unter der Mindestbreite')
+}
+
+console.log('Netze neu verlegen')
+{
+  const s0 = done.nets.indexOf('S0'), rest = (b: Board) => b.tracks.filter(t => t.net !== s0).map(sig).sort().join('|')
+  const u = unroute(done, [s0]); ok(!u.tracks.some(t => t.net === s0) && rest(u) === rest(done), 'nur die Bahnen dieses Netzes gelöst')
+  // absichtlicher Umweg als Ausgang
+  const r = reroute(done, [s0], opts(done)); ok(r.changed && r.nets.join() === String(s0) && open(r.board) === 0 && !errors(r.board).length, 'neu verlegt, nichts offen, keine Fehler')
+  ok(rest(r.board) === rest(done), 'alle anderen Bahnen liegen unverändert')
+}
+
+console.log('Paar: Breite und Spalt aus dem Aufbau, gekoppelt verlegt')
+{
+  const m = new Mini(40, 24), pad = (n: string, net: string, y: number): PadSpec => ({ n, x: 0, y, w: 1, h: 0.3, net })
+  m.part('J1', { x: 6, y: 12 }, [pad('1', 'USB_DP', -0.25), pad('2', 'USB_DM', 0.25)]).part('U1', { x: 32, y: 14 }, [pad('1', 'USB_DP', -0.25), pad('2', 'USB_DM', 0.25)])
+  const p = addPairRules(m.board); ok(p.plans.length === 1 && p.plans[0].target === 90 && !!p.plans[0].note, `Regel angelegt: ${p.plans[0]?.note}`)
+  ok(!!netRules(p.board)[m.net('USB_DP')].pair, 'die Netzregeln kennen das Paar')
+  const r = routeAll(p.board, opts(p.board)), q = routeMetrics(r.board)
+  ok(r.open === 0 && !errors(r.board).length, 'verlegt ohne Regelfehler')
+  ok((q.pairCoupling.value ?? 0) > 0.7 && r.board.vias.length === 0, `gekoppelt auf ${Math.round((q.pairCoupling.value ?? 0) * 100)} % der Länge, ohne Via`)
+}
+
+console.log('Bausteine')
+{
+  const m = new Mini(20, 20); m.track('A', [[2, 5], [18, 5]]).track('B', [[2, 5.5], [18, 5.5]])
+  const c = new Clearance(m.board), A = m.net('A'), a = { x: 2, y: 8 }, b = { x: 18, y: 8 }
+  ok(c.free('F.Cu', a, b, 0.2, A) && !c.free('F.Cu', { x: 2, y: 5.3 }, { x: 18, y: 5.3 }, 0.2, m.net('C')), 'genauer Abstand: freie Bahn frei, zu nahe Bahn gesperrt')
+  const bad: Track = { layer: 'F.Cu', a: { x: 5, y: 4 }, b: { x: 5, y: 7 }, w: 0.2, net: m.net('C') }, d = dropBad({ ...m.board, tracks: [...m.board.tracks, bad] }, new Set([bad]), new Set<Via>())
+  ok(d.nets.length === 1 && d.board.tracks.length === 2, 'kreuzende neue Bahn wird entfernt statt als Kurzschluss stehen zu bleiben')
+  const l = new Mini(20, 20); l.part('U1', { x: 2, y: 5 }, [{ n: '1', x: 0, y: 0, net: 'A' }]).part('U2', { x: 12, y: 5 }, [{ n: '1', x: 0, y: 0, net: 'A' }]).track('A', [[2, 5], [12, 5]]).track('A', [[7, 5], [7, 9], [9, 11]])
+  const p = pruneLoose(l.board); ok(routeMetrics(p).looseEnds.value === 0 && open(p) === 0 && p.tracks.every(t => t.a.y === 5 && t.b.y === 5), 'loser Abzweig entfernt, Verbindung bleibt')
+  ok(stitchGround(l.board, VIA) === l.board, 'ohne Masseflächen wird nichts genäht')
+}
+
+console.log('Stopp und Zeitgrenze')
+{
+  const s = routeAll(bare, opts(bare, { shouldStop: () => true })); ok(!!s.stopped && analyzeCopper(s.board, 0).owners.length > 0, 'sofort gestoppt: gültige Platine')
+  const t = Date.now(), r = routeAll(cross.board, opts(cross.board, { budget: 6000 })); ok(Date.now() - t < 12000 && open(r.board) === 0, `mit 6 s Vorgabe fertig nach ${((Date.now() - t) / 1000).toFixed(1)} s`)
+}
+console.log(failed ? `\n${failed} FEHLER` : '\nAlles bestanden'); process.exit(failed ? 1 : 0)
