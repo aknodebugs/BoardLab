@@ -7,8 +7,9 @@ import { ARM_WIDTH, MOTOR_PLAY, motorSize } from './frame'
 import { availableControllers, controllerById, controllerShort, controllerSpec, isAvailable, MCU_NONE } from './controllers'
 import type { Want } from './built'
 import { fpArea, planDesign, type DesignPlan } from './plan'
-import { applyAnswerEx, blockQuestion, checkRequirements, LIMITS, RELAY_STD_A, sharedLoadLimit, missingLabel, normalizeRequirements, openQuestions, type Extra, type Feature, type Question, type Requirements } from './requirements'
+import { applyAnswerEx, blockQuestion, controllerInText, checkRequirements, LIMITS, RELAY_STD_A, sharedLoadLimit, missingLabel, normalizeRequirements, openQuestions, type Extra, type Feature, type Question, type Requirements } from './requirements'
 import { mixedLoads } from './relay'
+import { saidIn } from './said'
 
 export type Prio = 1 | 2
 export interface DesignQuestion extends Question {
@@ -164,7 +165,7 @@ export const DEVICES: Device[] = [
     power: { suggest: 'Akku (Li-Ion)', why: 'Kabel oder Akku entscheidet über Regler, Funk und Laufzeit.' },
     questions: [
       { field: 'sensor.fuehler', prio: 1, question: 'Was wird gemessen und mit welchem Fühler?', why: 'Der Fühler bestimmt Anschluss und Genauigkeit.', suggest: 0, match: [/bme|auf der platine|^(?!.*(?:kabel|ds18|i2c|sht|wasser|außen)).*(?:feucht|temperatur)/, /ds18|kabel|1-?wire/, /i2c|i²c|sht/], when: (t, r) => !/\bbm[ep]\d{3}|\bsht\d\d|\bds18|\bdht|mpu-?\d|\bina\d|optokoppler|näherung|endschalter|bewegung|reed/.test(t) && !r.extras?.includes('inputs') && !r.features.includes('i2c') && !/bodenfeucht/.test(t), options: [{ text: 'Temperatur, Feuchte und Luftdruck auf der Platine (BME280)', effect: 'dazu ein I²C-Stecker für weitere Fühler; misst durch die Eigenerwärmung etwas zu warm', set: withX('env') }, { text: 'Temperatur am langen Kabel (DS18B20)', open: 'Eingang für DS18B20 (Datenleitung mit 4,7 kΩ Pull-up)', hand: `3-polige Klemme, 4,7 kΩ nach 3,3 V, Datenleitung an einen freien Pin. ${HAND_PART}` }, { text: 'Fühler mit I²C am Stecker (z. B. SHT31)', effect: 'wenige Zentimeter bis etwa 1 m Kabel (Richtwert)', set: withF('i2c') }] },
-      { field: 'sensor.intervall', prio: 1, question: 'Wie oft soll gemessen und gesendet werden?', why: 'Bei Akkubetrieb bestimmt das Senden die Laufzeit.', suggest: t => /jahr/.test(t) ? 2 : 1, match: [/minute(?!n)|60\s*s|ständig|dauernd/, /10|15|zehn/, /stunde|stündlich/], when: (_t, r) => r.power.source === 'battery', options: [{ text: 'jede Minute', info: true, effect: 'kurze Laufzeit' }, { text: 'alle 10 Minuten', info: true, effect: 'Monate' }, { text: 'jede Stunde', info: true, effect: 'längste Laufzeit' }] },
+      { field: 'sensor.intervall', prio: 1, question: 'Wie oft soll gemessen und gesendet werden?', why: 'Bei Akkubetrieb bestimmt das Senden die Laufzeit.', suggest: t => /jahr/.test(t) ? 2 : 1, match: [/minute(?!n)|minütlich|60\s*s|ständig|dauernd/, /\b(?:5|10|15|20|30)\b|zehn/, /stunde|stündlich/], when: (_t, r) => r.power.source === 'battery', options: [{ text: 'jede Minute', info: true, effect: 'kurze Laufzeit' }, { text: 'alle 10 Minuten', info: true, effect: 'Monate' }, { text: 'jede Stunde', info: true, effect: 'längste Laufzeit' }] },
       { field: 'sensor.zelle', prio: 1, question: 'Welcher Akku (Kapazität)?', why: 'Kapazität durch mittleren Strom ergibt die Laufzeit.', suggest: 0, match: [/18650|2[05]00|3000/, /1000|klein|flach/], when: (t, r) => r.power.source === 'battery' && !/\d\s*mah|\d\s*ah\b/.test(t), options: [{ text: '18650 mit etwa 2500 mAh', info: true }, { text: 'flacher LiPo mit etwa 1000 mAh', info: true }] },
       { field: 'sensor.laden', prio: 2, question: 'Akku im Gerät laden?', why: 'Der Laderegler ist im Baukasten.', suggest: 0, when: (_t, r) => r.power.source === 'battery', options: [{ text: 'ja, über USB-C', want: [{ key: 'charger' }] }, { text: 'nein, Akku wird getauscht', info: true, effect: 'der Laderegler wird trotzdem eingebaut' }] },
       { field: 'sensor.schutz', prio: 2, question: 'Hat die Zelle eine eigene Schutzschaltung?', why: 'Der Schutz auf der Platine (DW01A) trennt bei Tiefentladung und Kurzschluss, trägt aber nur rund 0,9 A.', suggest: 0, when: (t, r) => r.power.source === 'battery' && !/tiefentlad|schutzschalt|dw01/.test(t), options: [{ text: 'nein, der Schutz auf der Platine genügt', want: [{ key: 'cellguard' }] }, { text: 'ja, Zelle mit eingebautem Schutz verwenden', info: true }] }
@@ -232,7 +233,11 @@ const findQ = (field: string): Q | undefined => [...DEVICES.flatMap(d => d.quest
 export const stopped = (kept: readonly string[], blocking: readonly string[]): boolean => kept.length > 0 && (blocking.length > 0 || kept.includes('offen'))
 /** Frage aus dem Gerätekatalog (nicht Grundfrage oder Ausweg)? */
 export const isDeviceQuestion = (field: string): boolean => !!findQ(field)
-const idea = (q: Q, text: string): Opt | undefined => q.suggest === undefined ? undefined : q.options[typeof q.suggest === 'function' ? q.suggest(low(text)) : q.suggest]
+/** Vorschlag: was der Wunsch selbst sagt, geht vor; sonst der übliche */
+const idea = (q: Q, text: string): Opt | undefined => {
+  const usual = q.suggest === undefined ? undefined : typeof q.suggest === 'function' ? q.suggest(low(text)) : q.suggest, said = saidIn(q.field, text)
+  return said.length && !said.some(s => s.option === usual) ? q.options[said[0].option] : usual === undefined ? undefined : q.options[usual]
+}
 const toQuestion = (q: Q, text: string): DesignQuestion => ({ field: q.field, question: q.question, options: q.options.map(o => o.text), prio: q.prio, why: q.why, suggest: idea(q, text)?.text ?? '', effects: q.options.map(o => o.effect ?? (o.open ? `nicht automatisch: ${o.open}` : '')), ...(q.must ? { must: true } : {}) })
 
 // ---------- Auswege aus Sperren ----------
@@ -362,8 +367,10 @@ function dress(q: Question, req: Requirements, text: string): DesignQuestion {
       const p = /obere Grenze/.test(q.question) ? undefined : dev.find(d => d.power)?.power
       const m = { ...q, ...(p?.question ? { question: p.question } : {}), ...(p?.options ? { options: p.options } : {}) }
       const why = p?.why ?? 'Bestimmt Regler, Stecker und Schutz.', u = req.motorVoltage ?? req.loadVoltage ?? 0
-      const suggest = /obere Grenze/.test(q.question) ? '' : u > 18 ? 'Netzteil 24 V' : u > 9 ? 'Netzteil 12 V' : p?.suggest ?? 'USB-C (5 V)'
-      return { ...m, prio: 1, why, suggest: m.options.includes(suggest) ? suggest : '', effects: m.options.map(o => /USB/.test(o) ? 'höchstens 3 A, zugleich zum Programmieren' : /Akku/.test(o) && !/\dS/.test(o) ? 'mit Laderegler; Funk nur kurz einschalten' : /3S/.test(o) ? 'zu viel Spannung für die kleinen Motortreiber' : /24/.test(o) ? 'üblich im Schaltschrank' : '') }
+      // Nennt der Wunsch eine Spannung, die zur Auswahl steht, ist sie der Vorschlag – nicht der übliche Wert des Geräts
+      const volts = [...low(wanted(text)).matchAll(/(?<![\d,.])(\d+(?:[.,]\d+)?)\s*-?\s*v(?:olt)?\b/g)].map(x => x[1].replace('.', ',')), named = m.options.filter(o => volts.some(v => new RegExp(`(?:^|[ (])${v} V`).test(o))), fits = named.find(o => /^Netzteil/.test(o)) ?? named[0]
+      const suggest = /obere Grenze/.test(q.question) ? '' : fits ?? (u > 18 ? 'Netzteil 24 V' : u > 9 ? 'Netzteil 12 V' : p?.suggest ?? 'USB-C (5 V)')
+      return { ...m, prio: 1, why: fits ? `${why} Im Wunsch ${named.length > 1 ? 'stehen mehrere Spannungen' : `steht ${volts.find(v => fits.includes(v + ' V'))} V`}.` : why, suggest: m.options.includes(suggest) ? suggest : '', effects: m.options.map(o => /USB/.test(o) ? 'höchstens 3 A, zugleich zum Programmieren' : /Akku/.test(o) && !/\dS/.test(o) ? 'mit Laderegler; Funk nur kurz einschalten' : /3S/.test(o) ? 'zu viel Spannung für die kleinen Motortreiber' : /24/.test(o) ? 'üblich im Schaltschrank' : '') }
     }
     case 'mcu': {
       const want = !dev.length || dev.some(d => d.id === 'drohne' || d.id === 'motor') ? 'ESP32-S3' : dev.some(d => d.id === 'audio') ? 'ESP32 (WROOM-32)' : dev.some(d => d.id === 'netzteil') ? '' : dev.some(d => d.id === 'akkusensor') ? 'ESP32-C3' : 'ESP32-S3'
@@ -554,14 +561,27 @@ export function briefing(req0: Requirements, known0: string[], text: string, ans
   const open = (): DesignQuestion[] => {
     if (stopped(o.kept ?? [], planDesign(req).blocking)) return []
     const plan = planDesign(req), out: DesignQuestion[] = [], add = (q: DesignQuestion | undefined) => { if (q && !out.some(x => x.field === q.field) && !o.kept?.includes(q.field)) out.push(q) }
-    const cat = catalog(text, req).filter(q => q.prio === 1 && !effective.has(q.field))
+    const cat = catalog(text, req).filter(q => (q.prio === 1 || torn.has(q.field)) && !effective.has(q.field))
     // Grundfragen zuerst: Ihre Fassung hat mehr Antworten („Bei STM32 bleiben") als die zur Sperre
     for (const q of openQuestions(req, known)) add(dress(q, req, text))
     for (const b of plan.blocking) if (!cat.some(q => q.solves && req.missing?.includes(b) && missingLabel(b) === q.solves)) add(exitQuestion(req, b))
     add(railQuestion(req)); if (!plan.blocking.length) add(sizeQuestion(req, plan))
     // die Motorfragen der Drohne und ein schon gesperrter Motor: nicht doppelt fragen
-    for (const q of cat) if (!(q.field === 'motorCurrent' && out.some(x => x.field === 'exit.motor'))) add(toQuestion(q, text))
+    for (const q of cat) if (!(q.field === 'motorCurrent' && out.some(x => x.field === 'exit.motor'))) add(torn.has(q.field) ? { ...toQuestion(q, text), prio: 1, must: true, why: `Im Wunsch steht ${saidIn(q.field, text).map(s => `„${s.quote}"`).join(' und ')}. ${q.why}` } : toQuestion(q, text))
     return out.sort((a, b) => rank(a.field) - rank(b.field))
+  }
+  // „egal" steht für den Vorschlag zu diesem Wunsch: hier auflösen, damit Nachweis und offene Punkte dieselbe Antwort meinen
+  for (const [k, a] of effective) { const q = findQ(k), s = q && leavesOpen(a) ? idea(q, text) : undefined; if (s) effective.set(k, s.text) }
+  // Was der Wunsch schon beantwortet, wird weder gefragt noch durch den üblichen Vorschlag ersetzt; widersprechen sich zwei Stellen, muss der Nutzer entscheiden
+  const torn = new Set<string>()
+  for (let i = 0; i < 24; i++) {
+    const hit = catalog(text, req).filter(q => !asked(q.field) && !effective.has(q.field) && !torn.has(q.field)).map(q => ({ q, said: saidIn(q.field, text) })).find(x => x.said.length)
+    if (!hit) break
+    const { q, said } = hit, opt = q.options[said[0].option], next = opt.set ? normalizeRequirements(opt.set(req)) : req
+    if (said.length > 1 || controllerInText(text) && next.mcu !== req.mcu) { torn.add(q.field); continue }
+    known.push(...knownAfter(req, next, q.field)); req = next; if (opt.drop) dropped.push(opt.drop)
+    effective.set(q.field, q.field === 'sensor.intervall' ? said[0].quote : opt.text)
+    assumptions.push({ field: q.field, text: `${q.question} ${opt.text}${opt.effect ? ` (${opt.effect})` : ''} – aus dem Wunsch: „${said[0].quote}"`, options: q.options.filter(x => x !== opt).map(x => x.text) })
   }
   let qs = open()
   if (o.auto) for (let i = 0; i < 16; i++) {
@@ -575,7 +595,7 @@ export function briefing(req0: Requirements, known0: string[], text: string, ans
   for (const k of [...effective.keys()]) if (k.startsWith('auto:')) effective.delete(k)
   const base = req
   // Vorschläge der prio 2 gelten als Annahme – der Ablauf nimmt sie erst, wenn die Pflichtfragen durch sind (base)
-  for (const q of catalog(text, req)) if (q.prio === 2 && !asked(q.field) && q.suggest !== undefined) {
+  for (const q of catalog(text, req)) if (q.prio === 2 && !asked(q.field) && !effective.has(q.field) && !torn.has(q.field) && q.suggest !== undefined) {
     const s = idea(q, text)!, next = s.set ? normalizeRequirements(s.set(req)) : req
     // ein Vorschlag darf nie selbst eine Sperre bringen (zu wenig Pins, falsche Versorgung)
     if (s.set && checkRequirements(next).filter(i => i.blocking).length > checkRequirements(req).filter(i => i.blocking).length) continue

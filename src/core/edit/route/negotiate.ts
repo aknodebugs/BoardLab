@@ -62,7 +62,7 @@ const SLACK = 0.9
  * überholen können, sonst streiten dieselben Netze endlos um dieselbe Stelle (an dichten Platinen ermittelt) */
 const HIST = 5, PRESS = 6
 /** Gewicht der Restweg-Schätzung: über 1 sucht zielstrebiger und nimmt dafür einen etwas teureren Weg in Kauf */
-const AIM = 1.4, AIM_POLISH = 1.15
+const AIM = 1.4, AIM_POLISH = 1.35
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4
 
 interface Seg { l: number; a: number; b: number; wide: boolean }
@@ -71,6 +71,11 @@ interface Klass { half: number; own: Uint16Array; occ: Uint16Array; rep: number;
 interface Term { pads: boolean; cells: { l: number; c: number; at?: Vec2 }[] }
 interface Net extends NegNet { id: number; kn: Klass; kw: Klass | null; kt: Klass; kv: Klass; terms: Term[]; pads: { at: Vec2; size: Vec2; rot: number; layers: number[]; round: boolean }[]; conns: Conn[]; open: number; axisNets: boolean }
 
+/** Zielstrebigkeit beim Versuch, lange Schrägen und Vias zu sparen */
+const AIM_ACROSS = 1.35
+/** Anteil der weichen Aufpreise, solange es eng zugeht, und Anteil der Netze mit Konflikt nach der ersten Runde, ab dem es als eng gilt */
+const EASE = 0.35
+const CROWD = 0.4
 export function negotiate(board: Board, o: NegOptions): NegResult {
   const t0 = Date.now(), rules = rulesOf(board), nr = netRules(board, rules), L = board.copperLayers, NL = L.length, bb = board.bbox
   const W = bb.maxX - bb.minX, H = bb.maxY - bb.minY, P = Math.max(o.pitch ?? 0.1, Math.sqrt(W * H / 1.4e6))
@@ -243,7 +248,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
   let cap = 0, gs = new Float32Array(0), from = new Uint8Array(0), ep = new Uint16Array(0), epoch = 0, low = new Float32Array(0), lowEp = new Uint16Array(0)
   const BK = 1 << 16, head = new Int32Array(BK).fill(-1); let pn = 0, pState = new Int32Array(1 << 18), pNext = new Int32Array(1 << 18)
   const bendC = [0, COST.bend / P, COST.corner / P], exD = COST.exitDiag / P * 0.3, exS = COST.exitSide / P * 0.3
-  let pf = 0.6, hard = false, polishing = false, work = 0, diagF = COST.diag, viaF = 1
+  let pf = 0.6, hard = false, polishing = false, work = 0, diagF = COST.diag, viaF = 1, aim = AIM_POLISH
   /** Von beiden Seiten abwechselnd fluten: Ist eine Seite eingeschlossen, gibt es keinen Weg (wie ng_search in native/kernels/src/negotiate.rs) */
   const linked = (t: Net, from: Iterable<number>, to: Iterable<number>, wx0: number, wx1: number, wy0: number, wy1: number): boolean => {
     const side = new Uint8Array(N * NL), q: number[][] = [[], []], pos = [0, 0], own = t.kn.own, occ = t.kn.occ, vo = t.kv.own, vc = t.kv.occ, id = t.id
@@ -281,7 +286,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
     const m = Math.ceil(margin / P + bd * 0.35)
     wx0 = Math.max(0, Math.min(wx0, bx) - m); wx1 = Math.min(nx - 1, Math.max(wx1, bx) + m); wy0 = Math.max(0, Math.min(wy0, by) - m); wy1 = Math.min(ny - 1, Math.max(wy1, by) + m)
     // weite Wege zielstrebiger suchen: Das Feld wächst sonst mit dem Quadrat der Entfernung
-    const HW = polishing ? AIM_POLISH : AIM + 0.5 * Math.min(1, Math.max(0, (bd * P - 25) / 75))
+    const HW = polishing ? aim : AIM + 0.5 * Math.min(1, Math.max(0, (bd * P - 25) / 75))
     if (kern) {
       const g = near ? [...joined] : [...goals], kn = t.kn, kw = t.kw, kv = t.kv, kt = t.kt
       const p = kern.search(tree, g, [nx, NL, N, wx0, wx1, wy0, wy1, gx0, gx1, gy0, gy1, near ? 1 : 0, hard ? 1 : 0, startL, t.id, HW, pf * 6, COST.via * viaF * (t.viaFactor ?? 1) / P, t.narrow, polishing ? COST.alone : 0, COST.tight,
@@ -486,6 +491,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
   // ---------- Verhandeln ----------
   const span = (t: Net) => { if (!t.terms.length) return 0; let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (const x of t.terms) for (const q of x.cells) { const u = q.c % nx, v = (q.c - u) / nx; a = Math.min(a, u); b = Math.max(b, u); c = Math.min(c, v); d = Math.max(d, v) } return b - a + d - c }
   const order = nets.map(t => ({ t, s: span(t) })).sort((p, q) => q.t.w - p.t.w || p.s - q.s).map(x => x.t)
+  let eased = false
   const total = o.work, tNeg = total * 0.8
   const out = (): Board => ({ ...board, tracks: [...board.tracks, ...nets.flatMap(tracksOf)], vias: [...board.vias, ...nets.flatMap(viasOf)], edited: true })
   function tracksOf(t: Net): Track[] { return t.conns.flatMap(cn => cn.segs.map(s => ({ layer: L[s.l], a: at(s.a), b: at(s.b), w: s.wide ? t.w : t.wn, net: t.net })).concat(cn.stub ? pathTracks([cn.stub.a, corner45(cn.stub.a, cn.stub.b, true), cn.stub.b], L[cn.stub.l], t.wn, t.net) : [])) }
@@ -507,7 +513,9 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
       for (const t of order) { stamp(t, -1); const n = conflicts(t, (l, c) => { hist[l * N + c] += HIST; hot.add(tile(l, c)) }); stamp(t, 1); if (n) todo.push(t) }
       if (todo.length < best) { best = todo.length; bestIt = it; keep = nets.map(t => ({ conns: t.conns, open: t.open })) }
       o.onRound?.(it, todo.length, 'verhandeln')
-      if (!todo.length || work > tNeg || it - bestIt > 18) break
+      if (!todo.length || work > tNeg || it - bestIt > 11) break
+      // es stockt: Bequemlichkeit (Aufpreise aus costs.ts) zurückstellen, bis alles liegt; beim Nachbessern gilt sie wieder
+      if (!eased && (it - bestIt > 5 || (it === 1 && todo.length > nets.length * CROWD))) { eased = true; bind(); for (let i = 0; i < soft0.length; i++) soft![i] = soft0[i] * EASE }
       // Stillstand: Die Streitenden kommen allein nicht aus der Lage heraus – auch die Nachbarn an den Engstellen neu suchen
       if ((it - bestIt) % 4 === 3) { const has = new Set(todo); for (const t of order) if (!has.has(t) && t.conns.some(cn => cn.segs.some(s => crosses(s, hot)))) todo.push(t); todo.sort((p, q) => rank.get(p)! - rank.get(q)!) }
       if (it % 2) todo.reverse()
@@ -553,26 +561,30 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
   }
   repair(0.35)
   // ---------- Nachbessern: jedes Netz noch einmal, die anderen stehen fest ----------
-  polishing = true; hist!.fill(0)
+  polishing = true; hist!.fill(0); if (eased) { bind(); soft!.set(soft0) }
+  let moved = new Set<Net>(nets)
   for (let p = 0; p < (o.polish ?? 3) && !halted; p++) {
     o.onRound?.(it + p, nets.filter(t => t.open).length, 'nachbessern')
-    let changed = 0
+    // ab der zweiten Runde nur, was sich in der vorigen noch verbessert hat
+    let changed = 0; const again = new Set<Net>()
     for (const t of p % 2 ? [...order].reverse() : order) {
       if (stopped() || work > total) { halted = stopped(); break }
-      if (t.plane && t.conns.length > t.terms.length) continue
+      if ((t.plane && t.conns.length > t.terms.length) || (p && !moved.has(t))) continue
       const old = { conns: t.conns, open: t.open }
       stamp(t, -1); route(t)
-      if (t.open > old.open) { t.conns = old.conns; t.open = old.open } else changed++
+      if (t.open > old.open) { t.conns = old.conns; t.open = old.open } else if (JSON.stringify(t.conns) !== JSON.stringify(old.conns)) { changed++; again.add(t) }
       stamp(t, 1)
     }
-    o.onBoard?.(out())
+    moved = again; o.onBoard?.(out())
     if (!changed || work > total) break
   }
   // lange Schrägen quer über die Platine und Lagenwechsel: noch ein Versuch mit höherem Preis dafür, behalten nur, was insgesamt besser ist
   const longDiag = (s: Seg) => { const n = Math.abs(s.a % nx - s.b % nx), m = Math.abs(Math.floor(s.a / nx) - Math.floor(s.b / nx)); return n && n === m && n * R2 * P > 10 ? n * R2 * P : 0 }
   const total1 = (t: Net) => { let c = 0; for (const cn of t.conns) { c += cn.vias.length * COST.via * (t.viaFactor ?? 1); for (const s of cn.segs) { let k = 0, q = 0; eachCell(s, i => { k++; q += soft[s.l * N + i] }); const dg = s.a % nx !== s.b % nx && Math.floor(s.a / nx) !== Math.floor(s.b / nx); c += (Math.max(0, k - 1) + q) * P * (dg ? R2 : 1) + COST.bend + longDiag(s) * COST.across } } return c }
-  if ((o.polish ?? 3) > 0) for (const t of order) {
-    if (halted || work > total || t.plane || t.open) continue
+  const lim = Math.min(total, work + total * 0.25); aim = AIM_ACROSS
+  const slant = (t: Net) => t.conns.reduce((m, cn) => m + cn.segs.reduce((q, x) => q + longDiag(x), 0), 0)
+  if ((o.polish ?? 3) > 0) for (const t of [...order].sort((p, q) => slant(q) - slant(p))) {
+    if (halted || work > lim || t.plane || t.open) continue
     const far = t.conns.some(cn => cn.segs.some(s => longDiag(s))), hop = t.conns.some(cn => cn.vias.length); if (!far && !hop) continue
     if (stopped()) { halted = true; break }
     let best = t.conns; bind(); stamp(t, -1); let cost = total1(t)

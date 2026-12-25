@@ -20,6 +20,7 @@ function viaText(n: NetLoad): string {
 const many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`
 /** Leistungsfläche: Bahnen und Vias daneben sind ohne Stromverteilung nicht bewertet – das ist kein „passt" */
 const openText = (n: NetLoad): string => {
+  if (n.flow) return ''
   const o = n.open, l = o ? [...(o.tracks.length ? [many(o.tracks.length, 'Bahn', 'Bahnen')] : []), ...(o.vias.length ? [many(o.vias.length, 'Via', 'Vias')] : [])] : []
   return l.length ? `nicht bewertet: ${l.join(', ')} außerhalb der Leistungsfläche – „Strom & Wärme" rechnen` : ''
 }
@@ -48,13 +49,13 @@ export function LoadPanel({ board, onChange, check, loads, cur, setCur, dT, setD
         setCurInfo(idx.length ? `${netName(n.net)}: ${idx.length} ${n.weak.length ? 'zu schmale' : n.tight.length ? 'knappe' : ''} Stück${idx.length === 1 ? '' : 'e'} gewählt – blinken im Layout.` : '')
       }} title="Klick wählt die zu schmalen (oder alle) Stücke des Netzes und lässt sie aufleuchten">
         <span><b>{netName(n.net)}</b> {fmt(n.current, 2)} A<span className={`chip ${n.level === 'weak' ? 'error' : n.level === 'tight' ? 'warn' : openText(n) ? 'info' : 'ok'}`} title={n.basis ? [n.basis.method, ...(n.basis.limits ?? [])].join('\n') : undefined}>{n.level === 'weak' ? `${n.weak.length} zu schmal` : n.level === 'tight' ? 'knapp' : openText(n) ? 'nicht bewertet' : 'passt'}</span>
-          <small>braucht {fmt(n.needOuter, 2)} mm{board.copperLayers.length > 2 ? ` außen, ${fmt(n.needInner, 2)} mm innen` : ''}{Number.isFinite(n.minWidth) ? ` · schmalste ${fmt(n.minWidth, 2)} mm trägt ${fmt(n.minCap, 1)} A` : n.area ? ' · Leistungsfläche' : ' · noch nicht verlegt'}{viaText(n)}{openText(n) && <> · {openText(n)}</>}</small></span>
+          <small>braucht {fmt(n.needOuter, 2)} mm{board.copperLayers.length > 2 ? ` außen, ${fmt(n.needInner, 2)} mm innen` : ''}{Number.isFinite(n.minWidth) ? n.flow && n.at ? ` · am stärksten belastet: ${fmt(n.minWidth, 2)} mm trägt ${fmt(n.minCap, 1)} A, Strom je Stück gerechnet` : ` · schmalste ${fmt(n.minWidth, 2)} mm trägt ${fmt(n.minCap, 1)} A` : n.area ? ' · Leistungsfläche' : ' · noch nicht verlegt'}{viaText(n)}{openText(n) && <> · {openText(n)}</>}</small></span>
         {n.weak.length > 0 && <button onClick={e => { e.stopPropagation(); widen(n.net) }} title="Zu schmale Stücke dieses Netzes auf die nötige Breite setzen">verbreitern</button>}
         {n.from === 'net' ? <button onClick={e => { e.stopPropagation(); onChange({ ...board, rules: setNetCurrent(check.rules, n.name, undefined) }) }} title="Stromangabe entfernen">✕</button> : <i title="Strom aus der Netzklasse">Klasse</i>}
       </div>)}</div>}
       {loads.filter(n => n.weak.length).length > 1 && <button className="wide" onClick={() => widen()}>Alle Engstellen verbreitern</button>}
       {curInfo && <div className="hint">{curInfo}</div>}
-      <div className="hint">{loads.length ? 'Rot mit hellem Rand im Layout: trägt den Strom nicht. Gelb: weniger als 25 % Reserve. ' : 'Netz wählen und den Dauerstrom eintragen – oder den Strom in einer Netzklasse angeben. '}Gerechnet nach IPC-2221 mit dem vollen Netzstrom in jedem Stück; wo sich der Strom verzweigt, ist das streng. Vias: ist „Strom & Wärme" für das Netz gerechnet, zählt der Strom je Via aus der Stromverteilung; sonst ist der volle Netzstrom je Via nur eine Abschätzung (Worst Case), zu schwach heißt dann: auch die Vias daneben (höchstens 2,5 mm Abstand, im Umkreis von 5 mm) reichen zusammen nicht. Hülse {fmt(viaPlatingOf(board, check.rules).mm * 1000, 0)} µm (Regeln).</div>
+      <div className="hint">{loads.length ? 'Rot mit hellem Rand im Layout: trägt den Strom nicht. Gelb: weniger als 25 % Reserve. ' : 'Netz wählen und den Dauerstrom eintragen – oder den Strom in einer Netzklasse angeben. '}Gerechnet nach IPC-2221 mit dem vollen Netzstrom in jedem Stück, bei gerechneten Leistungsflächen mit dem Strom je Stück; wo sich der Strom verzweigt, ist das streng. Vias: ist „Strom & Wärme" für das Netz gerechnet, zählt der Strom je Via aus der Stromverteilung; sonst ist der volle Netzstrom je Via nur eine Abschätzung (Worst Case), zu schwach heißt dann: auch die Vias daneben (höchstens 2,5 mm Abstand, im Umkreis von 5 mm) reichen zusammen nicht. Hülse {fmt(viaPlatingOf(board, check.rules).mm * 1000, 0)} µm (Regeln).</div>
       {openCalc && <button className="wide" title="Breite, Widerstand und Vias für einen Strom rechnen und als Regel übernehmen" onClick={() => openCalc('track', { ...(cur.net ? { net: board.nets[cur.net], current: cur.a } : {}), nets: selNets })}>Rechner …</button>}
     </details>
   )

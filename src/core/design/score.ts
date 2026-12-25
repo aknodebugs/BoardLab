@@ -20,7 +20,7 @@ import { DECAP_MAX_MM } from '../emc/decoupling'
 import { railVoltage } from '../parts/resolve'
 import { isPlane } from '../stackup'
 import { trackLoads, type ViaFlowInput } from '../current/ampacity'
-import { inLine, spreadPaths } from './spreadPaths'
+import { inLine, mergeFlows, spreadPaths } from './spreadPaths'
 import { findPowerStage, pathText, powerPaths, stageCooling } from './powerStage'
 import { DT_MAX, pfetRth } from './loads'
 import { netStats } from '../checks'
@@ -221,7 +221,7 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   // der Strom je Via – ohne sie müsste jedes Via den ganzen Akkustrom tragen
   const found = findPowerStage(board), stage = board.pours?.some(p => p.firm) ? found : null, spread = found && !inLine(board, found) && !open ? spreadPaths(board, found) : null
   const paths = !stage ? [] : spread ? spread.paths : inLine(board, stage) ? powerPaths(board, stage) : []
-  const flows: ViaFlowInput | undefined = spread ? { nets: new Set([...spread.flows.nets, ...(o.flows?.nets ?? [])]), amps: new Map([...spread.flows.amps, ...(o.flows?.amps ?? [])]) } : o.flows
+  const flows = mergeFlows(spread?.flows, o.flows)
   if (stage) {
     const bad = paths.filter(p => !p.ok)
     // freie Anordnung: gerechnet werden kann nur eine fertig verlegte Platine

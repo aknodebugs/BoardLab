@@ -78,7 +78,7 @@ self.onmessage = (e: MessageEvent<Msg>) => {
       // Paare wie im Bereich „Platine" (dieselbe Funktion, dieselben Zahlen); misslingt das, bleiben die Netze gültig
       let pairs: typeof e.pairs | null = null
       try { pairs = pairsOf(m.board) } catch { /* die Karte sagt es */ }
-      self.postMessage({ type: 'done', res: { nets: e.nets, pairs } }); return
+      self.postMessage({ type: 'done', res: { nets: e.nets, pairs, stage: e.stage } }); return
     }
     if (m.kind === 'checks') { self.postMessage({ type: 'done', res: runSimChecks(m.board, m.checks, { pkgs: m.pkgs, lib: m.lib, cfg: m.cfg, powers: m.powers }) }); return }
     const res = m.kind === 'current' ? simulateCurrent(m.board, m.net, m.terminals, m.settings, progress)

@@ -1,5 +1,6 @@
 // Volle Regelprüfung (DRC) der Platine gegen Entwurfsregeln, Netzklassen und Fertigungsprofil.
 // Rein geometrisch auf dem Board-Modell; Kupferflächen zählen so, wie sie gefüllt sind.
+import { spokeLoads } from './edit/route/loadVias'
 import { PINCH_DT, thinTracks } from './edit/route/pinch'
 import type { Board, Footprint, Pad, Shape, Vec2 } from './model'
 import { isBanned, isFiducial, isPin, isTestPoint, maskGrowOf, viaLayers, viaOn } from './model'
@@ -293,6 +294,10 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   // kurze Engstelle zwischen breitem Kupfer: Warnung mit gerechneter Erwärmung statt Fehler, solange sie unter 10 K bleibt
   for (const { t, w, limit, short, heat: h } of thinTracks(board, n => rule(n).trackWidth, rules))
     out.push({ kind: 'width', severity: short ? 'warn' : 'error', text: `Leiterbahn ${netName(t.net)}${cls(t.net)}: ${mm(w)} mm breit, verlangt ${mm(limit)} mm${short ? ` – kurze Engstelle (${mm(h!.len, 1)} mm), Erwärmung dort höchstens ${mm(Math.max(0.1, h!.dT), 1)} K (geschätzt, Wärmeleitung im Kupfer), zulässig ${PINCH_DT} K` : ''}`, at: { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, layer: t.layer, value: w, limit })
+
+  // ---------- Wärmestege unter Laststrom ----------
+  for (const s of spokeLoads(board, undefined, true)) if (s.amps > s.carry * 1.02)
+    out.push({ kind: 'width', severity: 'warn', text: `${s.ref} Pad ${s.pad.num} (${netName(s.pad.net)}): ${s.n === 1 ? 'ein Wärmesteg' : `${s.n} Wärmestege`} zu ${mm(s.w)} mm ${s.n === 1 ? 'trägt' : 'tragen'} mit den Bahnen am Pad ${mm(s.carry, 1)} A, durch das Pad fließen bis ${mm(s.amps, 1)} A (IPC-2221, 10 K; geschätzt für lange Bahnen). Pad voll an die Fläche anbinden oder breitere Stege.`, at: s.pad.at, value: s.carry, limit: s.amps })
 
   // ---------- Vias ----------
   for (const v of board.vias) {
@@ -803,17 +808,22 @@ export function neckSegments(board: Board, minW: number, classW: (t: Board['trac
     for (const layer of p.type === 'thru' ? board.copperLayers : p.layers.filter(l => l.endsWith('.Cu'))) {
       const mine = narrow.filter(n => n.t.layer === layer && n.t.net === p.net)
       if (!mine.length) continue
-      // jede Kette schmaler Stücke ab der Padmitte entlanglaufen (auch Abzweige), bis die Länge erreicht ist
-      const walk = (cur: Vec2, len: number, seen: Set<number>) => {
+      // Ketten schmaler Stücke ab der Padmitte, auch Abzweige, bis die Länge erreicht ist: kürzester Weg zu jedem Endpunkt.
+      // Alle Pfade einzeln abzulaufen wächst bei vielen Stücken an einer Stelle ins Unermessliche
+      const open: { at: Vec2; len: number }[] = [{ at: p.at, len: 0 }], done: Vec2[] = []
+      while (open.length) {
+        let k = 0
+        for (let q = 1; q < open.length; q++) if (open[q].len < open[k].len) k = q
+        const { at, len } = open.splice(k, 1)[0]
+        if (done.some(q => same(q, at))) continue
+        done.push(at)
         for (const n of mine) {
-          if (seen.has(n.i) || (!same(n.t.a, cur) && !same(n.t.b, cur))) continue
+          const a = same(n.t.a, at); if (!a && !same(n.t.b, at)) continue
           const d = Math.hypot(n.t.b.x - n.t.a.x, n.t.b.y - n.t.a.y)
           if (len + d > lim) continue
-          out.add(n.i)
-          walk(same(n.t.a, cur) ? n.t.b : n.t.a, len + d, new Set([...seen, n.i]))
+          out.add(n.i); open.push({ at: a ? n.t.b : n.t.a, len: len + d })
         }
       }
-      walk(p.at, 0, new Set())
     }
   }
   return out

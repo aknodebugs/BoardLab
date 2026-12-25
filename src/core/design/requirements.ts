@@ -844,7 +844,9 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     // Motorspannung: das nächste Stichwort ist ein Motor und steht in der Nähe („6-V-Motor", „Motoren mit 9 V") – eine
     // Regler- oder Eingangsangabe ist es nie, außer der Motor hängt ausdrücklich daran („Motoren an 6 V")
     const motorAt = /motor(?:en|s)?\s+(?:an|mit|bei|für)\s+(?:je(?:weils)?\s+)?(?:(?:einem|einer|den|dem|der)\s+)?$/.test(pre)
-    if (!outCue && dm >= 0 && (motorAt || (!inCue && (dp < 0 || dm < dp) && dm <= MOTOR_NEAR))) { r.motorVoltage = v; known.add('motorVoltage'); continue }
+    // „Motoren mit 6 V je 0,8 A, 12 V": Die Motorspannung steht schon fest, die zweite Angabe in einem eigenen Satzteil ist die Versorgung
+    const [ms, me] = clauseOf(t, a, b), second = r.motorVoltage !== undefined && r.motorVoltage !== v && !motorAt && nearest(tNoAc.slice(ms, me), MOTOR_CUE, a - ms, b - ms) < 0
+    if (!outCue && !second && dm >= 0 && (motorAt || (!inCue && (dp < 0 || dm < dp) && dm <= MOTOR_NEAR))) { r.motorVoltage = v; known.add('motorVoltage'); continue }
     if (outCue) {
       if (v === 5 || (v >= 3 && v <= 3.6)) { r.rails.push(v === 5 ? 5 : 3.3); known.add('rails'); railsNamed.add(v === 5 ? 5 : 3.3) }
       else outMissing.push(v)
@@ -991,7 +993,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // Reine Versorgungsplatine („5-V-Spannungsregler von 12 V"): kein Mikrocontroller, solange nichts ihn braucht und der
   // Text keinen nennt – Sicherung, TVS und Betriebs-LED brauchen keinen. 3,3 V gibt es dann nur, wenn sie verlangt sind
   // (oder etwas an ihnen hängt, siehe normalize); nennt der Auftrag gar keine Ausgangsspannung, fragt openQuestions danach.
-  const regulator = REGULATOR_RE.test(t) || /\d\s*-?\s*v(?:olt)?\s*(?:auf|zu|nach|to|->|→)\s*\d+(?:[.,]\d+)?\s*-?\s*v(?:olt)?(?![a-zäöüß])/.test(t)
+  const regulator = REGULATOR_RE.test(t) || /(?:aus|von)\s+\d+(?:[.,]\d+)?\s*-?\s*v(?:olt)?\s+(?:mach\w*|erzeug\w*|wird|werden)\s+\d+(?:[.,]\d+)?\s*-?\s*v(?:olt)?(?![a-zäöüß])/.test(t) || /\d\s*-?\s*v(?:olt)?\s*(?:auf|zu|nach|to|->|→)\s*\d+(?:[.,]\d+)?\s*-?\s*v(?:olt)?(?![a-zäöüß])/.test(t)
   // Strom der Schiene: „auf 5 V, 3 A", „5-V-Ausgang mit 2 A" – nicht der Strom einer Last oder des Netzteils
   const rail = /(?:auf\s+|ausgang\w*\s+(?:von\s+|mit\s+)?|liefert\s+|geregelte?\w*\s+)(?:5|3[.,]3)\s*-?\s*v(?:olt)?[\s,/(]*(?:mit|bei|bis(?:\s+zu)?|und|max\.?)?\s*(\d+(?:[.,]\d+)?)\s*(m?)a(?![a-zäöüß])|(?:^|[^\d.,])(?:5|3[.,]3)\s*-?\s*v(?:olt)?[\s-]*(?:ausgang|schiene|regler|versorgung)\w*[\s,(]*(?:mit|bei|für|bis(?:\s+zu)?)?\s*(\d+(?:[.,]\d+)?)\s*(m?)a(?![a-zäöüß])/.exec(t)
   if (rail && r.rails.some(v => v === 5 || v === 3.3)) { r.railCurrent = r2(num(rail[1] ?? rail[3]) / ((rail[2] ?? rail[4]) ? 1000 : 1)); known.add('railCurrent') }

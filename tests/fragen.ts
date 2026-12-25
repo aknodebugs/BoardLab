@@ -24,7 +24,7 @@ const WISHES: [string, string][] = [
   ['Akkubetriebener Temperatursensor mit WLAN, soll 1 Jahr laufen', 'sensor.intervall'],
   ['24-V-Relaisplatine mit CAN, 4 Relais, für den Schaltschrank', 'relais.ort'],
   ['Motortreiber für einen 24-V-DC-Motor mit 5 A, Drehzahl per Poti', 'exit.motor'],
-  ['Bluetooth-Lautsprecher mit 2x20 W Verstärker und Akku', 'audio.leistung'],
+  ['Bluetooth-Lautsprecher mit 2x20 W Verstärker und Akku', ''],   // Quelle und Leistung stehen im Satz
   ['LED-Dimmer 4 Kanäle 24 V 5 A pro Kanal, WLAN', 'loadCurrent'],
   ['LED-Dimmer 4 Kanäle 24 V 5 A pro Kanal, WLAN, Plus schalten', 'exit.last'],
   ['Wetterstation mit ESP32-C3, BME280, TFT-Display und USB-C', 'exit.fehlt.Display'],
@@ -38,7 +38,7 @@ const WISHES: [string, string][] = [
   ['12 V auf 5 V, 3 A', ''], ['12 V auf 5 V, 5 A', 'exit.schiene'],
   ['USB-Hub mit 4 Ports', 'offen'],
   ['6 Servos am Pico, 5 V', 'motor.servo'],
-  ['CAN-Knoten fürs Auto mit ESP32', 'bus.fahrzeug'],
+  ['CAN-Knoten fürs Auto mit ESP32', 'power'],
   ['STM32 Board mit USB-C, CAN und 2 LEDs', 'mcuAlt'],
   // den STM32F103 gibt es als Baustein, den F407 nicht
   ['mach mal was mit nem stm32f103 und nem display', 'anzeige.typ'], ['mach mal was mit nem stm32f407 und nem display', 'mcuAlt'],

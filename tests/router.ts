@@ -179,6 +179,22 @@ console.log('Getrennte Eingangsseite')
   const free = refillZones({ ...m.board, pours: m.board.pours!.map(p => ({ ...p, removeIslands: false })) }).board; ok(free.zones.some(q => q.layer === 'B.Cu' && q.polys.some((p, i) => pointInPoly(14, 14, p) && !(q.holes?.[i] ?? []).some(h => pointInPoly(14, 14, h)))), 'ohne die Netzklasse bleibt die Füllung wie bisher')
 }
 
+{
+  // Regelprüfung: zwei Stege zu 0,3 mm für 5 A
+  const m = new Mini(40, 30), g = m.net('GND'), o = [{ x: 0.5, y: 0.5 }, { x: 39.5, y: 0.5 }, { x: 39.5, y: 29.5 }, { x: 0.5, y: 29.5 }]
+  m.part('J1', { x: 8, y: 15 }, [{ n: '1', x: 0, y: -1.27, w: 1.7, h: 1.7, net: 'VBAT' }, { n: '2', x: 0, y: 1.27, w: 1.7, h: 1.7, net: 'GND' }], { thru: 1 })
+  m.board.rules = { ...rulesOf(m.board), classes: [{ name: 'Strom', nets: ['VBAT'], current: 5, trackWidth: 2.7 }] } as Board['rules']
+  m.board.pours = [{ layer: 'B.Cu', net: g, outline: o, clearance: 0.2, edgeClearance: 0.3, minWidth: 0.2, connect: 'relief', thermalGap: 0.25, spokeWidth: 0.3, removeIslands: true, priority: 0 } as Pour]
+  const b = refillZones(m.board).board, w = (x: Board) => runDrc(x).violations.filter(v => /Wärmesteg/.test(v.text)); ok(w(b).length === 1 && /J1 Pad 2 \(GND\)/.test(w(b)[0].text), 'zu schwache Wärmestege unter Laststrom gemeldet'); ok(!w(solidLoads(b, () => 0.2)).length, 'voll angebunden: keine Meldung')
+}
+{
+  // breite Bahn an einer 0,65-mm-Reihe vorbei: die Auswege der Nachbarpads bleiben frei
+  const m = new Mini(40, 30); m.part('U1', { x: 20, y: 15 }, ic(8, 0.65, i => i === 11 ? 'VM' : i > 7 ? 'S' + i : '').map(p => ({ ...p, h: 0.4 }))).part('J1', { x: 26, y: 5 }, [{ n: '1', x: 0, y: 0, w: 3, h: 3, net: 'VM' }])
+  for (let i = 8; i < 16; i++) if (i !== 11) m.part('R' + i, { x: 34, y: 6 + (i - 8) * 2.4 }, [{ n: '1', x: 0, y: 0, net: 'S' + i }])
+  const r = routeAll(m.board, opts(m.board, { width: n => n === m.net('VM') ? 1.2 : 0.2 })), near = r.board.tracks.filter(t => t.net === m.net('VM') && t.w > 0.8 && [t.a, t.b].some(p => p.x < 24.3 && p.x > 23.7 && Math.abs(p.y - 15) < 2.6))
+  ok(r.open === 0 && !errors(r.board).some(v => v.kind !== 'width') && !near.length, 'Leistungsbahn wird erst hinter dem Ausfächern breit')
+}
+
 console.log('Bausteine')
 {
   const oi = offsetInner([{ x: 0, y: 0 }, { x: 5, y: 5 }, { x: 5.1, y: 5 }, { x: 8, y: 2.1 }], -0.2)
@@ -188,6 +204,10 @@ console.log('Bausteine')
   ok(c.free('F.Cu', a, b, 0.2, A) && !c.free('F.Cu', { x: 2, y: 5.3 }, { x: 18, y: 5.3 }, 0.2, m.net('C')), 'genauer Abstand: freie Bahn frei, zu nahe Bahn gesperrt')
   const bad: Track = { layer: 'F.Cu', a: { x: 5, y: 4 }, b: { x: 5, y: 7 }, w: 0.2, net: m.net('C') }, d = dropBad({ ...m.board, tracks: [...m.board.tracks, bad] }, new Set([bad]), new Set<Via>())
   ok(d.nets.length === 1 && d.board.tracks.length === 2, 'kreuzende neue Bahn wird entfernt statt als Kurzschluss stehen zu bleiben')
+  // Pad mit eigenem großem Abstand (Relaiskontakt): auch 2,4 mm daneben ist zu nah, wenn 2,54 mm verlangt sind
+  { const q = new Mini(20, 20), n = q.net('S'), z = q.net('K'); q.part('K1', { x: 10, y: 10 }, [{ n: '1', x: 0, y: 0, w: 1, h: 1, net: 'K' }])
+    const g: Board = { ...q.board, footprints: q.board.footprints.map(f => ({ ...f, pads: f.pads.map(o => o.net === z ? { ...o, clearance: 2.54 } : o) })) }, far = new Clearance(g), line = (d: number) => [{ x: 4, y: 10.5 + d + 0.1 }, { x: 16, y: 10.5 + d + 0.1 }] as const
+    ok(!far.free('F.Cu', ...line(2.4), 0.2, n) && far.free('F.Cu', ...line(2.6), 0.2, n), 'eigener Pad-Abstand 2,54 mm: 2,4 mm gesperrt, 2,6 mm frei') }
   const k: Board = { ...new Mini(20, 20).board, pourCutouts: [{ layer: '*', poly: [{ x: 4, y: 4 }, { x: 8, y: 4 }, { x: 8, y: 8 }, { x: 4, y: 8 }], bans: ['via'] }] as Board['pourCutouts'] }, kc = new Clearance(k)
   ok(!kc.viaFree({ x: 6, y: 6 }, 0.6, 0.3, 1) && !kc.viaFree({ x: 8.2, y: 6 }, 0.6, 0.3, 1) && kc.viaFree({ x: 10, y: 6 }, 0.6, 0.3, 1) && kc.free('F.Cu', { x: 2, y: 6 }, { x: 10, y: 6 }, 0.2, 1), 'Sperrfläche nur für Vias: Via abgewiesen, Bahn frei')
   const l = new Mini(20, 20); l.part('U1', { x: 2, y: 5 }, [{ n: '1', x: 0, y: 0, net: 'A' }]).part('U2', { x: 12, y: 5 }, [{ n: '1', x: 0, y: 0, net: 'A' }]).track('A', [[2, 5], [12, 5]]).track('A', [[7, 5], [7, 9], [9, 11]])

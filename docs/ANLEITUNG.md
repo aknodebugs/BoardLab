@@ -75,7 +75,7 @@ Die Zeile steht in jedem Schritt über der Arbeitsfläche. Ein Klick auf einen E
 
 Die Karte zeigt je Netz Dauerstrom, Spannungsabfall und Erwärmung, dazu die Spannungen und die Differenzpaare mit ihrer Impedanz. Fehlt ein Strom, trägst du ihn direkt in der Zeile ein.
 
-- **≤** vor einem Wert heißt Obergrenze: Gerechnet ist mit dem vollen Netzstrom in jedem Stück. Den wirklichen Verlauf rechnet **Strom & Wärme**.
+- **≤** vor einem Wert heißt Obergrenze: Gerechnet ist mit dem vollen Netzstrom in jedem Stück, bei gerechneten Leistungsflächen mit dem Strom je Stück. Den wirklichen Verlauf rechnet **Strom & Wärme**.
 - Neben dem Strom steht seine Herkunft: am Netz eingetragen, aus Strom & Wärme, aus der Simulation oder aus der Netzklasse. Es gilt der größere Wert.
 - Bei einer zu schmalen Bahn steht die nötige Breite dabei.
 - „Nichts zu beheben" steht nur da, wenn jedes Netz und jedes Paar bewertet ist.
@@ -205,13 +205,12 @@ Ein Entwurf läuft durch zehn Stufen, von den Anforderungen bis zur Freigabe fü
 - **Pause** lässt den laufenden Schritt zu Ende gehen und hält den nächsten an.
 - **Anhalten** bricht sofort ab. Die Platine steht dann wie vor diesem Schritt. Eine Rückfrage, die gerade in Claude offen steht, wird zurückgezogen.
 - Pause und Anhalten gelten, bis du **Fortsetzen** klickst, auch wenn BoardLab bei Claude dazwischen neu startet.
-- Mit **Fortsetzen** geht es weiter.
 
 Änderst du selbst etwas oder klickst auf **Nicht mehr folgen**, gehört der gezeigte Stand dir. Claude arbeitet an seiner Kopie weiter und übernimmt deine Änderung nicht.
 
 > ⚠️ **Achtung:** Der gezeigte Stand ist erst in einer Datei, wenn Claude oder du ihn speicherst. Endet die Sitzung vorher, bietet BoardLab **Stand speichern** an.
 
-> 💡 **Tipp:** Claude und BoardLab brauchen beide die neue Fassung. Nach einem Update Claude neu starten.
+> 💡 **Tipp:** Claude und BoardLab brauchen beide die neue Fassung. Mit haltbarer Verbindung geht das von selbst, sonst nach einem Update Claude neu starten.
 
 Siehe auch: [Mit Claude verbinden: BoardLab in der Claude-App benutzen](#t-claude-connect) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict)
 

@@ -6,6 +6,7 @@ import { neededWidth, trackLoads } from './current/ampacity'
 import { trackLen } from './edit/lengths'
 import { mainsNets } from './safety/mains'
 import { runDrc, drcSummary, type DrcResult } from './drc'
+import { stageFlow } from './design/spreadPaths'
 import { layoutChecks } from './quality/layoutChecks'
 
 export type Severity = 'error' | 'warn' | 'info' | 'ok'
@@ -121,13 +122,13 @@ export function runChecks(board: Board, drcResult?: DrcResult): Finding[] {
 
   // --- Stromtragfähigkeit der Versorgungsnetze ---
   // Mit Stromangabe wird gerechnet; ohne sie ist das Netz nicht geprüft, und das steht auch so da
-  const needed = (l: { weak: number[]; current: number }) => { const by = new Map<string, number>(); for (const i of l.weak) { const y = board.tracks[i].layer; if (!by.has(y)) by.set(y, neededWidth(board, y, l.current)) } return [...by].map(([y, w]) => `${de(w)} mm auf ${y}`).join(', ') }
-  const loads = trackLoads(board), rated = new Set(loads.map(l => l.net)), stats = netStats(board)
+  const needed = (l: { weak: number[]; current: number; flow?: Map<number, number> }) => { const by = new Map<string, number>(); for (const i of l.weak) { const y = board.tracks[i].layer; if (!by.has(y)) by.set(y, neededWidth(board, y, Math.max(...l.weak.filter(k => board.tracks[k].layer === y).map(k => l.flow?.get(k) ?? l.current)))) } return [...by].map(([y, w]) => `${de(w)} mm auf ${y}`).join(', ') }
+  const loads = trackLoads(board, 10, undefined, stageFlow(board)?.flows), rated = new Set(loads.map(l => l.net)), stats = netStats(board)
   for (const l of loads) {
     const src = IPC_SRC + (l.from === 'net' ? '; Strom für das Netz eingegeben' : '; Strom aus der Netzklasse')
     if (l.level === 'weak') out.push({ severity: 'warn', category: 'Strom', title: `${l.name}: Leiterbahn zu schmal für ${de(l.current)} A`, detail: `${l.weak.length} Bahnstücke tragen den Netzstrom nicht, das schwächste (${de(l.minWidth)} mm) nur ${de(l.minCap)} A. Für ${de(l.current)} A braucht es mindestens ${needed(l)}. Angenommen ist, dass der ganze Strom durch jedes Stück fließt – die Verteilung zeigt „Strom & Wärme".`, at: l.at, source: src })
     if (l.weakVias.length) out.push({ severity: 'warn', category: 'Strom', title: `${l.name}: zu wenige Vias für ${de(l.current)} A`, detail: `An ${l.weakVias.length} Vias tragen auch alle im Umkreis zusammen den Netzstrom nicht (ein Via: ${de(l.viaCap)} A).`, at: board.vias[l.weakVias[0]].at, source: src })
-    if (l.area && (l.open!.tracks.length || l.open!.vias.length)) out.push({ severity: 'info', category: 'Strom', title: `${l.name}: nicht vollständig geprüft`, detail: `Die Leistungsfläche trägt den Strom; ${l.open!.tracks.length} Bahnen und ${l.open!.vias.length} Vias daneben trügen den vollen Strom nicht. Wie viel sie führen, zeigt „Strom & Wärme".` })
+    if (l.area && !l.flow && (l.open!.tracks.length || l.open!.vias.length)) out.push({ severity: 'info', category: 'Strom', title: `${l.name}: nicht vollständig geprüft`, detail: `Die Leistungsfläche trägt den Strom; ${l.open!.tracks.length} Bahnen und ${l.open!.vias.length} Vias daneben trügen den vollen Strom nicht. Wie viel sie führen, zeigt „Strom & Wärme".` })
   }
   const blind: string[] = []
   for (const s of stats) {

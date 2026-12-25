@@ -23,6 +23,8 @@ import { approveText, askText, notYet, showAssumption, showQuestion, stageOf, ty
 import { buildFromPlan, planSymbols } from '../core/design/build'
 import { BODY, buildFrame, type FrameBuild } from '../core/design/frame'
 import { candidates, heldParts, smallestFor, tidyRefs, type Candidate, type PlaceArgs } from './layout'
+import { better as betterLayout } from '../core/design/layout/index'
+import { swapRules } from '../core/design/pinUnits'
 import { swapPins } from '../core/design/layout/pinswap'
 import { routeBest } from '../core/design/layout/variants'
 import { addHoles } from '../core/design/layout/holes'
@@ -30,7 +32,7 @@ import { netCurrents, trackLoads, viaCurrent } from '../core/current/ampacity'
 import { revpolMaxAmps } from '../core/design/entry'
 import { finishBoard, hasFinish, stripFinish, type FinishParts, type FinishReport } from '../core/design/finish'
 import { isolatedSides } from '../core/design/isolation'
-import { stagePaths } from '../core/design/spreadPaths'
+import { stageFlow, stagePaths } from '../core/design/spreadPaths'
 import { findPowerStage, pathText, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import type { ReleaseState } from '../core/quality/release'
 import { acceptWish, boardRelease } from '../core/quality/verdict'
@@ -128,6 +130,8 @@ interface PlanBody {
 }
 /** build_design: so lange dürfen die Varianten der Anordnung zusammen verlegt werden */
 const BUILD_MS = 40_000
+/** … und so lange darf eine begonnene Variante höchstens laufen: Notbremse, im Normalfall endet sie vorher an der Arbeitsgrenze */
+const FINISH_MS = 120_000
 /** Braucht die Stromschiene mit 35 µm Kupfer mehr als diese Breite (mm), baut build_design mit 70 µm (2 oz). */
 const THICK_FROM = 12
 /** Kupferflächen, deren Umriss die alte Platinenkontur war (Masse über die ganze Platine), auf die neue Kontur setzen. */
@@ -484,7 +488,7 @@ export class Session {
   /** Strombelastbarkeit (IPC-2221, 10 K) der Netze mit Stromangabe: Bahnen und Vias. Ohne Stromverteilung (Strom & Wärme
    *  in der App) sind Vias nur abgeschätzt: Worst Case = voller Netzstrom je Via. */
   private currentCheck(b: Board, lim: number) {
-    const loads = trackLoads(b)
+    const loads = trackLoads(b, 10, undefined, stageFlow(b)?.flows)
     if (!loads.length) return {}
     const plating = viaPlatingOf(b)
     return {
@@ -493,7 +497,7 @@ export class Session {
         nets: loads.slice(0, lim).map(n => ({
           net: n.name, amps: n.current, level: n.level, too_narrow: n.weak.length, tight: n.tight.length,
           ...(Number.isFinite(n.minWidth) ? { narrowest_mm: n.minWidth, narrowest_carries_a: +n.minCap.toFixed(2) } : {}),
-          ...(n.area ? { note: 'Leistungsfläche trägt den Strom; Bahnen/Vias nicht bewertet' } : {}),
+          ...(n.flow ? { note: 'Strom je Bahnstück gerechnet (Verteilung über Flächen, Bahnen, Vias)' } : n.area ? { note: 'Leistungsfläche trägt den Strom; Bahnen/Vias nicht bewertet' } : {}),
           vias: n.viaSolved
             ? { basis: 'Stromverteilung', weak: n.weakVias.length, ...(n.viaMax ? { max_a: +n.viaMax.amps.toFixed(3), max_carries_a: +n.viaMax.cap.toFixed(2) } : {}) }
             : { basis: 'ohne Stromverteilung: Abschätzung, Worst Case (voller Netzstrom je Via)', one_via_carries_a: Number.isFinite(n.viaCap) ? +n.viaCap.toFixed(2) : undefined, would_be_weak_alone: n.viaRisk.length, weak_even_as_group: n.weakVias.length }
@@ -1175,6 +1179,8 @@ export class Session {
   }
   /** Alle offenen Verbindungen verlegen – wie „Alle verlegen" in der App. */
   routeAll(a: { nets?: string[]; passes?: number }) {
+    // alles neu: von selbst gesetzte Prüfpunkte und Passermarken stünden sonst Paaren im Weg, sie kommen danach neu
+    if (!a.nets && !this.need().tracks.length && hasFinish(this.need())) this.board = { ...stripFinish(this.need()), refinish: true }
     const b = this.need()
     const ids = a.nets?.map(n => this.net(n))
     // geprüft werden die Pads – der Ursprung eines Steckers liegt oft jenseits der Kante; Teile ohne Pads brauchen keine Bahn
@@ -1482,7 +1488,7 @@ export class Session {
       ...(draft ? { note: 'Bausteine, Pins und Kosten stehen erst nach den Antworten fest – nichts davon dem Nutzer als entschieden nennen, auch nicht die Vorgaben in requirements (detail true zeigt den vorläufigen Plan).' } : {}),
       ...((draft ? {} : {
       blocks: plan.blocks.map(b => ({ id: b.block.id, title: b.block.title, rename: b.rename, why: b.why })),
-      gpio: plan.gpio.map(({ allowed, ...g }) => a.detail ? { ...g, ...(allowed ? { allowed } : {}) } : g),
+      gpio: plan.gpio.map(({ allowed, need: _need, ...g }) => a.detail ? { ...g, ...(allowed ? { allowed } : {}) } : g),
       // je Entscheidung eine Zeile; Begründung, Alternativen und Risiken mit detail
       decisions: plan.decisions.map(d => a.detail || strict ? decisionText(d) : `${d.topic}: ${d.choice}`),
       // Versorgungsbaum: woher jede Spannung kommt – so dem Nutzer erklären, nichts dazuerfinden
@@ -1629,10 +1635,11 @@ export class Session {
       const keep = { sch: this.sch(), board: this.need(), list, plan }
       this.setSch(buildFromPlan({ ...this.sch(), symbols: [], wires: [], labels: [], nc: [] }, better.plan, defs).sch)
       this.syncToBoard()
-      const l2 = this.placeList(sized, 5, share())
+      const l2 = this.placeList(sized, 2, share())
       if (l2[0].clean && l2[0].cost < list[0].cost * 0.97) { list = l2; plan = better.plan; pinNote = better.text } else { this.board = keep.board }
     }
-    if (!pinNote) list = this.placeList(sized, 5, share())
+    // die übrigen Varianten; die ersten beiden liegen schon vor
+    list = frame ? this.placeList(sized, 5, share()) : [...list, ...this.placeList(sized, 5, share(), 2, list[0].known)].sort(betterLayout)
     this.plan = this.planFor = plan
     const t2 = Date.now()
     let placed = this.takePlace(list[0], sized), tight = ''
@@ -1660,7 +1667,9 @@ export class Session {
     else {
       // die besten Anordnungen verlegen und die beste behalten (offen → Vias → Länge)
       const end = this.deadline, until = Math.min(this.rest() - tail, BUILD_MS - (Date.now() - began))
-      const within = (ms: number) => { this.deadline = Math.min(end || Infinity, Date.now() + ms); try { return this.routeAll({}) } finally { this.deadline = end } }
+      // eine begonnene Variante darf fertig werden: Die Zeit ist nur Notbremse, sonst hinge das Ergebnis an der Rechnerlast (Grenze ist die
+      // Arbeit des Verlegers). Was der Schluss braucht (tail), bleibt übrig: Claude bricht einen zu langen Aufruf ganz ab.
+      const within = (ms: number) => { this.deadline = Math.min(end ? end - tail : Infinity, Date.now() + Math.max(ms, FINISH_MS)); try { return this.routeAll({}) } finally { this.deadline = end } }
       const best = routeBest(list, (l, ms) => {
         const p = this.takePlace(l as Candidate, sized)
         planes()
@@ -1691,6 +1700,9 @@ export class Session {
     const cov = this.builtCoverage()!
     // Abgleich am Ergebnis: Was hat der Nutzer verlangt, was ist wirklich drauf? Antworten gehen dem Wortlaut vor.
     const said = settledBy(brief?.effective.keys() ?? []), want = wantsOf(plan.req, strict ? [] : countsInText(plan.req.summary).filter(w => !said.has(w.key)), brief ? wantsFromAnswers(brief.effective).filter(w => w.key !== 'relay' || relayPlanned(plan.blocks) > 0) : [])
+    // Strom oder Spannung aus dem Wunsch, die nichts erfüllt: sperrt – außer der Nutzer hat dazu selbst etwas anderes entschieden
+    const own = brief ? [...brief.effective.keys()].filter(k => !brief.assumptions.some(x => x.field === k)) : [], decided = { A: /^(?:exit\.(?:motor|last|schiene|eingang)|loadCurrent|motorCurrent|railCurrent|counts\.|drohne\.motor|aendern)/, V: /^(?:exit\.|power|cells|motorVoltage|aendern)/ }
+    if (!strict) for (const u of cov.unmet ?? []) if (!own.some(k => decided[u.unit].test(k))) want.push({ key: 'named', id: u.text })
     const wrong = deviations(this.need(), want)
     // Annahmen und Offenes gehören zur Platine: Sie stehen im gespeicherten Projekt und im Bericht
     this.board = { ...this.need(), design: { wish: plan.req.summary, assumptions: brief?.list.map(x => x.text) ?? texts((a.requirements as { assumed?: unknown } | undefined)?.assumed), open: cov.by_hand.map(x => `${x.what}: ${x.how}`), want, ...(this.builtUnseen.length ? { unseen: this.builtUnseen } : {}) } }
@@ -1761,17 +1773,17 @@ export class Session {
     const mcu = l.board.footprints.map((f, i) => i).filter(i => group.includes(l.board.footprints[i].ref)).sort((x, y) => pads[y] - pads[x])[0]
     if (mcu === undefined || !plan.gpio.length) return null
     const sig = plan.gpio.filter(g => g.allowed).map(g => ({ signal: g.signal, pin: g.pin, can: (p: string) => g.allowed!.includes(p) }))
-    const r = swapPins(l.board, mcu, sig, [...new Set(plan.gpio.flatMap(g => g.allowed ?? []))])
+    const r = swapPins(l.board, mcu, sig, [...new Set(plan.gpio.flatMap(g => g.allowed ?? []))], swapRules(plan.req.mcu, plan.gpio))
     if (!r) return null
     const next = planDesign(plan.req, r.pins)
     if (next.blocking?.length || next.gpio.length !== plan.gpio.length) return null
     return { plan: next, text: `Pins nach der Lage getauscht (Kreuzungen am Controller ${r.crossBefore} → ${r.crossAfter}): ${next.gpio.filter(g => plan.gpio.find(q => q.signal === g.signal)?.pin !== g.pin).map(g => `${g.signal} → ${g.pin}`).join(', ')}` }
   }
   /** Varianten der Anordnung, beste zuerst (die Platine bleibt unverändert) */
-  private placeList(a: PlaceArgs, variants: number, budgetMs: number): Candidate[] {
-    const list = candidates(this.need(), a, { variants, budgetMs: Math.min(budgetMs, this.rest() - 2000), follow: followOutline, onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() })
+  private placeList(a: PlaceArgs, variants: number, budgetMs: number, from = 0, known?: number): Candidate[] {
+    const list = candidates(this.need(), a, { variants, from, known, budgetMs: Math.min(budgetMs, this.rest() - 2000), follow: followOutline, onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() })
     if (this.cancelled?.()) throw new Cancelled()
-    if (!list.length) throw new Error('Auf der Platine stehen keine Bauteile, die sich anordnen lassen – erst sync_to_board.')
+    if (!list.length && !from) throw new Error('Auf der Platine stehen keine Bauteile, die sich anordnen lassen – erst sync_to_board.')
     return list
   }
   private takePlace(r: Candidate, a: PlaceArgs) {

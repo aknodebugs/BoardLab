@@ -46,7 +46,8 @@ import { ChecksPanel } from './checksPanel'
 import { BomPanel } from './bomPanel'
 import { FlowViewBar, PinsSection, CurrentResults, PinMenu, hoverLines, viaLoads, type CurMode } from './flowPanel'
 import { planFlow, trackFlows, hitFlow, type NetTerms } from '@core/current/flow'
-import { viaFlowInput } from '@core/current/ampacity'
+import { netCurrents, viaFlowInput } from '@core/current/ampacity'
+import { flowInput, mergeFlows, stageFlow } from '@core/design/spreadPaths'
 import { netVoltages } from '@core/review/voltages'
 import { flowCss } from './three/colormap'
 import { STEPS, TAB_LABEL, TAB_HELP, TAB_WORDS, normalizeTab, legacyView, type Tab, type FlowView } from './tabs'
@@ -702,7 +703,6 @@ export function App() {
   const tracksFlow = useMemo(() => board && curResults.length ? trackFlows(board, curResults, settings.outerCopperOz) : [], [board, curResults, settings.outerCopperOz])
   /** Temperatur je Bahn aus dem gemeinsamen Lauf (nur, solange die gezeigten Ströme aus ihm stammen) */
   const tracksHeat = useMemo(() => board && flowRes?.state === 'ok' && flowRes.coupled.results === curResults ? new Map(trackHeat(board, tracksFlow, flowRes.coupled).map(t => [t.i, t])) : undefined, [board, flowRes, curResults, tracksFlow])
-  const viaFlows = useMemo(() => board && curResults.length ? viaFlowInput(board, curResults) : undefined, [board, curResults])
   const curScale = useMemo(() => ({
     j: Math.max(1e-9, ...curResults.map(r => r.maxJ)), v: Math.max(1e-12, ...curResults.map(r => r.maxDrop)), i: Math.max(1e-9, ...tracksFlow.map(t => t.amps))
   }), [curResults, tracksFlow])
@@ -1280,6 +1280,13 @@ export function App() {
     setStepSt(s => ({ ...s, bom: { k, t: `Gesamturteil: ${v.verdict}` }, ...(k === 'bad' || s.checks?.k === 'ok' ? { checks: { k, t: `Gesamturteil: ${v.verdict}${s.checks?.k !== 'ok' && s.checks ? `, ${s.checks.t}` : ''}` } } : {}) }))
   }, [verdict.data, counts])
   const electrics = useElectrics(preview ? null : board, curOpts, [curFresh, curResults, flowRes])
+  // Strom je Bahn und Via: eigene Rechnung, sonst die des Leistungsteils aus dem Hintergrund
+  const viaFlows = useMemo(() => {
+    if (!board) return undefined
+    const amps = netCurrents(board), whole = curResults.filter(r => r.totalCurrent >= 0.99 * (amps.get(board.nets.indexOf(r.net))?.current ?? 0))
+    return mergeFlows(stageFlow(board)?.flows, curResults.length ? { ...viaFlowInput(board, curResults), tracks: flowInput(board, whole).tracks } : undefined)
+  }, [board, curResults, electrics.data])
+  const orderCur = useMemo(() => ({ ...curOpts }), [curOpts, electrics.data])
   const approvals = useMemo(() => board ? approvalStates(board) : [], [board])
   const stepFindings = useMemo(() => {
     const m = (id: string) => counts?.marks.find(x => x.id === id), t = (...ids: string[]) => { const l = ids.map(m).filter(x => x && (x.errors || x.warns)); return l.length ? 'Noch offen: ' + l.map(x => `${MARKS.find(d => d.id === x!.id)!.label} ${x!.text}`).join('; ') : undefined }
@@ -1579,11 +1586,11 @@ export function App() {
                 { id: 'datasheets', label: `Datenblätter${board.datasheets ? ` (${Object.keys(board.datasheets).length})` : ''}`, help: 'datasheets', node: <DatasheetPanel board={board} onChange={b => editBoard(b, { view: true })} /> }
               ]} />}
             {tab === 'emc' && <EmcPanel board={board} result={emc} run={runEmc} selNet={emcNet} setSelNet={setEmcNet} selLoop={emcLoop} setSelLoop={setEmcLoop} />}
-            {tab === 'checks' && <ChecksPanel board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onChange={b => editBoard(b, { view: true })} stale={staleRes} verdict={verdict} marks={marks} setMarks={setMarks} onVolts={() => setCard('el')} onShow={f => { setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
+            {tab === 'checks' && <ChecksPanel board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onChange={b => editBoard(b, { view: true })} stale={staleRes} verdict={verdict} flow={electrics.data} marks={marks} setMarks={setMarks} onVolts={() => setCard('el')} onShow={f => { setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
             {tab === 'checks' && <MatePanel board={board} onChange={b => editBoard(b, { view: true })} />}
             {tab === 'bom' && !preview && <ApprovalReminder states={approvals} open={() => setCard('ap')} />}
             {tab === 'bom' && !preview && <div><VerdictHead run={verdict} />{verdict.data && verdict.data.verdict !== 'bestellfertig' && <button className="link" onClick={() => { openChecksTab('urteil'); setTab('checks') }}>Offene Punkte ansehen</button>}</div>}
-            {tab === 'bom' && <BomPanel onFacts={setOrderFacts} key={proj} board={board} go={setTab} onChange={editBoard} caseBom={caseStudio.bom} simChecks={orderChecks} current={curOpts} step={() => stepModels(true)} />}
+            {tab === 'bom' && <BomPanel onFacts={setOrderFacts} key={proj} board={board} go={setTab} onChange={editBoard} caseBom={caseStudio.bom} simChecks={orderChecks} current={orderCur} step={() => stepModels(true)} />}
           </aside>
         )}
       </main>

@@ -4,7 +4,7 @@
 // Anlegen, Prüfen und Auffrischen laufen asynchron (ein hängendes Netzlaufwerk blockiert das Programm nicht);
 // synchron ist nur die Freigabe beim Beenden.
 import { readFileSync, unlinkSync } from 'node:fs'
-import { readFile, unlink, writeFile } from 'node:fs/promises'
+import { readFile, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { uptime } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { imageOf } from '../net/programs'
@@ -74,32 +74,55 @@ async function foreignIn(raw: string | null, me: LockOwner, now: number, alive: 
   return image === null || image.toLowerCase() === l.exe.toLowerCase() ? l : null
 }
 
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+/** So lange auf eine laufende Übernahme warten; eine ältere Wechseldatei ist nach einem Absturz liegengeblieben (ms) */
+const GATE_WAIT = 3000, GATE_OLD = 20_000
+async function enter(gate: string, me: LockOwner): Promise<'ja' | 'besetzt' | 'nein'> {
+  try { await writeFile(gate, `${me.host} ${me.pid}`, { encoding: 'utf8', flag: 'wx' }); return 'ja' } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code
+    // EPERM/EBUSY: Windows gibt eine gerade gelöschte Datei erst einen Augenblick später frei
+    if (code !== 'EEXIST' && code !== 'EPERM' && code !== 'EBUSY') return 'nein'
+    try { if (Date.now() - (await stat(gate)).mtimeMs > GATE_OLD) await rm(gate, { force: true }) } catch { /* gerade weg */ }
+    return 'besetzt'
+  }
+}
+const leave = (gate: string) => rm(gate, { force: true }).catch(() => undefined)
+
 /**
  * Sperre für file anlegen oder übernehmen. held: die Sperre gehört jetzt uns. foreign: jemand anderes hat die Datei
  * offen (die Sperre bleibt seine). Fehler beim Schreiben (Schreibschutz, Netz weg, Ordner fehlt) gehen still durch.
  */
 export async function acquireLock(file: string, me: LockOwner, now = Date.now(), alive: (pid: number) => boolean = pidAlive, o: LockProbe = {}): Promise<{ held: boolean; foreign: LockInfo | null }> {
   const lf = lockFileOf(file)
-  for (let attempt = 0; attempt < 4; attempt++) {
+  const gate = lf + '.wechsel', until = Date.now() + GATE_WAIT
+  for (let attempt = 0; attempt < 4 || Date.now() < until; attempt++) {
     const raw = await readOr(lf), foreign = await foreignIn(raw, me, now, alive, o)
     if (foreign) return { held: false, foreign }
     // die eigene, noch frische Sperre (dieselbe Datei erneut übernommen) behält ihren Öffnungszeitpunkt
     const old = parseLock(raw), again = !!old && isMine(old, me)
     const opened = again && now - old.since <= LOCK_MAX_AGE ? old.opened ?? old.since : now
     const mine = JSON.stringify({ host: me.host, user: me.user, pid: me.pid, since: now, opened, exe: basename(process.execPath) } satisfies LockInfo)
-    // Eine liegengebliebene übernehmen vielleicht zwei Rechner zugleich: nur, solange sie noch dieselbe ist …
+    // Eine liegengebliebene übernehmen vielleicht zwei Rechner zugleich: Wer die Wechseldatei anlegt, ist dran, die anderen warten
+    // und lesen neu. Übernommen wird nur, solange noch dieselbe Sperre daliegt.
     const takeover = raw !== null && !again
-    if (takeover && await readOr(lf) !== raw) continue
+    if (takeover) {
+      const got = await enter(gate, me)
+      if (got === 'besetzt') { await sleep(25); continue }
+      if (got === 'nein') return { held: false, foreign: null }
+      // eine leere Datei wird vielleicht gerade erst geschrieben
+      if (!raw) await sleep(60)
+      if (await readOr(lf) !== raw) { await leave(gate); continue }
+    }
     try {
       // Gibt es noch keine, nur neu anlegen (wx): legen zwei Rechner gleichzeitig an, gewinnt einer, der andere liest nach
       await writeFile(lf, mine, { encoding: 'utf8', flag: raw === null ? 'wx' : 'w' })
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'EEXIST') continue
       return { held: false, foreign: null }
-    }
+    } finally { if (takeover) await leave(gate) }
     if (!takeover) return { held: true, foreign: null }
-    // … und danach gegenlesen: Der letzte Schreiber behält sie, der andere sieht dessen Sperre und meldet sie
-    await new Promise(r => setTimeout(r, o.wait ?? 200))
+    // Bis 0.8.1 gab es die Wechseldatei nicht: gegenlesen, ob ein älteres BoardLab zur selben Zeit übernommen hat
+    await sleep(o.wait ?? 200)
     const seen = await readOr(lf)
     if (seen === mine || seen === null) return { held: true, foreign: null }
   }

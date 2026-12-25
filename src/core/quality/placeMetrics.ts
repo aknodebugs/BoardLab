@@ -171,7 +171,7 @@ export function placeMetrics(board: Board): PlaceMetrics {
 }
 const grow = (b: Box, d: number): Box => [b[0] - d, b[1] - d, b[2] + d, b[3] + d]
 /** Größtes achsparalleles Rechteck ohne Bauteil (Körper + 0,5 mm), auf höchstens 160 Rasterfelder je Seite genau */
-function emptyRect(board: Board, bodies: Box[], area: number): { share: number; at: Vec2; w: number; h: number } {
+export function emptyRect(board: Board, bodies: Box[], area: number): { share: number; at: Vec2; w: number; h: number } {
   const bb = board.bbox, W = bb.maxX - bb.minX, H = bb.maxY - bb.minY, st = Math.max(0.5, Math.sqrt(W * H) / 160), nx = Math.floor(W / st), ny = Math.floor(H / st)
   if (!(nx > 0 && ny > 0) || nx * ny > 1e6) return { share: 0, at: { x: bb.minX, y: bb.minY }, w: 0, h: 0 }
   const occ = new Uint8Array(nx * ny)

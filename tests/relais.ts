@@ -1,6 +1,7 @@
 // Relais, Trennstrecke über alle Lagen und die Bausteine der zweiten Runde:  npx tsx tests/relais.ts [Bibliotheksordner]
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { briefing } from '../src/core/design/questions'
 import { planDesign } from '../src/core/design/plan'
 import { parseRequirements, type Requirements } from '../src/core/design/requirements'
 import { isolatedSides } from '../src/core/design/isolation'
@@ -48,7 +49,8 @@ console.log('Wunsch')
 }
 
 {
-  const ort = (t: string) => { const s = new Session(); return (s.planDesign({ text: t }) as unknown as { open_questions: { field: string; suggest?: string }[] }).open_questions.find(q => q.field === 'relais.ort')?.suggest ?? '' }
+  // steht die Antwort schon im Satz, gilt sie ohne Rückfrage; sonst zählt der Vorschlag
+  const ort = (t: string) => { const p = parseRequirements(t), b = briefing(p.req, p.known, t); return b.effective.get('relais.ort') ?? b.questions.find(q => q.field === 'relais.ort')?.suggest ?? '' }
   ok(/^extern/.test(ort('ESP32-S3 an 24 V, 4 Lastausgänge je 2 A für Relais')) && /^auf der Platine/.test(ort('ESP32 mit 2 Relais, 12 V')), '„Lastausgänge für Relais" meint Relais außerhalb, „2 Relais" welche auf der Platine')
 }
 
