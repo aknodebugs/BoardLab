@@ -1171,6 +1171,8 @@ export class Session {
   }
   /** Alle offenen Verbindungen verlegen – wie „Alle verlegen" in der App. */
   routeAll(a: { nets?: string[]; passes?: number }) {
+    // alles neu: von selbst gesetzte Prüfpunkte und Passermarken stünden sonst Paaren im Weg, sie kommen danach neu
+    if (!a.nets && !this.need().tracks.length && hasFinish(this.need())) this.board = { ...stripFinish(this.need()), refinish: true }
     const b = this.need()
     const ids = a.nets?.map(n => this.net(n))
     // geprüft werden die Pads – der Ursprung eines Steckers liegt oft jenseits der Kante; Teile ohne Pads brauchen keine Bahn
