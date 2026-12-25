@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Session } from '../src/mcp/session'
 import { parseRequirements } from '../src/core/design/requirements'
-import { ASK_MAX, catalogAnswer, DEVICES, devicesOf, leavesOpen, wantsAuto } from '../src/core/design/questions'
+import { ASK_MAX, catalogAnswer, DEVICES, devicesOf, leavesOpen, optionFor, wantsAuto } from '../src/core/design/questions'
 import { onBoard, wishItems } from '../src/core/design/wish'
 import { afterStep, stageOf, type StageFacts } from '../src/mcp/stages'
 
@@ -188,9 +188,41 @@ console.log('Zehn Stufen')
   ok(got.every(g => !/ask_user|critique_board|release_check/.test(JSON.stringify(g))), 'nicht angemeldete Werkzeuge werden nicht genannt')
   ok(st(B, t => t === 'critique_board').next.tool === 'critique_board' && st({ ...B, seen: true, score: 90 }, t => t === 'release_check').next.tool === 'release_check', 'critique_board und release_check, sobald es sie gibt')
   ok(st({ ...B, seen: true, score: 60, rounds: 4 }).stage === 10, 'nach vier Runden ist Schluss mit Nachbessern')
+  const p = st({ ...B, seen: true, score: 90, pending: ['Relais fehlt'] }); ok(p.stage === 10 && p.next.tool !== 'release_check' && /Nutzer/.test(p.next.why), 'geprüft, aber offen: fragen statt noch einmal prüfen')
 }
 
 ok(/Noch 3 offen/.test(afterStep('route_all', { open_after: 3 }) ?? '') && /view_board/.test(afterStep('route_all', { open_after: 0 }) ?? '') && !!afterStep('move_component', { ref: 'R1' }) && !!afterStep('add_track', {}) && !!afterStep('auto_place', {}) && afterStep('route_all', { next: 'x' }) === undefined && afterStep('list_nets', []) === undefined, 'nach jedem Handgriff steht der nächste Schritt da')
+
+console.log('Antworten in freien Worten')
+{
+  const said: [string, string, string][] = [
+    ['drohne.motor','die kleinen','4 kleine'],['drohne.motor','so winzige aus der spielzeugdrohne','4 kleine'],['drohne.motor','brushless mit esc','Bürstenlose'],['drohne.motor','8520er','Größere'],
+    ['drohne.rahmen','die platine soll der rahmen sein','Platine ist'],['drohne.rahmen','platine als rahmen','Platine ist'],['drohne.rahmen','hab schon einen mit 30.5','Vorhandener Rahmen, Lochbild 30,5'],
+    ['rfid.aktion','tür aufmachen','Türöffner'],['rfid.aktion','soll mir nur ne nachricht schicken','Nur melden'],
+    ['audio.quelle','vom handy per bluetooth','Bluetooth'],['audio.quelle','über aux','Klinke'],['audio.leistung','2x 20 watt','mehr als'],['audio.leistung','klein reicht','3 W'],
+    ['relais.aufgabe','der hat so einen tasteranschluss','Tastereingang'],['relais.aufgabe','wie der wandtaster','Tastereingang'],['relais.aufgabe','den motor direkt','Motor direkt'],
+    ['relais.last','eins','1 externes'],['relais.last','4 stück','4 externe'],['relais.last','nur messen','nichts'],
+    ['relais.ort','sollen drauf sein','auf der Platine'],['relais.ort','direkt drauf','auf der Platine'],['relais.ort','extern','extern'],
+    ['relais.kontakt','230v lampen','230 V'],['relais.kontakt','nur 12 volt sachen','nur Klein'],
+    ['relais.fuehler','so kapazitive aus china','Analoge'],
+    ['motor.servo','eigenes netzteil','eigenes'],['motor.servo','von der platine','aus der'],
+    ['led.art','so digitale','adress'],['led.art','bunte mit 4 kabeln','RGB'],['led.art','warmweiß','einfarbig'],
+    ['anzeige.typ','so ein kleines oled','kleines OLED'],['anzeige.typ','ein farbiges','Farb'],['anzeige.typ','brauch ich nicht','keine'],
+    ['anzeige.uhrzeit','aus dem internet','über WLAN'],['anzeige.uhrzeit','soll auch ohne wlan gehen','Uhrenmodul'],
+    ['sensor.fuehler','temperatur und luftfeuchte','Temperatur, Feuchte'],['sensor.fuehler','wassertemperatur mit kabel','Temperatur am langen'],
+    ['sensor.intervall','alle 15 minuten','alle 10'],['sensor.intervall','einmal die stunde','jede Stunde'],['sensor.intervall','jede minute','jede Minute'],
+    ['sensor.zelle','18650er','18650'],['sensor.zelle','so ein flacher','flacher'],['bus.fahrzeug','ja ins auto','ja'],['bus.fahrzeug','nein','nein'],
+    ['lader.zellen','eine 18650','eine'],['lader.zellen','zwei in reihe','mehrere'],
+    ['befestigung','schrauben','4 Löcher'],['usb.daten','einfach usb','über die USB'],['umgebung','im garten','draußen'],['bestueckung','löte ich selbst','alles von Hand']
+  ]
+  const wrong = said.filter(([f, a, w]) => !optionFor(f, a)?.toLowerCase().startsWith(w.toLowerCase())).map(([f, a, w]) => `${f} „${a}": ${optionFor(f, a)} statt ${w}`)
+  ok(!wrong.length, `${said.length} lockere Antworten treffen die richtige Auswahl ${wrong.join('; ')}`)
+  ok(optionFor('anzeige.typ', 'e-paper') === undefined, 'E-Paper ist nicht „keine Anzeige", es bleibt als Vorgabe stehen')
+  const amp = catalogAnswer(parseRequirements('Motorsteuerung 12 V').req, 'motorCurrent', '2 Ampere'); ok(amp?.req.motorCurrent === 2, '„2 Ampere" ist ein Strom')
+  const s = new Session(), open = s.planDesign({ text: 'erstelle mir eine drohne' }) as unknown as Record<string, unknown>
+  ok(!('blocks' in open) && !('supply' in open) && !('suggestions' in open) && !(open.coverage as { done?: string[] }).done && /erst nach den Antworten/.test(String(open.note)), 'mit offenen Pflichtfragen steht kein halber Plan da')
+  const full = s.planDesign({ text: 'erstelle mir eine drohne', detail: true } as never) as unknown as Record<string, unknown>; ok('blocks' in full, 'detail zeigt den vorläufigen Plan')
+}
 
 console.log(fails ? `\n${fails} FEHLER` : '\nRückfragen: alles in Ordnung')
 process.exit(fails ? 1 : 0)

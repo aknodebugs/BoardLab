@@ -96,6 +96,17 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
     seen.add(v.kind); out.push({ kind: 'sperre', topic: DRC_LABEL[v.kind], at: v.at, refs: v.refs ?? [], layer: v.layer, what: v.text, why: 'Verstoß gegen Regeln oder Fertigungsgrenze.', fix: [], note: 'Betroffene Bahn mit reroute_nets neu verlegen oder das Bauteil mit place_parts versetzen; Einzelheiten: run_drc.' })
   }
 
+  // Sperren ohne eigenen Ort: Sonst zeigt die Kritik nur Schönheitsfehler, während die Freigabe an etwas anderem hängt
+  for (const g of state.blockers) {
+    if (/Verbindungen verlegt|Kurzschl|Regelprüfung/.test(g.title)) continue
+    const power = /^Leistungsflächen/.test(g.title), names = [...g.detail.matchAll(/\(([A-Z][\w+.-]*)\)/g)].map(m => idx(m[1])).filter(n => n > 0), f = board.footprints.find(f => names.some(n => f.pads.some(p => p.net === n)))
+    out.push({
+      kind: 'sperre', topic: g.title, at: f?.at ?? { x: (board.bbox.minX + board.bbox.maxX) / 2, y: (board.bbox.minY + board.bbox.maxY) / 2 }, refs: [], what: g.detail, why: power ? 'Zu schmales Kupfer wird bei diesem Dauerstrom zu warm.' : 'Sperrt die Freigabe.', fix: [],
+      note: power ? 'Kein Werkzeug ändert die Fläche allein. Den Nutzer fragen, was gilt: 70 µm Außenkupfer (braucht etwa die halbe Breite, kostet mehr) oder weniger Dauerstrom, wenn nicht alle Ausgänge zugleich voll laufen (set_net_current mit dem echten Wert).'
+        : /Wunsch/.test(g.title) ? 'plan_design mit passenden answers, dann build_design – nicht am Layout nachbessern.' : 'Einzelheiten: run_checks.'
+    })
+  }
+
   // ---------- Layout, stärkste Wirkung zuerst; je Netz und Mangel eine Zeile ----------
   const planned = new Map<string, Omit<CritiqueItem, 'nr'>>()   // Netz → Punkt, der es schon neu verlegt
   const used = new Set<string>(), cur = netCurrents(board), nr = netRules(board)
@@ -125,7 +136,7 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
       const g = [...info.ground][0], bottom = board.copperLayers[board.copperLayers.length - 1], poured = g && board.zones.some(z => z.net === g && z.layer === bottom && z.filled)
       if (g && !poured) fix = [{ tool: 'add_pour', args: { layer: bottom, net: name(g) } }]; else if (n > 0) fix = reroute([n])
     } else if (x.metric === 'edge') { const f = by.get(x.refs[0]); if (f) { const t = toEdge(board, f); fix = [{ tool: 'place_parts', args: { items: [{ refs: [t.ref], x: t.x, y: t.y }] } }, { tool: 'route_all', args: {} }]; note = 'Vorher prüfen, ob an der Kante Platz ist und der Stecker nach außen zeigt.' } }
-    else if (x.metric === 'empty') { fix = [{ tool: 'auto_place', args: { fit: true } }, { tool: 'route_all', args: {} }]; note = 'Setzt alle Bauteile neu – vorher snapshot save.' }
+    else if (x.metric === 'empty') { const fixed = board.design?.want?.some(w => w.key === 'size'); fix = [{ tool: 'auto_place', args: fixed ? {} : { fit: true } }, { tool: 'route_all', args: {} }]; note = `Setzt alle Bauteile neu – vorher snapshot save.${fixed ? ' Das Maß ist vom Nutzer vorgegeben: Platine nicht verkleinern, die freie Fläche darf bleiben.' : ''}` }
     else if (x.metric === 'conLabels') note = 'Kein Werkzeug: Texte in der App im Layout mit „Text" auf den Bestückungsdruck setzen.'
     else if (x.metric === 'refsHidden') note = 'Kein Werkzeug: in der App „Bezeichner ordnen".'
     else if (x.metric === 'aligned') continue

@@ -1432,7 +1432,8 @@ export class Session {
     this.lastQuestions = questions; this.lastAssumptions = brief && !wait ? brief.list : []
     const keptBlock = brief ? stopped(kept, blocking) : blocking.length > 0 && kept.some(f => blocking.some(b => blockQuestion(req, b)?.field === f))
     const missingBlocks = blocking.filter(b => req.missing?.includes(b)).map(missingLabel)
-    const sug = suggest(req, String(a.text ?? req.summary)).list
+    // mit den Annahmen gerechnet: Was schon eingeplant ist, wird nicht noch einmal angeboten
+    const sug = suggest(req, String(a.text ?? req.summary)).list.map(s => brief && !s.asked && s.kind !== 'hint' && [...(plan.req.extras ?? []), ...plan.req.features].includes(s.id as never) && ![...(req.extras ?? []), ...req.features].includes(s.id as never) ? { ...s, asked: true } : s)
     // steht in den Anforderungen, gilt aber nicht als gewünscht (z. B. der einfache Vorverstärker aus „LNA" bei 1 GHz) –
     // build_design würde es bauen; vorher klären, suggest_design mit drop nimmt es heraus. Nur auf dem Weg vom Text
     // (plan_design → build_design ohne suggest_design): requirements allein kommen aus suggest_design und enthalten schon die
