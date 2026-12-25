@@ -3,13 +3,13 @@
 // wird, fremde Dateien stehen bleiben und unsinnige Angaben eine Meldung statt einer Zahl ergeben. Alle Dateien sind selbst erzeugt.
 import './fixtures/heim'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { dirname, join, parse, resolve } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { badPath, defaultRoot, Files, rootsFrom } from '../src/mcp/files'
+import { badPath, defaultRoot, Files, rootsFrom, tooWide } from '../src/mcp/files'
 import { fit, MAX_CHARS } from '../src/mcp/fit'
 import { calcClearance, calcImpedance, calcResistors, calcTrace } from '../src/mcp/calc'
 import { connectorCheck, thermalCompare } from '../src/mcp/checks3'
@@ -162,6 +162,16 @@ function pdf(text: string): string {
   const st = `BT /F1 12 Tf 40 700 Td (${text}) Tj ET`, objs = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>', `<</Length ${st.length}>>stream\n${st}\nendstream`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>']
   let o = '%PDF-1.4\n'; const at: number[] = []; objs.forEach((x, i) => { at.push(o.length); o += `${i + 1} 0 obj${x}endobj\n` })
   const x = o.length; return o + `xref\n0 6\n0000000000 65535 f \n${at.map(a => String(a).padStart(10, '0') + ' 00000 n \n').join('')}trailer<</Size 6/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`
+}
+console.log('Speichern und zu weite Ordner')
+{
+  const w = new Files([free], true), p = join(free, 'rest.boardlab'), old = `${p}.999999.1.tmp`, fresh = `${p}.999999.2.tmp`
+  // Rest eines abgebrochenen Speicherns, auch unter den nächsten Namen dieses Prozesses
+  for (let i = 1; i < 12; i++) writeFileSync(`${p}.${process.pid}.${i}.tmp`, 'halb'); writeFileSync(old, 'halb'); writeFileSync(fresh, 'halb'); utimesSync(old, 1e9, 1e9)
+  w.write(w.target(p, ['.boardlab']), 'ganz'); ok(readFileSync(p, 'utf8') === 'ganz' && !existsSync(old) && existsSync(fresh), 'liegengebliebene Zwischendateien stören nicht; alte räumt das Speichern weg')
+  ok(tooWide(homedir()) && tooWide(dirname(homedir())) && tooWide(parse(homedir()).root) && tooWide(parse(free).root) && !tooWide(join(homedir(), 'Documents')) && !tooWide(free), 'Laufwerkswurzel, Benutzerordner und alles darüber gelten als zu weit')
+  w.project = homedir(); let no = ''; try { w.target(join(homedir(), 'x.boardlab'), ['.boardlab']) } catch (e) { no = (e as Error).message }
+  ok(/nicht freigegeben/.test(no) && w.folders().join() === free, 'Platine direkt im Benutzerordner: Er wird nicht zum Schreiben frei'); w.project = join(free, 'unter'); ok(w.folders().length === 2, 'ein gewöhnlicher Projektordner schon')
 }
 try { rmSync(join(free, 'bruecke'), { force: true }) } catch { /* Verknüpfung */ }
 rmSync(root, { recursive: true, force: true })

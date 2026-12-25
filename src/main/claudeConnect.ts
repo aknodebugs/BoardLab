@@ -100,7 +100,7 @@ export async function refreshBridge(bundled: string, dir: string, p: Places): Pr
 export async function installBridge(bundled: string, dir: string): Promise<string> {
   const to = join(dir, BRIDGE), want = await readFile(bundled)
   await mkdir(dir, { recursive: true })
-  for (const n of await readdir(dir)) if (/^boardlab-bruecke\.(alt|neu)-\w+\.exe$/.test(n)) await rm(join(dir, n), { force: true }).catch(() => { /* läuft noch */ })
+  for (const n of await readdir(dir)) if (/^boardlab-bruecke\.(alt|neu)-\w+\.exe$/.test(n) && (n.includes('.alt-') || Date.now() - await stat(join(dir, n)).then(s => s.mtimeMs, () => Date.now()) > 60_000 /* sonst legt ihn ein zweites Fenster gerade hin */)) await rm(join(dir, n), { force: true }).catch(() => { /* läuft noch */ })
   if (await readFile(to).then(b => b.equals(want), () => false)) return to
   // Claude zeigt auf genau diese Datei: erst die neue vollständig daneben, dann tauschen. Scheitert etwas, bleibt oder kommt die alte.
   const tag = Date.now().toString(36), next = join(dir, `boardlab-bruecke.neu-${tag}.exe`), old = join(dir, `boardlab-bruecke.alt-${tag}.exe`)

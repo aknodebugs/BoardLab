@@ -98,7 +98,7 @@ export function ClaudeStrip({ v, onFollow, end, onEnd, onSave }: { v: ClaudeView
     <button className="ghost" aria-label="Meldung schließen" title="Meldung schließen" onClick={onEnd}>×</button>
   </div>
   if (!m) return null
-  const doing = m.running ? (TOOL_LABEL[m.tool] ?? m.tool) + (m.step ? ' – ' + stepText(m.step) : '') : '', hold = (on: '' | 'pause' | 'stop') => void viewApi?.send(m.id, { t: 'hold', on })
+  const doing = m.running && m.tool === 'ask_user' ? `wartet auf deine Antwort im Gespräch mit ${who(m)}` : m.running ? (TOOL_LABEL[m.tool] ?? m.tool) + (m.step ? ' – ' + stepText(m.step) : '') : '', hold = (on: '' | 'pause' | 'stop') => void viewApi?.send(m.id, { t: 'hold', on })
   if (v.at && m.away) return <div className="claudestrip away" role="status" data-help="claude-connect">
     <i aria-hidden="true" />
     <b>Verbindung unterbrochen</b>

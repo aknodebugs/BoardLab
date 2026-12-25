@@ -159,7 +159,7 @@ Auf dem Startbildschirm oder über **Strg+K** → „Mit Claude verbinden …" �
 - **Verbindung prüfen** startet genau den eingetragenen Befehl und nennt die Zahl der Werkzeuge.
 - **Trennen** entfernt nur den Eintrag von BoardLab.
 - Ein vorhandener anderer Eintrag „boardlab" wird angezeigt und nur nach einem Klick ersetzt.
-- **Verbindung haltbar machen**: Ein Update beendet alle Teile von BoardLab, auch den, mit dem Claude arbeitet. Ein kleines Hilfsprogramm in deinem Benutzerordner hält die Verbindung und öffnet das Projekt danach wieder. Neue Verbindungen haben es von Anfang an; bei älteren fragt BoardLab einmal. Lässt Windows das Hilfsprogramm nicht zu, sagt BoardLab das – dann nach jedem Update Claude neu starten.
+- **Verbindung haltbar machen**: Ein Update beendet alle Teile von BoardLab, auch den, mit dem Claude arbeitet. Ein kleines Hilfsprogramm in deinem Benutzerordner hält die Verbindung und öffnet das Projekt danach wieder. Neue Verbindungen haben es von Anfang an; bei älteren fragt BoardLab einmal. Lässt Windows das Hilfsprogramm nicht zu, sagt BoardLab das – dann nach jedem Update Claude neu starten. Steht dort „Hilfsprogramm fehlt“, legt **Verbindung reparieren** es wieder hin.
 - Was Claude ändert, wird nach jedem Schritt gesichert. Nach einem Absturz geht es dort weiter; aus einem beendeten Gespräch holt Claude den Stand auf Wunsch zurück („öffne den letzten nicht gespeicherten Stand"). Aufgehoben wird er 14 Tage.
 - Speichern darf Claude im Ordner der geöffneten Platine und in „Dokumente\BoardLab". Weitere Ordner gibst du im Dialog frei.
 
@@ -203,7 +203,8 @@ Ein Entwurf läuft durch zehn Stufen, von den Anforderungen bis zur Freigabe fü
 
 - **Hinweis an Claude**: eintippen und mit Enter senden. Claude liest ihn vor dem nächsten Schritt. Was du in Layout oder Schaltplan ausgewählt hast, geht mit.
 - **Pause** lässt den laufenden Schritt zu Ende gehen und hält den nächsten an.
-- **Anhalten** bricht sofort ab. Die Platine steht dann wie vor diesem Schritt.
+- **Anhalten** bricht sofort ab. Die Platine steht dann wie vor diesem Schritt. Eine Rückfrage, die gerade in Claude offen steht, wird zurückgezogen.
+- Pause und Anhalten gelten, bis du **Fortsetzen** klickst, auch wenn BoardLab bei Claude dazwischen neu startet.
 - Mit **Fortsetzen** geht es weiter.
 
 Änderst du selbst etwas oder klickst auf **Nicht mehr folgen**, gehört der gezeigte Stand dir. Claude arbeitet an seiner Kopie weiter und übernimmt deine Änderung nicht.
