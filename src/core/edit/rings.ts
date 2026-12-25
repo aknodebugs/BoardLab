@@ -7,12 +7,25 @@
 import type { Board, Pad } from '../model'
 import { customPad, growPoly, padRing } from '../geom'
 import { isPadVia } from '../drc'
-import type { FabProfile } from '../rules'
+import { fabOf, rulesOf, type FabProfile } from '../rules'
+import { boardPrice } from '../export/price'
 
 /** Pad-Abmessung auf 0,01 mm aufgerundet, damit der verlangte Ring sicher erreicht wird. */
 const up = (v: number) => Math.ceil(v * 100 - 1e-6) / 100
 
 export { padRing }
+
+export const thickCopper = (b: Board) => [b.copperLayers[0], b.copperLayers[b.copperLayers.length - 1]].every(l => (b.copperThickness[l] ?? 0.035) >= 0.069)
+/** Außenkupfer auf 35 oder 70 µm stellen; bei 70 µm wachsen zu knappe Ringe an Durchsteckpads mit */
+export function setOuterCopper(b: Board, um: 35 | 70): RingLift {
+  const nb: Board = { ...b, copperThickness: { ...b.copperThickness, [b.copperLayers[0]]: um / 1000, [b.copperLayers[b.copperLayers.length - 1]]: um / 1000 }, edited: true }
+  return um === 70 ? liftRings(nb, fabOf(rulesOf(nb), nb)) : { board: nb, changed: [] }
+}
+/** Mehrpreis für 70 µm Außenkupfer, 5 und 50 Platinen (Preismodell price.ts, geschätzt) */
+export function thickExtra(b: Board): string {
+  const nb = setOuterCopper(b, 70).board, d = (n: number) => String(Math.round(boardPrice(nb, n).usd - boardPrice(b, n).usd))
+  return `Platinen geschätzt ${d(5)} $ mehr bei 5 Stück, ${d(50)} $ mehr bei 50`
+}
 
 export interface RingLift { board: Board; changed: { ref: string; pad: string; from: number; to: number }[] }
 

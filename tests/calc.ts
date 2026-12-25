@@ -9,6 +9,7 @@ import { lineZ, microstrip, pairFormula, pairZ, stripline, striplineCohn, stripl
 import { decadeValues, dividerOut, E_VALUES, findDivider, formatOhm, nearestE } from '../src/core/calc/eseries'
 import { mainsAdvice, peakOf, spacingFor, SPACING_COLS } from '../src/core/calc/clearance'
 import { allowedTargets, applyCalc, drcDelta, removePair, upsertClass } from '../src/core/calc/apply'
+import { setStackupTool } from '../src/mcp/calc'
 import { isPlane, layerRole, lineGeometry, setStackup, stackupChoices, stackupOf } from '../src/core/stackup'
 import { parseOhms } from '../src/core/export/passiveValues'
 import { emptyBoard } from '../src/core/schematic/toBoard'
@@ -153,6 +154,9 @@ console.log('Aufbau setzen und speichern')
   const oz2: Board = { ...b4, copperThickness: { ...b4.copperThickness, 'F.Cu': 0.07, 'B.Cu': 0.07 } }
   const r2 = setStackup(oz2, 'JLC04161H-3313')
   ok(r2.board.copperThickness['F.Cu'] === 0.07 && r2.board.copperThickness['B.Cu'] === 0.07 && r2.changes.some(c => c.includes('Außenkupfer 70 µm bleibt')), '2 oz außen bleibt 70 µm')
+  const p70 = setStackupTool(b4, { outer_um: 70 }), o70 = p70.out as { price?: string }, back = setStackupTool(p70.board!, { outer_um: 35 })
+  ok(p70.board!.copperThickness['F.Cu'] === 0.07 && p70.board!.copperThickness['B.Cu'] === 0.07 && /\d \$ mehr bei 5 Stück/.test(o70.price ?? '') && setStackupTool(b4, { outer_um: 70, preview: true }).board === null, `Außenkupfer 70 µm wählbar: ${o70.price}`)
+  ok(back.board!.copperThickness['F.Cu'] === 0.035 && !(back.out as { price?: string }).price, 'zurück auf 35 µm ohne Mehrpreis')
   let threw = false
   try { setStackup(b4, 'JLC06161H') } catch { threw = true }
   ok(threw, 'Aufbau mit falscher Lagenzahl wird abgelehnt')
