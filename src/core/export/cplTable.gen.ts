@@ -36,6 +36,7 @@ export const CPL_TABLE: Record<string, number> = {
   'C22815|R_0603_1608Metric': 0,
   'C22843|R_0603_1608Metric': 0,
   'C22857|R_0603_1608Metric': 0,
+  'C22859|R_0603_1608Metric': 0,
   'C22978|R_0603_1608Metric': 0,
   'C22984|R_0603_1608Metric': 0,
   'C23074|R_0603_1608Metric': 0,

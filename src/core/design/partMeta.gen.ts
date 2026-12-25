@@ -50,6 +50,7 @@ export const PART_META: Record<string, PartMeta> = {
   C22815: {"mpn":"0603WAF1623T5E","maker":"UNI-ROYAL","stock":74400,"at":"2026-12-25"},
   C22843: {"mpn":"0603WAF1501T5E","maker":"UNI-ROYAL","stock":1026500,"at":"2026-12-24"},
   C22857: {"mpn":"0603WAF1072T5E","maker":"UNI-ROYAL","stock":12800,"at":"2026-12-25"},
+  C22859: {"mpn":"0603WAF100JT5E","maker":"UNI-ROYAL","stock":0,"at":"2026-12-25"},
   C22962: {"mpn":"0603WAF2200T5E","maker":"UNI-ROYAL(Uniroyal Elec)","stock":2674201,"at":"2026-12-24"},
   C22967: {"mpn":"0603WAF2702T5E","maker":"UNI-ROYAL(Uniroyal Elec)","stock":604773,"at":"2026-12-24"},
   C22975: {"mpn":"0603WAF2001T5E","maker":"UNI-ROYAL(Uniroyal Elec)","stock":8228259,"at":"2026-12-24"},
