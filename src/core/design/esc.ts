@@ -3,11 +3,20 @@
 import type { BlockNet, BlockPart, CircuitBlock } from '../schematic/blocks'
 
 export const ESC_MAX = 8
-/** Zahl der Regler aus dem Wunsch: „4 ESC", „6 bürstenlose Motoren"; Drohne ohne Zahl = 4 */
-export function escCount(text: string, motors = 0): number {
-  const t = text.toLowerCase(), m = /(?<![\wäöüß.,])(\d)\s*(?:x\s*)?(?:escs?\b|brushless|bürstenlos)/.exec(t)
-  return Math.min(ESC_MAX, m && +m[1] > 0 ? +m[1] : motors > 0 ? motors : /hexa/.test(t) ? 6 : /drohne|drone|copter/.test(t) ? 4 : 1)
+const NUM: Record<string, number> = { zwei: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, acht: 8 }
+/** Rotoren laut Bauart („Hexacopter" = 6, Drohne ohne Zusatz = 4); undefined = kein Fluggerät */
+export function rotorsOf(text: string): number | undefined {
+  const t = text.toLowerCase()
+  return /hexa(?:[ck]opter)?/.test(t) ? 6 : /o[ck]to(?:[ck]opter)?\b/.test(t) ? 8 : /tri[ck]opter/.test(t) ? 3 : /drohne|drone|[ck]opter/.test(t) ? 4 : undefined
 }
+/** Im Wunsch genannte Zahl der Motoren oder Regler: „4 ESC", „sechs bürstenlose Motoren"; „3S LiPo" und „12 V Motoren" zählen nicht */
+export function motorsNamed(text: string): number | undefined {
+  const m = /(?<![\wäöüß.,-])(\d|zwei|drei|vier|fünf|sechs|acht)(?:\s*x\s*|\s+|-)(?!(?:v|a|s|w|mm|kv|ma|g|cm|volt|ampere|watt|zellen?)\b)(?:[a-zäöüß-]+\s+){0,3}?(?:[a-zäöüß-]*motor\w*|escs?\b|regler\w*|brushless|bürstenlos)/.exec(text.toLowerCase())
+  const n = m ? NUM[m[1]] ?? Number(m[1]) : 0
+  return n > 0 ? n : undefined
+}
+/** Zahl der Regler: Die genannte Zahl gewinnt, dann die Bauart; motors = gelesene Zahl, bei „Motoren" ohne Zahl nur eine Vorgabe */
+export function escCount(text: string, motors = 0): number { return Math.min(ESC_MAX, motorsNamed(text) ?? rotorsOf(text) ?? (motors > 0 ? motors : 1)) }
 
 /**
  * Stecker eines Reglers, 2,54 mm, in der üblichen Folge des Servokabels: Signal, +5 V, Masse (Richtwert – die Folge am Kabel prüfen).

@@ -20,7 +20,8 @@ import { DT_MAX, GATE_DRIVER, HIGHSIDE_PWM_VMAX, HIGHSIDE_VMAX, HIGHSIDE_VMIN, h
 import { applySuggestions, fmtCost, resolvePick, suggest } from '../core/design/suggest'
 import { ASK_MAX, briefing, catalogAnswer, fixedAssumptions, knownAfter, leavesOpen, stopped, runtimeText, suggestionFor, unknownQuestion, countQuestion, wantsFromAnswers, solvedBy, wantsAuto, type Assumption, type Briefing, type DesignQuestion } from '../core/design/questions'
 import { countsInText, deviations, relayPlanned, settledBy, strayCount, wantsOf, wishDeviations } from '../core/design/built'
-import { fullCoverage, wishItems, type FullCoverage } from '../core/design/wish'
+import { fullCoverage, wishAssumptions, wishItems, type FullCoverage } from '../core/design/wish'
+import { isNote, storeNotes, unassignedText } from '../core/design/unheard'
 import { approveText, askText, notYet, showAssumption, showQuestion, stageOf, type Approval, type AskVia } from './stages'
 import { buildFromPlan, planSymbols } from '../core/design/build'
 import { BODY, buildFrame, type FrameBuild } from '../core/design/frame'
@@ -116,7 +117,7 @@ export class Shot { constructor(readonly png: Buffer, readonly info: object) {} 
  * Eingaben von plan_design/build_design/suggest_design: Wunsch in Worten, Anforderungen als Objekt, Antworten des Nutzers
  * auf Rückfragen (Feld aus open_questions → Antwort) und „fehlt im Baukasten"-Punkte, die bewusst wegbleiben.
  */
-export interface DesignArgs { text?: string; requirements?: unknown; answers?: Record<string, string>; drop_missing?: string[]; /** Freigabe der Annahmen durch den Nutzer */ approval?: Approval; /** Entscheidungen ausführlich */ detail?: boolean }
+export interface DesignArgs { text?: string; requirements?: unknown; answers?: Record<string, string>; drop_missing?: string[]; /** Zuordnung nicht gehörter Satzteile (unheard.ts) */ wish_notes?: unknown[]; /** Freigabe der Annahmen durch den Nutzer */ approval?: Approval; /** Entscheidungen ausführlich */ detail?: boolean }
 const r2 = (v: number) => Math.round(v * 100) / 100
 /** Name als Dateiname: Umlaute bleiben, was Windows nicht zulässt, wird zu _ */
 const safeName = (n: string) => (n || 'Entwurf').replace(/[^\p{L}\p{N}_.-]+/gu, '_').replace(/^\.+|\.+$/g, '').slice(0, 80) || 'Entwurf'
@@ -1285,7 +1286,7 @@ export class Session {
   /** Schlüssel des Wunsches – so, wie requirements den Satz zurückbringen (gekürzt auf 500 Zeichen). */
   private wishKey = (r: Requirements) => r.summary.trim().slice(0, 500)
   /** Anforderungen aus Text und/oder Objekt: Objekt geht vor, der Stichwort-Parser füllt den Rest. */
-  requirementsOf(a: DesignArgs): { req: Requirements; known: string[]; dropped: string[]; answered: string[]; notUnderstood: { field: string; answer: string; why: string }[]; notes: string[]; kept: string[] } {
+  requirementsOf(a: DesignArgs): { req: Requirements; known: string[]; dropped: string[]; answered: string[]; notUnderstood: { field: string; answer: string; why: string }[]; notes: string[]; kept: string[]; /** Antworten und Zuordnungen, die gelten */ said: ReadonlyMap<string, string> } {
     const own = String(a.text ?? (a.requirements as { summary?: string } | undefined)?.summary ?? '')
     // requirements ohne text und ohne summary (kleine Modelle lassen beides gern weg): Der zuletzt geplante Wunsch gilt
     // weiter – sonst liefe der Schutz gegen stilles Ersetzen ins Leere. Nicht bei text: '' (strikter Modus, siehe unten).
@@ -1304,6 +1305,7 @@ export class Session {
     const key = this.wishKey(req) || this.lastWish
     const dec: Decisions = strict ? { answers: new Map<string, string>(), dropped: new Set<string>() } : this.decisionsFor(key)
     for (const [f, v] of Object.entries(a.answers ?? {})) if (typeof v === 'string' && v.trim()) { dec.answers.delete(f); dec.answers.set(f, v.trim()) }
+    if (a.wish_notes?.length) notes.push(...storeNotes(dec.answers, a.wish_notes))
     if (a.requirements) {
       // Der Wunsch nennt ausdrücklich Controller, Laststrom oder Schaltseite, das Objekt etwas anderes – und der Nutzer hat
       // das nicht entschieden (keine gemerkte Antwort, kein ersetzter Wunsch vermerkt): Der Text gilt. Sonst würde ein
@@ -1328,6 +1330,7 @@ export class Session {
     }
     const answered: string[] = [], notUnderstood: { field: string; answer: string; why: string }[] = []
     for (const [field, answer] of [...dec.answers]) {
+      if (isNote(field)) continue
       // „egal", „entscheide du": der Vorschlag gilt – nur wo es einen gibt (nie beim gewünschten Controller)
       const own = catalogAnswer(req, field, answer), idea = !own && leavesOpen(answer) ? suggestionFor(req, known, field, text) : ''
       const res = own ?? applyAnswerEx(req, field, idea || answer)
@@ -1343,7 +1346,7 @@ export class Session {
     if (!strict && key) this.lastWish = key
     // bewusst bei etwas nicht Baubarem geblieben („Bei STM32 bleiben (nicht baubar)"): Diese Frage wird nicht noch einmal gestellt
     const kept = [...dec.answers].filter(([, v]) => keepsUnbuildable(v)).map(([f]) => f)
-    return { req, known, dropped, answered, notUnderstood, notes, kept }
+    return { req, known, dropped, answered, notUnderstood, notes, kept, said: dec.answers }
   }
   /** Offene Rückfrage des letzten plan_design zu einem Feld – ask_user nimmt Frage und Antwortvorschläge von hier. */
   questionFor(field: string | undefined): Question | undefined { return field ? this.lastQuestions.find(q => q.field === field) : undefined }
@@ -1443,9 +1446,9 @@ export class Session {
   }
   planDesign(a: DesignArgs) {
     // nur Antworten nachgereicht (answers ohne text): der zuletzt geplante Wunsch gilt weiter
-    if (!a.text && !a.requirements && this.lastArgs && (a.answers || a.drop_missing)) a = { ...this.lastArgs, ...a }
+    if (!a.text && !a.requirements && this.lastArgs && (a.answers || a.drop_missing || a.wish_notes)) a = { ...this.lastArgs, ...a }
     if (!a.text && !a.requirements) throw new Error('Was soll die Platine können? text (in Worten) oder requirements angeben.')
-    const { req, known, dropped, answered, notUnderstood, notes, kept } = this.requirementsOf(a)
+    const { req, known, dropped, answered, notUnderstood, notes, kept, said } = this.requirementsOf(a)
     const strict = a.text === '', wish = String(a.text || req.summary)
     // Rückfragen passend zum Gerät, Annahmen und Freigabe (questions.ts); der Entwurfsablauf der App (text: '') führt sie selbst
     const brief = strict ? undefined : this.brief(req, known, wish, kept, a.approval), wait = !brief || brief.questions.length > 0
@@ -1473,7 +1476,7 @@ export class Session {
     const chosen = this.chosen.get(this.wishKey(req))
     const questioned = !a.text ? [] : sug.filter(s => !s.asked && s.kind !== 'hint' && has(s.id) && !chosen?.has(s.id)).map(s => ({ id: s.id, title: s.title, why: s.why }))
     const draft = !!brief && wait && !a.detail
-    const ask = askText(this.askVia, brief?.more), cov = fullCoverage(plan.req, plan, this.planDropped, brief?.effective), ready = !blocking.length && !keptBlock && !questions.length && (!brief || brief.approved)
+    const ask = askText(this.askVia, brief?.more), cov = fullCoverage(plan.req, plan, this.planDropped, brief?.effective ?? said), ready = !blocking.length && !keptBlock && !questions.length && (!brief || brief.approved)
     return {
       // das Wichtige zuerst: lange Ergebnisse werden für kleine Modelle gekürzt
       buildable: blocking.length === 0,
@@ -1492,14 +1495,14 @@ export class Session {
           : blocking.length
           ? `${firm.length ? 'NICHT baubar – build_design scheitert, solange blocking nicht leer ist.' : 'Noch NICHT bauen.'} ${ask}${hint}${missingBlocks.length ? ` Was im Baukasten fehlt (${missingBlocks.join(', ')}): den Nutzer fragen, ob ohne diesen Punkt gebaut werden soll – wenn ja, plan_design mit drop_missing ${JSON.stringify(missingBlocks)}.` : ''} Nichts raten; was es gibt, steht in list_capabilities.`
           : questions.length ? 'Noch NICHT bauen. ' + ask
-          : (ready ? '' : approveText(this.askVia) + ' ') + (cov.unread.length ? `Nicht ausgewertet hat BoardLab: ${cov.unread.join(', ')} – gehört davon etwas auf die Platine, den Nutzer danach fragen. ` : '') + 'Passende Ergänzungen (suggestions, Details mit suggest_design) mit Mehrwert und Mehrkosten anbieten; die Auswahl mit suggest_design (pick = neu gewählte, drop = abgewählte) übernehmen, dann plan_design mit den gelieferten requirements und build_design.'),
+          : (ready ? '' : approveText(this.askVia) + ' ') + unassignedText(cov.unassigned) + 'Passende Ergänzungen (suggestions, Details mit suggest_design) mit Mehrwert und Mehrkosten anbieten; die Auswahl mit suggest_design (pick = neu gewählte, drop = abgewählte) übernehmen, dann plan_design mit den gelieferten requirements und build_design.'),
       ...(brief && !wait ? { assumptions: brief.list.map(showAssumption) } : brief ? { assumptions_later: brief.list.length } : {}),
       ...(brief?.runtime ? { runtime: brief.runtime } : {}),
       requirements: plan.req,
       problems: validateRequirements(plan.req),
       // Auftragserfüllung: was vom Wunsch im Plan steckt (done) und was nicht (open) – die Punkte von score_design bewerten nur das Layout
       // Solange Pflichtfragen offen sind, steht hier kein halber Plan: Er liest sich sonst wie eine Entscheidung (Versorgung, Bausteine), die niemand getroffen hat
-      coverage: draft ? { open: cov.open, assumed: cov.assumed, unread: cov.unread, by_hand: cov.by_hand } as FullCoverage : cov,
+      coverage: draft ? { open: cov.open, assumed: cov.assumed, unassigned: cov.unassigned, by_hand: cov.by_hand } as FullCoverage : cov,
       ...(draft ? { note: 'Bausteine, Pins und Kosten stehen erst nach den Antworten fest – nichts davon dem Nutzer als entschieden nennen, auch nicht die Vorgaben in requirements (detail true zeigt den vorläufigen Plan).' } : {}),
       ...((draft ? {} : {
       blocks: plan.blocks.map(b => ({ id: b.block.id, title: b.block.title, rename: b.rename, why: b.why })),
@@ -1529,7 +1532,7 @@ export class Session {
     const stray = dec.answers.has('anzahl') ? undefined : strayCount(wish, b.req)
     if (stray && !dec.auto) { const q = countQuestion(stray.n, stray.quote); if (b.questions.length < ASK_MAX) b.questions.unshift(q); else b.more++ }
     else if (stray) b.assumptions.push({ field: 'anzahl', text: `„${stray.quote}" im Wunsch ist keinem Bauteil zugeordnet` })
-    const now = b.questions.length ? b.base : b.req, plan = planDesign(now), list: Assumption[] = [...fixedAssumptions(now, known, plan, b.effective), ...b.assumptions], sig = sigOf(list)
+    const now = b.questions.length ? b.base : b.req, plan = planDesign(now), list: Assumption[] = [...fixedAssumptions(now, known, plan, b.effective), ...wishAssumptions(wish, now, plan, b.effective), ...b.assumptions], sig = sigOf(list)
     // freigegeben wird genau diese Liste: Ändert sich danach etwas, fragt BoardLab noch einmal
     if (approval === 'confirmed' && !b.questions.length && !plan.blocking.length && dec.shown === sig) dec.approved = sig
     // ohne Formular steht die Liste in dieser Antwort; mit Formular zählt erst, was ask_user gezeigt hat (listShown)
@@ -1573,7 +1576,7 @@ export class Session {
   /** Ganzen Entwurf aufbauen: neues Projekt, Schaltplan aus Bausteinen, Platine, Platzierung, Masseflächen, Netzklassen für Ströme. */
   buildDesign(a: DesignArgs & { route?: boolean; finish?: boolean }) {
     // ohne Angaben gilt der letzte plan_design – neu gerechnet, damit Antworten des Nutzers seitdem (ask_user) zählen
-    const args: DesignArgs | null = a.text || a.requirements ? a : this.lastArgs ? { ...this.lastArgs, ...(a.answers ? { answers: a.answers } : {}), ...(a.drop_missing ? { drop_missing: a.drop_missing } : {}) } : null
+    const args: DesignArgs | null = a.text || a.requirements ? a : this.lastArgs ? { ...this.lastArgs, ...(a.answers ? { answers: a.answers } : {}), ...(a.drop_missing ? { drop_missing: a.drop_missing } : {}), ...(a.wish_notes ? { wish_notes: a.wish_notes } : {}) } : null
     const got = args ? this.requirementsOf(args) : null
     const strict = args?.text === '', brief = got && !strict ? this.brief(got.req, got.known, String(args?.text || got.req.summary), got.kept, a.approval) : undefined
     let plan = got ? planDesign(brief ? brief.now : got.req) : this.plan!
@@ -1714,7 +1717,7 @@ export class Session {
     // die Messung über alle Bahnen dauert ein Vielfaches der ersten; reicht die Zeit nicht, macht sie die Schlussprüfung
     const powerRep = placed.power && stage2 ? this.rest() < 3 * tail ? { not_checked: 'Strom und Erwärmung im Leistungsteil sind nach dem Verlegen noch nicht gemessen – das macht release_check.' } : this.powerInfo(stage2, placed.power.edge) : placed.power
     // erst jetzt gilt die Platine als aus diesem Plan gebaut (newProject oben hat den alten Stand zurückgesetzt)
-    this.built = plan; this.tight = tight; this.builtDropped = this.planDropped; this.builtAnswers = brief?.effective ?? new Map(); this.builtUnseen = brief?.unseen ? brief.list.map(x => x.text) : []; this.rounds = 0
+    this.built = plan; this.tight = tight; this.builtDropped = this.planDropped; this.builtAnswers = brief?.effective ?? got?.said ?? new Map(); this.builtUnseen = brief?.unseen ? brief.list.map(x => x.text) : []; this.rounds = 0
     const cov = this.builtCoverage()!
     // Abgleich am Ergebnis: Was hat der Nutzer verlangt, was ist wirklich drauf? Antworten gehen dem Wortlaut vor.
     const said = settledBy(brief?.effective.keys() ?? []), want = wantsOf(plan.req, strict ? [] : countsInText(plan.req.summary).filter(w => !said.has(w.key)), brief ? wantsFromAnswers(brief.effective).filter(w => w.key !== 'relay' || relayPlanned(plan.blocks) > 0) : [])

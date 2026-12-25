@@ -10,6 +10,7 @@ import { applyAnswerEx, blockQuestion, checkRequirements, coerceRequirements, co
 import { applySuggestions, costOf, fmtCost, mergeModel, parseChoice, suggest, suggestPrompt, suggestSchema, type Suggestion } from '../core/design/suggest'
 import { availableControllers, controllerById, controllerShort, isAvailable } from '../core/design/controllers'
 import { briefing, catalogAnswer, isDeviceQuestion, knownAfter, openFromAnswers } from '../core/design/questions'
+import type { Unheard, WishNote } from '../core/design/unheard'
 
 /** Schlusssatz, wenn der Nutzer bewusst bei etwas bleibt, das der Baukasten nicht bauen kann – ehrlich, ohne weitere Rückfrage. */
 const stayText = (req: Requirements, note?: string): string =>
@@ -58,6 +59,8 @@ export interface EntwurfProgress {
   coverage?: Coverage
   /** „fehlt im Baukasten"-Sätze, die herausgenommen wurden, um trotzdem zu bauen – bleiben als nicht umgesetzt stehen */
   dropped?: string[]
+  /** Zuordnungen des Nutzers zu nicht gehörten Satzteilen – gelten auch für Nachträge */
+  wishNotes?: WishNote[]
 }
 /** Auswahl-Rückfrage: angehakte Ergänzungen; Antwort als JSON {pick: string[], other: string} oder Text („Empfohlene übernehmen"). */
 export interface ChooseSpec { items: Suggestion[]; ideas: string[]; qty: number }
@@ -533,6 +536,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     // vermerkt – ein geänderter Auftrag („doch ohne Display") nimmt den Wunsch selbst zurück
     const dropped = [...droppedMissing].filter(m => !req.missing?.includes(m))
     if (dropped.length) p.dropped = dropped; else delete p.dropped
+    if (wishNotes.length) p.wishNotes = [...wishNotes]
     if (p.plan) {
       const c = coverage(req, p.plan.blocks.map(b => b.id), dropped)
       // dazu, was der Parser gar nicht kennt (Löcher, Typnummern, Zahlen) und was Antworten offenlassen – nichts fällt still weg
@@ -551,6 +555,10 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
   /** offene Punkte aus dem Wortlaut (plan_design, coverage) und Antworten auf die Fragen zum Gerät */
   let wishOpen: string[] = []
   const devAnswers = new Map<string, string>()
+  /** was der Nutzer zu Satzteilen gesagt hat, mit denen der Plan nichts anfangen konnte (unheard.ts) */
+  const wishNotes: WishNote[] = [...last?.wishNotes ?? []]
+  const takeBack = (m: string) => { droppedMissing.delete(m); wishNotes.push({ quote: missingLabel(m), as: 'unwichtig', reason: 'im Nachtrag zurückgenommen' }) }
+  const planArgs = (r: Requirements) => ({ ...designArgs(r), ...(wishNotes.length ? { wish_notes: wishNotes } : {}) })
   /** „fehlt im Baukasten"-Sätze, die der Nutzer ausdrücklich weggelassen hat („Ohne das weiterbauen") */
   const droppedMissing = new Set<string>(last?.dropped ?? [])
   /** Was der Nutzer in freiem Text sicher angegeben hat, gilt als bekannt – Nachträge fragen es nicht noch einmal ab. */
@@ -558,7 +566,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     if (!text.trim()) return
     known = [...new Set([...known, ...parseRequirements(text).known.filter(k => k !== 'name' && k !== 'regulator' && !/^(?:ask|rail):/.test(k))])]
     // ein weggelassener Punkt, den der Nutzer nun ganz zurücknimmt („ohne SD-Karte"), ist kein offener Wunsch mehr
-    for (const m of [...droppedMissing]) if (withdrawsMissing(text, m)) droppedMissing.delete(m)
+    for (const m of [...droppedMissing]) if (withdrawsMissing(text, m)) takeBack(m)
   }
   /** Nachträge übernehmen; true, wenn sie die Anforderungen ändern – eine bloße Bemerkung hält den laufenden Entwurf nicht auf */
   const takeNotes = () => {
@@ -706,11 +714,11 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     // ---------- 2 Architektur ----------
     current = 'architektur'; phase(current, 'läuft')
     type Plan = PlanView & { blocking?: string[]; open_questions: { field: string; question: string; options: string[] }[]; problems: string[] }
-    let plan = await call<Plan>('plan_design', designArgs(req))
+    let plan = await call<Plan>('plan_design', planArgs(req))
     // Freigabe: Der Nutzer sieht den baubaren Plan und gibt ihn frei (bei Nachträgen zu einem freigegebenen Entwurf nicht
     // noch einmal) – auch, wenn er erst blockiert war. Freie Antworten am blockierten Plan und an „So bauen?" gelten wie
     // ein Nachtrag (auch „ohne …"). Was nicht zu verstehen ist, ist weder Freigabe noch Änderung: noch einmal fragen.
-    let needOk = o.confirmPlan !== false && !approvedBefore, blockedAsks = attempt === 0 ? blockIdle : 0, okAsks = 0
+    let needOk = o.confirmPlan !== false && !approvedBefore, blockedAsks = attempt === 0 ? blockIdle : 0, okAsks = 0, heardAsked = false
     for (;;) {
       const block = plan.blocking ?? []
       if (block.length) {
@@ -720,6 +728,19 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
         if (r === 'dropped') blockedAsks--
         if (r === 'unchanged') continue
       } else if (needOk) {
+        // erst klären, was im Auftrag steht und im Plan nicht vorkommt – sonst gibt der Nutzer etwas frei, in dem die Hauptsache fehlt
+        const lost = heardAsked ? [] : (plan as Plan & { coverage?: { unassigned?: Unheard[] } }).coverage?.unassigned ?? []
+        heardAsked = true
+        if (lost.length) {
+          const a = await ask(`Damit kann der Plan nichts anfangen: ${lost.map(u => `„${u.quote}"${u.needs ? ` (bräuchte: ${u.needs.replace(/\s*\((?:features|extras|requirements|power)[^)]*\)/g, '')})` : ''}`).join(', ')}. Gehört davon etwas auf die Platine?`, ['Nein, nur zur Erklärung', 'Ja, als offenen Punkt vermerken', 'Abbrechen'])
+          if (/^abbrech/i.test(a)) throw new Error('abgebrochen')
+          const no = /^nein/i.test(a), yes = /^ja, als offenen/i.test(a)
+          if (no || yes) {
+            for (const u of lost) wishNotes.push({ quote: u.quote, as: no ? 'unwichtig' : 'geht_nicht', reason: no ? 'laut Nutzer nur Erklärung' : 'laut Nutzer gewünscht, im Entwurf nicht enthalten' })
+            if (no) assumed.push(...lost.map(u => `„${u.quote}" im Auftrag: ohne Bedeutung für die Platine (laut Nutzer)`))
+          } else if (!(await planChange(a))) continue
+          p.req = req; p.plan = undefined; plan = await call<Plan>('plan_design', planArgs(req)); continue
+        }
         if (okAsks++ >= 3) throw new Error('Nicht freigegeben: Die Antworten auf „So bauen?" habe ich nicht verstanden – gebaut wird nichts.')
         showPlan(plan)
         const a = await ask(`So bauen? ${plan.blocks.length} Bausteine, etwa ${komma(plan.board.w)} × ${komma(plan.board.h)} mm, ${plan.board.layers} Lagen.`, ['So bauen', 'Abbrechen'], { plan: { assumptions: assumed, warnings: plan.problems, open: p.coverage?.open ?? [] } })
@@ -732,7 +753,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
       } else break
       // geänderte Anforderungen: neu planen, der neue Plan wird gezeigt
       p.req = req; p.plan = undefined
-      plan = await call<Plan>('plan_design', designArgs(req))
+      plan = await call<Plan>('plan_design', planArgs(req))
     }
     if (plan.blocking?.length) throw new Error('Der Plan lässt sich so nicht bauen: ' + plan.blocking.join(' | '))
     p.approved = true
@@ -741,7 +762,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
 
     // ---------- 3 Schaltplan und Platzierung ----------
     current = 'schaltplan'; phase(current, 'läuft')
-    const args = designArgs(req), built = await call<{ parts: number; board: { width: number; height: number; layers: number }; edges: string[]; schematic_warnings: string[]; pins_swapped?: string; gpio?: Plan['gpio']; decisions?: string[]; too_small?: string }>('build_design', { ...args, requirements: { ...args.requirements, assumed }, route: false })
+    const args = planArgs(req), built = await call<{ parts: number; board: { width: number; height: number; layers: number }; edges: string[]; schematic_warnings: string[]; pins_swapped?: string; gpio?: Plan['gpio']; decisions?: string[]; too_small?: string }>('build_design', { ...args, requirements: { ...args.requirements, assumed }, route: false })
     // die Anordnung hat Pins getauscht: Plan und Bericht zeigen die gebaute Belegung
     if (built.pins_swapped && built.gpio) { plan = { ...plan, gpio: built.gpio, ...(built.decisions ? { decisions: built.decisions } : {}) }; showPlan(plan); log(built.pins_swapped) }
     if (built.too_small) log(built.too_small, 'warnung')
@@ -938,7 +959,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     // den Auftrag, auch wenn an den Anforderungen sonst nichts anders wird – er steht dann nicht mehr als Lücke da
     const back = [...droppedMissing].filter(m => withdrawsMissing(note, m))
     if (back.length) {
-      for (const m of back) droppedMissing.delete(m)
+      for (const m of back) takeBack(m)
       log(`Nicht mehr gewünscht: ${back.map(missingLabel).join(', ')} – gilt nicht mehr als offener Punkt des Auftrags.`)
       if (!diff.length) return true
     }

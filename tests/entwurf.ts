@@ -137,6 +137,16 @@ const usdIn = (t: string) => { const m = /\+(\d+),(\d\d) \$ je Platine/.exec(t);
   ok(n5.p.state === 'fertig' && n5.p.req?.qty === 30, 'danach geht es mit einem Nachtrag weiter')
 }
 {
+  // nicht gehörte Satzteile: vor „So bauen?" gefragt, Antwort gilt für Plan, Bau und Nachtrag
+  const laut = 'ESP32 mit USB-C und einer Status-LED, dazu ein Flusskompensator'
+  const u1 = await runFast(laut, (q, o, c) => c ? 'Ohne Ergänzungen' : o[0])
+  const uq = u1.asked.findIndex(q => /nichts anfangen: „Flusskompensator"/.test(q))
+  ok(uq >= 0 && uq < u1.asked.findIndex(q => /So bauen/.test(q)) && u1.p.state === 'fertig', `Nicht gehörtes wird vor der Freigabe gefragt (${u1.asked.map(q => q.slice(0, 24)).join(' | ')})`)
+  ok(!!u1.p.wishNotes?.some(n => n.quote === 'Flusskompensator' && n.as === 'unwichtig'), 'Antwort „nur zur Erklärung" ist gemerkt')
+  const u2 = await runFast(laut, (q, o, c) => c ? 'Ohne Ergänzungen' : /nichts anfangen/.test(q) ? o[1] : o[0])
+  ok(!!u2.p.wishNotes?.some(n => n.as === 'geht_nicht') && u2.p.state === 'fertig', 'Antwort „als offenen Punkt": gemerkt, gebaut wird trotzdem')
+  const u3 = await runFast(laut, (q, o, c) => c ? 'Ohne Ergänzungen' : /nichts anfangen/.test(q) ? 'Abbrechen' : o[0])
+  ok(u3.p.state === 'abgebrochen' && !u3.calls.includes('build_design'), 'Abbrechen an dieser Frage: nichts gebaut')
   // flow#1: Abbrechen an „So bauen?" → ein Nachtrag fragt die Freigabe erneut, ohne sie wird nichts gebaut
   const text = 'ESP32 mit USB-C und 2 Relais je 1 A'
   const no = (q: string, o: string[], c?: ChooseSpec) => c ? 'Ohne Ergänzungen' : /So bauen/.test(q) ? 'Abbrechen' : o[0]
