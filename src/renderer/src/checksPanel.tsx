@@ -34,8 +34,9 @@ const TABS: { k: ChecksTab; label: string; title: string; help: string }[] = [
 let lastTab: ChecksTab = 'urteil'
 /** Reiter vorwählen, bevor der Schritt aufgeht (Karten der Kopfleiste, Bestellansicht) */
 export const openChecksTab = (t: ChecksTab) => { lastTab = t; window.dispatchEvent(new CustomEvent('boardlab:checks-tab')) }
-export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow, onChange, stale, verdict, marks, setMarks, onVolts }: { board: Board; result: ThermalResult | null; pkgs: Pkgs; lib: PartLibrary; powers: Record<string, number>; extra: Finding[]; onShow?(f: Finding): void
+export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow, onChange, stale, verdict, flow, marks, setMarks, onVolts }: { board: Board; result: ThermalResult | null; pkgs: Pkgs; lib: PartLibrary; powers: Record<string, number>; extra: Finding[]; onShow?(f: Finding): void
   /** Gesamturteil (verdictJob.ts), Nummern der Kritik im Layout, Netzspannungen eintragen */
+  /** wechselt, wenn der Hintergrund die Stromverteilung fertig hat (runChecks nutzt sie) */ flow?: unknown
   verdict: VerdictRun; marks: boolean; setMarks(on: boolean): void; onVolts?(): void
   /** Projekt ändern (Freigaben); fehlt es, gibt es keine Knöpfe zum Freigeben */
   onChange?(b: Board): void
@@ -68,7 +69,7 @@ export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow, o
     ]
     const entries = waiverEntries(board, { check: own.map(findingWaivable), drc: [...drc.violations, ...drc.waived.map(x => x.item)].map(drcWaivable), review: [...rv.open, ...rv.waived.map(x => x.item)].map(reviewWaivable) })
     return { findings: sortFindings(open), waived, entries }
-  }, [board, result, pkgs, lib, powers, extra])
+  }, [board, result, pkgs, lib, powers, extra, flow])
   const { findings, waived, entries } = data
   const nets = useMemo(() => netStats(board).filter(n => Number.isFinite(n.minWidth)).sort((a, b) => Number(b.power) - Number(a.power) || a.minWidth - b.minWidth), [board])
   const notChecked = findings.filter(f => (f as CheckRow).unknown).length

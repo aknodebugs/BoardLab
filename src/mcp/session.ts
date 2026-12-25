@@ -32,7 +32,7 @@ import { netCurrents, trackLoads, viaCurrent } from '../core/current/ampacity'
 import { revpolMaxAmps } from '../core/design/entry'
 import { finishBoard, hasFinish, stripFinish, type FinishParts, type FinishReport } from '../core/design/finish'
 import { isolatedSides } from '../core/design/isolation'
-import { stagePaths } from '../core/design/spreadPaths'
+import { stageFlow, stagePaths } from '../core/design/spreadPaths'
 import { findPowerStage, pathText, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import type { ReleaseState } from '../core/quality/release'
 import { acceptWish, boardRelease } from '../core/quality/verdict'
@@ -483,7 +483,7 @@ export class Session {
   /** Strombelastbarkeit (IPC-2221, 10 K) der Netze mit Stromangabe: Bahnen und Vias. Ohne Stromverteilung (Strom & Wärme
    *  in der App) sind Vias nur abgeschätzt: Worst Case = voller Netzstrom je Via. */
   private currentCheck(b: Board, lim: number) {
-    const loads = trackLoads(b)
+    const loads = trackLoads(b, 10, undefined, stageFlow(b)?.flows)
     if (!loads.length) return {}
     const plating = viaPlatingOf(b)
     return {
@@ -492,7 +492,7 @@ export class Session {
         nets: loads.slice(0, lim).map(n => ({
           net: n.name, amps: n.current, level: n.level, too_narrow: n.weak.length, tight: n.tight.length,
           ...(Number.isFinite(n.minWidth) ? { narrowest_mm: n.minWidth, narrowest_carries_a: +n.minCap.toFixed(2) } : {}),
-          ...(n.area ? { note: 'Leistungsfläche trägt den Strom; Bahnen/Vias nicht bewertet' } : {}),
+          ...(n.flow ? { note: 'Strom je Bahnstück gerechnet (Verteilung über Flächen, Bahnen, Vias)' } : n.area ? { note: 'Leistungsfläche trägt den Strom; Bahnen/Vias nicht bewertet' } : {}),
           vias: n.viaSolved
             ? { basis: 'Stromverteilung', weak: n.weakVias.length, ...(n.viaMax ? { max_a: +n.viaMax.amps.toFixed(3), max_carries_a: +n.viaMax.cap.toFixed(2) } : {}) }
             : { basis: 'ohne Stromverteilung: Abschätzung, Worst Case (voller Netzstrom je Via)', one_via_carries_a: Number.isFinite(n.viaCap) ? +n.viaCap.toFixed(2) : undefined, would_be_weak_alone: n.viaRisk.length, weak_even_as_group: n.weakVias.length }

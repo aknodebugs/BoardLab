@@ -8,7 +8,10 @@ import { ipc2221Width } from '../src/core/checks'
 import { freeWidthNet } from '../src/core/edit/pour'
 import { padOutline, polyArea, rotate } from '../src/core/geom'
 import { findPowerStage, pathText } from '../src/core/design/powerStage'
-import { inLine, spreadPaths, stagePaths } from '../src/core/design/spreadPaths'
+import { runChecks } from '../src/core/checks'
+import { trackLoads } from '../src/core/current/ampacity'
+import { netElectrics } from '../src/core/current/overview'
+import { inLine, keepStage, spreadPaths, stageFlow, stagePaths, waitForStage } from '../src/core/design/spreadPaths'
 import { refillZones } from '../src/core/edit/pour'
 import type { Board } from '../src/core/model'
 import { Session } from '../src/mcp/session'
@@ -59,8 +62,26 @@ console.log('Strompfade gerechnet')
   const mid = { x: arm.reduce((s, p) => s + p.x, 0) / 4, y: arm.reduce((s, p) => s + p.y, 0) / 4 }, cut = (from: number) => refillZones({ ...b, tracks: [...b.tracks, { a: { x: mid.x + from / Math.SQRT2, y: mid.y - from / Math.SQRT2 }, b: { x: mid.x - 5.75 / Math.SQRT2, y: mid.y + 5.75 / Math.SQRT2 }, w: 0.2, layer: 'F.Cu', net: 0 }] }).board
   const bad = mine(cut(3)).filter(x => !x.ok), wide = mine(cut(1)).filter(x => !x.ok)
   ok(bad.length > 0 && bad.every(x => x.net === b.nets[bus] && x.amps > 1.4 && x.amps < 3.2), `Engstelle am Arm von ${j.ref} gefunden: ${bad.map(pathText).join('; ')}`)
+  // Bahn und Fläche widersprechen sich nicht: Die Stiche an der Fläche bekommen ihren gerechneten Strom, nicht die 8,5 A des Akkus …
+  const card = (x: Board) => netElectrics(x, { impedance: false }).nets.find(n => n.net === bus)!, load = (x: Board) => trackLoads(x, 10, undefined, stageFlow(x)?.flows).find(n => n.net === bus)!
+  const stub: Board = refillZones({ ...b, tracks: [...b.tracks, { a: mid, b: { x: mid.x + 2, y: mid.y + 2 }, w: 0.3, layer: 'F.Cu', net: bus }] }).board
+  ok(trackLoads(stub).find(n => n.net === bus)!.weak.length > 0 && !load(stub).weak.length && card(stub).state !== 'fail' && !runChecks(stub).some(f => /VBAT: Leiterbahn zu schmal/.test(f.title)), `Stich in der Fläche: kein Fehlalarm (${card(stub).state}: ${card(stub).why.slice(0, 90)})`)
+  // … und eine dünne Brücke, über die ein Motor wirklich seine 2 A zieht, bleibt gemeldet
+  const step = (d: number) => ({ x: mid.x + d / Math.SQRT2, y: mid.y + d / Math.SQRT2 }), via = (d: number) => ({ at: step(d), d: 0.6, drill: 0.3, net: bus }), split = cut(5.6)
+  const bridge: Board = refillZones({ ...split, tracks: [...split.tracks, { a: step(-3), b: step(3), w: 0.3, layer: 'B.Cu', net: bus }], vias: [...split.vias, via(-3), via(3)] }).board, br = load(bridge)
+  ok(br.weak.length === 1 && bridge.tracks[br.weak[0]].layer === 'B.Cu' && br.flow!.get(br.weak[0])! > 1.5 && br.weakVias.length === 2 && card(bridge).state === 'fail' && runChecks(bridge).some(f => /VBAT: Leiterbahn zu schmal/.test(f.title)), `Stichleitung mit 2 A gemeldet: ${card(bridge).why.slice(0, 120)}`)
   ok(!wide.length, 'kürzere Bahn an derselben Stelle: Steg von 1,6 mm genügt')
   ok(guard.pads.some(q => q.net === st.feed!.raw), 'Einspeisung läuft über den Verpolschutz')
+}
+
+console.log('Fenster: gerechnet wird im Hintergrund')
+{
+  const st = stageFlow(b)!, copy = structuredClone(st), other: Board = { ...b, tracks: [...b.tracks], vias: [...b.vias] }
+  waitForStage()
+  const wait = stageFlow(other)!, open = trackLoads(other, 10, undefined, wait.flows).find(n => n.net === st.stage.bus)!
+  ok(wait.r === null && wait.flows.pending!.has(st.stage.bus) && !open.weak.length && !open.weakVias.length, 'vor dem Ergebnis: nicht bewertet statt „zu schmal"')
+  keepStage(other, copy)
+  ok(stageFlow(other)!.flows.nets.has(st.stage.bus) && stageFlow({ ...other, name: 'umbenannt' })!.r !== null && stageFlow({ ...other, vias: [...other.vias] })!.r === null, 'Ergebnis gilt für denselben Kupferstand, nach einer Änderung nicht mehr')
 }
 
 console.log(failed ? `\n${failed} Fehler` : '\nDrohnenrahmen: alles in Ordnung')

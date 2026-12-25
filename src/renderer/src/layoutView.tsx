@@ -246,7 +246,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   /** Zu schmale Stücke verbreitern; die Regelprüfung zeigt danach, wo der Platz nicht reicht. */
   const widen = (net?: number) => {
     const before = check.violations.filter(v => v.severity === 'error' && (v.kind === 'clearance' || v.kind === 'short')).length
-    const r = widenWeak(board, net, dT); if (!r.changed) return
+    const r = widenWeak(board, net, dT, viaFlows); if (!r.changed) return
     const after = runDrc(r.board).violations.filter(v => v.severity === 'error' && (v.kind === 'clearance' || v.kind === 'short')).length
     setCurInfo(`${r.changed} Stück${r.changed === 1 ? '' : 'e'} verbreitert.` + (after > before ? ` Dabei sind ${after - before} Abstandsfehler entstanden – dort fehlt Platz: Bahn verlegen oder mit Strg+Z zurück.` : ' Abstände passen weiter.'))
     commit(r.board)
