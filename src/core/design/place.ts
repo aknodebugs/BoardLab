@@ -50,7 +50,7 @@ export const isConnector = (f: Footprint) => /^J(?!P)/i.test(f.ref) || /Connecto
 const fpName = (f: Footprint) => { const id = fpId(f); return id.slice(id.indexOf(':') + 1) }
 /** Funkmodul mit Leiterplattenantenne: die Antenne gehört an die Kante (Datenblatt Espressif: Kupfer unter ihr frei).
  *  Die „U"-Varianten (…-1U, -32U, -32UE, -02U) haben einen Antennenstecker statt der Leiterplattenantenne. */
-const isAntenna = (f: Footprint) => /^RF_Module:/i.test(fpId(f)) && /ESP32|ESP-|WROOM|WROVER/i.test(fpId(f)) && !/\dUE?$/i.test(fpName(f))
+export const isAntenna = (f: Footprint) => /^RF_Module:/i.test(fpId(f)) && /ESP32|ESP-|WROOM|WROVER/i.test(fpId(f)) && !/\dUE?$/i.test(fpName(f))
 // Stromkette links → rechts: Eingang, Schutz, Regler, MCU, Peripherie (Kennung des Bausteins vor dem Doppelpunkt)
 const RANK: Record<string, number> = { usbc: 0, pwr_in: 0, lipo: 1, revpol: 1, buck5v: 2, buck3v3: 3, ldo3v3: 3, vsys_feed: 3, esp32s3: 4, esp32wroom32: 4, esp32c3: 4, esp8266: 4, pico: 4, picow: 4, atmega328: 4 }
 const POWER_IN = /^(VBUS|VIN|V_IN|VCC_IN|PWR_IN|\+?VBAT|BAT\+?|VBATT)$/i
@@ -64,7 +64,7 @@ function boxOf(fill: (e: (p: Vec2) => void) => void): Box | null {
   fill(p => { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y })
   return x0 > x1 ? null : [x0, y0, x1, y1]
 }
-const fabBox = (f: Footprint) => boxOf(e => { for (const g of f.graphics) if (/\.Fab$/.test(g.layer)) shapeBox(g.shape, e) })
+export const fabBox = (f: Footprint) => boxOf(e => { for (const g of f.graphics) if (/\.Fab$/.test(g.layer)) shapeBox(g.shape, e) })
 const padsBox = (f: Footprint) => boxOf(e => { for (const p of f.pads) padOutline(p).forEach(e) })
 const sideVal = (b: Box, s: Side) => s === 'left' ? b[0] : s === 'top' ? b[1] : s === 'right' ? b[2] : b[3]
 
@@ -597,7 +597,7 @@ export function autoPlace(board: Board, o: PlaceOptions = {}): PlaceResult {
 }
 
 /** Liegt das Rechteck (0,01 mm Toleranz) ganz in der Platine: Ecken in der Außenkontur, keine Konturkante schneidet es? */
-function boxInOutline(bx: Box, outline: Vec2[][]): boolean {
+export function boxInOutline(bx: Box, outline: Vec2[][]): boolean {
   const o = outline[0]
   if (!o || o.length < 3) return true
   const x0 = bx[0] + 0.01, y0 = bx[1] + 0.01, x1 = bx[2] - 0.01, y1 = bx[3] - 0.01

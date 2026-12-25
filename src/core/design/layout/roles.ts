@@ -1,0 +1,152 @@
+// Rollen der Bauteile und ihre Zugehörigkeit: Welches Kleinteil gehört zu welchem Baustein, Stecker, Taster – und an welchen
+// Pin? Arbeitet aus der Netzliste und nutzt die Bausteinkennung (place.group), wenn es sie gibt. So gilt dasselbe für
+// Platinen aus dem Baukasten, für von Hand zusammengesetzte Schaltpläne und für eingelesene fremde Platinen.
+import type { Board, Footprint } from '../../model'
+import { isFiducial, isTestPoint } from '../../model'
+import { isGround } from '../../netNames'
+import { isAntenna, isConnector } from '../place'
+
+export type Kind = 'rf' | 'conn' | 'ic' | 'button' | 'led' | 'fet' | 'pass' | 'hole'
+export interface PartInfo {
+  fi: number; ref: string; kind: Kind; group: string; block: string
+  /** Teil, an dem es hängt (Platz in footprints); fehlt = eigene Einheit */
+  owner?: number
+  /** Stützkondensator: Netz und Pads (Nummern) des Versorgungspins, an den er gehört */
+  pin?: { net: number; pads: string[] }
+  /** Kapazität in Farad (nur Kondensatoren gegen Masse) */
+  farad?: number
+  /** Schutzbauteil, das unmittelbar an den Stecker gehört */
+  guard?: boolean
+  /** Stärke der Bindung – bestimmt die Reihenfolge beim Setzen */
+  link: number
+}
+export interface Roles { parts: Map<number, PartInfo>; gnd: boolean[]; rail: boolean[]; /** Controller oder Funkmodul */ mcu?: number }
+
+const idOf = (f: Footprint) => f.props.FootprintId ?? f.lib
+const RAIL = /^\+?(\d+V\d*|\d+([.,]\d+)?V|V(CC|DD|IN|BUS|BAT|SYS|MOT|M|REF|LOAD)?[A-Z0-9_]*|3V3.*|5V.*|BAT\+?|PWR.*|[AD]VCC|[AD]VDD)$/i
+const GUARD = /USBLC|\bTVS|\bESD|SMBJ|SMAJ|SMF\d|PESD|TPD\dE|SP05|PRTR|SRV05|\bNUP|PSM712|SM712|\bPTC\b|Polyfuse/i
+/** Kapazität aus dem Wert („100n", „10µF/50V", „2,2µF", „4u7"); NaN = nicht lesbar */
+export function faradOf(v: string): number {
+  const m = /(\d+(?:[.,]\d+)?)\s*([pnuµμm])(\d*)/i.exec(v)
+  if (!m) return NaN
+  const k: Record<string, number> = { p: 1e-12, n: 1e-9, u: 1e-6, 'µ': 1e-6, 'μ': 1e-6, m: 1e-3 }
+  return Number(m[1].replace(',', '.') + (m[3] && !/[.,]/.test(m[1]) ? '.' + m[3] : '')) * (k[m[2].toLowerCase()] ?? NaN)
+}
+
+export function analyse(board: Board, skip: Set<number> = new Set()): Roles {
+  const gnd = board.nets.map((n, i) => i > 0 && isGround(n)), fps = board.footprints
+  const place = new Map((board.schematic?.symbols ?? []).filter(s => s.place && s.ref).map(s => [s.ref, s.place!.group]))
+  const on = new Map<number, Set<number>>()   // Netz → Bauteile
+  fps.forEach((f, i) => f.pads.forEach(p => { if (p.net > 0 && p.type !== 'np_thru') (on.get(p.net) ?? on.set(p.net, new Set()).get(p.net)!).add(i) }))
+  const netsOf = (i: number) => [...new Set(fps[i].pads.filter(p => p.net > 0 && p.type !== 'np_thru').map(p => p.net))]
+  const parts = new Map<number, PartInfo>()
+  fps.forEach((f, fi) => {
+    if (skip.has(fi) || isFiducial(f) || isTestPoint(f)) return
+    const id = idOf(f), n = new Set(f.pads.map(p => p.num)).size
+    const kind: Kind = /MountingHole/i.test(id) || (!!f.pads.length && f.pads.every(p => p.type === 'np_thru')) ? 'hole' : isAntenna(f) ? 'rf' : isConnector(f) ? 'conn'
+      : /^(SW|S|ENC)\d/i.test(f.ref) || /Button_Switch|Rotary_Encoder/i.test(id) ? 'button' : /^LED_/i.test(id.slice(id.indexOf(':') + 1)) && n <= 2 ? 'led'
+      : /^(Q|T)\d/i.test(f.ref) || (/TO-252|SOT-23\b(?!-)/i.test(id) && n === 3 && !/^(U|IC|D)/i.test(f.ref)) ? 'fet' : /^(U|IC|K|RL)\d/i.test(f.ref) || n >= 5 ? 'ic' : 'pass'
+    const group = place.get(f.ref) ?? f.ref
+    parts.set(fi, { fi, ref: f.ref, kind, group, block: group.includes(':') ? group.slice(0, group.indexOf(':')) : '', link: 0, ...(GUARD.test(f.value + ' ' + f.lib) || /^F\d/i.test(f.ref) ? { guard: true } : {}) })
+  })
+  // Schienen: Name oder mindestens drei Kondensatoren gegen Masse
+  const caps: number[] = []
+  for (const p of parts.values()) {
+    const f = fps[p.fi], ns = netsOf(p.fi)
+    if (p.kind === 'pass' && /^C\d/i.test(p.ref) && ns.length === 2 && gnd[ns[0]] !== gnd[ns[1]]) { p.farad = faradOf(f.value); caps.push(p.fi) }
+  }
+  const hot = (i: number) => netsOf(i).find(n => !gnd[n])!
+  const nCap = new Map<number, number>(); for (const c of caps) nCap.set(hot(c), (nCap.get(hot(c)) ?? 0) + 1)
+  const rail = board.nets.map((n, i) => i > 0 && !gnd[i] && (RAIL.test(n.split('/').pop() ?? '') || (nCap.get(i) ?? 0) >= 3))
+  // Controller: Funkmodul, sonst der Baustein mit den meisten belegten Pins
+  const ics = [...parts.values()].filter(p => p.kind === 'ic' || p.kind === 'rf')
+  let mcu = ics.find(p => p.kind === 'rf')?.fi ?? [...parts.values()].find(p => /^Module:/.test(idOf(fps[p.fi])))?.fi
+  if (mcu === undefined) { const c = ics.filter(p => fps[p.fi].pads.length >= 20).sort((a, b) => netsOf(b.fi).length - netsOf(a.fi).length)[0]; mcu = c?.fi }
+
+  // ── Stützkondensatoren: jeder Versorgungspin bekommt zuerst den kleinsten eigenen, danach folgen die großen ──
+  interface Need { ic: PartInfo; net: number; pads: string[]; x: number; y: number; caps: number; small: number }
+  const needs: Need[] = []
+  for (const u of ics) {
+    if (u.guard && !caps.some(c => parts.get(c)!.group === u.group)) continue
+    for (const p of fps[u.fi].pads) {
+      if (p.net <= 0 || gnd[p.net] || !nCap.has(p.net)) continue
+      const n = needs.find(q => q.ic === u && q.net === p.net && Math.hypot(q.x - p.at.x, q.y - p.at.y) < 2.7)
+      if (n) n.pads.push(p.num); else needs.push({ ic: u, net: p.net, pads: [p.num], x: p.at.x, y: p.at.y, caps: 0, small: 0 })
+    }
+  }
+  const val = (c: number) => { const v = parts.get(c)!.farad!; return Number.isFinite(v) ? v : 1e-7 }
+  // Schaltpins, Freigaben und Rückführungen sind keine Versorgungspins
+  const isFeed = (n: Need) => { const f = fps[n.ic.fi], names = f.pads.filter(p => n.pads.includes(p.num)).map(p => p.pin ?? ''); return names.some(s => s) && names.every(s => /^(~?\{?EN|FB|SW|LX|CE|SHDN|NRST|~?\{?RST|IO\d|GPIO\d|P[A-H]\d)/i.test(s)) }
+  for (const c of [...caps].sort((a, b) => val(a) - val(b) || a - b)) {
+    const p = parts.get(c)!, net = hot(c), all = needs.filter(n => n.net === net && !isFeed(n)), own = all.filter(n => n.ic.group === p.group), small = val(c) < 1e-6
+    const list = own.length ? own : p.group.includes(':') && [...parts.values()].some(q => q.group === p.group && q.kind === 'ic' && q.fi !== c && netsOf(q.fi).includes(net)) ? [] : all
+    if (!list.length) continue
+    // Regler brauchen zuerst ihre großen Kondensatoren, alle anderen Bausteine zuerst 100 nF
+    const regs = (n: Need) => fps[n.ic.fi].pads.length <= 8 && /Regulator|TO-?263|SOT-223|TSOT|SOT-89/i.test(idOf(fps[n.ic.fi]) + ' ' + (board.schematic?.symbols.find(s => s.ref === n.ic.ref)?.def ?? '')) ? 1 : 0
+    const rank = (n: Need) => (small ? n.small * 10 + (own.length ? 0 : regs(n) * 5) : n.caps - n.small ? 20 + n.caps : 0) + (small ? 0 : own.length ? 0 : (1 - regs(n)) * 2) + (n.caps ? 0.5 : 0) - fps[n.ic.fi].pads.length / 1000
+    const best = list.reduce((a, b) => rank(b) < rank(a) - 1e-9 ? b : a)
+    best.caps++; if (small) best.small++
+    p.owner = best.ic.fi; p.pin = { net, pads: best.pads }; p.link = small ? 100 : 60
+  }
+
+  // ── übrige Teile: stärkste Verbindung zu einem Ankerteil, Ketten sind erlaubt (Quarz → Lastkondensatoren) ──
+  const signalTo = (i: number, j: number) => netsOf(i).filter(n => !gnd[n] && on.get(n)!.has(j))
+  const isXtal = (i: number) => /^(Y|X)\d/i.test(fps[i].ref) || /Crystal|Oscillator/i.test(idOf(fps[i]))
+  const strength = (a: PartInfo, b: PartInfo): number => {
+    let s = 0, shared = 0
+    for (const n of signalTo(a.fi, b.fi)) {
+      const k = on.get(n)!.size, name = (board.nets[n] ?? '').toUpperCase()
+      shared++
+      // Schienen verbinden alles mit allem: sie zählen nur für Schutzteile und am Stecker
+      if (rail[n] && (k > 4 || !(a.guard || b.guard || b.kind === 'conn'))) continue
+      let w = 10 / Math.max(1, k - 1)
+      if (b.fi === mcu) w *= a.kind === 'pass' && /(^|_)(EN|N?RST|RESET|RUN|BOOT|IO0|CHIP_PU)$/.test(name) ? 1.5 : 0.7
+      if (isXtal(b.fi) || isXtal(a.fi)) w *= 1.6
+      s += w
+    }
+    if (!shared) return 0
+    if (a.group === b.group && a.group.includes(':')) s += 3
+    if (b.kind === 'conn' || parts.get(b.owner ?? -1)?.kind === 'conn') {
+      // Schutz an den Stecker; Schalter und Freilaufdiode an die Klemme ihrer Last
+      if (a.guard) s += b.kind === 'conn' ? 60 : 50
+      else if (b.kind === 'conn' && a.kind === 'fet' && signalTo(a.fi, b.fi).some(n => on.get(n)!.size <= 5)) s += 30
+      else if (b.kind === 'conn' && /^D\d/i.test(a.ref) && signalTo(a.fi, b.fi).length >= 2) s += 40
+      // Verpolschutz hinter Sicherung und TVS
+      else if (a.kind === 'fet' && b.guard && signalTo(a.fi, b.fi).some(n => on.get(n)!.size <= 6)) s += 25
+    }
+    return s
+  }
+  const root = (p: PartInfo): boolean => p.kind === 'rf' || p.kind === 'conn' || p.kind === 'button' || (p.kind === 'ic' && !(p.guard && [...parts.values()].some(q => q.kind === 'conn' && signalTo(p.fi, q.fi).length)))
+    // Anzeige-LED: eigene Einheit, außer sie hängt unmittelbar an einem Baustein, der nicht der Controller ist (Ladeanzeige)
+    || (p.kind === 'led' && !ics.some(u => u.fi !== mcu && signalTo(p.fi, u.fi).some(n => !rail[n])))
+  const done = new Set([...parts.values()].filter(p => root(p) || p.kind === 'hole').map(p => p.fi))
+  const size = new Map<number, number>()
+  const rootOf = (i: number): number => { let k = i; for (let n = 0; n < 50; n++) { const o = parts.get(k)?.owner; if (o === undefined) return k; k = o } return k }
+  for (const p of parts.values()) if (p.owner !== undefined) { done.add(p.fi); size.set(rootOf(p.fi), (size.get(rootOf(p.fi)) ?? 0) + 1) }
+  for (;;) {
+    let bs = 0, ba: PartInfo | undefined, bb: PartInfo | undefined
+    for (const a of parts.values()) {
+      if (done.has(a.fi)) continue
+      for (const i of done) {
+        const b = parts.get(i)!
+        if (b.kind === 'hole' || (b.farad !== undefined && b.pin)) continue
+        let s = strength(a, b)
+        // sehr große Einheiten nicht weiter wachsen lassen
+        if ((size.get(rootOf(i)) ?? 0) > 12) s *= 0.5
+        if (s > bs + 1e-9) { bs = s; ba = a; bb = b }
+      }
+    }
+    if (!ba || !bb || bs < 2.4) {
+      // nichts hängt mehr eng genug: das Teil mit den meisten Netzen wird selbst zum Anker (Verpolschutz, Transistorstufe, Teiler)
+      const rest = [...parts.values()].filter(p => !done.has(p.fi)).sort((a, b) => (b.kind === 'fet' ? 9 : 0) + netsOf(b.fi).length - (a.kind === 'fet' ? 9 : 0) - netsOf(a.fi).length || a.fi - b.fi)[0]
+      if (!rest) break
+      done.add(rest.fi); continue
+    }
+    ba.owner = bb.fi; ba.link = bs
+    if (isXtal(ba.fi)) ba.link = 90
+    done.add(ba.fi); size.set(rootOf(bb.fi), (size.get(rootOf(bb.fi)) ?? 0) + 1)
+  }
+  return { parts, gnd, rail, mcu }
+}
+/** Einheit eines Teils: das Ankerteil am Ende der Kette */
+export function rootOf(r: Roles, fi: number): number { let k = fi; for (let n = 0; n < 50; n++) { const o = r.parts.get(k)?.owner; if (o === undefined) return k; k = o } return k }
