@@ -17,6 +17,12 @@ export interface PlaceMetrics {
   /** Bausteinschienen ganz ohne Kondensator im Netz */
   decapNone: Metric
   protect: Metric; cohesion: Metric
+  /** Freilaufdiode bis zum Schalter oder zur Klemme (schlechteste) */
+  flyback: Metric
+  /** Versorgungsstecker bis zum ersten Teil im Strompfad (schlechtester) */
+  powerIn: Metric
+  /** Stecker mit Text im Druck neben dem Bezeichner, z. B. „24 V" oder „SDA" */
+  conLabels: Metric
   crossings: Metric; airLength: Metric
   aligned: Metric; skewed: Metric
   edge: Metric; buttons: Metric
@@ -78,6 +84,17 @@ export function placeMetrics(board: Board): PlaceMetrics {
     if (d < Infinity) coh.push({ at, refs: [f.ref, ref], net: name(net), value: r2(d), text: `${f.ref} liegt ${de(d)} mm von ${ref} entfernt (${name(net)})` })
   }
 
+  // ---------- Strompfad: Freilaufdiode am Schalter, erstes Teil am Versorgungsstecker ----------
+  const fly: Spot[] = [], entry: Spot[] = [], gapTo = (x: NetPad, l: NetPad[]) => l.reduce<{ d: number; y?: NetPad }>((m, y) => { const d = boxGap(pb(x), pb(y)); return d < m.d ? { d, y } : m }, { d: Infinity })
+  for (const f of fps) if (/^(D|CR)\d/i.test(f.ref) && f.pads.length === 2 && !/LED/i.test(text(f)) && !PROTECT.test(text(f))) for (const x of of.get(f) ?? []) {
+    const l = pads.get(x.p.net) ?? []; if (ground.has(x.p.net) || isRail(x.p.net) || !l.some(y => /^(Q|T)\d/i.test(y.f.ref)) || !l.some(y => connSet.has(y.f))) continue
+    const { d, y } = gapTo(x, l.filter(y => y.f !== f && (/^(Q|T)\d/i.test(y.f.ref) || connSet.has(y.f)))); if (y) fly.push({ at: x.p.at, refs: [f.ref, y.f.ref], net: name(x.p.net), value: r2(d, 1), text: `Freilaufdiode ${f.ref} liegt ${de(d)} mm von ${y.f.ref} entfernt` })
+  }
+  for (const f of conns) if (!/USB/i.test(text(f)) && (of.get(f)?.length ?? 0) <= 4 && (of.get(f) ?? []).some(x => ground.has(x.p.net))) for (const x of of.get(f) ?? []) {
+    if (!/^(\+?\d+V\d*|V(IN|BAT|CC|SYS|M|SUP|DC|PP)|\+?BAT|DC[_ ]?IN|PWR|SUPPLY)|IN_RAW|VIN|24V|12V/i.test(name(x.p.net).replace(/^.*\//, ''))) continue
+    const { d, y } = gapTo(x, (pads.get(x.p.net) ?? []).filter(y => !connSet.has(y.f))); if (y) entry.push({ at: x.p.at, refs: [f.ref, y.f.ref], net: name(x.p.net), value: r2(d, 1), text: `${f.ref} (${name(x.p.net)}): Das erste Teil ${y.f.ref} liegt ${de(d, 0)} mm entfernt` })
+  }
+
   // ---------- Luftlinien ohne Masse ----------
   const air: { n: number; a: NetPad; b: NetPad; l: number }[] = []
   for (const [n, xs] of pads) {
@@ -112,6 +129,9 @@ export function placeMetrics(board: Board): PlaceMetrics {
     const front = (f: Footprint) => f.side === 'top', pad = board.footprints.find(f => boxesMeet(r.z, grow(body.get(f)!, 0.5)) && f.pads.some(p => (p.type !== 'smd' || front(f) === r.front) && boxesMeet(r.z, padBox(p)))), under = pad ? undefined : board.footprints.find(f => f !== r.f && front(f) === r.front && boxesMeet(r.z, body.get(f)!))
     if (pad || under) hidden.push({ at: { x: (r.z[0] + r.z[2]) / 2, y: (r.z[1] + r.z[3]) / 2 }, refs: [r.f.ref], value: 1, text: pad ? `Bezeichner ${r.f.ref} liegt auf einem Pad von ${pad.ref}` : `Bezeichner ${r.f.ref} liegt unter ${under!.ref}` })
   }
+  // Stecker, an die jemand etwas anschließt: ohne Text daneben ist die Belegung nur im Schaltplan zu finden (USB erklärt sich selbst)
+  const words = [...board.texts, ...board.footprints.flatMap(f => f.texts.filter(t => t.text !== f.ref && t.text !== f.value))].filter(t => /SilkS/.test(t.layer) && /[A-Za-z0-9+]/.test(t.text) && !/REF\*\*|REFERENCE|\$\{/.test(t.text) && !/^[A-Z]{1,3}\d+$/.test(t.text.trim())).map(textBox)
+  const plugs = conns.filter(f => /^(J|P|X|K|CN|CON|KL)/i.test(f.ref) && !/^Module:/i.test(f.lib) && (of.get(f)?.length ?? 0) >= 2 && !/USB|SMA|RJ45|SD_?CARD/i.test(text(f))), mute = plugs.filter(f => { const z = grow(body.get(f)!, 3); return !words.some(t => boxesMeet(z, [t.minX, t.minY, t.maxX, t.maxY])) })
   const holes = board.footprints.filter(f => /MountingHole/i.test(f.lib + (f.props.FootprintId ?? '')) || f.pads.length === 1 && (f.pads[0].drill?.d ?? 0) >= 2.4).length
   const n = air.length, byGap = (x: { f: Footprint; d: number }[], t: (r: string, d: string) => string): Spot[] => x.sort((a, b) => b.d - a.d).map(({ f, d }) => ({ at: centre(f), refs: [f.ref], value: r2(d, 1), text: t(f.ref, de(d)) }))
   const spots = (a: Spot[], over: number) => [...a].sort((x, y) => y.value - x.value).filter(s => s.value > over)
@@ -120,6 +140,9 @@ export function placeMetrics(board: Board): PlaceMetrics {
     decapNear: metric('Schienen mit Kondensator bis 3 mm', '%', 100 * decaps.filter(d => d.gap <= 3).length / (decaps.length || 1), { min: 80 }, decaps.length),
     decapNone: metric('Schienen ohne Kondensator', '', none.length, { max: 0 }, railPins, none),
     protect: metric('Schutzbauteil bis Stecker', 'mm', Math.max(0, ...protect.map(p => p.value)), { max: 3 }, protect.length, spots(protect, 3)),
+    flyback: metric('Freilaufdiode bis Schalter oder Klemme', 'mm', Math.max(0, ...fly.map(p => p.value)), { max: 5 }, fly.length, spots(fly, 5)),
+    powerIn: metric('Versorgungsstecker bis zum ersten Teil', 'mm', Math.max(0, ...entry.map(p => p.value)), { max: 10 }, entry.length, spots(entry, 10)),
+    conLabels: metric('Stecker mit Beschriftung', '%', 100 * (plugs.length - mute.length) / (plugs.length || 1), { min: 100 }, plugs.length, mute.map(f => ({ at: centre(f), refs: [f.ref], value: 1, text: `${f.ref}: Im Druck steht nicht, was wo angeschlossen wird` }))),
     cohesion: metric('Kleinteil bis Partner (Mitte)', 'mm', median(coh.map(c => c.value)), { max: 1.7 }, coh.length, spots(coh, 4)),
     crossings: metric('Überkreuzte Luftlinien je Verbindung', '', cross / (n || 1), { max: 0.5 }, many ? 0 : n, [...order].sort((i, j) => hits[j] - hits[i]).filter(i => hits[i] > 2).slice(0, 8).map(i => airSpot(i, hits[i], `kreuzt ${hits[i]} andere Verbindungen`))),
     airLength: metric('Luftlinie je Verbindung, auf die Teiledichte bezogen', '', n ? airLen / n / Math.sqrt(A / fps.length) : 0, { max: 1.1 }, n, [...order].sort((i, j) => air[j].l - air[i].l).filter(i => air[i].l > 15).slice(0, 8).map(i => airSpot(i, air[i].l, `${de(air[i].l, 0)} mm Luftlinie`))),
