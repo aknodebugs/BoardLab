@@ -41,6 +41,8 @@ pair('obere Diode eines Klemmpaars', /^error:diode-polarity:D1.*verkehrt/, [J, U
 pair('nur nach Bibliotheksregel', /^warn:diode-polarity:D1: Diode liegt vermutlich/, [J, U, ['D1', 'SMAJ15A', 'Diode_SMD:D_SMA', '1:VIN 2:GND']], [J, U, ['D1', 'SMAJ15A', 'Diode_SMD:D_SMA', '1:GND 2:VIN']])
 pair('nur nach Bestückungsdruck', /^warn:diode-polarity:D1: Diode liegt vermutlich/, [J, U, ['D1', 'SMAJ15A', 'eigene:SMA', '1:VIN 2:GND', 1]], [J, U, ['D1', 'SMAJ15A', 'eigene:SMA', '1:GND 2:VIN', 1]])
 pair('LED ohne Pinnamen, Anode an Masse', /^warn:diode-polarity:D1: LED liegt vermutlich/, [J, U, M, ['R1', '1k', 'R', '1:IO1 2:N1'], ['D1', 'rot', 'LED_SMD:LED_0603', '1:GND 2:N1']], [J, U, M, ['R1', '1k', 'R', '1:IO1 2:N1'], ['D1', 'rot', 'LED_SMD:LED_0603', '1:N1 2:GND']])
+const sw = (k: string, a: string): P[] => [J, U, M, ['Q1', 'AO3400A', 'SOT-23', '1/G:IO1 2/S:GND 3/D:NK'], ['R1', '1k', 'R', '1:+3V3 2:NA'], ['D1', 'rot', 'LED_SMD:LED_0603', `1/K:${k} 2/A:${a}`]]
+pair('LED am Schalttransistor', /diode-polarity:D1/, sw('NK', 'NA'), sw('NA', 'NK'))
 const low = (s: string, d: string): P[] => [J, U, M, ['Q1', 'AO3400A', 'SOT-23', `1/G:IO1 2/S:${s} 3/D:${d}`], ['J2', 'Last', 'TerminalBlock', '1:VIN 2:OUT_N']]
 pair('N-MOSFET nach Masse', /fet-direction:Q1/, low('GND', 'OUT_N'), low('OUT_N', 'GND'))
 const div = (s: string, d: string): P[] => [J, U, ['R1', '1k', 'R', '1:CTRL 2:G1'], ['R2', '10k', 'R', '1:G1 2:GND'], ['J3', 'Steuerung', 'PinHeader', '1:CTRL 2:GND'], ['Q1', 'AO3400A', 'SOT-23', `1/G:G1 2/S:${s} 3/D:${d}`], ['J2', 'Last', 'TerminalBlock', '1:VIN 2:OUT_N']]

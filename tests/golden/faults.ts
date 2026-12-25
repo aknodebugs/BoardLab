@@ -141,7 +141,7 @@ export const FEHLER: Fehler[] = [
   { auf: 'pixel', was: 'Gate ohne Ableitwiderstand', soll: ['entwurf:info:gate-bleed'], tu: b => ohne(b, 'R4') },
   { auf: 'lagen4', was: 'Reset ohne Pull-up: Der ATmega hat ihn eingebaut, gemeldet wird nur die lose Leitung', soll: ['entwurf:info:single-pin'], neben: ['plan:warn:ein-anschluss'], tu: b => ohne(b, 'R1') },
   { auf: 'usbc', was: 'Regler: Symbol mit GND und Ausgang vertauscht', soll: ['entwurf:error:pinout', 'entwurf:error:power-pin'], tu: b => namen(b, 'U1', '1', '2') },
-  { auf: 'plan', was: 'MOSFET: Symbol mit Gate und Source vertauscht', soll: ['entwurf:error:pinout'], tu: b => namen(b, 'Q1', '1', '2') },
+  { auf: 'plan', was: 'MOSFET: Symbol mit Gate und Source vertauscht', soll: ['entwurf:error:pinout'], neben: ['entwurf:info:review-offen' /* mit falschem Transistor ist auch die Lage der LED daran nicht mehr zu beurteilen */], tu: b => namen(b, 'Q1', '1', '2') },
   { auf: 'kante', was: 'Netzname vertippt: benanntes Netz mit einem Anschluss', soll: ['entwurf:info:single-pin'], neben: ['plan:warn:ein-anschluss'], tu: b => { pad(b, 'J2.3').net = net(b, 'AUX'); const at = pinAt(b, 'J2.3'); b.schematic!.nc = b.schematic!.nc.filter(p => Math.hypot(p.x - at.x, p.y - at.y) > 0.01); b.schematic!.labels.push({ at, text: 'AUX' }) } },
   { auf: 'funk', was: 'ESP32: EN ohne Pull-up', soll: ['entwurf:warn:esp32-en', 'entwurf:info:reset-pull'], tu: b => ohne(b, 'R1') },
   { auf: 'funk', was: 'ESP32: Strapping-Pin IO8 ohne Pull-up', soll: ['entwurf:info:esp32-strap'], neben: ['entwurf:info:single-pin', 'plan:warn:ein-anschluss'], tu: b => ohne(b, 'R2') },

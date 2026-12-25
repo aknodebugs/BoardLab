@@ -5,6 +5,7 @@ import { bringupChecklist } from '../src/core/bringup/checklist'
 import { nominalOf, planNetVolts, setNetVoltageTool } from '../src/core/design/netVolts'
 import { loadProject, saveProject } from '../src/core/edit/project'
 import type { Board, Footprint, Pad } from '../src/core/model'
+import { APPROVAL_STEPS, digest } from '../src/core/review/approvals'
 import { clampCheck } from '../src/core/review/clamp'
 import { deratingChecks, limitCtx, type LimitCheck } from '../src/core/review/derating'
 import { reverseLoads, switchedNets } from '../src/core/review/feeds'
@@ -123,6 +124,7 @@ console.log('Eingetragene Netzspannungen')
   // Netz umbenannt: Der Eintrag zieht mit
   const ren = moveNetSettings(b, { ...b, nets: b.nets.map(n => n === 'VIN_EXT' ? 'EINGANG' : n) }, [{ from: 'VIN_EXT', to: 'EINGANG' }], 'name').board
   ok(ren.netVolts?.EINGANG?.nom === 24 && !ren.netVolts.VIN_EXT, 'beim Umbenennen des Netzes zieht die Spannung mit')
+  ok(APPROVAL_STEPS.some(s => /Spannung an VIN_EXT/.test(JSON.stringify(digest(b, s.id)))), 'eine geänderte Spannung hebt die Freigabe der Regeln auf')
   // Werkzeug
   const r = setNetVoltageTool(build(chain), { net: 'vin_ext', volts: 12 }), out = r.out as { source: string; passed_on_to?: string[] }
   ok(r.board.netVolts?.VIN_EXT.max === 12 && out.source === 'nutzer' && !!out.passed_on_to?.includes('VIN_RAW'), `set_net_voltage: gilt auch für ${out.passed_on_to?.join(', ')}`)

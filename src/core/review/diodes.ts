@@ -5,7 +5,7 @@ import { isPin } from '../model'
 import type { Footprint, Pad, Vec2 } from '../model'
 import { mpnOf } from '../export/jlc'
 import { mainsName, netLeaf } from '../netNames'
-import { prefix, type LimitCtx } from './derating'
+import { fetChannel, fetNets, isFet, prefix, type LimitCtx } from './derating'
 import { regulatorNets } from './voltages'
 
 export type EndHow = 'Pinname' | 'Bibliothek' | 'Druck'
@@ -51,8 +51,17 @@ const SOURCE_NET = /^\+?(V_?USB|VBUS|V?BAT|VIN|VDC|VCC|VDD|\d+V\d*)/
 /** Was an der Lage nicht stimmt, wenn k die Kathode und a die Anode ist; undefined = nichts auszusetzen oder nicht zu beurteilen */
 function wrongWay(c: LimitCtx, f: Footprint, k: number, a: number, calm: boolean): string | undefined {
   const name = (n: number) => c.name(n), v = (n: number) => c.v(n) ?? 0
-  if (isLedPart(f)) return calm && c.gnd(a) && !c.gnd(k) ? `Die Anode liegt an Masse, die Kathode an ${name(k)}. So leuchtet sie nie.` : undefined
   const on = (n: number) => c.on(n).filter(x => x.f !== f && !x.f.dnp)
+  /** Transistor, der n nach Masse schaltet */
+  const sinks = (n: number) => on(n).find(x => {
+    if (isFet(c, x.f)) { const t = fetNets(c, x.f); return fetChannel(c, x.f) !== 'P' && t.d === n && !!t.s && c.gnd(t.s) }
+    const r = c.roles(x.f); return /^(Q|T|TR|VT)$/.test(prefix(x.f)) && /^(C|COLLECTOR)$/.test(r.get(x.pad.num) ?? '') && x.f.pads.some(q => c.gnd(q.net) && /^(E|EMITTER)$/.test(r.get(q.num) ?? ''))
+  })
+  if (isLedPart(f)) {
+    if (calm && c.gnd(a) && !c.gnd(k)) return `Die Anode liegt an Masse, die Kathode an ${name(k)}. So leuchtet sie nie.`
+    const plus = v(k) > 0 || on(k).some(x => prefix(x.f) === 'R' && c.far(x.f, k).some(m => v(m) > 0)), q = plus && !(v(a) > 0) ? sinks(a) : undefined
+    return q && `Die Kathode liegt an Plus, die Anode am Schalttransistor ${q.f.ref}. So leuchtet sie nie.`
+  }
   /** Diode, deren Kathode an n liegt und deren Anode Masse ist */
   const lower = (n: number) => on(n).find(x => { if (!isDiodeRef(x.f) || isLedPart(x.f) || isBidir(x.f)) return false; const e = diodeEnds(c, x.f); return e?.k === n && c.gnd(e.a) })
   // Schutzbauteile an einer Signalleitung (Varistor, ESD-Diode als „TVS1") wirken oft in beide Richtungen: nur bei sicherem Einwegtyp
@@ -60,6 +69,9 @@ function wrongWay(c: LimitCtx, f: Footprint, k: number, a: number, calm: boolean
   if (calm && c.gnd(k) && !c.gnd(a) && !SMALL.test(`${f.value} ${f.lib}`)) return `Die Kathode liegt an Masse, die Anode an ${name(a)}. Die Diode leitet, sobald dort mehr als etwa 0,7 V anliegen; auch Z- und Schutzdioden gehören mit der Kathode an Plus.`
   // Begrenzt wird eine Signalleitung. An einer Versorgung ist dieselbe Diode die Einspeisung, die Partnerdiode der Überspannungsschutz
   if (v(a) > 0 && !c.gnd(k) && !c.volts.get(k)?.sources.some(s => s.kind !== 'diode' && s.kind !== 'teiler')) { const q = lower(k); if (q) return `Zusammen mit ${q.f.ref} soll sie ${name(k)} begrenzen. Dafür gehört die Kathode an ${name(a)}, sonst liegt ${name(k)} dauernd auf Plus.` }
+  // Freilauf: Kathode am Schalttransistor nach Masse, Anode an Plus
+  const sw = v(a) > 0 && !c.gnd(k) ? sinks(k) : undefined
+  if (sw) return `Als Freilaufdiode gehört sie mit der Kathode an ${name(a)}. So schließt sie die Versorgung kurz, sobald ${sw.f.ref} einschaltet.`
   const conn = (n: number) => on(n).some(x => /^(J|P|CN|USB|X|CON|BT|BAT|TB)$/.test(prefix(x.f)))
   const reg = (n: number) => on(n).some(x => { const r = regulatorNets(c.board, x.f, c.gnd, c.roles(x.f)); return r?.inp === n || r?.out === n })
   const pulled = on(k).some(x => prefix(x.f) === 'R' && c.far(x.f, k).some(m => v(m) > 0))
