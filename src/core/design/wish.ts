@@ -3,6 +3,8 @@
 // Parser gar nicht verbraucht hat. Zu jedem offenen Punkt gehört der Weg, ihn von Hand zu bauen.
 import { controllerInText, coverage, LIMITS, loadLimit, parseRequirements, type Coverage, type Requirements } from './requirements'
 import { VNH5019 } from './bridge'
+import { SENSE_MAX_A } from './sense'
+import { DRV8871 } from './modules'
 import { controllerById, findController } from './controllers'
 import type { DesignPlan } from './plan'
 import { builtFacts, relayPlanned } from './built'
@@ -47,7 +49,7 @@ const CONCEPTS: Concept[] = [
   { re: /\bservice-?life|laufzeit\w*|(?:\d+|ein(?:e|en)?|zwei|drei|halbes?)\s+(?:jahre?n?|monate?n?|wochen?|tage?n?)\b(?:\s+(?:laufen|halten|durchhalten|betrieb))?/g, what: 'Laufzeit', check: () => taken('nur geschätzt (runtime), am Muster messen') },
   { re: /garagentor\w*|torantrieb\w*|toröffner\w*|rolll?ad\w*|jalousie\w*|markise\w*|türöffner\w*|haustür\w*/g, what: 'Antrieb ansteuern', check: c => has(c, 'relay') ? yes('über Relaiskontakt') : has(c, 'lowside', 'highside') ? yes('über Lastausgänge') : open('kein Ausgang eingeplant', 'place_block "lowside" ergänzen und ein externes Relais anschließen.') },
   { re: /bodenfeuchte\w*/g, what: 'Bodenfeuchtefühler', check: c => has(c, 'i2c') ? taken('Fühler mit I²C am gemeinsamen Stecker') : open('kein Anschluss eingeplant', 'I²C-Fühler: place_block "i2c"; analoge Fühler: ADC-Pin mit 1 kΩ und 100 nF.') },
-  { re: /drohnen?\b|quad(?:ro)?copter\w*/g, what: 'Drohne: Motoren', check: c => has(c, 'motor', 'motor_1', 'motor_hv', 'motor_big', 'motor_ls') ? yes('Motorstufe') : open('keine Motorstufe im Plan', 'place_block "lowside" je Bürstenmotor oder Stiftleiste für fertige ESC.') },
+  { re: /drohnen?\b|quad(?:ro)?copter\w*/g, what: 'Drohne: Motoren', check: c => has(c, 'motor', 'motor_1', 'motor_hv', 'motor_big', 'motor_ls') ? yes('Motorstufe') : has(c, 'j_esc1') ? yes('Anschlüsse für fertige ESC; der Motorstrom läuft nicht über die Platine') : open('keine Motorstufe im Plan', 'place_block "lowside" je Bürstenmotor oder Stiftleiste für fertige ESC.') },
   { re: /bus-?schutz\w*/g, what: 'Busschutz', check: c => c.req.extras?.includes('busprotect') ? undefined : open('ohne CAN oder RS-485 nicht eingesetzt', 'Bus im Wunsch nennen.') },
   { re: /\bpico\b/g, what: 'Pico', check: c => /^pico/.test(c.req.mcu) ? undefined : open('gemeint ist wohl der Raspberry Pi Pico – Controller noch nicht entschieden', 'answers {"mcu": "Raspberry Pi Pico"}') },
   { re: /relais\w*/g, what: 'Relais', check: c => has(c, 'relay') ? yes('auf der Platine') : !has(c, 'lowside', 'highside') ? undefined : /auf der platine/.test(c.answers.get('relais.ort') ?? '') ? open('neben anderen Lasten nur als Lastausgang gebaut', 'place_block "relay" je Relais ergänzen oder die Relais außen anschließen.') : taken('extern an den Lastausgängen, nicht auf der Platine') },
@@ -101,9 +103,11 @@ function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
     if (near(r.loadCurrentWish, a) && !near(r.loadCurrent, a)) return miss('A', `gebaut für höchstens ${String(r.loadCurrent ?? 0.5).replace('.', ',')} A`, 'Last über externes Schütz oder Leistungsmodul schalten.')
     if (near(r.loadCurrent, a) && r.features.includes('load')) return a <= loadLimit(r) ? yes('Strom je Lastausgang') : miss('A', 'mehr, als der Lastschalter im Baukasten schafft', 'Last über externes Schütz oder Leistungsmodul schalten.')
     if (near(r.relayAmps, a)) return yes('Strom je Relaiskontakt')
-    if (near(r.motorCurrent, a)) return a <= (r.motorDrive === 'single' ? LIMITS.brushedA : has(c, 'motor_big') ? VNH5019.amps : LIMITS.drv8833A) && r.features.includes('motor') ? yes('Motorstrom') : miss('A', 'über der Grenze des Motortreibers', 'Fertiges Motortreiber-Modul außen anschließen.')
+    if (near(r.motorCurrent, a)) return a <= (r.motorDrive === 'single' ? LIMITS.brushedA : has(c, 'motor_big') ? VNH5019.amps : has(c, 'motor_hv') ? DRV8871.peak : LIMITS.drv8833A) && r.features.includes('motor') ? yes('Motorstrom') : miss('A', 'über der Grenze des Motortreibers', 'Fertiges Motortreiber-Modul außen anschließen.')
     if (near(r.railCurrent, a)) return a <= LIMITS.railA ? yes('Strom der Schiene') : miss('A', `Regler schafft ${LIMITS.railA} A`, handFor(''))
     if (r.railCurrent && a > r.railCurrent && r.mcu === 'none') return miss('A', `gebaut für höchstens ${String(r.railCurrent).replace('.', ',')} A`, 'Regler durch einen stärkeren ersetzen, Leiterbahnen und Klemme anpassen.')
+    if (near(r.pixelCurrent, a) && has(c, 'ledstrip')) return yes('Strom des LED-Streifens')
+    if (near(r.senseCurrent, a) && r.extras?.includes('isense')) return a <= SENSE_MAX_A ? yes('Strom durch die Messung') : miss('A', `der Messwiderstand trägt ${SENSE_MAX_A} A`, 'Kleineren Messwiderstand mit mehr Leistung und stärkere Klemmen von Hand einsetzen.')
     if (/sicherung|fuse|ladestrom|netzteil|versorgung/.test(around)) return taken('Angabe zur Versorgung – mit net_currents vergleichen')
     return miss('A', 'keinem Ausgang und keiner Schiene zugeordnet', HAND)
   }

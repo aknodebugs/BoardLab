@@ -250,7 +250,7 @@ export function lowsideBlock(amps: number, kind: LoadKind, vMax = 12, pwm = fals
       { key: 'R1', symbol: 'Device:R', value: '4k7', footprint: R, lcsc: 'C23162', at: [-24, 6], board: [-15, 1.8, 90] },
       { key: 'R2', symbol: 'Device:R', value: String(RG), footprint: R, lcsc: 'C23345', at: [-6, -1], rot: 90, board: [-13.2, -1.8, 90] },
       { key: 'R3', symbol: 'Device:R', value: low ? '220' : '2k2', footprint: low ? R : R12, lcsc: low ? 'C22962' : 'C17948', at: [-10, -7], board: [-9.2, -4, 0] },
-      { key: 'C', symbol: 'Device:C', value: '1µF', footprint: C6, lcsc: 'C15849', at: [-18, -7], board: [-13.2, 1.8, 90] },
+      { key: 'C', symbol: 'Device:C', value: '1µF/50V', footprint: C6, lcsc: 'C15849', at: [-18, -7], board: [-13.2, 1.8, 90] },
       { key: 'DZ', symbol: 'Device:D_Zener', value: 'BZT52C12', footprint: 'Diode_SMD:D_SOD-123', lcsc: 'C173429', at: [-22, -7], rot: 90, board: [-17.2, 0, 90] },
       ...dPart([0.6, diode?.type === 'B560C' ? -7.4 : -5.8, 0])
     ],
@@ -315,7 +315,7 @@ export function highsideBlock(d: HighSideDesign, amps: number, kind: LoadKind): 
       { key: 'U', symbol: GATE_DRIVER.symbol, value: GATE_DRIVER.type, footprint: GATE_DRIVER.footprint, lcsc: GATE_DRIVER.lcsc, at: [-14, 0], board: [-9.6, 0, 0] },
       { key: 'R2', symbol: 'Device:R', value: String(RG), footprint: R, lcsc: 'C23345', at: [-6, -1], rot: 90, board: [-13.2, -1.8, 90] },
       { key: 'R3', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-4, -6], board: [-15, -1.8, 90] },
-      { key: 'C', symbol: 'Device:C', value: '1µF', footprint: C6, lcsc: 'C15849', at: [-10, -7], board: [-13.2, 1.8, 90] },
+      { key: 'C', symbol: 'Device:C', value: '1µF/50V', footprint: C6, lcsc: 'C15849', at: [-10, -7], board: [-13.2, 1.8, 90] },
       { key: 'R4', symbol: 'Device:R', value: '220', footprint: R, lcsc: 'C22962', at: [-18, -7], board: [-9.6, 3.4, 0] },
       { key: 'DV', ...Z18, at: [-22, -7], rot: 90, board: [-17.2, 0, 90] }
     )
@@ -332,7 +332,7 @@ export function highsideBlock(d: HighSideDesign, amps: number, kind: LoadKind): 
     )
   } else {
     parts.push(
-      // ausgeschaltet liegt am Kollektor die volle Stoßspannung: über 32 V (80 % von 40 V) der MMBT5551 mit 160 V, gleiche Pinfolge B, E, C
+      // ausgeschaltet liegt am Kollektor die volle Stoßspannung: über 32 V (80 % von 40 V) der MMBT5551 mit 160 V, gleiche Pinfolge B, E, C (JSCJ MMBT5551, gelesen 25.12.2026)
       { key: 'T', ...(d.surge > 32 ? { symbol: 'Transistor_BJT:MMBT5551L', value: 'MMBT5551', lcsc: 'C2145' } : { symbol: 'Transistor_BJT:MMBT3904', value: 'MMBT3904', lcsc: 'C20526' }), footprint: 'Package_TO_SOT_SMD:SOT-23', at: [-14, 2], board: [-9.6, 0, 0] },
       { key: 'R2', symbol: 'Device:R', value: '1k', footprint: R, lcsc: 'C21190', at: [-20, 2], rot: 90, board: [-13.2, 1.8, 90] },
       { key: 'R3', symbol: 'Device:R', value: ohm(d.rPull), footprint: R, lcsc: lcscR(d.rPull), at: [-4, -6], board: [-13.2, -1.8, 90] }

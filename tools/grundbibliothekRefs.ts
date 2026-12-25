@@ -9,7 +9,8 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BLOCKS, type CircuitBlock } from '../src/core/schematic/blocks'
 import { connectorBlock, planDesign } from '../src/core/design/plan'
-import { busProtectBlock, buttonBlock, inputBlock, preampBlock, protectBlock, pwrledBlock, signalBlock, smaBlock, TVS_SMAJ, vsenseBlock } from '../src/core/design/extras'
+import { escPlugBlock, escPullBlock } from '../src/core/design/esc'
+import { busProtectBlock, buttonBlock, inputBlock, inputFeedBlock, preampBlock, protectBlock, pwrledBlock, signalBlock, smaBlock, TVS_SMAJ, vsenseBlock } from '../src/core/design/extras'
 import { EXTRAS, FEATURES, normalizeRequirements, defaultRequirements, type Extra, type Feature, type PowerSource, type Requirements } from '../src/core/design/requirements'
 import { availableControllers } from '../src/core/design/controllers'
 import { highSideDesign, highsideBlock, lowsideBlock, TERMINALS } from '../src/core/design/loads'
@@ -120,7 +121,7 @@ export function collectRefs(): Refs {
   const volts = [...new Set([...TVS_SMAJ.map(t => t[0]), ...TVS_SMAJ.map(t => t[0] + 0.5)])].concat([3.3, 4.2, 40, 60])
   for (const v of volts) for (const a of [0.1, 0.5, 1, 2, 2.5, 4, 8]) fromBlock(protectBlock(v, a), 'Eingangsschutz (extras.ts)')
   for (const v of [3.3, 4.2, 5, 9, 12, 15, 24, 30, 36, 48, 60]) fromBlock(vsenseBlock(v), 'Spannungsmessung (extras.ts)')
-  for (const b of [pwrledBlock(), buttonBlock(), signalBlock(), preampBlock(), smaBlock(), inputBlock(12), inputBlock(24), busProtectBlock()]) fromBlock(b, `Ergänzung ${b.id} (extras.ts)`)
+  for (const b of [pwrledBlock(), buttonBlock(), signalBlock(), preampBlock(), smaBlock(), inputBlock(5, true), inputBlock(12), inputBlock(24), inputFeedBlock(24), escPlugBlock(1), escPullBlock(4), busProtectBlock()]) fromBlock(b, `Ergänzung ${b.id} (extras.ts)`)
 
   // 2. Pläne
   for (const req of requirementSweep()) {

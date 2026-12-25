@@ -6,6 +6,9 @@ type P = RegExp | null
 export const SAID: Record<string, P[]> = {
   'drohne.motor': [/(?:kleine?[nr]?|winzige?[nr]?)\s+(?:bürsten\w*|dc-?\s?motor\w*|motor\w*|glockenanker\w*)|\b(?:615|716)(?:er)?\b/, /\b(?:8520|1020)(?:er)?\b|größere?[nr]?\s+(?:bürsten\w*|dc-?\s?motor\w*|motor\w*)/, /bldc|brushless|bürstenlos\w*|\bescs?\b|fahrtenregler/],
   'drohne.rahmen': [/platine (?:ist|soll|als|wird|dient)[^.;]{0,25}rahmen|rahmen aus (?:der )?platine/, /25[,.]5/, /30[,.]5/],
+  'esc.bec': [null, /\bbec\b/],
+  'esc.rahmen': [null, /30[,.]5/, /25[,.]5/, /platine (?:ist|soll|als|wird|dient)[^.;]{0,25}rahmen|rahmen aus (?:der )?platine/],
+  'eingang.art': [/endschalter\w*|reed\w*|trocken\w* kontakt\w*/, /\bsps\b|näherungsschalter\w*|initiator\w*/],
   'drohne.imu': [/(?:\bimu\b|gyro\w*|lagesensor\w*)[^.;,]{0,20}(?:auf (?:der|die) platine|onboard)/, /(?:\bimu\b|gyro\w*|lagesensor\w*|mpu-?\d+)[^.;,]{0,25}(?:als modul|modul\b|am stecker|extern)/],
   'drohne.funk': [/handy\w*|smartphone\w*|\bapp\b|(?:über|per) (?:wlan|wifi)/, /fernsteuer\w*|fernbedienung\w*|empfänger\w*|\bs\.?bus\b|\belrs\b|expresslrs|\bcrsf\b/],
   'drohne.akkustand': [/akku(?:spannung|stand)\w*[^.;,]{0,12}(?:mess|überwach|anzeig)\w*|akkumess\w*/, /(?:ohne|keine?)\s+akku(?:mess|stand|spannungs)\w*|akku(?:spannung|stand) nicht messen/],

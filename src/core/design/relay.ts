@@ -45,7 +45,7 @@ const G5V1: RelayType = {
  * Songle SRD-xxVDC-SL-C: Datenblatt SRD, gelesen 25.12.2026. Form C 7 A bei 28 V DC ohmsch, 3 A induktiv; Spule 0,36 W, zieht bei 75 % an, höchstens
  * 120 %, −25 … 70 °C; Prüfspannung Spule–Kontakt 1500 V AC. Das Blatt nummeriert die Stifte nicht: Die Lage von COM (Mitte), Spule, Ruhe- und
  * Arbeitskontakt im Anschlussbild (Ansicht von unten) stimmt mit Symbol und Footprint der Bauform (Sanyou SRD Form C) und mit dem
- * EasyEDA-Bauteil zu C35449 überein. Lager JLCPCB am 25.12.2026: 03 4743, 05 8648, 12 91810, 24 6894 Stück.
+ * EasyEDA-Bauteil zu C35449 überein; am Anschlussbild S. 2 des Songle-Blatts am 25.12.2026 noch einmal verglichen. Lager JLCPCB am 25.12.2026: 03 4743, 05 8648, 12 91810, 24 6894 Stück.
  */
 const SRD: RelayType = {
   type: 'power', name: 'Songle SRD', symbol: 'Relay:SANYOU_SRD_Form_C', footprint: 'Relay_THT:Relay_SPDT_SANYOU_SRD_Series_Form_C',

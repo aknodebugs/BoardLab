@@ -1,4 +1,5 @@
 // USB-Seriell-Wandler für Controller ohne USB (ESP32-WROOM, ESP8266, ATmega): CH340C an 3,3 V, damit die Pegel zum Controller passen.
+// Transistoren MMBT3904: JSCJ Rev. 2.1, gelesen 25.12.2026 – 1 Basis, 2 Emitter, 3 Kollektor, 40 V, 200 mA. CH340C: Pintabelle SOP16 in CH340DS1 V3C, Pin 1 GND … 16 VCC wie im Symbol.
 // V3 liegt bei 3,3 V Versorgung an VCC (WCH CH340, Datenblatt 1, Pin V3). Reset und Startart schalten zwei Transistoren aus DTR und RTS:
 // Geprüft am 25.12.2026: gleiche Schaltung und gleiche Wahrheitstabelle wie im Schaltplan ESP32_DevKitc_V4 von Espressif (06.12.2017, „Auto program“:
 // Q1 Basis über 10 kΩ an DTR, Emitter an RTS, Kollektor an EN; Q2 spiegelbildlich an IO0). DTR# und RTS# sind am CH340C wie dort am CP2102N aktiv Low

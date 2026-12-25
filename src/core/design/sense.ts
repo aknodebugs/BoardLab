@@ -1,7 +1,7 @@
 // Strommessung am Eingang und Anschluss für ein RFID-Lesemodul.
 import type { CircuitBlock } from '../schematic/blocks'
 
-const C6 = 'Capacitor_SMD:C_0603_1608Metric'
+const C6 = 'Capacitor_SMD:C_0603_1608Metric', R6 = 'Resistor_SMD:R_0603_1608Metric'
 /** Messwiderstand 10 mΩ, 2 W, 1 %, 2512 (PSA FMF25FPJR010-LH, LCSC C105366, 65338 Stück am 25.12.2026) */
 export const SHUNT = { ohm: 0.01, watt: 2 } as const
 /** Höchster Dauerstrom durch den Messwiderstand: halbe Nennleistung (1 W) */
@@ -26,12 +26,18 @@ export function currentSenseBlock(surge: number): CircuitBlock {
     id: 'isense', title: `Strommessung (${s.type}, Messwiderstand 10 mΩ)`, descr: 'Misst Strom und Spannung der Versorgung über I²C, bis 10 A.',
     parts: [
       { key: 'R', symbol: 'Device:R', value: '10mΩ/2W', footprint: 'Resistor_SMD:R_2512_6332Metric', lcsc: 'C105366', at: [0, -8], board: [0, 0, 0] },
-      { key: 'U', symbol: s.symbol, value: s.value, footprint: s.footprint, lcsc: s.lcsc, at: [0, 6], board: [0, 4.6, 90] },
-      { key: 'C', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [14, 6], board: [4, 4.6, 90] }
+      { key: 'U', symbol: s.symbol, value: s.value, footprint: s.footprint, lcsc: s.lcsc, at: [0, 6], board: [0, 8, 90] },
+      { key: 'C', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [24, 8], board: [4, 8, 90] },
+      // Eingangsfilter nach INA219 Kap. 8.4.1, Bild 14: 10 Ω je Leitung. Die Messleitungen sind damit eigene dünne Netze und nicht Teil der Lastbahn
+      { key: 'R1', symbol: 'Device:R', value: '10', footprint: R6, lcsc: 'C22859', at: [-18, -2], rot: 90, board: [-1.6, 3.6, 90] },
+      { key: 'R2', symbol: 'Device:R', value: '10', footprint: R6, lcsc: 'C22859', at: [18, -2], rot: 90, board: [1.6, 3.6, 90] },
+      { key: 'C1', symbol: 'Device:C', value: '100n/50V', footprint: C6, lcsc: 'C14663', at: [-24, 8], board: [-4, 8, 90] }
     ],
     nets: [
-      { name: 'VIN_S', kind: 'power', pins: ['R.1', pin(big ? 'Vin+' : 'IN+')], descr: 'Seite der Versorgung' },
-      { name: 'VIN', kind: 'power', pins: ['R.2', pin(big ? 'Vin-' : 'IN-'), ...(big ? [pin('Vbus')] : [])], descr: 'Seite der Verbraucher' },
+      { name: 'VIN_S', kind: 'power', pins: ['R.1', 'R1.1'], descr: 'Seite der Versorgung' },
+      { name: 'VIN', kind: 'power', pins: ['R.2', 'R2.1'], descr: 'Seite der Verbraucher' },
+      { name: 'SNS_P', kind: 'local', pins: ['R1.2', 'C1.1', pin(big ? 'Vin+' : 'IN+')] },
+      { name: 'SNS_N', kind: 'local', pins: ['R2.2', 'C1.2', pin(big ? 'Vin-' : 'IN-'), ...(big ? [pin('Vbus')] : [])] },
       { name: '+3V3', kind: 'power', pins: [pin('VS'), 'C.1'] },
       { name: 'GND', kind: 'power', pins: [pin('GND'), pin('A0'), pin('A1'), 'C.2'] },
       { name: 'SDA', kind: 'port', pins: [pin('SDA')] }, { name: 'SCL', kind: 'port', pins: [pin('SCL')] }
@@ -39,6 +45,7 @@ export function currentSenseBlock(surge: number): CircuitBlock {
     ...(big ? { nc: [pin('~{Alert}')] } : {}),
     notes: [
       `Adresse 0x40. 1 A ergibt 10 mV am Messwiderstand; kleinste Stufe der Anzeige rund ${big ? '0,1' : '1'} mA (Richtwert, dazu 1 % Toleranz des Widerstands).`,
+      '10 Ω in jeder Messleitung und 100 nF dazwischen halten Störungen fern (Datenblatt, Eingangsfilter).',
       'Die beiden Messleitungen gehören innen an die Pads des Messwiderstands, nicht an die stromführende Bahn (Vierleitermessung).'
     ]
   }

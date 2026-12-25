@@ -533,7 +533,7 @@ const usdIn = (t: string) => { const m = /\+(\d+),(\d\d) \$ je Platine/.exec(t);
   const base = r.asked.filter(q => !DEVICE.test(q))
   ok(base.length === 2 && /mitgedacht/.test(base[0]) && /So bauen/.test(base[1]) && r.asked.length > 2, 'zwei Fragen nach denen zum Gerät: Ergänzungen, dann Plan freigeben')
   const ch = r.chooses[0]
-  ok(!!ch && ['protect', 'busprotect'].every(id => ch.items.some(i => i.id === id && i.recommended)) && ch.items.every(i => i.kind === 'hint' || i.cost.perBoard > 0), `Mitdenken bei 24 V und CAN: Eingangsschutz und Busschutz empfohlen, jede Ergänzung mit Mehrkosten (${ch?.items.map(i => (i.recommended ? '*' : '') + i.id).join(' ')})`)
+  ok(!!ch && !ch.items.some(i => i.id === 'busprotect') && ['protect'].every(id => ch.items.some(i => i.id === id && i.recommended)) && ch.items.every(i => i.kind === 'hint' || i.cost.perBoard > 0), `Mitdenken bei 24 V und CAN: Eingangsschutz empfohlen (Busschutz ist immer dabei), jede Ergänzung mit Mehrkosten (${ch?.items.map(i => (i.recommended ? '*' : '') + i.id).join(' ')})`)
   ok(!p.req?.extras?.length && p.phases.find(x => x.id === 'ergaenzungen')?.detail === 'ohne Ergänzungen', '„Ohne Ergänzungen" baut nichts dazu')
   ok(!!p.plan && p.plan.gpio.some(g => g.signal === 'CAN_TX') && p.plan.decisions.length >= 3, 'Plan mit GPIO und Entscheidungen')
   ok(!!p.score && (p.score.score ?? 0) > 40, `Bewertung vorhanden: ${p.score?.score} (${p.score?.grade})`)

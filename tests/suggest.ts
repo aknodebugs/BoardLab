@@ -30,7 +30,7 @@ const ids = (t: string) => { const r = suggest(req(t), t); return { all: r.list.
   const a = ids('Akku-Sensor mit ESP32 und Temperatursensor, Logger mit Zeitstempel')
   ok(['vsense', 'i2c', 'hint:rtc'].every(x => a.rec.includes(x)) && !a.rec.includes('led'), `Akku-Logger: Akkustand, I²C, RTC empfohlen, keine Dauer-LED (${a.rec.join(' ')})`)
   const can = ids('ESP32 mit CAN-Bus an 12 V')
-  ok(can.rec.includes('busprotect'), 'CAN: Busschutz empfohlen')
+  ok(!can.all.includes('busprotect'), 'CAN: Busschutz ist immer dabei und wird nicht mehr zur Wahl gestellt')
   const none = ids('USB-C LED-Lampe ohne Controller')
   ok(none.all.every(x => x === 'pwrled'), `ohne Controller: nur Betriebs-LED zur Wahl (${none.all.join(' ')})`)
   ok(!topics(req('Status-LED als Signal für den Nutzer')).has('freq'), '„Signal" allein ist kein Frequenzeingang')
@@ -100,7 +100,7 @@ const ids = (t: string) => { const r = suggest(req(t), t); return { all: r.list.
     ['Frequenzzähler mit Vorverstärker und SMA-Buchse, ESP32, USB-C', [['signal', 'preamp', 'sma'], ['signal'], ['signal', 'sma']]],
     ['Frequenzzähler mit ESP32 und USB-C für kleine Signale', [['signal', 'preamp'], ['signal', 'preamp', 'sma']]],
     ['ESP32 Steuerung 24 V Hutschiene mit 4 Relais und Endschaltern', [['protect', 'inputs', 'pwrled', 'vsense', 'led', 'button']]],
-    ['ESP32 mit CAN-Bus an 12 V mit Frequenzeingang', [['busprotect', 'protect', 'signal', 'preamp', 'sma', 'vsense', 'pwrled', 'led', 'button', 'i2c']]]
+    ['ESP32 mit CAN-Bus an 12 V mit Frequenzeingang', [['protect', 'signal', 'preamp', 'sma', 'vsense', 'pwrled', 'led', 'button', 'i2c']]]
   ]
   for (const [t, picks] of cases) {
     const r = req(t), list = suggest(r, t).list, none = applySuggestions(r, list, [])

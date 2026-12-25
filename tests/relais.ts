@@ -58,14 +58,15 @@ console.log('Garagentor')
 const tor = build('Ich brauche eine Steuerung für mein Garagentor').b
 {
   const k = tor.footprints.find(f => /^K\d/.test(f.ref)), sides = isolatedSides(tor), nr = netRules(tor), rel = sides.find(s => s.kind === 'relay')
-  ok(!!k && /G5V-1 DC24/.test(k.value) && rel?.nets.length === 3 && sides.some(s => s.kind === 'input'), `Relais mit drei freien Kontakten, Eingänge getrennt (${k?.value})`)
+  ok(!!k && /G5V-1 DC24/.test(k.value) && rel?.nets.length === 3 && !sides.some(s => s.kind === 'input') && tor.nets.includes('DI_FUSED'), `Relais mit drei freien Kontakten; Endlagen als trockene Kontakte, aus der Platine gespeist (${k?.value})`)
   ok(!!rel && rel.nets.every(n => nr[n].allLayers && nr[n].clearance === RELAY_GAP) && crossClearance(nr, rel.nets[0], rel.nets[1]) === 0, 'Trennabstand als Netzklasse über alle Lagen, nicht zwischen den Kontakten desselben Relais')
   const e = errors(tor); ok(!e.length, `keine Regelfehler ${e.slice(0, 2).join('; ')}`)
   const ql = layoutQuality(tor); ok(ql.notJudged.some(t => /getrennten Seiten/.test(t)) && !ql.findings.some(f => /DI_|REL1_/.test(f.text) && /Massefläche|Stromschleife/.test(f.text)), 'Bewertung verlangt keine Masse unter der getrennten Seite und sagt, dass sie dort nicht misst')
   // Gegenprobe: fremde Bahn auf der anderen Lage quer unter der Eingangsseite
-  const inp = sides.find(s => s.kind === 'input')!, t = tor.tracks.filter(t => inp.nets.includes(t.net)).sort((a, b) => Math.hypot(b.a.x - b.b.x, b.a.y - b.b.y) - Math.hypot(a.a.x - a.b.x, a.a.y - a.b.y))[0]
-  const m = { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, net = tor.nets.findIndex(n => /3V3/.test(n)), other = t.layer === 'F.Cu' ? 'B.Cu' : 'F.Cu'
-  const bad = runDrc({ ...tor, tracks: [...tor.tracks, { a: { x: m.x - 0.5, y: m.y - 0.5 }, b: { x: m.x + 0.5, y: m.y + 0.5 }, w: 0.3, layer: other, net }] }).violations.filter(v => v.severity === 'error' && /^Trennstrecke/.test(v.text))
+  // (die Endlagen des Garagentors sind trockene Kontakte ohne Trennung, deshalb an einer Platine mit SPS-Eingängen)
+  const sps = build('ESP32-S3 an 24 V mit 4 Eingängen von der SPS').b, inp = isolatedSides(sps).find(s => s.kind === 'input')!, t = sps.tracks.filter(t => inp.nets.includes(t.net)).sort((a, b) => Math.hypot(b.a.x - b.b.x, b.a.y - b.b.y) - Math.hypot(a.a.x - a.b.x, a.a.y - a.b.y))[0]
+  const m = { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, net = sps.nets.findIndex(n => /3V3/.test(n)), other = t.layer === 'F.Cu' ? 'B.Cu' : 'F.Cu'
+  const bad = runDrc({ ...sps, tracks: [...sps.tracks, { a: { x: m.x - 0.5, y: m.y - 0.5 }, b: { x: m.x + 0.5, y: m.y + 0.5 }, w: 0.3, layer: other, net }] }).violations.filter(v => v.severity === 'error' && /^Trennstrecke/.test(v.text))
   ok(bad.length >= 1 && new Set(bad.map(v => v.text)).size === bad.length && /anderen Lage/.test(bad[0].text), `fremde Bahn unter der Eingangsseite fällt auf: ${bad.map(v => v.text.slice(0, 95)).join(" | ")}`)
 }
 

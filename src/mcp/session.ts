@@ -4,6 +4,8 @@ import { applyRenumber, renumberPlan } from '../core/schematic/annotate'
 import { compareLines, compareSchematicBoard } from '../core/schematic/compare'
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, dirname, extname, join, resolve } from 'node:path'
+import { DRV8871 } from '../core/design/modules'
+import { ESC_MAX } from '../core/design/esc'
 import { applyAnswerEx, blockQuestion, BUTTON_MAX, checkRequirements, coerceRequirements, controllerInText, coverage, INPUT_MAX, keepsUnbuildable, LIMITS, LOAD_SWITCH, missingLabel, namedSwitchSide, openQuestions, parseRequirements, validateRequirements, type Question, type Requirements } from '../core/design/requirements'
 import { availableControllers, availableText, CONTROLLERS, controllerFromValue, controllerShort, findController, gpioTable, type ControllerSpec } from '../core/design/controllers'
 const PROG_TEXT: Record<ControllerSpec['prog'], string> = {
@@ -134,6 +136,10 @@ const BUILD_MS = 40_000
 const FINISH_MS = 120_000
 /** Braucht die Stromschiene mit 35 µm Kupfer mehr als diese Breite (mm), baut build_design mit 70 µm (2 oz). */
 const THICK_FROM = 12
+/** Ab diesem Strom (A) durch die Strommessung 70 µm Kupfer: 6 A brauchen außen mit 35 µm und 10 K schon rund 3,6 mm (IPC-2221) */
+const THICK_SENSE_A = 6
+/** Ab diesem Spulenstrom (A) am TPS54360B 70 µm Kupfer: Seine Diode gibt die Wärme nur über die Platine ab (24 V auf 5 V, 3,5 A, 40 °C: 152 statt 128 °C, gerechnet) */
+const THICK_BUCK_A = 2
 /** Kupferflächen, deren Umriss die alte Platinenkontur war (Masse über die ganze Platine), auf die neue Kontur setzen. */
 function followOutline(before: Board, after: Board): Board {
   const o0 = before.outline[0], o1 = after.outline[0]
@@ -1150,11 +1156,11 @@ export class Session {
         } : { pwm: 'möglich (direkt vom GPIO, ohne Gate-Treiber; Schaltverluste nicht nachgerechnet)' })
       },
       supply_tree: 'plan_design liefert unter supply, woher jede Spannung kommt (Quelle → Schutz → Regler → Schienen → Verbraucher). Wechselspannung (Trafo, „12 V AC") wird erkannt und nachgefragt – gebaut wird nur für Gleichspannung.',
-      motors: `höchstens 4 DC-Motoren: H-Brücke DRV8833 (${de(LIMITS.drv8833[0])}–${de(LIMITS.drv8833[1])} V) oder DRV8871 (bis ${LIMITS.motorVmax} V), je ${de(LIMITS.drv8833A)} A; 12-V-Motoren bis 8 A mit VNH5019A; nur eine Drehrichtung (Propeller, motorDrive "single"): MOSFET bis ${de(LIMITS.brushedA)} A; keine Schrittmotoren, kein BLDC`,
+      motors: `höchstens 4 DC-Motoren: H-Brücke DRV8833 (${de(LIMITS.drv8833[0])}–${de(LIMITS.drv8833[1])} V) oder DRV8871 (bis ${LIMITS.motorVmax} V), je ${de(LIMITS.drv8833A)} A (DRV8871 kurz ${de(DRV8871.peak)} A); 12-V-Motoren bis 8 A mit VNH5019A; nur eine Drehrichtung (Propeller, motorDrive "single"): MOSFET bis ${de(LIMITS.brushedA)} A; bürstenlos nur über fertige Regler: bis ${ESC_MAX} ESC-Anschlüsse`,
       features: { wifi: 'WLAN/Bluetooth (im Controller)', 'usb-serial': 'USB-Seriell', can: 'CAN-Bus', rs485: 'RS-485', i2c: 'I²C-Stecker für Sensoren', motor: 'DC-Motortreiber', led: 'Status-LED', load: 'Lastausgang oder Relais auf der Platine (potentialfreier Wechsler bis 1 A bzw. 7 A, höchstens 30 V DC, Klemme NO/COM/NC)', lipo: 'Li-Ion-Laderegler', crystal: 'Quarz' },
-      extras: { isense: 'Strom und Spannung am Eingang messen (INA219, über 15 V INA228; bis 10 A)', rfid: 'Stiftleiste für ein RC522-Lesemodul', protect: 'Sicherung und TVS am Eingang', vsense: 'Eingangsspannung messen (Spannungsteiler am ADC)', pwrled: 'Betriebs-LED', button: `Taster (bis ${BUTTON_MAX})`, signal: 'Signaleingang mit Schmitt-Trigger', preamp: 'Vorverstärker', sma: 'SMA-Buchse', inputs: `Optokoppler-Eingänge (bis ${INPUT_MAX})`, busprotect: 'TVS an CAN/RS-485', env: 'Klimasensor BME280 auf der Platine', imu: 'Lagesensor LSM6DS3TR-C auf der Platine', oled: 'Anschluss für OLED 0,96 Zoll (I²C)', sd: 'microSD-Halter (nur ESP32-Familie und Pico)', pixel: 'Datenausgang mit 5-V-Pegelwandler für WS2812, bis 2 A' },
+      extras: { isense: 'Strom und Spannung am Eingang messen (INA219, über 15 V INA228; bis 10 A)', rfid: 'Stiftleiste für RC522-Lesemodul', protect: 'Sicherung und TVS am Eingang', vsense: 'Eingangsspannung messen (Teiler am ADC)', pwrled: 'Betriebs-LED', button: `Taster (bis ${BUTTON_MAX})`, signal: 'Signaleingang mit Schmitt-Trigger', preamp: 'Vorverstärker', sma: 'SMA-Buchse', inputs: `Optokoppler-Eingänge (bis ${INPUT_MAX}), trocken oder getrennt`, busprotect: 'TVS an CAN/RS-485', env: 'Klimasensor BME280', imu: 'Lagesensor LSM6DS3TR-C', oled: 'Anschluss für OLED 0,96 Zoll (I²C)', sd: 'microSD-Halter (nur ESP32-Familie und Pico)', pixel: 'Datenausgang mit 5-V-Pegelwandler für WS2812, bis 2 A (am 5-V-Netzteil 10 A)' },
       blocks: BLOCKS.map(b => `${b.id}: ${b.title}`),
-      not_buildable: ['Netzspannung 230/400 V', 'Schrittmotoren', 'BLDC', 'Audio-Verstärker', 'Kamera', 'andere Displays als OLED mit I²C', 'analoge Ein-/Ausgänge 0–10 V / 4–20 mA', 'Ethernet', 'Solar-Laderegler', 'LoRa', 'GPS', 'andere Ausgangsspannungen als 3,3 V und 5 V'],
+      not_buildable: ['Netzspannung 230/400 V', 'Schritt- und BLDC-Endstufen', 'Audio-Verstärker', 'Kamera', 'andere Displays als OLED mit I²C', 'analoge Ein-/Ausgänge 0–10 V / 4–20 mA', 'Ethernet', 'Solar-Laderegler', 'LoRa', 'GPS', 'andere Ausgänge als 3,3 und 5 V'],
       next: 'Für eine ganze Platine: plan_design mit dem Wunsch des Nutzers. Steht dort etwas in blocking oder open_questions, ' + (this.askVia === 'chat' ? 'den Nutzer im Chat fragen' : 'den Nutzer mit ask_user fragen') + ' und plan_design mit answers erneut aufrufen. Vor dem Bauen die Annahmen freigeben lassen.'
     }
   }
@@ -1603,6 +1609,8 @@ export class Session {
     // Einspeiseklemme auf beiden Lagen zusammen nicht
     // Motortreiber im Feinraster: Seine Anschlüsse lassen keine breite Bahn zu, ab 3 A je Motor hilft nur dickeres Kupfer
     const thick = !!stage && ipc2221Width(stage.busAmps, 0.035) > THICK_FROM || plan.blocks.some(b => b.block.id === 'motor_big') && (plan.req.motorCurrent ?? 0) > 3
+      || (plan.netCurrents.VIN_S ?? 0) > THICK_SENSE_A
+      || plan.blocks.some(b => b.block.parts.some(p => /^TPS54360/.test(p.value))) && Math.max(plan.netCurrents.SW ?? 0, plan.netCurrents.SW_2 ?? 0) > THICK_BUCK_A
     if (thick) this.board = { ...this.need(), copperThickness: { ...this.need().copperThickness, 'F.Cu': 0.07, 'B.Cu': 0.07 } }
     // 2 oz verlangt mehr Restring an Durchsteckpads (JLCPCB 0,254 mm): zu knappe Pads (für 1 oz gezeichnet) bekommen
     // etwas mehr Kupfer um die Bohrung – vor dem Platzieren, damit Abstände und Verlegung schon mit der neuen Größe rechnen
@@ -1736,7 +1744,7 @@ export class Session {
       const step = Math.ceil(amps * 2) / 2, area = areas.has(bare(net)), key = `${step}|${area}`
       by.set(key, { amps: step, area, nets: [...(by.get(key)?.nets ?? []), net] })
     }
-    const cu = this.need().copperThickness['F.Cu'] ?? 0.035
+    const cu = this.need().copperThickness['F.Cu'] ?? 0.035, cools = plan.blocks.some(b => b.block.parts.some(p => /^TPS54360/.test(p.value)))
     // Relaiskontakte vor den Stromklassen (die erste passende gilt): Trennabstand und Strom in einer Klasse
     const sides = isolatedSides(this.need()), nets = this.need().nets
     for (const s of sides) if (s.kind === 'relay') {
@@ -1748,7 +1756,8 @@ export class Session {
       // Untergrenze 0,25 mm: so schmal darf auch der Rest eines Leistungsnetzes werden, ohne gegen die Klasse zu verstoßen.
       // Netze des Leistungsteils führt eine Kupferfläche (powerStage.ts): Die Klasse nennt den Strom, ihre Mindestbreite
       // gilt nur für die Abgriffe (Pull-up, Logikversorgung) – ob die Fläche den Strom trägt, misst powerPaths.
-      const w = area ? TAP_WIDTH : Math.max(0.25, Math.ceil(ipc2221Width(amps, cu) * 20) / 20)
+      // Schaltknoten des TPS54360B: Die Bahn kühlt auch die Diode, dickeres Kupfer macht sie deshalb nicht schmaler
+      const w = area ? TAP_WIDTH : Math.max(0.25, Math.ceil(ipc2221Width(amps, cools && nets.some(n => /^SW(_2)?$/.test(bare(n))) ? 0.035 : cu) * 20) / 20)
       this.setNetClass({ name: `Strom ${String(amps).replace('.', ',')} A${area ? ' (Fläche)' : ''}`, nets, track_width: w, current: amps })
     }
     // Eingänge über Optokoppler: Trennstrecke als Netzklasse, sonst liegen Masse und Eingangsseite dicht nebeneinander

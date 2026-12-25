@@ -5,7 +5,8 @@
 
 import { availableControllers, availableText, controllerById, controllerFromValue, controllerShort, controllerSpec, COUNTED_PART, DEFAULT_MCU, findController, isAvailable, MCU_IDS, MCU_NONE as NO_MCU, PICO_2_WHAT } from './controllers'
 import { REV_PARALLEL, revpolMaxAmps } from './entry'
-import { DRV8871 } from './modules'
+import { DRV8871, motorDriver } from './modules'
+import { ESC_MAX } from './esc'
 import { F_PWM, highSideDesign, highSideMaxAmps, lowsideFet, NFETS } from './loads'
 import { countOrder } from './countOrder'
 import { RELAY_MAX_A } from './relay'
@@ -64,6 +65,16 @@ export interface Requirements {
   motorDrive?: 'single'
   /** Strom, den die geregelte Schiene nach außen liefern soll (A), wenn der Auftrag ihn nennt – geprüft gegen LIMITS.railA (questions.ts) */
   railCurrent?: number
+  /** Anschlüsse für fertige Regler (ESC) bürstenloser Motoren */
+  esc?: number
+  /** Der 5-V-Ausgang (BEC) von ESC 1 speist die Platine */
+  escBec?: boolean
+  /** Eingänge: dry = trockene Kontakte (Endschalter, Taster, Reed), aus der Platine gespeist; signal = fremde Signale, galvanisch getrennt */
+  inputKind?: 'dry' | 'signal'
+  /** Höchster Strom durch die Strommessung (A): Last hinter dem Messwiderstand; bestimmt Klemmen, Verpolschutz und Kupfer */
+  senseCurrent?: number
+  /** Strom des adressierbaren LED-Streifens bei 5 V (A), wenn der Auftrag ihn nennt */
+  pixelCurrent?: number
   board: { w?: number; h?: number; layers?: 2 | 4; /** Befestigungslöcher; n = 0: ausdrücklich keine */ holes?: HoleWish; /** Platine ist der Rahmen einer Drohne: Durchmesser der Motoren in mm */ frame?: { motor: number; /** nicht vom Nutzer genannt */ guessed?: boolean } }
   qty: number                        // Stückzahl für Preis
   /** Gewünschtes, das der Baukasten (noch) nicht bauen kann – je ein Satz; der Plan hält dann an, statt still etwas anderes zu bauen. */
@@ -639,7 +650,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   const plainName = (wanted || typed).replace(forIt, '').replace(/^\p{Ll}/u, c => c.toUpperCase())
   const words = plainName.split(/[,.;:!?]|\s(?:mit|with|für|for|und|and)\s/i)[0].trim().split(/\s+/)
   const cut = words.findIndex((w, i) => i > 0 && /^\d/.test(w))   // „Motorsteuerung 2 DC-Motoren" → „Motorsteuerung"
-  const head = words.slice(0, Math.min(4, cut > 0 ? cut : 4)).join(' ').replace(/\s+(?:an|am|auf|in|im|bei|über|per|via|zur?|zum|von|vom|at|on)$/i, '')
+  const head = words.slice(0, Math.min(4, cut > 0 ? cut : 4)).join(' ').replace(/\s+(?:an|am|auf|in|im|bei|über|per|via|zur?|zum|von|vom|bis|at|on)$/i, '')
   // „Eine Steuerung für mein Garagentor": „Steuerung" allein sagt auf dem Bestückungsdruck nichts
   const goal = /^(?:steuerung|platine|board|schaltung|gerät|regelung|modul|leiterplatte)$/i.test(head) ? /\sfür\s+(?:(?:meine?[nmrs]?|die|das|den|der|eine?[nmrs]?|unsere?[nmrs]?)\s+)?([A-ZÄÖÜ][a-zäöüß-]{2,})/.exec(wanted)?.[1] : undefined
   if (head) { r.name = (goal ? `${head} ${goal}` : head).slice(0, 40); known.add('name') }
@@ -973,6 +984,8 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   const ti = t.replace(ANALOG_IN, ' '), tci = tc.replace(ANALOG_IN, ' ')
   if (present(ti, IN_KEY)) {
     x.add('inputs')
+    if (/\bsps\b|(?:12|24)\s*-?\s*v(?:olt)?[\s-]*(?:digital)?eing|eingäng\w*\s+(?:für\s+|mit\s+)?(?:12|24)\s*-?\s*v|optokoppler|galvanisch|näherungs|initiator|lichtschrank/.test(ti)) { r.inputKind = 'signal'; known.add('inputKind') }
+    else if (/trocken\w*\s+(?:kontakt|eingäng)|potential?freie?\w*\s+(?:kontakt|eingäng|endschalter)|reed/.test(ti)) { r.inputKind = 'dry'; known.add('inputKind') }
     const n = countBefore(tci, IN_KEY)
     if (n) { r.counts.input = Math.min(n, INPUT_MAX); known.add('counts.input') }
     if (n && n > INPUT_MAX) r.missing = [...(r.missing ?? []), countCapText(n, 'Eingänge', INPUT_MAX)]
@@ -981,8 +994,11 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   for (const [k, re] of BUILT) if (present(t, re)) x.add(k)
   if (x.has('sd') && !sdFits(r.mcu)) { x.delete('sd'); if (r.mcu !== NO_MCU) lack(`SD-Karte: Am ${controllerShort(r.mcu)} liegen die SPI-Pins fest und sind schon belegt – der Kartenhalter geht mit ESP32 oder Raspberry Pi Pico.`) }
   if (x.has('pixel')) {
-    const m = /(\d{1,4})\s*(?:x\s*|×\s*|stück\s*)?(?:adressierbare\w*\s+|digitale\w*\s+)?(?:rgbw?-?\s*)?(?:leds?\b|ws28\d\d|sk68\d\d|neopixel)/.exec(t) ?? /(?:ws28\d\d\w?|sk68\d\d\w?|neopixel\w*)[^,;.\d]{0,20}?(\d{1,4})\s*(?:stück|leds?\b|pixel)/.exec(t)
+    const m = /(?<![\wäöüß.,])(\d{1,4})\s*(?:x\s*|×\s*|stück\s*)?(?:adressierbare\w*\s+|digitale\w*\s+)?(?:rgbw?-?\s*)?(?:leds?\b|ws28\d\d|sk68\d\d|neopixel)/.exec(t) ?? /(?:ws28\d\d\w?|sk68\d\d\w?|neopixel\w*)[^,;.\d]{0,20}?(\d{1,4})\s*(?:stück|leds?\b|pixel)/.exec(t)
     if (m && +m[1] > 0) { r.counts.pixel = Math.min(+m[1], 2000); known.add('counts.pixel') }
+    // „WS2812B-Streifen, 5 A": Ein einzelner Strom ohne Last, Motor oder Netzteil davor ist der des Streifens
+    const amps = f.has('load') || f.has('motor') || x.has('isense') ? [] : [...t.matchAll(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s*-?\s*(m?)a(?:mp\w*)?(?![a-zäöüß])/g)].filter(m => !/(?:sicherung\w*|ladestrom|netzteil)[^,;.]{0,12}$/.test(t.slice(Math.max(0, m.index! - 24), m.index)) && !/^\s*-?\s*(?:netzteil|versorgung|sicherung)/.test(t.slice(m.index! + m[0].length)))
+    if (amps.length === 1) { r.pixelCurrent = r2(num(amps[0][1]) / (amps[0][2] ? 1000 : 1)); known.add('pixelCurrent') }
   }
   // Propeller laufen nur in einer Richtung
   if (r.counts.motor && /drohne|\bdrone|copter|propeller/.test(t)) r.motorDrive = 'single'
@@ -998,9 +1014,16 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   const rail = /(?:auf\s+|ausgang\w*\s+(?:von\s+|mit\s+)?|liefert\s+|geregelte?\w*\s+)(?:5|3[.,]3)\s*-?\s*v(?:olt)?[\s,/(]*(?:mit|bei|bis(?:\s+zu)?|und|max\.?)?\s*(\d+(?:[.,]\d+)?)\s*(m?)a(?![a-zäöüß])|(?:^|[^\d.,])(?:5|3[.,]3)\s*-?\s*v(?:olt)?[\s-]*(?:ausgang|schiene|regler|versorgung)\w*[\s,(]*(?:mit|bei|für|bis(?:\s+zu)?)?\s*(\d+(?:[.,]\d+)?)\s*(m?)a(?![a-zäöüß])/.exec(t)
   if (rail && r.rails.some(v => v === 5 || v === 3.3)) { r.railCurrent = r2(num(rail[1] ?? rail[3]) / ((rail[2] ?? rail[4]) ? 1000 : 1)); known.add('railCurrent') }
   // „5-V-Regler von 12 V, 1 A": Hängt sonst nichts an der Platine, ist ein einzelner Strom der des Ausgangs
-  if (regulator && !known.has('railCurrent') && !f.has('load') && !f.has('motor')) {
+  if (regulator && !x.has('pixel') && !known.has('railCurrent') && !f.has('load') && !f.has('motor')) {
     const amps = [...t.matchAll(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s*-?\s*(m?)a(?:mp\w*)?(?![a-zäöüß])/g)].filter(m => !/(?:netzteil|eingang\w*|versorgung\w*|sicherung\w*|ladestrom)[^,;.]{0,12}$/.test(t.slice(Math.max(0, m.index! - 24), m.index)))
     if (amps.length === 1) { r.railCurrent = r2(num(amps[0][1]) / (amps[0][2] ? 1000 : 1)); known.add('railCurrent') }
+  }
+  // „Strommessung bis 10 A": Der Strom gilt für den ganzen Weg von der Klemme bis zur Last – außer er gehört erkennbar zu Ausgang, Motor, Netzteil
+  if (x.has('isense')) {
+    const amps = [...t.matchAll(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s*-?\s*(m?)a(?:mp\w*)?(?![a-zäöüß])/g)]
+    const near = amps.filter(m => new RegExp(`(?:${ISENSE_KEY})[^;.]{0,30}$`).test(t.slice(Math.max(0, m.index! - 60), m.index)) && !/(?:ausg\w*|last\w*|motor\w*|relais|netzteil|sicherung)[^;.]{0,20}$/.test(t.slice(Math.max(0, m.index! - 24), m.index)))
+    const hit = near.length ? near[0] : amps.length === 1 && !f.has('load') && !f.has('motor') && !known.has('railCurrent') ? amps[0] : undefined
+    if (hit) { r.senseCurrent = r2(num(hit[1]) / (hit[2] ? 1000 : 1)); known.add('senseCurrent') }
   }
   const toControl = [...f].some(k => k === 'wifi' || NEEDS_MCU.includes(k)) || [...x].some(k => MCU_EXTRAS.includes(k))
   if (regulator) known.add('regulator')
@@ -1335,6 +1358,9 @@ function merge(r: Requirements, text: string): Requirements {
     else if (k === 'motorCurrent') out.motorCurrent = p.req.motorCurrent
     else if (k === 'loadCurrent') out.loadCurrent = p.req.loadCurrent
     else if (k === 'railCurrent') out.railCurrent = p.req.railCurrent
+    else if (k === 'inputKind') out.inputKind = p.req.inputKind
+    else if (k === 'senseCurrent') out.senseCurrent = p.req.senseCurrent
+    else if (k === 'pixelCurrent') out.pixelCurrent = p.req.pixelCurrent
     else if (k === 'loadVoltage') out.loadVoltage = p.req.loadVoltage
     else if (k === 'acInput') out.acInput = p.req.acInput
     else if (k === 'switchSide') out.switchSide = p.req.switchSide
@@ -1403,8 +1429,8 @@ export function checkRequirements(req: Requirements): RequirementIssue[] {
     if (mv === undefined && source === 'dc' && !inDrv(vMin, vMax)) block(`Die Motoren sollen aus dem Eingang laufen, aber ${de(vMin)}–${de(vMax)} V passen zu keinem Motortreiber im Baukasten (2,7–${LIMITS.motorVmax} V) – Motorspannung angeben.`)
     // Strom je Motor gegen den einzigen Treiber im Baukasten: nie still mit 1,5 A bauen, wenn mehr verlangt ist
     const mc = req.motorCurrent ?? 0
-    const mMax = req.motorDrive === 'single' ? LIMITS.brushedA : bridgeFits(mv ?? vMin, mv ?? vMax, source === 'dc') ? VNH5019.amps : LIMITS.drv8833A
-    if (mc > mMax) block(`Motorstrom ${de(mc)} A je Motor: Die Motorstufe im Baukasten (${req.motorDrive === 'single' ? 'MOSFET für eine Drehrichtung' : mMax > LIMITS.drv8833A ? 'VNH5019A' : 'DRV8833 bzw. DRV8871'}) liefert ${mv === undefined || mMax > LIMITS.drv8833A ? '' : `bei ${de(mv)} V `}dauerhaft höchstens ${de(mMax)} A je Motor – ${mMax > LIMITS.drv8833A ? 'einen stärkeren Treiber gibt es im Baukasten nicht' : `mehr (bis ${VNH5019.amps} A) geht im Baukasten nur mit 12-V-Motoren`}. Entscheide: Motoren bis ${de(mMax)} A einsetzen oder die Motoren weglassen und über einen externen Treiber betreiben.`)
+    const mMax = req.motorDrive === 'single' ? LIMITS.brushedA : bridgeFits(mv ?? vMin, mv ?? vMax, source === 'dc') ? VNH5019.amps : motorDriver(mv ?? vMin, mv ?? vMax, source === 'dc', DRV8871.peak) === 'drv8871' ? DRV8871.peak : LIMITS.drv8833A
+    if (mc > mMax) block(`Motorstrom ${de(mc)} A je Motor: Die Motorstufe im Baukasten (${req.motorDrive === 'single' ? 'MOSFET für eine Drehrichtung' : mMax > DRV8871.peak ? 'VNH5019A' : 'DRV8833 bzw. DRV8871'}) liefert ${mv === undefined || mMax > DRV8871.peak ? '' : `bei ${de(mv)} V `}${mMax === DRV8871.peak ? `beim Anlaufen höchstens ${de(mMax)} A (dauernd ${de(DRV8871.amps)} A)` : `dauerhaft höchstens ${de(mMax)} A`} je Motor – ${mMax > DRV8871.peak ? 'einen stärkeren Treiber gibt es im Baukasten nicht' : `mehr (bis ${VNH5019.amps} A) geht im Baukasten nur mit 12-V-Motoren`}. Entscheide: Motoren bis ${de(mMax)} A einsetzen oder die Motoren weglassen und über einen externen Treiber betreiben.`)
     if (req.counts.motor > 4) block(`${req.counts.motor} Motoren: mehr als zwei Treiber (4 Kanäle) sind im Entwurf nicht vorgesehen.`)
   }
   if (req.acInput !== undefined) {
@@ -1466,7 +1492,7 @@ export function checkRequirements(req: Requirements): RequirementIssue[] {
   // wie plan.ts: je Motor IN1/IN2, dazu einmal MOT_SLEEP und MOT_FAULT für alle Treiber
   const nMot = f.has('motor') ? Math.min(req.counts.motor, 4) : 0
   const x = new Set(req.extras ?? [])
-  const gpio = req.counts.led + req.counts.load + (req.motorDrive === 'single' ? nMot : nMot > 0 ? ((req.motorCurrent ?? 0) > LIMITS.drv8833A ? 3 * nMot + 1 : 2 * nMot + 2) : 0) + (f.has('can') ? 2 : 0) + (f.has('rs485') ? 3 : 0) + (f.has('i2c') ? 2 : 0)
+  const gpio = (req.esc ?? 0) + req.counts.led + req.counts.load + (req.motorDrive === 'single' ? nMot : nMot > 0 ? ((req.motorCurrent ?? 0) > LIMITS.drv8833A ? 3 * nMot + 1 : 2 * nMot + 2) : 0) + (f.has('can') ? 2 : 0) + (f.has('rs485') ? 3 : 0) + (f.has('i2c') ? 2 : 0)
     + (x.has('inputs') ? req.counts.input ?? 0 : 0) + (x.has('button') ? req.counts.button ?? 0 : 0) + (x.has('vsense') ? 1 : 0) + (x.has('signal') ? 1 : 0) + (x.has('imu') ? 1 : 0) + (x.has('sd') ? 4 : 0) + (x.has('rfid') ? 5 : 0) + (x.has('pixel') ? 1 : 0)
   if (x.has('sd') && spec && !sdFits(req.mcu)) block(`SD-Karte: Am ${mc} liegen die SPI-Pins fest und sind schon belegt – der Kartenhalter geht mit ESP32 oder Raspberry Pi Pico.`)
   if (x.has('rfid') && spec && !sdFits(req.mcu)) block(`RFID/NFC: Am ${mc} liegen die SPI-Pins fest und sind schon belegt – das Lesemodul geht mit ESP32 oder Raspberry Pi Pico.`)
@@ -1623,6 +1649,14 @@ export function coerceRequirements(raw: unknown, fallback: Requirements, opt: { 
   if (mcur !== undefined && mcur > 0) out.motorCurrent = r2(clamp(mcur, 0.01, 50))
   const rcur = asNum(o.railCurrent) ?? fb.railCurrent
   if (rcur !== undefined && rcur > 0) out.railCurrent = r2(clamp(rcur, 0.01, 100))
+  const en = asNum(o.esc) ?? fb.esc
+  if (en !== undefined && en > 0) { out.esc = Math.min(ESC_MAX, Math.round(en)); if (o.escBec === true || o.escBec === undefined && fb.escBec) out.escBec = true }
+  const ik = o.inputKind === 'dry' || o.inputKind === 'signal' ? o.inputKind : fb.inputKind
+  if (ik) out.inputKind = ik
+  const pcur = asNum(o.pixelCurrent) ?? fb.pixelCurrent
+  if (pcur !== undefined && pcur > 0) out.pixelCurrent = r2(clamp(pcur, 0.01, 100))
+  const scur = asNum(o.senseCurrent) ?? fb.senseCurrent
+  if (scur !== undefined && scur > 0) out.senseCurrent = r2(clamp(scur, 0.01, 100))
   // Schaltseite, PWM und ersetzte Wünsche: aus dem JSON, soweit gültig, sonst aus fallback (normalize räumt auf)
   const side = (v: unknown): SwitchSide | undefined => v === 'low' || v === 'high' ? v : undefined
   const ss = side(typeof o.switchSide === 'string' ? o.switchSide.toLowerCase() : undefined) ?? fb.switchSide
@@ -1746,6 +1780,7 @@ export function coverage(req: Requirements, blockIds: string[], dropped: string[
     if (req.switchWish === 'high' && req.switchSide !== 'high') open.push('Lasten am Plus geschaltet (High-Side) (fehlt im Baukasten, stattdessen wird Minus geschaltet)')
     if (req.loadCurrentWish !== undefined && req.loadCurrentWish > (req.loadCurrent ?? 0)) open.push(`${String(req.loadCurrentWish).replace('.', ',')} A je Lastausgang (fehlt im Baukasten, gebaut für höchstens ${String(req.loadCurrent ?? 0.5).replace('.', ',')} A)`)
   }
+  if (req.esc) { const k = Array.from({ length: req.esc }, (_, i) => n(`j_esc${i + 1}`)).reduce((s, v) => s + v, 0); item(k >= req.esc, `${req.esc} ESC-Anschl${req.esc === 1 ? 'uss' : 'üsse'}`, `${k} im Plan`) }
   if (f.has('motor')) { const k = 2 * n('motor') + n('motor_1') + n('motor_hv') + n('motor_big') + n('motor_ls'); item(k >= req.counts.motor, `${req.counts.motor} DC-Motor${req.counts.motor === 1 ? '' : 'en'}`, k ? `${k} im Plan` : 'Motortreiber nicht eingesetzt') }
   if (x.has('protect')) item(has('protect'), 'Eingangsschutz')
   if (x.has('vsense')) item(has('vsense'), 'Spannungsmessung')

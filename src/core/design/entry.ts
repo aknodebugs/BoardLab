@@ -108,6 +108,10 @@ export const BUCK_HV = { vMin: 4.5, vMax: 60, amps: 3.5 } as const
  * (600 kHz, 8,2 µH, 2 × 47 µF, 53,6 k/10,2 k, 13 k + 6,8 nF ∥ 39 pF), nur ohne Unterspannungsteiler: EN offen heißt an ab rund 4,3 V.
  * Für 3,3 V nach denselben Gleichungen 42 und 44–49: 31,6 k/10,2 k = 3,28 V, 10,7 k + 4,7 nF ∥ 47 pF. Spule FXL0630-8R2-M: 5 A Dauer-,
  * 6 A Sättigungsstrom (Strombegrenzung des Reglers typ. 5,5 A). LCSC-Nummern am 25.12.2026 am Lager (TPS54360BDDAR: 48 857).
+ * Diode SBR8U60P5 statt der B560C des Datenblatts: Diodes DS31731 Rev. 8-2 (04/2013), gelesen 25.12.2026 – 60 V, 8 A, höchstens 0,53 V bei 8 A
+ * (B560C 0,70 V bei 5 A), 60 K/W auf kleinster Kupferfläche, 150 °C; Kathode = große Fläche, beide kleinen Anschlüsse Anode. 5183 Stück.
+ * Von 24 V auf 5 V bei 3,5 A leitet sie 79 % der Zeit: höchstens 1,4 W. Auf der kleinen Platine kommt die Wärme von Regler und Spule dazu –
+ * gerechnet 152 °C bei 40 °C Umgebung mit 35 µm Kupfer, 128 °C mit 70 µm (B560C: 181 °C). build_design nimmt deshalb ab 2 A 70 µm.
  */
 export function buckHvBlock(v: 5 | 3.3): CircuitBlock {
   const five = v === 5, out = five ? '+5V' : '+3V3', V = de(v)
@@ -119,7 +123,7 @@ export function buckHvBlock(v: 5 | 3.3): CircuitBlock {
       { key: 'C1', symbol: 'Device:C', value: '2,2µF/100V', footprint: C12, lcsc: 'C76685', at: [-12, 0], board: [-5.6, -2, 90] },
       { key: 'C2', symbol: 'Device:C', value: '2,2µF/100V', footprint: C12, lcsc: 'C76685', at: [-16, 0], board: [-8.8, -2, 90] },
       { key: 'C3', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [12, -4], board: [0, -4, 0] },
-      { key: 'D', symbol: 'Device:D_Schottky', value: 'B560C', footprint: 'Diode_SMD:D_SMC', lcsc: 'C85100', at: [16, 0], rot: 90, board: [-0.6, -8.4, 180] },
+      { key: 'D', symbol: 'Device:D_Schottky', value: 'SBR8U60P5', footprint: 'Diode_SMD:D_PowerDI-5', lcsc: 'C460954', at: [16, 0], rot: 90, board: [-2.4, -7.6, 180] },
       { key: 'L', symbol: 'Device:L', value: '8,2µH', footprint: 'Inductor_SMD:L_Changjiang_FXL0630', lcsc: 'C167222', at: [20, 0], board: [8.4, -2.4, 0] },
       { key: 'C4', symbol: 'Device:C', value: '47µF/16V', footprint: C12, lcsc: 'C2918513', at: [24, 0], board: [14.7, -2, 90] },
       { key: 'C5', symbol: 'Device:C', value: '47µF/16V', footprint: C12, lcsc: 'C2918513', at: [28, 0], board: [17.9, -2, 90] },
@@ -143,6 +147,7 @@ export function buckHvBlock(v: 5 | 3.3): CircuitBlock {
     ],
     nc: ['U.EN'],
     notes: [
+      'Dauerlast nahe 3,5 A: Die Diode wird nach der Rechnung bei 40 °C Umgebung rund 130 °C heiß (Grenze 150 °C, Unsicherheit bis darüber). Am Muster messen, für Luft sorgen, in engen Gehäusen höchstens etwa 2,5 A einplanen (geschätzt).',
       'Heiße Schleife: Eingangskondensator → VIN → SW → Diode → Masse so klein wie möglich; C1 und D dicht an den Regler.',
       'Das Netz SW schaltet hart: kurz und kompakt halten, nichts Empfindliches daneben.',
       'Wärmepad flächig an Masse mit Vias zur Unterseite. Die Schottky-Diode führt den Strom, solange der Schalter sperrt, und wird bei hohem Eingang wärmer als der Regler.',

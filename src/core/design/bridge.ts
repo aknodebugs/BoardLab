@@ -1,4 +1,4 @@
-// H-Brücke für kräftige 12-V-Motoren (ab 1,5 A Dauerstrom, wo DRV8833 und DRV8871 aufhören).
+// H-Brücke für kräftige 12-V-Motoren (über 2 A, wo DRV8833 und DRV8871 aufhören).
 import type { CircuitBlock } from '../schematic/blocks'
 import { surgeVolts } from './extras'
 
@@ -21,7 +21,7 @@ export function motorBigBlock(): CircuitBlock {
     parts: [
       { key: 'U', symbol: 'Driver_Motor:VNH5019A-E', value: 'VNH5019A-E', footprint: 'Package_SO:ST_MultiPowerSO-30', lcsc: 'C2653552', at: [0, 0], board: [0, 0, 0] },
       res('R1', '3k3', 'C22978', [-24, -10], [-13, -3.6, 0]), res('R2', '1k', 'C21190', [-24, 10], [-13, 0, 0]), res('R3', '10k', 'C25804', [-30, 6], [-13, -1.8, 0]),
-      { key: 'C1', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [24, -10], board: [-13, 5.4, 0] }
+      { key: 'C1', symbol: 'Device:C', value: '100n/50V', footprint: C6, lcsc: 'C14663', at: [24, -10], board: [-13, 5.4, 0] }
     ],
     nets: [
       { name: 'VMOT', kind: 'power', pins: ['U.VCC', 'U.VBAT', 'C1.1'], descr: 'Motorspannung 8–16 V' },
