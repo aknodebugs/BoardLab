@@ -95,7 +95,9 @@ const WISHES: [string, Record<string, number | boolean>][] = [
   ['ESP32 mit 3 Relais, davon eins als Reserve, 24 V', { load: 3 }],
   ['ESP32 24V 4 Relais, ohne LED, ohne Taster', { load: 4, led: 0, button: 0 }],
   ['Kleine Drohne mit ESP32-S3, 4 Motoren, 1S LiPo', { motor: 4, imu: true }],
-  ['Ich brauche eine Steuerung für mein Garagentor', { load: 1, input: 2, button: 1 }],
+  ['24-V-Relaisplatine mit CAN, 4 Relais auf der Platine', { relay: 4, load: 4, can: true, led: 0 }],
+  ['ESP32 mit 2 potentialfreien Relais auf der Platine, 12 V, Kontakte bis 5 A', { relay: 2, load: 2 }],
+  ['Ich brauche eine Steuerung für mein Garagentor', { relay: 1, load: 1, input: 2, button: 1 }],
   ['Akkubetriebener Temperatursensor mit WLAN, soll 1 Jahr laufen', { i2c: true }],
   ['24-V-Relaisplatine mit CAN, 4 Relais, für den Schaltschrank', { load: 4, can: true }],
   ['kannst du mir ne uhr mit wecker bauen', { button: 2, load: 1 }],
@@ -153,7 +155,7 @@ console.log('Abweichungen werden erkannt')
   ok(/2 Lastausgänge gewünscht, 3 gebaut/.test(texts(board, [{ key: 'load', n: 2 }])), 'zu viele Ausgänge')
   ok(/USB-Seriell gewünscht/.test(texts(without(/CH340/))) && /Leitung ohne Gegenstelle: .*USB_D/.test(texts(without(/CH340/))), 'Wandler fehlt: gemeldet, dazu die blind endenden Datenleitungen')
   ok(/CAN-Bus gewünscht/.test(texts(without(/HVD230/))), 'Transceiver fehlt')
-  ok(/3 Lastausgänge gewünscht, 2 gebaut/.test(texts(cut(/LOAD2$/, /^U/))), 'Ausgang ohne Steuerleitung zählt nicht')
+  ok(/3 Lastausgänge gewünscht, 2 gebaut/.test(texts(cut(/^(?:LOAD|REL|RELAY)2$/, /^U/))), 'Ausgang ohne Steuerleitung zählt nicht')
   ok(/RS-485 gewünscht/.test(texts(board, [{ key: 'rs485' }])) && /ESP32-C3 gewünscht/.test(texts(board, [{ key: 'mcu', id: 'esp32c3' }])) && /12 V gewünscht/.test(texts(board, [{ key: 'vin', v: 12 }])), 'Schnittstelle, Controller, Eingangsspannung')
 }
 {

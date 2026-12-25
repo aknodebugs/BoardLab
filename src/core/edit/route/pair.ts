@@ -10,6 +10,7 @@ import { widthFor, pairZ } from '../../calc/impedance'
 import { netRules, rulesOf, type DiffPair } from '../../rules'
 import { netLeaf } from '../../netNames'
 import { pairsOf } from '../../quality/common'
+import type { Effort } from './effort'
 import { simplify } from '../routeTools'
 import { Clearance } from './clear'
 import { negotiate } from './negotiate'
@@ -114,7 +115,7 @@ export function offsetInner(pts: Vec2[], off: number): Vec2[] {
 }
 
 /** Alle Paare der Regeln verlegen, deren Netze noch keine Bahn haben. Was nicht als Paar geht, bleibt für den Router offen. */
-export function routePairs(board: Board, o: { nets: number[]; via: { d: number; drill: number }; shouldStop?: () => boolean }): { board: Board; legs: PairLeg[] } {
+export function routePairs(board: Board, o: { nets: number[]; via: { d: number; drill: number }; effort?: Effort; shouldStop?: () => boolean }): { board: Board; legs: PairLeg[] } {
   const rules = rulesOf(board), legs: PairLeg[] = []
   let b = board
   for (const { pair, p: P, n: N } of pairsOf(board, rules)) {
@@ -156,7 +157,7 @@ export function routePairs(board: Board, o: { nets: number[]; via: { d: number; 
       if (a.layer !== q.layer) { leg.why = 'verschiedene Seiten'; return }
       const twisted = a.pLeft === q.pLeft, back = twisted ? 1.2 : 0, lead = 0.25
       const F = front(a), G = front(q, back), M = b.nets.length, probe: Board = { ...b, nets: [...b.nets, '__paar'] }
-      const r = negotiate(probe, { nets: [{ net: M, w: W, wn: W, via: o.via, narrow: 0, viaFactor: 60, ends: [{ at: add(F, a.e, lead), layer: a.layer, dir: a.e }, { at: add(G, q.e, lead), layer: a.layer, dir: q.e }] }], ms: 4000, polish: 0, shouldStop: o.shouldStop })
+      const r = negotiate(probe, { nets: [{ net: M, w: W, wn: W, via: o.via, narrow: 0, viaFactor: 60, ends: [{ at: add(F, a.e, lead), layer: a.layer, dir: a.e }, { at: add(G, q.e, lead), layer: a.layer, dir: q.e }] }], work: 2e6, effort: o.effort, polish: 0, shouldStop: o.shouldStop })
       const ts = r.board.tracks.slice(b.tracks.length)
       if (!ts.length || r.board.vias.length > b.vias.length || ts.some(t => t.layer !== a.layer)) { leg.why = 'kein durchgehender Platz für beide Bahnen'; return }
       let c = [ts[0].a, ...ts.map(t => t.b)]

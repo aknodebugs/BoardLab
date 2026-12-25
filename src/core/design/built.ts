@@ -1,6 +1,7 @@
 // Abgleich nach dem Bau: Was gewünscht war, wird auf der fertigen Platine gesucht – an Bauteilen und Netzen, nicht am Plan. Ein falsch
 // gelesener Wunsch baut sonst eine saubere, aber falsche Platine. Gezählt wird nur, was wirklich verbunden ist: Ein Lastausgang zählt, wenn
 // seine Klemme an einem Schalter hängt und dessen Steuerung beim Controller ankommt. Eine Abweichung ist eine Sperre (score.ts, release.ts).
+import { RELAYS } from './relay'
 import type { Board, Footprint } from '../model'
 import { netCurrents } from '../current/ampacity'
 import { GND_RE } from '../netNames'
@@ -171,7 +172,7 @@ export function wantsOf(r: Requirements, fromText: Want[] = [], fromAnswers: Wan
   const f = new Set(r.features), x = new Set(r.extras ?? []), out: Want[] = [], add = (w: Want) => out.push(w)
   const c = controllerById(r.mcu), nom = (r.power.vMin + r.power.vMax) / 2
   if (c?.available) add({ key: 'mcu', id: c.id })
-  if (f.has('load')) { add({ key: 'load', n: r.counts.load }); if (r.switchSide === 'high') add({ key: 'high', n: r.counts.load }); if (r.loadCurrent) add({ key: 'loadAmps', v: r.loadCurrent }) }
+  if (f.has('load')) { add({ key: 'load', n: r.counts.load }); if (r.switchSide === 'high' && r.relayAmps === undefined) add({ key: 'high', n: r.counts.load }); if (r.loadCurrent && r.relayAmps === undefined) add({ key: 'loadAmps', v: r.loadCurrent }) }
   if (f.has('motor')) { add({ key: 'motor', n: r.counts.motor }); if (r.motorCurrent) add({ key: 'motorAmps', v: r.motorCurrent }) }
   if (f.has('led')) add({ key: 'led', n: r.counts.led })
   if (x.has('button')) add({ key: 'button', n: r.counts.button ?? 1 })
@@ -181,6 +182,7 @@ export function wantsOf(r: Requirements, fromText: Want[] = [], fromAnswers: Wan
   for (const k of ['pixel', 'env', 'imu', 'oled', 'sd'] as const) if (x.has(k)) add({ key: k })
   if (!c) for (const v of r.rails) if (v === 5 || !f.has('usb-serial') && v === 3.3) add({ key: 'rail', rail: v })
   if (r.railCurrent && !c) add({ key: 'railAmps', v: r.railCurrent, rail: r.rails.includes(5) ? 5 : 3.3 })
+  if (f.has('load') && r.relayAmps !== undefined) add({ key: 'relay', n: r.counts.load, v: r.relayAmps })
   for (const k of ['vsense', 'protect', 'signal'] as const) if (x.has(k)) add({ key: k })
   if (x.has('busprotect') && (f.has('can') || f.has('rs485'))) add({ key: 'busprotect' })
   if (f.has('wifi') && c) add({ key: 'radio' })
@@ -217,7 +219,7 @@ export function deviations(b: Board, wants: readonly Want[]): Deviation[] {
       case 'usbserial': if (!got.usbserial) no('USB-Seriell gewünscht, aber die Datenleitungen der USB-Buchse kommen nicht beim Controller an'); break
       case 'mcu': { const c = controllerById(w.id), re = c && { esp32s3: /ESP32-S3/i, esp32c3: /ESP32-C3/i, esp32wroom32: /ESP32-WROOM-32/i, esp8266: /ESP-?12/i, atmega328: /ATmega328/i, pico: /Pico/i, picow: /Pico/i }[c.id as string]; if (re && !has(re)) no(`${c!.short} gewünscht, nicht auf der Platine`); break }
       case 'size': break   // das Maß vergleicht wish.ts; hier merkt es sich die Platine, damit niemand sie kleiner vorschlägt
-      case 'relay': if (got.relay < (w.n ?? 1)) no(`${w.n} Relais mit potentialfreiem Kontakt gewünscht, ${got.relay} auf der Platine`); break
+      case 'relay': if (got.relay < (w.n ?? 1)) no(`${w.n} Relais mit potentialfreiem Kontakt gewünscht, ${got.relay} auf der Platine`); else if (w.v) { const weak = g.parts.filter(f => /^K\d/.test(f.ref) && (RELAYS.find(t => t.coils.some(c => c.value === f.value))?.amps ?? Infinity) < w.v!); if (weak.length) no(`Kontakte bis ${de(w.v)} A gewünscht, ${weak.map(f => f.ref).join(', ')} schafft weniger`) } break
       case 'safeoff': if (!got.safeoff) no('Ausgänge sollen beim Start aus sein, an der Steuerleitung fehlt der Widerstand nach Masse'); break
       case 'hbridge': { const n = new Set(b.nets.map(x => /^\/?M(\d+)_OUT2$/.exec(x)?.[1]).filter(Boolean)).size; if (n < Math.max(1, got.motor)) no('Beide Drehrichtungen gewünscht, der Motor hängt aber nicht an einer H-Brücke'); break }
       case 'cellguard': if (!has(/DW01|AP9101|BQ297|S-8261|FS312/i)) no('Zellenschutz auf der Platine gewünscht, fehlt'); break

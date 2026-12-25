@@ -1,18 +1,28 @@
 // Was eine Leiterbahn außer Länge kostet. Alle Aufpreise sind Richtwerte in „Zusatzlänge": 1,0 je Schritt heißt, der Weg darf
 // doppelt so lang werden, um die Stelle zu meiden. Verboten ist nichts davon – nur unattraktiv.
-import type { Board, Footprint, Vec2 } from '../../model'
+import { isBanned, type Board, type Footprint, type Vec2 } from '../../model'
 import { padOutline } from '../../geom'
 
 export interface CostGrid { pitch: number; x0: number; y0: number; nx: number; ny: number }
 export const COST = {
   /** Knick um 45° und um 90° (mm) */
   bend: 0.8, corner: 3,
+  /** Faktor auf schräge Schritte: bei gleichem Weg lieber gerade und an der Kante entlang als quer über die Platine */
+  diag: 1,
+  /** Aufpreis je mm auf schräge Stücke über 10 mm, wenn beim Nachbessern zwei fertige Wege verglichen werden */
+  across: 0.8,
   /** Lagenwechsel (mm) */
   via: 4,
+  /** Faktor darauf für Netze, deren Strom kein einzelnes Via trägt */
+  heavyVia: 12,
   /** Pad schräg oder an der langen Seite verlassen (mm) */
   exitDiag: 3, exitSide: 1.6,
   /** je Schritt: zwischen den Pads zweipoliger Teile, unter kleinen Gehäusen, unter ICs und Modulen */
   between: 6, underSmall: 1.5, under: 1.2,
+  /** je Schritt: zwischen den Anschlüssen von Reglern und Schaltern, unter Drosseln (Schaltknoten); zwischen den Stiften eines Steckers */
+  power: 12, pins: 5,
+  /** je Schritt: unter einem großen Modul und im Streifen (mm) am Sperrbereich seiner Antenne */
+  module: 1.8, antenna: 2.5, antennaW: 2.5,
   /** je Schritt: Unterseite mit Massefläche, Innenlage mit Fläche */
   back: 0.7, plane: 3,
   /** je Schritt: dicht an der Kante, vor fremden Pads (deren Ausweg), enger als der Wunschabstand */
@@ -48,8 +58,21 @@ export function softCosts(b: Board, g: CostGrid): Float32Array {
       if (w > h) rect(l, p.at.x > (q.x0 + q.x1) / 2 ? px1 : px0 - m, py0, p.at.x > (q.x0 + q.x1) / 2 ? px1 + m : px0, py1, COST.escape)
       else rect(l, px0, p.at.y > (q.y0 + q.y1) / 2 ? py1 : py0 - m, px1, p.at.y > (q.y0 + q.y1) / 2 ? py1 + m : py0, COST.escape)
     }
-    if (q.n === 2) { const h = 0.5, tx = q.x1 - q.x0 < 1 ? h : 0, ty = q.y1 - q.y0 < 1 ? h : 0; rect(l, q.x0 - tx, q.y0 - ty, q.x1 + tx, q.y1 + ty, COST.between) }
-    else rect(l, q.x0, q.y0, q.x1, q.y1, q.n >= 8 ? COST.under : COST.underSmall)
+    if (q.n === 2) { const h = 0.5, tx = q.x1 - q.x0 < 1 ? h : 0, ty = q.y1 - q.y0 < 1 ? h : 0; rect(l, q.x0 - tx, q.y0 - ty, q.x1 + tx, q.y1 + ty, /^L\d/i.test(f.ref) ? COST.power : COST.between) }
+    else rect(l, q.x0, q.y0, q.x1, q.y1, q.n <= 7 && /^(U|IC|Q|T|VR|REG)\d/i.test(f.ref) ? COST.power : q.n < 8 ? COST.underSmall : Math.min(q.x1 - q.x0, q.y1 - q.y0) > 12 ? COST.module : COST.under)
+  }
+  // Stiftreihen: quer durch die Lücke zwischen zwei Nachbarstiften; der eigene Stift bleibt von vorn und hinten frei erreichbar
+  for (const f of b.footprints) {
+    const p = f.pads.filter(q => q.type === 'thru' && q.net >= 0 && q.num); if (p.length < 2 || p.length > 60) continue
+    for (let i = 0; i < p.length; i++) for (let j = i + 1; j < p.length; j++) {
+      const dx = Math.abs(p[i].at.x - p[j].at.x), dy = Math.abs(p[i].at.y - p[j].at.y); if (Math.min(dx, dy) > 0.1 || Math.max(dx, dy) > 5.5) continue
+      const r = Math.min(p[i].size.x, p[i].size.y, p[j].size.x, p[j].size.y) / 2, x0 = Math.min(p[i].at.x, p[j].at.x), y0 = Math.min(p[i].at.y, p[j].at.y)
+      for (let l = 0; l < NL; l++) if (dx > dy) rect(l, x0 + r, y0 - r, x0 + dx - r, y0 + dy + r, COST.pins); else rect(l, x0 - r, y0 + r, x0 + dx + r, y0 + dy - r, COST.pins)
+    }
+  }
+  // Rand des Sperrbereichs einer Antenne
+  for (const k of b.pourCutouts ?? []) if (k.poly.length >= 3 && isBanned(k, 'track') && isBanned(k, 'pour')) {
+    const xs = k.poly.map(q => q.x), ys = k.poly.map(q => q.y); for (let l = 0; l < NL; l++) rect(l, Math.min(...xs) - COST.antennaW, Math.min(...ys) - COST.antennaW, Math.max(...xs) + COST.antennaW, Math.max(...ys) + COST.antennaW, COST.antenna)
   }
   // Lagen mit Fläche: Jede Bahn dort schneidet die Fläche. Bei zwei Lagen mit Masse auf beiden bleibt die Unterseite ganz.
   const soft = (b.pours ?? []).filter(p => !p.firm), has = (l: number) => soft.some(p => p.layer === L[l])

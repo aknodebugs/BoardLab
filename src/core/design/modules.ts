@@ -2,6 +2,7 @@
 // LED-Streifen, Speicherkarte. Pinbelegung, Grenzwerte und Beschaltung am 25.12.2026 in den genannten Hersteller-Datenblättern gelesen,
 // LCSC-Nummern am selben Tag am Lager. Auswahl nach Strom, Spannung und Erwärmung, nicht nach festem Typ.
 import type { BlockNet, BlockPart, CircuitBlock } from '../schematic/blocks'
+import { RELAY_BLOCKS } from './relay'
 import { surgeVolts } from './extras'
 import { lowsideBlock, DT_MAX, RDS_HOT } from './loads'
 
@@ -269,4 +270,4 @@ export function sdBlock(): CircuitBlock {
     notes: ['Karten ziehen beim Schreiben kurz bis 0,2 A (Richtwert): 10 µF direkt am Halter.', 'Halter ohne Kartenerkennung. An den Platinenrand setzen, damit die Karte herausgeht. Vor dem Ausschalten die Datei schließen.']
   }
 }
-export const MODULE_BLOCKS = (): CircuitBlock[] => [batteryPlugBlock(), batteryGuardBlock(0.5), batteryGuardBlock(6), chargerBlock(), buckBoostBlock(), motorHvBlock(), brushedBlock(2, 4.2), qwiicBlock(), bme280Block(), imuBlock(), oledBlock(), ledStripBlock(), sdBlock()]
+export const MODULE_BLOCKS = (): CircuitBlock[] => [...RELAY_BLOCKS(), batteryPlugBlock(), batteryGuardBlock(0.5), batteryGuardBlock(6), chargerBlock(), buckBoostBlock(), motorHvBlock(), brushedBlock(2, 4.2), qwiicBlock(), bme280Block(), imuBlock(), oledBlock(), ledStripBlock(), sdBlock()]

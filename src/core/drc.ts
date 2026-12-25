@@ -1,13 +1,13 @@
 // Volle Regelprüfung (DRC) der Platine gegen Entwurfsregeln, Netzklassen und Fertigungsprofil.
 // Rein geometrisch auf dem Board-Modell; Kupferflächen zählen so, wie sie gefüllt sind.
-import { stripWidth } from './edit/route/trunk'
+import { PINCH_DT, thinTracks } from './edit/route/pinch'
 import type { Board, Footprint, Pad, Shape, Vec2 } from './model'
 import { isBanned, isFiducial, isPin, isTestPoint, maskGrowOf, viaLayers, viaOn } from './model'
 import { lengthReport, netSpot } from './edit/lengths'
 import { angleOff, arcPoints, circlePoints, distToLoop, distToSegment, drillAxis, drillPos, padOutline, padRing, pointInPoly } from './geom'
 import { analyzeCopper, bridgeFinder, GAP_EPS, isBridge, pairLimit, ratsnest, segSeg, shapeSegs, type Airwire, type Owner } from './edit/copper'
 import { moreOutlines, selfCross } from './contour'
-import { classesWithoutNet, fabOf, limitsOf, netRules, rulesBelowFab, rulesOf, skewLimit, type DesignRules, type FabProfile } from './rules'
+import { classesWithoutNet, crossClearance, fabOf, limitsOf, netRules, rulesBelowFab, rulesOf, skewLimit, type DesignRules, type FabProfile } from './rules'
 import { missingChars, textLines } from './export/strokeFont'
 import { padsWithoutPaste } from './export/paste'
 import { fillInside } from './edit/pour'
@@ -263,6 +263,24 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
     if (p.gap <= 1e-3) out.push({ kind: 'short', severity: 'error', text: `${label(A)} berührt ${label(B)}${stale(A, B) || stale(B, A)}`, at: p.at, layer, value: 0, limit })
     else out.push({ kind: 'clearance', severity: 'error', text: `${label(A)} ↔ ${label(B)}: ${mm(p.gap)} mm, verlangt ${mm(limit)} mm`, at: p.at, layer, value: p.gap, limit })
   }
+  // Trennstrecke über alle Lagen: Platine flach gelegt, gemeldet wird nur, was auf verschiedenen Lagen liegt (gleiche Lage steht oben)
+  if (nr.some(r => r.allLayers)) {
+    const L0 = board.copperLayers[0], cu = (l: string) => board.copperLayers.includes(l), one = <T extends { layer: string }>(x: T): T => cu(x.layer) ? { ...x, layer: L0 } : x
+    const flat: Board = { ...board, copperLayers: [L0], tracks: board.tracks.map(one), zones: board.zones.map(one), graphics: [], texts: [], vias: board.vias.map(v => ({ ...v, span: undefined, bare: undefined })), footprints: board.footprints.map(f => ({ ...f, graphics: [], texts: [], pads: f.pads.map(p => p.layers.some(cu) ? { ...p, layers: [L0] } : p) })) }
+    const on = (o: Owner): string[] => o.kind === 'track' ? [board.tracks[o.i].layer] : o.kind === 'zone' ? [board.zones[o.i].layer] : o.kind === 'pad' ? board.footprints[o.i].pads[o.j].layers.filter(cu) : board.copperLayers.filter(l => viaOn(board.vias[o.i], l, board))
+    const flatCu = analyzeCopper(flat, maxClear, false, n => nr[n]?.allLayers ? nr[n].clearance : 0, false, (a, b) => crossClearance(nr, a.net, b.net) > 0)
+    const worst = new Map<string, { n: number; gap: number; limit: number; at: Vec2; a: Owner; b: Owner }>()
+    for (const p of flatCu.pairs) {
+      const a = flatCu.owners[p.a], b = flatCu.owners[p.b], limit = crossClearance(nr, a.net, b.net)
+      if (!limit || p.gap >= limit - 0.02 || a.kind === 'graphic' || b.kind === 'graphic') continue
+      const la = on(a), lb = on(b); if (la.some(l => lb.includes(l))) continue
+      // je Netzpaar ein Befund an der engsten Stelle
+      const k = [a.net, b.net].sort((x, y) => x - y).join('|'), old = worst.get(k), n = (old?.n ?? 0) + 1
+      if (old && p.gap >= old.gap) old.n = n
+      else worst.set(k, { n, gap: p.gap, limit, at: p.at, a: nr[a.net]?.allLayers ? a : b, b: nr[a.net]?.allLayers ? b : a })
+    }
+    for (const w of worst.values()) out.push({ kind: 'clearance', severity: 'error', text: `Trennstrecke ${label(w.a)}: ${label(w.b)} auf ${on(w.b).join('/')} ${w.gap < 1e-3 ? 'kreuzt sie auf einer anderen Lage' : `kommt in der Draufsicht auf ${mm(w.gap)} mm heran`}, verlangt ${mm(w.limit)} mm über alle Lagen${w.n > 1 ? ` (${w.n} Stellen)` : ''}`, at: w.at, layer: on(w.b)[0], value: w.gap, limit: w.limit })
+  }
   // Kupfer über einer Löt- oder Netzbrücke verbindet gewollt; ist die Brücke laut Bauform offen, gehört das bestätigt
   for (const [f, l] of closed) if (/open|offen/i.test(f.lib + f.value) && !/bridged|closed|tied/i.test(f.lib + f.value)) out.push({ kind: 'short', severity: 'warn', text: `${fpName(f)}: ${OPEN_BRIDGE}, eine Leiterbahn schließt sie aber (${[...new Set(l.flatMap(x => [x.a, x.b]))].map(netName).join(', ')}). Gewollt?`, at: l[0].at, layer: l[0].layer, refs: [f.ref] })
   for (const [i, f] of fine) out.push({ kind: 'clearance', severity: 'warn', text: `${fpName(board.footprints[i])}: ${f.n === 1 ? 'ein Abstand' : f.n + ' Abstände'} unter der Netzregel (kleinster ${mm(f.gap)} mm, Regel ${mm(f.need)} mm). Am Pad ist ein eigener Abstand von ${mm(f.own)} mm hinterlegt, deshalb kein Fehler.`, at: f.at, layer: f.layer, value: f.gap, limit: f.need, refs: [board.footprints[i].ref] })
@@ -272,14 +290,9 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   out.push(...mainsChecks(board))
 
   // ---------- Leiterbahnbreite ----------
-  const necks = neckSegments(board, rules.trackWidth, t => rule(t.net).trackWidth)
-  for (const [i, t] of board.tracks.entries()) {
-    if (!t.layer.endsWith('.Cu')) continue
-    const limit = rule(t.net).trackWidth
-    // in einer Leistungsfläche zählt das Kupfer quer zur Bahn, nicht die Bahn allein
-    const w = t.w < limit - EPS && !necks.has(i) ? stripWidth(board, t) : limit
-    if (w < limit - EPS) out.push({ kind: 'width', severity: 'error', text: `Leiterbahn ${netName(t.net)}${cls(t.net)}: ${mm(w)} mm breit, verlangt ${mm(limit)} mm`, at: { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, layer: t.layer, value: w, limit })
-  }
+  // kurze Engstelle zwischen breitem Kupfer: Warnung mit gerechneter Erwärmung statt Fehler, solange sie unter 10 K bleibt
+  for (const { t, w, limit, short, heat: h } of thinTracks(board, n => rule(n).trackWidth, rules))
+    out.push({ kind: 'width', severity: short ? 'warn' : 'error', text: `Leiterbahn ${netName(t.net)}${cls(t.net)}: ${mm(w)} mm breit, verlangt ${mm(limit)} mm${short ? ` – kurze Engstelle (${mm(h!.len, 1)} mm), Erwärmung dort höchstens ${mm(Math.max(0.1, h!.dT), 1)} K (geschätzt, Wärmeleitung im Kupfer), zulässig ${PINCH_DT} K` : ''}`, at: { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, layer: t.layer, value: w, limit })
 
   // ---------- Vias ----------
   for (const v of board.vias) {

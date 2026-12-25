@@ -8,6 +8,7 @@ import { REV_PARALLEL, revpolMaxAmps } from './entry'
 import { DRV8871 } from './modules'
 import { F_PWM, highSideDesign, highSideMaxAmps, lowsideFet, NFETS } from './loads'
 import { countOrder } from './countOrder'
+import { RELAY_MAX_A } from './relay'
 import { SCREWS } from '../edit/mountingHoles'
 import { holesInText, type HoleWish } from './layout/holes'
 
@@ -50,6 +51,8 @@ export interface Requirements {
    */
   acInput?: number
   motorVoltage?: number
+  /** Relais auf der Platine statt Lastausgängen (relay.ts): höchster Strom je Kontakt in A, Kleinspannung bis 30 V */
+  relayAmps?: number
   /** Spannung der Lasten (V), wenn der Auftrag sie nennt – die Lastklemmen führen die Eingangsspannung, geprüft wird, ob beides zusammenpasst */
   loadVoltage?: number
   /** Strom je Motor (A), wenn der Auftrag ihn nennt – geprüft gegen den Motortreiber (LIMITS.drv8833A) */
@@ -163,7 +166,7 @@ function normalize(r: Requirements): Requirements {
   if (x.size) out.extras = EXTRAS.filter(k => x.has(k)); else delete out.extras
   // ersetzte Wünsche gelten nur, solange wirklich etwas anderes gebaut wird; Schaltseite und PWM gehören zu Lasten
   if (out.mcuWish === undefined || out.mcuWish === out.mcu) delete out.mcuWish
-  if (!f.has('load')) { delete out.switchSide; delete out.switchWish; delete out.pwm; delete out.loadCurrentWish; delete out.loadVoltage }
+  if (!f.has('load')) { delete out.switchSide; delete out.switchWish; delete out.pwm; delete out.loadCurrentWish; delete out.loadVoltage; delete out.relayAmps }
   if (out.loadCurrentWish !== undefined && !(out.loadCurrentWish > (out.loadCurrent ?? 0))) delete out.loadCurrentWish
   if (out.switchWish === undefined || out.switchWish === (out.switchSide ?? 'low')) delete out.switchWish
   if (!out.pwm) delete out.pwm
@@ -527,6 +530,10 @@ const NOT_A_LOAD = /(?:tages|umgebungs|sonnen|streu|gegen|fremd|neben)licht\w*|(
 /** Ströme, die weder Last noch Netzteil sind: Sicherung, Ladestrom, Regler, Ruhestrom – davor bzw. dahinter genannt. */
 const AMP_OTHER_BEFORE = /(?:sicherung|polyfuse|\bfuse|\bptc|abgesichert|absicherung|ladestrom|geladen|\bladen|laderegler|ladegerät|\bcharg\w*|ruhestrom|stand-?by|schlafstrom|deep-?sleep|leerlaufstrom|regler|\bldo|wandler|sicherungsautomat)(?:en)?[\s:=]*(?:(?:mit|von|bis|max\.?|auf|with|of|at|zu|ca\.?|höchstens|maximal)\s+){0,2}$/
 const AMP_OTHER_AFTER = /^[\s-]*(?:(?:träge|flink|t|f)\s+)?(?:fein|schmelz|glas)?(?:sicherung|polyfuse|fuse\b|ptc\b|ladestrom|laden\b|laderegler|lader\b|regler|step-?down|ruhestrom|stand-?by)/
+/** Relais sollen auf die Platine bzw. ausdrücklich nicht; ohne Zahl zum Kontakt wird für 3 A gebaut */
+const RELAY_ONBOARD = /relais\w*[^.;,]{0,30}(?:auf (?:der|die) platine|onboard|on-board|bestückt|direkt auf)|(?:auf (?:der|die) platine|onboard)[^.;,]{0,20}relais|(?:potential|potenzial)freie[rnms]?\s+(?:relais|kontakt|wechsler|ausg)|relais(?:karte|modul|kontakte)|wechsler/
+const RELAY_OUTSIDE = /extern|(?:230|250|400)\s*-?\s*v|netzspannung|nicht auf (?:der|die) platine|relais\s+außen|schütz/
+export const RELAY_STD_A = 3
 const RELAY_CONTACT = /kontakt|wechsler|schließer|öffner|schaltstrom|schaltleistung|contact|(?:230|250|400)\s*-?\s*v/
 /** „je 2 A", „2 A pro Kanal": Strom eines einzelnen Ausgangs oder Motors */
 const AMP_PER_BEFORE = /(?:(?:^|[^a-zäöüß])(?:je(?:weils|der|de|des|dem)?|pro|per|each|einzeln)|(?:^|\s)[àa])\s+(?:[a-zäöüß-]+\s+)?(?:(?:mit|bis|zu|max\.?|maximal|ca\.?|etwa|höchstens|up|to)\s+)*$/
@@ -756,7 +763,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     if (role === 'motor') { r.motorCurrent = Math.max(known.has('motorCurrent') ? r.motorCurrent ?? 0 : 0, r2(a)); known.add('motorCurrent') }
     else if (role === 'load') {
       // „Relais, Kontakte 10 A", „Relais 10 A/250 V": Strom des Kontakts – der Lastausgang trägt nur die Spule (typisch 30–150 mA)
-      if (relayOnly && a >= 1 && RELAY_CONTACT.test(c) && !/spule|coil/.test(c)) continue
+      if (relayOnly && a >= 1 && RELAY_CONTACT.test(c) && !/spule|coil/.test(c)) { if (a <= RELAY_MAX_A && !RELAY_OUTSIDE.test(t)) r.relayAmps = Math.max(r.relayAmps ?? 0, r2(a)); continue }
       // „Dimmer 24 V 5 A, 4 Kanäle, max. 1,25 A pro Kanal": die Angabe je Kanal gilt, die Zahl beim Sammelwort ist die Summe
       const own = per || nearest(cl, new RegExp(LOAD_KEY, 'g'), a0 - s0, end - s0) >= 0
       if (!own && ownAmp) continue
@@ -775,6 +782,9 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     if (own && i !== undefined) { r.loadCurrent = Math.max(had, i); known.add('loadCurrent') }
     else if (had && (i === undefined || i > had)) { known.delete('loadCurrent'); break }
   }
+  // Relais ausdrücklich auf der Platine oder als potentialfreier Kontakt: Baustein mit Relais statt Lastausgang
+  if (relayOnly && r.relayAmps === undefined && RELAY_ONBOARD.test(t) && !RELAY_OUTSIDE.test(t)) r.relayAmps = r.loadCurrent !== undefined && r.loadCurrent > 0.2 ? Math.min(r.loadCurrent, RELAY_MAX_A) : RELAY_STD_A
+  if (r.relayAmps !== undefined) r.loadCurrent = 0.2
   // Schaltseite und PWM der Lastausgänge: „gemeinsame Masse, also schalte ich den Plus", „P-Kanal", „Low-Side", „PWM-Dimmer"
   if (f.has('load')) {
     const side = namedSwitchSide(t)
@@ -1422,6 +1432,10 @@ export function checkRequirements(req: Requirements): RequirementIssue[] {
   const each = sharedLoadLimit(req)
   if (each !== undefined && lc > each && lc <= loadLimit(req)) block(`Laststrom zusammen ${de(lc * req.counts.load)} A: Der Verpolschutz (höchstens ${REV_PARALLEL} MOSFETs parallel) trägt bei ${de(vMin)}–${de(vMax)} V rund ${de(revpolMaxAmps(vMin, vMax))} A. Mit höchstens ${de(each)} A je Ausgang lässt sich bauen; sonst die Lasten auf zwei Platinen oder Einspeisungen aufteilen.`)
   if (f.has('load') && req.switchSide === 'high' && !LOAD_SWITCH.high) block('Plus schalten (High-Side, P-Kanal-MOSFET): Diesen Lastschalter gibt es im Baukasten noch nicht. Vorhanden ist nur der Low-Side-Schalter – ein N-Kanal-MOSFET schaltet Minus, die Lasten hängen gemeinsam an Plus. Für Lasten an gemeinsamer Masse passt das nicht; entscheide, ob auf Minus schalten (Low-Side) umgestellt wird.')
+  if (f.has('load') && req.relayAmps !== undefined) {
+    if (req.relayAmps > RELAY_MAX_A) block(`Relais mit ${de(req.relayAmps)} A je Kontakt: Das stärkste Relais im Baukasten schaltet ${de(RELAY_MAX_A)} A bei Kleinspannung. Weniger Strom vorsehen oder ein externes Relais bzw. Schütz an einen Lastausgang hängen.`)
+    if (req.pwm) block('Relais lassen sich nicht dimmen: PWM braucht einen Lastausgang mit MOSFET. Entweder die Relais auf der Platine oder das Dimmen weglassen.')
+  }
   if (f.has('load') && req.pwm && !highOk && lowsideFet(vMax, lc || 0.5) !== NFETS.big) {
     // Low-Side: Der GPIO lädt das Gate über 100 Ω um (angesetzt 10 mA, Gate-Ladung des AO3400A 7 nC) – beide Flanken zusammen
     const tSw = 2 * 7e-9 / 0.01, a = lc || 0.5, pSw = 0.5 * vMax * a * tSw * F_PWM
@@ -1589,6 +1603,8 @@ export function coerceRequirements(raw: unknown, fallback: Requirements, opt: { 
   }
   if (lc !== undefined && lc > 0) out.loadCurrent = r2(clamp(lc, 0.01, 100)); else if (fb.loadCurrent !== undefined) out.loadCurrent = fb.loadCurrent
   if (fb.loadVoltage !== undefined) out.loadVoltage = fb.loadVoltage
+  const ra = asNum(o.relayAmps) ?? fb.relayAmps
+  if (ra !== undefined && ra > 0) out.relayAmps = r2(clamp(ra, 0.01, 50))
   if (o.motorDrive === 'single' || (o.motorDrive === undefined && fb.motorDrive)) out.motorDrive = 'single'
   if (mv !== undefined && mv > 0) out.motorVoltage = r2(clamp(mv, 0.1, 1000)); else if (fb.motorVoltage !== undefined) out.motorVoltage = fb.motorVoltage
   const mcur = asNum(o.motorCurrent) ?? fb.motorCurrent
@@ -1711,10 +1727,10 @@ export function coverage(req: Requirements, blockIds: string[], dropped: string[
   if (f.has('crystal')) item(isAvailable(req.mcu) ? has(mcuBlock) : has('crystal'), 'Quarz')
   if (f.has('led')) { const k = n('led'); item(k >= req.counts.led, `${req.counts.led} Status-LED${req.counts.led === 1 ? '' : 's'}`, `${k} im Plan`) }
   if (f.has('load')) {
-    const k = n('lowside') + n('highside')
-    item(k >= req.counts.load, `${req.counts.load} Lastausg${req.counts.load === 1 ? 'ang' : 'änge'}`, `${k} im Plan`)
+    const rel = req.relayAmps !== undefined, k = rel ? n('relay') : n('lowside') + n('highside')
+    item(k >= req.counts.load, rel ? `${req.counts.load} Relais auf der Platine` : `${req.counts.load} Lastausg${req.counts.load === 1 ? 'ang' : 'änge'}`, `${k} im Plan`)
     // gewünschte Schaltseite: Plus schalten zählt nur mit einem High-Side-Baustein; ein mit Zustimmung ersetzter Wunsch bleibt offen
-    if (req.switchSide === 'high') item(n('highside') >= req.counts.load, 'Lasten am Plus geschaltet (High-Side)', LOAD_SWITCH.high ? 'nicht im Plan' : 'fehlt im Baukasten')
+    if (req.switchSide === 'high' && !rel) item(n('highside') >= req.counts.load, 'Lasten am Plus geschaltet (High-Side)', LOAD_SWITCH.high ? 'nicht im Plan' : 'fehlt im Baukasten')
     if (req.switchWish === 'high' && req.switchSide !== 'high') open.push('Lasten am Plus geschaltet (High-Side) (fehlt im Baukasten, stattdessen wird Minus geschaltet)')
     if (req.loadCurrentWish !== undefined && req.loadCurrentWish > (req.loadCurrent ?? 0)) open.push(`${String(req.loadCurrentWish).replace('.', ',')} A je Lastausgang (fehlt im Baukasten, gebaut für höchstens ${String(req.loadCurrent ?? 0.5).replace('.', ',')} A)`)
   }

@@ -1,11 +1,12 @@
 // Kupferflächen neu füllen: aus Umriss und Regeln jeder Fläche (Board.pours) wird die Füllung (Board.zones) berechnet.
 // Ablauf je Fläche: Umriss auf die Platine beschneiden → eigene Pads freistellen und über Stege anschließen (Wärmefallen)
 // → fremdes Kupfer samt Abstand ausstanzen → zu schmale Stege entfernen → Inseln ohne Anschluss ans eigene Netz entfernen.
+import { apart, apartNets } from './route/apart'
 import { CL } from '../clip'
 import { isBanned, isPin, viaOn, type Board, type Footprint, type Pad, type Pour, type Shape, type Vec2, type Zone } from '../model'
 import { add, arcPoints, arcSteps, circlePoints, circleSteps, drillOutline, padOutline, rotate } from '../geom'
 import { restoreRings } from './barrels'
-import { limitsOf, netRules, pairClearance, rulesOf } from '../rules'
+import { limitsOf, netRules, crossClearance, pairClearance, rulesOf } from '../rules'
 import { textStrokes } from '../export/strokeFont'
 import { widestPath } from '../calc/widest'
 
@@ -148,7 +149,7 @@ export function refillZones(board: Board): RefillResult {
   for (const idx of order) {
     const pour = pours[idx], L = pour.layer
     if (pour.outline.length < 3) continue
-    const foreign = (net: number) => !pour.net || net !== pour.net
+    const iso = apartNets(board), foreign = (net: number) => !pour.net || net !== pour.net
     // Nie enger als die Regeln der Platine: gilt für ein Netz (oder das der Fläche) ein größerer Abstand, zählt der – mit etwas Luft für die Rundung von Bögen
     const ruleClr = (net: number) => pairClearance(nr, net, pour.net, 0)
     const clr = (net: number) => { const own = pour.netClearance?.[net] ?? pour.clearance, need = ruleClr(net); return need > own - 0.004 ? Math.max(own, need + 0.004) : own }
@@ -171,7 +172,7 @@ export function refillZones(board: Board): RefillResult {
     const raw = (c: number) => { let a = rawByClr.get(c); if (!a) rawByClr.set(c, a = []); return a }
 
     for (const t of board.tracks) {
-      if (t.layer !== L) continue
+      if (t.layer !== L && !(apart(iso, t.net, pour.net) && board.copperLayers.includes(t.layer))) continue
       const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.15) : [t.a, t.b], f = foreign(t.net), r = t.w / 2 + (f ? clr(t.net) : 0)
       for (let k = 1; k < pts.length; k++) (f ? obstacles : own).push(toP(capsule(pts[k - 1], pts[k], r)))
     }
@@ -185,6 +186,7 @@ export function refillZones(board: Board): RefillResult {
       for (const p of fp.pads) {
         if (p.type === 'np_thru') { const h = Math.max(hole, p.clearance ?? 0); obstacles.push(toP(p.drill ? drillOutline(p, h) : circle(p.at, Math.max(p.size.x, p.size.y) / 2 + h))); continue }
         if (!p.layers.includes(L)) {
+          if (p.type === 'smd' && apart(iso, p.net, pour.net) && p.layers.some(l => board.copperLayers.includes(l))) obstacles.push(padRoom(p, padClr(p)))
           if (p.type === 'thru' && p.drill) { if (foreign(p.net)) obstacles.push(toP(drillOutline(p, Math.max(padClr(p), fab.pthToTrack + 0.004)))); else own.push(toP(drillOutline(p))) }
           continue
         }
@@ -200,6 +202,12 @@ export function refillZones(board: Board): RefillResult {
       for (const g of fp.graphics) if (g.layer === L) { if (tied(fp, g.shape)) shapeCopper(g.shape, 0, own, own); else shapeCopper(g.shape, free, obstacles, raw(free)) }
     }
     for (const g of board.graphics) if (g.layer === L) shapeCopper(g.shape, free, obstacles, raw(free))
+    // Trennstrecke: Netze mit Abstand über alle Lagen halten die Fläche auch dort frei, wo sie auf einer anderen Lage liegen
+    if (nr.some(r => r.allLayers)) {
+      const cross = (net: number) => { const c = crossClearance(nr, net, pour.net); return c ? c + 0.004 : 0 }
+      for (const t of board.tracks) { const c = t.layer !== L && cross(t.net); if (c) { const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.15) : [t.a, t.b]; for (let k = 1; k < pts.length; k++) obstacles.push(toP(capsule(pts[k - 1], pts[k], t.w / 2 + c))) } }
+      for (const fp of board.footprints) for (const p of fp.pads) { const c = p.type !== 'np_thru' && !p.layers.includes(L) && cross(p.net); if (c) obstacles.push(padRoom(p, c)) }
+    }
     for (const t of [...board.texts, ...board.footprints.flatMap(f => f.texts)]) {
       if (t.layer !== L) continue
       const st = textStrokes(t)
