@@ -867,6 +867,7 @@ aside > h3:first-child { border-top: none; padding-top: 4px; margin-top: 12px; }
 .ucheck { display: flex; gap: 8px; align-items: center; margin: 9px 0; }
 .utoken { margin-top: 10px; }
 .utoken .row { display: flex; gap: 8px; } .utoken .row input { flex: 1; }
+.uclaude { padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-m); background: var(--panel3); line-height: 1.45; }
 .uerr { color: var(--error); line-height: 1.45; overflow-wrap: anywhere; }
 .uok { color: var(--ok); }
 

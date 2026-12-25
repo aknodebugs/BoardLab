@@ -2,6 +2,7 @@
 // Bündelt den Server in EINE Datei, startet sie als eigenen Prozess mit reinem Node und mit der Laufzeit von Electron –
 // ohne tsx, ohne node_modules daneben, aus einem Ordner mit Umlaut und Leerzeichen – und spielt übliche Abläufe durch.
 // Geprüft wird jede Zeile auf stdout (nur JSON-RPC), die Länge der Antworten, das Bild und das Verhalten bei Fehlern.
+import './fixtures/heim'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -86,10 +87,10 @@ try {
   ok(hi.instructions.length < 2000, `Anleitung kurz: ${hi.instructions.length} Zeichen`)
   type Tool = { name: string; description: string; inputSchema: { properties?: Record<string, unknown> }; annotations: { readOnlyHint?: boolean } }
   const tools = (await c.ask('tools/list')).result!.tools as Tool[], names = tools.map(t => t.name)
-  ok(new Set(names).size === names.length && names.length >= 70, `${names.length} Werkzeuge, keins doppelt`)
+  ok(new Set(names).size === names.length && names.length >= 65, `${names.length} Werkzeuge, keins doppelt`)
   const long = tools.filter(t => t.description.length > 480 || t.description.length < 30)
   ok(!long.length, `Beschreibungen kurz (längste ${Math.max(...tools.map(t => t.description.length))} Zeichen)${long.length ? ': ' + long.map(t => t.name).join(', ') : ''}`)
-  ok(JSON.stringify(tools).length < 75_000, `ganze Werkzeugliste ${JSON.stringify(tools).length} Zeichen`)
+  ok(JSON.stringify(tools).length < 68_000, `ganze Werkzeugliste ${(JSON.stringify(tools).length / 1000).toFixed(0)} 000 Zeichen`)
   ok(tools.find(t => t.name === 'view_board')?.annotations.readOnlyHint === true && tools.find(t => t.name === 'export_fab')?.annotations.readOnlyHint === false && tools.find(t => t.name === 'save_project')?.annotations.readOnlyHint === false, 'nur lesende Werkzeuge sind so gekennzeichnet; Speichern und Export nicht')
 
   console.log('Platine öffnen und ansehen')
@@ -221,7 +222,7 @@ if (existsSync(electron)) {
   console.log('Laufzeit von Electron (ELECTRON_RUN_AS_NODE), Ordner als Startargument')
   const e = new Client(resolve(electron), [bundle, join(root, 'Freigabe ß')], { ELECTRON_RUN_AS_NODE: '1' })
   try {
-    await e.hello(); ok(((await e.ask('tools/list')).result!.tools as unknown[]).length >= 70, 'Werkzeugliste')
+    await e.hello(); ok(((await e.ask('tools/list')).result!.tools as unknown[]).length >= 65, 'Werkzeugliste')
     ok(!(await e.tool('open_project', { path: 'demo' })).error && !(await e.tool('run_drc')).error && (await e.tool('view_board')).content[0].type === 'image', 'öffnen, prüfen, ansehen')
     const s = await e.tool('save_project'); ok(!s.error && s.json.saved.startsWith(join(root, 'Freigabe ß')), 'gespeichert im Ordner aus dem Startargument')
     ok(e.bad.length === 0 && await e.close() === 0, 'nur JSON-RPC, sauber beendet')

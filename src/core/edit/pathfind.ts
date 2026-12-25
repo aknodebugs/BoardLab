@@ -383,6 +383,8 @@ export interface AutoRouteOptions {
   w: number; via: { d: number; drill: number }; vias?: boolean
   /** Sollbreite des Netzes, wenn w nur ein schmaler Notbehelf ist: wo sie Platz hat, wird die Bahn so breit */
   full?: number
+  /** vor jeder Verbindung abgefragt: true = aufhören, das bis dahin Verlegte bleibt */
+  stop?: () => boolean
 }
 export interface AutoRouteResult { board: Board; routed: number; open: number; tracks: number; vias: number; ms: number }
 
@@ -449,7 +451,7 @@ export function autoRouteNet(board: Board, net: number, o: AutoRouteOptions): Au
   const g = buildRouteGrid(board, net, o.w, o.via)
   let b = board, routed = 0, nTracks = 0, nVias = 0
   const failed = new Set<string>(), tried = new Set<string>(), key = (a: Vec2, c: Vec2) => `${a.x.toFixed(3)},${a.y.toFixed(3)}|${c.x.toFixed(3)},${c.y.toFixed(3)}`
-  for (let guard = 0; guard < 400; guard++) {
+  for (let guard = 0; guard < 400 && !o.stop?.(); guard++) {
     const open = netAirwires(b, net).filter(a => !failed.has(key(a.a, a.b))).sort((p, q) => Math.hypot(p.a.x - p.b.x, p.a.y - p.b.y) - Math.hypot(q.a.x - q.b.x, q.a.y - q.b.y))
     if (!open.length) break
     const a = open[0], k = key(a.a, a.b), la = layersAt(b, a.a, net), lb = layersAt(b, a.b, net)

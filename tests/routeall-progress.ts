@@ -55,6 +55,15 @@ ok(stopped.open > plain.open, `mehr offen (${stopped.open} statt ${plain.open})`
 ok(valid(stopped.board) && checkLayout(stopped.board).airwires.length >= stopped.open, 'Zwischenstand ist eine gültige Platine')
 ok(sprog.length === 2 && sprog[1].step === 'gestoppt' && sprog[1].done === sprog[1].total, 'Fortschritt endet mit „gestoppt“')
 
+console.log('Stopp mitten in einem Netz')
+{
+  const long = bare.nets.map((_, n) => n).filter(n => n > 0).sort((a, b) => checkLayout(bare).airwires.filter(x => x.net === b).length - checkLayout(bare).airwires.filter(x => x.net === a).length)[0]
+  let asked = 0
+  const full = autoRouteNet(bare, long, { w: width(long), via: VIA }), one = autoRouteNet(bare, long, { w: width(long), via: VIA, stop: () => asked++ >= 1 })
+  ok(full.routed > 1 && one.routed === 1, `nach der angefangenen Verbindung ist Schluss (${one.routed} statt ${full.routed})`)
+  ok(one.open > full.open && valid(one.board), 'das bis dahin Verlegte bleibt, der Rest wird als offen gemeldet')
+}
+
 console.log('routeAll mit Stopp nach dem ersten Durchgang')
 let firstPass = 0
 const later = routeAll(bare, { width, via: VIA, passes: 3, onPass: () => { firstPass++ }, shouldStop: () => firstPass >= 1 })

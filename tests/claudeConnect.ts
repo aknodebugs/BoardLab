@@ -1,9 +1,10 @@
 // „Mit Claude verbinden": Einträge in erfundenen Profilordnern setzen, ersetzen, entfernen – nie im echten Profil.
 //   npx tsx tests/claudeConnect.ts
+import './fixtures/heim'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { claudeStatus, connectClaude, desktopFiles, disconnectClaude, editConfig, entryText, jsonBreak, judgeEntry, mergeEntry, parseConfig, serverEntry, testClaude, testServer, PROCESS_MARK, type Places, type ServerEntry } from '../src/main/claudeConnect'
+import { BRIDGE, bridgeEntry, chooseEntry, claudeStatus, connectClaude, desktopFiles, disconnectClaude, editConfig, entryText, jsonBreak, judgeEntry, mergeEntry, parseConfig, serverEntry, testClaude, testServer, PROCESS_MARK, type Places, type ServerEntry } from '../src/main/claudeConnect'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -52,6 +53,22 @@ try {
   const broken: [string, number][] = [['{"a":1,}', 7], ['{"a" 1}', 5], ['{"a":[1 2]}', 8], ['{"a":1', 6], ['{"a":01}', 6], ["{'a':1}", 1], ['{"a":1} x', 8], ['// x\n{}', 0], ['{"a":"\n"}', 5]]
   ok(broken.every(([t, p]) => { try { JSON.parse(t); return false } catch { return jsonBreak(t) === p } }) && samples.every(t => jsonBreak(t) === -1) && jsonBreak(odd) === -1, `${broken.length} kaputte Texte: Fehlerstelle richtig benannt, gültige ohne Befund`)
   ok(['[]', '1', '{"mcpServers":[]}', '{"mcpServers":null}'].every(t => { try { parseConfig(t); return false } catch { return true } }), 'andere Formen als erwartet werden abgelehnt')
+
+  console.log('Vermittler (hält die Verbindung bei Updates)')
+  {
+    const p = profile(), file = put(join(p.roaming, 'Claude', CFG), JSON.stringify({ mcpServers: { boardlab: { ...want, env: { ...want.env, BOARDLAB_MCP_DIRS: 'D:\\Platinen', BOARDLAB_LIB: 'D:\\Lib' } } } })), home = join(p.home, '.boardlab'), via = bridgeEntry(want, join(home, BRIDGE))
+    put(join(p.local, 'AnthropicClaude', 'x'), ''); put(want.command, 'x'); put(want.args[0], 'x')
+    const s = await claudeStatus(p, via, undefined, want)
+    ok(s.desktop.state === 'weak' && !s.launchProblem && s.desktop.dirs[0] === 'D:\\Platinen' && (await claudeStatus(p, want)).desktop.state === 'ok', 'bisheriger Eintrag: „bis zum nächsten Update"; ohne Vermittler gilt er weiter als in Ordnung')
+    ok(read(file).includes('index.js') && !read(file).includes(BRIDGE), 'nur nachgesehen, nichts geändert')
+    put(join(home, BRIDGE), 'x'); const r = await connectClaude('desktop', p, via, s.desktop.entry), e = json(file).mcpServers.boardlab
+    ok(r.ok && r.backups.length === 1 && e.command === join(home, BRIDGE) && e.args[0] === want.command && e.args.at(-1) === PROCESS_MARK && e.env.BOARDLAB_LIB === 'D:\\Lib' && e.env.BOARDLAB_MCP_DIRS === 'D:\\Platinen' && e.env.ELECTRON_RUN_AS_NODE === '1', 'nach dem Klick: Vermittler davor, Ordner und eigene Zusätze bleiben, Sicherung daneben')
+    ok((await claudeStatus(p, via, undefined, want)).desktop.state === 'ok' && judgeEntry(e, want) === 'old', 'danach „verbunden"; ein BoardLab ohne Vermittler erkennt ihn als BoardLab')
+    // ein Programm, das Windows nicht startet: direkter Weg, und das wird gesagt
+    const js = put(join(p.home, 'server.mjs'), `let b='';process.stdin.on('data',d=>{b+=d;for(let i;(i=b.indexOf('\\n'))>=0;){const m=JSON.parse(b.slice(0,i));b=b.slice(i+1);if(m.id)console.log(JSON.stringify({jsonrpc:'2.0',id:m.id,result:m.id===1?{}:{tools:[1]}}))}})`)
+    const direct: ServerEntry = { command: process.execPath, args: [js] }, c = await chooseEntry(direct, put(join(p.home, 'mitgeliefert.exe'), 'kein Programm'), home, p.env, p.home)
+    ok(c.entry === direct && /muss Claude neu gestartet werden/.test(c.note ?? ''), 'gesperrt oder defekt: ' + c.note)
+  }
 
   console.log('Einträge beurteilen')
   ok(judgeEntry(undefined, want) === 'free' && judgeEntry(want, want) === 'ok' && judgeEntry({ ...want, env: { ...want.env, BOARDLAB_LIB: 'D:\\Lib' } }, want) === 'ok', 'kein Eintrag, eigener Eintrag, eigener mit Zusatz')

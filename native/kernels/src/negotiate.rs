@@ -13,7 +13,7 @@ const R2: f64 = std::f64::consts::SQRT_2;
 const OCT: f64 = 0.41421356;
 
 #[derive(Default)]
-struct Neg { arena: Vec<u64>, io: Vec<i32>, par: Vec<f64>, gs: Vec<f32>, from: Vec<u8>, ep: Vec<u32>, epoch: u32, head: Vec<i32>, state: Vec<i32>, next: Vec<i32>, goal: Vec<u8>, best: Vec<f32>, bep: Vec<u32> }
+struct Neg { arena: Vec<u64>, io: Vec<i32>, par: Vec<f64>, gs: Vec<f32>, from: Vec<u8>, ep: Vec<u32>, epoch: u32, head: Vec<i32>, state: Vec<i32>, next: Vec<i32>, goal: Vec<u8>, best: Vec<f32>, bep: Vec<u32>, side: Vec<u8> }
 thread_local! { static NEG: RefCell<Neg> = RefCell::new(Neg::default()); }
 
 /// Speicherblock für alle Karten, mit Nullen gefüllt; 0 gibt ihn und die Arbeitsfelder frei.
@@ -40,7 +40,7 @@ pub extern "C" fn ng_par() -> *mut f64 { NEG.with(|n| { let mut n = n.borrow_mut
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ng_search(n_tree: u32, n_goal: u32) -> i32 { NEG.with(|ng| BUF.with(|b| unsafe {
     let mut ng = ng.borrow_mut();
-    let Neg { arena, io, par, gs, from, ep, epoch, head, state, next, goal, best, bep } = &mut *ng;
+    let Neg { arena, io, par, gs, from, ep, epoch, head, state, next, goal, best, bep, side } = &mut *ng;
     let base = arena.as_ptr() as *const u8;
     let p = |i: usize| par[i];
     let (nx, nl, n) = (p(0) as i32, p(1) as usize, p(2) as usize);
@@ -73,8 +73,47 @@ pub unsafe extern "C" fn ng_search(n_tree: u32, n_goal: u32) -> i32 { NEG.with(|
     if goal.len() != bnd { goal.clear(); goal.resize(bnd, 0); }
     let tree = &io[..n_tree as usize];
     let goals = &io[n_tree as usize..(n_tree + n_goal) as usize];
-    for &g in goals { goal[g as usize] = 1; }
+    // Letzter Versuch oder nur noch freier Platz: erst von beiden Seiten abwechselnd fluten. Ist eine Seite eingeschlossen,
+    // gibt es keinen Weg – das zeigt sich nach wenigen Zellen statt nach der ganzen Platine.
+    if p(40) != 0.0 && !near {
+        side.clear(); side.resize(bnd, 0);
+        let mut q: [Vec<i32>; 2] = [Vec::new(), Vec::new()]; let mut at = [0usize; 2]; let mut met = false;
+        for (w, l) in [tree, goals].iter().enumerate() { for &c in l.iter() {
+            let x = (c as usize % n) as i32 % nx; let y = (c as usize % n) as i32 / nx;
+            if x < wx0 || x > wx1 || y < wy0 || y > wy1 { continue; }
+            if side[c as usize] == 2 - w as u8 { met = true; }
+            if side[c as usize] == 0 { side[c as usize] = w as u8 + 1; q[w].push(c); }
+        } }
+        'flood: while !met {
+            for w in 0..2 {
+                for _ in 0..64 {
+                    if at[w] >= q[w].len() { return -1; }
+                    let i = q[w][at[w]] as usize; at[w] += 1;
+                    let l = i / n; let c = i - l * n; let x = c as i32 % nx; let y = c as i32 / nx;
+                    for d in 0..8 + nl {
+                        let j = if d < 8 {
+                            let xn = x + DX[d]; let yn = y + DY[d];
+                            if xn < wx0 || xn > wx1 || yn < wy0 || yn > wy1 { continue; }
+                            l * n + yn as usize * nx as usize + xn as usize
+                        } else {
+                            if d - 8 == l { continue; }
+                            let vo = *v_own.add(c);
+                            if (vo != 0 && vo != id) || *no_via.add(c) != 0 || (hard && *v_occ.add(c) != 0) { continue; }
+                            (d - 8) * n + c
+                        };
+                        let s = side[j];
+                        if s == w as u8 + 1 { continue; }
+                        if s != 0 { met = true; break 'flood; }
+                        let no = *n_own.add(j);
+                        if (no != 0 && no != id) || (hard && *n_occ.add(j) != 0) { continue; }
+                        side[j] = w as u8 + 1; q[w].push(j as i32);
+                    }
+                }
+            }
+        }
+    }
 
+    for &g in goals { goal[g as usize] = 1; }
     let hd = |x: i32, y: i32| -> f64 {
         if near { return 0.0; }
         let dx = (if x < gx0 { gx0 - x } else if x > gx1 { x - gx1 } else { 0 }) as f64;

@@ -76,12 +76,14 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
   // ---------- Klassen: Netze gleicher Breite und gleichen Abstands teilen sich Sperr- und Belegungskarte ----------
   // own: 0 frei, 1 für alle gesperrt, n+2 nur für andere als Netz n gesperrt (dessen eigenes Kupfer)
   const klasses = new Map<string, Klass>(), rn = (n: number) => { const r = nr[n]; return `${r?.cls ?? ''}|${r?.clearance ?? rules.clearance}|${r?.pair ? n : ''}|${r?.current ?? ''}` }
+  // Abbruch schon beim Rasteraufbau: unverändert zurück
+  let dead = false; const quit = (): NegResult => ({ board, rounds: 0, left: o.nets.map(x => x.net), ms: Date.now() - t0, stopped: true })
   const build = (key: string, half: number, via: { d: number; drill: number } | null, nets: number[], hard: boolean): Klass => {
     const M = via ? N : N * NL, own = new Uint16Array(M), maps: { n: number; m: Uint8Array[] }[] = []
     let all: Uint8Array[] | null = null
     const grid = (n: number) => { const g = buildRouteGrid(board, n, via ? rules.trackWidth : half * 2, via ?? undefined, 1e9, hard && !via, area); return (via ? [g.viaBlocked!] : g.blocked).map(m => m.slice(0, N)) }
     // „für alle gesperrt" = gesperrt für irgendeines: zwei Netze genügen, jedes sperrt das Kupfer des anderen
-    for (const n of nets) { const m = grid(n); maps.push({ n, m }); if (!all) all = m.map(x => x.slice()); else if (maps.length === 2) all.forEach((x, l) => { for (let c = 0; c < N; c++) x[c] |= m[l][c] }) }
+    for (const n of nets) { if (dead ||= stopped()) break; const m = grid(n); maps.push({ n, m }); if (!all) all = m.map(x => x.slice()); else if (maps.length === 2) all.forEach((x, l) => { for (let c = 0; c < N; c++) x[c] |= m[l][c] }) }
     if (all) all.forEach((x, l) => { for (let c = 0; c < N; c++) if (x[c]) own[l * N + c] = 1 })
     if (nets.length > 1) for (const { n, m } of maps) m.forEach((x, l) => { const off = l * N; for (let c = 0; c < N; c++) if (own[off + c] && !x[c]) own[off + c] = n + 2 })
     const k: Klass = { half, own, occ: new Uint16Array(0), rep: nets[0], pOwn: 0, pOcc: 0 }
@@ -90,7 +92,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
   const want = new Map<string, { half: number; via: { d: number; drill: number } | null; nets: number[]; hard: boolean }>()
   const ask = (n: number, kind: string, half: number, via: { d: number; drill: number } | null, hard: boolean) => { const key = `${kind}${half.toFixed(4)}|${via?.drill ?? ''}|${rn(n)}`, e = want.get(key); if (e) e.nets.push(n); else want.set(key, { half, via, nets: [n], hard }); return key }
   const defs = o.nets.map(d => ({ d, kn: ask(d.net, 'n', d.wn / 2, null, true), kw: d.w > d.wn + 1e-6 ? ask(d.net, 'w', d.w / 2, null, false) : '', kt: ask(d.net, 't', d.wn / 2 + WISH_EXTRA, null, false), kv: ask(d.net, 'v', d.via.d / 2, d.via, false) }))
-  for (const [k, v] of want) build(k, v.half, v.via, v.nets, v.hard)
+  for (const [k, v] of want) { build(k, v.half, v.via, v.nets, v.hard); if (dead) return quit() }
   /** Klassen mit nur einem Netz: dort heißt 0 „frei für dieses Netz" */
   const nets1 = new Set([...want].filter(([, v]) => v.nets.length === 1).map(([k]) => k))
   // Enden mit Richtung: ringsum sperren bis auf den Keil davor, sonst kommt der Weg spitzwinklig an
@@ -105,11 +107,15 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
   // Zellen gerade vor dem Pad gibt die genaue Rechnung frei; die Bahn wird danach auf die Achse gezogen (alignPads).
   const cl = new Clearance(board)
   for (const { d, kn } of defs) if (!d.ends) {
+    if (stopped()) return quit()
     const own = klasses.get(kn)!.own, id = d.net + 2
     for (const f of board.footprints) for (const p of f.pads) {
       if (p.net !== d.net || p.type !== 'smd' || p.shape === 'circle' || Math.abs(p.rot % 90) > 0.1) continue
       const r = Math.abs(p.rot % 180) > 45, hx = (r ? p.size.y : p.size.x) / 2, hy = (r ? p.size.x : p.size.y) / 2, long = Math.max(hx, hy)
       for (const ln of p.layers) { const l = li(ln); if (l < 0) continue; for (const u of hx > hy * 1.2 ? [[1, 0], [-1, 0]] : hy > hx * 1.2 ? [[0, 1], [0, -1]] : [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        // meist ist der Weg heraus schon im Raster frei
+        let shut = false; for (let k = 0; k <= long + P && !shut; k += P / 2) shut = own[l * N + cell({ x: p.at.x + u[0] * k, y: p.at.y + u[1] * k })] === 1
+        if (!shut) continue
         for (let k = 0; k <= long + 0.8; k += P / 2) {
           const q = { x: p.at.x + u[0] * k, y: p.at.y + u[1] * k }, i = l * N + cell(q)
           if (k > long && own[i] === 0) break
@@ -227,10 +233,12 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
     for (const s of tree) { const c = s % N, x = c % nx, y = (c - x) / nx, d = hd(x, y); if (d < bd) { bd = d; bx = x; by = y } }
     const m = Math.ceil(margin / P + bd * 0.35)
     wx0 = Math.max(0, Math.min(wx0, bx) - m); wx1 = Math.min(nx - 1, Math.max(wx1, bx) + m); wy0 = Math.max(0, Math.min(wy0, by) - m); wy1 = Math.min(ny - 1, Math.max(wy1, by) + m)
+    // weite Wege zielstrebiger suchen: Das Feld wächst sonst mit dem Quadrat der Entfernung
+    const HW = polishing ? AIM_POLISH : AIM + 0.5 * Math.min(1, Math.max(0, (bd * P - 25) / 75))
     if (kern) {
       const g = near ? [...joined] : [...goals], kn = t.kn, kw = t.kw, kv = t.kv, kt = t.kt
-      const p = kern.search(tree, g, [nx, NL, N, wx0, wx1, wy0, wy1, gx0, gx1, gy0, gy1, near ? 1 : 0, hard ? 1 : 0, startL, t.id, polishing ? AIM_POLISH : AIM, pf * 6, COST.via * (t.viaFactor ?? 1) / P, t.narrow, polishing ? COST.alone : 0, COST.tight,
-        bendC[1], bendC[2], exD, exS, pf * 30, kn.pOwn, kn.pOcc, kt.pOwn, kt.pOcc, kv.pOwn, kv.pOcc, pNoVia, kw ? kw.pOwn : -1, kw ? kw.pOcc : -1, pSoft, pHist, pEx, pBund, SLACK / P])
+      const p = kern.search(tree, g, [nx, NL, N, wx0, wx1, wy0, wy1, gx0, gx1, gy0, gy1, near ? 1 : 0, hard ? 1 : 0, startL, t.id, HW, pf * 6, COST.via * (t.viaFactor ?? 1) / P, t.narrow, polishing ? COST.alone : 0, COST.tight,
+        bendC[1], bendC[2], exD, exS, pf * 30, kn.pOwn, kn.pOcc, kt.pOwn, kt.pOcc, kv.pOwn, kv.pOcc, pNoVia, kw ? kw.pOwn : -1, kw ? kw.pOcc : -1, pSoft, pHist, pEx, pBund, SLACK / P, hard || margin > 6 ? 1 : 0])
       bind(); return p
     }
     const ww = wx1 - wx0 + 1, wh = wy1 - wy0 + 1, wn = ww * wh, S = wn * NL * 9
@@ -244,7 +252,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
     if (!live) return null
     cur = Math.floor(base * 2)
     const kn = t.kn, kw = t.kw, kv = t.kv, kt = t.kt, id = t.id, nOwn = kn.own, nOcc = kn.occ, tOwn = kt.own, tOcc = kt.occ, wOwn = kw?.own, wOcc = kw?.occ, vOwn = kv.own, vOcc = kv.occ
-    const HW = polishing ? AIM_POLISH : AIM, occC = pf * 6, viaC = COST.via * (t.viaFactor ?? 1) / P, narrow = t.narrow, alone = polishing ? COST.alone : 0, bnd = NL * N, slack = SLACK / P
+    const occC = pf * 6, viaC = COST.via * (t.viaFactor ?? 1) / P, narrow = t.narrow, alone = polishing ? COST.alone : 0, bnd = NL * N, slack = SLACK / P
     let end = -1
     while (live > 0) {
       let h = cur & (BK - 1); while (head[h] < 0) { cur++; h = cur & (BK - 1) }
@@ -334,6 +342,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
         if (q && o1) t.conns.push({ segs: [], vias: [], stub: { l: q.l, a: o1.cells.find(z => z.l === q.l && z.c === q.c)!.at!, b: q.at! } })
         add(x); continue
       }
+      if (stopped()) { halted = true; t.open += 1 + left.length; break }
       const p = search(t, x, 6) ?? search(t, x, Math.max(W, H))
       if (!p) { t.open++; continue }
       { const cn = toConn(t, p); t.conns.push(cn); for (const s of p) tree.add(s); for (const v of cn.vias) { ownVia(t, v, 1); for (let l = 0; l < NL; l++) tree.add(l * N + v) } }
@@ -356,6 +365,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
     t.terms.forEach((x, i) => {
       if (keep[i]) { all.push(keep[i]!); return }
       tree.clear(); for (const q of x.cells) tree.add(q.l * N + q.c)
+      if (halted ||= stopped()) { t.open++; all.push({ segs: [], vias: [] }); return }
       const p = search(t, null, 3.5) ?? search(t, null, 8)
       if (!p) { t.open++; all.push({ segs: [], vias: [] }); return }
       const cn = toConn(t, p), last = p[p.length - 1], end = last % N

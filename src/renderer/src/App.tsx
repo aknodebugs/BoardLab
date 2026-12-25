@@ -13,11 +13,11 @@ import { Viewer, type StepMeshData } from './three/viewer'
 import { applyAuto, autoKey, findModels, wantsModel, type AutoModel } from './modelAuto'
 import { defaultTransform, deleteModel, libModelKey, libraryPlacement, loadLibrary, saveModel, type LibraryModel, type ModelTransform } from './modelLibrary'
 import { keepModels, ModelStore } from './modelLoad'
-import { quiet, sameParts, sameState } from './quiet'
+import { quiet, rootOf, sameParts, sameState } from './quiet'
 import { styleOf } from './boardStyle'
 import { MASKS, type BoardStyle, type MaskColor } from './three/paint'
 import { turboCss } from './three/colormap'
-import { ClaudeStrip, stepFor, useClaudeView } from './claudeView'
+import { ClaudeStrip, stepFor, useClaudeView, useWeakLink, WeakLink, type ClaudeEnd } from './claudeView'
 import { attachProject, backupClear, backupRead, backupWrite, backupWriteStrict, chatApi, droppedFiles, initialBoardFile, ipcMessage, onLiveRequest, openBoardFile, saveFile, saveProjectAs, saveProjectFile, updateApi, type Backup, type OpenedFile, type ProjectLock } from './platform'
 import { replacesProject } from '../../assistant/entwurf'
 import { version as APP_VERSION } from '../../../package.json'
@@ -977,7 +977,8 @@ export function App() {
   /** sichtbar „Speichert …": das direkte Schreiben dauert (Netzlaufwerk) oder ein weiterer Wunsch ist vorgemerkt */
   const [saveBusy, setSaveBusy] = useState(false)
   const saveAgain = useRef<(saved: Board) => void>(() => undefined)
-  const saveBoard = useCallback(async (as?: boolean) => {
+  const saveAsRef = useRef<(name: string) => void>(() => undefined), reloadRef = useRef<(f: OpenedFile) => void>(() => undefined)
+  const saveBoard = useCallback(async (as?: boolean, name?: string) => {
     if (!board) return
     const S = saveRun.current
     const direct = !preview && as !== true && !!filePath
@@ -994,14 +995,19 @@ export function App() {
     const base = boardName(board.name) + '.boardlab'
     // Welches Dokument gespeichert wird: Nach dem Warten (Dialog, Netzlaufwerk) kann ein anderes offen sein
     const doc = docSeq.current, n = ++S.seq
-    let busy = 0, saved = false
+    let busy = 0, saved = false, after: (() => void) | null = null
     if (direct) { S.direct = true; busy = window.setTimeout(() => setSaveBusy(true), 400) } else S.dialog = true
     try {
       if (preview) saved = await saveFile(base, text)
-      else if (direct) saved = await saveProjectFile(filePath, text)
+      else if (direct) {
+        const r = await saveProjectFile(filePath, text)
+        saved = r === true
+        // die Datei hat inzwischen ein anderes Programm geändert, und der Nutzer hat entschieden
+        if (typeof r === 'object' && docSeq.current === doc) { S.again = false; after = 'copy' in r ? () => saveAsRef.current(filePath.replace(/(\.boardlab)?$/i, ' (Kopie).boardlab')) : () => reloadRef.current(r.reload) }
+      }
       else {
         // Hat jemand anderes die Datei offen, schlägt der Dialog eine Kopie daneben vor – nicht die gesperrte Datei selbst
-        const suggest = filePath && lock ? filePath.replace(/(\.boardlab)?$/i, ' (Kopie).boardlab') : filePath ?? base
+        const suggest = name ?? (filePath && lock ? filePath.replace(/(\.boardlab)?$/i, ' (Kopie).boardlab') : filePath ?? base)
         const r = await saveProjectAs(suggest, text)
         saved = !!r
         if (r?.path) {
@@ -1018,6 +1024,7 @@ export function App() {
       }
     } catch (e) { setError('Speichern fehlgeschlagen: ' + ipcMessage(e) + (direct ? ' – „Speichern unter …" sichert an einen anderen Ort.' : '')) }
     finally { if (direct) { S.direct = false; window.clearTimeout(busy); setSaveBusy(false) } else S.dialog = false }
+    if (after) { after(); return }
     const again = direct && S.again
     if (direct) S.again = false
     // Abgebrochen, fehlgeschlagen oder inzwischen ein anderes Dokument offen: dessen Zustand bleibt, wie er ist
@@ -1038,6 +1045,8 @@ export function App() {
   }, [board, preview, filePath, lock, projectText])
   const saveNow = useCallback(() => void saveBoard(), [saveBoard])
   const saveAsNow = useCallback(() => void saveBoard(true), [saveBoard])
+  saveAsRef.current = n => void saveBoard(true, n)
+  reloadRef.current = f => { dirtyBoard.current = null; void load(f) }
   saveKey.current = as => { if (board) void saveBoard(as) }
   saveAgain.current = saved => { if (board && !sameState(board, saved) && !preview) void saveBoard() }
   // Automatische Sicherung: wenige Sekunden nach der letzten Änderung, und noch einmal beim Schließen
@@ -1119,7 +1128,7 @@ export function App() {
   liveApply.current = (next, fresh, tool) => {
     const L = liveRef.current, cur = L.board && !L.preview ? L.board : null
     // Netzfarben sind reine Anzeige: Rechenergebnisse bleiben stehen (die Brücke liefert eine Kopie, daher über das Werkzeug)
-    const look = !!cur && (tool === 'set_net_color' || tool === 'set_net_class') && colorsOnly(rulesOf(cur), rulesOf(next))
+    const look = !!cur && (tool === 'set_net_color' || tool === 'set_net_class' || tool === 'set_net_rules') && colorsOnly(rulesOf(cur), rulesOf(next))
     const other = !cur || replacesProject({ tool, fresh }) || tool === 'open_project'
     // Dateibezug des bisherigen Projekts – Strg+Z über das Ersetzen hinweg stellt ihn wieder her (siehe docEdges)
     const edge = (last: Board, cleanA: Board | null) => ({ last, first: next, fileA: filePathRef.current, cleanA, fileB: null, cleanB: null })
@@ -1144,12 +1153,16 @@ export function App() {
   }), [])
   // Live zusehen: Claude arbeitet außerhalb (Claude-App, Claude Code) an seiner Kopie, dieses Fenster zeigt jeden Stand
   const claudeShown = useRef<Board | null>(null), claudeTab = useRef('')
+  /** alles, was hier von Claude gezeigt wurde: Kommen zwei Stände kurz hintereinander, gilt der ältere nicht als eigene Änderung */
+  const shownBoards = useRef(new WeakSet<Board>()), fromClaude = (b: Board | null) => !!b && shownBoards.current.has(rootOf(b)) || sameState(b, claudeShown.current)
+  const [claudeEnd, setClaudeEnd] = useState<(ClaudeEnd & { board: Board }) | null>(null)
   const claude = useClaudeView({
     free: !board && !preview && !loading && !newDlg && !claudeOpen && !updOpen && !libOpen,
     show: (next, fresh) => {
       const L = liveRef.current
       // selbst etwas geändert oder ein anderes Projekt geöffnet: nichts überschreiben
-      if (claudeShown.current && (!sameState(L.board, claudeShown.current) || L.preview)) return false
+      if (claudeShown.current && (!fromClaude(L.board) || L.preview)) return false
+      shownBoards.current.add(rootOf(next))
       if (fresh) { adopt(next); setPreview(false); setBack(null); setLibOpen(false); attach(null) }
       // Gesichert wird der Stand bei Claude; hier gespeichert (Datei bekannt) gilt er wieder als geändert
       else { dropResults(); setPast([]); setFuture([]); setBoard(next); if (!filePathRef.current) setClean(next) }
@@ -1157,19 +1170,25 @@ export function App() {
       liveRef.current = { board: next, preview: false, version: L.version + 1 }
       return true
     },
-    ended: (why, saved) => {
+    ended: (why, saved, by) => {
       const mine = claudeShown.current, still = sameState(liveRef.current.board, mine)
       claudeShown.current = null; claudeTab.current = ''
       if (!mine) return
       if (still && !saved && !filePathRef.current) setClean(null)
+      // bleibt stehen, bis der Stand gespeichert, geändert oder die Meldung geschlossen ist
+      if (why === 'gone' && still) { setClaudeEnd({ name: mine.name, saved, who: by, board: mine }); return }
       notify(why === 'edited' ? 'Du hast hier selbst weitergemacht: Das Fenster folgt Claude nicht mehr.' : why === 'error' ? 'Der Stand von Claude ließ sich nicht lesen – das Fenster folgt nicht mehr.'
         : why === 'gone' ? `Claude hat BoardLab beendet. ${saved ? 'Gespeichert ist der Stand in ' + saved + '.' : 'Der letzte Stand ist hier offen und noch nicht gespeichert.'}` : 'Das Fenster folgt Claude nicht mehr. Der Stand hier gehört jetzt dir.', 'info')
     }
   })
   // Selbst etwas geändert oder eine andere Datei geöffnet: gleich nicht mehr folgen, nicht erst beim nächsten Stand
-  useEffect(() => { if (claudeShown.current && !sameState(board, claudeShown.current)) claude.left() }, [board]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (claudeShown.current && !fromClaude(board)) claude.left() }, [board]) // eslint-disable-line react-hooks/exhaustive-deps
+  const endShown = claudeEnd && board && sameState(board, claudeEnd.board) && (claudeEnd.saved || dirty) ? claudeEnd : null
+  const weakLink = useWeakLink(claudeOpen), weakShown = weakLink.show && !claude.at && !claude.offer && !endShown
   const followClaude = (id: number) => { if (mayLeave()) claude.follow(id) }
   // Der passende Schritt geht mit auf – bis der Nutzer selbst einen anderen wählt
+  /** gezeigt wird ein Zwischenstand: Claude rechnet noch daran */
+  const claudeRaw = !!claude.at?.running && !!board && shownBoards.current.has(rootOf(board))
   const claudeStep = claude.at && board && sameState(board, claudeShown.current) ? claudeTab.current ? stepFor(claude.at.tool, board) : stepFor(claude.at.tool, board) || (board.footprints.length ? 'view' : 'schematic') : ''
   useEffect(() => { if (!claudeStep || (claudeTab.current && claudeTab.current !== tab)) return; claudeTab.current = claudeStep; setTab(claudeStep) }, [claudeStep]) // eslint-disable-line react-hooks/exhaustive-deps
   const [narrowPref, setNarrow] = useState(() => localStorage.getItem('boardlab:rail') === 'narrow')
@@ -1209,11 +1228,11 @@ export function App() {
   // Andere Platine: Bis sie geprüft ist, zeigt die Leiste nichts an statt der Punkte der vorigen
   useEffect(() => setCounts(null), [proj])
   useEffect(() => {
-    if (!board || preview) { setCounts(null); return }
+    if (!board || preview || claudeRaw) { setCounts(null); return }
     let on = true
     const h = window.setTimeout(() => void countFindings(board).then(c => { if (on) setCounts(c) }), 700)
     return () => { on = false; window.clearTimeout(h) }
-  }, [board, preview])
+  }, [board, preview, claudeRaw])
   useEffect(() => {
     if (!board || preview || !counts) { setStepSt({}); return }
     const n = (s: string, f: { severity: string }[]) => f.filter(x => x.severity === s).length
@@ -1372,7 +1391,7 @@ export function App() {
   }, [result, frame, steady, heatField])
 
   return (
-    <div className={'app' + (board && !preview ? ' hashead' : '') + (claude.at || claude.offer ? ' claudelive' : '') + (narrow ? ' narrow' : '') + (asideOpen ? '' : ' noaside')} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
+    <div className={'app' + (board && !preview ? ' hashead' : '') + (claude.at || claude.offer || endShown || weakShown ? ' claudelive' : '') + (narrow ? ' narrow' : '') + (asideOpen ? '' : ' noaside')} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
       <header>
         <div className="brand"><span className="logo" /><span className="brandname">BoardLab</span></div>
         <button onClick={open} title="Projekt oder Platine öffnen (KiCad, Altium, EAGLE, Fusion, EasyEDA, PADS, P-CAD, BoardLab)"><Icon name="open" /><span className="lbl">Öffnen…</span></button>
@@ -1411,7 +1430,8 @@ export function App() {
       </nav>
 
       <div className="work">
-      <ClaudeStrip v={claude} onFollow={followClaude} />
+      <ClaudeStrip v={claude} onFollow={followClaude} end={endShown} onEnd={() => setClaudeEnd(null)} onSave={saveNow} />
+      {weakShown && <WeakLink onOpen={() => setClaudeOpen(true)} onLater={weakLink.later} />}
       {board && !preview && <HeadBar key={proj} board={board} card={card} setCard={setCard} counts={counts} states={approvals} findings={stepFindings} electrics={electrics} netFocus={netFocus} setNetFocus={setNetFocus}
         onNote={b => editBoard(b, { view: true })} goChecks={() => { setCard(''); setTab('checks') }} goFlow={() => { setCard(''); setTab('flow') }}
         show={r => { if (r.sch) { setTab('schematic'); if (r.ref) setProbe(r.ref) } else { setSpot({ ...(r.at ? { at: r.at } : {}), ...(r.ref ? { ref: r.ref } : {}), n: Date.now() }); setTab('layout') } }} />}
@@ -1555,7 +1575,7 @@ export function App() {
       </main>
       </div>
       </div>
-      {tab === 'layout' && board && <LayoutEditor key={board.name + '|' + proj} dirty={dirty} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
+      {tab === 'layout' && board && <LayoutEditor key={board.name + '|' + proj} dirty={dirty} raw={claudeRaw} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
         placing={placing} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')}
         netFocus={netFocus} onNetFocus={setNetFocus} goView={() => setTab('view')} onNotice={setError}
         openCalc={(t, p) => { setLibOpen(false); setCalcPreset(p ?? null); setCalc(t) }} />}

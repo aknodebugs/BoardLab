@@ -122,6 +122,7 @@ console.log('Bausteine')
 console.log('Stopp und Zeitgrenze')
 {
   const s = routeAll(bare, opts(bare, { shouldStop: () => true })); ok(!!s.stopped && analyzeCopper(s.board, 0).owners.length > 0, 'sofort gestoppt: gültige Platine')
+  let hits = 0; const c = routeAll(bare, opts(bare, { cancelled: () => ++hits > 40 })); ok(c.board === bare && !!c.stopped && c.open === open(bare), 'Abbruch mitten im Verlegen: Platine unverändert zurück')
   const t = Date.now(), r = routeAll(cross.board, opts(cross.board, { budget: 6000 })); ok(Date.now() - t < 12000 && open(r.board) === 0, `mit 6 s Vorgabe fertig nach ${((Date.now() - t) / 1000).toFixed(1)} s`)
 }
 console.log(failed ? `\n${failed} FEHLER` : '\nAlles bestanden'); process.exit(failed ? 1 : 0)

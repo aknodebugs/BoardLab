@@ -1,12 +1,13 @@
 // Live zusehen: Leitung zwischen MCP-Server und Fenster (src/net/liveView.ts), dann der echte Server als eigener Prozess.
 //   npx tsx tests/liveView.ts
+import './fixtures/heim'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { loadProject } from '../src/core/edit/project'
-import { liveFile, LiveSender, startLiveReceiver, type LiveFrame } from '../src/net/liveView'
+import { liveFile, liveFiles, LiveSender, startLiveReceiver, type LiveFrame } from '../src/net/liveView'
 import { stepFor } from '../src/renderer/src/claudeViewRules'
 
 let failed = 0
@@ -16,7 +17,7 @@ const until = async (f: () => boolean, ms = 5000) => { const t = Date.now(); whi
 const dir = mkdtempSync(join(tmpdir(), 'boardlab-live-')), file = join(dir, 'BoardLab', 'live.json')
 
 console.log('Ort der Anmeldung')
-ok(liveFile({ BOARDLAB_LIVE_FILE: 'aus' }) === '' && liveFile({ BOARDLAB_LIVE_FILE: '' }) === '' && liveFile({ BOARDLAB_LIVE_FILE: file }) === file && /BoardLab[\\/]live\.json$/.test(liveFile({})), 'Standard neben den Einstellungen, abschaltbar')
+ok(liveFile({ BOARDLAB_LIVE_FILE: 'aus' }) === '' && liveFile({ BOARDLAB_LIVE_FILE: '' }) === '' && liveFile({ BOARDLAB_LIVE_FILE: file }) === file && /[\\/]\.boardlab[\\/]live[\\/]live\.json$/.test(liveFile({ USERPROFILE: dir })), 'Standard in %USERPROFILE%\\.boardlab (nicht AppData, das Windows für Store-Programme umleitet), abschaltbar')
 
 console.log('Leitung')
 const seen: [number, string][] = []
@@ -32,20 +33,28 @@ for (let i = 1; i <= 20; i++) tx.board({ doc: 1, name: 'Stand ' + i, parts: i, t
 ok(await until(() => rx.list()[0]?.name === 'Stand 20', 15000), `große Stände: der letzte kommt an, ${seen.filter(s => s[1] === 'board').length} von 20 übertragen`)
 ok(seen.filter(s => s[1] === 'board').length < 20 && rx.frame(rx.list()[0].id)?.text === big + '20', 'überholte Stände entfallen, der Inhalt ist unversehrt')
 
-const { pipe, key } = JSON.parse(readFileSync(file, 'utf8')) as { pipe: string; key: string }
+const { pipe, key } = JSON.parse(readFileSync(liveFiles(file)[0], 'utf8')) as { pipe: string; key: string }
 const raw = async (first: string) => { const s = connect(pipe); let closed = false; s.on('error', () => undefined).on('close', () => { closed = true }); s.write(first + '\n'); await until(() => closed, 1500); s.destroy(); return closed }
 ok(await raw(JSON.stringify({ t: 'hello', key: key.replace(/./g, '0'), who: 'fremd' })), 'falscher Schlüssel: getrennt')
 ok(await raw(JSON.stringify({ t: 'board', text: '{}' })) && await raw('kein json') && await raw('null') && await raw('x'.repeat(9000)), 'ohne Anmeldung, kaputte und überlange Zeilen: getrennt')
 ok(rx.list().length === 1, 'nur die echte Sitzung steht in der Liste')
-tx.close(); ok(await until(() => !rx.list().length && seen.at(-1)![1] === 'gone' && online === 0), 'Ende wird gemeldet')
+void tx.close(); ok(await until(() => !rx.list().length && seen.at(-1)![1] === 'gone' && online === 0), 'Ende wird gemeldet')
 
-const other = await startLiveReceiver(file, () => undefined)
-rx.close(); ok(existsSync(file), 'zweites Fenster: das erste löscht dessen Anmeldung nicht')
-other.close(); ok(!existsSync(file), 'letztes Fenster räumt auf')
-const evil = join(dir, 'boese.json')
-for (const p of ['\\\\rechner\\pipe\\boardlab-' + 'a'.repeat(24), '/etc/passwd', 'evil.example:80', 5]) { writeFileSync(evil, JSON.stringify({ pipe: p, key: 'x' })); new LiveSender(evil, () => { failed++ }).look() }
-writeFileSync(evil, 'kaputt'); new LiveSender(evil, () => { failed++ }).look()
-writeFileSync(evil, JSON.stringify({ pipe, key })); const stale = new LiveSender(evil, () => { failed++ }); stale.look(); await wait(200); stale.look()
+// Zwei Fenster: beide sehen zu, und schließt eines, sieht das andere weiter
+const other = await startLiveReceiver(file, () => undefined, { look: 100 })
+online = 0
+const both = new LiveSender(file, on => { online += on ? 1 : 0 }); both.sid = 'gleiche-sitzung'; both.look()
+ok(liveFiles(file).length === 2 && await until(() => online === 2 && rx.list().length === 1 && other.list().length === 1), 'zwei Fenster: der Server verbindet sich mit beiden')
+rx.close(); both.board({ doc: 1, name: 'weiter', parts: 1, text: '{}' })
+ok(liveFiles(file).length === 1 && await until(() => other.list()[0]?.name === 'weiter'), 'eines geschlossen: das andere bekommt weiter jeden Stand')
+rmSync(liveFiles(file)[0]); ok(await until(() => liveFiles(file).length === 1, 2000), 'verlorene Anmeldung wird erneuert')
+writeFileSync(join(dir, 'BoardLab', `live-${'0'.repeat(24)}.json`), JSON.stringify({ pipe, key, pid: 0x7ffffff0 })); const third = await startLiveReceiver(file, () => undefined); ok(liveFiles(file).length === 2, 'Anmeldung eines abgestürzten Fensters ist weg'); third.close()
+await both.close(); ok(await until(() => !other.list().length), 'Abschied: Sitzung verschwindet sofort')
+other.close(); ok(!liveFiles(file).length, 'letztes Fenster räumt auf')
+const evil = join(dir, 'boese.json'), fake = join(dir, `boese-${'a'.repeat(24)}.json`)
+for (const p of ['\\\\rechner\\pipe\\boardlab-' + 'a'.repeat(24), '/etc/passwd', 'evil.example:80', 5]) { writeFileSync(fake, JSON.stringify({ pipe: p, key: 'x' })); const l = new LiveSender(evil, () => { failed++ }); l.look(); ok(!l.tries, 'keine Verbindung zu ' + p) }
+writeFileSync(fake, 'kaputt'); new LiveSender(evil, () => { failed++ }).look()
+writeFileSync(fake, JSON.stringify({ pipe, key })); const stale = new LiveSender(evil, () => { failed++ }); stale.look(); await wait(200); stale.look()
 ok(true, 'fremde Adressen, kaputte und veraltete Anmeldung: still übergangen')
 
 console.log('Schritt zum Werkzeug')

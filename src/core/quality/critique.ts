@@ -1,5 +1,6 @@
 // Kritik an einer Platine: die schlimmsten Stellen mit Ort, Grund und den Werkzeugaufrufen, die sie beheben. Reihenfolge:
 // erst was falsch ist (Sperren), dann was die Layoutnote am stärksten drückt. Gibt es kein Werkzeug, steht das dabei.
+import { rulesOf } from '../rules'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import { isBanned } from '../model'
 import { distToSegment, pointInPoly } from '../geom'
@@ -36,7 +37,7 @@ const TOPIC: Record<string, string> = { supply: 'Versorgung', decap: 'Stützkond
 
 /**
  * Freier Platz für ein kleines Teil möglichst nah an einem Ziel-Pad: kein Körper, kein Rand, keine Sperrfläche, möglichst kein fremdes
- * Kupfer unter seinen Pads. Rückgabe sind die Angaben für move_component; undefined = in 8 mm Umkreis nichts Besseres.
+ * Kupfer unter seinen Pads. Rückgabe sind die Angaben für place_parts; undefined = in 8 mm Umkreis nichts Besseres.
  */
 export function spotNear(board: Board, ref: string, net: number, target: Pad, minGain = 0.5): { x: number; y: number; rotation: number; gap: number; clear: boolean } | undefined {
   const i = board.footprints.findIndex(f => f.ref === ref), f = board.footprints[i], own = f?.pads.find(p => p.net === net); if (!f || !own) return undefined
@@ -72,13 +73,15 @@ function segMeets(a: Vec2, b: Vec2, z: Box): boolean {
 export function critique(board: Board, state: ReleaseState, o: { limit?: number } = {}): { items: CritiqueItem[]; rest: number } {
   const limit = o.limit ?? 12, out: Omit<CritiqueItem, 'nr'>[] = [], info = netInfo(board), name = (n: number) => clean(board.nets[n]), idx = (n?: string) => n ? board.nets.findIndex((x, i) => i > 0 && clean(x) === clean(n)) : -1
   const by = new Map(board.footprints.map(f => [f.ref, f] as const)), route = routeMetrics(board), hasTracks = (n: number) => board.tracks.some(t => t.net === n), planeNet = (n: number) => info.plane.has(n) || info.ground.has(n)
-  // in einem Schritt lösen und neu verlegen: Käme weniger heraus als vorher, bleibt die alte Verlegung
-  const reroute = (nets: number[], pre: Step[] = []): Step[] => { const l = [...new Set(nets)].filter(n => n > 0 && !planeNet(n)); return l.length ? [...pre, { tool: 'route_all', args: { nets: l.map(name), redo: true } }] : pre }
+  const reroute = (nets: number[], pre: Step[] = []): Step[] => {
+    const l = [...new Set(nets)].filter(n => n > 0), own = l.filter(n => !planeNet(n)), planes = l.filter(planeNet)
+    return [...pre, ...(own.length ? [{ tool: 'reroute_nets', args: { nets: own.map(name) } }] : []), ...(planes.length ? [{ tool: 'route_all', args: { nets: planes.map(name) } }] : [])]
+  }
   /** Teil umsetzen, seine alten Bahnenden lösen, neu verlegen */
   const move = (ref: string, net: number, target: Pad): { fix: Step[]; note?: string } => {
-    const s = spotNear(board, ref, net, target), f = by.get(ref); if (!s || !f) return { fix: [], note: 'Im Umkreis ist kein freier Platz – Nachbarn verschieben (move_component) oder neu anordnen (auto_place).' }
+    const s = spotNear(board, ref, net, target), f = by.get(ref); if (!s || !f) return { fix: [], note: 'Im Umkreis ist kein freier Platz – Nachbarn verschieben (place_parts) oder neu anordnen (auto_place).' }
     const nets = [...new Set(f.pads.map(p => p.net).filter(n => n > 0))]
-    return { fix: [...nets.filter(n => !planeNet(n) && hasTracks(n)).map(n => ({ tool: 'remove_tracks', args: { net: name(n) } })), { tool: 'move_component', args: { ref, x: s.x, y: s.y, rotation: s.rotation } }, { tool: 'route_all', args: { nets: nets.map(name) } }], ...(s.clear ? {} : { note: 'Am neuen Platz liegen fremde Bahnen – danach check_layout und die gemeldeten Netze ebenfalls neu verlegen.' }) }
+    return { fix: reroute(nets, [{ tool: 'place_parts', args: { items: [{ refs: [ref], x: s.x, y: s.y, rotation: s.rotation }] } }]), ...(s.clear ? {} : { note: 'Am neuen Platz liegen fremde Bahnen – danach check_layout und die gemeldeten Netze ebenfalls neu verlegen.' }) }
   }
 
   // ---------- Sperren mit Ort ----------
@@ -87,7 +90,7 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
   const seen = new Set<string>()
   for (const v of runDrc(board).violations.filter(v => v.severity === 'error' && v.kind !== 'open')) {
     if (seen.has(v.kind) && out.length >= limit) continue
-    seen.add(v.kind); out.push({ kind: 'sperre', topic: DRC_LABEL[v.kind], at: v.at, refs: v.refs ?? [], layer: v.layer, what: v.text, why: 'Verstoß gegen Regeln oder Fertigungsgrenze.', fix: [], note: 'Betroffene Bahn mit remove_tracks lösen und neu verlegen oder das Bauteil mit move_component versetzen; Einzelheiten: run_drc.' })
+    seen.add(v.kind); out.push({ kind: 'sperre', topic: DRC_LABEL[v.kind], at: v.at, refs: v.refs ?? [], layer: v.layer, what: v.text, why: 'Verstoß gegen Regeln oder Fertigungsgrenze.', fix: [], note: 'Betroffene Bahn mit reroute_nets neu verlegen oder das Bauteil mit place_parts versetzen; Einzelheiten: run_drc.' })
   }
 
   // ---------- Layout, stärkste Wirkung zuerst; je Netz und Mangel eine Zeile ----------
@@ -107,17 +110,17 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
     else if (x.part === 'supply') {
       if (x.metric === 'gndVias' || n < 1) note = 'Kein Werkzeug für viele Vias auf einmal: in der App „Via-Stitching", einzeln add_via.'
       else {
-        const r = nr[n], a = cur.get(n)?.current, w = Math.max(RAIL_WIDTH, r?.width ?? 0), named = r?.cls && board.rules?.classes.some(c => c.name === r.cls)
+        const r = nr[n], a = cur.get(n)?.current, w = Math.max(RAIL_WIDTH, r?.width ?? 0), named = r?.cls && board.rules?.classes.find(c => c.name === r.cls)
         // Die Breite gilt für die ganze Klasse: Jedes schmalere Netz darin muss mit neu verlegt werden, sonst steht es danach als Regelfehler da
         const same = named ? [...new Set(board.tracks.filter(t => t.net !== n && nr[t.net]?.cls === r.cls && t.w < w - 1e-6 && !planeNet(t.net)).map(t => t.net))] : []
-        fix = reroute([n, ...same], [{ tool: 'set_net_class', args: named ? { name: r.cls, track_width: w } : { name: `Versorgung ${x.net}`, nets: [x.net], track_width: w, ...(a ? { current: a } : {}) } }])
+        fix = reroute([n, ...same], [{ tool: 'set_net_rules', args: { rules: [{ nets: named ? named.nets : [name(n)], width: w, ...(named ? { name: r.cls } : { name: `Versorgung ${x.net}`, ...(a ? { current: a } : {}) }) }] } }])
         note = 'Reicht der Platz nicht: 4 Lagen (set_layers) geben der Versorgung eine eigene Fläche.'
       }
-    } else if (x.part === 'pairs') { const p = route.pairs.find(p => p.p === x.net); if (p) { fix = reroute([idx(p.p), idx(p.n)], p.listed ? [] : [{ tool: 'set_diff_pair', args: { name: p.name, p: p.p, n: p.n } }]); note = 'Erst die beiden Pads von Stecker, Schutz und Controller in eine Linie drehen, dann verlegen.' } }
+    } else if (x.part === 'pairs') { const p = route.pairs.find(p => p.p === x.net); if (p) { fix = reroute([idx(p.p), idx(p.n)], p.listed ? [] : [{ tool: 'set_net_rules', args: { rules: [{ nets: [p.p, p.n], name: p.name, pair_gap: rulesOf(board).clearance }] } }]); note = 'Erst die beiden Pads von Stecker, Schutz und Controller in eine Linie drehen, dann verlegen. Breite und Spalt für 90 Ohm (USB) oder 120 Ohm (CAN) rechnet calc_impedance.' } }
     else if (x.part === 'return') {
       const g = [...info.ground][0], bottom = board.copperLayers[board.copperLayers.length - 1], poured = g && board.zones.some(z => z.net === g && z.layer === bottom && z.filled)
       if (g && !poured) fix = [{ tool: 'add_pour', args: { layer: bottom, net: name(g) } }]; else if (n > 0) fix = reroute([n])
-    } else if (x.metric === 'edge') { const f = by.get(x.refs[0]); if (f) { const t = toEdge(board, f); fix = [{ tool: 'move_component', args: t }, { tool: 'route_all', args: {} }]; note = 'Vorher prüfen, ob an der Kante Platz ist und der Stecker nach außen zeigt.' } }
+    } else if (x.metric === 'edge') { const f = by.get(x.refs[0]); if (f) { const t = toEdge(board, f); fix = [{ tool: 'place_parts', args: { items: [{ refs: [t.ref], x: t.x, y: t.y }] } }, { tool: 'route_all', args: {} }]; note = 'Vorher prüfen, ob an der Kante Platz ist und der Stecker nach außen zeigt.' } }
     else if (x.metric === 'empty') { fix = [{ tool: 'auto_place', args: { fit: true } }, { tool: 'route_all', args: {} }]; note = 'Setzt alle Bauteile neu – vorher snapshot save.' }
     else if (x.metric === 'refsHidden') note = 'Kein Werkzeug: in der App „Bezeichner ordnen".'
     else if (x.metric === 'aligned') continue
@@ -126,7 +129,7 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
     const plain = x.part === 'routing' && fix.length > 0, first = x.net ? planned.get(x.net) : undefined
     if (plain && first) { (first.also ??= []).push(x.text); continue }
     const item: Omit<CritiqueItem, 'nr'> = { kind: 'layout', topic: TOPIC[x.part], at: x.at, refs: x.refs, net: x.net, layer: x.layer, what: x.text, why: WHY[x.metric] ?? '', fix, ...(note ? { note } : {}) }
-    out.push(item); for (const s of fix) for (const m of s.tool === 'remove_tracks' ? [s.args.net as string] : s.args.redo ? s.args.nets as string[] : []) if (!planned.has(m)) planned.set(m, item)
+    out.push(item); for (const s of fix) if (s.tool === 'reroute_nets') for (const net of s.args.nets as string[]) if (!planned.has(net)) planned.set(net, item)
   }
   for (const x of out) if (x.also && x.also.length > 4) x.also = [...x.also.slice(0, 4), `und ${x.also.length - 4} weitere`]
   return { items: out.slice(0, limit).map((x, i) => ({ nr: i + 1, ...x, at: { x: r2(x.at.x), y: r2(x.at.y) } })), rest: Math.max(0, out.length - limit) }
