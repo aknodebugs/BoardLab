@@ -15,14 +15,20 @@ const idOf = (o: RawObj): unknown[] => { try { const a = JSON.parse(o.id) as unk
 const list = (v: unknown): Rec[] => Array.isArray(v) ? v as Rec[] : []
 const rec = (v: unknown): Rec => v && typeof v === 'object' && !Array.isArray(v) ? v as Rec : {}
 
-/** Kennwert einer Regel: in mil immer mindestens 1 (25 µm); kleiner und mit Einheit „mm" heißt, die Regel steht wirklich in mm */
+/**
+ * Kennwert einer Regel: in mil immer mindestens 1 (25 µm); kleiner und mit Einheit „mm" heißt, die Regel steht wirklich in mm.
+ * Aufweitungen dürfen kleiner sein: Dort gilt erst ein Wert unter 0,2 als mm (0,2 mil wären 5 µm, das gibt es nicht). In allen
+ * geprüften Projekten stehen Aufweitung (2) und Längentoleranz (1000) auch bei Einheit „mm" in mil.
+ */
 const PROBE: Record<string, (c: Rec) => unknown[]> = {
   TRACK: c => list(rec(c.track).content).flatMap(x => [x.stroMin, x.stroDef]), RADIUS: c => [c.minRadius, c.defRadius], SAFE: c => list(c.safeSpacing).map(x => (x.content as number[][] | undefined)?.[0]?.[0]),
-  COPPER: c => [...list(rec(c.sglPad).content), ...list(rec(c.mulPad).content)].map(x => x.spoWidth), DIFFER_ENTAIL: c => list(rec(c.stroWidth).content).map(x => x.stroDef)
+  COPPER: c => [...list(rec(c.sglPad).content), ...list(rec(c.mulPad).content)].map(x => x.spoWidth), DIFFER_ENTAIL: c => list(rec(c.stroWidth).content).map(x => x.stroDef),
+  SOLDER: c => [c.padTopExpan, c.padBotExpan], PASTE: c => [c.padTopExpan, c.padBotExpan].map(x => Math.abs(num(x))), NET_LENGTH_TOLERANCE: c => [c.netLengthTolerance]
 }
+const MIL_FROM: Record<string, number> = { SOLDER: 0.2, PASTE: 0.2 }
 function inMil(kind: string, c: Rec): Rec {
   const v = (PROBE[kind]?.(c) ?? []).map(x => num(x)).filter(x => x > 0)
-  if (c.unit !== 'mm' || !v.length || Math.max(...v) >= 1) return c
+  if (c.unit !== 'mm' || !v.length || Math.max(...v) >= (MIL_FROM[kind] ?? 1)) return c
   const up = (x: unknown, k = ''): unknown => typeof x === 'number' ? /^(layerId|spoAng)$/.test(k) ? x : x / 0.0254 : Array.isArray(x) ? x.map(y => up(y)) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([q, y]) => [q, up(y, q)])) : x
   return up(c) as Rec
 }
@@ -31,6 +37,10 @@ type Sel = { kind: string; name: string; order: number; v: Rec }
 export interface ProRules {
   /** Lötstopp-Aufweitung um Pads in mm, Prüfpunkte getrennt; Vias offen, wenn > −Restring */
   mask: number; viaMaskTop: number; viaMaskBottom: number
+  /** Rand der Pastenöffnung für SMD-Pads ohne eigene Angabe, in mil wie am Pad (oben und unten; stark negativ = keine Paste) */
+  paste: [number, number]
+  /** Regeln, die an Gebieten, Lagen, Bauteilen oder Bauformen hängen und hier nicht gelten */
+  unused: string[]
   /** Vorgaben einer Kupferfläche (Netz und Lagen-Nummer der Datei); plane = Gebiet einer Versorgungsebene, für sie gilt eine eigene Regel */
   pour(net: string, layerId: number, plane?: boolean): Pick<Pour, 'clearance' | 'edgeClearance' | 'connect' | 'connectSmd' | 'thermalGap' | 'spokeWidth' | 'minWidth'>
   /** Anfangs- und Endlage (Nummern der Datei) einer Sackloch-Regel, soweit lesbar */
@@ -38,8 +48,8 @@ export interface ProRules {
   /** Kantenabstand, den die Datei für Leiterbahnen verlangt (mm) */
   trackEdge?: number
   /** Abstand, den die Datei an Pads verlangt, falls er größer ist als der zwischen Leiterbahnen (mm). EasyEDA gibt dort
-   *  0,152 mm vor, zwischen Bahnen 0,102 mm – mit nur einem Wert bliebe eine zu enge Stelle am Pad unbemerkt */
-  padGap?: number
+   *  0,152 mm vor, zwischen Bahnen 0,102 mm – mit nur einem Wert bliebe eine zu enge Stelle am Pad unbemerkt. Netze mit eigener Abstandsregel haben ihren eigenen Wert. */
+  padGap(net: string): number | undefined
   /** Entwurfsregeln der Platine; undefined, wenn die Datei keine enthält. pourEdge = Kantenabstand der Kupferflächen: EasyEDA erlaubt
    *  ihnen meist weniger als Leiterbahnen, BoardLab prüft alles Kupfer mit einem Wert – dann gilt der kleinere, sonst wäre jede Fläche ein Fehler */
   design(board: Board, pourEdge?: number): DesignRules | undefined
@@ -74,22 +84,30 @@ export function readProRules(objs: RawObj[]): ProRules {
     const v = Array.isArray(row) ? num(row[b], NaN) : NaN
     return Number.isFinite(v) && v > 0 ? len(v) : undefined
   }
+  // ruleOrder: kleinere Zahl geht vor (Formatbeschreibung von EasyEDA Pro, „Rule Selector"); bei gleicher Zahl das Netz vor Paar und Längengruppe
   const netRule = (kind: string, net: string): string | undefined => {
-    const n = nets.find(x => x.name === net)
-    return named(selOf('NET', net), kind) ?? (n?.pair ? named(selOf('DIFF_PAIR', n.pair), kind) : undefined) ?? (n?.group ? named(selOf('EQ_LEN_GRP', n.group), kind) : undefined)
+    const n = nets.find(x => x.name === net), l = [selOf('NET', net), n?.pair ? selOf('DIFF_PAIR', n.pair) : undefined, n?.group ? selOf('EQ_LEN_GRP', n.group) : undefined].filter((s): s is Sel => !!s)
+    for (const s of l.sort((a, b) => a.order - b.order)) { const r = named(s, kind); if (r) return r }
+    return undefined
   }
-  const sm = ctx('SOLDER'), trackEdge = safe(ctx('SAFE'), 1, 11, 0)
+  const sm = ctx('SOLDER'), ps = ctx('PASTE'), trackEdge = safe(ctx('SAFE'), 1, 11, 0)
   /** kleinster Abstand zwischen zwei Leiterbahnen über alle Lagen */
   const clr = (c: Rec | undefined) => {
     const l = list(c?.safeSpacing).map(x => safe({ safeSpacing: [x] }, num(x.layerId), 0, 0)).filter((v): v is number => !!v)
     return l.length ? Math.min(...l) : undefined
   }
   // Zeilen 1–4 sind die Pads, 5 und 6 die Vias. Es zählt der kleinste Wert, den ein Pad gegen eine Bahn, ein Pad oder ein Via einhalten muss
-  const padGaps = list(ctx('SAFE')?.safeSpacing).flatMap(x => [1, 2, 3, 4, 5, 6].flatMap(a => (a < 5 ? [0, 1, 2, 3, 4] : [1, 2, 3, 4]).map(b => safe({ safeSpacing: [x] }, num(x.layerId), a, b)))).filter((v): v is number => !!v)
-  const padMin = padGaps.length ? Math.min(...padGaps) : 0, padGap = padMin > (clr(ctx('SAFE')) ?? Infinity) + 1e-6 ? padMin : undefined
+  const padGapOf = (c: Rec | undefined): number | undefined => {
+    const l = list(c?.safeSpacing).flatMap(x => [1, 2, 3, 4, 5, 6].flatMap(a => (a < 5 ? [0, 1, 2, 3, 4] : [1, 2, 3, 4]).map(b => safe({ safeSpacing: [x] }, num(x.layerId), a, b)))).filter((v): v is number => !!v)
+    const m = l.length ? Math.min(...l) : 0
+    return m > (clr(c) ?? Infinity) + 1e-6 ? m : undefined
+  }
+  const padGap = padGapOf(ctx('SAFE')), WHERE: Record<string, string> = { REGION: 'Gebiet', LAYER: 'Lage', COMPONENT: 'Bauteil', FOOTPRINT: 'Bauform', POUR: 'Kupferfläche' }
+  const unused = sels.filter(s => !/^(NET|DIFF_PAIR|EQ_LEN_GRP)$/.test(s.kind) && Object.keys(s.v).some(k => named(s, k))).map(s => `${WHERE[s.kind] ?? s.kind} ${s.name}`.trim())
 
   return {
-    trackEdge, ...(padGap ? { padGap } : {}),
+    trackEdge, unused, paste: [num(ps?.padTopExpan), num(ps?.padBotExpan)],
+    padGap: net => { const s = net ? netRule('SAFE', net) : undefined; return s ? padGapOf(ctx('SAFE', s)) : padGap },
     mask: sm && sm.padTopExpan !== undefined ? Math.max(0, len(sm.padTopExpan)) : 0.0508,
     viaMaskTop: sm ? mm(num(sm.viaTopExpan, -1000)) : -25.4, viaMaskBottom: sm ? mm(num(sm.viaBotExpan, -1000)) : -25.4,
     pour(net, layerId, plane) {
@@ -145,7 +163,8 @@ export function readProRules(objs: RawObj[]): ProRules {
             name: [...new Set([s, t, r].filter(Boolean))].join(' + '), nets: [],
             ...(s ? { clearance: clr(ctx('SAFE', s)) } : {}),
             ...(cw.min ?? cw.std ? { trackWidth: cw.min ?? cw.std } : {}), ...(cw.std && cw.min && cw.std > cw.min + 1e-6 ? { trackStd: cw.std } : {}),
-            ...(cv ? { viaDia: cv.d ?? cv.dMin, viaDrill: cv.drill ?? cv.drillMin } : {})
+            // geprüft wird gegen das Mindestmaß, wie bei der Regel der ganzen Platine; verlegt wird mit dem Standardmaß
+            ...(cv ? { viaDia: cv.dMin ?? cv.d, viaDrill: cv.drillMin ?? cv.drill, ...(cv.d && cv.drill ? { viaStd: { d: Math.max(cv.d, cv.dMin ?? 0), drill: Math.max(cv.drill, cv.drillMin ?? 0) } } : {}) } : {})
           }
           groups.set(key, c)
         }

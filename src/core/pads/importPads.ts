@@ -6,6 +6,7 @@ import { viaOn, viaSpan } from '../model'
 import type { Ban, Board, Cutout, Footprint, Graphic, Pad, Pour, Shape, TextItem, Track, Vec2, Via, Zone } from '../model'
 import { add, arcPoints, boardOutline, capsule, chainLoops, circlePoints, customPad, dist, emptyBBox, keyhole, padOutline, pointInPoly, polyArea, rotate, shapeAreas, shapeBBox, uniteAreas } from '../geom'
 import { trimRings } from '../edit/barrels'
+import { usableTrack } from '../import/usable'
 import { besideNote, mainsNote } from '../import/boardNotes'
 import { looseEdge } from '../import/looseEdge'
 import { PinTable } from '../pinNames'
@@ -318,7 +319,8 @@ export function importPads(text: string, name = 'Board'): Board {
     })
   }
   // Gemeinsame Stücke stehen in jeder Verbindung noch einmal
-  tracks.push(...mergeTracks(segs.filter(t => t.w > 0)))
+  // Unbrauchbare Zahlen nicht mit gesunden Stücken zusammenfassen: Sie fallen am Ende weg und werden genannt
+  tracks.push(...mergeTracks(segs.filter(t => t.w > 0 && usableTrack(t))), ...segs.filter(t => !usableTrack(t)))
   miss('Leiterbahnstück(e) ohne Breite', segs.filter(t => !(t.w > 0)).length)
   // An einem Durchsteckpad braucht der Lagenwechsel kein Via
   const holes = footprints.flatMap(x => x.pads.filter(p => p.type === 'thru')), noJump = [...jumps].filter(([k, v]) => !viaAt.has(k) && !holes.some(p => dist(p.at, v) < Math.max(p.size.x, p.size.y) / 2)).length

@@ -51,6 +51,17 @@ console.log('Nichts doppelt zur Regelprüfung')
   ok(dfmReport(e).warnings.some(f => f.id === 'edgeCopper') && ed.violations.some(v => v.kind === 'edge') && !dfmReport(e, ed).warnings.some(f => f.id === 'edgeCopper'), 'Kupfer an der Kante steht nur einmal da')
 }
 
+console.log('Gemerktes Ergebnis')
+{
+  // Lackfarbe und Kupferdicke ändern die Grenzen, ohne dass sich ein Bauteil bewegt
+  const b = base(); b.footprints.push(fp('U1', 'x:IC', { x: 20, y: 20 }, [pad('1', 0, 0, 0.3, 1, 1), pad('2', 0.52, 0, 0.3, 1, 2)]))
+  const web = (x: Board) => dfmReport(x).hints.some(f => f.id === 'maskWeb'), green = web(b)
+  ok(!green && web({ ...b, look: { mask: 'black' } }) && !web(b), 'Lötstoppsteg 0,12 mm: grün in Ordnung, nach dem Wechsel auf Schwarz gemeldet')
+  b.look = { mask: 'white' }; const white = web(b); b.look = undefined
+  ok(white && !web(b), 'auch wenn die Farbe an derselben Platine geändert wird')
+  ok(web({ ...b, copperThickness: Object.fromEntries(b.copperLayers.map(l => [l, 0.07])) }), '70 µm Kupfer: Steg mindestens 0,20 mm, neu gerechnet')
+}
+
 console.log('Freigaben je Stelle')
 {
   let b = tight(); const all = gap(b)!.waive

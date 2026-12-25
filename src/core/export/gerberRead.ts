@@ -115,7 +115,8 @@ export function readGerber(text: string, offset: Vec2 = { x: 0, y: 0 }): GerberF
   /** Zielliste: die Datei oder ein gerade beschriebener Blendenblock */
   let out = f.objects
   const blocks: { d: number; outer: GerberObject[] }[] = []
-  let repeat: { nx: number; ny: number; i: number; j: number; from: number } | null = null
+  /** Musterwiederholung; box: Ausdehnung vor dem Muster, währenddessen zählt f nur die Punkte des Musters */
+  let repeat: { nx: number; ny: number; i: number; j: number; from: number; box: [number, number, number, number] } | null = null
 
   const P = (gx: number, gy: number): Vec2 => {
     // ein Blendenblock wird um seinen eigenen Nullpunkt beschrieben
@@ -168,8 +169,11 @@ export function readGerber(text: string, offset: Vec2 = { x: 0, y: 0 }): GerberF
   const closeContour = () => { if (contour.length >= 3) out.push({ kind: 'region', dark, areas: [[contour]] }); contour = [] }
   const endRepeat = () => {
     if (!repeat) return
-    const { nx, ny, i, j, from } = repeat, base = out.slice(from); repeat = null
-    for (let a = 0; a < nx; a++) for (let b = 0; b < ny; b++) if (a || b) for (const o of base) out.push(moved(o, { x: a * i, y: -b * j }))
+    const { nx, ny, i, j, from, box } = repeat, base = out.slice(from); repeat = null
+    // Ausdehnung: das Muster selbst, dazu seine äußersten Wiederholungen
+    if (f.minX <= f.maxX) { const sx = (nx - 1) * i, sy = -(ny - 1) * j; f.minX += Math.min(0, sx); f.maxX += Math.max(0, sx); f.minY += Math.min(0, sy); f.maxY += Math.max(0, sy) }
+    f.minX = Math.min(f.minX, box[0]); f.minY = Math.min(f.minY, box[1]); f.maxX = Math.max(f.maxX, box[2]); f.maxY = Math.max(f.maxY, box[3])
+    if (base.length) for (let a = 0; a < nx; a++) for (let b = 0; b < ny; b++) if (a || b) for (const o of base) out.push(moved(o, { x: a * i, y: -b * j }))
   }
 
   const extended = (blocks0: string[]) => {
@@ -203,7 +207,8 @@ export function readGerber(text: string, offset: Vec2 = { x: 0, y: 0 }): GerberF
       } else if (c === 'SR') {
         endRepeat()
         const m = /^SRX(\d+)Y(\d+)I([-+\d.]+)J([-+\d.]+)$/.exec(b)
-        if (m) repeat = { nx: +m[1], ny: +m[2], i: Number(m[3]) * unit, j: Number(m[4]) * unit, from: out.length }
+        if (m && +m[1] && +m[2]) { repeat = { nx: +m[1], ny: +m[2], i: Number(m[3]) * unit, j: Number(m[4]) * unit, from: out.length, box: [f.minX, f.minY, f.maxX, f.maxY] }; f.minX = f.minY = Infinity; f.maxX = f.maxY = -Infinity }
+        else if (b !== 'SR' && !/^SRX1Y1$/.test(b)) strange('%' + b)
       } else if (c === 'TF') { const m = /^TF([^,]+),?(.*)$/.exec(b); if (m) f.attrs[m[1]] = m[2] }
       // Attribute an Blenden und Formen, Namen und Kommentare ändern das Bild nicht
       else if (/^(TA|TO|TD|IN|LN)/.test(b) || /^(ASAXBY|MIA0B0|OFA0B0|IPPOS|IR0|SFA1(\.0*)?B1(\.0*)?)$/.test(b)) continue

@@ -5,8 +5,9 @@ import { netElectrics, type ElectricsOptions } from '../current/overview'
 import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
 import { isFiducial } from '../model'
+import type { Finding } from '../checks'
 import { fiducialNeed } from '../edit/fiducials'
-import { fabBlockers } from './gerber'
+import { fabBlockerList, isOutlineBlocker } from './gerber'
 import { bomLines, cplCorrection, cplParts, cplToCheck, LCSC_KEY, lcscOf } from './jlc'
 import { isMixed, isPlaced } from './cplZero'
 import { checkOrderedPart, lifecycleOf, type CatalogPart, type PartIssueKind } from './orderedPart'
@@ -62,7 +63,7 @@ const AREAS: { id: OrderAreaId; label: string; scope: OrderArea['scope'] }[] = [
 export const JLC_HDI = { blind: [0.075, 0.15], buried: [0.1, 0.55], checked: '2026-12-25' } as const
 /** Teiledaten aus der Abfrage; die Katalogangaben (CatalogPart) sind wahlweise – fehlen sie, wird das Teil nicht gegen die Platine abgeglichen. */
 export interface PartInfo extends CatalogPart { stock: number; jlc?: 'basic' | 'preferred' | 'extended'; prices: { qty: number; price: number }[]; price: number; currency?: string }
-export interface OrderCost { qty: number; parts: number; extendedFee: number; extended: number; currency: string; unknown: number }
+export interface OrderCost { qty: number; parts: number; extendedFee: number; extended: number; currency: string; /** Teilenummern ohne Antwort oder ohne Preis: Sie fehlen in parts */ unknown: number }
 export interface OrderResult {
   /** Gesamturteil: schwerster offener Punkt; ist ein Bereich nicht geprüft, mindestens „warn" – sonst sähe Ungeprüftes grün aus */
   level: OrderLevel; items: OrderItem[]; cost?: OrderCost; assembled: number; byHand: number
@@ -85,6 +86,8 @@ export interface OrderExtra {
   /** gerechnete Stromverteilung und Ströme aus der Simulation, siehe netElectrics */
   current?: Pick<ElectricsOptions, 'results' | 'coupled' | 'estimated' | 'simulated' | 'volts' | 'dT'>
 }
+/** Wie viele Punkte eine Prüfung offen ließ: aus dem Feld points der Befunde, nie aus der Überschrift; ohne Angabe zählt ein Befund als einer */
+export const openPoints = (l: readonly (Finding & { points?: number })[]): number => l.reduce((s, f) => s + Math.max(1, f.points ?? 1), 0)
 /** Abbildung eines Bestellpunkts auf den Schlüssel einer Freigabe */
 export const orderWaivable = (i: OrderItem) => ({ area: 'order' as const, kind: i.id ?? '', severity: i.level === 'warn' && i.id && i.id !== 'drc-warn' && i.id !== 'dfm-warn' ? 'warn' as const : i.level === 'stop' ? 'error' as const : 'info' as const, title: i.title, objs: [...(i.refs ?? []), ...(i.objs ?? [])] })
 
@@ -158,8 +161,8 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
   }
   const copper = board.tracks.length + board.vias.length + board.zones.length, pads = board.footprints.reduce((s, f) => s + f.pads.length, 0)
   // 1 Fertigungsdaten
-  const blockers = guard(['data'], 'Die Prüfung der Fertigungsdaten', () => fabBlockers(board), [])
-  for (const b of blockers) items.push({ level: 'stop', title: 'Fertigungsdaten gesperrt', detail: b, go: 'layout', area: /kontur/i.test(b) ? 'outline' : 'data' })
+  const blockers = guard(['data'], 'Die Prüfung der Fertigungsdaten', () => fabBlockerList(board), [])
+  for (const b of blockers) items.push({ level: 'stop', title: 'Fertigungsdaten gesperrt', detail: b.text, go: 'layout', area: isOutlineBlocker(b) ? 'outline' : 'data' })
   area('outline', board.outline.length, `Geschlossen${board.outline.length > 1 ? `, ${n(board.outline.length - 1, 'Ausschnitt', 'Ausschnitte')}` : ''}.`)
   area('data', Math.max(1, copper + pads), 'Gerber und Bohrdaten lassen sich erzeugen.')
   if (!blockers.length && !broken.has('data')) items.push({ level: 'ok', title: 'Fertigungsdaten', detail: 'Gerber und Bohrdaten lassen sich erzeugen; beim Erzeugen wird jede Datei gegen das Layout gegengeprüft.', area: 'data' })
@@ -190,8 +193,7 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
   if (board.footprints.some(f => f.pads.some(p => isPin(p)))) guard(['review'], 'Die Entwurfsprüfung', () => {
     const review = designReview(board), missing = review.filter(f => /-offen$/.test(f.rule))
     for (const f of review) if (f.severity === 'error') items.push({ level: 'stop', id: `review-${f.rule}`, area: 'review', title: f.title, detail: f.detail, refs: f.refs, go: 'layout' })
-    const open = missing.reduce((s, f) => s + (+(/(\d+) Punkte?/.exec(f.title)?.[1] ?? 1)), 0)
-    area('review', REVIEW_RULES.length, `${REVIEW_RULES.length} Regeln ohne Fehler.`, { open, why: missing.map(f => f.title).join('; ') + '. Welche Angaben dafür fehlen, steht in der Entwurfsprüfung.', notes: review.filter(f => f.severity === 'warn').length })
+    area('review', REVIEW_RULES.length, `${REVIEW_RULES.length} Regeln ohne Fehler.`, { open: openPoints(missing), why: missing.map(f => f.title).join('; ') + '. Welche Angaben dafür fehlen, steht in der Entwurfsprüfung.', notes: review.filter(f => f.severity === 'warn').length })
   }, undefined)
 
   // 2b Strom je Leiterbahn: gerechnet wird, was angegeben oder berechnet ist. Versorgungsnetze ohne Strom sind nicht geprüft.
@@ -249,7 +251,7 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
     // eingetragen, aber keine LCSC-Nummer (z. B. eine Herstellernummer im falschen Feld)
     const odd = smd.flatMap(f => { const v = lcscOf(f.props) ? '' : Object.entries(f.props).find(([k, v]) => LCSC_KEY.test(k.trim()) && v.trim())?.[1].trim(); return v ? [`${f.ref} „${v}"`] : [] })
     if (noNum.length) items.push({ level: 'stop', id: 'no-lcsc', title: `${noNum.length} Bauteil${noNum.length === 1 ? '' : 'e'} ohne LCSC-Nummer`, detail: `${list(noNum)} – ohne Nummer kann JLCPCB das Teil nicht zuordnen und lässt es weg.${odd.length ? ` Keine gültige Nummer (C und Ziffern): ${list(odd, 4)}.` : ''} Nummer eintragen, das Teil auf „nicht bestücken" setzen oder nur die blanke Platine bestellen.`, refs: noNum, go: 'fields' })
-    else items.push({ level: 'ok', title: 'LCSC-Nummern', detail: `Alle ${smd.length} bestückten Bauteile haben eine Teilenummer.` })
+    else items.push({ level: 'ok', area: 'numbers', title: 'LCSC-Nummern', detail: `Alle ${smd.length} bestückten Bauteile haben eine Teilenummer.` })
     const top = smd.filter(f => f.side === 'top').length, bot = smd.length - top
     if (top && bot) items.push({ level: 'warn', id: 'both-sides', title: 'SMD-Bauteile auf beiden Seiten', detail: `${top} oben, ${bot} unten. Die günstige Standardbestückung setzt nur eine Seite; beidseitig geht nur als „Standard PCBA" mit Aufpreis.`, refs: smd.filter(f => f.side === (top >= bot ? 'bottom' : 'top')).map(f => f.ref).sort(refSort) })
     // Drehung: belegte Korrekturen nur nennen, unbelegte zum Ansehen aufführen – nie stillschweigend ausgeben
@@ -274,7 +276,7 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
   if (hand.length) items.push({ level: 'info', title: `${hand.length} bedrahtete${hand.length === 1 ? 's Bauteil' : ' Bauteile'}`, detail: list(hand.map(f => f.ref).sort(refSort)) + ' – stehen nicht in der Bestückungsliste: selbst löten oder bei JLCPCB als Handbestückung dazubuchen.', refs: hand.map(f => f.ref) })
   if (!smd.length && !hand.length) items.push({ level: 'info', title: 'Keine Bauteile', detail: 'Es wird nur die blanke Platine bestellt.' })
   mark('placement', fromParts)
-  for (const i of items) if (i.id === 'no-lcsc' || i.title === 'LCSC-Nummern') i.area = 'numbers'
+  for (const i of items) if (i.id === 'no-lcsc') i.area = 'numbers'
   if (assemble) {
     const ask = cplToCheck(board).flatMap(g => g.refs).length
     area('placement', smd.length - ask, `${n(smd.length, 'Bauteil', 'Bauteile')} mit bekannter Drehung.`, { open: ask, by: 'rotation-check', why: `Bei ${n(ask, 'Bauteil', 'Bauteilen')} ist die Drehung nicht belegt – in der Bestellvorschau ansehen.` })
@@ -294,7 +296,7 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
     // Positionen stehen („100n" und „100nF")
     const codes = new Map<string, { value: string; refs: string[] }>()
     for (const l of lines) { const c = codes.get(l.lcsc); if (c) c.refs.push(...l.refs); else codes.set(l.lcsc, { value: l.value, refs: [...l.refs] }) }
-    let sum = 0, ext = 0, unknown = 0, currency = ''
+    let sum = 0, ext = 0, unknown = 0, noPrice = 0, currency = ''
     const silent: string[] = [], short: string[] = [], gone: string[] = [], missing: string[] = [], old: string[] = [], oldRefs: string[] = []
     for (const [code, l] of codes) {
       const p = parts[code], need = l.refs.length * qty
@@ -305,7 +307,8 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
       const life = lifecycleOf(p)
       if (life) { old.push(`${code} ${p.mpn ?? l.value} (${l.refs[0]}): ${life}`); oldRefs.push(...l.refs) }
       if (p.jlc === 'extended') ext++
-      sum += priceAt(p, need) * need; currency ||= p.currency ?? ''
+      const each = priceAt(p, need); if (each > 0) sum += each * need; else noPrice++
+      currency ||= p.currency ?? ''
     }
     if (gone.length) items.push({ level: 'stop', title: `${gone.length} Bauteil${gone.length === 1 ? '' : 'e'} nicht lieferbar`, detail: list(gone, 5) + ' – Ersatz wählen oder selbst beistellen.', go: 'bom' })
     if (short.length) items.push({ level: 'warn', id: 'stock-short', fails: true, objs: short.map(s => s.split(' ')[0]), title: 'Bestand reicht nicht für die Stückzahl', detail: list(short, 5) + '.', go: 'bom' })
@@ -318,7 +321,7 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
     area('stock', codes.size - unknown, `Alle ${codes.size} Teilenummern sind für ${qty} Platinen lieferbar.`, { open: unknown, why: `${n(unknown, 'Teilenummer', 'Teilenummern')} ohne Antwort von LCSC.` })
     if (ext) items.push({ level: 'info', title: `${ext} „Extended"-Bauteil${ext === 1 ? '' : 'e'}`, detail: `Je Extended-Teil berechnet JLCPCB eine Rüstpauschale (rund ${JLC_PRICES.extendedFee} $). Wo möglich ein „Basic"-Teil mit gleichem Wert und Gehäuse wählen.`, go: 'bom' })
     if (lines.length && !gone.length && !short.length && !missing.length && !unknown) items.push({ level: 'ok', title: 'Bestand', detail: `Alle ${codes.size} Teilenummern sind für ${qty} Platinen lieferbar.` })
-    cost = { qty, parts: sum, extended: ext, extendedFee: ext * JLC_PRICES.extendedFee, currency: currency || 'USD', unknown }
+    cost = { qty, parts: sum, extended: ext, extendedFee: ext * JLC_PRICES.extendedFee, currency: currency || 'USD', unknown: unknown + noPrice }
     mark('stock', fromStock)
   }, undefined)
   // 6 Soll/Ist-Prüfungen aus dem Messen-Tab: eine nicht erfüllte ist ein Hinweis zum Ansehen (Warnung, kein Fehler)
@@ -341,8 +344,8 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
   // Bezeichner selbst – hier nur, wenn sie es nicht getan haben. Die Drehung hat ihren eigenen Bereich.
   const files = extra.files, fromFiles = items.length
   if (files && !files.stale && files.checks.length) {
-    const told = (c: PackageCheck) => !!c.layout && (/^Verbindungen/.test(c.area) ? joins.length > 0 : /Bezeichner/.test(c.area) && dup.length > 0)
-    const fails = files.checks.filter(c => c.state === 'fail'), bad = fails.filter(c => !c.layout), own = fails.filter(c => c.layout && !told(c)), open = files.checks.filter(c => c.state === 'unknown' && c.count > 0 && !/^Drehung/.test(c.area))
+    const told = (c: PackageCheck) => !!c.layout && (c.kind === 'nets' ? joins.length > 0 : c.kind === 'names' && dup.length > 0)
+    const fails = files.checks.filter(c => c.state === 'fail'), bad = fails.filter(c => !c.layout), own = fails.filter(c => c.layout && !told(c)), open = files.checks.filter(c => c.state === 'unknown' && c.count > 0 && c.kind !== 'rotation')
     if (bad.length) items.push({ level: 'stop', id: 'files-differ', title: `Fertigungsdateien passen nicht zur Platine (${bad.length})`, detail: list(bad.map(c => `${c.area}: ${c.text}`), 4), go: 'layout' })
     for (const c of own) items.push({ level: 'stop', id: 'files-layout', title: `${c.area}: Mangel im Layout`, detail: c.text, go: 'layout' })
     area('files', files.checks.length - fails.length - open.length, `${n(files.checks.length - fails.length - open.length, 'Prüfung', 'Prüfungen')} an den erzeugten Dateien bestanden.`, { open: open.length, why: list(open.map(c => `${c.area}: ${c.text}`), 3) })

@@ -79,6 +79,18 @@ console.log('Maße, Löcher, Langlöcher')
   ok(checkNetlist(b, t).state === 'ok', 'Gegenprüfung: ' + checkNetlist(b, t).detail)
 }
 
+{
+  // Bohrungen, die nicht in vier Ziffern passen: metrisch ab 10 mm, in Zoll ab 25,4 mm
+  const big = (d: number, num = '', more: Partial<Pad> = {}) => pad(num, 30, 20, 0, { type: 'np_thru', shape: 'circle', size: P(d, d), drill: { d }, layers: ['F.Mask', 'B.Mask'], ...more })
+  const b = board(['A'], [fp('H1', [big(12.5)]), fp('H2', [{ ...big(30), at: P(50, 20) }]), fp('J1', [thru('1', 10, 20, 1, { size: P(16, 16), drill: { d: 11, w: 14 } })])])
+  for (const units of ['mm', 'inch'] as const) {
+    const t = write(b, units), r = readIpc356(t).records, of = (ref: string) => r.find(x => x.ref === ref)!
+    ok(near(of('H1').drill, 12.5, 0.003) && near(of('H2').drill, 30, 0.003) && near(of('J1').drill, 11, 0.003) && near(of('J1').slot?.y, 14, 0.003) && /^C {2}DRILL H2 X\S+ 30\.000 mm$/m.test(t) && t.split('\n').every(l => l.length <= 80), `große Bohrungen (${units}): Spalte voll, wahres Maß im Kommentar und zurückgelesen`)
+    ok(checkNetlist(b, t).state === 'ok', 'Gegenprüfung: ' + checkNetlist(b, t).detail)
+  }
+  ok(!/DRILL/.test(write(b).replace(/^C {2}DRILL H2.*$/m, '')), 'was in die Spalte passt, bekommt keinen Kommentar')
+}
+
 console.log('Messpunkt, Zugang, Lötstopp')
 {
   // L-förmiges Pad, dessen Mitte neben dem Kupfer liegt

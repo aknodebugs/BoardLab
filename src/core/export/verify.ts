@@ -14,6 +14,7 @@ import { pasteApertures } from './paste'
 import { readIpc356, type Ipc356Record } from './ipc356'
 import { fileAttributes } from './gbrjob'
 import { drawGerber, readDrill, readGerber, type GerberFile, type ReadHole } from './gerberRead'
+import { silkLines } from './fabForeign'
 import { fabFileInfo, isDrillText, isGerberText, roleOfInfo } from './fabFiles'
 
 export interface LayerCheck {
@@ -307,12 +308,14 @@ export function verifyFab(board: Board, files: FabFile[], opts: FabOptions, dx =
 export interface RefCompare { layer: string; refFile: string; agreement: number; coreMm2: number; areaMm2: number; blobs: number; box?: { x0: number; y0: number; x1: number; y1: number }; note: string }
 export interface Reference { name: string; text: string }
 
+const silkLayer = (role: string) => /oben/.test(role) ? 'F.SilkS' : 'B.SilkS'
 /** Was sich mit dem eigenen Export vergleichen lässt und warum der Rest nicht: Kein Eintrag darf stillschweigend fehlen. */
 export function referenceFiles(board: Board, refs: Reference[]): { used: { ref: Reference; role: string }[]; skipped: { name: string; why: string }[] } {
   const used: { ref: Reference; role: string }[] = [], skipped: { name: string; why: string }[] = []
+  const silkLayers = new Set([...board.graphics, ...board.footprints.flatMap(f => f.graphics)].map(g => g.layer))
   for (const ref of refs) {
     const i = fabFileInfo(ref.name, ref.text), role = roleOfInfo(i, board.copperLayers.length), drill = i.kind === 'drill' && isDrillText(ref.text)
-    if (i.kind === 'silk') skipped.push({ name: ref.name, why: 'Bestückungsdruck: BoardLab zeichnet Texte mit einer eigenen Strichschrift, ein Bildvergleich sagt nichts aus' })
+    if (i.kind === 'silk' && !(role && isGerberText(ref.text) && silkLayers.has(silkLayer(role)))) skipped.push({ name: ref.name, why: 'Bestückungsdruck ohne gezeichnete Linien: BoardLab zeichnet Texte mit einer eigenen Strichschrift, ein Bildvergleich sagt nichts aus' })
     else if (drill) used.push({ ref, role: i.plated === undefined ? 'Bohrungen' : role ?? 'Bohrungen' })
     else if (role && !/^Bohrungen/.test(role) && isGerberText(ref.text)) { if (used.some(u => u.role === role)) skipped.push({ name: ref.name, why: `${role} liegt schon in einer anderen Datei vor` }); else used.push({ ref, role }) }
     else skipped.push({ name: ref.name, why: i.kind === 'copper' ? 'Kupferlage, deren Nummer nicht zu erkennen ist' : i.kind === 'other' ? 'Art der Datei nicht erkannt' : 'wird nicht verglichen' })
@@ -328,6 +331,13 @@ export function compareWithReference(board: Board, files: FabFile[], refs: Refer
   let off: Vec2 = prof && prof.minX <= prof.maxX ? { x: (b.minX + b.maxX) / 2 - (prof.minX + prof.maxX) / 2, y: (b.minY + b.maxY) / 2 - (prof.minY + prof.maxY) / 2 } : { x: 0, y: 0 }
   if (Math.hypot(off.x, off.y) < 0.02) off = { x: 0, y: 0 }
   for (const u of image) {
+    // Bestückungsdruck: Linien des Layouts in der Datei suchen; Schrift hat jedes Programm eine eigene, ein Bildvergleich sagt nichts aus
+    if (/^Bestückungsdruck/.test(u.role)) {
+      const R = makeRaster(board, dx), g = off.x || off.y ? readGerber(u.ref.text, off) : u.g; drawGerber(g, R)
+      const s = silkLines(board, silkLayer(u.role), R), miss = s.n - s.hit
+      if (s.n) out.push({ layer: u.role, refFile: u.ref.name, agreement: s.hit / s.n, coreMm2: 0, areaMm2: 0, blobs: miss, note: `${s.hit} von ${s.n} Linien des Layouts gefunden${s.lost ? `, es fehlt z. B. die bei ${where(s.lost)}` : ''}; Schrift und zusätzliche Zeichnungen der Referenz nicht verglichen` })
+      continue
+    }
     const mine = files.find(f => f.role === u.role); if (!mine) continue
     const A = makeRaster(board, dx), B = sameFrame(A)
     drawGerber(readGerber(mine.content), A); drawGerber(off.x || off.y ? readGerber(u.ref.text, off) : u.g, B)

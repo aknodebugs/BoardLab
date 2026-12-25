@@ -8,8 +8,8 @@ export const MIL = 0.0254
 export type Rec = Record<string, unknown>
 export const num = (v: unknown, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d }
 export const str = (v: unknown) => typeof v === 'string' ? v : typeof v === 'number' ? String(v) : ''
-/** Mehr als 1e9 (25 km) ist eine beschädigte Zahl; die Flächenrechnung käme damit nicht zurecht */
-const sane = (v: unknown) => { const n = num(v); return Math.abs(n) < 1e9 ? n : 0 }
+/** Mehr als 4e6 (gut 100 m) ist eine beschädigte Zahl; die Flächenrechnung käme damit nicht zurecht. Begrenzt statt auf 0 gesetzt, damit das Teil auffällt und wegfällt (import/usable.ts). */
+const sane = (v: unknown) => { const n = Number(v); return Number.isNaN(n) ? 0 : Math.max(-4e6, Math.min(4e6, n)) }
 export const mm = (v: unknown) => sane(v) * MIL
 /** Punkt aus der Datei (mil, y nach oben) → mm, y nach unten */
 export const P = (x: unknown, y: unknown): Vec2 => ({ x: mm(x), y: -mm(y) })
