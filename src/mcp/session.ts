@@ -130,6 +130,8 @@ interface PlanBody {
 }
 /** build_design: so lange dürfen die Varianten der Anordnung zusammen verlegt werden */
 const BUILD_MS = 40_000
+/** … und so lange darf eine begonnene Variante höchstens laufen: Notbremse, im Normalfall endet sie vorher an der Arbeitsgrenze */
+const FINISH_MS = 120_000
 /** Braucht die Stromschiene mit 35 µm Kupfer mehr als diese Breite (mm), baut build_design mit 70 µm (2 oz). */
 const THICK_FROM = 12
 /** Kupferflächen, deren Umriss die alte Platinenkontur war (Masse über die ganze Platine), auf die neue Kontur setzen. */
@@ -1174,6 +1176,8 @@ export class Session {
   }
   /** Alle offenen Verbindungen verlegen – wie „Alle verlegen" in der App. */
   routeAll(a: { nets?: string[]; passes?: number }) {
+    // alles neu: von selbst gesetzte Prüfpunkte und Passermarken stünden sonst Paaren im Weg, sie kommen danach neu
+    if (!a.nets && !this.need().tracks.length && hasFinish(this.need())) this.board = { ...stripFinish(this.need()), refinish: true }
     const b = this.need()
     const ids = a.nets?.map(n => this.net(n))
     // geprüft werden die Pads – der Ursprung eines Steckers liegt oft jenseits der Kante; Teile ohne Pads brauchen keine Bahn
@@ -1651,7 +1655,8 @@ export class Session {
     else {
       // die besten Anordnungen verlegen und die beste behalten (offen → Vias → Länge)
       const end = this.deadline, until = Math.min(this.rest() - 3000, BUILD_MS - (Date.now() - began))
-      const within = (ms: number) => { this.deadline = Math.min(end || Infinity, Date.now() + ms); try { return this.routeAll({}) } finally { this.deadline = end } }
+      // eine begonnene Variante darf fertig werden: Die Zeit ist nur Notbremse, sonst hinge das Ergebnis an der Rechnerlast (Grenze ist die Arbeit des Verlegers)
+      const within = (ms: number) => { this.deadline = Math.min(end || Infinity, Date.now() + Math.max(ms, FINISH_MS)); try { return this.routeAll({}) } finally { this.deadline = end } }
       const best = routeBest(list, (l, ms) => {
         const p = this.takePlace(l as Candidate, sized)
         planes()

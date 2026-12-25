@@ -17,6 +17,8 @@ export const TRUNK = 1.2
 const S = 1e4, D = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y)
 /** Umkreis (mm), in dem Vias die beiden Lagen einer doppelt geführten Versorgung verbinden müssen (Richtwert) */
 export const PLATE_REACH = 5
+/** Höchstens so viele Stellen je Netz auf ein Via prüfen – feste Zahl, damit das Ergebnis nicht von der Zeit abhängt */
+const PLATE_TESTS = 60000
 
 /** Strom (A), den eine Bahn dieser Breite nach IPC-2221 bei 10 K trägt */
 export function ampsOf(w: number, t: number): number { let a = 0, b = 60; for (let i = 0; i < 30; i++) { const m = (a + b) / 2; if (ipc2221Width(m, t) < w) a = m; else b = m } return a }
@@ -35,9 +37,9 @@ const better = (next: Board, b: Board) => checkLayout(next).airwires.length <= c
 /**
  * Flächen um die neuen Bahnen der breiten Netze, die an Engstellen schmaler wurden: eine Sollbreite Rand nach jeder Seite, damit
  * auf der freien Seite Platz findet, was auf der anderen fehlt. Reicht das nicht, führt eine zweite Fläche auf der Gegenseite
- * mit, über Vias verbunden. Zerfiele dadurch etwas anderes, bleibt es bei der Bahn.
+ * mit, über Vias verbunden (plate: false lässt sie weg, für Zwischenbewertungen). Zerfiele dadurch etwas anderes, bleibt es bei der Bahn.
  */
-export function addTrunks(board: Board, before: Set<Track>, width: (n: number) => number, viaOf: (n: number) => { d: number; drill: number }): Board {
+export function addTrunks(board: Board, before: Set<Track>, width: (n: number) => number, viaOf: (n: number) => { d: number; drill: number }, plate = true): Board {
   let b = board
   const nets = [...new Set(b.tracks.filter(t => !before.has(t) && t.net > 0 && width(t.net) > TRUNK + 1e-6 && t.w < width(t.net) - 1e-6).map(t => t.net))].sort((p, q) => width(q) - width(p))
   for (const n of nets) {
@@ -46,7 +48,7 @@ export function addTrunks(board: Board, before: Set<Track>, width: (n: number) =
       const ts = mine.filter(t => t.layer === layer); if (!ts.length) continue
       for (const r of [width(n), width(n) / 2]) { const next = withPours(b, n, layer, hullOf(ts, r)); if (better(next, b)) { b = next; break } }
     }
-    if (weak(b, n, width(n)).length) b = addPlate(b, n, mine, width(n), viaOf(n))
+    if (plate && weak(b, n, width(n)).length) b = addPlate(b, n, mine, width(n), viaOf(n))
   }
   return b
 }
@@ -65,7 +67,7 @@ function addPlate(b: Board, n: number, ts: Track[], w: number, via: { d: number;
   const joints = [...b.vias.filter(v => v.net === n).map(v => ({ at: v.at, a: viaCurrent(v.drill), d: v.d })), ...pads.filter(p => p.type === 'thru').map(p => ({ at: p.at, a: 99, d: Math.max(p.size.x, p.size.y) }))]
   const smd = pads.filter(p => p.type === 'smd').map(padOutline), onPad = (c: Vec2, r: number) => smd.some(q => pointInPoly(c.x, c.y, q) || q.some((a, i) => distToSegment(c, a, q[(i + 1) % q.length]) < r))
   const plates = (x: Board, loose = false) => { for (const l of [top, bot]) { const o = ts.filter(t => t.layer !== l); if (o.length) x = withPours(x, n, l, hullOf(o, w), loose) } return x }
-  const base = weak(b, n, w).length; let next = plates(b, true)
+  const base = weak(b, n, w).length; let tests = PLATE_TESTS, next = plates(b, true)
   for (let round = 0; round < 3; round++) {
     const own = next.zones.filter(z => z.net === n && z.filled && z.pour !== undefined && next.pours?.[z.pour]?.firm), tied = b.zones.filter(z => z.net === n && z.filled && z.pour !== undefined && b.pours?.[z.pour]?.firm)
     const inCu = (zs: Zone[], c: Vec2, l: string) => zs.some(z => z.layer === l && z.polys.some((g, i) => pointInPoly(c.x, c.y, g) && !(z.holes?.[i] ?? []).some(h => pointInPoly(c.x, c.y, h))))
@@ -79,12 +81,13 @@ function addPlate(b: Board, n: number, ts: Track[], w: number, via: { d: number;
         const c = { x: t.a.x + u.x * L * q / m, y: t.a.y + u.y * L * q / m }
         let cap = 0; for (const j of joints) { const dx = j.at.x - c.x, dy = j.at.y - c.y; if (Math.hypot(dx, dy) <= PLATE_REACH && (dx * u.x + dy * u.y >= 0) === (side > 0)) cap += j.a }
         if (cap >= I) continue
+        if (tests < 0) continue
         const spots: { at: Vec2; r: number }[] = [], G = 0.25, R = Math.floor((PLATE_REACH - 0.5) / G)
         for (let i = -R; i <= R; i++) for (let k = -R; k <= R; k++) { const dx = i * G, dy = k * G, r = Math.hypot(dx, dy); if (r <= R * G && (dx * u.x + dy * u.y >= 0) === (side > 0)) spots.push({ at: { x: r4(c.x + dx), y: r4(c.y + dy) }, r }) }
         // vorwärts möglichst weit weg, zurück möglichst nah: so dient jedes Via vielen Stellen
         spots.sort((p, z) => side > 0 ? z.r - p.r : p.r - z.r)
         for (const s of spots) {
-          if (cap >= I) break
+          if (cap >= I || --tests < 0) break
           if (!inCu(tied, s.at, t.layer) || !inCu(own, s.at, t.layer === top ? bot : top)) continue
           const z = sizes.find(z => !joints.some(j => Math.hypot(j.at.x - s.at.x, j.at.y - s.at.y) < (j.d + z.d) / 2 + 0.2) && !onPad(s.at, z.d / 2 + 0.05) && cl.viaFree(s.at, z.d, z.drill, n)); if (!z) continue
           const v: Via = { at: s.at, d: z.d, drill: z.drill, net: n, stitch: true }, a = viaCurrent(z.drill); vias.push(v); joints.push({ at: s.at, a, d: z.d }); cl.addVia(v); cap += a

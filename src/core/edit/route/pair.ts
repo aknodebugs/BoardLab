@@ -63,7 +63,7 @@ function ports(f: Footprint[], P: number, N: number, layers: string[], w: number
   for (const { a, b, d } of cand) {
     if (d > min * 1.3 + 0.02 || d < 0.05) continue
     const u = { x: (b.p.at.x - a.p.at.x) / d, y: (b.p.at.y - a.p.at.y) / d }
-    if (Math.min(Math.abs(u.x), Math.abs(u.y)) > 0.02) continue   // nur Pads in einer waagerechten oder senkrechten Reihe
+    if (Math.min(Math.abs(u.x), Math.abs(u.y)) > 0.12) continue   // nur Pads (fast) in einer waagerechten oder senkrechten Reihe
     const n: Vec2 = Math.abs(u.x) > Math.abs(u.y) ? { x: 0, y: 1 } : { x: 1, y: 0 }, m = { x: (a.p.at.x + b.p.at.x) / 2, y: (a.p.at.y + b.p.at.y) / 2 }
     const c = { x: f.reduce((s, x) => s + x.at.x, 0) / f.length, y: f.reduce((s, x) => s + x.at.y, 0) / f.length }
     const all = f.flatMap(x => x.pads), layer = [a.p, b.p].every(p => p.type === 'thru') ? layers[0] : layers.find(l => [a.p, b.p].every(p => p.type === 'thru' || p.layers.includes(l)))
@@ -132,7 +132,10 @@ export function routePairs(board: Board, o: { nets: number[]; via: { d: number; 
       // vor den Pads muss Platz für beide Bahnen sein – sonst nur, wenn es keinen anderen Anschluss gibt
       const l = 1 << b.copperLayers.indexOf(x.layer), z = Math.min(cl0.slack(l, front(x), front(x, 0.25), W, -9))
       return z < -1e-6 ? { ...x, cost: x.cost + 60 } : x
-    })); if (opts.some(x => !x.length)) { legs.push({ pair: pair.name, from: chain[0][0].ref, to: chain[1][0].ref, ok: false, why: 'Pads liegen nicht nebeneinander' }); continue }
+    }))
+    // zwei einzelne Widerstände oder ein Teil zwischendrin ohne passende Pads: Das Paar geht daran vorbei, die Pads kommen als Stich dazu
+    for (let i = chain.length - 1; i > 0 && chain.length > 2; i--) if (!opts[i].length) { chain.splice(i, 1); opts.splice(i, 1) }
+    if (opts.some(x => !x.length)) { legs.push({ pair: pair.name, from: chain[0][0].ref, to: chain[1][0].ref, ok: false, why: 'Pads liegen nicht nebeneinander' }); continue }
     // günstigste Folge von Anschlüssen: kurze Wege, Bahnen nicht verdreht, hinein und heraus an verschiedenen Pads
     const legCost = (a: Port, q: Port) => { const A = front(a), B = front(q), d = { x: B.x - A.x, y: B.y - A.y }, l = Math.hypot(d.x, d.y) || 1; return l + (a.layer !== q.layer ? 30 : 0) + (a.pLeft === q.pLeft ? 12 : 0) + (dot(d, a.e) < -0.1 * l ? 5 : 0) + (dot(d, q.e) > 0.1 * l ? 5 : 0) }
     interface Way { c: number; out: Port; path: [Port, Port][] }
@@ -157,7 +160,7 @@ export function routePairs(board: Board, o: { nets: number[]; via: { d: number; 
       if (a.layer !== q.layer) { leg.why = 'verschiedene Seiten'; return }
       const twisted = a.pLeft === q.pLeft, back = twisted ? 1.2 : 0, lead = 0.25
       const F = front(a), G = front(q, back), M = b.nets.length, probe: Board = { ...b, nets: [...b.nets, '__paar'] }
-      const r = negotiate(probe, { nets: [{ net: M, w: W, wn: W, via: o.via, narrow: 0, viaFactor: 60, ends: [{ at: add(F, a.e, lead), layer: a.layer, dir: a.e }, { at: add(G, q.e, lead), layer: a.layer, dir: q.e }] }], work: 2e6, effort: o.effort, polish: 0, shouldStop: o.shouldStop })
+      const r = negotiate(probe, { nets: [{ net: M, w: W, wn: W, via: o.via, narrow: 0, viaFactor: 1e5, ends: [{ at: add(F, a.e, lead), layer: a.layer, dir: a.e }, { at: add(G, q.e, lead), layer: a.layer, dir: q.e }] }], work: 2e6, effort: o.effort, polish: 0, shouldStop: o.shouldStop })
       const ts = r.board.tracks.slice(b.tracks.length)
       if (!ts.length || r.board.vias.length > b.vias.length || ts.some(t => t.layer !== a.layer)) { leg.why = 'kein durchgehender Platz für beide Bahnen'; return }
       let c = [ts[0].a, ...ts.map(t => t.b)]

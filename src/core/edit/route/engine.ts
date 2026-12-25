@@ -10,7 +10,7 @@ import { rulesOf } from '../../rules'
 import { netInfo } from '../../quality/common'
 import { negotiate, type NegNet } from './negotiate'
 import { routePairs } from './pair'
-import { alignPads, coolVias, dropBad, evenWidths, pruneLoose } from './tidy'
+import { alignPads, coolVias, dropBad, evenWidths, pruneLoose, wideRails } from './tidy'
 
 export interface EngineOptions {
   nets: number[]
@@ -44,7 +44,7 @@ const SIGNAL_STEPS = [0.2]
 export function routeNegotiated(board: Board, o: EngineOptions): { board: Board; left: number[]; stopped: boolean; fan: number } {
   // Abgriffe an einer Leistungsfläche tragen den Strom nicht: dort keine breitere Bahn als verlangt
   const rules = rulesOf(board), firm = new Set((board.pours ?? []).filter(p => p.firm && !p.trunk).map(p => p.net)), rails = new Set([...netInfo(board).rails].filter(n => !firm.has(n)))
-  let b = board
+  let b = board; const had = new Set(board.tracks)
   o.onStep?.('Differenzpaare verlegen')
   if (o.pairs !== false) { b = routePairs(b, { nets: o.nets, via: o.via, effort: o.effort, shouldStop: o.shouldStop }).board; o.onBoard?.(b) }
   b = coolVias(b, o.planes, o.via)
@@ -69,6 +69,7 @@ export function routeNegotiated(board: Board, o: EngineOptions): { board: Board;
   const pitch = Math.max(o.pitch ?? 0.1, Math.sqrt((b.bbox.maxX - b.bbox.minX) * (b.bbox.maxY - b.bbox.minY) / 1.4e6))
   const al = alignPads(b, new Set(b.tracks.filter(t => !before.has(t))), pitch * 0.5 + 0.005)
   b = evenWidths(al.board, al.fresh, o.width, SIGNAL_STEPS)
+  b = wideRails(b, new Set(b.tracks.filter(t => !had.has(t) && rails.has(t.net))))
   // unter der Klassenbreite ist nur der Hals am Pad erlaubt (wie in der Regelprüfung); längere schmale Stücke bleiben offen
   const isThin = (t: Track) => !before.has(t) && t.w < o.minWidth(t.net) - 1e-6, necksOf = (x: Board) => neckSegments(x, rules.trackWidth, t => o.minWidth(t.net))
   let necks = necksOf(b)
