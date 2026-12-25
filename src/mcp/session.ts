@@ -138,6 +138,8 @@ const FINISH_MS = 120_000
 const THICK_FROM = 12
 /** Ab diesem Strom (A) durch die Strommessung 70 µm Kupfer: 6 A brauchen außen mit 35 µm und 10 K schon rund 3,6 mm (IPC-2221) */
 const THICK_SENSE_A = 6
+/** Ab diesem Spulenstrom (A) am TPS54360B 70 µm Kupfer: Seine Diode gibt die Wärme nur über die Platine ab (24 V auf 5 V, 3,5 A, 40 °C: 152 statt 128 °C, gerechnet) */
+const THICK_BUCK_A = 2
 /** Kupferflächen, deren Umriss die alte Platinenkontur war (Masse über die ganze Platine), auf die neue Kontur setzen. */
 function followOutline(before: Board, after: Board): Board {
   const o0 = before.outline[0], o1 = after.outline[0]
@@ -1598,6 +1600,7 @@ export class Session {
     // Motortreiber im Feinraster: Seine Anschlüsse lassen keine breite Bahn zu, ab 3 A je Motor hilft nur dickeres Kupfer
     const thick = !!stage && ipc2221Width(stage.busAmps, 0.035) > THICK_FROM || plan.blocks.some(b => b.block.id === 'motor_big') && (plan.req.motorCurrent ?? 0) > 3
       || (plan.netCurrents.VIN_S ?? 0) > THICK_SENSE_A
+      || plan.blocks.some(b => b.block.parts.some(p => /^TPS54360/.test(p.value))) && Math.max(plan.netCurrents.SW ?? 0, plan.netCurrents.SW_2 ?? 0) > THICK_BUCK_A
     if (thick) this.board = { ...this.need(), copperThickness: { ...this.need().copperThickness, 'F.Cu': 0.07, 'B.Cu': 0.07 } }
     // 2 oz verlangt mehr Restring an Durchsteckpads (JLCPCB 0,254 mm): zu knappe Pads (für 1 oz gezeichnet) bekommen
     // etwas mehr Kupfer um die Bohrung – vor dem Platzieren, damit Abstände und Verlegung schon mit der neuen Größe rechnen
@@ -1723,7 +1726,7 @@ export class Session {
       const step = Math.ceil(amps * 2) / 2, area = areas.has(bare(net)), key = `${step}|${area}`
       by.set(key, { amps: step, area, nets: [...(by.get(key)?.nets ?? []), net] })
     }
-    const cu = this.need().copperThickness['F.Cu'] ?? 0.035
+    const cu = this.need().copperThickness['F.Cu'] ?? 0.035, cools = plan.blocks.some(b => b.block.parts.some(p => /^TPS54360/.test(p.value)))
     // Relaiskontakte vor den Stromklassen (die erste passende gilt): Trennabstand und Strom in einer Klasse
     const sides = isolatedSides(this.need()), nets = this.need().nets
     for (const s of sides) if (s.kind === 'relay') {
@@ -1735,7 +1738,8 @@ export class Session {
       // Untergrenze 0,25 mm: so schmal darf auch der Rest eines Leistungsnetzes werden, ohne gegen die Klasse zu verstoßen.
       // Netze des Leistungsteils führt eine Kupferfläche (powerStage.ts): Die Klasse nennt den Strom, ihre Mindestbreite
       // gilt nur für die Abgriffe (Pull-up, Logikversorgung) – ob die Fläche den Strom trägt, misst powerPaths.
-      const w = area ? TAP_WIDTH : Math.max(0.25, Math.ceil(ipc2221Width(amps, cu) * 20) / 20)
+      // Schaltknoten des TPS54360B: Die Bahn kühlt auch die Diode, dickeres Kupfer macht sie deshalb nicht schmaler
+      const w = area ? TAP_WIDTH : Math.max(0.25, Math.ceil(ipc2221Width(amps, cools && nets.some(n => /^SW(_2)?$/.test(bare(n))) ? 0.035 : cu) * 20) / 20)
       this.setNetClass({ name: `Strom ${String(amps).replace('.', ',')} A${area ? ' (Fläche)' : ''}`, nets, track_width: w, current: amps })
     }
     // Eingänge über Optokoppler: Trennstrecke als Netzklasse, sonst liegen Masse und Eingangsseite dicht nebeneinander

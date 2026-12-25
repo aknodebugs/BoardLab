@@ -1,5 +1,6 @@
 // Strompfade ganzer Entwürfe: Strommessung mit Last, LED-Streifen an 5 V, Akku über dem Strom des Zellenschutzes, trockene Kontakte, Motorstrom:
 //   npx tsx tests/strompfad.ts
+import { stressTest } from '../src/core/quality/stress'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { planDesign, type DesignPlan } from '../src/core/design/plan'
@@ -96,11 +97,12 @@ console.log('Fertige Regler (ESC)')
   ok(!has(b, 'pwr_in') && netsOf(b, 'j_esc1').get('VIN_RAW')?.join() === 'J.2' && !netsOf(b, 'j_esc2').has('VIN_RAW') && has(b, 'revpol') && !b.blocking.length, 'BEC als Quelle: nur ESC 1 speist, hinter TVS und Verpolschutz')
 }
 console.log('Gebaut')
-for (const [t, more] of [['Strommessung bis 10 A bei 12 V mit INA219 und ESP32-C3', {}], ['ESP32-C3 an 24 V mit 2 Endschaltern reed', {}], ['ESP32-C3 am Akku mit 1 Lastausgang 3 A', {}], ['Drohne mit ESP32-S3 und 4 ESC, bürstenlose Motoren, 3S LiPo', {}]] as [string, object][]) {
+for (const [t, more] of [['Strommessung bis 10 A bei 12 V mit INA219 und ESP32-C3', {}], ['ESP32-C3 an 24 V mit 2 Endschaltern reed', {}], ['ESP32-C3 am Akku mit 1 Lastausgang 3 A', {}], ['Regler 24 V auf 5 V, 3,5 A, Klemme', {}], ['Drohne mit ESP32-S3 und 4 ESC, bürstenlose Motoren, 3S LiPo', {}]] as [string, object][]) {
   const s = new Session(), r = s.buildDesign({ text: t, approval: 'decide', ...more }) as unknown as { routing: { open_after: number } }
   const e = runDrc(s.board!).violations.filter(v => v.severity === 'error').map(v => v.text)
   ok(r.routing.open_after === 0 && !e.length, `${t}: ${r.routing.open_after} offen, ${e.length} Fehler ${e.slice(0, 2).join(' | ')}`)
   if (/reed/.test(t)) ok(!isolatedSides(s.board!).some(x => x.kind === 'input'), 'trockene Kontakte: keine Trennung vorgetäuscht')
+  if (/^Regler/.test(t)) { const bad = stressTest(s.board!).probes.filter(p => p.state === 'hält nicht'); ok(!bad.length && s.board!.copperThickness?.['F.Cu'] === 0.07, `Regler 3,5 A: 70 µm Kupfer, Belastungsprobe hält (${bad.map(p => p.how).join(' ') || 'keine Überschreitung'})`) }
   if (/10 A/.test(t)) ok(s.board!.copperThickness?.['F.Cu'] === 0.07, '10 A: 70 µm Kupfer')
 }
 console.log(failed ? `\n${failed} Fehler` : '\nalles in Ordnung')

@@ -110,7 +110,8 @@ export const BUCK_HV = { vMin: 4.5, vMax: 60, amps: 3.5 } as const
  * 6 A Sättigungsstrom (Strombegrenzung des Reglers typ. 5,5 A). LCSC-Nummern am 25.12.2026 am Lager (TPS54360BDDAR: 48 857).
  * Diode SBR8U60P5 statt der B560C des Datenblatts: Diodes DS31731 Rev. 8-2 (04/2013), gelesen 25.12.2026 – 60 V, 8 A, höchstens 0,53 V bei 8 A
  * (B560C 0,70 V bei 5 A), 60 K/W auf kleinster Kupferfläche, 150 °C; Kathode = große Fläche, beide kleinen Anschlüsse Anode. 5183 Stück.
- * Von 24 V auf 5 V bei 3,5 A leitet sie 79 % der Zeit: rund 1,2 W, also etwa 75 K über der Umgebung (Uf geschätzt 0,45 V).
+ * Von 24 V auf 5 V bei 3,5 A leitet sie 79 % der Zeit: höchstens 1,4 W. Auf der kleinen Platine kommt die Wärme von Regler und Spule dazu –
+ * gerechnet 152 °C bei 40 °C Umgebung mit 35 µm Kupfer, 128 °C mit 70 µm (B560C: 181 °C). build_design nimmt deshalb ab 2 A 70 µm.
  */
 export function buckHvBlock(v: 5 | 3.3): CircuitBlock {
   const five = v === 5, out = five ? '+5V' : '+3V3', V = de(v)
@@ -146,6 +147,7 @@ export function buckHvBlock(v: 5 | 3.3): CircuitBlock {
     ],
     nc: ['U.EN'],
     notes: [
+      'Dauerlast nahe 3,5 A: Die Diode wird nach der Rechnung bei 40 °C Umgebung rund 130 °C heiß (Grenze 150 °C, Unsicherheit bis darüber). Am Muster messen, für Luft sorgen, in engen Gehäusen höchstens etwa 2,5 A einplanen (geschätzt).',
       'Heiße Schleife: Eingangskondensator → VIN → SW → Diode → Masse so klein wie möglich; C1 und D dicht an den Regler.',
       'Das Netz SW schaltet hart: kurz und kompakt halten, nichts Empfindliches daneben.',
       'Wärmepad flächig an Masse mit Vias zur Unterseite. Die Schottky-Diode führt den Strom, solange der Schalter sperrt, und wird bei hohem Eingang wärmer als der Regler.',
