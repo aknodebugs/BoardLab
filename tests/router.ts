@@ -179,6 +179,22 @@ console.log('Getrennte Eingangsseite')
   const free = refillZones({ ...m.board, pours: m.board.pours!.map(p => ({ ...p, removeIslands: false })) }).board; ok(free.zones.some(q => q.layer === 'B.Cu' && q.polys.some((p, i) => pointInPoly(14, 14, p) && !(q.holes?.[i] ?? []).some(h => pointInPoly(14, 14, h)))), 'ohne die Netzklasse bleibt die Füllung wie bisher')
 }
 
+{
+  // Regelprüfung: zwei Stege zu 0,3 mm für 5 A
+  const m = new Mini(40, 30), g = m.net('GND'), o = [{ x: 0.5, y: 0.5 }, { x: 39.5, y: 0.5 }, { x: 39.5, y: 29.5 }, { x: 0.5, y: 29.5 }]
+  m.part('J1', { x: 8, y: 15 }, [{ n: '1', x: 0, y: -1.27, w: 1.7, h: 1.7, net: 'VBAT' }, { n: '2', x: 0, y: 1.27, w: 1.7, h: 1.7, net: 'GND' }], { thru: 1 })
+  m.board.rules = { ...rulesOf(m.board), classes: [{ name: 'Strom', nets: ['VBAT'], current: 5, trackWidth: 2.7 }] } as Board['rules']
+  m.board.pours = [{ layer: 'B.Cu', net: g, outline: o, clearance: 0.2, edgeClearance: 0.3, minWidth: 0.2, connect: 'relief', thermalGap: 0.25, spokeWidth: 0.3, removeIslands: true, priority: 0 } as Pour]
+  const b = refillZones(m.board).board, w = (x: Board) => runDrc(x).violations.filter(v => /Wärmesteg/.test(v.text)); ok(w(b).length === 1 && /J1 Pad 2 \(GND\)/.test(w(b)[0].text), 'zu schwache Wärmestege unter Laststrom gemeldet'); ok(!w(solidLoads(b, () => 0.2)).length, 'voll angebunden: keine Meldung')
+}
+{
+  // breite Bahn an einer 0,65-mm-Reihe vorbei: die Auswege der Nachbarpads bleiben frei
+  const m = new Mini(40, 30); m.part('U1', { x: 20, y: 15 }, ic(8, 0.65, i => i === 11 ? 'VM' : i > 7 ? 'S' + i : '').map(p => ({ ...p, h: 0.4 }))).part('J1', { x: 26, y: 5 }, [{ n: '1', x: 0, y: 0, w: 3, h: 3, net: 'VM' }])
+  for (let i = 8; i < 16; i++) if (i !== 11) m.part('R' + i, { x: 34, y: 6 + (i - 8) * 2.4 }, [{ n: '1', x: 0, y: 0, net: 'S' + i }])
+  const r = routeAll(m.board, opts(m.board, { width: n => n === m.net('VM') ? 1.2 : 0.2 })), near = r.board.tracks.filter(t => t.net === m.net('VM') && t.w > 0.8 && [t.a, t.b].some(p => p.x < 24.3 && p.x > 23.7 && Math.abs(p.y - 15) < 2.6))
+  ok(r.open === 0 && !errors(r.board).some(v => v.kind !== 'width') && !near.length, 'Leistungsbahn wird erst hinter dem Ausfächern breit')
+}
+
 console.log('Bausteine')
 {
   const oi = offsetInner([{ x: 0, y: 0 }, { x: 5, y: 5 }, { x: 5.1, y: 5 }, { x: 8, y: 2.1 }], -0.2)

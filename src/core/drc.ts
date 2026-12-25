@@ -1,5 +1,6 @@
 // Volle Regelprüfung (DRC) der Platine gegen Entwurfsregeln, Netzklassen und Fertigungsprofil.
 // Rein geometrisch auf dem Board-Modell; Kupferflächen zählen so, wie sie gefüllt sind.
+import { spokeLoads } from './edit/route/loadVias'
 import { PINCH_DT, thinTracks } from './edit/route/pinch'
 import type { Board, Footprint, Pad, Shape, Vec2 } from './model'
 import { isBanned, isFiducial, isPin, isTestPoint, maskGrowOf, viaLayers, viaOn } from './model'
@@ -275,6 +276,10 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   // kurze Engstelle zwischen breitem Kupfer: Warnung mit gerechneter Erwärmung statt Fehler, solange sie unter 10 K bleibt
   for (const { t, w, limit, short, heat: h } of thinTracks(board, n => rule(n).trackWidth, rules))
     out.push({ kind: 'width', severity: short ? 'warn' : 'error', text: `Leiterbahn ${netName(t.net)}${cls(t.net)}: ${mm(w)} mm breit, verlangt ${mm(limit)} mm${short ? ` – kurze Engstelle (${mm(h!.len, 1)} mm), Erwärmung dort höchstens ${mm(Math.max(0.1, h!.dT), 1)} K (geschätzt, Wärmeleitung im Kupfer), zulässig ${PINCH_DT} K` : ''}`, at: { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, layer: t.layer, value: w, limit })
+
+  // ---------- Wärmestege unter Laststrom ----------
+  for (const s of spokeLoads(board, undefined, true)) if (s.amps > s.carry * 1.02)
+    out.push({ kind: 'width', severity: 'warn', text: `${s.ref} Pad ${s.pad.num} (${netName(s.pad.net)}): ${s.n === 1 ? 'ein Wärmesteg' : `${s.n} Wärmestege`} zu ${mm(s.w)} mm ${s.n === 1 ? 'trägt' : 'tragen'} mit den Bahnen am Pad ${mm(s.carry, 1)} A, durch das Pad fließen bis ${mm(s.amps, 1)} A (IPC-2221, 10 K; geschätzt für lange Bahnen). Pad voll an die Fläche anbinden oder breitere Stege.`, at: s.pad.at, value: s.carry, limit: s.amps })
 
   // ---------- Vias ----------
   for (const v of board.vias) {
