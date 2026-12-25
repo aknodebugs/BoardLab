@@ -9,6 +9,7 @@ import { corner45 } from '../edit'
 import { buildRouteGrid, pathTracks } from '../pathfind'
 import { negotiateKernel } from '../../native/kernels'
 import { Clearance } from './clear'
+import type { Effort } from './effort'
 import { COST, exitHints, softCosts, WISH_EXTRA } from './costs'
 
 export interface NegNet {
@@ -22,6 +23,8 @@ export interface NegNet {
   viaFactor?: number
   /** Netz mit Fläche: Jedes dieser Pads braucht nur ein eigenes Via in seiner Nähe (statt einer Verbindung untereinander) */
   plane?: { at: Vec2; layer: string }[]
+  /** gegossene Flächen dieses Netzes: Zerschneiden Bahnen sie in Inseln mit Pads, werden die Inseln wieder verbunden */
+  fill?: { layer: string; outline: Vec2[] }[]
   /** Netz mit kleiner örtlicher Fläche: trotzdem Bahnen legen, die Füllung kann beim Verlegen zerfallen */
   noFill?: boolean
   /** diese Punkte verbinden statt der Pads des Netzes (gedachtes Netz, z. B. die Mitte eines Paars) */
@@ -33,8 +36,10 @@ export interface NegOptions {
   nets: NegNet[]
   /** Rastermaß in mm (Standard 0,1; große Platinen gröber) */
   pitch?: number
-  /** Zeit für Verhandeln und Nachbessern (ms) */
-  ms: number
+  /** Aufwand für Verhandeln und Nachbessern (Einheiten von effort.ts); 80 % davon höchstens für das Verhandeln */
+  work: number
+  /** gemeinsamer Zähler des ganzen Laufs */
+  effort?: Effort
   rounds?: number; polish?: number
   shouldStop?: () => boolean
   onRound?: (round: number, conflicts: number, phase: 'verhandeln' | 'nachbessern') => void
@@ -143,7 +148,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
     }).filter(t => t.cells.length && t.pads)
     const given = d.plane ?? d.ends
     if (given) { terms.length = 0; for (const p of given) terms.push({ pads: true, cells: [{ l: li(p.layer), c: cell(p.at) }] }) }
-    if (terms.length < (d.plane ? 1 : 2)) continue
+    if (terms.length < (d.plane ? d.fill?.length ? 0 : 1 : 2)) continue
     nets.push({ ...d, id: n + 2, kn: klasses.get(kn)!, kw: kw ? klasses.get(kw)! : null, kt: klasses.get(kt)!, kv: klasses.get(kv)!, terms, pads, conns: [], open: 0, axisNets: true })
   }
   function layersOf(p: Pad) { return p.type === 'thru' ? L.map((_, i) => i) : p.layers.map(li).filter(i => i >= 0) }
@@ -154,53 +159,57 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
   const all = [...klasses.values()], soft0 = softCosts(board, G0)
   let size = 0; const room = (bytes: number) => { const p = size; size += Math.ceil(bytes / 8) * 8; return p }
   for (const k of all) { k.pOwn = room(k.own.length * 2); k.pOcc = room(k.own.length * 2) }
-  const pSoft = room(4 * N * NL), pHist = room(4 * N * NL), pNoVia = room(2 * N), pEx = room(N * NL), pBund = room(4 * N * NL)
+  const pSoft = room(4 * N * NL), pHist = room(4 * N * NL), pNoVia = room(2 * N), pEx = room(N * NL), pBund = room(4 * N * NL), planes = nets.filter(t => t.plane && t.fill?.length), pLab = planes.length ? room(4 * N * NL) : 0, pMask = planes.map(() => room(N * NL))
   const kern = negotiateKernel(size), plain = kern ? null : new ArrayBuffer(size)
   let soft: Float32Array, hist: Float32Array, noVia: Uint16Array, ex: Uint8Array, /** Bündelung: je Achse (0 waagerecht, 1 ↘, 2 senkrecht, 3 ↗) und Zelle, wie viele Bahnen daneben gleich laufen */ bund: Uint8Array
+  let lab: Int32Array, mask: Uint8Array[] = []
   let buf: ArrayBufferLike | null = null
   const bind = () => {
     const b = kern ? kern.buffer() : plain!; if (b === buf) return
     buf = b; const o0 = kern ? kern.base : 0
     for (const k of all) { k.own = new Uint16Array(b, o0 + k.pOwn, lens.get(k)!); k.occ = new Uint16Array(b, o0 + k.pOcc, lens.get(k)!) }
     soft = new Float32Array(b, o0 + pSoft, N * NL); hist = new Float32Array(b, o0 + pHist, N * NL); noVia = new Uint16Array(b, o0 + pNoVia, N); ex = new Uint8Array(b, o0 + pEx, N * NL); bund = new Uint8Array(b, o0 + pBund, 4 * N * NL)
+    if (planes.length) { lab = new Int32Array(b, o0 + pLab, N * NL); mask = pMask.map(p => new Uint8Array(b, o0 + p, N * NL)) }
   }
   const lens = new Map(all.map(k => [k, k.own.length])), owns = all.map(k => k.own)
   bind(); all.forEach((k, i) => k.own.set(owns[i])); soft!.set(soft0)
 
   // ---------- Belegung ein- und austragen ----------
   /** alle Zellen im Abstand R (Zellen) um die gerade Strecke a–b */
-  const stampRun = (m: Uint16Array, off: number, a: number, b: number, R: number, d: number) => {
+  const runTs = (m: Uint16Array, off: number, a: number, b: number, R: number, d: number) => {
     let ax = a % nx, ay = (a - ax) / nx, bx = b % nx, by = (b - bx) / nx
-    if (ay > by) { [ax, ay, bx, by] = [bx, by, ax, ay] }
-    const s = by === ay ? 0 : (bx - ax) / (by - ay), Y0 = Math.max(0, Math.ceil(ay - R)), Y1 = Math.min(ny - 1, Math.floor(by + R)), lx = Math.min(ax, bx), hx = Math.max(ax, bx), k = R / R2
-    for (let y = Y0; y <= Y1; y++) {
+    if (ay > by) { let h = ax; ax = bx; bx = h; h = ay; ay = by; by = h }
+    const s = by === ay ? 0 : (bx - ax) / (by - ay), k = R * Math.SQRT1_2, lx = Math.min(ax, bx), hx = Math.max(ax, bx)
+    for (let y = Math.max(0, Math.ceil(ay - R)), y1 = Math.min(ny - 1, Math.floor(by + R)); y <= y1; y++) {
       let lo: number, hi: number
-      if (by === ay) { const q = Math.sqrt(Math.max(0, R * R - (y - ay) ** 2)); lo = lx - q; hi = hx + q }
+      if (by === ay) { const q = Math.sqrt(Math.max(0, R * R - (y - ay) * (y - ay))); lo = lx - q; hi = hx + q }
       else {
         // Rand der Kapsel: die Stelle auf der Strecke, die von dieser Zeile aus am weitesten nach links bzw. rechts reicht
-        const c0 = Math.max(ay, y - R), c1 = Math.min(by, y + R), cl = (v: number) => Math.min(c1, Math.max(c0, v)), X = (t: number) => ax + s * (t - ay)
-        const yl = cl(s ? y - s * k : y), yh = cl(s ? y + s * k : y)
-        lo = X(yl) - Math.sqrt(Math.max(0, R * R - (y - yl) ** 2)); hi = X(yh) + Math.sqrt(Math.max(0, R * R - (y - yh) ** 2))
+        const c0 = Math.max(ay, y - R), c1 = Math.min(by, y + R), yl = Math.min(c1, Math.max(c0, s ? y - s * k : y)), yh = Math.min(c1, Math.max(c0, s ? y + s * k : y))
+        lo = ax + s * (yl - ay) - Math.sqrt(Math.max(0, R * R - (y - yl) * (y - yl))); hi = ax + s * (yh - ay) + Math.sqrt(Math.max(0, R * R - (y - yh) * (y - yh)))
       }
       for (let i = off + y * nx + Math.max(0, Math.ceil(lo - 1e-9)), e = off + y * nx + Math.min(nx - 1, Math.floor(hi + 1e-9)); i <= e; i++) m[i] += d
     }
   }
+  /** occ-Karte einer Klasse (oder die Via-Sperre) um eine Strecke herum ändern */
+  const stampRun = (k: Klass | null, off: number, a: number, b: number, R: number, d: number) => { if (kern) kern.run(k ? k.pOcc : pNoVia, off, nx, ny, a, b, R, d); else runTs(k ? k.occ : noVia, off, a, b, R, d) }
+  const putBund = (off: number, d: number, x: number, y: number) => { if (x >= 0 && y >= 0 && x < nx && y < ny) { const i = off + y * nx + x; if (d > 0 ? bund[i] < 255 : bund[i] > 0) bund[i] += d } }
   const stampBund = (s: Seg, half: number, d: number) => {
     if (s.a === s.b) return
     const ax = s.a % nx, ay = (s.a - ax) / nx, bx = s.b % nx, by = (s.b - bx) / nx, n = Math.max(Math.abs(bx - ax), Math.abs(by - ay)), ux = Math.sign(bx - ax), uy = Math.sign(by - ay)
     if (n * P < 0.6) return
     const diag = ux !== 0 && uy !== 0, axis = uy === 0 ? 0 : ux === 0 ? 2 : ux === uy ? 1 : 3, off = (axis * NL + s.l) * N
-    const from = (half + rules.clearance + rules.trackWidth / 2) / P - 0.5, to = from + 0.28 / P, put = (x: number, y: number) => { if (x >= 0 && y >= 0 && x < nx && y < ny) { const i = off + y * nx + x; if (d > 0 ? bund[i] < 255 : bund[i] > 0) bund[i] += d } }
+    const from = (half + rules.clearance + rules.trackWidth / 2) / P - 0.5, to = from + 0.28 / P
     for (let i = 0; i <= n; i++) {
       const x = ax + ux * i, y = ay + uy * i
-      if (!diag) { for (let k = Math.ceil(from); k <= to; k++) { put(x - uy * k, y + ux * k); put(x + uy * k, y - ux * k) } }
-      else for (let k = Math.ceil(from / R2); k <= to / R2 + 0.5; k++) { put(x - uy * k, y + ux * k); put(x + uy * k, y - ux * k); if (i < n) { put(x - uy * k + ux, y + ux * k); put(x + uy * k + ux, y - ux * k) } }
+      if (!diag) { for (let k = Math.ceil(from); k <= to; k++) { putBund(off, d, x - uy * k, y + ux * k); putBund(off, d, x + uy * k, y - ux * k) } }
+      else for (let k = Math.ceil(from / R2); k <= to / R2 + 0.5; k++) { putBund(off, d, x - uy * k, y + ux * k); putBund(off, d, x + uy * k, y - ux * k); if (i < n) { putBund(off, d, x - uy * k + ux, y + ux * k); putBund(off, d, x + uy * k + ux, y - ux * k) } }
     }
   }
   const stamp = (t: Net, d: 1 | -1) => {
     bind()
-    for (const k of trackK) { const c = pairClearance(nr, k.rep, t.net, rules.clearance) + MARGIN_NEW; for (const cn of t.conns) { for (const s of cn.segs) stampRun(k.occ, s.l * N, s.a, s.b, ((s.wide ? t.w : t.wn) / 2 + c + k.half) / P, d); for (const v of cn.vias) for (let l = 0; l < NL; l++) stampRun(k.occ, l * N, v, v, (t.via.d / 2 + c + k.half) / P, d) } }
-    for (const k of viaK) { const c = pairClearance(nr, k.rep, t.net, rules.clearance) + MARGIN_NEW; for (const cn of t.conns) { for (const s of cn.segs) stampRun(k.occ, 0, s.a, s.b, ((s.wide ? t.w : t.wn) / 2 + c + k.half) / P, d); for (const v of cn.vias) stampRun(k.occ, 0, v, v, Math.max(t.via.d / 2 + c + k.half, t.via.drill / 2 + 0.3 + 0.25) / P, d) } }
+    for (const k of trackK) { const c = pairClearance(nr, k.rep, t.net, rules.clearance) + MARGIN_NEW; for (const cn of t.conns) { for (const s of cn.segs) stampRun(k, s.l * N, s.a, s.b, ((s.wide ? t.w : t.wn) / 2 + c + k.half) / P, d); for (const v of cn.vias) for (let l = 0; l < NL; l++) stampRun(k, l * N, v, v, (t.via.d / 2 + c + k.half) / P, d) } }
+    for (const k of viaK) { const c = pairClearance(nr, k.rep, t.net, rules.clearance) + MARGIN_NEW; for (const cn of t.conns) { for (const s of cn.segs) stampRun(k, 0, s.a, s.b, ((s.wide ? t.w : t.wn) / 2 + c + k.half) / P, d); for (const v of cn.vias) stampRun(k, 0, v, v, Math.max(t.via.d / 2 + c + k.half, t.via.drill / 2 + 0.3 + 0.25) / P, d) } }
     for (const cn of t.conns) for (const s of cn.segs) stampBund(s, (s.wide ? t.w : t.wn) / 2, d)
   }
   const eachCell = (s: Seg, f: (c: number) => void) => { const ax = s.a % nx, ay = (s.a - ax) / nx, bx = s.b % nx, by = (s.b - bx) / nx, n = Math.max(Math.abs(bx - ax), Math.abs(by - ay)), st = Math.sign(by - ay) * nx + Math.sign(bx - ax); for (let i = 0, c = s.a; i <= n; i++, c += st) f(c) }
@@ -216,7 +225,27 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
   let cap = 0, gs = new Float32Array(0), from = new Uint8Array(0), ep = new Uint16Array(0), epoch = 0, low = new Float32Array(0), lowEp = new Uint16Array(0)
   const BK = 1 << 16, head = new Int32Array(BK).fill(-1); let pn = 0, pState = new Int32Array(1 << 18), pNext = new Int32Array(1 << 18)
   const bendC = [0, COST.bend / P, COST.corner / P], exD = COST.exitDiag / P * 0.3, exS = COST.exitSide / P * 0.3
-  let pf = 0.6, hard = false, polishing = false
+  let pf = 0.6, hard = false, polishing = false, work = 0
+  /** Von beiden Seiten abwechselnd fluten: Ist eine Seite eingeschlossen, gibt es keinen Weg (wie ng_search in native/kernels/src/negotiate.rs) */
+  const linked = (t: Net, from: Iterable<number>, to: Iterable<number>, wx0: number, wx1: number, wy0: number, wy1: number): boolean => {
+    const side = new Uint8Array(N * NL), q: number[][] = [[], []], pos = [0, 0], own = t.kn.own, occ = t.kn.occ, vo = t.kv.own, vc = t.kv.occ, id = t.id
+    const cost = (n: number) => { work += n; o.effort?.add(n) }
+    let met = false
+    ;[from, to].forEach((l, w) => { for (const c of l) { const u = c % N, x = u % nx, y = (u - x) / nx; if (x < wx0 || x > wx1 || y < wy0 || y > wy1) continue; if (side[c] === 2 - w) met = true; if (!side[c]) { side[c] = w + 1; q[w].push(c) } } })
+    while (!met) for (let w = 0; w < 2; w++) for (let r = 0; r < 64; r++) {
+      if (pos[w] >= q[w].length) return false
+      const i = q[w][pos[w]++], c = i % N, l = (i - c) / N, x = c % nx, y = (c - x) / nx; cost(0.25)
+      for (let d = 0; d < 8 + NL; d++) {
+        let j: number
+        if (d < 8) { const X = x + DX[d], Y = y + DY[d]; if (X < wx0 || X > wx1 || Y < wy0 || Y > wy1) continue; j = l * N + Y * nx + X } else { if (d - 8 === l || (vo[c] !== 0 && vo[c] !== id) || noVia[c] || (hard && vc[c] !== 0)) continue; j = (d - 8) * N + c }
+        if (side[j] === w + 1) continue
+        if (side[j]) return true
+        if ((own[j] !== 0 && own[j] !== id) || (hard && occ[j] !== 0)) continue
+        side[j] = w + 1; q[w].push(j)
+      }
+    }
+    return true
+  }
   const tree = new Set<number>(), joined = new Set<number>()
   /** ein Ziel ansteuern; liefert die Zellenfolge (Lage·N + Zelle) oder null */
   const search = (t: Net, goal: Term | null, margin: number): number[] | null => {
@@ -239,8 +268,10 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
       const g = near ? [...joined] : [...goals], kn = t.kn, kw = t.kw, kv = t.kv, kt = t.kt
       const p = kern.search(tree, g, [nx, NL, N, wx0, wx1, wy0, wy1, gx0, gx1, gy0, gy1, near ? 1 : 0, hard ? 1 : 0, startL, t.id, HW, pf * 6, COST.via * (t.viaFactor ?? 1) / P, t.narrow, polishing ? COST.alone : 0, COST.tight,
         bendC[1], bendC[2], exD, exS, pf * 30, kn.pOwn, kn.pOcc, kt.pOwn, kt.pOcc, kv.pOwn, kv.pOcc, pNoVia, kw ? kw.pOwn : -1, kw ? kw.pOcc : -1, pSoft, pHist, pEx, pBund, SLACK / P, hard || margin > 6 ? 1 : 0])
+      const w = kern.work(); work += w; o.effort?.add(w)
       bind(); return p
     }
+    if ((hard || margin > 6) && !near && !linked(t, tree, goals, wx0, wx1, wy0, wy1)) return null
     const ww = wx1 - wx0 + 1, wh = wy1 - wy0 + 1, wn = ww * wh, S = wn * NL * 9
     if (S > cap) { cap = S; gs = new Float32Array(S); from = new Uint8Array(S); ep = new Uint16Array(S); low = new Float32Array(S / 9); lowEp = new Uint16Array(S / 9); epoch = 0 }
     if (epoch >= 32700) { ep.fill(0); lowEp.fill(0); epoch = 0 }
@@ -257,7 +288,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
     while (live > 0) {
       let h = cur & (BK - 1); while (head[h] < 0) { cur++; h = cur & (BK - 1) }
       const it = head[h]; head[h] = pNext[it]; live--
-      const k = pState[it]; if (ep[k] === DONE) continue; ep[k] = DONE
+      const k = pState[it]; if (ep[k] === DONE) continue; ep[k] = DONE; work++; o.effort?.add(1)
       const d0 = k % 9, sc = (k - d0) / 9, l = Math.floor(sc / wn), wc = sc - l * wn, xx = wc % ww, yy = (wc - xx) / ww, x = xx + wx0, y = yy + wy0, c = y * nx + x, lN = l * N, g0 = gs[k]
       if (goals.has(lN + c) || (near && l !== startL)) { end = k; break }
       const e0 = ex[lN + c]
@@ -325,7 +356,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
     return { segs, vias }
   }
   /** neues Via des eigenen Netzes: daneben kein zweites (Bohrung zu Bohrung), an derselben Stelle schon */
-  const ownVia = (t: Net, v: number, d: 1 | -1) => stampRun(noVia, 0, v, v, Math.max(t.via.d + 0.1, t.via.drill + 0.3) / P, d)
+  const ownVia = (t: Net, v: number, d: 1 | -1) => stampRun(null, 0, v, v, Math.max(t.via.d + 0.1, t.via.drill + 0.3) / P, d)
   const route = (t: Net) => {
     if (t.plane) { routePlane(t); return }
     t.conns = []; t.open = 0; tree.clear()
@@ -354,7 +385,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
 
   /** Pads eines Flächennetzes einzeln anbinden; behalten wird, was mit niemandem kollidiert */
   const routePlane = (t: Net) => {
-    const old = t.conns.length === t.terms.length ? t.conns : null, all: Conn[] = []
+    const old = t.conns.length >= t.terms.length ? t.conns : null, all: Conn[] = []
     t.open = 0; joined.clear()
     const clash = (cn: Conn) => { const save = t.conns; t.conns = [cn]; const n = conflicts(t); t.conns = save; return n > 0 }
     const take = (cn: Conn) => { for (const v of cn.vias) { ownVia(t, v, 1); for (let l = 0; l < NL; l++) joined.add(l * N + v) } }
@@ -377,10 +408,66 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
     t.conns = all
   }
 
+  // ---------- Inseln der gegossenen Flächen ----------
+  const masks = new Map<Net, number[]>()
+  bind(); for (const [pi, t] of planes.entries()) {
+    const by = new Set<number>()
+    for (const f of t.fill!) {
+      const l = li(f.layer); if (l < 0) continue
+      by.add(l); const m = mask[pi], off = l * N
+      for (let y = 0; y < ny; y++) {
+        const Y = at(y * nx).y, xs: number[] = []
+        f.outline.forEach((p, i) => { const q = f.outline[(i + 1) % f.outline.length]; if ((p.y > Y) !== (q.y > Y)) xs.push(p.x + (q.x - p.x) * (Y - p.y) / (q.y - p.y)) })
+        xs.sort((p, q) => p - q)
+        for (let i = 0; i + 1 < xs.length; i += 2) for (let x = Math.max(0, Math.ceil((xs[i] - at(0).x) / P)); x < nx && at(x).x <= xs[i + 1]; x++) m[off + y * nx + x] = 1
+      }
+    }
+    masks.set(t, [...by].sort((p, q) => p - q))
+  }
+  /** Gruppen von Pads und Vias eines Flächennetzes, die über Füllung, Bahnen und Vias zusammenhängen; die größte zuerst. Danach steht in lab je Zelle die Nummer ihres Flächenstücks. */
+  const groups = (t: Net): { g: { root: number; cells: number[]; pads: number }[]; find: (i: number) => number } => {
+    const ms = masks.get(t)!, pi = planes.indexOf(t); let next = 1, seen = 0
+    stamp(t, -1)
+    for (const l of ms) {
+      if (kern) { next = kern.label(t.kn.pOwn + l * N * 2, t.kn.pOcc + l * N * 2, pMask[pi] + l * N, pLab + l * N * 4, nx, ny, t.id, next); seen += kern.work(); continue }
+      const off = l * N, own = t.kn.own, occ = t.kn.occ, m = mask[pi], st: number[] = []; lab.fill(0, off, off + N)
+      for (let c = 0; c < N; c++) {
+        const i = off + c; if (!m[i] || lab[i] || occ[i] || (own[i] && own[i] !== t.id)) continue
+        st.push(c); lab[i] = next
+        while (st.length) { const u = st.pop()!, x = u % nx; seen++; for (let q = 0; q < 4; q++) { const v = q === 0 ? (x ? u - 1 : -1) : q === 1 ? (x < nx - 1 ? u + 1 : -1) : q === 2 ? u - nx : u + nx, z = off + v; if (v >= 0 && v < N && m[z] && !lab[z] && !occ[z] && (!own[z] || own[z] === t.id)) { lab[z] = next; st.push(v) } } }
+        next++
+      }
+    }
+    stamp(t, 1); work += seen / 20; o.effort?.add(seen / 20)
+    const up: number[] = Array.from({ length: next }, (_, i) => i), find = (i: number): number => { while (up[i] !== i) i = up[i] = up[up[i]]; return i }, join = (a: number, b: number) => { a = find(a); b = find(b); if (a !== b) up[Math.max(a, b)] = Math.min(a, b) }
+    const at2 = new Map<number, number>(), on = new Set(ms), node = (i: number) => { const f = on.has(Math.floor(i / N)) ? lab[i] : 0; if (f) return f; let k = at2.get(i); if (k === undefined) { k = up.length; up.push(k); at2.set(i, k) } return k }
+    const anchors: { cells: number[]; pad: boolean }[] = [...t.pads.map(p => ({ cells: p.layers.map(l => l * N + cell(p.at)), pad: true })), ...board.vias.filter(v => v.net === t.net).map(v => ({ cells: L.map((_, l) => l * N + cell(v.at)), pad: false }))]
+    for (const q of anchors) for (const c of q.cells) join(node(q.cells[0]), node(c))
+    for (const cn of t.conns) {
+      for (const s of cn.segs) { const a = node(s.l * N + s.a); eachCell(s, c => join(a, node(s.l * N + c))) }
+      for (const v of cn.vias) for (let l = 1; l < NL; l++) join(node(v), node(l * N + v))
+    }
+    const g = new Map<number, { root: number; cells: number[]; pads: number }>()
+    for (const q of anchors) { const r = find(node(q.cells[0])); let e = g.get(r); if (!e) g.set(r, e = { root: r, cells: [], pads: 0 }); e.cells.push(...q.cells); if (q.pad) e.pads++ }
+    return { g: [...g.values()].filter(e => e.pads).sort((p, q) => q.pads - p.pads || p.root - q.root), find }
+  }
+  const isl = new Map<Net, number>()
+  /** eine Insel mit dem Hauptteil verbinden: vom Flächenstück der Insel zum nächsten Stück des Hauptteils, meist nur ein Via */
+  const link = (t: Net, turn: number): boolean => {
+    const { g, find } = groups(t); if (g.length < 2) return false
+    const isle = g[1 + turn % (g.length - 1)], main = g[0]; tree.clear()
+    const xs = isle.cells.map(c => c % N % nx), ys = isle.cells.map(c => Math.floor(c % N / nx)), R = Math.ceil(12 / P), x0 = Math.max(0, Math.min(...xs) - R), x1 = Math.min(nx - 1, Math.max(...xs) + R), y0 = Math.max(0, Math.min(...ys) - R), y1 = Math.min(ny - 1, Math.max(...ys) + R)
+    for (const c of isle.cells) tree.add(c)
+    const goal = main.cells.map(c => ({ l: Math.floor(c / N), c: c % N }))
+    for (const l of masks.get(t)!) for (let y = y0 - y0 % 3; y <= y1; y += 3) for (let x = x0 - x0 % 3; x <= x1; x += 3) { if (x < x0 || y < y0) continue; const c = y * nx + x, f = lab[l * N + c] && find(lab[l * N + c]); if (f === isle.root) tree.add(l * N + c); else if (f === main.root) goal.push({ l, c }) }
+    const p = search(t, { pads: false, cells: goal }, 3); if (!p) return false
+    t.conns = [...t.conns, toConn(t, p)]; return true
+  }
+
   // ---------- Verhandeln ----------
-  const span = (t: Net) => { let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (const x of t.terms) for (const q of x.cells) { const u = q.c % nx, v = (q.c - u) / nx; a = Math.min(a, u); b = Math.max(b, u); c = Math.min(c, v); d = Math.max(d, v) } return b - a + d - c }
+  const span = (t: Net) => { if (!t.terms.length) return 0; let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (const x of t.terms) for (const q of x.cells) { const u = q.c % nx, v = (q.c - u) / nx; a = Math.min(a, u); b = Math.max(b, u); c = Math.min(c, v); d = Math.max(d, v) } return b - a + d - c }
   const order = nets.map(t => ({ t, s: span(t) })).sort((p, q) => q.t.w - p.t.w || p.s - q.s).map(x => x.t)
-  const total = o.ms, tNeg = total * 0.8
+  const total = o.work, tNeg = total * 0.8
   const out = (): Board => ({ ...board, tracks: [...board.tracks, ...nets.flatMap(tracksOf)], vias: [...board.vias, ...nets.flatMap(viasOf)], edited: true })
   function tracksOf(t: Net): Track[] { return t.conns.flatMap(cn => cn.segs.map(s => ({ layer: L[s.l], a: at(s.a), b: at(s.b), w: s.wide ? t.w : t.wn, net: t.net })).concat(cn.stub ? pathTracks([cn.stub.a, corner45(cn.stub.a, cn.stub.b, true), cn.stub.b], L[cn.stub.l], t.wn, t.net) : [])) }
   function viasOf(t: Net): Via[] { const seen = new Set<number>(); return t.conns.flatMap(cn => cn.vias).filter(v => !seen.has(v) && !!seen.add(v)).map(v => ({ at: at(v), d: t.via.d, drill: t.via.drill, net: t.net })) }
@@ -401,7 +488,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
       for (const t of order) { stamp(t, -1); const n = conflicts(t, (l, c) => { hist[l * N + c] += HIST; hot.add(tile(l, c)) }); stamp(t, 1); if (n) todo.push(t) }
       if (todo.length < best) { best = todo.length; bestIt = it; keep = nets.map(t => ({ conns: t.conns, open: t.open })) }
       o.onRound?.(it, todo.length, 'verhandeln')
-      if (!todo.length || Date.now() - t0 > tNeg || it - bestIt > 18) break
+      if (!todo.length || work > tNeg || it - bestIt > 18) break
       // Stillstand: Die Streitenden kommen allein nicht aus der Lage heraus – auch die Nachbarn an den Engstellen neu suchen
       if ((it - bestIt) % 4 === 3) { const has = new Set(todo); for (const t of order) if (!has.has(t) && t.conns.some(cn => cn.segs.some(s => crosses(s, hot)))) todo.push(t); todo.sort((p, q) => rank.get(p)! - rank.get(q)!) }
       if (it % 2) todo.reverse()
@@ -424,21 +511,46 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
     for (const t of bad.reverse()) { if (halted) t.open = t.terms.length - 1; else { route(t); stamp(t, 1) } }
   }
 
+  // ---------- Reparieren: offenes Netz durchlegen, Verdrängte herausnehmen und durch freien Platz neu verlegen ----------
+  const openOf = () => { let n = 0; for (const t of nets) { if (masks.has(t)) isl.set(t, Math.max(0, groups(t).g.length - 1)); n += Math.max(t.open, isl.get(t) ?? 0) } return n }
+  let turnNo = 0
+  const repair = (part: number) => {
+  let now = openOf(), idle = 0; const stuck = new Set<Net>(), reach = Math.min(total, work + total * part)
+  while (now && idle < 40 && work < reach && !halted) {
+    const cand = order.filter(t => (t.open || isl.get(t)) && !stuck.has(t)); if (!cand.length) break
+    if (stopped()) { halted = true; break }
+    const t = cand[turnNo++ % cand.length], old = new Map<Net, { conns: Conn[]; open: number }>(), save = (x: Net) => { if (!old.has(x)) old.set(x, { conns: x.conns, open: x.open }) }
+    save(t); hard = false; pf = PRESS
+    if (isl.get(t) && t.open <= isl.get(t)!) { const c = t.conns; if (!link(t, turnNo)) stuck.add(t); else { const all = t.conns; t.conns = c; stamp(t, -1); t.conns = all; stamp(t, 1) } }
+    else { stamp(t, -1); route(t); stamp(t, 1); if (t.open >= old.get(t)!.open) stuck.add(t) }
+    hard = true
+    // wer im Weg liegt, weicht; die Stellen werden teurer, damit der nächste Versuch woanders durchgeht
+    const out2 = nets.filter(x => { if (x === t) return false; stamp(x, -1); const n = conflicts(x, (l, c) => { hist[l * N + c] += HIST }); stamp(x, 1); return n > 0 })
+    for (const x of out2) { save(x); stamp(x, -1) }
+    for (const x of out2.sort((p, q) => rank.get(p)! - rank.get(q)!)) { route(x); stamp(x, 1) }
+    const n = openOf()
+    if (n > now || halted) { for (const [x] of old) stamp(x, -1); for (const [x, v] of old) { x.conns = v.conns; x.open = v.open } for (const [x] of old) stamp(x, 1); idle++ } else { idle = n < now ? 0 : idle + 1; if (n < now) stuck.clear(); now = n }
+  }
+  }
+  repair(0.35)
   // ---------- Nachbessern: jedes Netz noch einmal, die anderen stehen fest ----------
   polishing = true; hist!.fill(0)
   for (let p = 0; p < (o.polish ?? 3) && !halted; p++) {
     o.onRound?.(it + p, nets.filter(t => t.open).length, 'nachbessern')
     let changed = 0
     for (const t of p % 2 ? [...order].reverse() : order) {
-      if (stopped() || Date.now() - t0 > total) { halted = stopped(); break }
+      if (stopped() || work > total) { halted = stopped(); break }
+      if (t.plane && t.conns.length > t.terms.length) continue
       const old = { conns: t.conns, open: t.open }
       stamp(t, -1); route(t)
       if (t.open > old.open) { t.conns = old.conns; t.open = old.open } else changed++
       stamp(t, 1)
     }
     o.onBoard?.(out())
-    if (!changed || Date.now() - t0 > total) break
+    if (!changed || work > total) break
   }
+  // das Nachbessern kann Flächen neu zerschnitten haben
+  if (masks.size && !halted) { polishing = false; repair(0.15) }
   const res = out(); kern?.free()
-  return { board: res, rounds: it, left: nets.filter(t => t.open).map(t => t.net), ms: Date.now() - t0, stopped: halted }
+  return { board: res, rounds: it, left: nets.filter(t => t.open || isl.get(t)).map(t => t.net), ms: Date.now() - t0, stopped: halted }
 }

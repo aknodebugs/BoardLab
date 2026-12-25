@@ -31,7 +31,7 @@ const ic = (n: number, pitch: number, name: (i: number) => string): PadSpec[] =>
 console.log('Vertauschte Anschlüsse: Netze müssen sich ausweichen')
 const cross = new Mini(40, 30); cross.part('U1', { x: 10, y: 15 }, ic(8, 1.27, i => i < 8 ? '' : 'S' + (i - 8))).part('U2', { x: 28, y: 15 }, ic(8, 1.27, i => i < 8 ? 'S' + ((i * 3) % 8) : ''))
 {
-  const n = Array.from({ length: 8 }, (_, i) => cross.net('S' + i)), run = () => negotiate(cross.board, { nets: n.map(net => ({ net, w: 0.25, wn: 0.25, via: VIA, narrow: 2, viaFactor: 1 })), ms: 20000 })
+  const n = Array.from({ length: 8 }, (_, i) => cross.net('S' + i)), run = () => negotiate(cross.board, { nets: n.map(net => ({ net, w: 0.25, wn: 0.25, via: VIA, narrow: 2, viaFactor: 1 })), work: 1e8 })
   G.BOARDLAB_NO_WASM = false; const a = run(); G.BOARDLAB_NO_WASM = true; const b = run(); G.BOARDLAB_NO_WASM = false
   ok(!a.left.length && open(a.board) === 0, `alle 8 Netze verlegt (${a.rounds} Runden, ${a.board.vias.length} Vias)`)
   ok(!errors(a.board).length && on45(a.board), 'keine Regelfehler, nur 0/45/90°')

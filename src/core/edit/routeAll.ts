@@ -15,6 +15,7 @@ import { forRouting, netRules, rulesOf } from '../rules'
 import { usualWidth } from './edit'
 import { routeNegotiated } from './route/engine'
 import { dropBad } from './route/tidy'
+import { Effort } from './route/effort'
 import { loadVias } from './route/loadVias'
 import { stitchGround } from './route/stitch'
 import { addTrunks, TRUNK } from './route/trunk'
@@ -51,6 +52,8 @@ export interface RouteAllOptions {
   engine?: 'neu' | 'alt'
   /** Zeit, die ein ganzer Aufruf dauern darf (ms, Standard 50 s) – der verhandelnde Router teilt sie sich mit dem Rückfall */
   budget?: number
+  /** Rechenaufwand, Standard WORK: begrenzt den Lauf unabhängig davon, wie schnell oder ausgelastet der Rechner ist */
+  work?: number
   /** nach jedem Durchgang, der besser ist als die bisherigen: so sähe das Ergebnis bei einem Stopp jetzt aus */
   onSnapshot?: (r: RouteAllResult) => void
 }
@@ -85,6 +88,8 @@ function fanout(b: Board, n: number, o: Parameters<typeof fanoutPads>[2]): Retur
   return { ...r2, added: r.added + r2.added }
 }
 
+/** Rechenaufwand je Aufruf (besuchte Zustände der Wegsuche, siehe route/effort.ts) */
+export const WORK = 1.5e8
 const CANCEL = Symbol('Abbruch')
 export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
   if (!o.cancelled) return routeBest(board, o)
@@ -96,16 +101,16 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
   }
 }
 function routeBest(board: Board, o: RouteAllOptions): RouteAllResult {
-  if ((o.engine ?? engine()) !== 'neu') return routeCore(board, o)
-  const t0 = Date.now(), fresh = !board.vias.some(v => !v.stitch) && !board.tracks.some(t => board.copperLayers.includes(t.layer))
-  let r = routeCore(board, { ...o, engine: 'neu' })
+  if ((o.engine ?? engine()) !== 'neu') return routeCore(board, o, new Effort(0))
+  const t0 = Date.now(), effort = new Effort(o.work ?? WORK), fresh = !board.vias.some(v => !v.stitch) && !board.tracks.some(t => board.copperLayers.includes(t.layer))
+  let r = routeCore(board, { ...o, engine: 'neu' }, effort)
   // letzte Sicherung: neues Kupfer, das den Abstand verletzt, bleibt offen statt als Fehler liegen
   const t1 = new Set(board.tracks), v1 = new Set(board.vias), d = dropBad(r.board, new Set(r.board.tracks.filter(t => !t1.has(t))), new Set(r.board.vias.filter(v => !v1.has(v))))
   if (d.nets.length) { const x = refillZones(d.board).board; r = { ...r, board: x, open: Math.max(r.open, checkLayout(x).airwires.filter(a => !o.nets || o.nets.includes(a.net)).length) } }
   // Versorgung mit hohem Strom noch offen: lieber schmal angeschlossen und von der Regelprüfung als zu schmal gemeldet als ein Pin ohne Spannung
   const need = !r.stopped && r.open ? [...new Set(checkLayout(r.board).airwires.map(a => a.net))].filter(n => (!o.nets || o.nets.includes(n)) && o.width(n) > TRUNK + 1e-6) : []
   if (need.length) {
-    const x = refillZones(routeNegotiated(r.board, { nets: need, width: o.width, minWidth: () => 0.4, via: o.via, viaFor: o.viaFor, ms: 4000, pairs: false, strict: true, planes: [], shouldStop: o.shouldStop }).board).board, n = checkLayout(x).airwires.filter(a => !o.nets || o.nets.includes(a.net)).length
+    const x = refillZones(routeNegotiated(r.board, { nets: need, width: o.width, minWidth: () => 0.4, via: o.via, viaFor: o.viaFor, work: 4e6, effort, pairs: false, strict: true, planes: [], shouldStop: o.shouldStop }).board).board, n = checkLayout(x).airwires.filter(a => !o.nets || o.nets.includes(a.net)).length
     if (n < r.open) r = { ...r, board: x, open: n }
   }
   // Versorgung mit hohem Strom, die an Engstellen schmaler wurde: Fläche in Sollbreite dazu; frisch verlegte Platine: Masseflächen zum Schluss nähen
@@ -113,7 +118,7 @@ function routeBest(board: Board, o: RouteAllOptions): RouteAllResult {
   if (fresh && !o.nets && !r.stopped) b = stitchGround(loadVias(b, new Set((board.pours ?? []).filter(p => !p.firm).map(p => p.net)), o.width, o.via), o.via)
   return b === r.board ? r : { ...r, board: b, ms: Date.now() - t0 }
 }
-function routeCore(board: Board, o: RouteAllOptions): RouteAllResult {
+function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllResult {
   const routeNet = (b: Board, n: number, q: AutoRouteOptions) => routeOne(b, n, { ...q, stop: o.shouldStop })
   const t0 = Date.now()
   const open0 = checkLayout(board).airwires
@@ -172,14 +177,14 @@ function routeCore(board: Board, o: RouteAllOptions): RouteAllResult {
     done++
     return true
   }
-  const run = (ord: string[], neu?: { pitch?: number; pairs?: boolean; slim?: boolean; ms: number }) => {
+  const run = (ord: string[], neu?: { pitch?: number; pairs?: boolean; slim?: boolean; work: number }) => {
     const withBones = bonesOn && !neu
     let b = refillZones(withBones ? esc.board : board).board, fan = 0
     const steps = power.length + ord.length + 1
     let k = 0
     if (neu) {
       const r = routeNegotiated(b, {
-        nets: [...power, ...rest, ...local], local, pitch: neu.pitch, pairs: neu.pairs, width: neu.slim ? n => Math.min(o.width(n), TRUNK) : o.width, minWidth: clsW, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, ms: neu.ms, shouldStop: o.shouldStop, onBoard: o.onBoard,
+        nets: [...power, ...rest, ...local], local, pitch: neu.pitch, pairs: neu.pairs, width: neu.slim ? n => Math.min(o.width(n), TRUNK) : o.width, minWidth: clsW, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, work: neu.work, effort, shouldStop: o.shouldStop, onBoard: o.onBoard,
         planes: [...new Set([...(ord.includes('#fan') ? planes : []), ...promoted])].filter(n => !local.has(n)),
         onNet: n => { if (!halted) o.onProgress?.({ done, total: Math.max(done + 1, done + steps), pass: 1, passes, step: name(n), open: bestOpen }) },
         onStep: label => { if (!halted) o.onProgress?.({ done, total: Math.max(done + 1, done + steps), pass: 1, passes, step: label, open: bestOpen }) }
@@ -225,7 +230,7 @@ function routeCore(board: Board, o: RouteAllOptions): RouteAllResult {
       let still = ps.filter(p => after.some(a => a.net === p))
       // Rest zuerst mit dem neuen Router um das Vorhandene herum
       while (still.length && neu && again-- > 0 && !late()) {
-        b = routeNegotiated(b, { nets: still, width: n => Math.min(o.width(n), Math.max(clsW(n), 0.4)), minWidth: clsW, via: o.via, ms: 3000, pairs: false, strict: true, planes: [], shouldStop: o.shouldStop }).board
+        b = routeNegotiated(b, { nets: still, width: n => Math.min(o.width(n), Math.max(clsW(n), 0.4)), minWidth: clsW, via: o.via, work: 3e6, effort, pairs: false, strict: true, planes: [], shouldStop: o.shouldStop }).board
         b = refillZones(b).board; after = checkLayout(b).airwires; still = ps.filter(p => after.some(a => a.net === p))
       }
       for (const p of still) { if (late()) break; b = routePlane(b, p) }
@@ -257,19 +262,21 @@ function routeCore(board: Board, o: RouteAllOptions): RouteAllResult {
     ({ board: r.b, open: r.left.length, passes: n, fanout: r.fan, ms: Date.now() - t0, order: ord, ...(stopped ? { stopped } : {}) })
   if (neuOn && nets.some(n => !planes.has(n))) {
     // Versuche mit dem neuen Router: übliches Raster, dann mit schmalerer Versorgung (die Fläche kommt danach), feiner, ohne geführte Paare – der erste vollständige gilt
-    const budget = o.budget ?? 50000, tries: { pitch?: number; pairs?: boolean; slim?: boolean }[] = [{}, ...(nets.some(n => !planes.has(n) && o.width(n) > TRUNK + 1e-6) ? [{ slim: true }] : []), { pitch: 0.0625 }, { pitch: 0.05, pairs: false }]
+    const tries: { pitch?: number; pairs?: boolean; slim?: boolean }[] = [{}, ...(nets.some(n => !planes.has(n) && o.width(n) > TRUNK + 1e-6) ? [{ slim: true }] : []), { pitch: 0.0625 }, { pitch: 0.05, pairs: false }]
+    let first = 0
     for (const v of tries) {
-      if (best && (o.shouldStop?.() || Date.now() - t0 > budget * 0.55)) break
-      const r = run(order, { ...v, ms: Math.max(4000, (budget - (Date.now() - t0)) * 0.7) }); pass++
+      // feineres Raster: 2,5- bis 4-facher Aufwand – nur, wenn er sicher noch hineinpasst
+      if (best && (o.shouldStop?.() || effort.used > effort.limit * 0.55 || (v.pitch && first * 2.5 > effort.rest))) break
+      const w0 = effort.used
+      const r = run(order, { ...v, work: Math.max(effort.limit * 0.08, effort.rest * 0.7) }); pass++; first ||= effort.used - w0
       if (!best || (!halted && r.left.length < best.left.length)) { best = r; bestOpen = r.left.length }
       if (promoted.size && !order.includes('#fan')) { order = ['#fan', ...order]; bestOrder = order }
       o.onPass?.(pass, r.left.length)
       if (!r.left.length || halted) break
       o.onSnapshot?.(result(best, order, pass, true))
     }
-    if (!best!.left.length || halted) { o.onProgress?.({ done, total: done, pass, passes: Math.max(pass, passes), step: halted ? 'gestoppt' : 'fertig', open: best!.left.length }); return result(best!, order, pass, halted) }
-    // Rest offen: der bisherige Router als Gegenprobe – er gewinnt nur mit weniger offenen Verbindungen
-    passes += pass
+    o.onProgress?.({ done, total: done, pass, passes: Math.max(pass, passes), step: halted ? 'gestoppt' : 'fertig', open: best!.left.length })
+    return result(best!, order, pass, halted)
   }
   for (; pass < passes; pass++) {
     // gestoppt zwischen zwei Durchgängen: der beste bisherige bleibt

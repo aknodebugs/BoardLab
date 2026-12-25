@@ -10,7 +10,7 @@ import { refillZones } from '../pour'
 
 /** So schmal darf eine Bahn mit größerer Sollbreite an Engstellen werden (mm, Richtwert), wenn eine Leistungsfläche dazukommt */
 export const TRUNK = 1.2
-const S = 1e4
+const S = 1e4, TK = +(process.env.TK ?? 0.5)
 
 /** Flächen in Sollbreite um die neuen Bahnen der breiten Netze. Zerfiele dadurch etwas anderes, bleibt es bei der Bahn. */
 export function addTrunks(board: Board, before: Set<Track>, width: (n: number) => number): Board {
@@ -20,7 +20,7 @@ export function addTrunks(board: Board, before: Set<Track>, width: (n: number) =
     const ts = b.tracks.filter(t => t.net === n && t.layer === layer && !before.has(t)); if (!ts.length) continue
     const co = new CL.ClipperOffset(2, 0.01 * S), out = new CL.Paths(), p = (v: Vec2) => ({ X: Math.round(v.x * S), Y: Math.round(v.y * S) })
     for (const t of ts) co.AddPath([p(t.a), p(t.b)], CL.JoinType.jtRound, CL.EndType.etOpenRound)
-    co.Execute(out, width(n) / 2 * S)
+    co.Execute(out, width(n) * TK * S)
     // nur Außenkonturen: Löcher schließen sich, fremdes Kupfer darin spart die Füllung selbst aus
     const outer = (out as { X: number; Y: number }[][]).filter(q => CL.Clipper.Orientation(q)).map(q => q.map(v => ({ x: v.X / S, y: v.Y / S })))
     const pours = outer.map(o => ({ ...newPour(b, layer, n, o), connect: 'solid' as const, minWidth: 0.3, priority: 6, firm: true, trunk: true }))
