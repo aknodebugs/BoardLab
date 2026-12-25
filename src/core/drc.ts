@@ -734,11 +734,11 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       const [kx0, ky0, kx1, ky1] = polyBox(k.poly), screw = (f: Footprint) => f.pads.every(p => p.type === 'np_thru' && pointInPoly(p.at.x, p.at.y, k.poly) && Math.max(kx1 - kx0, ky1 - ky0) <= 4 * (p.drill?.d ?? p.size.x))
       if (side !== '') board.footprints.forEach((f, fi) => {
         if (!inside[fi] || !f.pads.length || (side && f.side !== side) || (k.part && k.part === f.ref) || screw(f)) return // das eigene Feld eines Moduls gilt nicht für es selbst
-        const lines = f.graphics.filter(g => g.layer === `${f.side === 'top' ? 'F' : 'B'}.CrtYd`).flatMap(g => shapeLines(g.shape)).flat()
-        const h = hull(lines.length >= 3 ? lines : f.pads.flatMap(p => padOutline(p)))
+        const lines = f.graphics.filter(g => g.layer === `${f.side === 'top' ? 'F' : 'B'}.CrtYd`).flatMap(g => shapeLines(g.shape)), all = lines.flat()
+        const h = hull(all.length >= 3 ? all : f.pads.flatMap(p => padOutline(p)))
         if (h.length < 3) return
-        const r = polyPoly(h, k.poly)
-        if (r.d < EPS && (convexOverlap(h, hull(k.poly)) > 0.02 || pointInPoly(k.poly[0].x, k.poly[0].y, h))) out.push({ kind: 'keepout', severity: 'error', text: `${fpName(f)} steht im Sperrbereich für Bauteile${where}`, at: f.at, refs: [f.ref] })
+        // Hof in Teilstücken: Bei einem T-förmigen Hof (Funkmodul mit Antennenfeld) zählt nur seine wirkliche Fläche
+        if ((courtyardPieces(lines) ?? [h]).some(q => polyPoly(q, k.poly).d < EPS && (convexOverlap(q, hull(k.poly)) > 0.02 || pointInPoly(k.poly[0].x, k.poly[0].y, q)))) out.push({ kind: 'keepout', severity: 'error', text: `${fpName(f)} steht im Sperrbereich für Bauteile${where}`, at: f.at, refs: [f.ref] })
       })
     }
     if (isBanned(k, 'via')) for (const v of board.vias) { if (k.layer !== '*' && !viaOn(v, k.layer, board)) continue; const r = segPoly(v.at, v.at, k.poly); if (r.d < v.d / 2 - EPS) out.push({ kind: 'keepout', severity: 'error', text: `Via ${netName(v.net)} im Sperrbereich${where}`, at: v.at }) }

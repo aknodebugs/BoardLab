@@ -21,6 +21,7 @@ import { strapRules } from './strapping'
 import { splitWaived, type Waived } from './waivers'
 import { diodeRules } from './diodes'
 import { wiringRules } from './wiring'
+import { chipReview } from './chipReview'
 export { REVIEW_BLIND, REVIEW_BLIND_TITLE, type BlindSpot } from './blind'
 
 export interface ReviewFinding extends Finding {
@@ -513,6 +514,9 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
   // ---------- Controller außer ESP32: Boot-Pins, Reset, Versorgungspins, Reglerausgänge, Quarz, Pegel ----------
   guard('Startpins und Beschaltung der Controller', () => strapRules(board, volts, out))
 
+  // ---------- Chip für Chip: jeder Anschluss gegen die Regel für seine Funktion (Tabelle: chipReview.ts) ----------
+  guard('Prüfung Chip für Chip', () => chipReview(board, { volts, done: out }).findings)
+
   // ---------- Spannungen: was hergeleitet wurde (zum Nachprüfen) ----------
   {
     const derived = [...volts].filter(([, x]) => x.derived), vt = (v: number) => `${(Math.round(v * 100) / 100).toString().replace('.', ',')} V`
@@ -580,9 +584,13 @@ export const RULE_INFO: Record<string, [checked: string, limit: string]> = {
   'esp32-adc': ['Spannung am Analogeingang', 'Messbereich der Variante'], 'esp32-adc2': ['Analogeingänge an ADC2', 'nicht zusammen mit WLAN'], 'esp32-en': ['Beschaltung von EN', 'Pull-up und Kondensator'], 'esp32-level': ['Versorgung und Pegel am ESP32', '3,0–3,6 V, Eingänge bis VDD + 0,3 V'],
   'datasheet-offen': ['gelesene Datenblattgrenzen, für die eine Angabe auf der Platine fehlt', 'nicht geprüft'],
   'datasheet-limit': ['Netzspannung am Pin gegen den gelesenen Datenblattauszug', 'Absolute Maximum des Pins'],
+  'vbus-backfeed': ['Spannung an VBUS der USB-Buchse, solange kein Kabel steckt', 'höchstens 0,8 V (vSafe0V)'], 'input-open': ['Eingänge von CMOS-Logik und Gate-Treibern', 'keiner offen'],
+  'opamp-open': ['Eingänge ungenutzter Operationsverstärker', 'keiner offen'], 'control-open': ['Freigabe-, Reset- und Schlafeingänge ohne eigenen Pull', 'angeschlossen'], 'pin-max': ['Spannung am Freigabe-Eingang', 'Absolute Maximum des Pins'],
+  'pin-cap': ['Kondensatoren an Hilfsspannungs-Anschlüssen (VINT, VCP, V3 …)', 'Wert laut Datenblatt, Warnung unter der Hälfte'], 'fb-open': ['Rückführpin der Regler', 'mit dem Ausgang verbunden'], 'analog-supply': ['Analogversorgung digital versorgter Bausteine', 'angeschlossen'],
+  'level-5v': ['Ausgänge an 5 V vor Bausteinen ohne 5-V-feste Eingänge', 'Versorgung des Empfängers + 0,3 V'], 'i2c-rail': ['Schienen der I²C-Pull-ups', 'eine gemeinsame'], 'gate-open': ['Ruhepegel am Gate der MOSFETs', 'ein treibender Baustein oder ein Widerstand'],
   voltages: ['Spannungen der Netze', 'keine – Grundlage der anderen Prüfungen'], 'review-offen': ['Beschaltungsregeln, denen eine Angabe fehlt', 'keine – nicht geprüft']
 }
 /** Zahl der Regeln, die auf dieser Platine überhaupt etwas zu prüfen hatten – für die „ohne Befund"-Zeile. */
-export const REVIEW_RULES = ['Spannungen', 'ESP32-Pinregeln', 'Startpins und Beschaltung der Controller', 'USB-C-Abschluss', 'I²C-Pull-ups', 'LED-Vorwiderstände', 'adressierbare LEDs', 'Quarz-Lastkondensatoren', 'Reglerkondensatoren', 'MOSFET-Gates', 'Reset/Enable', 'Anschlussbelegung', 'Versorgungspins', 'Reglertyp und Freigabe', 'Polung von LEDs und Dioden', 'Freilaufdioden an geschalteten Lasten', 'Ein- und Ausgang der Regler', 'Ladestrom', 'offene Freigabe-Eingänge', 'Bootstrap-Kondensator', 'Richtung der Seriendiode', 'Drain und Source von MOSFET-Schaltern', 'Basiswiderstände', 'gekreuzte I²C-, SPI-, CAN- und serielle Leitungen', 'doppelte I²C-Adressen', 'Pull-ups an zu hoher Spannung', '1-Wire-Pull-up', 'Messwiderstand', 'Spulenspannung von Relais', 'Plus und Minus an Steckern', 'Stützkondensatoren je Netz', 'Netze mit einem Anschluss', 'MLCC-Kapazität unter Gleichspannung', 'Rückspeisung über Schutzdioden', 'Logikpegel zwischen Versorgungen', 'ESP32-ADC-Bereich', '0-Ω-Brücken und Widerstandslast', 'Schottky-Sperrstrom', 'Tantal an Steckereingängen', 'Auslastung der Bauteile (Spannung, Strom, Leistung, Gate, Polung)', 'Energiepfad (Einstecken, Sicherungen, Kontakte, Rückspeisung, Verpolung, Reglerreserve)']
+export const REVIEW_RULES = ['Spannungen', 'Chip für Chip', 'ESP32-Pinregeln', 'Startpins und Beschaltung der Controller', 'USB-C-Abschluss', 'I²C-Pull-ups', 'LED-Vorwiderstände', 'adressierbare LEDs', 'Quarz-Lastkondensatoren', 'Reglerkondensatoren', 'MOSFET-Gates', 'Reset/Enable', 'Anschlussbelegung', 'Versorgungspins', 'Reglertyp und Freigabe', 'Polung von LEDs und Dioden', 'Freilaufdioden an geschalteten Lasten', 'Ein- und Ausgang der Regler', 'Ladestrom', 'offene Freigabe-Eingänge', 'Bootstrap-Kondensator', 'Richtung der Seriendiode', 'Drain und Source von MOSFET-Schaltern', 'Basiswiderstände', 'gekreuzte I²C-, SPI-, CAN- und serielle Leitungen', 'doppelte I²C-Adressen', 'Pull-ups an zu hoher Spannung', '1-Wire-Pull-up', 'Messwiderstand', 'Spulenspannung von Relais', 'Plus und Minus an Steckern', 'Stützkondensatoren je Netz', 'Netze mit einem Anschluss', 'MLCC-Kapazität unter Gleichspannung', 'Rückspeisung über Schutzdioden', 'Logikpegel zwischen Versorgungen', 'ESP32-ADC-Bereich', '0-Ω-Brücken und Widerstandslast', 'Schottky-Sperrstrom', 'Tantal an Steckereingängen', 'Auslastung der Bauteile (Spannung, Strom, Leistung, Gate, Polung)', 'Energiepfad (Einstecken, Sicherungen, Kontakte, Rückspeisung, Verpolung, Reglerreserve)']
 /** Nur geprüft, wenn dem Projekt Datenblätter zugeordnet sind (Reiter „Datenblätter“) */
 export const REVIEW_RULE_DATASHEET = 'Datenblatt-Grenzwerte (Absolute Maximum)'

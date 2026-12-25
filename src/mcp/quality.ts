@@ -3,6 +3,7 @@ import type { Board } from '../core/model'
 import { critique, type CritiqueItem } from '../core/quality/critique'
 import { LAYOUT_READY, PART_READY } from '../core/quality/limits'
 import type { ReleaseState } from '../core/quality/release'
+import { probeValue, stressSummary, type StressResult } from '../core/quality/stress'
 
 /** Hinweise: erst was sperrt, dann die stärksten Mängel des Layouts, dann der Rest – höchstens 8 */
 export function qualityHints(s: ReleaseState): string[] {
@@ -20,6 +21,16 @@ export function scoreView(s: ReleaseState) {
     todo: s.todo, hints: qualityHints(s), facts
   }
 }
+/** stress_test: gescheiterte und offene Proben ausführlich, bestandene als Zeile */
+export function stressView(r: StressResult) {
+  return {
+    summary: stressSummary(r),
+    fails: r.probes.filter(p => p.state === 'hält nicht').map(p => ({ probe: p.title, group: p.group, ...(probeValue(p) ? { value: probeValue(p) } : {}), parts: p.refs, how: p.how, source: p.source })),
+    not_checked: r.probes.filter(p => p.state === 'nicht geprüft').map(p => ({ probe: p.title, group: p.group, ...(probeValue(p) ? { value: probeValue(p) } : {}), missing: p.missing, how: p.how })),
+    holds: r.probes.filter(p => p.state === 'hält').map(p => `${p.title}${probeValue(p) ? ` (${probeValue(p)})` : ''}`), assumptions: r.assumptions,
+    next: 'fails und not_checked dem Nutzer nennen. Fehlende Werte beim Nutzer erfragen oder im Datenblatt lesen und eintragen (set_part_fields, set_net_current), nicht schätzen.'
+  }
+}
 /** release_check: die feste Schlussprüfung */
 export function releaseView(s: ReleaseState) {
   return {
@@ -27,6 +38,7 @@ export function releaseView(s: ReleaseState) {
     task: { state: s.task.state, ...(s.task.open.length ? { open: s.task.open } : {}), text: s.task.text },
     blockers: s.blockers.map(g => `${g.title}: ${g.detail}`),
     layout: { score: s.layout.score, needed: LAYOUT_READY, part_minimum: PART_READY, ok: s.layout.ok, parts: Object.fromEntries(s.layout.parts.map(p => [p.label, p.score])) },
+    ...(s.stress ? { stress_test: { summary: stressSummary(s.stress), fails: s.stress.probes.filter(p => p.state === 'hält nicht').map(p => `${p.title}${probeValue(p) ? ` (${probeValue(p)})` : ''}`) } } : {}),
     order: s.order, open_points: s.todo, user_must_confirm: s.confirm, not_checked: s.notChecked,
     next: s.verdict === 'bestellfertig' ? 'user_must_confirm und not_checked dem Nutzer vollständig nennen; erst nach seiner Bestätigung export_fab.' : 'Noch nicht als fertig melden. critique_board nennt je Stelle den Aufruf, der sie behebt; danach erneut release_check.'
   }

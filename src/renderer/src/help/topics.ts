@@ -1174,6 +1174,27 @@ export const TOPICS: HelpTopic[] = [
     see: ['checks', 'check-open', 'check-esp32', 'check-physics', 'pin-names']
   },
   {
+    id: 'stress-test', title: 'Belastungsprobe: hält die Platine an ihren Grenzen?', group: 'Prüfen und Simulieren',
+    summary: 'Rechnet Fehlerfälle und volle Last durch. Je Probe steht da: hält, hält nicht oder nicht geprüft.',
+    body: [
+      { p: 'Die Probe startet im Schritt **Prüfung** auf Knopfdruck. Sie ist eine Rechnung, keine Messung.' },
+      { list: ['**Kurzschluss**: was den Strom an jeder Schiene begrenzt und ob die Bahnen ihn bis dahin tragen', '**Eingang**: Plus und Minus vertauscht, Spannungsstoß, höchste und niedrigste Eingangsspannung', '**Alles gleichzeitig an**: Strom je Schiene, Stecker und Bahn, Temperatur der Bauteile bei 40 °C Umgebung', '**Last blockiert**, **Einschalten** und **analoge Wege**'] },
+      { p: 'Bei **nicht geprüft** fehlt eine Angabe, zum Beispiel der Strom an einem Stecker oder der Kurzschlussstrom des Netzteils. Die Probe nennt sie. Ströme trägst du im Layout je Netz ein.' },
+      { p: 'Hält etwas im normalen Betrieb nicht, steht es auch im Gesamturteil als offener Punkt. Bei Fehlerfällen entscheidest du, ob du sie hinnimmst.' }
+    ],
+    see: ['checks', 'check-open', 'chip-review', 'flow']
+  },
+  {
+    id: 'chip-review', title: 'Chip für Chip: jeder Anschluss einzeln geprüft', group: 'Prüfen und Simulieren',
+    summary: 'Tabelle aller Bausteine mit der Zahl der Anschlüsse, die in Ordnung, auffällig oder nicht geprüft sind.',
+    body: [
+      { p: 'Ein Klick auf den Baustein zeigt jeden Anschluss mit Netz und Ergebnis.' },
+      { list: ['Spannung an der USB-Buchse, solange kein Kabel steckt', 'offene Eingänge von Logik, Verstärkern und Gate-Treibern', 'Freigabe- und Schlafeingänge, Rückkopplung der Regler, Kondensatoren an Hilfsspannungen', 'I²C-Pull-ups an verschiedenen Schienen, 5-V-Ausgänge an 3,3-V-Bausteinen'] },
+      { p: '**In Ordnung** heißt, dass die Regel für diesen Anschluss erfüllt ist. Ohne Regel, Pinnamen oder Grenzwert bleibt er **nicht geprüft**.' }
+    ],
+    see: ['checks', 'check-open', 'stress-test', 'check-wiring', 'pin-names']
+  },
+  {
     id: 'check-dfm', title: 'Fertigung und Bestückung: was der Fertiger beanstanden würde', group: 'Prüfen und Simulieren',
     summary: '20 Prüfungen für Leiterplattenfertiger und Bestücker, jede mit Grenze und Quelle.',
     body: [

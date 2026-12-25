@@ -338,10 +338,12 @@ export function rerouteTool(s: Session, a: RerouteArgs) {
     if (thin.length) throw new Error(`width ${de(a.width!)} mm liegt unter der Regel für ${thin.map(n => `${s.netName(n)} (${de(netRules(b)[n]?.trackWidth ?? rulesOf(b).trackWidth)} mm)`).join(', ')}. Erst set_net_rules mit kleinerer width für diese Netze, dann reroute_nets ohne width.`)
     const r = reroute(b, ids, { ...base, ...(a.width ? { width: (n: number) => ids.includes(n) ? a.width! : base.width(n) } : {}), passes: 3, budget: s.routeBudget(t0), shouldStop: () => s.stopRouting(t0), onProgress: p => s.step?.(`Durchgang ${p.pass} von ${p.passes}, ${p.step}`) })
     const set = new Set(r.nets), before = lengthOf(b, set)
+    // Bahnen unter der verlangten Breite sind Mängel: Wer sie behebt, hat gewonnen
+    const thinLen = (x: Board) => x.tracks.reduce((q, t) => q + (set.has(t.net) && t.w < base.width(t.net) - 1e-6 ? Math.hypot(t.a.x - t.b.x, t.a.y - t.b.y) : 0), 0)
     if (r.changed) s.commit(r.board)
     let after = lengthOf(s.need(), set), kept = r.changed
     // gleich viel verbunden, aber schlechter geführt: der alte Weg bleibt (nicht, wenn eine andere Breite verlangt ist)
-    if (kept && !a.width && before.open === after.open && routeScore(s.need()) < routeScore(b) - 0.5) { s.board = b; kept = false }
+    if (kept && !a.width && before.open === after.open && thinLen(s.need()) >= thinLen(b) - 1 && routeScore(s.need()) < routeScore(b) - 0.5) { s.board = b; kept = false }
     const left = lengthOf(s.need(), set).open; if (!kept && !r.changed) after = lengthOf(r.board, set)
     return { nets: r.nets.map(n => s.netName(n)), changed: kept, before, after, ...(kept ? {} : { note: 'Die neue Verlegung wäre nicht besser, die alte bleibt. Erst die Bauteile näher zusammen oder den Weg freiräumen (place_parts), dann erneut – oder add_track von Hand.' }), next: left ? `Noch ${left} offen: Bauteile verschieben (place_parts) oder andere Netze im Weg mit in nets nehmen.` : 'Mit view_board (nets) ansehen.' }
   })

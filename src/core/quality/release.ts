@@ -10,6 +10,7 @@ import type { ViaFlowInput } from '../current/ampacity'
 import type { OrderLevel, OrderResult } from '../export/order'
 import { designReview } from '../review/review'
 import { layoutQuality, type LayoutQuality } from './quality'
+import { stressSummary, stressTest, type StressResult } from './stress'
 import { LAYOUT_POOR, LAYOUT_READY, PART_READY } from './limits'
 
 export type Verdict = 'bestellfertig' | 'fast fertig' | 'nicht fertig'
@@ -29,6 +30,8 @@ export interface ReleaseState {
   confirm: string[]
   /** hier nicht geprüft – kein „in Ordnung" */
   notChecked: string[]
+  /** Belastungsprobe; fehlt nur, wenn sie ausgefallen ist */
+  stress?: StressResult
   /** Prüfpunkte, Sperren und Kennwerte dahinter */
   score: DesignScore
 }
@@ -53,6 +56,9 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   // Schaltungsfehler der Entwurfsprüfung sperren auch dann, wenn die Ampel sie schon nennt – einmal aufgeführt
   const wrong = designReview(board).filter(f => f.severity === 'error' && f.rule !== 'pinout')
   if (wrong.length && !blockers.some(g => g.title === 'Bestellampel ohne Sperre')) blockers.push({ ok: false, title: 'Schaltung ohne Fehler', detail: wrong.slice(0, 3).map(f => withRefs(f.title, f.refs).slice(0, -1)).join(', ') })
+  // Belastungsprobe: Was im normalen Betrieb nicht hält, ist vor dem Bestellen zu lösen; Fehlerfälle entscheidet der Nutzer. Was die Entwurfsprüfung schon meldet, steht nur dort
+  let stress: StressResult | undefined; try { stress = stressTest(board) } catch { stress = undefined }
+  const broken = (stress?.probes ?? []).filter(p => p.state === 'hält nicht' && !p.known)
   const low = q.parts.filter(p => p.score !== null && p.score < PART_READY), layoutOk = q.score !== null && q.score >= LAYOUT_READY && !low.length
   const stops = order.items.filter(i => i.level === 'stop' && !IN_GATES.has(i.area ?? '')).map(i => i.title)
   const todo = [
@@ -61,6 +67,7 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
     ...(q.score === null ? ['Layout nicht bewertbar – zu wenig verlegt oder zu messen'] : q.score < LAYOUT_READY ? [`Layoutnote ${q.score}, nötig ${LAYOUT_READY}`] : []),
     ...low.map(p => `${p.label} zu schlecht (${p.score} von 100, mindestens ${PART_READY}): ${p.detail}`),
     ...score.reservations,
+    ...broken.filter(p => !p.fault).map(p => `Belastungsprobe, ${p.title}: ${p.how.replace(/\.$/, '')}`),
     ...stops.map(t => `Bestellung: ${t}`),
     ...unchecked.map(g => `${g.title}: ${g.detail}`)
   ]
@@ -70,6 +77,7 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const confirm = [
     ...(models ? ['Anschlussbelegung der Bausteine, Transistoren und Stecker mit dem Datenblatt vergleichen'] : []),
     ...(rot ? [`Drehung in der Bestückungsvorschau ansehen: ${(rot.refs ?? []).slice(0, 12).join(', ')}${(rot.refs?.length ?? 0) > 12 ? ' …' : ''}`] : []),
+    ...broken.filter(p => p.fault).map(p => `Hinnehmen oder absichern – ${p.title}: ${p.how.replace(/\.$/, '')}`),
     'Größe, Befestigung und Steckerlage mit dem Gehäuse vergleichen',
     ...(board.waivers?.length ? [`${board.waivers.length} freigegebene Warnungen noch einmal ansehen`] : [])
   ]
@@ -77,12 +85,13 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
     ...(task.state === 'unbekannt' ? ['Auftrag'] : []), ...q.notJudged,
     ...score.coverage.open.map(x => `${x}: nicht oder nur teilweise geprüft`),
     ...order.areas.filter(a => a.state === 'unknown').map(a => `${a.label}: ${a.text}`),
+    ...(!stress ? ['Belastungsprobe: Rechnung ausgefallen'] : !stress.probes.length ? [stressSummary(stress)] : stress.open ? [`Belastungsprobe: ${stress.open} von ${stress.probes.length} Proben, weil Angaben fehlen (stress_test nennt sie)`] : []),
     'Funktion der fertigen Platine (Firmware, Funkreichweite, EMV-Messung)'
   ]
   const head = verdict === 'bestellfertig' ? 'Bestellfertig, soweit prüfbar' : verdict === 'fast fertig' ? 'Fast fertig' : 'Nicht fertig'
   const why = blockers.length ? `${blockers[0].title}: ${blockers[0].detail}` : todo[0], more = blockers.length ? blockers.length - 1 + todo.length : todo.length - 1
   return {
     verdict, text: `${head}${why ? ` – ${why}${more > 0 ? ` (und ${more} ${more === 1 ? 'weiterer Punkt' : 'weitere Punkte'})` : ''}` : ''}.`.replace(/\.\.$/, '.'),
-    task, blockers, layout: { ...q, ok: layoutOk }, order: { level: order.level, stops }, todo, confirm, notChecked: [...new Set(notChecked)], score
+    task, blockers, layout: { ...q, ok: layoutOk }, order: { level: order.level, stops }, todo, confirm, notChecked: [...new Set(notChecked)], stress, score
   }
 }

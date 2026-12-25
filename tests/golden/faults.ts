@@ -291,6 +291,9 @@ export const FEHLER: Fehler[] = [
   { auf: 'unten', was: 'Paket: Bohrung des Signal-Vias fehlt', soll: ['paket:fail:Bohrungen', 'paket:fail:Verbindungen'], datei: datei(/PTH\.DRL$/i, x => { const l = x.split('\n'), i = l.findIndex(q => /^X23(\.0+)?Y-12\.635/.test(q)); if (i < 0) throw Error('Bohrung nicht gefunden: ' + l.filter(q => /^X2/.test(q)).slice(0, 5).join(' ')); l.splice(i, 1); return l.join('\n') }) },
   { auf: 'motor', was: 'Paket: Bestückungsdruck der Oberseite leer', soll: ['paket:fail:Bestückungsdruck'], datei: datei(/\.GTO$/i, x => x.split('\n').filter(l => !/^X.*D0[123]\*/.test(l)).join('\n')) },
 
+  { auf: 'pixel', was: 'Gate-Beschaltung ganz vergessen', soll: ['entwurf:warn:gate-open'], neben: ['platine:info:lose-enden', 'entwurf:warn:single-pin', 'plan:warn:ein-anschluss'], tu: b => { ohne(b, 'R3', 'R4') } },
+  { auf: 'pixel', was: 'Freigabe-Eingang des Pegelwandlers offen', soll: ['entwurf:warn:input-open'], neben: ['plan:warn:pin-offen'], tu: b => { const l = labelAt(b, 'U2.1'); b.schematic!.labels = b.schematic!.labels.filter(x => x !== l); pad(b, 'U2.1').net = 0; return neuFuellen(b) } },
+
   // ---------- Fertigungspaket ----------
   { auf: 'led', was: 'Paket: Kupferdatei der Unterseite fehlt', soll: ['paket:fail:Kupfer', 'paket:fail:Gerber-Jobdatei'], neben: ['paket:unknown:Verbindungen'], datei: f => f.filter(x => !/B_?Cu|\.GBL$/i.test(x.name)) },
   { auf: 'plan', was: 'Paket: eine Bahn fehlt im Kupferbild', soll: ['paket:fail:Kupfer'], neben: ['paket:fail:Verbindungen'], datei: datei(/F_?Cu|\.GTL$/i, s => { const l = s.split('\n'), i = l.findIndex((x, n) => /D01\*/.test(x) && /D02\*/.test(l[n - 1] ?? '') && !/G3[67]/.test(l.slice(Math.max(0, n - 3), n).join())); if (i < 0) throw Error('keine Bahn'); l.splice(i, 1); return l.join('\n') }) },

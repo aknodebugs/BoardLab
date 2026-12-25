@@ -15,7 +15,7 @@ export interface Decision { topic: string; choice: string; why: string; alternat
 export interface DesignPlan {
   req: Requirements
   blocks: PlannedBlock[]
-  gpio: { signal: string; pin: string; why: string }[]   // Pinbelegung des Controllers
+  gpio: { signal: string; pin: string; why: string; /** erlaubte Pins (frei am Controller und mit der nötigen Fähigkeit) */ allowed?: string[] }[]   // Pinbelegung des Controllers
   decisions: Decision[]
   board: { w: number; h: number; layers: 2 | 4 }          // Startgröße (Schätzung aus Bauteilfläche)
   netCurrents: Record<string, number>                     // A je Netz (Versorgung, Lasten) → Leiterbahnbreite
@@ -237,7 +237,8 @@ function inputSpikeRisk(tvs: { type: string; vbr: number; vc: number }, IN: stri
     `Bei harten Störungen (Bordnetz, lange Leitungen) ${listDe(fix)} durch ${fix.length > 1 ? 'Typen' : 'einen Typ'} mit mindestens ${rating} V ersetzen oder einen Überspannungsbegrenzer (Surge-Stopper) zwischen Klemme und Schaltung setzen, der die Spitzen unter ${de(lowest)} V hält.`
 }
 
-export function planDesign(req: Requirements): DesignPlan {
+/** pins: gewünschte Pins je Signal (nach dem Platzieren getauscht, layout/pinswap.ts) – gelten nur, wenn der Pin es kann. */
+export function planDesign(req: Requirements, pins: Record<string, string> = {}): DesignPlan {
   const blocks: PlannedBlock[] = [], decisions: Decision[] = []
   const issues = checkRequirements(req)
   const warnings = issues.map(i => i.text)
@@ -757,11 +758,14 @@ export function planDesign(req: Requirements): DesignPlan {
     const needOf = (s: typeof signals[number]): PinCap | 'inpu' => s.adc ? 'adc' : s.need ?? 'out'
     const choice = (s: typeof signals[number]) => free.filter(p => can(p.caps, needOf(s))).length
     const taken = new Set<string>(), pinOf = new Map<string, string>()
+    for (const s of signals) { const p = free.find(q => q.pin === pins[s.signal]); if (p && !taken.has(p.pin) && can(p.caps, needOf(s))) { taken.add(p.pin); pinOf.set(s.signal, p.pin) } }
+    const swapped = pinOf.size > 0
     for (const s of signals.map((s, i) => ({ s, i, n: choice(s) })).sort((a, b) => a.n - b.n || a.i - b.i).map(q => q.s)) {
+      if (pinOf.has(s.signal)) continue
       const p = free.find(q => !taken.has(q.pin) && can(q.caps, needOf(s)))
       if (p) { taken.add(p.pin); pinOf.set(s.signal, p.pin) }
     }
-    for (const s of signals) { const pin = pinOf.get(s.signal); if (pin) gpio.push({ signal: s.signal, pin, why: s.why }) }
+    for (const s of signals) { const pin = pinOf.get(s.signal); if (pin) gpio.push({ signal: s.signal, pin, why: s.why, allowed: free.filter(q => can(q.caps, needOf(s))).map(q => q.pin) }) }
     const lost = signals.filter(s => !pinOf.has(s.signal))
     const NEED_TEXT: Record<string, string> = { adc: 'Analogeingang', pwm: 'PWM-Ausgang', sda: 'I²C SDA', scl: 'I²C SCL', tx: 'freier UART TX', rx: 'freier UART RX', cnt: 'Zähleingang', inpu: 'Eingang mit Pull-up', in: 'Eingang', out: 'Ausgang' }
     if (lost.length) stop(isS3
@@ -779,12 +783,12 @@ export function planDesign(req: Requirements): DesignPlan {
     const straps = spec!.fixed.filter(p => p.role === 'strap').map(p => p.pin)
     if (gpio.length) decisions.push(isS3 ? {
       topic: 'GPIO-Belegung', choice: gpio.map(g => `${g.signal} → ${g.pin}`).join(', '),
-      why: 'Vergeben aus der sicheren Liste IO4–IO18, IO21, IO38–IO42, IO1, IO2 in der Reihenfolge der Bausteine. Über die GPIO-Matrix sind UART, I²C, TWAI und PWM an jeden dieser Pins legbar.',
+      why: `Vergeben aus der sicheren Liste IO4–IO18, IO21, IO38–IO42, IO1, IO2 ${swapped ? 'nach der Lage der Bauteile (weniger Kreuzungen)' : 'in der Reihenfolge der Bausteine'}. Über die GPIO-Matrix sind UART, I²C, TWAI und PWM an jeden dieser Pins legbar.`,
       alternatives: ['Pins nach dem Platzieren tauschen, damit sich die Leitungen nicht kreuzen'],
       risks: ['IO0, IO3, IO45, IO46 (Startart) und IO19/IO20 (USB) bleiben frei; IO35–IO37 sind bei Modulen mit Octal-PSRAM belegt.', 'IO1–IO10 sind die ADC1-Eingänge – wird später ein Analogeingang gebraucht, dort einen frei lassen.']
     } : {
       topic: 'GPIO-Belegung', choice: gpio.map(g => `${g.signal} → ${g.pin}`).join(', '),
-      why: `Vergeben aus den ${free.length} frei nutzbaren Pins des ${MC} (${free.map(p => p.pin).join(', ')}). Jedes Signal liegt auf einem Pin, der kann, was es braucht (Analogeingang, PWM, I²C, UART, Zähler); Signale mit kleiner Auswahl zuerst, der Rest in der Reihenfolge der Bausteine.`,
+      why: `Vergeben aus den ${free.length} frei nutzbaren Pins des ${MC} (${free.map(p => p.pin).join(', ')}). Jedes Signal liegt auf einem Pin, der kann, was es braucht (Analogeingang, PWM, I²C, UART, Zähler); ${swapped ? 'danach nach der Lage der Bauteile getauscht, damit sich weniger Leitungen kreuzen' : 'Signale mit kleiner Auswahl zuerst, der Rest in der Reihenfolge der Bausteine'}.`,
       alternatives: ['Pins nach dem Platzieren tauschen, damit sich die Leitungen nicht kreuzen – dabei die Fähigkeiten der Pins beachten (GPIO-Tabelle des Controllers)'],
       risks: [
         ...(straps.length ? [`${listDe(straps)} ${straps.length > 1 ? 'legen' : 'legt'} die Startart fest und ${straps.length > 1 ? 'bleiben' : 'bleibt'} frei.`] : []),
