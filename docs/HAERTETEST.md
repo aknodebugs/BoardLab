@@ -76,7 +76,7 @@ Verständnis und Parser sind unverändert (256 bzw. 246 von 260).
 
 Verständnis zusammengeführt **258 / 260**, Parser allein unverändert 246 / 260. Neu: Wünsche, für die ein Baustein
 fehlt (SD-Karte, Ethernet, andere Mikrocontroller, NE555, LoRa, GPS …), meldet der Entwurf und hält an, statt sie
-still wegzulassen; „Auftrag abgedeckt: x von y“ zeigt neben der Layout-Qualität, was vom Wunsch gebaut wurde. Von den
+still wegzulassen; „Auftrag abgedeckt: x von y“ zeigt neben der Layoutnote, was vom Wunsch gebaut wurde. Von den
 40 Aufträgen hält dabei keiner fälschlich an. Die Zahlen oben sind der Stand der jeweiligen Läufe und bleiben stehen.
 
 ## Was noch offen ist

@@ -1,5 +1,6 @@
 // Schritt „Stückliste": Bestellnummern, Preise, günstigere Teile und Fertigungsdaten.
 import { AssemblyPreview, OrderLight } from './orderPanel'
+import type { OrderFacts } from './verdictJob'
 import type { OrderExtra } from '@core/export/order'
 import type { PackageCheck } from '@core/export/packageCheck'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -40,7 +41,7 @@ const priceIo = {
 }
 const NOT_AT_LCSC = 'LCSC liefert zu dieser Nummer keinen Katalogeintrag – Tippfehler oder abgekündigt? So bestückt JLCPCB das Teil nicht; keine Rüstgebühr in der Summe.'
 
-export function BomPanel({ board, go, onChange, caseBom, simChecks, current, step }: { /** gerechnete Ströme für die Bestellampel */ current?: OrderExtra['current']; /** geladene 3D-Modelle für die STEP-Datei */ step?: StepSource; board: Board; go?(tab: 'layout' | 'measure' | 'case'): void; onChange?(b: Board, o?: { view?: boolean }): void; caseBom?: CaseBomLine[] | null; /** Ergebnis der Soll/Ist-Prüfungen für die Bestellampel */ simChecks?: OrderExtra['checks'] }) {
+export function BomPanel({ board, go, onChange, caseBom, simChecks, current, step, onFacts }: { /** Stückzahl, Bestand und Dateien fürs Gesamturteil */ onFacts?(f: OrderFacts): void; /** gerechnete Ströme für die Bestellampel */ current?: OrderExtra['current']; /** geladene 3D-Modelle für die STEP-Datei */ step?: StepSource; board: Board; go?(tab: 'layout' | 'measure' | 'case'): void; onChange?(b: Board, o?: { view?: boolean }): void; caseBom?: CaseBomLine[] | null; /** Ergebnis der Soll/Ist-Prüfungen für die Bestellampel */ simChecks?: OrderExtra['checks'] }) {
   const lines = useMemo(() => bomLines(board), [board])
   // Bericht mit Projektdatei: Sie wird mit gespeichert. Lehnt der Nutzer das im Dialog ab, steht es danach in der Meldung.
   const [cplNote, setCplNote] = useState('')
@@ -132,7 +133,7 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
         onApply={(b, text) => { onChange(b); setDone({ text, at: dlg.at }); setDlg(null) }} />}
       {done?.at === 'order' && <p className="hint ok">{done.text}</p>}
       <div data-help="bom-fab"><FabExport board={board} step={step} go={go} onChange={onChange} onChecks={setPacked} /></div>
-      <div data-help="bom-order"><OrderLight board={board} go={go} onChange={onChange} simChecks={simChecks} current={current} files={files} suggestFiducials={onChange ? fid.suggest : undefined} editFields={onChange ? refs => open({ select: refs, filter: 'nolcsc', focus: 'lcsc', at: 'order' }) : undefined} /></div>
+      <div data-help="bom-order"><OrderLight onFacts={onFacts} board={board} go={go} onChange={onChange} simChecks={simChecks} current={current} files={files} suggestFiducials={onChange ? fid.suggest : undefined} editFields={onChange ? refs => open({ select: refs, filter: 'nolcsc', focus: 'lcsc', at: 'order' }) : undefined} /></div>
       <div data-help="bom-assembly"><AssemblyPreview board={board} onChange={onChange} fid={onChange ? fid : undefined} /></div>
       <h2>Einzeldateien</h2>
       <div className="row">

@@ -25,6 +25,7 @@ import type { ShowPrefs } from './prefs'
 export interface DrawState {
   canvas: { readonly current: HTMLCanvasElement | null }; view: { readonly current: View }; ptr: { readonly current: Ptr | null }
   hover: { readonly current: Vec2 | null }; flashRef: { readonly current: Flash | null }
+  /** Nummern der Kritik */ marks?: { nr: number; kind: string; at: Vec2 }[]
   board: Board; /** wie board, aber dasselbe Objekt, solange sich nur 3D-Angaben ändern (still.ts) */ still: Board; geo: Geo; hiGeo: Geo | null; grid: number; hidden: Set<string>; visible: Set<string>; active: string; show: ShowPrefs; tool: Tool; skLayer: string
   /** fertiges Bild der Platine und der Wunsch nach einem neuen Zeichnen, wenn die Ansicht ruht */
   image: BoardImage; again(): void
@@ -193,6 +194,19 @@ export function drawLayout(s: DrawState) {
       const f = p.k === 'fp' ? board.footprints[p.i] : null; if (!f?.ref) continue
       const { x, y } = toScreen(v, f.at, W, H), tw = ctx.measureText(f.ref).width
       ctx.fillStyle = P.refBg; ctx.fillRect(x - tw / 2 - 3, y - 7, tw + 6, 14); ctx.fillStyle = f.side === 'top' ? P.refT : P.refB; ctx.fillText(f.ref, x, y)
+    }
+  }
+  if (s.marks) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.font = `600 12px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+    const put: { x: number; y: number }[] = []
+    for (const m of s.marks) {
+      const q = toScreen(v, m.at, W, H); let x = q.x, y = q.y
+      // Liegen zwei Nummern übereinander, rückt die spätere zur Seite; ein Strich führt zur Stelle
+      for (let k = 0; k < 8 && put.some(o => Math.hypot(o.x - x, o.y - y) < 21); k++) { const a = k * Math.PI / 4; x = q.x + 24 * Math.cos(a); y = q.y + 24 * Math.sin(a) }
+      put.push({ x, y }); const col = m.kind === 'sperre' ? P.danger : P.warn
+      if (x !== q.x || y !== q.y) { ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(x, y); ctx.stroke() }
+      ctx.beginPath(); ctx.arc(x, y, 10, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = P.bg; ctx.lineWidth = 1.5; ctx.stroke()
+      ctx.fillStyle = P.bg; ctx.fillText(String(m.nr), x, y + 0.5)
     }
   }
   if (tps.hint) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); tps.label(ctx, p => toScreen(v, p, W, H)) }

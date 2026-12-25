@@ -3,7 +3,7 @@
 // Jeder Text sucht sich die Seite ohne Linie und ohne anderen Text; passt nichts, fallen zuerst Teilenummer und Zusätze weg.
 import type { Vec2 } from '@core/model'
 import type { LibSymbol } from '@core/library/kicadLib'
-import { blockById } from '@core/schematic/blocks'
+import { blockTitle } from '@core/design/blockTitles'
 import { isPowerDef, pinEnd, toSheet, unitName, unitPins, unitShapes, type Netlist, type Schematic, type SchSymbol } from '@core/schematic/schematic'
 import { partInfo } from './partInfo'
 
@@ -369,7 +369,7 @@ export function buildScene(s: Schematic, nl: Netlist): Scene {
     for (const p of parts) if (!p.ref && inside(s.symbols[p.i].at)) { b = join(b, p.box); if (p.label) b = join(b, p.label) }
     for (const f of flags) if (inside(f.at)) b = join(b, f.box)
     const [id, first] = k.split(':')
-    frames.push({ box: pad(b, 2.2), title: (blockById(id)?.title ?? id) + (first ? ` · ${first}` : ''), kind: 'block' })
+    frames.push({ box: pad(b, 2.2), title: blockTitle(id) + (first ? ` · ${first}` : ''), kind: 'block' })
   }
 
   let box: Box | null = null
