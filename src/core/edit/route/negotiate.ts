@@ -71,6 +71,9 @@ interface Klass { half: number; own: Uint16Array; occ: Uint16Array; rep: number;
 interface Term { pads: boolean; cells: { l: number; c: number; at?: Vec2 }[] }
 interface Net extends NegNet { id: number; kn: Klass; kw: Klass | null; kt: Klass; kv: Klass; terms: Term[]; pads: { at: Vec2; size: Vec2; rot: number; layers: number[]; round: boolean }[]; conns: Conn[]; open: number; axisNets: boolean }
 
+/** Anteil der weichen Aufpreise, solange es eng zugeht, und Anteil der Netze mit Konflikt nach der ersten Runde, ab dem es als eng gilt */
+const EASE = 0.35
+const CROWD = 0.4
 export function negotiate(board: Board, o: NegOptions): NegResult {
   const t0 = Date.now(), rules = rulesOf(board), nr = netRules(board, rules), L = board.copperLayers, NL = L.length, bb = board.bbox
   const W = bb.maxX - bb.minX, H = bb.maxY - bb.minY, P = Math.max(o.pitch ?? 0.1, Math.sqrt(W * H / 1.4e6))
@@ -486,6 +489,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
   // ---------- Verhandeln ----------
   const span = (t: Net) => { if (!t.terms.length) return 0; let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (const x of t.terms) for (const q of x.cells) { const u = q.c % nx, v = (q.c - u) / nx; a = Math.min(a, u); b = Math.max(b, u); c = Math.min(c, v); d = Math.max(d, v) } return b - a + d - c }
   const order = nets.map(t => ({ t, s: span(t) })).sort((p, q) => q.t.w - p.t.w || p.s - q.s).map(x => x.t)
+  let eased = false
   const total = o.work, tNeg = total * 0.8
   const out = (): Board => ({ ...board, tracks: [...board.tracks, ...nets.flatMap(tracksOf)], vias: [...board.vias, ...nets.flatMap(viasOf)], edited: true })
   function tracksOf(t: Net): Track[] { return t.conns.flatMap(cn => cn.segs.map(s => ({ layer: L[s.l], a: at(s.a), b: at(s.b), w: s.wide ? t.w : t.wn, net: t.net })).concat(cn.stub ? pathTracks([cn.stub.a, corner45(cn.stub.a, cn.stub.b, true), cn.stub.b], L[cn.stub.l], t.wn, t.net) : [])) }
@@ -508,6 +512,8 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
       if (todo.length < best) { best = todo.length; bestIt = it; keep = nets.map(t => ({ conns: t.conns, open: t.open })) }
       o.onRound?.(it, todo.length, 'verhandeln')
       if (!todo.length || work > tNeg || it - bestIt > 18) break
+      // es stockt: Bequemlichkeit (Aufpreise aus costs.ts) zurückstellen, bis alles liegt; beim Nachbessern gilt sie wieder
+      if (!eased && (it - bestIt > 5 || (it === 1 && todo.length > nets.length * CROWD))) { eased = true; bind(); for (let i = 0; i < soft0.length; i++) soft![i] = soft0[i] * EASE }
       // Stillstand: Die Streitenden kommen allein nicht aus der Lage heraus – auch die Nachbarn an den Engstellen neu suchen
       if ((it - bestIt) % 4 === 3) { const has = new Set(todo); for (const t of order) if (!has.has(t) && t.conns.some(cn => cn.segs.some(s => crosses(s, hot)))) todo.push(t); todo.sort((p, q) => rank.get(p)! - rank.get(q)!) }
       if (it % 2) todo.reverse()
@@ -553,7 +559,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
   }
   repair(0.35)
   // ---------- Nachbessern: jedes Netz noch einmal, die anderen stehen fest ----------
-  polishing = true; hist!.fill(0)
+  polishing = true; hist!.fill(0); if (eased) { bind(); soft!.set(soft0) }
   for (let p = 0; p < (o.polish ?? 3) && !halted; p++) {
     o.onRound?.(it + p, nets.filter(t => t.open).length, 'nachbessern')
     let changed = 0

@@ -51,6 +51,8 @@ export function pinchHeat(board: Board, weak: Map<Track, number>, amps: (net: nu
   return out
 }
 
+/** Messunsicherheit in einer Fläche (mm): Ihre Rundungen bestehen aus Sehnen, die bis zu 0,01 mm je Seite innen liegen */
+const AREA_TOL = 0.02
 export interface Thin { t: Track; /** nutzbare Kupferbreite und verlangte Breite, mm */ w: number; limit: number; /** kurze Engstelle, deren Erwärmung unter PINCH_DT bleibt */ short: boolean; heat?: { dT: number; len: number } }
 /** Bahnen, an denen das Kupfer schmaler als die Netzregel ist; Hälse am Pad ausgenommen, Leistungsflächen mitgemessen */
 export function thinTracks(board: Board, need: (net: number) => number, rules: DesignRules = rulesOf(board)): Thin[] {
@@ -58,7 +60,7 @@ export function thinTracks(board: Board, need: (net: number) => number, rules: D
   for (const [i, t] of board.tracks.entries()) {
     const limit = need(t.net); if (!t.layer.endsWith('.Cu') || t.w >= limit - 1e-6 || necks.has(i)) continue
     // in einer Leistungsfläche zählt das Kupfer quer zur Bahn, nicht die Bahn allein
-    const w = stripWidth(board, t, limit); if (w < limit - 1e-6) thin.set(t, w)
+    const w = stripWidth(board, t, limit); if (w < limit - (w > t.w + 1e-6 ? AREA_TOL : 1e-6)) thin.set(t, w)
   }
   if (!thin.size) return []
   const amps = netCurrents(board, rules), heat = pinchHeat(board, thin, n => amps.get(n)?.current, new Set([...necks].map(i => board.tracks[i]).filter(t => stripWidth(board, t, need(t.net)) < need(t.net) - 1e-6)))
