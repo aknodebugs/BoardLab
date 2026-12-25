@@ -27,7 +27,7 @@ import { useSketch, grabFocus } from './sketchMode'
 import { LayerDialog } from './layerDialog'
 import type { LayerResult } from '@core/edit/layers'
 import { useTestpoints } from './testpointTool'
-import type { CalcPreset, CalcTab } from './calcPanel'
+import type { CalcPreset, CalcTab } from './calcTab'
 import { useLabels, useCornerRound } from './labelTool'
 import { addLogo, labelBox, type Label } from '@core/edit/labels'
 // Teile des Editors (Zeichnen, Verlegen, Hintergrund-Rechnung, Seitenleiste) liegen unter ./layout

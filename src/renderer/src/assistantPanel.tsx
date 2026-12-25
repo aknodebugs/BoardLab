@@ -3,13 +3,15 @@
 // direkt am offenen Projekt; jede Änderung erscheint sofort und ist ein Rückgängig-Schritt.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { chatApi, type ChatEvent, type ChatStatus, type EntwurfProgress, type LearnProgress, type LocalModelInfo, type TuneProgress, type Tuning, type WissenState } from './platform'
-import { WissenDialog } from './wissenDialog'
-import { EntwurfDialog } from './entwurfDialog'
+import { later } from './later'
 import { looksLikeChange } from '../../core/design/revise'
-import { LocalSetupDialog } from './localSetup'
 import { TuneDialog, dauer } from './tuneDialog'
 import { errText, Hush, Latest, useOnce } from './asyncGuard'
 import { recall, remember } from './store'
+
+const WissenDialog = later('Die Wissensbasis', () => import('./wissenDialog').then(m => m.WissenDialog))
+const EntwurfDialog = later('Der Entwurf', () => import('./entwurfDialog').then(m => m.EntwurfDialog))
+const LocalSetupDialog = later('Die Einrichtung', () => import('./localSetup').then(m => m.LocalSetupDialog))
 import { learnedOf, localKey, localName, setupChoice } from './localModels'
 
 type Part = { k: 'text'; text: string } | { k: 'tool'; id: string; name: string; input: unknown; ok?: boolean; result?: string } | { k: 'ask'; id: string; question: string; options: string[]; answer?: string }

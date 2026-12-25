@@ -1,0 +1,37 @@
+// Ansichten erst laden, wenn sie gebraucht werden: Der Start liest dann nur, was das erste Bild braucht. Kurz nach dem Start holt
+// loadRest die übrigen in Ruhe nach – ein Wechsel wartet darum fast nie. Lädt eine Ansicht nicht (Datei fehlt, ein Update hat die
+// Programmdateien gerade ersetzt), sagt das Fenster es an ihrer Stelle und versucht es auf Klick noch einmal; der Rest läuft weiter.
+import { useEffect, useState, type ComponentType } from 'react'
+
+/** Einmal laden, das Ergebnis behalten; nach einem Fehler beginnt der nächste Aufruf von vorn */
+export class Later<T> {
+  value: T | undefined
+  private run: Promise<T> | null = null
+  constructor(private load: () => Promise<T>) {}
+  get(): Promise<T> {
+    return this.run ??= Promise.resolve().then(this.load).then(v => this.value = v, e => { this.run = null; throw e })
+  }
+}
+const all: Later<unknown>[] = []
+/** Alles Übrige nacheinander laden, nur wenn gerade nichts zu tun ist. Fehler zeigen sich erst, wenn die Ansicht gebraucht wird. */
+export async function loadRest(list: readonly Later<unknown>[] = all, idle = () => new Promise<void>(r => { requestIdleCallback(() => r(), { timeout: 2000 }) })): Promise<void> {
+  for (const l of list) { await idle(); await l.get().catch(() => undefined) }
+}
+
+/** name: wie die Ansicht in der Meldung heißt */
+export function later<P extends object>(name: string, load: () => Promise<ComponentType<P>>): ComponentType<P> {
+  const l = new Later(load); all.push(l as Later<unknown>)
+  return function LaterView(p: P) {
+    const [V, setV] = useState<ComponentType<P> | undefined>(() => l.value), [err, setErr] = useState(''), [n, setN] = useState(0)
+    useEffect(() => {
+      if (V) return
+      let on = true
+      l.get().then(v => { if (on) setV(() => v) }, e => { console.error(`Ansicht ${name}:`, e); if (on) setErr((e as Error)?.message || 'unbekannter Fehler') })
+      return () => { on = false }
+    }, [n]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (V) return <V {...p} />
+    return err
+      ? <div className="laterbox bad" role="alert"><b>{name} ließ sich nicht laden</b><p>Dein Projekt ist davon nicht betroffen. Hilft ein neuer Versuch nicht: speichern und BoardLab neu starten.</p><p className="sub">{err.slice(0, 200)}</p><button className="primary" onClick={() => { setErr(''); setN(n + 1) }}>Erneut versuchen</button></div>
+      : <div className="laterbox" role="status">{name} wird geladen …</div>
+  }
+}

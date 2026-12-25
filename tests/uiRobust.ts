@@ -1,6 +1,8 @@
 // Was die Oberfläche bei Fehlern im Hintergrund tut: Aufträge an Threads, Antworten auf schnelle Klicks, leere Platinen.
 //   npx tsx tests/uiRobust.ts
 import './fixtures/heim'
+import { readdirSync, readFileSync } from 'node:fs'
+import { Later, loadRest } from '../src/renderer/src/later'
 import { Asked, sendJob } from '../src/renderer/src/workerJob'
 import { recall, remember } from '../src/renderer/src/store'
 import { plainShape } from '../src/renderer/src/three/layers'
@@ -56,6 +58,23 @@ console.log('Leere Platine und gesperrter Speicher')
   let threw = false; try { remember('a', 'b') } catch { threw = true }
   ok(!threw && recall('a') === null, 'voller oder gesperrter Speicher hält nichts auf')
   if (was) Object.defineProperty(globalThis, 'localStorage', was); else delete g.localStorage
+}
+console.log('Ansichten nachladen')
+{
+  const n = { c: 0 }, l = new Later(async () => { if (!n.c++) throw new Error('Datei fehlt'); return 'da' })
+  const both = await Promise.allSettled([l.get(), l.get()])
+  ok(both.every(r => r.status === 'rejected') && Number(n.c) === 1 && l.value === undefined && await l.get() === 'da' && await l.get() === 'da' && l.value === 'da' && Number(n.c) === 2, 'Ladefehler: beim nächsten Mal ein neuer Versuch, danach nie wieder laden')
+  const order: string[] = [], one = (k: string, bad = false) => new Later<unknown>(async () => { order.push(k); if (bad) throw new Error('x') })
+  await loadRest([one('a'), one('b', true), one('c')], async () => { order.push('.') })
+  ok(order.join('') === '.a.b.c', 'Rest nacheinander in Ruhe, ein Fehler hält die übrigen nicht auf')
+}
+{
+  // Eine CSS-Datei, die hier fehlt, käme erst mit ihrer Ansicht – hinter styles.css, mit anderem Aussehen je nach Reihenfolge des Öffnens
+  const dir = 'src/renderer/src', list = [...readFileSync(`${dir}/allStyles.ts`, 'utf8').matchAll(/^import '\.\/(.+\.css)'/gm)].map(m => m[1])
+  const there = (readdirSync(dir, { recursive: true }) as string[]).map(f => f.replace(/\\/g, '/')).filter(f => f.endsWith('.css'))
+  ok(there.length > 20 && there.every(f => list.includes(f)) && list.length === there.length && list.at(-1) === 'styles.css', `alle ${there.length} CSS-Dateien stehen in fester Reihenfolge, styles.css zuletzt`)
+  const eager = readFileSync(`${dir}/App.tsx`, 'utf8').split(/\r?\n/).filter(l => /^import (?!type)/.test(l) && /'\.\/(layoutView|schematicView|bomPanel|bench\/workbench|measurePanel|emcPanel|libraryPanel|calcPanel|help\/HelpView|help\/Tour|datasheetPanel)'/.test(l))
+  ok(!eager.length, `nachgeladene Ansichten sind nirgends doch fest eingebunden${eager.length ? ': ' + eager.join(' ') : ''}`)
 }
 console.log(failed ? `\n${failed} Fehler` : '\nalles in Ordnung')
 process.exit(failed ? 1 : 0)

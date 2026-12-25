@@ -5,7 +5,7 @@ import type { DrcResult } from '@core/drc'
 import type { Pick } from '@core/edit/edit'
 import { setNetCurrent, type NetLoad } from '@core/current/ampacity'
 import { viaPlatingOf } from '@core/rules'
-import type { CalcPreset, CalcTab } from '../../calcPanel'
+import type { CalcPreset, CalcTab } from '../../calcTab'
 import { fmt } from '../../util'
 import type { Tool } from '../geo'
 

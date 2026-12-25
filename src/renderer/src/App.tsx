@@ -23,27 +23,26 @@ import { attachProject, backupClear, backupRead, backupWrite, backupWriteStrict,
 import { replacesProject } from '../../assistant/entwurf'
 import { version as APP_VERSION } from '../../../package.json'
 import { UpdateChip, UpdateDialog } from './updateDialog'
+import { later, loadRest } from './later'
 import { ClaudeDialog } from './claudeDialog'
 import { openChecksTab } from './checksPanel'
 import { useVerdict, type OrderFacts } from './verdictJob'
 import { VerdictHead } from './verdictPanel'
 import type { UpdateStatus } from '../../update/types'
 import { AssistantPanel, type AssistantHandle } from './assistantPanel'
-import { LayoutEditor } from './layoutView'
 import { buildNetlist, isPowerDef } from '@core/schematic/schematic'
 import { loadProject, saveProject } from '@core/edit/project'
 import { boardStep, modelPlacement, rotZYX, type StepInstance } from '@core/export/step'
 import { deflate } from 'pako'
 import { stepText } from '@core/library/modelData'
 import { planModels, withBodies, type Box3 } from '@core/library/partModels'
-import { SchematicEditor, type PlacingSymbol } from './schematicView'
+import type { PlacingSymbol } from './schematicView'
 import { emptyBoard } from '@core/schematic/toBoard'
 import { NewProjectDialog } from './layerDialog'
-import { CalcPanel, lastCalcTab, type CalcPreset, type CalcTab } from './calcPanel'
+import { lastCalcTab, type CalcPreset, type CalcTab } from './calcTab'
 import { ViewPanel } from './viewPanel'
 import { ThermalPanel } from './thermalPanel'
 import { ChecksPanel } from './checksPanel'
-import { BomPanel } from './bomPanel'
 import { FlowViewBar, PinsSection, CurrentResults, PinMenu, hoverLines, viaLoads, type CurMode } from './flowPanel'
 import { planFlow, trackFlows, hitFlow, type NetTerms } from '@core/current/flow'
 import { netCurrents, viaFlowInput } from '@core/current/ampacity'
@@ -54,18 +53,12 @@ import { sendJob } from './workerJob'
 import { remember } from './store'
 import { STEPS, TAB_LABEL, TAB_HELP, TAB_WORDS, normalizeTab, legacyView, type Tab, type FlowView } from './tabs'
 import { useCaseStudio } from './caseStudio'
-import { EmcPanel, paintEmc } from './emcPanel'
-import { ThermalMeasurePanel } from './thermalMeasurePanel'
-import { MatePanel } from './matePanel'
+import { paintEmc } from './emcPaint'
 import { withCalib, type CalibResult, type ThermalPoint } from '@core/thermal/measure'
 import { paintNet } from './netPanel'
 import { netIndexByName } from '@core/edit/netOverview'
 import { colorsOnly, netRules, rulesOf } from '@core/rules'
-import { MeasurePanel, type Probe, type ScopeData } from './measurePanel'
-import { BringupPanel } from './bringupPanel'
-import { DatasheetPanel } from './datasheetPanel'
-import { Workbench } from './bench/workbench'
-import { ExpectPanel } from './expectPanel'
+import type { Probe, ScopeData } from './measurePanel'
 import type { CheckResult, ExpectRun } from '@core/review/expect'
 import { buildCircuit, emptyConfig, type BuiltCircuit, type CircuitConfig } from '@core/circuit/build'
 import type { FirmwareRun } from '@core/firmware/cosim'
@@ -78,9 +71,6 @@ import { noEnd, type FlowRun } from './flowRun'
 import { tjState } from './thermalText'
 import { analyzeEmc, type EmcResult } from '@core/emc/analyze'
 import { previewBoard, type LibFootprint } from '@core/library/kicadLib'
-import { LibraryBrowser } from './libraryPanel'
-import { HelpView } from './help/HelpView'
-import { TourOverlay } from './help/Tour'
 import { tourById } from './help/tours'
 import { contextTopic } from './help/context'
 import { CommandPalette, VIEW_CMDS, type Command } from './commandPalette'
@@ -95,6 +85,23 @@ import { MARKS } from './checkMarks'
 import { HeatKey, LOAD_LABEL, useHeatTags, type LoadCase } from './heatTags'
 import { approvalStates, type ApprovalStep } from '@core/review/approvals'
 import { defaultCurrentSettings, type CurrentResult, type CurrentSettings } from '@core/current/solver'
+
+// Reihenfolge: So holt loadRest sie nach dem Start nach, das Häufigste zuerst
+const LayoutEditor = later('Das Layout', () => import('./layoutView').then(m => m.LayoutEditor))
+const SchematicEditor = later('Der Schaltplan', () => import('./schematicView').then(m => m.SchematicEditor))
+const BomPanel = later('Die Stückliste', () => import('./bomPanel').then(m => m.BomPanel))
+const Workbench = later('Der Prüfstand', () => import('./bench/workbench').then(m => m.Workbench))
+const MeasurePanel = later('Die Aufnahme', () => import('./measurePanel').then(m => m.MeasurePanel))
+const EmcPanel = later('Die EMV-Ansicht', () => import('./emcPanel').then(m => m.EmcPanel))
+const LibraryBrowser = later('Die Bibliothek', () => import('./libraryPanel').then(m => m.LibraryBrowser))
+const CalcPanel = later('Der Rechner', () => import('./calcPanel').then(m => m.CalcPanel))
+const HelpView = later('Die Hilfe', () => import('./help/HelpView').then(m => m.HelpView))
+const TourOverlay = later('Die Tour', () => import('./help/Tour').then(m => m.TourOverlay))
+const MatePanel = later('Die Steckverbinder-Prüfung', () => import('./matePanel').then(m => m.MatePanel))
+const ExpectPanel = later('Die Liste der Prüfungen', () => import('./expectPanel').then(m => m.ExpectPanel))
+const BringupPanel = later('Die Inbetriebnahme', () => import('./bringupPanel').then(m => m.BringupPanel))
+const ThermalMeasurePanel = later('Der Vergleich mit Messungen', () => import('./thermalMeasurePanel').then(m => m.ThermalMeasurePanel))
+const DatasheetPanel = later('Die Datenblätter', () => import('./datasheetPanel').then(m => m.DatasheetPanel))
 
 export type { Tab }
 const NO_FINDINGS: import('@core/checks').Finding[] = []
@@ -1235,6 +1242,8 @@ export function App() {
   useEffect(() => { if (asideRef.current) asideRef.current.scrollTop = 0 }, [tab, proj])
   // Andere Platine: Bis sie geprüft ist, zeigt die Leiste nichts an statt der Punkte der vorigen
   useEffect(() => setCounts(null), [proj])
+  // Erst das Fenster, dann in Ruhe der Rest
+  useEffect(() => { const t = window.setTimeout(() => void loadRest().then(() => viewer.current?.warm()), 1500); return () => window.clearTimeout(t) }, [])
   useEffect(() => {
     if (!board || preview || claudeRaw) { setCounts(null); return }
     let on = true
