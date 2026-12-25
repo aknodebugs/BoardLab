@@ -3,6 +3,9 @@
 import './fixtures/heim'
 import { readdirSync, readFileSync } from 'node:fs'
 import { Later, loadRest } from '../src/renderer/src/later'
+import { brokenParts, dropBroken, exportBlockers, safeDrc } from '../src/renderer/src/safeDrc'
+import { stepCounts } from '../src/renderer/src/statusJob'
+import { verdictView } from '../src/renderer/src/verdictJob'
 import { Asked, sendJob } from '../src/renderer/src/workerJob'
 import { recall, remember } from '../src/renderer/src/store'
 import { plainShape } from '../src/renderer/src/three/layers'
@@ -75,6 +78,24 @@ console.log('Ansichten nachladen')
   ok(there.length > 20 && there.every(f => list.includes(f)) && list.length === there.length && list.at(-1) === 'styles.css', `alle ${there.length} CSS-Dateien stehen in fester Reihenfolge, styles.css zuletzt`)
   const eager = readFileSync(`${dir}/App.tsx`, 'utf8').split(/\r?\n/).filter(l => /^import (?!type)/.test(l) && /'\.\/(layoutView|schematicView|bomPanel|bench\/workbench|measurePanel|emcPanel|libraryPanel|calcPanel|help\/HelpView|help\/Tour|datasheetPanel)'/.test(l))
   ok(!eager.length, `nachgeladene Ansichten sind nirgends doch fest eingebunden${eager.length ? ': ' + eager.join(' ') : ''}`)
+}
+const thrown = (f: () => unknown) => { try { f(); return '' } catch (e) { return (e as Error).message } }
+console.log('Unbrauchbare Maße')
+{
+  const demo = await importBoard('demo.kicad_pcb', new TextEncoder().encode(demoKicadPcb()))
+  const layer = demo.copperLayers[0], net = demo.tracks[0].net, plus = (x: number): Board => ({ ...demo, tracks: [...demo.tracks, { layer, a: { x: 10, y: 10 }, b: { x, y: 12 }, w: 0.2, net }] })
+  ok(!safeDrc(demo).failed && !brokenParts(demo).length && !stepCounts(demo).failed, 'heile Platine: Prüfung wie immer, nichts als unbrauchbar gemeldet')
+  for (const x of [NaN, Infinity, 1e9]) {
+    const b = plus(x), d = safeDrc(b), c = stepCounts(b), bad = brokenParts(b)
+    ok(/unbrauchbare Lage/.test(d.failed ?? '') && d.errors === 1 && /^Nicht geprüft/.test(d.violations[0].text) && !!c.failed && c.marks.length === 4 && c.marks.every(m => m.state === 'bad' && m.text === 'Nicht geprüft'), `${x}: Meldung statt Absturz, kein Häkchen grün`)
+    ok(bad.length === 1 && bad[0].list === 'tracks' && exportBlockers(b).length === 1 && !!thrown(() => verdictView({ board: b, order: { qty: 5 } })), `${x}: Export gesperrt, kein Gesamturteil`)
+    const f = dropBroken(b); ok(f.tracks.length === demo.tracks.length && !safeDrc(f).failed && f.edited === true, `${x}: nach dem Löschen wieder prüfbar`)
+  }
+  const p = demo.footprints.find(f => f.ref)!, fp = { ...demo, footprints: demo.footprints.map(f => f === p ? { ...p, at: { x: NaN, y: 0 } } : f) }
+  ok(brokenParts(fp)[0]?.what === `Bauteil ${p.ref}`, 'Bauteil ohne brauchbare Lage wird beim Namen genannt')
+  const pour = (x: number) => ({ layer, net, poly: [{ x, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 5 }] }), z = (n: number) => ({ layer, net, polys: [], filled: true, pour: n })
+  const pz = dropBroken({ ...demo, pours: [pour(NaN), pour(1)], zones: [z(0), z(1)] } as unknown as Board)
+  ok(pz.pours!.length === 1 && pz.zones.length === 1 && pz.zones[0].pour === 0, 'gelöschte Kupferfläche: Füllungen zeigen weiter auf die richtige')
 }
 console.log(failed ? `\n${failed} Fehler` : '\nalles in Ordnung')
 process.exit(failed ? 1 : 0)

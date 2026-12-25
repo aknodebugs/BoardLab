@@ -1,5 +1,6 @@
 // Gesamturteil und Kritik im Hintergrund: Eine Rechnung für Prüfung, Schrittleiste und Bestellansicht, damit nirgends ein anderes Urteil
 // steht. Auf großen Platinen dauert sie einige Sekunden; solange stünde sonst das Fenster.
+import { safeDrc } from './safeDrc'
 import { useEffect, useRef, useState } from 'react'
 import type { Board } from '@core/model'
 import { orderCheck, type OrderExtra, type PartInfo } from '@core/export/order'
@@ -20,6 +21,8 @@ export interface VerdictView {
   items: CritiqueItem[]; rest: number
 }
 export function verdictView({ board, order: o, checks, current }: VerdictInput): VerdictView {
+  // Nicht prüfbar: kein Urteil (und nicht erst lange an unmöglichen Maßen rechnen)
+  const no = safeDrc(board).failed; if (no) throw new Error(no)
   const s = boardRelease(board, { qty: o.qty, order: orderCheck(board, o.parts, o.qty, { checks, current, files: o.files, assembly: o.assembly }) }), { items, rest } = critique(board, s)
   return {
     verdict: s.verdict, text: s.text, task: s.task, blockers: s.blockers.map(g => ({ title: g.title, detail: g.detail })), wish: wishOpen(board),

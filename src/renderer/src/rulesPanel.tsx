@@ -1,4 +1,5 @@
 // Regelprüfung (DRC) und Regel-Editor für die Seitenleiste des Layout-Editors.
+import { NotChecked, type Drc } from './safeDrc'
 import type { Board, Vec2 } from '@core/model'
 import { DRC_LABEL, DRC_ORDER, drcWaivable, type DrcResult } from '@core/drc'
 import { removeWaiver } from '@core/review/waivers'
@@ -33,7 +34,8 @@ function Text({ value, onCommit, placeholder }: { value: string; onCommit(v: str
   return <input key={value} defaultValue={value} placeholder={placeholder} onBlur={e => { if (e.target.value !== value) onCommit(e.target.value) }} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
 }
 
-export function DrcList({ drc, focus, board, onChange }: { drc: DrcResult; focus(p: Vec2): void; /** mit beidem: Warnungen lassen sich freigeben */ board?: Board; onChange?(b: Board): void }) {
+export function DrcList({ drc, focus, board, onChange }: { drc: Drc; focus(p: Vec2): void; /** mit beidem: Warnungen lassen sich freigeben */ board?: Board; onChange?(b: Board): void }) {
+  if (drc.failed) return <NotChecked why={drc.failed} />
   const groups = DRC_ORDER.map(kind => ({ kind, items: drc.violations.filter(v => v.kind === kind) })).filter(g => g.items.length)
   return <>
     <div className={drc.errors ? 'advice err' : drc.warnings ? 'advice' : 'hint'}>

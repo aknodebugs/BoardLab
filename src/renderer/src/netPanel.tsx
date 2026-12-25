@@ -51,7 +51,7 @@ const STATE_TABS: [NetState | 'all', string][] = [['all', 'Alle'], ['open', 'Off
 const ALL = '\u0000alle'
 
 export interface NetPanelProps {
-  board: Board; rules: DesignRules; airwires: Airwire[]
+  board: Board; rules: DesignRules; airwires: Airwire[]; /** Regelprüfung ging nicht: ob etwas offen ist, ist unbekannt */ failed?: boolean
   /** hervorgehobenes Netz (0 = keins) und Netz der Auswahl im Layout */
   hi: number; selNet: number
   /** Netz hervorheben (0 hebt auf); focus = Ansicht auf das Netz einpassen */
@@ -122,7 +122,7 @@ export function NetPanel(p: NetPanelProps) {
   const head = (key: NetSortKey, label: string, title: string, num = false) =>
     <th className={`c-${key}${num ? ' num' : ''}`} aria-sort={sort.key === key ? sort.desc ? 'descending' : 'ascending' : undefined} tabIndex={0} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click() } }} title={title + ' – Klick sortiert, zweiter Klick dreht die Richtung'}
       onClick={() => setSort(s => s.key === key ? { key, desc: !s.desc } : { key, desc: num })}>{label}{sort.key === key ? (sort.desc ? ' ▼' : ' ▲') : ''}</th>
-  const chip = (r: NetRow) => r.state === 'routed' ? <span className="chip ok" title={r.planes.length ? `Fläche auf ${r.planes.map(layerName).join(', ')}` : 'Alle Pads verbunden'}>{!r.tracks && r.planes.length ? 'fertig · Fläche' : 'fertig'}</span>
+  const chip = (r: NetRow) => p.failed && (r.state === 'routed' || r.state === 'open') ? <span className="chip warn" title="Die Regelprüfung war nicht möglich">nicht geprüft</span> : r.state === 'routed' ? <span className="chip ok" title={r.planes.length ? `Fläche auf ${r.planes.map(layerName).join(', ')}` : 'Alle Pads verbunden'}>{!r.tracks && r.planes.length ? 'fertig · Fläche' : 'fertig'}</span>
     : r.state === 'open' ? <span className="chip error" title={`${plural(r.open, 'offene Verbindung', 'offene Verbindungen')}, zusammen ${fmt(r.openLen, 1)} mm Luftlinie`}>{r.open} offen</span>
     : r.state === 'single' ? r.nc ? <span className="chip info" title="Pin absichtlich nicht angeschlossen (aus KiCad)">frei</span>
       : <span className="chip warn" title="Nur ein Pad hängt an diesem Netz – fehlt ein zweiter Anschluss im Schaltplan?">nur ein Anschluss</span>
@@ -133,7 +133,7 @@ export function NetPanel(p: NetPanelProps) {
 
   return <div className="netpanel" data-help="layout-nets">
     <div className="nethead">
-      <small>{plural(count.nets, 'Netz', 'Netze')} · {count.open} offen{count.single ? ` · ${count.single} mit nur einem Anschluss` : ''}{count.free ? ` · ${count.free} frei` : ''}</small>
+      <small>{plural(count.nets, 'Netz', 'Netze')} · {p.failed ? 'nicht geprüft' : `${count.open} offen`}{count.single ? ` · ${count.single} mit nur einem Anschluss` : ''}{count.free ? ` · ${count.free} frei` : ''}</small>
       <span className="grow" />
       {rules.classes.some(c => !isNetColor(c.color)) && <button className="mini" onClick={() => p.onRules(colorClasses(rules))} title="Jede Netzklasse ohne Farbe bekommt eine eigene Farbe aus der Palette (Strg+Z nimmt es zurück)">Klassen einfärben</button>}
     </div>
@@ -142,7 +142,7 @@ export function NetPanel(p: NetPanelProps) {
       {rules.classes.length > 0 && <select value={cls === null ? ALL : cls} onChange={e => setCls(e.target.value === ALL ? null : e.target.value)} title="Nur Netze dieser Klasse">
         <option value={ALL}>alle Klassen</option>{rules.classes.map(c => <option key={c.name} value={c.name}>{c.name}</option>)}<option value="">ohne Klasse</option>
       </select>}
-      <div className="seg small">{STATE_TABS.map(([k, l]) => <button key={k} className={state === k ? 'on' : ''} onClick={() => setState(k)}>{k === 'open' ? `${l} (${count.open})` : l}</button>)}</div>
+      <div className="seg small">{STATE_TABS.map(([k, l]) => <button key={k} className={state === k ? 'on' : ''} onClick={() => setState(k)}>{k === 'open' && !p.failed ? `${l} (${count.open})` : l}</button>)}</div>
       <label className="check" title="Je Kupferlage eine Spalte mit der Bahnlänge"><input type="checkbox" checked={perLayer} onChange={e => setPerLayer(e.target.checked)} />je Lage</label>
     </div>
     <div className="tblwrap" ref={wrap}>

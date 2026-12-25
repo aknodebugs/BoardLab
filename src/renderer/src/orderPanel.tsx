@@ -1,3 +1,4 @@
+import { brokenParts, exportBlockers, NotChecked } from './safeDrc'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { isPin } from '@core/model'
 import type { Board } from '@core/model'
@@ -37,7 +38,11 @@ function Areas({ list }: { list: OrderArea[] }) {
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 /** Bestellampel: eine Zeile Ergebnis, darunter jeder Punkt mit Sprung zur Stelle. */
-export function OrderLight({ board, go, onChange, suggestFiducials, editFields, simChecks, current, files, onFacts }: { /** meldet, was hier abgefragt oder gewählt ist, damit es ins Gesamturteil eingeht */ onFacts?(f: OrderFacts): void; /** gerechnete Ströme aus „Strom & Wärme“ */ current?: OrderExtra['current']; /** Gegenprüfung der erzeugten Fertigungsdateien */ files?: OrderExtra['files']; board: Board; go?(tab: 'layout' | 'measure'): void; onChange?(b: Board): void; /** Ergebnis der Soll/Ist-Prüfungen (Messen → Prüfungen): nicht erfüllte erscheinen als Warnung */ simChecks?: OrderExtra['checks']; /** Passermarken vorschlagen (Bestückungsvorschau zeigt sie) */ suggestFiducials?(): void; editFields?(refs: string[]): void }) {
+export function OrderLight(p: Parameters<typeof OrderCheck>[0]) {
+  const bad = useMemo(() => brokenParts(p.board).length > 0, [p.board])
+  return bad ? <><h2>Bestellampel</h2><NotChecked why={exportBlockers(p.board)[0]} />{p.go && <button className="link" onClick={() => p.go!('layout')}>Zum Layout</button>}</> : <OrderCheck {...p} />
+}
+function OrderCheck({ board, go, onChange, suggestFiducials, editFields, simChecks, current, files, onFacts }: { /** meldet, was hier abgefragt oder gewählt ist, damit es ins Gesamturteil eingeht */ onFacts?(f: OrderFacts): void; /** gerechnete Ströme aus „Strom & Wärme“ */ current?: OrderExtra['current']; /** Gegenprüfung der erzeugten Fertigungsdateien */ files?: OrderExtra['files']; board: Board; go?(tab: 'layout' | 'measure'): void; onChange?(b: Board): void; /** Ergebnis der Soll/Ist-Prüfungen (Messen → Prüfungen): nicht erfüllte erscheinen als Warnung */ simChecks?: OrderExtra['checks']; /** Passermarken vorschlagen (Bestückungsvorschau zeigt sie) */ suggestFiducials?(): void; editFields?(refs: string[]): void }) {
   const [parts, setParts] = useState<Record<string, PartInfo | null> | undefined>()
   const [qty, setQty] = useState(5)
   const [busy, setBusy] = useState('')

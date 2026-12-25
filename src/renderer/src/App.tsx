@@ -1252,6 +1252,7 @@ export function App() {
   }, [board, preview, claudeRaw])
   useEffect(() => {
     if (!board || preview || !counts) { setStepSt({}); return }
+    if (counts.failed) { const no: StepSt = { k: 'bad', t: 'Nicht geprüft: Ein Teil hat unbrauchbare Maße' }; setStepSt({ schematic: { k: 'open', t: 'Nicht geprüft' }, layout: no, checks: no, bom: no, flow: { k: 'open', t: 'Nicht geprüft' }, emc: { k: 'open', t: 'Nicht geprüft' } }); return }
     const n = (s: string, f: { severity: string }[]) => f.filter(x => x.severity === s).length
     const txt = (e: number, w: number, ok: string) => e ? `${e} Fehler${w ? `, ${w} Warnung${w === 1 ? '' : 'en'}` : ''}` : w ? `${w} Warnung${w === 1 ? '' : 'en'}` : ok
     const kind = (e: number, w: number): StepSt['k'] => e ? 'bad' : w ? 'warn' : 'ok'
@@ -1288,7 +1289,7 @@ export function App() {
   useEffect(() => { setOrderFacts({ qty: 5 }); setMarks(false) }, [proj])
   const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : board, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts])
   useEffect(() => {
-    const v = verdict.data; if (!v) return
+    const v = verdict.data; if (!v || counts?.failed) return
     const k = v.verdict === 'nicht fertig' ? 'bad' : v.verdict === 'fast fertig' ? 'warn' : 'ok'
     setStepSt(s => ({ ...s, bom: { k, t: `Gesamturteil: ${v.verdict}` }, ...(k === 'bad' || s.checks?.k === 'ok' ? { checks: { k, t: `Gesamturteil: ${v.verdict}${s.checks?.k !== 'ok' && s.checks ? `, ${s.checks.t}` : ''}` } } : {}) }))
   }, [verdict.data, counts])
@@ -1599,7 +1600,7 @@ export function App() {
                 { id: 'datasheets', label: `Datenblätter${board.datasheets ? ` (${Object.keys(board.datasheets).length})` : ''}`, help: 'datasheets', node: <DatasheetPanel board={board} onChange={b => editBoard(b, { view: true })} /> }
               ]} />}
             {tab === 'emc' && <EmcPanel board={board} result={emc} run={runEmc} selNet={emcNet} setSelNet={setEmcNet} selLoop={emcLoop} setSelLoop={setEmcLoop} />}
-            {tab === 'checks' && <ChecksPanel board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onChange={b => editBoard(b, { view: true })} stale={staleRes} verdict={verdict} flow={electrics.data} marks={marks} setMarks={setMarks} onVolts={() => setCard('el')} onShow={f => { setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
+            {tab === 'checks' && <ChecksPanel onFix={b => editBoard(b)} board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onChange={b => editBoard(b, { view: true })} stale={staleRes} verdict={verdict} flow={electrics.data} marks={marks} setMarks={setMarks} onVolts={() => setCard('el')} onShow={f => { setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
             {tab === 'checks' && <MatePanel board={board} onChange={b => editBoard(b, { view: true })} />}
             {tab === 'bom' && !preview && <ApprovalReminder states={approvals} open={() => setCard('ap')} />}
             {tab === 'bom' && !preview && <div><VerdictHead run={verdict} />{verdict.data && verdict.data.verdict !== 'bestellfertig' && <button className="link" onClick={() => { openChecksTab('urteil'); setTab('checks') }}>Offene Punkte ansehen</button>}</div>}

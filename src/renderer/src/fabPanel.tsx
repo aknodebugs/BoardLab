@@ -1,8 +1,9 @@
 // Stückliste & Export → „Dateien": erzeugen, zurücklesen, einzeln oder zusammen speichern, fertige Pakete prüfen, Freigabebündel.
 // Gerechnet wird in packageWorker.ts; hier stehen nur Ergebnisse. Jedes Ergebnis merkt sich den Stand der Platine, zu dem es gehört.
+import { brokenParts, exportBlockers } from './safeDrc'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Board } from '@core/model'
-import { fabBlockers, fabOptionsFor } from '@core/export/gerber'
+import { fabOptionsFor } from '@core/export/gerber'
 import { neededRoles, type RefCompare } from '@core/export/verify'
 import type { PackageCheck } from '@core/export/packageCheck'
 import type { StepExportInput } from '@core/export/step'
@@ -98,7 +99,7 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
   const stale = !!built && (!sameForFab(built.base, board) || built.mask !== mask)
   const off = busy ? 'Bitte warten' : !built ? 'Erst erzeugen' : stale ? 'Die Platine wurde seitdem geändert – erst neu erzeugen' : undefined
   const offPack = off ?? (built!.blockers.length ? 'Der Export ist gesperrt' : built!.ok ? undefined : 'Mindestens eine Datei passt nicht zur Platine')
-  const blockers = useMemo(() => fabBlockers(board), [board]), n = built ? countChecks(built.contents) : null
+  const blockers = useMemo(() => exportBlockers(board), [board]), broken = useMemo(() => brokenParts(board).length > 0, [board]), n = built ? countChecks(built.contents) : null
 
   const put = async (name: string, data: Uint8Array) => { try { const ok = await saveBytes(name, data); if (ok) setNote(`Gespeichert: ${name}`); return ok } catch (e) { setErr('Speichern fehlgeschlagen: ' + errText(e)); return false } }
   const saveOne = (names: string[]) => {
@@ -138,7 +139,7 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
     <h2>Dateien für die Fertigung <small>{head[0]}</small></h2>
     {blockers.map((b, i) => <div key={i} className="advice err"><b>Export gesperrt</b>{b}{go && <> <button className="link" onClick={() => go('layout')}>Zum Layout</button></>}</div>)}
     <div className="row">
-      <button className="primary" disabled={!!busy || mask === undefined} onClick={build}>{built ? 'Neu erzeugen und prüfen' : 'Dateien erzeugen und prüfen'}</button>
+      <button className="primary" disabled={!!busy || mask === undefined || broken} onClick={build}>{built ? 'Neu erzeugen und prüfen' : 'Dateien erzeugen und prüfen'}</button>
       <button disabled={!!offPack} title={offPack ?? 'Gerber, Bohrdaten, Netzliste, Stückliste und Bestückungsliste in einem ZIP'} onClick={() => built && void put(`${releaseName(board, rev.trim())}_Fertigung.zip`, built.zip)}>Alle als ZIP</button>
       {board.waivers?.length ? <button title="Freigegebene Warnungen mit Begründung als Markdown – zum Ablegen neben den Fertigungsdaten" onClick={() => void saveFile(`${board.name}_Freigaben.md`, waiverMarkdown(board)).catch(e => setErr('Speichern fehlgeschlagen: ' + errText(e)))}>Freigaben ({board.waivers.length})</button> : null}
     </div>

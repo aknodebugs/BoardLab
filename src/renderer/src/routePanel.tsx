@@ -37,7 +37,7 @@ export function AutoRouter({ board, apply, finish }: { board: Board; apply(b: Bo
     if (!now) return
     const r = importSes(now, ses, { keepWiring: keep })
     let left = 0
-    if (r.board !== now) { const b = refillZones(r.board).board; left = checkLayout(b).airwires.length; apply(b); if (left) setRest(true) }
+    if (r.board !== now) { const b = refillZones(r.board).board; try { left = checkLayout(b).airwires.length } catch { /* nicht prüfbar: das Layout sagt, warum */ } apply(b); if (left) setRest(true) }
     setLate(null)
     setMsg({ text: `${r.tracks} Leiterbahnstücke und ${r.vias} Vias in ${r.nets} Netzen übernommen${extra}.${left ? ` ${left} offene Verbindung${left === 1 ? '' : 'en'} verlegt BoardLab selbst.` : ''}${r.unknownNets.length ? ` Unbekannte Netze übergangen: ${r.unknownNets.slice(0, 5).join(', ')}.` : ''} Mit Strg+Z lässt sich alles zurücknehmen.` })
   }
