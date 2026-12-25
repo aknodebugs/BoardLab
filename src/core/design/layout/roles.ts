@@ -96,7 +96,7 @@ export function analyse(board: Board, skip: Set<number> = new Set()): Roles {
   const strength = (a: PartInfo, b: PartInfo): number => {
     let s = 0, shared = 0
     for (const n of signalTo(a.fi, b.fi)) {
-      const k = on.get(n)!.size, name = (board.nets[n] ?? '').toUpperCase()
+      const k = on.get(n)!.size, name = (board.nets[n] ?? '').split('/').pop()!.toUpperCase()
       shared++
       // Schienen verbinden alles mit allem: sie zählen nur für Schutzteile und am Stecker
       if (rail[n] && (k > 4 || !(a.guard || b.guard || b.kind === 'conn'))) continue

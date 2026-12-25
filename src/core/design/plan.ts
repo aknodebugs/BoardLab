@@ -614,7 +614,9 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       const a = 2 * d - 1, b = 2 * d, two = b <= n
       // SLEEP und FAULT teilen sich alle Treiber: ein Freigabe-Pin, Open-Drain-Fehler verdrahtet-ODER – spart GPIOs
       const rename: Record<string, string> = { VMOT: vmot, AIN1: `M${a}_IN1`, AIN2: `M${a}_IN2`, AOUT1: `M${a}_OUT1`, AOUT2: `M${a}_OUT2` }
-      if (two) Object.assign(rename, { BIN1: `M${b}_IN1`, BIN2: `M${b}_IN2`, BOUT1: `M${b}_OUT1`, BOUT2: `M${b}_OUT2` })
+      // Die Ausgänge liegen am DRV8833 in der Folge AO1, AO2, BO2, BO1: Beim zweiten Motor sind Ein- und Ausgang gemeinsam
+      // getauscht. Die Brücke ist symmetrisch, also bleiben Klemme und Drehrichtung gleich, nur kreuzen sich die Leitungen nicht.
+      if (two) Object.assign(rename, { BIN1: `M${b}_IN2`, BIN2: `M${b}_IN1`, BOUT1: `M${b}_OUT2`, BOUT2: `M${b}_OUT1` })
       add(two ? blk('motor') : motorSingle(), two ? `H-Brücken für Motor ${a} und ${b}` : `H-Brücke für Motor ${a}`, rename)
       for (const m of two ? [a, b] : [a]) {
         add(connectorBlock(`j_m${m}`, `Motor ${m}`, 'terminal', [`M${m}_OUT1`, `M${m}_OUT2`]), `Anschluss Motor ${m}`)

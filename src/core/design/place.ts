@@ -44,7 +44,7 @@ export function placeGroups(board: Board): Map<string, string[]> {
 }
 
 // ── Bauteilarten ──
-const fpId = (f: Footprint) => f.props.FootprintId ?? f.lib
+export const fpId = (f: Footprint) => f.props.FootprintId ?? f.lib
 // Steckmodule mit eigener USB-Buchse (Raspberry Pi Pico) zählen wie ein Steckverbinder: die Buchse gehört an die Kante
 // (fremde Bibliotheken: am Bezeichner CN/CON/USB oder am Namen der Bauform; Lötbrücken JP/SJ und Lötpunkte zählen nicht)
 export const isConnector = (f: Footprint) => /^J(?!P)/i.test(f.ref) || /Connector|TerminalBlock|USB(?!LC)/i.test(fpId(f)) || /^Module:RaspberryPi_Pico/i.test(fpId(f))

@@ -3,6 +3,7 @@
 // hier kommen der Katalog je Geräteart, die Rahmenbedingungen und die Auswege aus Sperren dazu.
 //   prio 1 = ohne Antwort wird nicht gebaut · prio 2 = es gilt der Vorschlag, der Nutzer gibt ihn mit den Annahmen frei
 // Reine Funktionen: Welche Fragen offen sind, folgt nur aus Wunsch, Anforderungen und Antworten.
+import { ARM_WIDTH, MOTOR_PLAY, motorSize } from './frame'
 import { availableControllers, controllerById, controllerShort, isAvailable, MCU_NONE } from './controllers'
 import { fpArea, planDesign, type DesignPlan } from './plan'
 import { applyAnswerEx, blockQuestion, checkRequirements, LIMITS, sharedLoadLimit, missingLabel, normalizeRequirements, openQuestions, type Extra, type Feature, type Question, type Requirements } from './requirements'
@@ -78,7 +79,7 @@ export const DEVICES: Device[] = [
         field: 'drohne.rahmen', prio: 1, question: 'Wird die Platine selbst der Rahmen oder kommt sie in einen vorhandenen?', why: 'Umriss, Löcher und Lage der Motoranschlüsse hängen daran.', suggest: 0,
         match: [/selbst|platine ist|eigener/, /25[,.]5/, /30[,.]5/], when: (t, r) => !(r.board.w && r.board.h) && !/rahmen|frame/.test(t),
         options: [
-          { text: 'Platine ist der Rahmen, etwa 90 × 90 mm', effect: 'Motoren sitzen an den Ecken der Platine.', set: r => ({ ...r, board: { ...r.board, w: 90, h: 90 } }), open: 'Umriss mit Auslegern und Motorhaltern', hand: 'Gebaut wird ein Rechteck; Kontur und Ausschnitte im BoardLab-Fenster (Skizze) zeichnen.' },
+          { text: 'Platine ist der Rahmen, etwa 90 × 90 mm', effect: 'Mittelteil mit vier Armen, die Motoren stecken in Haltern an den Enden.', set: r => ({ ...r, board: { ...r.board, w: 90, h: 90, holes: { n: 0, d: 'M3' }, frame: { motor: motorSize(r.summary) ?? 7, ...(motorSize(r.summary) ? {} : { guessed: true }) } } }) },
           { text: 'Vorhandener Rahmen, Lochbild 25,5 × 25,5 mm', effect: 'Platine höchstens etwa 34 × 34 mm – eng für ein Funkmodul.', set: r => ({ ...r, board: { ...r.board, w: 34, h: 34, holes: { n: 4, d: 'M3', pitch: 25.5 } } }) },
           { text: 'Vorhandener Rahmen, Lochbild 30,5 × 30,5 mm', effect: 'Platine höchstens etwa 38 × 38 mm.', set: r => ({ ...r, board: { ...r.board, w: 38, h: 38, holes: { n: 4, d: 'M3', pitch: 30.5 } } }) }
         ]
@@ -182,7 +183,7 @@ export const DEVICES: Device[] = [
 /** Rahmenbedingungen, die jede Platine hat – als Vorschlag, den der Nutzer mit den Annahmen freigibt */
 const COMMON: Q[] = [
   { field: 'umgebung', prio: 2, question: 'Wo wird das Gerät betrieben?', why: 'Temperatur, Feuchte und Bauteilauswahl.', suggest: 0, match: [/innen|trocken|haus|wohn|büro/, /außen|draußen|feucht|garten|regen/, /schaltschrank|heiß|warm/], when: t => !/draußen|außenbereich|im freien/.test(t), options: [{ text: 'innen, trocken, 0 bis 40 °C' }, { text: 'draußen oder feucht', open: 'Schutz gegen Feuchte', hand: 'Dichtes Gehäuse (IP65) und Schutzlack; Klemmen und Lüftung im Gehäuse lösen.' }, { text: 'Schaltschrank bis 55 °C', effect: 'weniger Reserve bei Reglern und Schaltern' }] },
-  { field: 'befestigung', prio: 2, question: 'Wie wird die Platine befestigt?', why: 'Löcher brauchen Platz.', suggest: 0, match: [/m3|loch|löcher|schraub/, /hutschiene/, /kein|ohne|klemm/], when: t => !/hutschiene|bohrung|befestigungsl|\bm[2345]\b|rahmen/.test(t), options: [{ text: '4 Löcher M3 in den Ecken', effect: 'der Bau setzt sie mit Platz für den Schraubenkopf', set: r => ({ ...r, board: { ...r.board, holes: r.board.holes?.pitch ? r.board.holes : { n: 4, d: 'M3' } } }) }, { text: 'Hutschiene', open: 'Hutschienenhalter', hand: 'Platinenmaß an ein Hutschienengehäuse anpassen (set_board_size), Klemmen an die langen Kanten.' }, { text: 'keine Löcher', set: r => ({ ...r, board: { ...r.board, holes: { n: 0, d: 'M3' } } }) }] },
+  { field: 'befestigung', prio: 2, question: 'Wie wird die Platine befestigt?', why: 'Löcher brauchen Platz.', suggest: 0, match: [/m3|loch|löcher|schraub/, /hutschiene/, /kein|ohne|klemm/], when: (t, r) => !r.board.frame && !/hutschiene|bohrung|befestigungsl|\bm[2345]\b|rahmen/.test(t), options: [{ text: '4 Löcher M3 in den Ecken', effect: 'der Bau setzt sie mit Platz für den Schraubenkopf', set: r => ({ ...r, board: { ...r.board, holes: r.board.holes?.pitch ? r.board.holes : { n: 4, d: 'M3' } } }) }, { text: 'Hutschiene', open: 'Hutschienenhalter', hand: 'Platinenmaß an ein Hutschienengehäuse anpassen (set_board_size), Klemmen an die langen Kanten.' }, { text: 'keine Löcher', set: r => ({ ...r, board: { ...r.board, holes: { n: 0, d: 'M3' } } }) }] },
   { field: 'bestueckung', prio: 2, question: 'Wer bestückt?', why: 'Bestimmt Bauformen und Passermarken.', suggest: 0, match: [/fertiger|jlc|bestück(?:en|er)?\s*lassen/, /selbst|hand|lot/], options: [{ text: 'Fertiger bestückt SMD, Stecker selbst gelötet' }, { text: 'alles von Hand gelötet', effect: 'Bauform 0603 und Fine-Pitch-Teile brauchen Übung', open: 'handlötfreundliche Bauformen', hand: 'Footprints mit set_part_fields auf 0805 ändern.' }] },
   { field: 'budget', prio: 2, question: 'Gibt es ein Budget je Platine?', why: 'Lagen, Größe und Bestückung treiben den Preis.', suggest: 0, options: [{ text: 'keine Vorgabe' }] }
 ]
@@ -540,6 +541,7 @@ export function fixedAssumptions(req: Requirements, known: string[], plan: Desig
   else if (/relais|relay/i.test(req.summary) && req.loadCurrent === 0.2) out.push({ field: 'loadCurrent', text: 'Relaisspulen: höchstens 0,2 A je Ausgang (Richtwert)' })
   if (!k.has('qty')) out.push({ field: 'qty', text: `Stückzahl: ${req.qty}` })
   out.push({ field: 'board', text: `Platine: ${req.board.w && req.board.h ? `${plan.board.w} × ${plan.board.h} mm wie gewünscht` : `etwa ${plan.board.w} × ${plan.board.h} mm (Schätzung, kein Gehäusemaß genannt)`}, ${plan.board.layers} Lagen` })
+  if (req.board.frame) out.push({ field: 'rahmen', text: `Rahmen: Motoren mit ${de(req.board.frame.motor)} mm Durchmesser${req.board.frame.guessed ? ' (nicht genannt; üblich bei kleinen Glockenankermotoren 716/720)' : ''}, Loch im Halter ${de(req.board.frame.motor + MOTOR_PLAY)} mm, Arme ${ARM_WIDTH} mm breit (Richtwerte, am Muster prüfen); keine Befestigungslöcher` })
   return out
 }
 /**
