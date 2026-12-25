@@ -3,7 +3,7 @@ import type { Finding } from './checks'
 
 const SEV = { error: 0, warn: 1, info: 2, ok: 3 } as const
 /** Innerhalb gleicher Schwere: was gefährlich ist oder die Schaltung nicht laufen lässt, vor dem, was beim Fertigen stört */
-const CAT: Record<Finding['category'], number> = { Sicherheit: 0, Schaltung: 1, Thermik: 2, Bauteile: 3, Fertigung: 4, Strom: 5, EMV: 6, Daten: 7 }
+const CAT: Record<Finding['category'], number> = { Sicherheit: 0, Schaltung: 1, Thermik: 2, Bauteile: 3, Fertigung: 4, Strom: 5, Layout: 6, EMV: 7, Daten: 8 }
 /** Zeilen, die nur sagen, dass Angaben fehlen: mehrere davon stehen als eine Zeile da */
 const groupOf = (f: Finding) => f.group ?? (f.severity === 'info' && !f.at && /nicht geprüft/i.test(f.title) ? 'open' as const : undefined)
 /** Schönheitsfehler der Regelprüfung hinter allem, was beim Löten Ausfälle macht */

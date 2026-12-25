@@ -1,4 +1,5 @@
-// Bewertung eines Entwurfs (Phase 6): harte Sperren, Punkte 0–100 und konkrete Hinweise.
+// Prüfpunkte eines Entwurfs: harte Sperren, Prüfpunkte 0–100 und konkrete Hinweise. Die Punkte sagen, wie viel geprüft und sauber
+// ist – nicht, wie gut das Layout ist (quality/quality.ts), und nicht, ob bestellt werden kann (quality/release.ts, das einzige Urteil).
 // Nur vorhandene Prüfungen zusammengeführt – keine eigene Geometrie. Punkte gleiten, damit die
 // Verbesserungsrunden (Phase 7) auch kleine Fortschritte sehen und den besseren Stand behalten.
 // Punkte gibt es nur für Geprüftes: Was nicht zu prüfen war oder abbrach, zählt 0 und steht in `coverage` – nie als
@@ -10,7 +11,7 @@ import { footprintBox } from '../edit/edit'
 import { designReview } from '../review/review'
 import { buildNetlist } from '../schematic/schematic'
 import { fabBlockers } from '../export/gerber'
-import { orderCheck, assemblyKind, type OrderLevel, type OrderItem } from '../export/order'
+import { orderCheck, assemblyKind, type OrderLevel, type OrderItem, type OrderResult } from '../export/order'
 import { lcscOf } from '../export/jlc'
 import { priceEstimate, type BoardPrice } from '../export/price'
 import { analyzeEmc, type EmcResult, type DecapInfo } from '../emc/analyze'
@@ -27,7 +28,7 @@ export interface ScorePart {
   key: string; label: string; points: number; max: number; detail: string
   /** Punkte von max, hinter denen keine Prüfung steht (nichts zu prüfen, keine Angabe, abgebrochen) – sie sind nicht vergeben */
   open: number
-  /** Die Rechnung hätte laufen müssen, lief aber nicht (abgebrochen oder ausgelassen) – so nie „bestellfertig" */
+  /** Die Rechnung hätte laufen müssen, lief aber nicht (abgebrochen oder ausgelassen) – so nie „bestellfertig" (release.ts) */
   failed?: true
 }
 export interface ScoreGate { ok: boolean; title: string; detail: string; /** false: nicht geprüft – auch ok = true heißt dann nicht „in Ordnung" */ checked?: false }
@@ -38,7 +39,11 @@ export interface DesignScore {
   score: number
   /** Summe der Teilpunkte vor den Sperren */
   sum: number
-  grade: 'bestellfertig' | 'fast fertig' | 'nicht fertig'; gates: ScoreGate[]; parts: ScorePart[]; hints: string[]; facts: Record<string, number>; coverage: ScoreCoverage
+  gates: ScoreGate[]; parts: ScorePart[]; hints: string[]; facts: Record<string, number>; coverage: ScoreCoverage
+  /** keine Sperre, aber Grund, nicht zu bestellen: zu schmale Stromwege, ausgefallene Rechnung, überlappende Teile */
+  reservations: string[]
+  /** gleich mitgerechnet, damit release.ts es nicht noch einmal tut; emc fehlt, wenn die Rechnung ausfiel oder ausgelassen wurde */
+  order: OrderResult; emc?: EmcResult
 }
 /** Anteil der Punktsumme, der mit einer verletzten Sperre bleibt. Halbiert statt gedeckelt: Verbesserungen bleiben sichtbar. */
 export const BLOCKED_FACTOR = 0.5
@@ -142,7 +147,7 @@ export function scoreEmc(board: Board, open: number, o: { maxTracks?: number; an
   return { emc, status, points, detail, hints }
 }
 
-export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High-Side-Schalter (W) aus dem Plan – dann wird die Erwärmung mit der wirklichen Kühlfläche geprüft */ switchLoss?: number; /** gerechnete Ströme je Via aus „Strom & Wärme" – sonst gilt der ganze Netzstrom je Via-Verbund */ flows?: ViaFlowInput } = {}): DesignScore {
+export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High-Side-Schalter (W) aus dem Plan – dann wird die Erwärmung mit der wirklichen Kühlfläche geprüft */ switchLoss?: number; /** gerechnete Ströme je Via aus „Strom & Wärme" – sonst gilt der ganze Netzstrom je Via-Verbund */ flows?: ViaFlowInput; /** schon gerechnete Bestellampel (App: mit Bestand und Dateiprüfung) */ order?: OrderResult } = {}): DesignScore {
   const qty = o.qty ?? 5
   const gates: DesignScore['gates'] = []
   const parts: ScorePart[] = []
@@ -175,7 +180,7 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   } else gates.push({ ok: open === 0, title: 'Alle Verbindungen verlegt', detail: open ? `${open} offene Verbindung${open === 1 ? '' : 'en'} in ${list(openNets)}` : `${connections} Verbindungen geschlossen` })
   if (open) hint(100, `Offene Verbindungen verlegen (${open}): ${list(openNets)} – Autorouter erneut laufen lassen, Platine vergrößern oder 4 Lagen.`)
 
-  const drcShorts = drc.violations.filter(v => v.kind === 'short')
+  const drcShorts = drc.violations.filter(v => v.kind === 'short' && v.severity === 'error')
   const nShort = Math.max(shorts.length, drcShorts.length)
   gates.push({ ok: nShort === 0, ...(!connections && !nShort ? { checked: false as const } : {}), title: 'Keine Kurzschlüsse', detail: !connections && !nShort ? 'nicht prüfbar ohne Netze' : nShort ? (shorts[0]?.what ?? drcShorts[0].text) + (nShort > 1 ? ` (+${nShort - 1})` : '') : 'keine Kupferberührung fremder Netze' })
   if (nShort) hint(100, `Kurzschluss beheben: ${shorts.length ? list(shorts.map(s => `${s.what} (${s.layer})`), 3) : list(drcShorts.map(v => v.text), 3)}.`)
@@ -243,7 +248,7 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   // 4 Bestellampel (5) und LCSC-Abdeckung (5). Ampelzeilen, die schon Sperre oder Teilwertung sind (LCSC, Regelprüfung,
   // Fertigungsdaten, Anschlussbelegung, Strom), bleiben außen vor, sonst zählen sie doppelt.
   // orderCheck rechnet Regelprüfung, Entwurfsprüfung und Strom intern erneut (Signatur bleibt, siehe Bericht).
-  const order = orderCheck(board, undefined, qty)
+  const order = o.order ?? orderCheck(board, undefined, qty)
   const RANK: Record<OrderLevel, number> = { ok: 0, info: 0, warn: 1, stop: 2 }
   const ampelList = ampelItems(order.items)
   const ampel = ampelList.reduce((m, i) => Math.max(m, RANK[i.level]), 0)
@@ -330,10 +335,18 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   const openParts = [...parts.filter(p => p.open > 0).map(p => p.label), ...(board.schematic ? [] : ['Netzliste (kein Schaltplan)'])]
   const checked = Math.round(100 - parts.reduce((s, p) => s + p.open, 0))
   const coverage: ScoreCoverage = { checked, open: openParts, text: openParts.length ? `${checked} von 100 Punkten beruhen auf einer Prüfung; nicht oder nur teilweise geprüft: ${openParts.join(', ')}` : 'Zu allen 100 Punkten gab es eine Prüfung' }
-  // Ein Netz mit Bahnstücken, die seinen Strom nicht tragen, ist nicht bestellfertig – höchstens „fast fertig" (keine
-  // Sperre: Gerechnet wird mit dem vollen Netzstrom in jedem Stück, an Abzweigen ist das strenger als nötig). Dasselbe
-  // gilt, wenn eine Rechnung ausfiel oder eine Sperre nicht geprüft werden konnte.
-  const grade: DesignScore['grade'] = free && score >= 85 && !weak.length && !viaSmall.length && !parts.some(p => p.failed) && gates.every(g => g.checked !== false) ? 'bestellfertig' : free ? 'fast fertig' : 'nicht fertig'
+  // Ein Netz mit Bahnstücken, die seinen Strom nicht tragen, ist nicht bestellfertig, aber auch keine Sperre: Gerechnet wird mit
+  // dem vollen Netzstrom in jedem Stück, an Abzweigen ist das strenger als nötig. Dasselbe gilt für ausgefallene Rechnungen.
+  // Überlappende Teile sind auf echten Platinen oft Absicht (Aufsteckmodul über Kleinteilen) – ansehen oder freigeben.
+  const over = drcWarn.filter(v => v.kind === 'overlap')
+  const jumper = drcWarn.filter(v => v.kind === 'short')   // gewollte Verbindung zweier Netze? Das entscheidet nur der Mensch
+  const reservations = [
+    ...jumper.map(v => `${v.text} Freigeben (accept_warning) oder ändern.`),
+    ...(weak.length ? [`Leiterbahn zu schmal für den Strom: ${list(weak.map(l => clean(l.name)))}`] : []),
+    ...(viaSmall.length ? [`Vias zu schwach für den Strom: ${list(viaSmall.map(l => clean(l.name)))}`] : []),
+    ...parts.filter(p => p.failed).map(p => `${p.label}: Rechnung ausgefallen oder ausgelassen`),
+    ...(over.length ? [`${over.length === 1 ? 'Bauteile überlappen' : `Bauteile überlappen an ${over.length} Stellen`}: ${over[0].text} – verschieben oder, wenn gewollt, freigeben (accept_warning)`] : [])
+  ]
 
   const facts: Record<string, number> = {
     connections, openConnections: open, shorts: nShort,
@@ -349,5 +362,5 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
     blockedGates: gates.filter(g => !g.ok).length, pointsBeforeGates: sum, checkedPoints: checked,
     layers: board.copperLayers.length, parts: board.footprints.filter(f => f.ref).length, qty
   }
-  return { score, sum, grade, gates, parts, coverage, hints: hints.sort((a, b) => b.w - a.w).slice(0, 8).map(h => h.text), facts }
+  return { score, sum, reservations, order, ...(emc ? { emc } : {}), gates, parts, coverage, hints: hints.sort((a, b) => b.w - a.w).slice(0, 8).map(h => h.text), facts }
 }

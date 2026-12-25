@@ -19,6 +19,8 @@ export interface ViewOptions {
   refs?: boolean
   airwires?: Airwire[]
   marks?: { at: Vec2; label: string }[]
+  /** Wofür die Markierungen stehen (Legende) */
+  marksName?: string
 }
 export interface Picture { png: Buffer; width: number; height: number; area: { x: number; y: number; w: number; h: number }; scale: number; hiddenLabels: number; legend: Record<string, string> }
 
@@ -196,7 +198,7 @@ export function drawBoard(b: Board, o: ViewOptions): Picture {
     if (free(c.x - w / 2 - 1, c.y - s / 2 - 2, c.x + w / 2 + 1, c.y + s / 2 + 2)) cv.text(ink, halo, f.ref, c.x, c.y, s); else hidden++
   }
   cv.blend(halo, [10, 10, 12], 0.8); cv.blend(ink, [255, 255, 255]); cv.blend(mark, [255, 70, 200])
-  if (o.marks?.length) legend['Fehler der Regelprüfung'] = 'rosa Kreise mit Nummer'
+  if (o.marks?.length) legend[o.marksName ?? 'Fehler der Regelprüfung'] = 'rosa Kreise mit Nummer'
 
   // Ränder über allem, damit Maßzahlen lesbar bleiben
   const rim = cv.mask(); cv.fill(rim, [[{ x: 0, y: 0 }, { x: W, y: 0 }, { x: W, y: T }, { x: 0, y: T }]]); cv.fill(rim, [[{ x: 0, y: 0 }, { x: L, y: 0 }, { x: L, y: H }, { x: 0, y: H }]]); cv.blend(rim, [16, 17, 20])

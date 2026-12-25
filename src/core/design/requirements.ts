@@ -48,6 +48,8 @@ export interface Requirements {
   loadVoltage?: number
   /** Strom je Motor (A), wenn der Auftrag ihn nennt – geprüft gegen den Motortreiber (LIMITS.drv8833A) */
   motorCurrent?: number
+  /** Strom, den die geregelte Schiene nach außen liefern soll (A), wenn der Auftrag ihn nennt – geprüft gegen LIMITS.buckA (questions.ts) */
+  railCurrent?: number
   board: { w?: number; h?: number; layers?: 2 | 4 }
   qty: number                        // Stückzahl für Preis
   /** Gewünschtes, das der Baukasten (noch) nicht bauen kann – je ein Satz; der Plan hält dann an, statt still etwas anderes zu bauen. */
@@ -879,7 +881,10 @@ export function parseRequirements(text: string): { req: Requirements; known: str
 
   // Ergänzungen, die der Nutzer ausdrücklich nennt (sonst schlägt der Entwurf sie vor)
   const x = new Set<Extra>()
-  if (present(t, 'überspannungs\\w*|überspannung|eingangsschutz|\\btvs\\b|suppressor|surge|transienten\\w*|sicherung|polyfuse|\\bptc\\b|\\bfuse\\b')) x.add('protect')
+  // „CAN mit Busschutz", „RS485 mit TVS am Bus": Schutz der Busleitungen, nicht des Eingangs
+  const BUS_TVS = '(?:bus-?schutz\\w*|(?:tvs|esd|überspannung\\w*)[-\\s]*(?:schutz|dioden?)?\\s+(?:am|an|für|auf)\\s+(?:den\\s+|dem\\s+)?(?:can-?|rs-?485-?)?bus\\w*)', tNoBus = t.replace(new RegExp(BUS_TVS, 'g'), ' ')
+  if (present(t, BUS_TVS) && (f.has('can') || f.has('rs485'))) x.add('busprotect')
+  if (present(tNoBus, 'überspannungs\\w*|überspannung|eingangsschutz|\\btvs\\b|suppressor|surge|transienten\\w*|sicherung|polyfuse|\\bptc\\b|\\bfuse\\b')) x.add('protect')
   if (present(t, 'spannung\\w*\\s+(?:messen|überwachen|überwachung|erfassen|messung)|(?:\\bmisst|\\bmessen|\\bmesse|\\bmiss|überwach\\w*|erfass\\w*|monitor\\w*)\\s+(?:[\\wäöüß-]+\\s+){0,3}[a-zäöüß-]*spannung\\w*|spannungsmess\\w*|spannungsüberwach\\w*|akku-?stand\\w*|akkuspannung\\s+messen|batteriestand\\w*|ladezustand|unterspannungs\\w*|battery\\s+(?:level|monitor\\w*)|voltage\\s+(?:monitor\\w*|sens\\w*|measure\\w*)')) x.add('vsense')
   if (present(t, PWRLED_RE.source)) x.add('pwrled')
   // Taster für die Bedienung – nicht die BOOT-/RESET-Taster, die zum ESP32 gehören („Bootloader-Taster", „Taster für den
@@ -917,7 +922,10 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // Reine Versorgungsplatine („5-V-Spannungsregler von 12 V"): kein Mikrocontroller, solange nichts ihn braucht und der
   // Text keinen nennt – Sicherung, TVS und Betriebs-LED brauchen keinen. 3,3 V gibt es dann nur, wenn sie verlangt sind
   // (oder etwas an ihnen hängt, siehe normalize); nennt der Auftrag gar keine Ausgangsspannung, fragt openQuestions danach.
-  const regulator = REGULATOR_RE.test(t)
+  const regulator = REGULATOR_RE.test(t) || /\d\s*-?\s*v(?:olt)?\s*(?:auf|zu|nach|to|->|→)\s*\d+(?:[.,]\d+)?\s*-?\s*v(?:olt)?(?![a-zäöüß])/.test(t)
+  // Strom der Schiene: „auf 5 V, 3 A", „5-V-Ausgang mit 2 A" – nicht der Strom einer Last oder des Netzteils
+  const rail = /(?:auf\s+|ausgang\w*\s+(?:von\s+|mit\s+)?|liefert\s+|geregelte?\w*\s+)(?:5|3[.,]3)\s*-?\s*v(?:olt)?[\s,/(]*(?:mit|bei|bis(?:\s+zu)?|und|max\.?)?\s*(\d+(?:[.,]\d+)?)\s*(m?)a(?![a-zäöüß])|(?:^|[^\d.,])(?:5|3[.,]3)\s*-?\s*v(?:olt)?[\s-]*(?:ausgang|schiene|regler|versorgung)\w*[\s,(]*(?:mit|bei|für|bis(?:\s+zu)?)?\s*(\d+(?:[.,]\d+)?)\s*(m?)a(?![a-zäöüß])/.exec(t)
+  if (rail && r.rails.some(v => v === 5 || v === 3.3)) { r.railCurrent = r2(num(rail[1] ?? rail[3]) / ((rail[2] ?? rail[4]) ? 1000 : 1)); known.add('railCurrent') }
   const toControl = [...f].some(k => k === 'wifi' || NEEDS_MCU.includes(k)) || [...x].some(k => MCU_EXTRAS.includes(k))
   if (regulator) known.add('regulator')
   for (const v of railsNamed) known.add('rail:' + v)
@@ -939,7 +947,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
 export const POWER_OPTIONS = ['USB-C (5 V)', 'Netzteil 12 V', 'Netzteil 24 V', 'Akku (Li-Ion)']
 const inDrv = (lo: number, hi: number) => lo >= LIMITS.drv8833[0] && hi <= LIMITS.drv8833[1]
 
-/** Nur die Pflichtentscheidungen, höchstens vier – alles andere hat einen vernünftigen Vorgabewert. */
+/** Alle offenen Pflichtentscheidungen. Wie viele auf einmal gefragt werden, entscheidet der Ablauf (questions.ts) – hier fällt keine still weg. */
 export function openQuestions(req: Requirements, known: string[]): Question[] {
   const k = new Set(known), q: Question[] = []
   const top = Number(known.find(x => x.startsWith('ask:vmin:'))?.slice(9) ?? 0)
@@ -995,7 +1003,7 @@ export function openQuestions(req: Requirements, known: string[]): Question[] {
   // Relais auf der Platine schaltet man gegen Masse – dafür keine Frage; bei allen anderen Lasten entscheidet der Nutzer
   else if (req.features.includes('load') && req.switchSide === undefined && LOAD_SWITCH.high && !k.has('switchSide') && !(/relais|relay/i.test(req.summary) && !req.pwm))
     q.push({ field: 'switchSide', question: `Auf welcher Seite sollen die Lasten geschaltet werden? Minus schalten (Low-Side, N-Kanal-MOSFET): die Lasten hängen gemeinsam an Plus – wenige Bauteile, bis ${de1(LIMITS.lowsideA)} A je Ausgang. Plus schalten (High-Side, P-Kanal-MOSFET im TO-252): die Lasten hängen an gemeinsamer Masse – mehr Bauteile, dafür auch für größere Ströme.`, options: ['Minus schalten (Low-Side)', 'Plus schalten (High-Side)'] })
-  return q.slice(0, 4)
+  return q
 }
 
 const de1 = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
@@ -1250,6 +1258,7 @@ function merge(r: Requirements, text: string): Requirements {
     else if (k === 'motorVoltage') out.motorVoltage = p.req.motorVoltage
     else if (k === 'motorCurrent') out.motorCurrent = p.req.motorCurrent
     else if (k === 'loadCurrent') out.loadCurrent = p.req.loadCurrent
+    else if (k === 'railCurrent') out.railCurrent = p.req.railCurrent
     else if (k === 'loadVoltage') out.loadVoltage = p.req.loadVoltage
     else if (k === 'acInput') out.acInput = p.req.acInput
     else if (k === 'switchSide') out.switchSide = p.req.switchSide
@@ -1519,6 +1528,8 @@ export function coerceRequirements(raw: unknown, fallback: Requirements, opt: { 
   if (mv !== undefined && mv > 0) out.motorVoltage = r2(clamp(mv, 0.1, 1000)); else if (fb.motorVoltage !== undefined) out.motorVoltage = fb.motorVoltage
   const mcur = asNum(o.motorCurrent) ?? fb.motorCurrent
   if (mcur !== undefined && mcur > 0) out.motorCurrent = r2(clamp(mcur, 0.01, 50))
+  const rcur = asNum(o.railCurrent) ?? fb.railCurrent
+  if (rcur !== undefined && rcur > 0) out.railCurrent = r2(clamp(rcur, 0.01, 100))
   // Schaltseite, PWM und ersetzte Wünsche: aus dem JSON, soweit gültig, sonst aus fallback (normalize räumt auf)
   const side = (v: unknown): SwitchSide | undefined => v === 'low' || v === 'high' ? v : undefined
   const ss = side(typeof o.switchSide === 'string' ? o.switchSide.toLowerCase() : undefined) ?? fb.switchSide
@@ -1617,7 +1628,7 @@ export function coverage(req: Requirements, blockIds: string[], dropped: string[
   item(src === 'usb' ? has('usbc') || modUsb : src === 'dc' ? has('pwr_in') : has('j_bat', 'lipo'), modUsb ? `Versorgung über die USB-Buchse des Moduls (${ctl!.short})` : src === 'usb' ? 'Versorgung über USB-C' : src === 'dc' ? 'Versorgung über Klemme' : 'Versorgung aus Li-Ion-Zelle')
   if (mcu) item(has(mcuBlock), `Mikrocontroller ${ctl?.short ?? req.mcu}`, ctl?.available ? 'nicht im Plan' : 'fehlt im Baukasten')
   // gewünschter Controller, der mit Zustimmung ersetzt wurde: bleibt ein nicht umgesetzter Punkt des Auftrags
-  if (req.mcuWish && req.mcuWish !== req.mcu) open.push(`Mikrocontroller ${controllerShort(req.mcuWish)} (fehlt im Baukasten, ${mcu ? `ersetzt durch ${ctl?.short ?? req.mcu}` : 'ohne Mikrocontroller gebaut'})`)
+  if (req.mcuWish && req.mcuWish !== req.mcu) open.push(`Mikrocontroller ${controllerShort(req.mcuWish)} (${isAvailable(req.mcuWish) ? 'kann nicht alles Gewünschte' : 'fehlt im Baukasten'}, ${mcu ? `ersetzt durch ${ctl?.short ?? req.mcu}` : 'ohne Mikrocontroller gebaut'})`)
   // 5 V: aus dem Regler oder (bis 5,5 V Eingang) direkt vom Eingang. Ohne Mikrocontroller ist die Schiene der Zweck der
   // Platine – ein Regler ohne Anschluss nach außen zählt dann nicht
   if (req.rails.includes(5)) {

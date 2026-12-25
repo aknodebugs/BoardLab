@@ -1,7 +1,8 @@
 // Kupferanalyse für den Layout-Editor: Welche Kupferteile berühren sich, welche kommen sich zu nahe?
 // Daraus entstehen die Luftlinien (offene Verbindungen eines Netzes) und die Abstandsverletzungen.
 // Rein geometrisch auf den Daten des Board-Modells – Kupferflächen zählen so, wie sie in der Datei gefüllt sind.
-import { viaOn, type Board, type Shape, type TextItem, type Vec2 } from '../model'
+import { isPin, viaOn, type Board, type Footprint, type Shape, type TextItem, type Vec2 } from '../model'
+import { limitsOf, netRules, pairClearance, rulesOf, type DesignRules, type NetRules } from '../rules'
 import { arcPoints, circlePoints, distToSegment, drillAxis, padOutline, pointInPoly } from '../geom'
 import { copperPairsNative } from '../native/kernels'
 import { textStrokes } from '../export/strokeFont'
@@ -343,21 +344,54 @@ function label(board: Board, o: Owner): string {
   return `${o.kind === 'track' ? 'Leiterbahn' : o.kind === 'via' ? 'Via' : 'Kupferfläche'} ${net}`
 }
 
-/** Stellen, an denen Kupfer verschiedener Netze näher als clearance beieinander liegt. gap ≤ 0 = Kurzschluss. */
-export function clashes(board: Board, copper: Copper, clearance: number): Clash[] {
-  const out: Clash[] = []
+/** Rundung der Koordinaten: So viel darf ein Abstand unter dem Sollwert liegen (mm) – überall derselbe Wert */
+export const GAP_EPS = 0.002
+/** Bauteile, deren Pads verschiedene Netze gewollt verbinden (auch die Leiterbahn als Sicherung) */
+export const BRIDGE = /net.?tie|netzbr|solder.?jumper|l(?:ö|oe)tbr|bridged|shorted|[-_ ]tied\b|kurzschlussbr|star.?ground|sternpunkt|(?:pcb|trace).?fuse|leiterbahn.?sicherung/i
+export const isBridge = (f: Footprint) => !!f.netTie || BRIDGE.test(`${f.lib} ${f.value}`)
+/**
+ * Löt- oder Netzbrücke, die zwei Netze an einer Stelle verbindet: Die Stelle liegt zwischen ihren Pads, ein Netz gehört zu ihnen,
+ * das andere auch oder es hat gar kein Pad (die Bahn über der Brücke führt manchmal einen eigenen Namen).
+ */
+export function bridgeFinder(board: Board): (a: number, b: number, at: Vec2, layer: string) => Footprint | undefined {
+  const list = board.footprints.filter(f => isBridge(f) && f.pads.length > 1 && f.pads.length <= 4).map(f => {
+    const pts = f.pads.filter(isPin).flatMap(padOutline), xs = pts.map(p => p.x), ys = pts.map(p => p.y)
+    return { f, nets: new Set(f.pads.map(p => p.net).filter(n => n > 0)), layers: new Set(f.pads.filter(isPin).flatMap(p => p.layers)), box: [Math.min(...xs) - 0.05, Math.min(...ys) - 0.05, Math.max(...xs) + 0.05, Math.max(...ys) + 0.05] }
+  })
+  if (!list.length) return () => undefined
+  const padded = new Set(board.footprints.flatMap(f => f.pads.map(p => p.net)))
+  return (a, b, at, layer) => list.find(({ nets, layers, box }) => (layers.has(layer) || layers.has('*.Cu')) && at.x >= box[0] && at.y >= box[1] && at.x <= box[2] && at.y <= box[3] && (nets.has(a) && (nets.has(b) || !padded.has(b)) || nets.has(b) && !padded.has(a)))?.f
+}
+/** Verlangter Abstand zwischen zwei Kupferteilen nach Netzregeln, Paaren und Ausnahmen einzelner Bauteile; own: Pads mit eigenem Wert */
+export function pairLimit(board: Board, rules: DesignRules, nr: NetRules[], A: Owner, B: Owner): { need: number; limit: number; own: Owner[] } {
+  const need = pairClearance(nr, A.net, B.net, rules.clearance), pad = (o: Owner) => board.footprints[o.i].pads[o.j]
+  const own = [A, B].filter(o => o.kind === 'pad' && pad(o).clearanceOnly && pad(o).clearance)
+  let limit = need
+  // Eigener Abstand an den Pads einzelner Bauteile (Feinraster) geht vor
+  if (own.length) limit = Math.min(need, Math.max(...own.map(o => pad(o).clearance!)))
+  else if (rules.partClearance) for (const o of [A, B]) { const pc = o.kind === 'pad' ? rules.partClearance[board.footprints[o.i].ref] : undefined; if (pc !== undefined) limit = Math.min(limit, pc) }
+  return { need, limit, own }
+}
+
+/** Stellen, an denen Kupfer verschiedener Netze näher als clearance beieinander liegt ('rules' = je Netzpaar nach den Projektregeln, wie die Regelprüfung). gap ≤ 0 = Kurzschluss. Löt- und Netzbrücken zählen nicht. */
+export function clashes(board: Board, copper: Copper, clearance: number | 'rules'): Clash[] {
+  const out: Clash[] = [], rules = rulesOf(board), nr = clearance === 'rules' ? netRules(board, rules) : [], bridge = bridgeFinder(board)
   for (const p of copper.pairs) {
     const A = copper.owners[p.a], B = copper.owners[p.b]
-    if (A.net === B.net || p.gap >= clearance - 1e-6) continue
+    if (A.net === B.net || p.gap >= (clearance === 'rules' ? pairLimit(board, rules, nr, A, B).limit - GAP_EPS : clearance - 1e-6) || bridge(A.net, B.net, p.at, board.copperLayers[p.layer])) continue
     out.push({ gap: p.gap, at: p.at, layer: board.copperLayers[p.layer], short: p.gap <= 1e-3, what: `${label(board, A)} ↔ ${label(board, B)}`, nets: [A.net, B.net] })
   }
   return out.sort((a, b) => a.gap - b.gap)
 }
 
 /** Komplette Prüfung des Layouts: offene Verbindungen und Abstände. */
-export function checkLayout(board: Board, clearance = 0.15): LayoutCheck {
+export function checkLayout(board: Board, clearance: number | 'rules' = 0.15): LayoutCheck {
   const t0 = Date.now()
-  const copper = analyzeCopper(board, clearance)
+  let copper: Copper
+  if (clearance === 'rules') {
+    const rules = rulesOf(board), nr = netRules(board, rules), space = limitsOf(rules, board).space, reach = (n: number) => Math.max(nr[n]?.clearance ?? rules.clearance, nr[n]?.inner ?? 0, space)
+    copper = analyzeCopper(board, Math.max(rules.clearance, space, ...nr.map((_, n) => reach(n))), false, reach)
+  } else copper = analyzeCopper(board, clearance)
   const airwires = ratsnest(copper)
   return { airwires, clashes: clashes(board, copper, clearance), openNets: new Set(airwires.map(a => a.net)).size, ms: Date.now() - t0 }
 }

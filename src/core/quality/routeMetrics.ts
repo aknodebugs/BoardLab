@@ -5,10 +5,10 @@
 import type { Board, Footprint, Vec2 } from '../model'
 import { distToSegment, pointInPoly, polyArea, rotate } from '../geom'
 import { rulesOf } from '../rules'
-import { clean, crosses, D, de, inZone, lerp, median, metric, mid, netInfo, octile, pairsOf, quantile, r2, SegIndex, segsByNet, type Metric, type NetPad, type Seg, type Spot } from './common'
+import { clean, crosses, D, de, inZone, isSlowPair, lerp, median, metric, mid, netInfo, octile, pairsOf, quantile, r2, SegIndex, segsByNet, type Metric, type NetPad, type Seg, type Spot } from './common'
 import { netGraph, shortest, withZones, type Edge } from './netGraph'
 
-export interface PairInfo { name: string; p: string; n: string; /** steht das Paar in den Regeln? */ listed: boolean; lenP: number; lenN: number; /** Anteil der Länge, auf dem beide nebeneinander laufen */ coupled: number; viasP: number; viasN: number; skew: number; /** Mitte des längsten ungekoppelten Abschnitts */ at: Vec2 }
+export interface PairInfo { name: string; p: string; n: string; /** steht das Paar in den Regeln? */ listed: boolean; /** schnell (USB, Ethernet …) – langsame wie CAN zählen in den Kennzahlen nur, wenn es kein schnelles gibt */ fast: boolean; lenP: number; lenN: number; /** Anteil der Länge, auf dem beide nebeneinander laufen */ coupled: number; viasP: number; viasN: number; skew: number; /** Mitte des längsten ungekoppelten Abschnitts */ at: Vec2 }
 export interface RailInfo { net: string; /** schlechtester Weg zwischen zwei Verbrauchern oder Quellen in mΩ */ ohm: number; from: string; to: string; at: Vec2; /** Bahnlänge und davon unter 0,3 mm Breite */ length: number; thin: number; /** schmalste Stelle auf dem schlechtesten Weg */ narrow: number }
 export interface RouteMetrics {
   /** Umweg je Verbindung (Weg im Kupfer / kürzester 45°-Weg), Mitte und oberes Zehntel */
@@ -181,8 +181,9 @@ export function routeMetrics(board: Board): RouteMetrics {
     const lim = Math.max(0.35, pair.gap * 1.5), ni = new SegIndex(N, 1); let c = 0, worst = 0, at = P[0].a
     for (const s of P) { const k = Math.max(1, Math.round(s.len / 0.2)); let off = 0; for (let i = 0; i < k; i++) { const m = lerp(s.a, s.b, (i + 0.5) / k); if (ni.at(s.layer, m).some(o => distToSegment(m, o.a, o.b) - o.w / 2 - s.w / 2 < lim)) c += s.len / k; else off += s.len / k } if (off > worst) { worst = off; at = mid(s.a, s.b) } }
     const via = (x: number) => (viasOf.get(x) ?? []).length
-    pairList.push({ name: pair.name, p: pair.p, n: pair.n, listed, lenP: r2(lp, 1), lenN: r2(ln, 1), coupled: r2(c / Math.max(lp, ln)), viasP: via(p), viasN: via(n), skew: r2(Math.abs(lp - ln), 2), at })
+    pairList.push({ name: pair.name, p: pair.p, n: pair.n, listed, fast: !isSlowPair(pair.p), lenP: r2(lp, 1), lenN: r2(ln, 1), coupled: r2(c / Math.max(lp, ln)), viasP: via(p), viasN: via(n), skew: r2(Math.abs(lp - ln), 2), at })
   }
+  const fastPairs = pairList.some(p => p.fast) ? pairList.filter(p => p.fast) : pairList
   const pSpot = (x: PairInfo, value: number, text: string): Spot => ({ at: x.at, refs: [], net: x.p, value, text: `${x.p}/${x.n}: ${text}` })
 
   // ---------- Masse ----------
@@ -200,9 +201,9 @@ export function routeMetrics(board: Board): RouteMetrics {
     between: metric('Bahnen zwischen Pads kleiner Teile je 100 Verbindungen', '', 100 * between.length / (conns || 1), { max: 1 }, conns, between),
     under: metric('Bahn unter Bausteinen und Modulen', '%', pct(under, L), { max: 3 }, fields.length && sig.length, byValue([...underAt.values()].map(u => ({ at: u.at, refs: [u.ref], net: u.net, layer: u.layer, value: r2(u.l, 1), text: `${u.net} läuft ${de(u.l, 0)} mm unter ${u.ref}` })))),
     bundle: metric('Gebündelte Bahnlänge', '%', pct(bundle, L), { min: 25 }, sig.length),
-    pairCoupling: metric('Paare: Anteil nebeneinander', '', median(pairList.map(p => p.coupled)), { min: 0.6 }, pairList.length, [...pairList].sort((a, b) => a.coupled - b.coupled).filter(p => p.coupled < 0.6).map(p => pSpot(p, p.coupled, `nur ${Math.round(100 * p.coupled)} % der Länge nebeneinander`))),
-    pairVias: metric('Paare: Unterschied der Via-Zahl', '', Math.max(0, ...pairList.map(p => Math.abs(p.viasP - p.viasN))), { max: 0 }, pairList.length, byValue(pairList.filter(p => p.viasP !== p.viasN).map(p => pSpot(p, Math.abs(p.viasP - p.viasN), `${p.viasP} gegen ${p.viasN} Vias`)))),
-    pairSkew: metric('Paare: Längenunterschied', 'mm', Math.max(0, ...pairList.map(p => p.skew)), { max: 1.25 }, pairList.length, byValue(pairList.filter(p => p.skew > 1.25).map(p => pSpot(p, p.skew, `${de(p.skew)} mm Längenunterschied`)))),
+    pairCoupling: metric('Paare: Anteil nebeneinander', '', median(fastPairs.map(p => p.coupled)), { min: 0.6 }, fastPairs.length, [...fastPairs].sort((a, b) => a.coupled - b.coupled).filter(p => p.coupled < 0.6).map(p => pSpot(p, p.coupled, `nur ${Math.round(100 * p.coupled)} % der Länge nebeneinander`))),
+    pairVias: metric('Paare: Unterschied der Via-Zahl', '', Math.max(0, ...fastPairs.map(p => Math.abs(p.viasP - p.viasN))), { max: 0 }, fastPairs.length, byValue(fastPairs.filter(p => p.viasP !== p.viasN).map(p => pSpot(p, Math.abs(p.viasP - p.viasN), `${p.viasP} gegen ${p.viasN} Vias`)))),
+    pairSkew: metric('Paare: Längenunterschied', 'mm', Math.max(0, ...fastPairs.map(p => p.skew)), { max: 1.25 }, fastPairs.length, byValue(fastPairs.filter(p => p.skew > 1.25).map(p => pSpot(p, p.skew, `${de(p.skew)} mm Längenunterschied`)))),
     railOhm: metric('Versorgung: schlechtester Weg', 'mΩ', rs[0]?.ohm ?? 0, { max: 70 }, rs.length, rs.filter(r => r.ohm > 30).map(r => ({ at: r.at, refs: [...new Set([r.from.split('.')[0], r.to.split('.')[0]])], net: r.net, value: r.ohm, text: `${r.net} ${r.from} → ${r.to}: ${de(r.ohm, 0)} mΩ, schmalste Stelle ${de(r.narrow, 2)} mm` }))),
     railThin: metric(`Versorgungsbahn unter ${de(RAIL_THIN)} mm Breite`, '%', pct(railList.reduce((s, r) => s + r.thin, 0), railLen), { max: 30 }, rs.length, byValue(railList.filter(r => r.thin > 3).map(r => ({ at: r.at, refs: [], net: r.net, value: r.thin, text: `${r.net}: ${de(r.thin, 0)} von ${de(r.length, 0)} mm unter ${de(RAIL_THIN)} mm breit` })))),
     gndVias: metric('Masse-Vias je cm²', '', gndV / (area / 100), { min: 1.5 }, gndZones.size >= 2 ? 1 : 0),

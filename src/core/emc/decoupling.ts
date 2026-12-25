@@ -85,6 +85,16 @@ function fast(f: Footprint, farad: number | undefined): boolean {
   return farad <= 4.7e-5 && /(^|[^0-9])(0201|0402|0603|0805|1206|1210)(?![0-9])/.test(f.lib.split(':').pop() ?? '')
 }
 
+type SeedClass = NonNullable<ReturnType<typeof findSeed>>['cls'] | undefined
+const seedClass = (f: Footprint): SeedClass => findSeed(f.value, f.props.LibRef ?? '', f.lib.split(':').pop() ?? '')?.cls
+const isModule = (f: Footprint, cls: SeedClass) => MODULE.test(textOf(f)) || cls === 'module'
+function isRegulator(f: Footprint, cls: SeedClass, roles: Map<string, string>): boolean {
+  const names = [...roles.values()]
+  return cls === 'ldo' || cls === 'switcher' || cls === 'psu' || REGULATOR.test(textOf(f)) || /voltage regulator|spannungsregler/i.test(f.props.Description ?? '') || isSwitcher(f) || names.some(n => /^V?IN$/.test(n)) && names.some(n => /^V?OUT$/.test(n))
+}
+/** Bausteine, die diese Prüfung auslässt (Module, Regler) – ihre Kondensatoren misst quality/layoutChecks.ts als Luftlinie */
+export const isModuleOrRegulator = (board: Board, f: Footprint) => { const cls = seedClass(f); return isModule(f, cls) || isRegulator(f, cls, padRoles(board, f)) }
+
 export function analyzeDecaps(board: Board, ret: Set<number>, mains: (n: number) => boolean): DecapResult {
   const rails = supplyNets(board, ret, mains), findings: Finding[] = [], skipped: DecapResult['skipped'] = [], decaps: DecapInfo[] = []
   const caps: Cap[] = []
@@ -113,9 +123,8 @@ export function analyzeDecaps(board: Board, ret: Set<number>, mains: (n: number)
     const t = textOf(f), cls = findSeed(f.value, f.props.LibRef ?? '', f.lib.split(':').pop() ?? '')?.cls, roles = padRoles(board, f)
     const skip = (why: string) => skipped.push({ ref: f.ref, value: f.value, why })
     if (f.dnp) { skip('nicht bestückt'); continue }
-    if (MODULE.test(t) || cls === 'module') { skip('fertiges Modul, eigene Kondensatoren angenommen'); continue }
-    const names = [...roles.values()]
-    if (cls === 'ldo' || cls === 'switcher' || cls === 'psu' || REGULATOR.test(t) || /voltage regulator|spannungsregler/i.test(f.props.Description ?? '') || isSwitcher(f) || names.some(n => /^V?IN$/.test(n)) && names.some(n => /^V?OUT$/.test(n))) { skip('Regler: Ein- und Ausgangskondensatoren nach Datenblatt prüfen'); continue }
+    if (isModule(f, cls)) { skip('fertiges Modul, eigene Kondensatoren angenommen'); continue }
+    if (isRegulator(f, cls, roles)) { skip('Regler: Ein- und Ausgangskondensatoren nach Datenblatt prüfen'); continue }
     if (SWITCH.test(t)) { skip('Schalter im Versorgungsweg: Kondensatoren nach Datenblatt prüfen'); continue }
     if (PASSIVE.test(t)) { skip('Schutzbauteil, Optokoppler oder Treiberfeld ohne schnelle Eigenversorgung'); continue }
     const gnds = f.pads.filter(p => isPin(p) && p.net > 0)

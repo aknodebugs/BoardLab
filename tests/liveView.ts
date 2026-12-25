@@ -72,7 +72,7 @@ try {
   const doc0 = frames.at(-1)!.doc, before = frames.length
   await tool('calc_trace', { current: 2 }); await wait(150)
   ok(frames.length === before, 'Rechnen allein schickt keinen neuen Stand')
-  await tool('build_design', { text: 'ESP32-S3 mit USB-C und einer Status-LED' })
+  await tool('build_design', { text: 'ESP32-S3 mit USB-C und einer Status-LED', approval: 'confirmed' })
   await until(() => !rx.list()[0].running)
   const last = loadProject(frames.at(-1)!.text)
   ok(frames.at(-1)!.doc > doc0 && last.footprints.length > 10 && last.tracks.length > 20, `gebauter Entwurf kommt vollständig an (${last.footprints.length} Bauteile, ${last.tracks.length} Bahnen)`)

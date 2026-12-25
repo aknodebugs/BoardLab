@@ -197,7 +197,7 @@ else {
   const s = new Session(), t0 = Date.now()
   const sg = s.suggestDesign({ text, pick: ['protect', 'busprotect', 'vsense', 'pwrled', 'button'] }) as { requirements: unknown; picked: string[] }
   s.planDesign({ requirements: sg.requirements })
-  s.buildDesign({ requirements: sg.requirements, route: false })
+  s.buildDesign({ text: '', requirements: sg.requirements, route: false })
   const ra = s.routeAll({}) as { open_after: number; still_open: string[]; pads_connected_to_planes: number }
   const b = s.board!, gnd = b.nets.findIndex(n => n.replace(/^\//, '') === 'GND')
   const left = checkLayout(b).airwires
@@ -214,7 +214,7 @@ else {
     const s = new Session(), t0 = Date.now()
     const sg = s.suggestDesign({ text, pick }) as { requirements: unknown }
     s.planDesign({ requirements: sg.requirements })
-    s.buildDesign({ requirements: sg.requirements, route: false })
+    s.buildDesign({ text: '', requirements: sg.requirements, route: false })
     const ra = s.routeAll({}) as { open_after: number; still_open: string[] }
     const b = s.board!, gnd = b.nets.findIndex(n => n.replace(/^\//, '') === 'GND')
     const e = errs(b)
@@ -244,7 +244,7 @@ else {
     const s = new Session(), t0 = Date.now()
     const sg = s.suggestDesign({ text, pick }) as { requirements: unknown }
     s.planDesign({ requirements: sg.requirements })
-    s.buildDesign({ requirements: sg.requirements, route: false })
+    s.buildDesign({ text: '', requirements: sg.requirements, route: false })
     s.routeAll({ nets: sel })
     const ra = s.routeAll({}) as { open_after: number; still_open: string[] }
     const b = s.board!, gnd = b.nets.findIndex(n => n.replace(/^\//, '') === 'GND')

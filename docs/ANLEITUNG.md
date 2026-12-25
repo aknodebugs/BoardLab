@@ -174,7 +174,14 @@ Auf dem Startbildschirm oder über **Strg+K** → „Mit Claude verbinden …" �
 
 Die Datei `BoardLab-Claude-….mcpb` installiert die Claude-Desktop-App als Erweiterung, auch auf einem Rechner ohne BoardLab. Auf einem Rechner nur einen der beiden Wege benutzen, sonst erscheinen alle Werkzeuge doppelt.
 
-> 💡 **Tipp:** Claude arbeitet über diese Verbindung an einer eigenen Kopie im Hintergrund, nicht im offenen Fenster. Für das offene Projekt gibt es den Assistenten in BoardLab.
+#### Live zusehen
+
+- Ist BoardLab offen, während Claude arbeitet, zeigt das Fenster jeden Stand mit: Schaltplan, Bauteile, Leiterbahnen. Oben steht, was Claude gerade tut.
+- Ist noch kein Projekt offen, beginnt das von selbst. Sonst erscheint ein Hinweis mit **Live ansehen**; dein offenes Projekt bleibt, bis du klickst.
+- Änderst du selbst etwas oder klickst auf **Nicht mehr folgen**, gehört der gezeigte Stand dir. Claude arbeitet an seiner Kopie weiter und übernimmt deine Änderung nicht.
+- Claude und BoardLab brauchen dafür beide die neue Fassung. Nach einem Update Claude neu starten.
+
+> 💡 **Tipp:** Claude arbeitet über diese Verbindung an einer eigenen Kopie, das Fenster sieht nur zu. Soll Claude direkt an deinem offenen Projekt arbeiten, nimm den Assistenten in BoardLab.
 
 > ⚠️ **Achtung:** Gerechnet wird auf deinem Rechner. Was Claude von einer Platine liest, wird aber wie jede Nachricht im Gespräch an Claude übertragen.
 
@@ -260,11 +267,11 @@ Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol 
 ![Fertig: Layout-Qualität, Abdeckung des Auftrags, Fertigungsdaten – hier ein Lauf ohne Sprachmodell, bei dem die gewünschte SD-Karte im Baukasten fehlt](img/assistant-entwurf.jpg)
 *Fertig: Layout-Qualität, Abdeckung des Auftrags, Fertigungsdaten – hier ein Lauf ohne Sprachmodell, bei dem die gewünschte SD-Karte im Baukasten fehlt*
 
-**1** Die Phasen – darunter je eine Zeile, was herauskam. Rot bei den Fertigungsdaten heißt: Die Dateien sind geschrieben, die Bestellampel meldet aber noch etwas, das vor dem Bestellen zu klären ist · **2** Layout-Qualität (0–100) und Stufe · **3** Die Teilnoten: verlegt, Regelprüfung, Entwurfsprüfung, Bestellampel/LCSC, EMV, Kompaktheit/Kosten, Strombelastbarkeit · **4** Auftrag abgedeckt: 8 von 9 – darunter, was nicht umgesetzt ist; „umgesetzt“ klappt den Rest auf · **5** Ergebnis in einem Satz: Layout bestellfertig, Auftrag nur teilweise umgesetzt. Mit Sprachmodell steht darüber dessen Einschätzung · **6** Ordner mit Gerber-ZIP, Projekt und Bericht
+**1** Die Phasen – darunter je eine Zeile, was herauskam. Rot bei den Fertigungsdaten heißt: Die Dateien sind geschrieben, die Bestellampel meldet aber noch etwas, das vor dem Bestellen zu klären ist · **2** Layout-Qualität (0–100) und Stufe · **3** Die Teilnoten (das Bild zeigt noch die frühere Einteilung): Versorgung, Stützkondensatoren, Differenzpaare, Rückstrom, Leitungsführung, Anordnung · **4** Auftrag abgedeckt: 8 von 9 – darunter, was nicht umgesetzt ist; „umgesetzt“ klappt den Rest auf · **5** Ergebnis in einem Satz: Layout bestellfertig, Auftrag nur teilweise umgesetzt. Mit Sprachmodell steht darüber dessen Einschätzung · **6** Ordner mit Gerber-ZIP, Projekt und Bericht
 
 - **Harte Sperren:** offene Verbindungen, Kurzschlüsse, Fehler der Regelprüfung, falsche Pinbelegung, Netzlistenfehler und alles, was die Fertigung ablehnt. Ist eine verletzt, ist der Entwurf nie „bestellfertig“.
-- **Layout-Qualität** (0–100) bewertet nur das Layout: verlegt, Regeln, EMV, Bestellbarkeit. Ob die Platine tut, was du beschrieben hast, zeigt daneben **Auftrag abgedeckt: x von y** mit der Liste, was umgesetzt ist und was nicht.
-- **Bestellfertig** heißt: keine Sperre, mindestens 85 Punkte und der Auftrag ist vollständig abgedeckt – sonst heißt es z. B. „Layout bestellfertig, Auftrag nur teilweise umgesetzt (fehlt: SD-Karte)“. Darunter heißt es „fast fertig“ oder „nicht fertig“, mit den wichtigsten Punkten zum Nachbessern.
+- **Layout-Qualität** (0–100) misst nur das Layout: Versorgung, Stützkondensatoren, Differenzpaare, Rückstrom, Leitungsführung und Anordnung. Eingestellt ist sie an von Menschen gezeichneten Platinen; deren Mitte liegt bei etwa 65 bis 70 Punkten. Was sich nicht messen lässt, zählt nicht mit und steht als „nicht geprüft“ da. Ob die Platine tut, was du beschrieben hast, zeigt daneben **Auftrag abgedeckt: x von y** mit der Liste, was umgesetzt ist und was nicht.
+- **Bestellfertig** heißt: keine Sperre, mindestens 75 Punkte, kein Teil unter 45, der Auftrag ist vollständig abgedeckt und jedes Teil hat eine Bestellnummer. Sonst heißt es „fast fertig“ oder „nicht fertig“, mit den wichtigsten Punkten zum Nachbessern. Dasselbe Urteil steht als Gesamturteil über der Bestellampel.
 - **Verbessern:** Fehlt etwas, probiert der Assistent andere Abstände und Anordnungen und fragt bei Bedarf, ob 4 Lagen in Ordnung sind. Behalten wird die beste Runde.
 - Bei 4 Lagen liegt GND auf beiden Innenlagen, die Signale außen; Strompfade bleiben auf den dickeren Außenlagen.
 

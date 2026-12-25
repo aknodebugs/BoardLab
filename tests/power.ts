@@ -10,6 +10,7 @@ import { ipc2221Width } from '../src/core/checks'
 import { trackLoads } from '../src/core/current/ampacity'
 import { findPowerStage, powerPaths, POUR_FROM, TAP_WIDTH } from '../src/core/design/powerStage'
 import { scoreDesign } from '../src/core/design/score'
+import { releaseState } from '../src/core/quality/release'
 import { isPadVia, runDrc } from '../src/core/drc'
 import { liftRings, padRing } from '../src/core/edit/rings'
 import { FAB_PROFILES } from '../src/core/rules'
@@ -45,7 +46,7 @@ if (!existsSync(join(lib, KICAD_SYM_DIR))) { console.log('Bibliothek nicht gefun
 process.env.BOARDLAB_LIB = lib
 
 type Built = { power?: { switching: string; rail: string; amps: number; channels: number; edge: string; copper_um: number; paths: string[]; ok: boolean }; copper?: string; board: { width: number; height: number }; routing: { open_after: number } }
-const build = (text: string) => { const s = new Session(); const r = s.buildDesign({ text }) as unknown as Built; return { s, r, b: s.board! } }
+const build = (text: string) => { const s = new Session(); const r = s.buildDesign({ text, approval: 'decide' }) as unknown as Built; return { s, r, b: s.board! } }
 const errors = (b: Board) => runDrc(b).violations.filter(v => v.severity === 'error')
 const fp = (b: Board, ref: string) => b.footprints.find(f => f.ref === ref)!
 /** Liegt ein Punkt in einer gefüllten Fläche dieses Netzes auf der Lage? */
@@ -95,7 +96,7 @@ const DIMMER = 'pwm dimmer per esp8266, 4 unabhängige kanäle, max 6A pro stran
   // Bewertung: eigene Sperre für die Strompfade, Strombelastbarkeit ohne Beanstandung der Abgriffe
   const sc = scoreDesign(b)
   const gate = sc.gates.find(g => g.title === 'Leistungsflächen tragen den Strom')
-  ok(!!gate?.ok && sc.gates.every(g => g.ok) && sc.grade !== 'nicht fertig', `Bewertung ${sc.score} (${sc.grade}), Sperre „Leistungsflächen tragen den Strom" frei: ${gate?.detail}`)
+  ok(!!gate?.ok && sc.gates.every(g => g.ok), `Bewertung ${sc.score}, Sperre „Leistungsflächen tragen den Strom" frei: ${gate?.detail}`)
   const loads = trackLoads(b)
   ok(loads.filter(l => l.area).length === 5 && loads.every(l => l.level === 'ok'), 'Strom je Leiterbahn: Flächen-Netze gelten als von der Fläche getragen, nichts zu schmal')
   // Masse: Schraubklemmen voll angebunden, Stiftleisten weiter mit Wärmefalle
@@ -104,7 +105,7 @@ const DIMMER = 'pwm dimmer per esp8266, 4 unabhängige kanäle, max 6A pro stran
   // dieselbe Platine mit 35 µm: die Messung fällt durch, die Platine gilt als nicht fertig
   const thin: Board = { ...b, copperThickness: { 'F.Cu': 0.035, 'B.Cu': 0.035 } }
   const bad = powerPaths(thin, st).filter(p => !p.ok), sc2 = scoreDesign(thin)
-  ok(bad.length >= 2 && bad.some(p => /Schiene links/.test(p.name)) && sc2.grade === 'nicht fertig' && sc2.gates.some(g => !g.ok && g.title === 'Leistungsflächen tragen den Strom') && sc2.hints.some(h => /Strompfad zu schmal/.test(h)),
+  ok(bad.length >= 2 && bad.some(p => /Schiene links/.test(p.name)) && releaseState(thin).verdict === 'nicht fertig' && sc2.gates.some(g => !g.ok && g.title === 'Leistungsflächen tragen den Strom') && sc2.hints.some(h => /Strompfad zu schmal/.test(h)),
     `Gegenprobe mit 35 µm: ${bad.length} Strompfade zu schmal (${bad[0]?.name} ${bad[0]?.have}/${bad[0]?.need} mm) – „nicht fertig"`)
 
   // andere Kante: neu platziert, neu verlegt, wieder ohne Fehler
@@ -159,7 +160,8 @@ console.log('6 × 3 A Minus geschaltet mit ESP32-S3: 70 µm Kupfer, Wärmevias i
   ok(sh.length === 4 && sh.every(p => padRing(p) >= 0.254 && p.drill!.d === 0.6 && [1.2, 1.7].includes(p.drill!.w!)) && /Restring für 2 oz/.test(r.copper ?? ''), `USB-C-Schirmlaschen: Ring ${sh.map(p => padRing(p).toFixed(3)).join('/')} mm, Bohrung unverändert, im Bericht genannt`)
   ok(r.routing.open_after === 0 && e.length === 0, `verlegt, Regelprüfung ohne Fehler${e.length ? ' – ' + e.length + ': ' + e[0].text : ''}`)
   const sc = scoreDesign(b)
-  ok(sc.grade === 'bestellfertig', `Bewertung ${sc.score} (${sc.grade})${sc.grade !== 'bestellfertig' ? ': ' + sc.gates.filter(g => !g.ok).map(g => g.title).join(', ') : ''}`)
+  // Strom und Regeln sind in Ordnung; ob das Layout gut genug ist, sagt seit 0.9 die Layoutnote (quality.ts), nicht diese Prüfung
+  ok(sc.score >= 85 && sc.gates.every(g => g.ok && g.checked !== false) && !sc.reservations.length, `Prüfpunkte ${sc.score}, keine Sperre, kein Vorbehalt${sc.reservations.length ? ': ' + sc.reservations.join(', ') : ''}`)
 }
 {
   // Gegenprobe ohne Anheben: dieselben Laschen mit 0,2 mm Ring sind bei 2 oz ein Fehler, bei 1 oz nur ein Hinweis

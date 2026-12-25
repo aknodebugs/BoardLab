@@ -144,7 +144,7 @@ process.env.BOARDLAB_LIB = GRUND
       const plan = s.planDesign({ text }) as unknown as { blocks: { id: string }[]; blocking?: string[] }
       const ids = plan.blocks.map(b => b.id)
       ok(want.every(w => ids.some(i => i === w || i.startsWith(w + '_'))) && !plan.blocking?.length, `${title}: Plan mit ${ids.length} Bausteinen (${ids.join(', ')})`)
-      const built = s.buildDesign({}) as unknown as { parts: number; routing?: { open_after: number } }
+      const built = s.buildDesign({ approval: 'decide' }) as unknown as { parts: number; routing?: { open_after: number } }
       const score = s.scoreDesign({}) as unknown as { score: number; grade: string; gates: unknown[] }
       ok(built.parts > 5 && typeof score.score === 'number',
         `${title}: gebaut (${built.parts} Bauteile, offen nach Verlegen ${built.routing?.open_after ?? '–'}), Bewertung ${score.score} (${score.grade}) in ${Math.round((Date.now() - t0) / 1000)} s`)
