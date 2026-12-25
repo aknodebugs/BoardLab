@@ -9,6 +9,8 @@ import { catalogAnswer } from '../src/core/design/questions'
 import { parseRequirements } from '../src/core/design/requirements'
 import { isAntenna, isConnector } from '../src/core/design/place'
 import type { Board, Footprint } from '../src/core/model'
+import { addMountingHole } from '../src/core/edit/mountingHoles'
+import { runDrc } from '../src/core/drc'
 import { Mini, type PadSpec } from './fixtures/miniBoard'
 
 let failed = 0
@@ -94,6 +96,14 @@ console.log('Befestigungslöcher')
   const req = parseRequirements('Platine für eine kleine Drohne mit ESP32-S3').req, step = (r: typeof req, f: string, t: string) => catalogAnswer(r, f, t)!.req
   const r1 = step(req, 'drohne.rahmen', 'Vorhandener Rahmen, Lochbild 30,5 × 30,5 mm'), r2 = step(step(r1, 'exit.groesse', 'größer werden lassen'), 'befestigung', '4 Löcher M3 in den Ecken')
   ok(r1.board.w === 38 && r2.board.w === undefined && r2.board.holes?.pitch === 30.5, 'Rahmen mit Lochbild: Wächst die Platine, bleibt das Lochbild – auch nach der Antwort zur Befestigung')
+}
+console.log('Sperrbereich und T-förmiger Hof')
+{
+  // Hof wie bei einem Funkmodul: oben breites Antennenfeld, darunter der schmale Körper
+  const m = new Mini(60, 40); m.part('U1', { x: 30, y: 10 }, [{ n: '1', x: 0, y: 5, net: 'A' }])
+  const pts = [[10, 0], [50, 0], [50, 6], [40, 6], [40, 26], [20, 26], [20, 6], [10, 6], [10, 0]].map(([x, y]) => ({ x, y })); fp(m.board, 'U1').graphics = [{ layer: 'F.CrtYd', shape: { t: 'poly', pts, w: 0.05, fill: false } as never }]
+  const bad = (y: number) => runDrc(addMountingHole(m.board, { x: 46, y }, 'M3').board).violations.some(v => /steht im Sperrbereich/.test(v.text))
+  ok(!bad(12) && bad(5), 'Schraubenkopf unter dem Antennenfeld neben dem Körper ist frei, im Antennenfeld ein Fehler')
 }
 console.log('Fremde Bibliotheken')
 {
