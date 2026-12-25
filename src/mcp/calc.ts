@@ -1,6 +1,7 @@
 // Rechner für den MCP-Server und den Assistenten: dieselben Funktionen wie im Rechner der App (src/core/calc,
 // src/core/stackup.ts). Die calc_*-Werkzeuge lesen nur und brauchen kein offenes Projekt – außer für eine Lage (layer).
 import type { Board } from '../core/model'
+import { setOuterCopper, thickCopper, thickExtra } from '../core/edit/rings'
 import { trackCalc, traceCopper, viaCalc } from '../core/calc/trace'
 import { lineZ, pairZ, widthFor, type LineGeom } from '../core/calc/impedance'
 import { peakOf, spacingAll, mainsAdvice, IPC2221_SPACING, type SpacingCol } from '../core/calc/clearance'
@@ -156,16 +157,23 @@ export function calcResistors(a: CalcResistorsArgs) {
   throw new Error('value (nächster Normwert), vin + vout (Spannungsteiler) oder vref + vout (Regler-Rückführung) angeben.')
 }
 
-export interface SetStackupArgs { id: string; dielectrics?: { h: number; er: number; kind?: 'prepreg' | 'core' }[]; preview?: boolean }
+export interface SetStackupArgs { id?: string; /** Außenkupfer in µm */ outer_um?: 35 | 70; dielectrics?: { h: number; er: number; kind?: 'prepreg' | 'core' }[]; preview?: boolean }
 /** Lagenaufbau wählen; mit preview nur ansehen. Liefert die neue Platine (oder null bei preview). */
 export function setStackupTool(board: Board, a: SetStackupArgs): { board: Board | null; out: object } {
   a.dielectrics?.forEach((d, i) => { need(d.h, 10, `dielectrics[${i}].h (mm)`); need(d.er, 30, `dielectrics[${i}].er`, 1, true) })
   const diel: Dielectric[] | undefined = a.dielectrics?.map(d => ({ kind: d.kind ?? 'prepreg', h: d.h, er: d.er }))
-  const res = setStackup(board, a.id, diel)
+  if (!a.id && !a.outer_um) throw new Error('id (Lagenaufbau) oder outer_um (Außenkupfer 35 oder 70 µm) angeben.')
+  const res = a.id ? setStackup(board, a.id, diel) : { board, changes: [] as string[] }
+  let price: string | undefined
+  if (a.outer_um) {
+    if (a.outer_um === 70 && !thickCopper(res.board)) price = thickExtra(res.board)
+    const x = setOuterCopper(res.board, a.outer_um)
+    res.board = x.board; res.changes = [...res.changes.filter(c => !c.startsWith('Außenkupfer')), `Außenkupfer ${a.outer_um} µm`, ...(x.changed.length ? [`Restring angehoben an ${x.changed.length} Durchsteckpads (${[...new Set(x.changed.map(c => c.ref))].join(', ')})`] : [])]
+  }
   const st = stackupOf(res.board)
   return {
     board: a.preview ? null : res.board,
-    out: { applied: !a.preview, id: st.id, name: st.name, changes: res.changes, dielectrics: st.diel.map(d => ({ kind: d.kind, material: d.material, height_mm: d.h, er: d.er })), choices: Object.keys(STACKUPS).filter(k => STACKUPS[k].layers === board.copperLayers.length) }
+    out: { applied: !a.preview, ...(price ? { price, note: 'Beim Bestellen 2 oz angeben. Danach route_all: Breiten und Mindestabstände gelten neu.' } : {}), id: st.id, name: st.name, changes: res.changes, dielectrics: st.diel.map(d => ({ kind: d.kind, material: d.material, height_mm: d.h, er: d.er })), choices: Object.keys(STACKUPS).filter(k => STACKUPS[k].layers === board.copperLayers.length) }
   }
 }
 

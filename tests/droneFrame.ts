@@ -7,6 +7,10 @@ import { runDrc } from '../src/core/drc'
 import { ipc2221Width } from '../src/core/checks'
 import { freeWidthNet } from '../src/core/edit/pour'
 import { padOutline, polyArea, rotate } from '../src/core/geom'
+import { findPowerStage, pathText } from '../src/core/design/powerStage'
+import { inLine, spreadPaths, stagePaths } from '../src/core/design/spreadPaths'
+import { refillZones } from '../src/core/edit/pour'
+import type { Board } from '../src/core/model'
 import { Session } from '../src/mcp/session'
 
 let failed = 0
@@ -43,5 +47,21 @@ console.log('Strom in die Arme')
   ok(w.every(x => x >= need), `Akkufläche vom Verpolschutz bis zu jedem Motor breit genug: ${w.map(x => x.toFixed(1)).join(', ')} mm, nötig ${need.toFixed(2)} mm`)
   ok(groups.every(g => { const q = g.find(f => f.ref[0] === 'Q')!; return b.vias.filter(v => /GND/.test(b.nets[v.net]) && Math.hypot(v.at.x - q.at.x, v.at.y - q.at.y) < 5).length >= 3 }), 'Rückstrom: mindestens drei Masse-Vias am MOSFET')
 }
+console.log('Strompfade gerechnet')
+{
+  const st = findPowerStage(b)!, mine = (x: Board) => stagePaths(x, st).filter(p => !/→ U\d/.test(p.name)), good = mine(b), bus = st.bus, guard = b.footprints.find(f => f.ref === st.feed!.refs[0])!
+  ok(!inLine(b, st), 'die Motoren stehen nicht als Reihe an einer Kante')
+  ok(good.length >= 8 && good.every(x => x.ok) && good.some(x => /Klemme/.test(x.name)) && good.some(x => /Masse/.test(x.name)), `Hinweg, Rückweg und Schalter tragen den Strom ${good.filter(x => !x.ok).map(pathText).join('; ')}`)
+  const jack = b.footprints.filter(f => f.ref[0] === 'J' && f.pads.some(q => q.net === bus)), sum = spreadPaths(b, st)
+  ok(!sum.failed.length && sum.flows.nets.has(bus), 'Verteilung für Akku und Masse gelöst')
+  // eine fremde Bahn quer über den Arm bis auf einen Steg von rund 0,5 mm: muss auffallen, mit dem Strom dieses einen Arms (2 A, am Steg rasterbedingt bis rund 40 % zu hoch) statt der 8,5 A des Akkus
+  const j = jack.sort((p, q) => p.at.x + p.at.y - q.at.x - q.at.y)[0], arm = b.pourCutouts!.filter(k => k.bans?.join() === 'track,via').map(k => k.poly).filter(k => k.length === 4 && k.every(p => p.x < c.x - 15 && p.y < c.y - 15)).sort((p, q) => Math.abs(polyArea(q)) - Math.abs(polyArea(p)))[0]
+  const mid = { x: arm.reduce((s, p) => s + p.x, 0) / 4, y: arm.reduce((s, p) => s + p.y, 0) / 4 }, cut = (from: number) => refillZones({ ...b, tracks: [...b.tracks, { a: { x: mid.x + from / Math.SQRT2, y: mid.y - from / Math.SQRT2 }, b: { x: mid.x - 5.75 / Math.SQRT2, y: mid.y + 5.75 / Math.SQRT2 }, w: 0.2, layer: 'F.Cu', net: 0 }] }).board
+  const bad = mine(cut(3)).filter(x => !x.ok), wide = mine(cut(1)).filter(x => !x.ok)
+  ok(bad.length > 0 && bad.every(x => x.net === b.nets[bus] && x.amps > 1.4 && x.amps < 3.2), `Engstelle am Arm von ${j.ref} gefunden: ${bad.map(pathText).join('; ')}`)
+  ok(!wide.length, 'kürzere Bahn an derselben Stelle: Steg von 1,6 mm genügt')
+  ok(guard.pads.some(q => q.net === st.feed!.raw), 'Einspeisung läuft über den Verpolschutz')
+}
+
 console.log(failed ? `\n${failed} Fehler` : '\nDrohnenrahmen: alles in Ordnung')
 process.exit(failed ? 1 : 0)
