@@ -16,6 +16,7 @@ import { highSideDesign, highsideBlock, lowsideBlock, TERMINALS } from '../src/c
 import { buckHvBlock, revpolBlock, revpolDesign } from '../src/core/design/entry'
 import { LOAD_CAPS, loadCapBlock } from '../src/core/design/loads'
 import { MODULE_BLOCKS } from '../src/core/design/modules'
+import { usbSerial33 } from '../src/core/design/usbSerial'
 import { TP_SIZES, tpLibId } from '../src/core/edit/testpoints'
 import { FID_LIB_ID } from '../src/core/edit/fiducials'
 import { demoKicadPcb } from '../src/core/demo'
@@ -35,6 +36,8 @@ export interface Refs {
   origin: Map<string, string>
   /** LCSC-Nummern aller Bausteine und Entwürfe (für tools/preise.ts) */
   codes: Set<string>
+  /** Bestellnummer mit Bauform und Bezeichner, „C81598|Diode_SMD:D_SOD-123|D“ (für tools/drehtabelle.ts) */
+  pairs: Set<string>
 }
 
 /**
@@ -90,14 +93,14 @@ function requirementSweep(): Requirements[] {
 }
 
 export function collectRefs(): Refs {
-  const symbols = new Set<string>(), footprints = new Set<string>(), loose = new Set<string>(), origin = new Map<string, string>(), codes = new Set<string>()
+  const symbols = new Set<string>(), footprints = new Set<string>(), loose = new Set<string>(), origin = new Map<string, string>(), codes = new Set<string>(), pairs = new Set<string>()
   const note = (id: string, from: string) => { if (!origin.has(id)) origin.set(id, from) }
   const fromBlock = (b: CircuitBlock, from: string) => {
-    for (const p of b.parts) { if (p.lcsc) codes.add(p.lcsc); symbols.add(p.symbol); footprints.add(p.footprint); note(p.symbol, from); note(p.footprint, from) }
+    for (const p of b.parts) { if (p.lcsc) { codes.add(p.lcsc); pairs.add(`${p.lcsc}|${p.footprint}|${p.key.replace(/\d+$/, '')}`) } symbols.add(p.symbol); footprints.add(p.footprint); note(p.symbol, from); note(p.footprint, from) }
   }
 
   // 1. Bausteine und Erzeuger
-  for (const b of [...BLOCKS, ...MODULE_BLOCKS()]) fromBlock(b, `Baustein ${b.id}`)
+  for (const b of [...BLOCKS, ...MODULE_BLOCKS(), usbSerial33(true)]) fromBlock(b, `Baustein ${b.id}`)
   // 2–9 polig: so ruft plan.ts connectorBlock auf (eine einpolige Phoenix-Klemme gibt es in KiCad nicht)
   for (let n = 2; n <= 9; n++) {
     const nets = Array.from({ length: n }, (_, i) => `N${i + 1}`)
@@ -142,5 +145,5 @@ export function collectRefs(): Refs {
     const text = readFileSync(join(ROOT, rel), 'utf8')
     for (const m of text.matchAll(LIB_ID)) if (!notPart(m[1]) && !symbols.has(m[1]) && !footprints.has(m[1])) { loose.add(m[1]); note(m[1], rel) }
   }
-  return { symbols, footprints, loose, wholeLibs: ['power'], origin, codes }
+  return { symbols, footprints, loose, wholeLibs: ['power'], origin, codes, pairs }
 }

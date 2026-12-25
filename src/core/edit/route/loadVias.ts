@@ -1,15 +1,14 @@
 // Lastpfade zur Fläche: Transistor, Diode, Spule oder SMD-Klemme an einem Netz mit hohem Strom bekommt an ihrem Flächen-Pad so
 // viele Vias, wie der Strom verlangt – ein einzelnes 0,3-mm-Via trägt nur rund 1 A (IPC-2221, 10 K).
 import type { Board, Track, Vec2, Via } from '../../model'
-import { ipc2221Width } from '../../checks'
 import { netCurrents, viaCurrent } from '../../current/ampacity'
+import { ipc2221Current } from '../../checks'
 import { checkLayout } from '../copper'
 import { refillZones } from '../pour'
 import { Clearance } from './clear'
+import { ampsOf } from './trunk'
 
 const LOAD = /^(Q|D|L|F|J)\d/i, MAX = 4, r4 = (v: number) => Math.round(v * 1e4) / 1e4
-/** Strom (A), den eine Bahn dieser Breite nach IPC-2221 bei 10 K trägt */
-function ampsOf(w: number, t: number): number { let a = 0, b = 60; for (let i = 0; i < 30; i++) { const m = (a + b) / 2; if (ipc2221Width(m, t) < w) a = m; else b = m } return a }
 
 export function loadVias(board: Board, planes: Set<number>, width: (n: number) => number, via: { d: number; drill: number }): Board {
   const cur = netCurrents(board), one = viaCurrent(via.drill), t = board.copperThickness?.[board.copperLayers[0]] ?? 0.035, cl = new Clearance(board), tracks: Track[] = [], vias: Via[] = []
@@ -40,4 +39,29 @@ export function loadVias(board: Board, planes: Set<number>, width: (n: number) =
   if (!vias.length) return board
   const b = refillZones({ ...board, tracks: [...board.tracks, ...tracks], vias: [...board.vias, ...vias], edited: true }).board
   return checkLayout(b).airwires.length > checkLayout(board).airwires.length ? board : b
+}
+
+/**
+ * Durchgesteckte Pads von Steckern und Leistungsteilen, deren Strom die Stege der Wärmefalle nicht tragen, voll an die Flächen
+ * anbinden (Einspeisung, Motoranschluss, Masse zurück). Alle anderen behalten die Stege – sie löten sich leichter.
+ */
+export function solidLoads(board: Board, width: (n: number) => number): Board {
+  const pours = (board.pours ?? []).filter(p => !p.firm && p.connect === 'relief' && board.copperLayers.includes(p.layer)); if (!pours.length) return board
+  const cur = netCurrents(board), cu = (l: string) => board.copperThickness?.[l] ?? 0.035, outer = [board.copperLayers[0], board.copperLayers[board.copperLayers.length - 1]]
+  const amps = (n: number) => cur.get(n)?.current ?? (width(n) >= 0.8 ? ampsOf(width(n), cu(outer[0])) : 0)
+  // vier Stege je Lage
+  const carry = (n: number) => pours.filter(p => p.net === n).reduce((s, p) => s + 4 * ipc2221Current(p.spokeWidth, cu(p.layer), 10, outer.includes(p.layer)), 0)
+  let hit = false
+  const footprints = board.footprints.map(f => {
+    if (!LOAD.test(f.ref) || f.pads.length > 8 || !f.pads.some(p => p.type === 'thru')) return f
+    const all = Math.max(0, ...f.pads.filter(p => p.net > 0).map(p => amps(p.net)))
+    const pads = f.pads.map(p => {
+      if (p.type !== 'thru' || p.join?.how || !pours.some(q => q.net === p.net)) return p
+      const I = (amps(p.net) && f.pads.length > 2 ? Math.min(amps(p.net), all) : all) / f.pads.filter(q => q.net === p.net).length
+      if (I <= carry(p.net)) return p
+      hit = true; return { ...p, join: { ...p.join, how: 'solid' as const } }
+    })
+    return { ...f, pads }
+  })
+  return hit ? refillZones({ ...board, footprints, edited: true }).board : board
 }

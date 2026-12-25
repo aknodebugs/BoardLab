@@ -20,7 +20,7 @@ const COUNT_FEATURE: Record<CountKey, Feature | Extra> = { led: 'led', load: 'lo
 const COUNT_MAX: Record<CountKey, number> = { led: 16, load: 16, motor: 16, input: INPUT_MAX, button: BUTTON_MAX, pixel: 2000 }
 
 export const FEATURE_NAMES: Record<Feature, string> = { wifi: 'WLAN', 'usb-serial': 'USB-Seriell-Wandler', can: 'CAN-Bus', rs485: 'RS-485', i2c: 'I²C-Anschluss', motor: 'Motortreiber', led: 'Status-LEDs', load: 'Lastausgänge', lipo: 'Akku-Laden', crystal: 'Uhrenquarz' }
-export const EXTRA_NAMES: Record<Extra, string> = { protect: 'Eingangsschutz', vsense: 'Spannungsmessung', pwrled: 'Betriebs-LED', button: 'Taster', signal: 'Signaleingang', preamp: 'Vorverstärker', sma: 'SMA-Buchse', inputs: 'Optokoppler-Eingänge', busprotect: 'Busschutz', env: 'Klimasensor', imu: 'Lagesensor', oled: 'OLED-Anschluss', sd: 'SD-Karte', pixel: 'Ausgang für adressierbare LEDs' }
+export const EXTRA_NAMES: Record<Extra, string> = { isense: 'Strommessung', rfid: 'RFID-/NFC-Anschluss', protect: 'Eingangsschutz', vsense: 'Spannungsmessung', pwrled: 'Betriebs-LED', button: 'Taster', signal: 'Signaleingang', preamp: 'Vorverstärker', sma: 'SMA-Buchse', inputs: 'Optokoppler-Eingänge', busprotect: 'Busschutz', env: 'Klimasensor', imu: 'Lagesensor', oled: 'OLED-Anschluss', sd: 'SD-Karte', pixel: 'Ausgang für adressierbare LEDs' }
 
 // ---------- Stichwörter ----------
 
@@ -690,6 +690,7 @@ function applySeg(r: Requirements, seg: Seg, ctx?: Ctx): Requirements {
   // Ventile, Pumpen, Lüfter … statt oder neben Relais: der angenommene Spulenstrom gilt nicht mehr (der Plan rechnet dann mit 0,5 A);
   // „Relais für die Pumpen" schaltet die Pumpe über das Relais – an der Platine bleibt die Spule
   if (!amp && !less && has(p.req, 'load') && NONRELAY.test(text.replace(RELAY_FOR, ' ')) && out.loadCurrent !== undefined && out.loadCurrent <= 0.2) delete out.loadCurrent
+  if (p.req.relayAmps !== undefined && !less) { out.relayAmps = p.req.relayAmps; out.loadCurrent = 0.2 }
   if (p.req.board.w && p.req.board.h && (BOARD_CUE.test(text) || !names)) out.board = { ...out.board, w: p.req.board.w, h: p.req.board.h }
   if (p.req.board.layers && p.known.includes('board')) out.board = { ...out.board, layers: p.req.board.layers }
   if (p.known.includes('qty')) out.qty = p.req.qty

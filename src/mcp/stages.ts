@@ -41,12 +41,16 @@ export interface StageFacts {
   schParts: number; schErrors: number; parts: number; unplaced: number; overlaps: number
   tracks: number; open: number; ruleErrors: number
   reviewErrors: number
+  /** Abweichungen vom Wunsch, an der Platine gezählt (design/built.ts) */
+  wrong?: string[]
   /** Bild des jetzigen Stands angesehen */
   seen: boolean
   /** Note des jetzigen Stands; undefined = nicht bewertet */
   score?: number; rounds: number
   /** Schlussprüfung für den jetzigen Stand gelaufen */
   released: boolean
+  /** Schlussprüfung gelaufen, aber nicht bestanden: offene Punkte, die das Layout nicht löst */
+  pending?: string[]
   /** Fertigungsdaten für den jetzigen Stand geschrieben */
   exported: boolean
 }
@@ -77,6 +81,7 @@ export function stageOf(f: StageFacts, has: (tool: string) => boolean, via: AskV
   if (f.schErrors) return at(4, [`${f.schErrors} Fehler im Schaltplan beheben`], { tool: 'schematic_netlist', why: 'nennt die Fehler mit Pins' })
   if (f.schParts) done.push('Schaltplan ohne Fehler')
   if (f.schParts && !f.parts) return at(4, ['Schaltplan auf die Platine übernehmen'], { tool: 'sync_to_board', why: 'die Platine ist noch leer' })
+  if (f.wrong?.length) return at(4, f.wrong.map(w => `anders gebaut als gewünscht: ${w}`), { tool: 'plan_design', args: { answers: { 'counts.load': '<Anzahl>' } }, why: 'erst das Richtige bauen, dann verfeinern; hat der Nutzer es seitdem selbst so gewollt: accept_warning mit key "wish"' })
   if (f.reviewErrors) return at(5, [`${f.reviewErrors} Fehler in der Schaltungsprüfung klären`], { tool: 'design_review', why: 'Schaltungsfehler vor dem Verlegen beheben' })
   done.push('Schaltungsprüfung ohne Fehler (Pinbelegungen trotzdem mit dem Datenblatt abgleichen)')
   if (f.unplaced || f.overlaps) return at(6, [...(f.unplaced ? [`${f.unplaced} Bauteile liegen neben der Platine`] : []), ...(f.overlaps ? [`${f.overlaps} Kollisionen`] : [])], f.tracks ? { tool: 'place_parts', why: 'einzelne Teile setzen; auto_place entfernt alle Leiterbahnen' } : { tool: 'auto_place', why: 'erst anordnen, dann verlegen' }, PLACE_RULES)
@@ -87,9 +92,11 @@ export function stageOf(f: StageFacts, has: (tool: string) => boolean, via: AskV
   const look = has('critique_board') ? 'critique_board' : 'view_board'
   if (!f.seen) return at(8, ['Bild ansehen und die schlimmsten Stellen benennen'], { tool: look, why: 'Prüfungen sehen nicht alles – das Bild zeigt Umwege, dünne Versorgung und schlechte Anordnung' }, [...PLACE_RULES, ...ROUTE_RULES])
   done.push('Bild angesehen')
-  if (f.score === undefined) return at(9, ['Layout bewerten'], { tool: 'score_design', why: 'Vergleichswert für die Nachbesserung' }, LOOP_RULE)
-  if (f.score < GOOD_SCORE && f.rounds < MAX_ROUNDS) return at(9, [`Note ${f.score}, Ziel ${GOOD_SCORE} (Runde ${f.rounds + 1} von höchstens ${MAX_ROUNDS})`], { tool: look, why: 'die drei schlimmsten Stellen beheben (place_parts, reroute_nets, add_pour, add_track), dann neu bewerten' }, [...LOOP_RULE, ...ROUTE_RULES])
-  done.push(f.score >= GOOD_SCORE ? `Note ${f.score}` : `Note ${f.score} nach ${f.rounds} Runden – Mängel offen nennen`)
+  if (f.score === undefined && !f.released && !f.pending?.length) return at(9, ['Layout bewerten'], { tool: 'score_design', why: 'Vergleichswert für die Nachbesserung' }, LOOP_RULE)
+  if (f.score !== undefined && f.score < GOOD_SCORE && f.rounds < MAX_ROUNDS) return at(9, [`Note ${f.score}, Ziel ${GOOD_SCORE} (Runde ${f.rounds + 1} von höchstens ${MAX_ROUNDS})`], { tool: look, why: 'die drei schlimmsten Stellen beheben (place_parts, reroute_nets, add_pour, add_track), dann neu bewerten' }, [...LOOP_RULE, ...ROUTE_RULES])
+  if (f.score !== undefined) done.push(f.score >= GOOD_SCORE ? `Note ${f.score}` : `Note ${f.score} nach ${f.rounds} Runden – Mängel offen nennen`)
+  // schon geprüft, Rest ist Sache des Nutzers: nicht noch einmal prüfen, sondern fragen
+  if (!f.released && f.pending?.length) return at(10, f.pending, { tool: 'export_fab', why: 'erst dem Nutzer die offenen Punkte nennen und fragen: ergänzen (not_implemented nennt den Weg) oder so lassen? Nur nach seinem Ja aufrufen' })
   if (!f.released) return at(10, ['Schlussprüfung'], { tool: has('release_check') ? 'release_check' : 'run_checks', why: 'vorher nichts „fertig" nennen' })
   done.push('Schlussprüfung gelaufen – ihr Urteil gilt')
   if (!f.exported) return at(10, ['Offene Punkte dem Nutzer nennen, dann Fertigungsdaten schreiben'], { tool: 'export_fab', why: 'erst, wenn die Schlussprüfung keine Sperre nennt; bestellen muss der Nutzer selbst' })

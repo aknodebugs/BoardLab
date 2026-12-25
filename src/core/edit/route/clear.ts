@@ -4,6 +4,7 @@ import { isBanned, viaOn, type Board, type Track, type Vec2, type Via } from '..
 import { arcPoints, distToSegment, drillAxis, padOutline, pointInPoly } from '../../geom'
 import { limitsOf, netRules, padClearance, pairClearance, rulesOf } from '../../rules'
 import { segSeg } from '../copper'
+import { apart, apartNets } from './apart'
 import { freeCopper } from '../freeCopper'
 
 /** Hindernis: Linienzug (oder gefülltes Vieleck) mit halber Breite r; need = verlangter Abstand, wenn er fest ist */
@@ -19,9 +20,11 @@ export class Clearance {
   private stamp = new WeakMap<Obs, number>()
   private li: Map<string, number>
   private noVia: Vec2[][]
+  private iso: Map<number, number>
   constructor(private b: Board) {
     const rules = rulesOf(b), fab = limitsOf(rules, b)
     this.nr = netRules(b, rules); this.std = rules.clearance; this.hh = Math.max(0.3, fab.holeToHoleVia)
+    this.iso = apartNets(b)
     this.li = new Map(b.copperLayers.map((l, i) => [l, i]))
     const all = (1 << b.copperLayers.length) - 1, need = (n: number) => (m: number) => pairClearance(this.nr, m, n, this.std)
     for (const t of b.tracks) this.addTrack(t)
@@ -64,7 +67,7 @@ export class Clearance {
       if (this.stamp.get(o) === id || best < -1) continue
       this.stamp.set(o, id)
       if (o.box[0] > box[2] || o.box[2] < box[0] || o.box[1] > box[3] || o.box[3] < box[1]) continue
-      const copper = o.net !== net && (o.layers & ls) !== 0, hole = drill > 0 && o.hole !== undefined
+      const copper = o.net !== net && ((o.layers & ls) !== 0 || (o.layers !== 0 && apart(this.iso, o.net, net))), hole = drill > 0 && o.hole !== undefined
       if (!copper && !hole) continue
       const n = o.pts.length, m = o.closed ? n : n - 1
       let d = Infinity

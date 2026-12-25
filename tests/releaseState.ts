@@ -67,6 +67,8 @@ async function main() {
     for (const f of sup.fix) { const r = await T[f.tool](f.args); if (r.isError) ok(false, `${f.tool}: ${r.content[0].text}`) }
     const after = layoutQuality(s.board!).parts.find(p => p.key === 'supply')!.score!
     ok(after > before + 20 && checkLayout(s.board!).airwires.length === 0 && !runDrc(s.board!).violations.some(v => v.severity === 'error'), `„${sup.what}": Aufrufe ausgeführt, Versorgung ${before} → ${after}, nichts offen, kein Regelfehler`)
+    const hang = critique(b, { ...st, blockers: [{ ok: false, title: 'Leistungsflächen tragen den Strom', detail: 'Klemme → Verpolschutz (VBUS): 8,5 A braucht 5,8 mm, vorhanden 5,4 mm' }] }).items[0]
+    ok(hang.kind === 'sperre' && /70 µm/.test(hang.note ?? '') && Number.isFinite(hang.at.x), 'auch eine Sperre ohne eigenen Ort steht in der Kritik, ganz oben')
     // freier Platz: näher am Pin und ohne Überlappung
     const m = new Mini(); m.part('U1', { x: 20, y: 20 }, [{ n: '1', x: -2, y: 0, net: 'VCC' }, { n: '2', x: 2, y: 0, net: 'GND' }], { body: [5, 5] }).two('C1', 45, 30, 'VCC', 'GND').two('R1', 15.5, 20, 'X', 'Y')
     const at = spotNear(m.board, 'C1', m.net('VCC'), m.board.footprints[0].pads[0])

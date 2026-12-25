@@ -8,9 +8,11 @@ import { negotiate } from '../src/core/edit/route/negotiate'
 import { addPairRules, offsetInner, routePairs } from '../src/core/edit/route/pair'
 import { reroute, unroute } from '../src/core/edit/route/reroute'
 import { stitchGround } from '../src/core/edit/route/stitch'
-import { loadVias } from '../src/core/edit/route/loadVias'
-import { stripWidth, TRUNK } from '../src/core/edit/route/trunk'
+import { loadVias, solidLoads } from '../src/core/edit/route/loadVias'
+import { addTrunks, stripWidth, TRUNK } from '../src/core/edit/route/trunk'
 import { dropBad, pruneLoose } from '../src/core/edit/route/tidy'
+import { isolatedNets } from '../src/core/design/isolation'
+import { pointInPoly } from '../src/core/geom'
 import { netRules, rulesOf } from '../src/core/rules'
 import { routeMetrics } from '../src/core/quality/routeMetrics'
 import type { Board, Pour, Track, Via } from '../src/core/model'
@@ -31,7 +33,7 @@ const ic = (n: number, pitch: number, name: (i: number) => string): PadSpec[] =>
 console.log('Vertauschte Anschlüsse: Netze müssen sich ausweichen')
 const cross = new Mini(40, 30); cross.part('U1', { x: 10, y: 15 }, ic(8, 1.27, i => i < 8 ? '' : 'S' + (i - 8))).part('U2', { x: 28, y: 15 }, ic(8, 1.27, i => i < 8 ? 'S' + ((i * 3) % 8) : ''))
 {
-  const n = Array.from({ length: 8 }, (_, i) => cross.net('S' + i)), run = () => negotiate(cross.board, { nets: n.map(net => ({ net, w: 0.25, wn: 0.25, via: VIA, narrow: 2, viaFactor: 1 })), ms: 20000 })
+  const n = Array.from({ length: 8 }, (_, i) => cross.net('S' + i)), run = () => negotiate(cross.board, { nets: n.map(net => ({ net, w: 0.25, wn: 0.25, via: VIA, narrow: 2, viaFactor: 1 })), work: 1e8 })
   G.BOARDLAB_NO_WASM = false; const a = run(); G.BOARDLAB_NO_WASM = true; const b = run(); G.BOARDLAB_NO_WASM = false
   ok(!a.left.length && open(a.board) === 0, `alle 8 Netze verlegt (${a.rounds} Runden, ${a.board.vias.length} Vias)`)
   ok(!errors(a.board).length && on45(a.board), 'keine Regelfehler, nur 0/45/90°')
@@ -115,6 +117,68 @@ console.log('Versorgung mit hohem Strom')
   ok(at(12.95, 13.2) >= 2 && at(22.8, 12) === 0 && !errors(r).length && on45(r), `Lastpfad: ${at(12.95, 13.2)} Vias am Source-Pad, keine am Kondensator`)
 }
 
+{
+  // zwei Klemmen mit 6 A, dazwischen auf der Oberseite nur 1,4 mm Platz: Die Gegenseite führt mit, verbunden über Vias
+  const lane = (len: number, both = false) => {
+    const m = new Mini(50, 30); for (const [r, x] of [['J1', 6], ['J2', 44]] as const) m.part(r, { x, y: 15 }, [{ n: '1', x: 0, y: 0, w: 3.2, h: 3.2, net: 'VMOT' }])
+    for (const s of [-1, 1]) for (const l of both ? ['F.Cu', 'B.Cu'] : ['F.Cu']) m.track('X' + s, [[25 - len / 2, 15 + s * 1.05], [25 + len / 2, 15 + s * 1.05]], 0.3, l).track('X' + s, [[25, 15 + s * 1.05], [25, 15 + s * 14]], 0.3, l)
+    m.board.rules = { ...rulesOf(m.board), classes: [{ name: 'Strom 6 A', nets: ['VMOT'], trackWidth: 3.6, current: 6 }] } as Board['rules']; return m
+  }
+  const m = lane(14), n = m.net('VMOT'); m.track('VMOT', [[6, 15], [15.5, 15]], 3.6).track('VMOT', [[15.5, 15], [34.5, 15]], 1.4).track('VMOT', [[34.5, 15], [44, 15]], 3.6)
+  const r = addTrunks(m.board, new Set(), nn => nn === n ? 3.6 : 0.2, () => VIA), ov = r.vias.filter(v => v.net === n), wide = (b: Board) => runDrc(b).violations.filter(v => v.kind === 'width')
+  ok(open(r) === 0 && !errors(r).length && !!r.pours?.some(p => p.trunk && p.layer === 'B.Cu') && ov.length >= 6 && ov.every(v => v.stitch), `Engstelle auf 14 mm: zweite Lage führt mit, ${ov.length} Vias`)
+  ok(wide({ ...r, vias: r.vias.filter(v => v.net !== n) }).some(v => v.severity === 'error'), 'ohne diese Vias zählt die zweite Lage nicht: zu schmal')
+  ok(!unroute(r, [n]).vias.length, 'neu verlegen löst die Vias der zweiten Lage mit')
+  const one = (v: Via) => v.at.x < 25; ok(wide({ ...r, vias: r.vias.filter(v => v.net !== n || one(v)) }).some(v => v.severity === 'error'), 'Vias nur auf einer Seite der Engstelle reichen nicht')
+  // kurz und beidseits breit: Warnung mit gerechneter Erwärmung; lang: Fehler
+  const strip = (len: number) => { const x = lane(1).board, N = x.nets.indexOf('VMOT'), t = (a: number, b: number, w: number): Track => ({ layer: 'F.Cu', a: { x: a, y: 5 }, b: { x: b, y: 5 }, w, net: N }); return wide({ ...x, tracks: [t(6, 20, 3.6), t(20, 20 + len, 1.2), t(20 + len, 44, 3.6)] }) }
+  const s = strip(3), l = strip(15)
+  ok(s.length === 1 && s[0].severity === 'warn' && /kurze Engstelle \(3 mm\).*geschätzt/.test(s[0].text), 'kurze Engstelle zwischen breitem Kupfer: Warnung mit Erwärmung'); ok(l.length === 1 && l[0].severity === 'error', '15 mm lang: Fehler')
+  // Handrechnung: beidseits gekühlt I²·ρ(60 °C)·l/A · l/(8·k·A) mit 6 A, 3 mm, 1,2 × 0,035 mm
+  const A = 1.2e-3 * 35e-6, dT = 36 * (1 / 58e6) * (1 + 0.00393 * 40) * 0.003 / A * 0.003 / (8 * 385 * A), said = +(/höchstens ([\d,]+) K/.exec(s[0].text)?.[1] ?? '0').replace(',', '.')
+  ok(Math.abs(said - dT) < 0.15, `Erwärmung ${said} K, Handrechnung ${dT.toFixed(2)} K`)
+}
+{
+  // Einspeisung 8 A über ein durchgestecktes Pad an der Fläche: Vier Stege tragen das nicht, also voll angebunden; Signalstecker behält sie
+  const m = new Mini(40, 30), g = m.net('GND'), o = [{ x: 0.5, y: 0.5 }, { x: 39.5, y: 0.5 }, { x: 39.5, y: 29.5 }, { x: 0.5, y: 29.5 }]
+  for (const [r, x, a] of [['J1', 8, 'VBAT'], ['J2', 30, 'SDA']] as const) m.part(r, { x, y: 15 }, [{ n: '1', x: 0, y: -1.27, w: 1.7, h: 1.7, net: a }, { n: '2', x: 0, y: 1.27, w: 1.7, h: 1.7, net: 'GND' }], { thru: 1 })
+  m.board.pours = [{ layer: 'B.Cu', net: g, outline: o, clearance: 0.2, edgeClearance: 0.3, minWidth: 0.2, connect: 'relief', thermalGap: 0.25, spokeWidth: 0.3, removeIslands: true, priority: 0 } as Pour]
+  const r = solidLoads(refillZones(m.board).board, n => n === m.net('VBAT') ? 5.3 : 0.25), how = (ref: string) => r.footprints.find(f => f.ref === ref)!.pads[1].join?.how
+  ok(how('J1') === 'solid' && how('J2') === undefined, 'Masse zur Einspeisung voll angebunden, am Signalstecker bleiben die Stege')
+}
+
+console.log('Wege, die ein Mensch nicht nähme')
+{
+  // Signal gegenüber: gerade durch den Regler oder zwischen den Steckerstiften hindurch wäre kürzer
+  const run = (part: (m: Mini) => void) => { const m = new Mini(40, 30); m.part('R1', { x: 4, y: 15 }, [{ n: '1', x: 0, y: 0, net: 'SIG' }]).part('R2', { x: 36, y: 15 }, [{ n: '1', x: 0, y: 0, net: 'SIG' }]); part(m); const r = routeAll(m.board, opts(m.board, { nets: [m.net('SIG')] })); return { r, t: r.board.tracks.filter(t => t.net === m.net('SIG')) } }
+  const through = (ts: Track[], x0: number, y0: number, x1: number, y1: number) => ts.some(t => Array.from({ length: 41 }, (_, i) => ({ x: t.a.x + (t.b.x - t.a.x) * i / 40, y: t.a.y + (t.b.y - t.a.y) * i / 40 })).some(p => p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1))
+  const u = run(m => m.part('U1', { x: 20, y: 15 }, [{ n: '1', x: -2.3, y: 3, w: 1, h: 1.5, net: 'A' }, { n: '2', x: 0, y: 3, w: 1, h: 1.5, net: 'B' }, { n: '3', x: 2.3, y: 3, w: 1, h: 1.5, net: 'C' }, { n: '4', x: 0, y: -3, w: 3.6, h: 1.5, net: 'B' }]))
+  ok(u.r.open === 0 && !through(u.t.filter(t => t.layer === 'F.Cu'), 17.7, 12.8, 22.3, 17.2), 'Signal läuft nicht zwischen den Anschlüssen des Reglers hindurch')
+  const j = run(m => m.part('J1', { x: 20, y: 15 }, Array.from({ length: 4 }, (_, i) => ({ n: String(i + 1), x: 0, y: (i - 1.5) * 2.54, w: 1.7, h: 1.7, net: 'P' + i })), { thru: 1 }))
+  ok(j.r.open === 0 && !through(j.t, 19.5, 11, 20.5, 19), 'Signal läuft außen um den Stecker statt zwischen den Stiften')
+  const l = run(m => m.two('L1', 20, 15, 'SW', 'OUT', { dx: 2.5 })); ok(l.r.open === 0 && !through(l.t.filter(t => t.layer === 'F.Cu'), 18, 14.7, 22, 15.3), 'Signal läuft nicht unter der Drossel')
+}
+
+console.log('Getrennte Eingangsseite')
+{
+  // Optokoppler; der Eingang liegt quer im Weg, +3V3 muss von links nach rechts
+  const m = new Mini(40, 40), g = m.net('GND'), o = [{ x: 0.5, y: 0.5 }, { x: 39.5, y: 0.5 }, { x: 39.5, y: 39.5 }, { x: 0.5, y: 39.5 }]
+  m.part('U1', { x: 20, y: 28 }, [{ n: '1', x: -1.27, y: -3.8, net: 'E_A' }, { n: '2', x: 1.27, y: -3.8, net: 'E_K' }, { n: '3', x: 1.27, y: 3.8, net: 'GND' }, { n: '4', x: -1.27, y: 3.8, net: 'IN' }], { value: 'LTV-817S' })
+    .two('R1', 14, 14, 'E1', 'E_A').part('J1', { x: 20, y: 4 }, [{ n: '1', x: -2.5, y: 0, w: 2, h: 2, net: 'E1' }, { n: '2', x: 2.5, y: 0, w: 2, h: 2, net: 'E_K' }], { thru: 1.2 })
+    .two('C1', 4, 16, '+3V3', 'GND').two('C2', 36, 16, '+3V3', 'GND').two('R2', 30, 34, 'IN', '+3V3')
+  m.board.pours = ['F.Cu', 'B.Cu'].map((layer): Pour => ({ layer, net: g, outline: o, clearance: 0.2, edgeClearance: 0.3, minWidth: 0.2, connect: 'relief', thermalGap: 0.25, spokeWidth: 0.3, removeIslands: true, priority: 0 }))
+  const rules = rulesOf(m.board), iso = isolatedNets(m.board).map(n => m.board.nets[n]), with2 = { ...m.board, rules: { ...rules, classes: [...rules.classes, { name: 'Getrennt', nets: iso, clearance: 2, inner: 0.2 }] } } as Board
+  const S = new Set(iso.map(n => m.board.nets.indexOf(n)))
+  /** kleinster Abstand über alle Lagen hinweg zwischen den beiden Seiten */
+  const gap = (b: Board) => { const dots = (a: { x: number; y: number }, c: { x: number; y: number }, w: number) => Array.from({ length: 41 }, (_, i) => ({ x: a.x + (c.x - a.x) * i / 40, y: a.y + (c.y - a.y) * i / 40, r: w / 2 })), side = (x: boolean) => [...b.tracks.filter(t => S.has(t.net) === x).flatMap(t => dots(t.a, t.b, t.w)), ...b.vias.filter(v => S.has(v.net) === x).map(v => ({ ...v.at, r: v.d / 2 })), ...b.footprints.flatMap(f => f.pads.filter(p => p.net > 0 && S.has(p.net) === x).map(p => ({ ...p.at, r: Math.min(p.size.x, p.size.y) / 2 })))]
+    const A = side(true), C = [...side(false), ...b.zones.filter(z => !S.has(z.net)).flatMap(z => [...z.polys, ...(z.holes ?? []).flat()].flatMap(q => q.map(p => ({ ...p, r: 0 }))))]; let min = Infinity; for (const p of A) for (const q of C) min = Math.min(min, Math.hypot(p.x - q.x, p.y - q.y) - p.r - q.r); return min }
+  const r = routeAll(refillZones(with2).board, opts(with2))
+  ok(iso.length === 3 && r.open === 0 && open(r.board) === 0 && !errors(r.board).length, 'verlegt ohne Regelfehler'); const d = gap(r.board)
+  ok(d >= 1.97, `fremdes Kupfer hält auf allen Lagen Abstand: ${d.toFixed(2)} mm, verlangt 2 mm`)
+  const z = r.board.zones.filter(z => z.net === g && z.layer === 'B.Cu'); ok(!z.some(q => q.polys.some((p, i) => pointInPoly(14, 14, p) && !(q.holes?.[i] ?? []).some(h => pointInPoly(14, 14, h)))), 'keine Masse auf der Rückseite unter der Eingangsseite')
+  const free = refillZones({ ...m.board, pours: m.board.pours!.map(p => ({ ...p, removeIslands: false })) }).board; ok(free.zones.some(q => q.layer === 'B.Cu' && q.polys.some((p, i) => pointInPoly(14, 14, p) && !(q.holes?.[i] ?? []).some(h => pointInPoly(14, 14, h)))), 'ohne die Netzklasse bleibt die Füllung wie bisher')
+}
+
 console.log('Bausteine')
 {
   const oi = offsetInner([{ x: 0, y: 0 }, { x: 5, y: 5 }, { x: 5.1, y: 5 }, { x: 8, y: 2.1 }], -0.2)
@@ -136,5 +200,15 @@ console.log('Stopp und Zeitgrenze')
   const s = routeAll(bare, opts(bare, { shouldStop: () => true })); ok(!!s.stopped && analyzeCopper(s.board, 0).owners.length > 0, 'sofort gestoppt: gültige Platine')
   let hits = 0; const c = routeAll(bare, opts(bare, { cancelled: () => ++hits > 40 })); ok(c.board === bare && !!c.stopped && c.open === open(bare), 'Abbruch mitten im Verlegen: Platine unverändert zurück')
   const t = Date.now(), r = routeAll(cross.board, opts(cross.board, { budget: 6000 })); ok(Date.now() - t < 12000 && open(r.board) === 0, `mit 6 s Vorgabe fertig nach ${((Date.now() - t) / 1000).toFixed(1)} s`)
+}
+
+console.log('Gleiches Ergebnis unabhängig von der Rechenlast')
+{
+  // Uhr läuft 20-mal so schnell: So sähe ein stark ausgelasteter Rechner aus
+  const real = Date.now, t0 = real(), slow = <T>(f: () => T): T => { Date.now = () => t0 + (real() - t0) * 20; try { return f() } finally { Date.now = real } }
+  const img = (b: Board) => JSON.stringify([b.tracks, b.vias, b.pours?.length])
+  for (const [name, b, o] of [['Masseflächen', bare, {}], ['vertauschte Anschlüsse', cross.board, {}], ['knapper Aufwand', bare, { work: 2e5 }]] as [string, Board, Partial<RouteAllOptions>][]) {
+    const a = img(routeAll(b, opts(b, o)).board); ok(a === img(routeAll(b, opts(b, o)).board) && a === img(slow(() => routeAll(b, opts(b, o)).board)), `${name}: zweimal und unter Last dieselbe Platine`)
+  }
 }
 console.log(failed ? `\n${failed} FEHLER` : '\nAlles bestanden'); process.exit(failed ? 1 : 0)

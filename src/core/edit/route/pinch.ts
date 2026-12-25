@@ -1,0 +1,66 @@
+// Kurze Engstellen einer Versorgung: Die Sollbreite nach IPC-2221 gilt für lange Bahnen. Ein kurzes schmales Stück zwischen
+// breitem Kupfer gibt seine Wärme an die Enden ab. Gerechnet wird nur diese Wärmeleitung im Kupfer, ohne Kühlung durch Luft und
+// Träger, und in jedem Stück mit dem vollen Strom des Netzes (auch in Abzweigen, die weniger führen) – beides rechnet zu warm:
+//   Wärme je Stück q = I² · ρ · l / (w · t), Leitwert G = k · w · t / l, je zur Hälfte an seinen Enden; Knoten am breiten
+//   Kupfer bleiben kalt, die übrigen folgen aus der Wärmebilanz; in der Mitte eines Stücks kommen q / (8 · G) dazu
+import type { Board, Track, Vec2 } from '../../model'
+import { distToSegment } from '../../geom'
+import { rhoCu } from '../../calc/copper'
+import { netCurrents } from '../../current/ampacity'
+import { neckSegments } from '../../drc'
+import { rulesOf, type DesignRules } from '../../rules'
+import { stripWidth } from './trunk'
+
+/** Zulässige Erwärmung (K) einer Engstelle: dieselben 10 K, aus denen die Strombreite der Netzklasse kommt */
+export const PINCH_DT = 10
+/** Wärmeleitfähigkeit von Leiterplattenkupfer, W/(m·K) (Graebner, siehe thermal/solver.ts) */
+const K_CU = 385
+
+/**
+ * Erwärmung je zusammenhängender Engstelle. weak: zu schmale Bahnen mit ihrer nutzbaren Breite; amps: Strom des Netzes.
+ * Fehlt einer Bahn der Eintrag im Ergebnis, ist nichts gerechnet: kein Strom bekannt oder kein breites Kupfer angeschlossen.
+ */
+export function pinchHeat(board: Board, weak: Map<Track, number>, amps: (net: number) => number | undefined, necks: Set<Track>): Map<Track, { dT: number; len: number }> {
+  const out = new Map<Track, { dT: number; len: number }>(), left = new Set(weak.keys())
+  const near = (t: Track, p: Vec2) => distToSegment(p, t.a, t.b) <= t.w / 2, touch = (s: Track, t: Track) => s.net === t.net && s.layer === t.layer && (near(s, t.a) || near(s, t.b) || near(t, s.a) || near(t, s.b))
+  for (const first of weak.keys()) {
+    if (!left.delete(first)) continue
+    const part = [first]; for (const t of part) for (const s of left) if (touch(s, t)) { left.delete(s); part.push(s) }
+    const I = amps(first.net); if (!I) continue
+    const h = (board.copperThickness?.[first.layer] ?? 0.035) / 1000, rho = rhoCu(60)
+    // Knoten: Enden der Stücke und Stellen, an denen ein anderes Stück einmündet
+    const nodes: Vec2[] = [], node = (p: Vec2) => { let i = nodes.findIndex(q => Math.hypot(q.x - p.x, q.y - p.y) < 0.02); if (i < 0) i = nodes.push(p) - 1; return i }
+    const edges: { a: number; b: number; g: number; q: number }[] = []; let len = 0
+    for (const t of part) {
+      const L = Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y); if (L < 1e-6) continue; len += L
+      const at = (p: Vec2) => Math.max(0, Math.min(1, ((p.x - t.a.x) * (t.b.x - t.a.x) + (p.y - t.a.y) * (t.b.y - t.a.y)) / L / L)), cuts = [t.a, t.b, ...part.flatMap(s => s === t ? [] : [s.a, s.b].filter(p => near(t, p)))].map(p => ({ p, f: at(p) })).sort((p, q) => p.f - q.f)
+      const A = weak.get(t)! / 1000 * h
+      for (let i = 1; i < cuts.length; i++) { const a = node(cuts[i - 1].p), b = node(cuts[i].p), l = (cuts[i].f - cuts[i - 1].f) * L / 1000; if (a !== b) edges.push({ a, b, g: K_CU * A / Math.max(l, 1e-6), q: I * I * rho * l / A }) }
+    }
+    // breites Kupfer: eine Bahn in Sollbreite oder eine, die in der Leistungsfläche breit genug ist (nicht der Hals am Pad)
+    const others = board.tracks.filter(t => t.net === first.net && t.layer === first.layer && !weak.has(t) && !necks.has(t)), cold = nodes.map(p => others.some(t => near(t, p)))
+    if (!cold.includes(true)) continue
+    const T = nodes.map(() => 0), G = nodes.map(() => 0), Q = nodes.map(() => 0); for (const e of edges) { G[e.a] += e.g; G[e.b] += e.g; Q[e.a] += e.q / 2; Q[e.b] += e.q / 2 }
+    for (let k = 0; k < 4000; k++) { let d = 0; const S = Q.slice(); for (const e of edges) { S[e.a] += e.g * T[e.b]; S[e.b] += e.g * T[e.a] } for (let i = 0; i < T.length; i++) if (!cold[i] && G[i]) { const v = S[i] / G[i]; d = Math.max(d, Math.abs(v - T[i])); T[i] = v } if (d < 1e-4) break }
+    // ohne Weg zum breiten Kupfer ist nichts gerechnet
+    const seen = new Set(nodes.map((_, i) => i).filter(i => cold[i])); for (let more = true; more;) { more = false; for (const e of edges) if (seen.has(e.a) !== seen.has(e.b)) { seen.add(e.a); seen.add(e.b); more = true } }
+    if (seen.size < nodes.length) continue
+    const dT = Math.max(...edges.map(e => Math.max(T[e.a], T[e.b]) + e.q / (8 * e.g)))
+    for (const t of part) out.set(t, { dT, len })
+  }
+  return out
+}
+
+export interface Thin { t: Track; /** nutzbare Kupferbreite und verlangte Breite, mm */ w: number; limit: number; /** kurze Engstelle, deren Erwärmung unter PINCH_DT bleibt */ short: boolean; heat?: { dT: number; len: number } }
+/** Bahnen, an denen das Kupfer schmaler als die Netzregel ist; Hälse am Pad ausgenommen, Leistungsflächen mitgemessen */
+export function thinTracks(board: Board, need: (net: number) => number, rules: DesignRules = rulesOf(board)): Thin[] {
+  const necks = neckSegments(board, rules.trackWidth, t => need(t.net)), thin = new Map<Track, number>()
+  for (const [i, t] of board.tracks.entries()) {
+    const limit = need(t.net); if (!t.layer.endsWith('.Cu') || t.w >= limit - 1e-6 || necks.has(i)) continue
+    // in einer Leistungsfläche zählt das Kupfer quer zur Bahn, nicht die Bahn allein
+    const w = stripWidth(board, t, limit); if (w < limit - 1e-6) thin.set(t, w)
+  }
+  if (!thin.size) return []
+  const amps = netCurrents(board, rules), heat = pinchHeat(board, thin, n => amps.get(n)?.current, new Set([...necks].map(i => board.tracks[i]).filter(t => stripWidth(board, t, need(t.net)) < need(t.net) - 1e-6)))
+  return [...thin].map(([t, w]) => { const h = heat.get(t); return { t, w, limit: need(t.net), heat: h, short: !!h && h.dT <= PINCH_DT && t.w >= rules.trackWidth - 1e-6 } })
+}
