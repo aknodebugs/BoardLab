@@ -4,7 +4,7 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 ## Inhalt
 
-**Einstieg:** [Überblick: so ist BoardLab aufgebaut](#t-start) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Mit Claude verbinden: BoardLab in der Claude-App benutzen](#t-claude-connect) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Lokales Modell einlernen](#t-assistant-tune) · [Wissen des Assistenten: Fachwissen, eigene Unterlagen, anlernen](#t-assistant-wissen) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Eigene Eingaben: was mit der Platine gespeichert wird](#t-inputs) · [Automatische Sicherung und Wiederherstellen](#t-backup) · [Updates: neue Versionen von GitHub](#t-update) · [Hilfe und Tutorials benutzen](#t-help) · [Befehlspalette (Strg+K)](#t-palette) · [Tastenkürzel](#t-shortcuts)
+**Einstieg:** [Überblick: so ist BoardLab aufgebaut](#t-start) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Mit Claude verbinden: BoardLab in der Claude-App benutzen](#t-claude-connect) · [Claude live zusehen: Stufen, Hinweis, Pause, Anhalten](#t-claude-live) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Lokales Modell einlernen](#t-assistant-tune) · [Wissen des Assistenten: Fachwissen, eigene Unterlagen, anlernen](#t-assistant-wissen) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Eigene Eingaben: was mit der Platine gespeichert wird](#t-inputs) · [Automatische Sicherung und Wiederherstellen](#t-backup) · [Updates: neue Versionen von GitHub](#t-update) · [Hilfe und Tutorials benutzen](#t-help) · [Befehlspalette (Strg+K)](#t-palette) · [Tastenkürzel](#t-shortcuts)
 
 **Ansicht:** [3D-Ansicht](#t-view) · [Aussehen und Aufbau der Platine](#t-view-board) · [Beschriftung in der Ansicht: alle Texte in einer Liste](#t-view-labels) · [Echte 3D-Modelle automatisch zuordnen](#t-auto-models) · [3D-Modell für Fusion 360 & Co. (STEP)](#t-step-export) · [Gehäuse zum Drucken](#t-case)
 
@@ -12,7 +12,7 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 **Layout:** [Layout: Überblick](#t-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route) · [Leiterbahnbreite ändern, ganzen Pfad wählen, Einschnürung](#t-layout-width) · [Ansicht drehen und von unten ansehen](#t-layout-view) · [Fremde Bahnen wegschieben (Push-and-Shove)](#t-layout-shove) · [Offene Verbindungen fertig verlegen lassen](#t-layout-open) · [Kupferflächen und Vias](#t-layout-pour) · [Sacklöcher und verdeckte Vias](#t-blind-vias) · [Platinenumriss – auch frei geformt aus SVG oder DXF](#t-layout-outline) · [Ecken abrunden](#t-layout-fillet) · [Auf genaue Koordinaten setzen](#t-layout-coords) · [Beschriftung bearbeiten: Texte, Bezeichner und Logos verschieben, drehen, skalieren](#t-layout-labels) · [Kupferlagen: 1, 2, 4 oder 6 wählen und jederzeit ändern](#t-layers) · [Lagen und Anzeige](#t-layout-layers) · [Skizzieren mit Maßen und Abhängigkeiten](#t-sketch) · [Skizze: Abhängigkeiten](#t-sketch-constraints) · [Skizze: Bemaßen – Länge, Abstand, Winkel, R und Ø](#t-sketch-dims) · [Skizze ändern: Stutzen, Dehnen, Versatz, Spiegeln, Muster](#t-sketch-modify) · [Skizze: Parameter und Formeln](#t-sketch-params) · [Skizze: Bohrungen, Kupferflächen, Sperrbereiche](#t-sketch-features) · [Skizze: Umriss und Bohrungen projizieren](#t-sketch-project) · [Regelprüfung im Layout](#t-layout-drc) · [Regeln und Netzklassen](#t-layout-rules) · [Strom je Leiterbahn](#t-layout-current) · [Rechner: Leiterbahn, Via, Impedanz, Abstand, Widerstände](#t-calc) · [Längenabgleich und Differenzpaare](#t-layout-length) · [Netzübersicht: alle Netze mit Länge, Vias und Stand](#t-layout-nets) · [Feinschliff: Teardrops, Via-Stitching, Prüfpunkte, Beschriftung, Logo](#t-layout-finish) · [Prüfpunkte und Passermarken](#t-layout-testpoints) · [Hülse: Kupferdicke in Vias](#t-via-plating)
 
-**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Beschaltung, Auslastung und Energiepfad](#t-check-wiring) · [Belastungsprobe: hält die Platine an ihren Grenzen?](#t-stress-test) · [Chip für Chip: jeder Anschluss einzeln geprüft](#t-chip-review) · [Fertigung und Bestückung: was der Fertiger beanstanden würde](#t-check-dfm) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Woher ein Wert kommt und was der Bereich bedeutet](#t-basis) · [Wie genau sind die Rechnungen?](#t-accuracy) · [Messen: der Prüfstand](#t-measure) · [Prüfstand: Befunde, Vorschläge und Bericht](#t-bench-findings) · [Firmware: Arduino-Sketch auf der eigenen Schaltung](#t-firmware) · [Inbetriebnahme-Checkliste](#t-bringup) · [Datenblätter lesen und zitieren](#t-datasheets) · [Prüfungen: Soll gegen Ist](#t-expect) · [Untersuchen: Einschalten, Verlauf, Kennlinie, Streuung, Fehler](#t-circuit-sim) · [Warnungen freigeben](#t-waivers) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Verlustleistung: woher sie kommt und was fehlt](#t-losses) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Strom je Via](#t-current-vias) · [Wärme je Lage: Ober- und Unterseite, Innenlagen](#t-thermal-layers) · [EMV-Analyse](#t-emc) · [Wärme: Messung gegen Rechnung](#t-thermal-measure) · [Schaltregler: heiße Schleife](#t-hot-loop) · [Steckverbinder zwischen Platinen](#t-connector-mate)
+**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Layoutnote: wie gut ist die Platine gezeichnet?](#t-score-layout) · [Kritik: die schlechtesten Stellen mit Nummern](#t-critique) · [Auftrag und Annahmen: ist gebaut, was du wolltest?](#t-design-wish) · [Spannung an einem Netz eintragen](#t-net-volts) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Beschaltung, Auslastung und Energiepfad](#t-check-wiring) · [Belastungsprobe: hält die Platine an ihren Grenzen?](#t-stress-test) · [Chip für Chip: jeder Anschluss einzeln geprüft](#t-chip-review) · [Fertigung und Bestückung: was der Fertiger beanstanden würde](#t-check-dfm) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Woher ein Wert kommt und was der Bereich bedeutet](#t-basis) · [Wie genau sind die Rechnungen?](#t-accuracy) · [Messen: der Prüfstand](#t-measure) · [Prüfstand: Befunde, Vorschläge und Bericht](#t-bench-findings) · [Firmware: Arduino-Sketch auf der eigenen Schaltung](#t-firmware) · [Inbetriebnahme-Checkliste](#t-bringup) · [Datenblätter lesen und zitieren](#t-datasheets) · [Prüfungen: Soll gegen Ist](#t-expect) · [Untersuchen: Einschalten, Verlauf, Kennlinie, Streuung, Fehler](#t-circuit-sim) · [Warnungen freigeben](#t-waivers) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Verlustleistung: woher sie kommt und was fehlt](#t-losses) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Strom je Via](#t-current-vias) · [Wärme je Lage: Ober- und Unterseite, Innenlagen](#t-thermal-layers) · [EMV-Analyse](#t-emc) · [Wärme: Messung gegen Rechnung](#t-thermal-measure) · [Schaltregler: heiße Schleife](#t-hot-loop) · [Steckverbinder zwischen Platinen](#t-connector-mate)
 
 **Bestellen:** [Für KiCad speichern: Platine und Regeln](#t-kicad-export) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Preisschätzung und günstigere Teile](#t-bom-price) · [Fertiger vergleichen (Preis-Richtwert)](#t-bom-compare) · [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Bestückungsvorschau, Drehung und Pin 1](#t-bom-assembly) · [Dateien für die Fertigung erzeugen und prüfen](#t-bom-fab) · [Fertigungspaket prüfen: Passen die Dateien zur Platine?](#t-package-check) · [Freigabebündel: ein Stand zum Ablegen](#t-release-bundle)
 
@@ -73,7 +73,7 @@ Die Zeile steht in jedem Schritt über der Arbeitsfläche. Ein Klick auf einen E
 
 #### Elektrik
 
-Die Karte zeigt je Netz Dauerstrom, Spannungsabfall und Erwärmung, dazu die Differenzpaare mit ihrer Impedanz. Fehlt ein Strom, trägst du ihn direkt in der Zeile ein.
+Die Karte zeigt je Netz Dauerstrom, Spannungsabfall und Erwärmung, dazu die Spannungen und die Differenzpaare mit ihrer Impedanz. Fehlt ein Strom, trägst du ihn direkt in der Zeile ein.
 
 - **≤** vor einem Wert heißt Obergrenze: Gerechnet ist mit dem vollen Netzstrom in jedem Stück. Den wirklichen Verlauf rechnet **Strom & Wärme**.
 - Neben dem Strom steht seine Herkunft: am Netz eingetragen, aus Strom & Wärme, aus der Simulation oder aus der Netzklasse. Es gilt der größere Wert.
@@ -92,7 +92,7 @@ Die Karte zeigt je Netz Dauerstrom, Spannungsabfall und Erwärmung, dazu die Dif
 
 > ⚠️ **Achtung:** Ein grünes Häkchen gilt nur für das, was geprüft wird. Was die Prüfungen nicht sehen, steht unter „Nicht geprüft: was das heißt und was offen bleibt".
 
-Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Strom je Leiterbahn](#t-layout-current) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Freigabebündel: ein Stand zum Ablegen](#t-release-bundle)
+Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Spannung an einem Netz eintragen](#t-net-volts) · [Strom je Leiterbahn](#t-layout-current) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Freigabebündel: ein Stand zum Ablegen](#t-release-bundle)
 
 <a id="t-assistant"></a>
 ### Assistent: in Worten sagen, was gebaut werden soll
@@ -175,20 +175,44 @@ Auf dem Startbildschirm oder über **Strg+K** → „Mit Claude verbinden …" �
 
 Die Datei `BoardLab-Claude-….mcpb` installiert die Claude-Desktop-App als Erweiterung, auch auf einem Rechner ohne BoardLab. Auf einem Rechner nur einen der beiden Wege benutzen, sonst erscheinen alle Werkzeuge doppelt.
 
-#### Live zusehen
-
-- Ist BoardLab offen, während Claude arbeitet, zeigt das Fenster jeden Stand mit: Schaltplan, Bauteile, Leiterbahnen. Oben steht, was Claude gerade tut.
-- Ist noch kein Projekt offen, beginnt das von selbst. Sonst erscheint ein Hinweis mit **Live ansehen**; dein offenes Projekt bleibt, bis du klickst.
-- **Hinweis an Claude** oben eintippen: Claude liest ihn vor dem nächsten Schritt. Was du in Layout oder Schaltplan ausgewählt hast, geht mit.
-- **Pause** lässt den laufenden Schritt zu Ende gehen und hält den nächsten an. **Anhalten** bricht sofort ab; die Platine steht dann wie vor diesem Schritt. Mit **Fortsetzen** geht es weiter.
-- Änderst du selbst etwas oder klickst auf **Nicht mehr folgen**, gehört der gezeigte Stand dir. Claude arbeitet an seiner Kopie weiter und übernimmt deine Änderung nicht.
-- Claude und BoardLab brauchen dafür beide die neue Fassung. Nach einem Update Claude neu starten.
+Ist BoardLab offen, während Claude arbeitet, siehst du jeden Schritt mit (siehe „Claude live zusehen“).
 
 > 💡 **Tipp:** Claude arbeitet über diese Verbindung an einer eigenen Kopie, das Fenster sieht nur zu. Soll Claude direkt an deinem offenen Projekt arbeiten, nimm den Assistenten in BoardLab.
 
 > ⚠️ **Achtung:** Gerechnet wird auf deinem Rechner. Was Claude von einer Platine liest, wird aber wie jede Nachricht im Gespräch an Claude übertragen.
 
-Siehe auch: [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Überblick: so ist BoardLab aufgebaut](#t-start)
+Siehe auch: [Claude live zusehen: Stufen, Hinweis, Pause, Anhalten](#t-claude-live) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Überblick: so ist BoardLab aufgebaut](#t-start)
+
+<a id="t-claude-live"></a>
+### Claude live zusehen: Stufen, Hinweis, Pause, Anhalten
+
+*Arbeitet Claude über die Verbindung an einer Platine, zeigt das offene BoardLab-Fenster jeden Stand mit.*
+
+Ist noch kein Projekt offen, beginnt das von selbst. Sonst erscheint ein Hinweis mit **Live ansehen**. Dein offenes Projekt bleibt, bis du klickst.
+
+![Claude baut eine Platine, das Fenster sieht zu](img/claude-live.jpg)
+*Claude baut eine Platine, das Fenster sieht zu*
+
+**1** Was Claude gerade tut · **2** Hinweis an Claude, Pause, Anhalten · **3** Die zehn Stufen: Haken heißt fertig, hervorgehoben ist die laufende
+
+#### Stufen
+
+Ein Entwurf läuft durch zehn Stufen, von den Anforderungen bis zur Freigabe für die Fertigung. Er kann auch zurückspringen, zum Beispiel wenn die Kritik eine neue Anordnung verlangt. In schmalen Fenstern steht nur der Name der laufenden Stufe da, die übrigen zeigt die Maus. Wächst die Platine, passt sich der Ausschnitt an.
+
+#### Eingreifen
+
+- **Hinweis an Claude**: eintippen und mit Enter senden. Claude liest ihn vor dem nächsten Schritt. Was du in Layout oder Schaltplan ausgewählt hast, geht mit.
+- **Pause** lässt den laufenden Schritt zu Ende gehen und hält den nächsten an.
+- **Anhalten** bricht sofort ab. Die Platine steht dann wie vor diesem Schritt.
+- Mit **Fortsetzen** geht es weiter.
+
+Änderst du selbst etwas oder klickst auf **Nicht mehr folgen**, gehört der gezeigte Stand dir. Claude arbeitet an seiner Kopie weiter und übernimmt deine Änderung nicht.
+
+> ⚠️ **Achtung:** Der gezeigte Stand ist erst in einer Datei, wenn Claude oder du ihn speicherst. Endet die Sitzung vorher, bietet BoardLab **Stand speichern** an.
+
+> 💡 **Tipp:** Claude und BoardLab brauchen beide die neue Fassung. Nach einem Update Claude neu starten.
+
+Siehe auch: [Mit Claude verbinden: BoardLab in der Claude-App benutzen](#t-claude-connect) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict)
 
 <a id="t-assistant-local"></a>
 ### Lokale KI: Assistent ohne Internet
@@ -242,9 +266,9 @@ Siehe auch: [Lokales Modell einlernen](#t-assistant-tune) · [Wissen des Assiste
 Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol oben im Assistenten) das Entwurfsfenster. Das geht mit Claude und mit einem lokalen Modell; ohne Sprachmodell liest BoardLab den Auftrag nach Stichworten und fragt mehr nach.
 
 1. Auftrag eintippen, z. B. „ESP32 mit CAN und 2 Relais, 24 V Versorgung“, oder ein Beispiel anklicken.
-2. **Entwerfen.** Fehlt etwas Wichtiges (z. B. die Versorgung), fragt der Assistent nach – Antwort anklicken oder selbst schreiben.
+2. **Entwerfen.** Fehlt etwas Wichtiges (z. B. die Versorgung), fragt der Assistent nach. Dabei steht, warum er fragt und was jede Antwort bewirkt; sein Vorschlag ist markiert. Antwort anklicken oder selbst schreiben.
 3. **Mitdenken:** Er schlägt Ergänzungen vor, die zum Auftrag passen – Eingangsschutz, Busschutz, Taster, Testpunkte … – jede mit Nutzen und Mehrkosten. Anhaken, was du willst, und **Übernehmen** (siehe „Mitdenken: Ergänzungen mit Nutzen und Kosten“).
-4. Vor dem Bauen zeigt er den Plan: Bausteine, Größe, Lagen. **So bauen** gibt ihn frei.
+4. Vor dem Bauen zeigt er den Plan: Bausteine, Größe, Lagen, seine **Annahmen** und was er nicht umsetzt. Stimmt etwas nicht, unten eintragen, was anders sein soll. **So bauen** gibt den Plan frei und bestätigt die Annahmen.
 5. Danach läuft alles selbst: Schaltplan, Platzierung, Verlegen, Bewertung, Verbesserungsrunden, Fertigungsdaten.
 6. Am Ende **Ordner mit Fertigungsdaten öffnen**: Gerber-ZIP für JLCPCB, Projektdatei und Bericht.
 7. **Nachträge nach dem Ende:** unten ins Feld schreiben, z. B. „noch zwei Taster und ohne Relais“, und **Änderung einarbeiten**. Der Entwurf wird mit der Änderung neu gebaut, ohne erneute Freigabe; er schlägt nur noch neue Ergänzungen vor. Für eine andere Platine **Neuer Auftrag …** – das untere Feld ändert immer nur den fertigen Entwurf.
@@ -265,16 +289,16 @@ Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol 
 - Ein **Stichwort-Parser** prüft, was das Modell verstanden hat: Spannungen, Anzahlen und Funktionen, die eindeutig im Text stehen, gehen vor. So dichtet auch ein kleines Modell nichts dazu.
 - **Geprüfter BoardLab-Code** wählt die Bausteine (Versorgung, Verpolschutz, Regler, Controller, CAN, RS-485, Lastausgänge, Motortreiber, Steckverbinder), verteilt die GPIOs, platziert (Stecker an die Kante, Antenne nach außen mit Sperrfläche), legt GND-Flächen an, verlegt nur in 0°/45°/90° und berechnet Bahnbreiten aus den Strömen.
 
-#### Selbstbewertung: Layout-Qualität und Auftrag
+#### Selbstbewertung: Urteil, Layoutnote und Auftrag
 
-![Fertig: Layout-Qualität, Abdeckung des Auftrags, Fertigungsdaten – hier ein Lauf ohne Sprachmodell, bei dem die gewünschte SD-Karte im Baukasten fehlt](img/assistant-entwurf.jpg)
-*Fertig: Layout-Qualität, Abdeckung des Auftrags, Fertigungsdaten – hier ein Lauf ohne Sprachmodell, bei dem die gewünschte SD-Karte im Baukasten fehlt*
+![Fertig: Urteil, Layoutnote, Abdeckung des Auftrags, Fertigungsdaten – hier ein Lauf ohne Sprachmodell, bei dem das gewünschte Ethernet im Baukasten fehlt](img/assistant-entwurf.jpg)
+*Fertig: Urteil, Layoutnote, Abdeckung des Auftrags, Fertigungsdaten – hier ein Lauf ohne Sprachmodell, bei dem das gewünschte Ethernet im Baukasten fehlt*
 
-**1** Die Phasen – darunter je eine Zeile, was herauskam. Rot bei den Fertigungsdaten heißt: Die Dateien sind geschrieben, die Bestellampel meldet aber noch etwas, das vor dem Bestellen zu klären ist · **2** Layout-Qualität (0–100) und Stufe · **3** Die Teilnoten (das Bild zeigt noch die frühere Einteilung): Versorgung, Stützkondensatoren, Differenzpaare, Rückstrom, Leitungsführung, Anordnung · **4** Auftrag abgedeckt: 8 von 9 – darunter, was nicht umgesetzt ist; „umgesetzt“ klappt den Rest auf · **5** Ergebnis in einem Satz: Layout bestellfertig, Auftrag nur teilweise umgesetzt. Mit Sprachmodell steht darüber dessen Einschätzung · **6** Ordner mit Gerber-ZIP, Projekt und Bericht
+**1** Die Phasen – darunter je eine Zeile, was herauskam. Rot bei den Fertigungsdaten heißt: Die Dateien sind geschrieben, die Bestellampel meldet aber noch etwas, das vor dem Bestellen zu klären ist · **2** Gesamturteil und Layoutnote (0–100) · **3** Die Teilnoten: Versorgung, Stützkondensatoren, Differenzpaare, Rückstrom, Leitungsführung, Anordnung · **4** Auftrag abgedeckt: 8 von 9 – darunter, was nicht umgesetzt ist; „umgesetzt“ klappt den Rest auf · **5** Ergebnis in einem Satz: Layout bestellfertig, Auftrag nur teilweise umgesetzt. Mit Sprachmodell steht darüber dessen Einschätzung · **6** Ordner mit Gerber-ZIP, Projekt und Bericht
 
 - **Harte Sperren:** offene Verbindungen, Kurzschlüsse, Fehler der Regelprüfung, falsche Pinbelegung, Netzlistenfehler und alles, was die Fertigung ablehnt. Ist eine verletzt, ist der Entwurf nie „bestellfertig“.
-- **Layout-Qualität** (0–100) misst nur das Layout: Versorgung, Stützkondensatoren, Differenzpaare, Rückstrom, Leitungsführung und Anordnung. Eingestellt ist sie an von Menschen gezeichneten Platinen; deren Mitte liegt bei etwa 65 bis 70 Punkten. Was sich nicht messen lässt, zählt nicht mit und steht als „nicht geprüft“ da. Ob die Platine tut, was du beschrieben hast, zeigt daneben **Auftrag abgedeckt: x von y** mit der Liste, was umgesetzt ist und was nicht.
-- **Bestellfertig** heißt: keine Sperre, mindestens 75 Punkte, kein Teil unter 45, der Auftrag ist vollständig abgedeckt und jedes Teil hat eine Bestellnummer. Sonst heißt es „fast fertig“ oder „nicht fertig“, mit den wichtigsten Punkten zum Nachbessern. Dasselbe Urteil steht als Gesamturteil über der Bestellampel.
+- **Layoutnote** (0–100) misst nur das Layout: Versorgung, Stützkondensatoren, Differenzpaare, Rückstrom, Leitungsführung und Anordnung. Eingestellt ist sie an von Menschen gezeichneten Platinen; deren Mitte liegt bei etwa 65 bis 70 Punkten. Was sich nicht messen lässt, zählt nicht mit und steht als „nicht geprüft“ da. Ob die Platine tut, was du beschrieben hast, zeigt daneben **Auftrag abgedeckt: x von y** mit der Liste, was umgesetzt ist und was nicht.
+- **Bestellfertig** heißt: keine Sperre, mindestens 75 Punkte, kein Teil unter 45, der Auftrag ist vollständig abgedeckt und jedes Teil hat eine Bestellnummer. Sonst heißt es „fast fertig“ oder „nicht fertig“, mit den wichtigsten Punkten zum Nachbessern. Dasselbe Urteil steht in der **Prüfung** und über der Bestellampel.
 - **Verbessern:** Fehlt etwas, probiert der Assistent andere Abstände und Anordnungen und fragt bei Bedarf, ob 4 Lagen in Ordnung sind. Behalten wird die beste Runde.
 - Bei 4 Lagen liegt GND auf beiden Innenlagen, die Signale außen; Strompfade bleiben auf den dickeren Außenlagen.
 
@@ -283,8 +307,12 @@ Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol 
 
 #### Was der Entwurf baut – und was er meldet
 
-- **Baut:** ESP32-S3, ESP32-C3, ESP32 (WROOM-32E), ESP8266, Raspberry Pi Pico/Pico W, ATmega328P oder eine reine Versorgungsplatine ohne Controller (z. B. „5-V-Regler von 12 V“), Versorgung mit Verpolschutz, 3,3 V und 5 V, LEDs, Lastausgänge (gegen Masse oder Plus schalten, auch PWM-Dimmer mit mehreren Ampere je Kanal), DC-Motortreiber, CAN, RS-485, I²C-Stecker für Sensoren, Taster, Optokoppler-Eingänge, Signaleingang.
-- **Meldet statt still zu bauen:** SD-Karte, Ethernet, Solar, E-Paper, Mikrocontroller außerhalb des Baukastens (STM32, Arduino-Steckmodule, ATtiny, RP2350 …), ein Raspberry Pi als Steuerung, Aufsteckplatinen (Shield, HAT), NE555 und Transistorstufen, LoRa, GPS, RFID/NFC, Audio, Netzspannung und andere Punkte, die der Baukasten nicht kann. Der Entwurf hält dann an: **Anforderung ändern …**, **Abbrechen** oder **Ohne das weiterbauen** – der Punkt steht danach als „nicht umgesetzt“ im Bericht.
+- **Controller:** ESP32-S3, ESP32-C3, ESP32 (WROOM-32E), ESP8266, Raspberry Pi Pico/Pico W, ATmega328P, STM32F103 oder eine reine Versorgungsplatine ohne Controller (z. B. „5-V-Regler von 12 V“).
+- **Versorgung:** USB-C, 5 bis 30 V Gleichspannung mit Verpolschutz oder eine Li-Ion-Zelle mit Laderegler; daraus 3,3 V und 5 V.
+- **Lasten:** Ausgänge gegen Masse oder Plus, auch als PWM-Dimmer, Relais auf der Platine (Kleinspannung bis 30 V, bis 7 A), bis zu vier DC-Motoren, Datenleitung für LED-Streifen.
+- **Signale und Fühler:** CAN, RS-485, I²C-Stecker, USB-Seriell-Wandler, Klima- und Lagesensor, OLED-Anschluss, microSD-Karte, Anschluss für ein RC522-Lesemodul, Strommessung, Taster, Optokoppler-Eingänge.
+- **Kleine Drohne:** Die Platine kann selbst der Rahmen sein, mit Armen und Motorhaltern. Die Flugsteuerung ist Sache der Firmware.
+- **Meldet statt still zu bauen:** Netzspannung, Ethernet, LoRa, GPS, Solar, E-Paper und andere Displays als OLED mit I²C, Lautsprecher, Schrittmotoren und bürstenlose Motoren, andere Mikrocontroller (RP2350, ATtiny, übrige STM32 …), Aufsteckplatinen und andere Punkte, die der Baukasten nicht kann. Der Entwurf hält dann an: **Anforderung ändern …**, **Abbrechen** oder **Ohne das weiterbauen** – der Punkt steht danach als „nicht umgesetzt“ im Bericht.
 - Fehlen mehrere Punkte, lassen sie sich einzeln oder mit **Ohne alle … Punkte weiterbauen** auf einmal weglassen. Als nicht umgesetzt bleibt nur stehen, was so weggelassen wurde; wer den Wunsch per Änderung zurücknimmt („ohne Display“), bekommt wieder volle Abdeckung.
 - Ein Raspberry Pi oder Arduino als Verbraucher („5 V für den Raspberry Pi“) ist kein Hindernis – gemeldet wird er nur, wenn er die Steuerung auf der Platine sein soll.
 - Sagt der Auftrag nicht, ob ein Mikrocontroller gebraucht wird, fragt der Assistent nach, statt still einen ESP32 einzusetzen.
@@ -300,13 +328,13 @@ Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol 
 
 - `…_Fertigung.zip` – Gerber, Bohrdaten, IPC-356-Netzliste, Lagenaufbau (gbrjob), Stückliste und Bestückungsdatei im JLCPCB-Format
 - `….boardlab` – das Projekt zum Weiterbearbeiten
-- `Bericht.md` – Anforderungen, Auftragserfüllung, Architektur mit Begründung, GPIO-Belegung, Layout-Qualität, Runden und Einschätzung
+- `Bericht.md` – Anforderungen, Auftragserfüllung, Architektur mit Begründung, GPIO-Belegung, Layoutnote, Runden und Einschätzung
 
-> ⚠️ **Achtung:** Bestellt wird nichts. Pinbelegung, Footprints und Werte vor der Fertigung gegen die Datenblätter prüfen. Der Entwurf nutzt nur die Bausteine aus BoardLab – Relais selbst, Netzspannung oder Funkzulassung gehören nicht dazu.
+> ⚠️ **Achtung:** Bestellt wird nichts. Pinbelegung, Footprints und Werte vor der Fertigung gegen die Datenblätter prüfen. Der Entwurf nutzt nur die Bausteine aus BoardLab – Netzspannung und Funkzulassung gehören nicht dazu.
 
 > 💡 **Tipp:** Das geöffnete Projekt wird ersetzt. Mit Strg+Z holst du es zurück. Schließen während des Entwurfs lässt ihn im Hintergrund weiterlaufen; eine Leiste im Assistenten zeigt den Stand.
 
-Siehe auch: [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Dateien für die Fertigung erzeugen und prüfen](#t-bom-fab) · [Strom je Leiterbahn](#t-layout-current)
+Siehe auch: [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Auftrag und Annahmen: ist gebaut, was du wolltest?](#t-design-wish) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Dateien für die Fertigung erzeugen und prüfen](#t-bom-fab)
 
 <a id="t-assistant-mitdenken"></a>
 ### Mitdenken: Ergänzungen mit Nutzen und Kosten
@@ -1979,7 +2007,14 @@ Siehe auch: [Regeln und Netzklassen](#t-layout-rules) · [Strom je Via](#t-curre
 
 *Sammelt Regelprüfung, Fertigung, Schaltung, Strom, Wärme und EMV in einer Liste – mit Grenze, Quelle und Abhilfe.*
 
-Oben stehen vier Zahlen: **Fehler**, **Warnungen**, **Hinweise** und **nicht geprüft**. Darunter steht jeder Befund mit Erklärung, geprüfter Größe, Grenze und Quelle. Befunde mit Ort lassen sich **anklicken**: BoardLab springt ins Layout und zoomt auf die Stelle. **F8** geht zum nächsten.
+Der Schritt hat vier Reiter: **Urteil** (kann die Platine so bestellt werden?), **Befunde** (die Liste), **Belastung** (die Belastungsprobe) und **Chips** (jeder Anschluss einzeln). Fang mit dem Urteil an.
+
+![Schritt „Prüfung" mit dem Gesamturteil](img/verdict.jpg)
+*Schritt „Prüfung" mit dem Gesamturteil*
+
+**1** Die vier Reiter · **2** Das Gesamturteil · **3** Was dafür noch fehlt
+
+Unter **Befunde** stehen oben vier Zahlen: **Fehler**, **Warnungen**, **Hinweise** und **nicht geprüft**. Darunter steht jeder Befund mit Erklärung. **Grenze und Quelle** klappt auf, wogegen geprüft wurde. Trifft derselbe Befund mehrere Bauteile, steht er einmal da, die übrigen dahinter unter „Ebenso". Befunde mit Ort lassen sich **anklicken**: BoardLab springt ins Layout und zoomt auf die Stelle. **F8** geht zum nächsten.
 
 - **Fehler**: muss vor der Bestellung weg. Fehler lassen sich nicht freigeben.
 - **Warnung**: vor der Bestellung klären. Mit Begründung kannst du sie freigeben.
@@ -1998,7 +2033,103 @@ Unten steht die Tabelle **Netze und Strombelastbarkeit**: Dauerstrom, den die sc
 
 > ⚠️ **Achtung:** Eine Liste ohne Fehler ist keine Zusage, dass die Platine funktioniert. Was die Prüfungen nicht sehen, steht im Thema „Nicht geprüft: was das heißt und was offen bleibt".
 
-Siehe auch: [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Fertigung und Bestückung: was der Fertiger beanstanden würde](#t-check-dfm) · [Beschaltung, Auslastung und Energiepfad](#t-check-wiring) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Regelprüfung im Layout](#t-layout-drc) · [Warnungen freigeben](#t-waivers) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order)
+Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Kritik: die schlechtesten Stellen mit Nummern](#t-critique) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Belastungsprobe: hält die Platine an ihren Grenzen?](#t-stress-test) · [Chip für Chip: jeder Anschluss einzeln geprüft](#t-chip-review) · [Fertigung und Bestückung: was der Fertiger beanstanden würde](#t-check-dfm) · [Beschaltung, Auslastung und Energiepfad](#t-check-wiring) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [Warnungen freigeben](#t-waivers) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order)
+
+<a id="t-verdict"></a>
+### Gesamturteil: nicht fertig, fast fertig oder bestellfertig
+
+*Ein Satz für die ganze Platine. Er steht in der Prüfung, bei Stückliste & Export, im Entwurfsfenster und bei Claude gleich.*
+
+- **Nicht fertig**: Etwas sperrt, zum Beispiel eine offene Verbindung, ein Fehler der Regelprüfung oder zu schmales Kupfer für den Strom. So nicht bestellen.
+- **Fast fertig**: Nichts sperrt, aber es sind Punkte offen. Sie stehen darunter.
+- **Bestellfertig**: Alles, was BoardLab prüfen kann, ist in Ordnung. Was du selbst ansehen musst, steht unter **Vor dem Bestellen selbst bestätigen**.
+
+**Hier nicht geprüft** nennt, wozu BoardLab nichts sagen kann. Lies die Liste, bevor du bestellst: Ein gutes Urteil gilt nur für das Geprüfte.
+
+Nach einer Änderung rechnet das Urteil kurz neu. Auf großen Platinen dauert das einige Sekunden. Du kannst solange weiterarbeiten.
+
+> ⚠️ **Achtung:** Auch „bestellfertig" ist keine Zusage, dass das Gerät funktioniert. Pinbelegung und Werte mit den Datenblättern vergleichen.
+
+Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Layoutnote: wie gut ist die Platine gezeichnet?](#t-score-layout) · [Kritik: die schlechtesten Stellen mit Nummern](#t-critique) · [Auftrag und Annahmen: ist gebaut, was du wolltest?](#t-design-wish) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order)
+
+<a id="t-score-layout"></a>
+### Layoutnote: wie gut ist die Platine gezeichnet?
+
+*Eine Note von 0 bis 100 aus sechs Teilen. Sie bewertet nur Anordnung und Verlegung, nicht die Schaltung.*
+
+- **Versorgung**: breite, kurze Wege für den Strom und genug Verbindungen zur Masse.
+- **Stützkondensatoren**: Sie sitzen dicht am Pin, den sie versorgen.
+- **Differenzpaare**: USB und CAN laufen als Paar nebeneinander.
+- **Rückstrom und Schleifen**: Unter den Signalen liegt Masse, die Stromkreise der Regler sind klein.
+- **Leitungsführung**: wenig Umwege, keine Bahn zwischen den Pads kleiner Bauteile.
+- **Anordnung**: Zusammengehöriges steht beisammen, Stecker an der Kante.
+
+Für „bestellfertig" braucht es 75 Punkte, und kein Teil darf unter 45 liegen. Ein sehr schlechter Teil begrenzt die ganze Note. Die Maus auf einem Teil zeigt, was gemessen wurde.
+
+Die Note ist an von Menschen gezeichneten Platinen eingestellt, deren Mitte bei etwa 65 bis 70 Punkten liegt. Was sich nicht messen lässt, zählt nicht mit und steht als „nicht geprüft" da.
+
+Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Kritik: die schlechtesten Stellen mit Nummern](#t-critique) · [Längenabgleich und Differenzpaare](#t-layout-length) · [Schaltregler: heiße Schleife](#t-hot-loop)
+
+<a id="t-critique"></a>
+### Kritik: die schlechtesten Stellen mit Nummern
+
+*Eine Liste der Stellen, an denen sich Nacharbeit am meisten lohnt. Jede hat eine Nummer, die auch im Layout steht.*
+
+![Die Nummern der Kritik im Layout](img/critique.jpg)
+*Die Nummern der Kritik im Layout*
+
+**1** Eine Stelle im Layout · **2** Nummern ausblenden
+
+1. Im Schritt **Prüfung** unter **Urteil** auf eine Nummer klicken. BoardLab springt ins Layout zur Stelle.
+2. Der Text sagt, was stört und warum. Unter **Abhilfe** steht, was du tun kannst, oft mit einem freien Platz in Millimetern.
+3. Nach der Änderung rechnet die Liste neu. Behobenes verschwindet.
+
+**Rot** heißt: Die Stelle sperrt die Bestellung. **Gelb** heißt: Sie drückt die Layoutnote. Der Haken **Nummern im Layout zeigen** blendet alle ein oder aus.
+
+> 💡 **Tipp:** Die Abhilfe ist ein Vorschlag aus der Rechnung. Der genannte Platz ist frei, aber nicht immer der beste. Mit **Strg+Z** nimmst du jeden Versuch zurück.
+
+Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Layoutnote: wie gut ist die Platine gezeichnet?](#t-score-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route)
+
+<a id="t-design-wish"></a>
+### Auftrag und Annahmen: ist gebaut, was du wolltest?
+
+*Bei Platinen aus dem Entwurf vergleicht BoardLab den Wunsch mit dem, was wirklich auf der Platine ist.*
+
+#### Annahmen
+
+Was der Auftrag offen lässt, nimmt der Entwurf an, zum Beispiel „innen, trocken" oder „Fertiger bestückt". Hat Claude solche Annahmen selbst getroffen, steht das Urteil höchstens auf „fast fertig", bis du sie gelesen hast. Unter **Prüfung**, **Urteil** bestätigt **Annahmen stimmen** sie. Stimmt etwas nicht, den Entwurf ändern.
+
+#### Abweichung vom Wunsch
+
+BoardLab zählt nach: zwei gewünschte Relais, zwei gebaute Relais. Passt es nicht, sperrt das die Bestellung. Zwei Wege führen weiter:
+
+- Die Platine ändern, bis es passt.
+- **So lassen …** anklicken und kurz begründen, zum Beispiel „ein Relais reicht". Die Begründung steht danach bei den Annahmen, im Projekt und im Bericht.
+
+> ⚠️ **Achtung:** Gezählt wird nur, was BoardLab aus deinem Text sicher lesen konnte. Wünsche ohne Zahl oder klaren Namen prüfst du selbst.
+
+Siehe auch: [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Warnungen freigeben](#t-waivers)
+
+<a id="t-net-volts"></a>
+### Spannung an einem Netz eintragen
+
+*Die Karte „Elektrik" zeigt je Netz die Spannung und woher sie kommt. Eine eigene Angabe geht vor.*
+
+Viele Prüfungen brauchen die Spannung: Hält der Kondensator sie aus, wird der Widerstand zu warm, passt der Pegel? BoardLab leitet sie aus Netznamen, Reglern und Steckern her. Wo das nicht geht, bleibt die Prüfung offen.
+
+![Spannungen in der Karte „Elektrik"](img/net-volts.jpg)
+*Spannungen in der Karte „Elektrik"*
+
+**1** Netz, Spannung und Herkunft · **2** Spannung für ein weiteres Netz eintragen
+
+1. In der Kopfleiste auf **Elektrik** klicken (**Strg+Umschalt+E**) und zu **Spannungen** gehen.
+2. Bei einem Netz auf **ändern** klicken oder unten ein weiteres Netz wählen.
+3. Den Nennwert in Volt eintragen. Schwankt die Spannung, auch kleinsten und größten Wert, zum Beispiel 3 und 4,2 V bei einem Akku.
+4. **Eintragen.** Alle Prüfungen rechnen neu.
+
+**löschen** nimmt den Eintrag zurück, dann gilt wieder die Herleitung. Der Eintrag wird mit dem Projekt gespeichert und gilt auch für Belastungsprobe, Strom & Wärme, Simulation und Inbetriebnahme.
+
+Siehe auch: [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Belastungsprobe: hält die Platine an ihren Grenzen?](#t-stress-test)
 
 <a id="t-check-open"></a>
 ### Nicht geprüft: was das heißt und was offen bleibt
@@ -2079,14 +2210,14 @@ Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Nicht geprü
 
 *Rechnet Fehlerfälle und volle Last durch. Je Probe steht da: hält, hält nicht oder nicht geprüft.*
 
-Die Probe startet im Schritt **Prüfung** auf Knopfdruck. Sie ist eine Rechnung, keine Messung.
+Die Probe steht im Schritt **Prüfung** im Reiter **Belastung** und startet auf Knopfdruck. Sie ist eine Rechnung, keine Messung.
 
 - **Kurzschluss**: was den Strom an jeder Schiene begrenzt und ob die Bahnen ihn bis dahin tragen
 - **Eingang**: Plus und Minus vertauscht, Spannungsstoß, höchste und niedrigste Eingangsspannung
 - **Alles gleichzeitig an**: Strom je Schiene, Stecker und Bahn, Temperatur der Bauteile bei 40 °C Umgebung
 - **Last blockiert**, **Einschalten** und **analoge Wege**
 
-Bei **nicht geprüft** fehlt eine Angabe, zum Beispiel der Strom an einem Stecker oder der Kurzschlussstrom des Netzteils. Die Probe nennt sie. Ströme trägst du im Layout je Netz ein.
+Bei **nicht geprüft** fehlt eine Angabe, zum Beispiel der Strom an einem Stecker oder der Kurzschlussstrom des Netzteils. Die Probe nennt sie. Ströme und Spannungen trägst du in der Karte **Elektrik** je Netz ein.
 
 Hält etwas im normalen Betrieb nicht, steht es auch im Gesamturteil als offener Punkt. Bei Fehlerfällen entscheidest du, ob du sie hinnimmst.
 
@@ -2097,7 +2228,7 @@ Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Nicht geprü
 
 *Tabelle aller Bausteine mit der Zahl der Anschlüsse, die in Ordnung, auffällig oder nicht geprüft sind.*
 
-Ein Klick auf den Baustein zeigt jeden Anschluss mit Netz und Ergebnis.
+Die Tabelle steht im Schritt **Prüfung** im Reiter **Chips**. Ein Klick auf den Baustein zeigt jeden Anschluss mit Netz und Ergebnis.
 
 - Spannung an der USB-Buchse, solange kein Kabel steckt
 - offene Eingänge von Logik, Verstärkern und Gate-Treibern

@@ -600,13 +600,34 @@ export function insertBlock(s: Schematic, block: CircuitBlock, defs: Map<string,
   const dup = Object.values(names).map(n => n.toUpperCase()).filter((n, i, a) => a.indexOf(n) !== i)
   if (dup.length) throw new Error(`Zwei Netze des Bausteins hätten denselben Namen (${dup[0]}) und wären damit verbunden.`)
   const probe = build(s, block, defs, { x: 0, y: 0 }, names, taken)
+  // Neben den zuletzt eingesetzten Baustein, solange die Reihe auf ein Querblatt passt; sonst eine neue Reihe darunter
+  const row = rowSpot(s, probe.sch)
   let bottom = 20.32
   for (const y of s.symbols) bottom = Math.max(bottom, symbolBox(s, y)[3] + 15.24)
   for (const l of s.labels) bottom = Math.max(bottom, l.at.y + 10.16)
-  const origin = snapGrid({ x: 30.48 - probe.box[0], y: bottom - probe.box[1] }, G)
+  const origin = snapGrid(row ?? { x: 30.48 - probe.box[0], y: bottom - probe.box[1] }, G)
   const res = build(s, block, defs, origin, names, taken)
   check(res, block, s)
   return res
+}
+
+/** Breite einer Reihe von Bausteinen (mm); ein Name am Leitungsende kann so weit nach links oder rechts reichen */
+const ROW_W = 380, LABEL_W = 26
+/** Verschiebung für den Baustein next (seine Teile stehen am Ende, gebaut am Nullpunkt), damit er rechts in die letzte Reihe passt; undefined = passt nicht */
+function rowSpot(s: Schematic, next: Schematic): Vec2 | undefined {
+  // Der letzte Baustein reicht von seinem ersten Bauteil bis zum Ende der Liste (dahinter stehen nur seine Versorgungssymbole)
+  const group = [...s.symbols].reverse().find(y => y.place?.group)?.place?.group; if (!group) return undefined
+  const top = (sch: Schematic, from: number) => Math.min(...sch.symbols.slice(from).map(y => symbolBox(sch, y)[1]))
+  const rowTop = top(s, s.symbols.findIndex(y => y.place?.group === group)), low = rowTop - 8
+  const span = (sch: Schematic, ns: number, nl: number, nw: number, from: number): [number, number] => {
+    let a = Infinity, b = -Infinity; const add = (x0: number, x1: number) => { a = Math.min(a, x0); b = Math.max(b, x1) }
+    for (const y of sch.symbols.slice(ns)) { const q = symbolBox(sch, y); if (q[3] > from) add(q[0], q[2]) }
+    for (const l of sch.labels.slice(nl)) if (l.at.y > from) add(l.at.x - LABEL_W, l.at.x + LABEL_W)
+    for (const w of sch.wires.slice(nw)) if (Math.max(w.a.y, w.b.y) > from) add(Math.min(w.a.x, w.b.x), Math.max(w.a.x, w.b.x))
+    return [a, b]
+  }
+  const [, right] = span(s, 0, 0, 0, low), [l, r] = span(next, s.symbols.length, s.labels.length, s.wires.length, -Infinity), x = right + 5.08 - l
+  return Number.isFinite(x) && x + r <= ROW_W ? { x, y: rowTop - top(next, s.symbols.length) } : undefined
 }
 
 /** Gegenprobe: Jedes Netz des Bausteins enthält genau die vorgesehenen Pins (keine versehentlich berührten Stichleitungen). */

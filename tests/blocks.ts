@@ -93,7 +93,8 @@ for (const block of [...BLOCKS, ...LOAD_BLOCKS, ...EXTRA_BLOCKS, ...MODULE_BLOCK
   const locals = block.nets.filter(n => n.kind === 'local')
   // zwei gleiche Bausteine an denselben Anschlüssen arbeiten zu Recht gegeneinander (zwei Regler auf +3V3) – das meldet die Pin-Prüfung, hier geht es um Bezeichner und Netze
   ok(nl2.issues.filter(i => i.level === 'error' && !/^Netz .*: (zwei|ein) /.test(i.text)).length === 0 && locals.every(n => two.nets[n.name] !== r.nets[n.name]) && blockPorts(block).every(n => two.nets[n.name] === r.nets[n.name]), 'zweiter Baustein: eigene Bezeichner, interne Netze getrennt' + (locals.length ? ` (${locals.map(n => two.nets[n.name]).join(', ')})` : ''))
-  ok(two.box[1] > r.box[3], 'zweiter Baustein steht unter dem ersten')
+  // Bausteine stehen in Reihen (rechts daneben, solange die Breite reicht), sonst darunter – nie übereinander
+  ok(two.box[1] > r.box[3] || two.box[0] > r.box[2], 'zweiter Baustein steht neben oder unter dem ersten, ohne Überschneidung')
   ok(two.sch.symbols.filter(y => !isPowerDef(two.sch.defs[y.def])).length === 2 * block.parts.length, 'Bauteilzahl verdoppelt')
 }
 

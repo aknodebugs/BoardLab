@@ -540,7 +540,7 @@ const usdIn = (t: string) => { const m = /\+(\d+),(\d\d) \$ je Platine/.exec(t);
   ok(!!p.score && (p.score.facts.openConnections ?? 99) === 0, `alles verlegt (offen: ${p.score?.facts.openConnections})`)
   ok(!!p.folder && readdirSync(p.folder).some(f => f.endsWith('_Fertigung.zip')) && readdirSync(p.folder).some(f => f.endsWith('.boardlab')) && existsSync(join(p.folder, 'Bericht.md')), 'Ordner: ZIP, Projekt, Bericht')
   const rep = p.folder ? readFileSync(join(p.folder, 'Bericht.md'), 'utf8') : ''
-  ok(/## Architektur/.test(rep) && /CAN_TX/.test(rep) && /## Layout-Qualität/.test(rep) && /## Auftragserfüllung/.test(rep), 'Bericht mit Architektur, GPIO, Layout-Qualität und Auftragserfüllung')
+  ok(/## Architektur/.test(rep) && /CAN_TX/.test(rep) && /## Layoutnote/.test(rep) && /## Auftragserfüllung/.test(rep), 'Bericht mit Architektur, GPIO, Layoutnote und Auftragserfüllung')
   ok(r.s.board!.footprints.filter(f => f.ref).length > 20 && r.s.board!.footprints.every(f => !f.ref || (f.at.x >= r.s.board!.bbox.minX && f.at.x <= r.s.board!.bbox.maxX)), 'Bauteile auf der Platine')
   lauf1 = p
   rmSync(r.dir, { recursive: true, force: true })
@@ -594,7 +594,7 @@ if (lauf1) {
   ok(r.asked.some(q => /versorgt/i.test(q)), 'Versorgung wurde nachgefragt (Stichworte sagen nichts, Modell darf nicht raten)')
   ok(p.req?.power.source === 'usb', 'Antwort des Nutzers gilt: USB-C')
   ok(p.req?.qty === 10, 'Angabe des Modells übernommen, wo der Parser nichts wusste (Stückzahl)')
-  ok(/Layout-Qualität: \d/.test(assessed) && /Auftrag abgedeckt: \d+ von \d+/.test(assessed) && p.assessment === '**Empfehlung:** Muster bestellen.', 'Einschätzung mit Layout-Qualität und Auftragserfüllung im Auftrag')
+  ok(/Layoutnote: \d/.test(assessed) && /Auftrag abgedeckt: \d+ von \d+/.test(assessed) && p.assessment === '**Empfehlung:** Muster bestellen.', 'Einschätzung mit Layoutnote und Auftragserfüllung im Auftrag')
   rmSync(r.dir, { recursive: true, force: true })
 }
 
@@ -659,7 +659,7 @@ if (lauf1) {
 
   // Schlussmeldung: „Bestellfertig" nur bei voller Abdeckung
   const sc = { score: 90, grade: 'bestellfertig', hints: [] }
-  ok(/^Bestellfertig: Layout-Qualität 90 von 100/.test(finalMessage(sc, { open: [], complete: true })), 'volle Abdeckung: „Bestellfertig"')
+  ok(/^Bestellfertig: Layoutnote 90 von 100/.test(finalMessage(sc, { open: [], complete: true })), 'volle Abdeckung: „Bestellfertig"')
   const fm = finalMessage(sc, { open: ['Kamera (fehlt im Baukasten, weggelassen)'], complete: false })
   ok(/^Layout bestellfertig, Auftrag nur teilweise umgesetzt \(fehlt: Kamera\)/.test(fm) && !/^Bestellfertig/.test(fm), `Lücke im Auftrag: ${fm.slice(0, 80)}`)
 

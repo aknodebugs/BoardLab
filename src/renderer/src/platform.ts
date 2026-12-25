@@ -125,7 +125,9 @@ export interface EntwurfProgress {
 }
 /** Auswahl beim Mitdenken: Ergänzungen mit Begründung und Mehrkosten (Antwort als JSON {pick, other}) */
 export interface EntwurfChoose { items: Suggestion[]; ideas: string[]; qty: number }
-export interface EntwurfAsk { id: string; question: string; options: string[]; choose?: EntwurfChoose }
+export interface EntwurfAsk { id: string; question: string; options: string[]; choose?: EntwurfChoose
+  /** Vorschlag, Grund der Frage und Folge je Antwort; bei der Freigabe des Plans Annahmen, Warnungen und Fehlendes */
+  suggest?: string; why?: string; effects?: string[]; plan?: { assumptions: string[]; warnings: string[]; open: string[] } }
 export interface ChatApi {
   entwurfStart(text: string, choice: string, folder?: string): Promise<{ ok: boolean; error?: string }>
   entwurfAnswer(id: string, text: string): Promise<void>

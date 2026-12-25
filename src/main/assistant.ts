@@ -14,9 +14,9 @@ import { ollamaState, setupLocalAi } from '../assistant/ollamaSetup'
 import { applyTuning, tune, type Tuning, type TuneProgress } from '../assistant/tune'
 import { DECISION_FORMAT, isDecision } from '../assistant/knowledge'
 import { setupKnowledge } from './knowledge'
-import { projectChanged, projectOfLive, replacesProject, runEntwurf, type ChooseSpec, type EntwurfProgress } from '../assistant/entwurf'
+import { projectChanged, projectOfLive, replacesProject, runEntwurf, type AskMore, type ChooseSpec, type EntwurfProgress } from '../assistant/entwurf'
 import type { Board } from '../core/model'
-type EntwurfAskState = { id: string; question: string; options: string[]; choose?: ChooseSpec }
+type EntwurfAskState = { id: string; question: string; options: string[]; choose?: ChooseSpec } & AskMore
 import { claudeJsonPrompt, claudeUnderstandPrompt, localAssess, localJson, localUnderstand, parseJsonLoose } from '../assistant/entwurfModel'
 
 export function setupAssistant(getWin: () => BrowserWindow | null, readSettings: () => Record<string, unknown>) {
@@ -271,9 +271,9 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
       : claude ? (q: string) => claudeText(q, ctl.signal) : undefined
     const json = server ? (q: string, schema: object) => localJson({ server, model: pick!.model, prompt: q, schema, signal: ctl.signal })
       : claude ? async (q: string, schema: object) => parseJsonLoose(await claudeText(claudeJsonPrompt(q, schema), ctl.signal)) : undefined
-    const ask = (question: string, options: string[], choose?: ChooseSpec) => new Promise<string>(resolve => {
+    const ask = (question: string, options: string[], choose?: ChooseSpec, more?: AskMore) => new Promise<string>(resolve => {
       const id = 'e' + ++entwurfSeq
-      job.ask = { id, question, options, ...(choose ? { choose } : {}) }
+      job.ask = { id, question, options, ...(choose ? { choose } : {}), ...more }
       entwurfAsks.set(id, a => { job.ask = null; resolve(a) })
       send('entwurf:ask', job.ask)
       ctl.signal.addEventListener('abort', () => { if (entwurfAsks.delete(id)) { job.ask = null; resolve('Abbrechen') } }, { once: true })
