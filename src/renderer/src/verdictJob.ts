@@ -1,0 +1,52 @@
+// Gesamturteil und Kritik im Hintergrund: Eine Rechnung für Prüfung, Schrittleiste und Bestellansicht, damit nirgends ein anderes Urteil
+// steht. Auf großen Platinen dauert sie einige Sekunden; solange stünde sonst das Fenster.
+import { useEffect, useRef, useState } from 'react'
+import type { Board } from '@core/model'
+import { orderCheck, type OrderExtra, type PartInfo } from '@core/export/order'
+import { critique, type CritiqueItem } from '@core/quality/critique'
+import { boardRelease, wishOpen } from '@core/quality/verdict'
+import type { ReleaseState } from '@core/quality/release'
+
+/** Was die Bestellansicht zusätzlich weiß: Stückzahl, Bestand, geprüfte Dateien, nur blanke Platine */
+export interface OrderFacts { parts?: Record<string, PartInfo | null>; qty: number; files?: OrderExtra['files']; assembly?: boolean }
+export interface VerdictInput { board: Board; order: OrderFacts; checks?: OrderExtra['checks']; current?: OrderExtra['current'] }
+export interface VerdictView {
+  verdict: ReleaseState['verdict']; text: string
+  task: ReleaseState['task']; blockers: { title: string; detail: string }[]
+  /** Abweichungen vom Wunsch, die sich im Fenster freigeben lassen */
+  wish: string[]
+  score: number | null; parts: { key: string; label: string; score: number | null; detail: string }[]; cappedBy?: string
+  todo: string[]; confirm: string[]; notChecked: string[]
+  items: CritiqueItem[]; rest: number
+}
+export function verdictView({ board, order: o, checks, current }: VerdictInput): VerdictView {
+  const s = boardRelease(board, { qty: o.qty, order: orderCheck(board, o.parts, o.qty, { checks, current, files: o.files, assembly: o.assembly }) }), { items, rest } = critique(board, s)
+  return {
+    verdict: s.verdict, text: s.text, task: s.task, blockers: s.blockers.map(g => ({ title: g.title, detail: g.detail })), wish: wishOpen(board),
+    score: s.layout.score, parts: s.layout.parts.map(p => ({ key: p.key, label: p.label, score: p.score, detail: p.detail })), ...(s.layout.cappedBy ? { cappedBy: s.layout.cappedBy } : {}),
+    todo: s.todo, confirm: s.confirm, notChecked: s.notChecked, items, rest
+  }
+}
+
+export interface VerdictRun { data: VerdictView | null; /** wird gerade neu gerechnet; data ist dann der vorige Stand */ busy: boolean; failed: boolean }
+/** Rechnet kurz nach der letzten Änderung. key: was außer der Platine das Urteil ändert. */
+export function useVerdict(board: Board | null, make: () => Omit<VerdictInput, 'board'>, key: unknown[]): VerdictRun {
+  const [st, setSt] = useState<VerdictRun & { nets?: string[] }>({ data: null, busy: false, failed: false }), input = useRef(make); input.current = make
+  useEffect(() => {
+    if (!board) { setSt({ data: null, busy: false, failed: false }); return }
+    let w: Worker | null = null, over = false
+    setSt(s => ({ ...s, busy: true }))
+    const end = (data: VerdictView | null) => { w?.terminate(); w = null; if (!over) setSt({ data, busy: false, failed: !data, nets: board.nets }) }
+    const t = window.setTimeout(() => {
+      try {
+        w = new Worker(new URL('./verdictWorker.ts', import.meta.url), { type: 'module' })
+        w.onerror = w.onmessageerror = () => end(null)
+        w.onmessage = (e: MessageEvent<VerdictView | null>) => end(e.data)
+        w.postMessage({ ...input.current(), board: { ...board, stepData: undefined, models3d: undefined } } satisfies VerdictInput)
+      } catch { end(null) }
+    }, 900)
+    return () => { over = true; window.clearTimeout(t); w?.terminate() }
+  }, [board, ...key]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Das Urteil der vorigen Platine nie unter der neuen zeigen
+  return st.data && board && st.nets !== board.nets ? { data: null, busy: true, failed: false } : st
+}

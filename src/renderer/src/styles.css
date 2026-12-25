@@ -222,7 +222,7 @@ button.run { width: 100%; padding: 10px; margin-top: 14px; font-size: 14px; }
 
 .blind { margin: 10px 0; padding: 8px 12px; border: 1px dashed var(--line); border-radius: 10px; color: var(--dim); } .blind summary { cursor: pointer; } .blind ul { margin: 8px 0 0 18px; padding: 0; } .blind li { margin: 4px 0; }
 .spots { display: flex; flex-wrap: wrap; gap: 2px 12px; }
-.cards:has(> :nth-child(4):last-child) { grid-template-columns: repeat(4, 1fr); }
+.cards:has(> :nth-child(4):last-child) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
 .stat { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 2px; }
 .stat b { font-size: 20px; font-variant-numeric: tabular-nums; }
@@ -1514,3 +1514,17 @@ aside details.fold { overflow-x: auto; }
 /* Belastungsprobe und Chip für Chip (stressPanel.tsx) */
 .stress > button { margin-bottom: 10px; }
 .chiptbl th, .chiptbl td { padding-left: 3px; padding-right: 3px; } .chippins { margin: 10px 0 14px; } .chippins ul { list-style: none; margin: 6px 0 0; padding: 0; } .chippins li { padding: 4px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+/* Kacheln mit Zahlen: in der schmalen Leiste umbrechen statt sie zu verbreitern */
+@media (max-width: 1300px) { .cards:has(> :nth-child(4):last-child), .cards:has(> :nth-child(5)) { grid-template-columns: repeat(2, minmax(0, 1fr)); } aside .two:has(.seg) { grid-template-columns: minmax(0, 1fr); } }
+/* Befunde: gleiche Fälle in einer Zeile, Quelle auf Klick */
+.finding .alike { display: flex; flex-wrap: wrap; gap: 2px 8px; } .finding .alike button { padding: 0; font-size: 12.5px; } .finding .alike button.on { font-weight: 700; }
+.fsrc { margin-top: 5px; } .fsrc > summary { cursor: pointer; font-size: 11.5px; color: var(--dim); }
+/* Nummern der Kritik im Layout */
+.le-marks { position: absolute; left: 50%; transform: translateX(-50%); bottom: 88px; z-index: 6; display: flex; gap: 10px; align-items: center; padding: 5px 12px; font-size: 12px; background: var(--vp-bar); border: 1px solid var(--line-strong); border-radius: var(--r-m); } .le-marks button { padding: 0; }
+/* Rückfragen im Entwurfsdialog */
+.elog.empty { display: none; } .entwurfdlg > * { flex: none; }
+.askwhy { font-size: 12px; line-height: 1.45; color: var(--dim); }
+.askplan { max-height: 34vh; overflow: auto; font-size: 12px; line-height: 1.45; } .askplan h4 { margin: 8px 0 3px; font-size: 12px; font-weight: 600; } .askplan ul { margin: 0; padding-left: 18px; } .askplan ul.warn li { color: var(--warn); } .askplan p { margin: 6px 0 0; color: var(--dim); }
+.aaskopts button em { font-style: normal; font-size: 11px; font-weight: 400; opacity: .85; margin-left: 7px; }
+.aaskopts.explained { flex-direction: column; } .aaskopts.explained button { height: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; white-space: normal; padding: 6px 10px; } .aaskopts.explained small { font-size: 11.5px; font-weight: 400; opacity: .8; line-height: 1.35; }
+.ebig strong { font-size: 17px; }

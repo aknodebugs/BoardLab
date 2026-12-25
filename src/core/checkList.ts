@@ -28,3 +28,14 @@ export function groupFindings(l: readonly Finding[], min = 3): Map<number, Findi
   for (const idx of by.values()) if (idx.length >= min) idx.forEach((i, k) => out.set(i, k ? null : { ...HEAD[groupOf(l[i])!](idx.length), idx }))
   return out
 }
+
+/** Derselbe Befund an mehreren Bauteilen (D2, D3, D4 …) steht einmal da: je erster Stelle die übrigen, für diese null. taken = schon in einer Gruppe. */
+export function alikeFindings(l: readonly Finding[], taken: { has(i: number): boolean } = new Map()): Map<number, number[] | null> {
+  const by = new Map<string, number[]>(), out = new Map<number, number[] | null>()
+  l.forEach((f, i) => {
+    const ref = f.refs?.[0]; if (taken.has(i) || !ref || f.severity === 'error' || f.drc || !f.title.includes(ref)) return
+    const k = [f.severity, f.category, f.title.split(ref).join('#')].join('|'), a = by.get(k); if (a) a.push(i); else by.set(k, [i])
+  })
+  for (const [first, ...rest] of by.values()) if (rest.length) { out.set(first, rest); for (const i of rest) out.set(i, null) }
+  return out
+}

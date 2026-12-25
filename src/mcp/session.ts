@@ -31,7 +31,8 @@ import { revpolMaxAmps } from '../core/design/entry'
 import { finishBoard, hasFinish, stripFinish, type FinishParts, type FinishReport } from '../core/design/finish'
 import { isolatedSides } from '../core/design/isolation'
 import { findPowerStage, pathText, powerPaths, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
-import { releaseState, type ReleaseState } from '../core/quality/release'
+import type { ReleaseState } from '../core/quality/release'
+import { acceptWish, boardRelease } from '../core/quality/verdict'
 import { layoutQuality } from '../core/quality/quality'
 import { critiqueView, releaseView, scoreView, stressView } from './quality'
 import { stressMarkdown, stressTest } from '../core/quality/stress'
@@ -187,6 +188,8 @@ export interface Kept {
 }
 /** Der Aufruf wurde abgebrochen (von Claude oder vom Nutzer im Fenster) */
 export class Cancelled extends Error { constructor() { super('Abgebrochen.'); this.name = 'Cancelled' } }
+/** Annahmen, die der Entwurfsdialog dem Nutzer schon gezeigt hat (assistant/entwurf.ts); er hat sie mit „So bauen" bestätigt */
+const texts = (v: unknown) => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 40) : []
 export class Session {
   private now: Board | null = null
   get board(): Board | null { return this.now }
@@ -573,11 +576,8 @@ export class Session {
     }
     // Der Nutzer will es inzwischen anders als im Wunsch: Forderung streichen, Änderung zur Platine schreiben
     if (action === 'accept' && keys.length === 1 && keys[0] === 'wish') {
-      const off = (wishDeviations(b) ?? []).filter(x => x.key !== 'blind')
-      if (!off.length || !b.design) throw new Error('Keine Abweichung vom Wunsch, die sich freigeben lässt.')
-      if (!a.reason || a.reason.trim().length < 3) throw new Error('Ohne Begründung (reason) keine Freigabe: aufschreiben, was der Nutzer stattdessen will.')
-      this.board = { ...b, design: { ...b.design, want: b.design.want!.filter(w => !off.some(x => x.key === w.key)), assumptions: [...b.design.assumptions, ...off.map(x => `Geändert gegenüber dem Wunsch: ${x.text} (${a.reason!.trim()})`)] } }
-      return { accepted: off.map(x => x.text), note: 'Steht als Änderung bei den Annahmen des Projekts.' }
+      const r = acceptWish(b, a.reason ?? ''); this.board = r.board
+      return { accepted: r.accepted, note: 'Steht als Änderung bei den Annahmen des Projekts.' }
     }
     const open = openWarnings(b)
     const wanted = keys.map(k => ({ k, w: open.find(x => x.key === k) }))
@@ -1676,7 +1676,7 @@ export class Session {
     const said = settledBy(brief?.effective.keys() ?? []), want = wantsOf(plan.req, strict ? [] : countsInText(plan.req.summary).filter(w => !said.has(w.key)), brief ? wantsFromAnswers(brief.effective).filter(w => w.key !== 'relay' || relayPlanned(plan.blocks) > 0) : [])
     const wrong = deviations(this.need(), want)
     // Annahmen und Offenes gehören zur Platine: Sie stehen im gespeicherten Projekt und im Bericht
-    this.board = { ...this.need(), design: { wish: plan.req.summary, assumptions: brief?.list.map(x => x.text) ?? [], open: cov.by_hand.map(x => `${x.what}: ${x.how}`), want } }
+    this.board = { ...this.need(), design: { wish: plan.req.summary, assumptions: brief?.list.map(x => x.text) ?? texts((a.requirements as { assumed?: unknown } | undefined)?.assumed), open: cov.by_hand.map(x => `${x.what}: ${x.how}`), want, ...(this.builtUnseen.length ? { unseen: this.builtUnseen } : {}) } }
     return {
       name: this.need().name, parts: this.need().footprints.filter(f => f.ref).length,
       blocks: plan.blocks.map(b => b.block.title), schematic_warnings: built.issues.filter(i => i.level !== 'error').map(i => i.text),
@@ -1782,11 +1782,11 @@ export class Session {
   private release(qty?: number): ReleaseState {
     // Auftragserfüllung nur für die Platine, die build_design aus diesem Plan gebaut hat – nicht für eine geöffnete oder eine Planvariante
     const task = this.builtCoverage()
-    return releaseState(this.need(), { qty: qty ?? this.built?.req.qty, switchLoss: this.switchLoss(), task, ...(this.built && this.builtUnseen.length ? { assumptions: this.builtUnseen } : {}) })
+    return boardRelease(this.need(), { qty: qty ?? this.built?.req.qty, switchLoss: this.switchLoss(), task })
   }
   /** Layoutnote 0–100, Urteil, harte Sperren und die wichtigsten Verbesserungen. */
   scoreDesign(a: { qty?: number }) {
-    const v = scoreView(this.release(a.qty))
+    const { coverage, ...rest } = scoreView(this.release(a.qty)), v = { ...rest, ...(coverage && this.builtCoverage() ? { coverage } : {}) } // Abdeckung nur für den Entwurf dieser Sitzung
     if (this.lastScore?.board !== this.board) { if (this.lastScore) this.rounds++; this.lastScore = { board: this.board, score: v.score } }
     return v
   }
