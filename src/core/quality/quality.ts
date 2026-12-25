@@ -3,6 +3,7 @@
 // keinen Punkt. Die Stufen gut/schlecht je Messwert sind an 36 menschlichen Platinen eingestellt und an 42 anderen geprüft
 // (25.12.2026): Richtwerte, keine Norm. Hohe Noten heißen: Was hier gemessen wird, ist gut – nicht, dass es ein Mensch nicht besser könnte. Was nicht messbar ist, fällt aus der Rechnung und steht in `notJudged`.
 import type { Board, Vec2 } from '../model'
+import { isolatedNets } from '../design/isolation'
 import { analyzeEmc, type EmcResult } from '../emc/analyze'
 import { netInfo, r2, type Metric, type Spot } from './common'
 import { placeMetrics, type PlaceMetrics } from './placeMetrics'
@@ -41,6 +42,13 @@ export function layoutQuality(board: Board, o: QualityInput = {}): LayoutQuality
   const route = o.route ?? routeMetrics(board), place = o.place ?? placeMetrics(board), notJudged: string[] = [], findings: QualityFinding[] = []
   let emc = o.emc
   if (emc === undefined) try { emc = board.tracks.length > 0 && board.tracks.length <= EMC_MAX_TRACKS ? analyzeEmc(board) : null } catch { emc = null }
+  // Getrennte Eingänge und Relaiskontakte dürfen keine Masse unter sich haben (isolation.ts): Rückstrom gegen GND gibt es dort nicht
+  const iso = new Set(isolatedNets(board))
+  if (emc && iso.size && emc.nets.some(n => iso.has(n.net))) {
+    const nets = emc.nets.filter(n => !iso.has(n.net)), sum = (k: 'length' | 'unref' | 'loopArea' | 'loopIdeal') => nets.reduce((s, n) => s + n[k], 0)
+    emc = { ...emc, nets, totalLength: sum('length'), unrefLength: sum('unref'), loopArea: sum('loopArea'), loopIdeal: sum('loopIdeal') }
+    notJudged.push('Rückstrom der getrennten Seiten (Optokoppler-Eingänge, Relaiskontakte): Dort liegt absichtlich keine Masse')
+  }
   const has = !!emc && emc.totalLength > 0, near = netInfo(board).rails.size > 0
   const plain = (label: string, unit: string, value: number | null, worst: Spot[] = []): Metric => ({ label, unit, value: value === null ? null : r2(value, 2), target: {}, ok: null, n: 1, worst })
   // je Schiene eines Bausteins: bis 2 mm voll, ab 8 mm nichts (DECAP_MAX_MM = 6 mm Weg im Kupfer); ohne Kondensator nichts

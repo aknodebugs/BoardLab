@@ -11,6 +11,7 @@ import { BUCK_HV } from '../src/core/design/entry'
 import { LIMITS } from '../src/core/design/requirements'
 import { crossClearance, netRules } from '../src/core/rules'
 import { runDrc } from '../src/core/drc'
+import { layoutQuality } from '../src/core/quality/quality'
 import { textBox } from '../src/core/edit/labels'
 import { bodyPoly, overlaps, textPoly } from '../src/core/design/slantText'
 import { bomLines, cplCorrection, cplParts, jlcBomCsv } from '../src/core/export/jlc'
@@ -43,6 +44,11 @@ console.log('Wunsch')
   ok(planDesign({ ...big, relayAmps: 12 } as Requirements).blocking.some(t => /7 A/.test(t)), '12 A je Kontakt hält an und nennt die Grenze')
 }
 
+{
+  const ort = (t: string) => { const s = new Session(); return (s.planDesign({ text: t }) as unknown as { open_questions: { field: string; suggest?: string }[] }).open_questions.find(q => q.field === 'relais.ort')?.suggest ?? '' }
+  ok(/^extern/.test(ort('ESP32-S3 an 24 V, 4 Lastausgänge je 2 A für Relais')) && /^auf der Platine/.test(ort('ESP32 mit 2 Relais, 12 V')), '„Lastausgänge für Relais" meint Relais außerhalb, „2 Relais" welche auf der Platine')
+}
+
 console.log('Garagentor')
 const tor = build('Ich brauche eine Steuerung für mein Garagentor').b
 {
@@ -50,6 +56,7 @@ const tor = build('Ich brauche eine Steuerung für mein Garagentor').b
   ok(!!k && /G5V-1 DC24/.test(k.value) && rel?.nets.length === 3 && sides.some(s => s.kind === 'input'), `Relais mit drei freien Kontakten, Eingänge getrennt (${k?.value})`)
   ok(!!rel && rel.nets.every(n => nr[n].allLayers && nr[n].clearance === RELAY_GAP) && crossClearance(nr, rel.nets[0], rel.nets[1]) === 0, 'Trennabstand als Netzklasse über alle Lagen, nicht zwischen den Kontakten desselben Relais')
   const e = errors(tor); ok(!e.length, `keine Regelfehler ${e.slice(0, 2).join('; ')}`)
+  const ql = layoutQuality(tor); ok(ql.notJudged.some(t => /getrennten Seiten/.test(t)) && !ql.findings.some(f => /DI_|REL1_/.test(f.text) && /Massefläche|Stromschleife/.test(f.text)), 'Bewertung verlangt keine Masse unter der getrennten Seite und sagt, dass sie dort nicht misst')
   // Gegenprobe: fremde Bahn auf der anderen Lage quer unter der Eingangsseite
   const inp = sides.find(s => s.kind === 'input')!, t = tor.tracks.filter(t => inp.nets.includes(t.net)).sort((a, b) => Math.hypot(b.a.x - b.b.x, b.a.y - b.b.y) - Math.hypot(a.a.x - a.b.x, a.a.y - a.b.y))[0]
   const m = { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, net = tor.nets.findIndex(n => /3V3/.test(n)), other = t.layer === 'F.Cu' ? 'B.Cu' : 'F.Cu'
