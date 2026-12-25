@@ -84,5 +84,13 @@ console.log('Fenster: gerechnet wird im Hintergrund')
   ok(stageFlow(other)!.flows.nets.has(st.stage.bus) && stageFlow({ ...other, name: 'umbenannt' })!.r !== null && stageFlow({ ...other, vias: [...other.vias] })!.r === null, 'Ergebnis gilt für denselben Kupferstand, nach einer Änderung nicht mehr')
 }
 
+console.log('Größere Motoren: Rahmen ohne Motorstufe')
+{
+  const z = new Session(), r = z.buildDesign({ text: 'Drohne mit ESP32-S3 und 8520 Motoren, 1S LiPo', approval: 'decide', answers: { 'drohne.motor': 'Größere Bürstenmotoren (z. B. Baugröße 8520)', 'drohne.rahmen': 'Platine ist der Rahmen, etwa 90 × 90 mm' } }) as unknown as { coverage: { open: string[] }; routing: { open_after: number } }, q = z.board!
+  ok(hasArms(q) && q.outline.length === 5 && q.outline.slice(1).every(l => Math.abs(2 * Math.sqrt(Math.abs(polyArea(l)) / Math.PI) - 8.7) < 0.05), 'vier Arme mit Haltern für 8,5 mm statt eines Rechtecks')
+  ok(r.coverage.open.some(x => /Motorstufe/.test(x)) && !q.footprints.some(f => /DRV|AO3400A$/.test(f.value) && /M\d_/.test(f.pads.map(p => q.nets[p.net]).join())), 'die fehlende Motorstufe steht offen, es wird keine vorgetäuscht')
+  ok(r.routing.open_after === 0 && !runDrc(q).violations.some(v => v.severity === 'error'), 'vollständig verlegt, keine Regelfehler')
+}
+
 console.log(failed ? `\n${failed} Fehler` : '\nDrohnenrahmen: alles in Ordnung')
 process.exit(failed ? 1 : 0)

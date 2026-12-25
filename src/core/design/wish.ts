@@ -4,7 +4,7 @@
 import { controllerInText, coverage, LIMITS, loadLimit, parseRequirements, type Coverage, type Requirements } from './requirements'
 import { VNH5019 } from './bridge'
 import { SENSE_MAX_A } from './sense'
-import { DRV8871 } from './modules'
+import { DRV8871, motorRunAmps } from './modules'
 import { controllerById, findController } from './controllers'
 import type { DesignPlan } from './plan'
 import { builtFacts, relayPlanned } from './built'
@@ -103,7 +103,8 @@ function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
     if (near(r.loadCurrentWish, a) && !near(r.loadCurrent, a)) return miss('A', `gebaut für höchstens ${String(r.loadCurrent ?? 0.5).replace('.', ',')} A`, 'Last über externes Schütz oder Leistungsmodul schalten.')
     if (near(r.loadCurrent, a) && r.features.includes('load')) return a <= loadLimit(r) ? yes('Strom je Lastausgang') : miss('A', 'mehr, als der Lastschalter im Baukasten schafft', 'Last über externes Schütz oder Leistungsmodul schalten.')
     if (near(r.relayAmps, a)) return yes('Strom je Relaiskontakt')
-    if (near(r.motorCurrent, a)) return a <= (r.motorDrive === 'single' ? LIMITS.brushedA : has(c, 'motor_big') ? VNH5019.amps : has(c, 'motor_hv') ? DRV8871.peak : LIMITS.drv8833A) && r.features.includes('motor') ? yes('Motorstrom') : miss('A', 'über der Grenze des Motortreibers', 'Fertiges Motortreiber-Modul außen anschließen.')
+    if (near(r.motorRun, a) && !near(r.motorCurrent, a)) return yes('Dauerstrom des Motors')
+    if (near(r.motorCurrent, a)) return a <= (r.motorDrive === 'single' ? LIMITS.brushedA : has(c, 'motor_big') ? VNH5019.amps : has(c, 'motor_hv') ? near(motorRunAmps(r), a) ? DRV8871.amps : DRV8871.peak : LIMITS.drv8833A) && r.features.includes('motor') ? yes(r.motorRun === undefined && r.motorPeak === undefined ? 'Motorstrom, als Dauerstrom gerechnet' : 'Motorstrom') : miss('A', 'über der Grenze des Motortreibers', 'Fertiges Motortreiber-Modul außen anschließen.')
     if (near(r.railCurrent, a)) return a <= LIMITS.railA ? yes('Strom der Schiene') : miss('A', `Regler schafft ${LIMITS.railA} A`, handFor(''))
     if (r.railCurrent && a > r.railCurrent && r.mcu === 'none') return miss('A', `gebaut für höchstens ${String(r.railCurrent).replace('.', ',')} A`, 'Regler durch einen stärkeren ersetzen, Leiterbahnen und Klemme anpassen.')
     if (near(r.pixelCurrent, a) && has(c, 'ledstrip')) return yes('Strom des LED-Streifens')

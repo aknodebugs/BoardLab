@@ -43,6 +43,8 @@ export interface Probe {
   missing?: string
   /** Fehlerfall (Kurzschluss, Verpolung, Stoß) – sonst normaler Betrieb */
   fault: boolean
+  /** gerechnet unter der Grenze, mit der Unsicherheit der Rechnung aber darüber */
+  tight?: boolean
   /** steht schon als Befund der Entwurfsprüfung da */
   known?: boolean
 }
@@ -273,7 +275,7 @@ function run(raw: Board, o: StressOptions): StressResult {
     const slows = (x: (typeof l)[0]) => CHARGER_RE.test(c.text(x.f!)), firm = (x: (typeof l)[0]) => !slows(x) && auto.find(a => a.ref === x.p.ref)?.how === 'berechnet' && !!res.get(x.p.ref)?.data?.tjMax
     const bad = l.filter(x => x.lo > x.p.tMax && firm(x)), maybe = l.filter(x => !bad.includes(x) && x.hi > x.p.tMax), ok = l.filter(x => x.hi <= x.p.tMax)
     for (const x of bad.slice(0, 6)) add({ ...S, title: `Temperatur von ${x.p.ref}`, state: 'hält nicht', value: x.lo, limit: x.p.tMax, refs: [x.p.ref], f: x.f, how: `${say(x)}.`, source: src })
-    for (const x of maybe.slice(0, 6)) add({ ...S, title: `Temperatur von ${x.p.ref}`, state: 'nicht geprüft', value: x.lo, limit: x.p.tMax, refs: [x.p.ref], f: x.f, how: `${say(x)}.`, source: src, missing: slows(x) ? `ob ${x.f!.value} den Ladestrom bei Hitze selbst zurücknimmt` : `genaue Verlustleistung und Grenztemperatur von ${x.p.ref}` })
+    for (const x of maybe.slice(0, 6)) add({ ...S, title: `Temperatur von ${x.p.ref}`, ...(firm(x) ? { tight: true } : {}), state: 'nicht geprüft', value: x.lo, limit: x.p.tMax, refs: [x.p.ref], f: x.f, how: `${say(x)}.`, source: src, missing: slows(x) ? `ob ${x.f!.value} den Ladestrom bei Hitze selbst zurücknimmt` : `genaue Verlustleistung und Grenztemperatur von ${x.p.ref}` })
     if (ok.length) add({ ...S, title: ok.length === 1 ? `Temperatur von ${ok[0].p.ref}` : `Temperatur der übrigen ${ok.length} Wärmequellen`, state: 'hält', value: ok[0].lo, limit: ok[0].p.tMax, refs: [ok[0].p.ref], f: ok[0].f, how: `Am heißesten: ${say(ok[0])}.`, source: src })
     assume.add(`Umgebung ${amb} °C, ohne Gehäuse und Lüfter`)
   })

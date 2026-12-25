@@ -1,6 +1,9 @@
 // Strompfade ganzer Entwürfe: Strommessung mit Last, LED-Streifen an 5 V, Akku über dem Strom des Zellenschutzes, trockene Kontakte, Motorstrom:
 //   npx tsx tests/strompfad.ts
 import { stressTest } from '../src/core/quality/stress'
+import { releaseState } from '../src/core/quality/release'
+import { driverTemp, uvloOn } from '../src/core/design/modules'
+import { lowsideFet, NFETS } from '../src/core/design/loads'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { planDesign, type DesignPlan } from '../src/core/design/plan'
@@ -65,7 +68,7 @@ console.log('Akku über dem Strom des DW01A')
 {
   const p = P('ESP32-C3 am Akku mit 1 Lastausgang 3 A').plan, bb = netsOf(p, 'buckboost3v3'), f = p.blocks.find(b => b.block.id === 'bat_fuse')
   ok(!has(p, 'bat_guard') && !!f && netsOf(p, 'j_bat').has('V_BAT_IN') && netsOf(p, 'bat_rev').has('V_BAT_RAW') && !netsOf(p, 'j_bat').has('V_BAT_RAW'), `${p.netCurrents.VBAT} A: ${f?.block.parts[0].value} zwischen Akkuklemme und Verpolschutz`)
-  ok(bb.get('BB_EN')?.join() === 'U.EN' && netsOf(p, 'bat_watch').get('BB_EN')?.join() === 'U.~{RESET}' && netsOf(p, 'bat_watch').has('VSYS_BAT') && !bb.get('VSYS_BAT')?.includes('U.EN') && UVLO.lo >= 2.8, 'Spannungswächter MAX809S schaltet den Regler unter 2,93 V ab')
+  ok(bb.get('BB_EN')?.join() === 'U.EN' && netsOf(p, 'bat_watch').get('BB_EN')?.join() === 'U.~{RESET},RH.2' && netsOf(p, 'bat_watch').has('VSYS_BAT') && !bb.get('VSYS_BAT')?.includes('U.EN') && UVLO.lo >= 2.8, 'Spannungswächter MAX809S schaltet den Regler unter 2,93 V ab')
   const small = P('Akku-Sensor mit ESP32-C3, LiPo').plan
   ok(has(small, 'bat_guard') && !has(small, 'bat_fuse') && !netsOf(small, 'buckboost3v3').has('BB_EN') && small.netCurrents.VBAT <= GUARD_A, 'kleiner Strom: weiter DW01A, kein zweiter Wächter')
   ok(BAT_FUSES.every(x => batFuseFor(x.amps * 0.75) === x) && batFuseFor(12) === undefined, 'Sicherung dauernd höchstens zu 75 % ausgelastet')
@@ -83,11 +86,33 @@ console.log('Eingänge')
 }
 console.log('Motoren, Busse')
 {
-  ok(motorDriver(10.8, 13.2, true, 2) === 'drv8871' && motorDriver(10.8, 13.2, true, 2.5) === 'vnh5019' && motorDriver(21.6, 26.4, true, 2) === 'drv8871', `bis ${DRV8871.peak} A Anlaufstrom DRV8871, erst darüber VNH5019`)
+  ok(motorDriver(10.8, 13.2, true, 2, 1.5) === 'drv8871' && motorDriver(10.8, 13.2, true, 2) === 'vnh5019' && motorDriver(10.8, 13.2, true, 2.5, 1) === 'vnh5019' && motorDriver(21.6, 26.4, true, 2, 1.5) === 'drv8871', `bis ${DRV8871.peak} A Anlaufstrom und 1,5 A dauernd DRV8871, darüber VNH5019`)
   const m = P('ESP32-S3 mit 2 Motoren, USB').plan, pull = netsOf(m, 'mot_pull')
   ok(pull.has('MOT_FAULT') && pull.has('+3V3'), 'Fehlermeldung des DRV8833 mit Pull-up auf der Platine')
   ok(P('ESP32-S3 mit CAN und RS-485 an 12 V').plan.blocks.filter(b => b.block.id === 'busprotect').length === 2, 'CAN und RS-485 bekommen ihre TVS von selbst')
 }
+console.log('Motorstrom: dauernd oder beim Anlaufen')
+{
+  const drv = (t: string) => { const p = parseRequirements(t), d = planDesign(p.req); return { r: p.req, d, ids: d.blocks.map(b => b.block.id).filter(x => /^motor/.test(x)).join(), ask: briefing(p.req, p.known, t).questions.map(q => q.field) } }
+  for (const t of ['2 A Dauerstrom', '1,8 A Nennstrom', 'dauernd 2 A']) { const x = drv(`ESP32-S3 an 12 V mit 2 DC-Motoren, ${t}`); ok(x.ids === 'motor_big,motor_big' && x.r.motorRun === x.r.motorCurrent && !x.ask.includes('motor.strom'), `${t}: VNH5019, nie der DRV8871`) }
+  const peak = drv('ESP32-S3 an 12 V mit 2 Motoren je 2 A Anlaufstrom'); ok(peak.ids === 'motor_hv,motor_hv' && peak.r.motorPeak === 2, '2 A Anlaufstrom: DRV8871')
+  const both = drv('ESP32-S3 an 12 V, 2 Motoren, Nennstrom 1,2 A, Blockierstrom 5 A'); ok(both.r.motorRun === 1.2 && both.r.motorPeak === 5 && both.r.motorCurrent === 5, 'beide Zahlen getrennt gelesen')
+  const open = drv('ESP32-S3 an 12 V mit 2 Motoren je 2 A'); ok(open.ask.includes('motor.strom') && open.ids === 'motor_big,motor_big' && /gerechnet als Dauerstrom/.test(open.d.decisions.find(d => d.topic === 'Motoren')!.why), 'nur „2 A": gefragt, bis dahin als Dauerstrom gerechnet')
+  const hv = drv('ESP32-S3 an 24 V mit 2 Motoren je 2 A'), as = (a: string) => planDesign(catalogAnswer(hv.r, 'motor.strom', a)!.req)
+  ok(hv.d.blocking.length > 0 && hv.ask.includes('motor.strom') && !hv.ask.includes('exit.motor') && as('nur beim Anlaufen oder Blockieren').blocking.length === 0 && as('dauernd (Nennstrom)').blocking.length > 0, '24 V, 2 A: als Anlaufstrom baubar, dauernd gesperrt')
+  ok(driverTemp('drv8871', 1.5) <= 130 && driverTemp('drv8871', 2) > 150 && driverTemp('drv8833', 1.5, 2) > 130 && driverTemp('drv8833', 1.5) <= 130 && driverTemp('vnh5019', 8) <= 130, 'gerechnete Temperaturen: 20 K Reserve entscheidet')
+  ok(drv('ESP32-S3 an 9 V mit 2 Motoren 6 V je 1,5 A dauernd').ids === 'motor_1,motor_1', '2 × 1,5 A dauernd: je Motor ein eigener DRV8833')
+}
+console.log('Lastschalter nach Temperatur')
+ok(NFETS.small.amps === 2 && NFETS.small60.amps === 0.5 && lowsideFet(13.2, 2).type === 'AO3400A' && lowsideFet(13.2, 2.5).type === 'IRLR3636' && lowsideFet(4.2, 3, 3) === NFETS.pair, 'SOT-23 dauernd bis 2 A, darüber DPAK; an einer Zelle zwei parallel statt eines Treibers unter 4,5 V')
+{
+  const p = P('ESP32-C3 am LiPo-Akku mit 1 Lastausgang 3 A').plan, n = netsOf(p, 'lowside')
+  ok(n.get('LOAD1_N')?.includes('Q2.D') === true && n.get('GND')?.includes('Q2.S') === true && !p.blocking.length, 'zweiter MOSFET liegt wirklich parallel')
+  ok(planDesign(parseRequirements('ESP32-C3 am LiPo-Akku mit 1 Lastausgang 5 A').req).blocking.some(b => /etwa 4 A/.test(b)), '5 A aus einer Zelle: gesperrt mit Grenze 4 A')
+  ok(netsOf(p, 'bat_watch').get('BB_EN')?.includes('RH.2') === true && uvloOn() > 3.5 && uvloOn() < 3.65 && p.warnings.some(w => /startet erst wieder über rund 3,57 V/.test(w)), 'Spannungswächter: Hysterese bis 3,57 V, steht in den Hinweisen')
+}
+console.log('Diode am Regler: Sperrstrom')
+ok(['ESP32-S3 mit 24-V-Netzteil und 5-V-Ausgang 3 A', 'ESP32 mit WS2812 Streifen 3 A und 24-V-Netzteil'].every(t => { const p = planDesign(parseRequirements(t).req); return !p.blocking.length && p.blocks.some(b => b.block.id === 'buck5v' && b.block.parts.some(q => /^TPS54360/.test(q.value))) }), '24 auf 5 V mit 3 A: aus gewöhnlichen Wünschen baubar')
 console.log('Fertige Regler (ESC)')
 {
   const t = 'Drohne mit ESP32-S3 und 4 ESC, bürstenlose Motoren, 3S LiPo', q = parseRequirements(t), a = catalogAnswer(q.req, 'drohne.motor', 'Bürstenlose Motoren mit fertigen Reglern (ESC)')!.req, p = planDesign(a)
@@ -97,12 +122,14 @@ console.log('Fertige Regler (ESC)')
   ok(!has(b, 'pwr_in') && netsOf(b, 'j_esc1').get('VIN_RAW')?.join() === 'J.2' && !netsOf(b, 'j_esc2').has('VIN_RAW') && has(b, 'revpol') && !b.blocking.length, 'BEC als Quelle: nur ESC 1 speist, hinter TVS und Verpolschutz')
 }
 console.log('Gebaut')
-for (const [t, more] of [['Strommessung bis 10 A bei 12 V mit INA219 und ESP32-C3', {}], ['ESP32-C3 an 24 V mit 2 Endschaltern reed', {}], ['ESP32-C3 am Akku mit 1 Lastausgang 3 A', {}], ['Regler 24 V auf 5 V, 3,5 A, Klemme', {}], ['Drohne mit ESP32-S3 und 4 ESC, bürstenlose Motoren, 3S LiPo', {}]] as [string, object][]) {
+for (const [t, more] of [['Strommessung bis 10 A bei 12 V mit INA219 und ESP32-C3', {}], ['ESP32-C3 an 24 V mit 2 Endschaltern reed', {}], ['ESP32-C3 am Akku mit 1 Lastausgang 3 A', {}], ['Regler 24 V auf 5 V, 3,5 A, Klemme', {}], ['ESP32-S3 mit 24-V-Netzteil und 5-V-Ausgang 3 A', {}], ['ESP32 an 12 V, Pumpe 3 A dauernd', {}], ['Drohne mit ESP32-S3 und 4 ESC, bürstenlose Motoren, 3S LiPo', {}]] as [string, object][]) {
   const s = new Session(), r = s.buildDesign({ text: t, approval: 'decide', ...more }) as unknown as { routing: { open_after: number } }
   const e = runDrc(s.board!).violations.filter(v => v.severity === 'error').map(v => v.text)
   ok(r.routing.open_after === 0 && !e.length, `${t}: ${r.routing.open_after} offen, ${e.length} Fehler ${e.slice(0, 2).join(' | ')}`)
   if (/reed/.test(t)) ok(!isolatedSides(s.board!).some(x => x.kind === 'input'), 'trockene Kontakte: keine Trennung vorgetäuscht')
-  if (/^Regler/.test(t)) { const bad = stressTest(s.board!).probes.filter(p => p.state === 'hält nicht'); ok(!bad.length && s.board!.copperThickness?.['F.Cu'] === 0.07, `Regler 3,5 A: 70 µm Kupfer, Belastungsprobe hält (${bad.map(p => p.how).join(' ') || 'keine Überschreitung'})`) }
+  if (/Pumpe/.test(t)) { const x = stressTest(s.board!).probes; ok(s.board!.footprints.some(f => f.value === 'IRLR3636') && !x.some(p => p.tight || p.state === 'hält nicht'), 'Pumpe 3 A: DPAK, keine Temperatur an der Grenze') }
+  if (/^Regler/.test(t)) ok(releaseState(s.board!).todo.some(x => /Temperatur von D\d knapp/.test(x)), 'knappe Temperatur steht in den offenen Punkten der Freigabe')
+  if (/^Regler|Ausgang 3 A/.test(t)) { const bad = stressTest(s.board!).probes.filter(p => p.state === 'hält nicht'); ok(!bad.length && s.board!.copperThickness?.['F.Cu'] === 0.07, `${t}: 70 µm Kupfer, Belastungsprobe hält (${bad.map(p => p.how).join(' ') || 'keine Überschreitung'})`) }
   if (/10 A/.test(t)) ok(s.board!.copperThickness?.['F.Cu'] === 0.07, '10 A: 70 µm Kupfer')
 }
 console.log(failed ? `\n${failed} Fehler` : '\nalles in Ordnung')

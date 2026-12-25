@@ -1155,7 +1155,7 @@ export class Session {
         max_current_a: LIMITS.lowsideA,
         max_voltage_v: LIMITS.revpolVds,
         ...(LOAD_SWITCH.high ? {
-          low_side: `N-MOSFET bis ${de(LIMITS.lowsideA)} A je Ausgang (über 3 A im TO-252 mit Gate-Treiber); die Lasten hängen gemeinsam an Plus`,
+          low_side: `N-MOSFET bis ${de(LIMITS.lowsideA)} A je Ausgang (über 2 A im TO-252 mit Gate-Treiber); die Lasten hängen gemeinsam an Plus`,
           high_side: `P-MOSFET ${PFET.type} (TO-252), Lasten an gemeinsamer Masse; Strom je Ausgang aus Erwärmung gerechnet: bei 12 V bis ${de(highSideMaxAmps(10.8, 13.2, false))} A (mit PWM ${de(highSideMaxAmps(10.8, 13.2, true))} A), bei 24 V bis ${de(highSideMaxAmps(21.6, 26.4, false))} A; Eingang ${de(HIGHSIDE_VMIN)}–${de(HIGHSIDE_VMAX)} V`,
           pwm: `Low-Side direkt vom GPIO oder mit Treiber; High-Side mit Gate-Treiber ${GATE_DRIVER.type} (nur bis ${de(HIGHSIDE_PWM_VMAX)} V Eingang), Schaltverluste und höchste sinnvolle Frequenz stehen in der Entscheidung „Lastausgänge"`,
           flyback: 'Freilaufdiode nur bei induktiver oder unbekannter Last (SS14/SS34/SS56 nach Strom, ab 16 V Eingang 60-V-Typen), bei LED/Lampe/Heizung entfällt sie',
@@ -1639,7 +1639,7 @@ export class Session {
     let list: Candidate[] = [], frame: FrameBuild | null = null
     // Rahmen: Umriss mit Armen, Motorgruppen, Akku, Funkmodul und Lagesensor stehen fest, der Rest ordnet sich ins Mittelteil
     if (wish.frame && wish.w && wish.h) for (const body of BODY) {
-      const f = buildFrame(this.need(), { w: wish.w, h: wish.h, motor: wish.frame.motor, body })
+      const f = buildFrame(this.need(), { w: wish.w, h: wish.h, motor: wish.frame.motor, body, bare: !plan.req.counts.motor })
       if (!f) break
       frame = f; this.board = f.board; Object.assign(sized, { fit: false, holesFree: false, all: true, power: false, margin: 1.9, fixed: f.fixed })
       list = place(2, 0.3 * PLACE_WORK)
@@ -1674,9 +1674,9 @@ export class Session {
     // Differenzpaare (USB, CAN, RS-485) in die Regeln: Breite und Spalt aus dem Lagenaufbau, verlegt werden sie als Paar
     let pairNotes: string[] = []
     const planes = () => {
-      if (ground) this.board = addPlanes(this.need(), four ? [{ layer: 'In1.Cu', net: ground }, { layer: 'In2.Cu', net: power || ground }, { layer: 'F.Cu', net: frame ? frame.bus : ground }, { layer: 'B.Cu', net: ground }] : [{ layer: 'B.Cu', net: ground }, { layer: 'F.Cu', net: frame ? frame.bus : ground }])
+      if (ground) this.board = addPlanes(this.need(), four ? [{ layer: 'In1.Cu', net: ground }, { layer: 'In2.Cu', net: power || ground }, { layer: 'F.Cu', net: frame?.bus || ground }, { layer: 'B.Cu', net: ground }] : [{ layer: 'B.Cu', net: ground }, { layer: 'F.Cu', net: frame?.bus || ground }])
       // Rahmen: die Akkufläche trägt den Motorstrom, Wärmestege an den Pads wären die Engstelle
-      if (frame) { const f = frame, b = this.need(), n = b.nets.indexOf(f.bus); this.board = refillZones({ ...b, pours: b.pours?.map(p => !p.firm && p.net === n ? { ...p, connect: 'solid' as const } : p) }).board }
+      if (frame?.bus) { const f = frame, b = this.need(), n = b.nets.indexOf(f.bus); this.board = refillZones({ ...b, pours: b.pours?.map(p => !p.firm && p.net === n ? { ...p, connect: 'solid' as const } : p) }).board }
       if (stage) this.commit(solidTerminals(this.need()))
       const x = addPairRules(this.need()); this.board = x.board; if (x.plans.length) pairNotes = x.plans.map(p => p.note)
     }

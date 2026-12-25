@@ -46,7 +46,7 @@ const LOAD_BLOCKS: CircuitBlock[] = [
   // Verpolschutz je Spannung und Strom, Schaltregler 60 V, Low-Side in allen drei Größen, TVS allein, Pufferkondensatoren
   ...[[5, 0.5], [9, 3], [12, 20], [15, 3], [24, 1], [24, 12]].map(([v, a]) => revpolBlock(revpolDesign(v * 0.9, v * 1.1, a))), buckHvBlock(5), buckHvBlock(3.3),
   lowsideBlock(5, 'inductive', 13.2), lowsideBlock(5, 'inductive', 26.4), lowsideBlock(0.5, 'inductive', 26.4), tvsBlock(13.2), ...LOAD_CAPS.map(c => loadCapBlock(c)),
-  lowsideBlock(2, 'resistive'), lowsideBlock(2, 'inductive'),
+  lowsideBlock(2, 'resistive'), lowsideBlock(2, 'inductive'), lowsideBlock(3, 'inductive', 4.2, false, 3),
   highsideBlock(highSideDesign(10.8, 13.2, 6, true), 6, 'resistive'), highsideBlock(highSideDesign(10.8, 13.2, 2, true), 2, 'inductive'),
   highsideBlock(highSideDesign(10.8, 13.2, 4, false), 4, 'inductive'), highsideBlock(highSideDesign(21.6, 26.4, 4, false), 4, 'resistive'), highsideBlock(highSideDesign(28, 32, 2, false), 2, 'inductive')
 ]

@@ -9,6 +9,7 @@ import type { Want } from './built'
 import { fpArea, planDesign, type DesignPlan } from './plan'
 import { applyAnswerEx, blockQuestion, controllerInText, checkRequirements, LIMITS, RELAY_STD_A, sharedLoadLimit, missingLabel, normalizeRequirements, openQuestions, type Extra, type Feature, type Question, type Requirements } from './requirements'
 import { mixedLoads } from './relay'
+import { DRV8871 } from './modules'
 import { escCount } from './esc'
 import { SENSE_MAX_A } from './sense'
 import { saidIn } from './said'
@@ -61,7 +62,9 @@ const withF = (...f: Feature[]) => (r: Requirements): Requirements => ({ ...r, f
 const withX = (...x: Extra[]) => (r: Requirements): Requirements => ({ ...r, extras: [...new Set([...(r.extras ?? []), ...x])] })
 /** Anschlüsse für fertige Regler statt eigener Motorstufen */
 const withEsc = (r: Requirements): Requirements => ({ ...dropMissing(noMotor(r), 'Bürstenlose Motoren'), esc: r.esc ?? escCount(r.summary, r.counts.motor) })
-const noMotor = (r: Requirements): Requirements => { const { motorCurrent: _c, motorVoltage: _v, ...o } = r; return { ...o, features: r.features.filter(f => f !== 'motor'), counts: { ...r.counts, motor: 0 } } }
+/** Antwort auf die Frage nach dem größten Strom (Anlaufen, Blockieren) */
+const peakAmps = (a: number) => (r: Requirements): Requirements => { const { motorRun: _r, ...o } = r; return { ...o, motorCurrent: a, motorPeak: a } }
+const noMotor = (r: Requirements): Requirements => { const { motorCurrent: _c, motorVoltage: _v, motorRun: _r, motorPeak: _p, ...o } = r; return { ...o, features: r.features.filter(f => f !== 'motor'), counts: { ...r.counts, motor: 0 } } }
 /** n Relais auf der Platine; ohne genannten Strom für amps gebaut. Andere Lasten daneben bleiben Lastausgänge */
 const relays = (n: number, amps: number) => (r: Requirements): Requirements => mixedLoads(r.summary) ? loads(n, 0.2)(r) : ({ ...loads(n, 0.2)(r), loadCurrent: 0.2, relayAmps: r.relayAmps ?? ((r.loadCurrent ?? 0) > 0.2 ? r.loadCurrent : amps) })
 const loads = (n: number, amps?: number) => (r: Requirements): Requirements => ({ ...r, features: [...new Set<Feature>([...r.features, 'load'])], counts: { ...r.counts, load: Math.max(n, r.counts.load) }, ...(amps !== undefined && r.loadCurrent === undefined ? { loadCurrent: amps } : {}), ...(r.switchSide === undefined ? { switchSide: 'low' as const } : {}) })
@@ -84,7 +87,7 @@ export const DEVICES: Device[] = [
         when: (_t, r) => r.motorCurrent === undefined,
         options: [
           { text: `4 kleine Bürstenmotoren, höchstens ${de(LIMITS.brushedA)} A je Motor`, effect: 'Je Motor ein Schalter mit Freilaufdiode auf der Platine, hinter dem Verpolschutz; nur für leichte Zimmerdrohnen. Reicht der Schub? Datenblatt der Motoren prüfen.', set: r => ({ ...withF('motor')(r), counts: { ...r.counts, motor: 4 }, motorCurrent: LIMITS.brushedA, motorDrive: 'single' }) },
-          { text: 'Größere Bürstenmotoren (z. B. Baugröße 8520)', effect: `Brauchen im Anlauf mehr als ${de(LIMITS.brushedA)} A (Richtwert 2–3 A): je Motor ein größerer MOSFET mit Freilaufdiode – diese Stufe entsteht von Hand. Für den Blockierstrom gibt es nur Händlerangaben, und Verpolschutz und Sicherung des Akkus reichen auf der Platine für rund 2 A je Motor.`, set: noMotor, open: 'Motorstufe für 4 größere Bürstenmotoren', hand: 'place_block "lowside" viermal (N-MOSFET mit Freilaufdiode, bis 3 A), Steuersignale mit schematic_apply an PWM-fähige Controllerpins, Versorgung direkt vom Akku mit eigener Sicherung; Anlaufstrom vorher am Motor messen.' },
+          { text: 'Größere Bürstenmotoren (z. B. Baugröße 8520)', effect: `Brauchen im Anlauf mehr als ${de(LIMITS.brushedA)} A (Richtwert 2–3 A): je Motor ein größerer MOSFET mit Freilaufdiode – diese Stufe entsteht von Hand. Für den Blockierstrom gibt es nur Händlerangaben, und Verpolschutz und Sicherung des Akkus reichen auf der Platine für rund 2 A je Motor. Der Rahmen mit Haltern für diese Motoren entsteht trotzdem.`, set: noMotor, open: 'Motorstufe für 4 größere Bürstenmotoren', hand: 'place_block "lowside" viermal (N-MOSFET mit Freilaufdiode, bis 3 A), Steuersignale mit schematic_apply an PWM-fähige Controllerpins, Versorgung direkt vom Akku mit eigener Sicherung; Anlaufstrom vorher am Motor messen.' },
           { text: 'Bürstenlose Motoren mit fertigen Reglern (ESC)', effect: 'Je Regler ein Stecker mit Signal und Masse auf der Platine; die ESC hängen direkt am Akku, dessen Strom nicht über die Platine läuft.', set: withEsc }
         ]
       },
@@ -142,7 +145,8 @@ export const DEVICES: Device[] = [
   {
     id: 'motor', title: 'Motorsteuerung', re: /motor|servo|antrieb|h-?brücke|roboter/,
     questions: [
-      { field: 'motorCurrent', prio: 1, question: 'Wie viel Strom zieht ein Motor höchstens (beim Anlaufen oder Blockieren)?', why: 'Der Treiber muss den Blockierstrom aushalten, nicht nur den Leerlauf.', suggest: 0, when: (_t, r) => r.features.includes('motor') && r.motorCurrent === undefined, options: [{ text: `bis ${de(LIMITS.drv8833A)} A`, set: r => ({ ...r, motorCurrent: LIMITS.drv8833A }) }, { text: 'bis 3 A', set: r => ({ ...r, motorCurrent: 3 }) }, { text: 'mehr als 3 A', set: r => ({ ...r, motorCurrent: 5 }) }] },
+      { field: 'motorCurrent', prio: 1, question: 'Wie viel Strom zieht ein Motor höchstens (beim Anlaufen oder Blockieren)?', why: 'Der Treiber muss den Blockierstrom aushalten, nicht nur den Leerlauf.', suggest: 0, when: (_t, r) => r.features.includes('motor') && r.motorCurrent === undefined, options: [{ text: `bis ${de(LIMITS.drv8833A)} A`, set: peakAmps(LIMITS.drv8833A) }, { text: 'bis 3 A', set: peakAmps(3) }, { text: 'mehr als 3 A', set: peakAmps(5) }] },
+      { field: 'motor.strom', prio: 1, question: 'Fließt der genannte Motorstrom dauernd oder nur beim Anlaufen?', why: 'Dauernd heizt er den Treiber auf, beim Anlaufen nur für Sekundenbruchteile. Davon hängt der Baustein ab.', suggest: 0, match: [/dauer|nenn|laufend|betrieb/, /anl[aä]uf|blockier|spitze|kurz/], when: (_t, r) => r.features.includes('motor') && r.motorDrive !== 'single' && (r.motorCurrent ?? 0) > LIMITS.drv8833A && (r.motorCurrent ?? 0) <= DRV8871.peak && r.motorRun === undefined && r.motorPeak === undefined, options: [{ text: 'dauernd (Nennstrom)', effect: `über ${de(DRV8871.amps)} A kräftiger Treiber VNH5019A, nur für 12-V-Motoren`, set: r => ({ ...r, motorRun: r.motorCurrent }) }, { text: 'nur beim Anlaufen oder Blockieren', effect: `kleiner Treiber; dauernd dann höchstens ${de(DRV8871.amps)} A`, set: r => ({ ...r, motorPeak: r.motorCurrent }) }] },
       { field: 'motor.servo', prio: 1, question: 'Wie werden die Servos versorgt?', why: 'Mehrere Servos ziehen beim Anlaufen zusammen einige Ampere (Richtwert 0,5–1 A je kleinem Servo); das trägt weder USB noch der Controller.', suggest: 0, match: [/extern|eigen|netzteil/, /platine|regler/], when: t => /servo/.test(t), options: [{ text: 'eigenes 5-V-Netzteil an einer Klemme', effect: 'Masse gemeinsam mit der Platine', open: 'Servo-Anschlüsse (Signal, 5 V, GND)', hand: `Je Servo eine 3-polige Stiftleiste. ${HAND_HEADER}` }, { text: 'aus der Platine', effect: `Regler im Baukasten: höchstens ${de(LIMITS.railA)} A für alle zusammen`, set: r => ({ ...r, rails: [...new Set([...r.rails, 5])] }), open: 'Servo-Anschlüsse (Signal, 5 V, GND)', hand: `Je Servo eine 3-polige Stiftleiste. ${HAND_HEADER}` }] },
       { field: 'motor.richtung', prio: 2, question: 'Dreht der Motor in eine oder beide Richtungen?', why: 'Beide Richtungen brauchen eine H-Brücke.', suggest: 0, when: (_t, r) => r.features.includes('motor'), options: [{ text: 'beide Richtungen, mit Bremsen', want: [{ key: 'hbridge' }] }, { text: 'nur eine Richtung', info: true }] },
       { field: 'motor.endschalter', prio: 2, question: 'Endschalter oder Drehgeber?', why: 'Ohne Rückmeldung läuft der Motor gegen den Anschlag.', suggest: 0, when: (t, r) => r.features.includes('motor') && !r.extras?.includes('inputs') && !/drohne|drone|copter/.test(t), options: [{ text: 'keine', info: true }, { text: '2 Endschalter', set: r => ({ ...withX('inputs')(r), inputKind: r.inputKind ?? 'dry', counts: { ...r.counts, input: 2 } }) }, { text: 'Drehgeber', set: withX('signal') }] }
@@ -296,7 +300,7 @@ function exitFor(req: Requirements, text: string): Exit | undefined {
     field: 'exit.motor', question: 'Den Motor schafft der Treiber im Baukasten nicht. Wie weiter?', why: text.slice(0, 260),
     options: [
       { text: 'fertiges Motortreiber-Modul außen anschließen', effect: 'Modul nach Blockierstrom und Motorspannung wählen; die Stiftleiste für die Steuersignale kommt von Hand dazu', set: noMotor },
-      { text: `kleinere Motoren: 6 V, höchstens ${de(LIMITS.drv8833A)} A, bis 4 Stück`, set: r => ({ ...r, motorVoltage: 6, motorCurrent: LIMITS.drv8833A, counts: { ...r.counts, motor: Math.min(r.counts.motor, 4) } }) }, STOP
+      { text: `kleinere Motoren: 6 V, höchstens ${de(LIMITS.drv8833A)} A, bis 4 Stück`, set: r => ({ ...peakAmps(LIMITS.drv8833A)(r), motorVoltage: 6, counts: { ...r.counts, motor: Math.min(r.counts.motor, 4) } }) }, STOP
     ]
   }
   // alle Lasten zugleich laufen über den Verpolschutz: Auch das Minus-Schalten ist nur bis zu dessen Anteil je Ausgang baubar
@@ -561,7 +565,7 @@ export interface Briefing {
   dropped: string[]
 }
 /** Reihenfolge der Pflichtfragen: Sperren und Gerät vor Einzelheiten */
-const RANK = ['mcuAlt', 'anzahl', 'exit', 'aendern', 'relais.aufgabe', 'drohne.motor', 'power', 'cells', 'acSupply', 'lader', 'railCurrent', 'senseCurrent', 'motorCurrent', 'motorVoltage', 'relais', 'sensor.fuehler', 'loadCurrent', 'led', 'switchSide']
+const RANK = ['mcuAlt', 'anzahl', 'exit', 'aendern', 'relais.aufgabe', 'drohne.motor', 'power', 'cells', 'acSupply', 'lader', 'railCurrent', 'senseCurrent', 'motorCurrent', 'motor.strom', 'motorVoltage', 'relais', 'sensor.fuehler', 'loadCurrent', 'led', 'switchSide']
 const rank = (f: string) => { const i = RANK.findIndex(r => f === r || f.startsWith(r + '.')); return i < 0 ? RANK.length : i }
 
 /**
@@ -582,7 +586,9 @@ export function briefing(req0: Requirements, known0: string[], text: string, ans
     add(railQuestion(req)); if (!plan.blocking.length) add(sizeQuestion(req, plan))
     // die Motorfragen der Drohne und ein schon gesperrter Motor: nicht doppelt fragen
     for (const q of cat) if (!(q.field === 'motorCurrent' && out.some(x => x.field === 'exit.motor'))) add(torn.has(q.field) ? { ...toQuestion(q, text), prio: 1, must: true, why: `Im Wunsch steht ${saidIn(q.field, text).map(s => `„${s.quote}"`).join(' und ')}. ${q.why}` } : toQuestion(q, text))
-    return out.sort((a, b) => rank(a.field) - rank(b.field))
+    // erst klären, was die Zahl meint: Als Anlaufstrom ist der Motor vielleicht gar nicht gesperrt
+    const left = out.some(q => q.field === 'motor.strom') && plan.blocking.some(b => /^Motorstrom/.test(b)) ? out.filter(q => q.field !== 'exit.motor' || plan.blocking.some(b => /^(?:Motorspannung|Motortreiber|Die Motoren sollen|\d+ Motoren)/.test(b))) : out
+    return left.sort((a, b) => rank(a.field) - rank(b.field))
   }
   // „egal" steht für den Vorschlag zu diesem Wunsch: hier auflösen, damit Nachweis und offene Punkte dieselbe Antwort meinen
   for (const [k, a] of effective) { const q = findQ(k), s = q && leavesOpen(a) ? idea(q, text) : undefined; if (s) effective.set(k, s.text) }

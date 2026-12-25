@@ -59,7 +59,7 @@ const SAY: Record<string, (string | null)[]> = {
   bestueckung: ['Bestückung vom Fertiger', 'von Hand löten']
 }
 /** Zahlen liest der Parser selbst; beim Budget gibt es nichts zu wählen */
-const PARSED = ['motorCurrent', 'railCurrent', 'senseCurrent', 'budget']
+const PARSED = ['motorCurrent', 'railCurrent', 'senseCurrent', 'motor.strom', 'budget']
 
 console.log('Jede Frage, jede Antwort')
 {

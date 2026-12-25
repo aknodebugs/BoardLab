@@ -3,7 +3,7 @@
 // LCSC-Nummern am selben Tag am Lager. Auswahl nach Strom, Spannung und Erwärmung, nicht nach festem Typ.
 import type { BlockNet, BlockPart, CircuitBlock } from '../schematic/blocks'
 import { RELAY_BLOCKS } from './relay'
-import { bridgeFits, motorBigBlock, VNH5019 } from './bridge'
+import { bridgeFits, motorBigBlock, T_AMBIENT, T_JUNCTION, VNH5019 } from './bridge'
 import { currentSenseBlock, rfidBlock } from './sense'
 import { surgeVolts } from './extras'
 import { lowsideBlock, DT_MAX, RDS_HOT } from './loads'
@@ -131,24 +131,32 @@ export function chargerBlock(): CircuitBlock {
 export const BUCKBOOST_A = 0.8
 /**
  * Spannungswächter MAX809STRG (onsemi MAX809S/D Rev. 27, 06/2017, gelesen 25.12.2026): schaltet bei 2,93 V ab (2,85–3,00 V von −40 bis 85 °C) und
- * frühestens 140 ms nach der Rückkehr wieder ein, 0,5 µA, Ausgang Push-Pull, höchstens 6 V. Pins 1 GND, 2 RESET, 3 VCC. LCSC C9965, 24542 Stück.
+ * frühestens 140 ms nach der Rückkehr wieder ein, 0,5 µA (höchstens 1,2 µA bei 3,3 V), Ausgang Push-Pull, höchstens 6 V. Pins 1 GND, 2 RESET, 3 VCC. LCSC C9965, 24542 Stück.
  */
 export const UVLO = { typ: 2.93, lo: 2.85, hi: 3.0 } as const
+/**
+ * Hysterese: Solange der Ausgang Low ist, zieht RH den Messpunkt über R herunter; ein kommt er erst wieder bei UVLO · (1 + R/RH). So startet die Platine
+ * nicht im Wechsel neu, wenn sich die Zelle ohne Last erholt. Bei High liegt RH an der Versorgung und ist ohne Wirkung. Rechenweg, am Muster zu prüfen.
+ */
+export const UVLO_R = { r: 22e3, rh: 100e3 } as const
+/** Spannung (V), ab der die Platine wieder startet: Nennwert, kleinster, größter Wert (Schwelle, 1 % Widerstände) */
+export const uvloOn = (v: number = UVLO.typ, tol = 0): number => v * (1 + UVLO_R.r / UVLO_R.rh * (1 + tol))
 /** Spannungswächter am Freigabepin des Reglers: Unter rund 3 V geht die Steuerung aus, und mit ihr alle Schalter, deren Gate ein Widerstand nach Masse zieht. */
 export function batteryWatchBlock(): CircuitBlock {
   return {
     id: 'bat_watch', title: 'Spannungswächter der Zelle (MAX809S, aus unter 2,93 V)', descr: 'Schaltet bei leerer Zelle den 3,3-V-Regler ab: Controller, Motoren und Lasten gehen mit aus.',
     parts: [
       { key: 'U', symbol: 'Power_Supervisor:LM809', value: 'MAX809STRG', footprint: SOT, lcsc: 'C9965', at: [0, 0], board: [0, 0, 0] },
-      res('R', '10k', 'C25804', [-10, 0], [3.2, -0.9, 0]), { key: 'C', symbol: 'Device:C', value: '1µF/50V', footprint: C6, lcsc: 'C15849', at: [-10, 8], board: [3.2, 0.9, 0] }
+      res('R', '22k', 'C31850', [-10, 0], [3.2, -0.9, 0]), res('RH', '100k', 'C25803', [10, 0], [0, 2.7, 0]), { key: 'C', symbol: 'Device:C', value: '1µF/50V', footprint: C6, lcsc: 'C15849', at: [-10, 8], board: [3.2, 0.9, 0] }
     ],
     nets: [
-      { name: 'VIN', kind: 'power', pins: ['R.1'] }, { name: 'BB_UV', kind: 'local', pins: ['U.VCC', 'R.2', 'C.1'] },
-      { name: 'BB_EN', kind: 'port', pins: ['U.~{RESET}'], descr: 'Freigabe des Reglers' }, { name: 'GND', kind: 'power', pins: ['U.GND', 'C.2'] }
+      { name: 'VIN', kind: 'power', pins: ['R.1'] }, { name: 'BB_UV', kind: 'local', pins: ['U.VCC', 'R.2', 'C.1', 'RH.1'] },
+      { name: 'BB_EN', kind: 'port', pins: ['U.~{RESET}', 'RH.2'], descr: 'Freigabe des Reglers' }, { name: 'GND', kind: 'power', pins: ['U.GND', 'C.2'] }
     ],
     notes: [
-      'MAX809S: aus unter 2,93 V (2,85–3,00 V), wieder an frühestens 140 ms nach der Rückkehr. 10 kΩ und 1 µF überbrücken Einbrüche von wenigen Millisekunden.',
-      'Er schaltet Regler und Steuerung ab, trennt die Zelle aber nicht: Es bleibt ein Ruhestrom von einigen µA. Entladene Zelle bald laden oder abstecken.'
+      `MAX809S: aus unter 2,93 V (2,85–3,00 V). Wieder an erst über rund ${de(uvloOn(), 2)} V (gerechnet ${de(uvloOn(UVLO.lo, -0.02), 2)}–${de(uvloOn(UVLO.hi, 0.02), 2)} V) und frühestens 140 ms danach: 100 kΩ zum Ausgang geben die Hysterese, sonst startete die Platine mit der erholten Zelle immer wieder neu.`,
+      'Folge: Auch beim ersten Anstecken läuft die Platine erst mit einer Zelle über dieser Spannung an; darunter erst laden. 22 kΩ und 1 µF überbrücken Einbrüche von einigen Millisekunden.',
+      'Er schaltet Regler und Steuerung ab, trennt die Zelle aber nicht: Es bleiben rund 30 µA Ruhestrom (gerechnet, ohne Lastpfad und Regler). Entladene Zelle bald laden oder abstecken.'
     ]
   }
 }
@@ -158,8 +166,9 @@ export function buckBoostBlock(watched = false): CircuitBlock {
   return watched ? { ...b, nets: [...b.nets.map(n => n.name === 'VIN' ? { ...n, pins: n.pins.filter(p => p !== 'U.EN') } : n), { name: 'BB_EN', kind: 'port', pins: ['U.EN'], descr: 'vom Spannungswächter' }] } : b
 }
 /**
- * Schmelzsicherungen in der Akkuleitung: Littelfuse NANO² 451 (Blatt 2016, gelesen 25.12.2026), sehr flink. Dauernd höchstens 75 % des Nennstroms;
- * bei doppeltem Strom öffnen sie bis 10 A in höchstens 5 s, ab 12 A in 20 s. Abschaltvermögen 300 A (bis 5 A) bzw. 400 A bei 32 V DC.
+ * Schmelzsicherungen in der Akkuleitung: Littelfuse NANO² 451 (Blatt „451/453 Series“, Stand 26.02.2016, gelesen 26.12.2026), sehr flink. Dauernd höchstens 75 % des Nennstroms;
+ * bei doppeltem Strom öffnen sie bis 10 A in höchstens 5 s, ab 12 A in 20 s. Abschaltvermögen S. 2, „Interrupting Rating“:
+ * 300 A bei 32 V DC bis 5 A Nennstrom, 400 A bei 32 V DC von 6,3 bis 20 A (12 bis 20 A außerdem 150 A bei 65 V DC). Händler nennen teils nur die Werte bei höherer Spannung.
  */
 export const BAT_FUSES = [
   { amps: 5, value: '451 5A', mpn: '0451005.MRL', lcsc: 'C48467', ohm: 0.0125, breaks: 300 }, { amps: 7, value: '451 7A', mpn: '0451007.MRL', lcsc: 'C99548', ohm: 0.009, breaks: 400 },
@@ -174,7 +183,7 @@ export function batteryFuseBlock(amps: number): CircuitBlock {
     parts: [{ key: 'F', symbol: 'Device:Fuse', value: f.value, footprint: 'Fuse:Fuse_Littelfuse-NANO2-451_453', lcsc: f.lcsc, mpn: [f.mpn, 'Littelfuse'], at: [0, 0], board: [0, 0, 0] }],
     nets: [{ name: 'V_BAT_IN', kind: 'port', pins: ['F.1'], descr: 'Pluspol der Zelle' }, { name: 'V_BAT_RAW', kind: 'port', pins: ['F.2'], descr: 'hinter der Sicherung' }],
     notes: [
-      `Ausgelegt für ${de(amps, 1)} A dauernd (höchstens 75 % des Nennstroms). Schaltet Kurzschlussströme bis ${f.breaks} A bei 32 V ab; Widerstand kalt ${de(f.ohm * 1000)} mΩ.`,
+      `Ausgelegt für ${de(amps, 1)} A dauernd (höchstens 75 % des Nennstroms). Schaltet Kurzschlussströme bis ${f.breaks} A bei 32 V Gleichspannung ab (Littelfuse, Datenblatt 451/453, Stand 02/2016); mehr kann eine große Zelle liefern, dann gehört eine zweite Sicherung nahe an den Akku. Widerstand kalt ${de(f.ohm * 1000)} mΩ.`,
       'Schützt gegen Kurzschluss, nicht gegen einen einzelnen blockierten Motor: Das muss die Firmware erkennen.'
     ]
   }
@@ -205,12 +214,21 @@ function buckBoostBase(): CircuitBlock {
 // ---------- Motoren ----------
 /** DRV8871: Betriebsbereich laut Datenblatt (V), Dauerstrom je Motor, mit dem der Plan rechnet (A), RDS(on) beider Schalter höchstens (Ω), Wärmewiderstand aus dem Rechenbeispiel des Datenblatts (K/W) */
 export const DRV8871 = { v: [6.5, 45], amps: 1.5, /** höchster Anlauf- und Blockierstrom (A): Die Begrenzung bei 30 kΩ liegt je nach Exemplar bei 1,97–2,3 A */ peak: 2, rds: 0.72, rth: 48 } as const
+/** DRV8833 (TI SLVSAR1E, gelesen 26.12.2026): 325 + 275 mΩ höchstens bei 85 °C und 5 V, 40,5 K/W (HTSSOP mit Wärmepad). amps: Anlaufstrom je Kanal (A) */
+export const DRV8833 = { amps: 1.5, rds: 0.6, rth: 40.5 } as const
+/** Gerechnete Sperrschichttemperatur (°C) bei 40 °C Umgebung, wenn die Motoren an einem Treiber dauernd run A ziehen; bridges = Motoren je Baustein */
+export function driverTemp(type: 'drv8833' | 'drv8871' | 'vnh5019', run: number, bridges = 1): number {
+  return Math.round(T_AMBIENT + (type === 'vnh5019' ? VNH5019.dT * (run / VNH5019.amps) ** 2 : (type === 'drv8871' ? DRV8871.rds * DRV8871.rth : DRV8833.rds * DRV8833.rth * bridges) * run * run))
+}
+/** Dauerstrom des Motors (A): der genannte; ist nur ein Anlaufstrom genannt, höchstens die 1,5 A der kleinen Treiber; ohne Zusatz zählt der Strom als Dauerstrom */
+export const motorRunAmps = (r: { motorCurrent?: number; motorRun?: number; motorPeak?: number }): number => r.motorRun ?? (r.motorPeak !== undefined ? Math.min(r.motorPeak, DRV8871.amps) : r.motorCurrent ?? 0)
 /**
  * Motortreiber für eine Motorspannung lo–hi (V); terminal = kommt über eine Klemme mit TVS. Bis 10,8 V der DRV8833 (zwei Motoren), darüber – oder wenn
- * die TVS erst über seiner Stoßgrenze von 11,8 V (Absolute Maximum Ratings) klemmt – der DRV8871 (ein Motor, ab 6,5 V). Der genannte Strom ist der beim Anlaufen: Bis 2 A reicht der DRV8871, darüber der VNH5019, nur an 12 V (bridge.ts). undefined: im Baukasten keiner.
+ * die TVS erst über seiner Stoßgrenze von 11,8 V (Absolute Maximum Ratings) klemmt – der DRV8871 (ein Motor, ab 6,5 V). amps ist der größte Strom (Anlauf),
+ * run der Dauerstrom: Den DRV8871 gibt es nur, wenn er dabei gerechnet höchstens 130 °C heiß wird. Darüber der VNH5019, nur an 12 V (bridge.ts). undefined: im Baukasten keiner.
  */
-export function motorDriver(lo: number, hi: number, terminal: boolean, amps = 0): 'drv8833' | 'drv8871' | 'vnh5019' | undefined {
-  if (amps > DRV8871.amps && amps <= DRV8871.peak && lo >= DRV8871.v[0] && hi <= 30) return 'drv8871'
+export function motorDriver(lo: number, hi: number, terminal: boolean, amps = 0, run = amps): 'drv8833' | 'drv8871' | 'vnh5019' | undefined {
+  if (amps > DRV8871.amps && amps <= DRV8871.peak && lo >= DRV8871.v[0] && hi <= 30 && driverTemp('drv8871', run) <= T_JUNCTION) return 'drv8871'
   if (amps > DRV8871.amps) return bridgeFits(lo, hi, terminal) && amps <= VNH5019.amps ? 'vnh5019' : undefined
   if (lo >= DRV8871.v[0] && hi <= 30 && (hi > 10.8 || (terminal && surgeVolts(hi) > 11.8))) return 'drv8871'
   return lo >= 2.7 && hi <= 10.8 ? 'drv8833' : undefined
