@@ -1506,7 +1506,7 @@ export class Session {
     let placed = this.takePlace(list[0], sized), tight = ''
     if (!list[0].clean && wish.w && wish.h) {
       const min = smallestFor(this.need(), sized, wish.w, wish.h)
-      tight = `Auf ${String(wish.w).replace('.', ',')} × ${String(wish.h).replace('.', ',')} mm passen die Bauteile einseitig nicht ohne Überdeckung${list[0].outside.length ? ` (über der Kante: ${list[0].outside.slice(0, 8).join(', ')})` : ''}.${min ? ` Gebraucht werden etwa ${String(min.w).replace('.', ',')} × ${String(min.h).replace('.', ',')} mm.` : ''} Den Nutzer fragen: größere Platine oder weniger Funktionen – so nicht fertigen.`
+      tight = `Auf ${String(wish.w).replace('.', ',')} × ${String(wish.h).replace('.', ',')} mm passen die Bauteile einseitig nicht ohne Überdeckung${list[0].outside.length ? ` (über der Kante: ${list[0].outside.slice(0, 8).join(', ')})` : list[0].overlaps?.length ? ` (${list[0].overlaps.slice(0, 8).join(', ')})` : ''}.${min ? ` Gebraucht werden etwa ${String(min.w).replace('.', ',')} × ${String(min.h).replace('.', ',')} mm.` : ''} Den Nutzer fragen: größere Platine oder weniger Funktionen – so nicht fertigen.`
     }
     // 4 Lagen: GND auf beiden Innenlagen, Signale außen – jede Signallage hat eine Bezugsfläche direkt daneben (EMV)
     const ground = this.need().nets.find(n => bare(n) === 'GND'), power = heavy && this.need().nets.find(n => bare(n) === bare(heavy))
@@ -1602,7 +1602,8 @@ export class Session {
     this.commit(tidyRefs(r.ready).board)
     return {
       width: r2(r.w), height: r2(r.h), groups: r.groups.length, edges: r.groups.filter(g => g.edge).map(g => `${g.refs[0]}: ${g.edge}`), outside: r.outside,
-      ...(r.clean ? {} : { warning: 'Die Bauteile passen auf diese Platine nicht ohne Überdeckung – größere Platine (fit: true oder set_board_size) oder kleineres gap wählen.' }),
+      ...(r.clean ? {} : { warning: 'Die Bauteile passen auf diese Platine nicht ohne Überdeckung'
+        + (r.overlaps?.length ? ` (${r.overlaps.slice(0, 8).join(', ')})` : '') + ' – größere Platine (fit: true oder set_board_size) oder kleineres gap wählen.' }),
       ...(r.stage ? { power: this.powerInfo(r.stage, r.groups.find(g => g.id === r.stage!.input)?.edge) } : {}),
       ...(a.keep_routes ? {} : { note: 'Vorhandene Leiterbahnen wurden entfernt – danach route_all.' })
     }

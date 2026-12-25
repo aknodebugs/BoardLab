@@ -32,6 +32,7 @@ export interface LayoutResult extends PlaceResult {
   cost: number; wire: number; crossings: number
   /** false = etwas überdeckt sich oder ragt über die Platine (sie ist zu klein) */
   clean: boolean
+  /** Bauteile, die sich überdecken („C1/J8") – nur wenn die Anordnung nicht aufgeht */ overlaps?: string[]
   aspect: number; seed: number
 }
 
@@ -112,7 +113,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     else if (p.kind === 'conn') {
       const m = geo(c.root)[c.parts[0].d].mouth
       const u = geo(c.root)[0].u, long = Math.max(u[2] - u[0], u[3] - u[1])
-      if (!inner || m || want || long > 0.5 * Math.max(W0, H0)) extra.edge = { front: m ?? 'bottom', sides: want ? [want] : connSides, inset: m ? 0 : 0.5 }
+      if (!inner || m || want || !/Header|Socket|:[12]X\d/i.test(f.lib + (f.props.FootprintId ?? '')) || long > 0.5 * Math.max(W0, H0)) extra.edge = { front: m ?? 'bottom', sides: want ? [want] : connSides, inset: m ? 0 : 0.5 }
     }
     if (c.parts.some(q => pinName(q.fi, /^(SW|LX|PH)$/i)) && c.parts.some(q => /^L\d/i.test(board.footprints[q.fi].ref))) extra.noisy = true
     if (/^(signal|preamp|sma|vsense)$/.test(p.block) || c.parts.some(q => /^(signal|preamp)$/.test(roles.parts.get(q.fi)?.block ?? ''))) extra.quiet = true
@@ -203,6 +204,8 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
         let q = run(area, seed + 71, steps * 6, undefined, 0, ...tight[1])
         if (q.bad > 0 && !late()) { const q2 = run(area, seed + 72, steps * 6, undefined, 0, ...tight[2]); if (q2.bad < q.bad) q = q2 }
         if (q.bad < r.bad) r = q; else prepare(rows)
+        // letzter Versuch vom besten Stand aus, länger
+        if (r.bad > 0 && !late()) { const q3 = run(area, seed + 73, steps * 10, r.st, 0, ...tight[2]); if (q3.bad < r.bad) r = q3 }
       }
       out.push(finish(r.st, W0, H0, r, W0 / H0, seed))
       continue
@@ -233,7 +236,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     const r = (c1.bad > 0) !== (c2.bad > 0) ? (c1.bad > 0 ? c2 : c1) : c1.cost <= c2.cost ? c1 : c2
     out.push(finish(r.st, w, h, r, a, seed))
   }
-  return out.sort((a, b) => Number(b.clean) - Number(a.clean) || a.outside.length - b.outside.length || a.cost - b.cost)
+  return out.sort((a, b) => Number(b.clean) - Number(a.clean) || a.outside.length + (a.overlaps?.length ?? 0) - b.outside.length - (b.overlaps?.length ?? 0) || a.cost - b.cost)
 
   /** Bauteil in seiner wirklichen, schrägen Lage (nur für feststehende Teile) – für alle vier Drehungen gleich */
   function exactGeo(f: Footprint): PartG[] {
@@ -305,7 +308,9 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     for (const i of placed) { const f = b.footprints[i], bx = partBoxes(f).rects; boxes.set(i, bx); if (!still.has(i) && !bx.every(x => boxInOutline(x, b.outline))) outside.push(f.ref) }
     const touch = (x: Box, y: Box) => x[0] < y[2] && x[2] > y[0] && x[1] < y[3] && x[3] > y[1]
     b.footprints.forEach((f, i) => { if (!placed.has(i) && f.ref && (!boxInOutline(footprintBox(f), b.outline) || ((isFiducial(f) || isTestPoint(f)) && [...boxes.values()].some(l => l.some(x => touch(footprintBox(f), x)))))) outside.push(f.ref) })
-    return { board: b, w, h, groups: groupsOut, outside: [...new Set(outside)], cost: r.cost + 0.08 * w * h - (inRow ? 25 * inRow : 0), wire: r.wire, crossings: r.cross, clean: r.bad === 0 && !outside.length, aspect, seed }
+    const over: string[] = []
+    if (r.bad > 0) for (const i of placed) for (const j of placed) if (i < j && maskOf(b.footprints[i]) & maskOf(b.footprints[j]) && boxes.get(i)!.some(p => boxes.get(j)!.some(q => Math.min(p[2], q[2]) - Math.max(p[0], q[0]) > 0.02 && Math.min(p[3], q[3]) - Math.max(p[1], q[1]) > 0.02))) over.push(`${b.footprints[i].ref}/${b.footprints[j].ref}`)
+    return { ...(over.length ? { overlaps: over } : {}), board: b, w, h, groups: groupsOut, outside: [...new Set(outside)], cost: r.cost + 0.08 * w * h - (inRow ? 25 * inRow : 0), wire: r.wire, crossings: r.cross, clean: r.bad === 0 && !outside.length, aspect, seed }
   }
 }
 

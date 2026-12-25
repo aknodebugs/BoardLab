@@ -54,7 +54,7 @@ console.log('Maß, feste Bauteile, Kante, Umriss')
   const src = sample(60, 45).board, l = lay(src, { fit: false })
   ok(l.clean && l.w === 60 && l.h === 45 && overlaps(l.board).length === 0, 'gewünschtes Maß 60 × 45 mm bleibt')
   const tiny = lay(sample(12, 10).board, { fit: false })
-  ok(!tiny.clean, 'zu kleine Platine wird als nicht machbar gemeldet')
+  ok(!tiny.clean && (tiny.outside.length > 0 || !!tiny.overlaps?.length), 'zu kleine Platine wird als nicht machbar gemeldet, mit den Teilen, an denen es hängt')
   const at = fp(src, 'J1').at, f = lay(src, { fit: false, fixed: ['J1'] })
   ok(fp(f.board, 'J1').at.x === at.x && fp(f.board, 'J1').at.y === at.y && overlaps(f.board).length === 0, 'festes Bauteil bleibt stehen, die anderen weichen aus')
   const e = lay(src, { fit: false, edges: { J1: 'right' } } as Partial<LayoutOptions>), q = partBoxes(fp(e.board, 'J1')).rects[0]
