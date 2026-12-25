@@ -129,6 +129,8 @@ export function wiringRules(c: WireCtx): void {
   // Anschluss, der das Netz speisen kann, auch hinter Sicherung, Ferrit oder Brücke. Eine Klemme mit einem geschalteten Ausgang ist eine Lastklemme
   const group = galvanicGroups(c.limits), behind = switchedNets(c.limits)
   const feed = (n: number) => { const g = group(n); return live.find(x => x.kind === 'CONN' && x.nets.some(m => group(m) === g) && !x.nets.some(m => behind.has(m))) }
+  /** Minus eines Eingangssteckers, der selbst keine Masse führt */
+  const inputMinus = (n: number) => live.some(x => x.kind === 'CONN' && x.nets.includes(n) && x.nets.some(m => isRail(m) && !isGnd(m)) && !x.nets.some(isGnd))
   for (const p of live) {
     if (p.kind !== 'Q' || !isFet(c.limits, p.f) || p.nets.length !== 3) continue
     const { g, d, s } = fetNets(c.limits, p.f), ch = fetChannel(c.limits, p.f); if (!g || !d || !s || !ch) continue
@@ -139,7 +141,8 @@ export function wiringRules(c: WireCtx): void {
     // Verpolschutz: Gate fest an Masse, Eingang gehört an den Drain
     else if (ch === 'P' && !isGnd(d) && !isGnd(s) && !driven(g, p) && (isGnd(g) || resOn(g).some(r => far(r, g).some(isGnd))) && ![g, ...resOn(g).flatMap(r => far(r, g))].some(n => n !== s && n !== d && isRail(n)) && feed(s) && !feed(d))
       add('warn', 'fet-direction', `${p.f.ref} (${p.f.value}): Verpolschutz liegt verkehrt herum`, `Die Source hängt am Anschluss ${feed(s)!.f.ref} (${name(s)}), der Drain an der Schaltung (${name(d)}). Der Schutz wirkt nur umgekehrt: Eingang an Drain, Schaltung an Source. So leitet bei verpolter Spannung die Body-Diode.`, src, [p.f.ref], p.f.at)
-    else if (ch === 'N' && isGnd(d) && !isGnd(s) && !((volt(s) ?? 1) < 0) && driven(g, p))
+    // Ohne erkennbaren Treiber: Nur ein Verpolschutz in der Masseleitung liegt so, sein Gate hängt über einen Widerstand an Plus
+    else if (ch === 'N' && isGnd(d) && !isGnd(s) && !((volt(s) ?? 1) < 0) && (driven(g, p) || !reachOf(g, 1.1e6).some(n => isRail(n) && !isGnd(n)) && (resOn(g).some(r => far(r, g).some(isGnd)) || !inputMinus(s))))
       add('warn', 'fet-direction', `${p.f.ref} (${p.f.value}): Drain liegt an Masse`, `Bei einem N-Kanal-Schalter nach Masse gehört die Source an ${name(d)} und der Drain an die Last (${name(s)}). So leitet die Body-Diode dauernd, die Last lässt sich nicht abschalten.`, src, [p.f.ref], p.f.at)
   }
 

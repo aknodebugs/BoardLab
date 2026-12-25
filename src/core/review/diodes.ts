@@ -5,8 +5,7 @@ import { isPin } from '../model'
 import type { Footprint, Pad, Vec2 } from '../model'
 import { mpnOf } from '../export/jlc'
 import { mainsName, netLeaf } from '../netNames'
-import { ohmOf } from '../parts/resolve'
-import { fetChannel, fetNets, isFet, prefix, type LimitCtx } from './derating'
+import { prefix, type LimitCtx } from './derating'
 import { regulatorNets } from './voltages'
 
 export type EndHow = 'Pinname' | 'Bibliothek' | 'Druck'
@@ -44,4 +43,44 @@ export function diodeEnds(c: LimitCtx, f: Footprint): DiodeEnds | undefined {
   // KiCad zählt bei D_… und LED_… Pad 1 als Kathode
   if (/(^|:)(D|LED)_/.test(f.lib)) return make(P.find(p => p.num === '1'), 'Bibliothek')
   return make(silkCathode(f), 'Druck')
+}
+
+/** Kleinsignaldioden sitzen oft gegensinnig als Begrenzer oder als Basisschutz: Kathode an Masse kann dort richtig sein */
+const SMALL = /BAS\d|BAW|BAV|BAT54|1N41|1N914|LL4148|1SS/i
+const SOURCE_NET = /^\+?(V_?USB|VBUS|V?BAT|VIN|VDC|VCC|VDD|\d+V\d*)/
+/** Was an der Lage nicht stimmt, wenn k die Kathode und a die Anode ist; undefined = nichts auszusetzen oder nicht zu beurteilen */
+function wrongWay(c: LimitCtx, f: Footprint, k: number, a: number, calm: boolean): string | undefined {
+  const name = (n: number) => c.name(n), v = (n: number) => c.v(n) ?? 0
+  if (isLedPart(f)) return calm && c.gnd(a) && !c.gnd(k) ? `Die Anode liegt an Masse, die Kathode an ${name(k)}. So leuchtet sie nie.` : undefined
+  const on = (n: number) => c.on(n).filter(x => x.f !== f && !x.f.dnp)
+  /** Diode, deren Kathode an n liegt und deren Anode Masse ist */
+  const lower = (n: number) => on(n).find(x => { if (!isDiodeRef(x.f) || isLedPart(x.f) || isBidir(x.f)) return false; const e = diodeEnds(c, x.f); return e?.k === n && c.gnd(e.a) })
+  // Schutzbauteile an einer Signalleitung (Varistor, ESD-Diode als „TVS1") wirken oft in beide Richtungen: nur bei sicherem Einwegtyp
+  if (c.gnd(k) && !v(a) && /^TVS/.test(prefix(f)) && !/(SM[ABCF]J?|P[46]KE|1\.5KE)\d+(\.\d+)?A(?![A-Z])/i.test(f.value)) return undefined
+  if (calm && c.gnd(k) && !c.gnd(a) && !SMALL.test(`${f.value} ${f.lib}`)) return `Die Kathode liegt an Masse, die Anode an ${name(a)}. Die Diode leitet, sobald dort mehr als etwa 0,7 V anliegen; auch Z- und Schutzdioden gehören mit der Kathode an Plus.`
+  // Begrenzt wird eine Signalleitung. An einer Versorgung ist dieselbe Diode die Einspeisung, die Partnerdiode der Überspannungsschutz
+  if (v(a) > 0 && !c.gnd(k) && !c.volts.get(k)?.sources.some(s => s.kind !== 'diode' && s.kind !== 'teiler')) { const q = lower(k); if (q) return `Zusammen mit ${q.f.ref} soll sie ${name(k)} begrenzen. Dafür gehört die Kathode an ${name(a)}, sonst liegt ${name(k)} dauernd auf Plus.` }
+  const conn = (n: number) => on(n).some(x => /^(J|P|CN|USB|X|CON|BT|BAT|TB)$/.test(prefix(x.f)))
+  const reg = (n: number) => on(n).some(x => { const r = regulatorNets(c.board, x.f, c.gnd, c.roles(x.f)); return r?.inp === n || r?.out === n })
+  const pulled = on(k).some(x => prefix(x.f) === 'R' && c.far(x.f, k).some(m => v(m) > 0))
+  if (!c.gnd(k) && !c.gnd(a) && conn(k) && !conn(a) && SOURCE_NET.test(netLeaf(name(k))) && (reg(a) || v(a) > 0) && !pulled) return `Die Kathode zeigt zum Anschluss (${name(k)}), die Anode zur Schaltung (${name(a)}). Von außen kommt so kein Strom an.`
+  return undefined
+}
+export interface DiodeVerdict { f: Footprint; severity: 'error' | 'warn'; title: string; detail: string }
+/** Verkehrt eingebaute Dioden und LEDs; open = Teile, deren Lage nicht zu beurteilen ist */
+export function diodeRules(c: LimitCtx): { wrong: DiodeVerdict[]; open: { ref: string; why: string }[] } {
+  const wrong: DiodeVerdict[] = [], open: { ref: string; why: string }[] = []
+  const calm = ![...c.volts].some(([n, x]) => x.v < 0 && c.on(n).length > 1) && !c.board.nets.some(n => mainsName(n)?.sure)
+  for (const f of c.parts) {
+    const led = isLedPart(f); if (!led && !isDiodeRef(f) || c.nets(f).length !== 2 || isBidir(f)) continue
+    // ESD-Dioden gibt es mit demselben Symbol als Einweg- und als Zweiwegtyp
+    if (!led && /ESD|USBLC|TPD\d/i.test(`${f.value} ${f.lib}`)) continue
+    const e = diodeEnds(c, f); if (!e) { open.push({ ref: f.ref, why: 'Kathode nicht erkennbar' }); continue }
+    const bad = wrongWay(c, f, e.k, e.a, calm), what = led ? 'LED' : 'Diode'
+    if (bad) {
+      const sure = e.how === 'Pinname', from = sure ? '' : e.how === 'Bibliothek' ? ' Kathode nach Bibliotheksregel (Pad 1), im Datenblatt nachsehen.' : ' Kathode nur am Balken im Bestückungsdruck erkannt, im Datenblatt nachsehen.'
+      wrong.push({ f, severity: sure ? 'error' : 'warn', title: `${f.ref}: ${what} liegt ${sure ? '' : 'vermutlich '}verkehrt herum`, detail: `${bad}${from}` })
+    } else if (!wrongWay(c, f, e.a, e.k, calm) && !(led && [e.k, e.a].some(n => c.gnd(n) || (c.v(n) ?? 0) > 0))) open.push({ ref: f.ref, why: 'Lage in der Schaltung nicht zu beurteilen' })
+  }
+  return { wrong, open }
 }
