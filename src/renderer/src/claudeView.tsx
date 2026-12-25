@@ -8,7 +8,7 @@ import { TOOL_LABEL } from './assistantPanel'
 import { claudeApi } from './claudeDialog'
 import { usePicked } from './picked'
 import { viewApi } from './platform'
-import { stepFor } from './claudeViewRules'
+import { STAGE_NAMES, stageNow, stepFor, stepText } from './claudeViewRules'
 import './claudeView.css'
 
 export interface ClaudeView { list: LiveMeta[]; at: LiveMeta | null; offer: LiveMeta | null; follow: (id: number) => void; stop: () => void; /** der Nutzer hat selbst weitergemacht */ left: () => void; hide: (id: number) => void }
@@ -79,6 +79,13 @@ function NoteField({ m }: { m: LiveMeta }) {
   </form>
 }
 
+/** Zehn Stufen des Entwurfs: fertige mit Haken, die laufende hervorgehoben */
+function Stages({ m }: { m: LiveMeta }) {
+  const now = stageNow(m); if (!now) return null
+  return <ol className="cstages" aria-label="Stufen des Entwurfs" data-help="claude-live">{STAGE_NAMES.map((n, i) => { const s = i + 1 < now ? 'done' : i + 1 === now ? 'now' : 'next'
+    return <li key={n} className={s} aria-current={s === 'now' ? 'step' : undefined} title={`Stufe ${i + 1} von 10: ${n}${s === 'done' ? ', fertig' : s === 'now' ? m.running ? ', läuft' : ', ist als Nächstes dran' : ''}`}><i aria-hidden="true">{s === 'done' ? '✓' : i + 1}</i><span>{n}</span></li> })}</ol>
+}
+
 /** Sitzung zu Ende: bleibt stehen, bis gespeichert oder weggeklickt ist */
 export interface ClaudeEnd { name: string; saved: string; who: string }
 export function ClaudeStrip({ v, onFollow, end, onEnd, onSave }: { v: ClaudeView; onFollow: (id: number) => void; end: ClaudeEnd | null; onEnd: () => void; onSave: () => void }) {
@@ -91,7 +98,7 @@ export function ClaudeStrip({ v, onFollow, end, onEnd, onSave }: { v: ClaudeView
     <button className="ghost" aria-label="Meldung schließen" title="Meldung schließen" onClick={onEnd}>×</button>
   </div>
   if (!m) return null
-  const doing = m.running ? (TOOL_LABEL[m.tool] ?? m.tool) + (m.step ? ' – ' + m.step : '') : '', hold = (on: '' | 'pause' | 'stop') => void viewApi?.send(m.id, { t: 'hold', on })
+  const doing = m.running ? (TOOL_LABEL[m.tool] ?? m.tool) + (m.step ? ' – ' + stepText(m.step) : '') : '', hold = (on: '' | 'pause' | 'stop') => void viewApi?.send(m.id, { t: 'hold', on })
   if (v.at && m.away) return <div className="claudestrip away" role="status" data-help="claude-connect">
     <i aria-hidden="true" />
     <b>Verbindung unterbrochen</b>
@@ -100,7 +107,7 @@ export function ClaudeStrip({ v, onFollow, end, onEnd, onSave }: { v: ClaudeView
     <button onClick={v.stop}>Nicht mehr folgen</button>
   </div>
   const what = m.hold ? m.hold === 'stop' ? 'Angehalten: Claude ändert nichts, bis du fortsetzt.' : m.running ? doing + ' – danach Pause' : 'Pausiert: Claude wartet mit dem nächsten Schritt.' : doing || (v.at ? 'wartet auf den nächsten Schritt' : `${m.parts} Bauteile`)
-  return <div className={'claudestrip' + (m.running ? ' busy' : '') + (m.hold ? ' held' : '')} data-help="claude-connect">
+  return <><div className={'claudestrip' + (m.running ? ' busy' : '') + (m.hold ? ' held' : '')} data-help="claude-live">
     <i aria-hidden="true" />
     <b>{v.at ? `Live bei ${who(m)}` : `${who(m)} arbeitet an „${m.name}“`}</b>
     <span className="what" title={what}>{what}</span>
@@ -110,7 +117,7 @@ export function ClaudeStrip({ v, onFollow, end, onEnd, onSave }: { v: ClaudeView
       <button className="halt" onClick={() => hold('stop')} title="Bricht den laufenden Schritt sofort ab. Die Platine steht danach wie vor diesem Schritt.">Anhalten</button></>}
     {v.at ? <button onClick={v.stop} title="Der gezeigte Stand bleibt offen und gehört dann dir. Claude arbeitet an seiner Kopie weiter.">Nicht mehr folgen</button>
       : <><button className="primary" onClick={() => onFollow(m.id)}>Live ansehen</button><button className="ghost" aria-label="Hinweis ausblenden" title="Hinweis ausblenden" onClick={() => v.hide(m.id)}>×</button></>}
-  </div>
+  </div>{v.at && <Stages m={m} />}</>
 }
 
 const ASKED = 'boardlab:claude-haltbar'

@@ -56,6 +56,21 @@ const SHOTS = {
     await loadDemo(); await tab('Ansicht'); await sleep(4000);
     await click('Elektrik', '.headbar', 2500);
     return { 1: q('.headbar .apstrip'), 2: box([document.querySelector('.headbar .marks'), document.querySelector('.headbar .elbtn')]), 3: q('.headbar table') }`,
+  'claude-live': `
+    await until(() => document.querySelector('.cstages')); await sleep(2500); await tab('Ansicht'); await sleep(4000);
+    return { 1: box(all('.claudestrip > b, .claudestrip > .what')), 2: box([document.querySelector('.claudestrip .note'), btn('Anhalten', '.claudestrip')]), 3: q('.cstages') }`,
+  'verdict': `
+    await loadDemo(); await tab('Prüfung'); await until(() => document.querySelector('aside .verdict:not([aria-busy=true])')); await sleep(1500);
+    return { 1: q('aside .vptabs'), 2: q('aside .verdict'), 3: box([all('aside details').find(d => /^Offene Punkte/.test(d.querySelector('summary')?.textContent ?? ''))]) }`,
+  'critique': `
+    await loadDemo(); await tab('Prüfung'); await until(() => document.querySelector('aside .critnr')); await sleep(600);
+    document.querySelector('aside .critnr').click(); await until(() => document.querySelector('.le-marks')); await sleep(1500);
+    const r = document.querySelector('.layoutstage canvas').getBoundingClientRect();
+    return { 1: [Math.round(r.left + r.width / 2 - 24), Math.round(r.top + r.height / 2 - 24), 48, 48], 2: q('.le-marks') }`,
+  'net-volts': `
+    await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Elektrik', '.headbar', 2500);
+    document.querySelector('[data-help=net-volts]').scrollIntoView({ block: 'center' }); await sleep(500);
+    return { 1: q('table.volts'), 2: q('.voltadd') }`,
   'schematic': `
     await click('Neu', 'header', 500); await click('Entwurf mit', '.dlg', 1500);
     await click('Baustein', '.viewbar'); await click('In den Schaltplan setzen', 'aside', 2500);
@@ -315,6 +330,7 @@ const SHOTS = {
     return { 1: box([ta]), 2: q('.entwurfdlg .eexamples'), 3: box([btn('Entwerfen', '.entwurfdlg')]) }`,
   'assistant-entwurf-ask': `
     await sleep(800); if (!document.querySelector('.entwurfdlg')) document.querySelector('.assist button[aria-label="Entwerfen"]').click(); await until(() => document.querySelector('.entwurfdlg .ephases')); await sleep(900);
+    document.querySelector('.entwurfdlg').scrollTop = 0; await sleep(300);
     return { 1: q('.entwurfdlg .ephases'), 2: (() => { const r = q('.entwurfdlg .elog'), a = q('.entwurfdlg .aask'); return r && a && [r[0], r[1], r[2], a[1] - r[1] - 14] })(), 3: q('.entwurfdlg .aask') }`,
   'assistant-entwurf': `
     await sleep(800); if (!document.querySelector('.entwurfdlg')) document.querySelector('.assist button[aria-label="Entwerfen"]').click(); await until(() => document.querySelector('.entwurfdlg .ephases')); await sleep(900);
@@ -336,7 +352,7 @@ const SHOTS = {
 // Bilder mit eigener Platine aus den Beispieldaten (Adresse mit ?file=…)
 const FILES = { 'layout-routejob': 'Demo ohne Bahnen.kicad_pcb', 'assistant-entwurf-board': 'Entwurf.boardlab' }
 // höhere Bilder, damit das Entwurfsfenster und die Wärme-Angaben ganz zu sehen sind
-const HIGH = { 'assistant-entwurf': 1280, 'gehaeuse-waerme': 1500, 'sch-dup': 1200 }
+const HIGH = { 'assistant-entwurf-ask': 1120, 'assistant-entwurf': 1280, 'gehaeuse-waerme': 1500, 'sch-dup': 1200 }
 
 // Auf manchen Rechnern (Netzlaufwerk, Fernsitzung) startet der GPU-Prozess sonst nicht
 app.commandLine.appendSwitch('no-sandbox')

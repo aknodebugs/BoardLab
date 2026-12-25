@@ -24,7 +24,7 @@ export function liveFiles(file: string): string[] {
 /** Ein Stand der Platine: text = Projektdatei (saveProject), doc zählt hoch, wenn ein anderes Projekt geöffnet oder begonnen wurde */
 export interface LiveFrame { doc: number; name: string; parts: number; text: string }
 /** Was gerade läuft; saved = Datei, in der genau der letzte Stand steht ('' = nicht gespeichert); hold = vom Nutzer pausiert oder angehalten */
-export interface LiveState { tool: string; running: boolean; step: string; saved: string; hold: '' | 'pause' | 'stop' }
+export interface LiveState { tool: string; running: boolean; step: string; saved: string; hold: '' | 'pause' | 'stop'; /** Stufe des Entwurfs 1 bis 10 (mcp/stages.ts), 0 = unbekannt */ stage: number }
 export interface LiveMeta extends LiveState {
   id: number; who: string; doc: number; name: string; parts: number; /** letzte Regung (ms seit 1970) */ at: number
   /** Verbindung ohne Abschied abgerissen (Update, Absturz): seit wann; 0 = verbunden */
@@ -113,7 +113,7 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
           e.sock = s; Object.assign(e.meta, { away: 0, at: Date.now() })
           for (const note of e.notes) s.write(JSON.stringify({ t: 'note', note } satisfies LiveOrder) + '\n')
           changed(id, 'state')
-        } else { id = ++seq; all.set(id, { meta: { id, who: str(m.who, 60), doc: 0, name: '', parts: 0, at: Date.now(), tool: '', running: false, step: '', saved: '', hold: '', away: 0, waiting: 0 }, frame: null, sid, sock: s, notes: [] }) }
+        } else { id = ++seq; all.set(id, { meta: { id, who: str(m.who, 60), doc: 0, name: '', parts: 0, at: Date.now(), tool: '', running: false, step: '', saved: '', hold: '', stage: 0, away: 0, waiting: 0 }, frame: null, sid, sock: s, notes: [] }) }
         return
       }
       const e = all.get(id)
@@ -123,7 +123,7 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
         e.frame = { doc: num(m.doc), name: str(m.name, 200), parts: num(m.parts), text: m.text }
         Object.assign(e.meta, { doc: e.frame.doc, name: e.frame.name, parts: e.frame.parts })
         changed(id, 'board')
-      } else if (m.t === 'state') { Object.assign(e.meta, { tool: str(m.tool, 60), running: m.running === true, step: str(m.step, 200), saved: str(m.saved, 1000), hold: hold(m.hold) }); changed(id, 'state') }
+      } else if (m.t === 'state') { Object.assign(e.meta, { tool: str(m.tool, 60), running: m.running === true, step: str(m.step, 200), saved: str(m.saved, 1000), hold: hold(m.hold), stage: Math.max(0, Math.min(10, Math.round(num(m.stage)))) }); changed(id, 'state') }
       else if (m.t === 'got' && Array.isArray(m.ids)) { const ids = m.ids as unknown[]; e.notes = e.notes.filter(n => !ids.includes(n.id)); e.meta.waiting = e.notes.length; changed(id, 'state') }
       else if (m.t === 'bye') { e.sid = ''; drop(id) }
     })
@@ -194,7 +194,7 @@ class Link {
  */
 export class LiveSender {
   private links = new Map<string, Link>()
-  private st: LiveState = { tool: '', running: false, step: '', saved: '', hold: '' }
+  private st: LiveState = { tool: '', running: false, step: '', saved: '', hold: '', stage: 0 }
   who = ''
   /** Kennung der Sitzung: Unter ihr geht sie nach einem Neustart im Fenster weiter */
   sid = ''
