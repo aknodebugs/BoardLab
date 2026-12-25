@@ -195,6 +195,8 @@ export interface Board {
   warnings: string[]
   /** Im Layout-Editor verändert (Kupferflächen sind dann nicht neu gefüllt). */
   edited?: boolean
+  /** Aus einem Wunsch entworfen: der Wunsch, freigegebene Annahmen und was nicht umgesetzt ist (mit Weg von Hand) */
+  design?: { wish: string; assumptions: string[]; open: string[] }
   /** Schaltplan zu dieser Platine (Schritt „Schaltplan"); wird mit dem Projekt gespeichert. */
   schematic?: import('./schematic/schematic').Schematic
   /** Entwurfsregeln und Netzklassen; fehlen sie, gelten die Vorgaben des passenden Fertigungsprofils. */

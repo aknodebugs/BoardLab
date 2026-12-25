@@ -205,7 +205,7 @@ console.log('Entwurf über MCP: Sperren, Rückfragen und Antworten')
   const fields = p1.open_questions.map((q: { field: string }) => q.field).sort().join()
   ok(fields === 'mcuAlt' && p1.requirements.mcu === 'stm32' && p1.requirements.loadCurrent === 6 && p1.requirements.switchSide === 'high' && p1.requirements.pwm === true, `Rückfrage nur zur Sperre, die bleibt (${fields}); Anforderungen vollständig`)
   const e1 = await fails('build_design', {})
-  ok(/Nicht gebaut/.test(e1) && /ask_user/.test(e1) && /field "mcuAlt"/.test(e1) && /Verfügbare Controller: ESP32-S3, .*ESP8266.*ATmega328P\./.test(e1) && !/ATtiny|Arduino|RP2350|nRF/.test(e1), 'build_design am blockierten Plan: klare Meldung mit Rückfragen und echter Controllerliste, keine erfundene Auswahl')
+  ok(/Nicht gebaut/.test(e1) && /im Chat/.test(e1) && !/ask_user/.test(e1) && /field "mcuAlt"/.test(e1) && /Verfügbare Controller: ESP32-S3, .*ESP8266.*ATmega328P\./.test(e1) && !/ATtiny|Arduino|RP2350|nRF/.test(e1), 'build_design am blockierten Plan: klare Meldung mit Rückfragen und echter Controllerliste, keine erfundene Auswahl; ask_user wird nicht genannt, weil es hier nicht angemeldet ist')
   // eigene Antwort des Nutzers, die nicht baubar ist: ehrlich nicht übernommen
   const p2 = await call('plan_design', { text: T, answers: { mcuAlt: 'STM32' } })
   ok(p2.buildable === false && p2.answers_not_understood?.[0]?.field === 'mcuAlt' && /noch nicht/.test(p2.answers_not_understood[0].why) && p2.requirements.mcu === 'stm32', 'Antwort „STM32": nicht still ersetzt, als nicht übernommen gemeldet (mit Grund)')
@@ -222,7 +222,7 @@ console.log('Entwurf über MCP: Sperren, Rückfragen und Antworten')
   const p5 = await call('plan_design', { answers: { loadCurrent: 'bis 3 A' } })
   ok(p5.buildable === true && p5.blocking.length === 0 && p5.requirements.loadCurrent === 3 && p5.coverage.complete === false && /STM32/.test(p5.coverage.text) && /6 A je Lastausgang/.test(p5.coverage.text) && Array.isArray(p5.supply) && /^Quelle – Schraubklemme: 10,8–13,2 V Gleichspannung/.test(p5.supply[0]) && p5.supply.some((l: string) => /\+3V3: 3,3 V/.test(l)),
     `nach der dritten Antwort baubar; coverage nennt die ersetzten Wünsche (${p5.coverage.text.slice(0, 90)} …)`)
-  const b1 = await call('build_design', { route: false })
+  const b1 = await call('build_design', { route: false, approval: 'confirmed' })
   ok(b1.parts > 20 && b1.blocks.filter((t: string) => /Lastschalter/.test(t)).length === 4 && b1.coverage.complete === false, `build_design ohne Angaben baut den entschiedenen Plan (${b1.parts} Bauteile, 4 Lastschalter)`)
   // „fehlt im Baukasten" bewusst weglassen: bleibt in der Abdeckung offen, kommt nicht aus dem Text zurück
   const D = 'ESP32 mit OLED-Display und 2 LEDs, USB-C'
@@ -254,7 +254,7 @@ console.log('Entwurf über MCP: Sperren, Rückfragen und Antworten')
   ok(other.requirements.mcu === 'esp8266', 'Entscheidungen gelten nur für den Wunsch, zu dem sie gegeben wurden')
   // der Auftrag des Nutzers mit dem ESP8266: kein Ersatz-Controller mehr nötig, nur die beiden Fragen zur Last
   const s8 = new Session()
-  const q1 = s8.planDesign({ text: T8 }) as unknown as { buildable: boolean; blocking: string[]; open_questions: { field: string }[]; requirements: { mcu: string }; blocks: { id: string }[]; decisions: string[]; supply: string[]; coverage: { complete: boolean } }
+  const q1 = s8.planDesign({ text: T8, detail: true }) as unknown as { buildable: boolean; blocking: string[]; open_questions: { field: string }[]; requirements: { mcu: string }; blocks: { id: string }[]; decisions: string[]; supply: string[]; coverage: { complete: boolean } }
   // seit Arbeitspaket C: der Auftrag ist ohne Rückfrage baubar – 4 High-Side-Schalter mit gerechneter Verlustleistung, Versorgungsbaum
   const ld = q1.decisions.find(d => d.startsWith('**Lastausgänge**')) ?? ''
   ok(q1.buildable === true && q1.blocking.length === 0 && q1.open_questions.length === 0 && q1.requirements.mcu === 'esp8266' && q1.coverage.complete && q1.blocks.filter(b => b.id === 'highside').length === 4
@@ -287,19 +287,19 @@ console.log('Rückfragen, eigene Antworten und Neustart der Sitzung (Nachtrag)')
   const sC = new Session()
   sC.planDesign({ text: 'ESP32 mit 2 Tastern und Status-LED, Versorgung über USB-C' })
   const sD = new Session(); sD.importMemo(structuredClone(sC.exportMemo()))
-  const bD = sD.buildDesign({ route: false }) as unknown as { parts: number }
+  const bD = sD.buildDesign({ route: false, approval: 'confirmed' }) as unknown as { parts: number }
   let eE = ''; try { new Session().buildDesign({}) } catch (e) { eE = (e as Error).message }
   ok(bD.parts > 5 && /Kein Plan/.test(eE) && /neu gestartet/.test(eE), `nach Neustart mit Gedächtnis: build_design ohne Angaben baut (${bD.parts} Bauteile); ohne Gedächtnis sagt die Meldung, warum der Plan fehlt`)
   // Pico W: Sperrfläche unter der Antenne (Vieleck aus dem KiCad-Footprint), Versorgung über die USB-Buchse des Moduls zählt als erfüllt
   const sP = new Session()
-  const bP = sP.buildDesign({ text: 'Raspberry Pi Pico W mit 2 Tastern, Versorgung über USB' }) as unknown as { coverage: { done: string[]; open: string[] }; routing: { open_after: number } }
+  const bP = sP.buildDesign({ text: 'Raspberry Pi Pico W mit 2 Tastern, Versorgung über USB', approval: 'confirmed' }) as unknown as { coverage: { done: string[]; open: string[] }; routing: { open_after: number } }
   const keepP = (sP.board!.pourCutouts ?? []).filter(c => c.keepout && c.layer === '*')
   ok(keepP.length === 1 && keepP[0].poly.length === 8 && bP.routing.open_after === 0 && bP.coverage.done.some(t => /USB-Buchse des Moduls/.test(t)) && !bP.coverage.open.some(t => /USB/.test(t)),
     'Pico W: Antennen-Sperrfläche angelegt, verlegt; „Versorgung über USB" gilt mit der Buchse des Moduls als erfüllt')
   // Netze mit Stromangabe: kein Via, das weniger trägt als der Strom des Netzes (früher Laststrom durch ein 0,3-mm-Via)
   const { viaCurrent, netCurrents } = await import('../src/core/current/ampacity')
   const sV = new Session()
-  sV.buildDesign({ text: 'ESP32-C3 mit 2 Lastausgängen je 1 A für Ventile, 24 V, RS485' })
+  sV.buildDesign({ text: 'ESP32-C3 mit 2 Lastausgängen je 1 A für Ventile, 24 V, RS485', approval: 'decide' })
   const bV = sV.board!, curV = netCurrents(bV), planeV = new Set((bV.pours ?? []).map(p => p.net))
   const smallV = bV.vias.filter(v => !planeV.has(v.net) && (curV.get(v.net)?.current ?? 0) > viaCurrent(v.drill) + 1e-9)
   ok(smallV.length === 0 && !(sV.scoreDesign({}) as unknown as { gates: { title: string }[] }).gates.some(g => g.title === 'Vias tragen den Strom'), `Vias in Stromnetzen tragen den Strom (${bV.vias.filter(v => v.drill > 0.3).length} vergrößert), keine Sperre „Vias tragen den Strom"`)

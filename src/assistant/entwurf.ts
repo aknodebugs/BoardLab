@@ -8,6 +8,7 @@ import type { ToolRunner } from './local'
 import { applyAnswerEx, blockQuestion, checkRequirements, coerceRequirements, coverage, coverageGaps, defaultRequirements, keepsUnbuildable, mergeMissing, missingLabel, normalizeRequirements, statesMcu, withdrawsMissing, openQuestions, parseRequirements, validateRequirements, type Coverage, type Feature, type Requirements } from '../core/design/requirements'
 import { applySuggestions, costOf, fmtCost, mergeModel, parseChoice, suggest, suggestPrompt, suggestSchema, type Suggestion } from '../core/design/suggest'
 import { availableControllers, controllerById, controllerShort, isAvailable } from '../core/design/controllers'
+import { briefing, catalogAnswer, isDeviceQuestion, knownAfter, openFromAnswers } from '../core/design/questions'
 
 /** Schlusssatz, wenn der Nutzer bewusst bei etwas bleibt, das der Baukasten nicht bauen kann – ehrlich, ohne weitere Rückfrage. */
 const stayText = (req: Requirements, note?: string): string =>
@@ -528,7 +529,13 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     // vermerkt – ein geänderter Auftrag („doch ohne Display") nimmt den Wunsch selbst zurück
     const dropped = [...droppedMissing].filter(m => !req.missing?.includes(m))
     if (dropped.length) p.dropped = dropped; else delete p.dropped
-    if (p.plan) p.coverage = coverage(req, p.plan.blocks.map(b => b.id), dropped)
+    if (p.plan) {
+      const c = coverage(req, p.plan.blocks.map(b => b.id), dropped)
+      // dazu, was der Parser gar nicht kennt (Löcher, Typnummern, Zahlen) und was Antworten offenlassen – nichts fällt still weg
+      const more = [...wishOpen, ...openFromAnswers(devAnswers).map(x => x.what + ' (nicht automatisch gebaut)')].filter((x, i, l) => l.indexOf(x) === i && !c.open.some(o => o.startsWith(x.replace(/\s*\(.*$/, ''))))
+      if (more.length) { c.open.push(...more); c.total += more.length; c.complete = false; c.text = `Auftrag abgedeckt: ${c.covered} von ${c.total} – nicht umgesetzt: ${c.open.join('; ')}` }
+      p.coverage = c
+    }
     p.known = [...known]
     if (p.suggest) p.suggest.picked = p.suggest.list.filter(s => isChosen(s.id, req)).map(s => s.id)
   }
@@ -537,6 +544,9 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
   const phase = (id: PhaseId, state: PhaseState, detail?: string) => { const x = p.phases.find(y => y.id === id)!; x.state = state; if (detail !== undefined) x.detail = detail; send() }
   const stop = () => { if (d.signal.aborted) throw new Error('abgebrochen') }
   let req!: Requirements, known: string[] = []
+  /** offene Punkte aus dem Wortlaut (plan_design, coverage) und Antworten auf die Fragen zum Gerät */
+  let wishOpen: string[] = []
+  const devAnswers = new Map<string, string>()
   /** „fehlt im Baukasten"-Sätze, die der Nutzer ausdrücklich weggelassen hat („Ohne das weiterbauen") */
   const droppedMissing = new Set<string>(last?.dropped ?? [])
   /** Was der Nutzer in freiem Text sicher angegeben hat, gilt als bekannt – Nachträge fragen es nicht noch einmal ab. */
@@ -648,6 +658,15 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
       known = [...new Set([...known, q.field])]
       takeNotes()
     }
+    // Fragen passend zum Gerät (questions.ts), nur die wichtigen; mit Vorschlag. Sperren löst weiter unten resolveBlock auf.
+    for (let i = 0; !o.resume && i < 6; i++) {
+      const q = briefing(req, known, o.text, devAnswers).questions.find(x => isDeviceQuestion(x.field) && !openQuestions(req, known).some(y => y.field === x.field))
+      if (!q) break
+      const a = await ask(`${q.question}${q.suggest ? ` (Vorschlag: ${q.suggest})` : ''}`, q.options), res = catalogAnswer(req, q.field, a)
+      devAnswers.set(q.field, a)
+      if (res?.note) log(res.note, 'warnung')
+      if (res?.understood) { known = [...new Set([...known, ...knownAfter(req, res.req, q.field)])]; req = res.req }
+    }
     takeNotes()
     // Was sich so nicht bauen lässt (Controller ohne Baustein, Plus schalten, zu viel Strom, „fehlt im Baukasten"), kommt
     // VOR dem Mitdenken auf den Tisch: erst entscheiden, dann Ergänzungen – nicht umgekehrt. (Bei einem Nachtrag zum
@@ -672,6 +691,9 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     // solange eine Sperre offen ist, werden keine Ergänzungen angeboten – erst muss sich überhaupt etwas bauen lassen
     if (o.suggest === false || (!o.resume && checkRequirements(req).some(x => x.blocking))) phase(current, 'übersprungen')
     else await mitdenken(before)
+
+    // Rahmenbedingungen, die niemand genannt hat: als Annahme übernehmen und vor „So bauen?" zeigen
+    if (!o.resume) { const b = briefing(req, known, o.text, devAnswers); if (!b.questions.length) { req = b.req; for (const x of b.assumptions) log('Annahme: ' + x.text, 'entscheidung') } }
 
     for (let attempt = 0; ; attempt++) {
     try {
@@ -1016,6 +1038,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
 
   function showPlan(plan: PlanView) {
     if (p.plan) return
+    wishOpen = ((plan as PlanView & { coverage?: Coverage }).coverage?.open ?? [])
     p.plan = { blocks: plan.blocks, gpio: plan.gpio, decisions: plan.decisions, board: plan.board, warnings: plan.warnings, ...(plan.supply?.length ? { supply: plan.supply } : {}) }
     for (const dcs of plan.decisions) log(dcs, 'entscheidung')
     for (const w of plan.warnings) log(w, 'warnung')

@@ -13,6 +13,8 @@ import { applySuggestions, costOf, type Suggestion } from '../src/core/design/su
 import { REVISE_SCHEMA, revisePrompt, reviseRequirements } from '../src/core/design/revise'
 import type { ToolRunner } from '../src/assistant/local'
 
+/** Fragen zur Art des Geräts (questions.ts) kommen seit 0.9 vor den Ergänzungen: Bus im Fahrzeug, Ort und Kontakte der Relais */
+const DEVICE = /Fahrzeug|Relais auf der Platine|Relaiskontakte|Vorschlag:/
 let fails = 0
 const ok = (c: boolean, m: string) => { console.log((c ? '  ok   ' : ' FEHLER ') + m); if (!c) fails++ }
 const lib = process.argv[2] ?? process.env.BOARDLAB_LIB ?? '../BoardLab-Bibliothek'
@@ -308,7 +310,7 @@ const usdIn = (t: string) => { const m = /\+(\d+),(\d\d) \$ je Platine/.exec(t);
   const f6 = await runFast(T, at(/So bauen/, 'Nein', { 'Was soll anders': 'ohne Status-LEDs' }))
   ok(f6.p.state === 'fertig' && f6.asked.some(q => /^Was soll anders sein/.test(q)) && !ids(f6).includes('led'), '„Nein" an „So bauen?": nachgefragt, was anders sein soll, dann so gebaut')
   const f7 = await runFast(T, at(/So bauen/, 'passt so, danke'))
-  ok(f7.p.state === 'fertig' && f7.asked.length === 2 && ids(f7).filter(i => i === 'led').length === 2, '„passt so, danke" gibt frei')
+  ok(f7.p.state === 'fertig' && f7.asked.filter(q => !DEVICE.test(q)).length === 2 && ids(f7).filter(i => i === 'led').length === 2, '„passt so, danke" gibt frei')
   const f8 = await runFast(T, (q, o, c) => c ? 'Ohne Ergänzungen' : /So bauen/.test(q) ? 'blabla' : /nichts erkannt/.test(q) ? 'Abbrechen' : o[0])
   ok(f8.p.state === 'abgebrochen' && !f8.calls.includes('build_design'), '„Abbrechen" in der Rückfrage zu einer Antwort an „So bauen?" bricht ab')
   // blockierter Plan: „ohne Display" entfernt den Eintrag, der Plan ist baubar und wird erst nach Freigabe gebaut
@@ -528,7 +530,8 @@ const usdIn = (t: string) => { const m = /\+(\d+),(\d\d) \$ je Platine/.exec(t);
   console.log(`    Runden: ${p.rounds.map(x => `${x.what} ${x.score} (${x.open} offen${x.kept ? ', behalten' : ''})`).join(' | ')}`)
   ok(p.state === 'fertig', 'Lauf 1 fertig: ' + (p.state === 'fertig' ? '' : p.message))
   ok(p.phases.every(x => x.state === 'fertig' || x.state === 'fehler') && p.phases.slice(0, 6).every(x => x.state === 'fertig'), 'alle Phasen bis Verbessern fertig')
-  ok(r.asked.length === 2 && /mitgedacht/.test(r.asked[0]) && /So bauen/.test(r.asked[1]), 'zwei Fragen: Ergänzungen, dann Plan freigeben')
+  const base = r.asked.filter(q => !DEVICE.test(q))
+  ok(base.length === 2 && /mitgedacht/.test(base[0]) && /So bauen/.test(base[1]) && r.asked.length > 2, 'zwei Fragen nach denen zum Gerät: Ergänzungen, dann Plan freigeben')
   const ch = r.chooses[0]
   ok(!!ch && ['protect', 'busprotect'].every(id => ch.items.some(i => i.id === id && i.recommended)) && ch.items.every(i => i.kind === 'hint' || i.cost.perBoard > 0), `Mitdenken bei 24 V und CAN: Eingangsschutz und Busschutz empfohlen, jede Ergänzung mit Mehrkosten (${ch?.items.map(i => (i.recommended ? '*' : '') + i.id).join(' ')})`)
   ok(!p.req?.extras?.length && p.phases.find(x => x.id === 'ergaenzungen')?.detail === 'ohne Ergänzungen', '„Ohne Ergänzungen" baut nichts dazu')
@@ -717,16 +720,17 @@ if (lauf1) {
   // Schlussreview 12: score_design nennt nur die Abdeckung der Platine, die build_design gebaut hat
   {
     const s = new Session(), dir = mkdtempSync(join(tmpdir(), 'entwurf-cov-'))
-    s.buildDesign({ text: 'ESP32 mit CAN und 2 Relais, 24 V', route: false })
+    s.buildDesign({ text: 'ESP32 mit CAN und 2 Relais, 24 V', route: false, approval: 'decide' })
     const c1 = s.scoreDesign({}).coverage
-    ok(/^Auftrag abgedeckt: 4 von 4$/.test(c1 ?? ''), `nach build_design: Abdeckung des gebauten Plans (${c1})`)
+    ok(/^Auftrag abgedeckt: [4-9] von/.test(c1 ?? '') && /nicht umgesetzt: Befestigungslöcher \([^)]*\)$|^[^–]*$/.test(c1 ?? ''), `nach build_design: Abdeckung des gebauten Plans, offen höchstens die freigegebenen, noch fehlenden Löcher (${c1})`)
     s.planDesign({ text: 'ESP32 mit SD-Karte und 2 LEDs, USB-C' })
     ok(s.scoreDesign({}).coverage === c1, 'plan_design für eine Variante ändert die Abdeckung der offenen Platine nicht')
     const file = s.saveProject({ path: join(dir, 'a.boardlab') }).saved
     s.openProject({ path: file })
     ok(s.scoreDesign({}).coverage === undefined, 'open_project: keine Abdeckung eines alten Auftrags')
-    s.buildDesign({ text: 'ESP32 mit 2 LEDs, USB-C', route: false })
-    ok(/3 von 3/.test(s.scoreDesign({}).coverage ?? ''), 'erneutes build_design: Abdeckung des neuen Plans')
+    s.buildDesign({ text: 'ESP32 mit 2 LEDs, USB-C', route: false, approval: 'decide' })
+    const c2 = s.scoreDesign({}).coverage ?? ''
+    ok(/^Auftrag abgedeckt: 3 von/.test(c2) && c2 !== c1, `erneutes build_design: Abdeckung des neuen Plans (${c2})`)
     s.newProject({ name: 'leer' })
     let cov: string | undefined = 'x'
     try { cov = s.scoreDesign({}).coverage } catch { cov = undefined }

@@ -15,6 +15,9 @@ const PROG_TEXT: Record<ControllerSpec['prog'], string> = {
 import { decisionText, planDesign, type DesignPlan } from '../core/design/plan'
 import { DT_MAX, GATE_DRIVER, HIGHSIDE_PWM_VMAX, HIGHSIDE_VMAX, HIGHSIDE_VMIN, highSideDesign, highSideMaxAmps, PFET, pfetRth } from '../core/design/loads'
 import { applySuggestions, fmtCost, resolvePick, suggest } from '../core/design/suggest'
+import { ASK_MAX, briefing, catalogAnswer, fixedAssumptions, knownAfter, leavesOpen, stopped, runtimeText, suggestionFor, unknownQuestion, wantsAuto, type Assumption, type Briefing, type DesignQuestion } from '../core/design/questions'
+import { fullCoverage, wishItems, type FullCoverage } from '../core/design/wish'
+import { approveText, askText, notYet, showAssumption, showQuestion, stageOf, type Approval, type AskVia } from './stages'
 import { buildFromPlan, planSymbols } from '../core/design/build'
 import { autoPlace } from '../core/design/place'
 import { netCurrents, trackLoads, viaCurrent } from '../core/current/ampacity'
@@ -89,7 +92,7 @@ export class Shot { constructor(readonly png: Buffer, readonly info: object) {} 
  * Eingaben von plan_design/build_design/suggest_design: Wunsch in Worten, Anforderungen als Objekt, Antworten des Nutzers
  * auf Rückfragen (Feld aus open_questions → Antwort) und „fehlt im Baukasten"-Punkte, die bewusst wegbleiben.
  */
-export interface DesignArgs { text?: string; requirements?: unknown; answers?: Record<string, string>; drop_missing?: string[] }
+export interface DesignArgs { text?: string; requirements?: unknown; answers?: Record<string, string>; drop_missing?: string[]; /** Freigabe der Annahmen durch den Nutzer */ approval?: Approval; /** Entscheidungen ausführlich */ detail?: boolean }
 const r2 = (v: number) => Math.round(v * 100) / 100
 /** Name als Dateiname: Umlaute bleiben, was Windows nicht zulässt, wird zu _ */
 const safeName = (n: string) => (n || 'Entwurf').replace(/[^\p{L}\p{N}_.-]+/gu, '_').replace(/^\.+|\.+$/g, '').slice(0, 80) || 'Entwurf'
@@ -142,8 +145,10 @@ const grundSearchNote = () => isGrundbibliothek(libraryDir())
   ? { note: 'Gesucht wurde nur in der Grundbibliothek; fehlt ein Bauteil, steht es meist in der vollen KiCad-Bibliothek. ' + GRUND_TEXT }
   : {}
 
+/** Entscheidungen des Nutzers zu einem Wunsch; approved = Annahmenliste, die er freigegeben hat (eine andere Liste braucht eine neue Freigabe) */
+interface Decisions { answers: Map<string, string>; dropped: Set<string>; approved?: string; auto?: boolean }
 /** Gedächtnis einer Sitzung für den Neustart des Arbeits-Threads (Session.exportMemo/importMemo); reine Daten (Map/Set). */
-export interface SessionMemo { lastWish: string; lastArgs: unknown; decisions: Map<string, { answers: Map<string, string>; dropped: Set<string> }>; chosen: Map<string, Set<string>> }
+export interface SessionMemo { lastWish: string; lastArgs: unknown; decisions: Map<string, Decisions>; chosen: Map<string, Set<string>> }
 export class Session {
   private now: Board | null = null
   get board(): Board | null { return this.now }
@@ -157,6 +162,14 @@ export class Session {
   file = ''
   /** Dateizugriff; ohne Angabe nur für Aufrufe aus eigenem Code – registerTools setzt für eine KI immer die engen Regeln */
   files: Files = openFiles()
+  /** wie der Nutzer gefragt werden kann und welche Werkzeuge angemeldet sind (registerTools) – Texte nennen nur, was es gibt */
+  askVia: AskVia = 'chat'
+  toolNames: ReadonlySet<string> = new Set()
+  /** letzter Aufruf je Werkzeug mit dem Stand danach (design_status) */
+  private last = new Map<string, Board | null>()
+  private lastScore?: { board: Board | null; score: number }
+  private rounds = 0
+  called(name: string) { this.last.set(name, this.now) }
   /** Zwischenmeldung bei langen Rechnungen */
   step?: (text: string) => void
   private idx?: { dir: string; sym: Searchable<SymEntry>; fp: Searchable<FpEntry> }
@@ -1041,7 +1054,7 @@ export class Session {
       extras: { protect: 'Sicherung und TVS am Eingang', vsense: 'Eingangsspannung messen (Spannungsteiler am ADC)', pwrled: 'Betriebs-LED', button: `Taster (bis ${BUTTON_MAX})`, signal: 'Signaleingang mit Schmitt-Trigger', preamp: 'Vorverstärker', sma: 'SMA-Buchse', inputs: `Optokoppler-Eingänge (bis ${INPUT_MAX})`, busprotect: 'TVS an CAN/RS-485' },
       blocks: BLOCKS.map(b => `${b.id}: ${b.title}`),
       not_buildable: ['Netzspannung 230/400 V', 'Schrittmotoren', 'BLDC', 'Audio-Verstärker', 'Kamera', 'Display (außer I²C-OLED am I²C-Stecker)', 'analoge Ein-/Ausgänge 0–10 V / 4–20 mA', 'SD-Karte', 'Ethernet', 'Solar-Laderegler', 'LoRa', 'GPS', 'RFID/NFC', 'andere Ausgangsspannungen als 3,3 V und 5 V'],
-      next: 'Für eine ganze Platine: plan_design mit dem Wunsch des Nutzers. Steht dort etwas in blocking oder open_questions, den Nutzer mit ask_user fragen (field mitgeben) und plan_design mit answers erneut aufrufen.'
+      next: 'Für eine ganze Platine: plan_design mit dem Wunsch des Nutzers. Steht dort etwas in blocking oder open_questions, ' + (this.askVia === 'chat' ? 'den Nutzer im Chat fragen' : 'den Nutzer mit ask_user fragen') + ' und plan_design mit answers erneut aufrufen. Vor dem Bauen die Annahmen freigeben lassen.'
     }
   }
   renumberRefs(a: { order?: 'rows' | 'columns'; preview?: boolean }) {
@@ -1160,7 +1173,7 @@ export class Session {
     // damit ein zweiter Aufruf mit demselben Wunschtext die Sperre nicht wieder aus dem Text erzeugt. text: '' heißt
     // „nur requirements zählen" (Entwurfsablauf der App, der die Entscheidungen selbst führt) – dann gilt nichts Gemerktes.
     const key = this.wishKey(req) || this.lastWish
-    const dec = strict ? { answers: new Map<string, string>(), dropped: new Set<string>() } : this.decisionsFor(key)
+    const dec: Decisions = strict ? { answers: new Map<string, string>(), dropped: new Set<string>() } : this.decisionsFor(key)
     for (const [f, v] of Object.entries(a.answers ?? {})) if (typeof v === 'string' && v.trim()) { dec.answers.delete(f); dec.answers.set(f, v.trim()) }
     if (a.requirements) {
       // Der Wunsch nennt ausdrücklich Controller, Laststrom oder Schaltseite, das Objekt etwas anderes – und der Nutzer hat
@@ -1171,23 +1184,26 @@ export class Session {
       const de = (v: number | undefined) => String(v).replace('.', ',')
       const named = controllerInText(text)
       if (named && req.mcu !== named && req.mcuWish !== named) {
-        notes.push(`Im Wunsch steht ${controllerShort(named)}; mcu "${req.mcu}" aus requirements wurde nicht übernommen. Einen anderen Controller entscheidet der Nutzer (ask_user, dann answers {"mcuAlt": "<seine Antwort>"}).`)
+        notes.push(`Im Wunsch steht ${controllerShort(named)}; mcu "${req.mcu}" aus requirements wurde nicht übernommen. Einen anderen Controller entscheidet der Nutzer (fragen, dann answers {"mcuAlt": "<seine Antwort>"}).`)
         fix.mcu = named
       }
       if (o.loadCurrent !== undefined && parsed.known.includes('loadCurrent') && req.loadCurrent !== parsed.req.loadCurrent && req.loadCurrentWish === undefined && !decided('loadCurrent')) {
-        notes.push(`Im Wunsch stehen ${de(parsed.req.loadCurrent)} A je Lastausgang; loadCurrent ${de(req.loadCurrent)} aus requirements wurde nicht übernommen. Einen anderen Strom entscheidet der Nutzer (ask_user, dann answers {"loadCurrent": "<seine Antwort>"}).`)
+        notes.push(`Im Wunsch stehen ${de(parsed.req.loadCurrent)} A je Lastausgang; loadCurrent ${de(req.loadCurrent)} aus requirements wurde nicht übernommen. Einen anderen Strom entscheidet der Nutzer (fragen, dann answers {"loadCurrent": "<seine Antwort>"}).`)
         fix.loadCurrent = parsed.req.loadCurrent
       }
       if (o.switchSide !== undefined && parsed.known.includes('switchSide') && req.switchSide !== parsed.req.switchSide && req.switchWish === undefined && !decided('switchSide', 'switchSideAlt')) {
-        notes.push(`Im Wunsch steht „${parsed.req.switchSide === 'high' ? 'Plus schalten (High-Side, Lasten an gemeinsamer Masse)' : 'Minus schalten (Low-Side)'}"; switchSide "${req.switchSide}" aus requirements wurde nicht übernommen. Die Schaltseite entscheidet der Nutzer (ask_user, dann answers {"switchSide": "<seine Antwort>"}).`)
+        notes.push(`Im Wunsch steht „${parsed.req.switchSide === 'high' ? 'Plus schalten (High-Side, Lasten an gemeinsamer Masse)' : 'Minus schalten (Low-Side)'}"; switchSide "${req.switchSide}" aus requirements wurde nicht übernommen. Die Schaltseite entscheidet der Nutzer (fragen, dann answers {"switchSide": "<seine Antwort>"}).`)
         fix.switchSide = parsed.req.switchSide
       }
       if (Object.keys(fix).length) req = coerceRequirements({ ...o, ...fix }, parsed.req)
     }
     const answered: string[] = [], notUnderstood: { field: string; answer: string; why: string }[] = []
     for (const [field, answer] of [...dec.answers]) {
-      const res = applyAnswerEx(req, field, answer)
-      if (res.understood) { req = res.req; known = [...new Set([...known, field])]; answered.push(`${field}: ${answer}`); if (res.note) notes.push(res.note) }
+      // „egal", „entscheide du": der Vorschlag gilt – nur wo es einen gibt (nie beim gewünschten Controller)
+      const own = catalogAnswer(req, field, answer), idea = !own && leavesOpen(answer) ? suggestionFor(req, known, field, text) : ''
+      const res = own ?? applyAnswerEx(req, field, idea || answer)
+      if (own?.drop) dec.dropped.add(missingLabel(own.drop).toLowerCase())
+      if (res.understood) { known = [...new Set([...known, ...(own ? knownAfter(req, res.req, field) : [field])])]; req = res.req; answered.push(`${field}: ${idea || answer}`); if (res.note) notes.push(res.note) }
       else { dec.answers.delete(field); notUnderstood.push({ field, answer, why: res.note ?? 'nicht verstanden' }) }
     }
     // „fehlt im Baukasten" bewusst weglassen: nach dem Stichwort vor dem Doppelpunkt („Display", „SD-Karte")
@@ -1215,7 +1231,7 @@ export class Session {
     if (m.chosen instanceof Map) this.chosen = m.chosen
   }
   /** Gemerkte Entscheidungen je Wunsch (siehe requirementsOf). */
-  private decisions = new Map<string, { answers: Map<string, string>; dropped: Set<string> }>()
+  private decisions = new Map<string, Decisions>()
   private decisionsFor(key: string) {
     let d = this.decisions.get(key)
     if (!d) { d = { answers: new Map(), dropped: new Set() }; this.decisions.set(key, d) }
@@ -1223,7 +1239,8 @@ export class Session {
   }
   /** Wunsch und offene Rückfragen des letzten plan_design – ask_user ordnet die Antwort des Nutzers darüber zu. */
   private lastWish = ''
-  private lastQuestions: Question[] = []
+  private lastQuestions: DesignQuestion[] = []
+  private lastAssumptions: Assumption[] = []
   private lastArgs: DesignArgs | null = null
   /**
    * Antwort des Nutzers aus ask_user festhalten: field nennt die Frage (aus open_questions); ohne field wird die Frage über
@@ -1256,7 +1273,8 @@ export class Session {
       field = byAnswer.length === 1 ? byAnswer[0].field : byQuestion.length === 1 ? byQuestion[0].field : undefined
     }
     if (!field) return 'BoardLab konnte diese Antwort keiner offenen Frage aus plan_design zuordnen. Gehört sie zu einer Frage aus open_questions, gib sie mit plan_design über answers {"<field>": "<Antwort>"} zurück.'
-    const res = applyAnswerEx(this.plan.req, field, answer)
+    const idea = leavesOpen(answer) ? qs.find(x => x.field === field)?.suggest || answer : answer
+    const res = catalogAnswer(this.plan.req, field, answer) ?? applyAnswerEx(this.plan.req, field, idea)
     if (!res.understood) return `BoardLab hat die Antwort zur Frage "${field}" nicht übernommen: ${res.note ?? 'nicht verstanden'} Sag das dem Nutzer ehrlich und frag noch einmal – nichts raten.`
     const dec = this.decisionsFor(this.lastWish)
     dec.answers.delete(field); dec.answers.set(field, answer)
@@ -1274,7 +1292,7 @@ export class Session {
     const { req } = this.requirementsOf(a)
     const res = suggest(req, String(a.text ?? req.summary))
     const list = res.list.map(s => ({ id: s.id, title: s.title, group: s.group, recommended: s.recommended, asked: !!s.asked, buildable: s.kind !== 'hint', ...(s.requires ? { requires: s.requires } : {}), why: s.why, value: s.value, skip: s.skip, cost: fmtCost(s.cost), cost_detail: s.cost.detail }))
-    if (!a.pick && !a.drop) return { suggestions: list, next: 'Dem Nutzer mit ask_user anbieten (Mehrwert und Mehrkosten nennen; die Kosten lassen sich addieren, requires kommt mit), dann suggest_design mit pick (neu gewählte ids) und drop (abgewählte, auch ausdrücklich gewünschte) aufrufen – das liefert die ergänzten Anforderungen für plan_design/build_design.' }
+    if (!a.pick && !a.drop) return { suggestions: list, next: 'Dem Nutzer anbieten (Mehrwert und Mehrkosten nennen; die Kosten lassen sich addieren, requires kommt mit), dann suggest_design mit pick (neu gewählte ids) und drop (abgewählte, auch ausdrücklich gewünschte) aufrufen – das liefert die ergänzten Anforderungen für plan_design/build_design.' }
     const known = new Set(res.list.map(s => s.id)), want = (a.pick ?? []).map(String), drop = (a.drop ?? []).map(String)
     const pick = resolvePick(res.list, want, drop), out = applySuggestions(req, res.list, pick)
     // die Wahl des Nutzers merken (je Wunsch): plan_design stellt sie nicht erneut in Frage (questioned_extras). Was hier zur
@@ -1299,16 +1317,18 @@ export class Session {
     if (!a.text && !a.requirements && this.lastArgs && (a.answers || a.drop_missing)) a = { ...this.lastArgs, ...a }
     if (!a.text && !a.requirements) throw new Error('Was soll die Platine können? text (in Worten) oder requirements angeben.')
     const { req, known, dropped, answered, notUnderstood, notes, kept } = this.requirementsOf(a)
-    const plan = this.plan = planDesign(req)
-    this.planDropped = dropped
+    const strict = a.text === '', wish = String(a.text || req.summary)
+    // Rückfragen passend zum Gerät, Annahmen und Freigabe (questions.ts); der Entwurfsablauf der App (text: '') führt sie selbst
+    const brief = strict ? undefined : this.brief(req, known, wish, kept, a.approval), wait = !brief || brief.questions.length > 0
+    const plan = this.plan = planDesign(brief ? brief.now : req); this.planDoc = this.docs
+    this.planDropped = [...dropped, ...(brief?.dropped ?? [])]
     this.lastArgs = { ...(a.text !== undefined ? { text: a.text } : {}), ...(a.requirements ? { requirements: a.requirements } : {}) }
     const blocking = plan.blocking ?? []
-    // Rückfragen: die Pflichtfragen und – für jede Sperre, die sich mit einer klaren Wahl auflösen lässt – die Frage dazu
-    const questions = openQuestions(req, known)
-    // (nicht für eine Sperre, bei der der Nutzer ausdrücklich geblieben ist – die Frage käme sonst endlos wieder)
-    for (const b of blocking) { const q = blockQuestion(req, b); if (q && !kept.includes(q.field) && !questions.some(x => x.field === q.field)) questions.push(q) }
-    this.lastQuestions = questions
-    const keptBlock = blocking.length > 0 && kept.some(f => blocking.some(b => blockQuestion(req, b)?.field === f))
+    // Rückfragen: höchstens ASK_MAX auf einmal, die wichtigste zuerst; more_questions zählt den Rest – keine fällt still weg
+    const questions: DesignQuestion[] = brief ? brief.questions : openQuestions(req, known).slice(0, ASK_MAX).map(q => ({ ...q, prio: 1, why: '', suggest: '', effects: [] }))
+    if (!brief) for (const b of blocking) { const q = blockQuestion(req, b); if (q && !kept.includes(q.field) && !questions.some(x => x.field === q.field)) questions.push({ ...q, prio: 1, why: '', suggest: '', effects: [] }) }
+    this.lastQuestions = questions; this.lastAssumptions = brief && !wait ? brief.list : []
+    const keptBlock = brief ? stopped(kept, blocking) : blocking.length > 0 && kept.some(f => blocking.some(b => blockQuestion(req, b)?.field === f))
     const missingBlocks = blocking.filter(b => req.missing?.includes(b)).map(missingLabel)
     const sug = suggest(req, String(a.text ?? req.summary)).list
     // steht in den Anforderungen, gilt aber nicht als gewünscht (z. B. der einfache Vorverstärker aus „LNA" bei 1 GHz) –
@@ -1318,12 +1338,15 @@ export class Session {
     const has = (id: string) => !!(req.extras as string[] | undefined)?.includes(id) || (req.features as string[]).includes(id)
     const chosen = this.chosen.get(this.wishKey(req))
     const questioned = !a.text ? [] : sug.filter(s => !s.asked && s.kind !== 'hint' && has(s.id) && !chosen?.has(s.id)).map(s => ({ id: s.id, title: s.title, why: s.why }))
-    const ask = `Jede Frage aus open_questions dem Nutzer mit ask_user stellen (question und options übernehmen, field mitgeben) – die Antwort gilt, auch eine eigene. Danach plan_design erneut aufrufen (derselbe text); Antworten, die ask_user nicht selbst übernommen hat, über answers {"<field>": "<Antwort>"} mitgeben.`
+    const ask = askText(this.askVia, brief?.more), cov = fullCoverage(plan.req, plan, this.planDropped, brief?.effective), ready = !blocking.length && !keptBlock && !questions.length && (!brief || brief.approved)
     return {
       // das Wichtige zuerst: lange Ergebnisse werden für kleine Modelle gekürzt
       buildable: blocking.length === 0,
+      ready,
       blocking,
-      open_questions: questions,
+      open_questions: questions.map(showQuestion),
+      ...(brief?.more ? { more_questions: brief.more } : {}),
+      ...(brief ? { device: brief.devices.map(d => d.title).join(', ') } : {}),
       ...(answered.length ? { answers_applied: answered } : {}),
       ...(notUnderstood.length ? { answers_not_understood: notUnderstood } : {}),
       ...(notes.length ? { notes } : {}),
@@ -1333,14 +1356,18 @@ export class Session {
           ? `NICHT baubar, und der Nutzer hat entschieden, dabei zu bleiben (${kept.join(', ')}). Nicht noch einmal fragen und nicht bauen: Den Entwurf beenden und dem Nutzer ehrlich sagen, was fehlt (blocking). Will er doch etwas anderes, nennt er es von sich aus – dann plan_design mit answers. `
           : blocking.length
           ? `NICHT baubar – build_design scheitert, solange blocking nicht leer ist. ${ask}${missingBlocks.length ? ` Was im Baukasten fehlt (${missingBlocks.join(', ')}): den Nutzer fragen, ob ohne diesen Punkt gebaut werden soll – wenn ja, plan_design mit drop_missing ${JSON.stringify(missingBlocks)}.` : ''} Nichts raten; was es gibt, steht in list_capabilities.`
-          : (questions.length ? ask + ' ' : '') + 'Passende Ergänzungen (suggestions, Details mit suggest_design) mit Mehrwert und Mehrkosten anbieten; die Auswahl mit suggest_design (pick = neu gewählte, drop = abgewählte) übernehmen, dann plan_design mit den gelieferten requirements und build_design.'),
-      requirements: req,
-      problems: validateRequirements(req),
+          : questions.length ? 'Noch NICHT bauen. ' + ask
+          : (ready ? '' : approveText(this.askVia) + ' ') + (cov.unread.length ? `Nicht ausgewertet hat BoardLab: ${cov.unread.join(', ')} – gehört davon etwas auf die Platine, den Nutzer danach fragen. ` : '') + 'Passende Ergänzungen (suggestions, Details mit suggest_design) mit Mehrwert und Mehrkosten anbieten; die Auswahl mit suggest_design (pick = neu gewählte, drop = abgewählte) übernehmen, dann plan_design mit den gelieferten requirements und build_design.'),
+      ...(brief && !wait ? { assumptions: brief.list.map(showAssumption) } : brief ? { assumptions_later: brief.list.length } : {}),
+      ...(brief?.runtime ? { runtime: brief.runtime } : {}),
+      requirements: plan.req,
+      problems: validateRequirements(plan.req),
       // Auftragserfüllung: was vom Wunsch im Plan steckt (done) und was nicht (open) – die Punkte von score_design bewerten nur das Layout
-      coverage: coverage(req, plan.blocks.map(b => b.block.id), dropped),
+      coverage: cov,
       blocks: plan.blocks.map(b => ({ id: b.block.id, title: b.block.title, rename: b.rename, why: b.why })),
       gpio: plan.gpio,
-      decisions: plan.decisions.map(decisionText),
+      // je Entscheidung eine Zeile; Begründung, Alternativen und Risiken mit detail
+      decisions: plan.decisions.map(d => a.detail || strict ? decisionText(d) : `${d.topic}: ${d.choice}`),
       // Versorgungsbaum: woher jede Spannung kommt – so dem Nutzer erklären, nichts dazuerfinden
       supply: plan.supply.lines,
       board: plan.board, net_currents: plan.netCurrents, warnings: plan.warnings,
@@ -1350,24 +1377,73 @@ export class Session {
       ...(questioned.length ? { questioned_extras: questioned } : {})
     }
   }
+  /** Offene Fragen, Annahmen und Freigabe zu einem Wunsch; now = Anforderungen, mit denen jetzt geplant wird */
+  private brief(req: Requirements, known: string[], wish: string, kept: string[], approval?: Approval): Briefing & { now: Requirements; approved: boolean; list: Assumption[]; runtime?: string } {
+    const dec = this.decisionsFor(this.wishKey(req) || this.lastWish)
+    if (approval === 'decide' || wantsAuto(wish)) dec.auto = true
+    const b = briefing(req, known, wish, dec.answers, { kept, auto: dec.auto })
+    // Wörter, mit denen der Baukasten nichts anfangen kann: einmal fragen, statt sie wegzulassen
+    const strange = b.more || dec.answers.has('offen') ? [] : wishItems(wish, b.req, planDesign(b.req), b.effective).filter(i => i.unknown).map(i => i.what)
+    if (strange.length && !dec.auto) { if (b.questions.length < ASK_MAX) b.questions.push(unknownQuestion(strange)); else b.more++ }
+    const now = b.questions.length ? b.base : b.req, plan = planDesign(now), list: Assumption[] = [...fixedAssumptions(now, known, plan, b.effective), ...b.assumptions], sig = JSON.stringify(list.map(x => x.text))
+    // freigegeben wird genau diese Liste: Ändert sich danach etwas, fragt BoardLab noch einmal
+    if (approval === 'confirmed' && !b.questions.length && !plan.blocking.length) dec.approved = sig
+    const every = b.effective.get('sensor.intervall'), cell = b.effective.get('sensor.zelle') ?? '', cap = /(\d{3,5})\s*mah/i.exec(cell + ' ' + wish)
+    const minutes = every ? /stunde/i.test(every) ? 60 : Number(/\d+/.exec(every)?.[0] ?? 1) : 0
+    return { ...b, now, list, approved: !!dec.auto || dec.approved === sig, ...(minutes && cap ? { runtime: runtimeText(Number(cap[1]), minutes, wish) } : {}) }
+  }
+  /** Freigabe oder Änderung aus dem Formular (ask_user) */
+  approve(): void { const d = this.decisionsFor(this.lastWish); d.approved = JSON.stringify(this.lastAssumptions.map(x => x.text)) }
+  /** Was ask_user ohne Angaben zeigt: offene Fragen, sonst die Annahmen zur Freigabe */
+  openForms(): { questions: DesignQuestion[]; assumptions: Assumption[] } { return { questions: this.lastQuestions, assumptions: this.lastAssumptions } }
+  /** Stufe, erfüllte Bedingungen und genau ein nächster Schritt */
+  designStatus() {
+    const planning = !!this.plan && this.built !== this.plan && this.planDoc === this.docs
+    const b = planning ? null : this.board, plan = planning ? this.plan : null, dec = this.decisions.get(this.lastWish), parts = b?.footprints.filter(f => f.ref) ?? []
+    // Neuer Plan neben einer offenen Platine: Es zählt der Plan
+    const nl = b?.schematic ? buildNetlist(b.schematic) : undefined, drc = b && parts.length ? runDrc(b) : undefined, seen = (...n: string[]) => !!b && n.some(x => this.last.get(x) === b)
+    const count = (...k: DrcKind[]) => drc?.violations.filter(v => v.severity === 'error' && k.includes(v.kind)).length ?? 0
+    const rv = b && parts.length ? designReviewSplit(b).open.filter(f => f.severity === 'error').length : 0
+    const r = stageOf({
+      project: b?.name ?? '', planned: !!plan, blocking: plan?.blocking.length ?? 0, questions: this.lastQuestions.length,
+      approved: !!dec?.auto || (!!dec?.approved && dec.approved === JSON.stringify(this.lastAssumptions.map(x => x.text))),
+      schParts: nl?.parts.length ?? 0, schErrors: nl?.issues.filter(i => i.level === 'error').length ?? 0, parts: parts.length,
+      unplaced: b ? parts.filter(f => f.at.x < b.bbox.minX || f.at.x > b.bbox.maxX || f.at.y < b.bbox.minY || f.at.y > b.bbox.maxY).length : 0, overlaps: count('overlap', 'outside'),
+      tracks: b?.tracks.length ?? 0, open: drc?.airwires.length ?? 0, ruleErrors: (drc?.errors ?? 0) - count('overlap', 'outside', 'open'), reviewErrors: rv,
+      seen: seen('view_board', 'critique_board'), ...(this.lastScore && this.lastScore.board === b ? { score: this.lastScore.score } : {}), rounds: this.rounds,
+      released: seen('release_check', ...(this.toolNames.has('release_check') ? [] : ['run_checks'])), exported: seen('export_fab')
+    }, n => this.toolNames.has(n), this.askVia)
+    const cov = this.built && b ? fullCoverage(this.built.req, this.built, this.builtDropped, this.builtAnswers, b) : undefined
+    return { ...r, stages: 10, ...(cov ? { not_implemented: cov.by_hand } : b?.design?.open.length ? { not_implemented: b.design.open } : {}), ...(b?.design?.assumptions.length ? { assumptions: b.design.assumptions } : {}) }
+  }
+  /** Projektzähler beim letzten plan_design: Der Plan zählt, bis gebaut oder etwas anderes geöffnet wird */
+  private planDoc = -1
+  private builtAnswers: ReadonlyMap<string, string> = new Map()
+  private builtCoverage(): FullCoverage | undefined { return this.built ? fullCoverage(this.built.req, this.built, this.builtDropped, this.builtAnswers, this.board ?? undefined) : undefined }
   /** Ganzen Entwurf aufbauen: neues Projekt, Schaltplan aus Bausteinen, Platine, Platzierung, Masseflächen, Netzklassen für Ströme. */
   buildDesign(a: DesignArgs & { route?: boolean }) {
     // ohne Angaben gilt der letzte plan_design – neu gerechnet, damit Antworten des Nutzers seitdem (ask_user) zählen
     const args: DesignArgs | null = a.text || a.requirements ? a : this.lastArgs ? { ...this.lastArgs, ...(a.answers ? { answers: a.answers } : {}), ...(a.drop_missing ? { drop_missing: a.drop_missing } : {}) } : null
     const got = args ? this.requirementsOf(args) : null
-    const plan = got ? planDesign(got.req) : this.plan
+    const strict = args?.text === '', brief = got && !strict ? this.brief(got.req, got.known, String(args?.text || got.req.summary), got.kept, a.approval) : undefined
+    const plan = got ? planDesign(brief ? brief.now : got.req) : this.plan
     if (!plan) throw new Error('Kein Plan – erst plan_design mit dem Wunsch des Nutzers (text) aufrufen oder text/requirements angeben. Wurde gerade abgebrochen oder angehalten, ist die Sitzung neu gestartet: Plan und Zwischenstände von vorher sind dann weg.')
-    if (plan.blocking?.length) {
-      const kept = got?.kept ?? []
-      const qs = plan.blocking.map(b => blockQuestion(plan.req, b)).filter((q): q is Question => !!q && !kept.includes(q.field))
-      if (kept.length && plan.blocking.some(b => kept.includes(blockQuestion(plan.req, b)?.field ?? '')))
-        throw new Error('Nicht gebaut – der Nutzer hat entschieden, bei etwas zu bleiben, das der Baukasten nicht kann: ' + plan.blocking.join(' | ') + ' — Nicht erneut aufrufen und nicht noch einmal fragen; dem Nutzer ehrlich sagen, dass damit nichts gebaut wird.')
+    const kept = got?.kept ?? []
+    if (plan.blocking?.length || (brief && stopped(kept, []))) {
+      const qs = brief ? brief.questions : plan.blocking.map(b => blockQuestion(plan.req, b)).filter((q): q is DesignQuestion => !!q && !kept.includes(q.field))
+      if (brief ? stopped(kept, plan.blocking) : kept.length && plan.blocking.some(b => kept.includes(blockQuestion(plan.req, b)?.field ?? '')))
+        throw new Error('Nicht gebaut – der Nutzer hat entschieden, bei etwas zu bleiben, das der Baukasten nicht kann: ' + (plan.blocking.join(' | ') || 'Wunsch lässt sich nicht vollständig umsetzen') + ' — Nicht erneut aufrufen und nicht noch einmal fragen; dem Nutzer ehrlich sagen, dass damit nichts gebaut wird.')
       throw new Error('Nicht gebaut – der Plan hat offene Punkte, die der Nutzer entscheiden muss: ' + plan.blocking.join(' | ')
-        + ' — Nicht noch einmal unverändert aufrufen. ' + (qs.length ? `Den Nutzer mit ask_user fragen (${qs.map(q => `field "${q.field}": ${q.options.join(' / ')}`).join('; ')}) und danach build_design erneut aufrufen. ` : 'Den Nutzer mit ask_user entscheiden lassen und die Änderung über requirements oder drop_missing zurückgeben. ')
+        + ' — Nicht noch einmal unverändert aufrufen. ' + (qs.length ? `Den Nutzer ${this.askVia === 'chat' ? 'im Chat' : 'mit ask_user'} fragen (${qs.map(q => `field "${q.field}": ${q.options.join(' / ')}`).join('; ')}) und danach build_design erneut aufrufen. ` : 'Den Nutzer entscheiden lassen und die Änderung über requirements oder drop_missing zurückgeben. ')
         + `Verfügbare Controller: ${availableText()}. Was der Baukasten kann, zeigt list_capabilities.`)
     }
+    if (brief && (brief.questions.length || !brief.approved)) {
+      this.lastQuestions = brief.questions; this.lastAssumptions = brief.questions.length ? [] : brief.list
+      this.plan = plan; if (args !== a || a.text || a.requirements) this.lastArgs = { ...(args?.text !== undefined ? { text: args.text } : {}), ...(args?.requirements ? { requirements: args.requirements } : {}) }
+      throw new Error(notYet(brief, brief.list, brief.questions.length ? [] : fullCoverage(plan.req, plan, got!.dropped, brief.effective).open, this.askVia))
+    }
     this.plan = plan
-    if (got) this.planDropped = got.dropped
+    if (got) this.planDropped = [...got.dropped, ...(brief?.dropped ?? [])]
     this.newProject({ name: plan.req.name || 'Entwurf', width: plan.board.w, height: plan.board.h, layers: plan.board.layers })
     const defs = new Map(planSymbols(plan).map(id => [id, this.loadSymbol(id)] as const))
     const built = buildFromPlan(this.sch(), plan, defs)
@@ -1417,7 +1493,10 @@ export class Session {
     const stage2 = placed.power ? findPowerStage(this.need()) : null
     const powerRep = placed.power && stage2 ? this.powerInfo(stage2, placed.power.edge) : placed.power
     // erst jetzt gilt die Platine als aus diesem Plan gebaut (newProject oben hat den alten Stand zurückgesetzt)
-    this.built = plan; this.builtDropped = this.planDropped
+    this.built = plan; this.builtDropped = this.planDropped; this.builtAnswers = brief?.effective ?? new Map(); this.rounds = 0
+    const cov = this.builtCoverage()!
+    // Annahmen und Offenes gehören zur Platine: Sie stehen im gespeicherten Projekt und im Bericht
+    this.board = { ...this.need(), design: { wish: plan.req.summary, assumptions: brief?.list.map(x => x.text) ?? [], open: cov.by_hand.map(x => `${x.what}: ${x.how}`) } }
     return {
       name: this.need().name, parts: this.need().footprints.filter(f => f.ref).length,
       blocks: plan.blocks.map(b => b.block.title), schematic_warnings: built.issues.filter(i => i.level !== 'error').map(i => i.text),
@@ -1426,8 +1505,9 @@ export class Session {
       ...(powerRep ? { power: powerRep } : {}),
       ...(thick ? { copper: '70 µm Kupfer (2 oz) auf beiden Lagen – beim Bestellen so angeben; mit 35 µm trüge die Zuleitung den Strom nicht.'
         + (lifted?.changed.length ? ` Restring für 2 oz (JLCPCB: 0,254 mm) angehoben: ${[...new Set(lifted.changed.map(c => `${c.ref} Pad ${c.pad} ${String(+c.from.toFixed(3)).replace('.', ',')} → ${String(+c.to.toFixed(3)).replace('.', ',')} mm`))].join(', ')} – Kupfer um die Bohrung vergrößert, Bohrung unverändert.` : '') } : {}),
-      coverage: coverage(plan.req, plan.blocks.map(b => b.block.id), this.planDropped),
-      next: 'score_design bewertet die Layout-Qualität (nicht, ob der Wunsch erfüllt ist – das steht in coverage; offene Punkte dem Nutzer nennen).'
+      coverage: cov,
+      ...(brief ? { assumptions: brief.list.map(x => x.text) } : {}), ...(brief?.runtime ? { runtime: brief.runtime } : {}),
+      next: `${cov.open.length ? 'Dem Nutzer sagen, was nicht umgesetzt ist (coverage.by_hand nennt den Weg von Hand). ' : ''}Noch nicht fertig: jetzt ${this.toolNames.has('critique_board') ? 'critique_board' : 'view_board'}, dann score_design und nachbessern; design_status nennt immer den nächsten Schritt.`
     }
   }
   /** Netzklassen aus den Strömen des Plans: Breite nach IPC-2221 (10 K Erwärmung, 35 µm außen), mindestens 0,25 mm. */
@@ -1487,8 +1567,9 @@ export class Session {
     const s = scoreDesign(this.need(), { qty: a.qty ?? this.built?.req.qty, switchLoss: this.switchLoss() })
     // Auftragserfüllung neben der Note: die Punkte bewerten nur das Layout, nicht, ob der Wunsch erfüllt ist
     // (nur für die Platine, die build_design aus diesem Plan gebaut hat – nicht für eine geöffnete oder eine Planvariante)
-    const cov = this.built ? coverage(this.built.req, this.built.blocks.map(b => b.block.id), this.builtDropped) : undefined
-    return { score: s.score, grade: s.grade, ...(s.sum !== s.score ? { points_before_gates: s.sum } : {}), checked: s.coverage.text, coverage: cov?.text, gates: s.gates, parts: s.parts.map(p => ({ part: p.label, points: p.points, max: p.max, detail: p.detail })), hints: s.hints, facts: s.facts }
+    const cov = this.builtCoverage()
+    if (this.lastScore?.board !== this.board) { if (this.lastScore) this.rounds++; this.lastScore = { board: this.board, score: s.score } }
+    return { score: s.score, grade: s.grade, ...(s.sum !== s.score ? { points_before_gates: s.sum } : {}), checked: s.coverage.text, coverage: cov?.text, gates: s.gates, parts: s.parts.map(p => ({ part: p.label, points: p.points, max: p.max, detail: p.detail })), hints: s.hints, facts: s.facts, next: 'design_status nennt den nächsten Schritt; „fertig" erst nach der Schlussprüfung.' }
   }
   /** Fertigungsdaten (Gerber, Bohrdaten, IPC-356, Stückliste, Bestückungsliste) als ZIP in einen Ordner, dazu Projekt und Bericht. */
   /** Fertiges Paket gegen die offene Platine; ändert nichts */
@@ -1517,7 +1598,9 @@ export class Session {
     this.files.write(proj, saveProject(pkg.board ?? b))
     // Freigegebene Warnungen und Soll/Ist-Prüfungen gehören in den Bericht – wer die Fertigung freigibt, sieht, was bewusst hingenommen wurde
     const accepted = [waiverMarkdown(b), b.checks?.length ? checksMarkdown(b.checks, runSimChecks(b, b.checks).results) : ''].filter(Boolean).join('\n')
-    if (a.report || accepted) this.files.write(md, (a.report ?? '') + (a.report && accepted ? '\n\n' : '') + accepted)
+    // Annahmen und nicht Umgesetztes aus dem Entwurf: Wer bestellt, soll sie noch einmal sehen
+    const d = b.design, note = d && (d.assumptions.length || d.open.length) ? [`## Auftrag\n${d.wish}`, ...(d.assumptions.length ? ['### Annahmen\n' + d.assumptions.map(x => '- ' + x).join('\n')] : []), ...(d.open.length ? ['### Nicht umgesetzt\n' + d.open.map(x => '- ' + x).join('\n')] : [])].join('\n\n') : ''
+    if (a.report || accepted || note) this.files.write(md, [a.report ?? '', note, accepted].filter(Boolean).join('\n\n'))
     if (accepted) this.files.write(free, accepted)
     // Dateien, die sich schreiben ließen, sind noch keine bestellbare Platine: Ein Regelfehler steht als Erstes in der Antwort
     const stop = pkg.order.items.filter(i => i.level === 'stop'), rest = pkg.order.items.filter(i => i.level !== 'stop' && i.level !== 'ok')

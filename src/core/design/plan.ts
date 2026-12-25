@@ -811,6 +811,8 @@ export function planDesign(req: Requirements): DesignPlan {
     if (outs.length && !f.has('usb-serial')) add(connectorBlock('j_out', 'Ausgang', 'terminal', [...outs, 'GND'], [`Pin${outs.length > 1 ? 's' : ''} ${outs.map((_, i) => i + 1).join(', ')} = ${outs.join(', ')}, letzter Pin = Masse.`]), `Geregelte Spannung${outs.length > 1 ? 'en' : ''} (${outs.join(', ')}) nach außen`)
   }
   if (want3 && !mcu) currents['+3V3'] = i3
+  // genannter Strom der Schiene nach außen: bestimmt Leiterbahnen, Klemme und Eingang
+  if (req.railCurrent) { const n = five === '+5V' ? '+5V' : want3 && !five ? '+3V3' : ''; if (n) currents[n] = Math.max(currents[n] ?? 0, req.railCurrent) }
   // Eingang: Lastausgänge + Motoren am Eingang + was der 5-V-Regler (Wirkungsgrad 85 %, beim kleinsten Eingang) und die
   // 3,3-V-Erzeugung ziehen + Ladestrom. Mindestens 0,5 A, damit die Eingangsleitung den Einschaltstrom trägt.
   const loadAll = Object.entries(currents).filter(([k]) => /^LOAD\d+_[NP]$/.test(k)).reduce((s, [, v]) => s + v, 0)
