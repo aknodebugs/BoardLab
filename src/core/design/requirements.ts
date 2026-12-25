@@ -5,6 +5,8 @@
 
 import { availableControllers, availableText, controllerById, controllerFromValue, controllerShort, controllerSpec, COUNTED_PART, DEFAULT_MCU, findController, isAvailable, MCU_IDS, MCU_NONE as NO_MCU, PICO_2_WHAT } from './controllers'
 import { F_PWM, highSideDesign, highSideMaxAmps, PFET } from './loads'
+import { SCREWS } from '../edit/mountingHoles'
+import { holesInText, type HoleWish } from './layout/holes'
 
 export type PowerSource = 'usb' | 'dc' | 'battery'
 /** Lastschalter gegen Masse (low: N-MOSFET schaltet Minus) oder gegen Plus (high: P-MOSFET schaltet Plus, Lasten an gemeinsamer Masse) */
@@ -50,7 +52,7 @@ export interface Requirements {
   motorCurrent?: number
   /** Strom, den die geregelte Schiene nach außen liefern soll (A), wenn der Auftrag ihn nennt – geprüft gegen LIMITS.buckA (questions.ts) */
   railCurrent?: number
-  board: { w?: number; h?: number; layers?: 2 | 4 }
+  board: { w?: number; h?: number; layers?: 2 | 4; /** Befestigungslöcher; n = 0: ausdrücklich keine */ holes?: HoleWish }
   qty: number                        // Stückzahl für Preis
   /** Gewünschtes, das der Baukasten (noch) nicht bauen kann – je ein Satz; der Plan hält dann an, statt still etwas anderes zu bauen. */
   missing?: string[]
@@ -871,6 +873,8 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   const size = boardSize(t)
   if (size === 'case') known.add('ask:board')
   else if (size) { r.board = { ...r.board, ...size }; known.add('board') }
+  const holes = holesInText(t)
+  if (holes) r.board = { ...r.board, holes }
   const lay = /(?<![\d.,a-zäöüß])(\d{1,2}|ein|zwei|vier|sechs|acht|one|two|four|six|eight)[- ]?(?:lagen|lagig\w*|layers?|lagen-)(?![a-zäöüß])/.exec(t), layN = lay ? Number(lay[1]) || WORDS[lay[1]] : /(?:doppel|zwei|beid)seitige?\w*\s+(?:platine|leiterplatte|board|pcb)|double[- ]sided/.test(t) ? 2 : 0
   if (layN === 2 || layN === 4) { r.board = { ...r.board, layers: layN }; known.add('board') }
   else if (layN) lack(`${layN} Lage${layN === 1 ? '' : 'n'}: Der Entwurf baut Platinen mit 2 oder 4 Lagen.`)
@@ -1430,7 +1434,7 @@ export const REQUIREMENTS_SCHEMA: object = {
     motorCurrent: { type: 'number', description: 'Strom je Motor in A, nur wenn der Auftrag ihn nennt' },
     board: {
       type: 'object',
-      properties: { w: { type: 'number' }, h: { type: 'number' }, layers: { type: 'integer', enum: [2, 4] } }
+      properties: { w: { type: 'number' }, h: { type: 'number' }, layers: { type: 'integer', enum: [2, 4] }, holes: { type: 'object', properties: { n: { type: 'integer' }, d: { type: 'string', enum: ['M2', 'M2.5', 'M3', 'M4'] }, pitch: { type: 'number' } }, description: 'Befestigungslöcher, nur wenn genannt' } }
     },
     qty: { type: 'integer', minimum: 1 },
     missing: { type: 'array', items: { type: 'string' }, description: 'Gewünschtes, das der Baukasten nicht bauen kann – je ein kurzer Eintrag „Stichwort: Grund" (z. B. „SD-Karte: kein Kartenhalter im Baukasten"); sonst []' }
@@ -1438,6 +1442,7 @@ export const REQUIREMENTS_SCHEMA: object = {
   required: ['name', 'summary', 'power', 'rails', 'mcu', 'features', 'counts', 'board', 'qty', 'missing']
 }
 
+const holeWish = (v: unknown): HoleWish | undefined => { const o = v as { n?: unknown; d?: unknown; pitch?: unknown } | undefined, n = Number(o?.n), pitch = Number(o?.pitch); return o && typeof o === 'object' && Number.isFinite(n) && n >= 0 ? { n: Math.min(12, Math.round(n)), d: (String(o.d ?? 'M3').toUpperCase().replace(',', '.') in SCREWS ? String(o.d ?? 'M3').toUpperCase().replace(',', '.') : 'M3') as HoleWish['d'], ...(pitch >= 10 && pitch <= 200 ? { pitch } : {}) } : undefined }
 /** Zahl aus Zahl oder Text („24 V", „3,3") – sonst undefined. */
 function asNum(v: unknown): number | undefined {
   if (typeof v === 'number') return Number.isFinite(v) ? v : undefined
@@ -1507,7 +1512,8 @@ export function coerceRequirements(raw: unknown, fallback: Requirements, opt: { 
   const board: Requirements['board'] = {
     ...(bw !== undefined && bw > 0 ? { w: clamp(bw, 1, 5000) } : fb.board.w !== undefined ? { w: fb.board.w } : {}),
     ...(bh !== undefined && bh > 0 ? { h: clamp(bh, 1, 5000) } : fb.board.h !== undefined ? { h: fb.board.h } : {}),
-    ...(bl === 2 || bl === 4 ? { layers: bl as 2 | 4 } : fb.board.layers ? { layers: fb.board.layers } : {})
+    ...(bl === 2 || bl === 4 ? { layers: bl as 2 | 4 } : fb.board.layers ? { layers: fb.board.layers } : {}),
+    ...(holeWish(b.holes) ?? fb.board.holes ? { holes: holeWish(b.holes) ?? fb.board.holes } : {})
   }
   const lc = asNum(o.loadCurrent), mv = asNum(o.motorVoltage), qty = asNum(o.qty)
   const mcuRaw = typeof o.mcu === 'string' ? o.mcu.toLowerCase() : ''

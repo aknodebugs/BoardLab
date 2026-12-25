@@ -134,8 +134,10 @@ console.log('Je Controller ein Entwurf vom Text bis zur verlegten Platine')
     // der Controller hängt wirklich an Versorgung und Masse, und jedes vergebene Signal liegt am genannten Pin
     const u = nl.parts.find(x => x.symbol === sp.symbol)!
     const netOf = (pin: string) => nl.nets.find(n => n.pins.some(q => q.startsWith(u.ref + '.') && q.endsWith(`(${pin})`)))?.name
-    const wrong = plan.gpio.filter(g => netOf(g.pin) !== g.signal)
-    ok(!!u && wrong.length === 0 && nl.nets.some(n => n.name === 'GND' && n.pins.some(q => q.startsWith(u.ref + '.'))) && (sp.supply === 'module' || nl.nets.some(n => n.name === '+3V3' && n.pins.some(q => q.startsWith(u.ref + '.')))), `${id}: ${plan.gpio.length} Signale liegen an den geplanten Pins (${plan.gpio.map(g => g.signal + '→' + g.pin).join(', ')})${wrong.length ? ' – falsch: ' + wrong.map(g => `${g.signal} an ${netOf(g.pin)}`).join(', ') : ''}`)
+    // gebaut wird, was build_design meldet: Pins dürfen gegenüber dem Plan nach der Lage getauscht sein, aber nur auf erlaubte
+    const gpio = (out as unknown as { gpio: { signal: string; pin: string }[] }).gpio
+    const wrong = gpio.filter(g => netOf(g.pin) !== g.signal)
+    ok(!!u && wrong.length === 0 && gpio.length === plan.gpio.length && gpio.every(g => { const p = plan.gpio.find(x => x.signal === g.signal); return !!p && (p.pin === g.pin || !p.allowed || p.allowed.includes(g.pin)) }) && nl.nets.some(n => n.name === 'GND' && n.pins.some(q => q.startsWith(u.ref + '.'))) && (sp.supply === 'module' || nl.nets.some(n => n.name === '+3V3' && n.pins.some(q => q.startsWith(u.ref + '.')))), `${id}: ${gpio.length} Signale liegen an den gemeldeten Pins (${gpio.map(g => g.signal + '→' + g.pin).join(', ')})${wrong.length ? ' – falsch: ' + wrong.map(g => `${g.signal} an ${netOf(g.pin)}`).join(', ') : ''}`)
     ok(out.routing.open_after === 0 && drc.errors === 0 && sc.gates.every(g => g.ok), `${id}: Platine fertig – 0 offene Verbindungen, 0 Regelverstöße, alle Sperren der Bewertung frei (${sc.score} Punkte, ${sc.grade})${drc.errors ? ' – ' + drc.violations.filter(v => v.severity !== 'warn').map(v => v.text).slice(0, 3).join(' · ') : ''}${out.routing.open_after ? ' – offen: ' + out.routing.still_open.slice(0, 5).join(', ') : ''}`)
   }
 }
