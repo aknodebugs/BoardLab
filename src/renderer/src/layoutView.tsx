@@ -68,7 +68,9 @@ export { layerColor }
  */
 const seen = { probe: '', self: '', spot: 0 }
 
-export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, onSave, onSaveAs, savePath, onNotice, placing, onPlaced, openLibrary, probe, onProbe, goSchematic, netFocus, onNetFocus, goView, openCalc, spot, viaFlows, dirty }: {
+export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, onSave, onSaveAs, savePath, onNotice, placing, onPlaced, openLibrary, probe, onProbe, goSchematic, netFocus, onNetFocus, goView, openCalc, spot, viaFlows, dirty, raw }: {
+  /** Claude rechnet gerade an diesem Stand: Flächen sind noch nicht neu gefüllt, eine Prüfung meldete lauter Kurzschlüsse, die keine sind */
+  raw?: boolean
   /** ungespeicherte Änderungen (Statuszeile); ohne Angabe steht dort „unbekannt" */
   dirty?: boolean
   /** „Speichern unter …" (Knopf nur, wenn gesetzt) und die Datei, in die „Projekt speichern" schreibt (für den Tooltip) */
@@ -231,7 +233,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
     return () => clearTimeout(t)
   }, [spot?.n]) // eslint-disable-line react-hooks/exhaustive-deps
   const visible = useMemo(() => new Set(board.copperLayers.filter(l => !hidden.has(l))), [board.copperLayers, hidden])
-  const check = useMemo(() => runDrc(calc), [calc])
+  const checked = useMemo(() => runDrc(calc), [calc]), check = useMemo(() => raw ? { ...checked, violations: [] } : checked, [checked, raw])
   const [dT, setDT] = useState(10)
   const [cur, setCur] = useState({ net: 0, a: 1 })
   const [curInfo, setCurInfo] = useState('')
@@ -310,7 +312,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   })
   useEffect(() => {
     fit()
-    const ro = new ResizeObserver(() => { if (fitted.current === view.current) fitRef.current(); else requestDraw() }); ro.observe(canvas.current!)
+    const ro = new ResizeObserver(() => { if (!canvas.current) return; if (fitted.current === view.current) fitRef.current(); else requestDraw() }); ro.observe(canvas.current!)
     // Bleiben neben den Seitenleisten keine 560 px für die Platine, wird die linke Tafel zum Streifen
     const measure = () => { const el = root.current; if (el) setCompact(el.clientWidth - (el.querySelector<HTMLElement>('.le-side')?.offsetWidth ?? 0) - 290 < 560) }
     const rw = new ResizeObserver(measure); rw.observe(root.current!); const side = root.current!.querySelector('.le-side'); if (side) rw.observe(side)
@@ -826,7 +828,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
         {tool === 'sketch' && skt.panel}
 
         <h3 data-help="layout-drc">Regelprüfung</h3>
-        <DrcList drc={check} focus={focus} board={board} onChange={b => onChange(b, { view: true })} />
+        {raw ? <div className="advice"><b>Zwischenstand, nicht geprüft</b>Claude arbeitet gerade daran. Geprüft wird, sobald der Schritt fertig ist.</div> : <DrcList drc={check} focus={focus} board={board} onChange={b => onChange(b, { view: true })} />}
         <RulesEditor board={board} rules={check.rules} onChange={rules => onChange({ ...board, rules }, { view: colorsOnly(check.rules, rules) })} />
         <LoadPanel board={board} onChange={onChange} check={check} loads={loads} cur={cur} setCur={setCur} dT={dT} setDT={setDT} curInfo={curInfo} setCurInfo={setCurInfo} netName={netName} netOptions={netOptions}
           pickTool={pickTool} labs={labs} setSelPour={setSelPour} setSel={setSel} focus={focus} widen={widen} openCalc={openCalc} selNets={selNets} />

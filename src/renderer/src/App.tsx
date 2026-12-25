@@ -13,7 +13,7 @@ import { Viewer, type StepMeshData } from './three/viewer'
 import { applyAuto, autoKey, findModels, wantsModel, type AutoModel } from './modelAuto'
 import { defaultTransform, deleteModel, libModelKey, libraryPlacement, loadLibrary, saveModel, type LibraryModel, type ModelTransform } from './modelLibrary'
 import { keepModels, ModelStore } from './modelLoad'
-import { quiet, sameParts, sameState } from './quiet'
+import { quiet, rootOf, sameParts, sameState } from './quiet'
 import { styleOf } from './boardStyle'
 import { MASKS, type BoardStyle, type MaskColor } from './three/paint'
 import { turboCss } from './three/colormap'
@@ -1153,13 +1153,16 @@ export function App() {
   }), [])
   // Live zusehen: Claude arbeitet außerhalb (Claude-App, Claude Code) an seiner Kopie, dieses Fenster zeigt jeden Stand
   const claudeShown = useRef<Board | null>(null), claudeTab = useRef('')
+  /** alles, was hier von Claude gezeigt wurde: Kommen zwei Stände kurz hintereinander, gilt der ältere nicht als eigene Änderung */
+  const shownBoards = useRef(new WeakSet<Board>()), fromClaude = (b: Board | null) => !!b && shownBoards.current.has(rootOf(b)) || sameState(b, claudeShown.current)
   const [claudeEnd, setClaudeEnd] = useState<(ClaudeEnd & { board: Board }) | null>(null)
   const claude = useClaudeView({
     free: !board && !preview && !loading && !newDlg && !claudeOpen && !updOpen && !libOpen,
     show: (next, fresh) => {
       const L = liveRef.current
       // selbst etwas geändert oder ein anderes Projekt geöffnet: nichts überschreiben
-      if (claudeShown.current && (!sameState(L.board, claudeShown.current) || L.preview)) return false
+      if (claudeShown.current && (!fromClaude(L.board) || L.preview)) return false
+      shownBoards.current.add(rootOf(next))
       if (fresh) { adopt(next); setPreview(false); setBack(null); setLibOpen(false); attach(null) }
       // Gesichert wird der Stand bei Claude; hier gespeichert (Datei bekannt) gilt er wieder als geändert
       else { dropResults(); setPast([]); setFuture([]); setBoard(next); if (!filePathRef.current) setClean(next) }
@@ -1179,11 +1182,13 @@ export function App() {
     }
   })
   // Selbst etwas geändert oder eine andere Datei geöffnet: gleich nicht mehr folgen, nicht erst beim nächsten Stand
-  useEffect(() => { if (claudeShown.current && !sameState(board, claudeShown.current)) claude.left() }, [board]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (claudeShown.current && !fromClaude(board)) claude.left() }, [board]) // eslint-disable-line react-hooks/exhaustive-deps
   const endShown = claudeEnd && board && sameState(board, claudeEnd.board) && (claudeEnd.saved || dirty) ? claudeEnd : null
   const weakLink = useWeakLink(claudeOpen), weakShown = weakLink.show && !claude.at && !claude.offer && !endShown
   const followClaude = (id: number) => { if (mayLeave()) claude.follow(id) }
   // Der passende Schritt geht mit auf – bis der Nutzer selbst einen anderen wählt
+  /** gezeigt wird ein Zwischenstand: Claude rechnet noch daran */
+  const claudeRaw = !!claude.at?.running && !!board && shownBoards.current.has(rootOf(board))
   const claudeStep = claude.at && board && sameState(board, claudeShown.current) ? claudeTab.current ? stepFor(claude.at.tool, board) : stepFor(claude.at.tool, board) || (board.footprints.length ? 'view' : 'schematic') : ''
   useEffect(() => { if (!claudeStep || (claudeTab.current && claudeTab.current !== tab)) return; claudeTab.current = claudeStep; setTab(claudeStep) }, [claudeStep]) // eslint-disable-line react-hooks/exhaustive-deps
   const [narrowPref, setNarrow] = useState(() => localStorage.getItem('boardlab:rail') === 'narrow')
@@ -1223,11 +1228,11 @@ export function App() {
   // Andere Platine: Bis sie geprüft ist, zeigt die Leiste nichts an statt der Punkte der vorigen
   useEffect(() => setCounts(null), [proj])
   useEffect(() => {
-    if (!board || preview) { setCounts(null); return }
+    if (!board || preview || claudeRaw) { setCounts(null); return }
     let on = true
     const h = window.setTimeout(() => void countFindings(board).then(c => { if (on) setCounts(c) }), 700)
     return () => { on = false; window.clearTimeout(h) }
-  }, [board, preview])
+  }, [board, preview, claudeRaw])
   useEffect(() => {
     if (!board || preview || !counts) { setStepSt({}); return }
     const n = (s: string, f: { severity: string }[]) => f.filter(x => x.severity === s).length
@@ -1570,7 +1575,7 @@ export function App() {
       </main>
       </div>
       </div>
-      {tab === 'layout' && board && <LayoutEditor key={board.name + '|' + proj} dirty={dirty} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
+      {tab === 'layout' && board && <LayoutEditor key={board.name + '|' + proj} dirty={dirty} raw={claudeRaw} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
         placing={placing} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')}
         netFocus={netFocus} onNetFocus={setNetFocus} goView={() => setTab('view')} onNotice={setError}
         openCalc={(t, p) => { setLibOpen(false); setCalcPreset(p ?? null); setCalc(t) }} />}
