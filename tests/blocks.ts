@@ -1,4 +1,5 @@
 // Schaltungsbausteine prüfen (braucht die Bibliothek):  npx tsx tests/blocks.ts [Bibliotheksordner]
+import { MODULE_BLOCKS } from '../src/core/design/modules'
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { KICAD_FP_DIR, KICAD_SYM_DIR, fpPath, mergeExtends, parseKicadFootprint, parseKicadSymbols, type LibSymbol } from '../src/core/library/kicadLib'
@@ -53,7 +54,7 @@ const LOAD_BLOCKS: CircuitBlock[] = [
 // der Optokoppler-Eingang lag früher mit R2, D und R3 auf den Pads des Optokopplers (Kurzschluss +3V3 ↔ GND)
 const EXTRA_BLOCKS: CircuitBlock[] = [inputBlock(24), inputBlock(12), protectBlock(24, 1), vsenseBlock(5), pwrledBlock(), buttonBlock(), signalBlock(), preampBlock(), smaBlock(), busProtectBlock(), loadCapBlock(LOAD_CAPS[0])]
 
-for (const block of [...BLOCKS, ...LOAD_BLOCKS, ...EXTRA_BLOCKS]) {
+for (const block of [...BLOCKS, ...LOAD_BLOCKS, ...EXTRA_BLOCKS, ...MODULE_BLOCKS()]) {
   console.log(`${block.title}`)
   const defs = new Map(blockSymbols(block).map(id => [id, loadSym(id)]))
   const r = insertBlock(emptySchematic(), block, defs)
@@ -125,7 +126,7 @@ console.log('LCSC-Nummern der Bausteine')
     ['CAN-Knoten 24 V mit 5 V', 'CAN-Knoten mit ESP32, 24 V Netzteil, 5 V Ausgang']
   ]
   const plans = CASES.map(([title, text]) => ({ title, plan: planDesign(parseRequirements(text).req) }))
-  const all: CircuitBlock[] = [...BLOCKS, ...LOAD_BLOCKS, protectBlock(24, 1), vsenseBlock(5), pwrledBlock(), buttonBlock(), signalBlock(), preampBlock(), smaBlock(), inputBlock(24), inputBlock(12), busProtectBlock(), ...plans.flatMap(c => c.plan.blocks.map(x => x.block))]
+  const all: CircuitBlock[] = [...BLOCKS, ...LOAD_BLOCKS, protectBlock(24, 1), vsenseBlock(5), pwrledBlock(), buttonBlock(), signalBlock(), preampBlock(), smaBlock(), inputBlock(24), inputBlock(12), busProtectBlock(), ...MODULE_BLOCKS(), ...plans.flatMap(c => c.plan.blocks.map(x => x.block))]
   // je Baustein, Bauteil, Wert und Nummer einmal – dieselbe Ergänzung kommt in mehreren Plänen vor
   const uses = new Map<string, { b: CircuitBlock; p: BlockPart }>()
   for (const b of all) for (const p of b.parts) uses.set(`${b.id}.${p.key}|${p.value}|${p.lcsc ?? ''}`, { b, p })
@@ -170,7 +171,8 @@ console.log('LCSC-Nummern der Bausteine')
       const l = d ? parseLcscPart(d.lcsc) : null, e = d?.easyeda ? parseEasyeda(d.easyeda) : null
       if (!r && !l) return hasCache ? null : undefined
       // ESP-12F: LCSC zählt die Pads um den Umriss weiter (rechts 9–16, unten 17–22), KiCad unten 9–14 und rechts 15–22 – dieselben Pads
-      const re = (n: string) => code !== 'C82891' || +n < 9 ? n : String(+n <= 16 ? +n + 6 : +n - 8)
+      // AON7423: LCSC zählt die vier Drain-Pads 5–8 und die Fahne 9 einzeln, KiCad nennt die zusammenhängende Drain-Fläche 5
+      const re = (n: string) => code === 'C99711' ? (+n > 5 ? '5' : n) : code !== 'C82891' || +n < 9 ? n : String(+n <= 16 ? +n + 6 : +n - 8)
       return {
         inSortiment: !!r, mpn: r?.componentModelEn ?? l!.mpn, descr: r?.describe ?? l!.descr, pkg: r?.componentSpecificationEn ?? l!.pkg, stock: r?.stockCount ?? l!.stock,
         params: Object.fromEntries((l?.params ?? []).map(q => [q.name, q.value])), pins: e?.pins?.map(q => ({ ...q, num: re(q.num) })), pads: e?.lf?.footprint.pads.map(q => ({ ...q, num: re(q.num) }))
