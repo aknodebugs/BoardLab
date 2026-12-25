@@ -30,7 +30,8 @@ import { netCurrents, trackLoads, viaCurrent } from '../core/current/ampacity'
 import { revpolMaxAmps } from '../core/design/entry'
 import { finishBoard, hasFinish, stripFinish, type FinishParts, type FinishReport } from '../core/design/finish'
 import { isolatedSides } from '../core/design/isolation'
-import { findPowerStage, pathText, powerPaths, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
+import { stagePaths } from '../core/design/spreadPaths'
+import { findPowerStage, pathText, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import { releaseState, type ReleaseState } from '../core/quality/release'
 import { layoutQuality } from '../core/quality/quality'
 import { critiqueView, releaseView, scoreView, stressView } from './quality'
@@ -1236,7 +1237,7 @@ export class Session {
   }
   /** Leistungsteil nachmessen: Strompfade (Kupferbreite) und – bei Plus-Schaltern – die Erwärmung mit der wirklichen Kühlfläche. */
   private powerInfo(stage: NonNullable<ReturnType<typeof findPowerStage>>, edge?: string) {
-    const paths = powerPaths(this.need(), stage), de = (v: number, d = 1) => v.toFixed(d).replace('.', ',')
+    const paths = stagePaths(this.need(), stage), de = (v: number, d = 1) => v.toFixed(d).replace('.', ',')
     const loss = stage.side === 'high' ? this.switchLoss() : undefined
     const cool = stage.side === 'high' ? stageCooling(this.need(), stage).map(c => { const rth = pfetRth(c.cm2); return { ...c, rth, dT: loss === undefined ? undefined : loss * rth } }) : []
     const hot = cool.filter(c => c.dT !== undefined && c.dT > DT_MAX + 0.5)

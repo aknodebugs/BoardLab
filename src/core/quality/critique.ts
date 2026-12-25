@@ -1,6 +1,7 @@
 // Kritik an einer Platine: die schlimmsten Stellen mit Ort, Grund und den Werkzeugaufrufen, die sie beheben. Reihenfolge:
 // erst was falsch ist (Sperren), dann was die Layoutnote am stärksten drückt. Gibt es kein Werkzeug, steht das dabei.
 import { rulesOf } from '../rules'
+import { thickCopper, thickExtra } from '../edit/rings'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import { isBanned } from '../model'
 import { distToSegment, pointInPoly } from '../geom'
@@ -101,8 +102,8 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
     if (/Verbindungen verlegt|Kurzschl|Regelprüfung/.test(g.title)) continue
     const power = /^Leistungsflächen/.test(g.title), names = [...g.detail.matchAll(/\(([A-Z][\w+.-]*)\)/g)].map(m => idx(m[1])).filter(n => n > 0), f = board.footprints.find(f => names.some(n => f.pads.some(p => p.net === n)))
     out.push({
-      kind: 'sperre', topic: g.title, at: f?.at ?? { x: (board.bbox.minX + board.bbox.maxX) / 2, y: (board.bbox.minY + board.bbox.maxY) / 2 }, refs: [], what: g.detail, why: power ? 'Zu schmales Kupfer wird bei diesem Dauerstrom zu warm.' : 'Sperrt die Freigabe.', fix: [],
-      note: power ? 'Kein Werkzeug ändert die Fläche allein. Den Nutzer fragen, was gilt: 70 µm Außenkupfer (braucht etwa die halbe Breite, kostet mehr) oder weniger Dauerstrom, wenn nicht alle Ausgänge zugleich voll laufen (set_net_current mit dem echten Wert).'
+      kind: 'sperre', topic: g.title, at: f?.at ?? { x: (board.bbox.minX + board.bbox.maxX) / 2, y: (board.bbox.minY + board.bbox.maxY) / 2 }, refs: [], what: g.detail, why: power ? 'Zu schmales Kupfer wird bei diesem Dauerstrom zu warm.' : 'Sperrt die Freigabe.', fix: power && !thickCopper(board) ? [{ tool: 'set_stackup', args: { outer_um: 70 } }, { tool: 'route_all', args: {} }] : [],
+      note: power ? `Den Nutzer fragen, was gilt: ${thickCopper(board) ? 'mehr Platz für die Fläche' : `70 µm Außenkupfer (braucht etwa die halbe Breite, ${thickExtra(board)})`} oder weniger Dauerstrom, wenn nicht alle Ausgänge zugleich voll laufen (set_net_current mit dem echten Wert).`
         : /Wunsch/.test(g.title) ? 'plan_design mit passenden answers, dann build_design – nicht am Layout nachbessern.' : 'Einzelheiten: run_checks.'
     })
   }

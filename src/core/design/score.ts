@@ -20,6 +20,7 @@ import { DECAP_MAX_MM } from '../emc/decoupling'
 import { railVoltage } from '../parts/resolve'
 import { isPlane } from '../stackup'
 import { trackLoads, type ViaFlowInput } from '../current/ampacity'
+import { inLine, spreadPaths } from './spreadPaths'
 import { findPowerStage, pathText, powerPaths, stageCooling } from './powerStage'
 import { DT_MAX, pfetRth } from './loads'
 import { netStats } from '../checks'
@@ -216,12 +217,17 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
 
   // Leistungsteil (nur Platinen mit Leistungsflächen): Jeder Strompfad muss die nötige Kupferbreite haben – die
   // Regelprüfung misst Flächen nicht, und zu wenig Kupfer bei 10 A und mehr wird heiß
-  const stage = board.pours?.some(p => p.firm) ? findPowerStage(board) : null
-  const paths = stage ? powerPaths(board, stage) : []
+  // Steht der Leistungsteil nicht als Reihe an einer Kante (Rahmen mit Armen), wird die Stromverteilung gerechnet; daraus kommt auch
+  // der Strom je Via – ohne sie müsste jedes Via den ganzen Akkustrom tragen
+  const found = findPowerStage(board), stage = board.pours?.some(p => p.firm) ? found : null, spread = found && !inLine(board, found) && !open ? spreadPaths(board, found) : null
+  const paths = !stage ? [] : spread ? spread.paths : inLine(board, stage) ? powerPaths(board, stage) : []
+  const flows: ViaFlowInput | undefined = spread ? { nets: new Set([...spread.flows.nets, ...(o.flows?.nets ?? [])]), amps: new Map([...spread.flows.amps, ...(o.flows?.amps ?? [])]) } : o.flows
   if (stage) {
     const bad = paths.filter(p => !p.ok)
-    gates.push({ ok: bad.length === 0, title: 'Leistungsflächen tragen den Strom', detail: bad.length ? list(bad.map(pathText), 3) : `${paths.length} Strompfade breit genug (IPC-2221, 10 K, ${Math.round((board.copperThickness['F.Cu'] ?? 0.035) * 1000)} µm Kupfer)` })
-    for (const p of bad.slice(0, 3)) hint(100, `Strompfad zu schmal: ${pathText(p)} – Fläche verbreitern, 70 µm Kupfer wählen oder den Strom verringern.`)
+    // freie Anordnung: gerechnet werden kann nur eine fertig verlegte Platine
+    const blind = !inLine(board, stage) && (!spread || spread.failed.length > 0)
+    gates.push({ ok: bad.length === 0, ...(blind && !bad.length ? { checked: false as const } : {}), title: 'Leistungsflächen tragen den Strom', detail: blind && !bad.length ? `nicht geprüft: ${spread ? `Stromverteilung nicht lösbar für ${spread.failed.join(', ')}` : 'erst alle Verbindungen verlegen, dann lässt sich die Stromverteilung rechnen'}` : bad.length ? list(bad.map(pathText), 3) : `${paths.length} Strompfade breit genug (IPC-2221, 10 K, ${Math.round((board.copperThickness['F.Cu'] ?? 0.035) * 1000)} µm Kupfer)` })
+    for (const p of bad.slice(0, 3)) hint(100, `Strompfad zu schmal: ${pathText(p)} – Fläche verbreitern, 70 µm Kupfer wählen (set_stackup outer_um: 70) oder den Strom verringern.`)
     // Erwärmung der Plus-Schalter mit der Kühlfläche, die das Layout wirklich angelegt hat (Verlust aus dem Plan)
     if (stage.side === 'high' && o.switchLoss) {
       const cool = stageCooling(board, stage).map(c => ({ ...c, dT: o.switchLoss! * pfetRth(c.cm2) })), hot = cool.filter(c => c.dT > DT_MAX + 0.5)
@@ -312,7 +318,7 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   // ein Netz nur mit Bahnen – oder mit einer Leistungsfläche, deren Strompfade oben gemessen sind. Alles andere (kein Strom
   // angegeben, nicht verlegt, nur Kupferfläche) ist nicht geprüft und bringt keine Punkte.
   const linked = new Set(stats.filter(s => s.pads > 1).map(s => s.net))
-  const loads = trackLoads(board, 10, undefined, o.flows).filter(l => linked.has(l.net))
+  const loads = trackLoads(board, 10, undefined, flows).filter(l => linked.has(l.net))
   const judged = loads.filter(l => l.area ? stage !== null : Number.isFinite(l.minWidth) || !!l.necks?.length || l.weakVias.length > 0)
   const unjudged = loads.filter(l => !judged.includes(l))
   // Vias, deren ganzer Verbund den Netzstrom nicht trägt: ab 1 A eine Sperre (unten), darunter zählt das Netz als zu schwach

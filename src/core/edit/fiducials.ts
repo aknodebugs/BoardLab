@@ -6,11 +6,14 @@ import type { Board, Footprint, Graphic, Side, Vec2 } from '../model'
 import { isFiducial, isPin } from '../model'
 import { flipFootprint, nextRef, placeFootprint } from './edit'
 import { spotChecker } from './freeSpot'
+import { distToSegment } from '../geom'
 import { cplParts } from '../export/jlc'
 
 export const FID_LIB_ID = 'Fiducial:Fiducial_1mm_Mask2mm'
 /** Pad-Durchmesser, Lötstopp-Aufweitung, freier Hof (Kupfer), Kantenabstand der Mitte, Courtyard-Radius – alles in mm */
 export const FID = { pad: 1, mask: 0.5, clearance: 0.6, edge: 3, courtyard: 1.25 }
+/** Kupfersteg zwischen Passermarke und fremder Bahn, der angestrebt wird (mm); 2,5 A bei 35 µm und 10 K brauchen rund 1,1 mm */
+const ROOM = 1.5
 
 /** Eingebaute Passermarke (falls die Bibliothek fehlt): 1-mm-Pad, 2-mm-Lötstopp-Öffnung, ohne Druck. */
 export function fiducialFootprint(): Footprint {
@@ -104,6 +107,8 @@ export function fiducialPlan(board: Board, o: FidOptions = {}): FidPlan {
     const layer = side === 'top' ? board.copperLayers[0] : board.copperLayers[board.copperLayers.length - 1]
     const chk = spotChecker(board, { side, layer, r: FID.pad / 2, net: 0, clearance: FID.clearance, edge: FID.edge, courtyard: FID.courtyard, mask: FID.pad / 2 + FID.mask })
     const placed: Vec2[] = existing.map(f => f.at)
+    const fills = new Set(board.zones.filter(z => z.layer === layer).map(z => z.net)), foreign = board.tracks.filter(t => t.layer === layer && !fills.has(t.net))
+    const roomy = (p: Vec2) => foreign.every(t => distToSegment(p, t.a, t.b) - t.w / 2 > FID.courtyard + ROOM)
     const S = Math.max(10, 0.45 * small), step = 0.25
     let missing = count - existing.length
     let failed: string[] = []
@@ -116,7 +121,8 @@ export function fiducialPlan(board: Board, o: FidOptions = {}): FidPlan {
       pts.sort((a, b) => Math.hypot(a.x - k.x, a.y - k.y) - Math.hypot(b.x - k.x, b.y - k.y) || a.x - b.x || a.y - b.y)
       const why = new Map<string, number>()
       let hit: Vec2 | undefined
-      for (const p of pts) {
+      // erst Plätze mit Luft zu fremden Bahnen: dazwischen fließt sonst der Strom einer Fläche durch einen schmalen Steg
+      for (const p of [...pts.filter(roomy), ...pts]) {
         if (placed.some(q => Math.hypot(q.x - p.x, q.y - p.y) < 2 * FID.courtyard)) continue
         const r = chk.why(p)
         if (!r) { hit = p; break }

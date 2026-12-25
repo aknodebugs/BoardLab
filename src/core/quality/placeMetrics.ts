@@ -2,7 +2,8 @@
 // Gilt auch vor dem Verlegen (nur Lage der Bauteile und Netze). Zielbereiche: Richtwerte aus der Verteilung menschlicher
 // Platinen (Messung vom 25.12.2026), keine Norm. Netze und Teilearten werden an Namen und Bauform erkannt.
 import type { Board, Footprint, Vec2 } from '../model'
-import { polyArea } from '../geom'
+import { distToSegment, pointInPoly, polyArea } from '../geom'
+import { isRectBoard } from '../schematic/toBoard'
 import { parseFarad } from '../circuit/values'
 import { bodyBox } from '../edit/edit'
 import { textBox } from '../edit/labels'
@@ -118,7 +119,12 @@ export function placeMetrics(board: Board): PlaceMetrics {
   const cs = small.map(f => ({ f, c: centre(f), r: mod(f.rot, 180) }))
   const lonely = cs.filter(a => !cs.some(z => z !== a && z.f.side === a.f.side && Math.abs(z.r - a.r) < 0.5 && D(z.c, a.c) <= 10 && (Math.abs(z.c.x - a.c.x) < 0.051 || Math.abs(z.c.y - a.c.y) < 0.051)))
   const skew = fps.filter(f => { const a = mod(f.rot, 90); return a > 0.5 && a < 89.5 })
-  const bb = board.bbox, body = new Map(board.footprints.map(f => [f, bodyBox(f)] as const)), edgeGap = (z: Box) => Math.max(0, Math.min(z[0] - bb.minX, z[1] - bb.minY, bb.maxX - z[2], bb.maxY - z[3]))
+  const bb = board.bbox, body = new Map(board.footprints.map(f => [f, bodyBox(f)] as const)), free = !!board.outline[0]?.length && !isRectBoard(board), edgeGap = (z: Box) => {
+    if (!free) return Math.max(0, Math.min(z[0] - bb.minX, z[1] - bb.minY, bb.maxX - z[2], bb.maxY - z[3]))
+    // Umriss mit Armen oder Ausschnitten: Abstand zur wirklichen Kante (auch zum Rand eines Motorhalters, dorthin führt das Kabel)
+    const pts = [[z[0], z[1]], [z[2], z[1]], [z[2], z[3]], [z[0], z[3]], [(z[0] + z[2]) / 2, z[1]], [(z[0] + z[2]) / 2, z[3]], [z[0], (z[1] + z[3]) / 2], [z[2], (z[1] + z[3]) / 2]]
+    return Math.min(...pts.map(([x, y]) => pointInPoly(x, y, board.outline[0]) ? Math.min(...board.outline.flatMap(l => l.map((p, i) => distToSegment({ x, y }, p, l[(i + 1) % l.length])))) : 0))
+  }
   // Steckverbinder mit Kabel gehören an die Kante; Stiftleisten im Innern sind oft Absicht (Programmieren, Aufsteckmodul)
   const cable = conns.filter(f => !/^Module:/i.test(f.lib) && !/PinHeader|PinSocket|Header|TestPoint|Socket_Strip/i.test(f.lib + ' ' + (f.props.FootprintId ?? '')))
   const far = cable.map(f => ({ f, d: edgeGap(body.get(f)!) })).filter(x => x.d > 2)
@@ -170,6 +176,8 @@ function emptyRect(board: Board, bodies: Box[], area: number): { share: number; 
   if (!(nx > 0 && ny > 0) || nx * ny > 1e6) return { share: 0, at: { x: bb.minX, y: bb.minY }, w: 0, h: 0 }
   const occ = new Uint8Array(nx * ny)
   for (const z of bodies) for (let j = Math.max(0, Math.floor((z[1] - 0.5 - bb.minY) / st)), J = Math.min(ny, Math.ceil((z[3] + 0.5 - bb.minY) / st)); j < J; j++) occ.fill(1, j * nx + Math.max(0, Math.floor((z[0] - 0.5 - bb.minX) / st)), Math.max(j * nx, j * nx + Math.min(nx, Math.ceil((z[2] + 0.5 - bb.minX) / st))))
+  // was keine Platine ist (zwischen den Armen, in Ausschnitten), ist auch keine ungenutzte Fläche
+  if (board.outline[0]?.length && !isRectBoard(board)) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const x = bb.minX + (i + 0.5) * st, y = bb.minY + (j + 0.5) * st; if (!pointInPoly(x, y, board.outline[0]) || board.outline.slice(1).some(l => pointInPoly(x, y, l))) occ[j * nx + i] = 1 }
   let best = 0, at = { x: 0, y: 0 }, w = 0, h = 0; const up = new Array<number>(nx).fill(0)
   for (let j = 0; j < ny; j++) {
     const stack: number[] = []
