@@ -2,9 +2,10 @@
 // Löcher, Netzregeln und Neuverlegen, jeweils vieles auf einmal. Jeder Aufruf gilt ganz oder gar nicht: Bei einem Fehler
 // bleibt das Projekt, wie es war, und die Meldung nennt alle Fehler auf einmal samt Abhilfe. dry_run rechnet nur vor.
 import type { Session } from './session'
-import type { Board, Vec2 } from '../core/model'
+import { isBanned, type Board, type Vec2 } from '../core/model'
+import { pointInPoly } from '../core/geom'
 import type { SymPin } from '../core/library/kicadLib'
-import { buildNetlist, isPowerDef } from '../core/schematic/schematic'
+import { buildNetlist, isPowerDef, unitName } from '../core/schematic/schematic'
 import { addPlanes } from '../core/edit/layers'
 import { addPour, newPour, removeItems } from '../core/edit/edit'
 import { refillZones } from '../core/edit/pour'
@@ -12,8 +13,9 @@ import { arrangeRefs } from '../core/edit/labels'
 import { reroute } from '../core/edit/reroute'
 import { applyOutline, circleShape, curvesOf, cutShapes, frameShapes, polyShapes, rectPoints, type CutSpec, type OutlinePoint } from '../core/edit/outlineShapes'
 import { addMountingHole, SCREWS, type ScrewSize } from '../core/edit/mountingHoles'
-import { checkLayout } from '../core/edit/copper'
+import { checkLayout, segSeg } from '../core/edit/copper'
 import { ipc2221Width } from '../core/checks'
+import { isGround } from '../core/netNames'
 import { netRules, rulesOf, type NetClass } from '../core/rules'
 import { RAIL_THIN } from '../core/quality/routeMetrics'
 import { setDiffPairTool, setNetCurrentTool } from './calc'
@@ -59,11 +61,13 @@ export function findPins(pins: SymPin[], key: string, byName: boolean): { nums: 
   const num = pins.filter(p => p.num === key), name = pins.filter(p => plain(p.name) === plain(key)), part = pins.filter(p => plain(p.name).split(/[/|]/).map(x => x.trim()).includes(plain(key)))
   const partNames = [...new Set(part.map(p => p.name))]
   const uniq = (l: SymPin[]) => [...new Set(l.map(p => p.num))]
+  // gleicher Name in verschiedenen Teilen (beide „+" eines Doppel-OPV) sind verschiedene Signale
+  if (!num.length && new Set(name.map(p => p.unit).filter(Boolean)).size > 1) return { nums: [], why: `„${key}" gibt es in mehreren Teilen des Bauteils: ${name.map(p => `Pin ${p.num} (Teil ${unitName(p.unit)})`).join(', ')} – Nummer angeben` }
   for (const l of byName ? [name, num] : [num, name]) if (l.length) return { nums: uniq(l) }
   if (partNames.length === 1) return { nums: uniq(part) }
   if (partNames.length > 1) return { nums: [], why: `„${key}" steht an mehreren Pins: ${part.map(p => `${p.num}=${p.name}`).join(', ')} – Nummer angeben` }
   const k = plain(key), like = pins.filter(p => k.length > 1 && (plain(p.name).includes(k) || (plain(p.name).length > 1 && k.includes(plain(p.name)))))
-  return { nums: [], why: `keinen Pin „${key}". ${like.length ? `Gemeint ${like.slice(0, 6).map(p => `${p.num}=${p.name}`).join(', ')}?` : `Pins: ${pins.slice(0, 60).map(p => p.num + (p.name && p.name !== '~' ? '=' + p.name : '')).join(', ')}`}` }
+  return { nums: [], why: `keinen Pin „${key}". ${like.length ? `Ähnlich: ${like.slice(0, 6).map(p => `${p.num}=${p.name}`).join(', ')}` : `Pins: ${pins.slice(0, 60).map(p => p.num + (p.name && p.name !== '~' ? '=' + p.name : '')).join(', ')}`}` }
 }
 
 export interface PartArg { refs: string[]; symbol?: string; value?: string; footprint?: string; lcsc?: string; mpn?: string; dnp?: boolean; new_ref?: string }
@@ -71,6 +75,7 @@ export interface SchematicArgs { parts?: PartArg[]; nets?: Record<string, string
 
 export function schematicApply(s: Session, a: SchematicArgs) {
   return whole(s, a.dry_run, () => {
+    const joined = () => buildNetlist(s.sch()).issues.filter(i => /sind miteinander verbunden/.test(i.text)).map(i => i.text), wasJoined = joined()
     const errors: string[] = [], bad = new Set<string>(), added: string[] = [], changed: string[] = [], notes: string[] = []
     const tryIt = (f: () => void, refs: string[] = [], at = '') => { try { f() } catch (e) { errors.push(at + (e as Error).message); refs.forEach(r => bad.add(r)) } }
     const inSch = (r: string) => s.sch().symbols.filter(y => y.ref === r && !isPowerDef(s.sch().defs[y.def]))
@@ -93,6 +98,8 @@ export function schematicApply(s: Session, a: SchematicArgs) {
       if (!y) { bad.add(m[1]); errors.push(`${where}: Bauteil ${m[1]} gibt es nicht. In parts mit symbol anlegen${refsAll().length ? `; vorhanden: ${refsAll().slice(0, 60).join(', ')}` : ''}.`); return [] }
       const hit = findPins(s.sch().defs[y.def].pins, m[3].trim(), m[2] === ':')
       if (hit.why) { errors.push(`${where}: ${m[1]} hat ${hit.why.startsWith('„') ? 'einen mehrdeutigen Pin: ' : ''}${hit.why}.`); return [] }
+      const types = s.sch().defs[y.def].pins.filter(p => hit.nums.includes(p.num))
+      if (hit.nums.length > 1 && !types.some(p => /^power/.test(p.type)) && !isGround(m[3].trim())) notes.push(`${spec.trim()} steht an ${hit.nums.length} Pins, alle verbunden: ${hit.nums.join(', ')}.`)
       return hit.nums.map(n => `${m[1]}.${n}`)
     }
     const refsAll = () => [...new Set(s.sch().symbols.filter(y => !isPowerDef(s.sch().defs[y.def])).map(y => y.ref))].sort(natural)
@@ -125,7 +132,8 @@ export function schematicApply(s: Session, a: SchematicArgs) {
 
     // 3. Netze: erst alle Pins auflösen, damit ein Pin in zwei Netzen auffällt
     const by = new Map<string, string>(), plan: { net: string; pins: string[] }[] = []
-    for (const [net, list] of Object.entries(a.nets ?? {})) {
+    for (const [raw, list] of Object.entries(a.nets ?? {})) {
+      const net = raw.trim(); if (!net) { errors.push('nets: Ein Netz hat keinen Namen.'); continue }
       const pins = [...new Set(list.flatMap(p => pinsOf(p, `nets "${net}"`)))]
       for (const p of pins) { const was = by.get(p); if (was && !same(was, net)) errors.push(`${p} steht in zwei Netzen: ${was} und ${net}. Einen Eintrag streichen – oder denselben Namen nehmen, wenn beide verbunden sein sollen.`); by.set(p, net) }
       if (pins.length) plan.push({ net, pins })
@@ -138,6 +146,9 @@ export function schematicApply(s: Session, a: SchematicArgs) {
     const nc = (a.nc ?? []).flatMap(p => { const all = /^([^.:]+)[.:]\*$/.exec(p.trim()); if (!all) return pinsOf(p, 'nc'); const l = open().m.get(all[1]) ?? []; if (l.length) freed[all[1]] = l.map(q => q.num + (q.name ? '=' + q.name : '')).join(', '); return l.map(q => `${all[1]}.${q.num}`) })
     for (const p of nc) if (by.has(p)) errors.push(`nc: ${p} hängt an ${by.get(p)} und kann nicht zugleich offen sein.`)
     if (nc.length) tryIt(() => s.schematicMarkUnconnected({ pins: nc }), [], 'nc: ')
+
+    // Gegenprobe: Kein Netz darf durch die Zeichnung mit einem anderen verbunden sein
+    if (!errors.length) for (const t of joined()) if (!wasJoined.includes(t)) errors.push(`${t}. Trennen: einen der Anschlüsse in disconnect nennen – oder denselben Netznamen verwenden, wenn das gewollt ist.`)
 
     if (errors.length) throw new Error(`Nichts geändert – ${errors.length === 1 ? 'ein Fehler' : errors.length + ' Fehler'}:\n${errors.slice(0, 40).map(e => '- ' + e).join('\n')}${errors.length > 40 ? `\n… und ${errors.length - 40} weitere` : ''}`)
 
@@ -152,7 +163,7 @@ export function schematicApply(s: Session, a: SchematicArgs) {
     return {
       ...(added.length ? { added: added.length } : {}), ...(changed.length ? { changed: [...new Set(changed)] } : {}), ...(gone.length ? { removed: gone } : {}), parts: nl.parts.length, nets: nl.nets.filter(n => n.pins.length > 1).length,
       open_pins: Object.fromEntries([...m].sort((x, y) => natural(x[0], y[0])).map(([r, p]) => [r, p.map(q => q.num + (q.name ? '=' + q.name : '')).join(', ')])),
-      ...(Object.keys(freed).length ? { left_open: freed } : {}), ...(single.length ? { nets_with_one_pin: single } : {}), ...(errs.length ? { errors: errs } : {}), ...(warn.length ? { warnings: warn.slice(0, 20) } : {}), ...(notes.length ? { notes } : {}), ...(board ? { board } : {}),
+      ...(Object.keys(freed).length ? { left_open: freed } : {}), ...(single.length ? { nets_with_one_pin: single } : {}), ...(errs.length ? { errors: errs } : {}), ...(warn.length ? { warnings: warn.slice(0, 20) } : {}), ...(notes.length ? { notes: [...new Set(notes)] } : {}), ...(board ? { board } : {}),
       next: errs.length ? 'Fehler (errors) beheben, dann weiter.' : m.size ? 'open_pins anschließen oder über nc freigeben ("U1.*" = alle übrigen von U1), danach set_net_rules und place_parts.' : 'Alle Pins sind belegt oder freigegeben. Weiter mit set_net_rules (Ströme, Paare), dann place_parts oder auto_place.'
     }
   })
@@ -178,15 +189,26 @@ export function placePartsTool(s: Session, a: PlaceArgs) {
     s.commit(arrangeRefs(r.board, r.board.footprints.flatMap((f, i) => want.has(f.ref) && !parked(r.board, f) ? [i] : [])).board)
     const b = s.need(), problems = placementProblems(b, want), rest = b.footprints.filter(f => f.ref && parked(b, f)).map(f => f.ref)
     return {
-      placed: Object.fromEntries(r.moved.map(ref => { const f = b.footprints.find(x => x.ref === ref)!, q = courtBox(f); return [ref, `${r2(f.at.x)}/${r2(f.at.y)} ${((Math.round(f.rot) % 360) + 360) % 360}°${f.side === 'bottom' ? ' unten' : ''}${Math.max(q[2] - q[0], q[3] - q[1]) > 4 ? `, x ${r1(q[0])}…${r1(q[2])}, y ${r1(q[1])}…${r1(q[3])}` : ''}${f.locked ? ', fest' : ''}`] })),
+      ...(r.failed.length ? { failed: r.failed } : {}), placed: Object.fromEntries(r.moved.map(ref => { const f = b.footprints.find(x => x.ref === ref)!, q = courtBox(f); return [ref, `${r2(f.at.x)}/${r2(f.at.y)} ${((Math.round(f.rot) % 360) + 360) % 360}°${f.side === 'bottom' ? ' unten' : ''}${Math.max(q[2] - q[0], q[3] - q[1]) > 4 ? `, x ${r1(q[0])}…${r1(q[2])}, y ${r1(q[1])}…${r1(q[3])}` : ''}${f.locked ? ', fest' : ''}`] })),
       ...(Object.keys(r.pinDistance).length ? { mm_to_pin: r.pinDistance } : {}), problems, ...(r.notes.length ? { notes: r.notes } : {}),
       ...(r.tracksRemoved ? { tracks_removed: r.tracksRemoved, nets_to_route: r.netsToRoute.map(n => b.nets[n]) } : {}), ...(rest.length ? { still_beside_board: rest } : {}),
-      next: problems.length ? 'problems beheben (dx/dy steht dabei), dann view_board.' : rest.length ? 'Übrige Bauteile (still_beside_board) setzen.' : r.tracksRemoved ? 'Mit view_board ansehen, dann reroute_nets für nets_to_route.' : 'Mit view_board ansehen, dann Flächen (set_net_rules pour) und route_all.'
+      next: r.failed.length ? 'Nur die Einträge aus failed berichtigt noch einmal schicken, der Rest steht.' : problems.length ? 'problems beheben (dx/dy steht dabei), dann view_board.' : rest.length ? 'Übrige Bauteile (still_beside_board) setzen.' : r.tracksRemoved ? 'Mit view_board ansehen, dann route_all (verlegt nur, was offen ist).' : 'Mit view_board ansehen, dann Flächen (set_net_rules pour) und route_all.'
     }
   })
 }
 
 // ---------- Umriss und Löcher ----------
+/** Bahnen, die über den Rand, durch einen Ausschnitt oder einen Sperrbereich laufen: nach einem neuen Umriss oder Loch */
+function cutTracks(b: Board): string[] {
+  const edge = rulesOf(b).edge, keep = (b.pourCutouts ?? []).filter(c => c.poly.length >= 3 && isBanned(c, 'track')), nets = new Set<number>()
+  const near = (p: Vec2, q: Vec2, l: Vec2[], d: number) => l.some((v, i) => segSeg(p, q, v, l[(i + 1) % l.length]).d < d)
+  for (const t of b.tracks) {
+    if (nets.has(t.net)) continue
+    const r = t.w / 2 - 1e-6
+    if (b.outline.some((l, i) => near(t.a, t.b, l, r + edge) || pointInPoly(t.a.x, t.a.y, l) === i > 0) || keep.some(c => (c.layer === '*' || c.layer === t.layer) && (near(t.a, t.b, c.poly, r) || pointInPoly(t.a.x, t.a.y, c.poly)))) nets.add(t.net)
+  }
+  return nets.size ? [`Bahnen von ${[...nets].map(n => b.nets[n]).join(', ')} laufen über den Rand, einen Ausschnitt oder einen Sperrbereich: mit reroute_nets neu verlegen.`] : []
+}
 export interface OutlineArgs {
   shape?: 'rect' | 'circle' | 'polygon' | 'frame'; width?: number; height?: number; radius?: number; diameter?: number; points?: OutlinePoint[]
   frame?: { span: number; arms?: number; arm_width?: number; pad_diameter?: number; motor_hole?: number; angle?: number; fillet?: number }
@@ -209,11 +231,11 @@ export function setOutlineTool(s: Session, a: OutlineArgs) {
     }
     const nb = applyOutline(b, shapes, cuts)
     s.commit(nb.pours?.length ? refillZones(nb).board : nb)
-    const n = s.need(), bb = n.bbox, problems = placementProblems(n)
+    const n = s.need(), bb = n.bbox, problems = [...placementProblems(n), ...cutTracks(n)]
     return {
       outline: { x: r2(bb.minX), y: r2(bb.minY), width: r2(bb.maxX - bb.minX), height: r2(bb.maxY - bb.minY), center: { x: r2((bb.minX + bb.maxX) / 2), y: r2((bb.minY + bb.maxY) / 2) }, arcs: shapes.filter(x => x.t !== 'line').length, cutouts: n.outline.length - 1 },
       ...(motors.length ? { motors: motors.map(m => ({ x: r2(m.x), y: r2(m.y) })) } : {}), ...(problems.length ? { problems } : {}),
-      next: problems.length ? 'Betroffene Bauteile mit place_parts versetzen.' : 'add_hole für Befestigungslöcher, dann place_parts.'
+      next: problems.length ? 'problems beheben: Bauteile mit place_parts versetzen, Bahnen mit reroute_nets.' : 'add_hole für Befestigungslöcher, dann place_parts.'
     }
   })
 }
@@ -229,7 +251,7 @@ export function addHoleTool(s: Session, a: HoleArgs) {
     let nb = b; const refs: string[] = []
     for (const p of spots) { const r = addMountingHole(nb, { x: r2(p.x), y: r2(p.y) }, a.size, keep); nb = r.board; refs.push(r.ref) }
     s.commit(nb)
-    const problems = placementProblems(s.need(), new Set(refs))
+    const problems = [...placementProblems(s.need(), new Set(refs)), ...cutTracks(s.need())]
     return {
       added: Object.fromEntries(refs.map((r, i) => [r, { x: r2(spots[i].x), y: r2(spots[i].y) }])), drill_mm: screw.drill, keepout_mm: keep,
       note: `Durchgangsloch für ${a.size} nach ISO 273 (fein), Sperrzone ${a.keepout ? 'wie angegeben' : 'so groß wie die Scheibe nach ISO 7089'}: dort kein Kupfer und keine Bauteile. Löcher sind festgesetzt; entfernen mit schematic_apply remove.`,
@@ -309,6 +331,8 @@ export interface RerouteArgs { nets: string[]; width?: number; dry_run?: boolean
 export function rerouteTool(s: Session, a: RerouteArgs) {
   return whole(s, a.dry_run, () => {
     const b = s.need(), ids = a.nets.map(n => s.net(n)), t0 = Date.now(), base = s.routing(b)
+    const thin = a.width ? ids.filter(n => a.width! < (netRules(b)[n]?.trackWidth ?? rulesOf(b).trackWidth) - 1e-6) : []
+    if (thin.length) throw new Error(`width ${de(a.width!)} mm liegt unter der Regel für ${thin.map(n => `${s.netName(n)} (${de(netRules(b)[n]?.trackWidth ?? rulesOf(b).trackWidth)} mm)`).join(', ')}. Erst set_net_rules mit kleinerer width für diese Netze, dann reroute_nets ohne width.`)
     const r = reroute(b, ids, { ...base, ...(a.width ? { width: (n: number) => ids.includes(n) ? a.width! : base.width(n) } : {}), passes: 3, shouldStop: () => Date.now() - t0 > 50_000, onProgress: p => s.step?.(`Durchgang ${p.pass} von ${p.passes}, ${p.step}`) })
     const set = new Set(r.nets), before = lengthOf(b, set), cost = (x: typeof before) => x.open * 1000 + x.length_mm + 4 * x.vias
     if (r.changed) s.commit(r.board)

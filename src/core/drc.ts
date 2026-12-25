@@ -113,12 +113,19 @@ function shapeLines(s: Shape): Vec2[][] {
 /**
  * Rechtwinklige, nicht konvexe Courtyards (z. B. das T des ESP32-Moduls mit breitem Antennenfeld) in Rechtecke
  * zerlegen – ihre konvexe Hülle würde die freien Ecken neben dem Modul mit belegen und Bauteile dort als Kollision melden.
- * null, wenn der Umriss nicht achsparallel ist oder ein Rechteck bleibt (dann gilt die Hülle).
+ * Gedrehte Bauteile werden dafür im eigenen, geraden Achsenkreuz zerlegt.
+ * null, wenn der Umriss nicht rechtwinklig ist oder ein Rechteck bleibt (dann gilt die Hülle).
  */
 function courtyardPieces(lines: Vec2[][]): Vec2[][] | null {
   const segs: [Vec2, Vec2][] = []
   for (const l of lines) for (let i = 1; i < l.length; i++) segs.push([l[i - 1], l[i]])
-  const E = 1e-4
+  const E = 1e-4, len = ([a, b]: [Vec2, Vec2]) => Math.hypot(b.x - a.x, b.y - a.y)
+  const long = segs.reduce<[Vec2, Vec2] | null>((m, x) => !m || len(x) > len(m) ? x : m, null)
+  if (!long || len(long) < E) return null
+  if (Math.abs(long[0].x - long[1].x) >= E && Math.abs(long[0].y - long[1].y) >= E) {
+    const c = (long[1].x - long[0].x) / len(long), n = (long[1].y - long[0].y) / len(long)
+    return courtyardPieces(lines.map(l => l.map(p => ({ x: p.x * c + p.y * n, y: p.y * c - p.x * n }))))?.map(l => l.map(p => ({ x: p.x * c - p.y * n, y: p.x * n + p.y * c }))) ?? null
+  }
   if (segs.length < 4 || !segs.every(([a, b]) => Math.abs(a.x - b.x) < E || Math.abs(a.y - b.y) < E)) return null
   const vert = segs.filter(([a, b]) => Math.abs(a.x - b.x) < E && Math.abs(a.y - b.y) > E)
   const ys = [...new Set(segs.flatMap(([a, b]) => [a.y, b.y]).map(y => Math.round(y * 1e4) / 1e4))].sort((a, b) => a - b)

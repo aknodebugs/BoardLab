@@ -25,14 +25,14 @@ export function registerHandTools(tool: ToolFn, s: Session) {
       nc: pins.optional().describe('bewusst offen; "U1.*" = alle übrigen von U1'), disconnect: pins.optional().describe('Pins lösen (vor nets)'),
       remove: z.array(z.string()).optional().describe('Bauteile entfernen, auch Löcher und Prüfpunkte der Platine'), to_board: z.boolean().optional().describe('false = Platine nicht nachziehen'), dry_run: dry
     }, a => schematicApply(s, a), 'replace')
-  tool('place_parts', 'Bauteile setzen, viele auf einmal. Je Eintrag ein Ziel: next_to (nächster freier Platz am Pin, richtig gedreht), edge (Stecker mit der Öffnung nach außen), x/y oder dx/dy; mit arrange als Reihe, Raster oder Gruppe. Reihenfolge zählt: erst Stecker und ICs, dann Kleinteile. Meldet Kollisionen mit Abhilfe und löst Bahnen an bewegten Teilen.',
+  tool('place_parts', 'Bauteile setzen, viele auf einmal. Je Eintrag ein Ziel: next_to (nächster freier Platz am Pin, richtig gedreht), edge (Stecker mit der Öffnung nach außen), x/y oder dx/dy; mit arrange als Reihe, Raster oder Gruppe. Reihenfolge zählt: erst Stecker und ICs, dann Kleinteile. Was keinen Platz fand, steht in failed, der Rest gilt. Meldet Kollisionen mit Abhilfe und löst Bahnen an bewegten Teilen.',
     {
       items: z.array(z.object({
         refs: z.array(z.string()).describe('["C1"] oder ["R1-R4"]'), next_to: z.string().optional().describe('"U1.3", "U1:VDD" oder "U1"'), side: edge.optional().describe('nur diese Seite von next_to'),
-        edge: edge.optional().describe('Platinenkante'), along: n().optional().describe('Mitte entlang der Kante in mm, sonst frei gesucht'),
+        edge: edge.optional(), along: n().optional().describe('Mitte entlang der Kante in mm, sonst frei gesucht'),
         x: n().optional().describe('Ursprung; bei row, column, grid Mitte des ersten Teils, bei group Mitte'), y: n().optional(), dx: n().optional(), dy: n().optional().describe('nach unten'),
         rotation: n().min(-360).max(360).optional().describe('Grad gegen den Uhrzeigersinn, absolut; bei group relativ'), arrange: z.enum(['row', 'column', 'grid', 'group']).optional().describe('group = Lage zueinander behalten'),
-        columns: z.number().min(1).max(100).optional(), pitch: pos().optional().describe('Mitte zu Mitte'), gap: n().min(0).max(100).optional().describe('Luft zwischen den Teilen'),
+        columns: z.number().min(1).max(100).optional(), pitch: pos().optional().describe('Mitte zu Mitte'), gap: n().min(-100).max(100).optional().describe('Luft zu Nachbar oder Kante; bei edge negativ = Überstand (Poti-Achse)'),
         board_side: z.enum(['top', 'bottom']).optional(), lock: z.boolean().optional().describe('true = festsetzen, false = lösen')
       }).strict()).min(1).max(500), keep_tracks: z.boolean().optional().describe('true = Bahnen liegen lassen'), dry_run: dry
     }, a => placePartsTool(s, a))

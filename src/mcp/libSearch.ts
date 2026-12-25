@@ -6,12 +6,13 @@ const flat = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '')
 /** Einträge, die möglichst viele Suchwörter enthalten – Trennzeichen zählen nicht (MPU6050 = MPU-6050), lange Wörter auch mit ihrem Anfang */
 export function similar<T>(s: Searchable<T>, query: string, limit: number): T[] {
   const toks = query.split(/[\s/]+/).map(flat).filter(t => t.length > 1); if (!toks.length) return []
+  const longest = Math.max(...toks.map(t => t.length))
   const found: { i: number; score: number }[] = []
   for (let i = 0; i < s.items.length; i++) {
     const name = flat(s.names[i]), hay = flat(s.hay[i])
-    let score = 0
-    for (const t of toks) { const head = t.slice(0, Math.max(4, Math.ceil(t.length * 0.6))); score += name.includes(t) ? 3 : hay.includes(t) ? 2 : t.length >= 5 && name.includes(head) ? 1.5 : 0 }
-    if (score >= 1.5) found.push({ i, score: score / toks.length - name.length / 1000 })
+    let score = 0, solid = false
+    for (const t of toks) { const head = t.slice(0, Math.max(4, Math.ceil(t.length * 0.6))); const v = name.includes(t) ? 3 : hay.includes(t) ? 2 : t.length >= 5 && name.includes(head) ? 1.5 : 0; score += v; if (v && t.length >= Math.min(4, longest)) solid = true }
+    if (solid) found.push({ i, score: score / toks.length - name.length / 1000 })
   }
   return found.sort((a, b) => b.score - a.score).slice(0, limit).map(f => s.items[f.i])
 }

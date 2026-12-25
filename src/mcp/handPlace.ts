@@ -4,7 +4,8 @@
 import { isBanned, type Board, type Cutout, type Footprint, type Vec2 } from '../core/model'
 import { flipFootprint, moveFootprint, removeItems, rotateFootprint, trackPath, type Pick } from '../core/edit/edit'
 import { padOutline, pointInPoly, rotate } from '../core/geom'
-import { rulesOf } from '../core/rules'
+import { netRules, rulesOf } from '../core/rules'
+import { segSeg } from '../core/edit/copper'
 import { antennaArea, isConnector, picoAntennaArea } from '../core/design/place'
 import { bodyRect, boxAround, courtBox, courtRects, hull, hullIn, meetRect, mid, mouth, onBoard, padsRect, polyMeets, shiftRect, skewOf, wayOut, type Box, type Rect } from './handGeo'
 
@@ -22,7 +23,7 @@ const NAME: Record<Edge, string> = { left: 'links', right: 'rechts', top: 'oben'
 
 const isThru = (f: Footprint) => f.pads.some(p => p.type === 'thru' || p.type === 'np_thru')
 /** Liegt das Bauteil (noch) neben der Platine? */
-export const parked = (b: Board, f: Footprint) => { const c = mid(courtBox(f)); return c.x < b.bbox.minX || c.x > b.bbox.maxX || c.y < b.bbox.minY || c.y > b.bbox.maxY }
+export const parked = (b: Board, f: Footprint) => !(f.pads.length ? f.pads.map(p => p.at) : [f.at]).some(c => c.x >= b.bbox.minX && c.x <= b.bbox.maxX && c.y >= b.bbox.minY && c.y <= b.bbox.maxY)
 const partBans = (b: Board) => (b.pourCutouts ?? []).filter(c => c.poly.length >= 3 && isBanned(c, 'part'))
 const banHits = (c: Cutout, f: Pick2) => c.part !== f.ref && (c.layer === '*' || (c.layer.startsWith('B') ? 'bottom' : 'top') === f.side)
 type Pick2 = { ref: string; side: string }
@@ -33,7 +34,7 @@ const unitOf = (fps: Footprint[], edgeGap: number): Unit => ({
   court: fps.flatMap(f => courtRects(f).map(r => ({ r, ref: f.ref, side: f.side as string, thru: isThru(f) }))), body: fps.map(bodyRect), pads: fps.map(f => padsRect(f, edgeGap)).filter((p): p is Rect => !!p)
 })
 
-export interface PlaceOutcome { board: Board; moved: string[]; notes: string[]; tracksRemoved: number; netsToRoute: number[]; pinDistance: Record<string, number> }
+export interface PlaceOutcome { board: Board; moved: string[]; /** Einträge ohne Platz, mit Grund und Abhilfe */ failed: string[]; notes: string[]; tracksRemoved: number; netsToRoute: number[]; pinDistance: Record<string, number> }
 
 /** Bahnen bis zum nächsten Pad oder Abzweig entfernen, die an diesen Bauteilen hängen */
 export function detach(b: Board, refs: Set<string>): { board: Board; removed: number; nets: number[] } {
@@ -44,6 +45,22 @@ export function detach(b: Board, refs: Set<string>): { board: Board; removed: nu
   }
   if (!tr.size) return { board: b, removed: 0, nets: [] }
   return { board: removeItems(b, [...[...tr].map(i => ({ k: 'track' as const, i })), ...[...vi].map(i => ({ k: 'via' as const, i }))] as Pick[]), removed: tr.size, nets: [...nets] }
+}
+
+/** Fremde Bahnen und Vias, auf denen Pads dieser Bauteile jetzt liegen (oder zu nah daran): samt Weg bis zum nächsten Pad oder Abzweig. Ohne das gäbe es Kurzschlüsse. */
+export function underPads(b: Board, refs: Set<string>): { picks: Pick[]; tracks: number; nets: number[] } {
+  const nr = netRules(b), tr = new Set<number>(), vi = new Set<number>(), nets = new Set<number>()
+  const near = (p: Vec2, q: Vec2, poly: Vec2[], d: number) => pointInPoly(p.x, p.y, poly) || poly.some((v, i) => segSeg(p, q, v, poly[(i + 1) % poly.length]).d < d)
+  for (const p of b.footprints.filter(f => refs.has(f.ref) && !parked(b, f)).flatMap(f => f.pads)) {
+    const thru = p.type === 'thru' || p.type === 'np_thru', poly = padOutline(p, 0)
+    const room = (n: number) => Math.max(rulesOf(b).clearance, nr[n]?.clearance ?? 0, nr[p.net]?.clearance ?? 0) - 1e-3
+    b.tracks.forEach((t, i) => {
+      if (tr.has(i) || (t.net === p.net && p.net > 0) || !(thru || p.layers.includes(t.layer)) || !near(t.a, t.b, poly, t.w / 2 + room(t.net))) return
+      const path = trackPath(b, i); path.tracks.forEach(k => tr.add(k)); path.vias.forEach(k => vi.add(k)); nets.add(t.net)
+    })
+    b.vias.forEach((v, i) => { if (vi.has(i) || (v.net === p.net && p.net > 0) || !near(v.at, v.at, poly, v.d / 2 + room(v.net))) return; vi.add(i); nets.add(v.net) })
+  }
+  return { picks: [...[...tr].map(i => ({ k: 'track' as const, i })), ...[...vi].map(i => ({ k: 'via' as const, i }))], tracks: tr.size, nets: [...nets] }
 }
 
 /** pinOf: "U1.3", "U1:SDA" oder "U1" → Bauteil und Pads */
@@ -70,6 +87,7 @@ export function placeParts(b0: Board, items: PlaceItem[], pinOf: PinOf, keepTrac
   if (errors.length) throw new Error(errors.join('\n'))
 
   let b = b0
+  const lost = new Set<string>()
   const tracks = keepTracks ? { board: b, removed: 0, nets: [] as number[] } : detach(b, new Set(items.filter(i => i.x !== undefined || i.y !== undefined || i.dx || i.dy || i.next_to || i.edge || i.rotation !== undefined || i.arrange || i.board_side).flatMap(i => i.refs)))
   b = tracks.board
   const put = (fps: Footprint[]) => {
@@ -103,8 +121,8 @@ export function placeParts(b0: Board, items: PlaceItem[], pinOf: PinOf, keepTrac
   const obstacles = (skip: Set<string>) => b.footprints.filter(f => f.ref && !skip.has(f.ref) && !parked(b, f)).flatMap(f => courtRects(f).map(r => ({ ref: f.ref, r, side: f.side as string, thru: isThru(f) })))
   type Ob = ReturnType<typeof obstacles>[number]
   const bans = partBans(b0)
-  const blocker = (u: Unit, d: Vec2, obs: Ob[]): string | null => {
-    if (!u.body.every(r => onBoard(b, shiftRect(r, d))) || !u.pads.every(r => onBoard(b, shiftRect(r, d)))) return 'Platinenrand'
+  const blocker = (u: Unit, d: Vec2, obs: Ob[], over = false): string | null => {
+    if ((!over && !u.body.every(r => onBoard(b, shiftRect(r, d)))) || !u.pads.every(r => onBoard(b, shiftRect(r, d)))) return 'Platinenrand'
     for (const c of u.court) {
       const r = shiftRect(c.r, d)
       for (const o of obs) if ((o.side === c.side || o.thru || c.thru) && meetRect(r, o.r)) return o.ref
@@ -169,14 +187,14 @@ export function placeParts(b0: Board, items: PlaceItem[], pinOf: PinOf, keepTrac
       const q = courtBox(f), along = (q[3] - q[1] >= q[2] - q[0]) === flat; return along ? f : four[1]
     })
     const g = oriented.length > 1 && !group ? lay(oriented, it, it.arrange === 'grid' ? 'grid' : flat ? 'column' : 'row', it.arrange === 'grid' ? undefined : e) : oriented, u = unitOf(g, edge), c = mid(hullIn(u.court.map(x => x.r), 0)), body = hull(u.body.map(x => x.aabb)), obs = obstacles(todo)
-    const mouthed = g.some(f => mouth(f) === e && (isConnector(f) || !!antennaArea(f))), inset = mouthed ? 0 : it.gap ?? 0.5
+    const mouthed = g.some(f => mouth(f) === e && (isConnector(f) || !!antennaArea(f))), inset = mouthed ? it.gap ?? 0 : it.gap ?? 0.5
     const want = it.along ?? (flat ? (bb.minY + bb.maxY) / 2 : (bb.minX + bb.maxX) / 2), len = flat ? bb.maxY - bb.minY : bb.maxX - bb.minX, half = (flat ? bb.maxX - bb.minX : bb.maxY - bb.minY) * 0.75
     let why = 'Platinenrand'
     for (let k = 0; k * 0.25 <= len; k++) for (const s of k ? [k * 0.25, -k * 0.25] : [0]) {
       if (it.along !== undefined && Math.abs(s) > 0.01) continue
       for (let inn = inset; inn <= half; inn += 0.1) {
         const d = flat ? { x: e === 'left' ? bb.minX + inn - body[0] : bb.maxX - inn - body[2], y: want + s - c.y } : { x: want + s - c.x, y: e === 'top' ? bb.minY + inn - body[1] : bb.maxY - inn - body[3] }
-        const w = blocker(u, d, obs)
+        const w = blocker(u, d, obs, inset < 0)
         if (!w) { if (inn > inset + 0.35) notes.push(`${it.refs.join(', ')} steht ${de(inn)} mm hinter der äußersten Kante ${NAME[e]} (Umriss oder Abstand der Pads zur Kante).`); return moveAll(g, d) }
         if (w !== 'Platinenrand') { why = w; break }
       }
@@ -208,18 +226,24 @@ export function placeParts(b0: Board, items: PlaceItem[], pinOf: PinOf, keepTrac
         else if (it.edge || group) place(fps)
         else for (const f of fps) place([f])
       }
-    } catch (e) { errors.push((e as Error).message) }
+    } catch (e) { errors.push((e as Error).message); it.refs.forEach(r => { todo.delete(r); lost.add(r) }); continue }
     if (it.lock !== undefined) b = { ...b, footprints: b.footprints.map(f => it.refs.includes(f.ref) ? { ...f, locked: it.lock || undefined } : f), edited: true }
     it.refs.forEach(r => todo.delete(r))
   }
-  if (errors.length) throw new Error(errors.join('\n'))
+  // was geht, steht; nur wenn nichts ging, ist es ein Fehler
+  if (errors.length === items.length) throw new Error(errors.join('\n'))
   // Antennenfeld von Funkmodulen: der Sperrbereich gehört zum Modul und zieht ab jetzt mit ihm mit
-  for (const r of all) {
+  for (const r of all) if (!lost.has(r)) {
     const f = b.footprints[idx.get(r)!], poly = antennaArea(f) ?? picoAntennaArea(f); if (!poly || parked(b, f)) continue
     b = { ...b, pourCutouts: [...(b.pourCutouts ?? []).filter(c => c.part !== r), { layer: '*', poly, keepout: true, bans: ['track', 'via', 'pad', 'pour', 'part'], part: r }] }
     notes.push(`${r}: Antennenfeld gesperrt (kein Kupfer, keine Bauteile).`)
   }
-  return { board: b, moved: all, notes, tracksRemoved: tracks.removed, netsToRoute: tracks.nets, pinDistance }
+  const hit = underPads(b, new Set(all.filter(r => !lost.has(r)))), names = hit.nets.map(n => b.nets[n]).filter(Boolean).join(', ')
+  if (hit.picks.length) {
+    if (keepTracks) notes.push(`Pads liegen auf fremden Bahnen (${names}): mit reroute_nets neu verlegen, sonst Kurzschluss.`)
+    else { b = removeItems(b, hit.picks); notes.push(`Fremde Bahnen unter den neuen Pads gelöst: ${names}.`) }
+  }
+  return { board: b, moved: all.filter(r => !lost.has(r)), failed: errors, notes, tracksRemoved: tracks.removed + (keepTracks ? 0 : hit.tracks), netsToRoute: [...new Set([...tracks.nets, ...(keepTracks ? [] : hit.nets)])].filter(n => n > 0), pinDistance }
 }
 
 /** Was an der Anordnung nicht stimmt, je Befund mit dem Weg, der ihn löst. refs = nur Befunde mit diesen Bauteilen. */
@@ -238,7 +262,8 @@ export function placementProblems(b: Board, refs?: Set<string>): string[] {
   for (const p of list) {
     if (!mine(p.ref)) continue
     const pads = padsRect(p.f, edge), near = !!pads && !onBoard(b, pads)
-    if (!onBoard(b, bodyRect(p.f))) out.push(`${p.ref} ragt über den Platinenrand: nach innen verschieben oder edge benutzen.`)
+    // Stecker, Drehknopf und Schalter dürfen mit dem Körper über die Kante ragen, wenn ihre Pads auf der Platine liegen
+    if (!onBoard(b, bodyRect(p.f)) && (near || !(isConnector(p.f) || /^(RV|SW|P|EC)\d/i.test(p.ref)))) out.push(`${p.ref} ragt über den Platinenrand: nach innen verschieben oder edge benutzen.`)
     else if (near) out.push(`${p.ref}: Pads liegen näher als ${de(edge)} mm an der Kante – etwas nach innen verschieben.`)
     for (const k of partBans(b)) if (banHits(k, p) && p.rects.some(q => polyMeets(k.poly, q))) out.push(`${p.ref} steht im Sperrbereich${k.part ? ` von ${k.part}` : ''}: verschieben.`)
   }

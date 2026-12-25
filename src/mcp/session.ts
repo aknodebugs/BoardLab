@@ -809,6 +809,13 @@ export class Session {
     s.symbols.forEach((y, i) => { if (isPowerDef(s.defs[y.def]) && pts.some(p => eq(p, y.at))) picks.push({ k: 'sym', i }) })
     return picks
   }
+  /** Ende der Stichleitung an einem Pin: so lang, dass sie nichts Fremdes berührt – bei zwei Pins, die sich gegenüberliegen, träfen sich sonst beide Enden, und die Netze wären verbunden. */
+  private stubEnd(at: Vec2, dir: Vec2): Vec2 {
+    const s = this.sch(), on = (p: Vec2, a: Vec2, b: Vec2) => distToSegment(p, a, b) < 0.03, eq = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y) < 0.03
+    const pts = [...s.symbols.flatMap(y => symbolPins(s, y).map(q => q.at)), ...s.labels.map(l => l.at), ...s.wires.flatMap(w => [w.a, w.b])].filter(p => !eq(p, at))
+    const ends = [2.54, 1.27, 3.81, 5.08, 0.635].map(l => ({ x: r2(at.x + dir.x * l), y: r2(at.y + dir.y * l) }))
+    return ends.find(e => !pts.some(p => on(p, at, e)) && !s.wires.some(w => !eq(w.a, at) && !eq(w.b, at) && on(e, w.a, w.b))) ?? ends[0]
+  }
   schematicConnect(a: { net?: string; pins: string[] }) {
     if (!a.pins.length) throw new Error('Mindestens ein Pin ist nötig.')
     const pins = a.pins.map(p => this.pin(p)).filter((p, i, l) => l.findIndex(q => q.ref === p.ref && q.at.x === p.at.x && q.at.y === p.at.y) === i) // gestapelte Pins: ein Anschluss genügt
@@ -821,7 +828,7 @@ export class Session {
       const cur = before.pinNet.get(p.ref + ':' + p.num)
       if (cur && cur.toUpperCase() === name.toUpperCase()) { skipped.push(`${p.ref}.${p.num} (schon an ${name})`); continue }
       if (cur && !cur.startsWith('Net-(')) throw new Error(`${p.ref}.${p.num} hängt schon am Netz ${cur}. Erst über schematic_apply disconnect lösen – oder ist wirklich gemeint, ${cur} und ${name} zu verbinden? Dann denselben Netznamen verwenden.`)
-      const end = { x: r2(p.at.x + p.dir.x * 2.54), y: r2(p.at.y + p.dir.y * 2.54) }
+      const end = this.stubEnd(p.at, p.dir)
       let s = addWires(this.sch(), [p.at, end])
       if (POWER_NET.test(name)) {
         // Symbol so drehen, dass es vom Pin weg zeigt (Masse zeigt von Haus aus nach unten, Versorgung nach oben)
