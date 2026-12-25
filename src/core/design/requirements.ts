@@ -1609,7 +1609,7 @@ export interface Coverage {
  * dropped = „fehlt im Baukasten"-Sätze, die der Nutzer herausgenommen hat, um trotzdem zu bauen – sie bleiben nicht
  * umgesetzt. Reine Funktion; die Note (score.ts) bewertet nur das Layout und weiß vom Auftrag nichts.
  */
-export function coverage(req: Requirements, blockIds: string[], dropped: string[] = [], board?: { w: number; h: number; holes: number }): Coverage {
+export function coverage(req: Requirements, blockIds: string[], dropped: string[] = [], board?: { w: number; h: number; holes: number; /** zu klein: Teile überdecken sich oder ragen über die Kante */ tight?: boolean }): Coverage {
   const done: string[] = [], open: string[] = []
   const n = (id: string) => blockIds.filter(b => b === id).length, has = (...ids: string[]) => ids.some(id => n(id) > 0)
   const item = (ok: boolean, label: string, why = 'nicht im Plan') => { if (ok) done.push(label); else open.push(`${label} (${why})`) }
@@ -1676,7 +1676,7 @@ export function coverage(req: Requirements, blockIds: string[], dropped: string[
   if (board) {
     const d1 = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
     const { w, h, holes } = req.board
-    if (w || h) item((!w || Math.abs(board.w - w) <= 0.1) && (!h || Math.abs(board.h - h) <= 0.1), `Platine ${w && h ? `${d1(w)} × ${d1(h)} mm` : w ? `${d1(w)} mm breit` : `${d1(h!)} mm hoch`}`, `gebaut ${d1(board.w)} × ${d1(board.h)} mm`)
+    if (w || h) item(!board.tight && (!w || Math.abs(board.w - w) <= 0.1) && (!h || Math.abs(board.h - h) <= 0.1), `Platine ${w && h ? `${d1(w)} × ${d1(h)} mm` : w ? `${d1(w)} mm breit` : `${d1(h!)} mm hoch`}`, board.tight ? 'zu klein: die Bauteile überdecken sich' : `gebaut ${d1(board.w)} × ${d1(board.h)} mm`)
     if (holes?.n) item(board.holes >= holes.n, `${holes.n} Befestigungsl${holes.n === 1 ? 'och' : 'öcher'} ${holes.d.replace('.', ',')}`, `${board.holes} auf der Platine`)
   }
   if (req.acInput !== undefined) open.push('Versorgung mit Wechselspannung (Gleichrichter fehlt im Baukasten)')

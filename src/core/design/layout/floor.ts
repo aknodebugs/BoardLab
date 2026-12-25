@@ -23,10 +23,11 @@ export interface Unit {
   fixed?: { x: number; y: number; k: Rot }
   /** Zahl der nach außen führenden Netze – bestimmt die Breite der Gasse ringsum */
   exits: number
+  /** Befestigungsloch: darf neben der Antenne sitzen (die Ecke gibt das Gehäuse vor) */ hole?: boolean
   noisy?: boolean; quiet?: boolean; radio?: boolean
 }
 export interface Area { x0: number; y0: number; x1: number; y1: number; /** nicht rechteckiger Umriss oder Ausschnitte */ loops?: Vec2[][] }
-export interface FloorOptions { gap: number; margin: number; steps: number; seed: number; netW: number[]; stop?: () => boolean; start?: State[] }
+export interface FloorOptions { gap: number; margin: number; steps: number; seed: number; netW: number[]; /** Luft auf einer größeren Platine, 0 = knapp: mehr Abstand, Bauteile mittig verteilt */ loose?: number; stop?: () => boolean; start?: State[] }
 export interface State { x: number; y: number; k: Rot; side?: Side }
 export interface FloorResult { st: State[]; cost: number; /** Überdeckung und Überstand (0 = sauber) */ bad: number; wire: number; cross: number }
 
@@ -34,8 +35,9 @@ const SIDES: Side[] = ['bottom', 'right', 'top', 'left']
 /** Drehung, mit der die Seite front nach s zeigt (rotate dreht +y → +x → −y → −x) */
 export const turnTo = (front: Side, s: Side): Rot => ((SIDES.indexOf(s) - SIDES.indexOf(front) + 4) % 4) as Rot
 const rng = (s: number) => () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 }
+const centroid = (p: Vec2[]): Vec2 => { let a = 0, x = 0, y = 0; p.forEach((q, i) => { const n = p[(i + 1) % p.length], c = q.x * n.y - n.x * q.y; a += c; x += (q.x + n.x) * c; y += (q.y + n.y) * c }); return a ? { x: x / (3 * a), y: y / (3 * a) } : p[0] }
 interface Seg { ax: number; ay: number; bx: number; by: number; ua: number; ub: number; l: number }
-const W_BAD = 40, W_CROSS = 5, W_UNDER = 0.8, GRID = 0.25
+const W_CROSS = 5, W_UNDER = 0.8, GRID = 0.25
 
 export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResult {
   const rnd = rng(o.seed * 7919 + 17), N = units.length, nets = o.netW.length
@@ -47,10 +49,12 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
 
   // ── Freier Umriss: Kantenlage entlang einer Seite und Überstand über den Umriss ──
   /** äußerste Lage der Kante auf Seite s zwischen a0 und a1 (die am weitesten innen liegende Stelle, damit nichts übersteht) */
+  let uneven = 0
   const edgeAt = (s: Side, a0: number, a1: number): number => {
+    uneven = 0
     if (!poly) return s === 'left' ? area.x0 : s === 'right' ? area.x1 : s === 'top' ? area.y0 : area.y1
     const vert = s === 'left' || s === 'right', low = s === 'left' || s === 'top'
-    let out = low ? -Infinity : Infinity
+    let out = low ? -Infinity : Infinity, far = low ? Infinity : -Infinity
     for (let i = 0; i <= 8; i++) {
       const a = a0 + (a1 - a0) * i / 8
       let hit = low ? Infinity : -Infinity
@@ -62,8 +66,9 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
         hit = low ? Math.min(hit, v) : Math.max(hit, v)
       }
       if (!Number.isFinite(hit)) hit = vert ? (area.x0 + area.x1) / 2 : (area.y0 + area.y1) / 2
-      out = low ? Math.max(out, hit) : Math.min(out, hit)
+      out = low ? Math.max(out, hit) : Math.min(out, hit); far = low ? Math.min(far, hit) : Math.max(far, hit)
     }
+    uneven = Math.abs(out - far)
     return out
   }
   // Abstand zum Rand als Raster (nur bei freiem Umriss): negativ = außerhalb
@@ -97,6 +102,7 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
   }
 
   // ── Kanteneinheiten: Lage quer zur Kante folgt aus der Seite ──
+  const step = new Float64Array(N)   // wie weit die Kante vor einem Stecker vor- und zurückspringt
   const seat = (i: number) => {
     const e = units[i].edge, s = st[i]
     if (!e || !s.side) return
@@ -104,15 +110,19 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
     const u = units[i].g[s.k].u, vert = s.side === 'left' || s.side === 'right'
     if (vert) s.y = Math.max(area.y0 + o.margin - u[1], Math.min(area.y1 - o.margin - u[3], s.y)); else s.x = Math.max(area.x0 + o.margin - u[0], Math.min(area.x1 - o.margin - u[2], s.x))
     const a = vert ? edgeAt(s.side, s.y + u[1], s.y + u[3]) : edgeAt(s.side, s.x + u[0], s.x + u[2])
+    step[i] = uneven
     if (s.side === 'left') s.x = a + e.inset - u[0]; else if (s.side === 'right') s.x = a - e.inset - u[2]
     else if (s.side === 'top') s.y = a + e.inset - u[1]; else s.y = a - e.inset - u[3]
   }
 
   // ── Kosten ──
-  const halo = units.map(u => u.fixed ? 0 : Math.min(2.2, 0.35 + 0.16 * u.exits))
+  // Überdeckung und Überstand kosten anfangs wenig (Teile dürfen aneinander vorbei), ab der Hälfte den vollen Satz
+  let W_BAD = 160
+  const loose = o.loose ?? 0, gap = o.gap * (1 + loose)
+  const halo = units.map(u => u.fixed ? 0 : Math.min(2.2, 0.35 + 0.16 * u.exits) * (1 + 1.5 * loose))
   const pairBad = (i: number, j: number): number => {
     const a = units[i].g[st[i].k], b = units[j].g[st[j].k], dx = st[j].x - st[i].x, dy = st[j].y - st[i].y
-    const h = Math.min(3, (halo[i] + halo[j]) * 0.8), g = o.gap, R = Math.max(g, h)
+    const h = Math.min(3 + 3 * loose, (halo[i] + halo[j]) * 0.8), g = gap, R = Math.max(g, h)
     if (!a.wings.length && !b.wings.length && (a.u[0] > b.u[2] + dx + R || a.u[2] < b.u[0] + dx - R || a.u[1] > b.u[3] + dy + R || a.u[3] < b.u[1] + dy - R)) return 0
     let s = 0
     for (const p of a.rects) for (const q of b.rects) {
@@ -122,8 +132,8 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
       else if (w + h > 0 && v + h > 0) s += 0.35 * (Math.min(w, v) + h) * Math.min(6, 1 + Math.max(0, Math.max(w, v)))
     }
     const wing = (ws: Box[], rs: Box[], x: number, y: number) => { for (const p of ws) for (const q of rs) { const w = Math.min(p[2], q[2] + x) - Math.max(p[0], q[0] + x), v = Math.min(p[3], q[3] + y) - Math.max(p[1], q[1] + y); if (w > 1e-3 && v > 1e-3) s += W_BAD * (0.5 + Math.min(w, v)) } }
-    if (a.wings.length) wing(a.wings, b.rects, dx, dy)
-    if (b.wings.length) wing(b.wings, a.rects, -dx, -dy)
+    if (a.wings.length && !units[j].hole) wing(a.wings, b.rects, dx, dy)
+    if (b.wings.length && !units[i].hole) wing(b.wings, a.rects, -dx, -dy)
     return s
   }
   const near = (i: number, j: number): number => {
@@ -143,6 +153,8 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
     const g = units[i].g[st[i].k], x = st[i].x, y = st[i].y, e = units[i].edge
     if (units[i].fixed) return 0
     let s = 0
+    // schräge oder runde Kante: der Stecker sitzt zurück; springt sie um mehr als 5 mm, käme kein Kabel mehr heran
+    if (e && poly) s += step[i] > 5 && e.inset === 0 ? W_BAD * (0.5 + step[i] / 5) : 1.5 * step[i]
     for (const r of g.rects) {
       const b: Box = [r[0] + x, r[1] + y, r[2] + x, r[3] + y]
       const v = outside(b, e ? Math.min(0, e.inset) : o.margin)
@@ -157,6 +169,16 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
     let s = 0
     for (let j = 0; j < N; j++) if (j !== i) { const [a, b] = c(j); if (Math.abs(a - x) + Math.abs(b - y) < 30 && (Math.abs(a - x) < 0.02 || Math.abs(b - y) < 0.02)) { s = -1.2; break } }
     return s
+  }
+
+  // Auf einer großen Platine sollen die Bauteile nicht in einer Ecke kleben
+  const mass = units.map(u => u.g[0].rects.reduce((s, r) => s + (r[2] - r[0]) * (r[3] - r[1]), 0)), sum = mass.reduce((a, b) => a + b, 0) || 1
+  const mid = poly ? centroid(poly[0]) : { x: (area.x0 + area.x1) / 2, y: (area.y0 + area.y1) / 2 }
+  const balance = (): number => {
+    if (!loose) return 0
+    let x = 0, y = 0
+    for (let i = 0; i < N; i++) { const u = units[i].g[st[i].k].u; x += mass[i] * (st[i].x + (u[0] + u[2]) / 2); y += mass[i] * (st[i].y + (u[1] + u[3]) / 2) }
+    return 14 * loose * Math.hypot(x / sum - mid.x, y / sum - mid.y)
   }
 
   // ── Luftlinien je Netz (kleinster Spannbaum über die Anschlüsse der Einheiten) ──
@@ -221,7 +243,7 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
   }
   /** Kosten, die sich ändern, wenn die Einheiten is bewegt werden */
   const localGeo = (is: number[]): number => {
-    let s = 0
+    let s = balance()
     for (const i of is) { s += own(i) + align(i); for (let j = 0; j < N; j++) if (j !== i && !(is.includes(j) && j < i)) s += pairBad(i, j) + near(i, j) }
     return s
   }
@@ -240,7 +262,7 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
     seat(i)
   })
   for (const n of live) segs[n] = tree(n)
-  const geoAll = () => { let s = 0; for (let i = 0; i < N; i++) { s += own(i) + align(i); for (let j = i + 1; j < N; j++) s += pairBad(i, j) + near(i, j) } return s }
+  const geoAll = () => { let s = balance(); for (let i = 0; i < N; i++) { s += own(i) + align(i); for (let j = i + 1; j < N; j++) s += pairBad(i, j) + near(i, j) } return s }
   const total = () => { let s = geoAll(); for (const n of live) { s += netCost(n, segs[n]); for (const e of segs[n]) s += under(e, o.netW[n]) } return s + crossOf(live, n => segs[n]) }
   const badness = () => { let s = 0; for (let i = 0; i < N; i++) { s += own(i); for (let j = i + 1; j < N; j++) { const v = pairBad(i, j); if (v >= W_BAD * 0.4) s += v } } return s < W_BAD * 0.4 ? 0 : s }
   if (!free.length) { const c = total(); return { st, cost: c, bad: badness(), wire: 0, cross: 0 } }
@@ -251,7 +273,9 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
   const span = Math.max(W, H)
   for (let it = 0; it < o.steps; it++) {
     if ((it & 1023) === 0 && o.stop?.()) break
-    const f = it / o.steps, T = T0 * Math.pow(T1 / T0, f), R = Math.max(1, span * 0.6 * Math.pow(0.03, f))
+    const f = it / o.steps
+    if ((it & 255) === 0) W_BAD = 30 + 130 * Math.min(1, f * 2)
+    const T = T0 * Math.pow(T1 / T0, f), R = Math.max(1, span * 0.6 * Math.pow(0.03, f))
     const i = free[Math.floor(rnd() * free.length)], u = units[i], s = st[i], u01 = rnd()
     let is = [i]
     const o1 = { ...s }; let j2 = -1, o2: State | null = null
@@ -306,6 +330,7 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
     if (cNew <= max) { for (const [n, e] of tmp) segs[n] = e } else back()
     if (f > 0.5 && it % 200 === 199) { const c = total(); if (c < best - 1e-6) { best = c; keep = st.map(q => ({ ...q })) } }
   }
+  W_BAD = 160
   const last = total(); if (last < best) { best = last; keep = st.map(q => ({ ...q })) }
   keep.forEach((q, i) => Object.assign(st[i], q)); for (const n of live) segs[n] = tree(n)
   let wire = 0, cross = 0

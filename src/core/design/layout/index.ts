@@ -4,7 +4,8 @@
 import type { Board, Cutout, Footprint, Vec2 } from '../../model'
 import { isFiducial, isTestPoint } from '../../model'
 import { footprintBox, moveFootprint, rotateFootprint } from '../../edit/edit'
-import { rotate } from '../../geom'
+import { polyArea, rotate } from '../../geom'
+import { ipc2221Width } from '../../checks'
 import { netCurrents } from '../../current/ampacity'
 import { isRectBoard, setBoardRect } from '../../schematic/toBoard'
 import { antennaArea, boxInOutline, isConnector, mouthOf, picoAntennaArea, placeGroups, r3, seedOf, type PlaceJoin, type PlaceResult, type Side } from '../place'
@@ -131,10 +132,12 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   }
   // ── Befestigungslöcher ──
   const holes = [...roles.parts.values()].filter(p => p.kind === 'hole').map(p => p.fi)
-  for (const fi of holes) { const f = board.footprints[fi]; items.push({ unit: makeUnit(f.ref, [{ fi, d: 0, x: 0, y: 0 }], { fixed: { x: f.at.x, y: f.at.y, k: 0 } }), parts: [{ fi, d: 0, x: 0, y: 0 }], refs: [f.ref], hole: true }) }
+  for (const fi of holes) { const f = board.footprints[fi]; items.push({ unit: makeUnit(f.ref, [{ fi, d: 0, x: 0, y: 0 }], { fixed: { x: f.at.x, y: f.at.y, k: 0 }, hole: true }), parts: [{ fi, d: 0, x: 0, y: 0 }], refs: [f.ref], hole: true }) }
   if (!items.length) return []
   for (const it of items) for (const n of new Set(it.unit.g[0].pads.map(p => p.net))) (onNets.get(n) ?? onNets.set(n, new Set()).get(n)!).add(it)
-  for (const it of items) it.unit.exits = [...new Set(it.unit.g[0].pads.map(p => p.net))].filter(n => onNets.get(n)!.size > 1).length
+  // Breite der Gasse: Zahl der abgehenden Netze, Netze mit viel Strom zählen nach ihrer Bahnbreite
+  const cu = board.copperThickness[board.copperLayers[0]] ?? 0.035
+  for (const it of items) it.unit.exits = [...new Set(it.unit.g[0].pads.map(p => p.net))].filter(n => onNets.get(n)!.size > 1).reduce((s, n) => { const a = cur.get(n)?.current ?? 0; return s + (a > 0 ? Math.max(1, Math.min(6, 2.5 * ipc2221Width(a, cu))) : 1) }, 0)
 
   // ── Größe und Varianten ──
   const units = items.map(i => i.unit), bb = board.bbox, W0 = bb.maxX - bb.minX, H0 = bb.maxY - bb.minY
@@ -151,7 +154,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   const steps = Math.round(4000 + 550 * units.length)
   let known = 0   // Flächenfaktor, mit dem die letzte Variante aufging
   const seed0 = seedOf(o.seed) % 100000
-  const run = (area: Area, seed: number, st: number, start?: State[]) => floorplan(units, area, { gap, margin, steps: st, seed, netW, stop, start })
+  const run = (area: Area, seed: number, st: number, start?: State[], loose = 0) => floorplan(units, area, { gap, margin, loose, steps: st, seed, netW, stop, start })
   const out: LayoutResult[] = [], n = Math.max(1, o.variants ?? 1)
   const aspects = o.aspect ? [o.aspect] : hasRf ? [1.35, 1.1, 1.6, 0.85] : [1.4, 1.15, 1.7, 1]
   const late = () => stop() || (o.budgetMs !== undefined && Date.now() - t0 > o.budgetMs)
@@ -161,7 +164,9 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     const seed = seed0 + v * 101 + 1
     if (!fit) {
       const area: Area = { x0: bb.minX, y0: bb.minY, x1: bb.maxX, y1: bb.maxY, ...(plain ? {} : { loops: board.outline }) }
-      let r = run(area, seed, steps * 6)
+      const room = Math.abs(polyArea(board.outline[0] ?? [])) / need, loose = Math.max(0, Math.min(1.2, (room - 1.9) / 2))
+      let r = run(area, seed, steps * 6, undefined, loose)
+      if (r.bad > 0 && loose) { const q = run(area, seed, steps * 6); if (q.bad < r.bad) r = q }
       for (let k = 1; k < 3 && r.bad > 0 && !stop(); k++) { const q = run(area, seed + 13 * k, steps * 6); if (q.bad < r.bad) r = q }
       out.push(finish(r.st, W0, H0, r, W0 / H0, seed))
       continue

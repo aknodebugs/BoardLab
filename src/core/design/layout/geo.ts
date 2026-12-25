@@ -69,6 +69,9 @@ export function partBoxes(f: Footprint): { rects: Box[]; wings: Box[]; mouth?: S
       }
     }
     rects = [unite(core)]
+    // vor der Antenne (jenseits der Modulkante) ebenfalls frei: liegt dort doch Platine – runde Umrisse –, bleibt sie leer
+    const h = unite([...rects, ...wings]), far = 20
+    wings.push(mouth === 'top' ? [h[0], body[1] - far, h[2], body[1]] : mouth === 'bottom' ? [h[0], body[3], h[2], body[3] + far] : mouth === 'left' ? [body[0] - far, h[1], body[0], h[3]] : [body[2], h[1], body[2] + far, h[3]])
   }
   return { rects: rects.length ? rects : [footprintBox(f)], wings, mouth }
 }

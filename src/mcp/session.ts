@@ -1437,7 +1437,7 @@ export class Session {
         const p = this.takePlace(l as Candidate, sized)
         planes()
         const r = this.routeAll({})
-        return { board: this.need(), open: r.open_after, info: { p, r } }
+        return { board: this.need(), open: r.open_after, errors: runDrc(this.need()).violations.filter(v => /^(width|clearance|short|overlap)$/.test(v.kind)).length, info: { p, r } }
       }, { most: 3, budgetMs: BUILD_MS, onProgress: t => this.step?.(t) })!
       this.board = best.board; placed = best.info.p; routed = best.info.r
     }
@@ -1446,7 +1446,7 @@ export class Session {
     const stage2 = placed.power ? findPowerStage(this.need()) : null
     const powerRep = placed.power && stage2 ? this.powerInfo(stage2, placed.power.edge) : placed.power
     // erst jetzt gilt die Platine als aus diesem Plan gebaut (newProject oben hat den alten Stand zurückgesetzt)
-    this.built = plan; this.builtDropped = this.planDropped
+    this.built = plan; this.builtDropped = this.planDropped; this.tight = !!tight
     return {
       name: this.need().name, parts: this.need().footprints.filter(f => f.ref).length,
       blocks: plan.blocks.map(b => b.block.title), schematic_warnings: built.issues.filter(i => i.level !== 'error').map(i => i.text),
@@ -1517,8 +1517,10 @@ export class Session {
       ...(a.keep_routes ? {} : { note: 'Vorhandene Leiterbahnen wurden entfernt – danach route_all.' })
     }
   }
+  /** build_design hat die Bauteile auf dem Wunschmaß nicht unterbekommen (gilt, solange die Platine so groß bleibt) */
+  private tight = false
   /** gebautes Maß und Zahl der Befestigungslöcher für die Auftragserfüllung */
-  private boardFacts() { const b = this.need(); return { w: b.bbox.maxX - b.bbox.minX, h: b.bbox.maxY - b.bbox.minY, holes: b.footprints.filter(f => /MountingHole/i.test(f.props.FootprintId ?? f.lib)).length } }
+  private boardFacts() { const b = this.need(); return { w: b.bbox.maxX - b.bbox.minX, h: b.bbox.maxY - b.bbox.minY, holes: b.footprints.filter(f => /MountingHole/i.test(f.props.FootprintId ?? f.lib)).length, tight: this.tight && this.built?.req.board.w === b.bbox.maxX - b.bbox.minX } }
   /** Kupferfläche über die ganze Platine auf einer Lage (z. B. GND unten). */
   addPour(a: { layer: string; net: string }) {
     const b = this.need(), layer = /^top$/i.test(a.layer) ? 'F.Cu' : /^bottom$/i.test(a.layer) ? 'B.Cu' : a.layer
