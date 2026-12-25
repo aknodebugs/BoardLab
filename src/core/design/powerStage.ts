@@ -545,7 +545,7 @@ function openEscapes(board: Board): Board {
  * (10 K, Außenlage, Kupferdicke der Platine). Die Zuleitung zählt beide Lagen; die Unterseite nur so weit, wie die
  * Verbindungs-Vias tragen.
  */
-export function powerPaths(board: Board, st: PowerStage): PowerPath[] {
+export function powerPaths(board: Board, st: PowerStage, /** Masse-Rückweg mitmessen: über eine gefüllte Massefläche mehrere Sekunden je Kanal */ ground = true): PowerPath[] {
   const g = stageGeo(board, st)
   if (!g) return []
   const by = new Map(board.footprints.filter(f => f.ref).map(f => [f.ref, f] as const))
@@ -607,7 +607,7 @@ export function powerPaths(board: Board, st: PowerStage): PowerPath[] {
   // Masse-Rückweg: derselbe Strom muss zur Einspeisung zurück. low: über die Massefläche oben (Source → Einspeisung);
   // high: über die Massefläche unten (Massepin der Lastklemme → Massepin der Einspeisung). Gemessen wird nur, wo es
   // schon Massekupfer gibt (die Flächen über die ganze Platine entstehen erst nach dem Platzieren).
-  if (g.gnd !== undefined) {
+  if (ground && g.gnd !== undefined) {
     const gl = st.side === 'high' ? 'B.Cu' : 'F.Cu', gp = copper(g.gnd, gl).polys.slice(board.zones.filter(z => z.net === g.gnd && z.layer === gl && z.filled).reduce((s, z) => s + z.polys.length, 0))
     // gemessen wird höchstens bis zum 2,5-Fachen der nötigen Breite (mindestens 6 mm): Mehr Kupfer ändert das Urteil
     // nicht, und die Massefläche über die ganze Platine zu schrumpfen ist teuer

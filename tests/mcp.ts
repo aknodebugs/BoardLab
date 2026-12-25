@@ -294,6 +294,7 @@ console.log('Rückfragen, eigene Antworten und Neustart der Sitzung (Nachtrag)')
   ok(bD.parts > 5 && /Kein Plan/.test(eE) && /neu gestartet/.test(eE), `nach Neustart mit Gedächtnis: build_design ohne Angaben baut (${bD.parts} Bauteile); ohne Gedächtnis sagt die Meldung, warum der Plan fehlt`)
   // Pico W: Sperrfläche unter der Antenne (Vieleck aus dem KiCad-Footprint), Versorgung über die USB-Buchse des Moduls zählt als erfüllt
   const sP = new Session()
+  sP.planDesign({ text: 'Raspberry Pi Pico W mit 2 Tastern, Versorgung über USB' }) // freigegeben wird nur eine vorher ausgegebene Liste
   const bP = sP.buildDesign({ text: 'Raspberry Pi Pico W mit 2 Tastern, Versorgung über USB', approval: 'confirmed' }) as unknown as { coverage: { done: string[]; open: string[] }; routing: { open_after: number } }
   const keepP = (sP.board!.pourCutouts ?? []).filter(c => c.keepout && c.layer === '*' && !c.part)   // ohne die Schraubenköpfe der Befestigungslöcher
   ok(keepP.length === 1 && keepP[0].poly.length === 8 && bP.routing.open_after === 0 && bP.coverage.done.some(t => /USB-Buchse des Moduls/.test(t)) && !bP.coverage.open.some(t => /USB/.test(t)),

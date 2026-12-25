@@ -1245,14 +1245,15 @@ export class Session {
     return highSideDesign(r.power.vMin, r.power.vMax, r.loadCurrent ?? 0.5, !!r.pwm).pTot
   }
   /** Leistungsteil nachmessen: Strompfade (Kupferbreite) und – bei Plus-Schaltern – die Erwärmung mit der wirklichen Kühlfläche. */
-  private powerInfo(stage: NonNullable<ReturnType<typeof findPowerStage>>, edge?: string) {
-    const paths = stagePaths(this.need(), stage), de = (v: number, d = 1) => v.toFixed(d).replace('.', ',')
+  /** placed: Bauteile eben gesetzt, noch nicht verlegt – der Rückweg über die Masse steht erst nach dem Verlegen fest */
+  private powerInfo(stage: NonNullable<ReturnType<typeof findPowerStage>>, edge?: string, placed = false) {
+    const paths = stagePaths(this.need(), stage, !placed), de = (v: number, d = 1) => v.toFixed(d).replace('.', ',')
     const loss = stage.side === 'high' ? this.switchLoss() : undefined
     const cool = stage.side === 'high' ? stageCooling(this.need(), stage).map(c => { const rth = pfetRth(c.cm2); return { ...c, rth, dT: loss === undefined ? undefined : loss * rth } }) : []
     const hot = cool.filter(c => c.dT !== undefined && c.dT > DT_MAX + 0.5)
     return {
       switching: stage.side === 'high' ? 'Plus (High-Side)' : 'Minus (Low-Side)', rail: this.netName(stage.bus), amps: stage.busAmps, channels: stage.channels.length, edge,
-      copper_um: Math.round((this.need().copperThickness['F.Cu'] ?? 0.035) * 1000), paths: paths.map(pathText), ok: paths.every(p => p.ok) && !hot.length,
+      copper_um: Math.round((this.need().copperThickness['F.Cu'] ?? 0.035) * 1000), paths: paths.map(pathText), ...(placed ? { not_checked: 'Der Rückweg über die Masse wird erst nach dem Verlegen gemessen (release_check).' } : {}), ok: paths.every(p => p.ok) && !hot.length,
       // ehrlich zur Kühlung: nachgerechnet mit der Fläche, die das Layout wirklich angelegt hat
       ...(cool.length ? {
         cooling: `Kühlfläche je Schalter (Ausgangsfläche oben): ${cool.map(c => `${c.ref} ${de(c.cm2)} cm² → rund ${c.rth} K/W${c.dT !== undefined ? `, bei ${de(loss!, 2)} W rund ${de(c.dT, 0)} K` : ''}`).join('; ')}. ` +
@@ -1792,7 +1793,7 @@ export class Session {
       width: r2(r.w), height: r2(r.h), groups: r.groups.length, edges: r.groups.filter(g => g.edge).map(g => `${g.refs[0]}: ${g.edge}`), outside: r.outside,
       ...(r.clean ? {} : { warning: 'Die Bauteile passen auf diese Platine nicht ohne Überdeckung'
         + (r.overlaps?.length ? ` (${r.overlaps.slice(0, 8).join(', ')})` : '') + ' – größere Platine (fit: true oder set_outline) oder kleineres gap wählen.' }),
-      ...(r.stage ? { power: this.powerInfo(r.stage, r.groups.find(g => g.id === r.stage!.input)?.edge) } : {}),
+      ...(r.stage ? { power: this.powerInfo(r.stage, r.groups.find(g => g.id === r.stage!.input)?.edge, true) } : {}),
       ...(a.keep_routes ? {} : { note: 'Vorhandene Leiterbahnen wurden entfernt – danach route_all.' })
     }
   }
