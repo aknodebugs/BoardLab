@@ -77,8 +77,8 @@ console.log('Eingänge')
   ok([...netsOf(dry, 'j_di').keys()].join() === 'DI_FUSED,DI1_IN,DI2_IN,GND' && netsOf(dry, 'di_feed').has('VIN') && !netsOf(dry, 'input').has('DI_COM'), 'trockener Kontakt: Speisung, Eingänge und Masse an einer Klemme')
   ok(netsOf(sig, 'j_di').has('DI_COM') && !netsOf(sig, 'j_di').has('GND') && !has(sig, 'di_feed'), 'fremde Signale: weiter getrennt mit eigenem Bezug')
   ok(P('ESP32-S3 an 24 V mit 8 potentialfreien Kontakteingängen', { inputKind: 'dry', extras: ['inputs'], counts: { led: 0, load: 0, motor: 0, input: 8 } }).plan.blocks.filter(b => /^j_di/.test(b.block.id)).length === 2, '8 Kontakte: zwei Klemmen, jede mit Speisung und Masse')
-  const q = parseRequirements(w), g = briefing(q.req, q.known, w).questions.find(x => x.field === 'eingang.art')
-  ok(/^trockene Kontakte/.test(g?.suggest ?? '') && parseRequirements('ESP32-S3 mit 4 SPS-Eingängen 24 V').req.inputKind === 'signal', 'Endschalter: Vorschlag trockener Kontakt; SPS: getrennt')
+  const q = parseRequirements(w), g = briefing(q.req, q.known, w).effective.get('eingang.art')
+  ok(/^trockene Kontakte/.test(g ?? '') && parseRequirements('ESP32-S3 mit 4 SPS-Eingängen 24 V').req.inputKind === 'signal', 'Endschalter im Wunsch: trockener Kontakt ohne Rückfrage; SPS: getrennt')
 }
 console.log('Motoren, Busse')
 {
