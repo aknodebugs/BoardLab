@@ -116,7 +116,7 @@ function run(raw: Board, o: StressOptions): StressResult {
   /** Kurzschluss, den nur die Quelle begrenzt */
   const sourceShort = (e: PowerEntry, title: string, nets: number[], extra: string, refs: string[], boost?: Footprint) => {
     const fu = fuseOf(e), r = fu && fuseRating(fu), { w, blind } = weakest(nets), S = { group: 'Kurzschluss' as const, title, unit: 'A', refs: [e.f.ref, ...(fu ? [fu.ref] : []), ...refs], f: e.f, fault: true }
-    const cu = w ? `Die schwächste Bahn (${c.name(w.n)}) trägt ${w.a >= 60 ? 'über 60 A' : show(w.a, 'A')}` : 'Bahnen nicht verlegt oder nicht zu bestimmen'
+    const cu = w ? `${w.a >= 60 ? `${c.name(w.n)} läuft über eine breite Kupferfläche; wie viel ihre Stege an den Pads tragen, ist hier nicht gerechnet` : `Die schwächste Bahn (${c.name(w.n)}) trägt ${show(w.a, 'A')}`}` : 'Bahnen nicht verlegt oder nicht zu bestimmen'
     if (fu && r?.amps) {
       const trip = 2 * r.amps, how = `${extra}${label(fu)} trennt bei etwa dem doppelten Nennstrom (${show(trip, 'A')}). ${cu}.`, src = `${isPtc(fu) ? 'Auslösestrom rückstellender Sicherungen etwa 2 · Haltestrom' : 'Schmelzsicherung nach UL 248-14: 200 % des Nennstroms trennen'} – ${NOT_READ}; ${CU}`
       if (boost) add({ ...S, state: 'nicht geprüft', value: trip, limit: w?.a, how, source: src, missing: `Stoßstrom der Diode bzw. des Schalters an ${boost.ref}` })
@@ -159,7 +159,7 @@ function run(raw: Board, o: StressOptions): StressResult {
       if (!s || i === undefined || top === undefined) { add({ ...S, state: 'nicht geprüft', value: row?.isc ?? row?.ilim?.[1], how: `${label(f)} begrenzt den Strom vermutlich selbst; für diesen Typ ist das Verhalten bei Kurzschluss nicht hinterlegt.`, source: row?.src ?? 'Datenblatt nötig', missing: `Kurzschlussstrom und Übertemperaturschutz von ${f.value}` }); continue }
       // Eingangsnetz nur beim Linearregler: dort fließt derselbe Strom
       const lin = row?.kind === 'ldo' || g.topo === 'linear' || /LM340|78|TLV757|MCP1700|1117/i.test(s.name), { w, blind } = weakest([n, ...(lin && g.inp ? [g.inp] : [])]), p = lin && vi ? vi * i : undefined
-      const how = `${label(f)} ${s.how}${p ? `; dabei entstehen im Regler bis ${show(p, 'W')} (${show(vi!, 'V')} · ${show(i, 'A')})${p > 1 ? ', er taktet dann thermisch' : ''}` : ''}. ${w ? `Die schwächste Bahn (${c.name(w.n)}) trägt ${w.a >= 60 ? 'über 60 A' : show(w.a, 'A')}.` : 'Bahnen nicht verlegt oder nicht zu bestimmen.'}`
+      const how = `${label(f)} ${s.how}${p ? `; dabei entstehen im Regler bis ${show(p, 'W')} (${show(vi!, 'V')} · ${show(i, 'A')})${p > 1 ? ', er taktet dann thermisch' : ''}` : ''}. ${w ? `${w.a >= 60 ? `${c.name(w.n)} läuft über eine breite Kupferfläche; wie viel ihre Stege an den Pads tragen, ist hier nicht gerechnet` : `Die schwächste Bahn (${c.name(w.n)}) trägt ${show(w.a, 'A')}`}.` : 'Bahnen nicht verlegt oder nicht zu bestimmen.'}`
       const Q = { ...S, value: i, limit: w ? Math.min(w.a, 60) : undefined, how, source: `${s.src}; ${CU}` }
       if (!w || blind && w.a >= top) add({ ...Q, state: 'nicht geprüft', missing: 'Belastbarkeit der Bahnen (nicht verlegt)' })
       else if (w.a >= top) add({ ...Q, state: 'hält' })
