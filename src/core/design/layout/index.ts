@@ -1,0 +1,264 @@
+// Anordnung der ganzen Platine: Rollen (roles.ts) → Einheiten am Pin (cells.ts) → Grundriss (floor.ts) → auf die Platine
+// übertragen. Mehrere Varianten (Startwert, Seitenverhältnis) werden gerechnet und nach Kosten sortiert; verlegt und
+// ausgewählt wird in variants.ts. Rein und wiederholbar: gleiche Platine und gleiche Optionen = gleiches Ergebnis.
+import type { Board, Cutout, Footprint, Vec2 } from '../../model'
+import { isFiducial, isTestPoint } from '../../model'
+import { footprintBox, moveFootprint, rotateFootprint } from '../../edit/edit'
+import { rotate } from '../../geom'
+import { netCurrents } from '../../current/ampacity'
+import { isRectBoard, setBoardRect } from '../../schematic/toBoard'
+import { antennaArea, boxInOutline, isConnector, mouthOf, picoAntennaArea, placeGroups, r3, seedOf, type PlaceJoin, type PlaceResult, type Side } from '../place'
+import { buildCells, type Placed } from './cells'
+import { floorplan, type Area, type State, type Unit, type UnitG } from './floor'
+import { partBoxes, partGeo, shiftBox, unite, type Box, type PartG, type Rot } from './geo'
+import { analyse, type Roles } from './roles'
+
+export interface LayoutOptions {
+  /** Mindestabstand zwischen Einheiten (mm) */ gap?: number
+  /** Rand zwischen Bauteil und Kante (mm) */ margin?: number
+  /** Platine an die Bauteile anpassen; false = Umriss bleibt */ fit?: boolean
+  /** bei fit: nur dieses Maß festhalten */ width?: number; height?: number
+  aspect?: number; seed?: number; join?: PlaceJoin[]
+  /** Bauteile, die stehen bleiben */ fixed?: string[]
+  /** Kante je Stecker (Bezeichner → Seite) */ edges?: Record<string, Side>
+  /** Zahl der Varianten */ variants?: number
+  /** Zeitgrenze für alle Varianten (ms); mindestens eine wird immer gerechnet */ budgetMs?: number
+  onProgress?: (text: string) => void
+  shouldStop?: () => boolean
+}
+export interface LayoutResult extends PlaceResult {
+  cost: number; wire: number; crossings: number
+  /** false = etwas überdeckt sich oder ragt über die Platine (sie ist zu klein) */
+  clean: boolean
+  aspect: number; seed: number
+}
+
+interface Item { unit: Unit; parts: Placed[]; refs: string[]; hole?: boolean }
+const turn = (p: Placed, k: number): Placed => { const q = rotate({ x: p.x, y: p.y }, k * 90); return { fi: p.fi, d: ((p.d + k) % 4) as Rot, x: q.x, y: q.y } }
+const boxTurn = (b: Box, k: number): Box => { const p = rotate({ x: b[0], y: b[1] }, k * 90), q = rotate({ x: b[2], y: b[3] }, k * 90); return [Math.min(p.x, q.x), Math.min(p.y, q.y), Math.max(p.x, q.x), Math.max(p.y, q.y)] }
+/** Reihe aus Tastern und LEDs höchstens so lang (mm), sonst getrennt */
+const ROW_MAX = 34
+
+/** Alle Varianten, beste zuerst. */
+export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResult[] {
+  const t0 = Date.now(), stop = () => !!o.shouldStop?.()
+  const fit = o.fit ?? true, gap = Math.max(0.2, o.gap ?? 0.8), margin = o.margin ?? 1
+  const cache = new Map<number, PartG[]>(), geo = (fi: number) => { let g = cache.get(fi); if (!g) cache.set(fi, g = partGeo(board, fi)); return g }
+  const at = (ref: string) => board.footprints.findIndex(f => f.ref === ref)
+  const items: Item[] = [], skip = new Set<number>()
+
+  // ── Leistungsteil und andere vorab festgelegte Einheiten ──
+  const groups = placeGroups(board)
+  const rigid: { join: PlaceJoin; fis: number[] }[] = []
+  for (const j of o.join ?? []) { const fis = j.groups.flatMap(g => groups.get(g) ?? []).map(at).filter(i => i >= 0); if (fis.length) { rigid.push({ join: j, fis }); fis.forEach(i => skip.add(i)) } }
+  const roles = analyse(board, skip)
+  const cur = netCurrents(board)
+  const netW = board.nets.map((n, i) => i === 0 || roles.gnd[i] ? 0 : (roles.rail[i] ? 0.6 : /USB_?D|D[+-]$|CAN[HL_]|RS485_[AB]/i.test(n) ? 1.6 : 1) + Math.min(4, 0.8 * (cur.get(i)?.current ?? 0)))
+  const fixed = new Set((o.fixed ?? []).map(at).filter(i => i >= 0))
+  for (const fi of fixed) { const p = roles.parts.get(fi); if (p) { p.owner = undefined; delete p.pin } }
+  const onNets = new Map<number, Set<Item>>()
+
+  const makeUnit = (id: string, parts: Placed[], extra: Partial<Unit>, reserve: Box[] = [], front?: Side): Unit => {
+    const g = [0, 1, 2, 3].map((k): UnitG => {
+      const ps = parts.map(p => turn(p, k)), rects: Box[] = [], wings: Box[] = [], bodies: Box[] = [], pads: UnitG['pads'] = []
+      for (const p of ps) {
+        const q = geo(p.fi)[p.d], f = board.footprints[p.fi], info = roles.parts.get(p.fi)
+        rects.push(...q.rects.map(r => shiftBox(r, p.x, p.y))); wings.push(...q.wings.map(r => shiftBox(r, p.x, p.y)))
+        if (info?.kind === 'rf' || (f.pads.length >= 8 && info?.kind !== 'conn') || (info?.kind === 'conn' && f.pads.some(z => z.type === 'thru'))) bodies.push(shiftBox(q.body, p.x, p.y))
+        for (const z of q.pads) if (netW[z.net] > 0 && !pads.some(e => e.net === z.net && Math.hypot(e.x - z.x - p.x, e.y - z.y - p.y) < 1.2)) pads.push({ net: z.net, x: p.x + z.x, y: p.y + z.y })
+      }
+      for (const r of reserve) { const b = boxTurn(r, k); rects.push(b); bodies.push(b) }
+      return { rects, wings, u: unite(rects), pads, bodies }
+    })
+    return { id, g, exits: 0, ...extra, ...(front && extra.edge ? { edge: { ...extra.edge, front } } : {}) }
+  }
+  const hasRf = [...roles.parts.values()].some(p => p.kind === 'rf')
+  const connSides: Side[] = hasRf ? ['left', 'right', 'bottom'] : ['left', 'right', 'bottom', 'top']
+
+  for (const { join, fis } of rigid) {
+    const o0 = board.footprints[fis[0]].at
+    const parts = fis.map((fi): Placed => { const f = board.footprints[fi]; return { fi, d: ((Math.round(f.rot / 90) % 4 + 4) % 4) as Rot, x: f.at.x - o0.x, y: f.at.y - o0.y } })
+    const jf = fis.find(i => isConnector(board.footprints[i])), front = jf === undefined ? 'bottom' : mouthOf(board.footprints[jf]) ?? 'bottom'
+    const hull = unite(parts.flatMap(p => geo(p.fi)[p.d].rects.map(r => shiftBox(r, p.x, p.y))))
+    const res = (join.reserve ?? []).map((r): Box => [Math.max(hull[0], r[0] - o0.x), Math.max(hull[1], r[1] - o0.y), Math.min(hull[2], r[2] - o0.x), Math.min(hull[3], r[3] - o0.y)]).filter(r => r[2] > r[0] && r[3] > r[1])
+    items.push({ unit: makeUnit(join.groups[0], parts, { edge: { front, sides: join.side ? [join.side] : connSides, inset: 0 }, noisy: true }, res), parts, refs: fis.map(i => board.footprints[i].ref) })
+  }
+
+  // ── Einheiten aus den Mikro-Anordnungen ──
+  const cells = buildCells(board, roles, geo), rowCells: typeof cells = []
+  const pinName = (fi: number, re: RegExp) => board.footprints[fi].pads.some(p => re.test(p.pin ?? ''))
+  for (const c of cells) {
+    const p = roles.parts.get(c.root)!, f = board.footprints[c.root], id = p.group
+    if (fixed.has(c.root)) {
+      const rot = ((f.rot % 360) + 360) % 360, k = Math.round(rot / 90) % 4, sq = Math.abs(rot - Math.round(rot / 90) * 90) < 0.01
+      if (!sq) cache.set(c.root, exactGeo(f))
+      items.push({ unit: makeUnit(id, c.parts, { fixed: { x: f.at.x, y: f.at.y, k: ((k - c.parts[0].d + 4) % 4) as Rot } }), parts: c.parts, refs: c.parts.map(q => board.footprints[q.fi].ref) })
+      continue
+    }
+    if ((p.kind === 'button' && f.pads.length <= 6 && !/Rotary/i.test(f.lib + f.props.FootprintId)) || p.kind === 'led') { rowCells.push(c); continue }
+    const want = o.edges?.[f.ref], extra: Partial<Unit> = {}
+    if (p.kind === 'rf') Object.assign(extra, { edge: { front: 'top', sides: ['top'], inset: 0 }, radio: true })
+    else if (p.kind === 'conn') {
+      const m = geo(c.root)[c.parts[0].d].mouth
+      extra.edge = { front: m ?? 'bottom', sides: want ? [want] : connSides, inset: m ? 0 : 0.5 }
+    }
+    if (c.parts.some(q => pinName(q.fi, /^(SW|LX|PH)$/i)) && c.parts.some(q => /^L\d/i.test(board.footprints[q.fi].ref))) extra.noisy = true
+    if (/^(signal|preamp|sma|vsense)$/.test(p.block) || c.parts.some(q => /^(signal|preamp)$/.test(roles.parts.get(q.fi)?.block ?? ''))) extra.quiet = true
+    items.push({ unit: makeUnit(id, c.parts, extra), parts: c.parts, refs: c.parts.map(q => board.footprints[q.fi].ref) })
+  }
+  // ── Bedienreihe: Taster und LEDs nebeneinander, Vorderkanten bündig, gleicher Mittenabstand ──
+  if (rowCells.length) {
+    const rank = (c: typeof cells[number]) => { const f = board.footprints[c.root], v = f.value.toUpperCase(); return roles.parts.get(c.root)!.kind === 'led' ? 1000 : /RES|RST/.test(v) ? 0 : /BOOT|PROG/.test(v) ? 1 : 10 }
+    const num = (c: typeof cells[number]) => Number(/\d+/.exec(board.footprints[c.root].ref)?.[0] ?? 0)
+    const sorted = [...rowCells].sort((a, b) => rank(a) - rank(b) || num(a) - num(b))
+    const uOf = (c: typeof cells[number]) => unite(c.parts.flatMap(p => geo(p.fi)[p.d].rects.map(r => shiftBox(r, p.x, p.y))))
+    const rows: (typeof cells)[] = [], len = (l: typeof cells) => l.reduce((s, c) => { const u = uOf(c); return s + u[2] - u[0] + 0.8 }, -0.8)
+    const btn = sorted.filter(c => rank(c) < 1000), led = sorted.filter(c => rank(c) >= 1000)
+    if (btn.length && led.length && len(sorted) <= ROW_MAX) rows.push(sorted); else rows.push(...[btn, led].filter(l => l.length))
+    for (const row of rows) {
+      const parts: Placed[] = []
+      let x = 0
+      const same = new Map<string, number>(); for (const c of row) { const l = board.footprints[c.root].lib, u = uOf(c); same.set(l, Math.max(same.get(l) ?? 0, u[2] - u[0])) }
+      for (const c of row) {
+        const u = uOf(c), w = same.get(board.footprints[c.root].lib)!, bottom = Math.max(...geo(c.root)[c.parts[0].d].rects.map(r => r[3] + c.parts[0].y))
+        const dx = x + (w - (u[2] - u[0])) / 2 - u[0]
+        parts.push(...c.parts.map(p => ({ ...p, x: r3(p.x + dx), y: r3(p.y - bottom) })))
+        x += w + 0.8
+      }
+      const want = row.map(c => o.edges?.[board.footprints[c.root].ref]).find(Boolean)
+      items.push({ unit: makeUnit(roles.parts.get(row[0].root)!.group, parts, { edge: { front: 'bottom', sides: want ? [want] : connSides, inset: 0.6 } }), parts, refs: parts.map(p => board.footprints[p.fi].ref) })
+    }
+  }
+  // ── Befestigungslöcher ──
+  const holes = [...roles.parts.values()].filter(p => p.kind === 'hole').map(p => p.fi)
+  for (const fi of holes) { const f = board.footprints[fi]; items.push({ unit: makeUnit(f.ref, [{ fi, d: 0, x: 0, y: 0 }], { fixed: { x: f.at.x, y: f.at.y, k: 0 } }), parts: [{ fi, d: 0, x: 0, y: 0 }], refs: [f.ref], hole: true }) }
+  if (!items.length) return []
+  for (const it of items) for (const n of new Set(it.unit.g[0].pads.map(p => p.net))) (onNets.get(n) ?? onNets.set(n, new Set()).get(n)!).add(it)
+  for (const it of items) it.unit.exits = [...new Set(it.unit.g[0].pads.map(p => p.net))].filter(n => onNets.get(n)!.size > 1).length
+
+  // ── Größe und Varianten ──
+  const units = items.map(i => i.unit), bb = board.bbox, W0 = bb.maxX - bb.minX, H0 = bb.maxY - bb.minY
+  const need = units.reduce((s, u) => s + u.g[0].rects.reduce((a, r) => a + (r[2] - r[0] + gap) * (r[3] - r[1] + gap), 0), 0)
+  const plain = isRectBoard(board)
+  const holeAt = (w: number, h: number) => {
+    const hs = items.filter(i => i.hole)
+    hs.forEach((it, k) => {
+      const u = it.unit.g[0].u, a = Math.max(u[2], -u[0]) + 0.5, b = Math.max(u[3], -u[1]) + 0.5, two = hs.length === 2 ? [0, 3] : [0, 1, 2, 3]
+      const c = two[k % two.length], n = Math.floor(k / 4), dx = n * (w - 2 * a) / (Math.ceil(hs.length / 4) || 1)
+      it.unit.fixed = { x: r3(c % 2 ? w - a - dx : a + dx), y: r3(c >= 2 ? h - b : b), k: 0 }
+    })
+  }
+  const steps = Math.round(4000 + 550 * units.length)
+  let known = 0   // Flächenfaktor, mit dem die letzte Variante aufging
+  const seed0 = seedOf(o.seed) % 100000
+  const run = (area: Area, seed: number, st: number, start?: State[]) => floorplan(units, area, { gap, margin, steps: st, seed, netW, stop, start })
+  const out: LayoutResult[] = [], n = Math.max(1, o.variants ?? 1)
+  const aspects = o.aspect ? [o.aspect] : hasRf ? [1.35, 1.1, 1.6, 0.85] : [1.4, 1.15, 1.7, 1]
+  const late = () => stop() || (o.budgetMs !== undefined && Date.now() - t0 > o.budgetMs)
+  for (let v = 0; v < n; v++) {
+    if (v && late()) break
+    o.onProgress?.(`Anordnung: Variante ${v + 1} von ${n}`)
+    const seed = seed0 + v * 101 + 1
+    if (!fit) {
+      const area: Area = { x0: bb.minX, y0: bb.minY, x1: bb.maxX, y1: bb.maxY, ...(plain ? {} : { loops: board.outline }) }
+      let r = run(area, seed, steps * 6)
+      for (let k = 1; k < 3 && r.bad > 0 && !stop(); k++) { const q = run(area, seed + 13 * k, steps * 6); if (q.bad < r.bad) r = q }
+      out.push(finish(r.st, W0, H0, r, W0 / H0, seed))
+      continue
+    }
+    const a = aspects[v % aspects.length]
+    const dims = (s: number): [number, number] => {
+      const A = need * s
+      let w = o.width ?? Math.sqrt(A * a), h = o.height ?? Math.sqrt(A / a)
+      if (o.width && !o.height) h = A / o.width
+      if (o.height && !o.width) w = A / o.height
+      return [Math.ceil(w * 2) / 2, Math.ceil(h * 2) / 2]
+    }
+    let s = known || 1.5, lo = 0, hi = Infinity, good: { st: State[]; w: number; h: number } | null = null
+    for (let k = 0; k < 12 && !stop(); k++) {
+      const [w, h] = dims(s); holeAt(w, h)
+      let r = run({ x0: 0, y0: 0, x1: w, y1: h }, seed + k, steps)
+      if (r.bad > 0) { const q = run({ x0: 0, y0: 0, x1: w, y1: h }, seed + k, steps, r.st); if (q.bad < r.bad) r = q }
+      if (r.bad === 0) { hi = s; good = { st: r.st, w, h } } else lo = s
+      if (hi < Infinity && lo > 0 && hi / lo < 1.06) break
+      s = hi === Infinity ? s * 1.18 : lo ? Math.sqrt(lo * hi) : s * 0.88
+    }
+    if (!good) { const [w, h] = dims(s * 1.3); good = { st: units.map(() => ({ x: w / 2, y: h / 2, k: 0 as Rot })), w, h } }
+    else known = hi
+    // auf der gefundenen Größe gründlich: neu und vom gefundenen Stand aus, das Bessere gilt
+    const [w, h] = known ? dims(known * 1.05) : [good.w, good.h], area: Area = { x0: 0, y0: 0, x1: w, y1: h }
+    holeAt(w, h)
+    const c1 = run(area, seed + 50, steps * 5), c2 = run(area, seed + 51, steps * 3, good.st)
+    const r = (c1.bad > 0) !== (c2.bad > 0) ? (c1.bad > 0 ? c2 : c1) : c1.cost <= c2.cost ? c1 : c2
+    out.push(finish(r.st, w, h, r, a, seed))
+  }
+  return out.sort((a, b) => Number(b.clean) - Number(a.clean) || a.outside.length - b.outside.length || a.cost - b.cost)
+
+  /** Bauteil in seiner wirklichen, schrägen Lage (nur für feststehende Teile) – für alle vier Drehungen gleich */
+  function exactGeo(f: Footprint): PartG[] {
+    const g = partBoxes(f), rel = (b: Box) => shiftBox(b, -f.at.x, -f.at.y), rects = [rel(footprintBox(f))]
+    const one: PartG = { rects, wings: g.wings.map(rel), body: rects[0], u: rects[0], pads: f.pads.filter(p => p.net > 0 && p.type !== 'np_thru').map(p => ({ net: p.net, x: p.at.x - f.at.x, y: p.at.y - f.at.y, hw: p.size.x / 2, hh: p.size.y / 2, num: p.num, pin: p.pin ?? '' })) }
+    return [one, one, one, one]
+  }
+
+  function finish(st: State[], w: number, h: number, r: { cost: number; wire: number; cross: number; bad: number }, aspect: number, seed: number): LayoutResult {
+    const placed = new Set<number>(), oldKeep = keepAreas(board)
+    let b = board
+    const groupsOut: PlaceResult['groups'] = []
+    items.forEach((it, i) => {
+      const s = st[i], u = it.unit.g[s.k].u
+      groupsOut.push({ id: it.unit.id, refs: it.refs, x: r3(s.x + u[0]), y: r3(s.y + u[1]), ...(s.side && !it.hole ? { edge: s.side } : {}) })
+      for (const p0 of it.parts) {
+        placed.add(p0.fi)
+        if (fixed.has(p0.fi)) continue
+        const p = turn(p0, s.k), f = b.footprints[p.fi]
+        const deg = p.d * 90 - f.rot
+        if (deg) b = rotateFootprint(b, p.fi, deg)
+        const x = r3(s.x + p.x), y = r3(s.y + p.y)
+        b = moveFootprint(b, p.fi, { x: x - f.at.x, y: y - f.at.y })
+      }
+    })
+    if (fit) b = setBoardRect({ ...b, bbox: { minX: 0, minY: 0, maxX: w, maxY: h } }, w, h)
+    const n360 = (v: number) => { const q = ((v % 360) + 360) % 360; return Math.abs(q - 360) < 1e-9 ? 0 : q }
+    b = {
+      ...b, footprints: b.footprints.map((f, i) => placed.has(i) ? { ...f, at: { x: r3(f.at.x), y: r3(f.at.y) }, rot: n360(f.rot), pads: f.pads.map(q => ({ ...q, rot: n360(q.rot) })), texts: f.texts.map(t => ({ ...t, rot: n360(t.rot) })) } : f),
+      models3d: b.models3d?.map(m => ({ ...m, rot: n360(m.rot) }))
+    }
+    // Passermarken und Prüfpunkte an ihrer Ecke halten (wie bisher)
+    if (fit) b.footprints.forEach((f, i) => {
+      if (placed.has(i) || !(isFiducial(f) || isTestPoint(f))) return
+      const p = f.at, nx = p.x - bb.minX <= bb.maxX - p.x ? p.x - bb.minX : w - (bb.maxX - p.x), ny = p.y - bb.minY <= bb.maxY - p.y ? p.y - bb.minY : h - (bb.maxY - p.y)
+      b = moveFootprint(b, i, { x: r3(nx - p.x), y: r3(ny - p.y) })
+    })
+    const keep = keepAreas(b), same = (p: Vec2[], q: Vec2[]) => p.length === q.length && p.every((z, k) => Math.abs(z.x - q[k].x) < 2e-3 && Math.abs(z.y - q[k].y) < 2e-3)
+    if (keep.length || oldKeep.length) {
+      const cut: Cutout[] = [...(b.pourCutouts ?? []).filter(c => !(c.keepout && c.layer === '*' && !c.sketch && [...oldKeep, ...keep].some(k => same(k, c.poly)))), ...keep.map(poly => ({ layer: '*', poly, keepout: true }))]
+      b = { ...b, pourCutouts: cut.length ? cut : undefined }
+    }
+    const outside: string[] = [], boxes = new Map<number, Box[]>()
+    for (const i of placed) { const f = b.footprints[i], bx = partBoxes(f).rects; boxes.set(i, bx); if (!bx.every(x => boxInOutline(x, b.outline))) outside.push(f.ref) }
+    const touch = (x: Box, y: Box) => x[0] < y[2] && x[2] > y[0] && x[1] < y[3] && x[3] > y[1]
+    b.footprints.forEach((f, i) => { if (!placed.has(i) && f.ref && (!boxInOutline(footprintBox(f), b.outline) || ((isFiducial(f) || isTestPoint(f)) && [...boxes.values()].some(l => l.some(x => touch(footprintBox(f), x)))))) outside.push(f.ref) })
+    return { board: b, w, h, groups: groupsOut, outside: [...new Set(outside)], cost: r.cost + 0.08 * w * h, wire: r.wire, crossings: r.cross, clean: r.bad === 0 && !outside.length, aspect, seed }
+  }
+}
+
+/** Sperrflächen der Funkmodule: Antennenfeld und die Flügel links und rechts daneben, soweit sie auf der Platine liegen. */
+export function keepAreas(b: Board): Vec2[][] {
+  const out: Vec2[][] = [], bb = b.bbox
+  for (const f of b.footprints) {
+    const a = antennaArea(f) ?? picoAntennaArea(f)
+    if (a) out.push(a)
+    const ax = a?.map(p => p.x) ?? [], ay = a?.map(p => p.y) ?? []
+    for (const w0 of partBoxes(f).wings) {
+      // bis an das Antennenfeld heran – sonst bliebe dazwischen ein schmaler Kupferstreifen
+      const w = w0.slice() as Box, near = (v: number, q: number[]) => q.find(z => Math.abs(z - v) < 1)
+      w[0] = near(w[0], ax) ?? w[0]; w[2] = near(w[2], ax) ?? w[2]; w[1] = near(w[1], ay) ?? w[1]; w[3] = near(w[3], ay) ?? w[3]
+      const x0 = r3(Math.max(w[0], bb.minX)), y0 = r3(Math.max(w[1], bb.minY)), x1 = r3(Math.min(w[2], bb.maxX)), y1 = r3(Math.min(w[3], bb.maxY))
+      if (x1 - x0 > 0.3 && y1 - y0 > 0.3) out.push([{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }])
+    }
+  }
+  return out
+}
+/** Beste Anordnung ohne Verlegen. */
+export const layoutBoard = (board: Board, o: LayoutOptions = {}): LayoutResult | null => layoutVariants(board, o)[0] ?? null

@@ -28,7 +28,8 @@ const NEAR = 0.15
 const ROTS: Rot[] = [0, 1, 2, 3]
 
 const padBox = (p: PadG, x: number, y: number): Box => [x + p.x - p.hw, y + p.y - p.hh, x + p.x + p.hw, y + p.y + p.hh]
-const hits = (a: Box, b: Box, g: number) => a[0] < b[2] + g - 1e-6 && a[2] + g - 1e-6 > b[0] && a[1] < b[3] + g - 1e-6 && a[3] + g - 1e-6 > b[1]
+// Toleranz 0,002 mm: die Lagen sind auf 0,001 mm gerundet
+const hits = (a: Box, b: Box, g: number) => a[0] < b[2] + g - 2e-3 && a[2] + g - 2e-3 > b[0] && a[1] < b[3] + g - 2e-3 && a[3] + g - 2e-3 > b[1]
 const crossing = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number) => {
   const o = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) => (qx - px) * (ry - py) - (qy - py) * (rx - px)
   return o(ax, ay, bx, by, cx, cy) * o(ax, ay, bx, by, dx, dy) < -1e-9 && o(cx, cy, dx, dy, ax, ay) * o(cx, cy, dx, dy, bx, by) < -1e-9
@@ -226,6 +227,16 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
     }
     if (!b) return
     const g = geo(esd.fi)[b.d], top = Math.min(...j.rects.map(r => r[1]))
-    put(esd.fi, b.d, Math.round(cx * 20) / 20, top - 0.5 - g.u[3])
+    const ex = Math.round(cx * 20) / 20, base = top - 0.5
+    put(esd.fi, b.d, ex, base - g.u[3])
+    // CC-Widerstände links und rechts daneben auf gleicher Höhe, der CC-Anschluss zeigt zur Buchse
+    const cc = sats.filter(s => left.has(s.fi) && s.owner === root && s.kind === 'pass' && geo(s.fi)[0].pads.length === 2).map(s => {
+      const n = geo(s.fi)[0].pads.map(p => p.net).find(n => !gnd[n] && !roles.rail[n]), at = j.pads.filter(p => p.net === n)
+      return { s, n, x: at.length ? at.reduce((v, p) => v + p.x, 0) / at.length : 0 }
+    }).filter(c => c.n !== undefined).sort((a, z) => a.x - z.x)
+    if (cc.length === 2) cc.forEach((c, k) => {
+      const d = ROTS.find(r => { const ps = geo(c.s.fi)[r].pads; return ps.find(p => p.net === c.n)!.y > ps.find(p => p.net !== c.n)!.y + 0.1 })!, q = geo(c.s.fi)[d]
+      put(c.s.fi, d, k ? ex + g.u[2] + NEAR - q.u[0] : ex + g.u[0] - NEAR - q.u[2], base - q.u[3])
+    })
   }
 }

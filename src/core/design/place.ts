@@ -53,7 +53,7 @@ const fpName = (f: Footprint) => { const id = fpId(f); return id.slice(id.indexO
 export const isAntenna = (f: Footprint) => /^RF_Module:/i.test(fpId(f)) && /ESP32|ESP-|WROOM|WROVER/i.test(fpId(f)) && !/\dUE?$/i.test(fpName(f))
 // Stromkette links → rechts: Eingang, Schutz, Regler, MCU, Peripherie (Kennung des Bausteins vor dem Doppelpunkt)
 const RANK: Record<string, number> = { usbc: 0, pwr_in: 0, lipo: 1, revpol: 1, buck5v: 2, buck3v3: 3, ldo3v3: 3, vsys_feed: 3, esp32s3: 4, esp32wroom32: 4, esp32c3: 4, esp8266: 4, pico: 4, picow: 4, atmega328: 4 }
-const POWER_IN = /^(VBUS|VIN|V_IN|VCC_IN|PWR_IN|\+?VBAT|BAT\+?|VBATT)$/i
+export const POWER_IN = /^(VBUS|VIN|V_IN|VCC_IN|PWR_IN|\+?VBAT|BAT\+?|VBATT)$/i
 
 const shapeBox = (s: Shape, e: (p: Vec2) => void) => {
   if (s.t === 'line') { e(s.a); e(s.b) } else if (s.t === 'arc') { e(s.a); e(s.m); e(s.b) }
@@ -189,7 +189,7 @@ export function antennaArea(f: Footprint): Vec2[] | null {
 //    den ungerundeten Abstand), denn bündig geht vor Raster. ──
 const G = 0.05
 const gUp = (v: number) => Math.ceil(v / G - 1e-6) * G, gDown = (v: number) => Math.floor(v / G + 1e-6) * G, gRound = (v: number) => Math.round(v / G) * G
-const r3 = (v: number) => Math.round(v * 1000) / 1000
+export const r3 = (v: number) => Math.round(v * 1000) / 1000
 
 interface Variant {
   deg: number

@@ -713,7 +713,10 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
 
     // ---------- 3 Schaltplan und Platzierung ----------
     current = 'schaltplan'; phase(current, 'läuft')
-    const built = await call<{ parts: number; board: { width: number; height: number; layers: number }; edges: string[]; schematic_warnings: string[] }>('build_design', { ...designArgs(req), route: false })
+    const built = await call<{ parts: number; board: { width: number; height: number; layers: number }; edges: string[]; schematic_warnings: string[]; pins_swapped?: string; gpio?: Plan['gpio']; decisions?: string[]; too_small?: string }>('build_design', { ...designArgs(req), route: false })
+    // die Anordnung hat Pins getauscht: Plan und Bericht zeigen die gebaute Belegung
+    if (built.pins_swapped && built.gpio) { plan = { ...plan, gpio: built.gpio, ...(built.decisions ? { decisions: built.decisions } : {}) }; showPlan(plan); log(built.pins_swapped) }
+    if (built.too_small) log(built.too_small, 'warnung')
     for (const w of built.schematic_warnings.slice(0, 5)) log('Schaltplan: ' + w, 'warnung')
     phase(current, 'fertig', `${built.parts} Bauteile auf ${built.board.width} × ${built.board.height} mm, ${built.board.layers} Lagen`)
 

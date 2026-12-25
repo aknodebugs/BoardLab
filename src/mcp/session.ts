@@ -16,7 +16,10 @@ import { decisionText, planDesign, type DesignPlan } from '../core/design/plan'
 import { DT_MAX, GATE_DRIVER, HIGHSIDE_PWM_VMAX, HIGHSIDE_VMAX, HIGHSIDE_VMIN, highSideDesign, highSideMaxAmps, PFET, pfetRth } from '../core/design/loads'
 import { applySuggestions, fmtCost, resolvePick, suggest } from '../core/design/suggest'
 import { buildFromPlan, planSymbols } from '../core/design/build'
-import { autoPlace } from '../core/design/place'
+import { candidates, smallestFor, tidyRefs, type Candidate, type PlaceArgs } from './layout'
+import { swapPins } from '../core/design/layout/pinswap'
+import { routeBest } from '../core/design/layout/variants'
+import { addHoles, HOLE_FP } from '../core/design/layout/holes'
 import { netCurrents, trackLoads, viaCurrent } from '../core/current/ampacity'
 import { arrangePowerStage, clearPowerCopper, findPowerStage, pathText, powerCopper, powerPaths, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import { scoreDesign } from '../core/design/score'
@@ -99,6 +102,8 @@ const POWER_NET = /^(A|D|P)?GND\d*$|^VSS$|^[+-]\d+V\d*$|^V(CC|DD|EE|BUS|IN|BAT|S
 const bare = (n: string) => n.replace(/^\//, '').toUpperCase()
 /** So lange verlegt route_all höchstens am Stück (ms); danach gilt der beste Stand, ein weiterer Aufruf macht weiter */
 const ROUTE_MS = 50_000
+/** build_design: so lange dürfen die Varianten der Anordnung zusammen verlegt werden */
+const BUILD_MS = 40_000
 /** Braucht die Stromschiene mit 35 µm Kupfer mehr als diese Breite (mm), baut build_design mit 70 µm (2 oz). */
 const THICK_FROM = 12
 /** Kupferflächen, deren Umriss die alte Platinenkontur war (Masse über die ganze Platine), auf die neue Kontur setzen. */
@@ -1339,7 +1344,7 @@ export class Session {
       // Auftragserfüllung: was vom Wunsch im Plan steckt (done) und was nicht (open) – die Punkte von score_design bewerten nur das Layout
       coverage: coverage(req, plan.blocks.map(b => b.block.id), dropped),
       blocks: plan.blocks.map(b => ({ id: b.block.id, title: b.block.title, rename: b.rename, why: b.why })),
-      gpio: plan.gpio,
+      gpio: plan.gpio.map(g => ({ signal: g.signal, pin: g.pin, why: g.why })),
       decisions: plan.decisions.map(decisionText),
       // Versorgungsbaum: woher jede Spannung kommt – so dem Nutzer erklären, nichts dazuerfinden
       supply: plan.supply.lines,
@@ -1355,7 +1360,7 @@ export class Session {
     // ohne Angaben gilt der letzte plan_design – neu gerechnet, damit Antworten des Nutzers seitdem (ask_user) zählen
     const args: DesignArgs | null = a.text || a.requirements ? a : this.lastArgs ? { ...this.lastArgs, ...(a.answers ? { answers: a.answers } : {}), ...(a.drop_missing ? { drop_missing: a.drop_missing } : {}) } : null
     const got = args ? this.requirementsOf(args) : null
-    const plan = got ? planDesign(got.req) : this.plan
+    let plan = got ? planDesign(got.req) : this.plan!
     if (!plan) throw new Error('Kein Plan – erst plan_design mit dem Wunsch des Nutzers (text) aufrufen oder text/requirements angeben. Wurde gerade abgebrochen oder angehalten, ist die Sitzung neu gestartet: Plan und Zwischenstände von vorher sind dann weg.')
     if (plan.blocking?.length) {
       const kept = got?.kept ?? []
@@ -1396,23 +1401,47 @@ export class Session {
       .sort((x, y) => y[1] - x[1])[0]?.[0] : undefined
     this.netClassesFor(plan, heavy, stageNets)
     this.planFor = plan
-    let placed = this.autoPlace({})
+    const wish = plan.req.board, holeFp = wish.holes?.n ? this.loadFootprint(HOLE_FP[wish.holes.d]) : null
+    if (wish.holes?.n && holeFp) this.board = addHoles(this.need(), wish.holes, holeFp)
+    // Wunschmaß: beide Maße fest = Umriss bleibt, nur eines = das andere richtet sich nach den Bauteilen
+    const sized: PlaceArgs = wish.w && wish.h ? { fit: false } : wish.w ? { width: wish.w } : wish.h ? { height: wish.h } : {}
+    let list = this.placeList(sized, 5, 10_000)
+    // Pins am Controller tauschen, wenn sich dadurch klar weniger kreuzt: Plan und Schaltplan neu, danach noch einmal anordnen
+    const better = this.swapPlan(plan, list[0])
+    let pinNote = ''
+    if (better) {
+      const keep = { sch: this.sch(), board: this.need(), list, plan }
+      this.setSch(buildFromPlan({ ...this.sch(), symbols: [], wires: [], labels: [], nc: [] }, better.plan, defs).sch)
+      this.syncToBoard()
+      const l2 = this.placeList(sized, 5, 10_000)
+      if (l2[0].clean && l2[0].cost < list[0].cost * 0.97) { list = l2; plan = better.plan; pinNote = better.text } else { this.board = keep.board }
+    }
+    this.plan = this.planFor = plan
+    let placed = this.takePlace(list[0], sized), tight = ''
+    if (!list[0].clean && wish.w && wish.h) {
+      const min = smallestFor(this.need(), sized, wish.w, wish.h)
+      tight = `Auf ${String(wish.w).replace('.', ',')} × ${String(wish.h).replace('.', ',')} mm passen die Bauteile einseitig nicht ohne Überdeckung${list[0].outside.length ? ` (über der Kante: ${list[0].outside.slice(0, 8).join(', ')})` : ''}.${min ? ` Gebraucht werden etwa ${String(min.w).replace('.', ',')} × ${String(min.h).replace('.', ',')} mm.` : ''} Den Nutzer fragen: größere Platine oder weniger Funktionen – so nicht fertigen.`
+    }
     // 4 Lagen: GND auf beiden Innenlagen, Signale außen – jede Signallage hat eine Bezugsfläche direkt daneben (EMV)
     const ground = this.need().nets.find(n => bare(n) === 'GND'), power = heavy && this.need().nets.find(n => bare(n) === bare(heavy))
-    if (ground) this.board = addPlanes(this.need(), four ? [{ layer: 'In1.Cu', net: ground }, { layer: 'In2.Cu', net: power || ground }] : [{ layer: 'B.Cu', net: ground }, { layer: 'F.Cu', net: ground }])
-    // Schraubklemmen voll an die Massefläche: der Rückstrom der Lasten fließt dort
-    if (stage) this.commit(solidTerminals(this.need()))
-    let routed = a.route === false ? null : this.routeAll({})
-    // bleibt etwas offen: einmal mit mehr Abstand neu platzieren und verlegen, das bessere Ergebnis behalten –
-    // eine einfache Platine soll nicht mit einer offenen Verbindung abgeliefert werden
-    if (routed && routed.open_after > 0) {
-      const keep = { board: this.board, placed, routed }
-      try {
-        const p2 = this.autoPlace({ gap: 2.5 })
-        const r2 = this.routeAll({})
-        if (r2.open_after < routed.open_after) { placed = p2; routed = r2 } else this.board = keep.board
-      } catch { this.board = keep.board }
+    // Flächen anlegen; Schraubklemmen voll an die Massefläche: der Rückstrom der Lasten fließt dort
+    const planes = () => {
+      if (ground) this.board = addPlanes(this.need(), four ? [{ layer: 'In1.Cu', net: ground }, { layer: 'In2.Cu', net: power || ground }] : [{ layer: 'B.Cu', net: ground }, { layer: 'F.Cu', net: ground }])
+      if (stage) this.commit(solidTerminals(this.need()))
     }
+    let routed: ReturnType<Session['routeAll']> | null = null
+    if (a.route === false) planes()
+    else {
+      // die besten Anordnungen verlegen und die beste behalten (offen → Vias → Länge)
+      const best = routeBest(list, l => {
+        const p = this.takePlace(l as Candidate, sized)
+        planes()
+        const r = this.routeAll({})
+        return { board: this.need(), open: r.open_after, info: { p, r } }
+      }, { most: 3, budgetMs: BUILD_MS, onProgress: t => this.step?.(t) })!
+      this.board = best.board; placed = best.info.p; routed = best.info.r
+    }
+    this.board = tidyRefs(this.need()).board
     // Leistungsteil nach dem Verlegen noch einmal messen: Masseflächen und Leiterbahnen stehen erst jetzt
     const stage2 = placed.power ? findPowerStage(this.need()) : null
     const powerRep = placed.power && stage2 ? this.powerInfo(stage2, placed.power.edge) : placed.power
@@ -1424,9 +1453,11 @@ export class Session {
       board: { width: placed.width, height: placed.height, layers: this.need().copperLayers.length }, edges: placed.edges,
       ...(routed ? { routing: { open_after: routed.open_after, still_open: routed.still_open, seconds: routed.seconds } } : {}),
       ...(powerRep ? { power: powerRep } : {}),
+      ...(pinNote ? { pins_swapped: pinNote, decisions: plan.decisions.map(decisionText) } : {}), gpio: plan.gpio.map(g => ({ signal: g.signal, pin: g.pin, why: g.why })),
+      ...(tight ? { too_small: tight } : {}),
       ...(thick ? { copper: '70 µm Kupfer (2 oz) auf beiden Lagen – beim Bestellen so angeben; mit 35 µm trüge die Zuleitung den Strom nicht.'
         + (lifted?.changed.length ? ` Restring für 2 oz (JLCPCB: 0,254 mm) angehoben: ${[...new Set(lifted.changed.map(c => `${c.ref} Pad ${c.pad} ${String(+c.from.toFixed(3)).replace('.', ',')} → ${String(+c.to.toFixed(3)).replace('.', ',')} mm`))].join(', ')} – Kupfer um die Bohrung vergrößert, Bohrung unverändert.` : '') } : {}),
-      coverage: coverage(plan.req, plan.blocks.map(b => b.block.id), this.planDropped),
+      coverage: coverage(plan.req, plan.blocks.map(b => b.block.id), this.planDropped, this.boardFacts()),
       next: 'score_design bewertet die Layout-Qualität (nicht, ob der Wunsch erfüllt ist – das steht in coverage; offene Punkte dem Nutzer nennen).'
     }
   }
@@ -1455,24 +1486,39 @@ export class Session {
    * Hat die Platine einen Leistungsteil (Netze mit Stromangabe, die als Leiterbahn zu breit würden), wird er als eigene Zone
    * an eine Kante gesetzt und bekommt Kupferflächen statt Leiterbahnen (power: false schaltet das ab).
    */
-  autoPlace(a: { gap?: number; margin?: number; fit?: boolean; seed?: number; aspect?: number; keep_routes?: boolean; power?: boolean; power_edge?: string }) {
-    let b = this.need()
-    if (!a.keep_routes && (b.tracks.length || b.vias.length)) b = { ...b, tracks: [], vias: [], edited: true }
-    const hadFirm = !!b.pours?.some(p => p.firm)
-    b = clearPowerCopper(b)
-    const stage = a.power === false ? null : findPowerStage(b)
-    const side = a.power_edge && ['left', 'right', 'bottom', 'top'].includes(a.power_edge) ? a.power_edge as 'left' | 'right' | 'bottom' | 'top' : undefined
-    const arr = stage ? arrangePowerStage(b, stage, { side }) : null
-    const r = autoPlace(arr?.board ?? b, { gap: a.gap, margin: a.margin, fit: a.fit ?? true, seed: a.seed, aspect: a.aspect, ...(arr ? { join: [arr.join] } : {}) })
-    // Flächen, die die ganze Platine bedeckten (Masse), folgen dem neuen Umriss
-    const nb = followOutline(b, r.board)
-    this.commit(stage ? powerCopper(nb, stage) : hadFirm ? refillZones(nb).board : nb)
+  autoPlace(a: PlaceArgs) {
+    for (const r of [...(a.fixed ?? []), ...Object.keys(a.edges ?? {})]) if (!this.need().footprints.some(f => f.ref === r)) throw new Error(`Bauteil ${r} gibt es auf der Platine nicht.`)
+    return this.takePlace(this.placeList(a, 4, 15_000)[0], a)
+  }
+  /** Bessere Pinbelegung für die Anordnung l – null, wenn sich nichts klar verbessert */
+  private swapPlan(plan: DesignPlan, l: Candidate): { plan: DesignPlan; text: string } | null {
+    const pads = l.board.footprints.map(f => f.pads.length), group = this.need().schematic?.symbols.filter(y => y.place && plan.gpio.length && y.place.group.startsWith(plan.req.mcu + ':')).map(y => y.ref) ?? []
+    const mcu = l.board.footprints.map((f, i) => i).filter(i => group.includes(l.board.footprints[i].ref)).sort((x, y) => pads[y] - pads[x])[0]
+    if (mcu === undefined || !plan.gpio.length) return null
+    const sig = plan.gpio.filter(g => g.allowed).map(g => ({ signal: g.signal, pin: g.pin, can: (p: string) => g.allowed!.includes(p) }))
+    const r = swapPins(l.board, mcu, sig, [...new Set(plan.gpio.flatMap(g => g.allowed ?? []))])
+    if (!r) return null
+    const next = planDesign(plan.req, r.pins)
+    if (next.blocking?.length || next.gpio.length !== plan.gpio.length) return null
+    return { plan: next, text: `Pins nach der Lage getauscht (Kreuzungen am Controller ${r.crossBefore} → ${r.crossAfter}): ${next.gpio.filter(g => plan.gpio.find(q => q.signal === g.signal)?.pin !== g.pin).map(g => `${g.signal} → ${g.pin}`).join(', ')}` }
+  }
+  /** Varianten der Anordnung, beste zuerst (die Platine bleibt unverändert) */
+  private placeList(a: PlaceArgs, variants: number, budgetMs: number): Candidate[] {
+    const list = candidates(this.need(), a, { variants, budgetMs, follow: followOutline, onProgress: t => this.step?.(t) })
+    if (!list.length) throw new Error('Auf der Platine stehen keine Bauteile, die sich anordnen lassen – erst sync_to_board.')
+    return list
+  }
+  private takePlace(r: Candidate, a: PlaceArgs) {
+    this.commit(tidyRefs(r.ready).board)
     return {
       width: r2(r.w), height: r2(r.h), groups: r.groups.length, edges: r.groups.filter(g => g.edge).map(g => `${g.refs[0]}: ${g.edge}`), outside: r.outside,
-      ...(stage ? { power: this.powerInfo(stage, r.groups.find(g => g.id === stage.input)?.edge) } : {}),
+      ...(r.clean ? {} : { warning: 'Die Bauteile passen auf diese Platine nicht ohne Überdeckung – größere Platine (fit: true oder set_board_size) oder kleineres gap wählen.' }),
+      ...(r.stage ? { power: this.powerInfo(r.stage, r.groups.find(g => g.id === r.stage!.input)?.edge) } : {}),
       ...(a.keep_routes ? {} : { note: 'Vorhandene Leiterbahnen wurden entfernt – danach route_all.' })
     }
   }
+  /** gebautes Maß und Zahl der Befestigungslöcher für die Auftragserfüllung */
+  private boardFacts() { const b = this.need(); return { w: b.bbox.maxX - b.bbox.minX, h: b.bbox.maxY - b.bbox.minY, holes: b.footprints.filter(f => /MountingHole/i.test(f.props.FootprintId ?? f.lib)).length } }
   /** Kupferfläche über die ganze Platine auf einer Lage (z. B. GND unten). */
   addPour(a: { layer: string; net: string }) {
     const b = this.need(), layer = /^top$/i.test(a.layer) ? 'F.Cu' : /^bottom$/i.test(a.layer) ? 'B.Cu' : a.layer
@@ -1487,7 +1533,7 @@ export class Session {
     const s = scoreDesign(this.need(), { qty: a.qty ?? this.built?.req.qty, switchLoss: this.switchLoss() })
     // Auftragserfüllung neben der Note: die Punkte bewerten nur das Layout, nicht, ob der Wunsch erfüllt ist
     // (nur für die Platine, die build_design aus diesem Plan gebaut hat – nicht für eine geöffnete oder eine Planvariante)
-    const cov = this.built ? coverage(this.built.req, this.built.blocks.map(b => b.block.id), this.builtDropped) : undefined
+    const cov = this.built ? coverage(this.built.req, this.built.blocks.map(b => b.block.id), this.builtDropped, this.boardFacts()) : undefined
     return { score: s.score, grade: s.grade, ...(s.sum !== s.score ? { points_before_gates: s.sum } : {}), checked: s.coverage.text, coverage: cov?.text, gates: s.gates, parts: s.parts.map(p => ({ part: p.label, points: p.points, max: p.max, detail: p.detail })), hints: s.hints, facts: s.facts }
   }
   /** Fertigungsdaten (Gerber, Bohrdaten, IPC-356, Stückliste, Bestückungsliste) als ZIP in einen Ordner, dazu Projekt und Bericht. */
