@@ -99,6 +99,10 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
       else { const e = t.filter(q => q.c === own); if (e.length) t = e }
       if (t.length) goal.set(n, t)
     }
+    // Pull-up eines Pins auf der anderen Seite des Moduls: an die Versorgung, das langsame Signal läuft hinüber. Sonst zöge der
+    // Widerstand die Versorgungsleitung an der Antennenkante entlang um das Modul.
+    const nets0 = [...goal.keys()].filter(n => !gnd[n]), railN = nets0.find(n => roles.rail[n]), sigN = nets0.find(n => !roles.rail[n]), at = (n: number) => goal.get(n)!.filter(q => q.c === cell[0]).map(q => q.x)
+    const over = me.kind === 'rf' && own === cell[0] && /^R\d/i.test(s.ref) && nets0.length === 2 && railN !== undefined && sigN !== undefined && at(railN).length > 0 && at(sigN).length > 0 && at(railN).every(a => at(sigN).every(b => a * b < 0 || Math.abs(a - b) > 12))
     const small = s.farad !== undefined && !(s.farad >= 1e-6), wPin = s.pin ? (small ? 5 : 3) : 1.5, wGnd = s.pin ? 1.2 : 0.15
     // Pins, deren Leitung die Einheit verlässt oder zu einem noch fehlenden Teil führt: ihr Ausgang bleibt frei
     const exits: { net: number; b: Box }[] = []
@@ -146,7 +150,7 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
         const b = padBox(p, x, y)
         let m = Infinity
         for (const q of t) { const v = gapOf(b, q.b) + 0.25 * Math.min(Math.abs(b[0] + p.hw - q.x), Math.abs(b[1] + p.hh - q.y)); if (v < m) m = v }
-        c += (gnd[p.net] ? wGnd : wPin) * m
+        c += (gnd[p.net] ? wGnd : over && p.net === sigN ? 0.05 : wPin) * m
         if (c >= limit) return c
       }
       const rs = g.rects.map(r => shiftBox(r, x, y))

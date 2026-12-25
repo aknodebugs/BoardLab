@@ -7,12 +7,16 @@ import { boxInOutline } from '../src/core/design/place'
 import { rotateFootprint } from '../src/core/edit/edit'
 import type { Board, Footprint, Vec2 } from '../src/core/model'
 import { heldParts, candidates } from '../src/mcp/layout'
+import { placeMetrics } from '../src/core/quality/placeMetrics'
+import { runDrc } from '../src/core/drc'
+import { Session } from '../src/mcp/session'
 import { Mini, type PadSpec } from './fixtures/miniBoard'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
 const fp = (b: Board, ref: string): Footprint => b.footprints.find(f => f.ref === ref)!
 const inBoard = (b: Board, ref: string) => partBoxes(fp(b, ref)).rects.every(r => boxInOutline(r, b.outline))
+const overlap = (b: Board): string[] => { const r = b.footprints.map(f => partBoxes(f).rects), out: string[] = []; r.forEach((p, i) => r.forEach((q, j) => { if (j > i && p.some(x => q.some(y => Math.min(x[2], y[2]) - Math.max(x[0], y[0]) > 0.01 && Math.min(x[3], y[3]) - Math.max(x[1], y[1]) > 0.01))) out.push(b.footprints[i].ref + '/' + b.footprints[j].ref) })); return out }
 const TERM = 'TerminalBlock_Phoenix:TerminalBlock_1x02'
 const plug = (m: Mini, ref: string, x: number, y: number, a: string, c: string, rot = 0) => { m.part(ref, { x, y }, [{ n: '1', x: -1.27, y: 0, w: 1.7, h: 1.7, net: a }, { n: '2', x: 1.27, y: 0, w: 1.7, h: 1.7, net: c }], { thru: 1, body: [5, 2.5], lib: 'Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical' }); if (rot) m.board = rotateFootprint(m.board, m.board.footprints.length - 1, rot) }
 const ic = (m: Mini, ref: string, x: number, y: number, nets: string[]) => m.part(ref, { x, y }, nets.map((net, i): PadSpec => { const h = nets.length / 2; return { n: String(i + 1), x: i < h ? -3 : 3, y: ((i % h) - (h - 1) / 2) * 1.27, w: 1.4, h: 0.6, net } }), { body: [4, nets.length / 2 * 1.27 + 0.5], lib: 'Package_SO:SO', value: 'IC' + nets.length })
@@ -78,6 +82,23 @@ console.log('Gleiche Kanäle')
   const best = layoutVariants(m.board, { variants: 2, width: 60 })[0].board, y = [1, 2, 3].map(n => [fp(best, 'K' + n), fp(best, 'J' + n)])
   const line = (f: Footprint[]) => (['x', 'y'] as const).some(k => f.every(q => Math.abs(q.at[k] - f[0].at[k]) < 0.05)), step = [1, 2].map(i => Math.hypot(y[i][0].at.x - y[i - 1][0].at.x, y[i][0].at.y - y[i - 1][0].at.y))
   ok(line(y.map(p => p[0])) && line(y.map(p => p[1])) && Math.abs(step[0] - step[1]) < 0.05, `drei Relais samt Klemmen auf einer Linie im gleichen Abstand (${step.map(s => s.toFixed(1)).join(', ')} mm)`)
+}
+console.log('Leistungsweg')
+{
+  const s = new Session(); s.buildDesign({ text: 'ESP32-S3 Steuerung an 24 V mit 4 Lastausgängen je 2 A für Relais, 2 Lagen', approval: 'decide', route: false })
+  const b = s.board!, m = placeMetrics(b)
+  ok(m.flyback.n === 4 && m.flyback.value! <= 5, `Freilaufdioden neben Schalter und Klemme (${m.flyback.value} mm)`)
+  ok(m.powerIn.value! <= 10, `Verpolschutz gleich hinter der Einspeiseklemme (${m.powerIn.value} mm)`)
+  const bad = runDrc(b).violations.filter(v => v.kind === 'keepout' || v.kind === 'overlap').map(v => v.text)
+  ok(!overlap(b).length && !bad.length, `keine Überdeckung, nichts im Sperrbereich ${[...overlap(b), ...bad].join('; ')}`)
+}
+console.log('Pull-up am Funkmodul')
+{
+  // Versorgung links, der Pin mit dem Pull-up rechts: der Widerstand gehört zur Versorgung, sonst läuft sie um das Modul
+  const m = new Mini(50, 45), pads: PadSpec[] = [...['GND', '+3V3', 'S1', 'S2', 'S3'].map((net, i) => ({ n: String(i + 1), x: -9, y: i * 1.27, w: 1.5, h: 0.9, net })), ...['GND', 'S4', 'S5', 'BOOT', 'S6'].map((net, i) => ({ n: String(i + 6), x: 9, y: i * 1.27, w: 1.5, h: 0.9, net }))]
+  m.part('U1', { x: 25, y: 18 }, pads, { body: [18, 25], lib: 'RF_Module:ESP32-S3-WROOM-1' }); m.two('C1', 5, 5, '+3V3', 'GND', { value: '100nF' }); m.two('C2', 8, 5, '+3V3', 'GND', { value: '10uF' }); m.two('C3', 5, 40, '+3V3', 'GND', { value: '10uF' }); m.two('R1', 45, 40, '+3V3', 'BOOT', { value: '10k' })
+  const b = layoutVariants(m.board, { variants: 1 })[0].board, n = b.nets.indexOf('+3V3'), at = (r: string) => fp(b, r).pads.find(p => p.net === n)!.at
+  ok(Math.hypot(at('R1').x - at('U1').x, at('R1').y - at('U1').y) < 8, `Pull-up auf der Seite der Versorgung (${Math.hypot(at('R1').x - at('U1').x, at('R1').y - at('U1').y).toFixed(1)} mm)`)
 }
 console.log('Zeit je Variante')
 {

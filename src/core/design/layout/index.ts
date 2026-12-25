@@ -62,7 +62,11 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   for (const j of o.join ?? []) { const fis = j.groups.flatMap(g => groups.get(g) ?? []).map(at).filter(i => i >= 0); if (fis.length) { rigid.push({ join: j, fis }); fis.forEach(i => skip.add(i)) } }
   const roles = analyse(board, skip)
   const cur = netCurrents(board)
-  const netW = board.nets.map((n, i) => i === 0 || roles.gnd[i] ? 0 : (roles.rail[i] ? 0.6 : /USB_?D|D[+-]$|CAN[HL_]|RS485_[AB]/i.test(n) ? 1.6 : 1) + Math.min(4, 0.8 * (cur.get(i)?.current ?? 0)))
+  const netW = board.nets.map((n, i) => i === 0 || roles.gnd[i] ? 0 : (roles.rail[i] ? 0.6 : /USB_?D|D[+-]$|CAN[HL_]|RS485_[AB]/i.test(n) ? 3 : 1) + Math.min(4, 0.8 * (cur.get(i)?.current ?? 0)))
+  // Einspeisung: der Weg vom Versorgungsstecker zum ersten Teil soll kurz sein (Verpolschutz, Wandler, Treiber gleich dahinter)
+  for (const p of roles.parts.values()) { const f = board.footprints[p.fi], n = [...new Set(f.pads.map(q => q.net))].filter(x => x > 0); if (p.kind === 'conn' && f.pads.length <= 4 && n.length === 2 && n.some(x => roles.gnd[x])) for (const x of n) if (netW[x] && (roles.rail[x] || (cur.get(x)?.current ?? 0) > 0.3)) netW[x] = Math.max(netW[x], 5) }
+  // dahinter geht es weiter zum Wandler: Netz zwischen Verpolschutz bzw. Sicherung und Schaltregler
+  for (const p of roles.parts.values()) if (p.kind === 'fet' || /^F\d/.test(p.ref)) for (const x of new Set(board.footprints[p.fi].pads.map(q => q.net))) if (roles.rail[x] && netW[x] < 2.5 && board.footprints.some(f => /^L\d/.test(f.ref) && f.pads.some(q => q.net > 0 && board.footprints.some(u => /^U\d/.test(u.ref) && u.pads.length <= 8 && u.pads.some(z => z.net === q.net) && u.pads.some(z => z.net === x))))) netW[x] = 2.5
   // Motoranschlüsse stehen weit auseinander an den Ecken: ihre Leitungen zählen mehr, damit der Treiber zu ihnen rückt und nicht zur Mitte
   for (const fi of o.arms ?? []) for (const n of new Set(board.footprints[fi].pads.map(p => p.net))) if (netW[n] && !roles.rail[n]) netW[n] *= 2
   const fixed = new Set((o.fixed ?? []).map(at).filter(i => i >= 0))
@@ -201,7 +205,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   const steps = Math.round(Math.min(4000 + 550 * units.length, 1.1e6 / Math.max(1, units.length)))
   let known = 0   // Flächenfaktor, mit dem die letzte Variante aufging
   const seed0 = seedOf(o.seed) % 100000
-  const run = (area: Area, seed: number, st: number, start?: State[], loose = 0, g = gap, m = margin) => floorplan(units, area, { gap: g, margin: m, loose, steps: st, seed, netW, stop, start })
+  const run = (area: Area, seed: number, st: number, start?: State[], loose = 0, g = gap, m = margin) => floorplan(units, area, { gap: g, margin: m, loose, steps: st, seed, netW, stop, start, even: fit ? 0.5 : 0 })
   const out: LayoutResult[] = [], n = Math.max(1, o.variants ?? 1)
   const aspects = o.aspect ? [o.aspect] : hasRf ? [1.35, 1.1, 1.6, 0.85] : [1.4, 1.15, 1.7, 1]
   const late = () => stop() || (o.budgetMs !== undefined && Date.now() - t0 > o.budgetMs)
@@ -256,8 +260,18 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     }
     if (!good) { const [w, h] = dims(s * 1.3); good = { st: units.map(() => ({ x: w / 2, y: h / 2, k: 0 as Rot })), w, h } }
     else known = hi
+    // Breite und Höhe einzeln enger: Eine lange Klemmenreihe bestimmt nur die Breite, über ihr bliebe sonst eine leere Fläche
+    let [tw, th] = known ? dims(known) : [good.w, good.h]
+    if (known) for (let k = 0, open = [!o.width, !o.height]; k < 5 && (open[0] || open[1]) && !late(); k++) {
+      const i = open[k % 2] ? k % 2 : 1 - k % 2, w = i ? tw : Math.ceil(tw * 1.84) / 2, h = i ? Math.ceil(th * 1.84) / 2 : th
+      if ((o.holePitch && Math.min(w, h) < o.holePitch + 7.5)) { open[i] = false; continue }
+      holeAt(w, h)
+      let r = run({ x0: 0, y0: 0, x1: w, y1: h }, seed + 30 + k, steps, good!.st.map((s, j) => units[j].fixed ? s : { ...s, x: Math.min(s.x, w), y: Math.min(s.y, h) }))
+      if (r.bad > 0) { const q = run({ x0: 0, y0: 0, x1: w, y1: h }, seed + 40 + k, steps, r.st); if (q.bad < r.bad) r = q }
+      if (r.bad === 0) { tw = w; th = h; good = { st: r.st, w, h } } else open[i] = false
+    }
     // auf der gefundenen Größe gründlich: neu und vom gefundenen Stand aus, das Bessere gilt
-    const [w, h] = known ? dims(known * 1.05) : [good.w, good.h], area: Area = { x0: 0, y0: 0, x1: w, y1: h }
+    const [w, h] = known ? [o.width ?? Math.ceil(tw * 2.05) / 2, o.height ?? Math.ceil(th * 2.05) / 2] : [good.w, good.h], area: Area = { x0: 0, y0: 0, x1: w, y1: h }
     holeAt(w, h)
     const c1 = run(area, seed + 50, steps * 5), c2 = run(area, seed + 51, steps * 3, good.st)
     const r = (c1.bad > 0) !== (c2.bad > 0) ? (c1.bad > 0 ? c2 : c1) : c1.cost <= c2.cost ? c1 : c2

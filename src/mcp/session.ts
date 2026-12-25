@@ -1554,7 +1554,9 @@ export class Session {
     // Wunschmaß: beide Maße fest = Umriss bleibt, nur eines = das andere richtet sich nach den Bauteilen
     const sized: PlaceArgs = { ...(wish.w && wish.h ? { fit: false, holesFree: true } : wish.w ? { width: wish.w } : wish.h ? { height: wish.h } : {}), ...(wish.holes?.pitch ? { holePitch: wish.holes.pitch } : {}), ...(/^Platine ist der Rahmen/.test(brief?.effective.get('drohne.rahmen') ?? '') ? { frame: true } : {}) }
     // zwei Varianten genügen, um zu sehen, ob ein Pintausch lohnt
-    let list = this.placeList(sized, 2, 10_000)
+    // alle Runden der Anordnung zusammen höchstens rund 14 s, sonst fehlt dem Verlegen die Zeit
+    const t1 = Date.now(), share = () => Math.max(2500, 14_000 - (Date.now() - t1))
+    let list = this.placeList(sized, 2, 4000)
     // Pins am Controller tauschen, wenn sich dadurch klar weniger kreuzt: Plan und Schaltplan neu, danach noch einmal anordnen
     const better = this.rest() > 25_000 ? this.swapPlan(plan, list[0]) : null
     let pinNote = ''
@@ -1562,10 +1564,10 @@ export class Session {
       const keep = { sch: this.sch(), board: this.need(), list, plan }
       this.setSch(buildFromPlan({ ...this.sch(), symbols: [], wires: [], labels: [], nc: [] }, better.plan, defs).sch)
       this.syncToBoard()
-      const l2 = this.placeList(sized, 5, 10_000)
+      const l2 = this.placeList(sized, 5, share())
       if (l2[0].clean && l2[0].cost < list[0].cost * 0.97) { list = l2; plan = better.plan; pinNote = better.text } else { this.board = keep.board }
     }
-    if (!pinNote) list = this.placeList(sized, 5, 10_000)
+    if (!pinNote) list = this.placeList(sized, 5, share())
     this.plan = this.planFor = plan
     let placed = this.takePlace(list[0], sized), tight = ''
     if (!list[0].clean && wish.w && wish.h) {
@@ -1596,7 +1598,7 @@ export class Session {
         // 25 Punkte sind ein Richtwert – mehr, als sich gute Anordnungen desselben Entwurfs in der Note unterscheiden.
         const errors = runDrc(this.need()).violations.filter(v => v.severity === 'error' && v.kind !== 'open').length
         return { board: this.need(), open: r.open_after, errors, quality: (layoutQuality(this.need()).score ?? 0) - (errors ? 25 : 0), info: { p, r } }
-      }, { most: 3, budgetMs: Math.max(5000, until), onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() })!
+      }, { most: 3, budgetMs: Math.min(Math.max(18_000, until), Math.max(5000, this.rest() - 3000)), onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() })!
       if (this.cancelled?.()) throw new Cancelled()
       this.board = best.board; placed = best.info.p; routed = best.info.r
       // was offen blieb, bekommt die übrige Zeit; schlechter darf es nicht werden

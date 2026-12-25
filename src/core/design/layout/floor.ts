@@ -29,7 +29,7 @@ export interface Unit {
   /** Motoranschluss: gehört an eine Ecke bzw. einen Arm der Platine */ arm?: boolean
 }
 export interface Area { x0: number; y0: number; x1: number; y1: number; /** nicht rechteckiger Umriss oder Ausschnitte */ loops?: Vec2[][] }
-export interface FloorOptions { gap: number; margin: number; steps: number; seed: number; netW: number[]; /** Luft auf einer größeren Platine, 0 = knapp: mehr Abstand, Bauteile mittig verteilt */ loose?: number; stop?: () => boolean; start?: State[] }
+export interface FloorOptions { gap: number; margin: number; steps: number; seed: number; netW: number[]; /** Luft auf einer größeren Platine, 0 = knapp: mehr Abstand, Bauteile mittig verteilt */ loose?: number; /** Zug des Schwerpunkts zur Platinenmitte, ohne die Abstände zu vergrößern */ even?: number; stop?: () => boolean; start?: State[] }
 export interface State { x: number; y: number; k: Rot; side?: Side }
 export interface FloorResult { st: State[]; cost: number; /** Überdeckung und Überstand (0 = sauber) */ bad: number; wire: number; cross: number }
 
@@ -128,7 +128,8 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
   const loose = o.loose ?? 0, gap = o.gap * (1 + loose)
   const halo = units.map(u => u.fixed ? 0 : Math.min(2.2, 0.35 + 0.16 * u.exits) * (1 + 1.5 * loose))
   // Kleine Helfer stehen außerhalb: Sie laufen millionenfach, eine Funktion je Aufruf zu bilden kostet mehr als die Rechnung
-  const wing = (ws: Box[], rs: Box[], x: number, y: number): number => { let s = 0; for (const p of ws) for (const q of rs) { const w = Math.min(p[2], q[2] + x) - Math.max(p[0], q[0] + x), v = Math.min(p[3], q[3] + y) - Math.max(p[1], q[1] + y); if (w > 1e-3 && v > 1e-3) s += W_BAD * (0.5 + Math.min(w, v)) } return s }
+  // (0,1 mm Luft: das Sperrfeld eines Lochs ist ein Vieleck und ragt sonst um einen Rundungsrest ins Antennenfeld)
+  const wing = (ws: Box[], rs: Box[], x: number, y: number): number => { let s = 0; for (const p of ws) for (const q of rs) { const w = 0.1 + Math.min(p[2], q[2] + x) - Math.max(p[0], q[0] + x), v = 0.1 + Math.min(p[3], q[3] + y) - Math.max(p[1], q[1] + y); if (w > 1e-3 && v > 1e-3) s += W_BAD * (0.5 + Math.min(w, v)) } return s }
   const pairBad = (i: number, j: number): number => {
     if (units[i].fixed && units[j].fixed) return 0   // beide stehen fest: nicht Sache der Anordnung
     const a = units[i].g[st[i].k], b = units[j].g[st[j].k], dx = st[j].x - st[i].x, dy = st[j].y - st[i].y
@@ -193,10 +194,11 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
     return 14 * s
   }
   const balance = (): number => {
-    if (!loose) return ends.length ? spread() : 0
+    const pull = Math.max(loose, o.even ?? 0)
+    if (!pull) return ends.length ? spread() : 0
     let x = 0, y = 0
     for (let i = 0; i < N; i++) { const u = units[i].g[st[i].k].u; x += mass[i] * (st[i].x + (u[0] + u[2]) / 2); y += mass[i] * (st[i].y + (u[1] + u[3]) / 2) }
-    return (ends.length ? spread() : 0) + 14 * loose * Math.hypot(x / sum - mid.x, y / sum - mid.y)
+    return (ends.length ? spread() : 0) + 14 * pull * Math.hypot(x / sum - mid.x, y / sum - mid.y)
   }
 
   // ── Luftlinien je Netz (kleinster Spannbaum über die Anschlüsse der Einheiten) ──

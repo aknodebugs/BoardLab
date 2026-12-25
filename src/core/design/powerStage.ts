@@ -49,6 +49,8 @@ export interface PowerStage {
   channels: StageChannel[]
   /** Pufferkondensator der Schiene (Elko zwischen Schiene und Masse): Gruppe und Bezeichner – er sitzt am Ende der Schiene */
   cap?: { group: string; ref: string }
+  /** nur low: erstes Teil hinter der Einspeisung (Verpolschutz, Sicherung): Gruppe und Bezeichner – es sitzt gleich an der Klemme */
+  entry?: { group: string; ref: string }
 }
 export interface PowerPath { name: string; net: string; layer: string; amps: number; /** nötige und vorhandene Kupferbreite in mm */ need: number; have: number; ok: boolean }
 
@@ -99,7 +101,11 @@ export function findPowerStage(board: Board, amps?: Map<number, number>): PowerS
     if (!inputs.length) continue
     // Pufferkondensator: einzelner Elko (CP_…) zwischen Schiene und Masse in einer eigenen Gruppe
     const capG = gs.find(g => !g.conn && g.fps.length === 1 && /:CP_/i.test(g.fps[0].props.FootprintId ?? g.fps[0].lib) && g.fps[0].pads.some(p => p.net === bus) && g.fps[0].pads.every(p => p.net === bus || GND_RE.test(board.nets[p.net] ?? '')))
-    return { side, bus, busAmps, input: inputs[0].g.id, inputRef: inputs[0].f.ref, channels, ...(capG ? { cap: { group: capG.id, ref: capG.fps[0].ref } } : {}) }
+    // Verpolschutz oder Sicherung: kleine Gruppe, deren Längsteil an der Schiene hängt und den Strom an ein anderes Netz weitergibt
+    const own = new Set([inputs[0].g.id, ...channels.flatMap(c => [c.sw, c.term]), ...(capG ? [capG.id] : [])])
+    const passes = (f: Footprint) => /^(Q|F|FB)\d/.test(f.ref) && f.pads.length <= 8 && f.pads.some(p => p.net === bus) && f.pads.some(p => p.net > 0 && p.net !== bus && !GND_RE.test(board.nets[p.net] ?? ''))
+    const door = side === 'low' ? gs.find(g => !g.conn && !own.has(g.id) && g.fps.length <= 4 && g.fps.some(passes)) : undefined
+    return { side, bus, busAmps, ...(door ? { entry: { group: door.id, ref: door.fps.find(passes)!.ref } } : {}), input: inputs[0].g.id, inputRef: inputs[0].f.ref, channels, ...(capG ? { cap: { group: capG.id, ref: capG.fps[0].ref } } : {}) }
   }
   return null
 }
@@ -197,7 +203,10 @@ function stageGeo(b: Board, st: PowerStage): Geo | null {
     const src = G.chGnd.flat(), ys = cy(src), sa = unite(src)
     const H = Math.max(2.5, Math.ceil((stageNeed(b, 'F.Cu', most) + 1.5) * 10) / 10)
     const inU = unite([...inPads, ...G.gndIn]), body = lbox(boxCorners(placeBoxOf(fin)))
-    const tx0 = Math.max(inU[0] - 3.2, body[0] + 0.2), tx1 = Math.min(inU[2] + 3.2, body[2] - 0.2)
+    let tx0 = Math.max(inU[0] - 3.2, body[0] + 0.2), tx1 = Math.min(inU[2] + 3.2, body[2] - 0.2)
+    // sitzt der Verpolschutz gleich hinter der Klemme, bleibt der Zuleitung die Hälfte am Massepin
+    const door = st.entry && by.get(st.entry.ref), db = door && lbox(boxCorners(footprintBox(door)))
+    if (db && db[2] > tx0 && db[0] < tx1 && db[3] > ys - H && db[1] < inU[3]) { if (cx(G.gndIn) > xin) tx0 = Math.max(tx0, db[2] + 0.3); else tx1 = Math.min(tx1, db[0] - 0.3) }
     // 0,1 mm über die Pad-Mitte hinaus: genau auf ihr entschiede der Rundungsrest, ob das Pad in der Fläche sitzt
     gcu = { gtrunk: [tx0, ys - H, tx1, inU[3] + 0.6], gband: [Math.min(sa[0], tx0) - 0.8, ys - H, Math.max(sa[2], tx1) + 0.8, ys + 0.1], gjun: { x: (tx0 + tx1) / 2, y: ys - H / 2 } }
   }
@@ -249,20 +258,37 @@ export function arrangePowerStage(board: Board, st: PowerStage, o: { gap?: numbe
     tb = boxU(tf)
     const tp = padC(tf, n => n === ch.out)!, qp = padC([qi], n => n === ch.out)!, qb = footprintBox(b.footprints[qi])
     shift([qi], { x: tp.x - qp.x, y: tb[1] - tight - qb[3] })
-    cols.push({ fis: [...tf, qi], k })
+    // Freilaufdiode neben den Schalter, gleich hinter der Klemme: der Freilaufkreis Klemme – Diode bleibt klein
+    const di = st.side === 'low' ? fisOf(ch.sw).filter(i => { const f = b.footprints[i], n = new Set(f.pads.map(p => p.net).filter(x => x > 0)); return i !== qi && /^D\d/.test(f.ref) && n.size === 2 && n.has(ch.out) && n.has(st.bus) }) : []
+    for (const i of di) {
+      const left = (padC(tf, n => n === st.bus)?.x ?? tp.x - 1) < tp.x
+      bestTurn([i], () => { const o1 = padC([i], n => n === ch.out)!, o2 = padC([i], n => n === st.bus)!; return left ? o1.x - o2.x : o2.x - o1.x })
+      const d = footprintBox(b.footprints[i]), q = footprintBox(b.footprints[qi])
+      shift([i], { x: left ? q[0] - 0.3 - d[2] : q[2] + 0.3 - d[0], y: tb[1] - 0.3 - d[3] })
+    }
+    cols.push({ fis: [...tf, qi, ...di], k })
   })
   const inF = fisOf(st.input)
   faceDown(inF)
   { const ib = boxU(inF); shift(inF, { x: -ib[0], y: -ib[3] }) }
+  const inCol = { fis: [...inF], k: -1 }, door = st.entry ? fi(st.entry.ref) : -1
+  if (door >= 0) {
+    // Verpolschutz oder Sicherung hinter den Plus-Pin, der Massepin behält die andere Hälfte für den Rückstrom
+    bestTurn([door], () => padC([door], n => n === st.bus)!.y - padC([door], n => n !== st.bus)!.y)
+    const ib = boxU(inF), plus = padC(inF, n => n === st.bus)!, minus = padC(inF, n => n !== st.bus), d = footprintBox(b.footprints[door]), w = d[2] - d[0]
+    const x = !minus ? plus.x - w / 2 : plus.x < minus.x ? Math.max(ib[0], Math.min(plus.x - w / 2, (plus.x + minus.x) / 2 - w)) : Math.min(ib[2] - w, Math.max(plus.x - w / 2, (plus.x + minus.x) / 2))
+    shift([door], { x: x - d[0], y: ib[1] - tight - d[3] })
+    inCol.fis.push(door)
+  }
   const m = Math.floor(st.channels.length / 2)
-  const order = [...cols.slice(0, m), { fis: inF, k: -1 }, ...cols.slice(m)]
+  const order = [...cols.slice(0, m), inCol, ...cols.slice(m)]
   const pack = () => { let x = 0; for (const c of order) { const u = boxU(c.fis); shift(c.fis, { x: x - u[0], y: 0 }); x += u[2] - u[0] + gap } }
   pack()
 
   // 2. Steuerteil je Kanal hinter die Schiene (high) bzw. hinter den Schalter (low): schmalste Drehung, Gate-Seite zum Schalter
   const g = stageGeo(b, st)
   for (const c of cols) {
-    const ch = st.channels[c.k], qi = fi(ch.q), cf = fisOf(ch.sw).filter(i => i !== qi)
+    const ch = st.channels[c.k], qi = fi(ch.q), cf = fisOf(ch.sw).filter(i => !c.fis.includes(i))
     if (!cf.length) continue
     const qNets = new Set(b.footprints[qi].pads.map(p => p.net).filter(n => n > 0 && n !== ch.out && n !== st.bus && !GND_RE.test(b.nets[n] ?? '')))
     bestTurn(cf, () => { const u = boxU(cf), gc = padC(cf, n => qNets.has(n)); return -Math.round((u[2] - u[0]) * 10) * 100 + (gc ? gc.y - (u[1] + u[3]) / 2 : 0) })
@@ -270,6 +296,14 @@ export function arrangePowerStage(board: Board, st: PowerStage, o: { gap?: numbe
     const top = g && st.side === 'high' ? g.band[1] - 1 : g?.gband ? g.gband[1] - 1 : footprintBox(b.footprints[qi])[1] - tight
     shift(cf, { x: (col[0] + col[2]) / 2 - (u[0] + u[2]) / 2, y: top - u[3] })
     c.fis.push(...cf)
+  }
+  // Kleinteile des Verpolschutzes wie die Steuerteile hinter die Massefläche
+  const small = st.entry ? fisOf(st.entry.group).filter(i => i !== door) : []
+  if (door >= 0 && small.length) {
+    bestTurn(small, () => { const u = boxU(small); return u[1] - u[3] + (u[0] - u[2] < -11 ? -100 : 0) })
+    const u = boxU(small), d = footprintBox(b.footprints[door]), top = g?.gband ? g.gband[1] - 1 : d[1] - tight, col = boxU(inCol.fis)
+    shift(small, { x: Math.max(col[0], Math.min(col[2] - (u[2] - u[0]), (d[0] + d[2] - u[0] - u[2]) / 2 + u[0])) - u[0], y: top - u[3] })
+    inCol.fis.push(...small)
   }
   pack()
 
@@ -290,7 +324,7 @@ export function arrangePowerStage(board: Board, st: PowerStage, o: { gap?: numbe
   // 3. frei zu haltende Zone: von der Kante bis über die Schiene (dort entstehen die Flächen)
   const g2 = stageGeo(b, st), all = boxU(order.flatMap(c => c.fis))
   const reserve: Box[] = g2 && st.side === 'high' ? [[all[0], g2.band[1] - 0.3, all[2], all[3]]] : g2?.gband ? [[all[0], g2.gband[1] - 0.3, all[2], all[3]]] : []
-  return { board: b, join: { groups: [st.input, ...st.channels.flatMap(c => [c.term, c.sw]), ...(st.cap ? [st.cap.group] : [])], reserve, ...(o.side ? { side: o.side } : {}) } }
+  return { board: b, join: { groups: [st.input, ...st.channels.flatMap(c => [c.term, c.sw]), ...(st.cap ? [st.cap.group] : []), ...(st.entry ? [st.entry.group] : [])], reserve, ...(o.side ? { side: o.side } : {}) } }
 }
 
 /** Leistungsflächen und ihre Verbindungs-Vias entfernen (vor dem Neuplatzieren). */
