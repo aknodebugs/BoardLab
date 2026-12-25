@@ -1162,15 +1162,13 @@ export class Session {
       onBoard: x => this.onBoard?.(x)
     })
     this.commit(r.board)
-    if (this.refinish) this.finish()
+    if (this.need().refinish) this.finish()
     const left = checkLayout(this.need()).airwires
     return { open_before: before, open_after: left.length, passes: r.passes, pads_connected_to_planes: r.fanout, seconds: r2(r.ms / 1000), still_open: [...new Set(left.map(w => this.netName(w.net)))].slice(0, 30), ...(r.stopped && left.length ? { note: 'Nach ' + Math.round(r.ms / 1000) + ' s angehalten, der beste Stand ist übernommen. Nochmal aufrufen verlegt die offenen Verbindungen weiter.' } : {}) }
   }
-  /** Fertigstellen steht aus: auto_place hat Texte, Prüfpunkte und Passermarken entfernt, nach dem Verlegen kommen sie wieder */
-  private refinish = false
   /** Texte, Prüfpunkte und Passermarken setzen (design/finish.ts); vorhandene von selbst gesetzte werden ersetzt */
   private finish(o: FinishParts = {}): FinishReport {
-    this.refinish = false
+    if (this.need().refinish) { const { refinish: _r, ...b } = this.need(); this.board = b }
     const d = new Date(), date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
     const r = finishBoard(this.need(), { ...o, date, testPoint: this.loadFootprint(tpLibId(1)), fiducial: this.loadFootprint(FID_LIB_ID) })
     this.commit(r.board)
@@ -1656,7 +1654,7 @@ export class Session {
   autoPlace(a: PlaceArgs) {
     for (const r of [...(a.fixed ?? []), ...Object.keys(a.edges ?? {})]) if (!this.need().footprints.some(f => f.ref === r)) throw new Error(`Bauteil ${r} gibt es auf der Platine nicht.`)
     // von selbst gesetzte Texte, Prüfpunkte und Passermarken kommen nach dem Verlegen neu
-    if (hasFinish(this.need())) { this.refinish = true; this.board = stripFinish(this.need()) }
+    if (hasFinish(this.need())) this.board = { ...stripFinish(this.need()), refinish: true }
     // festgesetzte Teile (place_parts lock, add_hole) bleiben stehen, der Rest ordnet sich darum herum
     const fest = this.need().footprints.filter(f => f.locked && f.ref).map(f => f.ref), b: PlaceArgs = fest.length ? { ...a, fixed: [...new Set([...(a.fixed ?? []), ...fest])] } : a
     const r = this.takePlace(this.placeList(b, 4, 15_000)[0], b)

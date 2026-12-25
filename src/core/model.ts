@@ -201,6 +201,8 @@ export interface Board {
   edited?: boolean
   /** Aus einem Wunsch entworfen: der Wunsch, freigegebene Annahmen und was nicht umgesetzt ist (mit Weg von Hand) */
   design?: { wish: string; assumptions: string[]; open: string[] }
+  /** Fertigstellen steht aus: auto_place hat Texte, Prüfpunkte und Passermarken entfernt, nach dem Verlegen kommen sie wieder */
+  refinish?: boolean
   /** Schaltplan zu dieser Platine (Schritt „Schaltplan"); wird mit dem Projekt gespeichert. */
   schematic?: import('./schematic/schematic').Schematic
   /** Entwurfsregeln und Netzklassen; fehlen sie, gelten die Vorgaben des passenden Fertigungsprofils. */

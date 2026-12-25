@@ -194,13 +194,13 @@ function stageGeo(b: Board, st: PowerStage): Geo | null {
   const capP = st.cap ? pads([by.get(st.cap.ref)], st.bus) : []
   const capU = capP.length ? unite(capP) : null
   if (st.side === 'high') {
-    // Schiene über den Anschlüssen der Schalter: die Pads liegen zur Hälfte darin; 1,5 mm Zuschlag für die Kerben der
+    // Schiene über den Anschlüssen der Schalter: die Pads liegen zur Hälfte darin (0,1 mm darüber hinaus, sonst entscheidet der Rundungsrest); 1,5 mm Zuschlag für die Kerben der
     // Nachbarpins (halbes Gate-Pad samt Abstand)
     const yb = cy([...chBus.flat(), ...(feed?.src.flat() ?? [])]), H = Math.max(3, Math.ceil((stageNeed(b, 'F.Cu', most) + 1.5) * 10) / 10)
     const inU = unite(inPads), body = lbox(boxCorners(placeBoxOf(fin)))
     const tx0 = feed ? feed.box[0] : Math.max(inU[0] - 3.2, body[0] + 0.2), tx1 = feed ? feed.box[2] : Math.min(inU[2] + 3.2, body[2] - 0.2)
     const trunk: Box = [tx0, yb - H, tx1, inU[3] + 0.6]
-    const band: Box = [Math.min(all[0], tx0, capU ? capU[0] - 0.3 : Infinity) - 0.8, yb - H, Math.max(all[2] + 0.8, tx1 + 0.8, capU ? capU[2] + 0.3 : -Infinity), yb]
+    const band: Box = [Math.min(all[0], tx0, capU ? capU[0] - 0.3 : Infinity) - 0.8, yb - H, Math.max(all[2] + 0.8, tx1 + 0.8, capU ? capU[2] + 0.3 : -Infinity), yb + 0.1]
     return { side, toL, toB, inPads, chBus, chOutQ, chOutT, chCol, left, right, leftCh, rightCh, band, ...(feed ? { feed } : { trunk }), jun: { x: (tx0 + tx1) / 2, y: yb - H / 2 }, ...G }
   }
   // Schiene auf der Unterseite über die Reihe der Klemmenstifte. Die Stifte der geschalteten Ausgänge stanzen Löcher

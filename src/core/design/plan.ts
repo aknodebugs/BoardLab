@@ -859,7 +859,15 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     const outs = [...(five === '+5V' ? ['+5V'] : []), ...(want3 && !signals.length ? ['+3V3'] : [])]
     if (outs.length && !f.has('usb-serial')) add(connectorBlock('j_out', 'Ausgang', 'terminal', [...outs, 'GND'], [`Pin${outs.length > 1 ? 's' : ''} ${outs.map((_, i) => i + 1).join(', ')} = ${outs.join(', ')}, letzter Pin = Masse.`]), `Geregelte Spannung${outs.length > 1 ? 'en' : ''} (${outs.join(', ')}) nach außen`)
   }
-  if (want3 && !mcu) currents['+3V3'] = i3
+  // Regler ohne Verbraucher und ohne Anschluss nach außen (USB-Seriell-Wandler allein läuft an 5 V): weglassen
+  const REG3 = /^(ldo3v3|buck3v3|ldo3v3_lp|buckboost3v3)$/, idle3 = want3 && !mcu && !blocks.some(b => !REG3.test(b.block.id) && b.block.nets.some(n => (b.rename[n.name] ?? n.name) === '+3V3'))
+  if (idle3) {
+    const i = blocks.findIndex(b => REG3.test(b.block.id)), d = decisions.findIndex(q => q.topic === '3,3-V-Versorgung')
+    if (i >= 0) blocks.splice(i, 1)
+    if (d >= 0) decisions.splice(d, 1)
+    if (!onCell && !five) logicIn = 0
+  }
+  if (want3 && !mcu && !idle3) currents['+3V3'] = i3
   // genannter Strom der Schiene nach außen: bestimmt Leiterbahnen, Klemme und Eingang
   if (req.railCurrent) { const n = five === '+5V' ? '+5V' : want3 && !five ? '+3V3' : ''; if (n) currents[n] = Math.max(currents[n] ?? 0, req.railCurrent) }
   // Eingang: Lastausgänge + Motoren am Eingang + was der 5-V-Regler (Wirkungsgrad 85 %, beim kleinsten Eingang) und die
