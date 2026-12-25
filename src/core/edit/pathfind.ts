@@ -101,18 +101,21 @@ class CmdOps implements GridOps {
 
 let nativeGridFailed = false
 
+/** Ausschnitt mit festem Rastermaß; margin: Zuschlag für die Rundung aufs Raster (Standard 0,75 × Raster). Wer nur von Zellenmitte zu Zellenmitte fährt, kommt mit weit weniger aus. */
+export interface GridArea { minX: number; minY: number; maxX: number; maxY: number; pitch: number; margin?: number }
+
 /**
  * Sperrkarte für eine Leiterbahn des Netzes `net` mit Breite `w`. Mit `via` entsteht zusätzlich die Karte der Stellen,
  * an denen ein Via dieser Größe auf allen Lagen Platz hat. Gegossene Flächen (mit Vorgabe) zählen nicht als Hindernis –
  * sie werden nach dem Verlegen neu gefüllt; feste Kupferformen fremder Netze schon. Eigene Pads sind betretbar
  * (`ownFree`); ohne das ist auch im eigenen Pad gesperrt, wo eine Bahn dieser Breite fremdem Kupfer zu nahe käme.
  */
-export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: number; drill: number }, maxCells = 1.5e6, ownFree = true, area?: { minX: number; minY: number; maxX: number; maxY: number; pitch: number }): RouteGrid {
+export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: number; drill: number }, maxCells = 1.5e6, ownFree = true, area?: GridArea): RouteGrid {
   const rules = rulesOf(board), nr = netRules(board, rules), bb = area ?? board.bbox
   const W = bb.maxX - bb.minX, H = bb.maxY - bb.minY
   const pitch = Math.max(area?.pitch ?? 0.05, Math.sqrt(Math.max(area ? 0 : 1, W * H) / maxCells))
   const base: RouteGridBase = { pitch, x0: bb.minX, y0: bb.minY, nx: Math.max(1, Math.ceil(W / pitch)), ny: Math.max(1, Math.ceil(H / pitch)) }
-  const n = base.nx * base.ny, margin = pitch * 0.75
+  const n = base.nx * base.ny, margin = area?.margin ?? pitch * 0.75
   const clr = (other: number) => pairClearance(nr, net, other, rules.clearance)
   const layers = board.copperLayers, NL = layers.length, VIA = NL, EDGE = NL + 1
   // Rust-Kern: Befehle sammeln und dort zeichnen (gleiche Bytes); sonst gleich hier in TypeScript

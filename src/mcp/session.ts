@@ -1072,7 +1072,7 @@ export class Session {
     const before = checkLayout(b).airwires.length
     const t0 = Date.now()
     const r = routeAll(b, {
-      ...this.routing(b), nets: ids, passes: a.passes ?? 3, shouldStop: () => Date.now() - t0 > ROUTE_MS,
+      ...this.routing(b), nets: ids, passes: a.passes ?? 3, budget: ROUTE_MS, shouldStop: () => Date.now() - t0 > ROUTE_MS,
       onProgress: p => this.step?.(`Durchgang ${p.pass} von ${p.passes}, ${p.step}${p.open >= 0 ? `, noch ${p.open} offen` : ''}`),
       onBoard: x => this.onBoard?.(x)
     })

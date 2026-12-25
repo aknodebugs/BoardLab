@@ -1,0 +1,76 @@
+// Was eine Leiterbahn außer Länge kostet. Alle Aufpreise sind Richtwerte in „Zusatzlänge": 1,0 je Schritt heißt, der Weg darf
+// doppelt so lang werden, um die Stelle zu meiden. Verboten ist nichts davon – nur unattraktiv.
+import type { Board, Footprint, Vec2 } from '../../model'
+import { padOutline } from '../../geom'
+
+export interface CostGrid { pitch: number; x0: number; y0: number; nx: number; ny: number }
+export const COST = {
+  /** Knick um 45° und um 90° (mm) */
+  bend: 0.8, corner: 3,
+  /** Lagenwechsel (mm) */
+  via: 4,
+  /** Pad schräg oder an der langen Seite verlassen (mm) */
+  exitDiag: 3, exitSide: 1.6,
+  /** je Schritt: zwischen den Pads zweipoliger Teile, unter kleinen Gehäusen, unter ICs und Modulen */
+  between: 6, underSmall: 1.5, under: 1.2,
+  /** je Schritt: Unterseite mit Massefläche, Innenlage mit Fläche */
+  back: 0.7, plane: 3,
+  /** je Schritt: dicht an der Kante, vor fremden Pads (deren Ausweg), enger als der Wunschabstand */
+  edge: 0.5, escape: 0.5, tight: 0.25,
+  /** je Schritt ohne parallelen Nachbarn (nur beim Nachbessern): lieber neben eine andere Bahn legen */
+  alone: 0.3
+}
+/** Abstand, den Bahnen halten, wo Platz ist: Regelabstand + dieser Zuschlag (mm) */
+export const WISH_EXTRA = 0.06
+
+const box = (f: Footprint, layer: string) => {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, n = 0
+  for (const p of f.pads) if (p.type === 'smd' && p.layers.includes(layer)) { n++; x0 = Math.min(x0, p.at.x); y0 = Math.min(y0, p.at.y); x1 = Math.max(x1, p.at.x); y1 = Math.max(y1, p.at.y) }
+  return { x0, y0, x1, y1, n }
+}
+
+/** Aufpreis je Zelle und Lage, der für alle Netze gleich ist (Lage 0 zuerst) */
+export function softCosts(b: Board, g: CostGrid): Float32Array {
+  const L = b.copperLayers, NL = L.length, N = g.nx * g.ny, s = new Float32Array(N * NL)
+  const cx = (x: number) => Math.min(g.nx - 1, Math.max(0, Math.floor((x - g.x0) / g.pitch))), cy = (y: number) => Math.min(g.ny - 1, Math.max(0, Math.floor((y - g.y0) / g.pitch)))
+  const rect = (l: number, x0: number, y0: number, x1: number, y1: number, v: number) => { for (let y = cy(y0); y <= cy(y1); y++) for (let x = cx(x0), i = l * N + y * g.nx + x; x <= cx(x1); x++, i++) if (s[i] < v) s[i] = v }
+  // Kante: ein Streifen von 0,8 mm (nur Rechteck der Platine – Ausschnitte sperrt das Raster)
+  const bb = b.bbox
+  for (let l = 0; l < NL; l++) { rect(l, bb.minX, bb.minY, bb.maxX, bb.minY + 0.8, COST.edge); rect(l, bb.minX, bb.maxY - 0.8, bb.maxX, bb.maxY, COST.edge); rect(l, bb.minX, bb.minY, bb.minX + 0.8, bb.maxY, COST.edge); rect(l, bb.maxX - 0.8, bb.minY, bb.maxX, bb.maxY, COST.edge) }
+  for (const f of b.footprints) for (const layer of [L[0], L[NL - 1]]) {
+    const l = L.indexOf(layer), q = box(f, layer); if (q.n < 2) continue
+    // Auswege der Pads mehrpoliger Teile: 0,9 mm gerade nach außen
+    if (q.n >= 5) for (const p of f.pads) {
+      if (p.type !== 'smd' || p.net <= 0 || !p.layers.includes(layer)) continue
+      const o = padOutline(p), xs = o.map(v => v.x), ys = o.map(v => v.y), px0 = Math.min(...xs), px1 = Math.max(...xs), py0 = Math.min(...ys), py1 = Math.max(...ys), w = px1 - px0, h = py1 - py0
+      if (Math.max(w, h) < 1.3 * Math.min(w, h)) continue
+      const m = 0.9
+      if (w > h) rect(l, p.at.x > (q.x0 + q.x1) / 2 ? px1 : px0 - m, py0, p.at.x > (q.x0 + q.x1) / 2 ? px1 + m : px0, py1, COST.escape)
+      else rect(l, px0, p.at.y > (q.y0 + q.y1) / 2 ? py1 : py0 - m, px1, p.at.y > (q.y0 + q.y1) / 2 ? py1 + m : py0, COST.escape)
+    }
+    if (q.n === 2) { const h = 0.5, tx = q.x1 - q.x0 < 1 ? h : 0, ty = q.y1 - q.y0 < 1 ? h : 0; rect(l, q.x0 - tx, q.y0 - ty, q.x1 + tx, q.y1 + ty, COST.between) }
+    else rect(l, q.x0, q.y0, q.x1, q.y1, q.n >= 8 ? COST.under : COST.underSmall)
+  }
+  // Lagen mit Fläche: Jede Bahn dort schneidet die Fläche. Bei zwei Lagen mit Masse auf beiden bleibt die Unterseite ganz.
+  const soft = (b.pours ?? []).filter(p => !p.firm), has = (l: number) => soft.some(p => p.layer === L[l])
+  for (let l = 0; l < NL; l++) {
+    const inner = l > 0 && l < NL - 1, v = inner ? (has(l) ? COST.plane : 0) : NL === 2 && l === 1 ? COST.back : NL === 2 && l === 0 && has(0) && !has(1) ? COST.back : 0
+    if (v) for (let i = l * N; i < (l + 1) * N; i++) s[i] += v
+  }
+  return s
+}
+
+/** Austritts-Hinweis je Zelle rund um die eigenen Pads: 1 = waagerecht, 2 = senkrecht erwünscht, 4 = lange Seite, 8 = im Pad */
+export function exitHints(pads: { at: Vec2; size: Vec2; rot: number; layers: number[]; round: boolean }[], g: CostGrid, put: (l: number, c: number, code: number) => void) {
+  for (const p of pads) {
+    if (p.round || Math.abs(p.rot % 90) > 0.1) continue
+    const r = Math.abs(p.rot % 180) > 45, hx = (r ? p.size.y : p.size.x) / 2, hy = (r ? p.size.x : p.size.y) / 2, m = 0.3
+    const x0 = Math.max(0, Math.floor((p.at.x - hx - m - g.x0) / g.pitch)), x1 = Math.min(g.nx - 1, Math.floor((p.at.x + hx + m - g.x0) / g.pitch))
+    const y0 = Math.max(0, Math.floor((p.at.y - hy - m - g.y0) / g.pitch)), y1 = Math.min(g.ny - 1, Math.floor((p.at.y + hy + m - g.y0) / g.pitch))
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const dx = Math.abs(g.x0 + (x + 0.5) * g.pitch - p.at.x) - hx, dy = Math.abs(g.y0 + (y + 0.5) * g.pitch - p.at.y) - hy
+      const code = dx < 0 && dy < 0 ? 8 : dx > dy ? 1 | (hx < hy / 1.5 ? 4 : 0) : 2 | (hy < hx / 1.5 ? 4 : 0)
+      for (const l of p.layers) put(l, y * g.nx + x, code)
+    }
+  }
+}

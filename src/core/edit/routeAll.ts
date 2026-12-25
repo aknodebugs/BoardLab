@@ -13,6 +13,10 @@ import { refillZones } from './pour'
 import { neckSegments } from '../drc'
 import { forRouting, rulesOf } from '../rules'
 import { usualWidth } from './edit'
+import { routeNegotiated } from './route/engine'
+
+/** Router ohne Angabe. Umgebungsvariable BOARDLAB_ROUTER=alt|neu nur für Messungen. */
+const ENGINE: 'neu' | 'alt' = ((typeof process !== 'undefined' && process.env?.BOARDLAB_ROUTER) || 'neu') === 'alt' ? 'alt' : 'neu'
 
 export interface RouteAllOptions {
   /** Breite je Netz (mm) */
@@ -37,6 +41,10 @@ export interface RouteAllOptions {
   onBoard?: (b: Board) => void
   /** zwischen den Schritten abgefragt: true = aufhören und das bis dahin Verlegte zurückgeben (stopped) */
   shouldStop?: () => boolean
+  /** 'neu': verhandelnder Router (route/engine.ts), der bisherige springt nur für Reste ein und als Gegenprobe; 'alt': nur der bisherige */
+  engine?: 'neu' | 'alt'
+  /** Zeit, die ein ganzer Aufruf dauern darf (ms, Standard 50 s) – der verhandelnde Router teilt sie sich mit dem Rückfall */
+  budget?: number
   /** nach jedem Durchgang, der besser ist als die bisherigen: so sähe das Ergebnis bei einem Stopp jetzt aus */
   onSnapshot?: (r: RouteAllResult) => void
 }
@@ -124,12 +132,22 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
     done++
     return true
   }
-  const run = (ord: string[]) => {
-    const withBones = bonesOn
+  const run = (ord: string[], neu = false) => {
+    const withBones = bonesOn && !neu
     let b = refillZones(withBones ? esc.board : board).board, fan = 0
     const steps = power.length + ord.length + 1
     let k = 0
-    for (const n of power) {
+    if (neu) {
+      const r = routeNegotiated(b, {
+        nets: [...power, ...rest], width: o.width, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, ms: (o.budget ?? 50000) * 0.45, shouldStop: o.shouldStop, onBoard: o.onBoard,
+        fan: x => { let c = x; if (ord.includes('#fan')) for (const p of new Set([...planes, ...promoted])) { const f = fanout(c, p, { w: Math.min(o.width(p), 0.4), via: o.via }); c = f.board; fan += f.added } return c },
+        onStep: label => { if (!halted) o.onProgress?.({ done, total: Math.max(done + 1, done + steps), pass: 1, passes, step: label, open: bestOpen }) }
+      })
+      b = r.board; halted = halted || r.stopped
+      // was der neue Router nicht unterbringt, versucht der bisherige im feineren Raster
+      if (!halted) for (const n of r.left) for (const w of narrow(o.width(n))) { const x = routeNet(b, n, { w, via: o.viaFor?.(n) ?? o.via, full: o.width(n), fine: true }); b = x.board; if (!x.open) break }
+      done += steps - 1
+    } else for (const n of power) {
       if (!step(name(n), steps - k++)) break
       const via = o.viaFor?.(n) ?? o.via
       // trägt kein Via den Strom: zuerst auf einer Lage, was dann noch offen ist, mit Via
@@ -137,7 +155,7 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
       b = routeNet(b, n, { w: o.width(n), via }).board
       o.onBoard?.(b)
     }
-    for (const s of ord) {
+    if (!neu) for (const s of ord) {
       if (!step(s === '#fan' ? 'Pads an Flächen anbinden' : s.replace('~', ''), steps - k++)) break
       if (s === '#fan') { for (const p of new Set([...planes, ...promoted])) { const r = fanout(b, p, { w: Math.min(o.width(p), 0.4), via: o.via }); b = r.board; fan += r.added } o.onBoard?.(b); continue }
       const n = byName.get(s.replace('~', '')); if (n === undefined) continue
@@ -177,7 +195,7 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
     for (const p of guard) if (more(p) > 0 && !promoted.has(p)) { promoted.add(p); newly = true }
     // offen: alles der verlegten Netze, von den übrigen Flächen-Netzen nur, was das Verlegen neu aufgebrochen hat
     const left = [...after.filter(a => nets.includes(a.net)), ...guard.flatMap(n => after.filter(a => a.net === n).slice(0, Math.max(0, more(n))))]
-    return { b, left, fan, thin: thin(b), newly }
+    return { b, left, fan, thin: thin(b), newly, neu }
   }
   // Bahnstücke unter der Sollbreite außerhalb des Halses am Pad – so zählt sie die Regelprüfung als zu schmal
   const minW = rulesOf(board).trackWidth
@@ -189,6 +207,13 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
   let passes = Math.max(1, o.passes ?? 3)
   const result = (r: ReturnType<typeof run>, ord: string[], n: number, stopped: boolean): RouteAllResult =>
     ({ board: r.b, open: r.left.length, passes: n, fanout: r.fan, ms: Date.now() - t0, order: ord, ...(stopped ? { stopped } : {}) })
+  if ((o.engine ?? ENGINE) === 'neu' && nets.some(n => !planes.has(n))) {
+    const r = run(order, true); best = r; bestOpen = r.left.length; pass++
+    o.onPass?.(1, r.left.length)
+    if (!r.left.length || halted) { o.onProgress?.({ done, total: done, pass: 1, passes, step: halted ? 'gestoppt' : 'fertig', open: r.left.length }); return result(r, order, 1, halted) }
+    // Rest offen: der bisherige Router als Gegenprobe – er gewinnt nur mit weniger offenen Verbindungen
+    o.onSnapshot?.(result(r, order, 1, true)); passes++
+  }
   for (; pass < passes; pass++) {
     // gestoppt zwischen zwei Durchgängen: der beste bisherige bleibt
     if (best && o.shouldStop?.()) { halted = true; break }
@@ -203,7 +228,7 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
     if (toBones) { bonesOn = bonesTry = bonesTried = true; passes++ }
     o.onPass?.(pass + 1, r.left.length)
     // bester Durchgang: am wenigsten offen, bei Gleichstand die wenigsten zu schmalen Stücke
-    if (!best || r.left.length < best.left.length || (r.left.length === best.left.length && r.thin < best.thin)) {
+    if (!best || r.left.length < best.left.length || (r.left.length === best.left.length && r.thin < best.thin && !best.neu)) {
       best = r; bestOrder = order; bestOpen = r.left.length
       if (o.onSnapshot && r.left.length && pass + 1 < passes) o.onSnapshot(result(r, order, pass + 1, true))
     }
