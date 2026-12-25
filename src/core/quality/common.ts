@@ -118,13 +118,17 @@ export class SegIndex {
 
 /** Namen, die wie ein Paar enden (LOAD1_P/LOAD1_N, MOTOR+/MOTOR−, LED+/LED−), aber Leistungsanschlüsse sind */
 const NO_PAIR = /LOAD|LAST|MOT|OUT\d*[_+-]?[PN]?$|LED|LAMP|BAT|SPK|SPEAK|LS\d|COIL|RELAY|RELAIS|PWR|POWER|VIN|VOUT|VBUS|HEAT|FAN|PUMP|PUMPE|SHUNT|SENSE|ISENS/i
+/** Namen, die auf ein wirkliches Differenzpaar deuten – ohne Eintrag in den Regeln zählen nur sie */
+const PAIR_NAME = /USB|(^|[^A-Z])U?\d?D[+-]$|(^|[^A-Z])D[PMN]$|CAN|ETH|TRD|LAN|WAN|MDI|RX|TX|PCIE|LVDS|HDMI|TMDS|CLK|CK|MIPI|CSI|DSI|EDP|SATA|LANE|DATA|DQS/i
+/** CAN ist langsam und auf der Platine kurz: Gute Platinen führen es oft einzeln. Es zählt nicht in die Note, nur als Hinweis. */
+export const isSlowPair = (name: string) => /CAN[_-]?[HL]?$/i.test(netLeaf(name))
 /** Differenzpaare: aus den Regeln und – auch ohne Eintrag dort – an den Netznamen erkannt */
 export function pairsOf(board: Board, rules: DesignRules = rulesOf(board)): { pair: DiffPair; p: number; n: number; listed: boolean }[] {
   const idx = new Map(board.nets.map((n, i) => [clean(n).toUpperCase(), i] as const)), find = (n: string) => idx.get(clean(n).toUpperCase()) ?? 0
   const cur = netCurrents(board, rules), out: { pair: DiffPair; p: number; n: number; listed: boolean }[] = [], taken = new Set<number>()
   const add = (pair: DiffPair, listed: boolean) => { const p = find(pair.p), n = find(pair.n); if (p > 0 && n > 0 && p !== n && !taken.has(p) && !taken.has(n)) { taken.add(p); taken.add(n); out.push({ pair, p, n, listed }) } }
   for (const p of rules.diffPairs ?? []) add(p, true)
-  const fits = (p: DiffPair) => ![p.p, p.n].some(x => NO_PAIR.test(netLeaf(x)) || GND_RE.test(x) || (cur.get(find(x))?.current ?? 0) >= 0.5)
+  const fits = (p: DiffPair) => PAIR_NAME.test(netLeaf(p.p)) && ![p.p, p.n].some(x => NO_PAIR.test(netLeaf(x)) || GND_RE.test(x) || (cur.get(find(x))?.current ?? 0) >= 0.5)
   for (const p of suggestPairs(board, rules)) if (fits(p)) add(p, false)
   // „USB_DP/USB_DN": diese Endung kennt suggestPairs nicht
   for (const [n] of idx) if (/(^|[_\-.]|USB)DP$/.test(n) && idx.has(n.slice(0, -1) + 'N')) { const i = find(n), j = find(n.slice(0, -1) + 'N'); add({ name: n.slice(0, -2).replace(/[_\-.]+$/, '') || 'D', p: clean(board.nets[i]), n: clean(board.nets[j]), gap: Math.max(0.15, rules.clearance) }, false) }
