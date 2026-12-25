@@ -33,6 +33,9 @@ async function main() {
   console.log('Gründe einzeln')
   {
     // Bestellung ohne Befund: Dann bleibt als Grund nur, was hier geändert wird
+    // Der Längsregler wird bei vollem Strom gerechnet 120 °C heiß (Grenze 125 °C): Das ist seit der Temperaturregel ein eigener offener Punkt; für die übrigen Gründe mit weniger Strom
+    const hot = releaseState(s.board!), b: Board = { ...s.board!, rules: { ...s.board!.rules!, classes: s.board!.rules!.classes.map(k => k.current ? { ...k, current: Math.min(k.current, 0.25) } : k) } }
+    ok(hot.todo.some(t => /Temperatur von U\d+ knapp an der Grenze/.test(t)) && hot.verdict !== 'bestellfertig', 'Temperatur knapp an der Grenze: offener Punkt, nicht nur „nicht geprüft"')
     const o = orderCheck(b), order: OrderResult = { ...o, level: 'ok', items: [] }, base = releaseState(b, { order })
     ok(base.blockers.length === 0 && base.order.stops.length === 0, 'fertig verlegter Entwurf: keine Sperre')
     const good = { ...layoutQuality(b), score: 82, parts: layoutQuality(b).parts.map(p => ({ ...p, score: p.score === null ? null : 82 })) }, task = { complete: true, open: [], text: '4 von 4' }, best = releaseState(b, { order, task, layout: good })
