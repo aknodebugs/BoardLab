@@ -103,7 +103,7 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
     const power = /^Leistungsflächen/.test(g.title), names = [...g.detail.matchAll(/\(([A-Z][\w+.-]*)\)/g)].map(m => idx(m[1])).filter(n => n > 0), f = board.footprints.find(f => names.some(n => f.pads.some(p => p.net === n)))
     out.push({
       kind: 'sperre', topic: g.title, at: f?.at ?? { x: (board.bbox.minX + board.bbox.maxX) / 2, y: (board.bbox.minY + board.bbox.maxY) / 2 }, refs: [], what: g.detail, why: power ? 'Zu schmales Kupfer wird bei diesem Dauerstrom zu warm.' : 'Sperrt die Freigabe.', fix: power && !thickCopper(board) ? [{ tool: 'set_stackup', args: { outer_um: 70 } }, { tool: 'route_all', args: {} }] : [],
-      note: power ? `Den Nutzer fragen, was gilt: ${thickCopper(board) ? 'mehr Platz für die Fläche' : `70 µm Außenkupfer (braucht etwa die halbe Breite, ${thickExtra(board)})`} oder weniger Dauerstrom, wenn nicht alle Ausgänge zugleich voll laufen (set_net_current mit dem echten Wert).`
+      note: power ? `Den Nutzer fragen, was gilt: ${thickCopper(board) ? 'mehr Platz für die Fläche' : `70 µm Außenkupfer (braucht etwa die halbe Breite, ${thickExtra(board)})`} oder weniger Dauerstrom, wenn nicht alle Ausgänge zugleich voll laufen (set_net_rules, current mit dem echten Wert).`
         : /Wunsch/.test(g.title) ? 'plan_design mit passenden answers, dann build_design – nicht am Layout nachbessern.' : 'Einzelheiten: run_checks.'
     })
   }
@@ -119,7 +119,7 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
     let fix: Step[] = [], note: string | undefined
     const near = (ref: string, net: number): Pad | undefined => by.get(ref)?.pads.filter(p => p.net === net).sort((a, b) => D(a.at, x.at) - D(b.at, x.at))[0]
     if (x.metric === 'decapScore') {
-      if (x.refs.length < 2) note = 'Kondensator fehlt im Schaltplan: schematic_add_part (100 nF), schematic_connect, sync_to_board.'
+      if (x.refs.length < 2) note = 'Kondensator fehlt im Schaltplan: mit schematic_apply ergänzen (100 nF zwischen Versorgungspin und Masse).'
       else { const t = near(x.refs[1], n); if (t) ({ fix, note } = move(x.refs[0], n, t)) }
     } else if (x.metric === 'powerIn') { const t = near(x.refs[0], n); if (t) ({ fix, note } = move(x.refs[1], n, t)); note = `Besser den Stecker ${x.refs[0]} neben den Eingang der Versorgung setzen oder die ganze Eingangsgruppe mitnehmen.${note ? ' ' + note : ''}` }
     else if (x.metric === 'cohesion' || x.metric === 'protect' || x.metric === 'flyback') { const t = near(x.refs[1], n); if (t) ({ fix, note } = move(x.refs[0], n, t)) }

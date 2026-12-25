@@ -4,6 +4,7 @@
 //   %USERPROFILE%\.boardlab\sitzungen\<id>\   je Sitzung ein Ordner, nie von zweien benutzt
 //     lage.json     was offen ist; nennt die Dateien, die dazu gehören, und wird zuletzt in einem Zug getauscht
 //     b<n>.gz       Platine (Projektdatei, gepackt); auch die Zwischenstände von snapshot
+//     halt          vom Nutzer pausiert oder angehalten (pause, stop)
 //     lebt          Prozessnummer, jede Minute berührt
 //     laedt         zählt Ladeversuche: Bringt ein Stand den Server zweimal beim Laden um, wird er beiseitegelegt
 //
@@ -143,6 +144,13 @@ export class Sitzung {
   private beat() { try { mkdirSync(this.dir, { recursive: true }); writeFileSync(join(this.dir, 'lebt'), String(process.pid)) } catch { /* nur Hilfe */ } }
 }
 
+type Hold = '' | 'pause' | 'stop'
+/** Pause oder Anhalten merken: Ein Neustart ist kein „Fortsetzen" */
+export function keepHold(id: string, on: Hold, root = sessionsDir()) {
+  const f = join(root, id, 'halt')
+  try { if (on) { mkdirSync(join(root, id), { recursive: true }); writeFileSync(f, on) } else rmSync(f, { force: true }) } catch (e) { console.error('[BoardLab] Anhalten merken:', e) }
+}
+export function keptHold(id: string, root = sessionsDir()): Hold { try { const v = readFileSync(join(root, id, 'halt'), 'utf8'); return v === 'pause' || v === 'stop' ? v : '' } catch { return '' } }
 /** Im Haupt-Thread: Lebenszeichen, damit niemand sonst den Stand für verwaist hält */
 export function keepAlive(id: string, root = sessionsDir()) {
   const f = join(root, id, 'lebt')
@@ -151,7 +159,7 @@ export function keepAlive(id: string, root = sessionsDir()) {
 /** Ordentliches Ende: Ist nichts Ungespeichertes offen, braucht den Ordner niemand mehr */
 export function closeSession(id: string, root = sessionsDir()) {
   const dir = join(root, id), l = readLage(dir)
-  try { if (!l || !l.board || l.gespeichert || l.neu) rmSync(dir, { recursive: true, force: true }); else rmSync(join(dir, 'lebt'), { force: true }) } catch { /* räumt der nächste auf */ }
+  try { if (!l || !l.board || l.gespeichert || l.neu) rmSync(dir, { recursive: true, force: true }); else for (const f of ['lebt', 'halt']) rmSync(join(dir, f), { force: true }) } catch { /* räumt der nächste auf */ }
 }
 /** Alte Stände löschen: nach 14 Tagen, und ab 500 MB die ältesten zuerst; nie einen, mit dem gerade jemand arbeitet */
 export function tidy(root = sessionsDir(), now = Date.now(), maxBytes = MAX_BYTES): string[] {

@@ -7,6 +7,8 @@ import type { LiveNote, LiveState } from '../net/liveView'
 export const HOLD_MS = 40_000
 type Hold = LiveState['hold']
 
+interface Feedback { notes: { text: string; selected_parts?: string[]; selected_nets?: string[]; at_mm?: { x: number; y: number } }[]; state: string; next: string }
+
 export class Zurufe {
   private notes: LiveNote[] = []
   private seen = new Set<string>()
@@ -28,14 +30,17 @@ export class Zurufe {
   refusal(name: string): string {
     return `${name} wurde nicht ausgeführt: Der Nutzer hat im BoardLab-Fenster ${this.hold === 'stop' ? 'angehalten' : 'pausiert'}. An der Platine hat sich nichts geändert. Mit get_user_feedback (wait_s 40) warten, bis er fortsetzt oder schreibt, was er möchte – oder ihn im Gespräch fragen.`
   }
-  /** get_user_feedback */
-  async feedback(wait: number) {
+  /** get_user_feedback; abgebrochen: null, die Hinweise bleiben liegen */
+  feedback(wait: number): Promise<Feedback>
+  feedback(wait: number, stop: AbortSignal): Promise<Feedback | null>
+  async feedback(wait: number, stop?: AbortSignal): Promise<Feedback | null> {
     const s0 = this.hold
     if (!this.notes.length && wait > 0) await new Promise<void>(done => {
-      const end = () => { if (!this.notes.length && this.hold === s0 && Date.now() < until) return; clearTimeout(t); this.waiters.delete(end); done() }
+      const end = () => { if (!stop?.aborted && !this.notes.length && this.hold === s0 && Date.now() < until) return; clearTimeout(t); this.waiters.delete(end); done() }
       const until = Date.now() + wait * 1000 - 5, t = setTimeout(end, wait * 1000)
-      this.waiters.add(end)
+      this.waiters.add(end); stop?.addEventListener('abort', end)
     })
+    if (stop?.aborted) return null
     const notes = this.notes.splice(0)
     if (notes.length) this.o.got(notes.map(n => n.id))
     return {

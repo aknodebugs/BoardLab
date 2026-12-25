@@ -10,11 +10,12 @@ export const homeDir = (env: NodeJS.ProcessEnv = process.env) => env.BOARDLAB_HO
 
 let count = 0
 /** Datei in einem Zug ersetzen: daneben schreiben, auf den Datenträger zwingen, tauschen. Ein Abbruch lässt die alte ganz. */
-export function replaceFile(file: string, data: string | Uint8Array) {
+export function replaceFile(file: string, data: string | Uint8Array, mode = 0o600) {
   mkdirSync(dirname(file), { recursive: true })
-  const tmp = `${file}.${process.pid}.${++count}.tmp`
+  let tmp = '', h = -1
+  // Rest eines abgebrochenen Schreibens unter derselben Nummer: die nächste nehmen
+  for (let i = 0; h < 0; i++) try { tmp = `${file}.${process.pid}.${++count}.tmp`; h = openSync(tmp, 'wx', mode) } catch (e) { if (i >= 20 || (e as NodeJS.ErrnoException).code !== 'EEXIST') throw e }
   try {
-    const h = openSync(tmp, 'w', 0o600)
     try { const b = typeof data === 'string' ? Buffer.from(data) : data; for (let at = 0; at < b.length;) at += writeSync(h, b, at); try { fsyncSync(h) } catch { /* kann nicht jedes Laufwerk */ } } finally { closeSync(h) }
     for (let i = 0; ; i++) try { renameSync(tmp, file); return } catch (e) {
       // Virenscanner oder das andere Programm liest gerade: kurz warten

@@ -175,7 +175,10 @@ const grundSearchNote = () => isGrundbibliothek(libraryDir())
   : {}
 
 /** Entscheidungen des Nutzers zu einem Wunsch; approved = Annahmenliste, die er freigegeben hat (eine andere Liste braucht eine neue Freigabe) */
-interface Decisions { answers: Map<string, string>; dropped: Set<string>; approved?: string; auto?: boolean }
+interface Decisions { answers: Map<string, string>; dropped: Set<string>; approved?: string; /** Liste, die ausgegeben wurde – nur sie lässt sich freigeben */ shown?: string; auto?: boolean }
+const sigOf = (l: Assumption[]) => JSON.stringify(l.map(x => x.text))
+/** Rückfragen oder Annahmen, wie sie gerade gezeigt werden */
+export interface OpenForms { wish: string; plan: DesignPlan | null; questions: DesignQuestion[]; assumptions: Assumption[] }
 /** Gedächtnis einer Sitzung für den Neustart des Arbeits-Threads (Session.exportMemo/importMemo); reine Daten (Map/Set). */
 export interface SessionMemo { lastWish: string; lastArgs: unknown; decisions: Map<string, Decisions>; chosen: Map<string, Set<string>> }
 /** Alles, was eine Sitzung ausmacht: zum Zurücksetzen nach Abbruch oder Fehler und zum Sichern (sitzung.ts). Platinen werden nie verändert, nur ersetzt. */
@@ -1353,9 +1356,9 @@ export class Session {
    * plan_design/build_design von selbst; das Modell muss sie nicht noch einmal richtig weiterreichen. Liefert einen Satz
    * für das Modell (übernommen / nicht verstanden / nicht zugeordnet), '' wenn es nichts zuzuordnen gibt.
    */
-  recordAnswer(a: { field?: string; question?: string; answer: string }): string {
-    const answer = String(a.answer ?? '').trim(), qs = this.lastQuestions
-    if (!answer || !this.plan || !qs.length) return ''
+  recordAnswer(a: { field?: string; question?: string; answer: string }, at: OpenForms = this.openForms()): string {
+    const answer = String(a.answer ?? '').trim(), qs = at.questions, plan = at.plan
+    if (!answer || !plan || !qs.length) return ''
     const t = answer.toLowerCase(), q = String(a.question ?? '').trim()
     let field = a.field && qs.some(x => x.field === a.field) ? a.field : qs.find(x => x.question === q)?.field
     if (!field) {
@@ -1379,9 +1382,9 @@ export class Session {
     }
     if (!field) return 'BoardLab konnte diese Antwort keiner offenen Frage aus plan_design zuordnen. Gehört sie zu einer Frage aus open_questions, gib sie mit plan_design über answers {"<field>": "<Antwort>"} zurück.'
     const idea = leavesOpen(answer) ? qs.find(x => x.field === field)?.suggest || answer : answer
-    const res = catalogAnswer(this.plan.req, field, answer) ?? applyAnswerEx(this.plan.req, field, idea)
+    const res = catalogAnswer(plan.req, field, answer) ?? applyAnswerEx(plan.req, field, idea)
     if (!res.understood) return `BoardLab hat die Antwort zur Frage "${field}" nicht übernommen: ${res.note ?? 'nicht verstanden'} Sag das dem Nutzer ehrlich und frag noch einmal – nichts raten.`
-    const dec = this.decisionsFor(this.lastWish)
+    const dec = this.decisionsFor(at.wish)
     dec.answers.delete(field); dec.answers.set(field, answer)
     // bewusst beim nicht Baubaren geblieben: Das ist eine Entscheidung, keine offene Frage – ehrlich beenden statt erneut planen
     if (keepsUnbuildable(answer) && checkRequirements(res.req).some(i => i.blocking))
@@ -1505,17 +1508,23 @@ export class Session {
     const stray = dec.answers.has('anzahl') ? undefined : strayCount(wish, b.req)
     if (stray && !dec.auto) { const q = countQuestion(stray.n, stray.quote); if (b.questions.length < ASK_MAX) b.questions.unshift(q); else b.more++ }
     else if (stray) b.assumptions.push({ field: 'anzahl', text: `„${stray.quote}" im Wunsch ist keinem Bauteil zugeordnet` })
-    const now = b.questions.length ? b.base : b.req, plan = planDesign(now), list: Assumption[] = [...fixedAssumptions(now, known, plan, b.effective), ...b.assumptions], sig = JSON.stringify(list.map(x => x.text))
+    const now = b.questions.length ? b.base : b.req, plan = planDesign(now), list: Assumption[] = [...fixedAssumptions(now, known, plan, b.effective), ...b.assumptions], sig = sigOf(list)
     // freigegeben wird genau diese Liste: Ändert sich danach etwas, fragt BoardLab noch einmal
-    if (approval === 'confirmed' && !b.questions.length && !plan.blocking.length) dec.approved = sig
+    if (approval === 'confirmed' && !b.questions.length && !plan.blocking.length && dec.shown === sig) dec.approved = sig
+    // ohne Formular steht die Liste in dieser Antwort; mit Formular zählt erst, was ask_user gezeigt hat (listShown)
+    if (!b.questions.length && this.askVia !== 'form') dec.shown = sig
     const every = b.effective.get('sensor.intervall'), cell = b.effective.get('sensor.zelle') ?? '', cap = /(\d{3,5})\s*mah/i.exec(cell + ' ' + wish)
     const minutes = every ? /stunde/i.test(every) ? 60 : Number(/\d+/.exec(every)?.[0] ?? 1) : 0
     return { ...b, now, list, approved: !!dec.auto || dec.approved === sig, unseen: dec.approved !== sig, ...(minutes && cap ? { runtime: runtimeText(Number(cap[1]), minutes, wish) } : {}) }
   }
-  /** Freigabe oder Änderung aus dem Formular (ask_user) */
-  approve(): void { const d = this.decisionsFor(this.lastWish); d.approved = JSON.stringify(this.lastAssumptions.map(x => x.text)) }
-  /** Was ask_user ohne Angaben zeigt: offene Fragen, sonst die Annahmen zur Freigabe */
-  openForms(): { questions: DesignQuestion[]; assumptions: Assumption[] } { return { questions: this.lastQuestions, assumptions: this.lastAssumptions } }
+  /** Freigabe aus dem Formular: gilt für genau die Liste, die es gezeigt hat */
+  approve(at: OpenForms): void { this.decisionsFor(at.wish).approved = sigOf(at.assumptions) }
+  /** Der Nutzer hat die Liste gesehen: Stimmt er danach im Chat zu, gilt auch das */
+  listShown(at: OpenForms): void { if (at.assumptions.length) this.decisionsFor(at.wish).shown = sigOf(at.assumptions) }
+  /** Vermerk, wenn während des Formulars ein anderer Wunsch geplant wurde */
+  otherWish(at: OpenForms): string { return at.wish === this.lastWish ? '' : `\nAchtung: Das gilt für „${at.wish.slice(0, 160)}". Geplant ist inzwischen etwas anderes – plan_design mit diesem text noch einmal aufrufen.` }
+  /** Was ask_user ohne Angaben zeigt: offene Fragen, sonst die Annahmen zur Freigabe – samt dem Wunsch, zu dem sie gehören */
+  openForms(): OpenForms { return { wish: this.lastWish, plan: this.plan, questions: this.lastQuestions, assumptions: this.lastAssumptions } }
   /** Stufe, erfüllte Bedingungen und genau ein nächster Schritt */
   designStatus() {
     const planning = !!this.plan && this.built !== this.plan && this.planDoc === this.docs
@@ -1526,7 +1535,7 @@ export class Session {
     const rv = b && parts.length ? designReviewSplit(b).open.filter(f => f.severity === 'error').length : 0
     const r = stageOf({
       project: b?.name ?? '', planned: !!plan, blocking: plan?.blocking.length ?? 0, questions: this.lastQuestions.length,
-      approved: !!dec?.auto || (!!dec?.approved && dec.approved === JSON.stringify(this.lastAssumptions.map(x => x.text))),
+      approved: !!dec?.auto || (!!dec?.approved && dec.approved === sigOf(this.lastAssumptions)),
       schParts: nl?.parts.length ?? 0, schErrors: nl?.issues.filter(i => i.level === 'error').length ?? 0, parts: parts.length,
       unplaced: b ? parts.filter(f => f.at.x < b.bbox.minX || f.at.x > b.bbox.maxX || f.at.y < b.bbox.minY || f.at.y > b.bbox.maxY).length : 0, overlaps: count('overlap', 'outside'),
       tracks: b?.tracks.length ?? 0, open: drc?.airwires.length ?? 0, ruleErrors: (drc?.errors ?? 0) - count('overlap', 'outside', 'open'), reviewErrors: rv, wrong: (b && wishDeviations(b) || []).map(w => w.text),
@@ -1561,7 +1570,7 @@ export class Session {
     if (brief && (brief.questions.length || !brief.approved)) {
       this.lastQuestions = brief.questions; this.lastAssumptions = brief.questions.length ? [] : brief.list
       this.plan = plan; if (args !== a || a.text || a.requirements) this.lastArgs = { ...(args?.text !== undefined ? { text: args.text } : {}), ...(args?.requirements ? { requirements: args.requirements } : {}) }
-      throw new Error(notYet(brief, brief.list, brief.questions.length ? [] : fullCoverage(plan.req, plan, got!.dropped, brief.effective).open, this.askVia))
+      throw new Error(notYet(brief, brief.list, brief.questions.length ? [] : fullCoverage(plan.req, plan, got!.dropped, brief.effective).open, this.askVia) + (a.approval === 'confirmed' && !brief.questions.length ? ' approval "confirmed" gilt nur für eine Liste, die der Nutzer vorher gesehen hat; diese hat er noch nicht gesehen.' : ''))
     }
     this.plan = plan
     if (got) this.planDropped = [...got.dropped, ...(brief?.dropped ?? [])]
@@ -1763,7 +1772,7 @@ export class Session {
     return {
       width: r2(r.w), height: r2(r.h), groups: r.groups.length, edges: r.groups.filter(g => g.edge).map(g => `${g.refs[0]}: ${g.edge}`), outside: r.outside,
       ...(r.clean ? {} : { warning: 'Die Bauteile passen auf diese Platine nicht ohne Überdeckung'
-        + (r.overlaps?.length ? ` (${r.overlaps.slice(0, 8).join(', ')})` : '') + ' – größere Platine (fit: true oder set_board_size) oder kleineres gap wählen.' }),
+        + (r.overlaps?.length ? ` (${r.overlaps.slice(0, 8).join(', ')})` : '') + ' – größere Platine (fit: true oder set_outline) oder kleineres gap wählen.' }),
       ...(r.stage ? { power: this.powerInfo(r.stage, r.groups.find(g => g.id === r.stage!.input)?.edge) } : {}),
       ...(a.keep_routes ? {} : { note: 'Vorhandene Leiterbahnen wurden entfernt – danach route_all.' })
     }

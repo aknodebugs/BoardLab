@@ -16,7 +16,7 @@ export function askText(via: AskVia, more = 0): string {
 }
 export function approveText(via: AskVia): string {
   const how = via === 'form' ? 'ask_user ohne Angaben zeigt die Liste zur Freigabe.' : via === 'tool' ? 'Zeig ihm assumptions und coverage.open und frag mit ask_user einmal: „Passt das so?" (Ja, so bauen / Etwas ändern).' : 'Zeig ihm assumptions und coverage.open im Chat, frag einmal „Passt das so, oder soll etwas anders sein?" und warte.'
-  return `Alle Pflichtfragen sind geklärt. Vor dem Bau gibt der Nutzer die Annahmen einmal frei: ${how} Änderungen über answers {"<field>": "…"}; stimmt er zu, build_design mit approval "confirmed". Sagt er ausdrücklich „entscheide selbst", approval "decide".`
+  return `Alle Pflichtfragen sind geklärt. Vor dem Bau gibt der Nutzer die Annahmen einmal frei: ${how} Änderungen über answers {"<field>": "…"}; stimmt er zu, ${via === 'form' ? 'build_design ohne Angaben' : 'build_design mit approval "confirmed"'}. Sagt er ausdrücklich „entscheide selbst", approval "decide".`
 }
 /** Fragen knapp für die Antwort: Folge gleich bei der Option, Leeres weglassen */
 export const showQuestion = (q: DesignQuestion) => {

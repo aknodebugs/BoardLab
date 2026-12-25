@@ -109,11 +109,13 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
         const own = s.questionFor(a.field) as DesignQuestion | undefined
         const question = own?.question ?? String(a.question ?? '').trim()
         if (!question) return { isError: true, content: [{ type: 'text' as const, text: 'ask_user braucht eine Frage (question) oder das field einer Frage aus open_questions von plan_design.' }] }
+        // Gilt für das, was jetzt gefragt wird, auch wenn inzwischen ein anderer Wunsch geplant wird
+        const at = s.openForms()
         // Vorschlag gleich dabei: Der Nutzer sieht, was BoardLab nehmen würde
         const answer = await ask(question + (own?.suggest ? ` (Vorschlag: ${own.suggest})` : ''), own?.options ?? a.options ?? [])
         // Antwort festhalten: Sie gilt beim nächsten plan_design/build_design, auch wenn das Modell sie nicht weiterreicht
         let note = ''
-        try { note = s.recordAnswer({ field: a.field, question, answer }) } catch { /* ohne Plan nichts zuzuordnen */ }
+        try { note = s.recordAnswer({ field: a.field, question, answer }, at) + s.otherWish(at) } catch { /* ohne Plan nichts zuzuordnen */ }
         return { content: [{ type: 'text' as const, text: 'Antwort des Nutzers: ' + answer + (note ? '\n' + note : '') }] }
       }) as never)
   }

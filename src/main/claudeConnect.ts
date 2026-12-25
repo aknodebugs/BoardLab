@@ -22,8 +22,8 @@ export const ENTRY_NAME = 'boardlab'
 export const PROCESS_MARK = '--type=boardlab-mcp'
 
 export interface ServerEntry { command: string; args: string[]; env?: Record<string, string> }
-/** free = kein Eintrag, ok = genau dieses BoardLab, weak = dieses BoardLab, aber ohne Vermittler (die Verbindung endet bei jedem Update), old = anderes/älteres BoardLab, foreign = ganz etwas anderes, blocked = Datei nicht lesbar */
-export type LinkState = 'free' | 'ok' | 'weak' | 'old' | 'foreign' | 'blocked'
+/** free = kein Eintrag, ok = genau dieses BoardLab, weak = dieses BoardLab, aber ohne Vermittler (die Verbindung endet bei jedem Update), broken = der Eintrag stimmt, aber das Programm darin fehlt, old = anderes/älteres BoardLab, foreign = ganz etwas anderes, blocked = Datei nicht lesbar */
+export type LinkState = 'free' | 'ok' | 'weak' | 'broken' | 'old' | 'foreign' | 'blocked'
 export type ClientId = 'desktop' | 'code'
 export interface ClientStatus {
   found: boolean
@@ -83,14 +83,33 @@ export function serverEntry(o: { packaged: boolean; execPath: string; resourcesP
  */
 export const BRIDGE = 'boardlab-bruecke.exe'
 export const bridgeEntry = (direct: ServerEntry, bridge: string): ServerEntry => ({ ...direct, command: bridge, args: [direct.command, ...direct.args] })
+/** Virenscanner sehen sich neue Programme an: kurz warten und noch einmal */
+async function patient(job: () => Promise<void>) {
+  for (let i = 0; ; i++) try { await job(); return } catch (e) { if (i >= 8 || !/^(EPERM|EACCES|EBUSY)$/.test((e as NodeJS.ErrnoException).code ?? '')) throw e; await new Promise(r => setTimeout(r, 40 * (i + 1))) }
+}
+/**
+ * Beim Programmstart: Wer den Vermittler benutzt, bekommt die neue Fassung. Fehlt er, obwohl Claude auf ihn zeigt (abgebrochene
+ * Erneuerung, Virenschutz), kommt er wieder hin – sonst fände Claude BoardLab nie mehr.
+ */
+export async function refreshBridge(bundled: string, dir: string, p: Places): Promise<'nicht benutzt' | 'da'> {
+  const to = join(dir, BRIDGE)
+  if (!isFile(to) && !(await entriesOf(p)).some(v => samePath(String(v.command ?? ''), to))) return 'nicht benutzt'
+  await installBridge(bundled, dir); return 'da'
+}
 /** Mitgelieferten Vermittler nach dir legen. Ein laufender lässt sich nicht überschreiben, aber umbenennen: Er arbeitet weiter, neue Gespräche nehmen den neuen. */
 export async function installBridge(bundled: string, dir: string): Promise<string> {
   const to = join(dir, BRIDGE), want = await readFile(bundled)
   await mkdir(dir, { recursive: true })
-  for (const n of await readdir(dir)) if (/^boardlab-bruecke\.alt-\w+\.exe$/.test(n)) await rm(join(dir, n), { force: true }).catch(() => { /* läuft noch */ })
+  for (const n of await readdir(dir)) if (/^boardlab-bruecke\.(alt|neu)-\w+\.exe$/.test(n)) await rm(join(dir, n), { force: true }).catch(() => { /* läuft noch */ })
   if (await readFile(to).then(b => b.equals(want), () => false)) return to
-  if (isFile(to)) await rename(to, join(dir, `boardlab-bruecke.alt-${Date.now().toString(36)}.exe`))
-  await writeAtomic(to, want)
+  // Claude zeigt auf genau diese Datei: erst die neue vollständig daneben, dann tauschen. Scheitert etwas, bleibt oder kommt die alte.
+  const tag = Date.now().toString(36), next = join(dir, `boardlab-bruecke.neu-${tag}.exe`), old = join(dir, `boardlab-bruecke.alt-${tag}.exe`)
+  try {
+    await writeAtomic(next, want)
+    const had = isFile(to)
+    if (had) await patient(() => rename(to, old))
+    try { await patient(() => rename(next, to)) } catch (e) { if (had) await patient(() => rename(old, to)); throw e }
+  } catch (e) { await rm(next, { force: true }).catch(() => { /* beim nächsten Mal */ }); throw e }
   return to
 }
 /**
@@ -145,7 +164,11 @@ export function judgeEntry(v: unknown, want: ServerEntry): LinkState {
   return same ? 'ok' : isBoardLab(v) ? 'old' : 'foreign'
 }
 /** Wie judgeEntry; direct = Eintrag dieses BoardLab ohne Vermittler, falls es einen gibt */
-const judge = (v: unknown, want: ServerEntry, direct?: ServerEntry): LinkState => { const s = judgeEntry(v, want); return s === 'old' && direct && judgeEntry(v, direct) === 'ok' ? 'weak' : s }
+const judge = (v: unknown, want: ServerEntry, direct?: ServerEntry): LinkState => {
+  const s = judgeEntry(v, want)
+  if (s === 'old' && direct && judgeEntry(v, direct) === 'ok') return 'weak'
+  return s === 'ok' && direct && want.command !== direct.command && !isFile(want.command) ? 'broken' : s
+}
 /** Neuer Eintrag. War der alte schon ein BoardLab, bleiben eigene Zusätze des Nutzers (z. B. BOARDLAB_LIB) erhalten. */
 export function mergeEntry(old: unknown, want: ServerEntry): Raw {
   if (!isObj(old) || !isBoardLab(old)) return { ...want }
@@ -394,7 +417,7 @@ function changeFile(file: string, seen: string, edit: (old: unknown) => Raw | un
 
 // ---------------------------------------------------------------- Stand
 
-const WORST: LinkState[] = ['ok', 'weak', 'free', 'old', 'foreign', 'blocked']
+const WORST: LinkState[] = ['ok', 'weak', 'free', 'broken', 'old', 'foreign', 'blocked']
 async function desktopStatus(p: Places, want: ServerEntry, direct?: ServerEntry): Promise<ClientStatus> {
   const files = await desktopFiles(p), seen = new Set<string>(), s: ClientStatus = { found: files.length > 0, state: files.length ? 'ok' : 'free', entry: '', files, notes: [], dirs: [usualDir(p)] }
   for (const f of files) {
@@ -425,6 +448,11 @@ async function codeStatus(p: Places, want: ServerEntry, direct?: ServerEntry): P
     if (c.local) s.notes.push(`${c.local === 1 ? 'Ein Projektordner hat' : c.local + ' Projektordner haben'} in Claude Code einen eigenen Eintrag „boardlab". Er gilt dort weiterhin und wird hier nicht geändert.`)
   } catch (e) { s.state = 'blocked'; s.problem = `${(e as Error).message} Datei: ${codeFile(p)}` }
   return s
+}
+/** Einträge „boardlab" aller Claude-Programme; unlesbare Dateien zählen nicht */
+async function entriesOf(p: Places): Promise<Raw[]> {
+  const all = await Promise.all([...(await desktopFiles(p)).map(f => load(f).then(entryOf, () => undefined)), codeEntry(p).then(c => c.entry, () => undefined)])
+  return all.filter(isObj)
 }
 export async function claudeStatus(p: Places, want: ServerEntry, bundle?: string, direct?: ServerEntry): Promise<ClaudeStatus> {
   const [desktop, code, size] = await Promise.all([desktopStatus(p, want, direct), codeStatus(p, want, direct), bundle ? stat(bundle).then(s => s.size, () => 0) : 0])

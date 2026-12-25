@@ -99,7 +99,7 @@ export function ClaudeStrip({ v, onFollow, end, onEnd, onSave }: { v: ClaudeView
     <button onClick={onSave}>Stand speichern</button>
     <button onClick={v.stop}>Nicht mehr folgen</button>
   </div>
-  const what = m.hold ? m.hold === 'stop' ? 'Angehalten: Claude ändert nichts, bis du fortsetzt.' : m.running ? doing + ' – danach Pause' : 'Pausiert: Claude wartet mit dem nächsten Schritt.' : doing || (v.at ? 'wartet auf den nächsten Schritt' : `${m.parts} Bauteile`)
+  const what = m.big && !m.hold ? `${doing ? doing + ' – ' : ''}Die Platine ist zu groß zum Mitverfolgen, hier steht ein älterer Stand.` : m.hold ? m.hold === 'stop' ? 'Angehalten: Claude ändert nichts, bis du fortsetzt.' : m.running ? doing + ' – danach Pause' : 'Pausiert: Claude wartet mit dem nächsten Schritt.' : doing || (v.at ? 'wartet auf den nächsten Schritt' : `${m.parts} Bauteile`)
   return <div className={'claudestrip' + (m.running ? ' busy' : '') + (m.hold ? ' held' : '')} data-help="claude-connect">
     <i aria-hidden="true" />
     <b>{v.at ? `Live bei ${who(m)}` : `${who(m)} arbeitet an „${m.name}“`}</b>
@@ -115,17 +115,17 @@ export function ClaudeStrip({ v, onFollow, end, onEnd, onSave }: { v: ClaudeView
 
 const ASKED = 'boardlab:claude-haltbar'
 /** Einmalige Frage: Claude ist eingetragen, verliert die Verbindung aber bei jedem Update. Geändert wird erst im Dialog, nach einem Klick. */
-export function useWeakLink(open: boolean): { show: boolean; later: () => void } {
-  const [weak, setWeak] = useState(false)
-  useEffect(() => { if (!claudeApi || open || localStorage.getItem(ASKED)) return; let on = true; void claudeApi.status().then(s => { if (on) setWeak(s.desktop.state === 'weak' || s.code.state === 'weak') }, () => undefined); return () => { on = false } }, [open])
-  return { show: weak && !open, later: () => { localStorage.setItem(ASKED, '1'); setWeak(false) } }
+export function useWeakLink(open: boolean): { show: boolean; /** Claude findet BoardLab gar nicht mehr */ broken: boolean; later: () => void } {
+  const [weak, setWeak] = useState(false), [broken, setBroken] = useState(false)
+  useEffect(() => { if (!claudeApi || open) return; let on = true; void claudeApi.status().then(s => { const is = (x: string) => s.desktop.state === x || s.code.state === x; if (on) { setBroken(is('broken')); setWeak(is('weak') && !localStorage.getItem(ASKED)) } }, () => undefined); return () => { on = false } }, [open])
+  return { show: (weak || broken) && !open, broken, later: () => { if (broken) setBroken(false); else { localStorage.setItem(ASKED, '1'); setWeak(false) } } }
 }
-export function WeakLink({ onOpen, onLater }: { onOpen: () => void; onLater: () => void }) {
+export function WeakLink({ broken, onOpen, onLater }: { broken: boolean; onOpen: () => void; onLater: () => void }) {
   return <div className="claudestrip" role="status" data-help="claude-connect">
     <i aria-hidden="true" />
-    <b>Claude verliert bei jedem Update die Verbindung</b>
-    <span className="what">Mit einem Klick zu beheben: Das Projekt bleibt dann auch bei Updates offen.</span>
-    <button className="primary" onClick={onOpen}>Verbindung haltbar machen …</button>
+    <b>{broken ? 'Claude kann BoardLab gerade nicht starten' : 'Claude verliert bei jedem Update die Verbindung'}</b>
+    <span className="what">{broken ? 'Ein Hilfsprogramm in deinem Benutzerordner fehlt und lässt sich wieder hinlegen.' : 'Mit einem Klick zu beheben: Das Projekt bleibt dann auch bei Updates offen.'}</span>
+    <button className="primary" onClick={onOpen}>{broken ? 'Verbindung reparieren …' : 'Verbindung haltbar machen …'}</button>
     <button onClick={onLater} title="Geht jederzeit über „Mit Claude verbinden“.">Nicht jetzt</button>
   </div>
 }

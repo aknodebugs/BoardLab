@@ -47,7 +47,7 @@ struct Bridge {
     child: Option<Child>, to_child: Option<Sender<Vec<u8>>>, run: u32, phase: Phase,
     hello: Option<Vec<u8>>, greeted: bool, read_only: HashSet<String>,
     open: Vec<Call>, queue: VecDeque<Item>,
-    /* Fehlstarts der letzten Minute */ ends: Vec<Instant>, born: Instant, next: Instant, looked: Instant, busy: bool, gone: bool, /* der laufende Server hat schon etwas geschickt */ spoke: bool, why: String,
+    /* Fehlstarts der letzten Minute */ ends: Vec<Instant>, born: Instant, /* seit wann kein Server läuft */ down: Instant, /* Formulare des Servers beim Nutzer */ asked: Vec<Vec<u8>>, next: Instant, looked: Instant, busy: bool, gone: bool, /* der laufende Server hat schon etwas geschickt */ spoke: bool, why: String,
 }
 
 fn log(s: &str) { let _ = writeln!(std::io::stderr(), "[BoardLab-Verbindung] {s}"); }
@@ -58,6 +58,11 @@ fn up(line: &[u8]) {
 fn error_result(id: &[u8], msg: &str) {
     let mut l = b"{\"jsonrpc\":\"2.0\",\"id\":".to_vec();
     l.extend(id); l.extend(format!(",\"result\":{{\"isError\":true,\"content\":[{{\"type\":\"text\",\"text\":{}}}]}}}}", quote(msg)).as_bytes());
+    up(&l)
+}
+fn error_reply(id: &[u8], msg: &str) {
+    let mut l = b"{\"jsonrpc\":\"2.0\",\"id\":".to_vec();
+    l.extend(id); l.extend(format!(",\"error\":{{\"code\":-32000,\"message\":{}}}}}", quote(msg)).as_bytes());
     up(&l)
 }
 /// Zeilen einer Leitung an die Schleife geben
@@ -72,10 +77,16 @@ fn pump(r: impl std::io::Read + Send + 'static, tx: Sender<Event>, line: impl Fn
     });
 }
 
-/// Läuft gerade ein Update? `mark` = Inhalt der Wartungsmarke {"bis": ms, "pid": Installer}
-fn maintenance(mark: Option<&[u8]>, now: u128, procs: &[(u32, String)]) -> bool {
-    // auch ein von Hand gestarteter Installer; er hinterlässt keine Marke
-    if procs.iter().any(|(_, n)| n.starts_with("boardlab-setup") && n.ends_with(".exe")) { return true }
+/// Installer von BoardLab oder ein Deinstallierer. Der von NSIS arbeitet aus einer Kopie im Temp-Ordner (Au_.exe, Un_A.exe …), deren
+/// Name das Programm nicht nennt; ein fremder kostet höchstens ein paar Sekunden.
+fn setup_name(n: &str) -> bool {
+    let Some(n) = n.strip_suffix(".exe") else { return false };
+    n.starts_with("boardlab-setup") || n.starts_with("uninstall boardlab") || n == "au_" || (n.len() == 4 && n.starts_with("un_"))
+}
+/// Läuft gerade ein Update oder eine Deinstallation? `mark` = Inhalt der Wartungsmarke {"bis": ms, "pid": Installer}, `waited` = so
+/// lange wartet der Vermittler schon: Ein offen stehendes Installerfenster hält ihn nicht ewig auf.
+fn maintenance(mark: Option<&[u8]>, now: u128, procs: &[(u32, String)], waited: Duration) -> bool {
+    if waited.as_millis() < MARK_MAX_MS && procs.iter().any(|(_, n)| setup_name(n)) { return true }
     let Some(m) = mark else { return false };
     let num = |k| get(m, k).and_then(|v| std::str::from_utf8(v).ok()).and_then(|v| v.parse::<u128>().ok()).unwrap_or(0);
     let (until, pid) = (num("bis"), num("pid"));
@@ -93,14 +104,14 @@ fn count_end(ends: &mut Vec<Instant>, worked: bool, lived: Duration, now: Instan
 impl Bridge {
     fn in_maintenance(&self) -> bool {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-        maintenance(fs::read(self.home.join("wartung.json")).ok().as_deref(), now, &win::processes())
+        maintenance(fs::read(self.home.join("wartung.json")).ok().as_deref(), now, &win::processes(), self.down.elapsed())
     }
     fn script(&self) -> PathBuf { self.args.first().map(PathBuf::from).unwrap_or_default() }
 
     /// Server starten, sobald es geht
     fn tick(&mut self) {
         let now = Instant::now();
-        if self.phase == Phase::Down && now >= self.next && now.duration_since(self.looked) >= Duration::from_millis(200) {
+        if self.phase == Phase::Down && now >= self.next && now.duration_since(self.looked) >= Duration::from_millis(if self.busy || self.gone { 700 } else { 200 }) {
             self.looked = now;
             let was = self.busy;
             self.busy = self.in_maintenance();
@@ -113,9 +124,11 @@ impl Bridge {
         }
         // Zu lange gewartet: Auskunft statt Schweigen
         if self.phase != Phase::Ready || self.open.iter().any(|c| !c.sent) {
-            let late: Vec<Vec<u8>> = self.open.iter().filter(|c| !c.sent && c.method == "tools/call" && (c.since.elapsed() > if self.gone && !self.busy { MISSING } else { WAIT } || (self.broken() && !self.busy))).map(|c| c.id.clone()).collect();
+            let late: Vec<Vec<u8>> = self.open.iter().filter(|c| !c.sent && matches!(c.method.as_str(), "tools/call" | "initialize") && (c.since.elapsed() > if self.gone && !self.busy { MISSING } else { WAIT } || (self.broken() && !self.busy))).map(|c| c.id.clone()).collect();
             for id in late {
                 let Some(c) = self.take(&id) else { continue };
+                // Ohne Anmeldung zeigte Claude nur eine Zeitüberschreitung: Der Grund gehört in die Fehlermeldung
+                if c.method == "initialize" { error_reply(&id, &if self.busy { "BoardLab wird gerade aktualisiert. In etwa einer Minute neu verbinden.".into() } else { format!("BoardLab startet nicht ({}). BoardLab öffnen oder neu installieren, danach neu verbinden.", if self.why.is_empty() { "Grund unbekannt" } else { &self.why }) }); self.hello = None; continue }
                 error_result(&id, &if self.busy { format!("{}: BoardLab wird gerade aktualisiert. An der Platine hat sich nichts geändert, der letzte Stand ist gesichert. In etwa einer halben Minute noch einmal aufrufen.", c.name) }
                     else { format!("{}: BoardLab startet nicht ({}). Der letzte Stand ist gesichert. Den Nutzer bitten, BoardLab zu öffnen oder neu zu installieren, danach noch einmal versuchen.", c.name, if self.why.is_empty() { "Grund unbekannt" } else { &self.why }) })
             }
@@ -176,6 +189,11 @@ impl Bridge {
             if sent { self.down(l) }
             return
         }
+        // Antwort auf ein Formular: nur an den Server, der es gezeigt hat
+        if let (Some(id), true) = (&id, method.is_empty()) {
+            if let Some(i) = self.asked.iter().position(|a| a == id) { self.asked.remove(i); self.down(l) }
+            return
+        }
         if method == "notifications/cancelled" {
             // Was den Server noch nicht erreicht hat, erreicht ihn gar nicht erst
             let rid = get(&l, "params").and_then(|p| get(p, "requestId")).unwrap_or(b"").to_vec();
@@ -188,6 +206,7 @@ impl Bridge {
     fn from_server(&mut self, l: Vec<u8>) {
         self.spoke = true;
         let id = get(&l, "id").map(<[u8]>::to_vec);
+        if let (Some(id), Some(_)) = (&id, get(&l, "method")) { self.asked.push(id.clone()) }
         if let (Some(id), None) = (id, get(&l, "method")) {
             if id == HELLO {
                 if get(&l, "error").is_some() { log("Anmeldung nach dem Neustart abgelehnt"); if let Some(c) = &mut self.child { let _ = c.kill(); } return }
@@ -213,7 +232,9 @@ impl Bridge {
         let worked = self.spoke && self.phase == Phase::Ready;
         self.to_child = None; self.phase = Phase::Down;
         if let Some(c) = code { if self.why.is_empty() { self.why = format!("Rückgabe {c}") } log(&format!("Server beendet (Rückgabe {c})")) }
-        let now = Instant::now();
+        let now = Instant::now(); self.down = now;
+        // Offene Formulare zurückziehen: Fragt der neue Server noch einmal, stünden sonst zwei da
+        for id in std::mem::take(&mut self.asked) { let mut l = b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":".to_vec(); l.extend(id); l.extend(b"}}"); up(&l) }
         count_end(&mut self.ends, worked, now.duration_since(self.born), now);
         // erst rasch, dann mit wachsendem Abstand
         self.next = now + if self.broken() { Duration::from_secs(10) } else { Duration::from_millis(100 << self.ends.len()) };
@@ -228,7 +249,7 @@ impl Bridge {
         for id in lost {
             let Some(c) = self.take(&id) else { continue };
             error_result(&id, &if c.again { format!("{}: BoardLab hat sich dabei zweimal beendet. Den Aufruf nicht unverändert wiederholen.", c.name) }
-                else { format!("{} wurde unterbrochen: BoardLab ist gerade neu gestartet worden (Update oder Absturz). Das Projekt wird von selbst wieder geöffnet; bis zu welchem Schritt es reicht, steht in der nächsten Antwort. Danach diesen Schritt noch einmal aufrufen, falls er dort nicht als letzter genannt ist.", c.name) })
+                else { format!("{} wurde unterbrochen: BoardLab ist gerade neu gestartet worden (Update oder Absturz). Gesichertes öffnet BoardLab von selbst wieder; welcher Stand das ist, steht in der nächsten Antwort. Steht dort nichts, mit project_summary nachsehen – nicht Gespeichertes kann dann verloren sein. Danach diesen Schritt noch einmal aufrufen, falls er nicht als letzter genannt ist.", c.name) })
         }
     }
 }
@@ -247,7 +268,7 @@ fn main() {
     let mut b = Bridge {
         exe: exe.into(), args: a.collect(), home, session: format!("v{ms:x}-{:016x}", h.finish()), tx, job: win::Job::new(),
         child: None, to_child: None, run: 0, phase: Phase::Down, hello: None, greeted: false, read_only: HashSet::new(), open: Vec::new(), queue: VecDeque::new(),
-        ends: Vec::new(), born: now, next: now, looked: now - Duration::from_secs(1), busy: false, gone: false, spoke: false, why: String::new()
+        ends: Vec::new(), born: now, down: now, asked: Vec::new(), next: now, looked: now - Duration::from_secs(1), busy: false, gone: false, spoke: false, why: String::new()
     };
     b.tick();
     loop {
@@ -291,12 +312,16 @@ mod tests {
     #[test]
     fn wartung() {
         let p = |n: &str| vec![(1, "explorer.exe".into()), (77, n.to_string())];
-        assert!(!maintenance(None, 1000, &p("boardlab.exe")));
-        assert!(maintenance(None, 1000, &p("boardlab-setup-0.9.0.exe")));
-        assert!(maintenance(Some(b"{\"bis\":2000,\"pid\":77}"), 1000, &p("x.exe")), "Installer läuft");
-        assert!(!maintenance(Some(b"{\"bis\":2000,\"pid\":78}"), 1000, &p("x.exe")), "Installer fertig");
-        assert!(maintenance(Some(b"{\"bis\":2000}"), 1000, &p("x.exe")) && !maintenance(Some(b"{\"bis\":2000}"), 2000, &p("x.exe")), "ohne Nummer bis zum Ende der Frist");
-        assert!(!maintenance(Some(b"{\"bis\":900000}"), 1000, &p("x.exe")), "zu weit in der Zukunft: falsche Uhr, gilt nicht");
-        assert!(!maintenance(Some(b"kaputt"), 1000, &p("x.exe")));
+        let z = Duration::ZERO;
+        assert!(!maintenance(None, 1000, &p("boardlab.exe"), z));
+        assert!(maintenance(None, 1000, &p("boardlab-setup-0.9.0.exe"), z));
+        assert!(maintenance(Some(b"{\"bis\":2000,\"pid\":77}"), 1000, &p("x.exe"), z), "Installer läuft");
+        assert!(!maintenance(Some(b"{\"bis\":2000,\"pid\":78}"), 1000, &p("x.exe"), z), "Installer fertig");
+        assert!(maintenance(Some(b"{\"bis\":2000}"), 1000, &p("x.exe"), z) && !maintenance(Some(b"{\"bis\":2000}"), 2000, &p("x.exe"), z), "ohne Nummer bis zum Ende der Frist");
+        assert!(!maintenance(Some(b"{\"bis\":900000}"), 1000, &p("x.exe"), z), "zu weit in der Zukunft: falsche Uhr, gilt nicht");
+        assert!(!maintenance(Some(b"kaputt"), 1000, &p("x.exe"), z));
+        for n in ["boardlab-setup-0.9.0.exe", "uninstall boardlab.exe", "au_.exe", "un_a.exe"] { assert!(maintenance(None, 1000, &p(n), z), "{n}") }
+        for n in ["uninstall.exe", "un_abc.exe", "boardlab.exe", "au_"] { assert!(!maintenance(None, 1000, &p(n), z), "{n}") }
+        assert!(!maintenance(None, 1000, &p("boardlab-setup-0.9.0.exe"), Duration::from_secs(301)), "stehen gelassenes Installerfenster");
     }
 }

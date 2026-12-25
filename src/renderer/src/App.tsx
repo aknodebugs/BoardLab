@@ -1431,7 +1431,7 @@ export function App() {
 
       <div className="work">
       <ClaudeStrip v={claude} onFollow={followClaude} end={endShown} onEnd={() => setClaudeEnd(null)} onSave={saveNow} />
-      {weakShown && <WeakLink onOpen={() => setClaudeOpen(true)} onLater={weakLink.later} />}
+      {weakShown && <WeakLink broken={weakLink.broken} onOpen={() => setClaudeOpen(true)} onLater={weakLink.later} />}
       {board && !preview && <HeadBar key={proj} board={board} card={card} setCard={setCard} counts={counts} states={approvals} findings={stepFindings} electrics={electrics} netFocus={netFocus} setNetFocus={setNetFocus}
         onNote={b => editBoard(b, { view: true })} goChecks={() => { setCard(''); setTab('checks') }} goFlow={() => { setCard(''); setTab('flow') }}
         show={r => { if (r.sch) { setTab('schematic'); if (r.ref) setProbe(r.ref) } else { setSpot({ ...(r.at ? { at: r.at } : {}), ...(r.ref ? { ref: r.ref } : {}), n: Date.now() }); setTab('layout') } }} />}
