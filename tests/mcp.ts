@@ -1,5 +1,6 @@
 // MCP-Server über das echte Protokoll durchspielen:  npx tsx tests/mcp.ts
 // Startet den Server als Kindprozess und baut darüber einen kleinen Entwurf (NE555 treibt eine LED).
+import './fixtures/heim'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

@@ -1,6 +1,6 @@
 // Dateizugriff: in Electron über den Hauptprozess, im Browser über Datei-Dialog/Download.
 import type { UpdateSettings, UpdateStatus } from '../../update/types'
-import type { LiveMeta } from '../../net/liveView'
+import type { LiveMeta, LiveOrder } from '../../net/liveView'
 import type { Suggestion } from '../../core/design/suggest'
 import { docTracker } from '../../assistant/entwurf'
 import { BOARD_EXTENSIONS } from '@core/importBoard'
@@ -15,6 +15,7 @@ export interface ProjectLock { host: string; user: string; pid: number; since: n
 /** Geöffnete Datei; path nur in der Desktop-Anwendung */
 /** project, rules: Inhalt der KiCad-Projektdatei und der eigenen Regeln neben der Platine; board: welche Platine, wenn die Datei mehrere enthält */
 export interface OpenedFile { name: string; path?: string; bytes: Uint8Array; project?: string; rules?: string; schematic?: string; board?: string }
+export type SaveResult = boolean | { copy: true } | { reload: OpenedFile }
 interface Api {
   openBoard(): Promise<OpenedFile | null>
   saveFile(name: string, content: string, isDataUrl?: boolean): Promise<boolean>
@@ -23,7 +24,8 @@ interface Api {
   readDropped?(path: string): Promise<OpenedFile | null>
   project?: {
     attach(path: string | null): Promise<ProjectLock | null>
-    save(path: string, content: string): Promise<boolean>
+    /** Hat ein anderes Programm die Datei geändert, fragt der Hauptprozess: copy = als Kopie speichern, reload = Stand der Datei zeigen */
+    save(path: string, content: string): Promise<SaveResult>
     saveAs(name: string, content: string): Promise<{ path: string; lock: ProjectLock | null } | null>
   }
   initialBoard?(): Promise<OpenedFile | null>
@@ -47,6 +49,7 @@ export interface UpdateApi {
   skip(version: string): Promise<UpdateStatus>
   unskip(): Promise<UpdateStatus>
   install(): Promise<UpdateStatus>
+  later(): Promise<UpdateStatus>
   seen(): Promise<UpdateStatus>
   runInstaller(): Promise<string>
   settings(): Promise<UpdateSettings>
@@ -270,7 +273,7 @@ export async function attachProject(path: string | null): Promise<ProjectLock | 
   try { return (await api?.project?.attach(path)) ?? null } catch { return null }
 }
 /** Speichert in die bekannte Projektdatei; Fehler (Netz weg, kein Recht) kommen als Ausnahme. */
-export async function saveProjectFile(path: string, content: string): Promise<boolean> {
+export async function saveProjectFile(path: string, content: string): Promise<SaveResult> {
   if (!api?.project) throw new Error('Direktes Speichern gibt es nur in der Desktop-Anwendung.')
   return api.project.save(path, content)
 }
@@ -300,6 +303,7 @@ export const updateApi: UpdateApi | null = api?.update ?? null
 /** Live zusehen, während Claude außerhalb der Anwendung arbeitet (nur Desktop, claudeView.tsx) */
 export interface ViewApi {
   list(): Promise<LiveMeta[]>; follow(id: number): Promise<void>; /** Stand ist gezeigt, der nächste darf kommen */ done(id: number): void
+  send(id: number, o: LiveOrder): Promise<boolean>
   onList(cb: (l: LiveMeta[]) => void): () => void; onBoard(cb: (f: { id: number; doc: number; text: string }) => void): () => void
 }
 export const viewApi: ViewApi | null = api?.view ?? null

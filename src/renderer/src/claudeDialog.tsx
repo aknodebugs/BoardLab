@@ -26,6 +26,7 @@ const WHAT: Record<ClientId, string> = {
 const STATE: Record<LinkState, { label: string; cls: string; button: string }> = {
   free: { label: 'noch nicht verbunden', cls: '', button: 'Verbinden' },
   ok: { label: 'verbunden', cls: 'ok', button: 'Verbindung prüfen' },
+  weak: { label: 'verbunden bis zum nächsten Update', cls: 'warn', button: 'Verbindung haltbar machen' },
   old: { label: 'älterer Eintrag', cls: 'warn', button: 'Eintrag erneuern' },
   foreign: { label: 'anderer Eintrag', cls: 'warn', button: 'Eintrag ersetzen' },
   blocked: { label: 'Datei nicht lesbar', cls: 'error', button: '' }
@@ -65,12 +66,13 @@ function Card({ id, s, launch, blocked, busy, setBusy, reload }: { id: ClientId;
       : 'Auf diesem Rechner nicht gefunden. Wer nur die Desktop-App benutzt, braucht es nicht.'}</div>}
     {s.found && <>
       {s.state === 'blocked' && <Note kind="err" title="BoardLab ändert hier nichts">{s.problem}</Note>}
+      {s.state === 'weak' && <Note kind="warn" title="Bei jedem Update von BoardLab geht die Verbindung verloren">Der Installer beendet dabei auch den Teil von BoardLab, mit dem Claude gerade arbeitet. Ein kleines Hilfsprogramm in deinem Benutzerordner hält die Verbindung und öffnet das Projekt danach wieder. Dafür wird nur der Eintrag „boardlab" geändert, deine freigegebenen Ordner bleiben.</Note>}
       {(s.state === 'old' || s.state === 'foreign') && <Note kind="warn" title={s.state === 'old' ? 'Eingetragen ist ein anderes oder älteres BoardLab' : 'Unter dem Namen „boardlab" ist etwas anderes eingetragen'}>
         <span style={{ whiteSpace: 'pre-line' }}>{s.entry}</span><br />Das wird nur ersetzt, wenn du unten darauf klickst.
       </Note>}
       {!there && s.state !== 'blocked' && <div className="hint" style={{ margin: 0 }}>{PLAN[id]}</div>}
       {s.notes.map(n => <div key={n} className="hint" style={{ margin: 0 }}>{n}</div>)}
-      {s.state === 'ok' && <div style={{ fontSize: 12.5 }}>
+      {(s.state === 'ok' || s.state === 'weak') && <div style={{ fontSize: 12.5 }}>
         <span className="hint">Claude darf speichern im Ordner der geöffneten Platine und in:</span>
         {s.dirs.map(d => <div key={d} style={{ display: 'flex', gap: 6, alignItems: 'center', ...wrap }}><span style={{ flex: 1, minWidth: 0 }}>{d}</span>
           {s.dirs.length > 1 && <button className="mini" disabled={!!busy} title="Freigabe zurücknehmen" onClick={() => void run('Wird geändert …', () => claudeApi!.folder(id, s.entry, d))}>entfernen</button>}</div>)}
@@ -85,7 +87,7 @@ function Card({ id, s, launch, blocked, busy, setBusy, reload }: { id: ClientId;
       {test && <Note kind={test.ok ? 'ok' : 'err'} title={test.ok ? 'Verbindung in Ordnung' : 'Der Server antwortet nicht'}>{test.text}</Note>}
 
       {s.state !== 'blocked' && <details style={{ fontSize: 12 }}><summary className="hint" style={{ cursor: 'pointer' }}>Genau das {s.state === 'ok' ? 'steht' : 'wird'} eingetragen</summary>
-        <div style={wrap}>{launch}</div>
+        <div style={wrap}>{s.state === 'ok' ? s.entry : launch}</div>
         <div className="hint" style={wrap}>{s.files.length > 1 ? 'Dateien' : 'Datei'}: {s.files.join(', ')}</div>
       </details>}
       <div style={{ display: 'flex', gap: 8, marginTop: 'auto', flexWrap: 'wrap' }}>

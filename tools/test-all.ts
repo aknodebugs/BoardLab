@@ -31,7 +31,7 @@ const TIMEOUT: Record<string, number> = { entwurf: 900, design: 600, freerouting
 const MAY_SKIP: Record<string, string> = {
   online: 'Internet', freerouting: 'Programm Freerouting', bringup: 'eigene Platinen (BOARDLAB_BRINGUP_DIR)', easyedaSchematic: 'eigene Projekte (BOARDLAB_EASYEDA_DIR)', hotLoop: 'eigene Projekte (BOARDLAB_EASYEDA_DIR)',
   datasheet: 'eigene Datenblätter (BOARDLAB_DATASHEET_DIR)', drc: 'eigene Altium-Platinen', jlcOptimize: 'JLC-Sortiment und eigene Platine', bomprice: 'JLC-Sortiment', blocks: 'JLC-Sortiment', parts: 'JLC-Sortiment',
-  step: '3D-Modelle der vollen Bibliothek', pinout: 'volle KiCad-Bibliothek', mcpb: 'Electron für Windows', mcpWire: 'Electron', models: 'Rechte für Verknüpfungen'
+  step: '3D-Modelle der vollen Bibliothek', pinout: 'volle KiCad-Bibliothek', mcpb: 'Electron für Windows', mcpWire: 'Electron', models: 'Rechte für Verknüpfungen', bruecke: 'Rust unter Windows'
 }
 /** Diese Tests vergleichen mit der vollen Bibliothek; der Auszug im Projekt reicht ihnen nicht */
 const FULL_LIB = new Set(['pinout'])
@@ -49,7 +49,8 @@ export const skipLines = (out: string): string[] => out.split(/\r?\n/).filter(l 
  * überspringen. onlyRepo: alles, was außerhalb des Projektordners liegt, wird versteckt.
  */
 export function testEnv(name: string, onlyRepo = false, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = { ...env, BOARDLAB_TEST_ALL: '1' }, full = env.BOARDLAB_LIB?.trim() || resolve(root, '..', 'BoardLab-Bibliothek'), away = join(root, 'gibt-es-nicht')
+  // Kein Test darf in %USERPROFILE%\.boardlab schreiben oder sich an einem offenen BoardLab-Fenster melden
+  const out: NodeJS.ProcessEnv = { BOARDLAB_HOME: join(tmpdir(), 'boardlab-test-heim'), ...env, BOARDLAB_TEST_ALL: '1' }, full = env.BOARDLAB_LIB?.trim() || resolve(root, '..', 'BoardLab-Bibliothek'), away = join(root, 'gibt-es-nicht')
   if (onlyRepo) for (const k of ['BOARDLAB_BRINGUP_DIR', 'BOARDLAB_EASYEDA_DIR', 'BOARDLAB_DATASHEET_DIR', 'BOARDLAB_OPT_PROJECT', 'FREEROUTING']) out[k] = away
   if (onlyRepo || !existsSync(join(full, 'index', 'symbols.json'))) out.BOARDLAB_LIB = FULL_LIB.has(name) ? away : resolve(root, 'resources', 'grundbibliothek')
   return out

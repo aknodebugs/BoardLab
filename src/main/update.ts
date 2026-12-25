@@ -17,7 +17,9 @@ import { app, ipcMain, safeStorage, type BrowserWindow } from 'electron'
 import { execFile, spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
-import { onPath, otherWindows } from '../net/programs'
+import { alive, maintenanceFile, readJson as readShared, replaceFile } from '../net/heim'
+import { claudeServers, onPath, otherWindows } from '../net/programs'
+import { BRIDGE, PROCESS_MARK } from './claudeConnect'
 import {
   DEFAULT_API, DEFAULT_REPO, UpdateError, candidates, compareVersions, downloadSetup, dropSetups, fetchManifest, githubSha256, installerProblem, listReleases, pickUpdate, toOffer, verifySetup, withOpenAccess,
   type Candidate, type Feed, type Manifest
@@ -168,6 +170,7 @@ async function runCheck(manual: boolean): Promise<UpdateStatus> {
     const offer = toOffer(current(), pick)
     set({ phase: 'available', offer, lastCheck: now, auth, skipped: s.skip === offer.version ? offer.version : undefined })
     log(`Neue Version ${offer.version} gefunden (${mb(offer.size)}).`, 'ok')
+    void lookForClaude()
     return status
   } catch (e) {
     const err = e as UpdateError
@@ -308,8 +311,12 @@ async function start(when: 'now' | 'quit'): Promise<UpdateStatus> {
 
 /** restart: nach der Installation wieder starten (beim Beenden nicht). Läuft nie doppelt (Doppelklick auf „Jetzt neu starten"). */
 let installing = false
-async function install(restart: boolean): Promise<UpdateStatus> {
+/** force: nicht (mehr) auf Claude warten */
+async function install(restart: boolean, force = false): Promise<UpdateStatus> {
   if (launched || installing || !ready || !status.offer) return status
+  const tool = restart && !force ? claudeBusy() : ''
+  if (tool) return waitForClaude(tool)
+  stopWaiting()
   installing = true
   try { return await installNow(restart) } finally { if (!launched) installing = false }
 }
@@ -324,11 +331,43 @@ function stayForQuit(msg: string): UpdateStatus {
   log(`Jetzt nicht installiert: ${msg} Bleibt für das Beenden vorgemerkt.`, 'error')
   return status
 }
+/**
+ * Wartungsmarke für den Vermittler (native/bruecke): Solange der Installer läuft, höchstens 5 Minuten, startet er keinen Server – der
+ * sperrte sonst die Programmdateien. Testvarianten schreiben sie nur an einen eigenen Ort.
+ */
+const maintenance = (pid?: number) => {
+  if (!/^boardlab$/i.test(app.getName()) && !env.BOARDLAB_HOME) return
+  try { replaceFile(maintenanceFile(), JSON.stringify({ bis: Date.now() + 290_000, ...(pid ? { pid } : {}) })) } catch (e) { logFile(`Wartungsmarke: ${(e as Error).message}`) }
+}
 /** detached: sonst stirbt der Installer unter Windows mit BoardLab (Job-Objekt von libuv) */
 const launch = (file: string, args: string[]) => new Promise<void>((res, rej) => {
+  maintenance()
   const p = spawn(file, args, { detached: true, stdio: 'ignore', cwd: dirname(file) })
-  p.once('error', rej); p.once('spawn', () => { p.unref(); res() })
+  p.once('error', e => { rmSync(maintenanceFile(), { force: true }); rej(e) }); p.once('spawn', () => { maintenance(p.pid); p.unref(); res() })
 })
+/** Welche Server Claude gerade aus diesem Programm laufen hat – für den Hinweis im Updatefenster */
+async function lookForClaude() {
+  if (!canInstall() && !dryRun) return
+  const c = await claudeServers(basename(process.execPath), PROCESS_MARK, BRIDGE)
+  if (c) set({ claude: c.all ? { servers: c.all, held: c.held } : undefined })
+}
+/** Werkzeug, an dem Claude gerade arbeitet ('' = keins) */
+let claudeBusy: () => string = () => ''
+let claudeTimer: NodeJS.Timeout | null = null
+/** Mit der Installation warten, bis Claude den laufenden Schritt fertig hat und kurz Ruhe ist */
+function waitForClaude(tool: string): UpdateStatus {
+  set({ phase: 'ready', installAt: 'now', waitsFor: tool })
+  log('Claude arbeitet gerade – die Installation beginnt, sobald dieser Schritt fertig ist.', 'warn')
+  let quiet = 0
+  if (claudeTimer) clearInterval(claudeTimer)
+  claudeTimer = setInterval(() => {
+    const now = claudeBusy()
+    if (now) { quiet = 0; if (now !== status.waitsFor) set({ waitsFor: now }); return }
+    if (++quiet >= 3) void install(true, true)
+  }, 1000)
+  return status
+}
+const stopWaiting = () => { if (claudeTimer) { clearInterval(claudeTimer); claudeTimer = null } if (status.waitsFor) set({ waitsFor: undefined }) }
 async function installNow(restart: boolean): Promise<UpdateStatus> {
   const offer = status.offer!, { file, sha512 } = ready!
   const before = status.phase
@@ -468,8 +507,10 @@ function cleanupDownloads(attempt: number) {
 
 // ---------------------------------------------------------------- Einrichten
 
-export function setupUpdater(getWin: () => BrowserWindow | null, getLibraryDir: () => string) {
-  win = getWin
+export function setupUpdater(getWin: () => BrowserWindow | null, getLibraryDir: () => string, getClaudeTool: () => string = () => '') {
+  win = getWin; claudeBusy = getClaudeTool
+  // Marke eines fertigen oder abgebrochenen Updates wegräumen
+  try { const m = readShared<{ pid?: number }>(maintenanceFile()); if (m && !(m.pid && alive(m.pid))) rmSync(maintenanceFile(), { force: true }) } catch { /* verfällt von selbst */ }
   libraryDir = getLibraryDir
   status = { current: current(), phase: 'idle', log: [], canInstall: canInstall(), auth: 'none', lastCheck: stored().lastCheck }
   trimLogFile()
@@ -501,7 +542,9 @@ export function setupUpdater(getWin: () => BrowserWindow | null, getLibraryDir: 
   ipcMain.handle('update:cancel', () => { abort?.abort(); return status })
   ipcMain.handle('update:skip', (_e, version: string) => { store({ skip: String(version) }); set({ skipped: String(version) }); log(`Version ${version} wird nicht mehr angeboten (bis eine neuere kommt).`); return status })
   ipcMain.handle('update:unskip', () => { store({ skip: undefined }); set({ skipped: undefined }); return status })
-  ipcMain.handle('update:install', () => install(true))
+  ipcMain.handle('update:install', () => install(true, !!status.waitsFor))
+  /** nicht länger warten und jetzt auch nicht installieren: wie „Beim Beenden installieren" */
+  ipcMain.handle('update:later', () => { stopWaiting(); set({ installAt: 'quit' }); log('Wird beim Beenden von BoardLab installiert.'); return status })
   ipcMain.handle('update:seen', () => { set({ justUpdated: undefined, failed: undefined }); return status })
   ipcMain.handle('update:runInstaller', () => runInstallerVisibly())
   ipcMain.handle('update:settings', () => settingsOf())

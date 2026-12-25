@@ -53,7 +53,7 @@ console.log(`docs/ANLEITUNG.md: ${TOPICS.length} Themen`)
   const { McpServer } = await import('@modelcontextprotocol/sdk/server/mcp.js')
   const { registerTools } = await import('../src/mcp/tools')
   const { Session } = await import('../src/mcp/session')
-  const count = (live: boolean) => registerTools(new McpServer({ name: 'zaehlen', version: '0' }), new Session(), { live }).length
+  const count = (live: boolean) => registerTools(new McpServer({ name: 'zaehlen', version: '0' }), new Session(), { live, feedback: !live }).length
   const n = { app: count(true), mcp: count(false) }
   const f = join(root, 'README.md')
   const { readFileSync } = await import('node:fs')

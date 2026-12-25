@@ -52,6 +52,9 @@ export interface UpdateStatus {
   lastCheck?: number
   /** Installer starten ist möglich (installierte Anwendung, nicht die Entwicklungsfassung) */
   canInstall: boolean
+  claude?: UpdateClaude
+  /** Die Installation wartet, bis dieser Schritt von Claude fertig ist (Werkzeugname) */
+  waitsFor?: string
   /** ready: wann installiert wird */
   installAt?: 'now' | 'quit'
   auth: UpdateAuth
@@ -62,6 +65,9 @@ export interface UpdateStatus {
   /** Beim letzten Mal sollte installiert werden, die Version ist aber unverändert */
   failed?: { to: string; file?: string; /** warum nicht installiert wurde, falls bekannt (z. B. beim Beenden war noch ein Fenster offen) */ reason?: string }
 }
+
+/** Claude arbeitet über eigene Server mit BoardLab; der Installer beendet sie. held: davon hinter dem Vermittler, der die Verbindung hält */
+export interface UpdateClaude { servers: number; held: number }
 
 export interface UpdateSettings {
   /** bei jedem Start nach Updates suchen */
