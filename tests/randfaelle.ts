@@ -30,6 +30,9 @@ const on = (c: Vec2, r: number, deg: number) => P(c.x + r * Math.cos(deg * Math.
 
 console.log('Regelprüfung')
 {
+  // Pads eines Bauteils: 0,06 mm auseinander kann der Fertiger nicht, 0,15 mm schon; gleiches Netz und Teile neben der Platine zählen nicht
+  const duo = (gap: number, net = 3, x = 10) => runDrc(mk({ footprints: [fp('U1', [pad('1', x, 10, 2), pad('2', x + 1 + gap, 10, net)])] })).violations.filter(v => v.kind === 'clearance' || v.kind === 'short').map(v => `${v.severity} ${v.kind}`).join()
+  ok(duo(0.06) === 'warn clearance' && duo(0.15) === '' && duo(0.06, 2) === '' && duo(-0.2) === 'error short' && duo(0.06, 3, 80) === '', 'Pads im selben Bauteil enger als die Fertigungsgrenze: Hinweis')
   const area = box(10, 10, 20, 20), z = (o: Partial<Zone>): Zone => ({ layer: 'F.Cu', net: 1, polys: [box(12, 12, 14, 14)], filled: true, ...o })
   const hit = (zone: Zone, bans: ('pour' | 'track')[] = ['pour']) => runDrc(mk({ zones: [zone], pours: [pour('F.Cu', 1)], pourCutouts: [{ layer: 'F.Cu', poly: area, bans }] })).violations.filter(v => v.kind === 'keepout').map(v => v.severity).join()
   ok(hit(z({ pour: 0 })) === 'error' && hit(z({})) === 'warn', 'Kupfer im Sperrbereich für Flächen: Fläche mit Vorgabe Fehler, Form ohne Vorgabe (eingelesen oder gezeichnet) Hinweis')

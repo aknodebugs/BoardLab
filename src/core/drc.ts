@@ -226,16 +226,23 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   for (const [n, l] of loose) out.push({ kind: 'board', severity: 'warn', text: `${l.length === 1 ? 'Ein Kupferteil' : l.length + ' Kupferteile'} ohne Netz ${l.length === 1 ? 'liegt' : 'liegen'} auf ${netName(n)} – dem Netz zuweisen, sonst zählt das Kupfer nicht als Verbindung.`, at: (l[0].probe ?? l[0].pts)[0], layer: board.copperLayers[l[0].layers[0]] })
   // Pads eines Bauteils mit verschiedenen Netzen dürfen sich nicht berühren – außer bei Netz- und Lötbrücken
   board.footprints.forEach((f, fi) => {
-    if (!inside[fi] || isBridge(f)) return
+    if (!inside[fi] || isBridge(f)) return // Teile neben der Platine sind schon als „liegt neben der Platine" gemeldet
+    // Den Abstand gibt das Bauteil vor – fertigen lassen muss er sich trotzdem
+    const close = { n: 0, gap: Infinity, at: f.at, layer: '', what: '' }, reach = fab.space - EPS
     const ps = f.pads.filter(p => hasCopper(p) && p.net).map(p => { const poly = padOutline(p); return { p, poly, box: polyBox(poly) } })
     for (let a = 0; a < ps.length; a++) for (let b = a + 1; b < ps.length; b++) {
       const A = ps[a], B = ps[b]
-      if (A.p.net === B.p.net || A.box[0] > B.box[2] || B.box[0] > A.box[2] || A.box[1] > B.box[3] || B.box[1] > A.box[3]) continue
-      const layer = board.copperLayers.find(l => A.p.layers.includes(l) && B.p.layers.includes(l))
+      if (A.p.net === B.p.net || A.box[0] - B.box[2] > reach || B.box[0] - A.box[2] > reach || A.box[1] - B.box[3] > reach || B.box[1] - A.box[3] > reach) continue
+      const layer = board.copperLayers.find(l => A.p.layers.includes(l) && B.p.layers.includes(l)); if (!layer) continue
+      const r = polyPoly(A.poly, B.poly)
       // das eine kann ganz im anderen liegen, gleich in welcher Reihenfolge
-      if (!layer || (polyPoly(A.poly, B.poly).d > 1e-3 && !pointInPoly(B.poly[0].x, B.poly[0].y, A.poly))) continue
+      if (r.d > 1e-3 && !pointInPoly(B.poly[0].x, B.poly[0].y, A.poly)) {
+        if (r.d < reach) { close.n++; if (r.d < close.gap) Object.assign(close, { gap: r.d, at: r.p, layer, what: `Pad ${A.p.num || '?'} (${netName(A.p.net)}) ↔ Pad ${B.p.num || '?'} (${netName(B.p.net)})` }) }
+        continue
+      }
       out.push({ kind: 'short', severity: 'error', text: `${fpName(f)}: Pad ${A.p.num || '?'} (${netName(A.p.net)}) und Pad ${B.p.num || '?'} (${netName(B.p.net)}) überlappen`, at: B.p.at, layer, value: 0, limit: 0, refs: [f.ref] })
     }
+    if (close.n) out.push({ kind: 'clearance', severity: 'warn', text: `${fpName(f)}: Pads verschiedener Netze liegen im Bauteil enger, als der Fertiger zusagt (${mm(fab.space)} mm)${close.n > 1 ? ` – ${close.n} Stellen, kleinster Abstand` : ' –'} ${mm(close.gap)} mm: ${close.what}. Footprint mit dem Datenblatt vergleichen.`, at: close.at, layer: close.layer, value: close.gap, limit: fab.space, refs: [f.ref] })
   })
   // Gezeichnetes Kupfer, das Pads verschiedener Netze verbindet, ohne dass das Bauteil als Netz- oder Lötbrücke gekennzeichnet ist
   const joins = new Map<number, Owner>()
