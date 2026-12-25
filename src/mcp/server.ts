@@ -31,7 +31,7 @@ import { liveFile, LiveSender, type LiveFrame } from '../net/liveView'
 import { formAsk, FormIds } from './askForm'
 
 type Msg = { id?: string | number; method?: string; params?: { name?: string; clientInfo?: { name?: string }; _meta?: { progressToken?: string | number } }; result?: unknown; error?: unknown }
-type FromWorker = { t: 'ready' } | { t: 'msg'; m: Msg } | { t: 'step'; text: string } | { t: 'board'; f: LiveFrame } | { t: 'saved'; file: string }
+type FromWorker = { t: 'ready' } | { t: 'msg'; m: Msg } | { t: 'step'; text: string } | { t: 'board'; f: LiveFrame } | { t: 'saved'; file: string } | { t: 'stage'; n: number }
 /** call = Werkzeugaufruf mit laufender Nummer: Über sie bricht der Haupt-Thread genau diesen ab */
 type ToWorker = Msg | { t: 'show' } | { t: 'call'; n: number; m: Msg }
 interface Job { roots: string[]; shared: Int32Array; id: string }
@@ -73,6 +73,13 @@ async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void):
     try { post({ t: 'board', f: { doc: session.docs, name: b.name, parts: b.footprints.length, text: saveProject(b) } }); shown = b } catch (e) { console.error('[BoardLab] Live-Ansicht:', e) }
     due = Date.now() + Math.max(300, 8 * (Date.now() - t))
   }
+  // Stufe für die Leiste im Fenster: erst nach der Antwort und wenn kurz nichts mehr kommt. Dauert die Regelprüfung länger (große Platine), mit mehr Abstand.
+  let later: NodeJS.Timeout | undefined, took = 0
+  const stage = () => {
+    clearTimeout(later)
+    if (Atomics.load(shared, WATCHED)) later = setTimeout(() => { const t = Date.now(); try { post({ t: 'stage', n: session.designStatus().stage }) } catch (e) { console.error('[BoardLab] Stufe:', e) } took = Date.now() - t }, took > 300 ? 2000 : 120)
+    later?.unref()
+  }
   const kept = new Sitzung(session, id, appVersion())
   session.earlier = kept
   kept.resume()
@@ -109,12 +116,13 @@ async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void):
   const transport: Transport = { start: async () => undefined, close: async () => undefined, send: async m => {
     if (!('method' in m)) { show(session.board, true); post({ t: 'saved', file: session.board && session.savedBoard === session.board ? session.file : '' }) }
     post({ t: 'msg', m: slim(m as Msg) })
+    if (!('method' in m)) stage()
   } }
   await server.connect(transport)
   return m => {
     if (!('t' in m)) transport.onmessage?.(m as JSONRPCMessage)
     else if (m.t === 'call') { calls.set(m.m.id!, m.n); transport.onmessage?.(m.m as JSONRPCMessage) }
-    else { shown = null; show(session.board, true); post({ t: 'saved', file: session.board && session.savedBoard === session.board ? session.file : '' }) }
+    else { shown = null; show(session.board, true); stage(); post({ t: 'saved', file: session.board && session.savedBoard === session.board ? session.file : '' }) }
   }
 }
 
@@ -153,6 +161,7 @@ function main() {
   const receive = (m: FromWorker) => {
     if (m.t === 'step') { step = m.text; live.tell({ step }); return }
     if (m.t === 'board') { live.board({ ...m.f, doc: runs * 1e6 + m.f.doc }); return }
+    if (m.t === 'stage') { live.tell({ stage: m.n }); return }
     if (m.t === 'saved') { live.tell({ saved: m.file }); return }
     if (m.t !== 'msg' || m.m.id === RESTART) return
     if (m.m.method) { const x = forms.out(m.m); if (x) wire(JSON.stringify(x)); return }

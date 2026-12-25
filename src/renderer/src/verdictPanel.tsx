@@ -1,0 +1,70 @@
+// Gesamturteil, Teilnoten, offene Annahmen und die Kritik mit nummerierten Stellen (Schritt „Prüfung"; das Urteil allein auch in „Stückliste & Export").
+import { useState } from 'react'
+import type { Board, Vec2 } from '@core/model'
+import type { CritiqueItem } from '@core/quality/critique'
+import { critiqueAdvice } from '@core/quality/critiqueText'
+import { LAYOUT_READY, PART_READY } from '@core/quality/limits'
+import { acceptWish, confirmAssumptions } from '@core/quality/verdict'
+import type { VerdictRun, VerdictView } from './verdictJob'
+import './verdictPanel.css'
+
+export const VERDICT_TONE: Record<VerdictView['verdict'], 'ok' | 'warn' | 'stop'> = { bestellfertig: 'ok', 'fast fertig': 'warn', 'nicht fertig': 'stop' }
+const MEANS: Record<VerdictView['verdict'], string> = { bestellfertig: 'Bestellfertig, soweit sich das hier prüfen lässt', 'fast fertig': 'Nichts ist falsch, aber es ist noch etwas zu klären', 'nicht fertig': 'So nicht bestellen' }
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
+
+export function VerdictHead({ run }: { run: VerdictRun }) {
+  const v = run.data
+  if (!v) return <p className="hint" data-help="verdict">{run.failed ? 'Gesamturteil: nicht geprüft, die Rechnung ist ausgefallen.' : 'Gesamturteil wird gerechnet …'}</p>
+  const n = v.blockers.length + v.todo.length
+  return <div className={`orderlight verdict ${VERDICT_TONE[v.verdict]}`} data-help="verdict" aria-busy={run.busy}><i /><div><b>{cap(v.verdict)}</b><span>{MEANS[v.verdict]}. {n ? count(n, 'offener Punkt', 'offene Punkte') + '. ' : ''}Layoutnote {v.score === null ? 'nicht bewertbar' : `${v.score} von 100`}.{run.busy ? ' Wird neu gerechnet …' : ''}</span></div></div>
+}
+
+/** Freigabe mit Pflichtbegründung für eine bewusste Abweichung vom Wunsch */
+function WishRow({ board, wish, onChange }: { board: Board; wish: string[]; onChange(b: Board): void }) {
+  const [open, setOpen] = useState(false), [why, setWhy] = useState(''), [err, setErr] = useState('')
+  const go = () => { try { onChange(acceptWish(board, why).board) } catch (e) { setErr((e as Error).message) } }
+  return <div className="advice" data-help="design-wish"><b>Anders gebaut als gewünscht</b>
+    <ul>{wish.map(w => <li key={w}>{w}</li>)}</ul>
+    {!open ? <button onClick={() => setOpen(true)}>So lassen …</button> : <div className="waiveform">
+      <input autoFocus value={why} placeholder="Warum ist das so gewollt? (Pflicht)" aria-label="Begründung der Abweichung" onChange={e => { setWhy(e.target.value); setErr('') }} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && why.trim().length >= 3) go(); if (e.key === 'Escape') setOpen(false) }} />
+      <button disabled={why.trim().length < 3} onClick={go}>Freigeben</button><button className="ghost" onClick={() => setOpen(false)}>Abbrechen</button>{err && <em className="err">{err}</em>}</div>}
+    <p className="hint">Die Sperre entfällt dann; die Begründung steht bei den Annahmen im Projekt. Strg+Z nimmt es zurück.</p></div>
+}
+
+/** Offene Punkte, Annahmen und was ein Mensch bestätigen muss */
+export function VerdictDetails({ run, board, onChange }: { run: VerdictRun; board: Board; onChange?(b: Board): void }) {
+  const v = run.data, d = board.design, unseen = d?.unseen ?? []; if (!v) return null
+  // Die Annahmen stehen unten einzeln, der Wunsch hat seine eigene Karte
+  const todo = [...v.blockers.filter(g => !(v.wish.length && /Wunsch/.test(g.title))).map(g => ({ t: `${g.title}: ${g.detail}`, bad: true })), ...v.todo.filter(t => !/^Annahme bestätigen lassen/.test(t)).map(t => ({ t, bad: false }))]
+  return <>
+    {onChange && v.wish.length > 0 && <WishRow board={board} wish={v.wish} onChange={onChange} />}
+    {todo.length > 0 && <details className="fold" open><summary>Offene Punkte ({todo.length})</summary><ul className="vlist">{todo.map((x, i) => <li key={i} className={x.bad ? 'bad' : ''}>{x.bad && <span className="chip error">sperrt</span>}{x.t}</li>)}</ul></details>}
+    {d && d.assumptions.length > 0 && <details className="fold" open={unseen.length > 0} data-help="design-wish"><summary>Annahmen des Entwurfs{unseen.length > 0 && <span className="chip warn">{unseen.length} unbestätigt</span>}</summary>
+      <p className="hint">Auftrag: „{d.wish}“</p>
+      <ul className="vlist">{d.assumptions.map((a, i) => <li key={i}>{a}</li>)}</ul>
+      {unseen.length > 0 && onChange && <button className="primary" onClick={() => onChange(confirmAssumptions(board))} title="Danach zählt das Urteil sie nicht mehr als offen">Annahmen stimmen</button>}</details>}
+    {d && d.open.length > 0 && <details className="fold" open><summary>Gewünscht, aber nicht umgesetzt ({d.open.length})</summary><ul className="vlist">{d.open.map((a, i) => <li key={i}>{a}</li>)}</ul></details>}
+    <details className="fold"><summary>Vor dem Bestellen selbst bestätigen ({v.confirm.length})</summary><ul className="vlist">{v.confirm.map((x, i) => <li key={i}>{x}</li>)}</ul></details>
+    <details className="fold"><summary>Hier nicht geprüft ({v.notChecked.length})</summary><ul className="vlist">{v.notChecked.map((x, i) => <li key={i}>{x}</li>)}</ul></details>
+  </>
+}
+
+export function QualityBars({ run }: { run: VerdictRun }) {
+  const v = run.data; if (!v) return null
+  return <section data-help="score-layout"><h2>Layoutnote <small>{v.score === null ? 'nicht bewertbar' : `${v.score} von 100, nötig ${LAYOUT_READY}`}</small></h2>
+    <div className="qbars">{v.parts.map(p => { const tone = p.score === null ? 'open' : p.score < PART_READY ? 'bad' : p.score < LAYOUT_READY ? 'warn' : 'ok'
+      return <details key={p.key}><summary><span>{p.label}</span><i><em className={tone} style={{ width: `${p.score ?? 0}%` }} /></i><b>{p.score ?? (/nicht vorhanden|kein /.test(p.detail) ? 'entfällt' : 'offen')}</b></summary><p>{p.detail}</p></details> })}</div>
+    {v.cappedBy && <p className="hint">Begrenzt durch den schlechtesten Teil: {v.cappedBy}.</p>}
+    <p className="hint">Bewertet nur Anordnung und Verlegung. Jeder Teil braucht mindestens {PART_READY}. Ob die Platine fertig ist, sagt das Urteil oben.</p></section>
+}
+
+export function CritiqueCard({ run, onShow, marks, setMarks }: { run: VerdictRun; onShow?(i: CritiqueItem): void; marks: boolean; setMarks?(on: boolean): void }) {
+  const v = run.data; if (!v) return null
+  return <section data-help="critique"><h2>Kritik <small>{v.items.length ? v.items.length + v.rest === 1 ? 'eine Stelle' : `${v.items.length + v.rest} Stellen, schlimmste zuerst` : 'keine Stelle auffällig'}</small></h2>
+    {v.items.length > 0 && setMarks && <label className="check line"><input type="checkbox" checked={marks} onChange={e => setMarks(e.target.checked)} />Nummern im Layout zeigen</label>}
+    <ol className="crit">{v.items.map(i => <li key={i.nr} className={i.kind === 'sperre' ? 'bad' : ''}>
+      <button className="critnr" disabled={!onShow} title="Stelle im Layout zeigen" aria-label={`Stelle ${i.nr} im Layout zeigen`} onClick={() => onShow?.(i)}>{i.nr}</button>
+      <div><small>{i.topic}{i.kind === 'sperre' ? ' · sperrt' : ''}</small><b>{i.what}</b><p>{i.why}</p>{critiqueAdvice(i).map((a, k) => <p key={a} className="todo">{k ? '' : 'Abhilfe: '}{a}</p>)}{!!i.also?.length && <p>Dazu: {i.also.join('; ')}</p>}</div></li>)}</ol>
+    {v.rest > 0 && <p className="hint">{count(v.rest, 'weitere Stelle', 'weitere Stellen')} mit kleinerer Wirkung.</p>}</section>
+}

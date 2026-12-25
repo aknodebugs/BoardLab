@@ -36,6 +36,8 @@ export interface HeadBarProps {
   electrics: ElectricsRun; netFocus: string; setNetFocus(n: string): void
   /** Angaben, die die Platine nicht ändern (Freigabe, Strom je Netz) */
   onNote(b: Board): void
+  /** Netzspannung: ändert Prüfungen und Rechnungen */
+  onVolts(b: Board): void
   show(r: MarkRow): void; goChecks(): void; goFlow(): void
 }
 export function HeadBar(p: HeadBarProps) {
@@ -47,7 +49,7 @@ export function HeadBar(p: HeadBarProps) {
     <span className="hbsep" />
     <button className={card === 'el' ? 'elbtn on' : 'elbtn'} data-help="head-bar" aria-expanded={card === 'el'} title={`${head ? [head.title, head.note].filter(Boolean).join(', ') : 'Ströme, Spannungsabfall und Erwärmung je Netz'} (${ELECTRIC_KEY})`} onClick={() => setCard(card === 'el' ? '' : 'el')}>
       <svg className={'bolt ' + (head?.tone ?? 'open')} viewBox="0 0 16 16" aria-hidden="true"><path d="M9.2 1.8L3.4 9h4l-.6 5.2L12.6 7h-4z" /></svg>Elektrik</button>
-    {card === 'el' && <Card key="el" name="Elektrik" wide onClose={close}><ElectricPanel board={p.board} run={p.electrics} focus={p.netFocus} setFocus={p.setNetFocus} onChange={p.onNote} goFlow={p.goFlow} /></Card>}
+    {card === 'el' && <Card key="el" name="Elektrik" wide onClose={close}><ElectricPanel board={p.board} run={p.electrics} focus={p.netFocus} setFocus={p.setNetFocus} onChange={p.onNote} onVolts={p.onVolts} goFlow={p.goFlow} /></Card>}
     {card === 'ap' && <div className="capleft"><Card key="ap" name="Freigaben" onClose={close}><ApprovalPanel board={p.board} states={p.states} onChange={p.onNote} findings={p.findings} /></Card></div>}
     {mark && <Card key={mark.id} name={mark.label} onClose={close}><MarkList id={mark.id} counts={p.counts} show={p.show} goChecks={p.goChecks} /></Card>}
   </div>

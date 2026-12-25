@@ -63,7 +63,7 @@ export const TOPICS: HelpTopic[] = [
       ] },
       { p: '**Grün** heißt: alles geprüft, kein Befund. **Gelb** heißt Warnung, **Rot** heißt Fehler. Ein **Strich** heißt: kein Befund, aber mindestens eine Prüfung ist unvollständig, weil eine Angabe fehlt. Ein **leerer Kreis** heißt: noch nicht geprüft oder nichts zu prüfen. Ein Klick auf einen Befund in der Karte springt zur Stelle.' },
       { h: 'Elektrik' },
-      { p: 'Die Karte zeigt je Netz Dauerstrom, Spannungsabfall und Erwärmung, dazu die Differenzpaare mit ihrer Impedanz. Fehlt ein Strom, trägst du ihn direkt in der Zeile ein.' },
+      { p: 'Die Karte zeigt je Netz Dauerstrom, Spannungsabfall und Erwärmung, dazu die Spannungen und die Differenzpaare mit ihrer Impedanz. Fehlt ein Strom, trägst du ihn direkt in der Zeile ein.' },
       { list: [
         '**≤** vor einem Wert heißt Obergrenze: Gerechnet ist mit dem vollen Netzstrom in jedem Stück. Den wirklichen Verlauf rechnet **Strom & Wärme**.',
         'Neben dem Strom steht seine Herkunft: am Netz eingetragen, aus Strom & Wärme, aus der Simulation oder aus der Netzklasse. Es gilt der größere Wert.',
@@ -75,7 +75,7 @@ export const TOPICS: HelpTopic[] = [
       { keys: [['Strg+Umschalt+E', 'Elektrik'], ['Strg+Umschalt+F', 'Freigaben'], ['Strg+Umschalt+1 bis 4', 'Verbindungen, Schaltung, Regeln, Fertigung']] },
       { warn: 'Ein grünes Häkchen gilt nur für das, was geprüft wird. Was die Prüfungen nicht sehen, steht unter „Nicht geprüft: was das heißt und was offen bleibt".' }
     ],
-    see: ['checks', 'check-open', 'layout-current', 'flow', 'release-bundle']
+    see: ['checks', 'check-open', 'net-volts', 'layout-current', 'flow', 'release-bundle']
   },
   {
     id: 'assistant', title: 'Assistent: in Worten sagen, was gebaut werden soll', group: 'Einstieg',
@@ -110,12 +110,32 @@ export const TOPICS: HelpTopic[] = [
       { list: ['Platinen in allen Formaten öffnen, die BoardLab liest, und sie als Bild ansehen: Lagen, Bezeichner, offene Verbindungen, mit Maßstab.', 'Prüfen, rechnen, simulieren, verlegen und Fertigungsdaten schreiben.', 'Deine Originaldateien bleiben unverändert. Änderungen landen erst beim Speichern in einer `.boardlab`-Datei. Hast du diese inzwischen in BoardLab gespeichert, überschreibt Claude sie nicht ungefragt. Umgekehrt fragt **Strg+S**, wenn Claude die offene Datei inzwischen gespeichert hat: als Kopie speichern, neu laden oder überschreiben.', 'PDF-Datenblätter liest Claude nur aus freigegebenen Ordnern.', 'Netzwerkpfade der Form `\\\\Rechner\\Freigabe` öffnet es nicht. Als Laufwerk verbundene Ordner gehen.'] },
       { h: 'Zweiter Weg: Datei zum Doppelklicken' },
       { p: 'Die Datei `BoardLab-Claude-….mcpb` installiert die Claude-Desktop-App als Erweiterung, auch auf einem Rechner ohne BoardLab. Auf einem Rechner nur einen der beiden Wege benutzen, sonst erscheinen alle Werkzeuge doppelt.' },
-      { h: 'Live zusehen' },
-      { list: ['Ist BoardLab offen, während Claude arbeitet, zeigt das Fenster jeden Stand mit: Schaltplan, Bauteile, Leiterbahnen. Oben steht, was Claude gerade tut.', 'Ist noch kein Projekt offen, beginnt das von selbst. Sonst erscheint ein Hinweis mit **Live ansehen**; dein offenes Projekt bleibt, bis du klickst.', '**Hinweis an Claude** oben eintippen: Claude liest ihn vor dem nächsten Schritt. Was du in Layout oder Schaltplan ausgewählt hast, geht mit.', '**Pause** lässt den laufenden Schritt zu Ende gehen und hält den nächsten an. **Anhalten** bricht sofort ab; die Platine steht dann wie vor diesem Schritt. Mit **Fortsetzen** geht es weiter.', 'Änderst du selbst etwas oder klickst auf **Nicht mehr folgen**, gehört der gezeigte Stand dir. Claude arbeitet an seiner Kopie weiter und übernimmt deine Änderung nicht.', 'Claude und BoardLab brauchen dafür beide die neue Fassung. Nach einem Update Claude neu starten.'] },
+      { p: 'Ist BoardLab offen, während Claude arbeitet, siehst du jeden Schritt mit (siehe „Claude live zusehen“).' },
       { tip: 'Claude arbeitet über diese Verbindung an einer eigenen Kopie, das Fenster sieht nur zu. Soll Claude direkt an deinem offenen Projekt arbeiten, nimm den Assistenten in BoardLab.' },
       { warn: 'Gerechnet wird auf deinem Rechner. Was Claude von einer Platine liest, wird aber wie jede Nachricht im Gespräch an Claude übertragen.' }
     ],
-    see: ['assistant', 'start']
+    see: ['claude-live', 'assistant', 'start']
+  },
+  {
+    id: 'claude-live', title: 'Claude live zusehen: Stufen, Hinweis, Pause, Anhalten', group: 'Einstieg',
+    summary: 'Arbeitet Claude über die Verbindung an einer Platine, zeigt das offene BoardLab-Fenster jeden Stand mit.',
+    body: [
+      { p: 'Ist noch kein Projekt offen, beginnt das von selbst. Sonst erscheint ein Hinweis mit **Live ansehen**. Dein offenes Projekt bleibt, bis du klickst.' },
+      { shot: 'claude-live', caption: 'Claude baut eine Platine, das Fenster sieht zu', marks: { 1: 'Was Claude gerade tut', 2: 'Hinweis an Claude, Pause, Anhalten', 3: 'Die zehn Stufen: Haken heißt fertig, hervorgehoben ist die laufende' } },
+      { h: 'Stufen' },
+      { p: 'Ein Entwurf läuft durch zehn Stufen, von den Anforderungen bis zur Freigabe für die Fertigung. Er kann auch zurückspringen, zum Beispiel wenn die Kritik eine neue Anordnung verlangt. In schmalen Fenstern steht nur der Name der laufenden Stufe da, die übrigen zeigt die Maus. Wächst die Platine, passt sich der Ausschnitt an.' },
+      { h: 'Eingreifen' },
+      { list: [
+        '**Hinweis an Claude**: eintippen und mit Enter senden. Claude liest ihn vor dem nächsten Schritt. Was du in Layout oder Schaltplan ausgewählt hast, geht mit.',
+        '**Pause** lässt den laufenden Schritt zu Ende gehen und hält den nächsten an.',
+        '**Anhalten** bricht sofort ab. Die Platine steht dann wie vor diesem Schritt.',
+        'Mit **Fortsetzen** geht es weiter.'
+      ] },
+      { p: 'Änderst du selbst etwas oder klickst auf **Nicht mehr folgen**, gehört der gezeigte Stand dir. Claude arbeitet an seiner Kopie weiter und übernimmt deine Änderung nicht.' },
+      { warn: 'Der gezeigte Stand ist erst in einer Datei, wenn Claude oder du ihn speicherst. Endet die Sitzung vorher, bietet BoardLab **Stand speichern** an.' },
+      { tip: 'Claude und BoardLab brauchen beide die neue Fassung. Nach einem Update Claude neu starten.' }
+    ],
+    see: ['claude-connect', 'assistant-entwurf', 'verdict']
   },
   {
     id: 'assistant-local', title: 'Lokale KI: Assistent ohne Internet', group: 'Einstieg',
@@ -141,25 +161,25 @@ export const TOPICS: HelpTopic[] = [
     summary: 'Du beschreibst in eigenen Worten, was die Platine können soll. Der Assistent fragt nach, plant, baut Schaltplan und Platine, verlegt, bewertet sich selbst, verbessert in Runden und legt am Ende geprüfte Fertigungsdaten mit Bericht ab.',
     body: [
       { p: 'Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol oben im Assistenten) das Entwurfsfenster. Das geht mit Claude und mit einem lokalen Modell; ohne Sprachmodell liest BoardLab den Auftrag nach Stichworten und fragt mehr nach.' },
-      { steps: ['Auftrag eintippen, z. B. „ESP32 mit CAN und 2 Relais, 24 V Versorgung“, oder ein Beispiel anklicken.', '**Entwerfen.** Fehlt etwas Wichtiges (z. B. die Versorgung), fragt der Assistent nach – Antwort anklicken oder selbst schreiben.', '**Mitdenken:** Er schlägt Ergänzungen vor, die zum Auftrag passen – Eingangsschutz, Busschutz, Taster, Testpunkte … – jede mit Nutzen und Mehrkosten. Anhaken, was du willst, und **Übernehmen** (siehe „Mitdenken: Ergänzungen mit Nutzen und Kosten“).', 'Vor dem Bauen zeigt er den Plan: Bausteine, Größe, Lagen. **So bauen** gibt ihn frei.', 'Danach läuft alles selbst: Schaltplan, Platzierung, Verlegen, Bewertung, Verbesserungsrunden, Fertigungsdaten.', 'Am Ende **Ordner mit Fertigungsdaten öffnen**: Gerber-ZIP für JLCPCB, Projektdatei und Bericht.', '**Nachträge nach dem Ende:** unten ins Feld schreiben, z. B. „noch zwei Taster und ohne Relais“, und **Änderung einarbeiten**. Der Entwurf wird mit der Änderung neu gebaut, ohne erneute Freigabe; er schlägt nur noch neue Ergänzungen vor. Für eine andere Platine **Neuer Auftrag …** – das untere Feld ändert immer nur den fertigen Entwurf.'] },
+      { steps: ['Auftrag eintippen, z. B. „ESP32 mit CAN und 2 Relais, 24 V Versorgung“, oder ein Beispiel anklicken.', '**Entwerfen.** Fehlt etwas Wichtiges (z. B. die Versorgung), fragt der Assistent nach. Dabei steht, warum er fragt und was jede Antwort bewirkt; sein Vorschlag ist markiert. Antwort anklicken oder selbst schreiben.', '**Mitdenken:** Er schlägt Ergänzungen vor, die zum Auftrag passen – Eingangsschutz, Busschutz, Taster, Testpunkte … – jede mit Nutzen und Mehrkosten. Anhaken, was du willst, und **Übernehmen** (siehe „Mitdenken: Ergänzungen mit Nutzen und Kosten“).', 'Vor dem Bauen zeigt er den Plan: Bausteine, Größe, Lagen, seine **Annahmen** und was er nicht umsetzt. Stimmt etwas nicht, unten eintragen, was anders sein soll. **So bauen** gibt den Plan frei und bestätigt die Annahmen.', 'Danach läuft alles selbst: Schaltplan, Platzierung, Verlegen, Bewertung, Verbesserungsrunden, Fertigungsdaten.', 'Am Ende **Ordner mit Fertigungsdaten öffnen**: Gerber-ZIP für JLCPCB, Projektdatei und Bericht.', '**Nachträge nach dem Ende:** unten ins Feld schreiben, z. B. „noch zwei Taster und ohne Relais“, und **Änderung einarbeiten**. Der Entwurf wird mit der Änderung neu gebaut, ohne erneute Freigabe; er schlägt nur noch neue Ergänzungen vor. Für eine andere Platine **Neuer Auftrag …** – das untere Feld ändert immer nur den fertigen Entwurf.'] },
       { shot: 'assistant-entwurf-start', caption: 'Der Auftrag in eigenen Worten', marks: { 1: 'Was die Platine können soll – Versorgung, Schnittstellen, Lasten, Stückzahl', 2: 'Beispiele zum Anklicken', 3: 'Entwerfen startet den Ablauf' } },
       { shot: 'assistant-entwurf-ask', caption: 'Rückfrage während des Entwurfs', marks: { 1: 'Die Phasen mit Stand', 2: 'Protokoll: jede Entscheidung aufklappbar mit Begründung', 3: 'Rückfrage – der Ablauf wartet auf deine Antwort' } },
       { h: 'Wer was macht' },
       { list: ['Das **Sprachmodell** versteht den Auftrag, stellt Fragen und schreibt am Ende eine Einschätzung. Es setzt keine Koordinaten und keine Leiterbahnen.', 'Ein **Stichwort-Parser** prüft, was das Modell verstanden hat: Spannungen, Anzahlen und Funktionen, die eindeutig im Text stehen, gehen vor. So dichtet auch ein kleines Modell nichts dazu.', '**Geprüfter BoardLab-Code** wählt die Bausteine (Versorgung, Verpolschutz, Regler, Controller, CAN, RS-485, Lastausgänge, Motortreiber, Steckverbinder), verteilt die GPIOs, platziert (Stecker an die Kante, Antenne nach außen mit Sperrfläche), legt GND-Flächen an, verlegt nur in 0°/45°/90° und berechnet Bahnbreiten aus den Strömen.'] },
-      { h: 'Selbstbewertung: Layout-Qualität und Auftrag' },
-      { shot: 'assistant-entwurf', caption: 'Fertig: Layout-Qualität, Abdeckung des Auftrags, Fertigungsdaten – hier ein Lauf ohne Sprachmodell, bei dem die gewünschte SD-Karte im Baukasten fehlt', marks: { 1: 'Die Phasen – darunter je eine Zeile, was herauskam. Rot bei den Fertigungsdaten heißt: Die Dateien sind geschrieben, die Bestellampel meldet aber noch etwas, das vor dem Bestellen zu klären ist', 2: 'Layout-Qualität (0–100) und Stufe', 3: 'Die Teilnoten (das Bild zeigt noch die frühere Einteilung): Versorgung, Stützkondensatoren, Differenzpaare, Rückstrom, Leitungsführung, Anordnung', 4: 'Auftrag abgedeckt: 8 von 9 – darunter, was nicht umgesetzt ist; „umgesetzt“ klappt den Rest auf', 5: 'Ergebnis in einem Satz: Layout bestellfertig, Auftrag nur teilweise umgesetzt. Mit Sprachmodell steht darüber dessen Einschätzung', 6: 'Ordner mit Gerber-ZIP, Projekt und Bericht' } },
-      { list: ['**Harte Sperren:** offene Verbindungen, Kurzschlüsse, Fehler der Regelprüfung, falsche Pinbelegung, Netzlistenfehler und alles, was die Fertigung ablehnt. Ist eine verletzt, ist der Entwurf nie „bestellfertig“.', '**Layout-Qualität** (0–100) misst nur das Layout: Versorgung, Stützkondensatoren, Differenzpaare, Rückstrom, Leitungsführung und Anordnung. Eingestellt ist sie an von Menschen gezeichneten Platinen; deren Mitte liegt bei etwa 65 bis 70 Punkten. Was sich nicht messen lässt, zählt nicht mit und steht als „nicht geprüft“ da. Ob die Platine tut, was du beschrieben hast, zeigt daneben **Auftrag abgedeckt: x von y** mit der Liste, was umgesetzt ist und was nicht.', '**Bestellfertig** heißt: keine Sperre, mindestens 75 Punkte, kein Teil unter 45, der Auftrag ist vollständig abgedeckt und jedes Teil hat eine Bestellnummer. Sonst heißt es „fast fertig“ oder „nicht fertig“, mit den wichtigsten Punkten zum Nachbessern. Dasselbe Urteil steht als Gesamturteil über der Bestellampel.', '**Verbessern:** Fehlt etwas, probiert der Assistent andere Abstände und Anordnungen und fragt bei Bedarf, ob 4 Lagen in Ordnung sind. Behalten wird die beste Runde.', 'Bei 4 Lagen liegt GND auf beiden Innenlagen, die Signale außen; Strompfade bleiben auf den dickeren Außenlagen.'] },
+      { h: 'Selbstbewertung: Urteil, Layoutnote und Auftrag' },
+      { shot: 'assistant-entwurf', caption: 'Fertig: Urteil, Layoutnote, Abdeckung des Auftrags, Fertigungsdaten – hier ein Lauf ohne Sprachmodell, bei dem das gewünschte Ethernet im Baukasten fehlt', marks: { 1: 'Die Phasen – darunter je eine Zeile, was herauskam. Rot bei den Fertigungsdaten heißt: Die Dateien sind geschrieben, die Bestellampel meldet aber noch etwas, das vor dem Bestellen zu klären ist', 2: 'Gesamturteil und Layoutnote (0–100)', 3: 'Die Teilnoten: Versorgung, Stützkondensatoren, Differenzpaare, Rückstrom, Leitungsführung, Anordnung', 4: 'Auftrag abgedeckt: 8 von 9 – darunter, was nicht umgesetzt ist; „umgesetzt“ klappt den Rest auf', 5: 'Ergebnis in einem Satz: Layout bestellfertig, Auftrag nur teilweise umgesetzt. Mit Sprachmodell steht darüber dessen Einschätzung', 6: 'Ordner mit Gerber-ZIP, Projekt und Bericht' } },
+      { list: ['**Harte Sperren:** offene Verbindungen, Kurzschlüsse, Fehler der Regelprüfung, falsche Pinbelegung, Netzlistenfehler und alles, was die Fertigung ablehnt. Ist eine verletzt, ist der Entwurf nie „bestellfertig“.', '**Layoutnote** (0–100) misst nur das Layout: Versorgung, Stützkondensatoren, Differenzpaare, Rückstrom, Leitungsführung und Anordnung. Eingestellt ist sie an von Menschen gezeichneten Platinen; deren Mitte liegt bei etwa 65 bis 70 Punkten. Was sich nicht messen lässt, zählt nicht mit und steht als „nicht geprüft“ da. Ob die Platine tut, was du beschrieben hast, zeigt daneben **Auftrag abgedeckt: x von y** mit der Liste, was umgesetzt ist und was nicht.', '**Bestellfertig** heißt: keine Sperre, mindestens 75 Punkte, kein Teil unter 45, der Auftrag ist vollständig abgedeckt und jedes Teil hat eine Bestellnummer. Sonst heißt es „fast fertig“ oder „nicht fertig“, mit den wichtigsten Punkten zum Nachbessern. Dasselbe Urteil steht in der **Prüfung** und über der Bestellampel.', '**Verbessern:** Fehlt etwas, probiert der Assistent andere Abstände und Anordnungen und fragt bei Bedarf, ob 4 Lagen in Ordnung sind. Behalten wird die beste Runde.', 'Bei 4 Lagen liegt GND auf beiden Innenlagen, die Signale außen; Strompfade bleiben auf den dickeren Außenlagen.'] },
       { shot: 'assistant-entwurf-board', caption: 'Das Ergebnis im Layout – jeder Schritt ist mit Strg+Z rückgängig zu machen' },
       { h: 'Was der Entwurf baut – und was er meldet' },
-      { list: ['**Baut:** ESP32-S3, ESP32-C3, ESP32 (WROOM-32E), ESP8266, Raspberry Pi Pico/Pico W, ATmega328P oder eine reine Versorgungsplatine ohne Controller (z. B. „5-V-Regler von 12 V“), Versorgung mit Verpolschutz, 3,3 V und 5 V, LEDs, Lastausgänge (gegen Masse oder Plus schalten, auch PWM-Dimmer mit mehreren Ampere je Kanal), DC-Motortreiber, CAN, RS-485, I²C-Stecker für Sensoren, Taster, Optokoppler-Eingänge, Signaleingang.', '**Meldet statt still zu bauen:** SD-Karte, Ethernet, Solar, E-Paper, Mikrocontroller außerhalb des Baukastens (STM32, Arduino-Steckmodule, ATtiny, RP2350 …), ein Raspberry Pi als Steuerung, Aufsteckplatinen (Shield, HAT), NE555 und Transistorstufen, LoRa, GPS, RFID/NFC, Audio, Netzspannung und andere Punkte, die der Baukasten nicht kann. Der Entwurf hält dann an: **Anforderung ändern …**, **Abbrechen** oder **Ohne das weiterbauen** – der Punkt steht danach als „nicht umgesetzt“ im Bericht.', 'Fehlen mehrere Punkte, lassen sie sich einzeln oder mit **Ohne alle … Punkte weiterbauen** auf einmal weglassen. Als nicht umgesetzt bleibt nur stehen, was so weggelassen wurde; wer den Wunsch per Änderung zurücknimmt („ohne Display“), bekommt wieder volle Abdeckung.', 'Ein Raspberry Pi oder Arduino als Verbraucher („5 V für den Raspberry Pi“) ist kein Hindernis – gemeldet wird er nur, wenn er die Steuerung auf der Platine sein soll.', 'Sagt der Auftrag nicht, ob ein Mikrocontroller gebraucht wird, fragt der Assistent nach, statt still einen ESP32 einzusetzen.'] },
+      { list: ['**Controller:** ESP32-S3, ESP32-C3, ESP32 (WROOM-32E), ESP8266, Raspberry Pi Pico/Pico W, ATmega328P, STM32F103 oder eine reine Versorgungsplatine ohne Controller (z. B. „5-V-Regler von 12 V“).', '**Versorgung:** USB-C, 5 bis 30 V Gleichspannung mit Verpolschutz oder eine Li-Ion-Zelle mit Laderegler; daraus 3,3 V und 5 V.', '**Lasten:** Ausgänge gegen Masse oder Plus, auch als PWM-Dimmer, Relais auf der Platine (Kleinspannung bis 30 V, bis 7 A), bis zu vier DC-Motoren, Datenleitung für LED-Streifen.', '**Signale und Fühler:** CAN, RS-485, I²C-Stecker, USB-Seriell-Wandler, Klima- und Lagesensor, OLED-Anschluss, microSD-Karte, Anschluss für ein RC522-Lesemodul, Strommessung, Taster, Optokoppler-Eingänge.', '**Kleine Drohne:** Die Platine kann selbst der Rahmen sein, mit Armen und Motorhaltern. Die Flugsteuerung ist Sache der Firmware.', '**Meldet statt still zu bauen:** Netzspannung, Ethernet, LoRa, GPS, Solar, E-Paper und andere Displays als OLED mit I²C, Lautsprecher, Schrittmotoren und bürstenlose Motoren, andere Mikrocontroller (RP2350, ATtiny, übrige STM32 …), Aufsteckplatinen und andere Punkte, die der Baukasten nicht kann. Der Entwurf hält dann an: **Anforderung ändern …**, **Abbrechen** oder **Ohne das weiterbauen** – der Punkt steht danach als „nicht umgesetzt“ im Bericht.', 'Fehlen mehrere Punkte, lassen sie sich einzeln oder mit **Ohne alle … Punkte weiterbauen** auf einmal weglassen. Als nicht umgesetzt bleibt nur stehen, was so weggelassen wurde; wer den Wunsch per Änderung zurücknimmt („ohne Display“), bekommt wieder volle Abdeckung.', 'Ein Raspberry Pi oder Arduino als Verbraucher („5 V für den Raspberry Pi“) ist kein Hindernis – gemeldet wird er nur, wenn er die Steuerung auf der Platine sein soll.', 'Sagt der Auftrag nicht, ob ein Mikrocontroller gebraucht wird, fragt der Assistent nach, statt still einen ESP32 einzusetzen.'] },
       { h: 'Rückfragen, Abbruch, neuer Auftrag' },
       { list: ['Beschreibt der Auftrag einen Spannungsregler ohne Ausgangsspannung, fragt der Entwurf danach (5 V, 3,3 V oder beides).', 'Stehen 5 V im Auftrag, ohne dass klar ist, wozu, fragt er, ob die Platine eine 5-V-Versorgung bereitstellen soll.', 'Bei „Lauflicht“ oder „Blinklicht“ ohne Zahl fragt er nach der Anzahl der LEDs.', 'Nach Abbruch oder Fehler startet **Auftrag erneut starten** denselben Auftrag noch einmal; **Neuer Auftrag** zeigt ihn zum Ändern wieder an.'] },
       { h: 'Im Ordner' },
-      { list: ['`…_Fertigung.zip` – Gerber, Bohrdaten, IPC-356-Netzliste, Lagenaufbau (gbrjob), Stückliste und Bestückungsdatei im JLCPCB-Format', '`….boardlab` – das Projekt zum Weiterbearbeiten', '`Bericht.md` – Anforderungen, Auftragserfüllung, Architektur mit Begründung, GPIO-Belegung, Layout-Qualität, Runden und Einschätzung'] },
-      { warn: 'Bestellt wird nichts. Pinbelegung, Footprints und Werte vor der Fertigung gegen die Datenblätter prüfen. Der Entwurf nutzt nur die Bausteine aus BoardLab – Relais selbst, Netzspannung oder Funkzulassung gehören nicht dazu.' },
+      { list: ['`…_Fertigung.zip` – Gerber, Bohrdaten, IPC-356-Netzliste, Lagenaufbau (gbrjob), Stückliste und Bestückungsdatei im JLCPCB-Format', '`….boardlab` – das Projekt zum Weiterbearbeiten', '`Bericht.md` – Anforderungen, Auftragserfüllung, Architektur mit Begründung, GPIO-Belegung, Layoutnote, Runden und Einschätzung'] },
+      { warn: 'Bestellt wird nichts. Pinbelegung, Footprints und Werte vor der Fertigung gegen die Datenblätter prüfen. Der Entwurf nutzt nur die Bausteine aus BoardLab – Netzspannung und Funkzulassung gehören nicht dazu.' },
       { tip: 'Das geöffnete Projekt wird ersetzt. Mit Strg+Z holst du es zurück. Schließen während des Entwurfs lässt ihn im Hintergrund weiterlaufen; eine Leiste im Assistenten zeigt den Stand.' }
     ],
-    see: ['assistant-mitdenken', 'assistant', 'assistant-local', 'checks', 'bom-fab', 'layout-current']
+    see: ['assistant-mitdenken', 'design-wish', 'verdict', 'assistant', 'assistant-local', 'bom-fab']
   },
   {
     id: 'assistant-mitdenken', title: 'Mitdenken: Ergänzungen mit Nutzen und Kosten', group: 'Einstieg',
@@ -1105,7 +1125,9 @@ export const TOPICS: HelpTopic[] = [
     id: 'checks', title: 'Prüfung: alle Befunde auf einen Blick', group: 'Prüfen und Simulieren',
     summary: 'Sammelt Regelprüfung, Fertigung, Schaltung, Strom, Wärme und EMV in einer Liste – mit Grenze, Quelle und Abhilfe.',
     body: [
-      { p: 'Oben stehen vier Zahlen: **Fehler**, **Warnungen**, **Hinweise** und **nicht geprüft**. Darunter steht jeder Befund mit Erklärung, geprüfter Größe, Grenze und Quelle. Befunde mit Ort lassen sich **anklicken**: BoardLab springt ins Layout und zoomt auf die Stelle. **F8** geht zum nächsten.' },
+      { p: 'Der Schritt hat vier Reiter: **Urteil** (kann die Platine so bestellt werden?), **Befunde** (die Liste), **Belastung** (die Belastungsprobe) und **Chips** (jeder Anschluss einzeln). Fang mit dem Urteil an.' },
+      { shot: 'verdict', caption: 'Schritt „Prüfung" mit dem Gesamturteil', marks: { 1: 'Die vier Reiter', 2: 'Das Gesamturteil', 3: 'Was dafür noch fehlt' } },
+      { p: 'Unter **Befunde** stehen oben vier Zahlen: **Fehler**, **Warnungen**, **Hinweise** und **nicht geprüft**. Darunter steht jeder Befund mit Erklärung. **Grenze und Quelle** klappt auf, wogegen geprüft wurde. Trifft derselbe Befund mehrere Bauteile, steht er einmal da, die übrigen dahinter unter „Ebenso". Befunde mit Ort lassen sich **anklicken**: BoardLab springt ins Layout und zoomt auf die Stelle. **F8** geht zum nächsten.' },
       { list: [
         '**Fehler**: muss vor der Bestellung weg. Fehler lassen sich nicht freigeben.',
         '**Warnung**: vor der Bestellung klären. Mit Begründung kannst du sie freigeben.',
@@ -1123,7 +1145,74 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Unten steht die Tabelle **Netze und Strombelastbarkeit**: Dauerstrom, den die schwächste Bahn des Netzes bei 10 °C Erwärmung trägt. Das ist nicht immer die schmalste Bahn, denn innen ist das Kupfer oft dünner.' },
       { warn: 'Eine Liste ohne Fehler ist keine Zusage, dass die Platine funktioniert. Was die Prüfungen nicht sehen, steht im Thema „Nicht geprüft: was das heißt und was offen bleibt".' }
     ],
-    see: ['check-open', 'check-dfm', 'check-wiring', 'check-voltages', 'check-physics', 'layout-drc', 'waivers', 'bom-order']
+    see: ['verdict', 'critique', 'check-open', 'stress-test', 'chip-review', 'check-dfm', 'check-wiring', 'check-voltages', 'waivers', 'bom-order']
+  },
+  {
+    id: 'verdict', title: 'Gesamturteil: nicht fertig, fast fertig oder bestellfertig', group: 'Prüfen und Simulieren',
+    summary: 'Ein Satz für die ganze Platine. Er steht in der Prüfung, bei Stückliste & Export, im Entwurfsfenster und bei Claude gleich.',
+    body: [
+      { list: [
+        '**Nicht fertig**: Etwas sperrt, zum Beispiel eine offene Verbindung, ein Fehler der Regelprüfung oder zu schmales Kupfer für den Strom. So nicht bestellen.',
+        '**Fast fertig**: Nichts sperrt, aber es sind Punkte offen. Sie stehen darunter.',
+        '**Bestellfertig**: Alles, was BoardLab prüfen kann, ist in Ordnung. Was du selbst ansehen musst, steht unter **Vor dem Bestellen selbst bestätigen**.'
+      ] },
+      { p: '**Hier nicht geprüft** nennt, wozu BoardLab nichts sagen kann. Lies die Liste, bevor du bestellst: Ein gutes Urteil gilt nur für das Geprüfte.' },
+      { p: 'Nach einer Änderung rechnet das Urteil kurz neu. Auf großen Platinen dauert das einige Sekunden. Du kannst solange weiterarbeiten.' },
+      { warn: 'Auch „bestellfertig" ist keine Zusage, dass das Gerät funktioniert. Pinbelegung und Werte mit den Datenblättern vergleichen.' }
+    ],
+    see: ['checks', 'score-layout', 'critique', 'design-wish', 'check-open', 'bom-order']
+  },
+  {
+    id: 'score-layout', title: 'Layoutnote: wie gut ist die Platine gezeichnet?', group: 'Prüfen und Simulieren',
+    summary: 'Eine Note von 0 bis 100 aus sechs Teilen. Sie bewertet nur Anordnung und Verlegung, nicht die Schaltung.',
+    body: [
+      { list: [
+        '**Versorgung**: breite, kurze Wege für den Strom und genug Verbindungen zur Masse.',
+        '**Stützkondensatoren**: Sie sitzen dicht am Pin, den sie versorgen.',
+        '**Differenzpaare**: USB und CAN laufen als Paar nebeneinander.',
+        '**Rückstrom und Schleifen**: Unter den Signalen liegt Masse, die Stromkreise der Regler sind klein.',
+        '**Leitungsführung**: wenig Umwege, keine Bahn zwischen den Pads kleiner Bauteile.',
+        '**Anordnung**: Zusammengehöriges steht beisammen, Stecker an der Kante.'
+      ] },
+      { p: 'Für „bestellfertig" braucht es 75 Punkte, und kein Teil darf unter 45 liegen. Ein sehr schlechter Teil begrenzt die ganze Note. Die Maus auf einem Teil zeigt, was gemessen wurde.' },
+      { p: 'Die Note ist an von Menschen gezeichneten Platinen eingestellt, deren Mitte bei etwa 65 bis 70 Punkten liegt. Was sich nicht messen lässt, zählt nicht mit und steht als „nicht geprüft" da.' }
+    ],
+    see: ['verdict', 'critique', 'layout-length', 'hot-loop']
+  },
+  {
+    id: 'critique', title: 'Kritik: die schlechtesten Stellen mit Nummern', group: 'Prüfen und Simulieren',
+    summary: 'Eine Liste der Stellen, an denen sich Nacharbeit am meisten lohnt. Jede hat eine Nummer, die auch im Layout steht.',
+    body: [
+      { shot: 'critique', caption: 'Die Nummern der Kritik im Layout', marks: { 1: 'Eine Stelle im Layout', 2: 'Nummern ausblenden' } },
+      { steps: ['Im Schritt **Prüfung** unter **Urteil** auf eine Nummer klicken. BoardLab springt ins Layout zur Stelle.', 'Der Text sagt, was stört und warum. Unter **Abhilfe** steht, was du tun kannst, oft mit einem freien Platz in Millimetern.', 'Nach der Änderung rechnet die Liste neu. Behobenes verschwindet.'] },
+      { p: '**Rot** heißt: Die Stelle sperrt die Bestellung. **Gelb** heißt: Sie drückt die Layoutnote. Der Haken **Nummern im Layout zeigen** blendet alle ein oder aus.' },
+      { tip: 'Die Abhilfe ist ein Vorschlag aus der Rechnung. Der genannte Platz ist frei, aber nicht immer der beste. Mit **Strg+Z** nimmst du jeden Versuch zurück.' }
+    ],
+    see: ['verdict', 'score-layout', 'layout-move', 'layout-route']
+  },
+  {
+    id: 'design-wish', title: 'Auftrag und Annahmen: ist gebaut, was du wolltest?', group: 'Prüfen und Simulieren',
+    summary: 'Bei Platinen aus dem Entwurf vergleicht BoardLab den Wunsch mit dem, was wirklich auf der Platine ist.',
+    body: [
+      { h: 'Annahmen' },
+      { p: 'Was der Auftrag offen lässt, nimmt der Entwurf an, zum Beispiel „innen, trocken" oder „Fertiger bestückt". Hat Claude solche Annahmen selbst getroffen, steht das Urteil höchstens auf „fast fertig", bis du sie gelesen hast. Unter **Prüfung**, **Urteil** bestätigt **Annahmen stimmen** sie. Stimmt etwas nicht, den Entwurf ändern.' },
+      { h: 'Abweichung vom Wunsch' },
+      { p: 'BoardLab zählt nach: zwei gewünschte Relais, zwei gebaute Relais. Passt es nicht, sperrt das die Bestellung. Zwei Wege führen weiter:' },
+      { list: ['Die Platine ändern, bis es passt.', '**So lassen …** anklicken und kurz begründen, zum Beispiel „ein Relais reicht". Die Begründung steht danach bei den Annahmen, im Projekt und im Bericht.'] },
+      { warn: 'Gezählt wird nur, was BoardLab aus deinem Text sicher lesen konnte. Wünsche ohne Zahl oder klaren Namen prüfst du selbst.' }
+    ],
+    see: ['assistant-entwurf', 'verdict', 'waivers']
+  },
+  {
+    id: 'net-volts', title: 'Spannung an einem Netz eintragen', group: 'Prüfen und Simulieren',
+    summary: 'Die Karte „Elektrik" zeigt je Netz die Spannung und woher sie kommt. Eine eigene Angabe geht vor.',
+    body: [
+      { p: 'Viele Prüfungen brauchen die Spannung: Hält der Kondensator sie aus, wird der Widerstand zu warm, passt der Pegel? BoardLab leitet sie aus Netznamen, Reglern und Steckern her. Wo das nicht geht, bleibt die Prüfung offen.' },
+      { shot: 'net-volts', caption: 'Spannungen in der Karte „Elektrik"', marks: { 1: 'Netz, Spannung und Herkunft', 2: 'Spannung für ein weiteres Netz eintragen' } },
+      { steps: ['In der Kopfleiste auf **Elektrik** klicken (**Strg+Umschalt+E**) und zu **Spannungen** gehen.', 'Bei einem Netz auf **ändern** klicken oder unten ein weiteres Netz wählen.', 'Den Nennwert in Volt eintragen. Schwankt die Spannung, auch kleinsten und größten Wert, zum Beispiel 3 und 4,2 V bei einem Akku.', '**Eintragen.** Alle Prüfungen rechnen neu.'] },
+      { p: '**löschen** nimmt den Eintrag zurück, dann gilt wieder die Herleitung. Der Eintrag wird mit dem Projekt gespeichert und gilt auch für Belastungsprobe, Strom & Wärme, Simulation und Inbetriebnahme.' }
+    ],
+    see: ['check-voltages', 'head-bar', 'check-open', 'stress-test']
   },
   {
     id: 'check-open', title: 'Nicht geprüft: was das heißt und was offen bleibt', group: 'Prüfen und Simulieren',
@@ -1177,9 +1266,9 @@ export const TOPICS: HelpTopic[] = [
     id: 'stress-test', title: 'Belastungsprobe: hält die Platine an ihren Grenzen?', group: 'Prüfen und Simulieren',
     summary: 'Rechnet Fehlerfälle und volle Last durch. Je Probe steht da: hält, hält nicht oder nicht geprüft.',
     body: [
-      { p: 'Die Probe startet im Schritt **Prüfung** auf Knopfdruck. Sie ist eine Rechnung, keine Messung.' },
+      { p: 'Die Probe steht im Schritt **Prüfung** im Reiter **Belastung** und startet auf Knopfdruck. Sie ist eine Rechnung, keine Messung.' },
       { list: ['**Kurzschluss**: was den Strom an jeder Schiene begrenzt und ob die Bahnen ihn bis dahin tragen', '**Eingang**: Plus und Minus vertauscht, Spannungsstoß, höchste und niedrigste Eingangsspannung', '**Alles gleichzeitig an**: Strom je Schiene, Stecker und Bahn, Temperatur der Bauteile bei 40 °C Umgebung', '**Last blockiert**, **Einschalten** und **analoge Wege**'] },
-      { p: 'Bei **nicht geprüft** fehlt eine Angabe, zum Beispiel der Strom an einem Stecker oder der Kurzschlussstrom des Netzteils. Die Probe nennt sie. Ströme trägst du im Layout je Netz ein.' },
+      { p: 'Bei **nicht geprüft** fehlt eine Angabe, zum Beispiel der Strom an einem Stecker oder der Kurzschlussstrom des Netzteils. Die Probe nennt sie. Ströme und Spannungen trägst du in der Karte **Elektrik** je Netz ein.' },
       { p: 'Hält etwas im normalen Betrieb nicht, steht es auch im Gesamturteil als offener Punkt. Bei Fehlerfällen entscheidest du, ob du sie hinnimmst.' }
     ],
     see: ['checks', 'check-open', 'chip-review', 'flow']
@@ -1188,7 +1277,7 @@ export const TOPICS: HelpTopic[] = [
     id: 'chip-review', title: 'Chip für Chip: jeder Anschluss einzeln geprüft', group: 'Prüfen und Simulieren',
     summary: 'Tabelle aller Bausteine mit der Zahl der Anschlüsse, die in Ordnung, auffällig oder nicht geprüft sind.',
     body: [
-      { p: 'Ein Klick auf den Baustein zeigt jeden Anschluss mit Netz und Ergebnis.' },
+      { p: 'Die Tabelle steht im Schritt **Prüfung** im Reiter **Chips**. Ein Klick auf den Baustein zeigt jeden Anschluss mit Netz und Ergebnis.' },
       { list: ['Spannung an der USB-Buchse, solange kein Kabel steckt', 'offene Eingänge von Logik, Verstärkern und Gate-Treibern', 'Freigabe- und Schlafeingänge, Rückkopplung der Regler, Kondensatoren an Hilfsspannungen', 'I²C-Pull-ups an verschiedenen Schienen, 5-V-Ausgänge an 3,3-V-Bausteinen'] },
       { p: '**In Ordnung** heißt, dass die Regel für diesen Anschluss erfüllt ist. Ohne Regel, Pinnamen oder Grenzwert bleibt er **nicht geprüft**.' }
     ],

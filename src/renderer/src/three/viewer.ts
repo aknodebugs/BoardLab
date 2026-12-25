@@ -324,7 +324,7 @@ export class Viewer {
 
     this.controls.minDistance = Math.max(0.5, this.size * 0.03); this.controls.maxDistance = this.size * 9 + 60
     // Dieselbe Platine, nur geändert (Modell zugeordnet, Wert bearbeitet): Blick behalten. Sonst senkrecht von oben, Kanten parallel.
-    if (!same) { this.resetModes(); this.view('top') } else { if (this.viewKind) this.view(this.viewKind); this.applyStack(); this.setKeepouts(this.keepOn, this.keepKeys); this.markPop(); this.checkMeasure() }
+    if (!same) { const kind = old?.name === board.name && this.viewKind || 'top'; this.resetModes(); this.view(kind) } else { if (this.viewKind) this.view(this.viewKind); this.applyStack(); this.setKeepouts(this.keepOn, this.keepKeys); this.markPop(); this.checkMeasure() }
     this.dirty = true
   }
 
