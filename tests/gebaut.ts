@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import type { Board } from '../src/core/model'
 import { COMMON, DEVICES, wantsFromAnswers } from '../src/core/design/questions'
 import { fullCoverage } from '../src/core/design/wish'
+import { pinText } from '../src/core/design/finish'
 import { builtFacts, countsInText, deviations, relayPlanned, settledBy, strayCount, wantsOf, wishDeviations, type Want } from '../src/core/design/built'
 import { parseRequirements } from '../src/core/design/requirements'
 import { loadProject, saveProject } from '../src/core/edit/project'
@@ -24,7 +25,7 @@ function quick(text: string): { board: Board; wants: Want[]; s: Session } {
   x.placeList = () => { throw new Error('bis hier') }
   try { s.buildDesign({ text, approval: 'confirmed', route: false }) } catch (e) { if ((e as Error).message !== 'bis hier') throw e } finally { x.placeList = real }
   const off = settledBy(fields), y = s as unknown as { requirementsOf: (a: object) => { req: unknown; known: unknown; kept: unknown }; brief: (...a: unknown[]) => { effective: Map<string, string> } }, got = y.requirementsOf({ text })
-  const said = wantsFromAnswers(y.brief(got.req, got.known, text, got.kept).effective).filter(w => w.key !== 'relay')
+  const said = wantsFromAnswers(y.brief(got.req, got.known, text, got.kept).effective)
   return { board: s.board!, wants: wantsOf(s.plan!.req, countsInText(text).filter(w => !off.has(w.key)), said), s }
 }
 
@@ -131,15 +132,18 @@ const WISHES: [string, Record<string, number | boolean>][] = [
 ]
 console.log(`Gewünscht gegen gebaut (${WISHES.length} Wünsche)`)
 {
-  const wrong: string[] = [], alarm: string[] = [], missed: string[] = []
+  const wrong: string[] = [], alarm: string[] = [], missed: string[] = [], mute: string[] = [], seen = new Set<string>()
   for (const [t, want] of WISHES) try {
     const { board, wants } = quick(t), f = builtFacts(board), got: Record<string, unknown> = { ...f, imu: board.footprints.some(x => /LSM6/.test(x.value)), rail5: f.rails.includes(5), rail33: f.rails.includes(3.3) }
     const off = Object.entries(want).filter(([k, v]) => got[k] !== v).map(([k, v]) => `${k} ${v}, gebaut ${got[k]}`), dev = deviations(board, wants)
+    // jeder Anschluss an Klemmen und Steckern hat einen kurzen, lesbaren Namen für den Bestückungsdruck
+    for (const c of board.footprints) if (/^J\d/.test(c.ref) && !/USB_C|Pico/i.test(c.lib)) for (const p of c.pads) if (p.net > 0 && p.num && !/^MP|^SH/.test(p.num)) { const x = pinText(board, p.net); seen.add(x); if (!x || x.length > 8 || /^Net|unconnected|_RAW/i.test(x)) mute.push(`${t}: ${c.ref}.${p.num} ${board.nets[p.net]} „${x}"`) }
     if (off.length) { wrong.push(`${t}: ${off.join('; ')}`); if (!dev.length) missed.push(t) } else if (dev.length) alarm.push(`${t}: ${dev.map(d => d.text).join('; ')}`)
   } catch (e) { wrong.push(`${t}: ${(e as Error).message.slice(0, 200)}`) }
   const list = (l: string[]) => l.map(x => '\n         ' + x).join('')
   ok(!wrong.length, 'jeder Wunsch wird so gebaut, wie er dasteht' + list(wrong))
   ok(!missed.length, 'keine Abweichung bleibt unbemerkt' + list(missed))
+  ok(!mute.length && ['GND', '+24V', 'SDA', 'CANH', 'AUS1-', 'E1', 'COM', 'NO'].every(x => seen.has(x)), `Beschriftung für alle Stecker: ${[...seen].sort().join(' ')}` + list(mute.slice(0, 8)))
   ok(!alarm.length, 'kein Fehlalarm bei richtig gebauten Platinen' + list(alarm))
 }
 

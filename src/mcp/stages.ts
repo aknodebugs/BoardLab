@@ -92,9 +92,9 @@ export function stageOf(f: StageFacts, has: (tool: string) => boolean, via: AskV
   const look = has('critique_board') ? 'critique_board' : 'view_board'
   if (!f.seen) return at(8, ['Bild ansehen und die schlimmsten Stellen benennen'], { tool: look, why: 'Prüfungen sehen nicht alles – das Bild zeigt Umwege, dünne Versorgung und schlechte Anordnung' }, [...PLACE_RULES, ...ROUTE_RULES])
   done.push('Bild angesehen')
-  if (f.score === undefined) return at(9, ['Layout bewerten'], { tool: 'score_design', why: 'Vergleichswert für die Nachbesserung' }, LOOP_RULE)
-  if (f.score < GOOD_SCORE && f.rounds < MAX_ROUNDS) return at(9, [`Note ${f.score}, Ziel ${GOOD_SCORE} (Runde ${f.rounds + 1} von höchstens ${MAX_ROUNDS})`], { tool: look, why: 'die drei schlimmsten Stellen beheben (place_parts, reroute_nets, add_pour, add_track), dann neu bewerten' }, [...LOOP_RULE, ...ROUTE_RULES])
-  done.push(f.score >= GOOD_SCORE ? `Note ${f.score}` : `Note ${f.score} nach ${f.rounds} Runden – Mängel offen nennen`)
+  if (f.score === undefined && !f.released && !f.pending?.length) return at(9, ['Layout bewerten'], { tool: 'score_design', why: 'Vergleichswert für die Nachbesserung' }, LOOP_RULE)
+  if (f.score !== undefined && f.score < GOOD_SCORE && f.rounds < MAX_ROUNDS) return at(9, [`Note ${f.score}, Ziel ${GOOD_SCORE} (Runde ${f.rounds + 1} von höchstens ${MAX_ROUNDS})`], { tool: look, why: 'die drei schlimmsten Stellen beheben (place_parts, reroute_nets, add_pour, add_track), dann neu bewerten' }, [...LOOP_RULE, ...ROUTE_RULES])
+  if (f.score !== undefined) done.push(f.score >= GOOD_SCORE ? `Note ${f.score}` : `Note ${f.score} nach ${f.rounds} Runden – Mängel offen nennen`)
   // schon geprüft, Rest ist Sache des Nutzers: nicht noch einmal prüfen, sondern fragen
   if (!f.released && f.pending?.length) return at(10, f.pending, { tool: 'export_fab', why: 'erst dem Nutzer die offenen Punkte nennen und fragen: ergänzen (not_implemented nennt den Weg) oder so lassen? Nur nach seinem Ja aufrufen' })
   if (!f.released) return at(10, ['Schlussprüfung'], { tool: has('release_check') ? 'release_check' : 'run_checks', why: 'vorher nichts „fertig" nennen' })

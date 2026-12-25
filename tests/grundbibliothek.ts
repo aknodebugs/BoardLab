@@ -141,7 +141,7 @@ process.env.BOARDLAB_LIB = GRUND
   for (const [title, text, want] of cases) {
     const s = new Session(), t0 = Date.now()
     try {
-      const plan = s.planDesign({ text }) as unknown as { blocks: { id: string }[]; blocking?: string[] }
+      const plan = s.planDesign({ text, detail: true }) as unknown as { blocks: { id: string }[]; blocking?: string[] }
       const ids = plan.blocks.map(b => b.id)
       ok(want.every(w => ids.some(i => i === w || i.startsWith(w + '_'))) && !plan.blocking?.length, `${title}: Plan mit ${ids.length} Bausteinen (${ids.join(', ')})`)
       const built = s.buildDesign({ approval: 'decide' }) as unknown as { parts: number; routing?: { open_after: number } }

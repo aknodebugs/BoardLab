@@ -15,7 +15,7 @@ const PROG_TEXT: Record<ControllerSpec['prog'], string> = {
 import { decisionText, planDesign, type DesignPlan } from '../core/design/plan'
 import { DT_MAX, GATE_DRIVER, HIGHSIDE_PWM_VMAX, HIGHSIDE_VMAX, HIGHSIDE_VMIN, highSideDesign, highSideMaxAmps, PFET, pfetRth } from '../core/design/loads'
 import { applySuggestions, fmtCost, resolvePick, suggest } from '../core/design/suggest'
-import { ASK_MAX, briefing, catalogAnswer, fixedAssumptions, knownAfter, leavesOpen, stopped, runtimeText, suggestionFor, unknownQuestion, countQuestion, wantsFromAnswers, wantsAuto, type Assumption, type Briefing, type DesignQuestion } from '../core/design/questions'
+import { ASK_MAX, briefing, catalogAnswer, fixedAssumptions, knownAfter, leavesOpen, stopped, runtimeText, suggestionFor, unknownQuestion, countQuestion, wantsFromAnswers, solvedBy, wantsAuto, type Assumption, type Briefing, type DesignQuestion } from '../core/design/questions'
 import { countsInText, deviations, relayPlanned, settledBy, strayCount, wantsOf, wishDeviations } from '../core/design/built'
 import { fullCoverage, wishItems, type FullCoverage } from '../core/design/wish'
 import { approveText, askText, notYet, showAssumption, showQuestion, stageOf, type Approval, type AskVia } from './stages'
@@ -120,7 +120,7 @@ const ROUTE_MS = 50_000
 /** Teil der Antwort von plan_design, der erst mit beantworteten Pflichtfragen etwas gilt (vorher fehlt er) */
 interface PlanBody {
   blocks: { id: string; title: string; rename: Record<string, string>; why: string }[]; gpio: DesignPlan['gpio']; decisions: string[]; supply: string[]; board: DesignPlan['board']; net_currents: Record<string, number>; warnings: string[]
-  suggestions: { id: string; title: string; recommended: boolean; requires?: string; why: string; cost: string }[]; asked_extras: string[]; questioned_extras?: { id: string; title: string; why: string }[]
+  suggestions: { id: string; title: string; recommended: boolean; requires?: string; why: string; cost: string }[]; asked_extras: string[]
 }
 /** build_design: so lange dürfen die Varianten der Anordnung zusammen verlegt werden */
 const BUILD_MS = 40_000
@@ -1431,7 +1431,11 @@ export class Session {
     if (!brief) for (const b of blocking) { const q = blockQuestion(req, b); if (q && !kept.includes(q.field) && !questions.some(x => x.field === q.field)) questions.push({ ...q, prio: 1, why: '', suggest: '', effects: [] }) }
     this.lastQuestions = questions; this.lastAssumptions = brief && !wait ? brief.list : []
     const keptBlock = brief ? stopped(kept, blocking) : blocking.length > 0 && kept.some(f => blocking.some(b => blockQuestion(req, b)?.field === f))
-    const missingBlocks = blocking.filter(b => req.missing?.includes(b)).map(missingLabel)
+    // Fehlt etwas im Baukasten, das eine der Fragen klärt (Display → OLED), ist der Wunsch nicht „nicht baubar": Es kommt auf die Antwort an
+    const settles = new Map(questions.flatMap(q => { const l = solvedBy(q.field); return l ? [[l, q.field] as const] : [] }))
+    const byAnswer = blocking.filter(b => req.missing?.includes(b) && settles.has(missingLabel(b))), firm = blocking.filter(b => !byAnswer.includes(b))
+    const hint = byAnswer.length ? ` ${byAnswer.map(b => `${missingLabel(b)}: baubar je nach Antwort auf ${settles.get(missingLabel(b))}`).join('; ')} – nicht als unmöglich melden, nicht weglassen.` : ''
+    const missingBlocks = firm.filter(b => req.missing?.includes(b)).map(missingLabel)
     // mit den Annahmen gerechnet: Was schon eingeplant ist, wird nicht noch einmal angeboten
     const sug = suggest(req, String(a.text ?? req.summary)).list.map(s => brief && !s.asked && s.kind !== 'hint' && [...(plan.req.extras ?? []), ...plan.req.features].includes(s.id as never) && ![...(req.extras ?? []), ...req.features].includes(s.id as never) ? { ...s, asked: true } : s)
     // steht in den Anforderungen, gilt aber nicht als gewünscht (z. B. der einfache Vorverstärker aus „LNA" bei 1 GHz) –
@@ -1459,7 +1463,7 @@ export class Session {
         + (keptBlock
           ? `NICHT baubar, und der Nutzer hat entschieden, dabei zu bleiben (${kept.join(', ')}). Nicht noch einmal fragen und nicht bauen: Den Entwurf beenden und dem Nutzer ehrlich sagen, was fehlt (blocking). Will er doch etwas anderes, nennt er es von sich aus – dann plan_design mit answers. `
           : blocking.length
-          ? `NICHT baubar – build_design scheitert, solange blocking nicht leer ist. ${ask}${missingBlocks.length ? ` Was im Baukasten fehlt (${missingBlocks.join(', ')}): den Nutzer fragen, ob ohne diesen Punkt gebaut werden soll – wenn ja, plan_design mit drop_missing ${JSON.stringify(missingBlocks)}.` : ''} Nichts raten; was es gibt, steht in list_capabilities.`
+          ? `${firm.length ? 'NICHT baubar – build_design scheitert, solange blocking nicht leer ist.' : 'Noch NICHT bauen.'} ${ask}${hint}${missingBlocks.length ? ` Was im Baukasten fehlt (${missingBlocks.join(', ')}): den Nutzer fragen, ob ohne diesen Punkt gebaut werden soll – wenn ja, plan_design mit drop_missing ${JSON.stringify(missingBlocks)}.` : ''} Nichts raten; was es gibt, steht in list_capabilities.`
           : questions.length ? 'Noch NICHT bauen. ' + ask
           : (ready ? '' : approveText(this.askVia) + ' ') + (cov.unread.length ? `Nicht ausgewertet hat BoardLab: ${cov.unread.join(', ')} – gehört davon etwas auf die Platine, den Nutzer danach fragen. ` : '') + 'Passende Ergänzungen (suggestions, Details mit suggest_design) mit Mehrwert und Mehrkosten anbieten; die Auswahl mit suggest_design (pick = neu gewählte, drop = abgewählte) übernehmen, dann plan_design mit den gelieferten requirements und build_design.'),
       ...(brief && !wait ? { assumptions: brief.list.map(showAssumption) } : brief ? { assumptions_later: brief.list.length } : {}),
@@ -1481,8 +1485,9 @@ export class Session {
       suggestions: sug.filter(s => !s.asked).map(s => ({ id: s.id, title: s.title, recommended: s.recommended, ...(s.requires ? { requires: s.requires } : {}), why: s.why, cost: fmtCost(s.cost) })),
       // schon gewünscht (bleibt bei suggest_design mit pick erhalten, außer es steht in drop)
       asked_extras: sug.filter(s => s.asked).map(s => s.id),
+      }) as PlanBody),
+      // eine Frage an den Nutzer, kein Teil des Plans: steht auch bei offenen Pflichtfragen da
       ...(questioned.length ? { questioned_extras: questioned } : {})
-      }) as PlanBody)
     }
   }
   /** Offene Fragen, Annahmen und Freigabe zu einem Wunsch; now = Anforderungen, mit denen jetzt geplant wird */

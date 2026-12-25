@@ -478,6 +478,8 @@ export const unknownQuestion = (what: string[]): DesignQuestion => ({
   field: 'offen', prio: 1, question: `Das kann ich keinem Baustein zuordnen: ${what.slice(0, 5).join(', ')}. Wie weiter?`, why: 'Sonst fehlte es am Ende, ohne dass es jemand merkt.',
   options: ['ohne das bauen, von Hand ergänzen', STOP.text], suggest: 'ohne das bauen, von Hand ergänzen', effects: ['steht als „nicht umgesetzt" im Ergebnis, mit dem Weg von Hand', 'es wird nichts gebaut']
 })
+/** „fehlt im Baukasten"-Punkt, den die Antwort auf diese Frage klärt (Stichwort) */
+export const solvedBy = (field: string): string | undefined => findQ(field)?.solves
 /** Welche Auswahl eine Antwort in freien Worten trifft (für Tests); undefined = nicht eindeutig */
 export const optionFor = (field: string, answer: string): string | undefined => { const q = findQ(field); return q && pick(q, answer)?.text }
 /** Was die Antworten auf der Platine verlangen (über die Anforderungen hinaus) – je Forderung mit der Antwort als Beleg */
@@ -573,10 +575,10 @@ export function briefing(req0: Requirements, known0: string[], text: string, ans
 export function fixedAssumptions(req: Requirements, known: string[], plan: DesignPlan, effective: ReadonlyMap<string, string> = new Map()): Assumption[] {
   const k = new Set(known), out: Assumption[] = [], c = controllerById(req.mcu)
   if (c && !new RegExp(c.re, 'i').test(low(req.summary)) && !['mcu', 'mcuAlt', 'exit.mcu', 'audio.quelle'].some(f => effective.has(f))) out.push({ field: 'mcu', text: `Mikrocontroller: ${c.short} (${c.radio || 'ohne Funk'})` })
-  if (req.features.includes('load') && !k.has('loadCurrent')) out.push({ field: 'loadCurrent', text: `Strom je Lastausgang: ${de(req.loadCurrent ?? 0.5)} A` })
-  else if (/relais|relay/i.test(req.summary) && req.loadCurrent === 0.2) out.push({ field: 'loadCurrent', text: 'Relaisspulen: höchstens 0,2 A je Ausgang (Richtwert)' })
+  if (req.features.includes('load') && req.relayAmps === undefined && !k.has('loadCurrent')) out.push({ field: 'loadCurrent', text: `Strom je Lastausgang: ${de(req.loadCurrent ?? 0.5)} A` })
+  else if (/relais|relay/i.test(req.summary) && req.relayAmps === undefined && req.loadCurrent === 0.2) out.push({ field: 'loadCurrent', text: 'Relaisspulen: höchstens 0,2 A je Ausgang (Richtwert)' })
   const f = new Set(req.features), x = new Set(req.extras ?? []), many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`
-  const parts = [...(f.has('load') ? [many(req.counts.load, 'Lastausgang', 'Lastausgänge')] : []), ...(f.has('motor') ? [many(req.counts.motor, 'Motor', 'Motoren')] : []), ...(x.has('inputs') ? [many(req.counts.input ?? 4, 'Eingang', 'Eingänge')] : []), ...(x.has('button') ? [many(req.counts.button ?? 1, 'Taster', 'Taster')] : []), ...(f.has('led') ? [many(req.counts.led, 'Status-LED', 'Status-LEDs')] : [])]
+  const parts = [...(f.has('load') ? [req.relayAmps !== undefined ? `${req.counts.load} Relais auf der Platine (Kontakt bis ${de(req.relayAmps)} A)` : many(req.counts.load, 'Lastausgang', 'Lastausgänge')] : []), ...(f.has('motor') ? [many(req.counts.motor, 'Motor', 'Motoren')] : []), ...(x.has('inputs') ? [many(req.counts.input ?? 4, 'Eingang', 'Eingänge')] : []), ...(x.has('button') ? [many(req.counts.button ?? 1, 'Taster', 'Taster')] : []), ...(f.has('led') ? [many(req.counts.led, 'Status-LED', 'Status-LEDs')] : [])]
   // immer zeigen: Hier fällt eine falsch gelesene Zahl auf, bevor gebaut wird
   if (parts.length) out.push({ field: 'anzahl', text: `Anzahl: ${parts.join(', ')}` })
   if (!k.has('qty')) out.push({ field: 'qty', text: `Stückzahl: ${req.qty}` })
