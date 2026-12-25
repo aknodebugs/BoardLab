@@ -121,11 +121,54 @@ export function buildFrame(board: Board, o: { w: number; h: number; motor: numbe
       turnTo(guard, () => at(guard, n => n === raw).y - at(guard, n => n === bus).y)
       u = unite(partBoxes(b.footprints[bat]).rects); const q = box(guard), p = at(bat, n => n === plus)
       shift(guard, p.x - at(guard, n => n === raw).x, u[1] - 0.5 - q[3]); fixed.push(b.footprints[guard].ref)
-      const link = unite([padBox(bat, n => n === raw), padBox(guard, n => n === raw)]); pour('F.Cu', raw, rect([link[0] - 1.5, link[1] - 0.1, link[2] + 1.5, link[3] + 0.2]), 14)
+      const link = unite([padBox(bat, n => n === raw), padBox(guard, n => n === raw)])
+      // Gate-Widerstand quer neben den Gate-Anschluss: nach vorn gestellt sperrt er der Akkufläche den Weg zur Seite
+      const gate = b.footprints[guard].pads.find(p => p.net > 0 && p.net !== raw && p.net !== bus && !gnd(p.net)), rg = gate ? b.footprints.findIndex(f => /^R\d/.test(f.ref) && f.pads.length === 2 && on(f, gate.net) && f.pads.some(p => gnd(p.net))) : -1
+      if (gate && rg >= 0) {
+        const left = gate.at.x < b.footprints[guard].at.x, s = left ? 1 : -1, w = box(guard)
+        turnTo(rg, () => s * (at(rg, n => n === gate.net).x - at(rg, gnd).x))
+        const r = box(rg); shift(rg, left ? w[0] - r[2] : w[2] - r[0], gate.at.y - (r[1] + r[3]) / 2); fixed.push(b.footprints[rg].ref)
+      }
+      // der Spalt zwischen Gate-Anschluss und Kühlfläche bleibt frei: Der Strom zwängte sich sonst durch 0,3 mm statt oben herum
+      if (gate) { const t = unite([gate].map(p => { const l = padOutline(p); return [Math.min(...l.map(q => q.x)), Math.min(...l.map(q => q.y)), Math.max(...l.map(q => q.x)), Math.max(...l.map(q => q.y))] as Box })), e = padBox(guard, n => n === raw)[1] - 0.12; if (e > t[3]) lanes.push({ layer: 'F.Cu', poly: rect([t[0] - 0.2, t[3], t[2] + 0.2, e]), bans: ['pour'] }) }
+      // neben dem Verpolschutz bleibt die Fläche tiefer: Dort biegt der Strom der Akkufläche von seinen Anschlüssen zur Seite ab
+      const g = padBox(guard, n => n === raw), y = (g[1] + g[3]) / 2 + 0.3, [x0, x1, y1] = [link[0] - 2.2, link[2] + 1.8, link[3] + 0.2]
+      pour('F.Cu', raw, [{ x: g[0] - 0.1, y: g[1] - 0.1 }, { x: g[2] + 0.1, y: g[1] - 0.1 }, { x: g[2] + 0.1, y }, { x: x1, y }, { x: x1, y: y1 }, { x: x0, y: y1 }, { x: x0, y }, { x: g[0] - 0.1, y }], 14)
     }
+  }
+  // Unteres Feld zwischen den beiden Armen: Hier verteilt sich der Akkustrom. Der große Pufferkondensator steht links neben dem Stecker,
+  // sonst bleibt das Feld frei; Signalbahnen kreuzen es unten, eine einzige Bahn oben schnitte einen Arm von der Fläche ab
+  if (bat >= 0 && guard >= 0 && raw !== undefined) {
+    const own: Box[] = [], gnds = (n: number) => gnd(n), fix = () => [bat, guard, ...b.footprints.flatMap((f, i) => fixed.includes(f.ref) && i !== bat && i !== guard && f.at.y > c.y + 4 && Math.abs(f.at.x - c.x) < o.body / 2 && Math.abs(f.at.y - c.y) < o.body / 2 && !A.some(a => [a.j, a.d, a.q, ...a.rs, ...a.rp].includes(i)) ? [i] : [])]
+    const lo = c.x - o.body / 2 + LANE, hi = c.x + o.body / 2 - LANE, bot = c.y + o.body / 2, gy = at(guard, n => n === bus).y
+    const bulk = b.footprints.map((f, i) => ({ i, a: (box(i)[2] - box(i)[0]) * (box(i)[3] - box(i)[1]) })).filter(x => /^C\d/.test(b.footprints[x.i].ref) && b.footprints[x.i].pads.length === 2 && on(b.footprints[x.i], bus) && b.footprints[x.i].pads.some(p => gnd(p.net)) && x.a > 30).sort((p, q) => q.a - p.a)[0]?.i ?? -1
+    if (bulk >= 0) {
+      turnTo(bulk, () => at(bulk, n => n === bus).x - at(bulk, gnds).x)
+      const r = box(bulk), right = Math.min(...fix().map(i => box(i)[0])) - 1.2, w = r[2] - r[0], h = r[3] - r[1]
+      if (right - w > lo + 1 && bot - 0.8 - h > gy - 3) {
+        shift(bulk, right - r[2], bot - 0.8 - r[3]); fixed.push(b.footprints[bulk].ref)
+        const p = padBox(bulk, gnds), net = b.footprints[bulk].pads.find(q => gnd(q.net))!.net, my = (p[1] + p[3]) / 2
+        pour('F.Cu', net, rect([p[0] - 1.1, p[1] - 0.1, p[2] + 0.1, p[3] + 0.1]), 13)
+        own.push([p[0] - 1, my - 1.3, p[0] - 0.3, my + 1.3])
+        for (const d of [-0.9, 0, 0.9]) vias.push({ at: { x: r3(p[0] - 0.65), y: r3(my + d) }, d: 0.6, drill: 0.3, net, stitch: true })
+      }
+    }
+    const row = fix().filter(i => box(i)[1] < gy + 1 && box(i)[3] > gy - 1 && i !== bulk).map(box), x0 = Math.min(...row.map(r => r[0])) - 0.9, x1 = Math.max(...row.map(r => r[2])) + 0.3
+    const strips: Box[] = [[lo, gy - 2.6, hi, gy - 0.8], [lo, gy - 0.8, x0, gy + 0.6], [x1, gy - 0.8, hi, gy + 0.6], [lo, gy + 0.6, hi, bot - 0.5]]
+    for (const r of strips.flatMap(q => without(q, own))) lanes.push({ layer: 'F.Cu', poly: rect(r), keepout: true, bans: ['track', 'via'] })
+    // Platz für Bauteile gibt es dort nicht: links und rechts der festen Teile
+    const free = without([lo, gy - 2.6, hi, bot], b.footprints.flatMap((f, i) => fixed.includes(f.ref) ? [box(i)] : []))
+    for (const r of free) lanes.push({ layer: 'F.Cu', poly: rect([r[0] + 0.05, r[1] + 0.05, r[2] - 0.05, r[3] - 0.05]), keepout: true, bans: ['part'] })
   }
   // Gassen an beiden Seiten des Mittelteils: Hier läuft der Strom zu den oberen Armen, Signalbahnen bleiben oben heraus
   lanes.push(...[-1, 1].map((s): Cutout => { const x = c.x + s * o.body / 2, i = x - s * LANE, y0 = c.y - o.body / 2 + 9, y1 = c.y + o.body / 2 - 9; return { layer: 'F.Cu', poly: rect([Math.min(x, i), y0, Math.max(x, i), y1]), keepout: true, bans: ['track', 'via'] } }))
-  return { board: { ...b, pourCutouts: [...(b.pourCutouts ?? []).filter(k => !(k.layer === 'F.Cu' && k.bans?.join() === 'track,via')), ...lanes], pours, vias: [...b.vias, ...vias], edited: true }, fixed, bus: board.nets[bus] }
+  return { board: { ...b, pourCutouts: [...(b.pourCutouts ?? []).filter(k => !(k.layer === 'F.Cu' && ['track,via', 'part', 'pour'].includes(k.bans?.join() ?? ''))), ...lanes], pours, vias: [...b.vias, ...vias], edited: true }, fixed, bus: board.nets[bus] }
+}
+/** Rechteck ohne die Rechtecke in cut, in Streifen zerlegt */
+function without(r: Box, cut: Box[]): Box[] {
+  let free: Box[] = [r]
+  for (const t of cut) free = free.flatMap(f => t[0] >= f[2] || t[2] <= f[0] || t[1] >= f[3] || t[3] <= f[1] ? [f]
+    : ([[f[0], f[1], t[0], f[3]], [t[2], f[1], f[2], f[3]], [Math.max(f[0], t[0]), f[1], Math.min(f[2], t[2]), t[1]], [Math.max(f[0], t[0]), t[3], Math.min(f[2], t[2]), f[3]]] as Box[]).filter(q => q[2] - q[0] > 0.3 && q[3] - q[1] > 0.3))
+  return free
 }
 const isThru = (f: Footprint) => f.pads.some(p => p.type === 'thru')
