@@ -30,6 +30,8 @@ const WAIT: Duration = Duration::from_secs(45);
 const MISSING: Duration = Duration::from_secs(12);
 /// Länger gilt keine Wartungsmarke: Bricht ein Update ab, soll Claude nicht ewig ohne BoardLab bleiben
 const MARK_MAX_MS: u128 = 300_000;
+/// Wer so lange gelaufen ist, war kein Fehlstart
+const LIVED: Duration = Duration::from_secs(3);
 const HELLO: &[u8] = b"\"boardlab-bruecke\"";
 
 enum Event { In(Vec<u8>), InEnd, Out(u32, Vec<u8>), OutEnd(u32) }
@@ -45,7 +47,7 @@ struct Bridge {
     child: Option<Child>, to_child: Option<Sender<Vec<u8>>>, run: u32, phase: Phase,
     hello: Option<Vec<u8>>, greeted: bool, read_only: HashSet<String>,
     open: Vec<Call>, queue: VecDeque<Item>,
-    ends: Vec<Instant>, next: Instant, looked: Instant, busy: bool, gone: bool, /* der laufende Server hat schon etwas geschickt */ spoke: bool, why: String,
+    /* Fehlstarts der letzten Minute */ ends: Vec<Instant>, born: Instant, next: Instant, looked: Instant, busy: bool, gone: bool, /* der laufende Server hat schon etwas geschickt */ spoke: bool, why: String,
 }
 
 fn log(s: &str) { let _ = writeln!(std::io::stderr(), "[BoardLab-Verbindung] {s}"); }
@@ -82,6 +84,12 @@ fn maintenance(mark: Option<&[u8]>, now: u128, procs: &[(u32, String)]) -> bool 
     pid == 0 || procs.iter().any(|p| p.0 as u128 == pid)
 }
 
+/// Fehlstarts der letzten Minute. Ein Server, der schon gearbeitet hat, startet auch wieder: Dann von vorn zählen.
+fn count_end(ends: &mut Vec<Instant>, worked: bool, lived: Duration, now: Instant) {
+    if worked && lived >= LIVED { ends.clear() }
+    ends.push(now); ends.retain(|t| now.duration_since(*t) < Duration::from_secs(60));
+}
+
 impl Bridge {
     fn in_maintenance(&self) -> bool {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
@@ -113,7 +121,7 @@ impl Bridge {
             }
         }
     }
-    /// Mehr als fünf Enden in einer Minute: Der Fehler liegt nicht an einem Update
+    /// Mehr als fünf Fehlstarts in einer Minute: Der Fehler liegt nicht an einem Update
     fn broken(&self) -> bool { self.ends.len() > 5 }
 
     fn start(&mut self) {
@@ -121,7 +129,7 @@ impl Bridge {
         c.args(&self.args).env("BOARDLAB_SITZUNG", &self.session).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).creation_flags(0x0800_0000 /* CREATE_NO_WINDOW */);
         let mut child = match c.spawn() { Ok(c) => c, Err(e) => { self.why = e.to_string(); log(&format!("Start gescheitert: {e}")); self.ended(); return } };
         self.job.add(&child);
-        self.run += 1;
+        self.run += 1; self.born = Instant::now();
         self.spoke = false;
         let run = self.run;
         let (mut stdin, stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
@@ -202,10 +210,11 @@ impl Bridge {
     /// Server ist weg
     fn ended(&mut self) {
         let code = self.child.take().and_then(|mut c| { let _ = c.kill(); c.wait().ok() }).and_then(|s| s.code());
+        let worked = self.spoke && self.phase == Phase::Ready;
         self.to_child = None; self.phase = Phase::Down;
         if let Some(c) = code { if self.why.is_empty() { self.why = format!("Rückgabe {c}") } log(&format!("Server beendet (Rückgabe {c})")) }
         let now = Instant::now();
-        self.ends.push(now); self.ends.retain(|t| now.duration_since(*t) < Duration::from_secs(60));
+        count_end(&mut self.ends, worked, now.duration_since(self.born), now);
         // erst rasch, dann mit wachsendem Abstand
         self.next = now + if self.broken() { Duration::from_secs(10) } else { Duration::from_millis(100 << self.ends.len()) };
         let (mut back, mut lost) = (Vec::new(), Vec::new());
@@ -238,7 +247,7 @@ fn main() {
     let mut b = Bridge {
         exe: exe.into(), args: a.collect(), home, session: format!("v{ms:x}-{:016x}", h.finish()), tx, job: win::Job::new(),
         child: None, to_child: None, run: 0, phase: Phase::Down, hello: None, greeted: false, read_only: HashSet::new(), open: Vec::new(), queue: VecDeque::new(),
-        ends: Vec::new(), next: now, looked: now - Duration::from_secs(1), busy: false, gone: false, spoke: false, why: String::new()
+        ends: Vec::new(), born: now, next: now, looked: now - Duration::from_secs(1), busy: false, gone: false, spoke: false, why: String::new()
     };
     b.tick();
     loop {
@@ -269,6 +278,16 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fehlstarts() {
+        let (now, mut e) = (Instant::now(), Vec::new());
+        for _ in 0..9 { count_end(&mut e, true, Duration::from_secs(5), now) }
+        assert_eq!(e.len(), 1, "wer gearbeitet hat, zählt nicht als Fehlstart");
+        for _ in 0..6 { count_end(&mut e, true, Duration::from_millis(300), now) }
+        assert_eq!(e.len(), 7, "gleich wieder weg");
+        count_end(&mut e, false, Duration::from_secs(9), now);
+        assert_eq!(e.len(), 8, "nie bereit gewesen");
+    }
     #[test]
     fn wartung() {
         let p = |n: &str| vec![(1, "explorer.exe".into()), (77, n.to_string())];
