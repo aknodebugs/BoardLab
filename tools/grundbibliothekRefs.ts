@@ -13,6 +13,8 @@ import { busProtectBlock, buttonBlock, inputBlock, preampBlock, protectBlock, pw
 import { EXTRAS, FEATURES, normalizeRequirements, defaultRequirements, type Extra, type Feature, type PowerSource, type Requirements } from '../src/core/design/requirements'
 import { availableControllers } from '../src/core/design/controllers'
 import { highSideDesign, highsideBlock, lowsideBlock, TERMINALS } from '../src/core/design/loads'
+import { buckHvBlock, revpolBlock, revpolDesign } from '../src/core/design/entry'
+import { LOAD_CAPS, loadCapBlock } from '../src/core/design/loads'
 import { TP_SIZES, tpLibId } from '../src/core/edit/testpoints'
 import { FID_LIB_ID } from '../src/core/edit/fiducials'
 import { demoKicadPcb } from '../src/core/demo'
@@ -102,8 +104,11 @@ export function collectRefs(): Refs {
     fromBlock(connectorBlock('t', 't', 'terminal', nets, [], TERMINALS[TERMINALS.length - 1].amps), `Schraubklemme ${n}-polig für großen Strom (plan.ts)`)
   }
   // Lastschalter in allen Varianten: Low-Side mit/ohne Diode, High-Side mit Gate-Treiber (PWM), mit Pegelwandler, mit Z-Diode
+  for (const v of [5, 9, 12, 15, 20, 24, 27]) for (const a of [0.5, 3, 8, 20]) fromBlock(revpolBlock(revpolDesign(v * 0.9, v * 1.1, a)), 'Verpolschutz (entry.ts)')
+  for (const v of [5, 3.3] as const) fromBlock(buckHvBlock(v), 'Schaltregler 60 V (entry.ts)')
+  for (const c of LOAD_CAPS) fromBlock(loadCapBlock(c), 'Pufferkondensator (loads.ts)')
   for (const amps of [0.5, 2, 5]) for (const kind of ['inductive', 'resistive'] as const) {
-    fromBlock(lowsideBlock(Math.min(amps, 3), kind), 'Lastschalter Low-Side (loads.ts)')
+    for (const v of [12, 26]) fromBlock(lowsideBlock(amps, kind, v), 'Lastschalter Low-Side (loads.ts)')
     for (const [v, pwm] of [[12, true], [12, false], [24, false]] as const) fromBlock(highsideBlock(highSideDesign(v * 0.9, v * 1.1, amps, pwm), amps, kind), 'Lastschalter High-Side (loads.ts)')
   }
   const volts = [...new Set([...TVS_SMAJ.map(t => t[0]), ...TVS_SMAJ.map(t => t[0] + 0.5)])].concat([3.3, 4.2, 40, 60])

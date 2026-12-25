@@ -28,12 +28,13 @@ export interface SupplyTree {
 const de = (v: number, d = 1) => (Math.round(v * 10 ** d) / 10 ** d).toString().replace('.', ',')
 const RAIL = /^(VIN_EXT|VIN_RAW|VIN|VBUS|VBAT|VMOT|VSYS|\+5V|\+3V3)$/
 /** Bausteine, die aus einem Netz ein anderes machen: Netznamen des Bausteins (vor dem Umbenennen), Text, feste Ausgangsspannung oder Abfall. */
+// {Q}, {U} im Text: Wert des Bauteils mit diesem Schlüssel
 const CONV: Record<string, { in: string; out: string; text: string; v?: [number, number]; drop?: number }> = {
   protect: { in: 'VIN_EXT', out: 'VIN_RAW', text: 'hinter Sicherung (PTC) und TVS' },
-  revpol: { in: 'VIN_RAW', out: 'VIN', text: 'hinter dem Verpolschutz (P-MOSFET AO3401A)' },
-  revpol_z: { in: 'VIN_RAW', out: 'VIN', text: 'hinter dem Verpolschutz (P-MOSFET AO3401A mit Z-Diode)' },
-  buck5v: { in: 'VIN', out: '+5V', text: 'Abwärtsregler AP63205', v: [5, 5] },
-  buck3v3: { in: 'VIN', out: '+3V3', text: 'Abwärtsregler AP63203', v: [3.3, 3.3] },
+  revpol: { in: 'VIN_RAW', out: 'VIN', text: 'hinter dem Verpolschutz (P-MOSFET {Q})' },
+  revpol_z: { in: 'VIN_RAW', out: 'VIN', text: 'hinter dem Verpolschutz (P-MOSFET {Q} mit Z-Diode)' },
+  buck5v: { in: 'VIN', out: '+5V', text: 'Abwärtsregler {U}', v: [5, 5] },
+  buck3v3: { in: 'VIN', out: '+3V3', text: 'Abwärtsregler {U}', v: [3.3, 3.3] },
   ldo3v3: { in: '+5V', out: '+3V3', text: 'Längsregler AMS1117-3.3', v: [3.3, 3.3] },
   ldo3v3_lp: { in: 'VIN', out: '+3V3', text: 'LDO AP2112K-3.3', v: [3.3, 3.3] },
   lipo: { in: 'VBUS', out: 'VBAT', text: 'Li-Ion-Zelle, geladen vom Laderegler MCP73831', v: [3.0, 4.2] },
@@ -51,7 +52,7 @@ export function supplyTree(req: Requirements, blocks: PlannedBlock[], currents: 
   // Steckmodul mit eigenem Regler (Pico): erzeugt +3V3 aus VSYS bzw. aus seiner eigenen USB-Buchse
   const convOf = (b: PlannedBlock): { in?: string; out: string; text: string; v?: [number, number]; drop?: number } | undefined => {
     const c = CONV[b.block.id]
-    if (c) return b.block.nets.some(n => n.name === c.in) && b.block.nets.some(n => n.name === c.out) ? { ...c, in: netOf(b, c.in), out: netOf(b, c.out) } : undefined
+    if (c) return b.block.nets.some(n => n.name === c.in) && b.block.nets.some(n => n.name === c.out) ? { ...c, text: c.text.replace(/\{(\w)\}/, (_, k) => (b.block.parts.find(p => p.key === k)?.value ?? '').replace(/(WU|DDA)$/, '')), in: netOf(b, c.in), out: netOf(b, c.out) } : undefined
     if (/^pico/.test(b.block.id) && b.block.nets.some(n => n.name === '+3V3'))
       return b.block.nets.some(n => n.name === 'VSYS') ? { in: 'VSYS', out: '+3V3', text: 'Schaltregler des Steckmoduls', v: [3.3, 3.3] } : { out: '+3V3', text: 'Schaltregler des Steckmoduls, gespeist über dessen USB-Buchse', v: [3.3, 3.3] }
     return undefined

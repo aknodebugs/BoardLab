@@ -1466,7 +1466,7 @@ export class Session {
     const amps = new Map<number, number>()
     for (const [n, x] of Object.entries(plan.netCurrents)) { const i = this.need().nets.findIndex(y => bare(y) === bare(n)); if (i > 0) amps.set(i, x) }
     const stage = findPowerStage(this.need(), amps)
-    const stageNets = new Set(stage ? [stage.bus, ...stage.channels.map(c => c.out)].map(i => bare(this.need().nets[i])) : [])
+    const stageNets = new Set(stage ? [stage.bus, ...(stage.feed ? [stage.feed.raw] : []), ...stage.channels.map(c => c.out)].map(i => bare(this.need().nets[i])) : [])
     // 70 µm Kupfer (2 oz), wenn die Schiene mit 35 µm breiter als 12 mm sein müsste – so viel Platz hat die Zuleitung von der
     // Einspeiseklemme auf beiden Lagen zusammen nicht
     const thick = !!stage && ipc2221Width(stage.busAmps, 0.035) > THICK_FROM

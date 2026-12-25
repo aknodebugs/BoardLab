@@ -4,7 +4,7 @@
 // keine Bausteine erfinden. Die Kosten kommen aus dem Unterschied der beiden Pläne (mit und ohne Ergänzung) und den
 // JLC-Preisen der Bibliothek – also aus genau den Bauteilen, die gebaut würden.
 import { fpArea, planDesign, vsenseDesign } from './plan'
-import { preampGain, PTC_MARGIN, PTC_MAX, signalSensitivity } from './extras'
+import { preampGain, PTC_MARGIN, ptcMax, signalSensitivity } from './extras'
 import { applyAnswer, EXTRAS, type Extra, type Requirements } from './requirements'
 import { reviseRequirements } from './revise'
 import { controllerShort, isAvailable } from './controllers'
@@ -604,7 +604,7 @@ const withExtra = (e: Extra) => (r: Requirements): Requirements => ({ ...r, extr
 const de = (v: number, d = 1) => (Math.round(v * 10 ** d) / 10 ** d).toString().replace('.', ',')
 const GAIN = preampGain().loaded, SENS = de(signalSensitivity().stated, 2), SENS_PRE = de(signalSensitivity(GAIN).stated, 2)
 /** Größter Eingangsstrom, für den eine PTC im 1812-Gehäuse passt (Haltestrom mit Reserve) – darüber Schmelzsicherung. */
-const PTC_UP_TO = de(Math.floor(PTC_MAX / PTC_MARGIN * 10) / 10)
+const PTC_UP_TO = de(Math.floor(ptcMax(12) / PTC_MARGIN * 10) / 10)
 const SPIKES = 'Spannungsspitzen beim Stecken, Schalten induktiver Lasten oder auf langen Leitungen fängt die TVS ab.'
 /** Karte Eingangsschutz: ptc = passt für den Eingangsstrom dieses Entwurfs eine PTC (undefined: noch nicht bekannt). */
 function protectCard(ptc?: boolean): { title: string; value: string } {

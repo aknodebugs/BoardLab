@@ -4,7 +4,8 @@
 // sauberes JSON. Was nicht sicher erkannt ist, fragt der Ablauf über openQuestions nach, statt still zu raten.
 
 import { availableControllers, availableText, controllerById, controllerFromValue, controllerShort, controllerSpec, COUNTED_PART, DEFAULT_MCU, findController, isAvailable, MCU_IDS, MCU_NONE as NO_MCU, PICO_2_WHAT } from './controllers'
-import { F_PWM, highSideDesign, highSideMaxAmps, PFET } from './loads'
+import { REV_PARALLEL, revpolMaxAmps } from './entry'
+import { F_PWM, highSideDesign, highSideMaxAmps, lowsideFet, NFETS } from './loads'
 
 export type PowerSource = 'usb' | 'dc' | 'battery'
 /** Lastschalter gegen Masse (low: N-MOSFET schaltet Minus) oder gegen Plus (high: P-MOSFET schaltet Plus, Lasten an gemeinsamer Masse) */
@@ -68,10 +69,12 @@ export const INPUT_MAX = 8, BUTTON_MAX = 4
 /** Grenzen der Bausteine (Datenblatt), gegen die Spannungen geprüft werden. */
 export const LIMITS = {
   buck3v3: [3.8, 32], buck5v: [5.5, 32], drv8833: [2.7, 10.8], ams1117Max: 15, ldoDirectMax: 5.5,
-  revpolVgs: 12, revpolVds: 30, lowsideA: 3, mcp73831Max: 6, cell: [3.0, 4.2],
-  // Ströme (A, dauerhaft): Verpolschutz AO3401A im SOT-23 (4 A bei 25 °C, warm rund 3 A), USB-C ohne PD höchstens 3 A,
+  revpolVds: 30, lowsideA: 6.5, mcp73831Max: 6, cell: [3.0, 4.2],
+  // Lastschalter Minus: AO3400A bis 3 A, darüber IRLR3636 im DPAK mit Gate-Treiber bis 6,5 A (loads.ts, NFETS). Eingang: der Verpolschutz
+  // ist bis 30 V auslegbar (entry.ts).
+  // Ströme (A, dauerhaft): USB-C ohne PD höchstens 3 A,
   // Schaltregler AP63203/AP63205 je 2 A, AMS1117 1 A, AP2112K 0,6 A; DRV8833 1,5 A Dauerstrom je H-Brücke (Spitze 2 A)
-  revpolA: 3, usbA: 3, buckA: 2, ams1117A: 1, ap2112A: 0.6, drv8833A: 1.5
+  usbA: 3, buckA: 2, ams1117A: 1, ap2112A: 0.6, drv8833A: 1.5
 } as const
 /** Ladeschluss- zu Nennspannung einer Li-Ion-Zelle (4,2 V / 3,7 V) – gilt auch für Packs aus mehreren Zellen. */
 export const LIION_FULL = 4.2 / 3.7
@@ -88,6 +91,11 @@ export const LOAD_SWITCH: { high: boolean } = { high: true }
 export function loadLimit(req: Pick<Requirements, 'switchSide' | 'pwm' | 'power'>): number {
   if (req.switchSide === 'high' && LOAD_SWITCH.high) return highSideMaxAmps(req.power.vMin, req.power.vMax, !!req.pwm)
   return LIMITS.lowsideA
+}
+/** Strom je Lastausgang (A, auf 0,5 A abgerundet), wenn alle zugleich über den Verpolschutz laufen; undefined ohne Gleichspannungseingang oder Lasten. */
+export function sharedLoadLimit(req: Pick<Requirements, 'power' | 'features' | 'counts'>): number | undefined {
+  if (req.power.source !== 'dc' || !req.features.includes('load') || !req.counts.load || req.power.vMax > LIMITS.revpolVds) return undefined
+  return Math.floor((revpolMaxAmps(req.power.vMin, req.power.vMax) - 0.5) / req.counts.load * 2) / 2
 }
 /** Sichere GPIOs des ESP32-S3-WROOM-1 (ohne Strapping-Pins und USB) – die Zahl begrenzt, was die Platine steuern kann. */
 export const SAFE_GPIO_COUNT = 23
@@ -1002,7 +1010,7 @@ export function openQuestions(req: Requirements, known: string[]): Question[] {
     q.push({ field: 'switchSideAlt', question: 'Du willst den Plus schalten (High-Side, P-Kanal-MOSFET; die Lasten hängen an gemeinsamer Masse). Dafür gibt es im Baukasten noch keinen Baustein – vorhanden ist nur der Low-Side-Schalter (N-Kanal-MOSFET schaltet Minus, die Lasten hängen gemeinsam an Plus). Soll ich stattdessen Minus schalten?', options: ['Ja, Minus schalten (Low-Side)', 'Nein, es muss Plus sein (nicht baubar)'] })
   // Relais auf der Platine schaltet man gegen Masse – dafür keine Frage; bei allen anderen Lasten entscheidet der Nutzer
   else if (req.features.includes('load') && req.switchSide === undefined && LOAD_SWITCH.high && !k.has('switchSide') && !(/relais|relay/i.test(req.summary) && !req.pwm))
-    q.push({ field: 'switchSide', question: `Auf welcher Seite sollen die Lasten geschaltet werden? Minus schalten (Low-Side, N-Kanal-MOSFET): die Lasten hängen gemeinsam an Plus – wenige Bauteile, bis ${de1(LIMITS.lowsideA)} A je Ausgang. Plus schalten (High-Side, P-Kanal-MOSFET im TO-252): die Lasten hängen an gemeinsamer Masse – mehr Bauteile, dafür auch für größere Ströme.`, options: ['Minus schalten (Low-Side)', 'Plus schalten (High-Side)'] })
+    q.push({ field: 'switchSide', question: `Auf welcher Seite sollen die Lasten geschaltet werden? Minus schalten (Low-Side, N-Kanal-MOSFET): die Lasten hängen gemeinsam an Plus – wenige Bauteile, bis ${de1(LIMITS.lowsideA)} A je Ausgang. Plus schalten (High-Side, P-Kanal-MOSFET im TO-252): die Lasten hängen an gemeinsamer Masse – mehr Bauteile.`, options: ['Minus schalten (Low-Side)', 'Plus schalten (High-Side)'] })
   return q
 }
 
@@ -1033,7 +1041,7 @@ export function blockQuestion(req: Requirements, text: string): Question | undef
     return { field: 'mcuAlt', question: `Für den gewünschten Mikrocontroller ${controllerShort(req.mcu)} gibt es im Baukasten noch keinen Baustein. Womit soll ich stattdessen bauen?`, options: [...availableControllers().map(c => `${c.short} stattdessen`), 'Ohne Mikrocontroller'] }
   if (text.startsWith('Plus schalten') && req.switchSide === 'high' && !LOAD_SWITCH.high)
     return { field: 'switchSideAlt', question: 'Plus schalten (High-Side, P-Kanal-MOSFET) kann der Baukasten noch nicht – vorhanden ist nur der Low-Side-Schalter (N-Kanal-MOSFET schaltet Minus, die Lasten hängen gemeinsam an Plus). Soll ich stattdessen Minus schalten?', options: ['Ja, Minus schalten (Low-Side)'] }
-  const limit = loadLimit(req)
+  const shared = sharedLoadLimit(req), limit = Math.min(loadLimit(req), shared || Infinity)
   if (text.startsWith('Laststrom ') && limit > 0 && (req.loadCurrent ?? 0) > limit)
     return { field: 'loadCurrent', question: `${de(req.loadCurrent!)} A je Ausgang schafft der ${req.switchSide === 'high' ? 'High-Side-Schalter' : 'Low-Side-Schalter'} im Baukasten nicht (höchstens ${de(limit)} A). Mit welchem Strom je Ausgang soll ich bauen?`, options: currentOptions(limit).reverse() }
   if (text.startsWith('Wechselspannung') && req.acInput !== undefined) return acQuestion(req)
@@ -1320,7 +1328,7 @@ export function checkRequirements(req: Requirements): RequirementIssue[] {
     if (source === 'battery') block('5 V aus einer Li-Ion-Zelle braucht einen Aufwärtswandler – im Baukasten gibt es keinen.')
     else if (vMax > LIMITS.ldoDirectMax && vMin < LIMITS.buck5v[0]) block(`Für 5 V braucht der AP63205 mindestens 5,5 V am Eingang; der Eingang fällt bis ${de(vMin)} V.`)
   }
-  if (source === 'dc' && vMax > LIMITS.revpolVds) block(`Der Verpolschutz-MOSFET AO3401A sperrt höchstens 30 V; ${de(vMax)} V sind zu viel.`)
+  if (source === 'dc' && vMax > LIMITS.revpolVds) block(`Eingang bis ${de(vMax)} V: Der Verpolschutz ist nur bis ${de(LIMITS.revpolVds)} V auslegbar – beim Stoß sperrt er Klemmspannung der TVS plus Betriebsspannung, und die MOSFETs des Baukastens enden bei 80 V.`)
   if (f.has('motor')) {
     const mv = req.motorVoltage
     if (mv !== undefined && (mv < LIMITS.drv8833[0] || mv > LIMITS.drv8833[1])) block(`Motorspannung ${de(mv)} V liegt außerhalb des DRV8833 (2,7–10,8 V) – der Motortreiber wird so nicht eingesetzt; ${mv > LIMITS.drv8833[1] ? 'für höhere Spannungen einen anderen Treiber (z. B. DRV8871 bis 45 V) wählen' : 'die Motorspannung auf mindestens 2,7 V anheben'} oder die Motorspannung ändern.`)
@@ -1352,19 +1360,22 @@ export function checkRequirements(req: Requirements): RequirementIssue[] {
   if (f.has('load') && highOk) {
     // High-Side: P-MOSFET im TO-252 – Grenze aus Eingangsspannung und Erwärmung gerechnet (loads.ts)
     const lim = loadLimit(req), d = highSideDesign(vMin, vMax, Math.max(lc, 0.5), !!req.pwm)
-    if (lim > 0 && lc > lim) block(`Laststrom ${de(lc)} A je Ausgang: Der High-Side-Schalter (${PFET.type} im TO-252) schafft bei ${de(vMin)}–${de(vMax)} V${req.pwm ? ' mit PWM' : ''} höchstens ${de(lim)} A je Ausgang – darüber wird er zu heiß (${de(d.pTot)} W wären rund ${de(d.dT)} K Erwärmung). Mit höchstens ${de(lim)} A je Ausgang lässt sich bauen; sonst die Last auf zwei Ausgänge verteilen oder über ein externes Relais oder Schütz schalten.`)
+    if (lim > 0 && lc > lim) block(`Laststrom ${de(lc)} A je Ausgang: Der High-Side-Schalter (${d.fet.type} im TO-252) schafft bei ${de(vMin)}–${de(vMax)} V${req.pwm ? ' mit PWM' : ''} höchstens ${de(lim)} A je Ausgang – darüber wird er zu heiß (${de(d.pTot)} W wären rund ${de(d.dT)} K Erwärmung). Mit höchstens ${de(lim)} A je Ausgang lässt sich bauen; sonst die Last auf zwei Ausgänge verteilen oder über ein externes Relais oder Schütz schalten.`)
     else for (const p of d.problems) block('Plus schalten (High-Side): ' + p)
   } else if (f.has('load') && lc > LIMITS.lowsideA) {
     const hi = LOAD_SWITCH.high && req.switchSide !== 'high' ? highSideMaxAmps(vMin, vMax, !!req.pwm) : 0
-    block(`Laststrom ${de(lc)} A je Ausgang: Der Low-Side-Schalter im Baukasten (AO3400A im SOT-23) schafft dauerhaft etwa ${de(LIMITS.lowsideA)} A.` + (hi > LIMITS.lowsideA
+    block(`Laststrom ${de(lc)} A je Ausgang: Der größte Low-Side-Schalter im Baukasten (N-MOSFET im TO-252 mit Gate-Treiber) schafft dauerhaft etwa ${de(LIMITS.lowsideA)} A.` + (hi > LIMITS.lowsideA
       ? ` Für mehr Strom gibt es den High-Side-Schalter (P-MOSFET im TO-252, schaltet Plus, die Lasten hängen an gemeinsamer Masse): bei diesem Eingang bis ${de(hi)} A je Ausgang. Entscheide: Plus schalten oder höchstens ${de(LIMITS.lowsideA)} A je Ausgang.`
       : ` Mit höchstens ${de(LIMITS.lowsideA)} A je Ausgang lässt sich bauen; sonst die Last über ein externes Relais oder Schütz schalten.`))
   }
+  // alle Lasten zusammen gegen den Verpolschutz, der den ganzen Eingangsstrom trägt
+  const each = sharedLoadLimit(req)
+  if (each !== undefined && lc > each && lc <= loadLimit(req)) block(`Laststrom zusammen ${de(lc * req.counts.load)} A: Der Verpolschutz (höchstens ${REV_PARALLEL} MOSFETs parallel) trägt bei ${de(vMin)}–${de(vMax)} V rund ${de(revpolMaxAmps(vMin, vMax))} A. Mit höchstens ${de(each)} A je Ausgang lässt sich bauen; sonst die Lasten auf zwei Platinen oder Einspeisungen aufteilen.`)
   if (f.has('load') && req.switchSide === 'high' && !LOAD_SWITCH.high) block('Plus schalten (High-Side, P-Kanal-MOSFET): Diesen Lastschalter gibt es im Baukasten noch nicht. Vorhanden ist nur der Low-Side-Schalter – ein N-Kanal-MOSFET schaltet Minus, die Lasten hängen gemeinsam an Plus. Für Lasten an gemeinsamer Masse passt das nicht; entscheide, ob auf Minus schalten (Low-Side) umgestellt wird.')
-  if (f.has('load') && req.pwm && !highOk) {
+  if (f.has('load') && req.pwm && !highOk && lowsideFet(vMax, lc || 0.5) !== NFETS.big) {
     // Low-Side: Der GPIO lädt das Gate über 100 Ω um (angesetzt 10 mA, Gate-Ladung des AO3400A 7 nC) – beide Flanken zusammen
-    const tSw = 2 * 7e-9 / 0.01, a = Math.min(lc || 0.5, LIMITS.lowsideA), pSw = 0.5 * vMax * a * tSw * F_PWM
-    note(`PWM-Dimmen: Der Low-Side-Schalter wird direkt vom GPIO über 100 Ω angesteuert, ohne Gate-Treiber. Die Gate-Ladung des AO3400A (7 nC) ist klein: Beide Flanken zusammen dauern rund ${de(tSw * 1e6)} µs, bei ${F_PWM / 1000} kHz und ${de(a)} A sind das höchstens ${de(pSw * 1000)} mW Schaltverlust je Ausgang. Über etwa 5 kHz am Muster die Erwärmung prüfen.`)
+    const tSw = 2 * 7e-9 / 0.01, a = lc || 0.5, pSw = 0.5 * vMax * a * tSw * F_PWM
+    note(`PWM-Dimmen: Der Low-Side-Schalter wird direkt vom GPIO über 100 Ω angesteuert, ohne Gate-Treiber. Seine Gate-Ladung (höchstens 7 nC) ist klein: Beide Flanken zusammen dauern rund ${de(tSw * 1e6)} µs, bei ${F_PWM / 1000} kHz und ${de(a)} A sind das höchstens ${de(pSw * 1000)} mW Schaltverlust je Ausgang. Über etwa 5 kHz am Muster die Erwärmung prüfen.`)
   }
   if (f.has('lipo') && source === 'dc' && vMax > LIMITS.mcp73831Max) block(`Der Laderegler MCP73831 verträgt höchstens 6 V am Eingang; bei ${de(vMax)} V Versorgung braucht er 5 V aus einem eigenen Regler oder von USB.`)
   // Pinregeln und Fähigkeiten des gewählten Controllers (Katalog) – nur für Controller mit Baustein

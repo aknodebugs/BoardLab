@@ -66,7 +66,7 @@ ok(checkRequirements(A.req).every(i => !i.blocking && i.text.includes('ESP32-S3'
 ok(validateRequirements({ ...C.req, motorVoltage: 24 }).some(t => /DRV8833/.test(t)), 'Motor 24 V: DRV8833-Grenze gemeldet')
 ok(validateRequirements({ ...A.req, power: { source: 'dc', vMin: 30, vMax: 36 } }).some(t => /32 V/.test(t)), 'Eingang 36 V: Reglergrenze gemeldet')
 ok(validateRequirements({ ...E.req, rails: [5, 3.3] }).some(t => /Aufwärtswandler/.test(t)), '5 V aus einer Zelle: gemeldet')
-ok(validateRequirements({ ...A.req, loadCurrent: 5 }).some(t => /AO3400A/.test(t)), 'Laststrom 5 A: gemeldet')
+ok(validateRequirements({ ...A.req, loadCurrent: 8 }).some(t => /Low-Side-Schalter/.test(t)) && !validateRequirements({ ...A.req, loadCurrent: 5 }).some(t => /Low-Side-Schalter/.test(t)), 'Laststrom 8 A: gemeldet, 5 A gehen mit dem Schalter im TO-252')
 ok(JSON.parse(JSON.stringify(REQUIREMENTS_SCHEMA)).properties.power.properties.source.enum.length === 3, 'Schema ist reines JSON')
 const fb = defaultRequirements('x')
 const co = coerceRequirements({ name: '  Ventilsteuerung  ', power: { source: 'DC', vMin: '24 V', vMax: 500 }, rails: ['3,3', 5, 99], mcu: 'ESP32-S3', features: ['CAN', 'relay', 'quatsch', 'i2c'], counts: { led: -3, load: 2.6, motor: 'zwei' }, board: { layers: 3 }, qty: 0 }, fb)
@@ -89,7 +89,7 @@ ok(pA.board.w >= 30 && pA.board.h >= 25 && pA.board.w % 5 === 0 && pA.board.h % 
 const dt = decisionText(pA.decisions[0])
 ok(/\*\*Empfehlung:\*\*/.test(dt) && /\*\*Warum:\*\*/.test(dt) && /\*\*Alternativen:\*\*/.test(dt) && /\*\*Risiken:\*\*/.test(dt), 'Entscheidungsformat Empfehlung/Warum/Alternativen/Risiken')
 ok(pA.decisions.every(d => d.choice && d.why && d.alternatives.length > 0), `${pA.decisions.length} Entscheidungen, alle begründet mit Alternativen`)
-ok(pA.decisions.some(d => /AP63203/.test(d.choice) && /3,8–32 V/.test(d.choice)), 'Reglertext passt zu den Bausteindaten (3,8–32 V)')
+ok(pA.decisions.some(d => /TPS54360B/.test(d.choice) && /4,5–60 V/.test(d.choice) && /45,4 V/.test(d.why)), 'Regler an 24 V: 60-V-Typ, weil die TVS erst bei 45,4 V klemmt')
 const pB = planDesign(B.req)
 ok(has(pB, 'usbc') && has(pB, 'ldo3v3') && pB.blocks.find(b => b.block.id === 'ldo3v3')!.rename['+5V'] === 'VBUS', 'USB: Längsregler aus VBUS')
 const pC = planDesign(C.req)
@@ -142,9 +142,9 @@ ok(!parseRequirements('Modell vom Palast mit 3 LEDs, USB versorgt').req.features
 const vi = parseRequirements('ESP32 mit 2 LED-Streifen 12 V, Netzteil 24 V')
 ok(vi.req.power.vMin > 20 && vi.req.power.vMax >= 24, `Eingang 24 V statt der ersten Zahl (${vi.req.power.vMin}–${vi.req.power.vMax} V)`)
 // 5: Eingangsströme gegen die Bauteilgrenzen, Motoren an +5V gehen in den Eingang ein
-ok(pC.netCurrents.VIN > 3 && pC.warnings.some(w => /AO3401A/.test(w)), `2 Motoren am 9-V-Eingang: ${pC.netCurrents.VIN} A, Verpolschutz gewarnt`)
+ok(pC.netCurrents.VIN > 3 && pC.blocking.length === 0 && pC.blocks.some(b => /^revpol/.test(b.block.id) && b.block.parts.some(p => p.value === 'SUD50P04-08')), `2 Motoren am 9-V-Eingang: ${pC.netCurrents.VIN} A, Verpolschutz im TO-252 trägt sie`)
 const p5m = planDesign({ ...F.req, features: [...F.req.features, 'motor'], counts: { ...F.req.counts, load: 0, motor: 2 }, motorVoltage: 5 })
-ok(p5m.blocks.find(b => b.block.id === 'motor')?.rename.VMOT === '+5V' && p5m.netCurrents['+5V'] >= 3.5 && p5m.warnings.some(w => /AP63205/.test(w)), `Motoren an +5V: ${p5m.netCurrents['+5V']} A, AP63205-Grenze gewarnt`)
+ok(p5m.blocks.find(b => b.block.id === 'motor')?.rename.VMOT === '+5V' && p5m.netCurrents['+5V'] >= 3.5 && p5m.blocks.some(b => b.block.id === 'buck5v' && b.block.parts.some(p => p.value === 'TPS54360BDDA')), `Motoren an +5V: ${p5m.netCurrents['+5V']} A, dafür der Regler bis 3,5 A`)
 ok(p5m.netCurrents.VIN > 5 * 3.5 / (0.85 * p5m.req.power.vMin) - 0.01, `Motorstrom an +5V im Eingang enthalten (VIN ${p5m.netCurrents.VIN} A)`)
 const pUm = planDesign(parseRequirements('ESP32 mit 2 DC-Motoren, USB-C versorgt').req)
 ok(pUm.netCurrents.VBUS > 3 && pUm.warnings.some(w => /USB-C liefert/.test(w)), `2 Motoren an USB: ${pUm.netCurrents.VBUS} A, USB-Grenze gewarnt`)
@@ -225,7 +225,8 @@ if (!existsSync(join(lib, KICAD_SYM_DIR))) {
     const net = (n: string) => nl.nets.find(x => x.name.toUpperCase() === n.toUpperCase())
     const refsOn = (n: string) => new Set(net(n)?.pins.map(p => p.ref) ?? [])
     if (req.rails.includes(3.3)) {
-      const reg = res.refs.ldo3v3?.U ?? res.refs.ldo3v3_lp?.U ?? res.refs.buck3v3?.U
+      // der Ausgang eines Schaltreglers mit Rückkopplungsteiler ist die Spule
+      const reg = res.refs.ldo3v3?.U ?? res.refs.ldo3v3_lp?.U ?? res.refs.buck3v3?.L
       const users = [res.refs.esp32s3?.U, res.refs.can?.U, res.refs.rs485?.U, res.refs.j_i2c?.J].filter(Boolean) as string[]
       ok(!!reg && refsOn('+3V3').has(reg) && users.every(u => refsOn('+3V3').has(u)), `+3V3 vom Regler ${reg} an ${users.join(', ') || '–'}`)
     }
@@ -344,53 +345,32 @@ console.log('Schaltungsfunde: Signaleingang, PTC-Auslegung, Schutz-Risiken')
   ok(!/Keine Sicherung vorgesehen|TVS-Diode an die Klemme setzen/.test(risks(pOn, 'Versorgung')) && /SMAJ15CA/.test(risks(pOn, 'Versorgung')), 'Versorgung mit Eingangsschutz: kein „Keine Sicherung"/„TVS setzen", TVS genannt')
   ok(!/Kein Überspannungsschutz/.test(risks(pOn, 'CAN-Bus')) && /PSM712/.test(risks(pOn, 'CAN-Bus')), 'CAN mit Busschutz: kein „Kein Überspannungsschutz"')
   ok(!/Kein Überspannungsschutz/.test(risks(pOn, 'RS-485')) && /PSM712/.test(risks(pOn, 'RS-485')), 'RS-485 mit Busschutz: kein „Kein Überspannungsschutz"')
-  ok(/Keine Sicherung vorgesehen/.test(risks(pOff, 'Versorgung')) && /TVS-Diode an die Klemme/.test(risks(pOff, 'Versorgung')) && /Kein Überspannungsschutz/.test(risks(pOff, 'CAN-Bus')) && /Kein Überspannungsschutz/.test(risks(pOff, 'RS-485')), 'ohne Ergänzungen: die Hinweise bleiben')
-  const p24 = planDesign({ ...busReq, power: { source: 'dc', vMin: 21.6, vMax: 26.4 } })
-  ok(/SMAJ28CA/.test(risks(p24, 'Versorgung')) && /über den 30 V des MOSFETs/.test(risks(p24, 'Versorgung')), '24 V: TVS-Klemmspannung über 30 V ehrlich genannt')
-  ok(!/über den 30 V/.test(risks(pOn, 'Versorgung')), '12 V: TVS klemmt unter 30 V – kein solcher Hinweis')
-
-  // Nachprüfung: Bei richtiger Polung leitet der MOSFET – die Klemmspannung der TVS erreicht alles an VIN, nicht nur ihn
-  const s24 = risks(p24, 'Versorgung')
-  ok(/Schaltregler AP63203 \(32 V\)/.test(s24) && /erreicht VIN/.test(s24) && /Verpolschutz-MOSFET und Schaltregler AP63203 durch Typen mit mindestens 60 V/.test(s24) && !/einen Verpolschutz-MOSFET mit 60 V wählen/.test(s24), '24 V: auch der AP63203 (32 V) hinter dem MOSFET genannt, Abhilfe für beide')
-  const p24b = planDesign({ ...busReq, power: { source: 'dc', vMin: 21.6, vMax: 26.4 }, rails: [3.3, 5], features: ['load'], counts: { led: 0, load: 2, motor: 0 }, loadCurrent: 0.5 })
-  const s24b = risks(p24b, 'Versorgung')
-  ok(/AP63205/.test(s24b) && /AP63203/.test(s24b) && /Lastschalter AO3400A \(30 V\)/.test(s24b) && /Spannungsgrenzen/.test(s24b), '24 V mit 5-V-Schiene und Lasten: beide Schaltregler und der Lastschalter genannt')
-  // Nachprüfung: mehrere Bauteile je Baustein – die Freilaufdiode SS14 (Kathode an VIN) sperrt bei eingeschaltetem
-  // Schalter die volle Eingangsspannung samt Spitze; 40 V liegen unter den rund 45 V der SMAJ28CA
-  ok(/Freilaufdiode SS14 \(40 V\)/.test(s24b) && /Lastschalter AO3400A und Freilaufdiode SS14 durch Typen mit mindestens 60 V/.test(s24b), '24 V mit Lasten: auch die Freilaufdiode SS14 (40 V) genannt und in der Abhilfe')
-  const l24b = risks(p24b, 'Lastausgänge')
-  ok(/Die SS14 sperrt bis 40 V – bei 26,4 V Lastspannung ausreichend\. \| Eingangsspitzen bis rund 45 V \(Klemmspannung der TVS SMAJ28CA\) liegen über den Spannungsgrenzen von Lastschalter AO3400A \(30 V\) und Freilaufdiode SS14 \(40 V\) – Abhilfe siehe Versorgung/.test(l24b), '24 V: Lastausgänge stellen der „ausreichend"-Aussage die Eingangsspitze gegenüber')
-  const p18 = planDesign({ ...busReq, power: { source: 'dc', vMin: 16.2, vMax: 19.8 }, rails: [3.3, 5], features: ['load'], counts: { led: 0, load: 2, motor: 0 }, loadCurrent: 0.5 })
-  const s18 = risks(p18, 'Versorgung'), l18 = risks(p18, 'Lastausgänge')
-  ok(/SMAJ20CA/.test(s18) && /rund 32 V/.test(s18) && /Lastschalter AO3400A \(30 V\)/.test(s18) && !/SS14/.test(s18) && /Lastschalter AO3400A durch Typen mit mindestens 40 V/.test(s18), '18 V: SMAJ20CA klemmt bei rund 32 V – AO3400A genannt, SS14 (40 V) nicht')
-  ok(/über der Spannungsgrenze von Lastschalter AO3400A \(30 V\) – Abhilfe/.test(l18) && !/Freilaufdiode/.test(l18), '18 V: Lastausgänge nennen nur den AO3400A')
-  const l12 = risks(planDesign({ ...busReq, features: ['load'], counts: { led: 0, load: 1, motor: 0 }, loadCurrent: 0.5 }), 'Lastausgänge')
-  ok(!/Eingangsspitzen/.test(l12) && /Die SS14 sperrt bis 40 V – bei 13,2 V Lastspannung ausreichend\./.test(l12), '12 V: Klemmspannung unter 30 V – Lastausgänge ohne Spitzen-Hinweis, Satz zur SS14 unverändert')
-  const lNo = risks(planDesign({ ...busReq, extras: [], power: { source: 'dc', vMin: 21.6, vMax: 26.4 }, features: ['load'], counts: { led: 0, load: 1, motor: 0 }, loadCurrent: 0.5 }), 'Lastausgänge')
-  ok(!/Eingangsspitzen|Klemmspannung/.test(lNo), '24 V ohne Eingangsschutz: keine TVS, kein Spitzen-Satz bei den Lastausgängen')
+  ok(/Keine Sicherung vorgesehen/.test(risks(pOff, 'Versorgung')) && /eine SMAJ15CA an die Klemme/.test(risks(pOff, 'Versorgung')) && /Kein Überspannungsschutz/.test(risks(pOff, 'CAN-Bus')) && /Kein Überspannungsschutz/.test(risks(pOff, 'RS-485')), 'ohne Ergänzungen: die Hinweise bleiben')
+  // Sicherheitsprüfung 25.12.2026: Alles hinter der TVS hält ihre Klemmspannung aus, der Verpolschutz Klemm- plus Betriebsspannung, und alle
+  // Lasten hängen dahinter. Grenzen hier unabhängig aus den Datenblättern: UDS bzw. größte Eingangsspannung; Klemmspannung Vishay 88390.
+  const UC: Record<string, number> = { 'SMAJ6.0CA': 10.3, SMAJ10CA: 17, SMAJ15CA: 24.4, SMAJ18CA: 29.2, SMAJ20CA: 32.4, SMAJ24CA: 38.9, SMAJ26CA: 42.1, SMAJ28CA: 45.4, SMAJ33CA: 53.3 }
+  const VMAX: [RegExp, number][] = [[/^AP6320/, 32], [/^TPS54360/, 60], [/^AMS1117/, 15], [/^AO3400A/, 30], [/^AO3422/, 55], [/^IRLR3636/, 60], [/^SUD50P04/, 40], [/^SQD50P06/, 60], [/^SS[135]4$/, 40], [/^SS[135]6$/, 60]]
+  const REV: Record<string, number> = { AO3401A: 30, 'SUD50P04-08': 40, 'SQD50P06-15L': 60, 'SQD50P08-25L': 80 }
+  for (const v of [5, 9, 12, 15, 18, 20, 22, 24]) for (const switchSide of ['low', 'high'] as const) for (const [amps, load] of [[0.5, 1], [2, 2], [3, 3]] as const) {
+    if (v === 5 && switchSide === 'high') continue
+    const p = planDesign({ ...busReq, power: { source: 'dc', vMin: v * 0.9, vMax: v * 1.1 }, rails: [3.3, 5], features: ['load'], counts: { led: 0, load, motor: 0 }, loadCurrent: amps, switchSide, pwm: v < 15 })
+    const parts = p.blocks.flatMap(b => b.block.parts.map(q => ({ ...q, id: b.block.id }))), tvs = parts.find(q => /^SMAJ/.test(q.value))!.value, vc = UC[tvs]
+    const weak = parts.filter(q => !/^revpol/.test(q.id)).filter(q => (VMAX.find(([re]) => re.test(q.value))?.[1] ?? Infinity) < vc).map(q => q.value)
+    const rev = parts.filter(q => /^revpol/.test(q.id) && /^Q/.test(q.key)), before = p.blocks.filter(b => !/^(pwr_in|protect|revpol|revpol_z)$/.test(b.block.id) && b.block.nets.some(n => (b.rename[n.name] ?? n.name) === 'VIN_RAW')).map(b => b.block.id)
+    const caps = parts.filter(q => q.id === 'loadcap').every(q => +/\/(\d+)V/.exec(q.value)![1] * 1.15 >= vc)
+    ok(!weak.length && !before.length && caps && rev.length >= 1 && rev.every(q => REV[q.value] >= vc + v * 1.1 - 0.01) && p.netCurrents.VIN_RAW === p.netCurrents.VIN && p.netCurrents.VIN >= amps * load && !/Spannungsgrenze/.test(risks(p, 'Versorgung')) && (p.blocking.length === 0 || p.blocking.every(t => /^Verpolschutz: .* parallel/.test(t))),
+      `${v} V, ${load} × ${amps} A ${switchSide}: ${tvs} klemmt bei ${vc} V, Verpolschutz ${rev.length} × ${rev[0]?.value}${weak.length ? ', zu schwach: ' + weak.join(', ') : ''}${before.length ? ', vor dem Schutz: ' + before.join(', ') : ''}${p.blocking.length ? ' – ' + p.blocking.join(' | ') : ''}`)
+  }
+  const p24 = planDesign({ ...busReq, power: { source: 'dc', vMin: 21.6, vMax: 26.4 } }), d24 = p24.decisions.find(d => d.topic === 'Versorgung')!
+  ok(/SQD50P08-25L \(80 V\)/.test(d24.choice) && /45,4 V plus 26,4 V Betriebsspannung = 71,8 V/.test(d24.why) && /alle Bauteile dahinter vertragen die Klemmspannung/.test(d24.risks.join()), '24 V: Verpolschutz mit 80 V, Rechnung steht in der Begründung')
+  ok(planDesign({ ...busReq, power: { source: 'dc', vMin: 21.6, vMax: 26.4 }, features: ['load'], counts: { led: 0, load: 4, motor: 0 }, loadCurrent: 6, switchSide: 'low' }).blocking.some(t => /^Laststrom zusammen 24 A: Der Verpolschutz .*höchstens 4 MOSFETs/.test(t)), '24 V mit 4 × 6 A: mehr, als der Verpolschutz trägt – Sperre statt Lasten davor')
+  ok(planDesign({ ...busReq, power: { source: 'dc', vMin: 21.6, vMax: 26.4 }, features: ['load'], counts: { led: 0, load: 1, motor: 0 }, loadCurrent: 2 }).blocks.find(b => b.block.id === 'protect')!.block.parts.every(q => q.key !== 'F'), '24 V, 2 A: keine PTC, denn im Gehäuse 1812 gibt es für diese Spannung nur bis 1,5 A')
   const p9 = planDesign({ ...busReq, power: { source: 'dc', vMin: 8.1, vMax: 9.9 }, features: ['motor'], counts: { led: 0, load: 0, motor: 2 }, motorVoltage: 9 })
   const s9 = risks(p9, 'Versorgung')
-  ok(/Motortreiber DRV8833 \(10,8 V\)/.test(s9) && !/über den 30 V/.test(s9) && /mindestens 20 V/.test(s9), '9 V mit Motoren am Eingang: DRV8833 unter der Klemmspannung genannt, MOSFET nicht')
+  ok(/Motortreiber DRV8833 \(10,8 V\)/.test(s9) && /mindestens 20 V/.test(s9), '9 V mit Motoren am Eingang: DRV8833 unter der Klemmspannung genannt')
   const pLi = planDesign({ ...busReq, power: { source: 'dc', vMin: 4.5, vMax: 5.5 }, features: ['lipo'] })
   ok(/Laderegler MCP73831 \(6 V\)/.test(risks(pLi, 'Versorgung')), '5 V mit Laderegler am Eingang: MCP73831 (6 V) genannt')
   ok(!/Spannungsgrenze/.test(risks(pOn, 'Versorgung')), '12 V: Klemmspannung unter allen Grenzen – kein Hinweis')
-  // allgemein: genannte Grenzen liegen unter der Klemmspannung, die empfohlene Klasse darüber; ein Schaltregler an VIN
-  // wird genau dann genannt, wenn die Klemmspannung über seinen 32 V liegt
-  for (const v of [5, 9, 12, 15, 18, 20, 22, 24]) {
-    const p = planDesign({ ...busReq, power: { source: 'dc', vMin: v * 0.9, vMax: v * 1.1 }, rails: [3.3, 5], features: ['load'], counts: { led: 0, load: 1, motor: 0 }, loadCurrent: 0.5 })
-    const t = risks(p, 'Versorgung'), vc = num(/klemmt sie aber erst bei rund ([\d,]+) V/.exec(t)?.[1] ?? '0')
-    const tvsType = p.blocks.find(b => b.block.id === 'protect')!.block.parts.find(q => /^SMAJ/.test(q.value))!.value
-    const vcPart = +/^SMAJ([\d.]+)CA$/.exec(tvsType)![1] * 1.62
-    const limits = [...t.matchAll(/ \(([\d,]+) V\)/g)].map(m => num(m[1])), rating = num(/mindestens (\d+) V/.exec(t)?.[1] ?? 'NaN')
-    const regs = p.blocks.filter(b => /^buck(3v3|5v)$/.test(b.block.id) && (b.rename.VIN ?? 'VIN') === 'VIN').map(b => b.block.id === 'buck3v3' ? 'AP63203' : 'AP63205')
-    const regsOk = regs.every(r => (vcPart > 32) === new RegExp(r + '[^.]*\\(32 V\\)').test(t))
-    // Lastschalter: AO3400A (30 V) und SS14 (40 V) genau dann genannt, wenn die Klemmspannung darüber liegt – in der
-    // Versorgung und bei den Lastausgängen gleich
-    const ld = risks(p, 'Lastausgänge'), lowOk = ([['Lastschalter AO3400A', 30], ['Freilaufdiode SS14', 40]] as const)
-      .every(([n, vm]) => (vcPart > vm) === t.includes(`${n} (${vm} V)`) && (vcPart > vm) === ld.includes(`${n} (${vm} V)`))
-    ok(t.includes(tvsType) && (vc === 0 ? vcPart <= 30 : Math.abs(vc - vcPart) < 0.6) && limits.every(l => l < vcPart) && (vc === 0 || rating > vcPart * 1.05) && regsOk && lowOk,
-      `${v} V: TVS ${tvsType} klemmt bei ${vcPart.toFixed(1)} V – genannt: ${limits.join(', ') || 'nichts'}${vc ? `, Abhilfe ≥ ${rating} V` : ''}, Schaltregler an VIN ${regs.join('/') || '–'}`)
-  }
 }
 
 // Nachprüfung: untere Grenzfrequenz des Vorverstärkers aus den Bauteilen, in Baustein und Plan dieselbe Zahl
@@ -645,9 +625,10 @@ console.log('Dimmer, Schaltseite, PWM, Controller-Wahl und eigene Antworten')
   LOAD_SWITCH.high = false
   const P = (t: string) => parseRequirements(t)
   // Rückmeldung des Nutzers: Der Auftrag wird vollständig verstanden – Controller, 4 Kanäle, 6 A, Plus schalten, PWM, 12 V DC
-  const T = 'pwm dimmer per esp8266, 4 unabhängige kanäle, max 6A pro strang. eine gemeinsame masse, 12V dc'
+  // 8 A: seit dem Schalter im TO-252 (bis 6,5 A) wären 6 A am Minus baubar
+  const T = 'pwm dimmer per esp8266, 4 unabhängige kanäle, max 8A pro strang. eine gemeinsame masse, 12V dc'
   const d = P(T)
-  ok(d.req.mcu === 'esp8266' && d.req.features.join() === 'load' && d.req.counts.load === 4 && d.req.loadCurrent === 6 && d.req.switchSide === 'high' && d.req.pwm === true
+  ok(d.req.mcu === 'esp8266' && d.req.features.join() === 'load' && d.req.counts.load === 4 && d.req.loadCurrent === 8 && d.req.switchSide === 'high' && d.req.pwm === true
     && d.req.power.source === 'dc' && d.req.power.vMin === 10.8 && d.req.power.vMax === 13.2 && !d.req.missing,
     `Dimmer-Auftrag ganz verstanden (${d.req.mcu}, ${d.req.counts.load} × ${d.req.loadCurrent} A, ${d.req.switchSide}, pwm ${d.req.pwm}, ${d.req.power.vMin}–${d.req.power.vMax} V)`)
   ok(['mcu', 'counts.load', 'loadCurrent', 'switchSide', 'pwm', 'power'].every(k => d.known.includes(k)), 'alle Angaben gelten als bekannt – die Stromfrage „bis 3 A" kommt nicht mehr')
@@ -655,7 +636,7 @@ console.log('Dimmer, Schaltseite, PWM, Controller-Wahl und eigene Antworten')
   // seit Arbeitspaket B gibt es den ESP8266 als Baustein: Es bleiben nur die beiden Sperren zur Last
   ok(dq.map(q => q.field).join() === 'switchSideAlt' && !dq.some(q => q.field === 'loadCurrent'), `Rückfragen nur zu dem, was nicht baubar ist (${dq.map(q => q.field).join(', ')})`)
   const dblk = planDesign(d.req).blocking
-  ok(dblk.length === 2 && !dblk.some(b => b.startsWith('Mikrocontroller ')) && dblk.some(b => b.startsWith('Laststrom 6 A')) && dblk.some(b => b.startsWith('Plus schalten')), `ehrlich blockiert: 6 A, High-Side – der ESP8266 selbst ist baubar (${dblk.map(b => b.slice(0, 24)).join(' | ')})`)
+  ok(dblk.length === 2 && !dblk.some(b => b.startsWith('Mikrocontroller ')) && dblk.some(b => b.startsWith('Laststrom 8 A')) && dblk.some(b => b.startsWith('Plus schalten')), `ehrlich blockiert: 8 A, High-Side – der ESP8266 selbst ist baubar (${dblk.map(b => b.slice(0, 24)).join(' | ')})`)
   // derselbe Auftrag mit einem Controller, den es weiterhin nicht gibt: drei Sperren, Ersatzfrage mit der echten Auswahl
   const ds = P(T.replace('esp8266', 'stm32'))
   const sq = openQuestions(ds.req, ds.known), sblk = planDesign(ds.req).blocking
@@ -707,12 +688,12 @@ console.log('Dimmer, Schaltseite, PWM, Controller-Wahl und eigene Antworten')
   const s1 = applyAnswerEx(d.req, 'switchSideAlt', 'Ja, Minus schalten (Low-Side)'), s2 = applyAnswerEx(d.req, 'switchSideAlt', 'Nein, es muss Plus sein (nicht baubar)'), s3 = applyAnswerEx(d.req, 'switchSideAlt', 'N-Channel MOSFET (DPAK)')
   ok(s1.understood && s1.req.switchSide === 'low' && s1.req.switchWish === 'high' && s2.understood && s2.req.switchSide === 'high' && s3.understood && s3.req.switchSide === 'low', 'Schaltseite: Ja → Low-Side (Wunsch bleibt vermerkt), Nein → bleibt Plus, eigene Antwort „N-Channel MOSFET" → Low-Side')
   const c1 = applyAnswerEx(d.req, 'loadCurrent', 'bis 3 A'), c2 = applyAnswerEx(d.req, 'loadCurrent', 'weiß nicht')
-  ok(c1.understood && c1.req.loadCurrent === 3 && c1.req.loadCurrentWish === 6 && !c2.understood && c2.req.loadCurrent === 6, 'Strom: „bis 3 A" übernommen (6 A bleiben als Wunsch vermerkt), „weiß nicht" ändert nichts')
+  ok(c1.understood && c1.req.loadCurrent === 3 && c1.req.loadCurrentWish === 8 && !c2.understood && c2.req.loadCurrent === 8, 'Strom: „bis 3 A" übernommen (8 A bleiben als Wunsch vermerkt), „weiß nicht" ändert nichts')
   // alles entschieden: baubar, und die Abdeckung sagt ehrlich, was vom Wunsch nicht umgesetzt ist
   let r = ds.req
   for (const [f, a] of [['mcuAlt', 'ESP32-S3 stattdessen'], ['switchSideAlt', 'Ja, Minus schalten (Low-Side)'], ['loadCurrent', 'bis 3 A']] as const) r = applyAnswerEx(r, f, a).req
   const pl = planDesign(r), cov = coverage(r, pl.blocks.map(b => b.block.id))
-  ok(pl.blocking.length === 0 && pl.blocks.filter(b => b.block.id === 'lowside').length === 4 && !cov.complete && cov.open.some(o => /STM32.*ersetzt durch ESP32-S3/.test(o)) && cov.open.some(o => /High-Side/.test(o)) && cov.open.some(o => /^6 A je Lastausgang/.test(o)),
+  ok(pl.blocking.length === 0 && pl.blocks.filter(b => b.block.id === 'lowside').length === 4 && !cov.complete && cov.open.some(o => /STM32.*ersetzt durch ESP32-S3/.test(o)) && cov.open.some(o => /High-Side/.test(o)) && cov.open.some(o => /^8 A je Lastausgang/.test(o)),
     `nach drei Entscheidungen baubar; Abdeckung nennt die ersetzten Wünsche (${cov.text})`)
   // der Auftrag des Nutzers mit dem ESP8266: nach zwei Entscheidungen baubar, die vier PWM-Ausgänge liegen auf PWM-fähigen Pins
   let r8 = d.req
@@ -723,7 +704,7 @@ console.log('Dimmer, Schaltseite, PWM, Controller-Wahl und eigene Antworten')
   ok(validateRequirements(r).some(w => w.startsWith('PWM-Dimmen')), 'PWM: Hinweis, dass Schaltverluste nicht nachgerechnet sind')
   // Rückfrage zur Sperre mit echten Alternativen
   const bq = sblk.map(b => blockQuestion(ds.req, b))
-  ok(bq.every(q => !!q) && bq.map(q => q!.field).sort().join() === 'loadCurrent,mcuAlt,switchSideAlt' && bq.find(q => q!.field === 'loadCurrent')!.options[0] === 'bis 3 A', 'jede der drei Sperren hat eine Rückfrage mit Antworten, die wirklich baubar sind')
+  ok(bq.every(q => !!q) && bq.map(q => q!.field).sort().join() === 'loadCurrent,mcuAlt,switchSideAlt' && bq.find(q => q!.field === 'loadCurrent')!.options[0] === 'bis 6,5 A', 'jede der drei Sperren hat eine Rückfrage mit Antworten, die wirklich baubar sind')
   ok(dblk.map(b => blockQuestion(d.req, b)?.field).sort().join() === 'loadCurrent,switchSideAlt', 'ESP8266-Auftrag: zwei Sperren, zwei Rückfragen')
   // Modell-JSON: Controller-Kennung aus dem Katalog, Schaltseite und PWM bleiben erhalten
   const co = coerceRequirements({ mcu: 'ESP-12F', switchSide: 'high', pwm: true, features: ['load'], counts: { led: 0, load: 2, motor: 0 } }, defaultRequirements('x'))
@@ -754,21 +735,19 @@ console.log('High-Side-Lastausgang, Versorgungsbaum, Spannungsteiler, Wechselspa
   const hd = highSideDesign(10.8, 13.2, 6, true)
   ok(hd.kind === 'driver' && Math.abs(hd.rds - 0.0081) < 1e-9 && Math.abs(hd.pCond - 36 * 0.0081 * 1.5) < 1e-9 && Math.abs(hd.dT - hd.pTot * pfetRth()) < 1e-9 && pfetRth() === 75 && pfetRth(6.45) === PFET.rthJA && pfetRth(0.3) === 80 && hd.pSw > 0 && hd.pSw < hd.pCond && hd.dT < 40 && hd.fMax >= 1000 && !hd.problems.length,
     `6 A an 12 V mit PWM: RDS(on) 8,1 mΩ, ${hd.pCond.toFixed(3)} W Leit- + ${hd.pSw.toFixed(3)} W Schaltverlust, ${hd.dT.toFixed(1)} K, PWM bis ${hd.fMax} Hz`)
-  ok(/SUD50P04-08/.test(dl.choice) && /MCP1415/.test(dl.choice) && /Freilaufdiode SS54 \(wegen PWM/.test(dl.choice) && /Pufferkondensator 220µF\/25V an VIN_RAW/.test(dl.choice) && /75 K\/W \(Annahme/.test(dl.why) && /8,1 mΩ/.test(dl.why) && /= 0,44 W Leitverlust/.test(dl.why) && /Schaltverlust bei 1000 Hz/.test(dl.why) && /K über die Umgebung/.test(dl.why) && /Hz sinnvoll/.test(dl.why) && /ESP8266/.test(dl.why),
+  ok(/SUD50P04-08/.test(dl.choice) && /MCP1415/.test(dl.choice) && /Freilaufdiode SS54 \(wegen PWM/.test(dl.choice) && /Pufferkondensator 470µF\/25V an VIN,/.test(dl.choice) && /75 K\/W \(Annahme/.test(dl.why) && /8,1 mΩ/.test(dl.why) && /= 0,44 W Leitverlust/.test(dl.why) && /Schaltverlust bei 1000 Hz/.test(dl.why) && /K über die Umgebung/.test(dl.why) && /Hz sinnvoll/.test(dl.why) && /ESP8266/.test(dl.why),
     'Entscheidung „Lastausgänge" nennt MOSFET, Treiber, Freilaufdiode und Pufferkondensator (PWM), RDS(on), Verlustleistung, Erwärmung, PWM-Grenze und den PWM-Hinweis des Controllers')
-  // PWM: Pufferkondensator an der Lastversorgung; ehrlich, dass er vor dem Verpolschutz sitzt und ein Richtwert ist;
-  // die Versorgungs-Entscheidung sagt, dass der Verpolschutz hier nur die Logik schützt
+  // PWM: Pufferkondensator an der Lastversorgung, hinter dem Verpolschutz
   const capB = dp.blocks.find(b => b.block.id === 'loadcap'), supD = dp.decisions.find(x => x.topic === 'Versorgung')!
-  ok(!!capB && capB.rename.V_LOAD === 'VIN_RAW' && capB.block.parts[0].value === '220µF/25V' && dl.risks.some(t => /Pufferkondensator/.test(t) && /Richtwert/.test(t) && /vor dem Verpolschutz/.test(t) && /keine geprüfte LCSC-Nummer/.test(t))
-    && /schützt hier nur die Logik/.test(supD.choice) && supD.risks.some(t => /vor dem Verpolschutz/.test(t)),
-    'Pufferkondensator 220 µF/25 V an VIN_RAW (Richtwert, vor dem Verpolschutz – ehrlich benannt); Versorgung: Verpolschutz schützt nur die Logik')
-  ok(dl.risks.some(t => /keine geprüfte LCSC-Nummer/.test(t) && /nicht gegen das Datenblatt geprüft/.test(t)) && dl.risks.some(t => /vor dem Verpolschutz/.test(t)) && dp.warnings.some(t => /vor dem Verpolschutz/.test(t)) && dp.warnings.some(t => /^Große Ströme: VIN_RAW bis 24,5 A/.test(t)),
-    'ehrlich: fehlende LCSC-Nummern, ungeprüfte Treiberwerte, Lasten vor dem Verpolschutz, 24,5 A brauchen Kupferflächen')
+  ok(!!capB && capB.rename.V_LOAD === 'VIN' && capB.block.parts[0].value === '470µF/25V' && !!capB.block.parts[0].lcsc && dl.risks.some(t => /Pufferkondensator/.test(t) && /Richtwert/.test(t)), 'Pufferkondensator 470 µF/25 V an VIN (Richtwert, mit LCSC-Nummer)')
+  const revB = dp.blocks.find(b => b.block.id === 'revpol_z')!.block
+  ok(revB.parts.filter(p => p.value === 'SUD50P04-08').length === 4 && /4 × SUD50P04-08/.test(supD.choice) && /auch vor den Lastausgängen/.test(supD.why) && !dp.warnings.concat(dl.risks, supD.risks).some(t => /vor dem Verpolschutz angeschlossen/.test(t)), 'Verpolschutz trägt den ganzen Strom: 4 MOSFETs parallel, alle Lasten dahinter')
+  ok(dp.warnings.some(t => /^Große Ströme: VIN_RAW bis 24,18 A|^Große Ströme: VIN bis 24,18 A/.test(t)), '24 A brauchen Kupferflächen: gesagt')
   const hb = dp.blocks.find(b => b.block.id === 'highside')!
   ok(hb.block.parts.some(p => p.key === 'Q' && p.value === 'SUD50P04-08' && /TO-252/.test(p.footprint)) && hb.block.parts.some(p => p.key === 'U' && p.value === 'MCP1415') && hb.block.parts.some(p => p.key === 'D' && p.value === 'SS54')
-    && hb.rename.V_LOAD === 'VIN_RAW' && hb.rename.V_DRV === 'VIN' && hb.rename.LOAD_P === 'LOAD1_P',
-    'Baustein: P-MOSFET im TO-252 mit Gate-Treiber, Freilaufdiode auch bei LED-Last (PWM: Abschaltspitze der Zuleitung); Last vor, Treiber hinter dem Verpolschutz')
-  ok(dp.netCurrents.VIN_RAW === 24.5 && dp.netCurrents.VIN === 0.5 && dp.netCurrents.LOAD1_P === 6 && dp.netCurrents.GND === 24.5, `Strombilanz: 4 × 6 A + Logik am Eingang, nur die Logik hinter dem Verpolschutz (${JSON.stringify(dp.netCurrents)})`)
+    && hb.rename.V_LOAD === 'VIN' && hb.block.parts.some(p => p.key === 'DV' && p.value === 'BZT52C18') && hb.block.parts.some(p => p.key === 'DZ' && p.value === 'BZT52C18') && hb.rename.LOAD_P === 'LOAD1_P',
+    'Baustein: P-MOSFET im TO-252 mit Gate-Treiber, Freilaufdiode auch bei LED-Last (PWM: Abschaltspitze der Zuleitung); Z-Dioden schützen Treiber und Gate beim Stoß')
+  ok(dp.netCurrents.VIN_RAW === 24.18 && dp.netCurrents.VIN === 24.18 && dp.netCurrents.LOAD1_P === 6 && dp.netCurrents.GND === 24.18, `Strombilanz: 4 × 6 A + Logik am Eingang, alles über den Verpolschutz (${JSON.stringify(dp.netCurrents)})`)
   const jin = dp.blocks.find(b => b.block.id === 'pwr_in')!.block, jl = dp.blocks.find(b => b.block.id === 'j_load1')!.block
   ok(/MKDS-3-4-5\.08/.test(jin.parts[0].footprint) && jin.nets.find(n => n.name === 'GND')!.pins.length === 2 && /MKDS-1,5-2-5\.08/.test(jl.parts[0].footprint) && jl.nets.map(n => n.name).join() === 'LOAD1_P,GND',
     'Klemmen nach Strom: Eingang 24,5 A über MKDS 3 mit doppeltem Plus und doppelter Masse, Last 6 A über MKDS 1,5 (geschaltetes Plus / Masse)')
@@ -777,7 +756,7 @@ console.log('High-Side-Lastausgang, Versorgungsbaum, Spannungsteiler, Wechselspa
   // Versorgungsbaum: Quelle → Schienen → Verbraucher, mit Bereich, Strom und Herkunft
   const tree = dp.supply, rails = supplyRails(tree)
   ok(/Schraubklemme: 10,8–13,2 V Gleichspannung \(Nennwert 12 V\)/.test(tree.source) && /Angenommen ist Gleichspannung/.test(tree.source) && rails.map(r => r.net).join() === 'VIN_RAW,VIN,+3V3'
-    && rails[0].amps === 24.5 && /Verpolschutz/.test(rails[1].from) && /AP63203 aus VIN/.test(rails[2].from) && rails[2].vMin === 3.3 && rails[2].users.some(u => /ESP8266/.test(u)) && tree.lines.length === 4,
+    && rails[0].amps === 24.18 && /Verpolschutz/.test(rails[1].from) && /AP63203 aus VIN/.test(rails[2].from) && rails[2].vMin === 3.3 && rails[2].users.some(u => /ESP8266/.test(u)) && tree.lines.length === 4,
     `Versorgungsbaum: ${tree.lines.slice(1).map(l => l.trim().split(' – ')[0]).join(' → ')}`)
   const tu = planDesign(P('USB-C betriebene LED-Anzeige mit ESP32 und I2C Sensor').req).supply
   ok(/^USB: 5 V Gleichspannung/.test(tu.source) && supplyRails(tu).some(r => r.net === 'VBUS') && supplyRails(tu).some(r => r.net === '+3V3' && /aus (VBUS|\+5V)/.test(r.from)), 'Versorgungsbaum bei USB: VBUS → 3,3 V')
@@ -802,8 +781,8 @@ console.log('High-Side-Lastausgang, Versorgungsbaum, Spannungsteiler, Wechselspa
   const led = planDesign(P('ESP32 dimmt 2 LED-Streifen 12 V je 1 A per PWM, Minus schalten').req), rel = planDesign(P('ESP32 mit 2 Relais, 24 V').req)
   const ledOn = planDesign(P('ESP32 schaltet 2 LED-Streifen 12 V je 1 A, Minus schalten').req)
   ok(ledOn.blocks.filter(b => b.block.id === 'lowside').length === 2 && ledOn.blocks.filter(b => b.block.id === 'lowside').every(b => !b.block.parts.some(p => p.key === 'D')) && !ledOn.blocks.some(b => b.block.id === 'loadcap')
-    && rel.blocks.filter(b => b.block.id === 'lowside').every(b => b.block.parts.some(p => p.key === 'D' && p.value === 'SS14')),
-    'Low-Side: LED-Streifen nur geschaltet ohne Freilaufdiode und ohne Pufferkondensator, Relais mit SS14')
+    && rel.blocks.filter(b => b.block.id === 'lowside').every(b => b.block.parts.some(p => p.key === 'D' && p.value === 'SS16') && b.block.parts.some(p => p.key === 'Q' && p.value === 'AO3422')),
+    'Low-Side: LED-Streifen nur geschaltet ohne Freilaufdiode und ohne Pufferkondensator, Relais an 24 V mit SS16 und AO3422 (55 V)')
   // mit PWM bekommt auch die ohmsche Last eine Freilaufdiode (Zuleitungsinduktivität) und die Lastversorgung einen Elko
   const ledDec = led.decisions.find(x => x.topic === 'Lastausgänge')!
   ok(led.blocks.filter(b => b.block.id === 'lowside').every(b => b.block.parts.some(p => p.key === 'D' && p.value === 'SS14')) && led.blocks.filter(b => b.block.id === 'loadcap').length === 1
@@ -869,10 +848,10 @@ console.log('Nachtrag: Controller, eigene Antworten, Ausgänge, Motorstrom, Tast
   // ATmega328P: 16 MHz ab rund 3,8 V (nicht 4,5 V)
   const at = availableControllers().find(c => c.id === 'atmega328')!
   ok(!/4,5 V/.test(at.spec!.why) && /3,8 V/.test(at.spec!.why), 'ATmega328P: 16 MHz „ab rund 3,8 V" (früher fälschlich 4,5 V)')
-  // Low-Side über der Grenze: kein „nur … mW"
+  // Low-Side über 3 A: MOSFET im TO-252 mit Gate-Treiber
   const big3 = planDesign({ ...R('ESP32 schaltet 2 Heizungen je 5 A, 12 V, Minus schalten').req })
   const d3 = big3.decisions.find(x => x.topic === 'Lastausgänge')
-  ok(!d3 || (!/entstehen nur/.test(d3.why) && /zu viel für das SOT-23/.test(d3.why)), 'Low-Side mit 5 A: Text nennt die Überschreitung statt „nur 1250 mW"')
+  ok(big3.blocking.length === 0 && /IRLR3636 \(TO-252\) mit Gate-Treiber/.test(d3!.choice) && big3.blocks.filter(b => b.block.id === 'lowside').every(b => b.block.parts.some(p => p.value === 'MCP1416') && b.block.parts.some(p => p.value === 'IRLR3636')), 'Low-Side mit 5 A: IRLR3636 mit Gate-Treiber MCP1416')
 }
 
 console.log(failed ? `\n${failed} FEHLER` : '\nEntwurf: alles in Ordnung')
