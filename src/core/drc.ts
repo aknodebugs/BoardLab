@@ -130,6 +130,10 @@ function courtyardPieces(lines: Vec2[][]): Vec2[][] | null {
   }
   return out.length > 1 ? out : null
 }
+/** Eindringtiefe, ab der zwei Körper als Kollision gelten (Rundung der Maße in der Fertigungslage) */
+const DEEP = 0.1
+/** Teile, die andere mit Absicht überdecken oder auf ihnen sitzen */
+const COVERS = /SHIELD|CAGE|FRAME|COVER|HEAT ?SINK|SOCKET|JUMPER|ABSCHIRM|MODULE|BATT|DISPLAY|OLED|LCD|ARDUINO|RASPBERRY|NODEMCU|DEVKIT/i
 function hull(pts: Vec2[]): Vec2[] {
   const p = pts.slice().sort((a, b) => a.x - b.x || a.y - b.y)
   if (p.length < 3) return p
@@ -465,7 +469,12 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       let pts = lines.flat()
       if (pts.length < 3) pts = f.pads.flatMap(p => padOutline(p))
       const h = hull(pts)
-      return h.length >= 3 ? { pieces: courtyardPieces(lines) ?? [h], box: polyBox(h), f } : null
+      if (h.length < 3) return null
+      // Körper aus der Fertigungslage; reicht die Zeichnung über den Platzbedarf hinaus, sind Maße oder Hinweise dabei
+      const box = polyBox(h), fab = f.graphics.filter(g => g.layer === `${side}.Fab`).flatMap(g => shapeLines(g.shape)), fh = hull(fab.flat()), fb = fh.length >= 3 ? polyBox(fh) : undefined
+      // Bedrahtete Teile (liegender Elko, Drossel mit Luft darunter) stehen auf echten Platinen oft gewollt über Kleinteilen: dort bleibt es beim Hinweis
+      const firm = lines.length > 0 && !f.pads.some(p => p.type !== 'smd' && !isPadVia(f, p)) && !f.dnp && !f.noBody && !f.netTie && !isTestPoint(f) && !isFiducial(f) && !COVERS.test(`${f.lib} ${f.value}`) && !!fb && fb[0] >= box[0] - 0.05 && fb[1] >= box[1] - 0.05 && fb[2] <= box[2] + 0.05 && fb[3] <= box[3] + 0.05
+      return { pieces: courtyardPieces(lines) ?? [h], box, f, body: firm ? courtyardPieces(fab) ?? [fh] : undefined, pads: f.pads.filter(p => p.num && hasCopper(p)).map(p => hull(padOutline(p))).filter(p => p.length >= 3) }
     })
     const idx = bodies.map((_, i) => i).filter(i => bodies[i]).sort((a, b) => bodies[a]!.box[0] - bodies[b]!.box[0])
     for (let x = 0; x < idx.length; x++) {
@@ -476,7 +485,14 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
         if (A.f.side !== B.f.side || B.box[1] > A.box[3] || B.box[3] < A.box[1]) continue
         let depth = 0
         for (const a of A.pieces) for (const b of B.pieces) depth = Math.max(depth, convexOverlap(a, b))
-        if (depth > 0.02) out.push({ kind: 'overlap', severity: 'warn', text: `${fpName(A.f)} und ${fpName(B.f)} überlappen um ${mm(depth, 2)} mm`, at: { x: (Math.max(A.box[0], B.box[0]) + Math.min(A.box[2], B.box[2])) / 2, y: (Math.max(A.box[1], B.box[1]) + Math.min(A.box[3], B.box[3])) / 2 }, value: -depth, limit: 0, refs: [A.f.ref, B.f.ref] })
+        // Berührt sich nur der Platzbedarf, geht die Bestückung meist noch. Stecken die Körper ineinander oder sitzt ein Körper auf fremden Pads, geht sie nicht
+        let real = 0, onPads = 0
+        if (depth > DEEP && A.body && B.body) {
+          for (const a of A.body) for (const b of B.body) real = Math.max(real, convexOverlap(a, b))
+          for (const [body, pads] of [[A.body, B.pads], [B.body, A.pads]]) for (const a of body) for (const b of pads) onPads = Math.max(onPads, convexOverlap(a, b))
+        }
+        const hit = Math.max(real, onPads) > DEEP
+        if (depth > 0.02) out.push({ kind: 'overlap', severity: hit ? 'error' : 'warn', text: hit ? (real >= onPads ? `${fpName(A.f)} und ${fpName(B.f)} stecken ${mm(real, 2)} mm ineinander` : `${fpName(A.f)} und ${fpName(B.f)}: Ein Körper liegt ${mm(onPads, 2)} mm weit auf Pads des anderen Teils`) : `${fpName(A.f)} und ${fpName(B.f)}: Platzbedarf überlappt um ${mm(depth, 2)} mm`, at: { x: (Math.max(A.box[0], B.box[0]) + Math.min(A.box[2], B.box[2])) / 2, y: (Math.max(A.box[1], B.box[1]) + Math.min(A.box[3], B.box[3])) / 2 }, value: -depth, limit: 0, refs: [A.f.ref, B.f.ref] })
       }
     }
   }
