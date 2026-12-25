@@ -9,6 +9,7 @@ import { pinoutFor, seedOrigin, type PartData } from '../parts/db'
 import { mainsNets } from '../safety/mains'
 import { GND_RE, isEarthName, netLeaf } from '../netNames'
 import { dc, runTransient, type Circuit, type Elem, type SimResult, type Wave } from './sim'
+import { netIndex } from '../review/voltages'
 import { describeConnectors, railOf, type ConnInfo, type PinRole } from './connectors'
 import { fmtValue, isNotFitted, parseOhm, partValue } from './values'
 import { regulatorOf } from './regulator'
@@ -482,6 +483,7 @@ export function buildCircuit(board: Board, pkgs: Map<string, PkgInfo>, lib: Part
   const plugged = new Set<string>()
   const ext: ExtNet[] = []
   const basis = new Map<string, 'user' | 'name' | 'iface'>() // Herkunft der Quelle je Netz
+  const given = new Map(Object.entries(board.netVolts ?? {}).map(([k, x]) => [board.nets[netIndex(board, k)], x] as const))
   for (const [net, refs] of connNets) {
     const v = railOf(net)
     const cps = pinsOfNet.get(net) ?? []
@@ -495,7 +497,9 @@ export function buildCircuit(board: Board, pkgs: Map<string, PkgInfo>, lib: Part
       const signal = NO_SUPPLY.test(netLeaf(net))
       const usb = cps.find(p => p.role === 'vbus' && conns.find(c => c.ref === p.ref && (c.type === 'usb' || c.type === 'usb-c')))
       const via = cps.find(p => p.role === 'power' && p.via && (railOf(p.via) ?? 0) > 0)
-      if (v !== undefined && v > 0 && !signal && !driven.has(net)) { applied = { role: 'source', value: v }; suggested = true; basis.set(net, 'name'); why = `Netz heißt ${net} und hat sonst keine Quelle – als Einspeisung mit ${String(v).replace('.', ',')} V angenommen.` }
+      const said = given.get(net)
+      if (said && said.nom > 0 && !driven.has(net)) { applied = { role: 'source', value: said.nom }; suggested = true; basis.set(net, 'user'); why = `${said.source === 'plan' ? 'Entwurfsplan' : 'Angabe des Nutzers'}: ${net} führt ${String(said.nom).replace('.', ',')} V – als Einspeisung angenommen.` }
+      else if (v !== undefined && v > 0 && !signal && !driven.has(net)) { applied = { role: 'source', value: v }; suggested = true; basis.set(net, 'name'); why = `Netz heißt ${net} und hat sonst keine Quelle – als Einspeisung mit ${String(v).replace('.', ',')} V angenommen.` }
       else if (v === undefined && usb && !driven.has(net)) { applied = { role: 'source', value: 5 }; suggested = true; basis.set(net, 'iface'); why = `VBUS an ${usb.ref} (${net}) – als Einspeisung mit 5 V angenommen (USB 2.0 Spec 7.2.1, Tab. 7-7: 4,75–5,25 V am Host-Port).` }
       else if (v === undefined && via && !driven.has(net) && !driven.has(via.via!)) { const vv = railOf(via.via!)!; applied = { role: 'source', value: vv }; suggested = true; basis.set(net, 'name'); why = `${via.key} führt ${via.detail} – als Einspeisung mit ${String(vv).replace('.', ',')} V angenommen.` }
       else if (v === undefined && bat && !driven.has(net)) { applied = { role: 'source', value: bat.v }; suggested = true; basis.set(net, 'iface'); why = `Batterie an ${refs.join(', ')} (${net}) – ${bat.why}.` }

@@ -13,6 +13,7 @@ import { scoreDesign } from '../src/core/design/score'
 import { releaseState } from '../src/core/quality/release'
 import { isPadVia, runDrc } from '../src/core/drc'
 import { liftRings, padRing } from '../src/core/edit/rings'
+import { designReview } from '../src/core/review/review'
 import { FAB_PROFILES } from '../src/core/rules'
 import { checkLayout } from '../src/core/edit/copper'
 import { pointInPoly } from '../src/core/geom'
@@ -162,9 +163,10 @@ console.log('6 × 3 A Minus geschaltet mit ESP32-S3: 70 µm Kupfer, Wärmevias i
   const usb = b.footprints.find(f => /USB_C/.test(f.lib))!, sh = usb.pads.filter(p => p.num === 'SH')
   ok(sh.length === 4 && sh.every(p => padRing(p) >= 0.254 && p.drill!.d === 0.6 && [1.2, 1.7].includes(p.drill!.w!)) && /Restring für 2 oz/.test(r.copper ?? ''), `USB-C-Schirmlaschen: Ring ${sh.map(p => padRing(p).toFixed(3)).join('/')} mm, Bohrung unverändert, im Bericht genannt`)
   ok(r.routing.open_after === 0 && e.length === 0, `verlegt, Regelprüfung ohne Fehler${e.length ? ' – ' + e.length + ': ' + e[0].text : ''}`)
-  const sc = scoreDesign(b)
-  // Strom und Regeln sind in Ordnung; ob das Layout gut genug ist, sagt seit 0.9 die Layoutnote (quality.ts), nicht diese Prüfung
-  ok(sc.score >= 85 && sc.gates.every(g => g.ok && g.checked !== false) && !sc.reservations.length, `Prüfpunkte ${sc.score}, keine Sperre, kein Vorbehalt${sc.reservations.length ? ': ' + sc.reservations.join(', ') : ''}`)
+  // Ob das Layout gut genug ist, sagt seit 0.9 die Layoutnote (quality.ts), nicht diese Prüfung. Mit den 24 V aus dem Plan stehen drei
+  // wahre Hinweise da (30-V-MOSFETs an 26,4 V, Restkapazität am Reglereingang, Überschwingen beim Einstecken); die Sperren bleiben frei.
+  const sc = scoreDesign(b), rules = designReview(b).filter(f => f.severity === 'warn').map(f => f.rule)
+  ok(sc.score >= 75 && sc.gates.every(g => g.ok && g.checked !== false) && ['derate-vds', 'mlcc-dc-bias', 'hotplug-voltage'].every(r => rules.includes(r)), `Prüfpunkte ${sc.score}, keine Sperre, Hinweise zu den 24 V: ${rules.join(', ')}`)
 }
 {
   // Gegenprobe ohne Anheben: dieselben Laschen mit 0,2 mm Ring sind bei 2 oz ein Fehler, bei 1 oz nur ein Hinweis

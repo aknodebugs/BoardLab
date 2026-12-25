@@ -1,0 +1,45 @@
+// Spannungen, die nicht im Netznamen stehen (Board.netVolts): aus dem Entwurfsplan übernehmen oder von Hand eintragen. Gelesen werden sie
+// in review/voltages.ts (Prüfungen, Wärme), in der Inbetriebnahme-Checkliste und als Einspeisung in den Simulationen.
+import type { Board } from '../model'
+import { railVoltage } from '../parts/resolve'
+import { netIndex, netVoltages } from '../review/voltages'
+import { supplyRails, type SupplyTree } from './supply'
+
+export type NetVolt = NonNullable<Board['netVolts']>[string]
+const de = (v: number) => (Math.round(v * 100) / 100).toString().replace('.', ',')
+
+/** Nennwert eines Bereichs: die Mitte (21,6–26,4 V → 24 V). Bei weiten Bereichen (12–24 V) gibt es keinen, dann zählt der Höchstwert. */
+export function nominalOf(min: number, max: number): number {
+  if (min === 3 && max === 4.2) return 3.7 // Li-Ion-Zelle
+  const mid = (min + max) / 2; if (max - min > 0.4 * mid) return max
+  return Math.abs(mid - Math.round(mid)) < 0.05 ? Math.round(mid) : Math.round(mid * 100) / 100
+}
+/** Spannungen des Versorgungsbaums eintragen, soweit sie sich auf der Platine nicht schon ergeben (Name, USB, Regler, über Sicherung und Verpolschutz) */
+export function planNetVolts(board: Board, supply: SupplyTree): Board {
+  let b = board
+  for (const r of supplyRails(supply)) {
+    const n = netIndex(b, r.net); if (n <= 0 || !(r.vMin > 0) || r.vMin > r.vMax || netVoltages(b).has(n)) continue
+    b = { ...b, netVolts: { ...b.netVolts, [b.nets[n]]: { min: r.vMin, nom: nominalOf(r.vMin, r.vMax), max: r.vMax, source: 'plan' } } }
+  }
+  return b
+}
+
+export interface SetNetVoltageArgs { net: string; volts?: number; min?: number; max?: number }
+/** Spannung eines Netzes eintragen; ohne volts, min und max wird der Eintrag gelöscht */
+export function setNetVoltageTool(board: Board, a: SetNetVoltageArgs): { board: Board; out: object } {
+  const n = netIndex(board, a.net); if (n <= 0) throw new Error(`Netz ${a.net} gibt es nicht. Netze liefert list_nets.`)
+  const name = board.nets[n], old = Object.keys(board.netVolts ?? {}).find(k => netIndex(board, k) === n), rest = Object.fromEntries(Object.entries(board.netVolts ?? {}).filter(([k]) => k !== old))
+  if (a.volts === undefined && a.min === undefined && a.max === undefined) {
+    if (!old) throw new Error(`An ${name} ist keine Spannung eingetragen.`)
+    const { netVolts: _, ...b } = board
+    return { board: Object.keys(rest).length ? { ...b, netVolts: rest } : b, out: { net: name, removed: true } }
+  }
+  if (railVoltage(name) === 0) throw new Error(`${name} ist Masse, dort gilt 0 V.`)
+  const nom = a.volts ?? (a.min !== undefined && a.max !== undefined ? nominalOf(a.min, a.max) : a.max ?? a.min!), min = a.min ?? nom, max = a.max ?? nom
+  if (![min, nom, max].every(v => Number.isFinite(v) && Math.abs(v) <= 1000)) throw new Error('Spannungen zwischen −1000 und 1000 V angeben.')
+  if (!nom) throw new Error('0 V gibt es nur als Masse; dafür das Netz GND nennen.')
+  if (!(min <= nom && nom <= max)) throw new Error('Es muss min ≤ volts ≤ max gelten.')
+  const x: NetVolt = { min, nom, max, source: 'nutzer' }, b = { ...board, netVolts: { ...rest, [name]: x } }, named = railVoltage(name)
+  const others = [...netVoltages(b)].filter(([m, v]) => m !== n && v.how.endsWith(` von ${name}`)).map(([m]) => b.nets[m])
+  return { board: b, out: { net: name, ...x, ...(others.length ? { passed_on_to: others } : {}), ...(named !== undefined && Math.abs(named - nom) > 0.15 * Math.abs(nom) ? { warning: `Der Netzname nennt ${de(named)} V. Es gilt jetzt der eingetragene Wert.` } : {}) } }
+}

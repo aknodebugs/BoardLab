@@ -19,6 +19,7 @@ import { inputFamily, physicsRules } from './physics'
 import { limitRules } from './power'
 import { strapRules } from './strapping'
 import { splitWaived, type Waived } from './waivers'
+import { diodeRules } from './diodes'
 import { wiringRules } from './wiring'
 export { REVIEW_BLIND, REVIEW_BLIND_TITLE, type BlindSpot } from './blind'
 
@@ -469,6 +470,12 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
   // Ladestrom, Seriendiode, MOSFET-Richtung, LED am Ausgang, Basiswiderstand, gekreuzte Leitungen, Relaisspule, Stecker
   guard('Beschaltung (Ladestrom, Dioden, Transistoren, Busleitungen)', () => wiringRules({ board, parts, volts, limits: lc, on, isGnd, isRail, reachOf, isEsd, add, open, role: (p, pad) => rolesOf.get(p)!.get(pad.num) ?? '',
     isPort: p => PORT_RE.test(`${p.f.value} ${p.f.props.LibRef ?? ''} ${mpnOf(p.f.props)}`) }))
+  // Richtung aller übrigen Dioden und LEDs, auch nach Bibliotheksregel und Bestückungsdruck
+  guard('Richtung der Dioden', () => {
+    const told = new Set(out.filter(f => /^(diode-polarity|series-diode|relay-diode)$/.test(f.rule)).flatMap(f => f.refs ?? [])), d = diodeRules(lc)
+    for (const w of d.wrong) if (!told.has(w.f.ref)) add(w.severity, 'diode-polarity', w.title, w.detail, 'Kathode aus Pinname, Bibliotheksregel oder Bestückungsdruck gegen die Spannungen der Schaltung', [w.f.ref], w.f.at)
+    for (const o of d.open) if (!told.has(o.ref)) open.push({ what: 'Richtung der Diode', why: o.why, ref: o.ref })
+  })
   // Versorgungsnetz mit Bausteinen, aber ohne einen einzigen Kondensator nach Masse (Module bringen ihre mit, Controller prüft strapping.ts je Pin)
   for (const n of pins.keys()) {
     if (isGnd(n) || !isRail(n) || volts.get(n)?.sources.every(q => q.kind === 'teiler')) continue
