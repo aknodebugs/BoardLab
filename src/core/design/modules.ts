@@ -135,22 +135,27 @@ export const BUCKBOOST_A = 0.8
  */
 export const UVLO = { typ: 2.93, lo: 2.85, hi: 3.0 } as const
 /** Spannungswächter am Freigabepin des Reglers: Unter rund 3 V geht die Steuerung aus, und mit ihr alle Schalter, deren Gate ein Widerstand nach Masse zieht. */
-function withUvlo(b: CircuitBlock): CircuitBlock {
+export function batteryWatchBlock(): CircuitBlock {
   return {
-    ...b, title: '3,3 V Auf-/Abwärtsregler (TPS63001, 0,8 A) mit Abschaltung bei leerer Zelle', descr: b.descr + ' Ein Spannungswächter schaltet ihn unter 2,93 V ab.',
-    parts: [...b.parts,
-      { key: 'U2', symbol: 'Power_Supervisor:LM809', value: 'MAX809STRG', footprint: SOT, lcsc: 'C9965', at: [-28, 4], board: [6.6, -1.4, 0] },
-      res('R2', '10k', 'C25804', [-34, 0], [6.6, 1.4, 0]), { key: 'C5', symbol: 'Device:C', value: '1µF/50V', footprint: C6, lcsc: 'C15849', at: [-34, 8], board: [6.6, 3, 0] }],
-    nets: [...b.nets.map(n => n.name === 'VIN' ? { ...n, pins: [...n.pins.filter(p => p !== 'U.EN'), 'R2.1'] } : n.name === 'GND' ? { ...n, pins: [...n.pins, 'U2.GND', 'C5.2'] } : n),
-      { name: 'BB_EN', kind: 'local', pins: ['U.EN', 'U2.~{RESET}'] }, { name: 'BB_UV', kind: 'local', pins: ['U2.VCC', 'R2.2', 'C5.1'] }],
-    notes: [...b.notes,
-      'Spannungswächter MAX809S: aus unter 2,93 V (2,85–3,00 V), wieder an frühestens 140 ms nach der Rückkehr. 10 kΩ und 1 µF überbrücken Einbrüche von wenigen Millisekunden.',
-      'Er schaltet Regler und Steuerung ab, trennt die Zelle aber nicht: Es bleibt ein Ruhestrom von einigen µA. Entladene Zelle bald laden oder abstecken.']
+    id: 'bat_watch', title: 'Spannungswächter der Zelle (MAX809S, aus unter 2,93 V)', descr: 'Schaltet bei leerer Zelle den 3,3-V-Regler ab: Controller, Motoren und Lasten gehen mit aus.',
+    parts: [
+      { key: 'U', symbol: 'Power_Supervisor:LM809', value: 'MAX809STRG', footprint: SOT, lcsc: 'C9965', at: [0, 0], board: [0, 0, 0] },
+      res('R', '10k', 'C25804', [-10, 0], [3.2, -0.9, 0]), { key: 'C', symbol: 'Device:C', value: '1µF/50V', footprint: C6, lcsc: 'C15849', at: [-10, 8], board: [3.2, 0.9, 0] }
+    ],
+    nets: [
+      { name: 'VIN', kind: 'power', pins: ['R.1'] }, { name: 'BB_UV', kind: 'local', pins: ['U.VCC', 'R.2', 'C.1'] },
+      { name: 'BB_EN', kind: 'port', pins: ['U.~{RESET}'], descr: 'Freigabe des Reglers' }, { name: 'GND', kind: 'power', pins: ['U.GND', 'C.2'] }
+    ],
+    notes: [
+      'MAX809S: aus unter 2,93 V (2,85–3,00 V), wieder an frühestens 140 ms nach der Rückkehr. 10 kΩ und 1 µF überbrücken Einbrüche von wenigen Millisekunden.',
+      'Er schaltet Regler und Steuerung ab, trennt die Zelle aber nicht: Es bleibt ein Ruhestrom von einigen µA. Entladene Zelle bald laden oder abstecken.'
+    ]
   }
 }
-export function buckBoostBlock(uvlo = false): CircuitBlock {
+/** watched: Freigabe kommt vom Spannungswächter (batteryWatchBlock) statt fest von der Versorgung */
+export function buckBoostBlock(watched = false): CircuitBlock {
   const b = buckBoostBase()
-  return uvlo ? withUvlo(b) : b
+  return watched ? { ...b, nets: [...b.nets.map(n => n.name === 'VIN' ? { ...n, pins: n.pins.filter(p => p !== 'U.EN') } : n), { name: 'BB_EN', kind: 'port', pins: ['U.EN'], descr: 'vom Spannungswächter' }] } : b
 }
 /**
  * Schmelzsicherungen in der Akkuleitung: Littelfuse NANO² 451 (Blatt 2016, gelesen 25.12.2026), sehr flink. Dauernd höchstens 75 % des Nennstroms;
@@ -323,4 +328,4 @@ export function sdBlock(): CircuitBlock {
     notes: ['Karten ziehen beim Schreiben kurz bis 0,2 A (Richtwert): 10 µF direkt am Halter.', 'Halter ohne Kartenerkennung. An den Platinenrand setzen, damit die Karte herausgeht. Vor dem Ausschalten die Datei schließen.']
   }
 }
-export const MODULE_BLOCKS = (): CircuitBlock[] => [...RELAY_BLOCKS(), motorBigBlock(), currentSenseBlock(20), currentSenseBlock(45), rfidBlock(), batteryPlugBlock(), batteryGuardBlock(0.5), batteryGuardBlock(6), ...BAT_FUSES.map(f => batteryFuseBlock(f.amps * 0.75)), chargerBlock(), buckBoostBlock(), buckBoostBlock(true), motorHvBlock(), brushedBlock(2, 4.2), qwiicBlock(), bme280Block(), imuBlock(), oledBlock(), ledStripBlock(), sdBlock()]
+export const MODULE_BLOCKS = (): CircuitBlock[] => [...RELAY_BLOCKS(), motorBigBlock(), currentSenseBlock(20), currentSenseBlock(45), rfidBlock(), batteryPlugBlock(), batteryGuardBlock(0.5), batteryGuardBlock(6), ...BAT_FUSES.map(f => batteryFuseBlock(f.amps * 0.75)), chargerBlock(), buckBoostBlock(), batteryWatchBlock(), motorHvBlock(), brushedBlock(2, 4.2), qwiicBlock(), bme280Block(), imuBlock(), oledBlock(), ledStripBlock(), sdBlock()]

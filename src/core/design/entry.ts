@@ -122,7 +122,7 @@ export function buckHvBlock(v: 5 | 3.3): CircuitBlock {
       { key: 'C1', symbol: 'Device:C', value: '2,2µF/100V', footprint: C12, lcsc: 'C76685', at: [-12, 0], board: [-5.6, -2, 90] },
       { key: 'C2', symbol: 'Device:C', value: '2,2µF/100V', footprint: C12, lcsc: 'C76685', at: [-16, 0], board: [-8.8, -2, 90] },
       { key: 'C3', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [12, -4], board: [0, -4, 0] },
-      { key: 'D', symbol: 'Device:D_Schottky', value: 'SBR8U60P5', footprint: 'Diode_SMD:D_PowerDI-5', lcsc: 'C460954', at: [16, 0], rot: 90, board: [-0.6, -7.6, 180] },
+      { key: 'D', symbol: 'Device:D_Schottky', value: 'SBR8U60P5', footprint: 'Diode_SMD:D_PowerDI-5', lcsc: 'C460954', at: [16, 0], rot: 90, board: [-2.4, -7.6, 180] },
       { key: 'L', symbol: 'Device:L', value: '8,2µH', footprint: 'Inductor_SMD:L_Changjiang_FXL0630', lcsc: 'C167222', at: [20, 0], board: [8.4, -2.4, 0] },
       { key: 'C4', symbol: 'Device:C', value: '47µF/16V', footprint: C12, lcsc: 'C2918513', at: [24, 0], board: [14.7, -2, 90] },
       { key: 'C5', symbol: 'Device:C', value: '47µF/16V', footprint: C12, lcsc: 'C2918513', at: [28, 0], board: [17.9, -2, 90] },

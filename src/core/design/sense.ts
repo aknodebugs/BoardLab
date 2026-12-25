@@ -26,12 +26,12 @@ export function currentSenseBlock(surge: number): CircuitBlock {
     id: 'isense', title: `Strommessung (${s.type}, Messwiderstand 10 mΩ)`, descr: 'Misst Strom und Spannung der Versorgung über I²C, bis 10 A.',
     parts: [
       { key: 'R', symbol: 'Device:R', value: '10mΩ/2W', footprint: 'Resistor_SMD:R_2512_6332Metric', lcsc: 'C105366', at: [0, -8], board: [0, 0, 0] },
-      { key: 'U', symbol: s.symbol, value: s.value, footprint: s.footprint, lcsc: s.lcsc, at: [0, 6], board: [0, 4.6, 90] },
-      { key: 'C', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [14, 6], board: [4, 4.6, 90] },
+      { key: 'U', symbol: s.symbol, value: s.value, footprint: s.footprint, lcsc: s.lcsc, at: [0, 6], board: [0, 7.4, 90] },
+      { key: 'C', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [24, 8], board: [4, 7.4, 90] },
       // Eingangsfilter nach INA219 Kap. 8.4.1, Bild 14: 10 Ω je Leitung. Die Messleitungen sind damit eigene dünne Netze und nicht Teil der Lastbahn
-      { key: 'R1', symbol: 'Device:R', value: '10', footprint: R6, lcsc: 'C22859', at: [-6, -2], rot: 90, board: [-1.6, 2.4, 90] },
-      { key: 'R2', symbol: 'Device:R', value: '10', footprint: R6, lcsc: 'C22859', at: [6, -2], rot: 90, board: [1.6, 2.4, 90] },
-      { key: 'C1', symbol: 'Device:C', value: '100n/50V', footprint: C6, lcsc: 'C14663', at: [0, -2], board: [-4, 4.6, 90] }
+      { key: 'R1', symbol: 'Device:R', value: '10', footprint: R6, lcsc: 'C22859', at: [-18, -2], rot: 90, board: [-1.6, 3.6, 90] },
+      { key: 'R2', symbol: 'Device:R', value: '10', footprint: R6, lcsc: 'C22859', at: [18, -2], rot: 90, board: [1.6, 3.6, 90] },
+      { key: 'C1', symbol: 'Device:C', value: '100n/50V', footprint: C6, lcsc: 'C14663', at: [-24, 8], board: [-4, 7.4, 90] }
     ],
     nets: [
       { name: 'VIN_S', kind: 'power', pins: ['R.1', 'R1.1'], descr: 'Seite der Versorgung' },

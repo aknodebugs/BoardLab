@@ -347,7 +347,7 @@ console.log('Schaltungsfunde: Signaleingang, PTC-Auslegung, Schutz-Risiken')
   ok(!/Keine Sicherung vorgesehen|TVS-Diode an die Klemme setzen/.test(risks(pOn, 'Versorgung')) && /SMAJ15CA/.test(risks(pOn, 'Versorgung')), 'Versorgung mit Eingangsschutz: kein „Keine Sicherung"/„TVS setzen", TVS genannt')
   ok(!/Kein Überspannungsschutz/.test(risks(pOn, 'CAN-Bus')) && /PSM712/.test(risks(pOn, 'CAN-Bus')), 'CAN mit Busschutz: kein „Kein Überspannungsschutz"')
   ok(!/Kein Überspannungsschutz/.test(risks(pOn, 'RS-485')) && /PSM712/.test(risks(pOn, 'RS-485')), 'RS-485 mit Busschutz: kein „Kein Überspannungsschutz"')
-  ok(/Keine Sicherung vorgesehen/.test(risks(pOff, 'Versorgung')) && has(pOff, 'tvs') && !has(pOff, 'protect') && /Kein Überspannungsschutz/.test(risks(pOff, 'CAN-Bus')) && /Kein Überspannungsschutz/.test(risks(pOff, 'RS-485')), 'ohne Ergänzungen: die Hinweise bleiben, die TVS an der Klemme gehört trotzdem dazu (alles dahinter ist auf ihre Klemmspannung ausgelegt)')
+  ok(/Keine Sicherung vorgesehen/.test(risks(pOff, 'Versorgung')) && has(pOff, 'tvs') && !has(pOff, 'protect') && pOff.blocks.filter(b => b.block.id === 'busprotect').length === 2 && !/Kein Überspannungsschutz/.test(risks(pOff, 'CAN-Bus')), 'ohne Ergänzungen: Hinweis auf die Sicherung bleibt, die Busse haben ihre TVS, die TVS an der Klemme gehört trotzdem dazu (alles dahinter ist auf ihre Klemmspannung ausgelegt)')
   // Sicherheitsprüfung 25.12.2026: Alles hinter der TVS hält ihre Klemmspannung aus, der Verpolschutz Klemm- plus Betriebsspannung, und alle
   // Lasten hängen dahinter. Grenzen hier unabhängig aus den Datenblättern: UDS bzw. größte Eingangsspannung; Klemmspannung Vishay 88390.
   const UC: Record<string, number> = { 'SMAJ6.0CA': 10.3, SMAJ10CA: 17, SMAJ15CA: 24.4, SMAJ18CA: 29.2, SMAJ20CA: 32.4, SMAJ24CA: 38.9, SMAJ26CA: 42.1, SMAJ28CA: 45.4, SMAJ33CA: 53.3 }
@@ -845,7 +845,7 @@ console.log('Nachtrag: Controller, eigene Antworten, Ausgänge, Motorstrom, Tast
   ok(R('ESP32 mit 1 Lastausgang 3 A für eine Pumpe, 12 V').req.counts.load === 1, '„1 Lastausgang für eine Pumpe" ist eine Last, nicht zwei')
   // Motorstrom: 6 A je Motor sprengt den DRV8833. Zwischen 8 und 16 V übernimmt seit Runde 2 der VNH5019A, sonst bleibt es gesperrt; „9 V DC" ist die Versorgung, nicht die Motorspannung
   const m6 = R('ESP32-S3 mit 2 Motoren je 6 A, 9 V DC')
-  ok(m6.req.motorCurrent === 6 && m6.req.power.source === 'dc' && planDesign(m6.req).blocks.filter(b => b.block.id === 'motor_big').length === 2 && !blk('ESP32-S3 mit 2 Motoren je 6 A, 9 V DC').length && blk('ESP32-S3 mit 2 Motoren je 6 A, 24 V DC').some(b => /^Motorstrom 6 A je Motor/.test(b) && /1,5 A/.test(b) && /12-V-Motoren/.test(b)), '2 Motoren je 6 A: an 9 V mit VNH5019A, an 24 V gesperrt mit Begründung, 9 V DC als Versorgung gelesen')
+  ok(m6.req.motorCurrent === 6 && m6.req.power.source === 'dc' && planDesign(m6.req).blocks.filter(b => b.block.id === 'motor_big').length === 2 && !blk('ESP32-S3 mit 2 Motoren je 6 A, 9 V DC').length && blk('ESP32-S3 mit 2 Motoren je 6 A, 24 V DC').some(b => /^Motorstrom 6 A je Motor/.test(b) && /höchstens 2 A/.test(b) && /12-V-Motoren/.test(b)), '2 Motoren je 6 A: an 9 V mit VNH5019A, an 24 V gesperrt mit Begründung, 9 V DC als Versorgung gelesen')
   ok(!blk('ESP32 mit 2 Motoren je 1 A, 9 V DC').some(b => /^Motorstrom/.test(b)), '2 Motoren je 1 A: keine Motorstrom-Sperre')
   // mehr Taster als der Baukasten kann: nicht stillschweigend gekürzt
   const t6 = planDesign(R('ESP32, 12V DC, 6 Taster').req)

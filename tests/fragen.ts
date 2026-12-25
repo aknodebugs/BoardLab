@@ -55,7 +55,7 @@ const WISHES: [string, string][] = [
   ['ESP32-C3 mit USB-C, Befestigungslöcher M3 und Prüfpunkte', ''],
   ['ESP32-C3 mit USB-C, 4 Bohrungen M3, Beschriftung Version 1.0', ''],
   // Strommessung gibt es jetzt, aber nur an der Klemme: am USB-Eingang ist das eine Entscheidung
-  ['ESP32-C3 mit USB-C und Strommessung INA219', 'exit.strommessung'], ['ESP32-C3 mit Strommessung INA219, 12 V', ''], ['ATmega328P mit RFID-Leser, 12 V', 'exit.rfid'],
+  ['ESP32-C3 mit USB-C und Strommessung INA219', 'exit.strommessung'], ['ESP32-C3 mit Strommessung INA219, 12 V', 'senseCurrent'], ['ATmega328P mit RFID-Leser, 12 V', 'exit.rfid'],
   ['ESP32-C3 mit LiPo 2000 mAh und Tiefentladeschutz', ''],
   ['Türsensor mit Reedkontakt und Knopfzelle, 3 Jahre Laufzeit', 'mcu'],
   ['ESP32 schaltet eine Pumpe 12 V mit 40 W, Kabel 5 m lang', 'switchSide'],

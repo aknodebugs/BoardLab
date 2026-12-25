@@ -9,6 +9,7 @@ import type { Want } from './built'
 import { fpArea, planDesign, type DesignPlan } from './plan'
 import { applyAnswerEx, blockQuestion, controllerInText, checkRequirements, LIMITS, RELAY_STD_A, sharedLoadLimit, missingLabel, normalizeRequirements, openQuestions, type Extra, type Feature, type Question, type Requirements } from './requirements'
 import { mixedLoads } from './relay'
+import { escCount } from './esc'
 import { SENSE_MAX_A } from './sense'
 import { saidIn } from './said'
 
@@ -58,6 +59,8 @@ interface Device { id: DeviceId; title: string; re: RegExp; power?: Partial<Pick
 // ---------- kleine Helfer für die Wirkung ----------
 const withF = (...f: Feature[]) => (r: Requirements): Requirements => ({ ...r, features: [...new Set([...r.features, ...f])] })
 const withX = (...x: Extra[]) => (r: Requirements): Requirements => ({ ...r, extras: [...new Set([...(r.extras ?? []), ...x])] })
+/** Anschlüsse für fertige Regler statt eigener Motorstufen */
+const withEsc = (r: Requirements): Requirements => ({ ...dropMissing(noMotor(r), 'Bürstenlose Motoren'), esc: r.esc ?? escCount(r.summary, r.counts.motor) })
 const noMotor = (r: Requirements): Requirements => { const { motorCurrent: _c, motorVoltage: _v, ...o } = r; return { ...o, features: r.features.filter(f => f !== 'motor'), counts: { ...r.counts, motor: 0 } } }
 /** n Relais auf der Platine; ohne genannten Strom für amps gebaut. Andere Lasten daneben bleiben Lastausgänge */
 const relays = (n: number, amps: number) => (r: Requirements): Requirements => mixedLoads(r.summary) ? loads(n, 0.2)(r) : ({ ...loads(n, 0.2)(r), loadCurrent: 0.2, relayAmps: r.relayAmps ?? ((r.loadCurrent ?? 0) > 0.2 ? r.loadCurrent : amps) })
@@ -82,18 +85,20 @@ export const DEVICES: Device[] = [
         options: [
           { text: `4 kleine Bürstenmotoren, höchstens ${de(LIMITS.brushedA)} A je Motor`, effect: 'Je Motor ein Schalter mit Freilaufdiode auf der Platine, hinter dem Verpolschutz; nur für leichte Zimmerdrohnen. Reicht der Schub? Datenblatt der Motoren prüfen.', set: r => ({ ...withF('motor')(r), counts: { ...r.counts, motor: 4 }, motorCurrent: LIMITS.brushedA, motorDrive: 'single' }) },
           { text: 'Größere Bürstenmotoren (z. B. Baugröße 8520)', effect: `Brauchen im Anlauf mehr als ${de(LIMITS.brushedA)} A (Richtwert 2–3 A): je Motor ein größerer MOSFET mit Freilaufdiode – diese Stufe entsteht von Hand.`, set: noMotor, open: 'Motorstufe für 4 größere Bürstenmotoren', hand: 'place_block "lowside" viermal (N-MOSFET mit Freilaufdiode, bis 3 A), Steuersignale mit schematic_apply an PWM-fähige Controllerpins, Versorgung direkt vom Akku.' },
-          { text: 'Bürstenlose Motoren mit fertigen Reglern (ESC)', effect: 'Die Platine gibt nur Steuersignale aus; die ESC hängen direkt am Akku.', set: r => dropMissing(noMotor(r), 'Bürstenlose Motoren'), open: '4 ESC-Anschlüsse (Signal und Masse)', hand: HAND_HEADER }
+          { text: 'Bürstenlose Motoren mit fertigen Reglern (ESC)', effect: 'Je Regler ein Stecker mit Signal und Masse auf der Platine; die ESC hängen direkt am Akku, dessen Strom nicht über die Platine läuft.', set: withEsc }
         ]
       },
       {
         field: 'drohne.rahmen', prio: 1, question: 'Wird die Platine selbst der Rahmen oder kommt sie in einen vorhandenen?', why: 'Umriss, Löcher und Lage der Motoranschlüsse hängen daran.', suggest: 0,
-        match: [/selbst|platine (?:ist|soll|als|wird)|eigener|(?:der|als) rahmen (?:sein|dienen)/, /25[,.]?5/, /30[,.]?5/], when: (t, r) => !(r.board.w && r.board.h) && !/rahmen|frame/.test(t),
+        match: [/selbst|platine (?:ist|soll|als|wird)|eigener|(?:der|als) rahmen (?:sein|dienen)/, /25[,.]?5/, /30[,.]?5/], when: (t, r) => !r.esc && !(r.board.w && r.board.h) && !/rahmen|frame/.test(t),
         options: [
           { text: 'Platine ist der Rahmen, etwa 90 × 90 mm', effect: 'Mittelteil mit vier Armen, die Motoren stecken in Haltern an den Enden.', set: r => ({ ...r, board: { ...r.board, w: 90, h: 90, holes: { n: 0, d: 'M3' }, frame: { motor: motorSize(r.summary) ?? 7, ...(motorSize(r.summary) ? {} : { guessed: true }) } } }) },
           { text: 'Vorhandener Rahmen, Lochbild 25,5 × 25,5 mm', effect: 'Platine höchstens etwa 34 × 34 mm – eng für ein Funkmodul.', set: r => ({ ...r, board: { ...r.board, w: 34, h: 34, holes: { n: 4, d: 'M3', pitch: 25.5 } } }) },
           { text: 'Vorhandener Rahmen, Lochbild 30,5 × 30,5 mm', effect: 'Platine höchstens etwa 38 × 38 mm.', set: r => ({ ...r, board: { ...r.board, w: 38, h: 38, holes: { n: 4, d: 'M3', pitch: 30.5 } } }) }
         ]
       },
+      { field: 'esc.bec', prio: 2, question: 'Woher bekommt die Platine ihren Strom, und was ist mit den 5 V an den ESC-Steckern?', why: 'Viele Regler geben am mittleren Pin 5 V aus (BEC). Mehrere davon dürfen nie verbunden sein.', suggest: 0, match: [/eigen|klemme|akku|nicht|offen/, /\bbec\b|\besc 1\b/], when: (_t, r) => !!r.esc, options: [{ text: 'eigene Versorgung der Platine, 5 V der ESC nicht verbunden', effect: 'mittlerer Pin offen', set: r => { const { escBec: _b, ...o } = r; return o } }, { text: 'BEC von ESC 1 (5 V) versorgt die Platine', effect: 'keine Versorgungsklemme; nur für Regler mit BEC, mindestens 1 A (Richtwert)', set: r => ({ ...r, escBec: true, power: { source: 'dc', vMin: 4.5, vMax: 5.5 } }) }] },
+      { field: 'esc.rahmen', prio: 1, question: 'Wie wird die Steuerplatine befestigt?', why: 'Mit fertigen Reglern sitzt die Platine auf einem gekauften Rahmen; das Lochbild gibt ihre Größe vor.', suggest: 0, match: [/frei|egal|4 löcher/, /30[,.]?5/, /25[,.]?5/, /selbst|platine (?:ist|soll|als|wird)/], when: (_t, r) => !!r.esc && !(r.board.w && r.board.h), options: [{ text: 'freie Größe, 4 Löcher M3 in den Ecken', set: r => ({ ...r, board: { ...r.board, holes: r.board.holes?.pitch ? r.board.holes : { n: 4, d: 'M3' } } }) }, { text: 'Lochbild 30,5 × 30,5 mm', effect: 'Platine höchstens etwa 38 × 38 mm – eng für ein Funkmodul.', set: r => ({ ...r, board: { ...r.board, w: 38, h: 38, holes: { n: 4, d: 'M3', pitch: 30.5 } } }) }, { text: 'Lochbild 25,5 × 25,5 mm', effect: 'Platine höchstens etwa 34 × 34 mm – sehr eng für ein Funkmodul.', set: r => ({ ...r, board: { ...r.board, w: 34, h: 34, holes: { n: 4, d: 'M3', pitch: 25.5 } } }) }, { text: 'Die Platine soll selbst der Rahmen sein', open: 'Rahmen mit Armen für bürstenlose Motoren', hand: 'Den Rahmen mit Armen baut BoardLab nur für kleine Bürstenmotoren mit Schaltern auf der Platine. Für bürstenlose Motoren einen gekauften Rahmen nehmen.' }] },
       { field: 'drohne.imu', prio: 2, question: 'Woher kommt die Lageregelung?', why: 'Ohne Lagesensor (Beschleunigung und Drehrate) fliegt sie nicht stabil.', suggest: 0, options: [{ text: 'Lagesensor direkt auf der Platine (LSM6DS3TR-C)', effect: 'sechs Achsen am I²C-Bus; mit I²C ist die Regelrate auf etwa 1 kHz begrenzt (Richtwert)', set: withX('imu') }, { text: 'Lagesensor als Modul am I²C-Stecker', effect: 'Modul fest und möglichst in der Mitte befestigen', set: withF('i2c') }] },
       { field: 'drohne.funk', prio: 2, question: 'Womit wird gesteuert?', why: 'Reichweite und Anschluss.', suggest: 0, options: [{ text: 'Handy über WLAN', effect: 'kurze Reichweite, kein weiteres Teil', set: withF('wifi') }, { text: 'Fernsteuerung mit Empfänger', open: 'Anschluss für den RC-Empfänger', hand: HAND_HEADER }] },
       { field: 'drohne.akkustand', prio: 2, question: 'Akkuspannung messen?', why: 'Damit sie rechtzeitig landet und der Akku nicht tiefentladen wird.', suggest: 0, options: [{ text: 'Ja, Akkuspannung messen', set: withX('vsense') }, { text: 'Nein, Akkustand nicht messen', info: true, effect: 'kein Schutz vor Tiefentladung' }] }
@@ -248,6 +253,7 @@ interface Exit { field: string; question: string; why: string; options: Opt[]; m
 const STOP: Opt = { text: 'So nicht bauen, Entwurf beenden (nicht baubar)' }
 /** Was statt eines fehlenden Bausteins geht: Stichwort → Auswege vor „ohne bauen" */
 const INSTEAD: Record<string, Opt[]> = {
+  'Bürstenlose Motoren': [{ text: 'fertige Regler (ESC) anschließen: Signal und Masse je Motor', effect: 'je Regler eine 3-polige Stiftleiste; der Motorstrom läuft nicht über die Platine', set: withEsc }],
   Display: [{ text: 'OLED mit I²C am I²C-Stecker (4 Pins)', effect: 'fertiges Modul, kein weiterer Baustein nötig', set: withF('i2c') }],
   'Timer- und Logikschaltungen': [{ text: 'Zeitablauf in der Firmware des Controllers', set: r => isAvailable(r.mcu) ? r : { ...r, mcu: 'esp32c3' } }],
   Netzspannung: [{ text: 'nur Kleinspannung auf der Platine, Netzseite mit fertigen geprüften Geräten', effect: '230 V kommen nicht auf die Platine: fertiges Netzteil, geprüftes Relais- oder Messmodul im Gehäuse, Anschluss durch eine Elektrofachkraft', drop: 'Netzspannung' }]
@@ -377,8 +383,8 @@ function dress(q: Question, req: Requirements, text: string): DesignQuestion {
       const why = strip ? 'Adressierbare Streifen laufen mit 5 V: Vom 5-V-Netzteil geht der Strom direkt durch (bis 10 A), ein Regler auf der Platine schafft dafür nur 2 A.' : p?.why ?? 'Bestimmt Regler, Stecker und Schutz.', u = req.motorVoltage ?? req.loadVoltage ?? 0
       // Nennt der Wunsch eine Spannung, die zur Auswahl steht, ist sie der Vorschlag – nicht der übliche Wert des Geräts
       const volts = [...low(wanted(text)).matchAll(/(?<![\d,.])(\d+(?:[.,]\d+)?)\s*-?\s*v(?:olt)?\b/g)].map(x => x[1].replace('.', ',')), named = m.options.filter(o => volts.some(v => new RegExp(`(?:^|[ (])${v} V`).test(o))), fits = named.find(o => /^Netzteil/.test(o)) ?? named[0]
-      const suggest = /obere Grenze/.test(q.question) ? '' : fits ?? (strip ? 'Netzteil 5 V' : u > 18 ? 'Netzteil 24 V' : u > 9 ? 'Netzteil 12 V' : p?.suggest ?? 'USB-C (5 V)')
-      return { ...m, prio: 1, why: fits ? `${why} Im Wunsch ${named.length > 1 ? 'stehen mehrere Spannungen' : `steht ${volts.find(v => fits.includes(v + ' V'))} V`}.` : why, suggest: m.options.includes(suggest) ? suggest : '', effects: m.options.map(o => /USB/.test(o) ? 'höchstens 3 A, zugleich zum Programmieren' : /Akku/.test(o) && !/\dS/.test(o) ? 'mit Laderegler; Funk nur kurz einschalten' : /3S/.test(o) ? 'zu viel Spannung für die kleinen Motortreiber' : /24/.test(o) ? 'üblich im Schaltschrank' : '') }
+      const suggest = /obere Grenze/.test(q.question) ? '' : fits ?? (strip ? 'Netzteil 5 V' : req.esc && m.options.includes('Akku 3S LiPo (11,1 V)') ? 'Akku 3S LiPo (11,1 V)' : u > 18 ? 'Netzteil 24 V' : u > 9 ? 'Netzteil 12 V' : p?.suggest ?? 'USB-C (5 V)')
+      return { ...m, prio: 1, why: fits ? `${why} Im Wunsch ${named.length > 1 ? 'stehen mehrere Spannungen' : `steht ${volts.find(v => fits.includes(v + ' V'))} V`}.` : why, suggest: m.options.includes(suggest) ? suggest : '', effects: m.options.map(o => /USB/.test(o) ? 'höchstens 3 A, zugleich zum Programmieren' : /Akku/.test(o) && !/\dS/.test(o) ? 'mit Laderegler; Funk nur kurz einschalten' : /3S/.test(o) ? req.esc ? 'speist die Platine über die Klemme; die ESC hängen direkt am Akku' : 'zu viel Spannung für die kleinen Motortreiber' : /24/.test(o) ? 'üblich im Schaltschrank' : '') }
     }
     case 'mcu': {
       const want = !dev.length || dev.some(d => d.id === 'drohne' || d.id === 'motor') ? 'ESP32-S3' : dev.some(d => d.id === 'audio') ? 'ESP32 (WROOM-32)' : dev.some(d => d.id === 'netzteil') ? '' : dev.some(d => d.id === 'akkusensor') ? 'ESP32-C3' : 'ESP32-S3'

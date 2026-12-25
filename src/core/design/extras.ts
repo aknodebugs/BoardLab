@@ -398,7 +398,7 @@ export function inputFeedBlock(vMax: number): CircuitBlock {
   return {
     id: 'di_feed', title: `Speisung der Eingänge (PTC ${de(p.hold, 2)} A)`, descr: 'Versorgung für Schalter und Sensoren an den Eingängen, mit rückstellender Sicherung.',
     parts: [{ key: 'F', symbol: 'Device:Polyfuse', value: `PTC ${de(p.hold, 2)}A/${p.volts}V`, footprint: 'Fuse:Fuse_1812_4532Metric', lcsc: p.lcsc, at: [0, 0], rot: 90, board: [0, 0, 90] }],
-    nets: [{ name: 'V_FEED', kind: 'power', pins: ['F.1'] }, { name: 'DI_V', kind: 'port', pins: ['F.2'], descr: 'Speisung der Kontakte' }],
+    nets: [{ name: 'V_FEED', kind: 'power', pins: ['F.1'] }, { name: 'DI_FUSED', kind: 'port', pins: ['F.2'], descr: 'Speisung der Kontakte' }],
     notes: [`Bei einem Kurzschluss der Leitung nach Masse löst die PTC aus und erholt sich nach dem Beheben. Haltestrom ${de(p.hold, 2)} A.`]
   }
 }

@@ -15,6 +15,9 @@ process.env.BOARDLAB_LIB ??= join(resolve(fileURLToPath(new URL('.', import.meta
 const SAY: Record<string, (string | null)[]> = {
   'drohne.motor': ['Drohne mit 4 kleinen Motoren', 'Drohne mit 4 Bürstenmotoren 8520', 'Drohne mit bürstenlosen Motoren'],
   'drohne.rahmen': ['Drohne, die Platine soll der Rahmen sein', 'Drohne mit Lochbild 25,5 mm', 'Drohne mit Lochbild 30,5 mm'],
+  'esc.bec': [null, 'Drohne mit 4 ESC, versorgt vom BEC'],
+  'esc.rahmen': [null, 'Drohne mit ESC und Lochbild 30,5 mm', 'Drohne mit ESC und Lochbild 25,5 mm', 'Drohne mit ESC, die Platine soll der Rahmen sein'],
+  'eingang.art': ['ESP32 an 24 V mit 2 Endschaltern', 'ESP32 an 24 V, 2 Eingänge von der SPS'],
   'drohne.imu': ['Drohne mit Lagesensor auf der Platine', 'Drohne, Gyro als Modul'],
   'drohne.funk': ['Drohne, gesteuert mit dem Handy', 'Drohne mit RC-Fernsteuerung'],
   'drohne.akkustand': ['Drohne, Akkuspannung messen', 'Drohne ohne Akkumessung'],
@@ -56,7 +59,7 @@ const SAY: Record<string, (string | null)[]> = {
   bestueckung: ['Bestückung vom Fertiger', 'von Hand löten']
 }
 /** Zahlen liest der Parser selbst; beim Budget gibt es nichts zu wählen */
-const PARSED = ['motorCurrent', 'railCurrent', 'budget']
+const PARSED = ['motorCurrent', 'railCurrent', 'senseCurrent', 'budget']
 
 console.log('Jede Frage, jede Antwort')
 {

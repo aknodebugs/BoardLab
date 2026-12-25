@@ -46,7 +46,7 @@ const CONV: Record<string, { in: string; out: string; text: string; v?: [number,
   vsys_feed: { in: 'VFEED', out: 'VSYS', text: 'über die Schottky-Diode SS14', drop: 0.4 }
 }
 /** Steckverbinder, die nur anschließen und keine Verbraucher sind. */
-const PLUG = /^(pwr_in|usbc|j_bat|j_vmot|j_out|j_sense)$/
+const PLUG = /^(pwr_in|usbc|j_bat|j_vmot|j_out|j_sense|j_esc\d)$/
 
 /**
  * Baut den Versorgungsbaum aus den geplanten Bausteinen. currents = Strom je Netz (A) aus der Strombilanz des Plans.

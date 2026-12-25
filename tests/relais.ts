@@ -58,7 +58,7 @@ console.log('Garagentor')
 const tor = build('Ich brauche eine Steuerung für mein Garagentor').b
 {
   const k = tor.footprints.find(f => /^K\d/.test(f.ref)), sides = isolatedSides(tor), nr = netRules(tor), rel = sides.find(s => s.kind === 'relay')
-  ok(!!k && /G5V-1 DC24/.test(k.value) && rel?.nets.length === 3 && sides.some(s => s.kind === 'input'), `Relais mit drei freien Kontakten, Eingänge getrennt (${k?.value})`)
+  ok(!!k && /G5V-1 DC24/.test(k.value) && rel?.nets.length === 3 && !sides.some(s => s.kind === 'input') && tor.nets.includes('DI_FUSED'), `Relais mit drei freien Kontakten; Endlagen als trockene Kontakte, aus der Platine gespeist (${k?.value})`)
   ok(!!rel && rel.nets.every(n => nr[n].allLayers && nr[n].clearance === RELAY_GAP) && crossClearance(nr, rel.nets[0], rel.nets[1]) === 0, 'Trennabstand als Netzklasse über alle Lagen, nicht zwischen den Kontakten desselben Relais')
   const e = errors(tor); ok(!e.length, `keine Regelfehler ${e.slice(0, 2).join('; ')}`)
   const ql = layoutQuality(tor); ok(ql.notJudged.some(t => /getrennten Seiten/.test(t)) && !ql.findings.some(f => /DI_|REL1_/.test(f.text) && /Massefläche|Stromschleife/.test(f.text)), 'Bewertung verlangt keine Masse unter der getrennten Seite und sagt, dass sie dort nicht misst')

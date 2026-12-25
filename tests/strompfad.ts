@@ -64,7 +64,7 @@ console.log('Akku über dem Strom des DW01A')
 {
   const p = P('ESP32-C3 am Akku mit 1 Lastausgang 3 A').plan, bb = netsOf(p, 'buckboost3v3'), f = p.blocks.find(b => b.block.id === 'bat_fuse')
   ok(!has(p, 'bat_guard') && !!f && netsOf(p, 'j_bat').has('V_BAT_IN') && netsOf(p, 'bat_rev').has('V_BAT_RAW') && !netsOf(p, 'j_bat').has('V_BAT_RAW'), `${p.netCurrents.VBAT} A: ${f?.block.parts[0].value} zwischen Akkuklemme und Verpolschutz`)
-  ok(bb.get('BB_EN')?.join() === 'U.EN,U2.~{RESET}' && !bb.get('VSYS_BAT')?.includes('U.EN') && UVLO.lo >= 2.8, 'Spannungswächter MAX809S schaltet den Regler unter 2,93 V ab')
+  ok(bb.get('BB_EN')?.join() === 'U.EN' && netsOf(p, 'bat_watch').get('BB_EN')?.join() === 'U.~{RESET}' && netsOf(p, 'bat_watch').has('VSYS_BAT') && !bb.get('VSYS_BAT')?.includes('U.EN') && UVLO.lo >= 2.8, 'Spannungswächter MAX809S schaltet den Regler unter 2,93 V ab')
   const small = P('Akku-Sensor mit ESP32-C3, LiPo').plan
   ok(has(small, 'bat_guard') && !has(small, 'bat_fuse') && !netsOf(small, 'buckboost3v3').has('BB_EN') && small.netCurrents.VBAT <= GUARD_A, 'kleiner Strom: weiter DW01A, kein zweiter Wächter')
   ok(BAT_FUSES.every(x => batFuseFor(x.amps * 0.75) === x) && batFuseFor(12) === undefined, 'Sicherung dauernd höchstens zu 75 % ausgelastet')
@@ -74,7 +74,7 @@ console.log('Akku über dem Strom des DW01A')
 console.log('Eingänge')
 {
   const w = 'ESP32-C3 an 24 V mit 2 Endschaltern', dry = P(w, { inputKind: 'dry' }).plan, sig = P(w, { inputKind: 'signal' }).plan
-  ok([...netsOf(dry, 'j_di').keys()].join() === 'DI_V,DI1_IN,DI2_IN,GND' && netsOf(dry, 'di_feed').has('VIN') && !netsOf(dry, 'input').has('DI_COM'), 'trockener Kontakt: Speisung, Eingänge und Masse an einer Klemme')
+  ok([...netsOf(dry, 'j_di').keys()].join() === 'DI_FUSED,DI1_IN,DI2_IN,GND' && netsOf(dry, 'di_feed').has('VIN') && !netsOf(dry, 'input').has('DI_COM'), 'trockener Kontakt: Speisung, Eingänge und Masse an einer Klemme')
   ok(netsOf(sig, 'j_di').has('DI_COM') && !netsOf(sig, 'j_di').has('GND') && !has(sig, 'di_feed'), 'fremde Signale: weiter getrennt mit eigenem Bezug')
   ok(P('ESP32-S3 an 24 V mit 8 potentialfreien Kontakteingängen', { inputKind: 'dry', extras: ['inputs'], counts: { led: 0, load: 0, motor: 0, input: 8 } }).plan.blocks.filter(b => /^j_di/.test(b.block.id)).length === 2, '8 Kontakte: zwei Klemmen, jede mit Speisung und Masse')
   const q = parseRequirements(w), g = briefing(q.req, q.known, w).questions.find(x => x.field === 'eingang.art')
@@ -87,8 +87,16 @@ console.log('Motoren, Busse')
   ok(pull.has('MOT_FAULT') && pull.has('+3V3'), 'Fehlermeldung des DRV8833 mit Pull-up auf der Platine')
   ok(P('ESP32-S3 mit CAN und RS-485 an 12 V').plan.blocks.filter(b => b.block.id === 'busprotect').length === 2, 'CAN und RS-485 bekommen ihre TVS von selbst')
 }
+console.log('Fertige Regler (ESC)')
+{
+  const t = 'Drohne mit ESP32-S3 und 4 ESC, bürstenlose Motoren, 3S LiPo', q = parseRequirements(t), a = catalogAnswer(q.req, 'drohne.motor', 'Bürstenlose Motoren mit fertigen Reglern (ESC)')!.req, p = planDesign(a)
+  ok(a.esc === 4 && !p.blocking.length && [1, 2, 3, 4].every(k => [...netsOf(p, `j_esc${k}`).keys()].join() === `ESC${k},GND`) && p.gpio.filter(g => /^ESC\d$/.test(g.signal)).length === 4, '4 Stecker mit Signal und Masse, 5 V offen, 4 PWM-Pins')
+  ok(!has(p, 'motor_ls') && p.decisions.some(d => /nicht über die Platine verteilt/.test(d.risks.join())), 'kein Motorstrom über die Platine, und das steht da')
+  const b = planDesign(catalogAnswer(a, 'esc.bec', 'BEC von ESC 1 (5 V) versorgt die Platine')!.req)
+  ok(!has(b, 'pwr_in') && netsOf(b, 'j_esc1').get('VIN_RAW')?.join() === 'J.2' && !netsOf(b, 'j_esc2').has('VIN_RAW') && has(b, 'revpol') && !b.blocking.length, 'BEC als Quelle: nur ESC 1 speist, hinter TVS und Verpolschutz')
+}
 console.log('Gebaut')
-for (const [t, more] of [['Strommessung bis 10 A bei 12 V mit INA219 und ESP32-C3', {}], ['ESP32-C3 an 24 V mit 2 Endschaltern reed', {}], ['ESP32-C3 am Akku mit 1 Lastausgang 3 A', {}]] as [string, object][]) {
+for (const [t, more] of [['Strommessung bis 10 A bei 12 V mit INA219 und ESP32-C3', {}], ['ESP32-C3 an 24 V mit 2 Endschaltern reed', {}], ['ESP32-C3 am Akku mit 1 Lastausgang 3 A', {}], ['Drohne mit ESP32-S3 und 4 ESC, bürstenlose Motoren, 3S LiPo', {}]] as [string, object][]) {
   const s = new Session(), r = s.buildDesign({ text: t, approval: 'decide', ...more }) as unknown as { routing: { open_after: number } }
   const e = runDrc(s.board!).violations.filter(v => v.severity === 'error').map(v => v.text)
   ok(r.routing.open_after === 0 && !e.length, `${t}: ${r.routing.open_after} offen, ${e.length} Fehler ${e.slice(0, 2).join(' | ')}`)

@@ -9,7 +9,8 @@ import { CONTACT_VMAX, RELAY_GAP, relayBlock, relayDesign } from './relay'
 import { motorBigBlock, VNH5019 } from './bridge'
 import { currentSenseBlock, rfidBlock, senseFor, SENSE_MAX_A } from './sense'
 import { BUCK_HV, BUCK_VMAX, buckHvBlock, revpolBlock, revpolDesign, type RevDesign } from './entry'
-import { batFetFor, BAT_FETS, BAT_MAX_A, batFuseFor, batteryFuseBlock, batteryGuardBlock, batteryPlugBlock, bme280Block, brushedBlock, buckBoostBlock, BUCKBOOST_A, chargerBlock, DRV8871, GUARD_A, imuBlock, JST_PH_MAX, ledStripBlock, UVLO, motorDriver, motorHvBlock, oledBlock, PIXEL_MA, qwiicBlock, sdBlock } from './modules'
+import { escPlugBlock, escPullBlock } from './esc'
+import { batFetFor, BAT_FETS, BAT_MAX_A, batFuseFor, batteryFuseBlock, batteryGuardBlock, batteryPlugBlock, batteryWatchBlock, bme280Block, brushedBlock, buckBoostBlock, BUCKBOOST_A, chargerBlock, DRV8871, GUARD_A, imuBlock, JST_PH_MAX, ledStripBlock, UVLO, motorDriver, motorHvBlock, oledBlock, PIXEL_MA, qwiicBlock, sdBlock } from './modules'
 import { usbSerial33 } from './usbSerial'
 import { supplyTree, type SupplyTree } from './supply'
 import { ipc2221Width } from '../checks'
@@ -51,6 +52,8 @@ const SENSE_FREE_A = 5
 const LOAD_UNFUSED = 'Die Last hängt ungesichert am Eingang – bei externen Geräten eine Sicherung vorsehen.'
 
 // ---------- generierte Bausteine ----------
+/** Aufschrift eines Steckverbinders: Die Prüfungen lesen daran, ob er speist oder versorgt wird */
+const named = (value: string, b: CircuitBlock): CircuitBlock => ({ ...b, parts: b.parts.map(p => ({ ...p, value })) })
 /** Pull-up für die gemeinsame Open-Drain-Fehlermeldung der DRV8833 (ein interner Pull-up am Controller fehlt während des Starts) */
 function faultPullBlock(): CircuitBlock {
   return {
@@ -288,7 +291,8 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     })
   } else if (source === 'dc') {
     IN = 'VIN'
-    add(connectorBlock('pwr_in', 'Versorgungseingang', 'terminal', [x.has('protect') ? 'VIN_EXT' : 'VIN_RAW', 'GND'], ['Pin 1 = Plus, Pin 2 = Masse – auf dem Bestückungsdruck kennzeichnen.']), `Gleichspannungseingang ${de(vMin)}–${de(vMax)} V über Schraubklemme`)
+    if (req.esc && req.escBec) add(escPlugBlock(1, x.has('protect') ? 'VIN_EXT' : 'VIN_RAW'), 'Regler 1: Steuersignal, sein BEC speist die Platine mit 5 V')
+    else add(connectorBlock('pwr_in', 'Versorgungseingang', 'terminal', [x.has('protect') ? 'VIN_EXT' : 'VIN_RAW', 'GND'], ['Pin 1 = Plus, Pin 2 = Masse – auf dem Bestückungsdruck kennzeichnen.']), `Gleichspannungseingang ${de(vMin)}–${de(vMax)} V über Schraubklemme`)
     // Eingangsschutz zwischen Klemme und Verpolschutz; die Sicherung wird nach der Strombilanz ausgelegt (unten ersetzt)
     if (x.has('protect')) { protect = true; add(protectBlock(vMax, 0.5), 'Sicherung und TVS-Diode direkt hinter der Klemme') }
     else if (pickTvs(vMax)) add(tvsBlock(vMax), 'TVS-Diode an der Klemme: Auf ihre Klemmspannung sind alle Bauteile dahinter ausgelegt')
@@ -726,6 +730,20 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       risks: ['Ohne Messwiderstände an AISEN/BISEN gibt es keine einstellbare Strombegrenzung – Anlauf- und Blockierstrom des Motors gegen 2 A Spitze prüfen.', 'Das Wärmepad flächig an Masse mit Vias zur Unterseite, sonst schaltet der Treiber thermisch ab.', 'Bürstenmotoren stören: 100 nF direkt an die Motorklemmen.']
     })
   }
+  if (req.esc) {
+    for (let k = 1; k <= req.esc; k++) {
+      if (!blocks.some(b => b.block.id === `j_esc${k}`)) add(escPlugBlock(k), `Anschluss für Regler ${k}`)
+      signals.push({ signal: `ESC${k}`, why: `Regler ${k}: Steuersignal (PWM 1–2 ms oder DShot), beim Start Low`, need: 'pwm' })
+    }
+    add(escPullBlock(req.esc), 'Halten die Regler still, solange der Controller startet')
+    if (req.board.frame) warnings.push('Der Rahmen mit Armen entsteht nur mit Bürstenmotoren und Schaltern auf der Platine – mit fertigen Reglern wird die Platine rechteckig.')
+    decisions.push({
+      topic: 'Bürstenlose Motoren', choice: `${req.esc} Anschlüsse für fertige Regler (ESC), je 3-polig: Signal, +5 V ${req.escBec ? '(nur an ESC 1 verbunden: Sein BEC speist die Platine)' : '(nicht verbunden)'}, Masse`,
+      why: 'Ein fertiger Regler übernimmt Leistungsstufe, Kommutierung und Schutz. Die Platine gibt das Steuersignal mit 3,3 V aus; 10 kΩ nach Masse halten es beim Start ruhig. Üblich sind Impulse von 1 bis 2 ms (50–490 Hz) oder digital DShot 150/300/600 (Richtwerte, die Firmware legt das Protokoll fest).',
+      alternatives: ['4-in-1-ESC mit Sammelstecker: Belegung nach dessen Blatt auf die vier Signale verdrahten'],
+      risks: ['Der Akku wird nicht über die Platine verteilt: Strom und Kabelquerschnitt hängen von Motor, Propeller und Regler ab und sind nicht genannt. Die ESC direkt oder über eine Verteilerplatine an den Akku anschließen, Sicherung oder Stecker dafür auslegen.', 'Ob der Regler 3,3 V sicher als High erkennt, steht im Blatt des gewählten Typs; sonst einen Pegelwandler (74AHCT1G125) dazwischensetzen.', 'Signalleitung und Masse zusammen führen, nicht neben den Motorleitungen.']
+    })
+  }
   if (relay && req.counts.load > 0) {
     const n = req.counts.load, t = relay.type, rail = relay.rail === 'in' ? IN : relay.rail === '5V' ? five || '+5V' : '+3V3', amps = req.relayAmps!
     for (let k = 1; k <= n; k++) {
@@ -878,8 +896,8 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       signals.push({ signal: `DI${k}`, why: `Eingang ${k}: geschlossener Kontakt = Low`, need: 'in' })
     }
     const per = n > 7 ? 4 : n
-    for (let a = 0, j = 1; a < n; a += per, j++) add(connectorBlock(j > 1 ? `j_di${j}` : 'j_di', 'Eingänge', 'terminal', ['DI_V', ...Array.from({ length: Math.min(per, n - a) }, (_, i) => `DI${a + i + 1}_IN`), 'GND'], ['Pin 1 = Speisung, letzter Pin = Masse. Kontakt zwischen Pin 1 und dem Eingang anschließen.']), 'Klemme für die Kontakte')
-    currents.DI_V = 0.01 * n
+    for (let a = 0, j = 1; a < n; a += per, j++) add(connectorBlock(j > 1 ? `j_di${j}` : 'j_di', 'Eingänge', 'terminal', ['DI_FUSED', ...Array.from({ length: Math.min(per, n - a) }, (_, i) => `DI${a + i + 1}_IN`), 'GND'], ['Pin 1 = Speisung, letzter Pin = Masse. Kontakt zwischen Pin 1 und dem Eingang anschließen.']), 'Klemme für die Kontakte')
+    currents.DI_FUSED = 0.01 * n
     decisions.push({
       topic: 'Eingänge', choice: `${n} Eingänge für trockene Kontakte (Endschalter, Taster, Reed), gespeist aus ${from} über eine PTC; Speisung und Masse an der Klemme`,
       why: 'Ein Endschalter hat keine eigene Spannung. Mit der Speisung an der Klemme genügen zwei Drähte je Kontakt, ohne Brücken. Die Optokoppler bleiben als Schutz vor Störungen auf langen Leitungen; galvanisch getrennt sind die Eingänge dabei bewusst nicht.',
@@ -946,7 +964,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       ? `${signals.length} Signale, aber nur ${free.length} sichere GPIOs – ohne Pin: ${lost.map(s => s.signal).join(', ')}.`
       : `${signals.length} Signale, aber der ${MC} hat nur ${free.length} frei vergebbare Pins – ohne passenden Pin: ${lost.map(s => `${s.signal} (braucht ${NEED_TEXT[needOf(s)]}, davon gibt es ${choice(s)})`).join(', ')}. Weniger Funktionen wählen oder einen Controller mit mehr Pins nehmen.`)
     // Das Modul steht vor den Peripherie-Bausteinen, aber nach der Versorgung – so liest sich der Schaltplan von links nach rechts
-    const at = blocks.findIndex(b => !/^(usbc|pwr_in|protect|tvs|revpol|revpol_z|isense|lipo|bat_guard|bat_rev|bat_fuse|j_bat|buck5v|buck3v3|ldo3v3|ldo3v3_lp|buckboost3v3|vsys_feed)$/.test(b.block.id))
+    const at = blocks.findIndex(b => !/^(usbc|pwr_in|protect|tvs|revpol|revpol_z|isense|lipo|bat_guard|bat_rev|bat_fuse|bat_watch|j_bat|buck5v|buck3v3|ldo3v3|ldo3v3_lp|buckboost3v3|vsys_feed)$/.test(b.block.id))
     // Steckmodul: Es speist entweder über seine USB-Buchse (VBUS-Pin liefert 5 V, VSYS bleibt offen) oder wird über VSYS
     // gespeist (VBUS bleibt offen). VBUS bleibt auch offen, wenn sonst nichts an diesem Netz hängt.
     const vbusUsed = blocks.some(b => b.block.nets.some(n => (b.rename[n.name] ?? n.name) === 'VBUS'))
@@ -1010,7 +1028,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   if (source === 'dc' && x.has('isense') && !(loadSum || motorOnIn)) {
     senseOut = req.senseCurrent ?? SENSE_FREE_A
     const at = blocks.findIndex(b => b.block.id === 'isense')
-    if (at >= 0) blocks.splice(at + 1, 0, { block: connectorBlock('j_sense', 'Last hinter der Strommessung', 'terminal', [IN, 'GND'], ['Pin 1 = Plus zur Last (gemessen), Pin 2 = Masse. Die Last ist hier nicht einzeln abgesichert.'], senseOut), rename: {}, why: `Hier wird die gemessene Last angeschlossen (bis ${de(senseOut)} A)` })
+    if (at >= 0) blocks.splice(at + 1, 0, { block: named('LAST/GND', connectorBlock('j_sense', 'Last hinter der Strommessung', 'terminal', [IN, 'GND'], ['Pin 1 = Plus zur Last (gemessen), Pin 2 = Masse. Die Last ist hier nicht einzeln abgesichert.'], senseOut)), rename: {}, why: `Hier wird die gemessene Last angeschlossen (bis ${de(senseOut)} A)` })
     const d = decisions.find(q => q.topic === 'Strommessung')
     if (d) { d.choice += `, Last an eigener Klemme (bis ${de(senseOut)} A)`; if (!req.senseCurrent) d.risks.unshift(`Kein Strom genannt: Der Weg zur Last ist für ${de(senseOut)} A ausgelegt.`) }
   }
@@ -1030,10 +1048,10 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     // Über dem Strom des DW01A: Spannungswächter am Regler (Steuerung und damit Motoren aus) und Schmelzsicherung in der Plusleitung.
     // Im Drohnenrahmen legt der Rahmen den Akkuweg fest; dort gehört die Sicherung in die Akkuleitung.
     const bb = blocks.findIndex(b => b.block.id === 'buckboost3v3'), fuse = guard ? undefined : batFuseFor(a), onFrame = !!req.board.frame, onBoard = !!fuse && !onFrame
-    if (!guard && bb >= 0) blocks[bb] = { ...blocks[bb], block: buckBoostBlock(true) }
     if (onBoard) currents.V_BAT_IN = a
     blocks[gi] = { ...blocks[gi], block: batteryGuardBlock(a) }
     blocks[ji] = { ...blocks[ji], block: plug ? batteryPlugBlock(guard ? 'BAT_N' : 'GND') : connectorBlock('j_bat', 'Akkuanschluss', 'terminal', ['V_BAT_RAW', guard ? 'BAT_N' : 'GND'], ['Pin 1 = Pluspol, Pin 2 = Minuspol der Zelle.'], a), rename: onBoard ? { V_BAT_RAW: 'V_BAT_IN' } : {} }
+    if (!guard && bb >= 0) { blocks[bb] = { ...blocks[bb], block: buckBoostBlock(true) }; blocks.splice(bb + 1, 0, { block: batteryWatchBlock(), rename: { ...blocks[bb].rename }, why: 'Schaltet Regler, Controller und Motoren bei leerer Zelle ab' }) }
     if (onBoard) blocks.splice(gi, 0, { block: batteryFuseBlock(a), rename: {}, why: 'Öffnet bei Kurzschluss auf der Platine; der DW01A trägt diesen Strom nicht' })
     if (!fet) stop(`Akku: ${de(a)} A liegen über dem, was der Verpolschutz vor der Zelle trägt (${BAT_FETS[1].type}, ${de(BAT_MAX_A)} A) – weniger Strom je Motor oder Last einplanen.`)
     cellDec.choice = `Eine Li-Ion-/LiPo-Zelle (3,0–4,2 V) an ${plug ? 'einem Stecker JST PH' : 'einer Schraubklemme'}, Verpolschutz ${(fet ?? BAT_FETS[1]).type}${guard ? ', Schutz gegen Tiefentladung und Kurzschluss (DW01A)' : ''}, Laden mit Lastpfad über BQ24074 (0,49 A)`
@@ -1113,7 +1131,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     currents.VIN_RAW = iTot
     if (ptc) currents.VIN_EXT = iTot
     else {
-      const ci = blocks.findIndex(b => b.block.id === 'pwr_in')
+      const ci = blocks.findIndex(b => b.block.id === 'pwr_in' || req.escBec && b.block.id === 'j_esc1')
       if (ci >= 0) blocks[ci] = { ...blocks[ci], rename: { ...blocks[ci].rename, VIN_EXT: 'VIN_RAW' } }
     }
     if (!tvs) stop(`Eingangsschutz: Für ${de(vMax)} V gibt es keine passende TVS im Sortiment (bis 36 V).`)

@@ -38,7 +38,7 @@ export function pinText(board: Board, net: number, volts = netVoltages(board)): 
   if ((m = /^\+?(\d+)V(\d*)$/.exec(n))) return `+${m[1]}${m[2] ? ',' + m[2] : ''}V`
   // Nennwert, nicht der Höchstwert, mit dem die Prüfungen rechnen; am Netz vor Sicherung und Verpolschutz gilt der von VIN
   const nom = (k: string) => Object.entries(board.netVolts ?? {}).find(([x]) => bare(x) === k)?.[1].nom
-  if (/^(VIN|VIN_RAW|VIN_EXT|DI_V)$/.test(n)) { const v = nom(n) ?? nom('VIN') ?? nom('VIN_RAW') ?? nom('VIN_EXT') ?? volts.get(net)?.v; return v ? `+${de(v)}V` : n === 'DI_V' ? 'E+' : 'VIN' }
+  if (/^(VIN|VIN_RAW|VIN_EXT|DI_FUSED)$/.test(n)) { const v = nom(n) ?? nom('VIN') ?? nom('VIN_RAW') ?? nom('VIN_EXT') ?? volts.get(net)?.v; return v ? `+${de(v)}V` : n === 'DI_FUSED' ? 'E+' : 'VIN' }
   if (n === 'VBUS') return '+5V'
   if (/^(VBAT|V_BAT_RAW|V_BAT_IN)$/.test(n)) return 'BAT+'
   if (n === 'BAT_N') return 'BAT-'
