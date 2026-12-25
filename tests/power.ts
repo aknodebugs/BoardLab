@@ -138,6 +138,9 @@ let lowSize = ''
   ok(!!st && st.side === 'low' && st.channels.length === 4 && r.power!.switching === 'Minus (Low-Side)', `Leistungsstufe: ${st?.side}, ${st?.channels.length} Kanäle`)
   const firm = (b.pours ?? []).filter(p => p.firm)
   ok(firm.filter(p => p.net === st.bus).map(p => p.layer).sort().join() === 'B.Cu,F.Cu' && firm.length === 8 && firm.filter(p => p.net === st.feed!.raw).length === 1 && firm.filter(p => b.nets[p.net] === 'GND' && p.layer === 'F.Cu').length === 1, 'Schiene auf der Unterseite über die Klemmenreihe mit Anschluss oben am Verpolschutz, 4 Ausgangsflächen oben, Massefläche oben über den Source-Pads')
+  // Sicherheitsprüfung: Verpolschutz, Klemmspannung und Überspannungsschutz ohne Beanstandung (Lasten hinter den MOSFETs, 80-V-Typ, 60-V-Regler)
+  const safe = designReview(b).filter(f => f.severity !== 'info' && /^(tvs-clamp|reverse-polarity|cable-tvs|derate-vds|hotplug-voltage)$/.test(f.rule))
+  ok(!safe.length && !!st.feed && st.feed.refs.length === 4, `24 V: keine Warnung zu Verpolung und Klemmspannung, ${st.feed?.refs.length} MOSFETs im Verpolschutz${safe.length ? ' – ' + safe[0].title : ''}`)
   // Masse-Rückweg: Source-Pads sitzen in der Massefläche, der Weg zur Einspeisung ist gemessen und trägt den ganzen Strom
   const gp = powerPaths(b, st).filter(p => p.net === 'GND')
   ok(gp.length >= 3 && gp.some(p => p.name === 'Masse → Einspeisung' && p.amps === st.busAmps) && gp.every(p => p.ok && p.layer === 'F.Cu'), 'Masse-Rückweg gemessen: ' + gp.map(p => `${p.name} ${p.have}/${p.need}`).join(', '))
@@ -163,10 +166,10 @@ console.log('6 × 3 A Minus geschaltet mit ESP32-S3: 70 µm Kupfer, Wärmevias i
   const usb = b.footprints.find(f => /USB_C/.test(f.lib))!, sh = usb.pads.filter(p => p.num === 'SH')
   ok(sh.length === 4 && sh.every(p => padRing(p) >= 0.254 && p.drill!.d === 0.6 && [1.2, 1.7].includes(p.drill!.w!)) && /Restring für 2 oz/.test(r.copper ?? ''), `USB-C-Schirmlaschen: Ring ${sh.map(p => padRing(p).toFixed(3)).join('/')} mm, Bohrung unverändert, im Bericht genannt`)
   ok(r.routing.open_after === 0 && e.length === 0, `verlegt, Regelprüfung ohne Fehler${e.length ? ' – ' + e.length + ': ' + e[0].text : ''}`)
-  // Ob das Layout gut genug ist, sagt seit 0.9 die Layoutnote (quality.ts), nicht diese Prüfung. Mit den 24 V aus dem Plan stehen drei
-  // wahre Hinweise da (30-V-MOSFETs an 26,4 V, Restkapazität am Reglereingang, Überschwingen beim Einstecken); die Sperren bleiben frei.
+  // Ob das Layout gut genug ist, sagt seit 0.9 die Layoutnote (quality.ts), nicht diese Prüfung. Früher standen hier
+  // drei Hinweise (30-V-MOSFETs an 26,4 V, Restkapazität am Reglereingang, Überschwingen beim Einstecken) – die Bausteine sind jetzt danach gewählt.
   const sc = scoreDesign(b), rules = designReview(b).filter(f => f.severity === 'warn').map(f => f.rule)
-  ok(sc.score >= 75 && sc.gates.every(g => g.ok && g.checked !== false) && ['derate-vds', 'mlcc-dc-bias', 'hotplug-voltage'].every(r => rules.includes(r)), `Prüfpunkte ${sc.score}, keine Sperre, Hinweise zu den 24 V: ${rules.join(', ')}`)
+  ok(sc.score >= 75 && sc.gates.every(g => g.ok && g.checked !== false) && !['derate-vds', 'mlcc-dc-bias', 'hotplug-voltage', 'tvs-clamp', 'cable-tvs'].some(r => rules.includes(r)), `Prüfpunkte ${sc.score}, keine Sperre, keine Hinweise zu Spannungsfestigkeit und Eingang; übrig: ${rules.join(', ')}`)
 }
 {
   // Gegenprobe ohne Anheben: dieselben Laschen mit 0,2 mm Ring sind bei 2 oz ein Fehler, bei 1 oz nur ein Hinweis

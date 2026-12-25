@@ -32,7 +32,7 @@ export interface CircuitBlock {
   notes: string[]
 }
 
-const R = 'Resistor_SMD:R_0603_1608Metric', C6 = 'Capacitor_SMD:C_0603_1608Metric', C8 = 'Capacitor_SMD:C_0805_2012Metric'
+const R = 'Resistor_SMD:R_0603_1608Metric', C6 = 'Capacitor_SMD:C_0603_1608Metric', C8 = 'Capacitor_SMD:C_0805_2012Metric', C12 = 'Capacitor_SMD:C_1210_3225Metric'
 
 export const BLOCKS: CircuitBlock[] = [
   {
@@ -62,8 +62,8 @@ export const BLOCKS: CircuitBlock[] = [
     id: 'ldo3v3', title: '3,3 V Längsregler (AMS1117, 1 A)', descr: 'Einfacher Regler von 5 V auf 3,3 V mit Ein- und Ausgangskondensator.',
     parts: [
       { key: 'U', symbol: 'Regulator_Linear:AMS1117-3.3', value: 'AMS1117-3.3', footprint: 'Package_TO_SOT_SMD:SOT-223-3_TabPin2', lcsc: 'C6186', at: [0, 0], board: [0, 0, 0] },
-      { key: 'C1', symbol: 'Device:C', value: '10µF', footprint: C8, lcsc: 'C15850', at: [-8, 2], board: [-6, 0, 90] },
-      { key: 'C2', symbol: 'Device:C', value: '22µF', footprint: C8, lcsc: 'C45783', at: [8, 2], board: [6, 0, 90] }
+      { key: 'C1', symbol: 'Device:C', value: '10µF/25V', footprint: C8, lcsc: 'C15850', at: [-8, 2], board: [-6, 0, 90] },
+      { key: 'C2', symbol: 'Device:C', value: '22µF/25V', footprint: C8, lcsc: 'C45783', at: [8, 2], board: [6, 0, 90] }
     ],
     nets: [
       { name: '+5V', kind: 'power', pins: ['U.VI', 'C1.1'], descr: 'Eingang 4,75–12 V' },
@@ -80,11 +80,11 @@ export const BLOCKS: CircuitBlock[] = [
     id: 'buck3v3', title: '3,3 V Abwärtsregler (AP63203, 2 A)', descr: 'Schaltregler von 3,8–32 V auf feste 3,3 V mit Spule, Bootstrap- und Stützkondensatoren.',
     parts: [
       { key: 'U', symbol: 'Regulator_Switching:AP63203WU', value: 'AP63203WU', footprint: 'Package_TO_SOT_SMD:TSOT-23-6', lcsc: 'C780769', at: [0, 0], board: [0, 0, 0] },
-      { key: 'C1', symbol: 'Device:C', value: '10µF/50V', footprint: C8, lcsc: 'C440198', at: [-10, 0], board: [-4, 0, 90] },
+      { key: 'C1', symbol: 'Device:C', value: '10µF/50V', footprint: C12, lcsc: 'C138687', at: [-10, 0], board: [-4.7, 0, 90] },
       { key: 'C2', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [10, 0], board: [0.5, -3, 0] },
       { key: 'L', symbol: 'Device:L', value: '4,7µH', footprint: 'Inductor_SMD:L_Cenker_CKCS5040', lcsc: 'C354606', at: [14, 0], board: [6, -1, 0] },
-      { key: 'C3', symbol: 'Device:C', value: '22µF', footprint: C8, lcsc: 'C45783', at: [18, 0], board: [11.5, -2, 90] },
-      { key: 'C4', symbol: 'Device:C', value: '22µF', footprint: C8, lcsc: 'C45783', at: [22, 0], board: [11.5, 1.5, 90] }
+      { key: 'C3', symbol: 'Device:C', value: '22µF/25V', footprint: C8, lcsc: 'C45783', at: [18, 0], board: [11.5, -2, 90] },
+      { key: 'C4', symbol: 'Device:C', value: '22µF/25V', footprint: C8, lcsc: 'C45783', at: [22, 0], board: [11.5, 1.5, 90] }
     ],
     nets: [
       { name: 'VIN', kind: 'power', pins: ['U.IN', 'U.EN', 'C1.1'], descr: 'Eingang 3,8–32 V' },
@@ -105,8 +105,8 @@ export const BLOCKS: CircuitBlock[] = [
     parts: [
       { key: 'U', symbol: 'RF_Module:ESP32-S3-WROOM-1', value: 'ESP32-S3-WROOM-1', footprint: 'RF_Module:ESP32-S3-WROOM-1', lcsc: 'C2913202', at: [0, 0], board: [0, 0, 0] },
       { key: 'R1', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-12, 0], board: [-12, 2, 90] },
-      { key: 'C1', symbol: 'Device:C', value: '1µF', footprint: C6, lcsc: 'C15849', at: [-16, 0], board: [-12, 5.5, 90] },
-      { key: 'C2', symbol: 'Device:C', value: '10µF', footprint: C8, lcsc: 'C15850', at: [-20, 0], board: [-12, -5, 90] },
+      { key: 'C1', symbol: 'Device:C', value: '1µF/50V', footprint: C6, lcsc: 'C15849', at: [-16, 0], board: [-12, 5.5, 90] },
+      { key: 'C2', symbol: 'Device:C', value: '10µF/25V', footprint: C8, lcsc: 'C15850', at: [-20, 0], board: [-12, -5, 90] },
       { key: 'C3', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-24, 0], board: [-12, -1.7, 90] },
       { key: 'R2', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-28, 0], board: [-12, 9, 90] },
       { key: 'SW1', symbol: 'Switch:SW_Push', value: 'RESET', footprint: 'Button_Switch_SMD:SW_SPST_B3U-1000P', lcsc: 'C231329', at: [-14, 8], board: [-17, 3, 90] },
@@ -133,8 +133,8 @@ export const BLOCKS: CircuitBlock[] = [
       // ohne LCSC-Nummer: Die Bestellnummer hängt an der Flash-Größe (N4/N8/N16) und ist nicht gegen das Sortiment geprüft
       { key: 'U', symbol: 'RF_Module:ESP32-WROOM-32E', value: 'ESP32-WROOM-32E', footprint: 'RF_Module:ESP32-WROOM-32E', at: [0, 0], board: [0, 0, 0] },
       { key: 'R1', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-14, 0], board: [-12, 2.2, 90] },
-      { key: 'C1', symbol: 'Device:C', value: '1µF', footprint: C6, lcsc: 'C15849', at: [-18, 0], board: [-12, 5.5, 90] },
-      { key: 'C2', symbol: 'Device:C', value: '10µF', footprint: C8, lcsc: 'C15850', at: [-22, 0], board: [-12, -4.4, 90] },
+      { key: 'C1', symbol: 'Device:C', value: '1µF/50V', footprint: C6, lcsc: 'C15849', at: [-18, 0], board: [-12, 5.5, 90] },
+      { key: 'C2', symbol: 'Device:C', value: '10µF/25V', footprint: C8, lcsc: 'C15850', at: [-22, 0], board: [-12, -4.4, 90] },
       { key: 'C3', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-26, 0], board: [-12, -1.1, 90] },
       { key: 'R2', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-30, 0], board: [-12, 8.8, 90] },
       { key: 'SW1', symbol: 'Switch:SW_Push', value: 'RESET', footprint: 'Button_Switch_SMD:SW_SPST_B3U-1000P', lcsc: 'C231329', at: [-16, 8], board: [-17, 3, 90] },
@@ -161,8 +161,8 @@ export const BLOCKS: CircuitBlock[] = [
       // ohne LCSC-Nummer: hängt an der Flash-Größe (N4/H4) und ist nicht gegen das Sortiment geprüft
       { key: 'U', symbol: 'RF_Module:ESP32-C3-WROOM-02', value: 'ESP32-C3-WROOM-02', footprint: 'RF_Module:ESP32-C3-WROOM-02', at: [0, 0], board: [0, 0, 0] },
       { key: 'R1', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-14, 0], board: [-12, 1.9, 90] },
-      { key: 'C1', symbol: 'Device:C', value: '1µF', footprint: C6, lcsc: 'C15849', at: [-18, 0], board: [-12, 5.2, 90] },
-      { key: 'C2', symbol: 'Device:C', value: '10µF', footprint: C8, lcsc: 'C15850', at: [-22, 0], board: [-12, -4.8, 90] },
+      { key: 'C1', symbol: 'Device:C', value: '1µF/50V', footprint: C6, lcsc: 'C15849', at: [-18, 0], board: [-12, 5.2, 90] },
+      { key: 'C2', symbol: 'Device:C', value: '10µF/25V', footprint: C8, lcsc: 'C15850', at: [-22, 0], board: [-12, -4.8, 90] },
       { key: 'C3', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-26, 0], board: [-12, -1.4, 90] },
       { key: 'R2', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-30, 0], board: [12, 3.6, 90] },
       { key: 'R3', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-34, 0], board: [12, -3.3, 90] },
@@ -195,7 +195,7 @@ export const BLOCKS: CircuitBlock[] = [
       { key: 'R1', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-14, 0], board: [-11.5, 1.7, 90] },
       { key: 'R2', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-18, 0], board: [-11.5, 5.1, 90] },
       { key: 'C1', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-22, 0], board: [-11.5, 8.5, 90] },
-      { key: 'C2', symbol: 'Device:C', value: '10µF', footprint: C8, lcsc: 'C15850', at: [-26, 0], board: [-11.5, -5.2, 90] },
+      { key: 'C2', symbol: 'Device:C', value: '10µF/25V', footprint: C8, lcsc: 'C15850', at: [-26, 0], board: [-11.5, -5.2, 90] },
       { key: 'C3', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-30, 0], board: [-11.5, -1.7, 90] },
       { key: 'R3', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-34, 0], board: [11.5, 5.1, 90] },
       { key: 'R4', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-38, 0], board: [11.5, 1.7, 90] },
@@ -307,11 +307,11 @@ export const BLOCKS: CircuitBlock[] = [
     id: 'buck5v', title: '5 V Abwärtsregler (AP63205, 2 A)', descr: 'Schaltregler von 5,5–32 V auf feste 5 V, z. B. für Servos, LED-Streifen oder einen nachgeschalteten 3,3-V-Regler.',
     parts: [
       { key: 'U', symbol: 'Regulator_Switching:AP63205WU', value: 'AP63205WU', footprint: 'Package_TO_SOT_SMD:TSOT-23-6', lcsc: 'C2071056', at: [0, 0], board: [0, 0, 0] },
-      { key: 'C1', symbol: 'Device:C', value: '10µF/50V', footprint: C8, lcsc: 'C440198', at: [-10, 0], board: [-4, 0, 90] },
+      { key: 'C1', symbol: 'Device:C', value: '10µF/50V', footprint: C12, lcsc: 'C138687', at: [-10, 0], board: [-4.7, 0, 90] },
       { key: 'C2', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [10, 0], board: [0.5, -3, 0] },
       { key: 'L', symbol: 'Device:L', value: '4,7µH', footprint: 'Inductor_SMD:L_Cenker_CKCS5040', lcsc: 'C354606', at: [14, 0], board: [6, -1, 0] },
-      { key: 'C3', symbol: 'Device:C', value: '22µF', footprint: C8, lcsc: 'C45783', at: [18, 0], board: [11.5, -2, 90] },
-      { key: 'C4', symbol: 'Device:C', value: '22µF', footprint: C8, lcsc: 'C45783', at: [22, 0], board: [11.5, 1.5, 90] }
+      { key: 'C3', symbol: 'Device:C', value: '22µF/25V', footprint: C8, lcsc: 'C45783', at: [18, 0], board: [11.5, -2, 90] },
+      { key: 'C4', symbol: 'Device:C', value: '22µF/25V', footprint: C8, lcsc: 'C45783', at: [22, 0], board: [11.5, 1.5, 90] }
     ],
     nets: [
       { name: 'VIN', kind: 'power', pins: ['U.IN', 'U.EN', 'C1.1'], descr: 'Eingang 5,5–32 V' },
@@ -369,8 +369,8 @@ export const BLOCKS: CircuitBlock[] = [
     id: 'lipo', title: 'Li-Ion-Laderegler (MCP73831, 500 mA)', descr: 'Lädt eine Li-Ion-/LiPo-Zelle aus 5 V; Lade-LED zeigt den Ladevorgang an.',
     parts: [
       { key: 'U', symbol: 'Battery_Management:MCP73831-2-OT', value: 'MCP73831-2-OT', footprint: 'Package_TO_SOT_SMD:SOT-23-5', lcsc: 'C424093', at: [0, 0], board: [0, 0, 0] },
-      { key: 'C1', symbol: 'Device:C', value: '10µF', footprint: C8, lcsc: 'C15850', at: [-10, 2], board: [-3.6, 0, 90] },
-      { key: 'C2', symbol: 'Device:C', value: '10µF', footprint: C8, lcsc: 'C15850', at: [10, 2], board: [3.6, 0, 90] },
+      { key: 'C1', symbol: 'Device:C', value: '10µF/25V', footprint: C8, lcsc: 'C15850', at: [-10, 2], board: [-3.6, 0, 90] },
+      { key: 'C2', symbol: 'Device:C', value: '10µF/25V', footprint: C8, lcsc: 'C15850', at: [10, 2], board: [3.6, 0, 90] },
       { key: 'R1', symbol: 'Device:R', value: '2k', footprint: R, lcsc: 'C22975', at: [6, 6], board: [0, 3, 0] },
       { key: 'R2', symbol: 'Device:R', value: '1k', footprint: R, lcsc: 'C21190', at: [-14, 2], board: [-2, -3, 0] },
       { key: 'D', symbol: 'Device:LED', value: 'rot', footprint: 'LED_SMD:LED_0603_1608Metric', lcsc: 'C2286', at: [-14, 8], rot: 90, board: [2, -3, 0] }
@@ -393,7 +393,7 @@ export const BLOCKS: CircuitBlock[] = [
     id: 'motor', title: 'Motortreiber (DRV8833, 2 × 1,5 A)', descr: 'Zwei H-Brücken für zwei DC-Motoren oder einen bipolaren Schrittmotor, 2,7–10,8 V.',
     parts: [
       { key: 'U', symbol: 'Driver_Motor:DRV8833PWP', value: 'DRV8833PWP', footprint: 'Package_SO:HTSSOP-16-1EP_4.4x5mm_P0.65mm_EP3.4x5mm_Mask2.46x2.31mm_ThermalVias', lcsc: 'C50506', at: [0, 0], board: [0, 0, 0] },
-      { key: 'C1', symbol: 'Device:C', value: '10µF', footprint: C8, lcsc: 'C15850', at: [-12, 0], board: [-5, 0, 90] },
+      { key: 'C1', symbol: 'Device:C', value: '10µF/25V', footprint: C8, lcsc: 'C15850', at: [-12, 0], board: [-5, 0, 90] },
       { key: 'C2', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-16, 0], board: [-7, 0, 90] },
       { key: 'C3', symbol: 'Device:C', value: '2,2µF', footprint: C6, lcsc: 'C23630', at: [12, 0], board: [5, 0, 90] },
       { key: 'C4', symbol: 'Device:C', value: '10n', footprint: C6, lcsc: 'C57112', at: [16, 0], board: [7, 0, 90] }

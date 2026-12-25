@@ -4,12 +4,12 @@
 // Die Zahlen in den Texten kommen aus denselben Grenzen wie die Prüfung (LIMITS), damit Text und Schaltung zusammenpassen.
 import { BLOCKS, type BlockNet, type CircuitBlock } from '../schematic/blocks'
 import { checkRequirements, LIMITS, LOAD_SWITCH, type Requirements } from './requirements'
-import { COOL_CM2, DT_MAX, F_PWM, flybackDiode, loadCapBlock, loadCapFor, pfetRth, GATE_DRIVER, highSideDesign, highsideBlock, loadKind, lowsideBlock, lowsideFet, NFETS, PFET, PFET60, RDS_HOT, terminalFor, TERMINALS } from './loads'
+import { COOL_CM2, DT_MAX, F_PWM, flybackDiode, loadCapBlock, loadCapFor, pfetRth, GATE_DRIVER, highSideDesign, highsideBlock, loadKind, lowsideBlock, lowsideFet, NFETS, PFET, PFET60, RDS_HOT, terminalFor, TERMINAL_SHARE, TERMINALS } from './loads'
 import { BUCK_HV, BUCK_VMAX, buckHvBlock, revpolBlock, revpolDesign, type RevDesign } from './entry'
 import { supplyTree, type SupplyTree } from './supply'
 import { ipc2221Width } from '../checks'
 import { availableControllers, controllerById, type Controller, type PinCap } from './controllers'
-import { busProtectBlock, buttonBlock, inputBlock, pickDivider, pickFuse, pickPtc, pickTvs, preampBlock, preampGain, protectBlock, PTC_MARGIN, ptcMax, pwrledBlock, signalBlock, signalSensitivity, smaBlock, surgeVolts, vsenseBlock } from './extras'
+import { busProtectBlock, buttonBlock, inputBlock, pickDivider, pickFuse, pickPtc, pickTvs, preampBlock, preampGain, protectBlock, PTC_MARGIN, ptcMax, pwrledBlock, signalBlock, signalSensitivity, smaBlock, surgeVolts, tvsBlock, vsenseBlock } from './extras'
 
 export interface PlannedBlock { block: CircuitBlock; rename: Record<string, string>; why: string }
 export interface Decision { topic: string; choice: string; why: string; alternatives: string[]; risks: string[] }
@@ -259,18 +259,18 @@ export function planDesign(req: Requirements): DesignPlan {
     add(connectorBlock('pwr_in', 'Versorgungseingang', 'terminal', [x.has('protect') ? 'VIN_EXT' : 'VIN_RAW', 'GND'], ['Pin 1 = Plus, Pin 2 = Masse – auf dem Bestückungsdruck kennzeichnen.']), `Gleichspannungseingang ${de(vMin)}–${de(vMax)} V über Schraubklemme`)
     // Eingangsschutz zwischen Klemme und Verpolschutz; die Sicherung wird nach der Strombilanz ausgelegt (unten ersetzt)
     if (x.has('protect')) { protect = true; add(protectBlock(vMax, 0.5), 'Sicherung und TVS-Diode direkt hinter der Klemme') }
+    else if (pickTvs(vMax)) add(tvsBlock(vMax), 'TVS-Diode an der Klemme: Auf ihre Klemmspannung sind alle Bauteile dahinter ausgelegt')
     // Platzhalter: MOSFET und Zahl stehen erst nach der Strombilanz fest (unten ersetzt)
     add(revpolBlock(revpolDesign(vMin, vMax, 0.5)), 'Verpolschutz zwischen Klemme und Schaltung')
     // Risiken je nach Eingangsschutz: mit TVS an der Klemme keine Aufforderung, eine zu setzen – aber ehrlich sagen, was
     // ihre Klemmspannung trifft. Das hängt von allen Bausteinen am Eingang ab und steht deshalb erst am Ende fest
     // (inputSpikeRisk); ohne TVS gleich hier der Hinweis, eine zu setzen. Ohne Eingangsschutz der Hinweis auf fehlende Sicherung.
-    const noTvsRisk = `Ohne TVS-Diode ist die Höhe von Eingangsspitzen nicht begrenzt; bei Bordnetz oder langen Leitungen eine ${pickTvs(vMax)?.type ?? 'TVS'} an die Klemme setzen (die Bauteile dahinter sind auf ihre Klemmspannung ausgelegt).`
     supplyDec = {
-      topic: 'Versorgung', choice: `Schraubklemme 2-polig (5,08 mm) für ${de(vMin)}–${de(vMax)} V mit Verpolschutz durch P-Kanal-MOSFET`,
+      topic: 'Versorgung', choice: `Schraubklemme 2-polig (5,08 mm) für ${de(vMin)}–${de(vMax)} V ${x.has('protect') ? '' : `, Überspannungsschutz (TVS ${pickTvs(vMax)?.type ?? '–'}) an der Klemme,`} mit Verpolschutz durch P-Kanal-MOSFET`,
       why: 'Eine Klemme nimmt Litzen bis 1,5 mm² sicher auf.',
       alternatives: ['Hohlstecker 5,5/2,1 mm für Steckernetzteile', 'Schottky-Diode als einfacher Verpolschutz, wenn 0,5 V Abfall und die Wärme nicht stören'],
       // mit Eingangsschutz kommt der Sicherungs-Hinweis erst nach dessen Auslegung (PTC eingesetzt oder nicht)
-      risks: x.has('protect') && pickTvs(vMax) ? [] : [noTvsRisk, ...(x.has('protect') ? [] : ['Keine Sicherung vorgesehen – bei Fremdversorgung eine Feinsicherung oder PTC in VIN_RAW ergänzen.'])]
+      risks: x.has('protect') && pickTvs(vMax) ? [] : [...(x.has('protect') ? [] : ['Keine Sicherung vorgesehen – bei Fremdversorgung eine Feinsicherung oder PTC in VIN_RAW ergänzen.'])]
     }
     decisions.push(supplyDec)
     if (usbMcu) {
@@ -720,7 +720,7 @@ export function planDesign(req: Requirements): DesignPlan {
       ? `${signals.length} Signale, aber nur ${free.length} sichere GPIOs – ohne Pin: ${lost.map(s => s.signal).join(', ')}.`
       : `${signals.length} Signale, aber der ${MC} hat nur ${free.length} frei vergebbare Pins – ohne passenden Pin: ${lost.map(s => `${s.signal} (braucht ${NEED_TEXT[needOf(s)]}, davon gibt es ${choice(s)})`).join(', ')}. Weniger Funktionen wählen oder einen Controller mit mehr Pins nehmen.`)
     // Das Modul steht vor den Peripherie-Bausteinen, aber nach der Versorgung – so liest sich der Schaltplan von links nach rechts
-    const at = blocks.findIndex(b => !/^(usbc|pwr_in|revpol|revpol_z|lipo|j_bat|buck5v|buck3v3|ldo3v3|ldo3v3_lp|vsys_feed)$/.test(b.block.id))
+    const at = blocks.findIndex(b => !/^(usbc|pwr_in|protect|tvs|revpol|revpol_z|lipo|j_bat|buck5v|buck3v3|ldo3v3|ldo3v3_lp|vsys_feed)$/.test(b.block.id))
     // Steckmodul: Es speist entweder über seine USB-Buchse (VBUS-Pin liefert 5 V, VSYS bleibt offen) oder wird über VSYS
     // gespeist (VBUS bleibt offen). VBUS bleibt auch offen, wenn sonst nichts an diesem Netz hängt.
     const vbusUsed = blocks.some(b => b.block.nets.some(n => (b.rename[n.name] ?? n.name) === 'VBUS'))
@@ -779,8 +779,8 @@ export function planDesign(req: Requirements): DesignPlan {
   // jede Ader trägt die Hälfte. Mehr als das Doppelte geht mit Klemmen des Baukastens nicht.
   if (source === 'dc') {
     const iTerm = currents.VIN_RAW, big = TERMINALS[TERMINALS.length - 1], ci = blocks.findIndex(b => b.block.id === 'pwr_in')
-    if (ci >= 0 && iTerm > TERMINALS[0].amps) {
-      const first = blocks[ci].block.nets[0].name, double = iTerm > big.amps
+    if (ci >= 0 && iTerm > TERMINALS[0].amps * TERMINAL_SHARE) {
+      const first = blocks[ci].block.nets[0].name, double = iTerm > big.amps * TERMINAL_SHARE
       const t = double ? big : terminalFor(iTerm)
       blocks[ci] = {
         ...blocks[ci],
@@ -863,12 +863,15 @@ export function planDesign(req: Requirements): DesignPlan {
     // Frühere Entscheidungen an die tatsächliche Sicherung anpassen
     if (!ptc) supplyDec?.risks.push(`Keine Sicherung auf der Platine (für ${de(iTot, 2)} A passt keine PTC, siehe Eingangsschutz) – ${fuseText}.`)
     if (ptc && loadDec) loadDec.risks = loadDec.risks.map(t => t === LOAD_UNFUSED ? `Die Lasten sichert nur die PTC ${de(ptc.hold, 2)} A des Eingangsschutzes gemeinsam ab, nicht jeder Ausgang einzeln – bei externen Geräten je Ausgang eine Sicherung vorsehen.` : t)
+  }
+  const tvs = source === 'dc' ? pickTvs(vMax) : undefined
+  if (tvs) {
     // Spitzen bis zur Klemmspannung der TVS: Erst jetzt stehen alle Bausteine am Eingang fest – als erstes Risiko der Versorgung
-    if (tvs && supplyDec) supplyDec.risks.unshift(inputSpikeRisk(tvs, IN, blocks, rev!))
+    if (supplyDec) supplyDec.risks.unshift(inputSpikeRisk(tvs, IN, blocks, rev!))
     // Dieselbe Spitze bei den Lastausgängen: Deren Sätze zur Dauerspannung („ausreichend") gelten nicht für sie – die
     // betroffenen Bauteile des Lastschalters dort nennen, gleich hinter dem Satz zur Freilaufdiode
-    const lowHit = tvs && loadDec ? overClamp(tvs.vc, IN, blocks.filter(b => b.block.id === 'lowside' || b.block.id === 'highside')) : []
-    if (tvs && loadDec && lowHit.length) {
+    const lowHit = loadDec ? overClamp(tvs.vc, IN, blocks.filter(b => b.block.id === 'lowside' || b.block.id === 'highside')) : []
+    if (loadDec && lowHit.length) {
       const at = loadDec.risks.findIndex(t => /^Die SS\d\d sperrt/.test(t)) + 1 || loadDec.risks.length
       loadDec.risks.splice(at, 0, `Eingangsspitzen bis rund ${de(tvs.vc, 0)} V (Klemmspannung der TVS ${tvs.type}) liegen über ${lowHit.length > 1 ? 'den Spannungsgrenzen' : 'der Spannungsgrenze'} von ${listDe(ratingNames(lowHit).map((n, i) => `${n} (${de(lowHit[i].vmax)} V)`))} – Abhilfe siehe Versorgung.`)
     }

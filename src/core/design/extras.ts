@@ -83,6 +83,11 @@ export function pickFuse(amps: number): number | undefined {
  * VIN_RAW, und die Klemme muss ebenfalls auf VIN_RAW gehen (plan.ts benennt sie um). Die Sicherung gehört dann als
  * Schmelzsicherung in einen Halter.
  */
+/** Nur die TVS-Diode an der Klemme: gehört zu jedem Gleichspannungseingang – alle Teile dahinter sind auf ihre Klemmspannung ausgelegt. */
+export function tvsBlock(vMax: number): CircuitBlock {
+  const b = protectBlock(vMax, 1e3), d = b.parts[0].value
+  return { ...b, id: 'tvs', title: `Überspannungsschutz (TVS ${d})`, descr: `Bidirektionale TVS-Diode ${d} an der Versorgungsklemme (400 W).`, notes: b.notes.filter(n => !/^Keine PTC/.test(n)) }
+}
 export function protectBlock(vMax: number, amps: number): CircuitBlock {
   // über 36 V gibt es keine passende – dann die größte (plan.ts meldet das als Sperre)
   const tvs = pickTvs(vMax) ?? pickTvs(TVS_SMAJ[TVS_SMAJ.length - 1][0])!

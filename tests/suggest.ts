@@ -42,7 +42,7 @@ const ids = (t: string) => { const r = suggest(req(t), t); return { all: r.list.
 {
   const base = req('ESP32 Steuerung 24 V mit 2 Relais')
   const p = costOf(base, { ...base, extras: ['protect'] })
-  ok(p.parts === 2 && p.perBoard > 0.05 && p.perBoard < 1 && p.oneTime === 3 && /Preferred/.test(p.detail), `Eingangsschutz: 2 Teile mehr, nur die PTC kostet Rüstgebühr (TVS ist Preferred), ${fmtCost(p)} (${p.detail})`)
+  ok(p.parts === 1 && p.perBoard > 0.05 && p.perBoard < 1 && p.oneTime === 3 && /Extended/.test(p.detail), `Eingangsschutz: ein Teil mehr (die PTC; die TVS gehört zu jeder Klemme), ${fmtCost(p)} (${p.detail})`)
   const sig = { ...base, extras: ['signal' as const] }
   const sma = costOf(sig, { ...sig, extras: ['signal', 'sma'] })
   ok(sma.parts === 0 && /entfällt/.test(sma.detail) && /SMA-Buchse/.test(sma.detail), `SMA statt Stiftleiste: getauscht, nicht doppelt gezählt (${sma.detail})`)

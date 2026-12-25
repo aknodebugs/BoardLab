@@ -345,7 +345,7 @@ console.log('Schaltungsfunde: Signaleingang, PTC-Auslegung, Schutz-Risiken')
   ok(!/Keine Sicherung vorgesehen|TVS-Diode an die Klemme setzen/.test(risks(pOn, 'Versorgung')) && /SMAJ15CA/.test(risks(pOn, 'Versorgung')), 'Versorgung mit Eingangsschutz: kein „Keine Sicherung"/„TVS setzen", TVS genannt')
   ok(!/Kein Überspannungsschutz/.test(risks(pOn, 'CAN-Bus')) && /PSM712/.test(risks(pOn, 'CAN-Bus')), 'CAN mit Busschutz: kein „Kein Überspannungsschutz"')
   ok(!/Kein Überspannungsschutz/.test(risks(pOn, 'RS-485')) && /PSM712/.test(risks(pOn, 'RS-485')), 'RS-485 mit Busschutz: kein „Kein Überspannungsschutz"')
-  ok(/Keine Sicherung vorgesehen/.test(risks(pOff, 'Versorgung')) && /eine SMAJ15CA an die Klemme/.test(risks(pOff, 'Versorgung')) && /Kein Überspannungsschutz/.test(risks(pOff, 'CAN-Bus')) && /Kein Überspannungsschutz/.test(risks(pOff, 'RS-485')), 'ohne Ergänzungen: die Hinweise bleiben')
+  ok(/Keine Sicherung vorgesehen/.test(risks(pOff, 'Versorgung')) && has(pOff, 'tvs') && !has(pOff, 'protect') && /Kein Überspannungsschutz/.test(risks(pOff, 'CAN-Bus')) && /Kein Überspannungsschutz/.test(risks(pOff, 'RS-485')), 'ohne Ergänzungen: die Hinweise bleiben, die TVS an der Klemme gehört trotzdem dazu (alles dahinter ist auf ihre Klemmspannung ausgelegt)')
   // Sicherheitsprüfung 25.12.2026: Alles hinter der TVS hält ihre Klemmspannung aus, der Verpolschutz Klemm- plus Betriebsspannung, und alle
   // Lasten hängen dahinter. Grenzen hier unabhängig aus den Datenblättern: UDS bzw. größte Eingangsspannung; Klemmspannung Vishay 88390.
   const UC: Record<string, number> = { 'SMAJ6.0CA': 10.3, SMAJ10CA: 17, SMAJ15CA: 24.4, SMAJ18CA: 29.2, SMAJ20CA: 32.4, SMAJ24CA: 38.9, SMAJ26CA: 42.1, SMAJ28CA: 45.4, SMAJ33CA: 53.3 }
@@ -607,7 +607,7 @@ console.log('Ehrlichkeit: fehlt im Baukasten, Versorgungsplatine, Abdeckung')
   for (const t of ['Spannungsregler 12 V auf 5 V für Raspberry Pi', 'Lüftersteuerung für den Raspberry Pi, 5 V USB', '5-V-Versorgung für einen Arduino Uno aus 12 V, Spannungsregler', 'ESP32 mit UART zum Arduino Nano, USB-C'])
     ok(!P(t).req.missing, `Zielgerät: kein „Anderer Mikrocontroller" – „${t}" (${lbl(t)})`)
   const rp = flow('Spannungsregler 12 V auf 5 V für Raspberry Pi')
-  ok(rp.plan.blocking.length === 0 && rp.ids.join() === 'pwr_in,revpol_z,buck5v,j_out' && rp.cov.complete, `5 V für den Raspberry Pi: baubar (${rp.ids.join(', ')})`)
+  ok(rp.plan.blocking.length === 0 && rp.ids.join() === 'pwr_in,tvs,revpol_z,buck5v,j_out' && rp.cov.complete, `5 V für den Raspberry Pi: baubar (${rp.ids.join(', ')})`)
   ok(!P('Relaisplatine für Arduino Uno, 12 V').known.includes('mcu'), 'Zielgerät „für Arduino" entscheidet den Mikrocontroller nicht (wird gefragt)')
   // der Controller auf der Platine steht jetzt im Feld mcu (Katalog) und hält über die Prüfung an, nicht mehr als „fehlt"-Satz
   const mcuOf = (t: string) => P(t).req.mcu
@@ -751,7 +751,7 @@ console.log('High-Side-Lastausgang, Versorgungsbaum, Spannungsteiler, Wechselspa
   const jin = dp.blocks.find(b => b.block.id === 'pwr_in')!.block, jl = dp.blocks.find(b => b.block.id === 'j_load1')!.block
   ok(/MKDS-3-4-5\.08/.test(jin.parts[0].footprint) && jin.nets.find(n => n.name === 'GND')!.pins.length === 2 && /MKDS-1,5-2-5\.08/.test(jl.parts[0].footprint) && jl.nets.map(n => n.name).join() === 'LOAD1_P,GND',
     'Klemmen nach Strom: Eingang 24,5 A über MKDS 3 mit doppeltem Plus und doppelter Masse, Last 6 A über MKDS 1,5 (geschaltetes Plus / Masse)')
-  ok(terminalFor(6).series === 'MKDS-1,5' && terminalFor(13.5).series === 'MKDS-1,5' && terminalFor(14).series === 'MKDS-3' && terminalFor(30).series === 'MKDS-3', 'terminalFor: bis 13,5 A MKDS 1,5, darüber MKDS 3')
+  ok(terminalFor(6).series === 'MKDS-1,5' && terminalFor(10.8).series === 'MKDS-1,5' && terminalFor(11).series === 'MKDS-3' && terminalFor(30).series === 'MKDS-3', 'terminalFor: bis 10,8 A (80 % von 13,5 A) MKDS 1,5, darüber MKDS 3')
   ok(dp.gpio.filter(g => /^LOAD\d$/.test(g.signal)).length === 4, 'vier PWM-Signale auf Pins des ESP8266 gelegt')
   // Versorgungsbaum: Quelle → Schienen → Verbraucher, mit Bereich, Strom und Herkunft
   const tree = dp.supply, rails = supplyRails(tree)

@@ -378,6 +378,8 @@ export const TERMINALS = [
   { series: 'MKDS-3', name: 'MKDS 3', amps: 24, wire: '2,5 mm²' }
 ] as const
 /** Kleinste Klemme, deren Nennstrom reicht – sonst die größte (der Aufrufer meldet die Überschreitung). */
+/** Dauerstrom höchstens 80 % des Nennstroms je Pol (dieselbe Reserve wie die Prüfung „Strom je Kontakt") */
+export const TERMINAL_SHARE = 0.8
 export function terminalFor(amps: number): typeof TERMINALS[number] {
-  return TERMINALS.find(t => t.amps >= amps) ?? TERMINALS[TERMINALS.length - 1]
+  return TERMINALS.find(t => t.amps * TERMINAL_SHARE >= amps) ?? TERMINALS[TERMINALS.length - 1]
 }
