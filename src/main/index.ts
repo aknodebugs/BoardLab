@@ -7,6 +7,7 @@ import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { datasheetFile, handleExt, type ExtCtx } from '../net/ext'
 import { fileIn } from '../net/incoming'
+import { readCapped } from '../net/safeFetch'
 import { defaultSettingsFile, readSettings, updateSettings } from '../net/settings'
 import { setupAssistant } from './assistant'
 import { setupClaude } from './claudeIpc'
@@ -378,7 +379,10 @@ app.whenReady().then(() => {
   protocol.handle('app', async req => {
     const { pathname, search } = new URL(req.url)
     if (pathname.startsWith('/ext/')) {
-      const r = await handleExt(req.method, pathname.slice(4) + search, req.method === 'POST' ? await req.text() : '', extCtx)
+      let body = ''
+      // dieselbe Grenze wie im Entwicklungsserver (libPlugin.ts)
+      if (req.method === 'POST') try { body = new TextDecoder().decode(await readCapped(req, 64e6, 'Die Anfrage')) } catch (e) { return Response.json({ error: (e as Error).message }, { status: (e as { status?: number }).status ?? 400 }) }
+      const r = await handleExt(req.method, pathname.slice(4) + search, body, extCtx)
       return new Response(r.body as BodyInit, { status: r.status, headers: { 'Content-Type': r.type } })
     }
     const file = pathname.startsWith('/lib/') ? fileIn(libraryDir, pathname.slice(4)) : fileIn(rendererDir, pathname)

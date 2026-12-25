@@ -4,7 +4,7 @@ import './fixtures/heim'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { BRIDGE, bridgeEntry, chooseEntry, claudeStatus, connectClaude, desktopFiles, disconnectClaude, editConfig, entryText, installBridge, jsonBreak, judgeEntry, mergeEntry, parseConfig, refreshBridge, serverEntry, testClaude, testServer, PROCESS_MARK, type Places, type ServerEntry } from '../src/main/claudeConnect'
+import { BRIDGE, bridgeEntry, chooseEntry, claudeStatus, clearStale, connectClaude, desktopFiles, disconnectClaude, editConfig, entryText, installBridge, jsonBreak, judgeEntry, mergeEntry, parseConfig, refreshBridge, serverEntry, testClaude, testServer, PROCESS_MARK, type Places, type ServerEntry } from '../src/main/claudeConnect'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -179,6 +179,11 @@ try {
   const lock = f9 + '.boardlab-sperre'; writeFileSync(lock, '')
   const t9 = read(f9), blockedBy = await disconnectClaude('desktop', p9, entryText(want))
   ok(!blockedBy.ok && /anderes BoardLab-Fenster/.test(blockedBy.text) && read(f9) === t9 && existsSync(lock), 'Sperre eines anderen Fensters wird geachtet')
+  // Liegengeblieben: wird übernommen. Räumen zwei Fenster zugleich auf, darf das zweite die neue Sperre des ersten nicht wegnehmen
+  const longAgo = new Date(Date.now() - 120e3); utimesSync(lock, longAgo, longAgo)
+  ok((await disconnectClaude('desktop', p9, entryText(want))).ok && !existsSync(lock), 'liegengebliebene Sperre: übernommen und danach weg')
+  writeFileSync(lock, 'alt'); utimesSync(lock, longAgo, longAgo)
+  ok(await clearStale(lock, async () => { rmSync(lock); writeFileSync(lock, 'neu') }) && read(lock) === 'neu' && !(await clearStale(lock)) && readdirSync(dirname(lock)).filter(x => x.startsWith(CFG + '.boardlab-sperre')).length === 1, 'frische Sperre eines anderen Fensters bleibt, auch wenn sie eben erst die alte ersetzt hat')
   rmSync(lock)
 
   console.log('Fehlendes Programm')
@@ -194,6 +199,7 @@ try {
 fs.appendFileSync(path.join(process.env.CLAUDE_CONFIG_DIR,'aufrufe.txt'),[op,name,rest.at(-2),rest.at(-1)].join(' ')+'\\n')
 const j=fs.existsSync(f)?JSON.parse(fs.readFileSync(f,'utf8')):{};j.mcpServers??={}
 if(process.env.FAKE_FAIL===op){console.error('kaputt '+op);process.exit(1)}
+if(op==='add-json'&&process.env.FAKE_ONLY){const e=JSON.parse(rest[0]);if(e.type!=='stdio'||e.command!=='python'){console.error('nein');process.exit(1)}}
 if(op==='add-json'){if(j.mcpServers[name]){console.error('MCP server '+name+' already exists in user config');process.exit(1)}j.mcpServers[name]=JSON.parse(rest[0])}
 else if(op==='remove'){if(!j.mcpServers[name]){console.error('No MCP server found');process.exit(1)}delete j.mcpServers[name]}
 fs.writeFileSync(f,JSON.stringify(j,null,2))`)
@@ -209,9 +215,13 @@ fs.writeFileSync(f,JSON.stringify(j,null,2))`)
     const kept = read(cf), bad = await connectClaude('code', { ...c, env: { ...c.env, FAKE_FAIL: 'add-json' } }, want, cs.entry)
     ok(!bad.ok && /kaputt add-json/.test(bad.text) && bad.backups.length === 1 && json(bad.backups[0]).mcpServers.boardlab.command === 'python' && !read(bad.backups[0]).includes('oauth'), 'scheitert das Eintragen, sagt BoardLab es; der alte Eintrag liegt gesichert, ohne Anmeldedaten')
     writeFileSync(cf, kept)
+    // Nur der neue Eintrag scheitert, und ohne Angabe der Art nimmt die Kommandozeile auch den alten nicht zurück
+    const again = await connectClaude('code', { ...c, env: { ...c.env, FAKE_ONLY: 'stdio-python' } }, want, cs.entry)
+    ok(!again.ok && /wieder da/.test(again.text) && json(cf).mcpServers.boardlab.command === 'python', 'der alte Eintrag ist wieder da, auch wenn er die Art nennen muss')
+    writeFileSync(cf, kept)
     ok((await connectClaude('code', c, want, cs.entry)).ok && judgeEntry(json(cf).mcpServers.boardlab, want) === 'ok' && json(cf).mcpServers.b.command === 'z' && json(cf).oauthAccount.mail === 'x', 'nach dem Klick ersetzt, der Rest bleibt')
     const d1 = await disconnectClaude('code', c, entryText(want)), old = readdirSync(c.dataDir)
-    ok(d1.ok && new Set([...bad.backups, ...d1.backups]).size === 2 && old.length === 4, 'mehrere Sicherungen in derselben Sekunde überschreiben sich nicht')
+    ok(d1.ok && new Set([...bad.backups, ...d1.backups]).size === 2 && old.length === 5, 'mehrere Sicherungen in derselben Sekunde überschreiben sich nicht')
   }
 
   console.log('Verbindung prüfen')
