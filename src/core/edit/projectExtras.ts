@@ -99,7 +99,7 @@ export function cleanExtras(b: Board): number {
   set('cplZero', v => entries(v, fin, lose))
   set('stackup', only(v => isObj(v) && str(v.id) && opt(v.diel, l => Array.isArray(l) && l.every(d => isObj(d) && fin(d.h) && fin(d.er) && str(d.kind) && opt(d.material, str)))))
   set('params', v => { if (!Array.isArray(v)) { lose(1); return undefined } const l = v.filter(p => isObj(p) && str(p.name) && str(p.expr) && opt(p.note, str)); lose(v.length - l.length); return l.length < v.length ? l : v })
-  set('sketches', v => { if (!isObj(v)) { lose(1); return undefined } return Object.fromEntries(Object.entries(v).flatMap(([k, s]) => { const c = k === '__proto__' ? undefined : cleanSketch(s, lose); return c ? [[k, c]] : [] })) })
+  set('sketches', v => { if (!isObj(v)) { lose(1); return undefined } return Object.fromEntries(Object.entries(v).flatMap(([k, s]) => { const c = k === '__proto__' ? (lose(1), undefined) : cleanSketch(s, lose); return c ? [[k, c]] : [] })) })
   set('logos', v => entries(v, (x): x is NonNullable<Board['logos']>[string] => isObj(x) && str(x.src) && str(x.name) && fin(x.width) && fin(x.rot), lose))
   set('bringup', v => {
     if (!isObj(v) || !isObj(v.status)) { lose(1); return undefined }

@@ -84,8 +84,10 @@ function rules(b: Board): Items {
     ['Fertiger', r.fab], ['Kupferabstand', [r.clearance, r.clearanceStd]], ['Leiterbahnbreite', [r.trackWidth, r.trackStd]], ['Vias', [r.viaDrill, r.viaDia, r.viaStd, r.viaRing, r.viaPlating]], ['Abstand zur Kante', r.edge],
     ['Bohrabstände', [r.holeToHole, r.holeToCopper]], ['Abstand einzelner Bauteile', r.partClearance ?? {}], ['Längengruppen', r.lengthGroups ?? []], ['Differenzpaare', [r.diffPairs ?? [], b.pairTargets ?? {}]], ['Winkel der Bahnen', !!r.anyAngle], ['Netzspannung', r.mainsOvc ?? 2]
   ]
-  for (const c of r.classes) L.push([`Klasse ${c.name}`, { ...c, color: undefined }])
-  for (const [n, a] of Object.entries(r.netCurrent ?? {})) L.push([`Strom in ${plain(n)}`, a])
+  // Ströme unter 1 mA mit vier Stellen: auf 0,1 mA gerundet wären 10 µA und 40 µA dasselbe. Glatte Werte behalten ihre Prüfsumme.
+  const amps = (a: number | undefined) => a !== undefined && Math.abs(a) < 1e-3 && canon(a) !== String(a) ? a.toPrecision(4) : a
+  for (const c of r.classes) L.push([`Klasse ${c.name}`, { ...c, current: amps(c.current), color: undefined }])
+  for (const [n, a] of Object.entries(r.netCurrent ?? {})) L.push([`Strom in ${plain(n)}`, amps(a)])
   for (const [n, x] of Object.entries(b.netVolts ?? {})) L.push([`Spannung an ${plain(n)}`, [x.min, x.nom, x.max]])
   return items(L)
 }

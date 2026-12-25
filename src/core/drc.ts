@@ -226,16 +226,23 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   for (const [n, l] of loose) out.push({ kind: 'board', severity: 'warn', text: `${l.length === 1 ? 'Ein Kupferteil' : l.length + ' Kupferteile'} ohne Netz ${l.length === 1 ? 'liegt' : 'liegen'} auf ${netName(n)} – dem Netz zuweisen, sonst zählt das Kupfer nicht als Verbindung.`, at: (l[0].probe ?? l[0].pts)[0], layer: board.copperLayers[l[0].layers[0]] })
   // Pads eines Bauteils mit verschiedenen Netzen dürfen sich nicht berühren – außer bei Netz- und Lötbrücken
   board.footprints.forEach((f, fi) => {
-    if (!inside[fi] || isBridge(f)) return
+    if (!inside[fi] || isBridge(f)) return // Teile neben der Platine sind schon als „liegt neben der Platine" gemeldet
+    // Den Abstand gibt das Bauteil vor – fertigen lassen muss er sich trotzdem
+    const close = { n: 0, gap: Infinity, at: f.at, layer: '', what: '' }, reach = fab.space - EPS
     const ps = f.pads.filter(p => hasCopper(p) && p.net).map(p => { const poly = padOutline(p); return { p, poly, box: polyBox(poly) } })
     for (let a = 0; a < ps.length; a++) for (let b = a + 1; b < ps.length; b++) {
       const A = ps[a], B = ps[b]
-      if (A.p.net === B.p.net || A.box[0] > B.box[2] || B.box[0] > A.box[2] || A.box[1] > B.box[3] || B.box[1] > A.box[3]) continue
-      const layer = board.copperLayers.find(l => A.p.layers.includes(l) && B.p.layers.includes(l))
+      if (A.p.net === B.p.net || A.box[0] - B.box[2] > reach || B.box[0] - A.box[2] > reach || A.box[1] - B.box[3] > reach || B.box[1] - A.box[3] > reach) continue
+      const layer = board.copperLayers.find(l => A.p.layers.includes(l) && B.p.layers.includes(l)); if (!layer) continue
+      const r = polyPoly(A.poly, B.poly)
       // das eine kann ganz im anderen liegen, gleich in welcher Reihenfolge
-      if (!layer || (polyPoly(A.poly, B.poly).d > 1e-3 && !pointInPoly(B.poly[0].x, B.poly[0].y, A.poly))) continue
+      if (r.d > 1e-3 && !pointInPoly(B.poly[0].x, B.poly[0].y, A.poly)) {
+        if (r.d < reach) { close.n++; if (r.d < close.gap) Object.assign(close, { gap: r.d, at: r.p, layer, what: `Pad ${A.p.num || '?'} (${netName(A.p.net)}) ↔ Pad ${B.p.num || '?'} (${netName(B.p.net)})` }) }
+        continue
+      }
       out.push({ kind: 'short', severity: 'error', text: `${fpName(f)}: Pad ${A.p.num || '?'} (${netName(A.p.net)}) und Pad ${B.p.num || '?'} (${netName(B.p.net)}) überlappen`, at: B.p.at, layer, value: 0, limit: 0, refs: [f.ref] })
     }
+    if (close.n) out.push({ kind: 'clearance', severity: 'warn', text: `${fpName(f)}: Pads verschiedener Netze liegen im Bauteil enger, als der Fertiger zusagt (${mm(fab.space)} mm)${close.n > 1 ? ` – ${close.n} Stellen, kleinster Abstand` : ' –'} ${mm(close.gap)} mm: ${close.what}. Footprint mit dem Datenblatt vergleichen.`, at: close.at, layer: close.layer, value: close.gap, limit: fab.space, refs: [f.ref] })
   })
   // Gezeichnetes Kupfer, das Pads verschiedener Netze verbindet, ohne dass das Bauteil als Netz- oder Lötbrücke gekennzeichnet ist
   const joins = new Map<number, Owner>()
@@ -745,7 +752,10 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       for (let i = 1; i < pts.length; i++) { const s = segPoly(pts[i - 1], pts[i], k.poly); if (s.d < r.d) r = s }
       if (r.d < t.w / 2 - EPS) out.push({ kind: 'keepout', severity: 'error', text: `Leiterbahn ${netName(t.net)} im Sperrbereich${where}`, at: r.p, layer: t.layer })
     }
-    if (isBanned(k, 'pour')) for (const z of board.zones) if (onL(z.layer) && z.filled && z.pour !== undefined && fillInside(z, k.poly) > 0.001) out.push({ kind: 'keepout', severity: 'error', text: `Kupferfläche ${netName(z.net)} im Sperrbereich${where} – Flächen neu füllen`, at: k.poly[0], layer: z.layer })
+    // Ohne Vorgabe kann es eine eingelesene Füllung sein oder gezeichnetes Kupfer (Antenne), das dort liegen darf: nachfragen. Teardrops gehören zur Bahn.
+    if (isBanned(k, 'pour')) for (const z of board.zones) if (onL(z.layer) && z.filled && !z.tear && fillInside(z, k.poly) > 0.001) out.push(z.pour !== undefined
+      ? { kind: 'keepout', severity: 'error', text: `Kupferfläche ${netName(z.net)} im Sperrbereich${where} – Flächen neu füllen`, at: k.poly[0], layer: z.layer }
+      : { kind: 'keepout', severity: 'warn', text: `Kupferform ${netName(z.net)} liegt im Sperrbereich für Flächen${where}. Gezeichnetes Kupfer (z. B. eine Antenne) darf dort liegen, eine Kupferfläche nicht – neu füllen lässt sie sich ohne Vorgabe nicht, also in der Quelldatei prüfen.`, at: k.poly[0], layer: z.layer })
     if (isBanned(k, 'part')) {
       const side = k.layer === '*' ? null : k.layer === 'F.Cu' ? 'top' : k.layer === 'B.Cu' ? 'bottom' : ''
       // Kleines Feld um ein Befestigungsloch (Platz für den Schraubenkopf): Es hält Bauteile vom Loch fern, nicht das Loch selbst
@@ -819,7 +829,7 @@ export function neckSegments(board: Board, minW: number, classW: (t: Board['trac
         done.push(at)
         for (const n of mine) {
           const a = same(n.t.a, at); if (!a && !same(n.t.b, at)) continue
-          const d = Math.hypot(n.t.b.x - n.t.a.x, n.t.b.y - n.t.a.y)
+          const q = n.t.m ? arcPoints(n.t.a, n.t.m, n.t.b, 0.05) : [n.t.a, n.t.b], d = q.slice(1).reduce((s, p, i) => s + Math.hypot(p.x - q[i].x, p.y - q[i].y), 0)
           if (len + d > lim) continue
           out.add(n.i); open.push({ at: a ? n.t.b : n.t.a, len: len + d })
         }

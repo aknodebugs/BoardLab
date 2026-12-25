@@ -163,6 +163,7 @@ export interface TuneResult { board: Board; before: number; after: number; reach
  * Verlängert das Netz auf `target` (Gesamtlänge wie in netLengths), indem gerade Leiterbahnstücke durch Mäander ersetzt
  * werden – längste Stücke zuerst. Jeder Mäander wird gegen fremdes Kupfer und die Kante geprüft; passt er nicht, wird
  * der Ausschlag verkleinert oder die andere Seite versucht. Reicht der Platz nicht, bleibt der Rest offen (reached=false).
+ * Flächen füllt der Aufrufer neu (im Layout je nach Schalter „Nach jeder Änderung neu füllen“); `edited` hält das bis zur Fertigung fest.
  */
 export function tuneNet(board: Board, net: number, target: number, o: TuneOptions): TuneResult {
   const rules = rulesOf(board), clr = netRules(board, rules)[net]?.clearance ?? rules.clearance
@@ -189,7 +190,7 @@ export function tuneNet(board: Board, net: number, target: number, o: TuneOption
         const p = repl.get(j) ?? (t.m ? arcPoints(t.a, t.m, t.b, 0.05) : [t.a, t.b])
         for (let m = 1; m < p.length; m++) if (segSeg(a, b, p[m - 1], p[m]).d < (w + t.w) / 2 + clr - 1e-6) return false
       }
-      if (ownVias.some(v => distToSegment(v.at, a, b) < (v.d + w) / 2 + clr - 1e-6)) return false
+      if (ownVias.some(v => viaOn(v, layer, board) && distToSegment(v.at, a, b) < (v.d + w) / 2 + clr - 1e-6)) return false
       if (ownPads.some(q => q.on(layer) && (pointInPoly(a.x, a.y, q.poly) || q.poly.some((c, m) => segSeg(a, b, c, q.poly[(m + 1) % q.poly.length]).d < w / 2 + clr - 1e-6)))) return false
     }
     return true

@@ -70,6 +70,21 @@ ok(near(d2?.pMax, (125 - 25) / 55), `Grenze Diode aus RθJA 55 K/W: ${d2?.pMax}`
 ok(by('D3')?.how === 'typisch' && by('D3')?.w === 0, `Schutzdiode: 0 W (${show(by('D3'))})`)
 ok(!by('R5') && !by('J1'), 'nicht bestücktes Teil und Stecker ohne eigene Leistung fehlen in der Liste')
 
+console.log('Aufwärtswandler')
+{
+  // MT3608, 5 V → 12 V: Durch die Spule fließt der Eingangsstrom; am Netz +5V steckt er schon in der Last des Bausteins
+  const run = (amps: number, dcr: number, lib = 'Diode_SMD:D_SMA') => {
+    const names = ['', 'GND', '+5V', '+12V', 'SW1', 'FB1'], n = (x: string) => names.indexOf(x), f = (ref: string, value: string, l: string, pads: string[], o: Partial<Footprint> = {}) => ({ ...fp(ref, value, l, pads.map(() => ''), o), pads: pads.map((x, i) => ({ num: String(i + 1), type: 'smd', layers: ['F.Cu'], net: n(x) })) }) as unknown as Footprint
+    const l: [Footprint, PkgInfo][] = [[f('U1', 'MT3608', 'Package_TO_SOT_SMD:SOT-23-6', ['SW1', 'GND', 'FB1', '+5V', '+5V', 'GND']), pk('gullwing', 2.9, 1.6)], [f('L1', '22uH', 'Inductor_SMD:L_0630', ['+5V', 'SW1'], { loss: { dcr } }), pk('chipL', 7, 7)], [f('D1', 'SS34', lib, ['+12V', 'SW1']), pk('diode', 4.3, 2.6)]]
+    const b = { nets: names, footprints: l.map(x => x[0]) } as unknown as Board, r = autoPowers({ board: b, pkgs: new Map(l.map(([x, p]) => [x.ref, p])), currents: new Map([[n('+12V'), { current: amps }]]) })
+    return { coil: r.find(a => a.ref === 'L1'), chip: r.find(a => a.ref === 'U1'), names }
+  }
+  const { coil, names } = run(0.3, 50)
+  ok(coil?.how === 'berechnet' && coil.current! > 0.3 * 12 / 5 && names[coil.currentNet!] === '+5V', `Spulenstrom ${coil?.current?.toFixed(2)} A gehört zum Eingang ${names[coil?.currentNet ?? 0]}, nicht zum Ausgang`)
+  const all = [[0.1, 5], [0.3, 50], [0.3, 300], [1, 100], [1, 400]].map(([a, d]) => run(a, d).chip), bad = all.filter(x => x?.w === undefined || !(x.basis!.lo! <= x.w + 1e-12 && x.w <= x.basis!.hi! + 1e-12))
+  ok(!bad.length, `Wert des Bausteins liegt immer in seinem Bereich${bad.map(x => ` – ${x?.basis?.lo} ${x?.w} ${x?.basis?.hi} ${x?.note}`).join('')}`)
+}
+
 console.log('offen')
 const q2 = by('Q2')
 ok(q2?.how === 'offen' && q2.w === undefined && /J2/.test(q2.note) && /Stecker ohne Vorgabe/.test(q2.note), `MOSFET am Stecker J2 ohne Vorgabe: offen – ${q2?.note}`)

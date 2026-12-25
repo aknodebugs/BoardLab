@@ -101,6 +101,10 @@ console.log('Halbleiter: Sperrspannung, Gate, Strom, Schutzdiode')
   is(high('+12V', 'AO3401', '1k'), 'derate-vgs', 'warn', 'AO3401 an 12 V: 11,9 von 12 V', 'Q1')
   // SOT-23-Belegung G S D, Drain über Messwiderstand
   const f = fetNets(limitCtx(low('+12V', 'AO3400')), low('+12V', 'AO3400').footprints[0]); ok(f.g === 4 && f.s === 3 && f.d === 2, 'SOT-23: 1 = Gate, 2 = Source, 3 = Drain')
+  // Pinnamen nur Nummern: Die Belegung der Datenbank geht der üblichen der Bauform vor, und ohne beides bleibt es offen
+  const num = (mpn: string, lib: string) => { const b = build(['P1', 'P2', 'P3'], [['Q1', mpn, { 1: 'P1', 2: 'P2', 3: 'P3' }, { lib }]]); for (const p of b.footprints[0].pads) p.pin = p.num; const x = fetNets(limitCtx(b), b.footprints[0]); return `${[x.g, x.d, x.s].map(n => n ? b.nets[n] : '-').join(' ')} ${x.sure}` }
+  ok(num('2N7000', 'Package_TO_SOT_THT:TO-92_Inline') === 'P2 P3 P1 true' && num('BS170', 'Package_TO_SOT_THT:TO-92_Inline') === 'P2 P1 P3 true', `TO-92 aus der Datenbank: 2N7000 S G D, BS170 D G S – ${num('2N7000', 'Package_TO_SOT_THT:TO-92_Inline')}`)
+  ok(num('AO3400', SOT) === 'P1 P3 P2 true' && /false$/.test(num('XYZ123', SOT)), 'SOT-23: mit Datenbank sicher, unbekannter Typ nicht')
   const dio = (v: string, mpn: string, i?: number) => build([v, 'VB', 'GND'], [['D1', mpn, { 1: 'VB', 2: v }, { lib: 'Diode_SMD:D_SMA' }]], i ? { [v]: i, VB: i } : {})
   const s = diodeLimits(limitCtx(dio('+12V', 'SS210')), dio('+12V', 'SS210').footprints[0]); ok(s?.vr === 100 && s?.i === 2, 'SS210 = 2 A, 100 V')
   is(dio('+12V', 'SS14'), 'derate-vrrm', 'ok', 'SS14 (40 V) an 12 V')
