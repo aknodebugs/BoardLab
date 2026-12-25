@@ -140,23 +140,42 @@ console.log('Projektdatei')
 const back = loadProject(saveProject({ ...r1.board, schematic: s }))
 ok(JSON.stringify(back.schematic) === JSON.stringify(s) && buildNetlist(back.schematic!).nets.length === nl.nets.length, 'Schaltplan wird mit dem Projekt gespeichert und wieder gelesen')
 
-// Echte Bibliothek, falls vorhanden
-const libDir = process.argv[2] ?? join(process.cwd(), '..', 'BoardLab-Bibliothek')
-const symFile = [join(libDir, 'kicad-symbols-master', 'Device.kicad_sym'), join(libDir, 'kicad-symbols-master', 'Device.kicad_symdir', 'R.kicad_sym')].find(existsSync)
-if (symFile) {
-  console.log('KiCad-Bibliothek')
-  const real = parseKicadSymbols(readFileSync(symFile, 'utf8')).find(x => x.name === 'R')!
-  let k = addSymbol(emptySchematic(), 'Device:R', real, { x: 25.4, y: 25.4 }, { footprint: 'Resistor_SMD:R_0603_1608Metric' })
-  k = addSymbol(k, 'Device:R', real, { x: 25.4, y: 33.02 })
+// Symbol und Footprint aus Dateien im KiCad-Format: erst selbst geschriebene (laufen überall), dann die der Bibliothek auf diesem Rechner
+const MINI_SYM = `(kicad_symbol_lib (version 20231120) (generator "boardlab_test")
+  (symbol "Pruefwiderstand" (pin_numbers hide) (pin_names (offset 0)) (in_bom yes) (on_board yes)
+    (property "Reference" "R" (at 2.032 0 90)) (property "Value" "Pruefwiderstand" (at 0 0 90)) (property "Footprint" "" (at -1.778 0 90)) (property "Datasheet" "~" (at 0 0 0))
+    (symbol "Pruefwiderstand_0_1" (rectangle (start -1.016 -2.54) (end 1.016 2.54) (stroke (width 0.254) (type default)) (fill (type none))))
+    (symbol "Pruefwiderstand_1_1"
+      (pin passive line (at 0 3.81 270) (length 1.27) (name "~" (effects (font (size 1.27 1.27)))) (number "1" (effects (font (size 1.27 1.27)))))
+      (pin passive line (at 0 -3.81 90) (length 1.27) (name "~" (effects (font (size 1.27 1.27)))) (number "2" (effects (font (size 1.27 1.27)))))))
+  (symbol "Pruefwiderstand_Klein" (extends "Pruefwiderstand") (property "Reference" "R" (at 0 0 0)) (property "Value" "Pruefwiderstand_Klein" (at 0 0 0))))`
+const MINI_FP = `(footprint "R_Pruef_0603" (version 20240108) (generator "boardlab_test") (layer "F.Cu") (attr smd)
+  (fp_text reference "REF**" (at 0 -1.43) (layer "F.SilkS")) (fp_text value "R_Pruef_0603" (at 0 1.43) (layer "F.Fab"))
+  (fp_line (start -0.24 -0.52) (end 0.24 -0.52) (stroke (width 0.12) (type solid)) (layer "F.SilkS"))
+  (pad "1" smd roundrect (at -0.825 0) (size 0.8 0.95) (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio 0.25))
+  (pad "2" smd roundrect (at 0.825 0) (size 0.8 0.95) (layers "F.Cu" "F.Paste" "F.Mask") (roundrect_rratio 0.25)))`
+/** Zwei übereinander gesetzte Widerstände verbinden, den ersten mit Footprint auf die Platine bringen */
+function fromFiles(what: string, symText: string, symbol: string, lib: string, fpText: string, fpLib: string, fpName: string) {
+  console.log(what)
+  const real = parseKicadSymbols(symText).find(x => x.name === symbol)
+  ok(!!real && real.pins.length === 2, `${symbol}: Symbol mit zwei Pins gelesen`); if (!real) return
+  let k = addSymbol(emptySchematic(), `${lib}:${symbol}`, real, { x: 25.4, y: 25.4 }, { footprint: `${fpLib}:${fpName}` })
+  k = addSymbol(k, `${lib}:${symbol}`, real, { x: 25.4, y: 33.02 })
   const kn = buildNetlist(k)
-  ok(k.symbols[0].ref === 'R1' && kn.nets.some(n => n.pins.length === 2), `Device:R – zwei übereinander gesetzte Widerstände berühren sich an den Pins (${kn.nets.map(n => n.pins.length).join('/')})`)
-  const fpFile = join(libDir, 'kicad-footprints-master', 'Resistor_SMD.pretty', 'R_0603_1608Metric.kicad_mod')
-  if (existsSync(fpFile)) {
-    const f = parseKicadFootprint(readFileSync(fpFile, 'utf8'), 'Resistor_SMD').footprint
-    const r = syncToBoard(emptyBoard('K'), kn, new Map([[f.lib, f]]))
-    ok(r.placed.join() === 'R1' && r.missing.length === 1 && r.noPad.length === 0, 'echter Footprint wird gesetzt, Pin- und Padnummern passen')
-  }
-} else console.log('(KiCad-Bibliothek nicht gefunden – Teil übersprungen)')
+  ok(k.symbols[0].ref === 'R1' && kn.nets.some(n => n.pins.length === 2), `zwei übereinander gesetzte Widerstände berühren sich an den Pins (${kn.nets.map(n => n.pins.length).join('/')})`)
+  const f = parseKicadFootprint(fpText, fpLib).footprint, r = syncToBoard(emptyBoard('K'), kn, new Map([[f.lib, f]]))
+  ok(f.lib === `${fpLib}:${fpName}` && r.placed.join() === 'R1' && r.missing.length === 1 && r.noPad.length === 0, 'Footprint wird gesetzt, Pin- und Padnummern passen, der ohne Footprint wird genannt')
+  const pads = r.board.footprints[0]?.pads ?? [], mid = kn.nets.find(n => n.pins.length === 2)?.name
+  ok(pads.length === 2 && pads.filter(p => r.board.nets[p.net] === mid).length === 1, 'die gemeinsame Verbindung liegt an genau einem Pad')
+}
+fromFiles('KiCad-Dateien, selbst geschrieben', MINI_SYM, 'Pruefwiderstand', 'Pruef', MINI_FP, 'Pruef_SMD', 'R_Pruef_0603')
+const small = parseKicadSymbols(MINI_SYM).find(x => x.name === 'Pruefwiderstand_Klein')
+ok(small?.extends === 'Pruefwiderstand', 'abgeleitetes Symbol nennt seine Vorlage')
+const libDir = process.argv[2] ?? process.env.BOARDLAB_LIB ?? [join(process.cwd(), '..', 'BoardLab-Bibliothek'), join(process.cwd(), 'resources', 'grundbibliothek')].find(existsSync)!
+const symFile = [join(libDir, 'kicad-symbols-master', 'Device.kicad_sym'), join(libDir, 'kicad-symbols-master', 'Device.kicad_symdir', 'R.kicad_sym')].find(existsSync)
+const fpFile = join(libDir, 'kicad-footprints-master', 'Resistor_SMD.pretty', 'R_0603_1608Metric.kicad_mod')
+if (symFile && existsSync(fpFile)) fromFiles('KiCad-Dateien aus der Bibliothek', readFileSync(symFile, 'utf8'), 'R', 'Device', readFileSync(fpFile, 'utf8'), 'Resistor_SMD', 'R_0603_1608Metric')
+else console.log(`(Bibliothek unter ${libDir} ohne Device:R oder R_0603 – übersprungen)`)
 
 console.log(failed ? `\n${failed} Fehler` : '\nAlle Schaltplan-Tests bestanden')
 process.exit(failed ? 1 : 0)
