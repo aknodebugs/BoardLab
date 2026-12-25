@@ -124,7 +124,7 @@ export function WeakLink({ onOpen, onLater }: { onOpen: () => void; onLater: () 
   return <div className="claudestrip" role="status" data-help="claude-connect">
     <i aria-hidden="true" />
     <b>Claude verliert bei jedem Update die Verbindung</b>
-    <span className="what">Das lässt sich mit einem Klick beheben, das Projekt bleibt dann auch über ein Update hinweg offen.</span>
+    <span className="what">Mit einem Klick zu beheben: Das Projekt bleibt dann auch bei Updates offen.</span>
     <button className="primary" onClick={onOpen}>Verbindung haltbar machen …</button>
     <button onClick={onLater} title="Geht jederzeit über „Mit Claude verbinden“.">Nicht jetzt</button>
   </div>
