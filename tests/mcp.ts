@@ -227,7 +227,7 @@ console.log('Entwurf über MCP: Sperren, Rückfragen und Antworten')
   const b1 = await call('build_design', { route: false, approval: 'confirmed' })
   ok(b1.parts > 20 && b1.blocks.filter((t: string) => /Lastschalter/.test(t)).length === 4 && b1.coverage.complete === false, `build_design ohne Angaben baut den entschiedenen Plan (${b1.parts} Bauteile, 4 Lastschalter)`)
   // „fehlt im Baukasten" bewusst weglassen: bleibt in der Abdeckung offen, kommt nicht aus dem Text zurück
-  const D = 'ESP32 mit OLED-Display und 2 LEDs, USB-C'
+  const D = 'ESP32 mit TFT-Display und 2 LEDs, USB-C'
   const d1 = await call('plan_design', { text: D })
   const d2 = await call('plan_design', { text: D, drop_missing: ['Display'] })
   const d3 = await call('plan_design', { text: D })

@@ -148,7 +148,7 @@ console.log('LCSC-Nummern der Bausteine')
     ok(smd.length > 0 && no.length === 0, `${title}: alle ${smd.length} SMD-Teile auf der Platine mit LCSC-Nummer` + (no.length ? ' – fehlt bei ' + no.join(', ') : ''))
   }
   const partIn = (title: string, id: string, key: string) => plans.find(c => c.title === title)?.plan.blocks.find(x => x.block.id === id)?.block.parts.find(p => p.key === key)
-  ok(partIn('Akku-Sensorknoten', 'ldo3v3_lp', 'U')?.lcsc === 'C51118', 'Akku-Sensorknoten: LDO AP2112K-3.3 mit C51118 (AP2112K-3.3TRG1)')
+  ok(!!partIn('Akku-Sensorknoten', 'buckboost3v3', 'U')?.lcsc, 'Akku-Sensorknoten: TPS63001 mit Bestellnummer (statt AP2112K, der zu heiß würde)')
   ok(partIn('Signaleingang', 'signal', 'U')?.lcsc === 'C7835', 'Signaleingang: 74LVC1G14 mit C7835 (SN74LVC1G14DBVR im SOT-23-5)')
   const l5 = partIn('CAN-Knoten 24 V mit 5 V', 'buck5v', 'L'), l3 = partIn('CAN-Knoten 24 V mit 5 V', 'buck3v3', 'L')
   // 24 V: beide Regler sind der 60-V-Typ (Klemmspannung der TVS 45,4 V)

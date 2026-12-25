@@ -63,7 +63,8 @@ ok(applyAnswer(r, 'features', 'und noch CAN-Bus dazu').features.includes('can'),
 console.log('Prüfen und Modell-JSON')
 // „ESP32" ohne Variante: Der Hinweis auf den ESP32-S3 ist erwünscht, eine Sperre nicht
 ok(checkRequirements(A.req).every(i => !i.blocking && i.text.includes('ESP32-S3')), 'Beispiel 1 widerspruchsfrei: ' + validateRequirements(A.req).join(' | '))
-ok(validateRequirements({ ...C.req, motorVoltage: 24 }).some(t => /DRV8833/.test(t)), 'Motor 24 V: DRV8833-Grenze gemeldet')
+// 24 V treibt jetzt der DRV8871; Schluss ist bei 30 V
+ok(!validateRequirements({ ...C.req, motorVoltage: 24 }).length && validateRequirements({ ...C.req, motorVoltage: 33 }).some(t => /2,7–30 V/.test(t)), 'Motor 24 V geht, 33 V: Treibergrenze gemeldet')
 ok(validateRequirements({ ...A.req, power: { source: 'dc', vMin: 30, vMax: 36 } }).some(t => /32 V/.test(t)), 'Eingang 36 V: Reglergrenze gemeldet')
 ok(validateRequirements({ ...E.req, rails: [5, 3.3] }).some(t => /Aufwärtswandler/.test(t)), '5 V aus einer Zelle: gemeldet')
 ok(validateRequirements({ ...A.req, loadCurrent: 8 }).some(t => /Low-Side-Schalter/.test(t)) && !validateRequirements({ ...A.req, loadCurrent: 5 }).some(t => /Low-Side-Schalter/.test(t)), 'Laststrom 8 A: gemeldet, 5 A gehen mit dem Schalter im TO-252')
@@ -93,9 +94,10 @@ ok(pA.decisions.some(d => /TPS54360B/.test(d.choice) && /4,5–60 V/.test(d.choi
 const pB = planDesign(B.req)
 ok(has(pB, 'usbc') && has(pB, 'ldo3v3') && pB.blocks.find(b => b.block.id === 'ldo3v3')!.rename['+5V'] === 'VBUS', 'USB: Längsregler aus VBUS')
 const pC = planDesign(C.req)
-ok(pC.blocks.find(b => b.block.id === 'motor')?.rename.VMOT === 'VIN' && pC.netCurrents.VIN >= 3, `Motoren aus dem 9-V-Eingang, VIN ${pC.netCurrents.VIN} A`)
+// an der Klemme mit 9 V klemmt die TVS über den 11,8 V des DRV8833: je Motor ein DRV8871
+ok(pC.blocks.filter(b => b.block.id === 'motor_hv' && b.rename.VMOT === 'VIN').length === pC.req.counts.motor && pC.netCurrents.VIN >= 3, `Motoren aus dem 9-V-Eingang, VIN ${pC.netCurrents.VIN} A`)
 const pE = planDesign(E.req)
-ok(has(pE, 'lipo') && has(pE, 'j_bat') && has(pE, 'ldo3v3_lp') && !has(pE, 'ldo3v3'), 'Akku: Laderegler, Zellenklemme, LDO mit kleinem Abfall statt AMS1117')
+ok(has(pE, 'lipo') && has(pE, 'j_bat') && has(pE, 'bat_guard') && has(pE, 'buckboost3v3') && !has(pE, 'ldo3v3_lp') && !has(pE, 'ldo3v3'), 'Akku mit ESP32: Laderegler, Zellenstecker, Tiefentladeschutz und Auf-/Abwärtsregler (der AP2112K käme beim Laden auf 137 °C)')
 const pF = planDesign(F.req)
 ok(has(pF, 'buck5v') && has(pF, 'buck3v3') && pF.decisions.some(d => /Direkt aus dem Eingang/.test(d.why)), '12 V mit 5 V: AP63205 und AP63203 direkt, begründet')
 const p1m = planDesign(parseRequirements('Ein DC-Motor mit ESP32, 6 V Netzteil').req)
@@ -105,18 +107,18 @@ ok(p6m.blocks.some(b => b.block.id === 'j_vmot') && p6m.blocks.find(b => b.block
 ok(p6m.netCurrents.VMOT === 3 && Math.abs(p6m.netCurrents.GND - (p6m.netCurrents.VIN + 3)) < 0.02, `GND = Summe aus VIN und VMOT (${p6m.netCurrents.GND} A)`)
 
 console.log('Nachbesserungen aus dem Review')
-// DRV8833 über 10,8 V: kein Treiber, harte Warnung, Entscheidung mit Risiko, blocking für den Ablauf
-const p12m = planDesign({ ...C.req, motorVoltage: 12, power: { source: 'dc', vMin: 21.6, vMax: 26.4 } })
-ok(!p12m.blocks.some(b => /^(motor|motor_1|j_vmot|j_m\d)$/.test(b.block.id)) && !p12m.gpio.some(g => /^M\d_|^MOT_/.test(g.signal)), 'Motor 12 V: kein DRV8833, keine Motorklemmen, keine Motorpins')
-ok(p12m.warnings.some(w => /Motortreiber nicht eingesetzt/.test(w)) && p12m.blocking.some(w => /Motortreiber nicht eingesetzt/.test(w)), 'Motor 12 V: harte Warnung und blocking')
-ok(p12m.decisions.some(d => d.topic === 'Motoren' && /Kein Motortreiber/.test(d.choice) && d.risks.length > 0), 'Motor 12 V: Entscheidung mit Risiko')
+// über 30 V: kein Treiber, harte Warnung, Entscheidung mit Risiko, blocking für den Ablauf (12 und 24 V kann der DRV8871)
+const p12m = planDesign({ ...C.req, motorVoltage: 33, power: { source: 'dc', vMin: 21.6, vMax: 26.4 } })
+ok(!p12m.blocks.some(b => /^(motor|motor_1|motor_hv|j_vmot|j_m\d)$/.test(b.block.id)) && !p12m.gpio.some(g => /^M\d_|^MOT_/.test(g.signal)), 'Motor 33 V: kein Treiber, keine Motorklemmen, keine Motorpins')
+ok(p12m.warnings.some(w => /Motortreiber nicht eingesetzt/.test(w)) && p12m.blocking.some(w => /Motortreiber nicht eingesetzt/.test(w)), 'Motor 33 V: harte Warnung und blocking')
+ok(p12m.decisions.some(d => d.topic === 'Motoren' && /Kein Motortreiber/.test(d.choice) && d.risks.length > 0), 'Motor 33 V: Entscheidung mit Risiko')
 ok(p12m.blocking.every(b => p12m.warnings.includes(b)), 'blocking ist Teil der Warnungen')
 ok(pA.blocking.length === 0 && pB.blocking.length === 0 && pE.blocking.length === 0, 'stimmige Entwürfe: nichts blockiert')
 for (const txt of ['ESP32 mit 2 Motoren 12 V, Netzteil 12 V', 'ESP32 mit 2 Motoren, 12 V Netzteil', 'ESP32, 2 DC-Motoren, 24 V Versorgung']) {
   const p = planDesign(parseRequirements(txt).req)
-  const hi = p.req.power.vMax
-  const bad = p.blocks.filter(b => /^motor/.test(b.block.id) && (b.block.nets.some(n => n.name === 'VMOT') && (b.rename.VMOT ?? 'VMOT') === 'VIN' && hi > 10.8))
-  ok(bad.length === 0 && p.blocking.length > 0, `„${txt}": DRV8833 nie an mehr als 10,8 V, blocking: ${p.blocking.length}`)
+  const hi = p.req.power.vMax, hv = p.blocks.filter(b => b.block.id === 'motor_hv' && b.rename.VMOT === 'VIN').length
+  const bad = p.blocks.filter(b => /^motor(_1)?$/.test(b.block.id) && (b.block.nets.some(n => n.name === 'VMOT') && (b.rename.VMOT ?? 'VMOT') === 'VIN' && hi > 10.8))
+  ok(bad.length === 0 && hv === 2 && !p.blocking.length, `„${txt}": DRV8833 nie an mehr als 10,8 V, dafür ${hv} × DRV8871`)
 }
 const p1v = planDesign({ ...C.req, motorVoltage: 1.5 })
 ok(!p1v.blocks.some(b => /^motor/.test(b.block.id)) && p1v.blocking.some(w => /unter/.test(w)), 'Motor 1,5 V: unter 2,7 V ebenfalls nicht eingesetzt')
@@ -163,11 +165,11 @@ const px = planDesign({ ...A.req, features: [...A.req.features, 'crystal', 'led'
 const tk = px.decisions.find(d => d.topic === 'Takt')!
 ok(/GPIO-Vergabe/.test(tk.alternatives[0]) && tk.risks.some(r => /IO15/.test(r)), 'Uhrenquarz: IO15/IO16 freimachen, belegte Pins genannt')
 // 12: Formulierung zur Zellspannung
-const lp = pE.decisions.find(d => /AP2112K/.test(d.choice))!
-ok(!/läuft bis 3,0 V weiter/.test(lp.why) && /mindestens 3,0 V an seinem 3V3-Pin/.test(lp.why) && /Brownout/.test(lp.why), 'AP2112K: 3,0 V am 3V3-Pin, nicht an der Zelle')
+const lp = pE.decisions.find(d => /TPS63001/.test(d.choice))!
+ok(/zwischen 3,0 und 4,2 V/.test(lp.why) && /braucht mindestens 3 V/.test(lp.why) && /AP2112K/.test(lp.why), 'TPS63001: begründet mit Zellspannung, Bedarf des Controllers und Wärme des Längsreglers')
 // LCSC-Nummern: nur geprüfte
 ok(pA.blocks.find(b => b.block.id === 'revpol_z')!.block.parts.find(p => p.key === 'R')!.lcsc === 'C25819', 'C25819 (47 kΩ 0603) bleibt – im JLC-Sortiment geprüft')
-ok(pE.blocks.find(b => b.block.id === 'ldo3v3_lp')!.block.parts.find(p => p.key === 'U')!.lcsc === 'C51118', 'AP2112K mit geprüfter LCSC-Nummer C51118')
+ok(/^C\d+$/.test(pE.blocks.find(b => b.block.id === 'buckboost3v3')!.block.parts.find(p => p.key === 'U')!.lcsc ?? ''), 'TPS63001 mit LCSC-Nummer')
 ok(connectorBlock('x', 'x', 'terminal', ['A', 'GND']).parts[0].footprint === 'TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal', 'Klemmen-Footprint aus der Bibliothek')
 
 // ---------- Bau mit der echten Bibliothek ----------
@@ -226,7 +228,7 @@ if (!existsSync(join(lib, KICAD_SYM_DIR))) {
     const refsOn = (n: string) => new Set(net(n)?.pins.map(p => p.ref) ?? [])
     if (req.rails.includes(3.3)) {
       // der Ausgang eines Schaltreglers mit Rückkopplungsteiler ist die Spule
-      const reg = res.refs.ldo3v3?.U ?? res.refs.ldo3v3_lp?.U ?? res.refs.buck3v3?.L
+      const reg = res.refs.ldo3v3?.U ?? res.refs.ldo3v3_lp?.U ?? res.refs.buck3v3?.L ?? res.refs.buckboost3v3?.U
       const users = [res.refs.esp32s3?.U, res.refs.can?.U, res.refs.rs485?.U, res.refs.j_i2c?.J].filter(Boolean) as string[]
       ok(!!reg && refsOn('+3V3').has(reg) && users.every(u => refsOn('+3V3').has(u)), `+3V3 vom Regler ${reg} an ${users.join(', ') || '–'}`)
     }
@@ -367,9 +369,9 @@ console.log('Schaltungsfunde: Signaleingang, PTC-Auslegung, Schutz-Risiken')
   ok(planDesign({ ...busReq, power: { source: 'dc', vMin: 21.6, vMax: 26.4 }, features: ['load'], counts: { led: 0, load: 1, motor: 0 }, loadCurrent: 2 }).blocks.find(b => b.block.id === 'protect')!.block.parts.every(q => q.key !== 'F'), '24 V, 2 A: keine PTC, denn im Gehäuse 1812 gibt es für diese Spannung nur bis 1,5 A')
   const p9 = planDesign({ ...busReq, power: { source: 'dc', vMin: 8.1, vMax: 9.9 }, features: ['motor'], counts: { led: 0, load: 0, motor: 2 }, motorVoltage: 9 })
   const s9 = risks(p9, 'Versorgung')
-  ok(/Motortreiber DRV8833 \(10,8 V\)/.test(s9) && /mindestens 20 V/.test(s9), '9 V mit Motoren am Eingang: DRV8833 unter der Klemmspannung genannt')
+  ok(p9.blocks.some(b => b.block.id === 'motor_hv') && !p9.blocks.some(b => b.block.id === 'motor') && !/Spannungsgrenze/.test(s9), '9 V mit Motoren am Eingang: DRV8871 (50 V) statt DRV8833, den die Klemmspannung zerstören würde')
   const pLi = planDesign({ ...busReq, power: { source: 'dc', vMin: 4.5, vMax: 5.5 }, features: ['lipo'] })
-  ok(/Laderegler MCP73831 \(6 V\)/.test(risks(pLi, 'Versorgung')), '5 V mit Laderegler am Eingang: MCP73831 (6 V) genannt')
+  ok(!/Laderegler/.test(risks(pLi, 'Versorgung')), '5 V mit Laderegler am Eingang: Der BQ24074 (28 V am Eingang) übersteht die Klemmspannung')
   ok(!/Spannungsgrenze/.test(risks(pOn, 'Versorgung')), '12 V: Klemmspannung unter allen Grenzen – kein Hinweis')
 }
 
@@ -417,7 +419,7 @@ console.log('Ehrlichkeit: fehlt im Baukasten, Versorgungsplatine, Abdeckung')
 {
   const miss = (t: string) => (parseRequirements(t).req.missing ?? []).map(m => m.split(':')[0])
   const hit: [string, string][] = [
-    ['Datenlogger mit SD-Karte, ESP32', 'SD-Karte'], ['ESP32 mit microSD-Slot', 'SD-Karte'], ['Logger mit TF-Karte', 'SD-Karte'],
+    ['ESP32 mit Kamera, USB-C', 'Kamera'], ['ESP32 mit TFT-Display', 'Display'],
     ['ESP32 mit Ethernet, 12 V', 'Ethernet/LAN'], ['Steuerung mit LAN-Anschluss (RJ45)', 'Ethernet/LAN'],
     ['Sensor mit Solarzelle und Akku', 'Solar'], ['Anzeige mit E-Paper-Display', 'E-Paper'], ['Namensschild mit E-Ink', 'E-Paper'],
     ['Shield für den Arduino Nano mit 2 Relais', 'Aufsteckplatine (Shield, HAT)'],
@@ -442,7 +444,9 @@ console.log('Ehrlichkeit: fehlt im Baukasten, Versorgungsplatine, Abdeckung')
   const clean = ['ESP32 Logger ohne SD-Karte, USB-C', 'ESP32 mit CAN, kein Display, 12 V', 'kein STM32, sondern ESP32 mit 2 LEDs', 'ESP32 mit WLAN und 2 Relais, 12 V', 'Ethernet brauche ich nicht, WLAN reicht, ESP32',
     'ESP32 mit 555 mA Laststrom am Relais, 12 V', 'Relais über den ESP32 schalten, Planung für 2 Kanäle', 'ESP32 Steuerung mit CAN und 2 Relais, 24 V Versorgung', 'Wetterstation mit BME280 per I2C, WLAN, LiPo', 'ohne GPS und ohne LoRa, nur WLAN, ESP32']
   for (const t of clean) ok(miss(t).length === 0, `nichts fehlt: „${t}" (${miss(t).join(', ') || '–'})`)
-  ok(planDesign(parseRequirements('ESP32 mit SD-Karte, USB-C').req).blocking.some(b => b.startsWith('SD-Karte')), 'SD-Karte hält den Plan an')
+  ok(planDesign(parseRequirements('ESP32 mit Kamera, USB-C').req).blocking.some(b => b.startsWith('Kamera')), 'Kamera hält den Plan an')
+  // SD-Karte und OLED gibt es jetzt als Baustein
+  for (const t of ['Datenlogger mit SD-Karte, ESP32', 'ESP32 mit microSD-Slot', 'Logger mit TF-Karte, ESP32']) { const q = parseRequirements(t).req, p = planDesign(q); ok(!q.missing && p.blocks.some(b => b.block.id === 'sdcard') && !p.blocking.length, `Speicherkarte wird gebaut: „${t}"`) }
 
   // Lauflicht ist keine Last; Licht, Lichtsteuerung und Beleuchtung bleiben Lasten
   const feat = (t: string) => parseRequirements(t).req
@@ -477,13 +481,13 @@ console.log('Ehrlichkeit: fehlt im Baukasten, Versorgungsplatine, Abdeckung')
   ok(mm[0] === 'SD-Karte: Parser-Satz' && mm.filter(m => /^sd-karte/i.test(m)).length === 1 && !mm.some(m => /^CAN|^Temperatursensor/.test(m)) && mm.some(m => m.startsWith('Ethernet/LAN: PHY')) && mm.length === 5, `mergeMissing: ${mm.map(m => m.split(':')[0]).join(', ')}`)
 
   // Abdeckung
-  const cr = parseRequirements('ESP32 mit CAN, 2 Relais und SD-Karte, 24 V')
+  const cr = parseRequirements('ESP32 mit CAN, 2 Relais und Kamera, 24 V')
   const cp = planDesign(cr.req), cov = coverage(cr.req, cp.blocks.map(b => b.block.id))
-  ok(!cov.complete && cov.covered === 4 && cov.total === 5 && coverageGaps(cov) === 'SD-Karte' && /^Auftrag abgedeckt: 4 von 5 – nicht umgesetzt: SD-Karte/.test(cov.text), cov.text)
+  ok(!cov.complete && cov.covered === 4 && cov.total === 5 && coverageGaps(cov) === 'Kamera' && /^Auftrag abgedeckt: 4 von 5 – nicht umgesetzt: Kamera/.test(cov.text), cov.text)
   const full = parseRequirements('ESP32 mit CAN und 2 Relais, 24 V'), fc = coverage(full.req, planDesign(full.req).blocks.map(b => b.block.id))
   ok(fc.complete && fc.covered === fc.total && fc.done.some(d => d === '2 Lastausgänge'), fc.text)
   ok(!coverage(full.req, ['pwr_in', 'esp32s3', 'can', 'lowside']).complete && coverage(full.req, [], ['GPS: Ein Empfänger fehlt']).open.some(o => /^GPS .*weggelassen/.test(o)), 'zu wenige Bausteine im Plan und Weggelassenes zählen als nicht umgesetzt')
-  const ws = parseRequirements('Wetterstation mit BME280, WLAN, USB-C')
+  const ws = parseRequirements('Raumluftmesser mit CO2-Sensor SCD41, WLAN, USB-C')
   ok(wantsSensor(ws.req.summary) && !wantsSensor('ESP32 ohne Sensor, 2 LEDs') && coverage(ws.req, planDesign(ws.req).blocks.map(b => b.block.id)).open.some(o => /^Sensor/.test(o)), 'Sensor ohne I²C-Stecker: nicht umgesetzt')
   const wi = { ...ws.req, features: [...ws.req.features, 'i2c' as const] }
   ok(coverage(wi, planDesign(wi).blocks.map(b => b.block.id)).complete, 'Sensor mit I²C-Stecker: umgesetzt (Sensor extern)')
@@ -601,7 +605,7 @@ console.log('Ehrlichkeit: fehlt im Baukasten, Versorgungsplatine, Abdeckung')
   ok(mergeMissing(undefined, ['Display: kein Display im Baukasten'], 'ESP32 mit Relais, ohne Display').length === 0 && mergeMissing(undefined, ['OLED-Display: nicht im Baukasten'], 'ESP32 mit OLED über I2C').length === 0, 'Modell meldet Display trotz „ohne Display" bzw. I²C-OLED: verworfen')
   ok(mergeMissing(undefined, ['Kamera: fehlt', 'Echtzeituhr: fehlt'], 'ESP32 mit 2 LEDs, keine Kamera, keine Echtzeituhr').length === 0, 'verneinte Stichworte des Modells (auch unbekannte): verworfen')
   const mk = mergeMissing(undefined, ['Display: fehlt', 'Ethernet: fehlt'], 'ESP32 mit Anzeige und Netzwerkanschluss per Kabel')
-  ok(mk.length === 2 && mk[0].startsWith('Display: Ein Displayanschluss') && mk[1].startsWith('Ethernet/LAN'), 'Gegenprobe: was der Auftrag in anderen Worten verlangt, bleibt (Satz des Parsers)')
+  ok(mk.length === 2 && mk[0].startsWith('Display: Dieser Displayanschluss') && mk[1].startsWith('Ethernet/LAN'), 'Gegenprobe: was der Auftrag in anderen Worten verlangt, bleibt (Satz des Parsers)')
 
   // 13 Zielgerät ist kein Controller auf der Platine
   for (const t of ['Spannungsregler 12 V auf 5 V für Raspberry Pi', 'Lüftersteuerung für den Raspberry Pi, 5 V USB', '5-V-Versorgung für einen Arduino Uno aus 12 V, Spannungsregler', 'ESP32 mit UART zum Arduino Nano, USB-C'])
@@ -735,7 +739,7 @@ console.log('High-Side-Lastausgang, Versorgungsbaum, Spannungsteiler, Wechselspa
   const hd = highSideDesign(10.8, 13.2, 6, true)
   ok(hd.kind === 'driver' && Math.abs(hd.rds - 0.0081) < 1e-9 && Math.abs(hd.pCond - 36 * 0.0081 * 1.5) < 1e-9 && Math.abs(hd.dT - hd.pTot * pfetRth()) < 1e-9 && pfetRth() === 75 && pfetRth(6.45) === PFET.rthJA && pfetRth(0.3) === 80 && hd.pSw > 0 && hd.pSw < hd.pCond && hd.dT < 40 && hd.fMax >= 1000 && !hd.problems.length,
     `6 A an 12 V mit PWM: RDS(on) 8,1 mΩ, ${hd.pCond.toFixed(3)} W Leit- + ${hd.pSw.toFixed(3)} W Schaltverlust, ${hd.dT.toFixed(1)} K, PWM bis ${hd.fMax} Hz`)
-  ok(/SUD50P04-08/.test(dl.choice) && /MCP1415/.test(dl.choice) && /Freilaufdiode SS56 \(wegen PWM/.test(dl.choice) && /Pufferkondensator 470µF\/25V an VIN,/.test(dl.choice) && /75 K\/W \(Annahme/.test(dl.why) && /8,1 mΩ/.test(dl.why) && /= 0,44 W Leitverlust/.test(dl.why) && /Schaltverlust bei 1000 Hz/.test(dl.why) && /K über die Umgebung/.test(dl.why) && /Hz sinnvoll/.test(dl.why) && /ESP8266/.test(dl.why),
+  ok(/SUD50P04-08/.test(dl.choice) && /MCP1415/.test(dl.choice) && /Freilaufdiode B560C \(wegen PWM/.test(dl.choice) && /Pufferkondensator 470µF\/25V an VIN,/.test(dl.choice) && /75 K\/W \(Annahme/.test(dl.why) && /8,1 mΩ/.test(dl.why) && /= 0,44 W Leitverlust/.test(dl.why) && /Schaltverlust bei 1000 Hz/.test(dl.why) && /K über die Umgebung/.test(dl.why) && /Hz sinnvoll/.test(dl.why) && /ESP8266/.test(dl.why),
     'Entscheidung „Lastausgänge" nennt MOSFET, Treiber, Freilaufdiode und Pufferkondensator (PWM), RDS(on), Verlustleistung, Erwärmung, PWM-Grenze und den PWM-Hinweis des Controllers')
   // PWM: Pufferkondensator an der Lastversorgung, hinter dem Verpolschutz
   const capB = dp.blocks.find(b => b.block.id === 'loadcap'), supD = dp.decisions.find(x => x.topic === 'Versorgung')!
@@ -744,7 +748,7 @@ console.log('High-Side-Lastausgang, Versorgungsbaum, Spannungsteiler, Wechselspa
   ok(revB.parts.filter(p => p.value === 'SUD50P04-08').length === 4 && /4 × SUD50P04-08/.test(supD.choice) && /auch vor den Lastausgängen/.test(supD.why) && !dp.warnings.concat(dl.risks, supD.risks).some(t => /vor dem Verpolschutz angeschlossen/.test(t)), 'Verpolschutz trägt den ganzen Strom: 4 MOSFETs parallel, alle Lasten dahinter')
   ok(dp.warnings.some(t => /^Große Ströme: VIN_RAW bis 24,18 A|^Große Ströme: VIN bis 24,18 A/.test(t)), '24 A brauchen Kupferflächen: gesagt')
   const hb = dp.blocks.find(b => b.block.id === 'highside')!
-  ok(hb.block.parts.some(p => p.key === 'Q' && p.value === 'SUD50P04-08' && /TO-252/.test(p.footprint)) && hb.block.parts.some(p => p.key === 'U' && p.value === 'MCP1415') && hb.block.parts.some(p => p.key === 'D' && p.value === 'SS56')
+  ok(hb.block.parts.some(p => p.key === 'Q' && p.value === 'SUD50P04-08' && /TO-252/.test(p.footprint)) && hb.block.parts.some(p => p.key === 'U' && p.value === 'MCP1415') && hb.block.parts.some(p => p.key === 'D' && p.value === 'B560C') // bei 6 A und halbem Tastgrad 1,65 W: im SMA der SS56 zu heiß
     && hb.rename.V_LOAD === 'VIN' && hb.block.parts.some(p => p.key === 'DV' && p.value === 'BZT52C18') && hb.block.parts.some(p => p.key === 'DZ' && p.value === 'BZT52C18') && hb.rename.LOAD_P === 'LOAD1_P',
     'Baustein: P-MOSFET im TO-252 mit Gate-Treiber, Freilaufdiode auch bei LED-Last (PWM: Abschaltspitze der Zuleitung); Z-Dioden schützen Treiber und Gate beim Stoß')
   ok(dp.netCurrents.VIN_RAW === 24.18 && dp.netCurrents.VIN === 24.18 && dp.netCurrents.LOAD1_P === 6 && dp.netCurrents.GND === 24.18, `Strombilanz: 4 × 6 A + Logik am Eingang, alles über den Verpolschutz (${JSON.stringify(dp.netCurrents)})`)

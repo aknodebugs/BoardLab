@@ -12,6 +12,8 @@ import { runDrc } from '../src/core/drc'
 import { padOutline } from '../src/core/geom'
 import type { Board, Vec2 } from '../src/core/model'
 import { Session } from '../src/mcp/session'
+import { stressTest } from '../src/core/quality/stress'
+import { flybackDiode } from '../src/core/design/loads'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -63,8 +65,9 @@ console.log('Fertigstellen')
 {
   const { s, r, b } = build('ESP32-S3 mit 24 V Eingang, CAN-Bus, RS485 Modbus, 2 LEDs, Eingangsschutz'), f = r.finish!
   const all = f.texts.join(' | ')
-  ok(/J\d: \+24V GND/.test(all) && /CANH CANL/.test(all) && /A B GND/.test(all) && /V1\.0 {2}\d{4}-\d\d-\d\d/.test(all), `Klemmenbelegung, Name, Version und Datum aufgedruckt: ${all}`)
-  ok(f.testpoints.length >= 4 && ['+3V3', 'VIN', 'ESP_EN', 'ESP_BOOT'].every(n => f.testpoints.some(t => t.endsWith(n))), `Prüfpunkte: ${f.testpoints.join(', ')}`)
+  ok(/J\d: \+24V(?: \(Rückseite\))? GND/.test(all) && /CANH CANL/.test(all) && /A B GND/.test(all) && /V1\.0 {2}\d{4}-\d\d-\d\d/.test(all), `Klemmenbelegung, Name, Version und Datum aufgedruckt: ${all}`)
+  // auf engen Platinen findet nicht jeder Prüfpunkt freies Kupfer: Dann muss er als fehlend gemeldet sein
+  ok(f.testpoints.length >= 3 && ['+3V3', 'VIN'].every(n => f.testpoints.some(t => t.endsWith(n))) && ['ESP_EN', 'ESP_BOOT'].every(n => [...f.testpoints, ...(f.missing ?? [])].some(t => t.includes(n))), `Prüfpunkte: ${f.testpoints.join(', ')}`)
   ok(f.fiducials === 3 && b.footprints.filter(q => /Fiducial/.test(q.lib)).length === 3, 'drei Passermarken (USB-C-Buchse mit 0,5 mm Raster)')
   ok(!errors(b).length && r.routing.open_after === 0, 'danach weiter ohne Regelverstoß' + errors(b).slice(0, 2).join(' | '))
   const j = b.texts.filter(t => t.auto)
@@ -77,6 +80,40 @@ console.log('Fertigstellen')
   ok(hasFinish(s.board!) && s.board!.texts.filter(t => /V1\.0/.test(t.text)).length === 1 && s.board!.footprints.filter(q => q.role === 'test').length >= 3, 'route_all setzt es neu, nicht doppelt')
   const plain = build('ESP32-C3 mit USB-C und Taster', { finish: false })
   ok(!plain.r.finish && !hasFinish(plain.b), 'finish: false lässt alles weg')
+}
+
+console.log('Teile nach Verlust und Temperatur gewählt')
+{
+  const small = flybackDiode(2, 0, true), big = flybackDiode(4, 0, true), slow = flybackDiode(4, 0, false)
+  ok(/D_SMA$/.test(small.footprint) && big.type === 'B560C' && /D_SMC$/.test(big.footprint) && /D_SMA$/.test(slow.footprint), `Freilaufdiode: 2 A getaktet ${small.type}, 4 A getaktet ${big.type}, 4 A nur ein/aus ${slow.type}`)
+  const ids = (t: string) => plan(t).blocks.map(b => b.block.id)
+  ok(ids('Akku-Sensor mit ESP32-C3, LiPo').includes('buckboost3v3'), 'Zelle mit Funkmodul: Auf-/Abwärtsregler statt Längsregler')
+  ok(ids('ESP32-C3 mit einer LED, USB-C').includes('ldo3v3') && !ids('Datenlogger mit SD-Karte, BME280 und OLED, ESP32-S3, USB-C').includes('ldo3v3'), 'USB: Längsregler nur, solange er kühl bleibt')
+  const uart = plan('USB-Seriell-Wandler ohne Mikrocontroller')
+  ok(!uart.blocks.some(b => /3v3/.test(b.block.id)) && uart.blocks.some(b => b.block.id === 'usbuart') && !uart.netCurrents['+3V3'], 'USB-Seriell-Wandler: kein 3,3-V-Regler ohne Verbraucher')
+}
+
+console.log('Wunsch erkannt')
+{
+  const p = parseRequirements('LED-Streifen WS2812 mit 60 LEDs am ESP32-C3, Netzteil 5 V').req
+  ok(p.counts.pixel === 60 && !p.features.includes('load') && p.power.source === 'dc' && p.power.vMax < 6, 'WS2812 am 5-V-Netzteil: 60 LEDs, keine geschaltete Last, Eingang 5 V')
+  ok(parseRequirements('ESP32-S3 an 12 V mit 4 Plus schaltenden Ausgängen je 4 A').req.counts.load === 4, '„4 Plus schaltende Ausgänge" sind vier Ausgänge')
+  ok(parseRequirements('Baue mir eine kleine Drohne').req.name === 'Kleine Drohne', 'Name ohne „Baue mir eine"')
+}
+
+console.log('Neue Bausteine vom Wunsch bis zur Platine')
+const NEW: [string, RegExp[], number][] = [
+  ['Baue mir eine kleine Drohne', [/^imu$/, /^bat_/, /^buckboost3v3$/, /^motor_ls/], 4],
+  ['Wetterstation mit Display', [/^env$/, /^j_oled$/, /^j_qwiic$/], 0],
+  ['Akku-Sensor', [/^lipo$/, /^bat_guard$/, /^buckboost3v3$/, /^env$/], 0],
+  ['ESP32-C3 steuert 60 WS2812 LEDs, Netzteil 5 V', [/^ledstrip$/, /^j_pixel$/], 0],
+  ['Datenlogger mit SD-Karte, BME280 und OLED, ESP32-S3, USB-C', [/^sdcard$/, /^env$/, /^j_oled$/, /^buck3v3$/], 0],
+  ['ESP32-S3 mit 2 DC-Motoren 24 V je 1,2 A, Netzteil 24 V', [/^motor_hv$/], 2]
+]
+for (const [text, want] of NEW) {
+  const { s, r, b } = build(text), ids = (s as unknown as { built: { blocks: { block: { id: string } }[] } }).built.blocks.map(x => x.block.id)
+  const miss = want.filter(w => !ids.some(i => w.test(i))), hot = stressTest(b).probes.filter(p => p.state === 'hält nicht' && /°C|heiß|Erwärmung|Temperatur/.test(p.title + p.how + p.unit)), bad = unsafe(b)
+  ok(!miss.length && !hot.length && !bad.length, `${text}: ${ids.length} Bausteine, offen ${r.routing.open_after}` + (miss.length ? ' · fehlt ' + miss.join(' ') + ' in ' + ids.join(' ') : '') + hot.map(p => ' · zu heiß: ' + p.title).join('') + bad.map(x => ' · ' + x).join(''))
 }
 
 console.log(failed ? `\n${failed} FEHLER` : '\nalles in Ordnung')

@@ -5,7 +5,7 @@
 // Reine Funktionen: Welche Fragen offen sind, folgt nur aus Wunsch, Anforderungen und Antworten.
 import { availableControllers, controllerById, controllerShort, isAvailable, MCU_NONE } from './controllers'
 import { fpArea, planDesign, type DesignPlan } from './plan'
-import { applyAnswerEx, blockQuestion, checkRequirements, LIMITS, missingLabel, normalizeRequirements, openQuestions, type Extra, type Feature, type Question, type Requirements } from './requirements'
+import { applyAnswerEx, blockQuestion, checkRequirements, LIMITS, sharedLoadLimit, missingLabel, normalizeRequirements, openQuestions, type Extra, type Feature, type Question, type Requirements } from './requirements'
 
 export type Prio = 1 | 2
 export interface DesignQuestion extends Question {
@@ -276,10 +276,12 @@ function exitFor(req: Requirements, text: string): Exit | undefined {
       { text: `kleinere Motoren: 6 V, höchstens ${de(LIMITS.drv8833A)} A, bis 4 Stück`, set: r => ({ ...r, motorVoltage: 6, motorCurrent: LIMITS.drv8833A, counts: { ...r.counts, motor: Math.min(r.counts.motor, 4) } }) }, STOP
     ]
   }
-  if (/^Laststrom |^Plus schalten/.test(text)) return {
+  // alle Lasten zugleich laufen über den Verpolschutz: Auch das Minus-Schalten ist nur bis zu dessen Anteil je Ausgang baubar
+  const lowMax = Math.min(LIMITS.lowsideA, sharedLoadLimit(req) || LIMITS.lowsideA)
+  if (/^Laststrom |^Plus schalten|^Verpolschutz: .* parallel/.test(text) && req.features.includes('load')) return {
     field: 'exit.last', question: 'Diese Last schafft der Schalter im Baukasten so nicht. Wie weiter?', why: text.slice(0, 260),
     options: [
-      { text: `Minus schalten, höchstens ${de(LIMITS.lowsideA)} A je Ausgang`, effect: 'passt zu LED-Streifen mit gemeinsamem Plus', set: r => ({ ...r, switchSide: 'low', loadCurrent: Math.min(r.loadCurrent ?? LIMITS.lowsideA, LIMITS.lowsideA), ...((r.loadCurrent ?? 0) > LIMITS.lowsideA ? { loadCurrentWish: r.loadCurrentWish ?? r.loadCurrent } : {}), ...(r.switchSide === 'high' ? { switchWish: 'high' as const } : {}) }) },
+      { text: `Minus schalten, höchstens ${de(lowMax)} A je Ausgang`, effect: 'passt zu LED-Streifen mit gemeinsamem Plus', set: r => ({ ...r, switchSide: 'low', loadCurrent: Math.min(r.loadCurrent ?? lowMax, lowMax), ...((r.loadCurrent ?? 0) > lowMax ? { loadCurrentWish: r.loadCurrentWish ?? r.loadCurrent } : {}), ...(r.switchSide === 'high' ? { switchWish: 'high' as const } : {}) }) },
       { text: 'Plus schalten, nur ein und aus (nicht dimmen)', set: r => { const o: Requirements = { ...r, switchSide: 'high' }; delete o.pwm; return o } },
       { text: 'Lasten über externe Schütze oder Leistungsmodule, Platine schaltet nur deren Eingänge (0,2 A)', set: r => ({ ...r, switchSide: 'low', loadCurrent: 0.2, ...(r.loadCurrent ? { loadCurrentWish: r.loadCurrentWish ?? r.loadCurrent } : {}) }) }, STOP
     ]

@@ -567,13 +567,13 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     // Der DRV8833 verträgt an VM höchstens 10,8 V (absolut 11,8 V). Eine passende Versorgung lässt sich hier nicht ehrlich
     // erzeugen (der Baukasten hat keinen einstellbaren Regler; 5 V aus dem AP63205 wären nicht die gewünschte Spannung) –
     // also kein Treiber, keine Motorklemmen, keine Steuerpins. Der Nutzer entscheidet über Treiber oder Spannung.
-    const why = mvReq > drvMax ? `über den ${LIMITS.motorVmax} V, für die der Baukasten den DRV8871 auslegt` : `unter den ${de(drvMin)} V des DRV8833`
-    stop(`Motortreiber nicht eingesetzt: ${de(mvReq)} V Motorspannung liegen ${why} – der DRV8833 würde zerstört bzw. liefe nicht. Anderen Treiber wählen (z. B. DRV8871 bis 45 V) oder die Motorspannung auf ${de(drvMin)}–${de(drvMax)} V ändern.`)
+    const why = mvReq > drvMax ? `über den ${LIMITS.motorVmax} V, für die der Baukasten den DRV8871 auslegt` : `unter den ${de(drvMin)} V, die der DRV8833 braucht`
+    stop(`Motortreiber nicht eingesetzt: ${de(mvReq)} V Motorspannung liegen ${why} – es wird keiner eingesetzt. Einen externen Treiber wählen oder die Motorspannung auf ${de(drvMin)}–${LIMITS.motorVmax} V ändern.`)
     decisions.push({
-      topic: 'Motoren', choice: `Kein Motortreiber eingesetzt – ${de(mvReq)} V passen nicht zum DRV8833 (${de(drvMin)}–${de(drvMax)} V)`,
-      why: `Der einzige Motortreiber im Baukasten ist der DRV8833; an ${de(mvReq)} V wäre er außerhalb seines Datenblatts. Lieber keine Motorstufe als eine, die beim ersten Einschalten ausfällt.`,
-      alternatives: ['DRV8871 (6,5–45 V, 3,6 A, ein Motor je Treiber) für 12/24-V-Motoren', `Motoren für ${de(drvMin)}–${de(drvMax)} V wählen, dann passt der DRV8833 (2 × 1,5 A)`],
-      risks: [`Ohne Entscheidung fehlt die Motorstufe ganz – ${req.counts.motor} Motor${req.counts.motor > 1 ? 'en' : ''} gewünscht, keiner angeschlossen.`, `Der DRV8833 darf auch nicht „probeweise" an ${de(mvReq)} V: Seine absolute Grenze liegt bei 11,8 V.`]
+      topic: 'Motoren', choice: `Kein Motortreiber eingesetzt – ${de(mvReq)} V passen zu keinem Treiber im Baukasten (${de(drvMin)}–${LIMITS.motorVmax} V)`,
+      why: `Im Baukasten sind DRV8833 (bis ${de(drvMax)} V) und DRV8871 (ausgelegt bis ${LIMITS.motorVmax} V, weil die TVS der Klemme sonst über seinen 50 V klemmt). Lieber keine Motorstufe als eine, die beim ersten Einschalten ausfällt.`,
+      alternatives: ['Externer Motortreiber für diese Spannung, angesteuert über freie Pins', `Motoren für ${de(drvMin)}–${LIMITS.motorVmax} V wählen`],
+      risks: [`Ohne Entscheidung fehlt die Motorstufe ganz – ${req.counts.motor} Motor${req.counts.motor > 1 ? 'en' : ''} gewünscht, keiner angeschlossen.`]
     })
   } else if (f.has('motor') && req.counts.motor > 0) {
     const n = Math.min(req.counts.motor, 4), mv = mvReq
@@ -783,7 +783,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       topic: 'Eingänge', choice: `${n} × Optokoppler LTV-817S für ${volts}-V-Signale, Klemme mit gemeinsamem Bezug DI_COM`,
       why: `Schalter, Endschalter, Näherungsschalter oder SPS-Ausgänge arbeiten meist mit ${volts} V – direkt am 3,3-V-Pin würden sie ihn zerstören. Der Optokoppler trennt galvanisch; ein Widerstand parallel zur LED setzt eine saubere Schaltschwelle${volts === 24 ? ' wie EN 61131-2 Typ 1 (aus unter 5 V, ein ab 15 V)' : ''}. Eine 1N4148W schützt bei Verpolung.`,
       alternatives: ['Mehrkanal-Optokoppler (LTV-847) spart Fläche ab 4 Eingängen', 'ISO1212/ISO1228 (Digitaleingang-IC mit Strombegrenzung) für Typ 3 und gleiche Schwellen über den ganzen Spannungsbereich'],
-      risks: ['Getrennt nur, solange DI_COM nicht mit GND verbunden wird – Kriechstrecke zwischen Ein- und Ausgangsseite einhalten.', 'Schaltzeit einige 10 µs: nicht für schnelle Zählimpulse (dafür den Signaleingang).', 'Bei 2-Draht-Näherungsschaltern mit Reststrom ggf. einen Grundlastwiderstand vorsehen.']
+      risks: ['Getrennt nur, solange DI_COM nicht mit GND verbunden wird – das Layout hält als Netzklasse 2 mm Kupferabstand zwischen beiden Seiten. Das genügt für Kleinspannung und Störungen, nicht als Schutztrennung gegen Netzspannung.', 'Schaltzeit einige 10 µs: nicht für schnelle Zählimpulse (dafür den Signaleingang).', 'Bei 2-Draht-Näherungsschaltern mit Reststrom ggf. einen Grundlastwiderstand vorsehen.']
     })
   }
 

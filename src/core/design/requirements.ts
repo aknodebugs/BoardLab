@@ -663,7 +663,9 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   const LOAD_KEY = '(?:\\b(?:relais|relay|lastausg[aä]ng\\w*|lastschalter|last(en)?\\b|loads?\\b|valves?\\b|solenoids?\\b|fans?\\b|pumps?\\b|led[- ]?strips?\\b|heaters?\\b|lamps?\\b)|[a-zäöüß]*(?:ventil\\w*|l[üu]fter\\w*|pumpen?\\b|spulen?\\b|schütz\\w*|schuetz\\w*|summer\\b|strahler\\b|leuchten?\\b|heiz\\w*|lampen?\\b|sirenen?\\b|hupen?\\b|buzzer\\b|licht(?:er)?\\b|t[üu]r[öo]ffner\\w*)|led[- ]?(?:streifen|leisten?|b[äa]nder|band)\\b|leuchtstreifen)'
   // „Lauflicht", „Blinklicht" sind Anzeigen aus LEDs, keine geschaltete Last („Licht schalten", „Rücklicht" bleiben Lasten)
   // „Tageslicht", „Pflicht", „geschützt", „die LEDs sollen leuchten" sind ebenfalls keine Last
-  const noShow = (s: string) => s.replace(new RegExp(SHOW_LIGHT, 'g'), m => ' '.repeat(m.length)).replace(NOT_A_LOAD, m => ' '.repeat(m.length))
+  // Ein adressierbarer Streifen hängt an der Datenleitung, nicht an einem Schalter
+  const pixels = present(t, PIXEL_KEY), strip = (s: string) => pixels ? s.replace(/(?:led[- ]?)?(?:streifen|strips?|bänder|band)\b/g, m => ' '.repeat(m.length)) : s
+  const noShow = (s: string) => strip(s).replace(new RegExp(SHOW_LIGHT, 'g'), m => ' '.repeat(m.length)).replace(NOT_A_LOAD, m => ' '.repeat(m.length))
   const tl = noShow(sideless(t)), tcl = noShow(sideless(tc))
   // „Lichtsteuerung", „Beleuchtung" sind Lasten, zählen aber nicht als eigene Art neben den genannten Lampen
   // Dimmer und PWM-Ausgänge sind ebenfalls Lasten („PWM-Dimmer, 4 Kanäle, 6 A pro Strang") – wie „Lichtsteuerung" keine eigene Art
@@ -953,7 +955,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   for (const [k, re] of BUILT) if (present(t, re)) x.add(k)
   if (x.has('sd') && !sdFits(r.mcu)) { x.delete('sd'); if (r.mcu !== NO_MCU) lack(`SD-Karte: Am ${controllerShort(r.mcu)} liegen die SPI-Pins fest und sind schon belegt – der Kartenhalter geht mit ESP32 oder Raspberry Pi Pico.`) }
   if (x.has('pixel')) {
-    const m = /(\d{1,4})\s*(?:x\s*|×\s*|stück\s*)?(?:adressierbare\w*\s+|digitale\w*\s+)?(?:rgbw?-?\s*)?(?:leds?\b|ws28\d\d|sk68\d\d|neopixel)/.exec(t)
+    const m = /(\d{1,4})\s*(?:x\s*|×\s*|stück\s*)?(?:adressierbare\w*\s+|digitale\w*\s+)?(?:rgbw?-?\s*)?(?:leds?\b|ws28\d\d|sk68\d\d|neopixel)/.exec(t) ?? /(?:ws28\d\d\w?|sk68\d\d\w?|neopixel\w*)[^,;.\d]{0,20}?(\d{1,4})\s*(?:stück|leds?\b|pixel)/.exec(t)
     if (m && +m[1] > 0) { r.counts.pixel = Math.min(+m[1], 2000); known.add('counts.pixel') }
   }
   // Propeller laufen nur in einer Richtung

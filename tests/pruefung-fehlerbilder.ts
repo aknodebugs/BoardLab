@@ -108,7 +108,7 @@ console.log('Bestelltes Teil')
 console.log('Entwurf aus einem Wunsch')
 {
   const w = parseRequirements('LED Streifen WS2812 300 Stück mit ESP32 ansteuern, 5 V 15 A Netzteil').req
-  ok(w.qty === 5 && !!w.missing?.some(m => /WS2812/.test(m)), '300 LEDs sind keine 300 Platinen, und WS2812 fehlt im Baukasten')
+  ok(w.qty === 5 && w.counts.pixel === 300 && !w.counts.load && planDesign(w).warnings.some(x => /300 LEDs ziehen bei vollem Weiß rund 18 A/.test(x)), '300 LEDs sind keine 300 Platinen und keine Last; 18 A gehen nicht über die Platine, das steht im Plan')
   ok(parseRequirements('WLAN Temperaturregler für die Heizung mit einem Relais').req.counts.load === 1 && parseRequirements('ESP32 mit Relais und Pumpe').req.counts.load === 2, 'ein Relais für die Heizung ist ein Ausgang')
   const ds = parseRequirements('ESP32-S3 mit DS18B20 und I2C Stecker, USB').req
   ok(coverage(ds, planDesign(ds).blocks.map(b => b.block.id)).open.some(o => /DS18B20/.test(o)), 'DS18B20 gilt nicht als über I²C angeschlossen')
