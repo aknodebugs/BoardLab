@@ -1054,7 +1054,7 @@ export class Session {
           low_side: `N-MOSFET bis ${de(LIMITS.lowsideA)} A je Ausgang (über 3 A im TO-252 mit Gate-Treiber); die Lasten hängen gemeinsam an Plus`,
           high_side: `P-MOSFET ${PFET.type} (TO-252), Lasten an gemeinsamer Masse; Strom je Ausgang aus Erwärmung gerechnet: bei 12 V bis ${de(highSideMaxAmps(10.8, 13.2, false))} A (mit PWM ${de(highSideMaxAmps(10.8, 13.2, true))} A), bei 24 V bis ${de(highSideMaxAmps(21.6, 26.4, false))} A; Eingang ${de(HIGHSIDE_VMIN)}–${de(HIGHSIDE_VMAX)} V`,
           pwm: `Low-Side direkt vom GPIO oder mit Treiber; High-Side mit Gate-Treiber ${GATE_DRIVER.type} (nur bis ${de(HIGHSIDE_PWM_VMAX)} V Eingang), Schaltverluste und höchste sinnvolle Frequenz stehen in der Entscheidung „Lastausgänge"`,
-          flyback: 'Freilaufdiode nur bei induktiver oder unbekannter Last (SS14/SS34/SS54 nach Strom), bei LED/Lampe/Heizung entfällt sie',
+          flyback: 'Freilaufdiode nur bei induktiver oder unbekannter Last (SS14/SS34/SS56 nach Strom, ab 16 V Eingang 60-V-Typen), bei LED/Lampe/Heizung entfällt sie',
           total: `alle Lasten zusammen über den Verpolschutz: bei 12 V bis ${de(Math.floor(revpolMaxAmps(10.8, 13.2)))} A, bei 24 V bis ${de(Math.floor(revpolMaxAmps(21.6, 26.4)))} A`
         } : { pwm: 'möglich (direkt vom GPIO, ohne Gate-Treiber; Schaltverluste nicht nachgerechnet)' })
       },

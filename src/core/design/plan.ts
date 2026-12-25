@@ -382,7 +382,7 @@ export function planDesign(req: Requirements): DesignPlan {
         why: viaFive ? `Ohne Funkmodul ist der 3,3-V-Strom klein; aus +5 V verliert der Längsregler nur (5 − 3,3) V × ${de(i3avg, 2)} A = ${de(ldoLoss(5, i3avg), 2)} W und erzeugt kein Schaltrauschen.`
           : `Der Eingang liegt höchstens bei ${de(hi)} V. Im Mittel (${de(i3avg, 2)} A${mcu && ctl?.radio ? ', WLAN-Betrieb' : ''}) beträgt der Verlust (${de(hi)} − 3,3) V × ${de(i3avg, 2)} A = ${de(p, 2)} W – im SOT-223 mit Kupferfläche beherrschbar.${peakText} Wenige Bauteile, kein Schaltrauschen in der Nähe der Antenne.`,
         alternatives: ['Abwärtsregler AP63203, wenn mehr als etwa 0,8 A gebraucht werden oder die Wärme stört', 'LDO mit kleinem Abfall (AP2112K, RT9080), wenn der Eingang unter 4,5 V fallen kann'],
-        risks: [`Mindestabfall rund 1,1 V: Bei ${de(lo)} V am Eingang bleiben knapp ${de(Math.min(3.3, lo - 1.1))} V – Spannungsabfall im USB-Kabel klein halten.`, 'Ausgangskondensator mindestens 22 µF dicht an Pin 2, sonst schwingt der Regler.']
+        risks: [`Mindestabfall rund 1,1 V: Bei ${de(lo)} V am Eingang bleiben knapp ${de(Math.min(3.3, lo - 1.1))} V – Spannungsabfall im USB-Kabel klein halten.`, 'Am Ausgang sitzt ein Tantalkondensator 22 µF: Der AMS1117 braucht dessen Serienwiderstand – beim Ersetzen nicht einfach Keramik nehmen.']
       })
     } else {
       add(blk('buck3v3'), `3,3 V aus ${de(lo)}–${de(hi)} V`, from === 'VIN' ? {} : { VIN: from })
@@ -393,7 +393,7 @@ export function planDesign(req: Requirements): DesignPlan {
         topic: '3,3-V-Versorgung', choice: `Abwärtsregler AP63203 (3,8–32 V → 3,3 V, 2 A) direkt aus ${from}`,
         why: `Ein Längsregler würde bei ${de(hi)} V schon im Mittel (${de(i3avg, 2)} A) ${de(ldoLoss(hi, i3avg), 1)} W verheizen, bei Spitzen von ${de(i3)} A ${de(ldoLoss(hi, i3), 1)} W – zu viel für SOT-223. Der Schaltregler arbeitet mit rund 85 % Wirkungsgrad und zieht am Eingang selbst bei der Spitze nur etwa ${de(iin, 2)} A.` + (five === '+5V' ? ' Direkt aus dem Eingang statt hinter dem 5-V-Regler: Die 3,3 V hängen so nicht an der 5-V-Schiene, und der ESP32 bekommt seine Sendespitzen ohne Umweg.' : ''),
         alternatives: five === '+5V' ? [`AMS1117 aus +5 V: weniger Bauteile; im Mittel (${de(i3avg, 2)} A) ${de(ldoLoss(5, i3avg), 2)} W Verlust, bei Sendespitzen ${de(i3)} A kurz ${de(ldoLoss(5, i3), 2)} W – dafür hängen die 3,3 V an der 5-V-Schiene`,'Fertiges Reglermodul (z. B. TRACO TSR 1-2433) ohne Layoutrisiko'] : ['Fertiges Reglermodul (z. B. TRACO TSR 1-2433) ohne Layoutrisiko', '5-V-Vorregler mit nachgeschaltetem Längsregler, wenn ohnehin 5 V gebraucht werden'],
-        risks: ['Der Schaltknoten SW strahlt: Fläche klein halten, Abstand zur Antenne, Eingangskondensator unmittelbar an IN/GND.', 'Eingangskondensator mit Spannungsreserve – der eingesetzte 10 µF/50 V deckt den ganzen Bereich bis 32 V ab; unter Gleichspannung verliert er Kapazität, 0805 mit X7R wählen.']
+        risks: ['Der Schaltknoten SW strahlt: Fläche klein halten, Abstand zur Antenne, Eingangskondensator unmittelbar an IN/GND.', 'Eingangskondensator mit Spannungsreserve – der eingesetzte 10 µF/50 V deckt den ganzen Bereich bis 32 V ab; unter Gleichspannung verliert er Kapazität, deshalb 1210 mit X7R.']
       })
     }
   }
@@ -472,10 +472,10 @@ export function planDesign(req: Requirements): DesignPlan {
     add(connectorBlock('j_can', 'CAN-Anschluss', 'terminal', ['CANH', 'CANL', 'GND']), 'Busanschluss CANH/CANL/GND')
     signals.push({ signal: 'CAN_TX', why: 'TWAI-Sender → D des SN65HVD230 (frei über die GPIO-Matrix)', need: 'out' }, { signal: 'CAN_RX', why: 'R des SN65HVD230 → TWAI-Empfänger', need: 'in' })
     decisions.push({
-      topic: 'CAN-Bus', choice: `SN65HVD230 (3,3 V)${spec?.can ? ' am TWAI-Controller' : ''}, Klemme CANH/CANL/GND, 120-Ω-Abschluss bestückt`,
+      topic: 'CAN-Bus', choice: `SN65HVD230 (3,3 V)${spec?.can ? ' am TWAI-Controller' : ''}, Klemme CANH/CANL/GND, 120-Ω-Abschluss über eine Lötbrücke`,
       why: (!spec?.can ? `${mcu ? `Der ${MC}` : 'Die Platine'} hat keinen CAN-Controller, hier entsteht nur der Transceiver.` : `Der ${MC} hat einen CAN-2.0-Controller (TWAI) eingebaut, es fehlt nur der Transceiver.`) + ' Der SN65HVD230 läuft direkt an 3,3 V – kein Pegelwandler, bis 1 Mbit/s.',
       alternatives: ['TJA1051T/3 für robustere Busseite (5 V Versorgung, 3,3-V-Logik)', 'Isolierter Transceiver (ISO1050), wenn die Geräte unterschiedliche Massen haben'],
-      risks: ['Der 120-Ω-Abschluss gehört nur an die beiden Busenden – bei einem Gerät in der Mitte nicht bestücken.',
+      risks: ['Die Lötbrücke „120R" ist ab Werk offen: Sitzt die Platine an einem der beiden Busenden, muss sie geschlossen werden.',
         // Busschutz wird unten für CAN immer eingesetzt, wenn er gewählt ist
         x.has('busprotect') ? 'TVS PSM712 an CANH/CANL vorgesehen (siehe Busschutz): Sie fängt ESD und Schaltspitzen, aber keinen dauerhaften Kurzschluss nach 24 V – dafür NUP2105L.' : 'Kein Überspannungsschutz auf CANH/CANL: bei Leitungen nach außen eine TVS (z. B. PESD2CAN) an die Klemme setzen.',
         'Gleichtaktbereich −2 bis +7 V: großer Masseversatz zwischen Geräten stört die Übertragung.']
@@ -489,7 +489,7 @@ export function planDesign(req: Requirements): DesignPlan {
       topic: 'RS-485', choice: 'SP3485 (3,3 V, Halbduplex) mit Richtungsumschaltung über RS485_DE, Klemme A/B/GND',
       why: 'Für Modbus RTU über Leitungen bis rund 1200 m; der 3,3-V-Typ hängt direkt am UART des ' + (mcu && !isS3 ? MC : 'ESP32-S3') + ', die Richtung schaltet die Firmware' + (!mcu || req.mcu.startsWith('esp32') ? ' (RTS-Modus des UART).' : ' über einen eigenen Pin.'),
       alternatives: ['Transceiver mit automatischer Richtungsumschaltung (z. B. MAX13487E)', 'Isolierter Transceiver (ADM2587E) bei getrennten Massen'],
-      risks: ['Ohne Ruhepegel-Widerstände ist der Bus undefiniert, wenn niemand sendet – bei Bedarf 680 Ω ergänzen.', 'Abschluss nur an den Busenden.',
+      risks: ['Ruhepegel-Widerstände (680 Ω, A nach 3,3 V, B nach Masse) sind nicht bestückt: Sie gehören an genau eine Stelle des Busses, meist an den Master.', 'Der 120-Ω-Abschluss hängt an der Lötbrücke „120R" (ab Werk offen) – nur an den beiden Busenden schließen.',
         x.has('busprotect') ? 'TVS PSM712 an A/B vorgesehen (siehe Busschutz): Sie fängt ESD und Schaltspitzen; verlassen die Leitungen das Gebäude, zusätzlich einen Grobschutz gegen Blitzeinkopplung oder einen isolierten Transceiver vorsehen.' : 'Kein Überspannungsschutz – SM712 an die Klemme, wenn Leitungen das Gebäude verlassen.']
     })
   }
@@ -572,12 +572,12 @@ export function planDesign(req: Requirements): DesignPlan {
       if (hs) {
         add(highsideBlock(hs, lc, dkind), `Lastausgang ${k} (Plus geschaltet, bis ${de(lc)} A)`, { SW_IN: `LOAD${k}`, LOAD_P: `LOAD${k}_P`, V_LOAD: SRC })
         add(connectorBlock(`j_load${k}`, `Last ${k}`, 'terminal', [`LOAD${k}_P`, 'GND'], ['Pin 1 = geschaltetes Plus der Last, Pin 2 = Masse (gemeinsam für alle Lasten).'], lc), `Anschluss Last ${k}`)
-        signals.push({ signal: `LOAD${k}`, why: `Lastausgang ${k}: High = ein${pwm ? ' (PWM)' : ''}; 10 kΩ am Eingang hält den Ausgang beim Start aus`, need: pwm ? 'pwm' : 'out' })
+        signals.push({ signal: `LOAD${k}`, why: `Lastausgang ${k}: High = ein${pwm ? ' (PWM)' : ''}; 4,7 kΩ am Eingang halten den Ausgang beim Start aus`, need: pwm ? 'pwm' : 'out' })
         currents[`LOAD${k}_P`] = lc
       } else {
         add(lowsideBlock(lc, dkind, inMax), `Lastausgang ${k} (bis ${de(lc)} A)`, { SW_IN: `LOAD${k}`, LOAD_N: `LOAD${k}_N`, V_LOAD: SRC })
         add(connectorBlock(`j_load${k}`, `Last ${k}`, 'terminal', [SRC, `LOAD${k}_N`], ['Pin 1 = Plus der Last (Eingangsspannung), Pin 2 = geschaltetes Minus.'], lc), `Anschluss Last ${k}`)
-        signals.push({ signal: `LOAD${k}`, why: `Lastausgang ${k}: High = ein; 10 kΩ hält den MOSFET beim Start aus`, need: pwm ? 'pwm' : 'out' })
+        signals.push({ signal: `LOAD${k}`, why: `Lastausgang ${k}: High = ein; 4,7 kΩ halten den MOSFET beim Start aus`, need: pwm ? 'pwm' : 'out' })
         currents[`LOAD${k}_N`] = lc
       }
     }
@@ -709,8 +709,10 @@ export function planDesign(req: Requirements): DesignPlan {
     const needOf = (s: typeof signals[number]): PinCap | 'inpu' => s.adc ? 'adc' : s.need ?? 'out'
     const choice = (s: typeof signals[number]) => free.filter(p => can(p.caps, needOf(s))).length
     const taken = new Set<string>(), pinOf = new Map<string, string>()
-    for (const s of signals.map((s, i) => ({ s, i, n: choice(s) })).sort((a, b) => a.n - b.n || a.i - b.i).map(q => q.s)) {
-      const p = free.find(q => !taken.has(q.pin) && can(q.caps, needOf(s)))
+    // Schaltausgänge auf Pins, die beim Start nicht High werden; hat der Controller viele solche Pins (ESP8266), wählen sie zuerst
+    const switches = (s: typeof signals[number]) => /^(LOAD\d|M\d+_IN|RS485_DE|MOT_|HB_|PWR_)/.test(s.signal), first = free.filter(p => p.boot).length >= 3
+    for (const s of signals.map((s, i) => ({ s, i, n: choice(s), w: first && switches(s) ? 0 : 1 })).sort((a, b) => a.w - b.w || a.n - b.n || a.i - b.i).map(q => q.s)) {
+      const fit = free.filter(q => !taken.has(q.pin) && can(q.caps, needOf(s))), p = (switches(s) ? fit.find(q => !q.boot) : undefined) ?? fit[0]
       if (p) { taken.add(p.pin); pinOf.set(s.signal, p.pin) }
     }
     for (const s of signals) { const pin = pinOf.get(s.signal); if (pin) gpio.push({ signal: s.signal, pin, why: s.why }) }
@@ -728,6 +730,7 @@ export function planDesign(req: Requirements): DesignPlan {
     const drop = !moduleMcu ? [] : [...(source === 'usb' ? ['VSYS', ...(vbusUsed ? [] : ['VBUS'])] : ['VBUS', ...(blocks.some(b => b.block.id === 'vsys_feed') ? [] : ['VSYS'])]), ...(v3Used ? [] : ['+3V3'])]
     const esp: PlannedBlock = { block: mcuWithPorts(ctl!, gpio, drop), rename: {}, why: isS3 ? `Steuerung mit WLAN/Bluetooth; ${gpio.length} GPIOs belegt` : `Steuerung${ctl!.radio ? ' mit ' + ctl!.radio : ''}; ${gpio.length} Pins belegt` }
     blocks.splice(at < 0 ? blocks.length : at, 0, esp)
+    const early = gpio.filter(g => /^(LOAD\d|M\d+_IN|RS485_DE)/.test(g.signal) && free.find(p => p.pin === g.pin)?.boot)
     const straps = spec!.fixed.filter(p => p.role === 'strap').map(p => p.pin)
     if (gpio.length) decisions.push(isS3 ? {
       topic: 'GPIO-Belegung', choice: gpio.map(g => `${g.signal} → ${g.pin}`).join(', '),
@@ -739,6 +742,7 @@ export function planDesign(req: Requirements): DesignPlan {
       why: `Vergeben aus den ${free.length} frei nutzbaren Pins des ${MC} (${free.map(p => p.pin).join(', ')}). Jedes Signal liegt auf einem Pin, der kann, was es braucht (Analogeingang, PWM, I²C, UART, Zähler); Signale mit kleiner Auswahl zuerst, der Rest in der Reihenfolge der Bausteine.`,
       alternatives: ['Pins nach dem Platzieren tauschen, damit sich die Leitungen nicht kreuzen – dabei die Fähigkeiten der Pins beachten (GPIO-Tabelle des Controllers)'],
       risks: [
+        ...(early.length ? [`${listDe(early.map(g => `${g.signal} (${g.pin})`))}: Der Controller zieht ${early.length > 1 ? 'diese Pins' : 'diesen Pin'} beim Start über einen internen Widerstand (30–100 kΩ) hoch. ${early.some(g => /^M/.test(g.signal)) ? 'Ein Motor kann dabei kurz anlaufen – mechanisch absichern oder einen Controller mit mehr Pins nehmen.' : 'Die 4,7 kΩ am Eingang des Schalters halten ihn trotzdem unter 0,5 V, die Last bleibt aus.'}`] : []),
         ...(straps.length ? [`${listDe(straps)} ${straps.length > 1 ? 'legen' : 'legt'} die Startart fest und ${straps.length > 1 ? 'bleiben' : 'bleibt'} frei.`] : []),
         ...(spec!.pwm && signals.some(s => s.need === 'pwm') ? [spec!.pwm] : []),
         ...gpio.flatMap(g => { const n = free.find(p => p.pin === g.pin)?.note; return n ? [`${g.pin} (${g.signal}): ${n}.`] : [] }),

@@ -180,7 +180,8 @@ export function flybackDiode(amps: number, surge = 0): { type: string; symbol: s
   if (surge > 40) return amps <= 1 ? { type: 'SS16', symbol: 'Diode:SS16', lcsc: 'C2481', amps: 1, vrrm: 60 } : amps <= 3 ? { type: 'SS36', symbol: 'Diode:SS36', lcsc: 'C16015', amps: 3, vrrm: 60 } : { type: 'SS56', symbol: 'Device:D_Schottky', lcsc: 'C65009', amps: 5, vrrm: 60 }
   if (amps <= 1) return { type: 'SS14', symbol: 'Diode:SS14', lcsc: 'C2480', amps: 1, vrrm: 40 }
   if (amps <= 3) return { type: 'SS34', symbol: 'Diode:SS34', lcsc: 'C8678', amps: 3, vrrm: 40 }
-  return { type: 'SS54', symbol: 'Device:D_Schottky', lcsc: 'C22452', amps: 5, vrrm: 40 }
+  // über 3 A immer der 60-V-Typ: eine Nummer für beide Fälle, seine Pads passen auf den SMA-Footprint
+  return { type: 'SS56', symbol: 'Device:D_Schottky', lcsc: 'C65009', amps: 5, vrrm: 60 }
 }
 
 /** Art der Last: induktiv (Spule, Motor – braucht eine Freilaufdiode), ohmsch (LED, Heizung, Lampe) oder nicht erkennbar. */
@@ -226,7 +227,7 @@ export function lowsideBlock(amps: number, kind: LoadKind, vMax = 12): CircuitBl
     descr: diode ? b.descr : 'Schaltet eine ohmsche Last (LED-Streifen, Lampe, Heizung) gegen Masse; Ansteuerung direkt vom 3,3-V-Pin.',
     parts: [...b.parts.filter(p => p.key !== 'D').map(p => p.key === 'Q' ? { ...p, symbol: f.symbol, value: f.type, lcsc: f.lcsc } : p), ...dPart([0, -4.5, 0])],
     nets: [...b.nets.filter(n => !/^(LOAD_N|V_LOAD)$/.test(n.name)), ...load],
-    notes: [...dNote, 'Der 10-kΩ-Widerstand hält den MOSFET aus, solange der Mikrocontroller startet.', `${f.type}: ${f.vds} V, höchstens ${de(f.rds * 1000, 0)} mΩ bei 2,5 V am Gate, im SOT-23 bis ${de(f.amps)} A; Leiterbahnen für LOAD_N und V_LOAD nach Strom auslegen.`]
+    notes: [...dNote, 'Der 4,7-kΩ-Widerstand hält den MOSFET aus, solange der Mikrocontroller startet.', `${f.type}: ${f.vds} V, höchstens ${de(f.rds * 1000, 0)} mΩ bei 2,5 V am Gate, im SOT-23 bis ${de(f.amps)} A; Leiterbahnen für LOAD_N und V_LOAD nach Strom auslegen.`]
   }
   // Versorgung des Treibers: Z-Diode 12 V hinter einem Vorwiderstand, damit weder Treiber (18 V) noch Gate (±16 V) die Lastspannung sehen
   const low = vMax <= 13.2
@@ -236,7 +237,7 @@ export function lowsideBlock(amps: number, kind: LoadKind, vMax = 12): CircuitBl
     parts: [
       { key: 'Q', symbol: f.symbol, value: f.type, footprint: f.footprint, lcsc: f.lcsc, at: [0, 0], board: [0, 0, 0] },
       { key: 'U', symbol: LOW_DRIVER.symbol, value: LOW_DRIVER.type, footprint: LOW_DRIVER.footprint, lcsc: LOW_DRIVER.lcsc, at: [-14, 0], board: [-9.6, 0, 0] },
-      { key: 'R1', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-24, 6], board: [-15, 1.8, 90] },
+      { key: 'R1', symbol: 'Device:R', value: '4k7', footprint: R, lcsc: 'C23162', at: [-24, 6], board: [-15, 1.8, 90] },
       { key: 'R2', symbol: 'Device:R', value: String(RG), footprint: R, lcsc: 'C23345', at: [-6, -1], rot: 90, board: [-13.2, -1.8, 90] },
       { key: 'R3', symbol: 'Device:R', value: low ? '220' : '2k2', footprint: low ? R : R12, lcsc: low ? 'C22962' : 'C17948', at: [-10, -7], board: [-9.2, -4, 0] },
       { key: 'C', symbol: 'Device:C', value: '1µF', footprint: C6, lcsc: 'C15849', at: [-18, -7], board: [-13.2, 1.8, 90] },
@@ -254,7 +255,7 @@ export function lowsideBlock(amps: number, kind: LoadKind, vMax = 12): CircuitBl
     nc: ['U.NC'],
     notes: [
       ...dNote,
-      `Der Treiber läuft hinter ${low ? '220 Ω' : '2,2 kΩ'} an einer Z-Diode 12 V: So sehen weder ${LOW_DRIVER.type} (höchstens 18 V) noch das Gate (±16 V) die Lastspannung samt Spitzen. 10 kΩ am Eingang halten den Ausgang beim Start aus.`,
+      `Der Treiber läuft hinter ${low ? '220 Ω' : '2,2 kΩ'} an einer Z-Diode 12 V: So sehen weder ${LOW_DRIVER.type} (höchstens 18 V) noch das Gate (±16 V) die Lastspannung samt Spitzen. 4,7 kΩ am Eingang halten den Ausgang beim Start aus.`,
       `${f.type}: höchstens ${de(f.rds * 1000)} mΩ bei 4,5 V am Gate; ${de(f.amps)} A erwärmen ihn mit rund ${de(COOL_CM2)} cm² Kupfer an der Kühlfahne um rund ${DT_MAX} K (${pfetRth()} K/W, Annahme).`,
       `${LOW_DRIVER.type}T-E/OT bestellen – die Variante ${LOW_DRIVER.type}R hat eine andere Pinfolge. Ohne Lastspannung ist der Ausgang aus.`
     ]
@@ -284,7 +285,7 @@ export function loadCapBlock(c: typeof LOAD_CAPS[number]): CircuitBlock {
 
 /**
  * High-Side-Schalter: P-MOSFET SUD50P04-08 (TO-252) in der Plusleitung, Source am Eingang, Drain zur Last. Lasten hängen
- * mit Minus an der gemeinsamen Masse. Ein = High am Steuereingang; ein 10-kΩ-Widerstand hält den Eingang beim Start auf Low.
+ * mit Minus an der gemeinsamen Masse. Ein = High am Steuereingang; ein 4,7-kΩ-Widerstand hält den Eingang beim Start auf Low.
  * driver: Gate-Treiber MCP1415 (invertierend) an der Lastspannung, 22 Ω zum Gate – für PWM. 220 Ω und
  * eine Z-Diode 18 V schützen seine Versorgung vor Spitzen.
  * discrete: NPN MMBT3904 zieht das Gate nach Masse, ein Pull-up schaltet aus – nur für Ein/Aus; über 16 V mit Z-Diode 10 V.
@@ -294,7 +295,7 @@ export function highsideBlock(d: HighSideDesign, amps: number, kind: LoadKind): 
   const PF = d.fet, soft = !d.clamp && d.surge > PF.vgsMax
   const parts: BlockPart[] = [
     { key: 'Q', symbol: PF.symbol, value: PF.type, footprint: PF.footprint, lcsc: PF.lcsc, at: [0, 0], board: [0, 0, 0] },
-    { key: 'R1', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-24, 6], board: [-15, 1.8, 90] }
+    { key: 'R1', symbol: 'Device:R', value: '4k7', footprint: R, lcsc: 'C23162', at: [-24, 6], board: [-15, 1.8, 90] }
   ]
   const nets: BlockNet[] = []
   const vload = ['Q.S'], gnd = ['R1.2'], gate = ['Q.G'], out = ['Q.D']
@@ -315,7 +316,7 @@ export function highsideBlock(d: HighSideDesign, amps: number, kind: LoadKind): 
       { name: 'HS_VDD', kind: 'local', pins: ['U.Vdd', 'C.1', 'R4.2', 'DV.K'] }
     )
     notes.push(
-      `Gate-Treiber ${GATE_DRIVER.type} (invertierend) an der Lastspannung: High am Eingang zieht das Gate nach Masse (ein), Low legt es an Plus (aus). Der 10-kΩ-Widerstand am Eingang hält den Ausgang aus, solange der Mikrocontroller startet.`,
+      `Gate-Treiber ${GATE_DRIVER.type} (invertierend) an der Lastspannung: High am Eingang zieht das Gate nach Masse (ein), Low legt es an Plus (aus). Der 4,7-kΩ-Widerstand am Eingang hält den Ausgang aus, solange der Mikrocontroller startet.`,
       `Schaltzeiten im ungünstigen Fall: ein ${de(d.tOn * 1e6, 1)} µs, aus ${de(d.tOff * 1e6, 1)} µs (Gate-Drain-Ladung ${de(qgdOf(PF) * 1e9, 0)} nC über ${RG} Ω). Sinnvoll bis rund ${de(d.fMax, 0)} Hz PWM.`,
       `${GATE_DRIVER.type}T-E/OT bestellen (SOT-23-5) – die Variante ${GATE_DRIVER.type}R hat eine andere Pinfolge. 1 µF dicht an VDD/GND des Treibers. 220 Ω und die Z-Diode 18 V halten Spannungsspitzen vom Treiber fern (Grenzwert 20 V).`
     )
@@ -340,7 +341,7 @@ export function highsideBlock(d: HighSideDesign, amps: number, kind: LoadKind): 
       gate.push('R4.1'); nets.push({ name: 'HS_C', kind: 'local', pins: ['R4.2', 'T.C'] })
     } else gate.push('T.C')
     notes.push(
-      `NPN-Pegelwandler: High am Eingang zieht das Gate nach Masse (ein), der Pull-up ${ohm(d.rPull)}Ω schaltet aus. Der 10-kΩ-Widerstand am Eingang hält den Ausgang aus, solange der Mikrocontroller startet.`,
+      `NPN-Pegelwandler: High am Eingang zieht das Gate nach Masse (ein), der Pull-up ${ohm(d.rPull)}Ω schaltet aus. Der 4,7-kΩ-Widerstand am Eingang hält den Ausgang aus, solange der Mikrocontroller startet.`,
       `Nur zum Ein- und Ausschalten: Das Ausschalten läuft über den Pull-up und dauert im ungünstigen Fall rund ${de(d.tOff * 1e6, 0)} µs. Für PWM gehört ein Gate-Treiber dazu (Variante mit ${GATE_DRIVER.type}).`
     )
   }

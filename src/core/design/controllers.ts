@@ -31,7 +31,10 @@ export interface Controller {
  * adc = Analogeingang (bei WLAN nutzbar), sda/scl = I²C, tx/rx = freie serielle Schnittstelle, cnt = Zähleingang in Hardware.
  */
 export type PinCap = 'out' | 'in' | 'pu' | 'pwm' | 'adc' | 'sda' | 'scl' | 'tx' | 'rx' | 'cnt'
-export interface FreePin { pin: string; caps: PinCap[]; note?: string }
+export interface FreePin { pin: string; caps: PinCap[]; note?: string
+  /** Pegel vom Einschalten bis zum Start der Firmware, wenn er nicht hochohmig oder Low ist: high = interner Pull-up oder High, pulse = kurzer High-Impuls.
+   *  Schaltausgänge (Lasten, Motoren, Senderichtung) bekommen solche Pins zuletzt. */
+  boot?: 'high' | 'pulse' }
 /** Pin, den der Entwurf nie frei vergibt: Startart (strap), Flash, USB, Programmieren, Takt, Reset. */
 export interface FixedPin { pin: string; role: 'strap' | 'flash' | 'usb' | 'prog' | 'clock' | 'reset' | 'analog'; note: string }
 export interface ControllerSpec {
@@ -85,7 +88,9 @@ const io = (n: number[]) => n.map(k => 'IO' + k)
 const S3_FREE = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 21, 38, 39, 40, 41, 42, 1, 2]
 const SPEC_ESP32S3: ControllerSpec = {
   symbol: 'RF_Module:ESP32-S3-WROOM-1', footprint: 'RF_Module:ESP32-S3-WROOM-1', supply: 'rail', vMin: 3.0, iPeak: 0.5, iAvg: 0.15,
-  free: S3_FREE.map(n => ({ pin: 'IO' + n, caps: n >= 1 && n <= 10 ? [...ALL, 'adc'] : ALL })),
+  free: S3_FREE.map(n => ({ pin: 'IO' + n, caps: n >= 1 && n <= 10 ? [...ALL, 'adc'] : ALL,
+    // ESP32-S3 Series Datasheet v2.2, Tab. 2-2 „Power-Up Glitches": nur IO18 gibt beim Einschalten rund 60 µs High aus, die übrigen Low
+    ...(n === 18 ? { boot: 'pulse' as const } : {}) })),
   fixed: [
     { pin: 'IO0', role: 'strap', note: 'Startart: Low beim Reset = Download; BOOT-Taster und 10 kΩ nach 3,3 V' },
     { pin: 'IO3', role: 'strap', note: 'wählt die JTAG-Quelle' }, { pin: 'IO45', role: 'strap', note: 'Flash-Spannung (VDD_SPI)' }, { pin: 'IO46', role: 'strap', note: 'Startart/ROM-Meldungen' },
@@ -98,9 +103,9 @@ const SPEC_ESP32S3: ControllerSpec = {
   adc: { vMax: 3.1, text: 'ADC1 (IO1–IO10), mit 12 dB Dämpfung bis rund 3,1 V' },
   prog: 'usb', usbPins: ['USB_D+', 'USB_D-'], can: true,
   count: 'Impulszähler PCNT in Hardware, sicher zählbar bis rund 20 MHz', pwm: '',
-  choice: 'ESP32-S3-WROOM-1 mit Reset-Glied, BOOT- und RESET-Taster, USB direkt am Modul',
+  choice: 'ESP32-S3-WROOM-1-N8 (8 MB Flash, ohne PSRAM) mit Reset-Glied, BOOT- und RESET-Taster, USB direkt am Modul',
   why: 'WLAN und Bluetooth LE, zwei Kerne mit 240 MHz und USB-Serial/JTAG eingebaut. Als zertifiziertes Modul (CE/FCC) bringt es Antenne, Quarz und Flash mit – die HF-Auslegung entfällt.',
-  risks: ['Die Antenne gehört an die Platinenkante; darunter auf allen Lagen kein Kupfer.', 'Sendespitzen bis 0,5 A: 10 µF und 100 nF dicht am 3V3-Pin.', 'IO0, IO3, IO45 und IO46 legen die Startart fest – sie bleiben frei.'],
+  risks: ['Die Antenne gehört an die Platinenkante; darunter auf allen Lagen kein Kupfer.', 'Sendespitzen bis 0,5 A: 10 µF und 100 nF dicht am 3V3-Pin.', 'IO0, IO3, IO45 und IO46 legen die Startart fest – sie bleiben frei.', 'Bestückt ist die Variante N8 für −40 bis 85 °C. Braucht die Firmware PSRAM (Kamera, großes Display): N8R2 (C2913204) passt ohne Änderung; die Varianten mit R8 sind nur bis 65 °C zugelassen und belegen IO35–IO37.'],
   source: 'Espressif ESP32-S3-WROOM-1 Datenblatt (Pin Definitions, Strapping Pins, Peripheral Schematics)'
 }
 
@@ -111,7 +116,9 @@ const SPEC_ESP32: ControllerSpec = {
   symbol: 'RF_Module:ESP32-WROOM-32E', footprint: 'RF_Module:ESP32-WROOM-32E', supply: 'rail', vMin: 3.0, iPeak: 0.5, iAvg: 0.15,
   free: [
     ...pins(['IO34', 'IO35', 'SENSOR_VP', 'SENSOR_VN'], E32_IN, 'nur Eingang, kein interner Pull-up'),
-    ...pins(io([16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 4, 13, 14]), ALL),
+    ...pins(io([16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 4, 13]), ALL),
+    // MTMS: interner Pull-up nach dem Reset (ESP32 Datenblatt, Anhang IO_MUX)
+    ...pins(io([14]), ALL).map((p): FreePin => ({ ...p, boot: 'high' })),
     ...pins(io([32, 33]), [...ALL, 'adc'])
   ],
   fixed: [
@@ -139,7 +146,8 @@ const SPEC_ESP32C3: ControllerSpec = {
   symbol: 'RF_Module:ESP32-C3-WROOM-02', footprint: 'RF_Module:ESP32-C3-WROOM-02', supply: 'rail', vMin: 3.0, iPeak: 0.5, iAvg: 0.1,
   free: [
     ...pins(io([5, 6, 7, 10]), C3_ALL), ...pins(io([4, 3, 1, 0]), [...C3_ALL, 'adc']),
-    ...pins(['IO21/TXD'], C3_ALL, 'UART0 TX: gibt beim Start Meldungen aus'), ...pins(['IO20/RXD'], C3_ALL, 'UART0 RX')
+    // U0TXD und U0RXD: Pull-up beim Reset (ESP32-C3 Series Datasheet, Pin Overview)
+    ...pins(['IO21/TXD'], C3_ALL, 'UART0 TX: gibt beim Start Meldungen aus').map((p): FreePin => ({ ...p, boot: 'high' })), ...pins(['IO20/RXD'], C3_ALL, 'UART0 RX').map((p): FreePin => ({ ...p, boot: 'high' }))
   ],
   fixed: [
     { pin: 'IO2', role: 'strap', note: 'Startart: beim Reset High – 10 kΩ nach 3,3 V' },
@@ -164,8 +172,10 @@ const SPEC_ESP8266: ControllerSpec = {
   symbol: 'RF_Module:ESP-12F', footprint: 'RF_Module:ESP-12E', supply: 'rail', vMin: 3.0, iPeak: 0.5, iAvg: 0.1,
   free: [
     ...pins(['ADC'], ['adc'], 'einziger Analogeingang, 0–1,0 V'),
-    ...pins(['GPIO4', 'GPIO5', 'GPIO12', 'GPIO13', 'GPIO14'], E8_IO),
-    ...pins(['GPIO16'], ['out', 'in'], 'kein PWM, kein I²C, kein Interrupt; beim Start High')
+    ...pins(['GPIO4', 'GPIO5'], E8_IO),
+    // MTDI/MTCK/MTMS: interner Pull-up (30–100 kΩ) nach dem Reset, bis die Firmware die Pins stellt (ESP8266 Pin List „At Reset")
+    ...pins(['GPIO12', 'GPIO13', 'GPIO14'], E8_IO, 'beim Start über den internen Pull-up High').map((p): FreePin => ({ ...p, boot: 'high' })),
+    ...pins(['GPIO16'], ['out', 'in'], 'kein PWM, kein I²C, kein Interrupt; beim Start High').map((p): FreePin => ({ ...p, boot: 'high' }))
   ],
   fixed: [
     { pin: 'GPIO0', role: 'strap', note: 'Startart: Low beim Reset = Programmieren; BOOT-Taster und 10 kΩ nach 3,3 V' },

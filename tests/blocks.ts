@@ -9,8 +9,9 @@ import { footprintBox } from '../src/core/edit/edit'
 import { bomLines, lcscOf } from '../src/core/export/jlc'
 import { assemblyKind } from '../src/core/export/order'
 import { JLC_PART_PRICES } from '../src/core/design/prices.gen'
+import { buckHvBlock, revpolBlock, revpolDesign } from '../src/core/design/entry'
 import { highSideDesign, highsideBlock, LOAD_CAPS, loadCapBlock, lowsideBlock } from '../src/core/design/loads'
-import { busProtectBlock, buttonBlock, inputBlock, preampBlock, protectBlock, pwrledBlock, signalBlock, smaBlock, vsenseBlock } from '../src/core/design/extras'
+import { busProtectBlock, buttonBlock, inputBlock, preampBlock, protectBlock, pwrledBlock, signalBlock, smaBlock, tvsBlock, vsenseBlock } from '../src/core/design/extras'
 import { planDesign } from '../src/core/design/plan'
 import { parseRequirements } from '../src/core/design/requirements'
 import { availableControllers } from '../src/core/design/controllers'
@@ -40,6 +41,9 @@ const loadFp = (id: string): Footprint | null => { const [l, n] = id.split(':'),
 // Lastschalter aus loads.ts (Arbeitspaket C) in allen Varianten: Low-Side ohne Diode und mit SS34, High-Side mit Gate-Treiber
 // (PWM), mit NPN-Pegelwandler, mit Z-Diode über 16 V – jeweils ohne und mit Freilaufdiode (SS34, SS54)
 const LOAD_BLOCKS: CircuitBlock[] = [
+  // Verpolschutz je Spannung und Strom, Schaltregler 60 V, Low-Side in allen drei Größen, TVS allein, Pufferkondensatoren
+  ...[[5, 0.5], [9, 3], [12, 20], [15, 3], [24, 1], [24, 12]].map(([v, a]) => revpolBlock(revpolDesign(v * 0.9, v * 1.1, a))), buckHvBlock(5), buckHvBlock(3.3),
+  lowsideBlock(5, 'inductive', 13.2), lowsideBlock(5, 'inductive', 26.4), lowsideBlock(0.5, 'inductive', 26.4), tvsBlock(13.2), ...LOAD_CAPS.map(c => loadCapBlock(c)),
   lowsideBlock(2, 'resistive'), lowsideBlock(2, 'inductive'),
   highsideBlock(highSideDesign(10.8, 13.2, 6, true), 6, 'resistive'), highsideBlock(highSideDesign(10.8, 13.2, 2, true), 2, 'inductive'),
   highsideBlock(highSideDesign(10.8, 13.2, 4, false), 4, 'inductive'), highsideBlock(highSideDesign(21.6, 26.4, 4, false), 4, 'resistive'), highsideBlock(highSideDesign(28, 32, 2, false), 2, 'inductive')
@@ -127,17 +131,7 @@ console.log('LCSC-Nummern der Bausteine')
   for (const b of all) for (const p of b.parts) uses.set(`${b.id}.${p.key}|${p.value}|${p.lcsc ?? ''}`, { b, p })
   // Bewusst ohne Nummer, mit Grund
   const NO_LCSC: Record<string, string> = {
-    'protect.F': 'PTC-Sicherung: Typ nach Halte-/Auslösestrom und Spannung des Entwurfs wählen, im JLC-Sortiment gibt es keine 1812-PTC',
-    // Controller der Runde „Controller-Bibliothek": Bestellnummern hängen an der Variante (Flash-Größe) und sind nicht gegen
-    // das JLC-Sortiment bzw. online/parts geprüft – bewusst leer statt aus dem Gedächtnis eingetragen (offener Punkt)
-    'esp8266.U': 'ESP-12F: Nummer nicht gegen das Sortiment geprüft',
-    'esp32wroom32.U': 'ESP32-WROOM-32E: Nummer je Flash-Größe, nicht geprüft',
-    'esp32c3.U': 'ESP32-C3-WROOM-02: Nummer je Flash-Größe, nicht geprüft',
-    'atmega328.U': 'ATmega328P-AU: Nummer nicht gegen das Sortiment geprüft',
-    // High-Side-Schalter (Arbeitspaket C): Im JLC-Sortiment der Bibliothek gibt es keinen MOSFET im TO-252 und keinen
-    // Gate-Treiber – bewusst leer statt geraten; der Plan nennt das als Risiko
-    'highside.Q': 'SUD50P04-08 (TO-252): nicht im JLC-Sortiment der Bibliothek',
-    'highside.U': 'MCP1415 (SOT-23-5): nicht im JLC-Sortiment der Bibliothek'
+    'can.JP': 'Lötbrücke: Kupferfläche, kein Bauteil', 'rs485.JP': 'Lötbrücke: Kupferfläche, kein Bauteil',
   }
   const isSmd = (f: Footprint | null) => !!f && !f.tht && f.pads.some(p => p.type === 'smd')
   const missing = [...uses.values()].filter(({ b, p }) => !p.lcsc && !NO_LCSC[`${b.id}.${p.key}`] && isSmd(loadFp(p.footprint))).map(({ b, p }) => `${b.id}.${p.key} (${p.value})`)
@@ -156,7 +150,8 @@ console.log('LCSC-Nummern der Bausteine')
   ok(partIn('Akku-Sensorknoten', 'ldo3v3_lp', 'U')?.lcsc === 'C51118', 'Akku-Sensorknoten: LDO AP2112K-3.3 mit C51118 (AP2112K-3.3TRG1)')
   ok(partIn('Signaleingang', 'signal', 'U')?.lcsc === 'C7835', 'Signaleingang: 74LVC1G14 mit C7835 (SN74LVC1G14DBVR im SOT-23-5)')
   const l5 = partIn('CAN-Knoten 24 V mit 5 V', 'buck5v', 'L'), l3 = partIn('CAN-Knoten 24 V mit 5 V', 'buck3v3', 'L')
-  ok(l5?.value === '4,7µH' && l5.lcsc === 'C354606' && (!l3 || l3.lcsc === l5.lcsc), 'CAN-Knoten 24 V mit 5 V: Spule am AP63205 4,7 µH (C354606)' + (l3 ? ', dieselbe wie am AP63203 (eine Rüstgebühr)' : ''))
+  // 24 V: beide Regler sind der 60-V-Typ (Klemmspannung der TVS 45,4 V)
+  ok(l5?.value === '8,2µH' && l5.lcsc === 'C167222' && (!l3 || l3.lcsc === l5.lcsc), 'CAN-Knoten 24 V mit 5 V: Spule am TPS54360B 8,2 µH (C167222)' + (l3 ? ', dieselbe an beiden Reglern (eine Rüstgebühr)' : ''))
 
   const file = join(lib, 'online', 'jlc-sortiment.json'), cacheDir = join(lib, 'online', 'parts')
   if (!existsSync(file)) console.log('  JLC-Sortiment nicht gefunden – Abgleich der Nummern übersprungen')
@@ -174,9 +169,11 @@ console.log('LCSC-Nummern der Bausteine')
       const d = existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) as { lcsc: unknown; easyeda: unknown } : undefined
       const l = d ? parseLcscPart(d.lcsc) : null, e = d?.easyeda ? parseEasyeda(d.easyeda) : null
       if (!r && !l) return hasCache ? null : undefined
+      // ESP-12F: LCSC zählt die Pads um den Umriss weiter (rechts 9–16, unten 17–22), KiCad unten 9–14 und rechts 15–22 – dieselben Pads
+      const re = (n: string) => code !== 'C82891' || +n < 9 ? n : String(+n <= 16 ? +n + 6 : +n - 8)
       return {
         inSortiment: !!r, mpn: r?.componentModelEn ?? l!.mpn, descr: r?.describe ?? l!.descr, pkg: r?.componentSpecificationEn ?? l!.pkg, stock: r?.stockCount ?? l!.stock,
-        params: Object.fromEntries((l?.params ?? []).map(q => [q.name, q.value])), pins: e?.pins, pads: e?.lf?.footprint.pads
+        params: Object.fromEntries((l?.params ?? []).map(q => [q.name, q.value])), pins: e?.pins?.map(q => ({ ...q, num: re(q.num) })), pads: e?.lf?.footprint.pads.map(q => ({ ...q, num: re(q.num) }))
       }
     }
     const SI: Record<string, number> = { p: 1e-12, n: 1e-9, u: 1e-6, 'µ': 1e-6, m: 1e-3, '': 1, k: 1e3, K: 1e3, M: 1e6 }
@@ -194,7 +191,7 @@ console.log('LCSC-Nummern der Bausteine')
       return true
     }
     const pinKey = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '')
-    const GROUND = /^(GND\w*|VSS\w*|AGND|DGND|PGND|EP|EPAD|PAD)$/, SUPPLY = /^(VCC|VDD|VS)$/
+    const GROUND = /^(GND\w*|VSS\w*|AGND|DGND|PGND|EP|EPAD|PAD)$/, SUPPLY = /^(VCC|VDD|VS|3V3)$/
     /** Gleiche Aufgabe des Pins trotz anderer Schreibweise: beide Masse, beide Versorgung (VCC/VDD) oder ein Name ist Anfang oder Ende des anderen (VO/VOUT, IN/VIN) */
     const sameRole = (a: string, b: string) => {
       const x = pinKey(a), y = pinKey(b)

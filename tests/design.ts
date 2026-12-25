@@ -735,7 +735,7 @@ console.log('High-Side-Lastausgang, Versorgungsbaum, Spannungsteiler, Wechselspa
   const hd = highSideDesign(10.8, 13.2, 6, true)
   ok(hd.kind === 'driver' && Math.abs(hd.rds - 0.0081) < 1e-9 && Math.abs(hd.pCond - 36 * 0.0081 * 1.5) < 1e-9 && Math.abs(hd.dT - hd.pTot * pfetRth()) < 1e-9 && pfetRth() === 75 && pfetRth(6.45) === PFET.rthJA && pfetRth(0.3) === 80 && hd.pSw > 0 && hd.pSw < hd.pCond && hd.dT < 40 && hd.fMax >= 1000 && !hd.problems.length,
     `6 A an 12 V mit PWM: RDS(on) 8,1 mΩ, ${hd.pCond.toFixed(3)} W Leit- + ${hd.pSw.toFixed(3)} W Schaltverlust, ${hd.dT.toFixed(1)} K, PWM bis ${hd.fMax} Hz`)
-  ok(/SUD50P04-08/.test(dl.choice) && /MCP1415/.test(dl.choice) && /Freilaufdiode SS54 \(wegen PWM/.test(dl.choice) && /Pufferkondensator 470µF\/25V an VIN,/.test(dl.choice) && /75 K\/W \(Annahme/.test(dl.why) && /8,1 mΩ/.test(dl.why) && /= 0,44 W Leitverlust/.test(dl.why) && /Schaltverlust bei 1000 Hz/.test(dl.why) && /K über die Umgebung/.test(dl.why) && /Hz sinnvoll/.test(dl.why) && /ESP8266/.test(dl.why),
+  ok(/SUD50P04-08/.test(dl.choice) && /MCP1415/.test(dl.choice) && /Freilaufdiode SS56 \(wegen PWM/.test(dl.choice) && /Pufferkondensator 470µF\/25V an VIN,/.test(dl.choice) && /75 K\/W \(Annahme/.test(dl.why) && /8,1 mΩ/.test(dl.why) && /= 0,44 W Leitverlust/.test(dl.why) && /Schaltverlust bei 1000 Hz/.test(dl.why) && /K über die Umgebung/.test(dl.why) && /Hz sinnvoll/.test(dl.why) && /ESP8266/.test(dl.why),
     'Entscheidung „Lastausgänge" nennt MOSFET, Treiber, Freilaufdiode und Pufferkondensator (PWM), RDS(on), Verlustleistung, Erwärmung, PWM-Grenze und den PWM-Hinweis des Controllers')
   // PWM: Pufferkondensator an der Lastversorgung, hinter dem Verpolschutz
   const capB = dp.blocks.find(b => b.block.id === 'loadcap'), supD = dp.decisions.find(x => x.topic === 'Versorgung')!
@@ -744,7 +744,7 @@ console.log('High-Side-Lastausgang, Versorgungsbaum, Spannungsteiler, Wechselspa
   ok(revB.parts.filter(p => p.value === 'SUD50P04-08').length === 4 && /4 × SUD50P04-08/.test(supD.choice) && /auch vor den Lastausgängen/.test(supD.why) && !dp.warnings.concat(dl.risks, supD.risks).some(t => /vor dem Verpolschutz angeschlossen/.test(t)), 'Verpolschutz trägt den ganzen Strom: 4 MOSFETs parallel, alle Lasten dahinter')
   ok(dp.warnings.some(t => /^Große Ströme: VIN_RAW bis 24,18 A|^Große Ströme: VIN bis 24,18 A/.test(t)), '24 A brauchen Kupferflächen: gesagt')
   const hb = dp.blocks.find(b => b.block.id === 'highside')!
-  ok(hb.block.parts.some(p => p.key === 'Q' && p.value === 'SUD50P04-08' && /TO-252/.test(p.footprint)) && hb.block.parts.some(p => p.key === 'U' && p.value === 'MCP1415') && hb.block.parts.some(p => p.key === 'D' && p.value === 'SS54')
+  ok(hb.block.parts.some(p => p.key === 'Q' && p.value === 'SUD50P04-08' && /TO-252/.test(p.footprint)) && hb.block.parts.some(p => p.key === 'U' && p.value === 'MCP1415') && hb.block.parts.some(p => p.key === 'D' && p.value === 'SS56')
     && hb.rename.V_LOAD === 'VIN' && hb.block.parts.some(p => p.key === 'DV' && p.value === 'BZT52C18') && hb.block.parts.some(p => p.key === 'DZ' && p.value === 'BZT52C18') && hb.rename.LOAD_P === 'LOAD1_P',
     'Baustein: P-MOSFET im TO-252 mit Gate-Treiber, Freilaufdiode auch bei LED-Last (PWM: Abschaltspitze der Zuleitung); Z-Dioden schützen Treiber und Gate beim Stoß')
   ok(dp.netCurrents.VIN_RAW === 24.18 && dp.netCurrents.VIN === 24.18 && dp.netCurrents.LOAD1_P === 6 && dp.netCurrents.GND === 24.18, `Strombilanz: 4 × 6 A + Logik am Eingang, alles über den Verpolschutz (${JSON.stringify(dp.netCurrents)})`)
@@ -777,7 +777,7 @@ console.log('High-Side-Lastausgang, Versorgungsbaum, Spannungsteiler, Wechselspa
   ok(big.blocking.some(b => /^Laststrom 12 A je Ausgang/.test(b) && /höchstens/.test(b)), '12 A je Ausgang: gesperrt mit dem gerechneten Höchstwert')
   // Low-Side: Freilaufdiode nur bei induktiver oder unbekannter Last
   ok(loadKind('4 LED-Streifen dimmen') === 'resistive' && loadKind('2 Relais und LED-Streifen') === 'inductive' && loadKind('3 Lastausgänge') === 'unknown' && loadKind('Pumpe 12 V') === 'inductive', 'Lastart aus dem Text: LED ohmsch, Relais/Pumpe induktiv, sonst unbekannt')
-  ok(flybackDiode(0.5).type === 'SS14' && flybackDiode(2).type === 'SS34' && flybackDiode(4).type === 'SS54', 'Freilaufdiode nach Strom: SS14 bis 1 A, SS34 bis 3 A, SS54 darüber')
+  ok(flybackDiode(0.5).type === 'SS14' && flybackDiode(2).type === 'SS34' && flybackDiode(4).type === 'SS56', 'Freilaufdiode nach Strom: SS14 bis 1 A, SS34 bis 3 A, SS56 darüber')
   const led = planDesign(P('ESP32 dimmt 2 LED-Streifen 12 V je 1 A per PWM, Minus schalten').req), rel = planDesign(P('ESP32 mit 2 Relais, 24 V').req)
   const ledOn = planDesign(P('ESP32 schaltet 2 LED-Streifen 12 V je 1 A, Minus schalten').req)
   ok(ledOn.blocks.filter(b => b.block.id === 'lowside').length === 2 && ledOn.blocks.filter(b => b.block.id === 'lowside').every(b => !b.block.parts.some(p => p.key === 'D')) && !ledOn.blocks.some(b => b.block.id === 'loadcap')

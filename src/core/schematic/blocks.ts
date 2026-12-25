@@ -5,6 +5,7 @@
 import type { Vec2 } from '../model'
 import type { LibSymbol } from '../library/kicadLib'
 import { addLabel, addPower, addSymbol, addWires, buildNetlist, pinEnd, powerKey, snapGrid, symbolBox, symbolPins, toggleNc, toSheet, type Schematic } from './schematic'
+import { PART_META } from '../design/partMeta.gen'
 
 export interface BlockPart {
   key: string
@@ -63,7 +64,7 @@ export const BLOCKS: CircuitBlock[] = [
     parts: [
       { key: 'U', symbol: 'Regulator_Linear:AMS1117-3.3', value: 'AMS1117-3.3', footprint: 'Package_TO_SOT_SMD:SOT-223-3_TabPin2', lcsc: 'C6186', at: [0, 0], board: [0, 0, 0] },
       { key: 'C1', symbol: 'Device:C', value: '10µF/25V', footprint: C8, lcsc: 'C15850', at: [-8, 2], board: [-6, 0, 90] },
-      { key: 'C2', symbol: 'Device:C', value: '22µF/25V', footprint: C8, lcsc: 'C45783', at: [8, 2], board: [6, 0, 90] }
+      { key: 'C2', symbol: 'Device:C_Polarized', value: '22µF/16V', footprint: 'Capacitor_Tantalum_SMD:CP_EIA-3528-21_Kemet-B', lcsc: 'C8020', at: [8, 2], board: [6.6, 0, 90] }
     ],
     nets: [
       { name: '+5V', kind: 'power', pins: ['U.VI', 'C1.1'], descr: 'Eingang 4,75–12 V' },
@@ -72,7 +73,7 @@ export const BLOCKS: CircuitBlock[] = [
     ],
     notes: [
       'Verlustleistung = (Eingang − 3,3 V) × Strom: bei 5 V und 0,5 A rund 0,85 W – die Kühlfahne (Pin 2, Ausgang) braucht Kupferfläche.',
-      'Der Regler braucht am Ausgang mindestens 22 µF; den Kondensator dicht an Pin 2 setzen.',
+      'Ausgang: 22 µF Tantal, wie im Datenblatt verlangt (der Regler braucht den Serienwiderstand des Kondensators; allein mit Keramik kann er schwingen). Dicht an Pin 2, Polung beachten.',
       'Für Batteriebetrieb ungeeignet (Ruhestrom etwa 5 mA, 1,1 V Mindestabfall).'
     ]
   },
@@ -103,7 +104,7 @@ export const BLOCKS: CircuitBlock[] = [
   {
     id: 'esp32s3', title: 'ESP32-S3 Grundbeschaltung', descr: 'Modul ESP32-S3-WROOM-1 mit Stützkondensatoren, Reset-Glied, Boot- und Reset-Taster und USB direkt am Modul.',
     parts: [
-      { key: 'U', symbol: 'RF_Module:ESP32-S3-WROOM-1', value: 'ESP32-S3-WROOM-1', footprint: 'RF_Module:ESP32-S3-WROOM-1', lcsc: 'C2913202', at: [0, 0], board: [0, 0, 0] },
+      { key: 'U', symbol: 'RF_Module:ESP32-S3-WROOM-1', value: 'ESP32-S3-WROOM-1-N8', footprint: 'RF_Module:ESP32-S3-WROOM-1', lcsc: 'C2913198', at: [0, 0], board: [0, 0, 0] },
       { key: 'R1', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-12, 0], board: [-12, 2, 90] },
       { key: 'C1', symbol: 'Device:C', value: '1µF/50V', footprint: C6, lcsc: 'C15849', at: [-16, 0], board: [-12, 5.5, 90] },
       { key: 'C2', symbol: 'Device:C', value: '10µF/25V', footprint: C8, lcsc: 'C15850', at: [-20, 0], board: [-12, -5, 90] },
@@ -131,7 +132,7 @@ export const BLOCKS: CircuitBlock[] = [
     id: 'esp32wroom32', title: 'ESP32-WROOM-32E Grundbeschaltung', descr: 'Modul ESP32-WROOM-32E mit Stützkondensatoren, Reset-Glied, Boot- und Reset-Taster; programmiert wird über UART0.',
     parts: [
       // ohne LCSC-Nummer: Die Bestellnummer hängt an der Flash-Größe (N4/N8/N16) und ist nicht gegen das Sortiment geprüft
-      { key: 'U', symbol: 'RF_Module:ESP32-WROOM-32E', value: 'ESP32-WROOM-32E', footprint: 'RF_Module:ESP32-WROOM-32E', at: [0, 0], board: [0, 0, 0] },
+      { key: 'U', symbol: 'RF_Module:ESP32-WROOM-32E', value: 'ESP32-WROOM-32E-N4', footprint: 'RF_Module:ESP32-WROOM-32E', lcsc: 'C701341', at: [0, 0], board: [0, 0, 0] },
       { key: 'R1', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-14, 0], board: [-12, 2.2, 90] },
       { key: 'C1', symbol: 'Device:C', value: '1µF/50V', footprint: C6, lcsc: 'C15849', at: [-18, 0], board: [-12, 5.5, 90] },
       { key: 'C2', symbol: 'Device:C', value: '10µF/25V', footprint: C8, lcsc: 'C15850', at: [-22, 0], board: [-12, -4.4, 90] },
@@ -159,7 +160,7 @@ export const BLOCKS: CircuitBlock[] = [
     id: 'esp32c3', title: 'ESP32-C3 Grundbeschaltung', descr: 'Modul ESP32-C3-WROOM-02 mit Stützkondensatoren, Reset-Glied, Pull-ups an den Strapping-Pins, Boot- und Reset-Taster und USB direkt am Modul.',
     parts: [
       // ohne LCSC-Nummer: hängt an der Flash-Größe (N4/H4) und ist nicht gegen das Sortiment geprüft
-      { key: 'U', symbol: 'RF_Module:ESP32-C3-WROOM-02', value: 'ESP32-C3-WROOM-02', footprint: 'RF_Module:ESP32-C3-WROOM-02', at: [0, 0], board: [0, 0, 0] },
+      { key: 'U', symbol: 'RF_Module:ESP32-C3-WROOM-02', value: 'ESP32-C3-WROOM-02-N4', footprint: 'RF_Module:ESP32-C3-WROOM-02', lcsc: 'C2934560', at: [0, 0], board: [0, 0, 0] },
       { key: 'R1', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-14, 0], board: [-12, 1.9, 90] },
       { key: 'C1', symbol: 'Device:C', value: '1µF/50V', footprint: C6, lcsc: 'C15849', at: [-18, 0], board: [-12, 5.2, 90] },
       { key: 'C2', symbol: 'Device:C', value: '10µF/25V', footprint: C8, lcsc: 'C15850', at: [-22, 0], board: [-12, -4.8, 90] },
@@ -191,7 +192,7 @@ export const BLOCKS: CircuitBlock[] = [
     id: 'esp8266', title: 'ESP8266 Grundbeschaltung (ESP-12F)', descr: 'Modul ESP-12F mit Stützkondensatoren, Pull-ups an EN, RST, GPIO0 und GPIO2, Pull-down an GPIO15, Boot- und Reset-Taster; programmiert wird über UART0.',
     parts: [
       // ohne LCSC-Nummer: nicht gegen das Sortiment geprüft
-      { key: 'U', symbol: 'RF_Module:ESP-12F', value: 'ESP-12F', footprint: 'RF_Module:ESP-12E', at: [0, 0], board: [0, 0, 0] },
+      { key: 'U', symbol: 'RF_Module:ESP-12F', value: 'ESP-12F', footprint: 'RF_Module:ESP-12E', lcsc: 'C82891', at: [0, 0], board: [0, 0, 0] },
       { key: 'R1', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-14, 0], board: [-11.5, 1.7, 90] },
       { key: 'R2', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-18, 0], board: [-11.5, 5.1, 90] },
       { key: 'C1', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-22, 0], board: [-11.5, 8.5, 90] },
@@ -248,7 +249,7 @@ export const BLOCKS: CircuitBlock[] = [
     id: 'atmega328', title: 'ATmega328P Grundbeschaltung (3,3 V, 8 MHz)', descr: 'ATmega328P-AU im TQFP-32 mit Stützkondensatoren, 8-MHz-Quarz, Reset-Pull-up, RESET-Taster und 6-poligem ISP-Stecker.',
     parts: [
       // ohne LCSC-Nummer am Controller: nicht gegen das Sortiment geprüft
-      { key: 'U', symbol: 'MCU_Microchip_ATmega:ATmega328P-A', value: 'ATmega328P-AU', footprint: 'Package_QFP:TQFP-32_7x7mm_P0.8mm', at: [0, 0], board: [0, 0, 0] },
+      { key: 'U', symbol: 'MCU_Microchip_ATmega:ATmega328P-A', value: 'ATmega328P-AU', footprint: 'Package_QFP:TQFP-32_7x7mm_P0.8mm', lcsc: 'C14877', at: [0, 0], board: [0, 0, 0] },
       { key: 'C1', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-14, -10], board: [-7.6, -2.2, 90] },
       { key: 'C2', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-18, -10], board: [7.6, 2.2, 90] },
       { key: 'C3', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-22, -10], board: [7.6, -2.2, 90] },
@@ -349,7 +350,7 @@ export const BLOCKS: CircuitBlock[] = [
     parts: [
       { key: 'Q', symbol: 'Transistor_FET:AO3400A', value: 'AO3400A', footprint: 'Package_TO_SOT_SMD:SOT-23', lcsc: 'C20917', at: [0, 0], board: [0, 0, 0] },
       { key: 'R1', symbol: 'Device:R', value: '100', footprint: R, lcsc: 'C22775', at: [-10, -1], rot: 90, board: [-4, 0, 90] },
-      { key: 'R2', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-6, 4], board: [-6, 0, 90] },
+      { key: 'R2', symbol: 'Device:R', value: '4k7', footprint: R, lcsc: 'C23162', at: [-6, 4], board: [-6, 0, 90] },
       { key: 'D', symbol: 'Diode:SS14', value: 'SS14', footprint: 'Diode_SMD:D_SMA', lcsc: 'C2480', at: [4, -6], rot: 90, board: [0, -4.5, 0] }
     ],
     nets: [
@@ -361,7 +362,7 @@ export const BLOCKS: CircuitBlock[] = [
     ],
     notes: [
       'Die Freilaufdiode gehört direkt an die Last bzw. an deren Anschlussklemme – sie fängt die Abschaltspitze von Spulen ab.',
-      'Der 10-kΩ-Widerstand hält den MOSFET aus, solange der Mikrocontroller startet.',
+      'Der 4,7-kΩ-Widerstand hält den MOSFET aus, solange der Mikrocontroller startet – auch gegen einen internen Pull-up.',
       'AO3400A: bis etwa 3 A im SOT-23 bei 2,5–4,5 V Ansteuerung; Leiterbahnen für LOAD_N und V_LOAD nach Strom auslegen.'
     ]
   },
@@ -447,7 +448,9 @@ export const BLOCKS: CircuitBlock[] = [
     parts: [
       { key: 'U', symbol: 'Interface_CAN_LIN:SN65HVD230', value: 'SN65HVD230', footprint: 'Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', lcsc: 'C12084', at: [0, 0], board: [0, 0, 0] },
       { key: 'C', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-10, 2], board: [-4.6, 0, 90] },
-      { key: 'R', symbol: 'Device:R', value: '120', footprint: R, lcsc: 'C22787', at: [10, 2], board: [4.6, 0, 90] }
+      { key: 'R', symbol: 'Device:R', value: '120', footprint: R, lcsc: 'C22787', at: [10, 2], board: [4.6, 0, 90] },
+      // Lötbrücke statt Bestückungsvariante: Der Abschluss gehört nur an die beiden Busenden
+      { key: 'JP', symbol: 'Jumper:SolderJumper_2_Open', value: '120R', footprint: 'Jumper:SolderJumper-2_P1.3mm_Open_RoundedPad1.0x1.5mm', at: [14, 2], board: [7.4, 0, 90] }
     ],
     nets: [
       { name: '+3V3', kind: 'power', pins: ['U.VCC', 'C.1'] },
@@ -455,11 +458,12 @@ export const BLOCKS: CircuitBlock[] = [
       { name: 'CAN_TX', kind: 'port', pins: ['U.D'], descr: 'vom TX-Pin des Mikrocontrollers' },
       { name: 'CAN_RX', kind: 'port', pins: ['U.R'], descr: 'zum RX-Pin des Mikrocontrollers' },
       { name: 'CANH', kind: 'port', pins: ['U.CANH', 'R.1'] },
-      { name: 'CANL', kind: 'port', pins: ['U.CANL', 'R.2'] }
+      { name: 'CANL', kind: 'port', pins: ['U.CANL', 'JP.2'] },
+      { name: 'CAN_TERM', kind: 'local', pins: ['R.2', 'JP.1'] }
     ],
     nc: ['U.Vref'],
     notes: [
-      'Den 120-Ω-Abschluss nur an den beiden Enden des Busses bestücken.',
+      'Abschluss 120 Ω über die Lötbrücke „120R": ab Werk offen, nur an den beiden Enden des Busses schließen.',
       'CANH und CANL als Paar eng nebeneinander führen (Differenzsignal).',
       'Rs an Masse = volle Flankensteilheit (bis 1 Mbit/s). Über 10–100 kΩ nach Masse werden die Flanken langsamer und die Abstrahlung geringer.'
     ]
@@ -469,21 +473,26 @@ export const BLOCKS: CircuitBlock[] = [
     parts: [
       { key: 'U', symbol: 'Interface_UART:SP3485EN', value: 'SP3485EN', footprint: 'Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', lcsc: 'C8963', at: [0, 0], board: [0, 0, 0] },
       { key: 'C', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [-10, 2], board: [-4.6, 0, 90] },
-      { key: 'R', symbol: 'Device:R', value: '120', footprint: R, lcsc: 'C22787', at: [10, 2], board: [4.6, 0, 90] }
+      { key: 'R', symbol: 'Device:R', value: '120', footprint: R, lcsc: 'C22787', at: [10, 2], board: [4.6, 0, 90] },
+      { key: 'JP', symbol: 'Jumper:SolderJumper_2_Open', value: '120R', footprint: 'Jumper:SolderJumper-2_P1.3mm_Open_RoundedPad1.0x1.5mm', at: [14, 2], board: [7.4, 0, 90] },
+      { key: 'R2', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-14, 6], board: [-4.6, -3.6, 0] },
+      { key: 'R3', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-18, 6], board: [-1, -3.6, 0] }
     ],
     nets: [
-      { name: '+3V3', kind: 'power', pins: ['U.VCC', 'C.1'] },
-      { name: 'GND', kind: 'power', pins: ['U.GND', 'C.2'] },
-      { name: 'RS485_RX', kind: 'port', pins: ['U.RO'], descr: 'zum RX-Pin des Mikrocontrollers' },
+      { name: '+3V3', kind: 'power', pins: ['U.VCC', 'C.1', 'R3.1'] },
+      { name: 'GND', kind: 'power', pins: ['U.GND', 'C.2', 'R2.2'] },
+      { name: 'RS485_RX', kind: 'port', pins: ['U.RO', 'R3.2'], descr: 'zum RX-Pin des Mikrocontrollers' },
       { name: 'RS485_TX', kind: 'port', pins: ['U.DI'], descr: 'vom TX-Pin des Mikrocontrollers' },
-      { name: 'RS485_DE', kind: 'port', pins: ['U.DE', 'U.~{RE}'], descr: 'High = senden, Low = empfangen' },
+      { name: 'RS485_DE', kind: 'port', pins: ['U.DE', 'U.~{RE}', 'R2.1'], descr: 'High = senden, Low = empfangen' },
       { name: 'RS485_A', kind: 'port', pins: ['U.A', 'R.1'] },
-      { name: 'RS485_B', kind: 'port', pins: ['U.B', 'R.2'] }
+      { name: 'RS485_B', kind: 'port', pins: ['U.B', 'JP.2'] },
+      { name: 'RS485_TERM', kind: 'local', pins: ['R.2', 'JP.1'] }
     ],
     notes: [
-      'Den 120-Ω-Abschluss nur an den beiden Enden des Busses bestücken.',
+      'Abschluss 120 Ω über die Lötbrücke „120R": ab Werk offen, nur an den beiden Enden des Busses schließen.',
+      '10 kΩ an DE und /RE halten den Treiber aus, solange der Mikrocontroller startet – sonst stört die Platine den Bus. 10 kΩ an RO halten den Empfangseingang des Mikrocontrollers auf High, solange der Empfänger abgeschaltet ist (beim Senden).',
       'A und B als Paar führen; bei Leitungen nach außen TVS-Dioden (z. B. SM712) an den Stecker setzen.',
-      'Ohne Ruhepegel-Widerstände ist der Bus undefiniert, wenn niemand sendet – bei Bedarf 680 Ω von A nach 3,3 V und von B nach Masse.'
+      'Ruhepegel: Sendet niemand, ist ein abgeschlossener Bus undefiniert. An genau einer Stelle des Busses (meist am Master) gehören 680 Ω von A nach 3,3 V und von B nach Masse dazu – hier nicht bestückt.'
     ]
   },
   {
@@ -511,6 +520,9 @@ export const blockSymbols = (b: CircuitBlock) => [...new Set(b.parts.map(p => p.
 /** Netze, die der Nutzer beim Einsetzen umbenennen kann (Versorgung und Anschlüsse). */
 export const blockPorts = (b: CircuitBlock) => b.nets.filter(n => n.kind !== 'local')
 
+/** Zusatzangaben eines Bausteinteils: Bestellnummer, dazu Herstellernummer und Hersteller aus der Teiletabelle */
+const propsOf = (lcsc?: string): { props?: Record<string, string> } => { const m = lcsc ? PART_META[lcsc] : undefined; return lcsc ? { props: { LCSC: lcsc, ...(m ? { MPN: m.mpn, Manufacturer: m.maker } : {}) } } : {} }
+
 export interface InsertResult { sch: Schematic; refs: Record<string, string>; nets: Record<string, string>; box: [number, number, number, number] }
 const G = 2.54
 const r2 = (v: number) => Math.round(v * 100) / 100
@@ -527,7 +539,7 @@ function build(s0: Schematic, block: CircuitBlock, defs: Map<string, LibSymbol>,
     index[p.key] = i; refs[p.key] = s.symbols[i].ref
   }
   const group = `${block.id}:${refs[block.parts[0].key]}`
-  s = { ...s, symbols: s.symbols.map((y, i) => { const p = block.parts.find(q => index[q.key] === i); return p ? { ...y, ...(p.lcsc ? { props: { LCSC: p.lcsc } } : {}), place: { group, x: p.board[0], y: p.board[1], rot: p.board[2] } } : y }) }
+  s = { ...s, symbols: s.symbols.map((y, i) => { const p = block.parts.find(q => index[q.key] === i); return p ? { ...y, ...propsOf(p.lcsc), place: { group, x: p.board[0], y: p.board[1], rot: p.board[2] } } : y }) }
   /** Pins zu „Schlüssel.Name" – gleiche Punkte nur einmal. */
   const pinsOf = (spec: string) => {
     const cut = spec.indexOf('.'), key = spec.slice(0, cut), want = spec.slice(cut + 1), i = index[key]
