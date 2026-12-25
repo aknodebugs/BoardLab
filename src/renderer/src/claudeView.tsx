@@ -8,7 +8,7 @@ import { TOOL_LABEL } from './assistantPanel'
 import { claudeApi } from './claudeDialog'
 import { usePicked } from './picked'
 import { viewApi } from './platform'
-import { STAGE_NAMES, stageNow, stepFor } from './claudeViewRules'
+import { STAGE_NAMES, stageNow, stepFor, stepText } from './claudeViewRules'
 import './claudeView.css'
 
 export interface ClaudeView { list: LiveMeta[]; at: LiveMeta | null; offer: LiveMeta | null; follow: (id: number) => void; stop: () => void; /** der Nutzer hat selbst weitergemacht */ left: () => void; hide: (id: number) => void }
@@ -98,7 +98,7 @@ export function ClaudeStrip({ v, onFollow, end, onEnd, onSave }: { v: ClaudeView
     <button className="ghost" aria-label="Meldung schließen" title="Meldung schließen" onClick={onEnd}>×</button>
   </div>
   if (!m) return null
-  const doing = m.running ? (TOOL_LABEL[m.tool] ?? m.tool) + (m.step ? ' – ' + m.step : '') : '', hold = (on: '' | 'pause' | 'stop') => void viewApi?.send(m.id, { t: 'hold', on })
+  const doing = m.running ? (TOOL_LABEL[m.tool] ?? m.tool) + (m.step ? ' – ' + stepText(m.step) : '') : '', hold = (on: '' | 'pause' | 'stop') => void viewApi?.send(m.id, { t: 'hold', on })
   if (v.at && m.away) return <div className="claudestrip away" role="status" data-help="claude-connect">
     <i aria-hidden="true" />
     <b>Verbindung unterbrochen</b>

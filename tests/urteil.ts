@@ -19,7 +19,7 @@ import { Session } from '../src/mcp/session'
 registerHooks({ load: (url, ctx, next) => url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, ctx) })
 ;(globalThis as { window?: unknown }).window ??= {}
 process.env.BOARDLAB_LIB ??= join(resolve(fileURLToPath(new URL('.', import.meta.url)), '..'), 'resources', 'grundbibliothek')
-const { voltRows } = await import('../src/renderer/src/voltPanel'), { verdictView } = await import('../src/renderer/src/verdictJob'), { STAGE_NAMES, stageNow } = await import('../src/renderer/src/claudeViewRules')
+const { voltRows } = await import('../src/renderer/src/voltPanel'), { verdictView } = await import('../src/renderer/src/verdictJob'), { STAGE_NAMES, stageNow, stepText } = await import('../src/renderer/src/claudeViewRules')
 let failed = 0
 const ok = (c: boolean, m: string) => { console.log(`${c ? '  ok  ' : ' FEHLER '} ${m}`); if (!c) failed++ }
 
@@ -69,6 +69,7 @@ console.log('Befunde, Bausteine, Spannungen, Stufen')
   ok(r.known.some(k => k.nom === 5) && r.known.some(k => k.nom === 3.3) && !r.known.some(k => k.name === 'GND'), 'hergeleitete Spannungen, ohne Masse')
   ok(r2.known[0].net === net && r2.known[0].own && r2.known[0].hi === 14 && !r2.free.includes(net), 'eigener Eintrag steht oben')
   ok(STAGE_NAMES.length === STAGES.length, 'so viele Stufen in der Leiste wie in design_status')
+  ok(stepText('Variante 1 verlegen (89.9983123952244 × 68.5 mm)') === 'Variante 1 verlegen (90 × 68,5 mm)', 'Maße im Fortschritt gerundet')
   const at = (tool: string, step = '', stage = 1, running = true) => stageNow({ tool, step, stage, running })
   ok(at('build_design', 'Anordnung: Variante 1 von 2') === 6 && at('build_design', 'Durchgang 1 von 3, Netz 4') === 7 && at('build_design') === 4 && at('', '', 8, false) === 8 && at('route_all', '', 9) === 9, 'Stufe folgt dem laufenden Schritt')
 }

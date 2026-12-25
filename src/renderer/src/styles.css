@@ -1528,3 +1528,11 @@ aside details.fold { overflow-x: auto; }
 .aaskopts button em { font-style: normal; font-size: 11px; font-weight: 400; opacity: .85; margin-left: 7px; }
 .aaskopts.explained { flex-direction: column; } .aaskopts.explained button { height: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; white-space: normal; padding: 6px 10px; } .aaskopts.explained small { font-size: 11.5px; font-weight: 400; opacity: .8; line-height: 1.35; }
 .ebig strong { font-size: 17px; }
+.escore { margin-bottom: 12px; }
+/* Schmale Seitenleiste: Namen umbrechen statt abschneiden, Stückliste bleibt in der Breite */
+@media (max-width: 1300px) { aside table.tbl.bom { font-size: 11.5px; } aside table.tbl.bom th, aside table.tbl.bom td { padding-left: 3px; padding-right: 3px; overflow-wrap: anywhere; } aside table.tbl.bom .pr { overflow-wrap: normal; } }
+.list.power .item > span { flex-wrap: wrap; } .list.power .item .vname { flex: 1 1 100%; white-space: normal; overflow-wrap: anywhere; }
+/* Hinweise im Schaltplan ganz lesen */
+.layoutview aside .list.checks .item span { white-space: normal; }
+/* „je Platine" steht schmal nur in der Übersicht darüber: Menge und Stückpreis bleiben in der Zeile */
+@media (max-width: 1300px) { aside table.tbl.bom:not(.opt) :is(thead th, tbody td):nth-child(4), aside table.tbl.bom:not(.opt) tfoot td:nth-child(3) { display: none; } aside table.tbl.bom:not(.opt) td:first-child { width: 20px; } aside table.tbl.bom:not(.opt) th:first-child { font-size: 0; } }

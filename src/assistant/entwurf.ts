@@ -1063,8 +1063,8 @@ const points = (n: number | null) => n === null ? 'nicht bewertbar' : `${n} von 
 export function finalMessage(score: Pick<ScoreView, 'score' | 'grade' | 'hints'>, cov?: Pick<Coverage, 'open' | 'complete'>): string {
   const g = score.grade === 'bestellfertig' ? 'Bestellfertig' : score.grade === 'fast fertig' ? 'Fast fertig' : 'Noch nicht fertig'
   const tail = score.grade === 'bestellfertig' ? 'Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.' : score.hints[0] ?? ''
-  if (cov && !cov.complete) return `Layout ${g.toLowerCase()}, Auftrag nur teilweise umgesetzt (fehlt: ${coverageGaps(cov)}). Layout-Qualität ${points(score.score)}. ${tail}`.trim()
-  return `${g}: Layout-Qualität ${points(score.score)}. ${tail}`.trim()
+  if (cov && !cov.complete) return `Layout ${g.toLowerCase()}, Auftrag nur teilweise umgesetzt (fehlt: ${coverageGaps(cov)}). Layoutnote ${points(score.score)}. ${tail}`.trim()
+  return `${g}: Layoutnote ${points(score.score)}. ${tail}`.trim()
 }
 
 /**
@@ -1108,7 +1108,7 @@ export function assessPrompt(r: Requirements, plan: PlanView, s: ScoreView, cov?
     `Anforderungen: ${describe(r)}`,
     `Bausteine: ${plan.blocks.map(b => b.title).join('; ')}`,
     `GPIO: ${plan.gpio.map(g => `${g.signal}=${g.pin}`).join(', ') || 'keine'}`,
-    `Layout-Qualität: ${points(s.score)} (bewertet nur das Layout); Urteil über die Platine: ${s.grade}`,
+    `Layoutnote: ${points(s.score)} (bewertet nur das Layout); Urteil über die Platine: ${s.grade}`,
     ...(scoreBasis(s) ? [scoreBasis(s)] : []),
     ...(cov ? [cov.text] : []),
     `Sperren: ${s.gates.map(g => `${!g.ok ? 'OFFEN' : g.checked === false ? 'NICHT GEPRÜFT' : 'ok'} ${g.title}: ${g.detail}`).join('; ')}`,
@@ -1121,7 +1121,7 @@ export function assessPrompt(r: Requirements, plan: PlanView, s: ScoreView, cov?
 export function report(r: Requirements, plan: PlanView, s: ScoreView, rounds: RoundView[], assessment?: string, sug?: EntwurfProgress['suggest'], cov?: Coverage): string {
   const L: string[] = []
   const cell = (t: string) => t.replace(/\|/g, '/').replace(/\n/g, ' ')
-  L.push(`# ${r.name || 'Entwurf'} – Entwurfsbericht`, '', `> ${r.summary}`, '', `Erstellt von BoardLab (autonomer Entwurf). **Layout-Qualität: ${points(s.score)} – ${s.grade}.**${cov ? ` **${cov.complete ? `Auftrag abgedeckt: ${cov.covered} von ${cov.total}.` : `Auftrag nur teilweise umgesetzt (${cov.covered} von ${cov.total}; fehlt: ${coverageGaps(cov)}).`}**` : ''}`, '',
+  L.push(`# ${r.name || 'Entwurf'} – Entwurfsbericht`, '', `> ${r.summary}`, '', `Erstellt von BoardLab (autonomer Entwurf). **Layoutnote: ${points(s.score)} – ${s.grade}.**${cov ? ` **${cov.complete ? `Auftrag abgedeckt: ${cov.covered} von ${cov.total}.` : `Auftrag nur teilweise umgesetzt (${cov.covered} von ${cov.total}; fehlt: ${coverageGaps(cov)}).`}**` : ''}`, '',
     'Die Punkte bewerten nur das Layout (Versorgung, Stützkondensatoren, Paare, Rückstrom, Führung, Anordnung) – ob die Platine tut, was der Auftrag verlangt, steht unter „Auftragserfüllung".', '')
   if (cov) L.push('## Auftragserfüllung', '', `${cov.covered} von ${cov.total} Punkten des Auftrags sind umgesetzt.`, '', ...cov.done.map(x => `- ✓ ${x}`), ...cov.open.map(x => `- ✗ ${x}`), '')
   if (assessment) L.push('## Einschätzung', '', assessment, '')
@@ -1137,7 +1137,7 @@ export function report(r: Requirements, plan: PlanView, s: ScoreView, rounds: Ro
   if (plan.supply?.length) L.push('## Versorgung: woher die Spannungen kommen', '', ...plan.supply.map(t => { const n = t.length - t.trimStart().length; return ' '.repeat(n) + '- ' + t.trim() }), '')
   L.push('## Entscheidungen', '', ...plan.decisions.flatMap(x => [x, '']))
   if (plan.warnings.length) L.push('## Warnungen aus der Planung', '', ...plan.warnings.map(w => `- ${w}`), '')
-  L.push('## Layout-Qualität', '', '| Teil | Punkte | Befund |', '|---|---|---|', ...s.parts.map(x => `| ${x.part} | ${x.points} / ${x.max} | ${x.detail.replace(/\|/g, '/')} |`), '')
+  L.push('## Layoutnote', '', '| Teil | Punkte | Befund |', '|---|---|---|', ...s.parts.map(x => `| ${x.part} | ${x.points} / ${x.max} | ${x.detail.replace(/\|/g, '/')} |`), '')
   if (scoreBasis(s)) L.push(scoreBasis(s), '')
   L.push('### Sperren', '', ...s.gates.map(g => `- ${!g.ok ? '✗' : g.checked === false ? '○' : '✓'} ${g.title}: ${g.detail}`), '')
   if (s.hints.length) L.push('### Was noch besser ginge', '', ...s.hints.map(h => `- ${h}`), '')

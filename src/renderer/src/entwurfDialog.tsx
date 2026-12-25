@@ -82,8 +82,11 @@ function ChoosePanel({ question, choose, onAnswer }: { question: string; choose:
 /** Rückfrage: warum sie zählt, je Antwort die Folge, der Vorschlag vorn; vor dem Bau die Annahmen zum Bestätigen */
 function AskPanel({ ask, onAnswer }: { ask: EntwurfAsk; onAnswer(a: string): void }) {
   const [free, setFree] = useState(''), hint = ask.suggest || /\(Vorschlag: (.+)\)$/.exec(ask.question)?.[1] || '', plan = ask.plan
+  // Die Karte steht unter dem Verlauf: in kleinen Fenstern hinrollen, sonst sieht man die Frage nicht
+  const card = useRef<HTMLDivElement>(null)
+  useEffect(() => { card.current?.scrollIntoView({ block: 'nearest' }) }, [])
   const explained = ask.options.some((_, i) => ask.effects?.[i])
-  return <div className="aask">
+  return <div className="aask" ref={card}>
     <b>{ask.question.replace(/ \(Vorschlag: .+\)$/, '')}</b>
     {ask.why && <span className="askwhy">{ask.why}</span>}
     {plan && <div className="askplan">
@@ -92,7 +95,7 @@ function AskPanel({ ask, onAnswer }: { ask: EntwurfAsk; onAnswer(a: string): voi
       {plan.assumptions.length > 0 && <><h4>Das nehme ich an</h4><ul>{plan.assumptions.map(x => <li key={x}>{x}</li>)}</ul><p>Stimmt etwas nicht, unten eintragen, was anders sein soll. „So bauen“ bestätigt die Annahmen.</p></>}
     </div>}
     <div className={explained ? 'aaskopts explained' : 'aaskopts'}>{ask.options.map((o, i) => <button key={o} className={o === hint || plan && i === 0 ? 'primary' : ''} onClick={() => onAnswer(o)}><span>{o}{o === hint && <em>Vorschlag</em>}</span>{ask.effects?.[i] && <small>{ask.effects[i]}</small>}</button>)}</div>
-    <div className="aaskfree"><input autoFocus value={free} aria-label="Eigene Antwort" placeholder={plan ? 'Etwas ändern, z. B. „ohne Status-LED“ …' : 'Oder eigene Antwort …'} onChange={e => setFree(e.target.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && free.trim()) onAnswer(free.trim()) }} /><button disabled={!free.trim()} onClick={() => onAnswer(free.trim())}>{plan ? 'Ändern' : 'Antworten'}</button></div>
+    <div className="aaskfree"><input autoFocus={!plan} value={free} aria-label="Eigene Antwort" placeholder={plan ? 'Etwas ändern, z. B. „ohne Status-LED“ …' : 'Oder eigene Antwort …'} onChange={e => setFree(e.target.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && free.trim()) onAnswer(free.trim()) }} /><button disabled={!free.trim()} onClick={() => onAnswer(free.trim())}>{plan ? 'Ändern' : 'Antworten'}</button></div>
   </div>
 }
 
