@@ -7,6 +7,7 @@ import { arcPoints, drillAxis, drillPos, padOutline, pointInPoly } from '../geom
 import { limitsOf, netRules, padClearance, pairClearance, rulesOf } from '../rules'
 import { analyzeCopper, netAirwires, netComponents, segSeg } from './copper'
 import { corner45 } from './edit'
+import { freeCopper } from './freeCopper'
 import { neededWidth } from '../current/ampacity'
 import { neckedTracks } from './neck'
 import { adoptGrid, astarNative, forgetGrid, routeGridKernel, routeGridNative } from '../native/kernels'
@@ -159,6 +160,11 @@ export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: 
     if (v.net !== net) { const c = clr(v.net); for (let l = 0; l < NL; l++) if (viaOn(v, layers[l], board)) ops.disc(l, v.at, v.d / 2 + c + half); if (via) ops.disc(VIA, v.at, v.d / 2 + c + viaR) }
     // Bohrung zu Bohrung, auch im eigenen Netz
     if (via) ops.disc(VIA, v.at, Math.max(v.d / 2 + via.d / 2 + 0.1, (v.drill + via.drill) / 2 + 0.3))
+  }
+  // Zeichnungen und Texte auf Kupfer: Hindernis für alle Netze, die sie nicht berühren dürfen
+  for (const g of freeCopper(board)) if (!g.nets.has(net)) for (const l of g.layers) {
+    if (g.poly) { ops.poly(l, g.poly, 1); if (via) ops.poly(VIA, g.poly, 1) }
+    for (const s of g.segs) { ops.capsule(l, s.a, s.b, s.r + clr(0) + half); if (via) ops.capsule(VIA, s.a, s.b, s.r + clr(0) + viaR) }
   }
   const own: { l: number; poly: Vec2[] }[] = []
   for (const f of board.footprints) for (const p of f.pads) {

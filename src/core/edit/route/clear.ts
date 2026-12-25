@@ -4,6 +4,7 @@ import { isBanned, viaOn, type Board, type Track, type Vec2, type Via } from '..
 import { arcPoints, distToSegment, drillAxis, padOutline, pointInPoly } from '../../geom'
 import { limitsOf, netRules, padClearance, pairClearance, rulesOf } from '../../rules'
 import { segSeg } from '../copper'
+import { freeCopper } from '../freeCopper'
 
 /** Hindernis: Linienzug (oder gefülltes Vieleck) mit halber Breite r; need = verlangter Abstand, wenn er fest ist */
 interface Obs { net: number; layers: number; pts: Vec2[]; closed: boolean; fill: boolean; r: number; need?: (net: number) => number; hole?: number; track?: Track; via?: Via; box: [number, number, number, number] }
@@ -31,6 +32,7 @@ export class Clearance {
       if (ls) this.put({ net: p.net || -1, layers: ls, pts: padOutline(p), closed: true, fill: true, r: 0, need: m => padClearance(rules, need(p.net)(m), f.ref, p) })
       if (h) this.put({ net: p.net || -1, layers: 0, pts: [h.a, h.b], closed: false, fill: false, r: h.r, hole: h.r })
     }
+    for (const g of freeCopper(b)) { const ls = g.layers.reduce((m, l) => m | 1 << l, 0), n = (m: number) => g.nets.has(m) ? -1e3 : need(0)(m); if (g.poly) this.put({ net: -3, layers: ls, pts: g.poly, closed: true, fill: true, r: 0, need: n }); for (const s of g.segs) this.put({ net: -3, layers: ls, pts: [s.a, s.b], closed: false, fill: false, r: s.r, need: n }) }
     for (const loop of b.outline) this.put({ net: -2, layers: all, pts: loop, closed: true, fill: false, r: 0, need: () => rules.edge })
     for (const k of b.pourCutouts ?? []) if (k.poly.length >= 3 && isBanned(k, 'track')) this.put({ net: -2, layers: k.layer === '*' ? all : 1 << (this.li.get(k.layer) ?? 31), pts: k.poly, closed: true, fill: true, r: 0, need: () => 0 })
     // gegossene Flächen weichen aus; Leistungsflächen und freie Kupferformen nicht
