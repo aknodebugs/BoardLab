@@ -3,7 +3,7 @@
 // Rein geometrisch auf den Daten des Board-Modells – Kupferflächen zählen so, wie sie in der Datei gefüllt sind.
 import { isPin, viaOn, type Board, type Footprint, type Shape, type TextItem, type Vec2 } from '../model'
 import { limitsOf, netRules, pairClearance, rulesOf, type DesignRules, type NetRules } from '../rules'
-import { arcPoints, circlePoints, distToSegment, drillAxis, padOutline, pointInPoly } from '../geom'
+import { arcPoints, circlePoints, distToSegment, drillAxis, drillPos, padOutline, pointInPoly } from '../geom'
 import { copperPairsNative } from '../native/kernels'
 import { textStrokes } from '../export/strokeFont'
 
@@ -152,7 +152,7 @@ export function analyzeCopper(board: Board, maxGap: number, noNet = false, reach
     if (!layers.length || poly.length < 3) return
     owners.push({ kind: 'pad', i, j, net: p.net, layers, pts: [p.at], poly, box: boxOf(poly) })
     for (let k = 0, q = poly.length - 1; k < poly.length; q = k++) prim(owners.length - 1, poly[q], poly[k], 0)
-    if (p.type === 'thru' && p.drill && layers.length < nl) { const x = drillAxis(p); barrel('pad', i, j, p.net, p.at, x.a, x.b, x.r, all.filter(l => !layers.includes(l)), true) }
+    if (p.type === 'thru' && p.drill && layers.length < nl) { const x = drillAxis(p); barrel('pad', i, j, p.net, drillPos(p), x.a, x.b, x.r, all.filter(l => !layers.includes(l)), true) }
   }))
   board.zones.forEach((z, i) => {
     const l = li.get(z.layer); if (l === undefined || !z.filled || (!z.net && !noNet) || (onlyNet !== undefined && z.net !== onlyNet)) return

@@ -126,5 +126,13 @@ console.log('Strom')
   const top = on(A, 15, 45), mid = arcPoints(curve.a, curve.m!, curve.b, 0.2); ok(mid.length > 10 && rise(box(top.x - 1, top.y - 1, top.x + 1, top.y + 1)) === 'IPC-2152' && rise(box(0, 0, 40, 30)) === 'IPC-2221', 'Bogen nur am Scheitel über einer Fläche zählt nicht als abgedeckt')
 }
 
+console.log('Versetzte Bohrung')
+{
+  // Pads nur oben, Bohrung 2 mm neben der Padmitte: unten trifft die Fläche nur die Hülsen
+  const off = (x: number) => pad('1', x, 10, 2, { type: 'thru', size: P(6, 2), layers: ['F.Cu'], drill: { d: 1, w: 1, h: 1, off: P(0, 2) } as Pad['drill'] })
+  const open = (y0: number, y1: number) => runDrc(mk({ footprints: [fp('U1', [off(8)]), fp('U2', [off(28)])], zones: [{ layer: 'B.Cu', net: 2, polys: [box(4, y0, 32, y1)], filled: true }] })).openNets
+  ok(open(11, 14) === 0 && open(16, 18) === 1, 'Hülse ohne Ring ist an der Bohrung angeschlossen, nicht an der Padmitte')
+}
+
 console.log(failed ? `\n${failed} FEHLER` : '\nRandfälle: alles in Ordnung')
 process.exit(failed ? 1 : 0)
