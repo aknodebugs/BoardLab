@@ -134,6 +134,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
       const u = geo(c.root)[0].u, long = Math.max(u[2] - u[0], u[3] - u[1])
       if (!inner || m || want || !/Header|Socket|:[12]X\d/i.test(f.lib + (f.props.FootprintId ?? '')) || long > 0.5 * Math.max(W0, H0)) extra.edge = { front: m ?? 'bottom', sides: want ? [want] : connSides, inset: m ? 0 : 0.5 }
     }
+    if (c.parts.some(q => /^U\d/.test(board.footprints[q.fi].ref) && /SOT-223|SOT-89|TO-252|TO-263/i.test(board.footprints[q.fi].lib + (board.footprints[q.fi].props.FootprintId ?? '')))) extra.warm = true
     if (c.parts.some(q => pinName(q.fi, /^(SW|LX|PH)$/i)) && c.parts.some(q => /^L\d/i.test(board.footprints[q.fi].ref))) extra.noisy = true
     if (/^(signal|preamp|sma|vsense)$/.test(p.block) || c.parts.some(q => /^(signal|preamp)$/.test(roles.parts.get(q.fi)?.block ?? ''))) extra.quiet = true
     items.push({ unit: makeUnit(id, c.parts, extra), parts: c.parts, refs: c.parts.map(q => board.footprints[q.fi].ref) })
@@ -271,7 +272,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
       if (r.bad === 0) { tw = w; th = h; good = { st: r.st, w, h } } else open[i] = false
     }
     // auf der gefundenen Größe gründlich: neu und vom gefundenen Stand aus, das Bessere gilt
-    const [w, h] = known ? [o.width ?? Math.ceil(tw * 2.05) / 2, o.height ?? Math.ceil(th * 2.05) / 2] : [good.w, good.h], area: Area = { x0: 0, y0: 0, x1: w, y1: h }
+    const [w, h] = known ? [o.width ?? Math.ceil(tw * 2.08) / 2, o.height ?? Math.ceil(th * 2.08) / 2] : [good.w, good.h], area: Area = { x0: 0, y0: 0, x1: w, y1: h }
     holeAt(w, h)
     const c1 = run(area, seed + 50, steps * 5), c2 = run(area, seed + 51, steps * 3, good.st)
     const r = (c1.bad > 0) !== (c2.bad > 0) ? (c1.bad > 0 ? c2 : c1) : c1.cost <= c2.cost ? c1 : c2

@@ -26,6 +26,7 @@ export interface Unit {
   exits: number
   /** Befestigungsloch: darf neben der Antenne sitzen (die Ecke gibt das Gehäuse vor) */ hole?: boolean
   noisy?: boolean; quiet?: boolean; radio?: boolean
+  /** Längsregler oder Leistungstransistor mit Kühlfahne: braucht ringsum Kupfer, also nicht in Ecke und an Kante */ warm?: boolean
   /** Motoranschluss: gehört an eine Ecke bzw. einen Arm der Platine */ arm?: boolean
 }
 export interface Area { x0: number; y0: number; x1: number; y1: number; /** nicht rechteckiger Umriss oder Ausschnitte */ loops?: Vec2[][] }
@@ -167,6 +168,7 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
     let s = 0
     // schräge oder runde Kante: der Stecker sitzt zurück; springt sie um mehr als 5 mm, käme kein Kabel mehr heran
     if (e && poly) s += step[i] > 5 && e.inset === 0 ? W_BAD * (0.5 + step[i] / 5) : 1.5 * step[i]
+    if (units[i].warm && !e) s += 3 * (Math.max(0, 7 - (g.u[0] + x - area.x0)) + Math.max(0, 7 - (area.x1 - g.u[2] - x)) + Math.max(0, 7 - (g.u[1] + y - area.y0)) + Math.max(0, 7 - (area.y1 - g.u[3] - y)))
     for (const r of g.rects) {
       const b: Box = [r[0] + x, r[1] + y, r[2] + x, r[3] + y]
       const v = outside(b, e ? Math.min(0, e.inset) : o.margin)
