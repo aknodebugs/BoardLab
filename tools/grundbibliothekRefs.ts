@@ -35,6 +35,8 @@ export interface Refs {
   origin: Map<string, string>
   /** LCSC-Nummern aller Bausteine und Entwürfe (für tools/preise.ts) */
   codes: Set<string>
+  /** Bestellnummer mit Bauform und Bezeichner, „C81598|Diode_SMD:D_SOD-123|D“ (für tools/drehtabelle.ts) */
+  pairs: Set<string>
 }
 
 /**
@@ -90,10 +92,10 @@ function requirementSweep(): Requirements[] {
 }
 
 export function collectRefs(): Refs {
-  const symbols = new Set<string>(), footprints = new Set<string>(), loose = new Set<string>(), origin = new Map<string, string>(), codes = new Set<string>()
+  const symbols = new Set<string>(), footprints = new Set<string>(), loose = new Set<string>(), origin = new Map<string, string>(), codes = new Set<string>(), pairs = new Set<string>()
   const note = (id: string, from: string) => { if (!origin.has(id)) origin.set(id, from) }
   const fromBlock = (b: CircuitBlock, from: string) => {
-    for (const p of b.parts) { if (p.lcsc) codes.add(p.lcsc); symbols.add(p.symbol); footprints.add(p.footprint); note(p.symbol, from); note(p.footprint, from) }
+    for (const p of b.parts) { if (p.lcsc) { codes.add(p.lcsc); pairs.add(`${p.lcsc}|${p.footprint}|${p.key.replace(/\d+$/, '')}`) } symbols.add(p.symbol); footprints.add(p.footprint); note(p.symbol, from); note(p.footprint, from) }
   }
 
   // 1. Bausteine und Erzeuger
@@ -142,5 +144,5 @@ export function collectRefs(): Refs {
     const text = readFileSync(join(ROOT, rel), 'utf8')
     for (const m of text.matchAll(LIB_ID)) if (!notPart(m[1]) && !symbols.has(m[1]) && !footprints.has(m[1])) { loose.add(m[1]); note(m[1], rel) }
   }
-  return { symbols, footprints, loose, wholeLibs: ['power'], origin, codes }
+  return { symbols, footprints, loose, wholeLibs: ['power'], origin, codes, pairs }
 }

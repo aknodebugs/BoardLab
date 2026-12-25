@@ -41,7 +41,7 @@ export function jlcClassOf(props: Record<string, string>): 'basic' | 'preferred'
 }
 
 /** jlcClass: Klasse aus dem Import (Stand der Quelldatei) – gilt nur, solange das JLC-Sortiment fehlt. */
-export interface BomLine { value: string; refs: string[]; footprint: string; lcsc: string; /** Hersteller-Teilenummer; trennt Positionen nur, solange keine LCSC-Nummer sagt, was bestellt wird */ mpn?: string; jlcClass?: 'basic' | 'preferred' | 'extended' }
+export interface BomLine { value: string; refs: string[]; footprint: string; lcsc: string; /** Hersteller-Teilenummer; trennt Positionen nur, solange keine LCSC-Nummer sagt, was bestellt wird */ mpn?: string; /** Hersteller-Teilenummer zu einer Position mit LCSC-Nummer, nur zur Kontrolle und für andere Lieferanten */ mpnInfo?: string; jlcClass?: 'basic' | 'preferred' | 'extended' }
 
 export function bomLines(board: Board): BomLine[] {
   const groups = new Map<string, BomLine>()
@@ -54,6 +54,7 @@ export function bomLines(board: Board): BomLine[] {
     if (!groups.has(key)) groups.set(key, { value: f.value, refs: [], footprint: fp, lcsc, ...(mpn ? { mpn } : {}) })
     const g = groups.get(key)!
     g.refs.push(f.ref)
+    if (lcsc && !g.mpnInfo && mpnOf(f.props)) g.mpnInfo = mpnOf(f.props)
     const cls = lcsc ? jlcClassOf(f.props) : undefined
     if (cls && !g.jlcClass) g.jlcClass = cls
   }
@@ -62,10 +63,10 @@ export function bomLines(board: Board): BomLine[] {
   return lines.sort((a, b) => refSort(a.refs[0], b.refs[0]))
 }
 
-/** Stückliste für JLCPCB. Die Spalte mit der Hersteller-Teilenummer gibt es nur, wenn ein Teil ohne LCSC-Nummer eine hat: Dann ist sie das Einzige, was es bestimmt. */
+/** Stückliste für JLCPCB. Bestellt wird nach der LCSC-Nummer; die Hersteller-Teilenummer steht dahinter, sobald ein Teil eine hat – zur Kontrolle, und bei Teilen ohne LCSC-Nummer als Einziges, was sie bestimmt. */
 export function jlcBomCsv(board: Board): string {
-  const lines = bomLines(board), mpn = lines.some(l => l.mpn)
-  return csv([['Comment', 'Designator', 'Footprint', 'LCSC Part #', ...(mpn ? ['Manufacturer Part Number'] : [])], ...lines.map(l => [l.value, l.refs.join(','), l.footprint, l.lcsc, ...(mpn ? [l.mpn ?? ''] : [])])])
+  const lines = bomLines(board), mpn = lines.some(l => l.mpn ?? l.mpnInfo)
+  return csv([['Comment', 'Designator', 'Footprint', 'LCSC Part #', ...(mpn ? ['Manufacturer Part Number'] : [])], ...lines.map(l => [l.value, l.refs.join(','), l.footprint, l.lcsc, ...(mpn ? [l.mpn ?? l.mpnInfo ?? ''] : [])])])
 }
 
 export const fpName = (lib: string) => lib.split(':').pop() ?? lib

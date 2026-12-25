@@ -17,6 +17,8 @@ import { fitPads } from '../library/padFit'
 import { classify } from '../packages'
 import { isPin } from '../model'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
+import { lcscOf } from './jlc'
+import { CPL_TABLE } from './cplTable.gen'
 
 const norm = (a: number) => { const r = ((a % 360) + 360) % 360; return Math.abs(r - 360) < 1e-6 ? 0 : r }
 const nameOf = (lib: string) => lib.split(':').pop() ?? lib
@@ -134,6 +136,9 @@ function twoPole(board: Board | undefined, f: Footprint, P: ReturnType<typeof to
 
 /** Versatz der Nulllage aus der Bauform (ohne Netz): Lage der Pads gegen die Nulllage, die der JLC-Katalog für diese Bauform verwendet. */
 export function familyZero(board: Board | undefined, f: Footprint): CplZero {
+  // Teile der Bausteine: schon gegen die Katalog-Bauform ihrer Nummer gerechnet (tools/drehtabelle.ts), nur für die Bauform der Bibliothek
+  const code = lcscOf(f.props), known = code && isKicad(board, f) ? CPL_TABLE[`${code}|${nameOf(f.lib)}`] : undefined
+  if (known !== undefined) return zero(known, 'tabelle', true, `mit der Katalog-Bauform von ${code} verglichen`)
   if (isCatalogFootprint(board, f)) return zero(0, 'katalog', true, 'Bauform aus dem EasyEDA/LCSC-Katalog')
   const P = topPads(f), nums = new Set(P.map(p => p.num)), n = nameOf(f.lib)
   if (P.length <= 1) return zero(0, '', true, 'ein Anschluss')
@@ -155,12 +160,36 @@ export function familyZero(board: Board | undefined, f: Footprint): CplZero {
 
 // ---------------------------------------------------------------- Abgleich mit der Bauform zur LCSC-Nummer
 
+/**
+ * Drehversatz allein aus der Lage gleich nummerierter Pads: für Bauformen, deren Lötflächen sich in Länge und Mitte unterscheiden (KiCad nach
+ * IPC, Katalog nach Hersteller). Verlangt dieselben Nummern, höchstens 1,2 mm Abweichung je Pad und einen klaren Abstand zur zweitbesten Lage.
+ */
+export function turnByNumbers(own: Pad[], lib: Pad[]): number | undefined {
+  const by = (ps: Pad[]) => { const m = new Map<string, Vec2[]>(); for (const p of ps) if (isPin(p) && p.num) m.set(p.num, [...(m.get(p.num) ?? []), p.local]); return new Map([...m].map(([k, l]) => [k, { x: l.reduce((s, v) => s + v.x, 0) / l.length, y: l.reduce((s, v) => s + v.y, 0) / l.length }] as const)) }
+  const a = by(own), b = by(lib), nums = [...a.keys()].filter(k => b.has(k))
+  if (nums.length < 3 || nums.length < Math.max(a.size, b.size) - 1) return undefined
+  const tries = [0, 90, 180, 270].map(rot => {
+    const d = nums.map(k => { const q = rotate(b.get(k)!, rot), p = a.get(k)!; return { x: p.x - q.x, y: p.y - q.y } })
+    const c = { x: d.reduce((s, v) => s + v.x, 0) / d.length, y: d.reduce((s, v) => s + v.y, 0) / d.length }
+    return { rot, worst: Math.max(...d.map(v => Math.hypot(v.x - c.x, v.y - c.y))) }
+  }).sort((x, y) => x.worst - y.worst)
+  return tries[0].worst <= 1.2 && tries[1].worst > Math.max(1.5, 2.5 * tries[0].worst) ? tries[0].rot : undefined
+}
+
 export interface CatalogPin { num: string; name: string }
 /** Ergebnis: Versatz der Nulllage; pinout = Anschlüsse, die an derselben Stelle anders heißen; fit=false: Pads passen nicht aufeinander. */
 export interface CatalogFit { fit: boolean; deg: number; sure: boolean; pinout: string[] }
 const SHORT: [RegExp, string][] = [[/^(G|GATE)\d?$/i, 'G'], [/^(S|SOURCE)\d?$/i, 'S'], [/^(D|DRAIN)\d?$/i, 'D'], [/^(B|BASE)\d?$/i, 'B'], [/^(E|EMITTER)\d?$/i, 'E'], [/^(K|CATHODE|KATHODE)\d?$/i, 'K'], [/^(A|ANODE)\d?$/i, 'A'], [/^(\+|POS)$/i, '+'], [/^(-|NEG)$/i, '-'], [/^(GND|VSS)$/i, 'GND'], [/^(VOUT|OUT|VO|OUTPUT)$/i, 'OUT'], [/^(VIN|IN|VI|INPUT)$/i, 'IN']]
 const roleOf = (s: string | undefined) => SHORT.find(([re]) => re.test((s ?? '').trim()))?.[1]
 
+/** Gepolter Zweipoler: Drehversatz aus der Lage von Kathode bzw. Minus in beiden Bauformen, unabhängig von der Größe der Lötflächen. */
+export function turnByCathode(board: Board | undefined, f: Footprint, std: Footprint, pins: CatalogPin[] = []): number | undefined {
+  const mine = f.pads.filter(p => isPin(p)).map(p => ({ num: p.num, at: p.local, pin: p.pin })), cat = std.pads.filter(p => isPin(p)).map(p => ({ num: p.num, at: p.local, pin: p.pin ?? pins.find(q => q.num === p.num)?.name }))
+  if (mine.length !== 2 || cat.length !== 2) return undefined
+  const a = negativePad(mine, f.lib, isKicad(board, f)), b = negativePad(cat, '', false); if (!a || !b) return undefined
+  const t = turn(angle(a.at, mine.find(p => p !== a)!.at) - angle(b.at, cat.find(p => p !== b)!.at))
+  return t.off < 5 ? t.deg : undefined
+}
 /**
  * Vergleicht ein Bauteil mit der Katalog-Bauform seiner LCSC-Nummer (std in der Draufsicht, unverdreht). Der Drehversatz stammt aus der
  * Lage der Pads; bei gepolten Zweipolern zählt die Kathode, nicht die Pad-Nummer (die ist im Katalog mal 1, mal 2).

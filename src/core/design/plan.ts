@@ -65,7 +65,7 @@ export function connectorBlock(id: string, title: string, kind: 'terminal' | 'he
   return {
     id, title,
     descr: terminal ? `Schraubklemme ${n}-polig (${term.name}, bis ${de(term.amps)} A je Pol), Raster 5,08 mm: ${nets.join(', ')}` : `Stiftleiste ${n}-polig, Raster 2,54 mm: ${nets.join(', ')}`,
-    parts: [{ key: 'J', symbol, value: nets.join('/').slice(0, 40), footprint, at: [0, 0], board: [0, 0, 0] }],
+    parts: [{ key: 'J', symbol, value: nets.join('/').slice(0, 40), footprint, ...(terminal ? { mpn: [`${term.name}/ ${n}-5,08`, 'Phoenix Contact'] as [string, string] } : {}), at: [0, 0], board: [0, 0, 0] }],
     nets: [...byName].map(([name, pins]): BlockNet => ({ name, kind: POWER_NET.test(name) ? 'power' : 'port', pins })),
     notes
   }

@@ -12,6 +12,8 @@ export interface BlockPart {
   key: string
   symbol: string; value: string; footprint: string
   lcsc?: string
+  /** Herstellernummer und Hersteller, wenn es keine LCSC-Nummer gibt (Klemmen) */
+  mpn?: [string, string]
   /** Lage im Schaltplan relativ zum Baustein, in Rasterschritten von 2,54 mm */
   at: [number, number]; rot?: number
   /** Lage auf der Platine relativ zum Baustein: x, y in mm, Drehung in Grad */
@@ -523,7 +525,7 @@ export const blockSymbols = (b: CircuitBlock) => [...new Set(b.parts.map(p => p.
 export const blockPorts = (b: CircuitBlock) => b.nets.filter(n => n.kind !== 'local')
 
 /** Zusatzangaben eines Bausteinteils: Bestellnummer, dazu Herstellernummer und Hersteller aus der Teiletabelle */
-const propsOf = (lcsc?: string): { props?: Record<string, string> } => { const m = lcsc ? PART_META[lcsc] : undefined; return lcsc ? { props: { LCSC: lcsc, ...(m ? { MPN: m.mpn, Manufacturer: m.maker } : {}) } } : {} }
+const propsOf = ({ lcsc, mpn }: BlockPart): { props?: Record<string, string> } => { const m = lcsc ? PART_META[lcsc] : undefined; if (!lcsc && mpn) return { props: { MPN: mpn[0], Manufacturer: mpn[1] } }; return lcsc ? { props: { LCSC: lcsc, ...(m ? { MPN: m.mpn, Manufacturer: m.maker } : {}) } } : {} }
 
 export interface InsertResult { sch: Schematic; refs: Record<string, string>; nets: Record<string, string>; box: [number, number, number, number] }
 const G = 2.54
@@ -541,7 +543,7 @@ function build(s0: Schematic, block: CircuitBlock, defs: Map<string, LibSymbol>,
     index[p.key] = i; refs[p.key] = s.symbols[i].ref
   }
   const group = `${block.id}:${refs[block.parts[0].key]}`
-  s = { ...s, symbols: s.symbols.map((y, i) => { const p = block.parts.find(q => index[q.key] === i); return p ? { ...y, ...propsOf(p.lcsc), place: { group, x: p.board[0], y: p.board[1], rot: p.board[2] } } : y }) }
+  s = { ...s, symbols: s.symbols.map((y, i) => { const p = block.parts.find(q => index[q.key] === i); return p ? { ...y, ...propsOf(p), place: { group, x: p.board[0], y: p.board[1], rot: p.board[2] } } : y }) }
   /** Pins zu „Schlüssel.Name" – gleiche Punkte nur einmal. */
   const pinsOf = (spec: string) => {
     const cut = spec.indexOf('.'), key = spec.slice(0, cut), want = spec.slice(cut + 1), i = index[key]
