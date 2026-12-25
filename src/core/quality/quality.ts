@@ -1,7 +1,7 @@
 // Layoutnote 0–100: Wie gut ist angeordnet und verlegt? Nur aus Messwerten (routeMetrics, placeMetrics, EMV-Raster), getrennt
 // von Sperren (fehlt etwas, ist etwas falsch?), Auftrag und Bestellung – die stehen in release.ts. „Alles verbunden" gibt hier
 // keinen Punkt. Die Stufen gut/schlecht je Messwert sind an 36 menschlichen Platinen eingestellt und an 42 anderen geprüft
-// (25.12.2026): Richtwerte, keine Norm. Was nicht messbar ist, fällt aus der Rechnung und steht in `notJudged`.
+// (25.12.2026): Richtwerte, keine Norm. Hohe Noten heißen: Was hier gemessen wird, ist gut – nicht, dass es ein Mensch nicht besser könnte. Was nicht messbar ist, fällt aus der Rechnung und steht in `notJudged`.
 import type { Board, Vec2 } from '../model'
 import { analyzeEmc, type EmcResult } from '../emc/analyze'
 import { netInfo, r2, type Metric, type Spot } from './common'
@@ -30,10 +30,10 @@ type Rule = { m: string; good: number; bad: number; w: number }
 const PARTS: { key: QualityKey; label: string; weight: number; rules: Rule[] }[] = [
   { key: 'supply', label: 'Versorgung', weight: 25, rules: [{ m: 'railOhm', good: 90, bad: 300, w: 0.35 }, { m: 'railThin', good: 30, bad: 85, w: 0.45 }, { m: 'gndVias', good: 1, bad: 0, w: 0.2 }] },
   { key: 'decap', label: 'Stützkondensatoren', weight: 15, rules: [{ m: 'decapScore', good: 1, bad: 0, w: 1 }] },
-  { key: 'pairs', label: 'Differenzpaare', weight: 15, rules: [{ m: 'pairCoupling', good: 0.55, bad: 0.05, w: 0.7 }, { m: 'pairVias', good: 1, bad: 4, w: 0.15 }, { m: 'pairSkew', good: 2, bad: 10, w: 0.15 }] },
+  { key: 'pairs', label: 'Differenzpaare', weight: 15, rules: [{ m: 'pairRun', good: 1, bad: 0, w: 0.7 }, { m: 'pairVias', good: 1, bad: 4, w: 0.15 }, { m: 'pairSkew', good: 2, bad: 10, w: 0.15 }] },
   { key: 'return', label: 'Rückstrom und Schleifen', weight: 15, rules: [{ m: 'unref', good: 10, bad: 60, w: 0.6 }, { m: 'loopRatio', good: 2.5, bad: 8, w: 0.4 }] },
-  { key: 'routing', label: 'Leitungsführung', weight: 20, rules: [{ m: 'padDiag', good: 25, bad: 60, w: 0.2 }, { m: 'padSide', good: 15, bad: 40, w: 0.1 }, { m: 'between', good: 2, bad: 12, w: 0.2 }, { m: 'under', good: 5, bad: 15, w: 0.15 }, { m: 'bundle', good: 30, bad: 5, w: 0.15 }, { m: 'detour90', good: 2.2, bad: 4, w: 0.1 }, { m: 'longDiag', good: 5, bad: 25, w: 0.1 }] },
-  { key: 'placement', label: 'Anordnung', weight: 10, rules: [{ m: 'cohesion', good: 1.8, bad: 5, w: 0.3 }, { m: 'protect', good: 4, bad: 10, w: 0.2 }, { m: 'empty', good: 9, bad: 30, w: 0.2 }, { m: 'aligned', good: 45, bad: 15, w: 0.1 }, { m: 'edge', good: 60, bad: 0, w: 0.1 }, { m: 'refsHidden', good: 25, bad: 70, w: 0.1 }] }
+  { key: 'routing', label: 'Leitungsführung', weight: 20, rules: [{ m: 'padDiag', good: 25, bad: 60, w: 0.2 }, { m: 'padSide', good: 15, bad: 40, w: 0.1 }, { m: 'between', good: 2, bad: 12, w: 0.2 }, { m: 'under', good: 5, bad: 15, w: 0.15 }, { m: 'bundle', good: 30, bad: 5, w: 0.15 }, { m: 'detour90', good: 2.2, bad: 4, w: 0.1 }, { m: 'longDiag', good: 5, bad: 25, w: 0.1 }, { m: 'underPower', good: 0.5, bad: 8, w: 0.15 }] },
+  { key: 'placement', label: 'Anordnung', weight: 15, rules: [{ m: 'cohesion', good: 1.8, bad: 5, w: 0.25 }, { m: 'protect', good: 4, bad: 10, w: 0.2 }, { m: 'flyback', good: 5, bad: 14, w: 0.2 }, { m: 'powerIn', good: 10, bad: 25, w: 0.15 }, { m: 'empty', good: 7, bad: 25, w: 0.2 }, { m: 'conLabels', good: 80, bad: 0, w: 0.15 }, { m: 'aligned', good: 45, bad: 15, w: 0.1 }, { m: 'edge', good: 60, bad: 0, w: 0.1 }, { m: 'refsHidden', good: 25, bad: 70, w: 0.1 }] }
 ]
 export interface QualityInput { route?: RouteMetrics; place?: PlaceMetrics; /** schon gerechnetes EMV-Ergebnis; null = Rechnung ausgefallen */ emc?: EmcResult | null }
 
