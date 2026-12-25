@@ -15,8 +15,8 @@ const PROG_TEXT: Record<ControllerSpec['prog'], string> = {
 import { decisionText, planDesign, type DesignPlan } from '../core/design/plan'
 import { DT_MAX, GATE_DRIVER, HIGHSIDE_PWM_VMAX, HIGHSIDE_VMAX, HIGHSIDE_VMIN, highSideDesign, highSideMaxAmps, PFET, pfetRth } from '../core/design/loads'
 import { applySuggestions, fmtCost, resolvePick, suggest } from '../core/design/suggest'
-import { ASK_MAX, briefing, catalogAnswer, fixedAssumptions, knownAfter, leavesOpen, stopped, runtimeText, suggestionFor, unknownQuestion, countQuestion, wantsAuto, type Assumption, type Briefing, type DesignQuestion } from '../core/design/questions'
-import { countsInText, deviations, settledBy, strayCount, wantsOf, wishDeviations } from '../core/design/built'
+import { ASK_MAX, briefing, catalogAnswer, fixedAssumptions, knownAfter, leavesOpen, stopped, runtimeText, suggestionFor, unknownQuestion, countQuestion, wantsFromAnswers, wantsAuto, type Assumption, type Briefing, type DesignQuestion } from '../core/design/questions'
+import { countsInText, deviations, relayPlanned, settledBy, strayCount, wantsOf, wishDeviations } from '../core/design/built'
 import { fullCoverage, wishItems, type FullCoverage } from '../core/design/wish'
 import { approveText, askText, notYet, showAssumption, showQuestion, stageOf, type Approval, type AskVia } from './stages'
 import { buildFromPlan, planSymbols } from '../core/design/build'
@@ -117,6 +117,11 @@ const POWER_NET = /^(A|D|P)?GND\d*$|^VSS$|^[+-]\d+V\d*$|^V(CC|DD|EE|BUS|IN|BAT|S
 const bare = (n: string) => n.replace(/^\//, '').toUpperCase()
 /** So lange verlegt route_all höchstens am Stück (ms); danach gilt der beste Stand, ein weiterer Aufruf macht weiter */
 const ROUTE_MS = 50_000
+/** Teil der Antwort von plan_design, der erst mit beantworteten Pflichtfragen etwas gilt (vorher fehlt er) */
+interface PlanBody {
+  blocks: { id: string; title: string; rename: Record<string, string>; why: string }[]; gpio: DesignPlan['gpio']; decisions: string[]; supply: string[]; board: DesignPlan['board']; net_currents: Record<string, number>; warnings: string[]
+  suggestions: { id: string; title: string; recommended: boolean; requires?: string; why: string; cost: string }[]; asked_extras: string[]; questioned_extras?: { id: string; title: string; why: string }[]
+}
 /** build_design: so lange dürfen die Varianten der Anordnung zusammen verlegt werden */
 const BUILD_MS = 40_000
 /** Braucht die Stromschiene mit 35 µm Kupfer mehr als diese Breite (mm), baut build_design mit 70 µm (2 oz). */
@@ -201,6 +206,8 @@ export class Session {
   private lastScore?: { board: Board | null; score: number | null }
   /** Schlussprüfung mit „bestellfertig" für genau diesen Stand */
   private readyBoard: Board | null = null
+  /** Schlussprüfung ohne Sperre, aber mit offenen Punkten für diesen Stand */
+  private pending: { board: Board | null; todo: string[] } | null = null
   /** Annahmen, die BoardLab auf „entscheide selbst" hin getroffen hat – der Nutzer hat sie noch nicht gesehen */
   private builtUnseen: string[] = []
   private rounds = 0
@@ -1433,6 +1440,7 @@ export class Session {
     const has = (id: string) => !!(req.extras as string[] | undefined)?.includes(id) || (req.features as string[]).includes(id)
     const chosen = this.chosen.get(this.wishKey(req))
     const questioned = !a.text ? [] : sug.filter(s => !s.asked && s.kind !== 'hint' && has(s.id) && !chosen?.has(s.id)).map(s => ({ id: s.id, title: s.title, why: s.why }))
+    const draft = !!brief && wait && !a.detail
     const ask = askText(this.askVia, brief?.more), cov = fullCoverage(plan.req, plan, this.planDropped, brief?.effective), ready = !blocking.length && !keptBlock && !questions.length && (!brief || brief.approved)
     return {
       // das Wichtige zuerst: lange Ergebnisse werden für kleine Modelle gekürzt
@@ -1458,9 +1466,12 @@ export class Session {
       requirements: plan.req,
       problems: validateRequirements(plan.req),
       // Auftragserfüllung: was vom Wunsch im Plan steckt (done) und was nicht (open) – die Punkte von score_design bewerten nur das Layout
-      coverage: cov,
+      // Solange Pflichtfragen offen sind, steht hier kein halber Plan: Er liest sich sonst wie eine Entscheidung (Versorgung, Bausteine), die niemand getroffen hat
+      coverage: draft ? { open: cov.open, assumed: cov.assumed, unread: cov.unread, by_hand: cov.by_hand } as FullCoverage : cov,
+      ...(draft ? { note: 'Bausteine, Pins und Kosten stehen erst nach den Antworten fest – nichts davon dem Nutzer als entschieden nennen, auch nicht die Vorgaben in requirements (detail true zeigt den vorläufigen Plan).' } : {}),
+      ...((draft ? {} : {
       blocks: plan.blocks.map(b => ({ id: b.block.id, title: b.block.title, rename: b.rename, why: b.why })),
-      gpio: plan.gpio,
+      gpio: plan.gpio.map(({ allowed, ...g }) => a.detail ? { ...g, ...(allowed ? { allowed } : {}) } : g),
       // je Entscheidung eine Zeile; Begründung, Alternativen und Risiken mit detail
       decisions: plan.decisions.map(d => a.detail || strict ? decisionText(d) : `${d.topic}: ${d.choice}`),
       // Versorgungsbaum: woher jede Spannung kommt – so dem Nutzer erklären, nichts dazuerfinden
@@ -1470,6 +1481,7 @@ export class Session {
       // schon gewünscht (bleibt bei suggest_design mit pick erhalten, außer es steht in drop)
       asked_extras: sug.filter(s => s.asked).map(s => s.id),
       ...(questioned.length ? { questioned_extras: questioned } : {})
+      }) as PlanBody)
     }
   }
   /** Offene Fragen, Annahmen und Freigabe zu einem Wunsch; now = Anforderungen, mit denen jetzt geplant wird */
@@ -1510,7 +1522,7 @@ export class Session {
       unplaced: b ? parts.filter(f => f.at.x < b.bbox.minX || f.at.x > b.bbox.maxX || f.at.y < b.bbox.minY || f.at.y > b.bbox.maxY).length : 0, overlaps: count('overlap', 'outside'),
       tracks: b?.tracks.length ?? 0, open: drc?.airwires.length ?? 0, ruleErrors: (drc?.errors ?? 0) - count('overlap', 'outside', 'open'), reviewErrors: rv, wrong: (b && wishDeviations(b) || []).map(w => w.text),
       seen: seen('view_board', 'critique_board'), ...(this.lastScore && this.lastScore.board === b && this.lastScore.score !== null ? { score: this.lastScore.score } : {}), rounds: this.rounds,
-      released: this.toolNames.has('release_check') ? !!b && this.readyBoard === b : seen('run_checks'), exported: seen('export_fab')
+      released: this.toolNames.has('release_check') ? !!b && this.readyBoard === b : seen('run_checks'), exported: seen('export_fab'), ...(b && this.pending?.board === b ? { pending: this.pending.todo } : {})
     }, n => this.toolNames.has(n), this.askVia)
     const cov = this.built && b ? fullCoverage(this.built.req, this.built, this.builtDropped, this.builtAnswers, b) : undefined
     return { ...r, stages: 10, ...(cov ? { not_implemented: cov.by_hand } : b?.design?.open.length ? { not_implemented: b.design.open } : {}), ...(b?.design?.assumptions.length ? { assumptions: b.design.assumptions } : {}) }
@@ -1630,7 +1642,7 @@ export class Session {
     this.built = plan; this.tight = tight; this.builtDropped = this.planDropped; this.builtAnswers = brief?.effective ?? new Map(); this.builtUnseen = brief?.unseen ? brief.list.map(x => x.text) : []; this.rounds = 0
     const cov = this.builtCoverage()!
     // Abgleich am Ergebnis: Was hat der Nutzer verlangt, was ist wirklich drauf? Antworten gehen dem Wortlaut vor.
-    const said = settledBy(brief?.effective.keys() ?? []), want = wantsOf(plan.req, strict ? [] : countsInText(plan.req.summary).filter(w => !said.has(w.key)))
+    const said = settledBy(brief?.effective.keys() ?? []), want = wantsOf(plan.req, strict ? [] : countsInText(plan.req.summary).filter(w => !said.has(w.key)), brief ? wantsFromAnswers(brief.effective).filter(w => w.key !== 'relay' || relayPlanned(plan.blocks) > 0) : [])
     const wrong = deviations(this.need(), want)
     // Annahmen und Offenes gehören zur Platine: Sie stehen im gespeicherten Projekt und im Bericht
     this.board = { ...this.need(), design: { wish: plan.req.summary, assumptions: brief?.list.map(x => x.text) ?? [], open: cov.by_hand.map(x => `${x.what}: ${x.how}`), want } }
@@ -1742,7 +1754,7 @@ export class Session {
     return v
   }
   /** Schlussprüfung vor der Bestellung */
-  releaseCheck(a: { qty?: number }) { const r = this.release(a.qty); this.readyBoard = r.verdict === 'bestellfertig' ? this.board : null; return releaseView(r) }
+  releaseCheck(a: { qty?: number }) { const r = this.release(a.qty); this.readyBoard = r.verdict === 'bestellfertig' ? this.board : null; this.pending = r.verdict !== 'bestellfertig' && !r.blockers.length && r.layout.ok ? { board: this.board, todo: r.todo.slice(0, 5) } : null; return releaseView(r) }
   /** Belastungsprobe: Kurzschluss, Eingangsspannung, volle Last … */
   stressTest(a: { ambient_c?: number }) { return stressView(stressTest(this.need(), { ambient: a.ambient_c })) }
   /** Bild mit nummerierten Schwachstellen, je Punkt die Aufrufe, die ihn beheben */

@@ -49,6 +49,8 @@ export interface StageFacts {
   score?: number; rounds: number
   /** Schlussprüfung für den jetzigen Stand gelaufen */
   released: boolean
+  /** Schlussprüfung gelaufen, aber nicht bestanden: offene Punkte, die das Layout nicht löst */
+  pending?: string[]
   /** Fertigungsdaten für den jetzigen Stand geschrieben */
   exported: boolean
 }
@@ -93,6 +95,8 @@ export function stageOf(f: StageFacts, has: (tool: string) => boolean, via: AskV
   if (f.score === undefined) return at(9, ['Layout bewerten'], { tool: 'score_design', why: 'Vergleichswert für die Nachbesserung' }, LOOP_RULE)
   if (f.score < GOOD_SCORE && f.rounds < MAX_ROUNDS) return at(9, [`Note ${f.score}, Ziel ${GOOD_SCORE} (Runde ${f.rounds + 1} von höchstens ${MAX_ROUNDS})`], { tool: look, why: 'die drei schlimmsten Stellen beheben (place_parts, reroute_nets, add_pour, add_track), dann neu bewerten' }, [...LOOP_RULE, ...ROUTE_RULES])
   done.push(f.score >= GOOD_SCORE ? `Note ${f.score}` : `Note ${f.score} nach ${f.rounds} Runden – Mängel offen nennen`)
+  // schon geprüft, Rest ist Sache des Nutzers: nicht noch einmal prüfen, sondern fragen
+  if (!f.released && f.pending?.length) return at(10, f.pending, { tool: 'export_fab', why: 'erst dem Nutzer die offenen Punkte nennen und fragen: ergänzen (not_implemented nennt den Weg) oder so lassen? Nur nach seinem Ja aufrufen' })
   if (!f.released) return at(10, ['Schlussprüfung'], { tool: has('release_check') ? 'release_check' : 'run_checks', why: 'vorher nichts „fertig" nennen' })
   done.push('Schlussprüfung gelaufen – ihr Urteil gilt')
   if (!f.exported) return at(10, ['Offene Punkte dem Nutzer nennen, dann Fertigungsdaten schreiben'], { tool: 'export_fab', why: 'erst, wenn die Schlussprüfung keine Sperre nennt; bestellen muss der Nutzer selbst' })

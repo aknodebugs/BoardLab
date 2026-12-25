@@ -3,7 +3,9 @@
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Board } from '../src/core/model'
-import { builtFacts, countsInText, deviations, settledBy, strayCount, wantsOf, wishDeviations, type Want } from '../src/core/design/built'
+import { COMMON, DEVICES, wantsFromAnswers } from '../src/core/design/questions'
+import { fullCoverage } from '../src/core/design/wish'
+import { builtFacts, countsInText, deviations, relayPlanned, settledBy, strayCount, wantsOf, wishDeviations, type Want } from '../src/core/design/built'
 import { parseRequirements } from '../src/core/design/requirements'
 import { loadProject, saveProject } from '../src/core/edit/project'
 import { Session } from '../src/mcp/session'
@@ -21,8 +23,9 @@ function quick(text: string): { board: Board; wants: Want[]; s: Session } {
   for (let i = 0; i < 4 && p.open_questions.length; i++) { fields.push(...p.open_questions.map(q => q.field)); p = s.planDesign({ text, answers: Object.fromEntries(p.open_questions.map(q => [q.field, q.suggest ?? q.options[0]])) }) as unknown as Plan }
   x.placeList = () => { throw new Error('bis hier') }
   try { s.buildDesign({ text, approval: 'confirmed', route: false }) } catch (e) { if ((e as Error).message !== 'bis hier') throw e } finally { x.placeList = real }
-  const off = settledBy(fields)
-  return { board: s.board!, wants: wantsOf(s.plan!.req, countsInText(text).filter(w => !off.has(w.key))), s }
+  const off = settledBy(fields), y = s as unknown as { requirementsOf: (a: object) => { req: unknown; known: unknown; kept: unknown }; brief: (...a: unknown[]) => { effective: Map<string, string> } }, got = y.requirementsOf({ text })
+  const said = wantsFromAnswers(y.brief(got.req, got.known, text, got.kept).effective).filter(w => w.key !== 'relay')
+  return { board: s.board!, wants: wantsOf(s.plan!.req, countsInText(text).filter(w => !off.has(w.key)), said), s }
 }
 
 const WISHES: [string, Record<string, number | boolean>][] = [
@@ -91,6 +94,16 @@ const WISHES: [string, Record<string, number | boolean>][] = [
   ['four relays, two buttons and one led, 24 V, ESP32', { load: 4, button: 2, led: 1 }],
   ['ESP32 mit 3 Relais, davon eins als Reserve, 24 V', { load: 3 }],
   ['ESP32 24V 4 Relais, ohne LED, ohne Taster', { load: 4, led: 0, button: 0 }],
+  ['Kleine Drohne mit ESP32-S3, 4 Motoren, 1S LiPo', { motor: 4, imu: true }],
+  ['Ich brauche eine Steuerung für mein Garagentor', { load: 1, input: 2, button: 1 }],
+  ['Akkubetriebener Temperatursensor mit WLAN, soll 1 Jahr laufen', { i2c: true }],
+  ['24-V-Relaisplatine mit CAN, 4 Relais, für den Schaltschrank', { load: 4, can: true }],
+  ['kannst du mir ne uhr mit wecker bauen', { button: 2, load: 1 }],
+  ['RFID Leser für die haustür', { load: 1 }],
+  ['ladegerät für 18650 zellen', {}],
+  ['CAN-Knoten fürs Auto mit ESP32', { can: true }],
+  ['will mein led streifen im wohnzimmer übers handy dimmen', { load: 1, led: 0 }],
+  ['ESP32-WROOM-32 mit USB-C und 2 LEDs', { usbserial: true, led: 2 }],
   ['ESP32 mit zwo Ventilen 12 Volt anderthalb Ampere', { load: 2 }],
   ['Schaltbox: zwei Relais für Licht, eins für den Lüfter, 24 V, ESP32', { load: 3 }],
   ['24V Steuerung, ausgänge: 6 (je 500mA), eingänge: 4, esp32-s3', { load: 6, input: 4 }],
@@ -118,7 +131,7 @@ console.log(`Gewünscht gegen gebaut (${WISHES.length} Wünsche)`)
 {
   const wrong: string[] = [], alarm: string[] = [], missed: string[] = []
   for (const [t, want] of WISHES) try {
-    const { board, wants } = quick(t), f = builtFacts(board), got: Record<string, unknown> = { ...f, rail5: f.rails.includes(5), rail33: f.rails.includes(3.3) }
+    const { board, wants } = quick(t), f = builtFacts(board), got: Record<string, unknown> = { ...f, imu: board.footprints.some(x => /LSM6/.test(x.value)), rail5: f.rails.includes(5), rail33: f.rails.includes(3.3) }
     const off = Object.entries(want).filter(([k, v]) => got[k] !== v).map(([k, v]) => `${k} ${v}, gebaut ${got[k]}`), dev = deviations(board, wants)
     if (off.length) { wrong.push(`${t}: ${off.join('; ')}`); if (!dev.length) missed.push(t) } else if (dev.length) alarm.push(`${t}: ${dev.map(d => d.text).join('; ')}`)
   } catch (e) { wrong.push(`${t}: ${(e as Error).message.slice(0, 200)}`) }
@@ -146,6 +159,24 @@ console.log('Abweichungen werden erkannt')
 {
   const r = quick('Regler 12 V auf 5 V, 1 A, ohne Mikrocontroller')
   ok(r.s.plan!.req.railCurrent === 1 && r.wants.some(w => w.key === 'railAmps' && w.v === 1), '„1 A" gehört zur 5-V-Schiene')
+}
+
+console.log('Antworten brauchen einen Nachweis')
+{
+  const all = [...DEVICES.flatMap(d => d.questions), ...COMMON].flatMap(q => q.options.map(o => ({ q, o })))
+  const loose = all.filter(({ o }) => !o.set && !o.open && !o.want && !o.info).map(({ q, o }) => `${q.field}: ${o.text}`)
+  ok(!loose.length, `alle ${all.length} Antworten: Wirkung, Nachweis, offener Punkt oder reine Angabe ${loose.join(', ')}`)
+  const t = 'Steuerung für mein Garagentor, entscheide selbst', s = new Session(), p = s.planDesign({ text: t }) as unknown as { coverage: { open: string[]; done: string[] } }
+  ok(p.coverage.open.some(o => /^Relais mit potentialfreiem Kontakt/.test(o)) || relayPlanned(s.plan!.blocks) > 0, 'Garagentor: Der potentialfreie Kontakt steht schon vor dem Bau als offen da')
+  const b = quick(t), cov = fullCoverage(b.s.plan!.req, b.s.plan!, [], new Map([['relais.aufgabe', 'Tastereingang des Antriebs: 1 Relais, potentialfreier Kontakt']]), b.board)
+  ok(builtFacts(b.board).relay >= 1 || cov.open.some(o => /^Relais mit potentialfreiem Kontakt/.test(o)) && cov.by_hand.some(h => /nie direkt an einen fremden Tastereingang/.test(h.how)), 'und nach dem Bau, mit dem Weg von Hand')
+  // Platine mit Relais aus eigenen Daten: Spule am Transistor, Kontakte an der Klemme
+  const pad = (num: string, net: number) => ({ num, type: 'smd', shape: 'rect', at: { x: 0, y: 0 }, size: { x: 1, y: 1 }, rot: 0, layers: ['F.Cu'], net })
+  const fp = (ref: string, value: string, lib: string, nets: number[]) => ({ ref, value, lib, at: { x: 0, y: 0 }, rot: 0, side: 'top', pads: nets.map((n, i) => pad(String(i + 1), n)), texts: [], props: {} })
+  const rel = (com: number) => ({ ...b.board, nets: ['', 'GND', 'VIN', 'REL1', 'REL_G', 'REL_COIL', 'K_COM', 'K_NO'], footprints: [fp('U1', 'ESP32-S3', 'RF_Module:ESP32-S3-WROOM-1', [3, 1]), fp('R1', '100', 'R', [3, 4]), fp('R2', '10k', 'R', [4, 1]), fp('Q1', 'NMOS', 'SOT-23', [4, 1, 5]), fp('K1', 'Relais', 'Relay_THT:X', [2, 5, com, 7]), fp('J1', 'Kontakt', 'TerminalBlock:X', [com, 7])] }) as unknown as Board
+  ok(builtFacts(rel(6)).relay === 1 && builtFacts(rel(6)).load === 1 && builtFacts(rel(6)).safeoff && builtFacts(rel(2)).relay === 0, 'Relais mit freien Kontakten zählt, mit einem Kontakt an der Versorgung nicht')
+  const m = quick('ESP32-S3 mit 2 Relais und CAN, 24 V'), w = wantsFromAnswers(new Map([['relais.ausfall', 'alle Ausgänge aus'], ['bus.abschluss', 'egal'], ['sensor.schutz', 'nein, der Schutz auf der Platine genügt']]))
+  const d = deviations(m.board, w).map(x => x.key); ok(d.join() === 'cellguard', `Pull-down und Lötbrücke gefunden, fehlender Zellenschutz gemeldet (${d.join()})`)
 }
 
 console.log('Rückfrage bei nicht zugeordneter Zahl')

@@ -4,7 +4,7 @@ import { rulesOf } from '../rules'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import { isBanned } from '../model'
 import { distToSegment, pointInPoly } from '../geom'
-import { bodyBox, rotateFootprint } from '../edit/edit'
+import { bodyBox, footprintBox, rotateFootprint } from '../edit/edit'
 import { checkLayout } from '../edit/copper'
 import { DRC_LABEL, runDrc } from '../drc'
 import { netCurrents } from '../current/ampacity'
@@ -35,6 +35,9 @@ const WHY: Record<string, string> = {
 }
 const TOPIC: Record<string, string> = { supply: 'Versorgung', decap: 'Stützkondensator', pairs: 'Differenzpaar', return: 'Rückstrom', routing: 'Leitungsführung', placement: 'Anordnung' }
 
+/** Platzbedarf: Wer nur auf den Körper achtet, schlägt Plätze vor, die danach als „Bauteile überlappen" gemeldet werden */
+const courtBox = (f: Footprint): Box => { const lines = f.graphics.filter(g => /CrtYd/.test(g.layer)); return lines.length ? footprintBox({ ...f, graphics: lines }) : grown(bodyBox(f), 0.25) }
+const grown = (b: Box, d: number): Box => [b[0] - d, b[1] - d, b[2] + d, b[3] + d]
 /**
  * Freier Platz für ein kleines Teil möglichst nah an einem Ziel-Pad: kein Körper, kein Rand, keine Sperrfläche, möglichst kein fremdes
  * Kupfer unter seinen Pads. Rückgabe sind die Angaben für place_parts; undefined = in 8 mm Umkreis nichts Besseres.
@@ -42,18 +45,18 @@ const TOPIC: Record<string, string> = { supply: 'Versorgung', decap: 'Stützkond
 export function spotNear(board: Board, ref: string, net: number, target: Pad, minGain = 0.5): { x: number; y: number; rotation: number; gap: number; clear: boolean } | undefined {
   const i = board.footprints.findIndex(f => f.ref === ref), f = board.footprints[i], own = f?.pads.find(p => p.net === net); if (!f || !own) return undefined
   const T = padBox(target), now = boxGap(padBox(own), T), hw = target.size.x / 2, hh = target.size.y / 2, bb = board.bbox
-  const others = board.footprints.filter((o, k) => k !== i && (o.side === f.side || o.tht || o.pads.some(p => p.type !== 'smd'))).map(bodyBox).filter(b => b[0] < target.at.x + 14 && b[2] > target.at.x - 14 && b[1] < target.at.y + 14 && b[3] > target.at.y - 14)
+  const others = board.footprints.filter((o, k) => k !== i && (o.side === f.side || o.tht || o.pads.some(p => p.type !== 'smd'))).map(courtBox).filter(b => b[0] < target.at.x + 14 && b[2] > target.at.x - 14 && b[1] < target.at.y + 14 && b[3] > target.at.y - 14)
   const bans = (board.pourCutouts ?? []).filter(c => isBanned(c, 'pad') || isBanned(c, 'part') || c.part), cu = f.side === 'top' ? board.copperLayers[0] : board.copperLayers[board.copperLayers.length - 1]
   const tracks = board.tracks.filter(t => t.layer === cu && distToSegment(target.at, t.a, t.b) < 14), vias = board.vias.filter(v => D(v.at, target.at) < 14)
   const grow = (b: Box, d: number): Box => [b[0] - d, b[1] - d, b[2] + d, b[3] + d]
   let best: { x: number; y: number; rotation: number; gap: number; clear: boolean; cost: number } | undefined
   for (const turn of [0, 90, 180, 270]) {
-    const g = turn ? rotateFootprint(board, i, turn).footprints[i] : f, body = bodyBox(g), pads = g.pads.map(p => ({ net: p.net, b: padBox(p) })), k = g.pads.findIndex(p => p.net === net), o = g.pads[k].at
+    const g = turn ? rotateFootprint(board, i, turn).footprints[i] : f, body = courtBox(g), pads = g.pads.map(p => ({ net: p.net, b: padBox(p) })), k = g.pads.findIndex(p => p.net === net), o = g.pads[k].at
     for (let dx = -8; dx <= 8; dx += 0.25) for (let dy = -8; dy <= 8; dy += 0.25) {
       if (Math.abs(dx) < hw && Math.abs(dy) < hh) continue
       const mx = r2(target.at.x + dx - o.x + g.at.x, 2) - g.at.x, my = r2(target.at.y + dy - o.y + g.at.y, 2) - g.at.y, mv = (b: Box): Box => [b[0] + mx, b[1] + my, b[2] + mx, b[3] + my], pb = mv(pads[k].b), gap = boxGap(pb, T)
       let cost = gap + (turn === 0 ? 0 : 0.1); if (gap > now - minGain || best && cost >= best.cost) continue
-      const q = grow(mv(body), 0.25); if (q[0] < bb.minX + 0.5 || q[1] < bb.minY + 0.5 || q[2] > bb.maxX - 0.5 || q[3] > bb.maxY - 0.5 || others.some(x => boxesMeet(q, x))) continue
+      const q = grow(mv(body), 0.02); if (q[0] < bb.minX + 0.5 || q[1] < bb.minY + 0.5 || q[2] > bb.maxX - 0.5 || q[3] > bb.maxY - 0.5 || others.some(x => boxesMeet(q, x))) continue
       const mid = { x: (q[0] + q[2]) / 2, y: (q[1] + q[3]) / 2 }; if (board.outline[0] && !pointInPoly(mid.x, mid.y, board.outline[0]) || bans.some(c => [mid, { x: q[0], y: q[1] }, { x: q[2], y: q[1] }, { x: q[2], y: q[3] }, { x: q[0], y: q[3] }].some(p => pointInPoly(p.x, p.y, c.poly)))) continue
       let hits = 0; for (const p of pads) { const z = grow(mv(p.b), 0.15); for (const t of tracks) if (t.net !== p.net && segMeets(t.a, t.b, grow(z, t.w / 2))) hits++; for (const v of vias) if (v.net !== p.net && boxesMeet(z, [v.at.x - v.d / 2, v.at.y - v.d / 2, v.at.x + v.d / 2, v.at.y + v.d / 2])) hits++ }
       cost += 3 * hits; if (best && cost >= best.cost) continue
