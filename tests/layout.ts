@@ -120,7 +120,7 @@ console.log('Pintausch und Auswahl')
   ok(free?.pins.A === '2' && free.pins.B === '1' && free.crossBefore === 1 && free.crossAfter === 0, 'gekreuzte Signale tauschen ihre Pins, die Kreuzung verschwindet')
   ok(tied?.pins.A === '2' && none === null, 'getauscht wird nur auf Pins, die das Signal führen dürfen; sonst bleibt alles')
   const L = (cost: number, clean = true) => ({ clean, cost, w: 10, h: 10 }) as never, mk = (open: number, quality: number) => ({ board: m.board, open, quality, info: quality })
-  const pick = (rs: [number, number][], cl = [true, true, true]) => { let k = 0; return routeBest(rs.map((_, i) => L(i, cl[i])), () => mk(...rs[k++]), { most: 3, budgetMs: 1e6 })!.info }
+  const pick = (rs: [number, number][], cl = [true, true, true]) => { let k = 0; return routeBest(rs.map((_, i) => L(i, cl[i])), () => mk(...rs[k++]), { most: 3 })!.info }
   ok(pick([[1, 90], [0, 40], [0, 60]]) === 60 && pick([[0, 50], [0, 80], [0, 60]]) === 80, 'verlegte Varianten: erst nichts offen, dann die bessere Note')
 }
 console.log(failed ? `\n${failed} Fehler` : '\nAnordnung: alles in Ordnung')

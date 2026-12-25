@@ -355,7 +355,7 @@ export const isBridge = (f: Footprint) => !!f.netTie || BRIDGE.test(`${f.lib} ${
  */
 export function bridgeFinder(board: Board): (a: number, b: number, at: Vec2, layer: string) => Footprint | undefined {
   const list = board.footprints.filter(f => isBridge(f) && f.pads.length > 1 && f.pads.length <= 4).map(f => {
-    const pts = f.pads.filter(isPin).flatMap(padOutline), xs = pts.map(p => p.x), ys = pts.map(p => p.y)
+    const pts = f.pads.filter(isPin).flatMap(p => padOutline(p)), xs = pts.map(p => p.x), ys = pts.map(p => p.y)
     return { f, nets: new Set(f.pads.map(p => p.net).filter(n => n > 0)), layers: new Set(f.pads.filter(isPin).flatMap(p => p.layers)), box: [Math.min(...xs) - 0.05, Math.min(...ys) - 0.05, Math.max(...xs) + 0.05, Math.max(...ys) + 0.05] }
   })
   if (!list.length) return () => undefined

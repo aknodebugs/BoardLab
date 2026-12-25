@@ -63,7 +63,7 @@ export interface RouteAllOptions {
   /** nach jedem Durchgang, der besser ist als die bisherigen: so sähe das Ergebnis bei einem Stopp jetzt aus */
   onSnapshot?: (r: RouteAllResult) => void
 }
-export interface RouteAllResult { board: Board; open: number; passes: number; fanout: number; ms: number; /** Reihenfolge des besten Durchgangs: Netzname, '#fan' = Anbinden, 'NAME~' = schmaler Rest eines Leistungsnetzes */ order: string[]; /** vorzeitig gestoppt (shouldStop): Zwischenstand */ stopped?: boolean }
+export interface RouteAllResult { board: Board; open: number; passes: number; fanout: number; ms: number; /** Rechenaufwand (route/effort.ts) */ work?: number; /** Reihenfolge des besten Durchgangs: Netzname, '#fan' = Anbinden, 'NAME~' = schmaler Rest eines Leistungsnetzes */ order: string[]; /** vorzeitig gestoppt (shouldStop): Zwischenstand */ stopped?: boolean }
 /** Fortschritt beim Verlegen. done/total zählen Schritte über alle Durchgänge; total wächst, wenn ein Durchgang dazukommt. */
 export interface RouteProgress {
   done: number; total: number
@@ -128,7 +128,7 @@ function routeBest(board: Board, o: RouteAllOptions): RouteAllResult {
   let b = trunks(r.board, true)
   if (!r.stopped) b = viaClusters(b, new Set((b.pours ?? []).filter(p => !p.firm).map(p => p.net)))
   if (fresh && !o.nets && !r.stopped) b = stitchGround(loadVias(solidLoads(b, o.width), new Set((board.pours ?? []).filter(p => !p.firm).map(p => p.net)), o.width, o.via), o.via)
-  return b === r.board ? r : { ...r, board: b, ms: Date.now() - t0 }
+  return { ...r, board: b, work: effort.used, ms: Date.now() - t0 }
 }
 function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllResult {
   const routeNet = (b: Board, n: number, q: AutoRouteOptions) => routeOne(b, n, { ...q, stop: o.shouldStop })
