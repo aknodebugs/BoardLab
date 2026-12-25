@@ -57,6 +57,16 @@ console.log('Regelprüfung erkennt die Einschnürung auch mit Rechenrauschen in 
   ok(ib.footprints[0].pads[0].at.y !== 42.3375 && w.length === 0, `Regelprüfung: kein Breitenfehler an der Einschnürung (${w.map(v => v.text).join('; ') || '–'})`)
 }
 
+console.log('Einschnürung bei vielen kurzen Stücken am selben Pad')
+{
+  // Alle Pfade einzeln abzulaufen wäre hier 24! – ein Entwurf mit Motortreiber kam so nicht mehr zurück
+  const p0 = { x: 20, y: 20 }, t = (a: { x: number; y: number }, b: { x: number; y: number }) => ({ layer: 'F.Cu', a, b, w: 0.3, net: 1 })
+  const many = Array.from({ length: 24 }, (_, i) => t(p0, { x: 20 + 0.01 * (i % 3), y: 20.01 }))
+  const nb = { ...b, footprints: [{ ...b.footprints[0], pads: [pad(20, 20, 0.6, 0.6)] }], tracks: [...many, t({ x: 20, y: 20.01 }, { x: 20, y: 21 }), t({ x: 20, y: 21 }, { x: 20, y: 21.2 }), t({ x: 20, y: 21 }, { x: 21, y: 21 })] } as unknown as Board
+  const nk = neckSegments(nb, 0.15, () => 0.8)
+  ok(many.every((_, i) => nk.has(i)) && nk.has(24) && nk.has(25) && !nk.has(26), 'alle Stücke bis 1,3 mm ab Padmitte sind Hals, der längere Abzweig nicht')
+}
+
 console.log('Ganzer Pfad über Vias')
 const p = {
   ...b, tracks: [

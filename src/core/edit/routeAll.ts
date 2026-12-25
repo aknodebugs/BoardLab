@@ -118,13 +118,13 @@ function routeBest(board: Board, o: RouteAllOptions): RouteAllResult {
   const t1 = new Set(board.tracks), v1 = new Set(board.vias), d = dropBad(r.board, new Set(r.board.tracks.filter(t => !t1.has(t))), new Set(r.board.vias.filter(v => !v1.has(v))))
   if (d.nets.length) { const x = refillZones(d.board).board; r = { ...r, board: x, open: Math.max(r.open, checkLayout(x).airwires.filter(a => !o.nets || o.nets.includes(a.net)).length) } }
   // Versorgung mit hohem Strom, die an Engstellen schmaler wurde: Fläche in Sollbreite dazu; frisch verlegte Platine: Masseflächen zum Schluss nähen
-  const old = new Set(board.tracks), trunks = (x: Board) => addTrunks(x, old, o.width, n => o.viaFor?.(n) ?? o.via)
+  const old = new Set(board.tracks), trunks = (x: Board, plate = false) => addTrunks(x, old, o.width, n => o.viaFor?.(n) ?? o.via, plate)
   if (!r.stopped && fresh && !o.nets) {
     const poured = new Set((board.pours ?? []).map(p => p.net)), pairs = new Set(pairsOf(r.board).flatMap(x => [x.p, x.n])), nr = netRules(r.board), lo = rulesOf(r.board).trackWidth
-    const x = relieve(r.board, old, o.width, n => !poured.has(n) && !pairs.has(n) && o.width(n) <= TRUNK, trunks, (y, nets) => { const q = routeNegotiated(y, { nets, width: o.width, minWidth: n => Math.min(nr[n]?.trackWidth ?? lo, TRUNK), via: o.via, viaFor: o.viaFor, work: 4e6, effort, pairs: false, planes: [], shouldStop: o.shouldStop }).board, f = new Set(y.tracks), fv = new Set(y.vias); return refillZones(dropBad(q, new Set(q.tracks.filter(t => !f.has(t))), new Set(q.vias.filter(v => !fv.has(v)))).board).board })
+    const x = relieve(r.board, old, o.width, n => !poured.has(n) && !pairs.has(n) && o.width(n) <= TRUNK, x => trunks(x), (y, nets) => { const q = routeNegotiated(y, { nets, width: o.width, minWidth: n => Math.min(nr[n]?.trackWidth ?? lo, TRUNK), via: o.via, viaFor: o.viaFor, work: 4e6, effort, pairs: false, planes: [], shouldStop: o.shouldStop }).board, f = new Set(y.tracks), fv = new Set(y.vias); return refillZones(dropBad(q, new Set(q.tracks.filter(t => !f.has(t))), new Set(q.vias.filter(v => !fv.has(v)))).board).board })
     if (x !== r.board) r = { ...r, board: x }
   }
-  let b = trunks(r.board)
+  let b = trunks(r.board, true)
   if (fresh && !o.nets && !r.stopped) b = stitchGround(loadVias(solidLoads(b, o.width), new Set((board.pours ?? []).filter(p => !p.firm).map(p => p.net)), o.width, o.via), o.via)
   return b === r.board ? r : { ...r, board: b, ms: Date.now() - t0 }
 }
@@ -189,7 +189,7 @@ function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllRe
   }
   const heavy = nets.filter(n => !planes.has(n) && o.width(n) > TRUNK + 1e-6), kept = new Set(board.tracks)
   /** Versorgung, die trotz Fläche zu schmal bliebe */
-  const weakOf = (b: Board) => heavy.length ? thinTracks(addTrunks(b, kept, o.width, n => o.viaFor?.(n) ?? o.via), o.width).filter(x => !x.short && x.limit > TRUNK).length : 0
+  const weakOf = (b: Board) => heavy.length ? thinTracks(addTrunks(b, kept, o.width, n => o.viaFor?.(n) ?? o.via, false), o.width).filter(x => !x.short && x.limit > TRUNK).length : 0
   const run = (ord: string[], neu?: { pitch?: number; pairs?: boolean; slim?: boolean; soft?: number; work: number }) => {
     const withBones = bonesOn && !neu
     let b = refillZones(withBones ? esc.board : board).board, fan = 0

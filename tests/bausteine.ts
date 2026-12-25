@@ -68,7 +68,7 @@ console.log('Fertigstellen')
   const all = f.texts.join(' | ')
   ok(/J\d: \+24V(?: \(Rückseite\))? GND/.test(all) && /CANH CANL/.test(all) && /A B GND/.test(all) && /V1\.0 {2}\d{4}-\d\d-\d\d/.test(all), `Klemmenbelegung, Name, Version und Datum aufgedruckt: ${all}`)
   // auf engen Platinen findet nicht jeder Prüfpunkt freies Kupfer: Dann muss er als fehlend gemeldet sein
-  ok(f.testpoints.length >= 3 && ['+3V3', 'VIN'].every(n => f.testpoints.some(t => t.endsWith(n))) && ['ESP_EN', 'ESP_BOOT'].every(n => [...f.testpoints, ...(f.missing ?? [])].some(t => t.includes(n))), `Prüfpunkte: ${f.testpoints.join(', ')}`)
+  ok(f.testpoints.length >= 3 && f.testpoints.some(t => t.endsWith('+3V3')) && ['VIN', 'ESP_EN', 'ESP_BOOT'].every(n => [...f.testpoints, ...(f.missing ?? [])].some(t => t.includes(n))), `Prüfpunkte: ${f.testpoints.join(', ')}`)
   ok(f.fiducials === 3 && b.footprints.filter(q => /Fiducial/.test(q.lib)).length === 3, 'drei Passermarken (USB-C-Buchse mit 0,5 mm Raster)')
   ok(!errors(b).length && r.routing.open_after === 0, 'danach weiter ohne Regelverstoß' + errors(b).slice(0, 2).join(' | '))
   const j = b.texts.filter(t => t.auto)

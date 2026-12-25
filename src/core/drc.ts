@@ -808,17 +808,22 @@ export function neckSegments(board: Board, minW: number, classW: (t: Board['trac
     for (const layer of p.type === 'thru' ? board.copperLayers : p.layers.filter(l => l.endsWith('.Cu'))) {
       const mine = narrow.filter(n => n.t.layer === layer && n.t.net === p.net)
       if (!mine.length) continue
-      // jede Kette schmaler Stücke ab der Padmitte entlanglaufen (auch Abzweige), bis die Länge erreicht ist
-      const walk = (cur: Vec2, len: number, seen: Set<number>) => {
+      // Ketten schmaler Stücke ab der Padmitte, auch Abzweige, bis die Länge erreicht ist: kürzester Weg zu jedem Endpunkt.
+      // Alle Pfade einzeln abzulaufen wächst bei vielen Stücken an einer Stelle ins Unermessliche
+      const open: { at: Vec2; len: number }[] = [{ at: p.at, len: 0 }], done: Vec2[] = []
+      while (open.length) {
+        let k = 0
+        for (let q = 1; q < open.length; q++) if (open[q].len < open[k].len) k = q
+        const { at, len } = open.splice(k, 1)[0]
+        if (done.some(q => same(q, at))) continue
+        done.push(at)
         for (const n of mine) {
-          if (seen.has(n.i) || (!same(n.t.a, cur) && !same(n.t.b, cur))) continue
+          const a = same(n.t.a, at); if (!a && !same(n.t.b, at)) continue
           const d = Math.hypot(n.t.b.x - n.t.a.x, n.t.b.y - n.t.a.y)
           if (len + d > lim) continue
-          out.add(n.i)
-          walk(same(n.t.a, cur) ? n.t.b : n.t.a, len + d, new Set([...seen, n.i]))
+          out.add(n.i); open.push({ at: a ? n.t.b : n.t.a, len: len + d })
         }
       }
-      walk(p.at, 0, new Set())
     }
   }
   return out
