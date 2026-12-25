@@ -45,7 +45,7 @@ if (!existsSync(join(lib, KICAD_SYM_DIR))) { console.log('Bibliothek nicht gefun
 process.env.BOARDLAB_LIB = lib
 
 type Built = { power?: { switching: string; rail: string; amps: number; channels: number; edge: string; copper_um: number; paths: string[]; ok: boolean }; copper?: string; board: { width: number; height: number }; routing: { open_after: number } }
-const build = (text: string) => { const s = new Session(); const r = s.buildDesign({ text }) as unknown as Built; return { s, r, b: s.board! } }
+const build = (text: string) => { const s = new Session(); const r = s.buildDesign({ text, approval: 'decide' }) as unknown as Built; return { s, r, b: s.board! } }
 const errors = (b: Board) => runDrc(b).violations.filter(v => v.severity === 'error')
 const fp = (b: Board, ref: string) => b.footprints.find(f => f.ref === ref)!
 /** Liegt ein Punkt in einer gefüllten Fläche dieses Netzes auf der Lage? */
