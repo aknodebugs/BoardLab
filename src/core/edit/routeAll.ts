@@ -101,6 +101,12 @@ function routeBest(board: Board, o: RouteAllOptions): RouteAllResult {
   // letzte Sicherung: neues Kupfer, das den Abstand verletzt, bleibt offen statt als Fehler liegen
   const t1 = new Set(board.tracks), v1 = new Set(board.vias), d = dropBad(r.board, new Set(r.board.tracks.filter(t => !t1.has(t))), new Set(r.board.vias.filter(v => !v1.has(v))))
   if (d.nets.length) { const x = refillZones(d.board).board; r = { ...r, board: x, open: Math.max(r.open, checkLayout(x).airwires.filter(a => !o.nets || o.nets.includes(a.net)).length) } }
+  // Versorgung mit hohem Strom noch offen: lieber schmal angeschlossen und von der Regelprüfung als zu schmal gemeldet als ein Pin ohne Spannung
+  const need = !r.stopped && r.open ? [...new Set(checkLayout(r.board).airwires.map(a => a.net))].filter(n => (!o.nets || o.nets.includes(n)) && o.width(n) > TRUNK + 1e-6) : []
+  if (need.length) {
+    const x = refillZones(routeNegotiated(r.board, { nets: need, width: () => TRUNK, minWidth: () => 0.4, via: o.via, viaFor: o.viaFor, ms: 4000, pairs: false, strict: true, planes: [], shouldStop: o.shouldStop }).board).board, n = checkLayout(x).airwires.filter(a => !o.nets || o.nets.includes(a.net)).length
+    if (n < r.open) r = { ...r, board: x, open: n }
+  }
   // Versorgung mit hohem Strom, die an Engstellen schmaler wurde: Fläche in Sollbreite dazu; frisch verlegte Platine: Masseflächen zum Schluss nähen
   let b = addTrunks(r.board, new Set(board.tracks), o.width)
   if (fresh && !o.nets && !r.stopped) b = stitchGround(b, o.via)
@@ -165,14 +171,14 @@ function routeCore(board: Board, o: RouteAllOptions): RouteAllResult {
     done++
     return true
   }
-  const run = (ord: string[], neu?: { pitch?: number; pairs?: boolean; ms: number }) => {
+  const run = (ord: string[], neu?: { pitch?: number; pairs?: boolean; slim?: boolean; ms: number }) => {
     const withBones = bonesOn && !neu
     let b = refillZones(withBones ? esc.board : board).board, fan = 0
     const steps = power.length + ord.length + 1
     let k = 0
     if (neu) {
       const r = routeNegotiated(b, {
-        nets: [...power, ...rest, ...local], local, pitch: neu.pitch, pairs: neu.pairs, width: o.width, minWidth: clsW, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, ms: neu.ms, shouldStop: o.shouldStop, onBoard: o.onBoard,
+        nets: [...power, ...rest, ...local], local, pitch: neu.pitch, pairs: neu.pairs, width: neu.slim ? n => Math.min(o.width(n), TRUNK) : o.width, minWidth: clsW, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, ms: neu.ms, shouldStop: o.shouldStop, onBoard: o.onBoard,
         planes: [...new Set([...(ord.includes('#fan') ? planes : []), ...promoted])].filter(n => !local.has(n)),
         onNet: n => { if (!halted) o.onProgress?.({ done, total: Math.max(done + 1, done + steps), pass: 1, passes, step: name(n), open: bestOpen }) },
         onStep: label => { if (!halted) o.onProgress?.({ done, total: Math.max(done + 1, done + steps), pass: 1, passes, step: label, open: bestOpen }) }
@@ -249,8 +255,8 @@ function routeCore(board: Board, o: RouteAllOptions): RouteAllResult {
   const result = (r: ReturnType<typeof run>, ord: string[], n: number, stopped: boolean): RouteAllResult =>
     ({ board: r.b, open: r.left.length, passes: n, fanout: r.fan, ms: Date.now() - t0, order: ord, ...(stopped ? { stopped } : {}) })
   if (neuOn && nets.some(n => !planes.has(n))) {
-    // Versuche mit dem neuen Router: übliches Raster, dann feiner, dann ohne geführte Paare – der erste vollständige gilt
-    const budget = o.budget ?? 50000, tries: { pitch?: number; pairs?: boolean }[] = [{}, { pitch: 0.0625 }, { pitch: 0.05, pairs: false }]
+    // Versuche mit dem neuen Router: übliches Raster, dann mit schmalerer Versorgung (die Fläche kommt danach), feiner, ohne geführte Paare – der erste vollständige gilt
+    const budget = o.budget ?? 50000, tries: { pitch?: number; pairs?: boolean; slim?: boolean }[] = [{}, ...(nets.some(n => !planes.has(n) && o.width(n) > TRUNK + 1e-6) ? [{ slim: true }] : []), { pitch: 0.0625 }, { pitch: 0.05, pairs: false }]
     for (const v of tries) {
       if (best && (o.shouldStop?.() || Date.now() - t0 > budget * 0.55)) break
       const r = run(order, { ...v, ms: Math.max(4000, (budget - (Date.now() - t0)) * 0.7) }); pass++

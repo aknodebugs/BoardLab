@@ -66,7 +66,14 @@ export function routeNegotiated(board: Board, o: EngineOptions): { board: Board;
   const al = alignPads(b, new Set(b.tracks.filter(t => !before.has(t))), pitch * 0.5 + 0.005)
   b = evenWidths(al.board, al.fresh, o.width, SIGNAL_STEPS)
   // unter der Klassenbreite ist nur der Hals am Pad erlaubt (wie in der Regelprüfung); längere schmale Stücke bleiben offen
-  const necks = neckSegments(b, rules.trackWidth, t => o.minWidth(t.net)), thin = new Set(b.tracks.filter((t, i) => !before.has(t) && t.w < o.minWidth(t.net) - 1e-6 && !necks.has(i)))
+  const isThin = (t: Track) => !before.has(t) && t.w < o.minWidth(t.net) - 1e-6, necksOf = (x: Board) => neckSegments(x, rules.trackWidth, t => o.minWidth(t.net))
+  let necks = necksOf(b)
+  // ein Stück zwischen zwei Pads besteht aus zwei Hälsen: an der Stelle teilen, bis zu der beide reichen
+  for (const t of b.tracks.filter((t, i) => isThin(t) && !necks.has(i))) for (const k of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
+    const m = { x: t.a.x + (t.b.x - t.a.x) * k, y: t.a.y + (t.b.y - t.a.y) * k }, two = [{ ...t, b: m }, { ...t, a: m }], x: Board = { ...b, tracks: b.tracks.flatMap(q => q === t ? two : [q]) }, nx = necksOf(x)
+    if (two.every(q => nx.has(x.tracks.indexOf(q)))) { b = x; necks = nx; break }
+  }
+  const thin = new Set(b.tracks.filter((t, i) => isThin(t) && !necks.has(i)))
   if (thin.size) b = { ...b, tracks: b.tracks.filter(t => !thin.has(t)) }
   const dr = dropBad(b, new Set(b.tracks.filter(t => !before.has(t))), new Set(b.vias.filter(v => !beforeV.has(v)))); b = dr.board
   b = pruneLoose(b, new Set(o.nets))

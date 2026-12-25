@@ -8,7 +8,7 @@ import { negotiate } from '../src/core/edit/route/negotiate'
 import { addPairRules, offsetInner, routePairs } from '../src/core/edit/route/pair'
 import { reroute, unroute } from '../src/core/edit/route/reroute'
 import { stitchGround } from '../src/core/edit/route/stitch'
-import { stripWidth } from '../src/core/edit/route/trunk'
+import { stripWidth, TRUNK } from '../src/core/edit/route/trunk'
 import { dropBad, pruneLoose } from '../src/core/edit/route/tidy'
 import { netRules, rulesOf } from '../src/core/rules'
 import { routeMetrics } from '../src/core/quality/routeMetrics'
@@ -98,6 +98,8 @@ console.log('Versorgung mit hohem Strom')
   ok(r.open === 0 && open(r.board) === 0 && r.board.tracks.some(t => t.w < 3), 'durch die Engstelle verlegt')
   const p = (r.board.pours ?? []).filter(p => p.trunk && p.net === n), t = r.board.tracks.filter(t => t.w < 3).map(t => stripWidth(r.board, t))
   ok(p.length > 0 && p.every(x => x.firm) && Math.min(...t) >= 1.19 && Math.min(...t) < 2.4, `Leistungsfläche dazu; an der Engstelle bleiben gemessene ${Math.min(...t).toFixed(2)} mm, nicht die Sollbreite`)
+  const tight = gate(1.1), z = routeAll(tight.board, opts(tight.board, { width: () => 3 }))
+  ok(z.open === 0 && z.board.tracks.some(t => t.w < TRUNK), 'Gasse enger als 1,2 mm: schmal angeschlossen statt offen gelassen')
   ok(!errors(r.board).some(v => v.kind !== 'width'), 'kein Abstandsfehler durch die Fläche')
   ok(!unroute(r.board, [n]).pours?.some(p => p.trunk), 'beim Neuverlegen verschwindet die Fläche mit der Bahn')
   const w = gate(8), q = routeAll(w.board, opts(w.board, { width: () => 3 })); ok(q.open === 0 && !q.board.pours?.length && q.board.tracks.every(t => t.w >= 3 - 1e-6), 'wo Platz ist: volle Breite, keine zusätzliche Fläche')
