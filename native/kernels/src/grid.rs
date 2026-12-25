@@ -54,6 +54,28 @@ fn disc(m: &mut [u8], g: &Base, cx: f64, cy: f64, r: f64, val: u8) {
     }
 }
 
+/// Höchstzahl der Scheiben je Strecke (wie MAX_STEPS in pathfind.ts)
+const MAX_STEPS: f64 = 1e7;
+
+/// Befehlsliste prüfen, bevor gezeichnet wird: Befehl, Karte, Länge der Punktlisten, Schrittzahl. Danach braucht das
+/// Zeichnen keine Prüfung mehr; die Zeichenfunktionen selbst beschneiden jede Form auf das Raster.
+fn valid(c: &[f64], nl: usize, has_via: bool) -> bool {
+    let int = |v: f64, max: f64| v >= 0.0 && v <= max && v == v.trunc();
+    let map = |v: f64| int(v, nl as f64 + 2.0) && (has_via || v != nl as f64);
+    let mut i = 0usize;
+    while i < c.len() {
+        let left = c.len() - i;
+        let points = |at: usize| -> usize { if left > at && int(c[i + at], (left - at - 1) as f64 / 2.0) { at + 1 + 2 * c[i + at] as usize } else { 0 } };
+        // Länge des Befehls, 0 = ungültig
+        let n = if left < 2 { 0 } else if c[i] == 0.0 { 6 } else if c[i] == 1.0 { if left >= 8 && c[i + 7] >= 1.0 && c[i + 7] <= MAX_STEPS { 8 } else { 0 } }
+            else if c[i] == 2.0 { points(3) } else if c[i] == 3.0 { 3 } else if c[i] == 4.0 { if c[i + 1] <= nl as f64 { 2 } else { 0 } }
+            else if c[i] == 5.0 { if c[i + 1] < nl as f64 { points(2) } else { 0 } } else { 0 };
+        if n == 0 || n > left || !map(c[i + 1]) { return false; }
+        i += n;
+    }
+    true
+}
+
 fn capsule(m: &mut [u8], g: &Base, ax: f64, ay: f64, bx: f64, by: f64, r: f64, n: f64) {
     let mut k = 0.0;
     while k <= n {
@@ -98,10 +120,12 @@ pub extern "C" fn rg_cmd_buf(len: u32) -> *mut f64 {
 }
 
 /// Raster bauen: Lagen in grid (nl·nx·ny), Via-Karte in via (nx·ny, nur mit has_via), Befehle 0..len aus rg_cmd_buf.
-/// Rückgabe 1 = fertig, 0 = unbekannter Befehl.
+/// Rückgabe 1 = fertig, 0 = Maße oder Befehlsliste ungültig (dann zeichnet TypeScript).
 #[unsafe(no_mangle)]
 pub extern "C" fn rg_build(nx: u32, ny: u32, nl: u32, has_via: u32, pitch: f64, x0: f64, y0: f64, len: u32) -> u32 {
-    let cells = nx as usize * ny as usize;
+    let all = nx as u64 * ny as u64;
+    if all == 0 || nl == 0 || all > 1 << 30 || all * (nl as u64 + 3) > 1 << 31 || !(pitch > 0.0 && pitch.is_finite() && x0.is_finite() && y0.is_finite()) { return 0; }
+    let cells = all as usize;
     let nl_ = nl as usize;
     let g = Base { pitch, x0, y0, nx: nx as f64, ny: ny as f64 };
     BUF.with(|b| SCR.with(|s| {
@@ -109,6 +133,7 @@ pub extern "C" fn rg_build(nx: u32, ny: u32, nl: u32, has_via: u32, pitch: f64, 
         let mut s = s.borrow_mut();
         let crate::Buffers { grid, via, .. } = &mut *b;
         let Scratch { cmd, edge, free, xs } = &mut *s;
+        if cmd.len() < len as usize || !valid(&cmd[..len as usize], nl_, has_via != 0) { return 0; }
         grid.clear(); grid.resize(nl_ * cells, 0);
         via.clear(); if has_via != 0 { via.resize(cells, 0); }
         edge.clear(); edge.resize(cells, 0);

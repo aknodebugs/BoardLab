@@ -33,8 +33,16 @@ function disc(m: Uint8Array, g: { pitch: number; x0: number; y0: number; nx: num
     if (ix1 >= ix0) m.fill(val, iy * g.nx + ix0, iy * g.nx + ix1 + 1)
   }
 }
+/** Höchstzahl der Scheiben je Strecke (gleich in native/kernels/src/grid.rs) */
+const MAX_STEPS = 1e7
+/** Zahl der Scheiben, mit denen eine Strecke gezeichnet wird. Unendliche oder riesige Längen liefen endlos, NaN fehlte still als Hindernis. */
+function discs(g: { pitch: number }, a: Vec2, b: Vec2): number {
+  const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / g.pitch))
+  if (!(n <= MAX_STEPS)) throw new Error(`Verlegen nicht möglich: Eine Strecke der Platine hat eine unbrauchbare Lage (von ${a.x}/${a.y} nach ${b.x}/${b.y} mm). Das Teil löschen oder in der Quelldatei berichtigen.`)
+  return n
+}
 function capsule(m: Uint8Array, g: RouteGridBase, a: Vec2, b: Vec2, r: number) {
-  const L = Math.hypot(b.x - a.x, b.y - a.y), n = Math.max(1, Math.ceil(L / g.pitch))
+  const n = discs(g, a, b)
   for (let k = 0; k <= n; k++) disc(m, g, { x: a.x + (b.x - a.x) * k / n, y: a.y + (b.y - a.y) * k / n }, r)
 }
 type RouteGridBase = { pitch: number; x0: number; y0: number; nx: number; ny: number }
@@ -89,12 +97,12 @@ class TsOps implements GridOps {
 }
 class CmdOps implements GridOps {
   a = new Float64Array(1 << 14); n = 0
-  constructor(private pitch: number) {}
+  constructor(readonly pitch: number) {}
   private room(k: number) { if (this.n + k > this.a.length) { const b = new Float64Array(Math.max(2 * this.a.length, this.n + k)); b.set(this.a.subarray(0, this.n)); this.a = b } }
   private put(...v: number[]) { this.room(v.length); for (const x of v) this.a[this.n++] = x }
   private pts(v: Vec2[]) { this.room(2 * v.length); const a = this.a; let n = this.n; for (const q of v) { a[n++] = q.x; a[n++] = q.y } this.n = n }
   disc(m: number, c: Vec2, r: number, val = 1) { this.put(0, m, val, c.x, c.y, r) }
-  capsule(m: number, a: Vec2, b: Vec2, r: number) { this.put(1, m, a.x, a.y, b.x, b.y, r, Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / this.pitch))) }
+  capsule(m: number, a: Vec2, b: Vec2, r: number) { this.put(1, m, a.x, a.y, b.x, b.y, r, discs(this, a, b)) }
   poly(m: number, pts: Vec2[], val: number) { this.put(2, m, val, pts.length); this.pts(pts) }
   fill(m: number, val: number) { this.put(3, m, val) }
   copyEdge(m: number) { this.put(4, m) }
@@ -145,7 +153,9 @@ export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: 
   for (const t of board.tracks) {
     if (t.net === net) continue
     const l = li(t.layer); if (l < 0) continue
-    const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.15) : [t.a, t.b], c = clr(t.net)
+    let pts = t.m ? arcPoints(t.a, t.m, t.b, 0.15) : [t.a, t.b]
+    if (pts.length < 2) pts = [t.a, t.m!, t.b] // Bogen aus unbrauchbaren Zahlen: discs() meldet ihn
+    const c = clr(t.net)
     for (let k = 1; k < pts.length; k++) { ops.capsule(l, pts[k - 1], pts[k], t.w / 2 + c + half); if (via) ops.capsule(VIA, pts[k - 1], pts[k], t.w / 2 + c + viaR) }
   }
   // Sperrbereiche (z. B. unter einer Funkantenne): keine Bahn und kein Via hinein – Fläche plus Rand der Bahnbreite

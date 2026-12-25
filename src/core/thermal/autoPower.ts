@@ -605,7 +605,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         const w = Math.max(lo, all - ext)
         return {
           w, how: 'berechnet', note: `Paus · (1/η − 1) = ${de(vOut)} V · ${fmtA(s.i)} · (1/${de(eta)} − 1)${split.length ? ` = ${fmtW(all)}, davon ${split.join(' und ')} in eigenen Bauteilen` : ''} (Vorgabe für ${netName(s.net)}, ${trust})`, amp: ext ? { kind: 'vi', v: w / s.i, what: `${amp.what}, ohne ${split.map(x => x.split(' ')[0]).join(' und ')}` } : amp, current: s.i, currentNet: s.net, supply,
-          basis: { method: ext ? 'Paus · (1/η − 1) ohne die Verluste von Diode und Spule' : 'Paus · (1/η − 1)', lo, hi: pOut * loss(e1) - (split.length ? 0.6 * ext : 0), inputs, limits }
+          basis: { method: ext ? 'Paus · (1/η − 1) ohne die Verluste von Diode und Spule' : 'Paus · (1/η − 1)', lo, hi: Math.max(w, pOut * loss(e1) - (split.length ? 0.6 * ext : 0)), inputs, limits }
         }
       }
       case 'coil': {
@@ -617,7 +617,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         // Welligkeit: höchstens Uaus · (1 − D)/(L · f); ohne Angaben 0 … 40 % vom Mittelwert, das ändert I² um höchstens 1,3 %
         const w = coilLoss(i, dcr / 1000)
         return {
-          w, how: 'berechnet', note: `I²R mit ${fmtA(i)} (${cv ? `${cv.kind === 'buck' ? 'Ausgangsstrom' : 'Eingangsstrom'} von ${cv.f.ref}` : `Vorgabe für ${netName(s!.net)}`}) und DCR ${de(dcr, 1)} mΩ`, amp: amp!, current: i, currentNet: cv ? cv.outNet : s!.net,
+          w, how: 'berechnet', note: `I²R mit ${fmtA(i)} (${cv ? `${cv.kind === 'buck' ? 'Ausgangsstrom' : 'Eingangsstrom'} von ${cv.f.ref}` : `Vorgabe für ${netName(s!.net)}`}) und DCR ${de(dcr, 1)} mΩ`, amp: amp!, current: i, currentNet: cv ? (cv.kind === 'boost' ? cv.inNet : cv.outNet) : s!.net,
           basis: { method: 'I² · DCR', lo: cv || s!.forced ? 0.8 * w : 0, hi: 1.4 * w, inputs: [{ name: `DCR ${f.ref}`, value: `${de(dcr, 1)} mΩ`, trust: 'eingabe', ref: f.ref }, ...(o?.inputs ?? [inI(s!, !s!.forced)])], limits: ['Kernverluste durch die Welligkeit sind nicht enthalten.', 'Kupfer hat bei 125 °C rund 40 % mehr Widerstand als bei 25 °C.'] }
         }
       }

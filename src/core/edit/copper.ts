@@ -105,6 +105,8 @@ function adoptFree(owners: Owner[], start: number[], ax: number[], ay: number[],
 }
 
 const CELL = 1 // mm
+/** Grenzen der Paarsuche (gleich in native/kernels/src/copper.rs): Lage in mm (100 m), Halbmesser und Prüfabstand in mm, Rasterzellen aller Kanten zusammen */
+const MAX_POS = 1e5, MAX_REACH = 1e4, MAX_WORK = 5e8
 
 /** Sammelt alle Kupferteile und findet Paare, die sich berühren (gleiches Netz) oder näher als maxGap kommen (verschiedene Netze).
  * noNet: auch Kupfer ohne Netz aufnehmen, auch Zeichnungen und Texte auf Kupferlagen (für die DRC – es muss Abstand zu allen
@@ -131,7 +133,8 @@ export function analyzeCopper(board: Board, maxGap: number, noNet = false, reach
 
   board.tracks.forEach((t, i) => {
     const l = li.get(t.layer); if (l === undefined || (!t.net && !noNet) || (onlyNet !== undefined && t.net !== onlyNet)) return
-    const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.2) : [t.a, t.b]
+    let pts = t.m ? arcPoints(t.a, t.m, t.b, 0.2) : [t.a, t.b]
+    if (pts.length < 2) pts = [t.a, t.m!, t.b] // Bogen aus unbrauchbaren Zahlen: fällt unten in der Prüfung auf
     owners.push({ kind: 'track', i, j: 0, net: t.net, layers: [l], pts: [t.a, t.b], box: boxOf(pts, t.w / 2), ...(t.net ? {} : { free: true }) })
     for (let k = 1; k < pts.length; k++) prim(owners.length - 1, pts[k - 1], pts[k], t.w / 2)
   })
@@ -185,20 +188,37 @@ export function analyzeCopper(board: Board, maxGap: number, noNet = false, reach
   const relevant = (A: Owner, B: Owner) => (!want || want(A, B)) && (allPairs || !ofPart(A, B)) && !A.allow?.has(B.net) && !B.allow?.has(A.net)
   const N = owners.length
   const found = new Map<number, CopperPair>()
-  // Rust-Kern: Raster und Paarsuche (gleiche Paare in gleicher Reihenfolge); mit `want` bleibt es bei TypeScript
-  const nat = want ? undefined : copperPairsNative({ ax, ay, bx, by, pr, po }, owners, reachOf ? owners.map(o => reachOf(o.net)) : null, nl, maxGap, allPairs)
-  if (nat) for (let j = 0; j < nat.a.length; j++) { const a = nat.a[j], b = nat.b[j]; if (relevant(owners[a], owners[b])) found.set(a * N + b, { a, b, gap: nat.gap[j], at: { x: nat.x[j], y: nat.y[j] }, layer: nat.layer[j] }) }
-  // Raster je Lage: jedes Primitiv in die Zellen, die es (samt Radius und halbem Prüfabstand) berührt
-  const grids: Map<number, number[]>[] = Array.from({ length: nl }, () => new Map())
-  const key = (cx: number, cy: number) => (cx + 20000) * 65536 + (cy + 20000)
   // Mit reachOf prüft jedes Netz bis zu seinem eigenen Abstand (große Abstände einzelner Klassen bremsen dann nicht alles)
-  const reach = (o: number) => reachOf ? reachOf(owners[o].net) : maxGap
+  const reaches = reachOf && owners.map(o => reachOf(o.net)), reach = (o: number) => reaches ? reaches[o] : maxGap
   // Netzspannung: wenige Kupferteile mit großem Prüfabstand (12 mm) gegen alles andere. Ein Raster stünde dort in jeder Zelle
   // voll mit denselben Kanten – je Paar von Kupferteilen direkt zu rechnen ist um ein Vielfaches schneller.
   const far = want && reachOf ? owners.flatMap((_, i) => reach(i) > 0 ? [i] : []) : undefined
   const direct = !!far && far.length < N && far.length * N < 5e6
+  // Einmal am Eingang prüfen: Mit unendlichen oder riesigen Zahlen liefen die Rasterschleifen (hier und im Rust-Kern) endlos,
+  // mit NaN fiele das Kupfer still aus der Prüfung. Beides muss als Fehler sichtbar werden.
+  let work = 0, wide = 0, lox = Infinity, loy = Infinity, hiy = -Infinity
+  for (let p = 0; p < po.length; p++) {
+    const g = pr[p] + (reaches ? reaches[po[p]] : maxGap / 2)
+    if (!(Math.abs(ax[p]) <= MAX_POS && Math.abs(ay[p]) <= MAX_POS && Math.abs(bx[p]) <= MAX_POS && Math.abs(by[p]) <= MAX_POS && Math.abs(pr[p]) <= MAX_REACH)) {
+      const o = owners[po[p]]
+      throw new Error(`Kupferprüfung nicht möglich: ${label(board, o)} (${board.copperLayers[o.layers[0]]}) hat eine unbrauchbare Lage oder Breite (von ${ax[p]}/${ay[p]} nach ${bx[p]}/${by[p]} mm, Breite ${2 * pr[p]} mm). Das Teil löschen oder in der Quelldatei berichtigen.`)
+    }
+    if (!(Math.abs(g) <= 2 * MAX_REACH)) throw new Error(`Kupferprüfung nicht möglich: Der Prüfabstand (${reaches ? reaches[po[p]] : maxGap} mm) ist keine brauchbare Zahl.`)
+    if (g > wide) wide = g
+    work += (Math.hypot(bx[p] - ax[p], by[p] - ay[p]) / 2 + 1) * (2 * g + 4) * (2 * g + 4)
+    lox = Math.min(lox, ax[p], bx[p]); loy = Math.min(loy, ay[p], by[p]); hiy = Math.max(hiy, ay[p], by[p])
+  }
+  if (!direct && work > MAX_WORK) throw new Error(`Kupferprüfung nicht möglich: Bei Prüfabständen und Breiten bis ${+(2 * wide).toFixed(1)} mm gäbe es zu viele Stellen zu vergleichen (${(work / 1e6).toFixed(0)} Mio. Rasterzellen, Grenze ${MAX_WORK / 1e6}). Abstand oder Kupferbreite verkleinern.`)
+  // Rust-Kern: Raster und Paarsuche (gleiche Paare in gleicher Reihenfolge); mit `want` bleibt es bei TypeScript
+  const nat = want ? undefined : copperPairsNative({ ax, ay, bx, by, pr, po }, owners, reaches ?? null, nl, maxGap, allPairs)
+  if (nat) for (let j = 0; j < nat.a.length; j++) { const a = nat.a[j], b = nat.b[j]; if (relevant(owners[a], owners[b])) found.set(a * N + b, { a, b, gap: nat.gap[j], at: { x: nat.x[j], y: nat.y[j] }, layer: nat.layer[j] }) }
+  // Raster je Lage: jedes Primitiv in die Zellen, die es (samt Radius und halbem Prüfabstand) berührt
+  const grids: Map<number, number[]>[] = Array.from({ length: nl }, () => new Map())
+  // Zellen ab der Ecke des belegten Bereichs zählen: eindeutig bei jeder Lage der Platine
+  const ox = Math.floor(lox - wide) - 2, oy = Math.floor(loy - wide) - 2, row = Math.ceil(hiy + wide) + 3 - oy
+  const key = (cx: number, cy: number) => (cx - ox) * row + (cy - oy)
   if (!nat && !direct) for (let p = 0; p < po.length; p++) {
-    const g = pr[p] + (reachOf ? reach(po[p]) : maxGap / 2) + 1e-3, len = Math.hypot(bx[p] - ax[p], by[p] - ay[p]), n = Math.max(1, Math.ceil(len / 2))
+    const g = pr[p] + (reaches ? reaches[po[p]] : maxGap / 2) + 1e-3, len = Math.hypot(bx[p] - ax[p], by[p] - ay[p]), n = Math.max(1, Math.ceil(len / 2))
     const cells = new Set<number>()
     for (let s = 0; s < n; s++) {
       const x0 = ax[p] + (bx[p] - ax[p]) * s / n, y0 = ay[p] + (by[p] - ay[p]) * s / n
@@ -355,7 +375,7 @@ export const isBridge = (f: Footprint) => !!f.netTie || BRIDGE.test(`${f.lib} ${
  */
 export function bridgeFinder(board: Board): (a: number, b: number, at: Vec2, layer: string) => Footprint | undefined {
   const list = board.footprints.filter(f => isBridge(f) && f.pads.length > 1 && f.pads.length <= 4).map(f => {
-    const pts = f.pads.filter(isPin).flatMap(padOutline), xs = pts.map(p => p.x), ys = pts.map(p => p.y)
+    const pts = f.pads.filter(isPin).flatMap(p => padOutline(p)), xs = pts.map(p => p.x), ys = pts.map(p => p.y)
     return { f, nets: new Set(f.pads.map(p => p.net).filter(n => n > 0)), layers: new Set(f.pads.filter(isPin).flatMap(p => p.layers)), box: [Math.min(...xs) - 0.05, Math.min(...ys) - 0.05, Math.max(...xs) + 0.05, Math.max(...ys) + 0.05] }
   })
   if (!list.length) return () => undefined

@@ -72,10 +72,11 @@ export function placeMetrics(board: Board): PlaceMetrics {
   decaps.sort((a, b) => b.gap - a.gap)
 
   // ---------- Schutzbauteil am Stecker, Kleinteil am Partner ----------
+  // Bei großen Klemmen liegt das Pad tief im Gehäuse: Direkt daneben (Abstand der Körper) ist so nah, wie es geht
   const protect: Spot[] = [], coh: Spot[] = []
   for (const f of fps) if (!connSet.has(f) && PROTECT.test(text(f))) {
     let d = Infinity, at = f.at, ref = '', net = 0
-    for (const x of of.get(f) ?? []) if (!ground.has(x.p.net)) for (const y of pads.get(x.p.net) ?? []) if (connSet.has(y.f)) { const g = boxGap(pb(x), pb(y)); if (g < d) { d = g; at = x.p.at; ref = y.f.ref; net = x.p.net } }
+    for (const x of of.get(f) ?? []) if (!ground.has(x.p.net)) for (const y of pads.get(x.p.net) ?? []) if (connSet.has(y.f)) { const g = Math.min(boxGap(pb(x), pb(y)), 1 + Math.max(0, boxGap(bodyBox(f), bodyBox(y.f)))); if (g < d) { d = g; at = x.p.at; ref = y.f.ref; net = x.p.net } }
     if (d < Infinity) protect.push({ at, refs: [f.ref, ref], net: name(net), value: r2(d), text: `${f.ref} liegt ${de(d)} mm vom Stecker ${ref} entfernt` })
   }
   const small = fps.filter(f => f.pads.length <= 3 && !connSet.has(f) && !/^(TP|FID|H)\d/i.test(f.ref))

@@ -8,7 +8,7 @@
 import { preprocess, SketchError } from './lexer'
 import { parse, type Expr, type FnDecl, type Param, type Stmt, type TN, type VarDecl } from './parser'
 import type { Target } from './target'
-import { API, constants, cstr, deref, div0, dtostrf, format, intText, libAnswer, litPtr, MISSING, nul, oob, poke, printFloat, Ptr, putStr, STR, STR_MOD, type Api, type PArg, type Rt } from './api'
+import { API, constants, cstr, deref, div0, dtostrf, format, intText, join, libAnswer, litPtr, maxText, MISSING, nul, oob, poke, printFloat, Ptr, putStr, STR, STR_MOD, type Api, type PArg, type Rt } from './api'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Ev = (f: any[]) => any
@@ -16,16 +16,18 @@ export type Op = (f: any[]) => number
 type Int = { k: 'int'; b: 8 | 16 | 32 | 64; u: boolean; ch?: boolean; bool?: boolean }
 type Flt = { k: 'flt'; b: 32 | 64 }
 export type Ty = Int | Flt | { k: 'void' } | { k: 'str' } | { k: 'ptr'; of: Ty } | { k: 'arr'; of: Ty; n: number } | { k: 'st'; s: Struct } | { k: 'fn'; ret: Ty; ps: Ty[] } | { k: 'lib'; n: string } | { k: 'ref'; of: Ty; c: boolean } | { k: 'auto' }
-interface Struct { n: string; fields: { n: string; t: Ty; init?: Expr; line: number }[]; fns: Map<string, Fn[]>; ctors: Fn[] }
+interface Struct { n: string; fields: ({ n: string; t: Ty; init?: Expr; line: number; mut?: boolean } & Fixed)[]; fns: Map<string, Fn[]>; ctors: Fn[] }
 export class Fn {
   code: Op[] = []; lines: number[] = []; tmpl: any[] = []
   constructor(public n: string, public ret: Ty, public ps: { n: string; t: Ty; def?: Expr }[], public decl: FnDecl, public cls?: Struct) {}
 }
 /** Ort eines veränderbaren Wertes. */
 type Lv = { k: 'loc'; s: number } | { k: 'glo'; s: number } | { k: 'fld'; m: Ev; i: number } | { k: 'elt'; m: Ev; x: Ev } | { k: 'ptr'; p: Ev; x?: Ev } | { k: 'gs'; get: Ev; set: (f: any[], v: any) => void }
+/** Schreibschutz (const): ro = der Wert selbst, pro = das, worauf der Zeiger zeigt */
+interface Fixed { ro?: boolean; pro?: boolean }
 /** Übersetzter Ausdruck: Typ, Rechenfunktion, bei Festwerten der Wert, bei Variablen der Ort. */
-interface X { t: Ty; ev: Ev; c?: any; lv?: Lv; lit?: string; nul?: boolean; idle?: boolean /* Wirkung schon in eigenen Schritten erledigt */ }
-type Sym = { k: 'var'; t: Ty; slot: number; glo: boolean; c?: any } | { k: 'con'; t: Ty; c: any } | { k: 'fn'; fs: Fn[] }
+interface X extends Fixed { t: Ty; ev: Ev; c?: any; lv?: Lv; lit?: string; nul?: boolean; idle?: boolean /* Wirkung schon in eigenen Schritten erledigt */ }
+type Sym = { k: 'var'; t: Ty; slot: number; glo: boolean; c?: any } & Fixed | { k: 'con'; t: Ty; c: any } | { k: 'fn'; fs: Fn[] }
 interface Label { pc: number }
 interface Ctx { fn: Fn; scopes: Map<string, Sym>[]; n: number; mk: ((next: number) => Op)[]; lines: number[]; brk: Label[]; cnt: Label[]; outer?: Ctx; auto?: Ty }
 export interface Program { errors: string[]; warnings: string[]; functions: string[]; libs: string[]; init?: Fn; setup?: Fn; loop?: Fn }
@@ -40,6 +42,10 @@ const same = (a: Ty, b: Ty): boolean => a.k === b.k && (a.k === 'int' ? a.b === 
   : a.k === 'ptr' ? same(a.of, (b as typeof a).of) : a.k === 'arr' ? a.n === (b as typeof a).n && same(a.of, (b as typeof a).of) : a.k === 'st' ? a.s === (b as typeof a).s
     : a.k === 'fn' ? a.ps.length === (b as typeof a).ps.length && same(a.ret, (b as typeof a).ret) && a.ps.every((p, i) => same(p, (b as typeof a).ps[i])) : a.k === 'ref' ? same(a.of, (b as typeof a).of) : true)
 const show = (t: Ty): string => t.k === 'int' ? t.bool ? 'bool' : t.ch ? 'char' : `${t.u ? 'unsigned ' : ''}int (${t.b} Bit)` : t.k === 'flt' ? t.b === 32 ? 'float' : 'double' : t.k === 'str' ? 'String' : t.k === 'ptr' ? `${show(t.of)}*` : t.k === 'arr' ? `Feld aus ${show(t.of)}` : t.k === 'st' ? t.s.n : t.k === 'fn' ? 'Funktion' : t.k === 'lib' ? t.n || 'Bibliothekswert' : t.k === 'ref' ? show(t.of) : t.k
+const frozen = (t: TN): boolean => t.k === 'name' || t.k === 'ptr' ? !!t.c : t.k === 'fn' ? false : frozen(t.of)
+const behind = (t: TN): boolean => t.k === 'ptr' ? frozen(t.of) : t.k === 'arr' || t.k === 'ref' ? behind(t.of) : false
+/** Was an einer Angabe im Quelltext const ist. Werte aus Bibliotheken sind Attrappen, dort gilt nichts als fest. */
+const fixedOf = (t: TN, ty: Ty): Fixed => ty.k === 'lib' ? {} : { ro: frozen(t), pro: behind(t) }
 const isChar = (t: Ty): t is Int => t.k === 'int' && t.b === 8 && !t.bool
 
 // ---------- Ganzzahlen ----------
@@ -153,6 +159,9 @@ export function compile(source: string, target: Target, rt: Rt): Program {
     let unknown = new Set<string>(), hinted = new Set<string>()
     const methods = new Set<string>()
     let cells = 0, line = 1, ctx!: Ctx
+    // Mit „new" belegter Speicher (in Werten), je Speicherstück für „delete"
+    let used = 0
+    const heap = new WeakMap<any[], number>()
     const fail = (text: string, at = line): never => { throw new SketchError(at, text) }
     const guard = (at: number, g: () => void) => { try { g() } catch (e) { if (!(e instanceof SketchError)) throw e; err(e.line || at, e.text) } }
 
@@ -170,7 +179,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       switch (t.k) {
         case 'name': { const n = t.n, r = types.get(n) ?? BASE.get(n) ?? (n.includes('::') ? types.get(n.split('::').pop()!) : undefined); if (r) return r; line = t.line; return missing(n, 'Der Typ') }
         case 'ptr': { const of = resolve(t.of); return of.k === 'lib' || of.k === 'fn' ? of : { k: 'ptr', of } }
-        case 'ref': { const of = resolve(t.of); return of.k === 'lib' || of.k === 'ref' ? of : { k: 'ref', of, c: t.of.k === 'name' && !!t.of.c || t.of.k === 'ptr' && !!t.of.c } }
+        case 'ref': { const of = resolve(t.of); return of.k === 'lib' || of.k === 'ref' ? of : { k: 'ref', of, c: frozen(t.of) } }
         case 'arr': {
           const of = resolve(t.of); if (of.k === 'void' || of.k === 'ref') fail('So ein Feld gibt es nicht.')
           if (!t.n) return { k: 'arr', of, n: -1 }
@@ -182,6 +191,10 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       }
     }
     const count = (t: Ty): number => t.k === 'arr' ? Math.max(1, t.n) * count(t.of) : t.k === 'st' ? t.s.fields.reduce((s, f) => s + count(f.t), 1) : 1
+    /** Speicher für „new" anfordern, bevor er angelegt wird: Zusammen mit den globalen Variablen gilt die Grenze des Controllers. */
+    const claim = (n: number) => { if (n > MAX_CELLS) throw new Error(`„new" mit ${n} Plätzen – so viel Speicher hat der Controller nicht.`); if (used + cells + n > MAX_CELLS) throw new Error(`Mit „new" ist zu viel Speicher belegt (über ${MAX_CELLS} Werte) – fehlt ein „delete"? So viel Speicher hat der Controller nicht.`) }
+    const keep = (q: Ptr, n: number): Ptr => { used += n; heap.set(q.m, n); return q }
+    const release = (q: any) => { const n = q instanceof Ptr ? heap.get(q.m) : undefined; if (n) { used -= n; heap.delete(q.m) } }
     /** Bytes wie auf dem Controller (Ausrichtung auf 4 Byte bei 32 Bit, dicht gepackt beim AVR). */
     function sizeOf(t: Ty): number {
       const P = target.int === 16 ? 2 : 4
@@ -217,7 +230,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
     // ---------- Umwandlungen ----------
     const con = (t: Ty, c: any): X => ({ t, ev: () => c, c })
     const fold = (x: X, ...from: X[]): X => { if (from.every(y => y.c !== undefined)) try { return con(x.t, x.ev([])) } catch { /* 1 / 0 in einem nie benutzten Zweig: erst beim Ausführen melden */ } return x }
-    const decay = (x: X): X => { if (x.t.k !== 'arr') return x; const ev = x.ev; return { t: { k: 'ptr', of: x.t.of }, ev: f => { const a = ev(f); return new Ptr(a, 0, 0, a.length) } } }
+    const decay = (x: X): X => { if (x.t.k !== 'arr') return x; const ev = x.ev; return { t: { k: 'ptr', of: x.t.of }, pro: x.ro, ev: f => { const a = ev(f); return new Ptr(a, 0, 0, a.length) } } }
     const libNum = (v: any) => typeof v === 'number' ? v : 0
     /** Wert als Text, so wie String(x) oder „+" ihn schreibt. */
     function text(x: X): Ev {
@@ -377,6 +390,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
     }
     function param(x: X, t: Ty, name: string): Ev {
       if (t.k !== 'ref') return own(conv(x, t))
+      if (x.ro && !t.c) fail(`Der Parameter ${name} könnte die übergebene Konstante (const) ändern: Hier muss eine veränderbare Variable stehen, oder der Parameter wird als const angelegt.`)
       if (x.lv && x.lv.k !== 'gs' && (same(x.t, t.of) || x.t.k === 'lib')) return addr(x)
       if (x.t.k === 'st' && t.of.k === 'st' && x.t.s === t.of.s) { const ev = x.ev; return f => new Ptr([ev(f)], 0, 0, 1) }
       if (!t.c && x.t.k !== 'lib') fail(`Der Parameter ${name} ändert die übergebene Variable: Hier muss eine Variable vom Typ ${show(t.of)} stehen.`)
@@ -394,7 +408,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       if (ret.k === 'ref') return deRef({ t: ret, ev: f => f[slot] })
       return slot < 0 ? { t: VOID, ev: () => 0, idle: true } : { t: ret, ev: f => f[slot], idle: true }
     }
-    const deRef = (x: X): X => { const p = x.ev, lv = { k: 'ptr' as const, p }; return { t: (x.t as { of: Ty }).of, ev: load(lv), lv } }
+    const deRef = (x: X): X => { const p = x.ev, lv = { k: 'ptr' as const, p }; return { t: (x.t as { of: Ty }).of, ev: load(lv), lv, ro: x.pro } }
     function addr(x: X): Ev {
       const l = x.lv
       if (!l || l.k === 'gs') return fail('Davon gibt es keine Adresse – hier muss eine Variable stehen.')
@@ -476,12 +490,12 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       if (s.k === 'con') return con(s.t, s.c)
       if (s.k === 'fn') return fnX(s.fs)
       if (s.t.k === 'auto') return fail('Der Typ dieser Variable („auto") steht hier noch nicht fest.')
-      const k = s.slot, c = s.c
-      if (c !== undefined) return { t: s.t, ev: () => c, c, lv: { k: s.glo ? 'glo' : 'loc', s: k } } // Festwert: braucht den Speicher nur für einen Zeiger darauf
-      if (s.t.k === 'ref') return deRef({ t: s.t, ev: s.glo ? () => G[k] : f => f[k] })
-      return s.glo ? { t: s.t, ev: () => G[k], lv: { k: 'glo', s: k } } : { t: s.t, ev: f => f[k], lv: { k: 'loc', s: k } }
+      const k = s.slot, c = s.c, { ro, pro } = s
+      if (c !== undefined) return { t: s.t, ro, ev: () => c, c, lv: { k: s.glo ? 'glo' : 'loc', s: k } } // Festwert: braucht den Speicher nur für einen Zeiger darauf
+      if (s.t.k === 'ref') return { ...deRef({ t: s.t, ev: s.glo ? () => G[k] : f => f[k] }), ro, pro }
+      return s.glo ? { t: s.t, ro, pro, ev: () => G[k], lv: { k: 'glo', s: k } } : { t: s.t, ro, pro, ev: f => f[k], lv: { k: 'loc', s: k } }
     }
-    const field = (s: Struct, m: Ev, n: string): X | undefined => { const i = s.fields.findIndex(f => f.n === n); if (i < 0) return undefined; const x: X = { t: s.fields[i].t, ev: f => m(f)[i], lv: { k: 'fld', m, i } }; return x.t.k === 'ref' ? deRef(x) : x }
+    const field = (s: Struct, m: Ev, n: string, whole = false): X | undefined => { const i = s.fields.findIndex(f => f.n === n); if (i < 0) return undefined; const q = s.fields[i], x: X = { t: q.t, ev: f => m(f)[i], lv: { k: 'fld', m, i }, ro: q.ro || whole && !q.mut, pro: q.pro }; return x.t.k === 'ref' ? { ...deRef(x), ro: q.ro, pro: q.pro } : x }
     const self: Ev = f => f[0]
     function name(n: string): X {
       const l = local(n); if (l) return symX(l)
@@ -525,7 +539,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       const [u, s] = p.u ? [p, q] : [q, p]
       return u.b >= s.b ? u : s
     }
-    const cat = (a: Ev, b: Ev): Ev => { const max = target.int === 16 ? 2000 : 200_000; return f => { const s = a(f) + b(f); if (s.length > max) throw new Error(`Der Text ist länger als ${max} Zeichen – so viel Speicher hat der Controller nicht.`); return s } }
+    const cat = (a: Ev, b: Ev): Ev => { const max = maxText(target); return f => join(a(f), b(f), max) }
     function binary(op: string, a: X, b: X): X {
       if (a.t.k === 'void' || b.t.k === 'void') fail('Hier wird mit einer Funktion gerechnet, die keinen Wert liefert (void).')
       const cmp = /^([=!]=|[<>]=?)$/.test(op)
@@ -542,9 +556,20 @@ export function compile(source: string, target: Target, rt: Rt): Program {
         const A = a.ev, B = b.ev
         if (op === '==' || op === '!=') { const no = op === '!=' ? 1 : 0; if (a.t.k === 'int') { a = conv(a, b.t); return binary(op, a, b) } if (b.t.k === 'int') { b = conv(b, a.t); return binary(op, a, b) } return { t: BOOL, ev: f => samePtr(A(f), B(f)) ^ no } }
         const step = (p: Ev, i: Ev, s: number): Ev => f => { const q = p(f), k = Number(i(f)); if (!(q instanceof Ptr)) throw nul(); return new Ptr(q.m, q.i + s * k, q.lo, q.hi, q.s) }
-        if (a.t.k === 'ptr' && b.t.k === 'int' && (op === '+' || op === '-')) return { t: a.t, ev: step(A, B, op === '+' ? 1 : -1) }
-        if (b.t.k === 'ptr' && a.t.k === 'int' && op === '+') return { t: b.t, ev: step(B, A, 1) }
-        if (a.t.k === 'ptr' && b.t.k === 'ptr' && (op === '-' || cmp)) { const pos = (e: Ev): Ev => f => { const q = e(f); return q instanceof Ptr ? q.i : 0 }; return op === '-' ? { t: INT, ev: f => pos(A)(f) - pos(B)(f) } : { t: BOOL, ev: cmpOp(op, pos(A), pos(B)) } }
+        if (a.t.k === 'ptr' && b.t.k === 'int' && (op === '+' || op === '-')) return { t: a.t, pro: a.pro, ev: step(A, B, op === '+' ? 1 : -1) }
+        if (b.t.k === 'ptr' && a.t.k === 'int' && op === '+') return { t: b.t, pro: b.pro, ev: step(B, A, 1) }
+        if (a.t.k === 'ptr' && b.t.k === 'ptr' && (op === '-' || cmp)) {
+          if (op === '-') return { t: INT, ev: f => {
+            const p = A(f), q = B(f)
+            if (p === null && q === null) return 0
+            if (!(p instanceof Ptr && q instanceof Ptr)) throw nul()
+            // Gleicher fester Text zählt als dasselbe Feld: c_str() legt ihn bei jedem Aufruf neu an
+            if (!(p.m === q.m && p.lo === q.lo && p.hi === q.hi) && !(p.s !== undefined && p.s === q.s)) throw new Error('Der Abstand zweier Zeiger ergibt nur innerhalb desselben Feldes einen Sinn – diese zeigen in verschiedene Felder oder Variablen.')
+            return p.i - q.i
+          } }
+          const pos = (e: Ev): Ev => f => { const q = e(f); return q instanceof Ptr ? q.i : -Infinity } // nullptr liegt vor jedem Feld
+          return { t: BOOL, ev: cmpOp(op, pos(A), pos(B)) }
+        }
         fail(`„${op}" passt nicht zu ${show(a.t)} und ${show(b.t)}.`)
       }
       if (op === '<<' || op === '>>') {
@@ -589,7 +614,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       if (l.k === 'elt') { const { m, x: ix } = l; return f => { const c = m(f), i = ix(f); if (!(i >= 0 && i < c.length)) throw oob(i, c.length); const o = old = c[i], v = r(f); c[i] = v; return post ? o : v } }
       return f => { const q = a!(f), o = old = deref(q), v = r(f); poke(q, 0, v); return post ? o : v }
     }
-    const changeable = (e: Expr, x: X) => { if (x.c !== undefined || e.k === 'id' && (() => { const s = local(e.n) ?? glob.get(e.n); return s?.k === 'var' && s.c !== undefined })()) fail(e.k === 'id' ? `„${e.n}" ist eine Konstante (const) und darf nicht geändert werden.` : 'Eine Konstante darf nicht geändert werden.') }
+    const changeable = (e: Expr, x: X) => { if (x.c !== undefined || x.ro || e.k === 'id' && (() => { const s = local(e.n) ?? glob.get(e.n); return s?.k === 'var' && s.c !== undefined })()) fail(e.k === 'id' ? `„${e.n}" ist eine Konstante (const) und darf nicht geändert werden.` : 'Der Wert ist als Konstante (const) angelegt und darf nicht geändert werden.') }
 
     function expr(e: Expr): X {
       line = e.line
@@ -616,7 +641,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
         case 'cast': {
           const t = resolve(e.t)
           if (e.a.k === 'init') return valueOf(e.a, t)
-          const x = expr(e.a); line = e.line; const y = conv(x, t, true); return y.lv ? { t: y.t, ev: y.ev, c: y.c } : y
+          const x = expr(e.a); line = e.line; const y = conv(x, t, true); return { ...y, lv: undefined, ro: undefined, pro: behind(e.t) }
         }
         case 'make': {
           const t = resolve(e.t)
@@ -631,12 +656,12 @@ export function compile(source: string, target: Target, rt: Rt): Program {
         case 'new': {
           const t = resolve(e.t)
           if (t.k === 'lib') return libCall(t.n, 'new', [...(e.n ? [e.n] : []), ...e.args])
-          if (e.n) { const n = conv(expr(e.n), U32).ev, g = fresh(t); if (needsCtor(t)) fail('„new" für ein Feld aus Objekten mit Konstruktor wird nicht unterstützt.'); return { t: { k: 'ptr', of: t }, ev: f => { const k = n(f); if (k > MAX_CELLS) throw new Error(`„new" mit ${k} Plätzen – so viel Speicher hat der Controller nicht.`); return new Ptr(Array.from({ length: k }, g), 0, 0, k) } } }
-          const x = t.k === 'st' ? make(t.s, e.args, false) : e.args.length ? conv(expr(e.args[0]), t) : { t, ev: fresh(t) }, slot = tmp(), v = x.ev
-          setLoc(slot, f => new Ptr([v(f)], 0, 0, 1)); return { t: { k: 'ptr', of: t }, ev: f => f[slot] }
+          if (e.n) { const n = conv(expr(e.n), U32).ev, g = fresh(t), each = count(t); if (needsCtor(t)) fail('„new" für ein Feld aus Objekten mit Konstruktor wird nicht unterstützt.'); return { t: { k: 'ptr', of: t }, ev: f => { const k = n(f); claim(k * each); return keep(new Ptr(Array.from({ length: k }, g), 0, 0, k), k * each) } } }
+          const x = t.k === 'st' ? make(t.s, e.args, false) : e.args.length ? conv(expr(e.args[0]), t) : { t, ev: fresh(t) }, slot = tmp(), v = x.ev, size = count(t)
+          setLoc(slot, f => { claim(size); return keep(new Ptr([v(f)], 0, 0, 1), size) }); return { t: { k: 'ptr', of: t }, ev: f => f[slot] }
         }
         case 'un': return unary(e)
-        case 'post': { const x = expr(e.a); changeable(e.a, x); if (x.t.k === 'lib') return x; if (x.t.k !== 'int' && x.t.k !== 'flt' && x.t.k !== 'ptr') fail(`„${e.op}" passt nicht zu ${show(x.t)}.`); return { t: x.t, ev: update(x, o => binary(e.op[0], o, con(INT, 1)), true) } }
+        case 'post': { const x = expr(e.a); changeable(e.a, x); if (x.t.k === 'lib') return x; if (x.t.k !== 'int' && x.t.k !== 'flt' && x.t.k !== 'ptr') fail(`„${e.op}" passt nicht zu ${show(x.t)}.`); return { t: x.t, pro: x.pro, ev: update(x, o => binary(e.op[0], o, con(INT, 1)), true) } }
         case 'asg': return assign(e)
         case 'cond': {
           if (!steps(e.a) && !steps(e.b)) {
@@ -668,9 +693,9 @@ export function compile(source: string, target: Target, rt: Rt): Program {
           const a = expr(e.a), i = expr(e.i); line = e.line
           if (a.t.k === 'lib') return con0(a.t)
           const t = i.t.k === 'int' && i.t.b === 32 ? i.t : I32, x = conv(i, t).ev
-          if (a.t.k === 'arr') { const lv = { k: 'elt' as const, m: a.ev, x }; return { t: a.t.of, ev: load(lv), lv } }
-          if (a.t.k === 'ptr') { if (a.t.of.k === 'void') fail('Ein void-Zeiger hat keine Elemente.'); const lv = { k: 'ptr' as const, p: a.ev, x }; return { t: a.t.of, ev: load(lv), lv } }
-          if (a.t.k === 'str') { const s = a.ev, get: Ev = f => { const v = s(f), k = x(f); return k >= 0 && k < v.length ? v.charCodeAt(k) : 0 }, put = a.lv && storer(a); return { t: CHAR, ev: get, lv: put ? { k: 'gs', get, set: (f, v) => { const o = s(f), k = x(f); if (k >= 0 && k < o.length) put(f, o.slice(0, k) + String.fromCharCode(v & 255) + o.slice(k + 1)) } } : undefined } }
+          if (a.t.k === 'arr') { const lv = { k: 'elt' as const, m: a.ev, x }; return { t: a.t.of, ev: load(lv), lv, ro: a.ro, pro: a.pro } }
+          if (a.t.k === 'ptr') { if (a.t.of.k === 'void') fail('Ein void-Zeiger hat keine Elemente.'); const lv = { k: 'ptr' as const, p: a.ev, x }; return { t: a.t.of, ev: load(lv), lv, ro: a.pro } }
+          if (a.t.k === 'str') { const s = a.ev, get: Ev = f => { const v = s(f), k = x(f); return k >= 0 && k < v.length ? v.charCodeAt(k) : 0 }, put = a.lv && storer(a); return { t: CHAR, ro: a.ro, ev: get, lv: put ? { k: 'gs', get, set: (f, v) => { const o = s(f), k = x(f); if (k >= 0 && k < o.length) put(f, o.slice(0, k) + String.fromCharCode(v & 255) + o.slice(k + 1)) } } : undefined } }
           return fail(`${show(a.t)} ist kein Feld – die eckige Klammer passt hier nicht.`)
         }
         case 'mem': {
@@ -678,7 +703,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
           const a = expr(e.a); line = e.line
           if (a.t.k === 'lib') return con0(a.t)
           if (a.t.k !== 'st') return fail(`${show(a.t)} hat kein Feld „${e.n}"${a.t.k === 'ptr' ? ' – bei Zeigern „->" statt „."' : ''}.`)
-          return field(a.t.s, a.ev, e.n) ?? fail(`„${a.t.s.n}" hat kein Feld „${e.n}".`)
+          return field(a.t.s, a.ev, e.n, a.ro) ?? fail(`„${a.t.s.n}" hat kein Feld „${e.n}".`)
         }
         case 'call': return call(e)
       }
@@ -696,9 +721,10 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       return p.k === 'ptr' && q.k === 'ptr' ? p : common(p, q)
     }
     function unary(e: Extract<Expr, { k: 'un' }>): X {
+      if (e.op === 'delete') { const v = expr(e.a).ev; return { t: VOID, ev: f => { release(v(f)); return 0 } } }
       if (e.op === '&') {
         const x = expr(e.a); if (x.t.k === 'lib' || x.t.k === 'fn') return x
-        return { t: { k: 'ptr', of: x.t }, ev: addr(x) }
+        return { t: { k: 'ptr', of: x.t }, pro: x.ro, ev: addr(x) }
       }
       const x0 = expr(e.a); line = e.line
       if (e.op === '*') {
@@ -706,7 +732,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
         if (x.t.k !== 'ptr' || x.t.of.k === 'void') return x.t.k === 'ptr' ? fail('Ein void-Zeiger lässt sich nicht direkt lesen – vorher umwandeln.') : fail(`${show(x.t)} ist kein Zeiger.`)
         return deRef(x)
       }
-      if (e.op === '++' || e.op === '--') { changeable(e.a, x0); if (x0.t.k === 'lib') return x0; return { t: x0.t, ev: update(x0, o => binary(e.op[0], o, con(INT, 1))), lv: x0.lv } }
+      if (e.op === '++' || e.op === '--') { changeable(e.a, x0); if (x0.t.k === 'lib') return x0; return { t: x0.t, pro: x0.pro, ev: update(x0, o => binary(e.op[0], o, con(INT, 1))), lv: x0.lv } }
       if (e.op === '!') { const x = truth(x0), v = x.ev; return fold({ t: BOOL, ev: f => v(f) ? 0 : 1 }, x) }
       const x = x0.t.k === 'lib' ? conv(x0, INT) : x0, t = x.t
       if (t.k === 'flt' && e.op !== '~') { const v = x.ev; return e.op === '-' ? fold({ t, ev: f => -v(f) }, x) : { t, ev: v, c: x.c } }
@@ -731,7 +757,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
         if (o.t.k === 'lib') return f.n === 'toString' ? { t: STRING, ev: text(o) } : f.n === 'c_str' ? conv(o, PCHAR) : libCall(o.t.n, f.n, args)
         if (o.t.k === 'str') {
           if (Object.hasOwn(STR, f.n)) return apiCall(f.n, STR[f.n], args, o.ev)
-          if (Object.hasOwn(STR_MOD, f.n)) { if (!o.lv) return fail(`„${f.n}()" verändert einen Text – davor muss eine Variable stehen.`); const put = storer(o), a = STR_MOD[f.n], x = apiCall(f.n, { ...a, r: 'x' }, args, o.ev), v = x.ev; return { t: CODE.get(a.r)!, ev: g => { const [s, r] = v(g); put(g, s); return r } } }
+          if (Object.hasOwn(STR_MOD, f.n)) { if (!o.lv) return fail(`„${f.n}()" verändert einen Text – davor muss eine Variable stehen.`); changeable(f.a, o); const put = storer(o), a = STR_MOD[f.n], x = apiCall(f.n, { ...a, r: 'x' }, args, o.ev), v = x.ev; return { t: CODE.get(a.r)!, ev: g => { const [s, r] = v(g); put(g, s); return r } } }
           return fail(`String hat keine Funktion „${f.n}()".`)
         }
         if (o.t.k !== 'st') return fail(`${show(o.t)} hat keine Funktion „${f.n}()"${o.t.k === 'ptr' ? ' – bei Zeigern „->" statt „."' : ''}.`)
@@ -854,7 +880,8 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       if (t.k === 'ref') { const y = expr(init ?? fail(`Der Verweis „${d.n}" braucht eine Variable als Startwert.`)); x = { t, ev: param(y, t, `„${d.n}"`) } } else if (t.k === 'st' && d.args) x = make(t.s, d.args, false)
       else if (t.k === 'lib') { if (d.args) libCall(t.n, 'new', d.args); else if (init) { const v = valueOf(init, t); x = v } } else if (init) { x = valueOf(init, t); if (t.k === 'auto') { t = x.t; if (t.k === 'void') fail('Diese Funktion liefert keinen Wert (void).') } }
       const fix = x && x.c !== undefined && (t.k === 'int' || t.k === 'flt') ? x.c : undefined, c = cst ? fix : undefined
-      const slot = stat ? G.push(0) - 1 : tmp(), sym: Sym = { k: 'var', t, slot, glo: stat, c }
+      const slot = stat ? G.push(0) - 1 : tmp(), sym: Sym = { k: 'var', t, slot, glo: stat, c, ...fixedOf(d.t, t) }
+      if (d.t.k === 'name' && d.t.n === 'auto' && x?.pro) sym.pro = true
       if (stat) zero.push([slot, fix !== undefined ? () => fix : fresh(t)])
       if (glo) glob.set(d.n, sym); else ctx.scopes[ctx.scopes.length - 1].set(d.n, sym)
       const ev: Ev = x ? own(x) : fresh(t)
@@ -891,10 +918,13 @@ export function compile(source: string, target: Target, rt: Rt): Program {
         }); return
         case 'each': scoped(() => {
           const a = expr(s.a); if (a.t.k !== 'arr') return fail('Diese Schleife läuft nur über ein Feld mit bekannter Größe.')
-          const i = tmp(), n = a.t.n, slot = tmp(), t0 = resolve(s.d.t), t = t0.k === 'auto' ? a.t.of : t0.k === 'ref' && t0.of.k === 'auto' ? { ...t0, of: a.t.of } : t0, m = a.ev, end = label(), next = label(), top = label(), go = label()
+          const i = tmp(), n = a.t.n, slot = tmp(), t0 = resolve(s.d.t), t = t0.k === 'auto' ? a.t.of : t0.k === 'ref' && t0.of.k === 'auto' ? { ...t0, of: a.t.of } : t0, m = a.ev, own = t0.k === 'auto' || t0.k === 'ref' && t0.of.k === 'auto', end = label(), next = label(), top = label(), go = label()
           setLoc(i, () => 0); place(top); branch(f => f[i] < n, go, end); place(go)
-          const lv = { k: 'elt' as const, m, x: ((f: any[]) => f[i]) as Ev }; setLoc(slot, param({ t: a.t.of, ev: load(lv), lv }, t, `„${s.d.n}"`))
-          ctx.scopes[ctx.scopes.length - 1].set(s.d.n, { k: 'var', t, slot, glo: false })
+          const lv = { k: 'elt' as const, m, x: ((f: any[]) => f[i]) as Ev }; const fx = fixedOf(s.d.t, t)
+          if (own && a.ro && t.k === 'ref') { t.c = true; fx.ro = true } // auto& übernimmt const vom Feld
+          if (own && a.pro) fx.pro = true
+          setLoc(slot, param({ t: a.t.of, ev: load(lv), lv, ro: a.ro }, t, `„${s.d.n}"`))
+          ctx.scopes[ctx.scopes.length - 1].set(s.d.n, { k: 'var', t, slot, glo: false, ...fx })
           loop(s.b, end, next); place(next); run(f => { f[i]++ }); jump(top); place(end)
         }); return
         case 'switch': {
@@ -923,7 +953,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       const saved = ctx, savedLine = line, off = fn.cls ? 1 : 0
       ctx = { fn, scopes: [new Map()], n: off + fn.ps.length, mk: [], lines: [], brk: [], cnt: [], outer: fn.decl.n.startsWith('(') ? saved : undefined }
       line = fn.decl.line
-      fn.ps.forEach((p, i) => { if (p.n) { if (ctx.scopes[0].has(p.n)) fail(`Der Parameter „${p.n}" kommt doppelt vor.`); ctx.scopes[0].set(p.n, { k: 'var', t: p.t, slot: off + i, glo: false }) } })
+      fn.ps.forEach((p, i) => { if (p.n) { if (ctx.scopes[0].has(p.n)) fail(`Der Parameter „${p.n}" kommt doppelt vor.`); ctx.scopes[0].set(p.n, { k: 'var', t: p.t, slot: off + i, glo: false, ...fixedOf(fn.decl.ps[i].t, p.t) }) } })
       try {
       before?.()
       fn.decl.body?.forEach(stmt)
@@ -954,7 +984,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
         for (const i of t.items) { line = i.line; if (i.v) { const x = pure(() => conv(expr(i.v!), I32)); if (x?.c === undefined) fail(`Der Wert von „${i.n}" muss fest sein.`); v = x!.c } else v++; const s: Sym = { k: 'con', t: ty, c: v }; glob.set(`${t.n}::${i.n}`, s); if (!t.cls) { if (glob.has(i.n)) fail(`„${i.n}" gibt es schon.`); glob.set(i.n, s) } }
       } else if (t.k === 'struct') {
         const s = (types.get(t.n) as { s: Struct }).s
-        for (const f of t.fields) { line = f.line; if (s.fields.some(q => q.n === f.n)) fail(`„${t.n}" hat das Feld „${f.n}" doppelt.`); const ty = sized(resolve(f.t), f.init); if (ty.k === 'st' && ty.s === s || ty.k === 'arr' && count(ty) > MAX_CELLS) fail(`Das Feld „${f.n}" ist so nicht möglich.`); s.fields.push({ n: f.n, t: ty, init: f.init, line: f.line }) }
+        for (const f of t.fields) { line = f.line; if (s.fields.some(q => q.n === f.n)) fail(`„${t.n}" hat das Feld „${f.n}" doppelt.`); const ty = sized(resolve(f.t), f.init); if (ty.k === 'st' && ty.s === s || ty.k === 'arr' && count(ty) > MAX_CELLS) fail(`Das Feld „${f.n}" ist so nicht möglich.`); s.fields.push({ n: f.n, t: ty, init: f.init, line: f.line, mut: f.mut, ...fixedOf(f.t, ty) }) }
         // Der Startwert einer statischen Variablen steht meist außerhalb der Klasse und folgt in Schritt 3 an seiner Stelle
         for (const v of t.stats) { const d = outside.get(`${t.n}::${v.n}`), open = v.t.k === 'arr' && !v.t.n; declare({ ...v, n: `${t.n}::${v.n}`, t: open && d ? d.t : v.t, init: open && d ? d.init : v.init, args: d?.args }, true) }
       } else if (t.k === 'var' && !t.d.q && t.d.t.k === 'name' && t.d.t.c && t.d.init && !steps(t.d.init) && t.d.init.k !== 'init') {

@@ -32,7 +32,7 @@ export interface Unit {
 export interface Area { x0: number; y0: number; x1: number; y1: number; /** nicht rechteckiger Umriss oder Ausschnitte */ loops?: Vec2[][] }
 export interface FloorOptions { gap: number; margin: number; steps: number; seed: number; netW: number[]; /** Luft auf einer größeren Platine, 0 = knapp: mehr Abstand, Bauteile mittig verteilt */ loose?: number; /** Zug des Schwerpunkts zur Platinenmitte, ohne die Abstände zu vergrößern */ even?: number; stop?: () => boolean; start?: State[] }
 export interface State { x: number; y: number; k: Rot; side?: Side }
-export interface FloorResult { st: State[]; cost: number; /** Überdeckung und Überstand (0 = sauber) */ bad: number; wire: number; cross: number }
+export interface FloorResult { st: State[]; cost: number; /** Überdeckung und Überstand (0 = sauber) */ bad: number; wire: number; cross: number; /** Rechenaufwand (geprüfte Netze und Nachbarn), unabhängig von der Uhr */ work: number }
 
 const SIDES: Side[] = ['bottom', 'right', 'top', 'left']
 /** Drehung, mit der die Seite front nach s zeigt (rotate dreht +y → +x → −y → −x) */
@@ -289,9 +289,10 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
   const geoAll = () => { let s = balance(); for (let i = 0; i < N; i++) { s += own(i) + align(i); for (let j = i + 1; j < N; j++) s += pairBad(i, j) + near(i, j) } return s }
   const total = () => { let s = geoAll(); for (const n of live) { s += netCost(n, segs[n]); for (const e of segs[n]) s += under(e, o.netW[n]) } return s + crossOf(live, n => segs[n]) }
   const badness = () => { let s = 0; for (let i = 0; i < N; i++) { s += own(i); for (let j = i + 1; j < N; j++) { const v = pairBad(i, j); if (v >= W_BAD * 0.4) s += v } } return s < W_BAD * 0.4 ? 0 : s }
-  if (!free.length) { const c = total(); return { st, cost: c, bad: badness(), wire: 0, cross: 0 } }
+  if (!free.length) { const c = total(); return { st, cost: c, bad: badness(), wire: 0, cross: 0, work: 0 } }
 
   // ── Abkühlen ──
+  let work = 0
   let best = Infinity, keep = st.map(s => ({ ...s })), T0 = o.start ? 12 : 60
   const T1 = 0.25, tmp = new Map<number, Seg[]>()
   const span = Math.max(W, H)
@@ -335,6 +336,7 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
     const ns = j2 < 0 ? unitNets[i] : [...new Set([...unitNets[i], ...unitNets[j2]])]
     // Erst die Geometrie der neuen Lage, dann die alten Kosten: Ist schon die Geometrie teurer als alles Alte samt
     // Zufallsschwelle, spart das den Rest (die Entscheidung bleibt dieselbe, Leitungskosten sind nie negativ)
+    work += N * is.length
     const geoNew = localGeo(is), n1 = { ...s }, n2 = j2 >= 0 ? { ...st[j2] } : null
     const back = () => { Object.assign(s, o1, { side: o1.side }); if (j2 >= 0) Object.assign(st[j2], o2!) }
     back()
@@ -347,6 +349,7 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
     const xOld = crossOf(ns, n => segs[n]), max = limit + xOld
     if (geoNew >= max) continue
     Object.assign(s, n1); if (j2 >= 0) Object.assign(st[j2], n2!)
+    work += live.length * ns.length
     tmp.clear()
     let cNew = geoNew + foreign(ns)
     for (const n of ns) { const t = tree(n); tmp.set(n, t); cNew += netCost(n, t); for (const e of t) cNew += under(e, o.netW[n]) }
@@ -360,5 +363,5 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
   let wire = 0, cross = 0
   for (const n of live) for (const e of segs[n]) wire += e.l
   for (let a = 0; a < live.length; a++) for (let b = a + 1; b < live.length; b++) for (const p of segs[live[a]]) for (const q of segs[live[b]]) if (cr(p, q)) cross++
-  return { st: keep, cost: best, bad: badness(), wire, cross }
+  return { st: keep, cost: best, bad: badness(), wire, cross, work }
 }

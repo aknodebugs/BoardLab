@@ -200,10 +200,10 @@ export function sanitizeRules(raw: unknown): DesignRules | undefined {
   if (r.mainsOvc !== 2 && r.mainsOvc !== 3) delete r.mainsOvc
   r.classes = list(r.classes).map(c => via(sizes({ ...c, name: typeof c.name === 'string' ? c.name : 'Klasse', nets: names(c.nets) }, ['clearance', 'inner', 'trackWidth', 'viaDrill', 'viaDia', 'trackStd', 'current'])))
   if (r.lengthGroups !== undefined) r.lengthGroups = list(r.lengthGroups).filter(g => typeof g.name === 'string').map(g => ({ tol: 1, ...sizes({ ...g, nets: names(g.nets) }, ['tol', 'target']) }))
-  if (r.diffPairs !== undefined) r.diffPairs = list(r.diffPairs).filter(p => [p.name, p.p, p.n].every(v => typeof v === 'string') && typeof p.gap === 'number' && p.gap > 0).map(p => sizes({ ...p }, ['width', 'skew']))
+  if (r.diffPairs !== undefined) r.diffPairs = list(r.diffPairs).filter(p => [p.name, p.p, p.n].every(v => typeof v === 'string') && typeof p.gap === 'number' && Number.isFinite(p.gap) && p.gap > 0).map(p => sizes({ ...p }, ['width', 'skew']))
   for (const k of ['partClearance', 'netCurrent', 'netColors']) if (r[k] !== undefined) {
     const o = r[k], good = (v: unknown) => k === 'netColors' ? isNetColor(v) : typeof v === 'number' && Number.isFinite(v) && v > 0
-    r[k] = o && typeof o === 'object' ? Object.fromEntries(Object.entries(o).filter(([, v]) => good(v))) : undefined
+    r[k] = o && typeof o === 'object' && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([, v]) => good(v))) : undefined
   }
   return r as unknown as DesignRules
 }
@@ -335,7 +335,9 @@ export function colorClasses(rules: DesignRules): DesignRules {
 
 /** Unterscheiden sich zwei Regelstände nur in den Farben? (Dann bleiben Rechenergebnisse gültig.) */
 export function colorsOnly(a: DesignRules, b: DesignRules): boolean {
-  const strip = (r: DesignRules) => JSON.stringify({ ...r, netColors: undefined, classes: r.classes.map(c => ({ ...c, color: undefined })) })
+  // Felder sortiert: Eine geladene und eine bearbeitete Fassung können dieselben Werte in anderer Reihenfolge tragen
+  const sorted = (_: string, v: unknown) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => x < y ? -1 : 1)) : v
+  const strip = (r: DesignRules) => JSON.stringify({ ...r, netColors: undefined, classes: r.classes.map(c => ({ ...c, color: undefined })) }, sorted)
   return strip(a) === strip(b)
 }
 

@@ -198,7 +198,7 @@ export function setLayerCount(b: Board, c: LayerChange): LayerResult {
   // Flächen: Füllungen werden neu berechnet. Flächen von Innenlagen sind Lagen-Flächen (GND/Versorgung) und fallen mit der
   // Lage weg – außer es ist ausdrücklich eine Ziellage gewählt; dann ziehen sie um, wenn dort keine des gleichen Netzes liegt
   const mayPour = (l: string) => dispose === 'move' && (!isInner(l) || !!c.moveTo)
-  /** Netze, die eine Fläche verloren haben: was dadurch offen ist, wird unten zum Verlegen gemeldet */
+  /** Netze, die eine Fläche oder ein Via verloren haben: was dadurch offen ist, wird unten zum Verlegen gemeldet */
   const lost = new Set<number>()
   const pours: Pour[] = (b.pours ?? []).filter(p => !dead.has(p.layer)).map(p => ({ ...p, layer: ren(p.layer) }))
   for (const p of b.pours ?? []) if (dead.has(p.layer)) {
@@ -240,7 +240,7 @@ export function setLayerCount(b: Board, c: LayerChange): LayerResult {
     // Sackloch oder verdecktes Via: reicht weiter durch seine bleibenden Lagen und dorthin, wo der Inhalt der wegfallenden
     // hinzieht. Bleibt nur eine Lage, verbindet es nichts mehr und entfällt.
     const at = viaLayers(v, b.copperLayers).flatMap(l => !dead.has(l) ? [ren(l)] : dispose === 'move' ? [target(l)] : []).map(l => toSet.indexOf(l)), lo = Math.min(...at), hi = Math.max(...at)
-    if (!at.length || lo === hi) { viasRemoved++; return [] }
+    if (!at.length || lo === hi) { viasRemoved++; if (v.net > 0) lost.add(v.net); return [] }
     return [{ ...out, ...viaSpan(toSet[lo], toSet[hi], toSet) }]
   })
   const copperThickness: Record<string, number> = {}

@@ -35,6 +35,17 @@ export interface Rt {
 
 export const nul = () => new Error('Zugriff über einen Zeiger, der auf nichts zeigt (nullptr).')
 export const oob = (i: number, n: number) => new Error(`Zugriff neben das Feld: Platz ${i} gibt es nicht, das Feld hat ${n} ${n === 1 ? 'Platz (nur 0)' : `Plätze (0 bis ${n - 1})`}.`)
+/** Längster Text: So viel Speicher hat der Controller höchstens (ATmega 2 kB, ein ESP32 rund 200 kB am Stück). */
+export const maxText = (t: Target) => t.int === 16 ? 2000 : 200_000
+const tooLong = (max: number) => new Error(`Der Text ist länger als ${max} Zeichen – so viel Speicher hat der Controller nicht.`)
+export function join(a: string, b: string, max: number): string { if (a.length + b.length > max) throw tooLong(max); return a + b }
+/** Wie String.replace(): alle Fundstellen. Die Länge steht vor dem Ersetzen fest, der lange Text entsteht gar nicht erst. */
+function replaceAll(s: string, a: string, b: string, max: number): string {
+  if (!a) return s
+  const p = s.split(a)
+  if (s.length + (p.length - 1) * (b.length - a.length) > max) throw tooLong(max)
+  return p.join(b)
+}
 export const div0 = () => new Error('Division durch null.')
 export function deref(q: Ptr | null, d = 0): any {
   if (!(q instanceof Ptr)) throw nul()
@@ -116,23 +127,27 @@ function fixedEven(a: number, digits: number): string {
 
 /** Art eines printf-Wertes, wie ihn der Übersetzer kennt. */
 export interface PArg { k: 'i' | 'f' | 's' | 'p' | 'l'; b: number } // l: Wert einer Bibliothek, Art erst beim Ausführen bekannt
+const MAX_FORMAT = 200_000
 /** printf-Formatierung nach dem C-Standard. Passt die Angabe nicht zum Wert, steht dort „?" und es gibt eine Meldung – auf dem Controller käme Unsinn heraus. */
 export function format(f: string, types: PArg[], vals: any[], intBits: number, note: (t: string) => void): string {
-  let k = 0
+  let k = 0, size = 0
+  const add = (s: string) => { if ((size += s.length) > MAX_FORMAT) throw tooLong(MAX_FORMAT); return s }
   const star = () => { const t = types[k]; return t?.k === 'i' ? Number(vals[k++]) : (k++, 0) }
   return f.replace(/%([-+ #0]*)(\*|\d+)?(?:\.(\*|\d+)?)?(hh|h|ll|l|z|j|t|q)?([a-zA-Z%])?/g, (all, flags: string, w: string | undefined, pr: string | undefined, len: string | undefined, c: string | undefined) => {
     if (c === '%') return '%'
     if (!c) { note(`printf: „${all}" ist unvollständig.`); return all }
     let width = w === '*' ? star() : w ? +w : 0
     if (width < 0) { flags += '-'; width = -width }
-    const prec = pr === '*' ? star() : pr !== undefined ? +pr : all.includes('.') ? 0 : undefined
+    let prec = pr === '*' ? star() : pr !== undefined ? +pr : all.includes('.') ? 0 : undefined
+    if (prec !== undefined && prec < 0) prec = undefined // C-Standard: eine negative Angabe zu „.*" gilt als weggelassen
     let t = types[k], v = vals[k++]
     const bad = (why: string) => { note(`printf: ${why}`); return '?' }
     let sign = '', body: string, zero = flags.includes('0') && !flags.includes('-')
     if (!t) return bad(`Zu „${all}" fehlt der Wert.`)
-    if (t.k === 'l') { const n = typeof v === 'number'; if (c === 's') { t = { k: 's', b: 0 }; v = litPtr(n ? '' : v) } else t = n ? { k: /[eEfFgG]/.test(c) ? 'f' : 'i', b: 32 } : { k: 's', b: 0 } }
+    if (t.k === 'l') { const n = typeof v === 'number'; if (c === 's') { t = { k: 's', b: 0 }; v = litPtr(n ? '' : v) } else t = n ? { k: /[eEfFgG]/.test(c) || !Number.isInteger(v) ? 'f' : 'i', b: 32 } : { k: 's', b: 0 } }
     if (/[diuxXob]/.test(c)) {
-      if (t.k !== 'i') return bad(`„${all}" erwartet eine Ganzzahl, bekommt aber ${t.k === 'f' ? 'eine Kommazahl (dafür %f oder (int) davor)' : 'einen Text (dafür %s)'}.`)
+      const frac = typeof v === 'number' && !Number.isInteger(v)
+      if (t.k !== 'i' || frac) return bad(`„${all}" erwartet eine Ganzzahl, bekommt aber ${t.k === 'f' || frac ? 'eine Kommazahl (dafür %f oder (int) davor)' : 'einen Text (dafür %s)'}.`)
       const bits = len === 'll' || len === 'j' || len === 'q' ? 64 : len === 'l' ? 32 : len === 'h' ? 16 : len === 'hh' ? 8 : intBits
       if (t.b > bits && bits >= intBits) note(`printf: Der Wert zu „${all}" ist ${t.b} Bit breit, „${all}" liest nur ${bits} Bit (dafür ${bits === 16 ? '%ld' : '%lld'}).`)
       const big = BigInt(v), n = c === 'd' || c === 'i' ? BigInt.asIntN(bits, big) : BigInt.asUintN(bits, big)
@@ -160,7 +175,7 @@ export function format(f: string, types: PArg[], vals: any[], intBits: number, n
     else return bad(`„${all}" ist keine gültige Angabe.`)
     width = Math.min(width, 1000)
     const n = sign.length + body.length
-    return n >= width ? sign + body : flags.includes('-') ? sign + body + ' '.repeat(width - n) : zero ? sign + '0'.repeat(width - n) + body : ' '.repeat(width - n) + sign + body
+    return add(n >= width ? sign + body : flags.includes('-') ? sign + body + ' '.repeat(width - n) : zero ? sign + '0'.repeat(width - n) + body : ' '.repeat(width - n) + sign + body)
   })
 }
 
@@ -238,7 +253,7 @@ export const API: Record<string, Api> = {
   strstr: { r: 'P', p: 'Ps', f: (_, d, s) => { const k = cstr(d).indexOf(s); return k < 0 ? null : new Ptr(d.m, d.i + k, d.lo, d.hi, d.s) } },
   atoi: { r: 'i', p: 's', f: (_, s) => lead(s) }, atol: { r: 'l', p: 's', f: (_, s) => lead(s) }, atof: { r: 'd', p: 's', f: (_, s) => leadF(s) },
   itoa: { r: 'P', p: 'iPi', f: (r, v, d, b) => (putStr(d, lower(intText(r.target.int === 16 && b !== 10 && v < 0 ? v & 65535 : v, b))), d) }, ltoa: { r: 'P', p: 'lPi', f: (_, v, d, b) => (putStr(d, lower(intText(v, b))), d) }, utoa: { r: 'P', p: 'uPi', f: (_, v, d, b) => (putStr(d, lower(intText(v, b))), d) }, ultoa: { r: 'P', p: 'LPi', f: (_, v, d, b) => (putStr(d, lower(intText(v, b))), d) },
-  dtostrf: { r: 'P', p: 'diBP', f: (r, v, w, n, d) => { putStr(d, dtostrf(v, w, n, r.target)); return d } },
+  dtostrf: { r: 'P', p: 'diBP', f: (r, v, w, n, d) => { putStr(d, dtostrf(v, Math.max(-1e4, Math.min(1e4, w)), n, r.target)); return d } },
   toupper: { r: 'i', p: 'i', f: (_, c) => c >= 97 && c <= 122 ? c - 32 : c }, tolower: { r: 'i', p: 'i', f: (_, c) => c >= 65 && c <= 90 ? c + 32 : c },
   isdigit: ch(/\d/), isDigit: ch(/\d/), isalpha: ch(/[A-Za-z]/), isAlpha: ch(/[A-Za-z]/), isalnum: ch(/[A-Za-z0-9]/), isAlphaNumeric: ch(/[A-Za-z0-9]/), isspace: ch(/\s/), isSpace: ch(/\s/), isWhitespace: ch(/[ \t]/), isupper: ch(/[A-Z]/), isUpperCase: ch(/[A-Z]/), islower: ch(/[a-z]/), isLowerCase: ch(/[a-z]/), isxdigit: ch(/[0-9A-Fa-f]/), isHexadecimalDigit: ch(/[0-9A-Fa-f]/), ispunct: ch(/[!-/:-@[-`{-~]/), isPunct: ch(/[!-/:-@[-`{-~]/), isPrintable: ch(/[ -~]/)
 }
@@ -264,8 +279,8 @@ export const STR: Record<string, Api> = {
   toCharArray: { r: 'v', p: 'Pu', f: (_, s, d, n) => { if (n) putStr(d, s.slice(0, n - 1)) } }, getBytes: { r: 'v', p: 'pu', f: (_, s, d, n) => { if (n) putStr(d, s.slice(0, n - 1)) } }
 }
 export const STR_MOD: Record<string, Api> = {
-  concat: { r: 'b', p: 'a', f: (_, s, t) => [s + t, 1] }, reserve: { r: 'b', p: 'u', f: (_, s) => [s, 1] }, clear: { r: 'v', p: '', f: () => ['', 0] }, trim: { r: 'v', p: '', f: (_, s) => [s.replace(/^[\s\0]+|[\s\0]+$/g, ''), 0] }, toUpperCase: { r: 'v', p: '', f: (_, s) => [upper(s), 0] }, toLowerCase: { r: 'v', p: '', f: (_, s) => [lower(s), 0] },
-  replace: { r: 'v', p: 'aa', f: (_, s, a, b) => [a ? s.split(a).join(b) : s, 0] }, remove: { r: 'v', p: 'u?u', f: (_, s, i, n = Infinity) => [i < s.length ? s.slice(0, i) + s.slice(i + n) : s, 0] }, setCharAt: { r: 'v', p: 'uc', f: (_, s, i, c) => [i < s.length ? s.slice(0, i) + String.fromCharCode(c & 255) + s.slice(i + 1) : s, 0] }
+  concat: { r: 'b', p: 'a', f: (r, s, t) => [join(s, t, maxText(r.target)), 1] }, reserve: { r: 'b', p: 'u', f: (_, s) => [s, 1] }, clear: { r: 'v', p: '', f: () => ['', 0] }, trim: { r: 'v', p: '', f: (_, s) => [s.replace(/^[\s\0]+|[\s\0]+$/g, ''), 0] }, toUpperCase: { r: 'v', p: '', f: (_, s) => [upper(s), 0] }, toLowerCase: { r: 'v', p: '', f: (_, s) => [lower(s), 0] },
+  replace: { r: 'v', p: 'aa', f: (r, s, a, b) => [replaceAll(s, a, b, maxText(r.target)), 0] }, remove: { r: 'v', p: 'u?u', f: (_, s, i, n = Infinity) => [i < s.length ? s.slice(0, i) + s.slice(i + n) : s, 0] }, setCharAt: { r: 'v', p: 'uc', f: (_, s, i, c) => [i < s.length ? s.slice(0, i) + String.fromCharCode(c & 255) + s.slice(i + 1) : s, 0] }
 }
 
 /** Konstanten: [Kürzel des Typs, Wert]. */

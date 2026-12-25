@@ -4,7 +4,7 @@
 import type { Board, Cutout, Footprint, Vec2 } from '../../model'
 import { isBanned, isFiducial, isTestPoint } from '../../model'
 import { bodyBox, footprintBox, moveFootprint, rotateFootprint } from '../../edit/edit'
-import { polyArea, rotate } from '../../geom'
+import { padOutline, polyArea, rotate } from '../../geom'
 import { ipc2221Width } from '../../checks'
 import { emptyRect } from '../../quality/placeMetrics'
 import { netCurrents } from '../../current/ampacity'
@@ -27,7 +27,7 @@ export interface LayoutOptions {
   /** Befestigungslöcher dürfen in die Ecken gesetzt werden, auch wenn das Maß feststeht (sonst bleiben sie dann stehen) */ holesFree?: boolean
   /** Lochbild eines vorhandenen Rahmens: Abstand der vier Löcher in mm, bleibt auch, wenn die Platine wächst (dann als starre Gruppe verschiebbar) */ holePitch?: number
   /** Motoranschlüsse (Index der Bauteile), die je an eine Ecke bzw. einen Arm gehören */ arms?: number[]
-  /** Zeitgrenze für alle Varianten (ms); mindestens eine wird immer gerechnet */ budgetMs?: number
+  /** Rechenaufwand für alle Varianten (Einheiten aus floor.ts); mindestens eine wird immer gerechnet. Keine Uhr: gleiche Platine, gleiche Anordnung */ work?: number
   onProgress?: (text: string) => void
   shouldStop?: () => boolean
 }
@@ -38,11 +38,14 @@ export interface LayoutResult extends PlaceResult {
   /** Bauteile, die sich überdecken („C1/J8") – nur wenn die Anordnung nicht aufgeht */ overlaps?: string[]
   aspect: number; seed: number
   /** Flächenfaktor, mit dem die Suche nach der Größe weitergeht */ known?: number
+  /** Rechenaufwand des ganzen Aufrufs */ work?: number
 }
 
 interface Item { unit: Unit; parts: Placed[]; refs: string[]; hole?: boolean }
 const turn = (p: Placed, k: number): Placed => { const q = rotate({ x: p.x, y: p.y }, k * 90); return { fi: p.fi, d: ((p.d + k) % 4) as Rot, x: q.x, y: q.y } }
 const boxTurn = (b: Box, k: number): Box => { const p = rotate({ x: b[0], y: b[1] }, k * 90), q = rotate({ x: b[2], y: b[3] }, k * 90); return [Math.min(p.x, q.x), Math.min(p.y, q.y), Math.max(p.x, q.x), Math.max(p.y, q.y)] }
+/** Kupferstreifen zwischen Steckerpads und Kante auf Platinen mit Armen (mm): 2,7 A bei 35 µm und 10 K brauchen 1,2 mm, dazu Abstände zu Pad und Kante */
+const ARM_STRIP = 2.4
 /** Zuschlag je mm² des größten leeren Rechtecks über 8 % der Fläche: bei fast gleichen Wegen gewinnt die Anordnung ohne Loch */
 const EMPTY = 0.16
 /** Reihe aus Tastern und LEDs höchstens so lang (mm), sonst getrennt */
@@ -53,7 +56,7 @@ export const better = (a: LayoutResult, b: LayoutResult) => Number(b.clean) - Nu
 
 /** Alle Varianten, beste zuerst. */
 export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResult[] {
-  const t0 = Date.now(), stop = () => !!o.shouldStop?.()
+  const stop = () => !!o.shouldStop?.()
   const fit = o.fit ?? true, gap = Math.max(0.2, o.gap ?? 0.8), margin = o.margin ?? 1
   const cache = new Map<number, PartG[]>(), geo = (fi: number) => { let g = cache.get(fi); if (!g) cache.set(fi, g = partGeo(board, fi)); return g }
   const at = (ref: string) => board.footprints.findIndex(f => f.ref === ref)
@@ -124,6 +127,18 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
 
   // ── Einheiten aus den Mikro-Anordnungen ──
   const cells = rows ? inRows(baseCells, rows === 2, rows === 3) : baseCells, rowCells: typeof cells = []
+  /**
+   * Platine mit Armen: An der Kante läuft der Akkustrom zu den Armen. Stecker mit Kabel rücken so weit ein, dass vor ihren Pads ein
+   * Streifen von ARM_STRIP bleibt; eine USB-Buchse bleibt vorn, ihr Stecker braucht den Platz.
+   */
+  const strip = (c: (typeof cells)[number], front: Side): number => {
+    const f = board.footprints[c.root], p0 = c.parts.find(p => p.fi === c.root)!
+    if (!o.arms?.length || /USB/i.test(f.lib + (f.props.FootprintId ?? ''))) return 0
+    // alle Pads, auch die Haltelaschen ohne Netz, in der Lage, in der die Einheit gebaut ist; Bezug ist ihre Vorderkante
+    const u = unite(c.parts.flatMap(p => geo(p.fi)[p.d].rects.map(r => shiftBox(r, p.x, p.y))))
+    const d = f.pads.filter(p => p.type !== 'np_thru').flatMap(p => padOutline(p)).map(q => { const r = rotate({ x: q.x - f.at.x, y: q.y - f.at.y }, p0.d * 90 - f.rot), x = r.x + p0.x, y = r.y + p0.y; return front === 'left' ? x - u[0] : front === 'right' ? u[2] - x : front === 'top' ? y - u[1] : u[3] - y })
+    return Math.max(0, ARM_STRIP - Math.min(...d))
+  }
   const pinName = (fi: number, re: RegExp) => board.footprints[fi].pads.some(p => re.test(p.pin ?? ''))
   for (const c of cells) {
     const p = roles.parts.get(c.root)!, f = board.footprints[c.root], id = p.group
@@ -139,7 +154,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     else if (p.kind === 'conn') {
       const m = geo(c.root)[c.parts[0].d].mouth
       const u = geo(c.root)[0].u, long = Math.max(u[2] - u[0], u[3] - u[1])
-      if (!inner || m || want || !/Header|Socket|:[12]X\d/i.test(f.lib + (f.props.FootprintId ?? '')) || long > 0.5 * Math.max(W0, H0)) extra.edge = { front: m ?? 'bottom', sides: want ? [want] : connSides, inset: m ? 0 : 0.5 }
+      if (!inner || m || want || !/Header|Socket|:[12]X\d/i.test(f.lib + (f.props.FootprintId ?? '')) || long > 0.5 * Math.max(W0, H0)) extra.edge = { front: m ?? 'bottom', sides: want ? [want] : connSides, inset: Math.max(m ? 0 : 0.5, strip(c, m ?? 'bottom')) }
     }
     if (c.parts.some(q => /^U\d/.test(board.footprints[q.fi].ref) && /SOT-223|SOT-89|TO-252|TO-263/i.test(board.footprints[q.fi].lib + (board.footprints[q.fi].props.FootprintId ?? '')))) extra.warm = true
     if (c.parts.some(q => pinName(q.fi, /^(SW|LX|PH)$/i)) && c.parts.some(q => /^L\d/i.test(board.footprints[q.fi].ref))) extra.noisy = true
@@ -211,12 +226,13 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   // große Platinen: ein Schritt kostet dort mehr (Einheiten × Netze), deshalb ist die Gesamtarbeit gedeckelt – feste
   // Schrittzahl statt Uhr, damit dieselbe Platine immer dieselbe Anordnung gibt
   const steps = Math.round(Math.min(4000 + 550 * units.length, 1.1e6 / Math.max(1, units.length)))
+  let used = 0
   let known = o.known ?? 0   // Flächenfaktor, mit dem die letzte Variante aufging
   const seed0 = seedOf(o.seed) % 100000
-  const run = (area: Area, seed: number, st: number, start?: State[], loose = 0, g = gap, m = margin) => floorplan(units, area, { gap: g, margin: m, loose, steps: st, seed, netW, stop, start, even: fit ? 0.5 : 0 })
+  const run = (area: Area, seed: number, st: number, start?: State[], loose = 0, g = gap, m = margin) => { const r = floorplan(units, area, { gap: g, margin: m, loose, steps: st, seed, netW, stop, start, even: fit ? 0.5 : 0 }); used += r.work; return r }
   const out: LayoutResult[] = [], n = Math.max(1, o.variants ?? 1)
   const aspects = o.aspect ? [o.aspect] : hasRf ? [1.35, 1.1, 1.6, 0.85] : [1.4, 1.15, 1.7, 1]
-  const late = () => stop() || (o.budgetMs !== undefined && Date.now() - t0 > o.budgetMs)
+  const late = () => stop() || (o.work !== undefined && used > o.work)
   for (let v = o.from ?? 0; v < n; v++) {
     if (v && late()) break
     // gibt es gleiche Kanäle, kommen zuerst die Varianten mit einer Reihe dran (mit dem Treiber gleich hinter seinem Relais
@@ -285,7 +301,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     const r = (c1.bad > 0) !== (c2.bad > 0) ? (c1.bad > 0 ? c2 : c1) : c1.cost <= c2.cost ? c1 : c2
     out.push(finish(r.st, w, h, r, a, seed))
   }
-  if (known) for (const r of out) r.known = known
+  for (const r of out) { r.known = known || undefined; r.work = used }
   return out.sort(better)
 
   /** Bauteil in seiner wirklichen, schrägen Lage (nur für feststehende Teile) – für alle vier Drehungen gleich */
