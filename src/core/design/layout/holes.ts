@@ -4,7 +4,7 @@ import type { Board, Footprint } from '../../model'
 import { bodyBox, footprintBox, placeFootprint } from '../../edit/edit'
 
 export type HoleSize = 'M2' | 'M2.5' | 'M3' | 'M4'
-export interface HoleWish { n: number; d: HoleSize }
+export interface HoleWish { n: number; d: HoleSize; /** Lochbild: Abstand der vier Löcher in mm, mittig auf der Platine (vorhandener Rahmen) */ pitch?: number }
 /** Durchgangsloch ohne Kupfer je Schraube; Bohrung nach ISO 273 „mittel" bzw. wie in der KiCad-Bibliothek */
 export const HOLE_FP: Record<HoleSize, string> = {
   M2: 'MountingHole:MountingHole_2.2mm_M2', 'M2.5': 'MountingHole:MountingHole_2.7mm_M2.5', M3: 'MountingHole:MountingHole_3.2mm_M3', M4: 'MountingHole:MountingHole_4.3mm_M4'
@@ -29,7 +29,7 @@ export function addHoles(board: Board, wish: HoleWish, fp: Footprint): Board {
   for (let i = 0, k = 1; i < wish.n; i++) {
     while (used.has('H' + k)) k++
     const ref = 'H' + k; used.add(ref)
-    b = placeFootprint(b, { ...fp, texts: [], props: { ...fp.props, FootprintId: HOLE_FP[wish.d] }, excludeFromBom: true, excludeFromPos: true }, cornerOf(b, fp, i, wish.n), 0, ref, wish.d)
+    b = placeFootprint(b, { ...fp, texts: [], props: { ...fp.props, FootprintId: HOLE_FP[wish.d] }, excludeFromBom: true, excludeFromPos: true }, wish.pitch && i < 4 ? { x: (b.bbox.minX + b.bbox.maxX) / 2 + (i % 2 ? 0.5 : -0.5) * wish.pitch, y: (b.bbox.minY + b.bbox.maxY) / 2 + (i >= 2 ? 0.5 : -0.5) * wish.pitch } : cornerOf(b, fp, i, wish.n), 0, ref, wish.d)
     const j = b.footprints.length - 1
     b = { ...b, footprints: b.footprints.map((f, q) => q === j ? { ...f, texts: f.texts.filter(t => !/SilkS/.test(t.layer)) } : f) }
   }

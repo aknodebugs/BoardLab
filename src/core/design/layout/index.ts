@@ -167,7 +167,9 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
       it.unit.fixed = { x: r3(c % 2 ? w - a - dx : a + dx), y: r3(c >= 2 ? h - b : b), k: 0 }
     })
   }
-  const steps = Math.round(4000 + 550 * units.length)
+  // große Platinen: ein Schritt kostet dort mehr (Einheiten × Netze), deshalb ist die Gesamtarbeit gedeckelt – feste
+  // Schrittzahl statt Uhr, damit dieselbe Platine immer dieselbe Anordnung gibt
+  const steps = Math.round(Math.min(4000 + 550 * units.length, 1.1e6 / Math.max(1, units.length)))
   let known = 0   // Flächenfaktor, mit dem die letzte Variante aufging
   const seed0 = seedOf(o.seed) % 100000
   const run = (area: Area, seed: number, st: number, start?: State[], loose = 0, g = gap, m = margin) => floorplan(units, area, { gap: g, margin: m, loose, steps: st, seed, netW, stop, start })

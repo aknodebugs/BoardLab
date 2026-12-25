@@ -1,0 +1,42 @@
+// Antworten von score_design, critique_board und release_check aus dem einen Urteil (core/quality/release.ts).
+import type { Board } from '../core/model'
+import { critique, type CritiqueItem } from '../core/quality/critique'
+import { LAYOUT_READY, PART_READY } from '../core/quality/limits'
+import type { ReleaseState } from '../core/quality/release'
+
+/** Hinweise: erst was sperrt, dann die stärksten Mängel des Layouts, dann der Rest – höchstens 8 */
+export function qualityHints(s: ReleaseState): string[] {
+  const seen = new Set<string>(), lay = s.layout.findings.filter(f => { const k = f.metric + (f.net ?? f.refs[0]); if (seen.has(k)) return false; seen.add(k); return true }).slice(0, 5).map(f => f.text + '.')
+  const n = s.blockers.length ? Math.max(3, Math.min(6, s.blockers.length + 1)) : 0
+  return [...new Set([...s.score.hints.slice(0, n), ...lay, ...s.score.hints.slice(n)])].slice(0, 8)
+}
+/** score_design: Layoutnote, Urteil, Sperren und Teilnoten – der Auftrag steht als eigener Satz daneben */
+export function scoreView(s: ReleaseState) {
+  const { pointsBeforeGates: _p, checkedPoints: _c, ...facts } = s.score.facts
+  return {
+    score: s.layout.score, grade: s.verdict, summary: s.text, ...(s.layout.score === null ? { score_note: 'Layout nicht bewertbar: zu wenig verlegt oder zu messen.' } : s.layout.cappedBy ? { score_note: `Begrenzt durch den schlechtesten Teil: ${s.layout.cappedBy}.` } : {}),
+    ...(s.task.state === 'unbekannt' ? {} : { coverage: s.task.text }), gates: s.score.gates,
+    parts: s.layout.parts.filter(p => p.score !== null || p.key !== 'pairs').map(p => ({ part: p.label, points: p.score ?? 0, max: 100, detail: p.score === null ? `nicht geprüft: ${p.detail.replace(/^nicht bewertet: /, '')}` : p.detail })),
+    todo: s.todo, hints: qualityHints(s), facts
+  }
+}
+/** release_check: die feste Schlussprüfung */
+export function releaseView(s: ReleaseState) {
+  return {
+    verdict: s.verdict, summary: s.text,
+    task: { state: s.task.state, ...(s.task.open.length ? { open: s.task.open } : {}), text: s.task.text },
+    blockers: s.blockers.map(g => `${g.title}: ${g.detail}`),
+    layout: { score: s.layout.score, needed: LAYOUT_READY, part_minimum: PART_READY, ok: s.layout.ok, parts: Object.fromEntries(s.layout.parts.map(p => [p.label, p.score])) },
+    order: s.order, open_points: s.todo, user_must_confirm: s.confirm, not_checked: s.notChecked,
+    next: s.verdict === 'bestellfertig' ? 'user_must_confirm und not_checked dem Nutzer vollständig nennen; erst nach seiner Bestätigung export_fab.' : 'Noch nicht als fertig melden. critique_board nennt je Stelle den Aufruf, der sie behebt; danach erneut release_check.'
+  }
+}
+export function critiqueView(board: Board, s: ReleaseState, limit?: number): { items: CritiqueItem[]; info: object } {
+  const { items, rest } = critique(board, s, { limit })
+  return {
+    items, info: {
+      verdict: s.verdict, layout_score: s.layout.score, layout_parts: Object.fromEntries(s.layout.parts.map(p => [p.label, p.score])), items: items.map(({ kind, layer, refs, net, ...x }) => ({ ...x, blocker: kind === 'sperre' || undefined, ...(refs.length ? { refs } : {}), ...(net ? { net } : {}), ...(layer ? { layer } : {}) })), ...(rest ? { not_shown: rest } : {}),
+      next: items.length ? 'Die schlimmsten zwei bis drei Punkte beheben (vorher snapshot save), dann critique_board erneut: Behalten nur, wenn die Teilnote in layout_parts steigt und weder offene Verbindungen noch Regelfehler dazukommen, sonst snapshot restore. layout_score ist durch den schlechtesten Teil begrenzt und steigt oft erst nach mehreren Schritten.' : s.verdict === 'bestellfertig' ? 'Keine Schwachstelle gefunden – weiter mit release_check.' : 'Hier nichts mehr zu zeigen; was noch fehlt, nennt release_check.'
+    }
+  }
+}

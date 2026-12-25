@@ -503,7 +503,7 @@ else {
     try {
       const plan = planDesign(r)
       ok(!plan.blocking?.length, `${title}: Plan ohne Sperre${plan.blocking?.length ? ' – ' + plan.blocking.join(' | ') : ''}`)
-      const out = s.buildDesign({ requirements: r, route: false })
+      const out = s.buildDesign({ text: '', requirements: r, route: false })
       const bl = plan.blocks.map(b => b.block.id)
       ok(bl.filter(i => i === 'esp32s3').length === 1 && bl.filter(i => i === 'protect').length === (r.extras?.includes('protect') ? 1 : 0), `${title}: genau ein ESP32${r.extras?.includes('protect') ? ' und ein Eingangsschutz' : ''}`)
       ok(!out.schematic_warnings.some(w => /nicht gefunden|unbekannt|fehlt/i.test(w)), `${title}: gebaut, ${out.parts} Bauteile, keine fehlenden Pins (${out.schematic_warnings.length} Hinweise)`)

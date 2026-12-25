@@ -20,6 +20,8 @@ import { Files, rootsFrom } from './files'
 import { appVersion } from './resources'
 import { onPdf, Session } from './session'
 import { INSTRUCTIONS, registerTools } from './tools'
+import { formAsk } from './askForm'
+import { registerPrompts } from './prompts'
 import { saveProject } from '../core/edit/project'
 import type { Board } from '../core/model'
 import { liveFile, LiveSender, type LiveFrame } from '../net/liveView'
@@ -49,7 +51,8 @@ async function serve(roots: string[], post: (m: FromWorker) => void, watched: In
     due = Date.now() + Math.max(300, 8 * (Date.now() - t))
   }
   session.onBoard = b => show(b, false)
-  registerTools(server, session)
+  registerTools(server, session, { form: formAsk(server) })
+  registerPrompts(server, session)
   const transport: Transport = { start: async () => undefined, close: async () => undefined, send: async m => {
     if (!('method' in m)) { show(session.board, true); post({ t: 'saved', file: session.board && session.savedBoard === session.board ? session.file : '' }) }
     post({ t: 'msg', m: m as Msg })

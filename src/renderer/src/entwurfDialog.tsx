@@ -185,7 +185,7 @@ Nachtrag: ${n}`
           {prog.plan.supply.map((t, i) => <div key={i} className="small" style={{ paddingLeft: (t.length - t.trimStart().length) * 8, margin: '3px 0' }}>{t.trim()}</div>)}
         </details>}
         {s && <div className="escore">
-          <div className={'ebig ' + (s.grade === 'bestellfertig' ? (cov && !cov.complete ? 'mid' : 'ok') : s.grade === 'fast fertig' ? 'mid' : 'bad')} title="Bewertet nur das Layout (verlegt, Regeln, EMV, Bestellbarkeit) – nicht, ob der Auftrag erfüllt ist."><b>{fmt(s.score)}</b><span>Layout-Qualität<br />von 100 · Layout {s.grade}</span></div>
+          <div className={'ebig ' + (s.grade === 'bestellfertig' ? (cov && !cov.complete ? 'mid' : 'ok') : s.grade === 'fast fertig' ? 'mid' : 'bad')} title="Bewertet nur das Layout (Versorgung, Stützkondensatoren, Paare, Rückstrom, Führung, Anordnung). Das Urteil daneben berücksichtigt auch Sperren, Auftrag und Bestellung."><b>{s.score === null ? '–' : fmt(s.score)}</b><span>Layout-Qualität<br />{s.score === null ? 'nicht bewertbar' : 'von 100'} · {s.grade}</span></div>
           <div className="eparts">{s.parts.map(x => <div key={x.part} title={x.detail}><span>{x.part}</span><i><em style={{ width: `${Math.round(x.points / Math.max(0.01, x.max) * 100)}%` }} /></i><small>{x.points === 0 && /nicht geprüft/i.test(x.detail) ? 'ungeprüft' : `${fmt(x.points)}/${x.max}`}</small></div>)}</div>
         </div>}
         {s && scoreBasis(s) && <div className="hint">{scoreBasis(s)}</div>}
@@ -195,7 +195,7 @@ Nachtrag: ${n}`
           <details><summary>umgesetzt ({cov.done.length})</summary><ul style={{ margin: '4px 0 0 18px', padding: 0 }}>{cov.done.map(x => <li key={x}>{x}</li>)}</ul></details>
         </div>}
         {s && s.gates.some(g => !g.ok) && <div className="egates">{s.gates.filter(g => !g.ok).map(g => <div key={g.title}>✗ <b>{g.title}</b> {g.detail}</div>)}</div>}
-        {prog.rounds.length > 1 && <div className="erounds">{prog.rounds.map(r => <span key={r.n} className={r.kept ? 'kept' : ''} title={r.what}>{r.n === 0 ? 'Start' : `R${r.n}`} {fmt(r.score)}{r.open ? ` · ${r.open} offen` : ''}</span>)}</div>}
+        {prog.rounds.length > 1 && <div className="erounds">{prog.rounds.map(r => <span key={r.n} className={r.kept ? 'kept' : ''} title={r.what}>{r.n === 0 ? 'Start' : `R${r.n}`} {r.score === null ? '–' : fmt(r.score)}{r.open ? ` · ${r.open} offen` : ''}</span>)}</div>}
         {prog.suggest && prog.suggest.picked.length > 0 && !running && <div className="echosen"><b>Mitgedacht:</b>{prog.suggest.list.filter(x => prog.suggest!.picked.includes(x.id)).map(x => <span key={x.id} title={x.why}>{x.title} <small>{costShort(x)}</small></span>)}</div>}
         {prog.assessment && <div className="eassess"><Rich text={prog.assessment} /></div>}
         {prog.message && <div className={'anote' + (prog.state === 'fehler' ? ' err' : '')}>{prog.message}</div>}

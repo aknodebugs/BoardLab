@@ -7,6 +7,7 @@ import { parseFarad } from '../circuit/values'
 import { bodyBox } from '../edit/edit'
 import { textBox } from '../edit/labels'
 import { isConnector } from '../design/place'
+import { padRoles } from '../review/voltages'
 import { boxesMeet, boxGap, clean, crosses, D, de, median, metric, mid, netInfo, padBox, r2, type Box, type Metric, type NetPad, type Spot } from './common'
 
 /** Stützkondensator eines Bausteins an einer Schiene: Luftlinie Pad-Rand zu Pad-Rand am günstigsten Pin */
@@ -27,6 +28,8 @@ export interface PlaceMetrics {
 const PROTECT = /USBLC|TVS|\bESD|SMBJ|SMAJ|SMCJ|SMF\d|PESD|TPD\dE|SP05|PRTR|SRV05|NUP\d|CDSOT|LESD|SM712|PSM712/i
 /** Bausteine, die an ihrer Versorgung keinen eigenen Kondensator brauchen */
 const NO_DECAP = /OPTO|PC8\d7|EL8\d7|LTV|MOC30|ULN2\d{3}|TL431/i
+/** Rückführung, Freigabe und Meldeausgänge hängen oft an der Versorgung, ziehen aber keinen Strom */
+const SENSE_PIN = /^(V?FB\d?|V?SENSE|V?SNS|N?EN\w*|SHDN|ON|OFF|PG|PGOOD|MODE|SYNC|ILIM|SS|RT|ADJ|CE|OE|WP|HOLD|RESET|N?RST|BOOT\d?|A\d)$/i
 const isCap = (f: Footprint) => /^C\d/i.test(f.ref) && f.pads.length === 2
 const centre = (f: Footprint): Vec2 => { const n = f.pads.length || 1; return f.pads.length ? { x: f.pads.reduce((s, p) => s + p.at.x, 0) / n, y: f.pads.reduce((s, p) => s + p.at.y, 0) / n } : f.at }
 const mod = (a: number, m: number) => ((a % m) + m) % m
@@ -49,7 +52,7 @@ export function placeMetrics(board: Board): PlaceMetrics {
   const decaps: DecapPlace[] = [], none: Spot[] = []; let railPins = 0
   for (const u of fps) {
     if (!/^(U|IC|A|MOD|M)\d/i.test(u.ref) || u.dnp || u.pads.length < 5 || connSet.has(u) && !/^(U|IC)/i.test(u.ref) || PROTECT.test(text(u)) || NO_DECAP.test(text(u))) continue
-    const xs = of.get(u) ?? []; if (!xs.some(x => ground.has(x.p.net))) continue
+    const roles = padRoles(board, u), xs = (of.get(u) ?? []).filter(x => !SENSE_PIN.test((roles.get(x.p.num) ?? '').replace(/[~{}/]/g, ''))); if (!xs.some(x => ground.has(x.p.net))) continue
     for (const net of new Set(xs.map(x => x.p.net))) {
       if (ground.has(net) || !isRail(net)) continue
       railPins++; const own = xs.filter(x => x.p.net === net), cs = caps.get(net) ?? []

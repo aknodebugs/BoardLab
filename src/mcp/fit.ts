@@ -1,7 +1,7 @@
 // Antworten auf eine Länge bringen, die eine KI noch verarbeitet (Claude Code bricht bei 25 000 Token ab): Die längsten Listen
 // werden gekürzt, und die Antwort sagt, was fehlt – nie still.
-/** Zeichen je Antwort; dichtes JSON mit Zahlen hat rund 2,5 Zeichen je Token */
-export const MAX_CHARS = 56_000
+/** Zeichen je Antwort: Claude Code lagert Text über 50 000 Zeichen in eine Datei aus, dichtes JSON hat rund 2,5 Zeichen je Token */
+export const MAX_CHARS = 48_000
 
 interface Spot { path: string; size: number; len: number; cut: (n: number) => void; min: number }
 function spots(v: unknown, path: string, out: Spot[], set: (x: unknown) => void): number {
@@ -38,5 +38,5 @@ export function fit(out: unknown, max = MAX_CHARS): string {
     const t = total.get(big.path); if (t) t.shown = Math.min(t.shown, n); else total.set(big.path, { total: big.len, shown: n })
   }
   const text = JSON.stringify({ ...root, shortened: [...total].slice(0, 12).map(([field, t]) => ({ field, shown: t.shown, total: t.total })), shortened_hint: 'Die Antwort war zu lang; diese Listen zeigen nur den Anfang. Gezielt nachfragen (ref, name, net, kind, limit, offset).' })
-  return text.length <= max * 1.2 ? text : JSON.stringify({ error: 'Die Antwort ist zu lang. Gezielter fragen (ref, name, net, kind, limit).', start: text.slice(0, max >> 1) })
+  return text.length <= max ? text : JSON.stringify({ error: 'Die Antwort ist zu lang. Gezielter fragen (ref, name, net, kind, limit).', start: text.slice(0, max >> 1) })
 }

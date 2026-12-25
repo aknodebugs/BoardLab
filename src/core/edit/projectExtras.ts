@@ -103,6 +103,7 @@ export function cleanExtras(b: Board): number {
     const { notes, at, ...rest } = v, n = notes === undefined ? undefined : entries(notes, str, lose)
     return { ...rest, status: entries(v.status, str, lose) ?? {}, ...(n ? { notes: n } : {}), ...(str(at) ? { at } : {}) } as Board['bringup']
   })
+  set('design', v => { if (!isObj(v) || !str(v.wish)) { lose(1); return undefined } const l = (x: unknown) => Array.isArray(x) ? x.filter(str) : []; return { wish: v.wish, assumptions: l(v.assumptions), open: l(v.open) } })
   set('release', v => cleanRelease(v) ?? (lose(1), undefined))
   set('models3d', v => { if (!Array.isArray(v)) { lose(1); return undefined } const l = v.filter(placed); lose(v.length - l.length); return l.length < v.length ? l : v })
   set('stepData', v => entries(v, (x): x is Uint8Array => x instanceof Uint8Array, lose))

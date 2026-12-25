@@ -5,9 +5,11 @@
 // Gefragt wird nur, was wirklich beim Nutzer liegt: fehlende Pflichtangaben, Widersprüche, die Freigabe des Plans
 // und Mehrkosten (4 Lagen).
 import type { ToolRunner } from './local'
+import { LAYOUT_READY } from '../core/quality/limits'
 import { applyAnswerEx, blockQuestion, checkRequirements, coerceRequirements, coverage, coverageGaps, defaultRequirements, keepsUnbuildable, mergeMissing, missingLabel, normalizeRequirements, statesMcu, withdrawsMissing, openQuestions, parseRequirements, validateRequirements, type Coverage, type Feature, type Requirements } from '../core/design/requirements'
 import { applySuggestions, costOf, fmtCost, mergeModel, parseChoice, suggest, suggestPrompt, suggestSchema, type Suggestion } from '../core/design/suggest'
 import { availableControllers, controllerById, controllerShort, isAvailable } from '../core/design/controllers'
+import { briefing, catalogAnswer, isDeviceQuestion, knownAfter, openFromAnswers } from '../core/design/questions'
 
 /** Schlusssatz, wenn der Nutzer bewusst bei etwas bleibt, das der Baukasten nicht bauen kann – ehrlich, ohne weitere Rückfrage. */
 const stayText = (req: Requirements, note?: string): string =>
@@ -27,9 +29,9 @@ export const PHASES: { id: PhaseId; title: string }[] = [
 ]
 export type PhaseState = 'offen' | 'läuft' | 'fertig' | 'fehler' | 'übersprungen'
 export interface LogLine { kind: 'info' | 'entscheidung' | 'frage' | 'antwort' | 'warnung'; text: string }
-export interface ScoreView { score: number; grade: string; gates: { ok: boolean; title: string; detail: string; /** false: nicht geprüft */ checked?: false }[]; parts: { part: string; points: number; max: number; detail: string }[]; hints: string[]; facts: Record<string, number> }
+export interface ScoreView { /** Layoutnote 0–100; null = nicht bewertbar */ score: number | null; grade: string; gates: { ok: boolean; title: string; detail: string; /** false: nicht geprüft */ checked?: false }[]; parts: { part: string; points: number; max: number; detail: string }[]; hints: string[]; facts: Record<string, number> }
 export interface PlanView { blocks: { id: string; title: string; why: string }[]; gpio: { signal: string; pin: string; why: string }[]; decisions: string[]; board: { w: number; h: number; layers: number }; warnings: string[]; /** Versorgungsbaum als eingerückte Zeilen (woher jede Spannung kommt) */ supply?: string[] }
-export interface RoundView { n: number; what: string; score: number; open: number; kept: boolean }
+export interface RoundView { n: number; what: string; score: number | null; open: number; kept: boolean }
 export interface EntwurfProgress {
   state: 'läuft' | 'fertig' | 'abgebrochen' | 'fehler'
   phases: { id: PhaseId; title: string; state: PhaseState; detail?: string }[]
@@ -528,7 +530,13 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     // vermerkt – ein geänderter Auftrag („doch ohne Display") nimmt den Wunsch selbst zurück
     const dropped = [...droppedMissing].filter(m => !req.missing?.includes(m))
     if (dropped.length) p.dropped = dropped; else delete p.dropped
-    if (p.plan) p.coverage = coverage(req, p.plan.blocks.map(b => b.id), dropped)
+    if (p.plan) {
+      const c = coverage(req, p.plan.blocks.map(b => b.id), dropped)
+      // dazu, was der Parser gar nicht kennt (Löcher, Typnummern, Zahlen) und was Antworten offenlassen – nichts fällt still weg
+      const more = [...wishOpen, ...openFromAnswers(devAnswers).map(x => x.what + ' (nicht automatisch gebaut)')].filter((x, i, l) => l.indexOf(x) === i && !c.open.some(o => o.startsWith(x.replace(/\s*\(.*$/, ''))))
+      if (more.length) { c.open.push(...more); c.total += more.length; c.complete = false; c.text = `Auftrag abgedeckt: ${c.covered} von ${c.total} – nicht umgesetzt: ${c.open.join('; ')}` }
+      p.coverage = c
+    }
     p.known = [...known]
     if (p.suggest) p.suggest.picked = p.suggest.list.filter(s => isChosen(s.id, req)).map(s => s.id)
   }
@@ -537,6 +545,9 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
   const phase = (id: PhaseId, state: PhaseState, detail?: string) => { const x = p.phases.find(y => y.id === id)!; x.state = state; if (detail !== undefined) x.detail = detail; send() }
   const stop = () => { if (d.signal.aborted) throw new Error('abgebrochen') }
   let req!: Requirements, known: string[] = []
+  /** offene Punkte aus dem Wortlaut (plan_design, coverage) und Antworten auf die Fragen zum Gerät */
+  let wishOpen: string[] = []
+  const devAnswers = new Map<string, string>()
   /** „fehlt im Baukasten"-Sätze, die der Nutzer ausdrücklich weggelassen hat („Ohne das weiterbauen") */
   const droppedMissing = new Set<string>(last?.dropped ?? [])
   /** Was der Nutzer in freiem Text sicher angegeben hat, gilt als bekannt – Nachträge fragen es nicht noch einmal ab. */
@@ -648,6 +659,15 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
       known = [...new Set([...known, q.field])]
       takeNotes()
     }
+    // Fragen passend zum Gerät (questions.ts), nur die wichtigen; mit Vorschlag. Sperren löst weiter unten resolveBlock auf.
+    for (let i = 0; !o.resume && i < 6; i++) {
+      const q = briefing(req, known, o.text, devAnswers).questions.find(x => isDeviceQuestion(x.field) && !openQuestions(req, known).some(y => y.field === x.field))
+      if (!q) break
+      const a = await ask(`${q.question}${q.suggest ? ` (Vorschlag: ${q.suggest})` : ''}`, q.options), res = catalogAnswer(req, q.field, a)
+      devAnswers.set(q.field, a)
+      if (res?.note) log(res.note, 'warnung')
+      if (res?.understood) { known = [...new Set([...known, ...knownAfter(req, res.req, q.field)])]; req = res.req }
+    }
     takeNotes()
     // Was sich so nicht bauen lässt (Controller ohne Baustein, Plus schalten, zu viel Strom, „fehlt im Baukasten"), kommt
     // VOR dem Mitdenken auf den Tisch: erst entscheiden, dann Ergänzungen – nicht umgekehrt. (Bei einem Nachtrag zum
@@ -672,6 +692,9 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     // solange eine Sperre offen ist, werden keine Ergänzungen angeboten – erst muss sich überhaupt etwas bauen lassen
     if (o.suggest === false || (!o.resume && checkRequirements(req).some(x => x.blocking))) phase(current, 'übersprungen')
     else await mitdenken(before)
+
+    // Rahmenbedingungen, die niemand genannt hat: als Annahme übernehmen und vor „So bauen?" zeigen
+    if (!o.resume) { const b = briefing(req, known, o.text, devAnswers); if (!b.questions.length) { req = b.req; for (const x of b.assumptions) log('Annahme: ' + x.text, 'entscheidung') } }
 
     for (let attempt = 0; ; attempt++) {
     try {
@@ -739,7 +762,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     let best = score, bestOpen = score.facts.openConnections ?? 0, layers = built.board.layers
     const max = o.maxRounds ?? 4
     for (const v of IMPROVE.slice(0, max)) {
-      if (score.grade === 'bestellfertig' || (bestOpen === 0 && best.score >= 85)) break
+      if (score.grade === 'bestellfertig' || (bestOpen === 0 && (best.score ?? 0) >= LAYOUT_READY)) break
       if (bestOpen === 0 && p.rounds.length > 2) break   // verlegt und zwei Versuche ohne Sprung: gut genug
       stop()
       log(`Runde ${p.rounds.length}: ${v.what} …`)
@@ -767,7 +790,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     // immer mit dem besten Stand weiter
     await call('snapshot', { action: 'restore', name: 'entwurf-beste' })
     score = p.score = await call<ScoreView>('score_design', { qty: req.qty })
-    phase(current, 'fertig', p.rounds.length > 1 ? `${p.rounds.length - 1} Varianten probiert, beste: ${score.score} Punkte` : 'nichts zu verbessern')
+    phase(current, 'fertig', p.rounds.length > 1 ? `${p.rounds.length - 1} Varianten probiert, beste: ${short(score.score)}` : 'nichts zu verbessern')
 
     // ---------- 7 Freigabe ----------
     current = 'freigabe'; phase(current, 'läuft')
@@ -1019,6 +1042,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
 
   function showPlan(plan: PlanView) {
     if (p.plan) return
+    wishOpen = ((plan as PlanView & { coverage?: Coverage }).coverage?.open ?? [])
     p.plan = { blocks: plan.blocks, gpio: plan.gpio, decisions: plan.decisions, board: plan.board, warnings: plan.warnings, ...(plan.supply?.length ? { supply: plan.supply } : {}) }
     for (const dcs of plan.decisions) log(dcs, 'entscheidung')
     for (const w of plan.warnings) log(w, 'warnung')
@@ -1027,14 +1051,15 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
   }
 }
 
+const points = (n: number | null) => n === null ? 'nicht bewertbar' : `${n} von 100 Punkten`, short = (n: number | null) => n === null ? 'Layout nicht bewertbar' : `${n} Punkte`
 /**
  * Schlussmeldung: „Bestellfertig" nur, wenn der Auftrag ganz abgedeckt ist – die Punkte bewerten allein das Layout.
  */
 export function finalMessage(score: Pick<ScoreView, 'score' | 'grade' | 'hints'>, cov?: Pick<Coverage, 'open' | 'complete'>): string {
   const g = score.grade === 'bestellfertig' ? 'Bestellfertig' : score.grade === 'fast fertig' ? 'Fast fertig' : 'Noch nicht fertig'
   const tail = score.grade === 'bestellfertig' ? 'Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.' : score.hints[0] ?? ''
-  if (cov && !cov.complete) return `Layout ${g.toLowerCase()}, Auftrag nur teilweise umgesetzt (fehlt: ${coverageGaps(cov)}). Layout-Qualität ${score.score} von 100 Punkten. ${tail}`.trim()
-  return `${g}: Layout-Qualität ${score.score} von 100 Punkten. ${tail}`.trim()
+  if (cov && !cov.complete) return `Layout ${g.toLowerCase()}, Auftrag nur teilweise umgesetzt (fehlt: ${coverageGaps(cov)}). Layout-Qualität ${points(score.score)}. ${tail}`.trim()
+  return `${g}: Layout-Qualität ${points(score.score)}. ${tail}`.trim()
 }
 
 /**
@@ -1042,20 +1067,20 @@ export function finalMessage(score: Pick<ScoreView, 'score' | 'grade' | 'hints'>
  * Layout und Auftrag („87 Punkte – Layout bestellfertig, Auftrag teilweise (3 von 4)").
  */
 export function gradeLine(score: Pick<ScoreView, 'score' | 'grade'>, cov?: Pick<Coverage, 'complete' | 'covered' | 'total'>): string {
-  if (cov && !cov.complete) return `${score.score} Punkte – Layout ${score.grade}, Auftrag teilweise (${cov.covered} von ${cov.total})`
-  return `${score.score} Punkte – ${score.grade}`
+  if (cov && !cov.complete) return `${short(score.score)} – Layout ${score.grade}, Auftrag teilweise (${cov.covered} von ${cov.total})`
+  return `${short(score.score)} – ${score.grade}`
 }
 
 /** Besser = weniger offene Verbindungen, dann weniger verletzte Sperren, erst dann mehr Punkte. */
 export function betterScore(s: Pick<ScoreView, 'score' | 'gates' | 'facts'>, best: Pick<ScoreView, 'score' | 'gates' | 'facts'>): boolean {
   const open = (x: typeof s) => x.facts.openConnections ?? 0, stops = (x: typeof s) => x.gates.filter(g => !g.ok).length
-  return open(s) !== open(best) ? open(s) < open(best) : stops(s) !== stops(best) ? stops(s) < stops(best) : s.score > best.score + 0.5
+  return open(s) !== open(best) ? open(s) < open(best) : stops(s) !== stops(best) ? stops(s) < stops(best) : (s.score ?? -1) > (best.score ?? -1) + 0.5
 }
-/** Prüfabdeckung der Bewertung und Wirkung der Sperren in einem Satz; leer, wenn alles geprüft und nichts gesperrt ist */
-export function scoreBasis(s: Pick<ScoreView, 'score' | 'facts'>): string {
-  const f = s.facts, L: string[] = []
-  if (f.blockedGates && f.pointsBeforeGates !== undefined) L.push(`${f.blockedGates === 1 ? 'Eine Sperre ist' : `${f.blockedGates} Sperren sind`} verletzt: Von ${String(f.pointsBeforeGates).replace('.', ',')} Punkten zählt die Hälfte.`)
-  if (f.checkedPoints !== undefined && f.checkedPoints < 100) L.push(`Nur ${f.checkedPoints} der 100 Punkte beruhen auf einer Prüfung; nicht Geprüftes bringt keine Punkte und steht in der Tabelle als „nicht geprüft".`)
+/** Was die Layoutnote nicht sagt: Sperren und nicht bewertete Teile; leer, wenn alles bewertet und nichts gesperrt ist */
+export function scoreBasis(s: Pick<ScoreView, 'score' | 'facts'> & Partial<Pick<ScoreView, 'parts'>>): string {
+  const n = s.facts.blockedGates ?? 0, open = (s.parts ?? []).filter(p => p.points === 0 && /^nicht geprüft/.test(p.detail)).map(p => p.part), L: string[] = []
+  if (n) L.push(`${n === 1 ? 'Eine Sperre ist' : `${n} Sperren sind`} verletzt: Bestellt werden kann so nicht, auch wenn das Layout Punkte bekommt.`)
+  if (open.length) L.push(`Nicht bewertet und in der Note nicht enthalten: ${open.join(', ')}.`)
   return L.join(' ')
 }
 
@@ -1078,7 +1103,7 @@ export function assessPrompt(r: Requirements, plan: PlanView, s: ScoreView, cov?
     `Anforderungen: ${describe(r)}`,
     `Bausteine: ${plan.blocks.map(b => b.title).join('; ')}`,
     `GPIO: ${plan.gpio.map(g => `${g.signal}=${g.pin}`).join(', ') || 'keine'}`,
-    `Layout-Qualität: ${s.score}/100, ${s.grade} (bewertet nur das Layout, nicht ob der Auftrag erfüllt ist)`,
+    `Layout-Qualität: ${points(s.score)} (bewertet nur das Layout); Urteil über die Platine: ${s.grade}`,
     ...(scoreBasis(s) ? [scoreBasis(s)] : []),
     ...(cov ? [cov.text] : []),
     `Sperren: ${s.gates.map(g => `${!g.ok ? 'OFFEN' : g.checked === false ? 'NICHT GEPRÜFT' : 'ok'} ${g.title}: ${g.detail}`).join('; ')}`,
@@ -1091,8 +1116,8 @@ export function assessPrompt(r: Requirements, plan: PlanView, s: ScoreView, cov?
 export function report(r: Requirements, plan: PlanView, s: ScoreView, rounds: RoundView[], assessment?: string, sug?: EntwurfProgress['suggest'], cov?: Coverage): string {
   const L: string[] = []
   const cell = (t: string) => t.replace(/\|/g, '/').replace(/\n/g, ' ')
-  L.push(`# ${r.name || 'Entwurf'} – Entwurfsbericht`, '', `> ${r.summary}`, '', `Erstellt von BoardLab (autonomer Entwurf). **Layout-Qualität: ${s.score} von 100 Punkten – ${s.grade}.**${cov ? ` **${cov.complete ? `Auftrag abgedeckt: ${cov.covered} von ${cov.total}.` : `Auftrag nur teilweise umgesetzt (${cov.covered} von ${cov.total}; fehlt: ${coverageGaps(cov)}).`}**` : ''}`, '',
-    'Die Punkte bewerten nur das Layout (verlegt, Regeln, EMV, Bestellbarkeit) – ob die Platine tut, was der Auftrag verlangt, steht unter „Auftragserfüllung".', '')
+  L.push(`# ${r.name || 'Entwurf'} – Entwurfsbericht`, '', `> ${r.summary}`, '', `Erstellt von BoardLab (autonomer Entwurf). **Layout-Qualität: ${points(s.score)} – ${s.grade}.**${cov ? ` **${cov.complete ? `Auftrag abgedeckt: ${cov.covered} von ${cov.total}.` : `Auftrag nur teilweise umgesetzt (${cov.covered} von ${cov.total}; fehlt: ${coverageGaps(cov)}).`}**` : ''}`, '',
+    'Die Punkte bewerten nur das Layout (Versorgung, Stützkondensatoren, Paare, Rückstrom, Führung, Anordnung) – ob die Platine tut, was der Auftrag verlangt, steht unter „Auftragserfüllung".', '')
   if (cov) L.push('## Auftragserfüllung', '', `${cov.covered} von ${cov.total} Punkten des Auftrags sind umgesetzt.`, '', ...cov.done.map(x => `- ✓ ${x}`), ...cov.open.map(x => `- ✗ ${x}`), '')
   if (assessment) L.push('## Einschätzung', '', assessment, '')
   L.push('## Anforderungen', '', `- ${describe(r)}`, `- Stückzahl für den Preis: ${r.qty}`, '')
@@ -1111,7 +1136,7 @@ export function report(r: Requirements, plan: PlanView, s: ScoreView, rounds: Ro
   if (scoreBasis(s)) L.push(scoreBasis(s), '')
   L.push('### Sperren', '', ...s.gates.map(g => `- ${!g.ok ? '✗' : g.checked === false ? '○' : '✓'} ${g.title}: ${g.detail}`), '')
   if (s.hints.length) L.push('### Was noch besser ginge', '', ...s.hints.map(h => `- ${h}`), '')
-  if (rounds.length > 1) L.push('## Verbesserungsrunden', '', '| Runde | Versuch | Punkte | offen | behalten |', '|---|---|---|---|---|', ...rounds.map(x => `| ${x.n} | ${x.what} | ${x.score} | ${x.open} | ${x.kept ? 'ja' : 'nein'} |`), '')
+  if (rounds.length > 1) L.push('## Verbesserungsrunden', '', '| Runde | Versuch | Punkte | offen | behalten |', '|---|---|---|---|---|', ...rounds.map(x => `| ${x.n} | ${x.what} | ${x.score ?? '–'} | ${x.open} | ${x.kept ? 'ja' : 'nein'} |`), '')
   L.push('## Vor dem Bestellen', '', '- Pinbelegung, Footprints und Werte gegen die Datenblätter prüfen (die Bausteine folgen den Datenblatt-Grundschaltungen, ersetzen die Prüfung aber nicht).', '- Bestellampel in BoardLab ansehen (Lagerbestand und Preise der Bauteile).', '- Erstes Muster messen: Versorgungsspannungen, Ruhestrom, Temperatur der Regler.', '')
   return L.join('\n')
 }

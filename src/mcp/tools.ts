@@ -8,8 +8,11 @@ import { Shot, type Session } from './session'
 import { registerCalcTools, type ToolMode } from './calcTools'
 import { registerSimTools } from './simTools'
 import { appOutDirs, Files, FolderError, rootsFrom } from './files'
+import { afterStep } from './stages'
 import { fit } from './fit'
+import { registerFormAsk, type FormAsk } from './askForm'
 import { MCU_IDS } from '../core/design/controllers'
+import type { DesignQuestion } from '../core/design/questions'
 
 export interface ToolHooks {
   /** läuft in der App: Speichern und Öffnen macht der Nutzer dort */
@@ -18,6 +21,8 @@ export interface ToolHooks {
   around?: <T>(name: string, changes: boolean, run: () => T) => Promise<T>
   /** Rückfrage an den Nutzer (nur in der App): Frage und Antwortvorschläge, liefert seine Antwort */
   ask?: (question: string, options: string[]) => Promise<string>
+  /** Formular des Programms, in dem der Server läuft (Elicitation, askForm.ts); undefined = nicht beantwortet */
+  form?: FormAsk
   /** Wissensbasis der App (nur in der App) */
   knowledge?: (query: string) => Promise<{ title: string; source: string; text: string }[]>
 }
@@ -26,11 +31,12 @@ export const INSTRUCTIONS = (live: boolean) => [
   live
     ? 'BoardLab: Du arbeitest direkt am Projekt, das der Nutzer gerade in BoardLab geöffnet hat. Jede Änderung erscheint sofort in der App und lässt sich dort mit Strg+Z zurücknehmen. Gespeichert wird in der App (Strg+S), nicht über ein Werkzeug.'
     : 'BoardLab öffnet, prüft, berechnet und entwirft Leiterplatten. Es ist immer genau ein Projekt offen (open_project oder new_project; path "demo" = Beispielplatine). Änderungen landen erst mit save_project in einer .boardlab-Datei, Originaldateien bleiben unverändert.',
-  'Vorhandene Platine beurteilen: ' + (live ? '' : 'open_project → ') + 'project_summary → view_board (Bild) → run_checks → bei Befunden run_drc, design_review, net_overview.',
-  'Neue Platine aus einem Wunsch: plan_design (offene Fragen dem Nutzer stellen' + (live ? ', ask_user mit field' : '') + ', Antworten über answers zurückgeben) → build_design → view_board → score_design → bei Bedarf auto_place, set_layers, route_all → export_fab. Solange blocking nicht leer ist, nicht bauen; geht ein Wunsch nicht, das sagen. Was baubar ist, steht nur in list_capabilities.',
-  'Von Hand: new_project → place_block bzw. search_library und schematic_add_part → schematic_connect (Pins als "R1.2") → schematic_netlist → sync_to_board → move_component oder auto_place → route_all → view_board → run_checks' + (live ? '.' : ' → save_project.'),
-  'Einheiten: mm und Grad, y zeigt auf der Platine nach unten. Leiterbahnen nur waagerecht, senkrecht oder im 45°-Winkel. Bibliotheks-Kennungen: "Bibliothek:Name", z. B. "Device:R", "Resistor_SMD:R_0603_1608Metric".',
-  'Zahlen nie schätzen: calc_* und sim_* benutzen und „geschätzt", „Richtwert" und Hinweise aus den Ergebnissen weitergeben. „nicht geprüft" ist kein „in Ordnung". Pinbelegungen vor der Fertigung mit dem Datenblatt abgleichen.'
+  'Vorhandene Platine: ' + (live ? '' : 'open_project → ') + 'project_summary → view_board (Bild) → run_checks → bei Befunden run_drc, design_review.',
+  'Neue Platine in 10 Stufen: 1 Anforderungen (plan_design, Satz des Nutzers unverändert) 2 Rückfragen 3 Annahmen freigeben 4 Schaltplan (build_design) 5 Schaltung prüfen 6 Anordnung 7 Verlegung 8 critique_board: Bild mit nummerierten Schwachstellen 9 die schlimmsten beheben (fix), höchstens 4 Runden 10 release_check. design_status nennt Stufe, Bedingungen und den einen nächsten Schritt – im Zweifel aufrufen.',
+  'open_questions entscheidet der Nutzer: ' + (live ? 'mit ask_user' : 'ask_user, falls vorhanden, sonst im Chat') + ' fragen, Vorschlag und Folge nennen, warten; nie selbst beantworten. Was fehlt (coverage.open), offen sagen und den Weg von Hand anbieten; einen gewünschten Controller nie still ersetzen. „fertig" erst nach release_check.',
+  'Von Hand: new_project → place_block oder schematic_add_part → schematic_connect (Pins "R1.2") → schematic_netlist → sync_to_board → auto_place oder move_component → route_all → view_board → run_checks' + (live ? '.' : ' → save_project.'),
+  'Layout: Stützkondensator an den Pin, Stecker an die Kante, Versorgung als Fläche oder breiter Stamm, USB/CAN als Paar, nur 0°/45°/90°. Einheiten mm und Grad, y nach unten.',
+  'Zahlen mit calc_* und sim_* rechnen, „geschätzt" und „Richtwert" weitergeben. „nicht geprüft" ist kein „in Ordnung". Pinbelegungen vor der Fertigung mit dem Datenblatt abgleichen.'
 ].join('\n')
 
 /** Farbe '#rrggbb'; "" entfernt sie */
@@ -42,6 +48,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
   // Pfade nennt hier eine KI: ohne ausdrückliche Vorgabe gelten die engen Regeln (nur freigegebene Ordner)
   if (!s.files.roots) s.files = new Files(rootsFrom([]), !hooks.live, hooks.live ? appOutDirs() : [])
   const names: string[] = []
+  s.askVia = hooks.ask ? 'tool' : 'chat'
   // ohne App laufen Aufrufe nacheinander: Sonst ändern zwei gleichzeitig dasselbe Projekt, und eine Änderung geht verloren
   let queue: Promise<unknown> = Promise.resolve()
   const inTurn = <R>(run: () => R): Promise<Awaited<R>> => { const job = queue.then(run) as Promise<Awaited<R>>; queue = job.catch(() => undefined); return job }
@@ -53,7 +60,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
       try {
         const call = () => run((a ?? {}) as z.infer<z.ZodObject<T>>) ?? {}
         const go = async () => await (hooks.around ? hooks.around(name, changes, call) : inTurn(call))
-        const out = await go().catch(async e => {
+        const out = await go().then(r => { s.called(name); return r }).catch(async e => {
           // Datei oder Ordner außerhalb der Freigabe: In der App entscheidet der Nutzer mit einem Klick, nicht das Modell
           const yes = 'Ja, für diese Sitzung erlauben'
           if (!(e instanceof FolderError) || !hooks.ask || await hooks.ask(e.question, [yes, 'Nein']) !== yes) throw e
@@ -61,7 +68,8 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
           return go()
         })
         if (out instanceof Shot) return { content: [{ type: 'image' as const, data: out.png.toString('base64'), mimeType: 'image/png' }, { type: 'text' as const, text: JSON.stringify(out.info) }] }
-        return { content: [{ type: 'text' as const, text: fit(out) }] }
+        const then = afterStep(name, out)
+        return { content: [{ type: 'text' as const, text: fit(then ? { ...(out as object), next: then } : out) }] }
       } catch (e) {
         const m = e instanceof Error ? e.message : String(e)
         // Programmfehler als solche benennen, statt eine englische Fehlermeldung wie einen Befund aussehen zu lassen
@@ -81,19 +89,22 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
   if (hooks.ask) {
     const ask = hooks.ask
     names.push('ask_user')
-    server.registerTool('ask_user', { description: 'Den Nutzer etwas fragen und auf seine Antwort warten – nur, wenn eine Entscheidung wirklich bei ihm liegt (z. B. welche Variante, welcher Strom, ob etwas gelöscht werden darf). Kurze Frage und knappe Antwortvorschläge; er kann auch frei antworten. Für eine Frage aus open_questions von plan_design: field mitgeben – BoardLab stellt dann genau diese Frage mit allen ihren Antwortvorschlägen (question und options von dort übernehmen oder weglassen) und übernimmt die Antwort selbst in den Plan. Die Antwort des Nutzers gilt immer; nicht dieselbe Frage noch einmal stellen.', inputSchema: { question: z.string().optional().describe('die Frage, ein Satz (entfällt, wenn field eine Frage aus open_questions nennt)'), options: z.array(z.string()).optional().describe('Antwortvorschläge zum Anklicken – bei einer Frage aus open_questions alle, nichts weglassen'), field: z.string().optional().describe('Feld der Frage aus open_questions von plan_design (z. B. "mcu", "mcuAlt", "loadCurrent")') }, annotations: { readOnlyHint: true } },
+    server.registerTool('ask_user', { description: 'Den Nutzer etwas fragen und auf die Antwort warten – nur, wenn die Entscheidung bei ihm liegt. Kurze Frage, knappe Vorschläge; er kann frei antworten. Für eine Frage aus open_questions field mitgeben: BoardLab stellt sie mit allen Vorschlägen und übernimmt die Antwort in den Plan. Die Antwort gilt; nicht dieselbe Frage noch einmal stellen.', inputSchema: { question: z.string().optional().describe('die Frage, ein Satz (entfällt, wenn field eine Frage aus open_questions nennt)'), options: z.array(z.string()).optional().describe('Antwortvorschläge zum Anklicken – bei einer Frage aus open_questions alle, nichts weglassen'), field: z.string().optional().describe('Feld der Frage aus open_questions von plan_design (z. B. "mcu", "mcuAlt", "loadCurrent")') }, annotations: { readOnlyHint: true } },
       (async (a: { question?: string; options?: string[]; field?: string }) => {
         // Frage aus open_questions: Wortlaut und Vorschläge kommen von BoardLab – ein Modell kann sie nicht kürzen oder umformulieren
-        const own = s.questionFor(a.field)
+        const own = s.questionFor(a.field) as DesignQuestion | undefined
         const question = own?.question ?? String(a.question ?? '').trim()
         if (!question) return { isError: true, content: [{ type: 'text' as const, text: 'ask_user braucht eine Frage (question) oder das field einer Frage aus open_questions von plan_design.' }] }
-        const answer = await ask(question, own?.options ?? a.options ?? [])
+        // Vorschlag gleich dabei: Der Nutzer sieht, was BoardLab nehmen würde
+        const answer = await ask(question + (own?.suggest ? ` (Vorschlag: ${own.suggest})` : ''), own?.options ?? a.options ?? [])
         // Antwort festhalten: Sie gilt beim nächsten plan_design/build_design, auch wenn das Modell sie nicht weiterreicht
         let note = ''
         try { note = s.recordAnswer({ field: a.field, question, answer }) } catch { /* ohne Plan nichts zuzuordnen */ }
         return { content: [{ type: 'text' as const, text: 'Antwort des Nutzers: ' + answer + (note ? '\n' + note : '') }] }
       }) as never)
   }
+
+  if (hooks.form) names.push(registerFormAsk(server, s, hooks.form))
 
   if (hooks.knowledge) {
     const kn = hooks.knowledge
@@ -115,7 +126,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
       { path: z.string().optional().describe('Zielpfad oder nur ein Dateiname; ohne Angabe die offene Datei, bei neuen Projekten Dokumente/BoardLab'), overwrite: z.boolean().optional().describe('true = eine vorhandene fremde Datei ersetzen – nur, wenn der Nutzer das will') }, a => s.saveProject(a), 'files')
   }
   tool('project_summary', 'Kurze Übersicht des offenen Projekts: Größe, Lagen, Zahl der Bauteile und Netze, offene Verbindungen, Stand des Schaltplans. Zuerst aufrufen.', {}, () => s.summary(), true)
-  tool('view_board', 'Die Platine als Bild (PNG) ansehen: Kupferlagen farbig, Pads, Vias, Bauteile mit Bezeichnern, offene Verbindungen gestrichelt, mm-Maßstab am Rand. Zum Beurteilen von Platzierung und Verlegung, nach jedem Setzen oder Verlegen; für Einzelheiten mit area oder around näher heran.',
+  tool('view_board', 'Die Platine als Bild (PNG) ansehen: Kupferlagen farbig, Pads, Vias, Bauteile mit Bezeichnern, offene Verbindungen gestrichelt, mm-Maßstab am Rand. Nach jedem Setzen oder Verlegen; für Einzelheiten area oder around.',
     {
       layer: z.string().optional().describe('"all" (Standard, alle Kupferlagen), "top", "bottom" oder eine Lage wie "In1.Cu"'),
       area: z.object({ x: z.number(), y: z.number(), width: mm(), height: mm() }).optional().describe('Ausschnitt in mm: linke obere Ecke und Größe'),
@@ -187,7 +198,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
     { nets: z.array(z.string()).optional().describe('nur diese Netze, Standard: alle offenen'), passes: z.number().int().min(1).max(5).optional().describe('höchstens so viele Durchgänge, Standard 3') }, a => s.routeAll(a))
   tool('add_track', 'Eine Leiterbahn von Hand als Linienzug verlegen, nur waagerecht, senkrecht oder im 45°-Winkel. Weicht nichts aus, danach check_layout.',
     { net: z.string(), layer: z.string().describe('"top", "bottom" oder Lagenname wie "F.Cu"'), points: z.array(z.object({ x: z.number(), y: z.number() })).min(2).max(500).describe('Eckpunkte in mm'), width: mm(100).optional().describe('Breite in mm, Standard aus den Regeln des Netzes') }, a => s.addTrack(a))
-  tool('remove_tracks', 'Leiterbahnen und Vias eines Netzes entfernen: den Abschnitt an einem Punkt (at), alles ganz im Rechteck (area) oder das ganze Netz. Zum Zurücknehmen falscher Bahnen und nach move_component für die alten Enden; danach route_all oder add_track.',
+  tool('remove_tracks', 'Leiterbahnen und Vias eines Netzes entfernen: den Abschnitt an einem Punkt (at), alles ganz im Rechteck (area) oder das ganze Netz. Danach route_all oder add_track.',
     { net: z.string(), at: z.object({ x: z.number(), y: z.number() }).optional().describe('nur der Abschnitt oder das Via an dieser Stelle (mm)'), area: z.object({ x: z.number(), y: z.number(), width: z.number().positive(), height: z.number().positive() }).optional().describe('Rechteck in mm, x/y = linke obere Ecke'), layer: z.string().optional().describe('nur diese Lage, Vias bleiben dann stehen'), vias: z.boolean().optional().describe('false = Vias stehen lassen') }, a => s.removeTracks(a))
   tool('add_via', 'Durchkontaktierung setzen; Größe ohne Angabe aus den Regeln. Danach check_layout.', { net: z.string(), x: z.number().describe('mm'), y: z.number().describe('mm'), diameter: mm(10).optional().describe('Außendurchmesser in mm'), drill: mm(10).optional().describe('Bohrung in mm') }, a => s.addVia(a))
   tool('add_test_point', 'Prüfpunkt an ein Netz setzen, auf einem freien Platz der Messseite. preview zeigt Vorschläge, choice wählt einen davon.',
@@ -196,18 +207,18 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
     { count: z.number().int().min(1).max(4).optional().describe('Marken je Seite, Standard 3'), preview: z.boolean().optional().describe('true = nichts ändern') }, a => s.addFiducials(a))
 
   // Prüfen
-  tool('run_checks', 'Alle Prüfungen auf einen Blick mit Urteil („bestellfertig" oder nicht): Layout, Regelprüfung, Schaltplan, Entwurf, Strom je Netz, Soll/Ist. Nach jeder größeren Änderung aufrufen; Einzelheiten liefern run_drc, design_review, list_checks.', { limit: z.number().int().min(1).max(50).optional().describe('Einzelstellen je Bereich, Standard 5') }, a => s.runChecks(a), true)
-  tool('run_drc', 'Regelprüfung gegen Entwurfsregeln, Netzklassen und Fertigungsprofil: Kurzschlüsse, offene Verbindungen, Abstände, Breiten, Bohrungen, Kante, Lötstopp, Druck. Fehler zuerst, Orte in mm; vor dem Export aufrufen.', { kind: z.string().optional().describe('nur eine Art, z. B. clearance, short, open, width, ring, edge, silk'), limit: z.number().int().min(1).max(1000).optional().describe('höchstens so viele Einzelstellen, Standard 60') }, a => s.runDrc(a), true)
-  tool('check_layout', 'Schnelle Prüfung nur auf offene Verbindungen, Kurzschlüsse und Kupferabstand (mm) – nach einzelnen Bahnen oder Vias. Die volle Prüfung ist run_drc.', { clearance: mm(50).optional().describe('Mindestabstand in mm, Standard aus den Projektregeln') }, a => s.checkLayout(a), true)
-  tool('design_review', 'Prüfung der Schaltung mit eingebauten Regeln (USB-C, I²C-Pull-ups, LED-Vorwiderstände, Quarze, Regler, Reset …), jeder Befund mit Quelle. Dazu die Schaltung als Text für eine eigene Durchsicht gegen die Datenblätter.', { brief: z.boolean().optional().describe('true = immer mit Schaltungstext, false = nur Befunde; ohne Angabe fehlt der Text nur bei großen Schaltungen') }, a => s.designReview(a), true)
+  tool('run_checks', 'Alle Prüfungen auf einen Blick mit Urteil: Layout, Regelprüfung, Schaltplan, Entwurf, Strom je Netz, Soll/Ist. Nach jeder größeren Änderung.', { limit: z.number().int().min(1).max(50).optional().describe('Einzelstellen je Bereich, Standard 5') }, a => s.runChecks(a), true)
+  tool('run_drc', 'Regelprüfung gegen Entwurfsregeln, Netzklassen und Fertigungsprofil: Kurzschlüsse, offene Verbindungen, Abstände, Breiten, Bohrungen, Kante, Lötstopp, Druck. Fehler zuerst, Orte in mm.', { kind: z.string().optional().describe('nur eine Art, z. B. clearance, short, open, width, ring, edge, silk'), limit: z.number().int().min(1).max(1000).optional().describe('Standard 60') }, a => s.runDrc(a), true)
+  tool('check_layout', 'Schnelle Prüfung nur auf offene Verbindungen, Kurzschlüsse und Kupferabstand (mm) – nach einzelnen Bahnen oder Vias; vollständig: run_drc.', { clearance: mm(50).optional().describe('Mindestabstand in mm, Standard aus den Projektregeln') }, a => s.checkLayout(a), true)
+  tool('design_review', 'Prüfung der Schaltung mit eingebauten Regeln (USB-C, I²C-Pull-ups, LED-Vorwiderstände, Quarze, Regler, Reset …), jeder Befund mit Quelle. Dazu die Schaltung als Text für die eigene Durchsicht.', { brief: z.boolean().optional().describe('false = nur Befunde; Standard: Text außer bei großen Schaltungen') }, a => s.designReview(a), true)
   tool('accept_warning', 'Warnungen auflisten (list), bewusst freigeben (accept, mit Begründung) oder die Freigabe zurücknehmen (remove). Nur freigeben, wenn der Nutzer die Warnung hinnimmt; Fehler lassen sich nie freigeben.',
-    { action: z.enum(['list', 'accept', 'remove']).optional().describe('Standard list'), limit: z.number().int().min(1).max(1000).optional().describe('list: höchstens so viele, Standard 60'), keys: z.array(z.string()).optional().describe('Schlüssel aus list'), reason: z.string().max(1000).optional().describe('Begründung, Pflicht bei accept') }, a => s.acceptWarning(a))
+    { action: z.enum(['list', 'accept', 'remove']).optional().describe('Standard list'), limit: z.number().int().min(1).max(1000).optional().describe('Standard 60'), keys: z.array(z.string()).optional().describe('Schlüssel aus list'), reason: z.string().max(1000).optional().describe('Begründung, Pflicht bei accept') }, a => s.acceptWarning(a))
   tool('list_checks', 'Soll/Ist-Prüfungen des Projekts mit Ergebnis: Größe, Ort, Soll, Ist aus der Simulation, Status ok, fail oder unknown (mit Grund).', {}, () => s.listChecks(), true)
   tool('set_check', 'Soll/Ist-Prüfung anlegen, ändern (id) oder löschen (remove): Spannung an einem Netz oder Pin gegen Masse, Strom oder Leistung eines Bauteils. Soll als nominal mit Toleranz oder als min/max, in V, A, W.',
     { id: z.string().optional().describe('vorhandene Prüfung; ohne id entsteht eine neue'), quantity: z.enum(['voltage', 'current', 'power']).optional(), net: z.string().optional(), ref: z.string().optional().describe('Bauteil, z. B. "U1"'), pin: z.string().optional().describe('Pin-Nummer, nur mit ref'), nominal: z.number().optional().describe('Sollwert in V, A oder W'), tolerance_percent: z.number().min(0).max(1000).optional().describe('± in % des Sollwerts'), tolerance_abs: z.number().nonnegative().optional().describe('± in V, A oder W'), min: z.number().optional().describe('Untergrenze'), max: z.number().optional().describe('Obergrenze'), name: z.string().max(200).optional(), source: z.string().max(500).optional().describe('Herkunft des Sollwerts, z. B. Datenblatt'), remove: z.boolean().optional() }, a => s.setCheck(a))
 
-  tool('bringup_checklist', 'Checkliste für die erste Inbetriebnahme der bestückten Platine: Sichtprüfung, Widerstand gegen GND, Labornetzteil mit Strombegrenzung, Sollspannungen mit Messort, Wärme, Funktion. estimated = true heißt geschätzt.', { format, section: z.number().int().min(1).max(20).optional().describe('nur dieser Abschnitt, vollständig (sonst höchstens 15 Schritte je Abschnitt)') }, a => s.bringupChecklist({ steps: 15, ...a }), true)
-  tool('price_compare', 'Preise mehrerer Fertiger für diese Platine als Richtwert (US-Dollar, Spanne min–max, kein Angebot): Platine, Bestückung, Versand je Stückzahl und was der Fertiger nicht kann. Bauteilkosten sind nicht enthalten.',
+  tool('bringup_checklist', 'Checkliste für die erste Inbetriebnahme der bestückten Platine: Sichtprüfung, Widerstand gegen GND, Labornetzteil mit Strombegrenzung, Sollspannungen mit Messort, Wärme, Funktion. estimated = true heißt geschätzt.', { format, section: z.number().int().min(1).max(20).optional().describe('nur dieser Abschnitt, vollständig (sonst 15 Schritte je Abschnitt)') }, a => s.bringupChecklist({ steps: 15, ...a }), true)
+  tool('price_compare', 'Preise mehrerer Fertiger für diese Platine als Richtwert (US-Dollar, kein Angebot): Platine, Bestückung, Versand je Stückzahl, ohne Bauteilkosten.',
     { format, quantities: z.array(z.number().int().min(1).max(100000)).max(8).optional().describe('Stückzahlen, Standard [1,5,10,50,100]'), finish: z.enum(['hasl', 'enig']).optional().describe('Oberfläche'), lead: z.enum(['std', 'fast', 'express']).optional().describe('Lieferzeit-Klasse'), assembly: z.boolean().optional().describe('Bestückung einrechnen, Standard ja'), extended_parts: z.number().int().min(0).max(500).optional().describe('Zahl verschiedener JLC-Extended-Teile (Rüstgebühr)') }, a => s.priceCompare(a), true)
 
   // Regeln
@@ -218,36 +229,46 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
     { net: z.string(), color }, a => s.setNetColor(a))
 
   // Autonomer Entwurf: vom Wunsch bis zu den Fertigungsdaten
-  const reqShape = z.record(z.string(), z.unknown()).optional().describe('Anforderungen als Objekt: name, summary, power {source usb|dc|battery, vMin, vMax}, rails [V], mcu (' + MCU_IDS.join('|') + ' – baubar nur, was list_capabilities unter controllers_available nennt), features [wifi, usb-serial, can, rs485, i2c, motor, led, load, lipo, crystal], counts {led, load, motor, input, button}, extras [protect, vsense, pwrled, button, signal, preamp, sma, inputs, busprotect], loadCurrent (A je Lastausgang), switchSide low|high (low = Minus schalten, high = Plus schalten), pwm true|false, motorVoltage (V), board {w, h, layers}, qty')
-  const answersShape = z.record(z.string(), z.string()).optional().describe('Antworten des Nutzers auf Rückfragen: Feld aus open_questions → seine Antwort im Wortlaut, z. B. {"mcuAlt": "ESP32-S3 stattdessen", "loadCurrent": "bis 3 A"}. Bleiben für diesen Wunsch gemerkt.')
-  const dropShape = z.array(z.string()).optional().describe('„Fehlt im Baukasten"-Punkte aus blocking, ohne die der Nutzer ausdrücklich bauen will (Stichwort vor dem Doppelpunkt, z. B. ["Display"]); sie bleiben in coverage als nicht umgesetzt stehen.')
-  tool('plan_design', 'Neuen Entwurf planen, ändert nichts: aus dem Satz des Nutzers und/oder Anforderungen Bausteine, Pinbelegung, Ströme, Größe und Entscheidungen mit Begründung bestimmen. blocking verhindert den Bau, open_questions gehören dem Nutzer gestellt (Antworten über answers); supply erklärt, woher jede Spannung kommt.',
-    { text: z.string().optional().describe('Wunsch in Worten, z. B. "ESP32 mit CAN und 2 Relais, 24 V" – der Satz des Nutzers, unverändert'), requirements: reqShape, answers: answersShape, drop_missing: dropShape }, a => s.planDesign(a), true)
+  const reqText = 'Anforderungen als Objekt: name, summary, power {source usb|dc|battery, vMin, vMax}, rails [V], mcu (' + MCU_IDS.join('|') + '), features [wifi, usb-serial, can, rs485, i2c, motor, led, load, lipo, crystal], counts {led, load, motor, input, button}, extras [protect, vsense, pwrled, button, signal, preamp, sma, inputs, busprotect], loadCurrent (A je Lastausgang), switchSide low|high (Minus|Plus schalten), pwm, motorVoltage, motorCurrent, railCurrent (A an der Schiene), board {w, h, layers}, qty'
+  const reqShape = (t = 'wie bei plan_design') => z.record(z.string(), z.unknown()).optional().describe(t)
+  const answersShape = z.record(z.string(), z.string()).optional().describe('Antworten des Nutzers im Wortlaut: field → Antwort, z. B. {"mcuAlt": "ESP32-S3 stattdessen"}; bleiben für diesen Wunsch gemerkt')
+  const dropShape = z.array(z.string()).optional().describe('fehlende Bausteine, ohne die der Nutzer ausdrücklich bauen will, z. B. ["Display"]')
+  const approval = z.enum(['confirmed', 'decide']).optional().describe('nur nach Aussage des Nutzers: confirmed = hat die Annahmen gesehen und zugestimmt, decide = sagte „entscheide selbst"')
+  /** eigenständig hat text: '' keine Sonderbedeutung – die App sagt damit, dass sie selbst schon gefragt hat */
+  const own = <T extends { text?: string }>(a: T): T => { if (hooks.live || a.text !== '') return a; const { text: _, ...rest } = a; return rest as T }
+  tool('plan_design', 'Neuen Entwurf planen, ändert nichts: aus dem Satz des Nutzers Bausteine, Ströme, Größe und Entscheidungen bestimmen. open_questions und assumptions gehören dem Nutzer vorgelegt, ready false = noch nicht bauen; coverage sagt, was vom Wunsch umgesetzt, angenommen und offen ist, mit Weg von Hand.',
+    { text: z.string().optional().describe('der Satz des Nutzers, unverändert'), requirements: reqShape(reqText), answers: answersShape, drop_missing: dropShape, approval, detail: z.boolean().optional().describe('true = Entscheidungen mit Begründung und Risiken') }, a => s.planDesign(own(a)), true)
   tool('suggest_design', 'Passende Ergänzungen zum Wunsch vorschlagen (Schutz, Messung, Taster, Busschutz …), je mit Grund, Nutzen und Mehrkosten je Platine. pick/drop übernimmt die Auswahl und liefert die ergänzten Anforderungen für plan_design; ändert das Projekt nicht.',
-    { text: z.string().optional(), requirements: reqShape, answers: answersShape, pick: z.array(z.string()).optional().describe('ids, die dazukommen sollen (asked muss nicht wiederholt werden; Voraussetzungen kommen mit)'), drop: z.array(z.string()).optional().describe('ids, die weg sollen – auch ausdrücklich gewünschte (asked); was davon abhängt, geht mit') }, a => s.suggestDesign(a), true)
-  tool('build_design', 'Den geplanten Entwurf vollständig bauen: Schaltplan, Platine, Platzierung, Flächen, Netzklassen und Verlegen. Ersetzt das offene Projekt; ohne Angaben gilt der letzte plan_design. Dauert einige Sekunden bis etwa eine Minute, danach view_board und score_design.',
-    { text: z.string().optional(), requirements: reqShape, answers: answersShape, drop_missing: dropShape, route: z.boolean().optional().describe('false = nicht verlegen (Standard: verlegen)') }, a => s.buildDesign(a), 'replace')
-  tool('score_design', 'Entwurf bewerten: 0–100 Punkte (verlegt, Regeln, Entwurf, Bestellbarkeit, EMV, Kosten, Strom), harte Sperren und die wichtigsten Verbesserungen. Nicht Geprüftes bringt keine Punkte (checked), eine verletzte Sperre halbiert sie. Zum Vergleichen vor und nach einer Änderung.',
+    { text: z.string().optional(), requirements: reqShape(), answers: answersShape, pick: z.array(z.string()).optional().describe('ids, die dazukommen sollen (Voraussetzungen kommen mit)'), drop: z.array(z.string()).optional().describe('ids, die weg sollen – auch ausdrücklich gewünschte') }, a => s.suggestDesign(a), true)
+  tool('build_design', 'Den freigegebenen Entwurf bauen: Schaltplan, Platine, Platzierung, Flächen, Netzklassen, Verlegen. Ersetzt das offene Projekt; ohne Angaben gilt der letzte plan_design. Lehnt ab, solange Pflichtfragen offen oder die Annahmen nicht freigegeben sind (approval). Bis etwa eine Minute.',
+    { text: z.string().optional(), requirements: reqShape(), answers: answersShape, drop_missing: dropShape, approval, route: z.boolean().optional().describe('false = nicht verlegen') }, a => s.buildDesign(own(a)), 'replace')
+  tool('design_status', 'Wo steht der Entwurf? Stufe 1 bis 10, erfüllte Bedingungen, was fehlt, Regeln der Stufe und genau ein nächster Schritt.', {}, () => s.designStatus(), true)
+  tool('score_design', 'Layoutnote 0–100 (Versorgung, Stützkondensatoren, Paare, Rückstrom, Führung, Anordnung) mit Urteil, Sperren und Verbesserungen. Zum Vergleichen vor und nach einer Änderung.',
     { qty: z.number().int().min(1).max(100000).optional().describe('Stückzahl für den Preis, Standard aus dem Plan bzw. 5') }, a => s.scoreDesign(a), true)
-  tool('export_fab', 'Fertigungsdaten erzeugen und prüfen: Gerber, Bohrdaten, Stückliste und Bestückungsliste für JLCPCB als ZIP, dazu Projekt und Bericht. Schreibt nur in freigegebene Ordner, bestellt nichts; ok gilt nur, wenn nichts gegen die Bestellung spricht; do_not_order, blockers und checks_failed dem Nutzer nennen.',
+  tool('critique_board', 'Bild der Platine mit nummerierten Schwachstellen; je Nummer Grund und die Aufrufe (fix), die sie beheben. Nach build_design und jeder Runde Nachbessern.',
+    { limit: z.number().int().min(1).max(30).optional().describe('Standard 12'), layer: z.string().optional().describe('wie view_board') }, a => s.critiqueBoard(a), true)
+  tool('release_check', 'Schlussprüfung vor der Bestellung, das maßgebliche Urteil: Auftrag, Sperren, Layout, Bestellung, was der Nutzer bestätigen muss und was nicht geprüft ist. Ohne „bestellfertig" hier nie „fertig" sagen.',
+    { qty: z.number().int().min(1).max(100000).optional() }, a => s.releaseCheck(a), true)
+  tool('export_fab', 'Fertigungsdaten erzeugen und prüfen: Gerber, Bohrdaten, Stück- und Bestückungsliste für JLCPCB als ZIP, dazu Projekt und Bericht. Bestellt nichts; vorher release_check. do_not_order, blockers und checks_failed dem Nutzer nennen.',
     { folder: z.string().optional().describe('Zielordner (freigegeben); Standard: neuer Ordner Name-Datum in Dokumente/BoardLab'), qty: z.number().int().min(1).max(100000).optional().describe('Stückzahl für den Preis'), report: z.string().max(200000).optional().describe('Bericht als Markdown, wird als Bericht.md abgelegt'), overwrite: z.boolean().optional().describe('true = vorhandene fremde Dateien im Zielordner ersetzen – nur, wenn der Nutzer das will') }, a => s.exportFab(a), 'files')
-  tool('check_fab_package', 'Fertiges Fertigungspaket (ZIP aus einem beliebigen Programm oder BoardLab-Freigabebündel) zurücklesen und mit der offenen Platine vergleichen: Lagen, Bohrungen, Netze, Stück- und Bestückungsliste. Ändert und schreibt nichts. not_checked heißt nicht geprüft, nicht „in Ordnung“; board_defects sind Mängel der Platine, nicht der Dateien.',
+  tool('check_fab_package', 'Fertiges Fertigungspaket (ZIP) zurücklesen und mit der offenen Platine vergleichen: Lagen, Bohrungen, Netze, Stück- und Bestückungsliste. Ändert nichts. board_defects sind Mängel der Platine, nicht der Dateien.',
     { path: z.string().describe('ZIP mit den Fertigungsdaten, in einem freigegebenen Ordner') }, a => s.checkFabPackage(a), true)
   tool('thermal_compare', 'Gemessene Temperaturen (Wärmebildkamera, Thermoelement) mit der Wärmerechnung vergleichen: Abweichung je Messpunkt in K und %. calibrate schlägt angepasste Modellwerte vor, apply_calibration übernimmt sie ins Projekt.',
     {
-      points: z.array(z.object({ ref: z.string().optional(), x: z.number().optional(), y: z.number().optional(), side: z.enum(['top', 'bottom']).optional(), target: z.enum(['case', 'board']).optional().describe('Bauteil: Oberseite des Gehäuses (Standard; verglichen wird mit der gerechneten Oberseite, nicht mit der Sperrschicht) oder Platine (auf der Bestückungsseite neben dem Gehäuse, sonst gegenüber)'), method: z.enum(['camera', 'contact']).optional().describe('womit gemessen: camera = Wärmebildkamera (Standard), contact = Thermoelement oder Fühler; bestimmt Messunsicherheit und ob blankes Metall zählt'), temp_c: z.number().min(-60).max(600).describe('gemessen in °C'), ambient_c: z.number().min(-60).max(150).describe('Umgebung bei der Messung in °C'), minutes: z.number().min(0).optional().describe('Betriebsdauer bis zur Messung; fehlt = eingeschwungen'), when: z.string().optional(), condition: z.string().optional(), current_a: z.number().optional(), emissivity: z.number().min(0.01).max(1).optional(), surface: z.enum(['case', 'mask', 'copper', 'tape', 'other']).optional(), note: z.string().optional() })).optional(),
+      points: z.array(z.object({ ref: z.string().optional(), x: z.number().optional(), y: z.number().optional(), side: z.enum(['top', 'bottom']).optional(), target: z.enum(['case', 'board']).optional().describe('Oberseite des Gehäuses (Standard, nicht die Sperrschicht) oder Platine (neben dem Gehäuse bzw. gegenüber)'), method: z.enum(['camera', 'contact']).optional().describe('camera = Wärmebildkamera (Standard), contact = Thermoelement oder Fühler'), temp_c: z.number().min(-60).max(600).describe('gemessen in °C'), ambient_c: z.number().min(-60).max(150).describe('Umgebung bei der Messung in °C'), minutes: z.number().min(0).optional().describe('Betriebsdauer bis zur Messung; fehlt = eingeschwungen'), when: z.string().optional(), condition: z.string().optional(), current_a: z.number().optional(), emissivity: z.number().min(0.01).max(1).optional(), surface: z.enum(['case', 'mask', 'copper', 'tape', 'other']).optional(), note: z.string().optional() })).optional(),
       save_points: z.boolean().optional().describe('points im Projekt speichern (ersetzt die bisherigen)'),
       powers: z.record(z.string(), z.number().min(0)).optional().describe('eigene Verlustleistung je Bauteil in W'),
       ambient_c: z.number().min(-60).max(150).optional().describe('Umgebung der Rechnung, Standard 25 °C'),
       use_calibration: z.boolean().optional().describe('übernommene Kalibrierung des Projekts verwenden (Standard ja)'),
       calibrate: z.boolean().optional().describe('Vorschlag rechnen (dauert länger)'), apply_calibration: z.boolean().optional().describe('Vorschlag ins Projekt übernehmen'), format
     }, a => s.thermalCompare(a))
-  tool('hot_loop', 'Stromschleifen der Schaltregler prüfen: Weg mit springendem Strom, Fläche (mm²), Länge (mm) und Hinweise zum Verkleinern. Nicht sicher Erkanntes kommt als determinable: false mit Grund; Flächen-Richtwerte sind geschätzt.',
+  tool('hot_loop', 'Stromschleifen der Schaltregler prüfen: Weg mit springendem Strom, Fläche (mm²), Länge (mm) und Hinweise zum Verkleinern. determinable: false = nicht sicher erkannt; Flächen-Richtwerte sind geschätzt.',
     { ref: z.string().optional().describe('nur diesen Regler'), format }, a => s.hotLoop(a), true)
-  tool('connector_check', 'Stecker dieser Platine gegen den Stecker einer Gegenplatine prüfen: je Pin Netz und Funktion beidseitig, Kurzschluss, Spannungskonflikt, vertauschte Signale, Raster und Polzahl. Ohne other_path werden gespeicherte Verbindungen geprüft bzw. die Stecker aufgelistet.',
+  tool('connector_check', 'Stecker gegen den einer Gegenplatine prüfen: je Pin Netz und Funktion, Kurzschluss, Spannungskonflikt, vertauschte Signale, Raster und Polzahl. Ohne other_path werden gespeicherte Verbindungen geprüft bzw. die Stecker aufgelistet.',
     { other_path: z.string().optional().describe('Datei der Gegenplatine, wird nur gelesen'), ref: z.string().optional().describe('Stecker hier, z. B. "J1"'), other_ref: z.string().optional().describe('Stecker dort'), mode: z.enum(['straight', 'mirror', 'reverse', 'custom']).optional().describe('straight = gleiche Pinnummer (Standard), mirror = Reihen getauscht, reverse = 1 ↔ n, custom = nach map'), map: z.record(z.string(), z.string()).optional().describe('Pin hier → Pin dort, z. B. {"1": "2"}'), save: z.boolean().optional().describe('true = Verbindung im Projekt merken'), format },
     a => s.connectorCheck(a))
   registerCalcTools(tool, s)
   registerSimTools(tool, s)
+  s.toolNames = new Set(names)
   return names
 }

@@ -7,7 +7,8 @@ import { bomLines, cplCorrection, cplRow, cplRows, fpName, lcscOf, learnCplZero 
 import { FINISH_LABEL, MASK_LABEL, orderLines, setLook, type MaskKey } from '@core/edit/look'
 import { State, type Mark } from './fileList'
 import './orderPanel.css'
-import { assemblyKind, orderCheck, orderWaivable, pinOne, type OrderArea, type OrderExtra, type OrderLevel, type PartInfo } from '@core/export/order'
+import { assemblyKind, orderCheck, orderWaivable, pinOne, type OrderArea, type OrderExtra, type OrderLevel, type OrderResult, type PartInfo } from '@core/export/order'
+import { releaseState, type ReleaseState } from '@core/quality/release'
 import { drcWaivable } from '@core/drc'
 import { waiverEntries } from '@core/review/waiverReport'
 import { WaiveButton, WaivedList, WaiverManager } from './waiverUi'
@@ -34,6 +35,20 @@ function Areas({ list }: { list: OrderArea[] }) {
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+const VERDICT: Record<ReleaseState['verdict'], OrderLevel> = { bestellfertig: 'ok', 'fast fertig': 'warn', 'nicht fertig': 'stop' }
+/** Gesamturteil über der Ampel: Die Ampel sieht nur die Bestellung, das Urteil auch Sperren und Layout. Gerechnet wird erst, wenn die Ansicht steht. */
+function Verdict({ board, order }: { board: Board; order: OrderResult }) {
+  const [state, setState] = useState<ReleaseState | null | undefined>()
+  useEffect(() => { setState(undefined); const t = setTimeout(() => { try { setState(releaseState(board, { order })) } catch { setState(null) } }, 400); return () => clearTimeout(t) }, [board, order])
+  if (!state) return <p className="hint">{state === null ? 'Gesamturteil: nicht geprüft, die Rechnung ist ausgefallen.' : 'Gesamturteil wird gerechnet …'}</p>
+  const todo = [...state.blockers.map(g => `${g.title}: ${g.detail}`), ...state.todo]
+  return <>
+    <div className={`orderlight ${VERDICT[state.verdict]}`}><i /><div><b>Gesamturteil: {state.verdict}</b><span>Layoutnote {state.layout.score === null ? 'nicht bewertbar' : `${fmt(state.layout.score)} von 100`}{todo.length ? ` · ${plural(todo.length, 'offener Punkt', 'offene Punkte')}` : ''} · Auftrag hier nicht geprüft</span></div></div>
+    {todo.length > 0 && <details className="fold"><summary>Offene Punkte</summary><ul>{todo.map((x, i) => <li key={i}>{x}</li>)}</ul></details>}
+    <details className="fold"><summary>Vor dem Bestellen selbst bestätigen</summary><ul>{state.confirm.map((x, i) => <li key={i}>{x}</li>)}</ul></details>
+  </>
+}
 
 /** Bestellampel: eine Zeile Ergebnis, darunter jeder Punkt mit Sprung zur Stelle. */
 export function OrderLight({ board, go, onChange, suggestFiducials, editFields, simChecks, current, files }: { /** gerechnete Ströme aus „Strom & Wärme“ */ current?: OrderExtra['current']; /** Gegenprüfung der erzeugten Fertigungsdateien */ files?: OrderExtra['files']; board: Board; go?(tab: 'layout' | 'measure'): void; onChange?(b: Board): void; /** Ergebnis der Soll/Ist-Prüfungen (Messen → Prüfungen): nicht erfüllte erscheinen als Warnung */ simChecks?: OrderExtra['checks']; /** Passermarken vorschlagen (Bestückungsvorschau zeigt sie) */ suggestFiducials?(): void; editFields?(refs: string[]): void }) {
@@ -68,6 +83,7 @@ export function OrderLight({ board, go, onChange, suggestFiducials, editFields, 
   }
   return (
     <>
+      <Verdict board={board} order={res} />
       <h2>Bestellampel</h2>
       <div className={`orderlight ${res.level}`}><i /><div><b>{orderHead(res.level, res.areas)}</b><span>{bare ? 'Nur die blanke Platine' : `${res.assembled} Bauteile werden bestückt`}{!bare && res.byHand ? `, ${res.byHand} von Hand` : ''} · {plural(res.items.filter(i => i.level === 'stop').length, 'Sperre', 'Sperren')}, {plural(res.items.filter(i => i.level === 'warn').length, 'Punkt', 'Punkte')} zum Ansehen · {cover.checked.toLocaleString('de-DE')} geprüft, {cover.open.toLocaleString('de-DE')} nicht geprüft</span></div></div>
       {canBare && <label className="check line" title="Teilenummern, Lagerbestand und Drehung zählen dann nicht"><input type="checkbox" checked={bare} onChange={e => setBare(e.target.checked)} />Nur blanke Platine bestellen, selbst bestücken</label>}
