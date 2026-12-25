@@ -197,7 +197,7 @@ export class Session {
   /** Zeitpunkt, bis zu dem der ganze laufende Aufruf rechnen darf (ms); 0 = nur die Grenze je Verlegelauf */
   deadline = 0
   /** Verlegen anhalten: Abbruch, Zeit des Aufrufs um, oder dieser Lauf (seit t0) dauert zu lange */
-  private stopRouting(t0: number) { return !!this.cancelled?.() || Date.now() > (this.deadline || t0 + ROUTE_MS) }
+  stopRouting(t0: number) { return !!this.cancelled?.() || Date.now() > (this.deadline || t0 + ROUTE_MS) }
   /** gesicherte Stände früherer Sitzungen (nur eigenständiger Server, sitzung.ts) */
   earlier?: { hint: () => string; open: (which: string) => string }
   mark(): Kept {

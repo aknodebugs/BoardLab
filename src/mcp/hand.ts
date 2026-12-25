@@ -333,12 +333,15 @@ export function rerouteTool(s: Session, a: RerouteArgs) {
     const b = s.need(), ids = a.nets.map(n => s.net(n)), t0 = Date.now(), base = s.routing(b)
     const thin = a.width ? ids.filter(n => a.width! < (netRules(b)[n]?.trackWidth ?? rulesOf(b).trackWidth) - 1e-6) : []
     if (thin.length) throw new Error(`width ${de(a.width!)} mm liegt unter der Regel für ${thin.map(n => `${s.netName(n)} (${de(netRules(b)[n]?.trackWidth ?? rulesOf(b).trackWidth)} mm)`).join(', ')}. Erst set_net_rules mit kleinerer width für diese Netze, dann reroute_nets ohne width.`)
-    const r = reroute(b, ids, { ...base, ...(a.width ? { width: (n: number) => ids.includes(n) ? a.width! : base.width(n) } : {}), passes: 3, shouldStop: () => Date.now() - t0 > 50_000, onProgress: p => s.step?.(`Durchgang ${p.pass} von ${p.passes}, ${p.step}`) })
+    const r = reroute(b, ids, { ...base, ...(a.width ? { width: (n: number) => ids.includes(n) ? a.width! : base.width(n) } : {}), passes: 3, shouldStop: () => s.stopRouting(t0), onProgress: p => s.step?.(`Durchgang ${p.pass} von ${p.passes}, ${p.step}`) })
     const set = new Set(r.nets), before = lengthOf(b, set), cost = (x: typeof before) => x.open * 1000 + x.length_mm + 4 * x.vias
+    // Bahnen unter der verlangten Breite und Paare, die nicht zusammen laufen, sind Mängel: Ein Umweg, der sie behebt, ist kein Rückschritt
+    const thinLen = (x: Board) => x.tracks.reduce((q, t) => q + (set.has(t.net) && t.w < base.width(t.net) - 1e-6 ? Math.hypot(t.a.x - t.b.x, t.a.y - t.b.y) : 0), 0)
+    const paired = (rulesOf(b).diffPairs ?? []).some(p => ids.includes(s.net(p.p)) && ids.includes(s.net(p.n)))
     if (r.changed) s.commit(r.board)
     let after = lengthOf(s.need(), set), kept = r.changed
     // gleich viel verbunden, aber deutlich länger: der alte Weg war besser (nicht, wenn eine andere Breite verlangt ist)
-    if (kept && !a.width && before.open === after.open && cost(after) > cost(before) * 1.05 + 1) { s.board = b; kept = false }
+    if (kept && !a.width && before.open === after.open && thinLen(s.need()) >= thinLen(b) - 1 && cost(after) > cost(before) * (paired ? 1.4 : 1.05) + 1) { s.board = b; kept = false }
     const left = lengthOf(s.need(), set).open; if (!kept && !r.changed) after = lengthOf(r.board, set)
     return { nets: r.nets.map(n => s.netName(n)), changed: kept, before, after, ...(kept ? {} : { note: 'Die neue Verlegung wäre nicht besser, die alte bleibt. Erst die Bauteile näher zusammen oder den Weg freiräumen (place_parts), dann erneut – oder add_track von Hand.' }), next: left ? `Noch ${left} offen: Bauteile verschieben (place_parts) oder andere Netze im Weg mit in nets nehmen.` : 'Mit view_board (nets) ansehen.' }
   })
