@@ -10,6 +10,8 @@ import { fileIn } from '../net/incoming'
 import { defaultSettingsFile, readSettings, updateSettings } from '../net/settings'
 import { setupAssistant } from './assistant'
 import { setupClaude } from './claudeIpc'
+import { setupLiveView } from './liveView'
+import { liveFile } from '../net/liveView'
 import { setupUpdater } from './update'
 import { findGrundbibliothek, isGrundbibliothek, libraryDataDir } from '../net/grundbibliothek'
 import { setAppLibraryDir } from '../mcp/session'
@@ -360,6 +362,8 @@ app.whenReady().then(() => {
   })
   setupAssistant(() => mainWin, () => readSettings(settingsFile))
   try { setupClaude(() => mainWin, () => readSettings(settingsFile)) } catch (e) { console.error('Claude-Einrichtung:', e) }
+  // Live zusehen bei Claude: nur die echte Anwendung meldet sich an (oder ein Test mit eigener Datei)
+  setupLiveView(() => mainWin, /^boardlab$/i.test(app.getName()) || process.env.BOARDLAB_LIVE_FILE ? liveFile() : '')
   // Ein Fehler in der Update-Einrichtung darf nie das Fenster verhindern
   // Die mitgelieferte Grundbibliothek liegt absichtlich im Programmordner und kommt mit jedem Update neu – sie darf die
   // Warnung „Bibliothek liegt im Programmordner" nicht auslösen, darum bekommt die Update-Prüfung dann keinen Ordner.

@@ -110,7 +110,9 @@ export const TOPICS: HelpTopic[] = [
       { list: ['Platinen in allen Formaten öffnen, die BoardLab liest, und sie als Bild ansehen: Lagen, Bezeichner, offene Verbindungen, mit Maßstab.', 'Prüfen, rechnen, simulieren, verlegen und Fertigungsdaten schreiben.', 'Deine Originaldateien bleiben unverändert. Änderungen landen erst beim Speichern in einer `.boardlab`-Datei. Hast du diese inzwischen in BoardLab gespeichert, überschreibt Claude sie nicht ungefragt.', 'PDF-Datenblätter liest Claude nur aus freigegebenen Ordnern.', 'Netzwerkpfade der Form `\\\\Rechner\\Freigabe` öffnet es nicht. Als Laufwerk verbundene Ordner gehen.'] },
       { h: 'Zweiter Weg: Datei zum Doppelklicken' },
       { p: 'Die Datei `BoardLab-Claude-….mcpb` installiert die Claude-Desktop-App als Erweiterung, auch auf einem Rechner ohne BoardLab. Auf einem Rechner nur einen der beiden Wege benutzen, sonst erscheinen alle Werkzeuge doppelt.' },
-      { tip: 'Claude arbeitet über diese Verbindung an einer eigenen Kopie im Hintergrund, nicht im offenen Fenster. Für das offene Projekt gibt es den Assistenten in BoardLab.' },
+      { h: 'Live zusehen' },
+      { list: ['Ist BoardLab offen, während Claude arbeitet, zeigt das Fenster jeden Stand mit: Schaltplan, Bauteile, Leiterbahnen. Oben steht, was Claude gerade tut.', 'Ist noch kein Projekt offen, beginnt das von selbst. Sonst erscheint ein Hinweis mit **Live ansehen**; dein offenes Projekt bleibt, bis du klickst.', 'Änderst du selbst etwas oder klickst auf **Nicht mehr folgen**, gehört der gezeigte Stand dir. Claude arbeitet an seiner Kopie weiter und übernimmt deine Änderung nicht.', 'Claude und BoardLab brauchen dafür beide die neue Fassung. Nach einem Update Claude neu starten.'] },
+      { tip: 'Claude arbeitet über diese Verbindung an einer eigenen Kopie, das Fenster sieht nur zu. Soll Claude direkt an deinem offenen Projekt arbeiten, nimm den Assistenten in BoardLab.' },
       { warn: 'Gerechnet wird auf deinem Rechner. Was Claude von einer Platine liest, wird aber wie jede Nachricht im Gespräch an Claude übertragen.' }
     ],
     see: ['assistant', 'start']

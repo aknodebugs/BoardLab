@@ -145,7 +145,15 @@ const grundSearchNote = () => isGrundbibliothek(libraryDir())
 /** Gedächtnis einer Sitzung für den Neustart des Arbeits-Threads (Session.exportMemo/importMemo); reine Daten (Map/Set). */
 export interface SessionMemo { lastWish: string; lastArgs: unknown; decisions: Map<string, { answers: Map<string, string>; dropped: Set<string> }>; chosen: Map<string, Set<string>> }
 export class Session {
-  board: Board | null = null
+  private now: Board | null = null
+  get board(): Board | null { return this.now }
+  set board(b: Board | null) { if (b === this.now) return; this.now = b; if (b) this.onBoard?.(b) }
+  /** Zusehen (server.ts): jeder neue Stand, beim Verlegen auch die Zwischenstände. Darf nichts am Stand ändern. */
+  onBoard?: (b: Board) => void
+  /** zählt hoch, wenn ein anderes Projekt geöffnet oder begonnen wird */
+  docs = 0
+  /** Stand, der genau so in file steht */
+  savedBoard: Board | null = null
   file = ''
   /** Dateizugriff; ohne Angabe nur für Aufrufe aus eigenem Code – registerTools setzt für eine KI immer die engen Regeln */
   files: Files = openFiles()
@@ -217,7 +225,7 @@ export class Session {
     if (!(w >= 3 && h >= 3 && w <= 1500 && h <= 1500)) throw new Error('Breite und Höhe müssen zwischen 3 und 1500 mm liegen.')
     let b = emptyBoard(a.name.trim() || 'Entwurf', w, h)
     if (a.layers && a.layers !== 2) { const r = setLayerCount(b, { n: a.layers }); if (!r.ok) throw new Error(r.why); b = r.board }
-    this.board = b; this.file = ''; this.files.project = ''; this.built = null; this.planFor = null
+    this.docs++; this.board = b; this.file = ''; this.files.project = ''; this.built = null; this.planFor = null
     return this.summary()
   }
   /** Lagenzahl ändern (oder nur vorab ansehen) */
@@ -261,7 +269,8 @@ export class Session {
     const p = demo ? resourcePath('demo') : this.files.read(a.path, 'board')
     if (!p) throw new Error('Die Beispielplatine ist hier nicht dabei.')
     const b = this.load(p, a.board)
-    this.board = b; this.file = demo ? '' : p; this.built = null; this.planFor = null
+    this.docs++; this.board = b; this.file = demo ? '' : p; this.built = null; this.planFor = null
+    this.savedBoard = /\.boardlab$/i.test(this.file) ? b : null
     // der Ordner des offenen Projekts darf beschrieben werden (.boardlab daneben, Fertigungsdaten)
     this.files.project = demo ? '' : dirname(p)
     if (!demo) this.files.keep(p)
@@ -275,7 +284,7 @@ export class Session {
     if (!p) p = join(this.files.home(), safeName(b.name) + '.boardlab')
     if (!/\.boardlab$/i.test(p)) p = join(dirname(p), boardName(basename(p))) + '.boardlab' // Originaldateien werden nie überschrieben
     p = this.files.target(p, ['.boardlab'], a.overwrite)
-    this.files.write(p, saveProject(b)); this.file = p; if (!this.files.project) this.files.project = dirname(p)
+    this.files.write(p, saveProject(b)); this.file = p; this.savedBoard = b; if (!this.files.project) this.files.project = dirname(p)
     return { saved: p, hint: 'In BoardLab über „Öffnen…" laden (oder Doppelklick auf die Datei).' }
   }
   summary() {
@@ -1064,7 +1073,8 @@ export class Session {
     const t0 = Date.now()
     const r = routeAll(b, {
       ...this.routing(b), nets: ids, passes: a.passes ?? 3, shouldStop: () => Date.now() - t0 > ROUTE_MS,
-      onProgress: p => this.step?.(`Durchgang ${p.pass} von ${p.passes}, ${p.step}${p.open >= 0 ? `, noch ${p.open} offen` : ''}`)
+      onProgress: p => this.step?.(`Durchgang ${p.pass} von ${p.passes}, ${p.step}${p.open >= 0 ? `, noch ${p.open} offen` : ''}`),
+      onBoard: x => this.onBoard?.(x)
     })
     this.commit(r.board)
     const left = checkLayout(this.need()).airwires

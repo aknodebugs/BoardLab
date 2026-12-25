@@ -50,7 +50,8 @@ function CorrectBox({ question, answer, onDone }: { question: string; answer: st
   </div>
 }
 
-const TOOL_LABEL: Record<string, string> = {
+export const TOOL_LABEL: Record<string, string> = {
+  open_project: 'Projekt öffnen', save_project: 'Projekt speichern', plan_design: 'Entwurf planen', build_design: 'Entwurf bauen', auto_place: 'Bauteile platzieren', score_design: 'Entwurf bewerten', export_fab: 'Fertigungsdaten schreiben', add_pour: 'Kupferfläche', suggest_design: 'Ergänzungen vorschlagen', list_capabilities: 'Baukasten ansehen',
   project_summary: 'Projekt ansehen', new_project: 'Neues Projekt', set_layers: 'Lagen ändern', add_inner_planes: 'Innenlagen füllen',
   search_library: 'Bibliothek durchsuchen', get_symbol: 'Symbol lesen', get_footprint: 'Footprint lesen',
   list_blocks: 'Bausteine ansehen', place_block: 'Baustein setzen', schematic_add_part: 'Bauteil in den Schaltplan', schematic_connect: 'Verbinden',

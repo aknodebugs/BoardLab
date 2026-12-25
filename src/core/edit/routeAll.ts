@@ -33,6 +33,8 @@ export interface RouteAllOptions {
   onPass?: (pass: number, open: number) => void
   /** Fortschritt vor jedem Schritt (Netz, Anbinden, Füllen) und am Ende mit done = total */
   onProgress?: (p: RouteProgress) => void
+  /** Rohstand nach jedem Schritt, nur zum Zusehen: Flächen sind noch nicht neu gefüllt, der Durchgang muss nicht der beste sein */
+  onBoard?: (b: Board) => void
   /** zwischen den Schritten abgefragt: true = aufhören und das bis dahin Verlegte zurückgeben (stopped) */
   shouldStop?: () => boolean
   /** nach jedem Durchgang, der besser ist als die bisherigen: so sähe das Ergebnis bei einem Stopp jetzt aus */
@@ -133,16 +135,18 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
       // trägt kein Via den Strom: zuerst auf einer Lage, was dann noch offen ist, mit Via
       if (o.layerFirst?.(n)) b = routeNet(b, n, { w: o.width(n), via, vias: false }).board
       b = routeNet(b, n, { w: o.width(n), via }).board
+      o.onBoard?.(b)
     }
     for (const s of ord) {
       if (!step(s === '#fan' ? 'Pads an Flächen anbinden' : s.replace('~', ''), steps - k++)) break
-      if (s === '#fan') { for (const p of new Set([...planes, ...promoted])) { const r = fanout(b, p, { w: Math.min(o.width(p), 0.4), via: o.via }); b = r.board; fan += r.added } continue }
+      if (s === '#fan') { for (const p of new Set([...planes, ...promoted])) { const r = fanout(b, p, { w: Math.min(o.width(p), 0.4), via: o.via }); b = r.board; fan += r.added } o.onBoard?.(b); continue }
       const n = byName.get(s.replace('~', '')); if (n === undefined) continue
       // schmal nur als Notbehelf: wo die Sollbreite Platz hat, wird die schmal gefundene Bahn breit (full)
       for (const w of s.endsWith('~') ? narrow(0.25) : narrow(o.width(n))) {
         if (o.layerFirst?.(n)) { const r1 = routeNet(b, n, { w, via: o.viaFor?.(n) ?? o.via, full: o.width(n), vias: false }); b = r1.board; if (!r1.open) break }
         const r = routeNet(b, n, { w, via: o.viaFor?.(n) ?? o.via, full: o.width(n) }); b = r.board; if (!r.open) break
       }
+      o.onBoard?.(b)
     }
     // gestoppt: nur noch aufräumen und füllen, kein Nachbessern der Flächen mehr
     const cut = halted || !step('Flächen füllen und anbinden', 1)

@@ -1,5 +1,6 @@
 // Dateizugriff: in Electron über den Hauptprozess, im Browser über Datei-Dialog/Download.
 import type { UpdateSettings, UpdateStatus } from '../../update/types'
+import type { LiveMeta } from '../../net/liveView'
 import type { Suggestion } from '../../core/design/suggest'
 import { docTracker } from '../../assistant/entwurf'
 import { BOARD_EXTENSIONS } from '@core/importBoard'
@@ -33,6 +34,7 @@ interface Api {
   chooseLibrary?(): Promise<LibraryInfo | null>
   backup?: { write(name: string, text: string, slot?: BackupSlot): Promise<void>; read(slot?: BackupSlot): Promise<Backup | null>; clear(slot?: BackupSlot): Promise<void> }
   chat?: ChatApi
+  view?: ViewApi
   live?: { onRequest(cb: (req: LiveRequest) => void): () => void; reply(id: number, payload: unknown): void }
   update?: UpdateApi
 }
@@ -294,6 +296,13 @@ export const chooseLibrary = async (): Promise<LibraryInfo | null> => (await api
 
 /** Update von GitHub (nur in der Desktop-Anwendung). */
 export const updateApi: UpdateApi | null = api?.update ?? null
+
+/** Live zusehen, während Claude außerhalb der Anwendung arbeitet (nur Desktop, claudeView.tsx) */
+export interface ViewApi {
+  list(): Promise<LiveMeta[]>; follow(id: number): Promise<void>; /** Stand ist gezeigt, der nächste darf kommen */ done(id: number): void
+  onList(cb: (l: LiveMeta[]) => void): () => void; onBoard(cb: (f: { id: number; doc: number; text: string }) => void): () => void
+}
+export const viewApi: ViewApi | null = api?.view ?? null
 
 /** Assistent (nur in der Desktop-Anwendung): Gespräch über Claude Code mit dem Abo des Nutzers. */
 export const chatApi: ChatApi | null = api?.chat ?? null

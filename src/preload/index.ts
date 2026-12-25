@@ -97,6 +97,14 @@ contextBridge.exposeInMainWorld('boardlab', {
     openBundle: (): Promise<string> => ipcRenderer.invoke('claude:openBundle'),
     reveal: (file: string): Promise<boolean> => ipcRenderer.invoke('claude:reveal', file)
   },
+  // Live zusehen, während Claude außerhalb mit den BoardLab-Werkzeugen arbeitet (src/main/liveView.ts)
+  view: {
+    list: (): Promise<unknown> => ipcRenderer.invoke('view:list'),
+    follow: (id: number): Promise<void> => ipcRenderer.invoke('view:follow', id),
+    done: (id: number) => ipcRenderer.send('view:done', id),
+    onList: (cb: (l: unknown) => void) => { const h = (_e: unknown, l: unknown) => cb(l); ipcRenderer.on('view:list', h); return () => { ipcRenderer.removeListener('view:list', h) } },
+    onBoard: (cb: (f: unknown) => void) => { const h = (_e: unknown, f: unknown) => cb(f); ipcRenderer.on('view:board', h); return () => { ipcRenderer.removeListener('view:board', h) } }
+  },
   live: {
     onRequest: (cb: (req: unknown) => void) => { const h = (_e: unknown, req: unknown) => cb(req); ipcRenderer.on('live:req', h); return () => { ipcRenderer.removeListener('live:req', h) } },
     reply: (id: number, payload: unknown) => ipcRenderer.send('live:res', id, payload)

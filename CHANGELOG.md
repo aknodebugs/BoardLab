@@ -3,6 +3,10 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.8.1
+
+- **Claude live zusehen:** Arbeitet Claude in der Claude-App oder in Claude Code mit BoardLab, zeigt das offene BoardLab-Fenster jeden Schritt mit, auch das Verlegen Netz für Netz. Ohne offenes Projekt beginnt das von selbst, sonst nach einem Klick auf „Live ansehen“. Nach dem Update Claude einmal neu starten; wer die Claude-Erweiterung als Datei installiert hat, installiert die neue Fassung.
+
 ## 0.8.0
 
 ### Bitte prüfen: Fehler, die schon bestellte Platinen oder gebaute Gehäuse betreffen

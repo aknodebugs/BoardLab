@@ -1,0 +1,11 @@
+.claudestrip { display: flex; align-items: center; gap: 10px; flex: none; box-sizing: border-box; height: 34px; margin: 0 var(--gap) 6px; padding: 0 4px 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-m); background: var(--panel3); color: var(--text); font-size: 12.5px; }
+.claudestrip i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
+.claudestrip.busy i { background: var(--ok); animation: claudepulse 1.2s ease-in-out infinite; }
+.claudestrip b { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.claudestrip .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-variant-numeric: tabular-nums; }
+.claudestrip button { flex: none; height: 26px; min-height: 0; padding: 0 10px; }
+/* Layout und Schaltplan liegen über der Arbeitsfläche und müssen der Leiste Platz lassen */
+.app.claudelive .layoutview:not(.schfull) { top: calc(var(--top) + 40px); }
+.app.hashead.claudelive .layoutview:not(.schfull) { top: calc(var(--top) + 74px); }
+@keyframes claudepulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .claudestrip.busy i { animation: none; } }
