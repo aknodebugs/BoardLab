@@ -20,6 +20,8 @@ import { freeWidth, freeWidthNet, refillZones } from '../edit/pour'
 import { ipc2221Width } from '../checks'
 import { netCurrents, viaCurrent } from '../current/ampacity'
 import { GND_RE } from '../netNames'
+import { rulesOf } from '../rules'
+import { buildRouteGrid } from '../edit/pathfind'
 import { isConnector, mouthOf, placeBoxOf, placeGroups, type PlaceJoin, type Side } from './place'
 
 /** Ab dieser Strombreite (mm, 35 µm außen, 10 K) wird ein Netz als Fläche geführt statt als Leiterbahn. */
@@ -30,6 +32,14 @@ export const TAP_WIDTH = 0.4
 export const STAGE_VIA = { d: 1.0, drill: 0.5 }
 /** Schraubklemmen (Bohrung ab 1,2 mm) werden an Masseflächen voll angebunden */
 export const SOLID_DRILL = 1.2
+
+/** Kleinste Pad-Teilung (mm), ab der ein Teil ohne Transistor-Bezeichner als Schalter einer Leistungsfläche gilt (Richtwert) */
+export const STAGE_PITCH = 1
+const padPitch = (f: Footprint) => {
+  let d = Infinity
+  for (let i = 0; i < f.pads.length; i++) for (let j = i + 1; j < f.pads.length; j++) { const e = Math.hypot(f.pads[i].at.x - f.pads[j].at.x, f.pads[i].at.y - f.pads[j].at.y); if (e > 0.05 && f.pads[i].num !== f.pads[j].num) d = Math.min(d, e) }
+  return d
+}
 
 export interface StageChannel { /** Gruppe des Schalters */ sw: string; /** Gruppe der Lastklemme */ term: string; /** Ausgangsnetz */ out: number; amps: number; /** Bezeichner des Schalters (FET) */ q: string }
 export interface PowerStage {
@@ -64,6 +74,9 @@ export function findPowerStage(board: Board, amps?: Map<number, number>): PowerS
     return { id, fps, conn: fps.some(isConnector), nets: new Set(fps.flatMap(f => f.pads.map(p => p.net)).filter(n => n > 0)) }
   })
   const heavy = [...cur].filter(([n, a]) => a >= 1 && n > 0 && !GND_RE.test(board.nets[n] ?? '')).sort((x, y) => y[1] - x[1] || x[0] - y[0])
+  // Als Schalter kommen nur Transistoren (Q…) und Teile mit grober Pad-Teilung infrage: Eine Fläche um einen Treiber im
+  // Feinraster (TSSOP, QFN) schlösse dessen Nachbarpins ein
+  const canSwitch = (f: Footprint) => /^Q\d/.test(f.ref) || padPitch(f) >= STAGE_PITCH
   const padArea = (f: Footprint, net: number) => f.pads.reduce((s, p) => s + (p.net === net ? p.size.x * p.size.y : 0), 0)
   /** Netz an der Kühlfahne (größtes Pad) – beim Schalter der Ausgang, beim Verpolschutz die Klemme */
   const tabNet = (f: Footprint) => [...f.pads].sort((x, y) => y.size.x * y.size.y - x.size.x * x.size.y)[0]?.net ?? 0
@@ -77,7 +90,7 @@ export function findPowerStage(board: Board, amps?: Map<number, number>): PowerS
       // Schalter: das Bauteil mit der größten Pad-Fläche am Ausgang (Kühlfahne des FET)
       let best: { id: string; f: Footprint; ar: number } | null = null
       // (ein Transistor – Bezeichner Q… – geht vor: die Freilaufdiode im SMA-Gehäuse hat größere Pads als ein SOT-23)
-      for (const g of sws) for (const f of g.fps) { const ar = padArea(f, out) + (/^Q\d/.test(f.ref) ? 1e6 : 0); if (ar > 0 && (!best || ar > best.ar + 1e-9)) best = { id: g.id, f, ar } }
+      for (const g of sws) for (const f of g.fps) { if (!canSwitch(f)) continue; const ar = padArea(f, out) + (/^Q\d/.test(f.ref) ? 1e6 : 0); if (ar > 0 && (!best || ar > best.ar + 1e-9)) best = { id: g.id, f, ar } }
       if (!best) continue
       const side = best.f.pads.some(p => p.net === bus) ? 'high' : terms[0].nets.has(bus) ? 'low' : null
       // kein Kanal, sondern der Verpolschutz: Kühlfahne an der Schiene, oder das Netz führt den ganzen Strom der Schiene
@@ -460,7 +473,49 @@ export function powerCopper(board: Board, st: PowerStage): Board {
     }
   }
   b = { ...b, pours: [...(b.pours ?? []), ...pours], vias: [...b.vias, ...vias], edited: true }
-  return refillZones(b).board
+  return openEscapes(refillZones(b).board)
+}
+
+/**
+ * Pads fremder Netze, die von Leistungsflächen eingeschlossen sind: Vom Pad aus erreicht eine Bahn der Mindestbreite weder
+ * einen freien Via-Platz noch 4 mm Entfernung – ohne die Flächen aber schon. Kein Verlegen kann das lösen.
+ */
+export function walledPads(board: Board): { ref: string; pad: string; net: number; at: Vec2 }[] {
+  const firm = board.zones.filter(z => z.filled && z.pour !== undefined && board.pours?.[z.pour]?.firm)
+  if (!firm.length) return []
+  const own = new Set(firm.map(z => z.net)), rules = rulesOf(board), via = { d: rules.viaDia, drill: rules.viaDrill }
+  const near = (p: Vec2) => firm.some(z => z.polys.some(q => { const x = boxOfPts(q); return p.x > x[0] - 2 && p.x < x[2] + 2 && p.y > x[1] - 2 && p.y < x[3] + 2 }))
+  const bare: Board = { ...board, zones: board.zones.filter(z => !firm.includes(z)) }
+  const out: ReturnType<typeof walledPads> = []
+  for (const f of board.footprints) for (const p of f.pads) {
+    if (p.type !== 'smd' || own.has(p.net) || p.net <= 0 || !near(p.at)) continue
+    const l = board.copperLayers.findIndex(x => p.layers.includes(x)); if (l < 0) continue
+    const area = { minX: Math.max(board.bbox.minX, p.at.x - 5), minY: Math.max(board.bbox.minY, p.at.y - 5), maxX: Math.min(board.bbox.maxX, p.at.x + 5), maxY: Math.min(board.bbox.maxY, p.at.y + 5), pitch: 0.05 }
+    const free = (b: Board) => {
+      const g = buildRouteGrid(b, p.net, rules.trackWidth, via, 1.5e6, true, area), m = g.blocked[l], N = g.nx * g.ny
+      const s = Math.floor((p.at.y - g.y0) / g.pitch) * g.nx + Math.floor((p.at.x - g.x0) / g.pitch), seen = new Uint8Array(N), q = [s]; seen[s] = 1
+      for (let h = 0; h < q.length; h++) {
+        const c = q[h], x = c % g.nx, y = (c - x) / g.nx
+        if (!g.viaBlocked![c] || Math.hypot((x - s % g.nx) * g.pitch, (y - Math.floor(s / g.nx)) * g.pitch) > 4) return true
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + dx, Y = y + dy, k = Y * g.nx + X; if (X < 0 || Y < 0 || X >= g.nx || Y >= g.ny || seen[k] || m[k]) continue; seen[k] = 1; q.push(k) }
+      }
+      return false
+    }
+    if (!free(board) && free(bare)) out.push({ ref: f.ref, pad: p.num, net: p.net, at: p.at })
+  }
+  return out
+}
+/** Leistungsflächen weglassen, die fremde Pads einschließen (die nächstgelegene zuerst): lieber eine Bahn als ein Pad ohne Weg. */
+function openEscapes(board: Board): Board {
+  let b = board
+  for (let guard = 0; guard < 8; guard++) {
+    const w = walledPads(b); if (!w.length) return b
+    const dist = (q: Vec2[], p: Vec2) => { const x = boxOfPts(q); return Math.hypot(Math.max(x[0] - p.x, 0, p.x - x[2]), Math.max(x[1] - p.y, 0, p.y - x[3])) }
+    const k = (b.pours ?? []).map((p, i) => ({ i, d: p.firm ? w.reduce((s, x) => s + dist(p.outline, x.at), 0) : Infinity })).sort((x, y) => x.d - y.d)[0]
+    if (!k || k.d === Infinity) return b
+    b = refillZones(removePour(b, k.i)).board
+  }
+  return b
 }
 
 /**

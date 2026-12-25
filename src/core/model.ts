@@ -77,6 +77,8 @@ export interface Pour {
   /** Leistungsfläche (Strompfad): Leiterbahnen und Vias fremder Netze halten Abstand zur Füllung, statt sie zu zerschneiden;
    *  Leiterbahnen des eigenen Netzes gelten als Abgriffe (die Fläche trägt den Strom). */
   firm?: boolean
+  /** vom Verlegen um eine Versorgungsbahn gelegt – verschwindet, wenn das Netz neu verlegt wird */
+  trunk?: boolean
   /** Durchsteckpads ab dieser Bohrung (mm) voll anbinden, auch bei connect 'relief' – Schraubklemmen, die Strom tragen */
   solidDrill?: number
 }

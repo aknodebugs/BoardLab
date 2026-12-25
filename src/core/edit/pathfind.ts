@@ -7,6 +7,8 @@ import { arcPoints, drillAxis, drillPos, padOutline, pointInPoly } from '../geom
 import { limitsOf, netRules, padClearance, pairClearance, rulesOf } from '../rules'
 import { analyzeCopper, netAirwires, netComponents, segSeg } from './copper'
 import { corner45 } from './edit'
+import { freeCopper } from './freeCopper'
+import { Clearance } from './route/clear'
 import { neededWidth } from '../current/ampacity'
 import { neckedTracks } from './neck'
 import { adoptGrid, astarNative, forgetGrid, routeGridKernel, routeGridNative } from '../native/kernels'
@@ -101,18 +103,21 @@ class CmdOps implements GridOps {
 
 let nativeGridFailed = false
 
+/** Ausschnitt mit festem Rastermaß; margin: Zuschlag für die Rundung aufs Raster (Standard 0,75 × Raster). Wer nur von Zellenmitte zu Zellenmitte fährt, kommt mit weit weniger aus. */
+export interface GridArea { minX: number; minY: number; maxX: number; maxY: number; pitch: number; margin?: number }
+
 /**
  * Sperrkarte für eine Leiterbahn des Netzes `net` mit Breite `w`. Mit `via` entsteht zusätzlich die Karte der Stellen,
  * an denen ein Via dieser Größe auf allen Lagen Platz hat. Gegossene Flächen (mit Vorgabe) zählen nicht als Hindernis –
  * sie werden nach dem Verlegen neu gefüllt; feste Kupferformen fremder Netze schon. Eigene Pads sind betretbar
  * (`ownFree`); ohne das ist auch im eigenen Pad gesperrt, wo eine Bahn dieser Breite fremdem Kupfer zu nahe käme.
  */
-export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: number; drill: number }, maxCells = 1.5e6, ownFree = true, area?: { minX: number; minY: number; maxX: number; maxY: number; pitch: number }): RouteGrid {
+export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: number; drill: number }, maxCells = 1.5e6, ownFree = true, area?: GridArea): RouteGrid {
   const rules = rulesOf(board), nr = netRules(board, rules), bb = area ?? board.bbox
   const W = bb.maxX - bb.minX, H = bb.maxY - bb.minY
   const pitch = Math.max(area?.pitch ?? 0.05, Math.sqrt(Math.max(area ? 0 : 1, W * H) / maxCells))
   const base: RouteGridBase = { pitch, x0: bb.minX, y0: bb.minY, nx: Math.max(1, Math.ceil(W / pitch)), ny: Math.max(1, Math.ceil(H / pitch)) }
-  const n = base.nx * base.ny, margin = pitch * 0.75
+  const n = base.nx * base.ny, margin = area?.margin ?? pitch * 0.75
   const clr = (other: number) => pairClearance(nr, net, other, rules.clearance)
   const layers = board.copperLayers, NL = layers.length, VIA = NL, EDGE = NL + 1
   // Rust-Kern: Befehle sammeln und dort zeichnen (gleiche Bytes); sonst gleich hier in TypeScript
@@ -156,6 +161,11 @@ export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: 
     if (v.net !== net) { const c = clr(v.net); for (let l = 0; l < NL; l++) if (viaOn(v, layers[l], board)) ops.disc(l, v.at, v.d / 2 + c + half); if (via) ops.disc(VIA, v.at, v.d / 2 + c + viaR) }
     // Bohrung zu Bohrung, auch im eigenen Netz
     if (via) ops.disc(VIA, v.at, Math.max(v.d / 2 + via.d / 2 + 0.1, (v.drill + via.drill) / 2 + 0.3))
+  }
+  // Zeichnungen und Texte auf Kupfer: Hindernis für alle Netze, die sie nicht berühren dürfen
+  for (const g of freeCopper(board)) if (!g.nets.has(net)) for (const l of g.layers) {
+    if (g.poly) { ops.poly(l, g.poly, 1); if (via) ops.poly(VIA, g.poly, 1) }
+    for (const s of g.segs) { ops.capsule(l, s.a, s.b, s.r + clr(0) + half); if (via) ops.capsule(VIA, s.a, s.b, s.r + clr(0) + viaR) }
   }
   const own: { l: number; poly: Vec2[] }[] = []
   for (const f of board.footprints) for (const p of f.pads) {
@@ -434,6 +444,8 @@ export function autoRouteNet(board: Board, net: number, o: AutoRouteOptions): Au
   const t0 = Date.now()
   // schmaler Notbehelf: wo die Sollbreite Platz hat, wird der gefundene Weg breit (neues Kupfer gehört zum eigenen Netz und
   // ändert diese Karte nicht)
+  // das Raster rundet: verbreiterte Stücke genau gegen die Platine nachrechnen
+  let cl: Clearance | null = null; const exact = () => cl ??= new Clearance(board)
   const wide = o.full !== undefined && o.full > o.w + 1e-6 ? buildRouteGrid(board, net, o.full, o.via, undefined, false) : null
   // als Letztes gebaut: Mit dem Rust-Kern liegt dieses Raster dann schon im Puffer der Suche
   const g = buildRouteGrid(board, net, o.w, o.via)
@@ -479,7 +491,7 @@ export function autoRouteNet(board: Board, net: number, o: AutoRouteOptions): Au
     if (!f) { failed.add(k); continue }
     // an kleinen Pads (Feinraster) nur das letzte Stück schmal (Einschnürung) – der Rest behält die volle Breite,
     // sonst liefe ein Strompfad über seine ganze Länge so schmal wie das kleinste Pad
-    const pieces = (r: { layer: string; pts: Vec2[] }) => wide ? widenRun(wide, r.layer, r.pts, o.w, o.full!) : [{ pts: r.pts, w: o.w }]
+    const pieces = (r: { layer: string; pts: Vec2[] }) => wide ? widenRun(wide, r.layer, r.pts, o.w, o.full!).map(x => x.w <= o.w || x.pts.every((p, i) => !i || exact().free(r.layer, x.pts[i - 1], p, x.w, net)) ? x : { ...x, w: o.w }) : [{ pts: r.pts, w: o.w }]
     const tracks = f.runs.flatMap(r => pieces(r).flatMap(p => neckedTracks(b, p.pts, r.layer, p.w, net).tracks)), vias: Via[] = f.vias.map(at => ({ at, d: o.via.d, drill: o.via.drill, net }))
     b = { ...b, tracks: [...b.tracks, ...tracks], vias: [...b.vias, ...vias], edited: true }
     // neue Vias sperren ihre Umgebung für weitere Vias
@@ -513,6 +525,21 @@ function reachesVia(b: Board, net: number, layer: string, from: Vec2, maxLen: nu
     front = next
   }
   return false
+}
+
+/** SMD-Pads eines Flächennetzes, die noch kein Via haben (Auswahl wie fanoutPads; ein Kühlpad mit eigenen Bohrungen ist schon angebunden) */
+export function padsToFan(board: Board, net: number, reach = 3): { ref: string; pad: Pad; layer: string }[] {
+  const planes = new Set([...board.zones, ...(board.pours ?? [])].filter(z => z.net === net && board.copperLayers.includes(z.layer)).map(z => z.layer)), out: { ref: string; pad: Pad; layer: string }[] = []
+  if (!planes.size) return out
+  for (const f of board.footprints) for (const p of f.pads) {
+    if (p.net !== net || p.type !== 'smd') continue
+    const layer = p.layers.find(l => l.endsWith('.Cu') && board.copperLayers.includes(l))
+    if (!layer || planes.has(layer) && planes.size === 1) continue
+    const r = Math.max(p.size.x, p.size.y) / 2, near = (q: Vec2) => Math.hypot(q.x - p.at.x, q.y - p.at.y) <= r
+    if (board.vias.some(v => v.net === net && near(v.at)) || f.pads.some(q => q !== p && q.net === net && q.type === 'thru' && near(q.at)) || reachesVia(board, net, layer, p.at, reach + 1)) continue
+    out.push({ ref: f.ref, pad: p, layer })
+  }
+  return out
 }
 
 /**

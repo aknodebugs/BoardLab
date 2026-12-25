@@ -79,6 +79,7 @@ import { emptyBoard, isRectBoard, setBoardRect, syncToBoard } from '../core/sche
 import { BLOCKS, blockById, blockPorts, blockSymbols, insertBlock } from '../core/schematic/blocks'
 import { addPlanes, planLayers, recommendLayers, setLayerCount, suggestPlanes } from '../core/edit/layers'
 import { routeAll } from '../core/edit/routeAll'
+import { addPairRules } from '../core/edit/route/pair'
 import { liftRings } from '../core/edit/rings'
 import { netRules } from '../core/rules'
 import { defaultSettingsFile } from '../net/ext'
@@ -211,6 +212,8 @@ export class Session {
   deadline = 0
   /** Restzeit des laufenden Aufrufs in ms (ohne Grenze: unendlich) */
   private rest() { return this.deadline ? Math.max(0, this.deadline - Date.now()) : Infinity }
+  /** Rechenzeit (ms), die ein Verlegelauf ab t0 höchstens hat */
+  routeBudget(t0: number) { return Math.max(1000, (this.deadline || t0 + ROUTE_MS) - t0) }
   /** Verlegen anhalten: Abbruch, Zeit des Aufrufs um, oder dieser Lauf (seit t0) dauert zu lange */
   stopRouting(t0: number) { return !!this.cancelled?.() || Date.now() > (this.deadline || t0 + ROUTE_MS) }
   /** gesicherte Stände früherer Sitzungen (nur eigenständiger Server, sitzung.ts) */
@@ -308,7 +311,7 @@ export class Session {
     const r = setLayerCount(b, { n: a.count, remove: a.remove, dispose: how === 'move' ? 'move' : 'delete', planes: a.planes })
     if (!r.ok) throw new Error(r.why)
     let nb = r.board, open = 0, stopped = false
-    if (how !== 'delete' && r.reroute.length) { const t0 = Date.now(), rr = routeAll(nb, { ...this.routing(nb), nets: r.reroute, passes: 2, shouldStop: () => this.stopRouting(t0) }); nb = rr.board; open = rr.open; stopped = !!rr.stopped }
+    if (how !== 'delete' && r.reroute.length) { const t0 = Date.now(), rr = routeAll(nb, { ...this.routing(nb), nets: r.reroute, passes: 2, budget: this.routeBudget(t0), shouldStop: () => this.stopRouting(t0) }); nb = rr.board; open = rr.open; stopped = !!rr.stopped }
     this.board = nb
     return { layers: nb.copperLayers, moved: r.moved, deleted: r.deleted, vias_removed: r.viasRemoved, rerouted_nets: how !== 'delete' ? r.reroute.map(n => nb.nets[n]) : [], open_after_reroute: open, note: stopped && open ? 'Die Zeit für diesen Aufruf war um, bevor alles neu verlegt war. route_all verlegt den Rest.' : undefined, nets_left_open: how === 'delete' ? r.reroute.map(n => nb.nets[n]) : [], price_5_boards_usd: plan.price.after, planes: (nb.pours ?? []).filter(p => /^In\d/.test(p.layer)).map(p => `${p.layer}: ${nb.nets[p.net]}`) }
   }
@@ -1152,12 +1155,14 @@ export class Session {
   routeAll(a: { nets?: string[]; passes?: number }) {
     const b = this.need()
     const ids = a.nets?.map(n => this.net(n))
-    const outside = b.footprints.filter(f => f.ref && (f.at.x < b.bbox.minX || f.at.x > b.bbox.maxX || f.at.y < b.bbox.minY || f.at.y > b.bbox.maxY)).map(f => f.ref)
+    // geprüft werden die Pads – der Ursprung eines Steckers liegt oft jenseits der Kante; Teile ohne Pads brauchen keine Bahn
+    const off = (p: Vec2) => p.x < b.bbox.minX || p.x > b.bbox.maxX || p.y < b.bbox.minY || p.y > b.bbox.maxY
+    const outside = b.footprints.filter(f => f.ref && f.pads.some(p => p.net > 0) && f.pads.every(p => p.net <= 0 || off(p.at))).map(f => f.ref)
     if (outside.length) throw new Error(`Diese Bauteile liegen noch neben der Platine: ${outside.slice(0, 20).join(', ')}. Erst mit place_parts setzen, dann verlegen.`)
     const before = checkLayout(b).airwires.length
     const t0 = Date.now()
     const r = routeAll(b, {
-      ...this.routing(b), nets: ids, passes: a.passes ?? 3, shouldStop: () => this.stopRouting(t0),
+      ...this.routing(b), nets: ids, passes: a.passes ?? 3, budget: this.routeBudget(t0), shouldStop: () => this.stopRouting(t0),
       onProgress: p => this.step?.(`Durchgang ${p.pass} von ${p.passes}, ${p.step}${p.open >= 0 ? `, noch ${p.open} offen` : ''}`),
       onBoard: x => this.onBoard?.(x)
     })
@@ -1189,7 +1194,7 @@ export class Session {
     }
     // trägt auch das größte Via (1,0 mm) den Strom nicht, wird das Netz möglichst auf einer Lage geführt
     const layerFirst = (n: number) => { const c = cur.get(n)?.current ?? 0; return c > 0 && !planeNets.has(n) && viaCurrent(1.0) < c }
-    return { width: (n: number) => nr[n]?.width ?? rules.trackWidth, via, viaFor, layerFirst }
+    return { width: (n: number) => nr[n]?.width ?? rules.trackWidth, via, viaFor, layerFirst, cancelled: () => !!this.cancelled?.() }
   }
   /** Legt ein Netz auf der Platine an (für Leiterbahnen ohne Schaltplan). */
   addBoardNet(a: { name: string }) { const r = addNet(this.need(), a.name); this.board = r.board; return { net: this.netName(r.net) } }
@@ -1579,9 +1584,12 @@ export class Session {
     // 4 Lagen: GND auf beiden Innenlagen, Signale außen – jede Signallage hat eine Bezugsfläche direkt daneben (EMV)
     const ground = this.need().nets.find(n => bare(n) === 'GND'), power = heavy && this.need().nets.find(n => bare(n) === bare(heavy))
     // Flächen anlegen; Schraubklemmen voll an die Massefläche: der Rückstrom der Lasten fließt dort
+    // Differenzpaare (USB, CAN, RS-485) in die Regeln: Breite und Spalt aus dem Lagenaufbau, verlegt werden sie als Paar
+    let pairNotes: string[] = []
     const planes = () => {
       if (ground) this.board = addPlanes(this.need(), four ? [{ layer: 'In1.Cu', net: ground }, { layer: 'In2.Cu', net: power || ground }] : [{ layer: 'B.Cu', net: ground }, { layer: 'F.Cu', net: ground }])
       if (stage) this.commit(solidTerminals(this.need()))
+      const x = addPairRules(this.need()); this.board = x.board; if (x.plans.length) pairNotes = x.plans.map(p => p.note)
     }
     let routed: ReturnType<Session['routeAll']> | null = null
     if (a.route === false) planes()
@@ -1614,6 +1622,7 @@ export class Session {
       ...(routed ? { routing: { open_after: routed.open_after, still_open: routed.still_open, seconds: routed.seconds } } : {}),
       ...(done ? { finish: { ...done, ...(done.missing.length ? {} : { missing: undefined }) } } : {}),
       ...(powerRep ? { power: powerRep } : {}),
+      ...(pairNotes.length ? { diff_pairs: pairNotes } : {}),
       ...(pinNote ? { pins_swapped: pinNote, decisions: plan.decisions.map(decisionText) } : {}), gpio: plan.gpio.map(g => ({ signal: g.signal, pin: g.pin, why: g.why })),
       ...(tight ? { too_small: tight } : {}),
       ...(thick ? { copper: '70 µm Kupfer (2 oz) auf beiden Lagen – beim Bestellen so angeben; mit 35 µm trüge die Zuleitung den Strom nicht.'

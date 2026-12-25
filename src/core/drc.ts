@@ -1,5 +1,6 @@
 // Volle Regelprüfung (DRC) der Platine gegen Entwurfsregeln, Netzklassen und Fertigungsprofil.
 // Rein geometrisch auf dem Board-Modell; Kupferflächen zählen so, wie sie gefüllt sind.
+import { stripWidth } from './edit/route/trunk'
 import type { Board, Footprint, Pad, Shape, Vec2 } from './model'
 import { isBanned, isFiducial, isPin, isTestPoint, maskGrowOf, viaLayers, viaOn } from './model'
 import { lengthReport, netSpot } from './edit/lengths'
@@ -275,7 +276,9 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   for (const [i, t] of board.tracks.entries()) {
     if (!t.layer.endsWith('.Cu')) continue
     const limit = rule(t.net).trackWidth
-    if (t.w < limit - EPS && !necks.has(i)) out.push({ kind: 'width', severity: 'error', text: `Leiterbahn ${netName(t.net)}${cls(t.net)}: ${mm(t.w)} mm breit, verlangt ${mm(limit)} mm`, at: { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, layer: t.layer, value: t.w, limit })
+    // in einer Leistungsfläche zählt das Kupfer quer zur Bahn, nicht die Bahn allein
+    const w = t.w < limit - EPS && !necks.has(i) ? stripWidth(board, t) : limit
+    if (w < limit - EPS) out.push({ kind: 'width', severity: 'error', text: `Leiterbahn ${netName(t.net)}${cls(t.net)}: ${mm(w)} mm breit, verlangt ${mm(limit)} mm`, at: { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, layer: t.layer, value: w, limit })
   }
 
   // ---------- Vias ----------
