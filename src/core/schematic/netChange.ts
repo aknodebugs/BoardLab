@@ -310,7 +310,7 @@ export function copperCount(board: Board, fi: number): number {
 const plain = (n: string) => n.replace(/^\//, '').toLowerCase()
 /**
  * Einstellungen, die am Netznamen hängen, nachziehen: Netzklassen, Längengruppen, Differenzpaare, Netzstrom, Netzfarbe,
- * Soll/Ist-Prüfungen. how = 'net': Der Name ist nur ein Etikett (beim Nummerieren), alles geht mit dem Netz.
+ * Soll/Ist-Prüfungen, eingetragene Spannungen. how = 'net': Der Name ist nur ein Etikett (beim Nummerieren), alles geht mit dem Netz.
  * how = 'name': Der Name trägt die Bedeutung (Schaltplan geändert). Gibt es den alten Namen weiter (Tausch), behält er seine
  * Einstellungen; ein neuer Name übernimmt sie, ein schon vorhandener nur, was ihm fehlt.
  */
@@ -362,5 +362,7 @@ export function moveNetSettings(old: Board, b: Board, pairs: { from: string; to:
     }
   }
   const checks = b.checks?.map(c => c.target.kind === 'net' && one(c.target.net) !== c.target.net ? { ...c, target: { ...c.target, net: one(c.target.net) } } : c)
-  return { board: { ...b, ...(next ? { rules: next } : {}), ...(checks ? { checks } : {}) }, notes }
+  // eingetragene Spannungen: Der neue Name bekommt sie, wenn er selbst keine hat
+  const volts = b.netVolts && Object.entries(b.netVolts), set = volts && Object.fromEntries([...volts.filter(([k]) => !to.has(plain(k)) || keep(k)), ...volts.flatMap(([k, v]) => { const t = to.get(plain(k)); return t !== undefined && (!keep(k) || fresh(t)) && !volts.some(([x]) => plain(x) === plain(t) && !to.has(plain(x))) ? [[t, v] as const] : [] })])
+  return { board: { ...b, ...(next ? { rules: next } : {}), ...(checks ? { checks } : {}), ...(set ? { netVolts: set } : {}) }, notes }
 }

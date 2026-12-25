@@ -12,12 +12,14 @@ import { isFiducial, isTestPoint } from '../model'
 import { classify, type PkgInfo } from '../packages'
 import { ohmOf, railVoltage, resolvePart, type PartLibrary } from '../parts/resolve'
 import { findSeed } from '../parts/db'
-import { findMuxes, netVoltages, padRoles, regulatorNets, regulatorOut, type NetVoltage } from '../review/voltages'
+import { findMuxes, netIndex, netVoltages, padRoles, regulatorNets, regulatorOut, type NetVoltage } from '../review/voltages'
 import { emptyConfig, parseOhm, simulateBoard, type CircuitConfig } from '../circuit/build'
 import { regRow, vrefOf } from '../sim/models'
 import { autoNet, describeConnectors, type ConnInfo } from '../circuit/connectors'
 import { ampsFromWatts, autoPowers, effectivePowers, type AutoPower } from '../thermal/autoPower'
 import { netCurrents } from '../current/ampacity'
+import { fetNets, isFet, limitCtx } from '../review/derating'
+import { polarityFet, switchedNets } from '../review/feeds'
 import { GND_RE } from '../netNames'
 import { datasheetVref, datasheetVrefConflict } from '../datasheet/limits'
 
@@ -161,6 +163,7 @@ const prefixOf = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUppe
 const de = (v: number, d = 2) => (+v.toFixed(d)).toLocaleString('de-DE', { maximumFractionDigits: d })
 /** Pinname der Kathode einer Diode (Schaltplan): K, C (EasyEDA/LCSC-Symbole), −, Cathode/Kathode */
 const isCathodeName = (n: string | undefined) => /^(K|C|-|CATHODE|KATHODE)$/.test(n ?? '')
+const rangeText = (x: { min: number; nom: number; max: number }) => x.min === x.max ? fmtV(x.nom) : `${fmtV(x.nom)} (${de(x.min)}–${de(x.max)} V)`
 export function fmtV(v: number): string { return `${de(v, Math.abs(v) < 1 ? 3 : 2)} V` }
 export function fmtA(a: number): string { return a >= 1 ? `${de(a, 2)} A` : a >= 1e-3 ? `${de(a * 1e3, a < 0.01 ? 1 : 0)} mA` : `${de(a * 1e6, 0)} µA` }
 export function fmtW(w: number): string { return w >= 1 ? `${de(w, 2)} W` : `${de(w * 1e3, w < 0.01 ? 1 : 0)} mW` }
@@ -497,8 +500,9 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
 
   // ---------- Versorgungsnetze ----------
   const rails = new Map<number, RailInfo>()
-  const muxes = findMuxes(board)
-  const seriesHow = (how: string) => /^über (F|FB|JP|R)\w* von /.test(how)
+  const muxes = findMuxes(board), lc = limitCtx(board, { volts: vt, lib }), switched = switchedNets(lc)
+  const given = new Map(Object.entries(board.netVolts ?? {}).map(([k, x]) => [netIndex(board, k), x] as const).filter(([n]) => n > 0))
+  const seriesHow = (how: string) => /^über (F|FB|JP|R|Q|T)\w* von /.test(how)
   for (const [n, nv] of vt) {
     if (!n || isGnd(n) || nv.v <= 0) continue
     if (/^(Teiler|Schaltknoten) /.test(nv.how) || /^über L\d/i.test(nv.how)) continue // Rückkopplungs- und Schaltknoten sind keine Versorgung
@@ -506,9 +510,10 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
     const named = railVoltage(board.nets[n])
     const r: RailInfo = { net: board.nets[n], v: nv.v, source: '', estimated: true, depth: 99, entry: false, named }
     if (nv.how === 'Netzname') { r.source = `Netzname „${board.nets[n]}"`; r.min = nv.v * (1 - RAIL_TOL); r.max = nv.v * (1 + RAIL_TOL) }
+    else if (given.has(n)) { const x = given.get(n)!; r.v = x.nom; r.min = x.min; r.max = x.max; r.estimated = false; r.source = `${x.source === 'plan' ? 'Entwurfsplan' : 'Angabe des Nutzers'}: ${rangeText(x)}` }
     else if (/^USB-VBUS/.test(nv.how)) { r.source = `${nv.how}; ${USB_VBUS.src}`; r.min = USB_VBUS.min; r.max = USB_VBUS.max; r.estimated = false; r.entry = true }
     else if (/^Akku/.test(nv.how)) { r.source = nv.how; r.entry = true; r.min = undefined; r.max = nv.v }
-    else if (seriesHow(nv.how)) { const m = nv.how.match(/^über (\S+) von (.+)$/); r.source = `über ${m?.[1]} aus ${m?.[2]}`; r.from = m?.[2]; r.via = m?.[1]; r.min = nv.v * (1 - RAIL_TOL); r.max = nv.v * (1 + RAIL_TOL) }
+    else if (seriesHow(nv.how)) { const m = nv.how.match(/^über (\S+) von (.+)$/); r.source = `über ${m?.[1]} aus ${m?.[2]}`; r.from = m?.[2]; r.via = m?.[1]; if (nv.min !== undefined) { r.v = nv.nom; r.min = Math.min(nv.min, nv.v); r.max = Math.max(nv.min, nv.v) } else { r.min = nv.v * (1 - RAIL_TOL); r.max = nv.v * (1 + RAIL_TOL) } }
     else if (/^Umschalter /.test(nv.how)) {
       // Ausgang eines Power-Mux: folgt der höheren Eingangsspannung; Band nur als Richtwert, Eingang und Schalter im Quelltext
       const mx = muxes.find(m => m.out === n)
@@ -554,10 +559,11 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
   if (c.sim) for (const [net, why] of c.sim.why) {
     const n = board.nets.indexOf(net); if (n <= 0) continue
     const r = rails.get(n) ?? { net, v: c.sim.volts.get(net), source: why, estimated: true, depth: 0, entry: true, named: railVoltage(net) }
+    if (switched.has(n) && !/eingestellt/.test(why)) continue
     r.entry = true; r.from = undefined; r.via = undefined
     if (r.v === undefined) r.v = c.sim.volts.get(net)
     if (/USB 2\.0/.test(why)) { r.min = USB_VBUS.min; r.max = USB_VBUS.max; r.estimated = false; r.source = `${why.replace(/ – als Einspeisung.*$/, '')}; ${USB_VBUS.src}` }
-    else if (!/^Netzname/.test(r.source) || /eingestellt/.test(why)) r.source = why
+    else if (!given.has(n) && !/^Netzname/.test(r.source) || /eingestellt/.test(why)) r.source = why
     rails.set(n, r)
   }
   // Einspeisepunkte ohne bekannte Spannung: einpolige Anschlüsse (Bolzen), Steckerpins mit Versorgungsrolle, Netzklassen mit Strom
@@ -571,14 +577,16 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
   }
   for (const cn of conns) for (const p of cn.pins) {
     const n = board.nets.indexOf(p.net)
-    if (n > 0 && !isGnd(n) && (p.role === 'power' || p.role === 'bat' || p.role === 'vbus') && !rails.has(n)) rails.set(n, { net: p.net, source: `${p.label} an ${p.ref} – Spannung nicht im Projekt angegeben`, estimated: true, depth: 0, entry: true })
+    if (n > 0 && !isGnd(n) && (p.role === 'power' || p.role === 'bat' || p.role === 'vbus') && !rails.has(n) && !/^unconnected-/i.test(p.net)) rails.set(n, { net: p.net, source: `${p.label} an ${p.ref} – Spannung nicht im Projekt angegeben`, estimated: true, depth: 0, entry: true })
   }
   for (const [n, cur] of currents) if (!isGnd(n) && !rails.has(n) && cur.current > 0 && board.nets[n]) rails.set(n, { net: board.nets[n], source: `Netzklasse mit ${de(cur.current, 2)} A Netzstrom – Spannung nicht im Projekt angegeben`, estimated: true, depth: 99, entry: false })
   // Reglereingänge ohne Spannung ebenfalls als Versorgung führen
   for (const g of c.regs) if (g.inp !== undefined && !rails.has(g.inp)) rails.set(g.inp, { net: board.nets[g.inp], source: `Eingang von ${g.f.ref} – Spannung nicht im Projekt angegeben`, estimated: true, depth: 99, entry: false })
   // Einspeisung: Netz am Stecker ohne Quelle auf der Platine (nur benannte Spannungen und solche ohne Herkunft)
   const fedOnBoard = new Set(c.regs.map(g => g.out))
+  // Geschaltete Ausgänge (Drain, Kollektor, Treiberausgang) sind nie eine Einspeisung: Ein Netzteil dort treibt Strom rückwärts durch die Body-Diode
   for (const [n, r] of rails) {
+    if (switched.has(n)) { if (!r.source.includes('eingestellt')) r.entry = false; continue }
     if (r.entry || r.from || fedOnBoard.has(n)) continue
     if (conns.some(cn => cn.pins.some(p => p.net === r.net))) r.entry = true
   }
@@ -599,6 +607,37 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
   }
   for (const g of c.regs) if (g.inp !== undefined && g.out !== undefined) edges.push({ a: g.inp, b: g.out, via: g.f.ref, dir: true })
   for (const m of muxes) for (const i of m.ins) edges.push({ a: i, b: m.out, via: m.f.ref, dir: true })
+  // Verpolschutz: von Drain nach Source; High-Side-Schalter: von der Versorgung an den geschalteten Ausgang
+  for (const f of board.footprints) {
+    if (!placed(f) || !isFet(lc, f)) continue
+    const x = fetNets(lc, f); if (!x.d || !x.s || x.d === x.s || isGnd(x.d) || isGnd(x.s)) continue
+    if (polarityFet(lc, f, x.d) !== undefined) edges.push({ a: x.d, b: x.s, via: f.ref, dir: true }); else if (switched.has(x.d)) edges.push({ a: x.s, b: x.d, via: f.ref, dir: true })
+  }
+  // Kette Klemme → Sicherung → Verpolschutz → Schiene: Eingespeist wird nur am Anfang. Was dahinter an einer Klemme liegt, ist ein Abgang.
+  // USB, Akku und im Messen-Tab eingestellte Quellen bleiben eigene Einspeisungen.
+  {
+    const own = (n: number, r: RailInfo) => /eingestellt|USB 2\.0|USB-VBUS/.test(r.source) || !!vt.get(n)?.sources.some(s => s.kind === 'usb' || s.kind === 'batterie'), list = [...rails].filter(([, r]) => r.entry)
+    const cut = new Set(board.footprints.filter(f => prefixOf(f) === 'JP' && /open|offen/i.test(`${f.value} ${f.lib}`)).map(f => f.ref)), way = edges.filter(e => !cut.has(e.via))
+    // Die Klemme davor kann ein Netz ohne sprechenden Namen und ohne Spannung sein: von der Einspeisung aus rückwärts suchen, nicht über Regler
+    const regRefs = new Set(c.regs.map(g => g.f.ref))
+    for (const [n, r] of [...list]) {
+      if (own(n, r)) continue
+      const back = new Set([n])
+      for (const x of back) for (const e of way) if (!regRefs.has(e.via)) { if (e.b === x) back.add(e.a); else if (!e.dir && e.a === x) back.add(e.b) }
+      for (const m of back) if (!rails.has(m) && !switched.has(m) && !isGnd(m) && connFps.some(f => realPads(f).some(p => p.net === m) && realPads(f).some(p => isGnd(p.net)))) {
+        const x: RailInfo = { net: board.nets[m], v: r.v, min: r.min, max: r.max, source: r.v === undefined ? `Anschluss vor ${r.net} – Spannung nicht im Projekt angegeben` : `wie ${r.net}: ${r.source}`, estimated: true, depth: 0, entry: true }
+        rails.set(m, x); list.push([m, x])
+      }
+    }
+    const reach = (n: number) => { const s = new Set([n]); for (const x of s) for (const e of way) { if (e.a === x) s.add(e.b); else if (!e.dir && e.b === x) s.add(e.a) } return s }
+    /** Klemme mit Masse, die keinen geschalteten Ausgang führt, spricht für den Eingang */
+    const rank = (n: number) => Math.min(9, ...connFps.filter(f => realPads(f).some(p => p.net === n)).map(f => realPads(f).some(p => switched.has(p.net)) ? 3 : realPads(f).some(p => isGnd(p.net)) ? 1 : 2)) - (given.has(n) ? 0.5 : 0) + (rails.get(n)!.v === undefined ? 5 : 0)
+    const to = new Map(list.map(([n]) => [n, reach(n)]))
+    for (const [n, r] of list) {
+      if (own(n, r)) continue
+      if (list.some(([m, q]) => m !== n && q.entry && to.get(m)!.has(n) && (!to.get(n)!.has(m) || own(m, q) || rank(m) < rank(n) || rank(m) === rank(n) && m < n))) r.entry = false
+    }
+  }
   const depth = new Map<number, number>()
   const queue: number[] = []
   for (const [n, r] of rails) if (r.entry) { depth.set(n, 0); queue.push(n); r.depth = 0 }
@@ -847,6 +886,7 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
       let v = e.v, vSource = e.source, vEst = e.estimated
       if (c.sim?.why.has(e.net)) { v = c.sim.volts.get(e.net) ?? v; vSource = c.sim.why.get(e.net)!; vEst = !/eingestellt/.test(vSource) && !/USB 2\.0/.test(vSource) }
       let vText = v !== undefined ? fmtV(v) : 'selbst festlegen (im Projekt nicht angegeben)'
+      const gv = given.get(n); if (gv && v !== undefined && !/eingestellt/.test(vSource)) { v = gv.nom; vSource = e.source; vEst = false; vText = rangeText(gv) }
       if (e.min !== undefined && e.max !== undefined && /USB/.test(e.source)) vText = `${fmtV(5)} (${de(e.min)}–${de(e.max)} V)`
       if (v === undefined) {
         const down = c.regs.filter(g => g.inp === n)
@@ -890,7 +930,9 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
         onFail: 'Deutlich mehr (Faktor 2 und darüber): sofort aus, warme Bauteile suchen (Finger/Wärmebild). Deutlich weniger oder 0: Einspeisung, Sicherung, Verpolschutz prüfen.', detail: [] }))
     }
     if (!entries.length) steps.push(mk({ id: 'psu:none', text: 'Keine Einspeisung erkannt: Netz für das Labornetzteil im Messen-Tab unter „Anschlüsse" festlegen', where: [], expect: { text: '–', source: 'keine Einspeisung im Projekt', estimated: true } }))
-    sections.push({ id: 'power', title: '3. Erstes Einschalten mit Strombegrenzung', intro: 'Labornetzteil: erst Spannung und Strombegrenzung einstellen, dann anschließen und einschalten.', steps })
+    const off = [...switched].filter(([n]) => connFps.some(f => realPads(f).some(p => p.net === n)))
+    const never = off.length ? ` Nie an geschalteten Ausgängen einspeisen: ${off.slice(0, 12).map(([n, why]) => `${board.nets[n].replace(/^\//, '')} (${why})`).join(', ')}${off.length > 12 ? ' …' : ''}. Der Strom flösse rückwärts durch Transistor oder Freilaufdiode.` : ''
+    sections.push({ id: 'power', title: '3. Erstes Einschalten mit Strombegrenzung', intro: `Labornetzteil: erst Spannung und Strombegrenzung einstellen, dann anschließen und einschalten.${never}`, steps })
   }
 
   // 4) Spannungen je Regler in Versorgungsreihenfolge

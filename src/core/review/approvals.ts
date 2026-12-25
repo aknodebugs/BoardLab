@@ -86,6 +86,7 @@ function rules(b: Board): Items {
   ]
   for (const c of r.classes) L.push([`Klasse ${c.name}`, { ...c, color: undefined }])
   for (const [n, a] of Object.entries(r.netCurrent ?? {})) L.push([`Strom in ${plain(n)}`, a])
+  for (const [n, x] of Object.entries(b.netVolts ?? {})) L.push([`Spannung an ${plain(n)}`, [x.min, x.nom, x.max]])
   return items(L)
 }
 function print(b: Board): Items {

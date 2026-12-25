@@ -92,6 +92,8 @@ export function cleanExtras(b: Board): number {
   set('titleBlock', v => entries(v, str, lose))
   set('textVars', v => entries(v, str, lose))
   set('pairTargets', v => entries(v, (x): x is { ohm: number; tol?: number } => isObj(x) && fin(x.ohm) && x.ohm > 0 && opt(x.tol, fin), lose))
+  // Bereich in der falschen Reihenfolge oder ohne Herkunft lässt sich nicht deuten; 0 V gibt es nur als Masse am Netznamen
+  set('netVolts', v => entries(v, (x): x is NonNullable<Board['netVolts']>[string] => isObj(x) && fin(x.min) && fin(x.nom) && fin(x.max) && x.min <= x.nom && x.nom <= x.max && x.nom !== 0 && Math.max(Math.abs(x.min), Math.abs(x.max)) <= 1000 && (x.source === 'plan' || x.source === 'nutzer'), lose))
   set('cplRot', v => entries(v, fin, lose))
   set('cplZero', v => entries(v, fin, lose))
   set('stackup', only(v => isObj(v) && str(v.id) && opt(v.diel, l => Array.isArray(l) && l.every(d => isObj(d) && fin(d.h) && fin(d.er) && str(d.kind) && opt(d.material, str)))))
