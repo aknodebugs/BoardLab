@@ -2,6 +2,7 @@
 // Layout-Editor gespeichert und wieder geöffnet werden können. Binärdaten (eingebettete STEP-Modelle) stehen als Base64 darin.
 import { viaSpan, type Board, type Footprint, type Pad, type Shape, type TextItem, type Track, type Vec2, type Via, type Zone } from '../model'
 import { emptyBBox, shapeBBox } from '../geom'
+import { dropEmptyPours, dropUnusable } from '../import/usable'
 import { sanitizeChecks } from '../review/expect'
 import { sanitizeWaivers } from '../review/waivers'
 import { sanitizeDatasheets } from '../datasheet/store'
@@ -170,6 +171,7 @@ export function loadProject(text: string, migrations: Migrations = MIGRATIONS): 
   const b = migrateProject(doc as ProjectDoc, migrations).board as unknown as Board
   for (const k of ['copperLayers', 'tracks', 'vias', 'zones', 'footprints', 'nets', 'outline'] as const) if (!Array.isArray(b[k])) throw new Error(`Die Projektdatei ist unvollständig (${k} fehlt).`)
   repairBoard(b)
+  dropEmptyPours(dropUnusable(b))
   // Prüfungen und Freigaben kamen mit 0.7.1 dazu: ältere Projekte haben sie nicht (bleibt leer), kaputte Einträge fallen weg
   const checks = sanitizeChecks(b.checks), waivers = sanitizeWaivers(b.waivers)
   if (checks) b.checks = checks; else delete b.checks

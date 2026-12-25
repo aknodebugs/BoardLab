@@ -2,6 +2,7 @@
 // („|NAME=…|WERT=…") und binäre Datensätze (Typ-Byte und Teilstücke mit Längenangabe).
 // Die Textfassung („PCB ASCII File", auch EasyEDA exportiert so) hat je Objekt eine Zeile „|RECORD=Track|…"; sie wird
 // über dieselben Stromnamen angeboten.
+import { realOf } from '../import/number'
 import * as CFB from 'cfb'
 
 export type Props = Record<string, string>
@@ -30,11 +31,11 @@ export function parseProps(s: string): Props {
 /** "123.4mil" / "1.5mm" → mm */
 export function unit(v: string | undefined, d = 0): number {
   if (!v) return d
-  const n = parseFloat(v)
-  if (!Number.isFinite(n)) return d
+  const n = realOf(parseFloat(v), d)
+  if (Number.isNaN(parseFloat(v))) return d
   return /mm\s*$/i.test(v) ? n : n * 0.0254
 }
-export const num = (v: string | undefined, d = 0) => { const n = parseFloat(v ?? ''); return Number.isFinite(n) ? n : d }
+export const num = (v: string | undefined, d = 0) => realOf(parseFloat(v ?? ''), d)
 export const truthy = (v: string | undefined, d = false) => v === undefined ? d : /^(TRUE|T|1)$/i.test(v.trim())
 
 export interface PcbFile {

@@ -1,6 +1,7 @@
 // PADS Layout ASCII (.asc) lesen. Kopfzeile „!PADS-POWERPCB-V9.5-MILS! …", danach Abschnitte (*PCB*, *PARTDECAL*, *ROUTE* …)
 // aus Datensätzen mit fester Zeilenzahl. Die Spalten unterscheiden sich je Version; die *REMARK*-Zeilen der Datei nennen sie.
 // Alle Längen kommen hier in mm heraus, y zeigt noch nach oben und Winkel laufen gegen den Uhrzeigersinn, wie in PADS.
+import { realOf } from '../import/number'
 import type { Vec2 } from '../model'
 
 /** Ecke eines Linienzugs; mit arc läuft es zur nächsten Ecke auf einem Bogen um c (sweep in Grad, positiv = gegen den Uhrzeigersinn) */
@@ -58,7 +59,7 @@ export const isPadsAscii = (head: string): boolean => /^\uFEFF?\s*[!*]PADS/i.tes
 
 const NUM = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/
 export const isNum = (s: string | undefined): s is string => s !== undefined && NUM.test(s)
-export const num = (s: string | undefined, d = 0) => isNum(s) ? Number(s) : d
+export const num = (s: string | undefined, d = 0) => isNum(s) ? realOf(s) : d
 const split = (l: string) => l.trim().split(/\s+/)
 /** Mitte eines Bogens, wenn die Datei nur Anfangswinkel und Bogenwinkel nennt */
 const arcCenter = (a: Vec2, b: Vec2, start: number, sweep: number): Vec2 => {

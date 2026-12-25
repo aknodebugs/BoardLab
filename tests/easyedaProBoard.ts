@@ -41,8 +41,9 @@ console.log('Protokoll')
   ok(whole.vias.length === 2 && !hint(whole) && half.vias.length === 1 && hint(half) && hint(packed), 'abgeschnittene Datei wird gemeldet')
   let said = ''; try { importEasyedaArchive(noise, 'T') } catch (e) { said = (e as Error).message }
   ok(/^Das Zip-Archiv ist beschädigt/.test(said), 'beschädigtes Archiv: verständliche Meldung')
-  const wild = importEasyedaProText(text.replace('"centerX":500', '"centerX":1e300'), 'T')
-  ok(wild.vias.length === 2 && wild.vias.every(q => Math.abs(q.at.x) < 1e3), 'unsinnig große Zahlen gelangen nicht in die Flächenrechnung')
+  // Früher landete so ein Via still in der Ecke der Platine; jetzt fällt es weg und wird genannt
+  const wild = importBoard('T.epru', strToU8(text.replace('"centerX":500', '"centerX":1e300')))
+  ok(wild.vias.length === 1 && wild.vias.every(q => Math.abs(q.at.x) < 1e3) && wild.warnings.some(w => /^Unbrauchbare Maße.*1 Via\(s\)/.test(w)), 'unsinnig große Zahlen gelangen nicht in die Flächenrechnung')
   ok(docs.length === 1 && v.get('v1') === 1 && !v.has('v2') && v.get('v3') === 3 && v.get('v4') === 1, 'je Kennung gilt die höchste laufende Nummer, nicht die letzte Zeile; gelöschte Dokumente fehlen')
 }
 

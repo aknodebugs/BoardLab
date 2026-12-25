@@ -1,6 +1,7 @@
 // PADS-Layout-Import prüfen:  npx tsx tests/pads.ts
 // Alle Platinen sind hier selbst gebaut. Dieselbe Platine wird in jeder Maßeinheit und mehreren Dateiversionen geschrieben
 // und muss jedes Mal dieselben Maße ergeben. Angaben in den Bauplänen: mm, y nach oben, Winkel gegen den Uhrzeigersinn.
+import { importBoard } from '../src/core/importBoard'
 import { importPads, isPadsAscii } from '../src/core/pads/importPads'
 import { mergeTracks, pouredAreas } from '../src/core/pads/padsCopper'
 import { checkLayout } from '../src/core/edit/copper'
@@ -376,6 +377,13 @@ const back = loadProject(saveProject(b))
 ok(back.footprints.length === b.footprints.length && back.source === 'pads' && back.zones.length === b.zones.length, 'als BoardLab-Projekt gespeichert und wieder geöffnet')
 const drc = runDrc(b)
 ok(Number.isFinite(drc.errors) && !drc.violations.some(v => /NaN|undefined/.test(v.text)), `Regelprüfung läuft durch (${drc.errors} Fehler, ${drc.warnings} Hinweise)`)
+
+{ // Leiterbahn und Via mit unbrauchbaren Zahlen
+  const file = (x: string, w = '0.2') => bare([...rand, ...RD, '*PART*', 'R1 R 5.75 5 0 U N 0 -1 0 -1 0', 'R2 R 15.75 5 0 U N 0 -1 0 -1 0', '', '*ROUTE*', '*SIGNAL* A', 'R1.1 R2.1', '5 5 1 0.2 1792', '15 5 65 0.2 1792', '', '*SIGNAL* B', 'R1.2 R2.2', `6.5 5 1 ${w} 1792`, `${x} 8 1 0.2 1792`, '16.5 5 65 0.2 1792', ''])
+  const read = (s: string) => importBoard('x.asc', new TextEncoder().encode(s)), hint = (q: Board) => q.warnings.filter(v => /^Unbrauchbare Maße/.test(v)).join(), good = read(file('10'))
+  ok(good.tracks.length === 3 && !hint(good), 'gesunde Datei ohne Hinweis')
+  ok(['1000000000', '1e300', '1e400'].every(v => { const q = read(file(v)); return q.tracks.length === 1 && /2 Leiterbahn\(en\)/.test(hint(q)) && q.bbox.maxX < 100 }) && /1 Leiterbahn/.test(hint(read(file('10', '1e400')))), 'Leiterbahnen weiter als 100 m oder ohne brauchbare Breite: weggelassen und genannt')
+}
 
 console.log(failed ? `\n${failed} FEHLER` : '\nAlles in Ordnung')
 process.exit(failed ? 1 : 0)

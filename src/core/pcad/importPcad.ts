@@ -7,6 +7,7 @@ import type { Ban, Board, Cutout, Footprint, Graphic, Pad, Pour, Shape, TextItem
 import { add, arcPoints, boardOutline, capsule, chainLoops, circlePoints, emptyBBox, offsetLoops, pointInPoly, polyArea, rotate, shapeBBox, uniteAreas } from '../geom'
 import { INNER_CU, OUTER_CU, stackNames } from '../edit/layers'
 import { besideNote, mainsNote } from '../import/boardNotes'
+import { realOf } from '../import/number'
 import { looseEdge } from '../import/looseEdge'
 import { overbar, PinTable } from '../pinNames'
 import { textWidthUnits } from '../export/strokeFont'
@@ -32,7 +33,7 @@ const flat = (p: Vec2): Vec2 => ({ x: p.x, y: -p.y })
 const lower = (e: Node) => { if (typeof e[0] === 'string') e[0] = e[0].toLowerCase(); for (const x of e) if (isList(x)) lower(x) }
 const word = (e: Node | undefined, name: string): string => { const v = e && child(e, name)?.[1]; return typeof v === 'string' ? v : '' }
 const yes = (e: Node | undefined, name: string) => /^true$/i.test(word(e, name))
-const val = (e: Node | undefined, name: string) => Number(word(e, name)) || 0
+const val = (e: Node | undefined, name: string) => realOf(word(e, name))
 /** Der Text selbst: der erste Eintrag, der keine Klammer ist */
 const say = (e: Node): string => (e.find((x, i) => i > 0 && typeof x === 'string') as string | undefined) ?? ''
 
@@ -80,7 +81,7 @@ export function importPcad(text: string, name = 'Board'): Board {
   /** Längen eines Eintrags in mm; hinter jeder Zahl darf ihre Einheit stehen */
   const lens = (e: Node | undefined): number[] => {
     const out: number[] = []
-    for (const x of e?.slice(1) ?? []) { if (typeof x !== 'string') continue; const m = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z]+)?$/i.exec(x), u = UNIT[(m ? m[2] ?? '' : x).toLowerCase()]; if (m) out.push(Number(m[1]) * (u ?? unit)); else if (u && out.length) out[out.length - 1] *= u / unit }
+    for (const x of e?.slice(1) ?? []) { if (typeof x !== 'string') continue; const m = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z]+)?$/i.exec(x), u = UNIT[(m ? m[2] ?? '' : x).toLowerCase()]; if (m) out.push(realOf(m[1]) * (u ?? unit)); else if (u && out.length) out[out.length - 1] *= u / unit }
     return out
   }
   const len = (e: Node | undefined, n: string) => lens(e && child(e, n))[0] ?? 0

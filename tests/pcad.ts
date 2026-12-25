@@ -2,6 +2,7 @@
 // Die Platine ist hier selbst gebaut und wird in mil und in mm geschrieben; beide Male müssen dieselben Maße herauskommen.
 // Angaben im Bauplan: mm, y nach oben, Winkel gegen den Uhrzeigersinn.
 import { importPcad, isPcadAscii, isPcadBinary } from '../src/core/pcad/importPcad'
+import { importBoard } from '../src/core/importBoard'
 import { checkLayout } from '../src/core/edit/copper'
 import { runDrc } from '../src/core/drc'
 import { loadProject, saveProject } from '../src/core/edit/project'
@@ -208,6 +209,11 @@ console.log('Lack, Stege, Ausschnitte, Lagenaufbau')
   // Ausschnitt einer Bauform auf allen Lagen: Fläche unten mit 0,2 mm Strich, Versorgungslage ohne
   const alle = importPcad(src.replace('(pickpoint (pt 0 0))', `(pickpoint (pt 0 0)) (polyCutOut (pcbPoly (pt -1 -6) (pt 1 -6) (pt 1 -4) (pt -1 -4)))`), 'x').pourCutouts!.filter(c => c.part === 'R1' && c.bans?.join() === 'pour'), wide = (l: string) => { const c = alle.find(q => q.layer === l && near(Math.min(...q.poly.map(p => p.y)), 5, 0.2) || q.layer === l && q.poly.some(p => p.y > -7 && p.y < -3)); return c && Math.max(...c.poly.map(p => p.x)) - Math.min(...c.poly.map(p => p.x)) }
   ok(near(wide('B.Cu'), 1.8) && near(wide('In1.Cu'), 2) && near(wide('F.Cu'), 2), `Ausschnitt über alle Lagen: nur dort kleiner, wo ein Strich hineinreicht (${wide('B.Cu')}, ${wide('In1.Cu')})`)
+}
+
+{
+  const x = importBoard('x.pcb', new TextEncoder().encode(source().replace('(layerContents (layerNumRef 1)\n', '(layerContents (layerNumRef 1)\n(line (pt 1 1) (pt 1000000000 1) (width 0.2) (netNameRef "GND"))')))
+  ok(says(x, /^Unbrauchbare Maße.*1 Leiterbahn\(en\)/) && x.zones.length > 0 && x.tracks.length === b.tracks.length, 'Leiterbahn weiter als 100 m: weggelassen und genannt, Flächen gefüllt')
 }
 
 console.log('Weiterverarbeitung')

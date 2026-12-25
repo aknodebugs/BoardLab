@@ -13,6 +13,7 @@ import type { PinTable } from '../pinNames'
 import type { Schematic } from '../schematic/schematic'
 import { compareLines, compareSchematicBoard } from '../schematic/compare'
 import { emptyBoard } from '../schematic/toBoard'
+import { dropUnusable } from '../import/usable'
 import { refillZones } from '../edit/pour'
 import { contourOf } from './contour'
 import { P, arcTo, dimension, fontTable, imageAreas, inTenths, mm, norm, num, pathAreas, pathLoops, pathOutline, placeText, solid, spokeRects, str, type Area, type FontTable, type Rec } from './proShapes'
@@ -637,7 +638,7 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
     if (missing.size) {
       // in EasyEDA nicht gegossen: hier füllen, damit die Platine vollständig ist
       try {
-        const r = refillZones(board).board.zones.filter(z => z.pour !== undefined && missing.has(z.pour))
+        const r = refillZones(dropUnusable(board)).board.zones.filter(z => z.pour !== undefined && missing.has(z.pour))
         board = { ...board, zones: [...zones, ...r] }
         warnings.push(`${missing.size} von ${pourIn.length} Kupferflächen waren in der Datei nicht gefüllt. BoardLab hat sie nach den Regeln der Datei gegossen.`)
       } catch (e) {
