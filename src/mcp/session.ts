@@ -24,7 +24,7 @@ import { swapPins } from '../core/design/layout/pinswap'
 import { routeBest } from '../core/design/layout/variants'
 import { addHoles, HOLE_FP } from '../core/design/layout/holes'
 import { netCurrents, trackLoads, viaCurrent } from '../core/current/ampacity'
-import { arrangePowerStage, clearPowerCopper, findPowerStage, pathText, powerCopper, powerPaths, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
+import { findPowerStage, pathText, powerPaths, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import { releaseState, type ReleaseState } from '../core/quality/release'
 import { layoutQuality } from '../core/quality/quality'
 import { critiqueView, releaseView, scoreView } from './quality'
@@ -1490,7 +1490,7 @@ export class Session {
     const wish = plan.req.board, holeFp = wish.holes?.n ? this.loadFootprint(HOLE_FP[wish.holes.d]) : null
     if (wish.holes?.n && holeFp) this.board = addHoles(this.need(), wish.holes, holeFp)
     // Wunschmaß: beide Maße fest = Umriss bleibt, nur eines = das andere richtet sich nach den Bauteilen
-    const sized: PlaceArgs = wish.w && wish.h ? { fit: false, holesFree: !wish.holes?.pitch } : wish.w ? { width: wish.w } : wish.h ? { height: wish.h } : {}
+    const sized: PlaceArgs = { ...(wish.w && wish.h ? { fit: false, holesFree: true } : wish.w ? { width: wish.w } : wish.h ? { height: wish.h } : {}), ...(wish.holes?.pitch ? { holePitch: wish.holes.pitch } : {}) }
     let list = this.placeList(sized, 5, 10_000)
     // Pins am Controller tauschen, wenn sich dadurch klar weniger kreuzt: Plan und Schaltplan neu, danach noch einmal anordnen
     const better = this.swapPlan(plan, list[0])

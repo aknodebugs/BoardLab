@@ -24,6 +24,7 @@ export interface LayoutOptions {
   /** Kante je Stecker (Bezeichner → Seite) */ edges?: Record<string, Side>
   /** Zahl der Varianten */ variants?: number
   /** Befestigungslöcher dürfen in die Ecken gesetzt werden, auch wenn das Maß feststeht (sonst bleiben sie dann stehen) */ holesFree?: boolean
+  /** Lochbild eines vorhandenen Rahmens: Abstand der vier Löcher in mm, bleibt auch, wenn die Platine wächst (dann als starre Gruppe verschiebbar) */ holePitch?: number
   /** Zeitgrenze für alle Varianten (ms); mindestens eine wird immer gerechnet */ budgetMs?: number
   onProgress?: (text: string) => void
   shouldStop?: () => boolean
@@ -144,7 +145,9 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   }
   // ── Befestigungslöcher ──
   const holes = [...roles.parts.values()].filter(p => p.kind === 'hole').map(p => p.fi)
-  for (const fi of holes) { const f = board.footprints[fi]; items.push({ unit: makeUnit(f.ref, [{ fi, d: 0, x: 0, y: 0 }], { fixed: { x: f.at.x, y: f.at.y, k: 0 }, hole: !fit && !o.holesFree }), parts: [{ fi, d: 0, x: 0, y: 0 }], refs: [f.ref], hole: true }) }
+  const frame = fit && o.holePitch && holes.length === 4 ? o.holePitch / 2 : 0
+  if (frame) { const parts = holes.map((fi, k): Placed => ({ fi, d: 0, x: k % 2 ? frame : -frame, y: k >= 2 ? frame : -frame })); items.push({ unit: makeUnit('Lochbild', parts, {}), parts, refs: parts.map(p => board.footprints[p.fi].ref) }) }
+  else for (const fi of holes) { const f = board.footprints[fi]; items.push({ unit: makeUnit(f.ref, [{ fi, d: 0, x: 0, y: 0 }], { fixed: { x: f.at.x, y: f.at.y, k: 0 }, hole: !!o.holePitch || (!fit && !o.holesFree) }), parts: [{ fi, d: 0, x: 0, y: 0 }], refs: [f.ref], hole: true }) }
   for (const it of items) for (const n of new Set(it.unit.g[0].pads.map(p => p.net))) (onNets.get(n) ?? onNets.set(n, new Set()).get(n)!).add(it)
   // Breite der Gasse: Zahl der abgehenden Netze, Netze mit viel Strom zählen nach ihrer Bahnbreite
   const cu = board.copperThickness[board.copperLayers[0]] ?? 0.035
@@ -191,7 +194,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     o.onProgress?.(`Anordnung: Variante ${v + 1} von ${n}`)
     const seed = seed0 + v * 101 + 1
     if (!fit) {
-      if (o.holesFree) { holeAt(W0, H0); for (const i of items) if (i.hole) { i.unit.fixed!.x += bb.minX; i.unit.fixed!.y += bb.minY } }
+      if (o.holesFree && !o.holePitch) { holeAt(W0, H0); for (const i of items) if (i.hole) { i.unit.fixed!.x += bb.minX; i.unit.fixed!.y += bb.minY } }
       const area: Area = { x0: bb.minX, y0: bb.minY, x1: bb.maxX, y1: bb.maxY, ...(plain ? {} : { loops: board.outline }) }
       const room = Math.abs(polyArea(board.outline[0] ?? [])) / need, loose = Math.max(0, Math.min(1.2, (room - 1.9) / 2))
       let r = run(area, seed, steps * 6, undefined, loose)
@@ -216,6 +219,8 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
       let w = o.width ?? Math.sqrt(A * a), h = o.height ?? Math.sqrt(A / a)
       if (o.width && !o.height) h = A / o.width
       if (o.height && !o.width) w = A / o.height
+      // das Lochbild muss samt Schraubenköpfen auf die Platine passen
+      if (o.holePitch) { const m = o.holePitch + 7.5; if (!o.width) w = Math.max(w, m); if (!o.height) h = Math.max(h, m) }
       return [Math.ceil(w * 2) / 2, Math.ceil(h * 2) / 2]
     }
     let s = known || 1.5, lo = 0, hi = Infinity, good: { st: State[]; w: number; h: number } | null = null

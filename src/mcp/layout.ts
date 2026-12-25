@@ -12,7 +12,7 @@ import { isRectBoard } from '../core/schematic/toBoard'
 export interface PlaceArgs {
   gap?: number; margin?: number; fit?: boolean; seed?: number; aspect?: number; keep_routes?: boolean; power?: boolean; power_edge?: string
   width?: number; height?: number; fixed?: string[]; edges?: Record<string, string>
-  /** Löcher aus dem Entwurf: dürfen in die Ecken gesetzt werden */ holesFree?: boolean
+  /** Löcher aus dem Entwurf: dürfen in die Ecken gesetzt werden */ holesFree?: boolean; holePitch?: number
 }
 export interface Candidate extends LayoutResult { stage: PowerStage | null; /** Platine mit Flächen, bereit zum Verlegen */ ready: Board }
 
@@ -35,7 +35,7 @@ export function candidates(board: Board, a: PlaceArgs, o: { variants: number; bu
   const arr = stage && !(a.fixed ?? []).length ? arrangePowerStage(b, stage, { side }) : null
   const fit = a.fit ?? !(a.fixed ?? []).length
   if (fit && !isRectBoard(b) && a.fit === undefined && b.outline[0]?.length > 4) return candidates(board, { ...a, fit: false }, o)
-  const opt: LayoutOptions = { gap: a.gap, margin: a.margin, fit, seed: a.seed, aspect: a.aspect, width: a.width, height: a.height, fixed: a.fixed, edges, holesFree: a.holesFree, variants: o.variants, budgetMs: o.budgetMs, onProgress: o.onProgress, shouldStop: o.shouldStop, ...(arr ? { join: [arr.join] } : {}) }
+  const opt: LayoutOptions = { gap: a.gap, margin: a.margin, fit, seed: a.seed, aspect: a.aspect, width: a.width, height: a.height, fixed: a.fixed, edges, holesFree: a.holesFree, holePitch: a.holePitch, variants: o.variants, budgetMs: o.budgetMs, onProgress: o.onProgress, shouldStop: o.shouldStop, ...(arr ? { join: [arr.join] } : {}) }
   let list = layoutVariants(arr?.board ?? b, opt)
   if (!list.some(l => l.clean) && !(a.fixed ?? []).length && !a.width && !a.height && (fit || isRectBoard(b))) {
     const r: PlaceResult = autoPlace(arr?.board ?? b, { gap: a.gap, margin: a.margin, fit, seed: a.seed, aspect: a.aspect, ...(arr ? { join: [arr.join] } : {}) })

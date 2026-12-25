@@ -5,6 +5,8 @@ import { partBoxes } from '../src/core/design/layout/geo'
 import { addHoles, holesInText, HOLE_FP } from '../src/core/design/layout/holes'
 import { swapPins } from '../src/core/design/layout/pinswap'
 import { routeBest } from '../src/core/design/layout/variants'
+import { catalogAnswer } from '../src/core/design/questions'
+import { parseRequirements } from '../src/core/design/requirements'
 import { isAntenna, isConnector } from '../src/core/design/place'
 import type { Board, Footprint } from '../src/core/model'
 import { Mini, type PadSpec } from './fixtures/miniBoard'
@@ -89,6 +91,11 @@ console.log('Befestigungslöcher')
   ok(l.clean && overlaps(l.board).length === 0 && new Set(hs.map(f => `${f.at.x < 30}${f.at.y < 22}`)).size === 4 && hs.every(f => Math.min(f.at.x, 60 - f.at.x) < 6 && Math.min(f.at.y, 45 - f.at.y) < 6), 'vier Löcher in vier Ecken, kein Bauteil unter dem Schraubenkopf')
   const p = addHoles(sample(38, 38).board, { n: 4, d: 'M3', pitch: 30.5 }, hole).footprints.filter(f => /^H\d/.test(f.ref))
   ok(Math.abs(p[1].at.x - p[0].at.x - 30.5) < 1e-6 && Math.abs(p[2].at.y - p[0].at.y - 30.5) < 1e-6 && Math.abs((p[0].at.x + p[1].at.x) / 2 - 19) < 1e-6, 'Lochbild 30,5 × 30,5 mm mittig')
+  const g = lay(addHoles(sample(38, 38).board, { n: 4, d: 'M3', pitch: 30.5 }, hole), { fit: true, holePitch: 30.5 }), gh = g.board.footprints.filter(f => /^H\d/.test(f.ref))
+  ok(g.clean && g.w >= 38 && Math.abs(Math.max(...gh.map(f => f.at.x)) - Math.min(...gh.map(f => f.at.x)) - 30.5) < 0.01 && overlaps(g.board).length === 0, `Lochbild bleibt, auch wenn die Platine ihre Größe selbst sucht (${g.w} × ${g.h} mm)`)
+  const req = parseRequirements('Platine für eine kleine Drohne mit ESP32-S3').req, step = (r: typeof req, f: string, t: string) => catalogAnswer(r, f, t)!.req
+  const r1 = step(req, 'drohne.rahmen', 'Vorhandener Rahmen, Lochbild 30,5 × 30,5 mm'), r2 = step(step(r1, 'exit.groesse', 'größer werden lassen'), 'befestigung', '4 Löcher M3 in den Ecken')
+  ok(r1.board.w === 38 && r2.board.w === undefined && r2.board.holes?.pitch === 30.5, 'Rahmen mit Lochbild: Wächst die Platine, bleibt das Lochbild – auch nach der Antwort zur Befestigung')
 }
 console.log('Fremde Bibliotheken')
 {
