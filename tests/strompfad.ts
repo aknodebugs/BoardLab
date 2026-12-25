@@ -113,6 +113,7 @@ ok(NFETS.small.amps === 2 && NFETS.small60.amps === 0.5 && lowsideFet(13.2, 2).t
 }
 console.log('Diode am Regler: Sperrstrom')
 ok(['ESP32-S3 mit 24-V-Netzteil und 5-V-Ausgang 3 A', 'ESP32 mit WS2812 Streifen 3 A und 24-V-Netzteil'].every(t => { const p = planDesign(parseRequirements(t).req); return !p.blocking.length && p.blocks.some(b => b.block.id === 'buck5v' && b.block.parts.some(q => /^TPS54360/.test(q.value))) }), '24 auf 5 V mit 3 A: aus gewöhnlichen Wünschen baubar')
+ok([...netsOf(planDesign(parseRequirements('ESP32-S3 mit 24-V-Netzteil und 5-V-Ausgang 3 A').req), 'j_out').keys()].join() === '+5V,GND', 'der 5-V-Ausgang hat eine Klemme, auch neben einem Controller')
 console.log('Fertige Regler (ESC)')
 {
   const t = 'Drohne mit ESP32-S3 und 4 ESC, bürstenlose Motoren, 3S LiPo', q = parseRequirements(t), a = catalogAnswer(q.req, 'drohne.motor', 'Bürstenlose Motoren mit fertigen Reglern (ESC)')!.req, p = planDesign(a)

@@ -1783,7 +1783,7 @@ export function coverage(req: Requirements, blockIds: string[], dropped: string[
   if (req.rails.includes(5)) {
     const direct = src !== 'battery' && req.power.vMax <= LIMITS.ldoDirectMax
     if (!has('buck5v')) item(direct, '5-V-Versorgung')
-    else item(mcu || has('j_out'), '5-V-Versorgung', 'Regler im Plan, aber kein Anschluss mit +5 V nach außen')
+    else item(mcu && !req.railCurrent || has('j_out'), '5-V-Versorgung', 'Regler im Plan, aber kein Anschluss mit +5 V nach außen')
   }
   if (!mcu && req.rails.includes(3.3) && (!has('usbuart') || /3[.,]3\s*-?\s*v/i.test(req.summary))) item(has('ldo3v3', 'buck3v3', 'ldo3v3_lp', 'buckboost3v3'), '3,3-V-Versorgung')
   if (f.has('wifi')) item(mcu && !!ctl?.radio && has(mcuBlock), 'WLAN/Bluetooth', 'braucht einen Mikrocontroller mit Funk')

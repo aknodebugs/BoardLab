@@ -1012,6 +1012,10 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   if (!mcu) {
     const outs = [...(five === '+5V' ? ['+5V'] : []), ...(want3 && !signals.length ? ['+3V3'] : [])]
     if (outs.length && !f.has('usb-serial')) add(connectorBlock('j_out', 'Ausgang', 'terminal', [...outs, 'GND'], [`Pin${outs.length > 1 ? 's' : ''} ${outs.map((_, i) => i + 1).join(', ')} = ${outs.join(', ')}, letzter Pin = Masse.`]), `Geregelte Spannung${outs.length > 1 ? 'en' : ''} (${outs.join(', ')}) nach außen`)
+  } else if (req.railCurrent && (five === '+5V' || want3 && !five)) {
+    // „5-V-Ausgang 3 A" neben dem Controller: Ohne Klemme käme die Spannung nirgends heraus
+    const out = five === '+5V' ? '+5V' : '+3V3'
+    add(connectorBlock('j_out', 'Ausgang', 'terminal', [out, 'GND'], [`Pin 1 = ${out}, Pin 2 = Masse. Zusammen mit der Schaltung höchstens ${de(req.railCurrent)} A; der Ausgang ist nicht einzeln abgesichert, bei Überlast begrenzt der Regler.`], req.railCurrent), `Geregelte Spannung ${out} nach außen, bis ${de(req.railCurrent)} A`)
   }
   // Regler ohne Verbraucher und ohne Anschluss nach außen (USB-Seriell-Wandler allein läuft an 5 V): weglassen
   const REG3 = /^(ldo3v3|buck3v3|ldo3v3_lp|buckboost3v3)$/, idle3 = want3 && !mcu && !blocks.some(b => !REG3.test(b.block.id) && b.block.nets.some(n => (b.rename[n.name] ?? n.name) === '+3V3'))
