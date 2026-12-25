@@ -21,10 +21,15 @@ export class Clearance {
   private li: Map<string, number>
   private noVia: Vec2[][]
   private iso: Map<number, number>
+  /** so weit reicht der größte verlangte Abstand: Netzklassen, eigene Abstände von Pads, getrennte Seiten */
+  private reach: number
   constructor(private b: Board) {
     const rules = rulesOf(b), fab = limitsOf(rules, b)
     this.nr = netRules(b, rules); this.std = rules.clearance; this.hh = Math.max(0.3, fab.holeToHoleVia)
     this.iso = apartNets(b)
+    let reach = Math.max(2.2, rules.edge); for (const x of this.nr) if (x) reach = Math.max(reach, x.clearance)
+    for (const f of b.footprints) for (const p of f.pads) reach = Math.max(reach, padClearance(rules, 0, f.ref, p), p.clearance ?? 0)
+    this.reach = reach
     this.li = new Map(b.copperLayers.map((l, i) => [l, i]))
     const all = (1 << b.copperLayers.length) - 1, need = (n: number) => (m: number) => pairClearance(this.nr, m, n, this.std)
     for (const t of b.tracks) this.addTrack(t)
@@ -61,7 +66,7 @@ export class Clearance {
 
   /** kleinste Luft über dem verlangten Abstand (negativ = Verstoß), höchstens `cap`; own: eigenes Netz zählt nicht mit */
   slack(ls: number, a: Vec2, b: Vec2, w: number, net: number, cap = 0.5, drill = 0): number {
-    const R = w / 2 + 2.2 + cap, box = [Math.min(a.x, b.x) - R, Math.min(a.y, b.y) - R, Math.max(a.x, b.x) + R, Math.max(a.y, b.y) + R], id = ++this.seen
+    const R = w / 2 + this.reach + cap, box = [Math.min(a.x, b.x) - R, Math.min(a.y, b.y) - R, Math.max(a.x, b.x) + R, Math.max(a.y, b.y) + R], id = ++this.seen
     let best = cap
     this.each(box, k => { for (const o of this.cells.get(k) ?? []) {
       if (this.stamp.get(o) === id || best < -1) continue

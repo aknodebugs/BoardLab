@@ -18,6 +18,8 @@ import { dropBad } from './route/tidy'
 import { Effort } from './route/effort'
 import { pairsOf } from '../quality/common'
 import { routeMetrics } from '../quality/routeMetrics'
+import { thinTracks } from './route/pinch'
+import { untangle } from './route/untangle'
 import { relieve } from './route/relief'
 import { loadVias, solidLoads } from './route/loadVias'
 import { viaClusters } from './route/viaCluster'
@@ -93,7 +95,7 @@ function fanout(b: Board, n: number, o: Parameters<typeof fanoutPads>[2]): Retur
 }
 
 /** Rechenaufwand je Aufruf (besuchte Zustände der Wegsuche, siehe route/effort.ts) */
-export const WORK = 1.5e8
+export const WORK = 2.4e8
 /** Mängel der Führung als Zahl (kleiner ist besser): Umweg, Vias und Knicke je Verbindung, lange Schrägen, lose Enden, Bahnen unter und zwischen Teilen */
 function routeCost(b: Board): number {
   const m = routeMetrics(b), v = (x: { value: number | null }) => x.value ?? 0
@@ -116,20 +118,14 @@ function routeBest(board: Board, o: RouteAllOptions): RouteAllResult {
   // letzte Sicherung: neues Kupfer, das den Abstand verletzt, bleibt offen statt als Fehler liegen
   const t1 = new Set(board.tracks), v1 = new Set(board.vias), d = dropBad(r.board, new Set(r.board.tracks.filter(t => !t1.has(t))), new Set(r.board.vias.filter(v => !v1.has(v))))
   if (d.nets.length) { const x = refillZones(d.board).board; r = { ...r, board: x, open: Math.max(r.open, checkLayout(x).airwires.filter(a => !o.nets || o.nets.includes(a.net)).length) } }
-  // Versorgung mit hohem Strom noch offen: lieber schmal angeschlossen und von der Regelprüfung als zu schmal gemeldet als ein Pin ohne Spannung
-  const need = !r.stopped && r.open ? [...new Set(checkLayout(r.board).airwires.map(a => a.net))].filter(n => (!o.nets || o.nets.includes(n)) && o.width(n) > TRUNK + 1e-6) : []
-  if (need.length) {
-    const x = refillZones(routeNegotiated(r.board, { nets: need, width: o.width, minWidth: () => 0.4, via: o.via, viaFor: o.viaFor, work: 4e6, effort, pairs: false, strict: true, planes: [], shouldStop: o.shouldStop }).board).board, n = checkLayout(x).airwires.filter(a => !o.nets || o.nets.includes(a.net)).length
-    if (n < r.open) r = { ...r, board: x, open: n }
-  }
   // Versorgung mit hohem Strom, die an Engstellen schmaler wurde: Fläche in Sollbreite dazu; frisch verlegte Platine: Masseflächen zum Schluss nähen
-  const old = new Set(board.tracks), trunks = (x: Board) => addTrunks(x, old, o.width, n => o.viaFor?.(n) ?? o.via)
+  const old = new Set(board.tracks), trunks = (x: Board, plate = false) => addTrunks(x, old, o.width, n => o.viaFor?.(n) ?? o.via, plate)
   if (!r.stopped && fresh && !o.nets) {
     const poured = new Set((board.pours ?? []).map(p => p.net)), pairs = new Set(pairsOf(r.board).flatMap(x => [x.p, x.n])), nr = netRules(r.board), lo = rulesOf(r.board).trackWidth
-    const x = relieve(r.board, old, o.width, n => !poured.has(n) && !pairs.has(n) && o.width(n) <= TRUNK, trunks, (y, nets) => { const q = routeNegotiated(y, { nets, width: o.width, minWidth: n => Math.min(nr[n]?.trackWidth ?? lo, TRUNK), via: o.via, viaFor: o.viaFor, work: 4e6, effort, pairs: false, planes: [], shouldStop: o.shouldStop }).board, f = new Set(y.tracks), fv = new Set(y.vias); return refillZones(dropBad(q, new Set(q.tracks.filter(t => !f.has(t))), new Set(q.vias.filter(v => !fv.has(v)))).board).board })
+    const x = relieve(r.board, old, o.width, n => !poured.has(n) && !pairs.has(n) && o.width(n) <= TRUNK, x => trunks(x), (y, nets) => { const q = routeNegotiated(y, { nets, width: o.width, minWidth: n => Math.min(nr[n]?.trackWidth ?? lo, TRUNK), via: o.via, viaFor: o.viaFor, work: 4e6, effort, pairs: false, planes: [], shouldStop: o.shouldStop }).board, f = new Set(y.tracks), fv = new Set(y.vias); return refillZones(dropBad(q, new Set(q.tracks.filter(t => !f.has(t))), new Set(q.vias.filter(v => !fv.has(v)))).board).board })
     if (x !== r.board) r = { ...r, board: x }
   }
-  let b = trunks(r.board)
+  let b = trunks(r.board, true)
   if (!r.stopped) b = viaClusters(b, new Set((b.pours ?? []).filter(p => !p.firm).map(p => p.net)))
   if (fresh && !o.nets && !r.stopped) b = stitchGround(loadVias(solidLoads(b, o.width), new Set((board.pours ?? []).filter(p => !p.firm).map(p => p.net)), o.width, o.via), o.via)
   return b === r.board ? r : { ...r, board: b, ms: Date.now() - t0 }
@@ -193,6 +189,9 @@ function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllRe
     done++
     return true
   }
+  const heavy = nets.filter(n => !planes.has(n) && o.width(n) > TRUNK + 1e-6), kept = new Set(board.tracks)
+  /** Versorgung, die trotz Fläche zu schmal bliebe */
+  const weakOf = (b: Board) => heavy.length ? thinTracks(addTrunks(b, kept, o.width, n => o.viaFor?.(n) ?? o.via, false), o.width).filter(x => !x.short && x.limit > TRUNK).length : 0
   const run = (ord: string[], neu?: { pitch?: number; pairs?: boolean; slim?: boolean; soft?: number; work: number }) => {
     const withBones = bonesOn && !neu
     let b = refillZones(withBones ? esc.board : board).board, fan = 0
@@ -278,19 +277,30 @@ function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllRe
     ({ board: r.b, open: r.left.length, passes: n, fanout: r.fan, ms: Date.now() - t0, order: ord, ...(stopped ? { stopped } : {}) })
   if (neuOn && nets.some(n => !planes.has(n))) {
     // Versuche mit dem neuen Router: übliches Raster, dann mit schmalerer Versorgung (die Fläche kommt danach), feiner, ohne geführte Paare – der erste vollständige gilt
-    const heavy = nets.some(n => !planes.has(n) && o.width(n) > TRUNK + 1e-6)
-    const tries: { pitch?: number; pairs?: boolean; slim?: boolean; soft?: number }[] = [{}, ...(heavy ? [{ slim: true }] : []), { slim: heavy, soft: 0.4 }, { pitch: 0.0625 }, { pitch: 0.05, pairs: false }]
-    let first = 0
+    const big = heavy.length > 0, tries: { pitch?: number; pairs?: boolean; slim?: boolean; soft?: number }[] = [{}, ...(big ? [{ slim: true }] : []), { slim: big, soft: 0.4 }, { pitch: 0.0625 }, { pitch: 0.05, pairs: false }]
+    let first = 0, bestThin = 0
     for (const v of tries) {
       // feineres Raster: 2,5- bis 4-facher Aufwand – nur, wenn er sicher noch hineinpasst
       if (best && (o.shouldStop?.() || effort.used > effort.limit * 0.55 || (v.pitch && first * 2.5 > effort.rest))) break
       const w0 = effort.used
-      const r = run(order, { ...v, work: Math.max(effort.limit * 0.08, effort.rest * 0.7) }); pass++; first ||= effort.used - w0
+      const r = run(order, { ...v, work: Math.max(effort.limit * 0.08, Math.min(effort.rest * 0.7, big ? effort.limit * 0.35 : Infinity)) }); pass++; first ||= effort.used - w0
       // gleich viele offen: die besser geführte Verlegung
-      if (!best || (!halted && (r.left.length < best.left.length || (r.left.length === best.left.length && routeCost(r.b) < routeCost(best.b))))) { best = r; bestOpen = r.left.length }
+      // Versorgung mit hohem Strom noch offen: lieber schmal angeschlossen und von der Regelprüfung gemessen als ein Pin ohne Spannung
+      const need = halted ? [] : heavy.filter(n => r.left.some(a => a.net === n))
+      if (need.length) {
+        const x = refillZones(routeNegotiated(r.b, { nets: need, width: o.width, minWidth: () => 0.4, via: o.via, viaFor: o.viaFor, work: 4e6, effort, pairs: false, strict: true, planes: [], shouldStop: o.shouldStop }).board).board, left = checkLayout(x).airwires.filter(a => !o.nets || o.nets.includes(a.net))
+        if (left.length < r.left.length) { r.b = x; r.left = left }
+      }
+      if (!halted && r.left.length && !o.nets) {
+        const pairs = new Set(pairsOf(r.b).flatMap(x => [x.p, x.n])), fine = v.pitch ?? 0.1
+        const x = untangle(r.b, { tracks: kept, vias: new Set(board.vias) }, n => !planes.has(n), n => !planes.has(n) && !pairs.has(n) && !heavy.includes(n), (y, ns) => { const q = routeNegotiated(y, { nets: ns, width: o.width, minWidth: clsW, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, soft: 0.4, pitch: fine, work: 1.2e7, effort, pairs: false, planes: [], shouldStop: o.shouldStop }).board, f = new Set(y.tracks), fv = new Set(y.vias); return refillZones(dropBad(q, new Set(q.tracks.filter(t => !f.has(t))), new Set(q.vias.filter(z => !fv.has(z)))).board).board }, () => !!o.shouldStop?.() || effort.used > effort.limit * 0.9)
+        if (x !== r.b) { r.b = x; r.left = checkLayout(x).airwires }
+      }
+      const thin = halted ? 0 : weakOf(r.b), less = best ? r.left.length - best.left.length || thin - bestThin : -1
+      if (!best || (!halted && (less < 0 || (!less && routeCost(r.b) < routeCost(best.b))))) { best = r; bestOpen = r.left.length; bestThin = thin }
       if (promoted.size && !order.includes('#fan')) { order = ['#fan', ...order]; bestOrder = order }
       o.onPass?.(pass, r.left.length)
-      if (!r.left.length || halted) break
+      if ((!best.left.length && !bestThin) || halted) break
       o.onSnapshot?.(result(best, order, pass, true))
     }
     o.onProgress?.({ done, total: done, pass, passes: Math.max(pass, passes), step: halted ? 'gestoppt' : 'fertig', open: best!.left.length })

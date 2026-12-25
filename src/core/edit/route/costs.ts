@@ -39,6 +39,22 @@ const box = (f: Footprint, layer: string) => {
   return { x0, y0, x1, y1, n }
 }
 
+/** Auswege der Pads mehrpoliger Teile auf einer Lage: 0,9 mm gerade nach außen */
+export function escapes(b: Board, layer: string): { net: number; x0: number; y0: number; x1: number; y1: number }[] {
+  const out: { net: number; x0: number; y0: number; x1: number; y1: number }[] = [], m = 0.9
+  for (const f of b.footprints) {
+    const q = box(f, layer); if (q.n < 5) continue
+    for (const p of f.pads) {
+      if (p.type !== 'smd' || p.net <= 0 || !p.layers.includes(layer)) continue
+      const o = padOutline(p), xs = o.map(v => v.x), ys = o.map(v => v.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), w = x1 - x0, h = y1 - y0
+      if (Math.max(w, h) < 1.3 * Math.min(w, h)) continue
+      if (w > h) { const r = p.at.x > (q.x0 + q.x1) / 2; out.push({ net: p.net, x0: r ? x1 : x0 - m, y0, x1: r ? x1 + m : x0, y1 }) }
+      else { const d = p.at.y > (q.y0 + q.y1) / 2; out.push({ net: p.net, x0, y0: d ? y1 : y0 - m, x1, y1: d ? y1 + m : y0 }) }
+    }
+  }
+  return out
+}
+
 /** Aufpreis je Zelle und Lage, der für alle Netze gleich ist (Lage 0 zuerst) */
 export function softCosts(b: Board, g: CostGrid): Float32Array {
   const L = b.copperLayers, NL = L.length, N = g.nx * g.ny, s = new Float32Array(N * NL)
@@ -47,17 +63,9 @@ export function softCosts(b: Board, g: CostGrid): Float32Array {
   // Kante: ein Streifen von 0,8 mm (nur Rechteck der Platine – Ausschnitte sperrt das Raster)
   const bb = b.bbox
   for (let l = 0; l < NL; l++) { rect(l, bb.minX, bb.minY, bb.maxX, bb.minY + 0.8, COST.edge); rect(l, bb.minX, bb.maxY - 0.8, bb.maxX, bb.maxY, COST.edge); rect(l, bb.minX, bb.minY, bb.minX + 0.8, bb.maxY, COST.edge); rect(l, bb.maxX - 0.8, bb.minY, bb.maxX, bb.maxY, COST.edge) }
+  for (const layer of [L[0], L[NL - 1]]) for (const e of escapes(b, layer)) rect(L.indexOf(layer), e.x0, e.y0, e.x1, e.y1, COST.escape)
   for (const f of b.footprints) for (const layer of [L[0], L[NL - 1]]) {
     const l = L.indexOf(layer), q = box(f, layer); if (q.n < 2) continue
-    // Auswege der Pads mehrpoliger Teile: 0,9 mm gerade nach außen
-    if (q.n >= 5) for (const p of f.pads) {
-      if (p.type !== 'smd' || p.net <= 0 || !p.layers.includes(layer)) continue
-      const o = padOutline(p), xs = o.map(v => v.x), ys = o.map(v => v.y), px0 = Math.min(...xs), px1 = Math.max(...xs), py0 = Math.min(...ys), py1 = Math.max(...ys), w = px1 - px0, h = py1 - py0
-      if (Math.max(w, h) < 1.3 * Math.min(w, h)) continue
-      const m = 0.9
-      if (w > h) rect(l, p.at.x > (q.x0 + q.x1) / 2 ? px1 : px0 - m, py0, p.at.x > (q.x0 + q.x1) / 2 ? px1 + m : px0, py1, COST.escape)
-      else rect(l, px0, p.at.y > (q.y0 + q.y1) / 2 ? py1 : py0 - m, px1, p.at.y > (q.y0 + q.y1) / 2 ? py1 + m : py0, COST.escape)
-    }
     if (q.n === 2) { const h = 0.5, tx = q.x1 - q.x0 < 1 ? h : 0, ty = q.y1 - q.y0 < 1 ? h : 0; rect(l, q.x0 - tx, q.y0 - ty, q.x1 + tx, q.y1 + ty, /^L\d/i.test(f.ref) ? COST.power : COST.between) }
     else rect(l, q.x0, q.y0, q.x1, q.y1, q.n <= 7 && /^(U|IC|Q|T|VR|REG)\d/i.test(f.ref) ? COST.power : q.n < 8 ? COST.underSmall : Math.min(q.x1 - q.x0, q.y1 - q.y0) > 12 ? COST.module : COST.under)
   }

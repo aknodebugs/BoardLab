@@ -136,8 +136,10 @@ console.log('Schon verlegte Platine, Nachbessern scheitert: dann doch zuerst anb
   const g = edge.nets.indexOf('GND'), a = edge.nets.indexOf('A')
   const before = checkLayout(edge).airwires
   ok(before.length === 1 && before[0].net === a, 'vorher ist nur A offen, G1 hängt über die Fläche an')
+  // der verhandelnde Router braucht den Rückfall nicht: A weicht aus, Inseln verbindet er selbst
+  { const r = routeAll(edge, { width: () => 0.25, via: VIA }), seen = filled(r.board); ok(r.open === 0 && checkLayout(seen).airwires.length === 0, 'verhandelnder Router: A verlegt, GND bleibt verbunden') }
   for (const passes of [1, 3]) {
-    const r = routeAll(edge, { width: () => 0.25, via: VIA, passes })
+    const r = routeAll(edge, { width: () => 0.25, via: VIA, passes, engine: 'alt' })
     const seen = filled(r.board)
     console.log(`   passes ${passes}: offen ${r.open}, Durchgänge ${r.passes}, angebunden ${r.fanout}, Reihenfolge ${r.order.join(' ')}`)
     ok(checkLayout(seen).airwires.filter(x => x.net === g).length === 0 && r.open === checkLayout(seen).airwires.length && r.open === 0, `passes ${passes}: GND nach dem Füllen verbunden, nichts offen, ehrlich gezählt`)

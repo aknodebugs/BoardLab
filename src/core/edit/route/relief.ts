@@ -24,19 +24,28 @@ export function relieve(board: Board, before: Set<Track>, width: (n: number) => 
   let b = board, now = bad(b), open = checkLayout(b).airwires.length
   // zuerst alles, was Platz fände; bliebe dann etwas offen, etwas bescheidener oder nur die engste Stelle
   for (let round = 0, k = 0; round < ROUNDS && now.length && k < TRY.length;) {
-    const still = new Clearance({ ...b, tracks: b.tracks.filter(t => !movable(t.net) || before.has(t)), vias: b.vias.filter(v => !movable(v.net)) }), wide = new Map<Track, Track>()
+    const still = new Clearance({ ...b, tracks: b.tracks.filter(t => !movable(t.net) || before.has(t)), vias: b.vias.filter(v => !movable(v.net)) }), wide = new Map<Track, Track>(), strips: Track[] = []
     const [part, only] = TRY[k]
     for (const { t, limit } of [...now].sort((p, q) => p.w / p.limit - q.w / q.limit).slice(0, only)) {
       const w = still.widest(t.layer, t.a, t.b, [1, 0.85, 0.7, 0.55, 0.4].map(f => Math.round(limit * f * part * 100) / 100).filter(w => w > t.w + 0.05), t.net)
       if (w) wide.set(t, { ...t, w })
+      // nur auf einer Seite Platz (Pads daneben): dort ein Streifen daneben, der die Bahn überlappt
+      const L = Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y); if (L < 1 || (w ?? 0) >= limit * 0.8) continue
+      const v = { x: -(t.b.y - t.a.y) / L, y: (t.b.x - t.a.x) / L }, r4 = (x: number) => Math.round(x * 1e4) / 1e4
+      let gain = w ?? t.w, add: Track | null = null
+      for (const sw of [0.7, 0.55, 0.4].map(f => Math.round(limit * f * part * 100) / 100)) for (const side of [1, -1]) {
+        const off = side * (t.w / 2 + sw / 2 - 0.15), q: Track = { ...t, a: { x: r4(t.a.x + v.x * off), y: r4(t.a.y + v.y * off) }, b: { x: r4(t.b.x + v.x * off), y: r4(t.b.y + v.y * off) }, w: sw }
+        if (t.w + sw - 0.15 > gain + 0.2 && still.free(t.layer, q.a, q.b, sw, t.net)) { gain = t.w + sw - 0.15; add = q }
+      }
+      if (add) { wide.delete(t); strips.push(add) }
     }
-    if (!wide.size) { k++; continue }
+    if (!wide.size && !strips.length) { k++; continue }
     const hit = new Set<number>()
-    for (const s of wide.values()) {
+    for (const s of [...wide.values(), ...strips]) {
       for (const t of b.tracks) if (t.net !== s.net && t.layer === s.layer && movable(t.net) && !before.has(t) && segSeg(s.a, s.b, t.a, t.b).d < (s.w + t.w) / 2 + pairClearance(nr, s.net, t.net, rules.clearance) - 1e-6) hit.add(t.net)
       for (const v of b.vias) if (v.net !== s.net && movable(v.net) && distToSegment(v.at, s.a, s.b) < (s.w + v.d) / 2 + pairClearance(nr, s.net, v.net, rules.clearance) - 1e-6) hit.add(v.net)
     }
-    const base: Board = { ...b, tracks: b.tracks.filter(t => !hit.has(t.net) || before.has(t)).map(t => wide.get(t) ?? t), vias: b.vias.filter(v => !hit.has(v.net)), edited: true }
+    const base: Board = { ...b, tracks: b.tracks.filter(t => !hit.has(t.net) || before.has(t)).map(t => wide.get(t) ?? t).concat(strips), vias: b.vias.filter(v => !hit.has(v.net)), edited: true }
     const next = hit.size ? route(base, [...hit]) : base, o = checkLayout(next).airwires.length, left = o > open ? now : bad(next)
     if (o > open || lack(left) > lack(now) * 0.99) { k++; continue }
     b = next; now = left; open = o; round++

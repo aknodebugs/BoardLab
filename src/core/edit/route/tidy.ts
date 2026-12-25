@@ -120,6 +120,19 @@ export function evenWidths(board: Board, fresh: Set<Track>, rule: (n: number) =>
   return rep.size ? { ...board, tracks: board.tracks.map(last), edited: true } : board
 }
 
+/** Breiten für Versorgungsbahnen, wo Platz ist (mm, Richtwerte), und Mindestlänge des Stücks: kurze Knicke bleiben, wie sie sind */
+const RAIL_STEPS = [1, 0.8], RAIL_MIN = 2
+/** Lange Stücke der Versorgung verbreitern, wenn danach noch etwas Luft bleibt – senkt den Spannungsabfall, ohne Wege zu ändern */
+export function wideRails(board: Board, fresh: Set<Track>): Board {
+  const cl = new Clearance(board), rep = new Map<Track, Track>()
+  for (const t of fresh) {
+    if (t.m || t.w < 0.45 || D(t.a, t.b) < RAIL_MIN) continue
+    const w = cl.widest(t.layer, t.a, t.b, RAIL_STEPS.filter(x => x > t.w + 1e-6).map(x => x + 0.1), t.net); if (!w) continue
+    const n = { ...t, w: Math.round((w - 0.1) * 1e4) / 1e4 }; cl.removeTrack(t); cl.addTrack(n); rep.set(t, n)
+  }
+  return rep.size ? { ...board, tracks: board.tracks.map(t => rep.get(t) ?? t), edited: true } : board
+}
+
 /** Neue Bahnen und Vias, die den Abstand verletzen, wieder entfernen (offen statt Fehler). Grenze wie die Regelprüfung: 2 µm. */
 export function dropBad(board: Board, tracks: Set<Track>, vias: Set<Via>): { board: Board; nets: number[] } {
   const cl = new Clearance(board), all = (1 << board.copperLayers.length) - 1, bad = new Set<Track>(), badV = new Set<Via>(), nets = new Set<number>()
