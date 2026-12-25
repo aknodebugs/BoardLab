@@ -82,6 +82,7 @@ const SEEDS: Seed[] = [
   mos('SQD50P06-15L', /SQD50P06-15L/, 'P', 60, 50, 15.5, 10, undefined, 50, 175, 'P-Kanal-Leistungs-MOSFET, DPAK (RthJA auf 1 Zoll² Kupfer)'),
   mos('SQD50P08-25L', /SQD50P08-25L/, 'P', 80, 50, 25, 10, undefined, 50, 175, 'P-Kanal-Leistungs-MOSFET, DPAK (RthJA auf 1 Zoll² Kupfer)'),
   mos('AO3422', /AO3422/, 'N', 55, 2.1, 160, 4.5, undefined, 150, 150, 'N-Kanal-MOSFET, SOT-23'),
+  mos('SSM3K2615R', /SSM3K2615R/, 'N', 60, 2, 580, 3.3, undefined, 125, 150, 'N-Kanal-MOSFET, SOT-23F (RthJA auf 1 Zoll² Kupfer)'),
   mos('IRLR3636', /IRLR3636/, 'N', 60, 50, 6.8, 10, undefined, 50, 175, 'N-Kanal-Logic-Level-MOSFET, DPAK (Strom durch Gehäuse begrenzt, RthJA auf 1 Zoll² Kupfer)'),
   mos('SI2302', /SI2302/, 'N', 20, 2.6, 85, 4.5, undefined, 150, 150, 'N-Kanal-MOSFET, SOT-23'),
   mos('2N7002', /2N7002/, 'N', 60, 0.115, 5000, 10, undefined, 350, 150, 'N-Kanal-Kleinsignal-MOSFET, SOT-23'),
@@ -322,7 +323,7 @@ const OPV = [po(SO8X, 'SO-8/DIP-8', 'OUT1 IN1- IN1+ V- IN2+ IN2- OUT2 V+', `TI L
 const MOS_SOT23 = [po(SOT23, 'SOT-23', 'G S D')], MOS_TO220 = [po(TO220, 'TO-220', 'G D S'), po(DPAK, 'DPAK', 'G D S')]
 const BJT_SOT23 = po(SOT23, 'SOT-23', 'B E C')
 const PINOUTS: Record<string, Pinout[]> = {
-  'SUD50P04-08': MOS_TO220, 'SQD50P06-15L': MOS_TO220, 'SQD50P08-25L': MOS_TO220, IRLR3636: MOS_TO220, AO3422: MOS_SOT23,
+  'SUD50P04-08': MOS_TO220, 'SQD50P06-15L': MOS_TO220, 'SQD50P08-25L': MOS_TO220, IRLR3636: MOS_TO220, AO3422: MOS_SOT23, SSM3K2615R: MOS_SOT23,
   MCP1416: [po(SOT235, 'SOT-23-5', 'NC VDD IN GND OUT')], DRV8871: [po(SO8, 'HSOP-8', 'GND IN2 IN1 ILIM VM OUT1 PGND OUT2')],
   AO3400: MOS_SOT23, AO3401: MOS_SOT23, SI2302: MOS_SOT23, SI2301: MOS_SOT23, '2N7002': MOS_SOT23, BSS138: MOS_SOT23, BSS84: MOS_SOT23,
   IRLML6344: MOS_SOT23, IRLML2502: MOS_SOT23, IRLML6402: MOS_SOT23, AO3407: MOS_SOT23, DMG2305UX: MOS_SOT23,

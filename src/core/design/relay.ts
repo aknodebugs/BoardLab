@@ -3,6 +3,7 @@
 // Netzspannung sperrt die Prüfung der Anforderungen weiterhin.
 import type { BlockPart, CircuitBlock } from '../schematic/blocks'
 import { R0603 } from './extras'
+import { lowsideFet, NFETS } from './loads'
 
 const R = 'Resistor_SMD:R_0603_1608Metric'
 const de = (v: number, d = 1) => (Math.round(v * 10 ** d) / 10 ** d).toString().replace('.', ',')
@@ -79,16 +80,18 @@ const ledR = (v: number) => v >= 20 ? 10000 : v >= 10 ? 4700 : v >= 4.5 ? 1500 :
 export const mixedLoads = (text: string) => /ventil|valve|pump|l[üu]fter|\bfans?\b|heiz|heater|streifen|strip|solenoid|lampe|leuchte/i.test(text) && !/relais\w*\s+(?:für|zum|zur)\s/i.test(text)
 /** Relais mit Treiber: REL_IN High = angezogen. Kontakte REL_COM, REL_NO, REL_NC haben keine Verbindung zur Schaltung. */
 export function relayBlock(d: RelayDesign): CircuitBlock {
+  // am Eingang sieht der Schalter den Stoß der Versorgung, hinter einem Regler nicht
+  const fet = d.rail === 'in' ? lowsideFet(d.hi, d.coil.amps) : NFETS.small
   const t = d.type, K = (n: string) => `K.${n}`, r = ledR(d.coil.v), small = t.type === 'signal'
   // Spulenseite links neben dem Relais, Kontakte bleiben frei (Trennabstand)
   const at = (x: number, y: number, rot: number): [number, number, number] => small ? [x, y + 2.5, rot] : [x - 2.5, y, rot]
   const part = (key: string, value: string, symbol: string, footprint: string, lcsc: string, sch: [number, number], board: [number, number, number], rot = 0): BlockPart => ({ key, symbol, value, footprint, lcsc, at: sch, ...(rot ? { rot } : {}), board })
   return {
     id: 'relay', title: `Relais ${d.coil.value} mit Treiber (Wechsler, ${de(t.amps)} A)`,
-    descr: `Potentialfreier Wechsler bis ${de(t.amps)} A bei höchstens ${CONTACT_VMAX} V Gleichspannung; Spule ${d.coil.v} V über N-MOSFET, mit Freilaufdiode und Anzeige.`,
+    descr: `Potentialfreier Wechsler bis ${de(t.amps)} A bei höchstens ${CONTACT_VMAX} V Gleichspannung; Spule ${d.coil.v} V über ${fet.type} (${fet.vds} V), mit Freilaufdiode und Anzeige.`,
     parts: [
       { key: 'K', symbol: t.symbol, value: d.coil.value, footprint: t.footprint, lcsc: d.coil.lcsc, at: [0, 0], board: [0, 0, 0] },
-      part('Q', 'AO3400A', 'Transistor_FET:AO3400A', 'Package_TO_SOT_SMD:SOT-23', 'C20917', [-14, 14], at(-9.5, 4.4, 0)),
+      part('Q', fet.type, fet.symbol, fet.footprint, fet.lcsc, [-14, 14], at(-9.5, 4.4, 0)),
       part('R1', '100', 'Device:R', R, 'C22775', [-24, 13], at(-13.4, 4.4, 90), 90),
       part('R2', '4k7', 'Device:R', R, 'C23162', [-20, 18], at(-15.2, 4.4, 90)),
       part('D1', '1N4148W', 'Diode:1N4148W', 'Diode_SMD:D_SOD-123', 'C81598', [-16, 0], at(-5.6, 0, 90), 90),

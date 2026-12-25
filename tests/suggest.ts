@@ -519,7 +519,7 @@ else {
   {
     type Out = { requirements: Requirements; picked: string[]; added: string[]; removed: string[] }
     const s = new Session(), t = 'ESP32 an 24 V mit Eingangsschutz und 2 Relais'
-    const plan = s.planDesign({ text: t }) as unknown as { suggestions: { id: string }[]; asked_extras: string[] }
+    const plan = s.planDesign({ text: t, detail: true }) as unknown as { suggestions: { id: string }[]; asked_extras: string[] }
     ok(!plan.suggestions.some(x => x.id === 'protect') && plan.asked_extras.includes('protect'), 'plan_design: Eingangsschutz als schon gewünscht gemeldet (nicht unter den neuen Vorschlägen)')
     const o1 = s.suggestDesign({ text: t, pick: ['vsense'] }) as unknown as Out
     ok(!!o1.requirements.extras?.includes('protect') && o1.requirements.extras.includes('vsense') && !o1.removed.length, `suggest_design pick=[vsense]: Eingangsschutz bleibt (${o1.requirements.extras?.join(' ')})`)

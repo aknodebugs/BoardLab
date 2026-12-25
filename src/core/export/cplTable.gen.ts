@@ -3,6 +3,7 @@
 // Vergleichsgrundlage: EasyEDA-Bibliothek von JLCPCB/LCSC (https://easyeda.com). Nicht eindeutige Teile fehlen hier und bleiben zu prüfen.
 export const CPL_TABLE: Record<string, number> = {
   'C1671|C_0603_1608Metric': 0,
+  'C2145|SOT-23': 180,
   'C2286|LED_0603_1608Metric': 0,
   'C2480|D_SMA': 0,
   'C2481|D_SMA': 0,
@@ -48,7 +49,6 @@ export const CPL_TABLE: Record<string, number> = {
   'C28060|Texas_DRC0010J_ThermalVias': 0,
   'C31850|R_0603_1608Metric': 0,
   'C32677|SOT-23': 180,
-  'C37130|SOT-23': 180,
   'C43490|D_SOD-123': 0,
   'C45783|C_0805_2012Metric': 0,
   'C50506|HTSSOP-16-1EP_4.4x5mm_P0.65mm_EP3.4x5mm_Mask2.46x2.31mm_ThermalVias': 270,
@@ -66,6 +66,7 @@ export const CPL_TABLE: Record<string, number> = {
   'C85100|D_SMC': 0,
   'C87469|SOT-23-8': 180,
   'C92489|Bosch_LGA-8_2.5x2.5mm_P0.65mm_ClockwisePinNumbering': 90,
+  'C105366|R_2512_6332Metric': 0,
   'C106218|C_0603_1608Metric': 0,
   'C107049|C_0603_1608Metric': 0,
   'C107097|C_0603_1608Metric': 0,
@@ -92,5 +93,6 @@ export const CPL_TABLE: Record<string, number> = {
   'C2934560|ESP32-C3-WROOM-02': 0,
   'C3281500|TO-252-2': 180,
   'C5334380|TO-252-2': 180,
-  'C19077408|D_SOD-123': 0
+  'C19077408|D_SOD-123': 0,
+  'C22371361|SOT-23': 180
 }

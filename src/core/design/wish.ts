@@ -5,7 +5,8 @@ import { controllerInText, coverage, LIMITS, loadLimit, parseRequirements, type 
 import { VNH5019 } from './bridge'
 import { controllerById, findController } from './controllers'
 import type { DesignPlan } from './plan'
-import { DEVICES, handFor, openFromAnswers } from './questions'
+import { builtFacts, relayPlanned } from './built'
+import { DEVICES, handFor, openFromAnswers, wantsFromAnswers } from './questions'
 import type { Board } from '../model'
 
 export type WishState = 'umgesetzt' | 'angenommen' | 'offen'
@@ -196,6 +197,12 @@ export function fullCoverage(req: Requirements, plan: DesignPlan, dropped: strin
     else if (!open.some(o => o.startsWith(i.what))) { open.push(line); hand.push({ what: i.what, how: i.hand ?? PART }) }
   }
   for (const o of openFromAnswers(answers)) if (!open.some(x => x.startsWith(o.what) || o.what.startsWith(x.replace(/\s*\(.*$/, '')))) { open.push(`${o.what} (laut Antwort gewünscht, nicht automatisch gebaut)`); hand.push({ what: o.what, how: o.hand }) }
+  // Antworten, die ein Relais verlangen: Ein Lastausgang schaltet nur Spannung, ein potentialfreier Kontakt ist er nicht
+  const relay = wantsFromAnswers(answers).find(w => w.key === 'relay'), relays = relay ? board ? builtFacts(board).relay : relayPlanned(plan.blocks) : 0
+  if (relay && relays < relay.n!) {
+    open.push(`Relais mit potentialfreiem Kontakt (${relays} von ${relay.n}; der Lastausgang schaltet nur die Versorgungsspannung nach Masse)`)
+    hand.push({ what: 'Relais mit potentialfreiem Kontakt', how: `Kleinrelais mit einer Spule für die Eingangsspannung außen an die Klemme des Lastausgangs anschließen, seinen Kontakt an den Tastereingang. Den Lastausgang nie direkt an einen fremden Tastereingang legen. Oder das Relais auf die Platine setzen: ${PART}` })
+  }
   // gewünschtes Maß gegen das gebaute
   if (board && req.board.w && req.board.h) {
     const w = board.bbox.maxX - board.bbox.minX, h = board.bbox.maxY - board.bbox.minY, d = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')

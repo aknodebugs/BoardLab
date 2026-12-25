@@ -37,8 +37,10 @@ const clashOf = (a: string, b: string) => CLASH.find(c => (c[0] === a && c[1] ==
 const pinText = (p: ErcPin) => `${p.ref} Pin ${p.num}${p.name && p.name !== '~' && p.name !== p.num ? ' (' + p.name + ')' : ''}`
 const typed = (p: ErcPin) => `${pinText(p)} [${TYPE_NAME[p.type] ?? p.type}]`
 /** Unverträglichkeit zweier Pins. Mehrere gleichnamige Pins desselben Teils (z. B. zwei VOUT-Beine eines Reglers) gehören zusammen. */
+/** Reglerausgang, den der Hersteller bei 3,3 V Versorgung an die Versorgung legen lässt: V3 des CH340 (WCH CH340, Datenblatt 1, Pin V3) */
+const tiedOut = (p: ErcPin) => p.name === 'V3' && /CH340/i.test(p.value ?? '')
 const pairClash = (a: ErcPin, b: ErcPin) =>
-  a.ref === b.ref && a.type === b.type && a.name === b.name && a.name && a.name !== '~' && a.unit === b.unit ? undefined : clashOf(a.type, b.type)
+  tiedOut(a) || tiedOut(b) ? undefined : a.ref === b.ref && a.type === b.type && a.name === b.name && a.name && a.name !== '~' && a.unit === b.unit ? undefined : clashOf(a.type, b.type)
 /** Weitere Pins, die am selben Netz ebenfalls einen Fehler verursachen: Wer nur das genannte Paar trennt, hätte sonst noch einen Kurzschluss. */
 function alsoText(n: ErcNet, a: ErcPin, b: ErcPin, level: Level): string {
   if (level !== 'error') return ''
