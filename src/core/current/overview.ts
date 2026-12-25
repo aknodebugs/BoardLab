@@ -11,6 +11,8 @@
 // es bei Leiterplatten nicht.
 import { isPin, type Board, type Track, type Vec2 } from '../model'
 import { distToSegment, pointInPoly } from '../geom'
+import { stageFlow, type StageFlow } from '../design/spreadPaths'
+import { pathText, type PowerPath } from '../design/powerStage'
 import { netRules, rulesOf, skewLimit, viaPlatingOf, type DesignRules, type DiffPair } from '../rules'
 import { analyzeCopper, ratsnest, type Airwire } from '../edit/copper'
 import { lengthReport, suggestPairs } from '../edit/lengths'
@@ -113,7 +115,7 @@ export interface PairElectrics {
   why: string
   at?: Vec2
 }
-export interface Electrics { nets: NetElectrics[]; pairs: PairElectrics[]; ms: number }
+export interface Electrics { nets: NetElectrics[]; pairs: PairElectrics[]; ms: number; /** Leistungsteil, dessen Strom sich über Flächen verteilt */ stage?: StageFlow }
 
 const plain = (n: string) => n.replace(/^\//, '')
 const de = (v: number, d = 2) => String(+v.toFixed(d)).replace('.', ',')
@@ -146,11 +148,14 @@ export function netElectrics(board: Board, o: ElectricsOptions = {}): Electrics 
     if (list.length) amps.set(n, list.reduce((x, y) => y.a > x.a * 1.001 ? y : x))
   })
   // Eine Verteilung zählt nur, wenn sie den ganzen Netzstrom enthält – sonst wäre das Urteil zu milde
+  // Leistungsteil mit Flächen (Rahmen, Handanordnung): dieselbe gerechnete Verteilung wie in der Bewertung, wo es keine eigene gibt
+  const stage = stageFlow(board), full = (r: CurrentResult | undefined, n: number) => !!r && r.totalCurrent >= amps.get(n)!.a * 0.99, byStage = new Map<number, PowerPath[]>()
+  for (const r of stage?.r?.results ?? []) { const n = board.nets.indexOf(r.net); if (amps.has(n) && want(n) && !full(byNet.get(n), n) && full(r, n)) { byNet.set(n, r); byStage.set(n, stage!.r!.paths.filter(p => p.net === r.net)) } }
   const solved = new Set([...byNet].filter(([n, r]) => amps.has(n) && r.totalCurrent >= amps.get(n)!.a * 0.99).map(([n]) => n))
   const own: DesignRules = { ...rules, classes: rules.classes.map(c => c.current ? { ...c, current: undefined } : c), netCurrent: Object.fromEntries([...amps].map(([n, c]) => [plain(board.nets[n]), c.a])) }
-  const loads = new Map(trackLoads(board, dT, own, viaFlowInput(board, results.filter(r => solved.has(board.nets.indexOf(r.net))))).map(l => [l.net, l]))
+  const loads = new Map(trackLoads(board, dT, own, { ...viaFlowInput(board, [...byNet].filter(([n]) => solved.has(n)).map(([, r]) => r)), pending: stage?.flows.pending }).map(l => [l.net, l]))
   const flows = new Map<number, TrackFlow[]>()
-  if (solved.size) for (const f of trackFlows(board, results)) { const n = board.tracks[f.i].net; if (solved.has(n)) { const l = flows.get(n); if (l) l.push(f); else flows.set(n, [f]) } }
+  if (solved.size) for (const f of trackFlows(board, [...byNet.values()])) { const n = board.tracks[f.i].net; if (solved.has(n)) { const l = flows.get(n); if (l) l.push(f); else flows.set(n, [f]) } }
 
   // ---- Kupfer: Bahnen, Vias, Flächen je Netz
   const plating = viaPlatingOf(board, rules).mm
@@ -267,7 +272,12 @@ export function netElectrics(board: Board, o: ElectricsOptions = {}): Electrics 
         if (neck) say.warn.push({ t: `Einschnürung am Pad: ${tx(neck)}.`, at: mid(board.tracks[neck.i]) })
         if (m2152) say.warn.push({ t: noPlane(m2152.f.w, m2152.k), at: mid(board.tracks[m2152.f.i]) })
         // Flächen: Nirgends wird die Platine wärmer als bei der größten Heizleistung je Fläche überall (Maximumprinzip)
-        if (r.areas.length) {
+        const cut = byStage.get(net)
+        if (cut) {
+          const bad = cut.filter(p => !p.ok)
+          if (bad.length) say.fail.push({ t: `Fläche zu schmal: ${bad.slice(0, 2).map(pathText).join('; ')}.` })
+          limits.push('Lasten: Ströme der Ausgänge wie angegeben, der Rest des Netzstroms an der Elektronik. Flächen je Engstelle nach IPC-2221 (10 K)')
+        } else if (r.areas.length) {
           const h = film(), e = areaRise(board, res, h, T.map(i => board.tracks[i]))
           limits.push(`Kupferflächen: Obergrenze aus der Heizleistung je mm² und ${de(h, 0)} W/(m²·K) Wärmeabgabe beider Seiten in ruhender Luft (Mittel über 1 mm²)`)
           if (e.k > dT) say.unknown.push({ t: `Kupferfläche: örtlich ${de2(e.j)} A/mm² – wie warm es dort wird, zeigt erst die Wärmerechnung.`, at: e.at })
@@ -295,7 +305,13 @@ export function netElectrics(board: Board, o: ElectricsOptions = {}): Electrics 
         inputs.push({ name: 'Kupfertemperatur', value: `${de(temp, 0)} °C`, trust: o.copperTemp === undefined ? 'geschaetzt' : 'eingabe' })
         if (o.maxDrop && r.drop.percent !== undefined && r.drop.percent > o.maxDrop * 100) say.warn.push({ t: `Spannungsabfall bis zu ${de(r.drop.percent, 1)} % (erlaubt ${de(o.maxDrop * 100, 1)} %).` })
       } else limits.push(r.areas.length || g?.zone ? 'Spannungsabfall: Kupferflächen gehören zum Weg, nur „Strom & Wärme" rechnet ihn' : 'Spannungsabfall nicht bestimmt: Die Anschlüsse sind nicht durchgehend verbunden')
-      if (ld?.area) {
+      if (stage?.flows.pending?.has(net)) say.unknown.push({ t: 'Der Strom verteilt sich über die Fläche; wie viel durch jede Bahn fließt, ist noch nicht gerechnet.' })
+      else if (ld?.area && stage?.r?.paths.some(p => p.net === raw)) {
+        // kurze Leistungsfläche zwischen zwei Teilen: ihre engste Stelle ist gemessen
+        const cut = stage.r.paths.filter(p => p.net === raw), bad = cut.filter(p => !p.ok)
+        if (bad.length) say.fail.push({ t: `Fläche zu schmal: ${bad.slice(0, 2).map(pathText).join('; ')}.` })
+        limits.push('Leistungsfläche: engste Stelle nach IPC-2221 (10 K)')
+      } else if (ld?.area) {
         // Leistungsfläche: Bahnen und Vias sind Abgriffe
         const n = (ld.open?.tracks.length ?? 0) + (ld.open?.vias.length ?? 0)
         say.unknown.push({ t: 'Der Strom fließt über die Leistungsfläche, ihre engste Stelle ist hier nicht gerechnet' + (n ? `; ${n} Bahnen und Vias daneben trügen den vollen Strom nicht.` : '.') })
@@ -346,7 +362,7 @@ export function netElectrics(board: Board, o: ElectricsOptions = {}): Electrics 
     nets.push(r)
   })
   nets.sort((x, y) => RANK[x.state] - RANK[y.state] || (y.current.amps ?? 0) - (x.current.amps ?? 0) || Number(y.power) - Number(x.power) || x.name.localeCompare(y.name, 'de', { numeric: true }))
-  return { nets, pairs: pairElectrics(board, rules, new Set(airwires.map(a => a.net)), o, inFill, n => isGround(board.nets[n] ?? '') || !!stats.get(n)?.power), ms: Date.now() - t0 }
+  return { ...(stage ? { stage } : {}), nets, pairs: pairElectrics(board, rules, new Set(airwires.map(a => a.net)), o, inFill, n => isGround(board.nets[n] ?? '') || !!stats.get(n)?.power), ms: Date.now() - t0 }
 }
 
 const boxOf = (p: Vec2[]): [number, number, number, number] => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (const q of p) { if (q.x < a) a = q.x; if (q.y < b) b = q.y; if (q.x > c) c = q.x; if (q.y > d) d = q.y } return [a, b, c, d] }

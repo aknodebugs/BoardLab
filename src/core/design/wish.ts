@@ -12,7 +12,7 @@ import { DEVICES, handFor, openFromAnswers, wantsFromAnswers } from './questions
 import type { Board } from '../model'
 
 export type WishState = 'umgesetzt' | 'angenommen' | 'offen'
-export interface WishItem { what: string; state: WishState; why?: string; hand?: string; /** gehört zu keinem Baustein: Pflichtfrage */ unknown?: boolean; /** nur ein Wort, das niemand ausgewertet hat – oft Ort oder Zweck */ word?: boolean }
+export interface WishItem { what: string; state: WishState; why?: string; hand?: string; /** gehört zu keinem Baustein: Pflichtfrage */ unknown?: boolean; /** nur ein Wort, das niemand ausgewertet hat – oft Ort oder Zweck */ word?: boolean; /** genannter Strom (A) oder genannte Spannung (V), die nichts auf der Platine erfüllt: sperrt die Freigabe */ unmet?: 'A' | 'V' }
 interface Ctx { t: string; req: Requirements; plan: DesignPlan; board?: Board; answers: ReadonlyMap<string, string> }
 type Verdict = Omit<WishItem, 'what'>
 interface Concept { re: RegExp; what: string; /** ohne diesen Punkt fehlt der Zweck der Platine: Pflichtfrage */ unknown?: boolean; check: (c: Ctx) => Verdict | undefined }
@@ -71,6 +71,15 @@ const LOWER_SKIP = /^(?:eine?[mnrs]?|nem|ner|nen|ne|mein\w*|dein\w*|sein\w*|der|
 
 /** Eigenschaftswörter („4 unabhängige Kanäle", „gemeinsame") sind keine Bauteile */
 const ADJ = /(?:ig|lich|isch|sam|bar|ell|los|iv|haft|fach|abel|förmig|polig|lagig)(?:e[nrsm]?)?$/
+/** Bauteilfamilien: Typnummer im Wunsch → womit die Bausteine dieselbe Aufgabe lösen */
+const FAMILIES: [RegExp, RegExp][] = [
+  [/ina\d{3}\w*|acs7\d\d\w*/, /^INA\d/i], [/ch34\d\w*|cp210\d\w*|ft23\d\w*|pl2303\w*/, /^CH34/i], [/tja\d{4}\w*|mcp25[56]\d\w*|sn65hvd\d*\w*/, /HVD23\d/i], [/max\d*485\w*|max348\d\w*|sp3485\w*|sn75176\w*/, /3485|SP485|MAX/i],
+  [/bm[ep]\d{3}\w*|sht\d\d\w*|dht\d\d|aht\d\d/, /^BM[EP]\d/i], [/mpu-?\d{4}\w*|icm-?\d{5}\w*|bmi\d{3}\w*|lsm6\w+|qmi8658\w*/, /^LSM6/i], [/tp4056\w*|mcp7383\d\w*|bq2\d{4}\w*|tp5100/, /^(?:MCP738|BQ2|TP4)/i],
+  [/drv8\d{3}\w*|l29[38]\w*|tb6612\w*|vnh\d{4}\w*|bts7960\w*/, /^(?:DRV8|VNH)/i], [/lm2596\w*|mp1584\w*|mp2307\w*|ap632\d\d\w*|tps5\d{4}\w*|lmr\d{5}\w*/, /^(?:AP632|TPS5|LMR)/i], [/ams1117\w*|ld1117\w*|ap2112\w*|me6211\w*|xc6206\w*|ht7333\w*/, /1117|AP2112|ME6211|XC6206|HT73|TLV7/i],
+  [/ir[lf]z?\d{2,4}\w*|ao3\d{3}\w*|si2302\w*|bss138|2n700\d/, /^(?:AO3|SQD|SUD|IRL|SI2)/i], [/ltv-?8\d\d\w*|pc817\w*|el817\w*|tlp\d{3}\w*/, /LTV|PC817|EL817|TLP/i]
+]
+/** Bauteile, die der Baukasten nicht kennt und die sonst nur als „nicht ausgewertetes Wort" untergingen */
+const PARTS = /\b(?:(?:mems-?)?mikrofon\w*|mikro\b(?!-)|kamera\w*|lautsprecher\w*|tastenfeld\w*|tastatur\w*|keypad\w*|joystick\w*|schieberegler\w*|(?:dreh)?encoder\w*|drehgeber\w*|ultraschall\w*|lidar\w*|laser\w*|lichtschranke\w*|lichtsensor\w*|helligkeitssensor\w*|fotodiode\w*|photodiode\w*|fototransistor\w*|\bldr\b|bewegungsmelder\w*|\bpir\b|radarsensor\w*|gassensor\w*|co2-?sensor\w*|wägezelle\w*|dehnungsmess\w*|thermoelement\w*|pt100\w*|pt1000\w*|gps\w*|gsm\w*|lte-?modul\w*|simkarte\w*|sim-karte\w*|fingerabdruck\w*|infrarot\w*|vibrationsmotor\w*|elektromagnet\w*|solarzelle\w*|solarmodul\w*|knopfzelle\w*|eeprom\w*|summer\b|buzzer\w*)/g
 const num = (s: string) => parseFloat(s.replace(',', '.'))
 const near = (a: number | undefined, b: number, tol = 0.02) => a !== undefined && Math.abs(a - b) <= Math.max(1e-6, Math.abs(b) * tol)
 const EIN: Record<string, number> = { ein: 1, eine: 1, einen: 1, zwei: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10 }
@@ -78,6 +87,7 @@ const EIN: Record<string, number> = { ein: 1, eine: 1, einen: 1, zwei: 2, drei: 
 /** Zahl mit Einheit: gehört sie zu einem Wert der Anforderungen? */
 function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
   const r = c.req, u = unit.toLowerCase(), p = r.power, nom = p.source === 'usb' ? 5 : p.source === 'battery' ? 3.7 : (p.vMin + p.vMax) / 2
+  const miss = (k: 'A' | 'V', why: string, hand: string): Verdict => ({ ...open(why, hand), unmet: k })
   const HAND = 'Wert prüfen und Bauteil oder Regel von Hand anpassen (set_part_fields, set_net_rules).'
   if (/^(?:v|volt)$/.test(u)) {
     if (v > 60) return open('Netz- und Hochspannung kommt nicht auf die Platine', 'Fertige, geprüfte Geräte außerhalb verwenden; Anschluss durch eine Elektrofachkraft.')
@@ -85,20 +95,21 @@ function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
     if (r.rails.some(x => near(x, v, 0.02))) return yes('Versorgungsschiene')
     if (near(r.motorVoltage, v)) return c.plan.blocks.some(b => /^motor/.test(b.block.id)) ? yes('Motorspannung') : open('kein passender Motortreiber im Plan', 'Fertiges Motortreiber-Modul außen anschließen.')
     if (near(r.loadVoltage, v)) return taken('Lastspannung – siehe Hinweise')
-    return open('keiner Versorgung zugeordnet', HAND)
+    if (/relais|kontakt/.test(around) && v <= 30 && has(c, 'relay')) return taken('Spannung am Relaiskontakt')
+    return miss('V', 'keiner Versorgung zugeordnet', HAND)
   }
   if (/^(?:m?a|amp\w*|milliampere)$/.test(u)) {
     const a = /^m/.test(u) ? v / 1000 : v
-    if (near(r.loadCurrentWish, a) && !near(r.loadCurrent, a)) return open(`gebaut für höchstens ${String(r.loadCurrent ?? 0.5).replace('.', ',')} A`, 'Last über externes Schütz oder Leistungsmodul schalten.')
-    if (near(r.loadCurrent, a) && r.features.includes('load')) return a <= loadLimit(r) ? yes('Strom je Lastausgang') : open('mehr, als der Lastschalter im Baukasten schafft', 'Last über externes Schütz oder Leistungsmodul schalten.')
+    if (near(r.loadCurrentWish, a) && !near(r.loadCurrent, a)) return miss('A', `gebaut für höchstens ${String(r.loadCurrent ?? 0.5).replace('.', ',')} A`, 'Last über externes Schütz oder Leistungsmodul schalten.')
+    if (near(r.loadCurrent, a) && r.features.includes('load')) return a <= loadLimit(r) ? yes('Strom je Lastausgang') : miss('A', 'mehr, als der Lastschalter im Baukasten schafft', 'Last über externes Schütz oder Leistungsmodul schalten.')
     if (near(r.relayAmps, a)) return yes('Strom je Relaiskontakt')
-    if (near(r.motorCurrent, a)) return a <= (r.motorDrive === 'single' ? LIMITS.brushedA : has(c, 'motor_big') ? VNH5019.amps : has(c, 'motor_hv') ? DRV8871.peak : LIMITS.drv8833A) && r.features.includes('motor') ? yes('Motorstrom') : open('über der Grenze des Motortreibers', 'Fertiges Motortreiber-Modul außen anschließen.')
-    if (near(r.railCurrent, a)) return a <= LIMITS.railA ? yes('Strom der Schiene') : open(`Regler schafft ${LIMITS.railA} A`, handFor(''))
-    if (r.railCurrent && a > r.railCurrent && r.mcu === 'none') return open(`gebaut für höchstens ${String(r.railCurrent).replace('.', ',')} A`, 'Regler durch einen stärkeren ersetzen, Leiterbahnen und Klemme anpassen.')
+    if (near(r.motorCurrent, a)) return a <= (r.motorDrive === 'single' ? LIMITS.brushedA : has(c, 'motor_big') ? VNH5019.amps : has(c, 'motor_hv') ? DRV8871.peak : LIMITS.drv8833A) && r.features.includes('motor') ? yes('Motorstrom') : miss('A', 'über der Grenze des Motortreibers', 'Fertiges Motortreiber-Modul außen anschließen.')
+    if (near(r.railCurrent, a)) return a <= LIMITS.railA ? yes('Strom der Schiene') : miss('A', `Regler schafft ${LIMITS.railA} A`, handFor(''))
+    if (r.railCurrent && a > r.railCurrent && r.mcu === 'none') return miss('A', `gebaut für höchstens ${String(r.railCurrent).replace('.', ',')} A`, 'Regler durch einen stärkeren ersetzen, Leiterbahnen und Klemme anpassen.')
     if (near(r.pixelCurrent, a) && has(c, 'ledstrip')) return yes('Strom des LED-Streifens')
-    if (near(r.senseCurrent, a) && r.extras?.includes('isense')) return a <= SENSE_MAX_A ? yes('Strom durch die Messung') : open(`der Messwiderstand trägt ${SENSE_MAX_A} A`, 'Kleineren Messwiderstand mit mehr Leistung und stärkere Klemmen von Hand einsetzen.')
+    if (near(r.senseCurrent, a) && r.extras?.includes('isense')) return a <= SENSE_MAX_A ? yes('Strom durch die Messung') : miss('A', `der Messwiderstand trägt ${SENSE_MAX_A} A`, 'Kleineren Messwiderstand mit mehr Leistung und stärkere Klemmen von Hand einsetzen.')
     if (/sicherung|fuse|ladestrom|netzteil|versorgung/.test(around)) return taken('Angabe zur Versorgung – mit net_currents vergleichen')
-    return open('keinem Ausgang und keiner Schiene zugeordnet', HAND)
+    return miss('A', 'keinem Ausgang und keiner Schiene zugeordnet', HAND)
   }
   if (/^(?:m?w|watt|kw)$/.test(u)) return r.features.includes('load') && r.loadCurrent && near(v / nom, r.loadCurrent, 0.15) ? yes('in Strom je Ausgang umgerechnet') : open('Leistung ist nirgends nachgewiesen', 'Strom = Leistung / Spannung rechnen und mit set_net_rules eintragen.')
   if (/^(?:mm|cm)$/.test(u)) { const mm = u === 'cm' ? v * 10 : v; return near(r.board.w, mm) || near(r.board.h, mm) ? yes('Platinenmaß') : open('Maß nicht verwendet', 'set_outline oder Lage von Hand.') }
@@ -127,8 +138,15 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
   const add = (i: WishItem) => { if (!out.some(x => x.what === i.what)) out.push(i) }
   const free = (a: number, b: number) => !taken2.some(([x, y]) => a < y && b > x)
   // „ohne Poti", „kein Servo": nicht gewünscht
-  const negated = (a: number) => /(?:ohne|kein\w*|nicht|statt)\s+(?:[\wäöüß-]+\s+)?$/.test(c.t.slice(Math.max(0, a - 26), a))
+  const negated = (a: number) => /(?<![a-zäöüß])(?:ohne|kein\w*|nicht|statt)\s+(?:[\wäöüß-]+\s+)?$/.test(c.t.slice(Math.max(0, a - 26), a))
+  const typed = new Set<string>()
   const mixed = /[a-zäöüß,]\s+[A-ZÄÖÜ][a-zäöüß]{2,}/.test(text)
+  // Ausdrücklich genannter Typ, gebaut wird ein anderer derselben Art: sagen, sonst passt die Bibliothek der Firmware nicht
+  for (const [re, built] of FAMILIES) for (const m of c.t.matchAll(new RegExp(`(?<![\\w-])(?:${re.source})(?![\\w-])`, 'g'))) {
+    const w = m[0].replace(/[^a-z0-9]/g, ''), values = plan.blocks.flatMap(b => b.block.parts.map(p => p.value)), same = values.some(v => { const x = v.toLowerCase().replace(/[^a-z0-9]/g, ''); return x.startsWith(w) || w.startsWith(x) && x.length >= 5 }), other = values.find(v => built.test(v))
+    if (same || !other || negated(m.index!)) continue
+    typed.add(m[0]); add({ what: m[0].toUpperCase(), ...open(`gebaut wird ${other}: gleiche Aufgabe, aber andere Register, Anschlüsse oder Grenzwerte`, `Firmware und Stückliste auf ${other} auslegen. Muss es der ${m[0].toUpperCase()} sein: ${PART}`) })
+  }
   for (const k of CONCEPTS) for (const m of c.t.matchAll(k.re)) {
     const a = m.index!, b = a + m[0].length
     if (!free(a, b)) continue
@@ -136,6 +154,13 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
     if (negated(a)) continue
     const v = k.check(c)
     if (v) add({ what: k.what, ...v, ...(k.unknown && v.state === 'offen' ? { unknown: true } : {}) })
+  }
+  for (const m of c.t.matchAll(PARTS)) {
+    const a = m.index!, b = a + m[0].length, w = m[0]
+    if (!free(a, b) || negated(a) || known(w) || DEVICES.some(d => d.re.test(w))) continue
+    // „Eingänge für 5 Lichtschranken": Das Gerät hängt außen, der Anschluss dafür ist gebaut
+    if (/(?:eing[aä]ng|ausg[aä]ng|anschl[uü]ss|klemme|stecker)\w*\s+für\s+[^.;,]{0,20}$/.test(c.t.slice(Math.max(0, a - 50), a))) continue
+    taken2.push([a, b]); add({ what: text.slice(a, b).replace(/^./, x => x.toUpperCase()), ...open('kein Baustein dafür, fehlt auf der Platine', PART) })
   }
   // „20x15 mm": ein Maß
   for (const m of c.t.matchAll(/(\d+(?:[.,]\d+)?)\s*(?:mm|cm)?\s*(?:x|×|mal)\s*(\d+(?:[.,]\d+)?)\s*(mm|cm)/g)) {
@@ -154,8 +179,9 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
     const a = m.index!, b = a + m[0].length
     if (!free(a, b) || CORE.test(m[1])) continue
     taken2.push([a, b])
+    if (typed.has(m[1].toLowerCase())) continue
     const id = controllerInText(m[1]), w = m[1].toLowerCase().replace(/[^a-z0-9]/g, '')
-    if (/^ESP-?\d+$/.test(m[1]) && req.mcu.startsWith('esp')) continue   // „ESP32" ohne Variante zählt coverage() als Mikrocontroller
+    if (/^(?:ESP|EPS)-?\d+$/.test(m[1]) && req.mcu.startsWith('esp')) continue   // „ESP32" ohne Variante zählt coverage() als Mikrocontroller
     if (id) { if (id !== req.mcu && !req.mcuWish) add({ what: m[1], ...open(`gebaut wird ${controllerById(req.mcu)?.short ?? 'ohne Mikrocontroller'}`, 'Controller über answers entscheiden.') }); continue }
     const inPlan = plan.blocks.some(x => x.block.parts.some(p => (p.value + p.symbol).toLowerCase().replace(/[^a-z0-9]/g, '').includes(w)))
     if (inPlan) add({ what: m[1], ...yes('im Plan') })
@@ -187,6 +213,8 @@ export interface FullCoverage extends Coverage {
   assumed: string[]
   /** Wörter aus dem Wunsch, die BoardLab nicht ausgewertet hat (Ort, Zweck – oder etwas Vergessenes) */
   unread: string[]
+  /** genannte Ströme und Spannungen, die nichts auf der Platine erfüllt – sperren die Freigabe */
+  unmet?: { unit: 'A' | 'V'; text: string }[]
   /** offene Punkte mit dem Weg von Hand */
   by_hand: { what: string; how: string }[]
 }
@@ -207,6 +235,11 @@ export function fullCoverage(req: Requirements, plan: DesignPlan, dropped: strin
     open.push(`Relais mit potentialfreiem Kontakt (${relays} von ${relay.n}; der Lastausgang schaltet nur die Versorgungsspannung nach Masse)`)
     hand.push({ what: 'Relais mit potentialfreiem Kontakt', how: `Kleinrelais mit einer Spule für die Eingangsspannung außen an die Klemme des Lastausgangs anschließen, seinen Kontakt an den Tastereingang. Den Lastausgang nie direkt an einen fremden Tastereingang legen. Oder das Relais auf die Platine setzen: ${PART}` })
   }
+  // Akku ohne Wächter: Die Platine leert die Zelle, ein Kurzschluss wird nur von ihr selbst begrenzt
+  if (req.power.source === 'battery' && !plan.blocks.some(b => /^bat_(?:guard|watch)/.test(b.block.id)) && !/^ja, Zelle mit eingebautem Schutz/.test(answers.get('sensor.schutz') ?? '')) {
+    open.push('Akkuschutz (kein Schutz vor Tiefentladung und Kurzschluss auf der Platine)')
+    hand.push({ what: 'Akkuschutz', how: 'Nur eine Zelle mit eingebauter Schutzschaltung verwenden oder Sicherung und Spannungswächter vorsehen; Akku nach dem Betrieb abstecken.' })
+  }
   // gewünschtes Maß gegen das gebaute
   if (board && req.board.w && req.board.h) {
     const w = board.bbox.maxX - board.bbox.minX, h = board.bbox.maxY - board.bbox.minY, d = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
@@ -217,7 +250,7 @@ export function fullCoverage(req: Requirements, plan: DesignPlan, dropped: strin
   if (board && /Löcher M3/.test(answers.get('befestigung') ?? '') && onBoard(board).holes < 2 && !open.some(x => x.startsWith('Befestigungslöcher'))) { open.push('Befestigungslöcher (freigegeben, auf der Platine sind noch keine)'); hand.push({ what: 'Befestigungslöcher M3', how: 'add_hole mit size "M3" und corners 4.' }) }
   const total = done.length + assumed.length + open.length
   return {
-    done, open, assumed, unread: items.filter(i => i.word).map(i => i.what), by_hand: hand, covered: done.length, total, complete: open.length === 0,
+    done, open, assumed, unread: items.filter(i => i.word).map(i => i.what), ...(items.some(i => i.unmet) ? { unmet: items.filter(i => i.unmet).map(i => ({ unit: i.unmet!, text: `${i.what} (${i.why})` })) } : {}), by_hand: hand, covered: done.length, total, complete: open.length === 0,
     text: `Auftrag abgedeckt: ${done.length} von ${total}` + (assumed.length ? `, ${assumed.length} angenommen` : '') + (open.length ? ` – nicht umgesetzt: ${open.join('; ')}` : '')
   }
 }

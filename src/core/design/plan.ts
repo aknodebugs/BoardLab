@@ -13,6 +13,7 @@ import { batFetFor, BAT_FETS, BAT_MAX_A, batFuseFor, batteryFuseBlock, batteryGu
 import { usbSerial33 } from './usbSerial'
 import { supplyTree, type SupplyTree } from './supply'
 import { ipc2221Width } from '../checks'
+import { groupChoices, signalGroups, unitProblems, type PinUse } from './pinUnits'
 import { availableControllers, controllerById, type Controller, type PinCap } from './controllers'
 import { busProtectBlock, buttonBlock, inputBlock, inputFeedBlock, pickDivider, pickFuse, pickPtc, pickTvs, preampBlock, preampGain, protectBlock, PTC_MARGIN, ptcMax, pwrledBlock, signalBlock, signalSensitivity, smaBlock, surgeVolts, tvsBlock, vsenseBlock } from './extras'
 
@@ -21,7 +22,7 @@ export interface Decision { topic: string; choice: string; why: string; alternat
 export interface DesignPlan {
   req: Requirements
   blocks: PlannedBlock[]
-  gpio: { signal: string; pin: string; why: string; /** erlaubte Pins (frei am Controller und mit der nötigen Fähigkeit) */ allowed?: string[] }[]   // Pinbelegung des Controllers
+  gpio: { signal: string; pin: string; why: string; /** nötige Fähigkeit (pwm, cnt, tx …) */ need?: string; /** erlaubte Pins (frei am Controller und mit der nötigen Fähigkeit) */ allowed?: string[] }[]   // Pinbelegung des Controllers
   decisions: Decision[]
   board: { w: number; h: number; layers: 2 | 4 }          // Startgröße (Schätzung aus Bauteilfläche)
   netCurrents: Record<string, number>                     // A je Netz (Versorgung, Lasten) → Leiterbahnbreite
@@ -646,7 +647,8 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     const single = req.motorDrive === 'single', mAmps = Math.max(req.motorCurrent ?? 0, single ? 1 : 1.5)
     if (onCell && (mv === undefined || mv <= 4.5)) { vmot = 'VBAT'; mLo = LIMITS.cell[0]; mHi = LIMITS.cell[1]; vmotWhy = 'direkt aus der Zelle, hinter dem Verpolschutz (VBAT, 3,0–4,2 V)' }
     else if ((mv === undefined || (mv >= inMin - 0.5 && mv <= inMax + 0.5)) && inDrv(inMin, inMax)) { vmot = IN; vmotWhy = `aus ${IN} hinter dem Verpolschutz (${de(inMin)}–${de(inMax)} V)` }
-    else if (mv !== undefined && Math.abs(mv - 5) < 0.3 && five) { vmot = five; mLo = mHi = 5; atTerm = false; vmotWhy = `aus der 5-V-Schiene ${five}` }
+    else if (mv !== undefined && Math.abs(mv - 5) < 0.3 && five && (five === IN || mAmps * n + (currents[five] ?? 0) + (moduleMcu ? 1 : 0) <= BUCK_HV.amps)) {   // ein Steckmodul hängt mit bis zu 1 A an derselben Schiene; reicht der Regler nicht, bekommen die Motoren ihre eigene Klemme
+      vmot = five; mLo = mHi = 5; atTerm = false; vmotWhy = `aus der 5-V-Schiene ${five}` }
     else {
       // geregeltes Netzteil ±5 %; ohne Angabe nur ein Platzhalter – der Plan hält dann unten an. Eigene Klemme heißt eigener Schutz:
       // Verpolt oder mit Spitzen auf der Leitung wären sonst die Treiber hin
@@ -912,17 +914,33 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     const choice = (s: typeof signals[number]) => free.filter(p => can(p.caps, needOf(s))).length
     const taken = new Set<string>(), pinOf = new Map<string, string>()
     const switches = (s: typeof signals[number]) => /^(LOAD\d|M\d+_(IN|PWM)|RS485_DE|MOT_|HB_|PWR_)/.test(s.signal)
+    // Zusammengehöriges (TX/RX, SDA/SCL, SPI, Motorbrücke) nur gemeinsam auf eine Einheit des Controllers (pinUnits.ts)
+    const id = ctl!.id, uses = (): PinUse[] => signals.flatMap(s => pinOf.has(s.signal) ? [{ signal: s.signal, pin: pinOf.get(s.signal)!, need: needOf(s) }] : [])
+    const byName = new Map(signals.map(s => [s.signal, s])), capOf = new Map(free.map(p => [p.pin, p.caps])), rank = new Map(free.map((p, i) => [p.pin, i]))
+    // UART/I²C/CAN: der Katalog nennt nur die vorgesehenen Pins; SPI und PWM nach der Fähigkeit
+    const fits = (n: string, p: string) => capOf.has(p) && can(capOf.get(p)!, needOf(byName.get(n)!)) && !(switches(byName.get(n)!) && free[rank.get(p)!].boot)
+    const groups = signalGroups(signals.map(s => s.signal)).map(gr => ({ gr, list: (groupChoices(id, gr, fits) ?? []).sort((a, b) => Math.max(...[...a.pins.values()].map(p => rank.get(p)!)) - Math.max(...[...b.pins.values()].map(p => rank.get(p)!))) })).filter(x => x.list.length)
+    const groupOf = new Map(groups.flatMap(x => [...x.gr.roles.keys()].map(s => [s, x] as const)))
+    /** Pin für s, ohne dass zwei Signale um einen Kanal oder Zeitgeber streiten */
+    const clash = (add: [string, string][]) => { const now = unitProblems(id, uses()).filter(p => p.strict).length; for (const [s, p] of add) pinOf.set(s, p); const n = unitProblems(id, uses()).filter(p => p.strict).length; for (const [s] of add) pinOf.delete(s); return n > now }
     for (const s of signals) { const p = free.find(q => q.pin === pins[s.signal]); if (p && !taken.has(p.pin) && can(p.caps, needOf(s))) { taken.add(p.pin); pinOf.set(s.signal, p.pin) } }
+    for (const p of pinOf.size ? unitProblems(id, uses()) : []) for (const n of p.signals) if (pinOf.has(n)) { taken.delete(pinOf.get(n)!); pinOf.delete(n) }
     const swapped = pinOf.size > 0
     // Schaltausgänge auf Pins, die beim Start nicht High werden; hat der Controller viele solche Pins (ESP8266), wählen sie zuerst
     const first = free.filter(p => p.boot).length >= 3
-    for (const s of signals.map((s, i) => ({ s, i, n: choice(s), w: first && switches(s) ? 0 : 1 })).sort((a, b) => a.w - b.w || a.n - b.n || a.i - b.i).map(q => q.s)) {
+    for (const s of signals.map((s, i) => ({ s, i, n: groupOf.has(s.signal) ? Math.min(choice(s), groupOf.get(s.signal)!.list.length) : choice(s), w: first && switches(s) ? 0 : 1 })).sort((a, b) => a.w - b.w || a.n - b.n || a.i - b.i).map(q => q.s)) {
       if (pinOf.has(s.signal)) continue
-      const fit = free.filter(q => !taken.has(q.pin) && can(q.caps, needOf(s))), p = (switches(s) ? fit.find(q => !q.boot) : undefined) ?? fit[0]
+      const grp = groupOf.get(s.signal)
+      if (grp && [...grp.gr.roles.keys()].every(n => !pinOf.has(n))) {
+        const hit = grp.list.find(c => [...c.pins.values()].every(p => !taken.has(p)) && !clash([...c.pins]))
+        if (hit) { for (const [n, p] of hit.pins) { taken.add(p); pinOf.set(n, p) } continue }
+      }
+      const open = free.filter(q => !taken.has(q.pin) && can(q.caps, needOf(s))), calm = open.filter(q => !clash([[s.signal, q.pin]])), fit = calm.length || grp?.gr.strict ? calm : open, p = (switches(s) ? fit.find(q => !q.boot) : undefined) ?? fit[0]
       if (p) { taken.add(p.pin); pinOf.set(s.signal, p.pin) }
     }
-    for (const s of signals) { const pin = pinOf.get(s.signal); if (pin) gpio.push({ signal: s.signal, pin, why: s.why, allowed: free.filter(q => can(q.caps, needOf(s)) && (q.pin === pin || !switches(s) || !q.boot)).map(q => q.pin) }) }
+    for (const s of signals) { const pin = pinOf.get(s.signal); if (pin) gpio.push({ signal: s.signal, pin, why: s.why, need: needOf(s), allowed: free.filter(q => can(q.caps, needOf(s)) && (q.pin === pin || !switches(s) || !q.boot)).map(q => q.pin) }) }
     const lost = signals.filter(s => !pinOf.has(s.signal))
+    for (const p of unitProblems(id, uses())) warnings.push(`${p.text}${p.strict ? '. Mit diesem Controller nicht gleichzeitig nutzbar – Signal weglassen oder einen Controller mit mehr Einheiten wählen.' : /SPI/.test(p.text) ? ': Die SPI-Schnittstelle läuft hier nur in Software (langsamer, übliche Bibliotheken brauchen dafür eine Software-SPI).' : ': Die Firmware muss zwei Zeitgeber gleich einstellen.'}`)
     const NEED_TEXT: Record<string, string> = { adc: 'Analogeingang', pwm: 'PWM-Ausgang', sda: 'I²C SDA', scl: 'I²C SCL', tx: 'freier UART TX', rx: 'freier UART RX', cnt: 'Zähleingang', inpu: 'Eingang mit Pull-up', in: 'Eingang', out: 'Ausgang' }
     if (lost.length) stop(isS3
       ? `${signals.length} Signale, aber nur ${free.length} sichere GPIOs – ohne Pin: ${lost.map(s => s.signal).join(', ')}.`

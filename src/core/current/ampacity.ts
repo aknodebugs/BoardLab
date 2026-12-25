@@ -64,6 +64,8 @@ export interface NetLoad {
   /** Leistungsfläche (area) ohne Stromverteilung: Stücke außerhalb der Fläche und Vias, die den ganzen Netzstrom allein nicht
    *  trügen. Wie viel sie wirklich führen, ist nicht bekannt – nicht bewertet heißt nicht „in Ordnung" (Indizes wie oben). */
   open?: { tracks: number[]; vias: number[] }
+  /** gerechneter Strom je Stück (Index in board.tracks); damit gelten weak, tight, minWidth und minCap für diesen Strom */
+  flow?: Map<number, number>
   /** Verfahren und Grenzen des Urteils */
   basis?: Basis
 }
@@ -93,7 +95,9 @@ const isOuter = (board: Board, layer: string) => layer === board.copperLayers[0]
 export const viaCurrent = (drill: number, dT = 10, plating = 0.018) => drill > 0 && plating > 0 ? ipc2221Current(barrelCopper(drill, plating) / plating, plating, dT, true) : 0
 
 /** Gerechneter Strom je Via aus „Strom & Wärme": Netze (Index wie board.nets), deren Verteilung vorliegt, und Strom je Via. */
-export interface ViaFlowInput { nets: Set<number>; amps: Map<number, number> }
+export interface ViaFlowInput { nets: Set<number>; amps: Map<number, number>
+  /** gerechneter Strom je Leiterbahnstück (Index in board.tracks); fehlt er, gilt der volle Netzstrom */ tracks?: Map<number, number>
+  /** Netze, deren Verteilung noch zu rechnen ist: kein Urteil statt „voller Netzstrom in jedem Stück" */ pending?: Set<number> }
 /** Aus Ergebnissen der Stromverteilung (CurrentResult) die Eingabe für trackLoads bilden. */
 export function viaFlowInput(board: Board, results: { net: string; vias: { kind: string; i?: number; amps: number }[] }[]): ViaFlowInput {
   const nets = new Set<number>(), amps = new Map<number, number>()
@@ -119,6 +123,11 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
     })
   }
   for (const p of board.pours ?? []) if (p.firm) { const n = out.get(p.net); if (n) { n.area = true; n.open = { tracks: [], vias: [] } } }
+  for (const [i, n] of out) {
+    if (flows?.pending?.has(i)) { n.area = true; n.open ??= { tracks: [], vias: [] } }
+    if (flows?.tracks && flows.nets.has(i)) n.flow = new Map(board.tracks.flatMap((t, k) => t.net === i && flows.tracks!.has(k) ? [[k, flows.tracks!.get(k)!] as const] : []))
+  }
+  const worst = new Map<number, number>()
   const firm = board.zones.filter(z => z.pour !== undefined && board.pours?.[z.pour]?.firm && out.has(z.net))
   const inFirm = (net: number, layer: string, p: Vec2) => firm.some(z => z.net === net && z.layer === layer && z.polys.some((q, i) => pointInPoly(p.x, p.y, q) && !z.holes?.[i]?.some(h => pointInPoly(p.x, p.y, h))))
   // Einschnürungen direkt am Pad (kurze schmale Stücke ab der Padmitte, wie sie Router und Editor an kleinen Pads anlegen):
@@ -128,15 +137,17 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
   const necks = out.size ? neckSegments(board, rules.trackWidth, needOf) : new Set<number>()
   board.tracks.forEach((t, i) => {
     const n = out.get(t.net); if (!n) return
-    const cap = ipc2221Current(t.w, thick(board, t.layer), dT, isOuter(board, t.layer))
-    if (n.area) {
+    const cap = ipc2221Current(t.w, thick(board, t.layer), dT, isOuter(board, t.layer)), amps = n.flow?.get(i) ?? n.current
+    if (n.area && !n.flow) {
       if (cap < n.current - 1e-9 && ![t.a, { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, t.b].every(p => inFirm(t.net, t.layer, p))) n.open!.tracks.push(i)
       return
     }
-    if (necks.has(i)) { (n.necks ??= []).push(i); if (cap < n.current * TIGHT) n.tight.push(i); return }
-    if (cap < n.minCap) { n.minCap = cap; n.minWidth = t.w; n.at = { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 } }
-    if (cap < n.current - 1e-9) { n.weak.push(i); n.weakLen += trackLen(t) }
-    else if (cap < n.current * TIGHT) n.tight.push(i)
+    if (necks.has(i)) { (n.necks ??= []).push(i); if (cap < amps * TIGHT) n.tight.push(i); return }
+    // mit gerechnetem Strom zählt das am stärksten ausgelastete Stück, sonst das schmalste
+    const less = n.flow ? amps / cap > (worst.get(t.net) ?? -1) : cap < n.minCap
+    if (less) { worst.set(t.net, amps / cap); n.minCap = cap; n.minWidth = t.w; n.at = { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 } }
+    if (cap < amps - 1e-9) { n.weak.push(i); n.weakLen += trackLen(t) }
+    else if (cap < amps * TIGHT) n.tight.push(i)
   })
   const plating = viaPlatingOf(board, rules).mm
   const caps = board.vias.map(v => viaCurrent(v.drill, dT, plating))
@@ -176,10 +187,10 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
     const k = board.tracks.findIndex(t => t.net === n.net && t.w === n.minWidth && !n.area && Math.abs((t.a.x + t.b.x) / 2 - n.at!.x) + Math.abs((t.a.y + t.b.y) / 2 - n.at!.y) < 1e-9)
     const t = board.tracks[k], outer = !!t && isOuter(board, t.layer), r = outer ? ipc2152Rise(n.current, t.w, thick(board, t.layer)) : 0, de = (v: number) => String(+v.toFixed(1)).replace('.', ',')
     n.basis = {
-      method: `Tragfähigkeit nach IPC-2221 für ${de(dT)} K Erwärmung; durch jedes Stück fließt der volle Netzstrom`,
+      method: `Tragfähigkeit nach IPC-2221 für ${de(dT)} K Erwärmung; ${n.flow ? 'Strom je Stück aus der gerechneten Verteilung im Kupfer (Bahnen, Flächen, Vias)' : 'durch jedes Stück fließt der volle Netzstrom'}`,
       inputs: [{ name: 'Strom', value: `${de(n.current)} A`, trust: 'eingabe', source: n.from === 'net' ? 'für dieses Netz angegeben' : 'aus der Netzklasse', net: n.name }],
       limits: [
-        ...(n.area ? [`Leistungsfläche: ${n.open!.tracks.length} Bahnen und ${n.open!.vias.length} Vias außerhalb der Fläche sind nicht bewertet`] : []),
+        ...(n.area && !n.flow ? [`Leistungsfläche: ${n.open!.tracks.length} Bahnen und ${n.open!.vias.length} Vias außerhalb der Fläche sind nicht bewertet`] : []),
         // Breite Bahnen: Die Kurven der IPC-2221 setzen Kupfer auf der Gegenseite voraus (coupled.ts, trackHeat)
         ...(n.level !== 'weak' && r > 1.5 * dT ? [`Schmalste Bahn ${de(t.w)} mm: Liegt keine Kupferfläche darunter, wird sie nach den Messungen der IPC-2152 rund ${r.toFixed(0)} K warm – „Strom & Wärme" rechnen`] : []),
         ...(t ? ipc2221Limits(n.current, t.w, thick(board, t.layer), dT) : []),
@@ -219,10 +230,10 @@ export function neededWidth(board: Board, layer: string, current: number, dT = 1
 export const roundUpWidth = (w: number) => +(Math.ceil(w / 0.05 - 1e-6) * 0.05).toFixed(2)
 
 /** Verbreitert alle zu schmalen Stücke (eines Netzes oder aller) auf die nötige Breite. Abstände prüft danach die Regelprüfung. */
-export function widenWeak(board: Board, net?: number, dT = 10): { board: Board; changed: number } {
-  const loads = trackLoads(board, dT).filter(n => net === undefined || n.net === net)
+export function widenWeak(board: Board, net?: number, dT = 10, flows?: ViaFlowInput): { board: Board; changed: number } {
+  const loads = trackLoads(board, dT, undefined, flows).filter(n => net === undefined || n.net === net)
   const todo = new Map<number, number>()
-  for (const n of loads) for (const i of n.weak) todo.set(i, n.current)
+  for (const n of loads) for (const i of n.weak) todo.set(i, n.flow?.get(i) ?? n.current)
   if (!todo.size) return { board, changed: 0 }
   const tracks = board.tracks.map((t, i) => todo.has(i) ? { ...t, w: +Math.max(t.w, neededWidth(board, t.layer, todo.get(i)!, dT)).toFixed(2) } : t)
   return { board: { ...board, tracks }, changed: todo.size }
