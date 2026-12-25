@@ -65,7 +65,7 @@ export const TOPICS: HelpTopic[] = [
       { h: 'Elektrik' },
       { p: 'Die Karte zeigt je Netz Dauerstrom, Spannungsabfall und Erwärmung, dazu die Spannungen und die Differenzpaare mit ihrer Impedanz. Fehlt ein Strom, trägst du ihn direkt in der Zeile ein.' },
       { list: [
-        '**≤** vor einem Wert heißt Obergrenze: Gerechnet ist mit dem vollen Netzstrom in jedem Stück. Den wirklichen Verlauf rechnet **Strom & Wärme**.',
+        '**≤** vor einem Wert heißt Obergrenze: Gerechnet ist mit dem vollen Netzstrom in jedem Stück, bei gerechneten Leistungsflächen mit dem Strom je Stück. Den wirklichen Verlauf rechnet **Strom & Wärme**.',
         'Neben dem Strom steht seine Herkunft: am Netz eingetragen, aus Strom & Wärme, aus der Simulation oder aus der Netzklasse. Es gilt der größere Wert.',
         'Bei einer zu schmalen Bahn steht die nötige Breite dabei.',
         '„Nichts zu beheben" steht nur da, wenn jedes Netz und jedes Paar bewertet ist.'

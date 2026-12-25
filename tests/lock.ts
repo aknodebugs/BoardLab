@@ -20,10 +20,10 @@ try {
 
   console.log('Zwei Rechner übernehmen dieselbe liegengebliebene Sperre')
   let bad = ''
-  for (let i = 0; i < 24 && !bad; i++) {
+  for (let i = 0; i < 60 && !bad; i++) {
     writeFileSync(lf, i % 3 ? lock({ host: 'ALT-PC', since: now - LOCK_MAX_AGE - H }) : 'kaputt')
     // verschieden stark versetzt: gleichzeitig bis knapp hintereinander
-    const [a, b, c] = await Promise.all([acquireLock(file, me, now, none, { wait: 80 }), sleep(i % 8 * 2).then(() => acquireLock(file, other, now, none, { wait: 80 })), sleep(i % 5 * 3).then(() => acquireLock(file, third, now, none, { wait: 80 }))])
+    const [a, b, c] = await Promise.all([acquireLock(file, me, now, none, { wait: 5 }), sleep(i % 8 * 2).then(() => acquireLock(file, other, now, none, { wait: 5 })), sleep(i % 5 * 3).then(() => acquireLock(file, third, now, none, { wait: 5 }))])
     const held = [a, b, c].filter(r => r.held), winner = read()
     if (held.length !== 1) bad = `Lauf ${i}: ${held.length} halten sie`
     else if ([a, b, c].some((r, k) => r.held ? winner?.host !== [me, other, third][k].host : r.foreign?.host !== winner?.host)) bad = `Lauf ${i}: falscher Hinweis`
