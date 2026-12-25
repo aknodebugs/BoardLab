@@ -19,7 +19,8 @@ const build = (text: string, speed: number) => {
 for (const text of ['ESP32-C3 mit USB-C 5 V, 1 Status-LED und I2C-Stecker, 2 Lagen', 'ESP32-S3 mit 2 DC-Motoren 9 V je 1 A, Versorgung 9 V Netzteil, USB-C, 2 Lagen']) {
   const a = build(text, 1), c = build(text, 3)
   ok(a.id === c.id, `${text}: gleiches Ergebnis bei dreifacher Uhr (${a.b.tracks.length}/${c.b.tracks.length} Bahnen, ${a.b.vias.length}/${c.b.vias.length} Vias, ${Math.round(a.ms / 1000)} s)`)
-  ok(blockedBy(a.b).hard === 0, 'ohne Sperre')
+  const cut = blockedBy({ ...a.b, tracks: a.b.tracks.filter(t => a.b.nets[t.net] !== 'I2C_SCL' && a.b.nets[t.net] !== 'USB_DP') })
+  ok(blockedBy(a.b).hard === 0 && cut.open > 0 && cut.hard >= 2 * cut.open, `ohne Sperre; fehlende Bahnen zählen als Sperre (${cut.open} offen)`)
 }
 console.log(failed ? `\n${failed} Fehler` : '\nGleicher Wunsch, gleiche Platine: alles in Ordnung')
 process.exit(failed ? 1 : 0)

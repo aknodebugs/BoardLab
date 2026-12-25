@@ -26,7 +26,7 @@ import { buildFromPlan, planSymbols } from '../core/design/build'
 import { BODY, buildFrame, type FrameBuild } from '../core/design/frame'
 import { candidates, heldParts, smallestFor, tidyRefs, type Candidate, type PlaceArgs } from './layout'
 import { better as betterLayout } from '../core/design/layout/index'
-import { blockedBy, widenPath } from '../core/design/blocked'
+import { blockedBy } from '../core/design/blocked'
 import { swapRules } from '../core/design/pinUnits'
 import { swapPins } from '../core/design/layout/pinswap'
 import { routeBest } from '../core/design/layout/variants'
@@ -1700,12 +1700,8 @@ export class Session {
       }, { most: 3, work: TRY_WORK, extra: TRY_WORK, onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() || this.rest() < tail + slowest })!
       if (this.cancelled?.()) throw new Cancelled()
       this.board = best.board; placed = best.info.p; routed = best.info.r
-      // was offen blieb, noch einmal für sich; danach eingeschnürte Leistungsflächen frei machen. Schlechter darf es nicht werden
+      // was offen blieb, noch einmal für sich; schlechter darf es nicht werden
       if (best.open && this.rest() > tail + 2500) { const r = within(); if (r.open_after < best.open) routed = r; else this.board = best.board }
-      if (best.hard && this.rest() > tail + 2500) {
-        const now = this.need(), x = widenPath(now, (b, nets) => { this.board = b; within(nets.map(n => b.nets[n])); return this.need() })
-        this.board = x ?? now
-      }
     }
     this.board = tidyRefs(this.need()).board
     // Texte, Prüfpunkte und Passermarken erst auf die fertige Platine
