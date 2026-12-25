@@ -28,6 +28,8 @@ export interface NegNet {
   ends?: { at: Vec2; layer: string; /** nur in dieser Richtung (±45°) heraus oder hinein */ dir?: Vec2 }[]
 }
 export interface NegOptions {
+  /** erste Runde: dieses Netz wird jetzt verlegt */
+  onNet?: (net: number) => void
   nets: NegNet[]
   /** Rastermaß in mm (Standard 0,1; große Platinen gröber) */
   pitch?: number
@@ -394,7 +396,11 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
       if ((it - bestIt) % 4 === 3) { const has = new Set(todo); for (const t of order) if (!has.has(t) && t.conns.some(cn => cn.segs.some(s => crosses(s, hot)))) todo.push(t); todo.sort((p, q) => rank.get(p)! - rank.get(q)!) }
       if (it % 2) todo.reverse()
     }
-    for (const t of todo) { if (it) stamp(t, -1); route(t); stamp(t, 1); if (it && stopped()) { halted = true; break } }
+    for (const t of todo) {
+      if (halted || stopped()) { halted = true; if (!it) t.open = Math.max(1, t.terms.length - 1); continue }
+      if (it) stamp(t, -1); else o.onNet?.(t.net)
+      route(t); stamp(t, 1)
+    }
     if (!it) o.onBoard?.(out())
     pf = Math.min(PRESS, pf * 1.3)
   }

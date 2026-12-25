@@ -17,8 +17,8 @@ import { routeNegotiated } from './route/engine'
 import { stitchGround } from './route/stitch'
 import { addTrunks, TRUNK } from './route/trunk'
 
-/** Router ohne Angabe. Umgebungsvariable BOARDLAB_ROUTER=alt|neu nur für Messungen. */
-const ENGINE: 'neu' | 'alt' = ((typeof process !== 'undefined' && process.env?.BOARDLAB_ROUTER) || 'neu') === 'alt' ? 'alt' : 'neu'
+/** Router ohne Angabe. Umgebungsvariable BOARDLAB_ROUTER=alt|neu nur für Messungen und Tests. */
+const engine = (): 'neu' | 'alt' => typeof process !== 'undefined' && process.env?.BOARDLAB_ROUTER === 'alt' ? 'alt' : 'neu'
 
 export interface RouteAllOptions {
   /** Breite je Netz (mm) */
@@ -82,7 +82,7 @@ function fanout(b: Board, n: number, o: Parameters<typeof fanoutPads>[2]): Retur
 }
 
 export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
-  if ((o.engine ?? ENGINE) !== 'neu') return routeCore(board, o)
+  if ((o.engine ?? engine()) !== 'neu') return routeCore(board, o)
   const t0 = Date.now(), fresh = !board.vias.some(v => !v.stitch) && !board.tracks.some(t => board.copperLayers.includes(t.layer))
   const r = routeCore(board, { ...o, engine: 'neu' })
   // Versorgung mit hohem Strom, die an Engstellen schmaler wurde: Fläche in Sollbreite dazu; frisch verlegte Platine: Masseflächen zum Schluss nähen
@@ -125,7 +125,7 @@ function routeCore(board: Board, o: RouteAllOptions): RouteAllResult {
   let order = o.order?.filter(s => s === '#fan' || byName.has(s.replace('~', ''))) ?? [...(planes.size ? ['#fan'] : []), ...power.map(n => name(n) + '~'), ...rest.map(name)]
   if (planes.size && !order.includes('#fan')) order = ['#fan', ...order]
   // Breitenstufen: Sollbreite, dann schmaler bis zur Mindestbreite der Netzklasse – nie darunter
-  const neuOn = (o.engine ?? ENGINE) === 'neu', nr = netRules(board), minW = rulesOf(board).trackWidth, clsW = (n: number) => Math.min(nr[n]?.trackWidth ?? minW, Math.max(minW, neuOn ? TRUNK : Infinity))
+  const neuOn = (o.engine ?? engine()) === 'neu', nr = netRules(board), minW = rulesOf(board).trackWidth, clsW = (n: number) => Math.min(nr[n]?.trackWidth ?? minW, Math.max(minW, neuOn ? TRUNK : Infinity))
   const narrow = (n: number, w = o.width(n)) => { const lo = Math.min(w, clsW(n)); return [...new Set([w, 0.25, 0.2, lo].filter(x => x <= w + 1e-9 && x >= lo - 1e-9))].sort((a, b) => b - a) }
   const hasPours = !!board.pours?.length
   const routePlane = (b: Board, p: number) => { for (const w of narrow(p, Math.max(clsW(p), Math.min(o.width(p), 0.4)))) { const r = routeNet(b, p, { w, via: o.via }); b = r.board; if (!r.open) break } return b }
@@ -156,7 +156,8 @@ function routeCore(board: Board, o: RouteAllOptions): RouteAllResult {
     if (neu) {
       const r = routeNegotiated(b, {
         nets: [...power, ...rest, ...local], local, pitch: neu.pitch, pairs: neu.pairs, width: o.width, minWidth: clsW, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, ms: neu.ms, shouldStop: o.shouldStop, onBoard: o.onBoard,
-        planes: ord.includes('#fan') ? [...new Set([...planes, ...promoted])].filter(n => !local.has(n)) : [],
+        planes: [...new Set([...(ord.includes('#fan') ? planes : []), ...promoted])].filter(n => !local.has(n)),
+        onNet: n => { if (!halted) o.onProgress?.({ done, total: Math.max(done + 1, done + steps), pass: 1, passes, step: name(n), open: bestOpen }) },
         onStep: label => { if (!halted) o.onProgress?.({ done, total: Math.max(done + 1, done + steps), pass: 1, passes, step: label, open: bestOpen }) }
       })
       b = r.board; fan = r.fan; halted = halted || r.stopped
@@ -235,6 +236,7 @@ function routeCore(board: Board, o: RouteAllOptions): RouteAllResult {
       if (best && (o.shouldStop?.() || Date.now() - t0 > budget * 0.55)) break
       const r = run(order, { ...v, ms: Math.max(4000, (budget - (Date.now() - t0)) * 0.7) }); pass++
       if (!best || (!halted && r.left.length < best.left.length)) { best = r; bestOpen = r.left.length }
+      if (promoted.size && !order.includes('#fan')) { order = ['#fan', ...order]; bestOrder = order }
       o.onPass?.(pass, r.left.length)
       if (!r.left.length || halted) break
       o.onSnapshot?.(result(best, order, pass, true))

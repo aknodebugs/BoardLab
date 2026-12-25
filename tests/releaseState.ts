@@ -18,7 +18,10 @@ const toolsOf = (s: ReturnType<typeof buildWish>) => { const T: Record<string, (
 const json = (r: Res) => JSON.parse(r.content.find(c => c.type === 'text')!.text!) as Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 
 async function main() {
-  const s = buildWish(WISHES['usb-led']), b = s.board!, T = toolsOf(s)
+  // Urteil und Kritik brauchen ein mäßig verlegtes Beispiel: gebaut mit dem früheren Router, die Abhilfen laufen mit dem heutigen
+  process.env.BOARDLAB_ROUTER = 'alt'
+  const s = buildWish(WISHES['usb-led']); delete process.env.BOARDLAB_ROUTER
+  const b = s.board!, T = toolsOf(s)
   console.log('Ein Urteil für alle')
   {
     const [sc, rc, rel, cr] = [json(await T.score_design({})), json(await T.run_checks({})), json(await T.release_check({})), json(await T.critique_board({}))]

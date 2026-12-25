@@ -58,7 +58,8 @@ ok(sprog.length === 2 && sprog[1].step === 'gestoppt' && sprog[1].done === sprog
 console.log('routeAll mit Stopp nach dem ersten Durchgang')
 let firstPass = 0
 const later = routeAll(bare, { width, via: VIA, passes: 3, onPass: () => { firstPass++ }, shouldStop: () => firstPass >= 1 })
-ok(later.stopped === true && later.passes === 1 && valid(later.board), 'bester bisheriger Durchgang zurück')
+// ist nach dem ersten Durchgang schon alles verlegt, gibt es nichts mehr anzuhalten
+ok((later.stopped === true || later.open === 0) && later.passes === 1 && valid(later.board), 'bester bisheriger Durchgang zurück')
 ok(later.open >= plain.open, `nicht besser als ohne Stopp (${later.open} offen)`)
 
 console.log('routeNets (Netz fertig verlegen) wie die frühere Schleife im Layout-Editor')

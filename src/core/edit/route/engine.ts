@@ -22,6 +22,8 @@ export interface EngineOptions {
   shouldStop?: () => boolean
   onStep?: (label: string) => void
   onBoard?: (b: Board) => void
+  /** beim ersten Verlegen jedes Netzes */
+  onNet?: (net: number) => void
   /** Netze mit nur örtlicher Fläche */
   local?: Set<number>
   /** Rastermaß (mm) und ob Differenzpaare als Paar geführt werden – für weitere Versuche */
@@ -36,7 +38,8 @@ export const RAIL_WISH = 0.5
 const SIGNAL_STEPS = [0.2]
 
 export function routeNegotiated(board: Board, o: EngineOptions): { board: Board; left: number[]; stopped: boolean; fan: number } {
-  const rules = rulesOf(board), rails = netInfo(board).rails
+  // Abgriffe an einer Leistungsfläche tragen den Strom nicht: dort keine breitere Bahn als verlangt
+  const rules = rulesOf(board), firm = new Set((board.pours ?? []).filter(p => p.firm && !p.trunk).map(p => p.net)), rails = new Set([...netInfo(board).rails].filter(n => !firm.has(n)))
   let b = board
   o.onStep?.('Differenzpaare verlegen')
   if (o.pairs !== false) { b = routePairs(b, { nets: o.nets, via: o.via, shouldStop: o.shouldStop }).board; o.onBoard?.(b) }
@@ -55,7 +58,7 @@ export function routeNegotiated(board: Board, o: EngineOptions): { board: Board;
     return { net: n, w, wn: Math.min(w, Math.max(rules.trackWidth, neckWidth(b, w, { min: minPad.get(n) ?? 1 }))), via: o.via, narrow: 0.6, plane }
   }).filter(x => x.plane!.length)
   const before = new Set<Track>(b.tracks), beforeV = new Set<Via>(b.vias), r = negotiate(b, {
-    nets: [...planes, ...o.nets.map(spec)], pitch: o.pitch, ms: o.ms, shouldStop: o.shouldStop, onBoard: o.onBoard,
+    nets: [...planes, ...o.nets.map(spec)], pitch: o.pitch, ms: o.ms, shouldStop: o.shouldStop, onBoard: o.onBoard, onNet: o.onNet,
     onRound: (k, c, ph) => o.onStep?.(ph === 'verhandeln' ? `Wege verhandeln, Runde ${k}, ${c} im Konflikt` : 'Wege nachbessern')
   })
   b = r.board
