@@ -136,9 +136,14 @@ console.log('Vergleich mit dem Layoutprogramm')
   for (const q of shifted.graphics) if (q.shape.t === 'poly') q.shape.pts.forEach(mv); else if (q.shape.t === 'line') { mv(q.shape.a); mv(q.shape.b) }
   const strip = (s: string) => s.replace(/^%TF.*\n/gm, '').replace(/^; #@!.*\n/gm, ''), NAMES: Record<string, string> = { 'Kupfer oben': 'x-F_Cu.gbr', 'Kupfer unten': 'x-B_Cu.gbr', 'Kupfer innen 1': 'x-In1_Cu.gbr', 'Kupfer innen 2': 'x-In2_Cu.gbr', 'Lötstopp oben': 'x-F_Mask.gbr', 'Lötstopp unten': 'x-B_Mask.gbr', 'Lotpaste oben': 'x-F_Paste.gbr', 'Platinenkontur': 'x-Edge_Cuts.gbr', 'Bestückungsdruck oben': 'x-F_Silkscreen.gbr', 'Bohrungen durchkontaktiert': 'x-PTH.drl', 'Bohrungen nicht durchkontaktiert': 'x-NPTH.drl' }
   const refs = exportGerbers(shifted, opts).filter(f => NAMES[f.role]).map(f => ({ name: NAMES[f.role], text: strip(f.content) })), cmp = compareWithReference(b, files, refs)
-  ok(cmp.length === 10 && cmp.every(c => c.blobs === 0 && c.agreement === 1) && cmp.some(c => c.layer === 'Kupfer innen 2'), `alle Lagen samt Innenlagen und beiden Bohrdateien, Versatz erkannt (${cmp.length} Vergleiche)`)
+  ok(cmp.length === 11 && cmp.every(c => c.blobs === 0 && c.agreement === 1) && ['Kupfer innen 2', 'Bestückungsdruck oben'].every(l => cmp.some(c => c.layer === l)), `alle Lagen samt Innenlagen, Druck und beiden Bohrdateien, Versatz erkannt (${cmp.length} Vergleiche)`)
   const r = referenceFiles(b, [...refs, { name: 'notiz.txt', text: 'Hallo' }])
-  ok(r.skipped.map(s => s.name).join() === 'x-F_Silkscreen.gbr,notiz.txt' && r.skipped.every(s => s.why.length > 10), 'was nicht verglichen wird, steht mit Grund dabei')
+  ok(r.skipped.map(s => s.name).join() === 'notiz.txt' && r.skipped.every(s => s.why.length > 10), 'was nicht verglichen wird, steht mit Grund dabei')
+  // Bestückungsdruck: Linien zählen, Schrift nicht
+  const silk = refs.find(x => /Silk/.test(x.name))!, bareSilk = { ...silk, text: silk.text.replace(/^X.*D0[123]\*$/gm, '') }, lost = compareWithReference(b, files, [refs.find(x => /Edge/.test(x.name))!, bareSilk]).find(c => /druck/.test(c.layer))!
+  ok(lost.blobs > 0 && lost.agreement === 0 && /es fehlt z\. B\./.test(lost.note) && /Schrift .* nicht verglichen/.test(lost.note), `fehlende Druckzeichnung fällt auf („${lost.note}")`)
+  const words: Board = { ...b, graphics: b.graphics.filter(g => !/SilkS/.test(g.layer)), footprints: b.footprints.map(f => ({ ...f, graphics: f.graphics.filter(g => !/SilkS/.test(g.layer)) })) }
+  ok(referenceFiles(words, [silk]).skipped[0]?.name === silk.name && /ohne gezeichnete Linien/.test(referenceFiles(words, [silk]).skipped[0].why), 'nur Schrift im Druck: nicht verglichen, mit Grund')
   // alle Bohrungen in einer Datei bzw. Vias und Pads getrennt
   const pth = refs.find(x => x.name === 'x-PTH.drl')!, npth = refs.find(x => x.name === 'x-NPTH.drl')!, prof = refs.find(x => /Edge/.test(x.name))!
   const hits = (t: string, keep: (d: number) => boolean) => { const l = t.split('\n'), tools = new Map(l.map(x => /^T(\d+)C([\d.]+)/.exec(x)).filter(x => !!x).map(m => [m![1], +m![2]])); let on = true; return l.filter(x => { const s = /^T(\d+)$/.exec(x); if (s) on = s[1] === '0' || keep(tools.get(s[1])!); return on || /^M30/.test(x) }).join('\n') }
