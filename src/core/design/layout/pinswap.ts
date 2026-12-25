@@ -15,7 +15,7 @@ const cross = (p: Line, q: Line) => {
 const octile = (a: Vec2, b: Vec2) => { const x = Math.abs(a.x - b.x), y = Math.abs(a.y - b.y); return Math.max(x, y) + 0.414 * Math.min(x, y) }
 
 /** Belegung verbessern; null = kein klarer Gewinn (mindestens 12 % Kosten) oder nichts zu tauschen. */
-export function swapPins(board: Board, mcu: number, signals: PinSignal[], free: string[]): PinSwap | null {
+export function swapPins(board: Board, mcu: number, signals: PinSignal[], free: string[], rules: { /** Verstöße einer Belegung (Signal → Pin); mehr als am Anfang sind nicht erlaubt */ bad?: (pins: Record<string, string>) => number; /** Belegungen, die nur als Ganzes wechseln (TX/RX, SPI …) */ sets?: Record<string, string>[] } = {}): PinSwap | null {
   const u = board.footprints[mcu]
   if (!u || signals.length < 1) return null
   const padOf = new Map<string, Vec2>()
@@ -47,7 +47,9 @@ export function swapPins(board: Board, mcu: number, signals: PinSignal[], free: 
     ls.forEach((l, i) => { c += octile(l.a, l.b) + 0.8 * under(l); for (const r of rest) if (cross(l, r)) x++; for (let j = i + 1; j < ls.length; j++) if (cross(l, ls[j])) x++ })
     return { c: c + 5 * x, x }
   }
-  const pins = act.map(a => a.s.pin), start = score(pins)
+  const pins = act.map(a => a.s.pin), start = score(pins), still = Object.fromEntries(signals.map(s => [s.signal, s.pin]))
+  const bad = (t: string[]) => rules.bad?.({ ...still, ...Object.fromEntries(act.map((a, k) => [a.s.signal, t[k]])) }) ?? 0, bad0 = bad(pins)
+  const sets = (rules.sets ?? []).map(o => Object.entries(o).map(([s, p]) => [act.findIndex(a => a.s.signal === s), p] as const)).filter(l => l.every(([k, p]) => k >= 0 && padOf.has(p)))
   let cur = start
   for (let round = 0; round < 12; round++) {
     let best: { pins: string[]; s: typeof cur } | null = null
@@ -60,8 +62,17 @@ export function swapPins(board: Board, mcu: number, signals: PinSignal[], free: 
         if (j >= 0 && !act[j].s.can(pins[i])) continue
         const t = pins.slice(); t[i] = p; if (j >= 0) t[j] = pins[i]
         const s = score(t)
-        if (s.c < (best?.s.c ?? cur.c) - 0.3) best = { pins: t, s }
+        if (s.c < (best?.s.c ?? cur.c) - 0.3 && bad(t) <= bad0) best = { pins: t, s }
       }
+    }
+    // ganze Gruppe auf eine andere Einheit: Wer dort steht, bekommt einen der frei werdenden Pins
+    for (const l of sets) {
+      const t = pins.slice(), left = l.map(([k]) => pins[k]).filter(p => !l.some(x => x[1] === p)), out = pins.flatMap((p, k) => l.some(x => x[1] === p) && !l.some(x => x[0] === k) ? [k] : [])
+      if (!left.length || l.some(([, p]) => signals.some(s => s.pin === p && !act.some(a => a.s === s)))) continue
+      for (const [k, p] of l) t[k] = p
+      if (!out.every(k => { const i = left.findIndex(p => act[k].s.can(p)); if (i < 0) return false; t[k] = left.splice(i, 1)[0]; return true })) continue
+      const s = score(t)
+      if (s.c < (best?.s.c ?? cur.c) - 0.3 && bad(t) <= bad0) best = { pins: t, s }
     }
     if (!best) break
     best.pins.forEach((p, k) => { pins[k] = p }); cur = best.s

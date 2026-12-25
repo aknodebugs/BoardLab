@@ -23,6 +23,7 @@ import { approveText, askText, notYet, showAssumption, showQuestion, stageOf, ty
 import { buildFromPlan, planSymbols } from '../core/design/build'
 import { BODY, buildFrame, type FrameBuild } from '../core/design/frame'
 import { candidates, heldParts, smallestFor, tidyRefs, type Candidate, type PlaceArgs } from './layout'
+import { swapRules } from '../core/design/pinUnits'
 import { swapPins } from '../core/design/layout/pinswap'
 import { routeBest } from '../core/design/layout/variants'
 import { addHoles } from '../core/design/layout/holes'
@@ -1479,7 +1480,7 @@ export class Session {
       ...(draft ? { note: 'Bausteine, Pins und Kosten stehen erst nach den Antworten fest – nichts davon dem Nutzer als entschieden nennen, auch nicht die Vorgaben in requirements (detail true zeigt den vorläufigen Plan).' } : {}),
       ...((draft ? {} : {
       blocks: plan.blocks.map(b => ({ id: b.block.id, title: b.block.title, rename: b.rename, why: b.why })),
-      gpio: plan.gpio.map(({ allowed, ...g }) => a.detail ? { ...g, ...(allowed ? { allowed } : {}) } : g),
+      gpio: plan.gpio.map(({ allowed, need: _need, ...g }) => a.detail ? { ...g, ...(allowed ? { allowed } : {}) } : g),
       // je Entscheidung eine Zeile; Begründung, Alternativen und Risiken mit detail
       decisions: plan.decisions.map(d => a.detail || strict ? decisionText(d) : `${d.topic}: ${d.choice}`),
       // Versorgungsbaum: woher jede Spannung kommt – so dem Nutzer erklären, nichts dazuerfinden
@@ -1745,7 +1746,7 @@ export class Session {
     const mcu = l.board.footprints.map((f, i) => i).filter(i => group.includes(l.board.footprints[i].ref)).sort((x, y) => pads[y] - pads[x])[0]
     if (mcu === undefined || !plan.gpio.length) return null
     const sig = plan.gpio.filter(g => g.allowed).map(g => ({ signal: g.signal, pin: g.pin, can: (p: string) => g.allowed!.includes(p) }))
-    const r = swapPins(l.board, mcu, sig, [...new Set(plan.gpio.flatMap(g => g.allowed ?? []))])
+    const r = swapPins(l.board, mcu, sig, [...new Set(plan.gpio.flatMap(g => g.allowed ?? []))], swapRules(plan.req.mcu, plan.gpio))
     if (!r) return null
     const next = planDesign(plan.req, r.pins)
     if (next.blocking?.length || next.gpio.length !== plan.gpio.length) return null
