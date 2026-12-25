@@ -75,9 +75,11 @@ export const fabBox = (f: Footprint) => {
   const b = boxOf(e => { for (const g of f.graphics) if (/\.Fab$/.test(g.layer)) shapeBox(g.shape, e) })
   if (!b || !CARD.test(fpName(f))) return b
   // gezeichnet ist auch die eingesteckte Karte: Der Halter steht mit seinem Hof an der Kante, die Karte ragt darüber hinaus und lässt sich greifen
-  const c = footprintBox(f); return [Math.max(b[0], c[0]), Math.max(b[1], c[1]), Math.min(b[2], c[2]), Math.min(b[3], c[3])] as Box
+  const c = boxOf(e => { for (const g of f.graphics) if (/\.CrtYd$/.test(g.layer)) shapeBox(g.shape, e) })
+  return c && [Math.max(b[0], c[0]), Math.max(b[1], c[1]), Math.min(b[2], c[2]), Math.min(b[3], c[3])] as Box
 }
 const CARD = /^microSD_HC_Molex_104031-0811/i
+export const isCardHolder = (f: Footprint) => CARD.test(fpName(f))
 const padsBox = (f: Footprint) => boxOf(e => { for (const p of f.pads) padOutline(p).forEach(e) })
 const sideVal = (b: Box, s: Side) => s === 'left' ? b[0] : s === 'top' ? b[1] : s === 'right' ? b[2] : b[3]
 

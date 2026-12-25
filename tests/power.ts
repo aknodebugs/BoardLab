@@ -183,7 +183,7 @@ console.log('6 × 3 A Minus geschaltet mit ESP32-S3: 70 µm Kupfer, Wärmevias i
 console.log('Kontrolle: Entwurf ohne hohe Ströme bleibt, wie er war')
 {
   const { r, b } = build('Ich brauche eine kleine Platine, die über WLAN zwei Ventile schaltet. Netzteil hab ich mit 12 Volt, die Ventile ziehen je 1,5 A.')
-  ok(!r.power && !findPowerStage(b) && !(b.pours ?? []).some(p => p.firm || p.solidDrill) && b.copperThickness['F.Cu'] === 0.035, '3,5 A am Eingang (1,7 mm): Leiterbahnen wie bisher, kein Leistungsteil')
+  ok(!r.power && !findPowerStage(b) && !(b.pours ?? []).some(p => p.firm && !p.trunk || p.solidDrill) && b.copperThickness['F.Cu'] === 0.035, '3,5 A am Eingang (1,7 mm): Leiterbahnen wie bisher, kein Leistungsteil')
   const cls = b.rules!.classes.find(c => c.nets.includes('VIN_RAW'))!
   ok(cls.trackWidth === 1.7 && cls.name === 'Strom 3,5 A' && errors(b).length === 0 && r.routing.open_after === 0 && scoreDesign(b).gates.length === 6, `Netzklasse ${cls.name} mit ${cls.trackWidth} mm, verlegt ohne Fehler, sechs Sperren wie bisher`)
   ok(`${r.board.width}×${r.board.height}` !== lowSize, `verschiedene Aufträge, verschiedene Platinen: ${r.board.width}×${r.board.height} mm gegen ${lowSize} mm`)

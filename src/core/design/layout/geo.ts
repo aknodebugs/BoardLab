@@ -4,7 +4,7 @@
 import type { Board, Footprint, Vec2 } from '../../model'
 import { bodyBox, footprintBox, rotateFootprint } from '../../edit/edit'
 import { padOutline } from '../../geom'
-import { fabBox, isAntenna, isConnector, mouthOf, type Side } from '../place'
+import { fabBox, isAntenna, isCardHolder, isConnector, mouthOf, type Side } from '../place'
 
 export type Box = [number, number, number, number]
 export type Rot = 0 | 1 | 2 | 3
@@ -43,11 +43,13 @@ export function courtRects(f: Footprint): Box[] {
   return out.length ? out : [footprintBox(f)]
 }
 
+/** Körper; beim Kartenhalter ohne die gezeichnete Karte (sie ragt über die Kante) */
+const bodyOf = (f: Footprint): Box => { const b = fabBox(f); return !b ? footprintBox(f) : isCardHolder(f) ? b : bodyBox(f) }
 /** Platzbedarf in der Lage, in der das Bauteil steht: Hof, Flügel, an der Steckseite nur bis zum Körper (der Rest liegt vor der Kante). */
 export function partBoxes(f: Footprint): { rects: Box[]; wings: Box[]; mouth?: Side } {
   const ant = isAntenna(f), mouth = ant || isConnector(f) ? mouthOf(f) : undefined
   // ohne Körperzeichnung (fremde Bibliotheken) gilt der ganze Umriss
-  const body = fabBox(f) ? bodyBox(f) : footprintBox(f)
+  const body = bodyOf(f)
   let rects = courtRects(f), wings: Box[] = []
   if (mouth) rects = rects.map(r => {
     const q = r.slice() as Box
@@ -89,6 +91,6 @@ export function partGeo(board: Board, fi: number): PartG[] {
       return { net: p.net, x: p.at.x - f.at.x, y: p.at.y - f.at.y, hw: (Math.max(...xs) - Math.min(...xs)) / 2, hh: (Math.max(...ys) - Math.min(...ys)) / 2, num: p.num, pin: p.pin ?? '' }
     })
     const rects = g.rects.map(rel)
-    return { mask: maskOf(f), rects, wings: g.wings.map(rel), body: rel(fabBox(f) ? bodyBox(f) : footprintBox(f)), u: unite(rects), pads, mouth: g.mouth }
+    return { mask: maskOf(f), rects, wings: g.wings.map(rel), body: rel(bodyOf(f)), u: unite(rects), pads, mouth: g.mouth }
   })
 }
