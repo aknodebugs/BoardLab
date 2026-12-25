@@ -1675,6 +1675,9 @@ export class Session {
     const cov = this.builtCoverage()!
     // Abgleich am Ergebnis: Was hat der Nutzer verlangt, was ist wirklich drauf? Antworten gehen dem Wortlaut vor.
     const said = settledBy(brief?.effective.keys() ?? []), want = wantsOf(plan.req, strict ? [] : countsInText(plan.req.summary).filter(w => !said.has(w.key)), brief ? wantsFromAnswers(brief.effective).filter(w => w.key !== 'relay' || relayPlanned(plan.blocks) > 0) : [])
+    // Strom oder Spannung aus dem Wunsch, die nichts erfüllt: sperrt – außer der Nutzer hat dazu selbst etwas anderes entschieden
+    const own = brief ? [...brief.effective.keys()].filter(k => !brief.assumptions.some(x => x.field === k)) : [], decided = { A: /^(?:exit\.(?:motor|last|schiene|eingang)|loadCurrent|motorCurrent|railCurrent|counts\.|drohne\.motor|aendern)/, V: /^(?:exit\.|power|cells|motorVoltage|aendern)/ }
+    if (!strict) for (const u of cov.unmet ?? []) if (!own.some(k => decided[u.unit].test(k))) want.push({ key: 'named', id: u.text })
     const wrong = deviations(this.need(), want)
     // Annahmen und Offenes gehören zur Platine: Sie stehen im gespeicherten Projekt und im Bericht
     this.board = { ...this.need(), design: { wish: plan.req.summary, assumptions: brief?.list.map(x => x.text) ?? texts((a.requirements as { assumed?: unknown } | undefined)?.assumed), open: cov.by_hand.map(x => `${x.what}: ${x.how}`), want, ...(this.builtUnseen.length ? { unseen: this.builtUnseen } : {}) } }

@@ -111,6 +111,7 @@ const WISHES: [string, Record<string, number | boolean>][] = [
   ['CAN-Knoten fürs Auto mit ESP32', { can: true }],
   ['will mein led streifen im wohnzimmer übers handy dimmen', { load: 1, led: 0 }],
   ['ESP32-WROOM-32 mit USB-C und 2 LEDs', { usbserial: true, led: 2 }],
+  ['Raspberry Pi Pico, zwei Motoren mit 6 V je 0,8 A, 12 V Netzteil', { motor: 2 }],
   ['ESP32 mit zwo Ventilen 12 Volt anderthalb Ampere', { load: 2 }],
   ['Schaltbox: zwei Relais für Licht, eins für den Lüfter, 24 V, ESP32', { load: 3 }],
   ['24V Steuerung, ausgänge: 6 (je 500mA), eingänge: 4, esp32-s3', { load: 6, input: 4 }],

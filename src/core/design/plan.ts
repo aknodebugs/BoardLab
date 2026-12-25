@@ -627,7 +627,8 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     const single = req.motorDrive === 'single', mAmps = Math.max(req.motorCurrent ?? 0, single ? 1 : 1.5)
     if (onCell && (mv === undefined || mv <= 4.5)) { vmot = 'VBAT'; mLo = LIMITS.cell[0]; mHi = LIMITS.cell[1]; vmotWhy = 'direkt aus der Zelle, hinter dem Verpolschutz (VBAT, 3,0–4,2 V)' }
     else if ((mv === undefined || (mv >= inMin - 0.5 && mv <= inMax + 0.5)) && inDrv(inMin, inMax)) { vmot = IN; vmotWhy = `aus ${IN} hinter dem Verpolschutz (${de(inMin)}–${de(inMax)} V)` }
-    else if (mv !== undefined && Math.abs(mv - 5) < 0.3 && five) { vmot = five; mLo = mHi = 5; atTerm = false; vmotWhy = `aus der 5-V-Schiene ${five}` }
+    else if (mv !== undefined && Math.abs(mv - 5) < 0.3 && five && (five === IN || mAmps * n + (currents[five] ?? 0) + (moduleMcu ? 1 : 0) <= BUCK_HV.amps)) {   // ein Steckmodul hängt mit bis zu 1 A an derselben Schiene; reicht der Regler nicht, bekommen die Motoren ihre eigene Klemme
+      vmot = five; mLo = mHi = 5; atTerm = false; vmotWhy = `aus der 5-V-Schiene ${five}` }
     else {
       // geregeltes Netzteil ±5 %; ohne Angabe nur ein Platzhalter – der Plan hält dann unten an. Eigene Klemme heißt eigener Schutz:
       // Verpolt oder mit Spitzen auf der Leitung wären sonst die Treiber hin
