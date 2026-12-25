@@ -45,7 +45,7 @@ for (const [a, re] of [[['--quatsch'], /Unbekannte Angabe --quatsch/], [['--json
 }
 {
   const r = spawnSync(process.execPath, ['--import', 'tsx', 'tools/test-all.ts', '--nur-projekt', '--streng', 'pinout'], { encoding: 'utf8' })
-  ok(r.status === 0 && /teils übersprungen/.test(r.stdout) && /Nicht geprüft: 0 Testdateien ganz, 1 Teil in 1 weiteren/.test(r.stdout) && /1 von 1 bestanden, davon 0 vollständig/.test(r.stdout), `übersprungener Teil wird am Ende gezählt und genannt${r.status ? '\n' + r.stdout.slice(-600) : ''}`)
+  ok(r.status === 0 && /teils übersprungen/.test(r.stdout) && /Nicht geprüft: 0 Testdateien ganz, 1 Teil in 1 weiteren/.test(r.stdout) && /NICHT ALLES GEPRÜFT: teilweise: pinout\n(?:.*\n)?1 von 1 bestanden, davon 0 vollständig/.test(r.stdout.replace(/\n\n/g, '\n')) && !/UNERWARTET/.test(r.stdout), `übersprungener Teil wird am Ende gezählt und genannt${r.status ? '\n' + r.stdout.slice(-600) : ''}`)
 }
 console.log(failed ? `\n${failed} Fehler` : '\nAlle Tests des Sammelläufers bestanden')
 process.exit(failed ? 1 : 0)
