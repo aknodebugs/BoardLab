@@ -54,6 +54,8 @@ export interface RouteAllOptions {
   onBoard?: (b: Board) => void
   /** zwischen den Schritten abgefragt: true = aufhören und das bis dahin Verlegte zurückgeben (stopped) */
   shouldStop?: () => boolean
+  /** nur ein Durchgang, ohne Nachbessern, wenn danach etwas offen ist: zum Vergleich mehrerer Anordnungen unter Zeitdruck */
+  quick?: boolean
   /** vom Nutzer abgebrochen: sofort zurück, die Platine bleibt unverändert */
   cancelled?: () => boolean
   /** 'neu': verhandelnder Router (route/engine.ts), der bisherige springt nur für Reste ein und als Gegenprobe; 'alt': nur der bisherige */
@@ -295,7 +297,7 @@ function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllRe
         const x = refillZones(routeNegotiated(r.b, { nets: need, width: o.width, minWidth: () => 0.4, via: o.via, viaFor: o.viaFor, work: 4e6, effort, pairs: false, strict: true, planes: [], shouldStop: o.shouldStop }).board).board, left = checkLayout(x).airwires.filter(a => !o.nets || o.nets.includes(a.net))
         if (left.length < r.left.length) { r.b = x; r.left = left }
       }
-      if (!halted && r.left.length && !o.nets) {
+      if (!halted && r.left.length && !o.nets && !o.quick) {
         const pairs = new Set(pairsOf(r.b).flatMap(x => [x.p, x.n])), fine = v.pitch ?? 0.1
         const x = untangle(r.b, { tracks: kept, vias: new Set(board.vias) }, n => !planes.has(n), n => !planes.has(n) && !pairs.has(n) && !heavy.includes(n), (y, ns) => { const q = routeNegotiated(y, { nets: ns, width: o.width, minWidth: clsW, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, soft: 0.4, pitch: fine, work: 1.2e7, effort, pairs: false, planes: [], shouldStop: o.shouldStop }).board, f = new Set(y.tracks), fv = new Set(y.vias); return refillZones(dropBad(q, new Set(q.tracks.filter(t => !f.has(t))), new Set(q.vias.filter(z => !fv.has(z)))).board).board }, () => !!o.shouldStop?.() || effort.used > effort.limit * 0.9)
         if (x !== r.b) { r.b = x; r.left = checkLayout(x).airwires }
@@ -304,7 +306,7 @@ function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllRe
       if (!best || (!halted && (less < 0 || (!less && routeCost(r.b) < routeCost(best.b))))) { best = r; bestOpen = r.left.length; bestThin = thin }
       if (promoted.size && !order.includes('#fan')) { order = ['#fan', ...order]; bestOrder = order }
       o.onPass?.(pass, r.left.length)
-      if ((!best.left.length && !bestThin) || halted) break
+      if ((!best.left.length && !bestThin) || halted || (o.quick && best.left.length)) break
       o.onSnapshot?.(result(best, order, pass, true))
     }
     o.onProgress?.({ done, total: done, pass, passes: Math.max(pass, passes), step: halted ? 'gestoppt' : 'fertig', open: best!.left.length })
