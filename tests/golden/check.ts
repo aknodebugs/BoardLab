@@ -62,7 +62,7 @@ export function alleArten(): string[] {
   const src = (f: string) => readFileSync(fileURLToPath(new URL(`../../src/core/${f}`, import.meta.url)), 'utf8'), out: string[] = DRC_ORDER.map(k => `drc:${k}`)
   // Regeln der Entwurfsprüfung: alle Kennungen aus src/core/review, die an add(…) oder rule stehen
   const regeln = new Set(['pinout', 'voltages', 'derate-keramik', 'derate-elko'])
-  for (const f of ['review.ts', 'esp32.ts', 'physics.ts', 'derating.ts', 'power.ts', 'strapping.ts', 'wiring.ts', 'valueRules.ts', 'chipReview.ts']) for (const m of src(`review/${f}`).matchAll(/'([a-z0-9]+-[a-z0-9-]*[a-z0-9])'/g)) regeln.add(m[1])
+  for (const f of ['review.ts', 'esp32.ts', 'physics.ts', 'derating.ts', 'power.ts', 'strapping.ts', 'wiring.ts', 'valueRules.ts', 'gateRules.ts', 'pinRules.ts', 'chipReview.ts']) for (const m of src(`review/${f}`).matchAll(/'([a-z0-9]+-[a-z0-9-]*[a-z0-9])'/g)) regeln.add(m[1])
   out.push(...[...regeln].map(r => `entwurf:${r}`))
   const ids = new Set([...src('export/order.ts').matchAll(/id: '([a-z-]+)'/g)].map(m => m[1])); for (const k of ['drc-warn', 'dfm-warn', 'weak-tracks']) ids.delete(k)
   for (const k of ['value', 'package', 'voltage', 'grade', 'pinout', 'mount', 'mpn']) ids.add(`part-${k}`)

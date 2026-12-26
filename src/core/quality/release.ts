@@ -4,6 +4,7 @@
 //   Sperren    ist etwas offen oder falsch?
 //   Layout     wie gut ist angeordnet und verlegt (quality.ts)?
 //   Bestellung kann der Fertiger die Teile bestücken?
+import { pinsNotChecked } from '../review/pinRules'
 import { isSettled, type Marks } from './settled'
 import type { Board } from '../model'
 import { MAIN_GATE, scoreDesign, withRefs, type DesignScore, type ScoreGate } from '../design/score'
@@ -138,7 +139,7 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const notChecked = [
     ...(task.state === 'unbekannt' ? ['Auftrag'] : []), ...q.notJudged,
     ...score.coverage.open.map(x => `${x}: nicht oder nur teilweise geprüft`),
-    ...order.areas.filter(a => a.state === 'unknown').map(a => `${a.label}: ${a.text}`),
+    ...order.areas.filter(a => a.state === 'unknown').map(a => `${a.label}: ${a.text}`), ...pinsNotChecked(board),
     // hingenommen heißt nicht geprüft
     ...unchecked.filter(g => gone(`${g.title}: nicht geprüft`)).map(g => `${g.title}: ${g.detail}`), ...score.reservations.filter(t => /Rechnung ausgefallen/.test(t) && gone(t)),
     ...(!stress ? ['Belastungsprobe: Rechnung ausgefallen'] : !stress.probes.length ? [stressSummary(stress)] : stress.open ? [`Belastungsprobe: ${stress.open} von ${stress.probes.length} Proben, weil Angaben fehlen (stress_test nennt sie)`] : []),

@@ -173,6 +173,11 @@ const MOSFETS: MosRow[] = [
 const PMOS = /P[-_ ]?(CH|KANAL|MOS)|PMOS|\bIR[FL][A-Z]{0,2}9\d|IRF[RU]?(4905|5210|5305|5505|6215)|IRF7(20[45]|210|220|233|240|30[46]|31[46]|324|328|40[46]|410|416|42[0456])|IRLML(224[46]|5[12]03|6302|640[12]|930[13])|\b(SI|CJ|LP|HM|WPM|KI|TSM|NX|ME|AP|SL|UT|GSM|DMG|MDD|HX)23\d[13579]|\bSI44\d[13579]|\bAO(34|44|48)\d[13579]|\bAO[DI]4\d?\d?[13579](?!\d)|\b[A-Z]{2,4}(4435|4953|6675|6679|9435)|DMG34\d[13579]|DMG1013|DMP\d|SSM\dJ|PMV\d+[XU]P|BSH20\d|\bBS250|\bZ[VX]M?P\d|\bCSD2[35]\d|\b[A-Z]{2,4}\d{1,3}P\d{2}(?!\d)|\bNX\d+P|BSS84|\bBS[SCZOP]\d+P|\b(IP|SP)[A-Z]\d+P|\bFD[A-Z]{1,2}\d+P\b|\bNTR\w?\d+P|\bNDS\d+A?P|NDS06(05|10)|TP0610/i
 export interface MosModel { name: string; pmos: boolean; el: { k: number; vt0: number; lambda: number; nvt: number; /** Bahnwiderstand in Ω, liegt am Drain */ r0: number }; cgs: number; cgd: number; cds: number; body: DiodeEl; par: Record<string, Par> }
 const NVT = 1.5 * VT_DEFAULT
+/** Kleinste Gate-Spannung mit zugesichertem Rds(on) und größte Schwelle eines MOSFET-Typs */
+export function mosGate(text: string): { spec: number; mohm: number; vth: number; read: boolean; src: string } | undefined {
+  const r = MOSFETS.find(x => x.re.test(text.toUpperCase())); if (!r?.ron.length) return undefined
+  const low = r.ron.reduce((a, b) => b[0] < a[0] ? b : a); return { spec: low[0], mohm: low[2] ?? low[1], vth: r.vth[2], read: r.trust === 'datenblatt', src: r.src }
+}
 /** Kanalwerte aus Schwelle (bei ith) und Rds(on): R(Ugs) = r0 + 1/(k·(Ugs − vt0)), durch den höchsten und niedrigsten Ugs-Punkt; mit nur einem Punkt je zur Hälfte Kanal und Bahn. */
 export function fitMos(vth: number, ith: number, ron: [number, number][]): { k: number; vt0: number; r0: number } {
   const a = ron.reduce((x, y) => y[0] > x[0] ? y : x), b = ron.reduce((x, y) => y[0] < x[0] ? y : x)

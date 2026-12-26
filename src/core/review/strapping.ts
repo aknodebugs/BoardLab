@@ -217,7 +217,7 @@ function one(c: LimitCtx, f: Footprint, m: McuSpec, names_: Map<string, string>,
   }
 
   // ---------- Quarz ----------
-  if (m.crystal) crystal(c, f, uniq(find(m.crystal.pin)), m.crystal.mhz, m.name, srcText(m.crystal.src), add)
+  if (m.crystal) crystal(c, f, uniq(find(m.crystal.pin)), m.crystal.mhz, m.name, srcText(m.crystal.src), add, m.crystal.range)
 
   // ---------- Spannung an den Pins ----------
   if (m.io) {
@@ -254,13 +254,14 @@ function one(c: LimitCtx, f: Footprint, m: McuSpec, names_: Map<string, string>,
 }
 
 /** Frequenz des Quarzes an den angegebenen Pins, auch hinter Serienwiderstand oder -spule */
-function crystal(c: LimitCtx, f: Footprint, pads: Pad[], mhz: number, name: string, source: string, add: Add) {
+function crystal(c: LimitCtx, f: Footprint, pads: Pad[], mhz: number, name: string, source: string, add: Add, range?: [number, number]) {
   const nets = pads.filter(p => p.net).flatMap(p => [p.net, ...c.on(p.net).filter(x => /^(R|L)$/.test(prefix(x.f))).flatMap(x => c.far(x.f, p.net))]).filter(n => c.v(n) === undefined)
   const q = nets.flatMap(n => c.on(n)).map(x => x.f).find(x => x !== f && (/^(Y|X|XTAL|Q)$/.test(prefix(x)) || /^crystal/.test(c.pk(x).kind)))
   if (!q) return
-  const got = +(/(\d+(?:[.,]\d+)?)\s*M(?:HZ)?(?![A-Z])/i.exec(`${q.value} ${q.props['Frequency'] ?? ''}`)?.[1].replace(',', '.') ?? NaN), S = { rule: 'mcu-crystal', what: 'Quarzfrequenz', unit: 'Hz', source, refs: [f.ref, q.ref], at: q.at }
+  const m = /(\d+(?:[.,]\d+)?)\s*(k(?=Hz)|M(?:HZ)?(?![A-Z]))/i.exec(`${q.value} ${q.props['Frequency'] ?? ''}`), got = m ? +m[1].replace(',', '.') / (/^k/i.test(m[2]) ? 1000 : 1) : NaN, txt = got < 0.1 ? `${String(+(got * 1000).toFixed(3)).replace('.', ',')} kHz` : `${String(got).replace('.', ',')} MHz`, S = { rule: 'mcu-crystal', what: 'Quarzfrequenz', unit: 'Hz', source, refs: [f.ref, q.ref], at: q.at }
   if (!Number.isFinite(got)) add(f, { ...S, missing: `Frequenz von ${q.ref} nicht lesbar` })
-  else add(f, { ...S, value: got * 1e6, limit: mhz * 1e6, state: Math.abs(got - mhz) < 0.01 * mhz ? 'ok' : 'warn', title: Math.abs(got - mhz) < 0.01 * mhz ? undefined : `${q.ref}: ${String(got).replace('.', ',')} MHz, ${name} ist für ${mhz} MHz ausgelegt`, detail: `Mit einer anderen Frequenz stimmen die Takte des eingebauten Bootloaders und der Standard-Software nicht (USB, serielle Schnittstelle, Funk).`, todo: `Quarz mit ${mhz} MHz bestücken.` })
+  else if (range) add(f, { ...S, value: got * 1e6, limit: mhz * 1e6, state: got >= range[0] * 0.99 && got <= range[1] * 1.01 ? 'ok' : 'warn', title: got >= range[0] * 0.99 && got <= range[1] * 1.01 ? undefined : `${q.ref}: ${txt}, der Quarzoszillator des ${name} braucht ${range[0]} bis ${range[1]} MHz`, detail: `Mit ${txt} schwingt der Hauptoszillator nicht an. Der Controller bleibt auf dem ungenauen internen Takt; CAN, USB und serielle Schnittstellen laufen dann falsch oder gar nicht. Uhrenquarze (32,768 kHz) gehören an OSC32_IN und OSC32_OUT.`, todo: `Quarz mit ${mhz} MHz bestücken.` })
+  else add(f, { ...S, value: got * 1e6, limit: mhz * 1e6, state: Math.abs(got - mhz) < 0.01 * mhz ? 'ok' : 'warn', title: Math.abs(got - mhz) < 0.01 * mhz ? undefined : `${q.ref}: ${txt}, ${name} ist für ${mhz} MHz ausgelegt`, detail: `Mit einer anderen Frequenz stimmen die Takte des eingebauten Bootloaders und der Standard-Software nicht (USB, serielle Schnittstelle, Funk).`, todo: `Quarz mit ${mhz} MHz bestücken.` })
 }
 function espCrystal(c: LimitCtx, f: Footprint, chip: NonNullable<ReturnType<typeof espChip>>, add: Add) {
   const x = ESP_XTAL(chip), pads = f.pads.filter(p => isPin(p) && pinIs(c.roles(f).get(p.num) ?? '', /^XTAL_?[PN]$/))
