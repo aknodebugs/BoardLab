@@ -4,11 +4,13 @@ import type { ManifoldToplevel, Manifold, CrossSection, Mat4, Vec2 as V2 } from 
 import type { Board, Vec2 } from '../model'
 import { distToLoop, polyArea, pointInPoly } from '../geom'
 import { textStrokes } from '../export/strokeFont'
-import { DIN_RAIL, FANS, FDM, FOOT, INSERT_EXTRA, SCREWS, fanBodyBox } from './tables'
-import { deriveCase, pickLength, type Derived, type Opening } from './derive'
+import { CLIP_SCREW, FANS, FDM, FOOT, INSERT_EXTRA, SCREWS, fanBodyBox } from './tables'
+import { HOOK, clipScrewLength, dinClip, placeClip, placeHooks, placeTabs, stripsMeet, type Strip } from './mounts'
+import { lipBand, lipHeight, boxCorners, deriveCase, distToBox, pickLength, type Derived, type Opening } from './derive'
 import { boardRests, caseBoard, caseShape, chamferRing, fitSides, overhanging, placePosts, type Rest } from './fit'
 import { penOf, placeLabels, suggestVents } from './labels'
 import type { CaseFace, CaseSettings, CaseText, CaseVent } from './types'
+import type { SnapInfo } from './bodyChecks'
 
 export interface CaseMesh { position: Float32Array; index: Uint32Array }
 export interface CasePart {
@@ -17,8 +19,8 @@ export interface CasePart {
   /** wird beim Öffnen mit dem Deckel angehoben */
   withLid: boolean
   mesh: CaseMesh
-  /** Drucklage: 'up' wie eingebaut, 'flip' umgedreht (Deckel: Oberseite aufs Bett), 'side' auf die Seite gelegt */
-  print: 'up' | 'flip' | 'side'
+  /** Drucklage: 'up' wie eingebaut, 'flip' umgedreht (Deckel: Oberseite aufs Bett), 'side' auf die Seite gelegt (X nach oben), 'turn' ebenso mit Y nach oben */
+  print: 'up' | 'flip' | 'side' | 'turn'
   printNote: string
   volume: number
   /** Ergebnis der Gültigkeitsprüfung der Bibliothek ('NoError' = gültiger geschlossener Körper) */
@@ -46,19 +48,34 @@ export interface CaseBuild {
   notes: string[]
   /** Auflagerippen am Rand, wenn die Platine nicht verschraubt ist; top = mit Niederhalter im Deckel */
   rests: { at: Vec2; top: boolean }[]
+  /** Schnapphaken, Klebefüße und Hutschienen-Clip, wie sie gebaut wurden */
+  snaps: SnapInfo[]; feet: Vec2[]; clip?: { screws: Vec2[]; length: number }
+  /** Seitenöffnungen, deren Steckertasche weggelassen wurde, weil daneben nur eine dünne Wand bliebe (soundCase) */
+  noPocket: string[]
+  /** offene Teile der Lüftungsschlitze je Schlitzreihe, wie gebaut: Fläche (mm²), Mitte und Ausdehnung auf der Fläche */
+  ventOpen: Record<string, VentPiece[]>
+  /** Schnapphaken gewünscht, aber kein Platz: Deckel verschraubt */
+  unsnapped?: boolean
+  /** Platine links unten in Gehäuse-Lage: Nullpunkt der Ortsangaben wie im Layout (y nach oben) */
+  origin: Vec2
+  /** Eckenradius, wenn der eingestellte nicht geht; Schrift, die flacher eingelassen ist als eingestellt */
+  cornerR?: number; shallow: { text: string; want: number; got: number }[]
   /** Körper für die Prüfungen (nur innerhalb des Aufrufs gültig) */
   solids: { base: Manifold; lid: Manifold; extras: Manifold[]; /** Lüfterkörper innen (nur bei innen montiertem Lüfter) */ fan?: Manifold }
   wasm: ManifoldToplevel
 }
 
+export interface VentPiece { area: number; u: number; v: number; du: number; dv: number }
 export interface AddonMesh { key: string; position: Float32Array; index: Uint32Array }
-export interface BuildOpts { powers?: Record<string, number>; addons?: AddonMesh[] }
+export interface BuildOpts { powers?: Record<string, number>; addons?: AddonMesh[]; /** Öffnungen (key) ohne Steckertasche */ noPocket?: string[] }
 
 const P = (p: Vec2): V2 => [p.x, p.y]
 const unP = (p: V2): Vec2 => ({ x: p[0], y: p[1] })
 const SEG = 40
 /** Auflagerippen am Platinenrand: halbe Breite, Auflage auf der Platine, Luft unter dem Gegenstück im Deckel (Startwerte) */
 const REST = { half: 2.5, deep: 1.8, gap: 0.15 }
+const BAND_NOTE = 'Lüftungsschlitze enden an der Trennfuge: Dort steckt der Deckel in der Unterschale, die Wand muss ganz bleiben. Schlitze höher oder tiefer setzen, sonst fehlt Fläche für die Luft.'
+const SLOT_NOTE = 'Lüftungsschlitze enden vor Wänden, Domen, Säulen und Schrauben, damit dort Material bleibt.'
 const de = (v: number) => v.toLocaleString('de-DE', { maximumFractionDigits: 1 })
 
 export function faceFrames(min: [number, number, number], max: [number, number, number]): Record<CaseFace, FaceFrame> {
@@ -131,21 +148,34 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
   // überstehende Bauteile ohne Seitenöffnung gehören mit in den Innenraum
   const over = overhanging(d).map(c => new CS([c.map(P)], 'NonZero')), plan = over.length ? CS.union([new CS([shape.loop.map(P)], 'NonZero'), ...over]) : new CS([shape.loop.map(P)], 'NonZero')
   const pb = plan.bounds(), boardCS = over.length && shape.rect ? CS.square([pb.max[0] - pb.min[0], pb.max[1] - pb.min[1]]).translate([pb.min[0], pb.min[1]]) : plan
-  const rIn = Math.max(0, s.cornerR - s.wall)
-  let g = s.clearance, cavity = boardCS.offset(g, 'Round', 2, SEG)
-  for (let i = 0; i < 40; i++) {
-    cavity = rIn > 0 ? boardCS.offset(g, 'Round', 2, SEG).offset(-rIn, 'Round', 2, SEG).offset(rIn, 'Round', 2, SEG) : boardCS.offset(g, 'Round', 2, SEG)
-    const loops = cavity.toPolygons().map(l => l.map(unP))
-    const worst = Math.min(...outline.map(p => distTo(p, loops)))
-    if (worst >= s.clearance - 0.02 || rIn === 0) break
-    g += 0.1
+  const rWant = Math.max(0, s.cornerR - s.wall)
+  let rIn = Math.min(rWant, Math.min(pb.max[0] - pb.min[0], pb.max[1] - pb.min[1]) / 2 + s.clearance), cavity = boardCS.offset(s.clearance, 'Round', 2, SEG)
+  // Geht die Platine mit diesem Radius nicht hinein, wird er kleiner
+  for (let fits = rIn === 0; !fits; rIn = fits ? rIn : rIn < 0.5 ? 0 : rIn * 0.8) {
+    if (rIn === 0) { cavity = boardCS.offset(s.clearance, 'Round', 2, SEG); break }
+    const tryIt = (g: number) => {
+      cavity = boardCS.offset(g, 'Round', 2, SEG).offset(-rIn, 'Round', 2, SEG).offset(rIn, 'Round', 2, SEG)
+      const loops = cavity.toPolygons().map(l => l.map(unP))
+      return loops.length > 0 && outline.every(p => distTo(p, loops) >= s.clearance - 0.02 && loops.some(l => pointInPoly(p.x, p.y, l) || distToLoop(p, l) < 0.02))
+    }
+    // Hilft auch der größte Zuschlag nicht, die kleineren gar nicht erst versuchen
+    if (tryIt(s.clearance + 3.9)) for (let i = 0; i < 40 && !fits; i++) fits = tryIt(s.clearance + 0.1 * i)
   }
   const lidIns = d.lidInsert, lipT = Math.max(FDM.line, Math.floor(s.wall / FDM.line / 2) * FDM.line)
-  const lipH = s.lid === 'snap' ? Math.max(s.lipH, 5) : s.lipH
+  const lipH = lipHeight(s, L)
   const loopsOf = (c: CrossSection) => c.toPolygons().map(l => l.map(unP)).sort((a, b) => Math.abs(polyArea(b)) - Math.abs(polyArea(a)))
-  const cavLoop = loopsOf(cavity)[0], wallCS = cavity.offset(s.wall, 'Round', 2, SEG), wallLoop = loopsOf(wallCS)[0]
+  // Punktreihen im Mikrometerabstand (Rundungen auf Rundungen) stören beim Fasen und im STEP: höchstens 0,01 mm neben der Kontur glätten
+  const cavLoop = loopsOf(cavity)[0]
+  cavity = cavity.simplify(0.01)
+  const wallCS = cavity.offset(s.wall, 'Round', 2, SEG).simplify(0.01), wallLoop = loopsOf(wallCS)[0]
   // Rücksprung der Stecker und Taschen für die Gegenstecker (vor den Säulen: diese halten den Platz frei)
-  fitSides(bd, d, (c, n) => distOut(c, n, cavity, s.wall), lipT, s.pockets)
+  fitSides(bd, d, (c, n) => distOut(c, n, cavity, s.wall), lipT, s.pockets, s.wall, (o, k) => innerSpan(o, k, cavity.toPolygons().map(l => l.map(unP))), opts.noPocket)
+  // Endet ein Ausschnitt knapp unter der Trennfuge, bliebe darüber nur ein dünner Steg: bis zur Fuge öffnen
+  for (const o of d.openings) if (o.on && o.kind === 'side') {
+    const zc = (o.z0 + o.z1) / 2
+    if (o.pocket && zc + o.pocket.h / 2 < L.split && zc + o.pocket.h / 2 > L.split - 1) o.pocket.h = 2 * (L.split - zc)
+    if (o.z1 < L.split && o.z1 > L.split - 1) o.z1 = L.split
+  }
   // Deckelsäulen (verschraubter Deckel) außen an den Ecken: Die Wand bleibt nah an der Platine, Stecker reichen bis nach außen
   const columns: ColumnInfo[] = []
   let outer = wallCS
@@ -155,10 +185,16 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
     const posts = placePosts(cavLoop, d.openings, rc, Math.max(lidIns.hole / 2 + lidIns.minWall + lipT + s.fit, sc.head / 2 + 0.3 + 2 * FDM.line))
     for (const q of posts) columns.push({ at: q.at, r: rc })
     if (posts.some(q => q.blocked)) notes.push('Eine Deckelsäule steht vor einer Seitenöffnung: Neben den Steckern ist kein freier Platz. Stecker versetzen, Öffnung ausschalten oder Schnapphaken wählen.')
-    outer = CS.union([wallCS, ...posts.map(q => CS.hull([disc(q.at, rc), disc(q.foot, rc)]))]).offset(1.5, 'Round', 2, SEG).offset(-1.5, 'Round', 2, SEG)
+    outer = CS.union([wallCS, ...posts.map(q => CS.hull([disc(q.at, rc), disc(q.foot, rc)]))]).offset(1.5, 'Round', 2, SEG).offset(-1.5, 'Round', 2, SEG).simplify(0.01)
   }
   const outerRing = s.wall - lipT - s.fit
   if (outerRing < 0.8) notes.push(`Außenwand am Falz nur ${outerRing.toFixed(2)} mm – Wandstärke erhöhen.`)
+
+  const outerLoops = loopsOf(outer)
+  // die Flächen liegen in der Wand, die Deckelsäulen stehen davor
+  const bb0 = outer.bounds(), wb = wallCS.bounds()
+  const min: [number, number, number] = [bb0.min[0], bb0.min[1], L.z0], max: [number, number, number] = [bb0.max[0], bb0.max[1], L.zTop]
+  const faces = faceFrames([wb.min[0], wb.min[1], L.z0], [wb.max[0], wb.max[1], L.zTop])
 
   // ---------- Unterschale ----------
   const zs = L.split
@@ -196,11 +232,37 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
   if (rests.length) base = base.add(M.union(rests.map(q => rib(q, L.floorTop - 0.01, -L.T, L.floorTop - 0.01, Math.min(-L.T, zs - lipH - 0.3)))))
   if (s.rest && !domes.length && rests.length < 3) notes.push('Die Platine ist nicht verschraubt und am Rand ist zu wenig Platz für Auflagen: Sie liegt nicht sicher. Befestigungslöcher oder freien Rand vorsehen.')
   else if (!domes.length && !s.rest) notes.push('Die Platine ist nicht verschraubt und hat keine Auflage im Gehäuse.')
-  const cavPrism = ext(cavity, L.z0 - 1, zs + 1)
+  const cavPrism = ext(cavity, L.z0 - 1, Math.max(zs, -L.T) + 1)
   const innerU = U(inner)
   if (innerU) base = base.add(innerU.intersect(cavPrism))
   // Falz: innere Wandhälfte gehört oben zum Deckel
-  base = base.subtract(ext(cavity.offset(lipT + s.fit, 'Round', 2, SEG).subtract(cavity), zs - lipH - 0.2, zs + 1))
+  // 0,02 mm in den Innenraum hinein: Genau auf dessen Rand geschnitten bliebe eine Haut ohne Dicke stehen
+  base = base.subtract(ext(cavity.offset(lipT + s.fit, 'Round', 2, SEG).subtract(cavity.offset(-0.02, 'Miter', 2)), zs - lipH - 0.2, zs + 1))
+  // Ragt ein Stecker in die Wand, muss der Deckel darunter offen sein, sonst sitzt er beim Schließen auf dem Stecker auf. Die
+  // Unterschale füllt den Falz dort und, wenn der Stecker höher als die Trennfuge sitzt, auch die Wand bis zu ihm.
+  const ring = outer.subtract(cavity), play = Math.min(s.fit, 0.3) + 0.05, lanes: CrossSection[] = []
+  for (const o of d.openings) {
+    if (!o.on || o.kind !== 'side' || !o.n || !o.t || !o.width) continue
+    const x = d.boxes.find(q => q.ref === o.ref), through = !!o.pocket && o.pocket.depth > s.wall, wide = through ? o.pocket!.w : o.width
+    if (!o.pocket && !(x && new CS([boxCorners(x, 0.15).map(P)], 'NonZero').subtract(cavity).area() > 0.01)) continue
+    const far = cutDepth(o, wide, outerLoops), low = through ? Math.min(o.z0, (o.z0 + o.z1 - o.pocket!.h) / 2) : o.z0
+    const strip = (k: number) => new CS([[[0, -k / 2], [far, -k / 2], [far, k / 2], [0, k / 2]]]).rotate(Math.atan2(o.n!.y, o.n!.x) * 180 / Math.PI).translate(P(o.c))
+    // unter der Trennfuge so breit wie die Tasche: Neben dem Falz bliebe von der Wand sonst zu wenig übrig
+    const lip = Math.max(wide, o.pocket ? o.pocket.w + (through ? 0 : 1.6) : 0)
+    lanes.push(strip(lip))
+    lidCuts.push(ext(strip(lip), zs - lipH - 1, zs), ext(strip(wide), zs - lipH - 1, Math.max(zs - lipH, (o.z0 + o.z1) / 2)))
+    base = base.add(ext(strip(lip - 2 * play).intersect(ring), zs - lipH - 0.3, zs))
+    // im Ausschnitt gerade Kanten: Neben runden Ecken blieben im Falz messerdünne Reste
+    if (low < zs) baseCuts.push(ext(strip(wide), Math.max(low, L.floorTop + 0.01), Math.max(low + 0.02, Math.min(zs + 0.01, (o.z0 + o.z1) / 2))))
+    if (low > zs + 0.3) base = base.add(ext(strip(wide - 2 * play).intersect(ring), zs - 0.01, low))
+  }
+
+  // Zwischen zwei solchen Aussparungen darf kein schmaler Rest des Falzes hängen bleiben: Er verlöre den Halt am Deckel
+  if (lanes.length > 1) {
+    const all = CS.union(lanes), bits = all.offset(1.3, 'Miter', 2).offset(-1.3, 'Miter', 2).subtract(all).decompose().filter(c => c.area() > 0.03)
+    const rest = CS.union(bits)
+    if (bits.length) { const f = rest.offset(play + 0.1, 'Miter', 2); lidCuts.push(ext(rest.offset(0.1, 'Miter', 2), zs - lipH - 1, zs)); base = base.add(ext(f.intersect(ring), zs - lipH - 0.3, zs)) }
+  }
 
   // ---------- Deckel ----------
   let lid = ext(outer, zs, L.zTop).subtract(ext(cavity, zs - 1, L.lidInner))
@@ -213,7 +275,12 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
     const cb = L.zTop - zs - clamp
     for (const c of columns) {
       lidCuts.push(cyl(c.at, sc.medium / 2, zs - 0.01, L.zTop + 0.01, sc.medium / 2, 32))
-      if (cb > 0.05) lidCuts.push(cyl(c.at, sc.head / 2 + 0.3, L.zTop - cb, L.zTop + 0.01, sc.head / 2 + 0.3, 40))
+      if (cb > 0.05) {
+        lidCuts.push(cyl(c.at, sc.head / 2 + 0.3, L.zTop - cb, L.zTop + 0.01, sc.head / 2 + 0.3, 40))
+        // Umgedreht gedruckt hinge der Ring um das Schraubloch frei: zwei Schichten mit geraden Brücken (Schlitz, dann Quadrat)
+        const seat = L.zTop - cb, q = sc.medium
+        if (cb > 0.8) lidCuts.push(ext(disc(c.at, sc.head / 2 + 0.3).intersect(CS.square([q, 20], true).translate(P(c.at))), seat - FDM.layer, seat + 0.01), ext(CS.square([q, q], true).translate(P(c.at)), seat - 2 * FDM.layer, seat))
+      }
     }
     const want = clamp + lidIns.length - 0.5
     const len = pickLength(clamp + 0.5 * lidIns.length, want + INSERT_EXTRA.pocket - 0.2)
@@ -224,32 +291,45 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
   if (hold.length) lid = lid.add(M.union(hold.map(q => rib(q, REST.gap, L.lidInner + 0.01, Math.max(REST.gap, zs + 0.01), L.lidInner + 0.01))))
 
   // ---------- Schnapphaken ----------
-  if (s.lid === 'snap') {
-    const loops = cavity.toPolygons().map(l => l.map(unP)).sort((a, b) => Math.abs(polyArea(b)) - Math.abs(polyArea(a)))
-    const loop = loops[0]
-    if (loop) {
-      const ccw = polyArea(loop) > 0
-      const segs = loop.map((a, i) => { const b = loop[(i + 1) % loop.length], dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy); return { a, b, l, t: { x: dx / l, y: dy / l } } }).filter(x => x.l > 12).sort((p, q) => q.l - p.l)
-      const pick = segs.length ? [segs[0], segs.find(x => x.t.x * segs[0].t.x + x.t.y * segs[0].t.y < -0.9)].filter(Boolean) as typeof segs : []
-      if (pick.length < 2) notes.push('Schnapphaken: keine zwei gegenüberliegenden geraden Wände ≥ 12 mm gefunden – Deckel verschrauben.')
-      const hw = 4, noseD = 0.5, zb = zs - lipH + 0.3
-      for (const sg of pick) {
-        const n = ccw ? { x: sg.t.y, y: -sg.t.x } : { x: -sg.t.y, y: sg.t.x }
-        const mid = { x: (sg.a.x + sg.b.x) / 2, y: (sg.a.y + sg.b.y) / 2 }
-        // lokale Lage: x = nach außen (n), y = längs (t), z = z
-        const m: Mat4 = [n.x, n.y, 0, 0, sg.t.x, sg.t.y, 0, 0, 0, 0, 1, 0, mid.x, mid.y, 0, 1]
-        // Schlitze links/rechts machen den Lippenabschnitt zur Feder
-        for (const sy of [-1, 1]) lidCuts.push(M.cube([lipT + 0.4, 0.6, lipH + 0.01], false).translate([-0.2, sy > 0 ? hw : -hw - 0.6, zs - lipH - 0.01]).transform(m))
-        const nose = new CS([[[lipT - 0.05, zb], [lipT + noseD, zb + noseD], [lipT + noseD, zb + 1.0], [lipT - 0.05, zb + 1.0]]]).extrude(2 * hw - 1).translate([0, 0, -(hw - 0.5)]).rotate([90, 0, 0])
-        lid = lid.add(nose.transform(m))
-        // Fenster in der Unterschale für die Nase
-        baseCuts.push(M.cube([s.wall + 1, 2 * hw + 1, 1.0 + 0.3], false).translate([lipT, -hw - 0.5, zb - 0.15]).transform(m))
-      }
+  const snaps: SnapInfo[] = []
+  if (s.lid === 'snap' && cavLoop) {
+    /** belegte Stellen der Wand auf Höhe der Haken: Öffnungen, Schlitze, Lüfter, Schrift, Auflagen */
+    const busy: Strip[] = [], touches = (z0: number, z1: number) => z1 > zs - lipH - 1 && z0 < zs + 1.5
+    for (const o of d.openings) if (o.on && o.kind === 'side' && o.n && o.t && o.width) {
+      const w0 = Math.max(o.width, o.pocket?.w ?? 0), h = o.pocket ? Math.max(0, o.pocket.h - (o.z1 - o.z0)) / 2 : 0
+      if (touches(o.z0 - h - (o.strain ? 9 : 0), o.z1 + h)) busy.push({ c: o.c, n: o.n, t: o.t, half: w0 / 2, a: 0, b: cutDepth(o, w0, outerLoops) })
+    }
+    const onWall = (f: CaseFace, u: number, v: number, hu: number, hv: number) => {
+      const q = faces[f]
+      if (f !== 'top' && f !== 'bottom' && touches(q.o[2] + v - hv, q.o[2] + v + hv)) busy.push({ c: { x: q.o[0] + q.u[0] * u, y: q.o[1] + q.u[1] * u }, n: { x: q.n[0], y: q.n[1] }, t: { x: q.u[0], y: q.u[1] }, half: hu, a: -s.wall - 2, b: 2 })
+    }
+    if (s.ventsOn) for (const v of s.vents) { const q = ventCS(w, v)?.bounds(); if (q) onWall(v.face, v.u, v.v, q.max[0], q.max[1]) }
+    if (s.fan?.on) onWall(s.fan.face, s.fan.u, s.fan.v, s.fan.size / 2 + 1, s.fan.size / 2 + 1)
+    for (const t of s.texts) { const q = textCS(w, t)?.rotate(t.rot).bounds(); if (q) onWall(t.face, t.u + (q.min[0] + q.max[0]) / 2, t.v + (q.min[1] + q.max[1]) / 2, (q.max[0] - q.min[0]) / 2, (q.max[1] - q.min[1]) / 2) }
+    for (const q of rests) busy.push({ c: q.p, n: { x: -q.n.x, y: -q.n.y }, t: { x: -q.n.y, y: q.n.x }, half: REST.half, a: -2, b: 2 })
+    const local = (q: Strip): Mat4 => [q.n.x, q.n.y, 0, 0, q.t.x, q.t.y, 0, 0, 0, 0, 1, 0, q.c.x, q.c.y, 0, 1]
+    const spots = placeHooks(cavLoop, q => !busy.some(x => stripsMeet(q, x)) && base.intersect(M.cube([0.55, 2 * HOOK.half, lipH - 0.4]).translate([-0.56, -HOOK.half, zs - lipH]).transform(local(q))).volume() < 0.01)
+    if (!spots) {
+      // ohne zwei Haken hält der Deckel nicht: verschrauben
+      const screwed = await buildCase(w, board, { ...s, lid: 'screw' }, opts)
+      return { ...screwed, unsnapped: true, notes: ['Schnapphaken: Neben den Öffnungen ist an keinen zwei gegenüberliegenden geraden Wänden Platz für einen Haken. Der Deckel wird deshalb verschraubt.', ...screwed.notes] }
+    }
+    // Nase immer 0,35 mm hinter der Unterschale, auch bei großem Falzspiel
+    const hw = HOOK.half, noseD = Math.max(0.5, s.fit + 0.35), noseH = Math.max(1, noseD + 0.4), zb = zs - lipH + 0.3
+    for (const q of spots) {
+      // lokale Lage: x = nach außen (n), y = längs (t), z = z
+      const m = local(q)
+      // Schlitze links/rechts machen den Lippenabschnitt zur Feder
+      for (const sy of [-1, 1]) lidCuts.push(M.cube([lipT + 0.4, 0.6, lipH + 0.01], false).translate([-0.2, sy > 0 ? hw : -hw - 0.6, zs - lipH - 0.01]).transform(m))
+      const nose = new CS([[[lipT - 0.05, zb], [lipT + noseD, zb + noseD], [lipT + noseD, zb + noseH], [lipT - 0.05, zb + noseH]]]).extrude(2 * hw - 1).translate([0, 0, -(hw - 0.5)]).rotate([90, 0, 0])
+      lid = lid.add(nose.transform(m))
+      snaps.push({ m, hw, t: lipT, nose: noseD, z0: zb, z1: zb + noseH, root: zs })
+      // Fenster in der Unterschale für die Nase
+      baseCuts.push(M.cube([s.wall + 1, 2 * hw + 1, noseH + 0.3], false).translate([lipT, -hw - 0.5, zb - 0.15]).transform(m))
     }
   }
 
   // ---------- Öffnungen ----------
-  const outerLoops = loopsOf(outer)
   const extras: { id: string; name: string; solid: Manifold; withLid: boolean; print: CasePart['print']; note: string; color?: string }[] = []
   for (const o of d.openings) {
     if (!o.on) continue
@@ -263,6 +343,9 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
       // Rundung nur so weit, dass auch ein eckiger Körper 0,2 mm Luft behält
       bothCuts.push(window(o.width, z0, o.z1, Math.min(o.what === 'usb' ? 1.6 : 0.8, (o.clearance * Math.SQRT2 - 0.21) / (Math.SQRT2 - 1)), 0))
       if (o.pocket) { const zc = (o.z0 + o.z1) / 2; bothCuts.push(window(o.pocket.w, Math.max(L.z0 + 1, zc - o.pocket.h / 2), Math.min(L.zTop - 1, zc + o.pocket.h / 2), 2, outside - o.pocket.depth)) }
+      // endet der Ausschnitt genau an der Trennfuge, dort eckig: Über den runden Ecken stünden sonst messerscharfe Zipfel
+      if (Math.abs(o.z1 - zs) < 1e-6) baseCuts.push(window(o.width, zs - 2, zs + 0.01, 0, 0))
+      if (o.pocket && Math.abs((o.z0 + o.z1 + o.pocket.h) / 2 - zs) < 1e-6) baseCuts.push(window(o.pocket.w, zs - 2.5, zs + 0.01, 0, outside - o.pocket.depth))
       if (o.strain) {
         // Kabelbinderhalter außen unter der Öffnung: Keil mit 45°-Unterseite (stützenfrei), senkrechter Schlitz
         const outerDist = outside
@@ -295,20 +378,47 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
         let cap = cyl(o.c, ds / 2, zb, L.zTop + 1.5, ds / 2, 40)
         const wc = Math.min(1.5, free - 1.25)
         if (wc >= 0.4) cap = cap.add(cyl(o.c, ds / 2 + wc, L.lidInner - 1.05, L.lidInner - 0.05, ds / 2 + wc, 40)).add(cyl(o.c, ds / 2, L.lidInner - 1.05 - wc, L.lidInner - 1.05 + 0.01, ds / 2 + wc + 0.01, 40))
-        extras.push({ id: 'cap:' + o.ref, name: 'Tastenkappe ' + o.ref, solid: cap, withLid: true, print: 'up', note: 'aufrecht, Unterseite des Schafts aufs Bett (Kragen oben, Unterseite 45° – stützenfrei)', color: s.colors.accent })
+        extras.push({ id: 'cap:' + o.ref, name: 'Tastenkappe ' + o.ref, solid: cap, withLid: true, print: 'up', note: 'aufrecht, Unterseite des Schafts aufs Bett (Kragen oben, Unterseite 45° – stützenfrei; kleine Auflage: Brim)', color: s.colors.accent })
       }
     } else if (o.hl && o.hw) {
       lidCuts.push(ext(roundRect(w, 2 * o.hl, 2 * o.hw, Math.min(0.8, (o.clearance * Math.SQRT2 - 0.21) / (Math.SQRT2 - 1))).rotate(o.rot ?? 0).translate(P(o.c)), z0, z1))
     }
   }
 
+  // Löcher dicht nebeneinander (zwei LEDs): Der Steg dazwischen wäre messerdünn, also ein gemeinsames Langloch
+  const flatCS = (o: Opening) => o.d ? disc(o.c, o.d / 2, 32) : CS.square([2 * o.hl!, 2 * o.hw!], true).rotate(o.rot ?? 0).translate(P(o.c))
+  const flat = d.openings.filter(o => o.on && o.kind === 'top' && o.mode !== 'cap' && o.mode !== 'pipe')
+  flat.forEach((p, i) => { for (const q of flat.slice(i + 1)) { const a = flatCS(p), b = flatCS(q); if (a.intersect(b).isEmpty() && !a.offset(0.45, 'Miter', 2).intersect(b.offset(0.45, 'Miter', 2)).isEmpty()) lidCuts.push(ext(CS.hull([a, b]), Math.max(zs + 0.01, Math.min(p.z0, q.z0)), L.zTop + 1)) } })
+  // dasselbe an der Wand: Ausschnitte und Taschen nebeneinander, dazwischen weniger als 1 mm
+  const sides = d.openings.filter(o => o.on && o.kind === 'side' && o.n && o.t && o.width)
+  sides.forEach((p, i) => { for (const q of sides.slice(i + 1)) {
+    if (p.n!.x * q.n!.x + p.n!.y * q.n!.y < 0.99) continue
+    const along = (q.c.x - p.c.x) * p.t!.x + (q.c.y - p.c.y) * p.t!.y, ahead = (q.c.x - p.c.x) * p.n!.x + (q.c.y - p.c.y) * p.n!.y
+    // gleiche Wand, nicht die gegenüberliegende Stufe einer L- oder T-Form
+    if (Math.abs(leaveAt(q.c, q.n!, outerLoops) + ahead - leaveAt(p.c, p.n!, outerLoops)) > s.wall) continue
+    /** Ausschnitt und Tasche: halbe Breite, Höhe, Beginn ab p.c nach außen */
+    const form = (o: Opening, add: number) => {
+      const zc = (o.z0 + o.z1) / 2, out = [{ half: o.width! / 2, z0: o.z0, z1: o.z1, from: 0 }]
+      if (o.pocket) out.push({ half: o.pocket.w / 2, z0: Math.max(L.z0 + 1, zc - o.pocket.h / 2), z1: Math.min(L.zTop - 1, zc + o.pocket.h / 2), from: o.pocket.depth > s.wall ? 0 : distOut(o.c, o.n!, cavity, s.wall) - o.pocket.depth + add })
+      return out
+    }
+    for (const a of form(p, 0)) for (const b of form(q, ahead)) {
+      const gap = Math.abs(along) - a.half - b.half, z0 = Math.max(a.z0, b.z0, L.floorTop + 0.01), z1 = Math.min(a.z1, b.z1), from = Math.max(a.from, b.from)
+      if (gap <= -0.5 || gap >= 1 || z1 <= z0) continue
+      const k = Math.sign(along) * (a.half + gap / 2), c = { x: p.c.x + p.t!.x * k, y: p.c.y + p.t!.y * k }
+      const bar = (w0: number, far = cutDepth({ ...p, c }, w0, outerLoops)) => new CS([[[from, -w0 / 2], [far, -w0 / 2], [far, w0 / 2], [from, w0 / 2]]]).rotate(Math.atan2(p.n!.y, p.n!.x) * 180 / Math.PI).translate(P(c))
+      bothCuts.push(ext(bar(Math.max(gap, 0) + 1), z0, z1))
+      // sitzen beide über der Trennfuge, gehört auch die Wand dazwischen zur Unterschale
+      if (from === 0 && z0 > zs + 0.3) { lidCuts.push(ext(bar(Math.max(gap, 0) + 0.1), zs - lipH - 1, (z0 + z1) / 2)); base = base.add(ext(bar(Math.max(gap, 0) + 2 * play + 0.1).intersect(ring), zs - 0.01, z0)) }
+    }
+  } })
+
   // ---------- Flächen ----------
-  // die Flächen liegen in der Wand, die Deckelsäulen stehen davor
-  const bb0 = outer.bounds(), wb = wallCS.bounds()
-  const min: [number, number, number] = [bb0.min[0], bb0.min[1], L.z0], max: [number, number, number] = [bb0.max[0], bb0.max[1], L.zTop]
-  const faces = faceFrames([wb.min[0], wb.min[1], L.z0], [wb.max[0], wb.max[1], L.zTop])
   // Mulden der Klebefüße
   const footR = FOOT.d / 2 + 0.25, feet: Vec2[] = []
+  let noFoot = 0
+  // dünner Boden: flachere Mulde, damit 0,8 mm stehen bleiben
+  const footDeep = Math.min(0.6, Math.max(0.01, s.floor - 0.8))
   if (s.feet.on) {
     const ins = Math.max(s.feet.inset, footR + 1), wx = wb.max[0] - wb.min[0], wy = wb.max[1] - wb.min[1]
     // unter einem Dom ist der Boden schon von der Einsatzbohrung geschwächt: Mulde daneben setzen
@@ -319,19 +429,44 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
         const k = Math.hypot(a, b), p = { x: sx < 0 ? wb.min[0] + ins + a : wb.max[0] - ins - a, y: sy < 0 ? wb.min[1] + ins + b : wb.max[1] - ins - b }
         if (k < bd && ok(p)) { best = p; bd = k }
       }
-      if (!best) { notes.push('Für einen Klebefuß ist am Boden kein freier Platz.'); continue }
+      if (!best) { noFoot++; continue }
       feet.push(best)
-      baseCuts.push(cyl(best, footR, L.z0 - 0.1, L.z0 + 0.6, footR, 40))
+      baseCuts.push(cyl(best, footR, L.z0 - 0.1, L.z0 + footDeep, footR, 40))
     }
+    if (noFoot) notes.push(noFoot === 4 ? 'Für die Klebefüße ist am Boden kein freier Platz.' : `Nur ${4 - noFoot} statt 4 Klebefüße: Am Boden ist kein weiterer freier Platz.`)
   }
   const thick = (f: CaseFace) => f === 'top' ? s.top : f === 'bottom' ? s.floor : s.wall
   const hostOf = (f: CaseFace, v: number): 'base' | 'lid' => f === 'top' ? 'lid' : f === 'bottom' ? 'base' : (faces[f].o[2] + v > zs ? 'lid' : 'base')
+  // Hutschienen-Clip: Platz am Boden suchen, bevor Schlitze dorthin kommen
+  const pads = L.floorTop + CLIP_SCREW.headH + 0.2 > -L.T - s.pinLength ? bd.footprints.flatMap(f => f.pads.filter(p => p.type === 'thru').map(p => ({ x: p.at.x, y: -p.at.y }))) : []
+  const clipAt = s.din.on ? placeClip(outerLoops, cavLoop, (p, r) => !domes.some(m => Math.hypot(m.at.x - p.x, m.at.y - p.y) < m.r + (s.ribs ? 3 : 0) + r) && !rests.some(q => Math.hypot(q.p.x - p.x, q.p.y - p.y) < REST.half + 1 + r) && !d.boxes.some(x => x.z0 < L.floorTop + CLIP_SCREW.headH + 0.2 && distToBox(p, x) < r) && !pads.some(q => Math.hypot(q.x - p.x, q.y - p.y) < r + 1)) : undefined
   // Lüftungsschlitze
-  const ventSuggest = suggestVents(d, faces, s, columns, [...domes.map(m => ({ at: m.at, r: m.r })), ...feet.map(at => ({ at, r: footR })), ...rests.map(q => ({ at: q.p, r: REST.half + 0.5 }))])
+  const ventSuggest = suggestVents(d, faces, s, columns, [...domes.map(m => ({ at: m.at, r: m.r })), ...feet.map(at => ({ at, r: footR })), ...rests.map(q => ({ at: q.p, r: REST.half + 0.5 })), ...snaps.map(q => ({ at: { x: q.m[12], y: q.m[13] }, r: HOOK.need }))])
+  const ventOpen: CaseBuild['ventOpen'] = {}
   if (s.ventsOn) for (const v of s.vents) {
     const slot = ventCS(w, v)
     if (!slot) continue
-    bothCuts.push(slot.extrude(thick(v.face) + 1.5).translate([0, 0, -thick(v.face) - 1]).transform(faceMatrix(faces[v.face], v.u, v.v)))
+    let cut = slot.extrude(thick(v.face) + 1.5).translate([0, 0, -thick(v.face) - 1]).transform(faceMatrix(faces[v.face], v.u, v.v))
+    // Dome und Säulen behalten ihren Boden: Schlitze enden davor
+    const keep = v.face === 'bottom' ? [...domes.map(m => disc(m.at, m.r + 0.4)), ...columns.map(c => disc(c.at, c.r)), ...rests.map(q => disc(q.p, REST.half + 0.8)), ...feet.map(p => disc(p, footR + 0.9)), ...(clipAt?.screws ?? []).map(p => disc(p, CLIP_SCREW.head / 2 + 0.6))] : v.face === 'top' ? columns.map(c => disc(c.at, c.r)) : []
+    // über der Wand führt ein Schlitz nirgendwohin und schwächt nur die Ecke
+    if (v.face === 'top' || v.face === 'bottom') keep.push(CS.square([4e3, 4e3], true).subtract(cavity.offset(-0.9, 'Round', 2, SEG)))
+    if (keep.length) {
+      const blocks = ext(CS.union(keep), L.z0 - 2, L.zTop + 2)
+      if (cut.intersect(blocks).volume() > 0.1) { cut = cut.subtract(blocks); if (!notes.includes(SLOT_NOTE)) notes.push(SLOT_NOTE) }
+    }
+    // Trennfuge und Falz bleiben ganz: Schlitze darüber hinweg ließen nur Streifen von Zehntelmillimetern stehen
+    if (v.face !== 'top' && v.face !== 'bottom') {
+      const [lo, hi] = lipBand(L, lipH), band = M.cube([4e3, 4e3, hi - lo], true).translate([0, 0, (lo + hi) / 2])
+      if (cut.intersect(band).volume() > 0.1) { cut = cut.subtract(band); if (!notes.includes(BAND_NOTE)) notes.push(BAND_NOTE) }
+    }
+    bothCuts.push(cut)
+    // was davon offen bleibt, zählt für die Wärme: an Seitenwänden unter und über der Trennfuge getrennt
+    const f = faces[v.face], mid = (lipBand(L, lipH)[0] + lipBand(L, lipH)[1]) / 2, flat = v.face === 'top' || v.face === 'bottom'
+    // hinter Boden und Deckelplatte führt ein Schlitz in der Seitenwand nicht nach innen
+    const through = flat ? cut : cut.trimByPlane([0, 0, 1], L.floorTop).trimByPlane([0, 0, -1], -L.lidInner)
+    const cells = through.transform(inverse(faceMatrix(f, v.u, v.v))).slice(-thick(v.face) / 2).decompose(), groups = flat ? [cells] : [false, true].map(up => cells.filter(c => { const q = c.bounds(); return (f.o[2] + v.v + (q.min[1] + q.max[1]) / 2 > mid) === up }))
+    ventOpen[v.id] = groups.filter(g => g.length).map(g => { const q = CS.union(g).bounds(); return { area: g.reduce((a, c) => a + c.area(), 0), u: v.u + (q.min[0] + q.max[0]) / 2, v: v.v + (q.min[1] + q.max[1]) / 2, du: q.max[0] - q.min[0], dv: q.max[1] - q.min[1] } })
   }
   // Lüfter
   let fanBody: Manifold | undefined
@@ -363,7 +498,7 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
     if (lost.length) notes.push(`Kein freier Platz für die Schrift ${lost.map(m => `„${m.text}“`).join(', ')}: kürzen, kleiner stellen oder als eigene Beschriftung setzen.`)
   }
   // Eigene Texte
-  const raisedInto: { base: Manifold[]; lid: Manifold[] } = { base: [], lid: [] }
+  const raisedInto: { base: Manifold[]; lid: Manifold[] } = { base: [], lid: [] }, shallow: CaseBuild['shallow'] = []
   for (const t of s.texts) {
     const cs = textCS(w, t)
     if (!cs) continue
@@ -374,28 +509,40 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
       if (t.separate) extras.push({ id: 'text:' + t.id, name: `Schrift „${t.text}"`, solid, withLid: host === 'lid', print: host === 'lid' && t.face === 'top' ? 'flip' : 'up', note: 'eigener Körper für Mehrfarbdruck', color: s.colors.accent })
       else raisedInto[host].push(solid)
     } else {
-      const cut = cs.extrude(t.depth + 0.2).translate([0, 0, -t.depth]).transform(m)
+      // unter der Schrift bleiben 0,8 mm stehen; im Falz ist die Wand der Unterschale dünner
+      const q = cs.rotate(t.rot).bounds(), zf = faces[t.face].o[2] + t.v, inLip = t.face !== 'top' && t.face !== 'bottom' && zf + q.min[1] < zs && zf + q.max[1] > zs - lipH - 0.2
+      const depth = Math.min(t.depth, Math.max(0.2, (inLip ? s.wall - lipT - s.fit : thick(t.face)) - 0.8))
+      if (depth < t.depth - 0.01) shallow.push({ text: t.text, want: t.depth, got: depth })
+      const cut = cs.extrude(depth + 0.2).translate([0, 0, -depth]).transform(m)
       bothCuts.push(cut)
-      if (t.separate) extras.push({ id: 'text:' + t.id, name: `Schrift „${t.text}" (Einlage)`, solid: cs.extrude(t.depth).translate([0, 0, -t.depth]).transform(m), withLid: host === 'lid', print: host === 'lid' && t.face === 'top' ? 'flip' : 'up', note: 'Einlage bündig in der Vertiefung – Mehrfarbdruck', color: s.colors.accent })
+      if (t.separate) extras.push({ id: 'text:' + t.id, name: `Schrift „${t.text}" (Einlage)`, solid: cs.extrude(depth).translate([0, 0, -depth]).transform(m), withLid: host === 'lid', print: host === 'lid' && t.face === 'top' ? 'flip' : 'up', note: 'Einlage bündig in der Vertiefung – Mehrfarbdruck', color: s.colors.accent })
     }
   }
   // Wandlaschen
   if (s.tabs.on) {
-    const cy = (wb.min[1] + wb.max[1]) / 2, tw = s.tabs.width, out = s.tabs.hole + 6
-    for (const sx of [-1, 1]) {
-      const x0 = sx < 0 ? wb.min[0] - out : wb.max[0] - 1
-      const plate = CS.square([out + 1, tw], false).translate([x0, cy - tw / 2]).add(disc({ x: sx < 0 ? wb.min[0] - out : wb.max[0] + out, y: cy }, tw / 2))
-      let tab = ext(plate, L.z0, L.z0 + 3)
-      tab = tab.subtract(cyl({ x: sx < 0 ? wb.min[0] - out / 2 - 0.5 : wb.max[0] + out / 2 + 0.5, y: cy }, s.tabs.hole / 2, L.z0 - 1, L.z0 + 4, s.tabs.hole / 2, 32))
+    // neben dem Loch bleiben mindestens 3 mm stehen
+    const tw = Math.max(s.tabs.width, s.tabs.hole + 6), out = s.tabs.hole + 6, found = placeTabs(outerLoops, tw)
+    if (tw > s.tabs.width) notes.push(`Wandlaschen ${de(tw)} statt ${de(s.tabs.width)} mm breit, damit neben dem Loch Ø ${de(s.tabs.hole)} mm Material bleibt.`)
+    if (found.length < 2) notes.push('Für zwei Wandlaschen gegenüber ist kein Platz an den Seitenwänden.')
+    for (const q of found) {
+      const X = (x: number) => q.side * x, x0 = q.near - 1, x1 = q.far + out
+      const plate = CS.square([x1 - x0, tw], false).translate([q.side < 0 ? -x1 : x0, q.y - tw / 2]).add(disc({ x: X(x1), y: q.y }, tw / 2))
+      const tab = ext(plate, L.z0, L.z0 + 3).subtract(cyl({ x: X(q.far + out / 2 + 0.5), y: q.y }, s.tabs.hole / 2, L.z0 - 1, L.z0 + 4, s.tabs.hole / 2, 32))
       raisedInto.base.push(tab.subtract(ext(cavity, L.z0 - 1, L.z0 + 5)))
     }
   }
   // Hutschienen-Clip (eigenes Teil, mit zwei Schrauben von innen durch den Boden)
+  let clipInfo: CaseBuild['clip']
   if (s.din.on) {
-    const cx = (wb.min[0] + wb.max[0]) / 2, cy = (wb.min[1] + wb.max[1]) / 2
-    const clip = dinClip(w).translate([cx, cy, L.z0])
-    extras.push({ id: 'din', name: 'Hutschienen-Clip TS35', solid: clip, withLid: false, print: 'side', note: 'auf der Seite liegend drucken (Profil steht senkrecht, ohne Stützen); Clip-Maße sind Startwerte – Probedruck', color: s.colors.base })
-    for (const sy of [-1, 1]) baseCuts.push(cyl({ x: cx, y: cy + sy * 8 }, SCREWS.M3.medium / 2, L.z0 - 1, L.floorTop + 0.1, SCREWS.M3.medium / 2, 32))
+    if (!clipAt) notes.push('Für den Hutschienen-Clip ist am Boden kein Platz: Seine zwei Schrauben brauchen innen eine freie Stelle von etwa 7 × 23 mm.')
+    else {
+    const clip = dinClip(w).rotate([0, 0, clipAt.turned ? 90 : 0]).translate([clipAt.at.x, clipAt.at.y, L.z0])
+    if (clipAt.turned) notes.push('Der Hutschienen-Clip sitzt um 90° gedreht, weil quer mehr Platz ist: Die Schiene läuft in Richtung der Gehäusetiefe.')
+    if (clipAt.over > 0) notes.push(`Der Hutschienen-Clip steht ${clipAt.over} mm über das Gehäuse hinaus.`)
+    extras.push({ id: 'din', name: 'Hutschienen-Clip TS35', solid: clip, withLid: false, print: clipAt.turned ? 'turn' : 'side', note: 'auf der Seite liegend drucken (Profil steht senkrecht, ohne Stützen); zum Abnehmen das Gehäuse zur Federseite drücken und abkippen; Clip-Maße sind Startwerte – Probedruck', color: s.colors.base })
+    for (const p of clipAt.screws) baseCuts.push(cyl(p, SCREWS.M3.medium / 2, L.z0 - 1, L.floorTop + 0.1, SCREWS.M3.medium / 2, 32))
+    clipInfo = { screws: clipAt.screws, length: clipScrewLength(s.floor) }
+    }
   }
 
   // ---------- Anbauteile aus STEP ----------
@@ -443,7 +590,7 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
   return {
     s, derived: d, parts, domes, columns, size: { w: max[0] - min[0], d: max[1] - min[1], h: max[2] - min[2] }, bounds: bb, faces,
     cavity: cavity.toPolygons().map(l => l.map(unP)), outer: outer.toPolygons().map(l => l.map(unP)),
-    lip: { t: lipT, h: lipH }, lidScrew, ventSuggest, notes, rests: rests.map(q => ({ at: q.p, top: !!q.top })),
+    lip: { t: lipT, h: lipH }, lidScrew, ventSuggest, notes, rests: rests.map(q => ({ at: q.p, top: !!q.top })), origin: { x: bd.bbox.minX, y: -bd.bbox.maxY }, snaps, feet, shallow, ventOpen, noPocket: d.openings.filter(o => o.on && opts.noPocket?.includes(o.key)).map(o => o.ref), ...(rIn < rWant - 0.05 ? { cornerR: rIn + s.wall } : {}), ...(clipInfo ? { clip: clipInfo } : {}),
     solids: { base, lid, extras: extrasOut.map(e => e.solid), ...(fanBody ? { fan: fanBody } : {}) }, wasm: w
   }
 }
@@ -471,6 +618,23 @@ export function cutDepth(o: { c: Vec2; n?: Vec2; t?: Vec2 }, width: number, oute
   return far + 0.1
 }
 
+/** Innenseite der eigenen Wand vor einer Öffnung (Abstand ab o.c längs n): in der Mitte sowie kleinster und größter Wert über die Breite */
+function innerSpan(o: Opening, width: number, cavity: Vec2[][]): { mid: number; min: number; max: number } {
+  const mid = leaveAt(o.c, o.n!, cavity)
+  let min = mid, max = mid
+  for (let i = 0; i <= 24; i++) {
+    const s = (i / 24 - 0.5) * width, d = leaveAt({ x: o.c.x + o.t!.x * s, y: o.c.y + o.t!.y * s }, o.n!, cavity)
+    // größere Sprünge sind Ecken und Nachbarwände
+    if (Math.abs(d - mid) <= Math.abs(s) + 0.1) { min = Math.min(min, d); max = Math.max(max, d) }
+  }
+  return { mid, min, max }
+}
+/** Umkehrung einer Drehung mit Verschiebung */
+function inverse(m: Mat4): Mat4 {
+  const d = (i: number) => -(m[i] * m[12] + m[i + 1] * m[13] + m[i + 2] * m[14])
+  return [m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0, d(0), d(4), d(8), 1]
+}
+
 /** Abstand vom Punkt c entlang n bis zur Außenseite der Wand */
 function distOut(c: Vec2, n: Vec2, cavity: CrossSection, wall: number): number {
   const loops = cavity.toPolygons().map(l => l.map(unP))
@@ -487,7 +651,7 @@ function meshAsIs(w: ManifoldToplevel, mesh: AddonMesh, m: Mat4): Manifold | und
 }
 
 /** Rechteck mit runden Ecken um den Ursprung */
-function roundRect(w: ManifoldToplevel, a: number, b: number, rad: number): CrossSection {
+export function roundRect(w: ManifoldToplevel, a: number, b: number, rad: number): CrossSection {
   const r = Math.max(0, Math.min(rad, a / 2 - 0.05, b / 2 - 0.05))
   return r < 0.05 ? w.CrossSection.square([a, b], true) : w.CrossSection.square([a - 2 * r, b - 2 * r], true).offset(r, 'Round', 2, 32)
 }
@@ -519,27 +683,6 @@ export function textCS(w: ManifoldToplevel, t: CaseText): CrossSection | undefin
     for (let i = 0; i + 1 < pts.length; i++) pieces.push(CS.hull([CS.circle(r, 12).translate(pts[i]), CS.circle(r, 12).translate(pts[i + 1])]))
   }
   return pieces.length ? CS.union(pieces) : undefined
-}
-
-/** Clip für Hutschiene TS 35: Profil in der Y-Z-Ebene, längs X extrudiert; Oberseite (z = 0) liegt am Gehäuseboden an */
-function dinClip(w: ManifoldToplevel): Manifold {
-  const { CrossSection: CS, Manifold: M } = w
-  const W = 20, half = DIN_RAIL.width / 2, fl = DIN_RAIL.flange + 0.3
-  const plate = CS.square([44, 3]).translate([-22, -3])
-  const fixedPost = CS.square([2.2, fl]).translate([-half - 2.7, -3 - fl])
-  const fixedLip = CS.square([3.9, 1.2]).translate([-half - 2.7, -3 - fl - 1.2])
-  const springPost = CS.square([1.4, fl]).translate([half + 0.5, -3 - fl])
-  const springLip = new CS([[[half - 1.2, -3 - fl], [half + 1.9, -3 - fl], [half + 1.9, -3 - fl - 1.5]]], 'NonZero')
-  const tab = CS.square([3, 4]).translate([22 - 3, -3 - 4 + 3])
-  let prof = CS.union([plate, fixedPost, fixedLip, springPost, springLip, tab])
-  // Feder: Platte zum Ende hin dünn, damit der Rasthaken nachgibt
-  prof = prof.subtract(CS.square([10.5, 1.6]).translate([half - 6.5, -1.6]))
-  // Profil (y, z) → Körper: extrudieren längs der Profilnormalen, dann so drehen, dass die Extrusion entlang X läuft
-  let m = prof.extrude(W).translate([0, 0, -W / 2])          // (y, z, x)
-  m = m.transform([0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1])
-  // Schraublöcher (Kernloch für gewindeformende M3) – Lage wie die Bohrungen im Boden
-  for (const sy of [-1, 1]) m = m.subtract(M.cylinder(10, SCREWS.M3.d * 0.4, SCREWS.M3.d * 0.4, 24).translate([0, sy * 8, -9]))
-  return m
 }
 
 export type { Opening }

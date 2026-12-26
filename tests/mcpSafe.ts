@@ -35,7 +35,7 @@ console.log('Schreibweisen von Pfaden')
 if (win) {
   for (const p of ['\\\\.\\C:\\x.boardlab', '\\\\?\\C:\\x.boardlab', '//?/C:/x.boardlab', '\\??\\C:\\x', 'C:x.boardlab', 'C:\\a\\x.txt:y.boardlab', 'C:\\a\\CON.boardlab', 'C:\\nul\\x.boardlab', 'C:\\a\\com1.boardlab', 'C:\\a \\x.boardlab', 'C:\\a.\\x.boardlab', 'C:\\a\\x*.boardlab', 'C:\\a\u0000b', '']) ok(badPath(p, true) !== null, `abgelehnt: ${JSON.stringify(p)}`)
 }
-for (const p of ['C:\\Projekte\\Netzteil 24 V\\x.boardlab', 'D:/Ordner/../Ordner/ä ß.kicad_pcb', 'x.boardlab', '.\\unter\\x.boardlab', 'X:\\Gewerbe\\con-Leiste.boardlab']) ok(badPath(p, true) === null, `erlaubt: ${p}`)
+for (const p of ['C:\\Projekte\\Netzteil 24 V\\x.boardlab', 'D:/Ordner/../Ordner/ä ß.kicad_pcb', 'x.boardlab', '.\\unter\\x.boardlab', 'X:\\Projekte\\con-Leiste.boardlab']) ok(badPath(p, true) === null, `erlaubt: ${p}`)
 ok(rootsFrom([], '')[0] === defaultRoot() && rootsFrom(['${user_config.ordner}', ''], '')[0] === defaultRoot(), 'ohne Angabe oder mit leerem Feld gilt Dokumente/BoardLab')
 ok(rootsFrom([free], `"${out}";relativ`).join('|') === [free, out].map(p => resolve(p)).join('|'), 'Ordner aus Startargument und BOARDLAB_MCP_DIRS, relative Angaben zählen nicht')
 

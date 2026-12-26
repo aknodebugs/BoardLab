@@ -56,8 +56,16 @@ export const SCREWS: Record<'M2' | 'M2.5' | 'M3', { d: number; head: number; hea
   M3: { d: 3, head: 5.5, headH: 3.0, fine: 3.2, medium: 3.4 },
 }
 export const SCREW_ORIGIN: Origin = { src: 'quelle', note: 'Kopfmaße nach ISO 4762 (DIN 912), Durchgangslöcher nach ISO 273 (fein/mittel)' }
+/** Unterlegscheiben: Außendurchmesser und Dicke, klein nach DIN 125 (ISO 7089), groß nach DIN 9021 (ISO 7093) */
+export const WASHERS: Record<'M2' | 'M2.5' | 'M3', { od: number; t: number; norm: string }[]> = {
+  M2: [{ od: 5, t: 0.3, norm: 'DIN 125' }],
+  'M2.5': [{ od: 6, t: 0.5, norm: 'DIN 125' }, { od: 8, t: 0.8, norm: 'DIN 9021' }],
+  M3: [{ od: 7, t: 0.5, norm: 'DIN 125' }, { od: 9, t: 0.8, norm: 'DIN 9021' }, { od: 12, t: 1, norm: 'Karosseriescheibe (Handelsmaß, keine Norm)' }],
+}
 /** Gängige Normlängen für ISO 4762 M2–M3 */
 export const SCREW_LENGTHS = [3, 4, 5, 6, 8, 10, 12, 16, 20, 25, 30]
+/** Lüfterschrauben: Gewinde je Baugröße (Loch im Lüfterrahmen) und Höhe der Mutter nach DIN 934 */
+export const FAN_SCREW: Record<number, { thread: string; nut: number }> = { 25: { thread: 'M2,5', nut: 2 }, 30: { thread: 'M3', nut: 2.4 }, 40: { thread: 'M3', nut: 2.4 }, 50: { thread: 'M4', nut: 3.2 }, 60: { thread: 'M4', nut: 3.2 } }
 
 /** Gewindeformende Schraube für Kunststoff: Kernloch ≈ 0,8 · d, Einschraubtiefe ≈ 2 · d */
 export const TAPPING = {
@@ -65,6 +73,9 @@ export const TAPPING = {
   depth: (d: number) => 2 * d,
   origin: { src: 'startwert', note: 'Richtwert für gewindeformende Kunststoffschrauben (z. B. EJOT PT): Kernloch ≈ 0,8 × d, Einschraubtiefe ≈ 2 × d – je nach Material am Passstück prüfen' } as Origin
 }
+
+/** Schraube von innen durch den Boden in den Hutschienen-Clip: M3 gewindeformend, Linsenkopf (Kopf Ø 6 × 2,4 mm, Startwerte) */
+export const CLIP_SCREW = { head: 6, headH: 2.4, pilot: 2.4 }
 
 /** Gummifuß zum Einkleben (z. B. 3M Bumpon SJ5302, Ø 7,9 mm) */
 export const FOOT = { d: 7.9, h: 2.2, origin: { src: 'startwert', note: 'Klebefuß Ø 7,9 mm (Bauform wie 3M Bumpon SJ5302); Mulde 0,5 mm größer, 0,6 mm tief' } as Origin }

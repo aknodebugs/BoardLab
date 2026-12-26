@@ -38,12 +38,12 @@ export interface LiveMeta extends LiveState {
   /** Hinweise aus diesem Fenster, die Claude noch nicht abgeholt hat */
   waiting: number
   /** Mitarbeit am Projekt dieses Fensters; ask = Werkzeug und Projekt, um die es in der Frage geht */
-  joint: Consent; ask: { tool: string; name: string; /** nicht wiederhergestellte Arbeit auf der Startseite */ kept: string }
+  joint: Consent; /** nur: das offene Projekt einmal ersetzen */ swap: boolean; ask: { /** Nummer der Frage */ n: number; /** geht es ums Ersetzen des offenen Projekts? */ swap: boolean; /** daran arbeitet Claude schon mit */ held: boolean; tool: string; name: string; /** nicht wiederhergestellte Arbeit auf der Startseite */ kept: string }
 }
 /** Hinweis des Nutzers an Claude, mit dem, was er gerade ausgewählt hat */
 export interface LiveNote { id: string; text: string; refs?: string[]; nets?: string[]; at?: { x: number; y: number } }
 /** Was vom Fenster zum Server geht */
-export type LiveOrder = { t: 'note'; note: LiveNote } | { t: 'hold'; on: '' | 'pause' | 'stop' } | /** Antwort auf die Frage nach der Mitarbeit; bleibt im Fenster */ { t: 'join'; on: 'ja' | 'nein' }
+export type LiveOrder = { t: 'note'; note: LiveNote; /** Kennung des offenen Projekts, zu dem Text und Auswahl gehören; ohne: der gezeigte Stand von Claude selbst */ doc?: string } | { t: 'hold'; on: '' | 'pause' | 'stop' } | /** Antwort auf die Frage nach der Mitarbeit; bleibt im Fenster */ { t: 'join'; on: 'ja' | 'nein'; /** Nummer der beantworteten Frage */ n?: number }
 type ToServer = Exclude<LiveOrder, { t: 'join' }>
 /** Nur an einen Server, der es kann: used = wann der Nutzer dieses Fenster zuletzt benutzt hat, joint = diese Sitzung arbeitet hier schon mit */
 type Reply = { t: 'can'; v: number; used: number; joint: boolean } | { t: 'used'; at: number } | { t: 'ans'; n: number; ok: boolean; value?: unknown; error?: string; big?: boolean }
@@ -86,6 +86,8 @@ export interface LiveReceiver {
   send(id: number, o: LiveOrder): boolean
   /** Der Nutzer benutzt dieses Fenster gerade */
   touch(): void
+  /** Im Fenster ist jetzt dieses Projekt offen ('' = keins) */
+  opened(doc: string, by?: number): void
   /** Die Oberfläche hat neu geladen oder ist abgestürzt: Keine Zustimmung gilt weiter */
   reloaded(why?: 'neu' | 'absturz'): void
   close(): void
@@ -106,7 +108,7 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
   let seq = 0, closed = false, used = Date.now()
   /** Zwischenstand gilt nicht mehr (fertig, abgebrochen, Leitung weg, Zustimmung zurückgenommen) */
   const calm = (id: number) => { const e = all.get(id); if (!e?.peek) return; e.peek = null; if (!closed) changed(id, 'peek') }
-  const seatOf = (id: number) => !o.desk ? null : new Seat(id, o.desk, p => { const e = all.get(id); if (!e) return; Object.assign(e.meta, { joint: e.seat!.consent, ask: { tool: e.seat!.tool, name: e.seat!.asked, kept: e.seat!.kept }, ...p }); if (e.seat!.consent !== 'ja') calm(id); if (!closed) changed(id, 'state') }, log)
+  const seatOf = (id: number) => !o.desk ? null : new Seat(id, o.desk, p => { const e = all.get(id); if (!e) return; Object.assign(e.meta, { joint: e.seat!.consent, swap: e.seat!.swap, ask: { n: e.seat!.n, swap: e.seat!.swaps, held: e.seat!.held, tool: e.seat!.tool, name: e.seat!.asked, kept: e.seat!.kept }, ...p }); if (e.seat!.consent !== 'ja') calm(id); if (!closed) changed(id, 'state') }, log)
   const drop = (id: number) => { calm(id); const e = all.get(id); clearTimeout(e?.timer); e?.seat?.end(); if (all.delete(id) && !closed) changed(id, 'gone') }
   const server = createServer(s => {
     if (socks.size >= MAX_CLIENTS) { s.destroy(); return }
@@ -146,7 +148,7 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
             s.write(JSON.stringify({ t: 'hold', on: e.meta.hold } satisfies LiveOrder) + '\n')
             for (const note of e.notes) s.write(JSON.stringify({ t: 'note', note } satisfies LiveOrder) + '\n')
             changed(id, 'state')
-          } else { id = ++seq; all.set(id, { meta: { id, who: str(m.who, 60), doc: 0, name: '', parts: 0, at: Date.now(), tool: '', running: false, step: '', saved: '', hold: '', stage: 0, big: false, away: 0, waiting: 0, joint: '', ask: { tool: '', name: '', kept: '' } }, frame: null, sid: twin ? '' : sid, sock: s, notes: [], able, seat: seatOf(id), peek: null }) }
+          } else { id = ++seq; all.set(id, { meta: { id, who: str(m.who, 60), doc: 0, name: '', parts: 0, at: Date.now(), tool: '', running: false, step: '', saved: '', hold: '', stage: 0, big: false, away: 0, waiting: 0, joint: '', swap: false, ask: { n: 0, swap: false, held: false, tool: '', name: '', kept: '' } }, frame: null, sid: twin ? '' : sid, sock: s, notes: [], able, seat: seatOf(id), peek: null }) }
         }
         // Nach einem Neustart des Servers kann das Ende der alten Leitung einen Augenblick später ankommen als die neue
         const until = Date.now() + TWIN_MS, again = () => { if (live() && Date.now() < until && !s.destroyed) setTimeout(again, 25); else enter() }
@@ -194,12 +196,13 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
     peek: id => all.get(id)?.peek ?? null,
     send: (id, order) => {
       const e = all.get(id); if (!e) return false
-      if (order.t === 'join') { if (!e.seat || (order.on !== 'ja' && order.on !== 'nein')) return false; void e.seat.decide(order.on).catch(x => console.error('Mitarbeit:', x)); return true }
-      if (order.t === 'note') { const note = cleanNote(order.note); if (!note || e.notes.length >= NOTES_MAX) return false; e.notes.push(note); e.meta.waiting = e.notes.length; order = { t: 'note', note }; changed(id, 'state') }
+      if (order.t === 'join') { if (!e.seat || (order.on !== 'ja' && order.on !== 'nein')) return false; void e.seat.decide(order.on, order.n).catch(x => console.error('Mitarbeit:', x)); return true }
+      if (order.t === 'note') { if (order.doc !== undefined && !e.seat?.covers(order.doc)) return false; const note = cleanNote(order.note); if (!note || e.notes.length >= NOTES_MAX) return false; e.notes.push(note); e.meta.waiting = e.notes.length; order = { t: 'note', note }; changed(id, 'state') }
       if (!e.sock) return false
       e.sock.write(JSON.stringify(order) + '\n'); return true
     },
     touch: () => { used = Date.now(); for (const e of all.values()) if (e.able) e.sock?.write(JSON.stringify({ t: 'used', at: used } satisfies Reply) + '\n') },
+    opened: (doc, by) => { for (const e of all.values()) void e.seat?.opened(doc, by).catch(x => console.error('Mitarbeit:', x)) },
     reloaded: why => { log.swaps.clear(); log.put = undefined; for (const [id, e] of all) { calm(id); e.seat?.clear(why) } },
     close: () => {
       closed = true; clearInterval(watch); rmSync(own, { force: true })
@@ -299,16 +302,18 @@ export class LiveSender {
   /** Warten, bis jede begonnene Verbindung steht oder gescheitert ist */
   async settled(ms: number) { const until = Date.now() + ms; while ([...this.links.values()].some(l => !l.ready) && Date.now() < until) await new Promise(r => setTimeout(r, 20)) }
   /** Um Mitarbeit bitten; null = kein Fenster, das es kann */
-  async join(a: { soft: boolean; tool: string; wait: number }): Promise<JoinAnswer | null> {
+  async join(a: { soft: boolean; tool: string; wait: number; swap?: boolean }): Promise<JoinAnswer | null> {
     const l = this.partner ?? this.able[0]
     if (!l) return null
     this.asking = l
     const r = await l.ask('join', a, a.wait + 5000) as JoinAnswer
-    l.joint = r.state === 'ja'
+    l.joint = r.state === 'ja' || !!r.held
     this.partner = l.joint && !l.s.destroyed ? l : null
     return r
   }
   private asking: Link | null = null
+  /** Nur die Frage oder das Ja zum Ersetzen zurückziehen; besteht eine Mitarbeit, geht sie weiter */
+  async unswap(held: boolean): Promise<void> { const l = this.partner ?? this.asking; if (!l) return; if (!held) { this.partner = null; l.joint = false } try { await l.ask('leave', { swap: true }, 3000) } catch { /* zu oder hängt */ } }
   /** Anmeldedatei des Fensters, dessen Leitung zuletzt weg war */
   private was = ''
   /** Nicht mehr mitarbeiten oder die offene Frage zurückziehen; die Leiste im Fenster behauptet es sonst weiter */

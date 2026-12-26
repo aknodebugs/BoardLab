@@ -6,7 +6,7 @@ import type { Board, Footprint, Vec2 } from '../model'
 import { classify, type PkgInfo, type PkgKind } from '../packages'
 import { bodySpan } from '../partBody'
 import { rotate, add, drillPos, polyArea, pointInPoly } from '../geom'
-import { DEFAULT_INSERT, INSERTS, INSERT_EXTRA, SCREWS, SCREW_LENGTHS, TAPPING, insertById, type InsertType } from './tables'
+import { CLIP_SCREW, DEFAULT_INSERT, INSERTS, INSERT_EXTRA, SCREWS, SCREW_LENGTHS, TAPPING, WASHERS, insertById, type InsertType } from './tables'
 import type { CaseSettings, OpeningOverride } from './types'
 
 export type Thread = 'M2' | 'M2.5' | 'M3'
@@ -27,10 +27,12 @@ export interface MountHole {
 export type OpeningKind = 'side' | 'top'
 export interface Opening {
   key: string; ref: string; kind: OpeningKind
-  what: 'usb' | 'jack' | 'rj45' | 'card' | 'connector' | 'terminal' | 'terminal-top' | 'header' | 'switch' | 'led'
+  what: 'usb' | 'jack' | 'rj45' | 'card' | 'connector' | 'terminal' | 'terminal-top' | 'header' | 'switch' | 'led' | 'knob'
   label: string; on: boolean; clearance: number
   mode?: 'hole' | 'pipe' | 'pass' | 'cap'
   strain?: boolean
+  /** Bauteil sitzt so weit (mm) hinter der Platinenkante, dass die Öffnung nur auf Wunsch entsteht */
+  far?: number
   /** Seitenöffnung: Mittelpunkt auf der Bauteilachse, Richtung nach außen, Breite (längs der Wand), z-Bereich */
   c: Vec2; n?: Vec2; t?: Vec2; width?: number; z0: number; z1: number
   /** Deckelöffnung: Rechteck (gedreht) oder Kreis (d) */
@@ -60,11 +62,28 @@ export interface Derived {
   /** Einsatz der Deckelsäulen */
   lidInsert: InsertType
   hot: { ref: string; c: Vec2; power: number }[]
+  /** Achsen, die durch den Deckel ragen (Drehgeber, Poti): Radius und Oberkante */
+  shafts: { ref: string; c: Vec2; r: number; z1: number }[]
+  /** Unterlegscheibe, wenn der Schraubenkopf für das Loch zu klein ist */
+  washer?: { od: number; t: number; norm: string }
+  /** Stecker und Regler, die im Gehäuse eingeschlossen sind, mit Grund */
+  enclosed: { ref: string; text: string }[]
   warnings: string[]
 }
 
 const de = (v: number) => v.toLocaleString('de-DE', { maximumFractionDigits: 1 })
 const toFrame = (p: Vec2): Vec2 => ({ x: p.x, y: -p.y })
+
+/** Länge der Schnapphaken (mm): kürzere Federn brechen */
+export const SNAP_H = 5
+/** Höhenbereich um Trennfuge und Falz, in dem die Wand ganz bleiben muss */
+export const lipBand = (L: { split: number; floorTop: number }, lipH: number): [number, number] => [L.split - lipH - 1.1, L.split + 0.9]
+/** gebaute Falzhöhe: Die Nut endet spätestens auf der Bodenoberseite */
+export const lipHeight = (s: { lid: string; lipH: number }, L: { split: number; floorTop: number }) => Math.min(s.lid === 'snap' ? Math.max(s.lipH, SNAP_H) : s.lipH, L.split - L.floorTop - 0.2)
+/** So weit (mm) hinter der Kante bekommt ein Stecker noch eine Öffnung zur Wahl */
+const FAR = 8
+/** Achse eines Drehgebers: Höhe aus dem Namen („H20mm"), sonst 20 mm wie bei EC11 und PEC11 üblich; Gewindehals M7 */
+const SHAFT = { r: 3.5, z1: (lib: string) => { const h = Number(/H(\d{2})MM/i.exec(lib)?.[1]); return h >= 10 && h <= 40 ? h : 20 } }
 
 export function partBox(f: Footprint, pk: PkgInfo, T: number): PartBox {
   const s = bodySpan(f, pk) ?? { cx: pk.cx, cy: pk.cy, l: pk.l, w: pk.w, z0: 0, z1: pk.h }
@@ -172,7 +191,7 @@ export function deriveCase(board: Board, s: CaseSettings, powers: Record<string,
   const warnings: string[] = []
   const outline = (board.outline[0] ?? []).map(toFrame)
   if (polyArea(outline) < 0) outline.reverse()
-  const boxes: PartBox[] = []
+  const boxes: PartBox[] = [], shafts: Derived['shafts'] = []
   const pks = new Map<string, PkgInfo>()
   for (const f of board.footprints) {
     if (f.dnp || !f.ref) continue
@@ -180,7 +199,13 @@ export function deriveCase(board: Board, s: CaseSettings, powers: Record<string,
     // flache Teile ohne Körper (Prüfpunkt, Lötkuppe) stören im Gehäuse nicht
     if (!span || pk.kind === 'none' && Math.max(span.z1, -T - span.z0) < 0.5) continue
     pks.set(f.ref, pk)
-    boxes.push(partBox(f, pk, T))
+    const b = partBox(f, pk, T)
+    // Die Bauhöhe eines Drehgebers zählt die Achse mit; der Körper darunter ist etwa 7 mm hoch. Die Achse geht durch den Deckel.
+    if (b.side === 'top' && pk.kind === 'pot' && !pk.flat && (pk.style === 'encoder' && s.openings[f.ref]?.on !== false || pk.style === 'knob' && s.openings[f.ref]?.on === true)) {
+      shafts.push({ ref: f.ref, c: b.c, r: SHAFT.r, z1: pk.style === 'encoder' ? Math.max(b.z1, SHAFT.z1(f.lib)) : b.z1 })
+      b.z1 = Math.min(b.z1, 7)
+    }
+    boxes.push(b)
   }
   // Höhen
   const top = boxes.filter(b => b.side === 'top'), bot = boxes.filter(b => b.side === 'bottom')
@@ -199,19 +224,31 @@ export function deriveCase(board: Board, s: CaseSettings, powers: Record<string,
   insert ??= insertById(DEFAULT_INSERT[thread])!
   const mThread = s.mount === 'insert' ? insert.thread : thread
   const sc = SCREWS[mThread]
+  // Fällt der Kopf durch das größte Loch, braucht er eine Unterlegscheibe
+  const bigHole = Math.max(0, ...active.map(h => h.drill)), washer = s.mount !== 'none' && active.length && (sc.head - bigHole) / 2 < 0.5 ? WASHERS[mThread].find(x => (x.od - bigHole) / 2 >= 0.8) ?? WASHERS[mThread].find(x => (x.od - bigHole) / 2 >= 0.5) : undefined
   const mount = s.mount === 'insert'
     ? { mode: s.mount, insert, hole: insert.hole, depth: insert.length + INSERT_EXTRA.pocket, thread: mThread, domeR: insert.hole / 2 + Math.max(s.domeWall, insert.minWall) }
     : s.mount === 'tapping'
       ? { mode: s.mount, hole: TAPPING.pilot(sc.d), depth: TAPPING.depth(sc.d) + 1, thread: mThread, domeR: TAPPING.pilot(sc.d) / 2 + s.domeWall }
       : { mode: s.mount, hole: 0, depth: 0, thread: mThread, domeR: 0 }
+  // ein großes Loch braucht einen breiteren Dom, sonst liegt die Platine nicht auf
+  if (mount.domeR) mount.domeR = Math.max(mount.domeR, bigHole / 2 + 0.8)
   const lidInsert = insertById(s.lidInsert) ?? INSERTS.find(i => i.id === DEFAULT_INSERT.M3)!
 
   // Bodenabstand: Bauteile/Beinchen unten + Luft, und genug Dom für die Bohrung
   const under = Math.max(bottomParts, tht ? s.pinLength : 0)
   const needDome = mount.depth > 0 && active.length ? mount.depth + INSERT_EXTRA.floorBelow - s.floor : 0
-  const hb = Math.max(under + s.airBottom, needDome, 2)
-  const head = s.mount !== 'none' && active.length ? sc.headH + 0.5 : 0
-  const lidInner = Math.max(topParts + s.airTop, head, 2)
+  // Hutschiene: Die Schraubenköpfe des Clips liegen innen auf dem Boden
+  const hb = Math.max(under + s.airBottom, needDome, 2, s.din.on ? CLIP_SCREW.headH + 0.5 : 0)
+  const head = s.mount !== 'none' && active.length ? sc.headH + (washer?.t ?? 0) + 0.5 : 0
+  // Tastenkappe und Lichtleiter hängen mit einem Kragen unter dem Deckel: Dafür muss über dem Bauteil Platz sein
+  let collar = 0, collarRef = ''
+  for (const b of top) {
+    const o = s.openings[b.ref] ?? {}, need = o.on === false ? 0 : b.kind === 'switch' && o.mode !== 'pass' ? b.z1 + 1.9 : (b.kind === 'chipLED' || b.kind === 'ledTHT' || b.kind === 'led5050') && o.mode === 'pipe' ? b.z1 + 1.8 : 0
+    if (need > collar) { collar = need; collarRef = b.ref }
+  }
+  const free = Math.max(topParts + s.airTop, head, 2), lidInner = Math.max(free, collar)
+  if (collar > free + 0.05) warnings.push(`Der Deckel sitzt ${de(collar - free)} mm höher als eingestellt, damit ${collarRef} eine Kappe oder einen Lichtleiter mit Haltekragen bekommt.`)
   const zTop = lidInner + s.top
   let floorTop = -T - hb
   const split = Math.min(Math.max(s.split, floorTop + 2), lidInner - 1)
@@ -222,10 +259,12 @@ export function deriveCase(board: Board, s: CaseSettings, powers: Record<string,
     const lack = (floorTop - s.floor + INSERT_EXTRA.floorBelow) - (split - lidInsert.length - INSERT_EXTRA.pocket)
     if (lack > 0) floorTop -= lack
   }
+  // Schnapphaken sind 5 mm lang, die Nut dafür darf den Boden nicht anschneiden
+  if (s.lid === 'snap') floorTop = Math.min(floorTop, split - SNAP_H - 0.2)
   const z0 = floorTop - s.floor
 
   // Öffnungen
-  const openings: Opening[] = []
+  const openings: Opening[] = [], enclosed: Derived['enclosed'] = []
   const ov = (key: string): OpeningOverride => s.openings[key] ?? {}
   for (const f of board.footprints) {
     const pk = pks.get(f.ref)
@@ -236,21 +275,21 @@ export function deriveCase(board: Board, s: CaseSettings, powers: Record<string,
     // in einer Ecke entscheidet die Steckrichtung, zu welcher Wand die Öffnung gehört
     const facing = dir && nearestEdge(outline, corners, b.c, dir), faces = !!facing && facing.dist <= limit
     const edge = faces ? facing! : nearestEdge(outline, corners, b.c)
-    const atEdge = edge.dist <= limit
+    const inFar = edge.dist > limit && edge.dist <= FAR && (!dir || !!facing && facing.dist <= FAR), atEdge = edge.dist <= limit
     // steht der Stecker senkrecht, wird von oben gesteckt: dann gehört die Öffnung in den Deckel
     const upright = !dir && !pk.flat && (pk.kind === 'usb' || pk.kind === 'rj45' || pk.kind === 'jack' || pk.kind === 'xt' || pk.kind === 'connector' && !!pk.style && pk.style !== 'box' && !INTERNAL.has(pk.style))
     const what = upright ? undefined : SIDE_KINDS[pk.kind]
     // zeigt die Steckseite nicht zu dieser Wand, ist die Öffnung nur ein Vorschlag (die Prüfung meldet sie als ausgeschaltet)
     const reach = !INTERNAL.has(pk.style ?? '') && (!dir || faces)
     const label0 = (k: string) => ov(k).label ?? ((pk.kind === 'terminal' ? netLabel(board, f) : '') || f.value || f.ref)
-    if (what && atEdge) {
-      const key = f.ref, c = ov(key).clearance ?? s.openingClearance
+    if (what && (atEdge || inFar && !INTERNAL.has(pk.style ?? ''))) {
+      const key = f.ref, far = atEdge ? undefined : Math.round(edge.dist * 10) / 10, c = ov(key).clearance ?? s.openingClearance
       // Breite längs der Wand: Projektion der Ecken auf die Kantenrichtung
       const n = alongPlug(edge.n, b.rot), t = n === edge.n ? edge.t : { x: -n.y, y: n.x }
       const ts = corners.map(p => (p.x - b.c.x) * t.x + (p.y - b.c.y) * t.y)
       const mid = (Math.min(...ts) + Math.max(...ts)) / 2
       openings.push({
-        key, ref: f.ref, kind: 'side', what, label: label0(key), on: ov(key).on ?? reach, clearance: c, strain: what === 'terminal' ? ov(key).strain === true : undefined,
+        key, ref: f.ref, kind: 'side', what, label: label0(key), on: ov(key).on ?? (atEdge && reach), ...(far !== undefined ? { far } : {}), clearance: c, strain: what === 'terminal' ? ov(key).strain === true : undefined,
         c: { x: b.c.x + t.x * mid, y: b.c.y + t.y * mid }, n, t, width: Math.max(...ts) - Math.min(...ts) + 2 * c,
         z0: b.z0 - c, z1: b.z1 + c, partTop: b.z1
       })
@@ -258,9 +297,20 @@ export function deriveCase(board: Board, s: CaseSettings, powers: Record<string,
         const k2 = f.ref + ':oben', c2 = ov(k2).clearance ?? s.openingClearance
         openings.push({ key: k2, ref: f.ref, kind: 'top', what: 'terminal-top', label: (ov(k2).label ?? label0(key)), on: ov(k2).on === true, clearance: c2, c: b.c, hl: b.hl + c2, hw: b.hw + c2, rot: b.rot, z0: b.z1 + 0.2, z1: zTop + 1, partTop: b.z1 })
       }
+      if (far !== undefined && ov(key).on !== true && !(what === 'terminal' && ov(f.ref + ':oben').on)) enclosed.push({ ref: f.ref, text: `${f.ref} (${pk.label}) sitzt ${de(far)} mm hinter der Platinenkante und ist im Gehäuse eingeschlossen: an den Rand setzen oder die Öffnung ${f.ref} einschalten.` })
       continue
     }
+    if (what && !INTERNAL.has(pk.style ?? '') && pk.kind !== 'connector') enclosed.push({ ref: f.ref, text: `${f.ref} (${pk.label}) steht mitten auf der Platine und ist im Gehäuse eingeschlossen: Von außen passt kein Stecker und kein Kabel hinein.` })
     if (b.side !== 'top') continue
+    if (pk.kind === 'pot' && pk.style && pk.style !== 'trim') {
+      // Achse von oben: Drehgeber ragen durch den Deckel, Potentiometer nur auf Wunsch, Schieber und liegende gar nicht
+      const key = f.ref, c = ov(key).clearance ?? s.openingClearance, on = ov(key).on ?? pk.style === 'encoder', up = shafts.find(x => x.ref === f.ref)
+      if (pk.flat || pk.style === 'fader') { enclosed.push({ ref: f.ref, text: `${f.ref} (${pk.label}) ist im Gehäuse eingeschlossen und von außen nicht zu bedienen. Eine passende Öffnung selbst im CAD ergänzen.` }); continue }
+      if (up && up.z1 < zTop + 5) enclosed.push({ ref: f.ref, text: `${f.ref} (${pk.label}): Die Achse ${up.z1 > zTop ? `steht nur ${de(up.z1 - zTop)} mm über den Deckel` : 'endet unter der Deckeloberseite'}, ein Drehknopf braucht etwa 5 mm oder mehr. Höhere Bauteile daneben meiden oder eine längere Achse nehmen.` })
+      openings.push({ key, ref: f.ref, kind: 'top', what: 'knob', label: label0(key), on, clearance: c, c: b.c, d: 2 * SHAFT.r + 2 * c, z0: b.z1 + 0.2, z1: zTop + 1, partTop: b.z1 })
+      if (!on) enclosed.push({ ref: f.ref, text: `${f.ref} (${pk.label}): Die Achse endet im Gehäuse und ist von außen nicht zu drehen. Öffnung ${f.ref} einschalten.` })
+      continue
+    }
     if ((pk.kind === 'header' || pk.kind === 'socket') && atEdge && !pk.flat || upright) {
       const key = f.ref, c = ov(key).clearance ?? s.openingClearance
       openings.push({ key, ref: f.ref, kind: 'top', what: upright ? 'connector' : 'header', label: label0(key), on: ov(key).on !== false, clearance: c, c: b.c, hl: b.hl + c, hw: b.hw + c, rot: b.rot, z0: b.z1 + 0.2, z1: zTop + 1, partTop: b.z1 })
@@ -285,7 +335,7 @@ export function deriveCase(board: Board, s: CaseSettings, powers: Record<string,
   }
   if (!outline.length) warnings.push('Die Platine hat keinen Umriss.')
   return {
-    boxes, holes, openings, outline, mount, lidInsert, hot, warnings,
+    boxes, holes, openings, outline, mount, lidInsert, hot, shafts, enclosed, ...(washer ? { washer } : {}), warnings,
     levels: { T, z0, floorTop, split, lidInner, zTop, topParts, bottomParts, tallest: tallestB?.ref }
   }
 }
@@ -299,15 +349,15 @@ export function pickLength(min: number, max: number): number | undefined {
 /** Schraube durch Platine in den Einsatz: Länge = Platine + Einsatz − Luft (0,5 mm), aus den Normlängen */
 export function pcbScrew(d: Derived, count: number): Screw | undefined {
   if (d.mount.mode === 'none' || !count) return undefined
-  const T = d.levels.T, th = d.mount.thread
+  const T = d.levels.T + (d.washer?.t ?? 0), th = d.mount.thread, plate = d.washer ? `Platine und Scheibe` : 'Platine'
   if (d.mount.mode === 'insert') {
     const L = d.mount.insert!.length, want = T + L - 0.5
     const len = pickLength(T + 0.5 * L, want + INSERT_EXTRA.pocket - 0.2)
-    return { thread: th, length: len ?? Math.round(want), norm: 'ISO 4762 (Zylinderkopf)', count, use: 'Platine → Einsatz im Dom', ok: !!len, note: len ? `Platine ${de(T)} mm + Einsatz ${de(L)} mm − 0,5 mm Luft = ${de(want)} mm → Normlänge ${len} mm` : `Keine Normlänge zwischen ${de(T + 0.5 * L)} und ${de(want + INSERT_EXTRA.pocket - 0.2)} mm – kürzen oder anderen Einsatz wählen` }
+    return { thread: th, length: len ?? Math.round(want), norm: 'ISO 4762 (Zylinderkopf)', count, use: 'Platine → Einsatz im Dom', ok: !!len, note: len ? `${plate} ${de(T)} mm + Einsatz ${de(L)} mm − 0,5 mm Luft = ${de(want)} mm → Normlänge ${len} mm` : `Keine Normlänge zwischen ${de(T + 0.5 * L)} und ${de(want + INSERT_EXTRA.pocket - 0.2)} mm – kürzen oder anderen Einsatz wählen` }
   }
   const dd = SCREWS[th].d, want = T + TAPPING.depth(dd)
   const len = pickLength(T + 1.5 * dd, want + 0.5)
-  return { thread: th, length: len ?? Math.round(want), norm: 'gewindeformend für Kunststoff', count, use: 'Platine → Kernloch im Dom', ok: !!len, note: `Platine ${de(T)} mm + Einschraubtiefe ≈ 2 × d = ${de(TAPPING.depth(dd))} mm` }
+  return { thread: th, length: len ?? Math.round(want), norm: 'gewindeformend für Kunststoff', count, use: 'Platine → Kernloch im Dom', ok: !!len, note: `${plate} ${de(T)} mm + Einschraubtiefe ≈ 2 × d = ${de(TAPPING.depth(dd))} mm` }
 }
 
 export { pointInPoly }

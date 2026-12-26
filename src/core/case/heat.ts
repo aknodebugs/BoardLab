@@ -95,6 +95,8 @@ export interface CaseGeo {
   domes: DomeInfo[]
   boxes: PartBox[]
   ventSuggest: CaseVent[]
+  /** offene Teile der gebauten Schlitze; ohne Angabe gilt jeder Schlitz als ganz offen */
+  ventOpen?: Record<string, { area: number; u: number; v: number; du: number; dv: number }[]>
 }
 type V3 = [number, number, number]
 /** z = Höhe der Mitte über dem Bezug, dz = senkrechte Ausdehnung (mm); w, l, t = Schlitzbreite, -länge und Wanddicke (Reibung) */
@@ -102,11 +104,14 @@ export interface VentOpening { id: string; face: CaseFace; area: number; z: numb
 const at = (f: FaceFrame, u: number, v: number): V3 => [0, 1, 2].map(i => f.o[i] + u * f.u[i] + v * f.v[i]) as V3
 const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 /** Schlitzreihen → Öffnungen mit Fläche (mm², Schlitze mit runden Enden), Höhe der Mitte und senkrechter Ausdehnung (mm); up = oben */
-export function ventOpenings(vents: CaseVent[], faces: Record<CaseFace, FaceFrame>, up: V3 = [0, 0, 1], thick?: (f: CaseFace) => number): VentOpening[] {
-  return vents.filter(v => v.n >= 1 && v.w > 0 && v.l > v.w).map(v => {
-    const f = faces[v.face], [len, stack] = v.along === 'u' ? [f.u, f.v] : [f.v, f.u]
+export function ventOpenings(vents: CaseVent[], faces: Record<CaseFace, FaceFrame>, up: V3 = [0, 0, 1], thick?: (f: CaseFace) => number, open?: CaseGeo['ventOpen']): VentOpening[] {
+  return vents.filter(v => v.n >= 1 && v.w > 0 && v.l > v.w).flatMap((v): VentOpening[] => {
+    const f = faces[v.face], cut = open?.[v.id]
+    // an Trennfuge, Domen und Wänden enden Schlitze: nur die wirklich offenen Teile zählen
+    if (cut) return cut.map((g, i) => { const c = at(f, g.u, g.v); return { id: cut.length > 1 ? `${v.id}:${i + 1}` : v.id, face: v.face, area: g.area, z: dot(c, up), dz: Math.abs(dot(f.u, up)) * g.du + Math.abs(dot(f.v, up)) * g.dv, c, w: v.w, l: Math.min(v.l, v.along === 'u' ? g.du : g.dv), ...(thick ? { t: thick(v.face) } : {}) } })
+    const [len, stack] = v.along === 'u' ? [f.u, f.v] : [f.v, f.u]
     const dz = Math.abs(dot(stack, up)) * ((v.n - 1) * v.pitch + v.w) + Math.abs(dot(len, up)) * v.l, c = at(f, v.u, v.v)
-    return { id: v.id, face: v.face, area: v.n * (v.w * v.l - (4 - Math.PI) * (v.w / 2) ** 2), z: dot(c, up), dz, c, w: v.w, l: v.l, ...(thick ? { t: thick(v.face) } : {}) }
+    return [{ id: v.id, face: v.face, area: v.n * (v.w * v.l - (4 - Math.PI) * (v.w / 2) ** 2), z: dot(c, up), dz, c, w: v.w, l: v.l, ...(thick ? { t: thick(v.face) } : {}) }]
   })
 }
 /** Öffnung in waagrechte Streifen zerlegen (hohe Öffnungen haben unten und oben verschiedenen Druck) */
@@ -364,7 +369,7 @@ export function caseHeat(board: Board, s: CaseSettings, geo: CaseGeo, partsIn: H
   type Run = ReturnType<typeof run>
 
   // ---------- Ausführungen
-  const curOpen = s.ventsOn ? ventOpenings(s.vents, geo.faces, up, thick) : []
+  const curOpen = s.ventsOn ? ventOpenings(s.vents, geo.faces, up, thick, geo.ventOpen) : []
   const curFan = s.fan?.on ? s.fan : undefined
   const current: VariantKey = curFan ? 'fan' : curOpen.length ? 'vents' : 'closed'
   const sugOpen = ventOpenings(geo.ventSuggest, geo.faces, up, thick)

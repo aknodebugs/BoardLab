@@ -43,9 +43,9 @@ export function together(session: Session, bridge: TogetherBridge, strict = fals
     /** von vorn beginnen; keep = dasselbe Projekt wie zuvor (Neustart des Servers), der Ordner einer importierten Datei bleibt */
     begin(keep = false) { have = -1; if (!keep) doc = undefined; mine = undefined; file = keep && !/\.boardlab$/i.test(session.file) ? '' : undefined },
     /** Stand der Sitzung als ersten in eine leere Oberfläche geben */
-    async first(): Promise<void> {
-      const r = await bridge.set(session.need(), { tool: '', fresh: true })
-      if (typeof r === 'object' && 'blocked' in r) throw new Error(r.blocked)
+    async first(/** Werkzeug, das ein offenes ersetzt */ tool = ''): Promise<void> {
+      const r = await bridge.set(session.need(), { tool, fresh: true })
+      if (typeof r === 'object' && 'blocked' in r) throw new Blocked(r.blocked)
       if (typeof r === 'object' && 'conflict' in r) throw new Error('Das Fenster hat den Stand nicht übernommen.')
       have = typeof r === 'number' ? r : r.version; mine = session.board
       if (typeof r === 'object' && 'doc' in r) { doc = r.doc; file = r.file }

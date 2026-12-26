@@ -3,19 +3,29 @@
 import type { CrossSection, Manifold } from 'manifold-3d'
 import type { Board, Vec2 } from '../model'
 import { arcPoints, distToSegment, padOutline, pointInPoly } from '../geom'
-import { boxCorners, distToBox, pcbScrew, type PartBox } from './derive'
+import { SNAP_H, boxCorners, distToBox, pcbScrew, type PartBox } from './derive'
 import { wallBody } from './fit'
 import { FANS, INSERT_EXTRA, SCREWS } from './tables'
 import { FACE_LABEL, type CaseFace } from './types'
+import { holeName, hooks, lidPath, passages, pieces, plates, seats, skin, where } from './bodyChecks'
+import { BED, BED_ROOM, fitsBed } from './plates'
+import { mainsNets } from '../safety/mains'
 import { cutDepth, leaveAt, textCS, ventCS, type CaseBuild, type CaseMesh, type CasePart } from './build'
 
 export type CheckLevel = 'ok' | 'warn' | 'error' | 'unknown'
 /** origin: woher Grenzwert und Verfahren der Prüfung kommen */
-export interface CaseCheck { id: string; level: CheckLevel; title: string; detail: string; refs?: string[]; origin?: string }
+export interface CaseCheck { id: string; level: CheckLevel; title: string; detail: string; refs?: string[]; origin?: string; /** Ort in Gehäuse-Lage und Ausmaß eines Fehlers am Körper */ at?: Vec2; size?: number }
 
 /** Herkunft der Prüfungen: gerechnet am Körpermodell, Norm, Herstellerangabe oder Startwert für den Druck */
 export const CHECK_ORIGIN: Record<string, string> = {
   solid: 'gerechnet: jede Netzkante genau zweimal, in entgegengesetzter Richtung',
+  pieces: 'gemessen am fertigen Körper: zusammenhängende Stücke',
+  assemble: 'gemessen am fertigen Körper: Deckel und Platine senkrecht von oben bis in die Endlage geführt; Bauteile als Quader',
+  snap: 'gemessen am fertigen Körper; Übergriff mindestens 0,2 mm und 0,35 mm Federweg sind Startwerte',
+  skin: 'gemessen am fertigen Körper, senkrecht zur Oberfläche; 0,8 mm (zwei Linien) ist ein Startwert für 0,4-mm-Düse',
+  seat: 'gemessen am fertigen Körper; Kopfmaße nach ISO 4762, Scheiben nach DIN 125 und DIN 9021',
+  free: 'gemessen am fertigen Körper: Prüfkörper 0,25 mm kleiner als der Ausschnitt',
+  plates: 'gemessen am fertigen Körper: durchgehende Lücken über 0,7 mm in Boden und Deckelplatte',
   clear: 'gerechnet am Körpermodell; Bauteile als Quader aus Footprint und Höhe (Höhe aus Datenblatt oder Bauform geschätzt); 0,2 mm = eine Druckschicht, Startwert',
   fan: 'gerechnet; Rahmenmaß und Bautiefe der hinterlegten Lüfter (Datenblätter, siehe Wärme im Gehäuse)',
   pcbfit: 'gerechnet am Körpermodell',
@@ -31,7 +41,10 @@ export const CHECK_ORIGIN: Record<string, string> = {
   access: 'gerechnet; 8 mm Rücksprung und 25 mm freier Platz vor der Öffnung sind Richtwerte – am eigenen Stecker nachmessen',
   limits: 'Vergleich der Angaben mit dem gebauten Gehäuse; übliche Grenzen für FDM-Druck sind Startwerte',
   vents: 'gerechnet; Steg zwischen Schlitzen mindestens 0,8 mm (zwei Linien), Startwert',
-  text: 'gerechnet: Umriss der Schrift gegen die Fläche',
+  text: 'gerechnet: Umriss der Schrift gegen die Fläche; unter vertiefter Schrift bleiben 0,8 mm (Startwert)',
+  enclosed: 'gerechnet: Abstand zur Platinenkante und Steckrichtung aus dem Footprint',
+  plate: 'Druckplatte 256 × 256 mm (Bambu X1/P1); andere Drucker: am eigenen Gerät prüfen',
+  mains: 'Netznamen und Schaltung (IEC 60664-1); ob Finger oder Werkzeug spannungsführende Teile erreichen, ist nicht gerechnet',
 }
 
 /** Mindestmaße für FDM (Startwerte): Wand 1,2 mm (≈ 3 Linien), Boden/Decke 0,8 mm (4 Schichten) */
@@ -54,6 +67,7 @@ export function closedMesh(m: CaseMesh): boolean {
 export function printTransform(print: CasePart['print']): (x: number, y: number, z: number) => [number, number, number] {
   if (print === 'flip') return (x, y, z) => [x, -y, -z]
   if (print === 'side') return (x, y, z) => [-z, y, x]
+  if (print === 'turn') return (x, y, z) => [x, -z, y]
   return (x, y, z) => [x, y, z]
 }
 
@@ -125,6 +139,14 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
     return { level: good ? 'ok' : 'error', detail: `${p.name}: ${good ? `geschlossen, ${fmt(p.volume / 1000)} cm³` : `${p.status !== 'NoError' ? 'Bibliothek meldet ' + p.status : ''}${!closed ? ' Netz nicht geschlossen' : ''}${p.volume <= 0 ? ' kein Volumen' : ''}`}` } as const
   }))
 
+  run('pieces', 'Jedes Teil ist ein Stück', () => pieces(b, fmt))
+  run('assemble', 'Deckel und Platine lassen sich einsetzen', () => lidPath(b, fmt))
+  if (b.snaps.length) run('snap', 'Schnapphaken halten', () => hooks(b, fmt))
+  run('skin', 'Wandstärke am fertigen Teil', () => skin(b, fmt))
+  run('free', 'Öffnungen am fertigen Teil frei', () => passages(b, fmt))
+  run('plates', 'Boden und Deckel ohne fremde Löcher', () => plates(b, fmt))
+  run('seat', 'Schrauben sitzen im Material', () => seats(b, fmt))
+
   // 2. Abstand Bauteile ↔ Gehäuse (Quader aus Footprint und Höhe)
   const boxSolid = (x: PartBox): Manifold => w.Manifold.cube([2 * x.hl, 2 * x.hw, x.z1 - x.z0], true).rotate([0, 0, x.rot]).translate([x.c.x, x.c.y, (x.z0 + x.z1) / 2])
   run('clear', 'Abstand Bauteile ↔ Wand, Deckel, Dome', () => {
@@ -142,7 +164,7 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
       }
     }
     const res: Omit<CaseCheck, 'id' | 'title'>[] = []
-    if (hits.length) res.push({ level: 'error', detail: `Kollision: ${hits.slice(0, 8).join('; ')}${hits.length > 8 ? ' …' : ''}`, refs: [...new Set(refsHit)] })
+    if (hits.length) res.push({ level: 'error', detail: `Kollision: ${hits.slice(0, 8).join('; ')}${hits.length > 8 ? ' …' : ''}. Abhilfe: mehr Luft oder Spiel einstellen, das Merkmal ausschalten oder das Bauteil im Layout versetzen.`, refs: [...new Set(refsHit)] })
     if (tight.length) res.push({ level: 'warn', detail: `knapp (< 0,2 mm): ${tight.slice(0, 8).join('; ')}`, refs: [...new Set(refsTight)] })
     if (!d.boxes.length) return { level: 'unknown', detail: 'konnte nicht prüfen: keine Bauteilkörper bekannt' }
     if (!res.length) res.push({ level: 'ok', detail: `${d.boxes.length} Bauteilkörper frei, kleinster Abstand ${Number.isFinite(minGap) ? fmt(Math.min(minGap, 1)) + (minGap >= 1 ? '+' : '') : '–'} mm (Bauteile als Quader aus Footprint und Höhe)` })
@@ -187,7 +209,7 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
       return probe.intersect(b.solids.base).volume() < probe.volume() * 0.98
     })
     return bad.length
-      ? { level: 'error', detail: `Bohrung für den Einsatz ${li.label} (${fmt(li.length + INSERT_EXTRA.pocket)} mm ab der Trennung) lässt unter ${bad.length} Säule(n) nur ${fmt(Math.max(0, rest))} mm Boden – mindestens ${fmt(INSERT_EXTRA.floorBelow)} mm nötig.` }
+      ? { level: 'error', detail: `Bohrung für den Einsatz ${li.label} (${fmt(li.length + INSERT_EXTRA.pocket)} mm ab der Trennung): ${rest < INSERT_EXTRA.floorBelow - 1e-6 ? `Unter ${bad.length} Säule(n) bleiben nur ${fmt(Math.max(0, rest))} mm Boden, mindestens ${fmt(INSERT_EXTRA.floorBelow)} mm nötig.` : `Unter ${bad.length} Säule(n) schneidet ein anderes Merkmal (Lüfter, Schlitz oder Mulde) den Boden weg.`}` }
       : { level: 'ok', detail: `unter der Einsatzbohrung bleiben ${fmt(rest)} mm Boden (≥ ${fmt(INSERT_EXTRA.floorBelow)} mm)` }
   })
 
@@ -230,28 +252,37 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
     // frei (Ring, Kragen) – schon wenige mm² brauchen Stützen.
     const small = /^(pipe|cap|text):|^labels$/.test(p.id)
     const level = small ? (o.slope + o.bridge > 1 ? 'warn' : 'ok') : o.slope > 15 || o.bridge > 400 ? 'warn' : 'ok'
-    return { level, detail: `${p.name} (${p.print === 'flip' ? 'umgedreht' : p.print === 'side' ? 'auf der Seite' : 'aufrecht'}): ${small ? 'frei hängende Unterseiten' : 'Brücken'} ${fmt(o.bridge, 0)} mm², schräge Überhänge < 45° ${fmt(o.slope, 0)} mm²${level === 'warn' ? ' – Stützen nötig oder Merkmal ändern' : ''}` } as const
+    return { level, detail: `${p.name} (${p.print === 'flip' ? 'umgedreht' : p.print === 'side' || p.print === 'turn' ? 'auf der Seite' : 'aufrecht'}): ${small ? 'frei hängende Unterseiten' : 'Brücken'} ${fmt(o.bridge, 0)} mm², schräge Überhänge < 45° ${fmt(o.slope, 0)} mm²${level === 'warn' ? ' – Stützen nötig oder Merkmal ändern' : ''}` } as const
   }))
   const raisedTop = b.s.texts.filter(t => t.face === 'top' && t.mode === 'raised')
   if (raisedTop.length) out.push({ id: 'print', origin: CHECK_ORIGIN.print, title: 'Druckbarkeit (Überhänge grob)', level: 'warn', detail: `Erhabene Schrift auf der Deckeloberseite (${raisedTop.map(t => t.text).join(', ')}): der Deckel liegt beim Druck mit der Oberseite auf dem Bett – vertieft oder als Einlage wählen.` })
+
+  run('plate', 'Passt auf die Druckplatte', () => {
+    const big = b.parts.flatMap(p => {
+      const f = printTransform(p.print), q = p.mesh.position; let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity
+      for (let i = 0; i < q.length; i += 3) { const [x, y, z] = f(q[i], q[i + 1], q[i + 2]); if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z }
+      return fitsBed(x1 - x0, y1 - y0) === undefined || z1 - z0 > BED ? [`${p.name} (${fmt(x1 - x0, 0)} × ${fmt(y1 - y0, 0)} × ${fmt(z1 - z0, 0)} mm)`] : []
+    })
+    return big.length ? { level: 'warn', detail: `${big.join(', ')} ${big.length === 1 ? 'passt' : 'passen'} nicht auf eine Druckplatte mit ${BED} × ${BED} mm, davon sind mit Rand ${BED_ROOM} × ${BED_ROOM} mm nutzbar. Größeren Drucker nehmen oder das Teil im Slicer schneiden und verbinden.` } : { level: 'ok', detail: `jedes Teil passt auf ${BED} × ${BED} mm (nutzbar ${BED_ROOM} × ${BED_ROOM} mm)` }
+  })
 
   // 6. Befestigung: Loch, Schraubenkopf, Dom, Länge
   if (d.mount.mode !== 'none') {
     run('hole', 'Platinenloch passt zur Schraube', () => d.holes.filter(h => h.on).map(h => {
       const need = SCREWS[d.mount.thread].fine
-      return h.drill + 1e-6 >= need ? { level: 'ok', detail: `${holeName(h)}: Ø ${fmt(h.drill)} mm ≥ ${fmt(need)} mm für ${d.mount.thread}` } as const
-        : { level: 'error', detail: `${holeName(h)}: Ø ${fmt(h.drill)} mm zu klein für ${d.mount.thread} (mind. ${fmt(need)} mm nach ISO 273 fein)`, refs: h.ref ? [h.ref] : undefined } as const
+      return h.drill + 1e-6 >= need ? { level: 'ok', detail: `${holeName(b, h)}: Ø ${fmt(h.drill)} mm ≥ ${fmt(need)} mm für ${d.mount.thread}${d.washer ? `, Kopf mit Unterlegscheibe Ø ${fmt(d.washer.od)} mm` : ''}` } as const
+        : { level: 'error', detail: `${holeName(b, h)}: Ø ${fmt(h.drill)} mm zu klein für ${d.mount.thread} (mind. ${fmt(need)} mm nach ISO 273 fein)`, refs: h.ref ? [h.ref] : undefined } as const
     }))
     run('head', 'Schraubenkopf und Dom frei von Bauteilen und Kupfer', () => {
       const res: Omit<CaseCheck, 'id' | 'title'>[] = []
-      const head = SCREWS[d.mount.thread].head / 2 + 0.3
+      const head = Math.max(SCREWS[d.mount.thread].head, d.washer?.od ?? 0) / 2 + 0.3
       for (const h of d.holes.filter(x => x.on)) {
         const at = { x: h.at.x, y: -h.at.y }
         const near = d.boxes.filter(x => x.side === 'top' && x.ref !== h.ref && distToBox(h.at, x) < head)
         const nearB = d.boxes.filter(x => x.side === 'bottom' && x.ref !== h.ref && distToBox(h.at, x) < d.mount.domeR + (b.s.ribs ? 3 : 0) + 0.3)
         const cuT = copperNear(board, at, head, 'top', h.ref), cuB = copperNear(board, at, d.mount.domeR, 'bottom', h.ref)
         const nets = (xs: typeof cuT) => [...new Set(xs.map(x => x.net).filter(Boolean))].join(', ')
-        const name = holeName(h)
+        const name = holeName(b, h)
         if (near.length) res.push({ level: 'error', detail: `${name}: Schraubenkopf (Ø ${fmt(head * 2 - 0.6)} mm) trifft ${near.map(x => x.ref).join(', ')}`, refs: near.map(x => x.ref) })
         if (nearB.length) res.push({ level: 'error', detail: `${name}: Dom (Ø ${fmt(d.mount.domeR * 2)} mm) trifft Bauteile unten: ${nearB.map(x => x.ref).join(', ')}`, refs: nearB.map(x => x.ref) })
         const exT = cuT.filter(x => x.exposed), exB = cuB.filter(x => x.exposed)
@@ -289,7 +320,7 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
       const covers = lack.every(v => v <= e)
       res.push(covers ? { level: 'ok', detail: `${o.ref} (${o.label}): ${fmt(o.width)} × ${fmt(o.z1 - cz0)} mm, Spiel am Wanddurchgang ≥ ${fmt(Math.max(0, -Math.max(...lack)))} mm` } : { level: 'error', detail: `${o.ref}: Öffnung kleiner als der Stecker an der Wand (fehlt bis ${fmt(Math.max(...lack))} mm)`, refs: [o.ref] })
     }
-    const off = d.openings.filter(x => !x.on && x.kind === 'side')
+    const off = d.openings.filter(x => !x.on && x.kind === 'side' && x.far === undefined)
     if (off.length) res.push({ level: 'warn', detail: `ausgeschaltet: ${off.map(x => x.ref).join(', ')} – Stecker an der Kante ohne Öffnung` , refs: off.map(x => x.ref) })
     return res.length ? res : { level: 'ok', detail: 'keine Stecker an der Kante' }
   })
@@ -312,6 +343,22 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
     }
     return res.length ? res : { level: 'ok', detail: on.length ? `${on.length} ${on.length === 1 ? 'Öffnung' : 'Öffnungen'}: Stecker nah an der Außenseite, davor frei` : 'keine Seitenöffnungen' }
   })
+  if (d.enclosed.length) run('enclosed', 'Stecker und Regler erreichbar', () => d.enclosed.map(x => ({ level: 'warn' as const, detail: x.text, refs: [x.ref] })))
+  // Netzspannung: Die Rechnung kennt keinen Berührungsschutz, das muss auffallen
+  const hot = mainsNets(board)
+  if (hot.size) run('mains', 'Netzspannung im Gehäuse', () => {
+    const names = [...hot].map(i => board.nets[i]).filter(Boolean).slice(0, 6).join(', '), res: Omit<CaseCheck, 'id' | 'title'>[] = []
+    res.push({ level: 'warn', detail: `Auf der Platine liegt Netzspannung (${names}). Der Schutz gegen Berühren ist nicht geprüft: Öffnungen, Schrauben und Brandverhalten des Kunststoffs muss eine Fachkraft beurteilen.` })
+    const pads = board.footprints.flatMap(f => f.pads.filter(p => hot.has(p.net)).map(p => ({ ref: f.ref, x: p.at.x, y: -p.at.y })))
+    const face = (f: CaseFace, u0: number, u1: number, v0: number, v1: number) => {
+      const q = b.faces[f]
+      return [...new Set(pads.filter(p => { const u = (p.x - q.o[0]) * q.u[0] + (p.y - q.o[1]) * q.u[1], v = (p.x - q.o[0]) * q.v[0] + (p.y - q.o[1]) * q.v[1], deep = Math.abs((p.x - q.o[0]) * q.n[0] + (p.y - q.o[1]) * q.n[1]); return f === 'top' || f === 'bottom' ? u > u0 - 8 && u < u1 + 8 && v > v0 - 8 && v < v1 + 8 : u > u0 - 8 && u < u1 + 8 && deep < 20 }).map(p => p.ref))]
+    }
+    const tell = (what: string, f: CaseFace, near: string[]) => res.push({ level: 'warn', detail: `${what} (${FACE_LABEL[f]}) ${near.length ? `über oder dicht an Teilen mit Netzspannung (${near.slice(0, 5).join(', ')})` : 'in einem Gehäuse mit Netzspannung'}: Der Berührungsschutz ist nicht geprüft. Draht oder Schraubendreher können hineinreichen.`, refs: near })
+    if (b.s.ventsOn) for (const v of b.s.vents) { const q = ventCS(w, v)?.bounds(); if (q) tell(`Lüftungsschlitze ${fmt(v.w, 1)} mm breit`, v.face, face(v.face, v.u + q.min[0], v.u + q.max[0], v.v + q.min[1], v.v + q.max[1])) }
+    if (b.s.fan?.on) { const f = b.s.fan, r = f.size / 2; tell(`Lüfteröffnung Ø ${f.size - 2} mm`, f.face, face(f.face, f.u - r, f.u + r, f.v - r, f.v + r)) }
+    return res
+  })
   // 10. Angaben, die so nicht gebaut werden oder unüblich sind
   run('limits', 'Maße sinnvoll', () => {
     const s = b.s, warn: string[] = []
@@ -319,6 +366,12 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
     if (s.wall > 5) warn.push(`Wand ${fmt(s.wall)} mm ist ungewöhnlich dick: viel Material, Stecker sitzen tief`)
     if (s.floor > 6 || s.top > 6) warn.push(`Boden ${fmt(s.floor)} mm, Deckel ${fmt(s.top)} mm: ungewöhnlich dick`)
     if (s.clearance < 0.2) warn.push(`Spiel zwischen Platine und Wand nur ${fmt(s.clearance)} mm: Gedruckte Maße streuen mehr, die Platine klemmt oder passt nicht hinein (üblich 0,3 bis 0,5 mm)`)
+    if (b.noPocket.length) warn.push(`Steckertasche weggelassen bei ${b.noPocket.join(', ')}: Daneben bliebe die Wand zu dünn. Der Stecker sitzt dadurch tiefer; ein Kabel mit schmalem Steckergehäuse nehmen, die Öffnung größer stellen oder den Stecker im Layout weiter von Ecke und Nachbarn wegsetzen`)
+    if (b.unsnapped) warn.push('Schnapphaken passen nicht neben die Öffnungen, der Deckel wird verschraubt. Für Haken Stecker versetzen, sodass an zwei gegenüberliegenden Wänden je 12,4 mm frei bleiben')
+    if (s.din.on && !b.clip) warn.push('Der Hutschienen-Clip fehlt: Am Boden ist kein Platz für seine zwei Schrauben')
+    const want = s.lid === 'snap' ? Math.max(s.lipH, SNAP_H) : s.lipH
+    if (want - b.lip.h > 0.05) warn.push(`Falzhöhe ${fmt(want)} mm geht nicht, die Nut würde den Boden anschneiden; verwendet werden ${fmt(b.lip.h)} mm. Mehr Luft unter der Platine macht Platz`)
+    if (b.cornerR !== undefined) warn.push(`Eckenradius ${fmt(s.cornerR)} mm geht nicht um diese Platine, verwendet werden ${fmt(b.cornerR, 1)} mm`)
     return warn.length ? warn.map(detail => ({ level: 'warn', detail })) : { level: 'ok', detail: 'alle Angaben wie eingestellt gebaut, übliche Größenordnung' }
   })
   // 11. Schlitze und eigene Schrift passen auf ihre Fläche
@@ -336,6 +389,7 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
   })
   if (b.s.texts.length) run('text', 'Eigene Schrift passt', () => {
     const res: Omit<CaseCheck, 'id' | 'title'>[] = []
+    for (const x of b.shallow) res.push({ level: x.want - x.got > 0.25 ? 'warn' : 'ok', detail: `„${x.text.length > 40 ? x.text.slice(0, 40) + ' …' : x.text}“ ist ${fmt(x.got)} statt ${fmt(x.want)} mm tief: Dahinter müssen 0,8 mm Wand stehen bleiben.` })
     for (const t of b.s.texts) {
       const cs = textCS(w, t)
       if (!cs) continue
@@ -392,12 +446,9 @@ function wallBreach(b: CaseBuild, fmt: (v: number, n?: number) => string): Omit<
       if (len > (worst?.len ?? 0)) worst = { len, z, at: [(q.max[0] + q.min[0]) / 2, (q.max[1] + q.min[1]) / 2] }
     }
   }
-  return worst ? { level: 'error', detail: `Die Wand ist bei x ${fmt(worst.at[0], 0)}, y ${fmt(-worst.at[1], 0)} mm (Platine) auf etwa ${fmt(worst.len, 0)} mm offen, obwohl dort keine Öffnung vorgesehen ist.` }
+  return worst ? { level: 'error', detail: `Die Wand ist bei ${where(b, { x: worst.at[0], y: worst.at[1] })} auf etwa ${fmt(worst.len, 0)} mm offen, obwohl dort keine Öffnung vorgesehen ist. Abhilfe: dickere Wand, kleineres Falzspiel oder Schlitze und Lüfter ganz auf die Fläche setzen.`, at: { x: worst.at[0], y: worst.at[1] } }
     : { level: 'ok', detail: `ringsum geschlossen bis auf die gewollten Öffnungen (${levels.size} Schnitte)` }
 }
-
-/** Anzeigename eines Befestigungslochs: Bezeichner oder Lage auf der Platine */
-export const holeName = (h: { ref?: string; at: Vec2 }) => h.ref ?? `Loch bei ${h.at.x.toLocaleString('de-DE', { maximumFractionDigits: 1 })} | ${(-h.at.y).toLocaleString('de-DE', { maximumFractionDigits: 1 })}`
 
 /** Polygon auf die Seite f(p) ≥ 0 beschneiden (Sutherland-Hodgman, eine Halbebene) */
 function clipHalf(poly: Vec2[], f: (p: Vec2) => number): Vec2[] {

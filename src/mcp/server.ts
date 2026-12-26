@@ -102,7 +102,7 @@ async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void):
   registerTools(server, session, {
     form: formAsk(server), formDone: () => kept.save('ask_user'),
     feedback: true, news: () => [...kept.takeNews(), ...team.takeNews()], window: team,
-    guard: async <T>(name: string, rid: string | number | undefined, run: () => T, changes: boolean): Promise<Awaited<T>> => {
+    guard: async <T>(name: string, rid: string | number | undefined, run: () => T, changes: boolean, args?: unknown): Promise<Awaited<T>> => {
       const n = (rid !== undefined && calls.get(rid)) || 0
       let before = session.mark()
       Atomics.store(shared, RUNS, n)
@@ -111,7 +111,7 @@ async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void):
         if (stopped(shared, n)) throw new Cancelled()
         // Im Fenster mitarbeiten: Was der Nutzer dort inzwischen geändert hat, gilt; warten auf ihn soll die Rechenzeit nicht aufbrauchen
         const ready = () => { before = session.mark(); session.deadline = Math.max(session.deadline, Date.now() + 25_000); if (stopped(shared, n)) throw new Cancelled() }
-        await team.before(name); ready()
+        await team.before(name, name === 'open_project' ? () => session.canOpen((args as { path?: unknown } | undefined)?.path) : undefined); ready()
         let out: Awaited<T>
         const go = async () => { inRun = true; try { return await run() } finally { inRun = false } }
         try { out = await go() } catch (e) { if (!(e instanceof NoProject) || !await team.needed(name)) throw e; ready(); out = await go() }
@@ -124,6 +124,7 @@ async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void):
         throw e
       } finally {
         session.cancelled = undefined; session.deadline = 0
+        await team.settle()
         if (team.on) post({ t: 'calm' })
         // vor der Antwort: Was Claude als erledigt gemeldet bekommt, übersteht jeden Absturz
         kept.save(name)
@@ -161,11 +162,11 @@ function main() {
   const live = new LiveSender(liveFile(), on => {
     Atomics.store(shared, WATCHED, on ? 1 : 0)
     if (on) send({ t: 'show' })
-    // Fenster zu: Niemand könnte mehr fortsetzen
-    else setHold('')
+    // Fenster zu: Niemand könnte mehr fortsetzen. Weiter geht es trotzdem erst, wenn Claude den Nutzer gefragt hat
+    else dropHold()
   })
   live.sid = id
-  const user = new Zurufe({ got: ids => live.got(ids) })
+  const user = new Zurufe({ got: ids => live.got(ids), told: () => keepHold(id, '') })
   const busy = () => [...open.values()].some(c => !c.by && !c.held)
 
   /** Antwort auf einen Werkzeugaufruf, mit dem Vermerk über Zurufe des Nutzers */
@@ -182,7 +183,7 @@ function main() {
   /** Fragen an das Fenster, die ein Abbruch beendet; landing = Ergebnis oder Speichern ist unterwegs, das bricht niemand mehr ab */
   const waiting = new Set<() => void>()
   let landing = 0
-  const joinWindow = async (a: { soft: boolean; tool: string; wait: number; launch?: boolean; force?: boolean }, stop: () => boolean): Promise<Joined> => {
+  const joinWindow = async (a: { soft: boolean; tool: string; wait: number; swap?: boolean; launch?: boolean; force?: boolean }, stop: () => boolean): Promise<Joined> => {
     live.look(); await live.settled(1500)
     let started = false, why = ''
     if (a.launch && !live.watched) {
@@ -196,15 +197,15 @@ function main() {
     // Abgebrochen, während das Fenster aufging: niemanden mehr fragen
     if (stop()) return { state: 'keins', free: false, name: '' }
     if (!a.soft && live.canJoin) { step = 'wartet auf das BoardLab-Fenster'; live.tell({ step }) }
-    const r = await live.join({ soft: a.soft, tool: a.tool, wait: a.wait }).finally(() => { step = ''; live.tell({ step }) })
+    const r = await live.join({ soft: a.soft, tool: a.tool, wait: a.wait, ...(a.swap ? { swap: true } : {}) }).finally(() => { step = ''; live.tell({ step }) })
     return r ? { ...r, ...(started ? { started } : {}) } : { state: live.watched ? 'alt' : 'keins', free: false, name: '', ...(why ? { why } : {}) }
   }
   const askWindow = (m: Extract<FromWorker, { t: 'desk' }>) => {
-    if (m.op === 'leave') { const to = send; void live.leave().finally(() => to({ t: 'desk', q: m.q, value: {} })); return }
+    if (m.op === 'leave') { const to = send, x = m.a as { swap?: boolean; held?: boolean }; void (x.swap ? live.unswap(!!x.held) : live.leave()).finally(() => to({ t: 'desk', q: m.q, value: {} })); return }
     const to = send, firm = m.op === 'put' || m.op === 'save', at = Atomics.load(shared, RUNS)
     let over = false
     const say = (x: { value?: unknown; error?: { kind: Away['kind']; message: string } }) => { if (over) return; over = true; waiting.delete(stop); to({ t: 'desk', q: m.q, ...x }) }
-    const stop = () => { say({ error: { kind: 'stop', message: 'Abgebrochen.' } }); if (m.op === 'join' && !(m.a as { soft?: boolean }).soft) void live.leave() }
+    const stop = () => { say({ error: { kind: 'stop', message: 'Abgebrochen.' } }); const j = m.a as { soft?: boolean; swap?: boolean }; if (m.op === 'join' && !j.soft) void (j.swap ? live.unswap(true) : live.leave()) }
     if (firm) landing++; else waiting.add(stop)
     void (m.op === 'join' ? joinWindow(m.a as Parameters<typeof joinWindow>[0], () => over) : live.ask(m.op, m.a, m.ms)).then(value => {
       if (firm && value && typeof value === 'object' && ('version' in value || 'file' in value)) for (const c of open.values()) if (c.n === at) c.landed = true
@@ -257,9 +258,16 @@ function main() {
     if (!on) for (const c of [...open.values()]) if (c.held) { clearTimeout(c.held); forward(c) }
     live.tell({ running: busy() })
   }
+  const dropHold = () => {
+    if (!user.close()) return
+    live.tell({ hold: '' })
+    const held = [...open].filter(([, c]) => c.held), texts = user.leftText(held.map(([, c]) => c.name))
+    held.forEach(([rid, c], i) => { clearTimeout(c.held); open.delete(rid); fail(rid, texts[i]) })
+    live.tell({ running: busy() })
+  }
   // Angehalten bleibt angehalten, auch wenn der Server dazwischen neu startet – außer es sieht niemand mehr zu, der fortsetzen könnte
   const was = keptHold(id)
-  if (was) { setHold(was); setTimeout(() => { if (!live.watched) setHold('') }, 15_000).unref() }
+  if (was) { setHold(was); setTimeout(() => { if (!live.watched) dropHold() }, 15_000).unref() }
   live.order = m => { if (m.t === 'note') user.add(m.note); else setHold(m.on) }
 
   const start = (again: boolean) => {
@@ -329,6 +337,7 @@ function main() {
     }
     const c: Call = { name, token: m.params?._meta?.progressToken, t0: Date.now(), beats: 0, n: ++seq, m }
     live.look()
+    if (user.left) { fail(rid, user.leftText([name])[0]); return }
     if (user.hold === 'stop') { fail(rid, user.refusal(name)); return }
     open.set(rid, c)
     if (user.hold) { c.held = setTimeout(() => { open.delete(rid); fail(rid, user.refusal(name)); done() }, HOLD_MS); return }

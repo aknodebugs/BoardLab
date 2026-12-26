@@ -81,7 +81,7 @@ export function PdfPreview({ src, onClose }: { src: PdfSource; onClose(): void }
     let s = ''
     for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
     let okSave = false
-    try { okSave = await saveFile(`${src.title.replace(/[^\w.+-]+/g, '_')}.pdf`, 'data:application/pdf;base64,' + btoa(s), true) } catch (e) { setSaved('Speichern fehlgeschlagen: ' + errText(e)); return }
+    try { okSave = !!await saveFile(`${src.title.replace(/[^\w.+-]+/g, '_')}.pdf`, 'data:application/pdf;base64,' + btoa(s), true) } catch (e) { setSaved('Speichern fehlgeschlagen: ' + errText(e)); return }
     setSaved(okSave ? 'gespeichert' : '')
   })
   const toLibrary = () => once.run(async () => {

@@ -164,7 +164,7 @@ try {
   rx.send(me, { t: 'note', note: { id: 'n2', text: 'während der Pause' } })
   c = await new Server('wire-sitzung-2', live).hello(); ok(await until(() => rx.list()[0].away === 0) && rx.list().length === 1 && rx.list()[0].id === me, 'neuer Server, dieselbe Sitzung')
   await wait(200); ok((await c.tool('get_user_feedback', { wait_s: 5 })).json.notes[0]?.text === 'während der Pause', 'Hinweis von zwischendurch angekommen')
-  rx.send(me, { t: 'hold', on: 'pause' }); await until(() => rx.list()[0].hold === 'pause'); rx.close(); ok(!(await c.tool('set_board_size', { width: 223, height: 160 })).error, 'Fenster geschlossen: Pause gilt nicht weiter')
+  rx.send(me, { t: 'hold', on: 'pause' }); await until(() => rx.list()[0].hold === 'pause'); rx.close(); const shut = await c.tool('set_board_size', { width: 223, height: 160 }); ok(shut.error && !(await c.tool('set_board_size', { width: 223, height: 160 })).error, 'Fenster in der Pause geschlossen: Claude soll erst fragen, danach geht es weiter')
   await c.end()
 } catch (e) { ok(false, (e as Error).stack ?? String(e)) }
 rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })

@@ -353,6 +353,8 @@ async function lookForClaude() {
 }
 /** Werkzeug, an dem Claude gerade arbeitet ('' = keins) */
 let claudeBusy: () => string = () => ''
+/** Alles ist gesichert, BoardLab darf ohne Rückfrage zugehen */
+let release: () => void = () => undefined
 let claudeTimer: NodeJS.Timeout | null = null
 /** Mit der Installation warten, bis Claude den laufenden Schritt fertig hat und kurz Ruhe ist */
 function waitForClaude(tool: string): UpdateStatus {
@@ -430,7 +432,7 @@ async function installNow(restart: boolean): Promise<UpdateStatus> {
     step('install', 'error', msg); set({ phase: 'error', error: msg }); log(msg, 'error')
     return status
   }
-  launched = true
+  launched = true; release()
   step('install', 'done', restart ? 'BoardLab wird beendet und neu gestartet' : 'läuft im Hintergrund')
   log('Installer läuft. BoardLab wird jetzt beendet.', 'ok')
   // Der Installer schließt BoardLab nach gut 1 s selbst und erzwingt es nach etwa 2,6 s – also sofort beenden,
@@ -460,7 +462,7 @@ async function runVisibly(): Promise<string> {
   const changed = await installerProblem(p.file, downloadDir(), p.to, p.sha512)
   if (changed) return changed
   try { await launch(p.file, ['--updated']) } catch (e) { return `Der Installer ließ sich nicht starten: ${(e as Error).message}` }
-  launched = true
+  launched = true; release()
   setTimeout(() => app.quit(), 500)
   return ''
 }
@@ -507,8 +509,8 @@ function cleanupDownloads(attempt: number) {
 
 // ---------------------------------------------------------------- Einrichten
 
-export function setupUpdater(getWin: () => BrowserWindow | null, getLibraryDir: () => string, getClaudeTool: () => string = () => '') {
-  win = getWin; claudeBusy = getClaudeTool
+export function setupUpdater(getWin: () => BrowserWindow | null, getLibraryDir: () => string, getClaudeTool: () => string = () => '', mayQuit: () => void = () => undefined) {
+  release = mayQuit; win = getWin; claudeBusy = getClaudeTool
   // Marke eines fertigen oder abgebrochenen Updates wegräumen
   try { const m = readShared<{ pid?: number }>(maintenanceFile()); if (m && !(m.pid && alive(m.pid))) rmSync(maintenanceFile(), { force: true }) } catch { /* verfällt von selbst */ }
   libraryDir = getLibraryDir
@@ -556,7 +558,7 @@ export function setupUpdater(getWin: () => BrowserWindow | null, getLibraryDir: 
     setTimeout(() => { void check(false) }, Number(env.BOARDLAB_UPDATE_DELAY ?? 2500))
   })
   // Beim Beenden: laufenden Download abbrechen (das Geladene bleibt für den nächsten Versuch) bzw. bereitliegendes Update installieren
-  app.on('before-quit', () => { abort?.abort() })
+  app.on('will-quit', () => { abort?.abort() })
   // Das Beenden kurz anhalten, bis der Installer wirklich gestartet ist (Prüfung auf weitere Fenster dauert ~1 s)
   let quitInstall = false
   app.on('will-quit', e => {

@@ -132,7 +132,7 @@ export function setupKnowledge(getWin: () => BrowserWindow | null, localUrl: () 
   ipcMain.handle('wissen:remove', (_e, id: string) => { if (kb.st.docs[id] && ['eigen', 'korrektur'].includes(kb.st.docs[id].source)) { kb.remove(id); saveNow() } })
   ipcMain.handle('wissen:search', async (_e, q: string) => (await find(String(q), 6)).map(h => ({ title: h.chunk.title, source: h.chunk.source, text: h.chunk.text.slice(0, 600), score: Math.round(h.score * 1e4) / 1e4 })))
   ipcMain.handle('wissen:forget', (_e, model: string) => { forgetLearned(kb.st.learned, String(model)); saveNow() })
-  app.on('before-quit', () => { job?.ctl.abort(); pull?.abort(); if (saveTimer) saveNow() })
+  app.on('will-quit', () => { job?.ctl.abort(); pull?.abort(); if (saveTimer) saveNow() })
 
   return {
     context: async (q, who) => contextBlock(await find(q, (who && learnedFor(kb.st.learned, who.server, who.model)?.k) || 4)),

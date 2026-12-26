@@ -5,6 +5,7 @@ import type { LiveNote, LiveState } from '../net/liveView'
 
 /** So lange wartet ein Aufruf höchstens auf „Fortsetzen", bevor er mit einer Erklärung zurückkommt (ms) */
 export const HOLD_MS = 40_000
+const NOTES = 50, SEEN = 500
 type Hold = LiveState['hold']
 
 interface Feedback { notes: { text: string; selected_parts?: string[]; selected_nets?: string[]; at_mm?: { x: number; y: number } }[]; state: string; next: string }
@@ -14,11 +15,19 @@ export class Zurufe {
   private seen = new Set<string>()
   private waiters = new Set<() => void>()
   hold: Hold = ''
-  constructor(private readonly o: { got: (ids: string[]) => void }) {}
+  /** angehalten oder pausiert, und dann ging das Fenster zu: Fortsetzen kann dort niemand mehr, also muss Claude erst fragen */
+  left: Hold = ''
+  constructor(private readonly o: { got: (ids: string[]) => void; /** Claude weiß jetzt, dass angehalten war */ told?: () => void }) {}
 
   /** Neuer Hinweis; ein nach einem Neustart noch einmal geschickter zählt nur einmal */
-  add(n: LiveNote) { if (this.seen.has(n.id)) return; this.seen.add(n.id); this.notes.push(n); this.wake() }
+  add(n: LiveNote) { if (this.seen.has(n.id) || this.notes.length >= NOTES) return; this.seen.add(n.id); for (const k of this.seen) if (this.seen.size > SEEN) this.seen.delete(k); else break; this.notes.push(n); this.wake() }
   setHold(on: Hold) { if (on === this.hold) return; this.hold = on; this.wake() }
+  /** Das letzte Fenster ist zu. true = es war angehalten oder pausiert */
+  close(): boolean { if (!this.hold) return false; this.left = this.hold; this.setHold(''); return true }
+  private gone() { return `Der Nutzer hatte im BoardLab-Fenster ${this.left === 'stop' ? 'angehalten' : 'pausiert'}, und das Fenster ist jetzt zu.` }
+  private tell() { this.left = ''; this.o.told?.() }
+  /** Antwort auf die Aufrufe, die danach als Erste kommen oder noch warteten */
+  leftText(names: string[]): string[] { const t = names.map(n => `${n} wurde nicht ausgeführt: ${this.gone()} Es hat sich nichts geändert. Den Nutzer im Gespräch fragen, ob es weitergehen soll; erst nach seinem Ja ${n} noch einmal aufrufen.`); if (names.length) this.tell(); return t }
   private wake() { for (const w of [...this.waiters]) w() }
 
   /** Vermerk für die nächste Antwort eines Werkzeugs, '' = nichts offen */
@@ -43,10 +52,11 @@ export class Zurufe {
     if (stop?.aborted) return null
     const notes = this.notes.splice(0)
     if (notes.length) this.o.got(notes.map(n => n.id))
+    const left = this.left ? this.gone() : '', was = this.left; if (left) this.tell()
     return {
       notes: notes.map(({ text, refs, nets, at }) => ({ text, ...(refs ? { selected_parts: refs } : {}), ...(nets ? { selected_nets: nets } : {}), ...(at ? { at_mm: at } : {}) })),
-      state: this.hold === 'stop' ? 'angehalten' : this.hold === 'pause' ? 'pausiert' : 'läuft',
-      next: this.hold ? 'Der Nutzer hat noch nicht fortgesetzt: nichts ändern. Noch einmal mit wait_s warten oder ihn im Gespräch fragen.' : notes.length ? 'Die Hinweise jetzt umsetzen; ist etwas unklar, nachfragen.' : 'Keine neuen Hinweise, weiterarbeiten.'
+      state: left ? `${was === 'stop' ? 'angehalten' : 'pausiert'}, Fenster geschlossen` : this.hold === 'stop' ? 'angehalten' : this.hold === 'pause' ? 'pausiert' : 'läuft',
+      next: left ? `${left} Nichts ändern, bevor der Nutzer im Gespräch zugestimmt hat.` : this.hold ? 'Der Nutzer hat noch nicht fortgesetzt: nichts ändern. Noch einmal mit wait_s warten oder ihn im Gespräch fragen.' : notes.length ? 'Die Hinweise jetzt umsetzen; ist etwas unklar, nachfragen.' : 'Keine neuen Hinweise, weiterarbeiten.'
     }
   }
 }

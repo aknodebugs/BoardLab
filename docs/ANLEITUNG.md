@@ -186,13 +186,14 @@ Siehe auch: [Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](
 
 *Du schreibst in Claude, und Claude arbeitet an der Platine in diesem Fenster. Du siehst jeden Schritt und kannst gleichzeitig selbst ändern.*
 
-Ist noch kein Projekt offen, legt Claude sofort los. Ist schon eines offen, fragt die Leiste oben: **Erlauben** lässt Claude daran mitarbeiten. Mit **Eigene Kopie** bleibt dein Projekt unberührt, und Claude arbeitet daneben. Ohne deinen Klick liest und ändert Claude nichts.
+Ist noch kein Projekt offen, legt Claude sofort los. Ist schon eines offen, fragt die Leiste oben: **Erlauben** lässt Claude daran mitarbeiten, es also lesen, ändern und in seine Datei speichern. Möchte Claude nur ein anderes Projekt öffnen, gilt das Ja einmal und nur dafür: Das offene Projekt liest und ändert es damit nicht. Mit **Eigene Kopie** bleibt dein Projekt unberührt, und Claude arbeitet daneben. Ohne deinen Klick liest und ändert Claude nichts.
 
 - Jede Änderung von Claude ist ein Schritt, den **Strg+Z** zurücknimmt.
 - Bei langen Schritten siehst du die Platine wachsen. Das ist nur eine Anzeige: **Strg+S** speichert deinen Stand, und ein Klick oder eine Taste im Layout oder Schaltplan blendet sie aus.
 - Änderst du etwas, während Claude rechnet, gilt deine Änderung. Claude rechnet dann mit deinem Stand noch einmal.
 - Öffnest du ein anderes Projekt, hört Claude auf und fragt neu.
-- Speichert Claude, schreibt es in die Datei dieses Projekts. **Strg+S** schreibt in dieselbe.
+- Möchte Claude dein Projekt durch ein anderes ersetzen, fragt es jedes Mal eigens, auch wenn es schon mitarbeitet. Ein Projekt, das es selbst angelegt oder geöffnet hat, ersetzt es ohne Frage. Danach steht rechts oben **Zurückholen**.
+- Speichert Claude, schreibt es in die Datei dieses Projekts. **Strg+S** schreibt in dieselbe. **Strg+Z** holt eine Datei nicht zurück, darum hebt BoardLab vor Claudes erstem Speichern die Fassung davor auf. Du findest sie in der **Ablage** oben neben „Öffnen“ und auf der Startseite. Die zehn jüngsten bleiben. Lässt sie sich nicht aufheben, speichert Claude nicht.
 - Sind mehrere Fenster offen, fragt Claude in dem, das du zuletzt benutzt hast.
 - Schließt du das Fenster, arbeitet Claude mit dem letzten Stand als eigene Kopie weiter.
 - Ist die Mitarbeit vorbei, schreibt Claude nicht mehr in deine Datei. Seine Kopie bekommt beim Speichern einen neuen Namen.
@@ -211,10 +212,10 @@ Ein Entwurf aus einem Wunsch läuft durch zehn Stufen, von den Anforderungen bis
 
 #### Eingreifen
 
-- **Hinweis an Claude**: eintippen und mit Enter senden. Claude liest ihn vor dem nächsten Schritt. Was du in Layout oder Schaltplan ausgewählt hast, geht mit.
+- **Hinweis an Claude**: eintippen und mit Enter senden. Claude liest ihn vor dem nächsten Schritt. Was du in Layout oder Schaltplan ausgewählt hast, geht mit. Öffnest du ein anderes Projekt, verschwindet das Feld, bis du Claude auch dort erlaubst.
 - **Pause** lässt den laufenden Schritt zu Ende gehen und hält den nächsten an.
 - **Anhalten** bricht sofort ab. Die Platine steht dann wie vor diesem Schritt. Eine Rückfrage, die gerade in Claude offen steht, wird zurückgezogen.
-- Pause und Anhalten gelten, bis du **Fortsetzen** klickst, auch wenn BoardLab bei Claude dazwischen neu startet.
+- Pause und Anhalten gelten, bis du **Fortsetzen** klickst, auch wenn BoardLab bei Claude dazwischen neu startet. Schließt du vorher das Fenster, kann dort niemand mehr fortsetzen: Claude soll dich dann erst im Gespräch fragen, bevor es weitermacht.
 
 #### Nur zusehen
 
@@ -561,12 +562,12 @@ Siehe auch: [Platine öffnen, neu beginnen, speichern](#t-open) · [Strom & Wär
 <a id="t-backup"></a>
 ### Automatische Sicherung und Wiederherstellen
 
-*BoardLab sichert ungespeicherte Arbeit im Hintergrund. Nach Absturz oder versehentlichem Schließen holst du den letzten Stand zurück.*
+*BoardLab sichert ungespeicherte Arbeit im Hintergrund. Nach einem Absturz oder „Nicht speichern“ holst du den letzten Stand zurück.*
 
-Sobald du etwas änderst, erscheint neben dem Projektnamen ein **oranger Punkt**: es gibt ungespeicherte Änderungen. Wenige Sekunden nach jeder Änderung – und noch einmal beim Schließen – legt BoardLab den Stand als Sicherung ab. Du musst dafür nichts tun.
+Sobald du etwas änderst, erscheint neben dem Projektnamen ein **oranger Punkt**: es gibt ungespeicherte Änderungen. Kurz nach jeder Änderung legt BoardLab den Stand als Sicherung ab. Du musst dafür nichts tun. Geht das einmal nicht, steht rechts oben eine Meldung, bis es wieder klappt.
 
-![Startbildschirm nach einem Schließen ohne Speichern](img/backup.jpg)
-*Startbildschirm nach einem Schließen ohne Speichern*
+![Startbildschirm nach einem Absturz](img/backup.jpg)
+*Startbildschirm nach einem Absturz*
 
 **1** Die Sicherung mit Projektname und Zeitpunkt · **2** Wiederherstellen öffnet den Stand – er gilt weiter als ungespeichert, bis du speicherst · **3** Verwerfen löscht die Sicherung
 
@@ -574,7 +575,8 @@ Sobald du etwas änderst, erscheint neben dem Projektnamen ein **oranger Punkt**
 2. **Wiederherstellen** öffnet Schaltplan und Platine so, wie sie zuletzt waren.
 3. Mit **Strg+S** als `.boardlab` speichern. Der Punkt verschwindet, die Sicherung wird gelöscht.
 
-- Es gibt **eine** Sicherung für das zuletzt geänderte Projekt. Dazu kommt ein eigener Platz für ein **beiseitegelegtes** Projekt: Startest du ein Tutorial mit ungespeicherten Änderungen, liegt dein Projekt dort, bis das Tutorial endet – Änderungen an der Demo und das Speichern berühren es nicht. Stürzt BoardLab vorher ab, steht es als „Beiseitegelegtes Projekt“ auf dem Startbildschirm. Setzt Claude ein anderes Projekt an die Stelle eines nicht gespeicherten, bleibt das bisherige ebenfalls dort, bis du es zurückholst oder verwirfst. Von Projekten, an denen nur Claude gearbeitet hat, bleiben die fünf jüngsten; fällt eines weg, sagt BoardLab es. Lässt sich ein nicht gespeichertes Projekt nicht beiseitelegen, ersetzt Claude es nicht.
+- Es gibt **eine** Sicherung für das zuletzt geänderte Projekt. Dazu kommt ein eigener Platz für ein **beiseitegelegtes** Projekt: Startest du ein Tutorial mit ungespeicherten Änderungen, liegt dein Projekt dort, bis das Tutorial endet – Änderungen an der Demo und das Speichern berühren es nicht. Stürzt BoardLab vorher ab, steht es als „Beiseitegelegtes Projekt“ auf dem Startbildschirm. Setzt Claude ein anderes Projekt an die Stelle eines nicht gespeicherten, bleibt das bisherige ebenfalls dort, bis du es zurückholst oder verwirfst. Von Projekten, an denen nur Claude gearbeitet hat, bleiben die fünf jüngsten; fällt eines weg, sagt BoardLab es. An alles kommst du auch bei offenem Projekt: **Ablage** oben neben „Öffnen“ oder mit **Strg+K**. Dort steht auch **Projekt schließen**. Lässt sich ein nicht gespeichertes Projekt nicht beiseitelegen, ersetzt Claude es nicht.
+- Öffnest du etwas Neues oder schließt du BoardLab, während Änderungen noch nicht gespeichert sind, fragt es: speichern, nicht speichern oder abbrechen. Läuft gerade noch ein Speichern, wartet BoardLab darauf. Auch bei **Nicht speichern** liegt der Stand danach in der Ablage; die zehn jüngsten davon bleiben.
 - Du kannst BoardLab mehrfach öffnen: Jedes Fenster hat seine **eigene** Sicherung. Schließt oder stürzt eines ab, findet der nächste Start seinen Stand.
 - Stürzt die Oberfläche ab, fragt BoardLab: **Oberfläche neu starten** lädt das Fenster neu, danach steht die Sicherung auf dem Startbildschirm. Von selbst startet nichts neu.
 - Die Sicherung ersetzt das Speichern nicht – sie fängt nur den Unfall ab. Rückgängig-Schritte stehen nach dem Wiederherstellen nicht mehr zur Verfügung.
@@ -889,13 +891,13 @@ Siehe auch: [3D-Ansicht](#t-view) · [Gehäuse zum Drucken](#t-case)
 1. Platine laden oder entwerfen, dann Schritt **Gehäuse** wählen. BoardLab rechnet Unterschale und Deckel aus Umriss, Befestigungslöchern und Bauteilhöhen – auch bei runden oder frei geformten Platinen.
 2. Links ein **Merkmal** anklicken: rechts stehen seine Einstellungen. Das Häkchen schaltet es ein oder aus.
 3. Rechts unter **Prüfungen** nachsehen, ob alles passt. Grün heißt geprüft und in Ordnung, Gelb ist ein Hinweis, Rot ein Fehler, Grau „konnte nicht prüfen".
-4. Unter **Ausgabe** das Gehäuse als **3MF** (alle Teile in Drucklage) oder je Teil als **STL** speichern.
+4. Unten rechts im Bild auf **Ausgeben …** klicken und das Gehäuse als **3MF** (alle Teile in Drucklage), je Teil als **STL** oder als **STEP** speichern. Solange Fehler offen sind, steht das dort rot.
 
 #### Was aus der Platine kommt
 
 - **Schale:** Wand 2,25 mm (5 Linien à 0,45 mm), Boden und Deckel 2 mm, 0,5 mm Spiel zur Platine, 2 mm Luft über dem höchsten Bauteil. Das sind Startwerte für FDM mit 0,4-mm-Düse – die Punkte neben den Feldern markieren sie.
 - **Dome:** Jedes Befestigungsloch bekommt einen Dom. Die Platine liegt darauf, die Schraube geht von oben durch die Platine in einen Gewindeeinsatz oder als gewindeformende Schraube direkt in den Kunststoff. Rippen zum Boden sind abschaltbar.
-- **Öffnungen:** USB, Hohlbuchse, RJ45, Stiftleisten und Klemmen an der Kante bekommen eine Öffnung in der Wand, LEDs ein Lichtloch oder einen Lichtleiter, Taster einen Durchbruch oder eine Tastenkappe. Jede Öffnung ist einzeln schaltbar und hat eine eigene Beschriftung.
+- **Öffnungen:** USB, Hohlbuchse, RJ45, Stiftleisten und Klemmen an der Kante bekommen eine Öffnung in der Wand, LEDs ein Lichtloch oder einen Lichtleiter, Taster einen Durchbruch oder eine Tastenkappe, Drehgeber ein Loch für die Achse. Stecker, die mehrere Millimeter hinter der Kante sitzen, nennt BoardLab mit Namen; ihre Öffnung schaltest du selbst ein. Jede Öffnung ist einzeln schaltbar und hat eine eigene Beschriftung.
 - **Folgt der Platine:** Verschiebst du ein Bauteil im Layout, wandert seine Öffnung mit. Eigene Einstellungen bleiben am Bezeichner (z. B. J1) bzw. an der Lage des Lochs hängen und werden mit dem Projekt gespeichert.
 
 ![Offen: Deckel abgehoben, Öffnung J4 gewählt](img/gehaeuse-offen.jpg)
@@ -908,14 +910,14 @@ Siehe auch: [3D-Ansicht](#t-view) · [Gehäuse zum Drucken](#t-case)
 - **Grundriss**: automatisch, Rechteck oder Kontur der Platine. **Kantenfase** und Eckenradius sind einstellbar.
 - **Platinen ohne Befestigungslöcher** liegen auf Rippen am Rand. Gegenstücke im Deckel halten sie unten. Ist am Rand zu wenig Platz, sagt BoardLab es.
 - **Schrift neben den Öffnungen**: BoardLab graviert Namen wie USB-C oder den Netznamen in den Deckel, bei Klemmen je Pol einen. Jede Schrift lässt sich ändern oder abschalten. Fehlt der Platz, steht der Grund da.
-- **Taschen für Gegenstecker**: Aussparungen außen für den Steckerkörper von USB und Hohlbuchse. Die Maße sind Richtwerte, das eigene Kabel nachmessen.
+- **Taschen für Gegenstecker**: Aussparungen außen für den Steckerkörper von USB und Hohlbuchse. Bei USB-C sind es 12,85 × 7 mm, der Mindestabstand benachbarter Buchsen aus der USB-C-Spezifikation; das eigene Kabel nachmessen. Bliebe neben einer Tasche nur eine dünne Wand, lässt BoardLab sie weg und sagt es.
 
 > ⚠️ **Achtung:** Die Schraubsäulen des Deckels stehen jetzt außerhalb der Platinenecken. Ein Deckel aus einer älteren Version passt nicht auf eine neu gespeicherte Unterschale: beide Teile neu ausgeben und drucken.
 
 #### Deckel
 
 - **Verschraubt:** vier Schraubsäulen außerhalb der Platinenecken, Deckelschrauben von oben mit Senkung für den Kopf; Einsatz oder Kernloch wie bei den Domen.
-- **Schnapphaken:** Haken innen an der Deckellippe, Fenster in der Wand. Ohne Stützmaterial druckbar; Spiel des Falzes einstellbar.
+- **Schnapphaken:** Haken innen an der Deckellippe, Fenster in der Wand. BoardLab setzt sie neben die Öffnungen. Ist dort nirgends Platz, etwa bei runden Platinen, wird der Deckel verschraubt und ein Hinweis nennt den Grund.
 - Deckel und Unterschale greifen mit einem **Falz** ineinander; der Deckel wird umgedreht gedruckt.
 
 ![Platine: Gehäuse durchsichtig, Dom gewählt](img/gehaeuse-platine.jpg)
@@ -931,7 +933,10 @@ Unter **Befestigungslöcher → Dome** steht die Tabelle der Einsätze. Bohrung,
 
 #### Prüfungen
 
-- **Körper gültig und geschlossen** – jedes Teil ist ein dichter Volumenkörper.
+- **Körper gültig und geschlossen**, **jedes Teil ist ein Stück**.
+- **Deckel und Platine lassen sich einsetzen** – der Deckel wird rechnerisch von oben bis in die Endlage abgesenkt; stößt er an einen Stecker, die Platine oder die Unterschale, ist das ein Fehler.
+- **Schnapphaken halten**, **Wandstärke am fertigen Teil** (mindestens 0,8 mm) **Öffnungen frei**, **Boden und Deckel ohne fremde Löcher** und **Schrauben sitzen im Material** – am fertigen Körper gemessen, nicht aus den Einstellungen.
+- **Netzspannung** – liegt sie auf der Platine, steht hier eine Warnung. Den Schutz gegen Berühren prüft BoardLab nicht, auch nicht an Lüftungsschlitzen.
 - **Abstand Bauteile ↔ Wand, Deckel, Dome** – Bauteile als Quader aus Footprint und Höhe.
 - **Platine passt** und **wird gehalten** – Spiel ringsum, genug Dome.
 - **Wandstärke ≥ Minimum** (1,2 mm Wand, 0,8 mm Boden) und **Druckbarkeit** (Brücken und Überhänge in Drucklage, grob).
@@ -976,9 +981,9 @@ BoardLab schätzt, wie warm es im Gehäuse wird, mit einem Wärmenetz statt eine
 
 #### Ausgabe
 
-- **3MF:** alle Teile mit Namen und Farbe, in Drucklage auf einer 256-mm-Druckplatte verteilt; Schrift-Einlagen als eigener Körper im Teil.
+- **3MF:** alle Teile mit Namen und Farbe, in Drucklage auf einer 256-mm-Druckplatte verteilt; was nicht auf eine Platte passt, kommt in eine weitere Datei. Schrift-Einlagen stecken als eigener Körper im Teil.
 - **STL** je Teil.
-- **STEP** für Fusion 360 und andere CAD-Programme: alle Teile in Einbaulage, mit demselben Nullpunkt wie der STEP der Platine. Rundungen sind ebene Facetten; zum Drucken 3MF nehmen.
+- **STEP** für Fusion 360 und andere CAD-Programme: alle Teile in Einbaulage, mit demselben Nullpunkt wie der STEP der Platine. Vor dem Speichern misst BoardLab die Datei nach. Rundungen sind ebene Facetten; zum Drucken 3MF nehmen.
 - Über **Claude** geht das auch im Gespräch („Mach die Wand 3 mm dick", „Gib das Gehäuse als 3MF aus"). Es sind dieselben Einstellungen, das Fenster zeigt sie sofort, Strg+Z nimmt sie zurück. Anbauteile und fremde Gehäuse aus STEP lädt nur das Fenster.
 - In **Stückliste & Export** stehen die Gehäuseteile mit Schrauben, Einsätzen, Füßen und geschätztem Filamentgewicht.
 
