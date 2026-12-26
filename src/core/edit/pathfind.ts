@@ -2,6 +2,7 @@
 // Mitte einer Leiterbahn dieses Netzes den Regelabstand zu fremdem Kupfer oder zur Kante verletzen würde.
 // Darauf sucht A* den kürzesten Weg (waagrecht, senkrecht, 45°), auf Wunsch mit Lagenwechsel über Vias.
 // Genutzt vom Leiterbahn-Werkzeug („Hindernissen ausweichen") und von „Netz fertig verlegen".
+import { shellAreas } from './shell'
 import { isBanned, viaLayers, viaOn, type Board, type Pad, type Track, type Vec2, type Via } from '../model'
 import { arcPoints, drillAxis, drillPos, padOutline, pointInPoly } from '../geom'
 import { limitsOf, netRules, padClearance, pairClearance, rulesOf } from '../rules'
@@ -166,6 +167,11 @@ export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: 
       for (let i = 0; i < k.poly.length; i++) ops.capsule(l, k.poly[i], k.poly[(i + 1) % k.poly.length], half)
     }
     if (via && isBanned(k, 'via')) { ops.poly(VIA, k.poly, 1); for (let i = 0; i < k.poly.length; i++) ops.capsule(VIA, k.poly[i], k.poly[(i + 1) % k.poly.length], viaR) }
+  }
+  for (const s of shellAreas(board)) if (!s.nets.has(net)) {
+    const l = li(s.layer); if (l < 0) continue
+    ops.poly(l, s.poly, 1); if (via) ops.poly(VIA, s.poly, 1)
+    for (let i = 0; i < s.poly.length; i++) { ops.capsule(l, s.poly[i], s.poly[(i + 1) % s.poly.length], half); if (via) ops.capsule(VIA, s.poly[i], s.poly[(i + 1) % s.poly.length], viaR) }
   }
   for (const v of board.vias) {
     if (v.net !== net) { const c = clr(v.net); for (let l = 0; l < NL; l++) if (viaOn(v, layers[l], board)) ops.disc(l, v.at, v.d / 2 + c + half); if (via) ops.disc(VIA, v.at, v.d / 2 + c + viaR) }

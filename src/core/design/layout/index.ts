@@ -44,6 +44,8 @@ export interface LayoutResult extends PlaceResult {
 interface Item { unit: Unit; parts: Placed[]; refs: string[]; hole?: boolean }
 const turn = (p: Placed, k: number): Placed => { const q = rotate({ x: p.x, y: p.y }, k * 90); return { fi: p.fi, d: ((p.d + k) % 4) as Rot, x: q.x, y: q.y } }
 const boxTurn = (b: Box, k: number): Box => { const p = rotate({ x: b[0], y: b[1] }, k * 90), q = rotate({ x: b[2], y: b[3] }, k * 90); return [Math.min(p.x, q.x), Math.min(p.y, q.y), Math.max(p.x, q.x), Math.max(p.y, q.y)] }
+/** Höhe des freien Streifens hinter einer Schraubklemme (mm), auch in cells.ts */
+export const LABEL_STRIP = 1.5
 /** Kupferstreifen zwischen Steckerpads und Kante auf Platinen mit Armen (mm): 2,7 A bei 35 µm und 10 K brauchen 1,2 mm, dazu Abstände zu Pad und Kante */
 const ARM_STRIP = 2.4
 /** Zuschlag je mm² des größten leeren Rechtecks über 8 % der Fläche: bei fast gleichen Wegen gewinnt die Anordnung ohne Loch */
@@ -139,6 +141,12 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     const d = f.pads.filter(p => p.type !== 'np_thru').flatMap(p => padOutline(p)).map(q => { const r = rotate({ x: q.x - f.at.x, y: q.y - f.at.y }, p0.d * 90 - f.rot), x = r.x + p0.x, y = r.y + p0.y; return front === 'left' ? x - u[0] : front === 'right' ? u[2] - x : front === 'top' ? y - u[1] : u[3] - y })
     return Math.max(0, ARM_STRIP - Math.min(...d))
   }
+  /** Platz für die Klemmenbelegung hinter einer Schraubklemme, damit sie auf der bestückten Seite lesbar ist (Schrift 1 mm und Abstände) */
+  const labelStrip = (c: (typeof cells)[number]): Box[] => {
+    if (o.arms?.length || !/TerminalBlock/i.test(board.footprints[c.root].lib + (board.footprints[c.root].props.FootprintId ?? ''))) return []
+    const g = geo(c.root)[c.parts[0].d], m = g.mouth ?? 'bottom', b = shiftBox(g.u, c.parts[0].x, c.parts[0].y)
+    return [m === 'bottom' ? [b[0], b[1] - LABEL_STRIP, b[2], b[1]] : m === 'top' ? [b[0], b[3], b[2], b[3] + LABEL_STRIP] : m === 'left' ? [b[2], b[1], b[2] + 3 * LABEL_STRIP, b[3]] : [b[0] - 3 * LABEL_STRIP, b[1], b[0], b[3]]]
+  }
   const pinName = (fi: number, re: RegExp) => board.footprints[fi].pads.some(p => re.test(p.pin ?? ''))
   for (const c of cells) {
     const p = roles.parts.get(c.root)!, f = board.footprints[c.root], id = p.group
@@ -159,7 +167,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     if (c.parts.some(q => /^U\d/.test(board.footprints[q.fi].ref) && /SOT-223|SOT-89|TO-252|TO-263/i.test(board.footprints[q.fi].lib + (board.footprints[q.fi].props.FootprintId ?? '')))) extra.warm = true
     if (c.parts.some(q => pinName(q.fi, /^(SW|LX|PH)$/i)) && c.parts.some(q => /^L\d/i.test(board.footprints[q.fi].ref))) extra.noisy = true
     if (/^(signal|preamp|sma|vsense)$/.test(p.block) || c.parts.some(q => /^(signal|preamp)$/.test(roles.parts.get(q.fi)?.block ?? ''))) extra.quiet = true
-    items.push({ unit: makeUnit(id, c.parts, extra), parts: c.parts, refs: c.parts.map(q => board.footprints[q.fi].ref) })
+    items.push({ unit: makeUnit(id, c.parts, extra, labelStrip(c)), parts: c.parts, refs: c.parts.map(q => board.footprints[q.fi].ref) })
   }
   // ── Bedienreihe: Taster und LEDs nebeneinander, Vorderkanten bündig, gleicher Mittenabstand ──
   if (rowCells.length) {

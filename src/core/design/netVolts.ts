@@ -14,6 +14,14 @@ export function nominalOf(min: number, max: number): number {
   const mid = (min + max) / 2; if (max - min > 0.4 * mid) return max
   return Math.abs(mid - Math.round(mid)) < 0.05 ? Math.round(mid) : Math.round(mid * 100) / 100
 }
+/** Nennspannung für den Aufdruck, wenn der Bereich weit ist: Kfz-Bordnetz (9–16 V, 16–32 V), Akku (leer 0,75 ×, voll 4,2/3,7 ×), Blei (0,875 bis 1,225 ×); sonst null */
+export function labelVolts(min: number, max: number): number | null {
+  const near = (a: number, b: number) => Math.abs(a - b) <= 0.11
+  if (near(min, 9) && near(max, 16)) return 12
+  if (near(min, 16) && near(max, 32)) return 24
+  for (const v of [6, 7.4, 9, 11.1, 12, 14.8, 18.5, 22.2, 24]) if (near(min, v * 0.75) && near(max, v * 4.2 / 3.7) || near(min, v * 0.875) && near(max, v * 1.225)) return v
+  return null
+}
 /** Spannungen des Versorgungsbaums eintragen, soweit sie sich auf der Platine nicht schon ergeben (Name, USB, Regler, über Sicherung und Verpolschutz) */
 export function planNetVolts(board: Board, supply: SupplyTree): Board {
   let b = board

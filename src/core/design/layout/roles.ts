@@ -19,6 +19,8 @@ export interface PartInfo {
   guard?: boolean
   /** Stärke der Bindung – bestimmt die Reihenfolge beim Setzen */
   link: number
+  /** darf an jedem Pad des Netzes in der Einheit sitzen, nicht nur an dem des Bezugsteils (Diode am Schaltknoten) */
+  any?: boolean
 }
 export interface Roles { parts: Map<number, PartInfo>; gnd: boolean[]; rail: boolean[]; /** Controller oder Funkmodul */ mcu?: number }
 
@@ -65,6 +67,8 @@ export function analyse(board: Board, skip: Set<number> = new Set()): Roles {
   if (mcu === undefined) { const c = ics.filter(p => fps[p.fi].pads.length >= 20).sort((a, b) => netsOf(b.fi).length - netsOf(a.fi).length)[0]; mcu = c?.fi }
 
   // ── Stützkondensatoren: jeder Versorgungspin bekommt zuerst den kleinsten eigenen, danach folgen die großen ──
+  /** Wandler, deren Leistungsteil als Gruppe gesetzt wird */
+  const core = new Set<number>()
   interface Need { ic: PartInfo; net: number; pads: string[]; x: number; y: number; caps: number; small: number }
   const needs: Need[] = []
   for (const u of ics) {
@@ -78,7 +82,24 @@ export function analyse(board: Board, skip: Set<number> = new Set()): Roles {
   const val = (c: number) => { const v = parts.get(c)!.farad!; return Number.isFinite(v) ? v : 1e-7 }
   // Schaltpins, Freigaben und Rückführungen sind keine Versorgungspins
   const isFeed = (n: Need) => { const f = fps[n.ic.fi], names = f.pads.filter(p => n.pads.includes(p.num)).map(p => p.pin ?? ''); return names.some(s => s) && names.every(s => /^(~?\{?EN|FB|SW|LX|CE|SHDN|NRST|~?\{?RST|IO\d|GPIO\d|P[A-H]\d)/i.test(s)) }
+  // ── Abwärtswandler: Eingangskondensator, Diode, Spule und Ausgangskondensatoren sind eine Gruppe. Den Ausgang misst der Regler nur über
+  // seinen Teiler, die Kondensatoren dort gehören deshalb an die Spule – sonst zögen sie zum nächsten Baustein der Schiene.
+  const groupOf = (p: PartInfo) => p.group.includes(':') ? p.group : ''
+  for (const u of ics) {
+    const f = fps[u.fi], sw = f.pads.filter(p => p.net > 0 && /^(SW|LX|PH)$/i.test(p.pin ?? '')), n = sw[0]?.net
+    if (u.fi === mcu || n === undefined || sw.some(p => p.net !== n) || netsOf(u.fi).length < 4) continue
+    const near = [...on.get(n)!].map(i => parts.get(i)).filter((p): p is PartInfo => !!p && p !== u && p.owner === undefined && netsOf(p.fi).length === 2)
+    const other = (p: PartInfo) => netsOf(p.fi).find(m => m !== n)!, coil = near.find(p => /^L\d/i.test(p.ref)), out = coil && other(coil)
+    if (!coil || out === undefined || gnd[out] || needs.some(q => q.ic === u && q.net === out && !isFeed(q))) continue
+    const at = (p: PartInfo, link: number, any = false) => { p.owner = u.fi; p.link = link; if (any) p.any = true; p.pin = { net: n, pads: sw.map(q => q.num) } }
+    for (const p of near) if (/^D\d/i.test(p.ref) && gnd[other(p)]) at(p, 97, true); else if (/^C\d/i.test(p.ref) && netsOf(u.fi).includes(other(p)) && !gnd[other(p)]) at(p, 99)
+    at(coil, 98)
+    const g = groupOf(u), big = caps.filter(c => hot(c) === out && val(c) >= 4e-6 && parts.get(c)!.owner === undefined && (g ? parts.get(c)!.group === g : true)).sort((a, b) => val(b) - val(a) || a - b).slice(0, g ? 9 : 2)
+    for (const c of big) { const p = parts.get(c)!; p.owner = coil.fi; p.link = 96; p.pin = { net: out, pads: fps[coil.fi].pads.filter(q => q.net === out).map(q => q.num) } }
+    core.add(u.fi)
+  }
   for (const c of [...caps].sort((a, b) => val(a) - val(b) || a - b)) {
+    if (parts.get(c)!.owner !== undefined) continue
     const p = parts.get(c)!, net = hot(c), all = needs.filter(n => n.net === net && !isFeed(n)), own = all.filter(n => n.ic.group === p.group), small = val(c) < 1e-6
     const list = own.length ? own : p.group.includes(':') && [...parts.values()].some(q => q.group === p.group && q.kind === 'ic' && q.fi !== c && netsOf(q.fi).includes(net)) ? [] : all
     if (!list.length) continue
@@ -87,7 +108,7 @@ export function analyse(board: Board, skip: Set<number> = new Set()): Roles {
     const rank = (n: Need) => (small ? n.small * 10 + (own.length ? 0 : regs(n) * 5) : n.caps - n.small ? 20 + n.caps : 0) + (small ? 0 : own.length ? 0 : (1 - regs(n)) * 2) + (n.caps ? 0.5 : 0) - fps[n.ic.fi].pads.length / 1000
     const best = list.reduce((a, b) => rank(b) < rank(a) - 1e-9 ? b : a)
     best.caps++; if (small) best.small++
-    p.owner = best.ic.fi; p.pin = { net, pads: best.pads }; p.link = small ? 100 : 60
+    p.owner = best.ic.fi; p.pin = { net, pads: best.pads }; p.link = small ? 100 : core.has(best.ic.fi) && val(c) < 5e-5 ? 99.5 : 60
   }
 
   // ── übrige Teile: stärkste Verbindung zu einem Ankerteil, Ketten sind erlaubt (Quarz → Lastkondensatoren) ──

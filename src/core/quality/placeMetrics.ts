@@ -1,6 +1,7 @@
 // Kennzahlen der Anordnung: Stehen Kleinteile am Pin, Schutz am Stecker, Stecker an der Kante, ist der Platz genutzt?
 // Gilt auch vor dem Verlegen (nur Lage der Bauteile und Netze). Zielbereiche: Richtwerte aus der Verteilung menschlicher
 // Platinen (Messung vom 25.12.2026), keine Norm. Netze und Teilearten werden an Namen und Bauform erkannt.
+import { converters } from '../design/switchNode'
 import type { Board, Footprint, Vec2 } from '../model'
 import { distToSegment, pointInPoly, polyArea } from '../geom'
 import { isRectBoard } from '../schematic/toBoard'
@@ -30,6 +31,8 @@ export interface PlaceMetrics {
   fill: Metric; empty: Metric
   refsHidden: Metric; holes: Metric; labels: Metric
   decaps: DecapPlace[]
+  /** davon Ein- und Ausgangskondensatoren von Schaltwandlern */
+  powerCaps: DecapPlace[]
   parts: number
 }
 const PROTECT = /USBLC|TVS|\bESD|SMBJ|SMAJ|SMCJ|SMF\d|PESD|TPD\dE|SP05|PRTR|SRV05|NUP\d|CDSOT|LESD|SM712|PSM712/i
@@ -69,6 +72,14 @@ export function placeMetrics(board: Board): PlaceMetrics {
       if (best) decaps.push(best)
     }
   }
+  // Abwärtswandler: die großen Kondensatoren gehören an den Eingangspin und an den Ausgang der Spule, nicht irgendwo auf die Schiene
+  const powerCaps: DecapPlace[] = []
+  for (const c of converters(board)) for (const [f, net, pads] of [[c.ic, c.in, c.inPads], [c.coil, c.out, c.outPads]] as const) {
+    let best: DecapPlace | null = null
+    for (const p of pads) for (const x of caps.get(net) ?? []) if ((parseFarad(x.f.value) ?? 0) >= 2e-6) { const gap = boxGap(padBox(p), pb(x)); if (!best || gap < best.gap) best = { ref: f.ref, pad: p.num, net: name(net), at: p.at, cap: x.f.ref, gap } }
+    if (best) powerCaps.push(best)
+  }
+  decaps.push(...powerCaps)
   decaps.sort((a, b) => b.gap - a.gap)
 
   // ---------- Schutzbauteil am Stecker, Kleinteil am Partner ----------
@@ -165,7 +176,7 @@ export function placeMetrics(board: Board): PlaceMetrics {
     refsHidden: metric('Verdeckte Bezeichner', '%', 100 * hidden.length / (refs.length || 1), { max: 10 }, refs.length, hidden),
     holes: metric('Befestigungslöcher', '', holes, {}, 1),
     labels: metric('Freie Texte im Druck', '', board.texts.filter(t => /SilkS/.test(t.layer) && t.text.trim()).length, { min: 1 }, 1),
-    decaps, parts: fps.length
+    decaps, powerCaps, parts: fps.length
   }
   cache.set(board, out)
   return out

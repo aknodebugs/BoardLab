@@ -27,6 +27,7 @@ import { buildFromPlan, planSymbols } from '../core/design/build'
 import { BODY, buildFrame, type FrameBuild } from '../core/design/frame'
 import { candidates, heldParts, smallestFor, tidyRefs, type Candidate, type PlaceArgs } from './layout'
 import { better as betterLayout } from '../core/design/layout/index'
+import { wideSwitch } from '../core/design/switchNode'
 import { blockedBy } from '../core/design/blocked'
 import { swapRules } from '../core/design/pinUnits'
 import { swapPins } from '../core/design/layout/pinswap'
@@ -1772,6 +1773,8 @@ export class Session {
       const w = area ? TAP_WIDTH : Math.max(0.25, Math.ceil(ipc2221Width(amps, cools && nets.some(n => /^SW(_2)?$/.test(bare(n))) ? 0.035 : cu) * 20) / 20)
       this.setNetClass({ name: `Strom ${String(amps).replace('.', ',')} A${area ? ' (Fläche)' : ''}`, nets, track_width: w, current: amps })
     }
+    // Schaltknoten eines Wandlers: kurz und breit wie eine Fläche, auch wenn der Strom weniger verlangt
+    this.board = wideSwitch(this.need())
     // Eingänge über Optokoppler: Trennstrecke als Netzklasse, sonst liegen Masse und Eingangsseite dicht nebeneinander
     for (const s of sides) if (s.kind === 'input') this.setNetClass({ name: s.name, nets: s.nets.map(i => nets[i]), clearance: s.gap, inner_clearance: 0.2, all_layers: true })
   }

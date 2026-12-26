@@ -10,6 +10,7 @@ import { arrangeRefs, hideLabels, isRefText, textBox, type Box, type SideBox } f
 import { applyTestPoint, testPointPlan } from '../edit/testpoints'
 import { padOutline } from '../geom'
 import { GND_RE } from '../netNames'
+import { labelVolts } from './netVolts'
 import { netVoltages } from '../review/voltages'
 import { boxInOutline, isConnector, mouthOf } from './place'
 import { isRectBoard } from '../schematic/toBoard'
@@ -23,6 +24,12 @@ const TP_MAX = 8
 const de = (v: number) => (Math.round(v * 10) / 10).toString().replace('.', ',')
 const bare = (n: string) => n.replace(/^\//, '')
 
+/** Aufdruck der Eingangsspannung: Nennspannung; ist nur ein weiter Bereich bekannt (12–24 V), der Bereich statt des Höchstwerts */
+function printVolts(board: Board, v: number): string {
+  const x = Object.values(board.netVolts ?? {}).find(x => x.nom === v && x.max > x.min)
+  if (!x || x.nom < x.max) return `+${de(v)}V`
+  const n = labelVolts(x.min, x.max); return n ? `+${de(n)}V` : `${de(x.min)}-${de(x.max)}V`
+}
 /** Kurzer Aufdruck für einen Anschluss: „+24V", „GND", „AUS1 +", „CANH", „A", „E3". */
 export function pinText(board: Board, net: number, volts = netVoltages(board)): string {
   const n = bare(board.nets[net] ?? '')
@@ -38,7 +45,7 @@ export function pinText(board: Board, net: number, volts = netVoltages(board)): 
   if ((m = /^\+?(\d+)V(\d*)$/.exec(n))) return `+${m[1]}${m[2] ? ',' + m[2] : ''}V`
   // Nennwert, nicht der Höchstwert, mit dem die Prüfungen rechnen; am Netz vor Sicherung und Verpolschutz gilt der von VIN
   const nom = (k: string) => Object.entries(board.netVolts ?? {}).find(([x]) => bare(x) === k)?.[1].nom
-  if (/^(VIN|VIN_RAW|VIN_EXT|DI_FUSED)$/.test(n)) { const v = nom(n) ?? nom('VIN') ?? nom('VIN_RAW') ?? nom('VIN_EXT') ?? volts.get(net)?.v; return v ? `+${de(v)}V` : n === 'DI_FUSED' ? 'E+' : 'VIN' }
+  if (/^(VIN|VIN_RAW|VIN_EXT|DI_FUSED)$/.test(n)) { const v = nom(n) ?? nom('VIN') ?? nom('VIN_RAW') ?? nom('VIN_EXT') ?? volts.get(net)?.v; return v ? printVolts(board, v) : n === 'DI_FUSED' ? 'E+' : 'VIN' }
   if (n === 'VBUS') return '+5V'
   if (/^(VBAT|V_BAT_RAW|V_BAT_IN)$/.test(n)) return 'BAT+'
   if (n === 'BAT_N') return 'BAT-'
@@ -90,13 +97,15 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
   let b = b0
   const volts = netVoltages(b)
   // Klemmen zuerst, Lötbrücken danach: Deren Aufdruck darf nicht neben einem Anschluss landen, zu dem er nicht gehört
-  const isJumper = (f: Footprint) => /SolderJumper/i.test(f.lib) || /^JP\d/.test(f.ref)
+  // Taster für Neustart und Programmieren: Wer die Platine in Betrieb nimmt, muss sie auseinanderhalten
+  const keyWord = (f: Footprint) => { if (!/^SW\d/.test(f.ref)) return ''; const n = f.pads.map(p => bare(b0.nets[p.net] ?? '')); return n.some(x => /(^|_)(EN|N?RST|RESET|RUN)$/.test(x)) ? 'RESET' : n.some(x => /(^|_)(BOOT0?|IO0|BOOTSEL)$/.test(x)) ? 'BOOT' : '' }
+  const isJumper = (f: Footprint) => !!keyWord(f) || /SolderJumper/i.test(f.lib) || /^JP\d/.test(f.ref)
   for (const f of [...b0.footprints.filter(f => !isJumper(f)), ...b0.footprints.filter(isJumper)]) {
     const jumper = isJumper(f)
     if (!jumper && (!isConnector(f) || /USB|^Module:|RaspberryPi|Connector_Card/i.test(f.lib + (f.props.FootprintId ?? '')))) continue
     const side = f.side, layer = side === 'top' ? 'F.SilkS' : 'B.SilkS', ob = obstacles(b, side, true, false), box = fpBox(f), c = { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 }
     if (jumper) {
-      const w = f.value || f.ref
+      const w = keyWord(f) || f.value || f.ref
       let done = false
       for (const size of [0.9, 0.8]) for (const at of [0.8, 1.4].flatMap(g => [{ x: c.x, y: box.minY - g }, { x: c.x, y: box.maxY + g }, { x: box.minX - g - 1, y: c.y }, { x: box.maxX + g + 1, y: c.y }])) {
         const t = text(w, at, size, layer); if (done || !ob.free(textBox(t), f.ref)) continue
@@ -120,11 +129,11 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
     const vertical = spanY > spanX, pitch = labels.length > 1 ? Math.min(...labels.map((p, i) => Math.min(...labels.filter((_, k) => k !== i).map(q => Math.hypot(p.at.x - q.at.x, p.at.y - q.at.y))))) : 5
     const mouth = mouthOf(f), sides = (vertical ? ['right', 'left'] : ['top', 'bottom']).filter(s => s !== mouth)
     // Reihe für Reihe: erst alle Anschlüsse in einer Flucht, sonst jeder für sich etwas weiter weg, zuletzt auf der Rückseite
-    const set = (names: typeof labels, size: number, s: string, gap: number, lay: string, ok: (x: Box) => boolean, flat = false): TextItem[] => {
+    const set = (names: typeof labels, size: number, s: string, gap: number, lay: string, ok: (x: Box) => boolean, upright = false): TextItem[] => {
       const out: TextItem[] = [], own: Box[] = []
       for (const p of names) {
         const probe = textBox(text(p.t, { x: 0, y: 0 }, size, lay)), w = probe.maxX - probe.minX, h = probe.maxY - probe.minY
-        const turn = !vertical && !flat && w > pitch - 0.35, len = turn || vertical ? w : h
+        const turn = vertical ? upright && w < pitch - 0.35 : w > pitch - 0.35, len = turn !== vertical ? w : h
         const at = vertical ? { x: s === 'right' ? box.maxX + gap + len / 2 : box.minX - gap - len / 2, y: p.at.y } : { x: p.at.x, y: s === 'top' ? box.minY - gap - len / 2 : box.maxY + gap + len / 2 }
         const t = text(p.t, at, size, lay, turn ? 90 : 0), x = textBox(t)
         if (ok(x) && !own.some(q => hit(q, x, 0.1))) { out.push(t); own.push(x) }
@@ -134,7 +143,7 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
     let best: TextItem[] = []
     const rear = new Set<string>()
     const loose = obstacles(b, side, false, false)
-    for (const o2 of [ob, loose]) for (const size of [1, 0.9, 0.8]) for (const s of sides) for (const gap of [0.3, 0.8, 1.4, 2]) if (best.length < labels.length) { const got = set(labels, size, s, gap, layer, x => o2.free(x, f.ref) && !loose.between(f.ref, box, x)); if (got.length > best.length) best = got }
+    for (const o2 of [ob, loose]) for (const size of [1, 0.9, 0.8]) for (const s of sides) for (const gap of [0.3, 0.8, 1.4, 2]) for (const upright of vertical ? [false, true] : [false]) if (best.length < labels.length) { const got = set(labels, size, s, gap, layer, x => o2.free(x, f.ref) && !loose.between(f.ref, box, x), upright); if (got.length > best.length) best = got }
     // einzelne fehlende Anschlüsse: bis 4 mm weg, solange nichts dazwischen liegt
     if (best.length < labels.length) for (const p of labels.filter(p => !best.some(t => t.text === p.t && Math.abs(vertical ? t.at.y - p.at.y : t.at.x - p.at.x) < 0.01))) {
       const got = [2.6, 3.2, 3.8].flatMap(gap => sides.map(s => set([p], 0.8, s, gap, layer, x => loose.free(x, f.ref) && !loose.between(f.ref, box, x) && !best.some(t => hit(textBox(t), x, 0.1)))[0])).find(Boolean)
@@ -248,10 +257,11 @@ export function finishBoard(board: Board, o: FinishOptions): { board: Board; rep
     let plan = testPointPlan(b, n, { d: 1 })
     // nur Punkte auf vorhandenem Kupfer: ein Stich wäre eine neue Leitung, die niemand geprüft hat
     let pick = plan.spots.findIndex(s => s.how !== 'stub')
-    // auf der Prüfseite nur mit Stich: dann lieber direkt auf dem Kupfer der anderen Seite
-    if (pick < 0 && b.copperLayers.length > 1) { plan = testPointPlan(b, n, { d: 1, side: plan.side === 'top' ? 'bottom' : 'top' }); pick = plan.spots.findIndex(s => s.how !== 'stub') }
+    // auf der Prüfseite nur mit Stich: dann lieber direkt auf dem Kupfer der anderen Seite, zuletzt mit 0,8 statt 1 mm
+    const first = plan.side, sides = b.copperLayers.length > 1 ? [first, first === 'top' ? 'bottom' as const : 'top' as const] : [first]
+    for (const d of [1, 0.8]) for (const side of sides) if (pick < 0) { plan = testPointPlan(b, n, { d, side }); pick = plan.spots.findIndex(s => s.how !== 'stub') }
     if (pick < 0) { rep.missing.push(`Prüfpunkt ${name}: kein freies Kupfer`); continue }
-    b = mark(applyTestPoint(b, plan, o.testPoint, pick), at)
+    b = mark(applyTestPoint(b, plan, plan.d === 1 ? o.testPoint : null, pick), at)
     rep.testpoints.push(`${b.footprints[at].ref}: ${name}`)
   }
   if (o.texts !== false) {

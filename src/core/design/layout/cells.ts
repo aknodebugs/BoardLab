@@ -80,6 +80,8 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
   const put = (fi: number, d: Rot, x: number, y: number) => { cell.push({ fi, d, x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 }); left.delete(fi) }
   const free = (r: Box, g = NEAR, mask = 3) => cell.every(c => { const q = G(c); return !(q.mask & mask) || !q.rects.some(z => hits(r, shiftBox(z, c.x, c.y), g)) && !q.wings.some(z => hits(r, shiftBox(z, c.x, c.y), 0)) })
 
+  const block = me.kind === 'conn' && !held && g0[d0].mouth !== undefined && /TerminalBlock/i.test(board.footprints[root].lib + (board.footprints[root].props.FootprintId ?? ''))
+  const elko = (fi: number) => /CP_|Elec|Tantal/i.test(board.footprints[fi].lib + (board.footprints[fi].props.FootprintId ?? '')) || (roles.parts.get(fi)!.farad ?? 0) >= 9e-5
   buck(); usb()
   if (held && cell.length > 1 && !cell.slice(1).every(c => G(c).rects.every(r => held.room(shiftBox(r, c.x, c.y), d0)))) { for (const c of cell.splice(1)) left.add(c.fi) }
 
@@ -102,7 +104,8 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
     const goal = new Map<number, typeof placed>()
     for (const n of new Set(pads0.map(p => p.net))) {
       let t = placed.filter(q => q.p.net === n)
-      if (s.pin && n === s.pin.net) { const e = t.filter(q => q.c === own && s.pin!.pads.includes(q.p.num)); if (e.length) t = e }
+      if (s.any && n === s.pin!.net) { /* alle */ }
+      else if (s.pin && n === s.pin.net) { const e = t.filter(q => q.c === own && s.pin!.pads.includes(q.p.num)); if (e.length) t = e }
       else { const e = t.filter(q => q.c === own); if (e.length) t = e }
       if (t.length) goal.set(n, t)
     }
@@ -170,6 +173,8 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
         // hinter Taster und LED bleiben: die Reihe soll eng stehen
         // an der Kante zählt Breite: lieber hinter den Stecker als daneben
         if (me.kind === 'conn') { const b = G(cell[0]).rects[0]; c += 0.35 * (Math.max(0, b[0] - r[0]) + Math.max(0, r[2] - b[2])) }
+        // hinter der Schraubklemme steht ihre Belegung auf der Platine
+        if (block && r[3] > G(cell[0]).rects[0][1] - 1.5 && r[1] < G(cell[0]).rects[0][1] && r[2] > G(cell[0]).rects[0][0] && r[0] < G(cell[0]).rects[0][2]) c += 16
         if (behind) { const b = G(cell[0]).rects[0]; c += 4 * (Math.max(0, b[0] - r[0] - 0.2) + Math.max(0, r[2] - b[2] - 0.2)) }
       }
       // an einem festen Teil am Rand oder auf einem Ausleger: Kleinteile zur Platinenmitte hin
@@ -212,7 +217,7 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
     const sw = pin(/^(SW|LX|PH)$/i), vin = pin(/^(V?IN|PVIN)$/i), gp = pads.find(p => gnd[p.net]), bst = pin(/^(BST|BOOT|CB|BS)$/i)
     if (me.kind !== 'ic' || !sw || !vin || !gp || Math.abs(vin.y - gp.y) > 0.05 || pads.length > 8) return
     const nets = (fi: number) => new Set(geo(fi)[0].pads.map(p => p.net)), find = (f: (n: Set<number>, s: PartInfo) => boolean) => sats.filter(s => left.has(s.fi) && f(nets(s.fi), s)).map(s => s.fi)
-    const cin = find((n, s) => n.has(vin.net) && s.farad !== undefined).sort((a, b) => (roles.parts.get(b)!.farad ?? 0) - (roles.parts.get(a)!.farad ?? 0))
+    const cin = find((n, s) => n.has(vin.net) && s.farad !== undefined).sort((a, b) => (roles.parts.get(b)!.farad ?? 0) - (roles.parts.get(a)!.farad ?? 0)).filter((fi, _, l) => !elko(fi) || l.every(elko))   // Keramik an die Pins, ein Elko daneben (place)
     const coil = find((n, s) => n.has(sw.net) && /^L\d/i.test(s.ref))[0]
     if (!cin.length || coil === undefined) return
     const out = [...nets(coil)].find(n => n !== sw.net)!, cb = bst ? find(n => n.has(bst.net) && n.has(sw.net))[0] : undefined
