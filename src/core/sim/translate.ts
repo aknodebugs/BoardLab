@@ -291,6 +291,8 @@ export function translate(parts: SimPart[], o: TranslateOptions = {}): Translati
     let vset: number | undefined, useFb = false, iadj = 0
     if (adj && vref) iadj = M.I_ADJ
     if (adj && vref && div) { vset = adjVout(vref, div, iadj); est.vset = `${refSrc}: ${de(vset)} V aus dem Teiler am ADJ-Pin mit ${de(vref)} V Referenz (${ref.src})` }
+    // Festspannungstyp mit Teiler: Er regelt den FB-Pin auf seine Nennspannung
+    else if (divider && !ref && fixed !== undefined && fixed > 0 && div.k < 0.97) { vset = fbVout(fixed, div); est.vset = `${de(vset)} V: ${de(fixed)} V am Rückführpin des Festspannungstyps und Teiler davor` }
     else if (divider && vref && (fixed === undefined || Math.abs(vref * up / fixed - 1) > 0.03)) { useFb = true; vset = fbVout(vref, div); est.vset = `${refSrc}: ${de(vset)} V aus dem Rückführteiler mit ${de(vref)} V Referenz (${de(ref.min)}–${de(ref.max)} V; ${ref.src})` }
     else if (fixed !== undefined && fixed > 0) vset = fixed
     else if (railV !== undefined && railV > 0) { vset = railV; est.vset = `geschätzt: aus dem Netznamen ${outNet} (${divider ? `Referenzspannung des Reglers unbekannt; der Teiler passt zu ${de(railV / up)} V` : 'Rückführung nicht auswertbar'})` }

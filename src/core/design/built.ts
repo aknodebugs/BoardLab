@@ -34,10 +34,10 @@ const isSupply = (n: string) => GND_RE.test(n) || /^(?:\+?\d+V\d*|V(?:IN|BUS|CC|
 const isTest = (f: Footprint) => f.role === 'test' || /TestPoint|MountingHole|Fiducial/i.test(id(f))
 
 /** Netze und Bauteile der Platine als Graph */
-function graph(b: Board) {
+function graph(b: Board, all = false) {
   const name = (n: number) => (b.nets[n] ?? '').replace(/^\//, ''), at = new Map<number, Footprint[]>()
   // Nicht bestückt heißt nicht gebaut. Stecker bleiben: Sie werden oft selbst eingelötet (sound.ts fragt danach)
-  const parts = b.footprints.filter(f => !isTest(f) && !(f.dnp && !isConnector(f)))
+  const parts = b.footprints.filter(f => !isTest(f) && (all || !f.dnp || isConnector(f)))
   for (const f of parts) for (const n of new Set(f.pads.map(p => p.net))) if (n > 0) at.set(n, [...(at.get(n) ?? []), f])
   const nets = (f: Footprint) => [...new Set(f.pads.map(p => p.net).filter(n => n > 0))]
   /** Erreicht das Netz ein Bauteil, auf das goal zutrifft? Weiter geht es über alles außer Steckern, Controllern und Schutzdioden, nie über Versorgung oder Masse. */
@@ -82,8 +82,9 @@ export function builtFacts(b: Board): Built {
   const pico = g.parts.some(f => /RaspberryPi_Pico/i.test(id(f)))
   const rails = [5, 3.3].filter(v => nums.some(n => (v === 5 ? /^\+?5V$/ : /^\+?3V3$/).test(g.name(n)) && (g.at.get(n)?.length ?? 0) > 1))
   // Netz ohne Gegenstelle: Außer Schutzdioden und Prüfpunkten hängt nur ein einziges Bauteil daran
-  const blind = nums.filter(n => !isSupply(g.name(n)) && !/^unconnected|^NC(?:_|$)/i.test(g.name(n))).flatMap(n => {
-    const real = g.at.get(n)!.filter(f => !GUARD.test(id(f)))
+  // Nicht bestückte Teile sind hier Gegenstellen: Die Leitung ist da, wer sie von Hand bestückt, hat eine ganze Schaltung (sound.ts fragt danach)
+  const w = graph(b, true), blind = [...w.at.keys()].filter(n => !isSupply(g.name(n)) && !/^unconnected|^NC(?:_|$)/i.test(g.name(n))).flatMap(n => {
+    const real = w.at.get(n)!.filter(f => !GUARD.test(id(f)))
     return real.length === 1 && /^[A-Z]+\d/.test(real[0].ref) ? [{ net: g.name(n), ref: real[0].ref }] : []
   })
   // Aus beim Start: Vom Ausgang bis zum Controller zieht irgendwo ein Widerstand die Steuerung nach Masse

@@ -236,7 +236,8 @@ export function givenBoards(keep = 4) {
   const given = new Map<number, object | null>()
   return {
     give(version: number, board: object | null) { given.set(version, board); for (const v of given.keys()) if (given.size > keep) given.delete(v) },
-    stale: (base: number | undefined, version: number, board: object | null) => base !== undefined && base !== version && !!board && board !== given.get(base)
+    /** board = das Projekt des Nutzers, auch wenn gerade eine Vorschau darüberliegt; null = er hat es geschlossen */
+    stale: (base: number | undefined, version: number, board: object | null) => base !== undefined && base !== version && given.get(base) !== null && board !== given.get(base)
   }
 }
 /**

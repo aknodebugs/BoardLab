@@ -321,7 +321,7 @@ export const chatApi: ChatApi | null = api?.chat ?? null
 const docs = docTracker()
 function withDoc(req: LiveRequest, res: unknown): unknown {
   if (req.op === 'set') {
-    if (typeof res === 'number' && req.board && typeof req.board === 'object') docs.applied(req.board, { tool: req.tool, fresh: req.fresh })
+    if (!(res && typeof res === 'object' && 'conflict' in res) && req.board && typeof req.board === 'object') docs.applied(req.board, { tool: req.tool, fresh: req.fresh })
     return res
   }
   const r = res as { version: number; board?: object | null } | null

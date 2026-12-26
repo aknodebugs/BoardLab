@@ -107,6 +107,9 @@ const CASES: [name: string, want: Want, why: RegExp | null, steps: Call[]][] = [
   ['Schalttransistor 2N7002 bei 3 A', 'offen', new RegExp(`${DRV}|2N7002`), [set([DRV], { value: '2N7002', lcsc: 'C1' })]],
 
   // ---------- Kupfer ----------
+  ['Festspannungsregler AP63205 vor dem Teiler', 'sperrt', new RegExp(`${REG}.*AP63205`), [['set_part_fields', { refs: [REG], value: 'AP63205WU', lcsc: 'C2071056' }]]],
+  ['LED grün mit neuer Herstellernummer, alte Bestellnummer', 'offen', /ohne LCSC|Bestellnummer/, [['set_part_fields', { refs: [b0.footprints.find(f => /^D\d/.test(f.ref) && /LED_0603/.test(f.lib + f.props.FootprintId))!.ref], value: 'grün', mpn: 'XL-1608UGC-04' }]]],
+  ['Wert nur im Schaltplan geändert', 'sperrt', /Schaltplan|liefert/, [['schematic_apply', { parts: [{ refs: [LOW], value: '33k' }], to_board: false }]]],
   ['Laststrom über 0,2 mm neu verlegt', 'offen', /schmal|LOAD1/, [['remove_tracks', { net: 'LOAD1_N' }], ['set_net_rules', { rules: [{ nets: ['LOAD1_N'], width: 0.2 }] }], ['route_all', {}]]],
   ['Versorgung läuft über die Fläche, Bahnen dazu entfernt', 'gut', null, [['remove_tracks', { net: 'VIN' }], ['route_all', {}]]],
   ['eine Bahn gelöscht', 'sperrt', /offene Verbindung/, [['remove_tracks', { net: 'SDA' }]]]

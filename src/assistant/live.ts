@@ -22,7 +22,7 @@ export interface LiveBridge {
   /** Aktueller Stand. board fehlt, wenn sich seit Version `have` nichts geändert hat; null = kein Projekt offen. file = Projektdatei mit vollem Pfad, '' = noch nicht gespeichert; doc = Kennung des offenen Projekts, wechselt mit ihm. */
   get(have: number): Promise<{ version: number; board?: Board | null; file?: string; doc?: string }>
   /** Neuen Stand übernehmen (ein Rückgängig-Schritt). fresh = ganz neues Projekt. Liefert die neue Version – oder conflict, wenn der Nutzer seit Version `base` selbst etwas geändert hat; dann ist nichts übernommen. */
-  set(board: Board, info: { tool: string; fresh: boolean; base?: number }): Promise<number | { conflict: true }>
+  set(board: Board, info: { tool: string; fresh: boolean; base?: number }): Promise<number | { conflict: true } | { version: number; replaced: true }>
   /** Gedächtnis der Sitzung nach jedem Werkzeugaufruf (überlebt den Neustart des Arbeits-Threads, siehe liveHost.ts) */
   memo?(m: SessionMemo): void
   /** Rückfrage an den Nutzer im Chatfenster (ask_user) */
@@ -55,11 +55,13 @@ export async function startLiveServer(bridge: LiveBridge, o: { memo?: SessionMem
       try { out = await run() } finally { try { bridge.memo?.(session.exportMemo()) } catch { /* Gedächtnis ist Zugabe */ } }
       if (changes && session.board && session.board !== before) {
         const swapped = session.docs !== docs, r = await bridge.set(session.board, { tool: name, fresh: name === 'new_project' || name === 'snapshot' && swapped, base: have })
-        if (typeof r !== 'number') {
+        if (typeof r === 'object' && 'conflict' in r) {
           const kept = session.keepResult(name); have = -1
           throw new Error(`Nicht übernommen: Der Nutzer hat die Platine geändert, während ${name} rechnete. Seine Änderung gilt. Das Ergebnis liegt als Zwischenstand „${kept}"; ihn zurückzuholen ersetzt die Änderung des Nutzers, also vorher fragen. Sonst ${name} noch einmal aufrufen, es rechnet dann mit dem neuen Stand.`)
         }
-        have = r
+        have = typeof r === 'number' ? r : r.version
+        // Neues Projekt, während der Nutzer am alten arbeitete: Es bleibt über Rückgängig erreichbar, das muss er erfahren
+        if (typeof r === 'object' && out && typeof out === 'object') out = { ...out, user_changes: `Der Nutzer hat das bisherige Projekt geändert, während ${name} rechnete. Jetzt ist das neue offen; seinen Stand holt Strg+Z zurück. Ihm das sagen.` }
         if (swapped && doc !== undefined) doc = (await bridge.get(-1)).doc ?? doc
       }
       return out

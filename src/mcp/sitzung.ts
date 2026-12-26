@@ -20,6 +20,8 @@ import { alive, homeDir, readJson, replaceFile } from '../net/heim'
 import type { Kept, Session, Snap } from './session'
 
 const DAYS = 14, MAX_BYTES = 500e6, SNAPS = 5, BEAT = 60_000
+/** von selbst gesicherte Stände alle, eigene die jüngsten */
+const keep = (l: Kept['snaps']) => { const own = l.filter(([, x]) => !x.auto).slice(-SNAPS); return l.filter(e => e[1].auto || own.includes(e)) }
 export const sessionsDir = (env?: NodeJS.ProcessEnv) => join(homeDir(env), 'sitzungen')
 /** Kennung vom Vermittler oder eine neue */
 export const sessionId = (env: NodeJS.ProcessEnv = process.env) => /^[a-z0-9-]{8,60}$/.test(env.BOARDLAB_SITZUNG ?? '') ? env.BOARDLAB_SITZUNG! : `${Date.now().toString(36)}-${randomBytes(6).toString('hex')}`
@@ -108,14 +110,14 @@ export class Sitzung {
       const { board, savedBoard, snaps, ...rest } = k
       const l: Lage = {
         v: 1, version: this.version, zeit: Date.now(), werkzeug: tool, name: board?.name ?? '', teile: board?.footprints.length ?? 0, board: board ? file(board) : '', gespeichert: !!board && savedBoard === board, neu: this.fresh = /^(open|new)_project$/.test(tool) || (this.fresh && board === this.last.board),
-        snaps: snaps.slice(-SNAPS).map(([name, x]) => ({ ...x, name, board: file(x.board) })), rest
+        snaps: keep(snaps).map(([name, x]) => ({ ...x, name, board: file(x.board) })), rest
       }
       replaceFile(join(this.dir, 'lage.json'), pack(l))
       this.last = { board, sig }; this.warned = false
       const need = new Set([l.board, ...l.snaps.map(x => x.board)])
       for (const f of readdirSync(this.dir)) if (/^b\d+\.gz$/.test(f) && !need.has(f)) rmSync(join(this.dir, f), { force: true })
       // eine Platine, deren Datei weg ist, muss beim nächsten Mal neu geschrieben werden
-      this.files = new WeakMap([...(board ? [[board, l.board] as const] : []), ...snaps.slice(-SNAPS).map(([, x], i) => [x.board, l.snaps[i].board] as const)])
+      this.files = new WeakMap([...(board ? [[board, l.board] as const] : []), ...keep(snaps).map(([, x], i) => [x.board, l.snaps[i].board] as const)])
     } catch (e) {
       console.error('[BoardLab] Sitzungssicherung:', e)
       if (!this.warned) this.news.push(`Die Sicherung gegen Abstürze ist gerade nicht möglich (${(e as NodeJS.ErrnoException).code ?? (e as Error).message}). Öfter mit save_project speichern.`)
@@ -138,7 +140,8 @@ export class Sitzung {
     const docs = this.s.docs
     // Zwischenstände zählen nach den Projekten jener Sitzung: die des geöffneten bekommen dessen neue Nummer, die übrigen eine eigene
     const l = { ...x.l, snaps: x.l.snaps.map(y => ({ ...y, doc: y.doc === undefined ? undefined : y.doc === x.l.rest.docs ? docs + 1 : -1 - y.doc })) }
-    this.adopt(x.dir, l); this.s.docs = docs + 1
+    const files = this.s.mark()
+    this.adopt(x.dir, l); this.s.docs = docs + 1; this.s.keepHomes(files, x.l.rest)
     return `„${x.l.name}", Stand ${when(x.l.zeit)} nach ${x.l.werkzeug}. ${this.state(x.l)}`
   }
 

@@ -203,6 +203,8 @@ const grundSearchNote = () => isGrundbibliothek(libraryDir())
 
 /** Entscheidungen des Nutzers zu einem Wunsch; approved = Annahmenliste, die er freigegeben hat (eine andere Liste braucht eine neue Freigabe) */
 interface Decisions { answers: Map<string, string>; dropped: Set<string>; fns?: Fn[]; approved?: string; /** Liste, die ausgegeben wurde – nur sie lässt sich freigeben */ shown?: string; auto?: boolean }
+/** So viele von selbst gesicherte Stände bleiben höchstens; fällt einer weg, steht es in der Antwort */
+export const AUTO_SNAPS = 8
 const homeKey = (p: string) => process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p)
 const sigOf = (l: Assumption[]) => JSON.stringify(l.map(x => x.text))
 /** Rückfragen oder Annahmen, wie sie gerade gezeigt werden */
@@ -211,7 +213,7 @@ export interface OpenForms { wish: string; plan: DesignPlan | null; questions: D
 export interface SessionMemo { lastWish: string; lastArgs: unknown; decisions: Map<string, Decisions>; chosen: Map<string, Set<string>> }
 /** Alles, was eine Sitzung ausmacht: zum Zurücksetzen nach Abbruch oder Fehler und zum Sichern (sitzung.ts). Platinen werden nie verändert, nur ersetzt. */
 export interface Kept {
-  board: Board | null; savedBoard: Board | null; file: string; docs: number; project: string; own: [string, string][]
+  board: Board | null; savedBoard: Board | null; file: string; docs: number; project: string; own: [string, string][]; /** Projektdateien und Fertigungsdateien je Projektnummer */ homes?: [string, number][]; exports?: [string, number][]
   snaps: [string, Snap][]; memo: SessionMemo; questions: DesignQuestion[]
   /** Rückfragen, Annahmen und Freigaben – ohne sie fragte BoardLab nach einem Neustart noch einmal */
   assumptions: Assumption[]; builtAnswers: ReadonlyMap<string, string>; builtUnseen: string[]; /** Antworten, die BoardLab selbst angenommen hat */ builtGuess?: string[]; rounds: number; score: number | null; ready: boolean
@@ -237,6 +239,8 @@ export class Session {
   private opened: Board | null = null
   /** Projektdateien dieser Sitzung und zu welchem Projekt (docs) sie gehören */
   private homes = new Map<string, number>()
+  /** Fertigungsdateien dieser Sitzung und zu welchem Projekt sie gehören */
+  private exports = new Map<string, number>()
   file = ''
   /** Dateizugriff; ohne Angabe nur für Aufrufe aus eigenem Code – registerTools setzt für eine KI immer die engen Regeln */
   files: Files = openFiles()
@@ -271,14 +275,14 @@ export class Session {
   /** gesicherte Stände früherer Sitzungen (nur eigenständiger Server, sitzung.ts) */
   earlier?: { hint: () => string; open: (which: string) => string }
   mark(): Kept {
-    return { board: this.now, savedBoard: this.savedBoard, file: this.file, docs: this.docs, project: this.files.project, own: this.files.known(), snaps: [...this.snaps].sort((a, b) => +!!b[1].auto - +!!a[1].auto), memo: this.exportMemo(), questions: this.lastQuestions,
+    return { board: this.now, savedBoard: this.savedBoard, file: this.file, docs: this.docs, project: this.files.project, own: this.files.known(), homes: [...this.homes], exports: [...this.exports], snaps: [...this.snaps].sort((a, b) => +!!b[1].auto - +!!a[1].auto), memo: this.exportMemo(), questions: this.lastQuestions,
       assumptions: this.lastAssumptions, builtAnswers: this.builtAnswers, builtUnseen: this.builtUnseen, builtGuess: this.builtGuess, rounds: this.rounds,
       score: this.lastScore && this.lastScore.board === this.now ? this.lastScore.score : null, ready: !!this.now && this.readyBoard === this.now,
       plan: this.plan, planFor: this.planFor, built: this.built, planDropped: this.planDropped, builtDropped: this.builtDropped }
   }
   reset(k: Kept) {
     this.now = k.board; if (k.board) this.onBoard?.(k.board)
-    this.savedBoard = k.savedBoard; this.file = k.file; this.docs = k.docs; this.files.project = k.project; this.files.known(k.own); this.snaps = new Map(k.snaps); this.importMemo(k.memo); this.lastQuestions = k.questions
+    this.savedBoard = k.savedBoard; this.file = k.file; this.docs = k.docs; this.files.project = k.project; this.files.known(k.own); this.homes = new Map(k.homes ?? []); this.exports = new Map(k.exports ?? []); this.snaps = new Map(k.snaps); this.importMemo(k.memo); this.lastQuestions = k.questions
     this.lastAssumptions = k.assumptions ?? []; this.builtAnswers = k.builtAnswers ?? new Map(); this.builtUnseen = k.builtUnseen ?? []; this.builtGuess = k.builtGuess ?? []; this.rounds = k.rounds ?? 0
     this.lastScore = k.score == null ? undefined : { board: k.board, score: k.score }; this.readyBoard = k.ready ? k.board : null
     this.plan = k.plan; this.planFor = k.planFor; this.built = k.built; this.planDropped = k.planDropped; this.builtDropped = k.builtDropped
@@ -365,16 +369,28 @@ export class Session {
       for (let n = 2; this.snaps.has(name); n++) name = `${base} ${n}`
       this.keepSnap(name, b, true)
     }
-    return { previous_project: `„${b.name}" war mit den letzten Änderungen nicht gespeichert. Der Stand liegt als Zwischenstand „${name}" bereit, solange diese Sitzung läuft (snapshot restore holt ihn zurück, danach save_project). Dem Nutzer sagen.` }
+    return { previous_project: `„${b.name}" war mit den letzten Änderungen nicht gespeichert. Der Stand liegt als Zwischenstand „${name}" bereit, solange diese Sitzung läuft (snapshot restore holt ihn zurück, danach save_project). Dem Nutzer sagen.${this.snapNews()}` }
   }
   private keepSnap(name: string, board: Board, auto = false) {
-    const drop = (k?: string) => { if (k !== undefined) this.snaps.delete(k) }, autos = [...this.snaps].filter(([, x]) => x.auto).map(([k]) => k)
-    if (auto && autos.length >= 3) drop(autos[0])
+    const autos = [...this.snaps].filter(([, x]) => x.auto).map(([k]) => k), drop = (k?: string) => { if (k !== undefined) { this.snaps.delete(k); this.lost = k } }
+    // Denselben Namen trägt schon ein Stand eines anderen Projekts: Der alte bleibt unter neuem Namen
+    const was = this.snaps.get(name)
+    if (was && this.foreignSnap(was)) { let to = `${name} (${was.board.name})`; for (let n = 2; this.snaps.has(to); n++) to = `${name} (${was.board.name}) ${n}`; this.snaps.delete(name); this.snaps.set(to, was); this.renamed = to }
+    if (auto && autos.length >= AUTO_SNAPS) drop(autos[0])
     else if (this.snaps.size >= 20 && !this.snaps.has(name)) drop(autos[0] ?? this.snaps.keys().next().value)
     this.snaps.set(name, { board, at: Date.now(), doc: this.docs, file: this.file, project: this.files.project, ...(auto ? { auto } : {}) })
   }
+  private lost = ''
+  private renamed = ''
+  /** Was beim letzten Sichern weichen musste oder umbenannt wurde */
+  /** Stand einer früheren Sitzung geöffnet (sitzung.ts): Die Dateien dieser Sitzung bleiben bekannt, die des geöffneten Projekts kommen dazu */
+  keepHomes(before: Kept, old: Pick<Kept, 'docs' | 'homes' | 'exports'>) {
+    const join = (a: [string, number][] = [], b: [string, number][] = []) => new Map([...b.map(([k, d]): [string, number] => [k, d === old.docs ? this.docs : -1 - d]), ...a])
+    this.homes = join(before.homes, old.homes); this.exports = join(before.exports, old.exports)
+  }
+  private snapNews(): string { const t = [this.renamed && ` Der gleichnamige Zwischenstand des anderen Projekts heißt jetzt „${this.renamed}".`, this.lost && ` Dafür ist der älteste Stand „${this.lost}" weggefallen.`].filter(Boolean).join(''); this.lost = this.renamed = ''; return t }
   /** Ergebnis aufheben, das die Oberfläche nicht übernommen hat (assistant/live.ts) */
-  keepResult(tool: string): string { const name = `Ergebnis ${tool}`; this.keepSnap(name, this.need()); return name }
+  keepResult(tool: string): string { let name = `Ergebnis ${tool}`; for (let n = 2; this.snaps.has(name); n++) name = `Ergebnis ${tool} ${n}`; this.keepSnap(name, this.need()); return name }
   /** Lagenzahl ändern (oder nur vorab ansehen) */
   setLayers(a: { count: number; remove?: string[]; content?: 'move' | 'reroute' | 'delete'; planes?: string[]; preview?: boolean }) {
     const b = this.need()
@@ -419,7 +435,7 @@ export class Session {
     if (!p) throw new Error('Die Beispielplatine ist hier nicht dabei.')
     const b = this.load(p, a.board)
     const left = this.leave()
-    this.switched(); this.board = this.opened = b; this.file = demo ? '' : p; if (this.file) this.homes.set(homeKey(this.file), this.docs)
+    this.switched(); this.board = this.opened = b; this.file = demo ? '' : p; if (this.file) { const k = homeKey(this.file), was = this.homes.get(k); if (was !== undefined) this.rebind(was); this.homes.set(k, this.docs); this.exports.delete(k) }
     this.savedBoard = /\.boardlab$/i.test(this.file) ? b : null
     // der Ordner des offenen Projekts darf beschrieben werden (.boardlab daneben, Fertigungsdaten)
     this.files.project = demo ? '' : dirname(p)
@@ -677,7 +693,7 @@ export class Session {
   snapshot(a: { action: 'save' | 'restore' | 'list' | 'delete'; name?: string }) {
     const name = (a.name ?? 'vorher').trim() || 'vorher'
     if (a.action === 'list') return { snapshots: [...this.snaps].map(([n, x]) => ({ name: n, seconds_ago: Math.round((Date.now() - x.at) / 1000), ...(this.foreignSnap(x) ? { other_project: x.board.name } : {}) })) }
-    if (a.action === 'save') { this.keepSnap(name, this.need()); return { saved: name, count: this.snaps.size } }
+    if (a.action === 'save') { this.keepSnap(name, this.need()); const note = this.snapNews().trim(); return { saved: name, count: this.snaps.size, ...(note ? { note } : {}) } }
     const x = this.snaps.get(name)
     if (!x) throw new Error(`Zwischenstand „${name}" gibt es nicht. Vorhanden: ${[...this.snaps.keys()].join(', ') || 'keiner'}`)
     if (a.action === 'delete') { this.snaps.delete(name); return { deleted: name } }
@@ -685,8 +701,13 @@ export class Session {
     // Stand eines anderen Projekts: Das offene wird gewechselt, mit Datei und Ordner. Sonst landete er beim Speichern in der falschen Datei
     const left = this.leave(), was = x.doc
     this.switched(); this.board = x.board; this.file = x.file ?? ''; this.files.project = x.project ?? ''
-    if (was !== undefined) { for (const [k, y] of this.snaps) if (y.doc === was) this.snaps.set(k, { ...y, doc: this.docs }); for (const [k, d] of this.homes) if (d === was) this.homes.set(k, this.docs) } else this.snaps.set(name, { ...x, doc: this.docs })
+    if (was !== undefined) this.rebind(was); else this.snaps.set(name, { ...x, doc: this.docs })
     return { restored: name, switched: `Dieser Zwischenstand gehört zu einem anderen Projekt („${x.board.name}"). Es ist jetzt offen${this.file ? `, save_project schreibt in ${this.file}` : ' und noch in keiner Datei gespeichert'}.`, ...left, summary: this.summary() }
+  }
+  /** Projekt was ist wieder das offene: Zwischenstände und Dateien zählen unter der neuen Nummer weiter */
+  private rebind(was: number) {
+    for (const [k, y] of this.snaps) if (y.doc === was) this.snaps.set(k, { ...y, doc: this.docs })
+    for (const m of [this.homes, this.exports]) for (const [k, d] of m) if (d === was) m.set(k, this.docs)
   }
   /** ohne Angabe (Sicherung einer älteren Version) entscheidet der Name */
   private foreignSnap(x: Snap) { return x.doc === undefined ? x.board.name !== this.board?.name : x.doc !== this.docs }
@@ -1030,6 +1051,8 @@ export class Session {
     if (a.footprint && !this.loadFootprint(a.footprint)) throw new Error(`Footprint ${a.footprint} gibt es in der Bibliothek nicht. Mit search_library (kind "footprint") suchen.${grundNote()}`)
     if (a.new_ref && a.new_ref !== a.ref && this.sch().symbols.some(y => y.ref === a.new_ref)) throw new Error(`Bezeichner ${a.new_ref} ist schon vergeben.`)
     if (a.new_ref && a.new_ref !== a.ref) this.notBoardOnly(a.new_ref)
+    // Steht das Teil schon auf der Platine, gelten Wert und Bauform für beide; die alte Bestellnummer fällt weg
+    if ((a.value !== undefined || a.footprint !== undefined) && this.board?.footprints.some(f => f.ref === a.ref)) this.setPartFields({ refs: [a.ref], ...(a.value !== undefined ? { value: a.value } : {}), ...(a.footprint !== undefined ? { footprint: a.footprint } : {}) })
     let s = this.sch()
     for (const i of idx) s = patchSymbol(s, i, { ...(a.value !== undefined ? { value: a.value } : {}), ...(a.footprint !== undefined ? { footprint: a.footprint } : {}) })
     if (a.new_ref) s = renameSymbol(s, idx[0], a.new_ref)
@@ -1978,8 +2001,11 @@ export class Session {
     const file = (name: string) => this.files.target(join(dir, name), [extname(name).toLowerCase()], a.overwrite)
     
     // Eigener Name für den Stand beim Export: „Name.boardlab" im selben Ordner ist oft das Projekt des Nutzers
-    const copy = [1, 2].map(n => join(dir, `${safe}_Fertigung${n > 1 ? '-2' : ''}.boardlab`)).find(p => !this.file || homeKey(p) !== homeKey(this.file))!
-    const zip = file(`${safe}_Fertigung.zip`), proj = file(basename(copy)), md = file('Bericht.md'), free = file('Freigaben.md')
+    // Projektdateien und Fertigungsdaten eines anderen Projekts bleiben stehen: dann daneben mit Nummer
+    const all = (n: number) => { const t = n > 1 ? `-${n}` : ''; return [`${safe}_Fertigung${t}.zip`, `${safe}_Fertigung${t}.boardlab`, `Bericht${t}.md`, `Freigaben${t}.md`] }
+    const taken = (f: string) => { const k = homeKey(join(dir, f)), d = this.exports.get(k); return existsSync(join(dir, f)) && (this.homes.has(k) || d !== undefined && d !== this.docs) }
+    let nr = 1; while (nr < 200 && all(nr).some(taken)) nr++
+    const [zip, proj, md, free] = all(nr).map(file)
     // Unbrauchbare Maße: mit Meldung aufhören, bevor eine Datei zum Fertiger gehen könnte
     checkLayout(b)
     const pkg = await fabPackage(b, { qty: a.qty ?? this.built?.req.qty })
@@ -1994,6 +2020,7 @@ export class Session {
     const proof = [part('Belastungsprobe', () => stressMarkdown(stressTest(b))), part('Chip für Chip', () => chipMarkdown(chipTable(b, designReview(b))))].join('\n')
     this.files.write(md, [a.report ?? '', note, proof, accepted].filter(Boolean).join('\n\n'))
     if (accepted) this.files.write(free, accepted)
+    for (const p of [zip, proj, md, ...(accepted ? [free] : [])]) this.exports.set(homeKey(p), this.docs)
     // Dateien, die sich schreiben ließen, sind noch keine bestellbare Platine: Das Urteil steht als Erstes in der Antwort
     const rel = this.release(a.qty), stop = pkg.order.items.filter(i => i.level === 'stop'), rest = pkg.order.items.filter(i => i.level !== 'stop' && i.level !== 'ok')
     return {

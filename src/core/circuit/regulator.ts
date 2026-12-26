@@ -137,13 +137,15 @@ export function regulatorOf(board: Board, f: Footprint, d: Partial<PartData>, is
 
   // Einstellbare Ausführung: Rückführteiler mit bekannter Referenz. Beim Festspannungstyp gilt er nur, wenn er deutlich etwas anderes einstellt.
   const ref = vrefOf(f.value) ?? vrefOf(d.mpn ?? ''), low = topo === 'linear' && ref?.iadj !== undefined
-  const fb = !ref ? undefined : one([...new Set(pads.filter(p => p.net !== inp && p.net !== out && !isGnd(p.net) && ((low ? ADJ_PIN : FB_PIN).test(names.get(p.num) ?? '') || low && names.get(p.num) === 'GND')).map(p => p.net))])
+  // Der Festspannungstyp regelt den FB-Pin selbst auf seine Nennspannung: Ein Teiler davor treibt den Ausgang darüber
+  const base = !low && typeV !== undefined && typeV > 0 && fixedVout(f.value) !== undefined ? typeV : ref?.typ
+  const fb = base === undefined ? undefined : one([...new Set(pads.filter(p => p.net !== inp && p.net !== out && !isGnd(p.net) && ((low ? ADJ_PIN : FB_PIN).test(names.get(p.num) ?? '') || low && names.get(p.num) === 'GND')).map(p => p.net))])
   const div = fb === undefined ? undefined : boardDivider(board, fb, out, isGnd, n => rv(n) !== undefined)
-  const vDiv = !ref || !div ? undefined : low ? adjVout(ref.typ, div, ref.iadj!) : fbVout(ref.typ, div), set = vDiv !== undefined && (typeV === undefined || Math.abs(vDiv / typeV - 1) > 0.03) ? vDiv : undefined
+  const vDiv = base === undefined || !div ? undefined : low ? adjVout(base, div, ref!.iadj!) : fbVout(base, div), set = vDiv !== undefined && (typeV === undefined || Math.abs(vDiv / typeV - 1) > 0.03) ? vDiv : undefined
   const vo = rv(out), vset = set ?? typeV ?? vo
   if (vset === undefined || !(vset > 0)) return { why: `Die Ausgangsspannung am Netz ${netLeaf(board.nets[out])} ist nicht bekannt – Netz nach der Spannung benennen (z. B. +5V).` }
   const vi = rv(inp), warn = set !== undefined && vo !== undefined && vo > 0 && Math.abs(vo - set) > 0.05 * set ? `Der Rückführteiler stellt ${vTxt(set)} ein, das Ausgangsnetz heißt ${netLeaf(board.nets[out])}. Teiler und Bestückung prüfen.`
     : set === undefined && typeV !== undefined && vo !== undefined && Math.abs(vo - typeV) > 0.1 * typeV ? `Die Typenbezeichnung nennt ${vTxt(typeV)}, das Ausgangsnetz heißt ${netLeaf(board.nets[out])}.`
     : !bb && vi !== undefined && vi > 0 && (topo === 'boost' ? vi > vset : vi < vset) ? `Eingang ${vTxt(vi)} und Ausgang ${vTxt(vset)} passen nicht zu einem ${topo === 'boost' ? 'Aufwärtswandler' : topo === 'buck' ? 'Abwärtswandler' : 'Linearregler'}.` : undefined
-  return { topo, ...(bb ? { bb } : {}), inp, out, vset, vsetFrom: set !== undefined ? `Rückführteiler mit ${vTxt(ref!.typ)} Referenz (${ref!.trust === 'datenblatt' ? '' : 'Richtwert: '}${ref!.src})` : d.vout !== undefined ? seedOrigin(d, 'vout').trust === 'richtwert' ? 'Bauteildatenbank, Richtwert' : 'Datenblatt' : typeV !== undefined ? `Typenbezeichnung „${f.value}"` : `Netzname ${netLeaf(board.nets[out])}`, how: how.join(', '), ...(coil ? { coil: `Drossel ${coil.ref}` } : {}), ...(warn ? { warn } : {}) }
+  return { topo, ...(bb ? { bb } : {}), inp, out, vset, vsetFrom: set !== undefined ? base !== ref?.typ ? `Rückführteiler am Festspannungstyp, der seinen FB-Pin auf ${vTxt(base!)} regelt (Typbezeichnung)` : `Rückführteiler mit ${vTxt(ref!.typ)} Referenz (${ref!.trust === 'datenblatt' ? '' : 'Richtwert: '}${ref!.src})` : d.vout !== undefined ? seedOrigin(d, 'vout').trust === 'richtwert' ? 'Bauteildatenbank, Richtwert' : 'Datenblatt' : typeV !== undefined ? `Typenbezeichnung „${f.value}"` : `Netzname ${netLeaf(board.nets[out])}`, how: how.join(', '), ...(coil ? { coil: `Drossel ${coil.ref}` } : {}), ...(warn ? { warn } : {}) }
 }

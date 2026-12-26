@@ -1155,7 +1155,7 @@ export function App() {
     const L = liveRef.current, cur = L.board && !L.preview ? L.board : null
     // Netzfarben sind reine Anzeige: Rechenergebnisse bleiben stehen (die Brücke liefert eine Kopie, daher über das Werkzeug)
     const look = !!cur && (tool === 'set_net_color' || tool === 'set_net_class' || tool === 'set_net_rules') && colorsOnly(rulesOf(cur), rulesOf(next))
-    const other = !cur || replacesProject({ tool, fresh }) || tool === 'open_project'
+    const other = !cur && !(L.preview && back) || replacesProject({ tool, fresh }) || tool === 'open_project'
     // Dateibezug des bisherigen Projekts – Strg+Z über das Ersetzen hinweg stellt ihn wieder her (siehe docEdges)
     const edge = (last: Board, cleanA: Board | null) => ({ last, first: next, fileA: filePathRef.current, cleanA, fileB: null, cleanB: null })
     if (cur) {
@@ -1164,9 +1164,12 @@ export function App() {
     } else {
       // Während einer Bibliotheks-Vorschau: das geparkte Projekt bleibt mit Strg+Z erreichbar (wie sonst auch)
       const parked = L.preview ? back : null
-      adopt(next, {}); if (parked) { setPast([parked]); docEdges.current = [edge(parked, backClean)] } setPreview(false); setBack(null)
+      if (parked && !other) { adopt(next, undefined, modelBase.current.back); setClean(backClean); setPast([parked]) }
+      else { adopt(next, {}); if (parked) { setPast([parked]); docEdges.current = [edge(parked, backClean)] } }
+      setPreview(false); setBack(null)
     }
-    if (fresh || !cur) { setLibOpen(false); setTab('schematic') }
+    if (fresh || !cur) setLibOpen(false)
+    if (fresh || !cur && other) setTab('schematic')
     // Ein ganz anderes Projekt (neu, neu gebaut, andere Datei geöffnet) darf nicht über die Datei des bisherigen gespeichert werden
     if (other) attach(null)
     liveRef.current = { board: next, preview: false, version: L.version + 1 }
@@ -1176,7 +1179,9 @@ export function App() {
   const liveGiven = useRef(givenBoards())
   useEffect(() => onLiveRequest(req => {
     const L = liveRef.current, open = L.board && !L.preview ? L.board : null, given = liveGiven.current
-    if (req.op === 'set' && given.stale(req.base, L.version, open) && !replacesProject({ tool: req.tool, fresh: req.fresh })) return { conflict: true }
+    // Unter einer Vorschau liegt das geparkte Projekt: Auch dort zählt, was der Nutzer zuletzt geändert hat
+    const changed = req.op === 'set' && given.stale(req.base, L.version, L.preview ? backRef.current : L.board)
+    if (req.op === 'set' && changed) return replacesProject({ tool: req.tool, fresh: req.fresh }) ? { version: liveApply.current(req.board as Board, req.fresh, req.tool), replaced: true } : { conflict: true }
     if (req.op === 'get') given.give(L.version, open)
     if (req.op === 'get') return { version: L.version, file: L.board && !L.preview ? filePathRef.current ?? '' : '', ...(req.have === L.version ? {} : { board: L.board && !L.preview ? L.board : null }) }
     return liveApply.current(req.board as Board, req.fresh, req.tool)

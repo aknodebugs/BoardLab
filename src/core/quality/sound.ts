@@ -2,7 +2,7 @@
 // Änderungen an der fertigen Platine verloren gehen: Lage auf der Platine, Gleichstand mit dem Schaltplan, Bestückung, Bestellnummern,
 // nachgerechnete Reglerspannung. Teil des einen Urteils (release.ts).
 import { FB_PIN } from '../circuit/feedback'
-import { checkNumber } from '../export/partNumber'
+import { checkNumber, sameMeaning } from '../export/partNumber'
 import { assemblyKind } from '../export/order'
 import { isGround as gndName } from '../netNames'
 import { isFiducial, isPin, type Board, type Footprint } from '../model'
@@ -43,10 +43,12 @@ function covered(b: Board): { known: number; all: number } {
 /** Echte Unterschiede zwischen Schaltplan und Platine; Prüfpunkte und Löcher kennt nur die Platine */
 export function drift(b: Board): string[] {
   if (!b.schematic?.symbols.length || !b.footprints.length) return []
-  const c = covered(b), partial = c.known * 2 < c.all, r = compareSchematicBoard(b), own = new Set(b.footprints.filter(f => f.role || f.netTie || /TestPoint/i.test(f.lib) || assemblyKind(f) === 'none' && !f.dnp).map(f => f.ref)), sch = new Set(b.schematic.symbols.filter(y => y.dnp).map(y => y.ref))
+  const values = new Map(b.schematic.symbols.map(y => [y.ref, y.value])), c = covered(b), partial = c.known * 2 < c.all, r = compareSchematicBoard(b), own = new Set(b.footprints.filter(f => f.role || f.netTie || /TestPoint/i.test(f.lib) || assemblyKind(f) === 'none' && !f.dnp).map(f => f.ref)), sch = new Set(b.schematic.symbols.filter(y => y.dnp).map(y => y.ref))
   return [
     ...r.onlySch.filter(x => !x.note && !sch.has(x.ref)).map(x => `${x.ref} fehlt auf der Platine`),
     ...r.onlyPcb.filter(x => !partial && !x.note && !own.has(x.ref)).map(x => `${x.ref} fehlt im Schaltplan`),
+    ...b.footprints.flatMap(f => { const y = f.ref ? values.get(f.ref) : undefined; return y === undefined || !y.trim() || !f.value.trim() || sameMeaning(f.ref, y, f.value) ? [] : [`${f.ref}: ${y} im Schaltplan, ${f.value} auf der Platine`] }),
+    ...b.schematic.symbols.filter(y => y.dnp && b.footprints.some(f => f.ref === y.ref && !f.dnp)).map(y => `${y.ref} ist nur im Schaltplan „nicht bestückt"`),
     ...r.pins.map(p => `${p.ref} Pin ${p.num}: ${p.sch || 'offen'} im Schaltplan, ${p.pcb || 'kein Netz'} auf der Platine`)
   ]
 }
