@@ -118,7 +118,8 @@ export class Viewer {
   private dead = false
   private ro: ResizeObserver
   private keys: THREE.DirectionalLight[] = []
-  private env: THREE.WebGLRenderTarget
+  /** Lichtumgebung; entsteht mit dem ersten Bild */
+  private env?: THREE.WebGLRenderTarget
   private size = 60
   private plain?: THREE.Shape
   private ground?: THREE.Mesh
@@ -145,8 +146,6 @@ export class Viewer {
     this.over.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none'
     el.appendChild(this.over)
 
-    this.env = studioEnv(this.renderer)
-    this.scene.environment = this.env.texture
     this.scene.environmentIntensity = 0.86
 
     this.camera = new THREE.PerspectiveCamera(32, 1, 0.5, 6000)
@@ -194,7 +193,8 @@ export class Viewer {
     dom.addEventListener('pointerleave', e => { moveAt = null; if (this.meas) { this.meas.hover = null; this.dirty = true } this.onBoardPoint?.('move', null, '', { x: e.clientX, y: e.clientY }) })
     // Grafikkarte zurückgesetzt (Ruhezustand, Treiber): Lichtumgebung und Texturen neu malen – beides gab es nur im Grafikspeicher
     dom.addEventListener('webglcontextrestored', () => {
-      this.env.dispose(); this.env = studioEnv(this.renderer); this.scene.environment = this.env.texture; this.dirty = true
+      if (!this.env) return
+      this.env.dispose(); this.env = undefined; this.dirty = true
       if (!this.board) return
       this.paint(); this.bakeDirty = true; this.partsDirty = true
       this.layerStack?.dispose(); this.layerStack = undefined; this.applyStack()
@@ -210,13 +210,17 @@ export class Viewer {
       if (this.flow && this.curGroup.visible) { this.stepFlow(dt); this.dirty = true }
       // Modelle treffen einzeln ein: Stapel höchstens alle 150 ms neu bauen
       if (this.partsDirty && now - this.partsAt > 150) { this.partsAt = now; this.buildStacks() }
-      if (this.controls.update() || this.dirty) this.draw()
+      // Ohne Platine ist nichts zu sehen: Schattierer und Licht vorzubereiten hielte beim Start rund 0,3 s auf
+      if ((this.controls.update() || this.dirty) && this.board) this.draw()
     }
     loop()
   }
 
+  /** Schattierer und Licht in einer ruhigen Minute vorbereiten, damit die erste Platine sofort da ist */
+  warm() { if (!this.dead && !this.board && !this.env) this.draw() }
   private draw() {
     this.dirty = false
+    if (!this.env) { this.env = studioEnv(this.renderer); this.scene.environment = this.env.texture }
     this.clip(); this.updateGround()
     this.layerStack?.order(this.above())
     if (this.bakeDirty) this.bake()
@@ -247,7 +251,7 @@ export class Viewer {
     this.clearBoard()
     for (const c of this.caseItems) { c.mesh.geometry.dispose(); freeMaterial(c.mesh.material) }
     freeTree(this.caseMarks); this.sinkMat.dispose()
-    this.keys.forEach(l => l.dispose()); this.env.dispose()
+    this.keys.forEach(l => l.dispose()); this.env?.dispose()
     this.renderer.dispose(); this.renderer.domElement.remove(); this.over.remove()
   }
   invalidate() { this.dirty = true }
@@ -262,7 +266,7 @@ export class Viewer {
     // Ansicht noch unberührt: bei geänderter Fenstergröße neu einpassen (die Leisten waren beim Laden evtl. anders groß)
     if (this.viewKind && this.board) this.view(this.viewKind)
     this.scheduleDetail()
-    this.draw()
+    if (this.board) this.draw()
   }
 
   // ---------- Platine ----------

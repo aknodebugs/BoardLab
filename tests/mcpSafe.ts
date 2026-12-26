@@ -9,6 +9,8 @@ import { strToU8, zipSync } from 'fflate'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { rememberMate } from '../src/main/userFiles'
+import { defaultSettingsFile } from '../src/net/settings'
 import { badPath, defaultRoot, Files, rootsFrom, tooWide } from '../src/mcp/files'
 import { fit, MAX_CHARS } from '../src/mcp/fit'
 import { calcClearance, calcImpedance, calcResistors, calcTrace } from '../src/mcp/calc'
@@ -42,7 +44,7 @@ const f = new Files([free], true), strict = new Files([free], false)
 writeFileSync(join(out, 'fremd.kicad_pcb'), kicad('A', 30)); writeFileSync(join(out, 'rechnung.pdf'), '%PDF-1.4'); writeFileSync(join(out, 'geheim.txt'), 'x'); writeFileSync(join(free, 'gut.pdf'), '%PDF-1.4')
 ok(f.read(join(out, 'fremd.kicad_pcb'), 'board') !== '', 'Platinendatei außerhalb: darf Claude öffnen, wenn der Nutzer sie nennt')
 ok(/außerhalb der freigegebenen Ordner.*Freigegeben:.*BOARDLAB_MCP_DIRS/s.test(err(() => strict.read(join(out, 'fremd.kicad_pcb'), 'board'))), 'in der App nicht – die Meldung nennt Ordner und Ausweg')
-ok(strict.read(join(out, 'fremd.kicad_pcb'), 'board', true) !== '', 'im Projekt hinterlegte Gegenplatine bleibt lesbar')
+ok(strict.read(join(out, 'fremd.kicad_pcb'), 'board', true) !== '', 'vom Nutzer gewählte Gegenplatine bleibt lesbar')
 ok(/außerhalb/.test(err(() => f.read(join(out, 'rechnung.pdf'), 'pdf'))) && f.read(join(free, 'gut.pdf'), 'pdf') !== '', 'PDF nur aus freigegebenen Ordnern')
 ok(/Dateiart/.test(err(() => f.read(join(out, 'geheim.txt'), 'board'))) && /Dateiart/.test(err(() => f.read(join(free, 'gut.pdf'), 'board'))), 'andere Dateiarten nie')
 ok(/außerhalb/.test(err(() => strict.read(join(free, '..', 'privat', 'fremd.kicad_pcb'), 'board'))), 'kein Ausbruch über ..')
@@ -113,6 +115,16 @@ ok(/außerhalb/.test(await errA(() => lc('datasheet_import', { path: join(out, '
   ok(!/außerhalb/.test(m1) && q.length === n, '„Ja" gibt die Datei für diese Sitzung frei, ohne erneute Frage'); answer = 'Nein'
   ok(/außerhalb/.test(await errA(() => wc('connector_check', { other_path: p2 }))), 'andere Dateien im selben Ordner bleiben gesperrt')
 }
+{ // Ein Projekt aus fremder Hand nennt eine Gegenplatine irgendwo auf dem Rechner: Der Pfad darin ist keine Freigabe
+  const was = process.env.APPDATA; process.env.APPDATA = join(free, 'einstellungen')
+  const q: string[] = [], w = new Session(); w.files = new Files([free], false); let answer = 'Nein'; const wc = await link2(w, { live: true, ask: async (t, o) => { q.push(t); return answer === 'ja' ? o[0] : answer } })
+  await wc('new_project', { name: 'M' }); const p = join(out, 'fremd.kicad_pcb')
+  w.board = { ...w.board!, mates: [{ path: p, ref: 'J1', otherRef: 'J2', mode: 'straight' }] }
+  ok(/außerhalb/.test(await errA(() => wc('connector_check', { other_path: p }))) && /außerhalb/.test(await errA(() => wc('connector_check', {}))) && q.length === 2 && q.every(t => t.includes(p)), 'Gegenplatine nur im Projekt genannt: erst fragen, bei „Nein" nicht lesen')
+  rememberMate(defaultSettingsFile(), p)
+  ok(!/außerhalb/.test(await errA(() => wc('connector_check', { other_path: p }))) && q.length === 2, 'vom Nutzer in der App gewählte Gegenplatine: ohne Rückfrage')
+  if (was === undefined) delete process.env.APPDATA; else process.env.APPDATA = was
+}
 ok(existsSync((await lc('export_fab', { folder: join(out, 'entwurf') })).zip), 'Ausgabeordner der App: Fertigungsdaten dürfen hin, gelesen wird dort nichts')
 
 console.log('Gleichzeitige Änderungen')
@@ -175,4 +187,16 @@ console.log('Speichern und zu weite Ordner')
 }
 try { rmSync(join(free, 'bruecke'), { force: true }) } catch { /* Verknüpfung */ }
 rmSync(root, { recursive: true, force: true })
+console.log('Platine mit unbrauchbaren Maßen')
+for (const x of [NaN, 1e9]) {
+  const srv = new McpServer({ name: 'b', version: '0' }), s = new Session(), dir = mkdtempSync(join(tmpdir(), 'boardlab-mass-')); s.files = new Files([dir], true); registerTools(srv, s)
+  const [a, b] = InMemoryTransport.createLinkedPair(), cl = new Client({ name: 'c', version: '0' }); await srv.connect(a); await cl.connect(b)
+  await cl.callTool({ name: 'open_project', arguments: { path: 'demo' } })
+  const bad = s.board = { ...s.board!, tracks: s.board!.tracks.map((t, i) => i ? t : { ...t, b: { x, y: t.b.y } }) }
+  for (const name of ['project_summary', 'run_drc', 'check_layout', 'run_checks', 'design_review', 'net_overview', 'view_board', 'route_all', 'export_fab']) {
+    s.board = bad; const r = await cl.callTool({ name, arguments: name === 'export_fab' ? { folder: join(dir, 'fab') } : {} }) as { isError?: boolean; content: { text?: string }[] }
+    ok(r.isError === true && /nicht möglich: .*unbrauchbare/.test(r.content[0].text ?? ''), `${x}, ${name}: ${String(r.content[0].text).slice(0, 70)}`)
+  }
+  ok(!(await cl.callTool({ name: 'list_nets', arguments: {} })).isError, `${x}: der Server läuft danach weiter`); ok(!existsSync(join(dir, 'fab')) || !readdirSync(join(dir, 'fab')).length, `${x}: keine Fertigungsdatei geschrieben`); await cl.close(); rmSync(dir, { recursive: true, force: true })
+}
 console.log(failed ? `\n${failed} Fehler` : '\nDateizugriff und Angaben: alles in Ordnung'); process.exit(failed ? 1 : 0)

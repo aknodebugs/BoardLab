@@ -42,6 +42,15 @@ export function draftState(r: { status: number | null; stdout: string | null; st
   throw new Error(why)
 }
 
+/** Commit eines Tags aus „git rev-parse -q --verify refs/tags/…^{commit}": null = es gibt ihn nicht. Jeder andere Fehler (kein Repository,
+ *  gesperrt, git fehlt) wird geworfen – „ließ sich nicht prüfen" darf nicht wie „ist noch frei" aussehen. */
+export function tagCommit(r: { status: number | null; stdout: string | null; stderr: string | null; error?: Error }): string | null {
+  const out = (r.stdout ?? '').trim(), why = (r.stderr || r.error?.message || '').trim()
+  if (r.status === 0 && /^[0-9a-f]{40,64}$/.test(out)) return out
+  if (r.status === 1 && !out && !why) return null
+  throw new Error(why || `git antwortet unerwartet (Code ${r.status ?? 'keiner'})`)
+}
+
 /** Das Release so ansehen, wie es die Update-Funktion sieht: gefunden, angeboten, Prüfdatei und GitHubs SHA-256 passen. */
 export async function seenByApp(feed: Feed, want: { version: string; current: string; pre: boolean; sha512: string; sha256: string }): Promise<{ ok: boolean; text: string }> {
   const releases = await listReleases(feed), c = candidates(releases, { prerelease: want.pre }).find(x => x.version === want.version)

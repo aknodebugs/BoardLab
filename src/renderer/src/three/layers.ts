@@ -81,7 +81,10 @@ export function wallGeometry(rings: { ring: Vec2[]; y0: number; y1: number; open
 
 /** Form der Platine ohne Bohrungen, Koordinaten (x, −y); uv über das Hüllrechteck */
 export function plainShape(b: Board): THREE.Shape {
-  const v = (r: Vec2[]) => r.map(p => new THREE.Vector2(p.x, -p.y)), s = new THREE.Shape(v(b.outline[0]))
+  // ohne Umriss (leeres oder angefangenes Projekt) das umschließende Rechteck, ohne auch das ein Nichts von 1 mm
+  const bb = Number.isFinite(b.bbox.minX) && b.bbox.maxX > b.bbox.minX && b.bbox.maxY > b.bbox.minY ? b.bbox : { minX: 0, minY: 0, maxX: 1, maxY: 1 }
+  const first = b.outline[0]?.length >= 3 ? b.outline[0] : [{ x: bb.minX, y: bb.minY }, { x: bb.maxX, y: bb.minY }, { x: bb.maxX, y: bb.maxY }, { x: bb.minX, y: bb.maxY }]
+  const v = (r: Vec2[]) => r.map(p => new THREE.Vector2(p.x, -p.y)), s = new THREE.Shape(v(first))
   for (const r of b.outline.slice(1)) if (r.length >= 3) s.holes.push(new THREE.Path(v(r)))
   return s
 }

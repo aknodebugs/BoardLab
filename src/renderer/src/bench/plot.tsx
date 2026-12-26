@@ -22,7 +22,7 @@ function indexAt(x: ArrayLike<number>, v: number): number { let a = 0, b = x.len
 const valueAt = (x: ArrayLike<number>, y: ArrayLike<number>, v: number) => { const i = indexAt(x, v), j = Math.min(i + 1, x.length - 1), f = j > i && x[j] > x[i] ? Math.min(1, Math.max(0, (v - x[i]) / (x[j] - x[i]))) : 0; return y[i] + (y[j] - y[i]) * f }
 
 const L = 52, R = 52, T = 18, B = 24
-export function Plot({ x, xUnit, series, log, height = 230, onRemove, stats = true, marks, label, canvasId }: {
+export function Plot({ x, xUnit, series, log: wantLog, height = 230, onRemove, stats = true, marks, label, canvasId }: {
   x: ArrayLike<number>; xUnit: string; series: Series[]; log?: boolean; height?: number
   onRemove?: (id: string) => void
   /** Kennwerte je Kanal (Zeitverlauf); bei Kennlinien ohne Sinn */
@@ -34,7 +34,8 @@ export function Plot({ x, xUnit, series, log, height = 230, onRemove, stats = tr
   const tick = lightNow, ref = useRef<HTMLCanvasElement>(null), box = useRef<HTMLDivElement>(null)
   const [w, setW] = useState(360), [view, setView] = useState<[number, number] | null>(null), [cur, setCur] = useState<[number, number]>([0.25, 0.75]), [on, setOn] = useState(false), [hidden, setHidden] = useState<string[]>([])
   useEffect(() => { const e = box.current; if (!e) return; const o = new ResizeObserver(() => setW(Math.max(200, e.clientWidth))); o.observe(e); return () => o.disconnect() }, [])
-  const n = x.length, X0 = n ? x[0] : 0, X1 = n ? x[n - 1] : 1, to = (v: number) => log ? Math.log10(v) : v, back = (v: number) => log ? 10 ** v : v
+  // Logarithmisch geht nur über null; fängt die Achse bei 0 oder darunter an, wird linear gezeichnet statt gar nicht
+  const n = x.length, X0 = n ? x[0] : 0, X1 = n ? x[n - 1] : 1, log = !!wantLog && X0 > 0 && X1 > 0, to = (v: number) => log ? Math.log10(v) : v, back = (v: number) => log ? 10 ** v : v
   const full: [number, number] = [to(X0), to(X1)]
   useEffect(() => { setView(null) }, [X0, X1])
   const [a, b] = view ?? full, W = w - L - R, H = height - T - B
@@ -77,11 +78,13 @@ export function Plot({ x, xUnit, series, log, height = 230, onRemove, stats = tr
   }, [w, height, series, hidden.join(), a, b, on, cur, tick, n, marks]) // eslint-disable-line react-hooks/exhaustive-deps
   const zoom = (f: number, mid = 0.5) => { const span = (b - a) * f, m = a + (b - a) * mid; if (span >= full[1] - full[0]) { setView(null); return } if (span < (full[1] - full[0]) * 1e-5) return; let lo = m - span * mid; lo = Math.max(full[0], Math.min(full[1] - span, lo)); setView([lo, lo + span]) }
   const pan = (f: number) => { const span = b - a, lo = Math.max(full[0], Math.min(full[1] - span, a + span * f)); if (view) setView([lo, lo + span]) }
+  const turn = useRef<(ev: WheelEvent) => void>(() => undefined)
+  turn.current = ev => { if (ev.shiftKey) pan(Math.sign(ev.deltaY || ev.deltaX) * 0.1); else zoom(ev.deltaY > 0 ? 1.25 : 0.8, Math.min(1, Math.max(0, (ev.offsetX - L) / W))) }
   useEffect(() => { // Rad nur mit eigenem Hörer: React meldet es passiv an, dann rollt die Seite mit
     const e = ref.current; if (!e) return
-    const wheel = (ev: WheelEvent) => { if (!ev.ctrlKey && !ev.shiftKey) return; ev.preventDefault(); if (ev.shiftKey) pan(Math.sign(ev.deltaY || ev.deltaX) * 0.1); else zoom(ev.deltaY > 0 ? 1.25 : 0.8, Math.min(1, Math.max(0, (ev.offsetX - L) / W))) }
+    const wheel = (ev: WheelEvent) => { if (!ev.ctrlKey && !ev.shiftKey) return; ev.preventDefault(); turn.current(ev) }
     e.addEventListener('wheel', wheel, { passive: false }); return () => e.removeEventListener('wheel', wheel)
-  })
+  }, [n < 2])
   const keys = (e: KE) => { const k = e.key; if (k === '+' || k === '=') zoom(0.7); else if (k === '-') zoom(1.4); else if (k === '0') setView(null); else if (k === 'ArrowLeft') pan(-0.15); else if (k === 'ArrowRight') pan(0.15); else if (k.toLowerCase() === 'm') setOn(!on); else return; e.preventDefault(); e.stopPropagation() }
   const move = (k: 0 | 1, f: number) => { const v = Math.min(1, Math.max(0, f)); setCur(k ? [cur[0], v] : [v, cur[1]]) }
   const drag = (k: 0 | 1) => ({ onPointerDown: (e: PE) => { (e.target as HTMLElement).setPointerCapture(e.pointerId) }, onPointerMove: (e: PE) => { if (!(e.target as HTMLElement).hasPointerCapture(e.pointerId)) return; const r = box.current!.getBoundingClientRect(); move(k, (e.clientX - r.left - L) / W) } })

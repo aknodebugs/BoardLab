@@ -22,18 +22,8 @@ import { fmt } from './util'
 import { Num } from './rulesPanel'
 import { cuLabel } from './layerDialog'
 import './calcPanel.css'
+import { CALC_TABS as TABS, loadCalc as load, storeCalc as store, type CalcPreset, type CalcTab } from './calcTab'
 
-export type CalcTab = 'track' | 'via' | 'impedance' | 'clearance' | 'eseries' | 'divider'
-/** Vorbelegung beim Öffnen aus dem Layout: Netz und Strom, Differenzpaar, ausgewählte Netze (für „Neue Netzklasse"). */
-export interface CalcPreset { net?: string; current?: number; pair?: string; nets?: string[] }
-
-const TABS: [CalcTab, string][] = [['track', 'Leiterbahn'], ['via', 'Via'], ['impedance', 'Impedanz'], ['clearance', 'Abstand'], ['eseries', 'E-Reihen'], ['divider', 'Teiler']]
-
-// Letzter Reiter und Eingaben je Reiter bleiben zwischen den Sitzungen (nicht im Projekt)
-const KEY = 'boardlab:calc'
-const load = (): Record<string, unknown> => { try { const v = JSON.parse(localStorage.getItem(KEY) ?? '{}'); return v && typeof v === 'object' ? v : {} } catch { return {} } }
-const store = (part: string, v: unknown) => { try { localStorage.setItem(KEY, JSON.stringify({ ...load(), [part]: v })) } catch { /* Speicher voll oder gesperrt */ } }
-export const lastCalcTab = (): CalcTab => { const t = load().tab; return TABS.some(([k]) => k === t) ? t as CalcTab : 'track' }
 function useStored<T extends object>(part: string, init: T): [T, (p: Partial<T>) => void] {
   const [v, setV] = useState<T>(() => ({ ...init, ...((load()[part] as Partial<T> | undefined) ?? {}) }))
   useEffect(() => store(part, v), [part, v])

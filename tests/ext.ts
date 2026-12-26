@@ -1,7 +1,7 @@
 // Netzzugriff und Einstellungen ohne Internet: was /ext abrufen, merken und starten darf, wem der Entwicklungsserver antwortet.
 //   npx tsx tests/ext.ts
 import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders, type RequestListener, type Server } from 'node:http'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, parse, relative } from 'node:path'
@@ -12,6 +12,7 @@ import { datasheetFile, easyedaBlocked, easyedaGet, handleExt, isLcscUrl, resetE
 import { fileIn, readBody } from '../src/net/incoming'
 import { isPublicAddress, loadPublic } from '../src/net/safeFetch'
 import { readSettings, updateSettings } from '../src/net/settings'
+import { savePlan } from '../src/renderer/src/ownPartsRules'
 
 let failed = 0
 const ok = (c: boolean, m: string) => { console.log(`${c ? '  ok  ' : ' FAIL '} ${m}`); if (!c) failed++ }
@@ -116,8 +117,8 @@ console.log('Gegenplatinen und Speichern')
   ok(['b.kicad_pcb', 'b.dsn', 'b.cir', 'b.net', 'b.boardlab', 'b.txt', 'csv'].every(n => fileContent(n, 'ü', false) === 'ü'), 'alle übrigen Textdateien ohne Kennung')
   ok(bytes(fileContent('b.zip', 'data:application/zip;base64,UEsDBAD/', true)).equals(Buffer.from([0x50, 0x4b, 3, 4, 0, 0xff])) && bytes(fileContent('b.csv', 'data:text/csv;base64,YTtiLGM=', true)).toString() === 'a;b,c', 'Data-URL mit Base64: genau die Bytes')
   ok(bytes(fileContent('b.svg', 'data:image/svg+xml;charset=utf-8,%3Csvg%3E%C3%BC,b%3C/svg%3E', true)).toString() === '<svg>ü,b</svg>', 'Data-URL mit Prozentkodierung, auch mit Kommas im Inhalt')
-  const bad = ['', 'data:', 'data:image/png;base64', 'UEsDBA=='].map(c => { try { fileContent('b.png', c, true); return '' } catch (e) { return (e as Error).message } })
-  ok(bad.every(m => /unvollständig/.test(m)), 'unvollständiger Inhalt: Meldung statt einer leeren oder falschen Datei')
+  const bad = ['', 'data:', 'data:image/png;base64', 'UEsDBA==', 'data:text/plain,100%', 'data:text/plain,%E4'].map(c => { try { fileContent('b.png', c, true); return '' } catch (e) { return (e as Error).message } })
+  ok(bad.every(m => /unvollständig|beschädigt/.test(m)), 'unvollständiger Inhalt: Meldung statt einer leeren oder falschen Datei')
 }
 
 console.log('Freerouting eintragen')
@@ -161,6 +162,11 @@ console.log('DigiKey-Zugang')
     ok((await save('ich', 'falsch', app)).status === 502 && await search(app) === '', 'Tippfehler wird gemeldet und ersetzt den funktionierenden Zugang nicht')
     ok(!await status(web) && /verschlüsselt/.test(await search(web)), 'Browser-Fassung: sagt, dass der Zugang der Anwendung dort nicht lesbar ist')
     ok((await save('ich', 'gut-web', web)).status === 200 && await search(web) === '' && await search(app) === '' && !!readSettings(file).digikeySafe, 'Browser-Fassung mit eigenem Eintrag; der verschlüsselte bleibt')
+    // Mehrere Suchen zugleich nach einem neuen Zugang: eine Anmeldung
+    updateSettings(file, s => { delete s.digikeySafe; s.digikeyId = 'ich'; s.digikeySecret = 'gut-viele' }); const before = logins
+    ok((await Promise.all([search(app), search(app), search(app)])).join('') === '' && logins === before + 1, 'drei Suchen zugleich: nur eine Anmeldung bei DigiKey')
+    updateSettings(file, s => { delete s.digikeySafe; s.digikeyId = 'ich'; s.digikeySecret = 'falsch' }); const n = logins
+    ok((await Promise.all([search(app), search(app)])).every(t => /lehnt/.test(t)) && logins === n + 1 && /lehnt/.test(await search(app)) && logins === n + 2, 'scheitert sie, erfahren es alle, und die nächste Suche versucht es neu')
     // Während der Anmeldung ändert sich etwas anderes in den Einstellungen
     let go = () => {}
     wait = new Promise(r => { go = r })
@@ -207,6 +213,15 @@ console.log('Eigene Bauteile umbenennen')
   const spec = (name: string) => ({ kind: 'fp', spec: { name, kind: 'custom', pads: [] } })
   // Umbenennen heißt: unter dem neuen Namen speichern, den alten löschen
   ok(await post('/user/save', spec('soic8')) === 200 && await post('/user/save', spec('SOIC8')) === 200 && await post('/user/delete', { kind: 'fp', name: 'soic8' }) === 200 && await names() === 'SOIC8', 'nur Groß- und Kleinschreibung geändert: Unter Windows ist es dieselbe Datei, das Bauteil bleibt')
+  // dasselbe an den echten Dateien: Name der Datei, Inhalt, keine Reste
+  const at = join(ctx.libDir, 'eigene', 'footprints'), inside = (f: string) => (JSON.parse(readFileSync(join(at, f), 'utf8')) as { name: string }).name
+  ok(await post('/user/save', { ...spec('soic8'), from: 'SOIC8' }) === 200 && readdirSync(at).join() === 'soic8.json' && inside('soic8.json') === 'soic8', 'die Datei trägt die neue Schreibweise, es bleibt genau eine')
+  const plan = savePlan('Soic8', 'soic8', ['soic8'])
+  ok(!plan.drop && !plan.replaces && await post('/user/save', { ...spec('Soic8'), from: 'soic8' }) === 200 && await names() === 'Soic8' && await post('/user/save', { ...spec('SOIC8'), from: 'Soic8' }) === 200 && await names() === 'SOIC8', 'der Weg der Oberfläche verlangt dabei kein Löschen')
+  // Gesperrte Datei (Virenscanner): Was darin steht, ist unbekannt – ein Löschen auf Verdacht träfe das eben gespeicherte Bauteil
+  mkdirSync(join(at, 'Ordner.json'))
+  ok(await post('/user/delete', { kind: 'fp', name: 'Ordner' }) !== 200 && existsSync(join(at, 'Ordner.json')), 'nicht lesbar: nichts gelöscht, sondern gemeldet')
+  rmSync(join(at, 'Ordner.json'), { recursive: true })
   ok(await post('/user/save', spec('TO-220')) === 200 && await post('/user/delete', { kind: 'fp', name: 'SOIC8' }) === 200 && await names() === 'TO-220', 'anderer Name: Der alte Eintrag verschwindet')
   ok(await post('/user/delete', { kind: 'fp', name: 'TO-220' }) === 200 && await post('/user/delete', { kind: 'fp', name: 'TO-220' }) === 200 && await names() === '', 'Löschen, auch zweimal')
 }

@@ -5,11 +5,11 @@ import { fmt, layerName } from '../../util'
 import { layerColor, type Tool } from '../geo'
 
 const NAME: Record<Tool, string> = { select: 'Auswahl', route: 'Leiterbahn', via: 'Via', pour: 'Fläche', outline: 'Umriss', cutout: 'Ausschnitt', mark: 'Text', sketch: 'Skizze' }
-export function StatusLine({ board, tool, placing, picked, openProps, hint, info, hiddenText, openView, active, grid, coords, open, jump, dirty, savePath }: {
+export function StatusLine({ board, tool, placing, picked, openProps, hint, info, hiddenText, openView, active, grid, coords, open, failed, jump, dirty, savePath }: {
   board: Board; tool: Tool; placing: boolean; picked: number; openProps(): void; hint: ReactNode
   /** Text zur Stelle unter der Maus (Sperrfläche); wird ohne neues Rendern gesetzt */
   info: Ref<HTMLSpanElement>; hiddenText: string; openView(): void; active: string; grid: number; coords: Ref<HTMLSpanElement>
-  open: number; jump(dir: 1 | -1): void
+  open: number; /** Regelprüfung ging nicht: weder offen noch verbunden */ failed?: boolean; jump(dir: 1 | -1): void
   /** ungespeicherte Änderungen; undefined = der Editor weiß es nicht */
   dirty?: boolean; savePath?: string | null
 }) {
@@ -23,7 +23,7 @@ export function StatusLine({ board, tool, placing, picked, openProps, hint, info
     <span className="cell lay" title="Aktive Lage (Tasten 1, 2, 3 …)"><i style={{ background: layerColor(board, active) }} />{layerName(active)}</span>
     <span className="cell grd num" title="Raster">{fmt(grid, 3).replace(/0+$/, '').replace(/,$/, '')} mm</span>
     <span className="cell xy num" ref={coords} title="Mausposition, eingerastet; den Nullpunkt stellst du unter „Eigenschaften“ ein">x – y –</span>
-    <button className={'cell opn' + (open ? ' warn' : nets ? ' ok' : '')} disabled={!open} onClick={e => jump(e.shiftKey ? -1 : 1)} title={open ? 'Zur nächsten offenen Verbindung springen (J, rückwärts Umschalt+J)' : nets ? 'Alle Netze sind verbunden' : 'Die Platine hat keine Netze, geprüft werden kann nichts'}>{open ? `${open} offen` : nets ? 'alles verbunden' : 'keine Netze'}</button>
+    <button className={'cell opn' + (open || failed ? ' warn' : nets ? ' ok' : '')} disabled={!open} onClick={e => jump(e.shiftKey ? -1 : 1)} title={failed ? 'Die Regelprüfung war nicht möglich, der Grund steht in der Seitenleiste' : open ? 'Zur nächsten offenen Verbindung springen (J, rückwärts Umschalt+J)' : nets ? 'Alle Netze sind verbunden' : 'Die Platine hat keine Netze, geprüft werden kann nichts'}>{failed ? 'nicht geprüft' : open ? `${open} offen` : nets ? 'alles verbunden' : 'keine Netze'}</button>
     <span className={'cell sav' + (dirty ? ' warn' : dirty === false ? ' ok' : '')} title={dirty === undefined ? 'Ob alles gespeichert ist, ist hier nicht bekannt' : dirty ? 'Ungespeicherte Änderungen – Strg+S speichert' : savePath ? `Gespeichert in ${savePath}` : 'Keine Änderungen seit dem Öffnen'}>{dirty === undefined ? 'Stand unbekannt' : dirty ? 'nicht gespeichert' : savePath ? 'gespeichert' : 'unverändert'}</span>
   </div>
 }

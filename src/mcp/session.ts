@@ -94,6 +94,7 @@ import { addPairRules } from '../core/edit/route/pair'
 import { liftRings } from '../core/edit/rings'
 import { netRules } from '../core/rules'
 import { defaultSettingsFile } from '../net/ext'
+import { knownMate } from '../main/userFiles'
 import { readShared } from '../net/heim'
 import { openNote } from './offen'
 import { findGrundbibliothek, hasLibraryIndex, isGrundbibliothek } from '../net/grundbibliothek'
@@ -688,9 +689,8 @@ export class Session {
   hotLoop(a: { ref?: string; format?: 'json' | 'markdown' }) { return hotLoop(this.need(), a) }
   /** Steckverbinder zwischen Platinen; die Gegenplatine wird nur gelesen */
   connectorCheck(a: ConnectorCheckArgs) {
-    // Gegenplatinen, die im Projekt schon hinterlegt sind, hat der Nutzer in der App selbst gewählt
-    const known = new Set((this.need().mates ?? []).map(m => m.path))
-    const r = connectorCheck(this.need(), a, path => this.load(this.files.read(path, 'board', known.has(path))))
+    // Frei ist nur, was der Nutzer in der App selbst als Gegenplatine gewählt hat (Einstellungen) – der Pfad im Projekt allein beweist das nicht
+    const r = connectorCheck(this.need(), a, path => this.load(this.files.read(path, 'board', knownMate(defaultSettingsFile(), path))))
     if (r.board) this.board = r.board
     return r.out
   }
@@ -1872,6 +1872,8 @@ export class Session {
     // alle Ziele prüfen, bevor gerechnet und das erste geschrieben wird
     const file = (name: string) => this.files.target(join(dir, name), [extname(name).toLowerCase()], a.overwrite)
     const zip = file(`${safe}_Fertigung.zip`), proj = file(`${safe}.boardlab`), md = file('Bericht.md'), free = file('Freigaben.md')
+    // Unbrauchbare Maße: mit Meldung aufhören, bevor eine Datei zum Fertiger gehen könnte
+    checkLayout(b)
     const pkg = await fabPackage(b, { qty: a.qty ?? this.built?.req.qty })
     this.files.write(zip, pkg.zip)
     this.files.write(proj, saveProject(pkg.board ?? b))

@@ -4,6 +4,7 @@ import { STATE_TEXT } from '@core/review/findings'
 import type { RowState } from '@core/review/benchState'
 import type { SimMsg } from '../simWorker'
 import { parseNum } from './input'
+import { sendJob } from '../workerJob'
 import './bench.css'
 
 export const de = (v: number, d = 4) => (+v.toPrecision(d)).toLocaleString('de-DE', { maximumFractionDigits: 9, useGrouping: false })
@@ -35,18 +36,21 @@ export function useJob() {
   const w = useRef<Worker | null>(null), [busy, setBusy] = useState(''), [prog, setProg] = useState(0), [err, setErr] = useState('')
   useEffect(() => () => w.current?.terminate(), [])
   const stop = () => { w.current?.terminate(); w.current = null; setBusy('') }
-  const run = <T,>(m: SimMsg, name: string, done: (r: T) => void) => {
+  /** fail: statt der allgemeinen Meldung (job.err) */
+  const run = <T,>(m: SimMsg, name: string, done: (r: T) => void, fail: (why: string) => void = setErr) => {
     w.current?.terminate()
     const k = new Worker(new URL('../simWorker.ts', import.meta.url), { type: 'module' }); w.current = k
     setBusy(name); setProg(0); setErr('')
+    // erst aufräumen, dann melden: done darf gleich die nächste Rechnung beginnen
+    const over = () => { setBusy(''); k.terminate(); w.current = null }
     k.onmessage = e => {
       const d = e.data as { kind: string; result?: unknown; message?: string; f?: number }
+      if (w.current !== k) return
       if (d.kind === 'progress') { setProg(d.f ?? 0); return }
-      if (d.kind === 'error') setErr(d.message ?? 'unbekannter Rechenfehler'); else done(d.result as T)
-      setBusy(''); k.terminate(); if (w.current === k) w.current = null
+      over()
+      if (d.kind === 'error') fail(d.message || 'unbekannter Rechenfehler'); else done(d.result as T)
     }
-    k.onerror = e => { setErr(e.message || 'Rechenfehler'); setBusy(''); k.terminate(); if (w.current === k) w.current = null }
-    k.postMessage(m)
+    sendJob(k, m, why => { if (w.current !== k) return; over(); fail(why) })
   }
   return { run, stop, busy, prog, err, setErr }
 }

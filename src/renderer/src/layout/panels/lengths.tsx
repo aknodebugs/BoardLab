@@ -5,7 +5,7 @@ import type { Pick } from '@core/edit/edit'
 import { matchLengths, netSpot, netsMatching, setDiffPair, setLengthGroup, type LengthReport } from '@core/edit/lengths'
 import { skewLimit, type DiffPair } from '@core/rules'
 import { removePair } from '@core/calc/apply'
-import type { CalcPreset, CalcTab } from '../../calcPanel'
+import type { CalcPreset, CalcTab } from '../../calcTab'
 import { fmt } from '../../util'
 import { num } from '../fields'
 

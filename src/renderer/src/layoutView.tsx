@@ -1,9 +1,9 @@
+import { NotChecked, safeDrc } from './safeDrc'
 import type { CritiqueItem } from '@core/quality/critique'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { usePickedBy } from './picked'
 import type { Board, Vec2 } from '@core/model'
 import { padOutline, pointInPoly } from '@core/geom'
-import { runDrc } from '@core/drc'
 import { DrcList, RulesEditor } from './rulesPanel'
 import { AutoRouter } from './routePanel'
 import { refillZones } from '@core/edit/pour'
@@ -22,11 +22,12 @@ import { editorWidth, routeAll, routeNets, type RouteAllResult, type RouteNetsRe
 import { trackLoads, widenWeak, type ViaFlowInput } from '@core/current/ampacity'
 import { lengthReport, pairOf, partnerStart, suggestPairs } from '@core/edit/lengths'
 import { fmt, layerName } from './util'
+import { recall, remember } from './store'
 import { useSketch, grabFocus } from './sketchMode'
 import { LayerDialog } from './layerDialog'
 import type { LayerResult } from '@core/edit/layers'
 import { useTestpoints } from './testpointTool'
-import type { CalcPreset, CalcTab } from './calcPanel'
+import type { CalcPreset, CalcTab } from './calcTab'
 import { useLabels, useCornerRound } from './labelTool'
 import { addLogo, labelBox, type Label } from '@core/edit/labels'
 // Teile des Editors (Zeichnen, Verlegen, Hintergrund-Rechnung, Seitenleiste) liegen unter ./layout
@@ -238,7 +239,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
     return () => clearTimeout(t)
   }, [spot?.n]) // eslint-disable-line react-hooks/exhaustive-deps
   const visible = useMemo(() => new Set(board.copperLayers.filter(l => !hidden.has(l))), [board.copperLayers, hidden])
-  const checked = useMemo(() => runDrc(calc), [calc]), check = useMemo(() => raw ? { ...checked, violations: [] } : checked, [checked, raw])
+  const checked = useMemo(() => safeDrc(calc), [calc]), check = useMemo(() => raw && !checked.failed ? { ...checked, violations: [] } : checked, [checked, raw])
   const [dT, setDT] = useState(10)
   const [cur, setCur] = useState({ net: 0, a: 1 })
   const [curInfo, setCurInfo] = useState('')
@@ -247,7 +248,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   const widen = (net?: number) => {
     const before = check.violations.filter(v => v.severity === 'error' && (v.kind === 'clearance' || v.kind === 'short')).length
     const r = widenWeak(board, net, dT, viaFlows); if (!r.changed) return
-    const after = runDrc(r.board).violations.filter(v => v.severity === 'error' && (v.kind === 'clearance' || v.kind === 'short')).length
+    const after = safeDrc(r.board).violations.filter(v => v.severity === 'error' && (v.kind === 'clearance' || v.kind === 'short')).length
     setCurInfo(`${r.changed} Stück${r.changed === 1 ? '' : 'e'} verbreitert.` + (after > before ? ` Dabei sind ${after - before} Abstandsfehler entstanden – dort fehlt Platz: Bahn verlegen oder mit Strg+Z zurück.` : ' Abstände passen weiter.'))
     commit(r.board)
   }
@@ -257,8 +258,8 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
 
   const snapG = (p: Vec2): Vec2 => ({ x: Math.round(p.x / grid) * grid, y: Math.round(p.y / grid) * grid })
   /** Nullpunkt der Koordinaten: Platinenecke links unten (y nach oben, wie Fusion/Altium), links oben (y nach unten) oder absolut wie in der Datei */
-  const [origin, setOriginRaw] = useState<'bl' | 'tl' | 'abs'>(() => (localStorage.getItem('boardlab:origin') as 'bl' | 'tl' | 'abs') || 'bl')
-  const setOrigin = (o: 'bl' | 'tl' | 'abs') => { setOriginRaw(o); localStorage.setItem('boardlab:origin', o) }
+  const [origin, setOriginRaw] = useState<'bl' | 'tl' | 'abs'>(() => (recall('boardlab:origin') as 'bl' | 'tl' | 'abs') || 'bl')
+  const setOrigin = (o: 'bl' | 'tl' | 'abs') => { setOriginRaw(o); remember('boardlab:origin', o) }
   const obb = Number.isFinite(board.bbox.minX) ? board.bbox : { minX: 0, minY: 0, maxX: 0, maxY: 0 }
   const toUser = (p: Vec2): Vec2 => origin === 'bl' ? { x: p.x - obb.minX, y: obb.maxY - p.y } : origin === 'tl' ? { x: p.x - obb.minX, y: p.y - obb.minY } : p
   const fromUser = (u: Vec2): Vec2 => origin === 'bl' ? { x: u.x + obb.minX, y: obb.maxY - u.y } : origin === 'tl' ? { x: u.x + obb.minX, y: u.y + obb.minY } : u
@@ -801,7 +802,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
             grid={grid} shift={shift} setShift={setShift} origin={origin} setOrigin={setOrigin} rotateSel={rotateSel} flipSel={flipSel} goSchematic={goSchematic} onProbe={onProbe}
             setSel={setSel} del={del} mea={mea} setMea={setMea} m={mz} insertMeander={insertMeander} newNet={newNet} setNewNet={setNewNet} makeNet={makeNet} />
           <SettingsPanel viaSize={viaSize} setViaSize={setViaSize} pgap={pgap} setPgap={setPgap} />
-        </> : prefs.tab === 'nets' ? <NetPanel board={board} rules={check.rules} airwires={check.airwires} hi={hi} selNet={pickNet}
+        </> : prefs.tab === 'nets' ? <NetPanel board={board} rules={check.rules} airwires={check.airwires} failed={!!check.failed} hi={hi} selNet={pickNet}
           onHighlight={(n, show = true) => { setHi(n); setPreviewColor(null); if (n && show) { focusNet(n); flash({ tracks: board.tracks.flatMap((t, i) => t.net === n ? [i] : []), vias: board.vias.flatMap((v, i) => v.net === n ? [i] : []) }, false) } }} onSelectNet={selectNet} onRoute={n => autoNet([n])}
           onRules={r => onChange({ ...board, rules: r }, { view: true })} onPreview={setPreviewColor} goView={goView} />
         : <>
@@ -830,13 +831,13 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
           onChange={e => setTextAt({ ...textAt, text: e.target.value })} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') placeTyped(); else if (e.key === 'Escape') { typed.current = textAt.at; setTextAt(null) } }} onBlur={placeTyped} />}
       </div>
       <StatusLine board={board} tool={tool} placing={!!placing} picked={picks.length} openProps={() => { setTab('props'); setPanelOpen(true) }} hint={tool === 'select' && !placing ? hint : ''} info={info} hiddenText={lostText} openView={() => { setTab('view'); setPanelOpen(true) }}
-        active={active} grid={grid} coords={coords} open={check.airwires.length} jump={jump} dirty={dirty} savePath={savePath} />
+        active={active} grid={grid} coords={coords} open={check.airwires.length} failed={!!check.failed} jump={jump} dirty={dirty} savePath={savePath} />
       </div>
       <aside className="le-side" data-help="layout">
         {tool === 'sketch' && skt.panel}
 
         <h3 data-help="layout-drc">Regelprüfung</h3>
-        {raw ? <div className="advice"><b>Zwischenstand, nicht geprüft</b>Claude arbeitet gerade daran. Geprüft wird, sobald der Schritt fertig ist.</div> : <DrcList drc={check} focus={focus} board={board} onChange={b => onChange(b, { view: true })} />}
+        {raw ? <div className="advice"><b>Zwischenstand, nicht geprüft</b>Claude arbeitet gerade daran. Geprüft wird, sobald der Schritt fertig ist.</div> : check.failed ? <NotChecked why={check.failed} board={board} onChange={b => { setSel([]); onChange(b) }} /> : <DrcList drc={check} focus={focus} board={board} onChange={b => onChange(b, { view: true })} />}
         <RulesEditor board={board} rules={check.rules} onChange={rules => onChange({ ...board, rules }, { view: colorsOnly(check.rules, rules) })} />
         <LoadPanel board={board} onChange={onChange} check={check} loads={loads} cur={cur} setCur={setCur} dT={dT} setDT={setDT} curInfo={curInfo} setCurInfo={setCurInfo} netName={netName} netOptions={netOptions}
           pickTool={pickTool} labs={labs} setSelPour={setSelPour} setSel={setSel} focus={focus} widen={widen} openCalc={openCalc} selNets={selNets} />

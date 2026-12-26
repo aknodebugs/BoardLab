@@ -184,6 +184,7 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     const warmup = server.kind === 'ollama' ? async () => { await localFetch(fetch, server.base + '/api/generate', { method: 'POST', body: JSON.stringify({ model: pick.model, prompt: '', keep_alive: '30m' }), signal: ctl.signal }).then(r => r.text()).catch(() => '') } : undefined
     void tune({ server, model: pick.model, system: LOCAL_PROMPT(), signal: ctl.signal, ...(hw ? { hardware: hw } : {}), ...(warmup ? { warmup } : {}) }, emit)
       .then(t => { if (t) saveTuning(key, t) })
+      .catch((e: Error) => { console.error('Einlernen:', e); if (job.last) emit({ ...job.last, state: 'fehler', message: `Das Ergebnis des Einlernens ließ sich nicht speichern: ${e.message || 'unbekannter Fehler'}` }) })
       .finally(() => { if (tuning === job) ctl.abort() })
     return { ok: true }
   })

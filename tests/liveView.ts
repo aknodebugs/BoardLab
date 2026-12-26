@@ -3,7 +3,7 @@
 import './fixtures/heim'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { connect } from 'node:net'
+import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { loadProject } from '../src/core/edit/project'
@@ -56,6 +56,13 @@ for (const p of ['\\\\rechner\\pipe\\boardlab-' + 'a'.repeat(24), '/etc/passwd',
 writeFileSync(fake, 'kaputt'); new LiveSender(evil, () => { failed++ }).look()
 writeFileSync(fake, JSON.stringify({ pipe, key })); const stale = new LiveSender(evil, () => { failed++ }); stale.look(); await wait(200); stale.look()
 ok(true, 'fremde Adressen, kaputte und veraltete Anmeldung: still übergangen')
+if (process.platform === 'win32') { // Am anderen Ende antwortet etwas anderes als BoardLab: kein Stand geht hinaus
+  const p = '\\\\.\\pipe\\boardlab-' + 'b'.repeat(24), got: string[] = []; let hello = 0
+  const odd = createServer(s => { s.on('error', () => undefined); s.on('data', d => { got.push(String(d)); if (!hello++) s.write('nein\n') }) }); await new Promise<void>(r => odd.listen(p, () => r()))
+  writeFileSync(fake, JSON.stringify({ pipe: p, key: 'x' })); let on = 0; const l = new LiveSender(evil, () => { on++ }); l.look(); await until(() => hello > 0 && !l.tries)
+  l.board({ doc: 1, name: 'geheim', parts: 1, text: '{}' }); await wait(50)
+  ok(on === 0 && !l.tries && !l.watched && got.length === 1 && !got[0].includes('geheim'), 'falsche Antwort auf die Anmeldung: getrennt, nichts verschickt'); odd.close()
+}
 
 console.log('Schritt zum Werkzeug')
 const parts = { footprints: [1] }, none = { footprints: [] }

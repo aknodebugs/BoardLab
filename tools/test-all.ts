@@ -146,6 +146,8 @@ async function main(args: string[]) {
   }
   const slow = [...results].sort((a, b) => b.ms - a.ms).slice(0, 5).map(r => `${r.name} ${(r.ms / 1000).toFixed(0)} s`).join(', ')
   const full = results.length - bad.length - whole.length - partial.length
+  // Als Letztes vor dem Ergebnis: Eine Lücke soll niemand überlesen, der nur die letzten Zeilen ansieht
+  if (whole.length || partial.length || skipped.length) console.log(`\n${open.length ? '!!' : '! '} NICHT ALLES GEPRÜFT: ${[skipped.length + whole.length ? `ganz ausgelassen: ${[...skipped, ...whole.map(r => r.name)].join(', ')}` : '', partial.length ? `teilweise: ${partial.map(r => r.name).join(', ')}` : ''].filter(Boolean).join('; ')}${open.length ? `\n!! UNERWARTET, müsste überall laufen: ${open.map(r => r.name).join(', ')}` : ''}`)
   console.log(`\n${results.length - bad.length} von ${results.length + skipped.length} bestanden${full === results.length - bad.length && !skipped.length ? '' : `, davon ${full} vollständig`}; in ${((Date.now() - t0) / 1000).toFixed(0)} s. Langsamste: ${slow}`)
   if (jsonOut) writeFileSync(resolve(process.cwd(), jsonOut), JSON.stringify({ results, skipped, notChecked: { files: [...skipped, ...whole.map(r => r.name)], parts: partial.map(r => ({ name: r.name, skips: r.skips })), unexpected: open.map(r => r.name) } }, null, 2))
   process.exit(bad.length || strict && open.length ? 1 : 0)

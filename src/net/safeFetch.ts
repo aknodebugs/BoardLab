@@ -119,7 +119,7 @@ async function collect(r: IncomingMessage, max: number, host: string): Promise<U
 }
 
 /** Antwort von fetch bis max Byte einlesen – auch ohne Content-Length bleibt der Speicher begrenzt. */
-export async function readCapped(r: Response, max: number, what: string): Promise<Uint8Array> {
+export async function readCapped(r: Pick<Response, 'headers' | 'body'>, max: number, what: string): Promise<Uint8Array> {
   const big = () => refuse(`${what} ist unerwartet groß (Grenze: ${max < 1e6 ? `${Math.round(max / 1e3)} kB` : `${Math.round(max / 1e6)} MB`})`, 413)
   if (Number(r.headers.get('content-length') ?? 0) > max) { await r.body?.cancel().catch(() => undefined); throw big() }
   const parts: Uint8Array[] = []

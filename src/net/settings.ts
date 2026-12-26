@@ -40,7 +40,7 @@ export function updateSettings(file: string, change: (s: Settings) => void): Set
     rmSync(tmp, { force: true })
     // Platte voll oder defekt: Direkt geschrieben bliebe von den bisherigen Einstellungen (samt Zugangsdaten) nur ein Bruchstück
     if (!whole && !/^(EACCES|EPERM|EBUSY)$/.test((e as NodeJS.ErrnoException).code ?? '')) throw e
-    writeFileSync(file, text)   // Tauschen gesperrt (Virenscanner liest gerade) oder Ordner schreibgeschützt: direkt schreiben
+    writeFileSync(file, text, { mode: 0o600 })   // Tauschen gesperrt (Virenscanner liest gerade) oder Ordner schreibgeschützt: direkt schreiben
   }
   return s
 }

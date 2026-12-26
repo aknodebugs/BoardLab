@@ -1,8 +1,9 @@
 // Stückliste & Export → „Dateien": erzeugen, zurücklesen, einzeln oder zusammen speichern, fertige Pakete prüfen, Freigabebündel.
 // Gerechnet wird in packageWorker.ts; hier stehen nur Ergebnisse. Jedes Ergebnis merkt sich den Stand der Platine, zu dem es gehört.
+import { brokenParts, exportBlockers } from './safeDrc'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Board } from '@core/model'
-import { fabBlockers, fabOptionsFor } from '@core/export/gerber'
+import { fabOptionsFor } from '@core/export/gerber'
 import { neededRoles, type RefCompare } from '@core/export/verify'
 import type { PackageCheck } from '@core/export/packageCheck'
 import type { StepExportInput } from '@core/export/step'
@@ -13,6 +14,7 @@ import { FileList, PreviewDialog, saveBytes, type FileMark } from './fileList'
 import { countChecks, PackageChecks } from './packageCheckPanel'
 import type { Built, PackJob, PackResult, Preview, Titles } from './packageWorker'
 import { saveFile } from './platform'
+import { Asked } from './workerJob'
 import { fmt } from './util'
 
 /** Diese Angaben ändern nichts an den erzeugten Dateien */
@@ -49,36 +51,35 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
   const [built, setBuilt] = useState<Kept | null>(() => kept && kept.name === board.name && kept.built.base.copperLayers.length === board.copperLayers.length ? kept.built : null)
   const [busy, setBusy] = useState(''), [err, setErr] = useState(''), [note, setNote] = useState('')
   const [pack, setPack] = useState<{ name: string; base: Board; checks?: PackageCheck[]; diff?: { rev: string; date: string; lines: string[] } } | null>(null)
-  const [cmp, setCmp] = useState<{ base: Board; list: RefCompare[] } | null>(null)
+  const [cmp, setCmp] = useState<{ base: Board; list: RefCompare[]; skipped: { name: string; why: string }[] } | null>(null)
   const [prev, setPrev] = useState<{ name: string; label: string; view?: Preview; error?: string } | null>(null)
   const [clash, setClash] = useState<Bundle | null>(null)
   const tb = board.titleBlock, vars = board.textVars ?? {}
   const [rev, setRev] = useState(() => tb?.rev ?? board.release?.rev ?? vars.REVISION ?? vars.REV ?? 'A')
   useEffect(() => { if (tb?.rev) setRev(tb.rev) }, [tb?.rev])
   const [project, setProject] = useState(tb?.title ?? board.name), [author, setAuthor] = useState(tb?.author ?? '')
-  const now = useNow({ board, onChange }), worker = useRef<Worker | null>(null), wait = useRef<Map<PackResult['op'], (r: PackResult) => void>>(new Map())
+  const now = useNow({ board, onChange }), worker = useRef<Worker | null>(null), wait = useRef(new Asked<PackResult>())
   const stop = () => { worker.current?.terminate(); worker.current = null; wait.current.clear() }
   const live = useRef(built); live.current = built
   useEffect(() => {
     // Ergebnis von vorhin: Rechner wieder übernehmen, sonst nichts Altes liegen lassen
     if (kept) { if (built) { listen(worker.current = kept.worker); onChecks?.({ checks: built.contents, base: built.base }) } else kept.worker.terminate(); kept = null }
-    return () => { const w = worker.current; if (w && live.current && !wait.current.size) { w.onmessage = w.onerror = null; kept = { built: live.current, worker: w, name: live.current.base.name }; worker.current = null } else stop() }
+    return () => { const w = worker.current; if (w && live.current && !wait.current.size) { w.onmessage = w.onerror = w.onmessageerror = null; kept = { built: live.current, worker: w, name: live.current.base.name }; worker.current = null } else stop() }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const titles = (r = rev): Titles => ({ rev: r.trim(), project: project.trim(), author: author.trim() })
 
   /** Auftrag an den Hintergrund; die Antwort kommt nur an, wenn inzwischen kein neuerer Auftrag alles ersetzt hat */
   const ask = <K extends PackResult['op']>(job: PackJob | { op: 'file'; name: string }, op: K, done: (r: Extract<PackResult, { op: K }>) => void, fail?: (t: string) => void) => {
     if (!worker.current) listen(worker.current = new Worker(new URL('./packageWorker.ts', import.meta.url), { type: 'module' }))
-    wait.current.set(op, r => { if (r.op === 'error') { setBusy(''); (fail ?? setErr)(r.error) } else done(r as Extract<PackResult, { op: K }>) })
-    worker.current!.postMessage(job)
+    // Dateien zum Speichern kommen alle an, sonst zählt je Art nur der jüngste Auftrag
+    const w = worker.current!, bad = (t: string) => { setBusy(''); (fail ?? setErr)(t) }
+    const id = wait.current.add(op, r => { if (r.op === 'error') bad(r.error); else done(r as Extract<PackResult, { op: K }>) }, op === 'file')
+    try { w.postMessage({ ...job, id }) } catch (e) { wait.current.answer(id, { op: 'error', of: op as PackJob['op'], error: `Der Auftrag ließ sich nicht übergeben: ${errText(e)}` }) }
   }
   function listen(w: Worker) {
-      w.onmessage = (e: MessageEvent<PackResult>) => {
-        const r = e.data, key = r.op === 'error' ? r.of : r.op, f = wait.current.get(key)
-        if (worker.current !== w || !f) return
-        wait.current.delete(key); f(r)
-      }
-      w.onerror = e => { if (worker.current !== w) return; stop(); setBusy(''); setErr(`Abgebrochen: ${e.message || 'Die Rechnung im Hintergrund ist gescheitert.'}`); setBuilt(null); onChecks?.(null) }
+      w.onmessage = (e: MessageEvent<PackResult & { id: number }>) => { if (worker.current === w) wait.current.answer(e.data.id, e.data) }
+      const dead = (why: string) => { if (worker.current !== w) return; stop(); setBusy(''); setErr(`Abgebrochen: ${why || 'Die Rechnung im Hintergrund ist gescheitert.'}`); setBuilt(null); onChecks?.(null) }
+      w.onerror = e => dead(e.message); w.onmessageerror = () => dead('Die Antwort aus dem Hintergrund kam beschädigt an.')
   }
   const build = () => {
     if (mask === undefined) return
@@ -98,12 +99,12 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
   const stale = !!built && (!sameForFab(built.base, board) || built.mask !== mask)
   const off = busy ? 'Bitte warten' : !built ? 'Erst erzeugen' : stale ? 'Die Platine wurde seitdem geändert – erst neu erzeugen' : undefined
   const offPack = off ?? (built!.blockers.length ? 'Der Export ist gesperrt' : built!.ok ? undefined : 'Mindestens eine Datei passt nicht zur Platine')
-  const blockers = useMemo(() => fabBlockers(board), [board]), n = built ? countChecks(built.contents) : null
+  const blockers = useMemo(() => exportBlockers(board), [board]), broken = useMemo(() => brokenParts(board).length > 0, [board]), n = built ? countChecks(built.contents) : null
 
   const put = async (name: string, data: Uint8Array) => { try { const ok = await saveBytes(name, data); if (ok) setNote(`Gespeichert: ${name}`); return ok } catch (e) { setErr('Speichern fehlgeschlagen: ' + errText(e)); return false } }
   const saveOne = (names: string[]) => {
     const [name, ...rest] = names; if (!name || off) return
-    ask({ op: 'file', name }, 'file', async r => { if (await put(name, r.data)) saveOne(rest) })
+    ask({ op: 'file', name }, 'file', async r => { if (await put(r.name, r.data)) saveOne(rest) })
   }
   const view = (name: string, label: string) => { setPrev({ name, label }); ask({ op: 'preview', name }, 'preview', r => setPrev(p => p?.name === r.name ? { ...p, view: r.view } : p), t => setPrev(p => p && { ...p, error: t })) }
   const keepBundle = async (b: Bundle) => {
@@ -128,7 +129,7 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
   const compare = async (list: File[]) => {
     if (!list.length) return
     const base = board; setErr(''); setCmp(null); setBusy('Vergleiche mit den Referenzdateien …')
-    try { const refs = await Promise.all(list.map(async f => ({ name: f.name, text: new TextDecoder('latin1').decode(await f.arrayBuffer()) }))); if (now.current) ask({ op: 'compare', board: base, refs }, 'compare', r => { setBusy(''); setCmp({ base, list: r.list }) }) }
+    try { const refs = await Promise.all(list.map(async f => ({ name: f.name, text: new TextDecoder('latin1').decode(await f.arrayBuffer()) }))); if (now.current) ask({ op: 'compare', board: base, refs }, 'compare', r => { setBusy(''); setCmp({ base, list: r.list, skipped: r.skipped }) }) }
     catch (e) { setBusy(''); setErr('Die Referenzdateien ließen sich nicht lesen. ' + errText(e)) }
   }
   const moreCase = board.case && go ? <button className="link" onClick={() => go('case')}>Zum Gehäuse</button> : go ? <button className="link" onClick={() => go('case')}>Gehäuse anlegen</button> : undefined
@@ -138,7 +139,7 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
     <h2>Dateien für die Fertigung <small>{head[0]}</small></h2>
     {blockers.map((b, i) => <div key={i} className="advice err"><b>Export gesperrt</b>{b}{go && <> <button className="link" onClick={() => go('layout')}>Zum Layout</button></>}</div>)}
     <div className="row">
-      <button className="primary" disabled={!!busy || mask === undefined} onClick={build}>{built ? 'Neu erzeugen und prüfen' : 'Dateien erzeugen und prüfen'}</button>
+      <button className="primary" disabled={!!busy || mask === undefined || broken} onClick={build}>{built ? 'Neu erzeugen und prüfen' : 'Dateien erzeugen und prüfen'}</button>
       <button disabled={!!offPack} title={offPack ?? 'Gerber, Bohrdaten, Netzliste, Stückliste und Bestückungsliste in einem ZIP'} onClick={() => built && void put(`${releaseName(board, rev.trim())}_Fertigung.zip`, built.zip)}>Alle als ZIP</button>
       {board.waivers?.length ? <button title="Freigegebene Warnungen mit Begründung als Markdown – zum Ablegen neben den Fertigungsdaten" onClick={() => void saveFile(`${board.name}_Freigaben.md`, waiverMarkdown(board)).catch(e => setErr('Speichern fehlgeschlagen: ' + errText(e)))}>Freigaben ({board.waivers.length})</button> : null}
     </div>
@@ -181,6 +182,7 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
       <div className="row"><FileButton label="Gerber-Dateien wählen …" multiple off={!!busy} title="Dateien, die das Layoutprogramm für dieselbe Platine erzeugt hat" pick={l => void compare(l)} /></div>
       <p className="hint">Legt die Dateien deines Layoutprogramms über den eigenen Export und zeigt je Lage die Übereinstimmung. Beide müssen vom selben Stand stammen, sonst zeigt sich genau das als Abweichung. Der Bestückungsdruck sieht anders aus, weil BoardLab eine eigene Strichschrift benutzt.</p>
       {cmp && !sameForFab(cmp.base, board) && <p className="hint stale">Verglichen mit einem früheren Stand der Platine.</p>}
+      {cmp && cmp.skipped.length > 0 && <div className="advice"><b>Nicht geprüft: {cmp.skipped.length} {cmp.skipped.length === 1 ? 'Datei' : 'Dateien'}</b>{cmp.skipped.map((x, i) => <div key={i}>{x.name}: {x.why}</div>)}</div>}
       {cmp && (cmp.list.length ? <table className="tbl"><thead><tr><th>Lage</th><th>gleich</th><th>Befund</th></tr></thead><tbody>{cmp.list.map(c => <tr key={c.layer}><td><b>{c.layer}</b><div className="sub">{c.refFile}</div></td>
         <td><span className={`chip ${c.blobs === 0 ? 'ok' : c.agreement > 0.9 ? 'warn' : 'error'}`}>{fmt(c.agreement * 100, 2)} %</span></td>
         <td>{c.note}{c.box ? ` (x ${fmt(c.box.x0)}…${fmt(c.box.x1)} / y ${fmt(c.box.y0)}…${fmt(c.box.y1)} mm, ${c.blobs} Stelle${c.blobs === 1 ? '' : 'n'})` : ''}</td></tr>)}</tbody></table>

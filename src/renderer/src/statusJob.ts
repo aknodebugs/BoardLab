@@ -1,7 +1,8 @@
 // Die vier Häkchen über der Ansicht und die Punkte in der Schrittleiste: Beide kommen aus derselben Zählung, damit nie zwei
 // verschiedene Urteile zu sehen sind. Gerechnet wird in einem Hintergrund-Thread; ist er noch beschäftigt, wartet nur der
 // jüngste Stand. Startet der Thread nicht, rechnet das Fenster selbst.
-import { runDrc, DRC_LABEL, DRC_ORDER, type DrcKind, type Violation } from '@core/drc'
+import { safeDrc } from './safeDrc'
+import { DRC_LABEL, DRC_ORDER, type DrcKind, type Violation } from '@core/drc'
 import { dfmReport } from '@core/dfm/findings'
 import { DFM_LABEL } from '@core/dfm'
 import type { Board, Vec2 } from '@core/model'
@@ -24,7 +25,7 @@ export interface Mark {
   rows: MarkRow[]; more: number
 }
 /** Fehler und Warnungen je Bereich (Punkte der Schrittleiste) und die vier Häkchen */
-export interface StepCounts { drc: [number, number]; review: [number, number]; circuit: [number, number]; dfm: [number, number]; marks: Mark[] }
+export interface StepCounts { drc: [number, number]; review: [number, number]; circuit: [number, number]; dfm: [number, number]; marks: Mark[]; /** Grund, warum gar nicht geprüft werden konnte */ failed?: string }
 
 /** Befunde der Regelprüfung, die an der Fertigung hängen: Bohren, Fräsen, Lötstopp, Paste und Druck. Der Rest sind Regeln. */
 const FAB_KINDS = new Set<DrcKind>(['via', 'ring', 'drill', 'holes', 'holeCu', 'edge', 'outside', 'mask', 'paste', 'silk', 'board'])
@@ -42,7 +43,12 @@ function mark(id: MarkId, rows: MarkRow[], o: { waived: number; ok: string; open
 
 export function stepCounts(board: Board): StepCounts {
   const n = (l: { severity: string }[]): [number, number] => [l.filter(x => x.severity === 'error').length, l.filter(x => x.severity === 'warn').length]
-  const drc = runDrc(board), rv = designReviewSplit(board), dfm = dfmReport(board, drc), erc = splitWaived(ercIssues(board), board.waivers, ercWaivable)
+  const drc = safeDrc(board)
+  if (drc.failed) {
+    const no = (id: MarkId): Mark => ({ id, state: 'bad', errors: 1, warns: 0, unknown: 0, waived: 0, text: 'Nicht geprüft', rows: [{ sev: 'error', title: 'Nicht geprüft', detail: drc.failed }], more: 0 })
+    return { failed: drc.failed, drc: [1, 0], review: [0, 0], circuit: [0, 0], dfm: [0, 0], marks: (['conn', 'circuit', 'rules', 'fab'] as MarkId[]).map(no) }
+  }
+  const rv = designReviewSplit(board), dfm = dfmReport(board, drc), erc = splitWaived(ercIssues(board), board.waivers, ercWaivable)
   const row = (v: Violation): MarkRow => ({ sev: v.severity, title: v.text, detail: DRC_LABEL[v.kind], at: v.at, ...(v.refs?.[0] ? { ref: v.refs[0] } : {}) })
   const by = (ok: (k: DrcKind) => boolean) => drc.violations.filter(v => ok(v.kind)).sort((a, b) => DRC_ORDER.indexOf(a.kind) - DRC_ORDER.indexOf(b.kind)).map(row)
   const freed = (ok: (k: DrcKind) => boolean) => drc.waived.filter(w => ok(w.item.kind)).length

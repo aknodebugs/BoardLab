@@ -1,11 +1,12 @@
 // Schritt „Prüfung": Befunde aus Regelprüfung, Schaltungsregeln, Bauteilwerten und Wärme an einer Stelle, mit Freigaben.
+import { NotChecked, safeDrc } from './safeDrc'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as Keys } from 'react'
 import type { Board } from '@core/model'
 import type { PartLibrary } from '@core/parts/resolve'
 import { partChecks } from '@core/parts/partChecks'
 import type { ThermalResult } from '@core/thermal/solver'
 import { runChecks, netStats, type Finding } from '@core/checks'
-import { runDrc, drcWaivable } from '@core/drc'
+import { drcWaivable } from '@core/drc'
 import { alikeFindings, sortFindings, groupFindings } from '@core/checkList'
 import { dfmReport, dfmFindings, type DfmFinding } from '@core/dfm/findings'
 import { coveredByReview } from '@core/review/derating'
@@ -21,7 +22,7 @@ import { CritiqueCard, QualityBars, VerdictDetails, VerdictHead } from './verdic
 import type { VerdictRun } from './verdictJob'
 import './viewPanel.css'
 import { tjState } from './thermalText'
-import { fmt } from './util'
+import { fmt, typing } from './util'
 import type { Pkgs } from './panelParts'
 
 const SEV: Record<Finding['severity'], string> = { error: 'Fehler', warn: 'Warnung', info: 'Hinweis', ok: 'In Ordnung' }
@@ -34,16 +35,21 @@ const TABS: { k: ChecksTab; label: string; title: string; help: string }[] = [
 let lastTab: ChecksTab = 'urteil'
 /** Reiter vorwählen, bevor der Schritt aufgeht (Karten der Kopfleiste, Bestellansicht) */
 export const openChecksTab = (t: ChecksTab) => { lastTab = t; window.dispatchEvent(new CustomEvent('boardlab:checks-tab')) }
-export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow, onChange, stale, verdict, flow, marks, setMarks, onVolts }: { board: Board; result: ThermalResult | null; pkgs: Pkgs; lib: PartLibrary; powers: Record<string, number>; extra: Finding[]; onShow?(f: Finding): void
+export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, onShow, onChange, stale, verdict, flow, marks, setMarks, onVolts }: { board: Board; result: ThermalResult | null; pkgs: Pkgs; lib: PartLibrary; powers: Record<string, number>; extra: Finding[]; onShow?(f: Finding): void
   /** Gesamturteil (verdictJob.ts), Nummern der Kritik im Layout, Netzspannungen eintragen */
   /** wechselt, wenn der Hintergrund die Stromverteilung fertig hat (runChecks nutzt sie) */ flow?: unknown
   verdict: VerdictRun; marks: boolean; setMarks(on: boolean): void; onVolts?(): void
   /** Projekt ändern (Freigaben); fehlt es, gibt es keine Knöpfe zum Freigeben */
   onChange?(b: Board): void
+  /** Platine selbst ändern (unbrauchbare Teile löschen) */
+  onFix?(b: Board): void
   /** Rechenergebnisse, die eine Änderung verworfen hat: „veraltet – neu rechnen" statt „fehlt noch" */
   stale?: { thermal?: boolean; emc?: boolean } }) {
   const data = useMemo(() => {
-    const drc = runDrc(board), rv = designReviewSplit(board), dfm = dfmReport(board, drc)
+    const drc = safeDrc(board)
+    // Ohne Regelprüfung wäre jede weitere Zahl hier halb: ein Fehler mit dem Grund, sonst nichts
+    if (drc.failed) return { failed: drc.failed, findings: [{ severity: 'error', category: 'Daten', title: 'Platine nicht geprüft', detail: drc.failed } as CheckRow], waived: [], entries: [] }
+    const rv = designReviewSplit(board), dfm = dfmReport(board, drc)
     const gen: CheckRow[] = [...extra.filter(x => x.severity !== 'ok'), ...partChecks(board, pkgs, lib, powers), ...runChecks(board, drc)]
     if (result) for (const p of result.parts) {
       if (p.steadyJunction > p.tMax) gen.unshift({ severity: 'error', category: 'Thermik', title: `${p.ref} wird zu heiß: ${fmt(p.steadyJunction, 0)} °C`, detail: `Grenze ${p.tMax} °C bei ${fmt(p.power, 2)} W. Kühlkörper, mehr Kupfer oder Lüfter nötig.`, refs: [p.ref] })
@@ -68,7 +74,7 @@ export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow, o
       ...dfm.waived.map(x => ({ title: x.item.title, detail: undefined as string | undefined, waiver: x.waiver }))
     ]
     const entries = waiverEntries(board, { check: own.map(findingWaivable), drc: [...drc.violations, ...drc.waived.map(x => x.item)].map(drcWaivable), review: [...rv.open, ...rv.waived.map(x => x.item)].map(reviewWaivable) })
-    return { findings: sortFindings(open), waived, entries }
+    return { failed: '', findings: sortFindings(open), waived, entries }
   }, [board, result, pkgs, lib, powers, extra, flow])
   const { findings, waived, entries } = data
   const nets = useMemo(() => netStats(board).filter(n => Number.isFinite(n.minWidth)).sort((a, b) => Number(b.power) - Number(a.power) || a.minWidth - b.minWidth), [board])
@@ -92,18 +98,18 @@ export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow, o
   }
   /** einzelne Stellen eines Fertigungsbefunds */
   const spots = (f: Finding, i: number) => onShow && (f as DfmFinding).spots && <Spots spots={(f as DfmFinding).spots} onShow={s => { setCur(i); onShow({ ...f, at: s.at, refs: s.refs }) }} />
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      if (e.key !== 'F8' || !onShow) return
+  const jump = useRef<(e: KeyboardEvent) => void>(() => undefined)
+  jump.current = e => {
+      // nicht hinter einem offenen Dialog und nicht, während in einem Feld getippt wird (Begründung einer Freigabe)
+      const el = e.target as HTMLElement | null
+      if (e.key !== 'F8' || !onShow || e.defaultPrevented || document.querySelector('.dlgback') || typing(el)) return
       const idx = findings.map((f, i) => where(f) ? i : -1).filter(i => i >= 0)
       if (!idx.length) return
       e.preventDefault()
       const next = e.shiftKey ? [...idx].reverse().find(i => i < cur) ?? idx[idx.length - 1] : idx.find(i => i > cur) ?? idx[0]
       show(next)
-    }
-    window.addEventListener('keydown', on)
-    return () => window.removeEventListener('keydown', on)
-  })
+  }
+  useEffect(() => { const on = (e: KeyboardEvent) => jump.current(e); window.addEventListener('keydown', on); return () => window.removeEventListener('keydown', on) }, [])
   return (
     <>
       <div className="vptabs" role="tablist" aria-label="Prüfung" ref={bar} onKeyDown={keys}>{TABS.map(t => <button key={t.k} role="tab" data-help={t.help} aria-selected={tab === t.k} tabIndex={tab === t.k ? 0 : -1} className={tab === t.k ? 'on' : ''} title={`${t.title} (Pfeiltasten links und rechts)`} onClick={() => setTab(t.k)}>{t.label}</button>)}</div>
@@ -117,13 +123,14 @@ export function ChecksPanel({ board, result, pkgs, lib, powers, extra, onShow, o
       {tab === 'chips' && <ChipCard board={board} onShow={onShow} />}
       {tab === 'befunde' && <>
       <h2>Prüfergebnis</h2>
-      <div className="cards">
+      {data.failed && <NotChecked why={data.failed} board={board} onChange={onFix} />}
+      {!data.failed && <div className="cards">
         <div className={`stat ${count('error') ? 'error' : 'ok'}`}><b>{count('error')}</b><span>Fehler</span></div>
         <div className={`stat ${count('warn') ? 'warn' : 'ok'}`}><b>{count('warn')}</b><span>Warnungen</span></div>
         <div className="stat"><b>{count('info')}</b><span>Hinweise</span></div>
         {notChecked > 0 && <div className="stat" title="Dafür fehlt eine Angabe. Das zählt nicht als in Ordnung."><b>{notChecked}</b><span>nicht geprüft</span></div>}
         {waived.length > 0 && <div className="stat"><b>{waived.length}</b><span>freigegeben</span></div>}
-      </div>
+      </div>}
       <p className="hint">Diese Prüfung rechnet nach jeder Änderung sofort neu – Fehler blockieren immer, Warnungen lassen sich einzeln mit Begründung freigeben.</p>
       {!extra.length && (stale?.emc
         ? <p className="hint stale">EMV-Befunde veraltet – die Platine wurde geändert. Im Schritt „EMV" neu analysieren.</p>

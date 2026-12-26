@@ -1536,3 +1536,7 @@ aside details.fold { overflow-x: auto; }
 .layoutview aside .list.checks .item span { white-space: normal; }
 /* „je Platine" steht schmal nur in der Übersicht darüber: Menge und Stückpreis bleiben in der Zeile */
 @media (max-width: 1300px) { aside table.tbl.bom:not(.opt) :is(thead th, tbody td):nth-child(4), aside table.tbl.bom:not(.opt) tfoot td:nth-child(3) { display: none; } aside table.tbl.bom:not(.opt) td:first-child { width: 20px; } aside table.tbl.bom:not(.opt) th:first-child { font-size: 0; } }
+/* Ansicht wird nachgeladen (later.tsx): erst nach einem Moment zeigen, meist ist sie sofort da */
+.laterbox { position: fixed; left: 50%; top: 40%; transform: translateX(-50%); z-index: 55; max-width: 380px; padding: 10px 16px; font-size: 13px; color: var(--text); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: 0 6px 24px var(--shadow-c); animation: laterin 0s .25s both; }
+.laterbox.bad { animation: none; border-color: var(--error); } .laterbox p { margin: 6px 0; } .laterbox .sub { overflow-wrap: anywhere; }
+@keyframes laterin { from { visibility: hidden; } to { visibility: visible; } }

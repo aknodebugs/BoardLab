@@ -111,7 +111,7 @@ const main = async () => {
   ok('why' in big && big.use === 3.45, 'zu groß: abgelehnt, das Höchste wird vorgeschlagen')
 
   console.log('Eigene Bauteile: Name')
-  ok(savePlan('SOIC8', 'soic8', ['soic8']).replaces === undefined && savePlan('SOIC8', 'soic8', ['soic8']).drop === 'soic8', 'nur die Schreibweise geändert: kein fremdes Bauteil betroffen')
+  ok(savePlan('SOIC8', 'soic8', ['soic8']).replaces === undefined && savePlan('SOIC8', 'soic8', ['soic8']).drop === undefined && savePlan('SOIC-8', 'soic8', ['soic8']).drop === 'soic8', 'nur die Schreibweise geändert: kein fremdes Bauteil betroffen, und gelöscht wird nichts')
   ok(savePlan('SOIC8', '', ['soic8']).replaces === 'soic8' && savePlan('SOIC8', 'DIP8', ['DIP8', 'soic8']).replaces === 'soic8', 'neues oder umbenanntes auf vorhandenen Namen in anderer Schreibweise: vorher fragen')
   ok(!savePlan('X1', 'X1', ['X1', 'X2']).replaces && !savePlan('X1', 'X1', ['X1']).drop && savePlan('X2', 'X1', ['X1', 'X2']).replaces === 'X2', 'unverändert speichern fragt nicht, auf ein anderes umbenennen schon')
   ok(landed('SOIC8', ['SOIC8']) && !landed('SOIC8', ['soic8']), 'gespeichert ist es erst, wenn es in der Liste steht')

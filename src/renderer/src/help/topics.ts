@@ -1296,7 +1296,7 @@ export const TOPICS: HelpTopic[] = [
         '**Platine**: Langlöcher und Randbohrungen, Kupfer an Kante und V-Nut, spitze Winkel, Bohrung im Verhältnis zur Dicke, Nutzen und Passermarken.'
       ] },
       { list: [
-        'Bei einer V-Nut braucht JLCPCB 0,4 mm Abstand zum Kupfer, an gefrästen Kanten 0,2 mm.',
+        'Bei einer V-Nut braucht JLCPCB 0,4 mm Abstand zum Kupfer, an gefrästen Kanten 0,2 mm. Reicht nur ein **Pad** näher heran, steht das als eigener Befund da: Bei Randsteckern und halben Bohrungen ist es gewollt und lässt sich freigeben.',
         'Vias im Pad müssen bei zwei und vier Lagen gefüllt bestellt werden, das kostet extra. Ab sechs Lagen füllt JLCPCB sie serienmäßig.',
         'Der Steg im Lötstopp muss bei schwarzem und weißem Lack 0,13 mm breit sein, sonst 0,10 mm.'
       ] },

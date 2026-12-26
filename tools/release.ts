@@ -22,7 +22,7 @@ import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_API, DEFAULT_REPO, LEGACY_REPO, MANIFEST_NAME, setupName } from '../src/update/core'
-import { bundleName, changesOf, draftState, releaseArgs, sameBuild, seenByApp, type Built, type ReleaseArgs } from '../src/update/release'
+import { bundleName, changesOf, draftState, releaseArgs, sameBuild, seenByApp, tagCommit, type Built, type ReleaseArgs } from '../src/update/release'
 import { kernelsOutdated } from './build-wasm'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -45,7 +45,9 @@ const { version, pre, dry, tests } = given
 step(dry ? 'Vorprüfung (Probelauf)' : 'Vorprüfung')
 const tag = 'v' + version
 const head = sh('git', ['rev-parse', 'HEAD'])
-const tagAt = trySh('git', ['rev-list', '-n', '1', tag])
+const askTag = () => tagCommit(spawnSync('git', ['rev-parse', '-q', '--verify', `refs/tags/${tag}^{commit}`], { cwd: root, encoding: 'utf8' }))
+let tagAt: string | null
+try { tagAt = askTag() } catch (e) { fail(`Ob es den Tag ${tag} schon gibt, ließ sich nicht feststellen: ${(e as Error).message}`) }
 // Fortsetzen: Tag gibt es schon, er zeigt auf den aktuellen Commit und der hat die Version
 const resume = !!tagAt && tagAt === head && pkg.version === version
 if (tagAt && !resume) fail(`Den Tag ${tag} gibt es schon (auf ${tagAt.slice(0, 8)}, aktuell ${head.slice(0, 8)}). Neue Nummer nehmen – oder, falls er versehentlich entstand: git tag -d ${tag}`)
@@ -152,7 +154,9 @@ try {
     trySh('git', ['reset', '-q', '--', ...versionFiles, ...(changelogStaged ? [] : ['CHANGELOG.md'])])
     fail(`Commit hat nicht geklappt: ${msg}\n  Nichts eingecheckt, kein Tag. Ursache beheben, dann erneut: ${again}`)
   }
-  if (trySh('git', ['rev-list', '-n', '1', tag]) === null) fail(`Tag anlegen hat nicht geklappt: ${msg}\n  Der Commit „BoardLab ${version}" ist da. Ursache beheben, dann erneut: ${again}`)
+  let there: string | null = null
+  try { there = askTag() } catch (e) { fail(`Commit oder Tag hat nicht geklappt: ${msg}\n  Ob es den Tag ${tag} gibt, ließ sich nicht feststellen (${(e as Error).message}). Bitte mit git tag nachsehen.`) }
+  if (there === null) fail(`Tag anlegen hat nicht geklappt: ${msg}\n  Der Commit „BoardLab ${version}" ist da. Ursache beheben, dann erneut: ${again}`)
   fail(`push hat nicht geklappt: ${msg}\n  Danach von Hand: git push origin main && git push origin ${tag}\n  und dann: ${again} (setzt fort)`)
 }
 

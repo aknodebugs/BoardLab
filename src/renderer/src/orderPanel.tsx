@@ -1,3 +1,4 @@
+import { brokenParts, exportBlockers, NotChecked } from './safeDrc'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { isPin } from '@core/model'
 import type { Board } from '@core/model'
@@ -37,7 +38,11 @@ function Areas({ list }: { list: OrderArea[] }) {
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 /** Bestellampel: eine Zeile Ergebnis, darunter jeder Punkt mit Sprung zur Stelle. */
-export function OrderLight({ board, go, onChange, suggestFiducials, editFields, simChecks, current, files, onFacts }: { /** meldet, was hier abgefragt oder gewählt ist, damit es ins Gesamturteil eingeht */ onFacts?(f: OrderFacts): void; /** gerechnete Ströme aus „Strom & Wärme“ */ current?: OrderExtra['current']; /** Gegenprüfung der erzeugten Fertigungsdateien */ files?: OrderExtra['files']; board: Board; go?(tab: 'layout' | 'measure'): void; onChange?(b: Board): void; /** Ergebnis der Soll/Ist-Prüfungen (Messen → Prüfungen): nicht erfüllte erscheinen als Warnung */ simChecks?: OrderExtra['checks']; /** Passermarken vorschlagen (Bestückungsvorschau zeigt sie) */ suggestFiducials?(): void; editFields?(refs: string[]): void }) {
+export function OrderLight(p: Parameters<typeof OrderCheck>[0]) {
+  const bad = useMemo(() => brokenParts(p.board).length > 0, [p.board])
+  return bad ? <><h2>Bestellampel</h2><NotChecked why={exportBlockers(p.board)[0]} />{p.go && <button className="link" onClick={() => p.go!('layout')}>Zum Layout</button>}</> : <OrderCheck {...p} />
+}
+function OrderCheck({ board, go, onChange, suggestFiducials, editFields, simChecks, current, files, onFacts }: { /** meldet, was hier abgefragt oder gewählt ist, damit es ins Gesamturteil eingeht */ onFacts?(f: OrderFacts): void; /** gerechnete Ströme aus „Strom & Wärme“ */ current?: OrderExtra['current']; /** Gegenprüfung der erzeugten Fertigungsdateien */ files?: OrderExtra['files']; board: Board; go?(tab: 'layout' | 'measure'): void; onChange?(b: Board): void; /** Ergebnis der Soll/Ist-Prüfungen (Messen → Prüfungen): nicht erfüllte erscheinen als Warnung */ simChecks?: OrderExtra['checks']; /** Passermarken vorschlagen (Bestückungsvorschau zeigt sie) */ suggestFiducials?(): void; editFields?(refs: string[]): void }) {
   const [parts, setParts] = useState<Record<string, PartInfo | null> | undefined>()
   const [qty, setQty] = useState(5)
   const [busy, setBusy] = useState('')
@@ -98,7 +103,7 @@ export function OrderLight({ board, go, onChange, suggestFiducials, editFields, 
         <tbody>
           <tr><td>Platine <small>{fmt(est.board.w, 1)} × {fmt(est.board.h, 1)} mm, {est.board.layers} Lagen – {est.board.note}</small></td><td>{usd(est.board.usd)}</td></tr>
           {est.assembly && <tr><td>Bestückung <small>{est.assembly.note}: Einrichten {usd(est.assembly.setup)}, Schablone {usd(est.assembly.stencil)}, {est.assembly.joints} Lötstellen je Platine {usd(est.assembly.jointFee)}</small></td><td>{usd(est.assembly.setup + est.assembly.stencil + est.assembly.jointFee)}</td></tr>}
-          {res.cost && <tr><td>Bauteile <small>{codes.length} Positionen aus der LCSC-Preisstaffel{res.cost.unknown ? `, ${res.cost.unknown} ohne Antwort nicht eingerechnet` : ''}</small></td><td>{usd(res.cost.parts)}</td></tr>}
+          {res.cost && <tr><td>Bauteile <small>{codes.length} Positionen aus der LCSC-Preisstaffel{res.cost.unknown ? `, ${res.cost.unknown} ohne Antwort oder Preis nicht eingerechnet` : ''}</small></td><td>{usd(res.cost.parts)}</td></tr>}
           {res.cost && res.cost.extended > 0 && <tr><td>Rüstpauschale <small>{res.cost.extended} Extended-Teil{res.cost.extended === 1 ? '' : 'e'}, je etwa 3 $</small></td><td>{usd(res.cost.extendedFee)}</td></tr>}
           <tr className="sum"><td>Zusammen für {qty} Platinen <small>{res.cost || !est.assembly ? '' : 'ohne Bauteile – dafür „Bestand und Preise abrufen" · '}je Platine etwa {usd(total / qty)}</small></td><td>{usd(total)}</td></tr>
         </tbody>

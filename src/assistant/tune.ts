@@ -107,6 +107,8 @@ export async function runTask(t: EvalTask, o: RunOptions): Promise<TaskResult & 
     })
     const stop = () => chat.stop()
     o.signal.addEventListener('abort', stop)
+    // schon vor dem Anmelden abgebrochen: Das Ereignis kommt nicht noch einmal
+    if (o.signal.aborted) stop()
     const timer = setTimeout(() => { failed = `nach ${o.limit ?? 180} s abgebrochen`; chat.stop() }, (o.limit ?? 180) * 1000)
     await chat.done
     clearTimeout(timer); o.signal.removeEventListener('abort', stop)

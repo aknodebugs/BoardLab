@@ -1,7 +1,7 @@
+import './allStyles'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { CrashScreen } from './crashScreen'
-import './styles.css'
 import { initKernels } from '@core/native/kernels'
 
 // Rust-Rechenkerne (WebAssembly) im Hauptfenster asynchron laden; bis dahin rechnet BoardLab in TypeScript

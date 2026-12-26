@@ -28,5 +28,6 @@ export function fileContent(name: string, content: string, isDataUrl: boolean): 
   const m = /^data:[^,]*?(;base64)?,/i.exec(content)
   if (!m) throw new Error('Speichern nicht möglich: Der Inhalt ist unvollständig.')
   const data = content.slice(m[0].length)
-  return m[1] ? Buffer.from(data, 'base64') : Buffer.from(decodeURIComponent(data))
+  if (m[1]) return Buffer.from(data, 'base64')
+  try { return Buffer.from(decodeURIComponent(data)) } catch { throw new Error('Speichern nicht möglich: Der Inhalt ist beschädigt (Prozentkodierung).') }
 }

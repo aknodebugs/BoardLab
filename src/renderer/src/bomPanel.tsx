@@ -1,9 +1,10 @@
 // Schritt „Stückliste": Bestellnummern, Preise, günstigere Teile und Fertigungsdaten.
+import { swapSaving } from './swapText'
 import { AssemblyPreview, OrderLight } from './orderPanel'
 import type { OrderFacts } from './verdictJob'
 import type { OrderExtra } from '@core/export/order'
 import type { PackageCheck } from '@core/export/packageCheck'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Board } from '@core/model'
 import { bomLines, cplCheckText, jlcBomCsv, jlcCplCsv } from '@core/export/jlc'
 import { bomPriceSource, codesToAsk, emptyAnswers, fetchOnlinePrices, gapReason, importClasses, onSortiment, priceBom, priceGaps, sortimentLoader, type OnlineAnswers, type Sortiment } from '@core/export/bomPrice'
@@ -57,6 +58,7 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
       setKicadMsg({ ok: r.project && !rep.missing.length, text: `Gespeichert: ${r.name}${r.project ? ` und ${pro} (Entwurfsregeln und Netzklassen). Beide Dateien gehören in denselben Ordner.` : ' ohne Projektdatei – KiCad kennt die Entwurfsregeln und Netzklassen dieser Platine damit nicht.'}${rep.missing.length ? ` Nicht enthalten: ${rep.missing.join('; ')}.` : ''}` })
     } catch (e) { setKicadMsg({ ok: false, text: 'Speichern fehlgeschlagen: ' + ipcMessage(e) }) }
   }
+  const notSaved = (e: unknown) => setKicadMsg({ ok: false, text: 'Speichern fehlgeschlagen: ' + ipcMessage(e) })
   const missing = lines.filter(l => !l.lcsc).length
   // Gegenprüfung der erzeugten Dateien: zählt in der Bestellampel, solange sie zum Stand der Platine gehört
   const [packed, setPacked] = useState<{ checks: readonly PackageCheck[]; base: Board } | null>(null)
@@ -74,7 +76,8 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
   const [stockState, setStockState] = useState<'lädt' | 'da' | 'fehlt'>(() => sortiment.last() ? 'da' : 'lädt')
   // Online-Antworten (JLCPCB gebündelt, dann LCSC) liegen in `answers`; rev zählt Änderungen für die Neuberechnung
   const [rev, setRev] = useState(0)
-  const [priceBusy, setPriceBusy] = useState('')
+  const [priceBusy, setPriceBusy] = useState(''), shown = useRef(true)
+  useEffect(() => { shown.current = true; return () => { shown.current = false } }, [])
   useEffect(() => {
     let on = true
     const load = (again = false) => void sortiment.load(again).then(s => { if (on) { setStock(s); setStockState('da') } })
@@ -97,8 +100,8 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
     const codes = codesToAsk(price, answers, retry)
     if (!codes.length) return
     // Gescheitert heißt: keine verwertbare Antwort (Netz, Server) – die Nummer bleibt offen; erneut nur auf Klick
-    asking = asking.then(() => fetchOnlinePrices(codes, answers, priceIo, setPriceBusy)).catch(() => undefined)
-      .then(() => { setPriceBusy(''); setRev(r => r + 1) })
+    asking = asking.then(() => fetchOnlinePrices(codes, answers, priceIo, t => { if (shown.current) setPriceBusy(t) })).catch(() => undefined)
+      .then(() => { if (!shown.current) return; setPriceBusy(''); setRev(r => r + 1) })
   }, [price])
   // Automatisch: sobald das Sortiment geladen (oder nicht verfügbar) ist, die übrigen Nummern ohne Preis gebündelt abfragen
   const askKey = stockState === 'lädt' ? '' : codesToAsk(price, answers).join(',')
@@ -137,8 +140,9 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
       <div data-help="bom-assembly"><AssemblyPreview board={board} onChange={onChange} fid={onChange ? fid : undefined} /></div>
       <h2>Einzeldateien</h2>
       <div className="row">
-        <button onClick={() => saveFile(`${board.name}_BOM_JLC.csv`, jlcBomCsv(board))}>BOM (CSV)</button>
-        <button onClick={() => saveFile(`${board.name}_CPL_JLC.csv`, jlcCplCsv(board)).then(() => setCplNote(cplCheckText(board)))}>Bestückung / CPL (CSV)</button>
+        <button onClick={() => { setKicadMsg(null); void saveFile(`${board.name}_BOM_JLC.csv`, jlcBomCsv(board)).catch(notSaved) }}>BOM (CSV)</button>
+        <button onClick={() => saveFile(`${board.name}_CPL_JLC.csv`, jlcCplCsv(board))
+          .then(() => setCplNote(cplCheckText(board))).catch(notSaved)}>Bestückung / CPL (CSV)</button>
         <button data-help="kicad-export" onClick={() => void toKicad()} title={[...kicad.approximated.map(s => 'angenähert: ' + s), ...kicad.missing.map(s => 'fehlt: ' + s)].join('\n') || 'Alles wird übernommen.'}>Für KiCad speichern (Platine und Regeln)</button>
       </div>
       {cplNote && <div className="advice" style={{ whiteSpace: 'pre-wrap' }}><b>Drehung in der Bestellvorschau prüfen</b>{cplNote}</div>}
@@ -187,8 +191,8 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
               <tr key={l.line.lcsc + l.line.refs[0] + c.part.code} className={j ? 'alt' : ''}>
                 <td>{l.reason === 'none' ? <span className="chip warn" title="Die Position hat keine LCSC-Nummer: Wert und Baugröße stimmen, alles Weitere (Toleranz, Belastbarkeit …) selbst prüfen">ohne Nummer</span> : <span className={`chip ${c.status === 'gleichwertig' ? 'ok' : 'warn'}`} title={c.status === 'gleichwertig' ? 'Alle Kriterien aus den Daten belegt' : 'Mindestens eine Angabe fehlt oder weicht ab – Datenblatt vergleichen'}>{c.status}</span>}{l.reason === 'cheaper' && <> <span className="chip info" title="Gleiche Klasse oder besser, gleichwertig belegt, deutlich günstiger – keine Rüstgebühr betroffen">günstiger</span></>} {j === 0 ? <><b>{l.line.value || '–'}</b> <span className="refs">{l.line.refs.join(', ')}</span></> : <span className="refs">weiterer Vorschlag</span>}
                   <div className="lc">{l.old.code ? <span className="code">{l.old.code}</span> : <span className="chip warn">LCSC fehlt</span>}{l.old.mpn && <span className="sub">{l.old.mpn}</span>}{l.line.jlc && <span className={'jlc ' + l.line.jlc} title={JLC_TITLE[l.line.jlc]}>{JLC_LABEL[l.line.jlc]}</span>} → <span className="code">{c.part.code}</span><span className="sub">{c.part.mpn}{c.part.manufacturer ? ` (${c.part.manufacturer})` : ''}</span><span className={'jlc ' + c.jlc} title={JLC_TITLE[c.jlc]}>{JLC_LABEL[c.jlc]}</span></div>
-                  <div className="sub">{c.checks.map((k, i) => <span key={i} className={k.ok === false ? 'warn' : ''}>{i ? ' · ' : ''}{k.ok === true ? '✓' : k.ok === null ? '?' : '✗'} {k.what}: {k.text}</span>)}</div></td>
-                <td className="pr">{l.reason === 'none' ? <><b>{c.unit !== undefined ? unitFmt(c.unit) : '–'}</b><div className="sub">{c.unit !== undefined ? `/St. bei ${l.line.order} St.` : 'ohne Preis'}</div></> : <><b>{usd(c.saving)}</b><div className="sub">{l.reason === 'cheaper' ? '' : c.feeSaved ? `${usd(c.feeSaved)} Gebühr` : 'Gebühr bleibt (Nummer auch in anderer Position)'}{c.unitDiff !== undefined ? <>{l.reason === 'cheaper' ? '' : <br />}{c.unitDiff >= 0 ? '−' : '+'}{unitFmt(Math.abs(c.unitDiff))}/St. · {l.line.order} St.</> : <><br />Preis bisher unbekannt</>}</div></>}{onChange && <div className="swap"><button className={c.status === 'gleichwertig' || l.reason === 'none' ? '' : 'link'} title={l.reason === 'none' ? 'LCSC-Nummer, Teilenummer, Hersteller und Klasse eintragen (Strg+Z macht es rückgängig) – Toleranz und Belastbarkeit vorher selbst prüfen' : c.status === 'gleichwertig' ? 'LCSC-Nummer, Teilenummer, Hersteller und Klasse übernehmen (Strg+Z macht es rückgängig)' : 'Nicht als gleichwertig belegt – erst Datenblatt vergleichen; fragt vor dem Tausch nach'} onClick={() => swap([{ refs: l.line.refs, candidate: c }], true)}>{l.reason === 'none' ? 'Nummer eintragen' : 'Tauschen'}</button></div>}</td>
+                  <div className="sub">{c.checks.map((k, i) => <span key={i} className={k.ok === false ? 'warn' : ''}>{i ? ' · ' : ''}{k.ok === true ? '✓' : k.ok === null ? '?' : '✗'} {k.what}: {k.text}</span>)}</div>{j === 0 && l.pickNote && <div className="sub warn">Nicht im Sammeltausch: {l.pickNote}</div>}</td>
+                <td className="pr">{l.reason === 'none' ? <><b>{c.unit !== undefined ? unitFmt(c.unit) : '–'}</b><div className="sub">{c.unit !== undefined ? `/St. bei ${l.line.order} St.` : 'ohne Preis'}</div></> : <><b>{swapSaving(c, usd, l.line.unit !== undefined).head}</b><div className="sub">{l.reason === 'cheaper' || c.partsDelta === undefined ? '' : c.feeSaved ? `${usd(c.feeSaved)} Gebühr` : 'Gebühr bleibt (Nummer auch in anderer Position)'}{c.unitDiff !== undefined ? <>{l.reason === 'cheaper' ? '' : <br />}{c.unitDiff >= 0 ? '−' : '+'}{unitFmt(Math.abs(c.unitDiff))}/St. · {l.line.order} St.</> : swapSaving(c, usd, l.line.unit !== undefined).open}</div></>}{onChange && <div className="swap"><button className={c.status === 'gleichwertig' || l.reason === 'none' ? '' : 'link'} title={l.reason === 'none' ? 'LCSC-Nummer, Teilenummer, Hersteller und Klasse eintragen (Strg+Z macht es rückgängig) – Toleranz und Belastbarkeit vorher selbst prüfen' : c.status === 'gleichwertig' ? 'LCSC-Nummer, Teilenummer, Hersteller und Klasse übernehmen (Strg+Z macht es rückgängig)' : 'Nicht als gleichwertig belegt – erst Datenblatt vergleichen; fragt vor dem Tausch nach'} onClick={() => swap([{ refs: l.line.refs, candidate: c }], true)}>{l.reason === 'none' ? 'Nummer eintragen' : 'Tauschen'}</button></div>}</td>
               </tr>)))}</tbody>
           </table>}
           {onChange && (eqN > 0 || numberSwaps.length > 0) && <div className="row">

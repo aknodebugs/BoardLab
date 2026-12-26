@@ -9,6 +9,7 @@
 //  – Ein vorhandener Eintrag wird nur ersetzt, wenn der Nutzer genau diesen gesehen hat (seen).
 //  – Claude Code bekommt den Eintrag über seine eigene Kommandozeile; die Datei dahinter wird hier nur gelesen.
 import { constants } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { copyFile, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
@@ -354,23 +355,39 @@ async function load(file: string): Promise<Loaded> {
 const entryOf = (l: Loaded): unknown => (l.json.mcpServers as Raw | undefined)?.[ENTRY_NAME]
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+/**
+ * Liegengebliebene Sperre (älter als eine Minute) wegräumen; true = gleich noch einmal versuchen. Erst beiseiteschieben, dann prüfen:
+ * Räumen zwei Fenster zugleich auf, löschte das langsamere sonst die Sperre, die das schnellere gerade neu angelegt hat.
+ */
+export async function clearStale(lock: string, seen: () => Promise<void> = async () => {}): Promise<boolean> {
+  const look = () => stat(lock).then(async s => ({ t: s.mtimeMs, text: await readFile(lock, 'utf8') })).catch(() => null)
+  const old = await look()
+  if (!old || Date.now() - old.t <= 60e3) return false
+  await seen()
+  const aside = `${lock}.${randomUUID()}`
+  try { await rename(lock, aside) } catch { return true }
+  const got = await stat(aside).then(async s => ({ t: s.mtimeMs, text: await readFile(aside, 'utf8') })).catch(() => old)
+  if (got.t !== old.t || got.text !== old.text) await copyFile(aside, lock, constants.COPYFILE_EXCL).catch(() => {})   // war schon die neue: zurück
+  await rm(aside, { force: true }).catch(() => {})
+  return true
+}
 let chain: Promise<unknown> = Promise.resolve()
 /** Immer nur eine Änderung zur selben Zeit – in diesem Programm über die Kette, zwischen zwei BoardLab-Fenstern über eine Sperrdatei */
 function alone<T>(file: string, run: () => Promise<T>): Promise<T> {
   const job = async () => {
-    const lock = file + '.boardlab-sperre'
+    const lock = file + '.boardlab-sperre', mine = randomUUID()
     await mkdir(dirname(lock), { recursive: true })
     for (let i = 0; ; i++) {
-      try { const h = await open(lock, 'wx'); await h.close(); break } catch (e) {
+      try { const h = await open(lock, 'wx'); try { await h.writeFile(mine) } finally { await h.close() } break } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw new ConfigError(`In den Ordner ${dirname(file)} lässt sich nicht schreiben (${(e as NodeJS.ErrnoException).code ?? 'Fehler'}).`)
         // nach einem Absturz liegengeblieben
-        const age = await stat(lock).then(s => Date.now() - s.mtimeMs, () => 0)
-        if (age > 60e3) { await rm(lock, { force: true }); continue }
+        if (await clearStale(lock)) continue
         if (i >= 50) throw new ConfigError('Ein anderes BoardLab-Fenster ändert die Einstellungen gerade. Bitte gleich noch einmal versuchen.')
         await sleep(100)
       }
     }
-    try { return await run() } finally { await rm(lock, { force: true }).catch(() => {}) }
+    // Nur die eigene Sperre wegräumen: Hat ein anderes Fenster sie nach über einer Minute übernommen, gehört sie jetzt ihm
+    try { return await run() } finally { if (await readFile(lock, 'utf8').catch(() => '') === mine) await rm(lock, { force: true }).catch(() => {}) }
   }
   const r = chain.then(job)
   chain = r.catch(() => {})
@@ -516,7 +533,8 @@ async function changeCode(p: Places, seen: string, edit: (old: unknown) => Raw |
     const add = (v: unknown) => runCli(p, adding(v))
     const r = await add({ type: 'stdio', ...next })
     if (r.code !== 0) {
-      const back = old !== undefined && (await add(old)).code === 0
+      // zuerst genau wie vorher; ein alter Eintrag ohne Angabe der Art bekommt sie beim zweiten Versuch
+      const back = old !== undefined && ((await add(old)).code === 0 || isObj(old) && typeof old.command === 'string' && old.type === undefined && (await add({ type: 'stdio', ...old })).code === 0)
       return { ok: false, text: 'Claude Code hat den Eintrag nicht angenommen: ' + cliText(r.out) + (back ? ' Der alte Eintrag ist wieder da.' : old !== undefined ? ` Der alte Eintrag ist entfernt und ließ sich nicht wiederherstellen; gesichert ist er in ${backups[0]}.` : ''), backups, notes: [], changed: old !== undefined && !back }
     }
   }

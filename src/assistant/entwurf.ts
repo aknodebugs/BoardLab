@@ -853,11 +853,12 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     }
     }
   } catch (e) {
-    const aborted = d.signal.aborted || (e as Error).message === 'abgebrochen'
+    const said = (e instanceof Error ? e.message : String(e ?? '')).trim() || 'Unbekannter Fehler ohne Meldung'
+    const aborted = d.signal.aborted || said === 'abgebrochen'
     if (last && (current === 'anforderungen' || current === 'ergaenzungen')) {
       // Nachtrag abgebrochen, bevor etwas neu gebaut wurde: Platine und Fertigungsdaten sind unverändert – der fertige
       // Entwurf bleibt, wie er war, samt Ordner, und lässt sich weiter ändern
-      const why = aborted ? 'Abgebrochen' : `Nicht eingearbeitet (${(e as Error).message.slice(0, 160)})`
+      const why = aborted ? 'Abgebrochen' : `Nicht eingearbeitet (${said.slice(0, 160)})`
       p.log.push({ kind: aborted ? 'info' : 'warnung', text: `${why} – der Nachtrag ist verworfen, der Entwurf bleibt, wie er war.` })
       if (p.log.length > 200) p.log.splice(0, p.log.length - 200)
       const keep: EntwurfProgress = { ...last, log: p.log, revisable: true, message: `${why} – der Nachtrag ist verworfen, der Entwurf bleibt, wie er war.` }
@@ -868,7 +869,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     p.state = aborted ? 'abgebrochen' : 'fehler'
     // stehen die Anforderungen, lässt sich mit einem Nachtrag weitermachen (z. B. „ohne Motor", wenn der Plan blockiert)
     p.revisable = !!p.req && (current !== 'anforderungen' || reqReady)
-    p.message = aborted ? 'Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.' : (e as Error).message
+    p.message = aborted ? 'Abgebrochen – was bis hier entstanden ist, liegt in der App und lässt sich mit Strg+Z zurücknehmen.' : said
     send()
     return p
   }

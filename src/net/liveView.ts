@@ -5,7 +5,7 @@
 // eine Datei: So stört ein zweites Fenster das erste nicht, und der Server verbindet sich mit allen.
 // Je Zeile eine JSON-Nachricht. Nur für Node/Electron, ohne Electron-Teile, damit es sich testen lässt (tests/liveView.ts).
 import { randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { connect, createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -79,7 +79,9 @@ export interface LiveReceiver {
  */
 export async function startLiveReceiver(file: string, changed: (id: number, what: 'board' | 'state' | 'gone') => void, o: { away?: number; look?: number } = {}): Promise<LiveReceiver> {
   const rnd = randomBytes(12).toString('hex'), key = randomBytes(24).toString('hex')
-  const pipe = process.platform === 'win32' ? '\\\\.\\pipe\\boardlab-' + rnd : join(tmpdir(), `boardlab-${rnd}.sock`)
+  // Unix-Socket in einem eigenen Ordner, den nur dieser Benutzer betreten darf: So ist er auch zwischen Anlegen und chmod nicht offen
+  const box = process.platform === 'win32' ? '' : mkdtempSync(join(tmpdir(), 'bl-'))
+  const pipe = box ? join(box, `boardlab-${rnd}.sock`) : '\\\\.\\pipe\\boardlab-' + rnd
   interface Entry { meta: LiveMeta; frame: LiveFrame | null; sid: string; sock: Socket | null; notes: LiveNote[]; timer?: NodeJS.Timeout }
   const all = new Map<number, Entry>(), socks = new Set<Socket>()
   let seq = 0, closed = false
@@ -131,9 +133,13 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
     })
   })
   await new Promise<void>((res, rej) => { server.once('error', rej); server.listen(pipe, () => { server.off('error', rej); server.on('error', e => console.error('Live-Ansicht:', e)); res() }) })
-  if (process.platform !== 'win32') chmodSync(pipe, 0o600)
+  if (box) chmodSync(pipe, 0o600)
   const own = file.replace(/(\.json)?$/i, `-${rnd}.json`), mine = JSON.stringify({ pipe, key, pid: process.pid })
-  const announce = () => { try { mkdirSync(dirname(own), { recursive: true }); writeFileSync(own, mine, { mode: 0o600 }) } catch (e) { console.error('Live-Ansicht:', e) } }
+  // daneben schreiben und tauschen: Ein Server, der gerade nachsieht, liest nie eine halbe Anmeldung
+  const announce = () => {
+    const tmp = own + '.tmp'
+    try { mkdirSync(dirname(own), { recursive: true }); writeFileSync(tmp, mine, { mode: 0o600 }); renameSync(tmp, own) } catch (e) { rmSync(tmp, { force: true }); console.error('Live-Ansicht:', e) }
+  }
   // Anmeldungen abgestürzter Fenster wegräumen
   for (const f of liveFiles(file)) try { if (!alive(Number(JSON.parse(readFileSync(f, 'utf8')).pid))) rmSync(f, { force: true }) } catch { /* gehört jemand anderem */ }
   announce()
@@ -151,6 +157,7 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
     close: () => {
       closed = true; clearInterval(watch); rmSync(own, { force: true })
       server.close(); for (const s of socks) s.destroy(); for (const e of all.values()) clearTimeout(e.timer)
+      if (box) try { rmSync(box, { recursive: true, force: true }) } catch { /* Temp-Ordner, räumt das System auf */ }
     }
   }
 }
@@ -171,7 +178,8 @@ class Link {
     s.on('drain', () => { this.busy = false; const f = this.next; this.next = null; if (f) this.board(f) })
     s.once('connect', () => { s.write(JSON.stringify({ t: 'hello', key: to.key, who, sid } satisfies Wire) + '\n') })
     lines(s, () => 20_000, line => {
-      if (!this.ready) { this.ready = true; on.open(this); return }
+      // Erst die Zusage des Fensters („ok") öffnet die Leitung; antwortet etwas anderes, ist es kein BoardLab
+      if (!this.ready) { if (line === 'ok') { this.ready = true; on.open(this) } else s.destroy(); return }
       let m: { t?: unknown; note?: unknown; on?: unknown }
       try { m = JSON.parse(line) } catch { return }
       if (m?.t === 'note') { const note = cleanNote(m.note); if (note) on.order({ t: 'note', note }) }

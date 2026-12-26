@@ -23,47 +23,42 @@ import { attachProject, backupClear, backupRead, backupWrite, backupWriteStrict,
 import { replacesProject } from '../../assistant/entwurf'
 import { version as APP_VERSION } from '../../../package.json'
 import { UpdateChip, UpdateDialog } from './updateDialog'
+import { later, loadRest } from './later'
 import { ClaudeDialog } from './claudeDialog'
 import { openChecksTab } from './checksPanel'
 import { useVerdict, type OrderFacts } from './verdictJob'
 import { VerdictHead } from './verdictPanel'
 import type { UpdateStatus } from '../../update/types'
 import { AssistantPanel, type AssistantHandle } from './assistantPanel'
-import { LayoutEditor } from './layoutView'
 import { buildNetlist, isPowerDef } from '@core/schematic/schematic'
 import { loadProject, saveProject } from '@core/edit/project'
 import { boardStep, modelPlacement, rotZYX, type StepInstance } from '@core/export/step'
 import { deflate } from 'pako'
 import { stepText } from '@core/library/modelData'
 import { planModels, withBodies, type Box3 } from '@core/library/partModels'
-import { SchematicEditor, type PlacingSymbol } from './schematicView'
+import type { PlacingSymbol } from './schematicView'
 import { emptyBoard } from '@core/schematic/toBoard'
 import { NewProjectDialog } from './layerDialog'
-import { CalcPanel, lastCalcTab, type CalcPreset, type CalcTab } from './calcPanel'
+import { lastCalcTab, type CalcPreset, type CalcTab } from './calcTab'
 import { ViewPanel } from './viewPanel'
 import { ThermalPanel } from './thermalPanel'
 import { ChecksPanel } from './checksPanel'
-import { BomPanel } from './bomPanel'
 import { FlowViewBar, PinsSection, CurrentResults, PinMenu, hoverLines, viaLoads, type CurMode } from './flowPanel'
 import { planFlow, trackFlows, hitFlow, type NetTerms } from '@core/current/flow'
 import { netCurrents, viaFlowInput } from '@core/current/ampacity'
 import { flowInput, mergeFlows, stageFlow } from '@core/design/spreadPaths'
 import { netVoltages } from '@core/review/voltages'
 import { flowCss } from './three/colormap'
+import { sendJob } from './workerJob'
+import { remember } from './store'
 import { STEPS, TAB_LABEL, TAB_HELP, TAB_WORDS, normalizeTab, legacyView, type Tab, type FlowView } from './tabs'
 import { useCaseStudio } from './caseStudio'
-import { EmcPanel, paintEmc } from './emcPanel'
-import { ThermalMeasurePanel } from './thermalMeasurePanel'
-import { MatePanel } from './matePanel'
+import { paintEmc } from './emcPaint'
 import { withCalib, type CalibResult, type ThermalPoint } from '@core/thermal/measure'
 import { paintNet } from './netPanel'
 import { netIndexByName } from '@core/edit/netOverview'
 import { colorsOnly, netRules, rulesOf } from '@core/rules'
-import { MeasurePanel, type Probe, type ScopeData } from './measurePanel'
-import { BringupPanel } from './bringupPanel'
-import { DatasheetPanel } from './datasheetPanel'
-import { Workbench } from './bench/workbench'
-import { ExpectPanel } from './expectPanel'
+import type { Probe, ScopeData } from './measurePanel'
 import type { CheckResult, ExpectRun } from '@core/review/expect'
 import { buildCircuit, emptyConfig, type BuiltCircuit, type CircuitConfig } from '@core/circuit/build'
 import type { FirmwareRun } from '@core/firmware/cosim'
@@ -76,9 +71,6 @@ import { noEnd, type FlowRun } from './flowRun'
 import { tjState } from './thermalText'
 import { analyzeEmc, type EmcResult } from '@core/emc/analyze'
 import { previewBoard, type LibFootprint } from '@core/library/kicadLib'
-import { LibraryBrowser } from './libraryPanel'
-import { HelpView } from './help/HelpView'
-import { TourOverlay } from './help/Tour'
 import { tourById } from './help/tours'
 import { contextTopic } from './help/context'
 import { CommandPalette, VIEW_CMDS, type Command } from './commandPalette'
@@ -93,6 +85,23 @@ import { MARKS } from './checkMarks'
 import { HeatKey, LOAD_LABEL, useHeatTags, type LoadCase } from './heatTags'
 import { approvalStates, type ApprovalStep } from '@core/review/approvals'
 import { defaultCurrentSettings, type CurrentResult, type CurrentSettings } from '@core/current/solver'
+
+// Reihenfolge: So holt loadRest sie nach dem Start nach, das Häufigste zuerst
+const LayoutEditor = later('Das Layout', () => import('./layoutView').then(m => m.LayoutEditor))
+const SchematicEditor = later('Der Schaltplan', () => import('./schematicView').then(m => m.SchematicEditor))
+const BomPanel = later('Die Stückliste', () => import('./bomPanel').then(m => m.BomPanel))
+const Workbench = later('Der Prüfstand', () => import('./bench/workbench').then(m => m.Workbench))
+const MeasurePanel = later('Die Aufnahme', () => import('./measurePanel').then(m => m.MeasurePanel))
+const EmcPanel = later('Die EMV-Ansicht', () => import('./emcPanel').then(m => m.EmcPanel))
+const LibraryBrowser = later('Die Bibliothek', () => import('./libraryPanel').then(m => m.LibraryBrowser))
+const CalcPanel = later('Der Rechner', () => import('./calcPanel').then(m => m.CalcPanel))
+const HelpView = later('Die Hilfe', () => import('./help/HelpView').then(m => m.HelpView))
+const TourOverlay = later('Die Tour', () => import('./help/Tour').then(m => m.TourOverlay))
+const MatePanel = later('Die Steckverbinder-Prüfung', () => import('./matePanel').then(m => m.MatePanel))
+const ExpectPanel = later('Die Liste der Prüfungen', () => import('./expectPanel').then(m => m.ExpectPanel))
+const BringupPanel = later('Die Inbetriebnahme', () => import('./bringupPanel').then(m => m.BringupPanel))
+const ThermalMeasurePanel = later('Der Vergleich mit Messungen', () => import('./thermalMeasurePanel').then(m => m.ThermalMeasurePanel))
+const DatasheetPanel = later('Die Datenblätter', () => import('./datasheetPanel').then(m => m.DatasheetPanel))
 
 export type { Tab }
 const NO_FINDINGS: import('@core/checks').Finding[] = []
@@ -112,7 +121,6 @@ const lockText = (l: ProjectLock) => {
 }
 
 /** Einstellung merken; ein voller oder gesperrter Speicher darf nichts anderes aufhalten (es geht nur um Komfort) */
-const remember = (key: string, value: string) => { try { localStorage.setItem(key, value) } catch { /* beim nächsten Start eben die Vorgabe */ } }
 
 /** Unterscheiden sich zwei Stände nur in Netz-/Klassenfarben? Dann bleiben Rechenergebnisse gültig. */
 /** Unterscheiden sich zwei Stände nur in den Gehäuse-Einstellungen (und deren STEP-Daten), im Aussehen oder in den 3D-Modellen der Bauteile? Platine und Rechnungen bleiben dann gültig. */
@@ -381,6 +389,8 @@ export function App() {
       freshModels(base)
       // Was für die bisherige Platine noch rechnet, darf sein Ergebnis nicht in die neue schreiben
       worker.current?.terminate(); curWorker.current?.terminate(); setProgress(null); setCurProgress(null)
+      // sonst gälte die beendete Rechnung weiter als laufend (Strg+Enter gesperrt) oder begänne für die neue Platine von selbst
+      running.current = again.current = null
       setError(''); setResult(null); setSelected(null); setFrame(0); setPlaying(false)
       let pw = presetPower ?? {}
       const kept = readInputs(b), { v } = kept
@@ -604,7 +614,7 @@ export function App() {
         setProbes(p => { if (!p.length) autoProbes(d, b); return p })
       } else if (e.data.type === 'error') { setError('Simulation fehlgeschlagen: ' + e.data.message); setSimRunning(false); w.terminate() }
     }
-    w.postMessage({ kind: 'circuit', ...simMsg(), duration: windowMs / 1000 })
+    sendJob(w, { kind: 'circuit', ...simMsg(), duration: windowMs / 1000 }, why => { setError('Simulation fehlgeschlagen: ' + why); setSimRunning(false) })
   }, [board, circuit.b, simMsg, windowMs, autoProbes])
   const startLive = useCallback(() => {
     if (!board || !circuit.b) return
@@ -631,8 +641,8 @@ export function App() {
       setProbes(p => { if (!p.length && buf.length > 3) autoProbes(d, b); return p })
     }
     setSerial([]); setFwError('')
-    w.postMessage({ kind: 'live', ...simMsg(), window: win })
     setSimLive(true)
+    sendJob(w, { kind: 'live', ...simMsg(), window: win }, why => { setError('Simulation fehlgeschlagen: ' + why); setSimLive(false) })
   }, [board, circuit.b, simMsg, windowMs, autoProbes])
   const toggleLive = useCallback(() => { if (simLive) { simWorker.current?.terminate(); setSimLive(false) } else startLive() }, [simLive, startLive])
   // Einstellungen während der laufenden Aufnahme geändert → Aufnahme mit den neuen Werten neu starten (Taster schalten ohne Neustart)
@@ -679,7 +689,8 @@ export function App() {
       else return
       setChkBusy(false); w.terminate()
     }
-    w.postMessage({ kind: 'checks', board: { ...board, stepData: undefined, models3d: undefined }, checks: board.checks, pkgs, lib, cfg: simCfg, powers: effPowers })
+    sendJob(w, { kind: 'checks', board: { ...board, stepData: undefined, models3d: undefined }, checks: board.checks, pkgs, lib, cfg: simCfg, powers: effPowers },
+      why => { setChkRun({ results: [], ms: 0, error: 'Prüfung fehlgeschlagen: ' + why, sig }); setChkBusy(false) })
   }, [board, pkgs, lib, simCfg, effPowers]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!board?.checks?.length) { chkWorker.current?.terminate(); setChkRun(null); setChkBusy(false); return }
@@ -822,7 +833,7 @@ export function App() {
       if (e.data.type === 'done') showHeat(e.data.res as ThermalResult)
       else setError('Wärmerechnung fehlgeschlagen: ' + e.data.message)
     }
-    w.postMessage({ board, settings: withCalib(settings, board.thermalMeasure?.calib), heatMaps: heatMapsOf(heat), powers: parts })
+    sendJob(w, { board, settings: withCalib(settings, board.thermalMeasure?.calib), heatMaps: heatMapsOf(heat), powers: parts }, why => { running.current = null; setProgress(null); setError('Wärmerechnung fehlgeschlagen: ' + why) })
   }, [board, effPowers, powers, autoPower, settings, resolved, resolveAll, joule, showHeat])
 
   /** Kalibrierung des Wärmemodells an den Messpunkten: mehrere Wärmerechnungen im Hintergrund (Worker) */
@@ -836,7 +847,7 @@ export function App() {
       else if (e.data.type === 'error') { fail(new Error(e.data.message)); w.terminate() }
     }
     const c = board.thermalMeasure?.calib
-    w.postMessage({ kind: 'calibrate', board, settings, points, start: c ? { kz: c.kz, tht: c.tht, conv: c.conv } : undefined, heatMaps: heatMapsOf(joule ? curResults : []), powers: partPowers(effPowers, powers, autoPower, resolved) })
+    sendJob(w, { kind: 'calibrate', board, settings, points, start: c ? { kz: c.kz, tht: c.tht, conv: c.conv } : undefined, heatMaps: heatMapsOf(joule ? curResults : []), powers: partPowers(effPowers, powers, autoPower, resolved) }, why => fail(new Error(why)))
   }), [board, effPowers, powers, autoPower, settings, resolved, joule, curResults])
 
   /**
@@ -871,9 +882,9 @@ export function App() {
       if (kind === 'strom') running.current = null; else runThermal(sinkOverride, results)
     }
     const cur = { ...curSettings, outerCopperOz: settings.outerCopperOz }
-    w.postMessage(both
+    sendJob(w, both
       ? { kind: 'coupled', board, nets, terms: flowPlan.terms, powers: partPowers(effPowers, powers, autoPower, sinkOverride ? resolveAll(sinkOverride) : resolved), current: cur, settings: withCalib(settings, board.thermalMeasure?.calib) }
-      : { kind: 'currents', board, nets, terms: flowPlan.terms, settings: cur })
+      : { kind: 'currents', board, nets, terms: flowPlan.terms, settings: cur }, why => { running.current = null; setCurProgress(null); setError('Stromberechnung fehlgeschlagen: ' + why) })
   }, [board, flowPlan, planSig, curSig, curResults, curSettings, settings, runThermal, joule, effPowers, powers, autoPower, resolved, resolveAll, showHeat])
   const cancelRun = useCallback(() => {
     if (!running.current) return
@@ -1231,6 +1242,8 @@ export function App() {
   useEffect(() => { if (asideRef.current) asideRef.current.scrollTop = 0 }, [tab, proj])
   // Andere Platine: Bis sie geprüft ist, zeigt die Leiste nichts an statt der Punkte der vorigen
   useEffect(() => setCounts(null), [proj])
+  // Erst das Fenster, dann in Ruhe der Rest
+  useEffect(() => { const t = window.setTimeout(() => void loadRest().then(() => viewer.current?.warm()), 1500); return () => window.clearTimeout(t) }, [])
   useEffect(() => {
     if (!board || preview || claudeRaw) { setCounts(null); return }
     let on = true
@@ -1239,6 +1252,7 @@ export function App() {
   }, [board, preview, claudeRaw])
   useEffect(() => {
     if (!board || preview || !counts) { setStepSt({}); return }
+    if (counts.failed) { const no: StepSt = { k: 'bad', t: 'Nicht geprüft: Ein Teil hat unbrauchbare Maße' }; setStepSt({ schematic: { k: 'open', t: 'Nicht geprüft' }, layout: no, checks: no, bom: no, flow: { k: 'open', t: 'Nicht geprüft' }, emc: { k: 'open', t: 'Nicht geprüft' } }); return }
     const n = (s: string, f: { severity: string }[]) => f.filter(x => x.severity === s).length
     const txt = (e: number, w: number, ok: string) => e ? `${e} Fehler${w ? `, ${w} Warnung${w === 1 ? '' : 'en'}` : ''}` : w ? `${w} Warnung${w === 1 ? '' : 'en'}` : ok
     const kind = (e: number, w: number): StepSt['k'] => e ? 'bad' : w ? 'warn' : 'ok'
@@ -1275,7 +1289,7 @@ export function App() {
   useEffect(() => { setOrderFacts({ qty: 5 }); setMarks(false) }, [proj])
   const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : board, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts])
   useEffect(() => {
-    const v = verdict.data; if (!v) return
+    const v = verdict.data; if (!v || counts?.failed) return
     const k = v.verdict === 'nicht fertig' ? 'bad' : v.verdict === 'fast fertig' ? 'warn' : 'ok'
     setStepSt(s => ({ ...s, bom: { k, t: `Gesamturteil: ${v.verdict}` }, ...(k === 'bad' || s.checks?.k === 'ok' ? { checks: { k, t: `Gesamturteil: ${v.verdict}${s.checks?.k !== 'ok' && s.checks ? `, ${s.checks.t}` : ''}` } } : {}) }))
   }, [verdict.data, counts])
@@ -1586,7 +1600,7 @@ export function App() {
                 { id: 'datasheets', label: `Datenblätter${board.datasheets ? ` (${Object.keys(board.datasheets).length})` : ''}`, help: 'datasheets', node: <DatasheetPanel board={board} onChange={b => editBoard(b, { view: true })} /> }
               ]} />}
             {tab === 'emc' && <EmcPanel board={board} result={emc} run={runEmc} selNet={emcNet} setSelNet={setEmcNet} selLoop={emcLoop} setSelLoop={setEmcLoop} />}
-            {tab === 'checks' && <ChecksPanel board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onChange={b => editBoard(b, { view: true })} stale={staleRes} verdict={verdict} flow={electrics.data} marks={marks} setMarks={setMarks} onVolts={() => setCard('el')} onShow={f => { setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
+            {tab === 'checks' && <ChecksPanel onFix={b => editBoard(b)} board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onChange={b => editBoard(b, { view: true })} stale={staleRes} verdict={verdict} flow={electrics.data} marks={marks} setMarks={setMarks} onVolts={() => setCard('el')} onShow={f => { setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
             {tab === 'checks' && <MatePanel board={board} onChange={b => editBoard(b, { view: true })} />}
             {tab === 'bom' && !preview && <ApprovalReminder states={approvals} open={() => setCard('ap')} />}
             {tab === 'bom' && !preview && <div><VerdictHead run={verdict} />{verdict.data && verdict.data.verdict !== 'bestellfertig' && <button className="link" onClick={() => { openChecksTab('urteil'); setTab('checks') }}>Offene Punkte ansehen</button>}</div>}
