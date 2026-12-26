@@ -16,7 +16,7 @@ export const KEEP_LIVE = new Set(['move_component', 'set_net_class', 'set_net_co
 
 export function registerHandTools(tool: ToolFn, s: Session) {
   const n = () => z.number(), pos = () => z.number().positive().max(1500), pt = z.object({ x: n(), y: n() }), edge = z.enum(['left', 'right', 'top', 'bottom'])
-  const dry = z.boolean().optional().describe('¦true = nur vorrechnen, nichts ändern'), pins = z.array(z.string())
+  const dry = z.boolean().optional().describe('nur vorrechnen, nichts ändern'), pins = z.array(z.string())
   const corner = z.object({ x: n(), y: n(), via: pt.optional() })
   tool('schematic_apply', 'Schaltplan in einem Aufruf bauen oder ändern: Bauteile, Werte, LCSC, Netze, offene Pins. Ganz oder gar nicht, mit Liste aller Fehler; meldet nicht belegte Pins und legt die Teile neben die Platine. Pins "U1.3" (Nummer) oder "U1:SDA" (Name, alle gleichnamigen); Pinnamen vorher mit get_symbol lesen.',
     {
@@ -51,7 +51,7 @@ export function registerHandTools(tool: ToolFn, s: Session) {
         nets: z.array(z.string()).min(1).describe('Namen oder Muster "V*"; Paar: [Plus, Minus]'), current: n().positive().max(1000).optional().describe('A'), width: pos().optional(), clearance: pos().optional(), via_drill: pos().optional(), via_diameter: pos().optional(),
         pair_gap: pos().optional().describe('macht die zwei Netze zum Paar ¦mit diesem Spalt (Breite und Spalt aus calc_impedance)'), pair_skew: n().min(0).optional().describe('¦erlaubter Längenunterschied'), pour: z.array(z.string()).optional().describe('Lagen¦, z. B. ["top", "bottom"]'),
         name: z.string().max(80).optional().describe('¦Name der Netzklasse'), inner_clearance: pos().optional().describe('¦Abstand innerhalb der Klasse'), color: z.string().regex(/^(#[0-9a-fA-F]{6})?$/).optional().describe('¦#rrggbb'), remove: z.boolean().optional()
-      }).strict()).min(1).max(200), dry_run: dry
+      }).strict()).min(1).max(200).describe('▸nets [Namen oder Muster "V*"; Paar: [Plus, Minus]] (Pflicht), current (A), width, clearance, via_drill, via_diameter, pair_gap (macht zwei Netze zum Paar), pour [Lagen], color, name, remove'), dry_run: dry
     }, a => setNetRulesTool(s, a))
   tool('reroute_nets', 'Netze lösen und neu verlegen, alles andere bleibt liegen¦; Paare zusammen. Wird es schlechter, bleibt die alte (changed false). Nach place_parts oder für Umwege.',
     { nets: z.array(z.string()).min(1).max(200), width: pos().optional().describe('¦andere Breite in mm'), dry_run: dry }, a => rerouteTool(s, a))
