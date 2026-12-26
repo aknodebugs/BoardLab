@@ -146,7 +146,7 @@ const o2 = fpOf(base, 'R2'), n2 = fpOf(b, 'R2')
 ok(n2.props.FootprintId === ID && Math.abs(n2.pads[0].size.x - 1.0) < 1e-6 && symOf(b, 'R2').footprint === ID, 'neue Bauform im Schaltplan und auf der Platine')
 ok(Math.abs(n2.at.x - o2.at.x) < 1e-6 && Math.abs(n2.at.y - o2.at.y) < 1e-6 && n2.rot === o2.rot && n2.side === o2.side, 'an derselben Stelle, gleiche Drehung und Seite')
 ok(b.nets[n2.pads.find(p => p.num === '1')!.net] === 'B' && b.nets[n2.pads.find(p => p.num === '2')!.net] === 'GND', 'Pads behalten ihre Netze (Schaltplan ohne Drähte)')
-ok(n2.props.LCSC === undefined && n2.props['LCSC Part #'] === 'c25804' && b.edited === true, 'Zusatzangaben bleiben; die Platine gilt als bearbeitet')
+ok(lcscOf(o2.props) === 'C25804' && lcscOf(n2.props) === '' && n2.props.Value === o2.props.Value && b.edited === true, 'die Bestellnummer der alten Bauform fällt weg; die Platine gilt als bearbeitet')
 ok(!ecoPlan(b, buildNetlist(b.schematic!)).changes.some(c => c.kind === 'footprint' && c.ref === 'R2'), 'der Abgleich findet keinen Bauform-Unterschied mehr')
 // „nicht bestücken" geht beim Tausch nicht verloren
 b = run(run(base, [{ refs: ['C1'], field: 'dnp', value: true }]).board, [{ refs: ['C1'], field: 'footprint', value: 'Capacitor_SMD:C_0805_2012Metric' }], fpLib).board

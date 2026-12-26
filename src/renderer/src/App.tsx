@@ -1172,8 +1172,12 @@ export function App() {
     liveRef.current = { board: next, preview: false, version: L.version + 1 }
     return liveRef.current.version
   }
+  /** Platine zu den zuletzt herausgegebenen Versionen: Hat der Nutzer sie inzwischen geändert, wird ein Ergebnis daraus nicht übernommen */
+  const liveGiven = useRef(new Map<number, Board | null>())
   useEffect(() => onLiveRequest(req => {
-    const L = liveRef.current
+    const L = liveRef.current, open = L.board && !L.preview ? L.board : null, given = liveGiven.current
+    if (req.op === 'set' && req.base !== undefined && req.base !== L.version && open && open !== given.get(req.base) && !replacesProject({ tool: req.tool, fresh: req.fresh })) return { conflict: true }
+    if (req.op === 'get') { given.set(L.version, open); for (const v of given.keys()) if (given.size > 4) given.delete(v) }
     if (req.op === 'get') return { version: L.version, file: L.board && !L.preview ? filePathRef.current ?? '' : '', ...(req.have === L.version ? {} : { board: L.board && !L.preview ? L.board : null }) }
     return liveApply.current(req.board as Board, req.fresh, req.tool)
   }), [])

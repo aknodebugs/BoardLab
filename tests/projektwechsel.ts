@@ -1,0 +1,93 @@
+// Nichts geht verloren: Zwischenstände gehören zu ihrem Projekt, Export und Projektwechsel ersetzen keine fremde Arbeit, und eine
+// Änderung des Nutzers während einer Rechnung des Assistenten bleibt.
+//   npx tsx tests/projektwechsel.ts
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { liveToolRunner, startLiveServer, type LiveBridge } from '../src/assistant/live'
+import { loadProject } from '../src/core/edit/project'
+import type { Board } from '../src/core/model'
+import { Files } from '../src/mcp/files'
+import { Session } from '../src/mcp/session'
+import { Sitzung } from '../src/mcp/sitzung'
+
+let failed = 0
+const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
+const dir = mkdtempSync(join(tmpdir(), 'boardlab-wechsel-')), nameIn = (p: string) => loadProject(readFileSync(p, 'utf8')).name
+const throws = (f: () => unknown) => { try { f(); return '' } catch (e) { return (e as Error).message } }
+const start = () => { const s = new Session(); s.files = new Files([dir]); return s }
+const draw = (s: Session, ref = 'R1') => s.schematicAddPart({ symbol: 'Device:R', ref, value: '10k', footprint: 'Resistor_SMD:R_0603_1608Metric' })
+
+try {
+  console.log('Zwischenstand eines anderen Projekts')
+  const a = join(dir, 'A.boardlab'), b = join(dir, 'B.boardlab')
+  let s = start()
+  s.newProject({ name: 'A' }); draw(s); s.saveProject({ path: a }); s.snapshot({ action: 'save', name: 'a1' })
+  s.newProject({ name: 'B' }); draw(s); s.saveProject({ path: b })
+  const list = s.snapshot({ action: 'list' }) as { snapshots: { other_project?: string }[] }
+  ok(list.snapshots[0].other_project === 'A', 'die Liste nennt das andere Projekt')
+  const back = s.snapshot({ action: 'restore', name: 'a1' }) as { switched?: string }
+  ok(/anderen Projekt/.test(back.switched ?? '') && s.file === a, 'zurückgeholt gehört er wieder zu seiner Datei')
+  s.saveProject({})
+  ok(nameIn(a) === 'A' && nameIn(b) === 'B', 'Speichern trifft A, B bleibt B')
+  ok(!('switched' in s.snapshot({ action: 'restore', name: 'a1' })), 'danach ist es wieder das offene Projekt')
+
+  console.log('Ungespeichertes beim Projektwechsel')
+  s = start(); s.newProject({ name: 'Lampe' })
+  ok(!('previous_project' in s.newProject({ name: 'Lampe' })), 'leeres Projekt: nichts zu melden')
+  draw(s); const parts = s.sch().symbols.length
+  const n1 = s.newProject({ name: 'Neu' }) as { previous_project?: string }
+  ok(/nicht gespeichert: Lampe/.test(n1.previous_project ?? ''), 'new_project meldet den ungespeicherten Stand')
+  draw(s); const n2 = s.openProject({ path: a }) as { previous_project?: string }
+  ok(/nicht gespeichert: Neu/.test(n2.previous_project ?? ''), 'open_project ebenso')
+  s.snapshot({ action: 'restore', name: 'nicht gespeichert: Lampe' })
+  ok(s.board!.name === 'Lampe' && s.sch().symbols.length === parts && s.file === '', 'der Stand lässt sich zurückholen')
+  ok(!('previous_project' in s.openProject({ path: a })) || s.board!.name === 'A', 'geöffnet und unverändert')
+  ok(!('previous_project' in s.openProject({ path: b })), 'unverändert geöffnetes Projekt: nichts zu melden')
+  for (let i = 0; i < 6; i++) { s.newProject({ name: 'V' + i }); draw(s) }
+  ok((s.snapshot({ action: 'list' }) as { snapshots: { name: string }[] }).snapshots.filter(x => /^nicht gespeichert/.test(x.name)).length <= 3, 'höchstens drei solche Stände')
+
+  console.log('Gleicher Name, anderes Projekt')
+  s = start(); s.newProject({ name: 'Entwurf' }); draw(s); const p1 = (s.saveProject({}) as { saved: string }).saved
+  s.newProject({ name: 'Entwurf' }); draw(s); draw(s, 'R2'); const p2 = (s.saveProject({}) as { saved: string }).saved
+  ok(p1 !== p2 && loadProject(readFileSync(p1, 'utf8')).schematic!.symbols.length === 1, 'das zweite Projekt bekommt einen eigenen Dateinamen')
+  ok(/anderes Projekt/.test(throws(() => s.saveProject({ path: p1 }))), 'ausdrücklich auf die Datei des anderen: abgelehnt')
+  ok((s.saveProject({}) as { saved: string }).saved === p2 && !throws(() => s.saveProject({ path: p1, overwrite: true })), 'eigene Datei ohne Rückfrage, fremde nur mit overwrite')
+
+  console.log('Export in den Projektordner')
+  s = start(); s.openProject({ path: 'demo' }); s.board = { ...s.need(), name: 'Demo' }
+  const own = join(dir, 'Demo.boardlab'); s.saveProject({ path: own }); const before = readFileSync(own, 'utf8')
+  s.board = { ...s.need(), name: 'Demo', edited: true, texts: [] }
+  await s.exportFab({ folder: dir })
+  ok(readFileSync(own, 'utf8') === before && existsSync(join(dir, 'Demo_Fertigung.boardlab')), 'das gespeicherte Projekt bleibt, der Export hat eine eigene Datei')
+
+  console.log('Sicherung der Sitzung')
+  const root = join(dir, 'sitzungen'); s = start(); const k = new Sitzung(s, 'test-sitzung-1', '1', root)
+  s.newProject({ name: 'A' }); draw(s); s.saveProject({ path: a, overwrite: true }); s.snapshot({ action: 'save', name: 'a1' }); s.newProject({ name: 'B' }); draw(s); k.save('schematic_add_part')
+  const t = start(); new Sitzung(t, 'test-sitzung-1', '1', root).resume(); t.snapshot({ action: 'restore', name: 'a1' })
+  ok(t.board!.name === 'A' && t.file === a, 'auch nach einem Neustart gehört der Zwischenstand zu seiner Datei')
+
+  console.log('Nutzer ändert während der Rechnung')
+  const ui = { board: null as Board | null, version: 0, doc: 'd1' }, given = new Map<number, Board | null>(), sets: { tool: string; fresh: boolean }[] = []
+  let during: (() => void) | null = null
+  const bridge: LiveBridge = {
+    get: async have => { given.set(ui.version, ui.board); const r = have === ui.version ? { version: ui.version } : { version: ui.version, board: ui.board, doc: ui.doc }; const d = during; during = null; setTimeout(() => d?.(), 0); return r },
+    set: async (board, info) => { await new Promise(r => setTimeout(r, 5)); if (info.base !== ui.version && ui.board !== given.get(info.base!)) return { conflict: true }; sets.push(info); ui.board = structuredClone(board); if (info.tool === 'new_project' || info.fresh) ui.doc += 'x'; return ++ui.version }
+  }
+  const live = await startLiveServer(bridge), tools = await liveToolRunner(live), call = async (n: string, x: object = {}) => (await tools.call(n, x as Record<string, unknown>)).text
+  await call('new_project', { name: 'App', width: 50, height: 30 })
+  during = () => { ui.board = { ...ui.board!, name: 'vom Nutzer' }; ui.version++ }
+  const r = await call('set_board_size', { width: 70, height: 30 })
+  ok(/Nicht übernommen/.test(r) && ui.board!.name === 'vom Nutzer' && ui.board!.bbox.maxX - ui.board!.bbox.minX === 50, 'seine Änderung bleibt, das Werkzeug meldet es')
+  await call('set_board_size', { width: 70, height: 30 })
+  ok(ui.board!.name === 'vom Nutzer' && ui.board!.bbox.maxX - ui.board!.bbox.minX === 70, 'der zweite Aufruf rechnet mit dem neuen Stand')
+  await call('snapshot', { action: 'save', name: 'app' })
+  await call('snapshot', { action: 'restore', name: 'app' })
+  ok(!sets.at(-1)!.fresh, 'Zwischenstand desselben Projekts: kein Projektwechsel')
+  ui.board = { ...ui.board!, name: 'andere Datei' }; ui.version++; ui.doc = 'd2'
+  const sw = await call('snapshot', { action: 'restore', name: 'app' })
+  ok(/anderen Projekt/.test(sw) && sets.at(-1)!.fresh, 'nach dem Öffnen einer anderen Datei: Die Oberfläche löst den Dateibezug')
+  await tools.close(); await live.close()
+} finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }
+console.log(failed ? `\n${failed} FEHLER` : '\nProjektwechsel: alles in Ordnung')
+process.exit(failed ? 1 : 0)

@@ -169,7 +169,7 @@ export interface ChatApi {
   answer(id: string, text: string): Promise<void>
 }
 /** Anfrage des Assistenten an das offene Projekt: Stand holen oder neuen Stand übernehmen. */
-export type LiveRequest = { id: number; op: 'get'; have: number } | { id: number; op: 'set'; board: unknown; tool: string; fresh: boolean }
+export type LiveRequest = { id: number; op: 'get'; have: number } | { id: number; op: 'set'; board: unknown; tool: string; fresh: boolean; /** Version, mit der das Werkzeug gerechnet hat */ base?: number }
 /** grund: der Ordner ist die mitgelieferte Grundbibliothek (nur die Teile der Bausteine) */
 export interface LibraryInfo { dir: string; found: boolean; grund?: boolean }
 /** Datei, mit der das Programm gestartet wurde (nur in der Desktop-Anwendung). */
@@ -321,7 +321,7 @@ export const chatApi: ChatApi | null = api?.chat ?? null
 const docs = docTracker()
 function withDoc(req: LiveRequest, res: unknown): unknown {
   if (req.op === 'set') {
-    if (req.board && typeof req.board === 'object') docs.applied(req.board, { tool: req.tool, fresh: req.fresh })
+    if (typeof res === 'number' && req.board && typeof req.board === 'object') docs.applied(req.board, { tool: req.tool, fresh: req.fresh })
     return res
   }
   const r = res as { version: number; board?: object | null } | null

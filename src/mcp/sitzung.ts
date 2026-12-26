@@ -17,7 +17,7 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 import { loadProject, saveProject } from '../core/edit/project'
 import type { Board } from '../core/model'
 import { alive, homeDir, readJson, replaceFile } from '../net/heim'
-import type { Kept, Session } from './session'
+import type { Kept, Session, Snap } from './session'
 
 const DAYS = 14, MAX_BYTES = 500e6, SNAPS = 5, BEAT = 60_000
 export const sessionsDir = (env?: NodeJS.ProcessEnv) => join(homeDir(env), 'sitzungen')
@@ -25,7 +25,7 @@ export const sessionsDir = (env?: NodeJS.ProcessEnv) => join(homeDir(env), 'sitz
 export const sessionId = (env: NodeJS.ProcessEnv = process.env) => /^[a-z0-9-]{8,60}$/.test(env.BOARDLAB_SITZUNG ?? '') ? env.BOARDLAB_SITZUNG! : `${Date.now().toString(36)}-${randomBytes(6).toString('hex')}`
 
 type Plain = Omit<Kept, 'board' | 'savedBoard' | 'snaps'>
-interface Lage { v: 1; version: string; zeit: number; werkzeug: string; name: string; teile: number; board: string; gespeichert: boolean; /** nur geöffnet oder leer angelegt, noch nichts daran getan */ neu: boolean; snaps: { name: string; at: number; board: string }[]; rest: Plain }
+interface Lage { v: 1; version: string; zeit: number; werkzeug: string; name: string; teile: number; board: string; gespeichert: boolean; /** nur geöffnet oder leer angelegt, noch nichts daran getan */ neu: boolean; snaps: ({ name: string; board: string } & Omit<Snap, 'board'>)[]; rest: Plain }
 
 // Map und Set überstehen JSON sonst nicht
 const pack = (v: unknown) => JSON.stringify(v, (_k, x: unknown) => x instanceof Map ? { $map: [...x] } : x instanceof Set ? { $set: [...x] } : x)
@@ -80,7 +80,7 @@ export class Sitzung {
       return b
     }
     const board = l.board ? get(l.board) : null, snaps: Kept['snaps'] = []
-    for (const x of l.snaps) try { snaps.push([x.name, { board: get(x.board), at: x.at }]) } catch (e) { console.error('[BoardLab] Zwischenstand ' + x.name + ':', e) }
+    for (const x of l.snaps) try { { const { name, board: f, ...more } = x; snaps.push([name, { ...more, board: get(f) }]) } } catch (e) { console.error('[BoardLab] Zwischenstand ' + x.name + ':', e) }
     this.s.reset({ ...l.rest, board, savedBoard: l.gespeichert ? board : null, snaps })
   }
   /** Unbrauchbaren Stand weglegen statt löschen */
@@ -92,7 +92,7 @@ export class Sitzung {
 
   private sig() {
     const { board: _b, savedBoard: _s, snaps, ...rest } = this.s.mark()
-    return pack([rest, snaps.map(([n, x]) => [n, x.at]), !!this.s.board && this.s.savedBoard === this.s.board])
+    return pack([rest, snaps.map(([n, x]) => [n, x.at, x.doc]), !!this.s.board && this.s.savedBoard === this.s.board])
   }
   /** Stand sichern, falls sich etwas geändert hat. Scheitert das, arbeitet das Werkzeug trotzdem weiter – gesagt wird es einmal. */
   save(tool: string) {
@@ -108,7 +108,7 @@ export class Sitzung {
       const { board, savedBoard, snaps, ...rest } = k
       const l: Lage = {
         v: 1, version: this.version, zeit: Date.now(), werkzeug: tool, name: board?.name ?? '', teile: board?.footprints.length ?? 0, board: board ? file(board) : '', gespeichert: !!board && savedBoard === board, neu: this.fresh = /^(open|new)_project$/.test(tool) || (this.fresh && board === this.last.board),
-        snaps: snaps.slice(-SNAPS).map(([name, x]) => ({ name, at: x.at, board: file(x.board) })), rest
+        snaps: snaps.slice(-SNAPS).map(([name, x]) => ({ ...x, name, board: file(x.board) })), rest
       }
       replaceFile(join(this.dir, 'lage.json'), pack(l))
       this.last = { board, sig }; this.warned = false
@@ -136,7 +136,9 @@ export class Sitzung {
     const x = this.earlier()[Number(which) - 1]
     if (!x) throw new Error('Einen solchen nicht gespeicherten Stand gibt es nicht.' + this.hint())
     const docs = this.s.docs
-    this.adopt(x.dir, x.l); this.s.docs = docs + 1
+    // Zwischenstände zählen nach den Projekten jener Sitzung: die des geöffneten bekommen dessen neue Nummer, die übrigen eine eigene
+    const l = { ...x.l, snaps: x.l.snaps.map(y => ({ ...y, doc: y.doc === undefined ? undefined : y.doc === x.l.rest.docs ? docs + 1 : -1 - y.doc })) }
+    this.adopt(x.dir, l); this.s.docs = docs + 1
     return `„${x.l.name}", Stand ${when(x.l.zeit)} nach ${x.l.werkzeug}. ${this.state(x.l)}`
   }
 

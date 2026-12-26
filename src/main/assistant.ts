@@ -82,10 +82,10 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     knowledge: q => knowledge.search(q),
     get: have => liveGet(have),
     set: async (board, info) => {
-      const v = await ask<number>({ op: 'set', board, tool: info.tool, fresh: info.fresh })
+      const v = await ask<number | { conflict: true }>({ op: 'set', board, tool: info.tool, fresh: info.fresh, base: info.base })
       // Werkzeug hat das ganze Projekt ersetzt (build_design, new_project): neue Dokumentkennung gleich lernen – ist das
       // Projekt am Ende eines Entwurfs verdeckt (Vorschau), gilt sonst noch die Kennung des ersetzten
-      if (replacesProject(info)) await liveGet(-1).catch(() => undefined)
+      if (typeof v === 'number' && replacesProject(info)) await liveGet(-1).catch(() => undefined)
       return v
     },
     ask: (question, options) => new Promise<string>(resolve => {
