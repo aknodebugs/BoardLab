@@ -5,6 +5,7 @@ import type { CritiqueItem } from '@core/quality/critique'
 import { critiqueAdvice, windowText } from '@core/quality/critiqueText'
 import { LAYOUT_READY, PART_READY } from '@core/quality/limits'
 import { acceptRisk, acceptWish, confirmAssumptions } from '@core/quality/verdict'
+import { TAKEN } from '@core/quality/release'
 import type { VerdictRun, VerdictView } from './verdictJob'
 import './verdictPanel.css'
 
@@ -17,7 +18,7 @@ export function VerdictHead({ run }: { run: VerdictRun }) {
   const v = run.data
   if (!v) return <p className="hint" data-help="verdict">{run.failed ? 'Gesamturteil: nicht geprüft, die Rechnung ist ausgefallen.' : 'Gesamturteil wird gerechnet …'}</p>
   const n = v.blockers.length + v.todo.length
-  return <div className={`orderlight verdict ${VERDICT_TONE[v.verdict]}`} data-help="verdict" aria-busy={run.busy}><i /><div><b>{cap(v.verdict)}</b><span>{MEANS[v.verdict]}. {n ? count(n, 'offener Punkt', 'offene Punkte') + '. ' : ''}Layoutnote {v.score === null ? 'nicht bewertbar' : `${v.score} von 100`}.{run.busy ? ' Wird neu gerechnet …' : ''}</span></div></div>
+  return <div className={`orderlight verdict ${VERDICT_TONE[v.verdict]}`} data-help="verdict" aria-busy={run.busy}><i /><div><b>{cap(v.verdict)}</b><span>{MEANS[v.verdict]}. {n ? count(n, 'offener Punkt', 'offene Punkte') + '. ' : ''}{v.taken.length > 0 && <strong>{TAKEN}. </strong>}Layoutnote {v.score === null ? 'nicht bewertbar' : `${v.score} von 100`}.{run.busy ? ' Wird neu gerechnet …' : ''}</span></div></div>
 }
 
 /** Freigabe mit Pflichtbegründung: Abweichung vom Wunsch oder hingenommene Gefahr */
@@ -46,6 +47,7 @@ export function VerdictDetails({ run, board, onChange }: { run: VerdictRun; boar
       <ul className="vlist">{d.assumptions.map((a, i) => <li key={i}>{windowText(a)}</li>)}</ul>
       {unseen.length > 0 && onChange && <button className="primary" onClick={() => onChange(confirmAssumptions(board))} title="Danach zählt das Urteil sie nicht mehr als offen">Annahmen stimmen</button>}</details>}
     {d && d.open.length > 0 && <details className="fold" open><summary>Gewünscht, aber nicht umgesetzt ({d.open.length})</summary><ul className="vlist">{d.open.map((a, i) => <li key={i}>{windowText(a)}</li>)}</ul></details>}
+    {v.taken.length > 0 && <details className="fold"><summary>Hingenommen, nicht gelöst</summary><ul className="vlist">{v.taken.map((x, i) => <li key={i}>{x.text} <small>Begründung: {x.reason}</small></li>)}</ul></details>}
     <details className="fold"><summary>Vor dem Bestellen selbst bestätigen ({v.confirm.length})</summary><ul className="vlist">{v.confirm.map((x, i) => <li key={i}>{x}</li>)}</ul></details>
     <details className="fold"><summary>Hier nicht geprüft ({v.notChecked.length})</summary><ul className="vlist">{v.notChecked.map((x, i) => <li key={i}>{x}</li>)}</ul></details>
   </>

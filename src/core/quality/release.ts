@@ -18,6 +18,8 @@ export interface ReleaseTask { state: 'erfüllt' | 'offen' | 'unbekannt'; open: 
 /** Wie ein offener Punkt verschwindet: an der Platine ändern, Annahmen bestätigen, als Abweichung vom Wunsch oder als Gefahr mit Begründung hinnehmen, Warnung einzeln freigeben */
 export type PointWay = 'bauen' | 'annahmen' | 'wish' | 'risk' | 'warnung'
 export interface OpenPoint { text: string; way: PointWay; /** darunter wird er hingenommen (Board.settled) */ key: string }
+/** „bestellfertig" allein klänge so, als wäre Hingenommenes gelöst; ohne Zahl, weil ein Sachverhalt mehrere Schlüssel haben kann */
+export const TAKEN = 'Einzelne Punkte sind nur hingenommen, nicht gelöst'
 export interface ReleaseState {
   verdict: Verdict
   /** das Urteil in einem Satz, mit dem wichtigsten Grund */
@@ -33,6 +35,8 @@ export interface ReleaseState {
   points: OpenPoint[]
   /** kann nur ein Mensch bestätigen */
   confirm: string[]
+  /** mit Begründung hingenommen: nicht gelöst, gehört deshalb neben das Urteil */
+  taken: { text: string; reason: string }[]
   /** hier nicht geprüft – kein „in Ordnung" */
   notChecked: string[]
   /** Belastungsprobe; fehlt nur, wenn sie ausgefallen ist */
@@ -124,9 +128,10 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
     'Funktion der fertigen Platine (Firmware, Funkreichweite, EMV-Messung)'
   ]
   const head = verdict === 'bestellfertig' ? 'Bestellfertig, soweit prüfbar' : verdict === 'fast fertig' ? 'Fast fertig' : 'Nicht fertig'
+  const taken = (board.settled ?? []).map(x => ({ text: x.key, reason: x.reason })).filter((x, i, l) => l.findIndex(y => y.text === x.text) === i)
   const why = blockers.length ? blockers[0].title === MAIN_GATE ? `auf der Platine fehlt: ${blockers[0].detail}` : `${blockers[0].title}: ${blockers[0].detail}` : todo[0], more = blockers.length ? blockers.length - 1 + todo.length : todo.length - 1
   return {
-    verdict, text: `${head}${why ? ` – ${why}${more > 0 ? ` (und ${more} ${more === 1 ? 'weiterer Punkt' : 'weitere Punkte'})` : ''}` : ''}.`.replace(/\.\.$/, '.'),
-    task, blockers, layout: { ...q, ok: layoutOk }, order: { level: order.level, stops }, todo, points, confirm, notChecked: [...new Set(notChecked)], stress, score
+    verdict, text: `${head}${why ? ` – ${why}${more > 0 ? ` (und ${more} ${more === 1 ? 'weiterer Punkt' : 'weitere Punkte'})` : ''}` : ''}.`.replace(/\.\.$/, '.') + (taken.length ? ` ${TAKEN}.` : ''),
+    task, blockers, layout: { ...q, ok: layoutOk }, order: { level: order.level, stops }, todo, points, confirm, taken, notChecked: [...new Set(notChecked)], stress, score
   }
 }

@@ -74,6 +74,7 @@ console.log('4. Hingenommen heißt nicht geprüft')
   const b: Board = { ...muster('buck').board, schematic: undefined }, r = releaseState(b), a = releaseState(acceptRisk(b, WHY).board)
   ok(r.points.some(p => /Netzliste/.test(p.text)) && !a.points.some(p => /Netzliste/.test(p.text)) && a.notChecked.some(t => /Netzliste/.test(t)), 'fehlender Schaltplan steht danach unter „nicht geprüft"')
   ok(a.confirm.some(t => /hingenommene Punkte noch einmal ansehen/.test(t)), 'Hingenommenes bleibt bei „selbst bestätigen" stehen')
+  ok(!r.taken.length && !/hingenommen/.test(r.text) && a.taken.length > 0 && a.taken.every(x => x.reason === WHY) && /hingenommen, nicht gelöst/.test(a.text), `neben dem Urteil steht: ${a.text}`)
   let no = ''; try { acceptRisk(b, ' ') } catch (e) { no = String(e) } ok(/Begründung/.test(no), 'ohne Begründung nichts')
   ok(pointKey('Schutz gegen Feuchte (laut Antwort gewünscht; nicht automatisch gebaut)') === pointKey('Schutz gegen Feuchte: Schutzlack') && pointKey('Nicht zugeordnet: „X" (nötig: Y)') === pointKey('„X": Den Nutzer fragen'), 'Sitzung und gespeichertes Projekt meinen denselben Punkt')
 }

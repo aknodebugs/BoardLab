@@ -57,8 +57,8 @@ export function releaseView(s: ReleaseState) {
     blockers: s.blockers.map(g => `${g.title}: ${g.detail}`),
     layout: { score: s.layout.score, needed: LAYOUT_READY, part_minimum: PART_READY, ok: s.layout.ok, parts: Object.fromEntries(s.layout.parts.map(p => [p.label, p.score])) },
     ...(s.stress ? { stress_test: { summary: stressSummary(s.stress), fails: s.stress.probes.filter(p => p.state === 'hält nicht').map(p => `${p.title}${probeValue(p) ? ` (${probeValue(p)})` : ''}`) } } : {}),
-    order: s.order, open_points: s.todo, ...(s.points.length ? { how_to_close: waysOf(s.points) } : {}), user_must_confirm: s.confirm, not_checked: s.notChecked,
-    next: s.verdict === 'bestellfertig' ? 'user_must_confirm und not_checked dem Nutzer vollständig nennen; erst nach seiner Bestätigung export_fab.' : nextAfterRelease(s)
+    order: s.order, open_points: s.todo, ...(s.points.length ? { how_to_close: waysOf(s.points) } : {}), ...(s.taken.length ? { accepted_not_solved: s.taken } : {}), user_must_confirm: s.confirm, not_checked: s.notChecked,
+    next: s.verdict === 'bestellfertig' ? `${s.taken.length ? 'accepted_not_solved, ' : ''}user_must_confirm und not_checked dem Nutzer vollständig nennen; erst nach seiner Bestätigung export_fab.` : nextAfterRelease(s)
   }
 }
 export function critiqueView(board: Board, s: ReleaseState, limit?: number): { items: CritiqueItem[]; info: object } {
