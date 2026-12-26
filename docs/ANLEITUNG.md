@@ -132,7 +132,7 @@ Nichts extra. Der Assistent benutzt **kein API-Konto**, sondern dein vorhandenes
 
 #### Auf dem Startbildschirm
 
-Ohne geöffnetes Projekt steht auf dem Startbildschirm ein Feld **Bauen lassen**: Beschreibe die Platine in einem Satz, der Assistent legt Projekt, Schaltplan und Platine an.
+Ohne geöffnetes Projekt steht auf dem Startbildschirm ein Feld **Bauen lassen**: Beschreibe die Platine in einem Satz, der Assistent legt Projekt, Schaltplan und Platine an. Ohne Anmeldung und ohne lokales Modell öffnet sich mit deinem Text das Fenster **Neue Platine entwerfen**; das kommt ohne Sprachmodell aus.
 
 > ⚠️ **Achtung:** Der Assistent nimmt dir Arbeit ab, nicht die Verantwortung: Pinbelegung, Bauteilwerte und Footprints vor der Bestellung mit dem Datenblatt abgleichen und **Prüfung** sowie **Regelprüfung** ansehen.
 
@@ -207,7 +207,7 @@ Die Erlaubnis gilt für dieses Projekt, bis du **Mitarbeit beenden** klickst, da
 
 #### Stufen
 
-Ein Entwurf läuft durch zehn Stufen, von den Anforderungen bis zur Freigabe für die Fertigung. Er kann auch zurückspringen, zum Beispiel wenn die Kritik eine neue Anordnung verlangt. In schmalen Fenstern steht nur der Name der laufenden Stufe da, die übrigen zeigt die Maus. Wächst die Platine, passt sich der Ausschnitt an.
+Ein Entwurf aus einem Wunsch läuft durch zehn Stufen, von den Anforderungen bis zur Freigabe für die Fertigung. Arbeitet Claude an einer geöffneten Platine, fehlt die Leiste. Er kann auch zurückspringen, zum Beispiel wenn die Kritik eine neue Anordnung verlangt. In schmalen Fenstern steht nur der Name der laufenden Stufe da, die übrigen zeigt die Maus. Wächst die Platine, passt sich der Ausschnitt an.
 
 #### Eingreifen
 
@@ -793,7 +793,7 @@ Im Schritt **Ansicht** hat die Seitenleiste drei Reiter: **Platine**, **Beschrif
 - **Lötstopplack** und **Oberfläche** (HASL oder ENIG). Steht nichts in der Datei, sagt BoardLab, was es nur zur Anzeige gewählt hat. Die Druckfarbe folgt aus dem Lack.
 - **Vias** mit Lack abgedeckt oder offen.
 - **Plattendicke** und **Kupfer außen**, bei vier und mehr Lagen auch der Lagenaufbau. Änderst du die Dicke einer solchen Platine, musst du den Lagenaufbau neu wählen.
-- **Differenzpaare, wie gebaut**: Impedanz aus den verlegten Bahnen mit Spanne. „im Ziel" steht nur da, wenn die ganze Spanne im Ziel liegt. Für USB gilt 90 Ω ± 15 %. Ein eigenes Ziel von 20 bis 250 Ω gilt mit ± 10 %.
+- **Differenzpaare, wie gebaut**: Impedanz aus den verlegten Bahnen mit Spanne. „im Ziel" steht nur da, wenn die ganze Spanne im Ziel liegt. Für USB gilt 90 Ω ± 15 %. Ein eigenes Ziel von 20 bis 250 Ω gilt mit ± 10 %. „kein Paar" heißt: Weniger als die Hälfte des Wegs läuft gleichmäßig nebeneinander, die Zahl gilt nur für dieses Stück.
 - **Preis und Bestellung**: grobe Schätzung ohne Versand, Zoll und Steuern.
 
 **Bestellangaben kopieren** legt alle Angaben als Text in die Zwischenablage und nennt, was noch offen ist. Jede Wahl wird mit der Platine gespeichert, Strg+Z nimmt sie zurück.

@@ -114,6 +114,6 @@ export function partChecks(board: Board, pkgs: Map<string, PkgInfo>, lib: PartLi
     }
     if (d.cls === 'bjt' && d.ptot && P > d.ptot) out.push({ severity: 'error', category: 'Bauteile', title: `${name}: Verlustleistung über Ptot`, detail: `${f1(P)} W eingetragen, zulässig ${f1(d.ptot)} W.`, refs: [f.ref] })
   }
-  if (unknownPowered) out.push({ severity: 'info', category: 'Bauteile', title: `${unknownPowered} Bauteil(e) mit Verlustleistung ohne Datenblattwerte`, detail: 'Für diese Bauteile rechnet die Thermik mit Schätzwerten je Gehäusetyp. Im Reiter „Thermik" das Bauteil anklicken und RθJA / RθJC / Tj max aus dem Datenblatt eintragen.' })
+  if (unknownPowered) out.push({ severity: 'info', category: 'Bauteile', title: `${unknownPowered === 1 ? 'Ein Bauteil' : `${unknownPowered} Bauteile`} mit Verlustleistung ohne Datenblattwerte`, detail: 'Die Wärmerechnung nimmt dafür Schätzwerte je Gehäusetyp. Im Schritt „Strom & Wärme“ das Bauteil anklicken und RθJA / RθJC / Tj max aus dem Datenblatt eintragen.' })
   return out
 }

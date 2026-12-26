@@ -289,7 +289,9 @@ export function risks(req: Requirements, plan: DesignPlan, answers: ReadonlyMap<
     if (!has(/^bat_(?:guard|watch)$/)) out.push({ what: 'Tiefentladung', why: 'nichts auf der Platine trennt den Akku, wenn er leer ist', how: req.extras?.includes('vsense') ? 'Die Akkuspannung wird gemessen: Die Firmware muss rechtzeitig abschalten; sicherer ist ein Akku mit eingebauter Abschaltung.' : 'Akku mit eingebauter Abschaltung verwenden oder Akkuspannung messen (extras vsense) und in der Firmware abschalten.' })
     if (!has(/^bat_(?:guard|fuse)$/) && !ptc) out.push({ what: 'Kurzschlussschutz am Akku', why: fuse ? fuse.replace(/^Akkuleitung absichern:\s*/, '').replace(/\.$/, '') : 'keine Sicherung zwischen Akku und Platine', how: fuse ?? 'Schmelzsicherung passend zum Strom und zum Kabelquerschnitt nahe am Pluspol des Akkus in die Leitung setzen.' })
   }
-  for (const w of plan.warnings) if (w !== fuse && !/^Große Ströme/.test(w) && /sicherung|kurzschlu|tiefentlad|brennt|überhitz|zu heiß/i.test(w)) { const what = w.split(':')[0].slice(0, 80); out.push({ what, why: w.slice(what.length).replace(/^:\s*/, '').replace(/\.$/, '') || 'Warnung des Plans', how: w }) }
+  // Eine PTC, die niemand verlangt hat, ist kein unerfüllter Wunsch: Die Warnung steht als Gefahr da, die der Nutzer entscheidet (hazards.ts)
+  const noPtc = (w: string) => /^Eingangsschutz ohne PTC/.test(w) && !/sicherung|\bptc\b|polyfuse/i.test(req.summary)
+  for (const w of plan.warnings) if (w !== fuse && !noPtc(w) && !/^Große Ströme/.test(w) && /sicherung|kurzschlu|tiefentlad|brennt|überhitz|zu heiß/i.test(w)) { const what = w.split(':')[0].slice(0, 80); const rest = w.slice(what.length).replace(/^:\s*/, ''); out.push({ what, why: rest.replace(/\.$/, '') || 'Warnung des Plans', how: rest || w }) }
   return out
 }
 

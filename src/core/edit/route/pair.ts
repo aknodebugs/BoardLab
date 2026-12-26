@@ -38,7 +38,7 @@ export function planPair(board: Board, p: DiffPair): PairPlan {
   const f = widthFor(g, target, gap), lo = Math.max(rules.trackWidth, PAIR_W[0])
   if (f && f.w >= lo - 0.01 && f.w <= PAIR_W[1] + 0.01) { const w = Math.max(lo, Math.round(f.w * 100) / 100); return { pair: { ...p, gap, width: w }, target, ohm: pairZ(g, w, gap).z, reached: true, note: `${p.name}: ${de(w)} mm Bahn, ${de(gap)} mm Spalt für ${target} Ω.` } }
   const w = f && f.w < lo ? lo : std, z = pairZ(g, w, gap).z
-  return { pair: { ...p, gap, width: w }, target, ohm: z, reached: false, note: `${p.name}: ${target} Ω bräuchten hier ${f ? de(f.w) + ' mm breite Bahnen' : 'einen anderen Lagenaufbau'}; geführt mit ${de(w)}/${de(gap)} mm (rund ${Math.round(z)} Ω). Für kurze Strecken bei USB Full Speed, CAN und RS-485 üblich (Richtwert), für USB High Speed 4 Lagen nehmen.` }
+  return { pair: { ...p, gap, width: w }, target, ohm: z, reached: false, note: `${p.name}: ${target} Ω bräuchten hier ${f ? de(f.w) + ' mm breite Bahnen' : 'einen anderen Lagenaufbau'}; vorgesehen ${de(w)}/${de(gap)} mm (rund ${Math.round(z)} Ω). Für kurze Strecken bei USB Full Speed, CAN und RS-485 üblich (Richtwert), für USB High Speed 4 Lagen nehmen.` }
 }
 
 /** Erkannte Paare (USB, CAN, RS-485, …) mit Breite und Spalt aus dem Lagenaufbau in die Regeln eintragen; vorhandene Einträge bleiben. */

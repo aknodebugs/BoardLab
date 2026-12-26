@@ -1174,7 +1174,7 @@ export function openQuestions(req: Requirements, known: string[]): Question[] {
   else if (!k.has('mcu'))
     q.push({
       field: 'mcu',
-      question: avail.length === 1 ? `Soll ein Mikrocontroller (${avail[0].short}${avail[0].radio ? ' mit ' + avail[0].radio.replace(' LE', '') : ''}) die Funktionen steuern?` : 'Welcher Mikrocontroller soll die Funktionen steuern?',
+      question: avail.length === 1 ? `Soll ein Mikrocontroller (${avail[0].short}${avail[0].radio ? ' mit ' + avail[0].radio.replace(' LE', '') : ''}) die Funktionen steuern?` : 'Soll ein Mikrocontroller die Funktionen steuern, und welcher?',
       options: [...avail.map(c => `Ja, ${c.short}`), 'Nein, ohne Mikrocontroller']
     })
   // Der Auftrag nennt einen Controller, für den es (noch) keinen Baustein gibt: einmal mit den echten Alternativen fragen.

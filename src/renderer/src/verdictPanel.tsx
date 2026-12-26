@@ -2,17 +2,21 @@
 import { useState } from 'react'
 import type { Board, Vec2 } from '@core/model'
 import type { CritiqueItem } from '@core/quality/critique'
-import { adviceLabel, critiqueAdvice, windowText } from '@core/quality/critiqueText'
+import { adviceLabel, critiqueAdvice, userCoords, windowText } from '@core/quality/critiqueText'
+import { failedTitle } from '@core/quality/gateText'
 import { LAYOUT_READY, PART_READY } from '@core/quality/limits'
 import { acceptPoints, confirmAssumptions, revokePoints } from '@core/quality/verdict'
 import { TAKEN } from '@core/quality/release'
 import type { VerdictRun, VerdictView } from './verdictJob'
+import { boardOrigin, originFrame } from './layout/origin'
 import './verdictPanel.css'
 
 export const VERDICT_TONE: Record<VerdictView['verdict'], 'ok' | 'warn' | 'stop'> = { bestellfertig: 'ok', 'fast fertig': 'warn', 'nicht fertig': 'stop' }
 const MEANS: Record<VerdictView['verdict'], string> = { bestellfertig: 'Bestellfertig, soweit sich das hier prüfen lässt', 'fast fertig': 'Nichts ist falsch, aber es ist noch etwas zu klären', 'nicht fertig': 'So nicht bestellen' }
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
+/** Stellen in der Zählung des Layouts: derselbe Nullpunkt wie in dessen Feldern und Statuszeile */
+const inLayout = (b: Board) => { const { toUser } = originFrame(b, boardOrigin()); return (t: string) => userCoords(t, toUser) }
 
 export function VerdictHead({ run }: { run: VerdictRun }) {
   const v = run.data
@@ -37,13 +41,13 @@ function WishRow({ board, points, risk, onChange }: { board: Board; points: Verd
 
 /** Offene Punkte, Annahmen und was ein Mensch bestätigen muss */
 export function VerdictDetails({ run, board, onChange }: { run: VerdictRun; board: Board; onChange?(b: Board): void }) {
-  const v = run.data, d = board.design, unseen = d?.unseen ?? []; if (!v) return null
-  // Die Annahmen stehen unten einzeln, der Wunsch hat seine eigene Karte
-  const todo = [...v.blockers.filter(g => !(v.wish.length && /Wunsch/.test(g.title) && !/ohne Gegenstelle/.test(g.detail))).map(g => ({ t: `${g.title}: ${g.detail}`, bad: true })), ...v.todo.filter(t => !/^Annahme bestätigen lassen/.test(t)).map(t => ({ t, bad: false }))]
+  const v = run.data, d = board.design, unseen = d?.unseen ?? [], at = inLayout(board); if (!v) return null
+  // Die Annahmen stehen unten einzeln, der Wunsch und die Risiken haben ihre eigene Karte
+  const todo = [...v.blockers.filter(g => !(v.wish.length && /Wunsch/.test(g.title) && !/ohne Gegenstelle/.test(g.detail))).map(g => ({ t: `${failedTitle(g.title)}: ${g.detail}`, bad: true })), ...v.todo.filter(t => !/^Annahme bestätigen lassen/.test(t) && !(onChange && v.risks.includes(t))).map(t => ({ t, bad: false }))]
   return <>
     {onChange && v.wish.length > 0 && <WishRow board={board} points={v.points} onChange={onChange} />}
     {onChange && v.risks.length > 0 && <WishRow board={board} points={v.points} risk onChange={onChange} />}
-    {todo.length > 0 && <details className="fold" open><summary>Offene Punkte ({todo.length})</summary><ul className="vlist">{todo.map((x, i) => <li key={i} className={x.bad ? 'bad' : ''}>{x.bad && <span className="chip error">sperrt</span>}{x.t}</li>)}</ul></details>}
+    {todo.length > 0 && <details className="fold" open><summary>Offene Punkte ({todo.length})</summary><ul className="vlist">{todo.map((x, i) => <li key={i} className={x.bad ? 'bad' : ''}>{x.bad && <span className="chip error">sperrt</span>}{at(x.t)}</li>)}</ul></details>}
     {d && d.assumptions.length > 0 && <details className="fold" open={unseen.length > 0} data-help="design-wish"><summary>Annahmen des Entwurfs{unseen.length > 0 && <span className="chip warn">{unseen.length} unbestätigt</span>}</summary>
       <p className="hint">Auftrag: „{d.wish}“</p>
       <ul className="vlist">{d.assumptions.map((a, i) => <li key={i}>{windowText(a)}</li>)}</ul>
@@ -64,12 +68,12 @@ export function QualityBars({ run }: { run: VerdictRun }) {
     <p className="hint">Bewertet nur Anordnung und Verlegung. Jeder Teil braucht mindestens {PART_READY}. Ob die Platine fertig ist, sagt das Urteil oben.</p></section>
 }
 
-export function CritiqueCard({ run, onShow, marks, setMarks }: { run: VerdictRun; onShow?(i: CritiqueItem): void; marks: boolean; setMarks?(on: boolean): void }) {
-  const v = run.data; if (!v) return null
+export function CritiqueCard({ run, board, onShow, marks, setMarks }: { run: VerdictRun; board: Board; onShow?(i: CritiqueItem): void; marks: boolean; setMarks?(on: boolean): void }) {
+  const v = run.data, at = inLayout(board); if (!v) return null
   return <section data-help="critique"><h2>Kritik <small>{v.items.length ? v.items.length + v.rest === 1 ? 'eine Stelle' : `${v.items.length + v.rest} Stellen, schlimmste zuerst` : 'keine Stelle auffällig'}</small></h2>
     {v.items.length > 0 && setMarks && <label className="check line"><input type="checkbox" checked={marks} onChange={e => setMarks(e.target.checked)} />Nummern im Layout zeigen</label>}
     <ol className="crit">{v.items.map(i => <li key={i.nr} className={i.kind === 'sperre' ? 'bad' : ''}>
       <button className="critnr" disabled={!onShow} title="Stelle im Layout zeigen" aria-label={`Stelle ${i.nr} im Layout zeigen`} onClick={() => onShow?.(i)}>{i.nr}</button>
-      <div><small>{i.topic}{i.kind === 'sperre' ? ' · sperrt' : ''}</small><b>{i.what}</b><p>{i.why}</p>{critiqueAdvice(i).map((a, k) => <p key={a} className="todo">{k ? '' : adviceLabel(i)}{a}</p>)}{!!i.also?.length && <p>Dazu: {i.also.join('; ')}</p>}</div></li>)}</ol>
+      <div><small>{i.topic}{i.kind === 'sperre' ? ' · sperrt' : ''}</small><b>{at(i.what)}</b><p>{at(i.why)}</p>{critiqueAdvice(i).map((a, k) => <p key={a} className="todo">{k ? '' : adviceLabel(i)}{at(a)}</p>)}{!!i.also?.length && <p>Dazu: {at(i.also.join('; '))}</p>}</div></li>)}</ol>
     {v.rest > 0 && <p className="hint">{count(v.rest, 'weitere Stelle', 'weitere Stellen')} mit kleinerer Wirkung.</p>}</section>
 }

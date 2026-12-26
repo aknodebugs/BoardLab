@@ -15,7 +15,7 @@ export function OpenNetsPanel({ board, check, openNets, netName, autoNet, autoAl
       {openNets.length > 1 && <button className="wide" onClick={autoAll} title="Breite Netze zuerst, dann Masse-Pads an die Fläche anbinden, dann die Signale; was offen bleibt, rückt nach vorn und wird neu verlegt">Alle {openNets.length} Netze verlegen</button>}
       {planeNets.length > 0 && board.copperLayers.length > 1 && <button className="wide" onClick={() => anchor(planeNets)} title="Jedes SMD-Pad eines Netzes mit Fläche bekommt eine kurze Zuleitung und ein Via – nur dort, wo beides den Regelabstand hält und Nachbarpins nicht den Weg versperrt">{planeNets.map(netName).join(', ')}-Pads an Fläche anbinden</button>}
       {autoInfo && <div className="hint">{autoInfo}</div>}
-      <div className="hint">Verlegt nur das gewählte Netz und lässt alles andere stehen. Breite aus „Leiterbahnbreite", Vias aus „Via Ø / Bohrung". Für dichte Platinen ist der Autorouter darunter gründlicher.</div>
+      <div className="hint">Verlegt nur das gewählte Netz und lässt alles andere stehen. Breite aus „Leiterbahnbreite", Vias aus „Via Ø / Bohrung". Für dichte Platinen ist „Autorouter (Freerouting)“ gründlicher.</div>
     </details>}
     {!openNets.length && autoInfo && <div className="hint">{autoInfo}</div>}
   </>

@@ -1,10 +1,12 @@
 // Wie ein Differenzpaar in der Ausführung der Platine dasteht: Abweichung vom Ziel und Zustand, ohne React (tests/uiFinish.ts)
-import type { PairElectrics } from '@core/current/overview'
+import { PAIR_RUN, type PairElectrics } from '@core/current/overview'
 
 export interface PairView { tone: 'ok' | 'warn' | 'info'; text: string; /** Abweichung vom Ziel als Anteil */ dev?: number; why: string }
 /** „im Ziel" gilt nur, wenn auch die ganze Rechenspanne darin liegt und nichts Weiteres offen ist. */
 export function pairView(p: PairElectrics): PairView {
   if (!p.z) return { tone: 'info', text: 'nicht bekannt', why: p.why }
+  // Die Zahl gilt nur für ein kurzes Stück: keine Abweichung nennen, als gälte sie für das Paar
+  if (p.z.share < PAIR_RUN) return { tone: p.state === 'warn' ? 'warn' : 'info', text: 'kein Paar', why: p.why }
   if (!p.target) return { tone: 'info', text: 'ohne Ziel', why: p.why.replace(/Impedanz [\d,]+ Ω, kein Zielwert angegeben\.\s*/, '') }
   const { ohm, tol } = p.target, dev = (p.z.ohm - ohm) / ohm
   if (Math.abs(dev) > tol + 1e-9) return p.state === 'warn' ? { tone: 'warn', text: 'daneben', dev, why: p.why } : { tone: 'info', text: 'nicht sicher', dev, why: p.why }

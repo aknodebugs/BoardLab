@@ -116,7 +116,7 @@ export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, on
       {tab === 'urteil' && <>
         <VerdictHead run={verdict} />
         <VerdictDetails run={verdict} board={board} onChange={onChange} />
-        <CritiqueCard run={verdict} marks={marks} setMarks={setMarks} onShow={onShow && (i => { setMarks(true); onShow({ severity: 'info', category: 'Layout', title: i.what, detail: i.why, refs: i.refs, at: i.at }) })} />
+        <CritiqueCard run={verdict} board={board} marks={marks} setMarks={setMarks} onShow={onShow && (i => { setMarks(true); onShow({ severity: 'info', category: 'Layout', title: i.what, detail: i.why, refs: i.refs, at: i.at }) })} />
         <QualityBars run={verdict} />
       </>}
       {tab === 'belastung' && <StressCard board={board} lib={lib} onShow={onShow} />}
