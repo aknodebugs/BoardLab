@@ -10,6 +10,11 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Annahmen sichtbar:** Was offen bleibt, nimmt der Entwurf an und zeigt es vor dem Bauen. „So bauen“ bestätigt die Liste. Hat Claude Annahmen selbst getroffen, bleibt die Platine „fast fertig“, bis du sie bestätigst.
 - **Nachgezählt:** Nach dem Bau vergleicht BoardLab den Wunsch mit der Platine. Fehlt ein Relais, sperrt das die Bestellung. Ist es so gewollt, gibst du es in der Prüfung mit Begründung frei.
 - **Neue Bausteine:** Relais auf der Platine, Akku mit Laderegler und Schutz, STM32F103, USB-Seriell-Wandler, Klima- und Lagesensor, OLED-Anschluss, microSD-Karte, Anschluss für ein RC522-Lesemodul, Strommessung, Ausgang für LED-Streifen, stärkere Motortreiber.
+- **Noch mehr Bausteine:** Analogeingänge (Drehknopf, Bodenfeuchte, 0–10 V), NTC-Temperaturfühler, 4-polige PC-Lüfter mit Regelung und Tacho, Drehgeber, Schrittmotoren über steckbare Treibermodule, Anschlüsse für vier bis acht Motorregler (ESC).
+- **Not-Aus:** Der Öffner schaltet Motoren, Lasten und Relais über eine eigene Schaltung ab, nicht über die Firmware. Das ist keine zertifizierte Sicherheitsfunktion.
+- **Nichts wird überhört:** Jeder Teil des Wunsches wird zugeordnet oder als offen genannt. Fehlt eine Hauptfunktion, etwa ein Motor oder der Not-Aus, heißt das Urteil „nicht fertig“.
+- **Genannte Werte gelten:** Willst du 5 A und die Platine schafft weniger, gibt es keine Freigabe, bis du entscheidest. Dauer- und Anlaufstrom werden unterschieden, LEDs je Meter mit der Länge gerechnet.
+- **Akku geschützt:** Die Schaltung geht bei leerer Zelle aus und erst wieder an, wenn sie spürbar geladen ist. Fehlt eine Sicherung in der Akkuleitung, steht das in der Freigabe.
 - **Kleine Drohne:** Die Platine kann selbst der Rahmen sein, mit Armen und Haltern für vier Motoren.
 
 ### Anordnung und Verlegung
@@ -34,10 +39,23 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 ### Schaltplan
 - Bausteine stehen in Reihen statt in einer langen Spalte und tragen verständliche Namen.
 
+### Behoben
+- **Netze namens L1 und N** gelten nicht mehr von selbst als Netzspannung. Ist es unklar, fragt BoardLab und schreibt „nicht geprüft“.
+- **Akku ungeregelt geladen:** Die Warnung blieb bei Schottky-Dioden aus. *Prüfen:* Platinen, auf denen eine Diode die Zelle direkt lädt.
+- **Fertigungsprüfung:** Nach einem Wechsel der Lötstopp-Farbe oder Kupferdicke blieb das alte Ergebnis stehen. *Prüfen:* schwarze oder weiße Platinen mit feinen Pads.
+- **Preisvergleich:** Ein unbekannter Preis zählte als 0 und konnte einen teureren Tausch als Ersparnis zeigen.
+- **EasyEDA-Importe:** Kupferinseln in einer Aussparung, Regeln in Millimetern und beschädigte Dateien werden richtig behandelt.
+- **Vias zum Vernähen** konnten in Langlöchern landen.
+- **Unbrauchbare Maße** in einer Datei werden beim Öffnen aussortiert und genannt, statt die Prüfung aufzuhängen oder an falscher Stelle zu landen.
+- **Zwei Rechner, eine Datei:** Übernahmen beide im selben Augenblick eine alte Sperre, konnte der falsche Name dastehen.
+- **Firmware-Simulation:** Ein fehlerhafter Sketch kann den Speicher nicht mehr volllaufen lassen; const gilt auch für Felder und Strukturen.
+- **Start:** Selten gebrauchte Ansichten werden erst bei Bedarf geladen, BoardLab ist schneller bereit.
+- **Strg+Z** wirkt auch in Prüfung, EMV und Export.
+
 ### Grenzen
 - Belastungsprobe, Kritik und Urteil sind Rechnungen, keine Messungen. Was nicht geprüft werden konnte, steht als „nicht geprüft“ da.
-- Eine Drohne mit starken Motoren endet derzeit oft bei „nicht fertig“, weil das Kupfer für den Akkustrom nicht reicht. BoardLab nennt die Stellen und mögliche Auswege. Die Flugsteuerung gehört nicht dazu.
-- Ethernet, LoRa, GPS, Solar, Lautsprecher, Schrittmotoren, bürstenlose Motoren und Netzspannung baut der Entwurf nicht. Er sagt es und fragt.
+- Ob eine Drohne fliegt, weist BoardLab nicht nach: Schub, Gewicht und Regelung gehören nicht zur Platine. Für größere Bürstenmotoren (8520) fehlt ein belegter Motortreiber.
+- LoRa, 4–20-mA-Eingang, Solar, GPS, Ethernet, Lautsprecher und Netzspannung baut der Entwurf nicht. Er sagt es und fragt. Schrittmotor-Treibermodule kaufst du extra; ihre Wärme wird nicht gerechnet.
 - Projekte aus 0.8 öffnen sich wie bisher. Ihr Schaltplan wird nicht neu geordnet.
 
 ## 0.8.1
