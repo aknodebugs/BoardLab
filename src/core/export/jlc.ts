@@ -50,9 +50,11 @@ export function bomLines(board: Board): BomLine[] {
     const fp = f.lib.split(':').pop() ?? f.lib
     const lcsc = lcscOf(f.props)
     // gleicher Wert, aber zwei Teilenummern (0,1 µF und 1 µF unter demselben Text): nie in eine Zeile, sonst kommt überall dasselbe Teil hinein
-    const mpn = lcsc ? '' : mpnOf(f.props), key = JSON.stringify([f.value, fp, lcsc, mpn.toUpperCase()])
+    const mpn = lcsc ? '' : mpnOf(f.props), label = lcsc && /^SW\d/.test(f.ref), key = JSON.stringify([label ? '' : f.value, fp, lcsc, mpn.toUpperCase()])
     if (!groups.has(key)) groups.set(key, { value: f.value, refs: [], footprint: fp, lcsc, ...(mpn ? { mpn } : {}) })
     const g = groups.get(key)!
+    // Am Taster steht als Wert seine Aufgabe (RESET, START): Bestellt wird trotzdem ein Teil in einer Zeile
+    if (label && g.value !== f.value) g.value = 'Taster'
     g.refs.push(f.ref)
     if (lcsc && !g.mpnInfo && mpnOf(f.props)) g.mpnInfo = mpnOf(f.props)
     const cls = lcsc ? jlcClassOf(f.props) : undefined

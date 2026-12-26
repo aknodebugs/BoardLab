@@ -1,4 +1,5 @@
 // Aufdruck an Anschlüssen: steht am richtigen Pad oder gar nicht; Taster nach ihrer Aufgabe, Titel aus dem Wunsch, Größenangabe vor und nach dem Bau
+import { bomLines } from '../src/core/export/jlc'
 import { finishBoard, pinText } from '../src/core/design/finish'
 import { buttonWords, misread } from '../src/core/design/labels'
 import { planDesign, sizeNote } from '../src/core/design/plan'
@@ -64,5 +65,10 @@ const row = (n: number) => {
   ok([1, 4, 8].every(k => near(a, k) < 1.5 && at(a, `D${k}`).at.y < at(a, `J${k + 1}`).at.y && at(a, `D${k}`).at.y > at(a, `Q${k}`).at.y), 'ab 5 Ausgängen: Freilaufdiode zwischen Klemme und Schalter')
   ok([1, 4, 8].every(k => { const [out] = at(a, `D${k}`).pads.filter(p => a.nets[p.net] === `LOAD${k}_N`), d = at(a, `D${k}`).at.x; return Math.sign(out.at.x - d) === Math.sign(at(a, `J${k + 1}`).pads[1].at.x - at(a, `J${k + 1}`).pads[0].at.x) }), 'und zwar Ausgang über Ausgang')
   ok(w < 10 && near(row(4).b, 1) > 3, `je Ausgang nur noch ${w.toFixed(1)} mm (Klemme samt Luft); bis 4 Ausgänge sitzt sie weiter daneben`)
+}
+{
+  const m = new Mini(), base = m.board, sw = (ref: string, value: string, lcsc: string) => ({ ref, value, lib: 'X:SW', layer: 'F.Cu', at: { x: 0, y: 0 }, rot: 0, props: lcsc ? { LCSC: lcsc } : {}, texts: [], graphics: [], models: [], pads: [{ num: '1', kind: 'smd', shape: 'rect', at: { x: 0, y: 0 }, size: { x: 1, y: 1 }, rot: 0, net: 0, layers: ['F.Cu'] }] })
+  const l = bomLines({ ...base, footprints: [sw('SW1', 'RESET', 'C1'), sw('SW2', 'Taster START', 'C1'), sw('SW3', 'BOOT', 'C2'), sw('SW4', 'A', ''), sw('SW5', 'B', '')] } as never)
+  ok(l.length === 4 && l[0].refs.join() === 'SW1,SW2' && l[0].value === 'Taster' && l[1].value === 'BOOT', `gleiche Taster in einer Bestellzeile, ohne Bestellnummer getrennt: ${l.map(x => x.value + ' ' + x.refs.join('+')).join(', ')}`)
 }
 console.log(failed ? `\n${failed} FEHLER` : '\nAlles in Ordnung.'); process.exit(failed ? 1 : 0)
