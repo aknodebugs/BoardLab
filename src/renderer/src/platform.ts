@@ -15,7 +15,7 @@ import { errText } from './asyncGuard'
 /** Automatische Sicherung: der letzte ungespeicherte Stand eines Projekts */
 export interface Backup { name: string; time: number; text: string }
 /** Beiseitegelegtes Projekt in der Ablage (nur Desktop, src/main/backupStore.ts) */
-export interface ShelfItem { id: string; name: string; time: number; claude: boolean }
+export interface ShelfItem { id: string; name: string; time: number; claude: boolean; /** Datei beschädigt, nichts zurückzuholen; name dann vielleicht '' */ bad?: true }
 /** Sperrdatei eines Projekts, das schon jemand anderes geöffnet hat (siehe src/main/lock.ts) */
 export interface ProjectLock { host: string; user: string; pid: number; since: number; opened?: number }
 /** Geöffnete Datei; path nur in der Desktop-Anwendung */
@@ -29,7 +29,8 @@ interface Api {
   saveKicad?(name: string, pcb: string, project: string): Promise<{ name: string; project: boolean } | null>
   readDropped?(path: string): Promise<OpenedFile | null>
   project?: {
-    attach(path: string | null): Promise<ProjectLock | null>
+    attach(path: string | null, back?: unknown): Promise<ProjectLock | null>
+    stamp?(path: string): Promise<unknown>
     /** Hat ein anderes Programm die Datei geändert, fragt der Hauptprozess: copy = als Kopie speichern, reload = Stand der Datei zeigen */
     save(path: string, content: string): Promise<SaveResult>
     saveAs(name: string, content: string): Promise<{ path: string; lock: ProjectLock | null } | null>
@@ -41,7 +42,7 @@ interface Api {
   libraryInfo?(): Promise<LibraryInfo>
   chooseLibrary?(): Promise<LibraryInfo | null>
   backup?: { write(name: string, text: string, slot?: BackupSlot): Promise<void>; read(slot?: BackupSlot): Promise<Backup | null>; clear(slot?: BackupSlot): Promise<void>
-    shelf?(): Promise<ShelfItem[]>; shelve?(name: string, text: string, claude: boolean): Promise<void>; putAside?(): Promise<void>; fromShelf?(id: string): Promise<Backup | null>; dropShelf?(id: string): Promise<void> }
+    shelf?(): Promise<ShelfItem[]>; shelve?(name: string, text: string, claude: boolean): Promise<string[]>; onChange?(cb: () => void): () => void; putAside?(): Promise<void>; fromShelf?(id: string): Promise<Backup | null>; dropShelf?(id: string): Promise<void> }
   chat?: ChatApi
   view?: ViewApi
   live?: { onRequest(cb: (req: LiveRequest | OwnRequest) => void): () => void; reply(id: number, payload: unknown): void }
@@ -186,6 +187,8 @@ export interface OwnDesk {
   /** Stand zu dieser Version herausgegeben (und noch derselbe)? */
   same(have: number): boolean
   give(version: number, board: Board | null): void
+  /** Vor put: ungespeicherte Arbeit beiseitelegen, falls put ein anderes Projekt an ihre Stelle setzt. '' = geschafft oder nicht nötig, sonst warum nicht */
+  room(p: { tool: string; fresh: boolean }): Promise<string>
   put(next: Board, p: DeskPut, view: number): { version: number; file: string; replaced?: true } | { conflict: true; version: number }
   pick(): { refs: string[]; nets: string[] }
   text(): { text: string; file: string; key: number; locked: string }
@@ -292,9 +295,11 @@ export async function savePdf(name: string, html: string): Promise<boolean> {
 /** Direkt speichern (ohne Dialog) gibt es nur in der Desktop-Anwendung – im Browser ist jedes Speichern ein Download. */
 export const canSaveInPlace = !!api?.project
 /** Das offene Projekt gehört zu dieser Datei (null: keine – Import, neu, Demo). Liefert eine fremde Sperre, falls vorhanden. */
-export async function attachProject(path: string | null): Promise<ProjectLock | null> {
-  try { return (await api?.project?.attach(path)) ?? null } catch { return null }
+export async function attachProject(path: string | null, /** Vergleichsstand der Datei, der wieder gelten soll (projectStamp) */ back?: unknown): Promise<ProjectLock | null> {
+  try { return (await api?.project?.attach(path, back)) ?? null } catch { return null }
 }
+/** Wie kennt das Fenster diese Datei gerade? Für Strg+Z über einen Projektwechsel; undurchsichtig, nur zum Zurückgeben an attachProject */
+export async function projectStamp(path: string | null): Promise<unknown> { try { return path ? await api?.project?.stamp?.(path) ?? null : null } catch { return null } }
 /** Speichert in die bekannte Projektdatei; Fehler (Netz weg, kein Recht) kommen als Ausnahme. */
 export async function saveProjectFile(path: string, content: string): Promise<SaveResult> {
   if (!api?.project) throw new Error('Direktes Speichern gibt es nur in der Desktop-Anwendung.')
@@ -344,7 +349,7 @@ export const chatApi: ChatApi | null = api?.chat ?? null
 const docs = docTracker()
 function withDoc(req: LiveRequest, res: unknown): unknown {
   if (req.op === 'set') {
-    if (!(res && typeof res === 'object' && 'conflict' in res) && req.board && typeof req.board === 'object') docs.applied(req.board, { tool: req.tool, fresh: req.fresh })
+    if (!(res && typeof res === 'object' && ('conflict' in res || 'blocked' in res)) && req.board && typeof req.board === 'object') docs.applied(req.board, { tool: req.tool, fresh: req.fresh })
     return res
   }
   const r = res as { version: number; board?: object | null } | null
@@ -352,7 +357,7 @@ function withDoc(req: LiveRequest, res: unknown): unknown {
   if (r.board === null) { docs.hidden(); return res }
   return r.board && typeof r.board === 'object' ? { ...r, doc: docs.seen(r.board) } : res
 }
-function answerOwn(req: OwnRequest, d: OwnDesk): unknown {
+async function answerOwn(req: OwnRequest, d: OwnDesk): Promise<unknown> {
   try {
     const at = d.now(req.view), doc = at.board ? at.doc : '', name = at.board?.name ?? ''
     switch (req.op) {
@@ -369,6 +374,9 @@ function answerOwn(req: OwnRequest, d: OwnDesk): unknown {
       case 'put': {
         // Zugestimmt hat der Nutzer für ein bestimmtes Projekt: Ist inzwischen ein anderes offen, bleibt es unberührt
         if (doc !== req.doc) return { other: name }
+        // Erst beiseitelegen, dann ersetzen: Geht das nicht, bleibt das Projekt des Nutzers stehen. Arbeitet er währenddessen weiter, noch einmal
+        for (let i = 0; i < 4; i++) { const v = d.now(req.view).version, blocked = await d.room(req); if (blocked) return { blocked }; if (d.now(req.view).version === v) break }
+        const now = d.now(req.view); if ((now.board ? now.doc : '') !== req.doc) return { other: now.board?.name ?? '' }
         const next = loadProject(req.text), r = d.put(next, req, req.view)
         if ('conflict' in r) return r
         docs.applied(next, { tool: req.tool, fresh: req.fresh || !!req.first || !at.board })
@@ -379,10 +387,10 @@ function answerOwn(req: OwnRequest, d: OwnDesk): unknown {
 }
 /** Claude fragt von außen nach dem offenen Projekt oder gibt eine Änderung zurück */
 export const onOwnRequest = (desk: OwnDesk): (() => void) =>
-  api?.live ? api.live.onRequest(req => { if ('own' in req) api.live!.reply(req.id, answerOwn(req, desk)) }) : () => undefined
+  api?.live ? api.live.onRequest(req => { if ('own' in req) void answerOwn(req, desk).then(r => api.live!.reply(req.id, r)) }) : () => undefined
 /** Der Assistent fragt nach dem offenen Projekt bzw. gibt eine Änderung zurück. Liefert eine Funktion zum Abmelden. */
 export const onLiveRequest = (handle: (req: LiveRequest) => unknown): (() => void) =>
-  api?.live ? api.live.onRequest(req => { if (!('own' in req)) api.live!.reply(req.id, withDoc(req, handle(req))) }) : () => undefined
+  api?.live ? api.live.onRequest(req => { if ('own' in req) return; const r = handle(req); if (r instanceof Promise) void r.then(x => api.live!.reply(req.id, withDoc(req, x))); else api.live!.reply(req.id, withDoc(req, r)) }) : () => undefined
 
 // ---------- Automatische Sicherung ----------
 // Desktop: Datei im Benutzerordner der Anwendung. Browser: IndexedDB (der Speicher für große Daten).
@@ -413,10 +421,13 @@ export async function backupRead(slot: BackupSlot = 'last'): Promise<Backup | nu
   try { return api?.backup ? await api.backup.read(slot) : api ? null : (await idbRun<Backup | undefined>('readonly', s => s.get(slot))) ?? null } catch { return null }
 }
 /** Die noch nicht zurückgeholte Sicherung beiseitelegen, bevor ein Projekt von Claude ihren Platz braucht. Scheitert das, überschreibt der Hauptprozess sie auch nicht. */
-export const backupPutAside = async (): Promise<void> => { try { await api?.backup?.putAside?.() } catch (e) { console.error('Sicherung beiseitelegen:', e) } }
+export const backupPutAsideStrict = async (): Promise<void> => { await api?.backup?.putAside?.() }
+export const backupPutAside = async (): Promise<void> => { try { await backupPutAsideStrict() } catch (e) { console.error('Sicherung beiseitelegen:', e) } }
 export const shelfList = async (): Promise<ShelfItem[]> => { try { return await api?.backup?.shelf?.() ?? [] } catch { return [] } }
-/** Projekt beiseitelegen, an dessen Stelle Claude ein anderes setzt */
-export const shelfAdd = async (name: string, text: string, claude: boolean): Promise<void> => { try { await api?.backup?.shelve?.(name, text, claude) } catch (e) { console.error('Beiseitelegen:', e) } }
+/** Projekt beiseitelegen, an dessen Stelle Claude ein anderes setzt. Fehler kommen als Ausnahme. Rückgabe: ältere Projekte von Claude, die dafür wegfielen */
+export const shelfAdd = async (name: string, text: string, claude: boolean): Promise<string[]> => await api?.backup?.shelve?.(name, text, claude) ?? []
+/** Ein anderes Fenster hat die Ablage geändert */
+export const onShelfChange = (cb: () => void): (() => void) => api?.backup?.onChange?.(cb) ?? (() => undefined)
 export const shelfRead = async (id: string): Promise<Backup | null> => await api?.backup?.fromShelf?.(id) ?? null
 export const shelfDrop = async (id: string): Promise<void> => { try { await api?.backup?.dropShelf?.(id) } catch { /* bleibt liegen */ } }
 export async function backupClear(slot: BackupSlot = 'last'): Promise<void> {

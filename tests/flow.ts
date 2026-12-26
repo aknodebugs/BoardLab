@@ -1,6 +1,7 @@
 // Strom & Wärme (core/current/flow): Zusammenführung W/A → Lasten und Leistungen, Rechnung mehrerer Netze,
 // Strom je Leiterbahn, Treffer unter dem Mauszeiger, Abbildung der alten Schritt-Kennungen.
 //   npx tsx tests/flow.ts
+import { readFileSync } from 'node:fs'
 import type { Board, Footprint, Pad } from '../src/core/model'
 import { planFlow, simulateNets, trackFlows, hitFlow, ipc2221Rise, setTerminal, isGroundNet, type NetTerms } from '../src/core/current/flow'
 import { defaultCurrentSettings } from '../src/core/current/solver'
@@ -11,7 +12,7 @@ import { heatMapsOf } from '../src/core/current/coupled'
 import { defaultThermalSettings, simulateThermal, type PartPower } from '../src/core/thermal/solver'
 import { flowRun, netTemps, noEnd } from '../src/renderer/src/flowRun'
 import type { ResolvedPart } from '../src/core/parts/resolve'
-import { normalizeTab, legacyView, stepNumber, STEPS, TAB_HELP, TAB_LABEL } from '../src/renderer/src/tabs'
+import { OWN_UNDO, normalizeTab, legacyView, stepNumber, STEPS, TAB_HELP, TAB_LABEL } from '../src/renderer/src/tabs'
 
 let failed = 0
 const ok = (c: boolean, m: string) => { console.log(`${c ? '  ok  ' : ' FAIL '} ${m}`); if (!c) failed++ }
@@ -128,6 +129,7 @@ const eff: Record<string, number> = { U1: 0.85, R1: 0.1, U2: 0.33, U3: 3.3 * (1 
   ok(!ids.includes('thermal' as never) && !ids.includes('current' as never) && ids.includes('flow'), 'die Leiste hat einen Schritt statt zwei')
   ok(ids.every(k => TAB_HELP[k] && TAB_LABEL[k]), 'jeder Schritt hat Hilfethema und Namen')
   ok(TAB_LABEL.flow === 'Strom & Wärme' && stepNumber('flow') === 7 && stepNumber('emc') === 8 && stepNumber('bom') === 9, 'Nummerierung passt sich an (Strom & Wärme 7, EMV 8, Stückliste 9)')
+  ok(STEPS.flatMap(g => g.items.map(i => i[0])).filter(t => !OWN_UNDO.has(t)).join() === 'case,checks,emc,bom' && /if \(OWN_UNDO\.has\(tab\)\) return/.test(readFileSync(new URL('../src/renderer/src/App.tsx', import.meta.url), 'utf8')), 'Strg+Z: Jeder Schritt ohne eigene Behandlung, auch „Gehäuse", bekommt die des Fensters')
 }
 
 // ---------- 4) Strom und Wärme zusammen ----------

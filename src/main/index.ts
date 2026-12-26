@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, session, shell } from 'electron'
 import { writeAtomic } from './atomic'
-import { clearBackup, dropShelf, putAside, readBackup, readShelf, shelf, shelve, slotOf, writeBackup } from './backupStore'
+import { guardWindow, type GuardEvents } from './absturz'
+import { clearBackup, dropShelf, openPlace, type Place, putAside, readBackup, readShelf, shelf, shelve, slotOf, watchShelf, writeBackup } from './backupStore'
 import { appMenu } from './menu'
 import { existsSync } from 'node:fs'
 import { homedir, hostname, userInfo } from 'node:os'
@@ -20,7 +21,7 @@ import { setAppLibraryDir } from '../mcp/session'
 import { readBoardFile } from '../mcp/boardFile'
 import { badPath } from '../mcp/files'
 import { BOARD_EXTENSIONS } from '../core/importBoard'
-import { FileStates } from './fileState'
+import { FileStates, type Known } from './fileState'
 import { writeShared } from '../net/heim'
 import { LOCK_REFRESH, acquireLock, foreignLock, refreshLock, releaseLock, releaseLockSync, type LockInfo, type LockOwner } from './lock'
 import { fileContent, fileKey, knownMate, rememberMate } from './userFiles'
@@ -78,7 +79,7 @@ const boardFilter: Electron.FileFilter = { name: 'Platinen (KiCad, Altium, EAGLE
 /** Datei, die beim Start mitgegeben wurde (Doppelklick / „Öffnen mit" / Kommandozeile). */
 const initialFile = process.argv.slice(1).find(a => isBoardName(a) && existsSync(a))
 
-let mainWin: BrowserWindow | null = null
+let mainWin: BrowserWindow | null = null, claudeGuard: GuardEvents | null = null
 function createWindow() {
   const win = mainWin = new BrowserWindow({
     width: 1680, height: 1020, minWidth: 1100, minHeight: 700,
@@ -88,6 +89,11 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' } })
   // Dieses Fenster zeigt nur die eigene Oberfläche: Eine andere Seite darin bekäme die Schnittstelle aus dem Preload
   win.webContents.on('will-navigate', e => { if (!e.url.startsWith(process.env.ELECTRON_RENDERER_URL || 'app://boardlab/')) e.preventDefault() })
+  guardWindow(win, (w, o) => dialog.showMessageBox(w, o), {
+    // Nach einem Absturz ist im Fenster nichts mehr offen: Die Sperre der Projektdatei wird frei wie beim Schließen
+    down: (why, dead) => { if (dead) { attachedFile = null; void unlockProject() } claudeGuard?.down(why, dead) },
+    back: () => claudeGuard?.back()
+  })
   win.on('closed', () => { if (mainWin === win) { mainWin = null; attachedFile = null; unlockProjectSync() } })
   if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else win.loadURL('app://boardlab/index.html')
@@ -241,9 +247,13 @@ app.on('will-quit', quitUnlock)
 process.on('exit', quitUnlock)
 
 /** Die Oberfläche hat ein Projekt übernommen: mit bekanntem Pfad sperren, sonst (Import, neu, Demo) eigene Sperre freigeben */
-ipcMain.handle('project:attach', async (_e, path: unknown) => {
+ipcMain.handle('project:stamp', (_e, path: unknown) => knownProject(path) ? fileStates.at(path) : null)
+ipcMain.handle('project:attach', async (_e, path: unknown, back?: unknown) => {
   // von Claude geöffnet und eben ins Fenster übernommen (claudeFiles.offer)
   if (typeof path === 'string' && fileStates.commit(path)) rememberProject(path)
+  // Strg+Z über einen Projektwechsel: Es zählt, was dieses Projekt von der Datei kannte, nicht eine inzwischen geöffnete andere Fassung
+  const k = back as Known | null | undefined
+  if (k && knownProject(path) && typeof k.mtime === 'number' && typeof k.size === 'number' && typeof k.hash === 'string') fileStates.back(path, { mtime: k.mtime, size: k.size, hash: k.hash })
   if (!knownProject(path)) { attachedFile = null; await unlockProject(); return null }
   attachedFile = path
   return lockProject(path)
@@ -281,6 +291,7 @@ const claudeFiles: ProjectFiles = {
     return await fileStates.differs(path, stamp) ? 'neuer' : 'ok'
   },
   withdraw: path => fileStates.withdraw(path),
+  stamp: path => fileStates.at(path),
   near: path => { if (!isBoardName(path) || !isAbsolute(path) || badPath(path) || /^[\\/]{2}/.test(path) || !existsSync(path)) return false; openedBoards.add(fileKey(path)); return true },
   save: async (path, text) => {
     if (!knownProject(path) && !boardlabFile(path)) return 'Dieser Ort ist nicht erlaubt.'
@@ -400,14 +411,19 @@ ipcMain.handle('file:pdf', async (_e, name: string, html: string) => {
 // Automatische Sicherung: der letzte ungespeicherte Stand, damit nach Absturz oder versehentlichem Schließen nichts fehlt.
 // Eigener Platz 'parked' für ein beiseitegelegtes Projekt (Tutorial) – siehe backupStore.ts
 const backupDir = () => join(app.getPath('userData'), 'sicherung')
-ipcMain.handle('backup:write', async (_e, name: string, text: string, slot?: string) => { await writeBackup(backupDir(), slotOf(slot), name, text) })
-ipcMain.handle('backup:read', async (_e, slot?: string) => readBackup(backupDir(), slotOf(slot)))
-ipcMain.handle('backup:clear', async (_e, slot?: string) => { await clearBackup(backupDir(), slotOf(slot)) })
+// Jeder Prozess hat seinen eigenen Platz: Ein zweites BoardLab-Fenster überschreibt die Sicherung des ersten nicht
+let place: Promise<Place> | null = null, placed: Place | null = null
+const myPlace = () => place ??= openPlace(backupDir()).then(p => placed = p)
+const slotAt = async () => { const p = await myPlace(); await p.check(); return p.at }
+app.on('will-quit', () => placed?.closeSync())
+ipcMain.handle('backup:write', async (_e, name: string, text: string, slot?: string) => { await writeBackup(backupDir(), slotOf(slot), name, text, await slotAt()) })
+ipcMain.handle('backup:read', async (_e, slot?: string) => readBackup(backupDir(), slotOf(slot), (await myPlace()).at))
+ipcMain.handle('backup:clear', async (_e, slot?: string) => { await clearBackup(backupDir(), slotOf(slot), await slotAt()) })
 
 // Ablage: beiseitegelegte Projekte, die niemand von selbst überschreibt (Claude hat ein anderes an ihre Stelle gesetzt)
-ipcMain.handle('backup:shelf', async () => shelf(backupDir()))
-ipcMain.handle('backup:shelve', async (_e, name: string, text: string, claude?: boolean) => { await shelve(backupDir(), String(name), String(text), claude === true) })
-ipcMain.handle('backup:putAside', async () => { await putAside(backupDir()) })
+ipcMain.handle('backup:shelf', async () => { await myPlace(); return shelf(backupDir()) })
+ipcMain.handle('backup:shelve', async (_e, name: string, text: string, claude?: boolean) => shelve(backupDir(), String(name), String(text), claude === true))
+ipcMain.handle('backup:putAside', async () => { await putAside(backupDir(), await slotAt()) })
 ipcMain.handle('backup:fromShelf', async (_e, id: unknown) => readShelf(backupDir(), String(id)))
 ipcMain.handle('backup:dropShelf', async (_e, id: unknown) => { await dropShelf(backupDir(), String(id)) })
 
@@ -428,11 +444,14 @@ app.whenReady().then(() => {
   setupAssistant(() => mainWin, () => readSettings(settingsFile))
   try { setupClaude(() => mainWin, () => readSettings(settingsFile)) } catch (e) { console.error('Claude-Einrichtung:', e) }
   // Live zusehen bei Claude: nur die echte Anwendung meldet sich an (oder ein Test mit eigener Datei)
-  const claudeTool = setupLiveView(() => mainWin, /^boardlab$/i.test(app.getName()) || process.env.BOARDLAB_LIVE_FILE ? liveFile() : '', claudeFiles)
+  const claude = setupLiveView(() => mainWin, /^boardlab$/i.test(app.getName()) || process.env.BOARDLAB_LIVE_FILE ? liveFile() : '', claudeFiles)
+  claudeGuard = claude
+  // Die Ablage gehört allen Fenstern: Was ein anderes hineinlegt, zurückholt oder verwirft, soll auch hier stimmen
+  watchShelf(backupDir(), () => { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('backup:changed') })
   // Ein Fehler in der Update-Einrichtung darf nie das Fenster verhindern
   // Die mitgelieferte Grundbibliothek liegt absichtlich im Programmordner und kommt mit jedem Update neu – sie darf die
   // Warnung „Bibliothek liegt im Programmordner" nicht auslösen, darum bekommt die Update-Prüfung dann keinen Ordner.
-  try { setupUpdater(() => mainWin, () => isGrundbibliothek(libraryDir) ? '' : libraryDir, claudeTool) } catch (e) { console.error('Update-Einrichtung:', e) }
+  try { setupUpdater(() => mainWin, () => isGrundbibliothek(libraryDir) ? '' : libraryDir, claude.busy) } catch (e) { console.error('Update-Einrichtung:', e) }
   createWindow()
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
 })

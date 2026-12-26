@@ -1,6 +1,8 @@
 // Arbeitsschritte der linken Leiste. Ohne React, damit Tests die Abbildung alter Kennungen prüfen können.
 
 export type Tab = 'view' | 'case' | 'schematic' | 'layout' | 'measure' | 'flow' | 'emc' | 'checks' | 'bom'
+/** Schritte, die Strg+Z und Strg+Y selbst behandeln; in allen anderen übernimmt es das Fenster (App.tsx) */
+export const OWN_UNDO: ReadonlySet<Tab> = new Set<Tab>(['schematic', 'layout', 'view', 'measure', 'flow'])
 /** Ansicht im Schritt „Strom & Wärme" */
 export type FlowView = 'strom' | 'waerme' | 'beides'
 

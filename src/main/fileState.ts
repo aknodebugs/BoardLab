@@ -22,6 +22,10 @@ export class FileStates {
   offer(path: string, at: Known | null) { this.offered.set(fileKey(path), at ?? { mtime: -1, size: -1, hash: '' }) }
   commit(path: string): boolean { const k = fileKey(path), o = this.offered.get(k); if (!o) return false; this.offered.delete(k); this.known.set(k, o); return true }
   withdraw(path: string) { this.offered.delete(fileKey(path)) }
+  /** Vergleichsstand jetzt; null = keiner */
+  at(path: string): Known | null { return this.known.get(fileKey(path)) ?? null }
+  /** Strg+Z über einen Projektwechsel hinweg: Es gilt wieder der Vergleichsstand des Projekts davor, nicht der einer inzwischen geöffneten anderen Fassung */
+  back(path: string, k: Known | null) { if (k) this.known.set(fileKey(path), k) }
   /** Nach dem eigenen Schreiben */
   async wrote(path: string, data: string | Uint8Array) { this.set(path, await this.before(path), data) }
   /**

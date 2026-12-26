@@ -18,7 +18,9 @@ contextBridge.exposeInMainWorld('boardlab', {
   savePdf: (name: string, html: string): Promise<boolean> => ipcRenderer.invoke('file:pdf', name, html),
   // Projektdatei: direkt in die bekannte Datei speichern, „Speichern unter …", Sperre auf dem Netzlaufwerk
   project: {
-    attach: (path: string | null): Promise<unknown> => ipcRenderer.invoke('project:attach', path),
+    attach: (path: string | null, back?: unknown): Promise<unknown> => ipcRenderer.invoke('project:attach', path, back),
+    /** Vergleichsstand der Datei (src/main/fileState.ts); geht mit einem Projekt mit, zu dem Strg+Z zurückkehrt */
+    stamp: (path: string): Promise<unknown> => ipcRenderer.invoke('project:stamp', path),
     save: (path: string, content: string): Promise<unknown> => ipcRenderer.invoke('project:save', path, content),
     saveAs: (name: string, content: string): Promise<unknown> => ipcRenderer.invoke('project:saveAs', name, content)
   },
@@ -28,10 +30,11 @@ contextBridge.exposeInMainWorld('boardlab', {
     clear: (slot?: 'last' | 'parked'): Promise<void> => ipcRenderer.invoke('backup:clear', slot),
     /** Ablage: beiseitegelegte Projekte (src/main/backupStore.ts) */
     shelf: () => ipcRenderer.invoke('backup:shelf'),
-    shelve: (name: string, text: string, claude: boolean): Promise<void> => ipcRenderer.invoke('backup:shelve', name, text, claude),
+    shelve: (name: string, text: string, claude: boolean): Promise<string[]> => ipcRenderer.invoke('backup:shelve', name, text, claude),
     putAside: (): Promise<void> => ipcRenderer.invoke('backup:putAside'),
     fromShelf: (id: string) => ipcRenderer.invoke('backup:fromShelf', id),
-    dropShelf: (id: string): Promise<void> => ipcRenderer.invoke('backup:dropShelf', id)
+    dropShelf: (id: string): Promise<void> => ipcRenderer.invoke('backup:dropShelf', id),
+    onChange: (cb: () => void) => { const h = () => cb(); ipcRenderer.on('backup:changed', h); return () => { ipcRenderer.removeListener('backup:changed', h) } }
   },
   // Assistent: Gespräch mit Claude Code (Abo des Nutzers) und Live-Zugriff auf das offene Projekt
   chat: {

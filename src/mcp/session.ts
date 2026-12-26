@@ -230,7 +230,7 @@ export interface Kept {
 /** Was die Mitarbeit im Fenster über einen Neustart des Servers hinweg wissen muss. declined = „Eigene Kopie" gewählt; files = Dateien des Nutzers, die dabei offen waren */
 export interface DeskMemo { declined: boolean; files: string[] }
 /** Zwischenstand und zu welchem Projekt er gehört: Zurückgeholt gilt wieder dessen Datei, nie die des gerade offenen */
-export interface Snap { board: Board; at: number; doc?: number; file?: string; project?: string; /** von selbst gesichert, weil ein anderes Projekt an seine Stelle trat */ auto?: boolean; /** … und dieses Projekt ist seitdem gespeichert */ done?: boolean }
+export interface Snap { board: Board; at: number; doc?: number; file?: string; project?: string; /** von selbst gesichert, weil ein anderes Projekt an seine Stelle trat */ auto?: boolean; /** … und dieses Projekt ist seitdem gespeichert */ done?: boolean; /** so sah file aus, als dieses Projekt sie zuletzt gelesen oder geschrieben hat */ stamp?: FileStamp | null }
 /** Der Aufruf wurde abgebrochen (von Claude oder vom Nutzer im Fenster) */
 export class Cancelled extends Error { constructor() { super('Abgebrochen.'); this.name = 'Cancelled' } }
 /** Das Werkzeug braucht ein offenes Projekt */
@@ -239,6 +239,7 @@ export class NoProject extends Error { constructor(message: string) { super(mess
 const texts = (v: unknown) => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 40) : []
 /** Stand einer Projektdatei; ändert sie sich beim Lesen, gilt keiner */
 const stampOf = (p: string): FileStamp | null => { try { const a = statSync(p), hash = createHash('sha1').update(readFileSync(p)).digest('hex'), b = statSync(p); return a.mtimeMs === b.mtimeMs && a.size === b.size ? { mtime: a.mtimeMs, size: a.size, hash } : null } catch { return null } }
+const sameStamp = (a?: FileStamp | null, b?: FileStamp | null) => !!a && !!b && a.hash === b.hash && a.size === b.size
 export class Session {
   private now: Board | null = null
   get board(): Board | null { return this.now }
@@ -271,6 +272,11 @@ export class Session {
     const b = this.shared = this.now
     if (saved) this.savedBoard = b; else if (this.savedBoard === b) this.savedBoard = null
     if (clean) this.opened = b
+  }
+  /** Das offene Projekt hat file gelesen oder geschrieben. Seine Zwischenstände gehen mit, soweit sie auf demselben Stand der Datei beruhen */
+  stamped(at: FileStamp | null) {
+    const was = this.stamp; this.stamp = at
+    for (const [n, x] of this.snaps) if (x.doc === this.docs && x.file && homeKey(x.file) === homeKey(this.file) && sameStamp(x.stamp, was)) this.snaps.set(n, { ...x, stamp: at })
   }
   /** so geöffnet oder gespeichert und seitdem nicht geändert */
   untouched(b: Board) { return b === this.opened || b === this.savedBoard }
@@ -399,7 +405,7 @@ export class Session {
   /** Ungespeichertes nicht stillschweigend verwerfen: Der Stand bleibt als Zwischenstand, und die Antwort sagt es. In der App hält Strg+Z ihn. */
   leave(): { previous_project?: string } {
     const b = this.board
-    if (!b || b === this.savedBoard || b === this.opened || !(b.footprints.length || b.tracks.length || b.schematic?.symbols.length) || this.toolNames.size && !this.toolNames.has('save_project')) return {}
+    if (!b || b === this.savedBoard || b === this.opened || !(b.footprints.length || b.tracks.length || b.schematic?.symbols.length || this.shared === b && this.window.files.length) || this.toolNames.size && !this.toolNames.has('save_project')) return {}
     // Ein eigener Zwischenstand genügt nicht: Nur von selbst gesicherte überleben das Ende des Gesprächs
     let name = [...this.snaps].find(([, x]) => x.board === b && x.auto && !x.done)?.[0]
     if (!name) {
@@ -416,7 +422,7 @@ export class Session {
     if (was && this.foreignSnap(was)) { const by = plainName(was.board.name); let to = `${name} (${by})`; for (let n = 2; this.snaps.has(to); n++) to = `${name} (${by}) ${n}`; this.snaps.delete(name); this.snaps.set(to, was); this.renamed = to }
     if (auto && autos.length >= AUTO_SNAPS) drop(autos[0])
     else if (this.snaps.size >= 20 && !this.snaps.has(name)) drop([...this.snaps.keys()].find(k => k.startsWith(BEFORE)) ?? autos[0] ?? this.snaps.keys().next().value)
-    this.snaps.set(name, { board, at: Date.now(), doc: this.docs, file: this.file, project: this.files.project, ...(auto ? { auto } : {}) })
+    this.snaps.set(name, { board, at: Date.now(), doc: this.docs, file: this.file, project: this.files.project, stamp: this.stamp, ...(auto ? { auto } : {}) })
   }
   private lost = ''
   private renamed = ''
@@ -506,7 +512,7 @@ export class Session {
   }
   /** b steht jetzt so in p */
   savedAs(p: string, b: Board) {
-    this.files.keep(p); this.homes.set(homeKey(p), this.docs); this.file = p; this.stamp = stampOf(p); this.savedBoard = b; for (const [n, x] of this.snaps) if (x.auto && x.doc === this.docs) this.snaps.set(n, { ...x, done: true }); if (!this.files.project) this.files.project = dirname(p)
+    this.files.keep(p); const moved = !this.file || homeKey(this.file) !== homeKey(p); this.homes.set(homeKey(p), this.docs); this.file = p; if (moved) this.stamp = stampOf(p); else this.stamped(stampOf(p)); this.savedBoard = b; for (const [n, x] of this.snaps) if (x.auto && x.doc === this.docs) this.snaps.set(n, { ...x, done: true }); if (!this.files.project) this.files.project = dirname(p)
   }
   saveProject(a: { path?: string; overwrite?: boolean }) {
     const b = this.need(), p = this.saveTarget(a)
@@ -756,7 +762,10 @@ export class Session {
     const x = this.snaps.get(name)
     if (!x) throw new Error(`Zwischenstand „${name}" gibt es nicht. Vorhanden: ${[...this.snaps.keys()].join(', ') || 'keiner'}`)
     if (a.action === 'delete') { this.snaps.delete(name); return { deleted: name } }
-    if (!this.foreignSnap(x)) {
+    // Seitdem hat jemand anderes die Datei geändert, und seine Fassung wurde hier geöffnet: Dann ist es ein Projektwechsel zurück, sonst
+    // schriebe save_project den alten Stand ohne Frage über die fremde Fassung
+    const older = !this.foreignSnap(x) && !!x.file && !!this.file && homeKey(x.file) === homeKey(this.file) && !!x.stamp && !!this.stamp && !sameStamp(x.stamp, this.stamp)
+    if (!this.foreignSnap(x) && !older) {
       // Der Stand davor bliebe sonst nirgends: Ein Rückgängig gibt es hier nicht
       const b = this.board, lost = !!b && b !== x.board && b !== this.savedBoard && b !== this.opened && ![...this.snaps.values()].some(y => y.board === b)
       let before = BEFORE; for (let n = 2; this.snaps.has(before); n++) before = `${BEFORE} ${n}`
@@ -766,9 +775,9 @@ export class Session {
     }
     // Stand eines anderen Projekts: Das offene wird gewechselt, mit Datei und Ordner. Sonst landete er beim Speichern in der falschen Datei
     const left = this.leave(), was = x.doc
-    this.switched(); this.board = x.board; this.file = x.file ?? ''; this.stamp = null; this.files.project = x.project ?? ''
+    this.switched(); this.board = x.board; this.file = x.file ?? ''; this.stamp = x.stamp ?? null; this.files.project = x.project ?? ''
     if (was !== undefined) this.rebind(was); else this.snaps.set(name, { ...x, doc: this.docs })
-    return { restored: name, switched: `Dieser Zwischenstand gehört zu einem anderen Projekt („${plainName(x.board.name)}"). Es ist jetzt offen${this.file ? `, save_project schreibt in ${this.file}` : ' und noch in keiner Datei gespeichert'}.`, ...left, summary: this.summary() }
+    return { restored: name, switched: older ? `Dieser Zwischenstand ist älter als die Fassung, die inzwischen in ${this.file} steht. Er ist jetzt offen; will save_project diese Fassung ersetzen, entscheidet der Nutzer.` : `Dieser Zwischenstand gehört zu einem anderen Projekt („${plainName(x.board.name)}"). Es ist jetzt offen${this.file ? `, save_project schreibt in ${this.file}` : ' und noch in keiner Datei gespeichert'}.`, ...left, summary: this.summary() }
   }
   /** Projekt was ist wieder das offene: Zwischenstände und Dateien zählen unter der neuen Nummer weiter */
   private rebind(was: number) {

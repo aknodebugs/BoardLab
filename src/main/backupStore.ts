@@ -2,12 +2,18 @@
 //   'last'   der letzte ungespeicherte Stand des offenen Projekts (Auto-Sicherung, Schließen, Update)
 //   'parked' ein beiseitegelegtes Projekt – z. B. während des Tutorials mit der Demo-Platine. Die Auto-Sicherung und das
 //            Speichern (Löschen von 'last') berühren diesen Platz nicht; der nächste Start bietet ihn wie 'last' an.
+// Zwei BoardLab-Fenster sind zwei Prozesse mit demselben Ordner: Jeder hat seinen eigenen Platz (stand, stand-2, …; openPlace). Was ein
+// abgestürzter oder beendeter Prozess in einem Platz zurücklässt, findet der nächste Start.
 // Dazu die Ablage: Projekte, an deren Stelle Claude ein anderes gesetzt hat, und Sicherungen, die dabei noch nicht zurückgeholt waren.
 // Je Eintrag eine Datei; nichts darin wird überschrieben. Weg kommt ein Eintrag nur durch Zurückholen oder Verwerfen. Allein von
 // Projekten, an denen nur Claude gearbeitet hat, bleiben höchstens SHELF_CLAUDE.
 import { randomBytes } from 'node:crypto'
-import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { uptime } from 'node:os'
 import { join } from 'node:path'
+import { isProject } from '../core/edit/project'
+import { alive } from '../net/heim'
 import { cleanTemps, writeAtomic } from './atomic'
 
 export type BackupSlot = 'last' | 'parked'
@@ -17,21 +23,21 @@ export const slotOf = (v: unknown): BackupSlot => v === 'parked' ? 'parked' : 'l
 
 /** Je Platz der Reihe nach: Ein Löschen (Projekt gespeichert) darf eine noch laufende Sicherung nicht überholen – sie bliebe sonst stehen. */
 const queue = new Map<string, Promise<unknown>>()
-function inTurn<T>(dir: string, slot: BackupSlot, job: (base: string) => Promise<T>): Promise<T> {
-  const base = join(dir, FILE[slot]), run = (queue.get(base) ?? Promise.resolve()).then(() => job(base))
+function inTurn<T>(dir: string, slot: BackupSlot, at: string, job: (base: string) => Promise<T>): Promise<T> {
+  const base = join(dir, FILE[slot] + at), run = (queue.get(base) ?? Promise.resolve()).then(() => job(base))
   queue.set(base, run.catch(() => undefined))
   return run
 }
 
-export const writeBackup = (dir: string, slot: BackupSlot, name: string, text: string): Promise<void> => inTurn(dir, slot, async base => {
-  await retry(dir, slot)
+export const writeBackup = (dir: string, slot: BackupSlot, name: string, text: string, at = ''): Promise<void> => inTurn(dir, slot, at, async base => {
+  await retry(dir, slot, at)
   await mkdir(dir, { recursive: true })
   // erst vollständig schreiben, dann tauschen: nie eine halbe Datei, auch nicht mit zwei BoardLab-Fenstern
   await writeAtomic(base + '.boardlab', String(text))
   await writeAtomic(base + '.json', JSON.stringify({ name: String(name), time: Date.now() }))
 })
 
-export const readBackup = (dir: string, slot: BackupSlot): Promise<{ name: string; time: number; text: string } | null> => inTurn(dir, slot, async base => {
+export const readBackup = (dir: string, slot: BackupSlot, at = ''): Promise<{ name: string; time: number; text: string } | null> => inTurn(dir, slot, at, async base => {
   try {
     const text = await readFile(base + '.boardlab', 'utf8')
     if (!text) return null
@@ -45,34 +51,51 @@ export const readBackup = (dir: string, slot: BackupSlot): Promise<{ name: strin
 })
 
 /** Löscht nur diesen Platz – der andere bleibt */
-export const clearBackup = (dir: string, slot: BackupSlot): Promise<void> => inTurn(dir, slot, async base => {
-  await retry(dir, slot)
+export const clearBackup = (dir: string, slot: BackupSlot, at = ''): Promise<void> => inTurn(dir, slot, at, async base => {
+  await retry(dir, slot, at)
   // Der Stand zuerst: Bricht es danach ab, bietet der nächste Start keinen verworfenen an. '.tmp' stammt von Fassungen bis 0.7.3
   for (const ext of ['.boardlab', '.json', '.tmp']) await rm(base + ext, { force: true })
   for (const ext of ['.boardlab', '.json']) await cleanTemps(base + ext)
 })
 
 // ---------- Ablage ----------
-export interface ShelfItem { id: string; name: string; time: number; /** nur Claude hat daran gearbeitet */ claude: boolean }
+export interface ShelfItem { id: string; name: string; time: number; /** nur Claude hat daran gearbeitet */ claude: boolean; /** Die Datei ist beschädigt: Es gibt nichts zurückzuholen */ bad?: true }
 export const SHELF_CLAUDE = 5
 const ITEM = /^ablage-([0-9a-z]{6,30})\.boardlab$/
 const itemFile = (dir: string, id: string) => { if (!/^[0-9a-z]{6,30}$/.test(id)) throw new Error('Diesen Eintrag gibt es nicht.'); return join(dir, 'ablage-' + id) }
 const newId = () => Date.now().toString(36) + randomBytes(4).toString('hex')
 
+/** Lässt sich der Stand lesen, und wie heißt er? Je Datei einmal nachgesehen: Die Dateien ändern sich nicht mehr */
+const looked = new Map<string, { key: string; ok: boolean; name: string }>()
+async function content(file: string): Promise<{ ok: boolean; name: string; time: number }> {
+  const s = await stat(file).catch(() => null); if (!s) return { ok: false, name: '', time: 0 }
+  const key = `${s.mtimeMs} ${s.size}`; let r = looked.get(file)
+  if (r?.key !== key) {
+    const text = await readFile(file, 'utf8').catch(() => null); r = { key, ok: false, name: '' }
+    if (text && isProject(text.slice(0, 200))) try { const b = (JSON.parse(text.replace(/^\ufeff/, '')) as { board?: { name?: unknown } }).board; if (b && typeof b === 'object') { r.ok = true; if (typeof b.name === 'string') r.name = b.name } } catch { /* abgeschnitten */ }
+    // gerade gesperrt oder Netz weg: beim nächsten Mal noch einmal
+    if (text !== null) looked.set(file, r)
+  }
+  return { ok: r.ok, name: r.name, time: s.mtimeMs }
+}
 /** Einträge, der jüngste zuerst */
 export async function shelf(dir: string): Promise<ShelfItem[]> {
   const names = await readdir(dir).catch(() => [] as string[])
   const all = await Promise.all(names.flatMap(n => ITEM.exec(n)?.[1] ?? []).map(async id => {
     const base = itemFile(dir, id), m = await readFile(base + '.json', 'utf8').then(t => JSON.parse(t) as Partial<ShelfItem> | null).catch(() => null)
-    return { id, name: typeof m?.name === 'string' && m.name ? m.name : 'Unbenanntes Projekt', time: typeof m?.time === 'number' ? m.time : (await stat(base + '.boardlab').catch(() => null))?.mtimeMs ?? 0, claude: m?.claude === true }
+    const c = await content(base + '.boardlab'), name = typeof m?.name === 'string' && m.name ? m.name : c.name
+    return { id, name: name || (c.ok ? 'Unbenanntes Projekt' : ''), time: typeof m?.time === 'number' ? m.time : c.time, claude: m?.claude === true, ...(c.ok ? {} : { bad: true as const }) }
   }))
   return all.sort((a, b) => b.time - a.time)
 }
-export async function shelve(dir: string, name: string, text: string, claude = false): Promise<void> {
+/** Rückgabe: Namen der Projekte von Claude, die dafür wegfielen (SHELF_CLAUDE) */
+export async function shelve(dir: string, name: string, text: string, claude = false): Promise<string[]> {
   await mkdir(dir, { recursive: true })
   const base = itemFile(dir, newId())
   await writeAtomic(base + '.boardlab', text); await writeAtomic(base + '.json', JSON.stringify({ name, time: Date.now(), claude }))
-  if (claude) for (const x of (await shelf(dir)).filter(x => x.claude).slice(SHELF_CLAUDE)) await dropShelf(dir, x.id)
+  const gone = claude ? (await shelf(dir)).filter(x => x.claude).slice(SHELF_CLAUDE) : []
+  for (const x of gone) await dropShelf(dir, x.id)
+  return gone.flatMap(x => x.name || [])
 }
 export async function readShelf(dir: string, id: string): Promise<{ name: string; time: number; text: string } | null> {
   const text = await readFile(itemFile(dir, id) + '.boardlab', 'utf8').catch(() => ''), m = (await shelf(dir)).find(x => x.id === id)
@@ -82,12 +105,76 @@ export async function dropShelf(dir: string, id: string): Promise<void> { for (c
 
 /** Konnte 'last' nicht in die Ablage: Vorher darf nichts den Platz überschreiben oder löschen */
 const stuck = new Set<string>()
-async function aside(dir: string) {
-  const from = join(dir, FILE.last), to = itemFile(dir, newId())
+async function aside(dir: string, at: string, slot: BackupSlot = 'last') {
+  const from = join(dir, FILE[slot] + at), to = itemFile(dir, newId())
   // Beiwerk zuerst: Bricht es dazwischen ab, liegt der Stand noch am alten Platz und wird dort angeboten
   await rename(from + '.json', to + '.json').catch(() => undefined)
   try { await rename(from + '.boardlab', to + '.boardlab') } catch (e) { await rename(to + '.json', from + '.json').catch(() => undefined); if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e }
 }
-async function retry(dir: string, slot: BackupSlot) { if (slot === 'last' && stuck.has(dir)) { await aside(dir); stuck.delete(dir) } }
+async function retry(dir: string, slot: BackupSlot, at: string) { if (slot === 'last' && stuck.has(dir + '|' + at)) { await aside(dir, at); stuck.delete(dir + '|' + at) } }
 /** Die Sicherung des letzten Stands, die noch niemand zurückgeholt hat, in die Ablage: Der Platz gehört jetzt einem anderen Projekt */
-export const putAside = (dir: string): Promise<void> => inTurn(dir, 'last', async () => { try { await aside(dir); stuck.delete(dir) } catch (e) { stuck.add(dir); throw e } })
+export const putAside = (dir: string, at = ''): Promise<void> => inTurn(dir, 'last', at, async () => { try { await aside(dir, at); stuck.delete(dir + '|' + at) } catch (e) { stuck.add(dir + '|' + at); throw e } })
+
+// ---------- Platz je Prozess ----------
+/** Sicherungsplatz dieses Prozesses; at = Endung der Dateinamen. Der erste heißt wie in früheren Versionen (keine Endung) */
+export interface Place { readonly at: string; /** Hält ihn inzwischen ein anderer (der Rechner schlief), ab jetzt ein neuer */ check(): Promise<void>; close(): Promise<void>; closeSync(): void }
+const BEAT = 60_000, mark = (dir: string, at: string) => join(dir, `stand${at}.lebt`)
+/** Wem gehört der Platz? Nummern werden neu vergeben, darum zählen auch das letzte Lebenszeichen und ob der Rechner seitdem neu gestartet hat */
+async function holder(file: string): Promise<{ id: string; lives: boolean } | null> {
+  const s = await stat(file).catch(() => null); if (!s) return null
+  let m: { pid?: unknown; id?: unknown } = {}; try { m = JSON.parse(await readFile(file, 'utf8')) } catch { /* halb geschrieben */ }
+  const age = Date.now() - s.mtimeMs
+  return { id: String(m.id ?? ''), lives: age < 2.5 * BEAT && s.mtimeMs > Date.now() - uptime() * 1000 && (typeof m.pid !== 'number' ? age < 5000 : alive(m.pid)) }
+}
+async function take(dir: string, at: string, id: string): Promise<boolean> {
+  const f = mark(dir, at), mine = JSON.stringify({ pid: process.pid, id })
+  for (let i = 0; i < 3; i++) {
+    try { await writeFile(f, mine, { flag: 'wx' }); return true } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e }
+    const h = await holder(f); if (!h) continue
+    if (h.lives) return false
+    // Verwaist: wegziehen statt löschen. War ein anderer schneller, gehört das Weggezogene ihm, und er bekommt es zurück
+    const old = `${f}.${randomBytes(4).toString('hex')}`; try { await rename(f, old) } catch { continue }
+    const was = await holder(old)
+    if (was && was.id !== h.id) { await rename(old, f).catch(() => undefined); return false }
+    await rm(old, { force: true })
+  }
+  return false
+}
+/**
+ * Beim Start: den ersten freien Platz nehmen. Was dort liegt, bietet die Startseite wie immer an; Sicherungen in anderen verwaisten
+ * Plätzen kommen in die Ablage. Lässt sich der Ordner nicht beschreiben, gilt der gewohnte Platz.
+ */
+export async function openPlace(dir: string): Promise<Place> {
+  const id = randomBytes(8).toString('hex'); let at = '', held = false, shut = false
+  const claim = async (later = false) => {
+    await mkdir(dir, { recursive: true })
+    if (later && await take(dir, at, id)) { held = true; return }
+    for (let n = 1; n < 100; n++) {
+      const a = n > 1 ? `-${n}` : ''
+      // im laufenden Betrieb nur ein leerer Platz: Eine Sicherung darin hat noch niemand angeboten bekommen
+      if (later && Object.values(FILE).some(f => existsSync(join(dir, f + a + '.boardlab')))) continue
+      if (await take(dir, a, id)) { at = a; held = true; return }
+    }
+  }
+  const mine = () => { try { return (JSON.parse(readFileSync(mark(dir, at), 'utf8')) as { id?: unknown }).id === id } catch { return false } }
+  await claim().catch(e => console.error('Sicherungsplatz:', e))
+  if (held) for (const n of await readdir(dir).catch(() => [] as string[])) {
+    const m = /^(stand|geparkt)(|-\d{1,2})\.boardlab$/.exec(n); if (!m || m[2] === at) continue
+    try { if (await take(dir, m[2], id)) { try { await aside(dir, m[2], m[1] === 'stand' ? 'last' : 'parked') } finally { await rm(mark(dir, m[2]), { force: true }) } } } catch (e) { console.error('Verwaiste Sicherung:', e) }
+  }
+  const beat = setInterval(() => { if (held && mine()) void utimes(mark(dir, at), new Date(), new Date()).catch(() => undefined) }, BEAT); beat.unref()
+  return {
+    get at() { return at },
+    async check() { if (shut || held && mine()) return; held = false; await claim(true).catch(() => undefined) },
+    async close() { shut = true; clearInterval(beat); if (held && mine()) await rm(mark(dir, at), { force: true }).catch(() => undefined); held = false },
+    closeSync() { shut = true; clearInterval(beat); if (held && mine()) try { rmSync(mark(dir, at), { force: true }) } catch { /* bleibt liegen und gilt als verwaist */ } held = false }
+  }
+}
+/** Ändert ein anderes Fenster die Ablage, soll es dieses erfahren. Nachsehen statt fs.watch: Das bricht unter Windows bei manchen Pfaden das ganze Programm ab */
+export function watchShelf(dir: string, changed: () => void, ms = 2000): () => void {
+  const look = async () => (await readdir(dir).catch(() => [] as string[])).filter(n => ITEM.test(n)).sort().join()
+  let was: string | null = null, busy = false
+  const t = setInterval(() => { if (busy) return; busy = true; void look().then(now => { if (was !== null && now !== was) changed(); was = now }).finally(() => { busy = false }) }, ms); t.unref()
+  void look().then(now => { was ??= now })
+  return () => clearInterval(t)
+}

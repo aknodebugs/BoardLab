@@ -50,7 +50,7 @@ type Reply = { t: 'can'; v: number; used: number; joint: boolean } | { t: 'used'
 type Wire = { t: 'hello'; key: string; who: string; sid: string; can?: number } | { t: 'ask'; n: number; op: Asked['op']; a: object } | /** Zwischenstand im gemeinsamen Fenster, nur zum Zeigen; text '' = vorbei */ ({ t: 'peek' } & LivePeek) | ({ t: 'board' } & LiveFrame) | ({ t: 'state' } & LiveState) | { t: 'got'; ids: string[] } | { t: 'bye' }
 
 const TOO_BIG = 'Die Platine ist zu groß für die gemeinsame Arbeit im Fenster (Grenze 100 MB).'
-const MAX_LINE = 100e6, MAX_CLIENTS = 24, HELLO_MS = 5000, AWAY_MS = 90_000, NOTE_MAX = 2000, NOTES_MAX = 50
+const MAX_LINE = 100e6, MAX_CLIENTS = 24, HELLO_MS = 5000, AWAY_MS = 90_000, TWIN_MS = 400, NOTE_MAX = 2000, NOTES_MAX = 50
 const str = (v: unknown, n: number) => typeof v === 'string' ? v.slice(0, n) : ''
 const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : 0
 const hold = (v: unknown): LiveState['hold'] => v === 'pause' || v === 'stop' ? v : ''
@@ -86,14 +86,14 @@ export interface LiveReceiver {
   send(id: number, o: LiveOrder): boolean
   /** Der Nutzer benutzt dieses Fenster gerade */
   touch(): void
-  /** Die Oberfläche hat neu geladen: Keine Zustimmung gilt weiter */
-  reloaded(): void
+  /** Die Oberfläche hat neu geladen oder ist abgestürzt: Keine Zustimmung gilt weiter */
+  reloaded(why?: 'neu' | 'absturz'): void
   close(): void
 }
 /**
  * Lauschen. changed(id, was) nach jeder Nachricht: 'board' = neuer Stand liegt bereit, 'state' = Anzeige, 'gone' = Sitzung beendet, 'peek' = Zwischenstand neu oder vorbei.
  * Reißt die Leitung ohne Abschied ab (Update, Absturz), bleibt die Sitzung noch away ms stehen: Meldet sich ein Server mit derselben
- * Kennung (Vermittler), geht sie unter ihrer Nummer weiter.
+ * Kennung (Vermittler), geht sie unter ihrer Nummer weiter. Solange die alte Leitung steht, erbt niemand ihre Zustimmung.
  */
 export async function startLiveReceiver(file: string, changed: (id: number, what: 'board' | 'state' | 'gone' | 'peek') => void, o: { away?: number; look?: number; /** ohne: nur zusehen */ desk?: LiveDesk } = {}): Promise<LiveReceiver> {
   const rnd = randomBytes(12).toString('hex'), key = randomBytes(24).toString('hex')
@@ -111,7 +111,7 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
   const server = createServer(s => {
     if (socks.size >= MAX_CLIENTS) { s.destroy(); return }
     socks.add(s)
-    let id = 0
+    let id = 0, met = false
     const late = setTimeout(() => s.destroy(), HELLO_MS)
     s.on('error', () => undefined)
     s.on('close', () => {
@@ -127,21 +127,30 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
       try { m = JSON.parse(line) } catch { s.destroy(); return }
       if (!m || typeof m !== 'object') { s.destroy(); return }
       if (!id) {
+        if (met) return
         if (m.t !== 'hello' || !sameSecret(str(m.key, 200), key)) { s.destroy(); return }
-        clearTimeout(late)
-        const sid = str(m.sid, 80), old = sid ? [...all].find(([, e]) => e.sid === sid) : undefined
-        const able = !!o.desk && num(m.can) >= JOINT_VERSION
-        // in einem Zug: Mit dem „ok" weiß der Server auch schon, ob er hier mitarbeiten kann
-        s.write('ok\n' + (able ? JSON.stringify({ t: 'can', v: JOINT_VERSION, used, joint: old?.[1].seat?.consent === 'ja' } satisfies Reply) + '\n' : ''))
-        if (old) {
-          const e = old[1]; id = old[0]
-          clearTimeout(e.timer); if (e.sock) { const was = e.sock; e.sock = s; was.destroy() }
-          calm(id); e.sock = s; e.able = able; Object.assign(e.meta, { away: 0, at: Date.now() })
-          // Angehalten bleibt angehalten: Der neue Server weiß davon nichts, solange es ihm niemand sagt
-          s.write(JSON.stringify({ t: 'hold', on: e.meta.hold } satisfies LiveOrder) + '\n')
-          for (const note of e.notes) s.write(JSON.stringify({ t: 'note', note } satisfies LiveOrder) + '\n')
-          changed(id, 'state')
-        } else { id = ++seq; all.set(id, { meta: { id, who: str(m.who, 60), doc: 0, name: '', parts: 0, at: Date.now(), tool: '', running: false, step: '', saved: '', hold: '', stage: 0, big: false, away: 0, waiting: 0, joint: '', ask: { tool: '', name: '', kept: '' } }, frame: null, sid, sock: s, notes: [], able, seat: seatOf(id), peek: null }) }
+        clearTimeout(late); met = true
+        const sid = str(m.sid, 80), find = () => sid ? [...all].find(([, e]) => e.sid === sid) : undefined, live = () => { const x = find()?.[1].sock; return !!x && !x.destroyed }
+        const enter = () => {
+          if (s.destroyed || closed) return
+          // Zwei Server mit derselben Kennung: Der zweite ist ein eigener Gast und erbt nichts, solange der erste verbunden ist
+          const twin = live(), old = twin ? undefined : find()
+          const able = !!o.desk && num(m.can) >= JOINT_VERSION
+          // in einem Zug: Mit dem „ok" weiß der Server auch schon, ob er hier mitarbeiten kann
+          s.write('ok\n' + (able ? JSON.stringify({ t: 'can', v: JOINT_VERSION, used, joint: old?.[1].seat?.consent === 'ja' } satisfies Reply) + '\n' : ''))
+          if (old) {
+            const e = old[1]; id = old[0]
+            clearTimeout(e.timer)
+            calm(id); e.sock = s; e.able = able; Object.assign(e.meta, { away: 0, at: Date.now() })
+            // Angehalten bleibt angehalten: Der neue Server weiß davon nichts, solange es ihm niemand sagt
+            s.write(JSON.stringify({ t: 'hold', on: e.meta.hold } satisfies LiveOrder) + '\n')
+            for (const note of e.notes) s.write(JSON.stringify({ t: 'note', note } satisfies LiveOrder) + '\n')
+            changed(id, 'state')
+          } else { id = ++seq; all.set(id, { meta: { id, who: str(m.who, 60), doc: 0, name: '', parts: 0, at: Date.now(), tool: '', running: false, step: '', saved: '', hold: '', stage: 0, big: false, away: 0, waiting: 0, joint: '', ask: { tool: '', name: '', kept: '' } }, frame: null, sid: twin ? '' : sid, sock: s, notes: [], able, seat: seatOf(id), peek: null }) }
+        }
+        // Nach einem Neustart des Servers kann das Ende der alten Leitung einen Augenblick später ankommen als die neue
+        const until = Date.now() + TWIN_MS, again = () => { if (live() && Date.now() < until && !s.destroyed) setTimeout(again, 25); else enter() }
+        again()
         return
       }
       const e = all.get(id)
@@ -191,7 +200,7 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
       e.sock.write(JSON.stringify(order) + '\n'); return true
     },
     touch: () => { used = Date.now(); for (const e of all.values()) if (e.able) e.sock?.write(JSON.stringify({ t: 'used', at: used } satisfies Reply) + '\n') },
-    reloaded: () => { log.swaps.clear(); log.put = undefined; for (const [id, e] of all) { calm(id); e.seat?.clear() } },
+    reloaded: why => { log.swaps.clear(); log.put = undefined; for (const [id, e] of all) { calm(id); e.seat?.clear(why) } },
     close: () => {
       closed = true; clearInterval(watch); rmSync(own, { force: true })
       server.close(); for (const s of socks) s.destroy(); for (const e of all.values()) { clearTimeout(e.timer); e.seat?.end() }

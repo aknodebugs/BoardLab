@@ -4,16 +4,20 @@
 import { dirname, isAbsolute } from 'node:path'
 import type { Board } from '../core/model'
 import type { Session } from '../mcp/session'
+import type { FileStamp } from '../net/gemeinsam'
 
-export interface TogetherState { version: number; board?: Board | null; file?: string; doc?: string; /** nur vom Fenster des MCP-Servers: steht so in file bzw. seit dem Öffnen nicht geändert */ saved?: boolean; clean?: boolean }
+export interface TogetherState { version: number; board?: Board | null; file?: string; doc?: string; /** nur vom Fenster des MCP-Servers: steht so in file bzw. seit dem Öffnen nicht geändert */ saved?: boolean; clean?: boolean; stamp?: FileStamp }
 export interface TogetherInfo { tool: string; fresh: boolean; base?: number }
-export type TogetherSet = number | { conflict: true; by?: 'gespraech' } | { version: number; replaced: true; by?: 'gespraech' } | { version: number; doc: string; file: string; replaced?: true; by?: 'gespraech' }
+export type TogetherSet = number | /** nicht ersetzt, weil sich das offene Projekt nicht beiseitelegen ließ */ { blocked: string } | { conflict: true; by?: 'gespraech' } | { version: number; replaced: true; by?: 'gespraech' } | { version: number; doc: string; file: string; replaced?: true; by?: 'gespraech' }
 export interface TogetherBridge {
   get(have: number): Promise<TogetherState>
   set(board: Board, info: TogetherInfo): Promise<TogetherSet>
 }
 /** Ergebnis nicht übernommen; es liegt als Zwischenstand bereit, die Sitzung hat schon den richtigen Stand (nichts zurücksetzen) */
 export class NotTaken extends Error { constructor(message: string) { super(message); this.name = 'NotTaken' } }
+/** Das Fenster hat nichts ersetzt; die Sitzung setzt der Aufrufer zurück (mitarbeit.ts) */
+export class Blocked extends Error { constructor(message: string) { super(message); this.name = 'Blocked' } }
+export const blockedText = (why: string, tool: string, kept: string) => `Nicht übernommen: ${why} Offen ist weiter das bisherige Projekt; das Ergebnis von ${tool} liegt als Zwischenstand „${kept}". Dem Nutzer sagen: erst das offene Projekt speichern, dann ${tool} noch einmal aufrufen.`
 /** Werkzeuge, nach denen ein anderes Projekt offen sein kann, obwohl die Oberfläche es am Namen allein nicht erkennt */
 const SWAPS = new Set(['snapshot', 'open_project'])
 
@@ -30,7 +34,7 @@ export function together(session: Session, bridge: TogetherBridge, strict = fals
     // Im Ordner des offenen Projekts darf der Assistent lesen und schreiben, ohne nachzufragen (mcp/files.ts). Nur bei einem
     // Wechsel setzen: Ein Werkzeug, das selbst eine Datei öffnet, legt den Ordner ebenfalls fest.
     if (cur.file !== undefined && cur.file !== file) { file = cur.file; session.files.project = isAbsolute(file) ? dirname(file) : ''; if (cur.saved !== undefined) session.file = file }
-    if (cur.saved !== undefined) session.inWindow(cur.saved, !!cur.clean)
+    if (cur.saved !== undefined) { session.inWindow(cur.saved, !!cur.clean); if (cur.stamp) session.stamped(cur.stamp) }
   }
   return {
     pull,
@@ -41,6 +45,7 @@ export function together(session: Session, bridge: TogetherBridge, strict = fals
     /** Stand der Sitzung als ersten in eine leere Oberfläche geben */
     async first(): Promise<void> {
       const r = await bridge.set(session.need(), { tool: '', fresh: true })
+      if (typeof r === 'object' && 'blocked' in r) throw new Error(r.blocked)
       if (typeof r === 'object' && 'conflict' in r) throw new Error('Das Fenster hat den Stand nicht übernommen.')
       have = typeof r === 'number' ? r : r.version; mine = session.board
       if (typeof r === 'object' && 'doc' in r) { doc = r.doc; file = r.file }
@@ -49,6 +54,11 @@ export function together(session: Session, bridge: TogetherBridge, strict = fals
     async push<T>(name: string, before: Board | null, docs: number, out: T): Promise<T> {
       const swapped = session.docs !== docs
       const r = await bridge.set(session.need(), { tool: name, fresh: name === 'new_project' || SWAPS.has(name) && swapped, base: have })
+      if (typeof r === 'object' && 'blocked' in r) {
+        if (strict) throw new Blocked(r.blocked)
+        const kept = session.keepResult(name); have = -1
+        throw new NotTaken(blockedText(r.blocked, name, kept))
+      }
       if (typeof r === 'object' && 'conflict' in r) {
         const kept = session.keepResult(name); have = -1
         if (strict) try { session.board = before; await pull() } catch { /* beim nächsten Aufruf */ }

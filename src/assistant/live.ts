@@ -22,7 +22,7 @@ export interface LiveBridge {
   /** Aktueller Stand. board fehlt, wenn sich seit Version `have` nichts geändert hat; null = kein Projekt offen. file = Projektdatei mit vollem Pfad, '' = noch nicht gespeichert; doc = Kennung des offenen Projekts, wechselt mit ihm. */
   get(have: number): Promise<{ version: number; board?: Board | null; file?: string; doc?: string }>
   /** Neuen Stand übernehmen (ein Rückgängig-Schritt). fresh = ganz neues Projekt. Liefert die neue Version – oder conflict, wenn der Nutzer seit Version `base` selbst etwas geändert hat; dann ist nichts übernommen. */
-  set(board: Board, info: { tool: string; fresh: boolean; base?: number }): Promise<number | { conflict: true } | { version: number; replaced: true }>
+  set(board: Board, info: { tool: string; fresh: boolean; base?: number }): Promise<number | { conflict: true } | { blocked: string } | { version: number; replaced: true }>
   /** Gedächtnis der Sitzung nach jedem Werkzeugaufruf (überlebt den Neustart des Arbeits-Threads, siehe liveHost.ts) */
   memo?(m: SessionMemo): void
   /** Rückfrage an den Nutzer im Chatfenster (ask_user) */
