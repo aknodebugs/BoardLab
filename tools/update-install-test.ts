@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import asar from '@electron/asar'
+import { DEFAULT_REPO } from '../src/update/core'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const NAME = 'BoardLabUpdateTest', APPID = 'de.boardlab.updatetest', PKG = 'boardlabupdatetest'
@@ -96,7 +97,7 @@ function launch(port: number): ChildProcess {
   return p
 }
 function startFeed(version: string): ChildProcess {
-  const p = spawn(process.execPath, [join(root, 'tools/update-feed.mjs'), '--port', String(FEED), '--version', version, '--file', join(BUILD, version, `BoardLab-Setup-${version}.exe`), '--slow', '2'], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const p = spawn(process.execPath, [join(root, 'tools/update-feed.mjs'), '--port', String(FEED), '--version', version, '--repo', DEFAULT_REPO, '--file', join(BUILD, version, `BoardLab-Setup-${version}.exe`), '--slow', '2'], { stdio: ['ignore', 'pipe', 'inherit'] })
   p.on('error', e => { failed++; console.log('  FEHLER  Update-Server startet nicht: ' + e.message) })
   p.stdout!.on('data', d => { for (const l of String(d).split('\n').filter(Boolean)) if (/MIT SCHLÜSSEL/.test(l)) { failed++; console.log('  FEHLER  Schlüssel am Dateispeicher: ' + l) } })
   return p
