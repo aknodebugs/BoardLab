@@ -30,6 +30,11 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Gehäuse bei L-, T- und U-förmigen Platinen:** Eine Steckeröffnung schnitt auch die Nachbarwand weg. Ungewollt offene Wände, schlecht erreichbare Stecker, zu große Schrift und unsinnige Maße meldet BoardLab jetzt.
 - **Gehäusedeckel schließt** jetzt auch über Steckern, die über die Platinenkante ragen. Schnapphaken weichen Öffnungen aus, der Boden bleibt am Rand voll stehen. BoardLab misst das am fertigen Gehäuse nach, statt nur die Einstellungen zu prüfen. Alte und neue Schalen passen nicht zueinander: Unterschale und Deckel bitte beide neu drucken.
 - Große Gehäuse verteilen sich auf mehrere Druckplatten. Netzspannung wird auch in der Ansicht „Gehäuse“ gemeldet.
+- **Mehr Strom rechnet weiter:** Erhöhst du den Strom eines Ausgangs, zählt BoardLab ihn auch für Zuleitung, Sicherung und Freilaufdiode.
+- **Neue Schaltungsprüfungen:** zu hohe Spannung an Pins des Raspberry Pi Pico, falsche Spulenspannung bei weiteren Relais, Bausteine an zu hoher Versorgung, vertauschte Lüfterstecker. Platinen mit Pico, die nur Taster oder LEDs haben, werden nicht mehr grundlos gesperrt.
+- **Umgebungstemperatur:** Nimmt der Entwurf 55 oder 70 °C an, rechnet jetzt auch die Schlussprüfung damit.
+- **RC522:** Es gibt zwei Steckerbelegungen, BoardLab fragt nach. Lader mit großen Akkus brechen nicht mehr vorzeitig ab.
+- Alle Beispielwünsche der Oberfläche werden vollständig verlegt.
 - **Startfeld:** Ohne Anmeldung öffnet „Bauen lassen“ jetzt den Entwurf mit deinem Text, statt ihn zu verwerfen.
 - **Klarere Urteile:** Verletzte Bedingungen sagen, was fehlt. Positionen zählen wie im Layout.
 - **Reglertemperatur:** AP63200 bis AP63205 wurden viel zu heiß gerechnet. Wird der Regler bei Dauerstrom knapp zu warm, warnt und fragt der Entwurf schon vor dem Bau.
