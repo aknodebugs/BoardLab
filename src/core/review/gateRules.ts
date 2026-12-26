@@ -68,6 +68,8 @@ export function gateRules(x: ValueCtx): void {
   }
 
   // ---------------------------------------------------------------- Freilaufdiode an der Klemme
+  /** PWM-Leitung eines vierpoligen Lüfters: Der Lüfter hängt fest an Plus und Masse, der Transistor zieht nur seinen Steuereingang (wenige mA) nach Masse */
+  const fanControl = (d: number) => conns(d).some(q => { const n = c.nets(q), t = `${q.lib} ${q.value}`; return n.some(c.gnd) && n.some(m => m !== d && !c.gnd(m) && (rail(m) ?? 0) > 0) && q.pads.length >= 4 && (/fan|l(?:ü|ue)fter/i.test(t) || /PWM|CTRL|CONTROL/i.test(c.name(d))) })
   // Relais auf der Platine prüft review.ts (relay-diode); hier geht es um Lasten, die an einer Klemme hängen
   const outs = c.parts.filter(f => isFet(c, f)).flatMap(f => {
     const q = fetNets(c, f), ch = fetChannel(c, f); if (!q.g || !q.d || !q.s) return []
@@ -78,7 +80,7 @@ export function gateRules(x: ValueCtx): void {
     if (!driven || nets.flatMap(at).some(o => o !== f && isFet(c, o) && fetNets(c, o).d === d && fetChannel(c, o) !== ch)) return []
     const guard = nets.flatMap(n => at(n).filter(o => isD(o) && (c.far(o, n).some(m => !c.gnd(m) && conns(m).length > 0 || (side === 'low' ? rail(m) !== undefined || c.gnd(m) && (tvsLimits(o) || zenerVolts(o)) : c.gnd(m) || rail(m) !== undefined))) || isR(o) && c.far(o, n).some(m => at(m).length === 2 && at(m).some(k => prefix(k) === 'C'))))
     return [{ f, d, side, conn: conns(d)[0], guard: guard.length > 0 }]
-  }).filter((o, i, l) => l.findIndex(p => p.d === o.d) === i)
+  }).filter((o, i, l) => l.findIndex(p => p.d === o.d) === i && !(o.side === 'low' && fanControl(o.d)))
   for (const o of outs) {
     if (o.guard) {
       // Beim Abschalten übernimmt die Freilaufdiode den ganzen Laststrom: Nach einer Änderung passt sie oft nicht mehr dazu

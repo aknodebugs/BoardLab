@@ -7,6 +7,7 @@ import { findSeed } from '../parts/db'
 import { mcuSpec, isMcuName, espChip, moduleTable } from '../parts/mcuPins'
 import { mpnOf } from '../export/jlc'
 import { netLeaf } from '../netNames'
+import { relayCoils } from './coil'
 import { fetChannel, fetNets, isFet, type LimitCtx } from './derating'
 import { switchedNets } from './feeds'
 import { galvanicGroups } from './power'
@@ -265,16 +266,11 @@ export function wiringRules(c: WireCtx): void {
   }
 
   // ---------- Relaisspule ----------
-  for (const p of live) {
-    if (!/^(K|RL|RLY|REL|RELAY|RELAIS)\d/i.test(p.f.ref) && !/relay|relais/i.test(`${p.f.value} ${p.f.lib}`) || p.kind === 'IC') continue
-    const v = p.f.value.toUpperCase(), un = +(/(?<!\d)(\d{1,2})\s*VDC/.exec(v)?.[1] ?? /DC\s?(\d{1,2})(?!\d)/.exec(v)?.[1] ?? /(?<![\d.])(\d{1,2})\s?V(?![A-Z0-9])/.exec(v)?.[1] ?? 0); if (!un) continue
-    // Versorgung der Spule: über Freilaufdiode oder benannten Spulenanschluss gegenüber dem Transistor
-    const sw = p.nets.find(n => on(n).some(x => x.part.kind === 'Q' && !/^(B\d?|G\d?|BASE|GATE)$/.test(role(x.part, x.pad)))), rails = p.nets.filter(n => n !== sw && (volt(n) ?? 0) > 0)
-    const dio = sw ? rails.filter(n => on(n).some(x => x.part.kind === 'D' && x.part.nets.includes(sw))) : [], n = dio.length === 1 ? dio[0] : rails.length === 1 && sw ? rails[0] : undefined
-    if (!n) { open.push({ what: 'Spannung der Relaisspule', why: 'Versorgung der Spule nicht erkennbar', ref: p.f.ref }); continue }
-    const u = volt(n)!, src = 'Relais-Datenblätter: Ansprechspannung höchstens 70 bis 80 %, Dauerspannung meist höchstens 110 bis 130 % der Spulenspannung'
-    if (u < 0.75 * un) add('warn', 'relay-coil', `${p.f.ref}: ${un}-V-Spule an ${de(u)} V`, `${p.f.value} zieht an ${name(n)} nicht sicher an. Ein Relais mit ${de(u, 0)}-V-Spule wählen oder die Spule an ${un} V legen.`, src, [p.f.ref], p.f.at)
-    else if (u > 1.35 * un) add('error', 'relay-coil', `${p.f.ref}: ${un}-V-Spule an ${de(u)} V`, `Die Spule von ${p.f.value} bekommt an ${name(n)} das ${de(u / un, 1)}-Fache ihrer Nennspannung, die Verlustleistung steigt auf das ${de((u / un) ** 2, 1)}-Fache. Sie brennt durch.`, src, [p.f.ref], p.f.at)
+  for (const k of relayCoils(c.limits)) {
+    const f = k.f; if (k.open || !k.rated || !k.rail) { open.push({ what: 'Spannung der Relaisspule', why: k.open ?? 'nicht erkennbar', ref: f.ref }); continue }
+    const u = volt(k.rail)!, un = k.rated, src = 'Relais-Datenblätter: Ansprechspannung höchstens 70 bis 80 %, Dauerspannung meist höchstens 110 bis 130 % der Spulenspannung'
+    if (u < 0.75 * un) add('warn', 'relay-coil', `${f.ref}: ${un}-V-Spule an ${de(u)} V`, `${f.value} zieht an ${name(k.rail)} nicht sicher an. Ein Relais mit ${de(u, 0)}-V-Spule wählen oder die Spule an ${un} V legen.`, src, [f.ref], f.at)
+    else if (u > 1.35 * un) add('error', 'relay-coil', `${f.ref}: ${un}-V-Spule an ${de(u)} V`, `Die Spule von ${f.value} bekommt an ${name(k.rail)} das ${de(u / un, 1)}-Fache ihrer Nennspannung, die Verlustleistung steigt auf das ${de((u / un) ** 2, 1)}-Fache. Sie brennt durch.`, src, [f.ref], f.at)
   }
   // ---------- Optokoppler ----------
   for (const p of live) {

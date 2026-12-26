@@ -7,6 +7,8 @@ import { assemblyKind } from '../export/order'
 import { isGround as gndName } from '../netNames'
 import { isFiducial, isPin, type Board, type Footprint } from '../model'
 import { pointInPoly } from '../geom'
+import { relayCoils } from '../review/coil'
+import { limitCtx } from '../review/derating'
 import { padRoles, regulatorNets } from '../review/voltages'
 import { compareSchematicBoard } from '../schematic/compare'
 import { buildNetlist } from '../schematic/schematic'
@@ -93,6 +95,8 @@ export function soundness(b: Board, review: readonly ReviewFinding[], o: { /** a
   if (none.length) risks.push({ key: 'Nicht bestückt', text: `Nicht bestückt, aber angeschlossen: ${list(none, 10)}. Von Hand bestücken oder bewusst weglassen?`, marks: each(none) })
   const blind = unknownOutputs(b)
   if (blind.length) risks.push({ key: 'Ausgangsspannung nicht nachgerechnet', text: `Ausgangsspannung nicht nachgerechnet: ${list(blind.map(x => x.text))}, Referenzspannung oder Teiler nicht bekannt. Mit dem Datenblatt nachrechnen`, marks: each(blind.map(x => x.ref)) })
+  const coils = relayCoils(limitCtx(b)).filter(x => x.open)
+  if (coils.length) risks.push({ key: 'Spannung der Relaisspule nicht geprüft', text: `Spannung der Relaisspule nicht geprüft: ${list(coils.map(x => `${x.f.ref} (${x.f.value}): ${x.open}`))}. Nennspannung der Spule mit ihrer Versorgung vergleichen`, marks: each(coils.map(x => x.f.ref)) })
   const inner = placeMetrics(b).edge.worst.filter(x => x.value > EDGE_FAR)
   if (inner.length) risks.push({ key: 'Kabelstecker nicht an der Kante', text: `Kabelstecker nicht an der Kante: ${list(inner.map(x => `${x.refs[0]} (${de(x.value)} mm entfernt)`))}. So gewollt?`, marks: Object.fromEntries(inner.map(x => [x.refs[0], x.value])) })
   if (!o.matched) {

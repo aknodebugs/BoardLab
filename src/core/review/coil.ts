@@ -1,0 +1,26 @@
+// Relaisspulen: an welcher Schiene sie liegen. Die Spule ist das Anschlusspaar, dessen eines Ende ein Transistor schaltet und dessen anderes
+// an einer Versorgung hängt. Kontakte an derselben Schiene und ein Verpolschutz-MOSFET davor dürfen nicht damit verwechselt werden.
+import type { Footprint } from '../model'
+import { fetChannel, fetNets, isFet, prefix, type LimitCtx } from './derating'
+import { switchedNets } from './feeds'
+
+export interface Coil { f: Footprint; /** Nennspannung laut Wert; fehlt = steht nicht dabei */ rated?: number; rail?: number; /** warum sich die Spannung nicht beurteilen lässt */ open?: string }
+const isRelay = (f: Footprint) => /^(K|RL|RLY|REL|RELAY|RELAIS)$/i.test(prefix(f)) || /relay|relais/i.test(`${f.value} ${f.lib}`)
+
+export function relayCoils(c: LimitCtx): Coil[] {
+  const out: Coil[] = [], driven = switchedNets(c), plus = (n: number) => !c.gnd(n) && (c.v(n) ?? 0) > 0
+  for (const f of c.parts) {
+    if (!isRelay(f) || c.isIC(f) || /^(J|P|CN|CON|X|Q|D|R|C)$/.test(prefix(f))) continue
+    const v = f.value.toUpperCase(), rated = +(/(?<!\d)(\d{1,2})\s*VDC/.exec(v)?.[1] ?? /DC\s?(\d{1,2})(?!\d)/.exec(v)?.[1] ?? /(?<![\w.])(\d{1,2})\s?V(?![A-Z0-9])/.exec(v)?.[1] ?? 0) || undefined
+    const nets = c.nets(f), isSwitch = (n: number) => !plus(n) && !c.gnd(n) && c.on(n).some(x => x.f !== f && (isFet(c, x.f) ? fetNets(c, x.f).d === n : /^(Q|T)$/.test(prefix(x.f)) && !/^(B\d?|BASE)$/.test(c.roles(x.f).get(x.pad.num) ?? '') || c.isIC(x.f) && driven.has(n)))
+    const sw = nets.filter(isSwitch)
+    if (!sw.length) { if (rated && nets.length > 2) out.push({ f, rated, open: 'Transistor an der Spule nicht erkennbar' }); continue }
+    // Zuerst zählt die Freilaufdiode: Sie liegt parallel zur Spule
+    const rails = nets.filter(plus), pairs = sw.flatMap(s => rails.filter(r => c.on(s).some(x => /^(D|CR)$/.test(prefix(x.f)) && c.nets(x.f).includes(r))))
+    const high = sw.flatMap(s => nets.some(c.gnd) ? c.on(s).filter(x => isFet(c, x.f) && fetChannel(c, x.f) === 'P').flatMap(x => { const q = fetNets(c, x.f).s; return q && plus(q) ? [q] : [] }) : [])
+    const l = [...new Set(pairs.length ? pairs : rails.length ? rails : high)]
+    if (l.length !== 1) out.push({ f, rated, open: l.length ? 'mehrere Versorgungen am Relais, Spule nicht zuzuordnen' : 'Versorgung der Spule nicht erkennbar' })
+    else out.push(rated ? { f, rated, rail: l[0] } : { f, rail: l[0], open: 'Spulenspannung steht nicht im Wert des Relais' })
+  }
+  return out
+}
