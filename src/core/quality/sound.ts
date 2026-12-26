@@ -35,13 +35,18 @@ export function besideBoard(b: Board): string[] {
 /** Nicht bestückte Teile, die angeschlossen sind. Prüfpunkte, Passermarken und Löcher zählen nicht. */
 export const unfitted = (b: Board): string[] => b.footprints.filter(f => f.dnp && f.ref && !f.role && !f.noBody && !isFiducial(f) && !isHole(f) && f.pads.some(p => isPin(p) && p.net > 0)).map(f => f.ref).sort(natural)
 
+/** Anteil der Platinenteile, die der Schaltplan kennt. Unter der Hälfte ist es nicht der Schaltplan dieser Platine (importiert, danach etwas ergänzt) */
+function covered(b: Board): { known: number; all: number } {
+  const sch = new Set(b.schematic?.symbols.map(y => y.ref)), parts = b.footprints.filter(f => f.ref && !f.role && !f.netTie && !isHole(f) && !isFiducial(f) && !/TestPoint/i.test(f.lib))
+  return { known: parts.filter(f => sch.has(f.ref)).length, all: parts.length }
+}
 /** Echte Unterschiede zwischen Schaltplan und Platine; Prüfpunkte und Löcher kennt nur die Platine */
 export function drift(b: Board): string[] {
   if (!b.schematic?.symbols.length || !b.footprints.length) return []
-  const r = compareSchematicBoard(b), own = new Set(b.footprints.filter(f => f.role || f.netTie || /TestPoint/i.test(f.lib) || assemblyKind(f) === 'none' && !f.dnp).map(f => f.ref)), sch = new Set(b.schematic.symbols.filter(y => y.dnp).map(y => y.ref))
+  const c = covered(b), partial = c.known * 2 < c.all, r = compareSchematicBoard(b), own = new Set(b.footprints.filter(f => f.role || f.netTie || /TestPoint/i.test(f.lib) || assemblyKind(f) === 'none' && !f.dnp).map(f => f.ref)), sch = new Set(b.schematic.symbols.filter(y => y.dnp).map(y => y.ref))
   return [
     ...r.onlySch.filter(x => !x.note && !sch.has(x.ref)).map(x => `${x.ref} fehlt auf der Platine`),
-    ...r.onlyPcb.filter(x => !x.note && !own.has(x.ref)).map(x => `${x.ref} fehlt im Schaltplan`),
+    ...r.onlyPcb.filter(x => !partial && !x.note && !own.has(x.ref)).map(x => `${x.ref} fehlt im Schaltplan`),
     ...r.pins.map(p => `${p.ref} Pin ${p.num}: ${p.sch || 'offen'} im Schaltplan, ${p.pcb || 'kein Netz'} auf der Platine`)
   ]
 }
@@ -68,6 +73,8 @@ export function soundness(b: Board, review: readonly ReviewFinding[], o: { /** a
   if (out.length) gates.push({ ok: false, title: 'Alles liegt auf der Platine', detail: `${list(out)} ${out.length === 1 ? 'liegt' : 'liegen'} neben der Platine` })
   const d = drift(b)
   if (d.length) gates.push({ ok: false, title: 'Schaltplan und Platine stimmen überein', detail: `${list(d, 3)} – mit sync_to_board bzw. „Auf die Platine übernehmen" abgleichen` })
+  const c = covered(b)
+  if (b.schematic?.symbols.length && c.known * 2 < c.all) risks.push({ key: 'Schaltplan unvollständig', text: `Der Schaltplan kennt nur ${c.known} von ${c.all} Bauteilen der Platine. Die übrigen Verbindungen sind nicht mit ihm verglichen`, marks: { fehlen: c.all - c.known } })
   const none = unfitted(b)
   if (none.length) risks.push({ key: 'Nicht bestückt', text: `Nicht bestückt, aber angeschlossen: ${list(none, 10)}. Von Hand bestücken oder bewusst weglassen?`, marks: each(none) })
   const blind = unknownOutputs(b)

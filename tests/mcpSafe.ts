@@ -88,7 +88,9 @@ ok(/nicht freigegeben/.test(await errA(() => call('save_project', { path: join(o
 const nv = await call('save_project'); ok(nv.saved === join(free, 'Neu_24_V_5_V.boardlab'), `ohne Pfad: ${nv.saved.slice(root.length)}`)
 await call('new_project', { name: 'Neu: 24 V/5 V' })
 s.files = new Files([free], true)
-ok(/overwrite/.test(await errA(() => call('save_project'))), 'gleicher Name in einer neuen Sitzung: nichts wird still ersetzt')
+const first = readFileSync(nv.saved, 'utf8'), again = await call('save_project')
+ok(again.saved === join(free, 'Neu_24_V_5_V-2.boardlab') && readFileSync(nv.saved, 'utf8') === first, 'gleicher Name in einer neuen Sitzung: daneben gespeichert, nichts ersetzt')
+ok(/overwrite/.test(await errA(() => call('save_project', { path: nv.saved }))), '… und ausdrücklich auf die alte Datei nur mit overwrite')
 ok(/außerhalb/.test(await errA(() => call('datasheet_import', { path: join(out, 'rechnung.pdf') }))), 'datasheet_import liest nur freigegebene Ordner')
 
 console.log('Export')
