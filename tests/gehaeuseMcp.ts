@@ -90,10 +90,11 @@ try {
   console.log('Maße und Öffnungen')
   r = await box({ action: 'change', reset: true, settings: { wall: 3.15, air_top: 5, corner_radius: 5 } }); g = await body()
   ok(near(r.json.size_mm.height, twin.size.h + 3, 0.1) && near(g.levels.lidInner - g.levels.topParts, 5, 1e-6), 'mehr Luft oben: Gehäuse genau so viel höher')
+  const next = (o: (typeof g.openings)[number], k: number) => g.openings.some(q => q !== o && q.on && q.kind === 'side' && q.n!.x * o.n!.x + q.n!.y * o.n!.y > 0.99 && Math.abs((q.c.x - o.c.x) * o.t!.x + (q.c.y - o.c.y) * o.t!.y - k * (o.width! / 2 + 4)) < Math.max(q.width!, q.pocket?.w ?? 0) / 2)
   for (const o of g.openings.filter(x => x.on && x.kind === 'side')) {
     // vom Stecker nach außen bis hinter die Wand: in der Mitte der Öffnung darf kein Kunststoff stehen, daneben schon
     const zm = (o.z0 + o.z1) / 2, hit = (side: number) => { for (let t = 0; t < 25; t += 0.2) if (inside(g, o.c.x + o.n!.x * t + o.t!.x * side + 1e-4, o.c.y + o.n!.y * t + o.t!.y * side + 1e-4, zm)) return true; return false }
-    ok(!hit(0) && !hit(o.width! / 2 - 0.3) && !hit(-o.width! / 2 + 0.3) && hit(o.width! / 2 + 4), `${o.ref} (${o.label}): Öffnung sitzt am Stecker und geht durch, daneben steht die Wand`)
+    ok(!hit(0) && !hit(o.width! / 2 - 0.3) && !hit(-o.width! / 2 + 0.3) && (hit(o.width! / 2 + 4) || next(o, 1)), `${o.ref} (${o.label}): Öffnung sitzt am Stecker und geht durch, daneben steht die Wand`)
   }
   r = await box({ action: 'change', openings: [{ key: 'J1', label: 'LADEN', clearance: 0.8 }, { key: 'D2', on: false }] })
   ok(!r.error && r.json.openings.find((o: any) => o.key === 'J1').label === 'LADEN' && r.json.openings.find((o: any) => o.key === 'D2').on === false && s.need().case!.openings.J1.clearance === 0.8, 'Beschriftung, Spiel und An/Aus je Öffnung')
@@ -149,7 +150,7 @@ try {
     ok(read.success && read.meshes.length === g.parts.length && near(got, vol, vol * 0.001), `OpenCascade liest ${read.meshes.length} Körper mit ${(got / 1000).toFixed(2)} cm³ (Netz ${(vol / 1000).toFixed(2)})`)
     const w = await loadManifold()
     for (const more of [{ shape: 'contour' as const, cornerR: 5 }, { lid: 'snap' as const, tabs: { on: true, width: 14, hole: 4.5 }, din: { on: true } }]) {
-      const q = await computeCase(was, { ...defaultCase(), ...more }), x = occt.ReadStepFile(new TextEncoder().encode(exportCaseStep(w, q.parts, 'Probe')), { linearUnit: 'millimeter' }), v = x.meshes.reduce((m, y) => m + size(y), 0), want = q.parts.reduce((m, y) => m + y.volume, 0)
+      const q = await computeCase(was, { ...defaultCase(), ...more }), x = occt.ReadStepFile(new TextEncoder().encode(exportCaseStep(q.parts, 'Probe')), { linearUnit: 'millimeter' }), v = x.meshes.reduce((m, y) => m + size(y), 0), want = q.parts.reduce((m, y) => m + y.volume, 0)
       ok(x.success && x.meshes.length === q.parts.length && near(v, want, want * 0.001), `… auch ${Object.keys(more).join(', ')}: ${x.meshes.length} Körper, ${(v / 1000).toFixed(2)} cm³`)
     }
     let no = ''; try { meshStep([{ name: 'offen', color: '#000000', mesh: { position: Float32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0]), index: Uint32Array.from([0, 1, 2]) } }], 'x') } catch (e) { no = (e as Error).message }

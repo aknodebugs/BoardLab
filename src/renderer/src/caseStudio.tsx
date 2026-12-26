@@ -80,6 +80,10 @@ export interface CaseStudioProps {
   powers: Record<string, number>
   editBoard: (b: Board, o?: { view?: boolean }) => void
   onNotice: (s: string) => void
+  /** Erfolg und kurze Rückmeldung (nicht rot) */
+  onDone: (s: string) => void
+  /** rechte Seitenleiste aufklappen */
+  openPanel: () => void
   goThermal: () => void
   /** Wärmepfade und Grenztemperatur je Bauteil aus der Bauteilbibliothek (für die Gehäuse-Wärme) */
   partInfo?: Record<string, { rb?: number; ra?: number; tMax?: number; tMaxSrc?: string; uRb?: number; pLo?: number; pHi?: number }>
@@ -87,7 +91,13 @@ export interface CaseStudioProps {
   setPowers?: (p: Record<string, number>) => void
 }
 
-export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, editBoard, onNotice, goThermal, partInfo, setPowers }: CaseStudioProps) {
+/** „Gespeichert: Name in Ordner“ aus den gewählten Pfaden */
+export function savedText(paths: string[]): string {
+  const cut = paths.map(p => { const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')); return { name: p.slice(i + 1), dir: i > 0 ? p.slice(0, i) : '' } })
+  return `Gespeichert: ${cut.map(c => c.name).join(', ')}${cut[0]?.dir ? ` in ${cut[0].dir}` : ''}`
+}
+
+export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, editBoard, onNotice, onDone, openPanel, goThermal, partInfo, setPowers }: CaseStudioProps) {
   const s = useMemo(() => normalizeCase(board.case), [board.case])
   const set = useCallback((patch: Partial<CaseSettings>, extra?: Partial<Board>) => editBoard({ ...board, ...extra, case: { ...s, ...patch } }, { view: true }), [board, s, editBoard])
   const [res, setRes] = useState<CaseResult | null>(null)
@@ -241,19 +251,25 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
   const title = board.name || 'Gehaeuse'
   const exportFile = useCallback(async (kind: '3mf' | 'stl' | 'step', part?: string, name?: string) => {
     try {
-      const d = await ask<{ bytes: Uint8Array }>({ kind, board: { ...board, stepData: undefined }, settings: s, powers, addons: addonMeshes.map(m => ({ key: m.key, position: m.position.slice(), index: m.index.slice() })), part, title })
-      const file = `${safeName(title)}_${name ? safeName(name) : 'Gehaeuse'}.${kind}`
-      if (await saveFile(file, toDataUrl(d.bytes, 'model/' + kind), true)) onNotice(`Gespeichert: ${file}`)
+      const d = await ask<{ files: Uint8Array[] }>({ kind, board: { ...board, stepData: undefined }, settings: s, powers, addons: addonMeshes.map(m => ({ key: m.key, position: m.position.slice(), index: m.index.slice() })), part, title })
+      const stem = `${safeName(title)}_${name ? safeName(name) : 'Gehaeuse'}`, bad = res?.checks.filter(c => c.level === 'error').length ?? 0, saved: string[] = []
+      for (const [i, bytes] of d.files.entries()) {
+        const at = await saveFile(d.files.length > 1 ? `${stem}_Platte${i + 1}.${kind}` : `${stem}.${kind}`, toDataUrl(bytes, 'model/' + kind), true)
+        if (!at) break
+        saved.push(at)
+      }
+      if (saved.length) onDone(`${savedText(saved)}${saved.length < d.files.length ? ` – ${d.files.length - saved.length} von ${d.files.length} Druckplatten fehlen noch` : ''}${bad ? ` – Achtung: Das Gehäuse hat ${bad} Fehler, siehe Prüfungen` : ''}`)
     } catch (e) { onNotice('Export fehlgeschlagen: ' + (e as Error).message) }
-  }, [ask, board, s, powers, addonMeshes, title, onNotice])
+  }, [ask, board, s, powers, addonMeshes, title, onNotice, onDone, res])
   const exportTest = useCallback(async (as: '3mf' | 'stl') => {
     try {
       const d = await ask<{ bytes: Uint8Array; info: string }>({ kind: 'test', board: { ...board, stepData: undefined }, settings: s, as })
       setTestInfo(d.info)
       const file = `${safeName(title)}_Passstueck.${as}`
-      if (await saveFile(file, toDataUrl(d.bytes, as === '3mf' ? 'model/3mf' : 'model/stl'), true)) onNotice(`Gespeichert: ${file}`)
+      const at = await saveFile(file, toDataUrl(d.bytes, as === '3mf' ? 'model/3mf' : 'model/stl'), true)
+      if (at) onDone(savedText([at]))
     } catch (e) { onNotice('Passstück fehlgeschlagen: ' + (e as Error).message) }
-  }, [ask, board, s, title, onNotice])
+  }, [ask, board, s, title, onNotice, onDone])
 
   // ---------- STEP laden ----------
   const loadStep = useCallback(async (file: File, as: 'addon' | 'foreign') => {
@@ -274,13 +290,13 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
       const a: CaseAddon = { id: newId('a'), key, name, face: 'bottom', u: 0, v: 0, rot: 0, merge: false }
       set({ addons: [...s.addons, a] }, { stepData })
       setSel({ kind: 'addon', key: a.id }); setPlacing(a.id)
-      onNotice(`${name} geladen – auf eine Gehäusefläche klicken, um es zu setzen.`)
+      onDone(`${name} geladen – auf eine Gehäusefläche klicken, um es zu setzen.`)
     } else {
       const c = res ? { x: (res.bounds.min[0] + res.bounds.max[0]) / 2, y: (res.bounds.min[1] + res.bounds.max[1]) / 2 } : { x: 0, y: 0 }
       set({ foreign: { key, name, dx: Math.round(c.x * 10) / 10, dy: Math.round(c.y * 10) / 10, dz: Math.round((res?.levels.z0 ?? -8) * 10) / 10, rx: 0, ry: 0, rz: 0, opacity: 0.35 } }, { stepData })
       setSel({ kind: 'foreign' })
     }
-  }, [onNotice])
+  }, [onNotice, onDone])
 
   const L = res?.levels
   const counts = res ? { error: res.checks.filter(c => c.level === 'error').length, warn: res.checks.filter(c => c.level === 'warn').length, unknown: res.checks.filter(c => c.level === 'unknown').length } : null
@@ -302,7 +318,7 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
       {item({ kind: 'tallest' }, 'Höchstes Bauteil', tallest ? `${tallest.ref} ${fmt(tallest.z1)} mm` : '–')}
       <div className="cgrp">Merkmale</div>
       {item({ kind: 'shell' }, 'Schale', `Wand ${fmt(s.wall, 2)} · Boden ${fmt(s.floor)} mm`)}
-      {item({ kind: 'lid' }, 'Deckel', s.lid === 'screw' ? 'verschraubt' : 'Schnapphaken')}
+      {item({ kind: 'lid' }, 'Deckel', s.lid === 'screw' ? 'verschraubt' : res?.lidScrew ? 'verschraubt (kein Platz für Haken)' : 'Schnapphaken')}
       {res?.holes.map((h, i) => item({ kind: 'dome', key: h.key }, `Dom ${h.ref ?? i + 1}`, h.thread ? `${res.mount.mode === 'insert' ? res.mount.insertLabel : res.mount.mode === 'tapping' ? 'Kernloch' : 'aus'}` : 'Loch zu klein', <Switch on={h.on} onChange={on => set({ domes: { ...s.domes, [h.key]: { on } } })} />, h.on ? '' : 'off'))}
       {res?.openings.map(o => item({ kind: 'opening', key: o.key }, `${o.ref} ${o.what === 'terminal-top' ? 'Schrauben' : ''}`, `${o.marks?.map(m => m.text).join(' · ') ?? o.label}${o.kind === 'side' ? ' · Seite' : ' · Deckel'}${o.mode === 'pipe' ? ' · Lichtleiter' : o.mode === 'cap' ? ' · Kappe' : ''}`, <Switch on={o.on} onChange={on => setOv(o.key, { on })} />, o.on ? '' : 'off'))}
       {item({ kind: 'vents' }, 'Lüftungsschlitze', s.ventsOn ? `${s.vents.length} Reihe(n)` : 'aus', <Switch on={s.ventsOn} onChange={on => set({ ventsOn: on, vents: on && !s.vents.length && res ? res.ventSuggest : s.vents })} />)}
@@ -315,7 +331,7 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
       })()}
       {s.texts.map(t => item({ kind: 'text', key: t.id }, `Text „${t.text}"`, `${FACE_LABEL[t.face]} · ${t.mode === 'raised' ? 'erhaben' : 'vertieft'}${t.separate ? ' · eigener Körper' : ''}`))}
       <div className="cfeat add" {...keys} onClick={() => { const t: CaseText = { id: newId('t'), text: board.name.slice(0, 16) || 'BoardLab', face: 'top', u: 0, v: 0, size: 6, rot: 0, depth: 0.6, mode: 'engraved', separate: false }; set({ texts: [...s.texts, t] }); setSel({ kind: 'text', key: t.id }) }}>+ Beschriftung</div>
-      {item({ kind: 'feet' }, 'Gummifuß-Mulden', s.feet.on ? '4 × Ø 7,9 mm' : 'aus', <Switch on={s.feet.on} onChange={on => set({ feet: { ...s.feet, on } })} />)}
+      {item({ kind: 'feet' }, 'Gummifuß-Mulden', s.feet.on ? `${res?.bom.find(l => /^Gummifuß/.test(l.name))?.qty ?? 0} × Ø 7,9 mm` : 'aus', <Switch on={s.feet.on} onChange={on => set({ feet: { ...s.feet, on } })} />)}
       {item({ kind: 'tabs' }, 'Wandlaschen', s.tabs.on ? `Loch Ø ${fmt(s.tabs.hole)} mm` : 'aus', <Switch on={s.tabs.on} onChange={on => set({ tabs: { ...s.tabs, on } })} />)}
       {item({ kind: 'din' }, 'Hutschienen-Clip TS35', s.din.on ? 'eigenes Teil' : 'aus', <Switch on={s.din.on} onChange={on => set({ din: { on } })} />)}
       {s.addons.map(a => item({ kind: 'addon', key: a.id }, a.name, `${FACE_LABEL[a.face]} · ${a.merge ? 'vereinigt' : 'eigenes Teil'}${meshes.has(a.key) ? '' : ' · wird gelesen …'}`))}
@@ -522,8 +538,9 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
       </> : null; break
     }
     case 'output': detail = <>
+      {!!counts?.error && <p className="hint warn" role="alert"><b>So nicht drucken:</b> {res!.checks.filter(c => c.level === 'error').slice(0, 3).map(c => c.detail).join(' ')}{counts.error > 3 ? ` Dazu ${counts.error - 3} weitere, siehe Prüfungen.` : ''}</p>}
       <div className="row"><button className="primary" disabled={!res} onClick={() => void exportFile('3mf')}>3MF (alle Teile)</button><button disabled={!res} title="Für Fusion 360 & Co., in Einbaulage wie der STEP der Platine. Rundungen sind ebene Facetten." onClick={() => void exportFile('step')}>STEP (alle Teile)</button></div>
-      <p className="hint">Teile mit Namen und Farben, in Drucklage auf der Druckplatte verteilt; Schrift-Einlagen als Teil des Deckels bzw. der Unterschale (eigenes Filament wählbar). Aufbau nach der 3MF-Kernspezifikation (Objekte, Komponenten, Grundmaterial mit Farbe), wie ihn Bambu Studio und PrusaSlicer lesen; slicer-eigene Einstellungen (Filament je Teil, Druckprofil) stehen nicht darin.</p>
+      <p className="hint">Teile mit Namen und Farben, in Drucklage auf der Druckplatte verteilt; was nicht auf eine Platte mit 256 × 256 mm passt, kommt in eine weitere Datei. Schrift-Einlagen als Teil des Deckels bzw. der Unterschale (eigenes Filament wählbar). Aufbau nach der 3MF-Kernspezifikation (Objekte, Komponenten, Grundmaterial mit Farbe), wie ihn Bambu Studio und PrusaSlicer lesen; slicer-eigene Einstellungen (Filament je Teil, Druckprofil) stehen nicht darin.</p>
       <div className="row">{res?.parts.map(p => <button key={p.id} onClick={() => void exportFile('stl', p.id, p.name)}>STL {p.name}</button>)}</div>
       <h3>Passstück drucken</h3>
       <p className="hint">Kleiner Probekörper mit einem Dom samt Aufnahmebohrung und einem Wandstück mit dem Ausschnitt des ersten Steckers – zum Prüfen von Einsatz und Spiel, bevor das ganze Gehäuse druckt.</p>
@@ -555,7 +572,11 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
       </>}
     </div>
   )
-  const overlay = active && res ? <div className="cdims" data-help="case">{fmt(res.size.w)} × {fmt(res.size.d)} × {fmt(res.size.h)} mm{busy ? ' · rechnet …' : ''}{placing ? ' · Fläche anklicken' : ''}</div> : null
+  const toOutput = () => { setSel({ kind: 'output' }); openPanel(); window.setTimeout(() => document.querySelector('.cdetail')?.scrollIntoView({ block: 'nearest' }), 60) }
+  const overlay = active && res ? <div className="cbar" data-help="case">
+    <div className="cdims">{fmt(res.size.w)} × {fmt(res.size.d)} × {fmt(res.size.h)} mm{busy ? ' · rechnet …' : ''}{placing ? ' · Fläche anklicken' : ''}</div>
+    <button className="primary" onClick={toOutput} title="3MF zum Drucken, STL je Teil, STEP für Fusion und das Passstück">Ausgeben …</button>
+  </div> : null
   return { features, panel, overlay, bom, size: res?.size }
 }
 

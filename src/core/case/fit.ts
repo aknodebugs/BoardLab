@@ -104,18 +104,22 @@ export function usbType(f: Footprint, b: { hl: number; hw: number; z0: number; z
   return Math.abs(2 * Math.max(b.hl, b.hw) - 8.94) < 0.4 && Math.abs(b.z1 - b.z0 - 3.2) < 0.3 ? 'C' : undefined
 }
 
-/** Setzt je Seitenöffnung Rücksprung und Steckertasche; keep = Wand, die innen stehen bleibt */
-export function fitSides(board: Board, d: Derived, distOut: (c: Vec2, n: Vec2) => number, keep: number, pockets: boolean) {
+/**
+ * Setzt je Seitenöffnung Rücksprung und Steckertasche; keep = Wand, die innen stehen bleibt. Bliebe neben dem Ausschnitt nur eine
+ * dünne Haut, geht die Tasche ganz durch die Wand.
+ */
+export function fitSides(board: Board, d: Derived, distOut: (c: Vec2, n: Vec2) => number, keep: number, pockets: boolean, wall: number) {
   for (const o of d.openings) {
     const b = o.kind === 'side' && d.boxes.find(x => x.ref === o.ref), f = b && board.footprints.find(x => x.ref === o.ref)
     if (!b || !f || !o.n || !o.t || !o.width) continue
     o.recess = Math.round((distOut(o.c, o.n) - front(o, b)) * 100) / 100
     const usb = o.what === 'usb' ? usbType(f, b) : undefined
     const plug = usb === 'C' ? PLUGS.usbC : usb === 'Micro' ? PLUGS.usbMicro : usb === 'A' && b.z1 - b.z0 < 9 ? PLUGS.usbA : o.what === 'jack' && b.z1 - b.z0 >= 5 ? PLUGS.dc : undefined
-    const depth = o.recess - keep
-    if (!pockets || !plug || depth < 0.4 || o.recess < 1) continue
+    let depth = Math.min(o.recess - keep, 6)
+    if (wall - depth < 0.8) depth = Math.max(depth, wall + 0.15)
+    if (!pockets || !plug || o.recess - keep < 0.4 || o.recess < 1) continue
     const upright = o.width < o.z1 - o.z0 && usb !== undefined, w = (upright ? plug.h : plug.w) + 1, h = (upright ? plug.w : plug.h) + 1
-    if (w > o.width || h > o.z1 - o.z0) o.pocket = { w: Math.max(w, o.width), h: Math.max(h, o.z1 - o.z0), depth: Math.min(depth, 6), what: plug.what }
+    if (w > o.width || h > o.z1 - o.z0) o.pocket = { w: Math.max(w, o.width), h: Math.max(h, o.z1 - o.z0), depth, what: plug.what }
   }
 }
 

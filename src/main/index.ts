@@ -367,7 +367,8 @@ ipcMain.handle('file:save', async (_e, name: string, content: string, isDataUrl:
   const r = await saveDialog({ title: 'Speichern', defaultPath: String(name) })
   if (r.canceled || !r.filePath) return false
   await writeAtomic(r.filePath, fileContent(extname(r.filePath) ? r.filePath : String(name), String(content), !!isDataUrl))
-  return true
+  // der gewählte Ort, damit die Rückmeldung ihn nennen kann
+  return r.filePath
 })
 /**
  * KiCad-Platine und Projektdatei zusammen speichern: ein Dialog, derselbe Ordner und Name – nur dann liest KiCad die
