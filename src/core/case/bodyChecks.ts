@@ -1,12 +1,12 @@
 // Prüfungen am fertigen Körper: Hängt jede Schale zusammen, geht der Deckel zu, greifen die Haken, sind die Wände dick genug,
 // liegen Schrauben und Köpfe im Material? Gemessen wird an den Körpern selbst, nicht an den Einstellungen, aus denen sie entstanden.
-import type { Manifold, Mat4 } from 'manifold-3d'
+import type { CrossSection, Manifold, Mat4 } from 'manifold-3d'
 import type { Vec2 } from '../model'
-import type { CaseBuild } from './build'
+import { leaveAt, roundRect, textCS, ventCS, type CaseBuild } from './build'
 import { pcbScrew, type PartBox } from './derive'
 import { CLIP_SCREW, SCREWS } from './tables'
 
-type Found = { level: 'ok' | 'warn' | 'error' | 'unknown'; detail: string; refs?: string[] }
+type Found = { level: 'ok' | 'warn' | 'error' | 'unknown'; detail: string; refs?: string[]; /** Ort (Gehäuse-Lage) und Ausmaß des Fehlers */ at?: Vec2; size?: number }
 type Fmt = (v: number, n?: number) => string
 /** So kleine Reste (mm³) sind Rechenrauschen und kommen nicht aus dem Drucker */
 const DUST = 0.02
@@ -23,14 +23,29 @@ const filled = (part: Manifold, probe: Manifold) => part.intersect(probe).volume
 /** Ortsangabe wie im Layout: ab Platine links unten, y nach oben (p in Gehäuse-Lage) */
 export const where = (b: Pick<CaseBuild, 'origin'>, p: Vec2) => `${de(p.x - b.origin.x)} | ${de(p.y - b.origin.y)} mm ab Platine links unten`
 const de = (v: number) => (Math.round(v * 10) / 10 + 0).toLocaleString('de-DE', { maximumFractionDigits: 1 })
+/** Was an einer Stelle hilft: das nächste Merkmal nennen, das man ändern kann */
+function wayOut(b: CaseBuild, p: Vec2): string {
+  const s = b.s, near: { d: number; text: string }[] = [], d = (x: number, y: number) => Math.hypot(p.x - x, p.y - y)
+  for (const o of b.derived.openings) if (o.on) {
+    const out = o.kind === 'side' && o.n ? leaveAt(o.c, o.n, b.outer) : 0, half = Math.max(o.width ?? o.d ?? 0, o.pocket?.w ?? 0) / 2
+    near.push({ d: d(o.c.x + (o.n?.x ?? 0) * out, o.c.y + (o.n?.y ?? 0) * out) - half, text: `${o.ref} im Layout 1 bis 2 mm versetzen${o.pocket ? ', Steckertaschen ausschalten' : ''} oder die Öffnung kleiner stellen` })
+  }
+  const at = (f: keyof CaseBuild['faces'], u: number, v: number) => { const q = b.faces[f]; return d(q.o[0] + u * q.u[0] + v * q.v[0], q.o[1] + u * q.u[1] + v * q.v[1]) }
+  if (s.ventsOn) for (const v of s.vents) near.push({ d: at(v.face, v.u, v.v) - Math.max(v.l, v.n * v.pitch) / 2, text: 'Lüftungsschlitze verschieben oder weniger davon' })
+  if (s.fan?.on) near.push({ d: at(s.fan.face, s.fan.u, s.fan.v) - s.fan.size / 2, text: 'Lüfter verschieben oder kleiner wählen' })
+  for (const t of s.texts) near.push({ d: at(t.face, t.u, t.v) - t.text.length * t.size / 3, text: 'eigene Schrift verschieben oder flacher einlassen' })
+  const best = near.sort((x, y) => x.d - y.d)[0]
+  return ` Abhilfe: ${best && best.d < 6 && s.wall >= 2.2 ? best.text : 'dickere Wand (mindestens 2,25 mm) oder kleineres Spiel im Falz'}.`
+}
 /** Jede Schale und jedes Zusatzteil ist genau ein Stück */
 export function pieces(b: CaseBuild, fmt: Fmt): Found[] {
   const all = [{ name: 'Unterschale', m: b.solids.base }, { name: 'Deckel', m: b.solids.lid }, ...b.solids.extras.map((m, i) => ({ name: b.parts[i + 2]?.name ?? 'Zusatzteil', m, id: b.parts[i + 2]?.id ?? '' })).filter(x => !/^(text:|labels$|addon:)/.test(x.id))]
   const bad = all.flatMap(({ name, m }) => {
     const v = m.decompose().map(x => ({ v: x.volume(), b: x.boundingBox() })).filter(x => x.v > DUST).sort((x, y) => y.v - x.v)
     if (v.length === 1) return []
-    const at = v[1] && `, eins davon (${fmt(v[1].v / 1000, 2)} cm³) bei ${where(b, { x: (v[1].b.min[0] + v[1].b.max[0]) / 2, y: (v[1].b.min[1] + v[1].b.max[1]) / 2 })}`
-    return [{ level: 'error' as const, detail: v.length ? `${name} besteht aus ${v.length} getrennten Stücken${at}. So fällt es nach dem Druck auseinander.` : `${name} hat keinen Körper.` }]
+    const spot = v[1] && { x: (v[1].b.min[0] + v[1].b.max[0]) / 2, y: (v[1].b.min[1] + v[1].b.max[1]) / 2 }
+    const at = v[1] && `, eins davon (${fmt(v[1].v / 1000, 2)} cm³) bei ${where(b, spot)}`
+    return [{ level: 'error' as const, detail: v.length ? `${name} besteht aus ${v.length} getrennten Stücken${at}. So fällt es nach dem Druck auseinander.${wayOut(b, spot)}` : `${name} hat keinen Körper. Abhilfe: Maße auf die Startwerte zurücksetzen.`, ...(spot ? { at: spot, size: 1000 * v.length } : {}) }]
   })
   return bad.length ? bad : [{ level: 'ok', detail: `${all.map(x => x.name).join(', ')}: je ein zusammenhängendes Stück` }]
 }
@@ -48,7 +63,7 @@ export function lidPath(b: CaseBuild, fmt: Fmt): Found[] {
   test('Platine', pcbSolid(b, low, -0.02))
   for (const x of b.derived.boxes) test(x.ref, boxSolid(b, x, low, x.z1 - 0.02))
   for (const x of b.derived.shafts) test(x.ref + ' (Achse)', cyl(b, x.c, x.r, low, x.z1))
-  if (hits.length) out.push({ level: 'error', detail: `Der Deckel geht nicht zu: Beim Absenken stößt er an ${hits.slice(0, 6).map(h => `${h.ref} (${fmt(Math.max(0.1, h.deep), 1)} mm)`).join(', ')}.`, refs: hits.map(h => h.ref.split(' ')[0]).filter(r => r !== 'Platine') })
+  if (hits.length) out.push({ level: 'error', detail: `Der Deckel geht nicht zu: Beim Absenken stößt er an ${hits.slice(0, 6).map(h => `${h.ref} (${fmt(Math.max(0.1, h.deep), 1)} mm)`).join(', ')}. Abhilfe: mehr Luft über den Bauteilen, Trennfuge tiefer legen oder das Bauteil von der Wand wegsetzen.`, refs: hits.map(h => h.ref.split(' ')[0]).filter(r => r !== 'Platine') })
   for (const n of b.snaps) lid = lid.subtract(noseBox(b, n))
   let worst: { a: number; z: number; at: [number, number] } | undefined
   const bot = lid.boundingBox().min[2], top = b.solids.base.boundingBox().max[2], step = Math.max(0.25, (top - bot) / 24)
@@ -56,7 +71,7 @@ export function lidPath(b: CaseBuild, fmt: Fmt): Found[] {
     const shade = lid.trimByPlane([0, 0, -1], -z).project(), h = b.solids.base.slice(z).intersect(shade).offset(-0.03, 'Miter', 2), a = h.area()
     if (a > 0.05 && a > (worst?.a ?? 0)) { const q = h.bounds(); worst = { a, z, at: [(q.min[0] + q.max[0]) / 2, (q.min[1] + q.max[1]) / 2] } }
   }
-  if (worst) out.push({ level: 'error', detail: `Der Deckel geht nicht zu: Er stößt bei ${where(b, { x: worst.at[0], y: worst.at[1] })} an die Unterschale (${fmt(worst.a, 1)} mm²).` })
+  if (worst) out.push({ level: 'error', detail: `Der Deckel geht nicht zu: Er stößt bei ${where(b, { x: worst.at[0], y: worst.at[1] })} an die Unterschale (${fmt(worst.a, 1)} mm²).${wayOut(b, { x: worst.at[0], y: worst.at[1] })}`, at: { x: worst.at[0], y: worst.at[1] } })
   // Platine von oben in die Unterschale
   const stuck: string[] = [], up = (ref: string, m: Manifold) => { if (b.solids.base.intersect(m).volume() > 0.5) stuck.push(ref) }
   up('Platine', pcbSolid(b, -L.T + 0.05, L.zTop + 5))
@@ -75,11 +90,14 @@ export function hooks(b: CaseBuild, fmt: Fmt): Found[] {
   b.snaps.forEach((n, i) => {
     const name = `Schnapphaken ${i + 1}`
     const foot = M.cube([n.t - 0.1, 2 * n.hw - 0.2, 0.3]).translate([0.05, -n.hw + 0.1, n.root - 0.5]).transform(n.m)
-    if (filled(b.solids.lid, foot) < 0.9) out.push({ level: 'error', detail: `${name} hängt nicht fest am Deckel (Wurzel nur zu ${fmt(100 * filled(b.solids.lid, foot), 0)} % vorhanden): Eine Öffnung schneidet ihn ab.` })
+    if (filled(b.solids.lid, foot) < 0.9) out.push({ level: 'error', detail: `${name} hängt nicht fest am Deckel (Wurzel nur zu ${fmt(100 * filled(b.solids.lid, foot), 0)} % vorhanden): Eine Öffnung schneidet ihn ab. Abhilfe: Deckel verschrauben oder die Öffnung versetzen.`, at: { x: n.m[12], y: n.m[13] } })
     // Deckel 0,35 mm anheben: So viel Material der Unterschale steht der Nase im Weg
     const grip = b.solids.lid.intersect(noseBox(b, n)).translate([0, 0, 0.35]).intersect(b.solids.base).volume() / (0.2 * (2 * n.hw - 1))
     least = Math.min(least, grip)
     if (grip < 0.2) out.push({ level: 'error', detail: `${name} greift nur ${fmt(Math.max(0, grip))} mm hinter die Unterschale: Der Deckel hält nicht. Falzspiel verkleinern.` })
+    // in der Endlage muss die Nase frei im Fenster stehen
+    const jam = b.solids.lid.intersect(noseBox(b, n)).intersect(b.solids.base).volume()
+    if (jam > 0.1) out.push({ level: 'error', detail: `${name}: Das Fenster für die Nase ist zu (${fmt(jam, 1)} mm³ im Weg), der Haken rastet nicht ein. Abhilfe: eigene Schrift oder Anbauteil an dieser Wand versetzen oder den Deckel verschrauben.`, at: { x: n.m[12], y: n.m[13] } })
     const room = M.cube([0.35, 2 * n.hw - 0.4, n.root - n.z0 - 0.6]).translate([-0.36, -n.hw + 0.2, n.z0]).transform(n.m)
     if ([b.solids.base, pcbSolid(b, -b.derived.levels.T, 0), ...b.derived.boxes.map(x => boxSolid(b, x))].some(x => x.intersect(room).volume() > DUST)) out.push({ level: 'warn', detail: `${name} hat innen keinen Platz zum Federn (Platine, Bauteil oder Auflage liegt an): Der Deckel lässt sich schwer schließen. Mehr Spiel zwischen Platine und Wand wählen.` })
   })
@@ -131,7 +149,7 @@ export function skin(b: CaseBuild, fmt: Fmt): Found[] {
   const out: Found[] = []
   for (const [i, m] of [b.solids.base, b.solids.lid].entries()) {
     const q = thinSpots(b, m, b.parts[i].mesh, MIN_SKIN - 0.05)
-    if (q) out.push({ level: 'error', detail: `${b.parts[i].name}: bei ${where(b, { x: q.at[0], y: q.at[1] })} (Höhe ${fmt(q.at[2] - b.derived.levels.z0, 1)} mm über der Unterkante) nur ${fmt(q.min)} mm dick (dünne Fläche ${fmt(q.area, 0)} mm², mindestens ${fmt(MIN_SKIN)} mm). Das wird löchrig oder bricht.` })
+    if (q) out.push({ level: 'error', detail: `${b.parts[i].name}: bei ${where(b, { x: q.at[0], y: q.at[1] })} (Höhe ${fmt(q.at[2] - b.derived.levels.z0, 1)} mm über der Unterkante) nur ${fmt(q.min)} mm dick (dünne Fläche ${fmt(q.area, 0)} mm², mindestens ${fmt(MIN_SKIN)} mm). Das wird löchrig oder bricht.${wayOut(b, { x: q.at[0], y: q.at[1] })}`, at: { x: q.at[0], y: q.at[1] }, size: q.area })
   }
   return out.length ? out : [{ level: 'ok', detail: `Unterschale und Deckel überall mindestens ${fmt(MIN_SKIN)} mm dick` }]
 }
@@ -148,6 +166,7 @@ export function seats(b: CaseBuild, fmt: Fmt): Found[] {
     const top = (w?.t ?? 0) + sc.headH
     if (cyl(b, m.at, od / 2, 0.02, top).intersect(lid.add(base)).volume() > DUST) bad(`${name}: Der Schraubenkopf (${fmt(top, 1)} mm hoch) stößt an das Gehäuse.`, refs)
     if (m.hole > 0 && filled(base, tube(b, m.at, m.hole / 2 + 0.05, m.hole / 2 + 1, m.z1 - m.depth + 0.1, m.z1 - 0.7)) < 0.97) bad(`${name}: Um die Bohrung im Dom fehlt Material, dort hält kein Gewinde.`, refs)
+    if (m.hole > 0 && cyl(b, m.at, m.hole / 2 - 0.1, m.z1 - m.depth + 0.1, m.z1 + 0.05).intersect(base).volume() > 0.1) bad(`${name}: Die Bohrung im Dom ist zu oder zu eng, Einsatz und Schraube gehen nicht hinein. Abhilfe: anderes Merkmal dort entfernen (Anbauteil, Auflage).`, refs)
     if (m.hole > 0 && filled(base, cyl(b, m.at, m.hole / 2 - 0.1, m.z1 - m.depth - 0.65, m.z1 - m.depth - 0.05)) < 0.97) bad(`${name}: Die Bohrung im Dom geht durch den Boden.`, refs)
   }
   if (b.lidScrew) for (const [i, c] of b.columns.entries()) {
@@ -155,6 +174,7 @@ export function seats(b: CaseBuild, fmt: Fmt): Found[] {
     if (filled(lid, tube(b, c.at, sc.medium / 2 + 0.05, sc.head / 2, L.split + 0.3, seat - 0.5)) < 0.97) bad(`${name}: Unter dem Schraubenkopf fehlt Material, die Schraube zieht durch.`)
     if (cyl(b, c.at, sc.head / 2, seat + 0.02, L.zTop + 1).intersect(lid).volume() > DUST) bad(`${name}: Der Schraubenkopf passt nicht in die Senkung.`)
     if (cyl(b, c.at, sc.d / 2, L.split - li.length, L.zTop).intersect(lid.add(base)).volume() > DUST) bad(`${name}: Der Weg der Schraube ist nicht frei.`)
+    if (cyl(b, c.at, li.hole / 2 - 0.1, L.split - li.length, L.split + 0.05).intersect(base).volume() > 0.1) bad(`${name}: Die Einsatzbohrung ist zu oder zu eng.`)
     if (filled(base, tube(b, c.at, li.hole / 2 + 0.05, li.hole / 2 + 1, L.split - li.length, L.split - 0.7)) < 0.97) bad(`${name}: Um die Einsatzbohrung fehlt Material.`)
   }
   if (b.clip) {
@@ -171,6 +191,51 @@ export function seats(b: CaseBuild, fmt: Fmt): Found[] {
     if (on < 250) bad(`Hutschienen-Clip: Er liegt nur auf ${fmt(on, 0)} mm² am Boden an.`)
   }
   return out.length ? out : [{ level: 'ok', detail: n ? `${n} Schrauben: Kopf liegt auf, Gewinde rundum im Material` : 'keine Schrauben' }]
+}
+/** Öffnungen am fertigen Teil frei: Ein Prüfkörper, kleiner als der Ausschnitt, muss vom Stecker bis nach außen durchgehen */
+export function passages(b: CaseBuild, fmt: Fmt): Found[] {
+  const L = b.derived.levels, all = b.solids.base.add(b.solids.lid), out: Found[] = []
+  let n = 0
+  for (const o of b.derived.openings) {
+    if (!o.on) continue
+    let probe: Manifold | undefined
+    if (o.kind === 'side' && o.n && o.t && o.width) {
+      const end = leaveAt(o.c, o.n, b.outer), z0 = Math.max(o.z0, L.floorTop) + 0.25, z1 = o.z1 - 0.25, w0 = o.width - 0.5, from = Math.max(0, end - Math.max(0, o.recess ?? 0) - 0.5)
+      if (w0 > 0.5 && z1 - z0 > 0.5 && end > from) probe = roundRect(b.wasm, w0, z1 - z0, 1.6).translate([0, (z0 + z1) / 2]).extrude(end - from).translate([0, 0, from]).transform([o.t.x, o.t.y, 0, 0, 0, 0, 1, 0, o.n.x, o.n.y, 0, 0, o.c.x, o.c.y, 0, 1])
+    } else if (o.kind !== 'side') {
+      const cs = topCS(b, o)?.offset(-0.2, 'Miter', 2)
+      if (cs && !cs.isEmpty()) probe = cs.extrude(L.zTop - L.lidInner + 1).translate([0, 0, L.lidInner - 0.5])
+    }
+    if (!probe) continue
+    n++
+    const hit = probe.intersect(all), v = hit.volume()
+    if (v > 0.5) { const q = hit.boundingBox(), at = { x: (q.min[0] + q.max[0]) / 2, y: (q.min[1] + q.max[1]) / 2 }; out.push({ level: 'error', detail: `${o.ref}: Die Öffnung ist am fertigen Teil nicht frei, bei ${where(b, at)} stehen ${fmt(v, 1)} mm³ Kunststoff davor. Abhilfe: Säule, Anbauteil oder Auflage dort versetzen oder ${o.ref} verschieben.`, refs: [o.ref], at }) }
+  }
+  return out.length ? out : [{ level: 'ok', detail: n ? `${n} ${n === 1 ? 'Öffnung geht' : 'Öffnungen gehen'} frei nach außen` : 'keine Öffnungen' }]
+}
+type Top = CaseBuild['derived']['openings'][number]
+const topCS = (b: CaseBuild, o: Top): CrossSection | undefined => o.d ? b.wasm.CrossSection.circle(o.d / 2, 32).translate([o.c.x, o.c.y]) : o.hl && o.hw ? b.wasm.CrossSection.square([2 * o.hl, 2 * o.hw], true).rotate(o.rot ?? 0).translate([o.c.x, o.c.y]) : undefined
+
+/** Boden und Deckelplatte: durchgehende Löcher, die zu keiner Einstellung gehören */
+export function plates(b: CaseBuild, fmt: Fmt): Found[] {
+  const { CrossSection: CS } = b.wasm, L = b.derived.levels, s = b.s, out: Found[] = []
+  const room = new CS(b.cavity.map(l => l.map(p => [p.x, p.y] as [number, number])), 'EvenOdd').offset(-0.3, 'Miter', 2)
+  for (const [face, name, part, z0, z1] of [['bottom', 'Der Boden', b.solids.base, L.z0, L.floorTop], ['top', 'Der Deckel', b.solids.lid, L.lidInner, L.zTop]] as const) {
+    const f = b.faces[face], may: CrossSection[] = [], put = (c: CrossSection | undefined, u: number, v: number, rot = 0) => { if (c) may.push((face === 'bottom' ? c.rotate(rot).mirror([1, 0]) : c.rotate(rot)).translate([f.o[0] + u * f.u[0] + v * f.v[0], f.o[1] + u * f.u[1] + v * f.v[1]])) }
+    if (s.ventsOn) for (const v of s.vents) if (v.face === face) put(ventCS(b.wasm, v), v.u, v.v)
+    if (s.fan?.on && s.fan.face === face) put(CS.square([s.fan.size, s.fan.size], true), s.fan.u, s.fan.v)
+    for (const t of s.texts) if (t.face === face && t.mode === 'engraved') put(textCS(b.wasm, t), t.u, t.v, t.rot)
+    if (face === 'bottom') for (const c of b.clip?.screws ?? []) may.push(CS.circle(SCREWS.M3.medium / 2, 32).translate([c.x, c.y]))
+    // Löcher dicht nebeneinander sind zu einem Langloch zusammengefasst
+    if (face === 'top') { const l = b.derived.openings.filter(o => o.on && o.kind !== 'side').flatMap(o => topCS(b, o) ?? []); if (l.length) may.push(CS.union(l).offset(0.6, 'Miter', 2).offset(1, 'Miter', 2).offset(-1, 'Miter', 2)) }
+    let gap = room.subtract(part.trimByPlane([0, 0, 1], z0 + 0.02).trimByPlane([0, 0, -1], -(z1 - 0.02)).project())
+    if (may.length) gap = gap.subtract(CS.union(may).offset(0.3, 'Miter', 2))
+    const hole = gap.offset(-0.35, 'Miter', 2).offset(0.35, 'Miter', 2).decompose().sort((x, y) => y.area() - x.area())[0]
+    if (!hole || hole.area() < 0.5) continue
+    const q = hole.bounds(), at = { x: (q.min[0] + q.max[0]) / 2, y: (q.min[1] + q.max[1]) / 2 }
+    out.push({ level: 'error', detail: `${name} hat bei ${where(b, at)} ein Loch (${fmt(q.max[0] - q.min[0], 1)} × ${fmt(q.max[1] - q.min[1], 1)} mm), das zu keiner Einstellung gehört.${wayOut(b, at)}`, at })
+  }
+  return out.length ? out : [{ level: 'ok', detail: 'Boden und Deckel nur dort offen, wo Schlitze, Lüfter, Schrauben, LEDs oder Taster sitzen' }]
 }
 /** Name eines Befestigungslochs: Bezeichner, sonst Nummer wie in der Merkmalliste und Lage wie im Layout */
 export const holeName = (b: Pick<CaseBuild, 'origin' | 'derived'>, h: { key: string; ref?: string; at: Vec2 }) => h.ref ?? `Dom ${b.derived.holes.findIndex(x => x.key === h.key) + 1} (${where(b, h.at)})`

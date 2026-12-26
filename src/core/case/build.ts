@@ -50,6 +50,10 @@ export interface CaseBuild {
   rests: { at: Vec2; top: boolean }[]
   /** Schnapphaken, Klebefüße und Hutschienen-Clip, wie sie gebaut wurden */
   snaps: SnapInfo[]; feet: Vec2[]; clip?: { screws: Vec2[]; length: number }
+  /** Seitenöffnungen, deren Steckertasche weggelassen wurde, weil daneben nur eine dünne Wand bliebe (soundCase) */
+  noPocket: string[]
+  /** offene Teile der Lüftungsschlitze je Schlitzreihe, wie gebaut: Fläche (mm²), Mitte und Ausdehnung auf der Fläche */
+  ventOpen: Record<string, VentPiece[]>
   /** Schnapphaken gewünscht, aber kein Platz: Deckel verschraubt */
   unsnapped?: boolean
   /** Platine links unten in Gehäuse-Lage: Nullpunkt der Ortsangaben wie im Layout (y nach oben) */
@@ -61,8 +65,9 @@ export interface CaseBuild {
   wasm: ManifoldToplevel
 }
 
+export interface VentPiece { area: number; u: number; v: number; du: number; dv: number }
 export interface AddonMesh { key: string; position: Float32Array; index: Uint32Array }
-export interface BuildOpts { powers?: Record<string, number>; addons?: AddonMesh[] }
+export interface BuildOpts { powers?: Record<string, number>; addons?: AddonMesh[]; /** Öffnungen (key) ohne Steckertasche */ noPocket?: string[] }
 
 const P = (p: Vec2): V2 => [p.x, p.y]
 const unP = (p: V2): Vec2 => ({ x: p[0], y: p[1] })
@@ -164,7 +169,7 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
   cavity = cavity.simplify(0.01)
   const wallCS = cavity.offset(s.wall, 'Round', 2, SEG).simplify(0.01), wallLoop = loopsOf(wallCS)[0]
   // Rücksprung der Stecker und Taschen für die Gegenstecker (vor den Säulen: diese halten den Platz frei)
-  fitSides(bd, d, (c, n) => distOut(c, n, cavity, s.wall), lipT, s.pockets, s.wall)
+  fitSides(bd, d, (c, n) => distOut(c, n, cavity, s.wall), lipT, s.pockets, s.wall, (o, k) => innerSpan(o, k, cavity.toPolygons().map(l => l.map(unP))), opts.noPocket)
   // Endet ein Ausschnitt knapp unter der Trennfuge, bliebe darüber nur ein dünner Steg: bis zur Fuge öffnen
   for (const o of d.openings) if (o.on && o.kind === 'side') {
     const zc = (o.z0 + o.z1) / 2
@@ -235,6 +240,7 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
   base = base.subtract(ext(cavity.offset(lipT + s.fit, 'Round', 2, SEG).subtract(cavity.offset(-0.02, 'Miter', 2)), zs - lipH - 0.2, zs + 1))
   // Ragt ein Stecker in die Wand, muss der Deckel darunter offen sein, sonst sitzt er beim Schließen auf dem Stecker auf. Die
   // Unterschale füllt den Falz dort und, wenn der Stecker höher als die Trennfuge sitzt, auch die Wand bis zu ihm.
+  const ring = outer.subtract(cavity), play = Math.min(s.fit, 0.3) + 0.05, lanes: CrossSection[] = []
   for (const o of d.openings) {
     if (!o.on || o.kind !== 'side' || !o.n || !o.t || !o.width) continue
     const x = d.boxes.find(q => q.ref === o.ref), through = !!o.pocket && o.pocket.depth > s.wall, wide = through ? o.pocket!.w : o.width
@@ -242,12 +248,20 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
     const far = cutDepth(o, wide, outerLoops), low = through ? Math.min(o.z0, (o.z0 + o.z1 - o.pocket!.h) / 2) : o.z0
     const strip = (k: number) => new CS([[[0, -k / 2], [far, -k / 2], [far, k / 2], [0, k / 2]]]).rotate(Math.atan2(o.n!.y, o.n!.x) * 180 / Math.PI).translate(P(o.c))
     // unter der Trennfuge so breit wie die Tasche: Neben dem Falz bliebe von der Wand sonst zu wenig übrig
-    const lip = Math.max(wide, o.pocket ? o.pocket.w + (through ? 0 : 1.6) : 0), ring = outer.subtract(cavity), play = Math.min(s.fit, 0.3) + 0.05
+    const lip = Math.max(wide, o.pocket ? o.pocket.w + (through ? 0 : 1.6) : 0)
+    lanes.push(strip(lip))
     lidCuts.push(ext(strip(lip), zs - lipH - 1, zs), ext(strip(wide), zs - lipH - 1, Math.max(zs - lipH, (o.z0 + o.z1) / 2)))
     base = base.add(ext(strip(lip - 2 * play).intersect(ring), zs - lipH - 0.3, zs))
     // im Ausschnitt gerade Kanten: Neben runden Ecken blieben im Falz messerdünne Reste
     if (low < zs) baseCuts.push(ext(strip(wide), Math.max(low, L.floorTop + 0.01), Math.max(low + 0.02, Math.min(zs + 0.01, (o.z0 + o.z1) / 2))))
     if (low > zs + 0.3) base = base.add(ext(strip(wide - 2 * play).intersect(ring), zs - 0.01, low))
+  }
+
+  // Zwischen zwei solchen Aussparungen darf kein schmaler Rest des Falzes hängen bleiben: Er verlöre den Halt am Deckel
+  if (lanes.length > 1) {
+    const all = CS.union(lanes), bits = all.offset(1.3, 'Miter', 2).offset(-1.3, 'Miter', 2).subtract(all).decompose().filter(c => c.area() > 0.03)
+    const rest = CS.union(bits)
+    if (bits.length) { const f = rest.offset(play + 0.1, 'Miter', 2); lidCuts.push(ext(rest.offset(0.1, 'Miter', 2), zs - lipH - 1, zs)); base = base.add(ext(f.intersect(ring), zs - lipH - 0.3, zs)) }
   }
 
   // ---------- Deckel ----------
@@ -329,6 +343,9 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
       // Rundung nur so weit, dass auch ein eckiger Körper 0,2 mm Luft behält
       bothCuts.push(window(o.width, z0, o.z1, Math.min(o.what === 'usb' ? 1.6 : 0.8, (o.clearance * Math.SQRT2 - 0.21) / (Math.SQRT2 - 1)), 0))
       if (o.pocket) { const zc = (o.z0 + o.z1) / 2; bothCuts.push(window(o.pocket.w, Math.max(L.z0 + 1, zc - o.pocket.h / 2), Math.min(L.zTop - 1, zc + o.pocket.h / 2), 2, outside - o.pocket.depth)) }
+      // endet der Ausschnitt genau an der Trennfuge, dort eckig: Über den runden Ecken stünden sonst messerscharfe Zipfel
+      if (Math.abs(o.z1 - zs) < 1e-6) baseCuts.push(window(o.width, zs - 2, zs + 0.01, 0, 0))
+      if (o.pocket && Math.abs((o.z0 + o.z1 + o.pocket.h) / 2 - zs) < 1e-6) baseCuts.push(window(o.pocket.w, zs - 2.5, zs + 0.01, 0, outside - o.pocket.depth))
       if (o.strain) {
         // Kabelbinderhalter außen unter der Öffnung: Keil mit 45°-Unterseite (stützenfrei), senkrechter Schlitz
         const outerDist = outside
@@ -372,15 +389,28 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
   const flatCS = (o: Opening) => o.d ? disc(o.c, o.d / 2, 32) : CS.square([2 * o.hl!, 2 * o.hw!], true).rotate(o.rot ?? 0).translate(P(o.c))
   const flat = d.openings.filter(o => o.on && o.kind === 'top' && o.mode !== 'cap' && o.mode !== 'pipe')
   flat.forEach((p, i) => { for (const q of flat.slice(i + 1)) { const a = flatCS(p), b = flatCS(q); if (a.intersect(b).isEmpty() && !a.offset(0.45, 'Miter', 2).intersect(b.offset(0.45, 'Miter', 2)).isEmpty()) lidCuts.push(ext(CS.hull([a, b]), Math.max(zs + 0.01, Math.min(p.z0, q.z0)), L.zTop + 1)) } })
-  // dasselbe an der Wand: Stecker nebeneinander, dazwischen weniger als 1 mm
+  // dasselbe an der Wand: Ausschnitte und Taschen nebeneinander, dazwischen weniger als 1 mm
   const sides = d.openings.filter(o => o.on && o.kind === 'side' && o.n && o.t && o.width)
   sides.forEach((p, i) => { for (const q of sides.slice(i + 1)) {
     if (p.n!.x * q.n!.x + p.n!.y * q.n!.y < 0.99) continue
-    const form = (o: Opening) => { const deep = o.pocket && o.pocket.depth > s.wall, zc = (o.z0 + o.z1) / 2; return { half: (deep ? o.pocket!.w : o.width!) / 2, z0: deep ? Math.min(o.z0, zc - o.pocket!.h / 2) : o.z0, z1: deep ? Math.max(o.z1, zc + o.pocket!.h / 2) : o.z1 } }
-    const a = form(p), b = form(q), along = (q.c.x - p.c.x) * p.t!.x + (q.c.y - p.c.y) * p.t!.y, gap = Math.abs(along) - a.half - b.half, z0 = Math.max(a.z0, b.z0, L.floorTop + 0.01), z1 = Math.min(a.z1, b.z1)
-    if (gap <= -0.5 || gap >= 1 || z1 <= z0) continue
-    const k = Math.sign(along) * (a.half + gap / 2), c = { x: p.c.x + p.t!.x * k, y: p.c.y + p.t!.y * k }, w0 = Math.max(gap, 0) + 1
-    bothCuts.push(ext(new CS([[[0, -w0 / 2], [cutDepth({ ...p, c }, w0, outerLoops), -w0 / 2], [cutDepth({ ...p, c }, w0, outerLoops), w0 / 2], [0, w0 / 2]]]).rotate(Math.atan2(p.n!.y, p.n!.x) * 180 / Math.PI).translate(P(c)), z0, z1))
+    const along = (q.c.x - p.c.x) * p.t!.x + (q.c.y - p.c.y) * p.t!.y, ahead = (q.c.x - p.c.x) * p.n!.x + (q.c.y - p.c.y) * p.n!.y
+    // gleiche Wand, nicht die gegenüberliegende Stufe einer L- oder T-Form
+    if (Math.abs(leaveAt(q.c, q.n!, outerLoops) + ahead - leaveAt(p.c, p.n!, outerLoops)) > s.wall) continue
+    /** Ausschnitt und Tasche: halbe Breite, Höhe, Beginn ab p.c nach außen */
+    const form = (o: Opening, add: number) => {
+      const zc = (o.z0 + o.z1) / 2, out = [{ half: o.width! / 2, z0: o.z0, z1: o.z1, from: 0 }]
+      if (o.pocket) out.push({ half: o.pocket.w / 2, z0: Math.max(L.z0 + 1, zc - o.pocket.h / 2), z1: Math.min(L.zTop - 1, zc + o.pocket.h / 2), from: o.pocket.depth > s.wall ? 0 : distOut(o.c, o.n!, cavity, s.wall) - o.pocket.depth + add })
+      return out
+    }
+    for (const a of form(p, 0)) for (const b of form(q, ahead)) {
+      const gap = Math.abs(along) - a.half - b.half, z0 = Math.max(a.z0, b.z0, L.floorTop + 0.01), z1 = Math.min(a.z1, b.z1), from = Math.max(a.from, b.from)
+      if (gap <= -0.5 || gap >= 1 || z1 <= z0) continue
+      const k = Math.sign(along) * (a.half + gap / 2), c = { x: p.c.x + p.t!.x * k, y: p.c.y + p.t!.y * k }
+      const bar = (w0: number, far = cutDepth({ ...p, c }, w0, outerLoops)) => new CS([[[from, -w0 / 2], [far, -w0 / 2], [far, w0 / 2], [from, w0 / 2]]]).rotate(Math.atan2(p.n!.y, p.n!.x) * 180 / Math.PI).translate(P(c))
+      bothCuts.push(ext(bar(Math.max(gap, 0) + 1), z0, z1))
+      // sitzen beide über der Trennfuge, gehört auch die Wand dazwischen zur Unterschale
+      if (from === 0 && z0 > zs + 0.3) { lidCuts.push(ext(bar(Math.max(gap, 0) + 0.1), zs - lipH - 1, (z0 + z1) / 2)); base = base.add(ext(bar(Math.max(gap, 0) + 2 * play + 0.1).intersect(ring), zs - 0.01, z0)) }
+    }
   } })
 
   // ---------- Flächen ----------
@@ -412,6 +442,7 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
   const clipAt = s.din.on ? placeClip(outerLoops, cavLoop, (p, r) => !domes.some(m => Math.hypot(m.at.x - p.x, m.at.y - p.y) < m.r + (s.ribs ? 3 : 0) + r) && !rests.some(q => Math.hypot(q.p.x - p.x, q.p.y - p.y) < REST.half + 1 + r) && !d.boxes.some(x => x.z0 < L.floorTop + CLIP_SCREW.headH + 0.2 && distToBox(p, x) < r) && !pads.some(q => Math.hypot(q.x - p.x, q.y - p.y) < r + 1)) : undefined
   // Lüftungsschlitze
   const ventSuggest = suggestVents(d, faces, s, columns, [...domes.map(m => ({ at: m.at, r: m.r })), ...feet.map(at => ({ at, r: footR })), ...rests.map(q => ({ at: q.p, r: REST.half + 0.5 })), ...snaps.map(q => ({ at: { x: q.m[12], y: q.m[13] }, r: HOOK.need }))])
+  const ventOpen: CaseBuild['ventOpen'] = {}
   if (s.ventsOn) for (const v of s.vents) {
     const slot = ventCS(w, v)
     if (!slot) continue
@@ -430,6 +461,12 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
       if (cut.intersect(band).volume() > 0.1) { cut = cut.subtract(band); if (!notes.includes(BAND_NOTE)) notes.push(BAND_NOTE) }
     }
     bothCuts.push(cut)
+    // was davon offen bleibt, zählt für die Wärme: an Seitenwänden unter und über der Trennfuge getrennt
+    const f = faces[v.face], mid = (lipBand(L, lipH)[0] + lipBand(L, lipH)[1]) / 2, flat = v.face === 'top' || v.face === 'bottom'
+    // hinter Boden und Deckelplatte führt ein Schlitz in der Seitenwand nicht nach innen
+    const through = flat ? cut : cut.trimByPlane([0, 0, 1], L.floorTop).trimByPlane([0, 0, -1], -L.lidInner)
+    const cells = through.transform(inverse(faceMatrix(f, v.u, v.v))).slice(-thick(v.face) / 2).decompose(), groups = flat ? [cells] : [false, true].map(up => cells.filter(c => { const q = c.bounds(); return (f.o[2] + v.v + (q.min[1] + q.max[1]) / 2 > mid) === up }))
+    ventOpen[v.id] = groups.filter(g => g.length).map(g => { const q = CS.union(g).bounds(); return { area: g.reduce((a, c) => a + c.area(), 0), u: v.u + (q.min[0] + q.max[0]) / 2, v: v.v + (q.min[1] + q.max[1]) / 2, du: q.max[0] - q.min[0], dv: q.max[1] - q.min[1] } })
   }
   // Lüfter
   let fanBody: Manifold | undefined
@@ -553,7 +590,7 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
   return {
     s, derived: d, parts, domes, columns, size: { w: max[0] - min[0], d: max[1] - min[1], h: max[2] - min[2] }, bounds: bb, faces,
     cavity: cavity.toPolygons().map(l => l.map(unP)), outer: outer.toPolygons().map(l => l.map(unP)),
-    lip: { t: lipT, h: lipH }, lidScrew, ventSuggest, notes, rests: rests.map(q => ({ at: q.p, top: !!q.top })), origin: { x: bd.bbox.minX, y: -bd.bbox.maxY }, snaps, feet, shallow, ...(rIn < rWant - 0.05 ? { cornerR: rIn + s.wall } : {}), ...(clipInfo ? { clip: clipInfo } : {}),
+    lip: { t: lipT, h: lipH }, lidScrew, ventSuggest, notes, rests: rests.map(q => ({ at: q.p, top: !!q.top })), origin: { x: bd.bbox.minX, y: -bd.bbox.maxY }, snaps, feet, shallow, ventOpen, noPocket: d.openings.filter(o => o.on && opts.noPocket?.includes(o.key)).map(o => o.ref), ...(rIn < rWant - 0.05 ? { cornerR: rIn + s.wall } : {}), ...(clipInfo ? { clip: clipInfo } : {}),
     solids: { base, lid, extras: extrasOut.map(e => e.solid), ...(fanBody ? { fan: fanBody } : {}) }, wasm: w
   }
 }
@@ -581,6 +618,23 @@ export function cutDepth(o: { c: Vec2; n?: Vec2; t?: Vec2 }, width: number, oute
   return far + 0.1
 }
 
+/** Innenseite der eigenen Wand vor einer Öffnung (Abstand ab o.c längs n): in der Mitte sowie kleinster und größter Wert über die Breite */
+function innerSpan(o: Opening, width: number, cavity: Vec2[][]): { mid: number; min: number; max: number } {
+  const mid = leaveAt(o.c, o.n!, cavity)
+  let min = mid, max = mid
+  for (let i = 0; i <= 24; i++) {
+    const s = (i / 24 - 0.5) * width, d = leaveAt({ x: o.c.x + o.t!.x * s, y: o.c.y + o.t!.y * s }, o.n!, cavity)
+    // größere Sprünge sind Ecken und Nachbarwände
+    if (Math.abs(d - mid) <= Math.abs(s) + 0.1) { min = Math.min(min, d); max = Math.max(max, d) }
+  }
+  return { mid, min, max }
+}
+/** Umkehrung einer Drehung mit Verschiebung */
+function inverse(m: Mat4): Mat4 {
+  const d = (i: number) => -(m[i] * m[12] + m[i + 1] * m[13] + m[i + 2] * m[14])
+  return [m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0, d(0), d(4), d(8), 1]
+}
+
 /** Abstand vom Punkt c entlang n bis zur Außenseite der Wand */
 function distOut(c: Vec2, n: Vec2, cavity: CrossSection, wall: number): number {
   const loops = cavity.toPolygons().map(l => l.map(unP))
@@ -597,7 +651,7 @@ function meshAsIs(w: ManifoldToplevel, mesh: AddonMesh, m: Mat4): Manifold | und
 }
 
 /** Rechteck mit runden Ecken um den Ursprung */
-function roundRect(w: ManifoldToplevel, a: number, b: number, rad: number): CrossSection {
+export function roundRect(w: ManifoldToplevel, a: number, b: number, rad: number): CrossSection {
   const r = Math.max(0, Math.min(rad, a / 2 - 0.05, b / 2 - 0.05))
   return r < 0.05 ? w.CrossSection.square([a, b], true) : w.CrossSection.square([a - 2 * r, b - 2 * r], true).offset(r, 'Round', 2, 32)
 }

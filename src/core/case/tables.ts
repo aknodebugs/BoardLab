@@ -60,7 +60,7 @@ export const SCREW_ORIGIN: Origin = { src: 'quelle', note: 'Kopfmaße nach ISO 4
 export const WASHERS: Record<'M2' | 'M2.5' | 'M3', { od: number; t: number; norm: string }[]> = {
   M2: [{ od: 5, t: 0.3, norm: 'DIN 125' }],
   'M2.5': [{ od: 6, t: 0.5, norm: 'DIN 125' }, { od: 8, t: 0.8, norm: 'DIN 9021' }],
-  M3: [{ od: 7, t: 0.5, norm: 'DIN 125' }, { od: 9, t: 0.8, norm: 'DIN 9021' }],
+  M3: [{ od: 7, t: 0.5, norm: 'DIN 125' }, { od: 9, t: 0.8, norm: 'DIN 9021' }, { od: 12, t: 1, norm: 'Karosseriescheibe (Handelsmaß, keine Norm)' }],
 }
 /** Gängige Normlängen für ISO 4762 M2–M3 */
 export const SCREW_LENGTHS = [3, 4, 5, 6, 8, 10, 12, 16, 20, 25, 30]

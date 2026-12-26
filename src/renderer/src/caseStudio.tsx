@@ -201,7 +201,7 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
     let old = false
     const t = setTimeout(() => {
       setHeatBusy(true)
-      const geo = { ...wallBody(res.faces), faces: res.faces, levels: res.levels, domes: res.domes, boxes: res.boxes, ventSuggest: res.ventSuggest }
+      const geo = { ...wallBody(res.faces), faces: res.faces, levels: res.levels, domes: res.domes, boxes: res.boxes, ventSuggest: res.ventSuggest, ventOpen: res.ventOpen }
       ask<{ result: CaseHeatResult }>({ kind: 'heat', board: { ...board, stepData: undefined }, settings: s, geo, parts: heatParts })
         .then(d => { if (old) return; setHeat(d.result); setHeatErr(''); setHeatBusy(false) })
         .catch(e => { if (old) return; setHeatErr('Wärmerechnung: ' + (e as Error).message); setHeatBusy(false) })
