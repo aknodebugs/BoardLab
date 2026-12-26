@@ -11,7 +11,7 @@ import { Session } from '../src/mcp/session'
 let fails = 0
 const ok = (c: boolean, m: string) => { console.log((c ? '  ok   ' : ' FEHLER ') + m); if (!c) fails++ }
 process.env.BOARDLAB_LIB ??= join(resolve(fileURLToPath(new URL('.', import.meta.url)), '..'), 'resources', 'grundbibliothek')
-type Plan = { main_missing?: { what: string; how: string }[]; next: string; notes?: string[]; coverage: { open: string[]; complete: boolean }; assumptions?: { field: string; text: string }[]; open_questions: { field: string; suggest: string | null }[]; requirements: { mcu: string; power: { source: string; vMin: number; vMax: number }; counts: { load: number; pixel?: number; input?: number }; extras?: string[]; pixelCurrent?: number } }
+type Plan = { main_missing?: { what: string; how: string }[]; next: string; notes?: string[]; coverage: { open: string[]; complete: boolean }; assumptions?: { field: string; text: string }[]; open_questions: { field: string; suggest: string | null }[]; requirements: { mcu: string; power: { source: string; vMin: number; vMax: number }; counts: { load: number; led?: number; button?: number; pixel?: number; input?: number }; features: string[]; extras?: string[]; pixelCurrent?: number; loadCurrent?: number; pwm?: boolean } }
 const plan = (text: string, more: object = {}, s = new Session()) => s.planDesign({ text, approval: 'decide', detail: true, ...more } as never) as unknown as Plan
 const lack = (text: string, more: object = {}) => (plan(text, more).main_missing ?? []).map(g => g.what).join(' | ')
 
@@ -56,10 +56,42 @@ console.log('5. Funktionsliste des Assistenten')
   const good = plan(T, { functions: [{ kind: 'load', name: 'Pumpe', count: 2, volts: 12, amps: 2 }, { kind: 'button', count: 1 }, { kind: 'radio' }, { kind: 'supply_in', volts: 12 }] }, s)
   ok(!good.main_missing && !/functions fehlt/.test(good.next), 'Liste passt zum Plan: nichts zu melden')
   const bad = plan(T, { functions: [{ kind: 'load', count: 3, amps: 4 }, { kind: 'stepper' }, { kind: 'button', count: 2 }, { kind: 'supply_in', volts: 24 }, { kind: 'other', name: 'Nebelmaschine' }, { kind: 'quatsch' }] }, s), w = (bad.main_missing ?? []).map(g => g.what).join(' | ')
-  ok(/Lastausgang: 3 gewünscht, 2 geplant/.test(w) && /Schrittmotortreiber/.test(w) && /Taster: 2 gewünscht, 1 geplant/.test(w) && /24 V gewünscht/.test(w) && /4 A gewünscht, ausgelegt für 2 A/.test(w) && /Nebelmaschine/.test(w), `Abweichungen: ${w}`)
+  ok(/Lastausgang: 3 gewünscht, 2 geplant/.test(w) && /Schrittmotortreiber/.test(w) && bad.requirements.counts.button === 2 && /24 V gewünscht/.test(w) && /4 A gewünscht, ausgelegt für 2 A/.test(w) && /Nebelmaschine/.test(w), `Abweichungen: ${w}`)
   ok(!!bad.notes?.some(n => /quatsch/.test(n)) && bad.main_missing!.every(g => g.how.length > 5), 'unbrauchbarer Eintrag genannt, jede Lücke mit Weg')
   ok(/zu viele Lastausgänge/.test(lack(T, { functions: [{ kind: 'load', count: 1 }] })), 'mehr gebaut als gewünscht fällt auf')
   ok(!!(s.planDesign({ answers: { qty: '10' }, approval: 'decide' } as never) as unknown as Plan).main_missing, 'die Liste gilt für diesen Wunsch weiter')
+}
+
+console.log('5b. Funktionsliste speist den Plan')
+{
+  const fan = plan('Lüftersteuerung für meinen Serverschrank, soll leiser werden wenn es kühl ist, 12V', { functions: [{ kind: 'sensor', name: 'Temperaturfühler', count: 1 }, { kind: 'load', name: 'Lüfter mit PWM', count: 2, volts: 12, amps: 0.3 }] }), r = fan.requirements
+  ok(r.counts.load === 2 && r.loadCurrent === 0.3 && !!r.pwm && !!r.extras?.includes('env') && !fan.main_missing, `Lüfter: ein Aufruf, ${r.counts.load} Ausgänge mit ${r.loadCurrent} A, PWM und Fühler`)
+  ok(!fan.assumptions!.some(a => /Strom je Lastausgang|Wie viel Strom/.test(a.text)) && fan.assumptions!.some(a => /BME280 auf der Platine/.test(a.text)), 'Strom nicht mehr angenommen, Bauform des Fühlers steht bei den Annahmen')
+  const F = [{ kind: 'load', name: 'Magnetventil', count: 4, volts: 24, amps: 0.4 }, { kind: 'radio' }, { kind: 'input', name: 'Schwimmerschalter', count: 1 }, { kind: 'led', count: 2 }], g = plan('Gießsteuerung per App', { functions: F })
+  ok(g.requirements.counts.load === 4 && g.requirements.counts.input === 1 && g.requirements.counts.led === 2 && g.requirements.power.vMax > 24 && g.assumptions!.some(a => /24 V, weil die Lasten/.test(a.text)) && !g.main_missing, 'knapper Satz: Zahlen, Eingang und Versorgung kommen aus der Liste')
+  const T = 'Zwei Pumpen 12 V 2 A per Handy', L = [{ kind: 'load', count: 3, volts: 12, amps: 2 }], ask = (more: object) => (new Session().planDesign({ text: T, functions: L, ...more } as never) as unknown as Plan).open_questions.find(q => q.field === 'counts.load')
+  ok(ask({})?.suggest === '2', 'Satz nennt zwei, Liste drei: gefragt, Vorschlag ist die Zahl aus dem Satz')
+  const an = plan(T, { functions: L, answers: { 'counts.load': '3' } })
+  ok(an.requirements.counts.load === 3 && !an.main_missing, 'die Antwort des Nutzers gilt')
+  ok(!plan(T, { functions: L, answers: { 'counts.load': '2' } }).main_missing, 'auch gegen die Liste')
+  ok(plan(T, { functions: L, requirements: { counts: { load: 1 } } }).requirements.counts.load === 1 && !ask({ requirements: { counts: { load: 1 } } }), 'ausdrückliche requirements gehen vor')
+  ok(!plan('Lüfter 12 V 1 A schalten, ESP32, ohne WLAN', { functions: [{ kind: 'load', count: 1 }, { kind: 'radio' }] }).requirements.features.includes('wifi'), 'was der Satz ausschließt, kommt über die Liste nicht zurück')
+  ok(plan('Fünf Ausgänge 24 V 1 A mit ESP32', { functions: [{ kind: 'load', name: 'Ausgänge' }] }).requirements.counts.load === 5, 'Eintrag ohne Zahl verkleinert nichts')
+  ok(!plan('Zwei Rollladenmotoren 24V 2A hoch und runter, ESP32 mit WLAN').requirements.counts.load, 'Motoren am äußeren Treiber: kein überflüssiger Lastausgang')
+}
+
+console.log('5c. LED-Streifen: Reihenfolge und Schreibweise egal')
+{
+  const P = [['10m', '10 m', '10 meter'], ['led streifen', 'ledstreifen', 'LED-Streifen'], ['60 pro meter', '60/m', '60 leds pro m', '60leds/m'], ['mit handy steuern', 'per handy'], ['netzteil 5v', '5v netzteil', '5 V']], bad: string[] = []
+  let i = 0
+  for (const o of [[0, 1, 2, 3, 4], [4, 2, 0, 1, 3], [1, 0, 2, 4, 3], [2, 1, 0, 4, 3], [3, 4, 1, 2, 0], [2, 0, 4, 3, 1], [4, 1, 3, 0, 2], [0, 4, 2, 3, 1]]) for (const sep of [' ', ', ', ',']) {
+    const t = o.map(x => P[x][i++ % P[x].length]).join(sep), p = plan(t), r = p.requirements
+    if (r.counts.pixel !== 600 || r.counts.load || p.main_missing || p.coverage.open.length || r.power.vMax > 5.6) bad.push(t)
+  }
+  ok(!bad.length, `24 Schreibweisen ergeben 600 LEDs an 5 V ${bad.join(' | ')}`)
+  const w = plan('12v led streifen 5m 60 pro meter mit handy dimmen')
+  ok(!w.requirements.extras?.includes('pixel') && w.requirements.loadCurrent === 2 && !w.main_missing && w.assumptions!.some(a => /geschätzt 2 A: 300 LEDs/.test(a.text)), 'an 12 V: einfarbig, Strom aus Länge und Dichte geschätzt')
+  ok(!plan('led streifen warmweiß 5v 60 pro meter 2m schalten, esp32').requirements.extras?.includes('pixel'), 'einfarbig genannt: bleibt ein Schaltausgang')
 }
 
 console.log('6. Annahmen nach Wichtigkeit')
@@ -80,5 +112,10 @@ console.log('7. Urteil')
   ok(a.accepted.some(x => /Not-Aus/.test(x)) && !a.board.design!.want!.some(w => w.key === 'missing'), 'Freigabe mit Begründung nimmt die Sperre weg')
   const f = new Session(); f.buildDesign({ text: 'Spannungswandler von 24V auf 5V 1A mit Schraubklemmen und Sicherung', approval: 'decide', route: false } as never)
   ok(!/Sicherung/.test(JSON.stringify((f.releaseCheck({}) as unknown as { blockers: unknown[] }).blockers)), 'PTC-Sicherung sperrt sich nicht selbst')
+}
+{
+  // USB-C mit 2 A: Zwischen die Buchsenkontakte passt die 10-K-Breite nicht
+  const u = new Session(), b = u.buildDesign({ text: 'USB-C Lüfter 5V 2A mit ESP32 schalten', approval: 'decide' } as never) as unknown as { routing?: { open_after: number }; slim_tracks?: string }
+  ok(b.routing?.open_after === 0 && (!b.slim_tracks || /VBUS.*20 K statt 10 K/.test(b.slim_tracks)), `USB-C mit 2 A vollständig verlegt; ${b.slim_tracks ?? 'ohne schmalere Bahnen'}`)
 }
 console.log(fails ? `${fails} Fehler` : 'soll: alles bestanden'); process.exit(fails ? 1 : 0)
