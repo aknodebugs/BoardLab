@@ -11,6 +11,7 @@ import { soundness } from '../src/core/quality/sound'
 import { stressTest } from '../src/core/quality/stress'
 import { designReview } from '../src/core/review/review'
 import type { CircuitBlock } from '../src/core/schematic/blocks'
+import { Session } from '../src/mcp/session'
 import { schaltung, type P } from './fixtures/schaltung'
 
 let failed = 0
@@ -93,5 +94,16 @@ console.log('Laderegler, Lesemodul, Relaiskontakte')
   ok(['GND', '+3V3', 'RFID_RST'].every(n => pin(rfidBlock(), n) === pin(rfidBlock('irq1'), n)), 'Masse, Reset und Plus liegen in beiden gleich')
   const note = (t: string) => planDesign(parseRequirements(t).req).warnings.filter(x => /^Lasten für/.test(x))
   ok(!note('ESP32, Netzteil 12 V, 2 Relais auf der Platine schalten Lampen 24 V 1 A').length, `Relaiskontakte schalten 24 V bei 12 V Eingang: kein Hinweis`); ok(note('ESP32, Netzteil 12 V, 2 Ausgänge für Lampen 24 V 1 A').length === 1, 'Lastausgang für 24 V an 12 V Eingang: Hinweis bleibt')
+}
+console.log('Was als Hauptfunktion fehlt')
+{
+  const offen = (text: string, functions: Record<string, unknown>[], answers: Record<string, string> = {}) => { const p = new Session().planDesign({ text, functions, answers, detail: true } as never) as unknown as { main_missing?: { what: string }[]; coverage: { open: string[] } }; return { haupt: (p.main_missing ?? []).map(x => x.what), rest: p.coverage.open } }
+  const NTC = { kind: 'ntc', name: 'Fühler', count: 3 }, usb = { kind: 'supply_in', name: 'USB-C', volts: 5 }
+  const a = offen('ESP32-S3, Temperatur für 3 Kühlschränke überwachen, NTC 10k an Kabeln, USB-C', [NTC, usb]); ok(!a.haupt.length && !a.rest.some(x => /Kühlschränke/.test(x)), `drei Fühler für 3 Kühlschränke: nichts fehlt ${a.haupt.join(', ')}`)
+  const b = offen('ESP32-S3 mit 3 NTC 10k an Kabeln und 5 Weichen, USB-C', [NTC, usb]); ok(b.haupt.some(x => /Weichen/.test(x)) || b.rest.some(x => /Weichen/.test(x)), 'fünf Weichen ohne Ausgang: bleibt offen')
+  const l = offen('ESP32-S3 mit Lichtsensor (LDR) am Analogeingang, USB-C', [{ kind: 'analog', name: 'Lichtsensor LDR', count: 1 }, usb]); ok(!l.haupt.some(x => /^Sensor/.test(x)), 'LDR am geplanten Analogeingang')
+  const r = (t: string) => offen(t, [{ kind: 'relay', name: 'Schütz', count: 1, volts: 24 }, { kind: 'input', name: 'Kontakt', count: 1 }, { kind: 'supply_in', name: 'Netzteil', volts: 24 }], { 'relais.ort': 'auf der Platine', 'relais.kontakt': 'nur Kleinspannung bis 30 V' })
+  ok(!r('ESP32, 24 V: potentialfreies Relais für ein Schütz 24 V auf der Platine, ein Eingang für einen potentialfreien Kontakt').haupt.some(x => /Trennung/.test(x)), 'potentialfreier Kontakt und Relais: keine Forderung nach Trennung')
+  ok(r('ESP32, 24 V: Relais für ein Schütz 24 V auf der Platine, ein galvanisch getrennter Eingang und CAN-Bus galvanisch getrennt').rest.some(x => /Trennung/.test(x)), 'galvanisch getrennter Bus: bleibt offen')
 }
 console.log(failed ? `\n${failed} FEHLER` : '\nalles in Ordnung'); process.exit(failed ? 1 : 0)

@@ -13,6 +13,7 @@ export const SAID: Record<string, P[]> = {
   'drohne.funk': [/handy\w*|smartphone\w*|\bapp\b|(?:über|per) (?:wlan|wifi)/, /fernsteuer\w*|fernbedienung\w*|empfänger\w*|\bs\.?bus\b|\belrs\b|expresslrs|\bcrsf\b/],
   'drohne.akkustand': [/akku(?:spannung|stand)\w*[^.;,]{0,12}(?:mess|überwach|anzeig)\w*|akkumess\w*/, /(?:ohne|keine?)\s+akku(?:mess|stand|spannungs)\w*|akku(?:spannung|stand) nicht messen/],
   'rfid.aktion': [/türöffner\w*|tür\w*[^.;,]{0,12}(?:öffn|aufmach|entriegel)\w*|relais\w*|türschloss\w*/, /nur (?:melden|protokollieren|anzeigen|eine nachricht)|(?:meld|schick|send)\w*[^.;,]{0,25}(?:handy|server|nachricht|wlan)/],
+  'rfid.belegung': [/blaue\w* (?:standard|rc522|lese)?-?modul|standard-?modul/, /joy-?\s?it/],
   'rfid.lage': [/(?:leser|lesemodul|antenne)\w*[^.;,]{0,20}(?:abgesetzt|am kabel|extern)|abgesetzte\w* (?:leser|lesemodul|antenne)/, /(?:leser|lesemodul|antenne)\w*[^.;,]{0,20}(?:über|auf) der platine/],
   'audio.quelle': [/bluetooth\w*/, /web-?radio\w*|internetradio\w*|stream\w*|wlan-?radio\w*/, /klinke\w*|\baux\b|line-?in/],
   'audio.leistung': [/(?<![\d.,x])3\s*w(?:att)?\b/, /(?<![\d.,])[1-9]\d+\s*w(?:att)?\b/],

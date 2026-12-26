@@ -692,13 +692,14 @@ export function parseRequirements(text: string): { req: Requirements; known: str
 
   // Name: der Anfang bis zum ersten „mit/with/für" oder Satzzeichen – kurz genug für einen Dateinamen
   // „Baue mir eine kleine Drohne" heißt „kleine Drohne", nicht „Baue mir eine kleine"
-  const wanted = typed.replace(/^\s*(?:bitte\s+)?(?:(?:bau|mach|erstell|entwirf|entwickl|design)\w*|ich\s+(?:brauche|möchte|will|hätte\s+gern\w*))\s+(?:(?:mir|uns)\s+)?(?:bitte\s+)?(?:mal\s+)?(?:(?:eine?n?|den|die|das)\s+)?(?=\S)/i, '').replace(/^[a-zäöü]/, c => c.toUpperCase())
+  // Gruß und „ich hab im Keller eine …" gehören nicht in den Namen
+  const wanted = typed.replace(/^\s*(?:moin|hallo|hi|hey|servus|guten\s+\p{L}+)(?:\s+(?:zusammen|claude|leute))?\s*[,.!:–-]\s*/iu, '').replace(/^\s*für\s+[^:,.]{2,30}:\s*(?=\p{L})/iu, '').replace(/^\s*ich\s+hab\w*\s+(?:(?:im|am|beim|in\s+\S+|auf\s+\S+)\s+\S+\s+)?(?:eine?n?|nen?)\s+(?=\p{Lu})/iu, '').replace(/^\s*brauche\s+/i, 'Ich brauche ').replace(/^\s*(?:bitte\s+)?(?:(?:bau|mach|erstell|entwirf|entwickl|design)\w*|ich\s+(?:brauche|möchte|will|hätte\s+gern\w*))\s+(?:(?:mir|uns)\s+)?(?:bitte\s+)?(?:mal\s+)?(?:(?:eine?n?|den|die|das)\s+)?(?=\S)/i, '').replace(/^[a-zäöü]/, c => c.toUpperCase())
   // „Platine für eine kleine Drohne" heißt „Kleine Drohne": Der erste Teil sagt nichts über das Gerät
   const forIt = /^(?:(?:kleine|einfache)\s+)?(?:platine|leiterplatte|board|pcb|schaltung|elektronik)\s+(?:für|for)\s+(?:(?:eine?n?|den|die|das|meine?n?|unsere?n?|an?|the|my)\s+)?(?=\p{L})/iu
   const plainName = (wanted || typed).replace(forIt, '').replace(/^\p{Ll}/u, c => c.toUpperCase())
   const words = plainName.split(/[,.;:!?]|\s(?:mit|with|für|for|und|and)\s/i)[0].trim().split(/\s+/)
   const cut = words.findIndex((w, i) => i > 0 && /^\d/.test(w))   // „Motorsteuerung 2 DC-Motoren" → „Motorsteuerung"
-  const head = words.slice(0, Math.min(4, cut > 0 ? cut : 4)).join(' ').replace(/\s+(?:an|am|auf|in|im|bei|über|per|via|zur?|zum|von|vom|bis|at|on)$/i, '')
+  const head = words.slice(0, Math.min(4, cut > 0 ? cut : 4)).join(' ').replace(/(?:\s+(?:an|am|auf|aus|in|im|bei|über|per|via|zur?|zum|von|vom|bis|fürs?|die|der|das|at|on))+$/i, '')
   // „Eine Steuerung für mein Garagentor": „Steuerung" allein sagt auf dem Bestückungsdruck nichts
   const goal = /^(?:steuerung|platine|board|schaltung|gerät|regelung|modul|leiterplatte)$/i.test(head) ? /\sfür\s+(?:(?:meine?[nmrs]?|die|das|den|der|eine?[nmrs]?|unsere?[nmrs]?)\s+)?([A-ZÄÖÜ][a-zäöüß-]{2,})/.exec(wanted)?.[1] : undefined
   // „Platine für 10 Meter WS2812 LED Streifen", „eine Platine mit Akku und Motor": Das Gerät steht erst hinter „für" oder „mit"
