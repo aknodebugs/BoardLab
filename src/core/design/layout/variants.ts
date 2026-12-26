@@ -1,5 +1,5 @@
 // Auswahl unter mehreren Anordnungen: Erst nach den Anordnungskosten, dann werden die besten verlegt. Es gewinnt, was am wenigsten
-// harte Sperren hat (offen, Regelfehler, Strompfade, Vias – design/blocked.ts); erst danach zählen Layoutnote (ein Punkt wiegt wie 16 mm
+// harte Sperren hat (offen, Regelfehler, Strompfade, Vias – design/blocked.ts); erst danach zählen Layoutnote (ein Punkt wiegt wie 60 mm
 // Bahn, Richtwert), Vias und Bahnlänge. Wie viele Anordnungen drankommen, bestimmt der Rechenaufwand, nicht die Uhr: Derselbe Wunsch
 // gibt auch auf einem ausgelasteten Rechner dieselbe Platine. Der Router kommt als Funktion herein.
 import type { Board } from '../../model'
@@ -29,7 +29,7 @@ export function routeBest<T>(list: LayoutResult[], route: (l: LayoutResult) => R
     o.onProgress?.(`Variante ${done + 1} verlegen (${l.w} × ${l.h} mm)`)
     const r = route(l), length = trackLength(r.board), hard = r.hard ?? r.open
     used += r.work ?? 0; longest = Math.max(longest, r.work ?? 0); done++
-    const v: RoutedVariant<T> = { layout: l, board: r.board, open: r.open, hard, quality: r.quality ?? 100, vias: r.board.vias.length, length, score: HARD * hard + routedScore(r.board.vias.length, length, l.w * l.h) - 16 * (r.quality ?? 0) + (l.clean ? 0 : 1e9), info: r.info }
+    const v: RoutedVariant<T> = { layout: l, board: r.board, open: r.open, hard, quality: r.quality ?? 100, vias: r.board.vias.length, length, score: HARD * hard + routedScore(r.board.vias.length, length, l.w * l.h) - 60 * (r.quality ?? 0) + (l.clean ? 0 : 1e9), info: r.info }
     if (!best || v.score < best.score) best = v
   }
   return best

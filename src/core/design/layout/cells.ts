@@ -20,6 +20,7 @@
 import type { Board } from '../../model'
 import { netCurrents } from '../../current/ampacity'
 import { ISO_GAP, isolatedNets } from '../isolation'
+import { isSlowPair } from '../../quality/common'
 import { gapOf, shiftBox, unite, type Box, type PadG, type PartG, type Rot } from './geo'
 import { rootOf, type PartInfo, type Roles } from './roles'
 
@@ -120,6 +121,8 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
       const w = 0.15
       exits.push({ net: q.p.net, b: m === dl ? [q.b[0] - L, q.y - w, q.b[0], q.y + w] : m === dr ? [q.b[2], q.y - w, q.b[2] + L, q.y + w] : m === dt ? [q.x - w, q.b[1] - L, q.x + w, q.b[1]] : [q.x - w, q.b[3], q.x + w, q.b[3] + L] })
     }
+    // Busausgang eines Wandlers (CAN, RS-485): Vor den beiden Pins läuft das Paar zum Schutz und zur Klemme, der Abschluss sitzt daneben
+    const lane = busLane()
     const wires: { n: number; ax: number; ay: number; bx: number; by: number }[] = []
     for (const c of cell.slice(1)) for (const p of G(c).pads) {
       if (gnd[p.net]) continue
@@ -172,6 +175,7 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
       // an einem festen Teil am Rand oder auf einem Ausleger: Kleinteile zur Platinenmitte hin
       if (held) c += 0.4 * held.far(rs[0], d0)
       for (const e of exits) for (const p of rs) if (hits(p, e.b, 0) && !g.pads.some(q => q.net === e.net)) c += heavy(e.net) ? 12 : 1.6
+      if (lane) for (const p of rs) if (hits(p, lane, 0)) c += 9
       if (iso.size) for (const p of g.pads) { const b = padBox(p, x, y); for (const q of placed) if (iso.has(p.net) !== iso.has(q.p.net) && gapOf(b, q.b) < ISO_GAP + 0.05) c += 20 }
       // eigene Anschlüsse nicht durch andere Teile verdecken und keine Verbindung kreuzen
       for (const p of g.pads) {
@@ -191,6 +195,15 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
       const g = geo(s.fi)[0]; best = { fi: s.fi, d: 0, x: all[2] - g.u[0] + NEAR, y: Math.min(all[1] - g.u[1], (edge ? floor - 0.6 : 1e9) - g.u[3]) }
     }
     put(best.fi, best.d, best.x, best.y)
+  }
+
+  /** Streifen vor zwei benachbarten Buspins desselben Bausteins: so breit wie beide Pins, 3,2 mm lang (Paar mit Anlauf vor den Pads, geschätzt) */
+  function busLane(): Box | null {
+    const c = cell[0], bus = me.kind === 'ic' ? G(c).pads.filter(p => isSlowPair(board.nets[p.net]) && /[HLAB]$/i.test(board.nets[p.net])) : []
+    if (bus.length !== 2 || bus[0].net === bus[1].net || Math.hypot(bus[0].x - bus[1].x, bus[0].y - bus[1].y) > 1.5) return null
+    const b = unite(bus.map(p => padBox(p, c.x, c.y))), u = shiftBox(G(c).body, c.x, c.y), L = 3.2
+    if (Math.abs(bus[0].y - bus[1].y) < 0.05) return bus[0].y > (u[1] + u[3]) / 2 ? [b[0], b[3], b[2], b[3] + L] : [b[0], b[1] - L, b[2], b[1]]
+    return bus[0].x > (u[0] + u[2]) / 2 ? [b[2], b[1], b[2] + L, b[3]] : [b[0] - L, b[1], b[0], b[3]]
   }
 
   /** Schaltregler im 6-poligen Gehäuse mit VIN und GND an derselben Kante (AP6320x): Anordnung nach Datenblatt, Figure 25. */

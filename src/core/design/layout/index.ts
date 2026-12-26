@@ -72,7 +72,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   for (const j of o.join ?? []) { const fis = j.groups.flatMap(g => groups.get(g) ?? []).map(at).filter(i => i >= 0); if (fis.length) { rigid.push({ join: j, fis }); fis.forEach(i => skip.add(i)) } }
   const roles = analyse(board, skip)
   const cur = netCurrents(board)
-  const netW = board.nets.map((n, i) => i === 0 || roles.gnd[i] ? 0 : (roles.rail[i] ? 0.6 : /USB_?D|D[+-]$|CAN[HL_]|RS485_[AB]/i.test(n) ? 3 : 1) + Math.min(4, 0.8 * (cur.get(i)?.current ?? 0)))
+  const netW = board.nets.map((n, i) => i === 0 || roles.gnd[i] ? 0 : (roles.rail[i] ? 0.6 : /USB_?D|D[+-]$/i.test(n) ? 3 : /CAN_?[HL]$|485_?[AB]$/i.test(n) ? 5 : 1) + Math.min(4, 0.8 * (cur.get(i)?.current ?? 0)))
   // Einspeisung: der Weg vom Versorgungsstecker zum ersten Teil soll kurz sein (Verpolschutz, Wandler, Treiber gleich dahinter)
   for (const p of roles.parts.values()) { const f = board.footprints[p.fi], n = [...new Set(f.pads.map(q => q.net))].filter(x => x > 0); if (p.kind === 'conn' && f.pads.length <= 4 && n.length === 2 && n.some(x => roles.gnd[x])) for (const x of n) if (netW[x] && (roles.rail[x] || (cur.get(x)?.current ?? 0) > 0.3)) netW[x] = Math.max(netW[x], 5) }
   // dahinter geht es weiter zum Wandler: Netz zwischen Verpolschutz bzw. Sicherung und Schaltregler

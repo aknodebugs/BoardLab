@@ -75,7 +75,10 @@ function ports(f: Footprint[], P: number, N: number, layers: string[], w: number
       const outw = dot({ x: m.x - c.x, y: m.y - c.y }, e), lat = Math.abs(d / 2 - h)
       // liegt ein fremdes Pad dazwischen (Masse am ESD-Teil), braucht es Platz für sein eigenes Via
       const mid = all.some(x => x !== a.p && x !== b.p && x.net > 0 && D(x.at, m) < d / 2 - 0.1)
-      const s = half + Math.max(lat + 0.12 + (mid ? 0.7 : 0), (2 * w + gap) / 2 + clr + 0.05)
+      // Massepad mitten vor dem Paar (Schutzdiode im SOT-23, Durchlauf unter dem Teil): erst links und rechts daran vorbei und an seinem Via, dann zusammen
+      const ahead = d / 2 - w / 2 - clr, past = Math.max(-Infinity, ...all.filter(x => x !== a.p && x !== b.p && x.net !== a.p.net && x.net !== b.p.net).map(x => padOutline(x).map(v => ({ k: dot({ x: v.x - m.x, y: v.y - m.y }, e), q: Math.abs(dot({ x: v.x - m.x, y: v.y - m.y }, u)) })))
+        .filter(o => Math.min(...o.map(v => v.k)) > half && Math.min(...o.map(v => v.k)) < half + 3 && Math.max(...o.map(v => v.q)) < ahead).map(o => Math.max(...o.map(v => v.k))))
+      const s = Math.max(half + Math.max(lat + 0.12 + (mid ? 0.7 : 0), (2 * w + gap) / 2 + clr + 0.05), past + clr + w / 2 + lat + 0.7)
       const pl = dot({ x: a.p.at.x - m.x, y: a.p.at.y - m.y }, left(e)) > 0
       out.push({ p: a.p, n: b.p, e, m, s, layer, cost: (outw < -0.05 ? 8 : 0) + (inner ? 5 : 0), pLeft: pl })
     }
