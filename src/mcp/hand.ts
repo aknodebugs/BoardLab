@@ -10,6 +10,7 @@ import { addPlanes } from '../core/edit/layers'
 import { addPour, newPour, removeItems } from '../core/edit/edit'
 import { refillZones } from '../core/edit/pour'
 import { arrangeRefs } from '../core/edit/labels'
+import { relabel } from '../core/design/finish'
 import { layoutQuality } from '../core/quality/quality'
 import { reroute } from '../core/edit/route/reroute'
 import { applyOutline, circleShape, curvesOf, cutShapes, frameShapes, polyShapes, rectPoints, type CutSpec, type OutlinePoint } from '../core/edit/outlineShapes'
@@ -23,7 +24,7 @@ import { RAIL_THIN, routeMetrics } from '../core/quality/routeMetrics'
 import { feedsToRaise, setDiffPairTool, setNetCurrentTool } from './calc'
 import { similar } from './libSearch'
 import { courtBox } from './handGeo'
-import { detach, parked, placementProblems, placeParts, type PlaceItem } from './handPlace'
+import { detach, detachForeign, parked, placementProblems, placeParts, type PlaceItem } from './handPlace'
 
 const r1 = (v: number) => Math.round(v * 10) / 10, r2 = (v: number) => Math.round(v * 100) / 100, de = (v: number) => String(r2(v)).replace('.', ',')
 const natural = (a: string, b: string) => a.localeCompare(b, 'de', { numeric: true })
@@ -157,7 +158,15 @@ export function schematicApply(s: Session, a: SchematicArgs) {
     // 5. auf die Platine
     let board: Record<string, unknown> | undefined
     if (a.to_board !== false && buildNetlist(s.sch()).parts.length) {
-      const r = s.syncToBoard()
+      const was = s.need(), padNet = (b: Board) => new Map(b.footprints.flatMap(f => f.pads.map((p, i) => [`${f.ref}|${i}`, b.nets[p.net] ?? ''] as const))), old = padNet(was)
+      const r = s.syncToBoard(), now = padNet(s.need()), moved = [...now].filter(([k, n]) => old.has(k) && old.get(k) !== n).map(([k]) => k), at = new Set(moved)
+      if (moved.length) {
+        const cut = detachForeign(s.need(), s.need().footprints.flatMap(f => f.pads.filter((_, i) => at.has(`${f.ref}|${i}`)))), print = relabel(was, cut.board, new Set(moved.map(k => k.split('|')[0])))
+        if (cut.nets.length || print.changed.length) s.commit(print.board)
+        if (cut.nets.length) notes.push(`Alte Bahnen an umgehängten Pins entfernt (${cut.nets.map(n => s.need().nets[n]).join(', ')}), sonst schlössen sie beide Netze kurz. Mit route_all neu verlegen.`)
+        if (print.changed.length) notes.push(`Aufdruck angepasst: ${print.changed.join('; ')}.`)
+        if (print.missing.length) notes.push(`Aufdruck fehlt noch: ${print.missing.join('; ')}.`)
+      }
       board = { placed: r.placed.length, ...(r.missing_footprint.length ? { missing_footprint: r.missing_footprint.map(m => m.ref) } : {}), ...(r.pins_without_pad.length ? { pins_without_pad: r.pins_without_pad.slice(0, 30) } : {}), ...(r.different_footprint_on_board.length ? { different_footprint_on_board: r.different_footprint_on_board } : {}) }
     }
     const { nl, m } = open(), errs = nl.issues.filter(i => i.level === 'error').map(i => i.text), single = nl.nets.filter(n => n.named && n.pins.length === 1).map(n => `${n.name} (nur ${n.pins[0].ref}.${n.pins[0].num})`)
@@ -186,9 +195,10 @@ export function placePartsTool(s: Session, a: PlaceArgs) {
       if (hit.why) throw new Error(`next_to "${spec}": ${m[1]} hat ${hit.why}.`)
       return { ref: m[1], pads: hit.nums }
     }
-    const r = placeParts(s.need(), items, pinOf, a.keep_tracks)
+    const was = s.need(), r = placeParts(was, items, pinOf, a.keep_tracks)
     // Bezeichner neben die bewegten Teile setzen, sonst liegen sie nach dem Drehen auf Pads und Nachbarn
     s.commit(arrangeRefs(r.board, r.board.footprints.flatMap((f, i) => want.has(f.ref) && !parked(r.board, f) ? [i] : [])).board)
+    const print = relabel(was, s.need(), r.moved.filter(ref => !parked(s.need(), s.need().footprints.find(f => f.ref === ref)!))); if (print.changed.length) s.commit(print.board)
     const b = s.need(), problems = placementProblems(b, want), rest = b.footprints.filter(f => f.ref && parked(b, f)).map(f => f.ref)
     return {
       ...(r.failed.length ? { failed: r.failed } : {}), placed: Object.fromEntries(r.moved.map(ref => { const f = b.footprints.find(x => x.ref === ref)!, q = courtBox(f); return [ref, `${r2(f.at.x)}/${r2(f.at.y)} ${((Math.round(f.rot) % 360) + 360) % 360}°${f.side === 'bottom' ? ' unten' : ''}${Math.max(q[2] - q[0], q[3] - q[1]) > 4 ? `, x ${r1(q[0])}…${r1(q[2])}, y ${r1(q[1])}…${r1(q[3])}` : ''}${f.locked ? ', fest' : ''}`] })),

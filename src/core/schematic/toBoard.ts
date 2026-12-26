@@ -34,7 +34,10 @@ export function emptyBoard(name: string, w = 80, h = 60): Board {
 /** Rechteckige Platine: Größe ändern (linke obere Ecke bleibt). Nur sinnvoll, solange der Umriss ein einfaches Rechteck ist. */
 export function setBoardRect(b: Board, w: number, h: number): Board {
   const x = b.bbox.minX, y = b.bbox.minY
-  return { ...b, outline: [[{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }]], bbox: { minX: x, minY: y, maxX: x + w, maxY: y + h } }
+  const loop = [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }], old = b.outline[0]
+  // Flächen über die ganze Platine wachsen mit; Teilflächen bleiben, wie sie sind
+  const whole = (p: { outline: { x: number; y: number }[] }) => !!old && p.outline.length === old.length && p.outline.every((q, i) => Math.abs(q.x - old[i].x) < 1e-6 && Math.abs(q.y - old[i].y) < 1e-6)
+  return { ...b, ...(b.pours ? { pours: b.pours.map(p => whole(p) ? { ...p, outline: loop } : p) } : {}), outline: [loop], bbox: { minX: x, minY: y, maxX: x + w, maxY: y + h } }
 }
 export function isRectBoard(b: Board): boolean {
   const o = b.outline

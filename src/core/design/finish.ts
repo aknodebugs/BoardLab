@@ -102,7 +102,7 @@ function obstacles(b: Board, side: Side, vias = true, refs = true) {
 const text = (t: string, at: Vec2, size: number, layer: string, rot = 0): TextItem => ({ ...newText(t, at, size, layer, rot), thickness: Math.max(0.15, size * 0.15), justify: 'center', auto: true })
 
 /** Belegung an jeden Anschluss drucken: neben das Bauteil, auf der Höhe seines Pins. Ohne Platz bleibt der Anschluss offen (missing). */
-function terminalTexts(b0: Board, rep: FinishReport): Board {
+function terminalTexts(b0: Board, rep: FinishReport, only?: Set<string>): Board {
   let b = b0
   const volts = netVoltages(b)
   // Klemmen zuerst, Lötbrücken danach: Deren Aufdruck darf nicht neben einem Anschluss landen, zu dem er nicht gehört
@@ -110,6 +110,7 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
   const keyWord = (f: Footprint) => keyWordOf(b0, f), words = padWords(b0, n => pinText(b0, n, volts)), own = (t: TextItem) => readAt(words, t)?.word === t.text
   const isJumper = (f: Footprint) => !!keyWord(f) || /SolderJumper/i.test(f.lib) || /^JP\d/.test(f.ref)
   for (const f of [...b0.footprints.filter(f => !isJumper(f)), ...b0.footprints.filter(isJumper)]) {
+    if (only && !only.has(f.ref)) continue
     const jumper = isJumper(f)
     if (!jumper && (!isConnector(f) || /USB|^Module:|RaspberryPi|Connector_Card/i.test(f.lib + (f.props.FootprintId ?? '')))) continue
     const side = f.side, layer = side === 'top' ? 'F.SilkS' : 'B.SilkS', ob = obstacles(b, side, true, false), box = fpBox(f), c = { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 }
@@ -300,6 +301,19 @@ export function testNets(b: Board): number[] {
 }
 /** Netze, die schon an einem Stecker mit Stiften (Klemme, Stiftleiste) messbar sind, brauchen keinen Prüfpunkt. */
 const probed = (b: Board, net: number) => b.footprints.some(f => (f.role === 'test' || isConnector(f) && !/USB/i.test(f.lib)) && f.pads.some(p => p.net === net && (p.type === 'thru' || f.role === 'test')))
+
+/**
+ * Aufdruck an Anschlüssen nachziehen, deren Netz sich geändert hat oder die neu gesetzt oder verschoben sind. Nur auf Platinen, die schon einen
+ * selbst gesetzten Aufdruck tragen; was der Nutzer selbst geschrieben hat, bleibt. missing = Anschlüsse ohne Platz für den Aufdruck.
+ */
+export function relabel(before: Board, b: Board, refs: Iterable<string>): { board: Board; changed: string[]; missing: string[] } {
+  const only = new Set([...refs].filter(r => b.footprints.some(f => f.ref === r && (isConnector(f) || !!keyWordOf(b, f)))))
+  if (!only.size || !b.texts.some(t => t.auto)) return { board: b, changed: [], missing: [] }
+  const v0 = netVoltages(before), words = padWords(before, n => pinText(before, n, v0)), rep: FinishReport = { texts: [], testpoints: [], fiducials: 0, missing: [] }
+  const old = new Set(before.texts.filter(t => t.auto).filter(t => { const w = readAt(words, t); return !!w && only.has(w.ref) && w.word === t.text }).map(t => `${t.text}|${t.at.x}|${t.at.y}`))
+  const out = terminalTexts({ ...b, texts: b.texts.filter(t => !(t.auto && old.has(`${t.text}|${t.at.x}|${t.at.y}`))) }, rep, only)
+  return { board: out, changed: rep.texts, missing: rep.missing }
+}
 
 export interface FinishOptions extends FinishParts {
   /** Datum für den Aufdruck, z. B. „2026-12-25" */

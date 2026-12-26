@@ -1,7 +1,7 @@
 // Bauteile von Hand setzen, viele auf einmal: absolut, an einen Pin, an eine Kante, in Reihe oder Raster, als Gruppe.
 // Relative Angaben suchen sich den nächsten freien Platz (Umriss, Höfe, Sperrbereiche); absolute werden genau so gesetzt,
 // Kollisionen kommen als Befund mit dem Weg, der sie löst. Rein: Platine rein, Platine raus. Maße in mm.
-import { isBanned, type Board, type Cutout, type Footprint, type Vec2 } from '../core/model'
+import { isBanned, type Board, type Cutout, type Footprint, type Pad, type Vec2 } from '../core/model'
 import { flipFootprint, moveFootprint, removeItems, rotateFootprint, trackPath, type Pick } from '../core/edit/edit'
 import { padOutline, pointInPoly, rotate } from '../core/geom'
 import { netRules, rulesOf } from '../core/rules'
@@ -45,6 +45,18 @@ export function detach(b: Board, refs: Set<string>): { board: Board; removed: nu
   }
   if (!tr.size) return { board: b, removed: 0, nets: [] }
   return { board: removeItems(b, [...[...tr].map(i => ({ k: 'track' as const, i })), ...[...vi].map(i => ({ k: 'via' as const, i }))] as Pick[]), removed: tr.size, nets: [...nets] }
+}
+
+/** Bahnen, die noch das alte Netz führen, an Pads mit neuem Netz: Sie schlössen beide Netze kurz. Entfernt bis zum nächsten Pad oder Abzweig */
+export function detachForeign(b: Board, pads: Pad[]): { board: Board; nets: number[] } {
+  const tr = new Set<number>(), vi = new Set<number>(), nets = new Set<number>()
+  for (const p of pads) {
+    const poly = padOutline(p, 0.01), on = (q: Vec2) => pointInPoly(q.x, q.y, poly)
+    b.tracks.forEach((t, i) => { if (t.net === p.net || tr.has(i) || (p.type !== 'thru' && !p.layers.includes(t.layer)) || !(on(t.a) || on(t.b))) return; const path = trackPath(b, i); path.tracks.forEach(k => tr.add(k)); path.vias.forEach(k => vi.add(k)); nets.add(t.net) })
+    b.vias.forEach((v, i) => { if (v.net !== p.net && !vi.has(i) && on(v.at)) { vi.add(i); nets.add(v.net) } })
+  }
+  if (!tr.size && !vi.size) return { board: b, nets: [] }
+  return { board: removeItems(b, [...[...tr].map(i => ({ k: 'track' as const, i })), ...[...vi].map(i => ({ k: 'via' as const, i }))] as Pick[]), nets: [...nets] }
 }
 
 /** Fremde Bahnen und Vias, auf denen Pads dieser Bauteile jetzt liegen (oder zu nah daran): samt Weg bis zum nächsten Pad oder Abzweig. Ohne das gäbe es Kurzschlüsse. */
