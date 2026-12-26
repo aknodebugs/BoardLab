@@ -38,7 +38,7 @@ export function guard(w: Guarded, o: GuardEvents, now = Date.now): void {
     const t = now(); crashes = [...crashes.filter(x => t - x < WITHIN), t]
     const often = crashes.length >= MANY
     void ask({
-      type: 'error', buttons: ['Oberfläche neu starten', 'Schließen'], defaultId: often ? 1 : 0, cancelId: 1,
+      type: 'error', buttons: ['Oberfläche neu starten', 'BoardLab schließen'], defaultId: often ? 1 : 0, cancelId: 1,
       message: often ? 'Die Oberfläche von BoardLab stürzt immer wieder ab.' : 'Die Oberfläche von BoardLab ist abgestürzt.',
       detail: SAVED + (often ? '\n\nAm besten BoardLab schließen und neu öffnen. Stürzt es beim Wiederherstellen desselben Projekts wieder ab, dieses Projekt zuerst liegen lassen: Die Sicherung bleibt, bis du sie verwirfst.' : '')
     }).then(r => { if (r === 0) w.reload(); else if (r === 1) w.close() })
@@ -47,7 +47,7 @@ export function guard(w: Guarded, o: GuardEvents, now = Date.now): void {
     if (box) return
     o.down(HANGS, false)
     void ask({
-      type: 'warning', buttons: ['Weiter warten', 'Oberfläche neu starten', 'Schließen'], defaultId: 0, cancelId: 0,
+      type: 'warning', buttons: ['Weiter warten', 'Oberfläche neu starten', 'BoardLab schließen'], defaultId: 0, cancelId: 0,
       message: 'BoardLab antwortet gerade nicht.', detail: 'Vielleicht rechnet es nur lange; dann verschwindet diese Meldung von selbst.\n\n' + SAVED
     }).then(r => { if (r === 1) { restart = true; w.kill() } else if (r === 2) w.close() })
   })

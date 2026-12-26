@@ -30,10 +30,14 @@ const OVER: Record<Refused['refused'], string> = {
 }
 const CUT = 'open_boardlab versucht es noch einmal.'
 
+class Refusal extends Error {}
+
 export class Mitarbeit {
   /** arbeitet gerade am Projekt des Fensters */
   on = false
   private told = false
+  /** Der Nutzer hat nur erlaubt, sein offenes Projekt zu ersetzen: Es wird nicht gelesen, und scheitert das Werkzeug, erlischt die Erlaubnis */
+  private swapping = false
   private quietUntil = 0
   /** so oft nacheinander kam keine Antwort bzw. wurde ein Ergebnis nicht angenommen */
   private silent = 0
@@ -76,13 +80,16 @@ export class Mitarbeit {
 
   // ---------- Dazukommen ----------
   /** hard = den Nutzer fragen und, wenn kein Fenster offen ist, BoardLab starten (launch) */
-  private async join(tool: string, hard: boolean, launch: boolean, force = false): Promise<Joined['state']> {
+  private async join(tool: string, hard: boolean, launch: boolean, force = false, check?: () => void): Promise<Joined['state']> {
     const s = this.s, was = !!s.shared && s.shared === s.board
     if (!force && Date.now() < this.quietUntil) return 'voll'
+    // Kann es ohnehin nicht gehen (falscher Pfad), wird der Nutzer nicht erst gefragt
+    check?.()
     let r: Joined
     try { r = await this.call('join', { soft: !hard, tool, wait: hard ? CONSENT_MS : 0, launch, force }, ANSWER_MS) as Joined }
     // Ein Fenster, das nicht antwortet, hält die Arbeit an der eigenen Kopie nicht auf
     catch (e) { if (!(e instanceof Away) || e.kind === 'stop') throw e; this.quietUntil = Date.now() + 60_000; if (hard || was) this.news.push(`${e.message} Es geht mit einer eigenen Kopie weiter, das Fenster zeigt sie nicht von selbst.`); if (was) this.forget(); return 'keins' }
+    if (r.state === 'ja' && r.swap) { if (was) this.forget(); this.swapping = true; return 'ja' }
     if (r.state === 'ja') {
       // Fenster und Server neu gestartet: Hier bleibt die Kopie, die Datei gehört dem Nutzer
       if (was && r.free && s.window.files.length) this.forget()
@@ -117,8 +124,16 @@ export class Mitarbeit {
     if (was && (r.state !== 'keins' && r.state !== 'alt' || s.window.files.length)) { const file = s.file; this.forget(); if (file) this.news.push(`Die gemeinsame Arbeit im BoardLab-Fenster ist vorbei. ${this.copy('')} ${file} gehört dem Nutzer.`) }
     if (r.state === 'nein') { if (!this.declined) this.news.push('Der Nutzer möchte, dass du an einer eigenen Kopie arbeitest. Sein Projekt im BoardLab-Fenster bleibt unberührt; gespeichert wird mit save_project.'); this.declined = true }
     if (r.state === 'keins' && r.why && !this.told) { this.told = true; this.news.push(`BoardLab ist nicht aufgegangen (${r.why}). Es geht ohne Fenster weiter, gespeichert wird mit save_project. Dem Nutzer sagen, dass er BoardLab selbst öffnen kann.`) }
-    if (r.state === 'offen') throw new Error(`${tool} wurde noch nicht ausgeführt: Im BoardLab-Fenster ist schon etwas offen oder wartet noch auf den Nutzer, und er muss dort oben in der Leiste zustimmen („Erlauben") oder „Eigene Kopie" wählen. Es wurde nichts geändert. Sag ihm das und ruf ${tool} danach noch einmal auf.`)
+    if (r.state === 'offen') throw this.waits(tool)
     return r.state
+  }
+  private waits(tool: string) { return new Error(`${tool} wurde noch nicht ausgeführt: Im BoardLab-Fenster ist schon etwas offen oder wartet noch auf den Nutzer, und er muss dort oben in der Leiste zustimmen („Erlauben") oder „Eigene Kopie" wählen. Es wurde nichts geändert. Sag ihm das und ruf ${tool} danach noch einmal auf.`) }
+  /** Bei bestehender Mitarbeit: Darf tool das offene Projekt ersetzen? Claudes eigenes ja, eines des Nutzers nur nach seinem Ja dazu */
+  private async maySwap(tool: string): Promise<void> {
+    const r = await this.ask<JoinAnswer>('join', { soft: false, tool, swap: true, wait: CONSENT_MS }, ANSWER_MS)
+    if (r.state === 'ja') { this.swapping = !!r.swap; return }
+    if (r.state === 'offen') throw this.waits(tool)
+    throw new Refusal(`Der Nutzer möchte sein offenes Projekt behalten. Daran kannst du weiterarbeiten. Etwas Neues nur, wenn er es im Gespräch ausdrücklich will.`)
   }
   /** Ab jetzt eine eigene Kopie: Die Datei im Fenster gehört dem Nutzer */
   private forget() { this.on = false; this.silent = this.refused = 0; this.s.letGo() }
@@ -148,10 +163,11 @@ export class Mitarbeit {
 
   // ---------- um jedes Werkzeug ----------
   /** Vor dem Werkzeug: Stand des Fensters holen oder dazukommen */
-  async before(tool: string): Promise<void> {
+  async before(tool: string, check?: () => void): Promise<void> {
     if (tool === 'open_boardlab') return
     if (this.on) {
-      try { await this.core.pull(); this.silent = 0; return } catch (e) {
+      try { await this.core.pull(); this.silent = 0; if (!OPENERS.has(tool)) return; check?.(); await this.maySwap(tool); return } catch (e) {
+        if (e instanceof Refusal) throw new Error(`${tool} wurde nicht ausgeführt: ${e.message}`)
         if (!(e instanceof Away) || e.kind === 'stop') throw e
         // Hängt das Fenster, ist ein zweiter Versuch sinnvoll, ein dritter nicht. Speichern geht immer gleich
         if ((e.kind === 'slow' || e.kind === 'fail') && ++this.silent < 2 && tool !== 'save_project') throw new Error(`${tool} wurde nicht ausgeführt: ${e.message} Vielleicht rechnet es noch oder ein Dialog ist offen; dem Nutzer sagen. ${tool} noch einmal aufrufen: Antwortet das Fenster dann immer noch nicht, geht es mit einer eigenen Kopie des letzten Stands weiter. save_project speichert sie sofort.`)
@@ -163,7 +179,7 @@ export class Mitarbeit {
     const opens = OPENERS.has(tool)
     // Ohne eigenes Projekt gibt es noch nichts zu zeigen; braucht das Werkzeug eines, fragt needed() nach dem des Fensters
     if (this.declined && !(this.s.shared && this.s.shared === this.s.board) || !opens && !this.s.board) return
-    await this.join(tool, opens, opens)
+    await this.join(tool, opens, opens, false, opens ? check : undefined)
   }
   /** Das Werkzeug braucht ein Projekt, und es ist keines offen: nach dem im Fenster fragen. true = jetzt ist eines da */
   async needed(tool: string): Promise<boolean> {
@@ -172,9 +188,13 @@ export class Mitarbeit {
   }
   /** Nach dem Werkzeug: Ergebnis ins Fenster */
   async after<T>(tool: string, changes: boolean, before: Kept, out: T): Promise<T> {
+    if (this.swapping && !this.on) return this.swap(tool, before, out)
     if (!this.on) return out
     if (tool === 'project_summary' && out && typeof out === 'object') return { ...out, window: 'im BoardLab-Fenster des Nutzers offen', ...await this.picked() }
     if (!changes || !this.s.board || this.s.board === before.board) return out
+    // Ein Zwischenstand eines anderen Projekts: Dass er das offene ersetzt, zeigt sich erst jetzt
+    if (!this.swapping && this.s.docs !== before.docs && !OPENERS.has(tool)) try { await this.maySwap(tool) } catch (e) { if (e instanceof Away && e.kind !== 'stop') { await this.lost(e, tool, true); return out } this.s.reset(before); this.core.begin(true); throw e instanceof Refusal ? new NotTaken(`${tool} wurde nicht ausgeführt: ${e.message}`) : e }
+    this.swapping = false
     try { const r = await this.core.push(tool, before.board, before.docs, out); this.refused = 0; return r } catch (e) {
       if (e instanceof Blocked) { const kept = this.s.takeBack(tool, before); this.core.begin(true); throw new NotTaken(blockedText(e.message, tool, kept)) }
       if (!(e instanceof Away)) throw e
@@ -187,6 +207,21 @@ export class Mitarbeit {
       return out
     }
   }
+  /** Nach dem Ja zum Ersetzen: das neue Projekt an die Stelle des offenen */
+  private async swap<T>(tool: string, before: Kept, out: T): Promise<T> {
+    const s = this.s
+    if (!s.board || s.board === before.board) return out
+    this.swapping = false; this.on = true; this.silent = this.refused = 0; this.core.begin()
+    try { await this.core.first(tool); return out } catch (e) {
+      this.on = false; await this.call('leave', {}, 3000).catch(() => undefined)
+      if (e instanceof Blocked) { const kept = s.takeBack(tool, before); throw new NotTaken(blockedText(e.message, tool, kept)) }
+      if (e instanceof Away && e.kind === 'stop') throw e
+      s.shared = null; this.news.push(`${(e as Error).message} Im Fenster wurde nichts ersetzt. ${this.copy(tool)} open_boardlab fragt den Nutzer noch einmal.`)
+      return out
+    }
+  }
+  /** Der Aufruf ist vorbei: Eine nicht genutzte Erlaubnis zum Ersetzen gilt nicht weiter */
+  async settle(): Promise<void> { if (!this.swapping) return; this.swapping = false; await this.call('leave', { swap: true, held: this.on }, 3000).catch(() => undefined) }
   /** save_project: in die Datei des Fensters, damit Datei, Sperre und „gespeichert" dort stimmen */
   async save(a: { path?: string; overwrite?: boolean }): Promise<unknown> {
     const s = this.s

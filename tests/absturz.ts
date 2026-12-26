@@ -17,7 +17,7 @@ function stage() {
   return { on, log, boxes, later: (ms: number) => { t += ms } }
 }
 {
-  const s = stage(); s.on.gone('crashed'); ok(s.log.join() === 'tot' && s.boxes[0].buttons.join() === 'Oberfläche neu starten,Schließen', 'Absturz: sofort gemeldet, der Nutzer wird gefragt'); await tick(); ok(s.log.join() === 'tot', 'ohne Klick startet nichts neu')
+  const s = stage(); s.on.gone('crashed'); ok(s.log.join() === 'tot' && s.boxes[0].buttons.join() === 'Oberfläche neu starten,BoardLab schließen', 'Absturz: sofort gemeldet, der Nutzer wird gefragt'); await tick(); ok(s.log.join() === 'tot', 'ohne Klick startet nichts neu')
   s.boxes[0].click(0); await tick(); ok(s.log.join() === 'tot,neu', '„Oberfläche neu starten" lädt sie neu')
   s.on.gone('oom'); s.boxes[1].click(1); await tick(); ok(s.log.at(-1) === 'zu', '„Schließen" schließt')
 }

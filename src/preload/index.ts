@@ -18,11 +18,20 @@ contextBridge.exposeInMainWorld('boardlab', {
   savePdf: (name: string, html: string): Promise<boolean> => ipcRenderer.invoke('file:pdf', name, html),
   // Projektdatei: direkt in die bekannte Datei speichern, „Speichern unter …", Sperre auf dem Netzlaufwerk
   project: {
-    attach: (path: string | null, back?: unknown): Promise<unknown> => ipcRenderer.invoke('project:attach', path, back),
+    attach: (path: string | null, back?: unknown, opened?: boolean): Promise<unknown> => ipcRenderer.invoke('project:attach', path, back, opened),
     /** Vergleichsstand der Datei (src/main/fileState.ts); geht mit einem Projekt mit, zu dem Strg+Z zurückkehrt */
     stamp: (path: string): Promise<unknown> => ipcRenderer.invoke('project:stamp', path),
     save: (path: string, content: string): Promise<unknown> => ipcRenderer.invoke('project:save', path, content),
     saveAs: (name: string, content: string): Promise<unknown> => ipcRenderer.invoke('project:saveAs', name, content)
+  },
+  // Fenster schließen: Die Oberfläche speichert zu Ende, fragt nach Ungespeichertem und sagt dann, ob es zugehen darf (src/main/schliessen.ts)
+  window: {
+    onClose: (cb: () => Promise<boolean>) => {
+      const h = () => { ipcRenderer.send('app:close-heard'); void cb().catch(() => false).then(yes => ipcRenderer.send('app:close-answer', yes)) }
+      ipcRenderer.on('app:close', h); ipcRenderer.send('app:ready', true)
+      return () => { ipcRenderer.removeListener('app:close', h); ipcRenderer.send('app:ready', false) }
+    },
+    onSecure: (cb: () => void) => { const h = () => cb(); ipcRenderer.on('app:secure', h); return () => { ipcRenderer.removeListener('app:secure', h) } }
   },
   backup: {
     write: (name: string, text: string, slot?: 'last' | 'parked'): Promise<void> => ipcRenderer.invoke('backup:write', name, text, slot),
@@ -30,10 +39,15 @@ contextBridge.exposeInMainWorld('boardlab', {
     clear: (slot?: 'last' | 'parked'): Promise<void> => ipcRenderer.invoke('backup:clear', slot),
     /** Ablage: beiseitegelegte Projekte (src/main/backupStore.ts) */
     shelf: () => ipcRenderer.invoke('backup:shelf'),
-    shelve: (name: string, text: string, claude: boolean): Promise<string[]> => ipcRenderer.invoke('backup:shelve', name, text, claude),
+    shelve: (name: string, text: string, claude: boolean, left?: boolean): Promise<string[]> => ipcRenderer.invoke('backup:shelve', name, text, claude, left),
+    dropSame: (text: string): Promise<void> => ipcRenderer.invoke('backup:dropSame', text),
     putAside: (): Promise<void> => ipcRenderer.invoke('backup:putAside'),
     fromShelf: (id: string) => ipcRenderer.invoke('backup:fromShelf', id),
     dropShelf: (id: string): Promise<void> => ipcRenderer.invoke('backup:dropShelf', id),
+    /** Fassungen, die Claude beim Speichern ersetzt hat */
+    befores: () => ipcRenderer.invoke('backup:befores'),
+    fromBefore: (id: string) => ipcRenderer.invoke('backup:fromBefore', id),
+    dropBefore: (id: string): Promise<void> => ipcRenderer.invoke('backup:dropBefore', id),
     onChange: (cb: () => void) => { const h = () => cb(); ipcRenderer.on('backup:changed', h); return () => { ipcRenderer.removeListener('backup:changed', h) } }
   },
   // Assistent: Gespräch mit Claude Code (Abo des Nutzers) und Live-Zugriff auf das offene Projekt
@@ -112,6 +126,8 @@ contextBridge.exposeInMainWorld('boardlab', {
     list: (): Promise<unknown> => ipcRenderer.invoke('view:list'),
     follow: (id: number): Promise<void> => ipcRenderer.invoke('view:follow', id),
     done: (id: number) => ipcRenderer.send('view:done', id),
+    /** Kennung des offenen Projekts, bei jedem Wechsel */
+    doc: (doc: string, by?: number) => ipcRenderer.send('view:doc', doc, by),
     /** Hinweis, Pause oder Anhalten an Claude; false = gerade nicht verbunden */
     send: (id: number, order: unknown): Promise<boolean> => ipcRenderer.invoke('view:send', id, order),
     onList: (cb: (l: unknown) => void) => { const h = (_e: unknown, l: unknown) => cb(l); ipcRenderer.on('view:list', h); return () => { ipcRenderer.removeListener('view:list', h) } },
