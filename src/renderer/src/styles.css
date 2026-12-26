@@ -1427,7 +1427,7 @@ main, .layoutview { transition: none; }
 
 /* kleine Verbesserungen aus dem Durchgang */
 button.link + button.link, button.link + .btnlink, .btnlink + button.link { margin-left: 12px; }
-.tbl.bom td, .tbl.bom th { padding-left: 4px; padding-right: 4px; }
+.tbl.bom td, .tbl.bom th { padding-left: 4px; padding-right: 4px; } aside .tbl.bom { font-size: 12px; } aside .tbl.bom :is(td, th) { padding-left: 2px; padding-right: 2px; }
 aside .check { white-space: normal; align-items: flex-start; }
 aside .check input { margin-top: 2px; flex: none; }
 
@@ -1530,12 +1530,12 @@ aside details.fold { overflow-x: auto; }
 .ebig strong { font-size: 17px; }
 .escore { margin-bottom: 12px; }
 /* Schmale Seitenleiste: Namen umbrechen statt abschneiden, Stückliste bleibt in der Breite */
-@media (max-width: 1300px) { aside table.tbl.bom { font-size: 11.5px; } aside table.tbl.bom th, aside table.tbl.bom td { padding-left: 3px; padding-right: 3px; overflow-wrap: anywhere; } aside table.tbl.bom .pr { overflow-wrap: normal; } }
+@media (max-width: 1490px) { aside table.tbl.bom { font-size: 11.5px; } aside table.tbl.bom th, aside table.tbl.bom td { padding-left: 3px; padding-right: 3px; overflow-wrap: anywhere; } aside table.tbl.bom .pr { overflow-wrap: normal; } }
 .list.power .item > span { flex-wrap: wrap; } .list.power .item .vname { flex: 1 1 100%; white-space: normal; overflow-wrap: anywhere; }
 /* Hinweise im Schaltplan ganz lesen */
 .layoutview aside .list.checks .item span { white-space: normal; }
 /* „je Platine" steht schmal nur in der Übersicht darüber: Menge und Stückpreis bleiben in der Zeile */
-@media (max-width: 1300px) { aside table.tbl.bom:not(.opt) :is(thead th, tbody td):nth-child(4), aside table.tbl.bom:not(.opt) tfoot td:nth-child(3) { display: none; } aside table.tbl.bom:not(.opt) td:first-child { width: 20px; } aside table.tbl.bom:not(.opt) th:first-child { font-size: 0; } }
+@media (max-width: 1490px) { aside table.tbl.bom:not(.opt) :is(thead th, tbody td):nth-child(4), aside table.tbl.bom:not(.opt) tfoot td:nth-child(3) { display: none; } aside table.tbl.bom:not(.opt) td:first-child { width: 20px; } aside table.tbl.bom:not(.opt) th:first-child { font-size: 0; } }
 /* Ansicht wird nachgeladen (later.tsx): erst nach einem Moment zeigen, meist ist sie sofort da */
 .laterbox { position: fixed; left: 50%; top: 40%; transform: translateX(-50%); z-index: 55; max-width: 380px; padding: 10px 16px; font-size: 13px; color: var(--text); background: var(--panel); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: 0 6px 24px var(--shadow-c); animation: laterin 0s .25s both; }
 .laterbox.bad { animation: none; border-color: var(--error); } .laterbox p { margin: 6px 0; } .laterbox .sub { overflow-wrap: anywhere; }

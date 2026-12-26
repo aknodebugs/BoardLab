@@ -49,7 +49,7 @@ export function FabComparePanel({ board, extended, onChange }: { board: Board; /
           <label className="field inline"><span>Lieferzeit</span><select value={c.options.lead} onChange={e => set({ lead: e.target.value as 'std' | 'fast' | 'express' })} disabled={!onChange}><option value="std">Standard</option><option value="fast">schnell</option><option value="express">Express</option></select></label>
           <label className="field inline"><input type="checkbox" checked={c.options.assembly} onChange={e => set({ assembly: e.target.checked })} disabled={!onChange} /> <span>mit SMD-Bestückung</span></label>
         </div>
-        <table className="tbl">
+        <div style={{ overflowX: 'auto' }}><table className="tbl">
           <thead><tr><th>Fertiger</th>{qtys.map(q => <th key={q} className="pr">{q} Stk.</th>)}</tr></thead>
           <tbody>{c.columns.map(k => (
             <tr key={k.fab.id} className={k.warnings.length ? 'warnrow' : ''}>
@@ -62,7 +62,7 @@ export function FabComparePanel({ board, extended, onChange }: { board: Board; /
                 {r.ordered !== r.qty && <div className="sub warn">bestellt: {r.ordered}</div>}
               </td>)}
             </tr>))}</tbody>
-        </table>
+        </table></div>
         <p className="hint">US-Dollar, ohne Bauteile. Spanne = von günstigster bis teuerster Annahme der geschätzten Zeilen. {c.options.assembly && c.stats.smdParts === 0 ? 'Keine SMD-Bauteile – keine Bestückung.' : `Bestückung: ${c.stats.smdParts} SMD-Bauteile, ${c.stats.joints} Lötstellen${extended ? `, ${extended} Extended-Teile (nur JLCPCB)` : ''}.`}</p>
         <div className="row"><button onClick={() => void saveFile(`${board.name}_Fertigervergleich.md`, fabCompareMarkdown(c))}>Als Markdown speichern</button></div>
       </details>

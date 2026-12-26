@@ -976,6 +976,17 @@ export function App() {
     window.addEventListener('keydown', on)
     return () => window.removeEventListener('keydown', on)
   }, [tab, canRun, cancelRun, undo, redo])
+  // Prüfung, EMV und Export ändern die Platine auch (Annahmen bestätigen, Freigaben, Stückliste): Strg+Z gilt dort genauso
+  useEffect(() => {
+    if (tab !== 'checks' && tab !== 'emc' && tab !== 'bom') return
+    const on = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('.dlgback') || !(e.ctrlKey || e.metaKey) || e.altKey || !/^[zy]$/i.test(e.key)) return
+      const el = e.target as HTMLElement | null; if (el?.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(el?.tagName ?? '')) return
+      e.preventDefault(); if (e.shiftKey || /y/i.test(e.key)) redo(); else undo()
+    }
+    window.addEventListener('keydown', on)
+    return () => window.removeEventListener('keydown', on)
+  }, [tab, undo, redo])
   const startRef = useRef(startRun)
   startRef.current = startRun
   /**
