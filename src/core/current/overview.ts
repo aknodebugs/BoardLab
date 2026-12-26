@@ -335,7 +335,7 @@ export function netElectrics(board: Board, o: ElectricsOptions = {}): Electrics 
           for (const i of T) if (!necks.has(i)) { const x = riseOf(i, a); if (x.from === 'IPC-2152' && x.k > k) { k = x.k; hot = i } }
           if (hot >= 0) say.warn.push({ t: noPlane(board.tracks[hot].w, k), at: mid(board.tracks[hot]) })
         }
-        if (ld?.weakVias.length) { const v = board.vias[ld.weakVias[0]]; say.warn.push({ t: `Vias: Auch alle im Umkreis zusammen tragen nur ${de2(ld.viaGroupCap ?? 0)} A von ${A}.`, at: v.at }) }
+        if (ld?.weakVias.length) { const v = board.vias[ld.weakVias[0]]; say.warn.push({ t: ld.viaNet ? `Via mit bis zu ${de2(ld.viaMax!.amps)} A (ungünstigster Fall), es trägt ${de2(ld.viaMax!.cap)} A.` : `Vias: Auch alle im Umkreis zusammen tragen nur ${de2(ld.viaGroupCap ?? 0)} A von ${A}.`, at: v.at }) }
         else if (ld?.viaRisk.length && (ld.viaGroupCap ?? 0) < a * TIGHT) say.warn.push({ t: `Vias: Die Gruppe trägt zusammen ${de2(ld.viaGroupCap ?? 0)} A von ${A} – weniger als ein Viertel Reserve.`, at: board.vias[ld.viaRisk[0]].at })
         if (ld?.viaRisk.length) limits.push('Mehrere Vias teilen sich den Strom gleichmäßig (angenommen); ein einzelnes trüge ihn nicht')
         // Flächen: bewertbar nur, wenn schon der schmalste erlaubte Steg den ganzen Strom trägt

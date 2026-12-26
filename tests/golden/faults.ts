@@ -68,6 +68,8 @@ const bahn = (b: Board, n: string, x: number, y: number): Track => {
 const via = (b: Board, n: string, x: number, y: number, o: { d?: number; drill?: number } = {}) => { b.vias.push({ at: { x, y }, d: o.d ?? 0.6, drill: o.drill ?? 0.3, net: net(b, n) }) }
 const ohneVia = (b: Board, x: number, y: number) => { const n = b.vias.length; b.vias = b.vias.filter(v => Math.hypot(v.at.x - x, v.at.y - y) > 0.05); if (b.vias.length !== n - 1) throw Error('Via nicht gefunden') }
 const linie = (b: Board, layer: string, w: number, n: string, ...p: number[]) => { for (let i = 2; i < p.length; i += 2) b.tracks.push({ layer, w, net: net(b, n), a: { x: p[i - 2], y: p[i - 1] }, b: { x: p[i], y: p[i + 1] } }) }
+/** Bahnstück im Hauptstrom auf die Unterseite legen, an jedem Ende ein Via: Der ganze Strom muss hindurch (ein Via zu einem Kondensator führt keinen) */
+const tauchen = (b: Board, n: string, x: number, y: number) => { const t = bahn(b, n, x, y); t.layer = 'B.Cu'; via(b, n, t.a.x, t.a.y); via(b, n, t.b.x, t.b.y); return neuFuellen(b) }
 const regel = (b: Board, r: Partial<DesignRules>) => { b.rules = { ...rulesOf(b), ...r } }
 const strom = (b: Board, nets: string[], current: number) => { const r = rulesOf(b); regel(b, { classes: [...r.classes.filter(c => !c.nets.some(n => nets.includes(n))), { name: 'Strom', nets, current }] }) }
 const box = (x0: number, y0: number, x1: number, y1: number) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }]
@@ -209,7 +211,7 @@ export const FEHLER: Fehler[] = [
   // ---------- Strom und Wärme ----------
   { auf: 'motor', was: 'Motorleitung auf 5 mm Länge nur 0,4 mm breit', soll: ['strom:warn:weak', 'platine:warn:bahn-schmal'], neben: ['-strom:info:tight'], tu: b => { bahn(b, 'OUT1', 33, 18.635).w = 0.4; return neuFuellen(b) } },
   { auf: 'buck', was: '5 A statt 2 A am Eingang', soll: ['strom:warn:weak', 'platine:warn:bahn-schmal'], tu: b => strom(b, ['+12V', 'SW'], 5) },
-  { auf: 'pixel', was: '4 A über ein einzelnes Via', soll: ['platine:warn:zu-wenig-vias'], neben: ['platine:warn:versorgung-duenn', 'strom:warn:weak', 'platine:warn:bahn-schmal'], tu: b => strom(b, ['+5V'], 4) },
+  { auf: 'pixel', was: '4 A über ein einzelnes Via', soll: ['platine:warn:zu-wenig-vias'], neben: ['platine:warn:versorgung-duenn', 'strom:warn:weak', 'platine:warn:bahn-schmal'], tu: b => { strom(b, ['+5V'], 4); return tauchen(b, '+5V', 58, 20) } },
   { auf: 'plan', was: 'Versorgungsbahn 0,15 mm schmal', soll: ['platine:warn:engstelle'], tu: b => { bahn(b, '+12V', 18, 6.5).w = 0.15; return neuFuellen(b) } },
   { auf: 'funk', was: 'Funkmodul an 0,2-mm-Bahn', soll: ['platine:warn:engstelle'], tu: b => { bahn(b, '+3V3', 10, 6).w = 0.2; return neuFuellen(b) } },
   { auf: 'plan', was: 'Vorwiderstand verheizt 1 W', soll: ['entwurf:warn:led-resistor', 'waerme:warn:grenze', 'pruefstand:error:heat'], tu: (b, k) => wert(b, 'R3', '82R', k, '82Ω') },
@@ -281,7 +283,7 @@ export const FEHLER: Fehler[] = [
   { auf: 'pixel', was: 'Platine 101 mm breit', soll: ['bestellung:info:format', 'platine:info:format'], tu: b => { b.outline[0] = box(0, 0, 101, 40); b.bbox = { minX: 0, minY: 0, maxX: 101, maxY: 40 } } },
   { auf: 'usbc', was: 'Regler mit anderer Pinfolge bestellt', soll: ['bestellung:stop:part-pinout'], tu: (b, k) => teil(k, b, 'U1', { footprint: form('SOT-223-3_TabPin2'), pins: [{ num: '1', name: 'VIN' }, { num: '2', name: 'GND' }, { num: '3', name: 'VOUT' }] }) },
   { auf: 'led', was: 'Widerstand bedrahtet bestellt', soll: ['bestellung:stop:part-mount'], tu: (b, k) => teil(k, b, 'R1', { pkg: 'DO-41', descr: '1kΩ ±1% Through Hole Resistor' }) },
-  { auf: 'unten', was: '2 A über ein Via zur Unterseite', soll: ['platine:warn:zu-wenig-vias', 'strom:warn:weak'], neben: ['platine:warn:bahn-schmal'], tu: b => strom(b, ['+3V3'], 2) },
+  { auf: 'unten', was: '2 A über ein Via zur Unterseite', soll: ['platine:warn:zu-wenig-vias', 'strom:warn:weak'], neben: ['platine:warn:bahn-schmal'], tu: b => { strom(b, ['+3V3'], 2); return tauchen(b, '+3V3', 15, 7.5) } },
   { auf: 'lagen4', was: 'innere Massefläche fehlt', soll: ['emv:warn:aufbau-signallage'], tu: b => { const i = b.pours!.findIndex(p => p.layer === 'In1.Cu'); b.pours!.splice(i, 1); b.zones = []; return neuFuellen(b) } },
   { auf: 'pixel', was: 'Kondensator am Analogteil fehlt, der nächste ist weit weg', soll: ['emv:warn:abblock-weit'], neben: ['platine:info:lose-enden'], tu: b => ohne(b, 'C2') },
   { auf: 'unten', was: 'Speicher ohne Abblockkondensator', soll: ['entwurf:warn:supply-cap', 'emv:error:abblock-fehlt', 'plan:warn:abblock'], tu: b => ohne(b, 'C1') },

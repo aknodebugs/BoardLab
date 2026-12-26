@@ -154,7 +154,9 @@ const part = (s: DesignScore, k: string) => s.parts.find(p => p.key === k)!
   ok(part(half, 'current').points <= 2.5 && part(half, 'current').open === 2.5 && /nicht geprüft/.test(part(half, 'current').detail) && half.facts.uncheckedCurrentNets === 1, 'Netz ohne Leiterbahn gilt nicht als tragfähig: ' + part(half, 'current').detail)
 
   // Vias unter 1 A: Punktabzug, Hinweis, nicht bestellfertig – aber keine Sperre
-  const vn = nets[0], at = b.tracks.find(t => t.net === vn)!.a, v: Board = { ...b, vias: [...b.vias, { at: { ...at }, d: 0.3, drill: 0.1, net: vn }] }
+  const vn = nets[0], mid = b.tracks.find(t => t.net === vn)!, hole = (at: { x: number; y: number }) => ({ at: { ...at }, d: 0.3, drill: 0.1, net: vn })
+  // ein Bahnstück auf der Unterseite, an jedem Ende ein Via: nur so fließt der Strom durch sie
+  const v: Board = { ...b, tracks: b.tracks.map(t => t === mid ? { ...t, layer: 'B.Cu' } : t), vias: [...b.vias, hole(mid.a), hole(mid.b)] }
   const cap = viaCurrent(0.1), small = amps(v, { [name(vn)]: 0.9 }), sm = scoreDesign(small)
   ok(cap < 0.9 && sm.facts.weakViaNets === 1 && part(sm, 'current').points === 0 && /zu schwachen Vias/.test(part(sm, 'current').detail) && sm.hints.some(h => /Via zu klein/.test(h)) && !sm.gates.some(g => /^Vias/.test(g.title)) && sm.reservations.some(x => /Vias zu schwach/.test(x)) && releaseState(small).verdict !== 'bestellfertig', `Via mit ${cap.toFixed(2)} A bei 0,9 A: beanstandet`)
   // gerechnete Stromverteilung geht vor der Abschätzung

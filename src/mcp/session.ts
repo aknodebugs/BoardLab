@@ -517,7 +517,7 @@ export class Session {
           ...(Number.isFinite(n.minWidth) ? { narrowest_mm: n.minWidth, narrowest_carries_a: +n.minCap.toFixed(2) } : {}),
           ...(n.flow ? { note: 'Strom je Bahnstück gerechnet (Verteilung über Flächen, Bahnen, Vias)' } : n.area ? { note: 'Leistungsfläche trägt den Strom; Bahnen/Vias nicht bewertet' } : {}),
           vias: n.viaSolved
-            ? { basis: 'Stromverteilung', weak: n.weakVias.length, ...(n.viaMax ? { max_a: +n.viaMax.amps.toFixed(3), max_carries_a: +n.viaMax.cap.toFixed(2) } : {}) }
+            ? { basis: n.viaNet ? 'Widerstandsnetz, ungünstigster Fall (Flächen geschätzt)' : 'Stromverteilung', weak: n.weakVias.length, ...(n.viaMax ? { max_a: +n.viaMax.amps.toFixed(3), max_carries_a: +n.viaMax.cap.toFixed(2) } : {}) }
             : { basis: 'ohne Stromverteilung: Abschätzung, Worst Case (voller Netzstrom je Via)', one_via_carries_a: Number.isFinite(n.viaCap) ? +n.viaCap.toFixed(2) : undefined, would_be_weak_alone: n.viaRisk.length, weak_even_as_group: n.weakVias.length }
         })),
         hint: 'Genaue Verteilung (Strom je Via, Wärme mit Lagen) rechnet „Strom & Wärme" in der App; weak_even_as_group: auch alle Vias im Umkreis von 2,5 mm zusammen tragen den Netzstrom nicht.'

@@ -11,7 +11,7 @@ import type { Tool } from '../geo'
 
 /** Via-Bewertung in Worten: mit Stromverteilung der tatsächliche Strom, sonst nur die Abschätzung (Worst Case) */
 function viaText(n: NetLoad): string {
-  if (n.viaSolved) return n.viaMax ? ` · Via max. ${fmt(n.viaMax.amps, 2)} A (trägt ${fmt(n.viaMax.cap, 1)} A)${n.weakVias.length ? `, ${n.weakVias.length} zu schwach` : ''} – aus der Stromverteilung` : ''
+  if (n.viaSolved) return n.viaMax ? ` · Via max. ${fmt(n.viaMax.amps, 2)} A (trägt ${fmt(n.viaMax.cap, 1)} A)${n.weakVias.length ? `, ${n.weakVias.length} zu schwach` : ''} – ${n.viaNet ? 'ungünstigster Fall, Flächen geschätzt' : 'aus der Stromverteilung'}` : ''
   const weak = n.weakVias.length ? ` · ${n.weakVias.length} Via${n.weakVias.length === 1 ? '' : 's'} zu schwach: auch der ganze Verbund trägt keine ${fmt(n.current, 1)} A` : ''
   const risk = n.viaRisk.length > n.weakVias.length ? ` · ohne Stromverteilung (Abschätzung, Worst Case): ${n.viaRisk.length - n.weakVias.length} Via${n.viaRisk.length - n.weakVias.length === 1 ? '' : 's'} trüge${n.viaRisk.length - n.weakVias.length === 1 ? '' : 'n'} einzeln nur ${fmt(n.viaCap, 1)} A – „Strom & Wärme" rechnen` : ''
   return weak + risk

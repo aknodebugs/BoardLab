@@ -111,14 +111,17 @@ function solve(board: Board, net: number, amps: number, cur: ReadonlyMap<number,
   for (const e of edges) if (e.r < 1e-9) par[find(e.a)] = find(e.b)
   const net2 = edges.filter(e => e.r >= 1e-9).map(e => ({ ...e, a: find(e.a), b: find(e.b) })).filter(e => e.a !== e.b)
   // gleiche Leistungsteile zwischen denselben Netzen liegen parallel (mehrere MOSFETs als Verpolschutz) und führen den Strom gemeinsam
-  const load: { at: number[]; a: number }[] = [], twins = new Map<string, { at: number[]; a: number }>()
+  const load: { at: number[]; a: number; /** Baustein, dessen Strom nur angenommen ist */ soft: boolean }[] = [], twins = new Map<string, typeof load[number]>()
   for (const [i, ns] of parts) {
     const f = board.footprints[i], a = carry(board, f, net, amps, cur), here = [...new Set(ns.map(find))]; if (a <= 0.01) continue
     const key = /^[QDLF]\d/i.test(f.ref) ? `${f.value}|${[...new Set(f.pads.map(p => p.net))].filter(n => n > 0).sort((x, y) => x - y).join()}` : f.ref + i, t = twins.get(key)
-    if (t) t.at = [...new Set([...t.at, ...here])]; else { const t = { at: here, a }; twins.set(key, t); load.push(t) }
+    if (t) t.at = [...new Set([...t.at, ...here])]; else { const t = { at: here, a, soft: /^U\d/i.test(f.ref) && a <= LOGIC + 1e-9 }; twins.set(key, t); load.push(t) }
   }
   if (load.length < 2) return null
-  const top = Math.max(...load.map(x => x.a)), feeds = load.filter(x => x.a >= 0.95 * top).slice(0, 4), out = new Map<number, number>()
+  // Führen die bekannten Teile den angegebenen Strom nicht, entnimmt oder speist ihn einer der Bausteine: dann jeder bis zum vollen Strom
+  const hard = load.filter(x => !x.soft).map(x => x.a).sort((a, b) => b - a)
+  if (hard.length < 2 || hard.slice(1).reduce((a, b) => a + b, 0) + LOGIC * (load.length - hard.length) < 0.95 * amps) for (const x of load) if (x.soft) x.a = amps
+  const top = Math.max(...load.map(x => x.a)), feeds = load.filter(x => x.a >= 0.95 * top).slice(0, 6), out = new Map<number, number>()
   for (const v of holes.keys()) out.set(owners[v].i, 0)
   for (const s of feeds) {
     const ground = new Set(s.at), id = new Map<number, number>(); for (const e of net2) for (const n of [e.a, e.b]) if (!ground.has(n) && !id.has(n)) id.set(n, id.size)
