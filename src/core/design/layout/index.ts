@@ -48,6 +48,8 @@ const boxTurn = (b: Box, k: number): Box => { const p = rotate({ x: b[0], y: b[1
 const PAIR_STRIP = 1.3
 /** Höhe des freien Streifens hinter einer Schraubklemme (mm), auch in cells.ts */
 export const LABEL_STRIP = 1.5
+/** Abstand neben einem Bedientaster (mm): 0,8 mm hoher Aufdruck und Luft zu beiden Seiten */
+const KEY_GAP = 1.7
 /** Platz hinter einer Stiftleiste für fünf Zeichen in 0,8 mm Schrift (mm) */
 const HEADER_STRIP = 3.4
 /** Kupferstreifen zwischen Steckerpads und Kante auf Platinen mit Armen (mm): 2,7 A bei 35 µm und 10 K brauchen 1,2 mm, dazu Abstände zu Pad und Kante */
@@ -189,19 +191,21 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     const rank = (c: typeof cells[number]) => { const f = board.footprints[c.root], v = f.value.toUpperCase(); return roles.parts.get(c.root)!.kind === 'led' ? 1000 : /RES|RST/.test(v) ? 0 : /BOOT|PROG/.test(v) ? 1 : 10 }
     const num = (c: typeof cells[number]) => Number(/\d+/.exec(board.footprints[c.root].ref)?.[0] ?? 0)
     const sorted = [...rowCells].sort((a, b) => rank(a) - rank(b) || num(a) - num(b))
+    // Neben einem Bedientaster (Wert „Taster START") bleibt eine Zeile für seinen Aufdruck: Hinter ihm sitzen Widerstand und Kondensator
+    const named = (c?: typeof cells[number]) => !!c && /^Taster \S/.test(board.footprints[c.root].value), after = (l: typeof cells, i: number) => named(l[i]) || named(l[i + 1]) ? KEY_GAP : 0.8
     const uOf = (c: typeof cells[number]) => unite(c.parts.flatMap(p => geo(p.fi)[p.d].rects.map(r => shiftBox(r, p.x, p.y))))
-    const rows: (typeof cells)[] = [], len = (l: typeof cells) => l.reduce((s, c) => { const u = uOf(c); return s + u[2] - u[0] + 0.8 }, -0.8)
+    const rows: (typeof cells)[] = [], len = (l: typeof cells) => l.reduce((s, c, i) => { const u = uOf(c); return s + u[2] - u[0] + (i < l.length - 1 ? after(l, i) : 0) }, 0)
     const btn = sorted.filter(c => rank(c) < 1000), led = sorted.filter(c => rank(c) >= 1000)
     if (btn.length && led.length && len(sorted) <= ROW_MAX) rows.push(sorted); else rows.push(...[btn, led].filter(l => l.length))
     for (const row of rows) {
       const parts: Placed[] = []
       let x = 0
       const same = new Map<string, number>(); for (const c of row) { const l = board.footprints[c.root].lib, u = uOf(c); same.set(l, Math.max(same.get(l) ?? 0, u[2] - u[0])) }
-      for (const c of row) {
+      for (const [i, c] of row.entries()) {
         const u = uOf(c), w = same.get(board.footprints[c.root].lib)!, bottom = Math.max(...geo(c.root)[c.parts[0].d].rects.map(r => r[3] + c.parts[0].y))
         const dx = x + (w - (u[2] - u[0])) / 2 - u[0]
         parts.push(...c.parts.map(p => ({ ...p, x: r3(p.x + dx), y: r3(p.y - bottom) })))
-        x += w + 0.8
+        x += w + after(row, i)
       }
       const want = row.map(c => o.edges?.[board.footprints[c.root].ref]).find(Boolean)
       items.push({ unit: makeUnit(roles.parts.get(row[0].root)!.group, parts, { edge: { front: 'bottom', sides: want ? [want] : connSides, inset: Math.max(0.6, margin > 1.5 ? margin : 0) } }), parts, refs: parts.map(p => board.footprints[p.fi].ref) })

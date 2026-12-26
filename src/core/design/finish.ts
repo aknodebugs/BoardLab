@@ -10,6 +10,7 @@ import { arrangeRefs, hideLabels, isRefText, textBox, type Box, type SideBox } f
 import { applyTestPoint, testPointPlan } from '../edit/testpoints'
 import { padOutline } from '../geom'
 import { GND_RE } from '../netNames'
+import { keyWord as keyWordOf, padWords, readAt } from './labels'
 import { labelVolts } from './netVolts'
 import { netVoltages } from '../review/voltages'
 import { boxInOutline, isConnector, mouthOf } from './place'
@@ -106,7 +107,7 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
   const volts = netVoltages(b)
   // Klemmen zuerst, Lötbrücken danach: Deren Aufdruck darf nicht neben einem Anschluss landen, zu dem er nicht gehört
   // Taster für Neustart und Programmieren: Wer die Platine in Betrieb nimmt, muss sie auseinanderhalten
-  const keyWord = (f: Footprint) => { if (!/^SW\d/.test(f.ref)) return ''; const n = f.pads.map(p => bare(b0.nets[p.net] ?? '')); return n.some(x => /(^|_)(EN|N?RST|RESET|RUN)$/.test(x)) ? 'RESET' : n.some(x => /(^|_)(BOOT0?|IO0|BOOTSEL)$/.test(x)) ? 'BOOT' : '' }
+  const keyWord = (f: Footprint) => keyWordOf(b0, f), words = padWords(b0, n => pinText(b0, n, volts)), own = (t: TextItem) => readAt(words, t)?.word === t.text
   const isJumper = (f: Footprint) => !!keyWord(f) || /SolderJumper/i.test(f.lib) || /^JP\d/.test(f.ref)
   for (const f of [...b0.footprints.filter(f => !isJumper(f)), ...b0.footprints.filter(isJumper)]) {
     const jumper = isJumper(f)
@@ -120,7 +121,7 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
         if (done) continue
         const q = textBox(text(w, { x: 0, y: 0 }, size, layer, rot)), hw = (q.maxX - q.minX) / 2, hh = (q.maxY - q.minY) / 2, up = s === 'top' || s === 'bottom'
         const at = up ? { x: c.x + slide * hw, y: s === 'top' ? box.minY - g - hh : box.maxY + g + hh } : { x: s === 'left' ? box.minX - g - hw : box.maxX + g + hw, y: c.y + slide * hh }
-        const t = text(w, at, size, layer, rot); if (!o2.free(textBox(t), f.ref) || o2.between(f.ref, box, textBox(t))) continue
+        const t = text(w, at, size, layer, rot); if ((words.some(x => x.word === w) && !own(t)) || !o2.free(textBox(t), f.ref) || o2.between(f.ref, box, textBox(t))) continue
         b = { ...b, texts: [...b.texts, t], edited: true }; ob.add(textBox(t)); done = true
       }
       if (done) rep.texts.push(`${f.ref}: ${w}`); else rep.missing.push(`${f.ref}: kein Platz für den Aufdruck „${w}"`)
@@ -142,13 +143,13 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
     const mouth = mouthOf(f), sides = (vertical ? ['right', 'left'] : ['top', 'bottom']).filter(s => s !== mouth)
     // Reihe für Reihe: erst alle Anschlüsse in einer Flucht, sonst jeder für sich etwas weiter weg, zuletzt auf der Rückseite
     const set = (names: typeof labels, size: number, s: string, gap: number, lay: string, ok: (x: Box) => boolean, upright = false): TextItem[] => {
-      const out: TextItem[] = [], own: Box[] = []
+      const out: TextItem[] = [], taken: Box[] = []
       for (const p of names) {
         const probe = textBox(text(p.t, { x: 0, y: 0 }, size, lay)), w = probe.maxX - probe.minX, h = probe.maxY - probe.minY
         const turn = vertical ? upright && w < pitch - 0.35 : w > pitch - 0.35, len = turn !== vertical ? w : h
         const at = vertical ? { x: s === 'right' ? box.maxX + gap + len / 2 : box.minX - gap - len / 2, y: p.at.y } : { x: p.at.x, y: s === 'top' ? box.minY - gap - len / 2 : box.maxY + gap + len / 2 }
         const t = text(p.t, at, size, lay, turn ? 90 : 0), x = textBox(t)
-        if (ok(x) && !own.some(q => hit(q, x, 0.1))) { out.push(t); own.push(x) }
+        if (ok(x) && own(t) && !taken.some(q => hit(q, x, 0.1))) { out.push(t); taken.push(x) }
       }
       return out
     }
@@ -172,7 +173,7 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
         const t = [1, 0.9, 0.8].flatMap(size => [0.3, 0.8, 1.4].flatMap(gap => [0, 90].map(rot => {
           const q = textBox(text(p.t, { x: 0, y: 0 }, size, layer, rot)), w = q.maxX - q.minX, h = q.maxY - q.minY
           return text(p.t, vertical ? { x: p.at.x, y: dir < 0 ? box.minY - gap - h / 2 : box.maxY + gap + h / 2 } : { x: dir < 0 ? box.minX - gap - w / 2 : box.maxX + gap + w / 2, y: p.at.y }, size, layer, rot)
-        }))).find(t => loose.free(textBox(t), f.ref) && !loose.between(f.ref, box, textBox(t)) && !best.some(o => hit(textBox(o), textBox(t), 0.1)))
+        }))).find(t => own(t) && loose.free(textBox(t), f.ref) && !loose.between(f.ref, box, textBox(t)) && !best.some(o => hit(textBox(o), textBox(t), 0.1)))
         if (t) { best = [...best, t]; ends.add(p) }
       }
     }
@@ -183,14 +184,22 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
       const open = labels.filter(p => !has(p))
       let other: TextItem[] = []
       for (const need of [labels, open]) if (other.length < need.length && (need === labels || other.length < labels.length)) for (const size of [1, 0.8]) for (const s of vertical ? ['right', 'left'] : ['top', 'bottom']) for (const gap of [0.5, 1.2]) if (other.length < need.length) {
-        const own: Box[] = [], got = need.flatMap(p => {
+        const taken: Box[] = [], got = need.flatMap(p => {
           const probe = textBox(text(p.t, { x: 0, y: 0 }, size, lay)), w = probe.maxX - probe.minX, h = probe.maxY - probe.minY, turn = !vertical && w > pitch - 0.35, len = turn || vertical ? w : h
           const t = text(p.t, vertical ? { x: s === 'right' ? row.maxX + gap + len / 2 : row.minX - gap - len / 2, y: p.at.y } : { x: p.at.x, y: s === 'top' ? row.minY - gap - len / 2 : row.maxY + gap + len / 2 }, size, lay, turn ? 90 : 0)
           const x = textBox(t)
-          if (!o3.free(x, f.ref) || own.some(q => hit(q, x, 0.1))) return []
-          own.push(x); return [t]
+          if (!o3.free(x, f.ref) || !own(t) || taken.some(q => hit(q, x, 0.1))) return []
+          taken.push(x); return [t]
         })
         if (got.length > other.length) other = got
+      }
+      // einzelne weiter weg, z. B. hinter dem Führungsloch einer Lüfterleiste
+      for (const p of labels.filter(p => !has(p) && !other.some(t => t.text === p.t && Math.abs(vertical ? t.at.y - p.at.y : t.at.x - p.at.x) < 0.01))) {
+        const t = [2, 2.8, 3.6, 4.4].flatMap(gap => (vertical ? ['right', 'left'] : ['top', 'bottom']).flatMap(s => [0, 90].map(rot => {
+          const q = textBox(text(p.t, { x: 0, y: 0 }, 0.8, lay, rot)), hw = (q.maxX - q.minX) / 2, hh = (q.maxY - q.minY) / 2
+          return text(p.t, vertical ? { x: s === 'right' ? row.maxX + gap + hw : row.minX - gap - hw, y: p.at.y } : { x: p.at.x, y: s === 'top' ? row.minY - gap - hh : row.maxY + gap + hh }, 0.8, lay, rot)
+        }))).find(t => own(t) && o3.free(textBox(t), f.ref) && !other.some(o => hit(textBox(o), textBox(t), 0.1)))
+        if (t) other = [...other, t]
       }
       for (const t of other) rear.add(t.text)
       best = [...best, ...other]

@@ -35,6 +35,9 @@ export const SOLID_DRILL = 1.2
 
 /** Kleinste Pad-Teilung (mm), ab der ein Teil ohne Transistor-Bezeichner als Schalter einer Leistungsfläche gilt (Richtwert) */
 export const STAGE_PITCH = 1
+/** Ab so vielen Minus-Schaltern sitzt die Freilaufdiode zwischen Klemme und Schalter statt neben der Klemme: Die Reihe bestimmt dann die Breite der Platine */
+export const FLY_OVER = 5
+const flyOver = (st: PowerStage) => st.side === 'low' && st.channels.length >= FLY_OVER
 const padPitch = (f: Footprint) => {
   let d = Infinity
   for (let i = 0; i < f.pads.length; i++) for (let j = i + 1; j < f.pads.length; j++) { const e = Math.hypot(f.pads[i].at.x - f.pads[j].at.x, f.pads[i].at.y - f.pads[j].at.y); if (e > 0.05 && f.pads[i].num !== f.pads[j].num) d = Math.min(d, e) }
@@ -314,9 +317,15 @@ export function arrangePowerStage(board: Board, st: PowerStage, o: { gap?: numbe
     bestTurn([qi], () => { const o1 = padC([qi], n => n === ch.out), o2 = padC([qi], n => n !== ch.out); return o1 && o2 ? o1.y - o2.y : 0 })
     tb = boxU(tf)
     const tp = padC(tf, n => n === ch.out)!, qp = padC([qi], n => n === ch.out)!, qb = footprintBox(b.footprints[qi])
-    shift([qi], { x: tp.x - qp.x, y: tb[1] - tight - qb[3] })
-    const di = st.fly?.[k] ? fi(st.fly[k]!) : -1
-    if (di >= 0) beside(di, tf, ch.out)
+    const di = st.fly?.[k] ? fi(st.fly[k]!) : -1, over = di >= 0 && flyOver(st)
+    let top = tb[1] - tight
+    if (over) {
+      // quer über den beiden Stiften: Ausgang über Ausgang, Plus über Plus
+      bestTurn([di], () => { const p1 = padC([di], n => n === ch.out), p2 = padC([di], n => n !== ch.out), t2 = padC(tf, n => n === st.bus); return p1 && p2 && t2 ? (p1.x - p2.x) * Math.sign(tp.x - t2.x) : 0 })
+      const d = footprintBox(b.footprints[di]); shift([di], { x: (tb[0] + tb[2]) / 2 - (d[0] + d[2]) / 2, y: top - d[3] }); top -= d[3] - d[1] + 0.6
+    }
+    shift([qi], { x: tp.x - qp.x, y: top - qb[3] })
+    if (di >= 0 && !over) beside(di, tf, ch.out)
     cols.push({ fis: [...tf, qi, ...(di >= 0 ? [di] : [])], k })
   })
   const inF = fisOf(st.input)
@@ -430,6 +439,11 @@ export function powerCopper(board: Board, st: PowerStage): Board {
     // so breit wie die Spalte des Kanals: Die Fläche ist zugleich Kühlfläche des Schalters (Kühlfahne = Ausgang)
     const u = unite([...g.chOutQ[k], ...g.chOutT[k], ...g.chOutD[k]]), col = g.chCol[k]
     pours.push(mk('F.Cu', c.out, boxCorners([Math.min(u[0] - 0.4, col[0] + 0.2), u[1], Math.max(u[2] + 0.4, col[2] - 0.2), u[3] + 0.3]), 12))
+  })
+  // Freilaufdiode über der Klemme: Plus-Pad und Plus-Stift als eine Fläche, sonst schlösse die Ausgangsfläche das Pad ein
+  if (flyOver(st)) st.channels.forEach((c, k) => {
+    const d = b.footprints.find(f => f.ref === st.fly?.[k]), p = d?.pads.filter(p => p.net === st.bus).map(p => boxOfPts(padPoly(p).map(g.toL))) ?? []
+    if (p.length) { const u = unite(p), v = unite([...p, ...g.chBus[k]]); pours.push(mk('F.Cu', st.bus, boxCorners([Math.min(u[0], v[0]) - 0.2, u[1] - 0.2, v[2] + 0.2, v[3] + 0.3]), 13)) }
   })
   const vias: Via[] = []
   /** Verbindungs-Vias im Rechteck a (Netz net), von der Mitte nach außen; n: nötige Zahl, höchstens das Doppelte wird gesetzt */

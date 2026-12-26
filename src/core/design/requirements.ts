@@ -680,7 +680,10 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   const head = words.slice(0, Math.min(4, cut > 0 ? cut : 4)).join(' ').replace(/\s+(?:an|am|auf|in|im|bei|über|per|via|zur?|zum|von|vom|bis|at|on)$/i, '')
   // „Eine Steuerung für mein Garagentor": „Steuerung" allein sagt auf dem Bestückungsdruck nichts
   const goal = /^(?:steuerung|platine|board|schaltung|gerät|regelung|modul|leiterplatte)$/i.test(head) ? /\sfür\s+(?:(?:meine?[nmrs]?|die|das|den|der|eine?[nmrs]?|unsere?[nmrs]?)\s+)?([A-ZÄÖÜ][a-zäöüß-]{2,})/.exec(wanted)?.[1] : undefined
-  if (head) { r.name = (goal ? `${head} ${goal}` : head).slice(0, 40); known.add('name') }
+  // „Platine für 10 Meter WS2812 LED Streifen", „eine Platine mit Akku und Motor": Das Gerät steht erst hinter „für" oder „mit"
+  const vague = !goal && /^(?:eine?\s+)?(?:platine|board|pcb|schaltung|gerät|modul|leiterplatte|elektronik)$/i.test(head) ? /\s(?:für|mit|for|with)\s+(?:\d+(?:[.,]\d+)?\s*(?:m|meter|cm|x|×|stück)?\s+)?(?:(?:eine?[nmr]?|den|die|das|der|dem)\s+)?([\p{L}\d][^,.;:!?]*)/iu.exec(` ${wanted}`)?.[1].split(/\s(?:mit|with|für|for|an|auf|in|im|über|per|via|zum|zur|von)\s/i)[0].trim().split(/\s+/).slice(0, 4).join(' ').replace(/\s+(?:und|and|oder|\d+)$/i, '') : undefined
+  if (vague) { r.name = vague.replace(/^\p{Ll}/u, c => c.toUpperCase()).slice(0, 40); known.add('name') }
+  else if (head) { r.name = (goal ? `${head} ${goal}` : head).slice(0, 40); known.add('name') }
 
   // Mikrocontroller
   if (/ohne\s+(mikro)?controller|ohne\s+(mcu|prozessor|µc)|kein(en)?\s+(mikro)?(controller|prozessor|mcu|µc)|rein(e)?\s+hardware|nur\s+hardware|without\s+(an?\s+)?(mcu|micro-?controller|processor)|no\s+(mcu|micro-?controller|processor)/.test(t)) { r.mcu = 'none'; known.add('mcu') }

@@ -186,11 +186,11 @@ export function pwrledBlock(): CircuitBlock {
 }
 
 /** Taster gegen Masse mit 10 kΩ Pull-up und 100 nF (Entprellung ≈ 1 ms). */
-export function buttonBlock(): CircuitBlock {
+export function buttonBlock(word = ''): CircuitBlock {
   return {
     id: 'button', title: 'Taster (Bedienung)', descr: 'Taster gegen Masse, 10 kΩ nach 3,3 V und 100 nF zum Entprellen; gedrückt = Low.',
     parts: [
-      { key: 'SW', symbol: 'Switch:SW_Push', value: 'Taster', footprint: 'Button_Switch_SMD:SW_SPST_B3U-1000P', lcsc: 'C231329', at: [0, 0], board: [0, 0, 0] },
+      { key: 'SW', symbol: 'Switch:SW_Push', value: word ? `Taster ${word}` : 'Taster', footprint: 'Button_Switch_SMD:SW_SPST_B3U-1000P', lcsc: 'C231329', at: [0, 0], board: [0, 0, 0] },
       { key: 'R', symbol: 'Device:R', value: '10k', footprint: R, lcsc: 'C25804', at: [-6, -4], rot: 90, board: [-3.6, 0, 90] },
       { key: 'C', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [6, 4], board: [3.6, 0, 90] }
     ],

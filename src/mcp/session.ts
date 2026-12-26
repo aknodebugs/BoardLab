@@ -15,7 +15,7 @@ const PROG_TEXT: Record<ControllerSpec['prog'], string> = {
   swd: 'SWD-Stiftleiste (ST-LINK oder anderes SWD-Programmiergerät)',
   isp: 'ISP-Stecker 2×3 (Programmer, z. B. USBasp); serieller Bootloader nur, wenn er vorher aufgespielt wurde'
 }
-import { decisionText, planDesign, type DesignPlan } from '../core/design/plan'
+import { decisionText, planDesign, sizeNote, type DesignPlan } from '../core/design/plan'
 import { DT_MAX, GATE_DRIVER, HIGHSIDE_PWM_VMAX, HIGHSIDE_VMAX, HIGHSIDE_VMIN, highSideDesign, highSideMaxAmps, PFET, pfetRth } from '../core/design/loads'
 import { applySuggestions, fmtCost, resolvePick, suggest } from '../core/design/suggest'
 import { ASK_MAX, briefing, catalogAnswer, fixedAssumptions, orderAssumptions, openFromAnswers, knownAfter, leavesOpen, stopped, runtimeText, suggestionFor, unknownQuestion, countQuestion, wantsFromAnswers, solvedBy, wantsAuto, type Assumption, type Briefing, type DesignQuestion } from '../core/design/questions'
@@ -1766,7 +1766,7 @@ export class Session {
     return {
       name: this.need().name, parts: this.need().footprints.filter(f => f.ref).length,
       blocks: plan.blocks.map(b => b.block.title), schematic_warnings: built.issues.filter(i => i.level !== 'error').map(i => i.text),
-      board: { width: placed.width, height: placed.height, layers: this.need().copperLayers.length }, edges: placed.edges,
+      board: { width: placed.width, height: placed.height, layers: this.need().copperLayers.length, note: sizeNote(plan, placed.width, placed.height) }, edges: placed.edges,
       ...(routed ? { routing: { open_after: routed.open_after, still_open: routed.still_open, seconds: routed.seconds } } : {}),
       ...(done ? { finish: { ...done, ...(done.missing.length ? {} : { missing: undefined }) } } : {}),
       ...(powerRep ? { power: powerRep } : {}),

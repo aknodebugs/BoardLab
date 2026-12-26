@@ -17,6 +17,8 @@ import { supplyTree, type SupplyTree } from './supply'
 import { ipc2221Width } from '../checks'
 import { groupChoices, signalGroups, unitProblems, type PinUse } from './pinUnits'
 import { availableControllers, controllerById, type Controller, type PinCap } from './controllers'
+import { buttonWords } from './labels'
+import { FLY_OVER } from './powerStage'
 import { busProtectBlock, buttonBlock, inputBlock, inputFeedBlock, pickDivider, pickFuse, pickPtc, pickTvs, preampBlock, preampGain, protectBlock, PTC_MARGIN, ptcMax, pwrledBlock, signalBlock, signalSensitivity, smaBlock, surgeVolts, tvsBlock, vsenseBlock } from './extras'
 
 export interface PlannedBlock { block: CircuitBlock; rename: Record<string, string>; why: string }
@@ -165,6 +167,24 @@ export function fpArea(fp: string): number {
   if (h) return (2.54 * +h[1] + 0.5) * 3
   const s = FP_SIZE.find(([re]) => re.test(fp))
   return s ? s[1] * s[2] : 16
+}
+
+/** Platinenfläche je Bauteilfläche (Richtwert aus 31 gebauten Entwürfen: Mit 2,5 fielen sie im Mittel ein Fünftel kleiner aus als angekündigt) */
+const AREA_X = 2
+/** Breite der Klemmenreihe (mm, Richtwert): je Ausgang Klemme und Rand, dazu Einspeisung mit Schutzdiode und die Löcher in den Ecken. Erst ab FLY_OVER Ausgängen maßgebend, sonst 0 */
+function rowWidth(blocks: DesignPlan['blocks']): number {
+  const ch = blocks.filter(b => /^(lowside|highside)$/.test(b.block.id)); if (ch.length < FLY_OVER) return 0
+  const term = blocks.flatMap(b => b.block.parts).flatMap(p => { const m = /MKDS-(?:1,5|3)-(\d)-5\.08/.exec(p.footprint); return m ? [5.08 * +m[1] + 1] : [] }), w = Math.max(11.2, ...term)
+  return ch.reduce((s, b) => s + w + 1 + (b.block.id === 'highside' && b.block.parts.some(p => /^D/.test(p.key)) ? 3.8 : 0), 0) + w + 14 + 18
+}
+/** Nach dem Bau: Weicht die Platine deutlich (über 15 % und 10 mm) von der angekündigten Größe ab, wird es gesagt */
+export function sizeNote(plan: DesignPlan, w: number, h: number): string | undefined {
+  const { w: pw, h: ph } = plan.board; if (plan.req.board.w && plan.req.board.h) return undefined
+  const far = (a: number, b: number) => Math.abs(a - b) > Math.max(10, 0.15 * b), n = plan.blocks.filter(b => /^(lowside|highside|relay)$/.test(b.block.id)).length
+  // hochkant statt quer ist keine Abweichung
+  if (!(far(w, pw) || far(h, ph)) || !(far(h, pw) || far(w, ph))) return undefined
+  const more = w * h > pw * ph
+  return `Angekündigt waren etwa ${de(pw)} × ${de(ph)} mm (Schätzung), gebaut sind ${de(w)} × ${de(h)} mm – dem Nutzer nennen${more ? `${n > 3 ? `: Die Reihe der ${n} Ausgangsklemmen bestimmt die Breite` : ''}; muss sie kleiner sein, ein Maß vorgeben` : ''}.`
 }
 
 // ---------- Plan ----------
@@ -881,9 +901,10 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       risks: [other ? `Analogeingang des ${MC}: ${spec!.adc.text}. Der Teiler ist auf höchstens ${de(vAdc)} V am Pin bei ${de(vm * 1.15)} V ausgelegt.` : 'ADC1 nutzen – ADC2 ist bei aktivem WLAN nicht verfügbar.', `Der Teiler zieht dauerhaft rund ${de(vm / (dv.r1 + dv.r2) * 1e6, 0)} µA.`]
     })
   }
-  for (let k = 1; k <= (x.has('button') ? req.counts.button ?? 1 : 0); k++) {
-    add(buttonBlock(), `Taster ${k}`, { BTN: `BTN${k}` })
-    signals.push({ signal: `BTN${k}`, why: `Taster ${k}: gedrückt = Low (10 kΩ nach 3,3 V)`, need: 'in' })
+  const keys = buttonWords(req.summary, x.has('button') ? req.counts.button ?? 1 : 0)
+  for (let k = 1; k <= keys.length; k++) {
+    add(buttonBlock(keys[k - 1]), `Taster ${k}`, { BTN: `BTN${k}` })
+    signals.push({ signal: `BTN${k}`, why: `Taster ${keys[k - 1] === `T${k}` ? k : `${k} (${keys[k - 1]})`}: gedrückt = Low (10 kΩ nach 3,3 V)`, need: 'in' })
   }
   if (x.has('button')) decisions.push({ topic: 'Taster', choice: `${req.counts.button ?? 1} × Taster B3U-1000P gegen Masse mit 10 kΩ und 100 nF`, why: 'Bedienung vor Ort ohne App (Modus wechseln, quittieren, WLAN-Einrichtung starten). Der externe Pull-up hält den Pegel auch, wenn die Firmware den internen nicht einschaltet.', alternatives: ['Ohne Bauteile: interner Pull-up des ESP32 und Entprellung nur in Software', 'Drehgeber mit Taster für Menüs'], risks: ['Taster an die Platinenkante setzen, damit sie im Gehäuse erreichbar sind.'] })
   if (x.has('signal')) {
@@ -1198,9 +1219,12 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   // ----- Größe und Lagen -----
   const parts = blocks.flatMap(b => b.block.parts)
   const area = parts.reduce((s, p) => s + fpArea(p.footprint), 0)
-  const A = area * 2.5, aspect = 1.4
+  const A = area * AREA_X, aspect = 1.4
   const up5 = (v: number) => Math.ceil(v / 5) * 5
   let w = Math.max(30, up5(Math.sqrt(A * aspect) + 6)), h = Math.max(25, up5(A / Math.sqrt(A * aspect) + 6))
+  // Viele Lastausgänge: Ihre Klemmen stehen in einer Reihe an einer Kante, sie bestimmt die Breite – nicht die Fläche der Teile
+  const row = rowWidth(blocks), byRow = !req.board.w && row > w
+  if (byRow) w = up5(row)
   if (req.board.w) w = req.board.w
   if (req.board.h) h = req.board.h
   // Lastschalter und Verpolschutz sind Leistungsteile mit eigener Zone und kurzen Leitungen – sie zählen nicht zur Verdrahtungsdichte
@@ -1208,7 +1232,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   const layers: 2 | 4 = req.board.layers ?? (dense > 60 ? 4 : 2)
   decisions.push({
     topic: 'Platine', choice: `Startgröße ${de(w)} × ${de(h)} mm, ${layers} Lagen`,
-    why: `${parts.length} Bauteile mit rund ${Math.round(area)} mm² Fläche; × 2,5 für Abstände und Leitungen, Seitenverhältnis 1,4, auf 5 mm gerundet.` + (req.board.layers ? ' Lagenzahl wie gewünscht.' : layers === 2 ? ' Bis 60 Bauteile (ohne Lastschalter und Verpolschutz, die in einer eigenen Zone liegen) reichen 2 Lagen mit Massefläche unten.' : ' Über 60 Bauteile: 4 Lagen mit innerer Massefläche.'),
+    why: `${parts.length} Bauteile mit rund ${Math.round(area)} mm² Fläche; × ${de(AREA_X)} für Abstände und Leitungen, Seitenverhältnis 1,4, auf 5 mm gerundet.` + (byRow ? ` Die Breite gibt die Reihe der ${blocks.filter(b => /^(lowside|highside)$/.test(b.block.id)).length} Lastklemmen vor.` : '') + (req.board.layers ? ' Lagenzahl wie gewünscht.' : layers === 2 ? ' Bis 60 Bauteile (ohne Lastschalter und Verpolschutz, die in einer eigenen Zone liegen) reichen 2 Lagen mit Massefläche unten.' : ' Über 60 Bauteile: 4 Lagen mit innerer Massefläche.'),
     alternatives: [layers === 2 ? '4 Lagen mit durchgehender Masselage – bessere EMV, bei Prototypen etwa doppelter Preis' : '2 Lagen, wenn die Platine größer werden darf'],
     risks: ['Die Größe ist eine Schätzung; die automatische Platzierung passt sie an.']
   })
