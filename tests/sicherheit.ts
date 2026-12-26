@@ -92,4 +92,10 @@ console.log('6. Falsche Sperren und Fehldeutungen')
   for (const t of ['Aquarium: 2 Pumpen 12V 1A schalten, Wassertemperatur mit NTC 10k, OLED Anzeige, ESP32, 12V Netzteil', 'Gärschrank: Heizmatte 12V 3A schalten, Temperatur mit NTC 10k auf 28 Grad regeln, OLED, ESP32, 12V Netzteil']) { const p = plan(t); ok(!p.requirements.extras?.includes('env') && !p.coverage.open.some(o => /28 Grad/.test(o)), `kein BME280 neben dem NTC: ${t.slice(0, 11)}`) }
   ok(!!plan('Wetterstation mit OLED und ESP32, USB-C').requirements.extras?.includes('env'), 'Wetterstation behält den Klimasensor')
 }
+console.log('Motor über der Grenze: Weg nennt den Grund')
+{
+  const p = (volts: number, amps: number) => new Session().planDesign({ text: `Motorsteuerung ${volts} V ${amps} A`, functions: [{ kind: 'motor', count: 1, volts, amps }], approval: 'decide' } as never) as unknown as { main_missing?: { what: string; how: string }[] }
+  const g = p(24, 2).main_missing?.find(x => /Motorausgang/.test(x.what))
+  ok(!!g && /24 V und 2 A dauernd/.test(g.how) && /12-V-Motor/.test(g.how) && !/requirements/.test(g.how), `24 V, 2 A: ${g?.how}`); ok(!p(12, 2).main_missing && !p(24, 1.5).main_missing, '12 V 2 A und 24 V 1,5 A werden gebaut')
+}
 console.log(fails ? `${fails} Fehler` : 'sicherheit: alles bestanden'); process.exit(fails ? 1 : 0)
