@@ -22,6 +22,8 @@ export class FileStates {
   offer(path: string, at: Known | null) { this.offered.set(fileKey(path), at ?? { mtime: -1, size: -1, hash: '' }) }
   commit(path: string): boolean { const k = fileKey(path), o = this.offered.get(k); if (!o) return false; this.offered.delete(k); this.states.set(k, o); return true }
   known(at: { mtime: number; size: number }, data: string | Uint8Array): Known { return { ...at, hash: hashOf(data) } }
+  /** Steht in der Datei inzwischen etwas anderes, als zum Öffnen gelesen wurde? */
+  async stale(path: string): Promise<boolean> { const o = this.offered.get(fileKey(path)); return !!o && await this.differs(path, o) }
   withdraw(path: string) { this.offered.delete(fileKey(path)) }
   /** Vergleichsstand jetzt; null = keiner */
   at(path: string): Known | null { return this.states.get(fileKey(path)) ?? null }

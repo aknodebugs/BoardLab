@@ -24,7 +24,7 @@ import { SWAPS } from '../../net/gemeinsam'
 import { plainName } from '../../net/namen'
 import { pickedNow } from './picked'
 import { fromPeek, PeekGate, type PeekFrame } from './claudePeek'
-import { canSaveInPlace, onBackupTrouble, shelfDropSame, windowApi, beforeDrop, beforeList, beforeRead, type BeforeItem, attachProject, backupClear, backupPutAside, backupPutAsideStrict, onShelfChange, projectStamp, backupRead, backupWrite, backupWriteStrict, chatApi, droppedFiles, initialBoardFile, ipcMessage, onLiveRequest, onOwnRequest, type OwnDesk, openBoardFile, saveFile, saveProjectAs, saveProjectFile, shelfAdd, shelfDrop, shelfList, shelfRead, type ShelfItem, updateApi, viewApi, type Backup, type OpenedFile, type ProjectLock } from './platform'
+import { canSaveInPlace, onSaveAsks, readAgain, onBackupTrouble, shelfDropSame, windowApi, beforeDrop, beforeList, beforeRead, type BeforeItem, attachProject, backupClear, backupPutAside, backupPutAsideStrict, onShelfChange, projectStamp, backupRead, backupWrite, backupWriteStrict, chatApi, droppedFiles, initialBoardFile, ipcMessage, onLiveRequest, onOwnRequest, type OwnDesk, openBoardFile, saveFile, saveProjectAs, saveProjectFile, shelfAdd, shelfDrop, shelfList, shelfRead, type ShelfItem, updateApi, viewApi, type Backup, type OpenedFile, type ProjectLock } from './platform'
 import { givenBoards, replacesProject } from '../../assistant/entwurf'
 import { version as APP_VERSION } from '../../../package.json'
 import { UpdateChip, UpdateDialog } from './updateDialog'
@@ -160,6 +160,8 @@ export function App() {
   const showBoard = useCallback((_why: Left | 'gleich', b: Board | null) => putBoard(b), [])
   /** Versorgt das offene Projekt, bevor ein anderes an seine Stelle tritt; ports weiter unten */
   const ports = useRef<Ports>()
+  /** die offene Frage „Änderungen speichern?" */
+  const askedRef = useRef<{ say: (a: Answer) => void } | null>(null)
   const [leaving] = useState(() => new Leaving(new Proxy({} as Ports, { get: (_t, k) => (...a: unknown[]) => (ports.current as unknown as Record<string | symbol, (...a: unknown[]) => unknown>)[k](...a) })))
   const [error, setError] = useState('')
   const [tab, setTabRaw] = useState<Tab>('view')
@@ -220,6 +222,12 @@ export function App() {
   ctx.current = { tab, board: !!board, lib: libOpen, help: help !== null }
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
+      // Die Frage nach dem Speichern steht über allem
+      if (askedRef.current) {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); askedRef.current.say('stay') }
+        else if (e.key === 'F1' || (e.ctrlKey || e.metaKey) && /^[kfs]$/i.test(e.key)) { e.preventDefault(); e.stopPropagation() }
+        return
+      }
       if (e.key === 'F1') {
         e.preventDefault(); e.stopPropagation()
         const c = ctx.current
@@ -398,6 +406,8 @@ export function App() {
   useEffect(() => onBackupTrouble(setUnsafe), [])
   /** docSeq der Demo-Platine eines laufenden Tutorials: die Demo wird nicht gesichert (der Platz gehört der echten Arbeit) */
   const tourDemoDoc = useRef<number | null>(null)
+  /** sichtbar „Speichert …": das direkte Schreiben dauert (Netzlaufwerk) oder ein weiterer Wunsch ist vorgemerkt */
+  const [saveBusy, setSaveBusy] = useState(false)
   /** Strg+S ist gedrückt, das Speichern beginnt gleich */
   const savePending = useRef(false)
   /** Datei des offenen Projekts (nur Desktop): dorthin schreibt Strg+S ohne Dialog. null: importiert, neu, Demo, Sicherung */
@@ -421,7 +431,7 @@ export function App() {
     const n = ++attachSeq.current
     docSeq.current++
     filePathRef.current = path
-    setFilePath(path); setLock(null); setLockHidden(false); lockConfirmed.current = false
+    setFilePath(path); setLock(null); setLockHidden(false); lockConfirmed.current = false; setSaveBusy(false)
     void (back ? back.then(k => attachProject(path, k)) : attachProject(path, undefined, opened)).then(l => { if (attachSeq.current === n) setLock(l) })
   }, [])
   /**
@@ -472,6 +482,7 @@ export function App() {
   /** Platinendatei öffnen (Dialog, Ablegen, Startdatei): im Hintergrund lesen, bei mehreren Platinen fragen, dann zeigen */
   /** Frage „Speichern / Nicht speichern / Abbrechen", bevor das offene Projekt einem anderen weicht (verlassen.ts) */
   const [asked, setAsked] = useState<{ name: string; trouble: Trouble; way: Way; say: (a: Answer) => void } | null>(null)
+  askedRef.current = asked
   const saveRef = useRef<() => Promise<boolean>>(async () => false), goBackRef = useRef<() => void>(() => undefined)
   const load = useCallback(async (f: OpenedFile, base?: string | null, way: Way = 'oeffnen') => {
     const n = ++openSeq.current, mine = () => openSeq.current === n, step = (s: 'lesen' | 'bauen') => setLoading({ name: f.name, size: f.bytes.length, step: s })
@@ -489,8 +500,15 @@ export function App() {
       if (!mine() || !('board' in r)) return
       // Der Aufbau der Ansicht läuft im Fenster selbst: Die Anzeige muss vorher stehen
       step('bauen'); await painted()
-      const left = await leaving.leave(way)
-      if (!left || !mine()) return
+      let left: Left | null
+      for (;;) {
+        left = await leaving.leave(way)
+        if (!left || !mine()) return
+        // Gelesen wurde vor der Frage. „Speichern" schreibt vielleicht in genau diese Datei, auch unter anderer Schreibweise des Pfads
+        const at = f.path ?? base, now = at && /\.boardlab$/i.test(at) ? await readAgain(at) : null
+        if (!mine()) return
+        if (now) { step('lesen'); r = await readImport({ ...f, bytes: now.bytes }); if (!mine() || !('board' in r)) return; await painted() } else if (leaving.ready()) break
+      }
       show(left, r.board, undefined, f.path, base); await painted()
       const big = importNotes(r.board.warnings).filter(x => x.level === 'wichtig').length
       notifyRef.current(`„${r.board.name}“ geöffnet${big ? ` – ${big === 1 ? 'ein wichtiger Hinweis' : `${big} wichtige Hinweise`} zum Import im Schritt „Ansicht“` : ''}`, big ? 'info' : 'ok')
@@ -1089,44 +1107,45 @@ export function App() {
    * mit Dialog. Eine Bibliotheks-Vorschau gehört nicht zur Datei des geparkten Projekts – sie fragt immer.
    */
   /**
-   * Laufende Speichervorgänge. direct: es wird gerade ohne Dialog in die Projektdatei geschrieben. dialog: ein
-   * Speichern-Dialog ist offen. again: während des direkten Schreibens kam ein weiterer Speicherwunsch – er wird
+   * Laufende Speichervorgänge. direct, dialog, open: Kennung (docSeq) des Projekts, das gerade geschrieben wird – hängt sein Laufwerk, darf
+   * das ein danach geöffnetes nicht aufhalten; -1 = keins. direct: ohne Dialog in die Projektdatei. dialog, since: über „Speichern unter …".
+   * asks: Ein Fenster des Hauptprozesses steht vor dem Nutzer. again: während des direkten Schreibens kam ein weiterer Speicherwunsch – er wird
    * danach mit dem dann aktuellen Stand nachgeholt. seq/cleanSeq: Reihenfolge, damit ein älterer, später fertiger
    * Vorgang den Stand eines neueren nicht als „gespeichert" überschreibt.
    */
-  const saveRun = useRef({ direct: false, dialog: false, again: false, seq: 0, cleanSeq: 0 })
-  /** sichtbar „Speichert …": das direkte Schreiben dauert (Netzlaufwerk) oder ein weiterer Wunsch ist vorgemerkt */
-  const [saveBusy, setSaveBusy] = useState(false)
+  const saveRun = useRef({ direct: -1, dialog: -1, since: 0, asks: false, open: [] as number[], again: false, seq: 0, cleanSeq: 0 })
+  useEffect(() => onSaveAsks(on => { saveRun.current.asks = on }), [])
   const saveAgain = useRef<(saved: Board) => void>(() => undefined)
-  const saveAsRef = useRef<(name: string) => void>(() => undefined), reloadRef = useRef<(f: OpenedFile) => void>(() => undefined)
-  const saveBoard = useCallback(async (as?: boolean, name?: string): Promise<boolean> => {
+  const saveAsRef = useRef<(name: string) => Promise<boolean>>(async () => false), reloadRef = useRef<(f: OpenedFile) => void>(() => undefined)
+  const saveOnce = useCallback(async (as?: boolean, name?: string): Promise<boolean> => {
     // Gespeichert wird immer der echte Stand – dann soll er auch zu sehen sein
     endPeek.current()
     if (!board || board === stand.current) return false
-    const S = saveRun.current
+    // Welches Dokument gespeichert wird: Nach dem Warten (Dialog, Netzlaufwerk) kann ein anderes offen sein
+    const S = saveRun.current, doc = docSeq.current
     const direct = !preview && as !== true && !!filePath
     // Ein offener Dialog hängt am Fenster – weitere Wünsche (Tastenwiederholung, Befehlspalette) wären nur ein zweiter Dialog
-    if (S.dialog) return false
+    // (nach der Auswahl darf es ein zweiter sein: Vielleicht hängt das gewählte Laufwerk)
+    if (S.dialog === doc && (S.asks || Date.now() - S.since < 1000)) return false
     // Schreibt gerade einer in die Projektdatei (langsames oder hängendes Netzlaufwerk): vormerken statt verwerfen.
     // „Speichern unter …" wartet nicht darauf – es ist der Ausweg an einen anderen Ort.
-    if (direct && S.direct) { S.again = true; setSaveBusy(true); return false }
+    if (direct && S.direct === doc) { S.again = true; setSaveBusy(true); return false }
     if (direct && lock && !lockConfirmed.current) {
       if (!window.confirm(lockText(lock) + '\n\nTrotzdem jetzt speichern?')) return false
       lockConfirmed.current = true
     }
     const text = projectText(board, APP_VERSION)
     const base = boardName(board.name) + '.boardlab'
-    // Welches Dokument gespeichert wird: Nach dem Warten (Dialog, Netzlaufwerk) kann ein anderes offen sein
-    const doc = docSeq.current, n = ++S.seq
-    let busy = 0, saved = false, after: (() => void) | null = null
-    if (direct) { S.direct = true; busy = window.setTimeout(() => setSaveBusy(true), 400) } else S.dialog = true
+    const n = ++S.seq
+    let busy = 0, own = true, saved = false, after: (() => boolean | Promise<boolean>) | null = null
+    if (direct) { S.direct = doc; S.again = false; busy = window.setTimeout(() => { if (docSeq.current === doc) setSaveBusy(true) }, 400) } else { S.dialog = doc; S.since = Date.now() }
     try {
       if (preview) saved = !!await saveFile(base, text)
       else if (direct) {
         const r = await saveProjectFile(filePath, text)
         saved = r === true
         // die Datei hat inzwischen ein anderes Programm geändert, und der Nutzer hat entschieden
-        if (typeof r === 'object' && docSeq.current === doc) { S.again = false; after = 'copy' in r ? () => saveAsRef.current(filePath.replace(/(\.boardlab)?$/i, ' (Kopie).boardlab')) : () => reloadRef.current(r.reload) }
+        if (typeof r === 'object' && docSeq.current === doc) { S.again = false; after = 'copy' in r ? () => saveAsRef.current(filePath.replace(/(\.boardlab)?$/i, ' (Kopie).boardlab')) : () => { reloadRef.current(r.reload); return false } }
       }
       else {
         // Hat jemand anderes die Datei offen, schlägt der Dialog eine Kopie daneben vor – nicht die gesperrte Datei selbst
@@ -1146,10 +1165,10 @@ export function App() {
         }
       }
     } catch (e) { setError('Speichern fehlgeschlagen: ' + ipcMessage(e) + (direct ? ' – „Speichern unter …" sichert an einen anderen Ort.' : '')) }
-    finally { if (direct) { S.direct = false; window.clearTimeout(busy); setSaveBusy(false) } else S.dialog = false }
-    if (after) { after(); return false }
-    const again = direct && S.again
-    if (direct) S.again = false
+    finally { if (direct) { own = S.direct === doc; window.clearTimeout(busy); if (own) { S.direct = -1; setSaveBusy(false) } } else if (S.dialog === doc) S.dialog = -1 }
+    if (after) return await after()
+    const again = direct && own && S.again
+    if (direct && own) S.again = false
     // Abgebrochen, fehlgeschlagen oder inzwischen ein anderes Dokument offen: dessen Zustand bleibt, wie er ist
     if (!saved || docSeq.current !== doc) return false
     notify('Gespeichert')
@@ -1169,9 +1188,13 @@ export function App() {
     if (again) saveAgain.current(board)
     return true
   }, [board, preview, filePath, lock, projectText])
+  const saveBoard = useCallback(async (as?: boolean, name?: string): Promise<boolean> => {
+    const l = saveRun.current.open, doc = docSeq.current; l.push(doc)
+    try { return await saveOnce(as, name) } finally { l.splice(l.indexOf(doc), 1) }
+  }, [saveOnce])
   const saveNow = useCallback(() => void saveBoard(), [saveBoard])
   const saveAsNow = useCallback(() => void saveBoard(true), [saveBoard])
-  saveAsRef.current = n => void saveBoard(true, n)
+  saveAsRef.current = n => saveBoard(true, n)
   reloadRef.current = f => void load(f, undefined, 'neuladen')
   saveRef.current = () => saveBoard()
   saveKey.current = as => { if (board) void saveBoard(as) }
@@ -1252,13 +1275,24 @@ export function App() {
     settle: async () => {
       // Ein eben gedrücktes Strg+S ist vielleicht noch unterwegs
       await new Promise(r => window.setTimeout(r, 100))
-      for (const t = Date.now(); saveRun.current.direct || savePending.current; await new Promise(r => window.setTimeout(r, 40))) if (Date.now() - t > 5000) return false
+      for (const t = Date.now(); savePending.current || saveRun.current.open.includes(docSeq.current) && !saveRun.current.asks; await new Promise(r => window.setTimeout(r, 40))) if (Date.now() - t > 5000) return false
       await new Promise(r => window.setTimeout(r, 20)); return true
     },
     // hinter einer Bibliotheks-Vorschau geparkt: erst zeigen, worum es geht
     front: async () => { if (liveRef.current.preview) { goBackRef.current(); await painted() } },
-    ask: (b, trouble, way) => { setLoading(null); return new Promise<Answer>(say => setAsked({ name: b.name, trouble, way, say })).finally(() => setAsked(null)) },
-    save: () => saveRef.current(),
+    ask: (b, trouble, way) => {
+      setLoading(null); let t = 0; const doc = docSeq.current
+      return new Promise<Answer>(say => {
+        setAsked({ name: b.name, trouble, way, say })
+        // Kommt das hängende Schreiben zurück, während die Frage noch dasteht, ist sie erledigt (oder es wird neu gefragt)
+        if (trouble === 'haengt') t = window.setInterval(() => { if (docSeq.current === doc && !savePending.current && !saveRun.current.open.includes(doc)) say('save') }, 200)
+      }).finally(() => { window.clearInterval(t); setAsked(null) })
+    },
+    save: async () => {
+      const S = saveRun.current, doc = docSeq.current, run = saveRef.current(); let over = false; void run.finally(() => { over = true }).catch(() => undefined)
+      for (let t = Date.now(); !over; await new Promise(r => window.setTimeout(r, 40))) { if (S.asks || docSeq.current !== doc) t = Date.now(); else if (Date.now() - t > 5000) return 'haengt' }
+      return run
+    },
     shelve: async (b, unwanted) => {
       const M = claudeOnly.current, pure = !!M && M.doc === docSeq.current && M.last === rootOf(b)
       const out = await shelfAdd(b.name, projectText(b), pure, unwanted); setShelved(await shelfList())

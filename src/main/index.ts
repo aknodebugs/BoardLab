@@ -169,6 +169,7 @@ ipcMain.handle('board:pick', async () => {
   return readBoardFile(r.filePaths[0])
 })
 ipcMain.handle('board:read', async (_e, path: unknown) => knownMate(settingsFile, path) && existsSync(path) ? readBoardFile(path) : null)
+ipcMain.handle('board:again', async (_e, path: unknown) => typeof path === 'string' && openedBoards.has(fileKey(path)) && await fileStates.stale(path) ? readBoard(path) : null)
 ipcMain.handle('board:initial', async () => {
   if (!initialFile) return null
   const b = await readBoard(initialFile)
@@ -193,6 +194,21 @@ const lockOwner = (): LockOwner => {
   }
   return owner
 }
+/** Projektdateien, in die gerade geschrieben wird */
+const writing = new Map<string, number>()
+/** zählt jedes Mal hoch, wenn im Fenster ein anderes Projekt oder eine andere Datei steht */
+let attachments = 0
+async function writeProject(path: string, text: string) {
+  const k = fileKey(path), at = attachments; writing.set(k, (writing.get(k) ?? 0) + 1)
+  try { await writeAtomic(path, text) } finally { const n = writing.get(k)! - 1; if (n) writing.set(k, n); else writing.delete(k) }
+  // Kam das Schreiben erst zurück, als schon etwas anderes offen war (vielleicht dieselbe Datei mit dem alten Inhalt), kennt das Fenster den neuen Stand nicht
+  if (at === attachments) await fileStates.wrote(path, text)
+}
+/** Solange ein Fenster vor dem Nutzer steht, gilt das Speichern in der Oberfläche nicht als hängend */
+const asks = async <T>(p: Promise<T>): Promise<T> => {
+  const tell = (on: boolean) => { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('project:asks', on) }
+  tell(true); try { return await p } finally { tell(false) }
+}
 /** Projektdatei, deren Sperre gerade uns gehört */
 let lockedFile: string | null = null
 /** Datei, deren Sperre gerade angelegt wird – beim Beenden mit freizugeben, falls das Anlegen noch durchkam */
@@ -212,7 +228,8 @@ let refreshing: string | null = null
 let quitting = false
 /** Eigene Sperre freigeben, synchron – nur beim Beenden und Schließen des Fensters. Fehler (Netz weg) gehen still durch. */
 function unlockProjectSync() {
-  const files = [lockedFile, pendingLock, refreshing]
+  // Kommt gerade ein Schreiben in die Datei nicht zurück, hinge hier das ganze Programm mit: Die Sperre bleibt liegen und veraltet
+  const files = [lockedFile, pendingLock, refreshing].filter(f => !f || !writing.has(fileKey(f)))
   lockedFile = null
   for (const f of files) if (f) try { releaseLockSync(f, lockOwner()) } catch { /* bleibt liegen und veraltet */ }
 }
@@ -272,6 +289,7 @@ process.on('exit', quitUnlock)
 /** Die Oberfläche hat ein Projekt übernommen: mit bekanntem Pfad sperren, sonst (Import, neu, Demo) eigene Sperre freigeben */
 ipcMain.handle('project:stamp', (_e, path: unknown) => knownProject(path) ? fileStates.at(path) : null)
 ipcMain.handle('project:attach', async (_e, path: unknown, back?: unknown, opened?: unknown) => {
+  attachments++
   // eben geöffnet und ins Fenster übernommen (readBoard, claudeFiles.offer); nicht bei Strg+Z oder „Speichern unter …"
   if (opened === true && typeof path === 'string' && fileStates.commit(path)) rememberProject(path)
   // Strg+Z über einen Projektwechsel: Es zählt, was dieses Projekt von der Datei kannte, nicht eine inzwischen geöffnete andere Fassung
@@ -290,14 +308,14 @@ ipcMain.handle('project:save', async (_e, path: unknown, content: string) => {
       message: `„${basename(path)}" wurde um ${when.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} von einem anderen Programm gespeichert, zum Beispiel von Claude.`,
       detail: 'Dieses Fenster kennt den neuen Stand der Datei nicht.\n\n„Als Kopie speichern" behält beide Stände. „Neu laden" zeigt den Stand der Datei; deine nicht gespeicherten Änderungen hier kommen in die Ablage. „Überschreiben" verwirft, was das andere Programm gespeichert hat.'
     }
-    const box = await (mainWin ? dialog.showMessageBox(mainWin, opts) : dialog.showMessageBox(opts))
+    const box = await asks(mainWin ? dialog.showMessageBox(mainWin, opts) : dialog.showMessageBox(opts))
     if (box.response === 0) return { copy: true }
     if (box.response === 1) return { reload: await readBoard(path) }
     if (box.response !== 2) return false
   }
   // writeAtomic reiht mehrere Speichervorgänge derselben Datei hintereinander (schnelles Strg+S)
   const text = '\ufeff' + String(content)
-  await writeAtomic(path, text); await fileStates.wrote(path, text)
+  await writeProject(path, text)
   // nicht abwarten: Das Speichern ist fertig, die Sperre ist nur ein Hinweis
   void touchLock(path).catch(() => {})
   return true
@@ -331,10 +349,10 @@ const claudeFiles: ProjectFiles = {
 }
 const lockTime = (l: LockInfo) => new Date(l.opened ?? l.since).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })
 ipcMain.handle('project:saveAs', async (_e, name: string, content: string) => {
-  const r = await saveDialog({
+  const r = await asks(saveDialog({
     title: 'Projekt speichern unter', defaultPath: String(name),
     filters: [{ name: 'BoardLab-Projekt', extensions: ['boardlab'] }, { name: 'Alle Dateien', extensions: ['*'] }]
-  })
+  }))
   if (r.canceled || !r.filePath) return null
   // Das gewählte Ziel hat jemand anderes offen: nicht still überschreiben (der Dialog fragt nur, ob die Datei ersetzt werden soll)
   const other = await foreignLock(r.filePath, lockOwner()).catch(() => null)
@@ -344,11 +362,11 @@ ipcMain.handle('project:saveAs', async (_e, name: string, content: string) => {
       message: `„${basename(r.filePath)}" ist seit ${lockTime(other)} auf ${other.host}${other.user ? ` (${other.user})` : ''} geöffnet.`,
       detail: 'Wenn du jetzt dorthin speicherst, überschreibst du den Stand des anderen – und wer zuletzt speichert, gewinnt. Mit „Abbrechen" bleibt die Datei unberührt; wähle dann „Speichern unter …" mit einem anderen Namen.'
     }
-    const box = await (mainWin ? dialog.showMessageBox(mainWin, opts) : dialog.showMessageBox(opts))
+    const box = await asks(mainWin ? dialog.showMessageBox(mainWin, opts) : dialog.showMessageBox(opts))
     if (box.response !== 0) return null
   }
   const text = '\ufeff' + String(content)
-  await writeAtomic(r.filePath, text); await fileStates.wrote(r.filePath, text)
+  await writeProject(r.filePath, text)
   projectFiles.add(fileKey(r.filePath))
   // Gehört das Projekt inzwischen nicht mehr zu dieser Datei (in der Oberfläche gewechselt), ordnet sie mit attach neu zu
   attachedFile = r.filePath

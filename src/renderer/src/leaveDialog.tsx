@@ -12,7 +12,7 @@ export function LeaveDialog({ name, shelf, trouble, closing, say }: { name: stri
       {trouble === 'haengt' && <p className="hint">Das dauert ungewöhnlich lange. Vielleicht ist das Netzlaufwerk nicht erreichbar.</p>}
       {trouble === 'ablage' && <p className="hint">Der Stand ließ sich nicht in die Ablage legen: BoardLab kann den Ordner für Sicherungen nicht beschreiben.</p>}
       <p className="hint">{lost ? 'Ohne Speichern gehen die Änderungen verloren.' : `Ohne Speichern kommt der jetzige Stand in die Ablage. Du kannst ihn ${closing ? 'beim nächsten Start' : ''} von dort zurückholen.`.replace('  ', ' ')}</p>
-      <div className="row"><button className="primary" ref={first} onClick={() => say('save')}>{trouble === 'haengt' ? 'Weiter warten' : 'Speichern'}</button><button onClick={() => say('drop')}>{trouble === 'ablage' ? 'Änderungen verwerfen' : 'Nicht speichern'}</button><button onClick={() => say('stay')}>Abbrechen</button></div>
+      <div className="row"><button className="primary" ref={first} onClick={() => say('save')}>{trouble === 'haengt' ? 'Weiter warten' : 'Speichern'}</button><button onClick={() => say('drop')}>{trouble === 'ablage' ? 'Änderungen verwerfen' : trouble === 'haengt' && shelf ? closing ? 'In die Ablage und schließen' : 'In die Ablage und weiter' : 'Nicht speichern'}</button><button onClick={() => say('stay')}>Abbrechen</button></div>
     </div>
   </div>
 }

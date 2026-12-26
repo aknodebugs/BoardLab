@@ -21,7 +21,7 @@ export class CloseGate {
   /** Darf das Fenster jetzt zugehen? Sonst kommt die Antwort später, und dann schließt es von selbst */
   request(): boolean {
     if (this.free || !this.ready) return true
-    if (this.asking) return false
+    // Noch einmal gedrückt: Lebt die Oberfläche noch, bleibt es bei der einen Frage. Hängt sie inzwischen, muss man trotzdem herauskommen
     this.asking = true; this.watch(); this.p.send(); return false
   }
   private watch() {
@@ -36,6 +36,6 @@ export class CloseGate {
   quit() { this.quitting = true }
   /** ohne Frage, weil alles schon gesichert ist (Neustart für ein Update) */
   release() { this.free = true }
-  /** Oberfläche da oder weg (geladen, abgestürzt) */
-  alive(on: boolean) { this.ready = on; if (!on && this.asking) this.go() }
+  /** Oberfläche da oder weg (geladen, abgestürzt). Stürzt sie während der Frage ab, bleibt das Fenster für die Meldung dazu stehen (absturz.ts) */
+  alive(on: boolean) { this.ready = on; if (!on) { this.stop(); this.asking = this.quitting = false } }
 }

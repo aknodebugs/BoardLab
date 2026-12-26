@@ -44,7 +44,8 @@ export interface Ports {
   /** aus der Vorschau zurück, damit zu sehen ist, wonach gefragt wird */
   front(): Promise<void>
   ask(b: Board, trouble: Trouble, way: Way): Promise<Answer>
-  save(): Promise<boolean>
+  /** haengt: Seit Sekunden kommt vom Laufwerk nichts, und es steht auch kein Fenster vor dem Nutzer. Das Schreiben läuft dann weiter */
+  save(): Promise<boolean | 'haengt'>
   /** in die Ablage; unwanted: „Nicht speichern". Scheitert es, eine Ausnahme */
   shelve(b: Board, unwanted: boolean, way: Way): Promise<void>
   park(b: Board): Promise<void>
@@ -65,6 +66,9 @@ export class Leaving {
   constructor(private p: Ports) {}
   private open() { const b = this.p.dirty(); return b && !this.p.same(b, this.safe) ? b : null }
 
+  /** Seit leave ist nichts Neues dazugekommen */
+  ready() { return !this.open() }
+
   /** Rückgabe null: Das Projekt bleibt offen */
   async leave(way: Way): Promise<Left | null> {
     const p = this.p, rule: Rule = WAYS[way]
@@ -77,10 +81,12 @@ export class Leaving {
     if (asks) { if (this.asking) return null; this.asking = true }
     try {
       await p.known(); this.safe = null
-      let trouble: Trouble = ''
+      // fresh: eben erst festgestellt, dass es hängt, also gleich fragen
+      let trouble: Trouble = '', fresh = false
       for (;;) {
         // Strg+S und gleich weiter: Das Speichern hat Vorrang vor der Frage
-        if (asks && this.open()) { const ok = await p.settle(); if (!ok) trouble = 'haengt'; else if (trouble === 'haengt') trouble = '' }
+        if (asks && !fresh && this.open()) { const ok = await p.settle(); if (!ok) trouble = 'haengt'; else if (trouble === 'haengt') trouble = '' }
+        fresh = false
         let b = this.open()
         if (b && asks) {
           await p.front(); b = this.open(); if (!b) continue
@@ -88,7 +94,7 @@ export class Leaving {
           if (a === 'stay') return null
           // inzwischen steht dort ein anderes Projekt: Dafür galt die Antwort nicht
           if (p.doc() !== doc) { trouble = ''; continue }
-          if (a === 'save') { if (trouble === 'haengt') continue; const was = this.open(); if (!was) continue; if (!await p.save()) return null; this.safe = was; continue }
+          if (a === 'save') { if (trouble === 'haengt') continue; const was = this.open(); if (!was) continue; const r = await p.save(); if (r === 'haengt') { trouble = r; fresh = true; continue } if (!r) return null; this.safe = was; continue }
           b = this.open()
         }
         if (b) {

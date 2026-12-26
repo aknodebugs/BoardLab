@@ -2,12 +2,12 @@
 //   'last'   der letzte ungespeicherte Stand des offenen Projekts (Auto-Sicherung, Schließen, Update)
 //   'parked' ein beiseitegelegtes Projekt – z. B. während des Tutorials mit der Demo-Platine. Die Auto-Sicherung und das
 //            Speichern (Löschen von 'last') berühren diesen Platz nicht; der nächste Start bietet ihn wie 'last' an.
-// Zwei BoardLab-Fenster sind zwei Prozesse mit demselben Ordner: Jeder hat seinen eigenen Platz (stand, stand-2, …; openPlace). Was ein
+// Zwei BoardLab-Fenster sind zwei Prozesse mit demselben Ordner: Jeder hat seinen eigenen Platz (stand-2, stand-3, …; openPlace). Was ein
 // abgestürzter oder beendeter Prozess in einem Platz zurücklässt, findet der nächste Start.
 // Dazu die Ablage: Projekte, an deren Stelle Claude ein anderes gesetzt hat, und Sicherungen, die dabei noch nicht zurückgeholt waren.
 // Je Eintrag eine Datei; nichts darin wird überschrieben. Weg kommt ein Eintrag nur durch Zurückholen oder Verwerfen. Allein von
 // Projekten, an denen nur Claude gearbeitet hat, bleiben höchstens SHELF_CLAUDE.
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { uptime } from 'node:os'
@@ -158,7 +158,7 @@ async function retry(dir: string, slot: BackupSlot, at: string) { if (slot === '
 export const putAside = (dir: string, at = ''): Promise<void> => inTurn(dir, 'last', at, async () => { try { await aside(dir, at); stuck.delete(dir + '|' + at) } catch (e) { stuck.add(dir + '|' + at); throw e } })
 
 // ---------- Platz je Prozess ----------
-/** Sicherungsplatz dieses Prozesses; at = Endung der Dateinamen. Der erste heißt wie in früheren Versionen (keine Endung) */
+/** Sicherungsplatz dieses Prozesses; at = Endung der Dateinamen, der erste „-2“ */
 export interface Place { readonly at: string; /** Hält ihn inzwischen ein anderer (der Rechner schlief), ab jetzt ein neuer */ check(): Promise<void>; close(): Promise<void>; closeSync(): void }
 const BEAT = 60_000, mark = (dir: string, at: string) => join(dir, `stand${at}.lebt`)
 /** Wem gehört der Platz? Nummern werden neu vergeben, darum zählen auch das letzte Lebenszeichen und ob der Rechner seitdem neu gestartet hat */
@@ -183,16 +183,34 @@ async function take(dir: string, at: string, id: string): Promise<boolean> {
   return false
 }
 /**
+ * Der Platz ohne Endung (stand, geparkt) gehört den Fassungen bis 0.8.1, die vielleicht gerade daneben laufen und keine Plätze kennen:
+ * Er wird nur gelesen. Was darin liegt, kommt einmal als Kopie herüber; alt.json merkt sich, was schon geholt ist.
+ */
+async function fromOld(dir: string, at: string, id: string) {
+  const seen = join(dir, 'alt.json')
+  if (!await take(dir, '-alt', id)) return
+  try {
+    const had = await readFile(seen, 'utf8').then(t => JSON.parse(t) as Partial<Record<BackupSlot, string>>).catch(() => ({} as Partial<Record<BackupSlot, string>>))
+    for (const slot of ['last', 'parked'] as const) {
+      const b = await readBackup(dir, slot); if (!b) continue
+      const hash = createHash('sha1').update(b.text).digest('hex'); if (had?.[slot] === hash) continue
+      const to = await readBackup(dir, slot, at) ? itemFile(dir, newId()) : join(dir, FILE[slot] + at)
+      await writeAtomic(to + '.boardlab', b.text); await writeAtomic(to + '.json', JSON.stringify({ name: b.name, time: b.time }))
+      had[slot] = hash; await writeAtomic(seen, JSON.stringify(had))
+    }
+  } finally { await rm(mark(dir, '-alt'), { force: true }) }
+}
+/**
  * Beim Start: den ersten freien Platz nehmen. Was dort liegt, bietet die Startseite wie immer an; Sicherungen in anderen verwaisten
- * Plätzen kommen in die Ablage. Lässt sich der Ordner nicht beschreiben, gilt der gewohnte Platz.
+ * Plätzen kommen in die Ablage. Lässt sich der Ordner nicht beschreiben, gilt der erste.
  */
 export async function openPlace(dir: string): Promise<Place> {
-  const id = randomBytes(8).toString('hex'); let at = '', held = false, shut = false
+  const id = randomBytes(8).toString('hex'); let at = '-2', held = false, shut = false
   const claim = async (later = false) => {
     await mkdir(dir, { recursive: true })
     if (later && await take(dir, at, id)) { held = true; return }
-    for (let n = 1; n < 100; n++) {
-      const a = n > 1 ? `-${n}` : ''
+    for (let n = 2; n < 100; n++) {
+      const a = `-${n}`
       // im laufenden Betrieb nur ein leerer Platz: Eine Sicherung darin hat noch niemand angeboten bekommen
       if (later && Object.values(FILE).some(f => existsSync(join(dir, f + a + '.boardlab')))) continue
       if (await take(dir, a, id)) { at = a; held = true; return }
@@ -201,9 +219,10 @@ export async function openPlace(dir: string): Promise<Place> {
   const mine = () => { try { return (JSON.parse(readFileSync(mark(dir, at), 'utf8')) as { id?: unknown }).id === id } catch { return false } }
   await claim().catch(e => console.error('Sicherungsplatz:', e))
   if (held) for (const n of await readdir(dir).catch(() => [] as string[])) {
-    const m = /^(stand|geparkt)(|-\d{1,2})\.boardlab$/.exec(n); if (!m || m[2] === at) continue
+    const m = /^(stand|geparkt)(-\d{1,2})\.boardlab$/.exec(n); if (!m || m[2] === at) continue
     try { if (await take(dir, m[2], id)) { try { await aside(dir, m[2], m[1] === 'stand' ? 'last' : 'parked') } finally { await rm(mark(dir, m[2]), { force: true }) } } } catch (e) { console.error('Verwaiste Sicherung:', e) }
   }
+  if (held) await fromOld(dir, at, id).catch(e => console.error('Sicherung einer früheren Version:', e))
   const beat = setInterval(() => { if (held && mine()) void utimes(mark(dir, at), new Date(), new Date()).catch(() => undefined) }, BEAT); beat.unref()
   return {
     get at() { return at },
