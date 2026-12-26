@@ -36,6 +36,8 @@ interface Api {
     stamp?(path: string): Promise<unknown>
     /** Hat ein anderes Programm die Datei geändert, fragt der Hauptprozess: copy = als Kopie speichern, reload = Stand der Datei zeigen */
     save(path: string, content: string): Promise<SaveResult>
+    onAsks?(cb: (on: boolean) => void): () => void
+    again?(path: string): Promise<OpenedFile | null>
     saveAs(name: string, content: string): Promise<{ path: string; lock: ProjectLock | null } | null>
   }
   initialBoard?(): Promise<OpenedFile | null>
@@ -314,6 +316,9 @@ export async function attachProject(path: string | null, /** Vergleichsstand der
 /** Wie kennt das Fenster diese Datei gerade? Für Strg+Z über einen Projektwechsel; undurchsichtig, nur zum Zurückgeben an attachProject */
 export async function projectStamp(path: string | null): Promise<unknown> { try { return path ? await api?.project?.stamp?.(path) ?? null : null } catch { return null } }
 /** Speichert in die bekannte Projektdatei; Fehler (Netz weg, kein Recht) kommen als Ausnahme. */
+export const onSaveAsks = (cb: (on: boolean) => void): (() => void) => api?.project?.onAsks?.(cb) ?? (() => undefined)
+/** Hat sich eine zum Öffnen gelesene Datei seitdem geändert (eben selbst gespeichert, fremdes Programm), ihr neuer Stand; sonst null */
+export const readAgain = async (path: string): Promise<OpenedFile | null> => await api?.project?.again?.(path) ?? null
 export async function saveProjectFile(path: string, content: string): Promise<SaveResult> {
   if (!api?.project) throw new Error('Direktes Speichern gibt es nur in der Desktop-Anwendung.')
   return api.project.save(path, content)

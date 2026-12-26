@@ -190,7 +190,7 @@ function check(manual: boolean) {
 
 /**
  * Die Oberfläche schreibt ungespeicherte Änderungen in die Sicherung: 'saved', 'clean' (nichts offen) oder 'failed'.
- * Ohne Fenster: 'none'. Antwortet sie nicht binnen 6 s: 'failed' – lieber anhalten als Arbeit verlieren.
+ * Ohne Fenster: 'none'. Antwortet sie nicht binnen 12 s (sie wartet bis zu 5 s auf ein laufendes Speichern): 'failed' – lieber anhalten als Arbeit verlieren.
  */
 let flushSeq = 0
 type Flush = 'saved' | 'clean' | 'failed' | 'none'
@@ -199,7 +199,7 @@ function flushRenderer(): Promise<Flush> {
   if (!w || w.isDestroyed()) return Promise.resolve('none')
   const id = ++flushSeq
   return new Promise(res => {
-    const t = setTimeout(() => { ipcMain.removeListener('update:flushed', on); res('failed') }, 6000)
+    const t = setTimeout(() => { ipcMain.removeListener('update:flushed', on); res('failed') }, 12_000)
     const on = (_e: unknown, rid: number, what: unknown) => {
       if (rid !== id) return
       clearTimeout(t); ipcMain.removeListener('update:flushed', on)

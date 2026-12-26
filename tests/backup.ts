@@ -41,7 +41,7 @@ console.log('Ablage: nichts überschreiben, nichts verlieren')
 
 console.log('Zwei Fenster, ein Sicherungsordner')
 {
-  const { writeBackup, readBackup, shelve, shelf, dropShelf, openPlace, watchShelf } = await import('../src/main/backupStore')
+  const { writeBackup, readBackup, clearBackup, readShelf, shelve, shelf, dropShelf, openPlace, watchShelf } = await import('../src/main/backupStore')
   const dir = await mkdtemp(join(tmpdir(), 'boardlab-plaetze-')), text = (n: string) => saveProject(emptyBoard(n)), names = async () => (await shelf(dir)).map(x => x.name).sort()
   try {
     // Sicherung einer früheren Version: gleiche Namen wie immer
@@ -54,11 +54,18 @@ console.log('Zwei Fenster, ein Sicherungsordner')
     await a.close(); await b.close(); const c = await openPlace(dir)
     ok((await readBackup(dir, 'last', c.at))?.name === 'Alpha' && (await names()).join() === 'Beta,Geparkt', 'verwaiste Plätze stehen beim nächsten Start in der Ablage')
     // abgestürzt: Der Prozess, der den Platz hielt, lebt nicht mehr
-    await c.close(); writeFileSync(join(dir, 'stand.lebt'), JSON.stringify({ pid: 999_999_99, id: 'x' })); const d = await openPlace(dir); ok(d.at === '' && (await readBackup(dir, 'last', d.at))?.name === 'Alpha', 'nach einem Absturz gehört der Platz dem nächsten')
+    await c.close(); writeFileSync(join(dir, 'stand-2.lebt'), JSON.stringify({ pid: 999_999_99, id: 'x' })); const d = await openPlace(dir); ok(d.at === '-2' && (await readBackup(dir, 'last', d.at))?.name === 'Alpha', 'nach einem Absturz gehört der Platz dem nächsten')
     const many = await Promise.all(Array.from({ length: 5 }, () => openPlace(dir))); ok(new Set([d, ...many].map(x => x.at)).size === 6, 'gleichzeitig gestartet: jedes bekommt einen eigenen Platz'); for (const x of many) await x.close()
     // jemand hat den Platz übernommen (Rechner schlief): Es wird nichts überschrieben
-    writeFileSync(join(dir, 'stand.lebt'), JSON.stringify({ pid: process.pid, id: 'jemand' })); await d.check(); ok(d.at !== '', 'Platz inzwischen von einem anderen übernommen: ab jetzt ein neuer'); await writeBackup(dir, 'last', 'Gamma', 'G', d.at); ok((await readBackup(dir, 'last'))?.name === 'Alpha', 'der andere behält seine Sicherung'); await d.close()
+    writeFileSync(join(dir, 'stand-2.lebt'), JSON.stringify({ pid: process.pid, id: 'jemand' })); await d.check(); ok(d.at !== '-2', 'Platz inzwischen von einem anderen übernommen: ab jetzt ein neuer'); await writeBackup(dir, 'last', 'Gamma', 'G', d.at); ok((await readBackup(dir, 'last', '-2'))?.name === 'Alpha', 'der andere behält seine Sicherung'); await d.close()
 
+    // Den Platz ohne Endung benutzt 0.8.1, vielleicht läuft es gerade daneben: nur lesen
+    const alt = await mkdtemp(join(tmpdir(), 'boardlab-alt-')), f = (n: string) => join(alt, n), old = text('Aus 0.8.1'); writeFileSync(f('stand.boardlab'), old); writeFileSync(f('stand.json'), JSON.stringify({ name: 'Aus 0.8.1', time: 5 })); writeFileSync(f('geparkt.boardlab'), text('Geparkt 0.8.1'))
+    const p = await openPlace(alt); ok(p.at !== '' && (await readBackup(alt, 'last', p.at))?.name === 'Aus 0.8.1' && readFileSync(f('stand.boardlab'), 'utf8') === old, 'Sicherung von 0.8.1 wird angeboten, und seine Datei bleibt unberührt')
+    ok([(await readBackup(alt, 'parked', p.at))?.text, ...await Promise.all((await shelf(alt)).map(async x => (await readShelf(alt, x.id))?.text))].includes(text('Geparkt 0.8.1')), 'das geparkte Projekt ebenso')
+    await writeBackup(alt, 'last', 'Neu', text('Neu'), p.at); writeFileSync(f('stand.boardlab'), text('0.8.1 weiter')); ok((await readBackup(alt, 'last', p.at))?.name === 'Neu', '0.8.1 schreibt daneben weiter: Unsere Sicherung bleibt'); await clearBackup(alt, 'last', p.at); ok(readFileSync(f('stand.boardlab'), 'utf8') === text('0.8.1 weiter'), 'und unser Aufräumen lässt seine liegen'); await p.close()
+    writeFileSync(f('stand.boardlab'), old); for (const n of await shelf(alt)) await dropShelf(alt, n.id); const q = await openPlace(alt); ok(await readBackup(alt, 'last', q.at) === null && !(await shelf(alt)).length, 'schon angeboten und erledigt: nicht noch einmal'); await q.close()
+    writeFileSync(f('stand.boardlab'), text('Später')); const s = await openPlace(alt); ok((await readBackup(alt, 'last', s.at))?.text === text('Später'), 'neue Arbeit in 0.8.1: wird wieder angeboten'); await s.close(); await rm(alt, { recursive: true, force: true })
     let seen = 0; const stop = watchShelf(dir, () => { seen++ }, 100); await new Promise(r => setTimeout(r, 200)); await shelve(dir, 'Neu', text('Neu')); await new Promise(r => setTimeout(r, 500)); const n = seen; const x = (await shelf(dir)).find(x => x.name === 'Neu')!; await dropShelf(dir, x.id); await new Promise(r => setTimeout(r, 500))
     ok(n > 0 && seen > n, 'ein anderes Fenster ändert die Ablage: Dieses erfährt es'); stop()
   } catch (e) { ok(false, 'Plätze: ' + (e as Error).message) } finally { await rm(dir, { recursive: true, force: true }) }

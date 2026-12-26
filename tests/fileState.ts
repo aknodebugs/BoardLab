@@ -30,5 +30,14 @@ try {
   const other = join(dir, 'Zwei.boardlab'); writeFileSync(lockFileOf(other), JSON.stringify({ host: hostname(), user: 'x', pid: process.ppid, since: Date.now() }))
   ok(/BoardLab-Fenster/.test((s.saveProject({ path: other }) as { also_open?: string }).also_open ?? '') && !(s.saveProject({ path: join(dir, 'Drei.boardlab') }) as { also_open?: string }).also_open, 'save_project nennt ein Fenster, das die Datei offen hat')
 } catch (e) { ok(false, (e as Error).stack ?? String(e)) } finally { rmSync(dir, { recursive: true, force: true }) }
+{
+  const d = mkdtempSync(join(tmpdir(), 'boardlab-neu-')), f = join(d, 'Eins.boardlab')
+  try {
+    const { readFileSync } = await import('node:fs'); writeFileSync(f, 'alt'); const v = new FileStates()
+    const z = new FileStates(); z.set(f, await z.before(f), readFileSync(f)); v.offer(f, z.at(f)); ok(!await v.stale(f), 'zum Öffnen gelesen, seitdem unverändert')
+    writeFileSync(f, 'gespeichert, während gefragt wurde'); ok(await v.stale(f), 'nach „Speichern" steht dort etwas anderes: neu lesen')
+    ok(!await v.stale(join(d, 'andere.boardlab')), 'nicht angebotene Datei: nichts zu tun')
+  } catch (e) { ok(false, (e as Error).stack ?? String(e)) } finally { rmSync(d, { recursive: true, force: true }) }
+}
 console.log(failed ? `\n${failed} Fehler` : '\nStand der Datei: alles in Ordnung')
 process.exit(failed ? 1 : 0)

@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 type BoardFile = { name: string; path: string; bytes: Uint8Array; project?: string; rules?: string; schematic?: string } | null
+// Lebenszeichen auf Nachfrage (src/main/absturz.ts)
+ipcRenderer.on('app:ping', (_e, n: number) => ipcRenderer.send('app:pong', n))
 contextBridge.exposeInMainWorld('boardlab', {
   openBoard: (): Promise<BoardFile> => ipcRenderer.invoke('board:open'),
   initialBoard: (): Promise<BoardFile> => ipcRenderer.invoke('board:initial'),
@@ -22,12 +24,18 @@ contextBridge.exposeInMainWorld('boardlab', {
     /** Vergleichsstand der Datei (src/main/fileState.ts); geht mit einem Projekt mit, zu dem Strg+Z zurückkehrt */
     stamp: (path: string): Promise<unknown> => ipcRenderer.invoke('project:stamp', path),
     save: (path: string, content: string): Promise<unknown> => ipcRenderer.invoke('project:save', path, content),
-    saveAs: (name: string, content: string): Promise<unknown> => ipcRenderer.invoke('project:saveAs', name, content)
+    saveAs: (name: string, content: string): Promise<unknown> => ipcRenderer.invoke('project:saveAs', name, content),
+    /** Beim Speichern steht gerade ein Fenster vor dem Nutzer: Es dauert, weil er überlegt, nicht weil das Laufwerk hängt */
+    onAsks: (cb: (on: boolean) => void) => { const h = (_e: unknown, on: boolean) => cb(on); ipcRenderer.on('project:asks', h); return () => { ipcRenderer.removeListener('project:asks', h) } },
+    /** Zum Öffnen gelesene Datei noch einmal, falls sie sich seitdem geändert hat; sonst null */
+    again: (path: string): Promise<unknown> => ipcRenderer.invoke('board:again', path)
   },
   // Fenster schließen: Die Oberfläche speichert zu Ende, fragt nach Ungespeichertem und sagt dann, ob es zugehen darf (src/main/schliessen.ts)
   window: {
     onClose: (cb: () => Promise<boolean>) => {
-      const h = () => { ipcRenderer.send('app:close-heard'); void cb().catch(() => false).then(yes => ipcRenderer.send('app:close-answer', yes)) }
+      let busy = false
+      // Steht die Frage schon da, genügt das Lebenszeichen
+      const h = () => { ipcRenderer.send('app:close-heard'); if (busy) return; busy = true; void cb().catch(() => false).then(yes => { busy = false; ipcRenderer.send('app:close-answer', yes) }) }
       ipcRenderer.on('app:close', h); ipcRenderer.send('app:ready', true)
       return () => { ipcRenderer.removeListener('app:close', h); ipcRenderer.send('app:ready', false) }
     },
