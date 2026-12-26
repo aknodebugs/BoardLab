@@ -11,6 +11,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { Board } from '../src/core/model'
 import { runDrc } from '../src/core/drc'
 import { checkLayout } from '../src/core/edit/copper'
+import { trackLoads } from '../src/core/current/ampacity'
+import { pinText } from '../src/core/design/finish'
+import { misread } from '../src/core/design/labels'
 import { layoutQuality } from '../src/core/quality/quality'
 import { placeMetrics } from '../src/core/quality/placeMetrics'
 import { routeMetrics } from '../src/core/quality/routeMetrics'
@@ -35,7 +38,7 @@ export const WISHES: Record<string, string> = {
 /** Kennzahl → [Richtung (1 = mehr ist besser), erlaubte Verschlechterung absolut]. Ohne Eintrag wird nur angezeigt. */
 export const WATCH: Record<string, [1 | -1, number]> = {
   open: [-1, 0], errors: [-1, 0], score: [1, 3], padDiag: [-1, 5], between: [-1, 3], under: [-1, 3], detour90: [-1, 0.15], bends: [-1, 0.5], vias: [-1, 0.2],
-  railOhm: [-1, 15], railThin: [-1, 8], pairRun: [1, 0.1], underPower: [-1, 2], decap: [-1, 1], cohesion: [-1, 1], flyback: [-1, 2], powerIn: [-1, 4], empty: [-1, 5], conLabels: [1, 1], looseEnds: [-1, 0], uncovered: [-1, 0]
+  railOhm: [-1, 15], railThin: [-1, 8], pairRun: [1, 0.1], underPower: [-1, 2], decap: [-1, 1], cohesion: [-1, 1], flyback: [-1, 2], powerIn: [-1, 4], empty: [-1, 5], conLabels: [1, 1], looseEnds: [-1, 0], uncovered: [-1, 0], misread: [-1, 0], viaOver: [-1, 0]
 }
 export type Result = Record<string, number | null>
 
@@ -45,7 +48,7 @@ export function measure(b: Board): Result {
     open: checkLayout(b).airwires.length, errors: runDrc(b).violations.filter(v => v.severity === 'error' && v.kind !== 'open').length, score: q.score, ...Object.fromEntries(q.parts.map(x => ['note_' + x.key, x.score])),
     padDiag: n(r.padDiag.value), between: n(r.between.value), under: n(r.under.value), detour90: n(r.detour90.value), bends: n(r.bends.value), vias: n(r.vias.value), railOhm: n(r.railOhm.value), railThin: n(r.railThin.value), pairCoupling: n(r.pairCoupling.value), looseEnds: n(r.looseEnds.value),
     pairRun: n(r.pairRun.value), underPower: n(r.underPower.value), flyback: n(p.flyback.value), powerIn: n(p.powerIn.value), empty: n(p.empty.value), conLabels: n(p.conLabels.value),
-    decap: n(p.decap.value), cohesion: n(p.cohesion.value), parts: b.footprints.length, area: Math.round((b.bbox.maxX - b.bbox.minX) * (b.bbox.maxY - b.bbox.minY))
+    decap: n(p.decap.value), cohesion: n(p.cohesion.value), parts: b.footprints.length, /** Aufdrucke am falschen Anschluss */ misread: misread(b, x => pinText(b, x)).length, /** Netze mit überlastetem Via */ viaOver: trackLoads(b).filter(l => l.weakVias.length).length, area: Math.round((b.bbox.maxX - b.bbox.minX) * (b.bbox.maxY - b.bbox.minY))
   }
 }
 /** Wunsch bauen; Rückfragen werden mit dem ersten Vorschlag beantwortet */
@@ -91,7 +94,7 @@ async function main() {
   }
   await Promise.all(Array.from({ length: jobs }, work))
   const old = stored(); let worse = failed.length
-  const col = ['score', 'open', 'errors', 'padDiag', 'between', 'under', 'detour90', 'vias', 'railOhm', 'pairRun', 'flyback', 'powerIn', 'empty', 'uncovered']
+  const col = ['score', 'open', 'errors', 'padDiag', 'between', 'under', 'detour90', 'vias', 'railOhm', 'pairRun', 'flyback', 'powerIn', 'empty', 'uncovered', 'misread', 'viaOver']
   console.log(['Wunsch'.padEnd(12), ...col.map(c => c.slice(0, 9).padStart(9)), '      s'].join(' '))
   for (const k of names) {
     const g = got[k]; if (!g) continue

@@ -6,6 +6,7 @@ let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
 const old = stored()
 ok(Object.keys(WISHES).length === 14 && Object.keys(WISHES).every(k => !!old[k]), 'für alle 14 Wünsche gibt es einen gespeicherten Stand')
+ok(Object.values(old).every(r => r.misread === 0 && r.viaOver === 0), 'in allen 14: kein Aufdruck am falschen Anschluss, kein überlastetes Via')
 for (const k of ['usb-led', 'akku', 'regler']) {
   const m = measureWish(buildWish(WISHES[k])), worse = compare(old[k], m).filter(c => c.worse)
   ok(!worse.length, `${k}: Note ${m.score}, offen ${m.open}, Regelfehler ${m.errors}${worse.length ? ' – schlechter: ' + worse.map(c => `${c.key} ${c.was} → ${c.now}`).join(', ') : ''}`)
