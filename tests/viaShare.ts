@@ -6,6 +6,7 @@ import { scoreDesign } from '../src/core/design/score'
 import { runDrc } from '../src/core/drc'
 import { rulesOf } from '../src/core/rules'
 import type { Board } from '../src/core/model'
+import { feld } from './fixtures/feld'
 import { Mini } from './fixtures/miniBoard'
 
 let bad = 0
@@ -39,6 +40,12 @@ const load = (b: Board) => trackLoads(b).find(l => l.name === 'VMOT')!
   const off = load(tvs(false)), on = load(tvs(true))
   ok(off.viaSolved && !off.weakVias.length && off.viaMax!.amps < 0.01, 'Diode als Abzweig: Vias stromlos')
   ok(on.weakVias.length === 2 && near(on.viaMax!.amps, 5, 0.01), `Diode im Durchlauf: beide Vias mit ${on.viaMax!.amps.toFixed(1)} A gemeldet`)
+}
+{
+  // Via-Feld zwischen zwei Flächen gegen eine unabhängige Rechnung (finite Differenzen, 0,1 mm, 77 314 Knoten, außerhalb des Projekts): je Via 12 A allein an J2 bzw. J3, der höhere Wert
+  const soll = [2.087, 1.949, 1.255, 1.129, 0.884, 0.754, 0.895, 0.769, 1.304, 1.184, 2.200, 2.077], b = feld(), l = load(b), ist = soll.map((_, i) => l.viaAmps!.get(i)!), top = Math.max(...ist)
+  ok(l.viaNet === true && top >= 2.2 * 0.98 && top <= 2.2 * 1.2, `Via-Feld: stärkstes Via ${top.toFixed(2)} A, unabhängig gerechnet 2,20 A`)
+  ok(ist.every((a, i) => a >= soll[i] * 0.95 && a <= soll[i] * 1.2), `alle 12 Vias zwischen −5 und +20 % (${ist.map((a, i) => ((a / soll[i] - 1) * 100).toFixed(0)).join(', ')} %)`)
 }
 {
   // Abzweig hinter einer 0,5-A-Sicherung: das Via davor führt nicht den ganzen Netzstrom von 5 A
