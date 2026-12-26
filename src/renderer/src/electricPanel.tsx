@@ -5,7 +5,7 @@ import type { Board, Footprint } from '@core/model'
 import { rulesOf } from '@core/rules'
 import { keepStage, waitForStage, type StageFlow } from '@core/design/spreadPaths'
 import { setNetCurrent } from '@core/current/ampacity'
-import { AMPS_LABEL, type ElectricsOptions, type ElectricState, type NetElectrics, type PairElectrics } from '@core/current/overview'
+import { AMPS_LABEL, PAIR_RUN, type ElectricsOptions, type ElectricState, type NetElectrics, type PairElectrics } from '@core/current/overview'
 import { pairView, splitPairs } from './pairsText'
 import { DecField } from './lossFields'
 import { needText, ampText, boardLine, electricHead, electricOrder, firstNets, FROM_SHORT, relevant, riseText, voltText } from './electricText'
@@ -73,7 +73,7 @@ function Pairs({ board, pairs, pick, focus }: { board: Board; pairs: PairElectri
       {main.map(p => { const v = pairView(p), raw = board.nets[p.nets[0]] ?? p.p, z = p.z?.basis
         return <tr key={p.name} className={focus === raw ? 'on' : ''}>
           <td><button className="elnet" aria-pressed={focus === raw} title={`${p.name}: ${p.why}`} onClick={() => pick(raw)}>{p.name}</button></td>
-          <td className="nu" title={z?.lo !== undefined && z.hi !== undefined ? `Bereich ${fmt(z.lo, 0)} bis ${fmt(z.hi, 0)} Ω. ${z.method}` : p.why}>{p.z ? `${fmt(p.z.ohm, 0)} Ω` : <i>unbekannt</i>}</td>
+          <td className="nu" title={z?.lo !== undefined && z.hi !== undefined && p.z!.share >= PAIR_RUN ? `Bereich ${fmt(z.lo, 0)} bis ${fmt(z.hi, 0)} Ω. ${z.method}` : p.why}>{p.z ? p.z.share < PAIR_RUN ? <i>kein Paar</i> : `${fmt(p.z.ohm, 0)} Ω` : <i>unbekannt</i>}</td>
           <td className="nu">{p.target ? <span title={p.target.source}>{fmt(p.target.ohm, 0)} ± {fmt(p.target.ohm * p.target.tol, 0)} Ω</span> : <i>–</i>}</td>
           <td className="nu" title={p.length ? `erlaubt ${fmt(p.length.limit, 2)} mm` : 'nicht verlegt'}>{p.length ? `${fmt(p.length.skew, 2)} mm` : <i>–</i>}</td>
           <td className="nu">{p.length ? `${fmt(Math.max(p.length.p, p.length.n), 1)} mm` : <i>nicht verlegt</i>}</td>

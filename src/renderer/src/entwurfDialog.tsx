@@ -4,13 +4,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { Modal } from './layerDialog'
 import { chatApi, type EntwurfAsk, type EntwurfChoose, type EntwurfProgress } from './platform'
-import type { Suggestion } from '../../core/design/suggest'
+import { costLabel, type Suggestion } from '../../core/design/suggest'
+import { failedTitle } from '../../core/quality/gateText'
 import { JLC_PRICES_BUILT } from '../../core/design/prices.gen'
 import { scoreBasis, withoutDependents, withRequires } from '../../assistant/entwurf'
 import { Rich } from './assistantPanel'
 import { errText, Latest, useOnce } from './asyncGuard'
 import { recall, remember } from './store'
 
+/** Auftrag vom Startfeld, der noch auf seinen Entwurf wartet */
+const WAITING = 'boardlab:entwurfWartet'
 const EXAMPLES = [
   'ESP32-Steuerung mit CAN-Bus und 2 Relais-Ausgängen, Versorgung 24 V',
   'USB-C betriebene Anzeige mit ESP32, 4 Status-LEDs und I²C-Sensor-Anschluss',
@@ -20,8 +23,8 @@ const EXAMPLES = [
 const fmt = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
 const zeit = (s: number) => s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`
 const usd = (v: number) => (Math.round(Math.abs(v) * 100) / 100).toFixed(2).replace('.', ',')
-/** Kosten einer Ergänzung kurz: „+0,17 $" oder Richtwert „1,00–3,00 $" */
-const costShort = (s: Suggestion) => s.kind === 'hint' ? (s.cost.perBoardHi === 0 ? 'kostenlos' : `≈ ${usd(s.cost.perBoard)}–${usd(s.cost.perBoardHi ?? s.cost.perBoard)} $`) : `${s.cost.perBoard < 0 ? '−' : '+'}${usd(s.cost.perBoard)} $`
+/** Kosten einer Ergänzung kurz: „+0,17 $" oder Richtwert „≈ 1,00–3,00 $" */
+const costShort = (s: Suggestion) => (s.kind === 'hint' && s.cost.perBoardHi !== 0 ? '≈ ' : '') + costLabel(s.cost)
 
 /** Mitdenken: vorgeschlagene Ergänzungen zum Anhaken – je mit Begründung, Mehrwert, „wann weglassen" und Mehrkosten. */
 function ChoosePanel({ question, choose, onAnswer }: { question: string; choose: EntwurfChoose; onAnswer: (a: string) => void }) {
@@ -61,7 +64,7 @@ function ChoosePanel({ question, choose, onAnswer }: { question: string; choose:
           <div><b>Bringt:</b> {s.value}</div>
           <div><b>Weglassen, wenn:</b> {s.skip}</div>
           {needs(s).length > 0 && <div><b>Braucht:</b> {needs(s).join(', ')} – wird mit angehakt, die Kosten oben sind nur der Zuwachs.</div>}
-          <div><b>Kosten:</b> {costShort(s)} je Platine{s.cost.oneTime > 0 ? `, einmalig ${usd(s.cost.oneTime)} $` : ''} · {s.cost.detail}{s.cost.area > 0 ? ` · etwa ${s.cost.area} mm² Platz` : ''}{s.cost.estimated ? ' · teils geschätzt' : ''}</div>
+          <div><b>Kosten:</b> {costShort(s)}{/\$$/.test(costShort(s)) ? ' je Platine' : ''}{s.cost.oneTime > 0 ? `, einmalig ${usd(s.cost.oneTime)} $` : ''} · {s.cost.detail}{s.cost.area > 0 ? ` · etwa ${s.cost.area} mm² Platz` : ''}{s.cost.estimated ? ' · teils geschätzt' : ''}</div>
         </div>}
       </div>)}
     </div>)}
@@ -100,8 +103,12 @@ function AskPanel({ ask, onAnswer }: { ask: EntwurfAsk; onAnswer(a: string): voi
   </div>
 }
 
-export function EntwurfDialog({ choice, onClose }: { choice: string; onClose: () => void }) {
-  const [text, setText] = useState(() => recall('boardlab:entwurfText') ?? '')
+export function EntwurfDialog({ choice, wish, onClose: close }: { choice: string; /** Auftrag vom Startfeld */ wish?: string; /** built: In diesem Fenster ist gerade ein Entwurf fertig geworden */ onClose: (built: boolean) => void }) {
+  const [text, setText] = useState(() => wish || (recall('boardlab:entwurfText') ?? ''))
+  // Der Auftrag vom Startfeld steht nirgends sonst mehr: merken, bis er gestartet ist oder wieder im Feld steht – auch wenn das Fenster vorher zugeht
+  useEffect(() => { if (wish) { remember('boardlab:entwurfText', wish); remember(WAITING, wish) } }, [wish])
+  const fresh = useRef(false), [ready, setReady] = useState(false)
+  const onClose = () => close(ready)
   const [prog, setProg] = useState<EntwurfProgress | null>(null)
   const [ask, setAsk] = useState<EntwurfAsk | null>(null)
   const [note, setNote] = useState('')
@@ -114,9 +121,9 @@ export function EntwurfDialog({ choice, onClose }: { choice: string; onClose: ()
     // ein fertiger Entwurf, dessen Projekt nicht mehr offen ist, lässt sich nicht mehr ändern – Nachtrag entwirft dann neu
     // Kommt während der Abfrage schon ein Ereignis, ist es neuer als ihre Antwort (sonst sprang die Anzeige zurück oder zeigte eine beantwortete Frage)
     const st = new Latest()
-    st.ask(chatApi.entwurfState(), (s, fresh) => { if (!fresh) return; if (s?.last) setProg(!s.running && s.last.revisable && !s.revisable ? { ...s.last, revisable: false } : s.last); if (s?.running && s.ask) setAsk(s.ask) }).catch(e => setErr('Stand des Entwurfs nicht lesbar: ' + errText(e)))
+    st.ask(chatApi.entwurfState(), (s, now) => { if (!now) return; if (wish && !s?.running) return; if (s?.running) fresh.current = true; if (s?.last) setProg(!s.running && s.last.revisable && !s.revisable ? { ...s.last, revisable: false } : s.last); if (s?.running && s.ask) setAsk(s.ask) }).catch(e => setErr('Stand des Entwurfs nicht lesbar: ' + errText(e)))
     // Ende (fertig, abgebrochen, Fehler): eine offene Rückfrage gilt nicht mehr – sonst verdeckt sie Nachtrag und „Neuer Auftrag"
-    const a = chatApi.onEntwurfProgress(p => { st.event(); setProg(p); if (p.state !== 'läuft') setAsk(null) })
+    const a = chatApi.onEntwurfProgress(p => { st.event(); setProg(p); if (p.state === 'läuft') { fresh.current = true; setReady(false) } else { setAsk(null); setReady(fresh.current && p.state === 'fertig' && !!p.score) } })
     const b = chatApi.onEntwurfAsk(q => { st.event(); answered.current = ''; setAsk(q) })
     return () => { a(); b(); st.close() }
   }, [])
@@ -130,7 +137,7 @@ export function EntwurfDialog({ choice, onClose }: { choice: string; onClose: ()
   /** Zweiter Klick, solange der erste noch unterwegs ist: „Es läuft schon ein Entwurf" wäre irreführend, ein Nachtrag stünde doppelt */
   const start = (t = text) => once.run(() => launch(t))
   const launch = async (t: string) => {
-    setErr(''); setAsk(null); remember('boardlab:entwurfText', t)
+    setErr(''); setAsk(null); remember('boardlab:entwurfText', t); if (recall(WAITING)?.trim() === t.trim()) remember(WAITING, '')
     try { const r = await chatApi!.entwurfStart(t.trim(), choice); if (!r.ok) setErr(r.error ?? 'Ging nicht.') } catch (e) { setErr(errText(e)) }
   }
   /** Nachtrag: während des Laufs an den Entwurf (plant ab der Architektur neu), danach als neuer Lauf mit ergänztem Auftrag */
@@ -165,7 +172,7 @@ Nachtrag: ${n}`
    * Lauf verwerfen und das Auftragsfeld zeigen – ein neuer Auftrag läuft nie als Änderung am alten. Nach einem fertigen
    * Entwurf ist das Feld leer; nach Abbruch oder Fehler steht der Auftrag wieder darin (ändern oder unverändert neu starten).
    */
-  const newOrder = () => { setText(prog && prog.state !== 'fertig' ? prog.text ?? text : ''); setProg(null); setAsk(null); setNote(''); setErr('') }
+  const newOrder = () => { setReady(false); setText(recall(WAITING) || (prog && prog.state !== 'fertig' ? prog.text ?? text : '')); if (recall(WAITING)) { remember('boardlab:entwurfText', recall(WAITING)!); remember(WAITING, '') } setProg(null); setAsk(null); setNote(''); setErr('') }
   /** abgebrochener oder fehlgeschlagener Lauf: derselbe Auftrag noch einmal, ohne Abtippen und ohne „Nachtrag" */
   const again = !running && !ask && !!prog && prog.state !== 'fertig' && !prog.revisable && !!prog.text?.trim()
 
@@ -183,8 +190,9 @@ Nachtrag: ${n}`
       </> : null}
 
       {prog && <>
+        {running && !!recall(WAITING) && prog.text?.trim() !== recall(WAITING)!.trim() && <div className="anote">Es läuft noch ein anderer Entwurf. Dein neuer Auftrag ist gemerkt und steht danach unter <b>Neuer Auftrag …</b></div>}
         <div className="ephases">{prog.phases.map((p, i) => <div key={p.id} className={'ephase ' + p.state.replace('ä', 'ae').replace('ü', 'ue')}>
-          <i>{p.state === 'fertig' ? '✓' : p.state === 'fehler' ? '!' : i + 1}</i><b>{p.title}</b>{p.detail && <span>{p.detail}</span>}
+          <i>{p.state === 'fertig' ? '✓' : p.state === 'fehler' ? '!' : i + 1}</i><b>{p.title}</b>{p.detail && <span title={p.detail}>{p.detail}</span>}
         </div>)}</div>
         {/* fertig: zuerst das Ergebnis, der Verlauf auf Klick */}
         {s && <div className="escore">
@@ -197,7 +205,9 @@ Nachtrag: ${n}`
           {!cov.complete && <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>{cov.open.map(x => <li key={x}>{x}</li>)}</ul>}
           <details><summary>umgesetzt ({cov.done.length})</summary><ul style={{ margin: '4px 0 0 18px', padding: 0 }}>{cov.done.map(x => <li key={x}>{x}</li>)}</ul></details>
         </div>}
-        {s && s.gates.some(g => !g.ok) && <div className="egates">{s.gates.filter(g => !g.ok).map(g => <div key={g.title}>✗ <b>{g.title}</b> {g.detail}</div>)}</div>}
+        {s && s.gates.some(g => !g.ok) && <div className="egates">{s.gates.filter(g => !g.ok).map(g => <div key={g.title}>✗ <b>{failedTitle(g.title)}</b> {g.detail}</div>)}</div>}
+        {/* die Kacheln zeigen nur den Anfang; was die Bestellung aufhält, steht hier ganz */}
+        {done && prog.phases.filter(x => x.state === 'fehler' && x.detail).map(x => <div key={x.id} className="anote err">{x.detail}</div>)}
         {done ? <details className="egpio"><summary>Verlauf und Entscheidungen ({shownLog.length})</summary>{verlauf}</details> : verlauf}
         {ask && !ask.choose && <AskPanel key={ask.id} ask={ask} onAnswer={answer} />}
         {ask?.choose && <ChoosePanel key={ask.id} question={ask.question} choose={ask.choose} onAnswer={answer} />}
@@ -206,7 +216,7 @@ Nachtrag: ${n}`
           <div className="aaskfree enote">
             <input value={note} placeholder={running ? 'Nachtrag oder Korrektur, z. B. „doch 24 V" oder „noch eine Status-LED" …' : prog?.revisable ? 'Änderung an diesem Entwurf, z. B. „noch zwei Taster", „doch 24 V", „ohne Status-LED" …' : 'Änderung an diesem Auftrag – entwirft ihn damit neu …'} onChange={e => setNote(e.target.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && note.trim()) void sendNote() }} />
             <button disabled={!note.trim()} onClick={() => void sendNote()}>{running ? 'Nachtragen' : prog?.revisable ? 'Änderung einarbeiten' : 'Neu mit Änderung'}</button>
-            {!running && <button className="primary" title="Diesen Entwurf verlassen und eine andere Platine beschreiben" onClick={newOrder}>Neuer Auftrag …</button>}
+            {!running && <button className={ready ? '' : 'primary'} title="Diesen Entwurf verlassen und eine andere Platine beschreiben" onClick={newOrder}>Neuer Auftrag …</button>}
           </div>
         </>}
         {prog.plan && prog.plan.gpio.length > 0 && <details className="egpio"><summary>GPIO-Belegung ({prog.plan.gpio.length})</summary>
@@ -227,7 +237,7 @@ Nachtrag: ${n}`
         {running && <button onClick={() => void chatApi!.entwurfStop()}>Abbrechen</button>}
         {again && <button data-entwurf-again title="Denselben Auftrag unverändert noch einmal starten" onClick={() => { const t = prog!.text!; setText(t); void start(t) }}>Auftrag erneut starten</button>}
         {!running && (!prog || ask === null) && !prog && <button className="primary" disabled={!text.trim()} onClick={() => void start()}>Entwerfen</button>}
-        <button onClick={onClose}>{running ? 'Im Hintergrund weiter' : 'Schließen'}</button>
+        <button className={ready ? 'primary' : ''} onClick={onClose}>{running ? 'Im Hintergrund weiter' : ready ? 'Platine ansehen' : 'Schließen'}</button>
       </div>
     </div>
   </Modal>

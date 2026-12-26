@@ -96,7 +96,8 @@ import { emptyBoard, isRectBoard, setBoardRect, syncToBoard } from '../core/sche
 import { BLOCKS, blockById, blockPorts, blockSymbols, insertBlock } from '../core/schematic/blocks'
 import { addPlanes, planLayers, recommendLayers, setLayerCount, suggestPlanes } from '../core/edit/layers'
 import { routeAll } from '../core/edit/routeAll'
-import { addPairRules } from '../core/edit/route/pair'
+import { addPairRules, type PairPlan } from '../core/edit/route/pair'
+import { pairNotes } from '../core/current/pairNote'
 import { liftRings } from '../core/edit/rings'
 import { netRules } from '../core/rules'
 import { defaultSettingsFile } from '../net/ext'
@@ -1728,6 +1729,8 @@ export class Session {
   otherWish(at: OpenForms): string { return at.wish === this.lastWish ? '' : `\nAchtung: Das gilt für „${at.wish.slice(0, 160)}". Geplant ist inzwischen etwas anderes – plan_design mit diesem text noch einmal aufrufen.` }
   /** Was ask_user ohne Angaben zeigt: offene Fragen, sonst die Annahmen zur Freigabe – samt dem Wunsch, zu dem sie gehören */
   openForms(): OpenForms { return { wish: this.lastWish, plan: this.plan, questions: this.lastQuestions, assumptions: this.lastAssumptions } }
+  /** Stufe für die Leiste im Fenster: nur bei einem Entwurf aus einem Wunsch. Bei einer geöffneten Platine wären Anforderungen und Freigabe abgehakt, die es nie gab */
+  liveStage(): number { return this.board && !this.board.design && !(this.plan && this.planDoc === this.docs) ? 0 : this.designStatus().stage }
   /** Stufe, erfüllte Bedingungen und genau ein nächster Schritt */
   designStatus() {
     const planning = !!this.plan && this.built !== this.plan && this.planDoc === this.docs
@@ -1855,13 +1858,13 @@ export class Session {
     const ground = this.need().nets.find(n => bare(n) === 'GND'), power = heavy && this.need().nets.find(n => bare(n) === bare(heavy))
     // Flächen anlegen; Schraubklemmen voll an die Massefläche: der Rückstrom der Lasten fließt dort
     // Differenzpaare (USB, CAN, RS-485) in die Regeln: Breite und Spalt aus dem Lagenaufbau, verlegt werden sie als Paar
-    let pairNotes: string[] = []
+    let pairPlans: PairPlan[] = []
     const planes = () => {
       if (ground) this.board = addPlanes(this.need(), four ? [{ layer: 'In1.Cu', net: ground }, { layer: 'In2.Cu', net: power || ground }, { layer: 'F.Cu', net: frame?.bus || ground }, { layer: 'B.Cu', net: ground }] : [{ layer: 'B.Cu', net: ground }, { layer: 'F.Cu', net: frame?.bus || ground }])
       // Rahmen: die Akkufläche trägt den Motorstrom, Wärmestege an den Pads wären die Engstelle
       if (frame?.bus) { const f = frame, b = this.need(), n = b.nets.indexOf(f.bus); this.board = refillZones({ ...b, pours: b.pours?.map(p => !p.firm && p.net === n ? { ...p, connect: 'solid' as const } : p) }).board }
       if (stage) this.commit(solidTerminals(this.need()))
-      const x = addPairRules(this.need()); this.board = x.board; if (x.plans.length) pairNotes = x.plans.map(p => p.note)
+      const x = addPairRules(this.need()); this.board = x.board; pairPlans = x.plans
     }
     let routed: ReturnType<Session['routeAll']> | null = null, slimNote = ''
     if (a.route === false) planes()
@@ -1925,7 +1928,7 @@ export class Session {
       ...(routed ? { routing: { open_after: routed.open_after, still_open: routed.still_open, seconds: routed.seconds } } : {}),
       ...(done ? { finish: { ...done, ...(done.missing.length ? {} : { missing: undefined }) } } : {}),
       ...(powerRep ? { power: powerRep } : {}),
-      ...(slimNote ? { slim_tracks: slimNote } : {}), ...(pairNotes.length ? { diff_pairs: pairNotes } : {}),
+      ...(slimNote ? { slim_tracks: slimNote } : {}), ...(pairPlans.length ? { diff_pairs: pairNotes(this.need(), pairPlans) } : {}),
       ...(pinNote ? { pins_swapped: pinNote, decisions: plan.decisions.map(decisionText) } : {}), gpio: plan.gpio.map(g => ({ signal: g.signal, pin: g.pin, why: g.why })),
       ...(tight ? { too_small: tight } : {}),
       ...(thick ? { copper: '70 µm Kupfer (2 oz) auf beiden Lagen – beim Bestellen so angeben; mit 35 µm trügen die Leistungsbahnen den Strom nicht.'

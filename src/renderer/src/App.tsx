@@ -1677,11 +1677,13 @@ export function App() {
   const [chatBig, setChatBig] = useState(false)
   const assistant = useRef<AssistantHandle | null>(null)
   const [wish, setWish] = useState('')
-  const askAssistant = (t: string) => { if (!t.trim()) return; setChatBig(true); assistant.current?.ask(t); setWish('') }
+  const askAssistant = (t: string) => { if (!t.trim() || !assistant.current) return; setChatBig(true); assistant.current.ask(t) }
+  /** Startfeld: Ohne Anmeldung oder Modell geht der Auftrag in „Neue Platine entwerfen", das ohne auskommt. Das Feld wird erst leer, wenn der Text angekommen ist */
+  const buildWish = () => { const t = wish; if (t.trim()) void assistant.current?.build(t).then(where => { if (where === 'chat') setChatBig(true); if (where) setWish(w => w === t ? '' : w) }) }
   const stepNote = (k: Tab, fallback: string) => {
     if (!board || preview) return fallback
     if (k === 'schematic') { const sc = named!.schematic, n = new Set(sc?.symbols.filter(y => !isPowerDef(sc.defs[y.def])).map(y => y.ref)).size; return n ? `${n} Bauteil${n === 1 ? '' : 'e'}` : 'Noch leer' }
-    if (k === 'layout') return `${named!.footprints.filter(f => f.ref).length} Bauteile · ${named!.tracks.length} Bahnen`
+    if (k === 'layout') { const n = named!.footprints.filter(f => f.ref).length; return `${n} Bauteil${n === 1 ? '' : 'e'} · ${named!.tracks.length} Bahn${named!.tracks.length === 1 ? '' : 'en'}` }
     if (k === 'case' && board.case) return caseStudio.size ? `${fmt(caseStudio.size.w, 0)} × ${fmt(caseStudio.size.d, 0)} × ${fmt(caseStudio.size.h, 0)} mm` : 'eingerichtet'
     return fallback
   }
@@ -1835,7 +1837,7 @@ export function App() {
           {board && !preview && !narrow && <div className="stlegend" aria-hidden="true"><span><em className="st ok" />in Ordnung</span><span><em className="st warn" />Warnung</span><span><em className="st bad" />Fehler</span><span><em className="st open" />offen</span></div>}
         </div>
         {narrow && !chatBig ? <button className="assistbtn" title="Assistent öffnen" data-help="assistant" onClick={() => setChatBig(true)}>✦</button> : null}
-        <div className={narrow && !chatBig ? 'assistwrap hidden' : 'assistwrap'}><AssistantPanel context={chatContext} big={chatBig} setBig={setChatBig} handle={h => { assistant.current = h }} /></div>
+        <div className={narrow && !chatBig ? 'assistwrap hidden' : 'assistwrap'}><AssistantPanel context={chatContext} big={chatBig} setBig={setChatBig} handle={h => { assistant.current = h }} onBuilt={() => { setChatBig(false); setLibOpen(false); setTab('view') }} /></div>
       </nav>
 
       <div className="work">
@@ -1855,8 +1857,8 @@ export function App() {
                 {keptWork}
                 <div className="row"><button className="primary" onClick={open}>Platine öffnen…</button><button onClick={newProject}>Neuer Entwurf</button><button onClick={demo}>Demo-Platine laden</button><button data-help="claude-connect" title="BoardLab in der Claude-Desktop-App oder in Claude Code benutzen" onClick={() => setClaudeOpen(true)}>Mit Claude verbinden …</button></div>
                 {chatApi && <div className="wish">
-                  <textarea rows={2} value={wish} placeholder="Oder beschreiben, was gebaut werden soll – z. B. „Dimmer für einen 12-V-LED-Streifen bis 3 A mit Hohlbuchse“" onChange={e => setWish(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); askAssistant(wish) } }} />
-                  <button className="primary" disabled={!wish.trim()} onClick={() => askAssistant(wish)}>Bauen lassen</button>
+                  <textarea rows={2} value={wish} placeholder="Oder beschreiben, was gebaut werden soll – z. B. „Dimmer mit ESP32-C3 für einen 12-V-LED-Streifen bis 3 A“" onChange={e => setWish(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); buildWish() } }} />
+                  <button className="primary" disabled={!wish.trim()} onClick={buildWish}>Bauen lassen</button>
                 </div>}
                 <ul className="formats"><li className="ok">KiCad <code>.kicad_pcb</code></li><li className="ok">Altium Designer <code>.PcbDoc</code></li><li className="ok">EAGLE <code>.brd</code> und Fusion <code>.fbrd</code></li><li className="ok">EasyEDA Pro <code>.epro2</code>, <code>.epro</code>, <code>.eprj3</code>, <code>.eprj2</code>, <code>.eprj</code> und Standard <code>.json</code></li><li className="ok">PADS <code>.asc</code> und P-CAD <code>.pcb</code> (Textdateien)</li><li className="ok">Zip-Archiv <code>.zip</code> mit einer dieser Dateien</li><li className="ok">BoardLab-Projekt <code>.boardlab</code></li></ul>
                 <ul className="quick" aria-label="Wichtige Tastenkürzel"><li><kbd>Strg K</kbd>Befehle suchen</li><li><kbd>F1</kbd>Hilfe zu dieser Stelle</li><li><kbd>Strg S</kbd>Speichern</li><li><kbd>Strg B</kbd>Seitenleiste</li></ul>
@@ -1876,7 +1878,7 @@ export function App() {
           {updOpen && upd && updateApi && <UpdateDialog api={updateApi} s={upd} onClose={() => setUpdOpen(false)} />}
           {error && <div className="toast" role="alert" onClick={() => setError('')} title="Klicken zum Schließen"><Icon name="warn" />{error}</div>}
           {drag && <div className="dropping">Datei hier ablegen</div>}
-          {board && (
+          {board && !inLayout && (
             <div className="viewbar">
               <button onClick={() => viewer.current?.view('iso')}>3D</button>
               <button onClick={() => viewer.current?.view('top')}>Oben</button>

@@ -33,10 +33,10 @@ async function main() {
   console.log('Gründe einzeln')
   {
     // Bestellung ohne Befund: Dann bleibt als Grund nur, was hier geändert wird
-    // Seit der Schaltregler an USB sitzt, bleibt das Beispiel kühl; mit doppeltem Strom an +3V3 liegt er rechnerisch knapp an 125 °C – das ist ein eigener offener Punkt
+    // Seit der Schaltregler an USB sitzt, bleibt das Beispiel kühl; mit dem 3,5-Fachen an Strom liegt er rechnerisch knapp an 125 °C – das ist ein eigener offener Punkt
     const amps = (f: (a: number) => number): Board => ({ ...s.board!, rules: { ...s.board!.rules!, classes: s.board!.rules!.classes.map(k => k.current ? { ...k, current: f(k.current) } : k) } })
     ok(!releaseState(s.board!).todo.some(t => /Temperatur/.test(t)), 'ESP32 an USB mit Schaltregler: keine Temperatur an der Grenze')
-    const hot = releaseState(amps(a => 2 * a)), b: Board = { ...s.board!, rules: { ...s.board!.rules!, classes: s.board!.rules!.classes.map(k => k.current ? { ...k, current: Math.min(k.current, 0.25) } : k) } }
+    const hot = releaseState(amps(a => 3.5 * a)), b: Board = { ...s.board!, rules: { ...s.board!.rules!, classes: s.board!.rules!.classes.map(k => k.current ? { ...k, current: Math.min(k.current, 0.25) } : k) } }
     ok(hot.todo.some(t => /Temperatur von U\d+ knapp an der Grenze/.test(t)) && hot.verdict !== 'bestellfertig', 'Temperatur knapp an der Grenze: offener Punkt, nicht nur „nicht geprüft"')
     const o = orderCheck(b), order: OrderResult = { ...o, level: 'ok', items: [] }, base = releaseState(b, { order })
     ok(base.blockers.length === 0 && base.order.stops.length === 0, 'fertig verlegter Entwurf: keine Sperre')

@@ -135,7 +135,7 @@ export function costOf(base: Requirements, next: Requirements): SuggestCost {
     loaded.size ? `${n(loaded.size, 'Extended-Teil', 'Extended-Teile')} schon bestückt (keine neue Rüstgebühr)` : '',
     smd && !extended.size && !preferred.size && !loaded.size ? 'nur JLC-Basic-Teile' : '',
     byHand.size ? `von Hand zu löten: ${[...byHand].join(', ')}` : ''
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' · ') || 'kein zusätzliches Bauteil'
   return { perBoard, oneTime: extended.size * EXT_FEE, parts: add.length - gone.length, area: Math.round(area), detail, estimated }
 }
 const hintCost = (lo: number, hi: number, detail: string): SuggestCost => ({ perBoard: lo, perBoardHi: hi, oneTime: EXT_FEE, parts: 0, area: 0, detail, estimated: true })
@@ -871,9 +871,14 @@ export function applySuggestions(req: Requirements, list: Suggestion[], pick: st
 }
 
 const usd = (v: number) => (Math.round(Math.abs(v) * 100) / 100).toFixed(2).replace('.', ',')
+/** Mehrkosten je Platine: „+0,17 $", unter einem Cent in Worten, Richtwerte als Spanne */
+export function costLabel(c: Pick<SuggestCost, 'perBoard' | 'perBoardHi'>): string {
+  if (c.perBoardHi !== undefined) return c.perBoardHi === 0 ? 'kostenlos' : `${usd(c.perBoard)}–${usd(c.perBoardHi)} $`
+  return c.perBoard === 0 ? 'ohne Mehrkosten' : Math.abs(c.perBoard) < 0.005 ? 'unter 0,01 $' : `${c.perBoard < 0 ? '−' : '+'}${usd(c.perBoard)} $`
+}
 /** Kosten als kurzer Text: „+0,12 $ je Platine, einmalig 3 $". */
 export function fmtCost(c: SuggestCost): string {
-  const per = c.perBoardHi !== undefined ? (c.perBoardHi === 0 ? 'kostenlos' : `${usd(c.perBoard)}–${usd(c.perBoardHi)} $ je Platine`) : `${c.perBoard < 0 ? '−' : '+'}${usd(c.perBoard)} $ je Platine`
+  const l = costLabel(c), per = /\$$/.test(l) ? l + ' je Platine' : l
   return per + (c.oneTime && c.perBoardHi !== 0 ? `, einmalig ${usd(c.oneTime)} $` : '')
 }
 

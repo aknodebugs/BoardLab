@@ -36,6 +36,8 @@ import { WIDTHS, buildGeo, layerColor, layerLabel, polyPath, shapePath, type Bun
 import { drawLayout } from './layout/draw'
 import { routeTools, type RoutePath, type ViaPlan } from './layout/routing'
 import { useRouteJob } from './layout/useRouteJob'
+import { boardOrigin, originFrame, type Origin } from './layout/origin'
+import { netAirwires } from '@core/edit/copper'
 import { useFlash } from './layout/useFlash'
 import { pickHit } from './layout/pick'
 import { viewFit } from './layout/viewFit'
@@ -263,11 +265,9 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
 
   const snapG = (p: Vec2): Vec2 => ({ x: Math.round(p.x / grid) * grid, y: Math.round(p.y / grid) * grid })
   /** Nullpunkt der Koordinaten: Platinenecke links unten (y nach oben, wie Fusion/Altium), links oben (y nach unten) oder absolut wie in der Datei */
-  const [origin, setOriginRaw] = useState<'bl' | 'tl' | 'abs'>(() => (recall('boardlab:origin') as 'bl' | 'tl' | 'abs') || 'bl')
-  const setOrigin = (o: 'bl' | 'tl' | 'abs') => { setOriginRaw(o); remember('boardlab:origin', o) }
-  const obb = Number.isFinite(board.bbox.minX) ? board.bbox : { minX: 0, minY: 0, maxX: 0, maxY: 0 }
-  const toUser = (p: Vec2): Vec2 => origin === 'bl' ? { x: p.x - obb.minX, y: obb.maxY - p.y } : origin === 'tl' ? { x: p.x - obb.minX, y: p.y - obb.minY } : p
-  const fromUser = (u: Vec2): Vec2 => origin === 'bl' ? { x: u.x + obb.minX, y: obb.maxY - u.y } : origin === 'tl' ? { x: u.x + obb.minX, y: u.y + obb.minY } : u
+  const [origin, setOriginRaw] = useState<Origin>(boardOrigin)
+  const setOrigin = (o: Origin) => { setOriginRaw(o); remember('boardlab:origin', o) }
+  const { toUser, fromUser } = originFrame(board, origin)
   /** zwei Zahlenfelder X / Y in Nutzerkoordinaten; set bekommt den neuen Punkt in Platinenkoordinaten */
   const xyFields = (p: Vec2, set: (q: Vec2) => void) => { const u = toUser(p); return <span className="pair">
     <input type="number" step={grid} value={r3(u.x)} title="X in mm" onChange={e => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) set(fromUser({ x: v, y: u.y })) }} />
@@ -410,9 +410,10 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
 
   /** Offene Verbindungen eines Netzes selbst verlegen (mit Lagenwechsel), ohne fremdes Kupfer anzutasten. */
   const autoNet = (nets: number[]) => {
+    const left = (b: Board) => { const n = nets.reduce((s, k) => s + netAirwires(b, k).length, 0); return n ? ` ${n === 1 ? 'Eine Verbindung bleibt' : `${n} Verbindungen bleiben`} offen, ohne freien Weg: von Hand verlegen oder den Autorouter nehmen.` : nets.length === 1 ? ' Das Netz ist fertig.' : '' }
     const done = (r: RouteNetsResult, changed: boolean) => {
       if (changed) { setSel([]); live.current.commit(r.board) }
-      setAutoInfo((r.stopped ? 'Gestoppt, Zwischenstand übernommen: ' : '') + (r.routed ? `${r.routed} Verbindung${r.routed === 1 ? '' : 'en'} verlegt${r.vias ? `, ${r.vias} Vias` : ''} (${fmt(r.ms / 1000, 1)} s). Was offen bleibt, hat keinen freien Weg – von Hand oder mit dem Autorouter.` : 'Kein freier Weg gefunden – Platz schaffen, andere Breite wählen oder den Autorouter nehmen.'))
+      setAutoInfo((r.stopped ? 'Gestoppt, Zwischenstand übernommen: ' : '') + (r.routed ? `${r.routed} Verbindung${r.routed === 1 ? '' : 'en'} verlegt${r.vias ? `, ${r.vias} Via${r.vias === 1 ? '' : 's'}` : ''} (${fmt(r.ms / 1000, 1)} s).${left(r.board)}` : 'Kein freier Weg gefunden – Platz schaffen, andere Breite wählen oder den Autorouter nehmen.'))
     }
     // Netz mit Fläche: erst die Pads anbinden, dann den Rest verlegen
     const vias = board.copperLayers.length > 1
