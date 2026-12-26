@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { KICAD_SYM_DIR, fpPath, mergeExtends, parseKicadFootprint, parseKicadSymbols, type LibSymbol } from '../src/core/library/kicadLib'
 import { applyAnswer, applyAnswerEx, blockQuestion, checkRequirements, coerceRequirements, coverage, coverageGaps, defaultRequirements, LOAD_SWITCH, mergeMissing, openQuestions, parseRequirements, REQUIREMENTS_SCHEMA, validateRequirements, wantsSensor, type Requirements } from '../src/core/design/requirements'
 import { connectorBlock, decisionText, planDesign, SAFE_GPIO, vsenseDesign, type DesignPlan } from '../src/core/design/plan'
-import { flybackDiode, highSideDesign, highSideMaxAmps, loadKind, PFET, pfetRth, terminalFor } from '../src/core/design/loads'
+import { flybackDiode, highSideDesign, highSideMaxAmps, loadKind, lowsideFet, PFET, pfetRth, terminalFor } from '../src/core/design/loads'
 import { supplyRails } from '../src/core/design/supply'
 import { availableControllers, controllerById } from '../src/core/design/controllers'
 import { buildFromPlan, planFootprints, planSymbols } from '../src/core/design/build'
@@ -707,7 +707,7 @@ console.log('Dimmer, Schaltseite, PWM, Controller-Wahl und eigene Antworten')
   const p8 = planDesign(r8), c8 = coverage(r8, p8.blocks.map(b => b.block.id)), g8 = p8.decisions.find(x => x.topic === 'GPIO-Belegung')?.choice ?? ''
   ok(p8.blocking.length === 0 && p8.blocks.some(b => b.block.id === 'esp8266') && p8.blocks.filter(b => b.block.id === 'lowside').length === 4 && !c8.open.some(o => /ersetzt durch/.test(o)) && g8 === 'LOAD1 → GPIO4, LOAD2 → GPIO5, LOAD3 → GPIO12, LOAD4 → GPIO13',
     `Dimmer mit dem gewünschten ESP8266 baubar, kein Ersatz-Controller (${g8})`)
-  ok(validateRequirements(r).some(w => w.startsWith('PWM-Dimmen')), 'PWM: Hinweis, dass Schaltverluste nicht nachgerechnet sind')
+  ok(validateRequirements({ ...r, loadCurrent: 2 }).some(w => w.startsWith('PWM-Dimmen')) && lowsideFet(r.power.vMax, 3).type === 'IRLR3636', 'PWM bis 2 A direkt vom GPIO (darüber sitzt seit der Temperaturauswahl ein Gate-Treiber davor): Hinweis, dass Schaltverluste nicht nachgerechnet sind')
   // Rückfrage zur Sperre mit echten Alternativen
   const bq = sblk.map(b => blockQuestion(ds.req, b))
   ok(bq.every(q => !!q) && bq.map(q => q!.field).sort().join() === 'loadCurrent,mcuAlt,switchSideAlt' && bq.find(q => q!.field === 'loadCurrent')!.options[0] === 'bis 6,5 A', 'jede der drei Sperren hat eine Rückfrage mit Antworten, die wirklich baubar sind')
@@ -845,7 +845,7 @@ console.log('Nachtrag: Controller, eigene Antworten, Ausgänge, Motorstrom, Tast
   ok(R('ESP32 mit 1 Lastausgang 3 A für eine Pumpe, 12 V').req.counts.load === 1, '„1 Lastausgang für eine Pumpe" ist eine Last, nicht zwei')
   // Motorstrom: 6 A je Motor sprengt den DRV8833. Zwischen 8 und 16 V übernimmt seit Runde 2 der VNH5019A, sonst bleibt es gesperrt; „9 V DC" ist die Versorgung, nicht die Motorspannung
   const m6 = R('ESP32-S3 mit 2 Motoren je 6 A, 9 V DC')
-  ok(m6.req.motorCurrent === 6 && m6.req.power.source === 'dc' && planDesign(m6.req).blocks.filter(b => b.block.id === 'motor_big').length === 2 && !blk('ESP32-S3 mit 2 Motoren je 6 A, 9 V DC').length && blk('ESP32-S3 mit 2 Motoren je 6 A, 24 V DC').some(b => /^Motorstrom 6 A je Motor/.test(b) && /höchstens 2 A/.test(b) && /12-V-Motoren/.test(b)), '2 Motoren je 6 A: an 9 V mit VNH5019A, an 24 V gesperrt mit Begründung, 9 V DC als Versorgung gelesen')
+  ok(m6.req.motorCurrent === 6 && m6.req.power.source === 'dc' && planDesign(m6.req).blocks.filter(b => b.block.id === 'motor_big').length === 2 && !blk('ESP32-S3 mit 2 Motoren je 6 A, 9 V DC').length && blk('ESP32-S3 mit 2 Motoren je 6 A, 24 V DC').some(b => /^Motorstrom 6 A je Motor/.test(b) && /dauerhaft höchstens 1,5 A/.test(b) && /12-V-Motoren/.test(b)), '2 Motoren je 6 A: an 9 V mit VNH5019A, an 24 V gesperrt mit Begründung, 9 V DC als Versorgung gelesen')
   ok(!blk('ESP32 mit 2 Motoren je 1 A, 9 V DC').some(b => /^Motorstrom/.test(b)), '2 Motoren je 1 A: keine Motorstrom-Sperre')
   // mehr Taster als der Baukasten kann: nicht stillschweigend gekürzt
   const t6 = planDesign(R('ESP32, 12V DC, 6 Taster').req)

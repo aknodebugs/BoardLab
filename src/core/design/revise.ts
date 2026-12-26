@@ -12,6 +12,7 @@ import {
   applyAnswer, BUTTON_MAX, coerceRequirements, EXTRAS, INPUT_MAX, LIION_FULL, normalizeRequirements, parseRequirements, REQUIREMENTS_SCHEMA,
   type Extra, type Feature, type Requirements
 } from './requirements'
+import { takeMotorAmps } from './requirements'
 import { controllerShort, isAvailable } from './controllers'
 
 type CountKey = keyof Requirements['counts']
@@ -676,7 +677,7 @@ function applySeg(r: Requirements, seg: Seg, ctx?: Ctx): Requirements {
     if (v !== undefined) setCount(out, ck, v)
   }
   if (p.known.includes('motorVoltage')) out.motorVoltage = p.req.motorVoltage
-  if (p.known.includes('motorCurrent') && !less) out.motorCurrent = p.req.motorCurrent
+  if (p.known.includes('motorCurrent') && !less) takeMotorAmps(out, p.req)
   if (p.known.includes('loadVoltage') && !less) out.loadVoltage = p.req.loadVoltage
   // „Trafo 24 V AC" im Nachtrag hält den Plan an wie im Auftrag; eine neue Gleichspannungsquelle löst das auf
   if (p.known.includes('acInput') && !less) out.acInput = p.req.acInput; else if (powered) delete out.acInput

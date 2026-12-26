@@ -32,7 +32,8 @@ export interface RelayType {
 /**
  * Omron G5V-1: Datenblatt en-g5v_1 (K046), gelesen 25.12.2026. 1 A bei 24 V DC (ohmsch, UL 1 A bei 30 V DC), Goldauflage, schaltet ab 1 mA; Spule 150 mW,
  * zieht bei 80 % an, −40 … 70 °C; Prüfspannung Spule–Kontakt 1000 V AC. Anschlüsse: Spule 2/9, COM 5 und 6 (innen verbunden), Ruhekontakt 1,
- * Arbeitskontakt 10 – gleich im Symbol der Bibliothek. Eine induktive Belastbarkeit nennt das Blatt nicht: Hälfte angenommen.
+ * Arbeitskontakt 10 – gleich im Symbol der Bibliothek. Stiftlage am 26.12.2026 mit S. 4 (Ansicht von unten, 2,54/7,62/5,08 mm) gegen den
+ * Footprint geprüft: von oben gespiegelt, 1–2–5 in einer Reihe, 10–9–6 gegenüber – stimmt. Eine induktive Belastbarkeit nennt das Blatt nicht: Hälfte angenommen.
  * Lager JLCPCB am 25.12.2026: DC3 558, DC5 37327, DC12 6384, DC24 33514 Stück.
  */
 const G5V1: RelayType = {
@@ -45,7 +46,8 @@ const G5V1: RelayType = {
  * Songle SRD-xxVDC-SL-C: Datenblatt SRD, gelesen 25.12.2026. Form C 7 A bei 28 V DC ohmsch, 3 A induktiv; Spule 0,36 W, zieht bei 75 % an, höchstens
  * 120 %, −25 … 70 °C; Prüfspannung Spule–Kontakt 1500 V AC. Das Blatt nummeriert die Stifte nicht: Die Lage von COM (Mitte), Spule, Ruhe- und
  * Arbeitskontakt im Anschlussbild (Ansicht von unten) stimmt mit Symbol und Footprint der Bauform (Sanyou SRD Form C) und mit dem
- * EasyEDA-Bauteil zu C35449 überein; am Anschlussbild S. 2 des Songle-Blatts am 25.12.2026 noch einmal verglichen. Lager JLCPCB am 25.12.2026: 03 4743, 05 8648, 12 91810, 24 6894 Stück.
+ * EasyEDA-Bauteil zu C35449 überein; am 26.12.2026 mit den Maßen von S. 2 nachgerechnet: Kontakte 14,2 mm, Spule 2 mm hinter COM,
+ * Reihen 12 mm auseinander; im gespiegelten Bild liegt der Ruhekontakt auf Pad 4, der Arbeitskontakt auf Pad 3. Lager JLCPCB am 25.12.2026: 03 4743, 05 8648, 12 91810, 24 6894 Stück.
  */
 const SRD: RelayType = {
   type: 'power', name: 'Songle SRD', symbol: 'Relay:SANYOU_SRD_Form_C', footprint: 'Relay_THT:Relay_SPDT_SANYOU_SRD_Series_Form_C',

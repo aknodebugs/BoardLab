@@ -6,6 +6,7 @@
 // Bewusst ohne Import aus requirements.ts/plan.ts (die lesen von hier).
 import { BLOCKS, type BlockNet, type BlockPart, type CircuitBlock } from '../schematic/blocks'
 import { R0603, surgeVolts } from './extras'
+import { T_AMBIENT, T_JUNCTION } from './bridge'
 
 const R = 'Resistor_SMD:R_0603_1608Metric', R12 = 'Resistor_SMD:R_1206_3216Metric', C6 = 'Capacitor_SMD:C_0603_1608Metric'
 const de = (v: number, d = 1) => (Math.round(v * 10 ** d) / 10 ** d).toString().replace('.', ',')
@@ -209,23 +210,32 @@ export function loadKind(text: string): LoadKind {
  * 24 V stehen beim Stoß 45,4 V: 60 V lassen 20 % Reserve, die 55 V des früheren AO3422 nicht.
  * IRLR3636 (Infineon PD-96224): 60 V, 8,3 mΩ bei 4,5 V und 6,8 mΩ bei 10 V, UGS ±16 V, RthJA 50 K/W auf 1 Zoll², LCSC C67279 (3204 Stück am 25.12.2026).
  */
+/**
+ * Dauerstrom (A, auf 0,5 A abgerundet), bei dem die Sperrschicht bei 40 °C Umgebung höchstens 130 °C erreicht (20 K Reserve). Eingerechnet sind 25 K für die
+ * Wärme der Nachbarn auf einer kleinen Platine und 36 % Unsicherheit der Erwärmung (beides Richtwerte aus der Wärmerechnung gebauter Entwürfe).
+ */
+const fetAmps = (rds: number, rth: number): number => Math.floor(Math.sqrt((T_JUNCTION - T_AMBIENT - 25) / 1.36 / (rds * RDS_HOT * rth)) * 2) / 2
 export const NFETS = {
-  small: { type: 'AO3400A', symbol: 'Transistor_FET:AO3400A', footprint: 'Package_TO_SOT_SMD:SOT-23', lcsc: 'C20917', vds: 30, rds: 0.048, ug: 2.5, amps: 3 },
-  small60: { type: 'SSM3K2615R', symbol: 'Transistor_FET:Q_NMOS_GSD', footprint: 'Package_TO_SOT_SMD:SOT-23', lcsc: 'C22371361', vds: 60, rds: 0.58, ug: 3.3, amps: 0.5 },
-  big: { type: 'IRLR3636', symbol: 'Transistor_FET:Q_NMOS_GDS', footprint: 'Package_TO_SOT_SMD:TO-252-2', lcsc: 'C67279', vds: 60, rds: 0.0083, ug: 4.5, amps: 6.5 }
+  small: { type: 'AO3400A', symbol: 'Transistor_FET:AO3400A', footprint: 'Package_TO_SOT_SMD:SOT-23', lcsc: 'C20917', vds: 30, rds: 0.048, ug: 2.5, amps: fetAmps(0.048, 125), n: 1 },
+  small60: { type: 'SSM3K2615R', symbol: 'Transistor_FET:Q_NMOS_GSD', footprint: 'Package_TO_SOT_SMD:SOT-23', lcsc: 'C22371361', vds: 60, rds: 0.58, ug: 3.3, amps: fetAmps(0.58, 125), n: 1 },
+  /** zwei AO3400A parallel: für eine Li-Ion-Zelle, aus der ein Gate-Treiber (ab 4,5 V) nicht läuft */
+  pair: { type: 'AO3400A', symbol: 'Transistor_FET:AO3400A', footprint: 'Package_TO_SOT_SMD:SOT-23', lcsc: 'C20917', vds: 30, rds: 0.024, ug: 2.5, amps: 2 * fetAmps(0.048, 125), n: 2 },
+  big: { type: 'IRLR3636', symbol: 'Transistor_FET:Q_NMOS_GDS', footprint: 'Package_TO_SOT_SMD:TO-252-2', lcsc: 'C67279', vds: 60, rds: 0.0083, ug: 4.5, amps: 6.5, n: 1 }
 } as const
 /** Gate-Treiber für den großen Low-Side-Schalter: MCP1416 (nicht invertierend, sonst wie MCP1415), LCSC C83775 (MCP1416T-E/OT), 6872 Stück am 25.12.2026 */
 export const LOW_DRIVER = { type: 'MCP1416', symbol: 'Driver_FET:MCP1416', footprint: 'Package_TO_SOT_SMD:SOT-23-5', lcsc: 'C83775' } as const
 export type LowFet = typeof NFETS[keyof typeof NFETS]
-/** Schalter für amps (A) an einem Eingang bis vMax (V): der kleinste, der Strom und Stoßspannung trägt; der größte, wenn keiner reicht. */
-export const lowsideFet = (vMax: number, amps: number): LowFet => [NFETS.small, NFETS.small60, NFETS.big].find(f => f.vds >= surgeVolts(vMax) && f.amps >= amps - 1e-9) ?? NFETS.big
+/** Schalter für amps (A) an vMin bis vMax (V): der kleinste, der Strom und Stoßspannung trägt; der größte, wenn keiner reicht. Unter 4,5 V läuft der Gate-Treiber nicht. */
+export const lowsideFet = (vMax: number, amps: number, vMin = vMax): LowFet => { const l = vMin < GATE_DRIVER.vddMin ? [NFETS.small, NFETS.pair] : [NFETS.small, NFETS.small60, NFETS.big]; return l.find(f => f.vds >= surgeVolts(vMax) && f.amps >= amps - 1e-9) ?? l[l.length - 1] }
+/** Größter Strom (A) eines Minus schaltenden Ausgangs bei dieser kleinsten Lastspannung */
+export const lowsideMax = (vMin: number): number => vMin < GATE_DRIVER.vddMin ? NFETS.pair.amps : NFETS.big.amps
 
 /**
  * Low-Side-Schalter mit Freilaufdiode nur bei induktiver oder unbekannter Last, beide nach Strom und Stoßspannung gewählt.
  * vMax: höchste Lastspannung (V).
  */
-export function lowsideBlock(amps: number, kind: LoadKind, vMax = 12, pwm = false): CircuitBlock {
-  const b = BLOCKS.find(x => x.id === 'lowside')!, f = lowsideFet(vMax, amps), diode = kind === 'resistive' ? undefined : flybackDiode(amps, surgeVolts(vMax), pwm)
+export function lowsideBlock(amps: number, kind: LoadKind, vMax = 12, pwm = false, vMin = vMax): CircuitBlock {
+  const b = BLOCKS.find(x => x.id === 'lowside')!, f = lowsideFet(vMax, amps, vMin), diode = kind === 'resistive' ? undefined : flybackDiode(amps, surgeVolts(vMax), pwm)
   const dNote = diode ? [`Freilaufdiode ${diode.type} (${diode.amps} A, ${diode.vrrm} V) dicht an die Klemme der Last – sie fängt die Abschaltspitze von Spulen ab.`] : ['Ohne Freilaufdiode: nur für ohmsche Lasten. Kommt später eine Spule (Relais, Ventil, Motor) an den Ausgang, gehört eine Diode direkt an die Last.']
   const dPart = (at: [number, number, number]): BlockPart[] => diode ? [{ key: 'D', symbol: diode.symbol, value: diode.type, footprint: diode.footprint, lcsc: diode.lcsc, at: [4, -6], rot: 90, board: at }] : []
   const load: BlockNet[] = [
@@ -233,11 +243,11 @@ export function lowsideBlock(amps: number, kind: LoadKind, vMax = 12, pwm = fals
     ...(diode || f === NFETS.big ? [{ name: 'V_LOAD', kind: 'port' as const, pins: [...(diode ? ['D.K'] : []), ...(f === NFETS.big ? ['R3.1'] : [])], descr: 'Plus der Last' }] : [])
   ]
   if (f !== NFETS.big) return {
-    ...b, title: `Lastschalter ${diode ? `mit Freilaufdiode ${diode.type}` : 'ohne Freilaufdiode'} (N-MOSFET ${f.type})`,
+    ...b, title: `Lastschalter ${diode ? `mit Freilaufdiode ${diode.type}` : 'ohne Freilaufdiode'} (${f.n > 1 ? '2 × ' : ''}N-MOSFET ${f.type})`,
     descr: diode ? b.descr : 'Schaltet eine ohmsche Last (LED-Streifen, Lampe, Heizung) gegen Masse; Ansteuerung direkt vom 3,3-V-Pin.',
-    parts: [...b.parts.filter(p => p.key !== 'D').map(p => p.key === 'Q' ? { ...p, symbol: f.symbol, value: f.type, lcsc: f.lcsc } : p), ...dPart([0, diode?.type === 'B560C' ? -6.2 : -4.5, 0])],
-    nets: [...b.nets.filter(n => !/^(LOAD_N|V_LOAD)$/.test(n.name)), ...load],
-    notes: [...dNote, 'Der 4,7-kΩ-Widerstand hält den MOSFET aus, solange der Mikrocontroller startet.', `${f.type}: ${f.vds} V, höchstens ${de(f.rds * 1000, 0)} mΩ bei ${de(f.ug)} V am Gate, im SOT-23 bis ${de(f.amps)} A; Leiterbahnen für LOAD_N und V_LOAD nach Strom auslegen.`]
+    parts: [...b.parts.filter(p => p.key !== 'D').map(p => p.key === 'Q' ? { ...p, symbol: f.symbol, value: f.type, lcsc: f.lcsc } : p), ...(f.n > 1 ? [{ key: 'Q2', symbol: f.symbol, value: f.type, footprint: f.footprint, lcsc: f.lcsc, at: [14, 0] as [number, number], board: [0, 3.6, 0] as [number, number, number] }] : []), ...dPart([0, diode?.type === 'B560C' ? -6.2 : -4.5, 0])],
+    nets: [...b.nets.filter(n => !/^(LOAD_N|V_LOAD)$/.test(n.name)), ...load].map(n => f.n > 1 ? { ...n, pins: n.pins.flatMap(p => /^Q\./.test(p) ? [p, p.replace('Q.', 'Q2.')] : [p]) } : n),
+    notes: [...dNote, 'Der 4,7-kΩ-Widerstand hält den MOSFET aus, solange der Mikrocontroller startet.', `${f.type}: ${f.vds} V, höchstens ${de(f.rds * 1000, 0)} mΩ bei ${de(f.ug)} V am Gate, im SOT-23 ${f.n > 1 ? 'zu zweit ' : ''}dauernd bis ${de(f.amps)} A (gerechnet: höchstens 130 °C bei 40 °C Umgebung); Leiterbahnen für LOAD_N und V_LOAD nach Strom auslegen.`]
   }
   // Versorgung des Treibers: Z-Diode 12 V hinter einem Vorwiderstand, damit weder Treiber (18 V) noch Gate (±16 V) die Lastspannung sehen
   const low = vMax <= 13.2

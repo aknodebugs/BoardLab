@@ -29,12 +29,13 @@ export function motorSize(text: string): number | null {
 
 export interface FrameBuild { board: Board; /** stehen fest: Motorgruppen, Akkuanschluss, Funkmodul, Lagesensor */ fixed: string[]; /** Netz der Fläche oben */ bus: string }
 
-/** Rahmen von w × h mm bauen (äußerstes Maß samt Halterringen); body = Kantenlänge des Mittelteils. null = keine vier Motoranschlüsse mit Schalter. */
-export function buildFrame(board: Board, o: { w: number; h: number; motor: number; body: number }): FrameBuild | null {
-  const plugs = motorPlugs(board); if (plugs.length !== 4) return null
+/** Rahmen von w × h mm bauen (äußerstes Maß samt Halterringen); body = Kantenlänge des Mittelteils. null = keine vier Motoranschlüsse mit Schalter;
+ * bare: dann nur Umriss mit Armen und Motorhaltern, Funkmodul, Lagesensor und Akkuanschluss – die Motorstufe fehlt. */
+export function buildFrame(board: Board, o: { w: number; h: number; motor: number; body: number; bare?: boolean }): FrameBuild | null {
+  const plugs = motorPlugs(board), bare = plugs.length !== 4 && !!o.bare; if (plugs.length !== 4 && !bare) return null
   const gnd = (n: number) => GND_RE.test(board.nets[n] ?? ''), fps = board.footprints, on = (f: Footprint, n: number) => f.pads.some(p => p.net === n)
   const num = (i: number) => Number(/\d+/.exec(fps[i].ref)?.[0] ?? 0)
-  const arms = [...plugs].sort((a, b) => num(a) - num(b)).map(j => {
+  const arms = (bare ? [] : [...plugs]).sort((a, b) => num(a) - num(b)).map(j => {
     const nets = [...new Set(fps[j].pads.map(p => p.net))].filter(n => n > 0)
     // das geschaltete Netz hängt an einem Transistor, das andere ist der Akku
     const out = nets.find(n => fps.some(f => /^Q\d/.test(f.ref) && f.pads.length <= 8 && on(f, n) && f.pads.some(p => gnd(p.net)))), bus = nets.find(n => n !== out)
@@ -44,7 +45,7 @@ export function buildFrame(board: Board, o: { w: number; h: number; motor: numbe
     return { j, q, d, out, bus, gate, rs: r.filter(x => !x.f.pads.some(p => gnd(p.net))).map(x => x.i), rp: r.filter(x => x.f.pads.some(p => gnd(p.net))).map(x => x.i) }
   })
   if (arms.some(a => !a || a.d < 0)) return null
-  const A = arms as NonNullable<(typeof arms)[number]>[], bus = A[0].bus
+  const A = arms as NonNullable<(typeof arms)[number]>[], bus = A[0]?.bus ?? board.nets.findIndex(n => /^\/?(VBAT|VIN)$/.test(n))
   // je Arm ein Kondensator zwischen Akku und Masse aus derselben Baugruppe wie der Schalter
   const groups = [...placeGroups(board).values()], cap = (q: number) => fps.findIndex(f => /^C\d/.test(f.ref) && groups.some(g => g.includes(f.ref) && g.includes(fps[q].ref)) && on(f, bus) && f.pads.some(p => gnd(p.net)))
 
@@ -138,7 +139,7 @@ export function buildFrame(board: Board, o: { w: number; h: number; motor: numbe
   }
   // Unteres Feld zwischen den beiden Armen: Hier verteilt sich der Akkustrom. Der große Pufferkondensator steht links neben dem Stecker,
   // sonst bleibt das Feld frei; Signalbahnen kreuzen es unten, eine einzige Bahn oben schnitte einen Arm von der Fläche ab
-  if (bat >= 0 && guard >= 0 && raw !== undefined) {
+  if (!bare && bat >= 0 && guard >= 0 && raw !== undefined) {
     const own: Box[] = [], gnds = (n: number) => gnd(n), fix = () => [bat, guard, ...b.footprints.flatMap((f, i) => fixed.includes(f.ref) && i !== bat && i !== guard && f.at.y > c.y + 4 && Math.abs(f.at.x - c.x) < o.body / 2 && Math.abs(f.at.y - c.y) < o.body / 2 && !A.some(a => [a.j, a.d, a.q, ...a.rs, ...a.rp].includes(i)) ? [i] : [])]
     const lo = c.x - o.body / 2 + LANE, hi = c.x + o.body / 2 - LANE, bot = c.y + o.body / 2, gy = at(guard, n => n === bus).y
     const bulk = b.footprints.map((f, i) => ({ i, a: (box(i)[2] - box(i)[0]) * (box(i)[3] - box(i)[1]) })).filter(x => /^C\d/.test(b.footprints[x.i].ref) && b.footprints[x.i].pads.length === 2 && on(b.footprints[x.i], bus) && b.footprints[x.i].pads.some(p => gnd(p.net)) && x.a > 30).sort((p, q) => q.a - p.a)[0]?.i ?? -1
@@ -161,8 +162,8 @@ export function buildFrame(board: Board, o: { w: number; h: number; motor: numbe
     for (const r of free) lanes.push({ layer: 'F.Cu', poly: rect([r[0] + 0.05, r[1] + 0.05, r[2] - 0.05, r[3] - 0.05]), keepout: true, bans: ['part'] })
   }
   // Gassen an beiden Seiten des Mittelteils: Hier läuft der Strom zu den oberen Armen, Signalbahnen bleiben oben heraus
-  lanes.push(...[-1, 1].map((s): Cutout => { const x = c.x + s * o.body / 2, i = x - s * LANE, y0 = c.y - o.body / 2 + 9, y1 = c.y + o.body / 2 - 9; return { layer: 'F.Cu', poly: rect([Math.min(x, i), y0, Math.max(x, i), y1]), keepout: true, bans: ['track', 'via'] } }))
-  return { board: { ...b, pourCutouts: [...(b.pourCutouts ?? []).filter(k => !(k.layer === 'F.Cu' && ['track,via', 'part', 'pour'].includes(k.bans?.join() ?? ''))), ...lanes], pours, vias: [...b.vias, ...vias], edited: true }, fixed, bus: board.nets[bus] }
+  if (!bare) lanes.push(...[-1, 1].map((s): Cutout => { const x = c.x + s * o.body / 2, i = x - s * LANE, y0 = c.y - o.body / 2 + 9, y1 = c.y + o.body / 2 - 9; return { layer: 'F.Cu', poly: rect([Math.min(x, i), y0, Math.max(x, i), y1]), keepout: true, bans: ['track', 'via'] } }))
+  return { board: { ...b, pourCutouts: [...(b.pourCutouts ?? []).filter(k => !(k.layer === 'F.Cu' && ['track,via', 'part', 'pour'].includes(k.bans?.join() ?? ''))), ...lanes], pours, vias: [...b.vias, ...vias], edited: true }, fixed, bus: bare ? '' : board.nets[bus] }
 }
 /** Rechteck ohne die Rechtecke in cut, in Streifen zerlegt */
 function without(r: Box, cut: Box[]): Box[] {

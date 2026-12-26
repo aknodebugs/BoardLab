@@ -128,6 +128,15 @@ interface Vf { nom: number; lo: number; hi: number; trust: Input['trust']; why: 
 /** Reihenschaltung zwischen zwei bekannten Spannungen */
 interface Chain { i: number; lo: number; hi: number; /** Strom fließt dauernd (kein Schalter, kein IC-Pin am Ende) */ sure: boolean; vf: Vf[]; how: string; inputs: Input[] }
 /** Schaltregler mit äußerer Spule */
+/**
+ * Sperrstrom (A) heißer Schottky-Dioden bei der Sperrspannung u. SBR8U60P5: Diodes DS31731 Rev. 8-2, Bild 2 (typisch bei 125 °C: 10 mA bei kleiner
+ * Spannung, 19 mA bei 60 V) und Tabelle (höchstens 100 mA bei 60 V, 125 °C) – der Höchstwert ist auf andere Spannungen mit der Kurve umgerechnet.
+ */
+function hotLeak(text: string, u: number): { typ: number; max: number; src: string } | undefined {
+  if (!/SBR8U60P5/i.test(text)) return undefined
+  const typ = 0.010 + 0.009 * (u / 60) ** 2
+  return { typ, max: typ * 100 / 19, src: 'Diodes DS31731, Bild 2 und Tabelle' }
+}
 interface Conv { kind: 'buck' | 'boost'; f: Footprint; coil: Footprint; diode?: Footprint; sw: number; inNet: number; outNet: number }
 
 export function autoPowers(input: AutoPowerInput): AutoPower[] {
@@ -454,10 +463,10 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         if (cv) {
           const o = operating(cv)
           if (o.io === undefined || o.duty === undefined) return open(`${cv.kind === 'buck' ? 'Freilaufdiode' : 'Ausgangsdiode'} von ${cv.f.ref}: ${o.why}`, `Ausgangsstrom ${cv.f.ref}`, o.ask, { amp })
-          const share = cv.kind === 'buck' ? 1 - o.duty : 1, vf = v.at(o.il!), w = vf * o.io * share
+          const share = cv.kind === 'buck' ? 1 - o.duty : 1, vf = v.at(o.il!), ur = vOf(cv.kind === 'buck' ? cv.inNet : cv.outNet) ?? 0, ir = hotLeak(text, ur), pr = ir ? ur * ir.typ * (1 - share) : 0, wf = vf * o.io * share, w = wf + pr
           return {
-            w, how: 'berechnet', note: `Uf · I = ${de(vf)} V · ${fmtA(o.io)}${cv.kind === 'buck' ? ` · ${de(share)} (leitet nur, solange ${cv.f.ref} ausgeschaltet ist)` : ''}${est}`, amp: { kind: 'vi', v: vf * share, what: `Uf · Leitanteil = ${de(vf)} V · ${de(share)}, Strom am Ausgang` }, current: o.io, currentNet: cv.outNet,
-            basis: { method: cv.kind === 'buck' ? 'Uf · Iaus · (1 − D), D = (Uaus + Uf)/(Uein + Uf)' : 'Uf · Iaus', lo: v.lo / v.nom * w, hi: v.hi / vf * w, inputs: [vfIn(f, v), ...o.inputs], limits: ['Sperrverzugsverluste und Sperrstrom sind nicht enthalten.'] }
+            w, how: 'berechnet', note: `Uf · I = ${de(vf)} V · ${fmtA(o.io)}${cv.kind === 'buck' ? ` · ${de(share)} (leitet nur, solange ${cv.f.ref} ausgeschaltet ist)` : ''}${pr ? ` + Sperrstrom heiß ${de(ir!.typ * 1000)} mA · ${de(ur)} V · ${de(1 - share)}` : ''}${est}`, amp: { kind: 'vi', v: vf * share, what: `Uf · Leitanteil = ${de(vf)} V · ${de(share)}, Strom am Ausgang` }, current: o.io, currentNet: cv.outNet,
+            basis: { method: cv.kind === 'buck' ? 'Uf · Iaus · (1 − D), D = (Uaus + Uf)/(Uein + Uf)' : 'Uf · Iaus', lo: v.lo / v.nom * wf, hi: v.hi / vf * wf + (ir ? ur * ir.max * (1 - share) : 0), inputs: [vfIn(f, v), ...o.inputs], limits: [ir ? `Sperrstrom bei 125 °C: ${ir.src}. Sperrverzugsverluste sind nicht enthalten.` : 'Sperrverzugsverluste und Sperrstrom sind nicht enthalten.'] }
           }
         }
         // Brückengleichrichter: immer zwei Dioden im Strompfad

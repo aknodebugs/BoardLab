@@ -10,7 +10,9 @@ const R = 'Resistor_SMD:R_0603_1608Metric', C6 = 'Capacitor_SMD:C_0603_1608Metri
  * Dauerstrom gerechnet: 8 A → 1,7 W oben, 0,74 W unten; mit rund 4 cm² Kupfer (Bild 18: 36 K/W, Kopplung 24 K/W) rund 79 K Erwärmung,
  * bei 40 °C also 119 °C (Abschaltung ab 150 °C). LCSC C2653552 (VNH5019ATR-E), 575 Stück am 25.12.2026.
  */
-export const VNH5019 = { v: [8, 16], vAbs: 41, amps: 8, rdsHigh: 0.0265, rdsLow: 0.0115 } as const
+export const VNH5019 = { v: [8, 16], vAbs: 41, amps: 8, rdsHigh: 0.0265, rdsLow: 0.0115, /** Erwärmung bei 8 A (K), siehe oben */ dT: 79 } as const
+/** Umgebung (°C) und höchste gerechnete Sperrschicht (°C), mit denen Schalter und Motortreiber gewählt werden: 20 K unter den 150 °C, bei denen sie abschalten oder Schaden nehmen */
+export const T_AMBIENT = 40, T_JUNCTION = 130
 /** Passt der VNH5019 zu dieser Motorspannung? terminal = über eine Klemme mit TVS */
 export const bridgeFits = (lo: number, hi: number, terminal: boolean): boolean => lo >= VNH5019.v[0] - 1e-9 && hi <= VNH5019.v[1] + 1e-9 && (!terminal || surgeVolts(hi) <= VNH5019.vAbs)
 

@@ -37,7 +37,8 @@ const TVS_UC: Record<string, [number, number]> = {
 }
 /**
  * PTC-Sicherungen im Gehäuse 1812, die es wirklich gibt: Haltestrom bei 23 °C (A), höchste Spannung (V), Typ, LCSC. Aus dem JLC-Katalog
- * (Momentaufnahme 25.12.2026, alle am Lager). Je größer der Haltestrom, desto kleiner die Spannung: Ab 2 A endet die Reihe bei 16 V.
+ * (Momentaufnahme 25.12.2026, alle am Lager). Werte gelesen am 26.12.2026: Littelfuse 1812L (Stand 10.01.2023), S. 2 und Tabelle
+ * „Temperature Rerating“; die beiden Typen mit V am Ende (1,5 A/33 V, 3 A/16 V) sind von YTL, Blatt SMD1812, höchstens 40 A Kurzschlussstrom. Je größer der Haltestrom, desto kleiner die Spannung: Ab 2 A endet die Reihe bei 16 V.
  */
 export const PTC_1812: [hold: number, volts: number, type: string, lcsc: string][] = [
   [0.5, 15, '1812L050PR', 'C151169'], [0.5, 30, '1812L050/30PR', 'C151168'], [0.5, 60, '1812L050/60MR', 'C87383'],
@@ -125,7 +126,7 @@ export function protectBlock(vMax: number, amps: number): CircuitBlock {
     ],
     notes: [
       `TVS ${tvs.type}: leitet ab etwa ${de(tvs.vbr)} V, beim vollen Spitzenstrom klemmt sie bei rund ${de(tvs.vc, 0)} V – sie fängt kurze Spitzen (Schalten, ESD, Kabelreflexionen), keine dauerhafte Überspannung.`,
-      `PTC: Haltestrom ${de(ptc.hold, 2)} A, Spannungsfestigkeit mindestens ${ptc.volts} V. Vorgesehen ist ${ptc.type} (${ptc.lcsc}). In warmer Umgebung sinkt der Haltestrom (bei 60 °C auf rund 70 %, Richtwert).`,
+      `PTC: Haltestrom ${de(ptc.hold, 2)} A, Spannungsfestigkeit mindestens ${ptc.volts} V. Vorgesehen ist ${ptc.type} (${ptc.lcsc}). In warmer Umgebung sinkt der Haltestrom (bei 60 °C auf rund 66 bis 75 %, Littelfuse 1812L).`,
       'TVS und Sicherung dicht an die Klemme, kurze breite Masseverbindung der TVS zur Massefläche.'
     ]
   }
@@ -399,7 +400,7 @@ export function inputFeedBlock(vMax: number): CircuitBlock {
     id: 'di_feed', title: `Speisung der Eingänge (PTC ${de(p.hold, 2)} A)`, descr: 'Versorgung für Schalter und Sensoren an den Eingängen, mit rückstellender Sicherung.',
     parts: [{ key: 'F', symbol: 'Device:Polyfuse', value: `PTC ${de(p.hold, 2)}A/${p.volts}V`, footprint: 'Fuse:Fuse_1812_4532Metric', lcsc: p.lcsc, at: [0, 0], rot: 90, board: [0, 0, 90] }],
     nets: [{ name: 'V_FEED', kind: 'power', pins: ['F.1'] }, { name: 'DI_FUSED', kind: 'port', pins: ['F.2'], descr: 'Speisung der Kontakte' }],
-    notes: [`Bei einem Kurzschluss der Leitung nach Masse löst die PTC aus und erholt sich nach dem Beheben. Haltestrom ${de(p.hold, 2)} A.`]
+    notes: [`Bei einem Kurzschluss der Leitung nach Masse löst die PTC aus und erholt sich nach dem Beheben. Haltestrom ${de(p.hold, 2)} A bei 20 °C, bei 60 °C rund ein Viertel weniger (Littelfuse 1812L, 01/2023).`]
   }
 }
 function inputBase(volts: 5 | 12 | 24): CircuitBlock {

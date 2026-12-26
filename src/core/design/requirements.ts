@@ -5,13 +5,13 @@
 
 import { availableControllers, availableText, controllerById, controllerFromValue, controllerShort, controllerSpec, COUNTED_PART, DEFAULT_MCU, findController, isAvailable, MCU_IDS, MCU_NONE as NO_MCU, PICO_2_WHAT } from './controllers'
 import { REV_PARALLEL, revpolMaxAmps } from './entry'
-import { DRV8871, motorDriver } from './modules'
+import { DRV8871, driverTemp, motorDriver, motorRunAmps } from './modules'
 import { ESC_MAX } from './esc'
-import { F_PWM, highSideDesign, highSideMaxAmps, lowsideFet, NFETS } from './loads'
+import { F_PWM, highSideDesign, highSideMaxAmps, lowsideFet, lowsideMax, NFETS } from './loads'
 import { countOrder } from './countOrder'
 import { RELAY_MAX_A } from './relay'
 import { surgeVolts } from './extras'
-import { bridgeFits, VNH5019 } from './bridge'
+import { bridgeFits, T_JUNCTION, VNH5019 } from './bridge'
 import { SENSORS, senseFor } from './sense'
 import { SCREWS } from '../edit/mountingHoles'
 import { holesInText, type HoleWish } from './layout/holes'
@@ -61,6 +61,9 @@ export interface Requirements {
   loadVoltage?: number
   /** Strom je Motor (A), wenn der Auftrag ihn nennt – geprüft gegen den Motortreiber (LIMITS.drv8833A) */
   motorCurrent?: number
+  /** davon ausdrücklich dauernd bzw. beim Anlaufen oder Blockieren (A); fehlt beides, ist offen, was die Zahl meint */
+  motorRun?: number
+  motorPeak?: number
   /** single = Motoren laufen nur in einer Richtung (Propeller): ein MOSFET je Motor statt einer H-Brücke */
   motorDrive?: 'single'
   /** Strom, den die geregelte Schiene nach außen liefern soll (A), wenn der Auftrag ihn nennt – geprüft gegen LIMITS.railA (questions.ts) */
@@ -94,7 +97,7 @@ export const INPUT_MAX = 8, BUTTON_MAX = 4
 export const LIMITS = {
   buck3v3: [3.8, 32], buck5v: [5.5, 32], drv8833: [2.7, 10.8], ams1117Max: 15, ldoDirectMax: 5.5,
   revpolVds: 30, lowsideA: 6.5, mcp73831Max: 6, cell: [3.0, 4.2],
-  // Lastschalter Minus: AO3400A bis 3 A, darüber IRLR3636 im DPAK mit Gate-Treiber bis 6,5 A (loads.ts, NFETS). Eingang: der Verpolschutz
+  // Lastschalter Minus: AO3400A bis 2 A dauernd (an einer Zelle zwei parallel bis 4 A), darüber IRLR3636 im DPAK mit Gate-Treiber bis 6,5 A (loads.ts, NFETS). Eingang: der Verpolschutz
   // ist bis 30 V auslegbar (entry.ts).
   // Ströme (A, dauerhaft): USB-C ohne PD höchstens 3 A,
   // Schaltregler AP63203/AP63205 je 2 A, AMS1117 1 A, AP2112K 0,6 A; DRV8833 1,5 A Dauerstrom je H-Brücke (Spitze 2 A)
@@ -116,7 +119,7 @@ export const LOAD_SWITCH: { high: boolean } = { high: true }
  */
 export function loadLimit(req: Pick<Requirements, 'switchSide' | 'pwm' | 'power'>): number {
   if (req.switchSide === 'high' && LOAD_SWITCH.high) return highSideMaxAmps(req.power.vMin, req.power.vMax, !!req.pwm)
-  return LIMITS.lowsideA
+  return lowsideMax(req.power.vMin)
 }
 /** Strom je Lastausgang (A, auf 0,5 A abgerundet), wenn alle zugleich über den Verpolschutz laufen; undefined ohne Gleichspannungseingang oder Lasten. */
 export function sharedLoadLimit(req: Pick<Requirements, 'power' | 'features' | 'counts'>): number | undefined {
@@ -186,6 +189,7 @@ function normalize(r: Requirements): Requirements {
   if (!out.pwm) delete out.pwm
   if (!f.has('motor') || !(out.motorCurrent! > 0)) delete out.motorCurrent
   if (!f.has('motor')) delete out.motorDrive
+  if (!out.motorCurrent) { delete out.motorRun; delete out.motorPeak }
   return out
 }
 /** normalize für andere Module (Nachträge in revise.ts) – dieselben Regeln wie nach Parser und Antworten. */
@@ -328,6 +332,13 @@ const MOTOR_NEAR = 40
 /** Ergänzungen, die Steuersignale brauchen – mit ihnen ist eine Platine keine reine Versorgungsplatine. */
 const MCU_EXTRAS: Extra[] = ['vsense', 'button', 'signal', 'inputs', 'preamp', 'sma', 'env', 'imu', 'oled', 'sd', 'pixel', 'isense', 'rfid']
 const POWER_CUE = /netzteil|versorgung|versorgt|speisung|eingang|supply|input|powered|power|akku|batterie|battery|hutschiene|bordnetz|dc[- ]?buchse|stecker/gi
+/** Meint die Zahl den Dauer- oder den Anlaufstrom? Das Wort direkt dahinter zählt vor dem davor, beides nur im selben Satzteil. */
+export function motorAmpKind(pre: string, post: string): 'motorRun' | 'motorPeak' | undefined {
+  const RUN = /dauer\w*|nenn\w*|laufstrom|betriebsstrom|\brated\b|continuous|im betrieb|normalbetrieb|laufend/, PEAK = /anl[aä]uf\w*|anfahr\w*|einschalt\w*|blockier\w*|spitz\w*|\bpeak\b|\bstall\b|kurz(?:zeitig)?\b/
+  const of = (s: string) => { const a = RUN.exec(s)?.index ?? -1, b = PEAK.exec(s)?.index ?? -1; return a < 0 && b < 0 ? undefined : b < 0 || a >= 0 && a < b ? 'motorRun' as const : 'motorPeak' as const }
+  const back = pre.toLowerCase().split(/[,;.()]\s|\d\s*m?a\b|\bund\b/).pop()!
+  return of(post.toLowerCase().split(/[,;.()]|\d|\bund\b/)[0]) ?? of(back)
+}
 const MOTOR_CUE = /[a-zäöüß-]*motor\w*/gi
 /** Netzmotoren hängen am Schütz, nie am Motortreiber der Platine – weder zählen noch eine Spannung an sie binden. */
 const AC_MOTOR = /(?:(?:drehstrom|wechselstrom|asynchron|kondensator|netz)-?|(?:3|drei)[- ]?phasen[- ]?)motor\w*/g
@@ -778,7 +789,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
       role = (['load', 'motor', 'supply'] as const).filter(k => p[k] >= 0).sort((x, y) => p[y] - p[x])[0]
       if (!role && per) role = f.has('load') ? 'load' : f.has('motor') ? 'motor' : role
     }
-    if (role === 'motor') { r.motorCurrent = Math.max(known.has('motorCurrent') ? r.motorCurrent ?? 0 : 0, r2(a)); known.add('motorCurrent') }
+    if (role === 'motor') { const kind = motorAmpKind(pre, post); if (kind) r[kind] = Math.max(r[kind] ?? 0, r2(a)); r.motorCurrent = Math.max(known.has('motorCurrent') ? r.motorCurrent ?? 0 : 0, r2(a)); known.add('motorCurrent') }
     else if (role === 'load') {
       // „Relais, Kontakte 10 A", „Relais 10 A/250 V": Strom des Kontakts – der Lastausgang trägt nur die Spule (typisch 30–150 mA)
       if (relayOnly && a >= 1 && RELAY_CONTACT.test(c) && !/spule|coil/.test(c)) { if (a <= RELAY_MAX_A && !RELAY_OUTSIDE.test(t)) r.relayAmps = Math.max(r.relayAmps ?? 0, r2(a)); continue }
@@ -1044,6 +1055,10 @@ export function parseRequirements(text: string): { req: Requirements; known: str
 // ---------- Nachfragen ----------
 
 export const POWER_OPTIONS = ['USB-C (5 V)', 'Netzteil 12 V', 'Netzteil 24 V', 'Akku (Li-Ion)']
+/** Motorstrom samt Bedeutung (dauernd, Anlauf) übernehmen */
+export function takeMotorAmps(to: Requirements, from: Requirements): void {
+  for (const k of ['motorCurrent', 'motorRun', 'motorPeak'] as const) if (from[k] === undefined) delete to[k]; else to[k] = from[k]
+}
 const inDrv = (lo: number, hi: number) => (lo >= LIMITS.drv8833[0] && hi <= LIMITS.drv8833[1]) || (lo >= DRV8871.v[0] && hi <= LIMITS.motorVmax)
 
 /** Alle offenen Pflichtentscheidungen. Wie viele auf einmal gefragt werden, entscheidet der Ablauf (questions.ts) – hier fällt keine still weg. */
@@ -1355,7 +1370,7 @@ function merge(r: Requirements, text: string): Requirements {
     if (k === 'power') out.power = p.req.power
     else if (k === 'mcu') out.mcu = p.req.mcu
     else if (k === 'motorVoltage') out.motorVoltage = p.req.motorVoltage
-    else if (k === 'motorCurrent') out.motorCurrent = p.req.motorCurrent
+    else if (k === 'motorCurrent') takeMotorAmps(out, p.req)
     else if (k === 'loadCurrent') out.loadCurrent = p.req.loadCurrent
     else if (k === 'railCurrent') out.railCurrent = p.req.railCurrent
     else if (k === 'inputKind') out.inputKind = p.req.inputKind
@@ -1428,9 +1443,9 @@ export function checkRequirements(req: Requirements): RequirementIssue[] {
     if (mv !== undefined && (mv < LIMITS.drv8833[0] || mv > LIMITS.motorVmax)) block(`Motorspannung ${de(mv)} V liegt außerhalb der Motortreiber im Baukasten (2,7–${LIMITS.motorVmax} V) – es wird keiner eingesetzt; ${mv > LIMITS.motorVmax ? 'für höhere Spannungen einen externen Treiber wählen' : 'die Motorspannung auf mindestens 2,7 V anheben'} oder die Motorspannung ändern.`)
     if (mv === undefined && source === 'dc' && !inDrv(vMin, vMax)) block(`Die Motoren sollen aus dem Eingang laufen, aber ${de(vMin)}–${de(vMax)} V passen zu keinem Motortreiber im Baukasten (2,7–${LIMITS.motorVmax} V) – Motorspannung angeben.`)
     // Strom je Motor gegen den einzigen Treiber im Baukasten: nie still mit 1,5 A bauen, wenn mehr verlangt ist
-    const mc = req.motorCurrent ?? 0
-    const mMax = req.motorDrive === 'single' ? LIMITS.brushedA : bridgeFits(mv ?? vMin, mv ?? vMax, source === 'dc') ? VNH5019.amps : motorDriver(mv ?? vMin, mv ?? vMax, source === 'dc', DRV8871.peak) === 'drv8871' ? DRV8871.peak : LIMITS.drv8833A
-    if (mc > mMax) block(`Motorstrom ${de(mc)} A je Motor: Die Motorstufe im Baukasten (${req.motorDrive === 'single' ? 'MOSFET für eine Drehrichtung' : mMax > DRV8871.peak ? 'VNH5019A' : 'DRV8833 bzw. DRV8871'}) liefert ${mv === undefined || mMax > DRV8871.peak ? '' : `bei ${de(mv)} V `}${mMax === DRV8871.peak ? `beim Anlaufen höchstens ${de(mMax)} A (dauernd ${de(DRV8871.amps)} A)` : `dauerhaft höchstens ${de(mMax)} A`} je Motor – ${mMax > DRV8871.peak ? 'einen stärkeren Treiber gibt es im Baukasten nicht' : `mehr (bis ${VNH5019.amps} A) geht im Baukasten nur mit 12-V-Motoren`}. Entscheide: Motoren bis ${de(mMax)} A einsetzen oder die Motoren weglassen und über einen externen Treiber betreiben.`)
+    const mc = req.motorCurrent ?? 0, run = motorRunAmps(req), hv = driverTemp('drv8871', run) <= T_JUNCTION ? DRV8871.peak : DRV8871.amps
+    const mMax = req.motorDrive === 'single' ? LIMITS.brushedA : bridgeFits(mv ?? vMin, mv ?? vMax, source === 'dc') ? VNH5019.amps : motorDriver(mv ?? vMin, mv ?? vMax, source === 'dc', DRV8871.peak, 0) === 'drv8871' ? hv : LIMITS.drv8833A
+    if (mc > mMax) block(`Motorstrom ${de(mc)} A je Motor: Die Motorstufe im Baukasten (${req.motorDrive === 'single' ? 'MOSFET für eine Drehrichtung' : mMax > DRV8871.peak ? 'VNH5019A' : 'DRV8833 bzw. DRV8871'}) liefert ${mv === undefined || mMax > DRV8871.peak ? '' : `bei ${de(mv)} V `}${mMax === DRV8871.peak && req.motorDrive !== 'single' ? `beim Anlaufen höchstens ${de(mMax)} A (dauernd ${de(DRV8871.amps)} A)` : `dauerhaft höchstens ${de(mMax)} A`} je Motor – ${mMax > DRV8871.peak ? 'einen stärkeren Treiber gibt es im Baukasten nicht' : `mehr (bis ${VNH5019.amps} A) geht im Baukasten nur mit 12-V-Motoren`}. Entscheide: Motoren bis ${de(mMax)} A einsetzen oder die Motoren weglassen und über einen externen Treiber betreiben.`)
     if (req.counts.motor > 4) block(`${req.counts.motor} Motoren: mehr als zwei Treiber (4 Kanäle) sind im Entwurf nicht vorgesehen.`)
   }
   if (req.acInput !== undefined) {
@@ -1457,11 +1472,11 @@ export function checkRequirements(req: Requirements): RequirementIssue[] {
     const lim = loadLimit(req), d = highSideDesign(vMin, vMax, Math.max(lc, 0.5), !!req.pwm)
     if (lim > 0 && lc > lim) block(`Laststrom ${de(lc)} A je Ausgang: Der High-Side-Schalter (${d.fet.type} im TO-252) schafft bei ${de(vMin)}–${de(vMax)} V${req.pwm ? ' mit PWM' : ''} höchstens ${de(lim)} A je Ausgang – darüber wird er zu heiß (${de(d.pTot)} W wären rund ${de(d.dT)} K Erwärmung). Mit höchstens ${de(lim)} A je Ausgang lässt sich bauen; sonst die Last auf zwei Ausgänge verteilen oder über ein externes Relais oder Schütz schalten.`)
     else for (const p of d.problems) block('Plus schalten (High-Side): ' + p)
-  } else if (f.has('load') && lc > LIMITS.lowsideA) {
-    const hi = LOAD_SWITCH.high && req.switchSide !== 'high' ? highSideMaxAmps(vMin, vMax, !!req.pwm) : 0
-    block(`Laststrom ${de(lc)} A je Ausgang: Der größte Low-Side-Schalter im Baukasten (N-MOSFET im TO-252 mit Gate-Treiber) schafft dauerhaft etwa ${de(LIMITS.lowsideA)} A.` + (hi > LIMITS.lowsideA
-      ? ` Für mehr Strom gibt es den High-Side-Schalter (P-MOSFET im TO-252, schaltet Plus, die Lasten hängen an gemeinsamer Masse): bei diesem Eingang bis ${de(hi)} A je Ausgang. Entscheide: Plus schalten oder höchstens ${de(LIMITS.lowsideA)} A je Ausgang.`
-      : ` Mit höchstens ${de(LIMITS.lowsideA)} A je Ausgang lässt sich bauen; sonst die Last über ein externes Relais oder Schütz schalten.`))
+  } else if (f.has('load') && lc > loadLimit(req)) {
+    const lowA = loadLimit(req), hi = LOAD_SWITCH.high && req.switchSide !== 'high' ? highSideMaxAmps(vMin, vMax, !!req.pwm) : 0
+    block(`Laststrom ${de(lc)} A je Ausgang: Der größte Low-Side-Schalter im Baukasten (${lowA < LIMITS.lowsideA ? 'an einer Zelle zwei AO3400A parallel' : 'N-MOSFET im TO-252 mit Gate-Treiber'}) schafft dauerhaft etwa ${de(lowA)} A.` + (hi > lowA
+      ? ` Für mehr Strom gibt es den High-Side-Schalter (P-MOSFET im TO-252, schaltet Plus, die Lasten hängen an gemeinsamer Masse): bei diesem Eingang bis ${de(hi)} A je Ausgang. Entscheide: Plus schalten oder höchstens ${de(lowA)} A je Ausgang.`
+      : ` Mit höchstens ${de(lowA)} A je Ausgang lässt sich bauen; sonst die Last über ein externes Relais oder Schütz schalten.`))
   }
   // alle Lasten zusammen gegen den Verpolschutz, der den ganzen Eingangsstrom trägt
   const each = sharedLoadLimit(req)
@@ -1471,7 +1486,7 @@ export function checkRequirements(req: Requirements): RequirementIssue[] {
     if (req.relayAmps > RELAY_MAX_A) block(`Relais mit ${de(req.relayAmps)} A je Kontakt: Das stärkste Relais im Baukasten schaltet ${de(RELAY_MAX_A)} A bei Kleinspannung. Weniger Strom vorsehen oder ein externes Relais bzw. Schütz an einen Lastausgang hängen.`)
     if (req.pwm) block('Relais lassen sich nicht dimmen: PWM braucht einen Lastausgang mit MOSFET. Entweder die Relais auf der Platine oder das Dimmen weglassen.')
   }
-  if (f.has('load') && req.pwm && !highOk && lowsideFet(vMax, lc || 0.5) !== NFETS.big) {
+  if (f.has('load') && req.pwm && !highOk && lowsideFet(vMax, lc || 0.5, vMin) !== NFETS.big) {
     // Low-Side: Der GPIO lädt das Gate über 100 Ω um (angesetzt 10 mA, Gate-Ladung des AO3400A 7 nC) – beide Flanken zusammen
     const tSw = 2 * 7e-9 / 0.01, a = lc || 0.5, pSw = 0.5 * vMax * a * tSw * F_PWM
     note(`PWM-Dimmen: Der Low-Side-Schalter wird direkt vom GPIO über 100 Ω angesteuert, ohne Gate-Treiber. Seine Gate-Ladung (höchstens 7 nC) ist klein: Beide Flanken zusammen dauern rund ${de(tSw * 1e6)} µs, bei ${F_PWM / 1000} kHz und ${de(a)} A sind das höchstens ${de(pSw * 1000)} mW Schaltverlust je Ausgang. Über etwa 5 kHz am Muster die Erwärmung prüfen.`)
@@ -1542,6 +1557,8 @@ export const REQUIREMENTS_SCHEMA: object = {
     pwm: { type: 'boolean', description: 'true, wenn Lasten per PWM gedimmt/geregelt werden sollen' },
     motorVoltage: { type: 'number', description: 'Motorspannung in V' },
     motorCurrent: { type: 'number', description: 'Strom je Motor in A, nur wenn der Auftrag ihn nennt' },
+    motorRun: { type: 'number', description: 'Dauer- oder Nennstrom je Motor in A, nur wenn so genannt' },
+    motorPeak: { type: 'number', description: 'Anlauf- oder Blockierstrom je Motor in A, nur wenn so genannt' },
     board: {
       type: 'object',
       properties: { w: { type: 'number' }, h: { type: 'number' }, layers: { type: 'integer', enum: [2, 4] }, holes: { type: 'object', properties: { n: { type: 'integer' }, d: { type: 'string', enum: ['M2', 'M2.5', 'M3', 'M4'] }, pitch: { type: 'number' } }, description: 'Befestigungslöcher, nur wenn genannt' } }
@@ -1646,7 +1663,12 @@ export function coerceRequirements(raw: unknown, fallback: Requirements, opt: { 
   if (o.motorDrive === 'single' || (o.motorDrive === undefined && fb.motorDrive)) out.motorDrive = 'single'
   if (mv !== undefined && mv > 0) out.motorVoltage = r2(clamp(mv, 0.1, 1000)); else if (fb.motorVoltage !== undefined) out.motorVoltage = fb.motorVoltage
   const mcur = asNum(o.motorCurrent) ?? fb.motorCurrent
-  if (mcur !== undefined && mcur > 0) out.motorCurrent = r2(clamp(mcur, 0.01, 50))
+  if (mcur !== undefined && mcur > 0) {
+    out.motorCurrent = r2(clamp(mcur, 0.01, 50))
+    // die Bedeutung aus dem Satz gilt nur für dieselbe Zahl
+    const same = out.motorCurrent === fb.motorCurrent
+    for (const k of ['motorRun', 'motorPeak'] as const) { const v = asNum(o[k]) ?? (same ? fb[k] : undefined); if (v !== undefined && v > 0) { out[k] = r2(clamp(v, 0.01, 50)); out.motorCurrent = Math.max(out.motorCurrent, out[k]!) } }
+  }
   const rcur = asNum(o.railCurrent) ?? fb.railCurrent
   if (rcur !== undefined && rcur > 0) out.railCurrent = r2(clamp(rcur, 0.01, 100))
   const en = asNum(o.esc) ?? fb.esc
@@ -1761,7 +1783,7 @@ export function coverage(req: Requirements, blockIds: string[], dropped: string[
   if (req.rails.includes(5)) {
     const direct = src !== 'battery' && req.power.vMax <= LIMITS.ldoDirectMax
     if (!has('buck5v')) item(direct, '5-V-Versorgung')
-    else item(mcu || has('j_out'), '5-V-Versorgung', 'Regler im Plan, aber kein Anschluss mit +5 V nach außen')
+    else item(mcu && !req.railCurrent || has('j_out'), '5-V-Versorgung', 'Regler im Plan, aber kein Anschluss mit +5 V nach außen')
   }
   if (!mcu && req.rails.includes(3.3) && (!has('usbuart') || /3[.,]3\s*-?\s*v/i.test(req.summary))) item(has('ldo3v3', 'buck3v3', 'ldo3v3_lp', 'buckboost3v3'), '3,3-V-Versorgung')
   if (f.has('wifi')) item(mcu && !!ctl?.radio && has(mcuBlock), 'WLAN/Bluetooth', 'braucht einen Mikrocontroller mit Funk')

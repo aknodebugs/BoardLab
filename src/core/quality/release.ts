@@ -68,6 +68,7 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
     ...low.map(p => `${p.label} zu schlecht (${p.score} von 100, mindestens ${PART_READY}): ${p.detail}`),
     ...score.reservations,
     ...broken.filter(p => !p.fault).map(p => `Belastungsprobe, ${p.title}: ${p.how.replace(/\.$/, '')}`),
+    ...(stress?.probes ?? []).filter(p => p.tight).map(p => `Belastungsprobe, ${p.title} knapp an der Grenze, am Muster messen: ${p.how.replace(/\.$/, '')}`),
     ...stops.map(t => `Bestellung: ${t}`),
     ...unchecked.map(g => `${g.title}: ${g.detail}`)
   ]
