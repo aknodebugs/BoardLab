@@ -66,12 +66,14 @@ console.log('Zwei Fenster, ein Sicherungsordner')
 
 console.log('Ablage: Weggefallenes nennen, Unlesbares zeigen')
 {
-  const { shelve, shelf } = await import('../src/main/backupStore')
+  const { shelve, shelf, SHELF_LEFT } = await import('../src/main/backupStore')
   const dir = await mkdtemp(join(tmpdir(), 'boardlab-ablage2-')), text = saveProject(emptyBoard('Heil'))
   try {
     const gone: unknown[] = []; for (let i = 0; i < 6; i++) { gone.push(await shelve(dir, 'C' + i, text, true)); await new Promise(r => setTimeout(r, 3)) }
     ok(JSON.stringify(gone) === '[[],[],[],[],[],["C0"]]', 'fällt wegen der Grenze ein Projekt weg, wird es genannt')
     ok(JSON.stringify(await shelve(dir, 'Vom Nutzer', text)) === '[]', 'eigene Projekte verdrängen nichts')
+    const other = await mkdtemp(join(tmpdir(), 'boardlab-verlassen-')); await shelve(other, 'Behalten', text); for (let i = 0; i < SHELF_LEFT + 3; i++) { await shelve(other, 'L' + i, text, false, true); await new Promise(r => setTimeout(r, 3)) }
+    const left = await shelf(other); ok(left.filter(x => x.left).length === SHELF_LEFT && left[0].name === 'L' + (SHELF_LEFT + 2) && left.some(x => x.name === 'Behalten'), 'ohne Speichern verlassen: die jüngsten bleiben, anderes bleibt unberührt'); await rm(other, { recursive: true, force: true })
     writeFileSync(join(dir, 'ablage-kaputt01.boardlab'), '{"boardlab":1,"board":{"na'); writeFileSync(join(dir, 'ablage-kaputt01.json'), '{'); writeFileSync(join(dir, 'ablage-kaputt02.boardlab'), ''); writeFileSync(join(dir, 'ablage-kaputt02.json'), JSON.stringify({ name: 'War mal da', time: 3 })); writeFileSync(join(dir, 'ablage-ohneinfo.boardlab'), text)
     const l = await shelf(dir), at = (id: string) => l.find(x => x.id === id) as { name: string; bad?: boolean } | undefined
     ok(at('kaputt01')?.bad === true && at('kaputt01')?.name === '', 'beschädigte Datei: nicht lesbar, ohne erfundenen Namen')
@@ -79,6 +81,20 @@ console.log('Ablage: Weggefallenes nennen, Unlesbares zeigen')
     ok(at('ohneinfo')?.name === 'Heil' && !at('ohneinfo')?.bad, 'nur die Angaben fehlen: Der Name kommt aus dem Projekt')
     ok(l.filter(x => !(x as { bad?: boolean }).bad).length === 7, 'die übrigen sind lesbar')
   } catch (e) { ok(false, 'Ablage: ' + (e as Error).message) } finally { await rm(dir, { recursive: true, force: true }) }
+}
+
+console.log('Fassung vor Claudes Speichern')
+{
+  const { keepBefore, befores, readBefore, dropBefore, shelf, BEFORE_MAX } = await import('../src/main/backupStore')
+  const dir = await mkdtemp(join(tmpdir(), 'boardlab-vorher-')), sic = join(dir, 'sicherung'), file = join(dir, 'Netzteil.boardlab'), text = '\ufeff' + saveProject(emptyBoard('Netzteil'))
+  try {
+    writeFileSync(file, text); await keepBefore(sic, file, 'neu'); const [x] = await befores(sic)
+    ok(x?.name === 'Netzteil' && x.file === file && (await readBefore(sic, x.id))?.text === text, 'die alte Fassung liegt vollständig bereit, mit Name und Datei'); ok(!(await shelf(sic)).length && readdirSync(dir).length === 2, 'getrennt von der Ablage, nichts neben dem Projekt')
+    await keepBefore(sic, file, text); await keepBefore(sic, join(dir, 'gibts nicht.boardlab'), 'x'); ok((await befores(sic)).length === 1, 'gleicher Inhalt oder neue Datei: nichts zu sichern')
+    for (let i = 0; i < BEFORE_MAX + 2; i++) { writeFileSync(file, 'F' + i); await keepBefore(sic, file, 'neu'); await new Promise(r => setTimeout(r, 3)) } const l = await befores(sic); ok(l.length === BEFORE_MAX && (await readBefore(sic, l[0].id))?.text === 'F' + (BEFORE_MAX + 1), 'begrenzt, die jüngsten bleiben')
+    await dropBefore(sic, l[0].id); ok((await befores(sic)).length === BEFORE_MAX - 1 && await dropBefore(sic, '../x').then(() => false, () => true), 'verwerfen, keine fremden Pfade')
+    writeFileSync(join(dir, 'gesperrt'), ''); ok(await keepBefore(join(dir, 'gesperrt'), file, 'neu').then(() => false, () => true), 'geht es nicht, kommt der Fehler an')
+  } catch (e) { ok(false, 'Vorher: ' + (e as Error).message) } finally { await rm(dir, { recursive: true, force: true }) }
 }
 
 console.log('Tutorial: eigener Platz für das geparkte Projekt')
@@ -123,7 +139,7 @@ console.log('Tutorial: eigener Platz für das geparkte Projekt')
   ok(/backupWrite\(own\.name, projectText\(own\), 'parked'\)/.test(app), 'Tutorial-Start sichert das ungespeicherte Projekt in den Platz „parked“')
   ok(/const backupDirty = dirty && !onTourDemo/.test(app) && /dirtyBoard\.current = backupDirty \?/.test(app), 'während des Tutorials sichert die Auto-Sicherung die Demo nicht')
   ok(/st\?\.parked\) void backupWrite\(st\.board\.name, projectText\(st\.board\), 'parked'\)/.test(app) && /st\?\.parked\) await backupWriteStrict\(st\.board\.name, projectText\(st\.board\), 'parked'\)/.test(app), 'Schließen und Update-Neustart sichern das geparkte Projekt')
-  ok(/backupRead\('parked'\)\.then\(setParked\)/.test(app) && /onClick=\{restoreParked\}/.test(app), 'der nächste Start bietet das geparkte Projekt zum Wiederherstellen an')
+  ok(/backupRead\('parked'\)\.then\(setParked\)/.test(app) && /onClick=\{\(\) => void restoreParked\(\)\}/.test(app), 'der nächste Start bietet das geparkte Projekt zum Wiederherstellen an')
   ok(/else void backupClear\(\)\r?\n/.test(app), 'Speichern löscht nur „last“ (backupClear ohne Platz)')
   const plat = src('renderer/src/platform.ts')
   ok(/s\.put\([^\n]*, slot\)\)/.test(plat), 'Browser: eigener Schlüssel je Platz in der Sicherungsdatenbank')

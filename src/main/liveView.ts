@@ -18,8 +18,11 @@ export interface ProjectFiles {
   stamp(path: string): FileStamp | null
   /** Platine, die Claude im Fenster öffnet: Neben ihr liegende 3D-Modelle dürfen geladen werden, wie bei einer vom Nutzer geöffneten */
   near(path: string): boolean
-  /** schreiben, wenn kein anderer die Datei offen oder inzwischen geändert hat; sonst der Grund */
-  save(path: string, text: string): Promise<string>
+  /**
+   * schreiben, wenn kein anderer die Datei offen oder inzwischen geändert hat; sonst der Grund. had = die Fassung davor ist schon gesichert;
+   * sonst wird sie es zuerst, und geht das nicht, bleibt die Datei, wie sie ist. before = es wurde eine gesichert, lost = Sichern ging nicht
+   */
+  save(path: string, text: string, had: boolean): Promise<{ before: boolean } | { why: string; lost?: true }>
 }
 
 /** Rückgabe: busy = Werkzeug, an dem Claude gerade arbeitet ('' = keins); down/back für den Schutz vor Abstürzen (absturz.ts) */
@@ -67,22 +70,27 @@ export function setupLiveView(getWin: () => BrowserWindow | null, file: string, 
       } finally { if (file) files.withdraw(file) }
     },
     pick: (id, doc) => ask<DeskPick | { other: string }>(id, { op: 'pick', doc }),
-    save: async (id, doc, path) => {
+    save: async (id, doc, path, had) => {
       const r = await ask<{ text: string; file: string; key: number; locked: string } | { other: string }>(id, { op: 'text', doc })
       if ('other' in r) return r
       const to = path || r.file
       if (!to) return { why: 'Das Projekt hat noch keine Datei; path angeben.' }
       if (!path && r.locked) return { why: r.locked }
-      const why = await files.save(to, r.text)
-      if (why) return { why }
-      await ask(id, { op: 'saved', path: to, key: r.key })
+      const done = await files.save(to, r.text, had(to))
+      if ('why' in done) { if (done.lost) await ask(id, { op: 'told', text: `Claude wollte speichern. ${done.why}` }).catch(() => undefined); return { why: done.why } }
+      await ask(id, { op: 'saved', path: to, key: r.key, before: done.before })
       return { file: to }
     },
     show: () => { const w = getWin(); if (!w || w.isDestroyed()) return; if (w.isMinimized()) w.restore(); w.show(); w.focus(); if (!w.isFocused()) w.flashFrame(true) }
   }
   const busy = () => rx?.list().find(m => m.running)?.tool ?? ''
+  // Die Oberfläche meldet jedes andere Projekt, das dort offen ist: Zustimmung und Leiste folgen sofort
+  ipcMain.on('view:doc', (_e, doc: unknown) => { if (typeof doc === 'string') rx?.opened(doc) })
   ipcMain.handle('view:send', (_e, id: unknown, order: unknown) => {
     const o = order as LiveOrder | null
+    // Ein Hinweis gehört entweder zum freigegebenen Projekt (das prüft rx.send) oder zum Stand, den das Fenster von dieser Sitzung zeigt
+    if (o?.t === 'note' && typeof o.doc !== 'string' && id !== follow) return false
+    if (o?.t === 'join' && o.on === 'ja' && typeof o.n !== 'number') return false
     return typeof id === 'number' && (o?.t === 'note' || o?.t === 'hold' || o?.t === 'join') ? rx?.send(id, o) ?? false : false
   })
   const guard = {

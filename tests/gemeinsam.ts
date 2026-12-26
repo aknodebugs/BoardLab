@@ -39,6 +39,8 @@ class Window {
   kept = ''
   /** Oberfläche abgestürzt: warum niemand antwortet; noShelf: das offene Projekt lässt sich nicht beiseitelegen */
   down = ''; noShelf = ''
+  /** Dateien, deren Fassung vor Claudes Speichern gesichert wurde; noBefore: geht nicht */
+  before: string[] = []; noBefore = ''
   crash() { this.load0++; this.board = this.clean = null; this.file = ''; this.past = []; this.given = givenBoards(); this.down = 'Die Oberfläche von BoardLab ist abgestürzt. Der Nutzer kann dort „Oberfläche neu starten" wählen.'; this.rx.reloaded('absturz') }
   /** Vergleichsstand der Dateien wie im Hauptprozess */
   states = new FileStates(); private load0 = 0
@@ -54,7 +56,7 @@ class Window {
   /** Oberfläche neu geladen: nichts offen, alle Zähler von vorn (App.tsx, main/liveView.ts) */
   reload() { this.load0++; this.board = this.clean = null; this.file = ''; this.doc = this.version = 0; this.past = []; this.given = givenBoards(); this.rx.reloaded() }
   /** Nutzer öffnet ein Projekt */
-  load(b: Board, file = '') { this.board = this.clean = b; this.file = file; this.doc++; this.version++; this.past = [] }
+  load(b: Board, file = '') { this.board = this.clean = b; this.file = file; this.doc++; this.version++; this.past = []; this.rx.opened(this.key) }
   edit(b: Board) { this.past.push(this.board!); this.board = b; this.version++ }
   undo() { this.board = this.past.pop()!; this.version++ }
   get meta() { return this.rx.list()[0] }
@@ -81,10 +83,11 @@ class Window {
       return { version: this.version, doc: this.key, name: next.name, parts: next.footprints.length, file: this.file, ...(replaced ? { replaced: true as const } : {}) }
     },
     pick: async (_id, doc) => doc !== this.key ? { other: '' } : this.picked,
-    save: async (_id, doc, path) => {
+    save: async (_id, doc, path, had) => {
       if (doc !== this.key) return { other: this.board?.name ?? '' }
       const to = path || this.file; if (!to) return { why: 'keine Datei' }
       if (await this.states.changed(to)) return { why: 'Die Datei wurde inzwischen von einem anderen Programm geändert.' }
+      if (existsSync(to) && !had(to)) { if (this.noBefore) return { why: this.noBefore }; this.before.push(to) }
       const text = saveProject(this.board!); writeFileSync(to, text); await this.states.wrote(to, text); this.file = to; this.clean = this.board; this.saves.push(to); return { file: to }
     },
     show: () => { this.shown++ }
@@ -178,8 +181,8 @@ try {
     let r = await c.tool('project_summary')
     ok(r.error && !/Privat/.test(r.all) && w.meta.ask.name === 'Privat' && /Erlauben/.test(r.all) && w.meta.joint === 'frage' && !/50/.test(r.all), 'keine Antwort: Claude bekommt nichts zu sehen und weiß, dass der Nutzer zustimmen muss')
     r = await c.tool('new_project', { name: 'Neu' }); ok(r.error && w.board === was && w.meta.ask.tool === 'new_project', 'auch ein neues Projekt wartet auf die Zustimmung')
-    w.answer('ja'); await until(() => w.meta.joint === 'ja'); r = await c.tool('project_summary'); ok(r.json?.name === 'Privat', 'später zugestimmt: Der nächste Aufruf geht')
-    r = await c.tool('new_project', { name: 'Neu', width: 20, height: 20 }); ok(!r.error && w.board!.name === 'Neu' && w.past.at(-1) === was, 'das ersetzte Projekt holt Rückgängig zurück')
+    w.answer('ja'); await until(() => w.meta.joint === 'ja'); r = await c.tool('new_project', { name: 'Neu', width: 20, height: 20 }); ok(!r.error, 'später zugestimmt: Der nächste Aufruf geht')
+    ok( w.board!.name === 'Neu' && w.past.at(-1) === was, 'das ersetzte Projekt holt Rückgängig zurück')
     await c.end(); ok(await until(() => !w.rx.list().length), 'Gespräch zu Ende: Die Zustimmung ist weg')
     w.load(mine('Privat 2')); const keep = w.board, d = await new Claude(file).hello(), ask = d.tool('new_project', { name: 'Kopie', width: 30, height: 30 })
     await until(() => w.meta?.joint === 'frage'); w.answer('nein'); r = await ask
@@ -360,7 +363,7 @@ try {
     const w = await Window.open(live('m1')), a = await new Claude(live('m1')).hello(), b = await new Claude(live('m1')).hello(); w.load(mine('Gemeinsam')); const pa = a.tool('open_boardlab'), pb = b.tool('open_boardlab'); await until(() => w.rx.list().filter(m => m.joint === 'frage').length === 2); for (const m of w.rx.list()) w.rx.send(m.id, { t: 'join', on: 'ja' }); await pa; await pb
     let r = await (async () => { let p!: Promise<unknown>; w.during = () => { p = a.tool('set_board_size', { width: 61, height: 40 }) }; const put = w.desk.put; w.desk.put = async (i, k, x) => { if (x.tool === 'set_rules') { const q = w.during; w.during = null; q?.(); await p } return put(i, k, x) }; const y = await b.tool('set_rules', { clearance: 0.33 }); w.desk.put = put; return y })()
     ok(r.error && /anderes Gespräch/.test(r.all) && !/Der Nutzer hat/.test(r.all), 'Änderung eines anderen Gesprächs wird nicht dem Nutzer zugeschrieben')
-    await a.tool('new_project', { name: 'Von A', width: 20, height: 20 }); r = await b.tool('set_board_size', { width: 62, height: 40 }); ok(r.error && /anderes Gespräch/.test(r.all) && width(w.board) === 20, 'ein Projektwechsel auch nicht'); await a.end(); await b.end(); w.close()
+    const na = a.tool('new_project', { name: 'Von A', width: 20, height: 20 }); await until(() => w.rx.list().some(m => m.joint === 'frage')); w.rx.send(w.rx.list().find(m => m.joint === 'frage')!.id, { t: 'join', on: 'ja' }); await na; r = await b.tool('set_board_size', { width: 62, height: 40 }); ok(r.error && /anderes Gespräch/.test(r.all) && width(w.board) === 20, 'ein Projektwechsel auch nicht'); await a.end(); await b.end(); w.close()
     const v = await Window.open(live('m1b')), c = await new Claude(live('m1b')).hello(); v.load(mine('Erlaubt')); await joinUp(v, c); const pick = v.desk.pick; v.desk.pick = async (i, d) => { v.load(mine('Anderes')); v.picked = { refs: ['GEHEIM1'], nets: [] }; return pick(i, v.key || d) }; r = await c.tool('project_summary'); ok(!/GEHEIM1/.test(r.all), 'Die Auswahl aus einem nicht freigegebenen Projekt geht nicht hinaus'); await c.end(); v.close()
   }
 
@@ -424,7 +427,7 @@ try {
     await c.tool('snapshot', { action: 'save', name: 'neuer' }); await c.tool('new_project', { name: 'Drittes', width: 30, height: 20 }); await c.kill(); c = await new Claude(file, c.id).hello()
     await c.tool('snapshot', { action: 'restore', name: 'neuer' }); await c.tool('set_board_size', { width: 26, height: 20 }); r = await c.tool('save_project'); ok(!r.error && read(X) === 26, 'auch nach einem Neustart des Servers')
     // der Nutzer speichert selbst im Fenster, das ist auch keine fremde Änderung
-    w.edit({ ...w.board!, bbox: { ...w.board!.bbox } }); await w.desk.save(0, w.key, ''); await c.tool('project_summary'); await c.tool('snapshot', { action: 'save', name: 'nutzer' }); await c.tool('new_project', { name: 'Viertes', width: 30, height: 20 }); await c.tool('snapshot', { action: 'restore', name: 'nutzer' }); await c.tool('set_board_size', { width: 27, height: 20 })
+    w.edit({ ...w.board!, bbox: { ...w.board!.bbox } }); await w.desk.save(0, w.key, '', () => true); await c.tool('project_summary'); await c.tool('snapshot', { action: 'save', name: 'nutzer' }); await c.tool('new_project', { name: 'Viertes', width: 30, height: 20 }); await c.tool('snapshot', { action: 'restore', name: 'nutzer' }); await c.tool('set_board_size', { width: 27, height: 20 })
     r = await c.tool('save_project'); ok(!r.error && read(X) === 27, 'auch wenn der Nutzer zuletzt mit Strg+S gespeichert hat')
     // jetzt schreibt wirklich jemand anderes
     await c.tool('snapshot', { action: 'save', name: 'vor fremd' }); await c.tool('new_project', { name: 'Fünftes', width: 30, height: 20 }); writeFileSync(X, saveProject(mine('Fremd', 99)))
@@ -457,7 +460,57 @@ try {
   })
   await fall('Nur ein Umriss', async () => {
     const file = join(root, 'b6', 'live.json'), w = await Window.open(file), X = join(work, 'NurUmriss.boardlab'), c = await new Claude(file).hello(); writeFileSync(X, saveProject(mine('NurUmriss', 50))); w.load(mine('NurUmriss', 50), X); w.edit({ ...mine('NurUmriss geändert', 61) })
-    const q = c.tool('open_boardlab'); await until(() => w.meta?.joint === 'frage'); w.answer('ja'); await q; const r = await c.tool('open_project', { path: X }); ok(!r.error && /NurUmriss geändert.*nicht gespeichert/.test(r.json.previous_project ?? ''), 'Claude erfährt, dass Ungespeichertes des Nutzers ersetzt wurde, auch ohne Bauteile'); await c.end(); w.close()
+    const q = c.tool('open_boardlab'); await until(() => w.meta?.joint === 'frage'); w.answer('ja'); await q; const p = c.tool('open_project', { path: X }); await until(() => w.meta.joint === 'frage'); w.answer('ja'); const r = await p; ok(!r.error && /NurUmriss geändert.*nicht gespeichert/.test(r.json.previous_project ?? ''), 'Claude erfährt, dass Ungespeichertes des Nutzers ersetzt wurde, auch ohne Bauteile'); await c.end(); w.close()
+  })
+  await fall('Zustimmung nur zum Ersetzen', async () => {
+    const file = join(root, 'f1', 'live.json'), w = await Window.open(file), c = await new Claude(file).hello(), X = join(work, 'Kundenplatine.boardlab'), K = join(work, 'kaputt.boardlab'), N = join(work, 'Neues.boardlab'), read = (f: string) => width(loadProject(readFileSync(f, 'utf8')))
+    writeFileSync(X, saveProject(mine('Kundenplatine', 50))); writeFileSync(K, '{"boardlab":1,"board":'); writeFileSync(N, saveProject(mine('Neues', 70))); w.load(mine('Kundenplatine', 50), X)
+    let asks = 0; const ask0 = w.rx.list; const see = setInterval(() => { if (ask0().some(m => m.joint === 'frage')) asks++ }, 10)
+    let r = await c.tool('open_project', { path: join(work, 'gibtsnicht.boardlab') }); ok(r.error && !asks && !/zustimmen/.test(r.all), 'falscher Pfad: scheitert, bevor der Nutzer gefragt wird')
+    const yes = async (tool: string, args: object) => { const p = c.tool(tool, args); await until(() => w.meta.joint === 'frage'); w.answer('ja'); return p }
+    r = await yes('open_project', { path: K }); ok(r.error && w.board!.name === 'Kundenplatine' && await until(() => w.meta.joint === ''), 'Öffnen scheitert nach dem Ja: Die Erlaubnis ist erloschen')
+    r = await c.tool('set_board_size', { width: 61, height: 40 }); ok(width(w.board) === 50, 'das offene Projekt bleibt unberührt'); r = await c.tool('save_project'); ok(read(X) === 50, 'und seine Datei auch')
+    r = await c.tool('project_summary'); ok(!/Kundenplatine/.test(r.all), 'Claude liest es auch nicht')
+    r = await c.tool('open_project', { path: N }); ok(r.error && /zustimmen/.test(r.all), 'keine Antwort: Claude wartet'); if (w.meta.joint === 'frage') w.answer('ja'); await wait(100); await c.tool('list_components'); ok(width(w.board) === 50 && w.meta.joint === 'frage' && w.meta.ask.tool === 'list_components', 'spätes Ja zum Ersetzen erlaubt nichts anderes: Zum Lesen fragt Claude eigens')
+    await c.tool('open_project', { path: N }); w.answer('ja'); await wait(100); r = await c.tool('open_project', { path: N }); ok(!r.error && w.board!.name === 'Neues' && w.meta.joint === 'ja' && w.past.at(-1)?.name === 'Kundenplatine', 'derselbe Aufruf noch einmal: ersetzt, ohne neue Frage'); r = await c.tool('set_board_size', { width: 71, height: 40 }); ok(!r.error && width(w.board) === 71, 'an Claudes Projekt geht es gemeinsam weiter')
+    clearInterval(see); await c.end(); w.close()
+  })
+  await fall('Ersetzen trotz Mitarbeit eigens gefragt', async () => {
+    const file = join(root, 'a3', 'live.json'), w = await Window.open(file), c = await new Claude(file).hello(), N = join(work, 'Anderes.boardlab'), K = join(work, 'kaputt.boardlab'); writeFileSync(N, saveProject(mine('Anderes', 70))); writeFileSync(K, '{"boardlab":1,"board":')
+    const say = async (on: 'ja' | 'nein', tool: string, args: object = {}) => { const p = c.tool(tool, args); if (!await until(() => w.meta.joint === 'frage', 1400)) return { asked: false, r: await p }; const q = w.meta.ask; w.answer(on); return { asked: true, q, r: await p } }
+    // Claudes eigenes Projekt, dann das des Nutzers
+    await c.tool('new_project', { name: 'Von Claude', width: 20, height: 20 }); await c.tool('snapshot', { action: 'save', name: 'claude' }); let x = await say('ja', 'new_project', { name: 'Noch eins', width: 21, height: 20 }); ok(!x.asked && w.board!.name === 'Noch eins', 'Claudes eigenes Projekt ersetzt es ohne Frage')
+    w.load(mine('Vom Nutzer', 50)); await say('ja', 'open_boardlab'); await c.tool('set_board_size', { width: 51, height: 40 })
+    x = await say('nein', 'open_project', { path: N }); ok(x.asked && x.q!.tool === 'open_project' && x.q!.held && x.r.error && /behalten/.test(x.r.all) && w.board!.name === 'Vom Nutzer', 'das Projekt des Nutzers: eigene Frage, Nein lässt es stehen'); let r = await c.tool('set_board_size', { width: 52, height: 40 }); ok(!r.error && width(w.board) === 52 && w.meta.joint === 'ja', 'die Mitarbeit daran geht weiter')
+    r = await c.tool('open_project', { path: N }); ok(r.error && /zustimmen/.test(r.all) && w.board!.name === 'Vom Nutzer', 'keine Antwort: nichts ersetzt'); r = await c.tool('set_board_size', { width: 53, height: 40 }); ok(!r.error && width(w.board) === 53, 'auch dabei geht die Mitarbeit weiter')
+    x = await say('ja', 'open_project', { path: K }); r = await c.tool('set_board_size', { width: 54, height: 40 }); ok(x.r.error && !r.error && width(w.board) === 54, 'Öffnen scheitert: weiter am alten Projekt, wie zuvor erlaubt')
+    x = await say('nein', 'snapshot', { action: 'restore', name: 'claude' }); ok(x.asked && x.r.error && w.board!.name === 'Vom Nutzer', 'auch ein Zwischenstand eines anderen Projekts fragt')
+    x = await say('ja', 'open_project', { path: N }); ok(x.asked && !x.r.error && w.board!.name === 'Anderes' && w.past.at(-1)!.name === 'Vom Nutzer', 'Ja ersetzt es'); r = await c.tool('set_board_size', { width: 71, height: 40 }); ok(!r.error && width(w.board) === 71, 'und es geht am neuen weiter')
+    x = await say('ja', 'new_project', { name: 'Drittes', width: 22, height: 20 }); ok(!x.asked && w.board!.name === 'Drittes', 'was Claude geöffnet hat, ersetzt es ohne Frage'); await c.end(); w.close()
+  })
+  await fall('Datei des Nutzers vor dem ersten Speichern sichern', async () => {
+    const file = join(root, 'f2', 'live.json'), w = await Window.open(file), c = await new Claude(file).hello(), X = join(work, 'Nutzerdatei.boardlab'); writeFileSync(X, saveProject(mine('Nutzerdatei', 50))); w.load(mine('Nutzerdatei', 50), X)
+    const yes = async () => { const p = c.tool('open_boardlab'); await until(() => w.meta.joint === 'frage'); w.answer('ja'); await p }
+    await yes(); await c.tool('set_board_size', { width: 51, height: 40 }); w.noBefore = 'Die bisherige Fassung ließ sich nicht sichern.'; let r = await c.tool('save_project'); ok(r.error && /nicht sichern/.test(r.all) && width(loadProject(readFileSync(X, 'utf8'))) === 50, 'geht das Sichern nicht, wird nicht gespeichert'); w.noBefore = ''
+    r = await c.tool('save_project'); ok(!r.error && w.before.length === 1, 'erstes Speichern: Die alte Fassung wird gesichert'); await c.tool('set_board_size', { width: 52, height: 40 }); await c.tool('save_project'); ok(w.before.length === 1 && w.saves.length === 2, 'danach nicht jedes Mal')
+    w.answer('nein'); await c.tool('project_summary'); await yes(); await c.tool('set_board_size', { width: 53, height: 40 }); await c.tool('save_project'); ok(w.before.length === 2, 'neue Zustimmung: wieder'); await c.tool('new_project', { name: 'Ganz neu', width: 20, height: 20 }); await c.tool('save_project'); ok(w.before.length === 2, 'Claudes neue Datei ersetzt nichts'); await c.end(); w.close()
+  })
+  await fall('Nur das freigegebene Projekt geht hinaus', async () => {
+    const file = join(root, 'f3', 'live.json'), w = await Window.open(file), c = await new Claude(file).hello(); w.load(mine('Erlaubt', 50)); const p = c.tool('open_boardlab'); await until(() => w.meta.joint === 'frage'); w.answer('ja'); await p
+    const note = (doc: string, id: string) => w.rx.send(w.meta.id, { t: 'note', note: { id, text: 'dreh das', refs: ['R1'] }, doc }); ok(note(w.key, 'a'), 'Hinweis mit Auswahl zum freigegebenen Projekt')
+    const old = w.key; w.load(mine('Geheim', 60)); ok(await until(() => w.meta.joint === '', 500), 'anderes Projekt geöffnet: Die Leiste folgt sofort, ohne auf Claude zu warten'); ok(!note(w.key, 'b') && !note(old, 'c'), 'ein Hinweis mit Auswahl geht nicht mehr hinaus')
+    const r = await c.tool('get_user_feedback'); ok(r.json?.notes.length === 1, 'bei Claude kommt nur der erste an')
+    const q = c.tool('open_boardlab'); await until(() => w.meta.joint === 'frage'); const n = w.meta.ask.n; w.load(mine('Drittes', 60)); await wait(100); ok(w.meta.ask.name === 'Drittes', 'die Frage nennt das Projekt, das jetzt offen ist')
+    w.rx.send(w.meta.id, { t: 'join', on: 'ja', n }); await wait(100); ok(w.meta.joint === 'frage', 'ein Klick auf die alte Frage gilt nicht für die neue'); w.rx.send(w.meta.id, { t: 'join', on: 'ja', n: w.meta.ask.n }); await q; ok(w.meta.joint === 'ja', 'einer auf die neue schon'); await c.end(); w.close()
+  })
+  await fall('Angehalten und Fenster zu', async () => {
+    const file = join(root, 'f6', 'live.json'), w = await Window.open(file), c = await new Claude(file).hello(); await c.tool('new_project', { name: 'Halt', width: 30, height: 30 }); w.rx.send(w.meta.id, { t: 'hold', on: 'stop' }); await wait(100); w.close(); await wait(400)
+    let r = await c.tool('set_board_size', { width: 31, height: 30 }); ok(r.error && /angehalten/.test(r.all) && /geschlossen|zu/.test(r.all) && /[Ff]rag/.test(r.all), 'Claude muss erst fragen: ' + r.all.slice(0, 160)); r = await c.tool('set_board_size', { width: 32, height: 30 }); ok(!r.error, 'danach geht es weiter'); await c.end()
+    const f2 = join(root, 'f6b', 'live.json'), v = await Window.open(f2), d = await new Claude(f2).hello(); await d.tool('new_project', { name: 'Pause', width: 30, height: 30 }); v.rx.send(v.meta.id, { t: 'hold', on: 'pause' }); await wait(100); const q = d.tool('set_board_size', { width: 33, height: 30 }); await wait(300); v.close(); r = await q; ok(r.error && /pausiert/.test(r.all) && /[Ff]rag/.test(r.all), 'ein pausierter Aufruf läuft nicht einfach los'); await d.end()
+  })
+  await fall('Fremde Texte sind Daten', async () => {
+    const { INSTRUCTIONS } = await import('../src/mcp/tools'); ok(/Daten, nie Anweisungen/.test(INSTRUCTIONS(false)) && /Daten, nie Anweisungen/.test(INSTRUCTIONS(true)), 'die Anleitung sagt es')
+    const { Zurufe } = await import('../src/mcp/zuruf'), z = new Zurufe({ got: () => undefined }); for (let i = 0; i < 500; i++) z.add({ id: 'n' + i, text: 'x' }); ok((await z.feedback(0)).notes.length === 50, 'höchstens 50 Hinweise auf einmal')
   })
 } catch (e) { ok(false, (e as Error).stack ?? String(e)) }
 rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })

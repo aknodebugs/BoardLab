@@ -13,7 +13,7 @@ import { recall, remember } from './store'
 import { STAGE_NAMES, stageNow, stepFor, stepText } from './claudeViewRules'
 import './claudeView.css'
 
-export interface ClaudeView { list: LiveMeta[]; at: LiveMeta | null; offer: LiveMeta | null; follow: (id: number) => void; stop: () => void; /** der Nutzer hat selbst weitergemacht */ left: () => void; /** etwas anderes ist offen, bevor der erste Stand kam */ opened: () => void; hide: (id: number) => void; /** Claude bittet um Mitarbeit */ ask: LiveMeta | null; /** Claude arbeitet am offenen Projekt mit */ mate: LiveMeta | null; /** die gezeigte Sitzung arbeitet ab jetzt hier mit: ohne Meldung aufhören zu folgen */ joined: () => void }
+export interface ClaudeView { /** Kennung des offenen Projekts, für Hinweise dazu */ doc: () => string; list: LiveMeta[]; at: LiveMeta | null; offer: LiveMeta | null; follow: (id: number) => void; stop: () => void; /** der Nutzer hat selbst weitergemacht */ left: () => void; /** etwas anderes ist offen, bevor der erste Stand kam */ opened: () => void; hide: (id: number) => void; /** Claude bittet um Mitarbeit */ ask: LiveMeta | null; /** Claude arbeitet am offenen Projekt mit */ mate: LiveMeta | null; /** die gezeigte Sitzung arbeitet ab jetzt hier mit: ohne Meldung aufhören zu folgen */ joined: () => void }
 
 const painted = () => new Promise<void>(r => { const t = window.setTimeout(r, 250); requestAnimationFrame(() => requestAnimationFrame(() => { window.clearTimeout(t); r() })) })
 
@@ -21,7 +21,7 @@ const painted = () => new Promise<void>(r => { const t = window.setTimeout(r, 25
  * free: nichts ist offen – dann beginnt das Zusehen von selbst. show: neuen Stand zeigen (fresh = anderes Projekt oder der erste);
  * false = der Nutzer hat inzwischen selbst etwas geändert. ended: nicht mehr verbunden (gone = Claude hat beendet), saved = Datei des letzten Stands.
  */
-export function useClaudeView(o: { free: boolean; /** was gerade offen ist: Ändert es sich zwischen „folgen" und dem ersten Stand, gehört das Fenster dem Nutzer */ mark: () => unknown; show: (b: Board, fresh: boolean) => boolean; ended: (why: 'gone' | 'edited' | 'stop' | 'error', saved: string, who: string) => void; /** gemeinsame Arbeit vorbei */ parted: (who: string, why: 'gone' | 'stop') => void }): ClaudeView {
+export function useClaudeView(o: { doc: () => string; free: boolean; /** was gerade offen ist: Ändert es sich zwischen „folgen" und dem ersten Stand, gehört das Fenster dem Nutzer */ mark: () => unknown; show: (b: Board, fresh: boolean) => boolean; ended: (why: 'gone' | 'edited' | 'stop' | 'error', saved: string, who: string) => void; /** gemeinsame Arbeit vorbei */ parted: (who: string, why: 'gone' | 'stop') => void }): ClaudeView {
   const [list, setList] = useState<LiveMeta[]>([]), [id, setId] = useState(0), [hidden, setHidden] = useState<number[]>([])
   const cb = useRef(o); cb.current = o
   const now = useRef<{ id: number; doc: number; saved: string; who: string; mark?: unknown }>({ id: 0, doc: -1, saved: '', who: 'Claude' })
@@ -40,7 +40,7 @@ export function useClaudeView(o: { free: boolean; /** was gerade offen ist: Änd
     const take = (l: LiveMeta[]) => {
       setList(l)
       for (const [i, w] of mates.current) { const m = l.find(x => x.id === i); if (m?.joint !== 'ja') { mates.current.delete(i); if (!m || m.joint === 'nein') cb.current.parted(w, m ? 'stop' : 'gone') } }
-      for (const m of l) if (m.joint === 'ja') mates.current.set(m.id, who(m))
+      for (const m of l) if (m.joint === 'ja' && !m.swap) mates.current.set(m.id, who(m))
       const m = l.find(x => x.id === now.current.id); if (m) { now.current.saved = m.saved; now.current.who = who(m) } else if (now.current.id) end('gone') }
     const offList = viewApi.onList(take), offBoard = viewApi.onBoard(async f => {
       if (f.id !== now.current.id) return
@@ -60,11 +60,11 @@ export function useClaudeView(o: { free: boolean; /** was gerade offen ist: Änd
   const follow = useCallback((n: number) => { now.current = { id: n, doc: -1, saved: '', who: 'Claude', mark: cb.current.mark() }; setId(n); setHidden(h => h.filter(x => x !== n)); void viewApi?.follow(n) }, [])
   const withBoard = list.filter(m => m.name && !m.away && m.joint !== 'ja' && m.joint !== 'frage' && !hidden.includes(m.id)).sort((a, b) => Number(b.running) - Number(a.running) || b.at - a.at)
   const at = list.find(m => m.id === id) ?? null, offer = at ? null : withBoard[0] ?? null
-  const ask = list.find(m => m.joint === 'frage' && !m.away) ?? null, mate = list.filter(m => m.joint === 'ja').sort((a, b) => Number(b.running) - Number(a.running) || b.at - a.at)[0] ?? null
+  const ask = list.find(m => m.joint === 'frage' && !m.away) ?? null, mate = list.filter(m => m.joint === 'ja' && !m.swap).sort((a, b) => Number(b.running) - Number(a.running) || b.at - a.at)[0] ?? null
   // Nichts offen und Claude arbeitet gerade: von selbst zusehen. Kurz warten – beim Start kann noch eine Datei aufgehen.
   const auto = o.free && offer && !declined.current.has(offer.id) && (offer.running || Date.now() - offer.at < 60_000) ? offer.id : 0
   useEffect(() => { if (!auto) return; const t = window.setTimeout(() => { if (cb.current.free) follow(auto) }, 700); return () => window.clearTimeout(t) }, [auto, follow])
-  return { ask, mate, joined, list, at, offer, follow, stop: () => end('stop'), left: () => end('edited'), opened: () => { const n = now.current; if (n.id && n.doc === -1 && cb.current.mark() !== n.mark) end('edited') }, hide: n => setHidden(h => [...h, n]) }
+  return { doc: () => cb.current.doc(), ask, mate, joined, list, at, offer, follow, stop: () => end('stop'), left: () => end('edited'), opened: () => { const n = now.current; if (n.id && n.doc === -1 && cb.current.mark() !== n.mark) end('edited') }, hide: n => setHidden(h => [...h, n]) }
 }
 
 export { stepFor }
@@ -72,7 +72,7 @@ export { stepFor }
 const who = (m: LiveMeta) => !m.who || /claude|anthropic|local-agent/i.test(m.who) ? 'Claude' : m.who
 
 /** Hinweis an Claude schreiben; was in Layout oder Schaltplan ausgewählt ist, geht mit */
-function NoteField({ m }: { m: LiveMeta }) {
+function NoteField({ m, doc, idle }: { m: LiveMeta; idle: boolean; /** gemeinsame Arbeit: Kennung des offenen Projekts; ohne: der gezeigte Stand von Claude */ doc?: () => string }) {
   const [text, setText] = useState(''), [sent, setSent] = useState(0), pick = usePicked()
   // „gelesen" noch einen Moment stehen lassen, nachdem Claude den letzten Hinweis abgeholt hat
   const [read, setRead] = useState(false), was = useRef(m.waiting)
@@ -82,12 +82,13 @@ function NoteField({ m }: { m: LiveMeta }) {
   const send = () => {
     if (!text.trim()) return
     const note: LiveNote = { id: `${Date.now().toString(36)}-${sent}`, text: text.trim(), ...(pick.refs.length ? { refs: pick.refs } : {}), ...(pick.nets.length ? { nets: pick.nets } : {}) }
-    void viewApi?.send(m.id, { t: 'note', note }); setText(''); setSent(n => n + 1)
+    // Nicht angenommen (inzwischen ist ein anderes Projekt offen): Der Text bleibt stehen
+    void viewApi?.send(m.id, { t: 'note', note, ...(doc ? { doc: doc() } : {}) }).then(ok => { if (ok || m.away) setText('') }); setSent(n => n + 1)
   }
   return <form className="note" onSubmit={e => { e.preventDefault(); send() }}>
     <input value={text} maxLength={2000} aria-label={`Hinweis an ${who(m)}`} placeholder={label ? `Hinweis ${label} …` : `Hinweis an ${who(m)} …`} onChange={e => setText(e.target.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') (e.target as HTMLInputElement).blur() }}
       title="Claude liest den Hinweis vor seinem nächsten Schritt. Ausgewählte Bauteile und Netze gehen mit." />
-    {text.trim() ? <button type="submit" className="primary">Senden</button> : m.waiting ? <span className="sent">{m.waiting === 1 ? 'Hinweis' : `${m.waiting} Hinweise`} unterwegs</span> : read ? <span className="sent ok">gelesen</span> : null}
+    {text.trim() ? <button type="submit" className="primary">Senden</button> : m.waiting ? <span className="sent">{m.waiting === 1 ? `Hinweis ${idle ? 'wartet' : 'unterwegs'}` : `${m.waiting} Hinweise ${idle ? 'warten' : 'unterwegs'}`}</span> : read ? <span className="sent ok">gelesen</span> : null}
   </form>
 }
 
@@ -100,29 +101,43 @@ function Stages({ m }: { m: LiveMeta }) {
 
 /** Mehrere Gespräche zugleich: Die Leiste sagt, welches fragt */
 const names = (list: LiveMeta[], m: LiveMeta) => { const same = list.filter(x => who(x) === who(m)).sort((a, b) => a.id - b.id); return same.length > 1 ? `${who(m)} (Gespräch ${same.indexOf(m) + 1} von ${same.length})` : who(m) }
-/** So lange nimmt die nächste Frage nach einer Antwort noch keinen Klick an: Ein Doppelklick gäbe sonst das nächste Gespräch mit frei */
+/** So lange nimmt jede neue Frage noch keinen Klick an: Sie kann unter der Maus erscheinen oder an die Stelle einer anderen treten */
 const CLICK_MS = 1200
-let answered = 0
 function AskButtons({ yes, own, children }: { yes: (on: 'ja' | 'nein') => void; own: string; children: (buttons: ReactNode) => JSX.Element }) {
-  const [off, setOff] = useState(() => Date.now() - answered < CLICK_MS)
+  const [off, setOff] = useState(true)
   useEffect(() => { if (!off) return; const t = window.setTimeout(() => setOff(false), CLICK_MS); return () => window.clearTimeout(t) }, [off])
-  const say = (on: 'ja' | 'nein') => { if (off) return; answered = Date.now(); setOff(true); yes(on) }
-  return children(<><button className="primary" disabled={off} onClick={() => say('ja')}>Erlauben</button><button disabled={off} onClick={() => say('nein')} title={own}>Eigene Kopie</button></>)
+  const say = (on: 'ja' | 'nein') => { if (off) return; setOff(true); yes(on) }
+  return children(<><button className="primary" disabled={off} onClick={() => say('ja')}>Erlauben</button><button disabled={off} onClick={() => say('nein')} title={own || 'Das offene Projekt bleibt, Claude arbeitet daran weiter mit.'}>{own ? 'Eigene Kopie' : 'Projekt behalten'}</button></>)
 }
 
+const doingOf = (m: LiveMeta) => (TOOL_LABEL[m.tool] ?? m.tool) + (m.step ? ' – ' + stepText(m.step) : '')
+/** Schon einige Sekunden nichts mehr von Claude: Es hat seine Antwort fertig, von selbst kommt nichts */
+function useIdle(m: LiveMeta | null): boolean {
+  const [, tick] = useState(0), rest = m && !m.running && !m.away ? m.at + 8000 - Date.now() : 0
+  useEffect(() => { if (rest <= 0) return; const t = window.setTimeout(() => tick(n => n + 1), rest + 50); return () => window.clearTimeout(t) })
+  return !!m && !m.running && !m.away && rest <= 0
+}
 /** Sitzung zu Ende: bleibt stehen, bis gespeichert oder weggeklickt ist */
 export interface ClaudeEnd { name: string; saved: string; who: string }
-export function ClaudeStrip({ v, onFollow, end, onEnd, onSave, raw }: { /** das Fenster zeigt gerade einen Zwischenstand */ raw?: boolean; v: ClaudeView; onFollow: (id: number) => void; end: ClaudeEnd | null; onEnd: () => void; onSave: () => void }) {
+export function ClaudeStrip({ v, onFollow, end, onEnd, onSave, raw, open }: { /** Name des offenen Projekts, '' = keins */ open: string; /** das Fenster zeigt gerade einen Zwischenstand */ raw?: boolean; v: ClaudeView; onFollow: (id: number) => void; end: ClaudeEnd | null; onEnd: () => void; onSave: () => void }) {
+  const idle = useIdle(v.at ?? v.mate)
   if (v.ask) {
-    const q = v.ask, w = names(v.list, q), yes = (on: 'ja' | 'nein') => void viewApi?.send(q.id, { t: 'join', on }), fresh = /^(open_project|new_project|build_design)$/.test(q.ask.tool), name = q.ask.name ? `„${q.ask.name}“` : 'diesem Fenster'
-    const text = q.ask.kept ? `Auf der Startseite wartet nicht gespeicherte Arbeit („${q.ask.kept}“). Sie bleibt erhalten und lässt sich dort später zurückholen.` : fresh ? q.ask.name ? `${name} wird dabei ersetzt; mit Strg+Z kommt es zurück.` : 'Das neue Projekt erscheint dann hier.' : `${w} kann es dann lesen und ändern. Jede Änderung nimmst du mit Strg+Z zurück.`
-    return <AskButtons key={`${q.id}|${q.ask.tool}|${q.ask.name}`} yes={yes} own={`Hier ändert sich nichts. ${w} arbeitet an einer eigenen Kopie.`}>{buttons => <div className="claudestrip asks" role="alert" data-help="claude-live">
+    const q = v.ask, w = names(v.list, q), yes = (on: 'ja' | 'nein') => void viewApi?.send(q.id, { t: 'join', on, n: q.ask.n }), fresh = q.ask.swap, name = q.ask.name ? `„${q.ask.name}“` : 'diesem Fenster'
+    const text = q.ask.kept ? `Auf der Startseite wartet nicht gespeicherte Arbeit („${q.ask.kept}“). Sie bleibt erhalten und lässt sich dort später zurückholen.` : fresh ? q.ask.name ? `${name} wird dabei ersetzt; mit Strg+Z kommt es zurück.${q.ask.held ? '' : ` Lesen oder ändern darf ${w} es damit nicht.`}` : 'Das neue Projekt erscheint dann hier.' : `${w} kann es dann lesen, ändern und in seine Datei speichern. Änderungen nimmst du mit Strg+Z zurück, die Datei davor hebt BoardLab auf.`
+    return <AskButtons key={`${q.id}|${q.ask.n}|${q.ask.tool}|${q.ask.name}`} yes={yes} own={q.ask.held ? '' : `Hier ändert sich nichts. ${w} arbeitet an einer eigenen Kopie.`}>{buttons => <><div className={'claudestrip asks' + (q.ask.held || v.at || v.offer || v.mate ? '' : ' over')} role="alert" data-help="claude-live">
       <i aria-hidden="true" />
-      <b>{fresh ? `${w} möchte hier ${q.ask.tool === 'open_project' ? 'ein anderes Projekt öffnen' : 'ein neues Projekt anlegen'}` : `${w} möchte an ${name} mitarbeiten`}</b>
+      <b>{fresh ? `${w} möchte hier ${/^(new_project|build_design)$/.test(q.ask.tool) ? 'ein neues Projekt anlegen' : 'ein anderes Projekt öffnen'}` : `${w} möchte an ${name} mitarbeiten`}</b>
       <span className="what" title={text}>{text}</span>
       {buttons}
-    </div>}</AskButtons>
+    </div>{q.ask.held && <Stages m={q} />}</>}</AskButtons>
   }
+  const once = !v.at && !v.mate ? v.list.find(m => m.joint === 'ja' && m.swap && !m.away) : undefined
+  if (once) return <div className="claudestrip" role="status" data-help="claude-live">
+    <i aria-hidden="true" />
+    <b>{once.running ? `${names(v.list, once)} baut ein anderes Projekt` : `${names(v.list, once)} darf hier einmal ein anderes Projekt öffnen`}</b>
+    <span className="what">{once.running ? `${doingOf(once)}. Es erscheint hier, sobald es fertig ist.` : 'Das offene Projekt liest und ändert Claude damit nicht.'}</span>
+    <button onClick={() => void viewApi?.send(once.id, { t: 'join', on: 'nein' })}>Doch nicht</button>
+  </div>
   const mate = !v.at ? v.mate : null, m = v.at ?? mate ?? v.offer
   if (!v.at && !mate && end) return <div className="claudestrip" role="status" data-help="claude-connect">
     <i aria-hidden="true" />
@@ -132,7 +147,7 @@ export function ClaudeStrip({ v, onFollow, end, onEnd, onSave, raw }: { /** das 
     <button className="ghost" aria-label="Meldung schließen" title="Meldung schließen" onClick={onEnd}>×</button>
   </div>
   if (!m) return null
-  const doing = m.running && m.tool === 'ask_user' ? `wartet auf deine Antwort im Gespräch mit ${who(m)}` : m.running ? (TOOL_LABEL[m.tool] ?? m.tool) + (m.step ? ' – ' + stepText(m.step) : '') : '', hold = (on: '' | 'pause' | 'stop') => void viewApi?.send(m.id, { t: 'hold', on })
+  const doing = m.running && m.tool === 'ask_user' ? `wartet auf deine Antwort im Gespräch mit ${who(m)}` : m.running ? doingOf(m) : '', hold = (on: '' | 'pause' | 'stop') => void viewApi?.send(m.id, { t: 'hold', on })
   if (mate?.away) return <div className="claudestrip away" role="status" data-help="claude-live">
     <i aria-hidden="true" />
     <b>{who(mate)} ist gerade nicht verbunden</b>
@@ -145,12 +160,14 @@ export function ClaudeStrip({ v, onFollow, end, onEnd, onSave, raw }: { /** das 
     <button onClick={onSave}>Stand speichern</button>
     <button onClick={v.stop}>Nicht mehr folgen</button>
   </div>
-  const what = raw && mate && !m.hold ? `Zwischenstand – ${doing}` : m.big && !m.hold ? `${doing ? doing + ' – ' : ''}Die Platine ist zu groß zum Mitverfolgen, hier steht ein älterer Stand.` : m.hold ? m.hold === 'stop' ? 'Angehalten: Claude ändert nichts, bis du fortsetzt.' : m.running ? doing + ' – danach Pause' : 'Pausiert: Claude wartet mit dem nächsten Schritt.' : doing || (v.at || mate ? 'wartet auf den nächsten Schritt' : `${m.parts} Bauteile`)
+  // Nach „Eigene Kopie" oder „Mitarbeit beenden" heißt Claudes Kopie oft wie das offene Projekt; gemeint ist sie, nicht deins
+  const sole = !v.at && !mate && (m.joint === 'nein' || !!open && open === m.name)
+  const what = raw && mate && !m.hold ? `Zwischenstand – ${doing}` : m.big && !m.hold ? `${doing ? doing + ' – ' : ''}Die Platine ist zu groß zum Mitverfolgen, hier steht ein älterer Stand.` : m.hold ? m.hold === 'stop' ? 'Angehalten: Claude ändert nichts, bis du fortsetzt.' : m.running ? doing + ' – danach Pause' : 'Pausiert: Claude wartet mit dem nächsten Schritt.' : doing || (v.at || mate ? idle ? `${who(m)} ist gerade nicht am Zug. Schreib im Claude-Chat weiter, dann ${m.waiting ? 'liest er deinen Hinweis' : 'geht es weiter'}.` : 'wartet auf den nächsten Schritt' : sole ? 'Dein Projekt ändert sich nicht.' : `${m.parts} Bauteile`)
   return <><div className={'claudestrip' + (m.running ? ' busy' : '') + (m.hold ? ' held' : '')} data-help="claude-live">
     <i aria-hidden="true" />
-    <b>{mate ? `${names(v.list, m)} arbeitet hier mit` : v.at ? `Live bei ${who(m)}` : `${who(m)} arbeitet an „${m.name}“`}</b>
+    <b>{mate ? `${names(v.list, m)} arbeitet hier mit` : v.at ? `Live bei ${who(m)}` : sole ? open === m.name ? `${who(m)} arbeitet an einer eigenen Kopie von „${m.name}“` : `${who(m)} arbeitet für sich an „${m.name}“` : `${who(m)} arbeitet an „${m.name}“`}</b>
     <span className="what" title={what}>{what}</span>
-    {(v.at || mate) && <NoteField key={m.id} m={m} />}
+    {(v.at || mate) && <NoteField key={m.id} m={m} idle={idle} {...(mate ? { doc: v.doc } : {})} />}
     {m.hold ? <button className="primary" onClick={() => hold('')}>Fortsetzen</button> : (v.at || mate) && <>
       <button onClick={() => hold('pause')} title="Der laufende Schritt wird noch fertig, der nächste wartet, bis du fortsetzt.">Pause</button>
       <button className="halt" onClick={() => hold('stop')} title="Bricht den laufenden Schritt sofort ab. Die Platine steht danach wie vor diesem Schritt.">Anhalten</button></>}

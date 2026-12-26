@@ -11,7 +11,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { uptime } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { isProject } from '../core/edit/project'
 import { alive } from '../net/heim'
 import { cleanTemps, writeAtomic } from './atomic'
@@ -59,8 +59,8 @@ export const clearBackup = (dir: string, slot: BackupSlot, at = ''): Promise<voi
 })
 
 // ---------- Ablage ----------
-export interface ShelfItem { id: string; name: string; time: number; /** nur Claude hat daran gearbeitet */ claude: boolean; /** Die Datei ist beschädigt: Es gibt nichts zurückzuholen */ bad?: true }
-export const SHELF_CLAUDE = 5
+export interface ShelfItem { id: string; name: string; time: number; /** nur Claude hat daran gearbeitet */ claude: boolean; /** Die Datei ist beschädigt: Es gibt nichts zurückzuholen */ bad?: true; /** ohne Speichern verlassen: Der Nutzer wollte es nicht behalten, darum nur die jüngsten */ left?: true }
+export const SHELF_CLAUDE = 5, SHELF_LEFT = 10
 const ITEM = /^ablage-([0-9a-z]{6,30})\.boardlab$/
 const itemFile = (dir: string, id: string) => { if (!/^[0-9a-z]{6,30}$/.test(id)) throw new Error('Diesen Eintrag gibt es nicht.'); return join(dir, 'ablage-' + id) }
 const newId = () => Date.now().toString(36) + randomBytes(4).toString('hex')
@@ -84,15 +84,16 @@ export async function shelf(dir: string): Promise<ShelfItem[]> {
   const all = await Promise.all(names.flatMap(n => ITEM.exec(n)?.[1] ?? []).map(async id => {
     const base = itemFile(dir, id), m = await readFile(base + '.json', 'utf8').then(t => JSON.parse(t) as Partial<ShelfItem> | null).catch(() => null)
     const c = await content(base + '.boardlab'), name = typeof m?.name === 'string' && m.name ? m.name : c.name
-    return { id, name: name || (c.ok ? 'Unbenanntes Projekt' : ''), time: typeof m?.time === 'number' ? m.time : c.time, claude: m?.claude === true, ...(c.ok ? {} : { bad: true as const }) }
+    return { id, name: name || (c.ok ? 'Unbenanntes Projekt' : ''), time: typeof m?.time === 'number' ? m.time : c.time, claude: m?.claude === true, ...(m?.left === true ? { left: true as const } : {}), ...(c.ok ? {} : { bad: true as const }) }
   }))
   return all.sort((a, b) => b.time - a.time)
 }
 /** Rückgabe: Namen der Projekte von Claude, die dafür wegfielen (SHELF_CLAUDE) */
-export async function shelve(dir: string, name: string, text: string, claude = false): Promise<string[]> {
+export async function shelve(dir: string, name: string, text: string, claude = false, left = false): Promise<string[]> {
   await mkdir(dir, { recursive: true })
   const base = itemFile(dir, newId())
-  await writeAtomic(base + '.boardlab', text); await writeAtomic(base + '.json', JSON.stringify({ name, time: Date.now(), claude }))
+  await writeAtomic(base + '.boardlab', text); await writeAtomic(base + '.json', JSON.stringify({ name, time: Date.now(), claude, ...(left ? { left } : {}) }))
+  if (left) for (const x of (await shelf(dir)).filter(x => x.left).slice(SHELF_LEFT)) await dropShelf(dir, x.id)
   const gone = claude ? (await shelf(dir)).filter(x => x.claude).slice(SHELF_CLAUDE) : []
   for (const x of gone) await dropShelf(dir, x.id)
   return gone.flatMap(x => x.name || [])
@@ -102,6 +103,36 @@ export async function readShelf(dir: string, id: string): Promise<{ name: string
   return text && m ? { name: m.name, time: m.time, text } : null
 }
 export async function dropShelf(dir: string, id: string): Promise<void> { for (const ext of ['.boardlab', '.json']) await rm(itemFile(dir, id) + ext, { force: true }) }
+
+// ---------- Fassungen vor Claudes Speichern ----------
+// Strg+Z holt eine überschriebene Datei nicht zurück. Darum liegt die Fassung davor hier, nie neben dem Projekt.
+export interface BeforeItem { id: string; name: string; time: number; /** Datei, in der sie stand */ file: string }
+export const BEFORE_MAX = 10
+const BEFORE = /^vorher-([0-9a-z]{6,30})\.boardlab$/
+const beforeFile = (dir: string, id: string) => { if (!/^[0-9a-z]{6,30}$/.test(id)) throw new Error('Diesen Eintrag gibt es nicht.'); return join(dir, 'vorher-' + id) }
+export async function befores(dir: string): Promise<BeforeItem[]> {
+  const names = await readdir(dir).catch(() => [] as string[])
+  const all = await Promise.all(names.flatMap(n => BEFORE.exec(n)?.[1] ?? []).map(async id => {
+    const base = beforeFile(dir, id), m = await readFile(base + '.json', 'utf8').then(t => JSON.parse(t) as Partial<BeforeItem> | null).catch(() => null)
+    return { id, name: typeof m?.name === 'string' && m.name ? m.name : 'Unbenanntes Projekt', time: typeof m?.time === 'number' ? m.time : (await stat(base + '.boardlab').catch(() => null))?.mtimeMs ?? 0, file: typeof m?.file === 'string' ? m.file : '' }
+  }))
+  return all.sort((a, b) => b.time - a.time)
+}
+/** Bevor text in file kommt: die jetzige Fassung aufheben. Rückgabe: ob es eine andere gab. Fehler kommen als Ausnahme, dann darf nicht geschrieben werden */
+export async function keepBefore(dir: string, file: string, text: string): Promise<boolean> {
+  const old = await readFile(file).catch(e => { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; throw e })
+  if (!old?.length || old.equals(Buffer.from(text))) return false
+  await mkdir(dir, { recursive: true })
+  const base = beforeFile(dir, newId())
+  await writeAtomic(base + '.boardlab', old); await writeAtomic(base + '.json', JSON.stringify({ name: basename(file).replace(/\.boardlab$/i, ''), time: Date.now(), file }))
+  for (const x of (await befores(dir)).slice(BEFORE_MAX)) await dropBefore(dir, x.id).catch(() => undefined)
+  return true
+}
+export async function readBefore(dir: string, id: string): Promise<{ name: string; time: number; text: string } | null> {
+  const text = await readFile(beforeFile(dir, id) + '.boardlab', 'utf8').catch(() => ''), m = (await befores(dir)).find(x => x.id === id)
+  return text && m ? { name: m.name, time: m.time, text } : null
+}
+export async function dropBefore(dir: string, id: string): Promise<void> { const base = beforeFile(dir, id); for (const ext of ['.boardlab', '.json']) await rm(base + ext, { force: true }) }
 
 /** Konnte 'last' nicht in die Ablage: Vorher darf nichts den Platz überschreiben oder löschen */
 const stuck = new Set<string>()

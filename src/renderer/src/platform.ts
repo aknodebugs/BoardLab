@@ -15,7 +15,9 @@ import { errText } from './asyncGuard'
 /** Automatische Sicherung: der letzte ungespeicherte Stand eines Projekts */
 export interface Backup { name: string; time: number; text: string }
 /** Beiseitegelegtes Projekt in der Ablage (nur Desktop, src/main/backupStore.ts) */
-export interface ShelfItem { id: string; name: string; time: number; claude: boolean; /** Datei beschädigt, nichts zurückzuholen; name dann vielleicht '' */ bad?: true }
+export interface ShelfItem { id: string; name: string; time: number; claude: boolean; /** Datei beschädigt, nichts zurückzuholen; name dann vielleicht '' */ bad?: true; /** der Nutzer hat es ohne Speichern verlassen */ left?: true }
+/** Fassung einer Projektdatei, bevor Claude darin gespeichert hat (nur Desktop) */
+export interface BeforeItem { id: string; name: string; time: number; file: string }
 /** Sperrdatei eines Projekts, das schon jemand anderes geöffnet hat (siehe src/main/lock.ts) */
 export interface ProjectLock { host: string; user: string; pid: number; since: number; opened?: number }
 /** Geöffnete Datei; path nur in der Desktop-Anwendung */
@@ -42,7 +44,7 @@ interface Api {
   libraryInfo?(): Promise<LibraryInfo>
   chooseLibrary?(): Promise<LibraryInfo | null>
   backup?: { write(name: string, text: string, slot?: BackupSlot): Promise<void>; read(slot?: BackupSlot): Promise<Backup | null>; clear(slot?: BackupSlot): Promise<void>
-    shelf?(): Promise<ShelfItem[]>; shelve?(name: string, text: string, claude: boolean): Promise<string[]>; onChange?(cb: () => void): () => void; putAside?(): Promise<void>; fromShelf?(id: string): Promise<Backup | null>; dropShelf?(id: string): Promise<void> }
+    shelf?(): Promise<ShelfItem[]>; shelve?(name: string, text: string, claude: boolean, left?: boolean): Promise<string[]>; onChange?(cb: () => void): () => void; befores?(): Promise<BeforeItem[]>; fromBefore?(id: string): Promise<Backup | null>; dropBefore?(id: string): Promise<void>; putAside?(): Promise<void>; fromShelf?(id: string): Promise<Backup | null>; dropShelf?(id: string): Promise<void> }
   chat?: ChatApi
   view?: ViewApi
   live?: { onRequest(cb: (req: LiveRequest | OwnRequest) => void): () => void; reply(id: number, payload: unknown): void }
@@ -179,7 +181,7 @@ export interface ChatApi {
 /** Anfrage des Assistenten an das offene Projekt: Stand holen oder neuen Stand übernehmen. */
 export type LiveRequest = { id: number; op: 'get'; have: number } | { id: number; op: 'set'; board: unknown; tool: string; fresh: boolean; /** Version, mit der das Werkzeug gerechnet hat */ base?: number }
 /** Claude arbeitet von außen an diesem Projekt mit (net/gemeinsam.ts); view = seine Sitzung in der Leiste */
-export type OwnRequest = { id: number; own: true; view: number } & ({ op: 'look' } | { op: 'take'; have: number } | ({ op: 'put'; doc: string } & DeskPut) | { op: 'pick'; doc: string } | { op: 'text'; doc: string } | { op: 'saved'; path: string; key: number })
+export type OwnRequest = { id: number; own: true; view: number } & ({ op: 'look' } | { op: 'take'; have: number } | ({ op: 'put'; doc: string } & DeskPut) | { op: 'pick'; doc: string } | { op: 'text'; doc: string } | { op: 'saved'; path: string; key: number; before?: boolean } | { op: 'told'; text: string })
 /** Das offene Projekt, wie es für Claude gilt: board null = das Fenster ist frei; busy = eine Datei wird geladen; covered = nichts offen, aber der Nutzer hat gerade einen Dialog auf */
 export interface OwnDesk {
   /** doc = Kennung des offenen Projekts: wechselt beim Öffnen, Anlegen und Ersetzen, nicht beim Bearbeiten */
@@ -192,7 +194,10 @@ export interface OwnDesk {
   put(next: Board, p: DeskPut, view: number): { version: number; file: string; replaced?: true } | { conflict: true; version: number }
   pick(): { refs: string[]; nets: string[] }
   text(): { text: string; file: string; key: number; locked: string }
-  saved(path: string, key: number): void
+  /** before: Die Fassung davor ist gesichert */
+  saved(path: string, key: number, before: boolean): void
+  /** etwas, das der Nutzer wissen muss */
+  told(text: string): void
 }
 /** grund: der Ordner ist die mitgelieferte Grundbibliothek (nur die Teile der Bausteine) */
 export interface LibraryInfo { dir: string; found: boolean; grund?: boolean }
@@ -332,6 +337,7 @@ export const updateApi: UpdateApi | null = api?.update ?? null
 export interface ViewApi {
   list(): Promise<LiveMeta[]>; follow(id: number): Promise<void>; /** Stand ist gezeigt, der nächste darf kommen */ done(id: number): void
   send(id: number, o: LiveOrder): Promise<boolean>
+  doc?(doc: string): void
   onList(cb: (l: LiveMeta[]) => void): () => void; onBoard(cb: (f: { id: number; doc: number; text: string }) => void): () => void
   /** Zwischenstand der gemeinsamen Arbeit (claudePeek.ts); peeked = gezeichnet */
   onPeek?(cb: (f: PeekFrame) => void): () => void; peeked?(): void
@@ -363,7 +369,8 @@ async function answerOwn(req: OwnRequest, d: OwnDesk): Promise<unknown> {
     switch (req.op) {
       case 'look': return { open: !!at.board || at.covered || !!at.kept, empty: !at.board, busy: at.busy, name, doc, ...(at.board ? {} : { kept: at.kept }) }
       case 'pick': return doc !== req.doc ? { other: name } : d.pick()
-      case 'saved': d.saved(req.path, req.key); return {}
+      case 'saved': d.saved(req.path, req.key, !!req.before); return {}
+      case 'told': d.told(req.text); return {}
       case 'take': {
         if (!at.board) return null
         const text = req.have >= 0 && (req.have === at.version || d.same(req.have)) ? undefined : saveProject(at.board)
@@ -425,9 +432,12 @@ export const backupPutAsideStrict = async (): Promise<void> => { await api?.back
 export const backupPutAside = async (): Promise<void> => { try { await backupPutAsideStrict() } catch (e) { console.error('Sicherung beiseitelegen:', e) } }
 export const shelfList = async (): Promise<ShelfItem[]> => { try { return await api?.backup?.shelf?.() ?? [] } catch { return [] } }
 /** Projekt beiseitelegen, an dessen Stelle Claude ein anderes setzt. Fehler kommen als Ausnahme. Rückgabe: ältere Projekte von Claude, die dafür wegfielen */
-export const shelfAdd = async (name: string, text: string, claude: boolean): Promise<string[]> => await api?.backup?.shelve?.(name, text, claude) ?? []
+export const shelfAdd = async (name: string, text: string, claude: boolean, left = false): Promise<string[]> => await api?.backup?.shelve?.(name, text, claude, left) ?? []
 /** Ein anderes Fenster hat die Ablage geändert */
 export const onShelfChange = (cb: () => void): (() => void) => api?.backup?.onChange?.(cb) ?? (() => undefined)
+export const beforeList = async (): Promise<BeforeItem[]> => { try { return await api?.backup?.befores?.() ?? [] } catch { return [] } }
+export const beforeRead = async (id: string): Promise<Backup | null> => await api?.backup?.fromBefore?.(id) ?? null
+export const beforeDrop = async (id: string): Promise<void> => { try { await api?.backup?.dropBefore?.(id) } catch { /* bleibt liegen */ } }
 export const shelfRead = async (id: string): Promise<Backup | null> => await api?.backup?.fromShelf?.(id) ?? null
 export const shelfDrop = async (id: string): Promise<void> => { try { await api?.backup?.dropShelf?.(id) } catch { /* bleibt liegen */ } }
 export async function backupClear(slot: BackupSlot = 'last'): Promise<void> {

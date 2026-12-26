@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, session, shell } from 'electron'
 import { writeAtomic } from './atomic'
 import { guardWindow, type GuardEvents } from './absturz'
-import { clearBackup, dropShelf, openPlace, type Place, putAside, readBackup, readShelf, shelf, shelve, slotOf, watchShelf, writeBackup } from './backupStore'
+import { befores, clearBackup, dropBefore, dropShelf, keepBefore, openPlace, readBefore, type Place, putAside, readBackup, readShelf, shelf, shelve, slotOf, watchShelf, writeBackup } from './backupStore'
 import { appMenu } from './menu'
 import { existsSync } from 'node:fs'
 import { homedir, hostname, userInfo } from 'node:os'
@@ -79,6 +79,8 @@ const boardFilter: Electron.FileFilter = { name: 'Platinen (KiCad, Altium, EAGLE
 /** Datei, die beim Start mitgegeben wurde (Doppelklick / „Öffnen mit" / Kommandozeile). */
 const initialFile = process.argv.slice(1).find(a => isBoardName(a) && existsSync(a))
 
+/** Entwicklungsserver: nur aus dem Quelltext heraus. Im installierten Programm bekäme sonst eine Umgebungsvariable eine fremde Seite ins Fenster */
+const devUrl = app.isPackaged ? '' : process.env.ELECTRON_RENDERER_URL || ''
 let mainWin: BrowserWindow | null = null, claudeGuard: GuardEvents | null = null
 function createWindow() {
   const win = mainWin = new BrowserWindow({
@@ -88,14 +90,14 @@ function createWindow() {
   })
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' } })
   // Dieses Fenster zeigt nur die eigene Oberfläche: Eine andere Seite darin bekäme die Schnittstelle aus dem Preload
-  win.webContents.on('will-navigate', e => { if (!e.url.startsWith(process.env.ELECTRON_RENDERER_URL || 'app://boardlab/')) e.preventDefault() })
+  win.webContents.on('will-navigate', e => { if (!e.url.startsWith(devUrl || 'app://boardlab/')) e.preventDefault() })
   guardWindow(win, (w, o) => dialog.showMessageBox(w, o), {
     // Nach einem Absturz ist im Fenster nichts mehr offen: Die Sperre der Projektdatei wird frei wie beim Schließen
     down: (why, dead) => { if (dead) { attachedFile = null; void unlockProject() } claudeGuard?.down(why, dead) },
     back: () => claudeGuard?.back()
   })
   win.on('closed', () => { if (mainWin === win) { mainWin = null; attachedFile = null; unlockProjectSync() } })
-  if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  if (devUrl) win.loadURL(devUrl)
   else win.loadURL('app://boardlab/index.html')
 }
 
@@ -293,15 +295,17 @@ const claudeFiles: ProjectFiles = {
   withdraw: path => fileStates.withdraw(path),
   stamp: path => fileStates.at(path),
   near: path => { if (!isBoardName(path) || !isAbsolute(path) || badPath(path) || /^[\\/]{2}/.test(path) || !existsSync(path)) return false; openedBoards.add(fileKey(path)); return true },
-  save: async (path, text) => {
-    if (!knownProject(path) && !boardlabFile(path)) return 'Dieser Ort ist nicht erlaubt.'
+  save: async (path, text, had) => {
+    if (!knownProject(path) && !boardlabFile(path)) return { why: 'Dieser Ort ist nicht erlaubt.' }
     const other = await foreignLock(path, lockOwner()).catch(() => null)
-    if (other) return `Die Datei ist seit ${lockTime(other)} auf ${other.host} geöffnet. Der Nutzer kann im Fenster mit Strg+S selbst entscheiden, oder einen anderen Namen nehmen.`
-    if (await fileStates.changed(path)) return 'Die Datei wurde inzwischen von einem anderen Programm geändert. Der Nutzer soll im BoardLab-Fenster Strg+S drücken und dort entscheiden.'
+    if (other) return { why: `Die Datei ist seit ${lockTime(other)} auf ${other.host} geöffnet. Der Nutzer kann im Fenster mit Strg+S selbst entscheiden, oder einen anderen Namen nehmen.` }
+    if (await fileStates.changed(path)) return { why: 'Die Datei wurde inzwischen von einem anderen Programm geändert. Der Nutzer soll im BoardLab-Fenster Strg+S drücken und dort entscheiden.' }
     const data = '\ufeff' + text
+    let before = false
+    if (!had) try { before = await keepBefore(backupDir(), path, data) } catch (e) { console.error('Fassung davor sichern:', e); return { why: 'Die bisherige Fassung der Datei ließ sich nicht sichern, darum ist sie nicht überschrieben. Der Nutzer kann mit Strg+S selbst speichern.', lost: true } }
     await writeAtomic(path, data); await fileStates.wrote(path, data); rememberProject(path)
     if (attachedFile && fileKey(attachedFile) === fileKey(path)) void touchLock(path).catch(() => {})
-    return ''
+    return { before }
   }
 }
 const lockTime = (l: LockInfo) => new Date(l.opened ?? l.since).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })
@@ -398,7 +402,7 @@ ipcMain.handle('file:saveKicad', async (_e, name: unknown, pcb: unknown, project
 ipcMain.handle('file:pdf', async (_e, name: string, html: string) => {
   const r = await saveDialog({ title: 'Als PDF speichern', defaultPath: name, filters: [{ name: 'PDF', extensions: ['pdf'] }] })
   if (r.canceled || !r.filePath) return false
-  const offline = session.fromPartition('boardlab-pdf')
+  const offline = session.fromPartition('boardlab-pdf'); lockDown(offline, () => false)
   offline.webRequest.onBeforeRequest((d, done) => done({ cancel: !d.url.startsWith('data:') }))
   const w = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true, session: offline } })
   try {
@@ -422,13 +426,21 @@ ipcMain.handle('backup:clear', async (_e, slot?: string) => { await clearBackup(
 
 // Ablage: beiseitegelegte Projekte, die niemand von selbst überschreibt (Claude hat ein anderes an ihre Stelle gesetzt)
 ipcMain.handle('backup:shelf', async () => { await myPlace(); return shelf(backupDir()) })
-ipcMain.handle('backup:shelve', async (_e, name: string, text: string, claude?: boolean) => shelve(backupDir(), String(name), String(text), claude === true))
+ipcMain.handle('backup:shelve', async (_e, name: string, text: string, claude?: boolean, left?: boolean) => shelve(backupDir(), String(name), String(text), claude === true, left === true))
 ipcMain.handle('backup:putAside', async () => { await putAside(backupDir(), await slotAt()) })
 ipcMain.handle('backup:fromShelf', async (_e, id: unknown) => readShelf(backupDir(), String(id)))
+ipcMain.handle('backup:befores', async () => befores(backupDir()))
+ipcMain.handle('backup:fromBefore', async (_e, id: unknown) => readBefore(backupDir(), String(id)))
+ipcMain.handle('backup:dropBefore', async (_e, id: unknown) => { await dropBefore(backupDir(), String(id)) })
 ipcMain.handle('backup:dropShelf', async (_e, id: unknown) => { await dropShelf(backupDir(), String(id)) })
 
+/** Kamera, Mikrofon, Standort und alles andere: nie. Die Knöpfe „Kopieren" schreiben in die Zwischenablage, mehr braucht die Oberfläche nicht */
+const allowed = (permission: string) => permission === 'clipboard-sanitized-write'
+const lockDown = (s: Electron.Session, may: (permission: string) => boolean) => { s.setPermissionRequestHandler((_w, p, done) => done(may(p))); s.setPermissionCheckHandler((_w, p) => may(p)) }
+
 app.whenReady().then(() => {
-  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu(!!process.env.ELECTRON_RENDERER_URL)))
+  lockDown(session.defaultSession, allowed)
+  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu(!!devUrl)))
   protocol.handle('app', async req => {
     const { pathname, search } = new URL(req.url)
     if (pathname.startsWith('/ext/')) {

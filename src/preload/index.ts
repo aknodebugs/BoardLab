@@ -30,10 +30,14 @@ contextBridge.exposeInMainWorld('boardlab', {
     clear: (slot?: 'last' | 'parked'): Promise<void> => ipcRenderer.invoke('backup:clear', slot),
     /** Ablage: beiseitegelegte Projekte (src/main/backupStore.ts) */
     shelf: () => ipcRenderer.invoke('backup:shelf'),
-    shelve: (name: string, text: string, claude: boolean): Promise<string[]> => ipcRenderer.invoke('backup:shelve', name, text, claude),
+    shelve: (name: string, text: string, claude: boolean, left?: boolean): Promise<string[]> => ipcRenderer.invoke('backup:shelve', name, text, claude, left),
     putAside: (): Promise<void> => ipcRenderer.invoke('backup:putAside'),
     fromShelf: (id: string) => ipcRenderer.invoke('backup:fromShelf', id),
     dropShelf: (id: string): Promise<void> => ipcRenderer.invoke('backup:dropShelf', id),
+    /** Fassungen, die Claude beim Speichern ersetzt hat */
+    befores: () => ipcRenderer.invoke('backup:befores'),
+    fromBefore: (id: string) => ipcRenderer.invoke('backup:fromBefore', id),
+    dropBefore: (id: string): Promise<void> => ipcRenderer.invoke('backup:dropBefore', id),
     onChange: (cb: () => void) => { const h = () => cb(); ipcRenderer.on('backup:changed', h); return () => { ipcRenderer.removeListener('backup:changed', h) } }
   },
   // Assistent: Gespräch mit Claude Code (Abo des Nutzers) und Live-Zugriff auf das offene Projekt
@@ -112,6 +116,8 @@ contextBridge.exposeInMainWorld('boardlab', {
     list: (): Promise<unknown> => ipcRenderer.invoke('view:list'),
     follow: (id: number): Promise<void> => ipcRenderer.invoke('view:follow', id),
     done: (id: number) => ipcRenderer.send('view:done', id),
+    /** Kennung des offenen Projekts, bei jedem Wechsel */
+    doc: (doc: string) => ipcRenderer.send('view:doc', doc),
     /** Hinweis, Pause oder Anhalten an Claude; false = gerade nicht verbunden */
     send: (id: number, order: unknown): Promise<boolean> => ipcRenderer.invoke('view:send', id, order),
     onList: (cb: (l: unknown) => void) => { const h = (_e: unknown, l: unknown) => cb(l); ipcRenderer.on('view:list', h); return () => { ipcRenderer.removeListener('view:list', h) } },
