@@ -9,6 +9,7 @@ import { hazards } from '../src/core/design/hazards'
 import { planDesign } from '../src/core/design/plan'
 import { parseRequirements } from '../src/core/design/requirements'
 import { acceptRisk, acceptWish, boardRelease } from '../src/core/quality/verdict'
+import { loadProject, saveProject } from '../src/core/edit/project'
 import { Session } from '../src/mcp/session'
 
 let fails = 0
@@ -78,6 +79,12 @@ console.log('4. Gefahren halten „bestellfertig" auf')
     ok(!!probe && r.verdict !== 'bestellfertig', 'nicht bestandene Probe steht in den offenen Punkten')
     ok(!boardRelease(acceptRisk(s.board!, 'eigenes Netzteil am Tisch').board).todo.some(t => /Einschaltstrom/.test(t)), 'mit Begründung hingenommen: weg')
   } else ok(true, 'Einschaltstrom hält')
+  const n = new Session(); n.buildDesign({ text: 'Förderband mit 24V Motor 1A, Start und Stopp Taster, Not-Aus Pilztaster, ESP32', approval: 'decide', route: false } as never)
+  const before = boardRelease(n.board!).todo.filter(t => /^Not-Aus/.test(t)).length
+  const back = loadProject(saveProject(n.board!)); ok(before >= 2 && boardRelease(back).todo.filter(t => /^Not-Aus/.test(t)).length === before, `Not-Aus: ${before} Punkte offen, auch nach Speichern und Laden`)
+  let no = ''; try { n.acceptWarning({ action: 'accept', keys: ['risk'] }) } catch (e) { no = String(e) } ok(/Begründung/.test(no), 'ohne Begründung keine Freigabe')
+  n.acceptWarning({ action: 'accept', keys: ['risk'], reason: 'Sicherheitsrelais sitzt außen' })
+  const done = loadProject(saveProject(n.board!)); ok(!boardRelease(done).todo.some(t => /^Not-Aus/.test(t)) && done.design!.assumptions.some(t => /Hingenommen: Not-Aus.*Sicherheitsrelais/.test(t)), 'über accept_warning hingenommen, Begründung steht bei den Annahmen')
 }
 
 console.log('5. Keine falschen Sperren')
