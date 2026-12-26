@@ -2081,12 +2081,12 @@ Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verd
 **1** Eine Stelle im Layout · **2** Nummern ausblenden
 
 1. Im Schritt **Prüfung** unter **Urteil** auf eine Nummer klicken. BoardLab springt ins Layout zur Stelle.
-2. Der Text sagt, was stört und warum. Unter **Abhilfe** steht, was du tun kannst, oft mit einem freien Platz in Millimetern.
+2. Der Text sagt, was stört und warum. Darunter steht, was du tun kannst, oft mit einem freien Platz in Millimetern.
 3. Nach der Änderung rechnet die Liste neu. Behobenes verschwindet.
 
 **Rot** heißt: Die Stelle sperrt die Bestellung. **Gelb** heißt: Sie drückt die Layoutnote. Der Haken **Nummern im Layout zeigen** blendet alle ein oder aus.
 
-> 💡 **Tipp:** Die Abhilfe ist ein Vorschlag aus der Rechnung. Der genannte Platz ist frei, aber nicht immer der beste. Mit **Strg+Z** nimmst du jeden Versuch zurück.
+> 💡 **Tipp:** **Nicht durchgerechnet** heißt: Der Weg liegt nahe, seine Wirkung auf die Layoutnote ist nicht geprüft. Claude rechnet Vorschläge vorher auf einer Kopie der Platine durch und empfiehlt nur, was hilft. Mit **Strg+Z** nimmst du jeden Versuch zurück.
 
 Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Layoutnote: wie gut ist die Platine gezeichnet?](#t-score-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route)
 

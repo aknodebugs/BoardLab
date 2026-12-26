@@ -45,6 +45,7 @@ import { findPowerStage, pathText, solidTerminals, stageCooling, TAP_WIDTH } fro
 import type { ReleaseState } from '../core/quality/release'
 import { acceptPoints, acceptRisk, acceptWish, boardRelease, confirmAssumptions, pick, revokePoints } from '../core/quality/verdict'
 import { layoutQuality } from '../core/quality/quality'
+import { TRIAL_MS, tryFixes } from './trial'
 import { critiqueView, releaseView, scoreView, stressView, waysOf } from './quality'
 import { stressMarkdown, stressTest } from '../core/quality/stress'
 import { chipMarkdown, chipSummary, chipTable } from '../core/review/chipReview'
@@ -505,7 +506,7 @@ export class Session {
       accepted: { warnings: drc.waived.length + rv.waived.length + dfm.waived.length, hint: 'Freigegebene Warnungen (accept_warning) zählen nicht mehr gegen „bestellfertig". Fehler lassen sich nicht freigeben.' },
       ...this.currentCheck(b, lim),
       ...(run && sum ? { checks: { ok: sum.ok, failed: sum.fail, unknown: sum.unknown, first_failed: b.checks!.filter(c => run.results.find(r => r.id === c.id)?.status === 'fail').slice(0, lim).map(c => `${checkName(c)}: ${resultText(c, run.results.find(r => r.id === c.id)!)}`) } } : {}),
-      next: verdict === 'bestellfertig' ? `${notes ? `${notes} Hinweise ansehen, dann ` : ''}release_check: was der Nutzer bestätigen muss.` : 'critique_board zeigt die Stellen mit den Aufrufen, die sie beheben. Einzelheiten: run_drc, schematic_netlist, design_review.'
+      next: verdict === 'bestellfertig' ? `${notes ? `${notes} Hinweise ansehen, dann ` : ''}release_check: was der Nutzer bestätigen muss.` : 'critique_board zeigt die Stellen und die Aufrufe, die nachweislich helfen. Einzelheiten: run_drc, schematic_netlist, design_review.'
     }
   }
   /** Strombelastbarkeit (IPC-2221, 10 K) der Netze mit Stromangabe: Bahnen und Vias. Ohne Stromverteilung (Strom & Wärme
@@ -1903,9 +1904,15 @@ export class Session {
   releaseCheck(a: { qty?: number }) { const r = this.release(a.qty); this.readyBoard = r.verdict === 'bestellfertig' ? this.board : null; this.pending = r.verdict !== 'bestellfertig' && !r.blockers.length && r.layout.ok ? { board: this.board, todo: r.todo.slice(0, 5) } : null; return releaseView(r) }
   /** Belastungsprobe: Kurzschluss, Eingangsspannung, volle Last … */
   stressTest(a: { ambient_c?: number }) { return stressView(stressTest(this.need(), { ambient: a.ambient_c })) }
-  /** Bild mit nummerierten Schwachstellen, je Punkt die Aufrufe, die ihn beheben */
-  critiqueBoard(a: { limit?: number; layer?: string; size?: number }): Shot {
-    const b = this.need(), { items, info } = critiqueView(b, this.release(), a.limit), pic = this.viewBoard({ layer: a.layer, size: a.size, marks: items.map(x => ({ at: x.at, label: String(x.nr) })) })
+  /** Bild mit nummerierten Schwachstellen; je Punkt die Aufrufe, die in der Probe geholfen haben. probeMs: Rechenzeit dafür, 0 = keine Probe (im Fenster) */
+  critiqueBoard(a: { limit?: number; layer?: string; size?: number }, probeMs = TRIAL_MS): Shot {
+    const b = this.need(), t0 = Date.now(), rel = this.release(), cost = Date.now() - t0, titles = (r: ReleaseState) => r.blockers.map(g => g.title)
+    const { items, info } = critiqueView(b, rel, a.limit, probeMs <= 0 ? undefined : l => tryFixes(b, l, {
+      make: () => new Session(), ms: Math.min(probeMs, this.rest() - 6000), cancelled: () => !!this.cancelled?.(), step: t => this.step?.(t), cost,
+      blockers: titles(rel), blockersOf: x => titles(boardRelease(x, { qty: this.built?.req.qty, switchLoss: this.switchLoss() }))
+    }))
+    if (this.cancelled?.()) throw new Cancelled()
+    const pic = this.viewBoard({ layer: a.layer, size: a.size, marks: items.map(x => ({ at: x.at, label: String(x.nr) })) })
     return new Shot(pic.png, { ...info, shown_mm: (pic.info as { shown_mm: object }).shown_mm, colors: (pic.info as { colors: object }).colors })
   }
   /** Fertigungsdaten (Gerber, Bohrdaten, IPC-356, Stückliste, Bestückungsliste) als ZIP in einen Ordner, dazu Projekt und Bericht. */

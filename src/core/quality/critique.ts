@@ -11,19 +11,22 @@ import { DRC_LABEL, runDrc } from '../drc'
 import { netCurrents } from '../current/ampacity'
 import { netRules } from '../rules'
 import { boxesMeet, boxGap, clean, D, netInfo, padBox, r2, type Box } from './common'
+import type { QualityKey } from './quality'
 import type { ReleaseState } from './release'
 import { routeMetrics } from './routeMetrics'
 
 export interface Step { tool: string; args: Record<string, unknown> }
 export interface CritiqueItem {
-  nr: number; kind: 'sperre' | 'layout'; topic: string; at: Vec2; refs: string[]; net?: string; layer?: string
+  nr: number; kind: 'sperre' | 'layout'; topic: string; /** Teil der Layoutnote, den der Punkt drückt */ part?: QualityKey; at: Vec2; refs: string[]; net?: string; layer?: string
   /** was zu sehen ist und warum es stört */
   what: string; why: string
-  /** Aufrufe in dieser Reihenfolge; leer = kein Werkzeug, siehe note */
+  /** Aufrufe in dieser Reihenfolge, noch nicht durchgerechnet (das macht mcp/trial.ts); leer = kein Werkzeug, siehe note */
   fix: Step[]; note?: string
   /** weitere Mängel am selben Netz, die derselbe Aufruf mit behebt */
   also?: string[]
 }
+/** Hinweis zum Neuverlegen; überholt, sobald die Probe etwas Besseres gefunden hat */
+export const SAME_WAY = 'Bei unveränderter Anordnung kommt oft derselbe Weg heraus – dann erst die Teile im Weg versetzen.'
 /** Breite, auf die eine dünne Versorgung gebracht wird (mm, Richtwert: Mitte menschlicher Platinen 0,41) */
 export const RAIL_WIDTH = 0.4
 
@@ -141,12 +144,12 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
     else if (x.metric === 'conLabels') note = 'Kein Werkzeug: Texte in der App im Layout mit „Text" auf den Bestückungsdruck setzen.'
     else if (x.metric === 'refsHidden') note = 'Kein Werkzeug: in der App „Bezeichner ordnen".'
     else if (x.metric === 'aligned') continue
-    else if (n > 0 && !planeNet(n)) { fix = reroute([n]); note = 'Bei unveränderter Anordnung kommt oft derselbe Weg heraus – dann erst die Teile im Weg versetzen.' }
+    else if (n > 0 && !planeNet(n)) { fix = reroute([n]); note = SAME_WAY }
     else if (n > 0) note = 'Das Netz liegt als Fläche: das kurze Stück zum Via mit remove_tracks entfernen und mit add_track gerade aus dem Pad führen.'
     // Das Netz wird weiter oben schon neu verlegt: dort anhängen statt denselben Aufruf noch einmal zu nennen
     const plain = x.part === 'routing' && fix.length > 0, first = x.net ? planned.get(x.net) : undefined
     if (plain && first) { (first.also ??= []).push(x.text); continue }
-    const item: Omit<CritiqueItem, 'nr'> = { kind: 'layout', topic: TOPIC[x.part], at: x.at, refs: x.refs, net: x.net, layer: x.layer, what: x.text, why: WHY[x.metric] ?? '', fix, ...(note ? { note } : {}) }
+    const item: Omit<CritiqueItem, 'nr'> = { kind: 'layout', topic: TOPIC[x.part], part: x.part, at: x.at, refs: x.refs, net: x.net, layer: x.layer, what: x.text, why: WHY[x.metric] ?? '', fix, ...(note ? { note } : {}) }
     out.push(item); for (const s of fix) if (s.tool === 'reroute_nets') for (const net of s.args.nets as string[]) if (!planned.has(net)) planned.set(net, item)
   }
   for (const x of out) if (x.also && x.also.length > 4) x.also = [...x.also.slice(0, 4), `und ${x.also.length - 4} weitere`]

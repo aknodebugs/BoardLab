@@ -1184,9 +1184,9 @@ export const TOPICS: HelpTopic[] = [
     summary: 'Eine Liste der Stellen, an denen sich Nacharbeit am meisten lohnt. Jede hat eine Nummer, die auch im Layout steht.',
     body: [
       { shot: 'critique', caption: 'Die Nummern der Kritik im Layout', marks: { 1: 'Eine Stelle im Layout', 2: 'Nummern ausblenden' } },
-      { steps: ['Im Schritt **Prüfung** unter **Urteil** auf eine Nummer klicken. BoardLab springt ins Layout zur Stelle.', 'Der Text sagt, was stört und warum. Unter **Abhilfe** steht, was du tun kannst, oft mit einem freien Platz in Millimetern.', 'Nach der Änderung rechnet die Liste neu. Behobenes verschwindet.'] },
+      { steps: ['Im Schritt **Prüfung** unter **Urteil** auf eine Nummer klicken. BoardLab springt ins Layout zur Stelle.', 'Der Text sagt, was stört und warum. Darunter steht, was du tun kannst, oft mit einem freien Platz in Millimetern.', 'Nach der Änderung rechnet die Liste neu. Behobenes verschwindet.'] },
       { p: '**Rot** heißt: Die Stelle sperrt die Bestellung. **Gelb** heißt: Sie drückt die Layoutnote. Der Haken **Nummern im Layout zeigen** blendet alle ein oder aus.' },
-      { tip: 'Die Abhilfe ist ein Vorschlag aus der Rechnung. Der genannte Platz ist frei, aber nicht immer der beste. Mit **Strg+Z** nimmst du jeden Versuch zurück.' }
+      { tip: '**Nicht durchgerechnet** heißt: Der Weg liegt nahe, seine Wirkung auf die Layoutnote ist nicht geprüft. Claude rechnet Vorschläge vorher auf einer Kopie der Platine durch und empfiehlt nur, was hilft. Mit **Strg+Z** nimmst du jeden Versuch zurück.' }
     ],
     see: ['verdict', 'score-layout', 'layout-move', 'layout-route']
   },

@@ -47,6 +47,8 @@ export function windowText(t: string): string {
   const head = /^([^:]{3,90}): /.exec(s)?.[1] ?? '', rest = s.slice(head ? head.length + 2 : 0).split(/(?<=[.!?;])\s+/).filter(x => !NAMED.test(x)).join(' ')
   return [NAMED.test(head) ? '' : head, rest || 'von Hand ergänzen'].filter(Boolean).join(': ')
 }
+/** Im Fenster läuft keine Proberechnung (sie dauert zu lange): Aufrufe sind dort Möglichkeiten, keine Empfehlung */
+export const adviceLabel = (i: Pick<CritiqueItem, 'fix'>): string => i.fix.some(stepText) ? 'Möglicher Weg, nicht durchgerechnet: ' : 'Abhilfe: '
 export function critiqueAdvice(i: Pick<CritiqueItem, 'fix' | 'note'>): string[] {
   const steps = i.fix.map(stepText).filter(Boolean); let note = i.note ?? ''
   for (const [re, to] of PLAIN) note = note.replace(re, to)

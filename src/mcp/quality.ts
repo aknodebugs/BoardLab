@@ -1,8 +1,9 @@
 // Antworten von score_design, critique_board und release_check aus dem einen Urteil (core/quality/release.ts).
 import type { Board } from '../core/model'
-import { critique, type CritiqueItem } from '../core/quality/critique'
+import { critique, SAME_WAY, type CritiqueItem } from '../core/quality/critique'
 import { LAYOUT_READY, PART_READY } from '../core/quality/limits'
 import type { OpenPoint, PointWay, ReleaseState } from '../core/quality/release'
+import type { TriedItem } from './trial'
 import { probeValue, stressSummary, type StressResult } from '../core/quality/stress'
 
 /** Hinweise: erst was sperrt, dann die stärksten Mängel des Layouts, dann der Rest – höchstens 8 */
@@ -34,7 +35,7 @@ export function stressView(r: StressResult) {
 /** Was nach der Schlussprüfung hilft: ein Wunsch, den der Baukasten nicht erfüllt, wird durch Nachbessern am Layout nicht besser */
 function nextAfterRelease(s: ReleaseState): string {
   if (s.blockers.some(g => /Wunsch/.test(g.title))) return 'Anders gebaut als gewünscht (blockers): plan_design mit passenden answers, dann build_design. Nicht am Layout weiterarbeiten.'
-  if (s.blockers.length || !s.layout.ok) return 'Noch nicht als fertig melden. critique_board nennt je Stelle den Aufruf, der sie behebt; danach erneut release_check.'
+  if (s.blockers.length || !s.layout.ok) return 'Noch nicht als fertig melden. critique_board nennt die Stellen und die Aufrufe, die nachweislich helfen; danach erneut release_check.'
   const more = s.todo.filter(t => !/^(?:Auftrag nicht ganz|Annahme bestätigen)/.test(t)).length
   return `Das Layout ist in Ordnung, offen bleibt open_points. ${more ? 'Was davon am Layout liegt, beheben (critique_board). ' : ''}Den Rest löst kein weiteres Nachbessern: dem Nutzer open_points, user_must_confirm und not_checked nennen, je Punkt den Weg aus how_to_close, bei fehlenden Wünschen den Weg von Hand (design_status, not_implemented), und fragen, ob du es ergänzen sollst oder ob er es so will. Nicht „fertig" sagen; export_fab nur, wenn er die Dateien trotzdem möchte.`
 }
@@ -62,12 +63,24 @@ export function releaseView(s: ReleaseState) {
     next: s.verdict === 'bestellfertig' ? `${s.taken.length ? 'accepted_not_solved, ' : ''}user_must_confirm und not_checked dem Nutzer vollständig nennen; erst nach seiner Bestätigung export_fab.` : nextAfterRelease(s)
   }
 }
-export function critiqueView(board: Board, s: ReleaseState, limit?: number): { items: CritiqueItem[]; info: object } {
-  const { items, rest } = critique(board, s, { limit })
+/** Ein Punkt für Claude: fix nur, was sich in der Probe bewährt hat; der Rest steht unter eigenem Namen mit dem Grund */
+function itemView({ kind, layer, refs, net, part: _p, trial: t, fix, note, ...x }: TriedItem) {
+  const hint = t?.state === 'hilft' && note === SAME_WAY ? undefined : note
+  return {
+    ...x, blocker: kind === 'sperre' || undefined, ...(refs.length ? { refs } : {}), ...(net ? { net } : {}), ...(layer ? { layer } : {}),
+    ...(t?.state === 'hilft' ? { fix: t.fix } : t?.state === 'abwägen' ? { tradeoff_fix: t.fix } : t?.state === 'offen' || !t && fix.length ? { untested_fix: t?.fix ?? fix } : {}), ...(t || fix.length ? { effect: t?.effect ?? 'nicht durchgerechnet' } : {}), ...(hint ? { note: hint } : {})
+  }
+}
+/** probe rechnet die Vorschläge durch (trial.ts); ohne sie heißt jeder „nicht durchgerechnet" */
+export function critiqueView(board: Board, s: ReleaseState, limit?: number, probe?: (items: CritiqueItem[]) => TriedItem[]): { items: CritiqueItem[]; info: object } {
+  const found = critique(board, s, { limit }), rest = found.rest, items: TriedItem[] = probe?.(found.items) ?? found.items, view = items.map(itemView), good = view.some(x => 'fix' in x), open = view.some(x => 'untested_fix' in x), trade = view.some(x => 'tradeoff_fix' in x)
   return {
     items, info: {
-      verdict: s.verdict, layout_score: s.layout.score, layout_parts: Object.fromEntries(s.layout.parts.map(p => [p.label, p.score])), items: items.map(({ kind, layer, refs, net, ...x }) => ({ ...x, blocker: kind === 'sperre' || undefined, ...(refs.length ? { refs } : {}), ...(net ? { net } : {}), ...(layer ? { layer } : {}) })), ...(rest ? { not_shown: rest } : {}),
-      next: items.length ? 'Die schlimmsten zwei bis drei Punkte beheben (vorher snapshot save), dann critique_board erneut: Behalten nur, wenn die Teilnote in layout_parts steigt und weder offene Verbindungen noch Regelfehler dazukommen, sonst snapshot restore. layout_score ist durch den schlechtesten Teil begrenzt und steigt oft erst nach mehreren Schritten.' : s.verdict === 'bestellfertig' ? 'Keine Schwachstelle gefunden – weiter mit release_check.' : 'Hier nichts mehr zu zeigen; was noch fehlt, nennt release_check.'
+      verdict: s.verdict, layout_score: s.layout.score, layout_parts: Object.fromEntries(s.layout.parts.map(p => [p.label, p.score])), items: view, ...(rest ? { not_shown: rest } : {}),
+      next: items.length ? [
+        good ? 'fix ist auf einer Kopie der Platine durchgerechnet, effect nennt die Wirkung. Einen Punkt mit fix ausführen, dann critique_board erneut: Die Wirkung gilt je Punkt für den Stand von jetzt, nicht zusammengezählt.' : open ? '' : 'Kein Aufruf aus der Kritik verbessert die Platine nachweislich. Nicht weiter probieren, sondern dem Nutzer sagen, was bleibt.',
+        open ? `untested_fix ist nicht durchgerechnet, also keine Empfehlung: ${probe && items.some(i => i.trial?.state === 'offen' && !i.trial.slow) ? 'critique_board erneut aufrufen rechnet weiter, sonst' : 'nur'} mit snapshot save ausprobieren und zurücknehmen, wenn die Teilnote in layout_parts nicht steigt oder offene Verbindungen oder Regelfehler dazukommen.` : '', trade ? 'tradeoff_fix löst eine Sperre, kostet aber Layoutnote: abwägen.' : ''
+      ].filter(Boolean).join(' ') : s.verdict === 'bestellfertig' ? 'Keine Schwachstelle gefunden – weiter mit release_check.' : 'Hier nichts mehr zu zeigen; was noch fehlt, nennt release_check.'
     }
   }
 }

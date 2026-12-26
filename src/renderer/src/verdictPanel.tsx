@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import type { Board, Vec2 } from '@core/model'
 import type { CritiqueItem } from '@core/quality/critique'
-import { critiqueAdvice, windowText } from '@core/quality/critiqueText'
+import { adviceLabel, critiqueAdvice, windowText } from '@core/quality/critiqueText'
 import { LAYOUT_READY, PART_READY } from '@core/quality/limits'
 import { acceptPoints, confirmAssumptions, revokePoints } from '@core/quality/verdict'
 import { TAKEN } from '@core/quality/release'
@@ -70,6 +70,6 @@ export function CritiqueCard({ run, onShow, marks, setMarks }: { run: VerdictRun
     {v.items.length > 0 && setMarks && <label className="check line"><input type="checkbox" checked={marks} onChange={e => setMarks(e.target.checked)} />Nummern im Layout zeigen</label>}
     <ol className="crit">{v.items.map(i => <li key={i.nr} className={i.kind === 'sperre' ? 'bad' : ''}>
       <button className="critnr" disabled={!onShow} title="Stelle im Layout zeigen" aria-label={`Stelle ${i.nr} im Layout zeigen`} onClick={() => onShow?.(i)}>{i.nr}</button>
-      <div><small>{i.topic}{i.kind === 'sperre' ? ' · sperrt' : ''}</small><b>{i.what}</b><p>{i.why}</p>{critiqueAdvice(i).map((a, k) => <p key={a} className="todo">{k ? '' : 'Abhilfe: '}{a}</p>)}{!!i.also?.length && <p>Dazu: {i.also.join('; ')}</p>}</div></li>)}</ol>
+      <div><small>{i.topic}{i.kind === 'sperre' ? ' · sperrt' : ''}</small><b>{i.what}</b><p>{i.why}</p>{critiqueAdvice(i).map((a, k) => <p key={a} className="todo">{k ? '' : adviceLabel(i)}{a}</p>)}{!!i.also?.length && <p>Dazu: {i.also.join('; ')}</p>}</div></li>)}</ol>
     {v.rest > 0 && <p className="hint">{count(v.rest, 'weitere Stelle', 'weitere Stellen')} mit kleinerer Wirkung.</p>}</section>
 }
