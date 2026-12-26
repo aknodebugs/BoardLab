@@ -2,8 +2,15 @@
 // richtige Schaltung daneben, die still bleiben muss.  npx tsx tests/entwurfsregeln.ts
 // Sollwerte: RP2040 IOVDD + 0,5 V = 3,8 V (Absolute Maximum Ratings); Teiler U·R2/(R1+R2); Relaisspule 75 bis 135 % der Nennspannung.
 import './fixtures/heim'
+import { pickPtc } from '../src/core/design/extras'
+import { chargeHours, chargerBlock } from '../src/core/design/modules'
+import { planDesign } from '../src/core/design/plan'
+import { parseRequirements } from '../src/core/design/requirements'
+import { rfidBlock } from '../src/core/design/sense'
 import { soundness } from '../src/core/quality/sound'
+import { stressTest } from '../src/core/quality/stress'
 import { designReview } from '../src/core/review/review'
+import type { CircuitBlock } from '../src/core/schematic/blocks'
 import { schaltung, type P } from './fixtures/schaltung'
 
 let failed = 0
@@ -64,5 +71,27 @@ console.log('NTC und Vorwiderstand')
   const n = (r: string, wish = 'Fühler NTC 10k an Kabeln'): P[] => [['J4', 'NTC1_X/GND', 'TerminalBlock:TerminalBlock_1x02', '1:NTC1_X 2:GND'], ['R9', r, 'R:R_0603', '1:+3V3 2:NTC1_X'], ['R10', '10k', 'R:R_0603', '1:NTC1_X 2:NTC1'], ['J1', wish, 'x:PinHeader_1x02', '1:+3V3 2:GND']]
   const f = (r: string, w = 'Fühler NTC 10k an Kabeln') => finds(n(r), 'ntc-pull', w)
   rot(f('1k'), '1k zu 10k-NTC', 'warn', 'R9'); rot(f('100k'), '100k zu 10k-NTC', 'warn', 'R9'); still(f('10k'), '10k zu 10k'); still(f('22k'), '22k zu 10k'); still(f('22k', 'Heizbett mit NTC 100k'), '22k zu 100k'); still(f('4k7'), '4,7k zu 10k'); still(f('1k', 'Temperaturfühler'), 'Fühlerwert unbekannt: nichts behauptet')
+}
+console.log('Umgebungstemperatur überall dieselbe')
+{
+  // PTC 3 A hält bei 40 °C 3·(1 − 0,008·17) = 2,59 A, bei 70 °C 3·(1 − 0,008·47) = 1,87 A
+  const b = (v?: number, text?: string) => { const x = schaltung([['J1', 'Netzteil', 'TerminalBlock:TerminalBlock_1x02', '1:+12V_IN 2:GND'], ['F1', 'PTC 3A/16V', 'Fuse:Fuse_1812', '1:+12V_IN 2:+12V'], ['J2', 'Last', 'TerminalBlock:TerminalBlock_1x02', '1:+12V 2:GND']], { '+12V_IN': 2.2, '+12V': 2.2 }, 'Pumpe'); if (v) x.design!.want = [{ key: 'ambient', v }]; if (text) x.design!.assumptions = [text]; return x }
+  const s = (x: ReturnType<typeof b>) => designReview(x).filter(f => f.rule === 'fuse-load' && f.severity !== 'ok'), p = (x: ReturnType<typeof b>) => stressTest(x, { thermal: false }).probes.find(q => q.rule === 'fuse-load')!
+  still(s(b()), '2,2 A über PTC 3 A bei 40 °C'); rot(s(b(70)), 'im Fahrzeug bei 70 °C', 'error', 'F1'); rot(s(b(undefined, 'Betrieb: im Fahrzeug, −20 bis 70 °C, feucht')), 'ältere Platine, Einsatzort nur als Annahme', 'error', 'F1')
+  ok(p(b()).state === 'hält' && p(b(70)).state === 'hält nicht' && Math.abs(p(b(70)).limit! - 1.87) < 0.01, `Belastungsprobe rechnet mit derselben Grenze: ${p(b(70)).limit?.toFixed(2)} A`)
+  ok(pickPtc(16, 1.5)!.hold < pickPtc(16, 1.5, 70)!.hold && pickPtc(16, 1.5, 70)!.hold * 0.624 >= 1.5, `Auswahl beim Bau: ${pickPtc(16, 1.5)!.hold} A bei 40 °C, ${pickPtc(16, 1.5, 70)!.hold} A bei 70 °C`)
+}
+console.log('Laderegler, Lesemodul, Relaiskontakte')
+{
+  // BQ24074: tMAXCHG = 10 · KTMR · RTMR, KTMR 36 bis 60 s/kΩ, RTMR 18 bis 72 kΩ (TI SLUS810)
+  const l = chargerBlock(), r = l.parts.find(p => p.key === 'R5')!, k = parseFloat(r.value)
+  ok(l.nets.some(n => n.pins.includes('U.TMR') && n.pins.includes('R5.1')) && k >= 18 && k <= 72 && 10 * 36 * k / 3600 > 2.5 / 0.49 * 1.2, `Zeitgrenze mindestens ${(10 * 36 * k / 3600).toFixed(1)} h, eine 2500-mAh-Zelle braucht ${chargeHours(2.5).toFixed(1)} h`)
+  const plan = (t: string) => planDesign(parseRequirements(t).req).warnings.filter(w => /Zeitgrenze des Ladereglers/.test(w))
+  ok(plan('ESP32-C3 mit BME280 und LiPo 5000 mAh, laden über USB-C').length === 1, '5000 mAh: Hinweis auf die Zeitgrenze'); ok(!plan('ESP32-C3 mit BME280 und LiPo 2500 mAh, laden über USB-C').length, '2500 mAh: still')
+  const pin = (b: CircuitBlock, n: string) => b.nets.find(x => x.name === n)!.pins.find(p => p.startsWith('J.'))
+  ok(pin(rfidBlock(), 'RFID_NSS') === 'J.1' && pin(rfidBlock(), 'RFID_MISO') === 'J.4' && rfidBlock().nc?.[0] === 'J.5', 'RC522 verbreitet: SDA an 1, IRQ an 5'); ok(pin(rfidBlock('irq1'), 'RFID_NSS') === 'J.2' && rfidBlock('irq1').nc?.[0] === 'J.1', 'RC522 von Joy-IT: IRQ an 1')
+  ok(['GND', '+3V3', 'RFID_RST'].every(n => pin(rfidBlock(), n) === pin(rfidBlock('irq1'), n)), 'Masse, Reset und Plus liegen in beiden gleich')
+  const note = (t: string) => planDesign(parseRequirements(t).req).warnings.filter(x => /^Lasten für/.test(x))
+  ok(!note('ESP32, Netzteil 12 V, 2 Relais auf der Platine schalten Lampen 24 V 1 A').length, `Relaiskontakte schalten 24 V bei 12 V Eingang: kein Hinweis`); ok(note('ESP32, Netzteil 12 V, 2 Ausgänge für Lampen 24 V 1 A').length === 1, 'Lastausgang für 24 V an 12 V Eingang: Hinweis bleibt')
 }
 console.log(failed ? `\n${failed} FEHLER` : '\nalles in Ordnung'); process.exit(failed ? 1 : 0)

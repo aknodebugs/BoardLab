@@ -57,6 +57,8 @@ export interface DeratingProfile {
 }
 export const DERATING: DeratingProfile = { mlcc: 0.8, elko: 0.8, tantal: 0.5, polymer: 0.8, bias: 0.5, resV: 0.8, resP: 0.5, semiV: 0.8, semiI: 0.8, gate: 0.9, regI: 0.9, isat: 0.8, contact: 0.8, fuse: 0.75, ambient: 40 }
 
+/** Höchste Umgebungstemperatur, für die die Platine gebaut wird: aus dem Einsatzort im Auftrag, sonst der Standard. Alle Rechnungen nehmen dieselbe Zahl. */
+export const ambientOf = (b: Board): number => b.design?.want?.find(w => w.key === 'ambient')?.v ?? +(b.design?.assumptions.map(t => /(?:Schaltschrank|Fahrzeug)[^°]{0,24}?bis (\d{2}) °C/.exec(t)?.[1]).find(x => x) ?? DERATING.ambient)
 export const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
 const sig = (v: number, d = 3) => String(+v.toPrecision(d)).replace('.', ',')
 /** Wert mit passendem Vorsatz und Dezimalkomma */
@@ -102,7 +104,7 @@ export function limitCtx(raw: Board, o: { volts?: Map<number, NetVoltage>; lib?:
   const nets = (f: Footprint) => [...new Set(f.pads.filter(p => isPin(p) && p.net).map(p => p.net))]
   const v = (n: number) => n ? volts.get(n)?.v : undefined
   return {
-    board, volts, parts, prof: { ...DERATING, ...o.profile }, v,
+    board, volts, parts, prof: { ...DERATING, ambient: ambientOf(raw), ...o.profile }, v,
     near: n => { const own = v(n); if (own !== undefined) return own; for (const { f } of at.get(n) ?? []) if (prefix(f) === 'R' && (ohmOf(f) ?? 9) <= 1) { const l = nets(f), w = l.length === 2 ? v(l[0] === n ? l[1] : l[0]) : undefined; if (w !== undefined) return w } return undefined },
     gnd: n => volts.get(n)?.v === 0,
     name: n => (board.nets[n] ?? '').replace(/^\//, ''),

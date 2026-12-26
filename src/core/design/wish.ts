@@ -5,6 +5,7 @@ import { dropLater } from './countOrder'
 import { controllerInText, coverage, LIMITS, loadLimit, parseRequirements, type Coverage, type Requirements } from './requirements'
 import { VNH5019 } from './bridge'
 import { SENSE_MAX_A } from './sense'
+import { IO_IDS, IO_NAMES, ioCount } from './io'
 import { DRV8871, motorRunAmps } from './modules'
 import { controllerById, findController } from './controllers'
 import type { DesignPlan } from './plan'
@@ -67,7 +68,7 @@ const CONCEPTS: Concept[] = [
   { re: /wecker\w*|alarm\w*(?:\s+schl(?:agen|ägt))?|piepser\w*|piezo\w*/g, what: 'Signalton', check: c => sounder(c) || /wecker/.test(c.t) && has(c, 'lowside', 'highside') ? taken('Summer an einem Lastausgang') : open('kein Ausgang für einen Signalgeber', 'place_block "lowside" und einen aktiven Summer anschließen.') },
   { re: /hutschiene\w*/g, what: 'Hutschiene', check: () => open('Halter und Gehäusemaß sind nicht ausgelegt', 'Platinenmaß an das Hutschienengehäuse anpassen (set_outline), Klemmen an die langen Kanten.') },
   { re: /wasserdicht\w*|wetterfest\w*|(?:spritz)?wasser-?(?:fest|geschützt|schutz)\w*|spritzwasser\w*|(?:feuchte|feuchtigkeits|staub)-?(?:fest|geschützt|schutz|dicht)\w*|\bip\s?[4-6]\d\b|im freien|draußen|außenbereich\w*|outdoor/g, what: 'Einsatz draußen', check: () => open('Feuchteschutz ist Sache des Gehäuses', 'Dichtes Gehäuse und Schutzlack vorsehen, Temperaturbereich der Bauteile prüfen.') },
-  { re: /(?:potential|potenzial)frei\w*|galvanisch\w*\s+getrennt\w*|galvanische\s+trennung/g, what: 'Galvanische Trennung', check: c => has(c, 'relay') && !/eing[aä]ng\w*|\bbus\b|\bcan\b|rs-?485/.test(c.t) ? yes('Relaiskontakte auf der Platine') : c.req.extras?.includes('inputs') && !has(c, 'di_feed') ? taken('nur die Eingänge haben Optokoppler – Abstände auf der Platine prüfen') : c.req.extras?.includes('inputs') ? open('die Eingänge haben Optokoppler, werden aber von der Platine gespeist', 'Eingänge aus einer eigenen, getrennten Quelle speisen und die gemeinsame Masse auftrennen.') : open('nicht vorgesehen', 'Ausgänge über externe Relais trennen; Bus: isolierten Transceiver setzen. ' + PART) },
+  { re: /(?:potential|potenzial)frei\w*|galvanisch\w*\s+getrennt\w*|galvanische\s+trennung/g, what: 'Galvanische Trennung', check: c => dryOnly(c.t) && (has(c, 'relay') || c.req.extras?.includes('inputs')) ? yes([has(c, 'relay') ? 'Relaiskontakte auf der Platine' : '', c.req.extras?.includes('inputs') ? 'Eingang für einen trockenen Kontakt' : ''].filter(Boolean).join(', ')) : has(c, 'relay') && !/eing[aä]ng\w*|\bbus\b|\bcan\b|rs-?485/.test(c.t) ? yes('Relaiskontakte auf der Platine') : c.req.extras?.includes('inputs') && !has(c, 'di_feed') ? taken('nur die Eingänge haben Optokoppler – Abstände auf der Platine prüfen') : c.req.extras?.includes('inputs') ? open('die Eingänge haben Optokoppler, werden aber von der Platine gespeist', 'Eingänge aus einer eigenen, getrennten Quelle speisen und die gemeinsame Masse auftrennen.') : open('nicht vorgesehen', 'Ausgänge über externe Relais trennen; Bus: isolierten Transceiver setzen. ' + PART) },
   { re: /drehzahl\w*[^.;,]{0,18}(?:nach|abhängig|regel|steuer|einstell|(?:mit|über|per)(?=\s+(?:dem\s+|einem\s+)?(?:poti|dreh|handy)))\w*|(?:regel|steuer|einstell)\w*[^.;,]{0,18}drehzahl\w*/g, what: 'Drehzahl stellen', check: c => c.req.features.includes('motor') || c.req.pwm || has(c, 'fan4') ? taken('über PWM in der Firmware') : open('kein PWM-fähiger Ausgang vorgesehen', 'plan_design mit requirements pwm true.') },
   { re: /drehzahl\w*/g, what: 'Drehzahl', check: c => has(c, 'fan4') ? yes('Tacho am 4-poligen Lüfteranschluss') : c.req.features.includes('motor') || c.req.pwm ? taken('über PWM in der Firmware') : has(c, 'signal') ? yes('Signaleingang') : open('kein Eingang und kein Ausgang dafür', 'Signaleingang ergänzen (suggest_design, pick "signal").') },
   { re: /\bfliegen\b|flugfähig\w*|\bfliegt\b/g, what: 'Flugfähigkeit', check: () => open('Schub, Gewicht und Regelung kann BoardLab nicht nachweisen', 'Schub der Motoren gegen Gesamtgewicht rechnen (Richtwert: mindestens doppelter Schub), Firmware mit Lageregelung verwenden.') },
@@ -157,6 +158,13 @@ function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
   return open('Angabe nicht verwendet', HAND)
 }
 const UNIT = /(?<![a-wyzäöüß\d.,-]|[a-zäöüß]x)(-?\d+(?:[.,]\d+)?)\s*-?\s*(volt|v|milliampere|ampere|amps?|mah|ah|ma|a|watt|mw|kw|w|mm|cm|meter|m|°c|grad|khz|mhz|ghz|hz|ohm|Ω|sekunden?|sek|minuten?|min|stunden?|std|h|tagen?|tage?|wochen?|monaten?|monate?|jahren?|jahre?)(?![\wäöüß°])/gi
+/** „potentialfrei" meint bei Relais und Schaltern nur den trockenen Kontakt; eine getrennte Seite verlangt erst „galvanisch" oder ein potentialfreier Eingang oder Bus */
+const dryOnly = (t: string): boolean => /poten[tz]ialfrei/.test(t) && !/galvanisch|poten[tz]ialfrei\w*\s+(?:\w+\s+)?(?:eing[aä]ng|bus|can|rs-?485|signal|versorgung|spannung)/.test(t)
+/** Welche geplante Funktion genau n-mal vorkommt */
+const sameCount = (r: Requirements, n: number): string | undefined => {
+  const c = r.counts, x = r.extras ?? [], f = r.features
+  return ([...IO_IDS.map(id => [x.includes(id), ioCount(r, id), IO_NAMES[id][1]] as const), [x.includes('inputs'), c.input ?? 4, 'Eingänge'], [f.includes('load'), c.load, r.relayAmps !== undefined ? 'Relais' : 'Lastausgänge'], [f.includes('motor'), c.motor, 'Motorausgänge'], [x.includes('button'), c.button ?? 1, 'Taster']] as [boolean, number, string][]).filter(([on, k]) => on && k === n).map(([, k, name]) => `${k} ${name}`)[0]
+}
 const COUNTED = /(?<![\wäöüß.,-])(\d{1,3}|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn)\s*x?\s+([A-Za-zÄÖÜäöüß][\wÄÖÜäöüß-]{2,})/g
 const TYPE = /(?<![\w-])([A-Z]{2,}[A-Z0-9]*-?\d{2,}[A-Z0-9-]*)(?![\w-])/g
 
@@ -250,7 +258,10 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
     if (/^(?:pro|je|per)$/i.test(w) && stripIn(text)) continue // „60 pro Meter"
     if (/^stränge?n?$/i.test(w) && req.counts.strip === n) continue // „4 Stränge mit je 50 LEDs" sind Datenausgänge
     if (!free(a, b) || (/^[a-zäöü]/.test(w) && (mixed || ADJ.test(w))) || LOWER_SKIP.test(w.toLowerCase()) || FILLER.has(w.toLowerCase()) || known(w) || DEVICES.some(d => d.re.test(w.toLowerCase())) || /^(?:lagen?|layer|zellen?|platinen?|kan[aä]l)/i.test(w)) continue
-    taken2.push([a, b]); add({ what: `${n} ${w}`, ...open('keinem Baustein zugeordnet', PART), unknown: true })
+    taken2.push([a, b])
+    // „an zwei Stellen messen", „für 3 Kühlschränke": Ort oder Zweck, und genau so viele Ein- oder Ausgänge sind geplant
+    const many = n > 1 && /(?:^|\s)(?:an|in|bei|für|von|auf)\s+(?:den\s+|die\s+|meine[nr]?\s+|unsere[nr]?\s+)?$/i.test(text.slice(Math.max(0, a - 16), a)) ? sameCount(req, n) : undefined
+    add(many ? { what: `${n} ${w}`, ...taken(`${many} im Plan, je einer`) } : { what: `${n} ${w}`, ...open('keinem Baustein zugeordnet', PART), unknown: true })
   }
   // alles Übrige: Was niemand gehört hat, steht mit Zitat da (unheard.ts)
   const heard = unheard(text, req, plan, answers, taken2, w => DEVICES.some(d => d.re.test(w)))

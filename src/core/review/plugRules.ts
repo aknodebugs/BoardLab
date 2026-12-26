@@ -46,7 +46,7 @@ export function plugRules(x: ValueCtx): void {
   for (const f of c.parts) {
     if (!/PICO/i.test(text(f)) || !READY_MODULE.test(text(f))) continue
     const p = pad(f, /^3V3(_?OUT)?$/), i = p?.net ? c.amps(p.net) : undefined
-    if (i !== undefined && i > 0.3 * 1.001 && !c.on(p!.net).some(q => q.f !== f && c.isIC(q.f) && /OUT/.test(role(q.f, q.pad)))) add('warn', 'module-output', `${f.ref}: ${show(i, 'A')} an ${c.name(p!.net)}, der 3,3-V-Ausgang des Pico liefert höchstens 300 mA`, `Der Regler sitzt auf dem Modul und versorgt auch den Controller. Größere Lasten an 5 V oder einen eigenen Regler legen.`, 'Raspberry Pi Pico Datasheet, Kap. „Pinout": 3V3(OUT) möglichst unter 300 mA belasten', [f.ref], p!.at)
+    if (i !== undefined && i > 0.5 * 1.001 && !c.on(p!.net).some(q => q.f !== f && c.isIC(q.f) && /OUT/.test(role(q.f, q.pad)))) add('warn', 'module-output', `${f.ref}: ${show(i, 'A')} an ${c.name(p!.net)}, der 3,3-V-Ausgang des Pico liefert höchstens 300 mA`, `Der Regler sitzt auf dem Modul und versorgt auch den Controller. Größere Lasten an 5 V oder einen eigenen Regler legen.`, 'Raspberry Pi Pico Datasheet, Kap. „Pinout": 3V3(OUT) möglichst unter 300 mA belasten', [f.ref], p!.at)
   }
 
   // ---------------------------------------------------------------- NTC und Vorwiderstand

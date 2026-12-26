@@ -16,7 +16,7 @@ import { classify } from '../packages'
 import { rulesOf } from '../rules'
 import { gelesen, NOT_READ } from '../parts/origin'
 import { faradOf, ohmOf, resolvePart, type PartLibrary } from '../parts/resolve'
-import { deratingChecks, fetChannel, fetNets, isFet, limitCtx, limitTitle, prefix, railLoad, ratedVolts, show, type LimitCheck, type LimitCtx } from '../review/derating'
+import { ambientOf, deratingChecks, fetChannel, fetNets, isFet, limitCtx, limitTitle, prefix, railLoad, ratedVolts, show, type LimitCheck, type LimitCtx } from '../review/derating'
 import { CABLE, ENTRY_TEXT, firstStage, fuseRating, galvanicGroups, isPtc, powerChecks, powerEntries, contactRating, type PowerEntry } from '../review/power'
 import { CHARGER_RE } from '../review/chipTables'
 import { diodeEnds, isLedPart } from '../review/diodes'
@@ -51,7 +51,7 @@ export interface Probe {
   rule?: string
 }
 export interface StressResult { probes: Probe[]; held: number; failed: number; open: number; assumptions: string[]; ms: number }
-export interface StressOptions { volts?: Map<number, NetVoltage>; lib?: PartLibrary; /** false: ohne Wärmerechnung */ thermal?: boolean; /** Umgebung in °C, Standard 40 */ ambient?: number }
+export interface StressOptions { volts?: Map<number, NetVoltage>; lib?: PartLibrary; /** false: ohne Wärmerechnung */ thermal?: boolean; /** Umgebung in °C; ohne Angabe die des Auftrags, sonst 40 */ ambient?: number }
 
 /** Bahnen dürfen im Fehlerfall heiß werden, das Laminat aber nicht weich: Tg von einfachem FR4 */
 const TG = 130
@@ -87,13 +87,14 @@ interface Reg { f: Footprint; g: RegulatorNets }
 const cache = new WeakMap<Board, Map<string, StressResult>>()
 /** Ergebnis je Platine gemerkt: release_check, Bericht und Oberfläche fragen nacheinander */
 export function stressTest(board: Board, o: StressOptions = {}): StressResult {
-  const key = `${o.thermal !== false}|${o.ambient ?? 40}`, m = cache.get(board) ?? cache.set(board, new Map()).get(board)!, own = o.volts || o.lib
+  o = { ...o, ambient: o.ambient ?? ambientOf(board) }
+  const key = `${o.thermal !== false}|${o.ambient}`, m = cache.get(board) ?? cache.set(board, new Map()).get(board)!, own = o.volts || o.lib
   if (!own && m.has(key)) return m.get(key)!
   const r = run(board, o); if (!own) m.set(key, r); return r
 }
 
 function run(raw: Board, o: StressOptions): StressResult {
-  const t0 = performance.now(), c = limitCtx(raw, { volts: o.volts ?? netVoltages(raw), lib: o.lib, profile: { ambient: o.ambient ?? 40 } }), board = c.board, amb = c.prof.ambient, probes: Probe[] = [], assume = new Set<string>()
+  const t0 = performance.now(), c = limitCtx(raw, { volts: o.volts ?? netVoltages(raw), lib: o.lib, profile: { ambient: o.ambient! } }), board = c.board, amb = c.prof.ambient, probes: Probe[] = [], assume = new Set<string>()
   const add = (p: Omit<Probe, 'id' | 'dir' | 'refs' | 'at'> & { refs: string[]; f?: Footprint; dir?: 'max' | 'min' }) => { const { f, ...q } = p; probes.push({ dir: 'max', ...q, refs: [...new Set(p.refs)], at: f?.at, id: `P${probes.length + 1}` }) }
   /** eine Teilprobe mit Programmfehler steht als nicht geprüft da und hält die anderen nicht auf */
   const guard = (group: ProbeGroup, title: string, fn: () => void) => { try { fn() } catch (e) { add({ group, title, state: 'nicht geprüft', unit: '', refs: [], how: `Die Rechnung ist mit einem Programmfehler abgebrochen (${(e as Error)?.message ?? e}).`, source: 'Meldung des Programms', missing: 'Rechnung abgebrochen', fault: false }) } }

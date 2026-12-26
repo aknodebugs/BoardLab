@@ -52,10 +52,13 @@ export function currentSenseBlock(surge: number): CircuitBlock {
 }
 
 /**
- * Stiftleiste für ein Lesemodul mit MFRC522 an SPI. Reihenfolge nach Joy-IT SBC-RFID-RC522 (Handbuch 23.04.2024, Bild S. 3): IRQ, NSS, SCK, MOSI,
- * MISO, GND, RST, VCC (3,3 V). Bei Modulen anderer Herkunft liegt IRQ oft zwischen MISO und GND – deshalb Verdrahten nach Aufdruck.
+ * Stiftleiste für ein Lesemodul mit MFRC522 an SPI. Zwei Stiftfolgen sind im Umlauf (nachgelesen 2026-12-26):
+ * - irq5: SDA, SCK, MOSI, MISO, IRQ, GND, RST, 3,3 V – die verbreiteten Module (wiki.kewl.org/interfaces:rc522 und components101.com/wireless/rc522-rfid-module, dort vom anderen Ende gezählt).
+ * - irq1: IRQ, NSS, SCK, MOSI, MISO, GND, RST, VCC – Joy-IT SBC-RFID-RC522 (Handbuch 23.04.2024, Bild S. 3).
+ * GND, RST und Plus liegen in beiden gleich: Eine Verwechslung zerstört nichts, das Modul antwortet nur nicht. Welche gilt, fragt rfid.belegung; der Aufdruck nennt die Netze.
  */
-export function rfidBlock(): CircuitBlock {
+export function rfidBlock(order: 'irq5' | 'irq1' = 'irq5'): CircuitBlock {
+  const [nss, sck, mosi, miso, irq] = order === 'irq5' ? [1, 2, 3, 4, 5] : [2, 3, 4, 5, 1], joy = order === 'irq1'
   return {
     id: 'rfid', title: 'Anschluss für RFID-/NFC-Lesemodul (RC522, SPI)', descr: 'Stiftleiste 8-polig für ein Lesemodul mit MFRC522, 3,3 V, mit Stützkondensator.',
     parts: [
@@ -64,12 +67,12 @@ export function rfidBlock(): CircuitBlock {
     ],
     nets: [
       { name: '+3V3', kind: 'power', pins: ['J.8', 'C.1'] }, { name: 'GND', kind: 'power', pins: ['J.6', 'C.2'] },
-      { name: 'RFID_NSS', kind: 'port', pins: ['J.2'] }, { name: 'RFID_SCK', kind: 'port', pins: ['J.3'] }, { name: 'RFID_MOSI', kind: 'port', pins: ['J.4'] },
-      { name: 'RFID_MISO', kind: 'port', pins: ['J.5'] }, { name: 'RFID_RST', kind: 'port', pins: ['J.7'] }
+      { name: 'RFID_NSS', kind: 'port', pins: [`J.${nss}`] }, { name: 'RFID_SCK', kind: 'port', pins: [`J.${sck}`] }, { name: 'RFID_MOSI', kind: 'port', pins: [`J.${mosi}`] },
+      { name: 'RFID_MISO', kind: 'port', pins: [`J.${miso}`] }, { name: 'RFID_RST', kind: 'port', pins: ['J.7'] }
     ],
-    nc: ['J.1'],
+    nc: [`J.${irq}`],
     notes: [
-      'Belegung 1 IRQ (frei), 2 NSS/SDA, 3 SCK, 4 MOSI, 5 MISO, 6 GND, 7 RST, 8 3,3 V. Nicht jedes RC522-Modul hat diese Reihenfolge: nach dem Aufdruck verdrahten, nie blind aufstecken.',
+      `Belegung ${joy ? '1 IRQ (frei), 2 NSS/SDA, 3 SCK, 4 MOSI, 5 MISO, 6 GND, 7 RST, 8 3,3 V (Joy-IT)' : '1 SDA/NSS, 2 SCK, 3 MOSI, 4 MISO, 5 IRQ (frei), 6 GND, 7 RST, 8 3,3 V (verbreitete Module)'}. Es gibt RC522-Module mit anderer Reihenfolge (${joy ? 'IRQ an Stift 5' : 'Joy-IT: IRQ an Stift 1'}): Aufdruck von Modul und Platine vergleichen, bevor es gesteckt wird.`,
       'Leseantenne mindestens 2 cm von Metall, Akku und Masseflächen entfernt (Richtwert); Kabel unter 20 cm (Richtwert).'
     ]
   }

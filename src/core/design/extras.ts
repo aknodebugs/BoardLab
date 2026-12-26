@@ -47,6 +47,8 @@ export const PTC_1812: [hold: number, volts: number, type: string, lcsc: string]
 ]
 /** Reserve des PTC-Haltestroms über dem Eingangsstrom: PTCs lösen warm früher aus. */
 export const PTC_MARGIN = 1.25
+/** Reserve bei wärmerer Umgebung: Der Haltestrom gilt bei 23 °C und sinkt je Kelvin um etwa 0,8 % (wie in review/power.ts); 5 % bleiben übrig */
+export const ptcMargin = (ambient = 40): number => Math.max(PTC_MARGIN, 1.05 / Math.max(0.2, 1 - 0.008 * Math.max(0, ambient - 23)))
 /** Nennströme träger Schmelzsicherungen 5 × 20 mm (A) – für den Hinweis, wenn keine PTC mehr passt. */
 const FUSE_A = [3.15, 4, 5, 6.3, 8, 10, 12.5, 16, 20]
 
@@ -65,8 +67,8 @@ export const surgeVolts = (vMax: number): number => pickTvs(vMax)?.vc ?? vMax * 
  * PTC: Haltestrom mindestens 1,25 × Eingangsstrom (PTCs lösen warm früher aus), Spannungsfestigkeit mindestens vMax.
  * undefined, wenn es im Gehäuse 1812 keine solche gibt – eine kleinere PTC löste schon im Betrieb aus, eine mit zu kleiner Spannung kann brennen.
  */
-export function pickPtc(vMax: number, amps: number): { hold: number; volts: number; type: string; lcsc: string } | undefined {
-  const p = PTC_1812.find(([h, v]) => h >= amps * PTC_MARGIN && v >= vMax)
+export function pickPtc(vMax: number, amps: number, ambient?: number): { hold: number; volts: number; type: string; lcsc: string } | undefined {
+  const p = PTC_1812.find(([h, v]) => h >= amps * ptcMargin(ambient) && v >= vMax)
   return p && { hold: p[0], volts: p[1], type: p[2], lcsc: p[3] }
 }
 /** Größter Haltestrom (A) einer 1812-PTC für diese Spannung; 0 = keine. */
@@ -89,10 +91,10 @@ export function tvsBlock(vMax: number): CircuitBlock {
   const b = protectBlock(vMax, 1e3), d = b.parts[0].value
   return { ...b, id: 'tvs', title: `Überspannungsschutz (TVS ${d})`, descr: `Bidirektionale TVS-Diode ${d} an der Versorgungsklemme (400 W).`, notes: b.notes.filter(n => !/^Keine PTC/.test(n)) }
 }
-export function protectBlock(vMax: number, amps: number): CircuitBlock {
+export function protectBlock(vMax: number, amps: number, ambient?: number): CircuitBlock {
   // über 36 V gibt es keine passende – dann die größte (plan.ts meldet das als Sperre)
   const tvs = pickTvs(vMax) ?? pickTvs(TVS_SMAJ[TVS_SMAJ.length - 1][0])!
-  const ptc = pickPtc(vMax, amps)
+  const ptc = pickPtc(vMax, amps, ambient)
   if (!ptc) {
     const fuse = pickFuse(amps)
     return {
@@ -107,7 +109,7 @@ export function protectBlock(vMax: number, amps: number): CircuitBlock {
       ],
       notes: [
         `TVS ${tvs.type}: leitet ab etwa ${de(tvs.vbr)} V, beim vollen Spitzenstrom klemmt sie bei rund ${de(tvs.vc, 0)} V – sie fängt kurze Spitzen (Schalten, ESD, Kabelreflexionen), keine dauerhafte Überspannung.`,
-        `Keine PTC: ${de(amps, 2)} A Eingangsstrom bräuchten mindestens ${de(amps * PTC_MARGIN, 2)} A Haltestrom, im 1812-Gehäuse gibt es für ${de(vMax)} V höchstens ${de(ptcMax(vMax))} A. Eine Schmelzsicherung im Halter in die Zuleitung setzen${fuse ? ` (z. B. ${de(fuse, 2)} A träge, 5 × 20 mm)` : ''} – sonst verbrennt bei einer durchlegierten TVS die Leitung.`,
+        `Keine PTC: ${de(amps, 2)} A Eingangsstrom bräuchten mindestens ${de(amps * ptcMargin(ambient), 2)} A Haltestrom, im 1812-Gehäuse gibt es für ${de(vMax)} V höchstens ${de(ptcMax(vMax))} A. Eine Schmelzsicherung im Halter in die Zuleitung setzen${fuse ? ` (z. B. ${de(fuse, 2)} A träge, 5 × 20 mm)` : ''} – sonst verbrennt bei einer durchlegierten TVS die Leitung.`,
         'TVS dicht an die Klemme, kurze breite Masseverbindung zur Massefläche.'
       ]
     }
