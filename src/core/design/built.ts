@@ -9,12 +9,13 @@ import { controllerById } from './controllers'
 import { isConnector as isPlug } from './place'
 import { countOrder } from './countOrder'
 import { motorsNamed, rotorsOf } from './esc'
+import { IO_IDS, IO_NAMES, IO_NET, ioCount, withoutIo, type IoId } from './io'
 import type { Requirements } from './requirements'
 
 /** Relais gibt es im Plan nur, wenn ein Baustein eins mitbringt. Sonst steht der Kontakt schon vor dem Bau als offen da und ist keine Überraschung. */
 export const relayPlanned = (blocks: readonly { block: { parts: readonly { key: string; symbol: string }[] } }[]): number => blocks.reduce((n, b) => n + b.block.parts.filter(p => /^Relay:/i.test(p.symbol)).length, 0)
 
-export type WantKey = 'load' | 'motor' | 'esc' | 'input' | 'button' | 'led' | 'can' | 'rs485' | 'i2c' | 'usbserial' | 'mcu' | 'rail' | 'vin' | 'loadAmps' | 'motorAmps' | 'railAmps' | 'high' | 'charger' | 'pixel' | 'env' | 'imu' | 'oled' | 'sd' | 'relay' | 'safeoff' | 'hbridge' | 'cellguard' | 'progheader' | 'term' | 'vsense' | 'protect' | 'signal' | 'busprotect' | 'radio' | 'usbin' | 'size' | 'isense' | 'rfid' | 'named' | 'missing'
+export type WantKey = 'load' | 'motor' | 'esc' | 'input' | 'button' | 'led' | 'can' | 'rs485' | 'i2c' | 'usbserial' | 'mcu' | 'rail' | 'vin' | 'loadAmps' | 'motorAmps' | 'railAmps' | 'high' | 'charger' | 'pixel' | 'env' | 'imu' | 'oled' | 'sd' | 'relay' | 'safeoff' | 'hbridge' | 'cellguard' | 'progheader' | 'term' | 'vsense' | 'protect' | 'signal' | 'busprotect' | 'radio' | 'usbin' | 'size' | 'isense' | 'rfid' | 'io' | 'named' | 'missing'
 /** Prüfbare Forderung: n = mindestens so viele, v = Wert (V oder A), rail = Schiene in V; quote = Stelle im Wunsch, wenn sie der Wortlaut verlangt */
 export interface Want { key: WantKey; n?: number; v?: number; rail?: number; id?: string; quote?: string }
 export interface Deviation { key: WantKey | 'blind'; text: string }
@@ -62,7 +63,7 @@ export function builtFacts(b: Board): Built {
   // Relais: Spule angesteuert, mindestens zwei Kontakte an Klemmen und keiner davon an Versorgung oder Masse
   const relays = g.parts.filter(f => isRelay(f) && g.nets(f).some(n => !isSupply(g.name(n)) && !g.at.get(n)!.some(isConnector) && g.reach(n, ctl, x => x !== f)))
   const free = (f: Footprint) => g.nets(f).filter(n => !isSupply(g.name(n)) && g.at.get(n)!.some(isConnector)).length >= 2
-  const switched = con.filter(n => /^M\d+_/.test(g.name(n)) ? false : on(n, /^Q\d/) && !on(n, /^K\d/) && driven(n))
+  const switched = con.filter(n => /^(?:M\d+_|FAN\d+_)/.test(g.name(n)) ? false : on(n, /^Q\d/) && !on(n, /^K\d/) && driven(n))
   const motors = new Set(con.filter(n => /^M\d+_/.test(g.name(n)) && driven(n)).map(n => /^M(\d+)/.exec(g.name(n))![1]))
   // High-Side: Der Schalter liegt mit einem Anschluss an der Versorgung, nicht an Masse
   const high = switched.filter(n => g.at.get(n)!.some(f => /^[QK]\d/.test(f.ref) && !g.nets(f).some(m => GND_RE.test(g.name(m)))))
@@ -113,7 +114,7 @@ const UNIT = /^(?:-?(?:v|volt|a|ampere|amp|ma|mah|w|watt|mm|cm|m|meter|metern|lf
 export function countsInText(text: string): Want[] {
   const out = new Map<WantKey, Want>()
   // Satzteile einzeln; Komma in „1,5" trennt nicht
-  for (const part of countOrder(text).toLowerCase().split(/[;:.!?()]\s|,(?!\d)|\n/)) {
+  for (const part of withoutIo(countOrder(text)).split(/[;:.!?()]\s|,(?!\d)|\n/)) {
     const t = part.split(/\s+/).map(x => x.replace(/^[„"'(]+|[.,"“”')]+$/g, '')).filter(Boolean)
     for (let i = 0; i < t.length; i++) {
       // „4x", „4-Kanal-Dimmer", „8fach"
@@ -144,7 +145,7 @@ export function countsInText(text: string): Want[] {
 /** Zahl im Wortlaut, die größer ist als alles Geplante und keine Einheit trägt: wohl eine Anzahl, die niemand gelesen hat („5 Lichtschranken") */
 export function strayCount(text: string, r: Requirements): { n: number; quote: string } | undefined {
   const f = new Set(r.features), x = new Set(r.extras ?? []), c = r.counts
-  const max = Math.max(1, f.has('load') ? c.load : 0, f.has('motor') ? c.motor : 0, f.has('led') ? c.led : 0, x.has('button') ? c.button ?? 1 : 0, x.has('inputs') ? c.input ?? 0 : 0)
+  const max = Math.max(1, f.has('load') ? c.load : 0, f.has('motor') ? c.motor : 0, f.has('led') ? c.led : 0, x.has('button') ? c.button ?? 1 : 0, x.has('inputs') ? c.input ?? 0 : 0, ...IO_IDS.map(id => ioCount(r, id)))
   if (r.missing?.length) return undefined
   const t = countOrder(text).split(/\s+/).map(w => w.replace(/^[„"'(]+|[.,;:!?"“”')]+$/g, ''))
   for (let i = 0; i < t.length; i++) {
@@ -189,6 +190,7 @@ export function wantsOf(r: Requirements, fromText: Want[] = [], fromAnswers: Wan
   if (r.railCurrent && !c) add({ key: 'railAmps', v: r.railCurrent, rail: r.rails.includes(5) ? 5 : 3.3 })
   if (f.has('load') && r.relayAmps !== undefined) add({ key: 'relay', n: r.counts.load, v: r.relayAmps })
   for (const k of ['vsense', 'protect', 'signal', 'isense', 'rfid'] as const) if (x.has(k)) add({ key: k })
+  for (const k of IO_IDS) if (x.has(k)) add({ key: 'io', id: k, n: ioCount(r, k) })
   if (x.has('busprotect') && (f.has('can') || f.has('rs485'))) add({ key: 'busprotect' })
   if (f.has('wifi') && c) add({ key: 'radio' })
   if (r.power.source !== 'dc') add({ key: 'usbin' })
@@ -238,6 +240,7 @@ export function deviations(b: Board, wants: readonly Want[]): Deviation[] {
       case 'protect': if (!g.parts.some(f => /SMAJ|SMBJ|SMCJ|TVS|SMF\d/i.test(id(f)) && g.nets(f).some(n => isSupply(g.name(n)) && !GND_RE.test(g.name(n))))) no('Eingangsschutz gewünscht, keine Schutzdiode an der Versorgung'); break
       case 'isense': if (!g.parts.some(f => /^INA2\d\d/i.test(f.value) && g.nets(f).some(n => /SDA/i.test(g.name(n)) && g.at.get(n)!.some(x => MCU.test(id(x)))))) no('Strommessung gewünscht, kein Messbaustein am I²C-Bus des Controllers'); break
       case 'rfid': if (![...g.at.keys()].some(n => /^RFID_/i.test(g.name(n)) && g.at.get(n)!.some(isConnector) && g.at.get(n)!.some(f => MCU.test(id(f))))) no('Anschluss für das RFID-Lesemodul gewünscht, fehlt'); break
+      case 'io': { const k = w.id as IoId, have = [...g.at.keys()].filter(n => IO_NET[k].test(g.name(n)) && g.at.get(n)!.some(f => MCU.test(id(f)))).length; if (have < (w.n ?? 1)) no(`${w.n ?? 1} ${IO_NAMES[k][(w.n ?? 1) === 1 ? 0 : 1]} gewünscht, ${have} gebaut`); break }
       case 'signal': if (![...g.at.keys()].some(n => /FREQ_IN/i.test(g.name(n)) && g.at.get(n)!.some(f => MCU.test(id(f))))) no('Signaleingang gewünscht, fehlt'); break
       case 'busprotect': if (!g.parts.some(f => GUARD.test(id(f)) && g.nets(f).some(n => /CANH|RS485_A/i.test(g.name(n))))) no('Busschutz gewünscht, fehlt'); break
       case 'radio': if (!has(/ESP32|ESP-?12|Pico_?W/i)) no('Funk gewünscht, der Controller hat keinen'); break

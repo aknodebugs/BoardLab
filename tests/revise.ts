@@ -193,11 +193,13 @@ ok(!!DISP.missing?.some(m => m.startsWith('Display')), 'Basis Display: „fehlt 
 // ---------- revise#11: analoge Eingänge ----------
 {
   const p = req('ESP32 an 24 V mit 2 analogen Eingängen')
-  ok(!p.extras?.includes('inputs') && !!p.missing?.some(m => m.startsWith('Analog')), 'Parser: „2 analogen Eingängen" sind keine Optokoppler-Eingänge, sondern „fehlt im Baukasten"')
+  ok(!p.extras?.includes('inputs') && p.counts.ana_in === 2 && !p.missing, 'Parser: „2 analogen Eingängen" sind Analogeingänge, keine Optokoppler-Eingänge')
   const a = rev(USB, 'noch zwei analoge Eingänge')
-  ok(!a.extras?.includes('inputs') && !!a.missing?.some(m => m.startsWith('Analog')) && a.power.source === 'usb', `USB: „noch zwei analoge Eingänge" (${show(d(USB, 'noch zwei analoge Eingänge'))})`)
+  ok(!a.extras?.includes('inputs') && !!a.extras?.includes('ana_in') && a.counts.ana_in === 2 && a.power.source === 'usb', `USB: „noch zwei analoge Eingänge" (${show(d(USB, 'noch zwei analoge Eingänge'))})`)
   const z = rev(USB, 'noch 2 Eingänge 0-10 V')
-  ok(z.power.source === 'usb' && !z.extras?.includes('inputs') && !!z.missing?.length, `USB: „noch 2 Eingänge 0-10 V" – kein Netzteil 10 V, keine Optokoppler (${show(d(USB, 'noch 2 Eingänge 0-10 V'))})`)
+  ok(z.power.source === 'usb' && !z.extras?.includes('inputs') && z.counts.ana_in === 2 && z.anaRange === 10, `USB: „noch 2 Eingänge 0-10 V" – kein Netzteil 10 V, keine Optokoppler (${show(d(USB, 'noch 2 Eingänge 0-10 V'))})`)
+  const v = rev(rev(USB, 'noch zwei analoge Eingänge'), 'noch ein Analogeingang'), w = rev(v, 'keine Analogeingänge')
+  ok(v.counts.ana_in === 3 && !w.extras?.includes('ana_in'), `Nachtrag zählt Analogeingänge: ${v.counts.ana_in}, dann ohne`)
   const e = req('ESP32 an 24 V mit 4 Eingängen für Endschalter')
   ok(!!e.extras?.includes('inputs') && e.counts.input === 4 && !e.missing, 'Parser: digitale Eingänge wie bisher')
   ok(req('ESP32 Sensor 4-20 mA, 2 Relais, 24 V').loadCurrent === 0.2, 'Parser: „4-20 mA" ist kein Laststrom')
@@ -356,7 +358,7 @@ ok(!!DISP.missing?.some(m => m.startsWith('Display')), 'Basis Display: „fehlt 
   ok(n30.known.includes('power') && n30.req.power.vMax > 30, `Parser: „Netzteil 0-30 V" ist die Versorgung (${supplyText(n30.req.power)})`)
   ok(req('ESP32 Sensor 4-20 mA, 2 Relais, 24 V').loadCurrent === 0.2 && req('ESP32 24 V mit Sensor 0-20 mA und 2 Ventilen').loadCurrent === undefined, 'Parser: „4-20 mA"/„0-20 mA" bleiben Signale')
   const s10 = parseRequirements('ESP32 mit Sensor 0-10 V, USB-C')
-  ok(s10.req.power.source === 'usb' && !!s10.req.missing?.some(m => m.startsWith('Analog')), 'Parser: „0-10 V" bleibt ein Signalbereich')
+  ok(s10.req.power.source === 'usb' && s10.req.anaRange === 10 && !!s10.req.extras?.includes('ana_in'), 'Parser: „0-10 V" bleibt ein Signalbereich')
 }
 
 // ---------- Runde 2 (V6): Drehzahl und Leuchten sind keine Layoutwünsche ----------
