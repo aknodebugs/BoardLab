@@ -3,6 +3,8 @@ import { finishBoard, pinText } from '../src/core/design/finish'
 import { buttonWords, misread } from '../src/core/design/labels'
 import { planDesign, sizeNote } from '../src/core/design/plan'
 import { parseRequirements } from '../src/core/design/requirements'
+import { arrangePowerStage, findPowerStage } from '../src/core/design/powerStage'
+import { footprintBox } from '../src/core/edit/edit'
 import type { Board, Pad } from '../src/core/model'
 import { Mini } from './fixtures/miniBoard'
 
@@ -38,5 +40,29 @@ ok(name('Platine für 5 Meter WS2812 LED Streifen, 5V') === 'WS2812 LED Streifen
   const plan = (n: number) => planDesign(parseRequirements(`Steuerung mit ESP32, ${n} Magnetventile 12V je 1A, 12V Netzteil`).req), p = plan(8), q = plan(2)
   ok(p.board.w >= 135 && p.board.w <= 165, `8 Lastausgänge: Klemmenreihe bestimmt die geschätzte Breite (${p.board.w} mm)`); ok(q.board.w < 110, `2 Lastausgänge: ${q.board.w} mm wie bisher nach Fläche`)
   ok(!sizeNote(p, p.board.w - 5, p.board.h + 3) && !sizeNote(p, p.board.h, p.board.w) && /Angekündigt.*gebaut sind/.test(sizeNote(p, p.board.w + 60, p.board.h) ?? ''), 'deutlich andere Größe wird nach dem Bau genannt, kleine und hochkant nicht')
+}
+const term = 'TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal'
+/** n Minus-Schalter mit Freilaufdiode in einer Reihe */
+const row = (n: number) => {
+  const m = new Mini(200, 100)
+  m.part('J1', { x: 10, y: 90 }, [{ n: '1', x: 0, y: 0, w: 2.6, h: 2.6, net: 'VIN' }, { n: '2', x: 5.08, y: 0, w: 2.6, h: 2.6, net: 'GND' }], { lib: term, thru: 1.3 })
+  for (let k = 1; k <= n; k++) { const x = 10 + 18 * k
+    m.part(`J${k + 1}`, { x, y: 90 }, [{ n: '1', x: 0, y: 0, w: 2.6, h: 2.6, net: 'VIN' }, { n: '2', x: 5.08, y: 0, w: 2.6, h: 2.6, net: `LOAD${k}_N` }], { lib: term, thru: 1.3 })
+    m.part(`Q${k}`, { x, y: 70 }, [{ n: '1', x: -1, y: -0.95, net: `G${k}` }, { n: '2', x: -1, y: 0.95, net: 'GND' }, { n: '3', x: 1, y: 0, net: `LOAD${k}_N` }], { lib: 'Package_TO_SOT_SMD:SOT-23' })
+    m.part(`D${k}`, { x, y: 60 }, [{ n: '1', x: -2, y: 0, w: 2.5, h: 1.8, net: 'VIN' }, { n: '2', x: 2, y: 0, w: 2.5, h: 1.8, net: `LOAD${k}_N` }], { lib: 'Diode_SMD:D_SMA' })
+  }
+  // Gruppen wie im Schaltplan: je Kanal Klemme für sich, Schalter mit Freilaufdiode
+  m.board.schematic = { symbols: m.board.footprints.map(f => ({ ref: f.ref, place: { group: f.ref[0] === 'J' ? f.ref : 'S' + f.ref.slice(1) } })) } as unknown as Board['schematic']
+  const st = findPowerStage(m.board, new Map(m.board.nets.map((_, i) => [i, _ === 'VIN' ? 10 : 1.2])))
+  if (!st) throw new Error('kein Leistungsteil erkannt')
+  const b = arrangePowerStage(m.board, st).board, bx = b.footprints.map(footprintBox)
+  return { b, w: Math.max(...bx.map(x => x[2])) - Math.min(...bx.map(x => x[0])) }
+}
+{
+  const at = (b: Board, r: string) => b.footprints.find(f => f.ref === r)!, near = (b: Board, k: number) => Math.abs(at(b, `D${k}`).at.x - (at(b, `J${k + 1}`).pads[0].at.x + 2.54))
+  const a = row(8).b, w = (row(8).w - row(5).w) / 3
+  ok([1, 4, 8].every(k => near(a, k) < 1.5 && at(a, `D${k}`).at.y < at(a, `J${k + 1}`).at.y && at(a, `D${k}`).at.y > at(a, `Q${k}`).at.y), 'ab 5 Ausgängen: Freilaufdiode zwischen Klemme und Schalter')
+  ok([1, 4, 8].every(k => { const [out] = at(a, `D${k}`).pads.filter(p => a.nets[p.net] === `LOAD${k}_N`), d = at(a, `D${k}`).at.x; return Math.sign(out.at.x - d) === Math.sign(at(a, `J${k + 1}`).pads[1].at.x - at(a, `J${k + 1}`).pads[0].at.x) }), 'und zwar Ausgang über Ausgang')
+  ok(w < 10 && near(row(4).b, 1) > 3, `je Ausgang nur noch ${w.toFixed(1)} mm (Klemme samt Luft); bis 4 Ausgänge sitzt sie weiter daneben`)
 }
 console.log(failed ? `\n${failed} FEHLER` : '\nAlles in Ordnung.'); process.exit(failed ? 1 : 0)
