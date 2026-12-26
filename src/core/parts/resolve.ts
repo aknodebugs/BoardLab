@@ -200,9 +200,11 @@ export function resolvePart(f: Footprint, pk: PkgInfo, lib: PartLibrary = {}, si
     const byJC = data?.rthJB === undefined && rthJC !== undefined && tab, known = data?.rthJB !== undefined || byJC
     rb = data?.rthJB ?? (byJC ? rthJC! + 1 : pk.theta)
     ra = sink ? (rthJC ?? pk.theta * 0.4) + 8 + sink.rth : Infinity
-    note = `über die Platine: Rθ ${fmtR(rb)} K/W${data?.rthJB !== undefined ? own?.rthJB !== undefined ? ' (eigener Wert)' : ' (Obergrenze aus RθJA)' : byJC ? ' (RθJC + Lötstelle)' : ' (Schätzwert Gehäuse)'}${sink ? `, zusätzlich Kühlkörper ${sink.rth} K/W` : ''}`
-    const [lo, hi] = known ? [0.75, 1.25] : pad ? RB_EST.pad : RB_EST.leads
-    uRb = known ? 0.25 : 0.5
+    note = `über die Platine: Rθ ${fmtR(rb)} K/W${data?.rthJB !== undefined ? own?.rthJB !== undefined ? ' (eigener Wert)' : ' (Vergleichswert, gleiches Gehäuse)' : byJC ? ' (RθJC + Lötstelle)' : ' (Schätzwert Gehäuse)'}${sink ? `, zusätzlich Kühlkörper ${sink.rth} K/W` : ''}`
+    // Vergleichswert eines anderen Bausteins im gleichen Gehäuse: Die Datenblätter streuen stark (TPS54302 je nach Ausgabe 14 und 35 K/W)
+    const like = seed?.rthJB !== undefined && own?.rthJB === undefined
+    const [lo, hi] = like ? [0.4, 1.5] : known ? [0.75, 1.25] : pad ? RB_EST.pad : RB_EST.leads
+    uRb = known && !like ? 0.25 : 0.5
     rth = {
       method: byJC ? 'RθJC der Wärmefläche plus 1 K/W für die Lötstelle' : known ? 'Sperrschicht → Platine' : 'Sperrschicht → Platine, aus Bauform und Größe geschätzt', lo: lo * rb, hi: hi * rb,
       inputs: [known ? input(byJC ? 'RθJC' : 'RθJB', byJC ? rthJC! : rb, from(byJC ? 'rthJC' : 'rthJB')) : input('RθJB', rb, { trust: 'geschaetzt', ask: `Welchen Wärmewiderstand ${pad ? 'RθJC(bottom)' : 'RθJB'} nennt das Datenblatt von ${what}?` })]

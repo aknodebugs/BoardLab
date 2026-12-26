@@ -12,6 +12,7 @@ import { motorBigBlock, T_JUNCTION, VNH5019 } from './bridge'
 import { currentSenseBlock, rfidBlock, senseFor, SENSE_MAX_A } from './sense'
 import { BUCK_HV, BUCK_VMAX, buckHvBlock, revpolBlock, revpolDesign, type RevDesign } from './entry'
 import { escPlugBlock, escPullBlock } from './esc'
+import { dcdcOf, icLoss } from '../thermal/losses'
 import { batFetFor, BAT_FETS, BAT_MAX_A, batFuseFor, batteryFuseBlock, batteryGuardBlock, batteryPlugBlock, batteryWatchBlock, bme280Block, brushedBlock, buckBoostBlock, BUCKBOOST_A, chargerBlock, DRV8871, driverTemp, GUARD_A, imuBlock, JST_PH_MAX, ledStripBlock, UVLO, motorDriver, motorRunAmps, motorHvBlock, uvloOn, oledBlock, PIXEL_MA, qwiicBlock, sdBlock } from './modules'
 import { usbSerial33 } from './usbSerial'
 import { supplyTree, type SupplyTree } from './supply'
@@ -197,6 +198,13 @@ const ldoLoss = (vin: number, i: number) => Math.max(0, vin - 3.3) * i
  * 40 °C Umgebung höchstens 105 °C (20 K unter 125 °C), 90 K/W im SOT-223 (AMS), 25 K Nachbarwärme und 36 % Unsicherheit (Richtwerte wie bei den Lastschaltern).
  */
 const ldoMaxA = (vin: number): number => (125 - 20 - 40 - 25) / 1.36 / 90 / Math.max(0.1, vin - 3.3)
+/**
+ * Sperrschicht des AP63200/AP63205 (°C) bei Dauerstrom: Verlust des Bausteins laut Datenblatt (losses.ts) mal 100 K/W. So viel ergibt die
+ * Wärmerechnung für die hier gebauten zweilagigen Platinen um 50 × 35 mm; das Datenblatt nennt 89 K/W auf seiner Prüfplatine.
+ */
+export const buckTemp = (vIn: number, vOut: number, amps: number, ambient = 40): number => Math.round(ambient + 100 * (icLoss(dcdcOf('AP63205')!, vIn, vOut, amps) ?? 0))
+/** Ab hier (°C, 20 K unter der Grenze 125 °C) warnt der Plan */
+export const BUCK_WARM = 105
 /** 3,3-V-Schaltregler hinter USB oder 5 V: Bis 5,5 V genügt am Eingang der kleine Kondensator 10 µF/25 V (0805) */
 const buckFrom5 = (): CircuitBlock => { const b = blk('buck3v3'); return { ...b, parts: b.parts.map(p => p.key === 'C1' ? { ...p, value: '10µF/25V', footprint: 'Capacitor_SMD:C_0805_2012Metric', lcsc: 'C15850' } : p), notes: b.notes.map(n => n.replace(/ Eingangskondensator mit Spannungsreserve.*$/, '')) } }
 
@@ -1158,6 +1166,12 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     if (bi < 0) continue
     const old = v === 5 ? 'AP63205' : 'AP63200', dec = decisions.find(d => d.topic === `${de(v)}-V-Versorgung`)
     const why = surge > BUCK_VMAX ? `Beim Stoß klemmt die TVS erst bei ${de(surge)} V – der kleinere ${old} verträgt nur ${BUCK_VMAX} V.` : a > LIMITS.buckA ? `${de(a, 2)} A an ${net}: Der kleinere ${old} liefert nur ${de(LIMITS.buckA)} A.` : ''
+    // Der kleine Regler reicht elektrisch, wird aber warm: vor dem Bau sagen, nicht erst in der Belastungsprobe
+    const hot = why ? 0 : buckTemp(inMax, v, a)
+    if (hot >= BUCK_WARM) {
+      const text = `${old}: ${de(a, 2)} A dauernd aus ${de(inMax)} V erwärmen den Baustein bei 40 °C Umgebung auf rund ${hot} °C (Grenze 125 °C, Rechnung ± 30 K), im geschlossenen Gehäuse mehr. Abhilfe: größere Platine mit durchgehender Massefläche unter dem Regler, 4 Lagen, weniger Dauerstrom oder Luft. Am Muster messen.`
+      warnings.push(text); dec?.risks.push(text)
+    }
     if (!why) continue
     if (a > BUCK_HV.amps) stop(`${net} bis ${de(a, 2)} A: Der größte Schaltregler im Baukasten (TPS54360B) liefert ${de(BUCK_HV.amps)} A – Verbraucher aus einer eigenen Versorgung speisen oder weniger gleichzeitig laufen lassen.`)
     blocks[bi] = { ...blocks[bi], block: buckHvBlock(v) }

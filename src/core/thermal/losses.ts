@@ -81,15 +81,24 @@ export const IQ_UNKNOWN = 11
 const norm = (t: string) => t.toUpperCase().replace(/\s+/g, '')
 export const iqOf = (text: string): IqRow | undefined => { const t = norm(text); return IQ.find(r => r.re.test(t)) }
 
-export interface DcdcRow { re: RegExp; eta: [number, number][]; at: string; src: string; /** Schalter mit Sättigungsspannung (V) und Eigenstrom (mA): Verlust des Bausteins allein */ vsat?: number; iq?: number }
+export interface DcdcRow { re: RegExp; eta: [number, number][]; at: string; src: string; /** Schalter mit Sättigungsspannung (V) und Eigenstrom (mA): Verlust des Bausteins allein */ vsat?: number; iq?: number; /** Verlust des Bausteins allein je Ampere (W/A) je Ausgangsspannung, bei 12 V und bei 24 V Eingang */ ic?: [number, number, number][] }
 /** Wirkungsgrad laut Datenblatt je Ausgangsspannung; gilt im genannten Betriebspunkt */
 const DCDC: DcdcRow[] = [
+  // Baustein allein aus der Strom-Temperatur-Kurve (Bild 24, 12 V): Dort sind 125 °C erreicht, bei 5 V und 2 A ab 60 °C, bei 3,3 V ab 70 °C
+  // Umgebung; mit RθJA 89 K/W sind das (125 − 60)/89 = 0,73 W und 0,62 W. Der Rest des Wirkungsgrads (Bild 4) steckt in Spule und
+  // Kondensatoren. Mit 24 V Eingang (Bild 5: 87,6 und 84,8 %) kommen 0,43 und 0,31 W dazu, ganz dem Baustein zugerechnet.
+  { re: /AP6320[0-5]/, eta: [[3.3, 0.883], [5, 0.91]], at: '2 A, Eingang 12 V', src: 'Datenblatt AP63200–AP63205 (Diodes DS41326 Rev. 2-2), Bild 4, 5 und 24', ic: [[3.3, 0.309, 0.465], [5, 0.365, 0.58]] },
   { re: /LM2596/, eta: [[3.3, 0.73], [5, 0.8], [12, 0.9]], at: '3 A, Eingang 12 V (Ausgang 12 V: 25 V)', src: 'Datenblatt LM2596 (TI), System Parameters, Efficiency', vsat: 1.16, iq: 5 },
   { re: /LM2576/, eta: [[3.3, 0.75], [5, 0.77], [12, 0.88], [15, 0.88]], at: '3 A, Eingang 12 bis 18 V', src: 'Datenblatt LM2576 (TI), System Parameters, Efficiency', vsat: 1.4, iq: 5 },
   { re: /IRM-?10/, eta: [[3.3, 0.74], [5, 0.77], [12, 0.82], [15, 0.82], [24, 0.82]], at: 'typischem Betrieb laut Datenblatt', src: 'Datenblatt IRM-10 (Mean Well), Efficiency (Typ.)' }
 ]
 export const dcdcOf = (text: string): DcdcRow | undefined => { const t = norm(text); return DCDC.find(r => r.re.test(t)) }
 export const etaAt = (r: DcdcRow, vOut: number): number | undefined => r.eta.find(([v]) => Math.abs(v - vOut) <= 0.05 * v)?.[1]
+/** Verlust des Bausteins allein (W) aus der Tabelle, zwischen 12 und 24 V Eingang geradlinig; darunter gilt der Wert bei 12 V */
+export function icLoss(r: DcdcRow, vIn: number, vOut: number, i: number): number | undefined {
+  const x = r.ic?.find(([v]) => Math.abs(v - vOut) <= 0.05 * v)
+  return x && (x[1] + (x[2] - x[1]) * Math.max(0, vIn - 12) / 12) * i
+}
 /** Verlust eines Abwärtsreglers mit Bipolarschalter ohne Diode und Spule: Uein · Iq + (Uaus/Uein) · Iaus · Usat (Datenblatt LM2576, Gleichung 11) */
 export const buckSwitchLoss = (vIn: number, vOut: number, i: number, vsat: number, iqMa: number): number => vIn * iqMa / 1000 + vOut / vIn * i * vsat
 
