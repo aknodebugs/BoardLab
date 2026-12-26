@@ -93,9 +93,9 @@ export const BLOCKS: CircuitBlock[] = [
       { key: 'L', symbol: 'Device:L', value: '6,8µH', footprint: 'Inductor_SMD:L_Cenker_CKCS5040', lcsc: 'C354608', at: [14, 0], board: [6, -1, 0] },
       { key: 'C3', symbol: 'Device:C', value: '22µF/25V', footprint: C8, lcsc: 'C45783', at: [18, 0], board: [11.5, -2, 90] },
       { key: 'C4', symbol: 'Device:C', value: '22µF/25V', footprint: C8, lcsc: 'C45783', at: [22, 0], board: [11.5, 1.5, 90] },
-      { key: 'R1', symbol: 'Device:R', value: '47k', footprint: R, lcsc: 'C25819', at: [10, 8], board: [-1.6, -4.8, 0] },
-      { key: 'R2', symbol: 'Device:R', value: '15k', footprint: R, lcsc: 'C22809', at: [4, 8], board: [-4.4, -4.8, 180] },
-      { key: 'C5', symbol: 'Device:C', value: '470p', footprint: C6, lcsc: 'C1620', at: [16, 8], board: [-1.6, -6.4, 0] }
+      { key: 'R1', symbol: 'Device:R', value: '47k', footprint: R, lcsc: 'C25819', at: [10, 8], board: [1.6, 2.7, 180] },
+      { key: 'R2', symbol: 'Device:R', value: '15k', footprint: R, lcsc: 'C22809', at: [4, 8], board: [-1.5, 2.7, 0] },
+      { key: 'C5', symbol: 'Device:C', value: '470p', footprint: C6, lcsc: 'C1620', at: [16, 8], board: [4.7, 2.7, 180] }
     ],
     nets: [
       { name: 'VIN', kind: 'power', pins: ['U.IN', 'U.EN', 'C1.1'], descr: 'Eingang 3,8–32 V' },
