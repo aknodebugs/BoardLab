@@ -81,27 +81,35 @@ export const BLOCKS: CircuitBlock[] = [
     ]
   },
   {
-    id: 'buck3v3', title: '3,3 V Abwärtsregler (AP63203, 2 A)', descr: 'Schaltregler von 3,8–32 V auf feste 3,3 V mit Spule, Bootstrap- und Stützkondensatoren.',
+    id: 'buck3v3', title: '3,3 V Abwärtsregler (AP63200, 2 A)', descr: 'Schaltregler von 3,8–32 V auf 3,3 V mit Spule, Rückführteiler, Bootstrap- und Stützkondensatoren.',
+    // Diodes DS41326 Rev. 3-2 (11/2024), gelesen 26.12.2026: 3,8–32 V, Einschaltschwelle 3,3–3,7 V, 440 mV Hysterese, 500 kHz, 22 µA; 125 + 68 mΩ, 89 K/W. Sinkt der Eingang
+    // fast auf 3,3 V, bleibt der obere Schalter an (Tastgrad rund 100 %, S. 14). Tabelle 1: 196 k/62 k, 100 pF, 6,8 µH, 10 µF, 2 × 22 µF, 100 nF.
+    // Der Teiler ist auf ein Viertel verkleinert (47 k/15 k, 470 pF statt 418 pF), damit er aus Teilen ohne Rüstgebühr besteht: Verhältnis 3,13 statt 3,16, Vorhalt bei 7 statt 8 kHz. Der feste Typ AP63203
+    // (C780769) ist seit Dezember 2026 bei LCSC und JLCPCB ohne Bestand; der AP63200 hat dieselben Anschlüsse, 8242 Stück am 26.12.2026.
     parts: [
-      { key: 'U', symbol: 'Regulator_Switching:AP63203WU', value: 'AP63203WU', footprint: 'Package_TO_SOT_SMD:TSOT-23-6', lcsc: 'C780769', at: [0, 0], board: [0, 0, 0] },
+      { key: 'U', symbol: 'Regulator_Switching:AP63200WU', value: 'AP63200WU', footprint: 'Package_TO_SOT_SMD:TSOT-23-6', lcsc: 'C2071868', at: [0, 0], board: [0, 0, 0] },
       { key: 'C1', symbol: 'Device:C', value: '10µF/50V', footprint: C12, lcsc: 'C138687', at: [-10, 0], board: [-4.7, 0, 90] },
       { key: 'C2', symbol: 'Device:C', value: '100n', footprint: C6, lcsc: 'C14663', at: [10, 0], board: [0.5, -3, 0] },
-      { key: 'L', symbol: 'Device:L', value: '4,7µH', footprint: 'Inductor_SMD:L_Cenker_CKCS5040', lcsc: 'C354606', at: [14, 0], board: [6, -1, 0] },
+      { key: 'L', symbol: 'Device:L', value: '6,8µH', footprint: 'Inductor_SMD:L_Cenker_CKCS5040', lcsc: 'C354608', at: [14, 0], board: [6, -1, 0] },
       { key: 'C3', symbol: 'Device:C', value: '22µF/25V', footprint: C8, lcsc: 'C45783', at: [18, 0], board: [11.5, -2, 90] },
-      { key: 'C4', symbol: 'Device:C', value: '22µF/25V', footprint: C8, lcsc: 'C45783', at: [22, 0], board: [11.5, 1.5, 90] }
+      { key: 'C4', symbol: 'Device:C', value: '22µF/25V', footprint: C8, lcsc: 'C45783', at: [22, 0], board: [11.5, 1.5, 90] },
+      { key: 'R1', symbol: 'Device:R', value: '47k', footprint: R, lcsc: 'C25819', at: [10, 8], board: [1.6, 2.7, 180] },
+      { key: 'R2', symbol: 'Device:R', value: '15k', footprint: R, lcsc: 'C22809', at: [4, 8], board: [-1.5, 2.7, 0] },
+      { key: 'C5', symbol: 'Device:C', value: '470p', footprint: C6, lcsc: 'C1620', at: [16, 8], board: [4.7, 2.7, 180] }
     ],
     nets: [
       { name: 'VIN', kind: 'power', pins: ['U.IN', 'U.EN', 'C1.1'], descr: 'Eingang 3,8–32 V' },
-      { name: '+3V3', kind: 'power', pins: ['U.FB', 'L.2', 'C3.1', 'C4.1'], descr: 'Ausgang 3,3 V' },
-      { name: 'GND', kind: 'power', pins: ['U.GND', 'C1.2', 'C3.2', 'C4.2'] },
+      { name: '+3V3', kind: 'power', pins: ['L.2', 'C3.1', 'C4.1', 'R1.1', 'C5.1'], descr: 'Ausgang 3,3 V' },
+      { name: 'FB', kind: 'local', pins: ['U.FB', 'R1.2', 'R2.1', 'C5.2'] },
+      { name: 'GND', kind: 'power', pins: ['U.GND', 'C1.2', 'C3.2', 'C4.2', 'R2.2'] },
       { name: 'SW', kind: 'local', pins: ['U.SW', 'L.1', 'C2.2'] },
       { name: 'BST', kind: 'local', pins: ['U.BST', 'C2.1'] }
     ],
     notes: [
       'Der Eingangskondensator gehört unmittelbar an IN und GND des Reglers – die Schleife IN → Regler → GND so klein wie möglich.',
       'Das Netz SW schaltet hart: kurz und kompakt halten, nichts Empfindliches darunter oder daneben führen.',
-      'FB ist beim AP63203 fest auf 3,3 V eingestellt und wird am Ausgangskondensator abgegriffen, nicht an der Spule.',
-      'Spule: 4,7 µH mit mindestens 3 A Sättigungsstrom. Eingangskondensator mit Spannungsreserve wählen (50 V bei 24 V Eingang).'
+      'Der Teiler 47 k/15 k stellt 0,8 V · (1 + 47/15) = 3,31 V ein. Er sitzt dicht an FB und greift am Ausgangskondensator ab, nicht an der Spule.',
+      'Spule: 6,8 µH nach Datenblatt, 2,5 A Dauer- und 2,9 A Sättigungsstrom (Strombegrenzung des Reglers typisch 2,8 A). Eingangskondensator mit Spannungsreserve wählen (50 V bei 24 V Eingang).'
     ]
   },
   {

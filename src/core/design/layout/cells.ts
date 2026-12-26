@@ -221,7 +221,7 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
     const coil = find((n, s) => n.has(sw.net) && /^L\d/i.test(s.ref))[0]
     if (!cin.length || coil === undefined) return
     const out = [...nets(coil)].find(n => n !== sw.net)!, cb = bst ? find(n => n.has(bst.net) && n.has(sw.net))[0] : undefined
-    const cout = find((n, s) => n.has(out) && s.farad !== undefined)
+    const cout = find((n, s) => n.has(out) && n.has(gp.net) && s.farad !== undefined)
     // nach rechts zeigt die Schaltseite; liegt SW links, wird gespiegelt gerechnet (nur Drehung um 180° ist nicht möglich)
     const right = sw.x > 0, down = vin.y > 0, X = right ? 1 : -1, Y = down ? 1 : -1, u = g0[0].u
     const turnFor = (fi: number, net: number, dir: (p: PadG) => number) => ROTS.reduce((a, b) => dir(geo(fi)[b].pads.find(p => p.net === net)!) > dir(geo(fi)[a].pads.find(p => p.net === net)!) + 0.05 ? b : a)

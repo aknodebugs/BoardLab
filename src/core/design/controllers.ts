@@ -46,7 +46,11 @@ export interface ControllerSpec {
   supply: 'rail' | 'module'
   /** kleinste Betriebsspannung am Versorgungspin (V) */
   vMin: number
-  /** Strom an 3,3 V: Spitze (Leitungen, Reglergrenze) und Mittelwert (Wärme) in A */
+  /**
+   * Strom an 3,3 V in A. iPeak: Spitze für Leitungen und Reglerwahl. ESP32-Familie 0,5 A: Espressif verlangt eine Quelle ab 0,5 A (Modulblatt ESP32-S3-WROOM-1,
+   * „Recommended Operating Conditions"); gemessen nennt Espressif beim Senden bis 335 mA (ESP32-C3 v2.5, Tab. 5-7) und 340 mA (ESP32-S3 v2.2, Tab. 5-7).
+   * iAvg: Mittel mit WLAN, geschätzt – das Blatt nennt keines. Empfangen kostet 84–91 mA, Modem-Sleep 13–28 mA (C3), dazu seltenes Senden.
+   */
   iPeak: number
   iAvg: number
   /** frei vergebbare Pins in Vergabereihenfolge */
@@ -309,7 +313,7 @@ export const CONTROLLERS: Controller[] = [
   { id: 'atmega328', short: 'ATmega328P', name: 'ATmega328P-AU (TQFP-32, 3,3 V / 8 MHz)', available: true, block: 'atmega328', spec: SPEC_ATMEGA328, radio: '', usb: false, re: '\\batmega[- ]?328\\w*' },
   { id: 'atmega', short: 'ATmega (anderer Typ)', name: 'ATmega außer ATmega328P (z. B. ATmega32U4, ATmega2560)', available: false, re: '\\batmega\\w*' },
   { id: 'attiny', short: 'ATtiny', name: 'ATtiny', available: false, re: '\\battiny\\w*' },
-  { id: 'stm32f103', short: 'STM32F103', name: 'STM32F103C8T6 (LQFP-48, Cortex-M3)', available: true, block: 'stm32f103', spec: SPEC_STM32F103, radio: '', usb: false, re: '\\bstm32[- ]?f103\\w*|\\bblue[- ]?pill\\b' },
+  { id: 'stm32f103', short: 'STM32F103', name: 'STM32F103C8T6 (LQFP-48, Cortex-M3)', available: true, block: 'stm32f103', spec: SPEC_STM32F103, radio: '', usb: false, re: '\\bstm32[- ]?f103\\w*|\\bblue[- ]?pill\\b|\\bstm32\\b(?!\\s*black)(?![- ]?[a-z]{1,2}\\d)' },
   { id: 'stm32', short: 'STM32', name: 'STM32/STM8', available: false, re: '\\bstm(?:32|8)\\w*' },
   { id: 'nrf52', short: 'nRF52', name: 'nRF51/nRF52', available: false, re: '\\bnrf5\\d\\w*' },
   { id: 'pic', short: 'PIC', name: 'PIC-Mikrocontroller', available: false, re: '\\bpic(?:1[0268]|32)\\w*' },

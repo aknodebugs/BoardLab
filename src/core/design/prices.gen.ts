@@ -4,6 +4,7 @@
 export interface JlcPrice { mpn: string; basic: boolean; preferred?: boolean; tiers: [number, number][] }
 export const JLC_PRICES_BUILT = '2026-12-24'
 export const JLC_PART_PRICES: Record<string, JlcPrice> = {
+  C1620: { mpn: "0603B471K500NT", basic: true, tiers: [[1, 0.004], [1000, 0.003], [4000, 0.0024], [8000, 0.0022], [48000, 0.0019], [48200, 0.0019]] },
   C1647: { mpn: "CL10C180JB8NNNC", basic: true, tiers: [[1, 0.0129], [500, 0.0102], [1500, 0.0088], [4000, 0.0075], [24000, 0.0068], [48000, 0.0064]] },
   C1671: { mpn: "CL10C470JB8NNNC", basic: true, tiers: [[1, 0.0057], [1000, 0.0046], [4000, 0.0039], [8000, 0.0035], [48000, 0.0032], [100000, 0.003]] },
   C2145: { mpn: "MMBT5551(RANGE:200-300)", basic: true, tiers: [[1, 0.0147], [500, 0.0114], [3000, 0.01], [6000, 0.0089], [24000, 0.0085], [51000, 0.0082]] },

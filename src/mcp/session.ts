@@ -18,9 +18,10 @@ const PROG_TEXT: Record<ControllerSpec['prog'], string> = {
 import { decisionText, planDesign, type DesignPlan } from '../core/design/plan'
 import { DT_MAX, GATE_DRIVER, HIGHSIDE_PWM_VMAX, HIGHSIDE_VMAX, HIGHSIDE_VMIN, highSideDesign, highSideMaxAmps, PFET, pfetRth } from '../core/design/loads'
 import { applySuggestions, fmtCost, resolvePick, suggest } from '../core/design/suggest'
-import { ASK_MAX, briefing, catalogAnswer, fixedAssumptions, knownAfter, leavesOpen, stopped, runtimeText, suggestionFor, unknownQuestion, countQuestion, wantsFromAnswers, solvedBy, wantsAuto, type Assumption, type Briefing, type DesignQuestion } from '../core/design/questions'
+import { ASK_MAX, briefing, catalogAnswer, fixedAssumptions, orderAssumptions, openFromAnswers, knownAfter, leavesOpen, stopped, runtimeText, suggestionFor, unknownQuestion, countQuestion, wantsFromAnswers, solvedBy, wantsAuto, type Assumption, type Briefing, type DesignQuestion } from '../core/design/questions'
 import { countsInText, deviations, relayPlanned, settledBy, strayCount, wantsOf, wishDeviations } from '../core/design/built'
 import { fullCoverage, wishAssumptions, wishItems, type FullCoverage } from '../core/design/wish'
+import { fnsText, mainGaps, readFns, type Fn, type Gap } from '../core/design/functions'
 import { isNote, storeNotes, unassignedText } from '../core/design/unheard'
 import { approveText, askText, notYet, showAssumption, showQuestion, stageOf, type Approval, type AskVia } from './stages'
 import { buildFromPlan, planSymbols } from '../core/design/build'
@@ -119,7 +120,7 @@ export class Shot { constructor(readonly png: Buffer, readonly info: object) {} 
  * Eingaben von plan_design/build_design/suggest_design: Wunsch in Worten, Anforderungen als Objekt, Antworten des Nutzers
  * auf Rückfragen (Feld aus open_questions → Antwort) und „fehlt im Baukasten"-Punkte, die bewusst wegbleiben.
  */
-export interface DesignArgs { text?: string; requirements?: unknown; answers?: Record<string, string>; drop_missing?: string[]; /** Zuordnung nicht gehörter Satzteile (unheard.ts) */ wish_notes?: unknown[]; /** Freigabe der Annahmen durch den Nutzer */ approval?: Approval; /** Entscheidungen ausführlich */ detail?: boolean }
+export interface DesignArgs { text?: string; requirements?: unknown; answers?: Record<string, string>; drop_missing?: string[]; /** Funktionen des Wunsches als Liste (functions.ts) */ functions?: unknown[]; /** Zuordnung nicht gehörter Satzteile (unheard.ts) */ wish_notes?: unknown[]; /** Freigabe der Annahmen durch den Nutzer */ approval?: Approval; /** Entscheidungen ausführlich */ detail?: boolean }
 const r2 = (v: number) => Math.round(v * 100) / 100
 /** Name als Dateiname: Umlaute bleiben, was Windows nicht zulässt, wird zu _ */
 const safeName = (n: string) => (n || 'Entwurf').replace(/[^\p{L}\p{N}_.-]+/gu, '_').replace(/^\.+|\.+$/g, '').slice(0, 80) || 'Entwurf'
@@ -194,7 +195,7 @@ const grundSearchNote = () => isGrundbibliothek(libraryDir())
   : {}
 
 /** Entscheidungen des Nutzers zu einem Wunsch; approved = Annahmenliste, die er freigegeben hat (eine andere Liste braucht eine neue Freigabe) */
-interface Decisions { answers: Map<string, string>; dropped: Set<string>; approved?: string; /** Liste, die ausgegeben wurde – nur sie lässt sich freigeben */ shown?: string; auto?: boolean }
+interface Decisions { answers: Map<string, string>; dropped: Set<string>; fns?: Fn[]; approved?: string; /** Liste, die ausgegeben wurde – nur sie lässt sich freigeben */ shown?: string; auto?: boolean }
 const sigOf = (l: Assumption[]) => JSON.stringify(l.map(x => x.text))
 /** Rückfragen oder Annahmen, wie sie gerade gezeigt werden */
 export interface OpenForms { wish: string; plan: DesignPlan | null; questions: DesignQuestion[]; assumptions: Assumption[] }
@@ -1287,7 +1288,7 @@ export class Session {
   /** Schlüssel des Wunsches – so, wie requirements den Satz zurückbringen (gekürzt auf 500 Zeichen). */
   private wishKey = (r: Requirements) => r.summary.trim().slice(0, 500)
   /** Anforderungen aus Text und/oder Objekt: Objekt geht vor, der Stichwort-Parser füllt den Rest. */
-  requirementsOf(a: DesignArgs): { req: Requirements; known: string[]; dropped: string[]; answered: string[]; notUnderstood: { field: string; answer: string; why: string }[]; notes: string[]; kept: string[]; /** Antworten und Zuordnungen, die gelten */ said: ReadonlyMap<string, string> } {
+  requirementsOf(a: DesignArgs): { req: Requirements; known: string[]; dropped: string[]; answered: string[]; notUnderstood: { field: string; answer: string; why: string }[]; notes: string[]; kept: string[]; /** Antworten und Zuordnungen, die gelten */ said: ReadonlyMap<string, string>; fns?: Fn[] } {
     const own = String(a.text ?? (a.requirements as { summary?: string } | undefined)?.summary ?? '')
     // requirements ohne text und ohne summary (kleine Modelle lassen beides gern weg): Der zuletzt geplante Wunsch gilt
     // weiter – sonst liefe der Schutz gegen stilles Ersetzen ins Leere. Nicht bei text: '' (strikter Modus, siehe unten).
@@ -1306,6 +1307,7 @@ export class Session {
     const key = this.wishKey(req) || this.lastWish
     const dec: Decisions = strict ? { answers: new Map<string, string>(), dropped: new Set<string>() } : this.decisionsFor(key)
     for (const [f, v] of Object.entries(a.answers ?? {})) if (typeof v === 'string' && v.trim()) { dec.answers.delete(f); dec.answers.set(f, v.trim()) }
+    if (a.functions?.length) { const r = readFns(a.functions); notes.push(...r.bad); if (r.fns.length) dec.fns = r.fns }
     if (a.wish_notes?.length) notes.push(...storeNotes(dec.answers, a.wish_notes))
     if (a.requirements) {
       // Der Wunsch nennt ausdrücklich Controller, Laststrom oder Schaltseite, das Objekt etwas anderes – und der Nutzer hat
@@ -1347,7 +1349,7 @@ export class Session {
     if (!strict && key) this.lastWish = key
     // bewusst bei etwas nicht Baubarem geblieben („Bei STM32 bleiben (nicht baubar)"): Diese Frage wird nicht noch einmal gestellt
     const kept = [...dec.answers].filter(([, v]) => keepsUnbuildable(v)).map(([f]) => f)
-    return { req, known, dropped, answered, notUnderstood, notes, kept, said: dec.answers }
+    return { req, known, dropped, answered, notUnderstood, notes, kept, said: dec.answers, fns: dec.fns }
   }
   /** Offene Rückfrage des letzten plan_design zu einem Feld – ask_user nimmt Frage und Antwortvorschläge von hier. */
   questionFor(field: string | undefined): Question | undefined { return field ? this.lastQuestions.find(q => q.field === field) : undefined }
@@ -1447,9 +1449,9 @@ export class Session {
   }
   planDesign(a: DesignArgs) {
     // nur Antworten nachgereicht (answers ohne text): der zuletzt geplante Wunsch gilt weiter
-    if (!a.text && !a.requirements && this.lastArgs && (a.answers || a.drop_missing || a.wish_notes)) a = { ...this.lastArgs, ...a }
+    if (!a.text && !a.requirements && this.lastArgs && (a.answers || a.drop_missing || a.wish_notes || a.functions)) a = { ...this.lastArgs, ...a }
     if (!a.text && !a.requirements) throw new Error('Was soll die Platine können? text (in Worten) oder requirements angeben.')
-    const { req, known, dropped, answered, notUnderstood, notes, kept, said } = this.requirementsOf(a)
+    const { req, known, dropped, answered, notUnderstood, notes, kept, said, fns } = this.requirementsOf(a)
     const strict = a.text === '', wish = String(a.text || req.summary)
     // Rückfragen passend zum Gerät, Annahmen und Freigabe (questions.ts); der Entwurfsablauf der App (text: '') führt sie selbst
     const brief = strict ? undefined : this.brief(req, known, wish, kept, a.approval), wait = !brief || brief.questions.length > 0
@@ -1478,11 +1480,13 @@ export class Session {
     const questioned = !a.text ? [] : sug.filter(s => !s.asked && s.kind !== 'hint' && has(s.id) && !chosen?.has(s.id)).map(s => ({ id: s.id, title: s.title, why: s.why }))
     const draft = !!brief && wait && !a.detail
     const ask = askText(this.askVia, brief?.more), cov = fullCoverage(plan.req, plan, this.planDropped, brief?.effective ?? said), ready = !blocking.length && !keptBlock && !questions.length && (!brief || brief.approved)
+    const gaps = strict && !fns ? [] : this.gaps(cov, plan, fns, said, dropped)
     return {
       // das Wichtige zuerst: lange Ergebnisse werden für kleine Modelle gekürzt
       buildable: blocking.length === 0,
       ready,
       blocking,
+      ...(gaps.length ? { main_missing: gaps } : {}),
       open_questions: questions.map(showQuestion),
       ...(brief?.more ? { more_questions: brief.more } : {}),
       ...(brief ? { device: brief.devices.map(d => d.title).join(', ') } : {}),
@@ -1490,7 +1494,7 @@ export class Session {
       ...(notUnderstood.length ? { answers_not_understood: notUnderstood } : {}),
       ...(notes.length ? { notes } : {}),
       ...(dropped.length ? { dropped_missing: dropped.map(missingLabel) } : {}),
-      next: (questioned.length ? `Achtung: ${questioned.map(q => q.id).join(', ')} steht in den Anforderungen, passt aber nicht zum Wunsch (questioned_extras) – vor build_design mit dem Nutzer klären und mit suggest_design (drop) herausnehmen. ` : '')
+      next: (strict ? '' : fnsText(!!fns, gaps)) + (questioned.length ? `Achtung: ${questioned.map(q => q.id).join(', ')} steht in den Anforderungen, passt aber nicht zum Wunsch (questioned_extras) – vor build_design mit dem Nutzer klären und mit suggest_design (drop) herausnehmen. ` : '')
         + (keptBlock
           ? `NICHT baubar, und der Nutzer hat entschieden, dabei zu bleiben (${kept.join(', ')}). Nicht noch einmal fragen und nicht bauen: Den Entwurf beenden und dem Nutzer ehrlich sagen, was fehlt (blocking). Will er doch etwas anderes, nennt er es von sich aus – dann plan_design mit answers. `
           : blocking.length
@@ -1521,6 +1525,8 @@ export class Session {
       ...(questioned.length ? { questioned_extras: questioned } : {})
     }
   }
+  /** Fehlende Hauptfunktionen; was der Nutzer selbst so beantwortet oder weggelassen hat, ist entschieden */
+  private gaps(cov: FullCoverage, plan: DesignPlan, fns: Fn[] | undefined, said: ReadonlyMap<string, string>, dropped: readonly string[]): Gap[] { return mainGaps(cov, fns ?? [], plan, [...dropped, ...openFromAnswers(said).map(x => x.what), ...[...said].filter(([f]) => f.startsWith('exit.fehlt.')).map(([f]) => f.slice(11))]) }
   /** Offene Fragen, Annahmen und Freigabe zu einem Wunsch; now = Anforderungen, mit denen jetzt geplant wird */
   private brief(req: Requirements, known: string[], wish: string, kept: string[], approval?: Approval): Briefing & { now: Requirements; approved: boolean; unseen: boolean; list: Assumption[]; runtime?: string } {
     const dec = this.decisionsFor(this.wishKey(req) || this.lastWish)
@@ -1533,7 +1539,7 @@ export class Session {
     const stray = dec.answers.has('anzahl') ? undefined : strayCount(wish, b.req)
     if (stray && !dec.auto) { const q = countQuestion(stray.n, stray.quote); if (b.questions.length < ASK_MAX) b.questions.unshift(q); else b.more++ }
     else if (stray) b.assumptions.push({ field: 'anzahl', text: `„${stray.quote}" im Wunsch ist keinem Bauteil zugeordnet` })
-    const now = b.questions.length ? b.base : b.req, plan = planDesign(now), list: Assumption[] = [...fixedAssumptions(now, known, plan, b.effective), ...wishAssumptions(wish, now, plan, b.effective), ...b.assumptions], sig = sigOf(list)
+    const now = b.questions.length ? b.base : b.req, plan = planDesign(now), list: Assumption[] = orderAssumptions([...fixedAssumptions(now, known, plan, b.effective), ...wishAssumptions(wish, now, plan, b.effective), ...b.assumptions]), sig = sigOf(list)
     // freigegeben wird genau diese Liste: Ändert sich danach etwas, fragt BoardLab noch einmal
     if (approval === 'confirmed' && !b.questions.length && !plan.blocking.length && dec.shown === sig) dec.approved = sig
     // ohne Formular steht die Liste in dieser Antwort; mit Formular zählt erst, was ask_user gezeigt hat (listShown)
@@ -1577,7 +1583,7 @@ export class Session {
   /** Ganzen Entwurf aufbauen: neues Projekt, Schaltplan aus Bausteinen, Platine, Platzierung, Masseflächen, Netzklassen für Ströme. */
   buildDesign(a: DesignArgs & { route?: boolean; finish?: boolean }) {
     // ohne Angaben gilt der letzte plan_design – neu gerechnet, damit Antworten des Nutzers seitdem (ask_user) zählen
-    const args: DesignArgs | null = a.text || a.requirements ? a : this.lastArgs ? { ...this.lastArgs, ...(a.answers ? { answers: a.answers } : {}), ...(a.drop_missing ? { drop_missing: a.drop_missing } : {}), ...(a.wish_notes ? { wish_notes: a.wish_notes } : {}) } : null
+    const args: DesignArgs | null = a.text || a.requirements ? a : this.lastArgs ? { ...this.lastArgs, ...(a.answers ? { answers: a.answers } : {}), ...(a.drop_missing ? { drop_missing: a.drop_missing } : {}), ...(a.wish_notes ? { wish_notes: a.wish_notes } : {}), ...(a.functions ? { functions: a.functions } : {}) } : null
     const got = args ? this.requirementsOf(args) : null
     const strict = args?.text === '', brief = got && !strict ? this.brief(got.req, got.known, String(args?.text || got.req.summary), got.kept, a.approval) : undefined
     let plan = got ? planDesign(brief ? brief.now : got.req) : this.plan!
@@ -1727,7 +1733,8 @@ export class Session {
     // Strom oder Spannung aus dem Wunsch, die nichts erfüllt: sperrt – außer der Nutzer hat dazu selbst etwas anderes entschieden
     const own = brief ? [...brief.effective.keys()].filter(k => !brief.assumptions.some(x => x.field === k)) : [], decided = { A: /^(?:exit\.(?:motor|last|schiene|eingang)|loadCurrent|motorCurrent|railCurrent|counts\.|drohne\.motor|aendern)/, V: /^(?:exit\.|power|cells|motorVoltage|aendern)/ }
     if (!strict) for (const u of cov.unmet ?? []) if (!own.some(k => decided[u.unit].test(k))) want.push({ key: 'named', id: u.text })
-    const wrong = deviations(this.need(), want)
+    const gaps = strict && !got?.fns ? [] : this.gaps(cov, plan, got?.fns, got?.said ?? new Map(), got?.dropped ?? []); for (const g of gaps) want.push({ key: 'missing', id: g.what })
+    const wrong = deviations(this.need(), want).filter(w => w.key !== 'missing')
     // Annahmen und Offenes gehören zur Platine: Sie stehen im gespeicherten Projekt und im Bericht
     this.board = { ...this.need(), design: { wish: plan.req.summary, assumptions: brief?.list.map(x => x.text) ?? texts((a.requirements as { assumed?: unknown } | undefined)?.assumed), open: cov.by_hand.map(x => `${x.what}: ${x.how}`), want, ...(this.builtUnseen.length ? { unseen: this.builtUnseen } : {}) } }
     return {
@@ -1743,21 +1750,21 @@ export class Session {
       ...(thick ? { copper: '70 µm Kupfer (2 oz) auf beiden Lagen – beim Bestellen so angeben; mit 35 µm trügen die Leistungsbahnen den Strom nicht.'
         + (lifted?.changed.length ? ` Restring für 2 oz (JLCPCB: 0,254 mm) angehoben: ${[...new Set(lifted.changed.map(c => `${c.ref} Pad ${c.pad} ${String(+c.from.toFixed(3)).replace('.', ',')} → ${String(+c.to.toFixed(3)).replace('.', ',')} mm`))].join(', ')} – Kupfer um die Bohrung vergrößert, Bohrung unverändert.` : '') } : {}),
       coverage: cov,
-      ...(wrong.length ? { not_as_wished: wrong.map(w => w.text) } : {}),
+      ...(wrong.length ? { not_as_wished: wrong.map(w => w.text) } : {}), ...(gaps.length ? { main_missing: gaps } : {}),
       ...(brief ? { assumptions: brief.list.map(x => x.text) } : {}), ...(brief?.runtime ? { runtime: brief.runtime } : {}),
-      next: `${routed?.open_after && this.rest() < tail ? `Zwischenstand, die Zeit für diesen Aufruf war um: noch ${routed.open_after} Verbindungen offen. Als Nächstes route_all aufrufen, es macht hier weiter (bei Bedarf mehrmals); nicht neu bauen. ` : ''}${wrong.length ? 'FALSCH GEBAUT (not_as_wished): Das ist nicht, was der Nutzer wollte – nicht weiter verfeinern. Mit plan_design und passenden answers neu planen (counts.load, counts.led … nehmen eine Zahl), dann build_design. ' : ''}${cov.open.length ? 'Dem Nutzer sagen, was nicht umgesetzt ist (coverage.by_hand nennt den Weg von Hand). ' : ''}Noch nicht fertig: jetzt ${this.toolNames.has('critique_board') ? 'critique_board' : 'view_board'}, dann score_design und nachbessern; design_status nennt immer den nächsten Schritt.`
+      next: `${routed?.open_after && this.rest() < tail ? `Zwischenstand, die Zeit für diesen Aufruf war um: noch ${routed.open_after} Verbindungen offen. Als Nächstes route_all aufrufen, es macht hier weiter (bei Bedarf mehrmals); nicht neu bauen. ` : ''}${wrong.length ? 'FALSCH GEBAUT (not_as_wished): Das ist nicht, was der Nutzer wollte – nicht weiter verfeinern. Mit plan_design und passenden answers neu planen (counts.load, counts.led … nehmen eine Zahl), dann build_design. ' : ''}${gaps.length ? 'HAUPTFUNKTION FEHLT (main_missing): So ist die Platine nicht brauchbar, das Urteil bleibt „nicht fertig". Mit plan_design ergänzen oder von Hand (how); will der Nutzer sie ausdrücklich ohne, accept_warning mit keys ["wish"] und seiner Begründung. ' : ''}${cov.open.length ? 'Dem Nutzer sagen, was nicht umgesetzt ist (coverage.by_hand nennt den Weg von Hand). ' : ''}Noch nicht fertig: jetzt ${this.toolNames.has('critique_board') ? 'critique_board' : 'view_board'}, dann score_design und nachbessern; design_status nennt immer den nächsten Schritt.`
     }
   }
   /** Netzklassen aus den Strömen des Plans: Breite nach IPC-2221 (10 K Erwärmung, 35 µm außen), mindestens 0,25 mm. */
   private netClassesFor(plan: DesignPlan, plane?: string, areas: Set<string> = new Set()) {
-    const by = new Map<string, { amps: number; area: boolean; nets: string[] }>()
+    const by = new Map<string, { amps: number; /** größter wirklicher Strom der Klasse: Mit dem aufgerundeten sperrte die Prüfung der PTC-Sicherung (Reihe bis 3 A) */ real: number; area: boolean; nets: string[] }>()
     const have = new Set(this.need().nets.map(bare))
     for (const [net, amps] of Object.entries(plan.netCurrents)) {
       // GND bekommt eine Fläche (2 Lagen: beide Seiten, 4 Lagen: Innenlagen) – der Strom fließt dort, die kurzen
       // Anbindungen der Pads an die Fläche brauchen keine Strombreite
       if (amps < 0.3 || !have.has(bare(net)) || bare(net) === 'GND' || (plane && bare(net) === bare(plane))) continue
       const step = Math.ceil(amps * 2) / 2, area = areas.has(bare(net)), key = `${step}|${area}`
-      by.set(key, { amps: step, area, nets: [...(by.get(key)?.nets ?? []), net] })
+      by.set(key, { amps: step, real: Math.max(amps, by.get(key)?.real ?? 0), area, nets: [...(by.get(key)?.nets ?? []), net] })
     }
     const cu = this.need().copperThickness['F.Cu'] ?? 0.035, cools = plan.blocks.some(b => b.block.parts.some(p => /^TPS54360/.test(p.value)))
     // Relaiskontakte vor den Stromklassen (die erste passende gilt): Trennabstand und Strom in einer Klasse
@@ -1767,13 +1774,13 @@ export class Session {
       this.setNetClass({ name: s.name, nets: s.nets.map(i => nets[i]), clearance: s.gap, inner_clearance: 0.5, all_layers: true, track_width: Math.max(0.25, Math.ceil(ipc2221Width(a, cu) * 20) / 20), current: a })
       if (s.partGap) { const b = this.need(), q = rulesOf(b); this.board = { ...b, rules: { ...q, partClearance: { ...q.partClearance, [s.ref!]: s.partGap - 0.04 } } } }
     }
-    for (const { amps, area, nets } of [...by.values()].sort((x, y) => y.amps - x.amps || +y.area - +x.area)) {
+    for (const { amps, real, area, nets } of [...by.values()].sort((x, y) => y.amps - x.amps || +y.area - +x.area)) {
       // Untergrenze 0,25 mm: so schmal darf auch der Rest eines Leistungsnetzes werden, ohne gegen die Klasse zu verstoßen.
       // Netze des Leistungsteils führt eine Kupferfläche (powerStage.ts): Die Klasse nennt den Strom, ihre Mindestbreite
       // gilt nur für die Abgriffe (Pull-up, Logikversorgung) – ob die Fläche den Strom trägt, misst powerPaths.
       // Schaltknoten des TPS54360B: Die Bahn kühlt auch die Diode, dickeres Kupfer macht sie deshalb nicht schmaler
       const w = area ? TAP_WIDTH : Math.max(0.25, Math.ceil(ipc2221Width(amps, cools && nets.some(n => /^SW(_2)?$/.test(bare(n))) ? 0.035 : cu) * 20) / 20)
-      this.setNetClass({ name: `Strom ${String(amps).replace('.', ',')} A${area ? ' (Fläche)' : ''}`, nets, track_width: w, current: amps })
+      this.setNetClass({ name: `Strom ${String(amps).replace('.', ',')} A${area ? ' (Fläche)' : ''}`, nets, track_width: w, current: amps <= 3 ? real : amps })
     }
     // Schaltknoten eines Wandlers: kurz und breit wie eine Fläche, auch wenn der Strom weniger verlangt
     this.board = wideSwitch(this.need())

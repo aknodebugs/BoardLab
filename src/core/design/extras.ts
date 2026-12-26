@@ -38,7 +38,7 @@ const TVS_UC: Record<string, [number, number]> = {
 /**
  * PTC-Sicherungen im Gehäuse 1812, die es wirklich gibt: Haltestrom bei 23 °C (A), höchste Spannung (V), Typ, LCSC. Aus dem JLC-Katalog
  * (Momentaufnahme 25.12.2026, alle am Lager). Werte gelesen am 26.12.2026: Littelfuse 1812L (Stand 10.01.2023), S. 2 und Tabelle
- * „Temperature Rerating“; die beiden Typen mit V am Ende (1,5 A/33 V, 3 A/16 V) sind von YTL, Blatt SMD1812, höchstens 40 A Kurzschlussstrom. Je größer der Haltestrom, desto kleiner die Spannung: Ab 2 A endet die Reihe bei 16 V.
+ * „Temperature Rerating“; die beiden Typen mit V am Ende (1,5 A/33 V, 3 A/16 V) sind von YTL, Blatt „SMD1812 Series“ S. 2 und 3, höchstens 40 A Kurzschlussstrom. Je größer der Haltestrom, desto kleiner die Spannung: Ab 2 A endet die Reihe bei 16 V.
  */
 export const PTC_1812: [hold: number, volts: number, type: string, lcsc: string][] = [
   [0.5, 15, '1812L050PR', 'C151169'], [0.5, 30, '1812L050/30PR', 'C151168'], [0.5, 60, '1812L050/60MR', 'C87383'],

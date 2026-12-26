@@ -96,7 +96,8 @@ console.log('Teile nach Verlust und Temperatur gewählt')
   ok(/D_SMA$/.test(small.footprint) && big.type === 'B560C' && /D_SMC$/.test(big.footprint) && /D_SMA$/.test(slow.footprint), `Freilaufdiode: 2 A getaktet ${small.type}, 4 A getaktet ${big.type}, 4 A nur ein/aus ${slow.type}`)
   const ids = (t: string) => plan(t).blocks.map(b => b.block.id)
   ok(ids('Akku-Sensor mit ESP32-C3, LiPo').includes('buckboost3v3'), 'Zelle mit Funkmodul: Auf-/Abwärtsregler statt Längsregler')
-  ok(ids('ESP32-C3 mit einer LED, USB-C').includes('ldo3v3') && !ids('Datenlogger mit SD-Karte, BME280 und OLED, ESP32-S3, USB-C').includes('ldo3v3'), 'USB: Längsregler nur, solange er kühl bleibt')
+  // mit dem Sendestrom gerechnet (0,5 A · 2,2 V · 90 K/W) bleibt der AMS1117 am Funkmodul nicht unter 125 °C
+  ok(ids('ATmega328 mit einer LED, USB-C').includes('ldo3v3') && ids('ESP32-C3 mit einer LED, USB-C').includes('buck3v3') && !ids('Datenlogger mit SD-Karte, BME280 und OLED, ESP32-S3, USB-C').includes('ldo3v3'), 'USB: Längsregler nur, solange er kühl bleibt')
   const uart = plan('USB-Seriell-Wandler ohne Mikrocontroller')
   ok(!uart.blocks.some(b => /3v3/.test(b.block.id)) && uart.blocks.some(b => b.block.id === 'usbuart') && !uart.netCurrents['+3V3'], 'USB-Seriell-Wandler: kein 3,3-V-Regler ohne Verbraucher')
 }

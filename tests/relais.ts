@@ -131,7 +131,7 @@ console.log('STM32F103')
 {
   const r = P('STM32F103 mit CAN, RS-485, I2C und 2 Relais auf der Platine, 24 V'), pin = (s: string) => r.plan.gpio.find(g => g.signal === s)?.pin
   ok(r.req.mcu === 'stm32f103' && !r.plan.blocking.length && pin('CAN_TX') === 'PB9' && pin('CAN_RX') === 'PB8' && pin('SDA') === 'PB7' && pin('SCL') === 'PB6', 'CAN und I²C an den Pins, die der Chip dafür hat')
-  ok(P('Platine mit STM32 und 2 LEDs').req.mcu === 'stm32' && P('Blue Pill mit 2 LEDs, USB-C').req.mcu === 'stm32f103', '„STM32" ohne Typ bleibt eine Rückfrage')
+  ok(P('Platine mit STM32F4 und 2 LEDs').req.mcu === 'stm32' && P('Platine mit STM32 und 2 LEDs').req.mcu === 'stm32f103' && P('Blue Pill mit 2 LEDs, USB-C').req.mcu === 'stm32f103', '„STM32" ohne Typ nimmt den vorhandenen STM32F103, andere Typen bleiben eine Rückfrage')
 }
 
 console.log('Bestücken und Bestellen')

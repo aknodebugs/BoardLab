@@ -1,7 +1,8 @@
-// Erzeugt von tools/preise.ts am 2026-12-25 – nicht von Hand ändern.
+// Erzeugt von tools/preise.ts am 2026-12-26 – nicht von Hand ändern.
 // Herstellernummer, Hersteller und Lagerstand der Bausteinteile. stock ist eine Momentaufnahme vom Tag „at" (LCSC bzw. JLC-Sortiment).
 export interface PartMeta { mpn: string; maker: string; stock: number; at: string }
 export const PART_META: Record<string, PartMeta> = {
+  C1620: {"mpn":"0603B471K500NT","maker":"FH","stock":142200,"at":"2026-12-26"},
   C1647: {"mpn":"CL10C180JB8NNNC","maker":"Samsung Electro-Mechanics","stock":530008,"at":"2026-12-24"},
   C1671: {"mpn":"CL10C470JB8NNNC","maker":"Samsung Electro-Mechanics","stock":86400,"at":"2026-12-25"},
   C2145: {"mpn":"MMBT5551(RANGE:200-300)","maker":"JSCJ","stock":685900,"at":"2026-12-25"},
@@ -133,6 +134,7 @@ export const PART_META: Record<string, PartMeta> = {
   C231329: {"mpn":"B3U-1000P","maker":"OMRON","stock":56010,"at":"2026-12-04"},
   C351410: {"mpn":"DW01A","maker":"PUOLOP","stock":38920,"at":"2026-12-25"},
   C354606: {"mpn":"CKCS5040-4.7uH/M","maker":"CENKER","stock":7790,"at":"2026-12-06"},
+  C354608: {"mpn":"CKCS5040-6.8uH/M","maker":"CENKER","stock":1730,"at":"2026-12-26"},
   C397232: {"mpn":"G5V-1 DC3","maker":"OMRON","stock":558,"at":"2026-12-25"},
   C424093: {"mpn":"MCP73831T-2ACI/OT","maker":"MICROCHIP","stock":9324,"at":"2026-12-06"},
   C439873: {"mpn":"1812L200/16DR","maker":"Littelfuse","stock":2130,"at":"2026-12-25"},
@@ -141,9 +143,9 @@ export const PART_META: Record<string, PartMeta> = {
   C524806: {"mpn":"TPS54360BDDAR","maker":"TI","stock":48862,"at":"2026-12-25"},
   C585350: {"mpn":"1040310811","maker":"MOLEX","stock":34529,"at":"2026-12-25"},
   C701341: {"mpn":"ESP32-WROOM-32E-N4","maker":"ESPRESSIF","stock":7573,"at":"2026-12-25"},
-  C780769: {"mpn":"AP63203WU-7","maker":"DIODES","stock":0,"at":"2026-12-06"},
   C967633: {"mpn":"LSM6DS3TR-C","maker":"ST","stock":23441,"at":"2026-12-25"},
   C2071056: {"mpn":"AP63205WU-7","maker":"DIODES","stock":27126,"at":"2026-12-04"},
+  C2071868: {"mpn":"AP63200WU-7","maker":"DIODES","stock":8242,"at":"2026-12-26"},
   C2653552: {"mpn":"VNH5019ATR-E","maker":"ST","stock":575,"at":"2026-12-25"},
   C2682775: {"mpn":"X32258MOB4SI","maker":"YXC Crystal Oscillators","stock":524155,"at":"2026-12-25"},
   C2836439: {"mpn":"RVT100UF50V67RV0040","maker":"KNSCHA","stock":22760,"at":"2026-12-25"},
