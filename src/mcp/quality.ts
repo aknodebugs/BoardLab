@@ -40,13 +40,14 @@ function nextAfterRelease(s: ReleaseState): string {
 }
 const WAYS: Record<PointWay, string> = {
   bauen: 'an der Platine beheben: critique_board, auto_place, route_all; Teilenummern mit set_part_fields', annahmen: 'dem Nutzer zeigen; stimmt er zu: accept_warning keys ["annahmen"] mit reason',
-  wish: 'ergänzen, mit plan_design und answers neu bauen, oder der Nutzer will es so: accept_warning keys ["wish"] mit seiner Begründung', risk: 'lösen, oder der Nutzer nimmt es hin: accept_warning keys ["risk"] mit seiner Begründung',
+  wish: 'ergänzen, mit plan_design und answers neu bauen, oder der Nutzer will es so: accept_warning keys ["wish"] (alle) oder der Punkt selbst, mit seiner Begründung', risk: 'lösen, oder der Nutzer nimmt es hin: accept_warning keys ["risk"] (alle) oder der Punkt selbst, mit seiner Begründung; zurück mit remove',
   warnung: 'ändern, oder einzeln freigeben: accept_warning list nennt den Schlüssel'
 }
 /** Je Weg die offenen Punkte, die er löst */
-export function waysOf(points: readonly OpenPoint[]): Partial<Record<PointWay, { how: string; points: string[] }>> {
+export function waysOf(s: Pick<ReleaseState, 'points' | 'decide'>): Partial<Record<PointWay, { how: string; points: string[] }>> {
   const out: Partial<Record<PointWay, { how: string; points: string[] }>> = {}
-  for (const p of points) (out[p.way] ??= { how: WAYS[p.way], points: [] }).points.push(p.key.slice(0, 90))
+  const points: readonly OpenPoint[] = [...s.decide.filter(p => !s.points.includes(p)), ...s.points]
+  for (const p of points) (out[p.way] ??= { how: WAYS[p.way], points: [] }).points.push(p.key.slice(0, 120))
   return out
 }
 /** release_check: die feste Schlussprüfung */
@@ -57,7 +58,7 @@ export function releaseView(s: ReleaseState) {
     blockers: s.blockers.map(g => `${g.title}: ${g.detail}`),
     layout: { score: s.layout.score, needed: LAYOUT_READY, part_minimum: PART_READY, ok: s.layout.ok, parts: Object.fromEntries(s.layout.parts.map(p => [p.label, p.score])) },
     ...(s.stress ? { stress_test: { summary: stressSummary(s.stress), fails: s.stress.probes.filter(p => p.state === 'hält nicht').map(p => `${p.title}${probeValue(p) ? ` (${probeValue(p)})` : ''}`) } } : {}),
-    order: s.order, open_points: s.todo, ...(s.points.length ? { how_to_close: waysOf(s.points) } : {}), ...(s.taken.length ? { accepted_not_solved: s.taken } : {}), user_must_confirm: s.confirm, not_checked: s.notChecked,
+    order: s.order, open_points: s.todo, ...(s.points.length || s.decide.length ? { how_to_close: waysOf(s) } : {}), ...(s.taken.length ? { accepted_not_solved: s.taken.map(({ text, reason }) => ({ text, reason })) } : {}), user_must_confirm: s.confirm, not_checked: s.notChecked,
     next: s.verdict === 'bestellfertig' ? `${s.taken.length ? 'accepted_not_solved, ' : ''}user_must_confirm und not_checked dem Nutzer vollständig nennen; erst nach seiner Bestätigung export_fab.` : nextAfterRelease(s)
   }
 }

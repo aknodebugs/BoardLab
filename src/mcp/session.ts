@@ -43,7 +43,7 @@ import { isolatedSides } from '../core/design/isolation'
 import { stageFlow, stagePaths } from '../core/design/spreadPaths'
 import { findPowerStage, pathText, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import type { ReleaseState } from '../core/quality/release'
-import { acceptRisk, acceptWish, boardRelease, confirmAssumptions } from '../core/quality/verdict'
+import { acceptPoints, acceptRisk, acceptWish, boardRelease, confirmAssumptions, pick, revokePoints } from '../core/quality/verdict'
 import { layoutQuality } from '../core/quality/quality'
 import { critiqueView, releaseView, scoreView, stressView, waysOf } from './quality'
 import { stressMarkdown, stressTest } from '../core/quality/stress'
@@ -586,9 +586,9 @@ export class Session {
   acceptWarning(a: { action?: 'list' | 'accept' | 'remove'; keys?: string[]; reason?: string; limit?: number }) {
     const b = this.need(), action = a.action ?? 'list'
     if (action === 'list') {
-      const open = openWarnings(b), ent = waiverEntries(b), lim = a.limit ?? 60, points = waysOf(this.release().points)
+      const open = openWarnings(b), ent = waiverEntries(b), lim = a.limit ?? 60, points = waysOf(this.release())
       return {
-        open_points: Object.keys(points).length ? points : undefined, settled: b.settled?.length ? b.settled : undefined,
+        open_points: Object.keys(points).length ? points : undefined, settled: b.settled?.length ? b.settled.filter(x => !x.of).map(x => ({ key: x.key, text: x.text ?? x.key, reason: x.reason })) : undefined,
         open_total: open.length, not_shown: open.length > lim ? open.length - lim : undefined,
         open_warnings: open.slice(0, lim).map(w => ({ key: w.key, area: WAIVER_AREA[w.area], title: w.title, objects: w.objs })),
         accepted: ent.filter(e => e.state === 'aktiv').map(e => ({ key: e.waiver.key, area: WAIVER_AREA[e.waiver.area], title: e.waiver.title, reason: e.waiver.reason, date: e.waiver.date })),
@@ -599,6 +599,10 @@ export class Session {
     const keys = [...new Set(a.keys ?? [])]
     if (!keys.length) throw new Error('keys fehlt: Schlüssel aus action "list" angeben.')
     if (action === 'remove') {
+      // hingenommene Punkte des Urteils: einzeln, oder alle einer Art mit wish bzw. risk
+      const main = (b.settled ?? []).filter(x => !x.of), all = keys.every(k => k === 'wish' || k === 'risk'), got = all ? { hits: main.filter(x => keys.includes(x.way ?? 'risk')), bad: [] } : pick(main, keys)
+      if (all && !got.hits.length) throw new Error('Keine solche Freigabe vorhanden.')
+      if (got.hits.length && !got.bad.length) { const r = revokePoints(b, got.hits.map(x => x.key)); this.board = r.board; return { removed: r.removed.length, remaining: r.board.settled?.filter(x => !x.of).length ?? 0, note: `Wieder offen: ${r.removed.join('; ')}` } }
       const have = new Set((b.waivers ?? []).map(w => w.key)), missing = keys.filter(k => !have.has(k))
       if (missing.length) throw new Error(`Keine Freigabe mit diesem Schlüssel: ${missing.join(' | ')}`)
       let list = b.waivers
@@ -608,11 +612,11 @@ export class Session {
     }
     // Der Nutzer will es inzwischen anders als im Wunsch: Forderung streichen, Änderung zur Platine schreiben
     if (action === 'accept' && keys.length === 1 && keys[0] === 'wish') {
-      const r = acceptWish(b, a.reason ?? '', this.release().points); this.board = r.board
+      const r = acceptWish(b, a.reason ?? '', this.release().decide); this.board = r.board
       return { accepted: r.accepted, note: 'Steht als Änderung bei den Annahmen des Projekts.' }
     }
     if (action === 'accept' && keys.length === 1 && keys[0] === 'risk') {
-      const r = acceptRisk(b, a.reason ?? '', this.release().points); this.board = r.board
+      const r = acceptRisk(b, a.reason ?? '', this.release().decide); this.board = r.board
       return { accepted: r.accepted, note: 'Steht mit der Begründung bei den Annahmen des Projekts.' }
     }
     if (action === 'accept' && keys.length === 1 && keys[0] === 'annahmen') {
@@ -620,6 +624,9 @@ export class Session {
       if ((a.reason ?? '').trim().length < 3) throw new Error('Ohne reason keine Bestätigung: aufschreiben, wie der Nutzer der Liste zugestimmt hat.')
       this.board = confirmAssumptions(b); return { accepted: list, note: 'Annahmen gelten als bestätigt.' }
     }
+    // einzelne Punkte des Urteils
+    const one = pick(this.release().decide, keys)
+    if (one.hits.length && !one.bad.length) { const r = acceptPoints(b, one.hits, a.reason ?? ''); this.board = r.board; return { accepted: r.accepted, note: 'Steht mit der Begründung bei den Annahmen des Projekts.' } }
     const open = openWarnings(b)
     const wanted = keys.map(k => ({ k, w: open.find(x => x.key === k) }))
     const bad = wanted.filter(x => !x.w).map(x => x.k)

@@ -4,6 +4,7 @@
 .vlist { margin: 0; padding: 0; list-style: none; } .vlist li { padding: 5px 0; border-top: 1px solid var(--line-soft); font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; } .vlist li:first-child { border-top: 0; } .vlist .chip, .chippins li .chip { margin: 0 6px 0 0; }
 details.fold > button.primary { margin-top: 8px; }
 .advice ul { margin: 4px 0 8px; padding-left: 18px; }
+.advice ul.pick { list-style: none; padding-left: 0; }
 .qbars details { border-top: 1px solid var(--line-soft); } .qbars details:first-child { border-top: 0; }
 .qbars summary { display: grid; grid-template-columns: minmax(0, 1fr) 70px 46px; gap: 8px; align-items: center; padding: 6px 0; cursor: pointer; list-style: none; font-size: 12.5px; } .qbars summary::-webkit-details-marker { display: none; }
 .qbars summary b { text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; }

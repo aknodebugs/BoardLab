@@ -1,6 +1,7 @@
 // Abgleich nach dem Bau: Was gewünscht war, wird auf der fertigen Platine gesucht – an Bauteilen und Netzen, nicht am Plan. Ein falsch
 // gelesener Wunsch baut sonst eine saubere, aber falsche Platine. Gezählt wird nur, was wirklich verbunden ist: Ein Lastausgang zählt, wenn
 // seine Klemme an einem Schalter hängt und dessen Steuerung beim Controller ankommt. Eine Abweichung ist eine Sperre (score.ts, release.ts).
+import { isSettled, type Marks } from '../quality/settled'
 import { RELAYS } from './relay'
 import type { Board, Footprint } from '../model'
 import { netCurrents } from '../current/ampacity'
@@ -18,7 +19,7 @@ export const relayPlanned = (blocks: readonly { block: { parts: readonly { key: 
 export type WantKey = 'load' | 'motor' | 'esc' | 'input' | 'button' | 'led' | 'can' | 'rs485' | 'i2c' | 'usbserial' | 'mcu' | 'rail' | 'vin' | 'loadAmps' | 'motorAmps' | 'railAmps' | 'high' | 'charger' | 'pixel' | 'env' | 'imu' | 'oled' | 'sd' | 'relay' | 'safeoff' | 'hbridge' | 'cellguard' | 'progheader' | 'term' | 'vsense' | 'protect' | 'signal' | 'busprotect' | 'radio' | 'usbin' | 'size' | 'isense' | 'rfid' | 'io' | 'named' | 'missing' | 'weaker' | 'risk'
 /** Prüfbare Forderung: n = mindestens so viele, v = Wert (V oder A), rail = Schiene in V; quote = Stelle im Wunsch, wenn sie der Wortlaut verlangt */
 export interface Want { key: WantKey; n?: number; v?: number; rail?: number; id?: string; quote?: string }
-export interface Deviation { key: WantKey | 'blind'; text: string }
+export interface Deviation { key: WantKey | 'blind'; text: string; /** genau diese Forderung: Eine Freigabe trifft keine zweite derselben Art */ id: string; /** wie weit daneben (größer = schlimmer) */ marks?: Marks }
 
 const NAME: Partial<Record<WantKey, [string, string]>> = { load: ['Lastausgang', 'Lastausgänge'], motor: ['Motoranschluss', 'Motoranschlüsse'], esc: ['ESC-Anschluss', 'ESC-Anschlüsse'], input: ['Eingang', 'Eingänge'], button: ['Taster', 'Taster'], led: ['Status-LED', 'Status-LEDs'] }
 const de = (v: number) => String(Math.round(v * 100) / 100).replace('.', ',')
@@ -212,16 +213,17 @@ export function deviations(b: Board, wants: readonly Want[]): Deviation[] {
   const amps = netCurrents(b), ampsOn = (re: RegExp) => b.nets.flatMap((n, i) => re.test(n.replace(/^\//, '')) && amps.has(i) ? [amps.get(i)!.current] : [])
   const said = (w: Want) => w.quote ? ` („${w.quote}")` : ''
   for (const w of wants) {
-    const no = (text: string) => out.push({ key: w.key, text })
+    const same = w.key === 'named' || w.key === 'missing' || w.key === 'weaker' || w.key === 'risk'
+    const no = (text: string, off?: number) => out.push({ key: w.key, text, id: same ? text.replace(/^(?:Es fehlt|Genannt, aber nicht erfüllt): /, '') : ['Forderung', w.key, w.id, w.rail, w.n, w.v].filter(x => x !== undefined).join(' '), ...(off !== undefined ? { marks: { off } } : {}) })
     switch (w.key) {
       case 'load': case 'motor': case 'esc': case 'input': case 'button': case 'led': {
         const k = got[w.key], n = w.n ?? 1, [one, many] = NAME[w.key]!
-        if (k < n) no(`${n} ${n === 1 ? one : many} gewünscht${said(w)}, ${k} gebaut`)
+        if (k < n) no(`${n} ${n === 1 ? one : many} gewünscht${said(w)}, ${k} gebaut`, n - k)
         // mehr als bestellt: Anzeigen und Taster darf der Entwurf ergänzen, geschaltete Ausgänge nicht
-        else if (k > n && (w.key === 'load' || w.key === 'motor' || w.key === 'esc')) no(`${n} ${n === 1 ? one : many} gewünscht${said(w)}, ${k} gebaut`)
+        else if (k > n && (w.key === 'load' || w.key === 'motor' || w.key === 'esc')) no(`${n} ${n === 1 ? one : many} gewünscht${said(w)}, ${k} gebaut`, k - n)
         break
       }
-      case 'high': if (got.high < (w.n ?? 1)) no(`Plus soll geschaltet werden, nur ${got.high} von ${w.n} Ausgängen schalten Plus`); break
+      case 'high': if (got.high < (w.n ?? 1)) no(`Plus soll geschaltet werden, nur ${got.high} von ${w.n} Ausgängen schalten Plus`, w.n! - got.high); break
       case 'can': if (!got.can) no('CAN-Bus gewünscht, aber kein Transceiver zwischen Klemme und Controller'); break
       case 'rs485': if (!got.rs485) no('RS-485 gewünscht, aber kein Transceiver zwischen Klemme und Controller'); break
       case 'i2c': if (!got.i2c) no('I²C gewünscht, aber SDA oder SCL führt nicht vom Controller zu einem Anschluss oder Sensor'); break
@@ -231,7 +233,7 @@ export function deviations(b: Board, wants: readonly Want[]): Deviation[] {
       case 'missing': no(`Es fehlt: ${w.id}`); break   // Hauptfunktion ohne Baustein (functions.ts), weg erst durch neuen Bau oder Freigabe
       case 'weaker': case 'risk': no(w.id ?? ''); break   // bewusst schwächer gewählt bzw. Gefahr aus dem Plan (hazards.ts): sperrt nicht, hält aber „bestellfertig" auf
       case 'size': break   // das Maß vergleicht wish.ts; hier merkt es sich die Platine, damit niemand sie kleiner vorschlägt
-      case 'relay': if (got.relay < (w.n ?? 1)) no(`${w.n} Relais mit potentialfreiem Kontakt gewünscht, ${got.relay} auf der Platine`); else if (w.v) { const weak = g.parts.filter(f => /^K\d/.test(f.ref) && (RELAYS.find(t => t.coils.some(c => c.value === f.value))?.amps ?? Infinity) < w.v!); if (weak.length) no(`Kontakte bis ${de(w.v)} A gewünscht, ${weak.map(f => f.ref).join(', ')} schafft weniger`) } break
+      case 'relay': if (got.relay < (w.n ?? 1)) no(`${w.n} Relais mit potentialfreiem Kontakt gewünscht, ${got.relay} auf der Platine`, w.n! - got.relay); else if (w.v) { const weak = g.parts.filter(f => /^K\d/.test(f.ref) && (RELAYS.find(t => t.coils.some(c => c.value === f.value))?.amps ?? Infinity) < w.v!); if (weak.length) no(`Kontakte bis ${de(w.v)} A gewünscht, ${weak.map(f => f.ref).join(', ')} schafft weniger`) } break
       case 'safeoff': if (!got.safeoff) no('Ausgänge sollen beim Start aus sein, an der Steuerleitung fehlt der Widerstand nach Masse'); break
       case 'hbridge': { const n = new Set(b.nets.map(x => /^\/?M(\d+)_OUT2$/.exec(x)?.[1]).filter(Boolean)).size; if (n < Math.max(1, got.motor)) no('Beide Drehrichtungen gewünscht, der Motor hängt aber nicht an einer H-Brücke'); break }
       case 'cellguard': if (!has(/DW01|AP9101|BQ297|S-8261|FS312/i)) no('Zellenschutz auf der Platine gewünscht, fehlt'); break
@@ -241,7 +243,7 @@ export function deviations(b: Board, wants: readonly Want[]): Deviation[] {
       case 'protect': if (!g.parts.some(f => /SMAJ|SMBJ|SMCJ|TVS|SMF\d/i.test(id(f)) && g.nets(f).some(n => isSupply(g.name(n)) && !GND_RE.test(g.name(n))))) no('Eingangsschutz gewünscht, keine Schutzdiode an der Versorgung'); break
       case 'isense': if (!g.parts.some(f => /^INA2\d\d/i.test(f.value) && g.nets(f).some(n => /SDA/i.test(g.name(n)) && g.at.get(n)!.some(x => MCU.test(id(x)))))) no('Strommessung gewünscht, kein Messbaustein am I²C-Bus des Controllers'); break
       case 'rfid': if (![...g.at.keys()].some(n => /^RFID_/i.test(g.name(n)) && g.at.get(n)!.some(isConnector) && g.at.get(n)!.some(f => MCU.test(id(f))))) no('Anschluss für das RFID-Lesemodul gewünscht, fehlt'); break
-      case 'io': { const k = w.id as IoId, have = [...g.at.keys()].filter(n => IO_NET[k].test(g.name(n)) && g.at.get(n)!.some(f => MCU.test(id(f)))).length; if (have < (w.n ?? 1)) no(`${w.n ?? 1} ${IO_NAMES[k][(w.n ?? 1) === 1 ? 0 : 1]} gewünscht, ${have} gebaut`); break }
+      case 'io': { const k = w.id as IoId, have = [...g.at.keys()].filter(n => IO_NET[k].test(g.name(n)) && g.at.get(n)!.some(f => MCU.test(id(f)))).length; if (have < (w.n ?? 1)) no(`${w.n ?? 1} ${IO_NAMES[k][(w.n ?? 1) === 1 ? 0 : 1]} gewünscht, ${have} gebaut`, (w.n ?? 1) - have); break }
       case 'signal': if (![...g.at.keys()].some(n => /FREQ_IN/i.test(g.name(n)) && g.at.get(n)!.some(f => MCU.test(id(f))))) no('Signaleingang gewünscht, fehlt'); break
       case 'busprotect': if (!g.parts.some(f => GUARD.test(id(f)) && g.nets(f).some(n => /CANH|RS485_A/i.test(g.name(n))))) no('Busschutz gewünscht, fehlt'); break
       case 'radio': if (!has(/ESP32|ESP-?12|Pico_?W/i)) no('Funk gewünscht, der Controller hat keinen'); break
@@ -253,11 +255,11 @@ export function deviations(b: Board, wants: readonly Want[]): Deviation[] {
       case 'oled': if (!g.parts.some(f => isConnector(f) && [/SDA/i, /SCL/i].every(x => g.nets(f).some(n => x.test(g.name(n)))))) no('Anschluss für die Anzeige fehlt'); break
       case 'sd': if (!has(/microSD|SD_|Card/i)) no('Kartenhalter fehlt'); break
       case 'rail': if (!got.rails.includes(w.rail!)) no(`${de(w.rail!)}-V-Ausgang gewünscht, die Schiene fehlt`); break
-      case 'vin': { const v = Object.entries(b.netVolts ?? {}).filter(([n]) => /VIN/.test(n)).map(([, x]) => x); if (v.length && !v.some(x => w.v! >= x.min - 0.3 && w.v! <= x.max + 0.3)) no(`Eingang ${de(w.v!)} V gewünscht, ausgelegt für ${de(v[0].min)}–${de(v[0].max)} V`); break }
+      case 'vin': { const v = Object.entries(b.netVolts ?? {}).filter(([n]) => /VIN/.test(n)).map(([, x]) => x); if (v.length && !v.some(x => w.v! >= x.min - 0.3 && w.v! <= x.max + 0.3)) no(`Eingang ${de(w.v!)} V gewünscht, ausgelegt für ${de(v[0].min)}–${de(v[0].max)} V`, Math.max(v[0].min - w.v!, w.v! - v[0].max)); break }
       case 'loadAmps': case 'motorAmps': case 'railAmps': {
         const a = ampsOn(w.key === 'loadAmps' ? /^LOAD\d+_[NP]$/ : w.key === 'motorAmps' ? /^M\d+_(?:OUT\d|N)$/ : w.rail === 5 ? /^\+?5V$/ : /^\+?3V3$/)
         const what = w.key === 'loadAmps' ? 'je Lastausgang' : w.key === 'motorAmps' ? 'je Motor' : `an ${de(w.rail!)} V`
-        if (a.length && Math.min(...a) < w.v! - 0.011) no(`${de(w.v!)} A ${what} gewünscht, ausgelegt für ${de(Math.min(...a))} A`)
+        if (a.length && Math.min(...a) < w.v! - 0.011) no(`${de(w.v!)} A ${what} gewünscht, ausgelegt für ${de(Math.min(...a))} A`, w.v! / Math.max(1e-3, Math.min(...a)))
         else if (!a.length && w.v! >= 0.5) no(`${de(w.v!)} A ${what} gewünscht, dafür ist kein Strom angesetzt`)
       }
     }
@@ -265,12 +267,12 @@ export function deviations(b: Board, wants: readonly Want[]): Deviation[] {
   // Leitungen ohne Gegenstelle. Bei einer USB-Buchse, die nur Strom liefert, ist das Absicht – dann steht es als Annahme im Entwurf.
   const powerOnly = !wants.some(w => w.key === 'usbserial')
   const blind = got.blind.filter(x => !(powerOnly && /USB.*(?:D[PMN]|D[+-])$/i.test(x.net)))
-  if (blind.length) out.push({ key: 'blind', text: `Leitung ohne Gegenstelle: ${blind.slice(0, 6).map(x => `${x.net} (nur ${x.ref})`).join(', ')}` })
+  if (blind.length) out.push({ key: 'blind', id: 'blind', text: `Leitung ohne Gegenstelle: ${blind.slice(0, 6).map(x => `${x.net} (nur ${x.ref})`).join(', ')}` })
   return out
 }
 /** Abweichungen, die nicht sperren, sondern eine Entscheidung mit Begründung brauchen */
 export const isSoft = (d: Pick<Deviation, 'key'>): boolean => d.key === 'weaker' || d.key === 'risk'
-/** Abweichungen einer aus einem Wunsch gebauten Platine; ohne hinterlegte Forderungen undefined (nicht geprüft) */
-export const wishDeviations = (b: Board): Deviation[] | undefined => b.design?.want?.length ? deviations(b, b.design.want) : undefined
+/** Abweichungen einer aus einem Wunsch gebauten Platine, ohne die mit Begründung freigegebenen; ohne hinterlegte Forderungen undefined (nicht geprüft) */
+export const wishDeviations = (b: Board): Deviation[] | undefined => b.design?.want?.length ? deviations(b, b.design.want).filter(d => d.key === 'blind' || !isSettled(b.settled, d.id, d.marks)) : undefined
 /** Datenleitungen einer Buchse, die am Schutzbaustein enden (für den Hinweis „liefert nur Strom") */
 export const usbPowerOnly = (b: Board): boolean => builtFacts(b).blind.some(x => /USB.*(?:D[PMN]|D[+-])$/i.test(x.net))

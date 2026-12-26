@@ -1,27 +1,31 @@
 // Ein Urteil für Fenster und Werkzeuge: releaseState mit dem, was in der Platine selbst über den Auftrag steht (Board.design). So sagen
 // Prüfung, Bestellansicht, Schrittleiste, Entwurfsdialog und die Werkzeuge auch nach Speichern und Öffnen dasselbe.
-import type { Board } from '../model'
-import { isSoft, wishDeviations } from '../design/built'
+import type { Board, Settled } from '../model'
+import { isSoft, wishDeviations, type Deviation } from '../design/built'
 import { sameValue } from '../design/functions'
 import { pointKey, releaseState, type OpenPoint, type ReleaseInput, type ReleaseState } from './release'
 
+/** „Heizbett: 15 A gewünscht …" als Abweichung und „15 A je Lastausgang" als offener Punkt sind derselbe Sachverhalt */
+const means = (d: Pick<Deviation, 'id' | 'text'>, open: string): boolean => {
+  const k = pointKey(open); if (sameValue(d.id, k) || sameValue(d.text, k)) return true
+  return k.length >= 3 && new RegExp(`(?<![\\wäöüß])${k.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\wäöüß])`).test(d.id.toLowerCase())
+}
 /** Auftrag aus der Platine: unbestätigte Annahmen und nicht Umgesetztes. Angaben des Aufrufers gehen vor. */
 export function boardRelease(board: Board, o: ReleaseInput = {}): ReleaseState {
   const d = board.design; if (!d) return releaseState(board, o)
   // Bewusste Abweichungen stehen mit eigenem Satz da, nicht noch einmal als „nicht umgesetzt"; Hingenommenes gar nicht mehr
-  const soft = (wishDeviations(board) ?? []).filter(isSoft), weak = soft.filter(x => x.key === 'weaker').map(x => x.text), settled = (board.settled ?? []).map(x => x.key)
-  const shown = (x: string) => !weak.some(w => sameValue(w, x)) && !settled.some(w => w === pointKey(x) || sameValue(w, x))
-  const all = o.task?.open ?? d.open.map(x => x.split(': ')[0]), open = all.filter(shown)
+  const devs = (wishDeviations(board) ?? []).filter(x => x.key !== 'blind'), weak = devs.filter(x => x.key === 'weaker'), hard = devs.filter(x => !isSoft(x)), settled = (board.settled ?? []).map(x => x.key)
+  const all = o.task?.open ?? d.open.map(x => x.split(': ')[0]), open = all.filter(x => !weak.some(w => means(w, x)) && !settled.includes(pointKey(x)))
   const task = open.length === all.length ? o.task ?? { complete: !open.length, open, text: open.length ? `Auftrag teilweise umgesetzt, offen: ${open.join(', ')}` : 'Auftrag umgesetzt, soweit erkannt' }
-    : { complete: !open.length, open, text: `${open.length ? `Auftrag teilweise umgesetzt, offen: ${open.join(', ')}` : 'Auftrag umgesetzt, soweit erkannt'}; bewusst anders: ${weak.join(', ') || 'mit Begründung hingenommen'}` }
-  // „Heizbett: 15 A gewünscht …" als Sperre und „15 A je Lastausgang" als offener Punkt sind derselbe Sachverhalt
-  const wrong = (wishDeviations(board) ?? []).filter(x => !isSoft(x) && x.key !== 'blind').map(x => x.text.replace(/^Es fehlt: /, ''))
-  const covered = open.filter(x => wrong.some(w => sameValue(w, x) || w.toLowerCase().includes(pointKey(x).toLowerCase())))
-  return releaseState(board, {
-    ...o, task, covered,
-    risks: [...weak.map(t => `Schwächer als gewünscht, vom Nutzer so gewählt: ${t}`), ...soft.filter(x => x.key === 'risk').map(x => x.text), ...(o.risks ?? [])],
+    : { complete: !open.length, open, text: `${open.length ? `Auftrag teilweise umgesetzt, offen: ${open.join(', ')}` : 'Auftrag umgesetzt, soweit erkannt'}; bewusst anders: ${weak.map(x => x.text).join(', ') || 'mit Begründung hingenommen'}` }
+  const same = (x: Deviation) => all.filter(q => means(x, q)).map(pointKey)
+  const rel = releaseState(board, {
+    ...o, task, covered: open.filter(x => hard.some(w => means(w, x))), wrong: hard.map(x => ({ text: x.text, way: 'wish', key: x.id, marks: x.marks, same: same(x) })), reopened: devs.map(x => x.id),
+    risks: [...weak.map(x => `Schwächer als gewünscht, vom Nutzer so gewählt: ${x.text}`), ...devs.filter(x => x.key === 'risk').map(x => x.text), ...(o.risks ?? [])],
     ...(o.assumptions?.length || d.unseen?.length ? { assumptions: o.assumptions ?? d.unseen } : {})
   })
+  for (const x of weak) for (const p of rel.decide) if (p.key === x.text) p.same = same(x)
+  return rel
 }
 
 /** Annahmen des Entwurfs gelten als bestätigt */
@@ -32,31 +36,42 @@ export function confirmAssumptions(board: Board): Board {
 }
 
 const uniq = (l: string[]) => [...new Set(l)]
-/** Abweichungen vom Wunsch und nicht Umgesetztes, die der Nutzer so lassen darf. points: aus dem schon gerechneten Urteil */
-export function wishOpen(board: Board, points: readonly OpenPoint[] = boardRelease(board).points): string[] {
-  const off = (wishDeviations(board) ?? []).filter(x => x.key !== 'blind' && x.key !== 'risk').map(x => x.text)
-  return uniq([...off, ...points.filter(p => p.way === 'wish' && !off.includes(p.key)).map(p => p.text)])
-}
+/** Abweichungen vom Wunsch und nicht Umgesetztes, die der Nutzer so lassen darf */
+export const wishOpen = (board: Board, decide: readonly OpenPoint[] = boardRelease(board).decide): string[] => uniq(decide.filter(p => p.way === 'wish').map(p => p.text))
 /** Gefahren, nicht bestandene oder knappe Proben und nicht Prüfbares: Der Nutzer kann sie mit Begründung hinnehmen */
-export const riskOpen = (points: readonly OpenPoint[]): string[] => uniq(points.filter(p => p.way === 'risk').map(p => p.text))
-/** Punkte an der Platine als hingenommen vermerken, bei einem Entwurf auch bei den Annahmen */
-const settle = (board: Board, keys: string[], reason: string, lines: string[]): Board => ({
-  ...board, settled: [...(board.settled ?? []), ...uniq(keys).map(key => ({ key, reason }))], ...(board.design ? { design: { ...board.design, assumptions: [...board.design.assumptions, ...lines.map(t => `${t} (${reason})`)] } } : {})
-})
-/** Mit einer Abweichung ist auch der gleichbedeutende offene Punkt entschieden */
-const covering = (board: Board, off: string[]): string[] => [...off.map(t => t.replace(/^Es fehlt: /, '')), ...(board.design?.open ?? []).map(pointKey).filter(k => off.some(t => sameValue(t.replace(/^Es fehlt: /, ''), k) || t.toLowerCase().includes(k.toLowerCase())))]
-/** Der Nutzer will es inzwischen anders als im Wunsch: Forderung streichen, Änderung samt Begründung zu den Annahmen schreiben */
-export function acceptWish(board: Board, reason: string, points: readonly OpenPoint[] = boardRelease(board).points): { board: Board; accepted: string[] } {
-  const off = (wishDeviations(board) ?? []).filter(x => x.key !== 'blind' && x.key !== 'risk'), why = reason.trim(), d = board.design, list = wishOpen(board, points)
-  if (!list.length || !d) throw new Error('Keine Abweichung vom Wunsch, die sich freigeben lässt.')
-  if (why.length < 3) throw new Error('Ohne Begründung (reason) keine Freigabe: aufschreiben, was der Nutzer stattdessen will.')
-  const rest: Board = { ...board, design: { ...d, want: d.want?.filter(w => !off.some(x => x.key === w.key)) } }
-  return { accepted: list, board: settle(rest, [...covering(board, off.map(x => x.text)), ...points.filter(p => p.way === 'wish').map(p => p.key)], why, list.map(t => `Geändert gegenüber dem Wunsch: ${t}`)) }
+export const riskOpen = (decide: readonly OpenPoint[]): string[] => uniq(decide.filter(p => p.way === 'risk').map(p => p.text))
+/** Genau diese Punkte mit Begründung hinnehmen, in dem Ausmaß, das sie jetzt haben. Die Forderung selbst bleibt stehen und wird weiter geprüft. */
+export function acceptPoints(board: Board, points: readonly OpenPoint[], reason: string): { board: Board; accepted: string[] } {
+  const why = reason.trim(), list = points.filter((p, i, l) => (p.way === 'wish' || p.way === 'risk') && l.findIndex(q => q.key === p.key) === i)
+  if (!list.length) throw new Error('Nichts offen, das sich hinnehmen lässt.')
+  if (why.length < 3) throw new Error('Ohne Begründung (reason) keine Freigabe: aufschreiben, was der Nutzer stattdessen will oder wie es außen gelöst ist.')
+  const fresh: Settled[] = list.flatMap(p => [
+    { key: p.key, reason: why, text: p.text, way: p.way as 'wish' | 'risk', ...(p.marks && Object.keys(p.marks).length ? { marks: p.marks } : {}), note: `${p.way === 'wish' ? 'Geändert gegenüber dem Wunsch' : 'Hingenommen'}: ${p.text} (${why})` },
+    ...uniq(p.same ?? []).filter(k => k !== p.key).map(k => ({ key: k, reason: why, of: p.key }))
+  ])
+  // eine alte Freigabe desselben Punkts, die nicht mehr deckt, wird ersetzt
+  const keep = revokePoints(board, (board.settled ?? []).filter(s => !s.of && list.some(p => p.key === s.key)).map(s => s.key)).board
+  return { accepted: list.map(p => p.text), board: { ...keep, settled: [...(keep.settled ?? []), ...fresh], ...(keep.design ? { design: { ...keep.design, assumptions: [...keep.design.assumptions, ...fresh.flatMap(f => f.note ?? [])] } } : {}) } }
 }
-/** Gefahren bewusst hinnehmen: Sie stehen danach mit der Begründung an der Platine. Sperren und Abweichungen vom Wunsch bleiben. */
-export function acceptRisk(board: Board, reason: string, points: readonly OpenPoint[] = boardRelease(board).points): { board: Board; accepted: string[] } {
-  const list = riskOpen(points), why = reason.trim()
-  if (!list.length) throw new Error('Kein Risiko offen, das sich hinnehmen lässt.')
-  if (why.length < 3) throw new Error('Ohne Begründung (reason) keine Freigabe: aufschreiben, warum der Nutzer das hinnimmt oder wie es außen gelöst ist.')
-  return { accepted: list, board: settle(board, points.filter(p => p.way === 'risk').map(p => p.key), why, list.map(t => `Hingenommen: ${t}`)) }
+/** Freigaben zurücknehmen: Die Punkte sind danach wieder offen */
+export function revokePoints(board: Board, keys: readonly string[]): { board: Board; removed: string[] } {
+  const out = (board.settled ?? []).filter(s => keys.includes(s.key) || s.of !== undefined && keys.includes(s.of)), rest = (board.settled ?? []).filter(s => !out.includes(s)), notes = out.map(s => s.note)
+  const { settled: _, ...bare } = board
+  return { removed: out.filter(s => !s.of).map(s => s.text ?? s.key), board: out.length ? { ...bare, ...(rest.length ? { settled: rest } : {}), ...(board.design ? { design: { ...board.design, assumptions: board.design.assumptions.filter(a => !notes.includes(a)) } } : {}) } : board }
+}
+/** Alle Abweichungen vom Wunsch auf einmal freigeben */
+export function acceptWish(board: Board, reason: string, decide: readonly OpenPoint[] = boardRelease(board).decide): { board: Board; accepted: string[] } {
+  const l = decide.filter(p => p.way === 'wish'); if (!l.length) throw new Error('Keine Abweichung vom Wunsch, die sich freigeben lässt.')
+  return acceptPoints(board, l, reason)
+}
+/** Alle Gefahren auf einmal hinnehmen. Sperren und Abweichungen vom Wunsch bleiben. */
+export function acceptRisk(board: Board, reason: string, decide: readonly OpenPoint[] = boardRelease(board).decide): { board: Board; accepted: string[] } {
+  const l = decide.filter(p => p.way === 'risk'); if (!l.length) throw new Error('Kein Risiko offen, das sich hinnehmen lässt.')
+  return acceptPoints(board, l, reason)
+}
+/** Punkte zu den Schlüsseln aus der Liste: ganz oder am Anfang gleich, aber eindeutig */
+export function pick<T extends { key: string; text?: string }>(list: readonly T[], keys: readonly string[]): { hits: T[]; bad: string[] } {
+  const hits: T[] = [], bad: string[] = []
+  for (const k of keys) { const exact = list.filter(p => p.key === k || p.text === k), l = exact.length ? exact : k.length >= 8 ? list.filter(p => p.key.startsWith(k) || p.text?.startsWith(k)) : []; if (new Set(l.map(p => p.key)).size === 1) hits.push(l[0]); else bad.push(k) }
+  return { hits, bad }
 }

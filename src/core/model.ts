@@ -169,6 +169,9 @@ export interface Model3D {
   fp?: number         // Platz des Bauteils in Board.footprints, wenn der Bezeichner mehrfach vorkommt (nur in der Ansicht, nie gespeichert)
 }
 
+/** Hingenommener Punkt des Urteils. marks: wie schlimm es beim Freigeben war (größer = schlimmer) – wird es schlechter, ist der Punkt wieder offen */
+export interface Settled { key: string; reason: string; text?: string; way?: 'wish' | 'risk'; marks?: Record<string, number>; /** gleichbedeutender Punkt, der mit diesem Schlüssel steht und fällt */ of?: string; /** Zeile bei den Annahmen */ note?: string }
+
 /** Zeitstempel und je Feld der gespeicherte Text (JSON) */
 export interface SavedInputs { t: number; v: Record<string, string> }
 export interface Board {
@@ -205,7 +208,7 @@ export interface Board {
   /** Aus einem Wunsch entworfen: der Wunsch, freigegebene Annahmen und was nicht umgesetzt ist (mit Weg von Hand) */
   design?: { wish: string; assumptions: string[]; open: string[]; /** Annahmen, die noch niemand bestätigt hat; fehlt = alle bestätigt */ unseen?: string[]; /** prüfbare Forderungen für den Abgleich mit der Platine (design/built.ts) */ want?: Want[] }
   /** Offene Punkte des Urteils, die der Nutzer mit Begründung hingenommen hat (quality/release.ts, pointKey) – auch bei Platinen ohne Wunsch */
-  settled?: { key: string; reason: string }[]
+  settled?: Settled[]
   /** Fertigstellen steht aus: auto_place hat Texte, Prüfpunkte und Passermarken entfernt, nach dem Verlegen kommen sie wieder */
   refinish?: boolean
   /** Schaltplan zu dieser Platine (Schritt „Schaltplan"); wird mit dem Projekt gespeichert. */

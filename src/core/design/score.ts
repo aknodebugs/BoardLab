@@ -46,6 +46,8 @@ export interface DesignScore {
   gates: ScoreGate[]; parts: ScorePart[]; hints: string[]; facts: Record<string, number>; coverage: ScoreCoverage
   /** keine Sperre, aber Grund, nicht zu bestellen: zu schmale Stromwege, ausgefallene Rechnung, überlappende Teile */
   reservations: string[]
+  /** zu den Vorbehalten mit Messwert: Schlüssel und Ausmaß je Netz, damit eine Freigabe nur diesen Stand deckt */
+  reserve: Record<string, { key: string; marks: Record<string, number> }>
   /** gleich mitgerechnet, damit release.ts es nicht noch einmal tut; emc fehlt, wenn die Rechnung ausfiel oder ausgelassen wurde */
   order: OrderResult; emc?: EmcResult
 }
@@ -360,11 +362,13 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   // Überlappende Teile sind auf echten Platinen oft Absicht (Aufsteckmodul über Kleinteilen) – ansehen oder freigeben.
   const over = drcWarn.filter(v => v.kind === 'overlap')
   const jumper = drcWarn.filter(v => v.kind === 'short')   // gewollte Verbindung zweier Netze? Das entscheidet nur der Mensch
+  const reserve: DesignScore['reserve'] = {}, over1 = (a: number, cap: number) => Number.isFinite(cap) && cap > 0 ? a / cap : a
+  const held = (key: string, l: typeof loads, m: (x: typeof loads[number]) => number, say = (x: typeof loads[number]) => clean(x.name)) => { if (!l.length) return []; const t = `${key}: ${list(l.map(say))}`; reserve[t] = { key, marks: Object.fromEntries(l.map(x => [clean(x.name), m(x)])) }; return [t] }
   const reservations = [
     ...jumper.map(v => `${v.text} Freigeben (accept_warning) oder ändern.`),
-    ...(weak.length ? [`Leiterbahn zu schmal für den Strom: ${list(weak.map(l => clean(l.name)))}`] : []),
-    ...(viaSmall.length ? [`Vias zu schwach für den Strom: ${list(viaSmall.map(l => clean(l.name)))}`] : []),
-    ...(viaOpen.length ? [`Vias nicht geprüft (Stromverteilung nicht gerechnet): ${list(viaOpen.map(l => `${clean(l.name)}, ${de(l.current)} A`))}`] : []),
+    ...held('Leiterbahn zu schmal für den Strom', weak, l => over1(l.current, l.minCap)),
+    ...held('Vias zu schwach für den Strom', viaSmall, l => over1(l.current, l.viaCap)),
+    ...held('Vias nicht geprüft (Stromverteilung nicht gerechnet)', viaOpen, l => l.current, l => `${clean(l.name)}, ${de(l.current)} A`),
     ...parts.filter(p => p.failed).map(p => `${p.label}: Rechnung ausgefallen oder ausgelassen`),
     ...(over.length ? [`${over.length === 1 ? 'Bauteile überlappen' : `Bauteile überlappen an ${over.length} Stellen`}: ${over[0].text} – verschieben oder, wenn gewollt, freigeben (accept_warning)`] : [])
   ]
@@ -383,5 +387,5 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
     blockedGates: gates.filter(g => !g.ok).length, pointsBeforeGates: sum, checkedPoints: checked,
     layers: board.copperLayers.length, parts: board.footprints.filter(f => f.ref).length, qty
   }
-  return { score, sum, reservations, order, ...(emc ? { emc } : {}), gates, parts, coverage, hints: hints.sort((a, b) => b.w - a.w).slice(0, 8).map(h => h.text), facts }
+  return { score, sum, reservations, reserve, order, ...(emc ? { emc } : {}), gates, parts, coverage, hints: hints.sort((a, b) => b.w - a.w).slice(0, 8).map(h => h.text), facts }
 }

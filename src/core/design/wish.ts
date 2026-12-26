@@ -9,6 +9,7 @@ import { controllerById, findController } from './controllers'
 import type { DesignPlan } from './plan'
 import { builtFacts, relayPlanned } from './built'
 import { DEVICES, handFor, openFromAnswers, wantsFromAnswers } from './questions'
+import { CERTIFIED, CUT, CUT_LOOSE, EMERGENCY, EXPLOSION, REDUNDANT } from './safety'
 import { stripIn } from './pixels'
 import { ntcGap, sourceNeed } from './functions'
 import { notesOf, settle, sounder, unheard, type Unheard } from './unheard'
@@ -18,7 +19,7 @@ export type WishState = 'umgesetzt' | 'angenommen' | 'offen'
 export interface WishItem { what: string; state: WishState; why?: string; hand?: string; /** gehört zu keinem Baustein: Pflichtfrage */ unknown?: boolean; /** nur ein Wort, das niemand ausgewertet hat – oft Ort oder Zweck */ word?: boolean; /** was dieser Satzteil auf der Platine bräuchte */ needs?: string; /** Ortsangabe */ place?: boolean; /** eingehaltene Verneinung („ohne Display") */ kept?: boolean; /** genannter Strom (A) oder genannte Spannung (V), die nichts auf der Platine erfüllt: sperrt die Freigabe */ unmet?: 'A' | 'V' }
 interface Ctx { t: string; req: Requirements; plan: DesignPlan; board?: Board; answers: ReadonlyMap<string, string> }
 type Verdict = Omit<WishItem, 'what'>
-interface Concept { re: RegExp; what: string; /** ohne diesen Punkt fehlt der Zweck der Platine: Pflichtfrage */ unknown?: boolean; check: (c: Ctx) => Verdict | undefined }
+interface Concept { re: RegExp; what: string; /** ohne Ergebnis bleibt die Stelle für die folgenden Erkenner frei */ loose?: true; /** ohne diesen Punkt fehlt der Zweck der Platine: Pflichtfrage */ unknown?: boolean; check: (c: Ctx, word: string) => Verdict & { what?: string } | undefined }
 
 const yes = (why?: string): Verdict => ({ state: 'umgesetzt', ...(why ? { why } : {}) })
 const taken = (why: string): Verdict => ({ state: 'angenommen', why })
@@ -34,7 +35,19 @@ export function onBoard(b: Board | undefined): { holes: number; testPoints: numb
 }
 
 const MOTORS = ['motor', 'motor_1', 'motor_hv', 'motor_big', 'motor_ls']
+const EXTERN = 'Sicherheitsrelais oder Schütz außen in die Zuleitung der Antriebe setzen; ein eigener Öffner des Not-Aus-Tasters schaltet es direkt, ohne die Platine.'
+/** Gefahr für Menschen im Spiel: Not-Aus oder Motor */
+const danger = (c: Ctx) => EMERGENCY.test(c.t) || has(c, 'estop', ...MOTORS)
+const cutOff = (c: Ctx) => open('der Not-Aus sperrt nur die Steuereingänge, die Treiber bleiben an der Versorgung', EXTERN)
+const side = (what: string, hand: string, why = 'nicht nachgewiesen') => ({ what: `Nachweis ${what}`, ...open(why, hand) })
 const CONCEPTS: Concept[] = [
+  // Sicherheitsforderungen zuerst: Kein anderer Erkenner darf sie für erfüllt halten (safety.ts)
+  { re: CUT, what: 'Sichere Trennung der Versorgung', check: c => danger(c) ? cutOff(c) : has(c, 'relay') ? { what: 'Stromlos schalten', ...yes('Relaiskontakt') } : side('der Stromlosigkeit', 'Relais oder Trennschalter in die Zuleitung setzen.', 'ein Halbleiterschalter sperrt, trennt aber nicht') },
+  { re: CUT_LOOSE, what: 'Sichere Trennung der Versorgung', loose: true, check: (c, w) => EMERGENCY.test(c.t) || has(c, 'estop') ? cutOff(c) : /^sicher/.test(w) && danger(c) ? side('der sicheren Abschaltung', EXTERN, 'die Endstufe schaltet über die Firmware ab') : undefined },
+  { re: CERTIFIED, what: 'Zertifizierte Sicherheitsfunktion', check: c => danger(c) ? open('BoardLab baut keine zertifizierte Sicherheitsfunktion', 'Zugelassenes Sicherheitsrelais oder Sicherheitssteuerung außen verwenden.') : side('der Zertifizierung', 'Prüfstelle oder zugelassene Fertiggeräte einplanen.') },
+  { re: REDUNDANT, what: 'Redundante Sicherheitsfunktion', check: c => danger(c) ? open('alles ist einkanalig aufgebaut', 'Zugelassenes zweikanaliges Sicherheitsrelais außen verwenden.') : side('der Ausfallsicherheit', 'Zweiten, unabhängigen Weg außen vorsehen.', 'alles ist einkanalig aufgebaut') },
+  { re: EXPLOSION, what: 'Explosionsschutz', check: () => open('nur zugelassene Geräte dürfen in diese Umgebung', 'Platine außerhalb des Bereichs anbringen und zugelassene Barrieren verwenden.') },
+  { re: /kurzschluss-?(?:fest|sicher|geschützt|schutz)\w*/g, what: 'Kurzschlussschutz', check: c => /akku|batterie/.test(c.t) && has(c, 'bat_guard', 'bat_fuse') ? yes('Sicherung oder Zellenschutz am Akku') : side('der Kurzschlussfestigkeit', 'Je Ausgang eine Sicherung passend zur Leitung setzen; die Belastungsprobe rechnet den Kurzschluss.') },
   { re: /(?:befestigungs|montage|schraub)l[oö]ch\w*|(?:befestigungs)?bohrung\w*|\bm[2-5]\b(?:[- ]?(?:löcher|loch|schrauben?|bohrung\w*))?/g, what: 'Befestigungslöcher', check: c => onBoard(c.board).holes >= (c.req.board.holes?.n || 2) ? yes(`${onBoard(c.board).holes} auf der Platine`) : open(c.board ? `auf der Platine sind ${onBoard(c.board).holes || 'keine'}` : 'nach dem Bau prüfen', 'add_hole mit size "M3" und corners 4 (Abstand der Lochmitten vom Rand in mm).') },
   { re: /(?:prüf|test|mess)punkt\w*|test[- ]?points?/g, what: 'Prüfpunkte', check: c => onBoard(c.board).testPoints ? yes(`${onBoard(c.board).testPoints} gesetzt`) : open('noch nicht gesetzt', 'Nach dem Bau add_test_point für jede Versorgung, GND und wichtige Signale.') },
   { re: /beschriftung\w*|beschriftet\w*|aufdruck\w*|\blogo\b|version\s*\d+(?:[.,]\d+)?/g, what: 'Beschriftung', check: c => onBoard(c.board).texts ? taken('Texte sind auf der Platine – Wortlaut prüfen') : open('noch kein Text auf der Platine', 'Im BoardLab-Fenster Text auf die Lage F.SilkS setzen.') },
@@ -52,8 +65,8 @@ const CONCEPTS: Concept[] = [
   { re: /\buhr\b|uhrzeit\w*|echtzeituhr\w*|\brtc\b|ds3231|zeitstempel\w*/g, what: 'Uhrzeit', check: c => c.answers.has('anzeige.uhrzeit') && (has(c, 'i2c') || c.req.features.includes('wifi')) || c.req.features.includes('wifi') ? taken('aus dem Netz über WLAN oder Uhrenmodul am I²C-Stecker (Firmware)') : has(c, 'i2c') ? taken('Uhrenmodul am I²C-Stecker') : open('keine Zeitquelle eingeplant', 'Uhrenmodul (DS3231) am I²C-Stecker oder Zeit über WLAN.') },
   { re: /wecker\w*|alarm\w*(?:\s+schl(?:agen|ägt))?|piepser\w*|piezo\w*/g, what: 'Signalton', check: c => sounder(c) || /wecker/.test(c.t) && has(c, 'lowside', 'highside') ? taken('Summer an einem Lastausgang') : open('kein Ausgang für einen Signalgeber', 'place_block "lowside" und einen aktiven Summer anschließen.') },
   { re: /hutschiene\w*/g, what: 'Hutschiene', check: () => open('Halter und Gehäusemaß sind nicht ausgelegt', 'Platinenmaß an das Hutschienengehäuse anpassen (set_outline), Klemmen an die langen Kanten.') },
-  { re: /wasserdicht\w*|wetterfest\w*|\bip\s?[56]\d\b|im freien|draußen|außenbereich\w*|outdoor/g, what: 'Einsatz draußen', check: () => open('Feuchteschutz ist Sache des Gehäuses', 'Dichtes Gehäuse und Schutzlack vorsehen, Temperaturbereich der Bauteile prüfen.') },
-  { re: /(?:potential|potenzial)frei\w*|galvanisch\w*\s+getrennt\w*|galvanische\s+trennung/g, what: 'Galvanische Trennung', check: c => has(c, 'relay') ? yes('Relaiskontakte auf der Platine') : c.req.extras?.includes('inputs') ? taken('nur die Eingänge haben Optokoppler – Abstände auf der Platine prüfen') : open('nicht vorgesehen', 'Ausgänge über externe Relais trennen; Bus: isolierten Transceiver setzen. ' + PART) },
+  { re: /wasserdicht\w*|wetterfest\w*|(?:spritz)?wasser-?(?:fest|geschützt|schutz)\w*|spritzwasser\w*|(?:feuchte|feuchtigkeits|staub)-?(?:fest|geschützt|schutz|dicht)\w*|\bip\s?[4-6]\d\b|im freien|draußen|außenbereich\w*|outdoor/g, what: 'Einsatz draußen', check: () => open('Feuchteschutz ist Sache des Gehäuses', 'Dichtes Gehäuse und Schutzlack vorsehen, Temperaturbereich der Bauteile prüfen.') },
+  { re: /(?:potential|potenzial)frei\w*|galvanisch\w*\s+getrennt\w*|galvanische\s+trennung/g, what: 'Galvanische Trennung', check: c => has(c, 'relay') && !/eing[aä]ng\w*|\bbus\b|\bcan\b|rs-?485/.test(c.t) ? yes('Relaiskontakte auf der Platine') : c.req.extras?.includes('inputs') && !has(c, 'di_feed') ? taken('nur die Eingänge haben Optokoppler – Abstände auf der Platine prüfen') : c.req.extras?.includes('inputs') ? open('die Eingänge haben Optokoppler, werden aber von der Platine gespeist', 'Eingänge aus einer eigenen, getrennten Quelle speisen und die gemeinsame Masse auftrennen.') : open('nicht vorgesehen', 'Ausgänge über externe Relais trennen; Bus: isolierten Transceiver setzen. ' + PART) },
   { re: /drehzahl\w*[^.;,]{0,18}(?:nach|abhängig|regel|steuer|einstell|(?:mit|über|per)(?=\s+(?:dem\s+|einem\s+)?(?:poti|dreh|handy)))\w*|(?:regel|steuer|einstell)\w*[^.;,]{0,18}drehzahl\w*/g, what: 'Drehzahl stellen', check: c => c.req.features.includes('motor') || c.req.pwm || has(c, 'fan4') ? taken('über PWM in der Firmware') : open('kein PWM-fähiger Ausgang vorgesehen', 'plan_design mit requirements pwm true.') },
   { re: /drehzahl\w*/g, what: 'Drehzahl', check: c => has(c, 'fan4') ? yes('Tacho am 4-poligen Lüfteranschluss') : c.req.features.includes('motor') || c.req.pwm ? taken('über PWM in der Firmware') : has(c, 'signal') ? yes('Signaleingang') : open('kein Eingang und kein Ausgang dafür', 'Signaleingang ergänzen (suggest_design, pick "signal").') },
   { re: /\bfliegen\b|flugfähig\w*|\bfliegt\b/g, what: 'Flugfähigkeit', check: () => open('Schub, Gewicht und Regelung kann BoardLab nicht nachweisen', 'Schub der Motoren gegen Gesamtgewicht rechnen (Richtwert: mindestens doppelter Schub), Firmware mit Lageregelung verwenden.') },
@@ -134,6 +147,7 @@ function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
   if (/^(?:m|meter)$/.test(u) && r.features.includes('load') && near(stripIn(r.summary)?.len, v)) return yes('Streifenlänge, für die Schätzung des Stroms')
   if (/^(?:m|meter)$/.test(u)) return open('Leitungslänge ist nicht berücksichtigt', 'Bei langen Leitungen Busschutz und Spannungsabfall prüfen (calc_trace).')
   if (/^(?:mah|ah)$/.test(u)) return taken('Akkukapazität – nur für die Laufzeitschätzung')
+  if (/^(?:°c|grad)$/.test(u) && has(c, 'ntc_in', 'env', 'i2c') && /regel|halten|hält|heiz|kühl|sollwert|thermostat|einschalt|ausschalt/.test(c.t)) return taken('Schalt- oder Sollwert, steht in der Firmware')
   if (/^(?:°c|grad)$/.test(u)) return open('Temperaturbereich wird nicht nachgewiesen', 'Temperaturbereich der Bauteile im Datenblatt prüfen, Wärmerechnung im BoardLab-Fenster.')
   if (/^(?:hz|khz|mhz|ghz)$/.test(u)) return r.extras?.includes('signal') ? taken('Signaleingang – Grenzfrequenz siehe Entscheidungen') : r.pwm ? taken('PWM-Frequenz stellt die Firmware ein') : open('Frequenz keiner Funktion zugeordnet', handFor(''))
   if (/^(?:s|sek\w*|min\w*|h|std|stunden?|tage?n?|wochen?|monate?n?|jahre?n?)$/.test(u)) return taken('Zeitangabe – Sache der Firmware bzw. der Laufzeitschätzung')
@@ -176,9 +190,10 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
   for (const k of CONCEPTS) for (const m of c.t.matchAll(k.re)) {
     const a = m.index!, b = a + m[0].length
     if (!free(a, b)) continue
+    if (k.loose && (negated(a) || !k.check(c, m[0]))) continue
     taken2.push([a, b])
     if (negated(a)) continue
-    const v = k.check(c)
+    const v = k.check(c, m[0])
     if (v) add({ what: k.what, ...v, ...(k.unknown && v.state === 'offen' ? { unknown: true } : {}) })
   }
   // genannte Steckerart gegen die gebaute
@@ -191,6 +206,8 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
   for (const m of c.t.matchAll(PARTS)) {
     const a = m.index!, b = a + m[0].length, w = m[0]
     if (!free(a, b) || negated(a) || known(w) || DEVICES.some(d => d.re.test(w))) continue
+    // Lichtfühler am Analogeingang: Die Speiseklemme und der Eingang sind da, der Teiler gehört dazu
+    if (/^(?:\bldr|fotodiode|photodiode|fototransistor|lichtsensor|helligkeitssensor)/.test(w) && has(c, 'ana_in')) { taken2.push([a, b]); add({ what: text.slice(a, b), ...taken('am Analogeingang gegen dessen Teiler, misst nur grob hell und dunkel; genauer mit einem Widerstand um 10 kΩ vom Eingang nach Masse') }); continue }
     // „Makro-Tastatur, 8 Taster": Die Taster sind die Tastatur
     if (/^(?:tastatur|tastenfeld|keypad)/.test(w) && has(c, 'button') && /tast(?:e|er|en)(?![a-zäöüß])|kn[oö]pf/.test(c.t)) { taken2.push([a, b]); add({ what: text.slice(a, b), ...yes(`${req.counts.button ?? 1} Taster`) }); continue }
     // „Eingänge für 5 Lichtschranken": Das Gerät hängt außen, der Anschluss dafür ist gebaut

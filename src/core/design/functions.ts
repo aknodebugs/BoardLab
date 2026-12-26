@@ -178,7 +178,7 @@ const SIDE = /^(?:Platinenmaß|Befestigungsl|Prüfpunkte|Beschriftung|Schutz geg
 /** genannte Ströme und Spannungen sperren schon als eigene Forderung (unmet) */
 const NUMBER = /^-?\d+(?:[.,]\d+)?\s*-?\s*(?:m?a|v|volt|ampere|mm|cm|m|meter|grad|°c|hz|khz|mhz|ohm|s|sek\w*|min\w*|h|stunden?|tagen?|tage|wochen?|jahre?)\b/i
 /** Satzteile, deren Fehlen die Platine nicht unbrauchbar macht */
-const SOFT_NEED = /^(?:Melde-LED|Controller für|Meldeweg|PWM|Bauform|Anzeige|Speicher|SD-Karte|Relais oder Eingang|geschalteter Ausgang)/
+const SOFT_NEED = /^(?:Nachweis|Melde-LED|Controller für|Meldeweg|PWM|Bauform|Anzeige|Speicher|SD-Karte|Relais oder Eingang|geschalteter Ausgang)/
 /** offener Punkt aus dem Satz → Art in der Liste: Dieselbe Lücke soll nicht zweimal dastehen */
 const SAME: [RegExp, RegExp][] = [[/schrittmotor/i, /^Schrittmotor/], [/potentiometer|analog|bodenfeucht/i, /^(?:Analogeingang|4–20-mA|NTC)/], [/4-polig/i, /^Anschluss für 4-pol/], [/^\d+ Taster/, /^Taster/], [/motortreiber/i, /^Motorausgang/], [/drehgeber/i, /^Drehgeber/], [/NTC/, /^NTC/], [/solar/i, /^Solar/], [/lora/i, /^LoRa/], [/not-?aus/i, /^Not-Aus/]]
 /** Hauptfunktionen, die fehlen. decided: Punkte, die der Nutzer ausdrücklich so entschieden hat */

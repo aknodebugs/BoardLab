@@ -5,6 +5,7 @@ import type { DesignPlan } from './plan'
 import { parseRequirements, type Requirements } from './requirements'
 import { controllerById } from './controllers'
 import { SAID, saidIn } from './said'
+import { PROPERTY, proven } from './safety'
 
 export type NoteAs = 'umgesetzt' | 'geht_nicht' | 'unwichtig'
 /** Zuordnung eines Eintrags: umgesetzt durch einen Baustein des Plans, nicht möglich oder ohne Bedeutung für die Platine */
@@ -39,7 +40,7 @@ schalten schaltet schalte geschaltet schaltbar einschalten ausschalten einschalt
 zieht ziehen gezogen verträgt vertragen aushalten hält halten maximalstrom dauerstrom nennstrom anlaufstrom spitzenstrom
 guten machbar regeln regelt ergebnis ergebnisse als deko dekoration anhand möglichkeit abend schönen schönes baut erzeugen erzeugt messwert messwerte wled esphome tasmota meter metern tag grüß grüße mini fragen fragt zahl zahlen problem probleme problemen
 misst messen gemessen miss vorhanden dran steuerbar angehen angeht fuer ueber hausen dahin daheim
-liest lesen mitlesen gelesen erkennen erkennt erkannt wirklich tatsächlich
+liest lesen mitlesen gelesen erkennen erkennt erkannt wirklich tatsächlich störung störungen
 dazu außerdem ebenfalls zb usw etc evtl ggf inkl inklusive samt eigentlich nämlich überhaupt halbwegs mindest soviel`)
 /** Eigenschaften mit möglicher technischer Bedeutung, die BoardLab nicht prüft: stehen sichtbar bei den Annahmen */
 const SOFT = words('anlöten lötpads smd tht löten bestückt robust robuste zuverlässig zuverlässige unabhängig unabhängige unabhängigen getrennt getrennte getrennten separat separate reserve ständig dauernd dauerhaft schnell schnelle langsam sicher sichere doppelt fertiger bestellen')
@@ -52,8 +53,10 @@ const F = (c: C, ...f: string[]) => f.some(x => (c.req.features as string[]).inc
 const radio = (c: C) => F(c, 'wifi') || !!controllerById(c.req.mcu)?.radio
 const out = (c: C) => F(c, 'load')
 /** Bekannte Bedeutungen mit Beleg am Plan. ok = der Plan enthält etwas, das es leistet; sonst steht der Satzteil mit needs in der Liste. */
-interface Rule { re: RegExp; needs: string; ok: (c: C) => boolean }
+interface Rule { re: RegExp; needs: string; ok: (c: C, word: string) => boolean }
 const RULES: Rule[] = [
+  // Eigenschaften mit Sicherheitsbezug zuerst, sonst hielte „Überhitzungsschutz" ein Fühler für erfüllt
+  { re: PROPERTY, needs: 'Nachweis am fertigen Gerät oder das passende Schutzbauteil', ok: (c, w) => proven(w, re => block(c, re), id => F(c, id)) },
   { re: /(?:wie ?viel|welchen|wieviel) strom[^.;]{0,60}?(?:zieht|braucht|verbraucht|fließt|nimmt)|strom-?\s?(?:verbrauch|aufnahme|messung|sensor|mess)\w*|stromverbrauch\w*|strom[^.;,]{0,20}(?:mess|überwach|anzeig|protokoll)\w*|(?:mess|überwach|anzeig)\w*[^.;,]{0,20}\bstrom\b|energieverbrauch\w*|leistungsmess\w*/, needs: 'Strommessung in der Versorgung (extras isense)', ok: c => F(c, 'isense') },
   { re: /spannung[^.;,]{0,16}(?:mess|überwach|anzeig)\w*|(?:akku|batterie)(?:stand|spannung|anzeige|warnung)\w*|unterspannung\w*/, needs: 'Spannungsmessung (extras vsense)', ok: c => F(c, 'vsense', 'isense') },
   { re: /warm-?wei(?:ß|ss)\w*|kalt-?wei(?:ß|ss)\w*/, needs: '', ok: () => true },
@@ -62,9 +65,10 @@ const RULES: Rule[] = [
   { re: /drehzahl\w*|umdrehung\w*|durchfluss\w*|\bzähl(?:en?|t|er|impuls)\w*|\bimpulse?\b/, needs: 'Zähleingang (extras signal)', ok: c => F(c, 'signal', 'motor', 'fan4') || !!c.req.pwm },
   { re: /handy[^.;,]{0,12}(?:lädt|laden|auflad\w*)|ladestation\w*/, needs: 'Ladeausgang (fehlt im Baukasten)', ok: () => false },
   { re: /\bstart(?:en)?(?:-|\s+und\s+|\s*\/\s*)stopp?(?:en)?(?=[\s-]*(?:tast|kn(?:o|ö)pf|schalt))/, needs: 'zwei Taster (extras button, counts.button 2)', ok: c => (c.req.counts.button ?? 0) + (c.req.counts.input ?? 0) >= 2 },
-  { re: /strom(?:los|frei)\w*|spannungs(?:los|frei)\w*/, needs: 'schaltbarer Ausgang oder Not-Aus (features load, motor oder extras estop)', ok: c => F(c, 'estop', 'load', 'motor') },
   { re: /\bma[ck]ro\w*/, needs: 'Taster (extras button)', ok: c => F(c, 'button') },
   { re: /\brasp?berr?y\b/, needs: 'Raspberry Pi Pico (mcu pico)', ok: c => c.req.mcu.startsWith('pico') || /raspberry pi/i.test(c.plan.blocks.map(b => b.block.title).join()) },
+  // Bauart des Ventils, keine Forderung an die Platine
+  { re: /stromlos\s+(?:geschlossen|offen|zu|auf|geöffnet)\w*/, needs: 'Lastausgang (features load)', ok: out },
   { re: /lüftersteuer\w*|lüfterregel\w*/, needs: 'Lüfterausgang (features load oder extras fan4)', ok: c => F(c, 'load', 'fan4', 'motor') },
   { re: /\bpwm\b/, needs: 'PWM-fähiger Ausgang (requirements pwm true)', ok: c => !!c.req.pwm || F(c, 'fan4', 'motor') },
   { re: /farbtemperatur\w*|farbwechsel\w*|farbe\w*[^.;,]{0,12}(?:änder|wechsel|einstell|wähl)\w*/, needs: 'getrennte Kanäle je Lichtfarbe oder adressierbare LEDs (extras pixel)', ok: c => F(c, 'pixel') },
@@ -79,8 +83,8 @@ const RULES: Rule[] = [
   { re: /blink\w*|leuchtet|aufleucht\w*|\blämpchen\w*|kontrolllampe\w*|kontrollleuchte\w*|statusanzeige\w*|\blicht zeigt/, needs: 'Melde-LED (features led, counts.led)', ok: c => F(c, 'led', 'pixel') },
   { re: /\banzeig(?:en|t|e|er)\b|angezeigt|ablesen|display\w*|bildschirm\w*|\bzeigt\b|\bsehen\b/, needs: 'Anzeige: OLED (extras oled), LED oder Handy (features wifi)', ok: c => F(c, 'oled', 'wifi', 'led') },
   { re: /(?:fenster|tür|tor|klappe|deckel|schublade|luke)\w*[^.;,]{0,14}(?:offen|auf ist|zu ist|geöffnet|geschlossen|aufgeht|aufgemacht|steht auf)|offenes? (?:fenster|tür|tor)|reed\w*|magnetkontakt\w*|türkontakt\w*|fensterkontakt\w*|endschalter\w*|endlage\w*/, needs: 'Eingang für einen Kontakt (extras inputs, counts.input)', ok: c => F(c, 'inputs') },
-  { re: /füllstand\w*|wasserstand\w*|pegel\b|schwimmer\w*|überl(?:auf|äuft)\w*|(?:tank|zisterne|tonne|behälter)\w*[^.;,]{0,10}(?:voll|leer)|(?:voll|leer) (?:ist|wird)|wassermelder\w*|\bleck(?!er)\w*/, needs: 'Eingang für Schwimmer oder Fühler (extras inputs)', ok: c => F(c, 'inputs') },
-  { re: /\bdunkel\w*|\bhell (?:ist|wird)|dämmer\w*|helligkeit\w*|lichtstärke\w*|sonnenauf\w*|sonnenunter\w*/, needs: 'Lichtsensor (fehlt im Baukasten, zum Beispiel Modul am I²C-Stecker)', ok: c => /dimm|einstell|regel/.test(c.t) && !!c.req.pwm },
+  { re: /füllstand\w*|wasserstand\w*|pegel\b|schwimmer\w*|überl(?:auf|äuft)\w*|(?:tank|zisterne|tonne|behälter)\w*[^.;,]{0,10}(?:voll|leer)|(?:voll|leer) (?:ist|wird)|wassermelder\w*|\bleck(?!er)\w*/, needs: 'Eingang für Schwimmer oder Fühler (extras inputs oder ana_in)', ok: c => F(c, 'inputs', 'ana_in') },
+  { re: /\bdunkel\w*|\bhell (?:ist|wird)|dämmer\w*|helligkeit\w*|lichtstärke\w*|sonnenauf\w*|sonnenunter\w*/, needs: 'Lichtsensor (fehlt im Baukasten, zum Beispiel Modul am I²C-Stecker)', ok: c => /dimm|einstell|regel/.test(c.t) && !!c.req.pwm || F(c, 'ana_in') && /\bldr\b|foto|photo|licht(?:sensor|fühler)|helligkeit|dämmer/.test(c.t) },
   { re: /\bbewegung(?:en|smelder\w*)?\b|\bbewegt sich\b|vorbeigeh\w*|jemand (?:kommt|vorbei|da|vor|steht)|anwesen\w*|einbr[iu]ch\w*|\bbetritt\b/, needs: 'Bewegungsmelder an einem Eingang (extras inputs)', ok: c => F(c, 'inputs', 'imu') },
   { re: /erschütter\w*|\bvibr\w*|neigung\w*|schräg\w*|umkipp\w*|umfäll\w*|beschleunig\w*|lagesensor\w*|bewegungssensor\w*/, needs: 'Lagesensor (extras imu)', ok: c => F(c, 'imu') },
   { re: /(?<![a-zäöü])(?:led-?\s?)?(?:streifen|strips?|stripes?|bänder|band)\b|(?<![a-zäöü])(?:\d+\s+)?leds?\b/, needs: 'LED-Ausgang (extras pixel, features load oder led)', ok: c => F(c, 'pixel', 'load', 'led') },
@@ -154,7 +158,7 @@ export function unheard(text: string, req: Requirements, plan: DesignPlan, answe
     let a = m.index!; const b = a + m[0].length
     while (a > 0 && /[a-zäöüß0-9]/.test(t[a - 1]) && /[a-zäöüß]/.test(t[a])) a--
     if (hit(used, a, b)) continue
-    if (negated(a) || r.ok(c)) used.push([a, b]); else { used.push([a, b]); miss.push({ a, b, needs: r.needs }) }
+    if (negated(a) || r.ok(c, t.slice(a, b))) used.push([a, b]); else { used.push([a, b]); miss.push({ a, b, needs: r.needs }) }
   }
   for (const m of text.matchAll(/[A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß0-9]*(?:-[A-Za-zÄÖÜäöüß0-9]+)*/g)) {
     const a = m.index!, b = a + m[0].length, w = m[0].toLowerCase()
@@ -227,6 +231,7 @@ export function settle(open: readonly Unheard[], notes: readonly WishNote[], pla
   for (const u of open) {
     const q = flat(u.quote), n = notes.find(x => flat(x.quote) === q) ?? notes.find(x => { const y = flat(x.quote); return y.length >= 4 && (q.includes(y) || y.includes(q)) })
     if (!n) { left.push(u); continue }
+    if (u.needs?.startsWith('Nachweis')) { left.push({ ...u, rejected: 'Eigenschaft mit Sicherheitsbezug: entscheidet der Nutzer mit Begründung (accept_warning)' }); continue }
     const b = n.as === 'umgesetzt' ? plan.blocks.find(b => b.block.id === n.block || b.block.title === n.block) : undefined
     if (n.as === 'umgesetzt' && !b) left.push({ ...u, rejected: `Baustein „${n.block}" ist nicht im Plan` })
     else if (b && u.needs && BASE.test(b.block.id)) left.push({ ...u, rejected: `„${b.block.title}" leistet das nicht, nötig: ${u.needs}` })
