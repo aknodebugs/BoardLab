@@ -4,7 +4,7 @@
 // Verbesserungsrunden (Phase 7) auch kleine Fortschritte sehen und den besseren Stand behalten.
 // Punkte gibt es nur für Geprüftes: Was nicht zu prüfen war oder abbrach, zählt 0 und steht in `coverage` – nie als
 // geschenkte Punkte. Eine verletzte Sperre halbiert die Gesamtzahl, damit die Zahl allein nie gut aussieht.
-import { wishDeviations } from './built'
+import { isSoft, wishDeviations } from './built'
 /** Titel der Sperre für fehlende Hauptfunktionen; das Urteil (release.ts) macht daraus einen Satz */
 export const MAIN_GATE = 'Alle Hauptfunktionen gebaut'
 import { isPin, type Board } from '../model'
@@ -200,7 +200,7 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   }
 
   // Ist gebaut, was gewünscht war? An der Platine gezählt, nicht am Plan (nur bei Platinen aus einem Wunsch)
-  const wrong = wishDeviations(board)
+  const wrong = wishDeviations(board)?.filter(w => !isSoft(w))
   if (wrong) {
     const lack = wrong.filter(w => w.key === 'missing'), other = wrong.filter(w => w.key !== 'missing')
     if (lack.length) gates.push({ ok: false, title: MAIN_GATE, detail: list(lack.map(w => w.text.replace(/^Es fehlt: /, '')), 6) })

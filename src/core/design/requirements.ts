@@ -3,6 +3,7 @@
 // danach coerceRequirements) oder der Stichwort-Parser hier als Rückfall – kleine lokale Modelle liefern nicht immer
 // sauberes JSON. Was nicht sicher erkannt ist, fragt der Ablauf über openQuestions nach, statt still zu raten.
 
+import { ntcIn } from './fnValues'
 import { pixelByVolts, stripIn } from './pixels'
 import { availableControllers, availableText, controllerById, controllerFromValue, controllerShort, controllerSpec, COUNTED_PART, DEFAULT_MCU, findController, isAvailable, MCU_IDS, MCU_NONE as NO_MCU, PICO_2_WHAT } from './controllers'
 import { REV_PARALLEL, revpolMaxAmps } from './entry'
@@ -83,6 +84,9 @@ export interface Requirements {
   /** Treibermodul am Steckplatz und Strom je Phase (A) */
   stepperType?: StepperType
   stepperCurrent?: number
+  /** genannter Fühler an den NTC-Eingängen: Widerstand bei 25 °C (Ohm) und B-Wert (K) */
+  ntcOhm?: number
+  ntcBeta?: number
   /** Strom des adressierbaren LED-Streifens bei 5 V (A), wenn der Auftrag ihn nennt */
   pixelCurrent?: number
   board: { w?: number; h?: number; layers?: 2 | 4; /** Befestigungslöcher; n = 0: ausdrücklich keine */ holes?: HoleWish; /** Platine ist der Rahmen einer Drohne: Durchmesser der Motoren in mm */ frame?: { motor: number; /** nicht vom Nutzer genannt */ guessed?: boolean } }
@@ -470,7 +474,7 @@ const MISSING: [string, string][] = [
   ['\\bbldc\\b|brushless|bürstenlos|\\besc\\b|(?:3|drei)[- ]?phasen(?![^.;]{0,60}(?:schütz|schuetz|drehstrom|400\\s*v))', 'Bürstenlose Motoren (BLDC/ESC): Ein Drei-Phasen-Treiber fehlt im Baukasten noch.'],
   // „Verstärker" allein ist kein Audio (einen Vorverstärker für Messsignale gibt es) – nur mit Lautsprecher, Audio, Endstufe
   ['lautsprecher|\\bspeakers?\\b|\\baudio\\w*|class[- ]?d\\b|endstufe|(?:nf|audio|kopfhörer|musik|lautsprecher|hifi)[- ]?verstärker|(?:verstärker|amplifier)\\s+(?:für|for)\\s+(?:musik|music|lautsprecher|boxen|kopfhörer)|\\bboxen\\b', 'Audio: Ein Verstärker für Lautsprecher fehlt im Baukasten noch.'],
-  ['kamera|\\bcamera\\b', 'Kamera: Ein Kameraanschluss fehlt im Baukasten noch.'],
+  ['kamera(?!-?\\s?(?:slider|schlitten|schiene|dolly|stativ|halter|arm|wagen|kran|fahrt))|\\bcamera\\b', 'Kamera: Ein Kameraanschluss fehlt im Baukasten noch.'],
   ['\\bdisplay\\b|7-?segment\\w*|siebensegment\\w*|\\blcd\\b|\\btft\\b|bildschirm|touchscreen', 'Display: Dieser Displayanschluss fehlt im Baukasten noch – es gibt den Anschluss für ein OLED 0,96 Zoll mit I²C.'],
   // Analogeingänge gibt es (io.ts, ana_in); Ausgänge und Stromschleifen nicht
   ['analog\\w*[\\s-]*(?:ausg[aä]ng\\w*|outputs?)|(?<![\\d.,])[04]\\s*-\\s*20\\s*-?\\s*ma(?![a-zäöüß])|0\\s*-\\s*10\\s*-?\\s*v[\\s-]*ausg[aä]ng\\w*', 'Analoge Ausgänge und Stromschleifen (0–10 V aus, 4–20 mA): Wandler, Bürde und Schutz dafür fehlen im Baukasten noch.'],
@@ -555,6 +559,8 @@ export function sensorWishes(text: string): { bus: boolean; input: boolean } {
 /** Stichwort eines „fehlt im Baukasten"-Satzes: der Teil vor dem Doppelpunkt („SD-Karte"), ohne Klammerzusatz. */
 export const missingLabel = (m: string): string => (m.split(':')[0] ?? m).replace(/\s*\(.*$/, '').trim().slice(0, 60) || m.slice(0, 60)
 
+/** „Drucksensor mit 0–10 V Ausgang": Der Ausgang gehört dem Sensor, er ist kein Schaltausgang der Platine. Im Satz gesucht, im Rest geschwärzt */
+const noSensorOut = (t0: string, rest: string) => { let r = rest; for (const m of t0.matchAll(/(?:sensor|geber|fühler|messumformer)\w*\s+mit\s+(?:(?!schalt|leistungs)[^.;,]){0,24}?(ausg[aä]ng\w*)/g)) { const e = m.index! + m[0].length; r = r.slice(0, e - m[1].length) + ' '.repeat(m[1].length) + r.slice(e) } return r }
 /**
  * Wörter, in denen ein Laststichwort nur steckt: „Tageslicht", „Pflicht", „geschützt", „schützen" (Zeitwort – „2 Schützen" sind
  * Schütze), „Heizungskeller", „Wärmepumpenraum" und „leuchten" als Zeitwort („die LEDs sollen leuchten").
@@ -652,7 +658,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // Tippfehler in Fachwörtern vorab geradeziehen; der Satz des Nutzers bleibt als summary unverändert
   // Pufferbatterie der Uhr gleich lang ausblenden (die Stellen in raw und t müssen zueinander passen, siehe CAN)
   // „netzteil 5v,60 pro meter,10m": Komma ohne Leerzeichen ist eine Aufzählung, keine Kommazahl
-  const typed = fixTypos(text.trim()).text.replace(/([a-zäöüß%)]),(?=\d)/gi, '$1, '), raw = plainUnits(countOrder(typed)), t0 = raw.toLowerCase().replace(BACKUP_CELL, m => ' '.repeat(m.length)), io = readIo(t0, present), t = io.rest
+  const typed = fixTypos(text.trim()).text.replace(/([a-zäöüß%)]),(?=\d)/gi, '$1, '), raw = plainUnits(countOrder(typed)), t0 = raw.toLowerCase().replace(BACKUP_CELL, m => ' '.repeat(m.length)), io = readIo(t0, present), t = noSensorOut(t0, io.rest)
   const r = defaultRequirements(text.trim())
   const known = new Set<string>()
   const f = new Set<Feature>()
@@ -1030,6 +1036,9 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   if (io.anaRange) r.anaRange = io.anaRange
   if (io.stepperType) r.stepperType = io.stepperType
   if (io.stepperCurrent) r.stepperCurrent = io.stepperCurrent
+  if (x.has('ana_in') && !r.anaRange) { const m = /(?:signal\w*|analog\w*|sensor\w*|poti\w*)[^.;,]{0,30}\bbis\s+(5|10)\s*-?\s*v(?![a-zäöüß])/.exec(t0); if (m) { r.anaRange = Number(m[1]) as AnaRange; known.add('anaRange') } }
+  if (x.has('stepper') && !r.stepperCurrent) { const m = /(?<!\d|\d[.,])(\d+(?:[.,]\d+)?)\s*(m?)a\s*(?:pro|je|\/)\s*(?:phase|strang|spule)/.exec(t0); if (m) { r.stepperCurrent = r2(num(m[1]) / (m[2] ? 1000 : 1)); known.add('stepperCurrent') } }
+  if (x.has('ntc_in')) { const p = ntcIn(t0); if (p.ohm) r.ntcOhm = p.ohm; if (p.beta) r.ntcBeta = p.beta }
   // Sensoren, Anzeige, Speicherkarte und LED-Streifen aus dem Baukasten
   for (const [k, re] of BUILT) if (present(t, re)) x.add(k)
   if (pixels) x.add('pixel')
@@ -1746,6 +1755,9 @@ export function coerceRequirements(raw: unknown, fallback: Requirements, opt: { 
   if (ar === 3.3 || ar === 5 || ar === 10) out.anaRange = ar
   if (st in STEPPERS) out.stepperType = st as StepperType
   if (sc !== undefined && sc > 0) out.stepperCurrent = sc
+  const no = asNum(o.ntcOhm) ?? fb.ntcOhm, nb = asNum(o.ntcBeta) ?? fb.ntcBeta
+  if (no !== undefined && no >= 100) out.ntcOhm = no
+  if (nb !== undefined && nb >= 1000) out.ntcBeta = nb
   if (cb !== undefined) out.counts.button = clamp(Math.round(cb), 0, BUTTON_MAX); else if (fb.counts.button !== undefined) out.counts.button = fb.counts.button
   const todo = Array.isArray(o.todo) ? o.todo.filter((v): v is string => typeof v === 'string' && !!v.trim()).map(v => v.trim().slice(0, 300)).slice(0, 12) : fb.todo
   if (todo?.length) out.todo = todo

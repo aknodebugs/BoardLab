@@ -39,6 +39,7 @@ schalten schaltet schalte geschaltet schaltbar einschalten ausschalten einschalt
 zieht ziehen gezogen verträgt vertragen aushalten hält halten maximalstrom dauerstrom nennstrom anlaufstrom spitzenstrom
 guten machbar regeln regelt ergebnis ergebnisse als deko dekoration anhand möglichkeit abend schönen schönes baut erzeugen erzeugt messwert messwerte wled esphome tasmota meter metern tag grüß grüße mini fragen fragt zahl zahlen problem probleme problemen
 misst messen gemessen miss vorhanden dran steuerbar angehen angeht fuer ueber hausen dahin daheim
+liest lesen mitlesen gelesen erkennen erkennt erkannt wirklich tatsächlich
 dazu außerdem ebenfalls zb usw etc evtl ggf inkl inklusive samt eigentlich nämlich überhaupt halbwegs mindest soviel`)
 /** Eigenschaften mit möglicher technischer Bedeutung, die BoardLab nicht prüft: stehen sichtbar bei den Annahmen */
 const SOFT = words('anlöten lötpads smd tht löten bestückt robust robuste zuverlässig zuverlässige unabhängig unabhängige unabhängigen getrennt getrennte getrennten separat separate reserve ständig dauernd dauerhaft schnell schnelle langsam sicher sichere doppelt fertiger bestellen')
@@ -56,15 +57,18 @@ const RULES: Rule[] = [
   { re: /(?:wie ?viel|welchen|wieviel) strom[^.;]{0,60}?(?:zieht|braucht|verbraucht|fließt|nimmt)|strom-?\s?(?:verbrauch|aufnahme|messung|sensor|mess)\w*|stromverbrauch\w*|strom[^.;,]{0,20}(?:mess|überwach|anzeig|protokoll)\w*|(?:mess|überwach|anzeig)\w*[^.;,]{0,20}\bstrom\b|energieverbrauch\w*|leistungsmess\w*/, needs: 'Strommessung in der Versorgung (extras isense)', ok: c => F(c, 'isense') },
   { re: /spannung[^.;,]{0,16}(?:mess|überwach|anzeig)\w*|(?:akku|batterie)(?:stand|spannung|anzeige|warnung)\w*|unterspannung\w*/, needs: 'Spannungsmessung (extras vsense)', ok: c => F(c, 'vsense', 'isense') },
   { re: /warm-?wei(?:ß|ss)\w*|kalt-?wei(?:ß|ss)\w*/, needs: '', ok: () => true },
-  { re: /drehzahl\w*[^.;,]{0,18}(?:nach|abhängig|regel|steuer|einstell|änder)\w*|(?:regel|steuer|einstell)\w*[^.;,]{0,18}(?:drehzahl|geschwindigkeit)\w*|dimm\w*|helligkeit\w*[^.;,]{0,14}(?:einstell|regel|steuer|änder)\w*|stufenlos\w*/, needs: 'PWM-fähiger Ausgang (requirements pwm true)', ok: c => !!c.req.pwm || F(c, 'motor', 'pixel') },
-  { re: /\b(?:leiser?|lauter)\s+(?:werden|wird|laufen|läuft|drehen|sein|ist)\b/, needs: 'PWM-fähiger Ausgang (requirements pwm true)', ok: c => !!c.req.pwm || F(c, 'motor') },
-  { re: /drehzahl\w*|umdrehung\w*|durchfluss\w*|\bzähl(?:en?|t|er|impuls)\w*|\bimpulse?\b/, needs: 'Zähleingang (extras signal)', ok: c => F(c, 'signal', 'motor') || !!c.req.pwm },
+  { re: /drehzahl\w*[^.;,]{0,18}(?:nach|abhängig|regel|steuer|einstell|änder)\w*|(?:regel|steuer|einstell)\w*[^.;,]{0,18}(?:drehzahl|geschwindigkeit)\w*|dimm\w*|helligkeit\w*[^.;,]{0,14}(?:einstell|regel|steuer|änder)\w*|stufenlos\w*/, needs: 'PWM-fähiger Ausgang (requirements pwm true)', ok: c => !!c.req.pwm || F(c, 'fan4', 'motor', 'pixel') },
+  { re: /\b(?:leiser?|lauter)\s+(?:werden|wird|laufen|läuft|drehen|sein|ist)\b/, needs: 'PWM-fähiger Ausgang (requirements pwm true)', ok: c => !!c.req.pwm || F(c, 'fan4', 'motor') },
+  { re: /drehzahl\w*|umdrehung\w*|durchfluss\w*|\bzähl(?:en?|t|er|impuls)\w*|\bimpulse?\b/, needs: 'Zähleingang (extras signal)', ok: c => F(c, 'signal', 'motor', 'fan4') || !!c.req.pwm },
   { re: /handy[^.;,]{0,12}(?:lädt|laden|auflad\w*)|ladestation\w*/, needs: 'Ladeausgang (fehlt im Baukasten)', ok: () => false },
-  { re: /\bpwm\b/, needs: 'PWM-fähiger Ausgang (requirements pwm true)', ok: c => !!c.req.pwm || F(c, 'motor') },
+  { re: /\bstart(?:en)?(?:-|\s+und\s+|\s*\/\s*)stopp?(?:en)?(?=[\s-]*(?:tast|kn(?:o|ö)pf|schalt))/, needs: 'zwei Taster (extras button, counts.button 2)', ok: c => (c.req.counts.button ?? 0) + (c.req.counts.input ?? 0) >= 2 },
+  { re: /strom(?:los|frei)\w*|spannungs(?:los|frei)\w*/, needs: 'schaltbarer Ausgang oder Not-Aus (features load, motor oder extras estop)', ok: c => F(c, 'estop', 'load', 'motor') },
+  { re: /lüftersteuer\w*|lüfterregel\w*/, needs: 'Lüfterausgang (features load oder extras fan4)', ok: c => F(c, 'load', 'fan4', 'motor') },
+  { re: /\bpwm\b/, needs: 'PWM-fähiger Ausgang (requirements pwm true)', ok: c => !!c.req.pwm || F(c, 'fan4', 'motor') },
   { re: /farbtemperatur\w*|farbwechsel\w*|farbe\w*[^.;,]{0,12}(?:änder|wechsel|einstell|wähl)\w*/, needs: 'getrennte Kanäle je Lichtfarbe oder adressierbare LEDs (extras pixel)', ok: c => F(c, 'pixel') },
   { re: /\bkontakte?\b/, needs: 'Relais oder Eingang', ok: c => F(c, 'inputs') || c.req.relayAmps !== undefined },
   { re: /(?<![a-zäöü])(?:an|aus|ein|ab)(?:zu)?(?:geh|schalt|mach)\w*|(?<![a-zäöü])(?:an|aus|ein|ab)ge(?:gangen|schaltet|macht)\b/, needs: 'geschalteter Ausgang (features load)', ok: c => out(c) || F(c, 'motor', 'pixel', 'led') },
-  { re: /temperatur\w*|(?:zu|wie|so|sehr|ob|wird|es)\s+(?:warm|kalt|heiß|kühl)\w*|(?:warm|kalt|heiß)\s+(?:wird|ist)|überhitz\w*|frost\w*|thermometer\w*|thermostat\w*|hitze\w*|abkühl\w*|erhitz\w*/, needs: 'Temperaturfühler (extras env auf der Platine oder features i2c für einen Fühler am Kabel)', ok: c => F(c, 'env', 'i2c') },
+  { re: /temperatur\w*|(?:zu|wie|so|sehr|ob|wird|es)\s+(?:warm|kalt|heiß|kühl)\w*|(?:warm|kalt|heiß)\s+(?:wird|ist)|überhitz\w*|frost\w*|thermometer\w*|thermostat\w*|hitze\w*|abkühl\w*|erhitz\w*/, needs: 'Temperaturfühler (extras env auf der Platine oder features i2c für einen Fühler am Kabel)', ok: c => F(c, 'env', 'i2c', 'ntc_in') },
   { re: /boden-?feuchte?\w*|(?:luft-?)?feuchte\w*|feuchtigkeit\w*|(?:zu|ist|wird)\s+(?:trocken|feucht|nass)\w*|trocken (?:ist|wird)|schimmel\w*/, needs: 'Feuchtefühler (extras env oder features i2c)', ok: c => F(c, 'env', 'i2c') },
   { re: /luftdruck\w*|wetterdaten|wetterstation\w*/, needs: 'Klimasensor (extras env)', ok: c => F(c, 'env', 'i2c') },
   { re: /luftqualität\w*|\bco2\w*|\bgas(?:sensor|melder|alarm|warn|leck)?\w{0,2}\b|(?<!b)rauch\w*|feinstaub\w*|\bph\b(?:-wert)?/, needs: 'passender Sensor, zum Beispiel als Modul am I²C-Stecker (features i2c)', ok: () => false },
@@ -79,7 +83,7 @@ const RULES: Rule[] = [
   { re: /erschütter\w*|\bvibr\w*|neigung\w*|schräg\w*|umkipp\w*|umfäll\w*|beschleunig\w*|lagesensor\w*|bewegungssensor\w*/, needs: 'Lagesensor (extras imu)', ok: c => F(c, 'imu') },
   { re: /(?<![a-zäöü])(?:led-?\s?)?(?:streifen|strips?|stripes?|bänder|band)\b|(?<![a-zäöü])(?:\d+\s+)?leds?\b/, needs: 'LED-Ausgang (extras pixel, features load oder led)', ok: c => F(c, 'pixel', 'load', 'led') },
   { re: /spannungsregler\w*|\bregler\b/, needs: 'Spannungsregler (rails)', ok: c => c.req.rails.length > 0 },
-  { re: /geschwindigkeit\w*[^.;,]{0,14}(?:einstell|regel|steuer|änder)\w*/, needs: 'PWM-fähiger Ausgang (requirements pwm true)', ok: c => !!c.req.pwm || F(c, 'motor') },
+  { re: /geschwindigkeit\w*[^.;,]{0,14}(?:einstell|regel|steuer|änder)\w*/, needs: 'PWM-fähiger Ausgang (requirements pwm true)', ok: c => !!c.req.pwm || F(c, 'fan4', 'motor') },
   { re: /entfernung\w*|abstand\w*|\bdistanz\w*|gewicht\w*|\bwieg(?:en|t)\b|\bwaage\w*|klatsch\w*|\bsprach\w*|geruch\w*|lautstärke\w*/, needs: 'passender Sensor (fehlt im Baukasten)', ok: () => false },
   { re: /whats-?app|telegram|push-?\w*|e-?mail\w*|\bsms\b|nachricht\w*|unterwegs|aus der ferne|fernzugriff|ferngesteuert|fernsteuer\w*|übers? (?:handy|internet|netz|wlan)\b|aufs handy|per (?:handy|app|wlan)|ins (?:netz|internet)\b(?:\s+stell\w*)?|im browser|webseite\w*|weboberfläche\w*|\bmqtt|fernbedien\w*|\b(?:ver)?schick(?:en|t|st)?\b|\bsende[nt]?\b|übertr[aä]g\w*|\bfunkt\b|home assistant|alexa|cloud/, needs: 'Funk (features wifi)', ok: radio },
   { re: /batterie\w*|akku\w*|\blipos?\b|kabellos\w*|netzunabhängig\w*|stromausf\w*|strom (?:aus)?f[aä]ll\w*(?: aus)?|\busv\b|\bmobil\w*/, needs: 'Akkuversorgung (power.source battery)', ok: c => c.req.power.source === 'battery' || c.req.power.source === 'dc' && c.answers.has('akku.art') || /\d\s?s\b|(?:akku|batterie)\w*\s+(?:mit\s+)?\d+\s?-?v|\d\s?-?v[\s-]{0,3}(?:li\S*\s?)?(?:akku|batterie)|blei\w*|\bagm\b|autobatterie|bordnetz|12-?\s?v-?\s?(?:akku|batterie)/.test(c.t) && c.req.power.source === 'dc' },
@@ -89,7 +93,7 @@ const RULES: Rule[] = [
   { re: /\b(?:micro-?)?sd[- ]?karten?\b|\bschreib(?:t|en)\b/, needs: 'SD-Karte (extras sd)', ok: c => F(c, 'sd') },
   { re: /speicher(?:n|t)\w*|aufzeichn\w*|aufgezeichnet|\blogg?(?:en|er|t|ging)?\b|daten-?logger\w*|protokollier\w*|\bmerken\b|\bverlauf\b|statistik\w*/, needs: 'Speicher: SD-Karte (extras sd) oder Netz (features wifi)', ok: c => F(c, 'sd', 'wifi') },
   { re: /\btaster?n?\b|\btasten\b|\bkn(?:opf|öpfe|öpfen)\b|\bdrücke?n?\b|\bdrückt\b|\bdrückt man\b|knopfdruck\w*|\bbutton\w*|wandschalter\w*|lichtschalter\w*|\bschaltern?\b/, needs: 'Taster (extras button) oder Eingang (extras inputs)', ok: c => F(c, 'button', 'inputs') },
-  { re: /bezahl\w*|kameras?\b|fotografier\w*|\bfotos?\b|\bvideos?\b|gesicht\w*|\bgps\b|standort\w*|\borten\b/, needs: 'fehlt im Baukasten', ok: () => false }
+  { re: /bezahl\w*|kameras?\b(?!-?\s?(?:slider|schlitten|schiene|dolly|stativ|halter|arm|wagen|kran|fahrt))|fotografier\w*|\bfotos?\b|\bvideos?\b|gesicht\w*|\bgps\b|standort\w*|\borten\b/, needs: 'fehlt im Baukasten', ok: () => false }
 ]
 /** Ein Lastausgang für den Tongeber: Er muss zu den Lasten dazugekommen sein, die sonst im Satz stehen */
 export function sounder(c: { t: string; req: Requirements; answers: ReadonlyMap<string, string> }): boolean {

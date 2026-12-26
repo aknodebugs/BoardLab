@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Board } from '@core/model'
 import { orderCheck, type OrderExtra, type PartInfo } from '@core/export/order'
 import { critique, type CritiqueItem } from '@core/quality/critique'
-import { boardRelease, wishOpen } from '@core/quality/verdict'
+import { boardRelease, riskOpen, wishOpen } from '@core/quality/verdict'
 import type { ReleaseState } from '@core/quality/release'
 
 /** Was die Bestellansicht zusätzlich weiß: Stückzahl, Bestand, geprüfte Dateien, nur blanke Platine */
@@ -16,6 +16,8 @@ export interface VerdictView {
   task: ReleaseState['task']; blockers: { title: string; detail: string }[]
   /** Abweichungen vom Wunsch, die sich im Fenster freigeben lassen */
   wish: string[]
+  /** Gefahren und nicht bestandene Proben, die sich mit Begründung hinnehmen lassen */
+  risks: string[]
   score: number | null; parts: { key: string; label: string; score: number | null; detail: string }[]; cappedBy?: string
   todo: string[]; confirm: string[]; notChecked: string[]
   items: CritiqueItem[]; rest: number
@@ -25,7 +27,7 @@ export function verdictView({ board, order: o, checks, current }: VerdictInput):
   const no = safeDrc(board).failed; if (no) throw new Error(no)
   const s = boardRelease(board, { qty: o.qty, order: orderCheck(board, o.parts, o.qty, { checks, current, files: o.files, assembly: o.assembly }) }), { items, rest } = critique(board, s)
   return {
-    verdict: s.verdict, text: s.text, task: s.task, blockers: s.blockers.map(g => ({ title: g.title, detail: g.detail })), wish: wishOpen(board),
+    verdict: s.verdict, text: s.text, task: s.task, blockers: s.blockers.map(g => ({ title: g.title, detail: g.detail })), wish: wishOpen(board), risks: riskOpen(board),
     score: s.layout.score, parts: s.layout.parts.map(p => ({ key: p.key, label: p.label, score: p.score, detail: p.detail })), ...(s.layout.cappedBy ? { cappedBy: s.layout.cappedBy } : {}),
     todo: s.todo, confirm: s.confirm, notChecked: s.notChecked, items, rest
   }

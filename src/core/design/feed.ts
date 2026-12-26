@@ -3,6 +3,7 @@
 // Steht im Satz ausdrücklich etwas anderes als in der Liste, wird gefragt und nichts still ersetzt.
 import { controllerById } from './controllers'
 import type { Fn, FnKind } from './functions'
+import { inText, near, ntcIn } from './fnValues'
 import type { Assumption, DesignQuestion } from './questions'
 import { applyAnswerEx, BUTTON_MAX, EXTRAS, INPUT_MAX, normalizeRequirements, type Extra, type Feature, type Requirements } from './requirements'
 
@@ -27,14 +28,7 @@ export function settleFns(fns: readonly Fn[], req: Requirements): Fn[] {
   return fns.map(f => { const k = kind(f); return k === f.kind ? f : { ...f, kind: k, ...(k === 'other' && !f.name ? { name: 'Sensor' } : {}) } })
 }
 
-const WORDS = ['', 'ein', 'zwei', 'drei', 'vier', 'fünf', 'sechs', 'sieben', 'acht', 'neun', 'zehn']
-/** Steht der Wert im Satz? Mit Einheit nur vor dieser Einheit, eine Anzahl nur ohne; „ein" ist meist ein Artikel und belegt nichts */
-const inText = (t: string, v: number, unit = ''): boolean => [...t.matchAll(/(?<!\d|\d[.,])(\d+(?:[.,]\d+)?)\s*-?\s*(m?a|v|volt|ampere|w|watt|mm|cm|m|meter|mah|%)?(?![a-zäöüß])/g)].some(m => {
-  const x = Number(m[1].replace(',', '.')) / (m[2] === 'ma' ? 1000 : 1)
-  return near(x, v) && (unit ? !!m[2]?.replace(/^m(?=a$)/, '').startsWith(unit) : !m[2])
-}) || !unit && v > 1 && (!!WORDS[v] && new RegExp(`(?<![a-zäöü])${WORDS[v]}(?![a-zäöü])`).test(t) || new RegExp(`(?<![\\d.,])${v}\\s*x?\\s*[a-zäöü]{3,}`).test(t))
 const de = (v: number) => String(Math.round(v * 100) / 100).replace('.', ',')
-const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.005, 0.02 * Math.max(a, b))
 export interface Fed { req: Requirements; known: string[]; /** Widersprüche zwischen Satz und Liste */ ask: DesignQuestion[]; assume: Assumption[]; notes: string[]; /** Fragen, die sich mit der Liste erübrigen */ skip: string[] }
 
 const COUNT_NAME: Record<string, string> = { load: 'Lastausgänge', motor: 'Motoren', led: 'Status-LEDs', button: 'Taster', input: 'Eingänge' }
@@ -50,10 +44,12 @@ export function feedFns(req: Requirements, known0: readonly string[], fns: reado
   })
   /** Wert übernehmen: Bestätigtes und Vermutetes ohne Frage, gegen eine ausdrückliche Angabe im Satz nur mit Frage */
   const take = (field: string, what: string, unit: string, cur: number | undefined, val: number | undefined, said: boolean, set: (v: number) => void) => {
-    if (val === undefined || decided.has(field)) return
+    if (val === undefined || decided.has(field) || key8(field)) return
     if (said && cur !== undefined && !near(cur, val)) { clash(field, what, `${de(cur)}${unit}`, `${de(val)}${unit}`, inText(t, val, unit.trim().toLowerCase())); return }
     set(val); k.add(field)
   }
+  /** „mit 4 bauen" auf die Frage nach 8 Tastern hat die Zahl schon entschieden */
+  const key8 = (field: string) => field === 'counts.button' && [...decided].some(d => /^exit\.fehlt\.\d+ Taster/.test(d))
   const top = (list: Fn[], key: 'amps' | 'volts') => list.some(f => f[key]) ? Math.max(...list.map(f => f[key] ?? 0)) : undefined
   const count = (key: 'load' | 'motor' | 'led' | 'button' | 'input', list: Fn[]) => {
     if (!list.length) return false
@@ -107,6 +103,15 @@ export function feedFns(req: Requirements, known0: readonly string[], fns: reado
     if (/_in$|^(?:fan4|encoder|stepper|loop420)$/.test(x) && r.extras!.includes(x as Extra) && !k.has('counts.' + x)) c[x] = Math.max(n, c[x] ?? 0)
   }
   if (of('current_sense').length && r.senseCurrent === undefined && !decided.has('senseCurrent')) { const a = top(of('current_sense'), 'amps'); if (a) { r.senseCurrent = a; k.add('senseCurrent') } }
+  // Messbereich, Phasenstrom, Modul und Fühlerwert: Was der Satz nennt, steht schon in r
+  const sig = top(of('analog'), 'volts')
+  if (sig && !k.has('anaRange') && !decided.has('anaRange')) { r.anaRange = sig <= 3.4 ? 3.3 : sig <= 5.1 ? 5 : 10; k.add('anaRange') }
+  const steps = of('stepper'), phase = top(steps, 'amps'), mod = /tmc\s?-?22\d\d|a4988|drv8825/i.exec(steps.map(f => f.name ?? '').join(' '))?.[0].toUpperCase()
+  if (phase && !k.has('stepperCurrent') && !decided.has('stepperCurrent')) { r.stepperCurrent = phase; k.add('stepperCurrent') }
+  if (mod && !k.has('stepperType') && !decided.has('stepperType')) { r.stepperType = mod.startsWith('TMC') ? 'TMC2209' : mod as 'A4988' | 'DRV8825'; k.add('stepperType') }
+  const probe = ntcIn(of('ntc').map(f => `NTC ${f.name ?? ''}`).join('; '))
+  if (probe.ohm && r.ntcOhm === undefined && !decided.has('ntcOhm')) r.ntcOhm = probe.ohm
+  if (probe.beta && r.ntcBeta === undefined && !decided.has('ntcBeta')) r.ntcBeta = probe.beta
   const air = of('climate')
   if (air.length && !r.features.includes('i2c') && !r.extras!.includes('env') && !r.extras!.includes('ntc_in' as Extra)) {
     const s = air.map(f => f.name ?? '').join(' ').toLowerCase()

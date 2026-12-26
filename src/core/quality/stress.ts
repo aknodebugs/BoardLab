@@ -47,6 +47,8 @@ export interface Probe {
   tight?: boolean
   /** steht schon als Befund der Entwurfsprüfung da */
   known?: boolean
+  /** Regel der Entwurfsprüfung dahinter, damit eine dortige Freigabe auch hier gilt */
+  rule?: string
 }
 export interface StressResult { probes: Probe[]; held: number; failed: number; open: number; assumptions: string[]; ms: number }
 export interface StressOptions { volts?: Map<number, NetVoltage>; lib?: PartLibrary; /** false: ohne Wärmerechnung */ thermal?: boolean; /** Umgebung in °C, Standard 40 */ ambient?: number }
@@ -189,7 +191,7 @@ function run(raw: Board, o: StressOptions): StressResult {
     for (const x of l) {
       const r = rules[x.rule]; if (!r || x.rule === 'cable-tvs' && x.what !== 'Überspannungsschutz an der Leitung' && /Leitungen/.test(x.what)) continue
       const over = x.value !== undefined && x.limit !== undefined ? x.dir === 'max' ? x.value > x.limit * 1.0005 : x.value < x.limit * 0.9995 : true, bad = (x.state === 'error' || x.state === 'warn') && over, tight = x.state === 'warn' && !over
-      add({ group: r[0], title: `${r[1]}: ${x.ref}`, state: x.state === 'unknown' ? 'nicht geprüft' : bad ? 'hält nicht' : 'hält', value: x.value, limit: x.limit, unit: x.unit, dir: x.dir, refs: x.refs, f: c.parts.find(f => f.ref === x.ref), how: [x.detail || limitTitle(x, [x.ref]), tight ? 'Die übliche Reserve fehlt.' : '', bad && x.todo ? `Abhilfe: ${x.todo}` : ''].filter(Boolean).join(' '), source: x.source, missing: x.state === 'unknown' ? x.inputs.filter(i => i.trust === 'fehlt').map(i => i.name).join(', ') || (x.missing ?? 'Angabe fehlt') : undefined, fault: r[2], known: true })
+      add({ group: r[0], title: `${r[1]}: ${x.ref}`, state: x.state === 'unknown' ? 'nicht geprüft' : bad ? 'hält nicht' : 'hält', value: x.value, limit: x.limit, unit: x.unit, dir: x.dir, refs: x.refs, f: c.parts.find(f => f.ref === x.ref), how: [x.detail || limitTitle(x, [x.ref]), tight ? 'Die übliche Reserve fehlt.' : '', bad && x.todo ? `Abhilfe: ${x.todo}` : ''].filter(Boolean).join(' '), source: x.source, missing: x.state === 'unknown' ? x.inputs.filter(i => i.trust === 'fehlt').map(i => i.name).join(', ') || (x.missing ?? 'Angabe fehlt') : undefined, fault: r[2], known: true, rule: x.rule })
       for (const i of x.inputs) if (i.trust === 'geschaetzt') assume.add(`${i.name}: ${i.value}`)
     }
   }

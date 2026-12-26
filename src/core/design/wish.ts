@@ -10,6 +10,7 @@ import type { DesignPlan } from './plan'
 import { builtFacts, relayPlanned } from './built'
 import { DEVICES, handFor, openFromAnswers, wantsFromAnswers } from './questions'
 import { stripIn } from './pixels'
+import { ntcGap, sourceNeed } from './functions'
 import { notesOf, settle, sounder, unheard, type Unheard } from './unheard'
 import type { Board } from '../model'
 
@@ -41,7 +42,7 @@ const CONCEPTS: Concept[] = [
   { re: /strom-?mess\w*|strom\s+messen|\bina\d{3}\w*|energiemess\w*|leistungsmess\w*|stromsensor\w*/g, what: 'Strommessung', check: c => has(c, 'isense') ? yes('Messwiderstand und Messbaustein in der Versorgung') : open('nicht vorgesehen (nur bei Versorgung über die Klemme)', 'INA219 mit Messwiderstand in die Plusleitung setzen und an SDA/SCL legen, oder ein fertiges INA219-Modul am I²C-Stecker verwenden.') },
   { re: /not-?\s?(?:aus|halt|stopp?)(?![a-zäöüß])|e-?stop\b|emergency[- ]stop|pilztaster\w*|not-?taster\w*/g, what: 'Not-Aus-Eingang', check: c => has(c, 'estop') ? yes('eigener Eingang') : open('fehlt im Baukasten', 'Der Not-Aus gehört in die Versorgung der Antriebe und muss sie ohne Firmware trennen (Schütz oder Sicherheitsrelais außen); zusätzlich ein Eingang als Meldung an den Controller.') },
   { re: /ohne\s+(?:zu\s+|eigene?s?\s+)?(?:programmier\w*|firmware|software|coden|code\b)|nichts\s+programmier\w*|nicht\s+programmier\w*/g, what: 'Betrieb ohne Programmieren', check: c => c.req.mcu === 'none' ? yes('kein Controller auf der Platine') : open('der Controller tut ohne eigene Firmware nichts', 'Schaltung ohne Controller planen (requirements mcu none) oder dem Nutzer sagen, dass eine Firmware aufgespielt werden muss.') },
-  { re: /(?:temperatur\w*\s+(?:mit|über|per)\s+(?:einem\s+)?)?(?:\bntc\b(?:[\s-]*\d+\s?k\w*)?|thermistor\w*|\bpt-?\s?1000?\b|kaltleiter\w*|heißleiter\w*)/g, what: 'NTC-Eingang', check: c => has(c, 'ntc_in') ? yes('Spannungsteiler am ADC-Pin') : open('fehlt im Baukasten', 'NTC mit 10 kΩ als Teiler zwischen 3,3 V und GND, 100 nF, an einen ADC-Pin. ' + PART) },
+  { re: /(?:temperatur\w*\s+(?:mit|über|per)\s+(?:einem\s+)?)?(?:\bntc\b(?:[\s-]*\d+\s?k\w*)?|thermistor\w*|\bpt-?\s?1000?\b|kaltleiter\w*|heißleiter\w*)/g, what: 'NTC-Eingang', check: c => { const g = ntcGap(c.plan, c.req.ntcOhm); return g ? open(g.what.replace(/^NTC-Eingang /, ''), g.how) : has(c, 'ntc_in') ? yes(`Spannungsteiler am ADC-Pin${c.req.ntcBeta ? `, B-Wert ${c.req.ntcBeta} in die Firmware eintragen` : ''}`) : open('fehlt im Baukasten', 'NTC mit 10 kΩ als Teiler zwischen 3,3 V und GND, 100 nF, an einen ADC-Pin. ' + PART) } },
   { re: /drehgeber\w*|encoder\w*|inkrementalgeber\w*/g, what: 'Drehgeber', check: c => has(c, 'encoder') ? yes('Eingänge A und B') : open('fehlt im Baukasten', 'Zwei Eingänge mit 10 kΩ Pull-up und 10 nF, dazu ein Tastereingang. ' + PART) },
   { re: /(?:pc-?)?lüfter\w*[^.;,]{0,14}(?:4|vier)[- ]?(?:pol|pin)\w*|(?:4|vier)[- ]?(?:pol|pin)\w*[^.;,]{0,14}lüfter\w*/g, what: '4-poliger Lüfteranschluss mit PWM und Tacho', check: c => has(c, 'fan4') ? yes() : open('fehlt im Baukasten; ein Lastausgang taktet nur die Versorgung', 'Vierpolige Stiftleiste: Masse, 12 V, Tacho mit Pull-up, PWM 25 kHz über Open-Drain. ' + PART) },
   { re: /zündung\w*|klemme\s?15|\bkl\.?\s?15\b/g, what: 'Zündungseingang', check: c => has(c, 'input') ? yes('über einen Schalteingang') : open('kein Eingang eingeplant', 'requirements extras inputs, counts.input 1: ein Eingang für 12-V-Signale.') },
@@ -53,8 +54,8 @@ const CONCEPTS: Concept[] = [
   { re: /hutschiene\w*/g, what: 'Hutschiene', check: () => open('Halter und Gehäusemaß sind nicht ausgelegt', 'Platinenmaß an das Hutschienengehäuse anpassen (set_outline), Klemmen an die langen Kanten.') },
   { re: /wasserdicht\w*|wetterfest\w*|\bip\s?[56]\d\b|im freien|draußen|außenbereich\w*|outdoor/g, what: 'Einsatz draußen', check: () => open('Feuchteschutz ist Sache des Gehäuses', 'Dichtes Gehäuse und Schutzlack vorsehen, Temperaturbereich der Bauteile prüfen.') },
   { re: /(?:potential|potenzial)frei\w*|galvanisch\w*\s+getrennt\w*|galvanische\s+trennung/g, what: 'Galvanische Trennung', check: c => has(c, 'relay') ? yes('Relaiskontakte auf der Platine') : c.req.extras?.includes('inputs') ? taken('nur die Eingänge haben Optokoppler – Abstände auf der Platine prüfen') : open('nicht vorgesehen', 'Ausgänge über externe Relais trennen; Bus: isolierten Transceiver setzen. ' + PART) },
-  { re: /drehzahl\w*[^.;,]{0,18}(?:nach|abhängig|regel|steuer|einstell|(?:mit|über|per)(?=\s+(?:dem\s+|einem\s+)?(?:poti|dreh|handy)))\w*|(?:regel|steuer|einstell)\w*[^.;,]{0,18}drehzahl\w*/g, what: 'Drehzahl stellen', check: c => c.req.features.includes('motor') || c.req.pwm ? taken('über PWM in der Firmware') : open('kein PWM-fähiger Ausgang vorgesehen', 'plan_design mit requirements pwm true.') },
-  { re: /drehzahl\w*/g, what: 'Drehzahl', check: c => c.req.features.includes('motor') || c.req.pwm ? taken('über PWM in der Firmware') : has(c, 'signal') ? yes('Signaleingang') : open('kein Eingang und kein Ausgang dafür', 'Signaleingang ergänzen (suggest_design, pick "signal").') },
+  { re: /drehzahl\w*[^.;,]{0,18}(?:nach|abhängig|regel|steuer|einstell|(?:mit|über|per)(?=\s+(?:dem\s+|einem\s+)?(?:poti|dreh|handy)))\w*|(?:regel|steuer|einstell)\w*[^.;,]{0,18}drehzahl\w*/g, what: 'Drehzahl stellen', check: c => c.req.features.includes('motor') || c.req.pwm || has(c, 'fan4') ? taken('über PWM in der Firmware') : open('kein PWM-fähiger Ausgang vorgesehen', 'plan_design mit requirements pwm true.') },
+  { re: /drehzahl\w*/g, what: 'Drehzahl', check: c => has(c, 'fan4') ? yes('Tacho am 4-poligen Lüfteranschluss') : c.req.features.includes('motor') || c.req.pwm ? taken('über PWM in der Firmware') : has(c, 'signal') ? yes('Signaleingang') : open('kein Eingang und kein Ausgang dafür', 'Signaleingang ergänzen (suggest_design, pick "signal").') },
   { re: /\bfliegen\b|flugfähig\w*|\bfliegt\b/g, what: 'Flugfähigkeit', check: () => open('Schub, Gewicht und Regelung kann BoardLab nicht nachweisen', 'Schub der Motoren gegen Gesamtgewicht rechnen (Richtwert: mindestens doppelter Schub), Firmware mit Lageregelung verwenden.') },
   { re: /\bservice-?life|laufzeit\w*|(?:\d+|ein(?:e|en)?|zwei|drei|halbes?)\s+(?:jahre?n?|monate?n?|wochen?|tage?n?)\b(?:\s+(?:laufen|halten|durchhalten|betrieb))?/g, what: 'Laufzeit', check: () => taken('nur geschätzt (runtime), am Muster messen') },
   { re: /garagentor\w*|torantrieb\w*|toröffner\w*|rolll?ad\w*|jalousie\w*|markise\w*|türöffner\w*|haustür\w*[^.;,]{0,20}öffn\w*/g, what: 'Antrieb ansteuern', check: c => has(c, ...MOTORS) ? yes('über Motortreiber') : has(c, 'relay') ? yes('über Relaiskontakt') : has(c, 'lowside', 'highside') ? yes('über Lastausgänge') : open('kein Ausgang eingeplant', 'place_block "lowside" ergänzen und ein externes Relais anschließen.') },
@@ -89,7 +90,7 @@ const FAMILIES: [RegExp, RegExp][] = [
   [/ir[lf]z?\d{2,4}\w*|ao3\d{3}\w*|si2302\w*|bss138|2n700\d/, /^(?:AO3|SQD|SUD|IRL|SI2)/i], [/ltv-?8\d\d\w*|pc817\w*|el817\w*|tlp\d{3}\w*/, /LTV|PC817|EL817|TLP/i]
 ]
 /** Bauteile, die der Baukasten nicht kennt und die sonst nur als „nicht ausgewertetes Wort" untergingen */
-const PARTS = /\b(?:(?:mems-?)?mikrofon\w*|mikro\b(?!-)|kamera\w*|lautsprecher\w*|tastenfeld\w*|tastatur\w*|keypad\w*|joystick\w*|schieberegler\w*|(?:dreh)?encoder\w*|drehgeber\w*|ultraschall\w*|lidar\w*|laser\w*|lichtschranke\w*|lichtsensor\w*|helligkeitssensor\w*|fotodiode\w*|photodiode\w*|fototransistor\w*|\bldr\b|bewegungsmelder\w*|\bpir\b|radarsensor\w*|gassensor\w*|co2-?sensor\w*|wägezelle\w*|dehnungsmess\w*|thermoelement\w*|pt100\w*|pt1000\w*|gps\w*|gsm\w*|lte-?modul\w*|simkarte\w*|sim-karte\w*|fingerabdruck\w*|infrarot\w*|vibrationsmotor\w*|elektromagnet\w*|solarzelle\w*|solarmodul\w*|knopfzelle\w*|eeprom\w*|summer\b|buzzer\w*)/g
+const PARTS = /\b(?:(?:mems-?)?mikrofon\w*|mikro\b(?!-)|kamera(?!-?\s?(?:slider|schlitten|schiene|dolly|stativ|halter|arm|wagen|kran|fahrt))\w*|lautsprecher\w*|tastenfeld\w*|tastatur\w*|keypad\w*|joystick\w*|schieberegler\w*|(?:dreh)?encoder\w*|drehgeber\w*|ultraschall\w*|lidar\w*|laser\w*|lichtschranke\w*|lichtsensor\w*|helligkeitssensor\w*|fotodiode\w*|photodiode\w*|fototransistor\w*|\bldr\b|bewegungsmelder\w*|\bpir\b|radarsensor\w*|gassensor\w*|co2-?sensor\w*|wägezelle\w*|dehnungsmess\w*|thermoelement\w*|pt100\w*|pt1000\w*|gps\w*|gsm\w*|lte-?modul\w*|simkarte\w*|sim-karte\w*|fingerabdruck\w*|infrarot\w*|vibrationsmotor\w*|elektromagnet\w*|solarzelle\w*|solarmodul\w*|knopfzelle\w*|eeprom\w*|summer\b|buzzer\w*)/g
 const num = (s: string) => parseFloat(s.replace(',', '.'))
 const near = (a: number | undefined, b: number, tol = 0.02) => a !== undefined && Math.abs(a - b) <= Math.max(1e-6, Math.abs(b) * tol)
 const EIN: Record<string, number> = { ein: 1, eine: 1, einen: 1, zwei: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10 }
@@ -104,6 +105,7 @@ function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
     if (v >= p.vMin * 0.98 && v <= p.vMax * 1.02 || near(nom, v, 0.03)) return yes('Eingangsspannung')
     if (r.rails.some(x => near(x, v, 0.02))) return yes('Versorgungsschiene')
     if (near(r.motorVoltage, v)) return c.plan.blocks.some(b => /^motor/.test(b.block.id)) ? yes('Motorspannung') : open('kein passender Motortreiber im Plan', 'Fertiges Motortreiber-Modul außen anschließen.')
+    if (near(r.anaRange, v) && has(c, 'ana_in')) return yes('Messbereich der Analogeingänge')
     if (near(r.loadVoltage, v)) return taken('Lastspannung – siehe Hinweise')
     if (/relais|kontakt/.test(around) && v <= 30 && has(c, 'relay')) return taken('Spannung am Relaiskontakt')
     return miss('V', 'keiner Versorgung zugeordnet', HAND)
@@ -121,7 +123,9 @@ function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
     if (near(r.pixelCurrent, a) && has(c, 'ledstrip')) return yes('Strom des LED-Streifens')
     if (near(r.senseCurrent, a) && r.extras?.includes('isense')) return a <= SENSE_MAX_A ? yes('Strom durch die Messung') : miss('A', `der Messwiderstand trägt ${SENSE_MAX_A} A`, 'Kleineren Messwiderstand mit mehr Leistung und stärkere Klemmen von Hand einsetzen.')
     if (r.features.includes('load') && r.counts.load > 1 && r.relayAmps === undefined && a < (r.loadCurrent ?? 0.5)) return yes(`Lastausgang, ausgelegt für ${String(r.loadCurrent ?? 0.5).replace('.', ',')} A`)
-    if (/sicherung|fuse|ladestrom|netzteil|versorgung/.test(around)) return taken('Angabe zur Versorgung – mit net_currents vergleichen')
+    if (/sicherung|fuse|ladestrom/.test(around)) return taken('Angabe zur Versorgung – mit net_currents vergleichen')
+    // „24 V 3 A Netzteil", „über USB-C 3A": Das liefert die Quelle; entscheidend ist, ob es reicht
+    if (/netzteil|versorgung|(?:über|per|via|aus|von|mit|strom)\s+(?:de[mr]\s+)?usb/.test(around)) { const need = sourceNeed(c.plan); return need > a * 1.02 ? open(`die Quelle liefert weniger als die gerechneten ${String(Math.round(need * 10) / 10).replace('.', ',')} A`, 'Stärkeres Netzteil nehmen oder Verbraucher begrenzen (net_currents).') : taken(`liefert die Quelle, gerechnet sind bis zu ${String(Math.round(need * 10) / 10).replace('.', ',')} A`) }
     return miss('A', 'keinem Ausgang und keiner Schiene zugeordnet', HAND)
   }
   if (/^(?:m?w|watt|kw)$/.test(u)) return r.features.includes('load') && r.loadCurrent && near(v / nom, r.loadCurrent, 0.15) ? yes('in Strom je Ausgang umgerechnet') : open('Leistung ist nirgends nachgewiesen', 'Strom = Leistung / Spannung rechnen und mit set_net_rules eintragen.')
@@ -133,6 +137,7 @@ function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
   if (/^(?:°c|grad)$/.test(u)) return open('Temperaturbereich wird nicht nachgewiesen', 'Temperaturbereich der Bauteile im Datenblatt prüfen, Wärmerechnung im BoardLab-Fenster.')
   if (/^(?:hz|khz|mhz|ghz)$/.test(u)) return r.extras?.includes('signal') ? taken('Signaleingang – Grenzfrequenz siehe Entscheidungen') : r.pwm ? taken('PWM-Frequenz stellt die Firmware ein') : open('Frequenz keiner Funktion zugeordnet', handFor(''))
   if (/^(?:s|sek\w*|min\w*|h|std|stunden?|tage?n?|wochen?|monate?n?|jahre?n?)$/.test(u)) return taken('Zeitangabe – Sache der Firmware bzw. der Laufzeitschätzung')
+  if (/^(?:ohm|ω)$/.test(u)) { const k = v >= 1000 ? `${String(v / 1000).replace('.', '(?:[.,]|k)')}\\s*k` : `${v}`; if (c.plan.blocks.some(b => b.block.parts.some(p => new RegExp(`^${k}(?!\\d)`, 'i').test(p.value) && /:R/.test(p.symbol)))) return yes('Widerstand im Plan') }
   if (/^(?:ohm|ω)$/.test(u)) return open('Widerstandswert nicht verwendet', 'Bauteilwert mit set_part_fields setzen.')
   return open('Angabe nicht verwendet', HAND)
 }
@@ -186,6 +191,8 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
   for (const m of c.t.matchAll(PARTS)) {
     const a = m.index!, b = a + m[0].length, w = m[0]
     if (!free(a, b) || negated(a) || known(w) || DEVICES.some(d => d.re.test(w))) continue
+    // „Makro-Tastatur, 8 Taster": Die Taster sind die Tastatur
+    if (/^(?:tastatur|tastenfeld|keypad)/.test(w) && has(c, 'button') && /tast(?:e|er|en)(?![a-zäöüß])|kn[oö]pf/.test(c.t)) { taken2.push([a, b]); add({ what: text.slice(a, b), ...yes(`${req.counts.button ?? 1} Taster`) }); continue }
     // „Eingänge für 5 Lichtschranken": Das Gerät hängt außen, der Anschluss dafür ist gebaut
     if (/(?:eing[aä]ng|ausg[aä]ng|anschl[uü]ss|klemme|stecker)\w*\s+für\s+[^.;,]{0,20}$/.test(c.t.slice(Math.max(0, a - 50), a))) continue
     taken2.push([a, b]); add({ what: text.slice(a, b).replace(/^./, x => x.toUpperCase()), ...open('kein Baustein dafür, fehlt auf der Platine', PART) })

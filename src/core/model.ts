@@ -203,7 +203,7 @@ export interface Board {
   /** Im Layout-Editor verändert (Kupferflächen sind dann nicht neu gefüllt). */
   edited?: boolean
   /** Aus einem Wunsch entworfen: der Wunsch, freigegebene Annahmen und was nicht umgesetzt ist (mit Weg von Hand) */
-  design?: { wish: string; assumptions: string[]; open: string[]; /** Annahmen, die noch niemand bestätigt hat; fehlt = alle bestätigt */ unseen?: string[]; /** prüfbare Forderungen für den Abgleich mit der Platine (design/built.ts) */ want?: Want[] }
+  design?: { wish: string; assumptions: string[]; open: string[]; /** Annahmen, die noch niemand bestätigt hat; fehlt = alle bestätigt */ unseen?: string[]; /** prüfbare Forderungen für den Abgleich mit der Platine (design/built.ts) */ want?: Want[]; /** Punkte, die der Nutzer mit Begründung hingenommen hat: Anfang des Textes im Urteil */ settled?: string[] }
   /** Fertigstellen steht aus: auto_place hat Texte, Prüfpunkte und Passermarken entfernt, nach dem Verlegen kommen sie wieder */
   refinish?: boolean
   /** Schaltplan zu dieser Platine (Schritt „Schaltplan"); wird mit dem Projekt gespeichert. */

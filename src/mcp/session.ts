@@ -19,9 +19,10 @@ import { decisionText, planDesign, type DesignPlan } from '../core/design/plan'
 import { DT_MAX, GATE_DRIVER, HIGHSIDE_PWM_VMAX, HIGHSIDE_VMAX, HIGHSIDE_VMIN, highSideDesign, highSideMaxAmps, PFET, pfetRth } from '../core/design/loads'
 import { applySuggestions, fmtCost, resolvePick, suggest } from '../core/design/suggest'
 import { ASK_MAX, briefing, catalogAnswer, fixedAssumptions, orderAssumptions, openFromAnswers, knownAfter, leavesOpen, stopped, runtimeText, suggestionFor, unknownQuestion, countQuestion, wantsFromAnswers, solvedBy, wantsAuto, type Assumption, type Briefing, type DesignQuestion } from '../core/design/questions'
-import { countsInText, deviations, relayPlanned, settledBy, strayCount, wantsOf, wishDeviations } from '../core/design/built'
+import { countsInText, deviations, isSoft, relayPlanned, settledBy, strayCount, wantsOf, wishDeviations } from '../core/design/built'
 import { fullCoverage, wishAssumptions, wishItems, type FullCoverage } from '../core/design/wish'
-import { fnsText, mainGaps, readFns, type Fn, type Gap } from '../core/design/functions'
+import { CHOSE, fnsText, mainGaps, readFns, unusedFields, type Fn, type Gap } from '../core/design/functions'
+import { hazards } from '../core/design/hazards'
 import { feedFns, settleFns, type Fed } from '../core/design/feed'
 import { isNote, storeNotes, unassignedText } from '../core/design/unheard'
 import { approveText, askText, notYet, showAssumption, showQuestion, stageOf, type Approval, type AskVia } from './stages'
@@ -42,7 +43,7 @@ import { isolatedSides } from '../core/design/isolation'
 import { stageFlow, stagePaths } from '../core/design/spreadPaths'
 import { findPowerStage, pathText, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import type { ReleaseState } from '../core/quality/release'
-import { acceptWish, boardRelease } from '../core/quality/verdict'
+import { acceptRisk, acceptWish, boardRelease } from '../core/quality/verdict'
 import { layoutQuality } from '../core/quality/quality'
 import { critiqueView, releaseView, scoreView, stressView } from './quality'
 import { stressMarkdown, stressTest } from '../core/quality/stress'
@@ -122,6 +123,8 @@ export class Shot { constructor(readonly png: Buffer, readonly info: object) {} 
  * auf Rückfragen (Feld aus open_questions → Antwort) und „fehlt im Baukasten"-Punkte, die bewusst wegbleiben.
  */
 export interface DesignArgs { text?: string; requirements?: unknown; answers?: Record<string, string>; drop_missing?: string[]; /** Funktionen des Wunsches als Liste (functions.ts) */ functions?: unknown[]; /** Zuordnung nicht gehörter Satzteile (unheard.ts) */ wish_notes?: unknown[]; /** Freigabe der Annahmen durch den Nutzer */ approval?: Approval; /** Entscheidungen ausführlich */ detail?: boolean }
+/** Vom Nutzer schwächer gewählt als im Satz: kein Fehler, aber zu nennen und vor dem Bestellen freizugeben */
+const weaker = (g: readonly Gap[]) => g.some(x => x.chosen) ? { weaker_than_wished: g.filter(x => x.chosen).map(x => x.what) } : {}
 const r2 = (v: number) => Math.round(v * 100) / 100
 /** Name als Dateiname: Umlaute bleiben, was Windows nicht zulässt, wird zu _ */
 const safeName = (n: string) => (n || 'Entwurf').replace(/[^\p{L}\p{N}_.-]+/gu, '_').replace(/^\.+|\.+$/g, '').slice(0, 80) || 'Entwurf'
@@ -604,6 +607,10 @@ export class Session {
     if (action === 'accept' && keys.length === 1 && keys[0] === 'wish') {
       const r = acceptWish(b, a.reason ?? ''); this.board = r.board
       return { accepted: r.accepted, note: 'Steht als Änderung bei den Annahmen des Projekts.' }
+    }
+    if (action === 'accept' && keys.length === 1 && keys[0] === 'risk') {
+      const r = acceptRisk(b, a.reason ?? ''); this.board = r.board
+      return { accepted: r.accepted, note: 'Steht mit der Begründung bei den Annahmen des Projekts.' }
     }
     const open = openWarnings(b)
     const wanted = keys.map(k => ({ k, w: open.find(x => x.key === k) }))
@@ -1480,13 +1487,14 @@ export class Session {
     const questioned = !a.text ? [] : sug.filter(s => !s.asked && s.kind !== 'hint' && has(s.id) && !chosen?.has(s.id)).map(s => ({ id: s.id, title: s.title, why: s.why }))
     const draft = !!brief && wait && !a.detail
     const ask = askText(this.askVia, brief?.more), cov = fullCoverage(plan.req, plan, this.planDropped, brief?.effective ?? said), ready = !blocking.length && !keptBlock && !questions.length && (!brief || brief.approved)
-    const gaps = strict && !fns ? [] : this.gaps(cov, plan, fns, said, dropped)
+    const every = strict && !fns ? [] : this.gaps(cov, plan, fns, said, dropped), gaps = every.filter(g => !g.chosen), unused = unusedFields(fns ?? [], plan)
+    if (unused.length) notes.push(`Aus functions nicht verwendet: ${unused.join('; ')}.`)
     return {
       // das Wichtige zuerst: lange Ergebnisse werden für kleine Modelle gekürzt
       buildable: blocking.length === 0,
       ready,
       blocking,
-      ...(gaps.length ? { main_missing: gaps } : {}),
+      ...(gaps.length ? { main_missing: gaps } : {}), ...weaker(every),
       open_questions: questions.map(showQuestion),
       ...(brief?.more ? { more_questions: brief.more } : {}),
       ...(brief ? { device: brief.devices.map(d => d.title).join(', ') } : {}),
@@ -1526,7 +1534,7 @@ export class Session {
     }
   }
   /** Fehlende Hauptfunktionen; was der Nutzer selbst so beantwortet oder weggelassen hat, ist entschieden */
-  private gaps(cov: FullCoverage, plan: DesignPlan, fns: Fn[] | undefined, said: ReadonlyMap<string, string>, dropped: readonly string[]): Gap[] { return mainGaps(cov, fns ?? [], plan, [...dropped, ...openFromAnswers(said).map(x => x.what), ...[...said].filter(([f]) => f.startsWith('exit.fehlt.')).map(([f]) => f.slice(11))], [...said.keys()]) }
+  private gaps(cov: FullCoverage, plan: DesignPlan, fns: Fn[] | undefined, said: ReadonlyMap<string, string>, dropped: readonly string[]): Gap[] { return mainGaps(cov, fns ?? [], plan, [...dropped, ...openFromAnswers(said).map(x => x.what).filter(x => !/^Steuersignale für/.test(x)), ...[...said].filter(([f]) => f.startsWith('exit.fehlt.')).map(([f]) => f.slice(11))], [...said.keys()]) }
   /** Offene Fragen, Annahmen und Freigabe zu einem Wunsch; now = Anforderungen, mit denen jetzt geplant wird */
   private brief(req: Requirements, known: string[], wish: string, kept: string[], approval?: Approval, fed?: Fed): Briefing & { now: Requirements; approved: boolean; unseen: boolean; list: Assumption[]; runtime?: string } {
     const dec = this.decisionsFor(this.wishKey(req) || this.lastWish)
@@ -1537,7 +1545,9 @@ export class Session {
     const strange = b.more || dec.answers.has('offen') ? [] : wishItems(wish, b.req, planDesign(b.req), b.effective).filter(i => i.unknown).map(i => i.what)
     if (strange.length && !dec.auto) { if (b.questions.length < ASK_MAX) b.questions.push(unknownQuestion(strange)); else b.more++ }
     // eine Zahl, die größer ist als alles Geplante: Sonst wird still zu wenig gebaut
-    const stray = dec.answers.has('anzahl') ? undefined : strayCount(wish, b.req)
+    const found = dec.answers.has('anzahl') ? undefined : strayCount(wish, b.req)
+    // „8 Taster" → „mit 4 bauen": Die Zahl ist schon entschieden und steht als bewusste Abweichung da
+    const stray = found && [...dec.answers.keys()].some(k => k.startsWith(`exit.fehlt.${found.n} `)) ? undefined : found
     if (stray && !dec.auto) { const q = countQuestion(stray.n, stray.quote); if (b.questions.length < ASK_MAX) b.questions.unshift(q); else b.more++ }
     else if (stray) b.assumptions.push({ field: 'anzahl', text: `„${stray.quote}" im Wunsch ist keinem Bauteil zugeordnet` })
     const now = b.questions.length ? b.base : b.req, plan = planDesign(now), list: Assumption[] = orderAssumptions([...fixedAssumptions(now, known, plan, b.effective), ...wishAssumptions(wish, now, plan, b.effective), ...b.assumptions]), sig = sigOf(list)
@@ -1570,7 +1580,7 @@ export class Session {
       approved: !!dec?.auto || (!!dec?.approved && dec.approved === sigOf(this.lastAssumptions)),
       schParts: nl?.parts.length ?? 0, schErrors: nl?.issues.filter(i => i.level === 'error').length ?? 0, parts: parts.length,
       unplaced: b ? parts.filter(f => f.at.x < b.bbox.minX || f.at.x > b.bbox.maxX || f.at.y < b.bbox.minY || f.at.y > b.bbox.maxY).length : 0, overlaps: count('overlap', 'outside'),
-      tracks: b?.tracks.length ?? 0, open: drc?.airwires.length ?? 0, ruleErrors: (drc?.errors ?? 0) - count('overlap', 'outside', 'open'), reviewErrors: rv, wrong: (b && wishDeviations(b) || []).map(w => w.text),
+      tracks: b?.tracks.length ?? 0, open: drc?.airwires.length ?? 0, ruleErrors: (drc?.errors ?? 0) - count('overlap', 'outside', 'open'), reviewErrors: rv, wrong: (b && wishDeviations(b) || []).filter(w => !isSoft(w)).map(w => w.text),
       seen: seen('view_board', 'critique_board'), ...(this.lastScore && this.lastScore.board === b && this.lastScore.score !== null ? { score: this.lastScore.score } : {}), rounds: this.rounds,
       released: this.toolNames.has('release_check') ? !!b && this.readyBoard === b : seen('run_checks'), exported: seen('export_fab'), ...(b && this.pending?.board === b ? { pending: this.pending.todo } : {})
     }, n => this.toolNames.has(n), this.askVia)
@@ -1737,10 +1747,11 @@ export class Session {
     // Abgleich am Ergebnis: Was hat der Nutzer verlangt, was ist wirklich drauf? Antworten gehen dem Wortlaut vor.
     const said = settledBy(brief?.effective.keys() ?? []), want = wantsOf(plan.req, strict ? [] : countsInText(plan.req.summary).filter(w => !said.has(w.key)), brief ? wantsFromAnswers(brief.effective).filter(w => w.key !== 'relay' || relayPlanned(plan.blocks) > 0) : [])
     // Strom oder Spannung aus dem Wunsch, die nichts erfüllt: sperrt – außer der Nutzer hat dazu selbst etwas anderes entschieden
-    const own = brief ? [...brief.effective.keys()].filter(k => !brief.assumptions.some(x => x.field === k)) : [], decided = { A: /^(?:exit\.(?:motor|last|schiene|eingang)|loadCurrent|motorCurrent|railCurrent|counts\.|drohne\.motor|aendern)/, V: /^(?:exit\.|power|cells|motorVoltage|aendern)/ }
-    if (!strict) for (const u of cov.unmet ?? []) if (!own.some(k => decided[u.unit].test(k))) want.push({ key: 'named', id: u.text })
-    const gaps = strict && !got?.fns ? [] : this.gaps(cov, plan, got?.fns, got?.said ?? new Map(), got?.dropped ?? []); for (const g of gaps) want.push({ key: 'missing', id: g.what })
-    const wrong = deviations(this.need(), want).filter(w => w.key !== 'missing')
+    const own = brief ? [...brief.effective.keys()].filter(k => !brief.assumptions.some(x => x.field === k)) : []
+    if (!strict) for (const u of cov.unmet ?? []) if (!own.some(k => CHOSE[u.unit].test(k))) want.push({ key: 'named', id: u.text })
+    const gaps = strict && !got?.fns ? [] : this.gaps(cov, plan, got?.fns, got?.said ?? new Map(), got?.dropped ?? []); for (const g of gaps) want.push({ key: g.chosen ? 'weaker' : 'missing', id: g.what })
+    for (const t of hazards(plan, cov.open)) want.push({ key: 'risk', id: t })
+    const wrong = deviations(this.need(), want).filter(w => w.key !== 'missing' && !isSoft(w)), lack = gaps.filter(g => !g.chosen)
     // Annahmen und Offenes gehören zur Platine: Sie stehen im gespeicherten Projekt und im Bericht
     this.board = { ...this.need(), design: { wish: plan.req.summary, assumptions: brief?.list.map(x => x.text) ?? texts((a.requirements as { assumed?: unknown } | undefined)?.assumed), open: cov.by_hand.map(x => `${x.what}: ${x.how}`), want, ...(this.builtUnseen.length ? { unseen: this.builtUnseen } : {}) } }
     return {
@@ -1756,7 +1767,7 @@ export class Session {
       ...(thick ? { copper: '70 µm Kupfer (2 oz) auf beiden Lagen – beim Bestellen so angeben; mit 35 µm trügen die Leistungsbahnen den Strom nicht.'
         + (lifted?.changed.length ? ` Restring für 2 oz (JLCPCB: 0,254 mm) angehoben: ${[...new Set(lifted.changed.map(c => `${c.ref} Pad ${c.pad} ${String(+c.from.toFixed(3)).replace('.', ',')} → ${String(+c.to.toFixed(3)).replace('.', ',')} mm`))].join(', ')} – Kupfer um die Bohrung vergrößert, Bohrung unverändert.` : '') } : {}),
       coverage: cov,
-      ...(wrong.length ? { not_as_wished: wrong.map(w => w.text) } : {}), ...(gaps.length ? { main_missing: gaps } : {}),
+      ...(wrong.length ? { not_as_wished: wrong.map(w => w.text) } : {}), ...(lack.length ? { main_missing: lack } : {}), ...weaker(gaps),
       ...(brief ? { assumptions: brief.list.map(x => x.text) } : {}), ...(brief?.runtime ? { runtime: brief.runtime } : {}),
       next: `${routed?.open_after && this.rest() < tail ? `Zwischenstand, die Zeit für diesen Aufruf war um: noch ${routed.open_after} Verbindungen offen. Als Nächstes route_all aufrufen, es macht hier weiter (bei Bedarf mehrmals); nicht neu bauen. ` : ''}${wrong.length ? 'FALSCH GEBAUT (not_as_wished): Das ist nicht, was der Nutzer wollte – nicht weiter verfeinern. Mit plan_design und passenden answers neu planen (counts.load, counts.led … nehmen eine Zahl), dann build_design. ' : ''}${gaps.length ? 'HAUPTFUNKTION FEHLT (main_missing): So ist die Platine nicht brauchbar, das Urteil bleibt „nicht fertig". Mit plan_design ergänzen oder von Hand (how); will der Nutzer sie ausdrücklich ohne, accept_warning mit keys ["wish"] und seiner Begründung. ' : ''}${cov.open.length ? 'Dem Nutzer sagen, was nicht umgesetzt ist (coverage.by_hand nennt den Weg von Hand). ' : ''}Noch nicht fertig: jetzt ${this.toolNames.has('critique_board') ? 'critique_board' : 'view_board'}, dann score_design und nachbessern; design_status nennt immer den nächsten Schritt.`
     }

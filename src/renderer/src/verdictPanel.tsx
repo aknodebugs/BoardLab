@@ -4,7 +4,7 @@ import type { Board, Vec2 } from '@core/model'
 import type { CritiqueItem } from '@core/quality/critique'
 import { critiqueAdvice } from '@core/quality/critiqueText'
 import { LAYOUT_READY, PART_READY } from '@core/quality/limits'
-import { acceptWish, confirmAssumptions } from '@core/quality/verdict'
+import { acceptRisk, acceptWish, confirmAssumptions } from '@core/quality/verdict'
 import type { VerdictRun, VerdictView } from './verdictJob'
 import './verdictPanel.css'
 
@@ -20,16 +20,16 @@ export function VerdictHead({ run }: { run: VerdictRun }) {
   return <div className={`orderlight verdict ${VERDICT_TONE[v.verdict]}`} data-help="verdict" aria-busy={run.busy}><i /><div><b>{cap(v.verdict)}</b><span>{MEANS[v.verdict]}. {n ? count(n, 'offener Punkt', 'offene Punkte') + '. ' : ''}Layoutnote {v.score === null ? 'nicht bewertbar' : `${v.score} von 100`}.{run.busy ? ' Wird neu gerechnet …' : ''}</span></div></div>
 }
 
-/** Freigabe mit Pflichtbegründung für eine bewusste Abweichung vom Wunsch */
-function WishRow({ board, wish, onChange }: { board: Board; wish: string[]; onChange(b: Board): void }) {
+/** Freigabe mit Pflichtbegründung: Abweichung vom Wunsch oder hingenommene Gefahr */
+function WishRow({ board, wish, risk, onChange }: { board: Board; wish: string[]; risk?: boolean; onChange(b: Board): void }) {
   const [open, setOpen] = useState(false), [why, setWhy] = useState(''), [err, setErr] = useState('')
-  const go = () => { try { onChange(acceptWish(board, why).board) } catch (e) { setErr((e as Error).message) } }
-  return <div className="advice" data-help="design-wish"><b>Anders gebaut als gewünscht</b>
+  const go = () => { try { onChange((risk ? acceptRisk : acceptWish)(board, why).board) } catch (e) { setErr((e as Error).message) } }
+  return <div className="advice" data-help="design-wish"><b>{risk ? 'Risiken, die du entscheiden musst' : 'Anders gebaut als gewünscht'}</b>
     <ul>{wish.map(w => <li key={w}>{w}</li>)}</ul>
-    {!open ? <button onClick={() => setOpen(true)}>So lassen …</button> : <div className="waiveform">
+    {!open ? <button onClick={() => setOpen(true)}>{risk ? 'Hinnehmen …' : 'So lassen …'}</button> : <div className="waiveform">
       <input autoFocus value={why} placeholder="Warum ist das so gewollt? (Pflicht)" aria-label="Begründung der Abweichung" onChange={e => { setWhy(e.target.value); setErr('') }} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && why.trim().length >= 3) go(); if (e.key === 'Escape') setOpen(false) }} />
       <button disabled={why.trim().length < 3} onClick={go}>Freigeben</button><button className="ghost" onClick={() => setOpen(false)}>Abbrechen</button>{err && <em className="err">{err}</em>}</div>}
-    <p className="hint">Die Sperre entfällt dann; die Begründung steht bei den Annahmen im Projekt. Strg+Z nimmt es zurück.</p></div>
+    <p className="hint">{risk ? 'Der Punkt gilt dann als entschieden' : 'Die Sperre entfällt dann'}; die Begründung steht bei den Annahmen im Projekt. Strg+Z nimmt es zurück.</p></div>
 }
 
 /** Offene Punkte, Annahmen und was ein Mensch bestätigen muss */
@@ -39,6 +39,7 @@ export function VerdictDetails({ run, board, onChange }: { run: VerdictRun; boar
   const todo = [...v.blockers.filter(g => !(v.wish.length && /Wunsch/.test(g.title))).map(g => ({ t: `${g.title}: ${g.detail}`, bad: true })), ...v.todo.filter(t => !/^Annahme bestätigen lassen/.test(t)).map(t => ({ t, bad: false }))]
   return <>
     {onChange && v.wish.length > 0 && <WishRow board={board} wish={v.wish} onChange={onChange} />}
+    {onChange && v.risks.length > 0 && <WishRow board={board} wish={v.risks} risk onChange={onChange} />}
     {todo.length > 0 && <details className="fold" open><summary>Offene Punkte ({todo.length})</summary><ul className="vlist">{todo.map((x, i) => <li key={i} className={x.bad ? 'bad' : ''}>{x.bad && <span className="chip error">sperrt</span>}{x.t}</li>)}</ul></details>}
     {d && d.assumptions.length > 0 && <details className="fold" open={unseen.length > 0} data-help="design-wish"><summary>Annahmen des Entwurfs{unseen.length > 0 && <span className="chip warn">{unseen.length} unbestätigt</span>}</summary>
       <p className="hint">Auftrag: „{d.wish}“</p>
