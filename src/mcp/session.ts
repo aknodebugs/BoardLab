@@ -206,6 +206,8 @@ const grundSearchNote = () => isGrundbibliothek(libraryDir())
 interface Decisions { answers: Map<string, string>; dropped: Set<string>; fns?: Fn[]; approved?: string; /** Liste, die ausgegeben wurde – nur sie lässt sich freigeben */ shown?: string; auto?: boolean }
 /** So viele von selbst gesicherte Stände bleiben höchstens; fällt einer weg, steht es in der Antwort */
 export const AUTO_SNAPS = 8
+/** Name des Stands, den snapshot restore vorher beiseitelegt */
+const BEFORE = 'vor dem Zurückholen'
 const homeKey = (p: string) => process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p)
 const sigOf = (l: Assumption[]) => JSON.stringify(l.map(x => x.text))
 /** Rückfragen oder Annahmen, wie sie gerade gezeigt werden */
@@ -364,7 +366,8 @@ export class Session {
   leave(): { previous_project?: string } {
     const b = this.board
     if (!b || b === this.savedBoard || b === this.opened || !(b.footprints.length || b.tracks.length || b.schematic?.symbols.length) || this.toolNames.size && !this.toolNames.has('save_project')) return {}
-    let name = [...this.snaps].find(([, x]) => x.board === b)?.[0]
+    // Ein eigener Zwischenstand genügt nicht: Nur von selbst gesicherte überleben das Ende des Gesprächs
+    let name = [...this.snaps].find(([, x]) => x.board === b && x.auto && !x.done)?.[0]
     if (!name) {
       const base = `nicht gespeichert: ${b.name}`.slice(0, 74); name = base
       for (let n = 2; this.snaps.has(name); n++) name = `${base} ${n}`
@@ -378,7 +381,7 @@ export class Session {
     const was = this.snaps.get(name)
     if (was && this.foreignSnap(was)) { let to = `${name} (${was.board.name})`; for (let n = 2; this.snaps.has(to); n++) to = `${name} (${was.board.name}) ${n}`; this.snaps.delete(name); this.snaps.set(to, was); this.renamed = to }
     if (auto && autos.length >= AUTO_SNAPS) drop(autos[0])
-    else if (this.snaps.size >= 20 && !this.snaps.has(name)) drop(autos[0] ?? this.snaps.keys().next().value)
+    else if (this.snaps.size >= 20 && !this.snaps.has(name)) drop([...this.snaps.keys()].find(k => k.startsWith(BEFORE)) ?? autos[0] ?? this.snaps.keys().next().value)
     this.snaps.set(name, { board, at: Date.now(), doc: this.docs, file: this.file, project: this.files.project, ...(auto ? { auto } : {}) })
   }
   private lost = ''
@@ -704,7 +707,8 @@ export class Session {
     if (a.action === 'delete') { this.snaps.delete(name); return { deleted: name } }
     if (!this.foreignSnap(x)) {
       // Der Stand davor bliebe sonst nirgends: Ein Rückgängig gibt es hier nicht
-      const b = this.board, before = 'vor dem Zurückholen', lost = !!b && b !== x.board && b !== this.savedBoard && b !== this.opened && (name === before || ![...this.snaps.values()].some(y => y.board === b))
+      const b = this.board, lost = !!b && b !== x.board && b !== this.savedBoard && b !== this.opened && ![...this.snaps.values()].some(y => y.board === b)
+      let before = BEFORE; for (let n = 2; this.snaps.has(before); n++) before = `${BEFORE} ${n}`
       if (lost) this.keepSnap(before, b)
       this.board = x.board
       return { restored: name, ...(lost ? { previous_state: `Der Stand davor liegt als Zwischenstand „${before}" bereit.${this.snapNews()}` } : {}), summary: this.summary() }
@@ -1185,7 +1189,7 @@ export class Session {
     for (const i of this.symIndex(a.ref)) { picks.push({ k: 'sym', i }); for (const p of symbolPins(s0, s0.symbols[i])) picks.push(...this.stubs(p.at)) }
     const uniq = picks.filter((p, i) => picks.findIndex(q => q.k === p.k && q.i === p.i) === i)
     this.setSch(removeSchItems(s0, uniq))
-    return { removed: a.ref, note: this.board!.footprints.some(f => f.ref === a.ref) ? `${a.ref} liegt weiterhin auf der Platine – dort bleibt es, bis es im Layout gelöscht wird.` : undefined }
+    return { removed: a.ref, note: this.board!.footprints.some(f => f.ref === a.ref) ? `${a.ref} liegt weiterhin auf der Platine. sync_to_board nimmt es dort nicht weg, das macht schematic_apply mit remove: ["${a.ref}"].` : undefined }
   }
   schematicNetlist() {
     const nl = buildNetlist(this.sch())

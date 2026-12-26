@@ -207,7 +207,7 @@ export function snapSch(s: Schematic, p: Vec2, tol: number): { at: Vec2; kind: '
 
 export interface NetPin { sym: number; ref: string; num: string; name: string; type: string; at: Vec2; unit?: number }
 export interface SchNet { name: string; named: boolean; pins: NetPin[] }
-export interface SchIssue { level: 'error' | 'warn'; text: string; at?: Vec2 }
+export interface SchIssue { level: 'error' | 'warn'; text: string; at?: Vec2; /** einzelner Pin, der an nichts hängt */ lone?: { ref: string; num: string; name: string; type: string } }
 export interface SchPart { ref: string; value: string; footprint: string; def: string; props?: Record<string, string>; place?: SchPlace; /** nicht bestücken (ein Teil genügt) */ dnp?: boolean }
 export interface Netlist {
   nets: SchNet[]
@@ -301,9 +301,10 @@ export function buildNetlist(s: Schematic): Netlist {
     const real = e.g.pins
     if (real.length === 1) {
       const p = real[0]
+      const lone = { ref: p.ref, num: p.num, name: p.name, type: p.type }
       if (p.nc || p.type === 'no_connect') { /* gewollt offen */ }
-      else if (e.name) issues.push({ level: 'warn', text: `Netz ${e.name} hat nur einen Anschluss (${p.ref} Pin ${p.num})`, at: p.at })
-      else issues.push({ level: 'warn', text: `${p.ref} Pin ${p.num}${p.name && p.name !== '~' ? ' (' + p.name + ')' : ''} ist nicht angeschlossen`, at: p.at })
+      else if (e.name) issues.push({ lone, level: 'warn', text: `Netz ${e.name} hat nur einen Anschluss (${p.ref} Pin ${p.num})`, at: p.at })
+      else issues.push({ lone, level: 'warn', text: `${p.ref} Pin ${p.num}${p.name && p.name !== '~' ? ' (' + p.name + ')' : ''} ist nicht angeschlossen`, at: p.at })
     } else {
       for (const p of real) if (p.nc) issues.push({ level: 'warn', text: `${p.ref} Pin ${p.num} ist als „nicht angeschlossen" markiert, hängt aber an ${name}`, at: p.at })
     }

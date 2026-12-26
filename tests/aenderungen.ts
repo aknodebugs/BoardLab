@@ -41,6 +41,7 @@ const b0 = loadProject(base), find = (re: RegExp, on?: RegExp): string => {
 // Rollen statt fester Bezeichner: Eine andere Zählung im Entwurf darf den Test nicht umwerfen
 const REG = find(/^U\d+ AP63/), MCU = find(/^U\d+ ESP32/), DRV = b0.footprints.find(f => /^Q\d/.test(f.ref) && f.pads.some(p => /LOAD1/.test(b0.nets[p.net])))!.ref
 const fb = b0.footprints.filter(f => /^R\d/.test(f.ref) && f.pads.some(p => /(?:^|\/)FB$/.test(b0.nets[p.net]))), LOW = fb.find(f => f.pads.some(p => /GND/.test(b0.nets[p.net])))!.ref, TOP = fb.find(f => f.ref !== LOW)!.ref
+const IN = b0.schematic!.symbols.flatMap(y => y.ref === REG ? b0.schematic!.defs[y.def].pins : []).find(p => /^(EN|IN|VIN)/.test(p.name))!.num
 const COIL = find(/^L\d/), LCAP = b0.footprints.filter(f => /^C\d/.test(f.ref) && f.pads.some(p => /3V3/.test(b0.nets[p.net]))).map(f => f.ref)
 const FREE = b0.footprints.find(f => /^D\d/.test(f.ref) && f.pads.some(p => /LOAD1/.test(b0.nets[p.net])))!.ref
 const PLUG = b0.footprints.filter(f => /^J\d/.test(f.ref) && /TerminalBlock/i.test(f.lib)).map(f => f.ref), LOADJ = PLUG.find(r => b0.footprints.find(f => f.ref === r)!.pads.some(p => /LOAD1/.test(b0.nets[p.net])))!
@@ -108,6 +109,7 @@ const CASES: [name: string, want: Want, why: RegExp | null, steps: Call[]][] = [
 
   // ---------- Kupfer ----------
   ['Festspannungsregler AP63205 vor dem Teiler', 'sperrt', new RegExp(`${REG}.*AP63205`), [['set_part_fields', { refs: [REG], value: 'AP63205WU', lcsc: 'C2071056' }]]],
+  ['Versorgungspin des Reglers gelöst', 'offen', new RegExp(`${REG} Pin`), [['schematic_disconnect', { pins: [`${REG}.${IN}`] }], ['sync_to_board', {}], ['route_all', {}]]],
   ['Diode und Herstellernummer geändert, alte Bestellnummer fällt weg', 'offen', /ohne LCSC/, [['set_part_fields', { refs: [FREE], value: 'SS510', mpn: 'SS510' }]]],
   ['Wert nur im Schaltplan geändert', 'sperrt', /Schaltplan|liefert/, [['schematic_apply', { parts: [{ refs: [LOW], value: '33k' }], to_board: false }]]],
   ['Laststrom über 0,2 mm neu verlegt', 'offen', /schmal|LOAD1/, [['remove_tracks', { net: 'LOAD1_N' }], ['set_net_rules', { rules: [{ nets: ['LOAD1_N'], width: 0.2 }] }], ['route_all', {}]]],

@@ -247,7 +247,7 @@ const J: [string, Want][] = [
   ['ESP32, Regalbeleuchtung aus 2 WS2812B Streifen mit je 30 LEDs, 5 V', { strips: 2, leds: 60, load: 0 }],
   ['ESP32 12 V, WS2812B Streifen mit 60 LEDs und eine Leuchte 12 V schalten', { leds: 60, load: 1 }],
   ['ESP32 12 V, WS2812B mit 30 LEDs, dazu 2 Lampen', { leds: 30, load: 2 }],
-  ['Relaismodul: ESP32, 12 V, Relais K1 bis K6', { load: 6 }],
+  ['Relaismodul: ESP32, 12 V, Relais K1 bis K6', { load: 6 }], ['STM32 mit 2x4 digitalen Eingängen 24 V', { input: 8 }], ['STM32, 24 V, 2 x 4 galvanisch getrennte Eingänge', { input: 8 }],
   ['ESP32 24 V, Ventile V1-V4 und 2 Taster', { load: 4, button: 2 }],
   ['Bitte erst mal nur 2 Relais, später sollen es 8 werden, ESP32 24V', { load: 2 }],
   ['ESP32 24 V, 3 Relais, 2 Taster, später 6 Relais', { load: 3, button: 2 }]

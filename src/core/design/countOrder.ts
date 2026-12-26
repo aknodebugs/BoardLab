@@ -33,6 +33,8 @@ export const countOrder = (text: string): string => readOrder(text).text
 export function readOrder(text: string): { text: string; marks: Mark[]; loose: Loose[]; idle: Idle[] } {
   const re = (s: string) => new RegExp(s, 'gi')
   const spreadOut = spread(stripPieces(dropLater(text))
+    // „2x4 digitale Eingänge": ausrechnen, bevor die Zahl an ihr Hauptwort rückt
+    .replace(re(`(?<![\\wäöüß.,])(\\d)\\s*[x×]\\s*(\\d)(?=\\s+(?:${VIA}${ADJ},?\\s+){1,4}${VOLT}${KIND})`), (_m, a: string, b: string) => String(Number(a) * Number(b)))
     // „Relais K1 bis K6", „Ventile V1-V4"
     .replace(re(`${KIND}\\s+([a-z]{1,2})1\\s*(?:bis|-|–|to)\\s*\\2?(\\d{1,2})${NO_UNIT}`), '$3 $1')
     // „Pumpe 1, Pumpe 2 und Pumpe 3"

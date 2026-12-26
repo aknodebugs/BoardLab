@@ -9,6 +9,7 @@ import { isFiducial, isPin, type Board, type Footprint } from '../model'
 import { pointInPoly } from '../geom'
 import { padRoles, regulatorNets } from '../review/voltages'
 import { compareSchematicBoard } from '../schematic/compare'
+import { buildNetlist } from '../schematic/schematic'
 import type { ReviewFinding } from '../review/review'
 import { placeMetrics } from './placeMetrics'
 import type { Marks } from './settled'
@@ -53,6 +54,14 @@ export function drift(b: Board): string[] {
   ]
 }
 
+/** Eingänge und Versorgungspins von ICs, die an nichts hängen und nicht als offen markiert sind: EN, DE oder VDDIO in der Luft */
+export function openPins(b: Board): string[] {
+  if (!b.schematic?.symbols.length) return []
+  const c = covered(b); if (c.known * 2 < c.all) return []
+  const on = new Set(b.footprints.filter(f => !f.dnp).map(f => f.ref))
+  return buildNetlist(b.schematic).issues.flatMap(i => i.lone && /^(?:input|power_in)$/.test(i.lone.type) && /^(?:U|IC|VR|A|M|MOD)\d/i.test(i.lone.ref) && on.has(i.lone.ref) ? [`${i.lone.ref} Pin ${i.lone.num}${i.lone.name && i.lone.name !== '~' ? ` (${i.lone.name})` : ''}`] : []).sort(natural)
+}
+
 /** Schaltregler mit Rückführteiler, deren Ausgang sich nicht nachrechnen lässt */
 export function unknownOutputs(b: Board): { ref: string; text: string }[] {
   return b.footprints.filter(f => /^(?:U|IC|VR|N)\d/i.test(f.ref) && !f.dnp).flatMap(f => {
@@ -74,9 +83,12 @@ export function soundness(b: Board, review: readonly ReviewFinding[], o: { /** a
   const out = besideBoard(b)
   if (out.length) gates.push({ ok: false, title: 'Alles liegt auf der Platine', detail: `${list(out)} ${out.length === 1 ? 'liegt' : 'liegen'} neben der Platine` })
   const d = drift(b)
-  if (d.length) gates.push({ ok: false, title: 'Schaltplan und Platine stimmen überein', detail: `${list(d, 3)} – mit sync_to_board bzw. „Auf die Platine übernehmen" abgleichen` })
+  const extra = d.filter(x => x.endsWith('fehlt im Schaltplan')), how = [...(extra.length < d.length ? ['mit sync_to_board bzw. „Auf die Platine übernehmen" abgleichen'] : []), ...(extra.length ? ['was im Schaltplan fehlt, dort ergänzen oder von der Platine löschen (schematic_apply mit remove)'] : [])]
+  if (d.length) gates.push({ ok: false, title: 'Schaltplan und Platine stimmen überein', detail: `${list(d, 3)} – ${how.join('; ')}` })
   const c = covered(b)
   if (b.schematic?.symbols.length && c.known * 2 < c.all) risks.push({ key: 'Schaltplan unvollständig', text: `Der Schaltplan kennt nur ${c.known} von ${c.all} Bauteilen der Platine. Die übrigen Verbindungen sind nicht mit ihm verglichen`, marks: { fehlen: c.all - c.known } })
+  const free = openPins(b)
+  if (free.length) risks.push({ key: 'Eingang oder Versorgung offen', text: `Nicht angeschlossen: ${list(free, 8)}. Anschließen oder, wenn das Datenblatt es erlaubt, im Schaltplan als offen markieren (schematic_mark_unconnected)`, marks: each(free) })
   const none = unfitted(b)
   if (none.length) risks.push({ key: 'Nicht bestückt', text: `Nicht bestückt, aber angeschlossen: ${list(none, 10)}. Von Hand bestücken oder bewusst weglassen?`, marks: each(none) })
   const blind = unknownOutputs(b)

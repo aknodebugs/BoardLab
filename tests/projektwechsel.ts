@@ -66,9 +66,13 @@ try {
     q.x.snapshot({ action: 'restore', name: 'Variante 1' }); ok(q.x.board!.name === 'Neu' && q.x.file === '', 'die Stände gehören weiter zu ihrem Projekt')
     q.x.snapshot({ action: 'restore', name: names(q.x).find(n => /Uhr/.test(n))! }); q.x.saveProject({ path: join(dir, 'Uhr.boardlab') }); q.z.save('save_project')
     const after = open('sitzung-3').z.hint(); ok(!/„Uhr"/.test(after), 'gespeichert wird es nicht noch einmal angeboten' + after)
+    q = open('sitzung-4'); q.x.newProject({ name: 'Garten' }); draw(q.x); q.x.snapshot({ action: 'save', name: 'vor dem Umbau' }); q.x.newProject({ name: 'Zwei' }); draw(q.x); q.x.saveProject({ path: join(dir, 'Zwei.boardlab') }); q.end()
+    ok(/„Garten"/.test(open('sitzung-5').z.hint()), 'auch mit eigenem Zwischenstand überlebt ein ungespeichertes Projekt das Sitzungsende')
     const y = start(); y.newProject({ name: 'Rolle' }); draw(y); y.snapshot({ action: 'save', name: 'eins' }); draw(y, 'R2'); draw(y, 'R3')
     const r = y.snapshot({ action: 'restore', name: 'eins' }) as { previous_state?: string }, n1 = y.sch().symbols.length; y.snapshot({ action: 'restore', name: 'vor dem Zurückholen' })
     ok(!!r.previous_state && n1 === 1 && y.sch().symbols.length === 3, 'Zurückholen verwirft den Stand davor nicht')
+    y.snapshot({ action: 'restore', name: 'eins' }); draw(y, 'R7'); y.snapshot({ action: 'restore', name: 'eins' })
+    y.snapshot({ action: 'restore', name: 'vor dem Zurückholen' }); ok(y.sch().symbols.length === 3, 'auch beim zweiten Mal bleibt der erste Stand')
   }
 
   console.log('Gleicher Name, anderes Projekt')
