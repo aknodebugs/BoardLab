@@ -219,6 +219,8 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
     if (/^(?:ESP|EPS)-?\d+$/.test(m[1]) && req.mcu.startsWith('esp')) continue   // „ESP32" ohne Variante zählt coverage() als Mikrocontroller
     if (id) { if (id !== req.mcu && !req.mcuWish) add({ what: m[1], ...open(`gebaut wird ${controllerById(req.mcu)?.short ?? 'ohne Mikrocontroller'}`, 'Controller über answers entscheiden.') }); continue }
     const inPlan = plan.blocks.some(x => x.block.parts.some(p => (p.value + p.symbol).toLowerCase().replace(/[^a-z0-9]/g, '').includes(w)))
+    // Der Nutzer hat ein anderes Treibermodul genommen: erfüllt, die Abweichung führt mainGaps
+    if (!inPlan && /^(?:tmc22\d\d|a4988|drv8825)$/.test(w) && (req.extras as string[] | undefined)?.includes('stepper')) { add({ what: m[1], ...yes(`als ${req.stepperType ?? 'anderes'}-Modul im selben Steckplatz`) }); continue }
     if (inPlan) add({ what: m[1], ...yes('im Plan') })
     else if (/^(?:BM[EP]|SHT|MPU|LSM|ICM|QMI|SSD13|SH11|PN532|DS3231|VL53|TSL|VEML|INA)/i.test(m[1])) add({ what: m[1], ...(has(c, 'i2c') ? taken('als Modul am I²C-Stecker, nicht auf der Platine') : open('nicht auf der Platine und kein I²C-Stecker eingeplant', `place_block "i2c" für ein Modul, oder das IC setzen: ${PART}`)) })
     else if (!known(m[1])) add({ what: m[1], ...open('kein Baustein dafür', PART), unknown: true })

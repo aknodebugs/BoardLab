@@ -195,6 +195,8 @@ export function mainGaps(cov: Pick<FullCoverage, 'open' | 'by_hand' | 'unassigne
   for (const u of cov.unassigned) if (u.needs && !SOFT_NEED.test(u.needs)) out.push({ what: `„${u.quote}"`, how: `nötig: ${u.needs}` })
   // Ein Wert aus dem Satz, zu dem der Nutzer eine schwächere Antwort gewählt hat: bleibt sichtbar
   for (const u of cov.unmet ?? []) if (said.some(f => CHOSE[u.unit].test(f)) && !out.some(x => sameValue(x.what, u.text)) && !out.some(x => !x.chosen && /^(?:Motorausgang|Steuersignale)/.test(x.what))) out.push({ what: u.text, how: '', chosen: true })
+  const mod = /tmc\s?-?22\d\d|a4988|drv8825/i.exec(`${plan.req.summary} ${fns.filter(f => f.kind === 'stepper').map(f => f.name ?? '').join(' ')}`)?.[0].toUpperCase().replace(/[\s-]/g, ''), got = plan.req.stepperType
+  if (mod && got && n(plan, /^stepper/) && (mod.startsWith('TMC') ? 'TMC2209' : mod) !== got) out.push({ what: `Treibermodul ${mod} gewünscht, geplant ${got}`, how: `requirements stepperType ${mod.startsWith('TMC') ? 'TMC2209' : mod}`, ...(said.some(f => /^(?:exit\.stepper|stepperType)/.test(f)) ? { chosen: true as const } : {}) })
   // „Sensor" sagt nichts mehr, wenn der Fühler schon beim Namen genannt ist
   const named = out.filter(g => !/^Sensor \(/.test(g.what))
   return (named.some(g => /fühler|eingang|eingänge|analog|NTC/i.test(g.what)) ? named : out).slice(0, 12)

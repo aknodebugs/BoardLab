@@ -101,4 +101,9 @@ ok(!new Session().planDesign({ text: 'ESP32 misst einen Drucksensor mit 0-10V Au
   ok(!p.open_questions.some(q => q.field === 'anzahl') && !/Tastatur/.test(lack(p)) && /8 gewünscht, 4 geplant/.test((p.weaker_than_wished ?? []).join()), `8 Taster, „mit 4 bauen": nicht noch einmal gefragt, als Abweichung sichtbar (${p.weaker_than_wished})`)
   ok(!p.main_missing?.some(g => /Tast/.test(g.what)), 'Tastatur aus Tastern ist kein fehlender Baustein')
 }
+{
+  const T = 'Schrittmotor Nema17 mit 24V ansteuern, TMC2209, ESP32', p = plan(T, { approval: undefined, functions: [{ kind: 'stepper', name: 'Nema17 mit TMC2209', volts: 24 }], answers: { 'exit.stepper': 'Modul DRV8825 nehmen' } })
+  ok(!plan(T, { approval: undefined }).open_questions.some(q => q.field === 'offen'), 'abgesagtes Modul wird nicht zusätzlich als unbekannt gefragt')
+  ok(!p.main_missing && !p.open_questions.some(q => q.field === 'offen') && /TMC2209 gewünscht, geplant DRV8825/.test((p.weaker_than_wished ?? []).join()), 'anderes Treibermodul gewählt: sichtbar, sperrt nicht, keine zweite Frage')
+}
 console.log(fails ? `${fails} Fehler` : 'felder: alles bestanden'); process.exit(fails ? 1 : 0)

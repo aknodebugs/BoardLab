@@ -63,6 +63,8 @@ const RULES: Rule[] = [
   { re: /handy[^.;,]{0,12}(?:lädt|laden|auflad\w*)|ladestation\w*/, needs: 'Ladeausgang (fehlt im Baukasten)', ok: () => false },
   { re: /\bstart(?:en)?(?:-|\s+und\s+|\s*\/\s*)stopp?(?:en)?(?=[\s-]*(?:tast|kn(?:o|ö)pf|schalt))/, needs: 'zwei Taster (extras button, counts.button 2)', ok: c => (c.req.counts.button ?? 0) + (c.req.counts.input ?? 0) >= 2 },
   { re: /strom(?:los|frei)\w*|spannungs(?:los|frei)\w*/, needs: 'schaltbarer Ausgang oder Not-Aus (features load, motor oder extras estop)', ok: c => F(c, 'estop', 'load', 'motor') },
+  { re: /\bma[ck]ro\w*/, needs: 'Taster (extras button)', ok: c => F(c, 'button') },
+  { re: /\brasp?berr?y\b/, needs: 'Raspberry Pi Pico (mcu pico)', ok: c => c.req.mcu.startsWith('pico') || /raspberry pi/i.test(c.plan.blocks.map(b => b.block.title).join()) },
   { re: /lüftersteuer\w*|lüfterregel\w*/, needs: 'Lüfterausgang (features load oder extras fan4)', ok: c => F(c, 'load', 'fan4', 'motor') },
   { re: /\bpwm\b/, needs: 'PWM-fähiger Ausgang (requirements pwm true)', ok: c => !!c.req.pwm || F(c, 'fan4', 'motor') },
   { re: /farbtemperatur\w*|farbwechsel\w*|farbe\w*[^.;,]{0,12}(?:änder|wechsel|einstell|wähl)\w*/, needs: 'getrennte Kanäle je Lichtfarbe oder adressierbare LEDs (extras pixel)', ok: c => F(c, 'pixel') },
