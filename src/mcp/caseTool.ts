@@ -89,7 +89,7 @@ async function compute(b: Board, s: CaseSettings, wantHeat: boolean): Promise<Do
       const r = p.res.get(ref), q = pp.get(ref)
       return { ref, power, ...(r ? { rb: r.rb, uRb: r.uRb, ...(Number.isFinite(r.ra) ? { ra: r.ra } : {}), tMax: r.tMax, tMaxSrc: r.data?.tjMax !== undefined ? 'eingebaute Bauteildaten (Datenblatt)' : 'Schätzwert der Bauform' } : {}), ...(q?.pLo !== undefined ? { pLo: q.pLo, pHi: q.pHi } : {}) }
     })
-    out.heat = caseHeat(b, s, { ...wallBody(res.faces), faces: res.faces, levels: res.levels, domes: res.domes, boxes: res.boxes, ventSuggest: res.ventSuggest }, parts, { lage: s.heat.lage })
+    out.heat = caseHeat(b, s, { ...wallBody(res.faces), faces: res.faces, levels: res.levels, domes: res.domes, boxes: res.boxes, ventSuggest: res.ventSuggest, ventOpen: res.ventOpen }, parts, { lage: s.heat.lage })
   } catch (e) { console.error('[BoardLab] Gehäuse, Wärme:', e); out.heatErr = (e as Error).message }
   return last = out
 }

@@ -908,7 +908,7 @@ Siehe auch: [3D-Ansicht](#t-view) · [Gehäuse zum Drucken](#t-case)
 - **Grundriss**: automatisch, Rechteck oder Kontur der Platine. **Kantenfase** und Eckenradius sind einstellbar.
 - **Platinen ohne Befestigungslöcher** liegen auf Rippen am Rand. Gegenstücke im Deckel halten sie unten. Ist am Rand zu wenig Platz, sagt BoardLab es.
 - **Schrift neben den Öffnungen**: BoardLab graviert Namen wie USB-C oder den Netznamen in den Deckel, bei Klemmen je Pol einen. Jede Schrift lässt sich ändern oder abschalten. Fehlt der Platz, steht der Grund da.
-- **Taschen für Gegenstecker**: Aussparungen außen für den Steckerkörper von USB und Hohlbuchse. Die Maße sind Richtwerte, das eigene Kabel nachmessen.
+- **Taschen für Gegenstecker**: Aussparungen außen für den Steckerkörper von USB und Hohlbuchse. Bei USB-C sind es 12,85 × 7 mm, der Mindestabstand benachbarter Buchsen aus der USB-C-Spezifikation; das eigene Kabel nachmessen. Bliebe neben einer Tasche nur eine dünne Wand, lässt BoardLab sie weg und sagt es.
 
 > ⚠️ **Achtung:** Die Schraubsäulen des Deckels stehen jetzt außerhalb der Platinenecken. Ein Deckel aus einer älteren Version passt nicht auf eine neu gespeicherte Unterschale: beide Teile neu ausgeben und drucken.
 
@@ -933,7 +933,7 @@ Unter **Befestigungslöcher → Dome** steht die Tabelle der Einsätze. Bohrung,
 
 - **Körper gültig und geschlossen**, **jedes Teil ist ein Stück**.
 - **Deckel und Platine lassen sich einsetzen** – der Deckel wird rechnerisch von oben bis in die Endlage abgesenkt; stößt er an einen Stecker, die Platine oder die Unterschale, ist das ein Fehler.
-- **Schnapphaken halten**, **Wandstärke am fertigen Teil** (mindestens 0,8 mm) und **Schrauben sitzen im Material** – am fertigen Körper gemessen, nicht aus den Einstellungen.
+- **Schnapphaken halten**, **Wandstärke am fertigen Teil** (mindestens 0,8 mm) **Öffnungen frei**, **Boden und Deckel ohne fremde Löcher** und **Schrauben sitzen im Material** – am fertigen Körper gemessen, nicht aus den Einstellungen.
 - **Netzspannung** – liegt sie auf der Platine, steht hier eine Warnung. Den Schutz gegen Berühren prüft BoardLab nicht, auch nicht an Lüftungsschlitzen.
 - **Abstand Bauteile ↔ Wand, Deckel, Dome** – Bauteile als Quader aus Footprint und Höhe.
 - **Platine passt** und **wird gehalten** – Spiel ringsum, genug Dome.
