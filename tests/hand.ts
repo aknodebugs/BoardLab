@@ -34,7 +34,7 @@ console.log('Werkzeugliste')
 const tools = (await c.listTools()).tools, names = new Set(tools.map(t => t.name))
 ok(['schematic_apply', 'place_parts', 'set_outline', 'add_hole', 'set_net_rules', 'reroute_nets'].every(n => names.has(n)), 'Handwerkzeuge sind angemeldet')
 ok(Object.entries(REPLACED).every(([old, neu]) => !names.has(old) && names.has(neu)), 'ersetzte Einzelwerkzeuge stehen nicht in der Liste, ihr Ersatz schon')
-ok(JSON.stringify(tools).length < 68_000, `Liste ${JSON.stringify(tools).length} Zeichen (höchstens 68 000)`)
+ok(JSON.stringify(tools).length < 45_000, `Liste ${JSON.stringify(tools).length} Zeichen (höchstens 45 000)`)
 
 console.log('Schaltplan in einem Aufruf')
 await call('new_project', { name: 'Handprobe' })
