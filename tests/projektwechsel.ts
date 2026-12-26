@@ -10,7 +10,7 @@ import { loadProject } from '../src/core/edit/project'
 import type { Board } from '../src/core/model'
 import { Files } from '../src/mcp/files'
 import { AUTO_SNAPS, Session } from '../src/mcp/session'
-import { Sitzung } from '../src/mcp/sitzung'
+import { closeSession, Sitzung } from '../src/mcp/sitzung'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -53,6 +53,23 @@ try {
   ok(/vorher \(A\)/.test(same.note ?? '') && (s.snapshot({ action: 'restore', name: 'vorher (A)' }), s.board!.name === 'A'), 'gleicher Name in zwei Projekten: Der erste Stand bleibt')
   s = start(); s.openProject({ path: a }); draw(s, 'R5'); s.openProject({ path: a }); s.snapshot({ action: 'restore', name: 'nicht gespeichert: A' })
   ok(!throws(() => s.saveProject({})) && loadProject(readFileSync(a, 'utf8')).schematic!.symbols.length === 2, 'dieselbe Datei neu geöffnet, Stand zurückgeholt: Speichern geht')
+
+  console.log('Sitzungsende und „letzte"')
+  {
+    const root = join(dir, 'sitzungen'), names = (x: Session) => (x.snapshot({ action: 'list' }) as { snapshots: { name: string }[] }).snapshots.map(y => y.name)
+    const open = (id: string) => { const x = start(), z = new Sitzung(x, id, '0', root); x.earlier = z as never; return { x, z, end: () => { z.save('t'); closeSession(id, root) } } }
+    let q = open('sitzung-1'); q.x.newProject({ name: 'Uhr' }); draw(q.x); q.x.newProject({ name: 'Box' }); draw(q.x); q.x.saveProject({ path: join(dir, 'Box.boardlab') }); q.end()
+    q = open('sitzung-2'); ok(/„Uhr"/.test(q.z.hint()) && !/„Box"/.test(q.z.hint()), 'beiseitegelegtes, nie gespeichertes Projekt überlebt das Sitzungsende, das gespeicherte wird nicht angeboten')
+    q.x.newProject({ name: 'X' }); draw(q.x); q.x.newProject({ name: 'Neu' }); draw(q.x); q.x.snapshot({ action: 'save', name: 'Variante 1' })
+    q.x.openProject({ path: 'letzte' }); const l = names(q.x)
+    ok(q.x.board!.name === 'Uhr' && q.x.file === '' && l.includes('Variante 1') && l.includes('nicht gespeichert: X'), '„letzte" öffnet es und behält die Stände der laufenden Sitzung: ' + l.join(', '))
+    q.x.snapshot({ action: 'restore', name: 'Variante 1' }); ok(q.x.board!.name === 'Neu' && q.x.file === '', 'die Stände gehören weiter zu ihrem Projekt')
+    q.x.snapshot({ action: 'restore', name: names(q.x).find(n => /Uhr/.test(n))! }); q.x.saveProject({ path: join(dir, 'Uhr.boardlab') }); q.z.save('save_project')
+    const after = open('sitzung-3').z.hint(); ok(!/„Uhr"/.test(after), 'gespeichert wird es nicht noch einmal angeboten' + after)
+    const y = start(); y.newProject({ name: 'Rolle' }); draw(y); y.snapshot({ action: 'save', name: 'eins' }); draw(y, 'R2'); draw(y, 'R3')
+    const r = y.snapshot({ action: 'restore', name: 'eins' }) as { previous_state?: string }, n1 = y.sch().symbols.length; y.snapshot({ action: 'restore', name: 'vor dem Zurückholen' })
+    ok(!!r.previous_state && n1 === 1 && y.sch().symbols.length === 3, 'Zurückholen verwirft den Stand davor nicht')
+  }
 
   console.log('Gleicher Name, anderes Projekt')
   s = start(); s.newProject({ name: 'Entwurf' }); draw(s); const p1 = (s.saveProject({}) as { saved: string }).saved

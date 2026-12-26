@@ -8,7 +8,7 @@ import { isPin } from '../model'
 import type { Board, Footprint, Side } from '../model'
 import { LCSC_KEY, MAN_KEY, MPN_KEY, fpName, lcscOf, manufacturerOf, mpnOf, setAliased } from '../export/jlc'
 import { assemblyKind, type AssemblyKind } from '../export/order'
-import { sameMeaning } from '../export/partNumber'
+import { checkNumber, sameMeaning } from '../export/partNumber'
 import { copperCount, fpId, sameFp, swapFootprint } from './eco'
 import { buildNetlist, isPowerDef, partProps, unitProps, type Netlist, type SchSymbol, type Schematic } from './schematic'
 
@@ -199,7 +199,7 @@ function expand(per: PerRef, footprints?: Map<string, Footprint>, rows?: Map<str
   for (const [ref, e] of per) {
     // Ein anderer Wert ist ein anderes Teil: Die alte Bestellnummer würde weiter das alte bestellen
     const row = rows?.get(ref), to = e.get('value'), body = e.get('footprint')
-    const other = typeof to === 'string' && !!row?.value.trim() && !sameMeaning(ref, row.value, to) && !(row.mpn && row.mpn.toUpperCase().startsWith(to.toUpperCase())), size = typeof body === 'string' && !!row?.footprint && !/^LCSC:/i.test(body) && !sameFp(row.footprint, body)
+    const other = typeof to === 'string' && !!row?.value.trim() && !sameMeaning(ref, row.value, to) && !(row.mpn && row.mpn.toUpperCase().startsWith(to.toUpperCase())) && checkNumber({ ref, value: to, lib: row.footprint, props: { LCSC: row.lcsc } })?.state !== 'passt', size = typeof body === 'string' && !!row?.footprint && !/^LCSC:/i.test(body) && !sameFp(row.footprint, body)
     const type = e.get('mpn'), swap = typeof type === 'string' && !!type && !!row?.lcsc && type.toUpperCase() !== row.mpn.toUpperCase()
     if (row && (other || size || swap) && !e.has('lcsc') && (row.lcsc || row.mpn)) { e.set('lcsc', ''); if (!e.has('mpn')) { e.set('mpn', ''); if (!e.has('manufacturer')) e.set('manufacturer', '') } }
     const fp = e.get('footprint'), code = typeof fp === 'string' ? /^LCSC:(C\d+)$/i.exec(fp)?.[1]?.toUpperCase() : undefined

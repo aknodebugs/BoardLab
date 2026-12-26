@@ -1160,12 +1160,20 @@ export function App() {
     const edge = (last: Board, cleanA: Board | null) => ({ last, first: next, fileA: filePathRef.current, cleanA, fileB: null, cleanB: null })
     if (cur) {
       setPast(p => [...p.slice(-199), cur]); setFuture([]); if (!look) dropResults(); setBoard(next)
-      if (other) { docEdges.current = [...docEdges.current.slice(-19), edge(cur, clean)]; freshModels(null) }
+      if (other) {
+        docEdges.current = [...docEdges.current.slice(-19), edge(cur, clean)]; freshModels(null)
+        // Strg+Z hält das bisherige Projekt nur, solange das Fenster offen ist: Ungespeichertes kommt in den zweiten Sicherungsplatz (Startseite)
+        if (!sameState(cur, clean) && (cur.footprints.length || cur.tracks.length || cur.schematic?.symbols.length) && !parked && !tourStash.current?.parked) { const text = projectText(cur); void backupWrite(cur.name, text, 'parked'); setParked({ name: cur.name, time: Date.now(), text }) }
+      }
     } else {
       // Während einer Bibliotheks-Vorschau: das geparkte Projekt bleibt mit Strg+Z erreichbar (wie sonst auch)
-      const parked = L.preview ? back : null
-      if (parked && !other) { adopt(next, undefined, modelBase.current.back); setClean(backClean); setPast([parked]) }
-      else { adopt(next, {}); if (parked) { setPast([parked]); docEdges.current = [edge(parked, backClean)] } }
+      const under = L.preview ? back : null
+      if (under && !other) { adopt(next, undefined, modelBase.current.back); setClean(backClean); setPast([under]) }
+      else {
+        adopt(next, {}); if (under) { setPast([under]); docEdges.current = [edge(under, backClean)] }
+        // Nur eine geöffnete Datei liegt schon irgendwo. Was der Assistent gebaut hat, ist noch nicht gespeichert
+        if (tool !== 'open_project') setClean(null)
+      }
       setPreview(false); setBack(null)
     }
     if (fresh || !cur) setLibOpen(false)

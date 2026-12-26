@@ -27,6 +27,7 @@ export interface Violation {
   kind: DrcKind; severity: 'error' | 'warn'
   text: string; at: Vec2
   layer?: string; value?: number; limit?: number; refs?: string[]
+  /** nach eigenen Regeln erlaubt, aber unter der Grenze des Fertigers */ underFab?: boolean
 }
 export interface DrcResult {
   /** offene Verstöße – freigegebene Warnungen (Board.waivers) stehen in `waived`, Fehler sind nie freigegeben */
@@ -292,7 +293,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   // Kupfer über einer Löt- oder Netzbrücke verbindet gewollt; ist die Brücke laut Bauform offen, gehört das bestätigt
   for (const [f, l] of closed) if (/open|offen/i.test(f.lib + f.value) && !/bridged|closed|tied/i.test(f.lib + f.value)) out.push({ kind: 'short', severity: 'warn', text: `${fpName(f)}: ${OPEN_BRIDGE}, eine Leiterbahn schließt sie aber (${[...new Set(l.flatMap(x => [x.a, x.b]))].map(netName).join(', ')}). Gewollt?`, at: l[0].at, layer: l[0].layer, refs: [f.ref] })
   for (const [i, f] of fine) out.push({ kind: 'clearance', severity: 'warn', text: `${fpName(board.footprints[i])}: ${f.n === 1 ? 'ein Abstand' : f.n + ' Abstände'} unter der Netzregel (kleinster ${mm(f.gap)} mm, Regel ${mm(f.need)} mm). Am Pad ist ein eigener Abstand von ${mm(f.own)} mm hinterlegt, deshalb kein Fehler.`, at: f.at, layer: f.layer, value: f.gap, limit: f.need, refs: [board.footprints[i].ref] })
-  if (tight.n) out.push({ kind: 'clearance', severity: 'warn', text: `${tight.n === 1 ? 'Ein Abstand ist' : tight.n + ' Abstände sind'} nach den eigenen Regeln erlaubt, aber enger, als der Fertiger zusagt (${mm(fab.space)} mm) – ${tight.n === 1 ? '' : 'der kleinste '}${mm(tight.gap)} mm: ${tight.what}.`, at: tight.at, layer: tight.layer, value: tight.gap, limit: fab.space })
+  if (tight.n) out.push({ kind: 'clearance', severity: 'warn', text: `${tight.n === 1 ? 'Ein Abstand ist' : tight.n + ' Abstände sind'} nach den eigenen Regeln erlaubt, aber enger, als der Fertiger zusagt (${mm(fab.space)} mm) – ${tight.n === 1 ? '' : 'der kleinste '}${mm(tight.gap)} mm: ${tight.what}.`, at: tight.at, layer: tight.layer, value: tight.gap, limit: fab.space, underFab: true })
   for (const a of airwires) out.push({ kind: 'open', severity: 'error', text: Math.hypot(a.a.x - a.b.x, a.a.y - a.b.y) < 0.05 ? `${netName(a.net)}: Lagenwechsel ohne Via – die Enden liegen übereinander, sind aber nicht verbunden` : `${netName(a.net)}: ${mm(Math.hypot(a.a.x - a.b.x, a.a.y - a.b.y), 1)} mm nicht verbunden`, at: { x: (a.a.x + a.b.x) / 2, y: (a.a.y + a.b.y) / 2 } })
 
   out.push(...mainsChecks(board))

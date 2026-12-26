@@ -221,7 +221,7 @@ export interface Kept {
   plan: DesignPlan | null; planFor: DesignPlan | null; built: DesignPlan | null; planDropped: string[]; builtDropped: string[]
 }
 /** Zwischenstand und zu welchem Projekt er gehört: Zurückgeholt gilt wieder dessen Datei, nie die des gerade offenen */
-export interface Snap { board: Board; at: number; doc?: number; file?: string; project?: string; /** von selbst gesichert, weil ein anderes Projekt an seine Stelle trat */ auto?: boolean }
+export interface Snap { board: Board; at: number; doc?: number; file?: string; project?: string; /** von selbst gesichert, weil ein anderes Projekt an seine Stelle trat */ auto?: boolean; /** … und dieses Projekt ist seitdem gespeichert */ done?: boolean }
 /** Der Aufruf wurde abgebrochen (von Claude oder vom Nutzer im Fenster) */
 export class Cancelled extends Error { constructor() { super('Abgebrochen.'); this.name = 'Cancelled' } }
 /** Annahmen, die der Entwurfsdialog dem Nutzer schon gezeigt hat (assistant/entwurf.ts); er hat sie mit „So bauen" bestätigt */
@@ -385,9 +385,11 @@ export class Session {
   private renamed = ''
   /** Was beim letzten Sichern weichen musste oder umbenannt wurde */
   /** Stand einer früheren Sitzung geöffnet (sitzung.ts): Die Dateien dieser Sitzung bleiben bekannt, die des geöffneten Projekts kommen dazu */
-  keepHomes(before: Kept, old: Pick<Kept, 'docs' | 'homes' | 'exports'>) {
+  keepHomes(before: Kept, old: Pick<Kept, 'docs' | 'homes' | 'exports'>, /** Datei des geöffneten Stands in der früheren Sitzung */ from: string) {
+    // Zwischenstände dieser Sitzung bleiben; die des geöffneten Stands heißen schon anders
+    this.snaps = new Map([...before.snaps, ...this.snaps])
     const join = (a: [string, number][] = [], b: [string, number][] = []) => new Map([...b.map(([k, d]): [string, number] => [k, d === old.docs ? this.docs : -1 - d]), ...a])
-    this.homes = join(before.homes, old.homes); this.exports = join(before.exports, old.exports)
+    this.homes = join(before.homes, old.homes).set(homeKey(from), this.docs); this.exports = join(before.exports, old.exports)
   }
   private snapNews(): string { const t = [this.renamed && ` Der gleichnamige Zwischenstand des anderen Projekts heißt jetzt „${this.renamed}".`, this.lost && ` Dafür ist der älteste Stand „${this.lost}" weggefallen.`].filter(Boolean).join(''); this.lost = this.renamed = ''; return t }
   /** Ergebnis aufheben, das die Oberfläche nicht übernommen hat (assistant/live.ts) */
@@ -430,7 +432,7 @@ export class Session {
   /** Datei öffnen. path "demo" = mitgelieferte Beispielplatine; board = welche, wenn die Datei mehrere enthält. */
   openProject(a: { path: string; board?: string }) {
     const old = this.earlier && /^letzte(?:\s*(\d))?$/i.exec(a.path.trim())
-    if (old) { const left = this.leave(), kept = [...this.snaps].filter(([, x]) => x.board === this.board), note = this.earlier!.open(old[1] ?? '1'); if (left.previous_project) for (const [n, x] of kept) this.snaps.set(n, x); return { restored: note, ...this.summary(), ...left } }
+    if (old) { const left = this.leave(), note = this.earlier!.open(old[1] ?? '1'); return { restored: note, ...this.summary(), ...left } }
     const demo = /^demo$/i.test(a.path.trim())
     const p = demo ? resourcePath('demo') : this.files.read(a.path, 'board')
     if (!p) throw new Error('Die Beispielplatine ist hier nicht dabei.')
@@ -454,7 +456,7 @@ export class Session {
     p = this.files.target(p, ['.boardlab'], a.overwrite)
     const other = this.homes.get(homeKey(p))
     if (!a.overwrite && other !== undefined && other !== this.docs && existsSync(p)) throw new Error(`${p} wird nicht überschrieben: Darin steckt ein anderes Projekt aus dieser Sitzung. Einen anderen Namen nehmen – oder, wenn der Nutzer das Ersetzen will, overwrite: true angeben.`)
-    this.files.write(p, saveProject(b)); this.homes.set(homeKey(p), this.docs); this.file = p; this.savedBoard = b; if (!this.files.project) this.files.project = dirname(p)
+    this.files.write(p, saveProject(b)); this.homes.set(homeKey(p), this.docs); this.file = p; this.savedBoard = b; for (const [n, x] of this.snaps) if (x.auto && x.doc === this.docs) this.snaps.set(n, { ...x, done: true }); if (!this.files.project) this.files.project = dirname(p)
     return { saved: p, ...openNote(p), hint: 'In BoardLab über „Öffnen…" laden (oder Doppelklick auf die Datei).' }
   }
   summary() {
@@ -698,7 +700,13 @@ export class Session {
     const x = this.snaps.get(name)
     if (!x) throw new Error(`Zwischenstand „${name}" gibt es nicht. Vorhanden: ${[...this.snaps.keys()].join(', ') || 'keiner'}`)
     if (a.action === 'delete') { this.snaps.delete(name); return { deleted: name } }
-    if (!this.foreignSnap(x)) { this.board = x.board; return { restored: name, summary: this.summary() } }
+    if (!this.foreignSnap(x)) {
+      // Der Stand davor bliebe sonst nirgends: Ein Rückgängig gibt es hier nicht
+      const b = this.board, before = 'vor dem Zurückholen', lost = !!b && b !== x.board && b !== this.savedBoard && b !== this.opened && (name === before || ![...this.snaps.values()].some(y => y.board === b))
+      if (lost) this.keepSnap(before, b)
+      this.board = x.board
+      return { restored: name, ...(lost ? { previous_state: `Der Stand davor liegt als Zwischenstand „${before}" bereit.${this.snapNews()}` } : {}), summary: this.summary() }
+    }
     // Stand eines anderen Projekts: Das offene wird gewechselt, mit Datei und Ordner. Sonst landete er beim Speichern in der falschen Datei
     const left = this.leave(), was = x.doc
     this.switched(); this.board = x.board; this.file = x.file ?? ''; this.files.project = x.project ?? ''
@@ -2010,6 +2018,8 @@ export class Session {
     const taken = (f: string) => { const k = homeKey(join(dir, f)), d = this.exports.get(k); return existsSync(join(dir, f)) && (this.homes.has(k) || d !== undefined && d !== this.docs) }
     let nr = 1; while (nr < 200 && all(nr).some(taken)) nr++
     const [zip, proj, md, free] = all(nr).map(file)
+    // Mit overwrite ersetzt, aber nicht in dieser Sitzung entstanden: Darin kann Handarbeit stecken, also wird es genannt
+    const replaced = [zip, proj, md, free].filter(p => existsSync(p) && !this.exports.has(homeKey(p))).map(p => basename(p))
     // Unbrauchbare Maße: mit Meldung aufhören, bevor eine Datei zum Fertiger gehen könnte
     checkLayout(b)
     const pkg = await fabPackage(b, { qty: a.qty ?? this.built?.req.qty })
@@ -2028,7 +2038,7 @@ export class Session {
     // Dateien, die sich schreiben ließen, sind noch keine bestellbare Platine: Das Urteil steht als Erstes in der Antwort
     const rel = this.release(a.qty), stop = pkg.order.items.filter(i => i.level === 'stop'), rest = pkg.order.items.filter(i => i.level !== 'stop' && i.level !== 'ok')
     return {
-      ok: pkg.ok && !stop.length && rel.verdict === 'bestellfertig', verdict: rel.verdict, ...(stop.length || rel.verdict !== 'bestellfertig' ? { do_not_order: `Die Dateien sind geschrieben, die Platine ist so aber nicht bestellfertig: ${[...new Set([...rel.blockers.map(g => `${g.title}: ${g.detail}`), ...stop.map(i => i.title), ...rel.todo])].slice(0, 8).join('; ')}.` } : {}), folder: dir, zip, project: proj, files: pkg.files.length, ...(rel.taken.length ? { accepted_not_solved: rel.taken } : {}), blockers: pkg.blockers,
+      ok: pkg.ok && !stop.length && rel.verdict === 'bestellfertig', verdict: rel.verdict, ...(stop.length || rel.verdict !== 'bestellfertig' ? { do_not_order: `Die Dateien sind geschrieben, die Platine ist so aber nicht bestellfertig: ${[...new Set([...rel.blockers.map(g => `${g.title}: ${g.detail}`), ...stop.map(i => i.title), ...rel.todo])].slice(0, 8).join('; ')}.` } : {}), folder: dir, zip, project: proj, files: pkg.files.length, ...(replaced.length ? { replaced: `Ersetzt wurden vorhandene Dateien, die nicht aus dieser Sitzung stammen: ${replaced.join(', ')}. Dem Nutzer sagen.` } : {}), ...(rel.taken.length ? { accepted_not_solved: rel.taken } : {}), blockers: pkg.blockers,
       ...(pkg.refilled ? { refilled: 'Die Füllung der Kupferflächen war veraltet oder fehlte. Die Dateien und das gespeicherte Projekt enthalten die neue, die hier offene Platine noch die alte.' } : {}),
       checks_failed: pkg.checks.filter(c => !c.ok).map(c => `${c.file}: ${c.detail}`),
       order: { level: pkg.order.level, items: [...stop, ...rest].slice(0, 8).map(i => `${i.title}: ${i.detail}`) },

@@ -29,6 +29,37 @@ const OTHER = /^(?:U|IC|Q|D|LED|J|K|L|SW|Y|X)$/
 const near = (a: number, b: number) => Math.abs(a - b) <= 0.011 * Math.max(Math.abs(a), Math.abs(b))
 const pre = (ref: string) => /^[A-Z]+/i.exec(ref)?.[0].toUpperCase() ?? ''
 const bare = (t: string) => t.toUpperCase().replace(/[^A-Z0-9]/g, '')
+/** Wie bare, aber das Dezimalzeichen bleibt: SMAJ5.0CA ist nicht SMAJ50CA. „3.3V“ und „3.3“ meinen dieselbe Ausgangsspannung. */
+const exact = (t: string) => t.toUpperCase().replace(/(\d)[.,](?=\d)/g, '$1·').replace(/(·\d+)V\b/g, '$1').replace(/[^A-Z0-9·]/g, '')
+const num = (t: string) => +t.replace(',', '.')
+/** Zusätze im Wert, die ein anderes Teil verlangen: Toleranz (%), Dielektrikum, Strom (A), Leistung (W), Sonderbauart */
+function asksOf(v: string) {
+  const pct = /(\d+(?:[.,]\d+)?)\s*%/.exec(v), amps = /(\d+(?:[.,]\d+)?)\s*A(?![A-Za-z])/i.exec(v), frac = /(\d+)\/(\d+)\s*W(?![A-Za-z])/i.exec(v), w = /(\d+(?:[.,]\d+)?)\s*(m?)W(?![A-Za-z])/i.exec(v), d = /C[0O]G|NP[0O]|X[5-8][RSTU]|Y5V|Z5U/i.exec(v)
+  return { pct: pct ? num(pct[1]) : undefined, amps: amps ? num(amps[1]) : undefined, watts: frac ? +frac[1] / +frac[2] : w ? num(w[1]) * (w[2] ? 1e-3 : 1) : undefined, diel: d ? /^[CN]/i.test(d[0]) ? 'C0G' : d[0].toUpperCase() : undefined, special: /NTC|PTC|VDR|MELF|puls|surge|sicherung|dünnfilm|thin/i.test(v) }
+}
+/** Toleranz eines Widerstands aus der Herstellernummer (Uniroyal, Yageo) */
+const tolOfMpn = (mpn: string) => ({ B: 0.1, D: 0.5, F: 1, G: 2, J: 5 } as Record<string, number>)[(/^\d{4}W.([A-Z])/.exec(mpn) ?? /^RC\d{4}([A-Z])/.exec(mpn))?.[1] ?? '']
+/** Übliche Belastbarkeit eines Dickschichtwiderstands je Bauform bei 70 °C (Richtwert, W) */
+const SIZE_W: Record<string, number> = { '0402': 0.0625, '0603': 0.1, '0805': 0.125, 1206: 0.25, 1210: 0.5, 2010: 0.75, 2512: 1 }
+/** Dielektrikum eines Kondensators aus der Herstellernummer */
+function dielOfMpn(mpn: string): string | undefined {
+  let m = /^CL\d\d([A-Z])/.exec(mpn); if (m) return ({ A: 'X5R', B: 'X7R', C: 'C0G', F: 'Y5V', X: 'X6S' } as Record<string, string>)[m[1]]
+  m = /^\d{4}(B|CG|X|F|N)\d{3}/.exec(mpn); if (m) return ({ B: 'X7R', CG: 'C0G', N: 'C0G', X: 'X5R', F: 'Y5V' } as Record<string, string>)[m[1]]
+  m = /^GRM\w{3}(R7|R6|5C)/.exec(mpn); if (m) return ({ R7: 'X7R', R6: 'X5R', '5C': 'C0G' } as Record<string, string>)[m[1]]
+  m = /^C[SC]?\d{4}(?:[A-Z]{2})?(X[5-8][RSTU]|NPO)/.exec(mpn); return m ? m[1] === 'NPO' ? 'C0G' : m[1] : undefined
+}
+/** Gehäuse der Halbleiter und Elkos aus der Liste, dazu Namen anderer Gehäuse: Nennt der Footprint eins davon und nicht das richtige, ist die Nummer offen */
+const BODY: [RegExp, RegExp][] = [
+  [/^(?:SS\d\d|SMAJ[\d.]+C?A)$/, /SMA(?![A-Z])|DO-?214AC/i], [/^B560C/, /SMC(?![A-Z])|DO-?214AB/i], [/^SBR8U60P5/, /PowerDI-?5/i], [/^(?:1N4148W|BZT52C)/, /SOD-?123/i], [/^PESD24VL1BA/, /SOD-?323/i],
+  [/^(?:AO340\dA|MMBT|BAV99|BAT54S|MAX809|SSM3K2615R|PSM712)/, /SOT-?23(?!-?[568])/i], [/^(?:IRLR|SUD50|SQD50)/, /TO-?252|DPAK/i], [/^AMS1117/, /SOT-?223/i], [/^RVT\d+UF/, /CP_Elec|SMD,?D\d/i]
+]
+const BODY_NAME = /SM[ABC](?![A-Z])|SOD-?\d+|SOT-?\d+|TO-?\d+|DO-?\d+|[DQ]FN|SOIC|SOP|PowerDI/i
+/** Durchmesser der beiden Elkos, die als Bausteinteil vorkommen (mm, Maßzeichnung bei LCSC) */
+const wrongBody = (mpn: string, id: string): boolean => {
+  const b = BODY.find(x => x[0].test(mpn)); if (b && BODY_NAME.test(id) && !b[1].test(id)) return true
+  const d = /CP_Elec_(\d+(?:\.\d+)?)x/i.exec(id)?.[1]; return !!d && /^RVT470UF/.test(mpn) && +d !== 10
+}
+const TONES = /rot|red|grün|green|blau|blue|gelb|yellow|weiß|white|orange|rgb|infra|\bir\b/gi
 
 const METRIC: Record<string, string> = { 1005: '0402', 1608: '0603', 2012: '0805', 3216: '1206', 3225: '1210', 4532: '1812', 6332: '2512' }
 const CL_SIZE: Record<string, string> = { '05': '0402', 10: '0603', 21: '0805', 31: '1206', 32: '1210' }, GRM_SIZE: Record<string, string> = { 15: '0402', 18: '0603', 21: '0805', 31: '1206', 32: '1210' }
@@ -63,13 +94,17 @@ function fuseOf(mpn: string): { amps: number; volts?: number; body: RegExp } | u
 function sameType(value: string, mpn: string): boolean | undefined {
   // Gurt- und Lieferkürzel (Diodes „-7“, Vishay „-GE3“, Lite-On „-TA1-C“, ProTek „-LF-T7“) sind keine Ausführung; „_C15127“ hängt EasyEDA an den Wert
   value = value.replace(/_C\d+$/i, '')
-  const have = bare(mpn.replace(/\(.*$|,.*$/, '').replace(/(?:-(?:7|13)(?:-F)?|[-_]GE3|-TA1(?:-C)?|-LF(?:-T7)?)$/, '')).replace(/^SN(?=74)/, ''), fits = (w: string) => w === have || w.length >= 4 && have.startsWith(w) && !(/\d$/.test(w) && /^\d/.test(have.slice(w.length)))
-  const whole = bare(value).replace(/^SN(?=74)/, ''), [first, ...rest] = value.trim().split(/[\s/,(]+/), word = bare(first).replace(/^SN(?=74)/, '')
+  value = value.replace(/,\d{3}$/, '')
+  const base = mpn.replace(/\(.*$|,.*$/, '').replace(/(?:-(?:7|13)(?:-F)?|[-_]GE3|-TA1(?:-C)?|-LF(?:-T7)?)$/, ''), have = exact(base).replace(/^SN(?=74)/, '')
+  // Eine Ziffer dahinter gehört zum Typ (BZT52C1|0), außer die Herstellernummer trennt dort selbst (AMS1117-3.3)
+  const cuts = new Set([...base.matchAll(/[^A-Za-z0-9.]/g)].map(m => exact(base.slice(0, m.index)).replace(/^SN(?=74)/, '').length)), fits = (w: string) => w === have || w.length >= 4 && have.startsWith(w) && !(/\d$/.test(w) && /^[\d·]/.test(have.slice(w.length)) && !cuts.has(w.length))
+  const whole = exact(value).replace(/^SN(?=74)/, ''), [first, ...rest] = value.trim().split(/[\s/,(]+/), word = exact(first).replace(/^SN(?=74)/, '')
   // Fehlt im Wert ein Teil mit Ziffern (G5V-1 ohne Spulenspannung, AMS1117 ohne Ausgangsspannung), ist die Ausführung offen
-  const full = (w: string) => !/\d/.test(have.slice(w.length))
+  // Bei Schutzdioden entscheidet der Buchstabe am Ende über die Richtung (A eine, CA beide)
+  const full = (w: string) => !/\d/.test(have.slice(w.length)) && !(/^(?:SM[ABC]J|P\dSM)/.test(have) && w !== have)
   if (fits(whole)) return full(whole) || undefined
   if (fits(word)) return rest.some(x => /\d/.test(x)) || !full(word) ? undefined : true
-  return /^(?=.*[A-Z])(?=(?:.*\d){2})[A-Z0-9]{4,}$/.test(word) ? false : undefined
+  return /^(?=.*[A-Z])(?=(?:.*\d){2})[A-Z0-9·]{4,}$/.test(word) ? false : undefined
 }
 
 export function checkNumber(f: Pick<Footprint, 'ref' | 'value' | 'props'> & { lib?: string }): NumberCheck | undefined {
@@ -77,23 +112,28 @@ export function checkNumber(f: Pick<Footprint, 'ref' | 'value' | 'props'> & { li
   const mpn = (PART_META[code]?.mpn ?? FORMER[code])?.toUpperCase(), id = f.props.FootprintId ?? f.lib ?? '', open: NumberCheck = { state: 'unbekannt', code, text: `${f.ref} (${code})` }, good: NumberCheck = { state: 'passt', code, text: '' }
   if (!mpn) return open
   const p = pre(f.ref), r = ohmOfMpn(mpn), rv = /^RVT(\d+)UF/.exec(mpn), c = rv ? +rv[1] * 1e-6 : faradOfMpn(mpn), l = henryOfMpn(mpn), no = (what: string): NumberCheck => ({ state: 'falsch', code, text: `${f.ref} soll ${f.value} sein, ${code} ist ${what} (${mpn})` })
-  const size = sizeOf(id), body = (have?: string) => size && have && size !== have ? no(`Bauform ${have} statt ${size}`) : undefined
-  if (sameType(f.value, mpn)) return good
-  if (KIND[code]) return KIND[code].test(`${f.value} ${id}`) ? good : no('ein anderes Teil')
+  const size = sizeOf(id), ask = asksOf(f.value), body = (have?: string) => size && have && size !== have ? no(`Bauform ${have} statt ${size}`) : undefined
+  if (sameType(f.value, mpn)) return wrongBody(mpn, id) ? open : good
+  // Zweifarbig oder mit eigener Lastkapazität: Das steht nicht in der Nummer
+  if (KIND[code]) return !KIND[code].test(`${f.value} ${id}`) ? no('ein anderes Teil') : new Set(f.value.toLowerCase().match(TONES)).size > 1 || /\d\s*pF/i.test(f.value) ? open : good
   if (r !== undefined && c === undefined) {
     if (p === 'C' || OTHER.test(p)) return no('ein Widerstand')
     const want = partOhm(f.value), have = /^(?:RC)?(\d{4})/.exec(mpn)?.[1]
-    return want === undefined ? open : !near(want, r) ? no('ein anderer Wert') : body(have) ?? (size ? good : open)
+    return want === undefined ? open : !near(want, r) ? no('ein anderer Wert')
+      : ask.pct !== undefined && (tolOfMpn(mpn) ?? 100) > ask.pct + 1e-9 ? tolOfMpn(mpn) ? no(`nur auf ${String(tolOfMpn(mpn)).replace('.', ',')} % genau`) : open : ask.watts && have && SIZE_W[have] && ask.watts > SIZE_W[have] + 1e-9 ? no(`nur für rund ${String(SIZE_W[have]).replace('.', ',')} W`)
+      : body(have) ?? (size && !ask.special ? good : open)
   }
   if (c !== undefined) {
     if (p === 'R' || OTHER.test(p)) return no('ein Kondensator')
     const want = parseFarad(f.value), k = capOf(mpn), v = voltsIn(f.value)
-    return want === undefined ? open : !near(want, c) ? no('ein anderer Wert') : v && k.volts && k.volts < v - 1e-6 ? no(`nur für ${String(k.volts).replace('.', ',')} V`) : body(k.size) ?? (v && !k.volts || k.size && !size ? open : good)
+    return want === undefined ? open : !near(want, c) ? no('ein anderer Wert') : v && k.volts && k.volts < v - 1e-6 ? no(`nur für ${String(k.volts).replace('.', ',')} V`)
+      : ask.diel && dielOfMpn(mpn) !== ask.diel ? dielOfMpn(mpn) ? no(`${dielOfMpn(mpn)} statt ${ask.diel}`) : open : rv && wrongBody(mpn, id) ? open
+      : body(k.size) ?? (v && !k.volts || k.size && !size || ask.special || ask.pct !== undefined && ask.pct < 20 ? open : good)
   }
   if (l !== undefined) {
     if (p !== 'L') return no('eine Drossel')
     const want = parseHenry(f.value), row = /^[A-Z]+\d{3,4}/.exec(mpn)?.[0]
-    return want === undefined ? open : !near(want, l) ? no('ein anderer Wert') : row && bare(id).includes(row) ? good : open
+    return want === undefined ? open : !near(want, l) ? no('ein anderer Wert') : row && bare(id).includes(row) && ask.amps === undefined ? good : open
   }
   const fu = fuseOf(mpn)
   if (fu) {
@@ -103,18 +143,22 @@ export function checkNumber(f: Pick<Footprint, 'ref' | 'value' | 'props'> & { li
   }
   if (p === 'R' || p === 'C' || p === 'L') return no('ein anderes Teil')
   const type = sameType(f.value, mpn)
-  return type === undefined ? open : type ? good : no('ein anderes Teil')
+  return type === undefined ? open : type ? wrongBody(mpn, id) ? open : good : no('ein anderes Teil')
 }
 
 /** Meint der neue Wert dasselbe Teil („15k" und „15 kΩ")? Dann bleibt die Bestellnummer gültig. */
 export function sameMeaning(ref: string, a: string, b: string): boolean {
-  if (bare(a) === bare(b)) return true
-  const p = pre(ref), tone = (t: string) => ({ red: 'rot', green: 'grün', blue: 'blau', yellow: 'gelb', white: 'weiß' })[t.trim().toLowerCase()] ?? t.trim().toLowerCase()
+  const p = pre(ref), rcl = p === 'R' ? partOhm : p === 'C' ? parseFarad : p === 'L' ? parseHenry : undefined, digits = (t: string) => (t.match(/\d+/g) ?? []).join()
+  // „1M“ und „1m“ sind verschiedene Werte: Lässt sich gerechnet vergleichen, zählt die Zahl
+  if (exact(a) === exact(b) && (rcl?.(a) === undefined || rcl(a) === rcl(b))) return true
+  const tone = (t: string) => ({ red: 'rot', green: 'grün', blue: 'blau', yellow: 'gelb', white: 'weiß' })[t.trim().toLowerCase()] ?? t.trim().toLowerCase()
   // Taster und Stecker tragen eine Beschriftung statt eines Werts; Farbe auf Englisch ist dieselbe Farbe
-  if (/^(?:SW|S|J|X|TP|H)$/.test(p) && !/\d{3}/.test(a + b) || p === 'D' && tone(a) === tone(b)) return true
-  const num = p === 'R' ? partOhm : p === 'C' ? parseFarad : p === 'L' ? parseHenry : undefined, x = num?.(a), y = num?.(b)
+  if (/^(?:SW|S|J|X|TP|H)$/.test(p) && !/\d{3}/.test(a + b) && digits(a) === digits(b) && !/USB|JST|Molex|RJ|Sub|SD|schiebe|kipp|dreh|DIP|encoder/i.test(a + b) || p === 'D' && tone(a) === tone(b)) return true
+  const x = rcl?.(a), y = rcl?.(b)
   if (x === undefined || y === undefined || !near(x, y)) return false
   // Zusätze wie Spannung oder Leistung machen ein anderes Teil daraus
   const extra = (t: string) => [...t.toUpperCase().replace(/,/g, '.').matchAll(/\d+(?:\.\d+)?\s*(?:V|W)(?![A-Z])/g)].map(m => m[0].replace(/\s/g, '')).sort().join()
-  return extra(a) === extra(b)
+  // 1 % und 5 % sind die üblichen Dickschichtwerte, die niemand hinschreibt; genauer ist ein anderes Teil
+  const q = asksOf(a), z = asksOf(b), fine = (t?: number) => t !== undefined && t < 1 ? t : 0
+  return extra(a) === extra(b) && q.diel === z.diel && q.amps === z.amps && q.special === z.special && fine(q.pct) === fine(z.pct)
 }

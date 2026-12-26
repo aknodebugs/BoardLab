@@ -40,7 +40,7 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Falsche Werte und Typen:** Die Prüfung erkennt vertauschte P- und N-Kanal-MOSFETs, falsche Einstellwiderstände an Ladern, Reglern und Motortreibern, ungeeignete Freilaufdioden, zu kleine oder fehlende Kondensatoren, überlastete Optokoppler, falschen Busabschluss und Funkmodule auf dem falschen Footprint. Jeder Befund nennt Bauteil, Istwert und Sollbereich.
 
 ### Mit Claude arbeiten
-- **Nichts geht verloren:** Änderst du die Platine, während der Assistent rechnet, gilt deine Änderung, und er meldet es. Baut er währenddessen ein neues Projekt, holt Strg+Z deinen Stand zurück. Wechselt Claude außerhalb der App das Projekt, hebt BoardLab die letzten acht ungespeicherten Stände auf.
+- **Nichts geht verloren:** Änderst du die Platine, während der Assistent rechnet, gilt deine Änderung, und er meldet es. Baut er währenddessen ein neues Projekt, holt Strg+Z deinen Stand zurück. Wechselt Claude außerhalb der App das Projekt, hebt BoardLab die letzten acht ungespeicherten Stände auf, auch über das Ende des Gesprächs hinaus. Was der Assistent in ein leeres Fenster baut, gilt als ungespeichert und wird gesichert.
 - **Stufen beim Zusehen:** Unter der Leiste stehen die zehn Stufen des Entwurfs. Fertige haben einen Haken, die laufende ist hervorgehoben. Wächst die Platine, passt sich der Ausschnitt an.
 - **Hinweis, Pause, Anhalten:** Während Claude arbeitet, kannst du ihm etwas zurufen, ihn warten lassen oder den Schritt abbrechen.
 - **Verbindung übersteht Updates:** Ein kleines Hilfsprogramm hält die Verbindung zu Claude und öffnet das Projekt danach wieder. Bei älteren Verbindungen fragt BoardLab einmal.
@@ -49,7 +49,7 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - Bausteine stehen in Reihen statt in einer langen Spalte und tragen verständliche Namen.
 
 ### Behoben
-- **Falsches Teil bestellt:** Nach einer Wertänderung blieb die alte Bestellnummer stehen, die Stückliste bestellte weiter das alte Bauteil. Jetzt fällt sie mit dem alten Wert weg. BoardLab vergleicht Wert, Bauform und Spannung der bekannten Nummern mit dem Bauteil; was es nicht belegen kann, heißt „nicht geprüft“. *Prüfen:* Platinen, auf denen du in 0.8.1 oder älter Werte oder Bauformen geändert hast.
+- **Falsches Teil bestellt:** Nach einer Wertänderung blieb die alte Bestellnummer stehen, die Stückliste bestellte weiter das alte Bauteil. Jetzt fällt sie mit dem alten Wert weg. BoardLab vergleicht Wert, Bauform, Spannung, Toleranz und Dielektrikum der bekannten Nummern mit dem Bauteil; was es nicht belegen kann, heißt „nicht geprüft“. *Prüfen:* Platinen, auf denen du in 0.8.1 oder älter Werte oder Bauformen geändert hast.
 - **Regler verwechselt:** Der TPS54302 wurde wie ein TPS5430 gerechnet, die Ausgangsspannung stimmte dann nicht. *Prüfen:* Platinen mit TPS54302.
 - **Falsche Datei überschrieben:** Ein Zwischenstand aus einem anderen Projekt konnte beim Speichern in der offenen Datei landen, der Export über Claude das gespeicherte Projekt ersetzen. Der Export legt seinen Stand jetzt als „Name_Fertigung.boardlab“ ab und ersetzt keine Dateien anderer Projekte.
 - **Regler mit fester Spannung** (AP63203, AP63205) hinter einem Teiler wurden wie einstellbare gerechnet.

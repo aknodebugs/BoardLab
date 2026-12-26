@@ -364,7 +364,10 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   const jumper = drcWarn.filter(v => v.kind === 'short')   // gewollte Verbindung zweier Netze? Das entscheidet nur der Mensch
   const reserve: DesignScore['reserve'] = {}, over1 = (a: number, cap: number) => Number.isFinite(cap) && cap > 0 ? a / cap : a
   const held = (key: string, l: typeof loads, m: (x: typeof loads[number]) => number, say = (x: typeof loads[number]) => clean(x.name)) => { if (!l.length) return []; const t = `${key}: ${list(l.map(say))}`; reserve[t] = { key, marks: Object.fromEntries(l.map(x => [clean(x.name), m(x)])) }; return [t] }
+  const gap = drcWarn.find(v => v.underFab), below = gap ? [`Abstand unter der Zusage des Fertigers: ${gap.text}`] : []
+  if (gap) reserve[below[0]] = { key: 'Abstand unter der Zusage des Fertigers', marks: { Unterschreitung: Math.round(((gap.limit ?? 0) - (gap.value ?? 0)) * 1000) / 1000 } }
   const reservations = [
+    ...below,
     ...jumper.map(v => `${v.text} Freigeben (accept_warning) oder ändern.`),
     ...held('Leiterbahn zu schmal für den Strom', weak, l => over1(l.current, l.minCap)),
     ...held('Vias zu schwach für den Strom', viaSmall, l => over1(l.current, l.viaCap)),

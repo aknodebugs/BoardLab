@@ -12,7 +12,7 @@
 // wird von selbst geöffnet. Sonst wird er nur genannt und mit open_project path "letzte" geholt.
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { loadProject, saveProject } from '../core/edit/project'
 import type { Board } from '../core/model'
@@ -40,6 +40,13 @@ export function inUse(dir: string): boolean {
   const f = join(dir, 'lebt')
   try { return Date.now() - mtime(f) < 2.5 * BEAT && alive(Number(readFileSync(f, 'utf8'))) } catch { return false }
 }
+/** Von selbst gesicherte Projekte, die seitdem niemand gespeichert hat (je Projekt der jüngste Stand) */
+const loose = (l: Lage) => [...new Map(l.snaps.filter(x => x.auto && !x.done && (x.doc !== l.rest.docs || l.gespeichert || !l.board)).sort((a, b) => a.at - b.at).map(x => [x.doc ?? x.name, x])).values()]
+/** Hält der Ordner Arbeit, die in keiner Datei steht? */
+const holds = (l: Lage | null): l is Lage => !!l && (!!l.board && !l.gespeichert && !l.neu || loose(l).length > 0)
+/** Lage, als wäre dieses beiseitegelegte Projekt zuletzt offen gewesen */
+const asOpen = (l: Lage, x: Lage['snaps'][number]): Lage => ({ ...l, name: x.name.replace(/^nicht gespeichert: /, ''), zeit: x.at, werkzeug: 'dem Projektwechsel', board: x.board, gespeichert: false, neu: false,
+  rest: { ...l.rest, docs: x.doc ?? l.rest.docs, file: x.file ?? '', project: x.project ?? '', questions: [], assumptions: [], builtAnswers: new Map(), builtUnseen: [], builtGuess: [], rounds: 0, score: null, ready: false, plan: null, planFor: null, built: null, planDropped: [], builtDropped: [] } })
 const readLage = (dir: string): Lage | null => { try { const l = unpack<Lage>(readFileSync(join(dir, 'lage.json'), 'utf8')); return l?.v === 1 && typeof l.board === 'string' && l.rest ? l : null } catch { return null } }
 
 export class Sitzung {
@@ -114,6 +121,7 @@ export class Sitzung {
       }
       replaceFile(join(this.dir, 'lage.json'), pack(l))
       this.last = { board, sig }; this.warned = false
+      if (l.gespeichert) for (const [f, d] of rest.homes ?? []) if (d === rest.docs && /^b\d+\.gz$/.test(basename(f)) && dirname(f) !== this.dir) this.settle(dirname(f), basename(f))
       const need = new Set([l.board, ...l.snaps.map(x => x.board)])
       for (const f of readdirSync(this.dir)) if (/^b\d+\.gz$/.test(f) && !need.has(f)) rmSync(join(this.dir, f), { force: true })
       // eine Platine, deren Datei weg ist, muss beim nächsten Mal neu geschrieben werden
@@ -125,10 +133,16 @@ export class Sitzung {
     }
   }
 
+  /** Aus einer früheren Sitzung geholt und hier gespeichert: Dort wird es nicht mehr angeboten */
+  private settle(dir: string, board: string) {
+    const l = readLage(dir); if (!l || inUse(dir) || !(l.board === board && !l.gespeichert || l.snaps.some(x => x.board === board && !x.done))) return
+    replaceFile(join(dir, 'lage.json'), pack({ ...l, gespeichert: l.gespeichert || l.board === board, snaps: l.snaps.map(x => x.board === board ? { ...x, done: true } : x) }))
+  }
+
   // ---------- Stände früherer Sitzungen ----------
   private earlier(): { dir: string; l: Lage }[] {
     let names: string[] = []; try { names = readdirSync(this.root) } catch { return [] }
-    return names.filter(n => n !== this.id && !/-defekt-/.test(n)).map(n => join(this.root, n)).filter(d => !inUse(d)).map(dir => ({ dir, l: readLage(dir)! })).filter(x => x.l?.board && !x.l.gespeichert && !x.l.neu).sort((a, b) => b.l.zeit - a.l.zeit)
+    return names.filter(n => n !== this.id && !/-defekt-/.test(n)).map(n => join(this.root, n)).filter(d => !inUse(d)).flatMap(dir => { const l = readLage(dir); return holds(l) ? [...(l.board && !l.gespeichert && !l.neu ? [{ dir, l }] : []), ...loose(l).map(x => ({ dir, l: asOpen(l, x) }))] : [] }).sort((a, b) => b.l.zeit - a.l.zeit)
   }
   hint(): string {
     const list = this.earlier().slice(0, 3)
@@ -137,12 +151,12 @@ export class Sitzung {
   open(which: string): string {
     const x = this.earlier()[Number(which) - 1]
     if (!x) throw new Error('Einen solchen nicht gespeicherten Stand gibt es nicht.' + this.hint())
-    const docs = this.s.docs
+    const docs = this.s.docs, files = this.s.mark(), taken = new Set(files.snaps.map(([n]) => n))
+    const free = (n: string) => { let to = n; for (let i = 1; taken.has(to); i++) to = `${n} (früher${i > 1 ? ' ' + i : ''})`; taken.add(to); return to }
     // Zwischenstände zählen nach den Projekten jener Sitzung: die des geöffneten bekommen dessen neue Nummer, die übrigen eine eigene
-    const l = { ...x.l, snaps: x.l.snaps.map(y => ({ ...y, doc: y.doc === undefined ? undefined : y.doc === x.l.rest.docs ? docs + 1 : -1 - y.doc })) }
-    const files = this.s.mark()
-    this.adopt(x.dir, l); this.s.docs = docs + 1; this.s.keepHomes(files, x.l.rest)
-    return `„${x.l.name}", Stand ${when(x.l.zeit)} nach ${x.l.werkzeug}. ${this.state(x.l)}`
+    const l = { ...x.l, snaps: x.l.snaps.map(y => ({ ...y, name: free(y.name), doc: y.doc === undefined ? undefined : y.doc === x.l.rest.docs ? docs + 1 : -1 - y.doc })) }
+    this.adopt(x.dir, l); this.s.docs = docs + 1; this.s.keepHomes(files, x.l.rest, join(x.dir, l.board))
+    return `„${l.name}", Stand ${when(l.zeit)} nach ${l.werkzeug}. ${this.state(l)}`
   }
 
   // ---------- Lebenszeichen und Aufräumen ----------
@@ -164,7 +178,7 @@ export function keepAlive(id: string, root = sessionsDir()) {
 /** Ordentliches Ende: Ist nichts Ungespeichertes offen, braucht den Ordner niemand mehr */
 export function closeSession(id: string, root = sessionsDir()) {
   const dir = join(root, id), l = readLage(dir)
-  try { if (!l || !l.board || l.gespeichert || l.neu) rmSync(dir, { recursive: true, force: true }); else for (const f of ['lebt', 'halt']) rmSync(join(dir, f), { force: true }) } catch { /* räumt der nächste auf */ }
+  try { if (!holds(l)) rmSync(dir, { recursive: true, force: true }); else for (const f of ['lebt', 'halt']) rmSync(join(dir, f), { force: true }) } catch { /* räumt der nächste auf */ }
 }
 /** Alte Stände löschen: nach 14 Tagen, und ab 500 MB die ältesten zuerst; nie einen, mit dem gerade jemand arbeitet */
 export function tidy(root = sessionsDir(), now = Date.now(), maxBytes = MAX_BYTES): string[] {
@@ -173,7 +187,7 @@ export function tidy(root = sessionsDir(), now = Date.now(), maxBytes = MAX_BYTE
   const all = names.map(n => {
     const dir = join(root, n); let size = 0, at = 0, bare = true
     try { for (const f of readdirSync(dir)) { const s = statSync(join(dir, f)); size += s.size; if (f !== 'lebt') { at = Math.max(at, s.mtimeMs); bare = false } } } catch { /* kein Ordner */ }
-    return { n, dir, size, bare, at: at || mtime(dir), kept: !!readLage(dir)?.gespeichert }
+    return { n, dir, size, bare, at: at || mtime(dir), kept: !holds(readLage(dir)) }
   }).filter(x => !inUse(x.dir)).sort((a, b) => Number(b.kept) - Number(a.kept) || a.at - b.at)
   let sum = all.reduce((s, x) => s + x.size, 0)
   for (const x of all) if (now - x.at > DAYS * 864e5 || sum > maxBytes || (x.bare && now - x.at > 864e5)) try { rmSync(x.dir, { recursive: true, force: true }); gone.push(x.n); sum -= x.size } catch { /* gesperrt: nächstes Mal */ }
