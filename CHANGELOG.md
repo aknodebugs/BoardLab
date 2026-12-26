@@ -3,7 +3,7 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
-## 0.10.0 (in Arbeit)
+## 0.10.0
 
 Enthält auch alles, was für 0.9.0 vorgesehen war; diese Version ist nicht erschienen.
 
