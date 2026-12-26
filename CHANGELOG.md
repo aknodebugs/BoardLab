@@ -29,7 +29,7 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Freigeben mit Begründung:** Abweichungen vom Wunsch und Risiken gibst du einzeln frei und kannst das wieder zurücknehmen. Neben dem Urteil steht dann, dass Punkte nur hingenommen und nicht gelöst sind. Wird ein Wert später schlechter, fragt BoardLab neu. Kurzschlüsse, offene Verbindungen und Regelfehler lassen sich nicht freigeben.
 - **Strom je Durchkontaktierung:** BoardLab rechnet, wie sich der Strom auf die Durchkontaktierungen verteilt, und verstärkt überlastete beim Verlegen.
 - **Prüfung in vier Reitern:** Urteil, Befunde, Belastung und Chips. Gleiche Befunde an mehreren Bauteilen stehen nur noch einmal da.
-- **Kritik mit Nummern:** Die schlechtesten Stellen stehen als Liste mit Abhilfe da und tragen im Layout dieselbe Nummer.
+- **Kritik mit Nummern:** Die schlechtesten Stellen stehen als Liste mit Abhilfe da und tragen im Layout dieselbe Nummer. Claude bekommt nur Vorschläge empfohlen, die auf einer Kopie der Platine nachgerechnet helfen, mit ihrer Wirkung auf die Note.
 - **Belastungsprobe:** Kurzschluss, vertauschte Polung, höchste und niedrigste Spannung, volle Last, blockierter Motor und Einschalten, durchgerechnet je Platine.
 - **Chip für Chip:** Jeder Anschluss eines Bausteins wird gegen die Regel für seine Aufgabe geprüft.
 - **Spannungen eintragen:** Die Karte „Elektrik“ zeigt je Netz die Spannung und woher sie kommt. Stimmt sie nicht oder fehlt sie, trägst du sie dort ein.

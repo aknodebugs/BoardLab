@@ -53,6 +53,6 @@ export function registerHandTools(tool: ToolFn, s: Session) {
         name: z.string().max(80).optional().describe('Name der Netzklasse'), inner_clearance: pos().optional().describe('Abstand innerhalb der Klasse'), color: z.string().regex(/^(#[0-9a-fA-F]{6})?$/).optional().describe('#rrggbb'), remove: z.boolean().optional()
       }).strict()).min(1).max(200), dry_run: dry
     }, a => setNetRulesTool(s, a))
-  tool('reroute_nets', 'Netze lösen und neu verlegen, alles andere bleibt liegen; Paare zusammen. Wird es schlechter, bleibt die alte Verlegung. Nach place_parts oder für Umwege und zu dünne Bahnen.',
+  tool('reroute_nets', 'Netze lösen und neu verlegen, alles andere bleibt liegen; Paare zusammen. Wird es schlechter, bleibt die alte (changed false). Nach place_parts oder für Umwege.',
     { nets: z.array(z.string()).min(1).max(200), width: pos().optional().describe('andere Breite in mm'), dry_run: dry }, a => rerouteTool(s, a))
 }

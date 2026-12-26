@@ -19,7 +19,7 @@ import { netCurrents } from '../core/current/ampacity'
 import { ipc2221Width } from '../core/checks'
 import { isGround } from '../core/netNames'
 import { netRules, rulesOf, type NetClass } from '../core/rules'
-import { RAIL_THIN } from '../core/quality/routeMetrics'
+import { RAIL_THIN, routeMetrics } from '../core/quality/routeMetrics'
 import { setDiffPairTool, setNetCurrentTool } from './calc'
 import { similar } from './libSearch'
 import { courtBox } from './handGeo'
@@ -340,6 +340,20 @@ export function addPourTool(s: Session, a: { layer?: string; net?: string; point
 const lengthOf = (b: Board, nets: Set<number>) => { const t = b.tracks.filter(x => nets.has(x.net)); return { length_mm: r2(t.reduce((q, x) => q + Math.hypot(x.a.x - x.b.x, x.a.y - x.b.y), 0)), vias: b.vias.filter(v => nets.has(v.net) && !v.stitch).length, open: checkLayout(b).airwires.filter(w => nets.has(w.net)).length } }
 /** Güte der Leitungsführung aus den gewichteten Teilnoten Versorgung, Paare, Verlegung und Rückstrom – nicht die Länge: Ein geführtes Paar darf länger sein */
 const routeScore = (b: Board) => { const p = layoutQuality(b).parts.filter(x => x.score !== null && ['supply', 'pairs', 'routing', 'return'].includes(x.key)); return p.reduce((q, x) => q + x.score! * x.weight, 0) / Math.max(1, p.reduce((q, x) => q + x.weight, 0)) }
+/** Anteil, den die Paare aus diesen Netzen nebeneinander laufen, und ihr Längenunterschied (schlechtestes Paar) */
+const pairQuality = (b: Board, nets: Set<number>) => { const on = (n: string) => [...nets].some(i => same(b.nets[i], n)), l = routeMetrics(b).pairs.filter(p => on(p.p) || on(p.n)); return { run: Math.min(1, ...l.map(p => p.coupled)), skew: Math.max(0, ...l.map(p => p.skew)) } }
+/** Ist die neue Verlegung b besser als a? Länger oder mit mehr Vias nur, wenn die Führung messbar gewinnt; ein Paar darf nie schlechter laufen */
+function betterRoute(a: Board, b: Board, nets: Set<number>): boolean {
+  // Bahnen unter der Mindestbreite ihrer Netzklasse sind Regelfehler: Wer sie behebt, hat gewonnen
+  const nr = netRules(a), thin = (x: Board) => x.tracks.reduce((q, t) => q + (nets.has(t.net) && t.w < (nr[t.net]?.trackWidth ?? 0) - 1e-6 ? Math.hypot(t.a.x - t.b.x, t.a.y - t.b.y) : 0), 0)
+  const l0 = lengthOf(a, nets), l1 = lengthOf(b, nets); if (l1.open !== l0.open) return l1.open < l0.open
+  if (thin(b) < thin(a) - 1) return true
+  const p0 = pairQuality(a, nets), p1 = pairQuality(b, nets), gain = routeScore(b) - routeScore(a)
+  if (gain < -0.5 || p1.run < p0.run - 0.02 || (p1.skew > p0.skew + 1.25 && p1.run < p0.run + 0.05)) return false
+  if (l1.length_mm > l0.length_mm + 0.05 || l1.vias > l0.vias) return gain >= 0.5
+  // derselbe Weg noch einmal ist keine Verbesserung
+  return l1.length_mm < l0.length_mm - 0.05 || l1.vias < l0.vias || gain >= 0.5
+}
 export interface RerouteArgs { nets: string[]; width?: number; dry_run?: boolean }
 export function rerouteTool(s: Session, a: RerouteArgs) {
   return whole(s, a.dry_run, () => {
@@ -348,15 +362,10 @@ export function rerouteTool(s: Session, a: RerouteArgs) {
     if (thin.length) throw new Error(`width ${de(a.width!)} mm liegt unter der Regel für ${thin.map(n => `${s.netName(n)} (${de(netRules(b)[n]?.trackWidth ?? rulesOf(b).trackWidth)} mm)`).join(', ')}. Erst set_net_rules mit kleinerer width für diese Netze, dann reroute_nets ohne width.`)
     const r = reroute(b, ids, { ...base, ...(a.width ? { width: (n: number) => ids.includes(n) ? a.width! : base.width(n) } : {}), passes: 3, budget: s.routeBudget(t0), shouldStop: () => s.stopRouting(t0), onProgress: p => s.step?.(`Durchgang ${p.pass} von ${p.passes}, ${p.step}`) })
     const set = new Set(r.nets), before = lengthOf(b, set)
-    // Bahnen unter der verlangten Breite sind Mängel: Wer sie behebt, hat gewonnen
-    const thinLen = (x: Board) => x.tracks.reduce((q, t) => q + (set.has(t.net) && t.w < base.width(t.net) - 1e-6 ? Math.hypot(t.a.x - t.b.x, t.a.y - t.b.y) : 0), 0)
     if (r.changed) s.commit(r.board)
-    let after = lengthOf(s.need(), set), kept = r.changed
-    // gleich viel verbunden, aber schlechter geführt: der alte Weg bleibt (nicht, wenn eine andere Breite verlangt ist)
-    if (kept && !a.width && before.open === after.open && thinLen(s.need()) >= thinLen(b) - 1 && routeScore(s.need()) < routeScore(b) - 0.5) { s.board = b; kept = false }
-    // derselbe Weg noch einmal ist keine Verbesserung
-    if (kept && !a.width && before.open === after.open && before.vias === after.vias && Math.abs(before.length_mm - after.length_mm) < 0.05 && Math.abs(routeScore(s.need()) - routeScore(b)) < 0.5) { s.board = b; kept = false }
-    const left = lengthOf(s.need(), set).open; if (!kept && !r.changed) after = lengthOf(r.board, set)
-    return { nets: r.nets.map(n => s.netName(n)), changed: kept, before, after, ...(kept ? {} : { note: 'Die neue Verlegung wäre nicht besser, die alte bleibt. Erst die Bauteile näher zusammen oder den Weg freiräumen (place_parts), dann erneut – oder add_track von Hand.' }), next: left ? `Noch ${left} offen: Bauteile verschieben (place_parts) oder andere Netze im Weg mit in nets nehmen.` : 'Mit view_board (nets) ansehen.' }
+    // schlechter geführt: der alte Weg bleibt (nicht, wenn eine andere Breite verlangt ist)
+    const tried = lengthOf(s.need(), set), kept = r.changed && (!!a.width || betterRoute(b, s.need(), set)); if (r.changed && !kept) s.board = b
+    const after = kept ? tried : before, left = after.open
+    return { nets: r.nets.map(n => s.netName(n)), changed: kept, before, after, ...(r.changed && !kept ? { rejected: tried } : {}), ...(kept ? {} : { note: 'Die neue Verlegung wäre nicht besser, die alte bleibt. Erst die Bauteile näher zusammen oder den Weg freiräumen (place_parts), dann erneut – oder add_track von Hand.' }), next: left ? `Noch ${left} offen: Bauteile verschieben (place_parts) oder andere Netze im Weg mit in nets nehmen.` : 'Mit view_board (nets) ansehen.' }
   })
 }
