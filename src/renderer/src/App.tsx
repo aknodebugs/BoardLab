@@ -22,7 +22,7 @@ import { ClaudeStrip, stepFor, useClaudeView, useWeakLink, WeakLink, type Claude
 import { flushSync } from 'react-dom'
 import { pickedNow } from './picked'
 import { fromPeek, PeekGate, type PeekFrame } from './claudePeek'
-import { attachProject, backupClear, backupRead, backupWrite, backupWriteStrict, chatApi, droppedFiles, initialBoardFile, ipcMessage, onLiveRequest, onOwnRequest, type OwnDesk, openBoardFile, saveFile, saveProjectAs, saveProjectFile, updateApi, viewApi, type Backup, type OpenedFile, type ProjectLock } from './platform'
+import { attachProject, backupClear, backupPutAside, backupRead, backupWrite, backupWriteStrict, chatApi, droppedFiles, initialBoardFile, ipcMessage, onLiveRequest, onOwnRequest, type OwnDesk, openBoardFile, saveFile, saveProjectAs, saveProjectFile, shelfAdd, shelfDrop, shelfList, shelfRead, type ShelfItem, updateApi, viewApi, type Backup, type OpenedFile, type ProjectLock } from './platform'
 import { givenBoards, replacesProject } from '../../assistant/entwurf'
 import { version as APP_VERSION } from '../../../package.json'
 import { UpdateChip, UpdateDialog } from './updateDialog'
@@ -355,7 +355,14 @@ export function App() {
   const [parked, setParked] = useState<Backup | null>(null)
   /** zählt jedes übernommene Projekt hoch: Editoren und Dialoge starten dann frisch, auch bei gleichem Platinennamen */
   const [proj, setProj] = useState(0)
-  useEffect(() => { void backupRead().then(setBackup); void backupRead('parked').then(setParked) }, [])
+  /** Ablage (nur Desktop): Projekte, an deren Stelle Claude ein anderes gesetzt hat; jedes bleibt, bis der Nutzer es zurückholt oder verwirft */
+  const [shelved, setShelved] = useState<ShelfItem[]>([])
+  /** erst wenn das bekannt ist, weiß Claude, ob hier noch Arbeit wartet */
+  const [backupsKnown, setBackupsKnown] = useState(false)
+  useEffect(() => { void Promise.all([backupRead().then(setBackup), backupRead('parked').then(setParked), shelfList().then(setShelved)]).finally(() => setBackupsKnown(true)) }, [])
+  /** Vor jedem Projekt, das nicht der Nutzer öffnet: Eine nicht zurückgeholte Sicherung räumt ihren Platz, statt überschrieben zu werden */
+  const keepBackup = useRef<() => void>(() => undefined)
+  keepBackup.current = () => { if (!backup) return; setBackup(null); void backupPutAside().then(shelfList).then(setShelved) }
   /** docSeq der Demo-Platine eines laufenden Tutorials: die Demo wird nicht gesichert (der Platz gehört der echten Arbeit) */
   const tourDemoDoc = useRef<number | null>(null)
   /** Datei des offenen Projekts (nur Desktop): dorthin schreibt Strg+S ohne Dialog. null: importiert, neu, Demo, Sicherung */
@@ -369,6 +376,8 @@ export function App() {
   const filePathRef = useRef<string | null>(null)
   /** zählt jedes Mal hoch, wenn ein anderes Dokument offen ist (geöffnet, neu, vom Assistenten ersetzt, Rückgängig über so einen Wechsel) */
   const docSeq = useRef(0)
+  /** gehört zur Kennung des offenen Projekts: Nach einem Neuladen zählt docSeq wieder ab 0, und eine alte Zustimmung passte sonst zu einem anderen Projekt */
+  const loadId = useRef(Date.now().toString(36) + Math.random().toString(36).slice(2))
   /** Zwischenstand von Claude ausblenden (siehe takePeek); stand = leere Platine darunter, wenn noch nichts offen ist */
   const endPeek = useRef<() => void>(() => undefined), stand = useRef<Board | null>(null)
   /** Das offene Projekt gehört jetzt zu path (oder zu keiner Datei): der Hauptprozess sperrt sie bzw. gibt die alte Sperre frei */
@@ -1159,6 +1168,17 @@ export function App() {
       setParked(other); setBackup(null)
     } catch (e) { setError('Die Sicherung ließ sich nicht lesen: ' + (e as Error).message) }
   }
+  /** Eintrag der Ablage zurückholen. Erst wenn er als laufende Sicherung geschrieben ist, verschwindet er aus der Ablage. */
+  const restoreShelf = async (x: ShelfItem) => {
+    try {
+      const b = await shelfRead(x.id); if (!b) throw new Error('Der Eintrag ist nicht mehr da.')
+      const next = loadProject(b.text)
+      if (liveRef.current.board) return
+      keepBackup.current()
+      adopt(next); setClean(null); setPreview(false); setBack(null); setLibOpen(false); attach(null)
+      await backupWriteStrict(b.name, b.text); await shelfDrop(x.id); setShelved(await shelfList())
+    } catch (e) { setError('Die Sicherung ließ sich nicht zurückholen: ' + ipcMessage(e)) }
+  }
   /** Neuer Entwurf: leere Platine, Einstieg über den Schaltplan. */
   const [newDlg, setNewDlg] = useState(false)
   const newProject = () => setNewDlg(true)
@@ -1170,6 +1190,7 @@ export function App() {
   /** o: Claude arbeitet von außen mit. Dann ist bekannt, zu welcher Datei ein geöffnetes Projekt gehört und ob es dort so steht. */
   const liveApply = useRef<(next: Board, fresh: boolean, tool?: string, o?: { file: string; clean: boolean; /** Ordner der 3D-Modelle neben der geöffneten Datei */ base: string | null }) => number>(() => 0)
   liveApply.current = (next, fresh, tool, o) => {
+    keepBackup.current()
     const L = liveRef.current, cur = L.board && !L.preview ? L.board : null
     // Netzfarben sind reine Anzeige: Rechenergebnisse bleiben stehen (die Brücke liefert eine Kopie, daher über das Werkzeug)
     const look = !!cur && (tool === 'set_net_color' || tool === 'set_net_class' || tool === 'set_net_rules') && colorsOnly(rulesOf(cur), rulesOf(next))
@@ -1180,8 +1201,8 @@ export function App() {
       setPast(p => [...p.slice(-199), cur]); setFuture([]); if (!look) dropResults(); setBoard(next)
       if (other) {
         docEdges.current = [...docEdges.current.slice(-19), edge(cur, clean)]; freshModels(o?.base ?? null)
-        // Strg+Z hält das bisherige Projekt nur, solange das Fenster offen ist: Ungespeichertes kommt in den zweiten Sicherungsplatz (Startseite)
-        if (!sameState(cur, clean) && (cur.footprints.length || cur.tracks.length || cur.schematic?.symbols.length) && !parked && !tourStash.current?.parked) { const text = projectText(cur); void backupWrite(cur.name, text, 'parked'); setParked({ name: cur.name, time: Date.now(), text }) }
+        // Strg+Z hält das bisherige Projekt nur, solange das Fenster offen ist: Ungespeichertes kommt in die Ablage (Startseite)
+        if (!sameState(cur, clean) && (cur.footprints.length || cur.tracks.length || cur.schematic?.symbols.length) && tourDemoDoc.current !== docSeq.current) { const M = claudeOnly.current; void shelfAdd(cur.name, projectText(cur), !!M && M.doc === docSeq.current && M.last === rootOf(cur)).then(shelfList).then(setShelved) }
         if (o) setClean(o.clean ? next : null)
       }
     } else {
@@ -1204,6 +1225,8 @@ export function App() {
     liveRef.current = { board: next, preview: false, version: L.version + 1 }
     return liveRef.current.version
   }
+  /** Projekt, das Claude hier begonnen und seitdem niemand sonst geändert hat: sein letzter Stand */
+  const claudeOnly = useRef<{ doc: number; last: Board } | null>(null)
   /** Schritt, den Claudes letzte Änderung gezeigt hat */
   const mateTab = useRef('')
   /** Platine zu den zuletzt herausgegebenen Versionen: Hat der Nutzer sie inzwischen geändert, wird ein Ergebnis daraus nicht übernommen */
@@ -1247,7 +1270,9 @@ export function App() {
   useEffect(() => {
     if (!peek || !inLayout) return
     const strip = (e: Event) => !!(e.target as HTMLElement | null)?.closest?.('.claudestrip'), off = () => flushSync(() => endPeek.current())
-    const key = (e: KeyboardEvent) => { const cmd = e.ctrlKey || e.metaKey; if (strip(e) || /^(Control|Shift|Alt|Meta|AltGraph|F\d+)$/.test(e.key) || cmd && /^[skf]$/i.test(e.key)) return; off(); if (!cmd || /^[zyxvd]$/i.test(e.key)) { e.preventDefault(); e.stopPropagation() } }
+    /** Eingabefeld außerhalb der Zeichenfläche (Assistent, Seitenleiste): Was dort getippt wird, meint nicht den Zwischenstand */
+    const field = (e: Event) => { const t = e.target as HTMLElement | null; return !!t?.closest?.('input, textarea, select, [contenteditable=true]') && !t.closest('.layoutview') }
+    const key = (e: KeyboardEvent) => { const cmd = e.ctrlKey || e.metaKey; if (strip(e) || field(e) || /^(Control|Shift|Alt|Meta|AltGraph|F\d+)$/.test(e.key) || cmd && /^[skf]$/i.test(e.key)) return; off(); if (!cmd || /^[zyxvd]$/i.test(e.key)) { e.preventDefault(); e.stopPropagation() } }
     const down = (e: PointerEvent) => { if (e.button !== 0 || !(e.target as HTMLElement | null)?.closest?.('.layoutview')) return; off(); e.preventDefault(); e.stopPropagation() }
     window.addEventListener('keydown', key, true); window.addEventListener('pointerdown', down, true)
     return () => { window.removeEventListener('keydown', key, true); window.removeEventListener('pointerdown', down, true) }
@@ -1263,7 +1288,7 @@ export function App() {
       // Der bloß gezeigte Stand derselben Sitzung ist kein Projekt des Nutzers
       const shown = !L.preview && !!claudeShown.current && claude.at?.id === view && fromClaude(L.board), board = shown ? null : mine
       const was = L.preview ? backClean : clean, same = !!board && sameState(board, was)
-      return { board, doc: String(docSeq.current), busy: !!loading, covered: !shown && (L.preview || newDlg || libOpen || claudeOpen || updOpen), version: L.version, file: shown ? '' : filePathRef.current ?? '', saved: same && !!filePathRef.current, clean: same }
+      return { board, doc: `${loadId.current}-${docSeq.current}`, busy: !!loading || !backupsKnown, kept: mine || shown ? '' : backup?.name ?? parked?.name ?? shelved.find(x => !x.claude)?.name ?? '', covered: !shown && (L.preview || newDlg || libOpen || claudeOpen || updOpen), version: L.version, file: shown ? '' : filePathRef.current ?? '', saved: same && !!filePathRef.current, clean: same }
     },
     // Von selbst ergänzte 3D-Modelle sind keine Änderung des Nutzers (quiet.ts)
     same: have => { const b = liveRef.current.preview ? backRef.current : liveRef.current.board; return liveGiven.current.same(have, b && rootOf(b)) },
@@ -1274,14 +1299,17 @@ export function App() {
       setPeek(null); stand.current = null
       if (!at) {
         // leeres Fenster (oder der gezeigte Stand dieser Sitzung): Ab jetzt gehört das Projekt diesem Fenster
-        claude.joined(); claudeShown.current = null; claudeTab.current = ''
+        keepBackup.current(); claude.joined(); claudeShown.current = null; claudeTab.current = ''
         adopt(next, undefined, o.base); setPreview(false); setBack(null); setLibOpen(false); setNewDlg(false); attach(o.file || null); if (!o.clean) setClean(null)
         const to = stepFor(p.tool, next) || (next.footprints.length ? 'view' : 'schematic'); mateTab.current = to; setTab(to)
         version = L.version + 1; liveRef.current = { board: next, preview: false, version }
       } else {
-        if (given.stale(p.base, L.version, rootOf(L.preview ? backRef.current! : L.board!))) { if (!p.fresh && !replacesProject({ tool: p.tool })) return { conflict: true }; replaced = true }
+        if (given.stale(p.base, L.version, rootOf(L.preview ? backRef.current! : L.board!))) { if (!p.fresh && !replacesProject({ tool: p.tool })) return { conflict: true, version: L.version }; replaced = true }
+        const M = claudeOnly.current, pure = !!M && M.doc === docSeq.current && M.last === rootOf(at)
+        if (!pure) claudeOnly.current = null
         version = liveApply.current(next, p.fresh, p.tool, o)
       }
+      if (!at || p.fresh || replacesProject({ tool: p.tool })) claudeOnly.current = p.file ? null : { doc: docSeq.current, last: next }; else if (claudeOnly.current) claudeOnly.current = { doc: docSeq.current, last: next }
       given.give(version, next)
       return { version, file: filePathRef.current ?? '', ...(replaced ? { replaced: true as const } : {}) }
     },
@@ -1295,16 +1323,18 @@ export function App() {
       const s = claudeSaves.current.open.get(key); claudeSaves.current.open.delete(key)
       // inzwischen ein anderes Projekt offen: Die Datei stimmt, gehört aber nicht zu ihm
       if (!s || s.doc !== docSeq.current) return
+      const was = filePathRef.current
       if (path !== filePathRef.current) { const a = ++attachSeq.current; filePathRef.current = path; setFilePath(path); setLock(null); setLockHidden(false); lockConfirmed.current = false; void attachProject(path).then(l => { if (attachSeq.current === a) setLock(l) }) }
       if (liveRef.current.preview) setBackClean(s.board); else setClean(s.board)
-      setBackup(null)
+      keepBackup.current()
       const now = dirtyBoard.current; if (now && !sameState(now, s.board)) void backupWrite(now.name, projectText(now)); else void backupClear()
-      notify('Claude hat gespeichert')
+      notify(was && was !== path ? `Claude hat das Projekt unter „${path.replace(/^.*[\\/]/, '')}“ gespeichert. Strg+S schreibt ab jetzt dorthin.` : 'Claude hat gespeichert', was && was !== path ? 'info' : 'ok')
     }
   }
   useEffect(() => onOwnRequest({ now: v => own.current.now(v), same: h => own.current.same(h), give: (v, b) => own.current.give(v, b), put: (n, p, v) => own.current.put(n, p, v), pick: () => own.current.pick(), text: () => own.current.text(), saved: (p, k) => own.current.saved(p, k) }), [])
   const claude = useClaudeView({
     parted: (who, why) => notify(why === 'gone' ? `${who} ist fertig. Das Projekt bleibt hier offen und gehört dir.` : `Die gemeinsame Arbeit mit ${who} ist beendet. Das Projekt gehört dir.`, 'info'),
+    mark: () => { const b = liveRef.current.board; return b && rootOf(b) },
     free: !board && !preview && !loading && !newDlg && !claudeOpen && !updOpen && !libOpen,
     show: (next, fresh) => {
       const L = liveRef.current
@@ -1322,6 +1352,8 @@ export function App() {
       const mine = claudeShown.current, still = sameState(liveRef.current.board, mine)
       claudeShown.current = null; claudeTab.current = ''
       if (!mine) return
+      // Ab jetzt sichert BoardLab diesen Stand von selbst: Eine noch nicht zurückgeholte Sicherung räumt vorher ihren Platz
+      keepBackup.current()
       if (still && !saved && !filePathRef.current) setClean(null)
       // bleibt stehen, bis der Stand gespeichert, geändert oder die Meldung geschlossen ist
       if (why === 'gone' && still) { setClaudeEnd({ name: mine.name, saved, who: by, board: mine }); return }
@@ -1330,7 +1362,7 @@ export function App() {
     }
   })
   // Selbst etwas geändert oder eine andere Datei geöffnet: gleich nicht mehr folgen, nicht erst beim nächsten Stand
-  useEffect(() => { if (claudeShown.current && !fromClaude(board)) claude.left() }, [board]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (claudeShown.current && !fromClaude(board)) claude.left(); else claude.opened() }, [board]) // eslint-disable-line react-hooks/exhaustive-deps
   const endShown = claudeEnd && board && sameState(board, claudeEnd.board) && (claudeEnd.saved || dirty) ? claudeEnd : null
   const weakLink = useWeakLink(claudeOpen), weakShown = weakLink.show && !claude.at && !claude.offer && !claude.ask && !claude.mate && !endShown
   /** Sitzung, deren Stufen unter der Leiste stehen (wie in ClaudeStrip) */
@@ -1623,6 +1655,11 @@ export function App() {
                   <b>Beiseitegelegtes Projekt gefunden</b>
                   <div>{parked.name} · Stand {new Date(parked.time).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })} · ungespeichert (z. B. während eines Tutorials geparkt)</div>
                   <div className="row"><button className="primary" onClick={restoreParked}>Wiederherstellen</button><button onClick={() => { if (window.confirm(`„${parked.name}“ endgültig verwerfen? Die ungespeicherten Änderungen sind dann weg.`)) { setParked(null); void backupClear('parked') } }}>Verwerfen</button></div>
+                </div>}
+                {shelved.length > 0 && <div className="advice restore" data-help="backup">
+                  <b>{shelved.length === 1 ? 'Beiseitegelegtes Projekt' : `${shelved.length} beiseitegelegte Projekte`}, nicht gespeichert</b>
+                  {shelved.map(x => <div key={x.id} className="row"><span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{x.name} · Stand {new Date(x.time).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}{x.claude ? ' · von Claude' : ''}</span>
+                    <button onClick={() => void restoreShelf(x)}>Wiederherstellen</button><button onClick={() => { if (window.confirm(`„${x.name}“ endgültig verwerfen? Der nicht gespeicherte Stand ist dann weg.`)) void shelfDrop(x.id).then(shelfList).then(setShelved) }}>Verwerfen</button></div>)}
                 </div>}
                 <div className="row"><button className="primary" onClick={open}>Platine öffnen…</button><button onClick={newProject}>Neuer Entwurf</button><button onClick={demo}>Demo-Platine laden</button><button data-help="claude-connect" title="BoardLab in der Claude-Desktop-App oder in Claude Code benutzen" onClick={() => setClaudeOpen(true)}>Mit Claude verbinden …</button></div>
                 {chatApi && <div className="wish">

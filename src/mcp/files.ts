@@ -134,6 +134,8 @@ export class Files {
   }
   /** Stand der eigenen Dateien lesen oder (nach einem Neustart) übernehmen */
   known(set?: [string, string][]): [string, string][] { if (set) this.own = new Map(set); return [...this.own] }
+  /** Datei gehört nicht mehr dazu: Sie wird wie jede fremde nur mit overwrite ersetzt */
+  forget(p: string) { this.own.delete(keyOf(resolve(p))) }
   /** Datei als eigene merken (geöffnet oder geschrieben) */
   keep(p: string) { try { this.own.set(keyOf(resolve(p)), sigOf(p)) } catch { /* nicht lesbar: gilt weiter als fremd */ } }
   /** Warum die Datei nicht ohne Weiteres ersetzt werden darf; null = frei oder eigene Datei in unserem Stand */

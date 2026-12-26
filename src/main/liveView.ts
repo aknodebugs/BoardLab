@@ -1,14 +1,18 @@
 // Live zusehen und mitarbeiten im Fenster (und Hinweise, Pause, Anhalten zurück): nimmt die Stände der MCP-Server an, die Claude gestartet hat (src/net/liveView.ts), und reicht den
 // Stand der Sitzung weiter, der die Oberfläche folgt. Kommt sie nicht nach, bekommt sie nur den jüngsten.
 import { app, ipcMain, type BrowserWindow } from 'electron'
-import type { DeskDone, DeskLook, DeskPick, DeskState, LiveDesk } from '../net/gemeinsam'
+import type { DeskDone, DeskLook, DeskPick, DeskState, FileStamp, LiveDesk } from '../net/gemeinsam'
 import { startLiveReceiver, type LiveOrder, type LiveReceiver } from '../net/liveView'
-import { askWindow } from './askWindow'
+import { askWindow, dropAsked } from './askWindow'
 
 /** Projektdateien im Hauptprozess (index.ts) */
 export interface ProjectFiles {
-  /** Datei, die Claude im Fenster öffnet, als Projektdatei annehmen und ihren Stand merken; false = geht nicht */
-  adopt(path: string): Promise<boolean>
+  /**
+   * Datei, die Claude im Fenster öffnet, vormerken (stamp = Stand, den der Server gelesen hat). Angenommen wird sie, wenn die Oberfläche
+   * sie dem Projekt zuordnet (project:attach); sonst bleibt nach withdraw alles, wie es war. '' = geht nicht, 'neuer' = inzwischen geändert
+   */
+  offer(path: string, stamp: FileStamp | null): Promise<'' | 'ok' | 'neuer'>
+  withdraw(path: string): void
   /** Platine, die Claude im Fenster öffnet: Neben ihr liegende 3D-Modelle dürfen geladen werden, wie bei einer vom Nutzer geöffneten */
   near(path: string): boolean
   /** schreiben, wenn kein anderer die Datei offen oder inzwischen geändert hat; sonst der Grund */
@@ -36,7 +40,10 @@ export function setupLiveView(getWin: () => BrowserWindow | null, file: string, 
   ipcMain.on('view:peeked', () => { drawing = 0; const id = more; more = 0; if (id && rx?.peek(id)) peek(id) })
   const list = () => { timer ??= setTimeout(() => { timer = null; send('view:list', rx?.list() ?? []) }, 80) }
   // Aufruf beim Start (und nach einem Neuladen) der Oberfläche: dort folgt noch niemand
-  ipcMain.handle('view:list', () => { loaded(); drawing = more = 0; follow = 0; waiting = newer = false; return rx?.list() ?? [] })
+  ipcMain.handle('view:list', () => {
+    // Neu geladen: Was dort offen war, ist weg, und die Kennungen beginnen von vorn. Keine Zustimmung gilt weiter
+    dropAsked('Die Oberfläche von BoardLab hat neu geladen.'); rx?.reloaded()
+    loaded(); drawing = more = 0; follow = 0; waiting = newer = false; return rx?.list() ?? [] })
   ipcMain.handle('view:follow', (_e, id: unknown) => { follow = typeof id === 'number' ? id : 0; waiting = newer = false; push() })
   ipcMain.on('view:done', (_e, id: unknown) => { if (id !== follow) return; waiting = false; if (newer) push() })
   // Mitarbeiten: Die Oberfläche beantwortet alles selbst. Gefragt wird erst, wenn sie da ist – ein von Claude gestartetes Fenster lädt noch
@@ -46,9 +53,17 @@ export function setupLiveView(getWin: () => BrowserWindow | null, file: string, 
   const desk: LiveDesk = {
     look: id => ask<DeskLook>(id, { op: 'look' }),
     get: (id, have) => ask<DeskState | null>(id, { op: 'take', have }),
-    // Nur bei einem anderen Projekt: adopt merkt sich den Stand der Datei, und eine fremde Änderung daran fiele danach nicht mehr auf
-    put: async (id, doc, p) => ask<DeskDone>(id, { op: 'put', doc, ...p, file: p.file && (p.first || p.fresh) && await files.adopt(p.file) ? p.file : '', source: p.source && (p.first || p.fresh) && files.near(p.source) ? p.source : '' }),
-    pick: id => ask<DeskPick>(id, { op: 'pick' }),
+    // Nur bei einem anderen Projekt: Sonst bekäme die Datei einen neuen Vergleichsstand, und eine fremde Änderung daran fiele nicht mehr auf
+    put: async (id, doc, p) => {
+      const other = !!(p.first || p.fresh), { stamp, ...rest } = p, took = p.file && other ? await files.offer(p.file, stamp ?? null) : '', file = took ? p.file! : ''
+      try {
+        const r = await ask<DeskDone>(id, { op: 'put', doc, ...rest, file, ...(took === 'neuer' ? { saved: false, clean: false } : {}), source: other ? p.source ?? '' : '' })
+        // erst jetzt: Ein abgelehnter Stand darf nichts freigeben
+        if ('version' in r && other && p.source) files.near(p.source)
+        return r
+      } finally { if (file) files.withdraw(file) }
+    },
+    pick: (id, doc) => ask<DeskPick | { other: string }>(id, { op: 'pick', doc }),
     save: async (id, doc, path) => {
       const r = await ask<{ text: string; file: string; key: number; locked: string } | { other: string }>(id, { op: 'text', doc })
       if ('other' in r) return r

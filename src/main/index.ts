@@ -1,8 +1,8 @@
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, session, shell } from 'electron'
 import { writeAtomic } from './atomic'
-import { clearBackup, readBackup, slotOf, writeBackup } from './backupStore'
+import { clearBackup, dropShelf, putAside, readBackup, readShelf, shelf, shelve, slotOf, writeBackup } from './backupStore'
+import { appMenu } from './menu'
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
 import { homedir, hostname, userInfo } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -242,6 +242,8 @@ process.on('exit', quitUnlock)
 
 /** Die Oberfläche hat ein Projekt übernommen: mit bekanntem Pfad sperren, sonst (Import, neu, Demo) eigene Sperre freigeben */
 ipcMain.handle('project:attach', async (_e, path: unknown) => {
+  // von Claude geöffnet und eben ins Fenster übernommen (claudeFiles.offer)
+  if (typeof path === 'string' && fileStates.commit(path)) rememberProject(path)
   if (!knownProject(path)) { attachedFile = null; await unlockProject(); return null }
   attachedFile = path
   return lockProject(path)
@@ -273,10 +275,12 @@ ipcMain.handle('project:save', async (_e, path: unknown, content: string) => {
  */
 const boardlabFile = (p: string) => isAbsolute(p) && !badPath(p) && !/^[\\/]{2}/.test(p) && /\.boardlab$/i.test(p)
 const claudeFiles: ProjectFiles = {
-  adopt: async path => {
-    if (!boardlabFile(path)) return false
-    try { const at = await fileStates.before(path); if (!at) return false; fileStates.set(path, at, await readFile(path)); rememberProject(path); return true } catch { return false }
+  offer: async (path, stamp) => {
+    if (!boardlabFile(path) || !await fileStates.before(path)) return ''
+    fileStates.offer(path, stamp)
+    return await fileStates.differs(path, stamp) ? 'neuer' : 'ok'
   },
+  withdraw: path => fileStates.withdraw(path),
   near: path => { if (!isBoardName(path) || !isAbsolute(path) || badPath(path) || /^[\\/]{2}/.test(path) || !existsSync(path)) return false; openedBoards.add(fileKey(path)); return true },
   save: async (path, text) => {
     if (!knownProject(path) && !boardlabFile(path)) return 'Dieser Ort ist nicht erlaubt.'
@@ -400,7 +404,15 @@ ipcMain.handle('backup:write', async (_e, name: string, text: string, slot?: str
 ipcMain.handle('backup:read', async (_e, slot?: string) => readBackup(backupDir(), slotOf(slot)))
 ipcMain.handle('backup:clear', async (_e, slot?: string) => { await clearBackup(backupDir(), slotOf(slot)) })
 
+// Ablage: beiseitegelegte Projekte, die niemand von selbst überschreibt (Claude hat ein anderes an ihre Stelle gesetzt)
+ipcMain.handle('backup:shelf', async () => shelf(backupDir()))
+ipcMain.handle('backup:shelve', async (_e, name: string, text: string, claude?: boolean) => { await shelve(backupDir(), String(name), String(text), claude === true) })
+ipcMain.handle('backup:putAside', async () => { await putAside(backupDir()) })
+ipcMain.handle('backup:fromShelf', async (_e, id: unknown) => readShelf(backupDir(), String(id)))
+ipcMain.handle('backup:dropShelf', async (_e, id: unknown) => { await dropShelf(backupDir(), String(id)) })
+
 app.whenReady().then(() => {
+  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu(!!process.env.ELECTRON_RENDERER_URL)))
   protocol.handle('app', async req => {
     const { pathname, search } = new URL(req.url)
     if (pathname.startsWith('/ext/')) {

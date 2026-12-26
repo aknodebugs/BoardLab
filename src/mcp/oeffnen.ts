@@ -4,7 +4,7 @@
 //   BOARDLAB_APP   anderes Programm oder Skript (Tests); leer oder „aus" = nie öffnen
 // In Tests mit eigenem Heimordner oder eigener Anmeldedatei geht ohne BOARDLAB_APP nie ein Fenster auf.
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { homeDir, maintenanceFile, readJson, readShared } from '../net/heim'
 import { isFile, systemExe } from '../net/programs'
@@ -58,10 +58,13 @@ export class Opener {
     const shared = this.shared
     try {
       mkdirSync(dirname(this.mark), { recursive: true }); writeFileSync(this.mark, String(Date.now()))
-      // Zwei Gespräche zugleich: Das zweite wartet auf das Fenster des ersten
-      let at = 0; try { at = Number(readFileSync(shared, 'utf8')) } catch { /* noch nie */ }
-      if (Date.now() - at < UNDERWAY && at <= Date.now()) return { started: true }
-      writeFileSync(shared, String(Date.now()))
+      // Zwei Gespräche zugleich: Das zweite wartet auf das Fenster des ersten. Nur eines kann die Datei anlegen (wx); ihr Alter zählt
+      const mine = () => { try { writeFileSync(shared, String(Date.now()), { flag: 'wx' }); return true } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; return false } }
+      if (!mine()) {
+        let age = -1; try { age = Date.now() - statSync(shared).mtimeMs } catch { /* eben weggeräumt */ }
+        if (age > -5000 && age < UNDERWAY) return { started: true }
+        rmSync(shared, { force: true }); if (!mine()) return { started: true }
+      }
       launch(s, this.env)
       return { started: true }
     } catch (e) { return { why: (e as Error).message } }

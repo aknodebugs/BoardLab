@@ -13,7 +13,7 @@ import { connect, createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { type Asked, cleanAsk, type Consent, type JoinAnswer, JOINT_VERSION, type LiveDesk, Seat } from './gemeinsam'
+import { type Asked, cleanAsk, type Consent, type DeskLog, type JoinAnswer, JOINT_VERSION, type LiveDesk, Seat } from './gemeinsam'
 import { alive, homeDir } from './heim'
 import { sameSecret } from './incoming'
 
@@ -38,7 +38,7 @@ export interface LiveMeta extends LiveState {
   /** Hinweise aus diesem Fenster, die Claude noch nicht abgeholt hat */
   waiting: number
   /** Mitarbeit am Projekt dieses Fensters; ask = Werkzeug und Projekt, um die es in der Frage geht */
-  joint: Consent; ask: { tool: string; name: string }
+  joint: Consent; ask: { tool: string; name: string; /** nicht wiederhergestellte Arbeit auf der Startseite */ kept: string }
 }
 /** Hinweis des Nutzers an Claude, mit dem, was er gerade ausgewählt hat */
 export interface LiveNote { id: string; text: string; refs?: string[]; nets?: string[]; at?: { x: number; y: number } }
@@ -46,9 +46,10 @@ export interface LiveNote { id: string; text: string; refs?: string[]; nets?: st
 export type LiveOrder = { t: 'note'; note: LiveNote } | { t: 'hold'; on: '' | 'pause' | 'stop' } | /** Antwort auf die Frage nach der Mitarbeit; bleibt im Fenster */ { t: 'join'; on: 'ja' | 'nein' }
 type ToServer = Exclude<LiveOrder, { t: 'join' }>
 /** Nur an einen Server, der es kann: used = wann der Nutzer dieses Fenster zuletzt benutzt hat, joint = diese Sitzung arbeitet hier schon mit */
-type Reply = { t: 'can'; v: number; used: number; joint: boolean } | { t: 'used'; at: number } | { t: 'ans'; n: number; ok: boolean; value?: unknown; error?: string }
+type Reply = { t: 'can'; v: number; used: number; joint: boolean } | { t: 'used'; at: number } | { t: 'ans'; n: number; ok: boolean; value?: unknown; error?: string; big?: boolean }
 type Wire = { t: 'hello'; key: string; who: string; sid: string; can?: number } | { t: 'ask'; n: number; op: Asked['op']; a: object } | /** Zwischenstand im gemeinsamen Fenster, nur zum Zeigen; text '' = vorbei */ ({ t: 'peek' } & LivePeek) | ({ t: 'board' } & LiveFrame) | ({ t: 'state' } & LiveState) | { t: 'got'; ids: string[] } | { t: 'bye' }
 
+const TOO_BIG = 'Die Platine ist zu groß für die gemeinsame Arbeit im Fenster (Grenze 100 MB).'
 const MAX_LINE = 100e6, MAX_CLIENTS = 24, HELLO_MS = 5000, AWAY_MS = 90_000, NOTE_MAX = 2000, NOTES_MAX = 50
 const str = (v: unknown, n: number) => typeof v === 'string' ? v.slice(0, n) : ''
 const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : 0
@@ -85,6 +86,8 @@ export interface LiveReceiver {
   send(id: number, o: LiveOrder): boolean
   /** Der Nutzer benutzt dieses Fenster gerade */
   touch(): void
+  /** Die Oberfläche hat neu geladen: Keine Zustimmung gilt weiter */
+  reloaded(): void
   close(): void
 }
 /**
@@ -99,10 +102,11 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
   const pipe = box ? join(box, `boardlab-${rnd}.sock`) : '\\\\.\\pipe\\boardlab-' + rnd
   interface Entry { meta: LiveMeta; frame: LiveFrame | null; sid: string; sock: Socket | null; notes: LiveNote[]; timer?: NodeJS.Timeout; seat: Seat | null; able: boolean; peek: LivePeek | null }
   const all = new Map<number, Entry>(), socks = new Set<Socket>()
+  const log: DeskLog = { swaps: new Map() }
   let seq = 0, closed = false, used = Date.now()
   /** Zwischenstand gilt nicht mehr (fertig, abgebrochen, Leitung weg, Zustimmung zurückgenommen) */
   const calm = (id: number) => { const e = all.get(id); if (!e?.peek) return; e.peek = null; if (!closed) changed(id, 'peek') }
-  const seatOf = (id: number) => !o.desk ? null : new Seat(id, o.desk, p => { const e = all.get(id); if (!e) return; Object.assign(e.meta, { joint: e.seat!.consent, ask: { tool: e.seat!.tool, name: e.seat!.asked }, ...p }); if (e.seat!.consent !== 'ja') calm(id); if (!closed) changed(id, 'state') })
+  const seatOf = (id: number) => !o.desk ? null : new Seat(id, o.desk, p => { const e = all.get(id); if (!e) return; Object.assign(e.meta, { joint: e.seat!.consent, ask: { tool: e.seat!.tool, name: e.seat!.asked, kept: e.seat!.kept }, ...p }); if (e.seat!.consent !== 'ja') calm(id); if (!closed) changed(id, 'state') }, log)
   const drop = (id: number) => { calm(id); const e = all.get(id); clearTimeout(e?.timer); e?.seat?.end(); if (all.delete(id) && !closed) changed(id, 'gone') }
   const server = createServer(s => {
     if (socks.size >= MAX_CLIENTS) { s.destroy(); return }
@@ -114,7 +118,7 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
       clearTimeout(late); socks.delete(s)
       const e = all.get(id); if (!e || e.sock !== s) return
       if (!e.sid || closed) { drop(id); return }
-      calm(id); e.sock = null; Object.assign(e.meta, { away: Date.now(), running: false, step: '' })
+      calm(id); e.seat?.unask(); e.sock = null; Object.assign(e.meta, { away: Date.now(), running: false, step: '' })
       e.timer = setTimeout(() => drop(id), o.away ?? AWAY_MS); e.timer.unref?.()
       changed(id, 'state')
     })
@@ -137,7 +141,7 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
           s.write(JSON.stringify({ t: 'hold', on: e.meta.hold } satisfies LiveOrder) + '\n')
           for (const note of e.notes) s.write(JSON.stringify({ t: 'note', note } satisfies LiveOrder) + '\n')
           changed(id, 'state')
-        } else { id = ++seq; all.set(id, { meta: { id, who: str(m.who, 60), doc: 0, name: '', parts: 0, at: Date.now(), tool: '', running: false, step: '', saved: '', hold: '', stage: 0, big: false, away: 0, waiting: 0, joint: '', ask: { tool: '', name: '' } }, frame: null, sid, sock: s, notes: [], able, seat: seatOf(id), peek: null }) }
+        } else { id = ++seq; all.set(id, { meta: { id, who: str(m.who, 60), doc: 0, name: '', parts: 0, at: Date.now(), tool: '', running: false, step: '', saved: '', hold: '', stage: 0, big: false, away: 0, waiting: 0, joint: '', ask: { tool: '', name: '', kept: '' } }, frame: null, sid, sock: s, notes: [], able, seat: seatOf(id), peek: null }) }
         return
       }
       const e = all.get(id)
@@ -151,7 +155,12 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
       else if (m.t === 'got' && Array.isArray(m.ids)) { const ids = m.ids as unknown[]; e.notes = e.notes.filter(n => !ids.includes(n.id)); e.meta.waiting = e.notes.length; changed(id, 'state') }
       else if (m.t === 'peek' && e.seat && e.able && typeof m.text === 'string') { if (!m.text) calm(id); else if (e.seat.consent === 'ja') { e.peek = { base: num(m.base), text: m.text }; changed(id, 'peek') } }
       else if (m.t === 'ask' && e.seat && e.able) {
-        const n = num(m.n), a = cleanAsk(m.op, m.a), say = (r: Omit<Extract<Reply, { t: 'ans' }>, 't' | 'n'>) => { if (e.sock === s && !s.destroyed) s.write(JSON.stringify({ t: 'ans', n, ...r } satisfies Reply) + '\n') }
+        const n = num(m.n), a = cleanAsk(m.op, m.a), say = (r: Omit<Extract<Reply, { t: 'ans' }>, 't' | 'n'>) => {
+          if (e.sock !== s || s.destroyed) return
+          let line = ''; try { line = JSON.stringify({ t: 'ans', n, ...r } satisfies Reply) } catch { /* länger als ein Text sein kann */ }
+          // Eine zu lange Zeile risse die Leitung ab, und der Server hielte das Fenster für geschlossen
+          s.write((line && line.length < MAX_LINE ? line : JSON.stringify({ t: 'ans', n, ok: false, big: true, error: TOO_BIG } satisfies Reply)) + '\n')
+        }
         void (a ? e.seat.answer(a) : Promise.reject(new Error('Diese Frage kennt das Fenster nicht.'))).then(value => say({ ok: true, value }), (x: Error) => say({ ok: false, error: x.message }))
       }
       else if (m.t === 'bye') { e.sid = ''; drop(id) }
@@ -182,6 +191,7 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
       e.sock.write(JSON.stringify(order) + '\n'); return true
     },
     touch: () => { used = Date.now(); for (const e of all.values()) if (e.able) e.sock?.write(JSON.stringify({ t: 'used', at: used } satisfies Reply) + '\n') },
+    reloaded: () => { log.swaps.clear(); log.put = undefined; for (const [id, e] of all) { calm(id); e.seat?.clear() } },
     close: () => {
       closed = true; clearInterval(watch); rmSync(own, { force: true })
       server.close(); for (const s of socks) s.destroy(); for (const e of all.values()) { clearTimeout(e.timer); e.seat?.end() }
@@ -191,8 +201,10 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
 }
 
 // ---------- MCP-Server ----------
-/** Das Fenster ist zu (gone) oder antwortet nicht (slow) */
-export class DeskError extends Error { constructor(readonly kind: 'gone' | 'slow' | 'fail', message: string) { super(message); this.name = 'DeskError' } }
+/** Das Fenster ist zu (gone), antwortet nicht (slow), oder die Platine passt nicht durch die Leitung (big) */
+export class DeskError extends Error { constructor(readonly kind: 'gone' | 'slow' | 'fail' | 'big', message: string) { super(message); this.name = 'DeskError' } }
+/** Ein Fenster nimmt seine Anmeldung mit, wenn es zugeht. Steht sie noch da, ist nur die Leitung weg */
+const goneText = (file: string) => existsSync(file) ? 'Die Verbindung zum BoardLab-Fenster ist abgerissen.' : 'Das BoardLab-Fenster ist zu.'
 /** Leitung zu einem Fenster */
 class Link {
   readonly s: Socket
@@ -204,11 +216,11 @@ class Link {
   able = false; used = 0; joint = false
   private n = 0
   private open = new Map<number, { done: (v: unknown) => void; fail: (e: Error) => void }>()
-  constructor(to: { pipe: string; key: string }, who: string, sid: string, on: { open: (l: Link) => void; close: (l: Link) => void; order: (m: ToServer) => void }) {
+  constructor(to: { pipe: string; key: string; /** Anmeldedatei des Fensters */ file: string }, who: string, sid: string, on: { open: (l: Link) => void; close: (l: Link) => void; order: (m: ToServer) => void }) {
     const s = this.s = connect(to.pipe)
     s.unref()
     s.on('error', () => undefined)
-    s.on('close', () => { this.able = this.ready && this.able; for (const w of [...this.open.values()]) w.fail(new DeskError('gone', 'Das BoardLab-Fenster ist zu.')); on.close(this) })
+    s.on('close', () => { this.able = this.ready && this.able; const gone = () => new DeskError('gone', goneText(to.file)); for (const w of [...this.open.values()]) w.fail(gone()); on.close(this) })
     s.on('drain', () => { this.busy = false; const f = this.next; this.next = null; if (f) this.board(f) })
     s.once('connect', () => { s.write(JSON.stringify({ t: 'hello', key: to.key, who, sid, can: JOINT_VERSION } satisfies Wire) + '\n') })
     lines(s, () => this.able ? MAX_LINE : 20_000, line => {
@@ -220,15 +232,15 @@ class Link {
       else if (m?.t === 'hold') on.order({ t: 'hold', on: hold(m.on) })
       else if (m?.t === 'can') { this.able = num(m.v) >= JOINT_VERSION; this.used = num(m.used); this.joint = m.joint === true }
       else if (m?.t === 'used') this.used = num(m.at)
-      else if (m?.t === 'ans') { const w = this.open.get(num(m.n)); if (w) { if (m.ok === true) w.done(m.value); else w.fail(new DeskError('fail', str(m.error, 500) || 'BoardLab meldet einen Fehler.')) } }
+      else if (m?.t === 'ans') { const w = this.open.get(num(m.n)); if (w) { if (m.ok === true) w.done(m.value); else w.fail(new DeskError(m.big === true ? 'big' : 'fail', str(m.error, 500) || 'BoardLab meldet einen Fehler.')) } }
     })
   }
   /** Frage an das Fenster; keine Antwort in ms = DeskError „slow" */
   ask(op: Asked['op'], a: object, ms: number): Promise<unknown> {
     if (!this.able || this.s.destroyed) return Promise.reject(new DeskError('gone', 'Das BoardLab-Fenster ist zu.'))
-    const line = JSON.stringify({ t: 'ask', n: ++this.n, op, a } satisfies Wire) + '\n', n = this.n
+    let line = ''; const n = ++this.n; try { line = JSON.stringify({ t: 'ask', n, op, a } satisfies Wire) + '\n' } catch { /* länger als ein Text sein kann */ }
     if (op === 'put') this.next = null
-    if (line.length > MAX_LINE) return Promise.reject(new DeskError('fail', 'Die Platine ist zu groß, um sie an das Fenster zu schicken.'))
+    if (!line || line.length >= MAX_LINE) return Promise.reject(new DeskError('big', TOO_BIG))
     return new Promise((res, rej) => {
       const off = () => { clearTimeout(t); this.open.delete(n) }, t = setTimeout(() => { off(); rej(new DeskError('slow', 'Das BoardLab-Fenster antwortet gerade nicht.')) }, ms)
       this.open.set(n, { done: v => { off(); res(v) }, fail: e => { off(); rej(e) } })
@@ -281,17 +293,28 @@ export class LiveSender {
   async join(a: { soft: boolean; tool: string; wait: number }): Promise<JoinAnswer | null> {
     const l = this.partner ?? this.able[0]
     if (!l) return null
+    this.asking = l
     const r = await l.ask('join', a, a.wait + 5000) as JoinAnswer
     l.joint = r.state === 'ja'
     this.partner = l.joint && !l.s.destroyed ? l : null
     return r
   }
+  private asking: Link | null = null
+  /** Anmeldedatei des Fensters, dessen Leitung zuletzt weg war */
+  private was = ''
+  /** Nicht mehr mitarbeiten oder die offene Frage zurückziehen; die Leiste im Fenster behauptet es sonst weiter */
+  async leave(): Promise<void> {
+    const l = this.partner ?? this.asking; if (!l) return
+    this.partner = null; l.joint = false
+    try { await l.ask('leave', {}, 3000) } catch { /* zu oder hängt */ }
+    l.joint = false; if (this.partner === l) this.partner = null
+  }
   /** Frage an das Fenster, an dem gemeinsam gearbeitet wird */
   async ask(op: Asked['op'], a: object, ms: number): Promise<unknown> {
     const l = this.partner ?? (op === 'show' ? this.able[0] : null)
-    if (!l) throw new DeskError('gone', 'Das BoardLab-Fenster ist zu.')
+    if (!l) throw new DeskError('gone', this.was ? goneText(this.was) : 'Das BoardLab-Fenster ist zu.')
     const r = await l.ask(op, a, ms)
-    if (r && typeof r === 'object' && ('denied' in r || 'other' in r)) { l.joint = false; this.partner = null }
+    if (r && typeof r === 'object' && 'refused' in r) { l.joint = false; this.partner = null }
     return r
   }
   /** Nach Fenstern sehen (billig: ein kleiner Ordner) */
@@ -303,9 +326,9 @@ export class LiveSender {
     try { to = JSON.parse(readFileSync(f, 'utf8')) } catch { return }
     // nur eine Leitung von BoardLab auf diesem Rechner, nie eine Adresse im Netz
     if (typeof to?.pipe !== 'string' || typeof to.key !== 'string' || !/^(\\\\\.\\pipe\\boardlab-[0-9a-f]{24}|\/.*\/boardlab-[0-9a-f]{24}\.sock)$/.test(to.pipe)) return
-    this.links.set(f, new Link({ pipe: to.pipe, key: to.key }, this.who, this.sid, {
+    this.links.set(f, new Link({ pipe: to.pipe, key: to.key, file: f }, this.who, this.sid, {
       open: l => { l.state(this.st); this.online(true) },
-      close: l => { if (this.links.get(f) !== l) return; this.links.delete(f); if (this.partner === l) this.partner = null; if (l.ready && !this.watched) this.online(false) },
+      close: l => { if (this.links.get(f) !== l) return; this.links.delete(f); if (this.partner === l) { this.partner = null; this.was = f } if (l.ready && !this.watched) this.online(false) },
       order: m => this.order(m)
     }))
   }

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { fileKey } from './userFiles'
 
-interface Known { mtime: number; size: number; hash: string }
+export interface Known { mtime: number; size: number; hash: string }
 const hashOf = (d: string | Uint8Array) => createHash('sha1').update(d).digest('hex')
 
 export class FileStates {
@@ -13,6 +13,15 @@ export class FileStates {
   /** Vor dem Lesen aufrufen und das Ergebnis danach mit dem Inhalt an set geben: Eine Änderung während des Lesens fällt so auf */
   async before(path: string) { const s = await stat(path).catch(() => null); return s ? { mtime: s.mtimeMs, size: s.size } : null }
   set(path: string, at: { mtime: number; size: number } | null, data: string | Uint8Array) { if (at) this.known.set(fileKey(path), { ...at, hash: hashOf(data) }); else this.known.delete(fileKey(path)) }
+  /**
+   * Claude öffnet eine Datei im Fenster: Es gilt der Stand, den der Server gelesen hat, nicht der jetzige der Platte – dazwischen kann
+   * jemand geschrieben haben. Vorgemerkt wird nur; erst commit (das Fenster hat das Projekt übernommen) ändert den Vergleichsstand.
+   * Ohne Angabe des Servers gilt die Datei als geändert, dann entscheidet der Nutzer beim Speichern.
+   */
+  private offered = new Map<string, Known>()
+  offer(path: string, at: Known | null) { this.offered.set(fileKey(path), at ?? { mtime: -1, size: -1, hash: '' }) }
+  commit(path: string): boolean { const k = fileKey(path), o = this.offered.get(k); if (!o) return false; this.offered.delete(k); this.known.set(k, o); return true }
+  withdraw(path: string) { this.offered.delete(fileKey(path)) }
   /** Nach dem eigenen Schreiben */
   async wrote(path: string, data: string | Uint8Array) { this.set(path, await this.before(path), data) }
   /**
@@ -20,10 +29,17 @@ export class FileStates {
    * runden Zeiten, und Abgleichprogramme fassen Dateien an, ohne sie zu ändern – dann entscheidet der Inhalt.
    */
   async changed(path: string): Promise<Date | null> {
-    const k = this.known.get(fileKey(path)), s = await stat(path).catch(() => null)
+    const key = fileKey(path), k = this.known.get(key), r = await this.compare(path, k)
+    if (k && r === 'gleich') { const s = await stat(path).catch(() => null); if (s) this.known.set(key, { ...k, mtime: s.mtimeMs }) }
+    return r instanceof Date ? r : null
+  }
+  /** Steht in der Datei etwas anderes als in diesem Stand? */
+  async differs(path: string, k: Known | null): Promise<boolean> { return !k || await this.compare(path, k) instanceof Date }
+  private async compare(path: string, k: Known | undefined): Promise<Date | 'gleich' | null> {
+    const s = await stat(path).catch(() => null)
     // unbekannt oder gelöscht: Es gibt nichts, was verloren gehen könnte bzw. womit sich vergleichen ließe
     if (!k || !s || (s.mtimeMs === k.mtime && s.size === k.size)) return null
-    if (s.size === k.size) { const d = await readFile(path).catch(() => null); if (d && hashOf(d) === k.hash) { this.known.set(fileKey(path), { ...k, mtime: s.mtimeMs }); return null } }
+    if (s.size === k.size) { const d = await readFile(path).catch(() => null); if (d && hashOf(d) === k.hash) return 'gleich' }
     return new Date(s.mtimeMs)
   }
 }

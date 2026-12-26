@@ -117,7 +117,7 @@ async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void):
         try { out = await go() } catch (e) { if (!(e instanceof NoProject) || !await team.needed(name)) throw e; ready(); out = await go() }
         // fertig geworden, aber nicht mehr gewollt: Der Stand bleibt, wie er war (Geschriebenes auf der Platte bleibt)
         if (stopped(shared, n) && session.board !== before.board) throw new Cancelled()
-        return await team.after(name, changes, before.board, before.docs, out)
+        return await team.after(name, changes, before, out)
       } catch (e) {
         // ganz oder gar nicht: Nach Abbruch oder Fehler steht die Platine wie vor dem Aufruf
         if (!(e instanceof NotTaken) && session.board !== before.board) session.reset(before)
@@ -193,15 +193,18 @@ function main() {
         if (live.watched) opener.arrived(); else why = 'es hat sich nicht gemeldet'
       }
     }
+    // Abgebrochen, während das Fenster aufging: niemanden mehr fragen
+    if (stop()) return { state: 'keins', free: false, name: '' }
     if (!a.soft && live.canJoin) { step = 'wartet auf das BoardLab-Fenster'; live.tell({ step }) }
     const r = await live.join({ soft: a.soft, tool: a.tool, wait: a.wait }).finally(() => { step = ''; live.tell({ step }) })
     return r ? { ...r, ...(started ? { started } : {}) } : { state: live.watched ? 'alt' : 'keins', free: false, name: '', ...(why ? { why } : {}) }
   }
   const askWindow = (m: Extract<FromWorker, { t: 'desk' }>) => {
+    if (m.op === 'leave') { const to = send; void live.leave().finally(() => to({ t: 'desk', q: m.q, value: {} })); return }
     const to = send, firm = m.op === 'put' || m.op === 'save', at = Atomics.load(shared, RUNS)
     let over = false
     const say = (x: { value?: unknown; error?: { kind: Away['kind']; message: string } }) => { if (over) return; over = true; waiting.delete(stop); to({ t: 'desk', q: m.q, ...x }) }
-    const stop = () => say({ error: { kind: 'fail', message: 'Abgebrochen.' } })
+    const stop = () => { say({ error: { kind: 'stop', message: 'Abgebrochen.' } }); if (m.op === 'join' && !(m.a as { soft?: boolean }).soft) void live.leave() }
     if (firm) landing++; else waiting.add(stop)
     void (m.op === 'join' ? joinWindow(m.a as Parameters<typeof joinWindow>[0], () => over) : live.ask(m.op, m.a, m.ms)).then(value => {
       if (firm && value && typeof value === 'object' && ('version' in value || 'file' in value)) for (const c of open.values()) if (c.n === at) c.landed = true

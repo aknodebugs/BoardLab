@@ -25,7 +25,13 @@ contextBridge.exposeInMainWorld('boardlab', {
   backup: {
     write: (name: string, text: string, slot?: 'last' | 'parked'): Promise<void> => ipcRenderer.invoke('backup:write', name, text, slot),
     read: (slot?: 'last' | 'parked'): Promise<{ name: string; time: number; text: string } | null> => ipcRenderer.invoke('backup:read', slot),
-    clear: (slot?: 'last' | 'parked'): Promise<void> => ipcRenderer.invoke('backup:clear', slot)
+    clear: (slot?: 'last' | 'parked'): Promise<void> => ipcRenderer.invoke('backup:clear', slot),
+    /** Ablage: beiseitegelegte Projekte (src/main/backupStore.ts) */
+    shelf: () => ipcRenderer.invoke('backup:shelf'),
+    shelve: (name: string, text: string, claude: boolean): Promise<void> => ipcRenderer.invoke('backup:shelve', name, text, claude),
+    putAside: (): Promise<void> => ipcRenderer.invoke('backup:putAside'),
+    fromShelf: (id: string) => ipcRenderer.invoke('backup:fromShelf', id),
+    dropShelf: (id: string): Promise<void> => ipcRenderer.invoke('backup:dropShelf', id)
   },
   // Assistent: Gespräch mit Claude Code (Abo des Nutzers) und Live-Zugriff auf das offene Projekt
   chat: {

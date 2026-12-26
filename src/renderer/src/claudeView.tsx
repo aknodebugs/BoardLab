@@ -1,7 +1,7 @@
 // Live zusehen, während Claude in der Claude-App oder in Claude Code mit den BoardLab-Werkzeugen arbeitet. Claude hat eine eigene
 // Kopie; dieses Fenster zeigt sie nur, gibt aber Hinweise, Pause und Anhalten zurück. Wer hier selbst etwas ändert, folgt nicht mehr – sonst ginge seine Änderung verloren.
 // Hat der Nutzer zugestimmt (oder war das Fenster leer), arbeitet Claude stattdessen am Projekt dieses Fensters: Die Leiste fragt und zeigt den Schritt.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { loadProject } from '../../core/edit/project'
 import type { Board } from '../../core/model'
 import type { LiveMeta, LiveNote } from '../../net/liveView'
@@ -13,7 +13,7 @@ import { recall, remember } from './store'
 import { STAGE_NAMES, stageNow, stepFor, stepText } from './claudeViewRules'
 import './claudeView.css'
 
-export interface ClaudeView { list: LiveMeta[]; at: LiveMeta | null; offer: LiveMeta | null; follow: (id: number) => void; stop: () => void; /** der Nutzer hat selbst weitergemacht */ left: () => void; hide: (id: number) => void; /** Claude bittet um Mitarbeit */ ask: LiveMeta | null; /** Claude arbeitet am offenen Projekt mit */ mate: LiveMeta | null; /** die gezeigte Sitzung arbeitet ab jetzt hier mit: ohne Meldung aufhören zu folgen */ joined: () => void }
+export interface ClaudeView { list: LiveMeta[]; at: LiveMeta | null; offer: LiveMeta | null; follow: (id: number) => void; stop: () => void; /** der Nutzer hat selbst weitergemacht */ left: () => void; /** etwas anderes ist offen, bevor der erste Stand kam */ opened: () => void; hide: (id: number) => void; /** Claude bittet um Mitarbeit */ ask: LiveMeta | null; /** Claude arbeitet am offenen Projekt mit */ mate: LiveMeta | null; /** die gezeigte Sitzung arbeitet ab jetzt hier mit: ohne Meldung aufhören zu folgen */ joined: () => void }
 
 const painted = () => new Promise<void>(r => { const t = window.setTimeout(r, 250); requestAnimationFrame(() => requestAnimationFrame(() => { window.clearTimeout(t); r() })) })
 
@@ -21,10 +21,10 @@ const painted = () => new Promise<void>(r => { const t = window.setTimeout(r, 25
  * free: nichts ist offen – dann beginnt das Zusehen von selbst. show: neuen Stand zeigen (fresh = anderes Projekt oder der erste);
  * false = der Nutzer hat inzwischen selbst etwas geändert. ended: nicht mehr verbunden (gone = Claude hat beendet), saved = Datei des letzten Stands.
  */
-export function useClaudeView(o: { free: boolean; show: (b: Board, fresh: boolean) => boolean; ended: (why: 'gone' | 'edited' | 'stop' | 'error', saved: string, who: string) => void; /** gemeinsame Arbeit vorbei */ parted: (who: string, why: 'gone' | 'stop') => void }): ClaudeView {
+export function useClaudeView(o: { free: boolean; /** was gerade offen ist: Ändert es sich zwischen „folgen" und dem ersten Stand, gehört das Fenster dem Nutzer */ mark: () => unknown; show: (b: Board, fresh: boolean) => boolean; ended: (why: 'gone' | 'edited' | 'stop' | 'error', saved: string, who: string) => void; /** gemeinsame Arbeit vorbei */ parted: (who: string, why: 'gone' | 'stop') => void }): ClaudeView {
   const [list, setList] = useState<LiveMeta[]>([]), [id, setId] = useState(0), [hidden, setHidden] = useState<number[]>([])
   const cb = useRef(o); cb.current = o
-  const now = useRef({ id: 0, doc: -1, saved: '', who: 'Claude' })
+  const now = useRef<{ id: number; doc: number; saved: string; who: string; mark?: unknown }>({ id: 0, doc: -1, saved: '', who: 'Claude' })
   /** Sitzungen, denen der Nutzer nicht mehr folgt: weiter anbieten, aber nie wieder von selbst */
   const declined = useRef(new Set<number>())
   const joined = useCallback(() => { if (!now.current.id) return; now.current = { id: 0, doc: -1, saved: '', who: 'Claude' }; setId(0); void viewApi?.follow(0) }, [])
@@ -46,6 +46,8 @@ export function useClaudeView(o: { free: boolean; show: (b: Board, fresh: boolea
       if (f.id !== now.current.id) return
       let b: Board
       try { b = loadProject(f.text) } catch (e) { console.error('Live-Ansicht:', e); end('error'); return }
+      // Noch nichts gezeigt, und der Nutzer hat inzwischen selbst etwas geöffnet: Das wird nicht ersetzt
+      if (now.current.doc === -1 && cb.current.mark() !== now.current.mark) { end('edited'); return }
       if (!cb.current.show(b, f.doc !== now.current.doc)) { end('edited'); return }
       now.current.doc = f.doc
       await painted()
@@ -55,14 +57,14 @@ export function useClaudeView(o: { free: boolean; show: (b: Board, fresh: boolea
     viewApi.list().then(take).catch(e => console.error('Live-Ansicht:', e))
     return () => { offList(); offBoard() }
   }, [end])
-  const follow = useCallback((n: number) => { now.current = { id: n, doc: -1, saved: '', who: 'Claude' }; setId(n); setHidden(h => h.filter(x => x !== n)); void viewApi?.follow(n) }, [])
+  const follow = useCallback((n: number) => { now.current = { id: n, doc: -1, saved: '', who: 'Claude', mark: cb.current.mark() }; setId(n); setHidden(h => h.filter(x => x !== n)); void viewApi?.follow(n) }, [])
   const withBoard = list.filter(m => m.name && !m.away && m.joint !== 'ja' && m.joint !== 'frage' && !hidden.includes(m.id)).sort((a, b) => Number(b.running) - Number(a.running) || b.at - a.at)
   const at = list.find(m => m.id === id) ?? null, offer = at ? null : withBoard[0] ?? null
   const ask = list.find(m => m.joint === 'frage' && !m.away) ?? null, mate = list.filter(m => m.joint === 'ja').sort((a, b) => Number(b.running) - Number(a.running) || b.at - a.at)[0] ?? null
   // Nichts offen und Claude arbeitet gerade: von selbst zusehen. Kurz warten – beim Start kann noch eine Datei aufgehen.
   const auto = o.free && offer && !declined.current.has(offer.id) && (offer.running || Date.now() - offer.at < 60_000) ? offer.id : 0
   useEffect(() => { if (!auto) return; const t = window.setTimeout(() => { if (cb.current.free) follow(auto) }, 700); return () => window.clearTimeout(t) }, [auto, follow])
-  return { ask, mate, joined, list, at, offer, follow, stop: () => end('stop'), left: () => end('edited'), hide: n => setHidden(h => [...h, n]) }
+  return { ask, mate, joined, list, at, offer, follow, stop: () => end('stop'), left: () => end('edited'), opened: () => { const n = now.current; if (n.id && n.doc === -1 && cb.current.mark() !== n.mark) end('edited') }, hide: n => setHidden(h => [...h, n]) }
 }
 
 export { stepFor }
@@ -96,19 +98,30 @@ function Stages({ m }: { m: LiveMeta }) {
     return <li key={n} className={s} aria-current={s === 'now' ? 'step' : undefined} title={`Stufe ${i + 1} von 10: ${n}${s === 'done' ? ', fertig' : s === 'now' ? m.running ? ', läuft' : ', ist als Nächstes dran' : ''}`}><i aria-hidden="true">{s === 'done' ? '✓' : i + 1}</i><span>{n}</span></li> })}</ol>
 }
 
+/** Mehrere Gespräche zugleich: Die Leiste sagt, welches fragt */
+const names = (list: LiveMeta[], m: LiveMeta) => { const same = list.filter(x => who(x) === who(m)).sort((a, b) => a.id - b.id); return same.length > 1 ? `${who(m)} (Gespräch ${same.indexOf(m) + 1} von ${same.length})` : who(m) }
+/** So lange nimmt die nächste Frage nach einer Antwort noch keinen Klick an: Ein Doppelklick gäbe sonst das nächste Gespräch mit frei */
+const CLICK_MS = 1200
+let answered = 0
+function AskButtons({ yes, own, children }: { yes: (on: 'ja' | 'nein') => void; own: string; children: (buttons: ReactNode) => JSX.Element }) {
+  const [off, setOff] = useState(() => Date.now() - answered < CLICK_MS)
+  useEffect(() => { if (!off) return; const t = window.setTimeout(() => setOff(false), CLICK_MS); return () => window.clearTimeout(t) }, [off])
+  const say = (on: 'ja' | 'nein') => { if (off) return; answered = Date.now(); setOff(true); yes(on) }
+  return children(<><button className="primary" disabled={off} onClick={() => say('ja')}>Erlauben</button><button disabled={off} onClick={() => say('nein')} title={own}>Eigene Kopie</button></>)
+}
+
 /** Sitzung zu Ende: bleibt stehen, bis gespeichert oder weggeklickt ist */
 export interface ClaudeEnd { name: string; saved: string; who: string }
 export function ClaudeStrip({ v, onFollow, end, onEnd, onSave, raw }: { /** das Fenster zeigt gerade einen Zwischenstand */ raw?: boolean; v: ClaudeView; onFollow: (id: number) => void; end: ClaudeEnd | null; onEnd: () => void; onSave: () => void }) {
   if (v.ask) {
-    const q = v.ask, w = who(q), yes = (on: 'ja' | 'nein') => void viewApi?.send(q.id, { t: 'join', on }), fresh = /^(open_project|new_project|build_design)$/.test(q.ask.tool), name = q.ask.name ? `„${q.ask.name}“` : 'diesem Fenster'
-    const text = fresh ? q.ask.name ? `${name} wird dabei ersetzt; mit Strg+Z kommt es zurück.` : 'Das neue Projekt erscheint dann hier.' : `${w} kann es dann lesen und ändern. Jede Änderung nimmst du mit Strg+Z zurück.`
-    return <div className="claudestrip asks" role="alert" data-help="claude-live">
+    const q = v.ask, w = names(v.list, q), yes = (on: 'ja' | 'nein') => void viewApi?.send(q.id, { t: 'join', on }), fresh = /^(open_project|new_project|build_design)$/.test(q.ask.tool), name = q.ask.name ? `„${q.ask.name}“` : 'diesem Fenster'
+    const text = q.ask.kept ? `Auf der Startseite wartet nicht gespeicherte Arbeit („${q.ask.kept}“). Sie bleibt erhalten und lässt sich dort später zurückholen.` : fresh ? q.ask.name ? `${name} wird dabei ersetzt; mit Strg+Z kommt es zurück.` : 'Das neue Projekt erscheint dann hier.' : `${w} kann es dann lesen und ändern. Jede Änderung nimmst du mit Strg+Z zurück.`
+    return <AskButtons key={`${q.id}|${q.ask.tool}|${q.ask.name}`} yes={yes} own={`Hier ändert sich nichts. ${w} arbeitet an einer eigenen Kopie.`}>{buttons => <div className="claudestrip asks" role="alert" data-help="claude-live">
       <i aria-hidden="true" />
       <b>{fresh ? `${w} möchte hier ${q.ask.tool === 'open_project' ? 'ein anderes Projekt öffnen' : 'ein neues Projekt anlegen'}` : `${w} möchte an ${name} mitarbeiten`}</b>
       <span className="what" title={text}>{text}</span>
-      <button className="primary" onClick={() => yes('ja')}>Erlauben</button>
-      <button onClick={() => yes('nein')} title={`Hier ändert sich nichts. ${w} arbeitet an einer eigenen Kopie.`}>Eigene Kopie</button>
-    </div>
+      {buttons}
+    </div>}</AskButtons>
   }
   const mate = !v.at ? v.mate : null, m = v.at ?? mate ?? v.offer
   if (!v.at && !mate && end) return <div className="claudestrip" role="status" data-help="claude-connect">
@@ -135,7 +148,7 @@ export function ClaudeStrip({ v, onFollow, end, onEnd, onSave, raw }: { /** das 
   const what = raw && mate && !m.hold ? `Zwischenstand – ${doing}` : m.big && !m.hold ? `${doing ? doing + ' – ' : ''}Die Platine ist zu groß zum Mitverfolgen, hier steht ein älterer Stand.` : m.hold ? m.hold === 'stop' ? 'Angehalten: Claude ändert nichts, bis du fortsetzt.' : m.running ? doing + ' – danach Pause' : 'Pausiert: Claude wartet mit dem nächsten Schritt.' : doing || (v.at || mate ? 'wartet auf den nächsten Schritt' : `${m.parts} Bauteile`)
   return <><div className={'claudestrip' + (m.running ? ' busy' : '') + (m.hold ? ' held' : '')} data-help="claude-live">
     <i aria-hidden="true" />
-    <b>{mate ? `${who(m)} arbeitet hier mit` : v.at ? `Live bei ${who(m)}` : `${who(m)} arbeitet an „${m.name}“`}</b>
+    <b>{mate ? `${names(v.list, m)} arbeitet hier mit` : v.at ? `Live bei ${who(m)}` : `${who(m)} arbeitet an „${m.name}“`}</b>
     <span className="what" title={what}>{what}</span>
     {(v.at || mate) && <NoteField key={m.id} m={m} />}
     {m.hold ? <button className="primary" onClick={() => hold('')}>Fortsetzen</button> : (v.at || mate) && <>

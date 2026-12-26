@@ -21,6 +21,24 @@ const b = { ...emptyBoard('Sicherungstest'), edited: true }
 const back = loadProject(saveProject(b))
 ok(back.name === 'Sicherungstest' && back.copperLayers.join() === b.copperLayers.join() && back.edited === true, 'der gesicherte Text ist ein vollständiges Projekt und lässt sich wieder öffnen')
 
+console.log('Ablage: nichts überschreiben, nichts verlieren')
+{
+  const { writeBackup, readBackup, clearBackup, putAside, shelve, shelf, readShelf, dropShelf, SHELF_CLAUDE } = await import('../src/main/backupStore')
+  const dir = await mkdtemp(join(tmpdir(), 'boardlab-ablage-')), names = async () => (await shelf(dir)).map(x => x.name)
+  try {
+    await writeBackup(dir, 'last', 'Gerettet', 'ALT')
+    // ohne zu warten, wie aus der Oberfläche: beiseite, neuer Stand, löschen nach dem Speichern
+    await Promise.all([putAside(dir), writeBackup(dir, 'last', 'Von Claude', 'NEU'), clearBackup(dir, 'last')])
+    const [x] = await shelf(dir); ok(x?.name === 'Gerettet' && (await readShelf(dir, x.id))?.text === 'ALT' && await readBackup(dir, 'last') === null, 'nicht zurückgeholte Sicherung bleibt, auch wenn das neue Projekt gesichert und gespeichert wird')
+    await putAside(dir); ok((await names()).length === 1, 'nichts da: nichts beiseitezulegen')
+    for (let i = 0; i < 8; i++) { await shelve(dir, 'Claude ' + i, 'C' + i, true); await new Promise(r => setTimeout(r, 3)) }
+    for (let i = 0; i < 7; i++) await shelve(dir, 'Nutzer ' + i, 'N' + i)
+    const all = await names(); ok(all.filter(n => /Claude/.test(n)).length === SHELF_CLAUDE && all.includes('Claude 7') && !all.includes('Claude 0') && all.filter(n => /Nutzer/.test(n)).length === 7 && all.includes('Gerettet'), 'begrenzt wird nur, woran allein Claude gearbeitet hat')
+    await dropShelf(dir, x.id); ok(!(await names()).includes('Gerettet') && await readShelf(dir, x.id) === null, 'einzeln verwerfen')
+    ok(await dropShelf(dir, '../stand').then(() => false, () => true) && await readShelf(dir, '..\\x').then(() => false, () => true), 'keine fremden Pfade')
+  } finally { await rm(dir, { recursive: true, force: true }) }
+}
+
 console.log('Tutorial: eigener Platz für das geparkte Projekt')
 {
   const { writeBackup, readBackup, clearBackup, slotOf } = await import('../src/main/backupStore')

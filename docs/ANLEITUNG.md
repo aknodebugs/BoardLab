@@ -195,6 +195,8 @@ Ist noch kein Projekt offen, legt Claude sofort los. Ist schon eines offen, frag
 - Speichert Claude, schreibt es in die Datei dieses Projekts. **Strg+S** schreibt in dieselbe.
 - Sind mehrere Fenster offen, fragt Claude in dem, das du zuletzt benutzt hast.
 - Schließt du das Fenster, arbeitet Claude mit dem letzten Stand als eigene Kopie weiter.
+- Ist die Mitarbeit vorbei, schreibt Claude nicht mehr in deine Datei. Seine Kopie bekommt beim Speichern einen neuen Namen.
+- Wartet auf der Startseite noch nicht gespeicherte Arbeit, fragt Claude ebenfalls. Setzt es ein anderes Projekt an die Stelle eines nicht gespeicherten, liegt das bisherige danach auf der Startseite zum Zurückholen bereit.
 
 Die Erlaubnis gilt für dieses Projekt, bis du **Mitarbeit beenden** klickst, das Fenster schließt oder das Gespräch in Claude endet. In Claude genügt: „Arbeite an meiner offenen Platine“ oder, mit einem ausgewählten Bauteil, „Dreh dieses Bauteil“.
 
@@ -572,7 +574,7 @@ Sobald du etwas änderst, erscheint neben dem Projektnamen ein **oranger Punkt**
 2. **Wiederherstellen** öffnet Schaltplan und Platine so, wie sie zuletzt waren.
 3. Mit **Strg+S** als `.boardlab` speichern. Der Punkt verschwindet, die Sicherung wird gelöscht.
 
-- Es gibt **eine** Sicherung für das zuletzt geänderte Projekt. Dazu kommt ein eigener Platz für ein **beiseitegelegtes** Projekt: Startest du ein Tutorial mit ungespeicherten Änderungen, liegt dein Projekt dort, bis das Tutorial endet – Änderungen an der Demo und das Speichern berühren es nicht. Stürzt BoardLab vorher ab, steht es als „Beiseitegelegtes Projekt“ auf dem Startbildschirm.
+- Es gibt **eine** Sicherung für das zuletzt geänderte Projekt. Dazu kommt ein eigener Platz für ein **beiseitegelegtes** Projekt: Startest du ein Tutorial mit ungespeicherten Änderungen, liegt dein Projekt dort, bis das Tutorial endet – Änderungen an der Demo und das Speichern berühren es nicht. Stürzt BoardLab vorher ab, steht es als „Beiseitegelegtes Projekt“ auf dem Startbildschirm. Setzt Claude ein anderes Projekt an die Stelle eines nicht gespeicherten, bleibt das bisherige ebenfalls dort, bis du es zurückholst oder verwirfst.
 - Die Sicherung ersetzt das Speichern nicht – sie fängt nur den Unfall ab. Rückgängig-Schritte stehen nach dem Wiederherstellen nicht mehr zur Verfügung.
 - In der installierten Anwendung liegt sie im Benutzerordner von BoardLab (Ordner `sicherung`), im Browser im Speicher der Seite.
 

@@ -7,7 +7,7 @@ import type { Session } from '../mcp/session'
 
 export interface TogetherState { version: number; board?: Board | null; file?: string; doc?: string; /** nur vom Fenster des MCP-Servers: steht so in file bzw. seit dem Öffnen nicht geändert */ saved?: boolean; clean?: boolean }
 export interface TogetherInfo { tool: string; fresh: boolean; base?: number }
-export type TogetherSet = number | { conflict: true } | { version: number; replaced: true } | { version: number; doc: string; file: string; replaced?: true }
+export type TogetherSet = number | { conflict: true; by?: 'gespraech' } | { version: number; replaced: true; by?: 'gespraech' } | { version: number; doc: string; file: string; replaced?: true; by?: 'gespraech' }
 export interface TogetherBridge {
   get(have: number): Promise<TogetherState>
   set(board: Board, info: TogetherInfo): Promise<TogetherSet>
@@ -37,7 +37,7 @@ export function together(session: Session, bridge: TogetherBridge, strict = fals
     /** Version der Oberfläche, aus der gerade gerechnet wird */
     get version() { return have },
     /** von vorn beginnen; keep = dasselbe Projekt wie zuvor (Neustart des Servers), der Ordner einer importierten Datei bleibt */
-    begin(keep = false) { have = -1; doc = undefined; mine = undefined; file = keep && !/\.boardlab$/i.test(session.file) ? '' : undefined },
+    begin(keep = false) { have = -1; if (!keep) doc = undefined; mine = undefined; file = keep && !/\.boardlab$/i.test(session.file) ? '' : undefined },
     /** Stand der Sitzung als ersten in eine leere Oberfläche geben */
     async first(): Promise<void> {
       const r = await bridge.set(session.need(), { tool: '', fresh: true })
@@ -52,11 +52,11 @@ export function together(session: Session, bridge: TogetherBridge, strict = fals
       if (typeof r === 'object' && 'conflict' in r) {
         const kept = session.keepResult(name); have = -1
         if (strict) try { session.board = before; await pull() } catch { /* beim nächsten Aufruf */ }
-        throw new NotTaken(`Nicht übernommen: Der Nutzer hat die Platine geändert, während ${name} rechnete. Seine Änderung gilt. Das Ergebnis liegt als Zwischenstand „${kept}"; ihn zurückzuholen ersetzt die Änderung des Nutzers, also vorher fragen. Sonst ${name} noch einmal aufrufen, es rechnet dann mit dem neuen Stand.`)
+        throw new NotTaken(`Nicht übernommen: ${r.by ? 'Ein anderes Gespräch, das hier auch mitarbeitet, hat die Platine geändert, während' : 'Der Nutzer hat die Platine geändert, während'} ${name} rechnete. ${r.by ? 'Diese' : 'Seine'} Änderung gilt. Das Ergebnis liegt als Zwischenstand „${kept}"; ihn zurückzuholen ersetzt ${r.by ? 'die andere Änderung' : 'die Änderung des Nutzers'}, also vorher fragen. Sonst ${name} noch einmal aufrufen, es rechnet dann mit dem neuen Stand.`)
       }
       have = typeof r === 'number' ? r : r.version; mine = session.board
       // Neues Projekt, während der Nutzer am alten arbeitete: Es bleibt über Rückgängig erreichbar, das muss er erfahren
-      if (typeof r === 'object' && r.replaced && out && typeof out === 'object') out = { ...out, user_changes: `Der Nutzer hat das bisherige Projekt geändert, während ${name} rechnete. Jetzt ist das neue offen; seinen Stand holt Strg+Z zurück. Ihm das sagen.` }
+      if (typeof r === 'object' && r.replaced && out && typeof out === 'object') out = { ...out, user_changes: `${r.by ? 'Ein anderes Gespräch' : 'Der Nutzer'} hat das bisherige Projekt geändert, während ${name} rechnete. Jetzt ist das neue offen; den bisherigen Stand holt Strg+Z zurück. Ihm das sagen.` }
       if (typeof r === 'object' && 'doc' in r) { doc = r.doc; file = r.file }
       else if (swapped && doc !== undefined) doc = (await bridge.get(-1)).doc ?? doc
       return out
