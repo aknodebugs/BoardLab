@@ -5,13 +5,15 @@ import { fetChannel, fetNets, isFet, prefix, type LimitCtx } from './derating'
 import { switchedNets } from './feeds'
 
 export interface Coil { f: Footprint; /** Nennspannung laut Wert; fehlt = steht nicht dabei */ rated?: number; rail?: number; /** warum sich die Spannung nicht beurteilen lässt */ open?: string }
+/** übliche Nennspannungen von Spulen; „10A 30VDC" im Wert ist die Schaltleistung der Kontakte */
+const COIL_V = new Set([3, 5, 6, 9, 12, 15, 18, 24, 48, 60])
 const isRelay = (f: Footprint) => /^(K|RL|RLY|REL|RELAY|RELAIS)$/i.test(prefix(f)) || /relay|relais/i.test(`${f.value} ${f.lib}`)
 
 export function relayCoils(c: LimitCtx): Coil[] {
   const out: Coil[] = [], driven = switchedNets(c), plus = (n: number) => !c.gnd(n) && (c.v(n) ?? 0) > 0
   for (const f of c.parts) {
     if (!isRelay(f) || c.isIC(f) || /^(J|P|CN|CON|X|Q|D|R|C)$/.test(prefix(f))) continue
-    const v = f.value.toUpperCase(), rated = +(/(?<!\d)(\d{1,2})\s*VDC/.exec(v)?.[1] ?? /DC\s?(\d{1,2})(?!\d)/.exec(v)?.[1] ?? /(?<![\w.])(\d{1,2})\s?V(?![A-Z0-9])/.exec(v)?.[1] ?? 0) || undefined
+    const v = f.value.toUpperCase(), rated = +(/(?:SPULE|COIL)\D{0,8}(\d{1,2})\s*V/.exec(v)?.[1] ?? [...v.matchAll(/(?<!\d)(\d{1,2})\s*VDC/g)].map(m => m[1]).find(x => COIL_V.has(+x)) ?? /^HF\d+[A-Z]*(?:-[A-Z]+)?\/0?(\d{1,2})(?:-|$)/.exec(v)?.[1] ?? /DC\s?(\d{1,2})(?!\d)/.exec(v)?.[1] ?? /(?<![\w.])(\d{1,2})\s?V(?![A-Z0-9])/.exec(v)?.[1] ?? 0) || undefined
     const nets = c.nets(f), isSwitch = (n: number) => !plus(n) && !c.gnd(n) && c.on(n).some(x => x.f !== f && (isFet(c, x.f) ? fetNets(c, x.f).d === n : /^(Q|T)$/.test(prefix(x.f)) && !/^(B\d?|BASE)$/.test(c.roles(x.f).get(x.pad.num) ?? '') || c.isIC(x.f) && driven.has(n)))
     const sw = nets.filter(isSwitch)
     if (!sw.length) { if (rated && nets.length > 2) out.push({ f, rated, open: 'Transistor an der Spule nicht erkennbar' }); continue }

@@ -47,13 +47,13 @@ export function detach(b: Board, refs: Set<string>): { board: Board; removed: nu
   return { board: removeItems(b, [...[...tr].map(i => ({ k: 'track' as const, i })), ...[...vi].map(i => ({ k: 'via' as const, i }))] as Pick[]), removed: tr.size, nets: [...nets] }
 }
 
-/** Bahnen, die noch das alte Netz führen, an Pads mit neuem Netz: Sie schlössen beide Netze kurz. Entfernt bis zum nächsten Pad oder Abzweig */
+/** Bahnen, die noch das alte Netz führen, an oder quer über Pads mit neuem Netz: Sie schlössen beide Netze kurz. Entfernt bis zum nächsten Pad oder Abzweig */
 export function detachForeign(b: Board, pads: Pad[]): { board: Board; nets: number[] } {
   const tr = new Set<number>(), vi = new Set<number>(), nets = new Set<number>()
   for (const p of pads) {
-    const poly = padOutline(p, 0.01), on = (q: Vec2) => pointInPoly(q.x, q.y, poly)
-    b.tracks.forEach((t, i) => { if (t.net === p.net || tr.has(i) || (p.type !== 'thru' && !p.layers.includes(t.layer)) || !(on(t.a) || on(t.b))) return; const path = trackPath(b, i); path.tracks.forEach(k => tr.add(k)); path.vias.forEach(k => vi.add(k)); nets.add(t.net) })
-    b.vias.forEach((v, i) => { if (v.net !== p.net && !vi.has(i) && on(v.at)) { vi.add(i); nets.add(v.net) } })
+    const poly = padOutline(p, 0.01), touch = (a: Vec2, z: Vec2, r: number) => pointInPoly(a.x, a.y, poly) || pointInPoly(z.x, z.y, poly) || poly.some((v, k) => segSeg(a, z, v, poly[(k + 1) % poly.length]).d < r)
+    b.tracks.forEach((t, i) => { if (t.net === p.net || tr.has(i) || (p.type !== 'thru' && !p.layers.includes(t.layer)) || !touch(t.a, t.b, t.w / 2)) return; const path = trackPath(b, i); path.tracks.forEach(k => tr.add(k)); path.vias.forEach(k => vi.add(k)); nets.add(t.net) })
+    b.vias.forEach((v, i) => { if (v.net !== p.net && !vi.has(i) && touch(v.at, v.at, v.d / 2)) { vi.add(i); nets.add(v.net) } })
   }
   if (!tr.size && !vi.size) return { board: b, nets: [] }
   return { board: removeItems(b, [...[...tr].map(i => ({ k: 'track' as const, i })), ...[...vi].map(i => ({ k: 'via' as const, i }))] as Pick[]), nets: [...nets] }

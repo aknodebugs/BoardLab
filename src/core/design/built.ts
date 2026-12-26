@@ -204,7 +204,7 @@ export function wantsOf(r: Requirements, fromText: Want[] = [], fromAnswers: Wan
   if (r.railCurrent && !c) add({ key: 'railAmps', v: r.railCurrent, rail: r.rails.includes(5) ? 5 : 3.3 })
   if (f.has('load') && r.relayAmps !== undefined) add({ key: 'relay', n: r.counts.load, v: r.relayAmps })
   for (const k of ['vsense', 'protect', 'signal', 'isense', 'rfid'] as const) if (x.has(k)) add({ key: k })
-  for (const k of IO_IDS) if (x.has(k)) add({ key: 'io', id: k, n: ioCount(r, k) })
+  for (const k of IO_IDS) if (x.has(k)) add({ key: 'io', id: k, n: ioCount(r, k), ...(k === 'ntc_in' ? { v: r.ntcOhm ?? r.ntcR ?? 10000 } : {}) })
   if (x.has('busprotect') && (f.has('can') || f.has('rs485'))) add({ key: 'busprotect' })
   if (f.has('wifi') && c) add({ key: 'radio' })
   if (r.power.source !== 'dc') add({ key: 'usbin' })

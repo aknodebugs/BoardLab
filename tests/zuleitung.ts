@@ -26,6 +26,10 @@ console.log('Summe der Lasten')
   ok(!finds(schaltung(zwei, { ...VIN(5), LOAD1_N: 3, LOAD2_N: 2 }), 'feed-current').length, '5 A eingetragen: still')
   // Stromklasse vom Bau: 0,3 A und 0,5 A stehen beide in „Strom 0,5 A"
   const k = schaltung(zwei, VIN(0.8)); k.rules = { ...k.rules!, classes: [{ name: 'Strom 0,5 A', nets: ['LOAD1_N', 'LOAD2_N'], current: 0.5 }] }
+  const vier = schaltung([...EIN, ...[1, 2, 3, 4].flatMap(i => last(i))], VIN(1.5)); vier.rules = { ...vier.rules!, classes: [{ name: 'Strom 0,5 A', nets: [1, 2, 3, 4].map(i => `LOAD${i}_N`), current: 0.5 }] }; vier.design = { wish: '', assumptions: [], open: [], want: [{ key: 'loadAmps', v: 0.5 }] }
+  ok(finds(vier, 'feed-current').length === 1 && !finds({ ...vier, rules: { ...vier.rules, netCurrent: VIN(2.1) } }, 'feed-current').length, 'vier Ventile je 0,5 A laut Auftrag: 1,5 A zu wenig, 2,1 A genug')
+  const breit = schaltung(zwei); breit.rules = { ...breit.rules!, classes: [{ name: 'Leistung', nets: ['LOAD1_N', 'LOAD2_N', ...Object.keys(VIN(1))], current: 5 }] }
+  ok(!finds(breit, 'feed-current').length, 'eigene Klasse über Zuleitung und Ausgänge: legt die Breite fest, keine Summe')
   ok(!finds(k, 'feed-current').length, `zwei Lasten in einer Stromklasse bis 0,5 A an 0,8 A: ${kurz(finds(k, 'feed-current'))}`)
   ok(!finds(schaltung(zwei, { ...VIN(6.4), LOAD1_N: 3, LOAD2_N: 2 }), 'feed-current').length, 'mehr als nötig eingetragen: still')
   ok(!finds(schaltung(zwei, { LOAD1_N: 3, LOAD2_N: 2 }), 'feed-current').length, 'ohne Angabe an der Zuleitung: nichts behauptet')
