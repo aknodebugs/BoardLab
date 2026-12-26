@@ -15,6 +15,7 @@ import { inLine, keepStage, spreadPaths, stageFlow, stagePaths, waitForStage } f
 import { refillZones } from '../src/core/edit/pour'
 import type { Board } from '../src/core/model'
 import { Session } from '../src/mcp/session'
+import { finishBoard } from '../src/core/design/finish'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -26,6 +27,7 @@ console.log('Rahmen bauen')
 const s = new Session(), text = 'Platine für eine kleine Drohne mit ESP32-S3', p = s.planDesign({ text }) as unknown as { open_questions?: { field: string; options?: string[] }[] }, answers: Record<string, string> = {}
 for (const q of p.open_questions ?? []) if (q.options?.length) answers[q.field] = q.options[0]
 const r = s.buildDesign({ text, approval: 'decide', answers, route: false }) as unknown as { coverage: { open: string[] }; assumptions: string[] }
+{ const t = finishBoard(s.board!, { date: '2026-12-26' }).report.texts.find(t => t.startsWith('J2:')) ?? ''; ok(/BAT\+/.test(t) && /GND/.test(t) && !/Rückseite/.test(t), `Polung des Akkuanschlusses auf der bestückten Seite (${t})`) }
 const b = s.board!, c = { x: 45, y: 45 }
 ok(hasArms(b) && b.outline.length === 5 && Math.abs(b.bbox.maxX - b.bbox.minX - 90) < 0.1, 'vier Arme, vier Motorlöcher, 90 mm außen')
 ok(b.outline.slice(1).every(l => Math.abs(2 * Math.sqrt(Math.abs(polyArea(l)) / Math.PI) - 7.2) < 0.05), 'Halter für Motoren mit 7 mm Durchmesser')

@@ -141,6 +141,8 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
       return out
     }
     let best: TextItem[] = []
+    const ends = new Set<(typeof labels)[number]>()
+    const has = (p: (typeof labels)[number]): boolean => ends.has(p) || best.some(t => t.text === p.t && Math.abs(vertical ? t.at.y - p.at.y : t.at.x - p.at.x) < 0.01)
     const rear = new Set<string>()
     const loose = obstacles(b, side, false, false)
     for (const o2 of [ob, loose]) for (const size of [1, 0.9, 0.8]) for (const s of sides) for (const gap of [0.3, 0.8, 1.4, 2]) for (const upright of vertical ? [false, true] : [false]) if (best.length < labels.length) { const got = set(labels, size, s, gap, layer, x => o2.free(x, f.ref) && !loose.between(f.ref, box, x), upright); if (got.length > best.length) best = got }
@@ -149,11 +151,24 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
       const got = [2.6, 3.2, 3.8].flatMap(gap => sides.map(s => set([p], 0.8, s, gap, layer, x => loose.free(x, f.ref) && !loose.between(f.ref, box, x) && !best.some(t => hit(textBox(t), x, 0.1)))[0])).find(Boolean)
       if (got) best = [...best, got]
     }
+    // Anschluss am Ende der Reihe: seitlich neben dem Gehäuse, auf der Höhe seines Pins – auch das gehört eindeutig zu ihm
+    const along = (p: Vec2) => vertical ? p.y : p.x
+    if (best.length < labels.length && labels.length > 1) {
+      const row = [...labels].sort((p, q) => along(p.at) - along(q.at))
+      for (const [p, dir] of [[row[0], -1], [row[row.length - 1], 1]] as const) {
+        if (has(p)) continue
+        const t = [1, 0.9, 0.8].flatMap(size => [0.3, 0.8, 1.4].flatMap(gap => [0, 90].map(rot => {
+          const q = textBox(text(p.t, { x: 0, y: 0 }, size, layer, rot)), w = q.maxX - q.minX, h = q.maxY - q.minY
+          return text(p.t, vertical ? { x: p.at.x, y: dir < 0 ? box.minY - gap - h / 2 : box.maxY + gap + h / 2 } : { x: dir < 0 ? box.minX - gap - w / 2 : box.maxX + gap + w / 2, y: p.at.y }, size, layer, rot)
+        }))).find(t => loose.free(textBox(t), f.ref) && !loose.between(f.ref, box, textBox(t)) && !best.some(o => hit(textBox(o), textBox(t), 0.1)))
+        if (t) { best = [...best, t]; ends.add(p) }
+      }
+    }
     if (best.length < labels.length && f.pads.some(p => p.type === 'thru')) {
       // Rückseite: direkt neben den Lötstellen, dort ist fast immer Platz
       const lay = side === 'top' ? 'B.SilkS' : 'F.SilkS', o3 = obstacles(b, side === 'top' ? 'bottom' : 'top', false, false), row = boxOf(pins.flatMap(p => padOutline(p)))
       // am besten die ganze Reihe, sonst nur, was oben noch fehlt; keiner darf auf dem Nachbarn liegen
-      const open = labels.filter(p => !best.some(t => t.text === p.t && Math.abs(vertical ? t.at.y - p.at.y : t.at.x - p.at.x) < 0.01))
+      const open = labels.filter(p => !has(p))
       let other: TextItem[] = []
       for (const need of [labels, open]) if (other.length < need.length && (need === labels || other.length < labels.length)) for (const size of [1, 0.8]) for (const s of vertical ? ['right', 'left'] : ['top', 'bottom']) for (const gap of [0.5, 1.2]) if (other.length < need.length) {
         const own: Box[] = [], got = need.flatMap(p => {
@@ -168,7 +183,7 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
       for (const t of other) rear.add(t.text)
       best = [...best, ...other]
     }
-    const done = labels.filter(p => best.some(t => t.text === p.t && Math.abs(vertical ? t.at.y - p.at.y : t.at.x - p.at.x) < 0.01))
+    const done = labels.filter(has)
     b = { ...b, texts: [...b.texts, ...best], edited: true }
     if (done.length) rep.texts.push(`${f.ref}: ${done.map(p => p.t + (rear.has(p.t) ? ' (Rückseite)' : '')).join(' ')}`)
     if (done.length < labels.length) rep.missing.push(`${f.ref}: ${done.length ? `ohne Aufdruck ${labels.filter(p => !done.includes(p)).map(p => p.t).join(', ')}` : 'Klemmenbelegung nicht aufgedruckt'} (kein Platz im Druck)`)
