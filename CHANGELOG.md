@@ -14,7 +14,7 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Not-Aus:** Der Öffner sperrt die Ansteuerung von Motoren, Lasten und Relais über eine eigene Schaltung, nicht über die Firmware. Die Versorgung der Treiber bleibt dabei an. Das ist keine zertifizierte Sicherheitsfunktion. Verlangst du, dass der Motor stromlos wird, sperrt BoardLab die Bestellung und nennt den Weg über ein externes Sicherheitsrelais.
 - **Nichts wird überhört:** Jeder Teil des Wunsches wird zugeordnet oder als offen genannt. Fehlt eine Hauptfunktion, etwa ein Motor oder der Not-Aus, heißt das Urteil „nicht fertig“.
 - **Genannte Werte gelten:** Willst du 5 A und die Platine schafft weniger, gibt es keine Freigabe, bis du entscheidest. Dauer- und Anlaufstrom werden unterschieden, LEDs je Meter mit der Länge gerechnet.
-- **Mengen richtig gezählt:** „8 galvanisch getrennte Eingänge“ ergibt acht statt vier, „je“, „pro“ und „jeder“ gelten für alle genannten Teile. Geht eine Zahl nicht auf, fragt BoardLab mit Vorschlag nach. Ungewohnte Sätze kann es trotzdem falsch lesen, darum stehen die gelesenen Mengen vor dem Bauen bei den Annahmen. Bis zu vier LED-Streifen bekommen je einen eigenen Datenausgang.
+- **Mengen richtig gezählt:** „8 galvanisch getrennte Eingänge“ ergibt acht statt vier, „je“, „pro“ und „jeder“ gelten für alle genannten Teile. Geht eine Zahl nicht auf, fragt BoardLab mit Vorschlag nach. „K1 bis K6“ und „144er Streifen“ werden verstanden, „Treppenlicht“ mit WS2812B zählt nicht mehr als zusätzlicher Ausgang. Ungewohnte Sätze kann es trotzdem falsch lesen, darum stehen die gelesenen Mengen vor dem Bauen bei den Annahmen. Bis zu vier LED-Streifen bekommen je einen eigenen Datenausgang.
 - **Ersatz wird gefragt:** Ein Stecker für ein Sensormodul gilt nicht mehr als Temperatur- oder Feuchtesensor. BoardLab fragt, ob der Fühler auf die Platine soll.
 - **Akku geschützt:** Die Schaltung geht bei leerer Zelle aus und erst wieder an, wenn sie spürbar geladen ist. Fehlt eine Sicherung in der Akkuleitung, steht das in der Freigabe.
 - **Kleine Drohne:** Die Platine kann selbst der Rahmen sein, mit Armen und Haltern für vier Motoren.
@@ -65,6 +65,8 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Zwei Rechner, eine Datei:** Übernahmen beide im selben Augenblick eine alte Sperre, konnte der falsche Name dastehen.
 - **Firmware-Simulation:** Ein fehlerhafter Sketch kann den Speicher nicht mehr volllaufen lassen; const gilt auch für Felder und Strukturen.
 - **Start:** Selten gebrauchte Ansichten werden erst bei Bedarf geladen, BoardLab ist schneller bereit.
+- **Freigaben:** Fehlende Spannung, Strom oder Hauptfunktionen lassen sich nur noch einzeln mit Begründung freigeben.
+- **Überlastete Vias** bekommen auch bei wenig Platz zusätzliche Vias rundherum. Reicht das nicht, bleibt die Sperre.
 - **Herauszoomen im Layout** ließ rund um die Platine Reste der vorigen Bilder stehen.
 - **Strg+Z** wirkt auch in Prüfung, EMV und Export.
 
