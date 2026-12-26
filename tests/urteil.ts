@@ -1,4 +1,5 @@
 // Ein Urteil für Fenster und Werkzeuge, Kritik in Klartext, Spannungen und Stufen im Fenster:  npx tsx tests/urteil.ts
+import { readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { registerHooks } from 'node:module'
@@ -65,6 +66,8 @@ console.log('Befunde, Bausteine, Spannungen, Stufen')
   const g = alikeFindings([f('D2'), f('D3'), f('D4', { severity: 'error' }), f('D5', { title: 'D5 anders' })])
   ok(g.get(0)?.join() === '1' && g.get(1) === null && !g.has(2) && !g.has(3), 'gleiche Befunde einmal, Fehler immer einzeln')
   ok(blockTitle('j_m1') === 'Anschluss M1' && blockTitle('env') === 'Klimasensor' && blockTitle('xyz') === 'xyz', 'Bausteinnamen statt Kennungen')
+  const dir = new URL('../src/core/design/', import.meta.url), ids = readdirSync(dir).filter(f => f.endsWith('.ts') && f !== 'questions.ts').flatMap(f => [...readFileSync(new URL(f, dir), 'utf8').matchAll(/\bid: '([a-z]\w*)', title: /g)].map(m => m[1])), bare = [...new Set(ids)].filter(i => blockTitle(i) === i)
+  ok(ids.length > 30 && !bare.length, `jeder Baustein des Entwurfs hat einen Namen${bare.length ? ': ' + bare.join(', ') : ''}`)
   const r = voltRows(board), net = r.free[0], set = setNetVoltageTool(board, { net, volts: 12, max: 14 }).board, r2 = voltRows(set)
   ok(r.known.some(k => k.nom === 5) && r.known.some(k => k.nom === 3.3) && !r.known.some(k => k.name === 'GND'), 'hergeleitete Spannungen, ohne Masse')
   ok(r2.known[0].net === net && r2.known[0].own && r2.known[0].hi === 14 && !r2.free.includes(net), 'eigener Eintrag steht oben')

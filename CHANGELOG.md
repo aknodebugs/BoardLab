@@ -11,7 +11,7 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Nachgezählt:** Nach dem Bau vergleicht BoardLab den Wunsch mit der Platine. Fehlt ein Relais, sperrt das die Bestellung. Ist es so gewollt, gibst du es in der Prüfung mit Begründung frei.
 - **Neue Bausteine:** Relais auf der Platine, Akku mit Laderegler und Schutz, STM32F103, USB-Seriell-Wandler, Klima- und Lagesensor, OLED-Anschluss, microSD-Karte, Anschluss für ein RC522-Lesemodul, Strommessung, Ausgang für LED-Streifen, stärkere Motortreiber.
 - **Noch mehr Bausteine:** Analogeingänge (Drehknopf, Bodenfeuchte, 0–10 V), NTC-Temperaturfühler, 4-polige PC-Lüfter mit Regelung und Tacho, Drehgeber, Schrittmotoren über steckbare Treibermodule, Anschlüsse für vier bis acht Motorregler (ESC).
-- **Not-Aus:** Der Öffner schaltet Motoren, Lasten und Relais über eine eigene Schaltung ab, nicht über die Firmware. Das ist keine zertifizierte Sicherheitsfunktion.
+- **Not-Aus:** Der Öffner sperrt die Ansteuerung von Motoren, Lasten und Relais über eine eigene Schaltung, nicht über die Firmware. Die Versorgung der Treiber bleibt dabei an. Das ist keine zertifizierte Sicherheitsfunktion. Verlangst du, dass der Motor stromlos wird, sperrt BoardLab die Bestellung und nennt den Weg über ein externes Sicherheitsrelais.
 - **Nichts wird überhört:** Jeder Teil des Wunsches wird zugeordnet oder als offen genannt. Fehlt eine Hauptfunktion, etwa ein Motor oder der Not-Aus, heißt das Urteil „nicht fertig“.
 - **Genannte Werte gelten:** Willst du 5 A und die Platine schafft weniger, gibt es keine Freigabe, bis du entscheidest. Dauer- und Anlaufstrom werden unterschieden, LEDs je Meter mit der Länge gerechnet.
 - **Akku geschützt:** Die Schaltung geht bei leerer Zelle aus und erst wieder an, wenn sie spürbar geladen ist. Fehlt eine Sicherung in der Akkuleitung, steht das in der Freigabe.
@@ -24,6 +24,8 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 
 ### Prüfen
 - **Ein Urteil:** „nicht fertig“, „fast fertig“ oder „bestellfertig“ steht überall gleich, in der Prüfung, bei Stückliste & Export, im Entwurf und bei Claude. Vorher konnte die Prüfung grün sein, während Claude dieselbe Platine sperrte.
+- **Freigeben mit Begründung:** Abweichungen vom Wunsch und Risiken gibst du einzeln frei und kannst das wieder zurücknehmen. Neben dem Urteil steht dann, dass Punkte nur hingenommen und nicht gelöst sind. Wird ein Wert später schlechter, fragt BoardLab neu. Kurzschlüsse, offene Verbindungen und Regelfehler lassen sich nicht freigeben.
+- **Strom je Durchkontaktierung:** BoardLab rechnet, wie sich der Strom auf die Durchkontaktierungen verteilt, und verstärkt überlastete beim Verlegen.
 - **Prüfung in vier Reitern:** Urteil, Befunde, Belastung und Chips. Gleiche Befunde an mehreren Bauteilen stehen nur noch einmal da.
 - **Kritik mit Nummern:** Die schlechtesten Stellen stehen als Liste mit Abhilfe da und tragen im Layout dieselbe Nummer.
 - **Belastungsprobe:** Kurzschluss, vertauschte Polung, höchste und niedrigste Spannung, volle Last, blockierter Motor und Einschalten, durchgerechnet je Platine.
@@ -46,6 +48,7 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Preisvergleich:** Ein unbekannter Preis zählte als 0 und konnte einen teureren Tausch als Ersparnis zeigen.
 - **EasyEDA-Importe:** Kupferinseln in einer Aussparung, Regeln in Millimetern und beschädigte Dateien werden richtig behandelt.
 - **Vias zum Vernähen** konnten in Langlöchern landen.
+- **Stückliste:** Gleiche Taster mit verschiedener Beschriftung stehen in einer Bestellzeile.
 - **Unbrauchbare Maße** in einer Datei werden beim Öffnen aussortiert und genannt, statt die Prüfung aufzuhängen oder an falscher Stelle zu landen.
 - **Zwei Rechner, eine Datei:** Übernahmen beide im selben Augenblick eine alte Sperre, konnte der falsche Name dastehen.
 - **Firmware-Simulation:** Ein fehlerhafter Sketch kann den Speicher nicht mehr volllaufen lassen; const gilt auch für Felder und Strukturen.
