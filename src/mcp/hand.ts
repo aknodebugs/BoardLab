@@ -20,7 +20,7 @@ import { ipc2221Width } from '../core/checks'
 import { isGround } from '../core/netNames'
 import { netRules, rulesOf, type NetClass } from '../core/rules'
 import { RAIL_THIN, routeMetrics } from '../core/quality/routeMetrics'
-import { setDiffPairTool, setNetCurrentTool } from './calc'
+import { feedsToRaise, setDiffPairTool, setNetCurrentTool } from './calc'
 import { similar } from './libSearch'
 import { courtBox } from './handGeo'
 import { detach, parked, placementProblems, placeParts, type PlaceItem } from './handPlace'
@@ -274,8 +274,18 @@ export interface NetRuleArgs { rules: { nets: string[]; current?: number; width?
 export function setNetRulesTool(s: Session, a: NetRuleArgs) {
   return whole(s, a.dry_run, () => {
     const out: string[] = [], notes: string[] = [], errors: string[] = []
-    for (const [k, r] of a.rules.entries()) {
-      const at = `rules[${k}] (${r.nets.join(', ')}): `
+    const list = [...a.rules], told = new Set<string>()
+    for (let k = 0; k <= list.length; k++) {
+      // Zum Schluss die Zuleitung: Sie trägt die Summe der Lasten dahinter. Was der Aufrufer selbst genannt hat, bleibt stehen
+      if (k === list.length) {
+        if (errors.length || !a.rules.some(x => x.current !== undefined) || list.length > a.rules.length) break
+        const up = feedsToRaise(s.need(), [...told]); if (!up.length) break
+        for (const amps of new Set(up.map(u => u.amps))) list.push({ nets: up.filter(u => u.amps === amps).map(u => u.net), current: amps })
+        notes.push(`Zuleitung angehoben, weil dort die Lasten zusammen fließen: ${up.map(u => `${u.net} ${de(u.was)} → ${de(u.amps)} A`).join(', ')} (${up[0].from.slice(0, 6).join(', ')} gleichzeitig). Klemme, Sicherung und Verpolschutz werden jetzt damit geprüft; diese Netze mit reroute_nets ebenfalls neu verlegen. Laufen nie alle Lasten gleichzeitig, den kleineren Strom für diese Netze selbst angeben.`)
+        // Masse führt denselben Strom zurück
+        const g = s.need().nets.find((n, i) => i > 0 && isGround(n) && (currentsByName(s.need()).get(n) ?? Infinity) < up[0].amps); if (g) s.board = setNetCurrentTool(s.need(), { net: g, current: up[0].amps }).board
+      }
+      const r = list[k], at = `rules[${k}] (${r.nets.join(', ')}): `
       try {
         const b = s.need(), have = (n: string) => b.nets.find((x, i) => i > 0 && same(x, n)), hits = [...new Set(r.nets.flatMap(n => n.includes('*') ? b.nets.filter((x, i) => i > 0 && new RegExp('^' + n.replace(/^\//, '').replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$', 'i').test(x.replace(/^\//, ''))) : [have(n) ?? n]))]
         const miss = r.nets.filter(n => n.includes('*') ? !hits.length : !have(n))
@@ -299,6 +309,7 @@ export function setNetRulesTool(s: Session, a: NetRuleArgs) {
         const area = (r.pour ?? []).length > 0, amps = currentsByName(b)
         let width = pair ? undefined : r.width
         if (r.current !== undefined) {
+          if (k < a.rules.length) for (const h of hits) told.add(h)
           for (const h of hits) s.board = setNetCurrentTool(s.need(), { net: h, current: r.current }).board
           const cu = s.need().copperThickness[s.need().copperLayers[0]] ?? 0.035, w = Math.max(rules.trackWidth, r.current >= 0.3 ? RAIL_THIN : 0, Math.ceil(ipc2221Width(r.current, cu) * 20) / 20)
           if (!pair && width === undefined && !area) { width = w; notes.push(`${hits.join(', ')}: ${de(w)} mm für ${de(r.current)} A (${w > RAIL_THIN ? `gerechnet nach IPC-2221, 10 K, ${de(cu * 1000)} µm außen` : 'Mindestbreite für Versorgung, Richtwert; IPC-2221 verlangt weniger'})${w > 2 ? ' – so breit wird es eng: besser Fläche mit pour ["top"]' : ''}.`) }

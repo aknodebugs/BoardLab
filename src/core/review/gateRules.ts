@@ -5,7 +5,7 @@ import { loadKind } from '../design/loads'
 import { espChip, isMcuName } from '../parts/mcuPins'
 import { NOT_READ } from '../parts/origin'
 import { mosGate } from '../sim/models'
-import { fetChannel, fetNets, gateVolts, isFet, prefix, show, tvsLimits } from './derating'
+import { diodeLimits, fetChannel, fetNets, gateVolts, isFet, prefix, show, tvsLimits } from './derating'
 import { diodeEnds, isLedPart } from './diodes'
 import { de, les, par, tools, type ValueCtx } from './valueRules'
 import { zenerVolts } from './voltages'
@@ -80,7 +80,16 @@ export function gateRules(x: ValueCtx): void {
     return [{ f, d, side, conn: conns(d)[0], guard: guard.length > 0 }]
   }).filter((o, i, l) => l.findIndex(p => p.d === o.d) === i)
   for (const o of outs) {
-    if (o.guard) continue
+    if (o.guard) {
+      // Beim Abschalten übernimmt die Freilaufdiode den ganzen Laststrom: Nach einer Änderung passt sie oft nicht mehr dazu
+      const amps = c.amps(o.d), fly = o.side === 'low' && amps && loadKind(`${wish} ${o.conn.value} ${c.name(o.d)}`) !== 'resistive' ? at(o.d).filter(q => isD(q) && !tvsLimits(q) && !zenerVolts(q) && c.far(q, o.d).some(m => rail(m) !== undefined)) : []
+      const cap = fly.map(q => diodeLimits(c, q)?.i), sum = cap.reduce<number>((s, x) => s + (x ?? 0), 0)
+      if (fly.length && amps! > sum * 1.02) {
+        if (cap.some(x => !x)) open.push({ what: 'Strom der Freilaufdiode an der Klemme', why: 'Nennstrom der Diode nicht bekannt', ref: fly[0].ref })
+        else add('warn', 'flyback-current', `${names(fly)}: ${fly[0].value} trägt ${show(sum, 'A')}, die Last an ${o.conn.ref} zieht ${show(amps!, 'A')}`, `Schaltet ${o.f.ref} ab, fließt der ganze Laststrom durch ${names(fly)} weiter, bei PWM in jeder Pause. Eine Schottky-Diode mit mindestens ${show(amps!, 'A')} einsetzen (bis 3 A SS34 bzw. SS36, bis 5 A SS56).`, 'Stromstetigkeit an der Induktivität: i(0) = Laststrom; Nennstrom IF(AV) der Diode', [...fly.map(q => q.ref), o.f.ref, o.conn.ref], fly[0].at)
+      }
+      continue
+    }
     const kind = loadKind(`${wish} ${o.conn.value} ${c.name(o.d)}`), peers = outs.filter(p => p.guard && p.side === o.side)
     if (kind === 'resistive') continue
     if (kind === 'unknown' && !peers.length) { open.push({ what: 'Freilaufdiode an der Klemme', why: 'Art der Last nicht bekannt', ref: o.conn.ref }); continue }
@@ -112,6 +121,7 @@ export function gateRules(x: ValueCtx): void {
 
 export const GATE_INFO: Record<string, [checked: string, limit: string]> = {
   'gate-drive': ['Gate-Spannung der MOSFETs aus Treiber, Vor- und Ableitwiderstand', 'kleinste Gate-Spannung mit zugesichertem Einschaltwiderstand'],
+  'flyback-current': ['Freilaufdiode zum Laststrom', 'Nennstrom der Diode mindestens der eingetragene Laststrom'],
   'load-diode': ['Freilaufdiode an geschalteten Lastklemmen', 'vorhanden, wenn der Auftrag eine Spule oder einen Motor nennt oder die übrigen Ausgänge eine haben'],
   'gate-zener': ['Z-Diode am Gate: Richtung, Strom und Leistung', 'Kathode an der Plusseite, Verlustleistung des Typs']
 }

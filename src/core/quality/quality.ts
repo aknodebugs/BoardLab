@@ -5,6 +5,7 @@
 import type { Board, Vec2 } from '../model'
 import { analyzeEmc, type EmcResult } from '../emc/analyze'
 import { isolatedNets } from '../design/isolation'
+import { READY_MODULE } from '../review/valueRules'
 import { netInfo, r2, type Metric, type Spot } from './common'
 import { placeMetrics, type PlaceMetrics } from './placeMetrics'
 import { routeMetrics, type RouteMetrics } from './routeMetrics'
@@ -24,6 +25,8 @@ export const CAP_OVER_WORST = 35
 /** Mindestanteil des Gewichts, der messbar sein muss */
 const MIN_JUDGED = 0.6
 const EMC_MAX_TRACKS = 20000
+/** Fertigmodule bringen Regler und Stützkondensatoren mit; braucht sonst kein Baustein eine Versorgung, gibt es dort nichts zu bewerten */
+const feedsNothing = (b: Board) => !b.footprints.some(f => /^(U|IC|VR|A|M|MOD)\d/i.test(f.ref) && !f.dnp && f.pads.length >= 3 && !READY_MODULE.test(`${f.value} ${f.lib.split(':').pop()}`))
 
 /** 1 bei `good` und besser, 0 bei `bad` und schlechter, dazwischen gerade */
 const ramp = (v: number, good: number, bad: number) => Math.max(0, Math.min(1, (v - bad) / (good - bad)))
@@ -70,10 +73,12 @@ export function layoutQuality(board: Board, o: QualityInput = {}): LayoutQuality
       detail: show.map(m => `${m.x.label}: ${m.x.value!.toLocaleString('de-DE', { maximumFractionDigits: 2 })}${m.x.unit ? ' ' + m.x.unit : ''}`).join(', ')
     }
   })
-  const judged = parts.filter(p => p.score !== null), W = judged.reduce((s, p) => s + p.weight, 0), pairsMissing = parts.find(p => p.key === 'pairs')!.score === null
+  const judged = parts.filter(p => p.score !== null), W = judged.reduce((s, p) => s + p.weight, 0)
   for (const p of parts) if (p.score === null && p.key !== 'pairs') notJudged.push(`${p.label}: ${p.detail.replace(/^nicht bewertet: /, '')}`)
-  // ein fehlendes Paar ist kein Prüfmangel: Der Teil entfällt
-  const need = PARTS.reduce((s, p) => s + p.weight, 0) - (pairsMissing ? 15 : 0)
+  // Was es auf der Platine nicht gibt, ist kein Prüfmangel: Der Teil entfällt. Für Versorgung und Stützkondensatoren gilt das nur, wenn verlegt ist
+  // und kein Baustein da ist, den sie speisen müssten – sonst fehlt die Messung, nicht der Gegenstand
+  const bare = route.measured > 0 && route.measured * 2 >= route.connections && feedsNothing(board), gone = (p: QualityPart) => p.score === null && (p.key === 'pairs' || bare && (p.key === 'supply' || p.key === 'decap'))
+  const need = parts.reduce((s, p) => s + (gone(p) ? 0 : p.weight), 0)
   findings.sort((a, b) => b.weight - a.weight)
   if (W < MIN_JUDGED * need) return { score: null, parts, findings, notJudged }
   const mean = judged.reduce((s, p) => s + p.score! * p.weight, 0) / W, worst = judged.reduce((a, b) => b.score! < a.score! ? b : a), cap = worst.score! + CAP_OVER_WORST
