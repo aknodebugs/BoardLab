@@ -17,7 +17,7 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 ### Deine Arbeit ist besser geschützt
 - **BoardLab fragt** vor dem Schließen und vor jedem anderen Projekt, ob gespeichert werden soll. Auch die Demo-Platine ersetzt nichts mehr ohne Frage.
 - **Ablage:** Was du nicht speicherst, liegt dort zum Zurückholen, jederzeit über den Knopf neben „Öffnen“. Neu ist auch „Projekt schließen“.
-- **Schließen wartet**, bis alles gespeichert ist, auch auf langsamen Netzlaufwerken.
+- **Schließen wartet**, bis alles gespeichert ist, auch auf langsamen Netzlaufwerken. Antwortet das Laufwerk nicht, kannst du weiter warten, den Stand in die Ablage legen oder abbrechen.
 - **Strg+S** speichert auch, während du in einem Eingabefeld stehst, und warnt immer, wenn ein anderes Programm die Datei geändert hat.
 - **Fällt die Sicherung aus**, sagt BoardLab es.
 
