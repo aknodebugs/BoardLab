@@ -15,7 +15,7 @@ import type { Requirements } from './requirements'
 /** Relais gibt es im Plan nur, wenn ein Baustein eins mitbringt. Sonst steht der Kontakt schon vor dem Bau als offen da und ist keine Überraschung. */
 export const relayPlanned = (blocks: readonly { block: { parts: readonly { key: string; symbol: string }[] } }[]): number => blocks.reduce((n, b) => n + b.block.parts.filter(p => /^Relay:/i.test(p.symbol)).length, 0)
 
-export type WantKey = 'load' | 'motor' | 'esc' | 'input' | 'button' | 'led' | 'can' | 'rs485' | 'i2c' | 'usbserial' | 'mcu' | 'rail' | 'vin' | 'loadAmps' | 'motorAmps' | 'railAmps' | 'high' | 'charger' | 'pixel' | 'env' | 'imu' | 'oled' | 'sd' | 'relay' | 'safeoff' | 'hbridge' | 'cellguard' | 'progheader' | 'term' | 'vsense' | 'protect' | 'signal' | 'busprotect' | 'radio' | 'usbin' | 'size' | 'isense' | 'rfid' | 'io' | 'named' | 'missing'
+export type WantKey = 'load' | 'motor' | 'esc' | 'input' | 'button' | 'led' | 'can' | 'rs485' | 'i2c' | 'usbserial' | 'mcu' | 'rail' | 'vin' | 'loadAmps' | 'motorAmps' | 'railAmps' | 'high' | 'charger' | 'pixel' | 'env' | 'imu' | 'oled' | 'sd' | 'relay' | 'safeoff' | 'hbridge' | 'cellguard' | 'progheader' | 'term' | 'vsense' | 'protect' | 'signal' | 'busprotect' | 'radio' | 'usbin' | 'size' | 'isense' | 'rfid' | 'io' | 'named' | 'missing' | 'weaker' | 'risk'
 /** Prüfbare Forderung: n = mindestens so viele, v = Wert (V oder A), rail = Schiene in V; quote = Stelle im Wunsch, wenn sie der Wortlaut verlangt */
 export interface Want { key: WantKey; n?: number; v?: number; rail?: number; id?: string; quote?: string }
 export interface Deviation { key: WantKey | 'blind'; text: string }
@@ -229,6 +229,7 @@ export function deviations(b: Board, wants: readonly Want[]): Deviation[] {
       case 'mcu': { const c = controllerById(w.id), re = c && { esp32s3: /ESP32-S3/i, esp32c3: /ESP32-C3/i, esp32wroom32: /ESP32-WROOM-32/i, esp8266: /ESP-?12/i, atmega328: /ATmega328/i, stm32f103: /STM32F103/i, pico: /Pico/i, picow: /Pico/i }[c.id as string]; if (re && !has(re)) no(`${c!.short} gewünscht, nicht auf der Platine`); break }
       case 'named': no(`Genannt, aber nicht erfüllt: ${w.id}`); break   // beim Bau am Plan festgestellt; weg erst durch neuen Bau oder Freigabe
       case 'missing': no(`Es fehlt: ${w.id}`); break   // Hauptfunktion ohne Baustein (functions.ts), weg erst durch neuen Bau oder Freigabe
+      case 'weaker': case 'risk': no(w.id ?? ''); break   // bewusst schwächer gewählt bzw. Gefahr aus dem Plan (hazards.ts): sperrt nicht, hält aber „bestellfertig" auf
       case 'size': break   // das Maß vergleicht wish.ts; hier merkt es sich die Platine, damit niemand sie kleiner vorschlägt
       case 'relay': if (got.relay < (w.n ?? 1)) no(`${w.n} Relais mit potentialfreiem Kontakt gewünscht, ${got.relay} auf der Platine`); else if (w.v) { const weak = g.parts.filter(f => /^K\d/.test(f.ref) && (RELAYS.find(t => t.coils.some(c => c.value === f.value))?.amps ?? Infinity) < w.v!); if (weak.length) no(`Kontakte bis ${de(w.v)} A gewünscht, ${weak.map(f => f.ref).join(', ')} schafft weniger`) } break
       case 'safeoff': if (!got.safeoff) no('Ausgänge sollen beim Start aus sein, an der Steuerleitung fehlt der Widerstand nach Masse'); break
@@ -267,6 +268,8 @@ export function deviations(b: Board, wants: readonly Want[]): Deviation[] {
   if (blind.length) out.push({ key: 'blind', text: `Leitung ohne Gegenstelle: ${blind.slice(0, 6).map(x => `${x.net} (nur ${x.ref})`).join(', ')}` })
   return out
 }
+/** Abweichungen, die nicht sperren, sondern eine Entscheidung mit Begründung brauchen */
+export const isSoft = (d: Pick<Deviation, 'key'>): boolean => d.key === 'weaker' || d.key === 'risk'
 /** Abweichungen einer aus einem Wunsch gebauten Platine; ohne hinterlegte Forderungen undefined (nicht geprüft) */
 export const wishDeviations = (b: Board): Deviation[] | undefined => b.design?.want?.length ? deviations(b, b.design.want) : undefined
 /** Datenleitungen einer Buchse, die am Schutzbaustein enden (für den Hinweis „liefert nur Strom") */

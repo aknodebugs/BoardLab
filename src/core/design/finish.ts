@@ -40,10 +40,14 @@ export function pinText(board: Board, net: number, volts = netVoltages(board)): 
   if ((m = /^M(\d+)_(?:OUT)?([AB12])$/.exec(n))) return `M${m[1]}${m[2] === '1' ? 'A' : m[2] === '2' ? 'B' : m[2]}`
   if ((m = /^DI(\d+)_IN$/.exec(n))) return `E${m[1]}`
   if (n === 'DI_COM') return 'COM'
-  // Netznamen des Baukastens, wie sie an die Klemme gehören: gespeister Fühleranschluss, Analogeingang, NTC, Not-Aus, Schrittmotorspule
+  // Anschlüsse aus io.ts: Wort statt Netzname
+  if (n === 'ESTOP_IN') return 'NOT-AUS'
   if (n === 'ANA_3V3') return '+3,3V'
-  if ((m = /^(AIN|NTC)(\d+)_X$/.exec(n))) return m[1] + m[2]
-  if (n === 'ESTOP_IN') return 'STOP'
+  if ((m = /^AIN(\d+)_X$/.exec(n))) return `ANA${m[1]}`
+  if ((m = /^NTC(\d+)_X$/.exec(n))) return `NTC${m[1]}`
+  if ((m = /^ST(\d+)_([AB])([12])$/.exec(n))) return `MOT${m[1]} ${m[2]}${m[3]}`
+  if ((m = /^FAN\d+_(12V|CTRL)$/.exec(n))) return m[1] === '12V' ? '+12V' : 'PWM'
+  if (/^FAN_SENSE(?:_\d+)?$/.test(n)) return 'TACHO'
   if ((m = /^REL\d+_(COM|NO|NC)$/.exec(n))) return m[1]
   if ((m = /^RS485_([AB])$/.exec(n))) return m[1]
   if ((m = /^\+?(\d+)V(\d*)$/.exec(n))) return `+${m[1]}${m[2] ? ',' + m[2] : ''}V`
@@ -199,6 +203,36 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
   return b
 }
 
+/**
+ * Steckplatz eines Treibermoduls: EN, GND und VMOT an ihre Stifte (außen, solange dort Platz ist – so bleibt es auch gesteckt lesbar) und der Name des
+ * Moduls in die Mitte. Den Umriss mit der abgesetzten Ecke an Stift 1 (GND) bringt der Footprint mit. Verdreht gesteckt ist das Modul zerstört.
+ */
+const SOCKET_PINS: Record<string, string> = { 1: 'GND', 7: 'GND', 8: 'VMOT', 9: 'EN', 15: 'STEP', 16: 'DIR' }
+function socketTexts(b0: Board, rep: FinishReport): Board {
+  let b = b0
+  for (const f of b0.footprints) {
+    if (!/Pololu_Breakout/.test(f.lib + (f.props.FootprintId ?? '')) || f.pads.length < 16) continue
+    const layer = f.side === 'top' ? 'F.SilkS' : 'B.SilkS', c = { x: f.pads.reduce((s, p) => s + p.at.x, 0) / f.pads.length, y: f.pads.reduce((s, p) => s + p.at.y, 0) / f.pads.length }
+    const one = f.pads.find(p => p.num === '1')!, two = f.pads.find(p => p.num === '2')!, vertical = Math.abs(one.at.y - two.at.y) > Math.abs(one.at.x - two.at.x), done: string[] = [], open: string[] = []
+    const ob = obstacles(b, f.side, true, false), loose = obstacles(b, f.side, false, false)
+    for (const [num, word] of Object.entries(SOCKET_PINS)) {
+      const p = f.pads.find(q => q.num === num); if (!p) continue
+      const out = Math.sign(vertical ? p.at.x - c.x : p.at.y - c.y), spots = [1, 0.9, 0.8].flatMap(size => [out, -out].flatMap(d => [1.7, 2.2, 2.8].map(gap => {
+        const rot = vertical ? 0 : 90, q = textBox(text(word, { x: 0, y: 0 }, size, layer, rot)), len = vertical ? q.maxX - q.minX : q.maxY - q.minY, off = d * (gap + len / 2)
+        return text(word, vertical ? { x: p.at.x + off, y: p.at.y } : { x: p.at.x, y: p.at.y + off }, size, layer, rot)
+      })))
+      const own = f.ref, t = [ob, loose].flatMap(x => spots.filter(s => x.free(textBox(s), own)))[0]
+      if (!t) { open.push(word); continue }
+      b = { ...b, texts: [...b.texts, t], edited: true }; ob.add(textBox(t)); loose.add(textBox(t)); done.push(word)
+    }
+    const name = f.value.replace(/^Modul\s+/, ''), n = [1.2, 1].flatMap(size => [0, 3, -3, 5, -5].map(d => text(name, vertical ? { x: c.x, y: c.y + d } : { x: c.x + d, y: c.y }, size, layer, vertical ? 90 : 0))).find(t => loose.free(textBox(t), f.ref))
+    if (n) { b = { ...b, texts: [...b.texts, n], edited: true }; done.push(name) } else open.push(name)
+    if (done.length) rep.texts.push(`${f.ref}: ${done.join(' ')}`)
+    if (open.length) rep.missing.push(`${f.ref}: ohne Aufdruck ${open.join(', ')} (kein Platz im Druck) – Steckrichtung am Bestückungsplan prüfen`)
+  }
+  return b
+}
+
 /** Bezeichner schräger Bauteile: Überdeckt einer etwas, kommt er im Winkel des Bauteils daneben, sonst vom Druck auf die Fertigungslage (im Bestückungsplan steht er weiter). */
 function slantRefs(b0: Board, rep: FinishReport): Board {
   let b = b0
@@ -289,7 +323,7 @@ export function finishBoard(board: Board, o: FinishOptions): { board: Board; rep
   }
   if (o.texts !== false) {
     // Klemmenbelegung zuerst (Bezeichner weichen aus), dann die Bezeichner, zuletzt der Name auf eine freie Stelle
-    b = terminalTexts(b, rep)
+    b = socketTexts(terminalTexts(b, rep), rep)
     const bodies: SideBox[] = b.footprints.map((f, fp) => ({ ...solid(f), side: f.side, fp }))
     b = slantRefs(arrangeRefs(b, undefined, bodies).board, rep)
     b = frontText(b, rep)

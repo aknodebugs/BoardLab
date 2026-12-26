@@ -10,7 +10,7 @@ import type { ViaFlowInput } from '../current/ampacity'
 import type { OrderLevel, OrderResult } from '../export/order'
 import { designReview } from '../review/review'
 import { layoutQuality, type LayoutQuality } from './quality'
-import { stressSummary, stressTest, type StressResult } from './stress'
+import { stressSummary, stressTest, type Probe, type StressResult } from './stress'
 import { LAYOUT_POOR, LAYOUT_READY, PART_READY } from './limits'
 
 export type Verdict = 'bestellfertig' | 'fast fertig' | 'nicht fertig'
@@ -26,6 +26,8 @@ export interface ReleaseState {
   order: { level: OrderLevel; stops: string[] }
   /** keine Sperre, aber vor dem Bestellen zu erledigen */
   todo: string[]
+  /** davon Gefahren und bewusste Abweichungen, die eine Freigabe mit Begründung brauchen */
+  risks: string[]
   /** kann nur ein Mensch bestätigen */
   confirm: string[]
   /** hier nicht geprüft – kein „in Ordnung" */
@@ -43,11 +45,20 @@ export interface ReleaseInput {
   layout?: LayoutQuality
   /** Auftragserfüllung; fehlt sie, gehört zur Platine kein Auftrag, gegen den sich prüfen ließe */
   task?: { complete: boolean; open: string[]; text: string }
+  /** Gefahren und bewusste Abweichungen, die noch niemand mit Begründung hingenommen hat */
+  risks?: string[]
+  /** hingenommene Punkte (Anfang des Textes) */
+  settled?: string[]
   /** Annahmen, die der Nutzer noch nicht bestätigt hat */
   assumptions?: string[]
 }
 /** Zeilen der Bestellampel, die schon als Sperre dastehen */
 const IN_GATES = new Set(['connections', 'rules', 'outline', 'data', 'review', 'current'])
+
+/** Der Befund der Entwurfsprüfung hinter der Probe ist für dieses Bauteil schon freigegeben */
+export const probeWaived = (board: Board, p: Pick<Probe, 'rule' | 'refs'>): boolean => !!p.rule && !!board.waivers?.some(w => w.kind === p.rule && (!w.objs?.length || w.objs.some(o => p.refs.includes(o))))
+/** So heißt eine Probe in den offenen Punkten; darunter wird sie auch hingenommen */
+export const stressLabel = (title: string): string => `Belastungsprobe, ${title}`
 
 export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const score = scoreDesign(board, { qty: o.qty, switchLoss: o.switchLoss, flows: o.flows, order: o.order }), q = o.layout ?? layoutQuality(board, { emc: score.emc ?? null }), order = score.order
@@ -57,9 +68,11 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   // Schaltungsfehler der Entwurfsprüfung sperren auch dann, wenn die Ampel sie schon nennt – einmal aufgeführt
   const wrong = designReview(board).filter(f => f.severity === 'error' && f.rule !== 'pinout')
   if (wrong.length && !blockers.some(g => g.title === 'Bestellampel ohne Sperre')) blockers.push({ ok: false, title: 'Schaltung ohne Fehler', detail: wrong.slice(0, 3).map(f => withRefs(f.title, f.refs).slice(0, -1)).join(', ') })
-  // Belastungsprobe: Was im normalen Betrieb nicht hält, ist vor dem Bestellen zu lösen; Fehlerfälle entscheidet der Nutzer. Was die Entwurfsprüfung schon meldet, steht nur dort
+  // Belastungsprobe: Was im normalen Betrieb nicht hält, ist vor dem Bestellen zu lösen; Fehlerfälle entscheidet der Nutzer. Eine nicht bestandene Probe hält „bestellfertig" auf, bis sie gelöst oder mit Begründung hingenommen ist
   let stress: StressResult | undefined; try { stress = stressTest(board) } catch { stress = undefined }
-  const broken = (stress?.probes ?? []).filter(p => p.state === 'hält nicht' && !p.known)
+  const broken = (stress?.probes ?? []).filter(p => p.state === 'hält nicht' && !o.settled?.includes(stressLabel(p.title)) && !probeWaived(board, p)
+    // Schaltungsfehler sperren schon; dieselbe Stelle nicht zweimal nennen
+    && !(p.rule && wrong.some(f => f.rule === p.rule && f.refs?.some(r => p.refs.includes(r)))))
   const low = q.parts.filter(p => p.score !== null && p.score < PART_READY), layoutOk = q.score !== null && q.score >= LAYOUT_READY && !low.length
   const stops = order.items.filter(i => i.level === 'stop' && !IN_GATES.has(i.area ?? '')).map(i => i.title)
   const todo = [
@@ -68,7 +81,8 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
     ...(q.score === null ? ['Layout nicht bewertbar – zu wenig verlegt oder zu messen'] : q.score < LAYOUT_READY ? [`Layoutnote ${q.score}, nötig ${LAYOUT_READY}`] : []),
     ...low.map(p => `${p.label} zu schlecht (${p.score} von 100, mindestens ${PART_READY}): ${p.detail}`),
     ...score.reservations,
-    ...broken.filter(p => !p.fault).map(p => `Belastungsprobe, ${p.title}: ${p.how.replace(/\.$/, '')}`),
+    ...(o.risks ?? []),
+    ...broken.map(p => `${stressLabel(p.title)}${p.fault ? ' (Fehlerfall, hinnehmen oder absichern)' : ''}: ${p.how.replace(/\.$/, '')}`),
     ...(stress?.probes ?? []).filter(p => p.tight).map(p => `Belastungsprobe, ${p.title} knapp an der Grenze, am Muster messen: ${p.how.replace(/\.$/, '')}`),
     ...stops.map(t => `Bestellung: ${t}`),
     ...unchecked.map(g => `${g.title}: ${g.detail}`)
@@ -79,7 +93,9 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const confirm = [
     ...(models ? ['Anschlussbelegung der Bausteine, Transistoren und Stecker mit dem Datenblatt vergleichen'] : []),
     ...(rot ? [`Drehung in der Bestückungsvorschau ansehen: ${(rot.refs ?? []).slice(0, 12).join(', ')}${(rot.refs?.length ?? 0) > 12 ? ' …' : ''}`] : []),
-    ...broken.filter(p => p.fault).map(p => `Hinnehmen oder absichern – ${p.title}: ${p.how.replace(/\.$/, '')}`),
+    // steht bei Platinen aus einem Wunsch schon als offener Punkt da (hazards.ts), bis der Nutzer es hinnimmt
+    ...(!o.risks?.some(r => /^Not-Aus/.test(r)) && board.nets.some(n => /^\/?ESTOP_OK$/.test(n)) ? ['Not-Aus: keine zertifizierte Sicherheitsfunktion; bei Verletzungsgefahr gehört ein Sicherheitsrelais in die Versorgung der Antriebe', 'Not-Aus: Nach dem Entriegeln läuft der Antrieb sofort weiter, wenn die Firmware ihn nicht abgemeldet hat – Neustart nur auf neuen Startbefehl'] : []),
+    ...(board.footprints.some(f => /Pololu_Breakout/.test(f.lib + (f.props.FootprintId ?? ''))) ? ['Treibermodul: Beschriftung EN, GND und VMOT der Platine mit dem Aufdruck des Moduls vergleichen, erst dann stecken; Motorstrom am Modul einstellen'] : []),
     'Größe, Befestigung und Steckerlage mit dem Gehäuse vergleichen',
     ...(board.waivers?.length ? [`${board.waivers.length} freigegebene Warnungen noch einmal ansehen`] : [])
   ]
@@ -94,6 +110,6 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const why = blockers.length ? blockers[0].title === MAIN_GATE ? `auf der Platine fehlt: ${blockers[0].detail}` : `${blockers[0].title}: ${blockers[0].detail}` : todo[0], more = blockers.length ? blockers.length - 1 + todo.length : todo.length - 1
   return {
     verdict, text: `${head}${why ? ` – ${why}${more > 0 ? ` (und ${more} ${more === 1 ? 'weiterer Punkt' : 'weitere Punkte'})` : ''}` : ''}.`.replace(/\.\.$/, '.'),
-    task, blockers, layout: { ...q, ok: layoutOk }, order: { level: order.level, stops }, todo, confirm, notChecked: [...new Set(notChecked)], stress, score
+    task, blockers, layout: { ...q, ok: layoutOk }, order: { level: order.level, stops }, todo, risks: o.risks ?? [], confirm, notChecked: [...new Set(notChecked)], stress, score
   }
 }

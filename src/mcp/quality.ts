@@ -46,7 +46,7 @@ export function releaseView(s: ReleaseState) {
     blockers: s.blockers.map(g => `${g.title}: ${g.detail}`),
     layout: { score: s.layout.score, needed: LAYOUT_READY, part_minimum: PART_READY, ok: s.layout.ok, parts: Object.fromEntries(s.layout.parts.map(p => [p.label, p.score])) },
     ...(s.stress ? { stress_test: { summary: stressSummary(s.stress), fails: s.stress.probes.filter(p => p.state === 'hält nicht').map(p => `${p.title}${probeValue(p) ? ` (${probeValue(p)})` : ''}`) } } : {}),
-    order: s.order, open_points: s.todo, user_must_confirm: s.confirm, not_checked: s.notChecked,
+    order: s.order, open_points: s.todo, ...(s.todo.some(t => /^(?:Schwächer als gewünscht|Belastungsprobe, )/.test(t)) || s.risks.length ? { to_accept: 'Dem Nutzer nennen. Nimmt er es hin, mit seiner Begründung freigeben: accept_warning keys ["wish"] für „schwächer als gewünscht", keys ["risk"] für Gefahren und nicht bestandene Proben.' } : {}), user_must_confirm: s.confirm, not_checked: s.notChecked,
     next: s.verdict === 'bestellfertig' ? 'user_must_confirm und not_checked dem Nutzer vollständig nennen; erst nach seiner Bestätigung export_fab.' : nextAfterRelease(s)
   }
 }
