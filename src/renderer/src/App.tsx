@@ -19,8 +19,10 @@ import { MASKS, type BoardStyle, type MaskColor } from './three/paint'
 import { turboCss } from './three/colormap'
 import { stageNow } from './claudeViewRules'
 import { ClaudeStrip, stepFor, useClaudeView, useWeakLink, WeakLink, type ClaudeEnd } from './claudeView'
+import { flushSync } from 'react-dom'
 import { pickedNow } from './picked'
-import { attachProject, backupClear, backupRead, backupWrite, backupWriteStrict, chatApi, droppedFiles, initialBoardFile, ipcMessage, onLiveRequest, onOwnRequest, type OwnDesk, openBoardFile, saveFile, saveProjectAs, saveProjectFile, updateApi, type Backup, type OpenedFile, type ProjectLock } from './platform'
+import { fromPeek, PeekGate, type PeekFrame } from './claudePeek'
+import { attachProject, backupClear, backupRead, backupWrite, backupWriteStrict, chatApi, droppedFiles, initialBoardFile, ipcMessage, onLiveRequest, onOwnRequest, type OwnDesk, openBoardFile, saveFile, saveProjectAs, saveProjectFile, updateApi, viewApi, type Backup, type OpenedFile, type ProjectLock } from './platform'
 import { givenBoards, replacesProject } from '../../assistant/entwurf'
 import { version as APP_VERSION } from '../../../package.json'
 import { UpdateChip, UpdateDialog } from './updateDialog'
@@ -367,6 +369,8 @@ export function App() {
   const filePathRef = useRef<string | null>(null)
   /** zählt jedes Mal hoch, wenn ein anderes Dokument offen ist (geöffnet, neu, vom Assistenten ersetzt, Rückgängig über so einen Wechsel) */
   const docSeq = useRef(0)
+  /** Zwischenstand von Claude ausblenden (siehe takePeek); stand = leere Platine darunter, wenn noch nichts offen ist */
+  const endPeek = useRef<() => void>(() => undefined), stand = useRef<Board | null>(null)
   /** Das offene Projekt gehört jetzt zu path (oder zu keiner Datei): der Hauptprozess sperrt sie bzw. gibt die alte Sperre frei */
   const attach = useCallback((path: string | null) => {
     if (oldInputs.current) { oldInputs.current = false; window.setTimeout(() => notifyRef.current('Eigene Leistungen und Ströme aus einer früheren Version übernommen. Damals zählte nur der Dateiname: Bitte im Schritt „Strom & Wärme“ prüfen, ob sie zu dieser Platine gehören.', 'info'), 1200) }
@@ -457,14 +461,19 @@ export function App() {
   // Zurück zum Projekt: ungespeichert bleibt ungespeichert (adopt allein hielte es für gespeichert)
   const goBack = useCallback(() => { if (back) { adopt(back, undefined, modelBase.current.back); setClean(backClean) } else setBoard(null); setPreview(false); setBack(null) }, [adopt, back, backClean])
 
+  // Zwischenstand, während Claude im Fenster rechnet (claudePeek.ts): liegt nur über der Anzeige von Layout, Schaltplan und Ansicht.
+  // board bleibt der echte Stand; ändert er sich, ist die Anzeige im selben Zug weg.
+  const [peekRaw, setPeek] = useState<{ board: Board; real: Board } | null>(null)
+  const peek = peekRaw && !preview && sameState(peekRaw.real, board) ? peekRaw.board : null, peekView = tab === 'view' ? peek : null
   // Im Layout-Reiter wird die 3D-Ansicht nicht bei jedem Schritt neu aufgebaut, sondern erst beim Verlassen
   const inLayout = tab === 'layout' || tab === 'schematic'
   useEffect(() => {
-    if (!board || inLayout || shownBoard.current === board) return
+    const b = peekView ?? board
+    if (!b || inLayout || shownBoard.current === b) return
     // nur Gehäuse geändert: 3D-Platine bleibt, Kamera auch
-    if (shownBoard.current && (caseOnly(shownBoard.current, board) || inputsOnly(shownBoard.current, board))) { shownBoard.current = board; return }
-    shownBoard.current = board; shownStyle.current = style; viewer.current?.setBoard(board, style); setViewRev(r => r + 1)
-  }, [board, inLayout]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (shownBoard.current && (caseOnly(shownBoard.current, b) || inputsOnly(shownBoard.current, b))) { shownBoard.current = b; return }
+    shownBoard.current = b; shownStyle.current = style; viewer.current?.setBoard(b, style); setViewRev(r => r + 1)
+  }, [board, inLayout, peekView]) // eslint-disable-line react-hooks/exhaustive-deps
   // eine frisch gezeigte Platine ist schon in ihren Farben gemalt
   useEffect(() => { if (shownBoard.current && shownStyle.current !== style) { shownStyle.current = style; viewer.current?.setStyle(style) } }, [style])
   // ---------- Echte 3D-Modelle ----------
@@ -527,7 +536,10 @@ export function App() {
     return () => window.clearTimeout(t)
   }, [autoWaits, realModels, autoState, retryAuto])
   // nicht bestückte Bauteile zeigt die 3D-Ansicht ohne Modell (wie die erzeugten Körper); der STEP-Export bleibt vollständig
-  const shownModels = useMemo(() => plan ? [...plan.parts.flatMap((p, fp) => p.f.dnp ? [] : p.use.map(m => ({ ...m, fp }))), ...plan.loose] : [], [plan])
+  // Zwischenstand von Claude in der Ansicht: mit den Modellen, die schon da sind
+  const peekPlan = useMemo(() => peekView ? planModels(peekView, models.have, f => libraryPlacement(f, modelLib)) : null, [peekView, modelLib, models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (peekView && peekPlan) models.want(peekPlan.want.values(), { board: peekView, lib: modelLib, base: modelBase.current.now }) }, [peekPlan]) // eslint-disable-line react-hooks/exhaustive-deps
+  const shownModels = useMemo(() => { const p = peekPlan ?? plan; return p ? [...p.parts.flatMap((p, fp) => p.f.dnp ? [] : p.use.map(m => ({ ...m, fp }))), ...p.loose] : [] }, [plan, peekPlan])
   useEffect(() => { if (board) viewer.current?.setModels(shownModels, stepMeshes) }, [stepMeshes, shownModels, viewRev]) // eslint-disable-line react-hooks/exhaustive-deps
   /** Platine mit allen Bauteilen als STEP (für Fusion 360 & Co.): geladene 3D-Modelle werden eingebettet, der Rest als Ersatzkörper. */
   const stepModels = useCallback((withModels: boolean) => {
@@ -941,6 +953,8 @@ export function App() {
   /** o.view: reine Anzeigeänderung (z. B. Netzfarben) – Rechenergebnisse bleiben stehen */
   const editBoard = useCallback((next: Board, o?: { view?: boolean }) => {
     if (!board || next === board) return
+    // unter dem Zwischenstand liegt noch kein Projekt, das sich bearbeiten ließe
+    if (board === stand.current) { endPeek.current(); return }
     setPast(p => [...p.slice(-199), board]); setFuture([]); if (!o?.view && !caseOnly(board, next)) dropResults(); setBoard(next)
   }, [board, dropResults])
   editBoardRef.current = editBoard
@@ -1006,7 +1020,9 @@ export function App() {
   const saveAgain = useRef<(saved: Board) => void>(() => undefined)
   const saveAsRef = useRef<(name: string) => void>(() => undefined), reloadRef = useRef<(f: OpenedFile) => void>(() => undefined)
   const saveBoard = useCallback(async (as?: boolean, name?: string) => {
-    if (!board) return
+    // Gespeichert wird immer der echte Stand – dann soll er auch zu sehen sein
+    endPeek.current()
+    if (!board || board === stand.current) return
     const S = saveRun.current
     const direct = !preview && as !== true && !!filePath
     // Ein offener Dialog hängt am Fenster – weitere Wünsche (Tastenwiederholung, Befehlspalette) wären nur ein zweiter Dialog
@@ -1152,7 +1168,7 @@ export function App() {
   const liveRef = useRef({ board, preview, version: 0 })
   if (liveRef.current.board !== board || liveRef.current.preview !== preview) liveRef.current = { board, preview, version: liveRef.current.version + 1 }
   /** o: Claude arbeitet von außen mit. Dann ist bekannt, zu welcher Datei ein geöffnetes Projekt gehört und ob es dort so steht. */
-  const liveApply = useRef<(next: Board, fresh: boolean, tool?: string, o?: { file: string; clean: boolean }) => number>(() => 0)
+  const liveApply = useRef<(next: Board, fresh: boolean, tool?: string, o?: { file: string; clean: boolean; /** Ordner der 3D-Modelle neben der geöffneten Datei */ base: string | null }) => number>(() => 0)
   liveApply.current = (next, fresh, tool, o) => {
     const L = liveRef.current, cur = L.board && !L.preview ? L.board : null
     // Netzfarben sind reine Anzeige: Rechenergebnisse bleiben stehen (die Brücke liefert eine Kopie, daher über das Werkzeug)
@@ -1163,7 +1179,7 @@ export function App() {
     if (cur) {
       setPast(p => [...p.slice(-199), cur]); setFuture([]); if (!look) dropResults(); setBoard(next)
       if (other) {
-        docEdges.current = [...docEdges.current.slice(-19), edge(cur, clean)]; freshModels(null)
+        docEdges.current = [...docEdges.current.slice(-19), edge(cur, clean)]; freshModels(o?.base ?? null)
         // Strg+Z hält das bisherige Projekt nur, solange das Fenster offen ist: Ungespeichertes kommt in den zweiten Sicherungsplatz (Startseite)
         if (!sameState(cur, clean) && (cur.footprints.length || cur.tracks.length || cur.schematic?.symbols.length) && !parked && !tourStash.current?.parked) { const text = projectText(cur); void backupWrite(cur.name, text, 'parked'); setParked({ name: cur.name, time: Date.now(), text }) }
         if (o) setClean(o.clean ? next : null)
@@ -1173,7 +1189,7 @@ export function App() {
       const under = L.preview ? back : null
       if (under && !other) { adopt(next, undefined, modelBase.current.back); setClean(backClean); setPast([under]) }
       else {
-        adopt(next, {}); if (under) { setPast([under]); docEdges.current = [edge(under, backClean)] }
+        adopt(next, {}, o?.base ?? null); if (under) { setPast([under]); docEdges.current = [edge(under, backClean)] }
         // Nur eine geöffnete Datei liegt schon irgendwo. Was der Assistent gebaut hat, ist noch nicht gespeichert
         if (o ? !o.clean : tool !== 'open_project') setClean(null)
       }
@@ -1193,11 +1209,11 @@ export function App() {
   /** Platine zu den zuletzt herausgegebenen Versionen: Hat der Nutzer sie inzwischen geändert, wird ein Ergebnis daraus nicht übernommen */
   const liveGiven = useRef(givenBoards())
   useEffect(() => onLiveRequest(req => {
-    const L = liveRef.current, open = L.board && !L.preview ? L.board : null, given = liveGiven.current
+    const R = liveRef.current, L = R.board && R.board === stand.current ? { ...R, board: null } : R, open = L.board && !L.preview ? L.board : null, given = liveGiven.current
     // Unter einer Vorschau liegt das geparkte Projekt: Auch dort zählt, was der Nutzer zuletzt geändert hat
-    const changed = req.op === 'set' && given.stale(req.base, L.version, L.preview ? backRef.current : L.board)
+    const changed = req.op === 'set' && given.stale(req.base, L.version, (b => b && rootOf(b))(L.preview ? backRef.current : L.board))
     if (req.op === 'set' && changed) return replacesProject({ tool: req.tool, fresh: req.fresh }) ? { version: liveApply.current(req.board as Board, req.fresh, req.tool), replaced: true } : { conflict: true }
-    if (req.op === 'get') given.give(L.version, open)
+    if (req.op === 'get') given.give(L.version, open && rootOf(open))
     if (req.op === 'get') return { version: L.version, file: L.board && !L.preview ? filePathRef.current ?? '' : '', ...(req.have === L.version ? {} : { board: L.board && !L.preview ? L.board : null }) }
     return liveApply.current(req.board as Board, req.fresh, req.tool)
   }), [])
@@ -1206,30 +1222,64 @@ export function App() {
   /** alles, was hier von Claude gezeigt wurde: Kommen zwei Stände kurz hintereinander, gilt der ältere nicht als eigene Änderung */
   const shownBoards = useRef(new WeakSet<Board>()), fromClaude = (b: Board | null) => !!b && shownBoards.current.has(rootOf(b)) || sameState(b, claudeShown.current)
   const [claudeEnd, setClaudeEnd] = useState<(ClaudeEnd & { board: Board }) | null>(null)
+  /** Leere Platine unter dem Zwischenstand, solange im Fenster noch gar kein Projekt offen ist: kein Projekt des Nutzers */
+  const peekGate = useRef(new PeekGate()), peekNow = useRef<Board | null>(null)
+  peekNow.current = peek
+  const dropPeek = () => { setPeek(null); if (stand.current) { const s = stand.current; stand.current = null; if (liveRef.current.board === s) setBoard(null); if (backRef.current === s) setBack(null) } }
+  /** Der Nutzer greift ein: Bis zum Ende dieses Schritts gilt nur noch sein Stand */
+  endPeek.current = () => { if (!peekNow.current && !stand.current) return; peekGate.current.stop(); dropPeek(); notifyRef.current('Zwischenstand ausgeblendet: Du siehst wieder deinen Stand. Claude rechnet weiter.', 'info') }
+  const takePeek = useRef<(f: PeekFrame) => void>(() => undefined)
+  takePeek.current = f => {
+    const L = liveRef.current, real = L.preview ? backRef.current : L.board, bare = !real || real === stand.current
+    const how = peekGate.current.take(f.text, bare ? f.base === -1 : liveGiven.current.same(f.base, rootOf(real)))
+    if (how === 'nichts') return
+    if (how === 'weg') { dropPeek(); return }
+    let b: Board
+    try { b = loadProject(f.text) } catch (e) { console.error('Zwischenstand:', e); return }
+    let base = real
+    if (!base) { if (L.preview || newDlg || libOpen) return; base = stand.current = emptyBoard(b.name); setBoard(base); setClean(base) }
+    setPeek({ board: { ...b, name: base.name }, real: base })
+    // wie beim Zusehen geht der passende Schritt mit auf, bis der Nutzer selbst einen anderen wählt
+    const to = b.footprints.length ? 'view' : 'schematic'; if (bare && !mateTab.current || mateTab.current === tab) { mateTab.current = to; setTab(to) }
+  }
+  useEffect(() => viewApi?.onPeek?.(f => { takePeek.current(f); if (f.text) void painted().then(() => viewApi!.peeked?.()) }), [])
+  // Layout und Schaltplan: Der erste Klick oder Tastendruck gilt nicht dem Zwischenstand, sondern holt den echten Stand zurück
+  useEffect(() => {
+    if (!peek || !inLayout) return
+    const strip = (e: Event) => !!(e.target as HTMLElement | null)?.closest?.('.claudestrip'), off = () => flushSync(() => endPeek.current())
+    const key = (e: KeyboardEvent) => { const cmd = e.ctrlKey || e.metaKey; if (strip(e) || /^(Control|Shift|Alt|Meta|AltGraph|F\d+)$/.test(e.key) || cmd && /^[skf]$/i.test(e.key)) return; off(); if (!cmd || /^[zyxvd]$/i.test(e.key)) { e.preventDefault(); e.stopPropagation() } }
+    const down = (e: PointerEvent) => { if (e.button !== 0 || !(e.target as HTMLElement | null)?.closest?.('.layoutview')) return; off(); e.preventDefault(); e.stopPropagation() }
+    window.addEventListener('keydown', key, true); window.addEventListener('pointerdown', down, true)
+    return () => { window.removeEventListener('keydown', key, true); window.removeEventListener('pointerdown', down, true) }
+  }, [!!peek, inLayout]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** Bearbeitung aus Layout und Schaltplan; was doch noch aus einem Zwischenstand stammt, wird nie zum Stand des Nutzers */
+  const editShown = (next: Board, o?: { view?: boolean }) => { if (peek && fromPeek(next, peek)) { endPeek.current(); return } editBoard(next, o) }
   // Claude arbeitet von außen an diesem Projekt mit: Das Fenster besitzt es, jede Änderung von Claude ist ein Rückgängig-Schritt
   const claudeSaves = useRef({ n: 0, open: new Map<number, { board: Board; doc: number }>() })
   const own = useRef<OwnDesk>(null!)
   own.current = {
     now: view => {
-      const L = liveRef.current, mine = L.preview ? backRef.current : L.board
+      const L = liveRef.current, under = L.preview ? backRef.current : L.board, mine = under === stand.current ? null : under
       // Der bloß gezeigte Stand derselben Sitzung ist kein Projekt des Nutzers
       const shown = !L.preview && !!claudeShown.current && claude.at?.id === view && fromClaude(L.board), board = shown ? null : mine
       const was = L.preview ? backClean : clean, same = !!board && sameState(board, was)
       return { board, doc: String(docSeq.current), busy: !!loading, covered: !shown && (L.preview || newDlg || libOpen || claudeOpen || updOpen), version: L.version, file: shown ? '' : filePathRef.current ?? '', saved: same && !!filePathRef.current, clean: same }
     },
-    same: have => liveGiven.current.same(have, liveRef.current.preview ? backRef.current : liveRef.current.board),
-    give: (v, b) => liveGiven.current.give(v, b),
+    // Von selbst ergänzte 3D-Modelle sind keine Änderung des Nutzers (quiet.ts)
+    same: have => { const b = liveRef.current.preview ? backRef.current : liveRef.current.board; return liveGiven.current.same(have, b && rootOf(b)) },
+    give: (v, b) => liveGiven.current.give(v, b && rootOf(b)),
     put: (next, p, view) => {
-      const L = liveRef.current, given = liveGiven.current, o = { file: p.file ?? '', clean: !!p.clean || !!p.saved }, at = own.current.now(view).board
+      const L = liveRef.current, given = liveGiven.current, o = { file: p.file ?? '', clean: !!p.clean || !!p.saved, base: p.source || null }, at = own.current.now(view).board
       let version: number, replaced = false
+      setPeek(null); stand.current = null
       if (!at) {
         // leeres Fenster (oder der gezeigte Stand dieser Sitzung): Ab jetzt gehört das Projekt diesem Fenster
         claude.joined(); claudeShown.current = null; claudeTab.current = ''
-        adopt(next); setPreview(false); setBack(null); setLibOpen(false); setNewDlg(false); attach(o.file || null); if (!o.clean) setClean(null)
+        adopt(next, undefined, o.base); setPreview(false); setBack(null); setLibOpen(false); setNewDlg(false); attach(o.file || null); if (!o.clean) setClean(null)
         const to = stepFor(p.tool, next) || (next.footprints.length ? 'view' : 'schematic'); mateTab.current = to; setTab(to)
         version = L.version + 1; liveRef.current = { board: next, preview: false, version }
       } else {
-        if (given.stale(p.base, L.version, L.preview ? backRef.current : L.board)) { if (!p.fresh && !replacesProject({ tool: p.tool })) return { conflict: true }; replaced = true }
+        if (given.stale(p.base, L.version, rootOf(L.preview ? backRef.current! : L.board!))) { if (!p.fresh && !replacesProject({ tool: p.tool })) return { conflict: true }; replaced = true }
         version = liveApply.current(next, p.fresh, p.tool, o)
       }
       given.give(version, next)
@@ -1288,7 +1338,9 @@ export function App() {
   const followClaude = (id: number) => { if (mayLeave()) claude.follow(id) }
   // Der passende Schritt geht mit auf – bis der Nutzer selbst einen anderen wählt
   /** gezeigt wird ein Zwischenstand: Claude rechnet noch daran */
-  const claudeRaw = !!claude.at?.running && !!board && shownBoards.current.has(rootOf(board))
+  const claudeRaw = !!peek || !!claude.at?.running && !!board && shownBoards.current.has(rootOf(board))
+  /** Kopfzeile und Leiste links: Ist noch kein Projekt offen, beschreiben sie den Zwischenstand statt der leeren Platine darunter */
+  const named = peek && board === stand.current ? peek : board
   const claudeStep = claude.at && board && sameState(board, claudeShown.current) ? claudeTab.current ? stepFor(claude.at.tool, board) : stepFor(claude.at.tool, board) || (board.footprints.length ? 'view' : 'schematic') : ''
   useEffect(() => { if (!claudeStep || (claudeTab.current && claudeTab.current !== tab)) return; claudeTab.current = claudeStep; setTab(claudeStep) }, [claudeStep]) // eslint-disable-line react-hooks/exhaustive-deps
   const [narrowPref, setNarrow] = useState(() => localStorage.getItem('boardlab:rail') === 'narrow')
@@ -1415,8 +1467,8 @@ export function App() {
   const askAssistant = (t: string) => { if (!t.trim()) return; setChatBig(true); assistant.current?.ask(t); setWish('') }
   const stepNote = (k: Tab, fallback: string) => {
     if (!board || preview) return fallback
-    if (k === 'schematic') { const sc = board.schematic, n = new Set(sc?.symbols.filter(y => !isPowerDef(sc.defs[y.def])).map(y => y.ref)).size; return n ? `${n} Bauteil${n === 1 ? '' : 'e'}` : 'Noch leer' }
-    if (k === 'layout') return `${board.footprints.filter(f => f.ref).length} Bauteile · ${board.tracks.length} Bahnen`
+    if (k === 'schematic') { const sc = named!.schematic, n = new Set(sc?.symbols.filter(y => !isPowerDef(sc.defs[y.def])).map(y => y.ref)).size; return n ? `${n} Bauteil${n === 1 ? '' : 'e'}` : 'Noch leer' }
+    if (k === 'layout') return `${named!.footprints.filter(f => f.ref).length} Bauteile · ${named!.tracks.length} Bahnen`
     if (k === 'case' && board.case) return caseStudio.size ? `${fmt(caseStudio.size.w, 0)} × ${fmt(caseStudio.size.d, 0)} × ${fmt(caseStudio.size.h, 0)} mm` : 'eingerichtet'
     return fallback
   }
@@ -1499,7 +1551,7 @@ export function App() {
   }
   const shot = () => { const v = viewer.current; if (v && board) saveFile(`${board.name}.png`, v.screenshot(), true) }
 
-  const W = board ? board.bbox.maxX - board.bbox.minX : 0, H = board ? board.bbox.maxY - board.bbox.minY : 0
+  const W = named ? named.bbox.maxX - named.bbox.minX : 0, H = named ? named.bbox.maxY - named.bbox.minY : 0
   const curTime = result ? result.times[frame] : 0
   const curMax = useMemo(() => {
     if (!result) return 0
@@ -1524,7 +1576,7 @@ export function App() {
         <button className={libOpen ? 'on opt' : 'opt'} onClick={() => setLibOpen(o => !o)} data-help="library" title="Bauteilbibliothek: Symbole, Footprints, 3D-Modelle, Online-Kataloge"><Icon name="library" /><span className="lbl">Bibliothek</span></button>
         <button className={calc ? 'on' : ''} data-help="calc" title="Rechner: Leiterbahnbreite, Via, Impedanz, Abstand, E-Reihen, Spannungsteiler" onClick={() => { setLibOpen(false); setCalcPreset(null); setCalc(c => c ? null : lastCalcTab()) }}><Icon name="calc" /><span className="lbl">Rechner</span></button>
         {preview && <button className="ghost" onClick={goBack}>{back ? `← Zurück zu ${back.name}` : 'Vorschau schließen'}</button>}
-        {board && <div className="boardname" title={board.name}>{board.name}{dirty && <i className="dirty" title="Ungespeicherte Änderungen – Strg+S speichert. Bis dahin läuft eine Sicherung im Hintergrund mit." />}<small>{preview ? 'Vorschau aus der Bibliothek · ' : ''}{!preview && lock ? <span title={lockText(lock)} style={{ color: 'var(--warn)', cursor: 'pointer' }} onClick={() => setLockHidden(false)}>auch auf {lock.host} geöffnet · </span> : null}{fmt(W)} × {fmt(H)} mm · {board.copperLayers.length} Lagen · {board.footprints.filter(f => f.ref).length} Bauteile</small></div>}
+        {board && <div className="boardname" title={board.name}>{board.name}{dirty && <i className="dirty" title="Ungespeicherte Änderungen – Strg+S speichert. Bis dahin läuft eine Sicherung im Hintergrund mit." />}<small>{preview ? 'Vorschau aus der Bibliothek · ' : ''}{!preview && lock ? <span title={lockText(lock)} style={{ color: 'var(--warn)', cursor: 'pointer' }} onClick={() => setLockHidden(false)}>auch auf {lock.host} geöffnet · </span> : null}{fmt(W)} × {fmt(H)} mm · {named!.copperLayers.length} Lagen · {named!.footprints.filter(f => f.ref).length} Bauteile</small></div>}
         <span className="grow" />
         <button className="hsearch" data-help="palette" aria-label="Netze, Bauteile, Befehle und Hilfe durchsuchen" data-tip="Netz, Bauteil, Befehl oder Hilfe suchen (Strg+F)" onClick={() => setPalette(true)}><Icon name="search" /><span className="lbl">Suchen oder Befehl …</span><kbd>Strg K</kbd></button>
         <UpdateChip s={upd} onClick={() => setUpdOpen(true)} />
@@ -1549,7 +1601,7 @@ export function App() {
       </nav>
 
       <div className="work">
-      <ClaudeStrip v={claude} onFollow={followClaude} end={endShown} onEnd={() => setClaudeEnd(null)} onSave={saveNow} />
+      <ClaudeStrip v={claude} raw={!!peek} onFollow={followClaude} end={endShown} onEnd={() => setClaudeEnd(null)} onSave={saveNow} />
       {weakShown && <WeakLink broken={weakLink.broken} onOpen={() => setClaudeOpen(true)} onLater={weakLink.later} />}
       {board && !preview && <HeadBar key={proj} board={board} card={card} setCard={setCard} counts={counts} states={approvals} findings={stepFindings} electrics={electrics} netFocus={netFocus} setNetFocus={setNetFocus}
         onNote={b => editBoard(b, { view: true })} onVolts={b => editBoard(b)} goChecks={() => { setCard(''); openChecksTab('befunde'); setTab('checks') }} goFlow={() => { setCard(''); setTab('flow') }}
@@ -1599,7 +1651,7 @@ export function App() {
               {tab !== 'view' && <><span className="sep" /><button onClick={shot} title="Bild speichern">Bild</button></>}
             </div>
           )}
-          {board && tab === 'view' && <ViewTools key={proj} viewer={viewer.current} board={board} viewRev={viewRev} pkgs={pkgs} selected={selected} onSelect={setSelected} onSave={(name, dataUrl) => saveFile(name, dataUrl, true)} />}
+          {board && tab === 'view' && <ViewTools key={proj} viewer={viewer.current} board={peekView ?? board} viewRev={viewRev} pkgs={pkgs} selected={selected} onSelect={setSelected} onSave={(name, dataUrl) => saveFile(name, dataUrl, true)} />}
           {board && tab === 'case' && caseStudio.features}
           {board && tab === 'case' && caseStudio.overlay}
           {board && curShown && (
@@ -1639,7 +1691,7 @@ export function App() {
 
         {board && (
           <aside ref={asideRef} data-help={TAB_HELP[tab]}>
-            {tab === 'view' && <ViewPanel key={proj} board={board} pkgs={pkgs} style={style} viewer={viewer.current ?? null} viewRev={viewRev} undo={undo} redo={redo} mark={setSelected} go={setTab} showSpot={at => setSpot({ at, n: Date.now() })} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} plan={plan} files={models.files} exportStep={exportStep} autoState={autoState} autoWaits={autoWaits} retryAuto={retryAuto} onChange={editBoard} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
+            {tab === 'view' && <ViewPanel key={proj} board={named ?? board} pkgs={pkgs} style={style} viewer={viewer.current ?? null} viewRev={viewRev} undo={undo} redo={redo} mark={setSelected} go={setTab} showSpot={at => setSpot({ at, n: Date.now() })} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} plan={plan} files={models.files} exportStep={exportStep} autoState={autoState} autoWaits={autoWaits} retryAuto={retryAuto} onChange={editBoard} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
             {tab === 'case' && caseStudio.panel}
             {tab === 'flow' && <>
               <FlowViewBar view={flowView} setView={setFlowView} mode={curMode} setMode={setCurMode} layer={curLayer} setLayer={setCurLayer} layers={board.copperLayers}
@@ -1695,11 +1747,11 @@ export function App() {
       </main>
       </div>
       </div>
-      {tab === 'layout' && board && <LayoutEditor key={board.name + '|' + proj} dirty={dirty} raw={claudeRaw} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
-        placing={placing} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')} follow={!!claude.at} marks={marks ? verdict.data?.items : undefined} onMarksOff={() => setMarks(false)}
+      {tab === 'layout' && board && <LayoutEditor key={board.name + '|' + proj} dirty={dirty} raw={claudeRaw} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
+        placing={placing} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')} follow={!!claude.at || !!peek} marks={marks ? verdict.data?.items : undefined} onMarksOff={() => setMarks(false)}
         netFocus={netFocus} onNetFocus={setNetFocus} goView={() => setTab('view')} onNotice={setError}
         openCalc={(t, p) => { setLibOpen(false); setCalcPreset(p ?? null); setCalc(t) }} />}
-      {tab === 'schematic' && board && <SchematicEditor key={board.name + '|' + proj} netFocus={netFocus} onNetFocus={setNetFocus} board={board} onChange={editBoard} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
+      {tab === 'schematic' && board && <SchematicEditor key={board.name + '|' + proj} netFocus={netFocus} onNetFocus={setNetFocus} follow={!!claude.at || !!peek} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
         placing={placingSym} onPlaced={() => setPlacingSym(null)} openLibrary={() => { setFpFor(null); setLibOpen(true) }} pickFootprint={ref => { setFpFor(ref); setLibOpen(true) }} goLayout={() => setTab('layout')} probe={probe} onProbe={setProbe} />}
       {libOpen && <LibraryBrowser onClose={() => { setLibOpen(false); setFpFor(null) }} onPreview={showLibPart} onPlace={board && !preview ? lf => { setPlacing(lf); setLibOpen(false); setTab('layout') } : undefined}
         onPlaceSymbol={board && !preview ? p => { setPlacingSym(p); setLibOpen(false); setTab('schematic') } : undefined}

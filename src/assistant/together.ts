@@ -34,6 +34,8 @@ export function together(session: Session, bridge: TogetherBridge, strict = fals
   }
   return {
     pull,
+    /** Version der Oberfläche, aus der gerade gerechnet wird */
+    get version() { return have },
     /** von vorn beginnen; keep = dasselbe Projekt wie zuvor (Neustart des Servers), der Ordner einer importierten Datei bleibt */
     begin(keep = false) { have = -1; doc = undefined; mine = undefined; file = keep && !/\.boardlab$/i.test(session.file) ? '' : undefined },
     /** Stand der Sitzung als ersten in eine leere Oberfläche geben */

@@ -67,7 +67,9 @@ function Commit({ value, onCommit, placeholder }: { value: string; onCommit(v: s
 }
 
 /** Schaltplan-Editor: Bauteile setzen, verdrahten, benennen – die Netzliste geht von hier auf die Platine. */
-export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo, onSave, onSaveAs, savePath, placing, onPlaced, openLibrary, pickFootprint, goLayout, probe, onProbe, netFocus, onNetFocus }: {
+export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo, onSave, onSaveAs, savePath, placing, onPlaced, openLibrary, pickFootprint, goLayout, probe, onProbe, netFocus, onNetFocus, follow }: {
+  /** Claude arbeitet gerade daran: Der Ausschnitt wächst mit, bis jemand selbst zoomt */
+  follow?: boolean
   /** „Speichern unter …" (Knopf nur, wenn gesetzt) und die Datei, in die „Projekt speichern" schreibt (für den Tooltip) */
   onSaveAs?: () => void; savePath?: string | null
   /** Bauteil, das aus dem Layout heraus gezeigt werden soll, und Rückmeldung für den Sprung ins Layout. */
@@ -203,6 +205,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
   }
   const target = (p: Vec2) => { const h = snapSch(sch, p, 7 / view.current.s); return { at: h ? h.at : snapGrid(p), hit: h } }
   const corner = (a: Vec2, b: Vec2): Vec2 => vFirst ? { x: a.x, y: b.y } : { x: b.x, y: a.y }
+  const fitted = useRef<object | null>(null)
   const fit = () => {
     const c = canvas.current; if (!c) return
     const e = scene.box
@@ -212,7 +215,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
       const s = Math.max(0.6, Math.min(22, (c.clientWidth - 50) / (e[2] - e[0]), (c.clientHeight - 140) / (e[3] - e[1])))
       view.current = { x: (e[0] + e[2]) / 2, y: (e[1] + e[3]) / 2 - 3 / s, s }
     }
-    requestDraw()
+    fitted.current = view.current; requestDraw()
   }
   /** Zoomen um einen Bildschirmpunkt (ohne Angabe: Mitte) */
   const zoomBy = (f: number, mx = 0, my = 0) => {
@@ -328,6 +331,8 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
     const ro = new ResizeObserver(() => requestDraw()); ro.observe(canvas.current!)
     return () => { ro.disconnect(); cancelAnimationFrame(raf.current); raf.current = 0 }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  const extent = follow ? scene.box?.join() ?? '' : ''
+  useEffect(() => { if (extent && fitted.current === view.current) fit() }, [extent]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setMulti(null); setGhostRot(0); setGhostMirror(false) }, [placing])
   useEffect(() => { setEco(null) }, [sch, board.footprints]) // eslint-disable-line react-hooks/exhaustive-deps
 

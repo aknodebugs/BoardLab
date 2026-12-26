@@ -30,6 +30,8 @@ export class Mitarbeit {
   constructor(private readonly s: Session, private readonly call: DeskCall) {
     this.core = together(s, { get: have => this.get(have), set: (b, i) => this.put(b, i) }, true)
   }
+  /** Version des Fensters, aus der gerade gerechnet wird */
+  get version() { return this.core.version }
   takeNews() { return this.news.splice(0) }
 
   // ---------- Leitung ----------
@@ -47,7 +49,7 @@ export class Mitarbeit {
   }
   private async put(b: Board, i: { tool: string; fresh: boolean; base?: number }): Promise<TogetherSet> {
     const s = this.s, first = !i.tool
-    const r = await this.ask<DeskDone>('put', { text: saveProject(b), tool: i.tool, fresh: i.fresh, ...(i.base !== undefined ? { base: i.base } : {}), first, file: (first || i.fresh) && /\.boardlab$/i.test(s.file) ? s.file : '', saved: s.savedBoard === b, clean: s.untouched(b) } satisfies DeskPut)
+    const r = await this.ask<DeskDone>('put', { text: saveProject(b), tool: i.tool, fresh: i.fresh, ...(i.base !== undefined ? { base: i.base } : {}), first, file: (first || i.fresh) && /\.boardlab$/i.test(s.file) ? s.file : '', source: first || i.fresh ? s.file : '', saved: s.savedBoard === b, clean: s.untouched(b) } satisfies DeskPut)
     s.shared = b
     return r as TogetherSet
   }

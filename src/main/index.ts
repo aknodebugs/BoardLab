@@ -277,6 +277,7 @@ const claudeFiles: ProjectFiles = {
     if (!boardlabFile(path)) return false
     try { const at = await fileStates.before(path); if (!at) return false; fileStates.set(path, at, await readFile(path)); rememberProject(path); return true } catch { return false }
   },
+  near: path => { if (!isBoardName(path) || !isAbsolute(path) || badPath(path) || /^[\\/]{2}/.test(path) || !existsSync(path)) return false; openedBoards.add(fileKey(path)); return true },
   save: async (path, text) => {
     if (!knownProject(path) && !boardlabFile(path)) return 'Dieser Ort ist nicht erlaubt.'
     const other = await foreignLock(path, lockOwner()).catch(() => null)

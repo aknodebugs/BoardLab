@@ -10,7 +10,7 @@ export interface DeskLook { open: boolean; /** lädt gerade eine Datei */ busy: 
 /** Stand im Fenster; text fehlt, wenn sich seit Version `have` nichts geändert hat. saved = steht so in file, clean = seit dem Öffnen nicht geändert */
 export interface DeskState { version: number; doc: string; name: string; parts: number; file: string; saved: boolean; clean: boolean; text?: string }
 /** Neuer Stand von Claude. first = beim Dazukommen (das Fenster ist leer), file = Projektdatei, nur bei first und fresh (ein anderes Projekt) */
-export interface DeskPut { text: string; tool: string; fresh: boolean; base?: number; first?: boolean; file?: string; saved?: boolean; clean?: boolean }
+export interface DeskPut { text: string; tool: string; fresh: boolean; base?: number; first?: boolean; file?: string; /** Datei, aus der ein anderes Projekt geöffnet wurde (auch KiCad …): Neben ihr liegen seine 3D-Modelle */ source?: string; saved?: boolean; clean?: boolean }
 export type DeskDone = { version: number; doc: string; name: string; parts: number; file: string; /** der Nutzer hatte am ersetzten Projekt weitergearbeitet */ replaced?: true } | { conflict: true } | { other: string }
 export interface DeskPick { refs: string[]; nets: string[] }
 /** Das Fenster, wie die Leitung es braucht (Hauptprozess: src/main/liveView.ts; nachgebildet in tests/gemeinsam.ts). id = Sitzung */
@@ -108,7 +108,7 @@ export function cleanAsk(op: unknown, v: unknown): Asked | null {
   switch (op) {
     case 'join': return { op, soft: a.soft === true, tool: str(a.tool, 60), wait: num(a.wait) }
     case 'get': return { op, have: num(a.have) }
-    case 'put': return typeof a.text === 'string' ? { op, text: a.text, tool: str(a.tool, 60), fresh: a.fresh === true, first: a.first === true, file: str(a.file, 1000), saved: a.saved === true, clean: a.clean === true, ...(typeof a.base === 'number' ? { base: a.base } : {}) } : null
+    case 'put': return typeof a.text === 'string' ? { op, text: a.text, tool: str(a.tool, 60), fresh: a.fresh === true, first: a.first === true, file: str(a.file, 1000), source: str(a.source, 1000), saved: a.saved === true, clean: a.clean === true, ...(typeof a.base === 'number' ? { base: a.base } : {}) } : null
     case 'save': return { op, path: str(a.path, 1000) }
     case 'pick': case 'show': return { op }
     default: return null

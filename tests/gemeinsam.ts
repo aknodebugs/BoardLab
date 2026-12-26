@@ -13,6 +13,7 @@ import { emptyBoard } from '../src/core/schematic/toBoard'
 import type { Board } from '../src/core/model'
 import { appStart } from '../src/mcp/oeffnen'
 import type { LiveDesk } from '../src/net/gemeinsam'
+import { fromPeek, PeekGate } from '../src/renderer/src/claudePeek'
 import { liveFiles, startLiveReceiver, type LiveReceiver } from '../src/net/liveView'
 
 let failed = 0
@@ -31,8 +32,14 @@ class Window {
   during: (() => void) | null = null
   /** antwortet nicht mehr */
   frozen = false; loading = false
+  /** gezeigter Zwischenstand; seen = alle bisher */
+  peek: Board | null = null; seen: Board[] = []; ends = 0; gate = new PeekGate(); onPeek: (() => void) | null = null; sources: string[] = []
   given = givenBoards(); rx!: LiveReceiver; id = 0
-  static async open(file: string, o: { desk?: boolean } = {}) { const w = new Window(); w.rx = await startLiveReceiver(file, id => { w.id = id }, { away: 60_000, ...(o.desk === false ? {} : { desk: w.desk }) }); return w }
+  static async open(file: string, o: { desk?: boolean } = {}) { const w = new Window(); w.rx = await startLiveReceiver(file, (id, what) => { w.id = id; if (what === 'peek') w.show(w.rx.peek(id)) }, { away: 60_000, ...(o.desk === false ? {} : { desk: w.desk }) }); return w }
+  private show(p: { base: number; text: string } | null) {
+    const r = this.gate.take(p?.text ?? '', !!p && (this.board ? this.given.same(p.base, this.board) : p.base === -1))
+    if (r === 'zeigen') { this.peek = loadProject(p!.text); this.seen.push(this.peek); this.onPeek?.() } else if (r === 'weg') { if (this.peek) this.ends++; this.peek = null }
+  }
   get key() { return this.board ? 'd' + this.doc : '' }
   /** Nutzer öffnet ein Projekt */
   load(b: Board, file = '') { this.board = this.clean = b; this.file = file; this.doc++; this.version++; this.past = [] }
@@ -52,6 +59,7 @@ class Window {
       await this.hang(); const d = this.during; this.during = null; d?.(); if (doc !== this.key) return { other: this.board?.name ?? '' }
       const next = loadProject(p.text), swap = !this.board || replacesProject(p); let replaced = false
       if (this.board && this.given.stale(p.base, this.version, this.board)) { if (!swap) return { conflict: true }; replaced = true }
+      this.peek = null; if (p.source) this.sources.push(p.source)
       if (p.file && !p.first && !p.fresh) this.stray.push(p.file)
       if (this.board) this.past.push(this.board)
       if (swap) { this.doc++; this.file = p.file ?? ''; this.clean = p.clean || p.saved ? next : null }
@@ -206,6 +214,47 @@ try {
     ok(!r.error && parts > 10 && tracks > 50 && w.clean === w.board, `Demo im Fenster: ${parts} Bauteile, ${tracks} Bahnen, gilt nicht als ungespeichert`)
     w.edit({ ...w.board!, name: 'Demo 2' }); r = await c.tool('set_rules', { clearance: 0.16 }); ok(!r.error && w.board!.rules?.clearance === 0.16 && w.board!.footprints.length === parts && w.board!.tracks.length === tracks && w.board!.name === 'Demo 2', 'nichts geht unterwegs verloren')
     const f = join(work, 'zum Öffnen.boardlab'); writeFileSync(f, saveProject(mine('Zum Öffnen', 22))); r = await c.tool('open_project', { path: f }); ok(!r.error && w.file === f && w.clean === w.board && /nicht gespeichert: Demo 2/.test(r.all), 'geöffnete Projektdatei: Das Fenster kennt sie, das Ungespeicherte davor ist gesichert')
+    await c.end(); w.close()
+  }
+
+  console.log('Zwischenstände beim Bauen')
+  {
+    const file = join(root, 'z', 'live.json'), id = `zwischen-${process.pid}`, w = await Window.open(file), wish = { text: '4 Lastausgänge mit je 2 A, 24 V, ESP32-S3, CAN und RS-485', approval: 'decide' }; let c = await new Claude(file, id).hello()
+    let r = await c.tool('build_design', wish)
+    ok(!r.error && w.seen.length >= 2 && w.seen.some(b => b.footprints.length > 0 && b.tracks.length < w.board!.tracks.length) && !w.peek && w.puts.length === 1 && w.version === 1, `leeres Fenster: ${w.seen.length} Zwischenstände zu sehen, am Ende ein einziger echter Stand`)
+    const built = w.board!; w.seen = []; let n = w.past.length; r = await c.tool('auto_place', {})
+    ok(!r.error && w.past.length === n + 1 && w.past.at(-1) === built && !w.peek, `Anordnen: ${w.seen.length} Zwischenstände, genau ein Rückgängig-Schritt`)
+    // Nutzer greift beim ersten Zwischenstand ein
+    let real = w.board!; w.seen = []; n = w.past.length; w.onPeek = () => { w.onPeek = null; w.peek = null; w.gate.stop(); w.edit({ ...real, name: 'vom Nutzer' }) }
+    r = await c.tool('route_all', {}); ok(r.error && /Nicht übernommen/.test(r.all) && w.seen.length === 1 && w.board!.name === 'vom Nutzer' && w.past.length === n + 1, 'Der Nutzer ändert etwas: Die Anzeige endet, seine Änderung gilt, das Ergebnis liegt als Zwischenstand')
+    // speichern während der Anzeige: der echte Stand
+    real = w.board!; const f = join(work, 'mitten.boardlab'); w.onPeek = () => { w.onPeek = null; w.peek = null; w.gate.stop(); writeFileSync(f, saveProject(w.board!)); w.file = f; w.clean = w.board }
+    r = await c.tool('route_all', {}); const kept = loadProject(readFileSync(f, 'utf8')); ok(!r.error && kept.tracks.length === real.tracks.length && w.board!.tracks.length !== real.tracks.length, 'Speichern mitten drin schreibt den echten Stand, das Ergebnis kommt danach als Schritt')
+    // Anhalten
+    real = w.board!; n = w.past.length; w.seen = []; w.onPeek = () => { w.onPeek = null; w.rx.send(w.meta.id, { t: 'hold', on: 'stop' }) }
+    r = await c.tool('route_all', {}); ok(r.error && await until(() => !w.peek) && w.board === real && w.past.length === n && w.seen.length > 0, 'Anhalten: Der echte Stand steht wieder da'); w.rx.send(w.meta.id, { t: 'hold', on: '' }); await wait(100)
+    // Absturz des Servers
+    w.seen = []; const dead = new Promise<void>(done => { w.onPeek = () => { w.onPeek = null; void c.kill().then(() => done()) } }); void c.tool('route_all', {}).catch(() => undefined); await dead
+    ok(await until(() => !w.peek && !!w.meta.away) && w.board === real && w.seen.length > 0, 'Absturz mitten drin: ebenso')
+    c = await new Claude(file, id).hello(); r = await c.tool('project_summary'); ok(r.json?.board.tracks === real.tracks.length, 'und Claude rechnet danach mit dem echten Stand')
+    // Mitarbeit beenden
+    w.seen = []; w.onPeek = () => { w.onPeek = null; w.answer('nein') }; r = await c.tool('route_all', {}); ok(!r.error && !w.peek && w.board === real && /eigene Kopie/.test(r.all), 'Mitarbeit beendet: Anzeige weg, Fenster unverändert')
+    const again = c.tool('open_boardlab'); await until(() => w.meta.joint === 'frage'); w.answer('ja'); await again
+    // Fenster geht zu
+    w.onPeek = () => { w.onPeek = null; w.close() }; r = await c.tool('route_all', {}); ok(!r.error && /Fenster ist zu/.test(r.all) && w.board === real, 'Fenster zu: Das Ergebnis bleibt bei Claude')
+    await c.end()
+    const a = loadProject(saveProject(real)), b = loadProject(saveProject(real))
+    ok(fromPeek({ ...a, tracks: a.tracks.slice(1) }, a) && !fromPeek({ ...b, tracks: b.tracks.slice(1) }, a) && !fromPeek(mine(), mine()), 'Bearbeitung aus dem Zwischenstand wird erkannt, eine aus dem echten nicht damit verwechselt')
+    const quietly = givenBoards(); quietly.give(3, real); ok(!quietly.stale(3, 4, real) && quietly.stale(3, 4, a), 'gleicher Stand unter neuer Version ist keine Änderung')
+  }
+
+  console.log('Ordner für die 3D-Modelle')
+  {
+    const file = join(root, 'o', 'live.json'), w = await Window.open(file), c = await new Claude(file, `ordner-${process.pid}`).hello(), k = join(work, 'modelle.kicad_pcb')
+    writeFileSync(k, '(kicad_pcb (version 20221018) (general (thickness 1.6)) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user)) (net 0 "") (gr_rect (start 0 0) (end 30 20) (stroke (width 0.1) (type solid)) (fill none) (layer "Edge.Cuts")))')
+    const r = await c.tool('open_project', { path: k }); await c.tool('set_rules', { clearance: 0.21 })
+    ok(!r.error && w.sources.length === 1 && w.sources[0].toLowerCase() === k.toLowerCase(), 'Die geöffnete KiCad-Datei wird genau einmal genannt: beim Öffnen')
+    await c.tool('new_project', { name: 'Neu', width: 30, height: 20 }); ok(w.sources.length === 1, 'ein neues Projekt nennt keine')
     await c.end(); w.close()
   }
 

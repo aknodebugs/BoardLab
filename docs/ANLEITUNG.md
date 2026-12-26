@@ -189,6 +189,7 @@ Siehe auch: [Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](
 Ist noch kein Projekt offen, legt Claude sofort los. Ist schon eines offen, fragt die Leiste oben: **Erlauben** lässt Claude daran mitarbeiten. Mit **Eigene Kopie** bleibt dein Projekt unberührt, und Claude arbeitet daneben. Ohne deinen Klick liest und ändert Claude nichts.
 
 - Jede Änderung von Claude ist ein Schritt, den **Strg+Z** zurücknimmt.
+- Bei langen Schritten siehst du die Platine wachsen. Das ist nur eine Anzeige: **Strg+S** speichert deinen Stand, und ein Klick oder eine Taste im Layout oder Schaltplan blendet sie aus.
 - Änderst du etwas, während Claude rechnet, gilt deine Änderung. Claude rechnet dann mit deinem Stand noch einmal.
 - Öffnest du ein anderes Projekt, hört Claude auf und fragt neu.
 - Speichert Claude, schreibt es in die Datei dieses Projekts. **Strg+S** schreibt in dieselbe.

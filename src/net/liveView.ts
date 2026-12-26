@@ -27,6 +27,8 @@ export function liveFiles(file: string): string[] {
 
 /** Ein Stand der Platine: text = Projektdatei (saveProject), doc zählt hoch, wenn ein anderes Projekt geöffnet oder begonnen wurde */
 export interface LiveFrame { doc: number; name: string; parts: number; text: string }
+/** Zwischenstand einer laufenden Rechnung; base = Version des Projekts im Fenster, aus der gerechnet wird */
+export interface LivePeek { base: number; text: string }
 /** Was gerade läuft; saved = Datei, in der genau der letzte Stand steht ('' = nicht gespeichert); hold = vom Nutzer pausiert oder angehalten */
 export interface LiveState { tool: string; running: boolean; step: string; saved: string; hold: '' | 'pause' | 'stop'; /** Stufe des Entwurfs 1 bis 10 (mcp/stages.ts), 0 = unbekannt */ stage: number; /** der letzte Stand ist zu groß zum Mitschicken */ big: boolean }
 export interface LiveMeta extends LiveState {
@@ -45,7 +47,7 @@ export type LiveOrder = { t: 'note'; note: LiveNote } | { t: 'hold'; on: '' | 'p
 type ToServer = Exclude<LiveOrder, { t: 'join' }>
 /** Nur an einen Server, der es kann: used = wann der Nutzer dieses Fenster zuletzt benutzt hat, joint = diese Sitzung arbeitet hier schon mit */
 type Reply = { t: 'can'; v: number; used: number; joint: boolean } | { t: 'used'; at: number } | { t: 'ans'; n: number; ok: boolean; value?: unknown; error?: string }
-type Wire = { t: 'hello'; key: string; who: string; sid: string; can?: number } | { t: 'ask'; n: number; op: Asked['op']; a: object } | ({ t: 'board' } & LiveFrame) | ({ t: 'state' } & LiveState) | { t: 'got'; ids: string[] } | { t: 'bye' }
+type Wire = { t: 'hello'; key: string; who: string; sid: string; can?: number } | { t: 'ask'; n: number; op: Asked['op']; a: object } | /** Zwischenstand im gemeinsamen Fenster, nur zum Zeigen; text '' = vorbei */ ({ t: 'peek' } & LivePeek) | ({ t: 'board' } & LiveFrame) | ({ t: 'state' } & LiveState) | { t: 'got'; ids: string[] } | { t: 'bye' }
 
 const MAX_LINE = 100e6, MAX_CLIENTS = 24, HELLO_MS = 5000, AWAY_MS = 90_000, NOTE_MAX = 2000, NOTES_MAX = 50
 const str = (v: unknown, n: number) => typeof v === 'string' ? v.slice(0, n) : ''
@@ -77,6 +79,8 @@ export interface LiveReceiver {
   list(): LiveMeta[]
   /** letzter Stand einer Sitzung */
   frame(id: number): LiveFrame | null
+  /** Zwischenstand der gemeinsamen Arbeit; null = keiner (mehr) */
+  peek(id: number): LivePeek | null
   /** Hinweis, Pause oder Anhalten an eine Sitzung; false = sie ist gerade nicht verbunden (ein Hinweis geht dann mit, sobald sie wieder da ist) */
   send(id: number, o: LiveOrder): boolean
   /** Der Nutzer benutzt dieses Fenster gerade */
@@ -84,20 +88,22 @@ export interface LiveReceiver {
   close(): void
 }
 /**
- * Lauschen. changed(id, was) nach jeder Nachricht: 'board' = neuer Stand liegt bereit, 'state' = Anzeige, 'gone' = Sitzung beendet.
+ * Lauschen. changed(id, was) nach jeder Nachricht: 'board' = neuer Stand liegt bereit, 'state' = Anzeige, 'gone' = Sitzung beendet, 'peek' = Zwischenstand neu oder vorbei.
  * Reißt die Leitung ohne Abschied ab (Update, Absturz), bleibt die Sitzung noch away ms stehen: Meldet sich ein Server mit derselben
  * Kennung (Vermittler), geht sie unter ihrer Nummer weiter.
  */
-export async function startLiveReceiver(file: string, changed: (id: number, what: 'board' | 'state' | 'gone') => void, o: { away?: number; look?: number; /** ohne: nur zusehen */ desk?: LiveDesk } = {}): Promise<LiveReceiver> {
+export async function startLiveReceiver(file: string, changed: (id: number, what: 'board' | 'state' | 'gone' | 'peek') => void, o: { away?: number; look?: number; /** ohne: nur zusehen */ desk?: LiveDesk } = {}): Promise<LiveReceiver> {
   const rnd = randomBytes(12).toString('hex'), key = randomBytes(24).toString('hex')
   // Unix-Socket in einem eigenen Ordner, den nur dieser Benutzer betreten darf: So ist er auch zwischen Anlegen und chmod nicht offen
   const box = process.platform === 'win32' ? '' : mkdtempSync(join(tmpdir(), 'bl-'))
   const pipe = box ? join(box, `boardlab-${rnd}.sock`) : '\\\\.\\pipe\\boardlab-' + rnd
-  interface Entry { meta: LiveMeta; frame: LiveFrame | null; sid: string; sock: Socket | null; notes: LiveNote[]; timer?: NodeJS.Timeout; seat: Seat | null; able: boolean }
+  interface Entry { meta: LiveMeta; frame: LiveFrame | null; sid: string; sock: Socket | null; notes: LiveNote[]; timer?: NodeJS.Timeout; seat: Seat | null; able: boolean; peek: LivePeek | null }
   const all = new Map<number, Entry>(), socks = new Set<Socket>()
   let seq = 0, closed = false, used = Date.now()
-  const seatOf = (id: number) => !o.desk ? null : new Seat(id, o.desk, p => { const e = all.get(id); if (!e) return; Object.assign(e.meta, { joint: e.seat!.consent, ask: { tool: e.seat!.tool, name: e.seat!.asked }, ...p }); if (!closed) changed(id, 'state') })
-  const drop = (id: number) => { const e = all.get(id); clearTimeout(e?.timer); e?.seat?.end(); if (all.delete(id) && !closed) changed(id, 'gone') }
+  /** Zwischenstand gilt nicht mehr (fertig, abgebrochen, Leitung weg, Zustimmung zurückgenommen) */
+  const calm = (id: number) => { const e = all.get(id); if (!e?.peek) return; e.peek = null; if (!closed) changed(id, 'peek') }
+  const seatOf = (id: number) => !o.desk ? null : new Seat(id, o.desk, p => { const e = all.get(id); if (!e) return; Object.assign(e.meta, { joint: e.seat!.consent, ask: { tool: e.seat!.tool, name: e.seat!.asked }, ...p }); if (e.seat!.consent !== 'ja') calm(id); if (!closed) changed(id, 'state') })
+  const drop = (id: number) => { calm(id); const e = all.get(id); clearTimeout(e?.timer); e?.seat?.end(); if (all.delete(id) && !closed) changed(id, 'gone') }
   const server = createServer(s => {
     if (socks.size >= MAX_CLIENTS) { s.destroy(); return }
     socks.add(s)
@@ -108,7 +114,7 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
       clearTimeout(late); socks.delete(s)
       const e = all.get(id); if (!e || e.sock !== s) return
       if (!e.sid || closed) { drop(id); return }
-      e.sock = null; Object.assign(e.meta, { away: Date.now(), running: false, step: '' })
+      calm(id); e.sock = null; Object.assign(e.meta, { away: Date.now(), running: false, step: '' })
       e.timer = setTimeout(() => drop(id), o.away ?? AWAY_MS); e.timer.unref?.()
       changed(id, 'state')
     })
@@ -126,12 +132,12 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
         if (old) {
           const e = old[1]; id = old[0]
           clearTimeout(e.timer); if (e.sock) { const was = e.sock; e.sock = s; was.destroy() }
-          e.sock = s; e.able = able; Object.assign(e.meta, { away: 0, at: Date.now() })
+          calm(id); e.sock = s; e.able = able; Object.assign(e.meta, { away: 0, at: Date.now() })
           // Angehalten bleibt angehalten: Der neue Server weiß davon nichts, solange es ihm niemand sagt
           s.write(JSON.stringify({ t: 'hold', on: e.meta.hold } satisfies LiveOrder) + '\n')
           for (const note of e.notes) s.write(JSON.stringify({ t: 'note', note } satisfies LiveOrder) + '\n')
           changed(id, 'state')
-        } else { id = ++seq; all.set(id, { meta: { id, who: str(m.who, 60), doc: 0, name: '', parts: 0, at: Date.now(), tool: '', running: false, step: '', saved: '', hold: '', stage: 0, big: false, away: 0, waiting: 0, joint: '', ask: { tool: '', name: '' } }, frame: null, sid, sock: s, notes: [], able, seat: seatOf(id) }) }
+        } else { id = ++seq; all.set(id, { meta: { id, who: str(m.who, 60), doc: 0, name: '', parts: 0, at: Date.now(), tool: '', running: false, step: '', saved: '', hold: '', stage: 0, big: false, away: 0, waiting: 0, joint: '', ask: { tool: '', name: '' } }, frame: null, sid, sock: s, notes: [], able, seat: seatOf(id), peek: null }) }
         return
       }
       const e = all.get(id)
@@ -143,6 +149,7 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
         changed(id, 'board')
       } else if (m.t === 'state') { Object.assign(e.meta, { tool: str(m.tool, 60), running: m.running === true, step: str(m.step, 200), saved: str(m.saved, 1000), hold: hold(m.hold), stage: Math.max(0, Math.min(10, Math.round(num(m.stage)))), big: m.big === true }); changed(id, 'state') }
       else if (m.t === 'got' && Array.isArray(m.ids)) { const ids = m.ids as unknown[]; e.notes = e.notes.filter(n => !ids.includes(n.id)); e.meta.waiting = e.notes.length; changed(id, 'state') }
+      else if (m.t === 'peek' && e.seat && e.able && typeof m.text === 'string') { if (!m.text) calm(id); else if (e.seat.consent === 'ja') { e.peek = { base: num(m.base), text: m.text }; changed(id, 'peek') } }
       else if (m.t === 'ask' && e.seat && e.able) {
         const n = num(m.n), a = cleanAsk(m.op, m.a), say = (r: Omit<Extract<Reply, { t: 'ans' }>, 't' | 'n'>) => { if (e.sock === s && !s.destroyed) s.write(JSON.stringify({ t: 'ans', n, ...r } satisfies Reply) + '\n') }
         void (a ? e.seat.answer(a) : Promise.reject(new Error('Diese Frage kennt das Fenster nicht.'))).then(value => say({ ok: true, value }), (x: Error) => say({ ok: false, error: x.message }))
@@ -166,6 +173,7 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
   return {
     list: () => [...all.values()].map(e => ({ ...e.meta })),
     frame: id => all.get(id)?.frame ?? null,
+    peek: id => all.get(id)?.peek ?? null,
     send: (id, order) => {
       const e = all.get(id); if (!e) return false
       if (order.t === 'join') { if (!e.seat || (order.on !== 'ja' && order.on !== 'nein')) return false; void e.seat.decide(order.on).catch(x => console.error('Mitarbeit:', x)); return true }
@@ -219,6 +227,7 @@ class Link {
   ask(op: Asked['op'], a: object, ms: number): Promise<unknown> {
     if (!this.able || this.s.destroyed) return Promise.reject(new DeskError('gone', 'Das BoardLab-Fenster ist zu.'))
     const line = JSON.stringify({ t: 'ask', n: ++this.n, op, a } satisfies Wire) + '\n', n = this.n
+    if (op === 'put') this.next = null
     if (line.length > MAX_LINE) return Promise.reject(new DeskError('fail', 'Die Platine ist zu groß, um sie an das Fenster zu schicken.'))
     return new Promise((res, rej) => {
       const off = () => { clearTimeout(t); this.open.delete(n) }, t = setTimeout(() => { off(); rej(new DeskError('slow', 'Das BoardLab-Fenster antwortet gerade nicht.')) }, ms)
@@ -231,6 +240,13 @@ class Link {
     if (!this.ready) return
     if (this.busy) { this.next = f; return }
     this.busy = !this.s.write(f)
+  }
+  private peeked = false
+  /** Zwischenstand; beim nächsten Ergebnis oder Ende fällt ein noch nicht verschickter weg */
+  peek(p: LivePeek) {
+    if (!p.text) { this.next = null; if (this.peeked) this.s.write(JSON.stringify({ t: 'peek', ...p } satisfies Wire) + '\n'); this.peeked = false; return }
+    const line = JSON.stringify({ t: 'peek', ...p } satisfies Wire) + '\n'
+    if (line.length <= MAX_LINE) { this.peeked = true; this.board(line) }
   }
   state(st: LiveState) {
     if (!this.ready) return
@@ -294,12 +310,15 @@ export class LiveSender {
     }))
   }
   /** Neuer Stand. Einen zu großen nähme das Fenster nicht an, die Leitung risse jedes Mal ab – dann erfährt es nur das. */
-  board(f: LiveFrame) {
+  board(f: LiveFrame, base?: number) {
+    // Das gemeinsame Fenster hat den fertigen Stand selbst; während der Rechnung zeigt es die Zwischenstände
+    if (base !== undefined) this.partner?.peek({ base, text: f.text })
     const line = JSON.stringify({ t: 'board', ...f } satisfies Wire) + '\n', big = line.length > this.most
     if (big !== this.st.big) this.tell({ big })
-    // das gemeinsame Fenster hat den Stand selbst
     if (!big) for (const l of this.links.values()) if (l !== this.partner) l.board(line)
   }
+  /** Schritt vorbei, fertig oder nicht: Zwischenstand im gemeinsamen Fenster weg */
+  calm() { this.partner?.peek({ base: 0, text: '' }) }
   tell(p: Partial<LiveState>) { this.st = { ...this.st, ...p }; for (const l of this.links.values()) l.state(this.st) }
   /** Hinweise sind bei Claude angekommen */
   got(ids: string[]) { for (const l of this.links.values()) if (l.ready) l.s.write(JSON.stringify({ t: 'got', ids } satisfies Wire) + '\n') }

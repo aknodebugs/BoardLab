@@ -106,7 +106,10 @@ contextBridge.exposeInMainWorld('boardlab', {
     /** Hinweis, Pause oder Anhalten an Claude; false = gerade nicht verbunden */
     send: (id: number, order: unknown): Promise<boolean> => ipcRenderer.invoke('view:send', id, order),
     onList: (cb: (l: unknown) => void) => { const h = (_e: unknown, l: unknown) => cb(l); ipcRenderer.on('view:list', h); return () => { ipcRenderer.removeListener('view:list', h) } },
-    onBoard: (cb: (f: unknown) => void) => { const h = (_e: unknown, f: unknown) => cb(f); ipcRenderer.on('view:board', h); return () => { ipcRenderer.removeListener('view:board', h) } }
+    onBoard: (cb: (f: unknown) => void) => { const h = (_e: unknown, f: unknown) => cb(f); ipcRenderer.on('view:board', h); return () => { ipcRenderer.removeListener('view:board', h) } },
+    /** Zwischenstand der gemeinsamen Arbeit; peeked = gezeichnet, der nächste darf kommen */
+    onPeek: (cb: (f: unknown) => void) => { const h = (_e: unknown, f: unknown) => cb(f); ipcRenderer.on('view:peek', h); return () => { ipcRenderer.removeListener('view:peek', h) } },
+    peeked: () => ipcRenderer.send('view:peeked')
   },
   live: {
     onRequest: (cb: (req: unknown) => void) => { const h = (_e: unknown, req: unknown) => cb(req); ipcRenderer.on('live:req', h); return () => { ipcRenderer.removeListener('live:req', h) } },

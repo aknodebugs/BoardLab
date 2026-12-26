@@ -98,10 +98,10 @@ function Stages({ m }: { m: LiveMeta }) {
 
 /** Sitzung zu Ende: bleibt stehen, bis gespeichert oder weggeklickt ist */
 export interface ClaudeEnd { name: string; saved: string; who: string }
-export function ClaudeStrip({ v, onFollow, end, onEnd, onSave }: { v: ClaudeView; onFollow: (id: number) => void; end: ClaudeEnd | null; onEnd: () => void; onSave: () => void }) {
+export function ClaudeStrip({ v, onFollow, end, onEnd, onSave, raw }: { /** das Fenster zeigt gerade einen Zwischenstand */ raw?: boolean; v: ClaudeView; onFollow: (id: number) => void; end: ClaudeEnd | null; onEnd: () => void; onSave: () => void }) {
   if (v.ask) {
     const q = v.ask, w = who(q), yes = (on: 'ja' | 'nein') => void viewApi?.send(q.id, { t: 'join', on }), fresh = /^(open_project|new_project|build_design)$/.test(q.ask.tool), name = q.ask.name ? `„${q.ask.name}“` : 'diesem Fenster'
-    const text = fresh ? q.ask.name ? `${name} wird dabei ersetzt; mit Strg+Z kommt es zurück.` : 'Das neue Projekt erscheint dann hier.' : 'Claude liest es dann wie eine Nachricht. Jede Änderung nimmst du mit Strg+Z zurück.'
+    const text = fresh ? q.ask.name ? `${name} wird dabei ersetzt; mit Strg+Z kommt es zurück.` : 'Das neue Projekt erscheint dann hier.' : `${w} kann es dann lesen und ändern. Jede Änderung nimmst du mit Strg+Z zurück.`
     return <div className="claudestrip asks" role="alert" data-help="claude-live">
       <i aria-hidden="true" />
       <b>{fresh ? `${w} möchte hier ${q.ask.tool === 'open_project' ? 'ein anderes Projekt öffnen' : 'ein neues Projekt anlegen'}` : `${w} möchte an ${name} mitarbeiten`}</b>
@@ -132,7 +132,7 @@ export function ClaudeStrip({ v, onFollow, end, onEnd, onSave }: { v: ClaudeView
     <button onClick={onSave}>Stand speichern</button>
     <button onClick={v.stop}>Nicht mehr folgen</button>
   </div>
-  const what = m.big && !m.hold ? `${doing ? doing + ' – ' : ''}Die Platine ist zu groß zum Mitverfolgen, hier steht ein älterer Stand.` : m.hold ? m.hold === 'stop' ? 'Angehalten: Claude ändert nichts, bis du fortsetzt.' : m.running ? doing + ' – danach Pause' : 'Pausiert: Claude wartet mit dem nächsten Schritt.' : doing || (v.at || mate ? 'wartet auf den nächsten Schritt' : `${m.parts} Bauteile`)
+  const what = raw && mate && !m.hold ? `Zwischenstand – ${doing}` : m.big && !m.hold ? `${doing ? doing + ' – ' : ''}Die Platine ist zu groß zum Mitverfolgen, hier steht ein älterer Stand.` : m.hold ? m.hold === 'stop' ? 'Angehalten: Claude ändert nichts, bis du fortsetzt.' : m.running ? doing + ' – danach Pause' : 'Pausiert: Claude wartet mit dem nächsten Schritt.' : doing || (v.at || mate ? 'wartet auf den nächsten Schritt' : `${m.parts} Bauteile`)
   return <><div className={'claudestrip' + (m.running ? ' busy' : '') + (m.hold ? ' held' : '')} data-help="claude-live">
     <i aria-hidden="true" />
     <b>{mate ? `${who(m)} arbeitet hier mit` : v.at ? `Live bei ${who(m)}` : `${who(m)} arbeitet an „${m.name}“`}</b>

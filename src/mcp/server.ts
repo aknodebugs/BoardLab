@@ -38,7 +38,7 @@ import { NotTaken } from '../assistant/together'
 import { DeskError } from '../net/liveView'
 
 type Msg = { id?: string | number; method?: string; params?: { name?: string; clientInfo?: { name?: string }; _meta?: { progressToken?: string | number } }; result?: unknown; error?: unknown }
-type FromWorker = { t: 'ready' } | { t: 'msg'; m: Msg } | { t: 'step'; text: string } | { t: 'board'; f: LiveFrame } | { t: 'saved'; file: string } | { t: 'stage'; n: number } | /** Frage an das Fenster (mitarbeit.ts) */ { t: 'desk'; q: number; op: Parameters<DeskCall>[0]; a: object; ms: number }
+type FromWorker = { t: 'ready' } | { t: 'msg'; m: Msg } | { t: 'step'; text: string } | { t: 'board'; f: LiveFrame; /** Zwischenstand der laufenden Rechnung im gemeinsamen Fenster */ base?: number } | { t: 'calm' } | { t: 'saved'; file: string } | { t: 'stage'; n: number } | /** Frage an das Fenster (mitarbeit.ts) */ { t: 'desk'; q: number; op: Parameters<DeskCall>[0]; a: object; ms: number }
 /** call = Werkzeugaufruf mit laufender Nummer: Über sie bricht der Haupt-Thread genau diesen ab */
 type ToWorker = Msg | { t: 'show' } | { t: 'call'; n: number; m: Msg } | { t: 'desk'; q: number; value?: unknown; error?: { kind: Away['kind']; message: string } }
 interface Job { roots: string[]; shared: Int32Array; id: string }
@@ -74,12 +74,12 @@ async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void):
   session.step = text => post({ t: 'step', text })
   // Zusehen im BoardLab-Fenster: Während eines Werkzeugs höchstens alle 300 ms ein Stand (große Platinen seltener, damit das
   // Mitschicken die Rechnung nicht bremst), nach jedem Werkzeug immer der letzte. Ohne Zuschauer kostet es nichts.
-  let shown: Board | null = null, due = 0
+  let shown: Board | null = null, due = 0, inRun = false
   const show = (b: Board | null, now: boolean) => {
     if (!b || b === shown || !Atomics.load(shared, WATCHED)) return
     const t = Date.now()
     if (!now && t < due) return
-    try { post({ t: 'board', f: { doc: session.docs, name: b.name, parts: b.footprints.length, text: saveProject(b) } }); shown = b } catch (e) { console.error('[BoardLab] Live-Ansicht:', e) }
+    try { post({ t: 'board', f: { doc: session.docs, name: b.name, parts: b.footprints.length, text: saveProject(b) }, ...(!now && inRun && team.on ? { base: team.version } : {}) }); shown = b } catch (e) { console.error('[BoardLab] Live-Ansicht:', e) }
     due = Date.now() + Math.max(300, 8 * (Date.now() - t))
   }
   // Stufe für die Leiste im Fenster: erst nach der Antwort und wenn kurz nichts mehr kommt. Dauert die Regelprüfung länger (große Platine), mit mehr Abstand.
@@ -113,7 +113,8 @@ async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void):
         const ready = () => { before = session.mark(); session.deadline = Math.max(session.deadline, Date.now() + 25_000); if (stopped(shared, n)) throw new Cancelled() }
         await team.before(name); ready()
         let out: Awaited<T>
-        try { out = await run() } catch (e) { if (!(e instanceof NoProject) || !await team.needed(name)) throw e; ready(); out = await run() }
+        const go = async () => { inRun = true; try { return await run() } finally { inRun = false } }
+        try { out = await go() } catch (e) { if (!(e instanceof NoProject) || !await team.needed(name)) throw e; ready(); out = await go() }
         // fertig geworden, aber nicht mehr gewollt: Der Stand bleibt, wie er war (Geschriebenes auf der Platte bleibt)
         if (stopped(shared, n) && session.board !== before.board) throw new Cancelled()
         return await team.after(name, changes, before.board, before.docs, out)
@@ -123,6 +124,7 @@ async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void):
         throw e
       } finally {
         session.cancelled = undefined; session.deadline = 0
+        if (team.on) post({ t: 'calm' })
         // vor der Antwort: Was Claude als erledigt gemeldet bekommt, übersteht jeden Absturz
         kept.save(name)
         if (rid !== undefined) calls.delete(rid)
@@ -211,7 +213,8 @@ function main() {
   const forms = new FormIds()
   const receive = (m: FromWorker) => {
     if (m.t === 'step') { step = m.text; live.tell({ step }); return }
-    if (m.t === 'board') { live.board({ ...m.f, doc: runs * 1e6 + m.f.doc }); return }
+    if (m.t === 'board') { live.board({ ...m.f, doc: runs * 1e6 + m.f.doc }, m.base); return }
+    if (m.t === 'calm') { live.calm(); return }
     if (m.t === 'stage') { live.tell({ stage: m.n }); return }
     if (m.t === 'desk') { askWindow(m); return }
     if (m.t === 'saved') { live.tell({ saved: m.file }); return }
@@ -275,7 +278,7 @@ function main() {
     w.on('error', e => { why = (e as NodeJS.ErrnoException).code === 'ERR_WORKER_OUT_OF_MEMORY' ? 'der Speicher reicht nicht' : (e as Error).message; console.error('[BoardLab] Arbeits-Thread:', e) })
     w.on('exit', code => {
       if (over) return
-      over = true
+      over = true; live.calm()
       // Antworten auf Formulare des alten Threads passen zu keiner Frage des neuen
       for (const x of forms.drop()) wire(JSON.stringify(x))
       if (!ready && !planned) { here(why || 'Ende mit Code ' + code); return }

@@ -1,6 +1,7 @@
 // Dateizugriff: in Electron über den Hauptprozess, im Browser über Datei-Dialog/Download.
 import type { UpdateSettings, UpdateStatus } from '../../update/types'
 import type { LiveMeta, LiveOrder } from '../../net/liveView'
+import type { PeekFrame } from './claudePeek'
 import type { DeskPut } from '../../net/gemeinsam'
 import { loadProject, saveProject } from '../../core/edit/project'
 import type { Board } from '../../core/model'
@@ -324,6 +325,8 @@ export interface ViewApi {
   list(): Promise<LiveMeta[]>; follow(id: number): Promise<void>; /** Stand ist gezeigt, der nächste darf kommen */ done(id: number): void
   send(id: number, o: LiveOrder): Promise<boolean>
   onList(cb: (l: LiveMeta[]) => void): () => void; onBoard(cb: (f: { id: number; doc: number; text: string }) => void): () => void
+  /** Zwischenstand der gemeinsamen Arbeit (claudePeek.ts); peeked = gezeichnet */
+  onPeek?(cb: (f: PeekFrame) => void): () => void; peeked?(): void
 }
 export const viewApi: ViewApi | null = api?.view ?? null
 
