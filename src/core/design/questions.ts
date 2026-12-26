@@ -562,15 +562,15 @@ export function wantsFromAnswers(answers: ReadonlyMap<string, string>): Want[] {
   return out
 }
 /** Was eine Antwort offenlässt (für die Abdeckung) */
-export function openFromAnswers(answers: ReadonlyMap<string, string>): { what: string; hand: string }[] {
-  const out: { what: string; hand: string }[] = []
+export function openFromAnswers(answers: ReadonlyMap<string, string>): { field: string; what: string; hand: string }[] {
+  const out: { field: string; what: string; hand: string }[] = []
   for (const [field, a] of answers) {
-    if (field.startsWith('exit.')) { const e = EXIT_OPEN.find(([re]) => re.test(low(a))); if (e) out.push({ what: e[1] === '$1' ? /, ohne (.+)$/i.exec(a)![1] : e[1], hand: e[2] }) }
+    if (field.startsWith('exit.')) { const e = EXIT_OPEN.find(([re]) => re.test(low(a))); if (e) out.push({ field, what: e[1] === '$1' ? /, ohne (.+)$/i.exec(a)![1] : e[1], hand: e[2] }) }
     const q = findQ(field)
     if (!q) continue
     const o = leavesOpen(a) && q.suggest !== undefined ? idea(q, '') : pick(q, a)
-    if (o?.open) out.push({ what: o.open, hand: o.hand ?? HAND_PART })
-    else if (!o && field !== 'board' && !/Current$/.test(field) && !leavesOpen(a)) out.push({ what: `Vorgabe „${a.slice(0, 80)}" (${q.question.replace(/\?$/, '')})`, hand: 'Von Hand prüfen und umsetzen; BoardLab wertet diese Angabe nicht aus.' })
+    if (o?.open) out.push({ field, what: o.open, hand: o.hand ?? HAND_PART })
+    else if (!o && field !== 'board' && !/Current$/.test(field) && !leavesOpen(a)) out.push({ field, what: `Vorgabe „${a.slice(0, 80)}" (${q.question.replace(/\?$/, '')})`, hand: 'Von Hand prüfen und umsetzen; BoardLab wertet diese Angabe nicht aus.' })
   }
   return out
 }

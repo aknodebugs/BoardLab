@@ -2,7 +2,7 @@
 import type { Board } from '../core/model'
 import { critique, type CritiqueItem } from '../core/quality/critique'
 import { LAYOUT_READY, PART_READY } from '../core/quality/limits'
-import type { ReleaseState } from '../core/quality/release'
+import type { OpenPoint, PointWay, ReleaseState } from '../core/quality/release'
 import { probeValue, stressSummary, type StressResult } from '../core/quality/stress'
 
 /** Hinweise: erst was sperrt, dann die stärksten Mängel des Layouts, dann der Rest – höchstens 8 */
@@ -36,7 +36,18 @@ function nextAfterRelease(s: ReleaseState): string {
   if (s.blockers.some(g => /Wunsch/.test(g.title))) return 'Anders gebaut als gewünscht (blockers): plan_design mit passenden answers, dann build_design. Nicht am Layout weiterarbeiten.'
   if (s.blockers.length || !s.layout.ok) return 'Noch nicht als fertig melden. critique_board nennt je Stelle den Aufruf, der sie behebt; danach erneut release_check.'
   const more = s.todo.filter(t => !/^(?:Auftrag nicht ganz|Annahme bestätigen)/.test(t)).length
-  return `Das Layout ist in Ordnung, offen bleibt open_points. ${more ? 'Was davon am Layout liegt, beheben (critique_board). ' : ''}Den Rest löst kein weiteres Nachbessern: dem Nutzer open_points, user_must_confirm und not_checked nennen, bei fehlenden Wünschen den Weg von Hand (design_status, not_implemented), und fragen, ob du es ergänzen sollst oder ob er es so will. Nicht „fertig" sagen; export_fab nur, wenn er die Dateien trotzdem möchte.`
+  return `Das Layout ist in Ordnung, offen bleibt open_points. ${more ? 'Was davon am Layout liegt, beheben (critique_board). ' : ''}Den Rest löst kein weiteres Nachbessern: dem Nutzer open_points, user_must_confirm und not_checked nennen, je Punkt den Weg aus how_to_close, bei fehlenden Wünschen den Weg von Hand (design_status, not_implemented), und fragen, ob du es ergänzen sollst oder ob er es so will. Nicht „fertig" sagen; export_fab nur, wenn er die Dateien trotzdem möchte.`
+}
+const WAYS: Record<PointWay, string> = {
+  bauen: 'an der Platine beheben: critique_board, auto_place, route_all; Teilenummern mit set_part_fields', annahmen: 'dem Nutzer zeigen; stimmt er zu: accept_warning keys ["annahmen"] mit reason',
+  wish: 'ergänzen, mit plan_design und answers neu bauen, oder der Nutzer will es so: accept_warning keys ["wish"] mit seiner Begründung', risk: 'lösen, oder der Nutzer nimmt es hin: accept_warning keys ["risk"] mit seiner Begründung',
+  warnung: 'ändern, oder einzeln freigeben: accept_warning list nennt den Schlüssel'
+}
+/** Je Weg die offenen Punkte, die er löst */
+export function waysOf(points: readonly OpenPoint[]): Partial<Record<PointWay, { how: string; points: string[] }>> {
+  const out: Partial<Record<PointWay, { how: string; points: string[] }>> = {}
+  for (const p of points) (out[p.way] ??= { how: WAYS[p.way], points: [] }).points.push(p.key.slice(0, 90))
+  return out
 }
 /** release_check: die feste Schlussprüfung */
 export function releaseView(s: ReleaseState) {
@@ -46,7 +57,7 @@ export function releaseView(s: ReleaseState) {
     blockers: s.blockers.map(g => `${g.title}: ${g.detail}`),
     layout: { score: s.layout.score, needed: LAYOUT_READY, part_minimum: PART_READY, ok: s.layout.ok, parts: Object.fromEntries(s.layout.parts.map(p => [p.label, p.score])) },
     ...(s.stress ? { stress_test: { summary: stressSummary(s.stress), fails: s.stress.probes.filter(p => p.state === 'hält nicht').map(p => `${p.title}${probeValue(p) ? ` (${probeValue(p)})` : ''}`) } } : {}),
-    order: s.order, open_points: s.todo, ...(s.todo.some(t => /^(?:Schwächer als gewünscht|Belastungsprobe, )/.test(t)) || s.risks.length ? { to_accept: 'Dem Nutzer nennen. Nimmt er es hin, mit seiner Begründung freigeben: accept_warning keys ["wish"] für „schwächer als gewünscht", keys ["risk"] für Gefahren und nicht bestandene Proben.' } : {}), user_must_confirm: s.confirm, not_checked: s.notChecked,
+    order: s.order, open_points: s.todo, ...(s.points.length ? { how_to_close: waysOf(s.points) } : {}), user_must_confirm: s.confirm, not_checked: s.notChecked,
     next: s.verdict === 'bestellfertig' ? 'user_must_confirm und not_checked dem Nutzer vollständig nennen; erst nach seiner Bestätigung export_fab.' : nextAfterRelease(s)
   }
 }

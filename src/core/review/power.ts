@@ -86,6 +86,13 @@ export function powerEntries(c: LimitCtx, root = galvanicGroups(c), regs = regLi
   }
   // Klemme ohne Masse neben einem Anschluss mit Masse am selben Netz: Lastklemme (Plus und geschalteter Ausgang)
   for (const e of out) if (e.role === 'ein' && e.kind !== 'usb' && !e.gndPins && out.some(o => o.f !== e.f && o.gndPins && root(o.net) === root(e.net))) e.role = 'aus'
+  // Speiseklemme für Fühler: Das Netz bekommt seinen Strom nur über eine Diode von einem Regler der Platine (Kathode zur Klemme) und versorgt auf der
+  // Platine selbst nichts. Dann ist die Klemme ein Abgang, an dem niemand einspeist. Hängt am Netz ein Verbraucher, bleibt sie eine Einspeisung.
+  for (const e of out) if (e.role === 'ein' && (e.kind === 'klemme' || e.kind === 'stecker')) {
+    const on = [...new Set(c.on(e.net).map(q => q.f))].filter(f => f !== e.f && !isConnector(f) && !isTvs(f) && !(/^C\d/.test(f.ref) && c.nets(f).some(c.gnd)))
+    const feeds = (f: Footprint) => isDiode(f) && c.nets(f).length === 2 && cathodeNet(c, f) === e.net && c.nets(f).some(n => n !== e.net && fed.has(root(n)))
+    if (on.length && on.every(feeds)) e.role = 'aus'
+  }
   // Mehrere Anschlüsse am selben Netz: nur der eindeutigste gilt als Einspeisung, die übrigen können Abgänge sein
   const rank: EntryKind[] = ['usb', 'buchse', 'batterie', 'stecker', 'klemme', 'leiste']
   for (const e of out) if (e.role === 'ein' && (e.kind === 'klemme' || e.kind === 'stecker') && !/IN|EIN|SUPPLY|PWR|POWER/i.test(e.f.value) && out.some(o => o !== e && o.f !== e.f && o.role === 'ein' && root(o.net) === root(e.net) && rank.indexOf(o.kind) < rank.indexOf(e.kind))) e.role = 'offen'

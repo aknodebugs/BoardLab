@@ -63,6 +63,17 @@ console.log('Nicht geprüft ist nicht in Ordnung')
   const leer = stressTest(schaltung([])); ok(!leer.probes.length && /nicht „in Ordnung"/.test(stressSummary(leer)), 'leere Platine: ausdrücklich kein „in Ordnung"')
 }
 
+console.log('Speiseklemme für Fühler')
+{
+  const TB = 'TerminalBlock_Phoenix:TerminalBlock_Phoenix_MKDS-1,5-2-5.08_1x02_P5.08mm_Horizontal', M = 'RF_Module:ESP32-WROOM-32E'
+  const base: P[] = [['U1', 'AMS1117-3.3', 'Package_TO_SOT_SMD:SOT-223-3_TabPin2', '1/GND:GND 2/VO:+3V3 3/VI:+5V'], ['U2', 'ESP32-WROOM-32E', M, '1/GND:GND 2/3V3:+3V3 3/EN:EN'], ['J1', 'Netzteil 5V', TB, '1:+5V 2:GND'], ['J4', 'Klemme', TB, '1:+3V0 2:GND'],
+    ['F1', 'PTC 0,1A/24V', 'Fuse:Fuse_1812_4532Metric', '1:+3V3 2:VOR'], ['D5', 'SS14', 'Diode_SMD:D_SMA', '1/K:+3V0 2/A:VOR']]
+  const last: P = ['U3', 'ESP32-WROOM-32E', M, '1/GND:GND 2/3V3:+3V0 3/EN:EN2'], pol = (x: P[], j = 'J4') => probe(schaltung([...base, ...x]), new RegExp(`vertauscht: ${j}`))
+  ok(!pol([]), 'Diode mit Kathode zur Klemme: Abgang, keine Verpolungsprobe')
+  ok(pol([last])?.state === 'hält nicht', 'hängt ein Verbraucher ungeschützt an der Klemme, bleibt die Meldung')
+  ok(pol([], 'J1')?.state === 'hält nicht', 'der echte Eingang daneben wird weiter geprüft')
+}
+
 console.log('Urteil und Bericht')
 {
   const b = PAARE[4][3], r = releaseState(b), g = releaseState(PAARE[4][2])
@@ -70,7 +81,7 @@ console.log('Urteil und Bericht')
   ok(!g.todo.some(t => /^Belastungsprobe/.test(t)) && g.notChecked.some(t => /^Belastungsprobe: \d+ von/.test(t)), 'offene Proben stehen unter „nicht geprüft", nicht als Mangel')
   const f = releaseState(PAARE[1][3]); ok(f.todo.some(t => /Kurzschluss an \+5V.*Fehlerfall, hinnehmen oder absichern/.test(t)) && f.verdict !== 'bestellfertig', 'Fehlerfall: Der Nutzer entscheidet, vorher nicht „bestellfertig"')
   // hingenommen oder an der Quelle freigegeben: gilt auch hier
-  ok(!releaseState(PAARE[1][3], { settled: stressTest(PAARE[1][3]).probes.filter(p => /^Kurzschluss an \+5V/.test(p.title)).map(p => `Belastungsprobe, ${p.title}`) }).todo.some(t => /Kurzschluss an \+5V/.test(t)), 'mit Begründung hingenommen: kein offener Punkt mehr')
+  ok(!releaseState({ ...PAARE[1][3], settled: stressTest(PAARE[1][3]).probes.filter(p => /^Kurzschluss an \+5V/.test(p.title)).map(p => ({ key: `Belastungsprobe, ${p.title}`, reason: 'Labor' })) }).todo.some(t => /Kurzschluss an \+5V/.test(t)), 'mit Begründung hingenommen: kein offener Punkt mehr')
   const bekannt = stressTest(auf('motor')).probes.filter(p => p.known && p.state === 'hält nicht'); ok(bekannt.length > 0 && bekannt.every(p => releaseState(auf('motor')).todo.filter(t => t.startsWith(`Belastungsprobe, ${p.title}`)).length <= 1) && releaseState(auf('motor')).verdict !== 'bestellfertig', 'was die Entwurfsprüfung nur als Warnung meldet, hält „bestellfertig" trotzdem auf, einmal genannt')
   const v = releaseView(r) as { stress_test?: { fails: string[] } }; ok(v.stress_test!.fails.length > 0, 'release_check nennt die gescheiterten Proben')
   const s = stressTest(b), t = stressView(s); ok(t.fails.length === s.failed && t.not_checked.length === s.open && t.holds.length === s.held && t.not_checked.every(p => p.missing), 'stress_test: jede Probe genau einmal')

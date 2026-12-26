@@ -5,8 +5,9 @@ import { useEffect, useRef, useState } from 'react'
 import type { Board } from '@core/model'
 import { orderCheck, type OrderExtra, type PartInfo } from '@core/export/order'
 import { critique, type CritiqueItem } from '@core/quality/critique'
+import { windowText } from '@core/quality/critiqueText'
 import { boardRelease, riskOpen, wishOpen } from '@core/quality/verdict'
-import type { ReleaseState } from '@core/quality/release'
+import type { OpenPoint, ReleaseState } from '@core/quality/release'
 
 /** Was die Bestellansicht zusätzlich weiß: Stückzahl, Bestand, geprüfte Dateien, nur blanke Platine */
 export interface OrderFacts { parts?: Record<string, PartInfo | null>; qty: number; files?: OrderExtra['files']; assembly?: boolean }
@@ -18,6 +19,8 @@ export interface VerdictView {
   wish: string[]
   /** Gefahren und nicht bestandene Proben, die sich mit Begründung hinnehmen lassen */
   risks: string[]
+  /** offene Punkte einzeln, jeder mit seinem Weg */
+  points: OpenPoint[]
   score: number | null; parts: { key: string; label: string; score: number | null; detail: string }[]; cappedBy?: string
   todo: string[]; confirm: string[]; notChecked: string[]
   items: CritiqueItem[]; rest: number
@@ -27,9 +30,9 @@ export function verdictView({ board, order: o, checks, current }: VerdictInput):
   const no = safeDrc(board).failed; if (no) throw new Error(no)
   const s = boardRelease(board, { qty: o.qty, order: orderCheck(board, o.parts, o.qty, { checks, current, files: o.files, assembly: o.assembly }) }), { items, rest } = critique(board, s)
   return {
-    verdict: s.verdict, text: s.text, task: s.task, blockers: s.blockers.map(g => ({ title: g.title, detail: g.detail })), wish: wishOpen(board), risks: riskOpen(board),
+    verdict: s.verdict, text: windowText(s.text), task: s.task, blockers: s.blockers.map(g => ({ title: g.title, detail: windowText(g.detail) })), wish: wishOpen(board, s.points).map(windowText), risks: riskOpen(s.points).map(windowText), points: s.points,
     score: s.layout.score, parts: s.layout.parts.map(p => ({ key: p.key, label: p.label, score: p.score, detail: p.detail })), ...(s.layout.cappedBy ? { cappedBy: s.layout.cappedBy } : {}),
-    todo: s.todo, confirm: s.confirm, notChecked: s.notChecked, items, rest
+    todo: s.todo.map(windowText), confirm: s.confirm.map(windowText), notChecked: s.notChecked.map(windowText), items, rest
   }
 }
 

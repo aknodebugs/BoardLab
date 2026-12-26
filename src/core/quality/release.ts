@@ -15,6 +15,9 @@ import { LAYOUT_POOR, LAYOUT_READY, PART_READY } from './limits'
 
 export type Verdict = 'bestellfertig' | 'fast fertig' | 'nicht fertig'
 export interface ReleaseTask { state: 'erfüllt' | 'offen' | 'unbekannt'; open: string[]; text: string }
+/** Wie ein offener Punkt verschwindet: an der Platine ändern, Annahmen bestätigen, als Abweichung vom Wunsch oder als Gefahr mit Begründung hinnehmen, Warnung einzeln freigeben */
+export type PointWay = 'bauen' | 'annahmen' | 'wish' | 'risk' | 'warnung'
+export interface OpenPoint { text: string; way: PointWay; /** darunter wird er hingenommen (Board.settled) */ key: string }
 export interface ReleaseState {
   verdict: Verdict
   /** das Urteil in einem Satz, mit dem wichtigsten Grund */
@@ -26,8 +29,8 @@ export interface ReleaseState {
   order: { level: OrderLevel; stops: string[] }
   /** keine Sperre, aber vor dem Bestellen zu erledigen */
   todo: string[]
-  /** davon Gefahren und bewusste Abweichungen, die eine Freigabe mit Begründung brauchen */
-  risks: string[]
+  /** dieselben Punkte einzeln, jeder mit seinem Weg */
+  points: OpenPoint[]
   /** kann nur ein Mensch bestätigen */
   confirm: string[]
   /** hier nicht geprüft – kein „in Ordnung" */
@@ -45,10 +48,10 @@ export interface ReleaseInput {
   layout?: LayoutQuality
   /** Auftragserfüllung; fehlt sie, gehört zur Platine kein Auftrag, gegen den sich prüfen ließe */
   task?: { complete: boolean; open: string[]; text: string }
+  /** Offenes aus dem Auftrag, das schon als Sperre dasteht: nicht zweimal aufführen */
+  covered?: string[]
   /** Gefahren und bewusste Abweichungen, die noch niemand mit Begründung hingenommen hat */
   risks?: string[]
-  /** hingenommene Punkte (Anfang des Textes) */
-  settled?: string[]
   /** Annahmen, die der Nutzer noch nicht bestätigt hat */
   assumptions?: string[]
 }
@@ -60,6 +63,11 @@ export const probeWaived = (board: Board, p: Pick<Probe, 'rule' | 'refs'>): bool
 /** So heißt eine Probe in den offenen Punkten; darunter wird sie auch hingenommen */
 export const stressLabel = (title: string): string => `Belastungsprobe, ${title}`
 
+/** Vergleichsname eines Punkts aus dem Auftrag: ohne Klammer und Weg von Hand, damit Sitzung und gespeichertes Projekt denselben meinen */
+export const pointKey = (t: string): string => t.replace(/^Nicht zugeordnet: /, '').replace(/^Schwächer als gewünscht, vom Nutzer so gewählt: /, '').replace(/(?:\s*\(|:\s).*$/, '').trim() || t
+/** Offenes aus dem Auftrag, das Schaden bedeuten kann: gehört zu den Gefahren, nicht zu den Geschmacksfragen */
+const HARM = /^(?:Tiefentladung|Kurzschlussschutz|Betrieb im Fahrzeug|Nachweis|Schutz gegen|Verpol|Eingangsschutz)|sicherung|(?<!\d)(?:1\d\d|2\d\d|400)\s*V(?![a-zäöü])/i
+
 export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const score = scoreDesign(board, { qty: o.qty, switchLoss: o.switchLoss, flows: o.flows, order: o.order }), q = o.layout ?? layoutQuality(board, { emc: score.emc ?? null }), order = score.order
   const task: ReleaseTask = !o.task ? { state: 'unbekannt', open: [], text: 'Kein Auftrag hinterlegt – ob alles Gewünschte auf der Platine ist, ist nicht geprüft.' } : { state: o.task.complete ? 'erfüllt' : 'offen', open: o.task.open, text: o.task.text }
@@ -69,24 +77,30 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const wrong = designReview(board).filter(f => f.severity === 'error' && f.rule !== 'pinout')
   if (wrong.length && !blockers.some(g => g.title === 'Bestellampel ohne Sperre')) blockers.push({ ok: false, title: 'Schaltung ohne Fehler', detail: wrong.slice(0, 3).map(f => withRefs(f.title, f.refs).slice(0, -1)).join(', ') })
   // Belastungsprobe: Was im normalen Betrieb nicht hält, ist vor dem Bestellen zu lösen; Fehlerfälle entscheidet der Nutzer. Eine nicht bestandene Probe hält „bestellfertig" auf, bis sie gelöst oder mit Begründung hingenommen ist
+  const gone = (key: string) => !!board.settled?.some(x => x.key === key)
   let stress: StressResult | undefined; try { stress = stressTest(board) } catch { stress = undefined }
-  const broken = (stress?.probes ?? []).filter(p => p.state === 'hält nicht' && !o.settled?.includes(stressLabel(p.title)) && !probeWaived(board, p)
+  const broken = (stress?.probes ?? []).filter(p => p.state === 'hält nicht' && !gone(stressLabel(p.title)) && !probeWaived(board, p)
     // Schaltungsfehler sperren schon; dieselbe Stelle nicht zweimal nennen
     && !(p.rule && wrong.some(f => f.rule === p.rule && f.refs?.some(r => p.refs.includes(r)))))
   const low = q.parts.filter(p => p.score !== null && p.score < PART_READY), layoutOk = q.score !== null && q.score >= LAYOUT_READY && !low.length
   const stops = order.items.filter(i => i.level === 'stop' && !IN_GATES.has(i.area ?? '')).map(i => i.title)
-  const todo = [
-    ...(task.state === 'offen' ? [`Auftrag nicht ganz umgesetzt: ${task.open.join(', ')}`] : []),
-    ...(o.assumptions ?? []).map(a => `Annahme bestätigen lassen: ${a}`),
-    ...(q.score === null ? ['Layout nicht bewertbar – zu wenig verlegt oder zu messen'] : q.score < LAYOUT_READY ? [`Layoutnote ${q.score}, nötig ${LAYOUT_READY}`] : []),
-    ...low.map(p => `${p.label} zu schlecht (${p.score} von 100, mindestens ${PART_READY}): ${p.detail}`),
-    ...score.reservations,
-    ...(o.risks ?? []),
-    ...broken.map(p => `${stressLabel(p.title)}${p.fault ? ' (Fehlerfall, hinnehmen oder absichern)' : ''}: ${p.how.replace(/\.$/, '')}`),
-    ...(stress?.probes ?? []).filter(p => p.tight).map(p => `Belastungsprobe, ${p.title} knapp an der Grenze, am Muster messen: ${p.how.replace(/\.$/, '')}`),
-    ...stops.map(t => `Bestellung: ${t}`),
-    ...unchecked.map(g => `${g.title}: ${g.detail}`)
-  ]
+  const pt = (way: PointWay) => (text: string): OpenPoint => ({ text, way, key: text }), dot = (t: string) => t.replace(/\.$/, '')
+  // Vorbehalte der Bewertung: Überlappung und Verbindung sind Warnungen mit eigener Freigabe. Eine zu schmale Bahn ist mit dem vollen Netzstrom
+  // gerechnet und kann an Abzweigen in Ordnung sein, eine ausgefallene Rechnung lässt sich nicht bauen: beides entscheidet der Nutzer
+  const points: OpenPoint[] = [
+    ...(o.assumptions ?? []).map(a => ({ text: `Annahme bestätigen lassen: ${a}`, way: 'annahmen' as const, key: a })),
+    ...[...(q.score === null ? ['Layout nicht bewertbar – zu wenig verlegt oder zu messen'] : q.score < LAYOUT_READY ? [`Layoutnote ${q.score}, nötig ${LAYOUT_READY}`] : []),
+      ...low.map(p => `${p.label} zu schlecht (${p.score} von 100, mindestens ${PART_READY}): ${p.detail}`)].map(pt('bauen')),
+    ...score.reservations.map(t => pt(/accept_warning/.test(t) ? 'warnung' : 'risk')(t)),
+    ...(o.risks ?? []).map(t => /^Schwächer als gewünscht/.test(t) ? { text: t, way: 'wish' as const, key: t.replace(/^Schwächer als gewünscht, vom Nutzer so gewählt: /, '') } : pt('risk')(t)),
+    ...broken.map(p => ({ text: `${stressLabel(p.title)}${p.fault ? ' (Fehlerfall, hinnehmen oder absichern)' : ''}: ${dot(p.how)}`, way: 'risk' as const, key: stressLabel(p.title) })),
+    ...(stress?.probes ?? []).filter(p => p.tight).map(p => ({ text: `${stressLabel(p.title)} knapp an der Grenze, am Muster messen: ${dot(p.how)}`, way: 'risk' as const, key: `${stressLabel(p.title)} knapp an der Grenze` })),
+    ...stops.map(t => pt('bauen')(`Bestellung: ${t}`)),
+    ...unchecked.map(g => ({ text: `${g.title}: ${g.detail}`, way: 'risk' as const, key: `${g.title}: nicht geprüft` }))
+  ].filter(p => p.way === 'bauen' || p.way === 'annahmen' || !gone(p.key))
+  const rest = task.open.filter(t => !o.covered?.includes(t))
+  const todo = [...(task.state === 'offen' && rest.length ? [`Auftrag nicht ganz umgesetzt: ${rest.join(', ')}`] : []), ...points.map(p => p.text)]
+  if (task.state === 'offen') points.unshift(...rest.map(t => ({ text: t, way: HARM.test(pointKey(t)) ? 'risk' as const : 'wish' as const, key: pointKey(t) })))
   const verdict: Verdict = blockers.length || q.score === null || q.score < LAYOUT_POOR ? 'nicht fertig' : todo.length ? 'fast fertig' : 'bestellfertig'
   // Lage und Drehung kennt nur die Vorschau des Fertigers, Belegungen nur das Datenblatt
   const rot = order.items.find(i => i.id === 'rotation-check'), models = board.footprints.filter(f => /^(U|Q|J)\d/i.test(f.ref) && !f.dnp).length
@@ -97,12 +111,15 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
     ...(!o.risks?.some(r => /^Not-Aus/.test(r)) && board.nets.some(n => /^\/?ESTOP_OK$/.test(n)) ? ['Not-Aus: keine zertifizierte Sicherheitsfunktion; bei Verletzungsgefahr gehört ein Sicherheitsrelais in die Versorgung der Antriebe', 'Not-Aus: Nach dem Entriegeln läuft der Antrieb sofort weiter, wenn die Firmware ihn nicht abgemeldet hat – Neustart nur auf neuen Startbefehl'] : []),
     ...(board.footprints.some(f => /Pololu_Breakout/.test(f.lib + (f.props.FootprintId ?? ''))) ? ['Treibermodul: Beschriftung EN, GND und VMOT der Platine mit dem Aufdruck des Moduls vergleichen, erst dann stecken; Motorstrom am Modul einstellen'] : []),
     'Größe, Befestigung und Steckerlage mit dem Gehäuse vergleichen',
-    ...(board.waivers?.length ? [`${board.waivers.length} freigegebene Warnungen noch einmal ansehen`] : [])
+    ...(board.waivers?.length ? [`${board.waivers.length} freigegebene Warnungen noch einmal ansehen`] : []),
+    ...(board.settled?.length ? [`${board.settled.length} hingenommene Punkte noch einmal ansehen: ${board.settled.map(x => pointKey(x.key)).slice(0, 6).join(', ')}${board.settled.length > 6 ? ' …' : ''}`] : [])
   ]
   const notChecked = [
     ...(task.state === 'unbekannt' ? ['Auftrag'] : []), ...q.notJudged,
     ...score.coverage.open.map(x => `${x}: nicht oder nur teilweise geprüft`),
     ...order.areas.filter(a => a.state === 'unknown').map(a => `${a.label}: ${a.text}`),
+    // hingenommen heißt nicht geprüft
+    ...unchecked.filter(g => gone(`${g.title}: nicht geprüft`)).map(g => `${g.title}: ${g.detail}`), ...score.reservations.filter(t => /Rechnung ausgefallen/.test(t) && gone(t)),
     ...(!stress ? ['Belastungsprobe: Rechnung ausgefallen'] : !stress.probes.length ? [stressSummary(stress)] : stress.open ? [`Belastungsprobe: ${stress.open} von ${stress.probes.length} Proben, weil Angaben fehlen (stress_test nennt sie)`] : []),
     'Funktion der fertigen Platine (Firmware, Funkreichweite, EMV-Messung)'
   ]
@@ -110,6 +127,6 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const why = blockers.length ? blockers[0].title === MAIN_GATE ? `auf der Platine fehlt: ${blockers[0].detail}` : `${blockers[0].title}: ${blockers[0].detail}` : todo[0], more = blockers.length ? blockers.length - 1 + todo.length : todo.length - 1
   return {
     verdict, text: `${head}${why ? ` – ${why}${more > 0 ? ` (und ${more} ${more === 1 ? 'weiterer Punkt' : 'weitere Punkte'})` : ''}` : ''}.`.replace(/\.\.$/, '.'),
-    task, blockers, layout: { ...q, ok: layoutOk }, order: { level: order.level, stops }, todo, risks: o.risks ?? [], confirm, notChecked: [...new Set(notChecked)], stress, score
+    task, blockers, layout: { ...q, ok: layoutOk }, order: { level: order.level, stops }, todo, points, confirm, notChecked: [...new Set(notChecked)], stress, score
   }
 }

@@ -273,7 +273,7 @@ export interface FullCoverage extends Coverage {
   /** offene Punkte mit dem Weg von Hand */
   by_hand: { what: string; how: string }[]
 }
-export function fullCoverage(req: Requirements, plan: DesignPlan, dropped: string[] = [], answers: ReadonlyMap<string, string> = new Map(), board?: Board, /** Wunschmaß behalten, aber die Bauteile passen nicht: Begründung */ tight = ''): FullCoverage {
+export function fullCoverage(req: Requirements, plan: DesignPlan, dropped: string[] = [], answers: ReadonlyMap<string, string> = new Map(), board?: Board, /** Wunschmaß behalten, aber die Bauteile passen nicht: Begründung */ tight = '', /** Felder in answers, die BoardLab angenommen hat, ohne zu fragen */ guess: readonly string[] = []): FullCoverage {
   const base = coverage(req, plan.blocks.map(b => b.block.id), dropped), items = wishItems(req.summary, req, plan, answers, board)
   const done = [...base.done], open = [...base.open], assumed: string[] = []
   const hand: { what: string; how: string }[] = base.open.map(o => { const what = o.replace(/\s*\(.*$/, ''); return { what, how: /^Mikrocontroller/.test(what) ? 'Mit new_project beginnen und den Controller aus der vollen Bibliothek mit schematic_apply setzen (Beschaltung nach Datenblatt).' : /^Sensor/.test(what) ? 'place_block "i2c" für ein Fühlermodul oder suggest_design mit pick ["i2c"].' : handFor(what) } })
@@ -290,7 +290,7 @@ export function fullCoverage(req: Requirements, plan: DesignPlan, dropped: strin
   for (const n of notes.settled) if (n.as === 'geht_nicht') { open.push(`„${n.quote}" (geht nicht: ${n.reason})`); hand.push({ what: `„${n.quote}"`, how: `Laut Zuordnung nicht möglich: ${n.reason}` }) }
     else assumed.push(`„${n.quote}" (${n.as === 'unwichtig' ? 'ohne Bedeutung für die Platine' : `durch ${plan.blocks.find(b => b.block.id === n.block || b.block.title === n.block)!.block.title}`}: ${n.reason})`)
   for (const u of notes.open) { open.push(`Nicht zugeordnet: „${u.quote}"${u.rejected ? ` (Zuordnung abgelehnt: ${u.rejected})` : u.needs ? ` (nötig: ${u.needs})` : ''}`); hand.push({ what: `„${u.quote}"`, how: u.needs ? `Nötig: ${u.needs}. Mit plan_design und passenden requirements ergänzen, sonst über wish_notes zuordnen.` : 'Den Nutzer fragen, ob das auf die Platine gehört, dann über wish_notes zuordnen.' }) }
-  for (const o of openFromAnswers(answers)) if (!open.some(x => x.startsWith(o.what) || o.what.startsWith(x.replace(/\s*\(.*$/, '')))) { open.push(`${o.what} (laut Antwort gewünscht, nicht automatisch gebaut)`); hand.push({ what: o.what, how: o.hand }) }
+  for (const o of openFromAnswers(answers)) if (!open.some(x => x.startsWith(o.what) || o.what.startsWith(x.replace(/\s*\(.*$/, '')))) { open.push(`${o.what} (${guess.includes(o.field) ? 'von BoardLab angenommen, nicht nachgefragt' : 'laut Antwort gewünscht'}; nicht automatisch gebaut)`); hand.push({ what: o.what, how: o.hand }) }
   // Antworten, die ein Relais verlangen: Ein Lastausgang schaltet nur Spannung, ein potentialfreier Kontakt ist er nicht
   const relay = wantsFromAnswers(answers).find(w => w.key === 'relay'), relays = relay ? board ? builtFacts(board).relay : relayPlanned(plan.blocks) : 0
   if (relay && relays < relay.n!) {
