@@ -117,9 +117,13 @@ const MODELS: [string, string][] = [['', 'Claude · Standard'], ['sonnet', 'Clau
 const isLocal = (m: string) => m.startsWith('local:')
 const gb = (b?: number) => b ? ` · ${(b / 1e9).toFixed(1).replace('.', ',')} GB` : ''
 
-export interface AssistantHandle { ask: (text: string) => void }
+export interface AssistantHandle {
+  ask: (text: string) => void
+  /** Auftrag vom Startfeld: 'chat' = ans Modell geschickt, 'entwurf' = steht in „Neue Platine entwerfen", '' = nichts davon, der Text bleibt beim Absender */
+  build: (text: string) => Promise<'chat' | 'entwurf' | ''>
+}
 
-export function AssistantPanel({ context, big, setBig, handle }: { context: string; big: boolean; setBig: (b: boolean) => void; handle?: (h: AssistantHandle) => void }) {
+export function AssistantPanel({ context, big, setBig, handle, onBuilt }: { /** Entwurfsfenster nach einem fertigen Entwurf geschlossen */ onBuilt?: () => void; context: string; big: boolean; setBig: (b: boolean) => void; handle?: (h: AssistantHandle) => void }) {
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [busy, setBusy] = useState(false)
   const [text, setText] = useState('')
@@ -145,6 +149,8 @@ export function AssistantPanel({ context, big, setBig, handle }: { context: stri
   // Wissensbasis: Dialog, laufendes Anlernen, Lernstand je Modell
   const [wissenOpen, setWissenOpen] = useState(false)
   const [entwurfOpen, setEntwurfOpen] = useState(false)
+  /** Auftrag vom Startfeld für das Entwurfsfenster */
+  const [entwurfText, setEntwurfText] = useState('')
   const [entwurfRun, setEntwurfRun] = useState<EntwurfProgress | null>(null)
   // fertiger Entwurf: Änderungswünsche im Chat lassen sich in ihn einarbeiten (statt nur beantworten)
   const [entwurfDone, setEntwurfDone] = useState(false)
@@ -241,7 +247,15 @@ export function AssistantPanel({ context, big, setBig, handle }: { context: stri
     try { ok = await chatApi.send(context ? `(Stand in der App: ${context})\n\n${t}` : t, session.current || undefined, model || undefined) } catch (e) { why = ' ' + errText(e) }
     if (!ok) { setBusy(false); setMsgs(m => [...m, { role: 'note', error: true, parts: [{ k: 'text', text: (isLocal(model) ? 'Das lokale Modell ließ sich nicht ansprechen – läuft der Server noch?' : 'Claude Code ließ sich nicht starten.') + why }] }]) }
   }), [busy, status, check, context, model, entwurfDone, hush, once])
-  useEffect(() => { handle?.({ ask: t => { void send(t) } }) }, [handle, send])
+  const able = async () => { if (isLocal(model)) return !!localPick; const s = status?.loggedIn ? status : await check(); return !!s?.found && !!s.loggedIn && !!s.subscription }
+  const toDesign = (t: string) => { setEntwurfText(t); setEntwurfOpen(true) }
+  useEffect(() => {
+    handle?.({
+      // Lässt sich nicht senden (keine Anmeldung, kein Modell, eine Antwort läuft noch): Der Text bleibt im Eingabefeld stehen
+      ask: t => { if (busy) setText(t); else void able().then(ok => { if (ok) void send(t); else setText(t) }) },
+      build: async t => { if (busy) { setText(t); return 'chat' } if (await able()) { void send(t); return 'chat' } if (!chatApi?.entwurfStart) { setText(t); return 'chat' } toDesign(t); return 'entwurf' }
+    })
+  }) // jede Zeichnung neu: able und send kennen sonst eine alte Anmeldung
   const entwurfChoice = mode === 'local' ? (localPick ? localModel : '') : (claudeReady ? 'claude' : '')
   const revise = (t: string) => once.run(async () => {
     setOffer(null)
@@ -375,7 +389,7 @@ export function AssistantPanel({ context, big, setBig, handle }: { context: stri
           {busy ? <button onClick={() => void chatApi?.stop()}>Anhalten</button> : <button className="primary" disabled={!ready || !text.trim()} onClick={() => void send(text)}>Senden</button>}
         </div>
       </div>
-      {entwurfOpen && <EntwurfDialog choice={entwurfChoice} onClose={() => setEntwurfOpen(false)} />}
+      {entwurfOpen && <EntwurfDialog choice={entwurfChoice} wish={entwurfText} onClose={built => { setEntwurfOpen(false); setEntwurfText(''); if (built) onBuilt?.() }} />}
       {wissenOpen && <WissenDialog choice={localPick ? localModel : ''} onClose={() => { setWissenOpen(false); chatApi?.wissenState().then(setWissen).catch(() => {}) }} />}
       {tuneOpen && <TuneDialog choice={tuneOpen} onClose={() => { setTuneOpen(''); chatApi?.tuneState().then(s => setTuned(s.saved)).catch(() => {}) }} />}
       {setupOpen && <LocalSetupDialog onClose={() => setSetupOpen(false)} onReady={m => { void check().then(s => { setMode('local'); setModel(setupChoice(m, s?.local)) }) }} />}
