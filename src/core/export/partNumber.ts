@@ -63,6 +63,8 @@ function fuseOf(mpn: string): { amps: number; volts?: number; body: RegExp } | u
 function sameType(value: string, mpn: string): boolean | undefined {
   // Gurt- und Lieferkürzel (Diodes „-7“, Vishay „-GE3“, Lite-On „-TA1-C“, ProTek „-LF-T7“) sind keine Ausführung; „_C15127“ hängt EasyEDA an den Wert
   value = value.replace(/_C\d+$/i, '')
+  // Wer die Herstellernummer vollständig samt Gurtkürzel einträgt, nennt dasselbe Teil
+  if (bare(value) === bare(mpn.replace(/\(.*$|,.*$/, ''))) return true
   const have = bare(mpn.replace(/\(.*$|,.*$/, '').replace(/(?:-(?:7|13)(?:-F)?|[-_]GE3|-TA1(?:-C)?|-LF(?:-T7)?)$/, '')).replace(/^SN(?=74)/, ''), fits = (w: string) => w === have || w.length >= 4 && have.startsWith(w) && !(/\d$/.test(w) && /^\d/.test(have.slice(w.length)))
   const whole = bare(value).replace(/^SN(?=74)/, ''), [first, ...rest] = value.trim().split(/[\s/,(]+/), word = bare(first).replace(/^SN(?=74)/, '')
   // Fehlt im Wert ein Teil mit Ziffern (G5V-1 ohne Spulenspannung, AMS1117 ohne Ausgangsspannung), ist die Ausführung offen

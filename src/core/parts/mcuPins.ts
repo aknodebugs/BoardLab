@@ -31,7 +31,7 @@ export interface McuSpec {
   pullups?: { pin: RegExp; name: string; ohm: number; why: string; src: PinSource }[]
   supply: SupplyPin[]
   core?: CorePin[]
-  crystal?: { pin: RegExp; mhz: number; load?: string; src: PinSource }
+  crystal?: { pin: RegExp; mhz: number; /** erlaubter Bereich, wenn der Chip nicht auf eine Frequenz festgelegt ist */ range?: [number, number]; load?: string; src: PinSource }
   prog: { name: string; pins: RegExp[]; src: PinSource }
   /** Höchste Spannung der Versorgung (Absolute Maximum) */
   vddMax?: { v: number; src: PinSource }
@@ -96,6 +96,7 @@ export const MCU_SPECS: McuSpec[] = [
     start: [{ pin: /^BOOT0$/, name: 'BOOT0', need: 'low', why: BOOT_WHY, openBad: true, src: AN2586('Kap. „Boot configuration", Tab. „Boot modes"') }],
     reset: nrst(AN2586('Kap. „Power supplies", Bild 5, und Datenblatt STM32F103 „NRST pin characteristics"')),
     supply: [vdd(AN2586('Kap. „Power supply schemes"'), 4.7e-6), vdda(AN2586('Kap. „Power supply schemes"'), 1e-6), vbat(AN2586('Kap. „Power supply schemes"'))],
+    crystal: { pin: /^(OSC_?(IN|OUT)|PD0|PD1)$/, mhz: 8, range: [4, 16], src: { ...DS103('Tab. 22 „HSE 4-16 MHz oscillator characteristics"'), checked: '2026-12-26' } },
     prog: { name: 'SWD (PA13 SWDIO, PA14 SWCLK)', pins: SWD, src: AN2586('Kap. „Debug management"') },
     vddMax: { v: 4, src: DS103('Tab. 6 „Voltage characteristics"') }, io: io4(DS103('Tab. 6 „Voltage characteristics"')),
     pkgs: [

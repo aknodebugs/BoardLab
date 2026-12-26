@@ -21,12 +21,12 @@ export interface ValueCtx {
   open: { what: string; why: string; ref: string }[]
   isEsd(f: Footprint): boolean
 }
-const TAG = '2026-12-26', les = (doc: string, place: string) => gelesen(doc, place, TAG)
-const de = (v: number, d = 1) => (+v.toFixed(d)).toString().replace('.', ',')
+export const TAG = '2026-12-26', les = (doc: string, place: string) => gelesen(doc, place, TAG)
+export const de = (v: number, d = 1) => (+v.toFixed(d)).toString().replace('.', ',')
 /** Kondensatorwert mit pF: Ein verwechselter Vorsatz soll im Text so dastehen, wie er im Wert steht */
-const cap = (v: number) => v < 0.9995e-9 ? `${de(v * 1e12, 1)} pF` : show(v, 'F')
-const hertz = (v: number) => v >= 1e7 ? `${de(v / 1e6, 0)} MHz` : `${de(v / 1e3, 0)} kHz`
-const par = (l: number[]) => 1 / l.reduce((s, r) => s + 1 / Math.max(r, 1e-3), 0)
+export const cap = (v: number) => v < 0.9995e-9 ? `${de(v * 1e12, 1)} pF` : show(v, 'F')
+export const hertz = (v: number) => v >= 1e7 ? `${de(v / 1e6, 0)} MHz` : `${de(v / 1e3, 0)} kHz`
+export const par = (l: number[]) => 1 / l.reduce((s, r) => s + 1 / Math.max(r, 1e-3), 0)
 
 // ---------------------------------------------------------------- Tabellen
 const BQ = 'TI BQ2407x (SLUS810N)', T54 = 'TI TPS54360B (SNVSB93)', T63 = 'TI TPS63000/1/2 (SLVS520C)', AP = 'Diodes AP63200/1/3/5 (DS41326 Rev. 3)'
@@ -84,11 +84,12 @@ const DECAP_MIN = 1e-8
  *  wirkt er für schnelle Stromspitzen wie nicht vorhanden. Feiner bewertet das die Layoutnote */
 const DECAP_FAR = 10
 const DECAP_SRC = 'Datenblätter der Bausteine: 100 nF dicht an jedem Versorgungspin (z. B. TI SN65HVD230, SLOS346O, „Power Supply Recommendations", nachgelesen 2026-12-26); 10 mm als Grenze sind ein Richtwert'
+const READY = /PICO|DEV-?KIT|NODE-?MCU|XIAO|FEATHER|ARDUINO|\bNANO\b|BLUE-?PILL|WEMOS|LOLIN|TEENSY|M5STAMP|BREAKOUT|POLOLU/i
 /** Schwächer als dieser Anteil der größten Ausgangsleistung schwankt der Drosselstrom so wenig, dass die Regelung kein Signal mehr hat (Richtwert) */
 const RIPPLE_MIN = 0.01
 
-export function valueRules(x: ValueCtx): void {
-  const { limits: c, add, open, isEsd } = x, board: Board = c.board
+/** Handgriffe auf der Platine, die alle Wertregeln teilen */
+export function tools(c: LimitCtx) {
   const text = (f: Footprint) => `${f.value} ${f.props.LibRef ?? ''} ${mpnOf(f.props)}`.toUpperCase(), typed = (f: Footprint) => f.value.toUpperCase().replace(/\s/g, '')
   const role = (f: Footprint, p: Pad) => c.roles(f).get(p.num) ?? '', padOf = (f: Footprint, re: RegExp) => f.pads.find(p => isPin(p) && re.test(role(f, p)))
   const isR = (f: Footprint) => /^(R|RN)$/.test(prefix(f)) && c.nets(f).length === 2, isC = (f: Footprint) => /^(C|CE|EC|TC|CP)$/.test(prefix(f)) && c.nets(f).length === 2
@@ -105,17 +106,27 @@ export function valueRules(x: ValueCtx): void {
   const rail = (n: number) => { const v = c.v(n); return v !== undefined && v > 0 && !divider(n) && !c.sw(n) ? v : undefined }
   const nominal = (n: number) => c.volts.get(n)?.nom
   const names = (l: Footprint[]) => l.map(f => f.ref).join(' ∥ ')
+  return { text, typed, role, padOf, isR, isC, isConn, isQ, at, resAt, capsAt, reach, low, divider, rail, nominal, names }
+}
+
+export function valueRules(x: ValueCtx): void {
+  const { limits: c, add, open, isEsd } = x, board: Board = c.board, { text, typed, role, padOf, isR, isC, isConn, isQ, at, resAt, capsAt, reach, low, rail, nominal, names } = tools(c)
   const chips = c.parts.filter(f => c.isIC(f) || c.pk(f).kind === 'module'), regs = c.parts.filter(c.isIC).flatMap(f => { const g = regulatorNets(board, f, c.gnd, c.roles(f)); return g ? [{ f, g }] : [] })
   const negative = [...c.volts].some(([n, v]) => v.v < 0 && c.on(n).length > 1)
 
   // ---------------------------------------------------------------- Kanalart
   for (const f of c.parts) {
     if (!isFet(c, f)) continue
-    const q = fetNets(c, f), ch = fetChannel(c, f); if (!q.g || !q.d || !q.s || !ch || q.d === q.s) continue
+    const q = fetNets(c, f), ch = fetChannel(c, f); if (!q.g || !q.d || !q.s || q.d === q.s) continue
     const { g, d, s } = q as { g: number; d: number; s: number }, name = f.value || f.ref, sure = q.sure && !!c.data(f)?.channel, rs = resAt(g).filter(r => r.to !== s && r.to !== d)
     const nets = [g, ...rs.filter(r => !c.gnd(r.to) && c.v(r.to) === undefined && (r.ohm ?? 1e9) <= 1e5).map(r => r.to)], act = nets.flatMap(n => at(n)).filter(o => o !== f && (c.isIC(o) && !isEsd(o) || isQ(o) || isConn(o) || /^(SW|S|BTN|K|RL|JP|SJ|OK)$/.test(prefix(o))))
     const down = c.gnd(g) || rs.some(r => c.gnd(r.to)), up = rail(g) !== undefined || rs.some(r => rail(r.to) !== undefined), src = `Kanalart: Bauteildatenbank ${c.data(f)?.mpn ?? name}${c.data(f)?.src ? ` (${c.data(f)!.src})` : ''}; die Body-Diode leitet beim P-Kanal-MOSFET von Drain nach Source, beim N-Kanal von Source nach Drain`
     const bad = (want: 'N' | 'P', why: string, more: Footprint[] = []) => add(sure ? 'error' : 'warn', 'fet-channel', `${f.ref} (${name}): ${ch}-Kanal, hier gehört ein ${want}-Kanal hin`, `${why} Einen ${want}-Kanal-MOSFET mit gleicher Anschlussfolge einsetzen.`, src, [f.ref, ...more.map(o => o.ref)], f.at)
+    if (!ch) {
+      // Verpolschutz: Gate fest an Masse, Drain und Source an Plus. Ob das geht, hängt allein an der Kanalart
+      if (down && !up && !act.length && !low(s) && !low(d) && !negative && (rail(s) !== undefined || rail(d) !== undefined)) add('warn', 'fet-channel', `${f.ref} (${name}): Kanalart nicht bekannt, als Verpolschutz gehört hier ein P-Kanal hin`, `Das Gate (${c.name(g)}) liegt fest an Masse, ${c.name(s)} und ${c.name(d)} liegen an Plus. Mit einem N-Kanal bliebe nur die Body-Diode: Die Schaltung bekäme zu wenig Spannung, und der Transistor würde heiß. Kanalart im Datenblatt von ${name} nachsehen; passt sie, den Punkt mit Begründung freigeben.`, 'Beschaltung der Platine; der Typ steht nicht in der Bauteildatenbank', [f.ref], f.at)
+      continue
+    }
     // Schutzbaustein der Zelle: Seine Ausgänge schalten mit High ein
     const guard = act.map(o => ({ o, k: CELL_GUARD.find(([re]) => re.test(text(o))) })).find(({ o, k }) => k && o.pads.some(p => nets.includes(p.net) && k[1].test(role(o, p))))
     if (guard) { if (ch === 'P') bad('N', `${guard.o.ref} (${guard.o.value}) schaltet mit High am Gate (${c.name(g)}) ein. Ein P-Kanal sperrt dabei und leitet, wenn der Schutz auslöst: Der Zellenschutz wirkt genau umgekehrt.`, [guard.o]); continue }
@@ -167,6 +178,12 @@ export function valueRules(x: ValueCtx): void {
       else if (l.length) {
         const r = par(l.map(q => q.ohm!)); fsw = 92417e3 / (r / 1e3) ** 0.991
         if (fsw < 95e3 || fsw > 2625e3) { add('warn', 'reg-frequency', `${names(l.map(q => q.f))}: ${show(r, 'Ω')} an RT von ${f.ref} ergeben ${hertz(fsw)}, erlaubt sind 100 kHz bis 2500 kHz`, `${f.value} rechnet die Schaltfrequenz aus diesem Widerstand. Passend sind etwa 38 kΩ (2500 kHz) bis 980 kΩ (100 kHz), 200 kΩ ergeben 500 kHz. Drossel und Kompensation müssen zur Frequenz passen.`, src, [...l.map(q => q.f.ref), f.ref], l[0].f.at); fsw = undefined }
+      }
+      // Kürzeste Einschaltzeit: Darunter lässt der Regler Takte aus
+      const vf = SCHOTTKY.test(g.sw ? at(g.sw).filter(q => /^(D|CR)$/.test(prefix(q))).map(c.text).join(' ') : '') ? 0.5 : 0.7
+      if (fsw && l.length && vi && vo && vi > vo) {
+        const on = (vo + vf) / (vi + vf) / fsw, top = (vo + vf) / (vi + vf) / 135e-9
+        if (on < 135e-9 * 0.95) add('warn', 'reg-ontime', `${names(l.map(q => q.f))}: ${show(par(l.map(q => q.ohm!)), 'Ω')} an RT von ${f.ref} ergeben ${hertz(fsw)}; der Regler müsste ${de(on * 1e9, 0)} ns einschalten, er kann üblicherweise 135 ns`, `Von ${show(vi, 'V')} auf ${show(vo, 'V')} ist der Transistor nur ${de((vo + vf) / (vi + vf) * 100, 0)} % der Zeit an. Ist das kürzer als die kleinste Einschaltzeit, lässt ${f.value} Takte aus: Die Ausgangsspannung wird unruhig, bei Kurzschluss greift die Strombegrenzung schlechter. Bei dieser Eingangsspannung gehen höchstens ${hertz(top)}, das sind mindestens ${show((92417e3 / top) ** (1 / 0.991) * 1e3, 'Ω')} an RT.`, les(T54, 'Tab. „Electrical Characteristics": kleinste Einschaltzeit typisch 135 ns; Gl. 9 in Kap. 7.3.10, hier ohne Widerstände von Drossel und Schalter, Diode mit 0,5 V'), [...l.map(q => q.f.ref), f.ref], l[0].f.at)
       }
       // Kompensation: Die Durchtrittsfrequenz steigt mit dem Widerstand. Über der halben Schaltfrequenz kann kein getakteter Regler stabil arbeiten
       const comp = padOf(f, /^COMP$/), z = comp?.net ? resAt(comp.net).find(r => c.on(r.to).length === 2 && capsAt(r.to, c.gnd).length) : undefined, co = g.out === undefined ? [] : capsAt(g.out, c.gnd)
@@ -238,6 +255,8 @@ export function valueRules(x: ValueCtx): void {
 
   // ---------------------------------------------------------------- Abblockkondensatoren nah am Baustein
   for (const f of chips) {
+    // Steckmodule und Entwicklungsplatinen bringen ihre Kondensatoren mit; ein Funkmodul zum Auflöten verlangt sie auf der Platine
+    if (READY.test(`${f.value} ${f.lib.split(':').pop()}`) || c.pk(f).kind === 'module' && f.pads.filter(p => p.type === 'thru').length * 2 > f.pads.length) continue
     if (isEsd(f) || c.nets(f).length < 3 || regs.some(r => r.f === f) || !c.nets(f).some(c.gnd) || /OPTO|(PC|EL|LTV-?)8\d7|TL431|ULN2/i.test(c.text(f))) continue
     for (const n of c.nets(f)) {
       const pads = f.pads.filter(p => p.net === n && SUP.test(role(f, p))); if (!pads.length || rail(n) === undefined) continue
@@ -310,15 +329,18 @@ export function valueRules(x: ValueCtx): void {
   // ---------------------------------------------------------------- Busabschluss
   for (const f of chips) {
     const can = padOf(f, /^CAN_?H$/), h = can ?? (/485|75176|THVD14|65HVD[01]\d/.test(text(f)) ? padOf(f, /^A(\/.*)?$/) : undefined), l = can ? padOf(f, /^CAN_?L$/) : h && padOf(f, /^B(\/.*)?$/); if (!h?.net || !l?.net || h.net === l.net) continue
-    const bus = can ? 'CANH und CANL' : 'A und B'
+    const bus = can ? 'CANH und CANL' : 'A und B', found: { parts: Footprint[]; ohm: number }[] = []
     for (const r of resAt(h.net)) {
       if (c.gnd(r.to) || c.v(r.to) !== undefined) continue
       // direkt, über eine Lötbrücke oder als geteilter Abschluss mit Kondensator in der Mitte
       const next = r.to === l.net ? [] : at(r.to).filter(q => q !== r.f && !isC(q) && prefix(q) !== 'TP'); if (r.to !== l.net && !(next.length === 1 && c.nets(next[0]).includes(l.net) && (isR(next[0]) || /^(JP|SJ|SW|S)$/.test(prefix(next[0]))))) continue
       const parts = next.length && isR(next[0]) ? [r.f, next[0]] : [r.f], ohms = parts.map(ohmOf); if (ohms.some(o => o === undefined)) { open.push({ what: 'Abschlusswiderstand am Bus', why: 'Wert nicht lesbar', ref: r.f.ref }); continue }
-      const sum = ohms.reduce((s: number, o) => s + o!, 0); if (sum >= 45 && sum <= 150 || sum >= 1000 && sum <= 10e3) continue
-      add('warn', 'bus-termination', `${parts.map(q => q.ref).join(' + ')}: ${show(sum, 'Ω')} zwischen ${bus} statt 120 Ω`, `${sum > 150 ? 'So ist der Bus nicht abgeschlossen: Die Signale laufen am Leitungsende zurück, bei langen Leitungen und hohen Datenraten gehen Nachrichten verloren.' : `Der Treiber ${f.ref} kann diese Last nicht treiben, die Pegel auf dem Bus brechen ein.`} An jedes der beiden Leitungsenden gehören 120 Ω. Als passend gelten hier 45 bis 150 Ω, dazu Teilabschlüsse von 1 bis 10 kΩ (Richtwert). Sitzt die Platine nicht am Ende, bleibt der Widerstand unbestückt.`, can ? les('TI SN65HVD23x (SLOS346O)', 'Kap. 11.2: 120 Ω an jedem Ende des Busses') : `${les('TI THVD14xx (SLLSEY3E)', 'Kap. 10.2: Abschluss an jedem Kabelende gleich dem Wellenwiderstand')}; 120 Ω für übliche Kabel als Richtwert`, [...parts.map(q => q.ref), f.ref], r.f.at)
+      found.push({ parts, ohm: ohms.reduce((s: number, o) => s + o!, 0) })
     }
+    // Mehrere Widerstände wirken zusammen: Ein hochohmiger neben 120 Ω schadet nicht
+    if (!found.length) continue
+    const sum = par(found.map(q => q.ohm)), refs = found.flatMap(q => q.parts); if (sum >= 45 && sum <= 150) continue
+    add('warn', 'bus-termination', `${found.map(q => q.parts.map(p => p.ref).join(' + ')).join(' ∥ ')}: ${show(sum, 'Ω')} zwischen ${bus} statt 120 Ω`, `${sum > 150 ? 'So ist der Bus nicht abgeschlossen: Die Signale laufen am Leitungsende zurück, bei langen Leitungen und hohen Datenraten gehen Nachrichten verloren.' : `Der Treiber ${f.ref} kann diese Last nicht treiben, die Pegel auf dem Bus brechen ein.`} An jedes der beiden Leitungsenden gehören 120 Ω. Als passend gelten hier 45 bis 150 Ω (Richtwert). Sitzt die Platine nicht am Ende, bleibt der Widerstand unbestückt. Ist ein hochohmiger Teilabschluss gewollt, den Punkt mit Begründung freigeben.`, can ? les('TI SN65HVD23x (SLOS346O)', 'Kap. 11.2: 120 Ω an jedem Ende des Busses') : `${les('TI THVD14xx (SLLSEY3E)', 'Kap. 10.2: Abschluss an jedem Kabelende gleich dem Wellenwiderstand')}; 120 Ω für übliche Kabel als Richtwert`, [...refs.map(q => q.ref), f.ref], refs[0].at)
   }
 
   // ---------------------------------------------------------------- Strombegrenzung des Motortreibers
@@ -346,7 +368,7 @@ export const VALUE_INFO: Record<string, [checked: string, limit: string]> = {
   'part-body': ['Bauform des Typs gegen den Footprint', 'dieselbe Bauform, soweit in Teileliste oder Herstellernummer belegt'],
   'charge-ts': ['Widerstand am Temperatureingang des Ladebausteins', 'Spannung im Ladefenster des Datenblatts'], 'charge-ilim': ['Widerstand für den Eingangsstrom des Ladebausteins', 'Bereich des Datenblatts'],
   'reg-frequency': ['Schaltfrequenz aus dem Widerstand am RT-Pin', 'einstellbarer Bereich des Reglers'], 'reg-compensation': ['Durchtrittsfrequenz aus dem Widerstand am COMP-Pin', 'höchstens die halbe Schaltfrequenz'],
-  'reg-version': ['feste oder einstellbare Ausführung des Reglers gegen die Beschaltung von FB', 'fest: FB am Ausgang; einstellbar: FB am Teiler'], 'reg-cap-value': ['Kapazität am Ein- und Ausgang der Regler', 'mindestens die Hälfte des Datenblattwerts, sonst Richtwert 1 µF bzw. 0,1 µF'],
+  'reg-ontime': ['Einschaltzeit des Schaltreglers bei höchster Eingangsspannung', 'kleinste Einschaltzeit laut Datenblatt'], 'reg-version': ['feste oder einstellbare Ausführung des Reglers gegen die Beschaltung von FB', 'fest: FB am Ausgang; einstellbar: FB am Teiler'], 'reg-cap-value': ['Kapazität am Ein- und Ausgang der Regler', 'mindestens die Hälfte des Datenblattwerts, sonst Richtwert 1 µF bzw. 0,1 µF'],
   'supply-filter': ['Filterwiderstand vor dem Versorgungspin', 'höchstens 5 % Spannungsabfall (Richtwert)'], 'catch-diode': ['Freilaufdiode nicht synchroner Abwärtswandler', 'schnell genug, Nennstrom über dem mittleren Diodenstrom'],
   'decap-near': ['Abblockkondensator an den Versorgungspins', 'mindestens 10 nF, höchstens 10 mm entfernt (Richtwert)'], 'zener-feed': ['Leistung am Vorwiderstand der Z-Diode', 'Nennleistung der Baugröße'], 'supply-min': ['Versorgungsspannung der Bausteine', 'kleinste Betriebsspannung laut Teileliste'],
   'opto-current': ['Strom durch die LED der Optokoppler', 'Grenzwert des Typs, meist 50 mA'], 'opto-pull': ['Pull-up am Optokoppler gegen den übertragenen Strom', 'Low bis 0,3 · VCC bei kleinster Ausbeute'],

@@ -34,7 +34,7 @@ export function gpioOf(name: string, chip: EspChip): number | 'EN' | 'FLASH' | u
 /** Nutzbarer ADC-Eingangsbereich je Dämpfung. Quelle: Espressif ESP-IDF v4.4 Programmierhandbuch, Kapitel „ADC",
  *  Tabelle „ADC Attenuation – Measurable input voltage range" je Chip (ESP32: auch „suggested range").
  *  Oberhalb der höchsten Stufe ist die Kennlinie nicht mehr spezifiziert: Der Messwert wird nichtlinear und sättigt. */
-const ADC: Partial<Record<EspChip, { pins: number[]; max: number; atten: string; ranges: string }>> = {
+export const ADC: Partial<Record<EspChip, { pins: number[]; max: number; atten: string; ranges: string }>> = {
   esp32: { pins: [32, 33, 34, 35, 36, 37, 38, 39, 0, 2, 4, 12, 13, 14, 15, 25, 26, 27], max: 2.45, atten: '11 dB', ranges: '0 dB: 100–950 mV, 2,5 dB: 100–1250 mV, 6 dB: 150–1750 mV, 11 dB: 150–2450 mV' },
   esp32s3: { pins: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20], max: 3.1, atten: '12 dB', ranges: '0 dB: 0–950 mV, 2,5 dB: 0–1250 mV, 6 dB: 0–1750 mV, 12 dB: 0–3100 mV' },
   esp32c3: { pins: [0, 1, 2, 3, 4, 5], max: 2.5, atten: '12 dB', ranges: '0 dB: 0–750 mV, 2,5 dB: 0–1050 mV, 6 dB: 0–1300 mV, 12 dB: 0–2500 mV' },
@@ -46,7 +46,7 @@ const ADC: Partial<Record<EspChip, { pins: number[]; max: number; atten: string;
 const ANALOG = /ADC|AIN|ANALOG|POT|NTC|SENS|VBAT|BAT_?(SENSE|MON|ADC)|MEAS/i
 /** Pins anderer Bausteine, die eindeutig Eingänge sind */
 const IC_IN = /^(DIN|DI|SDI|MOSI|SCLK|SCK|SER|SRCLK|RCLK|SH_?CP|ST_?CP|DS|N?CS|N?SS|STEP|DIR|HIN|LIN|PWM|TXD|IN\d|[1-8]A)$/
-const ADC_SRC = 'Espressif ESP-IDF v4.4 Programmierhandbuch, „ADC": Tabelle „Measurable input voltage range" je Dämpfung'
+export const ADC_SRC = 'Espressif ESP-IDF v4.4 Programmierhandbuch, „ADC": Tabelle „Measurable input voltage range" je Dämpfung'
 /** Eingangsschwellen der GPIOs: VIH min. 0,75 · VDD, VIL max. 0,25 · VDD (Espressif-Datenblätter ESP32/-S3/-C3, „DC Characteristics"). */
 const VIH = 0.75, VIL = 0.25
 
