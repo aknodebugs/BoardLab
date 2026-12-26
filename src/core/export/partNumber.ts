@@ -5,6 +5,8 @@ import { PART_META } from '../design/partMeta.gen'
 import type { Footprint } from '../model'
 import { lcscOf } from './jlc'
 
+/** Nummern aus Bausteinen älterer Versionen, die heute eine andere haben; Herstellernummer aus dem JLC-Sortiment vom 03.12.2026 bzw. dem Baustein buck5v */
+const FORMER: Record<string, string> = { C440198: 'GRM21BR61H106KE43L', C780769: 'AP63203WU' }
 export interface NumberCheck { /** kein Eintrag = keine Nummer */ state: 'passt' | 'unbekannt' | 'falsch'; code: string; text: string }
 
 /** Widerstand aus der Herstellernummer: „0603WAF1502T5E" = 150 · 10², „…510KT5E" = 510 · 0,01, „RC0603FR-0715KL" */
@@ -14,7 +16,7 @@ export function ohmOfMpn(mpn: string): number | undefined {
 }
 /** Kapazität aus der Herstellernummer: dreistelliger Code in pF an der üblichen Stelle */
 export function faradOfMpn(mpn: string): number | undefined {
-  const m = /^CL\d\d[A-Z](\d\d)(\d)[A-Z]/.exec(mpn) ?? /^\d{4}(?:B|CG|X|F|N)(\d\d)(\d)[A-Z]\d{3}/.exec(mpn) ?? /^(?:CC|GRM|C)\d{4}.*?(\d\d)(\d)$/.exec(mpn)
+  const m = /^CL\d\d[A-Z](\d\d)(\d)[A-Z]/.exec(mpn) ?? /^\d{4}(?:B|CG|X|F|N)(\d\d)(\d)[A-Z]\d{3}/.exec(mpn) ?? /^GRM\w{6}[A-Z](\d\d)(\d)[A-Z]/.exec(mpn) ?? /^(?:CC|C)\d{4}.*?(\d\d)(\d)$/.exec(mpn)
   return m ? +m[1] * 10 ** (+m[2] - 12) : undefined
 }
 /** Induktivität aus der Herstellernummer: „CKCS5040-4.7uH/M“, „FNR4030S2R2MT“ */
@@ -30,7 +32,7 @@ const bare = (t: string) => t.toUpperCase().replace(/[^A-Z0-9]/g, '')
 
 export function checkNumber(f: Pick<Footprint, 'ref' | 'value' | 'props'>): NumberCheck | undefined {
   const code = lcscOf(f.props); if (!code) return undefined
-  const mpn = PART_META[code]?.mpn.toUpperCase()
+  const mpn = (PART_META[code]?.mpn ?? FORMER[code])?.toUpperCase()
   if (!mpn) return { state: 'unbekannt', code, text: `${f.ref} (${code})` }
   const p = pre(f.ref), r = ohmOfMpn(mpn), c = faradOfMpn(mpn), l = henryOfMpn(mpn), no = (what: string): NumberCheck => ({ state: 'falsch', code, text: `${f.ref} soll ${f.value} sein, ${code} ist ${what} (${mpn})` })
   if (r !== undefined && c === undefined) { const want = p === 'R' ? partOhm(f.value) : undefined; return p === 'C' || OTHER.test(p) ? no('ein Widerstand') : want !== undefined && !near(want, r) ? no('ein anderer Wert') : { state: 'passt', code, text: '' } }

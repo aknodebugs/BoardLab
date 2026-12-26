@@ -229,6 +229,17 @@ export const REPLACING_TOOLS: ReadonlySet<string> = new Set(['new_project', 'bui
 /** Ersetzt dieser Stand eines Werkzeugs das offene Projekt (neues Dokument)? */
 export const replacesProject = (info: { tool?: string; fresh?: boolean }): boolean => !!info.fresh || (!!info.tool && REPLACING_TOOLS.has(info.tool))
 /**
+ * Merkt sich, welche Platine zu welcher Version herausgegeben wurde. stale: Der Nutzer hat sie seitdem geändert, ein Ergebnis aus der
+ * alten würde seine Änderung überschreiben. Zählt nur die Version (Vorschau auf und zu), ist die Platine dieselbe geblieben.
+ */
+export function givenBoards(keep = 4) {
+  const given = new Map<number, object | null>()
+  return {
+    give(version: number, board: object | null) { given.set(version, board); for (const v of given.keys()) if (given.size > keep) given.delete(v) },
+    stale: (base: number | undefined, version: number, board: object | null) => base !== undefined && base !== version && !!board && board !== given.get(base)
+  }
+}
+/**
  * Kennung des in der Oberfläche offenen Dokuments (für den Assistenten): bleibt beim Bearbeiten gleich, wechselt beim
  * Laden einer Datei, bei einem neuen Projekt und wenn ein ganz anderer Stand übernommen wird. Erkannt wird die
  * Abstammung: Bearbeiten ersetzt nur die geänderten Teile, die übrigen Bauteile, Leiterbahnen und Schaltplan-Symbole

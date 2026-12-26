@@ -59,6 +59,9 @@ export function unknownOutputs(b: Board): { ref: string; text: string }[] {
 /** Ratschläge: gut zu wissen, aber kein Grund, eine Bestellung aufzuhalten. Alle anderen Warnungen heißen „so geht es vermutlich nicht". */
 const ADVICE = new Set(['mlcc-dc-bias', 'cable-tvs', 'reverse-polarity', 'aled-cap', 'tantal-hotplug', 'schottky-leak', 'esp32-adc', 'esp32-adc2', 'pin-cap', 'supply-cap', 'i2c-address'])
 
+/** „… bei höchstens 13,5 A (93 %)“: Die Reserve ist klein, die Grenze aber eingehalten. Das steht bei den Befunden und hält nichts auf */
+const inLimit = (title: string) => { const m = /\((\d+) %\)$/.exec(title); return !!m && +m[1] <= 100 }
+
 export function soundness(b: Board, review: readonly ReviewFinding[], o: { /** alle Nummern sind online gegen Wert und Gehäuse geprüft */ matched?: boolean } = {}): Soundness {
   const gates: ScoreGate[] = [], risks: Doubt[] = []
   const out = besideBoard(b)
@@ -76,5 +79,5 @@ export function soundness(b: Board, review: readonly ReviewFinding[], o: { /** a
     if (bad.length) gates.push({ ok: false, title: 'Bestellnummern passen zum Wert', detail: list(bad.map(n => n.text), 3) })
     if (open.length) risks.push({ key: 'Bestellnummer nicht geprüft', text: `Bestellnummer nicht geprüft: ${list(open.map(n => n.text), 8)}. Bei LCSC nachsehen, ob Wert und Gehäuse passen`, marks: each(open.map(n => n.text)) })
   }
-  return { gates, risks, warnings: review.filter(f => f.severity === 'warn' && !ADVICE.has(f.rule)) }
+  return { gates, risks, warnings: review.filter(f => f.severity === 'warn' && !ADVICE.has(f.rule) && !inLimit(f.title)) }
 }

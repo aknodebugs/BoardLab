@@ -4,6 +4,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { givenBoards } from '../src/assistant/entwurf'
 import { liveToolRunner, startLiveServer, type LiveBridge } from '../src/assistant/live'
 import { loadProject } from '../src/core/edit/project'
 import type { Board } from '../src/core/model'
@@ -68,11 +69,11 @@ try {
   ok(t.board!.name === 'A' && t.file === a, 'auch nach einem Neustart gehört der Zwischenstand zu seiner Datei')
 
   console.log('Nutzer ändert während der Rechnung')
-  const ui = { board: null as Board | null, version: 0, doc: 'd1' }, given = new Map<number, Board | null>(), sets: { tool: string; fresh: boolean }[] = []
+  const ui = { board: null as Board | null, version: 0, doc: 'd1' }, given = givenBoards(), sets: { tool: string; fresh: boolean }[] = []
   let during: (() => void) | null = null
   const bridge: LiveBridge = {
-    get: async have => { given.set(ui.version, ui.board); const r = have === ui.version ? { version: ui.version } : { version: ui.version, board: ui.board, doc: ui.doc }; const d = during; during = null; setTimeout(() => d?.(), 0); return r },
-    set: async (board, info) => { await new Promise(r => setTimeout(r, 5)); if (info.base !== ui.version && ui.board !== given.get(info.base!)) return { conflict: true }; sets.push(info); ui.board = structuredClone(board); if (info.tool === 'new_project' || info.fresh) ui.doc += 'x'; return ++ui.version }
+    get: async have => { given.give(ui.version, ui.board); const r = have === ui.version ? { version: ui.version } : { version: ui.version, board: ui.board, doc: ui.doc }; const d = during; during = null; setTimeout(() => d?.(), 0); return r },
+    set: async (board, info) => { await new Promise(r => setTimeout(r, 5)); if (given.stale(info.base, ui.version, ui.board)) return { conflict: true }; sets.push(info); ui.board = structuredClone(board); if (info.tool === 'new_project' || info.fresh) ui.doc += 'x'; return ++ui.version }
   }
   const live = await startLiveServer(bridge), tools = await liveToolRunner(live), call = async (n: string, x: object = {}) => (await tools.call(n, x as Record<string, unknown>)).text
   await call('new_project', { name: 'App', width: 50, height: 30 })
@@ -81,6 +82,8 @@ try {
   ok(/Nicht übernommen/.test(r) && ui.board!.name === 'vom Nutzer' && ui.board!.bbox.maxX - ui.board!.bbox.minX === 50, 'seine Änderung bleibt, das Werkzeug meldet es')
   await call('set_board_size', { width: 70, height: 30 })
   ok(ui.board!.name === 'vom Nutzer' && ui.board!.bbox.maxX - ui.board!.bbox.minX === 70, 'der zweite Aufruf rechnet mit dem neuen Stand')
+  during = () => { ui.version++ }
+  ok(!/Nicht übernommen/.test(await call('set_board_size', { width: 72, height: 30 })) && ui.board!.bbox.maxX - ui.board!.bbox.minX === 72, 'nur etwas angesehen, nichts geändert: Das Ergebnis kommt an')
   await call('snapshot', { action: 'save', name: 'app' })
   await call('snapshot', { action: 'restore', name: 'app' })
   ok(!sets.at(-1)!.fresh, 'Zwischenstand desselben Projekts: kein Projektwechsel')

@@ -33,7 +33,12 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Spannungen eintragen:** Die Karte „Elektrik“ zeigt je Netz die Spannung und woher sie kommt. Stimmt sie nicht oder fehlt sie, trägst du sie dort ein.
 - **Neue Layoutnote:** Sie misst nur noch das Layout, in sechs Teilen, und ist an von Menschen gezeichneten Platinen eingestellt. Noten aus älteren Versionen lassen sich nicht vergleichen.
 
+- **Urteil nach Änderungen:** Änderst du eine fertige Platine, prüft BoardLab neu, ob alles zusammenpasst. Löcher oder Bauteile neben der Platine, Unterschiede zwischen Schaltplan und Platine und eine falsche Reglerspannung sperren die Bestellung. Nicht bestückte Teile, ungeprüfte Bestellnummern und Stecker mitten auf der Platine bestätigst du mit Begründung.
+- **Warnungen zählen mit:** Eine Warnung der Entwurfsprüfung, die auf einen Fehler hindeutet, hält „bestellfertig“ auf, bis du sie behebst oder freigibst. Ratschläge und knappe Reserven stehen weiter nur bei den Befunden.
+- **Neue Regeln:** zu kleine Drossel am Abwärtswandler, zu große I²C-Pull-ups, überlastete Freilaufdiode, Funkmodul auf dem falschen Footprint.
+
 ### Mit Claude arbeiten
+- **Nichts geht verloren:** Änderst du die Platine, während der Assistent rechnet, gilt deine Änderung. Er meldet es und fragt. Wechselt Claude das Projekt, hebt BoardLab den ungespeicherten Stand auf, solange die Sitzung läuft.
 - **Stufen beim Zusehen:** Unter der Leiste stehen die zehn Stufen des Entwurfs. Fertige haben einen Haken, die laufende ist hervorgehoben. Wächst die Platine, passt sich der Ausschnitt an.
 - **Hinweis, Pause, Anhalten:** Während Claude arbeitet, kannst du ihm etwas zurufen, ihn warten lassen oder den Schritt abbrechen.
 - **Verbindung übersteht Updates:** Ein kleines Hilfsprogramm hält die Verbindung zu Claude und öffnet das Projekt danach wieder. Bei älteren Verbindungen fragt BoardLab einmal.
@@ -42,6 +47,10 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - Bausteine stehen in Reihen statt in einer langen Spalte und tragen verständliche Namen.
 
 ### Behoben
+- **Falsches Teil bestellt:** Nach einer Wertänderung blieb die alte Bestellnummer stehen, die Stückliste bestellte weiter das alte Bauteil. Jetzt fällt sie mit dem alten Wert weg. *Prüfen:* Platinen, auf denen du in 0.8.1 oder älter Werte oder Bauformen geändert hast.
+- **Regler verwechselt:** Der TPS54302 wurde wie ein TPS5430 gerechnet, die Ausgangsspannung stimmte dann nicht. *Prüfen:* Platinen mit TPS54302.
+- **Falsche Datei überschrieben:** Ein Zwischenstand aus einem anderen Projekt konnte beim Speichern in der offenen Datei landen, der Export über Claude das gespeicherte Projekt ersetzen. Der Export legt seinen Stand jetzt als „Name_Fertigung.boardlab“ ab.
+- **Strom ging verloren:** Bekam ein Netz über Claude eine eigene Breite, vergaß BoardLab den Strom aus der alten Klasse und prüfte ihn nicht mehr.
 - **Netze namens L1 und N** gelten nicht mehr von selbst als Netzspannung. Ist es unklar, fragt BoardLab und schreibt „nicht geprüft“.
 - **Akku ungeregelt geladen:** Die Warnung blieb bei Schottky-Dioden aus. *Prüfen:* Platinen, auf denen eine Diode die Zelle direkt lädt.
 - **Fertigungsprüfung:** Nach einem Wechsel der Lötstopp-Farbe oder Kupferdicke blieb das alte Ergebnis stehen. *Prüfen:* schwarze oder weiße Platinen mit feinen Pads.
