@@ -17,6 +17,8 @@ export class Clearance {
   private nr: ReturnType<typeof netRules>
   private std: number
   private hh: number
+  /** Bohrung eines Pads zur nächsten Bohrung: mehr Abstand als unter Vias */
+  private hp: number
   private seen = 0
   private stamp = new WeakMap<Obs, number>()
   private li: Map<string, number>
@@ -26,7 +28,7 @@ export class Clearance {
   private reach: number
   constructor(private b: Board) {
     const rules = rulesOf(b), fab = limitsOf(rules, b)
-    this.nr = netRules(b, rules); this.std = rules.clearance; this.hh = Math.max(0.3, fab.holeToHoleVia)
+    this.nr = netRules(b, rules); this.std = rules.clearance; this.hh = Math.max(0.3, fab.holeToHoleVia); this.hp = Math.max(this.hh, fab.holeToHolePad)
     this.iso = apartNets(b)
     let reach = Math.max(2.2, rules.edge); for (const x of this.nr) if (x) reach = Math.max(reach, x.clearance)
     for (const f of b.footprints) for (const p of f.pads) reach = Math.max(reach, padClearance(rules, 0, f.ref, p), p.clearance ?? 0)
@@ -81,7 +83,7 @@ export class Clearance {
       if (o.fill && pointInPoly(a.x, a.y, o.pts)) d = 0
       else for (let i = 0; i < m && d > 0; i++) d = Math.min(d, segSeg(a, b, o.pts[i], o.pts[(i + 1) % n]).d)
       if (copper) best = Math.min(best, d - o.r - w / 2 - (o.need ? o.need(net) : pairClearance(this.nr, net, Math.max(0, o.net), this.std)))
-      if (hole) best = Math.min(best, d - o.hole! - drill / 2 - this.hh)
+      if (hole) best = Math.min(best, d - o.hole! - drill / 2 - (o.via ? this.hh : this.hp))
     } })
     return best
   }

@@ -30,6 +30,15 @@ const load = (b: Board) => trackLoads(b).find(l => l.name === 'VMOT')!
   ok(s.vias.length > 3 && !after.weakVias.length && !runDrc(s).violations.some(v => v.severity === 'error' && v.kind !== 'open'), `Verstärken: ${s.vias.length - 3} Via dazu, höchstens ${after.viaMax!.amps.toFixed(2)} A bei ${after.viaMax!.cap.toFixed(2)} A`)
 }
 {
+  // kurzer Lagenwechsel zwischen zwei Vias: In einer Reihe ist kein Platz, die neuen Vias stehen rundherum
+  const m = two(4), c = m.board.rules!.classes![0]; c.trackWidth = 0.5
+  m.track('VMOT', [[6, 15], [20, 15]], 0.5).track('VMOT', [[20, 15], [21.2, 15]], 0.5, 'B.Cu').track('VMOT', [[21.2, 15], [44, 15]], 0.5); via(m, 20, 15); via(m, 21.2, 15)
+  // Masse auf der Unterseite links und rechts daneben: Längs der Bahn geht es dort nicht weiter
+  m.track('GND', [[19.2, 6], [19.2, 24]], 0.3, 'B.Cu').track('GND', [[22, 6], [22, 24]], 0.3, 'B.Cu')
+  const was = load(m.board), s = strengthenVias(m.board), after = load(s), bent = s.tracks.filter(t => { const x = Math.abs(t.a.x - t.b.x), y = Math.abs(t.a.y - t.b.y); return Math.min(x, y, Math.abs(x - y)) > 1e-3 })
+  ok(was.weakVias.length === 2 && !after.weakVias.length && !bent.length && !runDrc(s).violations.some(v => v.severity === 'error' && v.kind !== 'open'), `kurzer Lagenwechsel, 4 A: ${s.vias.length - 2} Vias dazu, höchstens ${after.viaMax!.amps.toFixed(2)} A bei ${after.viaMax!.cap.toFixed(2)} A, nur 45°`)
+}
+{
   // Überspannungsschutz als Abzweig: hinter dem Via geht nichts weiter; im Durchlauf führt dasselbe Via 5 A
   const tvs = (through: boolean): Board => {
     const m = two(5); m.part('D1', { x: 30, y: 8 }, [{ n: '1', x: 0, y: 0, w: 2.4, h: 2, net: 'VMOT' }, { n: '2', x: 5, y: 0, w: 2.4, h: 2, net: 'GND' }])

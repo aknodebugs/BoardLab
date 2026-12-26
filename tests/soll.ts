@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripIn } from '../src/core/design/pixels'
 import { parseRequirements } from '../src/core/design/requirements'
-import { acceptWish, boardRelease } from '../src/core/quality/verdict'
+import { acceptPoints, boardRelease } from '../src/core/quality/verdict'
 import { Session } from '../src/mcp/session'
 
 let fails = 0
@@ -112,7 +112,7 @@ console.log('7. Urteil')
   const s = new Session(); s.buildDesign({ text: 'ESP32 mit zwei Endschaltern und einem Servo, 24V Versorgung', approval: 'decide', route: false } as never)
   const r = s.releaseCheck({}) as unknown as { verdict: string; summary: string }
   ok(r.verdict === 'nicht fertig' && /^Nicht fertig – auf der Platine fehlt: Servo/.test(r.summary), r.summary?.slice(0, 120))
-  const a = acceptWish(s.board!, 'Servo hängt an einer eigenen Platine')
+  const a = acceptPoints(s.board!, boardRelease(s.board!).decide.filter(p => p.single && /Servo/.test(p.text)), 'Servo hängt an einer eigenen Platine')
   ok(a.accepted.some(x => /Servo/.test(x)) && !boardRelease(a.board).blockers.some(b => /Servo/.test(b.detail)) && a.board.design!.want!.some(w => w.key === 'missing'), 'Freigabe mit Begründung nimmt die Sperre weg, die Forderung bleibt gespeichert')
   const f = new Session(); f.buildDesign({ text: 'Spannungswandler von 24V auf 5V 1A mit Schraubklemmen und Sicherung', approval: 'decide', route: false } as never)
   ok(!/Sicherung/.test(JSON.stringify((f.releaseCheck({}) as unknown as { blockers: unknown[] }).blockers)), 'PTC-Sicherung sperrt sich nicht selbst')

@@ -16,7 +16,8 @@ export function pixelByVolts(text: string): boolean {
 /** Strom eines einfarbigen Streifens (A): rund 0,08 W je LED (Bauform 2835, 60 LEDs/m = 4,8 W/m; Richtwert, das Etikett gilt) */
 export const plainStripAmps = (s: Strip, volts: number): number | undefined => s.len ? s.per * s.len * 0.08 / volts : undefined
 export function stripIn(text: string): Strip | undefined {
-  const t = text.toLowerCase(), p = PER.exec(t), rest = p ? t.slice(0, p.index) + ' '.repeat(p[0].length) + t.slice(p.index + p[0].length) : t
+  // „144er WS2812B Streifen": So heißt die Dichte im Handel, 144 LEDs je Meter
+  const t = text.toLowerCase().replace(/(?<![\d.,])(30|48|60|72|74|96|100|120|144)er(?=[\s-](?:[^.;,]{0,20}\s|[\w-]*)?(?:streifen|strips?|bänder|band|ws28\d\d\w?|sk68\d\d\w?)(?![a-zäöüß]))/, '$1/m'), p = PER.exec(t), rest = p ? t.slice(0, p.index) + ' '.repeat(p[0].length) + t.slice(p.index + p[0].length) : t
   const l = new RegExp(`(?<![\\wäöüß/]|\\d[.,])${N}\\s*-?\\s*${M}`).exec(rest)
   let per = p ? Number(p[1]) : 0, guessed = false
   if (!per && l) { const d = /^\s*(?:lang\w*\s*)?(?:mit|à|a|x|mal|,)\s*(\d{2,3})(?!\d|[.,]\d|\s*-?\s*(?:v|a|ma|w|mm|cm|leds?|pixel|stück)(?![a-zäöüß]))/.exec(rest.slice(l.index + l[0].length)); if (d && DENSITY.has(Number(d[1]))) { per = Number(d[1]); guessed = true } }

@@ -239,8 +239,44 @@ const I: [string, Want][] = [
   ['5 V 10 A ESP32, drei WS2812B Streifen: 40, 60 und 80 LEDs', { strips: 3, leds: 180 }],
   ['ESP32 24 V, 2 Hebebühnen, jeweils 2 Relais, 3 Endschalter und 1 Taster', { load: 4, input: 6, button: 2 }]
 ]
+/** Dritte Runde: Befunde der zweiten Gegenprüfung samt ihren Erwartungen */
+const J: [string, Want][] = [
+  ['Treppenlicht: ESP32-C3, 5 V Netzteil 4 A, ein WS2812B Streifen mit 60 LEDs, 2 Taster', { strips: 1, leds: 60, load: 0, button: 2 }],
+  ['Treppenbeleuchtung mit ESP32, 5 V, WS2812B mit 80 LEDs', { leds: 80, load: 0 }],
+  ['LED-Beleuchtung mit ESP32, 5 V, WS2812B, 60 LEDs', { leds: 60, load: 0 }],
+  ['ESP32, Regalbeleuchtung aus 2 WS2812B Streifen mit je 30 LEDs, 5 V', { strips: 2, leds: 60, load: 0 }],
+  ['ESP32 12 V, WS2812B Streifen mit 60 LEDs und eine Leuchte 12 V schalten', { leds: 60, load: 1 }],
+  ['ESP32 12 V, WS2812B mit 30 LEDs, dazu 2 Lampen', { leds: 30, load: 2 }],
+  ['Relaismodul: ESP32, 12 V, Relais K1 bis K6', { load: 6 }],
+  ['ESP32 24 V, Ventile V1-V4 und 2 Taster', { load: 4, button: 2 }],
+  ['Bitte erst mal nur 2 Relais, später sollen es 8 werden, ESP32 24V', { load: 2 }],
+  ['ESP32 24 V, 3 Relais, 2 Taster, später 6 Relais', { load: 3, button: 2 }]
+]
+/** Blindprobe der dritten Runde, erster Lauf: 17 richtig, 1 gefragt, 2 still falsch; danach repariert */
+const K: [string, Want][] = [
+  ['Kellerlicht mit ESP32-C3, WS2812B Streifen 90 LEDs, 5 V Netzteil, ein Taster', { load: 0, leds: 90, button: 1 }],
+  ['Schrankbeleuchtung: ESP32, 5 V, 2 WS2812B Streifen mit je 45 LEDs und Türkontakt', { load: 0, strips: 2, leds: 90, input: 1 }],
+  ['Balkonlampe aus WS2812B mit 24 LEDs, ESP32, USB-C', { load: 0, leds: 24 }],
+  ['ESP32 24 V, Pumpen P1 bis P3 und Taster T1 bis T2', { load: 3, button: 2 }],
+  ['ESP32 24 V, Eingänge E1 bis E8, Ausgänge A1 bis A4', { input: 8, load: 4 }],
+  ['Zuerst 1 Relais, irgendwann 4, ESP32 12 V', { load: 1 }],
+  ['ESP32 12 V mit 2 Lüftern, später vielleicht noch 2 Pumpen', { load: 2 }],
+  ['ESP32 12 V, 12-V-Flurlicht schalten und WS2812B Streifen mit 20 LEDs', { load: 1, leds: 20 }],
+  ['5 V ESP32, 60er WS2812B Band, 3 m lang', { load: 0, leds: 180 }],
+  ['ESP32 5 V, 2 Streifen 144er WS2812B, je 0,5 m', { load: 0, strips: 2, leds: 144 }],
+  ['Modbus-Zähler mit ESP32 abfragen, 24 V, RS485, 1 Relais', { load: 1 }],
+  ['24 V ESP32, Relais 1-4, Eingänge 1-6', { load: 4, input: 6 }],
+  ['Weihnachtsbeleuchtung ESP32 5 V, WS2812B, 4 Stränge mit je 50 LEDs', { load: 0, strips: 4, leds: 200 }],
+  ['Schreibtischlampe mit 30 WS2812B LEDs, ESP32-C3, 5 V, Drehgeber', { load: 0, leds: 30 }],
+  ['ESP32 24 V: 2 Deckenlampen, 1 Wandlampe, 3 Taster', { load: 3, button: 3 }],
+  ['Terrassenbeleuchtung 24 V, ESP32, 3 Lampen', { load: 3 }],
+  ['ESP32 5 V 6 A, WS2812B Lichterkette 100 LEDs, 1 Taster', { load: 0, leds: 100, button: 1 }],
+  ['Bühnenlicht: ESP32, 5 V, WS2812B 8x8 Matrix, 2 Taster', { load: 0, leds: 64, button: 2 }],
+  ['ESP32 12 V, vorerst 3 Relais, in Zukunft 6 Relais, 2 Taster', { load: 3, button: 2 }]
+]
 /** Mehrdeutig oder unvollständig: Hier muss eine Mengenfrage kommen, nie still eine Zahl */
 const ASK: string[] = [
+  'ESP32 12 V, Ventil links, Ventil rechts, Pumpe',
   '24 V ESP32, je Zimmer 2 Relais und ein Taster',
   '12 V ESP32, für jede Pflanze eine Pumpe',
   '3 Fenster mit je 2 Relais, 2 Taster, ESP32, 24 V',
@@ -267,7 +303,7 @@ function got(r: Requirements): Required<Want> {
     motor: f.has('motor') ? r.counts.motor : 0, led: f.has('led') ? r.counts.led : 0, strips: capped(r, /^\d+ LED-Streifen/) ?? (x.has('pixel') ? r.counts.strip ?? 1 : 0), leds: x.has('pixel') ? r.counts.pixel ?? 0 : 0, env: x.has('env')
   }
 }
-for (const [part, list] of [['A', A], ['B', B], ['C', C], ['D', D], ['E', E], ['F', F], ['G', G], ['H', H], ['I', I]] as const) for (const [text, want] of list) {
+for (const [part, list] of [['A', A], ['B', B], ['C', C], ['D', D], ['E', E], ['F', F], ['G', G], ['H', H], ['I', I], ['J', J], ['K', K]] as const) for (const [text, want] of list) {
   const r = parseRequirements(text).req, g = got(r)
   const bad = (Object.keys(want) as (keyof Want)[]).filter(k => g[k] !== want[k]).map(k => `${k} ${g[k]} statt ${want[k]}`)
   ok(!bad.length, `${part}: „${text}": ${bad.join(', ')}`)
@@ -282,7 +318,7 @@ const countsAsked = (text: string) => ask(text).open_questions.filter(q => /^(?:
 for (const t of ASK) { const q = countsAsked(t); ok(q.length > 0 && q.every(x => !!x.suggest), `gefragt mit Vorschlag: „${t}"`) }
 // Gegenprobe: eindeutige Sätze bekommen keine Mengenfrage. Hier lässt der Satz wirklich zwei Lesarten zu, oder die Frage gab es schon vorher:
 const MAY = /beide Tore/
-for (const list of [A, B, C, D, E, F, G, H, I]) for (const [t] of list) if (!MAY.test(t)) { const q = countsAsked(t); ok(!q.some(x => x.field.startsWith('anzahl')), `keine überflüssige Mengenfrage: „${t}": ${q.map(x => x.question).join(' ')}`) }
+for (const list of [A, B, C, D, E, F, G, H, I, J, K]) for (const [t] of list) if (!MAY.test(t)) { const q = countsAsked(t); ok(!q.some(x => x.field.startsWith('anzahl')), `keine überflüssige Mengenfrage: „${t}": ${q.map(x => x.question).join(' ')}`) }
 {
   const t = '24 V ESP32, je Zimmer 2 Relais und ein Taster', by = (a: string) => got(ask(t, { answers: { 'anzahl.mal': a } }).requirements)
   for (const [a, load, button] of [['3-mal: 6 Lastausgänge, 3 Taster', 6, 3], ['5', 10, 5], ['4-mal', 8, 4], ['vier', 8, 4], ['6 Relais und 2 Taster', 6, 2]] as const) { const g = by(a); ok(g.load === load && g.button === button, `Antwort „${a}": ${g.load} Ausgänge, ${g.button} Taster`) }
@@ -295,6 +331,16 @@ for (const list of [A, B, C, D, E, F, G, H, I]) for (const [t] of list) if (!MAY
   const p = 'ESP32 5 V, 3 WS2812B-Streifen mit 30 und 60 LEDs'
   ok(got(ask(p, { answers: { 'anzahl.pixel': '150' } }).requirements).leds === 150, 'LED-Summe als Antwort')
   ok(ask('ESP32, 2 WS2812B Streifen mit 5 m und 60 LEDs/m, 5 V 30 A Netzteil', { approval: 'decide' }).assumptions!.some(x => /600 LEDs.*Länge je Streifen vermutet/.test(x.text)), 'Länge ohne „je": als Annahme sichtbar')
+}
+{
+  const volts = ask('ESP32 5 V, WS2812B Streifen 60 LEDs').open_questions
+  ok(!volts.some(q => q.field === 'power'), '5 V steht im Satz: Netzteil nicht noch einmal gefragt')
+  ok(ask('ESP32 5 V, 144er WS2812B Streifen').open_questions.some(q => q.field === 'led.laenge'), '„144er" ist die Dichte: Länge gefragt')
+  const p = ask('Bitte erst mal nur 2 Relais, später sollen es 8 werden, ESP32 24V', { approval: 'decide' }) as unknown as { assumptions: { text: string }[]; main_missing?: unknown[]; coverage: { open: string[] } }
+  ok(p.assumptions.some(a => /später sollen es 8 werden/.test(a.text)) && !p.main_missing && !p.coverage.open.length, 'späterer Ausbau: als Annahme genannt, sonst nichts offen')
+  const m = (t: string) => (ask(t) as unknown as { main_missing?: unknown[] }).main_missing
+  ok(!m('Modbus Zähler-Gateway: ESP32-S3, RS-485, 24 V Versorgung, 2 Status-LEDs'), 'Modbus-Zähler: RS-485 genügt')
+  ok(!!m('ESP32-S3 mit RS-485 und Zähler für Impulse, 24 V'), 'Impulszähler neben RS-485 bleibt offen')
 }
 {
   // „entscheide selbst": gebaut wird mit dem Vorschlag, „bestellfertig" bleibt gesperrt
@@ -353,5 +399,5 @@ for (const text of ['ESP32 mit Temperatursensor über I²C, USB-C', 'ESP32-C3 mi
   ok(c.open_questions.some(q => q.field === 'counts.strip'), 'Liste und Satz nennen verschiedene Zahlen: Rückfrage')
 }
 
-console.log(fails ? `\n${fails} von ${checks} FEHLER` : `\nMengen: ${checks} Prüfungen in Ordnung (${[A, B, C, D, E, F, G, H, I].flat().length} Sätze)`)
+console.log(fails ? `\n${fails} von ${checks} FEHLER` : `\nMengen: ${checks} Prüfungen in Ordnung (${[A, B, C, D, E, F, G, H, I, J, K].flat().length} Sätze)`)
 process.exit(fails ? 1 : 0)

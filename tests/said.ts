@@ -1,5 +1,6 @@
 // Was der Wunsch schon beantwortet: jede Frage und jede Antwort des Katalogs, dazu genannte Ströme, Spannungen, Typen und Bauteile.
 //   npx tsx tests/said.ts
+import { boardRelease } from '../src/core/quality/verdict'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Session } from '../src/mcp/session'
@@ -99,14 +100,14 @@ console.log('Genannte Werte, Typen und Bauteile')
   const plan = (text: string) => new Session().planDesign({ text, approval: 'decide', detail: true } as never) as unknown as { coverage: Cov; open_questions: { field: string }[]; assumptions?: { text: string }[] }
   const led = plan('LED-Streifen-Steuerung WS2812B 5 V mit ESP32, 5 A und Mikrofon')
   ok(led.coverage.open.some(o => /^Mikrofon/.test(o)), 'Mikrofon steht bei den offenen Punkten')
-  const ask = new Session().planDesign({ text: 'LED-Streifen-Steuerung WS2812B 5 V mit ESP32' }) as unknown as { open_questions: { field: string; suggest: string; why: string }[] }, pw = ask.open_questions.find(q => q.field === 'power')
-  ok(pw?.suggest === 'Netzteil 5 V' && /5 V/.test(pw.why), `5 V im Wunsch: Vorschlag ${pw?.suggest} (${pw?.why})`)
+  const ask = new Session().planDesign({ text: 'LED-Streifen-Steuerung WS2812B 5 V mit ESP32' }) as unknown as { open_questions: { field: string }[]; requirements: { power: { vMin: number; vMax: number } } }, pw = ask.open_questions.find(q => q.field === 'power')
+  ok(!pw && ask.requirements.power.vMin < 5 && ask.requirements.power.vMax < 6, '5 V im Wunsch: gilt für das Netzteil, keine Rückfrage')
   ok(plan('Strommessung bis 2 A bei 12 V mit INA226 und ESP32').coverage.open.some(o => /^INA226 \(gebaut wird INA219/.test(o)) && !plan('Strommessung bis 2 A bei 12 V mit INA219 und ESP32').coverage.open.some(o => /^INA/.test(o)), 'INA226 gewünscht, INA219 gebaut: genannt; INA219: nichts zu melden')
   // Freigabe an der gebauten Platine
   const build = (text: string) => { const s = new Session(), x = s as unknown as { placeList: (...a: unknown[]) => unknown[] }, real = x.placeList; x.placeList = function (...a) { return real.apply(this, a).slice(0, 1) }; s.buildDesign({ text, approval: 'decide', route: false } as never); return s }
   const s = build('ESP32 an 24 V mit 2 Ausgängen je 1 A, eine Leitung mit 9 A'), gate = () => (s.scoreDesign({}) as unknown as { gates: { title: string; ok: boolean; detail: string }[] }).gates.find(g => g.title === 'Platine entspricht dem Wunsch')!
   ok(!gate().ok && /Genannt, aber nicht erfüllt: 9 A/.test(gate().detail), `genannter Strom ohne Abnehmer sperrt (${gate().detail})`)
-  s.acceptWarning({ action: 'accept', keys: ['wish'], reason: 'Leitung läuft außen vorbei' } as never); ok(gate().ok, 'mit Begründung freigegeben')
+  s.acceptWarning({ action: 'accept', keys: [boardRelease(s.board!).decide.find(p => p.single)!.key], reason: 'Leitung läuft außen vorbei' } as never); ok(gate().ok, 'mit Begründung freigegeben')
   const fine = build('ESP32 an 24 V mit 2 Ausgängen je 1 A'); ok(!fine.board!.design!.want!.some(w => w.key === 'named'), 'erfüllte Werte sperren nicht')
 }
 

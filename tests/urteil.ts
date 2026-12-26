@@ -52,6 +52,20 @@ console.log('Abweichung vom Wunsch freigeben')
   err = ''; try { acceptWish(r.board, 'noch einmal') } catch (e) { err = (e as Error).message }; ok(!!err, 'nichts mehr freizugeben: Meldung')
 }
 
+console.log('Fehlende Spannung, Strom oder Hauptfunktion nur einzeln')
+{
+  const c = confirmAssumptions(board), off: Board = { ...c, design: { ...c.design!, want: [{ key: 'led', n: 4 }, { key: 'rail', rail: 5 }, { key: 'railAmps', v: 2, rail: 5 }, { key: 'missing', id: 'Servoausgang' }] as NonNullable<Board['design']>['want'] } }
+  const s = new Session(); s.board = off
+  const no = (keys: string[], reason = 'der Nutzer will es so') => { try { s.acceptWarning({ action: 'accept', keys, reason }); return '' } catch (e) { return (e as Error).message } }
+  const r = s.acceptWarning({ action: 'accept', keys: ['wish'], reason: 'kleinere Anzeige reicht' }) as { accepted: string[]; still_open?: string[]; next?: string }
+  ok(r.accepted.length === 1 && /LED/.test(r.accepted[0]) && r.still_open?.length === 3 && /accept_warning action "accept", keys \[/.test(r.next ?? ''), `„wish" nimmt nur Kleinigkeiten: offen ${r.still_open?.join(' | ')}`)
+  ok(boardRelease(s.board!).verdict === 'nicht fertig' && /accept_warning/.test(no(['wish'])), 'Urteil bleibt „nicht fertig", die Meldung nennt den Weg')
+  const keys = r.still_open!
+  ok(/einzeln/.test(no(keys)) && boardRelease(s.board!).decide.filter(p => p.single).length === 3, 'mehrere auf einmal: abgelehnt, nichts freigegeben')
+  ok(keys.every(k => no([k], `${k}: außen gelöst`) === '') && !boardRelease(s.board!).decide.some(p => p.single), 'einzeln mit Begründung geht')
+  ok(boardRelease(s.board!).taken.length >= 4, 'jede Freigabe steht für sich')
+}
+
 console.log('Kritik ohne Werkzeugnamen')
 {
   const v = verdictView({ board: { ...board, tracks: [], vias: [] }, order: { qty: 5 } }), all = [...v.items, ...verdictView({ board, order: { qty: 5 } }).items]

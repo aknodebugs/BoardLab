@@ -5,6 +5,10 @@ import { KIND, N, NO_UNIT, num, spread, type Idle, type Loose, type Mark } from 
 /** Eigenschaftswort oder Umstandswort vor dem Hauptwort: „galvanisch", „getrennten", „digitale", „potentialfreien" */
 const ADJ = '(?!(?:minuten?|sekunden?|monate?n?|kontakte?n?|geräte?n?|(?:zw|dr)ei|acht)(?![a-zäöüß]))[a-zäöüß-]{2,}(?:isch|ig|lich|bar|frei|los|ell|iv|al|t|end)(?:e[nrsm]?)?'
 const VIA = '(?:(?:über|per|mit|durch|via)\\s+[a-zäöüß-]{3,}\\s+)?', VOLT = '(?:\\d+(?:[.,]\\d+)?\\s*-?\\s*v(?:olt)?[\\s-]+)?'
+/** „erst mal nur 2 Relais, später sollen es 8 werden": Gebaut wird der erste Schritt. Der spätere fällt weg (gleich lang, damit Stellen im Satz passen) */
+const LATER = new RegExp(`(?<![a-zäöüß])(?:und\\s+)?(?:später|irgendwann|zukünftig|künftig|in\\s+zukunft)\\s+(?:(?:dann|mal|vielleicht|evtl\\.?|eventuell|sollen?|werden|wird|es|auf|noch|bis|zu|mal)\\s+)*${N}${NO_UNIT}(?:\\s+(?:${KIND}|stück|werden|sein|haben))*`, 'gi')
+export const laterPart = (text: string): string[] => [...text.matchAll(LATER)].map(m => m[0])
+export const dropLater = (text: string): string => text.replace(LATER, m => ' '.repeat(m.length)).replace(/(?<![a-zäöüß])erst\s?mal(?:\s+nur)?(?![a-zäöüß])/gi, m => laterPart(text).length ? ' '.repeat(m.length) : m)
 /** Streifen, die nur als Baustein mit Stückzahl dastehen: „4x WS2812B mit je 50 LEDs", „WS2812B-Streifen, 3 Stück" */
 const CHIP = '(?:ws28\\d\\d\\w?|sk68\\d\\d\\w?|neopixel\\w*)', PIXEL = new RegExp(`${CHIP}|adressierbar`, 'i')
 function stripPieces(text: string): string {
@@ -28,7 +32,9 @@ export const countOrder = (text: string): string => readOrder(text).text
 /** Wie countOrder, dazu was aus jedem „je", „pro" und „jeder" wurde */
 export function readOrder(text: string): { text: string; marks: Mark[]; loose: Loose[]; idle: Idle[] } {
   const re = (s: string) => new RegExp(s, 'gi')
-  const spreadOut = spread(stripPieces(text)
+  const spreadOut = spread(stripPieces(dropLater(text))
+    // „Relais K1 bis K6", „Ventile V1-V4"
+    .replace(re(`${KIND}\\s+([a-z]{1,2})1\\s*(?:bis|-|–|to)\\s*\\2?(\\d{1,2})${NO_UNIT}`), '$3 $1')
     // „Pumpe 1, Pumpe 2 und Pumpe 3"
     .replace(/(?<![\wäöüß-])([a-zäöüß]{4,})\s+1((?:\s*(?:,|und)\s*\1\s+\d)+)(?![\wäöüß.]|,\d)/gi, (m, w: string, l: string) => { const n = [...l.matchAll(/\d/g)].map(x => Number(x[0])); return n.every((x, i) => x === i + 2) ? `${n.length + 1} ${w}` : m })
     // „Eingänge 4, Ausgänge 6", „Ventile (4)"
@@ -67,7 +73,7 @@ export function readOrder(text: string): { text: string; marks: Mark[]; loose: L
     .replace(re(`${KIND}\\s*(?:\\(\\s*)?[×x*]\\s*(\\d{1,2})${NO_UNIT}(?:\\s*\\))?`), '$2 $1')
     .replace(re(`${KIND}\\s*[:(,]?\\s*${N}\\s*(?:stück|stueck|stk\\.?|mal)(?![a-zäöüß])\\)?`), (m, k: string, n: string, at: number, all: string) => /(?:\d|zwei|drei|vier|fünf|sechs|acht)\s*x?\s*$/i.test(all.slice(0, at)) ? m : `${num(n)} ${k}`)
     .replace(re(`${KIND}\\s+1\\s*(?:bis|-|–|to)\\s*(\\d{1,2})${NO_UNIT}`), '$2 $1')
-    .replace(re(`(?<![\\wäöüß])(?:je|jeweils)\\s+${N}\\s+${KIND}\\s+und\\s+${KIND}`), '$1 $2 und $1 $3')
+    .replace(re(`(?<![\\wäöüß])(?:je|jeweils)\\s+${N}\\s+(?!leds?)${KIND}\\s+und\\s+${KIND}`), '$1 $2 und $1 $3')
     .replace(re(`(?<![\\wäöüß])${N}[- ]?(?:kanal|fach|x)[- ](?=(?:schalter|modul|karte|platine|board|steuerung|treiber|last|leistung|dimmer)[a-zäöüß]*)`), '$1 Kanäle ')
   t = t.replace(/(?<![\wäöüß.,])([2-9]|\d\d)\s+(ein|aus)gang(?![a-zäöüß])/gi, '$1 $2gänge')
   // „Lampen am Plus schalten, 3 Stück je 2 A": die Stückzahl gehört zum einzigen Verbraucher davor, der noch keine Zahl hat

@@ -23,10 +23,10 @@ export function VerdictHead({ run }: { run: VerdictRun }) {
 
 /** Freigabe mit Pflichtbegründung: Abweichung vom Wunsch oder hingenommene Gefahr */
 function WishRow({ board, points, risk, onChange }: { board: Board; points: VerdictView['points']; risk?: boolean; onChange(b: Board): void }) {
-  // Angehakt ist zuerst alles; abgewählte Punkte bleiben offen
-  const [off, setOff] = useState<string[]>([]), mine = points.filter((p, i, l) => p.way === (risk ? 'risk' : 'wish') && l.findIndex(q => q.key === p.key) === i), chosen = mine.filter(p => !off.includes(p.key))
+  // Angehakt ist zuerst alles außer fehlender Spannung, Strom oder Hauptfunktion: die hakt der Nutzer selbst an. Abgewählte Punkte bleiben offen
+  const [pickOff, setOff] = useState<string[] | null>(null), mine = points.filter((p, i, l) => p.way === (risk ? 'risk' : 'wish') && l.findIndex(q => q.key === p.key) === i), off = pickOff ?? mine.filter(p => p.single).map(p => p.key), chosen = mine.filter(p => !off.includes(p.key))
   const [open, setOpen] = useState(false), [why, setWhy] = useState(''), [err, setErr] = useState('')
-  const go = () => { try { onChange(acceptPoints(board, chosen, why).board); setOpen(false); setWhy(''); setOff([]) } catch (e) { setErr((e as Error).message) } }
+  const go = () => { try { onChange(acceptPoints(board, chosen, why).board); setOpen(false); setWhy(''); setOff(null) } catch (e) { setErr((e as Error).message) } }
   return <div className="advice" data-help="design-wish"><b>{risk ? 'Risiken, die du entscheiden musst' : 'Anders gebaut als gewünscht'}</b>
     <ul className={open && mine.length > 1 ? 'pick' : ''}>{mine.map(p => <li key={p.key}>{open && mine.length > 1 ? <label className="check"><input type="checkbox" checked={!off.includes(p.key)} onChange={e => setOff(e.target.checked ? off.filter(k => k !== p.key) : [...off, p.key])} /><span>{windowText(p.text)}</span></label> : windowText(p.text)}</li>)}</ul>
     {!open ? <button onClick={() => setOpen(true)}>{risk ? 'Hinnehmen …' : 'So lassen …'}</button> : <div className="waiveform">

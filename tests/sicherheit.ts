@@ -6,7 +6,7 @@ import { deviations, wishDeviations } from '../src/core/design/built'
 import { loadProject, saveProject } from '../src/core/edit/project'
 import type { Board } from '../src/core/model'
 import { covers } from '../src/core/quality/settled'
-import { acceptPoints, acceptRisk, acceptWish, boardRelease, revokePoints } from '../src/core/quality/verdict'
+import { acceptPoints, acceptRisk, boardRelease, revokePoints } from '../src/core/quality/verdict'
 import { rulesOf } from '../src/core/rules'
 import { Session } from '../src/mcp/session'
 import { verdictView } from '../src/renderer/src/verdictJob'
@@ -49,7 +49,7 @@ console.log('3. Freigabe trifft genau die gezeigte Forderung')
   const s = new Session(); s.buildDesign({ text: 'Lüftersteuerung mit ATmega328, 12V Lüfter 4-polig, Temperatur mit NTC messen, 12V Netzteil', approval: 'decide', route: false } as never)
   const b0 = s.board!, b: Board = { ...b0, design: { ...b0.design!, want: [...b0.design!.want!, { key: 'io', id: 'encoder', n: 1 }] } }, off = (x: Board): Board => ({ ...x, nets: x.nets.map(n => /^NTC1$/.test(n) ? 'X_WEG' : n) })
   ok(wishDeviations(b)!.some(d => /Drehgeber/.test(d.text)), 'fehlender Drehgeber gemeldet')
-  const a = acceptWish(b, WHY).board
+  const a = acceptPoints(b, boardRelease(b).decide.filter(p => p.way === 'wish'), WHY).board
   ok(!wishDeviations(a)!.some(d => /Drehgeber/.test(d.text)) && wishDeviations(off(a))!.some(d => /NTC/.test(d.text)) && boardRelease(off(a)).verdict === 'nicht fertig', 'danach abgeklemmter NTC sperrt trotzdem')
   ok(a.design!.want!.length === b.design!.want!.length && deviations(a, a.design!.want!).length > 0, 'die Forderung selbst bleibt stehen')
 }
@@ -76,7 +76,7 @@ console.log('5. Einzeln freigeben und zurücknehmen')
   s.acceptWarning({ action: 'accept', keys: ['risk'], reason: WHY }); s.acceptWarning({ action: 'remove', keys: ['risk'] }); ok(boardRelease(s.board!).decide.length === start.length, 'alle einer Art freigeben und zurücknehmen')
   let e = ''; try { s.acceptWarning({ action: 'remove', keys: ['risk'] }) } catch (x) { e = String(x) } ok(/Keine solche Freigabe/.test(e), 'nichts zurückzunehmen: Meldung')
   const h = new Session(); h.buildDesign({ text: 'Heizbett 24V 15A schalten mit MOSFET und ESP32', approval: 'decide', answers: { loadCurrent: 'bis 6,5 A' }, route: false } as never)
-  const a = acceptWish(h.board!, WHY).board, z = revokePoints(a, [a.settled!.find(x => !x.of)!.key]).board; ok(!z.settled && boardRelease(z).points.length === boardRelease(h.board!).points.length, 'mitentschiedene gleiche Punkte gehen mit zurück')
+  const a = acceptPoints(h.board!, boardRelease(h.board!).decide.filter(p => p.way === 'wish'), WHY).board, z = revokePoints(a, [a.settled!.find(x => !x.of)!.key]).board; ok(!z.settled && boardRelease(z).points.length === boardRelease(h.board!).points.length, 'mitentschiedene gleiche Punkte gehen mit zurück')
 }
 
 console.log('6. Falsche Sperren und Fehldeutungen')
