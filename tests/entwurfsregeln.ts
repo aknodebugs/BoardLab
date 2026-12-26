@@ -95,6 +95,13 @@ console.log('Laderegler, Lesemodul, Relaiskontakte')
   const note = (t: string) => planDesign(parseRequirements(t).req).warnings.filter(x => /^Lasten für/.test(x))
   ok(!note('ESP32, Netzteil 12 V, 2 Relais auf der Platine schalten Lampen 24 V 1 A').length, `Relaiskontakte schalten 24 V bei 12 V Eingang: kein Hinweis`); ok(note('ESP32, Netzteil 12 V, 2 Ausgänge für Lampen 24 V 1 A').length === 1, 'Lastausgang für 24 V an 12 V Eingang: Hinweis bleibt')
 }
+console.log('Versorgung der Bausteine')
+{
+  const bme = (n: string): P[] => [['J1', 'USB', 'Conn:X', `1:${n} 2:GND`], ['U1', 'BME280', 'Package_LGA:Bosch_LGA-8', `1/GND:GND 2/CSB:${n} 3/SDI:SDA 4/SCK:SCL 5/SDO:GND 6/VDDIO:${n} 7/GND:GND 8/VDD:${n}`]]
+  const hoch = finds(bme('+5V'), 'chip-supply'), gut = finds(bme('+3V3'), 'chip-supply')
+  ok(hoch.length === 1 && hoch[0].severity === 'error' && !gut.length, `BME280 an 5 V: ${kurz(hoch)}; an 3,3 V: ${kurz(gut)}`)
+  const uhr = finds([['J1', 'USB', 'Conn:X', '1:VBUS 2:GND'], ['U1', 'DS3231', 'SO:SOIC-16', '2/VCC:VBUS 13/GND:GND 15/SDA:SDA 16/SCL:SCL']], 'chip-supply'); ok(!uhr.length, `DS3231 (bis 5,5 V) an USB: ${kurz(uhr)}`)
+}
 console.log('Was als Hauptfunktion fehlt')
 {
   const offen = (text: string, functions: Record<string, unknown>[], answers: Record<string, string> = {}) => { const p = new Session().planDesign({ text, functions, answers, detail: true } as never) as unknown as { main_missing?: { what: string }[]; coverage: { open: string[] } }; return { haupt: (p.main_missing ?? []).map(x => x.what), rest: p.coverage.open } }

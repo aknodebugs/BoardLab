@@ -4,6 +4,7 @@ import { isPin, type Footprint, type Pad } from '../model'
 import { STEPPERS, type StepperType } from '../design/io'
 import { netLeaf } from '../netNames'
 import { prefix, show } from './derating'
+import { regulatorNets } from './voltages'
 import { de, READY_MODULE, tools, type ValueCtx } from './valueRules'
 
 /** Treibermodul im Steckplatz mit 2 × 8 Stiften (Pololu-Belegung) */
@@ -42,6 +43,15 @@ export function plugRules(x: ValueCtx): void {
     }
   }
 
+  // ---------------------------------------------------------------- Baustein an zu hoher Versorgung (Controller und Regler haben eigene Regeln)
+  for (const f of c.parts) {
+    const d = c.data(f); if (d?.cls !== 'ic' || !d.vccMax || regulatorNets(board, f, c.gnd, c.roles(f))) continue
+    const own = d.supplyPin, hit = pins(f).filter(p => p.net && (own ? role(f, p) === own : /^([AD]?V(CC|DD)|VDD_?IO|VCC_?IO)\d?$/.test(role(f, p)))).map(p => ({ p, v: c.volts.get(p.net) })).filter(q => q.v && !q.v.sources.some(s => s.doubt) && (q.v.nom ?? q.v.v) > d.vccMax! * 1.02)
+      .sort((a, b) => b.v!.v - a.v!.v)[0]
+    // Gibt es den Typ auch für höhere Spannung (Hinweis in den Bauteildaten), entscheidet die genaue Ausführung
+    if (hit) add(d.note ? 'warn' : 'error', 'chip-supply', `${f.ref} (${f.value}): ${show(hit.v!.nom ?? hit.v!.v, 'V')} an ${role(f, hit.p)}, erlaubt sind höchstens ${show(d.vccMax, 'V')}`, `${c.name(hit.p.net)} führt ${show(hit.v!.nom ?? hit.v!.v, 'V')} (${hit.v!.how}). ${d.note ? `${d.note}. ` : ''}Den Baustein aus einer Schiene bis ${show(d.vccMax, 'V')} versorgen und die Signalpegel dazu prüfen.`, `Bauteildaten ${d.mpn}`, [f.ref], hit.p.at)
+  }
+
   // ---------------------------------------------------------------- 3,3-V-Ausgang eines Fertigmoduls überlastet
   for (const f of c.parts) {
     if (!/PICO/i.test(text(f)) || !READY_MODULE.test(text(f))) continue
@@ -70,5 +80,5 @@ export function plugRules(x: ValueCtx): void {
 
 export const PLUG_INFO: Record<string, [checked: string, limit: string]> = {
   'module-enable': ['Freigabe der Schrittmotormodule', 'EN vom Controller geschaltet, Low = ein'], 'module-voltage': ['Motorspannung an Schrittmotormodulen', 'höchste Spannung des Modultyps'],
-  'servo-supply': ['Versorgung der Servoanschlüsse', 'mindestens 4,5 V'], 'module-output': ['Strom aus dem 3,3-V-Ausgang des Pico', 'höchstens 300 mA'], 'ntc-pull': ['Vorwiderstand zum NTC-Fühler', 'Teiler bei 25 °C zwischen 12 und 88 %']
+  'chip-supply': ['Versorgungsspannung der Bausteine', 'höchste Spannung laut Bauteildaten'], 'servo-supply': ['Versorgung der Servoanschlüsse', 'mindestens 4,5 V'], 'module-output': ['Strom aus dem 3,3-V-Ausgang des Pico', 'höchstens 300 mA'], 'ntc-pull': ['Vorwiderstand zum NTC-Fühler', 'Teiler bei 25 °C zwischen 12 und 88 %']
 }
