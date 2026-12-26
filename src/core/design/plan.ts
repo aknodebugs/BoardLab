@@ -266,6 +266,8 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   /** gewünschter USB-Seriell-Wandler für einen Controller ohne USB; der ATmega hat nur eine serielle Schnittstelle, die darf RS-485 nicht schon brauchen */
   const bridge = !!spec && f.has('usb-serial') && (spec.prog === 'uart' || spec.prog === 'swd' || spec.prog === 'isp' && !f.has('rs485'))
   const add = (block: CircuitBlock, why: string, rename: Record<string, string> = {}) => blocks.push({ block, rename, why })
+  // USB 2.0, 7.2.4.1, und USB Type-C (Senke 1–10 µF): direkt an VBUS höchstens 10 µF. Der Regler braucht sie schon; ein großer Elko bleibt dort weg.
+  const bulkFor = (vMax: number, net: string) => source === 'usb' && net === IN ? undefined : loadCapFor(vMax)
   let motorOnIn = 0, pixelIn = 0, motorOnCell = 0
   let cellDec: Decision | undefined
   const onCell = source === 'battery'
@@ -629,13 +631,13 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       if (req.pixelCurrent && need > cap) stop(`LED-Streifen: ${de(need)} A bei 5 V liefert die Platine ${five !== IN ? 'über ihren Regler' : source === 'usb' ? 'aus USB' : 'über ihre Klemme'} nicht (höchstens ${de(cap)} A).`)
       add(ledStripBlock(), 'Pegelwandler für das Datensignal', { '+5V': five, PIX_IN: 'PIXEL' })
       add(connectorBlock('j_pixel', 'LED-Streifen', 'terminal', [five, 'LED_DATA', 'GND'], ['Pin 1 = 5 V, Pin 2 = Daten (DIN des Streifens), Pin 3 = Masse.'], amps), 'Anschluss des Streifens')
-      const buffer = loadCapFor(5.5)
+      const buffer = bulkFor(5.5, five)
       if (buffer) add(loadCapBlock(buffer), 'Puffer für die Stromsprünge des Streifens', { V_LOAD: five })
       signals.push({ signal: 'PIXEL', why: 'Datensignal für die adressierbaren LEDs', need: 'out' })
       // die 0,5 A der Schiene sind nur eine Reserve für ungenannte Verbraucher: Sie weicht, wenn der genannte Streifen den Regler ausfüllt
       const base = currents[five] ?? 0
       if (five === IN) pixelIn = amps; else currents[five] = base <= 0.5 ? Math.max(amps, Math.min(BUCK_HV.amps, base + amps)) : base + amps
-      decisions.push({ topic: 'LED-Streifen', choice: `Datenausgang mit Pegelwandler SN74AHCT1G125 und 330 Ω, Klemme 5 V / Daten / Masse, ausgelegt für ${de(amps)} A`, why: `WS2812B verlangt an 5 V mindestens 3,5 V für High; 3,3 V reichen nicht sicher. ${req.pixelCurrent ? `Der Streifen zieht laut Wunsch ${de(need)} A.` : `${n ? `${n} LEDs` : 'Ohne Angabe gerechnet mit 30 LEDs, sie'} ziehen bei vollem Weiß rund ${de(need)} A (${PIXEL_MA} mA je LED, Richtwert).`}${cap === PIXEL_DIRECT_A ? ' Der Strom kommt ohne Regler direkt aus dem 5-V-Netzteil.' : ''}`, alternatives: ['LEDs mit eigener 5-V-Einspeisung, von der Platine nur Daten und Masse'], risks: [...(need > cap ? [`${de(need)} A trägt die 5-V-Versorgung der Platine nicht: Helligkeit in der Firmware auf rund ${Math.floor(cap / need * 100)} % begrenzen oder den Streifen selbst einspeisen und die Klemme nur für Daten und Masse nutzen.`] : []), ...(source === 'usb' ? ['Der USB-Anschluss muss den Strom liefern: Ein PC gibt oft nur 0,5 A.'] : [])] })
+      decisions.push({ topic: 'LED-Streifen', choice: `Datenausgang mit Pegelwandler SN74AHCT1G125 und 330 Ω, Klemme 5 V / Daten / Masse, ausgelegt für ${de(amps)} A`, why: `WS2812B verlangt an 5 V mindestens 3,5 V für High; 3,3 V reichen nicht sicher. ${req.pixelCurrent ? `Der Streifen zieht laut Wunsch ${de(need)} A.` : `${n ? `${n} LEDs` : 'Ohne Angabe gerechnet mit 30 LEDs, sie'} ziehen bei vollem Weiß rund ${de(need)} A (${PIXEL_MA} mA je LED, Richtwert).`}${cap === PIXEL_DIRECT_A ? ' Der Strom kommt ohne Regler direkt aus dem 5-V-Netzteil.' : ''}`, alternatives: ['LEDs mit eigener 5-V-Einspeisung, von der Platine nur Daten und Masse'], risks: [...(source === 'usb' && five === IN ? ['Kein großer Elko an der USB-Buchse: Erlaubt sind beim Einstecken höchstens 10 µF (USB 2.0, 7.2.4.1). Einen Elko am Streifen erst mit eigenem 5-V-Netzteil setzen, sonst kann die USB-Quelle abschalten.'] : []), ...(need > cap ? [`${de(need)} A trägt die 5-V-Versorgung der Platine nicht: Helligkeit in der Firmware auf rund ${Math.floor(cap / need * 100)} % begrenzen oder den Streifen selbst einspeisen und die Klemme nur für Daten und Masse nutzen.`] : []), ...(source === 'usb' ? ['Der USB-Anschluss muss den Strom liefern: Ein PC gibt oft nur 0,5 A.'] : [])] })
       if (need > cap && !req.pixelCurrent) warnings.push(`LED-Streifen: ${n ?? 30} LEDs ziehen bei vollem Weiß rund ${de(need)} A, die Platine liefert ${de(cap)} A – Helligkeit begrenzen${cap < PIXEL_DIRECT_A ? ', ein 5-V-Netzteil an der Klemme nehmen (bis ' + de(PIXEL_DIRECT_A) + ' A)' : ''} oder den Streifen selbst einspeisen.`)
     } else stop('Adressierbare LEDs brauchen 5 V – aus dieser Versorgung gibt es im Baukasten keine.')
   }
@@ -714,7 +716,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
         currents[`M${m}_OUT1`] = 1.5; currents[`M${m}_OUT2`] = 1.5
       }
     }
-    const mcap = single || drv !== 'drv8833' ? loadCapFor(mHi) : undefined
+    const mcap = single || drv !== 'drv8833' ? bulkFor(mHi, vmot) : undefined
     if (mcap) add(loadCapBlock(mcap), `Pufferkondensator der Motorversorgung ${vmot}`, { V_LOAD: vmot })
     if (!single && drv === 'drv8833') {
       if (want3) add(faultPullBlock(), 'Hält die Fehlermeldung der Motortreiber auf High')
@@ -802,10 +804,11 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     }
     // PWM: Pufferkondensator an der Lastversorgung dicht am Leistungsteil – sonst muss die Zuleitung jeden Stromsprung
     // liefern (Spannungseinbrüche, Störungen). Elko 6,3 × 7,7 mm, Nennspannung mit mindestens 25 % Reserve.
-    const cap = pwm ? loadCapFor(inMax) : undefined
+    const cap = pwm ? bulkFor(inMax, SRC) : undefined
     if (cap) add(loadCapBlock(cap), `Pufferkondensator für die getakteten Lasten an ${SRC}`, { V_LOAD: SRC })
     const capRisk = !pwm ? [] : cap
       ? [`Pufferkondensator ${cap.value} (Elko ${cap.size}) an ${SRC}: Richtwert, nicht aus Leitungslänge und Laststrom gerechnet – bei langer Zuleitung oder mehr als rund ${de(Math.max(1, Math.round(cap.uf / 100)))} A getaktetem Strom einen größeren Elko mit kleinem ESR an die Eingangsklemme setzen. Pluspol = Pad 1 (Markierung im Bestückungsdruck).`]
+      : source === 'usb' ? [`Kein Pufferkondensator an ${SRC}: USB erlaubt beim Einstecken höchstens 10 µF. Für getaktete Lasten ist ein eigenes Netzteil an der Klemme besser.`]
       : [`Kein Pufferkondensator an ${SRC}: Für ${de(inMax)} V gibt es im Baukasten keinen Elko mit genug Spannungsreserve – bei PWM einen Elko (Nennspannung mindestens ${de(Math.ceil(inMax * 1.25))} V, kleiner ESR) dicht an die Eingangsklemme setzen.`]
     const diodeRisk = diode ? [`Die ${diode.type} sperrt bis ${diode.vrrm} V – bei ${de(inMax)} V Lastspannung ${inMax <= diode.vrrm * 0.75 ? 'ausreichend' : 'zu knapp'}.`] : ['Ohne Freilaufdiode: nur für ohmsche Lasten (LED-Streifen, Lampen, Heizung). Kommt eine Spule (Relais, Ventil, Motor) an einen Ausgang, gehört eine Diode direkt an die Last.']
     const diodeHigh = diode && lc > diode.amps ? [lead ? `Die Freilaufdiode ${diode.type} (${diode.amps} A) fängt hier nur die Abschaltspitze der Zuleitung ab (ohmsche Last mit PWM) – dafür genügt sie. Hängt doch eine Spule mit ${de(lc)} A am Ausgang, gehört eine größere Diode direkt an die Last.` : `Induktive Last mit ${de(lc)} A: Die größte Freilaufdiode im Baukasten (${diode.type}) trägt ${diode.amps} A – bei Spulen mit mehr Strom eine größere Diode direkt an die Last setzen.`] : []

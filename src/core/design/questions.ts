@@ -3,6 +3,7 @@
 // hier kommen der Katalog je Geräteart, die Rahmenbedingungen und die Auswege aus Sperren dazu.
 //   prio 1 = ohne Antwort wird nicht gebaut · prio 2 = es gilt der Vorschlag, der Nutzer gibt ihn mit den Annahmen frei
 // Reine Funktionen: Welche Fragen offen sind, folgt nur aus Wunsch, Anforderungen und Antworten.
+import { surgeVolts } from './extras'
 import { IO_IDS, IO_MAX, IO_NAMES, ioCount, STEPPERS } from './io'
 import { ARM_WIDTH, MOTOR_PLAY, motorSize } from './frame'
 import { availableControllers, controllerById, controllerShort, controllerSpec, isAvailable, MCU_NONE } from './controllers'
@@ -307,6 +308,16 @@ function exitFor(req: Requirements, text: string): Exit | undefined {
       options: [
         ...availableControllers().filter(c => c.id !== req.mcu && (!radioOf(req) || /bluetooth/i.test(c.radio ?? ''))).map((c): Opt => ({ text: `alle Funktionen, dafür ${c.short}`, set: r => ({ ...r, mcu: c.id, ...(r.mcu !== MCU_NONE ? { mcuWish: r.mcuWish ?? r.mcu } : {}) }) })),
         ...(drop.length ? [{ text: `beim ${controllerShort(req.mcu)}, ohne ${drop.map(f => FEATURE_NAME[f] ?? f).join(' und ')}`, set: (r: Requirements) => ({ ...r, features: r.features.filter(f => !drop.includes(f)) }) } satisfies Opt] : []), STOP
+      ]
+    }
+  }
+  if (/^Schrittmotor: (?:Beim Stoß|Das Modul)/.test(text) && req.power.source === 'dc') {
+    const d = STEPPERS.DRV8825, fits = (req.stepperType ?? 'DRV8825') !== 'DRV8825' && req.power.vMin >= d.vMin - 0.01 && surgeVolts(req.power.vMax) <= d.vAbs
+    return {
+      field: 'exit.stepper', question: 'Dieses Treibermodul passt nicht zur Versorgung. Wie weiter?', why: text.slice(0, 260),
+      options: [
+        ...(fits ? [{ text: 'Modul DRV8825 nehmen', effect: `bis ${de(d.amps)} A je Phase ohne Kühlung, lauter als ein TMC2209`, set: (r: Requirements) => ({ ...r, stepperType: 'DRV8825' as const }) } satisfies Opt] : []),
+        { text: 'Netzteil 12 V nehmen', effect: 'der Motor erreicht weniger Drehzahl; alles andere an der Platine läuft dann auch mit 12 V', set: r => ({ ...r, power: { source: 'dc', vMin: 10.8, vMax: 13.2 } }) }, STOP
       ]
     }
   }
@@ -658,10 +669,10 @@ export function fixedAssumptions(req: Requirements, known: string[], plan: Desig
   for (const id of IO_IDS) if (x.has(id)) { const n = ioCount(req, id); parts.push(many(n, ...IO_NAMES[id]) + (id === 'estop' || k.has('counts.' + id) ? '' : ' (Zahl nicht genannt)')) }
   // immer zeigen: Hier fällt eine falsch gelesene Zahl auf, bevor gebaut wird
   if (parts.length) out.push({ field: 'anzahl', text: `Anzahl: ${parts.join(', ')}` })
-  if (x.has('ana_in') && !k.has('anaRange')) out.push({ field: 'anaRange', text: `Analogeingänge: 0–${de(req.anaRange ?? 3.3)} V${(req.anaRange ?? 3.3) === 3.3 ? ', Poti oder Fühler wird von der Platine mit 3,3 V versorgt' : ''}` })
-  if (x.has('ntc_in')) out.push({ field: 'ntc', text: 'NTC-Fühler: 10 kΩ bei 25 °C' })
+  if (x.has('ana_in') && !k.has('anaRange')) out.push({ field: 'anaRange', text: `Analogeingänge: 0–${de(req.anaRange ?? 3.3)} V${(req.anaRange ?? 3.3) === 3.3 ? ', Poti oder Fühler wird von der Platine mit rund 3 V versorgt' : ''}` })
+  if (x.has('ntc_in')) out.push({ field: 'ntc', text: `NTC-Fühler: ${(req.ntcR ?? 10000) / 1000} kΩ bei 25 °C${k.has('ntcR') ? '' : req.ntcR === 100000 ? ' (nicht genannt; bei 3D-Druckern und Heizbetten üblich)' : ' (nicht genannt) – mit einem anderen Fühler stimmt die Temperatur nicht'}` })
   if (x.has('stepper') && !(k.has('stepperType') && k.has('stepperCurrent'))) out.push({ field: 'stepperCurrent', text: `Schrittmotoren: gestecktes Treibermodul ${req.stepperType ?? 'DRV8825'}, ${de(req.stepperCurrent ?? STEPPERS[req.stepperType ?? 'DRV8825'].amps)} A je Phase` })
-  if (x.has('estop')) out.push({ field: 'estop', text: 'Not-Aus: Öffner, einkanalig, keine zertifizierte Sicherheitsfunktion' })
+  if (x.has('estop')) out.push({ field: 'estop', text: 'Not-Aus: Öffner, einkanalig, keine zertifizierte Sicherheitsfunktion; nach dem Entriegeln muss die Firmware den Neustart verhindern' })
   if (x.has('pixel')) {
     const s = stripIn(req.summary), a = (req.counts.pixel ?? 30) * PIXEL_MA / 1000
     out.push({ field: 'led.zahl', text: `LED-Streifen: ${req.counts.pixel ? `${req.counts.pixel} LEDs` : 'Zahl nicht genannt, gerechnet mit 30 LEDs'}${s?.total ? ` (${s.strips > 1 ? `${s.strips} × ` : ''}${de(s.len!)} m mit ${s.per} je Meter${s.guessed ? ', „je Meter" vermutet' : ''})` : ''}, bei vollem Weiß rund ${de(a)} A an 5 V (${PIXEL_MA} mA je LED, Richtwert)${req.pixelCurrent !== undefined && a > req.pixelCurrent ? `; über die Platine höchstens ${de(req.pixelCurrent)} A` : ''}` })

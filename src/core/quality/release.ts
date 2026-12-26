@@ -80,6 +80,8 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
     ...(models ? ['Anschlussbelegung der Bausteine, Transistoren und Stecker mit dem Datenblatt vergleichen'] : []),
     ...(rot ? [`Drehung in der Bestückungsvorschau ansehen: ${(rot.refs ?? []).slice(0, 12).join(', ')}${(rot.refs?.length ?? 0) > 12 ? ' …' : ''}`] : []),
     ...broken.filter(p => p.fault).map(p => `Hinnehmen oder absichern – ${p.title}: ${p.how.replace(/\.$/, '')}`),
+    ...(board.nets.some(n => /^\/?ESTOP_OK$/.test(n)) ? ['Not-Aus: keine zertifizierte Sicherheitsfunktion; bei Verletzungsgefahr gehört ein Sicherheitsrelais in die Versorgung der Antriebe', 'Not-Aus: Nach dem Entriegeln läuft der Antrieb sofort weiter, wenn die Firmware ihn nicht abgemeldet hat – Neustart nur auf neuen Startbefehl'] : []),
+    ...(board.footprints.some(f => /Pololu_Breakout/.test(f.lib + (f.props.FootprintId ?? ''))) ? ['Treibermodul: Beschriftung EN, GND und VMOT der Platine mit dem Aufdruck des Moduls vergleichen, erst dann stecken; Motorstrom am Modul einstellen'] : []),
     'Größe, Befestigung und Steckerlage mit dem Gehäuse vergleichen',
     ...(board.waivers?.length ? [`${board.waivers.length} freigegebene Warnungen noch einmal ansehen`] : [])
   ]

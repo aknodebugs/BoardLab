@@ -680,7 +680,7 @@ function applySeg(r: Requirements, seg: Seg, ctx?: Ctx): Requirements {
     else v = n ?? (ctx?.inherit.has(ck) ? ctx.counts[ck] : had ? old : p.req.counts[ck] || undefined)
     if (v !== undefined) setCount(out, ck, v)
   }
-  if (!less) for (const key of ['anaRange', 'stepperType', 'stepperCurrent'] as const) if (p.known.includes(key)) Object.assign(out, { [key]: p.req[key] })
+  if (!less) for (const key of ['anaRange', 'ntcR', 'stepperType', 'stepperCurrent'] as const) if (p.known.includes(key)) Object.assign(out, { [key]: p.req[key] })
   if (p.known.includes('motorVoltage')) out.motorVoltage = p.req.motorVoltage
   if (p.known.includes('motorCurrent') && !less) takeMotorAmps(out, p.req)
   if (p.known.includes('loadVoltage') && !less) out.loadVoltage = p.req.loadVoltage
@@ -786,6 +786,7 @@ export function diffRequirements(a: Requirements, b: Requirements): string[] {
   }
   // auch eine Angabe, die wegfällt, ist eine Änderung – sonst baut der Entwurf anders, ohne dass es jemand liest
   if (a.extras?.includes('ana_in') && b.extras?.includes('ana_in') && (a.anaRange ?? 3.3) !== (b.anaRange ?? 3.3)) out.push(`Bereich der Analogeingänge: 0–${de(b.anaRange ?? 3.3)} V`)
+  if (a.extras?.includes('ntc_in') && b.extras?.includes('ntc_in') && (a.ntcR ?? 10000) !== (b.ntcR ?? 10000)) out.push(`NTC-Fühler: ${(b.ntcR ?? 10000) / 1000} kΩ`)
   if (a.extras?.includes('stepper') && b.extras?.includes('stepper') && (a.stepperType !== b.stepperType || a.stepperCurrent !== b.stepperCurrent)) out.push(`Schrittmotortreiber: ${b.stepperType ?? 'DRV8825'}${b.stepperCurrent ? `, ${de(b.stepperCurrent)} A je Phase` : ''}`)
   if ((a.motorVoltage ?? 0) !== (b.motorVoltage ?? 0) && b.features.includes('motor')) out.push(b.motorVoltage ? `Motorspannung: ${de(b.motorVoltage)} V` : `Motorspannung: ${de(a.motorVoltage!)} V → nicht angegeben (die Motoren laufen aus dem Eingang)`)
   if ((a.motorCurrent ?? 0) !== (b.motorCurrent ?? 0) && b.features.includes('motor')) out.push(b.motorCurrent ? `Strom je Motor: ${de(b.motorCurrent)} A` : `Strom je Motor: ${de(a.motorCurrent!)} A → nicht angegeben`)
