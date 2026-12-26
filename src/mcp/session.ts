@@ -44,7 +44,7 @@ import { isolatedSides } from '../core/design/isolation'
 import { stageFlow, stagePaths } from '../core/design/spreadPaths'
 import { findPowerStage, pathText, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import type { ReleaseState } from '../core/quality/release'
-import { acceptPoints, acceptRisk, acceptWish, boardRelease, confirmAssumptions, pick, revokePoints } from '../core/quality/verdict'
+import { acceptPoints, acceptRisk, acceptWish, boardRelease, confirmAssumptions, pick, revokePoints, singleWay } from '../core/quality/verdict'
 import { layoutQuality } from '../core/quality/quality'
 import { TRIAL_MS, tryFixes } from './trial'
 import { critiqueView, releaseView, scoreView, stressView, waysOf } from './quality'
@@ -667,7 +667,7 @@ export class Session {
     // Der Nutzer will es inzwischen anders als im Wunsch: Forderung streichen, Änderung zur Platine schreiben
     if (action === 'accept' && keys.length === 1 && keys[0] === 'wish') {
       const r = acceptWish(b, a.reason ?? '', this.release().decide); this.board = r.board
-      return { accepted: r.accepted, note: 'Steht als Änderung bei den Annahmen des Projekts.' }
+      return { accepted: r.accepted, ...(r.left.length ? { still_open: r.left.map(p => p.key), next: singleWay(r.left) } : {}), note: 'Steht als Änderung bei den Annahmen des Projekts.' }
     }
     if (action === 'accept' && keys.length === 1 && keys[0] === 'risk') {
       const r = acceptRisk(b, a.reason ?? '', this.release().decide); this.board = r.board
@@ -679,7 +679,9 @@ export class Session {
       this.board = confirmAssumptions(b); return { accepted: list, note: 'Annahmen gelten als bestätigt.' }
     }
     // einzelne Punkte des Urteils
-    const one = pick(this.release().decide, keys)
+    const one = pick(this.release().decide, keys), alone = one.hits.filter(p => p.single)
+    // Fehlt Spannung, Strom oder eine Hauptfunktion, steht jede Freigabe für sich
+    if (alone.length && keys.length > 1) throw new Error(`Nichts freigegeben. ${singleWay(alone)}`)
     if (one.hits.length && !one.bad.length) { const r = acceptPoints(b, one.hits, a.reason ?? ''); this.board = r.board; return { accepted: r.accepted, note: 'Steht mit der Begründung bei den Annahmen des Projekts.' } }
     const open = openWarnings(b)
     const wanted = keys.map(k => ({ k, w: open.find(x => x.key === k) }))
@@ -1861,7 +1863,7 @@ export class Session {
       coverage: cov,
       ...(wrong.length ? { not_as_wished: wrong.map(w => w.text) } : {}), ...(lack.length ? { main_missing: lack } : {}), ...weaker(gaps),
       ...(brief ? { assumptions: brief.list.map(x => x.text) } : {}), ...(brief?.runtime ? { runtime: brief.runtime } : {}),
-      next: `${routed?.open_after && this.rest() < tail ? `Zwischenstand, die Zeit für diesen Aufruf war um: noch ${routed.open_after} Verbindungen offen. Als Nächstes route_all aufrufen, es macht hier weiter (bei Bedarf mehrmals); nicht neu bauen. ` : ''}${wrong.length ? 'FALSCH GEBAUT (not_as_wished): Das ist nicht, was der Nutzer wollte – nicht weiter verfeinern. Mit plan_design und passenden answers neu planen (counts.load, counts.led … nehmen eine Zahl), dann build_design. ' : ''}${gaps.length ? 'HAUPTFUNKTION FEHLT (main_missing): So ist die Platine nicht brauchbar, das Urteil bleibt „nicht fertig". Mit plan_design ergänzen oder von Hand (how); will der Nutzer sie ausdrücklich ohne, accept_warning mit keys ["wish"] und seiner Begründung. ' : ''}${cov.open.length ? 'Dem Nutzer sagen, was nicht umgesetzt ist (coverage.by_hand nennt den Weg von Hand). ' : ''}Noch nicht fertig: jetzt ${this.toolNames.has('critique_board') ? 'critique_board' : 'view_board'}, dann score_design und nachbessern; design_status nennt immer den nächsten Schritt.`
+      next: `${routed?.open_after && this.rest() < tail ? `Zwischenstand, die Zeit für diesen Aufruf war um: noch ${routed.open_after} Verbindungen offen. Als Nächstes route_all aufrufen, es macht hier weiter (bei Bedarf mehrmals); nicht neu bauen. ` : ''}${wrong.length ? 'FALSCH GEBAUT (not_as_wished): Das ist nicht, was der Nutzer wollte – nicht weiter verfeinern. Mit plan_design und passenden answers neu planen (counts.load, counts.led … nehmen eine Zahl), dann build_design. ' : ''}${gaps.length ? 'HAUPTFUNKTION FEHLT (main_missing): So ist die Platine nicht brauchbar, das Urteil bleibt „nicht fertig". Mit plan_design ergänzen oder von Hand (how); will der Nutzer sie ausdrücklich ohne, accept_warning, keys mit genau diesem Punkt (accept_warning list nennt ihn) und seiner Begründung, je Aufruf einer. ' : ''}${cov.open.length ? 'Dem Nutzer sagen, was nicht umgesetzt ist (coverage.by_hand nennt den Weg von Hand). ' : ''}Noch nicht fertig: jetzt ${this.toolNames.has('critique_board') ? 'critique_board' : 'view_board'}, dann score_design und nachbessern; design_status nennt immer den nächsten Schritt.`
     }
   }
   /** Netzklassen aus den Strömen des Plans: Breite nach IPC-2221 (10 K Erwärmung, 35 µm außen), mindestens 0,25 mm. */

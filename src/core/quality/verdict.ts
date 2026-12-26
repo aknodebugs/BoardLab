@@ -10,6 +10,8 @@ const means = (d: Pick<Deviation, 'id' | 'text'>, open: string): boolean => {
   const k = pointKey(open); if (sameValue(d.id, k) || sameValue(d.text, k)) return true
   return k.length >= 3 && new RegExp(`(?<![\\wäöüß])${k.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\wäöüß])`).test(d.id.toLowerCase())
 }
+/** Abweichungen, die eine Sammelfreigabe mitnehmen darf; alles andere (Spannung, Strom, Hauptfunktion) entscheidet der Nutzer einzeln */
+const SMALL = new Set<string>(['led', 'button', 'size'])
 /** Auftrag aus der Platine: unbestätigte Annahmen und nicht Umgesetztes. Angaben des Aufrufers gehen vor. */
 export function boardRelease(board: Board, o: ReleaseInput = {}): ReleaseState {
   const d = board.design; if (!d) return releaseState(board, o)
@@ -20,7 +22,7 @@ export function boardRelease(board: Board, o: ReleaseInput = {}): ReleaseState {
     : { complete: !open.length, open, text: `${open.length ? `Auftrag teilweise umgesetzt, offen: ${open.join(', ')}` : 'Auftrag umgesetzt, soweit erkannt'}; bewusst anders: ${weak.map(x => x.text).join(', ') || 'mit Begründung hingenommen'}` }
   const same = (x: Deviation) => all.filter(q => means(x, q)).map(pointKey)
   const rel = releaseState(board, {
-    ...o, task, covered: open.filter(x => hard.some(w => means(w, x))), wrong: hard.map(x => ({ text: x.text, way: 'wish', key: x.id, marks: x.marks, same: same(x) })), reopened: devs.map(x => x.id),
+    ...o, task, covered: open.filter(x => hard.some(w => means(w, x))), wrong: hard.map(x => ({ text: x.text, way: 'wish', key: x.id, marks: x.marks, same: same(x), ...(SMALL.has(x.key) ? {} : { single: true }) })), reopened: devs.map(x => x.id),
     risks: [...weak.map(x => `Schwächer als gewünscht, vom Nutzer so gewählt: ${x.text}`), ...devs.filter(x => x.key === 'risk').map(x => x.text), ...(o.risks ?? [])],
     ...(o.assumptions?.length || d.unseen?.length ? { assumptions: o.assumptions ?? d.unseen } : {})
   })
@@ -59,10 +61,13 @@ export function revokePoints(board: Board, keys: readonly string[]): { board: Bo
   const { settled: _, ...bare } = board
   return { removed: out.filter(s => !s.of).map(s => s.text ?? s.key), board: out.length ? { ...bare, ...(rest.length ? { settled: rest } : {}), ...(board.design ? { design: { ...board.design, assumptions: board.design.assumptions.filter(a => !notes.includes(a)) } } : {}) } : board }
 }
-/** Alle Abweichungen vom Wunsch auf einmal freigeben */
-export function acceptWish(board: Board, reason: string, decide: readonly OpenPoint[] = boardRelease(board).decide): { board: Board; accepted: string[] } {
-  const l = decide.filter(p => p.way === 'wish'); if (!l.length) throw new Error('Keine Abweichung vom Wunsch, die sich freigeben lässt.')
-  return acceptPoints(board, l, reason)
+/** So wird ein Punkt einzeln freigegeben */
+export const singleWay = (points: readonly Pick<OpenPoint, 'key' | 'text'>[]): string => `Fehlende Spannung, Strom oder Hauptfunktion gibt nur der Nutzer einzeln frei, jeden Punkt mit eigener Begründung: ${points.map(p => `${p.text}: accept_warning action "accept", keys [${JSON.stringify(p.key)}], reason "…"`).join('; ')}`
+/** Kleinere Abweichungen vom Wunsch auf einmal freigeben. Fehlende Spannung, Strom und Hauptfunktionen bleiben offen (left) */
+export function acceptWish(board: Board, reason: string, decide: readonly OpenPoint[] = boardRelease(board).decide): { board: Board; accepted: string[]; left: OpenPoint[] } {
+  const all = decide.filter(p => p.way === 'wish'), l = all.filter(p => !p.single), left = all.filter((p, i) => p.single && all.findIndex(q => q.key === p.key) === i); if (!all.length) throw new Error('Keine Abweichung vom Wunsch, die sich freigeben lässt.')
+  if (!l.length) throw new Error(`Nichts freigegeben. ${singleWay(left)}`)
+  return { ...acceptPoints(board, l, reason), left }
 }
 /** Alle Gefahren auf einmal hinnehmen. Sperren und Abweichungen vom Wunsch bleiben. */
 export function acceptRisk(board: Board, reason: string, decide: readonly OpenPoint[] = boardRelease(board).decide): { board: Board; accepted: string[] } {

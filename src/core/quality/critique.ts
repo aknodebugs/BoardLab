@@ -103,10 +103,10 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
   // Sperren ohne eigenen Ort: Sonst zeigt die Kritik nur Schönheitsfehler, während die Freigabe an etwas anderem hängt
   for (const g of state.blockers) {
     if (/Verbindungen verlegt|Kurzschl|Regelprüfung/.test(g.title)) continue
-    const power = /^Leistungsflächen/.test(g.title), names = [...g.detail.matchAll(/\(([A-Z][\w+.-]*)\)/g)].map(m => idx(m[1])).filter(n => n > 0), f = board.footprints.find(f => names.some(n => f.pads.some(p => p.net === n)))
+    const power = /^Leistungsflächen/.test(g.title), names = [...g.detail.matchAll(/\(([A-Z][\w+.-]*)\)/g)].map(m => idx(m[1])).filter(n => n > 0), carry = /^Vias tragen/.test(g.title) ? [...g.detail.matchAll(/(?:^|, |; )([^\s:,;]+): \d+ Vias?/g)].map(m => m[1]) : [], f = board.footprints.find(f => [...names, ...carry.map(idx)].some(n => f.pads.some(p => p.net === n)))
     out.push({
-      kind: 'sperre', topic: g.title, at: f?.at ?? { x: (board.bbox.minX + board.bbox.maxX) / 2, y: (board.bbox.minY + board.bbox.maxY) / 2 }, refs: [], what: g.detail, why: power ? 'Zu schmales Kupfer wird bei diesem Dauerstrom zu warm.' : 'Sperrt die Freigabe.', fix: power && !thickCopper(board) ? [{ tool: 'set_stackup', args: { outer_um: 70 } }, { tool: 'route_all', args: {} }] : [],
-      note: power ? `Den Nutzer fragen, was gilt: ${thickCopper(board) ? 'mehr Platz für die Fläche' : `70 µm Außenkupfer (braucht etwa die halbe Breite, ${thickExtra(board)})`} oder weniger Dauerstrom, wenn nicht alle Ausgänge zugleich voll laufen (set_net_rules, current mit dem echten Wert).`
+      kind: 'sperre', topic: g.title, at: f?.at ?? { x: (board.bbox.minX + board.bbox.maxX) / 2, y: (board.bbox.minY + board.bbox.maxY) / 2 }, refs: [], what: g.detail, why: power ? 'Zu schmales Kupfer wird bei diesem Dauerstrom zu warm.' : 'Sperrt die Freigabe.', fix: power && !thickCopper(board) ? [{ tool: 'set_stackup', args: { outer_um: 70 } }, { tool: 'route_all', args: {} }] : carry.length ? [{ tool: 'route_all', args: { nets: carry } }] : [],
+      note: carry.length ? 'route_all setzt weitere Vias neben die überlasteten. Reicht der Platz nicht: Teile dort auseinanderrücken, damit das Netz auf einer Lage bleibt, oder den echten Dauerstrom eintragen (set_net_rules, current).' : power ? `Den Nutzer fragen, was gilt: ${thickCopper(board) ? 'mehr Platz für die Fläche' : `70 µm Außenkupfer (braucht etwa die halbe Breite, ${thickExtra(board)})`} oder weniger Dauerstrom, wenn nicht alle Ausgänge zugleich voll laufen (set_net_rules, current mit dem echten Wert).`
         : /Wunsch/.test(g.title) ? 'plan_design mit passenden answers, dann build_design – nicht am Layout nachbessern.' : 'Einzelheiten: run_checks.'
     })
   }

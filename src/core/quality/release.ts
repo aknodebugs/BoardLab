@@ -19,7 +19,7 @@ export type Verdict = 'bestellfertig' | 'fast fertig' | 'nicht fertig'
 export interface ReleaseTask { state: 'erfüllt' | 'offen' | 'unbekannt'; open: string[]; text: string }
 /** Wie ein offener Punkt verschwindet: an der Platine ändern, Annahmen bestätigen, als Abweichung vom Wunsch oder als Gefahr mit Begründung hinnehmen, Warnung einzeln freigeben */
 export type PointWay = 'bauen' | 'annahmen' | 'wish' | 'risk' | 'warnung'
-export interface OpenPoint { text: string; way: PointWay; /** darunter wird er hingenommen (Board.settled) */ key: string; /** Ausmaß beim Freigeben, größer = schlimmer */ marks?: Marks; /** gleichbedeutende Punkte, die mit entschieden sind */ same?: string[] }
+export interface OpenPoint { text: string; way: PointWay; /** darunter wird er hingenommen (Board.settled) */ key: string; /** Ausmaß beim Freigeben, größer = schlimmer */ marks?: Marks; /** gleichbedeutende Punkte, die mit entschieden sind */ same?: string[]; /** Spannung, Strom oder Hauptfunktion fehlt: nur einzeln freizugeben, nie zusammen mit anderem */ single?: boolean }
 /** „bestellfertig" allein klänge so, als wäre Hingenommenes gelöst; ohne Zahl, weil ein Sachverhalt mehrere Schlüssel haben kann */
 export const TAKEN = 'Einzelne Punkte sind nur hingenommen, nicht gelöst'
 export interface ReleaseState {
@@ -118,7 +118,7 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   ] as OpenPoint[]).filter(p => p.way === 'bauen' || p.way === 'annahmen' || !gone(p.key, p.marks))
   const rest = task.open.filter(t => !o.covered?.includes(t))
   const todo = [...(task.state === 'offen' && rest.length ? [`Auftrag nicht ganz umgesetzt: ${rest.join(', ')}`] : []), ...points.map(p => p.text)]
-  if (task.state === 'offen') points.unshift(...rest.map(t => ({ text: t, way: HARM.test(pointKey(t)) ? 'risk' as const : 'wish' as const, key: pointKey(t) })))
+  if (task.state === 'offen') points.unshift(...rest.map(t => ({ text: t, way: HARM.test(pointKey(t)) ? 'risk' as const : 'wish' as const, key: pointKey(t), ...(!HARM.test(pointKey(t)) && /(?<![\w.,])\d+(?:[.,]\d+)?\s*-?\s*m?[VAW](?![a-zäöüß])/.test(pointKey(t)) ? { single: true } : {}) })))
   // Was wieder offen ist, weil es schlechter wurde, gilt nicht mehr als hingenommen
   const taken = (board.settled ?? []).filter(x => !x.of && !points.some(p => p.key === x.key) && !o.reopened?.includes(x.key)).map(x => ({ text: x.text ?? x.key, reason: x.reason, key: x.key }))
   const decide = [...(o.wrong ?? []), ...points.filter(p => p.way === 'wish' || p.way === 'risk')]

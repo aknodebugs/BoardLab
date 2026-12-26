@@ -30,7 +30,12 @@ function walk(name: string, s: Session) {
   ok(named >= rows && (!r.open_points.some(t => /^Auftrag nicht ganz/.test(t)) || named > rows) && Object.values(r.how_to_close ?? {}).every(w => w.how.length > 20), `${name}: ${rows} Punkte, ${named} mit genanntem Weg`)
   const list = s.acceptWarning({ action: 'list', limit: 1000 }) as unknown as { open_warnings: { key: string; title: string }[] }
   if (r.how_to_close?.warnung) { const k = list.open_warnings.map(w => w.key); s.acceptWarning({ action: 'accept', keys: k, reason: WHY }) }
-  for (const w of ['annahmen', 'wish', 'risk']) if (r.how_to_close?.[w]) s.acceptWarning({ action: 'accept', keys: [w], reason: WHY })
+  for (const w of ['annahmen', 'wish', 'risk']) if (r.how_to_close?.[w]) {
+    // Spannung, Strom und Hauptfunktionen einzeln, der Rest zusammen
+    const one = (r.how_to_close[w] as { only_single?: string[] }).only_single ?? []
+    if (r.how_to_close[w].points.length > one.length) s.acceptWarning({ action: 'accept', keys: [w], reason: WHY })
+    for (const k of one) s.acceptWarning({ action: 'accept', keys: [k], reason: WHY })
+  }
   for (const [how, b] of [['sofort', s.board!], ['nach Speichern und Laden', loadProject(saveProject(s.board!))]] as [string, Board][]) {
     const left = boardRelease(b).points.filter(p => p.way !== 'bauen'); ok(!left.length, `${name}, ${how}: nichts bleibt hängen${left.length ? ': ' + left.map(p => `[${p.way}] ${p.text.slice(0, 120)}`).join(' | ') : ''}`)
   }

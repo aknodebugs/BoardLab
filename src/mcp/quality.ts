@@ -41,14 +41,14 @@ function nextAfterRelease(s: ReleaseState): string {
 }
 const WAYS: Record<PointWay, string> = {
   bauen: 'an der Platine beheben: critique_board, auto_place, route_all; Teilenummern mit set_part_fields', annahmen: 'dem Nutzer zeigen; stimmt er zu: accept_warning keys ["annahmen"] mit reason',
-  wish: 'ergänzen, mit plan_design und answers neu bauen, oder der Nutzer will es so: accept_warning keys ["wish"] (alle) oder der Punkt selbst, mit seiner Begründung', risk: 'lösen, oder der Nutzer nimmt es hin: accept_warning keys ["risk"] (alle) oder der Punkt selbst, mit seiner Begründung; zurück mit remove',
+  wish: 'ergänzen, mit plan_design und answers neu bauen, oder der Nutzer will es so: accept_warning mit dem Punkt selbst als keys und seiner Begründung als reason. Fehlende Spannung, Strom oder Hauptfunktion (only_single) nur einzeln, je Aufruf ein Punkt; den Rest zusammen mit keys ["wish"]', risk: 'lösen, oder der Nutzer nimmt es hin: accept_warning keys ["risk"] (alle) oder der Punkt selbst, mit seiner Begründung; zurück mit remove',
   warnung: 'ändern, oder einzeln freigeben: accept_warning list nennt den Schlüssel'
 }
 /** Je Weg die offenen Punkte, die er löst */
-export function waysOf(s: Pick<ReleaseState, 'points' | 'decide'>): Partial<Record<PointWay, { how: string; points: string[] }>> {
-  const out: Partial<Record<PointWay, { how: string; points: string[] }>> = {}
+export function waysOf(s: Pick<ReleaseState, 'points' | 'decide'>): Partial<Record<PointWay, { how: string; points: string[]; only_single?: string[] }>> {
+  const out: Partial<Record<PointWay, { how: string; points: string[]; only_single?: string[] }>> = {}
   const points: readonly OpenPoint[] = [...s.decide.filter(p => !s.points.includes(p)), ...s.points]
-  for (const p of points) (out[p.way] ??= { how: WAYS[p.way], points: [] }).points.push(p.key.slice(0, 120))
+  for (const p of points) { const w = out[p.way] ??= { how: WAYS[p.way], points: [] }, k = p.key.slice(0, 120); w.points.push(k); if (p.single) (w.only_single ??= []).push(k) }
   return out
 }
 /** release_check: die feste Schlussprüfung */

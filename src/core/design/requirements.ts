@@ -742,7 +742,13 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // „Tageslicht", „Pflicht", „geschützt", „die LEDs sollen leuchten" sind ebenfalls keine Last
   // Ein adressierbarer Streifen hängt an der Datenleitung, nicht an einem Schalter
   const pixels = present(t, PIXEL_KEY) || pixelByVolts(t), strip = (s: string) => pixels ? withoutStripOuts(s).replace(/(?<!\d\s+)(?<![a-zäöüß])[a-zäöüß-]+(?:licht|leuchte|lampe)(?=\s+(?:mit|aus)\s)|(?:led[- ]?)?(?:streifen|strips?|bänder|band)\b/g, m => ' '.repeat(m.length)) : s
-  const noShow = (s: string) => strip(s).replace(new RegExp(SHOW_LIGHT, 'g'), m => ' '.repeat(m.length)).replace(NOT_A_LOAD, m => ' '.repeat(m.length))
+  // „Treppenlicht: … ein WS2812B Streifen", „LED-Beleuchtung mit WS2812B": So heißt das Gerät, sein Licht ist der Streifen selbst. Gezählt
+  // („2 Lampen"), angereiht („und eine Leuchte") oder mit eigener Spannung bleibt es eine geschaltete Last
+  const ownLight = (s: string) => pixels ? s.replace(/(?<![\wäöüß-])(?:led-?)?[a-zäöüß-]*(?:beleuchtung|licht|leuchte|lampe)(?:sdeko|splatine|(?:s?steuerung)|scontroller)?(?![\wäöüß])/g, (m, at: number) => {
+    const before = s.slice(Math.max(0, at - 28), at), after = s.slice(at + m.length, at + m.length + 24)
+    return /(?:\d|zwei|drei|vier|fünf|sechs|acht)\s*(?:x\s*)?(?:[\wäöüß.-]+\s+)?$|(?:und|sowie|plus|dazu|außerdem|zusätzlich|noch|\+)\s+(?:auch\s+)?(?:eine?n?\s+)?(?:[a-zäöüß]+e[nrs]?\s+)?$|,\s*eine?n?\s+$/.test(before) || /^\s*(?:mit\s+)?(?:12|24)\s*-?\s*v(?![a-zäöüß])|^\s+(?:schalte|dimme)n/.test(after) ? m : ' '.repeat(m.length)
+  }) : s
+  const noShow = (s: string) => ownLight(strip(s)).replace(new RegExp(SHOW_LIGHT, 'g'), m => ' '.repeat(m.length)).replace(NOT_A_LOAD, m => ' '.repeat(m.length))
   const tl = noShow(sideless(t)), tcl = noShow(sideless(tc))
   // „Lichtsteuerung", „Beleuchtung" sind Lasten, zählen aber nicht als eigene Art neben den genannten Lampen
   // Dimmer und PWM-Ausgänge sind ebenfalls Lasten („PWM-Dimmer, 4 Kanäle, 6 A pro Strang") – wie „Lichtsteuerung" keine eigene Art
@@ -983,6 +989,8 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     // „Sirene 12 V und Akkupufferung": 12 V gehören der Last, über den Akku steht nichts da – fragen
     const [ps, pe] = clauseOf(t, pick.at, pick.at), loadOnly = battery && loadVolts.some(x => x.at === pick.at) && !BATTERY_RE.test(t.slice(ps, pe))
     if (pick.top && !vRange && pick.dp >= 0 && r.power.source === 'dc') known.add('ask:vmin:' + vin); else if (!loadOnly) known.add('power')
+  // „ESP32 5 V, WS2812B Streifen": Die einzige genannte Spannung ist die der LEDs und damit die des Netzteils
+  } else if (pixels && !battery && !usb && !usbPower && [...t.matchAll(/(?<!\d|\d[.,])(\d+(?:[.,]\d+)?)\s*-?\s*v(?:olt)?(?![a-zäöüß])/g)].map(m => m[1]).join().replace(/,?3[.,]3/g, '').split(',').filter(Boolean).every((x, _i, l) => x === '5' && l.length > 0) && /(?<!\d|\d[.,])5\s*-?\s*v/.test(t)) { r.power = range('dc', 5); known.add('power')
   } else if (battery) { r.power = range('battery', 3.7); known.add('power') }   // welcher Akku gemeint ist, fragt akku.art (questions.ts)
   else if (usbPower || usb) { r.power = range('usb', 5); known.add('power') }
   if (/lifepo|\blfp\b/.test(t) && r.power.source === 'battery') lack(LFP_TEXT)

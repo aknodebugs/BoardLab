@@ -15,6 +15,7 @@ import { escCount, motorsNamed } from './esc'
 import { DRV8871 } from './modules'
 import { SENSE_MAX_A } from './sense'
 import { PIXEL_MA } from './modules'
+import { laterPart } from './countOrder'
 import { answerDoubt, applyCounts, doubts, overCap, planned, type Doubt } from './doubts'
 import { settledBy } from './built'
 import { ledsFor, pixelByVolts, plainStripAmps, stripIn, stripOuts } from './pixels'
@@ -685,6 +686,7 @@ export function fixedAssumptions(req: Requirements, known: string[], plan: Desig
   if (c && !new RegExp(c.re, 'i').test(low(req.summary)) && !['mcu', 'mcuAlt', 'exit.mcu', 'audio.quelle'].some(f => effective.has(f))) out.push({ field: 'mcu', text: `Mikrocontroller: ${c.short} (${c.radio || 'ohne Funk'})` })
   if (req.features.includes('load') && req.relayAmps === undefined && !k.has('loadCurrent')) out.push({ field: 'loadCurrent', text: `Strom je Lastausgang: ${de(req.loadCurrent ?? 0.5)} A` })
   else if (/relais|relay/i.test(req.summary) && req.relayAmps === undefined && req.loadCurrent === 0.2) out.push({ field: 'loadCurrent', text: 'Relaisspulen: höchstens 0,2 A je Ausgang (Richtwert)' })
+  for (const l of laterPart(req.summary)) out.push({ field: 'spaeter', text: `Nur der erste Ausbau ist geplant; „${l.trim()}" ist nicht vorbereitet` })
   const f = new Set(req.features), x = new Set(req.extras ?? []), many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`
   const parts = [...(f.has('load') ? [req.relayAmps !== undefined ? `${req.counts.load} Relais auf der Platine (Kontakt bis ${de(req.relayAmps)} A)` : many(req.counts.load, 'Lastausgang', 'Lastausgänge')] : []), ...(f.has('motor') ? [many(req.counts.motor, 'Motor', 'Motoren')] : []), ...(req.esc ? [many(req.esc, 'ESC-Anschluss', 'ESC-Anschlüsse') + (req.esc > 1 && !motorsNamed(req.summary) ? ' (Zahl nach Bauart, nicht genannt)' : '')] : []), ...(x.has('inputs') ? [many(req.counts.input ?? 4, 'Eingang', 'Eingänge')] : []), ...(x.has('button') ? [many(req.counts.button ?? 1, 'Taster', 'Taster')] : []), ...(f.has('led') ? [many(req.counts.led, 'Status-LED', 'Status-LEDs')] : [])]
   for (const id of IO_IDS) if (x.has(id)) { const n = ioCount(req, id); parts.push(many(n, ...IO_NAMES[id]) + (id === 'estop' || k.has('counts.' + id) ? '' : ' (Zahl nicht genannt)')) }

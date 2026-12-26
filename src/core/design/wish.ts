@@ -1,6 +1,7 @@
 // Ehrliche Abdeckung: Jedes Hauptwort, jede Typnummer und jede Zahl mit Einheit aus dem Wunsch ist umgesetzt, angenommen
 // oder offen – nichts verschwindet still. coverage() in requirements.ts zählt die erkannten Funktionen; hier steht, was der
 // Parser gar nicht verbraucht hat. Zu jedem offenen Punkt gehört der Weg, ihn von Hand zu bauen.
+import { dropLater } from './countOrder'
 import { controllerInText, coverage, LIMITS, loadLimit, parseRequirements, type Coverage, type Requirements } from './requirements'
 import { VNH5019 } from './bridge'
 import { SENSE_MAX_A } from './sense'
@@ -174,6 +175,7 @@ function known(word: string): boolean {
 
 /** Alles aus dem Wunsch, was coverage() nicht zählt: Zahlen, Typnummern, Begriffe, unbekannte Hauptwörter */
 export function wishItems(text: string, req: Requirements, plan: DesignPlan, answers: ReadonlyMap<string, string> = new Map(), board?: Board): WishItem[] {
+  text = dropLater(text)   // ein späterer Ausbau ist nicht verlangt, er steht bei den Annahmen
   const c: Ctx = { t: text.toLowerCase(), req, plan, answers, ...(board ? { board } : {}) }, out: WishItem[] = [], taken2: [number, number][] = []
   const add = (i: WishItem) => { if (!out.some(x => x.what === i.what)) out.push(i) }
   const free = (a: number, b: number) => !taken2.some(([x, y]) => a < y && b > x)
@@ -246,6 +248,7 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
     const n = EIN[m[1].toLowerCase()] ?? Number(m[1]), w = m[2], a = m.index!, b = a + m[0].length
     if (/^(?:plus|minus|masse)$/i.test(w) && /^[- ]?schalt/i.test(text.slice(b))) continue // „4 Plus schaltende Ausgänge" zählt coverage() als Lastausgänge
     if (/^(?:pro|je|per)$/i.test(w) && stripIn(text)) continue // „60 pro Meter"
+    if (/^stränge?n?$/i.test(w) && req.counts.strip === n) continue // „4 Stränge mit je 50 LEDs" sind Datenausgänge
     if (!free(a, b) || (/^[a-zäöü]/.test(w) && (mixed || ADJ.test(w))) || LOWER_SKIP.test(w.toLowerCase()) || FILLER.has(w.toLowerCase()) || known(w) || DEVICES.some(d => d.re.test(w.toLowerCase())) || /^(?:lagen?|layer|zellen?|platinen?|kan[aä]l)/i.test(w)) continue
     taken2.push([a, b]); add({ what: `${n} ${w}`, ...open('keinem Baustein zugeordnet', PART), unknown: true })
   }

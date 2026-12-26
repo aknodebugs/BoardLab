@@ -2,6 +2,7 @@
 // Beleg es verbraucht – ein Erkenner mit Ergebnis im Plan, eine Antwort, ein Ort oder ein Wort ohne eigene Bedeutung. Fehlt hier ein
 // Wort, entsteht eine Rückfrage und keine stille Lücke. Was übrig bleibt, ordnet der Assistent zu (wish_notes) oder der Nutzer in der App.
 import type { DesignPlan } from './plan'
+import { dropLater } from './countOrder'
 import { parseRequirements, type Requirements } from './requirements'
 import { controllerById } from './controllers'
 import { SAID, saidIn } from './said'
@@ -64,7 +65,7 @@ const RULES: Rule[] = [
   { re: /warm-?wei(?:ß|ss)\w*|kalt-?wei(?:ß|ss)\w*/, needs: '', ok: () => true },
   { re: /drehzahl\w*[^.;,]{0,18}(?:nach|abhängig|regel|steuer|einstell|änder)\w*|(?:regel|steuer|einstell)\w*[^.;,]{0,18}(?:drehzahl|geschwindigkeit)\w*|dimm\w*|helligkeit\w*[^.;,]{0,14}(?:einstell|regel|steuer|änder)\w*|stufenlos\w*/, needs: 'PWM-fähiger Ausgang (requirements pwm true)', ok: c => !!c.req.pwm || F(c, 'fan4', 'motor', 'pixel') },
   { re: /\b(?:leiser?|lauter)\s+(?:werden|wird|laufen|läuft|drehen|sein|ist)\b/, needs: 'PWM-fähiger Ausgang (requirements pwm true)', ok: c => !!c.req.pwm || F(c, 'fan4', 'motor') },
-  { re: /drehzahl\w*|umdrehung\w*|durchfluss\w*|\bzähl(?:en?|t|er|impuls)\w*|\bimpulse?\b/, needs: 'Zähleingang (extras signal)', ok: c => F(c, 'signal', 'motor', 'fan4') || !!c.req.pwm },
+  { re: /drehzahl\w*|umdrehung\w*|durchfluss\w*|\bzähl(?:en?|t|er|impuls)\w*|\bimpulse?\b/, needs: 'Zähleingang (extras signal)', ok: (c, w) => /^zähler(?!impuls)/.test(w) && /modbus|m-?bus|rs-?485|auslesen/.test(c.t) && F(c, 'rs485') || F(c, 'signal', 'motor', 'fan4') || !!c.req.pwm },
   { re: /handy[^.;,]{0,12}(?:lädt|laden|auflad\w*)|ladestation\w*/, needs: 'Ladeausgang (fehlt im Baukasten)', ok: () => false },
   { re: /\bstart(?:en)?(?:-|\s+und\s+|\s*\/\s*)stopp?(?:en)?(?=[\s-]*(?:tast|kn(?:o|ö)pf|schalt))/, needs: 'zwei Taster (extras button, counts.button 2)', ok: c => (c.req.counts.button ?? 0) + (c.req.counts.input ?? 0) >= 2 },
   { re: /\bma[ck]ro\w*/, needs: 'Taster (extras button)', ok: c => F(c, 'button') },
@@ -97,7 +98,7 @@ const RULES: Rule[] = [
   { re: /whats-?app|telegram|push-?\w*|e-?mail\w*|\bsms\b|nachricht\w*|unterwegs|aus der ferne|fernzugriff|ferngesteuert|fernsteuer\w*|übers? (?:handy|internet|netz|wlan)\b|aufs handy|per (?:handy|app|wlan)|ins (?:netz|internet)\b(?:\s+stell\w*)?|im browser|webseite\w*|weboberfläche\w*|\bmqtt|fernbedien\w*|\b(?:ver)?schick(?:en|t|st)?\b|\bsende[nt]?\b|übertr[aä]g\w*|\bfunkt\b|home assistant|alexa|cloud/, needs: 'Funk (features wifi)', ok: radio },
   { re: /batterie\w*|akku\w*|\blipos?\b|kabellos\w*|netzunabhängig\w*|stromausf\w*|strom (?:aus)?f[aä]ll\w*(?: aus)?|\busv\b|\bmobil\w*/, needs: 'Akkuversorgung (power.source battery)', ok: c => c.req.power.source === 'battery' || c.req.power.source === 'dc' && c.answers.has('akku.art') || /\d\s?s\b|(?:akku|batterie)\w*\s+(?:mit\s+)?\d+\s?-?v|\d\s?-?v[\s-]{0,3}(?:li\S*\s?)?(?:akku|batterie)|blei\w*|\bagm\b|autobatterie|bordnetz|12-?\s?v-?\s?(?:akku|batterie)/.test(c.t) && c.req.power.source === 'dc' },
   { re: /auflad\w*|\bladen\b|geladen|\blädt\b|ladefunktion\w*|laderegler\w*/, needs: 'Laderegler (features lipo)', ok: c => F(c, 'lipo') },
-  { re: /\bum \d{1,2}(?::\d\d)? uhr|uhrzeit\w*|zeitplan\w*|zeitschaltuhr\w*|morgens|abends|nachts|täglich|wochentag\w*|(?:ein|zwei|drei|vier|\d+\s?)mal (?:am|pro|in der|die) (?:tag|woche|stunde)|sonntags|jeden (?:tag|morgen|abend)/, needs: 'Uhrzeit aus dem Netz (features wifi) oder Uhrenmodul (features i2c)', ok: c => F(c, 'wifi', 'i2c') },
+  { re: /\bum \d{1,2}(?::\d\d)? uhr|uhrzeit\w*|zeitplan\w*|zeitschaltuhr\w*|morgens|abends|(?<![a-zäöüß])nachts|täglich|wochentag\w*|(?:ein|zwei|drei|vier|\d+\s?)mal (?:am|pro|in der|die) (?:tag|woche|stunde)|sonntags|jeden (?:tag|morgen|abend)/, needs: 'Uhrzeit aus dem Netz (features wifi) oder Uhrenmodul (features i2c)', ok: c => F(c, 'wifi', 'i2c') },
   { re: /(?:nach|für|alle|jede[nr]?)\s+(?:\d+|ein(?:er|e|en)?|zwei|drei|fünf|zehn|halbe\w*|paar)?\s*(?:sekunden?|minuten?|stunden?|std|min|sek|tagen?|tage|wochen?|monate?n?|jahre?n?)\b|verzöger\w*|\btimer\w*|zeitgesteuert\w*|zeitschalt\w*|regelmäßig\w*|automatisch\w*/, needs: 'Controller für den Ablauf', ok: c => c.req.mcu !== 'none' },
   { re: /\b(?:micro-?)?sd[- ]?karten?\b|\bschreib(?:t|en)\b/, needs: 'SD-Karte (extras sd)', ok: c => F(c, 'sd') },
   { re: /speicher(?:n|t)\w*|aufzeichn\w*|aufgezeichnet|\blogg?(?:en|er|t|ging)?\b|daten-?logger\w*|protokollier\w*|\bmerken\b|\bverlauf\b|statistik\w*/, needs: 'Speicher: SD-Karte (extras sd) oder Netz (features wifi)', ok: c => F(c, 'sd', 'wifi') },
@@ -135,7 +136,7 @@ const place = (w: string): boolean => PLACES.test(w) || PLACES.test(w.replace(/(
 
 /** taken: Stellen, die ein Erkenner in wish.ts schon mit eigenem Ergebnis führt (Zahlen, Typen, Begriffe); device: Wort der Geräteart */
 export function unheard(text: string, req: Requirements, plan: DesignPlan, answers: ReadonlyMap<string, string>, taken: readonly [number, number][], device: (w: string) => boolean): Heard {
-  const t = text.toLowerCase(), c: C = { t, req, plan, answers }, used: [number, number][] = [...taken], miss: { a: number; b: number; needs?: string }[] = [], soft: string[] = [], maybe: { a: number; b: number; word: string }[] = []
+  const t = dropLater(text).toLowerCase(), c: C = { t, req, plan, answers }, used: [number, number][] = [...taken], miss: { a: number; b: number; needs?: string }[] = [], soft: string[] = [], maybe: { a: number; b: number; word: string }[] = []
   /** Groß- und Kleinschreibung benutzt? Sonst zählt als Ding, was hinter Artikel oder Verhältniswort steht */
   const mixed = /[A-ZÄÖÜ][a-zäöüß]{2,}/.test(text.slice(1))
   /** Der Wunsch nennt mindestens eine Aufgabe, die gebaut wird – Versorgung, Akku und Funk allein sind keine */
