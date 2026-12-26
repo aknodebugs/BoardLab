@@ -96,11 +96,11 @@ const datei = () => { const name = 'Demo Motortreiber.boardlab'; return { name, 
 // ---------- Sicherung vom letzten Mal ----------
 const backup = { read: async slot => slot === 'parked' ? null : { name: 'Demo Motortreiber', time: now - 25 * 60000, text: fs.readFileSync(path.join(daten, 'Demo Motortreiber.boardlab'), 'utf8') }, write: async () => {}, clear: async () => {} }
 
-// ---------- Live zusehen: Claude verlegt gerade die Platine des aufgezeichneten Entwurfs ----------
+// ---------- Gemeinsam arbeiten: Claude verlegt im offenen Fenster gerade die Platine des aufgezeichneten Entwurfs ----------
 const view = () => {
-  const m = { id: 1, who: 'claude-ai', doc: 1, name: 'ESP32-Steuerung', parts: 60, at: now, tool: 'build_design', running: true, step: 'Durchgang 1 von 3, Netz 24V', saved: '', hold: '', stage: 7, away: 0, waiting: 0 }
-  let board = () => {}
-  return { list: async () => [m], onList: off, onBoard: cb => { board = cb; return () => {} }, done: () => {}, send: async () => true, follow: async id => { if (id) setTimeout(() => board({ id: 1, doc: 1, name: m.name, parts: m.parts, text: fs.readFileSync(path.join(daten, 'Entwurf.boardlab'), 'utf8') }), 50) } }
+  const m = { id: 1, who: 'claude-ai', doc: 1, name: 'ESP32-Steuerung', parts: 60, at: now, tool: 'build_design', running: true, step: 'Durchgang 1 von 3, Netz 24V', saved: '', hold: '', stage: 7, away: 0, waiting: 0, joint: 'ja' }
+  return { list: async () => [m], onList: off, onBoard: off, done: () => {}, send: async () => true, follow: async () => {},
+    onPeek: cb => { setTimeout(() => cb({ id: 1, base: -1, text: fs.readFileSync(path.join(daten, 'Entwurf.boardlab'), 'utf8') }), 800); return () => {} }, peeked: () => {} }
 }
 
 const u = update()

@@ -17,6 +17,7 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 import { loadProject, saveProject } from '../core/edit/project'
 import type { Board } from '../core/model'
 import { alive, homeDir, readJson, replaceFile } from '../net/heim'
+import { plainName } from '../net/namen'
 import type { Kept, Session, Snap } from './session'
 
 const DAYS = 14, MAX_BYTES = 500e6, SNAPS = 5, BEAT = 60_000
@@ -67,18 +68,19 @@ export class Sitzung {
     const l = readLage(this.dir)
     if (l) this.beat(); else { if (existsSync(join(this.dir, 'lage.json'))) this.aside('Der gesicherte Stand war nicht lesbar'); return }
     const mark = join(this.dir, 'laedt'), tries = Number(readJson<number>(mark)) || 0
-    if (tries >= 2) { this.aside(`„${l.name}" hat BoardLab beim Öffnen zweimal beendet`); return }
+    if (tries >= 2) { this.aside(`„${plainName(l.name)}" hat BoardLab beim Öffnen zweimal beendet`); return }
     try {
       writeFileSync(mark, String(tries + 1))
       this.adopt(this.dir, l)
+      if (l.rest.window) this.s.window = l.rest.window
       rmSync(mark, { force: true })
-    } catch (e) { console.error('[BoardLab] Sitzung:', e); this.aside(`„${l.name}" ließ sich nicht wieder öffnen (${(e as Error).message})`); return }
+    } catch (e) { console.error('[BoardLab] Sitzung:', e); this.aside(`„${plainName(l.name)}" ließ sich nicht wieder öffnen (${(e as Error).message})`); return }
     this.last = { board: this.s.board, sig: this.sig() }; this.fresh = l.neu
     if (!this.s.board) return
-    this.news.push(`BoardLab wurde neu gestartet${l.version !== this.version ? ` (Update von ${l.version} auf ${this.version})` : ''}. „${l.name}" ist wieder geöffnet, Stand ${when(l.zeit)} nach ${l.werkzeug}. ${this.state(l)} Was danach noch lief, ist nicht enthalten.`)
+    this.news.push(`BoardLab wurde neu gestartet${l.version !== this.version ? ` (Update von ${l.version} auf ${this.version})` : ''}. „${plainName(l.name)}" ist wieder geöffnet, Stand ${when(l.zeit)} nach ${l.werkzeug}. ${this.state(l)} Was danach noch lief, ist nicht enthalten.`)
   }
   private state(l: Lage) {
-    return (l.gespeichert ? `Dieser Stand ist in ${l.rest.file} gespeichert.` : 'Er ist noch nicht mit save_project gespeichert.') + (l.snaps.length ? ` Zwischenstände: ${l.snaps.map(x => x.name).join(', ')}.` : '')
+    return (l.gespeichert ? `Dieser Stand ist in ${l.rest.file} gespeichert.` : 'Er ist noch nicht mit save_project gespeichert.') + (l.snaps.length ? ` Zwischenstände: ${l.snaps.map(x => plainName(x.name)).join(', ')}.` : '')
   }
   private adopt(dir: string, l: Lage) {
     const boards = new Map<string, Board>()
@@ -146,7 +148,7 @@ export class Sitzung {
   }
   hint(): string {
     const list = this.earlier().slice(0, 3)
-    return list.length ? ` Aus früheren Gesprächen gibt es nicht gespeicherte Stände: ${list.map((x, i) => `„${x.l.name}" vom ${when(x.l.zeit)} (path "letzte${i ? ' ' + (i + 1) : ''}")`).join(', ')}. Nur öffnen, wenn der Nutzer daran weiterarbeiten will.` : ''
+    return list.length ? ` Aus früheren Gesprächen gibt es nicht gespeicherte Stände: ${list.map((x, i) => `„${plainName(x.l.name)}" vom ${when(x.l.zeit)} (path "letzte${i ? ' ' + (i + 1) : ''}")`).join(', ')}. Nur öffnen, wenn der Nutzer daran weiterarbeiten will.` : ''
   }
   open(which: string): string {
     const x = this.earlier()[Number(which) - 1]
@@ -156,7 +158,7 @@ export class Sitzung {
     // Zwischenstände zählen nach den Projekten jener Sitzung: die des geöffneten bekommen dessen neue Nummer, die übrigen eine eigene
     const l = { ...x.l, snaps: x.l.snaps.map(y => ({ ...y, name: free(y.name), doc: y.doc === undefined ? undefined : y.doc === x.l.rest.docs ? docs + 1 : -1 - y.doc })) }
     this.adopt(x.dir, l); this.s.docs = docs + 1; this.s.keepHomes(files, x.l.rest, join(x.dir, l.board))
-    return `„${l.name}", Stand ${when(l.zeit)} nach ${l.werkzeug}. ${this.state(l)}`
+    return `„${plainName(l.name)}", Stand ${when(l.zeit)} nach ${l.werkzeug}. ${this.state(l)}`
   }
 
   // ---------- Lebenszeichen und Aufräumen ----------

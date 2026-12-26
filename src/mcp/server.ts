@@ -4,14 +4,17 @@
 //   BOARDLAB_RESOURCES   Ordner mit grundbibliothek/ und demo.kicad_pcb (sonst neben der Datei gesucht)
 //   BOARDLAB_LIB         volle KiCad-Bauteilbibliothek
 //   BOARDLAB_LIVE_FILE   Anmeldung am BoardLab-Fenster zum Zusehen (src/net/liveView.ts); „aus" schaltet es ab
+//   BOARDLAB_APP         Programm, das als Fenster geöffnet wird (oeffnen.ts); „aus" = nie
 //   BOARDLAB_SITZUNG     Kennung vom Vermittler (native/bruecke): Unter ihr geht die Arbeit nach einem Neustart weiter (sitzung.ts)
 //   BOARDLAB_HOME        anderer Ort für %USERPROFILE%\.boardlab (Tests)
 //   BOARDLAB_MCP_BEAT    Abstand der Fortschrittsmeldungen in ms (Standard 2500, für Tests)
 // Gerechnet wird in einem Arbeits-Thread: Der Haupt-Thread bleibt frei, meldet bei langen Rechnungen den Fortschritt,
 // beantwortet „ping" und übersteht einen Absturz des Werkzeugs (voller Speicher) mit einer Fehlermeldung statt mit dem Ende.
+// Hat der Nutzer zugestimmt, arbeitet er am Projekt des offenen BoardLab-Fensters (mitarbeit.ts), sonst an einer eigenen Kopie.
 // In der laufenden App gibt es dieselben Werkzeuge „live" am offenen Projekt (src/main/assistant.ts).
 import { wire } from './quiet'
 import { StringDecoder } from 'node:string_decoder'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -20,8 +23,8 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js'
 import { Files, rootsFrom } from './files'
 import { appVersion } from './resources'
-import { Cancelled, onPdf, Session } from './session'
-import { closeSession, keepAlive, keptHold, keepHold, sessionId, Sitzung, tidy } from './sitzung'
+import { Cancelled, NoProject, onPdf, Session } from './session'
+import { closeSession, keepAlive, keptHold, keepHold, sessionId, sessionsDir, Sitzung, tidy } from './sitzung'
 import { INSTRUCTIONS, registerTools } from './tools'
 import { registerPrompts } from './prompts'
 import { HOLD_MS, Zurufe } from './zuruf'
@@ -29,17 +32,23 @@ import { saveProject } from '../core/edit/project'
 import type { Board } from '../core/model'
 import { liveFile, LiveSender, type LiveFrame } from '../net/liveView'
 import { formAsk, FormIds } from './askForm'
+import { Away, Mitarbeit, type DeskCall, type Joined } from './mitarbeit'
+import { Opener } from './oeffnen'
+import { NotTaken } from '../assistant/together'
+import { DeskError } from '../net/liveView'
 
 type Msg = { id?: string | number; method?: string; params?: { name?: string; clientInfo?: { name?: string }; _meta?: { progressToken?: string | number } }; result?: unknown; error?: unknown }
-type FromWorker = { t: 'ready' } | { t: 'msg'; m: Msg } | { t: 'step'; text: string } | { t: 'board'; f: LiveFrame } | { t: 'saved'; file: string } | { t: 'stage'; n: number }
+type FromWorker = { t: 'ready' } | { t: 'msg'; m: Msg } | { t: 'step'; text: string } | { t: 'board'; f: LiveFrame; /** Zwischenstand der laufenden Rechnung im gemeinsamen Fenster */ base?: number } | { t: 'calm' } | { t: 'saved'; file: string } | { t: 'stage'; n: number } | /** Frage an das Fenster (mitarbeit.ts) */ { t: 'desk'; q: number; op: Parameters<DeskCall>[0]; a: object; ms: number }
 /** call = Werkzeugaufruf mit laufender Nummer: Über sie bricht der Haupt-Thread genau diesen ab */
-type ToWorker = Msg | { t: 'show' } | { t: 'call'; n: number; m: Msg }
+type ToWorker = Msg | { t: 'show' } | { t: 'call'; n: number; m: Msg } | { t: 'desk'; q: number; value?: unknown; error?: { kind: Away['kind']; message: string } }
 interface Job { roots: string[]; shared: Int32Array; id: string }
 
 /** So lange darf ein Aufruf insgesamt rechnen (ms). Claude-Programme brechen ab etwa 60 s ab, ein Rest bleibt für den letzten Schritt. */
 const CALL_MS = 45_000
 /** Antwortet eine abgebrochene Rechnung nicht in dieser Zeit (ms), wird der Arbeits-Thread beendet und aus der Sicherung neu gestartet */
 const GRACE_MS = 500
+/** So lange darf BoardLab zum Aufgehen brauchen (ms) */
+const OPEN_MS = Math.max(300, Number(process.env.BOARDLAB_OEFFNEN_MS) || 20_000)
 // Gemeinsamer Speicher beider Threads – so kommt etwas auch mitten in einer Rechnung an:
 // [0] ein Fenster sieht zu · [1] Nummer des laufenden Aufrufs · ab [2] die Nummern der zuletzt abgebrochenen
 const WATCHED = 0, RUNS = 1, STOPS = 2, STOP_SLOTS = 62
@@ -65,12 +74,12 @@ async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void):
   session.step = text => post({ t: 'step', text })
   // Zusehen im BoardLab-Fenster: Während eines Werkzeugs höchstens alle 300 ms ein Stand (große Platinen seltener, damit das
   // Mitschicken die Rechnung nicht bremst), nach jedem Werkzeug immer der letzte. Ohne Zuschauer kostet es nichts.
-  let shown: Board | null = null, due = 0
+  let shown: Board | null = null, due = 0, inRun = false
   const show = (b: Board | null, now: boolean) => {
     if (!b || b === shown || !Atomics.load(shared, WATCHED)) return
     const t = Date.now()
     if (!now && t < due) return
-    try { post({ t: 'board', f: { doc: session.docs, name: b.name, parts: b.footprints.length, text: saveProject(b) } }); shown = b } catch (e) { console.error('[BoardLab] Live-Ansicht:', e) }
+    try { post({ t: 'board', f: { doc: session.docs, name: b.name, parts: b.footprints.length, text: saveProject(b) }, ...(!now && inRun && team.on ? { base: team.version } : {}) }); shown = b } catch (e) { console.error('[BoardLab] Live-Ansicht:', e) }
     due = Date.now() + Math.max(300, 8 * (Date.now() - t))
   }
   // Stufe für die Leiste im Fenster: erst nach der Antwort und wenn kurz nichts mehr kommt. Dauert die Regelprüfung länger (große Platine), mit mehr Abstand.
@@ -82,29 +91,40 @@ async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void):
   }
   const kept = new Sitzung(session, id, appVersion())
   session.earlier = kept
+  // Fragen an das Fenster stellt der Haupt-Thread, er hält die Leitung
+  let q = 0
+  const asked = new Map<number, { res: (v: unknown) => void; rej: (e: Error) => void }>()
+  const team = new Mitarbeit(session, (op, a, ms = 30_000) => new Promise((res, rej) => { asked.set(++q, { res, rej }); post({ t: 'desk', q, op, a, ms }) }))
   kept.resume()
   session.onBoard = b => show(b, false)
   /** Nummer zu jedem Aufruf, der noch nicht fertig ist */
   const calls = new Map<string | number, number>()
   registerTools(server, session, {
     form: formAsk(server), formDone: () => kept.save('ask_user'),
-    feedback: true, news: () => kept.takeNews(),
-    guard: async <T>(name: string, rid: string | number | undefined, run: () => T): Promise<Awaited<T>> => {
-      const n = (rid !== undefined && calls.get(rid)) || 0, before = session.mark()
+    feedback: true, news: () => [...kept.takeNews(), ...team.takeNews()], window: team,
+    guard: async <T>(name: string, rid: string | number | undefined, run: () => T, changes: boolean): Promise<Awaited<T>> => {
+      const n = (rid !== undefined && calls.get(rid)) || 0
+      let before = session.mark()
       Atomics.store(shared, RUNS, n)
       session.cancelled = () => stopped(shared, n); session.deadline = Date.now() + CALL_MS
       try {
         if (stopped(shared, n)) throw new Cancelled()
-        const out = await run()
+        // Im Fenster mitarbeiten: Was der Nutzer dort inzwischen geändert hat, gilt; warten auf ihn soll die Rechenzeit nicht aufbrauchen
+        const ready = () => { before = session.mark(); session.deadline = Math.max(session.deadline, Date.now() + 25_000); if (stopped(shared, n)) throw new Cancelled() }
+        await team.before(name); ready()
+        let out: Awaited<T>
+        const go = async () => { inRun = true; try { return await run() } finally { inRun = false } }
+        try { out = await go() } catch (e) { if (!(e instanceof NoProject) || !await team.needed(name)) throw e; ready(); out = await go() }
         // fertig geworden, aber nicht mehr gewollt: Der Stand bleibt, wie er war (Geschriebenes auf der Platte bleibt)
         if (stopped(shared, n) && session.board !== before.board) throw new Cancelled()
-        return out
+        return await team.after(name, changes, before, out)
       } catch (e) {
         // ganz oder gar nicht: Nach Abbruch oder Fehler steht die Platine wie vor dem Aufruf
-        if (session.board !== before.board) session.reset(before)
+        if (!(e instanceof NotTaken) && session.board !== before.board) session.reset(before)
         throw e
       } finally {
         session.cancelled = undefined; session.deadline = 0
+        if (team.on) post({ t: 'calm' })
         // vor der Antwort: Was Claude als erledigt gemeldet bekommt, übersteht jeden Absturz
         kept.save(name)
         if (rid !== undefined) calls.delete(rid)
@@ -120,6 +140,7 @@ async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void):
   } }
   await server.connect(transport)
   return m => {
+    if ('t' in m && m.t === 'desk') { const w = asked.get(m.q); asked.delete(m.q); if (m.error) w?.rej(new Away(m.error.kind, m.error.message)); else w?.res(m.value); return }
     if (!('t' in m)) transport.onmessage?.(m as JSONRPCMessage)
     else if (m.t === 'call') { calls.set(m.m.id!, m.n); transport.onmessage?.(m.m as JSONRPCMessage) }
     else { shown = null; show(session.board, true); stage(); post({ t: 'saved', file: session.board && session.savedBoard === session.board ? session.file : '' }) }
@@ -129,7 +150,7 @@ async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void):
 function main() {
   const roots = rootsFrom(process.argv.slice(2)), id = sessionId()
   /** by: abgebrochen von Claude (keine Antwort mehr) oder vom Nutzer im Fenster; held: wartet auf „Fortsetzen" */
-  interface Call { name: string; token?: string | number; t0: number; beats: number; n: number; m: Msg; by?: 'claude' | 'nutzer'; held?: NodeJS.Timeout }
+  interface Call { name: string; token?: string | number; t0: number; beats: number; n: number; m: Msg; by?: 'claude' | 'nutzer'; /** das Ergebnis steht schon im Fenster: nicht mehr abzubrechen */ landed?: boolean; held?: NodeJS.Timeout }
   /** laufende und wartende Werkzeugaufrufe in der Reihenfolge, in der sie ausgeführt werden */
   const open = new Map<string | number, Call>()
   const out = (m: object) => wire(JSON.stringify({ jsonrpc: '2.0', ...m }))
@@ -156,19 +177,56 @@ function main() {
   const fail = (rid: string | number, text: string) => answer({ jsonrpc: '2.0', id: rid, result: { isError: true, content: [{ type: 'text', text }] } } as Msg)
   const done = () => { if (!busy()) step = ''; live.tell({ step, running: busy() }); if (ended && !open.size) quit() }
 
+  // ---------- gemeinsame Arbeit im Fenster ----------
+  const opener = new Opener(join(sessionsDir(), id, 'geoeffnet'))
+  /** Fragen an das Fenster, die ein Abbruch beendet; landing = Ergebnis oder Speichern ist unterwegs, das bricht niemand mehr ab */
+  const waiting = new Set<() => void>()
+  let landing = 0
+  const joinWindow = async (a: { soft: boolean; tool: string; wait: number; launch?: boolean; force?: boolean }, stop: () => boolean): Promise<Joined> => {
+    live.look(); await live.settled(1500)
+    let started = false, why = ''
+    if (a.launch && !live.watched) {
+      const r = opener.start(a.force); if ('why' in r) why = r.why
+      else {
+        started = true; step = 'BoardLab geht auf'; live.tell({ step })
+        for (const until = Date.now() + OPEN_MS; Date.now() < until && !live.watched && !stop();) { await new Promise(r => setTimeout(r, 250)); live.look() }
+        if (live.watched) opener.arrived(); else why = 'es hat sich nicht gemeldet'
+      }
+    }
+    // Abgebrochen, während das Fenster aufging: niemanden mehr fragen
+    if (stop()) return { state: 'keins', free: false, name: '' }
+    if (!a.soft && live.canJoin) { step = 'wartet auf das BoardLab-Fenster'; live.tell({ step }) }
+    const r = await live.join({ soft: a.soft, tool: a.tool, wait: a.wait }).finally(() => { step = ''; live.tell({ step }) })
+    return r ? { ...r, ...(started ? { started } : {}) } : { state: live.watched ? 'alt' : 'keins', free: false, name: '', ...(why ? { why } : {}) }
+  }
+  const askWindow = (m: Extract<FromWorker, { t: 'desk' }>) => {
+    if (m.op === 'leave') { const to = send; void live.leave().finally(() => to({ t: 'desk', q: m.q, value: {} })); return }
+    const to = send, firm = m.op === 'put' || m.op === 'save', at = Atomics.load(shared, RUNS)
+    let over = false
+    const say = (x: { value?: unknown; error?: { kind: Away['kind']; message: string } }) => { if (over) return; over = true; waiting.delete(stop); to({ t: 'desk', q: m.q, ...x }) }
+    const stop = () => { say({ error: { kind: 'stop', message: 'Abgebrochen.' } }); if (m.op === 'join' && !(m.a as { soft?: boolean }).soft) void live.leave() }
+    if (firm) landing++; else waiting.add(stop)
+    void (m.op === 'join' ? joinWindow(m.a as Parameters<typeof joinWindow>[0], () => over) : live.ask(m.op, m.a, m.ms)).then(value => {
+      if (firm && value && typeof value === 'object' && ('version' in value || 'file' in value)) for (const c of open.values()) if (c.n === at) c.landed = true
+      say({ value })
+    }, (e: Error) => say({ error: { kind: e instanceof DeskError ? e.kind : 'fail', message: e.message } })).finally(() => { if (firm) landing-- })
+  }
+
   /** Formulare beim Nutzer (askForm.ts) */
   const forms = new FormIds()
   const receive = (m: FromWorker) => {
     if (m.t === 'step') { step = m.text; live.tell({ step }); return }
-    if (m.t === 'board') { live.board({ ...m.f, doc: runs * 1e6 + m.f.doc }); return }
+    if (m.t === 'board') { live.board({ ...m.f, doc: runs * 1e6 + m.f.doc }, m.base); return }
+    if (m.t === 'calm') { live.calm(); return }
     if (m.t === 'stage') { live.tell({ stage: m.n }); return }
+    if (m.t === 'desk') { askWindow(m); return }
     if (m.t === 'saved') { live.tell({ saved: m.file }); return }
     if (m.t !== 'msg' || m.m.id === RESTART) return
     if (m.m.method) { const x = forms.out(m.m); if (x) wire(JSON.stringify(x)); return }
     const c = m.m.id !== undefined ? open.get(m.m.id) : undefined
     if (!c) { wire(JSON.stringify(m.m)); return }
     open.delete(m.m.id!)
-    if (c.by === 'nutzer') fail(m.m.id!, stoppedText(c.name)); else if (!c.by) answer(m.m)
+    if (c.by === 'nutzer' && !c.landed) fail(m.m.id!, stoppedText(c.name)); else if (c.by !== 'claude') answer(m.m)
     done()
   }
   const stoppedText = (name: string) => `${name} wurde vom Nutzer im BoardLab-Fenster angehalten. Die Platine steht wie vor diesem Aufruf. Jetzt nichts weiter ändern: mit get_user_feedback (wait_s 40) auf seinen Hinweis warten oder ihn im Gespräch fragen.`
@@ -183,10 +241,12 @@ function main() {
     c.by = by
     Atomics.store(shared, STOPS + c.n % STOP_SLOTS, c.n)
     live.tell({ running: busy(), step: '' })
+    // Wartet er nur auf das Fenster (Zustimmung, Stand), endet das gleich
+    if (Atomics.load(shared, RUNS) === c.n) for (const w of [...waiting]) w()
     const run = runs, t0 = Date.now(), timer = setInterval(() => {
       if (run !== runs || !open.has(rid)) { clearInterval(timer); return }
       // Wartet er noch hinter einem anderen Aufruf, beginnt er gar nicht erst
-      if (Atomics.load(shared, RUNS) === c.n && Date.now() - t0 >= GRACE_MS) { clearInterval(timer); kill() }
+      if (!landing && Atomics.load(shared, RUNS) === c.n && Date.now() - t0 >= GRACE_MS) { clearInterval(timer); kill() }
     }, 50)
   }
   const forward = (c: Call) => { c.held = undefined; c.t0 = Date.now(); send({ t: 'call', n: c.n, m: c.m }) }
@@ -221,7 +281,7 @@ function main() {
     w.on('error', e => { why = (e as NodeJS.ErrnoException).code === 'ERR_WORKER_OUT_OF_MEMORY' ? 'der Speicher reicht nicht' : (e as Error).message; console.error('[BoardLab] Arbeits-Thread:', e) })
     w.on('exit', code => {
       if (over) return
-      over = true
+      over = true; live.calm()
       // Antworten auf Formulare des alten Threads passen zu keiner Frage des neuen
       for (const x of forms.drop()) wire(JSON.stringify(x))
       if (!ready && !planned) { here(why || 'Ende mit Code ' + code); return }

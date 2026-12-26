@@ -67,12 +67,14 @@ export interface Places {
 /**
  * Was Claude starten soll. Installiert: BoardLab.exe selbst als Node (ELECTRON_RUN_AS_NODE) mit dem mitgelieferten Server –
  * auf dem Rechner muss weder Node noch npm vorhanden sein. In der Entwicklung: Node mit dem Quelltext; der Lader steht mit
- * vollem Pfad da, weil Claude den Server aus irgendeinem Ordner startet.
+ * vollem Pfad da, weil Claude den Server aus irgendeinem Ordner startet; node_modules kann wie bei Node auch weiter oben liegen
+ * (Arbeitskopie neben dem Projekt).
  */
 export function serverEntry(o: { packaged: boolean; execPath: string; resourcesPath: string; projectDir: string; env?: NodeJS.ProcessEnv }): ServerEntry {
   if (o.packaged) return { command: o.execPath, args: [join(o.resourcesPath, 'mcp', 'server', 'index.js'), PROCESS_MARK], env: { ELECTRON_RUN_AS_NODE: '1' } }
   const node = onPath(process.platform === 'win32' ? ['node.exe'] : ['node'], o.env ?? process.env)
-  const args = ['--import', pathToFileURL(join(o.projectDir, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href, join(o.projectDir, 'src', 'mcp', 'server.ts')]
+  const loader = (dir: string): string => { const f = join(dir, 'node_modules', 'tsx', 'dist', 'loader.mjs'); return isFile(f) || dirname(dir) === dir ? f : loader(dirname(dir)) }, found = loader(resolve(o.projectDir))
+  const args = ['--import', pathToFileURL(isFile(found) ? found : join(o.projectDir, 'node_modules', 'tsx', 'dist', 'loader.mjs')).href, join(o.projectDir, 'src', 'mcp', 'server.ts')]
   return node ? { command: node, args } : { command: o.execPath, args, env: { ELECTRON_RUN_AS_NODE: '1' } }
 }
 // ---------------------------------------------------------------- Vermittler

@@ -50,7 +50,7 @@ export const skipLines = (out: string): string[] => out.split(/\r?\n/).filter(l 
  */
 export function testEnv(name: string, onlyRepo = false, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   // Kein Test darf in %USERPROFILE%\.boardlab schreiben oder sich an einem offenen BoardLab-Fenster melden
-  const out: NodeJS.ProcessEnv = { BOARDLAB_HOME: join(tmpdir(), 'boardlab-test-heim'), ...env, BOARDLAB_TEST_ALL: '1' }, full = env.BOARDLAB_LIB?.trim() || resolve(root, '..', 'BoardLab-Bibliothek'), away = join(root, 'gibt-es-nicht')
+  const out: NodeJS.ProcessEnv = { BOARDLAB_HOME: join(tmpdir(), 'boardlab-test-heim'), BOARDLAB_APP: 'aus', ...env, BOARDLAB_TEST_ALL: '1' }, full = env.BOARDLAB_LIB?.trim() || resolve(root, '..', 'BoardLab-Bibliothek'), away = join(root, 'gibt-es-nicht')
   if (onlyRepo) for (const k of ['BOARDLAB_BRINGUP_DIR', 'BOARDLAB_EASYEDA_DIR', 'BOARDLAB_DATASHEET_DIR', 'BOARDLAB_OPT_PROJECT', 'FREEROUTING']) out[k] = away
   if (onlyRepo || !existsSync(join(full, 'index', 'symbols.json'))) out.BOARDLAB_LIB = FULL_LIB.has(name) ? away : resolve(root, 'resources', 'grundbibliothek')
   return out

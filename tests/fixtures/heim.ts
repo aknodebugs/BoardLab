@@ -9,3 +9,5 @@ if (!process.env.BOARDLAB_HOME) {
   process.on('exit', () => { try { rmSync(dir, { recursive: true, force: true }) } catch { /* noch offen */ } })
 }
 process.env.BOARDLAB_LIVE_FILE ||= 'aus'
+// Kein Test öffnet je das installierte BoardLab
+process.env.BOARDLAB_APP ??= 'aus'

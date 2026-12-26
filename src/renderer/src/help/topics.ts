@@ -94,13 +94,13 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Ohne geöffnetes Projekt steht auf dem Startbildschirm ein Feld **Bauen lassen**: Beschreibe die Platine in einem Satz, der Assistent legt Projekt, Schaltplan und Platine an.' },
       { warn: 'Der Assistent nimmt dir Arbeit ab, nicht die Verantwortung: Pinbelegung, Bauteilwerte und Footprints vor der Bestellung mit dem Datenblatt abgleichen und **Prüfung** sowie **Regelprüfung** ansehen.' },
       { tip: 'Ohne Internet oder ohne Abo: oben im Assistenten auf **Lokal** umschalten – dann rechnet ein Modell auf deinem eigenen Rechner (siehe „Lokale KI").' },
-      { tip: 'Wer lieber im Claude-Fenster arbeitet, verbindet BoardLab mit einem Klick (siehe „Mit Claude verbinden“). Der Assistent in der App ist bequemer, weil er am offenen Projekt arbeitet.' }
+      { tip: 'Wer lieber im Claude-Fenster schreibt, verbindet BoardLab mit einem Klick (siehe „Mit Claude verbinden“). Claude arbeitet dann ebenfalls hier im Fenster.' }
     ],
     see: ['claude-connect', 'assistant-local', 'start', 'sch-blocks', 'layout-route', 'checks']
   },
   {
     id: 'claude-connect', title: 'Mit Claude verbinden: BoardLab in der Claude-App benutzen', group: 'Einstieg',
-    summary: 'Ein Klick trägt BoardLab in die Claude-Desktop-App oder in Claude Code ein. Danach kann Claude dort Platinen öffnen, prüfen, rechnen und bauen.',
+    summary: 'Ein Klick trägt BoardLab in die Claude-Desktop-App oder in Claude Code ein. Danach schreibst du dort, was du brauchst, BoardLab geht auf, und Claude arbeitet sichtbar darin.',
     body: [
       { p: 'Auf dem Startbildschirm oder über **Strg+K** → „Mit Claude verbinden …" öffnen. Es genügt dein Claude-Abo. Node oder andere Zusatzprogramme brauchst du nicht.' },
       { h: 'So geht es' },
@@ -110,18 +110,29 @@ export const TOPICS: HelpTopic[] = [
       { list: ['Platinen in allen Formaten öffnen, die BoardLab liest, und sie als Bild ansehen: Lagen, Bezeichner, offene Verbindungen, mit Maßstab.', 'Prüfen, rechnen, simulieren, verlegen und Fertigungsdaten schreiben.', 'Deine Originaldateien bleiben unverändert. Änderungen landen erst beim Speichern in einer `.boardlab`-Datei. Hast du diese inzwischen in BoardLab gespeichert, überschreibt Claude sie nicht ungefragt. Umgekehrt fragt **Strg+S**, wenn Claude die offene Datei inzwischen gespeichert hat: als Kopie speichern, neu laden oder überschreiben.', 'PDF-Datenblätter liest Claude nur aus freigegebenen Ordnern.', 'Netzwerkpfade der Form `\\\\Rechner\\Freigabe` öffnet es nicht. Als Laufwerk verbundene Ordner gehen.'] },
       { h: 'Zweiter Weg: Datei zum Doppelklicken' },
       { p: 'Die Datei `BoardLab-Claude-….mcpb` installiert die Claude-Desktop-App als Erweiterung, auch auf einem Rechner ohne BoardLab. Auf einem Rechner nur einen der beiden Wege benutzen, sonst erscheinen alle Werkzeuge doppelt.' },
-      { p: 'Ist BoardLab offen, während Claude arbeitet, siehst du jeden Schritt mit (siehe „Claude live zusehen“).' },
-      { tip: 'Claude arbeitet über diese Verbindung an einer eigenen Kopie, das Fenster sieht nur zu. Soll Claude direkt an deinem offenen Projekt arbeiten, nimm den Assistenten in BoardLab.' },
+      { p: 'Beginnt Claude ein Projekt und BoardLab ist zu, geht es von selbst auf. Ist dein Projekt schon offen, fragt die Leiste oben, ob Claude daran mitarbeiten darf (siehe „Mit Claude gemeinsam arbeiten“).' },
       { warn: 'Gerechnet wird auf deinem Rechner. Was Claude von einer Platine liest, wird aber wie jede Nachricht im Gespräch an Claude übertragen.' }
     ],
     see: ['claude-live', 'assistant', 'start']
   },
   {
-    id: 'claude-live', title: 'Claude live zusehen: Stufen, Hinweis, Pause, Anhalten', group: 'Einstieg',
-    summary: 'Arbeitet Claude über die Verbindung an einer Platine, zeigt das offene BoardLab-Fenster jeden Stand mit.',
+    id: 'claude-live', title: 'Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten', group: 'Einstieg',
+    summary: 'Du schreibst in Claude, und Claude arbeitet an der Platine in diesem Fenster. Du siehst jeden Schritt und kannst gleichzeitig selbst ändern.',
     body: [
-      { p: 'Ist noch kein Projekt offen, beginnt das von selbst. Sonst erscheint ein Hinweis mit **Live ansehen**. Dein offenes Projekt bleibt, bis du klickst.' },
-      { shot: 'claude-live', caption: 'Claude baut eine Platine, das Fenster sieht zu', marks: { 1: 'Was Claude gerade tut', 2: 'Hinweis an Claude, Pause, Anhalten', 3: 'Die zehn Stufen: Haken heißt fertig, hervorgehoben ist die laufende' } },
+      { p: 'Ist noch kein Projekt offen, legt Claude sofort los. Ist schon eines offen, fragt die Leiste oben: **Erlauben** lässt Claude daran mitarbeiten. Mit **Eigene Kopie** bleibt dein Projekt unberührt, und Claude arbeitet daneben. Ohne deinen Klick liest und ändert Claude nichts.' },
+      { list: [
+        'Jede Änderung von Claude ist ein Schritt, den **Strg+Z** zurücknimmt.',
+        'Bei langen Schritten siehst du die Platine wachsen. Das ist nur eine Anzeige: **Strg+S** speichert deinen Stand, und ein Klick oder eine Taste im Layout oder Schaltplan blendet sie aus.',
+        'Änderst du etwas, während Claude rechnet, gilt deine Änderung. Claude rechnet dann mit deinem Stand noch einmal.',
+        'Öffnest du ein anderes Projekt, hört Claude auf und fragt neu.',
+        'Speichert Claude, schreibt es in die Datei dieses Projekts. **Strg+S** schreibt in dieselbe.',
+        'Sind mehrere Fenster offen, fragt Claude in dem, das du zuletzt benutzt hast.',
+        'Schließt du das Fenster, arbeitet Claude mit dem letzten Stand als eigene Kopie weiter.',
+        'Ist die Mitarbeit vorbei, schreibt Claude nicht mehr in deine Datei. Seine Kopie bekommt beim Speichern einen neuen Namen.',
+        'Wartet auf der Startseite noch nicht gespeicherte Arbeit, fragt Claude ebenfalls. Setzt es ein anderes Projekt an die Stelle eines nicht gespeicherten, liegt das bisherige danach auf der Startseite zum Zurückholen bereit.'
+      ] },
+      { p: 'Die Erlaubnis gilt für dieses Projekt, bis du **Mitarbeit beenden** klickst, das Fenster schließt oder das Gespräch in Claude endet. In Claude genügt: „Arbeite an meiner offenen Platine“ oder, mit einem ausgewählten Bauteil, „Dreh dieses Bauteil“.' },
+      { shot: 'claude-live', caption: 'Claude baut eine Platine, das Fenster zeigt jeden Schritt', marks: { 1: 'Was Claude gerade tut', 2: 'Hinweis an Claude, Pause, Anhalten', 3: 'Die zehn Stufen: Haken heißt fertig, hervorgehoben ist die laufende' } },
       { h: 'Stufen' },
       { p: 'Ein Entwurf läuft durch zehn Stufen, von den Anforderungen bis zur Freigabe für die Fertigung. Er kann auch zurückspringen, zum Beispiel wenn die Kritik eine neue Anordnung verlangt. In schmalen Fenstern steht nur der Name der laufenden Stufe da, die übrigen zeigt die Maus. Wächst die Platine, passt sich der Ausschnitt an.' },
       { h: 'Eingreifen' },
@@ -131,9 +142,10 @@ export const TOPICS: HelpTopic[] = [
         '**Anhalten** bricht sofort ab. Die Platine steht dann wie vor diesem Schritt. Eine Rückfrage, die gerade in Claude offen steht, wird zurückgezogen.',
         'Pause und Anhalten gelten, bis du **Fortsetzen** klickst, auch wenn BoardLab bei Claude dazwischen neu startet.'
       ] },
-      { p: 'Änderst du selbst etwas oder klickst auf **Nicht mehr folgen**, gehört der gezeigte Stand dir. Claude arbeitet an seiner Kopie weiter und übernimmt deine Änderung nicht.' },
+      { h: 'Nur zusehen' },
+      { p: 'Arbeitet Claude an einer eigenen Kopie, erscheint ein Hinweis mit **Live ansehen**. Änderst du dabei selbst etwas oder klickst auf **Nicht mehr folgen**, gehört der gezeigte Stand dir. Claude übernimmt deine Änderung dann nicht.' },
       { warn: 'Der gezeigte Stand ist erst in einer Datei, wenn Claude oder du ihn speicherst. Endet die Sitzung vorher, bietet BoardLab **Stand speichern** an.' },
-      { tip: 'Claude und BoardLab brauchen beide die neue Fassung. Mit haltbarer Verbindung geht das von selbst, sonst nach einem Update Claude neu starten.' }
+      { tip: 'Claude und BoardLab brauchen beide die neue Fassung, sonst kann das Fenster nur zusehen. Mit haltbarer Verbindung geht das von selbst, sonst nach einem Update Claude neu starten.' }
     ],
     see: ['claude-connect', 'assistant-entwurf', 'verdict']
   },
@@ -309,7 +321,7 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Sobald du etwas änderst, erscheint neben dem Projektnamen ein **oranger Punkt**: es gibt ungespeicherte Änderungen. Wenige Sekunden nach jeder Änderung – und noch einmal beim Schließen – legt BoardLab den Stand als Sicherung ab. Du musst dafür nichts tun.' },
       { shot: 'backup', caption: 'Startbildschirm nach einem Schließen ohne Speichern', marks: { 1: 'Die Sicherung mit Projektname und Zeitpunkt', 2: 'Wiederherstellen öffnet den Stand – er gilt weiter als ungespeichert, bis du speicherst', 3: 'Verwerfen löscht die Sicherung' } },
       { steps: ['BoardLab starten. Gibt es eine Sicherung, steht sie oben auf dem Startbildschirm.', '**Wiederherstellen** öffnet Schaltplan und Platine so, wie sie zuletzt waren.', 'Mit **Strg+S** als `.boardlab` speichern. Der Punkt verschwindet, die Sicherung wird gelöscht.'] },
-      { list: ['Es gibt **eine** Sicherung für das zuletzt geänderte Projekt. Dazu kommt ein eigener Platz für ein **beiseitegelegtes** Projekt: Startest du ein Tutorial mit ungespeicherten Änderungen, liegt dein Projekt dort, bis das Tutorial endet – Änderungen an der Demo und das Speichern berühren es nicht. Stürzt BoardLab vorher ab, steht es als „Beiseitegelegtes Projekt“ auf dem Startbildschirm.','Die Sicherung ersetzt das Speichern nicht – sie fängt nur den Unfall ab. Rückgängig-Schritte stehen nach dem Wiederherstellen nicht mehr zur Verfügung.', 'In der installierten Anwendung liegt sie im Benutzerordner von BoardLab (Ordner `sicherung`), im Browser im Speicher der Seite.'] },
+      { list: ['Es gibt **eine** Sicherung für das zuletzt geänderte Projekt. Dazu kommt ein eigener Platz für ein **beiseitegelegtes** Projekt: Startest du ein Tutorial mit ungespeicherten Änderungen, liegt dein Projekt dort, bis das Tutorial endet – Änderungen an der Demo und das Speichern berühren es nicht. Stürzt BoardLab vorher ab, steht es als „Beiseitegelegtes Projekt“ auf dem Startbildschirm. Setzt Claude ein anderes Projekt an die Stelle eines nicht gespeicherten, bleibt das bisherige ebenfalls dort, bis du es zurückholst oder verwirfst.','Die Sicherung ersetzt das Speichern nicht – sie fängt nur den Unfall ab. Rückgängig-Schritte stehen nach dem Wiederherstellen nicht mehr zur Verfügung.', 'In der installierten Anwendung liegt sie im Benutzerordner von BoardLab (Ordner `sicherung`), im Browser im Speicher der Seite.'] },
       { tip: 'Eine geöffnete KiCad-, Altium- oder EasyEDA-Datei gilt als unverändert, solange du nichts an ihr änderst. Die Ursprungsdatei wird nie überschrieben.' }
     ],
     see: ['open', 'shortcuts']

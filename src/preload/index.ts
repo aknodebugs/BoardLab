@@ -25,7 +25,13 @@ contextBridge.exposeInMainWorld('boardlab', {
   backup: {
     write: (name: string, text: string, slot?: 'last' | 'parked'): Promise<void> => ipcRenderer.invoke('backup:write', name, text, slot),
     read: (slot?: 'last' | 'parked'): Promise<{ name: string; time: number; text: string } | null> => ipcRenderer.invoke('backup:read', slot),
-    clear: (slot?: 'last' | 'parked'): Promise<void> => ipcRenderer.invoke('backup:clear', slot)
+    clear: (slot?: 'last' | 'parked'): Promise<void> => ipcRenderer.invoke('backup:clear', slot),
+    /** Ablage: beiseitegelegte Projekte (src/main/backupStore.ts) */
+    shelf: () => ipcRenderer.invoke('backup:shelf'),
+    shelve: (name: string, text: string, claude: boolean): Promise<void> => ipcRenderer.invoke('backup:shelve', name, text, claude),
+    putAside: (): Promise<void> => ipcRenderer.invoke('backup:putAside'),
+    fromShelf: (id: string) => ipcRenderer.invoke('backup:fromShelf', id),
+    dropShelf: (id: string): Promise<void> => ipcRenderer.invoke('backup:dropShelf', id)
   },
   // Assistent: Gespräch mit Claude Code (Abo des Nutzers) und Live-Zugriff auf das offene Projekt
   chat: {
@@ -106,7 +112,10 @@ contextBridge.exposeInMainWorld('boardlab', {
     /** Hinweis, Pause oder Anhalten an Claude; false = gerade nicht verbunden */
     send: (id: number, order: unknown): Promise<boolean> => ipcRenderer.invoke('view:send', id, order),
     onList: (cb: (l: unknown) => void) => { const h = (_e: unknown, l: unknown) => cb(l); ipcRenderer.on('view:list', h); return () => { ipcRenderer.removeListener('view:list', h) } },
-    onBoard: (cb: (f: unknown) => void) => { const h = (_e: unknown, f: unknown) => cb(f); ipcRenderer.on('view:board', h); return () => { ipcRenderer.removeListener('view:board', h) } }
+    onBoard: (cb: (f: unknown) => void) => { const h = (_e: unknown, f: unknown) => cb(f); ipcRenderer.on('view:board', h); return () => { ipcRenderer.removeListener('view:board', h) } },
+    /** Zwischenstand der gemeinsamen Arbeit; peeked = gezeichnet, der nächste darf kommen */
+    onPeek: (cb: (f: unknown) => void) => { const h = (_e: unknown, f: unknown) => cb(f); ipcRenderer.on('view:peek', h); return () => { ipcRenderer.removeListener('view:peek', h) } },
+    peeked: () => ipcRenderer.send('view:peeked')
   },
   live: {
     onRequest: (cb: (req: unknown) => void) => { const h = (_e: unknown, req: unknown) => cb(req); ipcRenderer.on('live:req', h); return () => { ipcRenderer.removeListener('live:req', h) } },

@@ -25,7 +25,9 @@ export interface ToolHooks {
   /** umschließt jeden Aufruf (z. B. Projekt aus der App holen, danach zurückgeben); changes = das Werkzeug kann das Projekt ändern */
   around?: <T>(name: string, changes: boolean, run: () => T) => Promise<T>
   /** eigenständiger Server: umschließt jeden Aufruf, wenn er an der Reihe ist (Abbruch, Zeitgrenze, Sitzungssicherung) */
-  guard?: <T>(name: string, id: string | number | undefined, run: () => T) => Promise<Awaited<T>>
+  guard?: <T>(name: string, id: string | number | undefined, run: () => T, changes: boolean) => Promise<Awaited<T>>
+  /** eigenständiger Server: mitarbeiten im BoardLab-Fenster (mitarbeit.ts) */
+  window?: { open: () => unknown; save: (a: { path?: string; overwrite?: boolean }) => unknown }
   /** Hinweise, die mit der nächsten Antwort an Claude gehen */
   news?: () => string[]
   /** Der Nutzer kann im Fenster Hinweise geben; beantwortet wird das Werkzeug im Haupt-Thread (server.ts) */
@@ -43,12 +45,12 @@ export interface ToolHooks {
 export const INSTRUCTIONS = (live: boolean) => [
   live
     ? 'BoardLab: Du arbeitest direkt am Projekt, das der Nutzer gerade in BoardLab geöffnet hat. Jede Änderung erscheint sofort in der App und lässt sich dort mit Strg+Z zurücknehmen. Gespeichert wird in der App (Strg+S), nicht über ein Werkzeug.'
-    : 'BoardLab öffnet, prüft, berechnet und entwirft Leiterplatten. Es ist immer genau ein Projekt offen (open_project oder new_project; path "demo" = Beispielplatine). Änderungen landen erst mit save_project in einer .boardlab-Datei, Originaldateien bleiben unverändert.',
+    : 'BoardLab öffnet, prüft, berechnet und entwirft Leiterplatten, sichtbar im BoardLab-Fenster des Nutzers; es geht bei open_project, new_project und build_design von selbst auf (path "demo" = Beispiel). Ist dort schon ein Projekt offen, stimmt er im Fenster zu. „Meine offene Platine", „dieses Bauteil": open_boardlab. Er kann gleichzeitig ändern, sein Stand gilt. In eine Datei kommt alles erst mit save_project.',
   'Vorhandene Platine: ' + (live ? '' : 'open_project → ') + 'project_summary → view_board (Bild) → run_checks → bei Befunden run_drc, design_review.',
   'Neue Platine in 10 Stufen: 1 Anforderungen (plan_design, Satz des Nutzers unverändert) 2 Rückfragen 3 Annahmen freigeben 4 Schaltplan (build_design) 5 Schaltung prüfen 6 Anordnung 7 Verlegung 8 critique_board: Bild mit nummerierten Schwachstellen 9 beheben, was dort als fix steht, höchstens 4 Runden 10 release_check. design_status nennt Stufe, Bedingungen und den einen nächsten Schritt – im Zweifel aufrufen.',
   'open_questions entscheidet der Nutzer: ' + (live ? 'mit ask_user' : 'ask_user, falls vorhanden, sonst im Chat') + ' fragen, Vorschlag und Folge nennen, warten; nie selbst beantworten. Was fehlt (coverage.open), offen sagen und den Weg von Hand anbieten; einen gewünschten Controller nie still ersetzen. „fertig" erst nach release_check.',
   'Von Hand: new_project → set_outline, add_hole → place_block, schematic_apply (alle Teile und Netze auf einmal) → set_net_rules (Ströme, Paare, Flächen) → place_parts oder auto_place → view_board → route_all → critique_board → run_checks' + (live ? '.' : ' → save_project.'),
-  ...(live ? [] : ['Sieht der Nutzer im BoardLab-Fenster zu, kann er Hinweise geben, pausieren und anhalten: Steht nutzer_hinweis in einer Antwort, zuerst get_user_feedback aufrufen und danach richten. Meldet BoardLab einen Neustart, mit project_summary nachsehen und weiterarbeiten.']),
+  ...(live ? [] : ['Steht nutzer_hinweis in einer Antwort, zuerst get_user_feedback. Nach einem Neustart mit project_summary nachsehen.']),
   'Layout: Stützkondensator an den Pin, Stecker an die Kante, Versorgung als Fläche oder breiter Stamm, USB/CAN als Paar, nur 0°/45°/90°. Einheiten mm und Grad, y nach unten.',
   'Zahlen mit calc_* und sim_* rechnen, „geschätzt" und „Richtwert" weitergeben. „nicht geprüft" ist kein „in Ordnung". Pinbelegungen vor der Fertigung mit dem Datenblatt abgleichen.'
 ].join('\n')
@@ -74,7 +76,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
       const say = <R extends { content: object[] }>(r: R): R => { for (const text of hooks.news?.() ?? []) r.content.push({ type: 'text' as const, text }); return r }
       try {
         const call = () => run((a ?? {}) as z.infer<z.ZodObject<T>>) ?? {}
-        const go = async () => await (hooks.around ? hooks.around(name, changes, call) : inTurn(() => hooks.guard ? hooks.guard(name, extra?.requestId, call) : call()))
+        const go = async () => await (hooks.around ? hooks.around(name, changes, call) : inTurn(() => hooks.guard ? hooks.guard(name, extra?.requestId, call, changes) : call()))
         const out = await go().then(r => { s.called(name); return r }).catch(async e => {
           // Datei oder Ordner außerhalb der Freigabe: In der App entscheidet der Nutzer mit einem Klick, nicht das Modell
           const yes = 'Ja, für diese Sitzung erlauben'
@@ -134,19 +136,21 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
   }
 
   // beantwortet der Haupt-Thread (server.ts), damit es auch während einer Rechnung und einer Pause geht; hier nur die Beschreibung
-  if (hooks.feedback) tool('get_user_feedback', 'Hinweise abholen, die der Nutzer beim Zusehen im BoardLab-Fenster geschrieben hat (samt gewählten Bauteilen oder Netzen), und erfahren, ob er pausiert hat. Aufrufen, wenn eine Antwort nutzer_hinweis enthält, sowie nach Pause oder Anhalten.',
+  if (hooks.feedback) tool('get_user_feedback', 'Hinweise des Nutzers aus dem BoardLab-Fenster abholen (samt gewählten Bauteilen oder Netzen) und erfahren, ob er pausiert hat. Aufrufen, wenn eine Antwort nutzer_hinweis enthält, sowie nach Pause oder Anhalten.',
     { wait_s: z.number().min(0).max(40).optional().describe('so lange auf einen Hinweis warten, Standard 0') }, () => ({ notes: [] }), true)
 
+  if (hooks.feedback) tool('open_boardlab', 'BoardLab-Fenster öffnen oder um Mitarbeit am dort offenen Projekt bitten; nennt Projekt und Auswahl des Nutzers.', {}, () => hooks.window?.open(), 'files')
+
   // Projekt
-  tool('new_project', 'Neuen, leeren Entwurf beginnen (rechteckige Platine, leerer Schaltplan). ' + (hooks.live ? 'Ersetzt das in der App geöffnete Projekt (dort mit Strg+Z zurückholbar) – nur, wenn der Nutzer etwas Neues bauen will.' : 'Verwirft nicht gespeicherte Änderungen am offenen Projekt.'),
+  tool('new_project', 'Neuen, leeren Entwurf beginnen (rechteckige Platine, leerer Schaltplan). ' + (hooks.live ? 'Ersetzt das in der App geöffnete Projekt (dort mit Strg+Z zurückholbar) – nur, wenn der Nutzer etwas Neues bauen will.' : 'Ersetzt das offene Projekt.'),
     { name: z.string().min(1).max(120).describe('Projektname'), width: z.number().min(3).max(1500).optional().describe('Breite in mm, Standard 80'), height: z.number().min(3).max(1500).optional().describe('Höhe in mm, Standard 60'), layers: z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(6)]).optional().describe('Kupferlagen, Standard 2') }, a => s.newProject(a), 'replace')
   if (!hooks.live) {
-    tool('open_project', 'Platine oder Projekt öffnen und eine Übersicht liefern: BoardLab (.boardlab), KiCad (.kicad_pcb), Altium (.PcbDoc), EasyEDA Standard und Pro (.json, .epro, .epro2, .eprj3 …), EAGLE und Fusion (.brd, .fbrd), PADS (.asc), P-CAD (.pcb) oder ein ZIP mit einer davon. path "demo" öffnet die Beispielplatine. Verwirft nicht gespeicherte Änderungen.',
-      { path: z.string().min(1).describe('vollständiger Dateipfad, z. B. "C:\\Projekte\\netzteil.kicad_pcb"'), board: z.string().optional().describe('Name oder id der Platine, wenn die Datei mehrere enthält') }, a => s.openProject(a), 'replace')
-    tool('save_project', 'Das offene Projekt als .boardlab speichern (Originaldateien anderer Programme werden nie überschrieben, die .boardlab-Datei entsteht daneben). Geschrieben wird nur in freigegebene Ordner; das Ergebnis nennt den Pfad.',
-      { path: z.string().optional().describe('Zielpfad oder nur ein Dateiname; ohne Angabe die offene Datei, bei neuen Projekten Dokumente/BoardLab'), overwrite: z.boolean().optional().describe('true = eine vorhandene fremde Datei ersetzen – nur, wenn der Nutzer das will') }, a => s.saveProject(a), 'files')
+    tool('open_project', 'Platine oder Projekt öffnen: BoardLab (.boardlab), KiCad (.kicad_pcb), Altium (.PcbDoc), EasyEDA Standard und Pro (.json, .epro, .epro2, .eprj3 …), EAGLE und Fusion (.brd, .fbrd), PADS (.asc), P-CAD (.pcb) oder ein ZIP mit einer davon. path "demo" öffnet die Beispielplatine.',
+      { path: z.string().min(1).describe('vollständiger Dateipfad'), board: z.string().optional().describe('Name oder id der Platine, wenn die Datei mehrere enthält') }, a => s.openProject(a), 'replace')
+    tool('save_project', 'Das offene Projekt als .boardlab speichern, neben der Originaldatei eines anderen Programms, die nie überschrieben wird. Nur in freigegebene Ordner; das Ergebnis nennt den Pfad.',
+      { path: z.string().optional().describe('Zielpfad oder nur ein Dateiname; ohne Angabe die offene Datei, bei neuen Projekten Dokumente/BoardLab'), overwrite: z.boolean().optional().describe('true = eine vorhandene fremde Datei ersetzen – nur, wenn der Nutzer es will') }, a => hooks.window ? hooks.window.save(a) : s.saveProject(a), 'files')
   }
-  tool('project_summary', 'Kurze Übersicht des offenen Projekts: Größe, Lagen, Zahl der Bauteile und Netze, offene Verbindungen, Stand des Schaltplans. Zuerst aufrufen.', {}, () => s.summary(), true)
+  tool('project_summary', 'Übersicht des offenen Projekts: Größe, Lagen, Bauteile, Netze, offene Verbindungen, Stand des Schaltplans. Zuerst aufrufen.', {}, () => s.summary(), true)
   tool('view_board', 'Die Platine als Bild (PNG) ansehen: Kupferlagen farbig, Pads, Vias, Bauteile mit Bezeichnern, offene Verbindungen gestrichelt, mm-Maßstab am Rand. Nach jedem Setzen oder Verlegen; für Einzelheiten area oder around.',
     {
       layer: z.string().optional().describe('"all" (Standard, alle Kupferlagen), "top", "bottom" oder eine Lage wie "In1.Cu"'),
@@ -157,7 +161,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
       airwires: z.boolean().optional().describe('false = offene Verbindungen weglassen'), refs: z.boolean().optional().describe('false = ohne Bezeichner'),
       mirror: z.boolean().optional().describe('true = von unten gesehen (gespiegelt)'), size: z.number().int().min(400).max(2000).optional().describe('längere Bildseite in Pixeln, Standard 1400')
     }, a => s.viewBoard(a), true)
-  tool('snapshot', 'Zwischenstand des Projekts im Speicher merken (save), zurückholen (restore), auflisten (list) oder löschen (delete). Vor einem Versuch mit unsicherem Ausgang speichern. Für ein Bild der Platine: view_board.',
+  tool('snapshot', 'Zwischenstand des Projekts merken (save), zurückholen (restore), auflisten (list) oder löschen (delete). Vor einem Versuch mit unsicherem Ausgang speichern.',
     { action: z.enum(['save', 'restore', 'list', 'delete']), name: z.string().max(80).optional().describe('Name des Zwischenstands, Standard "vorher"') }, a => s.snapshot(a))
 
   // Lagen
@@ -276,7 +280,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
     { ambient_c: z.number().min(-40).max(85).optional().describe('Standard 40') }, a => s.stressTest(a), true)
   tool('export_fab', 'Fertigungsdaten erzeugen und prüfen: Gerber, Bohrdaten, Stück- und Bestückungsliste für JLCPCB als ZIP, dazu Projekt und Bericht. Bestellt nichts; vorher release_check. do_not_order, blockers und checks_failed dem Nutzer nennen.',
     { folder: z.string().optional().describe('Zielordner (freigegeben); Standard: neuer Ordner Name-Datum in Dokumente/BoardLab'), qty: z.number().int().min(1).max(100000).optional().describe('Stückzahl für den Preis'), report: z.string().max(200000).optional().describe('Bericht als Markdown, wird als Bericht.md abgelegt'), overwrite: z.boolean().optional().describe('true = vorhandene fremde Dateien im Zielordner ersetzen – nur, wenn der Nutzer das will') }, a => s.exportFab(a), 'files')
-  tool('check_fab_package', 'Fertiges Fertigungspaket (ZIP) zurücklesen und mit der offenen Platine vergleichen: Lagen, Bohrungen, Netze, Stück- und Bestückungsliste. Ändert nichts. board_defects sind Mängel der Platine, nicht der Dateien.',
+  tool('check_fab_package', 'Fertiges Fertigungspaket (ZIP) zurücklesen und mit der offenen Platine vergleichen: Lagen, Bohrungen, Netze, Stück- und Bestückungsliste. board_defects sind Mängel der Platine, nicht der Dateien.',
     { path: z.string().describe('ZIP mit den Fertigungsdaten, in einem freigegebenen Ordner') }, a => s.checkFabPackage(a), true)
   tool('thermal_compare', 'Gemessene Temperaturen (Wärmebildkamera, Thermoelement) mit der Wärmerechnung vergleichen: Abweichung je Messpunkt in K und %. calibrate schlägt angepasste Modellwerte vor, apply_calibration übernimmt sie ins Projekt.',
     {

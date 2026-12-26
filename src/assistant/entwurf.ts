@@ -236,6 +236,8 @@ export function givenBoards(keep = 4) {
   const given = new Map<number, object | null>()
   return {
     give(version: number, board: object | null) { given.set(version, board); for (const v of given.keys()) if (given.size > keep) given.delete(v) },
+    /** noch dieselbe Platine wie zu dieser Version? (Vorschau auf und zu zählt die Version hoch) */
+    same: (version: number, board: object | null) => !!board && given.get(version) === board,
     /** board = das Projekt des Nutzers, auch wenn gerade eine Vorschau darüberliegt; null = er hat es geschlossen */
     stale: (base: number | undefined, version: number, board: object | null) => base !== undefined && base !== version && given.get(base) !== null && board !== given.get(base)
   }

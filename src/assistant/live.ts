@@ -4,7 +4,6 @@
 // Änderung zurückgegeben – ein Werkzeug nach dem anderen, damit sich nichts überholt.
 import { createServer, type Server } from 'node:http'
 import { randomBytes } from 'node:crypto'
-import { dirname, isAbsolute } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
@@ -16,6 +15,7 @@ import { INSTRUCTIONS, registerTools } from '../mcp/tools'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { ToolDef, ToolRunner } from './local'
+import { together } from './together'
 
 /** Verbindung zur Oberfläche, in der das Projekt geöffnet ist. */
 export interface LiveBridge {
@@ -37,34 +37,16 @@ export async function startLiveServer(bridge: LiveBridge, o: { memo?: SessionMem
   const token = randomBytes(24).toString('hex')
   const session = new Session()
   session.importMemo(o.memo)
-  let have = -1, file: string | undefined, doc: string | undefined
+  const shared = together(session, bridge)
   let queue: Promise<unknown> = Promise.resolve()
   const around = <T>(name: string, changes: boolean, run: () => T): Promise<T> => {
     const job = queue.then(async () => {
-      const cur = await bridge.get(have)
-      if (cur.board !== undefined) session.board = cur.board
-      // Der Nutzer hat ein anderes Projekt geöffnet: Zwischenstände des bisherigen gehören nicht hierher
-      if (cur.board && cur.doc !== undefined) { if (doc !== undefined && cur.doc !== doc) session.switched(); doc = cur.doc }
-      have = cur.version
-      // Im Ordner des offenen Projekts darf der Assistent lesen und schreiben, ohne nachzufragen (mcp/files.ts). Nur bei einem
-      // Wechsel setzen: Ein Werkzeug, das selbst eine Datei öffnet, legt den Ordner ebenfalls fest.
-      if (cur.file !== undefined && cur.file !== file) { file = cur.file; session.files.project = isAbsolute(file) ? dirname(file) : '' }
+      await shared.pull()
       const before = session.board, docs = session.docs
       // abwarten: Manche Werkzeuge lesen erst eine Datei (datasheet_import) – ihre Änderung gibt es erst danach
       let out: Awaited<T>
       try { out = await run() } finally { try { bridge.memo?.(session.exportMemo()) } catch { /* Gedächtnis ist Zugabe */ } }
-      if (changes && session.board && session.board !== before) {
-        const swapped = session.docs !== docs, r = await bridge.set(session.board, { tool: name, fresh: name === 'new_project' || name === 'snapshot' && swapped, base: have })
-        if (typeof r === 'object' && 'conflict' in r) {
-          const kept = session.keepResult(name); have = -1
-          throw new Error(`Nicht übernommen: Der Nutzer hat die Platine geändert, während ${name} rechnete. Seine Änderung gilt. Das Ergebnis liegt als Zwischenstand „${kept}"; ihn zurückzuholen ersetzt die Änderung des Nutzers, also vorher fragen. Sonst ${name} noch einmal aufrufen, es rechnet dann mit dem neuen Stand.`)
-        }
-        have = typeof r === 'number' ? r : r.version
-        // Neues Projekt, während der Nutzer am alten arbeitete: Es bleibt über Rückgängig erreichbar, das muss er erfahren
-        if (typeof r === 'object' && out && typeof out === 'object') out = { ...out, user_changes: `Der Nutzer hat das bisherige Projekt geändert, während ${name} rechnete. Jetzt ist das neue offen; seinen Stand holt Strg+Z zurück. Ihm das sagen.` }
-        if (swapped && doc !== undefined) doc = (await bridge.get(-1)).doc ?? doc
-      }
-      return out
+      return changes && session.board && session.board !== before ? await shared.push(name, before, docs, out) : out
     })
     queue = job.catch(() => undefined)
     return job as Promise<T>

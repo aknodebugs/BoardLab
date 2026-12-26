@@ -1,9 +1,10 @@
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, session, shell } from 'electron'
 import { writeAtomic } from './atomic'
-import { clearBackup, readBackup, slotOf, writeBackup } from './backupStore'
+import { clearBackup, dropShelf, putAside, readBackup, readShelf, shelf, shelve, slotOf, writeBackup } from './backupStore'
+import { appMenu } from './menu'
 import { existsSync } from 'node:fs'
 import { homedir, hostname, userInfo } from 'node:os'
-import { basename, dirname, extname, join, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { datasheetFile, handleExt, type ExtCtx } from '../net/ext'
 import { fileIn } from '../net/incoming'
@@ -11,12 +12,13 @@ import { readCapped } from '../net/safeFetch'
 import { defaultSettingsFile, readSettings, updateSettings } from '../net/settings'
 import { setupAssistant } from './assistant'
 import { setupClaude } from './claudeIpc'
-import { setupLiveView } from './liveView'
+import { setupLiveView, type ProjectFiles } from './liveView'
 import { liveFile } from '../net/liveView'
 import { setupUpdater } from './update'
 import { findGrundbibliothek, isGrundbibliothek, libraryDataDir } from '../net/grundbibliothek'
 import { setAppLibraryDir } from '../mcp/session'
 import { readBoardFile } from '../mcp/boardFile'
+import { badPath } from '../mcp/files'
 import { BOARD_EXTENSIONS } from '../core/importBoard'
 import { FileStates } from './fileState'
 import { writeShared } from '../net/heim'
@@ -61,8 +63,9 @@ let libraryDir = findLibrary()
  */
 const useLibrary = (dir: string) => {
   libraryDir = dir; setAppLibraryDir(dir)
-  // Der MCP-Server, den Claude startet, nimmt denselben Ordner; findet das Fenster nur die mitgelieferte, sucht er selbst
-  if (/^boardlab$/i.test(app.getName())) writeShared(isGrundbibliothek(dir) ? {} : { libraryDir: dir })
+  // Der MCP-Server, den Claude startet, nimmt denselben Ordner; findet das Fenster nur die mitgelieferte, sucht er selbst.
+  // Dazu der Ort des Programms: Als Erweiterung (.mcpb) läuft er nicht daraus und könnte es sonst nicht öffnen.
+  if (/^boardlab$/i.test(app.getName())) writeShared({ ...(isGrundbibliothek(dir) ? {} : { libraryDir: dir }), ...(app.isPackaged ? { app: process.execPath } : {}) })
 }
 useLibrary(libraryDir)
 
@@ -239,6 +242,8 @@ process.on('exit', quitUnlock)
 
 /** Die Oberfläche hat ein Projekt übernommen: mit bekanntem Pfad sperren, sonst (Import, neu, Demo) eigene Sperre freigeben */
 ipcMain.handle('project:attach', async (_e, path: unknown) => {
+  // von Claude geöffnet und eben ins Fenster übernommen (claudeFiles.offer)
+  if (typeof path === 'string' && fileStates.commit(path)) rememberProject(path)
   if (!knownProject(path)) { attachedFile = null; await unlockProject(); return null }
   attachedFile = path
   return lockProject(path)
@@ -264,6 +269,30 @@ ipcMain.handle('project:save', async (_e, path: unknown, content: string) => {
   void touchLock(path).catch(() => {})
   return true
 })
+/**
+ * Projektdateien, wenn Claude im Fenster mitarbeitet (liveView.ts). Der Pfad kommt vom MCP-Server, der ihn gegen die freigegebenen
+ * Ordner geprüft hat; hier noch einmal nur Projektdateien mit vollem Pfad. Ohne Rückfragefenster: Steht etwas im Weg, entscheidet der Nutzer mit Strg+S.
+ */
+const boardlabFile = (p: string) => isAbsolute(p) && !badPath(p) && !/^[\\/]{2}/.test(p) && /\.boardlab$/i.test(p)
+const claudeFiles: ProjectFiles = {
+  offer: async (path, stamp) => {
+    if (!boardlabFile(path) || !await fileStates.before(path)) return ''
+    fileStates.offer(path, stamp)
+    return await fileStates.differs(path, stamp) ? 'neuer' : 'ok'
+  },
+  withdraw: path => fileStates.withdraw(path),
+  near: path => { if (!isBoardName(path) || !isAbsolute(path) || badPath(path) || /^[\\/]{2}/.test(path) || !existsSync(path)) return false; openedBoards.add(fileKey(path)); return true },
+  save: async (path, text) => {
+    if (!knownProject(path) && !boardlabFile(path)) return 'Dieser Ort ist nicht erlaubt.'
+    const other = await foreignLock(path, lockOwner()).catch(() => null)
+    if (other) return `Die Datei ist seit ${lockTime(other)} auf ${other.host} geöffnet. Der Nutzer kann im Fenster mit Strg+S selbst entscheiden, oder einen anderen Namen nehmen.`
+    if (await fileStates.changed(path)) return 'Die Datei wurde inzwischen von einem anderen Programm geändert. Der Nutzer soll im BoardLab-Fenster Strg+S drücken und dort entscheiden.'
+    const data = '\ufeff' + text
+    await writeAtomic(path, data); await fileStates.wrote(path, data); rememberProject(path)
+    if (attachedFile && fileKey(attachedFile) === fileKey(path)) void touchLock(path).catch(() => {})
+    return ''
+  }
+}
 const lockTime = (l: LockInfo) => new Date(l.opened ?? l.since).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })
 ipcMain.handle('project:saveAs', async (_e, name: string, content: string) => {
   const r = await saveDialog({
@@ -375,7 +404,15 @@ ipcMain.handle('backup:write', async (_e, name: string, text: string, slot?: str
 ipcMain.handle('backup:read', async (_e, slot?: string) => readBackup(backupDir(), slotOf(slot)))
 ipcMain.handle('backup:clear', async (_e, slot?: string) => { await clearBackup(backupDir(), slotOf(slot)) })
 
+// Ablage: beiseitegelegte Projekte, die niemand von selbst überschreibt (Claude hat ein anderes an ihre Stelle gesetzt)
+ipcMain.handle('backup:shelf', async () => shelf(backupDir()))
+ipcMain.handle('backup:shelve', async (_e, name: string, text: string, claude?: boolean) => { await shelve(backupDir(), String(name), String(text), claude === true) })
+ipcMain.handle('backup:putAside', async () => { await putAside(backupDir()) })
+ipcMain.handle('backup:fromShelf', async (_e, id: unknown) => readShelf(backupDir(), String(id)))
+ipcMain.handle('backup:dropShelf', async (_e, id: unknown) => { await dropShelf(backupDir(), String(id)) })
+
 app.whenReady().then(() => {
+  Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu(!!process.env.ELECTRON_RENDERER_URL)))
   protocol.handle('app', async req => {
     const { pathname, search } = new URL(req.url)
     if (pathname.startsWith('/ext/')) {
@@ -391,7 +428,7 @@ app.whenReady().then(() => {
   setupAssistant(() => mainWin, () => readSettings(settingsFile))
   try { setupClaude(() => mainWin, () => readSettings(settingsFile)) } catch (e) { console.error('Claude-Einrichtung:', e) }
   // Live zusehen bei Claude: nur die echte Anwendung meldet sich an (oder ein Test mit eigener Datei)
-  const claudeTool = setupLiveView(() => mainWin, /^boardlab$/i.test(app.getName()) || process.env.BOARDLAB_LIVE_FILE ? liveFile() : '')
+  const claudeTool = setupLiveView(() => mainWin, /^boardlab$/i.test(app.getName()) || process.env.BOARDLAB_LIVE_FILE ? liveFile() : '', claudeFiles)
   // Ein Fehler in der Update-Einrichtung darf nie das Fenster verhindern
   // Die mitgelieferte Grundbibliothek liegt absichtlich im Programmordner und kommt mit jedem Update neu – sie darf die
   // Warnung „Bibliothek liegt im Programmordner" nicht auslösen, darum bekommt die Update-Prüfung dann keinen Ordner.
