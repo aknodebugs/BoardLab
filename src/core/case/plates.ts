@@ -1,6 +1,8 @@
 // Teile auf Druckplatten verteilen: möglichst wenige Platten, Teile gerade oder um 90° gedreht, sehr lange schräg.
 export const BED = 256
 const EDGE = 3, GAP = 6
+/** nutzbare Seite der Platte: ringsum bleibt ein Rand frei */
+export const BED_ROOM = BED - 2 * EDGE
 /** Drehung (Grad), mit der ein Teil w × d auf die Platte passt; undefined = zu groß */
 export function fitsBed(w: number, d: number, bed = BED): 0 | 90 | 45 | undefined {
   const room = bed - 2 * EDGE

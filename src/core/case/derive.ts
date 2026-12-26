@@ -225,7 +225,7 @@ export function deriveCase(board: Board, s: CaseSettings, powers: Record<string,
   const mThread = s.mount === 'insert' ? insert.thread : thread
   const sc = SCREWS[mThread]
   // Fällt der Kopf durch das größte Loch, braucht er eine Unterlegscheibe
-  const bigHole = Math.max(0, ...active.map(h => h.drill)), washer = s.mount !== 'none' && active.length && (sc.head - bigHole) / 2 < 0.5 ? WASHERS[mThread].find(x => (x.od - bigHole) / 2 >= 0.5) : undefined
+  const bigHole = Math.max(0, ...active.map(h => h.drill)), washer = s.mount !== 'none' && active.length && (sc.head - bigHole) / 2 < 0.5 ? WASHERS[mThread].find(x => (x.od - bigHole) / 2 >= 0.8) ?? WASHERS[mThread].find(x => (x.od - bigHole) / 2 >= 0.5) : undefined
   const mount = s.mount === 'insert'
     ? { mode: s.mount, insert, hole: insert.hole, depth: insert.length + INSERT_EXTRA.pocket, thread: mThread, domeR: insert.hole / 2 + Math.max(s.domeWall, insert.minWall) }
     : s.mount === 'tapping'

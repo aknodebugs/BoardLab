@@ -87,10 +87,14 @@ export function overhanging(d: Derived): Vec2[][] {
   return d.boxes.filter(b => !sides.has(b.ref)).map(b => boxCorners(b)).filter(c => c.some(p => !pointInPoly(p.x, p.y, d.outline)))
 }
 
-/** Gehäuse des Gegensteckers, Breite × Höhe in mm: Richtwerte (USB: Höchstmaße der Umspritzung nach den USB-Steckernormen) – am eigenen Kabel nachmessen */
+/**
+ * Gehäuse des Gegensteckers, Breite × Höhe in mm, und Luft dazu (beide Seiten zusammen): Richtwerte, am eigenen Kabel nachmessen.
+ * USB-C: Tasche 12,85 × 7 mm = empfohlener Mindestabstand benachbarter Buchsen (USB Type-C Cable and Connector Specification,
+ * Release 1.3, Bild 3-72). Steckergehäuse, die nebeneinander passen, passen damit auch in die Tasche.
+ */
 export const PLUGS = {
-  usbC: { w: 12.35, h: 6.5, what: 'USB-C-Stecker' }, usbMicro: { w: 10.6, h: 8.5, what: 'Micro-USB-Stecker' },
-  usbA: { w: 16, h: 8, what: 'USB-A-Stecker' }, dc: { w: 11, h: 11, what: 'Hohlstecker' }
+  usbC: { w: 12.35, h: 6.5, play: 0.5, what: 'USB-C-Stecker' }, usbMicro: { w: 10.6, h: 8.5, play: 1, what: 'Micro-USB-Stecker' },
+  usbA: { w: 16, h: 8, play: 1, what: 'USB-A-Stecker' }, dc: { w: 11, h: 11, play: 1, what: 'Hohlstecker' }
 } as const
 /** Bauart der USB-Buchse aus Namen und Maßen; undefined = nicht erkannt */
 export function usbType(f: Footprint, b: { hl: number; hw: number; z0: number; z1: number }): 'C' | 'Micro' | 'Mini' | 'A' | 'B' | undefined {
@@ -106,9 +110,10 @@ export function usbType(f: Footprint, b: { hl: number; hw: number; z0: number; z
 
 /**
  * Setzt je Seitenöffnung Rücksprung und Steckertasche; keep = Wand, die innen stehen bleibt. Bliebe neben dem Ausschnitt nur eine
- * dünne Haut, geht die Tasche ganz durch die Wand.
+ * dünne Haut, geht die Tasche ganz durch die Wand. inner = Innenseite der Wand vor der Öffnung (Mitte, kleinster und größter Wert
+ * über die Breite): Bei runden Platinen liegt sie seitlich weiter innen als in der Mitte. skip = Bezeichner ohne Tasche.
  */
-export function fitSides(board: Board, d: Derived, distOut: (c: Vec2, n: Vec2) => number, keep: number, pockets: boolean, wall: number) {
+export function fitSides(board: Board, d: Derived, distOut: (c: Vec2, n: Vec2) => number, keep: number, pockets: boolean, wall: number, inner: (o: Opening, width: number) => { mid: number; min: number; max: number }, skip: string[] = []) {
   for (const o of d.openings) {
     const b = o.kind === 'side' && d.boxes.find(x => x.ref === o.ref), f = b && board.footprints.find(x => x.ref === o.ref)
     if (!b || !f || !o.n || !o.t || !o.width) continue
@@ -116,9 +121,10 @@ export function fitSides(board: Board, d: Derived, distOut: (c: Vec2, n: Vec2) =
     const usb = o.what === 'usb' ? usbType(f, b) : undefined
     const plug = usb === 'C' ? PLUGS.usbC : usb === 'Micro' ? PLUGS.usbMicro : usb === 'A' && b.z1 - b.z0 < 9 ? PLUGS.usbA : o.what === 'jack' && b.z1 - b.z0 >= 5 ? PLUGS.dc : undefined
     let depth = Math.min(o.recess - keep, 6)
-    if (wall - depth < 0.8) depth = Math.max(depth, wall + 0.15)
-    if (!pockets || !plug || o.recess - keep < 0.4 || o.recess < 1) continue
-    const upright = o.width < o.z1 - o.z0 && usb !== undefined, w = (upright ? plug.h : plug.w) + 1, h = (upright ? plug.w : plug.h) + 1
+    if (!pockets || skip.includes(o.key) || !plug || o.recess - keep < 0.4 || o.recess < 1) continue
+    const upright = o.width < o.z1 - o.z0 && usb !== undefined, w = (upright ? plug.h : plug.w) + plug.play, h = (upright ? plug.w : plug.h) + plug.play
+    const q = inner(o, Math.max(w, o.width))
+    if (wall - depth - (q.max - q.mid) < 0.8) depth = Math.max(depth, wall + 0.15 + q.mid - q.min)
     if (w > o.width || h > o.z1 - o.z0) o.pocket = { w: Math.max(w, o.width), h: Math.max(h, o.z1 - o.z0), depth, what: plug.what }
   }
 }

@@ -1,9 +1,9 @@
 // Gehäuse-Rechnung im Hintergrund: Geometrie (manifold-3d, WebAssembly), Prüfungen, Stückliste, Exporte.
 import wasmUrl from 'manifold-3d/manifold.wasm?url'
 import type { Board } from '@core/model'
-import { computeCase } from '@core/case/studio'
+import { computeCase, soundCase } from '@core/case/studio'
 import { loadManifold } from '@core/case/manifold'
-import { buildCase, type AddonMesh, type CasePart } from '@core/case/build'
+import { type AddonMesh, type CasePart } from '@core/case/build'
 import { export3mf, export3mfPlates, exportCaseStep, exportStl } from '@core/case/export'
 import { buildTestPiece } from '@core/case/testPiece'
 import { meshHits, placePoints, type Placement } from '@core/case/collide'
@@ -29,7 +29,7 @@ self.onmessage = async (e: MessageEvent<CaseJob>) => {
       post({ type: 'case', id: job.id, result: r }, buffers(r.parts) as Transferable[])
     } else if (job.kind === '3mf' || job.kind === 'stl' || job.kind === 'step') {
       const w = await loadManifold(wasmUrl)
-      const b = await buildCase(w, job.board, normalizeCase(job.settings), { powers: job.powers, addons: job.addons })
+      const { b } = await soundCase(w, job.board, normalizeCase(job.settings), { powers: job.powers, addons: job.addons })
       const parts = job.part ? b.parts.filter(p => p.id === job.part) : b.parts
       if (!parts.length) throw new Error('Dieses Gehäuseteil gibt es mit den jetzigen Einstellungen nicht.')
       // 3MF: je Druckplatte eine Datei
