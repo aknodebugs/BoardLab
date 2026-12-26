@@ -31,7 +31,7 @@ interface Api {
   saveKicad?(name: string, pcb: string, project: string): Promise<{ name: string; project: boolean } | null>
   readDropped?(path: string): Promise<OpenedFile | null>
   project?: {
-    attach(path: string | null, back?: unknown): Promise<ProjectLock | null>
+    attach(path: string | null, back?: unknown, opened?: boolean): Promise<ProjectLock | null>
     stamp?(path: string): Promise<unknown>
     /** Hat ein anderes Programm die Datei geändert, fragt der Hauptprozess: copy = als Kopie speichern, reload = Stand der Datei zeigen */
     save(path: string, content: string): Promise<SaveResult>
@@ -44,7 +44,8 @@ interface Api {
   libraryInfo?(): Promise<LibraryInfo>
   chooseLibrary?(): Promise<LibraryInfo | null>
   backup?: { write(name: string, text: string, slot?: BackupSlot): Promise<void>; read(slot?: BackupSlot): Promise<Backup | null>; clear(slot?: BackupSlot): Promise<void>
-    shelf?(): Promise<ShelfItem[]>; shelve?(name: string, text: string, claude: boolean, left?: boolean): Promise<string[]>; onChange?(cb: () => void): () => void; befores?(): Promise<BeforeItem[]>; fromBefore?(id: string): Promise<Backup | null>; dropBefore?(id: string): Promise<void>; putAside?(): Promise<void>; fromShelf?(id: string): Promise<Backup | null>; dropShelf?(id: string): Promise<void> }
+    shelf?(): Promise<ShelfItem[]>; shelve?(name: string, text: string, claude: boolean, left?: boolean): Promise<string[]>; onChange?(cb: () => void): () => void; befores?(): Promise<BeforeItem[]>; fromBefore?(id: string): Promise<Backup | null>; dropBefore?(id: string): Promise<void>; dropSame?(text: string): Promise<void>; putAside?(): Promise<void>; fromShelf?(id: string): Promise<Backup | null>; dropShelf?(id: string): Promise<void> }
+  window?: { onClose(cb: () => Promise<boolean>): () => void; onSecure(cb: () => void): () => void }
   chat?: ChatApi
   view?: ViewApi
   live?: { onRequest(cb: (req: LiveRequest | OwnRequest) => void): () => void; reply(id: number, payload: unknown): void }
@@ -300,8 +301,8 @@ export async function savePdf(name: string, html: string): Promise<boolean> {
 /** Direkt speichern (ohne Dialog) gibt es nur in der Desktop-Anwendung – im Browser ist jedes Speichern ein Download. */
 export const canSaveInPlace = !!api?.project
 /** Das offene Projekt gehört zu dieser Datei (null: keine – Import, neu, Demo). Liefert eine fremde Sperre, falls vorhanden. */
-export async function attachProject(path: string | null, /** Vergleichsstand der Datei, der wieder gelten soll (projectStamp) */ back?: unknown): Promise<ProjectLock | null> {
-  try { return (await api?.project?.attach(path, back)) ?? null } catch { return null }
+export async function attachProject(path: string | null, /** Vergleichsstand der Datei, der wieder gelten soll (projectStamp) */ back?: unknown, /** eben geöffnet: Es gilt der gelesene Stand der Datei */ opened = false): Promise<ProjectLock | null> {
+  try { return (await api?.project?.attach(path, back, opened)) ?? null } catch { return null }
 }
 /** Wie kennt das Fenster diese Datei gerade? Für Strg+Z über einen Projektwechsel; undurchsichtig, nur zum Zurückgeben an attachProject */
 export async function projectStamp(path: string | null): Promise<unknown> { try { return path ? await api?.project?.stamp?.(path) ?? null : null } catch { return null } }
@@ -416,13 +417,23 @@ const idbRun = async <T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => I
 /** Platz der Sicherung: 'last' = letzter ungespeicherter Stand, 'parked' = beiseitegelegtes Projekt (Tutorial). Die
  *  Auto-Sicherung und das Löschen nach dem Speichern betreffen nur 'last'. */
 export type BackupSlot = 'last' | 'parked'
+let troubled: (bad: boolean) => void = () => undefined, trouble = false
+const backupTrouble = (bad: boolean) => { if (bad !== trouble) { trouble = bad; troubled(bad) } }
+/** Ob die letzte Sicherung geschrieben werden konnte. Ohne sie ist nach einem Absturz alles weg, das muss der Nutzer wissen */
+export const onBackupTrouble = (cb: (bad: boolean) => void): (() => void) => { troubled = cb; cb(trouble); return () => { troubled = () => undefined } }
+export const windowApi = api?.window ?? null
+/** Dieser Stand ist wieder offen und gesichert: nicht noch einmal in der Ablage anbieten */
+export const shelfDropSame = async (text: string): Promise<void> => { try { await api?.backup?.dropSame?.(text) } catch { /* bleibt liegen */ } }
 export async function backupWrite(name: string, text: string, slot: BackupSlot = 'last'): Promise<void> {
-  try { await backupWriteStrict(name, text, slot) } catch { /* Sicherung ist Zugabe: ein voller Speicher darf die Arbeit nicht stören */ }
+  try { await backupWriteStrict(name, text, slot) } catch { /* backupTrouble hat es gemeldet; die Arbeit läuft weiter */ }
 }
 /** Wie backupWrite, meldet aber Fehler – vor einem Update muss klar sein, ob die Sicherung wirklich geschrieben wurde. */
 export async function backupWriteStrict(name: string, text: string, slot: BackupSlot = 'last'): Promise<void> {
-  if (api?.backup) await api.backup.write(name, text, slot)
-  else if (!api) await idbRun('readwrite', s => s.put({ name, time: Date.now(), text } satisfies Backup, slot))
+  try {
+    if (api?.backup) await api.backup.write(name, text, slot)
+    else if (!api) await idbRun('readwrite', s => s.put({ name, time: Date.now(), text } satisfies Backup, slot))
+  } catch (e) { console.error('Sicherung:', e); backupTrouble(true); throw e }
+  backupTrouble(false)
 }
 export async function backupRead(slot: BackupSlot = 'last'): Promise<Backup | null> {
   try { return api?.backup ? await api.backup.read(slot) : api ? null : (await idbRun<Backup | undefined>('readonly', s => s.get(slot))) ?? null } catch { return null }

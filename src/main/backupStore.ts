@@ -91,8 +91,11 @@ export async function shelf(dir: string): Promise<ShelfItem[]> {
 /** Rückgabe: Namen der Projekte von Claude, die dafür wegfielen (SHELF_CLAUDE) */
 export async function shelve(dir: string, name: string, text: string, claude = false, left = false): Promise<string[]> {
   await mkdir(dir, { recursive: true })
-  const base = itemFile(dir, newId())
-  await writeAtomic(base + '.boardlab', text); await writeAtomic(base + '.json', JSON.stringify({ name, time: Date.now(), claude, ...(left ? { left } : {}) }))
+  // Liegt genau dieser Stand schon da, bleibt es bei einem Eintrag. Was der Nutzer behalten wollte, wird dabei nicht zu Verzichtbarem
+  const had = (await same(dir, text))[0]; if (had) { claude &&= had.claude; left &&= !!had.left }
+  const base = itemFile(dir, had?.id ?? newId())
+  if (!had) await writeAtomic(base + '.boardlab', text)
+  await writeAtomic(base + '.json', JSON.stringify({ name, time: Date.now(), claude, ...(left ? { left } : {}) }))
   if (left) for (const x of (await shelf(dir)).filter(x => x.left).slice(SHELF_LEFT)) await dropShelf(dir, x.id)
   const gone = claude ? (await shelf(dir)).filter(x => x.claude).slice(SHELF_CLAUDE) : []
   for (const x of gone) await dropShelf(dir, x.id)
@@ -102,6 +105,14 @@ export async function readShelf(dir: string, id: string): Promise<{ name: string
   const text = await readFile(itemFile(dir, id) + '.boardlab', 'utf8').catch(() => ''), m = (await shelf(dir)).find(x => x.id === id)
   return text && m ? { name: m.name, time: m.time, text } : null
 }
+/** Einträge mit genau diesem Inhalt */
+async function same(dir: string, text: string): Promise<ShelfItem[]> {
+  const size = Buffer.byteLength(text), out: ShelfItem[] = []
+  for (const x of await shelf(dir)) { const f = itemFile(dir, x.id) + '.boardlab'; if (!x.bad && (await stat(f).catch(() => null))?.size === size && await readFile(f, 'utf8').catch(() => '') === text) out.push(x) }
+  return out
+}
+/** Dieser Stand ist wieder offen und als laufende Sicherung geschrieben: Dieselbe Arbeit nicht noch einmal anbieten */
+export async function dropSame(dir: string, text: string): Promise<void> { for (const x of await same(dir, text)) await dropShelf(dir, x.id) }
 export async function dropShelf(dir: string, id: string): Promise<void> { for (const ext of ['.boardlab', '.json']) await rm(itemFile(dir, id) + ext, { force: true }) }
 
 // ---------- Fassungen vor Claudes Speichern ----------

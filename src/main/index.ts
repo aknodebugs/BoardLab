@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, session, shell } from 'electron'
 import { writeAtomic } from './atomic'
 import { guardWindow, type GuardEvents } from './absturz'
-import { befores, clearBackup, dropBefore, dropShelf, keepBefore, openPlace, readBefore, type Place, putAside, readBackup, readShelf, shelf, shelve, slotOf, watchShelf, writeBackup } from './backupStore'
+import { befores, clearBackup, dropBefore, dropSame, dropShelf, keepBefore, openPlace, readBefore, type Place, putAside, readBackup, readShelf, shelf, shelve, slotOf, watchShelf, writeBackup } from './backupStore'
 import { appMenu } from './menu'
 import { existsSync } from 'node:fs'
 import { homedir, hostname, userInfo } from 'node:os'
@@ -19,6 +19,7 @@ import { setupUpdater } from './update'
 import { findGrundbibliothek, isGrundbibliothek, libraryDataDir } from '../net/grundbibliothek'
 import { setAppLibraryDir } from '../mcp/session'
 import { readBoardFile } from '../mcp/boardFile'
+import { CloseGate } from './schliessen'
 import { badPath } from '../mcp/files'
 import { BOARD_EXTENSIONS } from '../core/importBoard'
 import { FileStates, type Known } from './fileState'
@@ -82,6 +83,23 @@ const initialFile = process.argv.slice(1).find(a => isBoardName(a) && existsSync
 /** Entwicklungsserver: nur aus dem Quelltext heraus. Im installierten Programm bekäme sonst eine Umgebungsvariable eine fremde Seite ins Fenster */
 const devUrl = app.isPackaged ? '' : process.env.ELECTRON_RENDERER_URL || ''
 let mainWin: BrowserWindow | null = null, claudeGuard: GuardEvents | null = null
+/** Schließen wartet auf die Oberfläche: laufendes Speichern, Frage nach Ungespeichertem (schliessen.ts, App.tsx) */
+const gate = new CloseGate({
+  send: () => mainWin?.webContents.send('app:close'),
+  stuck: async () => {
+    if (!mainWin || mainWin.isDestroyed()) return true
+    return (await dialog.showMessageBox(mainWin, {
+      type: 'warning', title: 'BoardLab', buttons: ['Weiter warten', 'Trotzdem schließen'], defaultId: 0, cancelId: 0, noLink: true, message: 'BoardLab antwortet gerade nicht.',
+      detail: 'Vielleicht rechnet es nur lange. Schließt du trotzdem, fehlt vielleicht deine letzte Änderung. Was BoardLab bis dahin gesichert hat, bietet der nächste Start an.'
+    })).response === 1
+  },
+  close: () => { if (mainWin && !mainWin.isDestroyed()) mainWin.close() },
+  quit: () => app.quit()
+})
+app.on('before-quit', () => gate.quit())
+ipcMain.on('app:ready', (_e, on: unknown) => gate.alive(on === true))
+ipcMain.on('app:close-heard', () => gate.heard())
+ipcMain.on('app:close-answer', (_e, yes: unknown) => gate.answer(yes === true))
 function createWindow() {
   const win = mainWin = new BrowserWindow({
     width: 1680, height: 1020, minWidth: 1100, minHeight: 700,
@@ -93,9 +111,12 @@ function createWindow() {
   win.webContents.on('will-navigate', e => { if (!e.url.startsWith(devUrl || 'app://boardlab/')) e.preventDefault() })
   guardWindow(win, (w, o) => dialog.showMessageBox(w, o), {
     // Nach einem Absturz ist im Fenster nichts mehr offen: Die Sperre der Projektdatei wird frei wie beim Schließen
-    down: (why, dead) => { if (dead) { attachedFile = null; void unlockProject() } claudeGuard?.down(why, dead) },
+    down: (why, dead) => { if (dead) { gate.alive(false); attachedFile = null; void unlockProject() } claudeGuard?.down(why, dead) },
     back: () => claudeGuard?.back()
   })
+  win.on('close', e => { if (!gate.request()) e.preventDefault() })
+  // Windows meldet sich ab oder fährt herunter (WM_QUERYENDSESSION). Aufhalten lässt sich das hier nicht, aber der Stand kommt noch auf die Platte
+  if (process.platform === 'win32') win.hookWindowMessage(0x0011, () => win.webContents.send('app:secure'))
   win.on('closed', () => { if (mainWin === win) { mainWin = null; attachedFile = null; unlockProjectSync() } })
   if (devUrl) win.loadURL(devUrl)
   else win.loadURL('app://boardlab/index.html')
@@ -108,7 +129,8 @@ const saveDialog = (o: Electron.SaveDialogOptions) => mainWin ? dialog.showSaveD
 
 /** Stand der geöffneten Projektdateien auf der Platte – vor dem Speichern wird verglichen */
 const fileStates = new FileStates()
-const readBoard = async (path: string) => { const at = await fileStates.before(path), b = await readBoardFile(path); if (/\.boardlab$/i.test(path)) fileStates.set(path, at, b.bytes); return b }
+/** Zum Öffnen lesen. Der gelesene Stand gilt erst, wenn das Projekt wirklich im Fenster steht (project:attach): Bricht der Nutzer ab, muss Strg+S eine fremde Fassung weiter erkennen */
+const readBoard = async (path: string) => { const at = await fileStates.before(path), b = await readBoardFile(path); if (/\.boardlab$/i.test(path)) fileStates.offer(path, at && fileStates.known(at, b.bytes)); return b }
 
 ipcMain.handle('board:open', async () => {
   const r = await openDialog({
@@ -144,9 +166,9 @@ ipcMain.handle('board:pick', async () => {
   })
   if (r.canceled || !r.filePaths[0]) return null
   try { rememberMate(settingsFile, r.filePaths[0]) } catch { /* dann beim nächsten Öffnen neu wählen */ }
-  return readBoard(r.filePaths[0])
+  return readBoardFile(r.filePaths[0])
 })
-ipcMain.handle('board:read', async (_e, path: unknown) => knownMate(settingsFile, path) && existsSync(path) ? readBoard(path) : null)
+ipcMain.handle('board:read', async (_e, path: unknown) => knownMate(settingsFile, path) && existsSync(path) ? readBoardFile(path) : null)
 ipcMain.handle('board:initial', async () => {
   if (!initialFile) return null
   const b = await readBoard(initialFile)
@@ -244,15 +266,14 @@ const touchLock = (file: string) => lockStep(async () => {
 setInterval(() => {
   if (lockedFile) void lockStep(async () => { if (lockedFile) await keepAlive(lockedFile) })
 }, LOCK_REFRESH).unref()
-app.on('before-quit', quitUnlock)
 app.on('will-quit', quitUnlock)
 process.on('exit', quitUnlock)
 
 /** Die Oberfläche hat ein Projekt übernommen: mit bekanntem Pfad sperren, sonst (Import, neu, Demo) eigene Sperre freigeben */
 ipcMain.handle('project:stamp', (_e, path: unknown) => knownProject(path) ? fileStates.at(path) : null)
-ipcMain.handle('project:attach', async (_e, path: unknown, back?: unknown) => {
-  // von Claude geöffnet und eben ins Fenster übernommen (claudeFiles.offer)
-  if (typeof path === 'string' && fileStates.commit(path)) rememberProject(path)
+ipcMain.handle('project:attach', async (_e, path: unknown, back?: unknown, opened?: unknown) => {
+  // eben geöffnet und ins Fenster übernommen (readBoard, claudeFiles.offer); nicht bei Strg+Z oder „Speichern unter …"
+  if (opened === true && typeof path === 'string' && fileStates.commit(path)) rememberProject(path)
   // Strg+Z über einen Projektwechsel: Es zählt, was dieses Projekt von der Datei kannte, nicht eine inzwischen geöffnete andere Fassung
   const k = back as Known | null | undefined
   if (k && knownProject(path) && typeof k.mtime === 'number' && typeof k.size === 'number' && typeof k.hash === 'string') fileStates.back(path, { mtime: k.mtime, size: k.size, hash: k.hash })
@@ -267,7 +288,7 @@ ipcMain.handle('project:save', async (_e, path: unknown, content: string) => {
     const opts = {
       type: 'warning' as const, title: 'Datei wurde inzwischen geändert', buttons: ['Als Kopie speichern …', 'Neu laden', 'Überschreiben', 'Abbrechen'], defaultId: 0, cancelId: 3, noLink: true,
       message: `„${basename(path)}" wurde um ${when.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} von einem anderen Programm gespeichert, zum Beispiel von Claude.`,
-      detail: 'Dieses Fenster kennt den neuen Stand der Datei nicht.\n\n„Als Kopie speichern" behält beide Stände. „Neu laden" zeigt den Stand der Datei und verwirft deine nicht gespeicherten Änderungen hier. „Überschreiben" verwirft, was das andere Programm gespeichert hat.'
+      detail: 'Dieses Fenster kennt den neuen Stand der Datei nicht.\n\n„Als Kopie speichern" behält beide Stände. „Neu laden" zeigt den Stand der Datei; deine nicht gespeicherten Änderungen hier kommen in die Ablage. „Überschreiben" verwirft, was das andere Programm gespeichert hat.'
     }
     const box = await (mainWin ? dialog.showMessageBox(mainWin, opts) : dialog.showMessageBox(opts))
     if (box.response === 0) return { copy: true }
@@ -421,7 +442,8 @@ const myPlace = () => place ??= openPlace(backupDir()).then(p => placed = p)
 const slotAt = async () => { const p = await myPlace(); await p.check(); return p.at }
 app.on('will-quit', () => placed?.closeSync())
 ipcMain.handle('backup:write', async (_e, name: string, text: string, slot?: string) => { await writeBackup(backupDir(), slotOf(slot), name, text, await slotAt()) })
-ipcMain.handle('backup:read', async (_e, slot?: string) => readBackup(backupDir(), slotOf(slot), (await myPlace()).at))
+ipcMain.handle('backup:read', async (_e, slot?: string) => { const b = await readBackup(backupDir(), slotOf(slot), (await myPlace()).at); if (b) await dropSame(backupDir(), b.text).catch(() => undefined); return b })
+ipcMain.handle('backup:dropSame', async (_e, text: unknown) => { await dropSame(backupDir(), String(text)) })
 ipcMain.handle('backup:clear', async (_e, slot?: string) => { await clearBackup(backupDir(), slotOf(slot), await slotAt()) })
 
 // Ablage: beiseitegelegte Projekte, die niemand von selbst überschreibt (Claude hat ein anderes an ihre Stelle gesetzt)
@@ -463,7 +485,7 @@ app.whenReady().then(() => {
   // Ein Fehler in der Update-Einrichtung darf nie das Fenster verhindern
   // Die mitgelieferte Grundbibliothek liegt absichtlich im Programmordner und kommt mit jedem Update neu – sie darf die
   // Warnung „Bibliothek liegt im Programmordner" nicht auslösen, darum bekommt die Update-Prüfung dann keinen Ordner.
-  try { setupUpdater(() => mainWin, () => isGrundbibliothek(libraryDir) ? '' : libraryDir, claude.busy) } catch (e) { console.error('Update-Einrichtung:', e) }
+  try { setupUpdater(() => mainWin, () => isGrundbibliothek(libraryDir) ? '' : libraryDir, claude.busy, () => gate.release()) } catch (e) { console.error('Update-Einrichtung:', e) }
   createWindow()
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
 })

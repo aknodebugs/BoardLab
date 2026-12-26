@@ -405,7 +405,7 @@ export class Session {
   /** Ungespeichertes nicht stillschweigend verwerfen: Der Stand bleibt als Zwischenstand, und die Antwort sagt es. In der App hält Strg+Z ihn. */
   leave(): { previous_project?: string } {
     const b = this.board
-    if (!b || b === this.savedBoard || b === this.opened || !(b.footprints.length || b.tracks.length || b.schematic?.symbols.length || this.shared === b && this.window.files.length) || this.toolNames.size && !this.toolNames.has('save_project')) return {}
+    if (!b || b === this.savedBoard || b === this.opened || this.toolNames.size && !this.toolNames.has('save_project')) return {}
     // Ein eigener Zwischenstand genügt nicht: Nur von selbst gesicherte überleben das Ende des Gesprächs
     let name = [...this.snaps].find(([, x]) => x.board === b && x.auto && !x.done)?.[0]
     if (!name) {

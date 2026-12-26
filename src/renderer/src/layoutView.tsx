@@ -1,3 +1,4 @@
+import { repick } from './layout/repick'
 import { NotChecked, safeDrc } from './safeDrc'
 import type { CritiqueItem } from '@core/quality/critique'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -135,6 +136,10 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   const [width, setWidth] = useState(0)
   const [viaSize, setViaSize] = useState(() => usualVia(board))
   const [sel, setSel] = useState<Pick[]>([])
+  // Neuer Stand, und die Auswahl hat niemand dazu gesetzt: Sie folgt den Teilen, nicht den Plätzen in der Liste
+  const pickedOn = useRef({ board, sel })
+  if (pickedOn.current.board !== board && pickedOn.current.sel === sel && sel.length) { const next = repick(pickedOn.current.board, board, sel); if (next !== sel) setSel(next) }
+  pickedOn.current = { board, sel }
   usePickedBy(sel.map(p => p.k === 'fp' ? board.footprints[p.i]?.ref ?? '' : ''), sel.map(p => p.k === 'track' ? board.nets[board.tracks[p.i]?.net] ?? '' : p.k === 'via' ? board.nets[board.vias[p.i]?.net] ?? '' : ''))
   /** Die nächste Auswahl leuchtet nicht auf (aus dem Schaltplan mitgebracht) */
   const quiet = useRef(false)

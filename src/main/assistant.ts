@@ -311,7 +311,7 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     const revisable = !running && !!(await currentDone())
     return { running, last: entwurf.last, ask: entwurf.ask, revisable }
   })
-  app.on('before-quit', () => {
+  app.on('will-quit', () => {
     chat.stop(); tuning?.ctl.abort(); entwurf?.ctl.abort(); void live?.close().catch(() => undefined)
     try { rmSync(join(dir, 'mcp.json'), { force: true }) } catch { /* nur Aufräumen */ }
   })
