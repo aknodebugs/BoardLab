@@ -146,7 +146,9 @@ function frames(ctx: CanvasRenderingContext2D, sc: Scene, o: PaintOpts, ox: numb
     // Titel mindestens 12 px, nie breiter als der Rahmen
     const px = Math.max(12, Math.min(sheet ? 22 : 18, (sheet ? 3 : 2) * v.s)) * dpr
     ctx.font = `600 ${px}px system-ui, sans-serif`
-    let t = f.title; while (t.length > 2 && ctx.measureText(t).width > w) t = t.slice(0, -2) + '…'
+    // Ein kurzer Rahmen darf den Namen nach rechts überstehen lassen, bis der nächste Rahmen auf dieser Höhe beginnt
+    const top = y - 5 * dpr - px, room = sheet ? w : Math.min(...sc.frames.filter(g => g !== f && g.kind !== 'sheet' && g.box[0] >= f.box[2] - 0.01 && g.box[1] * k + oy - 5 * dpr - px < y && g.box[3] * k + oy > top).map(g => g.box[0] * k + ox - x - 8 * dpr), Infinity)
+    let t = f.title; while (t.length > 2 && ctx.measureText(t).width > Math.max(w, room)) t = t.slice(0, -2) + '…'
     ctx.fillStyle = S.ref; if (w > 24 * dpr) ctx.fillText(t, x, y - 5 * dpr)
   }
 }
