@@ -6,6 +6,7 @@ import { netCurrents } from '../src/core/current/ampacity'
 import { pinText } from '../src/core/design/finish'
 import { misread } from '../src/core/design/labels'
 import { checkLayout } from '../src/core/edit/copper'
+import { detachForeign } from '../src/mcp/handPlace'
 import { layoutQuality } from '../src/core/quality/quality'
 import { netVoltages } from '../src/core/review/voltages'
 import { Session } from '../src/mcp/session'
@@ -58,5 +59,13 @@ console.log('Änderung an der fertigen Platine')
   const q = desk(fertig), tx = q.s.board!.texts.find(x => x.auto && x.text === 'AUS1-')!; q.s.board = { ...q.s.board!, texts: q.s.board!.texts.map(x => x === tx ? { ...x, text: 'AUS7-' } : x) }; ok((await q.verdict()).open_points.some(x => /Aufdruck passt nicht/.test(x)), 'falscher Aufdruck: offener Punkt')
   const g = desk(fertig), b0 = g.s.board!, W = b0.bbox.maxX - b0.bbox.minX, H = b0.bbox.maxY - b0.bbox.minY, n0 = (b0.pours ?? []).filter(p => p.outline.length === 4).length; await g.call('set_board_size', { width: W + 10, height: H + 10 })
   ok(n0 > 0 && g.s.board!.pours!.filter(p => Math.max(...p.outline.map(z => z.x)) >= b0.bbox.maxX + 9.9).length >= 1, 'größere Platine: Massefläche wächst mit')
+  // gefüllt ist sie sofort: beim Vergrößern bis zum neuen Rand, beim Verkleinern nicht darüber hinaus
+  const far = (x: Desk) => Math.max(...x.s.board!.zones.filter(z => z.filled && x.s.board!.nets[z.net] === 'GND').flatMap(z => z.polys.flat().map(p => p.x)))
+  ok(far(g) > b0.bbox.maxX + 9 && far(g) < b0.bbox.maxX + 10, `Füllung reicht bis ${far(g).toFixed(1)} mm von ${(b0.bbox.maxX + 10).toFixed(1)} mm`)
+  const s = desk(fertig); await s.call('set_board_size', { width: W - 0.5, height: H - 0.5 }); ok(far(s) < b0.bbox.maxX - 0.5, `kleiner: Füllung endet bei ${far(s).toFixed(1)} mm vor der Kante`)
+  // Eine Bahn, die quer über das Pad läuft statt dort zu enden
+  const m = desk(fertig).s.board!, f0 = m.footprints.find(f => f.pads.some(p => p.net && p.type !== 'np_thru'))!, p0 = f0.pads.find(p => p.net && p.type !== 'np_thru')!, L = p0.layers.find(l => m.copperLayers.includes(l)) ?? 'F.Cu', alt = m.nets.findIndex((n, i) => i > 0 && i !== p0.net)
+  const quer = { ...m.tracks[0], a: { x: p0.at.x - 8, y: p0.at.y }, b: { x: p0.at.x + 8, y: p0.at.y }, layer: L, net: alt, w: 0.3 }, weit = { ...quer, a: { x: p0.at.x - 8, y: p0.at.y + 30 }, b: { x: p0.at.x + 8, y: p0.at.y + 30 } }
+  const cut = detachForeign({ ...m, tracks: [quer, weit], vias: [] }, [p0]).board.tracks; ok(!cut.includes(quer) && cut.some(z => z.a.y === weit.a.y), 'durchlaufende Bahn am umgehängten Pin entfernt, entfernte Bahn bleibt')
 }
 console.log(failed ? `\n${failed} FEHLER` : '\nalles in Ordnung'); process.exit(failed ? 1 : 0)

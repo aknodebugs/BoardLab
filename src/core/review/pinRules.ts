@@ -28,8 +28,18 @@ const MCUS: McuPins[] = [
   // Digitale Schnittstellen kann der RP2040 mit PIO an jeden Pin legen
   { re: /RP2040|PICO(?!.?2)/, name: 'RP2040', adc: /^(GPIO2[6-9](_?ADC\d)?|GP2[6-9]|ADC\d)$/, adcText: 'GPIO26 bis GPIO29 (am Steckmodul bis GPIO28)', src: les('Raspberry Pi RP2040 Datasheet', 'Kap. „GPIO": GPIO26 bis GPIO29 auch als ADC-Eingang'), bus: [] }
 ]
-/** Fertigmodule mit bekannter Pinspannung: Pegel (V) und wie weit ein Pin darüber darf. Der Pico 2 (RP2350) verträgt an einem Teil der Pins 5 V und fehlt deshalb. */
-const readyIo = (f: Footprint): { v: number; over: number; src: string } | undefined => { const s = MCU_SPECS.find(m => m.id === 'rp2040')!.io!; return /PICO(?!.?2)/.test(nameOf(f)) || /RP2040/.test(nameOf(f)) && /MODUL|XIAO|ZERO/i.test(`${f.value} ${f.lib}`) ? { v: 3.3, over: s.over, src: `${s.src.doc}, ${s.src.where}, nachgelesen ${s.src.checked}` } : undefined }
+/** Fertigmodule mit bekannter Pinspannung: Pegel (V), wie weit ein Pin darüber darf, und bei 5-V-festen Pins, wie weit die Messeingänge (ohne diese Eigenschaft) */
+interface ReadyIo { v: number; over: number; adc?: number; src: string }
+const readyIo = (f: Footprint): ReadyIo | undefined => {
+  const t = nameOf(f), rp = MCU_SPECS.find(m => m.id === 'rp2040')!.io!, own = (what: string) => `Modulbeschreibung ${what}, Pegel der Anschlüsse; für die genaue Ausführung im Datenblatt nachsehen`
+  if (/PICO.?2|RP2350/.test(t)) return { v: 3.3, over: 2.2, adc: rp.over, src: 'Raspberry Pi RP2350 Datasheet, Kap. 14.8.2: nur Pins mit Kennzeichnung FT vertragen 5 V, die Messeingänge nicht; Zahlen im Datenblatt nachsehen' }
+  if (/PICO/.test(t) || /RP2040/.test(t) && /MODUL|XIAO|ZERO|NANO/i.test(`${f.value} ${f.lib}`)) return { v: 3.3, over: rp.over, src: `${rp.src.doc}, ${rp.src.where}, nachgelesen ${rp.src.checked}` }
+  if (/XIAO/.test(t)) return { v: 3.3, over: 0.3, src: own('Seeed XIAO: 3,3 V') }
+  if (/ARDUINO.?NANO/.test(t)) return /33|ESP32|BLE/.test(t) ? { v: 3.3, over: 0.3, src: own('Arduino Nano 33 und Nano ESP32: 3,3 V') } : { v: 5, over: 0.5, src: own('Arduino Nano: 5 V, höchstens Versorgung + 0,5 V') }
+  return undefined
+}
+/** Beschriftung der Steckplatinen: D0 … D13, A0 … A7 */
+const BOARD_PIN = /^[DA]\d{1,2}$/
 /** Netznamen von Messleitungen; Steuer- und Datenleitungen eines ADC-Bausteins gehören nicht dazu */
 const ANALOG = /(^|[^A-Z])(NTC|PTC|PT100\d?|LDR|POTI?|ADC|AIN|ANA(LOG)?|[VI]_?SENSE|V?BAT_?(SENSE|MON|ADC|MEAS))\d*($|[^A-Z0-9])/i, CONTROL = /(CS|SS|SCK|S?CLK|SDA|SCL|MOSI|MISO|DIN|DOUT|SDI|SDO|DRDY|RDY|BUSY|INT|IRQ|ALERT|EN|RST|RESET|TX|RX|PWM|LED)\d*$/i
 const CAN_CHIP = /HVD23\d|TJA10|MCP25[56]|SN65HVD|TCAN|MAX305|ISO1050|SIT1050|VP23\d/, RS_CHIP = /(MAX|SP|ST|ADM|LTC|HTC|THVD|ISL|TP)\d*4[89]\d|75176|65HVD[01]\d|THVD14/
@@ -57,19 +67,19 @@ export function pinRules(x: ValueCtx): void {
   const leaf = (n: number) => netLeaf(c.name(n)).toUpperCase(), label = (f: Footprint, p: Pad) => `${role(f, p)} (Pin ${p.num})`, mates = (n: number, f: Footprint) => reach(n, 1000).flatMap(m => c.on(m)).filter(q => q.f !== f)
 
   for (const f of c.parts) {
-    if (!isMcu(f) || !c.isIC(f) && c.pk(f).kind !== 'module') continue
+    const ready = readyIo(f); if (!isMcu(f) && !ready || !c.isIC(f) && c.pk(f).kind !== 'module' && !ready) continue
     const chip = espChip(f), m = tableOf(f), seen = new Set<string>(), P = f.pads.filter(p => isPin(p) && p.net && role(f, p) && !c.gnd(p.net) && rail(p.net) === undefined && !seen.has(p.num) && !!seen.add(p.num))
-    const io = (p: Pad) => chip ? gpioOf(role(f, p), chip) : undefined, isIo = (p: Pad) => chip ? typeof io(p) === 'number' : /^(P[A-K]_?\d|GPIO\d|GP\d|ADC\d)/.test(role(f, p))
+    const io = (p: Pad) => chip ? gpioOf(role(f, p), chip) : undefined, isIo = (p: Pad) => ready && BOARD_PIN.test(role(f, p)) || (chip ? typeof io(p) === 'number' : /^(P[A-K]_?\d|GPIO\d|GP\d|ADC\d)/.test(role(f, p)))
 
     // ---------------------------------------------------------------- Messsignal an einem Pin ohne ADC
-    const adc = chip ? ADC[chip] : undefined, canAdc = (p: Pad): boolean | undefined => chip ? adc && adc.pins.includes(io(p) as number) : m && pinIs(role(f, p), m.adc)
+    const adc = chip ? ADC[chip] : undefined, canAdc = (p: Pad): boolean | undefined => ready && BOARD_PIN.test(role(f, p)) ? /^A/.test(role(f, p)) || undefined : chip ? adc && adc.pins.includes(io(p) as number) : m && pinIs(role(f, p), m.adc)
     for (const p of P) {
       if (!isIo(p)) continue
       const near = reach(p.net, 1000), sensor = near.flatMap(at).find(q => /^(RV|VR|POT|TH|RT|NTC)$/.test(prefix(q))), l = leaf(p.net), named = ANALOG.test(l) && !CONTROL.test(l)
       // Hängt ein weiterer Baustein daran, kann es ein Schaltsignal sein (Komparator, digitaler Fühler)
       if (!named && !sensor || near.flatMap(at).some(q => q !== f && c.isIC(q) && !isEsd(q))) continue
       const ok = canAdc(p); if (ok) continue
-      if (ok === undefined) { open.push({ what: 'Analogeingang am Controller', why: 'Pins mit ADC für diesen Typ nicht hinterlegt', ref: f.ref }); continue }
+      if (ok === undefined) { if (!ready) open.push({ what: 'Analogeingang am Controller', why: 'Pins mit ADC für diesen Typ nicht hinterlegt', ref: f.ref }); continue }
       add('warn', 'pin-function', `${f.ref}: Messsignal ${c.name(p.net)} an ${label(f, p)}, der keinen ADC hat`, `${sensor && !named ? `${sensor.ref} liefert eine veränderliche Spannung. ` : ''}Der Pin liest nur High oder Low, ein Messwert ist so nicht möglich. Einen ADC hat ${f.value} an ${chip ? adc!.pins.map(k => `IO${k}`).slice(0, 12).join(', ') : m!.adcText}${chip && ESP_RULES[chip].adc2.length ? `; ADC2 (${ESP_RULES[chip].adc2.map(k => `IO${k}`).slice(0, 12).join(', ')}) fällt bei eingeschaltetem WLAN aus` : ''}. Signal auf einen dieser Pins legen.`, chip ? ADC_SRC : m!.src, [f.ref], p.at)
     }
 
@@ -98,12 +108,12 @@ export function pinRules(x: ValueCtx): void {
     }
 
     // ---------------------------------------------------------------- Pull-up an zu hoher Spannung hinter einem Serienwiderstand
-    const spec = mcuSpec(f), sup = Math.min(...f.pads.filter(p => p.net && /^(VDD|3V3|VCC|IOVDD|VDD3P3)/.test(role(f, p))).map(p => rail(p.net) ?? Infinity)), ready = readyIo(f), vdd = Number.isFinite(sup) ? sup : ready?.v
+    const spec = mcuSpec(f), sup = Math.min(...f.pads.filter(p => p.net && /^(VDD|3V3|VCC|IOVDD|VDD3P3)/.test(role(f, p))).map(p => rail(p.net) ?? Infinity)), vdd = ready ? ready.v : Number.isFinite(sup) ? sup : undefined
     // Fertigmodul: Die Beschaltung sitzt auf dem Modul, die Grenze an seinen Pins gilt trotzdem
     if (ready) for (const p of f.pads.filter(q => isPin(q) && q.net && !c.gnd(q.net) && isIo(q))) {
-      const v = c.v(p.net), max = ready.v + ready.over; if (v === undefined || c.volts.get(p.net)!.sources.some(s => s.doubt)) continue
+      const v = c.v(p.net), max = ready.v + (ready.adc !== undefined && /ADC|^GP(?:IO)?2[6-9]/.test(role(f, p)) ? ready.adc : ready.over); if (v === undefined || c.volts.get(p.net)!.sources.some(s => s.doubt)) continue
       const parts = resAt(p.net).map(r => r.f.ref), how = `${c.name(p.net)} führt ${show(v, 'V')} (${c.volts.get(p.net)!.how})`
-      if (v > max + 0.01) add('error', 'pin-voltage', `${f.ref}: ${show(v, 'V')} an ${label(f, p)}, erlaubt sind höchstens ${show(max, 'V')}`, `${how}, die Pins des Moduls arbeiten mit ${show(ready.v, 'V')} und vertragen keine 5 V. Spannungsteiler anpassen oder Pegelwandler vorsehen.`, ready.src, [f.ref, ...parts], p.at)
+      if (v > max + 0.01) add('error', 'pin-voltage', `${f.ref}: ${show(v, 'V')} an ${label(f, p)}, erlaubt sind höchstens ${show(max, 'V')}`, `${how}, die Pins des Moduls arbeiten mit ${show(ready.v, 'V')} und vertragen höchstens ${show(max, 'V')}. Spannungsteiler anpassen oder Pegelwandler vorsehen.`, ready.src, [f.ref, ...parts], p.at)
       else if (v > ready.v * 1.03 && canAdc(p) && c.volts.get(p.net)!.sources.every(s => s.kind === 'teiler')) add('warn', 'pin-voltage', `${f.ref}: ${show(v, 'V')} an ${label(f, p)}, der Messbereich endet bei ${show(ready.v, 'V')}`, `${how}. Darüber zeigt der Eingang nur noch den Endwert, und die Schutzdiode des Pins beginnt zu leiten. Den Teiler so wählen, dass bei der höchsten Eingangsspannung höchstens ${show(ready.v * 0.95, 'V')} anliegen.`, ready.src, [f.ref, ...parts], p.at)
     }
     for (const p of P) {

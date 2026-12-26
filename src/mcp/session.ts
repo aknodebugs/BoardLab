@@ -944,7 +944,7 @@ export class Session {
   setBoardSize(a: { width: number; height: number }) {
     const b = this.need()
     if (!isRectBoard(b)) throw new Error('Die Platine hat keinen rechteckigen Umriss – die Größe lässt sich nur bei einfachen Rechtecken setzen.')
-    this.board = setBoardRect(b, a.width, a.height)
+    this.commit(setBoardRect(b, a.width, a.height))
     return this.summary().board
   }
   layer(l: string) {

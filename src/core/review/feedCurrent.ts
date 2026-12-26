@@ -29,7 +29,11 @@ export function feedCurrents(c: LimitCtx, full = false): FeedCurrents {
   // Die Stromklassen vom Bau („Strom 0,5 A") fassen Netze in halben Ampere zusammen und nennen den größten Strom darin. Für das einzelne Netz
   // ist nur die Untergrenze sicher, sonst zählten zwei Lüfter mit 0,3 A als 1 A
   const cur = netCurrents(c.board), shared = (c.board.rules?.classes ?? []).filter(k => k.nets.length > 1).flatMap(k => { const m = /^Strom (\d+(?:,\d)?) A/.exec(k.name); return m ? [{ nets: new Set(k.nets.map(netLeaf)), low: Math.max(0.3, parseFloat(m[1].replace(',', '.')) - 0.5) }] : [] })
-  const least = (n: number): number | undefined => { const a = cur.get(n); return full || a?.from !== 'class' ? a?.current : Math.min(a.current, shared.find(k => k.nets.has(netLeaf(c.name(n))))?.low ?? Infinity) }
+  // Eine eigene Klasse über Zuleitung und Ausgänge legt die Breite fest, nicht den Strom jedes Ausgangs
+  const own = (c.board.rules?.classes ?? []).filter(k => k.nets.length > 1).map(k => { const s = new Set(k.nets.map(netLeaf)); return c.board.nets.flatMap((n, i) => i && s.has(netLeaf(n)) ? [i] : []) }), mixed = new Set(own.filter(l => l.some(n => (c.v(n) ?? 0) > 0 && !c.gnd(n))).flat().filter(n => !((c.v(n) ?? 0) > 0)))
+  // Der Strom je Lastausgang steht im Auftrag
+  const each = c.board.design?.want?.find(w => w.key === 'loadAmps')?.v
+  const least = (n: number): number | undefined => { const a = cur.get(n); return full || a?.from !== 'class' ? a?.current : each && /^LOAD\d+_[NP]$/.test(netLeaf(c.name(n))) ? Math.min(a.current, each) : Math.min(a.current, shared.find(k => k.nets.has(netLeaf(c.name(n))))?.low ?? (mixed.has(n) ? 0 : Infinity)) }
   const plus = (n: number) => !c.gnd(n) && (c.v(n) ?? 0) > 0, conns = (n: number) => c.on(n).map(x => x.f).filter(f => isConnector(f))
   const edge = (from: number, to: number, k = 1) => { const l = edges.get(from); if (l) l.push({ to, k }); else edges.set(from, [{ to, k }]) }
   const put = (rail: number, net: number, a: number) => { const l = loads.get(rail) ?? []; if (!l.length) loads.set(rail, l); l.push({ a, name: c.name(net) }) }

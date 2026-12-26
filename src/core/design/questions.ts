@@ -547,6 +547,7 @@ export function catalogAnswer(req: Requirements, field: string, answer: string):
   const q = findQ(field)
   if (!q) return undefined
   const o = leavesOpen(answer) && q.suggest !== undefined ? idea(q, req.summary) : pick(q, answer)
+  if (field === 'umgebung') { const v = ambientAnswer(answer); if (v) return { req: SAME({ ...(o?.set ? o.set(req) : req), ambient: v }), understood: true, ...(o ? {} : { note: `Gerechnet wird mit ${v} °C Umgebung.` }) } }
   if ((field === 'motorCurrent' || field === 'railCurrent' || field === 'senseCurrent') && !(o && plain(o.text) === plain(answer))) {
     const m = MOTOR_A.exec(low(answer).replace(',', '.')), a = m ? parseFloat(m[1]) * (m[2] ? 1e-3 : 1) : NaN
     if (a > 0 && a <= 100) return { req: SAME({ ...req, [field]: a }), understood: true }
@@ -597,8 +598,10 @@ export function openFromAnswers(answers: ReadonlyMap<string, string>): { field: 
     const q = findQ(field)
     if (!q) continue
     const o = leavesOpen(a) && q.suggest !== undefined ? idea(q, '') : pick(q, a)
-    if (o?.open) out.push({ field, what: o.open, hand: o.hand ?? HAND_PART })
-    else if (!o && field !== 'board' && !/Current$/.test(field) && !leavesOpen(a)) out.push({ field, what: `Vorgabe „${a.slice(0, 80)}" (${q.question.replace(/\?$/, '')})`, hand: 'Von Hand prüfen und umsetzen; BoardLab wertet diese Angabe nicht aus.' })
+    // selbst genannte Temperatur statt der üblichen des Einsatzorts
+    const v = field === 'umgebung' ? ambientAnswer(a) : undefined, real = (t: string) => v ? t.replace(/\d+ °C/, `${v} °C`) : t
+    if (o?.open) out.push({ field, what: real(o.open), hand: real(o.hand ?? HAND_PART) })
+    else if (!o && field !== 'board' && !/Current$/.test(field) && !leavesOpen(a) && !(field === 'umgebung' && ambientAnswer(a))) out.push({ field, what: `Vorgabe „${a.slice(0, 80)}" (${q.question.replace(/\?$/, '')})`, hand: 'Von Hand prüfen und umsetzen; BoardLab wertet diese Angabe nicht aus.' })
   }
   return out
 }
@@ -631,8 +634,22 @@ const rank = (f: string) => { const i = RANK.findIndex(r => f === r || f.startsW
  * Was ist noch zu klären? answers = Antworten des Nutzers (in req schon eingearbeitet), kept = bewusst beim nicht Baubaren
  * geblieben, auto = „entscheide selbst": Dann gelten die Vorschläge auch für Pflichtfragen (außer must) und stehen als Annahme da.
  */
+/** Umgebungstemperatur über 40 °C, die jemand selbst nennt („Umgebung bis 60 °C", „auf dem Dachboden bis 55 °C"). Messbereiche und Solltemperaturen zählen nicht */
+const DEG = '(\\d{2})\\s*(?:°\\s*c?|grad)(?![a-zäöüß]*\\s*(?:heiß|warm)es?\\s+wasser)', hot = (v?: string) => v && +v > 40 && +v <= 85 ? +v : undefined
+export function ambientSaid(text: string): { v: number; quote: string; at: number } | undefined {
+  for (const s of low(text).split(/[.;,!?\n]\s|[;\n]/)) {
+    const m = new RegExp(`(?:umgebungs?|einsatz|betriebs)(?:temperatur\\w*|bedingung\\w*)?\\w*[^\\d]{0,24}(?:-?−?\\d+\\s*(?:°\\s*c?|grad)?\\s*(?:bis|…|-|–)\\s*)?${DEG}`).exec(s) ?? new RegExp(`${DEG}\\s*(?:celsius\\s*)?(?:umgebung|außentemperatur|lufttemperatur)`).exec(s)
+      ?? (/mess|miss|überwach|regel|fühler|sensor|sollwert|kocht|anzeig|\bntc\b/.test(s) ? null : new RegExp(`(?:dachboden|dach|schaltschrank|schrank|motorraum|gehäuse|garage|wintergarten|gewächshaus|heizungskeller|heizraum|sauna|fahrzeug|auto|wohnmobil|halle|werkstatt)[^\\d]{0,30}(?:-?−?\\d+\\s*(?:°\\s*c?|grad)?\\s*(?:bis|…|-|–)\\s*)?${DEG}`).exec(s))
+    const v = hot(m?.[1]); if (v) return { v, quote: m![0].trim(), at: low(text).indexOf(m![0].trim()) }
+  }
+  return undefined
+}
+/** höchste Temperatur in einer Antwort zum Einsatzort */
+const ambientAnswer = (a: string): number | undefined => hot([...low(a).matchAll(/(\d{2})\s*(?:°\s*c?|grad)/g)].map(m => m[1]).pop())
+
 export function briefing(req0: Requirements, known0: string[], text: string, answers: ReadonlyMap<string, string> = new Map(), o: { kept?: string[]; auto?: boolean; /** Widersprüche zwischen Satz und Funktionsliste */ ask?: readonly DesignQuestion[]; /** Fragen, die sich erübrigen */ skip?: readonly string[] } = {}): Briefing {
-  let req = req0, own: Requirements | undefined
+  const warm = answers.has('umgebung') ? undefined : ambientSaid(text), heat = (r: Requirements): Requirements => warm ? { ...r, ambient: warm.v } : r
+  let req = heat(req0), own: Requirements | undefined
   const read = () => own ??= parseRequirements(text).req
   const cata = () => catalog(text, req).filter(q => !o.skip?.includes(q.field))
   const known = [...known0], effective = new Map(answers), assumptions: Assumption[] = [], dropped: string[] = []
@@ -688,7 +705,13 @@ export function briefing(req0: Requirements, known0: string[], text: string, ans
     req = next; effective.set(q.field, s.text)
     assumptions.push({ field: q.field, text: `${q.question} ${s.text}${s.effect ? ` (${s.effect})` : ''}`, options: q.options.filter(x => x !== s).map(x => x.text) })
   }
-  return { devices: devicesOf(text, req), questions: qs.slice(0, ASK_MAX), more: Math.max(0, qs.length - ASK_MAX), assumptions, base, req, effective, dropped }
+  // Die selbst genannte Temperatur gilt vor der üblichen des Einsatzorts
+  if (warm) {
+    const own = (t: string) => /°C/.test(t) ? t.replace(/(?:[−-]?\d+ )?bis \d+ °C/, `bis ${warm.v} °C`) : `${t}, bis ${warm.v} °C`, a = assumptions.find(x => x.field === 'umgebung'), was = effective.get('umgebung')
+    if (was) effective.set('umgebung', own(was))
+    if (a) a.text = `${own(a.text)} – genannt: „${warm.quote}"`; else assumptions.push({ field: 'umgebung', text: `Umgebung bis ${warm.v} °C – genannt: „${warm.quote}"` })
+  }
+  return { devices: devicesOf(text, req), questions: qs.slice(0, ASK_MAX), more: Math.max(0, qs.length - ASK_MAX), assumptions, base: heat(base), req: heat(req), effective, dropped }
 }
 
 /** Feste Annahmen aus den Anforderungen, die sonst niemand sieht (Controller, Eingang, Stückzahl, Lagen) */
@@ -728,7 +751,7 @@ const USUAL = new Set(['qty', 'board', 'befestigung', 'bestueckung', 'budget', '
 const FIRST = ['akku.art', 'power', 'exit', 'anzahl', 'counts', 'led.zahl', 'led.einspeisung', 'led.laenge', 'motor', 'loadCurrent', 'loadVoltage', 'eingang.art', 'mcu', 'wunsch', 'sensor']
 /** Annahmen nach Wichtigkeit: Entscheidendes zuerst und einzeln, Übliches in einer Sammelzeile am Ende. Die Felder bleiben über answers änderbar. */
 export function orderAssumptions(list: readonly Assumption[]): Assumption[] {
-  const usual = list.filter(a => USUAL.has(a.field) || a.field === 'umgebung' && /innen, trocken/.test(a.text)), rest = list.filter(a => !usual.includes(a))
+  const usual = list.filter(a => USUAL.has(a.field) || a.field === 'umgebung' && /innen, trocken/.test(a.text) && !/genannt:/.test(a.text)), rest = list.filter(a => !usual.includes(a))
   const rank = (a: Assumption) => { const i = FIRST.findIndex(p => a.field === p || a.field.startsWith(p + '.') || a.field.startsWith(p) && /^(?:motor|exit)/.test(p)); return i < 0 ? FIRST.length : i }
   const short = (a: Assumption) => a.text.replace(/^[^?]*\?\s*/, '').replace(/ \(der Bau setzt sie[^)]*\)/, '')
   const seen = new Set<string>(), out = [...rest].sort((a, b) => rank(a) - rank(b)).filter(a => !seen.has(a.text) && !!seen.add(a.text))

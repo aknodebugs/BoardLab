@@ -10,7 +10,7 @@ import { DRV8871, motorRunAmps } from './modules'
 import { controllerById, findController } from './controllers'
 import type { DesignPlan } from './plan'
 import { builtFacts, relayPlanned } from './built'
-import { DEVICES, handFor, openFromAnswers, wantsFromAnswers } from './questions'
+import { ambientSaid, DEVICES, handFor, openFromAnswers, wantsFromAnswers } from './questions'
 import { CERTIFIED, CUT, CUT_LOOSE, EMERGENCY, EXPLOSION, REDUNDANT } from './safety'
 import { stripIn } from './pixels'
 import { ntcGap, sourceNeed } from './functions'
@@ -165,6 +165,8 @@ const sameCount = (r: Requirements, n: number): string | undefined => {
   const c = r.counts, x = r.extras ?? [], f = r.features
   return ([...IO_IDS.map(id => [x.includes(id), ioCount(r, id), IO_NAMES[id][1]] as const), [x.includes('inputs'), c.input ?? 4, 'Eingänge'], [f.includes('load'), c.load, r.relayAmps !== undefined ? 'Relais' : 'Lastausgänge'], [f.includes('motor'), c.motor, 'Motorausgänge'], [x.includes('button'), c.button ?? 1, 'Taster']] as [boolean, number, string][]).filter(([on, k]) => on && k === n).map(([, k, name]) => `${k} ${name}`)[0]
 }
+/** Räume, Behälter und Geräte, um die es geht, ohne dass sie auf die Platine gehören */
+const PLACE = /^(?:(?:heiz)?kessel|boiler|(?:warmwasser|puffer|wasser)?speicher|(?:kühl|gefrier|schalt)?schrank|gefriertruhe|(?:gewächs|garten|treppen)?haus|raum|zimmer|(?:heizungs)?keller|garage|stall|beet|becken|teich|pool|aquarium|terrarium|(?:wasser)?tank|zisterne|ofen|etage|stockwerk|wohnung)$/i
 const COUNTED = /(?<![\wäöüß.,-])(\d{1,3}|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn)\s*x?\s+([A-Za-zÄÖÜäöüß][\wÄÖÜäöüß-]{2,})/g
 const TYPE = /(?<![\w-])([A-Z]{2,}[A-Z0-9]*-?\d{2,}[A-Z0-9-]*)(?![\w-])/g
 
@@ -186,6 +188,8 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
   text = dropLater(text)   // ein späterer Ausbau ist nicht verlangt, er steht bei den Annahmen
   const c: Ctx = { t: text.toLowerCase(), req, plan, answers, ...(board ? { board } : {}) }, out: WishItem[] = [], taken2: [number, number][] = []
   const add = (i: WishItem) => { if (!out.some(x => x.what === i.what)) out.push(i) }
+  const warm = req.ambient === undefined ? undefined : ambientSaid(text)
+  if (warm) { const tail = /^[a-zäöüß]*(?:\s+(?:heiß|warm)\w*(?:\s+(?:wird|werden|ist|sein))?)?/.exec(c.t.slice(warm.at + warm.quote.length))![0].length; taken2.push([warm.at, warm.at + warm.quote.length + tail]); out.push({ what: text.slice(warm.at, warm.at + warm.quote.length + tail), ...taken(`gerechnet wird mit ${req.ambient} °C Umgebung`) }) }
   const free = (a: number, b: number) => !taken2.some(([x, y]) => a < y && b > x)
   // „ohne Poti", „kein Servo": nicht gewünscht
   const negated = (a: number) => /(?<![a-zäöüß])(?:ohne|kein\w*|nicht|statt)\s+(?:[\wäöüß-]+\s+)?$/.test(c.t.slice(Math.max(0, a - 26), a))
@@ -257,10 +261,11 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
     if (/^(?:plus|minus|masse)$/i.test(w) && /^[- ]?schalt/i.test(text.slice(b))) continue // „4 Plus schaltende Ausgänge" zählt coverage() als Lastausgänge
     if (/^(?:pro|je|per)$/i.test(w) && stripIn(text)) continue // „60 pro Meter"
     if (/^stränge?n?$/i.test(w) && req.counts.strip === n) continue // „4 Stränge mit je 50 LEDs" sind Datenausgänge
-    if (!free(a, b) || (/^[a-zäöü]/.test(w) && (mixed || ADJ.test(w))) || LOWER_SKIP.test(w.toLowerCase()) || FILLER.has(w.toLowerCase()) || known(w) || DEVICES.some(d => d.re.test(w.toLowerCase())) || /^(?:lagen?|layer|zellen?|platinen?|kan[aä]l)/i.test(w)) continue
+    if (!free(a, b) || (/^[a-zäöü]/.test(w) && (mixed || ADJ.test(w))) || LOWER_SKIP.test(w.toLowerCase()) || FILLER.has(w.toLowerCase()) || known(w) || DEVICES.some(d => d.re.test(w.toLowerCase())) || /^(?:lagen?|layer|zellen?|platinen?|kan[aä]l|pins?$|adern?$|pole?n?$)/i.test(w)) continue
     taken2.push([a, b])
     // „an zwei Stellen messen", „für 3 Kühlschränke": Ort oder Zweck, und genau so viele Ein- oder Ausgänge sind geplant
     const many = n > 1 && /(?:^|\s)(?:an|in|bei|für|von|auf)\s+(?:den\s+|die\s+|meine[nr]?\s+|unsere[nr]?\s+)?$/i.test(text.slice(Math.max(0, a - 16), a)) ? sameCount(req, n) : undefined
+    if (n === 1 && PLACE.test(w)) { add({ what: `${n} ${w}`, ...taken('nur als Ort oder Zweck gelesen'), place: true }); continue }
     add(many ? { what: `${n} ${w}`, ...taken(`${many} im Plan, je einer`) } : { what: `${n} ${w}`, ...open('keinem Baustein zugeordnet', PART), unknown: true })
   }
   // alles Übrige: Was niemand gehört hat, steht mit Zitat da (unheard.ts)

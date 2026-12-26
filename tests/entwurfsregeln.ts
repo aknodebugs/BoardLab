@@ -102,11 +102,44 @@ console.log('Versorgung der Bausteine')
   ok(hoch.length === 1 && hoch[0].severity === 'error' && !gut.length, `BME280 an 5 V: ${kurz(hoch)}; an 3,3 V: ${kurz(gut)}`)
   const uhr = finds([['J1', 'USB', 'Conn:X', '1:VBUS 2:GND'], ['U1', 'DS3231', 'SO:SOIC-16', '2/VCC:VBUS 13/GND:GND 15/SDA:SDA 16/SCL:SCL']], 'chip-supply'); ok(!uhr.length, `DS3231 (bis 5,5 V) an USB: ${kurz(uhr)}`)
 }
+console.log('Reste aus der Gegenprüfung')
+{
+  const T = 'TerminalBlock:TerminalBlock_1x02', R = 'R:R_0603', ntc = (r: string, w: string) => finds([['J4', 'Fühler', T, '1:NTC1_X 2:GND'], ['R9', r, R, '1:+3V3 2:NTC1_X'], ['R10', '10k', R, '1:NTC1_X 2:NTC1']], 'ntc-pull', w)
+  for (const w of ['Lüftersteuerung für 1 Kessel mit NTC 10k', '3 Kühlschränke mit NTC 10k', '1 kW Heizung mit NTC 10k', 'Lüfter mit PWM 1 kHz, NTC am Kabel']) ok(!ntc('10k', w).length, `„${w}", 10 kΩ: ${kurz(ntc('10k', w))}`)
+  ok(ntc('1k', 'für 1 Kessel mit NTC 10k').length === 1 && !ntc('4k7', 'Heizbett mit NTC 100k').length, 'NTC 10k an 1 kΩ gemeldet, NTC 100k an 4,7 kΩ (üblich bei 3D-Druckern) nicht')
+
+  const mod = (ref: string, en: string): P => [ref, 'A4988', 'Module:Pololu_Breakout-16_15.2x20.3mm', `1/GND:GND 2/VDD:+3V3 8/VMOT:+12V 9/ENABLE:${en}`], esp: P = ['U1', 'ESP32-S3-WROOM-1', 'RF_Module:ESP32-S3-WROOM-1', '1/GND:GND 2/3V3:+3V3 4/IO4:EN_MCU'], up: P = ['R1', '10k', R, '1:+3V3 2:ENX']
+  ok(finds([esp, mod('A1', 'ENX'), mod('A2', 'ENX'), up], 'module-enable').some(f => f.severity === 'error'), 'EN zweier Module nur am Pull-up: gesperrt')
+  ok(!finds([esp, mod('A1', 'ENX'), up, ['R2', '1k', R, '1:ENX 2:EN_MCU']], 'module-enable').length && !finds([esp, mod('A1', 'EN_MCU'), mod('A2', 'EN_MCU'), ['R1', '10k', R, '1:+3V3 2:EN_MCU']], 'module-enable').length, 'EN über 1 kΩ oder direkt am Controller, mit Pull-up: still')
+
+  const chip = (v: string, lib: string) => finds([['J1', 'USB', 'Conn:X', '1:+5V 2:GND'], ['U2', v, lib, '1/VCC:+5V 2/GND:GND 3/SCL:SCL 4/SDA:SDA']], 'chip-supply')
+  ok(!chip('GY-BME280', 'Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm').length && !chip('MPU6050 Modul', 'Module:GY-521').length && !chip('BME280 Breakout', 'X:Y').length && chip('BME280', 'Package_LGA:Bosch_LGA-8').length === 1, 'Fühlermodule an 5 V still, nackter Chip gemeldet')
+
+  const fan = (pins: string, lib = 'Connector:FanPinHeader_1x03_P2.54mm_Vertical') => finds([['J1', 'Netzteil', T, '1:+12V 2:GND'], ['J4', 'Lüfter', lib, pins]], 'connector-polarity')
+  ok(fan('1:+12V 2:GND 3:TACHO').length === 1 && fan('1:GND 2:TACHO 3:+12V').length === 1, 'Lüfterstecker: vertauscht und 12 V auf Stift 3 gemeldet')
+  ok(!fan('1:GND 2:+12V 3:TACHO').length && !fan('1:+12V 2:GND 3:TACHO', 'TerminalBlock_Phoenix:TerminalBlock_1x03').length && !fan('1:+12V 2:GND 3:+12V 4:GND', 'Connector_PinHeader_2.54mm:PinHeader_1x04').length, 'richtiger Stecker, Klemme und Stiftleiste: still')
+
+  const pin = (v: string, lib: string, pads: string, more: P[] = []) => finds([['J1', 'Eingang', T, '1:+5V 2:GND'], ['J2', 'Netzteil', T, '1:+12V 2:GND'], ['A1', v, lib, `1/GND:GND 2/3V3:+3V3 ${pads}`], ...more], 'pin-voltage'), pull: P[] = [['R1', '4k7', R, '1:+5V 2:SDA']]
+  ok(pin('Seeed XIAO RP2040', 'Module:Seeed_XIAO', '5/D0:+5V').length === 1 && pin('Seeed XIAO ESP32C3', 'Module:Seeed_XIAO', '5/D4:SDA', pull).length === 1 && pin('Arduino Nano', 'Module:Arduino_Nano', '5/D2:+12V').length === 1 && pin('Raspberry Pi Pico 2', 'Module:Pico', '5/GPIO2:+12V').length === 1 && pin('Raspberry Pi Pico 2', 'Module:Pico', '31/GPIO26_ADC0:+5V').length === 1, 'XIAO an 5 V, Nano und Pico 2 an 12 V, Messeingang des Pico 2 an 5 V: gemeldet')
+  ok(!pin('Seeed XIAO RP2040', 'Module:Seeed_XIAO', '14/5V:+5V 5/D0:SDA', [['R1', '4k7', R, '1:+3V3 2:SDA']]).length && !pin('Arduino Nano', 'Module:Arduino_Nano', '5/D2:+5V 6/D4:SDA', pull).length && !pin('Raspberry Pi Pico 2', 'Module:Pico', '5/GPIO2:+5V').length, 'XIAO an 3,3 V, Nano und Pico 2 an 5 V: still')
+
+  const coil = (v: string, rail: string) => finds([['J1', 'Netzteil', T, `1:${rail} 2:GND`], ['K1', v, 'Relay_THT:Relay_SPDT', `1:COM 2:${rail} 3:NO 4:NC 5:COIL`], ['Q2', 'AO3400A', 'Package_TO_SOT_SMD:SOT-23', '1/G:G 2/S:GND 3/D:COIL'], ['D1', '1N4148W', 'Diode_SMD:D_SOD-123', `1/K:${rail} 2/A:COIL`]], 'relay-coil')
+  ok(!coil('HF3FF 10A 30VDC Spule 5V', '+5V').length && !coil('SRD-05VDC-SL-C 10A 30VDC', '+5V').length && coil('HF3FF 10A 30VDC Spule 5V', '+12V').length === 1 && !coil('G5LE-1 24VDC', '+24V').length, 'Schaltleistung „10A 30VDC" ist nicht die Spule')
+}
+console.log('Einsatzort mit eigener Temperatur')
+{
+  const plan = (text: string, answers = {}) => new Session().planDesign({ text, answers, approval: 'decide', detail: true } as never) as unknown as { requirements: { ambient?: number }; assumptions?: { text: string }[]; coverage: { open: string[] }; main_missing?: { what: string }[] }
+  const P0 = 'ESP32-C3 schaltet eine Pumpe 12 V 3 A, Netzteil 12 V'
+  for (const [t, v, a] of [[`${P0}, Umgebung bis 60 °C`, 60], [`${P0}, bei 60 Grad Umgebungstemperatur`, 60], [`${P0}, auf dem Dachboden wo es bis 55 °C heiß wird`, 55], [`${P0}, im Schaltschrank bis 60 °C`, 60], [P0, 65, { umgebung: 'bis 65 °C' }], [P0, 60, { umgebung: 'Schaltschrank bis 60 °C' }], [P0, undefined], [`${P0}, Wasser bis 60 °C`, undefined], ['ESP32-C3 misst die Temperatur im Gewächshaus bis 60 °C mit NTC 10k, USB-C', undefined]] as [string, number | undefined, object?][]) {
+    const p = plan(t, a), said = (p.assumptions ?? []).map(x => x.text).join(' '); ok(p.requirements.ambient === v && (!v || !/0 bis 40 °C/.test(said)) && !p.main_missing?.some(x => /umgebung|heiß/i.test(x.what)) && (!v || !/55 °C|Vorgabe/.test(v === 55 ? '' : p.coverage.open.join())), `„${t.slice(37) || t}" ${a ? JSON.stringify(a) : ''}: ${p.requirements.ambient ?? 'Standard'}`)
+  }
+}
 console.log('Was als Hauptfunktion fehlt')
 {
   const offen = (text: string, functions: Record<string, unknown>[], answers: Record<string, string> = {}) => { const p = new Session().planDesign({ text, functions, answers, detail: true } as never) as unknown as { main_missing?: { what: string }[]; coverage: { open: string[] } }; return { haupt: (p.main_missing ?? []).map(x => x.what), rest: p.coverage.open } }
   const NTC = { kind: 'ntc', name: 'Fühler', count: 3 }, usb = { kind: 'supply_in', name: 'USB-C', volts: 5 }
   const a = offen('ESP32-S3, Temperatur für 3 Kühlschränke überwachen, NTC 10k an Kabeln, USB-C', [NTC, usb]); ok(!a.haupt.length && !a.rest.some(x => /Kühlschränke/.test(x)), `drei Fühler für 3 Kühlschränke: nichts fehlt ${a.haupt.join(', ')}`)
+  for (const [text, fn] of [['ESP32-C3 überwacht mit einem NTC 10k 1 Kühlschrank, USB-C', { ...NTC, count: 1 }], ['Lüftersteuerung für 1 Kessel mit ESP32-C3 und NTC 10k, USB-C', { ...NTC, count: 1 }], ['ESP32-C3 schaltet einen PC-Lüfter mit 4 Pins, Netzteil 12 V', { kind: 'fan4', name: 'Lüfter', count: 1, volts: 12 }]] as const) { const x = offen(text, [fn]); ok(!x.haupt.length && !x.rest.some(q => /Kessel|Kühl|Pins/.test(q)), `„${text}": ${x.haupt.join(', ') || 'nichts fehlt'}`) }
   const b = offen('ESP32-S3 mit 3 NTC 10k an Kabeln und 5 Weichen, USB-C', [NTC, usb]); ok(b.haupt.some(x => /Weichen/.test(x)) || b.rest.some(x => /Weichen/.test(x)), 'fünf Weichen ohne Ausgang: bleibt offen')
   const l = offen('ESP32-S3 mit Lichtsensor (LDR) am Analogeingang, USB-C', [{ kind: 'analog', name: 'Lichtsensor LDR', count: 1 }, usb]); ok(!l.haupt.some(x => /^Sensor/.test(x)), 'LDR am geplanten Analogeingang')
   const r = (t: string) => offen(t, [{ kind: 'relay', name: 'Schütz', count: 1, volts: 24 }, { kind: 'input', name: 'Kontakt', count: 1 }, { kind: 'supply_in', name: 'Netzteil', volts: 24 }], { 'relais.ort': 'auf der Platine', 'relais.kontakt': 'nur Kleinspannung bis 30 V' })
