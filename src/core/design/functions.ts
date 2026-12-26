@@ -101,6 +101,8 @@ const SIDE = /^(?:Platinenmaß|Befestigungsl|Prüfpunkte|Beschriftung|Schutz geg
 const NUMBER = /^-?\d+(?:[.,]\d+)?\s*-?\s*(?:m?a|v|volt|ampere|mm|cm|m|meter|grad|°c|hz|khz|mhz|ohm|s|sek\w*|min\w*|h|stunden?|tagen?|tage|wochen?|jahre?)\b/i
 /** Satzteile, deren Fehlen die Platine nicht unbrauchbar macht */
 const SOFT_NEED = /^(?:Melde-LED|Controller für|Meldeweg|PWM|Bauform|Anzeige|Speicher|SD-Karte|Relais oder Eingang|geschalteter Ausgang)/
+/** offener Punkt aus dem Satz → Art in der Liste: Dieselbe Lücke soll nicht zweimal dastehen */
+const SAME: [RegExp, RegExp][] = [[/schrittmotor/i, /^Schrittmotor/], [/potentiometer|analog|bodenfeucht/i, /^(?:Analogeingang|4–20-mA|NTC)/], [/4-polig/i, /^Anschluss für 4-pol/], [/^\d+ Taster/, /^Taster/], [/motortreiber/i, /^Motorausgang/], [/drehgeber/i, /^Drehgeber/], [/NTC/, /^NTC/], [/solar/i, /^Solar/], [/lora/i, /^LoRa/], [/not-?aus/i, /^Not-Aus/]]
 /** Hauptfunktionen, die fehlen. decided: Punkte, die der Nutzer ausdrücklich so entschieden hat */
 export function mainGaps(cov: Pick<FullCoverage, 'open' | 'by_hand' | 'unassigned'>, fns: readonly Fn[], plan: DesignPlan, decided: readonly string[] = [], said: readonly string[] = []): Gap[] {
   const label = (o: string) => o.replace(/\s*\((?!mehr).*$/, '').trim(), done = decided.map(d => missingLabel(d).toLowerCase())
@@ -109,6 +111,7 @@ export function mainGaps(cov: Pick<FullCoverage, 'open' | 'by_hand' | 'unassigne
     const l = label(o)
     if (/^Nicht zugeordnet/.test(o)) continue
     if (SIDE.test(o) || NUMBER.test(l) || done.some(d => d.length > 2 && (l.toLowerCase().includes(d) || d.includes(l.toLowerCase())))) continue
+    if (SAME.some(([a, g]) => a.test(l) && out.some(x => g.test(x.what)))) continue
     if (!out.some(x => x.what.toLowerCase().includes(l.toLowerCase()))) out.push({ what: /gebaut ist|geplant|bis/.test(o) ? o : l, how: cov.by_hand.find(h => o.startsWith(h.what))?.how ?? '' })
   }
   for (const u of cov.unassigned) if (u.needs && !SOFT_NEED.test(u.needs)) out.push({ what: `„${u.quote}"`, how: `nötig: ${u.needs}` })
@@ -117,6 +120,6 @@ export function mainGaps(cov: Pick<FullCoverage, 'open' | 'by_hand' | 'unassigne
   return (named.some(g => /fühler|eingang|eingänge|analog|NTC/i.test(g.what)) ? named : out).slice(0, 12)
 }
 /** Forderung ohne Liste: Bitte an den Assistenten */
-export const fnsText = (given: boolean, gaps: readonly Gap[]): string => (given ? '' : 'functions fehlt: Den Wunsch selbst in Funktionen zerlegen (jede Last, jeder Motor, Sensor, Eingang, Anschluss, jede Versorgung mit kind, name, count, volts, amps) und plan_design damit noch einmal aufrufen; BoardLab prüft den Plan gegen genau diese Liste. ')
+export const fnsText = (given: boolean, gaps: readonly Gap[]): string => (given ? '' : 'functions fehlt: Den Wunsch selbst in Funktionen zerlegen (jede Last, jeder Motor, Sensor, Eingang, Anschluss, jede Versorgung mit kind, name, count, volts, amps) und plan_design damit noch einmal aufrufen; BoardLab übernimmt Zahl, Spannung und Strom daraus und prüft den Plan dagegen. ')
   + (gaps.length ? `Hauptfunktion fehlt oder ist zu klein (main_missing): ${gaps.map(g => g.what).join('; ')}. Erst ergänzen, soweit how einen Weg nennt; was nicht geht, dem Nutzer vor dem Bau klar sagen – so gebaut heißt das Urteil „nicht fertig". ` : '')
 export const noFirmware = (r: Requirements): string => `Ohne Programmieren gewünscht: ${controllerShort(r.mcu)} tut ohne eigene Firmware nichts`

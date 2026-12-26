@@ -591,14 +591,15 @@ const rank = (f: string) => { const i = RANK.findIndex(r => f === r || f.startsW
  * Was ist noch zu klären? answers = Antworten des Nutzers (in req schon eingearbeitet), kept = bewusst beim nicht Baubaren
  * geblieben, auto = „entscheide selbst": Dann gelten die Vorschläge auch für Pflichtfragen (außer must) und stehen als Annahme da.
  */
-export function briefing(req0: Requirements, known0: string[], text: string, answers: ReadonlyMap<string, string> = new Map(), o: { kept?: string[]; auto?: boolean; /** Widersprüche zwischen Satz und Funktionsliste */ ask?: readonly DesignQuestion[] } = {}): Briefing {
+export function briefing(req0: Requirements, known0: string[], text: string, answers: ReadonlyMap<string, string> = new Map(), o: { kept?: string[]; auto?: boolean; /** Widersprüche zwischen Satz und Funktionsliste */ ask?: readonly DesignQuestion[]; /** Fragen, die sich erübrigen */ skip?: readonly string[] } = {}): Briefing {
   let req = req0
+  const cata = () => catalog(text, req).filter(q => !o.skip?.includes(q.field))
   const known = [...known0], effective = new Map(answers), assumptions: Assumption[] = [], dropped: string[] = []
   const asked = (f: string) => answers.has(f) || !!o.kept?.includes(f)
   const open = (): DesignQuestion[] => {
     if (stopped(o.kept ?? [], planDesign(req).blocking)) return []
     const plan = planDesign(req), out: DesignQuestion[] = [], add = (q: DesignQuestion | undefined) => { if (q && !out.some(x => x.field === q.field) && !o.kept?.includes(q.field)) out.push(q) }
-    const cat = catalog(text, req).filter(q => (q.prio === 1 || torn.has(q.field)) && !effective.has(q.field))
+    const cat = cata().filter(q => (q.prio === 1 || torn.has(q.field)) && !effective.has(q.field))
     for (const q of o.ask ?? []) if (!effective.has(q.field)) add(q)
     // Grundfragen zuerst: Ihre Fassung hat mehr Antworten („Bei STM32 bleiben") als die zur Sperre
     for (const q of openQuestions(req, known)) add(dress(q, req, text))
@@ -615,7 +616,7 @@ export function briefing(req0: Requirements, known0: string[], text: string, ans
   // Was der Wunsch schon beantwortet, wird weder gefragt noch durch den üblichen Vorschlag ersetzt; widersprechen sich zwei Stellen, muss der Nutzer entscheiden
   const torn = new Set<string>()
   for (let i = 0; i < 24; i++) {
-    const hit = catalog(text, req).filter(q => !asked(q.field) && !effective.has(q.field) && !torn.has(q.field)).map(q => ({ q, said: saidIn(q.field, text) })).find(x => x.said.length)
+    const hit = cata().filter(q => !asked(q.field) && !effective.has(q.field) && !torn.has(q.field)).map(q => ({ q, said: saidIn(q.field, text) })).find(x => x.said.length)
     if (!hit) break
     const { q, said } = hit, opt = q.options[said[0].option], next = opt.set ? normalizeRequirements(opt.set(req)) : req
     if (said.length > 1 || controllerInText(text) && next.mcu !== req.mcu) { torn.add(q.field); continue }
@@ -635,7 +636,7 @@ export function briefing(req0: Requirements, known0: string[], text: string, ans
   for (const k of [...effective.keys()]) if (k.startsWith('auto:')) effective.delete(k)
   const base = req
   // Vorschläge der prio 2 gelten als Annahme – der Ablauf nimmt sie erst, wenn die Pflichtfragen durch sind (base)
-  for (const q of catalog(text, req)) if (q.prio === 2 && !asked(q.field) && !effective.has(q.field) && !torn.has(q.field) && q.suggest !== undefined) {
+  for (const q of cata()) if (q.prio === 2 && !asked(q.field) && !effective.has(q.field) && !torn.has(q.field) && q.suggest !== undefined) {
     const s = idea(q, text)!, next = s.set ? normalizeRequirements(s.set(req)) : req
     // ein Vorschlag darf nie selbst eine Sperre bringen (zu wenig Pins, falsche Versorgung)
     if (s.set && checkRequirements(next).filter(i => i.blocking).length > checkRequirements(req).filter(i => i.blocking).length) continue

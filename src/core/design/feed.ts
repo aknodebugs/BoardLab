@@ -35,7 +35,7 @@ const inText = (t: string, v: number, unit = ''): boolean => [...t.matchAll(/(?<
 }) || !unit && v > 1 && (!!WORDS[v] && new RegExp(`(?<![a-zäöü])${WORDS[v]}(?![a-zäöü])`).test(t) || new RegExp(`(?<![\\d.,])${v}\\s*x?\\s*[a-zäöü]{3,}`).test(t))
 const de = (v: number) => String(Math.round(v * 100) / 100).replace('.', ',')
 const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.005, 0.02 * Math.max(a, b))
-export interface Fed { req: Requirements; known: string[]; /** Widersprüche zwischen Satz und Liste */ ask: DesignQuestion[]; assume: Assumption[]; notes: string[] }
+export interface Fed { req: Requirements; known: string[]; /** Widersprüche zwischen Satz und Liste */ ask: DesignQuestion[]; assume: Assumption[]; notes: string[]; /** Fragen, die sich mit der Liste erübrigen */ skip: string[] }
 
 const COUNT_NAME: Record<string, string> = { load: 'Lastausgänge', motor: 'Motoren', led: 'Status-LEDs', button: 'Taster', input: 'Eingänge' }
 /** decided: Felder, die der Nutzer beantwortet hat oder die in requirements stehen */
@@ -57,10 +57,10 @@ export function feedFns(req: Requirements, known0: readonly string[], fns: reado
   const top = (list: Fn[], key: 'amps' | 'volts') => list.some(f => f[key]) ? Math.max(...list.map(f => f[key] ?? 0)) : undefined
   const count = (key: 'load' | 'motor' | 'led' | 'button' | 'input', list: Fn[]) => {
     if (!list.length) return false
-    const cur = r.counts[key] || undefined, n = list.reduce((s, f) => s + (f.count ?? 1), 0), sure = list.every(f => f.count)
+    const cur = r.counts[key] || undefined, all = list.reduce((s, f) => s + (f.count ?? 1), 0), n = Math.min(all, key === 'button' ? BUTTON_MAX : key === 'input' ? INPUT_MAX : 40), sure = list.every(f => f.count)
     // ohne Zahl in der Liste gilt eine größere aus dem Satz
     if (!sure && (cur ?? 0) >= n) return true
-    take('counts.' + key, COUNT_NAME[key], '', cur, n, sure ? k.has('counts.' + key) : false, v => { r.counts[key] = Math.min(v, key === 'button' ? BUTTON_MAX : key === 'input' ? INPUT_MAX : 40) })
+    take('counts.' + key, COUNT_NAME[key], '', cur, n, sure ? k.has('counts.' + key) : false, v => { r.counts[key] = v })
     return true
   }
   const amps = /\d\s*-?\s*(?:m?a|ampere|w|watt)(?![a-zäöüß])/.test(t)
@@ -139,5 +139,7 @@ export function feedFns(req: Requirements, known0: readonly string[], fns: reado
   if (lv.length === 1 && r.loadVoltage === undefined && (lv[0] < r.power.vMin * 0.97 || lv[0] > r.power.vMax * 1.03)) { r.loadVoltage = lv[0]; k.add('loadVoltage') }
   if (!r.extras!.length) delete r.extras
   if (r.features.length) k.add('features')
-  return { req: normalizeRequirements(r), known: [...k], ask, assume, notes }
+  // „Drucksensor 0–10 V": Die Liste nennt die Fühler; die Frage nach einem Klimafühler oder einem weiteren Ausgang erübrigt sich
+  const skip = [...(!air.length && of('analog', 'loop420', 'ntc', 'imu', 'signal_in', 'input', 'current_sense').length ? ['sensor.fuehler'] : []), ...(!loads.length && fns.some(f => !/^(?:supply|battery|charger|radio)/.test(f.kind)) ? ['relais.last'] : [])]
+  return { req: normalizeRequirements(r), known: [...k], ask, assume, notes, skip }
 }

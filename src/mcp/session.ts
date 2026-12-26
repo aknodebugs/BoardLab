@@ -1530,7 +1530,7 @@ export class Session {
   private brief(req: Requirements, known: string[], wish: string, kept: string[], approval?: Approval, fed?: Fed): Briefing & { now: Requirements; approved: boolean; unseen: boolean; list: Assumption[]; runtime?: string } {
     const dec = this.decisionsFor(this.wishKey(req) || this.lastWish)
     if (approval === 'decide' || wantsAuto(wish)) dec.auto = true
-    const b = briefing(req, known, wish, dec.answers, { kept, auto: dec.auto, ...(fed ? { ask: fed.ask } : {}) })
+    const b = briefing(req, known, wish, dec.answers, { kept, auto: dec.auto, ...(fed ? { ask: fed.ask, skip: fed.skip } : {}) })
     if (fed) b.assumptions.unshift(...fed.assume.filter(x => !dec.answers.has(x.field)))
     // Wörter, mit denen der Baukasten nichts anfangen kann: einmal fragen, statt sie wegzulassen
     const strange = b.more || dec.answers.has('offen') ? [] : wishItems(wish, b.req, planDesign(b.req), b.effective).filter(i => i.unknown).map(i => i.what)
