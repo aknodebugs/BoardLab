@@ -187,8 +187,8 @@ export function fabFiles(board: Board, o: FabFilesOptions = {}): FabFileEntry[] 
     const notes = step ? [...(step.boxes ? [`${step.boxes} ${step.boxes === 1 ? 'Bauteil ist' : 'Bauteile sind'} nur als Quader enthalten`] : []), ...step.skipped] : ['Noch nicht erzeugt.']
     out.push({ ...sHead, name: `${base}.step`, state: notes.length ? 'notes' : 'ready', reason: some(notes), ...(step ? { size: step.text.length } : {}) })
   }
-  const gHead = { id: 'case', purpose: 'Gehäuse zum Drucken (3MF oder STL)', group: 'cad' as const, need: 'optional' as const }
+  const gHead = { id: 'case', purpose: 'Gehäuse zum Drucken (3MF, STL oder STEP)', group: 'cad' as const, need: 'optional' as const }
   if (o.case) out.push({ ...gHead, name: o.case.name, state: o.case.notes?.length ? 'notes' : 'ready', reason: some(o.case.notes ?? []), size: o.case.size })
-  else out.push({ ...gHead, name: '', state: board.case ? 'notes' : 'missing', reason: board.case ? 'Eingerichtet, aber noch nicht ausgegeben. Im Schritt „Gehäuse" speichern; eine STEP-Datei gibt es davon nicht.' : 'Im Schritt „Gehäuse" ist noch keines angelegt.' })
+  else out.push({ ...gHead, name: '', state: board.case ? 'notes' : 'missing', reason: board.case ? 'Eingerichtet, aber noch nicht ausgegeben. Im Schritt „Gehäuse" als 3MF, STL oder STEP speichern.' : 'Im Schritt „Gehäuse" ist noch keines angelegt.' })
   return out
 }

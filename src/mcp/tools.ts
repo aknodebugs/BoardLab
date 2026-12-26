@@ -9,6 +9,7 @@ import { registerCalcTools, type ToolMode } from './calcTools'
 import { registerSimTools } from './simTools'
 import { KEEP_LIVE, REPLACED, registerHandTools } from './handTools'
 import { addPourTool } from './hand'
+import { registerCaseTool } from './caseTool'
 import { searchLibraryTool } from './libSearch'
 import { helpText, slimToolList, type ToolEntry } from './toolList'
 import { appOutDirs, Files, FolderError, rootsFrom } from './files'
@@ -51,7 +52,7 @@ export const INSTRUCTIONS = (live: boolean) => [
   'open_questions entscheidet der Nutzer: ' + (live ? 'mit ask_user' : 'ask_user, falls vorhanden, sonst im Chat') + ' fragen, Vorschlag und Folge nennen, warten; nie selbst beantworten. Was fehlt (coverage.open), offen sagen und den Weg von Hand anbieten; einen gewünschten Controller nie still ersetzen. „fertig" erst nach release_check.',
   'Von Hand: new_project → set_outline, add_hole → place_block, schematic_apply (alle Teile und Netze auf einmal) → set_net_rules (Ströme, Paare, Flächen) → place_parts oder auto_place → view_board → route_all → critique_board → run_checks' + (live ? '.' : ' → save_project.'),
   ...(live ? [] : ['Steht nutzer_hinweis in einer Antwort, zuerst get_user_feedback. Nach einem Neustart mit project_summary nachsehen.']),
-  'Layout: Stützkondensator an den Pin, Stecker an die Kante, Versorgung als Fläche oder breiter Stamm, USB/CAN als Paar, nur 0°/45°/90°. Einheiten mm und Grad, y nach unten.',
+  'Layout: Stützkondensator an den Pin, Stecker an die Kante, Versorgung als Fläche oder breiter Stamm, USB/CAN als Paar, nur 0°/45°/90°. Gehäuse: enclosure. Einheiten mm und Grad, y nach unten.',
   'Zahlen mit calc_* und sim_* rechnen, „geschätzt" und „Richtwert" weitergeben. „nicht geprüft" ist kein „in Ordnung". Pinbelegungen vor der Fertigung mit dem Datenblatt abgleichen.'
 ].join('\n')
 
@@ -259,7 +260,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
   const answersShape = z.record(z.string(), z.string()).optional().describe('Antworten des Nutzers im Wortlaut: field → Antwort¦, z. B. {"mcuAlt": "ESP32-S3 stattdessen"}; bleiben für diesen Wunsch gemerkt')
   const dropShape = z.array(z.string()).optional().describe('Bausteine, auf die der Nutzer ausdrücklich verzichtet¦, z. B. ["Display"]')
   const fnsShape = z.array(z.object({ kind: z.enum(FN_KINDS), name: z.string().optional(), count: z.number().optional(), volts: z.number().optional(), amps: z.number().optional() })).optional().describe('jede Funktion des Wunsches, auch Unbaubares (other)')
-  const notesShape = z.array(z.object({ quote: z.string(), as: z.enum(['umgesetzt', 'geht_nicht', 'unwichtig']), block: z.string().optional().describe('¦Baustein aus blocks'), reason: z.string() })).optional().describe('je Eintrag aus coverage.unassigned eine Zuordnung; unwichtig sieht der Nutzer bei den Annahmen')
+  const notesShape = z.array(z.object({ quote: z.string(), as: z.enum(['umgesetzt', 'geht_nicht', 'unwichtig']), block: z.string().optional().describe('¦Baustein aus blocks'), reason: z.string() })).optional().describe('▸je Eintrag aus coverage.unassigned {quote, as umgesetzt|geht_nicht|unwichtig, reason, block}; unwichtig sieht der Nutzer bei den Annahmen')
   const approval = z.enum(['confirmed', 'decide']).optional().describe('nur nach Aussage des Nutzers: confirmed = hat die Annahmen gesehen und zugestimmt, decide = sagte „entscheide selbst"')
   /** eigenständig hat text: '' keine Sonderbedeutung – die App sagt damit, dass sie selbst schon gefragt hat */
   const own = <T extends { text?: string }>(a: T): T => { if (hooks.live || a.text !== '') return a; const { text: _, ...rest } = a; return rest as T }
@@ -284,7 +285,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
     { path: z.string().describe('¦ZIP mit den Fertigungsdaten, in einem freigegebenen Ordner') }, a => s.checkFabPackage(a), true)
   tool('thermal_compare', 'Gemessene Temperaturen (Wärmebildkamera, Thermoelement) mit der Wärmerechnung vergleichen¦: Abweichung je Messpunkt in K und %. calibrate schlägt angepasste Modellwerte vor, apply_calibration übernimmt sie ins Projekt.',
     {
-      points: z.array(z.object({ ref: z.string().optional(), x: z.number().optional(), y: z.number().optional(), side: z.enum(['top', 'bottom']).optional(), target: z.enum(['case', 'board']).optional().describe('Oberseite des Gehäuses (Standard¦, nicht die Sperrschicht) oder Platine (neben dem Gehäuse bzw. gegenüber)'), method: z.enum(['camera', 'contact']).optional().describe('¦camera = Wärmebildkamera (Standard), contact = Thermoelement oder Fühler'), temp_c: z.number().min(-60).max(600).describe('¦gemessen in °C'), ambient_c: z.number().min(-60).max(150).describe('¦Umgebung bei der Messung in °C'), minutes: z.number().min(0).optional().describe('¦Betriebsdauer bis zur Messung; fehlt = eingeschwungen'), when: z.string().optional(), condition: z.string().optional(), current_a: z.number().optional(), emissivity: z.number().min(0.01).max(1).optional(), surface: z.enum(['case', 'mask', 'copper', 'tape', 'other']).optional(), note: z.string().optional() })).optional(),
+      points: z.array(z.object({ ref: z.string().optional(), x: z.number().optional(), y: z.number().optional(), side: z.enum(['top', 'bottom']).optional(), target: z.enum(['case', 'board']).optional().describe('Oberseite des Gehäuses (Standard¦, nicht die Sperrschicht) oder Platine (neben dem Gehäuse bzw. gegenüber)'), method: z.enum(['camera', 'contact']).optional().describe('¦camera = Wärmebildkamera (Standard), contact = Thermoelement oder Fühler'), temp_c: z.number().min(-60).max(600).describe('¦gemessen in °C'), ambient_c: z.number().min(-60).max(150).describe('¦Umgebung bei der Messung in °C'), minutes: z.number().min(0).optional().describe('¦Betriebsdauer bis zur Messung; fehlt = eingeschwungen'), when: z.string().optional(), condition: z.string().optional(), current_a: z.number().optional(), emissivity: z.number().min(0.01).max(1).optional(), surface: z.enum(['case', 'mask', 'copper', 'tape', 'other']).optional(), note: z.string().optional() })).optional().describe('▸je Messpunkt temp_c, ambient_c, ref oder x/y, side, target case|board, method camera|contact, minutes'),
       save_points: z.boolean().optional().describe('points im Projekt speichern¦ (ersetzt die bisherigen)'),
       powers: z.record(z.string(), z.number().min(0)).optional().describe('¦eigene Verlustleistung je Bauteil in W'),
       ambient_c: z.number().min(-60).max(150).optional().describe('¦Umgebung der Rechnung, Standard 25 °C'),
@@ -299,6 +300,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
   registerCalcTools(tool, s)
   registerSimTools(tool, s)
   registerHandTools(tool, s)
+  registerCaseTool(tool, s)
   let all: () => Promise<ToolEntry[]> = async () => []
   tool('tool_help', 'Ausführliche Hilfe zu einem Werkzeug: alle Angaben mit Bedeutung, Standardwerten und Grenzen. Aufrufen, wenn eine Angabe unklar ist.', { tool: z.string().describe('¦Name des Werkzeugs, z. B. "place_parts"') }, async a => {
     const t = (await all()).find(x => x.name === a.tool)

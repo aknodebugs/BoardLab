@@ -19,14 +19,18 @@ const r1 = (v: number, d = 2) => Number.isFinite(v) ? +v.toFixed(d) : null
 export interface PointArg { method?: 'camera' | 'contact'; ref?: string; x?: number; y?: number; side?: 'top' | 'bottom'; target?: 'case' | 'board'; temp_c: number; ambient_c: number; minutes?: number; when?: string; condition?: string; current_a?: number; emissivity?: number; surface?: ThermalPoint['surface']; note?: string }
 export interface ThermalCompareArgs { points?: PointArg[]; save_points?: boolean; powers?: Record<string, number>; ambient_c?: number; use_calibration?: boolean; calibrate?: boolean; apply_calibration?: boolean; format?: 'json' | 'markdown' }
 
-/** Wärmerechnung wie in der App: Leistungen automatisch mit Bereich und den Verlustdaten der Bauteile, eigene Werte gehen vor */
-function thermalRunner(board: Board, powers: Record<string, number>, settings: ThermalSettings) {
+/** Verlustleistung je Bauteil wie in der App: automatisch mit Bereich und den Verlustdaten der Bauteile, eigene Werte gehen vor */
+export function boardPowers(board: Board, powers: Record<string, number>, ambient: number) {
   const pkgs = new Map(board.footprints.map(f => [f.ref, classify(f)]))
   let auto: ReturnType<typeof autoPowers> = []
-  try { auto = autoPowers({ board, pkgs, ambient: settings.ambient, loss: lossOf(board) }) } catch { auto = [] }
+  try { auto = autoPowers({ board, pkgs, ambient, loss: lossOf(board) }) } catch { auto = [] }
   const eff = Object.fromEntries(Object.entries(effectivePowers(auto, powers)).filter(([ref]) => board.footprints.some(f => f.ref === ref)))
   const res = new Map(board.footprints.filter(f => f.ref).map(f => [f.ref, resolvePart(f, pkgs.get(f.ref)!)]))
-  const pp = partPowers(eff, powers, auto, res)
+  return { auto, eff, res, pp: partPowers(eff, powers, auto, res) }
+}
+/** Wärmerechnung mit diesen Leistungen */
+function thermalRunner(board: Board, powers: Record<string, number>, settings: ThermalSettings) {
+  const { auto, eff, pp } = boardPowers(board, powers, settings.ambient)
   if (!pp.length) throw new Error('Keine Verlustleistung bekannt – powers angeben (W je Bauteil), sonst gibt es nichts zu rechnen.')
   return { pp, auto, assumed: powerAssumptions(eff, powers, auto), full: (s: ThermalSettings) => thermalRun(board, pp, s),
     // zum Kalibrieren genügt der Endzustand ohne Bereich und Rasterfehler

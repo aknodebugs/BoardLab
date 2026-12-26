@@ -543,7 +543,8 @@ export function caseHeat(board: Board, s: CaseSettings, geo: CaseGeo, partsIn: H
   const suggestions: string[] = []
   const closed = variants.find(v => v.key === 'closed')!, vv = variants.find(v => v.key === 'vents'), fv = variants.find(v => v.key === 'fan')
   const hotRef = partTemps[0]?.ref
-  if (P > 0) {
+  // für den Bereich der Leistungen (plain) läuft nur die eingestellte Ausführung, einen Vergleich mit „geschlossen" gibt es dann nicht
+  if (P > 0 && !opts.plain) {
     if (closed.air <= target) suggestions.push(`Geschlossen bleibt die Innenluft mit ca. ${de(closed.air, 0)} °C schon unter dem Ziel von ${de(target, 0)} °C.`)
     else {
       // nötige Schlitzfläche: Zuluft unten, Abluft oben, gleiche Fläche, Schlitze der Standardreihe

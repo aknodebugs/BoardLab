@@ -19,7 +19,8 @@ export function stageNow(m: { tool: string; running: boolean; step: string; stag
 }
 /** Fortschrittstext mit lesbaren Zahlen: „89.9983 mm" wird „90 mm" */
 export const stepText = (t: string) => t.replace(/\d+\.\d+/g, n => String(Math.round(Number(n) * 10) / 10).replace('.', ','))
-export function stepFor(tool: string, b: { footprints: unknown[] } | null): 'schematic' | 'view' | '' {
+export function stepFor(tool: string, b: { footprints: unknown[] } | null): 'schematic' | 'view' | 'case' | '' {
+  if (tool === 'enclosure') return 'case'
   if (/^(schematic_(apply|add|connect|disconnect|set|remove|mark)|place_block|renumber_refs)/.test(tool)) return 'schematic'
   if (/^(build_design|open_project|new_project|sync_to_board|auto_place|place_parts|move_component|route_all|reroute_nets|add_(hole|track|via|pour|test_point|fiducials|inner_planes)|remove_|set_(layers|outline|board_size)|snapshot)/.test(tool)) return b && !b.footprints.length ? 'schematic' : 'view'
   return ''

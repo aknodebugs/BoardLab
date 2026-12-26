@@ -27,12 +27,15 @@ ok(short('Breite¦ in mm, Standard 80') === 'Breite' && full('Breite¦ in mm, St
 const lost = tools.filter(t => /"(maximum|minimum|pattern|\$schema)"/.test(JSON.stringify(t)))
 ok(!lost.length && JSON.stringify(one('set_layers').inputSchema).includes('"enum":[1,2,4,6]'), 'Grenzen stehen nicht in der Liste, feste Zahlen als Auswahl')
 
+const folded = tools.filter(t => JSON.stringify(t).includes('▸')), points = JSON.stringify(one('thermal_compare').inputSchema)
+ok(!folded.length && /"points":\{"type":"array","items":\{"type":"object"\},"description":"je Messpunkt temp_c/.test(points), 'lange Unterlisten stehen zusammengefasst da, ihre Felder nennt der Kurztext')
+
 console.log('Was der Sicherheit dient, steht in der Liste')
 const says: [string, RegExp][] = [
   ['accept_warning', /Nur freigeben, wenn der Nutzer.*hinnimmt; Fehler lassen sich nie freigeben/], ['accept_warning', /Begründung des Nutzers, Pflicht/], ['save_project', /nie überschrieben/], ['save_project', /nur, wenn der Nutzer es will/], ['export_fab', /nur, wenn der Nutzer das will/],
   ['export_fab', /Bestellt nichts; vorher release_check/], ['release_check', /nicht geprüft ist\. Ohne „bestellfertig" hier nie „fertig"/], ['sim_analyze', /unknown ist nicht geprüft und nie „in Ordnung"/], ['stress_test', /oder nicht geprüft/], ['list_capabilities', /nichts anbieten, was hier fehlt/],
   ['plan_design', /open_questions und assumptions dem Nutzer vorlegen, ready false = noch nicht bauen/], ['build_design', /nur nach Aussage des Nutzers/], ['build_design', /Lehnt ab, solange Pflichtfragen offen/], ['build_design', /Ersetzt das offene Projekt/], ['new_project', /ersetzt das offene Projekt/],
-  ['auto_place', /Entfernt Leiterbahnen/], ['ask_user', /Abbruch ist keine Zustimmung/], ['datasheet_import', /automatisch gelesen – bitte prüfen/], ['calc_impedance', /offene Fragen dem Nutzer stellen/], ['price_compare', /Richtwert/], ['sim_run', /Kein Ersatz für Messung/]
+  ['auto_place', /Entfernt Leiterbahnen/], ['ask_user', /Abbruch ist keine Zustimmung/], ['datasheet_import', /automatisch gelesen – bitte prüfen/], ['calc_impedance', /offene Fragen dem Nutzer stellen/], ['price_compare', /Richtwert/], ['enclosure', /trotz Fehlern schreiben, nur wenn der Nutzer es will/], ['enclosure', /fremde Datei ersetzen, nur wenn der Nutzer es will/], ['sim_run', /Kein Ersatz für Messung/]
 ]
 const gone = says.filter(([n, re]) => !re.test(JSON.stringify(one(n)).replaceAll('\\"', '"'))).map(([n, re]) => `${n}: ${re.source}`)
 ok(!gone.length, `${says.length - gone.length} von ${says.length} Hinweisen vorhanden${gone.length ? ', es fehlt ' + gone.join('; ') : ''}`)
@@ -43,6 +46,7 @@ ok(!h.error && h.json.arguments.some((x: string) => /^width \(Zahl ab 3 bis 1500
 const every = await Promise.all([...tools.map(t => t.name), ...Object.keys(REPLACED)].map(async n => ({ n, r: await call('tool_help', { tool: n }) })))
 ok(every.every(x => !x.r.error && x.r.json.text.length > 20 && !x.r.text.includes('¦')), `… für alle ${every.length} Namen, auch die ersetzten`)
 ok(every.filter(x => REPLACED[x.n]).every(x => x.r.json.use_instead === REPLACED[x.n]) && Object.values(REPLACED).every(n => names.has(n)), 'bei ersetzten steht der neue Name')
+ok(['settings.wall (Zahl ab 0.4 bis 10)', 'texts[].size (Zahl ab 2 bis 60)', 'fan.dir (out | in)'].every(x => every.find(y => y.n === 'enclosure')!.r.json.arguments.some((z: string) => z.startsWith(x))), 'auch zusammengefasste Felder einzeln, mit Grenzen')
 ok(/gibt es nicht\. Vorhanden: .*view_board/.test((await call('tool_help', { tool: 'quatsch' })).text), 'unbekannter Name: Liste der vorhandenen')
 const w = await call('new_project', { name: 'x', width: 1 })
 ok(w.error && /Nichts geändert/.test(w.text) && /Erwartet: width \(Zahl ab 3 bis 1500\): Breite in mm/.test(w.text) && /tool_help/.test(w.text), 'falsche Angabe: Meldung erklärt sie: ' + w.text.slice(0, 160))
@@ -80,6 +84,7 @@ const SAETZE: [string, string][] = [
   ['Setz einen Prüfpunkt an 3V3', 'add_test_point'], ['Prüf alles auf einen Blick, wie ist das Urteil?', 'run_checks'], ['Gibt es Kurzschlüsse oder verletzte Abstände in der Regelprüfung?', 'run_drc'], ['Prüf die Schaltung, fehlen I²C-Pull-ups?', 'design_review'], ['Zeig mir die Schwachstellen der Platine im Bild', 'critique_board'],
   ['Kann ich das so bestellen? Mach die Schlussprüfung', 'release_check'], ['Mach die Fertigungsdaten, Gerber für JLCPCB', 'export_fab'], ['Was kostet die Platine bei anderen Fertigern, Preise vergleichen', 'price_compare'], ['Die Warnung nehme ich hin, gib sie frei', 'accept_warning'], ['Wie breit muss die Leiterbahn für 3 A Dauerstrom sein?', 'calc_trace'],
   ['Welche Widerstände für einen Spannungsteiler von 12 V auf 3 V?', 'calc_resistors'], ['Welche Breite für 90 Ohm USB als Differenzpaar?', 'calc_impedance'], ['Was passiert bei Verpolung oder Kurzschluss, mach eine Belastungsprobe', 'stress_test'], ['Simulier den Zeitverlauf der Netzspannung', 'sim_run'], ['Wie groß ist die Streuung durch die Toleranzen?', 'sim_analyze'],
+  ['Bau ein Gehäuse zum Drucken um die Platine', 'enclosure'], ['Mach die Öffnung im Deckel für den Stecker größer', 'enclosure'], ['Gib das Gehäuse als STL aus', 'enclosure'],
   ['Was steht im Datenblatt zum maximalen Strom, such die Seite', 'datasheet_search'], ['Trag bei R1 bis R4 die LCSC-Nummer in die Felder ein', 'set_part_fields'], ['Wie nehme ich die bestückte Platine in Betrieb?', 'bringup_checklist'], ['Ich habe mit der Wärmebildkamera 71 Grad gemessen', 'thermal_compare']
 ]
 const SKIP = new Set('der die das den dem des ein eine einen einem einer und oder mit von vom zum zur auf aus für bei ist sind im in an ich du mir mich dir wie was wo so es alle alles auch nur nicht als zu bis durch werden wird soll muss kann mach machen'.split(' '))

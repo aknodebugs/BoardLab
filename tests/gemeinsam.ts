@@ -116,6 +116,12 @@ try {
     r = await c.tool('snapshot', { action: 'list' }); ok(/Ergebnis set_board_size/.test(r.all), 'das Ergebnis liegt als Zwischenstand')
     r = await c.tool('set_board_size', { width: 95, height: 40 }); ok(!r.error && width(w.board) === 95 && w.board!.name === 'während der Rechnung', 'der nächste Aufruf rechnet mit seinem Stand')
 
+    // Gehäuse: steht im Projekt, also sieht das Fenster es sofort und nimmt es mit einem Schritt zurück
+    const steps = w.past.length; r = await c.tool('enclosure', { action: 'change', settings: { lid: 'snap', wall: 2.7 } })
+    ok(!r.error && w.board!.case?.lid === 'snap' && w.board!.case.wall === 2.7 && w.past.length === steps + 1 && w.puts.at(-1) === 'enclosure', 'Gehäuse geändert: im Fenster zu sehen, ein Rückgängig-Schritt')
+    w.edit({ ...w.board!, case: { ...w.board!.case!, wall: 1.8 } }); r = await c.tool('enclosure', { action: 'info' }); ok(r.json?.settings.wall === 1.8 && r.json.settings.lid === 'snap', 'was der Nutzer im Schritt „Gehäuse" ändert, sieht Claude')
+    w.undo(); w.undo(); r = await c.tool('enclosure', { action: 'info' }); ok(w.board!.case === undefined && r.json?.settings.lid === 'screw' && r.json.saved_in_project === false, 'Rückgängig nimmt Claudes Gehäuse zurück')
+
     console.log('Speichern')
     r = await c.tool('save_project'); ok(!r.error && w.saves.length === 1 && existsSync(r.json.saved) && w.file === r.json.saved && w.clean === w.board, 'neues Projekt: Das Fenster schreibt und kennt die Datei danach')
     const own = join(work, 'vom Nutzer.boardlab'); w.load(mine('Eigenes'), own); writeFileSync(own, saveProject(w.board!))

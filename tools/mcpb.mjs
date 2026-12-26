@@ -7,6 +7,7 @@
 import { build } from 'esbuild'
 import { unzipSync, zipSync } from 'fflate'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -29,7 +30,7 @@ const BANNER = `import{createRequire as __cr}from'node:module';import{dirname as
 const require=__cr(import.meta.url);{const p=__dn(__dn(__fp(import.meta.url)));Object.defineProperty(process,'resourcesPath',{value:[p,__dn(p)].find(d=>__ex(__jn(d,'grundbibliothek')))??p,configurable:true,writable:true});
 const l=process.env.BOARDLAB_LIB;if(l!==undefined&&(!l.trim()||l.includes('\${')))delete process.env.BOARDLAB_LIB}`
 
-/** Server samt allen Paketen in einen Ordner bündeln: <dir>/package.json, <dir>/server/index.js, <dir>/demo.kicad_pcb */
+/** Server samt allen Paketen in einen Ordner bündeln: <dir>/package.json, <dir>/server/index.js, <dir>/server/manifold.wasm, <dir>/demo.kicad_pcb */
 export async function bundleServer(dir) {
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(join(dir, 'server'), { recursive: true })
@@ -39,6 +40,8 @@ export async function bundleServer(dir) {
     define: { __BOARDLAB_VERSION__: JSON.stringify(pkg.version) }
   })
   writeFileSync(join(dir, 'demo.kicad_pcb'), readFileSync(join(root, 'resources', 'demo.kicad_pcb')))
+  // Geometrie-Bibliothek für das Gehäuse: lädt ihre WebAssembly-Datei zur Laufzeit, sie liegt neben dem Server
+  writeFileSync(join(dir, 'server', 'manifold.wasm'), readFileSync(createRequire(import.meta.url).resolve('manifold-3d/manifold.wasm')))
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'boardlab-mcp', version: pkg.version, private: true, type: 'module', main: 'server/index.js' }, null, 2) + '\n')
 }
 
@@ -180,6 +183,8 @@ export async function selfCheck(file) {
       const summary = await call('project_summary'), drc = await call('run_drc')
       const found = await call('search_library', { query: 'R_0603', kind: 'footprint', limit: 3 })
       if (!JSON.stringify(found).includes('R_0603')) throw new Error('Die mitgelieferte Bibliothek antwortet nicht')
+      const box = await call('enclosure', { action: 'info' })
+      if (!(box.parts?.length >= 2) || box.checks?.errors?.length) throw new Error('Das Gehäuse der Beispielplatine lässt sich nicht rechnen')
       return { tools: tools.length, ready, summary, drc }
     })
   } finally { await drop(tmp) }

@@ -9,8 +9,10 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 
 /** trennt den Kurztext der Liste von den Einzelheiten; ¦¦ = dahinter steht ein eigener ausführlicher Text */
 const MORE = '¦'
-export const short = (text: string) => text.split(MORE)[0].trim().replace(/[,;:–(]$/, '').trim()
-export const full = (text: string) => (text.split(MORE + MORE)[1] ?? text.replaceAll(MORE, '')).trim()
+/** am Anfang der Beschreibung einer Angabe: Ihre Felder stehen nicht einzeln in der Liste, der Kurztext nennt die üblichen */
+const FOLD = '▸'
+export const short = (text: string) => text.split(MORE)[0].replace(FOLD, '').trim().replace(/[,;:–(]$/, '').trim()
+export const full = (text: string) => (text.split(MORE + MORE)[1] ?? text.replaceAll(MORE, '')).replace(FOLD, '').trim()
 
 type Schema = { type?: string; description?: string; properties?: Record<string, Schema>; items?: Schema; required?: string[]; enum?: unknown[]; const?: unknown; anyOf?: Schema[]; additionalProperties?: boolean | Schema; [k: string]: unknown }
 export type ToolEntry = { name: string; description?: string; inputSchema?: Schema; execution?: unknown }
@@ -20,6 +22,7 @@ type Handler = (req: unknown, extra: unknown) => Promise<unknown>
 const CHECKS = new Set(['$schema', 'propertyNames', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minLength', 'maxLength', 'minItems', 'maxItems', 'pattern'])
 function slim(s: Schema): Schema {
   const out: Schema = {}
+  if (s.description?.startsWith(FOLD)) return { ...(s.type ? { type: s.type } : {}), ...(s.type === 'array' ? { items: { type: 'object' } } : {}), description: short(s.description) }
   // Auswahl aus festen Zahlen als eine Liste statt je Zahl ein eigenes Schema
   const fixed = s.anyOf?.length && s.anyOf.every(x => 'const' in x && x.type === s.anyOf![0].type)
   if (fixed) { out.type = s.anyOf![0].type; out.enum = s.anyOf!.map(x => x.const) }
