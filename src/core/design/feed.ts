@@ -102,6 +102,9 @@ export function feedFns(req: Requirements, known0: readonly string[], fns: reado
     const c = r.counts as unknown as Record<string, number | undefined>, n = list.reduce((s, f) => s + (f.count ?? 1), 0)
     if (/_in$|^(?:fan4|encoder|stepper|loop420)$/.test(x) && r.extras!.includes(x as Extra) && !k.has('counts.' + x)) c[x] = Math.max(n, c[x] ?? 0)
   }
+  // Fühlerwert steht oft nur im Namen („NTC 100k")
+  const ntcName = of('ntc').map(f => f.name ?? '').join(' '), ntcK = /(?<![\d.,])(100?)[\s-]*k/i.exec(ntcName)?.[1]
+  if (ntcK && !k.has('ntcR') && !decided.has('ntc')) { r.ntcR = ntcK === '100' ? 100000 : 10000; k.add('ntcR') }
   if (of('current_sense').length && r.senseCurrent === undefined && !decided.has('senseCurrent')) { const a = top(of('current_sense'), 'amps'); if (a) { r.senseCurrent = a; k.add('senseCurrent') } }
   // Messbereich, Phasenstrom, Modul und Fühlerwert: Was der Satz nennt, steht schon in r
   const sig = top(of('analog'), 'volts')

@@ -49,7 +49,7 @@ for (const [t, f, get, want] of [
 ] as [string, object[] | undefined, (r: R) => unknown, unknown][]) { const got = get(plan(t, f ? { functions: f } : {}).requirements); ok(got === want, `${t.slice(0, 60)}: ${got}`) }
 ok(/24 V gewünscht, ausgelegt für 10 V/.test(lack(plan('Messgerät mit ESP32, 24 V', { functions: [{ kind: 'analog', name: 'Signal', volts: 24 }] }))), '0–24 V geht nicht: gemeldet')
 ok(ntcIn('zwei NTC Fühler 10k').ohm === 10000 && ntcIn('100 kΩ NTC').ohm === 100000 && ntcIn('NTC an 24 V').ohm === undefined && ntcIn('Widerstand 10k').ohm === undefined, 'Fühlerwert nur am NTC gelesen')
-{ const p = planDesign(parseRequirements('NTC 47k mit ESP32, 12 V Netzteil').req); ok(p.req.ntcOhm === 47000 && /47 kΩ gewünscht/.test(lack(plan('NTC 47k mit ESP32, 12 V Netzteil'))), 'NTC 47k: Abweichung gemeldet') }
+{ const p = planDesign(parseRequirements('NTC 47k mit ESP32, 12 V Netzteil').req); ok(planDesign(parseRequirements('NTC 100k mit ESP32, 12 V Netzteil').req).blocks.some(b => /100 kΩ/.test(b.block.title)) && !plan('NTC 100k mit ESP32, 12 V Netzteil').main_missing, 'NTC 100k wird gebaut'); ok(p.req.ntcOhm === 47000 && /47 kΩ gewünscht/.test(lack(plan('NTC 47k mit ESP32, 12 V Netzteil'))), 'NTC 47k: Abweichung gemeldet') }
 
 console.log('3. Schwächer gewählt ist sichtbar, fehlend bleibt fehlend')
 {
@@ -68,7 +68,7 @@ console.log('3. Schwächer gewählt ist sichtbar, fehlend bleibt fehlend')
 console.log('4. Gefahren halten „bestellfertig" auf')
 {
   const p = planDesign(parseRequirements('Schrittmotor Nema17 mit 24V ansteuern, TMC2209, ESP32, zwei Endschalter und ein Not-Aus Eingang').req), h = hazards(p)
-  ok(h.some(t => /Stoß.*28 V/.test(t)) && h.some(t => /zertifiz/.test(t)) && h.some(t => /anlaufen/.test(t)), `Stoßspannung, Zertifikat, Wiederanlauf: ${h.length} Punkte`)
+  ok(p.blocking.some(t => /Stoß.*28 V/.test(t)) && h.some(t => /zertifiz/.test(t)) && h.some(t => /anlauf/.test(t)), `Modul ohne Stoßreserve abgesagt; Zertifikat und Wiederanlauf offen: ${h.length} Punkte`)
   ok(!hazards(planDesign(parseRequirements('ESP32 mit BME280, USB-C').req)).length, 'harmloser Entwurf: nichts')
   ok(hazards(planDesign(parseRequirements('Roboter mit zwei Getriebemotoren 6V 1A, ESP32-S3, läuft an 2S LiPo').req)).some(t => /6 V Nennspannung.*8,4 V.*%/.test(t)), '6-V-Motor an 2S: Tastverhältnis begrenzen')
   ok(hazards({ ...p, warnings: ['Neue Warnung, die niemand eingeordnet hat.'] }).some(t => /Neue Warnung/.test(t)), 'unbekannte Warnungen zählen als Gefahr')

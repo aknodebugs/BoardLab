@@ -13,7 +13,7 @@ import { F_PWM, highSideDesign, highSideMaxAmps, lowsideFet, lowsideMax, NFETS }
 import { countOrder } from './countOrder'
 import { RELAY_MAX_A } from './relay'
 import { surgeVolts } from './extras'
-import { ANA_KEY, IO_IDS, IO_MAX, IO_NAMES, ioCount, ioPins, readIo, STEPPERS, type AnaRange, type IoId, type StepperType } from './io'
+import { ANA_KEY, type NtcR, IO_IDS, IO_MAX, IO_NAMES, ioCount, ioPins, readIo, STEPPERS, type AnaRange, type IoId, type StepperType } from './io'
 import { bridgeFits, T_JUNCTION, VNH5019 } from './bridge'
 import { SENSORS, senseFor } from './sense'
 import { SCREWS } from '../edit/mountingHoles'
@@ -81,6 +81,8 @@ export interface Requirements {
   senseCurrent?: number
   /** Bereich der Analogeingänge (V); ohne Angabe 0–3,3 V mit Speisung für Poti und Fühler */
   anaRange?: AnaRange
+  /** Fühlerwert der NTC-Eingänge bei 25 °C (Ω); ohne Angabe 10 kΩ */
+  ntcR?: NtcR
   /** Treibermodul am Steckplatz und Strom je Phase (A) */
   stepperType?: StepperType
   stepperCurrent?: number
@@ -1034,6 +1036,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   for (const id of io.extras) x.add(id)
   Object.assign(r.counts, io.counts); for (const k of io.known) known.add(k)
   if (io.anaRange) r.anaRange = io.anaRange
+  if (io.ntcR) r.ntcR = io.ntcR
   if (io.stepperType) r.stepperType = io.stepperType
   if (io.stepperCurrent) r.stepperCurrent = io.stepperCurrent
   if (x.has('ana_in') && !r.anaRange) { const m = /(?:signal\w*|analog\w*|sensor\w*|poti\w*)[^.;,]{0,30}\bbis\s+(5|10)\s*-?\s*v(?![a-zäöüß])/.exec(t0); if (m) { r.anaRange = Number(m[1]) as AnaRange; known.add('anaRange') } }
@@ -1231,6 +1234,8 @@ export function applyAnswerEx(req: Requirements, field: string, answer: string):
   }
   if (!a) return { req: normalize(r), understood: false, note: 'Keine Antwort.' }
   switch (field) {
+    case 'ntc': { if (v === 10 || v === 100) { r.ntcR = v * 1000 as NtcR; delete r.ntcOhm } else fail('Der NTC-Eingang ist für Fühler mit 10 oder 100 kΩ bei 25 °C ausgelegt.'); break }
+    case 'anaRange': { const hi = /(?:-|–|bis)\s*(\d+(?:[.,]\d+)?)/.exec(t)?.[1], x = hi ? Number(hi.replace(',', '.')) : v; if (x === 5 || x === 10) r.anaRange = x; else if (x === 3.3 || x === 3) r.anaRange = 3.3; else fail('Bereiche der Analogeingänge: 0–3,3 V, 0–5 V oder 0–10 V.'); break }
     case 'power': {
       // zuerst mit den Regeln des Auftrags lesen: „2S LiPo", „12-24 V", „18650", „24 V AC", „Bleiakku 12 V"
       const cell = /^(?:18650|21700)$/.test(t), bare = !cell && /^\d+(?:[.,]\d+)?(?:\s*(?:-|–|bis|\/)\s*\d+(?:[.,]\d+)?)?$/.test(t)
@@ -1752,10 +1757,12 @@ export function coerceRequirements(raw: unknown, fallback: Requirements, opt: { 
   if (ci !== undefined) out.counts.input = clamp(Math.round(ci), 0, INPUT_MAX); else if (fb.counts.input !== undefined) out.counts.input = fb.counts.input
   for (const id of IO_IDS) if (id !== 'estop') { const v = asNum(c[id]) ?? fb.counts[id]; if (v !== undefined) out.counts[id] = clamp(Math.round(v), 0, IO_MAX[id]) }
   const ar = asNum(o.anaRange) ?? fb.anaRange, st = String(o.stepperType ?? fb.stepperType ?? '').toUpperCase(), sc = asNum(o.stepperCurrent) ?? fb.stepperCurrent
+  const nr = asNum(o.ntcR) ?? fb.ntcR
+  if (nr === 10000 || nr === 100000) out.ntcR = nr
   if (ar === 3.3 || ar === 5 || ar === 10) out.anaRange = ar
   if (st in STEPPERS) out.stepperType = st as StepperType
   if (sc !== undefined && sc > 0) out.stepperCurrent = sc
-  const no = asNum(o.ntcOhm) ?? fb.ntcOhm, nb = asNum(o.ntcBeta) ?? fb.ntcBeta
+  const no = asNum(o.ntcOhm) ?? (asNum(o.ntcR) === undefined ? fb.ntcOhm : undefined), nb = asNum(o.ntcBeta) ?? fb.ntcBeta
   if (no !== undefined && no >= 100) out.ntcOhm = no
   if (nb !== undefined && nb >= 1000) out.ntcBeta = nb
   if (cb !== undefined) out.counts.button = clamp(Math.round(cb), 0, BUTTON_MAX); else if (fb.counts.button !== undefined) out.counts.button = fb.counts.button

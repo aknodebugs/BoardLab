@@ -59,22 +59,52 @@ export function anaInBlock(range: AnaRange, vAdc: number): CircuitBlock {
   }
 }
 
+/**
+ * 3,3 V für Potis und Fühler an der Klemme, gegen Fremdspannung gesperrt: PTC, dann Schottky-Diode SS14 (40 V Sperrspannung), dann ESD-Diode.
+ * Liegen versehentlich 24 V an der Klemme, sperrt die Diode – die 3,3-V-Schiene und der Controller sehen davon nichts.
+ */
+export function anaFeedBlock(): CircuitBlock {
+  const p = pickPtc(3.3, 0.1)!
+  return {
+    id: 'ana_feed', title: 'Speisung der analogen Fühler (PTC, Rückstromdiode)', descr: '3,3 V für Potis und Fühler an der Klemme, kurzschlussfest und gegen Fremdspannung bis 24 V gesperrt.',
+    parts: [
+      { key: 'F', symbol: 'Device:Polyfuse', value: `PTC ${de(p.hold, 2)}A/${p.volts}V`, footprint: 'Fuse:Fuse_1812_4532Metric', lcsc: p.lcsc, at: [0, 0], rot: 90, board: [0, 0, 90] },
+      { key: 'D', symbol: 'Diode:SS14', value: 'SS14', footprint: 'Diode_SMD:D_SMA', lcsc: 'C2480', at: [10, 0], rot: 180, board: [5, 0, 90] }, esd('D2', [18, 5], [8.5, 0, 90])
+    ],
+    nets: [
+      { name: '+3V3', kind: 'power', pins: ['F.1'] }, { name: 'ANA_FUSED', kind: 'local', pins: ['F.2', 'D.A'] },
+      { name: 'ANA_3V3', kind: 'port', pins: ['D.K', 'D2.1'], descr: 'rund 3 V für Fühler und Potis' }, { name: 'GND', kind: 'power', pins: ['D2.2'] }
+    ],
+    notes: [
+      'An der Diode fallen rund 0,3 V ab (Richtwert): An der Klemme stehen etwa 3 V. Ein Poti endet deshalb bei rund 90 % des Messbereichs – den Endwert in der Firmware abgleichen.',
+      'Bis 24 V an der Klemme sperrt die Diode; die Fühler selbst halten das nicht aus. Höhere Spannung und Wechselspannung bleiben verboten.'
+    ]
+  }
+}
+
 // ---------------------------------------------------------------- NTC
 
 /** Widerstand eines NTC 10 kΩ, B = 3950 K bei t °C (Beta-Formel) */
 export const ntcOhm = (t: number, r25 = 10000, b = 3950): number => r25 * Math.exp(b * (1 / (t + 273.15) - 1 / 298.15))
-/** Vorwiderstand nach dem Messbereich des Controllers: Bei −10 °C soll die Spannung noch messbar sein. min = kälteste messbare Temperatur (°C) */
-export function ntcPull(vAdc: number): { r: number; lcsc: string; min: number; cold: number; hot: number } | undefined {
-  const at = (r: number, t: number) => 3.3 * ntcOhm(t) / (r + ntcOhm(t))
-  const p = ([[10000, 'C25804'], [22000, 'C31850']] as [number, string][]).find(([r]) => at(r, -10) <= vAdc)
+/** Fühlerwert bei 25 °C (Ω): 10 kΩ üblich, 100 kΩ bei 3D-Druckern und Heizbetten */
+export type NtcR = 10000 | 100000
+/** Kleinste Spannung (V), die noch als auswertbar gilt (Richtwert: darunter sind die eingebauten Wandler ungenau) */
+const NTC_LOW = 0.1
+/**
+ * Vorwiderstand nach Fühler und Messbereich des Controllers: 10 kΩ soll ab −10 °C messbar sein, 100 kΩ (Heizungen) ab +5 °C.
+ * min/max = messbarer Bereich (°C): kälter steht der Wandler am Anschlag, heißer bleiben unter 0,1 V.
+ */
+export function ntcPull(vAdc: number, r25: NtcR = 10000): { r: number; lcsc: string; min: number; max: number; cold: number; hot: number } | undefined {
+  const at = (r: number, t: number) => 3.3 * ntcOhm(t, r25) / (r + ntcOhm(t, r25)), from = r25 === 10000 ? -10 : 5
+  const p = ((r25 === 10000 ? [[10000, 'C25804'], [22000, 'C31850']] : [[22000, 'C31850'], [100000, 'C25803']]) as [number, string][]).find(([r]) => at(r, from) <= vAdc)
   if (!p) return undefined
-  let min = -10; while (min > -40 && at(p[0], min - 1) <= vAdc) min--
-  return { r: p[0], lcsc: p[1], min, cold: at(p[0], min), hot: at(p[0], 100) }
+  let min = from, max = 60; while (min > -40 && at(p[0], min - 1) <= Math.min(vAdc, 3.2)) min--; while (max < 300 && at(p[0], max + 1) >= NTC_LOW) max++
+  return { r: p[0], lcsc: p[1], min, max, cold: at(p[0], min), hot: at(p[0], max) }
 }
-export function ntcInBlock(vAdc: number): CircuitBlock {
-  const p = ntcPull(vAdc) ?? { r: 22000, lcsc: 'C31850', min: -10, cold: 0, hot: 0 }, v = (t: number) => 3.3 * ntcOhm(t) / (p.r + ntcOhm(t))
+export function ntcInBlock(vAdc: number, r25: NtcR = 10000): CircuitBlock {
+  const p = ntcPull(vAdc, r25) ?? { r: 22000, lcsc: 'C31850', min: -10, max: 100, cold: 0, hot: 0 }, v = (t: number) => 3.3 * ntcOhm(t, r25) / (p.r + ntcOhm(t, r25)), kind = r25 / 1000
   return {
-    id: 'ntc_in', title: 'NTC-Eingang (10 kΩ)', descr: `Spannungsteiler aus ${kOhm(p.r)}Ω 1 % und dem NTC, Filter, ESD-Diode und Klemmdioden; Fühler 10 kΩ bei 25 °C zwischen Eingang und Masse.`,
+    id: 'ntc_in', title: `NTC-Eingang (Fühler ${kind} kΩ)`, descr: `Spannungsteiler aus ${kOhm(p.r)}Ω 1 % und dem NTC, Filter, ESD-Diode und Klemmdioden; Fühler ${kind} kΩ bei 25 °C zwischen Eingang und Masse.`,
     parts: [
       esd('D1', [0, 6], [0, 0, 90]), res('R1', kOhm(p.r), p.lcsc, [5, -4], [3, 0, 90]), res('R2', '10k', 'C25804', [11, 0], [5, 0, 90], 90),
       cap('C', '100n', 'C14663', [16, 6], [7, 0, 90]), clamp('D2', [23, 5], [10.2, 0, 0])
@@ -84,9 +114,9 @@ export function ntcInBlock(vAdc: number): CircuitBlock {
       { name: '+3V3', kind: 'power', pins: ['R1.1', 'D2.2'] }, { name: 'GND', kind: 'power', pins: ['D1.2', 'C.2', 'D2.1'] }
     ],
     notes: [
-      `Spannung am Pin bei B = 3950 K: ${[-10, 0, 25, 60, 100].map(t => `${t} °C ${de(v(t), 2)} V`).join(', ')} (gerechnet; den B-Wert des Fühlers in die Firmware eintragen). Messbar ab etwa ${p.min} °C, darunter steht der Wandler am Anschlag.`,
+      `Spannung am Pin bei B = 3950 K: ${(r25 === 10000 ? [-10, 0, 25, 60, 100] : [10, 25, 60, 100, 150]).filter(t => t <= p.max).map(t => `${t} °C ${de(v(t), 2)} V`).join(', ')} (gerechnet; den B-Wert des Fühlers in die Firmware eintragen). Messbar von etwa ${p.min} bis ${p.max} °C.`,
       'Unterbrochener Fühler ergibt 3,3 V, Kurzschluss 0 V: Beides in der Firmware als Fehler behandeln und die Heizung abschalten.',
-      'Für einen NTC mit 100 kΩ R1 auf das Zehnfache ändern. Ein PT100 oder PT1000 braucht eine andere Schaltung.'
+      `Nur für Fühler mit ${kind} kΩ bei 25 °C: Ein anderer Wert zeigt eine völlig falsche Temperatur. Ein PT100 oder PT1000 braucht eine andere Schaltung.`
     ]
   }
 }
@@ -162,6 +192,8 @@ export function encoderBlock(): CircuitBlock {
  * - DRV8825: Pololu 2133 – 8,2–45 V, rund 1,5 A je Phase ohne Kühlung, 2,2 A mit; RESET und SLEEP müssen High sein, EN Low = ein; der Stift FAULT darf an die
  *   Logikversorgung (1,5 kΩ auf dem Modul). An VMOT mindestens 47 µF, sonst zerstören Überschwinger den Treiber.
  * - A4988: Pololu 1182 – 8–35 V, rund 1 A ohne Kühlung; an der Stelle von FAULT liegt VDD.
+ * - TMC2209: Datenblatt (Analog Devices, Rev. 1.08/1.09): Der Takteingang CLK gehört an Masse, solange der eingebaute Takt gilt. Bei Modulen von BIGTREETECH liegt CLK auf Stift 14 und
+ *   PDN_UART auf Stift 12 und 13 (Hersteller-Wiki global.bttwiki.com/TMC2209.html, 26.12.2026); bei Watterott sind 13 und 14 frei. Deshalb hier: 14 an Masse, 13 offen, kein Pull-up.
  * - TMC2209: Watterott SilentStepStick TMC2209 v2.0, Schaltplan vom 04.09.2019 – 5,5–28 V, Stift VIO an derselben Stelle, SPREAD statt M2, RESET/SLEEP unbeschaltet.
  *   Strom effektiv nach learn.watterott.com (FAQ und Vergleichstabelle): bis 1 A mit kleinem Kühlkörper, höchstens 1,7 A mit großem Kühlkörper und Lüfter.
  */
@@ -172,23 +204,24 @@ export const STEPPERS: Record<StepperType, { vMin: number; vMax: number; vAbs: n
   TMC2209: { vMin: 5.5, vMax: 28, vAbs: 28, amps: 1, cooled: 1.7, modes: [1, 1, 0], step: '1/16-Schritt, leiser Betrieb (stealthChop)' }
 }
 export function stepperBlock(type: StepperType = 'DRV8825'): CircuitBlock {
-  const t = STEPPERS[type], pin = ['U.10', 'U.11', 'U.12'], on = pin.filter((_, i) => t.modes[i]), off = pin.filter((_, i) => !t.modes[i])
+  const t = STEPPERS[type], pin = ['U.10', 'U.11', 'U.12'], on = pin.filter((_, i) => t.modes[i]), off = pin.filter((_, i) => !t.modes[i]), tmc = type === 'TMC2209'
   return {
     id: 'stepper', title: `Steckplatz für Schrittmotortreiber (${type})`, descr: `Steckplatz für ein Treibermodul ${type}: Schritt, Richtung, Freigabe, ${t.step}; Motorstrom am Modul einstellen.`,
     parts: [
       { key: 'U', symbol: 'Driver_Motor:Pololu_Breakout_A4988', value: `Modul ${type}`, footprint: 'Module:Pololu_Breakout-16_15.2x20.3mm', at: [0, 0], board: [0, 0, 0] },
-      res('R1', '10k', 'C25804', [-16, -8], [16.5, 4, 90]), res('R2', '10k', 'C25804', [-20, -8], [16.5, 8, 90]), cap('C', '100n', 'C14663', [16, -6], [-3.5, 1.5, 90])
+      res('R1', '10k', 'C25804', [-16, -8], [16.5, 4, 90]), ...(tmc ? [] : [res('R2', '10k', 'C25804', [-20, -8], [16.5, 8, 90])]), cap('C', '100n', 'C14663', [16, -6], [-3.5, 4.6, 90])
     ],
     nets: [
-      { name: 'VMOT', kind: 'port', pins: ['U.8'], descr: `${de(t.vMin)}–${de(t.vMax)} V` }, { name: 'GND', kind: 'power', pins: ['U.1', 'U.7', 'C.2', ...off] },
-      { name: '+3V3', kind: 'power', pins: ['U.2', 'R1.1', 'R2.1', 'C.1', ...on] }, { name: 'RUN', kind: 'local', pins: ['U.13', 'U.14', 'R2.2'] },
+      { name: 'VMOT', kind: 'port', pins: ['U.8'], descr: `${de(t.vMin)}–${de(t.vMax)} V` }, { name: 'GND', kind: 'power', pins: ['U.1', 'U.7', 'C.2', ...off, ...(tmc ? ['U.14'] : [])] },
+      { name: '+3V3', kind: 'power', pins: ['U.2', 'R1.1', ...(tmc ? [] : ['R2.1']), 'C.1', ...on] }, ...(tmc ? [] : [{ name: 'RUN', kind: 'local' as const, pins: ['U.13', 'U.14', 'R2.2'] }]),
       { name: 'ST_NEN', kind: 'port', pins: ['U.9', 'R1.2'], descr: 'Low = Motor bestromt; ohne Ansteuerung aus' }, { name: 'STEP', kind: 'port', pins: ['U.15'] }, { name: 'DIR', kind: 'port', pins: ['U.16'] },
       { name: 'ST_A2', kind: 'port', pins: ['U.3'] }, { name: 'ST_A1', kind: 'port', pins: ['U.4'] }, { name: 'ST_B1', kind: 'port', pins: ['U.5'] }, { name: 'ST_B2', kind: 'port', pins: ['U.6'] }
     ],
+    ...(tmc ? { nc: ['U.13'] } : {}),
     notes: [
-      `Modul ${type} extra kaufen und in zwei Buchsenleisten 1 × 8 stecken; Kerbe und Stift EN nach dem Aufdruck ausrichten – verdreht gesteckt ist es zerstört.`,
+      `Modul ${type} extra kaufen und in zwei Buchsenleisten 1 × 8 stecken. EN, GND und VMOT stehen auf der Platine neben den Stiften: Sie müssen mit dem Aufdruck des Moduls übereinstimmen – verdreht gesteckt ist es zerstört.`,
       `Vor dem ersten Lauf den Motorstrom am Poti des Moduls einstellen: ${type === 'TMC2209' ? 'mit kleinem Kühlkörper' : 'ohne Kühlung'} höchstens ${de(t.amps)} A je Phase, mit großem Kühlkörper und Luftstrom ${de(t.cooled)} A.`,
-      'Motor nie unter Spannung an- oder abstecken: Das zerstört den Treiber.', `Schrittweite fest verdrahtet: ${t.step}. Ein anderes Modul am selben Platz kann eine andere Schrittweite ergeben.`
+      'Motor nie unter Spannung an- oder abstecken: Das zerstört den Treiber.', `Schrittweite fest verdrahtet: ${t.step}. ${tmc ? 'Stift 13 bleibt frei, 14 liegt an Masse: passt zu Modulen von Watterott und BIGTREETECH; Module anderer Hersteller vorher vergleichen. DRV8825 und A4988 laufen auf diesem Platz nicht.' : 'Nur DRV8825 und A4988 passen auf diesen Platz, ein TMC2209 braucht eine andere Beschaltung.'}`
     ]
   }
 }
@@ -205,16 +238,19 @@ export function estopBlock(volts: 5 | 12 | 24): CircuitBlock {
     id: 'estop', title: 'Not-Aus-Eingang (Öffner, drahtbruchsicher)', descr: `Öffner zwischen Speisung und Eingang (${volts} V), Optokoppler und Schmitt-Trigger; geschlossen = Freigabe, offen oder Drahtbruch = Halt.`,
     parts: [
       ...b.parts, cap('C1', '10n', 'C57112', [24, 4], [17.8, 0, 90]),
-      { key: 'V', symbol: '74xGxx:74LVC1G14', value: '74LVC1G14', footprint: S235, lcsc: 'C7835', at: [31, 0], board: [21, 0, 0] }, cap('C2', '100n', 'C14663', [38, 6], [24, 0, 90])
+      { key: 'V', symbol: '74xGxx:74LVC1G14', value: '74LVC1G14', footprint: S235, lcsc: 'C7835', at: [31, 0], board: [21, 0, 0] }, cap('C2', '100n', 'C14663', [38, 6], [24, 0, 90]),
+      // Meldung an den Controller über 10 kΩ: Auch ein versehentlich als Ausgang gesetzter Pin zieht den Ausgang des Schmitt-Triggers nicht um (0,33 mA)
+      res('R4', '10k', 'C25804', [44, 0], [25.8, 0, 90], 90)
     ],
     nets: [
       ...b.nets.map(n => ({ ...n, name: name[n.name] ?? n.name, pins: [...n.pins, ...(n.name === 'DI' ? ['C1.1', 'V.2'] : n.name === '+3V3' ? ['V.5', 'C2.1'] : n.name === 'GND' ? ['C1.2', 'V.3', 'C2.2'] : [])], ...(n.name === 'DI' ? { kind: 'local' as const } : {}) })),
-      { name: 'ESTOP_OK', kind: 'port', pins: ['V.4'], descr: 'High = Kreis geschlossen, Freigabe erlaubt' }
+      { name: 'ESTOP_OK', kind: 'port', pins: ['V.4', 'R4.1'], descr: 'High = Kreis geschlossen, Freigabe erlaubt; nur zu den Gattern' },
+      { name: 'ESTOP_MCU', kind: 'port', pins: ['R4.2'], descr: 'Meldung an den Controller, High = geschlossen' }
     ],
     nc: ['V.1'],
     notes: [
       'KEINE zertifizierte Sicherheitsfunktion: einkanalig, ohne Überwachung. Ein Kurzschluss der beiden Leitungen oder ein defektes Bauteil wird nicht erkannt. Für Maschinen gehört ein Sicherheitsrelais nach EN ISO 13850/13849 in die Versorgung der Antriebe.',
-      'Kontakt als Öffner anschließen. Reaktion unter 1 ms (gerechnet), ohne Firmware. Der Motor läuft aus, er wird nicht gebremst.', 'Nach dem Entriegeln geben die Treiber sofort wieder frei: Die Firmware muss bei ESTOP_OK = Low die Ausgänge abschalten und auf einen neuen Startbefehl warten.'
+      'Kontakt als Öffner anschließen. Reaktion unter 1 ms (gerechnet), ohne Firmware. Der Motor läuft aus, er wird nicht gebremst.', 'WIEDERANLAUF: Die Platine merkt sich den Halt nicht. Nach dem Entriegeln läuft der Antrieb sofort weiter, wenn die Firmware ihn nicht abgemeldet hat. Die Firmware muss bei ESTOP_MCU = Low die Ausgänge abschalten und auf einen neuen Startbefehl warten.'
     ]
   }
 }
@@ -235,7 +271,7 @@ export function estopGateBlock(kind: 'and' | 'nand'): CircuitBlock {
   }
 }
 export const IO_BLOCKS = (): CircuitBlock[] => [
-  ...([3.3, 5, 10] as AnaRange[]).flatMap(r => [1, 2.45, 2.5, 3.1, 3.3].map(v => anaInBlock(r, v))), ntcInBlock(3.1), ntcInBlock(2.5), ntcInBlock(2.45), fan4Block(13.2), encoderBlock(),
+  ...([3.3, 5, 10] as AnaRange[]).flatMap(r => [1, 2.45, 2.5, 3.1, 3.3].map(v => anaInBlock(r, v))), ...([10000, 100000] as NtcR[]).flatMap(x => [3.1, 2.5, 2.45].map(v => ntcInBlock(v, x))), anaFeedBlock(), fan4Block(13.2), encoderBlock(),
   ...(Object.keys(STEPPERS) as StepperType[]).map(stepperBlock), estopBlock(5), estopBlock(12), estopBlock(24), estopGateBlock('and'), estopGateBlock('nand')
 ]
 
@@ -264,29 +300,29 @@ export function planIo(c: IoCtx): number {
       c.add(anaInBlock(range, vAdc), `Analogeingang ${k}`, { AIN_X: `AIN${k}_X`, AIN: `AIN${k}` })
       c.signals.push({ signal: `AIN${k}`, why: `Analogeingang ${k}: Eingangsspannung × ${de(d.ratio, 3)}`, adc: true, need: 'adc' })
     }
-    if (feed) c.add({ ...inputFeedBlock(3.3), id: 'ana_feed', title: 'Speisung der analogen Fühler (PTC)' }, 'Speisung für Potis und Fühler an der Klemme', { V_FEED: '+3V3', DI_FUSED: 'ANA_3V3' })
+    if (feed) c.add(anaFeedBlock(), 'Speisung für Potis und Fühler an der Klemme')
     if (feed) c.currents.ANA_3V3 = 0.1
-    terminals(c, 'j_ana', 'Analogeingänge', Array.from({ length: n('ana_in') }, (_, i) => `AIN${i + 1}_X`), feed ? ['ANA_3V3'] : [], [feed ? 'Pin 1 = 3,3 V für Fühler oder Poti, letzter Pin = Masse. Poti: Enden an 3,3 V und Masse, Schleifer an den Eingang.' : `Letzter Pin = Masse. Signal 0–${de(range)} V gegen diese Masse.`])
+    terminals(c, 'j_ana', 'Analogeingänge', Array.from({ length: n('ana_in') }, (_, i) => `AIN${i + 1}_X`), feed ? ['ANA_3V3'] : [], [feed ? 'Pin 1 = rund 3 V für Fühler oder Poti, letzter Pin = Masse. Poti: Enden an Pin 1 und Masse, Schleifer an den Eingang.' : `Letzter Pin = Masse. Signal 0–${de(range)} V gegen diese Masse.`])
     c.decide({
-      topic: 'Analogeingänge', choice: `${many('ana_in')} 0–${de(range)} V: Teiler ${kOhm(d.r1)}/${kOhm(d.r2)}, 100 nF, ESD-Diode und Klemmdioden${feed ? '; 3,3 V für Poti oder Fühler an der Klemme' : ''}`,
+      topic: 'Analogeingänge', choice: `${many('ana_in')} 0–${de(range)} V: Teiler ${kOhm(d.r1)}/${kOhm(d.r2)}, 100 nF, ESD-Diode und Klemmdioden${feed ? '; rund 3 V für Poti oder Fühler an der Klemme, gegen Fremdspannung gesperrt' : ''}`,
       why: `Der Analogeingang des ${c.mc || 'Controllers'} misst bis ${de(vAdc, 2)} V; ${de(range)} V außen ergeben ${de(range * d.ratio, 2)} V am Pin. Der hohe Reihenwiderstand begrenzt den Strom, wenn versehentlich 24 V anliegen.`,
       alternatives: ['Externer 16-Bit-Wandler (ADS1115) am I²C-Bus für genaue Messungen', ...(feed ? ['Bereich 0–10 V für Industriesignale (anaRange 10)'] : [])],
       risks: ['Der eingebaute Wandler ist ohne Abgleich nur einige Prozent genau.', 'Keine galvanische Trennung: Fühler mit eigener Versorgung an dieselbe Masse legen.', ...(feed ? ['Ein Fühler, der 5 V braucht oder liefert, passt hier nicht: Bereich 0–5 V wählen.'] : [])]
     })
   }
   if (n('ntc_in')) {
-    const p = ntcPull(vAdc)
+    const r25 = c.req.ntcR ?? 10000, p = ntcPull(vAdc, r25)
     if (!p) c.stop(`NTC-Eingang: Der ${c.mc} misst nur bis ${de(vAdc)} V, damit ist ein NTC nicht sinnvoll auszuwerten – Controller mit größerem Messbereich wählen.`)
     else {
       for (let k = 1; k <= n('ntc_in'); k++) {
-        c.add(ntcInBlock(vAdc), `Temperaturfühler ${k}`, { NTC_X: `NTC${k}_X`, NTC: `NTC${k}` })
+        c.add(ntcInBlock(vAdc, r25), `Temperaturfühler ${k}`, { NTC_X: `NTC${k}_X`, NTC: `NTC${k}` })
         c.signals.push({ signal: `NTC${k}`, why: `NTC ${k}: Spannung sinkt mit der Temperatur`, adc: true, need: 'adc' })
       }
-      terminals(c, 'j_ntc', 'NTC-Fühler', Array.from({ length: n('ntc_in') }, (_, i) => `NTC${i + 1}_X`), [], ['Fühler zwischen Eingang und Masse (letzter Pin), Polung egal.'])
+      terminals(c, 'j_ntc', 'NTC-Fühler', Array.from({ length: n('ntc_in') }, (_, i) => `NTC${i + 1}_X`), [], [`Fühler ${r25 / 1000} kΩ zwischen Eingang und Masse (letzter Pin), Polung egal.`])
       c.decide({
-        topic: 'NTC-Fühler', choice: `${many('ntc_in')} für 10-kΩ-Fühler: ${kOhm(p.r)}Ω nach 3,3 V, Filter 10 kΩ/100 nF, Schutz an der Klemme`,
-        why: `Mit ${kOhm(p.r)}Ω reicht die Spannung von ${de(p.cold, 2)} V bei ${p.min} °C (kälter ist nicht messbar) bis ${de(p.hot, 2)} V bei 100 °C (B = 3950 K, gerechnet) und bleibt im Messbereich des ${c.mc || 'Controllers'}.`,
-        alternatives: ['DS18B20 (digital) bei langen Leitungen', 'PT1000 mit Messverstärker für genaue Werte'], risks: ['Kennwerte des Fühlers (10 kΩ, B-Wert) prüfen.', 'Eine Übertemperatursicherung ersetzt der Fühler nicht: Heizungen brauchen zusätzlich eine Thermosicherung.']
+        topic: 'NTC-Fühler', choice: `${many('ntc_in')} für ${r25 / 1000}-kΩ-Fühler: ${kOhm(p.r)}Ω nach 3,3 V, Filter 10 kΩ/100 nF, Schutz an der Klemme`,
+        why: `Mit ${kOhm(p.r)}Ω reicht die Spannung von ${de(p.cold, 2)} V bei ${p.min} °C bis ${de(p.hot, 2)} V bei ${p.max} °C; außerhalb ist nicht sinnvoll messbar (B = 3950 K, gerechnet) und bleibt im Messbereich des ${c.mc || 'Controllers'}.`,
+        alternatives: ['DS18B20 (digital) bei langen Leitungen', 'PT1000 mit Messverstärker für genaue Werte'], risks: [`Der Fühler muss ${r25 / 1000} kΩ bei 25 °C haben: Mit einem anderen Wert zeigt die Firmware eine völlig falsche Temperatur, an einer Heizung ist das gefährlich. B-Wert prüfen.`, 'Eine Übertemperatursicherung ersetzt der Fühler nicht: Heizungen brauchen zusätzlich eine Thermosicherung.']
       })
     }
   }
@@ -317,6 +353,7 @@ export function planIo(c: IoCtx): number {
   if (n('stepper')) {
     const type = c.req.stepperType ?? 'DRV8825', t = STEPPERS[type], want = c.req.stepperCurrent ?? t.amps, stoss = surgeVolts(c.inMax)
     if (!dc || c.inMin < t.vMin - 0.01 || c.inMax > t.vMax + 0.01) c.stop(`Schrittmotor: Das Modul ${type} braucht ${de(t.vMin)}–${de(t.vMax)} V an der Versorgungsklemme, geplant ist ${dc ? `${de(c.inMin)}–${de(c.inMax)} V` : c.source === 'usb' ? '5 V aus USB' : 'eine Akkuzelle'}. Üblich sind 12 oder 24 V.`)
+    else if (stoss > t.vAbs) c.stop(`Schrittmotor: Beim Stoß auf der ${de(c.inMax)}-V-Versorgung lässt die Schutzdiode am Eingang bis ${de(stoss)} V durch, das Modul ${type} hält nur ${de(t.vAbs)} V aus. ${stoss <= STEPPERS.DRV8825.vAbs ? 'Ein DRV8825-Modul (47 V) passt, oder' : 'Möglich ist'} ein Netzteil mit 12 V.`)
     else if (want > t.cooled + 0.01) c.stop(`Schrittmotor: ${de(want)} A je Phase schafft kein Steckmodul (${type} höchstens ${de(t.cooled)} A mit Kühlung) – ein externer Treiber mit Schritt- und Richtungseingang ist nötig.`)
     else {
       for (let k = 1; k <= n('stepper'); k++) {
@@ -330,11 +367,10 @@ export function planIo(c: IoCtx): number {
       c.signals.push({ signal: 'ST_NEN', why: 'Freigabe aller Schrittmotoren, Low = bestromt; 10 kΩ halten sie beim Start aus', need: 'out' })
       amps += want * n('stepper')
       if (want > t.amps) c.warn(`Schrittmotor: ${de(want)} A je Phase gehen nur mit großem Kühlkörper und Luftstrom auf dem Modul (sonst ${de(t.amps)} A).`)
-      if (stoss > t.vAbs) c.warn(`Schrittmotor: Beim Stoß lässt die Schutzdiode am Eingang bis ${de(stoss)} V durch, das Modul ${type} ist nur für ${de(t.vAbs)} V angegeben. ${type === 'DRV8825' ? '' : 'Ein DRV8825-Modul (45 V) hat hier mehr Reserve.'}`.trim())
       c.decide({
         topic: 'Schrittmotoren', choice: `${n('stepper')} × Steckplatz für ein Treibermodul ${type}, ${t.step}, Klemme für zwei Spulen, ausgelegt für ${de(want)} A je Phase`,
-        why: `Das Modul bringt Endstufe, Strommessung und Einstellpoti mit und lässt sich nach einem Defekt tauschen. Auf denselben Platz passen DRV8825, A4988 und TMC2209; die Platine liefert Versorgung, Puffer und Steuersignale. ${de(t.vMin)}–${de(t.vMax)} V sind zulässig.`,
-        alternatives: ['TMC2209-Modul für leisen Lauf (bis 28 V)', 'Treiber fest auf der Platine – im Baukasten noch nicht vorhanden'],
+        why: `Das Modul bringt Endstufe, Strommessung und Einstellpoti mit und lässt sich nach einem Defekt tauschen. Der Platz ist für das Modul ${type} beschaltet; die Platine liefert Versorgung, Puffer und Steuersignale. ${de(t.vMin)}–${de(t.vMax)} V sind zulässig.`,
+        alternatives: ['TMC2209-Modul für leisen Lauf (an 12 V; für 24 V fehlt ihm die Reserve gegen Stöße)', 'Treiber fest auf der Platine – im Baukasten noch nicht vorhanden'],
         risks: ['Das Modul wird extra gekauft und gesteckt; es ist nicht in der Stückliste der Bestückung.', 'Der Strom wird am Modul eingestellt – ohne Einstellung überhitzen Motor oder Treiber.', 'Motor nie unter Spannung an- oder abstecken.', ...(c.req.stepperCurrent ? [] : [`Kein Motorstrom genannt: gerechnet mit ${de(want)} A je Phase.`])]
       })
     }
@@ -357,13 +393,13 @@ function planEstop(c: IoCtx) {
     if (out === 'ST_NEN') { s.signal = 'ST_EN'; s.why = 'Freigabe aller Schrittmotoren, High = bestromt (über das Not-Aus-Gatter)' } else { s.signal = `${out}_REQ`; s.why += '; läuft über das Not-Aus-Gatter' }
     c.add(estopGateBlock(out === 'ST_NEN' ? 'nand' : 'and'), `Trennt ${out} beim Not-Aus`, { CTRL: s.signal, GATED: out })
   }
-  c.signals.push({ signal: 'ESTOP_OK', why: 'Not-Aus-Kreis: High = geschlossen, Low = Halt oder Drahtbruch', need: 'in' })
+  c.signals.push({ signal: 'ESTOP_MCU', why: 'Not-Aus-Kreis: High = geschlossen, Low = Halt oder Drahtbruch', need: 'in' })
   if (!cut.length) c.warn('Not-Aus: Auf der Platine gibt es keine Leistungsstufe, die er abschalten könnte – er meldet nur an den Controller.')
   c.decide({
     topic: 'Not-Aus', choice: `Eingang für einen Öffner (Drahtbruch = Halt)${cut.length ? `, trennt ${cut.length === 1 ? 'eine Steuerleitung' : `${cut.length} Steuerleitungen`} ohne Firmware über Logikgatter` : ''}; Meldung an den Controller`,
     why: 'Ein Öffner führt im Betrieb Strom: Taster gedrückt, Draht ab oder Speisung weg wirken gleich. Die Gatter schalten die Leistungsstufen auch dann ab, wenn die Firmware hängt.',
     alternatives: ['Sicherheitsrelais oder Schütz in der Versorgung der Antriebe – bei Verletzungsgefahr Pflicht'],
-    risks: ['Keine zertifizierte Sicherheitsfunktion (einkanalig, keine Überwachung, Querschluss unerkannt). Für Maschinen gilt EN ISO 13850.', 'Die Versorgung der Antriebe bleibt an; ein durchlegierter Leistungstransistor wird so nicht abgeschaltet.', 'Nach dem Entriegeln darf nichts von selbst anlaufen: in der Firmware neu starten lassen.', ...(names.includes('ST_NEN') || cut.some(s => s.signal === 'ST_EN') ? ['Schrittmotoren verlieren beim Not-Aus ihr Haltemoment: Eine senkrechte Achse sackt ab und braucht eine Bremse.'] : [])]
+    risks: ['Keine zertifizierte Sicherheitsfunktion (einkanalig, keine Überwachung, Querschluss unerkannt). Für Maschinen gilt EN ISO 13850.', 'Die Versorgung der Antriebe bleibt an; ein durchlegierter Leistungstransistor wird so nicht abgeschaltet.', 'Wiederanlauf: Es gibt keine Selbsthaltung auf der Platine. Nach dem Entriegeln läuft der Antrieb sofort weiter, wenn die Firmware ihn nicht abgemeldet hat – dort einen neuen Startbefehl verlangen.', 'Der Controller liest den Kreis über 10 kΩ mit; die Firmware kann die Freigabe nicht übersteuern.', ...(names.includes('ST_NEN') || cut.some(s => s.signal === 'ST_EN') ? ['Schrittmotoren verlieren beim Not-Aus ihr Haltemoment: Eine senkrechte Achse sackt ab und braucht eine Bremse.'] : [])]
   })
 }
 
@@ -386,8 +422,8 @@ function blank(t: string, ids: readonly IoId[]): string {
 /** Wunschtext ohne diese Anschlüsse: für das Nachzählen von Lasten und Schalteingängen am Wortlaut */
 export const withoutIo = (text: string): string => { const t = text.toLowerCase(); return blank(t, IO_IDS.filter(id => new RegExp(KEYS[id]).test(t))) }
 /** Netze am Controller, an denen ein gebauter Anschluss zu erkennen ist */
-export const IO_NET: Record<IoId, RegExp> = { ana_in: /^AIN\d+$/, ntc_in: /^NTC\d+$/, fan4: /^FAN\d+_PWM$/, encoder: /^ENC\d+_A$/, stepper: /^STEP\d+$/, estop: /^ESTOP_OK$/ }
-export interface IoWish { extras: IoId[]; counts: Partial<Record<IoId, number>>; known: string[]; anaRange?: AnaRange; stepperType?: StepperType; stepperCurrent?: number; /** Text ohne die gefundenen Anschlüsse (gleich lang), damit sie nicht noch einmal als Last, Eingang oder Taster zählen */ rest: string }
+export const IO_NET: Record<IoId, RegExp> = { ana_in: /^AIN\d+$/, ntc_in: /^NTC\d+$/, fan4: /^FAN\d+_PWM$/, encoder: /^ENC\d+_A$/, stepper: /^STEP\d+$/, estop: /^ESTOP_MCU$/ }
+export interface IoWish { extras: IoId[]; counts: Partial<Record<IoId, number>>; known: string[]; anaRange?: AnaRange; stepperType?: StepperType; stepperCurrent?: number; ntcR?: NtcR; /** Text ohne die gefundenen Anschlüsse (gleich lang), damit sie nicht noch einmal als Last, Eingang oder Taster zählen */ rest: string }
 /** Liest die Anschlüsse aus dem klein geschriebenen Wunsch. present = Vorkommen ohne Verneinung */
 export function readIo(t: string, present: (t: string, re: string) => boolean): IoWish {
   const out: IoWish = { extras: [], counts: {}, known: [], rest: t }
@@ -398,6 +434,12 @@ export function readIo(t: string, present: (t: string, re: string) => boolean): 
     if (n > 0 && id !== 'estop') { out.counts[id] = Math.min(n, IO_MAX[id]); out.known.push('counts.' + id) }
   }
   if (out.extras.includes('ana_in')) { const v = /(?<![\d.,])0\s*-\s*(5|10)\s*-?\s*v/.exec(t); if (v) { out.anaRange = Number(v[1]) as AnaRange; out.known.push('anaRange') } }
+  if (out.extras.includes('ntc_in')) {
+    const m = /(?:ntcs?|thermistor\w*|heißleiter\w*)[^.;\d]{0,14}(100?)[\s-]*k|(?<![\d.,])(100?)[\s-]*k\s*(?:Ω|ohm)?[\s-]*(?:ntc|thermistor|heißleiter)/.exec(t.toLowerCase())
+    if (m) { out.ntcR = Number(m[1] ?? m[2]) * 1000 as NtcR; out.known.push('ntcR') }
+    // 3D-Drucker und Heizbetten haben üblicherweise 100 kΩ: angenommen und als Annahme genannt
+    else if (/3-?d-?druck|heizbett|druckbett|hot-?end|extruder/.test(t)) out.ntcR = 100000
+  }
   if (out.extras.includes('stepper')) {
     if (/tmc\s?-?22\d\d/.test(t)) out.stepperType = 'TMC2209'; else if (/a4988/.test(t)) out.stepperType = 'A4988'; else if (/drv8825/.test(t)) out.stepperType = 'DRV8825'
     if (out.stepperType) out.known.push('stepperType')
