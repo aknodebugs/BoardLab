@@ -24,7 +24,8 @@ export interface OpenedFile { name: string; path?: string; bytes: Uint8Array; pr
 export type SaveResult = boolean | { copy: true } | { reload: OpenedFile }
 interface Api {
   openBoard(): Promise<OpenedFile | null>
-  saveFile(name: string, content: string, isDataUrl?: boolean): Promise<boolean>
+  /** Name der geschriebenen Datei, false = abgebrochen */
+  saveFile(name: string, content: string, isDataUrl?: boolean): Promise<string | false>
   savePdf?(name: string, html: string): Promise<boolean>
   saveKicad?(name: string, pcb: string, project: string): Promise<{ name: string; project: boolean } | null>
   readDropped?(path: string): Promise<OpenedFile | null>
@@ -251,7 +252,9 @@ export async function readBoardPath(path: string): Promise<OpenedFile | null> {
   return f && board !== undefined ? { ...f, board } : f
 }
 
-export async function saveFile(name: string, content: string, isDataUrl = false) {
+export const saveFile = async (name: string, content: string, isDataUrl = false): Promise<boolean> => !!await saveNamed(name, content, isDataUrl)
+/** Wie saveFile, gibt aber den Namen zurück, unter dem gespeichert wurde (im Dialog lässt er sich ändern); false = abgebrochen */
+export async function saveNamed(name: string, content: string, isDataUrl = false): Promise<string | false> {
   if (api) return api.saveFile(name, content, isDataUrl)
   const a = document.createElement('a')
   // Zeichenmarke am Anfang nur für Tabellen (Excel erkennt daran die Umlaute) – KiCad läse eine Datei damit nicht
@@ -261,7 +264,7 @@ export async function saveFile(name: string, content: string, isDataUrl = false)
   a.download = name; a.click()
   // sonst bleibt jede gespeicherte Datei bis zum Schließen der Seite im Arbeitsspeicher; der Download braucht die Adresse noch kurz
   if (url) setTimeout(() => URL.revokeObjectURL(url), 60000)
-  return true
+  return name
 }
 /** KiCad-Platine und Projektdatei mit gleichem Namen speichern (im Browser zwei Downloads); null = abgebrochen.
  *  project: Die Projektdatei ist mit gespeichert – nur dann kennt KiCad die Entwurfsregeln. */

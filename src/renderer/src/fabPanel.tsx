@@ -101,7 +101,7 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
   const offPack = off ?? (built!.blockers.length ? 'Der Export ist gesperrt' : built!.ok ? undefined : 'Mindestens eine Datei passt nicht zur Platine')
   const blockers = useMemo(() => exportBlockers(board), [board]), broken = useMemo(() => brokenParts(board).length > 0, [board]), n = built ? countChecks(built.contents) : null
 
-  const put = async (name: string, data: Uint8Array) => { try { const ok = await saveBytes(name, data); if (ok) setNote(`Gespeichert: ${name}`); return ok } catch (e) { setErr('Speichern fehlgeschlagen: ' + errText(e)); return false } }
+  const put = async (name: string, data: Uint8Array) => { try { const ok = await saveBytes(name, data); if (ok) setNote(`Gespeichert: ${ok}`); return ok } catch (e) { setErr('Speichern fehlgeschlagen: ' + errText(e)); return false } }
   const saveOne = (names: string[]) => {
     const [name, ...rest] = names; if (!name || off) return
     ask({ op: 'file', name }, 'file', async r => { if (await put(r.name, r.data)) saveOne(rest) })
@@ -109,10 +109,10 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
   const view = (name: string, label: string) => { setPrev({ name, label }); ask({ op: 'preview', name }, 'preview', r => setPrev(p => p?.name === r.name ? { ...p, view: r.view } : p), t => setPrev(p => p && { ...p, error: t })) }
   const keepBundle = async (b: Bundle) => {
     setClash(null)
-    if (!await put(b.name, b.zip)) return
+    const saved = await put(b.name, b.zip); if (!saved) return
     // erst nach dem Speichern merken, und auf dem heutigen Stand der Platine
     const c = now.current; c?.onChange?.({ ...c.board, release: b.state, titleBlock: { ...c.board.titleBlock, rev: b.state.rev || undefined } }, { view: true })
-    setNote(`Gespeichert: ${b.name} mit ${b.files.length} Dateien. ${b.diff.length ? `Gegenüber dem vorigen Bündel: ${b.diff.length} ${b.diff.length === 1 ? 'Unterschied' : 'Unterschiede'} (steht in Aenderungen.txt).` : ''}`)
+    setNote(`Gespeichert: ${saved} mit ${b.files.length} Dateien. ${b.diff.length ? `Gegenüber dem vorigen Bündel: ${b.diff.length} ${b.diff.length === 1 ? 'Unterschied' : 'Unterschiede'} (steht in Aenderungen.txt).` : ''}`)
   }
   const bundle = (r = rev) => {
     if (offPack || !r.trim()) return
