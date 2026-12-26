@@ -17,6 +17,7 @@ import { VT_DEFAULT, type SimElem, type SimNetlist } from '../sim/netlist'
 import { startup } from '../sim/studies'
 import { capKind, collector, deratingChecks, fetChannel, fetNets, fieldAmps, isFet, limitCtx, limitFindings, prefix, railLoad, ratedVolts, show, type DeratingProfile, type LimitCheck, type LimitCtx } from './derating'
 import { polarityFet, reverseLoads, switchedNets } from './feeds'
+import { feedCurrents, shortFeeds } from './feedCurrent'
 import { clampCheck } from './clamp'
 import { diodeEnds } from './diodes'
 import { isConnector, pinRating } from './mate'
@@ -99,7 +100,7 @@ export function powerEntries(c: LimitCtx, root = galvanicGroups(c), regs = regLi
   return out
 }
 interface Reg { f: Footprint; g: RegulatorNets }
-const regList = (c: LimitCtx): Reg[] => c.parts.filter(c.isIC).flatMap(f => { const g = regulatorNets(c.board, f, c.gnd, c.roles(f)); return g?.out ? [{ f, g }] : [] })
+export const regList = (c: LimitCtx): Reg[] => c.parts.filter(c.isIC).flatMap(f => { const g = regulatorNets(c.board, f, c.gnd, c.roles(f)); return g?.out ? [{ f, g }] : [] })
 
 // ---------------------------------------------------------------- Einschaltvorgang
 /** Annahmen je Einspeisung: Hin- und Rückleitung zusammen. Zwei Adern nebeneinander haben etwa 0,7 µH je Meter (µ0/π · ln(Abstand/Radius)). */
@@ -243,6 +244,17 @@ export function powerChecks(board: Board, o: { volts?: Map<number, NetVoltage>; 
     if (!worst) add(e.f, { ...H, value: top, missing: 'Spannungsfestigkeit der Bauteile am Eingang nicht bekannt', inputs: as, detail: `${how}.` })
     else add(e.f, { ...H, value: worst.u, limit: worst.lim, share: 1, state: worst.u > worst.lim ? 'warn' : worst.hi > worst.lim ? 'unknown' : 'ok', missing: worst.u <= worst.lim && worst.hi > worst.lim ? 'Spitze liegt je nach Keramiktyp und Leitung nahe an der Grenze' : undefined, inputs: as, refs: [e.f.ref, worst.ref], detail: `${how}. Durch den Kapazitätsverlust der Keramik sind an der schwächsten Stelle bis ${show(worst.hi, 'V')} möglich; erlaubt sind dort ${show(worst.lim, 'V')} (${worst.who}).${blind ? ` ${blind} ${blind === 1 ? 'Bauteil' : 'Bauteile'} am Eingang ohne bekannte Spannungsgrenze.` : ''}`, todo: 'Elko mit einigen 100 mΩ ESR parallel zu den Keramikkondensatoren, TVS-Diode am Eingang oder Bauteile mit höherer Nennspannung.' })
   }
+
+  // ---------- Strom der Zuleitung ----------
+  const feed = feedCurrents(c), FEED = { rule: 'feed-current', what: 'Strom der Zuleitung', unit: 'A', source: 'Knotenregel: Durch die Zuleitung fließt die Summe der Lasten dahinter; gerechnet mit allen Lasten gleichzeitig' }
+  const short = shortFeeds(c, feed).sort((a, b) => b.amps - a.amps)
+  if (short.length) {
+    // ein Befund für den ganzen Weg: Klemme, Sicherung und Verpolschutz tragen denselben Strom
+    const x = short[0], parts = [...new Set(short.flatMap(s => c.on(s.net).map(q => q.f)).filter(f => isConnector(f) || /^(F|FU)$/.test(prefix(f)) || isFet(c, f) && polarityFet(c, f, fetNets(c, f).d ?? -1) !== undefined))], f = parts[0] ?? c.on(x.net)[0].f
+    add(f, { ...FEED, refs: [f.ref, ...parts.slice(1).map(p => p.ref)], value: x.amps, limit: x.stated, state: 'warn', title: `${c.name(x.net)}: ${show(x.stated, 'A')} eingetragen, die Lasten dahinter ziehen zusammen ${show(x.amps, 'A')}`,
+      detail: `${x.from.slice(0, 6).join(', ')} ${x.from.length === 1 ? 'hängt' : 'hängen'} an ${short.map(s => c.name(s.net)).join(', ')}. Klemme, Sicherung, Verpolschutz und Bahnen davor sind mit dem kleineren Strom geprüft.`, todo: `Mindestens ${show(x.amps, 'A')} an ${short.map(s => c.name(s.net)).join(', ')} eintragen (set_net_rules, current) und neu prüfen. Laufen nie alle Lasten gleichzeitig, den Punkt mit Begründung freigeben.` })
+  } else { const good = [...feed.need.values()].filter(x => c.amps(x.net) !== undefined).sort((a, b) => b.amps - a.amps)[0], f = good && c.on(good.net)[0]?.f; if (f) add(f, { ...FEED, value: good.amps, limit: c.amps(good.net), state: 'ok', detail: `${c.name(good.net)}: ${show(c.amps(good.net)!, 'A')} eingetragen, nötig ${show(good.amps, 'A')}.` }) }
+  for (const x of feed.open) { const f = c.parts.find(p => p.ref === x.ref); if (f) add(f, { ...FEED, value: c.amps(x.net), missing: x.why }) }
 
   // ---------- Sicherungen ----------
   const mains = mainsOf(board).hot

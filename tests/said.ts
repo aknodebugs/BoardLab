@@ -23,6 +23,7 @@ const SAY: Record<string, (string | null)[]> = {
   'drohne.funk': ['Drohne, gesteuert mit dem Handy', 'Drohne mit RC-Fernsteuerung'],
   'drohne.akkustand': ['Drohne, Akkuspannung messen', 'Drohne ohne Akkumessung'],
   'rfid.aktion': ['RFID-Leser als Türöffner', 'RFID-Leser, soll nur melden'],
+  'rfid.belegung': ['RFID-Leser, blaues Standardmodul', 'RFID-Leser von Joy-IT'],
   'rfid.lage': ['RFID, Leser abgesetzt am Kabel', 'RFID, Antenne direkt über der Platine'],
   'audio.quelle': ['Lautsprecher mit Bluetooth', 'Lautsprecher als Webradio', 'Lautsprecher mit Klinke'],
   'audio.leistung': ['Lautsprecher mit 3 W', 'Lautsprecher mit 20 W'],

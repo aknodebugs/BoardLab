@@ -13,7 +13,7 @@ import { currentSenseBlock, rfidBlock, senseFor, SENSE_MAX_A } from './sense'
 import { BUCK_HV, BUCK_VMAX, buckHvBlock, revpolBlock, revpolDesign, type RevDesign } from './entry'
 import { escPlugBlock, escPullBlock } from './esc'
 import { dcdcOf, icLoss } from '../thermal/losses'
-import { batFetFor, BAT_FETS, BAT_MAX_A, batFuseFor, batteryFuseBlock, batteryGuardBlock, batteryPlugBlock, batteryWatchBlock, bme280Block, brushedBlock, buckBoostBlock, BUCKBOOST_A, chargerBlock, DRV8871, driverTemp, GUARD_A, imuBlock, JST_PH_MAX, ledStripBlock, UVLO, motorDriver, motorRunAmps, motorHvBlock, uvloOn, oledBlock, PIXEL_MA, qwiicBlock, sdBlock } from './modules'
+import { batFetFor, BAT_FETS, BAT_MAX_A, batFuseFor, batteryFuseBlock, batteryGuardBlock, batteryPlugBlock, batteryWatchBlock, bme280Block, brushedBlock, buckBoostBlock, BUCKBOOST_A, CHARGE_A, CHARGE_AH, CHARGE_H, chargeHours, chargerBlock, DRV8871, driverTemp, GUARD_A, imuBlock, JST_PH_MAX, ledStripBlock, UVLO, motorDriver, motorRunAmps, motorHvBlock, uvloOn, oledBlock, PIXEL_MA, qwiicBlock, sdBlock } from './modules'
 import { usbSerial33 } from './usbSerial'
 import { supplyTree, type SupplyTree } from './supply'
 import { ipc2221Width } from '../checks'
@@ -21,7 +21,7 @@ import { groupChoices, signalGroups, unitProblems, type PinUse } from './pinUnit
 import { availableControllers, controllerById, type Controller, type PinCap } from './controllers'
 import { buttonWords } from './labels'
 import { FLY_OVER } from './powerStage'
-import { busProtectBlock, buttonBlock, inputBlock, inputFeedBlock, pickDivider, pickFuse, pickPtc, pickTvs, preampBlock, preampGain, protectBlock, PTC_MARGIN, ptcMax, pwrledBlock, signalBlock, signalSensitivity, smaBlock, surgeVolts, tvsBlock, vsenseBlock } from './extras'
+import { busProtectBlock, buttonBlock, inputBlock, inputFeedBlock, pickDivider, pickFuse, pickPtc, pickTvs, preampBlock, preampGain, protectBlock, ptcMargin, ptcMax, pwrledBlock, signalBlock, signalSensitivity, smaBlock, surgeVolts, tvsBlock, vsenseBlock } from './extras'
 
 export interface PlannedBlock { block: CircuitBlock; rename: Record<string, string>; why: string }
 export interface Decision { topic: string; choice: string; why: string; alternatives: string[]; risks: string[] }
@@ -385,6 +385,8 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   if (source === 'battery' || f.has('lipo')) {
     const vbus = source === 'dc' ? (vMax <= LIMITS.mcp73831Max ? 'VIN' : '') : 'VBUS'
     if (vbus) {
+      const ah = Math.max(0, ...[...req.summary.matchAll(/(\d+(?:[.,]\d+)?)\s*(m)?ah(?![a-zäöü])/gi)].map(m => parseFloat(m[1].replace(',', '.')) * (m[2] ? 1e-3 : 1)))
+      if (ah > CHARGE_AH) warnings.push(`Akku mit ${de(ah, 1)} Ah: Mit ${de(CHARGE_A, 2)} A dauert das Laden rund ${de(chargeHours(ah), 0)} h, die Zeitgrenze des Ladereglers greift schon nach ${de(CHARGE_H)} bis 11,3 h. Er bricht dann mit Fehler ab; einmal ab- und anstecken setzt das Laden fort. Zellen bis ${de(CHARGE_AH)} Ah werden in einem Zug voll.`)
       add(chargerBlock(), 'Lädt die Li-Ion-Zelle mit 0,5 A und versorgt dabei die Schaltung aus dem Eingang', vbus === 'VBUS' ? {} : { VBUS: vbus })
       // Platzhalter: Verpolschutz und Zellenschutz stehen erst nach der Strombilanz fest (unten ersetzt)
       add(batteryGuardBlock(0.5), 'Zwischen Zelle und Schaltung')
@@ -650,7 +652,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     decisions.push({ topic: 'Speicherkarte', choice: 'Halter für microSD-Karten (Molex 104031-0811) an SPI, Pull-ups 10 kΩ', why: `SPI braucht vier Pins und läuft am ${MC || 'Controller'} auf beliebigen freien Pins${moduleMcu ? ' (über PIO oder in Software)' : ''}.`, alternatives: ['4-Bit-SDIO für höhere Datenrate (nur mit festen Pins)'], risks: ['Karten ziehen beim Schreiben bis 0,2 A (Richtwert).', 'Ohne Kartenerkennung: Die Firmware merkt erst beim Zugriff, ob eine Karte steckt.'] })
   }
   if (x.has('rfid')) {
-    add(rfidBlock(), 'Anschluss für das Lesemodul')
+    add(rfidBlock(req.rfidPins), 'Anschluss für das Lesemodul')
     signals.push({ signal: 'RFID_NSS', why: 'SPI: Auswahl des Lesemoduls', need: 'out' }, { signal: 'RFID_SCK', why: 'SPI: Takt', need: 'out' }, { signal: 'RFID_MOSI', why: 'SPI: Daten zum Lesemodul', need: 'out' }, { signal: 'RFID_MISO', why: 'SPI: Daten vom Lesemodul', need: 'in' }, { signal: 'RFID_RST', why: 'setzt das Lesemodul zurück (Low)', need: 'out' })
     decisions.push({ topic: 'RFID/NFC', choice: 'Stiftleiste 8-polig für ein Lesemodul mit MFRC522 (RC522) an SPI, 3,3 V', why: 'Das fertige Modul bringt Antenne und Abgleich mit; es sitzt abgesetzt an einer Stelle ohne Metall. Es liest 13,56-MHz-Karten nach ISO 14443 A.', alternatives: ['PN532-Modul am I²C-Stecker, wenn auch NFC mit dem Handy gebraucht wird', 'Leser-IC mit eigener Leiterplattenantenne – braucht Abgleich am Muster, nicht im Baukasten'], risks: ['Die Reihenfolge der Stifte ist je nach Modul verschieden: nach Aufdruck verdrahten.', 'Die Kennung einer einfachen Karte lässt sich kopieren – für eine Haustür allein kein sicherer Schlüssel.'] })
   }
@@ -1167,9 +1169,9 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     const old = v === 5 ? 'AP63205' : 'AP63200', dec = decisions.find(d => d.topic === `${de(v)}-V-Versorgung`)
     const why = surge > BUCK_VMAX ? `Beim Stoß klemmt die TVS erst bei ${de(surge)} V – der kleinere ${old} verträgt nur ${BUCK_VMAX} V.` : a > LIMITS.buckA ? `${de(a, 2)} A an ${net}: Der kleinere ${old} liefert nur ${de(LIMITS.buckA)} A.` : ''
     // Der kleine Regler reicht elektrisch, wird aber warm: vor dem Bau sagen, nicht erst in der Belastungsprobe
-    const hot = why ? 0 : buckTemp(inMax, v, a)
+    const hot = why ? 0 : buckTemp(inMax, v, a, req.ambient)
     if (hot >= BUCK_WARM) {
-      const text = `${old}: ${de(a, 2)} A dauernd aus ${de(inMax)} V erwärmen den Baustein bei 40 °C Umgebung auf rund ${hot} °C (Grenze 125 °C, Rechnung ± 30 K), im geschlossenen Gehäuse mehr. Abhilfe: größere Platine mit durchgehender Massefläche unter dem Regler, 4 Lagen, weniger Dauerstrom oder Luft. Am Muster messen.`
+      const text = `${old}: ${de(a, 2)} A dauernd aus ${de(inMax)} V erwärmen den Baustein bei ${req.ambient ?? 40} °C Umgebung auf rund ${hot} °C (Grenze 125 °C, Rechnung ± 30 K), im geschlossenen Gehäuse mehr. Abhilfe: größere Platine mit durchgehender Massefläche unter dem Regler, 4 Lagen, weniger Dauerstrom oder Luft. Am Muster messen.`
       warnings.push(text); dec?.risks.push(text)
     }
     if (!why) continue
@@ -1192,8 +1194,8 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   if (pi >= 0) {
     // Passt keine PTC (1,25 × Strom über der größten 1812-Stufe), bleibt sie weg statt zu klein eingesetzt zu werden:
     // Sie löste sonst schon im Normalbetrieb aus. Die TVS bleibt; die Klemme geht dann direkt auf VIN_RAW.
-    const iTot = currents[IN], tvs = pickTvs(vMax), ptc = pickPtc(vMax, iTot), tvsType = tvs?.type ?? 'SMAJ36CA'
-    blocks[pi] = { ...blocks[pi], block: protectBlock(vMax, iTot), why: ptc ? blocks[pi].why : 'TVS-Diode direkt hinter der Klemme; für eine PTC ist der Eingangsstrom zu groß (Schmelzsicherung im Halter vorsehen)' }
+    const iTot = currents[IN], tvs = pickTvs(vMax), amb = req.ambient, margin = ptcMargin(amb), ptc = pickPtc(vMax, iTot, amb), tvsType = tvs?.type ?? 'SMAJ36CA'
+    blocks[pi] = { ...blocks[pi], block: protectBlock(vMax, iTot, amb), why: ptc ? blocks[pi].why : 'TVS-Diode direkt hinter der Klemme; für eine PTC ist der Eingangsstrom zu groß (Schmelzsicherung im Halter vorsehen)' }
     currents.VIN_RAW = iTot
     if (ptc) currents.VIN_EXT = iTot
     else {
@@ -1204,17 +1206,17 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     const fuse = pickFuse(iTot)
     const fuseText = `eine Schmelzsicherung im Halter in die Zuleitung setzen${fuse ? ` (z. B. ${de(fuse, 2)} A träge, 5 × 20 mm)` : ''}`
     // Warnung, keine Sperre: Die Schaltung funktioniert, die Sicherung kommt von außen
-    if (!ptc) warnings.push(`Eingangsschutz ohne PTC: ${de(iTot, 2)} A Eingangsstrom bräuchten mindestens ${de(iTot * PTC_MARGIN, 2)} A Haltestrom, PTC-Sicherungen im 1812-Gehäuse gibt es für ${de(vMax)} V bis ${de(ptcMax(vMax))} A – die PTC ist weggelassen, ${fuseText}.`)
+    if (!ptc) warnings.push(`Eingangsschutz ohne PTC: ${de(iTot, 2)} A Eingangsstrom bräuchten mindestens ${de(iTot * margin, 2)} A Haltestrom, PTC-Sicherungen im 1812-Gehäuse gibt es für ${de(vMax)} V bis ${de(ptcMax(vMax))} A – die PTC ist weggelassen, ${fuseText}.`)
     const tvsWhy = `Die TVS (${de(tvs?.vrwm ?? 36)} V Sperrspannung, knapp über den ${de(vMax)} V Höchstspannung) fängt Spitzen beim Stecken und Schalten. Bidirektional, damit sie bei Verpolung nicht leitet – das übernimmt der MOSFET.`
     const tvsRisk = `Die TVS klemmt beim vollen Spitzenstrom erst bei rund ${de(tvs?.vc ?? 36 * 1.62, 0)} V – sie schützt vor kurzen Spitzen, nicht vor dauerhafter Überspannung.`
     decisions.push(ptc ? {
       topic: 'Eingangsschutz', choice: `PTC-Sicherung ${de(ptc.hold, 2)} A (1812, ≥ ${ptc.volts} V) und bidirektionale TVS ${tvsType} zwischen Klemme und Verpolschutz`,
-      why: `Die Sicherung begrenzt den Strom bei Kurzschluss hinter der Klemme und setzt sich danach selbst zurück; ausgelegt auf ${de(PTC_MARGIN, 2)} × ${de(iTot, 2)} A Eingangsstrom. ${tvsWhy}`,
+      why: `Die Sicherung begrenzt den Strom bei Kurzschluss hinter der Klemme und setzt sich danach selbst zurück; ausgelegt auf ${de(margin, 2)} × ${de(iTot, 2)} A Eingangsstrom${amb && amb > 40 ? `, weil sie bei ${amb} °C Umgebung weniger Strom hält` : ''}. ${tvsWhy}`,
       alternatives: ['Schmelzsicherung im Halter (5 × 20 mm) bei höheren Strömen oder wenn ein Auslösen auffallen soll', 'SMBJ/SMCJ (600–1500 W) im Fahrzeug, wo Load-Dump-Impulse auftreten'],
       risks: [tvsRisk, `Vorgesehen ist die PTC ${ptc.type} (${ptc.lcsc}); bei 60 °C hält sie nur noch rund 70 % ihres Nennstroms (Richtwert).`]
     } : {
       topic: 'Eingangsschutz', choice: `Bidirektionale TVS ${tvsType} an der Klemme, ohne PTC-Sicherung – Schmelzsicherung im Halter nötig`,
-      why: `Eine PTC bräuchte bei ${de(iTot, 2)} A Eingangsstrom mindestens ${de(iTot * PTC_MARGIN, 2)} A Haltestrom (${de(PTC_MARGIN, 2)}-fach, warm lösen PTCs früher aus); im 1812-Gehäuse gibt es für ${de(vMax)} V höchstens ${de(ptcMax(vMax))} A. Eine kleinere löste schon im Normalbetrieb aus – deshalb bleibt sie weg, und die Klemme geht direkt auf den Verpolschutz. ${tvsWhy}`,
+      why: `Eine PTC bräuchte bei ${de(iTot, 2)} A Eingangsstrom mindestens ${de(iTot * margin, 2)} A Haltestrom (${de(margin, 2)}-fach, warm lösen PTCs früher aus); im 1812-Gehäuse gibt es für ${de(vMax)} V höchstens ${de(ptcMax(vMax))} A. Eine kleinere löste schon im Normalbetrieb aus – deshalb bleibt sie weg, und die Klemme geht direkt auf den Verpolschutz. ${tvsWhy}`,
       alternatives: ['Schmelzsicherung im Halter (5 × 20 mm) auf der Platine zwischen Klemme und Verpolschutz', 'Kfz-Flachsicherung im fliegenden Halter in der Zuleitung', 'SMBJ/SMCJ (600–1500 W) im Fahrzeug, wo Load-Dump-Impulse auftreten'],
       risks: [`Keine Sicherung auf der Platine: ${fuseText} – sonst verbrennt bei einem Kurzschluss oder einer durchlegierten TVS die Leitung.`, tvsRisk]
     })

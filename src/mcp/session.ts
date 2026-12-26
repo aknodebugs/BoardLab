@@ -1363,7 +1363,7 @@ export class Session {
     return { block: blk.title, parts: r.refs, nets: r.nets, notes: blk.notes, next: 'Mit sync_to_board auf die Platine übernehmen.' }
   }
   /** Alle offenen Verbindungen verlegen – wie „Alle verlegen" in der App. */
-  routeAll(a: { nets?: string[]; passes?: number }, work?: number) {
+  routeAll(a: { nets?: string[]; passes?: number }, work?: number, quick?: boolean) {
     // alles neu: von selbst gesetzte Prüfpunkte und Passermarken stünden sonst Paaren im Weg, sie kommen danach neu
     if (!a.nets && !this.need().tracks.length && hasFinish(this.need())) this.board = { ...stripFinish(this.need()), refinish: true }
     const b = this.need()
@@ -1375,7 +1375,7 @@ export class Session {
     const before = checkLayout(b).airwires.length
     const t0 = Date.now()
     const r = routeAll(b, {
-      ...this.routing(b), nets: ids, passes: a.passes ?? 3, work, budget: this.routeBudget(t0), shouldStop: () => this.stopRouting(t0),
+      ...this.routing(b), nets: ids, passes: a.passes ?? 3, work, budget: this.routeBudget(t0), shouldStop: () => this.stopRouting(t0), quick,
       onProgress: p => this.step?.(`Durchgang ${p.pass} von ${p.passes}, ${p.step}${p.open >= 0 ? `, noch ${p.open} offen` : ''}`),
       onBoard: x => this.onBoard?.(x)
     })
@@ -1874,13 +1874,17 @@ export class Session {
       // eine begonnene Variante darf fertig werden: Die Zeit ist nur Notbremse, sonst hinge das Ergebnis an der Rechnerlast (Grenze ist die
       // Arbeit des Verlegers). Was der Schluss braucht (tail), bleibt übrig: Claude bricht einen zu langen Aufruf ganz ab.
       let slowest = 0
-      const within = (nets?: string[]) => { this.deadline = Math.min(end ? end - tail : Infinity, Date.now() + FINISH_MS); try { return this.routeAll({ nets }, ONE_WORK) } finally { this.deadline = end } }
+      // more: Es folgt noch eine Anordnung. Hat der Aufruf eine Frist und lässt der erste Durchgang etwas offen, ist gleich die nächste dran:
+      // Weitere Durchgänge derselben kosten oft mehr als die ganze nächste. Die beste bekommt am Schluss, was an Zeit übrig ist
+      const within = (more = false) => {
+        this.deadline = Math.min(end ? end - tail : Infinity, Date.now() + FINISH_MS)
+        try { return this.routeAll({}, ONE_WORK, more && !!end) } finally { this.deadline = end }
+      }
       const best = routeBest(list, l => {
         const t3 = Date.now(), p = this.takePlace(l as Candidate, sized)
         planes()
-        let r = within(), w = this.routeWork
-        // fast fertig: das wenige Offene gleich noch einmal für sich, sonst fiele eine gute Anordnung wegen einer Verbindung durch
-        if (r.open_after && r.open_after <= 3 && !this.cancelled?.() && this.rest() > tail + 2500) { const b1 = this.need(), r2 = within(); w += this.routeWork; if (r2.open_after < r.open_after) r = r2; else this.board = b1 }
+        // bleibt etwas offen, kommt erst die nächste Anordnung dran: Sie ist meist schneller fertig als ein zweiter Anlauf hier (der folgt unten)
+        const r = within(l !== list[list.length - 1]), w = this.routeWork
         // Eine Anordnung mit Sperre (offen, Regelfehler, Strompfad, Vias) gewinnt nur, wenn keine ohne auskommt
         const t = { board: this.need(), open: r.open_after, hard: blockedBy(this.need()).hard, work: w, quality: layoutQuality(this.need()).score ?? 0, info: { p, r } }
         slowest = Math.max(slowest, Date.now() - t3)
@@ -1888,6 +1892,12 @@ export class Session {
       }, { most: 3, work: TRY_WORK, extra: TRY_WORK, onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() || this.rest() < tail + slowest })!
       if (this.cancelled?.()) throw new Cancelled()
       this.board = best.board; placed = best.info.p; routed = best.info.r
+      // unter Zeitdruck lief jede Anordnung nur einmal durch: Die beste bekommt den vollen Lauf von vorn
+      if (best.open && end && this.rest() > tail + slowest) {
+        const p = this.takePlace(best.layout as Candidate, sized); planes()
+        const r = within()
+        if (r.open_after < best.open) { routed = r; placed = p; best.open = r.open_after; best.board = this.need() } else this.board = best.board
+      }
       // was offen blieb, noch einmal für sich; schlechter darf es nicht werden
       if (best.open && this.rest() > tail + 2500) { const r = within(); if (r.open_after < best.open) routed = r; else this.board = best.board }
       // USB-Buchsen: Zwischen die Kontakte passt die 10-K-Breite ab gut 2 A nicht. Bleibt nur deshalb etwas offen, gilt für diese Netze die Breite für 20 K

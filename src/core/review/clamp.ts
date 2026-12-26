@@ -4,6 +4,8 @@ import type { Footprint } from '../model'
 import { capKind, diodeLimits, fetChannel, fetNets, isFet, prefix, ratedVolts, show, tvsLimits, type LimitCheck, type LimitCtx } from './derating'
 import { isBidir } from './diodes'
 import { polarityFet } from './feeds'
+import { STEPPERS } from '../design/io'
+import { stepperOf } from './plugRules'
 import { padRoles, regulatorNets } from './voltages'
 
 interface Weak { f: Footprint; stress: number; lim: number; why: string }
@@ -25,6 +27,8 @@ export function clampCheck(c: LimitCtx, nets: number[], tvs: Footprint[], v: num
       const u = ratedVolts(f)?.v, k = capKind(c, f); if (u && c.far(f, n).some(c.gnd)) put(f, vc, u * (k === 'keramik' || k === 'folie' ? 2.5 : 1.15), k === 'keramik' || k === 'folie' ? 'kurzzeitig 2,5-fache Nennspannung (Prüfspannung nach IEC 60384-22)' : 'kurzzeitig 1,15-fache Nennspannung (IEC 60384-4)')
     } else if (/^(D|CR)$/.test(p)) {
       const m = c.far(f, n)[0]; if (both && m && at.has(m)) put(f, vc + (v ?? 0), diodeLimits(c, f)?.vr, 'Sperrspannung bei negativem Stoß')
+    } else if (stepperOf(f)) {
+      if (/^VMOT$/.test(c.roles(f).get(pad.num) ?? '')) put(f, vc, STEPPERS[stepperOf(f)!].vAbs, 'höchste Motorspannung des Moduls')
     } else if (c.isIC(f)) {
       const g = regulatorNets(c.board, f, c.gnd, c.roles(f)); if (g && g.inp !== n) continue
       if (g || /^(P?VIN|V?IN|VCC|VDD|VS|VM|V\+|VBB|VSUP|VBAT)\d?$/.test(padRoles(c.board, f).get(pad.num) ?? '')) put(f, vc, g ? data?.vinMax : data?.vPeak ?? data?.vccMax ?? data?.vinMax, data?.vPeak && !g ? 'kurzzeitig zulässig (Absolute Maximum Ratings)' : 'höchste Eingangsspannung')

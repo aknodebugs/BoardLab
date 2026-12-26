@@ -27,6 +27,15 @@ const gap = (b: Board, p: Vec2, net = 1) => Math.min(...b.zones.filter(z => z.ne
 })))
 const inCu = (b: Board, p: Vec2, net = 1) => gap(b, p, net) === 0
 
+console.log('Trennstrecke über alle Lagen')
+{
+  // Relaiskontakt als Fläche oben, Masse unten: Die Masse weicht auch der Fläche der anderen Lage aus, ohne die Klasse nicht
+  const own = fp('U1', [pad('1', 5, 5, 1, { type: 'thru', drill: { d: 0.8 }, layers: ['F.Cu', 'B.Cu'] })]), k = fp('K1', [pad('1', 25, 15, 2)]), rules = runDrc(base({})).rules
+  const make = (allLayers: boolean) => refillZones(base({ footprints: [own, k], pours: [pour(1, { layer: 'B.Cu', priority: 0 }), pour(2, { outline: box(20, 10, 30, 20), priority: 6 })], rules: { ...rules, classes: [...(rules.classes ?? []), { name: 'Kontakt', nets: ['A'], clearance: 1.5, allLayers }] } as Board['rules'] })).board
+  const far = make(true), near = make(false)
+  ok(gap(far, { x: 20, y: 15 }) >= 1.49 && !runDrc(far).violations.some(v => /Trennstrecke/.test(v.text)), `Masse unten hält ${gap(far, { x: 20, y: 15 }).toFixed(2)} mm zur Kontaktfläche oben`)
+  ok(gap(near, { x: 20, y: 15 }) === 0, 'ohne Trennstrecke liegt die Masse durchgehend darunter')
+}
 console.log('Füllen: Abstände und Stege')
 {
   const gnd = pad('1', 10, 15, 1), own = fp('U1', [gnd])

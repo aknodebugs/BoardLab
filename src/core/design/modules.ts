@@ -93,30 +93,37 @@ export function batteryGuardBlock(amps: number): CircuitBlock {
 /**
  * Laderegler mit Lastpfad BQ24074 (TI SLUS810N, 10/2021, Tab. 7-1 und 7-2, Kap. 10.2): Solange USB steckt, versorgt der Eingang die Schaltung
  * (OUT 4,4 V) und lädt mit dem Rest; ohne USB liegt die Zelle an OUT. EN1 High, EN2 Low = höchstens 500 mA vom USB-Anschluss.
- * ISET: 890 AΩ / 1,8 kΩ = 0,49 A. ITERM offen = Abschluss bei 10 %, TMR offen = Zeitgrenze an. TS mit 10 kΩ an Masse: keine Temperaturüberwachung.
+ * ISET: 890 AΩ / 1,8 kΩ = 0,49 A. ITERM offen = Abschluss bei 10 %, TMR mit 68 kΩ: Ladezeitgrenze
+ * 10 · 48 s/kΩ · 68 kΩ = 9 h, je nach Exemplar 6,8 bis 11,3 h (Tab. „Electrical Characteristics", KTMR 36/48/60 s/kΩ, erlaubt sind 18 bis 72 kΩ). Offen wären es nur 4 bis 6 h:
+ * Eine Zelle mit 2500 mAh braucht bei 0,49 A rund 6 h, der Baustein bräche mit Fehler ab. TS mit 10 kΩ an Masse: keine Temperaturüberwachung.
  */
 export const CHARGE_A = 0.49
+/** Kürzeste Zeitgrenze (h) mit 68 kΩ an TMR und die größte Zelle (Ah), die bis dahin voll ist: Kapazität / Ladestrom, dazu 20 % für die Phase mit fester Spannung (Richtwert) */
+export const CHARGE_H = 10 * 36 * 68 / 3600
+export const CHARGE_AH = Math.floor(CHARGE_H * CHARGE_A / 1.2 * 10) / 10
+export const chargeHours = (ah: number): number => ah / CHARGE_A * 1.2
 export function chargerBlock(): CircuitBlock {
   return {
     id: 'lipo', title: 'Li-Ion-Laderegler mit Lastpfad (BQ24074, 500 mA)', descr: 'Lädt eine Li-Ion-/LiPo-Zelle aus 5 V und versorgt die Schaltung gleichzeitig aus dem Eingang; ohne Eingang übernimmt die Zelle.',
     parts: [
       { key: 'U', symbol: 'Battery_Management:BQ24074RGT', value: 'BQ24074RGT', footprint: 'Package_DFN_QFN:VQFN-16-1EP_3x3mm_P0.5mm_EP1.6x1.6mm_ThermalVias', lcsc: 'C54313', at: [0, 0], board: [0, 0, 0] },
-      c10u('C1', [-16, -4], [2.4, -4.2, 0]), c10u('C2', [16, -4], [3.4, 0, 270]), c10u('C3', [20, -4], [-4.6, -0.6, 90]),
+      c10u('C1', [-16, -4], [3, -4.2, 0]), c10u('C2', [16, -4], [3.4, 0, 270]), c10u('C3', [20, -4], [-4.6, -0.6, 90]),
       res('R1', '1k8', 'C4177', [-16, 8], [-1.6, -4.2, 0]), res('R2', '3k', 'C4211', [-12, 10], [3.6, 3, 0]), res('R3', '10k', 'C25804', [-20, 8], [-4.6, -3, 0]),
-      res('R4', '1k', 'C21190', [16, 6], [-0.4, 4.4, 180]),
+      res('R4', '1k', 'C21190', [16, 6], [-0.4, 4.4, 180]), res('R5', '68k', 'C23231', [-24, 10], [0.4, -6.1, 0]),
       { key: 'D', symbol: 'Device:LED', value: 'rot', footprint: 'LED_SMD:LED_0603_1608Metric', lcsc: 'C2286', at: [22, 8], rot: 90, board: [2.9, 4.6, 180] }
     ],
     nets: [
       { name: 'VBUS', kind: 'power', pins: ['U.IN', 'C1.1', 'U.EN1', 'D.A'], descr: 'Eingang 5 V' },
       { name: 'VBAT', kind: 'power', pins: ['U.BAT', 'C3.1'], descr: 'Zelle' },
       { name: 'VSYS_BAT', kind: 'power', pins: ['U.OUT', 'C2.1'], descr: 'Versorgung der Schaltung: 4,4 V am USB, sonst Zellspannung' },
-      { name: 'GND', kind: 'power', pins: ['U.VSS', 'U.EN2', 'U.~{CE}', 'C1.2', 'C2.2', 'C3.2', 'R1.2', 'R2.2', 'R3.2'] },
-      { name: 'ISET', kind: 'local', pins: ['U.ISET', 'R1.1'] }, { name: 'ILIM', kind: 'local', pins: ['U.ILIM', 'R2.1'] }, { name: 'TS', kind: 'local', pins: ['U.TS', 'R3.1'] },
+      { name: 'GND', kind: 'power', pins: ['U.VSS', 'U.EN2', 'U.~{CE}', 'C1.2', 'C2.2', 'C3.2', 'R1.2', 'R2.2', 'R3.2', 'R5.2'] },
+      { name: 'TMR', kind: 'local', pins: ['U.TMR', 'R5.1'] }, { name: 'ISET', kind: 'local', pins: ['U.ISET', 'R1.1'] }, { name: 'ILIM', kind: 'local', pins: ['U.ILIM', 'R2.1'] }, { name: 'TS', kind: 'local', pins: ['U.TS', 'R3.1'] },
       { name: 'CHG', kind: 'local', pins: ['U.~{CHG}', 'R4.1'] }, { name: 'CHG_LED', kind: 'local', pins: ['R4.2', 'D.K'] }
     ],
-    nc: ['U.TMR', 'U.ITERM', 'U.~{PGOOD}'],
+    nc: ['U.ITERM', 'U.~{PGOOD}'],
     notes: [
       'Ladestrom = 890 AΩ / R1: 1,8 kΩ ergeben 0,49 A. Nur Zellen ab 500 mAh anschließen (höchstens 1 C) oder R1 vergrößern.',
+      `Zeitgrenze über R5 (68 kΩ): 6,8 bis 11,3 h. Zellen bis ${String(CHARGE_AH).replace('.', ',')} Ah sind vorher voll; bei größeren bricht der Baustein das Laden ab (rote LED blinkt) und setzt nach neuem Anstecken fort.`,
       'Aus dem USB-Anschluss höchstens 0,5 A für Laden und Schaltung zusammen; darüber hilft die Zelle mit.',
       'Verlust beim Laden bis (5 V − 3 V) × 0,49 A = 1 W, bei 44,5 K/W rund 45 K; bei 125 °C regelt der Baustein den Ladestrom zurück. Wärmepad mit Vias an Masse.',
       'Keine Temperaturüberwachung der Zelle (TS mit festem Widerstand): nicht unter 0 °C laden.'

@@ -44,8 +44,14 @@ export function readAt(words: readonly PadWord[], t: TextItem): PadWord | undefi
   }
   return best
 }
+/** So sehen die Wörter an Klemmen und Steckern aus (pinText in finish.ts) */
+const LABEL = /^(?:AUS\d+[+-]|M\d+[AB+-]|E\d+|E\+|\+\d+(?:,\d+)?V|\d+(?:,\d+)?-\d+(?:,\d+)?V|GND|COM|NO|NC|CAN[HL]|VIN|VMOT|BAT[+-]|DATA\d*|PWM|TACHO|ANA\d+|NTC\d+|MOT\d+ [AB][12]|NOT-AUS)$/
 /** Selbst gesetzte Aufdrucke, die an einem fremden Anschluss stehen */
 export function misread(b: Board, word: (net: number) => string): string[] {
   const words = padWords(b, word), known = new Set(words.map(w => w.word))
-  return b.texts.filter(t => t.auto && known.has(t.text)).flatMap(t => { const w = readAt(words, t); return w && w.word !== t.text ? [`„${t.text}" steht an ${w.ref}.${w.num} (${w.word || 'nicht verbunden'})`] : [] })
+  // auch ein Wort, das nach einer Netzänderung an keinem Anschluss mehr stimmt
+  // Neben den Stiften eines Steckmoduls steht dessen eigene Beschriftung (EN, GND, VMOT)
+  const modules = b.footprints.filter(f => /^Module:|Pololu/i.test(f.lib + (f.props.FootprintId ?? ''))).flatMap(f => f.pads), far = (p: Vec2, t: TextItem) => Math.hypot(p.x - t.at.x, p.y - t.at.y)
+  const atModule = (t: TextItem) => { const m = Math.min(Infinity, ...modules.map(p => far(p.at, t))); return m < 6 && m < Math.min(Infinity, ...words.flatMap(w => w.pts.map(p => far(p, t)))) + 1 }
+  return b.texts.filter(t => t.auto && (known.has(t.text) || LABEL.test(t.text)) && !atModule(t)).flatMap(t => { const w = readAt(words, t); return w && w.word !== t.text ? [`„${t.text}" steht an ${w.ref}.${w.num} (${w.word || 'nicht verbunden'})`] : [] })
 }

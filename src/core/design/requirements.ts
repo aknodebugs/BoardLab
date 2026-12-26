@@ -45,6 +45,10 @@ export interface Requirements {
   /** wie viele; input = Optokoppler-Eingänge, button = Taster (nur mit den Ergänzungen „inputs" bzw. „button") */
   counts: { led: number; load: number; motor: number; input?: number; button?: number; /** LEDs an allen adressierbaren Streifen zusammen */ pixel?: number; /** Datenausgänge für adressierbare Streifen, fehlt = einer */ strip?: number } & Partial<Record<Exclude<IoId, 'estop'>, number>>
   loadCurrent?: number               // A je Lastausgang
+  /** Stiftfolge des RC522-Lesemoduls: IRQ an Stift 5 (verbreitete Module) oder an Stift 1 (Joy-IT) */
+  rfidPins?: 'irq5' | 'irq1'
+  /** höchste Umgebungstemperatur (°C) aus der Antwort zum Einsatzort; fehlt = 40 */
+  ambient?: number
   /** gewünschter Strom je Lastausgang, den kein Baustein schafft und der mit Zustimmung gesenkt wurde (A) */
   loadCurrentWish?: number
   /** Wo der Lastschalter sitzt: low = schaltet Minus (Lasten gemeinsam an Plus), high = schaltet Plus (Lasten an gemeinsamer Masse). Ohne Angabe: low. */
@@ -688,13 +692,14 @@ export function parseRequirements(text: string): { req: Requirements; known: str
 
   // Name: der Anfang bis zum ersten „mit/with/für" oder Satzzeichen – kurz genug für einen Dateinamen
   // „Baue mir eine kleine Drohne" heißt „kleine Drohne", nicht „Baue mir eine kleine"
-  const wanted = typed.replace(/^\s*(?:bitte\s+)?(?:(?:bau|mach|erstell|entwirf|entwickl|design)\w*|ich\s+(?:brauche|möchte|will|hätte\s+gern\w*))\s+(?:(?:mir|uns)\s+)?(?:bitte\s+)?(?:mal\s+)?(?:(?:eine?n?|den|die|das)\s+)?(?=\S)/i, '').replace(/^[a-zäöü]/, c => c.toUpperCase())
+  // Gruß und „ich hab im Keller eine …" gehören nicht in den Namen
+  const wanted = typed.replace(/^\s*(?:moin|hallo|hi|hey|servus|guten\s+\p{L}+)(?:\s+(?:zusammen|claude|leute))?\s*[,.!:–-]\s*/iu, '').replace(/^\s*für\s+[^:,.]{2,30}:\s*(?=\p{L})/iu, '').replace(/^\s*ich\s+hab\w*\s+(?:(?:im|am|beim|in\s+\S+|auf\s+\S+)\s+\S+\s+)?(?:eine?n?|nen?)\s+(?=\p{Lu})/iu, '').replace(/^\s*brauche\s+/i, 'Ich brauche ').replace(/^\s*(?:bitte\s+)?(?:(?:bau|mach|erstell|entwirf|entwickl|design)\w*|ich\s+(?:brauche|möchte|will|hätte\s+gern\w*))\s+(?:(?:mir|uns)\s+)?(?:bitte\s+)?(?:mal\s+)?(?:(?:eine?n?|den|die|das)\s+)?(?=\S)/i, '').replace(/^[a-zäöü]/, c => c.toUpperCase())
   // „Platine für eine kleine Drohne" heißt „Kleine Drohne": Der erste Teil sagt nichts über das Gerät
   const forIt = /^(?:(?:kleine|einfache)\s+)?(?:platine|leiterplatte|board|pcb|schaltung|elektronik)\s+(?:für|for)\s+(?:(?:eine?n?|den|die|das|meine?n?|unsere?n?|an?|the|my)\s+)?(?=\p{L})/iu
   const plainName = (wanted || typed).replace(forIt, '').replace(/^\p{Ll}/u, c => c.toUpperCase())
   const words = plainName.split(/[,.;:!?]|\s(?:mit|with|für|for|und|and)\s/i)[0].trim().split(/\s+/)
   const cut = words.findIndex((w, i) => i > 0 && /^\d/.test(w))   // „Motorsteuerung 2 DC-Motoren" → „Motorsteuerung"
-  const head = words.slice(0, Math.min(4, cut > 0 ? cut : 4)).join(' ').replace(/\s+(?:an|am|auf|in|im|bei|über|per|via|zur?|zum|von|vom|bis|at|on)$/i, '')
+  const head = words.slice(0, Math.min(4, cut > 0 ? cut : 4)).join(' ').replace(/(?:\s+(?:an|am|auf|aus|in|im|bei|über|per|via|zur?|zum|von|vom|bis|fürs?|die|der|das|at|on))+$/i, '')
   // „Eine Steuerung für mein Garagentor": „Steuerung" allein sagt auf dem Bestückungsdruck nichts
   const goal = /^(?:steuerung|platine|board|schaltung|gerät|regelung|modul|leiterplatte)$/i.test(head) ? /\sfür\s+(?:(?:meine?[nmrs]?|die|das|den|der|eine?[nmrs]?|unsere?[nmrs]?)\s+)?([A-ZÄÖÜ][a-zäöüß-]{2,})/.exec(wanted)?.[1] : undefined
   // „Platine für 10 Meter WS2812 LED Streifen", „eine Platine mit Akku und Motor": Das Gerät steht erst hinter „für" oder „mit"
@@ -1558,7 +1563,8 @@ export function checkRequirements(req: Requirements): RequirementIssue[] {
   if (source === 'dc' && req.rails.includes(3.3) && vMax > 0 && vMax < 3.4) block(`Eingang ${de(vMin)}–${de(vMax)} V: Das reicht nicht für 3,3 V auf der Platine – einen Aufwärtswandler gibt es im Baukasten nicht.`)
   // Lasten mit anderer Spannung als der Eingang: Die Lastklemmen führen die Eingangsspannung
   const ul = req.loadVoltage
-  if (f.has('load') && ul !== undefined && source !== 'battery' && ul < vMin * 0.9) note(`Lasten für ${de(ul)} V an ${de(vMin)}–${de(vMax)} V Eingang: Das Plus an den Lastklemmen ist die Eingangsspannung – für ${de(ul)}-V-Lasten zu viel. Entweder Lasten für die Eingangsspannung nehmen oder ihr Plus aus einem eigenen ${de(ul)}-V-Netzteil holen (Masse gemeinsam) und an der Platine nur das geschaltete Minus anschließen.`)
+  if (req.relayAmps !== undefined) { /* potentialfreie Kontakte auf der Platine: Die Last bringt ihre eigene Versorgung mit */ }
+  else if (f.has('load') && ul !== undefined && source !== 'battery' && ul < vMin * 0.9) note(`Lasten für ${de(ul)} V an ${de(vMin)}–${de(vMax)} V Eingang: Das Plus an den Lastklemmen ist die Eingangsspannung – für ${de(ul)}-V-Lasten zu viel. Entweder Lasten für die Eingangsspannung nehmen oder ihr Plus aus einem eigenen ${de(ul)}-V-Netzteil holen (Masse gemeinsam) und an der Platine nur das geschaltete Minus anschließen.`)
   else if (f.has('load') && ul !== undefined && source !== 'battery' && ul > vMax * 1.1) note(`Lasten für ${de(ul)} V an ${de(vMin)}–${de(vMax)} V Eingang: Die Lastklemmen führen nur die Eingangsspannung, und einen Aufwärtswandler gibt es im Baukasten nicht. Ein eigenes ${de(ul)}-V-Netzteil für die Lasten geht nicht einfach dazu: Die Freilaufdiode würde die höhere Spannung in den Eingang leiten. Besser die ganze Platine mit ${de(ul)} V versorgen.`)
   else if (f.has('load') && ul !== undefined && source === 'dc' && vMax > vMin * 1.5) note(`Lasten für ${de(ul)} V an ${de(vMin)}–${de(vMax)} V Eingang: Die Lastklemmen führen die Eingangsspannung ungeregelt – die Lasten müssen den ganzen Bereich vertragen.`)
   // Gezählte Dinge, mit denen der Entwurf nichts anfangen kann („4 Weichen"): sagen, statt sie still wegzulassen
@@ -1760,6 +1766,8 @@ export function coerceRequirements(raw: unknown, fallback: Requirements, opt: { 
   }
   if (lc !== undefined && lc > 0) out.loadCurrent = r2(clamp(lc, 0.01, 100)); else if (fb.loadCurrent !== undefined) out.loadCurrent = fb.loadCurrent
   if (fb.loadVoltage !== undefined) out.loadVoltage = fb.loadVoltage
+  if (o.rfidPins === 'irq1' || o.rfidPins === undefined && fb.rfidPins === 'irq1') out.rfidPins = 'irq1'
+  const amb = asNum(o.ambient) ?? fb.ambient; if (amb !== undefined) out.ambient = clamp(amb, 0, 85)
   const ra = asNum(o.relayAmps) ?? fb.relayAmps
   if (ra !== undefined && ra > 0) out.relayAmps = r2(clamp(ra, 0.01, 50))
   if (o.motorDrive === 'single' || (o.motorDrive === undefined && fb.motorDrive)) out.motorDrive = 'single'
@@ -1944,7 +1952,7 @@ export function coverage(req: Requirements, blockIds: string[], dropped: string[
   // DS18B20 (1-Wire) und DHT11/22 haben kein I²C – am I²C-Stecker laufen sie nicht
   const wire = /\bds18[bs]20\b|\bdht\s?\d\d\b|\b1-?wire\b/i.exec(req.summary)
   if (sw.bus && wire) gaps.add(`${wire[0].toUpperCase()} (braucht eine eigene Datenleitung mit Pull-up, die fehlt im Baukasten; am I²C-Stecker läuft er nicht)`)
-  else if (sw.bus && (has('ana_in') && /analog|bodenfeucht|0\s*-\s*(?:5|10)\s*v/i.test(req.summary) || has('ntc_in'))) { /* eigener Eingang, oben gezählt */ }
+  else if (sw.bus && (has('ana_in') && (!climateProbe(req.summary) || /analog|bodenfeucht|0\s*-\s*(?:5|10)\s*v/i.test(req.summary)) || has('ntc_in'))) { /* eigener Eingang, oben gezählt */ }
   else if (sw.bus && (has('env') || has('imu'))) { /* sitzt auf der Platine, oben gezählt */ }
   // Ein Stecker ist kein Sensor: Als umgesetzt zählt er nur, wenn der Auftrag selbst einen Anschluss verlangt
   else if (sw.bus) { if (viaI2c && plugAsked(req.summary)) sens.add(`Sensor über den I²C-Stecker ${ext}`); else if (viaI2c && (req.sensorPlug || !climateProbe(req.summary))) assumed.push(PLUG_ONLY); else if (viaI2c) gaps.add('Sensor auf der Platine (geplant ist nur der I²C-Anschluss; für Temperatur, Feuchte und Luftdruck gibt es den BME280)'); else gaps.add('Sensor (kein passender Anschluss eingeplant – Messfühler gehen nur über den I²C-Stecker)') }

@@ -44,7 +44,13 @@ export const PAIR_SHARE = { good: 0.55, bad: 0.05 }
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v))
 export const pairRun = (x: Pick<PairInfo, 'p' | 'lenP' | 'lenN' | 'coupled' | 'given'>): number => {
   const share = clamp01((x.coupled - PAIR_SHARE.bad) / (PAIR_SHARE.good - PAIR_SHARE.bad)); if (!isUsb2Pair(x.p)) return share
-  return Math.max(share, clamp01((PAIR_LOOSE.bad - uncoupled(x)) / (PAIR_LOOSE.bad - PAIR_LOOSE.good)))
+  // Kurz ist nicht dasselbe wie gut geführt: Läuft fast nichts nebeneinander, bleibt höchstens die halbe Note. Bis 5 mm ist für ein Paar kein Platz
+  return Math.min(uncoupled(x) > 5 ? 0.5 + 0.5 * share : 1, Math.max(share, clamp01((PAIR_LOOSE.bad - uncoupled(x)) / (PAIR_LOOSE.bad - PAIR_LOOSE.good))))
+}
+/** Befund in Worten: wie viel nebeneinander liegt und ob das bei dieser Länge etwas ausmacht */
+const runText = (p: PairInfo) => {
+  const len = Math.max(p.lenP, p.lenN), share = Math.round(100 * p.coupled)
+  return isUsb2Pair(p.p) && uncoupled(p) < PAIR_LOOSE.bad / 2 ? `läuft nicht als Paar, nur ${share} % nebeneinander; mit ${de(len, 0)} mm so kurz, dass es bei USB 2.0 kaum stört` : `${de(uncoupled(p), 0)} von ${de(len, 0)} mm nicht nebeneinander`
 }
 const uncoupled = (x: Pick<PairInfo, 'lenP' | 'lenN' | 'coupled' | 'given'>) => Math.max(0, Math.max(x.lenP, x.lenN) * (1 - x.coupled) - (x.given ?? 0))
 /** Unter dieser Breite gilt eine Versorgungsbahn als dünn (mm, Richtwert) */
@@ -233,7 +239,7 @@ export function routeMetrics(board: Board): RouteMetrics {
     underPower: metric('Fremde Bahnen unter Reglern und Schaltern', 'mm', underPower, { max: 0.5 }, sig.length, byValue(powerAt)),
     bundle: metric('Gebündelte Bahnlänge', '%', pct(bundle, L), { min: 25 }, sig.length),
     pairCoupling: metric('Paare: Anteil nebeneinander', '', median(fastPairs.map(p => p.coupled)), { min: 0.6 }, fastPairs.length, [...fastPairs].sort((a, b) => a.coupled - b.coupled).filter(p => p.coupled < 0.6).map(p => pSpot(p, p.coupled, `nur ${Math.round(100 * p.coupled)} % der Länge nebeneinander`))),
-    pairRun: metric('Paare: Führung nebeneinander', '', median(fastPairs.map(pairRun)), { min: 0.7 }, fastPairs.length, [...fastPairs].sort((a, b) => pairRun(a) - pairRun(b)).filter(p => pairRun(p) < 0.7).map(p => pSpot(p, r2(pairRun(p)), `${de(uncoupled(p), 0)} von ${de(Math.max(p.lenP, p.lenN), 0)} mm nicht nebeneinander`))),
+    pairRun: metric('Paare: Führung nebeneinander', '', median(fastPairs.map(pairRun)), { min: 0.7 }, fastPairs.length, [...fastPairs].sort((a, b) => pairRun(a) - pairRun(b)).filter(p => pairRun(p) < 0.7).map(p => pSpot(p, r2(pairRun(p)), runText(p)))),
     pairVias: metric('Paare: Unterschied der Via-Zahl', '', Math.max(0, ...fastPairs.map(p => Math.abs(p.viasP - p.viasN))), { max: 0 }, fastPairs.length, byValue(fastPairs.filter(p => p.viasP !== p.viasN).map(p => pSpot(p, Math.abs(p.viasP - p.viasN), `${p.viasP} gegen ${p.viasN} Vias`)))),
     pairSkew: metric('Paare: Längenunterschied', 'mm', Math.max(0, ...fastPairs.map(p => p.skew)), { max: 1.25 }, fastPairs.length, byValue(fastPairs.filter(p => p.skew > 1.25).map(p => pSpot(p, p.skew, `${de(p.skew)} mm Längenunterschied`)))),
     railOhm: metric('Versorgung: schlechtester Weg', 'mΩ', rs[0]?.ohm ?? 0, { max: 70 }, rs.length, rs.filter(r => r.ohm > 30).map(r => ({ at: r.at, refs: [...new Set([r.from.split('.')[0], r.to.split('.')[0]])], net: r.net, value: r.ohm, text: `${r.net} ${r.from} → ${r.to}: ${de(r.ohm, 0)} mΩ, schmalste Stelle ${de(r.narrow, 2)} mm` }))),

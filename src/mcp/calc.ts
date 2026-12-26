@@ -13,6 +13,8 @@ import { TRUST_LABEL } from '../core/calc/basis'
 import { parseOhms } from '../core/export/passiveValues'
 import { fabOf, rulesOf } from '../core/rules'
 import { setNetCurrent } from '../core/current/ampacity'
+import { limitCtx } from '../core/review/derating'
+import { feedCurrents, shortFeeds } from '../core/review/feedCurrent'
 import { viaPlatingOf } from '../core/rules'
 
 const r = (v: number, d = 3) => +v.toFixed(d)
@@ -193,6 +195,16 @@ export function setNetCurrentTool(board: Board, a: SetNetCurrentArgs): { board: 
   if (!old) throw new Error(`Am Netz ${name} ist kein Strom eingetragen.`)
   const next = setNetCurrent(rules, old, undefined)
   return { board: { ...board, rules: next }, out: { net_current: next.netCurrent ?? {}, changes: [`Netz ${old}: Strom ${rules.netCurrent![old].toLocaleString('de-DE')} A entfernt`] } }
+}
+
+/**
+ * Zuleitungen, die nach einer Stromangabe zu klein eingetragen sind: Durch Klemme, Sicherung und Verpolschutz fließt die Summe der Lasten dahinter.
+ * keep = Netze, deren Strom der Aufrufer gerade selbst genannt hat; sie bleiben, die Entwurfsprüfung meldet den Unterschied.
+ */
+export function feedsToRaise(board: Board, keep: string[] = []): { net: string; amps: number; was: number; from: string[] }[] {
+  const plain = (n: string) => n.replace(/^\//, '').toLowerCase(), own = new Set(keep.map(plain))
+  const c = limitCtx(board), full = feedCurrents(c, true).need
+  return shortFeeds(c).map(x => ({ net: board.nets[x.net], amps: Math.ceil(Math.max(x.amps, full.get(x.net)?.amps ?? 0) * 20 - 1e-6) / 20, was: x.stated, from: x.from })).filter(x => !own.has(plain(x.net))).sort((a, b) => b.amps - a.amps)
 }
 
 export interface SetDiffPairArgs { name: string; p?: string; n?: string; gap?: number; width?: number; skew?: number; remove?: boolean }

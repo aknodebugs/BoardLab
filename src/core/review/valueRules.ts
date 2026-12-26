@@ -84,7 +84,8 @@ const DECAP_MIN = 1e-8
  *  wirkt er für schnelle Stromspitzen wie nicht vorhanden. Feiner bewertet das die Layoutnote */
 const DECAP_FAR = 10
 const DECAP_SRC = 'Datenblätter der Bausteine: 100 nF dicht an jedem Versorgungspin (z. B. TI SN65HVD230, SLOS346O, „Power Supply Recommendations", nachgelesen 2026-12-26); 10 mm als Grenze sind ein Richtwert'
-const READY = /PICO|DEV-?KIT|NODE-?MCU|XIAO|FEATHER|ARDUINO|\bNANO\b|BLUE-?PILL|WEMOS|LOLIN|TEENSY|M5STAMP|BREAKOUT|POLOLU/i
+/** Fertigmodule mit eigenem Regler und eigener Abblockung */
+export const READY_MODULE = /PICO|DEV-?KIT|NODE-?MCU|XIAO|FEATHER|ARDUINO|\bNANO\b|BLUE-?PILL|WEMOS|LOLIN|TEENSY|M5STAMP|BREAKOUT|POLOLU/i
 /** Schwächer als dieser Anteil der größten Ausgangsleistung schwankt der Drosselstrom so wenig, dass die Regelung kein Signal mehr hat (Richtwert) */
 const RIPPLE_MIN = 0.01
 
@@ -256,7 +257,7 @@ export function valueRules(x: ValueCtx): void {
   // ---------------------------------------------------------------- Abblockkondensatoren nah am Baustein
   for (const f of chips) {
     // Steckmodule und Entwicklungsplatinen bringen ihre Kondensatoren mit; ein Funkmodul zum Auflöten verlangt sie auf der Platine
-    if (READY.test(`${f.value} ${f.lib.split(':').pop()}`) || c.pk(f).kind === 'module' && f.pads.filter(p => p.type === 'thru').length * 2 > f.pads.length) continue
+    if (READY_MODULE.test(`${f.value} ${f.lib.split(':').pop()}`) || c.pk(f).kind === 'module' && f.pads.filter(p => p.type === 'thru').length * 2 > f.pads.length) continue
     if (isEsd(f) || c.nets(f).length < 3 || regs.some(r => r.f === f) || !c.nets(f).some(c.gnd) || /OPTO|(PC|EL|LTV-?)8\d7|TL431|ULN2/i.test(c.text(f))) continue
     for (const n of c.nets(f)) {
       const pads = f.pads.filter(p => p.net === n && SUP.test(role(f, p))); if (!pads.length || rail(n) === undefined) continue

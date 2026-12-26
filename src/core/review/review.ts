@@ -26,6 +26,7 @@ import { wiringRules } from './wiring'
 import { chipReview } from './chipReview'
 import { VALUE_INFO, valueRules } from './valueRules'
 import { GATE_INFO, gateRules } from './gateRules'
+import { PLUG_INFO, plugRules } from './plugRules'
 import { PIN_INFO, pinRules } from './pinRules'
 export { REVIEW_BLIND, REVIEW_BLIND_TITLE, type BlindSpot } from './blind'
 
@@ -495,6 +496,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
   const wx = { limits: lc, add, open, isEsd: (f: Footprint) => ESD_RE.test(`${text(f)} ${mpnOf(f.props)}`) }
   guard('Werte und Typen', () => valueRules(wx))
   guard('Schaltstufen und Verpolschutz', () => gateRules(wx))
+  guard('Steckmodule, Lüfter, Servos und Fühler', () => plugRules(wx))
   guard('Pinfunktionen und Betriebsart', () => pinRules(wx))
   // Richtung aller übrigen Dioden und LEDs, auch nach Bibliotheksregel und Bestückungsdruck
   guard('Richtung der Dioden', () => {
@@ -568,7 +570,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
 
 /** Je Regel: was verglichen wird und mit welcher Grenze; die Quelle steht am Befund */
 export const RULE_INFO: Record<string, [checked: string, limit: string]> = {
-  ...VALUE_INFO, ...GATE_INFO, ...PIN_INFO,
+  ...VALUE_INFO, ...GATE_INFO, ...PLUG_INFO, ...PIN_INFO,
   'usbc-cc': ['Abschluss der beiden CC-Pins jeder USB-C-Buchse', 'Rd 5,1 kΩ ± 10 % je Pin nach GND, als Quelle Rp nach Tabelle, oder ein Controller'],
   'i2c-pullup': ['Widerstände von SDA und SCL zur Versorgung', 'mindestens (VDD − 0,4 V) / 3 mA; Hinweis ab 20 kΩ'],
   'led-resistor': ['Strombegrenzung der LEDs', 'Vorwiderstand vorhanden, höchstens 25 mA'],

@@ -17,7 +17,7 @@ import { fixTypos, type Requirements } from './requirements'
 /** Relais gibt es im Plan nur, wenn ein Baustein eins mitbringt. Sonst steht der Kontakt schon vor dem Bau als offen da und ist keine Überraschung. */
 export const relayPlanned = (blocks: readonly { block: { parts: readonly { key: string; symbol: string }[] } }[]): number => blocks.reduce((n, b) => n + b.block.parts.filter(p => /^Relay:/i.test(p.symbol)).length, 0)
 
-export type WantKey = 'load' | 'motor' | 'esc' | 'input' | 'button' | 'led' | 'can' | 'rs485' | 'i2c' | 'usbserial' | 'mcu' | 'rail' | 'vin' | 'loadAmps' | 'motorAmps' | 'railAmps' | 'high' | 'charger' | 'pixel' | 'env' | 'imu' | 'oled' | 'sd' | 'relay' | 'safeoff' | 'hbridge' | 'cellguard' | 'progheader' | 'term' | 'vsense' | 'protect' | 'signal' | 'busprotect' | 'radio' | 'usbin' | 'size' | 'isense' | 'rfid' | 'io' | 'named' | 'missing' | 'weaker' | 'risk'
+export type WantKey = 'ambient' | 'load' | 'motor' | 'esc' | 'input' | 'button' | 'led' | 'can' | 'rs485' | 'i2c' | 'usbserial' | 'mcu' | 'rail' | 'vin' | 'loadAmps' | 'motorAmps' | 'railAmps' | 'high' | 'charger' | 'pixel' | 'env' | 'imu' | 'oled' | 'sd' | 'relay' | 'safeoff' | 'hbridge' | 'cellguard' | 'progheader' | 'term' | 'vsense' | 'protect' | 'signal' | 'busprotect' | 'radio' | 'usbin' | 'size' | 'isense' | 'rfid' | 'io' | 'named' | 'missing' | 'weaker' | 'risk'
 /** Prüfbare Forderung: n = mindestens so viele, v = Wert (V oder A), rail = Schiene in V; quote = Stelle im Wunsch, wenn sie der Wortlaut verlangt */
 export interface Want { key: WantKey; n?: number; v?: number; rail?: number; id?: string; quote?: string }
 export interface Deviation { key: WantKey | 'blind'; text: string; /** genau diese Forderung: Eine Freigabe trifft keine zweite derselben Art */ id: string; /** wie weit daneben (größer = schlimmer) */ marks?: Marks }
@@ -210,6 +210,7 @@ export function wantsOf(r: Requirements, fromText: Want[] = [], fromAnswers: Wan
   if (r.power.source !== 'dc') add({ key: 'usbin' })
   if (r.board.w && r.board.h) add({ key: 'size', n: r.board.w, v: r.board.h })
   if (r.power.source === 'dc') add({ key: 'vin', v: nom })
+  if (r.ambient !== undefined) add({ key: 'ambient', v: r.ambient })
   for (const w of fromText) {
     if (w.key === 'led' && w.n === r.counts.pixel) continue
     // Regler und Motorstufen schließen sich aus; die Zahl nach Bauart (ohne Zitat) gilt nur, wo Motoren gebaut werden
@@ -245,6 +246,7 @@ export function deviations(b: Board, wants: readonly Want[]): Deviation[] {
       case 'named': no(`Genannt, aber nicht erfüllt: ${w.id}`); break   // beim Bau am Plan festgestellt; weg erst durch neuen Bau oder Freigabe
       case 'missing': no(`Es fehlt: ${w.id}`); break   // Hauptfunktion ohne Baustein (functions.ts), weg erst durch neuen Bau oder Freigabe
       case 'weaker': case 'risk': no(w.id ?? ''); break   // bewusst schwächer gewählt bzw. Gefahr aus dem Plan (hazards.ts): sperrt nicht, hält aber „bestellfertig" auf
+      case 'ambient': break   // Umgebungstemperatur der Rechnungen (review/derating.ts), keine Forderung an ein Bauteil
       case 'size': break   // das Maß vergleicht wish.ts; hier merkt es sich die Platine, damit niemand sie kleiner vorschlägt
       case 'relay': if (got.relay < (w.n ?? 1)) no(`${w.n} Relais mit potentialfreiem Kontakt gewünscht, ${got.relay} auf der Platine`, w.n! - got.relay); else if (w.v) { const weak = g.parts.filter(f => /^K\d/.test(f.ref) && (RELAYS.find(t => t.coils.some(c => c.value === f.value))?.amps ?? Infinity) < w.v!); if (weak.length) no(`Kontakte bis ${de(w.v)} A gewünscht, ${weak.map(f => f.ref).join(', ')} schafft weniger`) } break
       case 'safeoff': if (!got.safeoff) no('Ausgänge sollen beim Start aus sein, an der Steuerleitung fehlt der Widerstand nach Masse'); break

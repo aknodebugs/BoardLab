@@ -199,6 +199,8 @@ export function mainGaps(cov: Pick<FullCoverage, 'open' | 'by_hand' | 'unassigne
   for (const o of cov.open) {
     const l = label(o)
     if (/^Nicht zugeordnet/.test(o)) continue
+    // Der Nutzer hat die Frage dazu mit „ohne das bauen, von Hand ergänzen" beantwortet: bleibt als offener Punkt stehen, sperrt aber nicht
+    if (said.includes('offen') && /\((?:keinem Baustein zugeordnet|kein Baustein dafür)\)/.test(o)) continue
     if (SIDE.test(o) || NUMBER.test(l) || done.some(d => d.length > 2 && (l.toLowerCase().includes(d) || d.includes(l.toLowerCase())))) continue
     if (SAME.some(([a, g]) => a.test(l) && out.some(x => g.test(x.what)))) continue
     if (!out.some(x => x.what.toLowerCase().includes(l.toLowerCase()))) out.push({ what: /gebaut ist|geplant|bis/.test(o) ? o : l, how: cov.by_hand.find(h => o.startsWith(h.what))?.how ?? '' })
