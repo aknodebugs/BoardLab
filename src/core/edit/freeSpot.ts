@@ -123,6 +123,8 @@ export function spotChecker(board: Board, o: SpotOptions): SpotChecker {
   for (const f of board.footprints) { for (const g of f.graphics) if (g.layer === silkLayer) addShape(g.shape); for (const t of f.texts) if (t.layer === silkLayer) addText(t) }
   // Sperrbereiche auf dieser Lage
   const keep = (board.pourCutouts ?? []).filter(k => (isBanned(k, 'pad') || isBanned(k, 'track')) && k.poly.length >= 3 && (k.layer === '*' || k.layer === o.layer)).map(k => k.poly)
+  // für Bauteile gesperrt: dort zählt der ganze Hof, nicht nur das Pad
+  const noPart = (board.pourCutouts ?? []).filter(k => isBanned(k, 'part') && k.poly.length >= 3 && (k.layer === '*' || k.layer === o.layer)).map(k => k.poly)
   const outer = board.outline[0], cuts = board.outline.slice(1)
 
   const why = (p: Vec2): string => {
@@ -134,6 +136,7 @@ export function spotChecker(board: Board, o: SpotOptions): SpotChecker {
     const blockedHere = !!gl[iy * grid.nx + ix]
     if (board.outline.some(l => l.length >= 2 && distToLoop(p, l) < o.edge)) return 'Kante'
     for (const k of keep) if (distPoly(p, k) < o.r + clr) return 'Sperrbereich'
+    for (const k of noPart) if (distPoly(p, k) < o.courtyard) return 'Sperrbereich'
     for (const i of bodyB.near(p, o.courtyard)) if (distPoly(p, bodies[i].h) < o.courtyard - 0.01) return who(bodies[i].f)
     if (blockedHere) return 'Kupfer'
     for (const i of ownB.near(p, o.r + clr)) if (distPoly(p, ownPads[i]) < o.r + clr) return 'Pad'

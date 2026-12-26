@@ -352,5 +352,15 @@ console.log('Footprints aus der Bibliothek')
   }
 }
 
+console.log('Sperrbereich für Bauteile')
+{
+  // Streifen quer über die besten Plätze gesperrt: Kein vorgeschlagener Platz ragt mit seinem Hof hinein (die Regelprüfung meldete ihn sonst)
+  const net = idx('GND'), free = testPointPlan(demo, net), at = free.spots[0].at, poly = [[-3, 0.9], [3, 0.9], [3, 2.5], [-3, 2.5]].map(([x, y]) => ({ x: at.x + x, y: at.y + y }))
+  const b: Board = { ...demo, pourCutouts: [...demo.pourCutouts ?? [], { layer: '*', poly, keepout: true, bans: ['part'] }] }
+  const bad = (p: TpPlan, n: number) => runDrc(applyTestPoint(b, p, null, n)).violations.filter(v => v.kind === 'keepout' && v.refs?.includes(p.ref)).length
+  const plan = testPointPlan(b, net)
+  ok(bad(free, 0) === 1 && plan.spots.length > 0 && plan.spots.every((_, n) => !bad(plan, n)), `${plan.spots.length} Plätze, keiner ragt in den Sperrbereich; ohne Rücksicht darauf wäre es ein Fehler`)
+}
+
 console.log(failed ? `\n${failed} FEHLER` : '\nPrüfpunkte und Passermarken: alles in Ordnung')
 process.exit(failed ? 1 : 0)
