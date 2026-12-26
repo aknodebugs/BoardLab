@@ -35,7 +35,8 @@ const isTest = (f: Footprint) => f.role === 'test' || /TestPoint|MountingHole|Fi
 /** Netze und Bauteile der Platine als Graph */
 function graph(b: Board) {
   const name = (n: number) => (b.nets[n] ?? '').replace(/^\//, ''), at = new Map<number, Footprint[]>()
-  const parts = b.footprints.filter(f => !isTest(f))
+  // Nicht bestückt heißt nicht gebaut. Stecker bleiben: Sie werden oft selbst eingelötet (sound.ts fragt danach)
+  const parts = b.footprints.filter(f => !isTest(f) && !(f.dnp && !isConnector(f)))
   for (const f of parts) for (const n of new Set(f.pads.map(p => p.net))) if (n > 0) at.set(n, [...(at.get(n) ?? []), f])
   const nets = (f: Footprint) => [...new Set(f.pads.map(p => p.net).filter(n => n > 0))]
   /** Erreicht das Netz ein Bauteil, auf das goal zutrifft? Weiter geht es über alles außer Steckern, Controllern und Schutzdioden, nie über Versorgung oder Masse. */

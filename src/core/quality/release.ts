@@ -11,6 +11,7 @@ import type { ViaFlowInput } from '../current/ampacity'
 import type { OrderLevel, OrderResult } from '../export/order'
 import { designReview } from '../review/review'
 import { layoutQuality, type LayoutQuality } from './quality'
+import { soundness } from './sound'
 import { stressSummary, stressTest, type Probe, type StressResult } from './stress'
 import { LAYOUT_POOR, LAYOUT_READY, PART_READY } from './limits'
 
@@ -85,7 +86,9 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   // fehlt eine Hauptfunktion, steht das vor allem anderen: Kein Layout macht die Platine dann brauchbar
   const blockers = score.gates.filter(g => !g.ok).sort((a, b) => +(b.title === MAIN_GATE) - +(a.title === MAIN_GATE)), unchecked = score.gates.filter(g => g.ok && g.checked === false)
   // Schaltungsfehler der Entwurfsprüfung sperren auch dann, wenn die Ampel sie schon nennt – einmal aufgeführt
-  const wrong = designReview(board).filter(f => f.severity === 'error' && f.rule !== 'pinout')
+  const review = designReview(board), wrong = review.filter(f => f.severity === 'error' && f.rule !== 'pinout')
+  const sound = soundness(board, review, { matched: order.areas.some(a => a.id === 'fit' && a.state === 'pass') })
+  blockers.push(...sound.gates)
   if (wrong.length && !blockers.some(g => g.title === 'Bestellampel ohne Sperre')) blockers.push({ ok: false, title: 'Schaltung ohne Fehler', detail: wrong.slice(0, 3).map(f => withRefs(f.title, f.refs).slice(0, -1)).join(', ') })
   // Belastungsprobe: Was im normalen Betrieb nicht hält, ist vor dem Bestellen zu lösen; Fehlerfälle entscheidet der Nutzer. Eine nicht bestandene Probe hält „bestellfertig" auf, bis sie gelöst oder mit Begründung hingenommen ist
   const gone = (key: string, marks?: Marks) => isSettled(board.settled, key, marks)
@@ -104,6 +107,8 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
     ...(o.assumptions ?? []).map(a => ({ text: `Annahme bestätigen lassen: ${a}`, way: 'annahmen' as const, key: a })),
     ...[...(q.score === null ? ['Layout nicht bewertbar – zu wenig verlegt oder zu messen'] : q.score < LAYOUT_READY ? [`Layoutnote ${q.score}, nötig ${LAYOUT_READY}`] : []),
       ...low.map(p => `${p.label} zu schlecht (${p.score} von 100, mindestens ${PART_READY}): ${p.detail}`)].map(pt('bauen')),
+    ...sound.risks.map((r): OpenPoint => ({ ...r, way: 'risk' })),
+    ...sound.warnings.map(f => pt('warnung')(withRefs(f.title, f.refs))),
     ...score.reservations.map((t): OpenPoint => ({ ...pt(/accept_warning/.test(t) ? 'warnung' : 'risk')(t), ...score.reserve[t] })),
     ...(o.risks ?? []).map(t => /^Schwächer als gewünscht/.test(t) ? { text: t, way: 'wish' as const, key: t.replace(/^Schwächer als gewünscht, vom Nutzer so gewählt: /, '') } : pt('risk')(t)),
     ...broken.map(p => ({ text: `${stressLabel(p.title)}${p.fault ? ' (Fehlerfall, hinnehmen oder absichern)' : ''}: ${dot(p.how)}`, way: 'risk' as const, key: stressLabel(p.title), marks: probeMarks(p) })),

@@ -68,7 +68,7 @@ const SHORT: { re: RegExp; name: string; how: string; i?: number; src: string }[
   { re: /LM2596/i, name: 'LM2596', how: 'begrenzt den Schalterstrom, senkt die Schaltfrequenz und schaltet bei Überhitzung ab', src: gelesen('TI LM2596 (SNVS124G)', 'ICL 3,6 bis 6,9 A, zweistufige Strombegrenzung') },
   { re: /TPS54331/i, name: 'TPS54331', how: 'begrenzt den Schalterstrom, teilt die Schaltfrequenz bis 1/8 und schaltet bei 165 °C ab', src: gelesen('TI TPS54331 (SLVS839H)', 'Kap. 7.3.9 und 7.3.11') },
   { re: /TPS54360/i, name: 'TPS54360', how: 'begrenzt den Schalterstrom, teilt die Schaltfrequenz bis 1/8 und schaltet bei 176 °C ab', src: gelesen('TI TPS54360 (SLVSBB4G)', '„Frequency Foldback", „Thermal shutdown"') },
-  { re: /TPS5430/i, name: 'TPS5430', how: 'schaltet bei Überstrom ab und versucht es nach einer Pause erneut', src: gelesen('TI TPS5430', '„Overcurrent Protection": Hiccup') },
+  { re: /TPS5430(?!\d)/i, name: 'TPS5430', how: 'schaltet bei Überstrom ab und versucht es nach einer Pause erneut', src: gelesen('TI TPS5430', '„Overcurrent Protection": Hiccup') },
   { re: /AP6320[0135]/i, name: 'AP6320x', how: 'schaltet nach 2 ms Überstrom für 16 ms ab und versucht es erneut', src: gelesen('Diodes AP63200–AP63205 (DS41326)', '„Hiccup mode", „Thermal Shutdown"') },
   { re: /TLV62569/i, name: 'TLV62569', how: 'begrenzt den Schalterstrom und schaltet bei 150 °C ab', src: gelesen('TI TLV62569 (SLVSDG1C)', 'Kap. 7.3.4 und 7.3.6') }
 ]

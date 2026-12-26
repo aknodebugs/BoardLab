@@ -195,6 +195,7 @@ const SEEDS: Seed[] = [
   { mpn: 'MP2307', re: /MP2307/, cls: 'switcher', desc: 'Synchroner Abwärtswandler 3 A, SO-8', vinMax: 23, ioutMax: 3, efficiency: 0.9, tjMax: 150 },
   { mpn: 'TPS54331', re: /TPS54331/, cls: 'switcher', desc: 'Abwärtswandler 3 A', vinMax: 28, ioutMax: 3, efficiency: 0.88, tjMax: 150 },
   { mpn: 'TPS5430', re: /TPS5430(?!\d)/, cls: 'switcher', desc: 'Abwärtswandler 3 A', vinMax: 36, ioutMax: 3, efficiency: 0.88, tjMax: 150 },
+  { mpn: 'TPS54302', re: /TPS54302(?!\d)/, cls: 'switcher', desc: 'Synchroner Abwärtswandler 3 A', vinMax: 28, ioutMax: 3, efficiency: 0.88, tjMax: 125 },
   { mpn: 'LMR33630', re: /LMR3363/, cls: 'switcher', desc: 'Synchroner Abwärtswandler 3 A', vinMax: 36, ioutMax: 3, efficiency: 0.9, tjMax: 150 },
   { mpn: 'AP63203', re: /AP6320[0-5]/, cls: 'switcher', desc: 'Synchroner Abwärtswandler 2 A, SOT-23-6', vinMax: 32, ioutMax: 2, efficiency: 0.9, rthJA: 89, rthJB: 89, tjMax: 125, note: 'RθJA 89 K/W auf einseitiger Platine mit kleinsten Pads, RθJC 39 K/W (Diodes DS41326 Rev. 3-2, S. 4)' },
   { mpn: 'SY8089', re: /SY8089/, cls: 'switcher', desc: 'Synchroner Abwärtswandler 2 A, SOT-23-5', vinMax: 5.5, ioutMax: 2, efficiency: 0.9, tjMax: 150 },

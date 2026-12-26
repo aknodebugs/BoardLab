@@ -425,8 +425,9 @@ function semis(c: LimitCtx, add: ReturnType<typeof collector>) {
       const i = through(c, n), I = { rule: 'derate-current', what: 'Diodenstrom', unit: 'A', share: c.prof.semiI, source: `${lim?.from ?? 'Datenblatt nötig'}: IF; ${rule}` }
       if (i === undefined) add(f, { ...I, limit: lim?.i, missing: NO_I, inputs: askAmps(c, n) })
       else if (!lim?.i) add(f, { ...I, value: i, missing: NO_LIM })
-      // Freilaufdiode am Schalter: leitet nur in den Pausen, der eingetragene Laststrom ist die Obergrenze
-      else if (i > lim.i * c.prof.semiI && n.some(x => c.sw(x) || c.on(x).some(q => isFet(c, q.f)))) add(f, { ...I, value: i, limit: lim.i, missing: 'Freilaufdiode: Mittelwert hängt vom Tastgrad ab', detail: `Laststrom ${show(i, 'A')}, die Diode führt ihn nur bei gesperrtem Transistor.` })
+      // Freilaufdiode am Schalter: leitet nur in den Pausen, der eingetragene Laststrom ist die Obergrenze. Über dem Vierfachen reicht auch das
+      // nicht mehr: Dann wäre sie schon überlastet, wenn sie nur ein Viertel der Zeit leitet
+      else if (i > lim.i * c.prof.semiI && i <= 4 * lim.i && n.some(x => c.sw(x) || c.on(x).some(q => isFet(c, q.f)))) add(f, { ...I, value: i, limit: lim.i, missing: 'Freilaufdiode: Mittelwert hängt vom Tastgrad ab', detail: `Laststrom ${show(i, 'A')}, die Diode führt ihn nur bei gesperrtem Transistor.` })
       else add(f, { ...I, value: i, limit: lim.i, detail: `${show(i, 'A')} an beiden Netzen eingetragen, erlaubt sind ${show(lim.i, 'A')}.`, todo: 'Stärkere Diode nehmen; Verlustwärme unter „Wärme" prüfen.' })
     }
   }

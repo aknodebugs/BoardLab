@@ -1,0 +1,80 @@
+// Passt nach einer Änderung noch alles zusammen? Prüfungen, die beim Bau aus einem Wunsch von selbst erfüllt sind und erst durch
+// Änderungen an der fertigen Platine verloren gehen: Lage auf der Platine, Gleichstand mit dem Schaltplan, Bestückung, Bestellnummern,
+// nachgerechnete Reglerspannung. Teil des einen Urteils (release.ts).
+import { FB_PIN } from '../circuit/feedback'
+import { checkNumber } from '../export/partNumber'
+import { assemblyKind } from '../export/order'
+import { isGround as gndName } from '../netNames'
+import { isFiducial, isPin, type Board, type Footprint } from '../model'
+import { pointInPoly } from '../geom'
+import { padRoles, regulatorNets } from '../review/voltages'
+import { compareSchematicBoard } from '../schematic/compare'
+import type { ReviewFinding } from '../review/review'
+import { placeMetrics } from './placeMetrics'
+import type { Marks } from './settled'
+import type { ScoreGate } from '../design/score'
+
+/** So weit darf ein Kabelstecker von der Kante weg sein (mm), bevor nachgefragt wird; geschätzt: So viel Überstand hat kein Steckergehäuse */
+const EDGE_FAR = 8
+export interface Doubt { text: string; key: string; marks: Marks }
+export interface Soundness { gates: ScoreGate[]; /** entscheidet der Nutzer mit Begründung */ risks: Doubt[]; /** Warnungen der Entwurfsprüfung, die „bestellfertig" aufhalten */ warnings: ReviewFinding[] }
+
+const de = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
+const natural = (a: string, b: string) => a.localeCompare(b, 'de', { numeric: true })
+const list = (l: string[], n = 6) => l.slice(0, n).join(', ') + (l.length > n ? ` … (${l.length})` : '')
+const each = (l: string[]): Marks => Object.fromEntries(l.map(x => [x, 1]))
+const isHole = (f: Footprint) => /MountingHole/i.test(`${f.lib} ${f.props.FootprintId ?? ''}`) || f.pads.length > 0 && f.pads.every(p => p.type === 'np_thru')
+
+/** Bauteile und Löcher, die ganz neben der Platine liegen */
+export function besideBoard(b: Board): string[] {
+  const o = b.outline[0]; if (!o || o.length < 3) return []
+  const on = (p: { x: number; y: number }) => pointInPoly(p.x, p.y, o)
+  return b.footprints.filter(f => (f.pads.some(p => p.net > 0) || isHole(f)) && !on(f.at) && !f.pads.some(p => on(p.at))).map(f => f.ref || 'Loch').sort(natural)
+}
+
+/** Nicht bestückte Teile, die angeschlossen sind. Prüfpunkte, Passermarken und Löcher zählen nicht. */
+export const unfitted = (b: Board): string[] => b.footprints.filter(f => f.dnp && f.ref && !f.role && !f.noBody && !isFiducial(f) && !isHole(f) && f.pads.some(p => isPin(p) && p.net > 0)).map(f => f.ref).sort(natural)
+
+/** Echte Unterschiede zwischen Schaltplan und Platine; Prüfpunkte und Löcher kennt nur die Platine */
+export function drift(b: Board): string[] {
+  if (!b.schematic?.symbols.length || !b.footprints.length) return []
+  const r = compareSchematicBoard(b), own = new Set(b.footprints.filter(f => f.role || f.netTie || /TestPoint/i.test(f.lib) || assemblyKind(f) === 'none' && !f.dnp).map(f => f.ref)), sch = new Set(b.schematic.symbols.filter(y => y.dnp).map(y => y.ref))
+  return [
+    ...r.onlySch.filter(x => !x.note && !sch.has(x.ref)).map(x => `${x.ref} fehlt auf der Platine`),
+    ...r.onlyPcb.filter(x => !x.note && !own.has(x.ref)).map(x => `${x.ref} fehlt im Schaltplan`),
+    ...r.pins.map(p => `${p.ref} Pin ${p.num}: ${p.sch || 'offen'} im Schaltplan, ${p.pcb || 'kein Netz'} auf der Platine`)
+  ]
+}
+
+/** Schaltregler mit Rückführteiler, deren Ausgang sich nicht nachrechnen lässt */
+export function unknownOutputs(b: Board): { ref: string; text: string }[] {
+  return b.footprints.filter(f => /^(?:U|IC|VR|N)\d/i.test(f.ref) && !f.dnp).flatMap(f => {
+    const roles = padRoles(b, f), fb = f.pads.find(p => p.net > 0 && FB_PIN.test(roles.get(p.num) ?? '')); if (!fb) return []
+    const g = regulatorNets(b, f, n => gndName(b.nets[n] ?? ''), roles)
+    // ohne Drossel oder erkennbaren Ausgang ist es kein Regler (Verstärker haben auch FB- und SENSE-Pins)
+    return g && g.v === undefined && g.sw !== undefined ? [{ ref: f.ref, text: `${f.ref} (${f.value})` }] : []
+  })
+}
+
+/** Ratschläge: gut zu wissen, aber kein Grund, eine Bestellung aufzuhalten. Alle anderen Warnungen heißen „so geht es vermutlich nicht". */
+const ADVICE = new Set(['mlcc-dc-bias', 'cable-tvs', 'reverse-polarity', 'aled-cap', 'tantal-hotplug', 'schottky-leak', 'esp32-adc', 'esp32-adc2', 'pin-cap', 'supply-cap', 'i2c-address'])
+
+export function soundness(b: Board, review: readonly ReviewFinding[], o: { /** alle Nummern sind online gegen Wert und Gehäuse geprüft */ matched?: boolean } = {}): Soundness {
+  const gates: ScoreGate[] = [], risks: Doubt[] = []
+  const out = besideBoard(b)
+  if (out.length) gates.push({ ok: false, title: 'Alles liegt auf der Platine', detail: `${list(out)} ${out.length === 1 ? 'liegt' : 'liegen'} neben der Platine` })
+  const d = drift(b)
+  if (d.length) gates.push({ ok: false, title: 'Schaltplan und Platine stimmen überein', detail: `${list(d, 3)} – mit sync_to_board bzw. „Auf die Platine übernehmen" abgleichen` })
+  const none = unfitted(b)
+  if (none.length) risks.push({ key: 'Nicht bestückt', text: `Nicht bestückt, aber angeschlossen: ${list(none, 10)}. Von Hand bestücken oder bewusst weglassen?`, marks: each(none) })
+  const blind = unknownOutputs(b)
+  if (blind.length) risks.push({ key: 'Ausgangsspannung nicht nachgerechnet', text: `Ausgangsspannung nicht nachgerechnet: ${list(blind.map(x => x.text))}, Referenzspannung oder Teiler nicht bekannt. Mit dem Datenblatt nachrechnen`, marks: each(blind.map(x => x.ref)) })
+  const inner = placeMetrics(b).edge.worst.filter(x => x.value > EDGE_FAR)
+  if (inner.length) risks.push({ key: 'Kabelstecker nicht an der Kante', text: `Kabelstecker nicht an der Kante: ${list(inner.map(x => `${x.refs[0]} (${de(x.value)} mm entfernt)`))}. So gewollt?`, marks: Object.fromEntries(inner.map(x => [x.refs[0], x.value])) })
+  if (!o.matched) {
+    const nums = b.footprints.filter(f => assemblyKind(f) === 'smd').flatMap(f => checkNumber(f) ?? []), bad = nums.filter(n => n.state === 'falsch'), open = nums.filter(n => n.state === 'unbekannt')
+    if (bad.length) gates.push({ ok: false, title: 'Bestellnummern passen zum Wert', detail: list(bad.map(n => n.text), 3) })
+    if (open.length) risks.push({ key: 'Bestellnummer nicht geprüft', text: `Bestellnummer nicht geprüft: ${list(open.map(n => n.text), 8)}. Bei LCSC nachsehen, ob Wert und Gehäuse passen`, marks: each(open.map(n => n.text)) })
+  }
+  return { gates, risks, warnings: review.filter(f => f.severity === 'warn' && !ADVICE.has(f.rule)) }
+}

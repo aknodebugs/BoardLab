@@ -8,6 +8,7 @@ import type { Board, Footprint } from '../model'
 import { railVoltage } from '../parts/resolve'
 import { findSeed, pinoutFor } from '../parts/db'
 import { partValue } from '../circuit/values'
+import { FB_PIN } from '../circuit/feedback'
 import { fixedVout, regulatorOf } from '../circuit/regulator'
 import { netLeaf } from '../netNames'
 import { ZENER_RE, zenerModel } from '../sim/models'
@@ -93,7 +94,9 @@ export interface RegulatorNets { inp?: number; out?: number; topo?: 'linear' | '
  */
 export function regulatorNets(board: Board, f: Footprint, isGnd = (n: number) => railVoltage(board.nets[n]) === 0, roles = padRoles(board, f)): RegulatorNets | undefined {
   const seed = findSeed(f.value, f.props.LibRef ?? '', f.lib)
-  if (seed ? seed.cls !== 'ldo' && seed.cls !== 'switcher' : !/regulator|regler|LDO/i.test(`${f.lib} ${f.props.Description ?? ''}`)) return undefined
+  // Unbekannter Typ: Ein Rückführpin mit Drossel am Schaltknoten verrät den Schaltregler auch ohne Eintrag in der Teileliste
+  const looks = () => /regulator|regler|LDO/i.test(`${f.lib} ${f.props.Description ?? ''}`) || [...roles.values()].some(r => FB_PIN.test(r)) && [...roles.values()].some(r => SW_ROLE.test(r))
+  if (seed ? seed.cls !== 'ldo' && seed.cls !== 'switcher' : !looks()) return undefined
   const pick = (re: RegExp) => [...new Set(f.pads.filter(x => x.net && !isGnd(x.net) && re.test(roles.get(x.num) ?? '')).map(x => x.net))], one = (l: number[]) => l.length === 1 ? l[0] : undefined
   const v = seed?.vout ?? regulatorOut(f.value) ?? regulatorOut(f.props.LibRef ?? ''), swPin = one(pick(SW_ROLE))
   // regulator.ts liest Anschlussnamen vom Pad: die Pinnamen der Platinendatei an die Stelle der Nummer setzen

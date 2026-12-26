@@ -78,12 +78,12 @@ const CASES: [name: string, want: Want, why: RegExp | null, steps: Call[]][] = [
 
   // ---------- nicht bestückt ----------
   ['Regler und Controller nicht bestückt', 'sperrt', new RegExp(MCU + '|Controller|Mikrocontroller|ESP32'), [set([REG, MCU], { dnp: true })]],
-  ['nur der Regler nicht bestückt', 'offen', new RegExp(`${REG}.*nicht bestück|nicht bestück.*${REG}`), [set([REG], { dnp: true })]],
+  ['nur der Regler nicht bestückt', 'offen', new RegExp(`${REG}.*nicht bestück|nicht bestück.*${REG}`, 'i'), [set([REG], { dnp: true })]],
   ['Schalttransistor nicht bestückt', 'sperrt', /Lastausgang/, [set([DRV], { dnp: true })]],
-  ['Freilaufdiode nicht bestückt', 'offen', new RegExp(`nicht bestück.*${FREE}`), [set([FREE], { dnp: true })]],
-  ['Rückführteiler nicht bestückt', 'offen', /nicht bestück/, [set([LOW, TOP], { dnp: true })]],
-  ['Klemmen nicht bestückt', 'offen', /nicht bestück/, [set(PLUG, { dnp: true })]],
-  ['Ausgangskondensatoren nicht bestückt', 'offen', /nicht bestück/, [set(LCAP.slice(0, 2), { dnp: true })]],
+  ['Freilaufdiode nicht bestückt', 'offen', new RegExp(`nicht bestück.*${FREE}`, 'i'), [set([FREE], { dnp: true })]],
+  ['Rückführteiler nicht bestückt', 'offen', /nicht bestück/i, [set([LOW, TOP], { dnp: true })]],
+  ['Klemmen nicht bestückt', 'offen', /nicht bestück/i, [set(PLUG, { dnp: true })]],
+  ['Ausgangskondensatoren nicht bestückt', 'offen', /nicht bestück/i, [set(LCAP.slice(0, 2), { dnp: true })]],
 
   // ---------- Schaltplan und Platine ----------
   ['Regler nur im Schaltplan entfernt', 'sperrt', /Schaltplan/, [['schematic_remove_part', { ref: REG }]]],
@@ -107,7 +107,8 @@ const CASES: [name: string, want: Want, why: RegExp | null, steps: Call[]][] = [
   ['Schalttransistor 2N7002 bei 3 A', 'offen', new RegExp(`${DRV}|2N7002`), [set([DRV], { value: '2N7002', lcsc: 'C1' })]],
 
   // ---------- Kupfer ----------
-  ['Versorgung mit 0,2 mm neu verlegt', 'offen', /schmal|Strom|VIN|Versorgung/, [['remove_tracks', { net: 'VIN' }], ['set_net_rules', { rules: [{ nets: ['VIN'], width: 0.2 }] }], ['route_all', {}]]],
+  ['Laststrom über 0,2 mm neu verlegt', 'offen', /schmal|LOAD1/, [['remove_tracks', { net: 'LOAD1_N' }], ['set_net_rules', { rules: [{ nets: ['LOAD1_N'], width: 0.2 }] }], ['route_all', {}]]],
+  ['Versorgung läuft über die Fläche, Bahnen dazu entfernt', 'gut', null, [['remove_tracks', { net: 'VIN' }], ['route_all', {}]]],
   ['eine Bahn gelöscht', 'sperrt', /offene Verbindung/, [['remove_tracks', { net: 'SDA' }]]]
 ]
 

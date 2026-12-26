@@ -8,6 +8,7 @@ import { isPin } from '../model'
 import type { Board, Footprint, Side } from '../model'
 import { LCSC_KEY, MAN_KEY, MPN_KEY, fpName, lcscOf, manufacturerOf, mpnOf, setAliased } from '../export/jlc'
 import { assemblyKind, type AssemblyKind } from '../export/order'
+import { sameMeaning } from '../export/partNumber'
 import { copperCount, fpId, sameFp, swapFootprint } from './eco'
 import { buildNetlist, isPowerDef, partProps, unitProps, type Netlist, type SchSymbol, type Schematic } from './schematic'
 
@@ -194,8 +195,12 @@ function normalize(field: FieldKey, value: string | boolean): { v: string | bool
 }
 type PerRef = Map<string, Map<FieldKey, string | boolean>>
 /** Ein LCSC-Footprint bringt seine Nummer mit – und, solange keine andere Nummer gesetzt wird, auch MPN und Hersteller. */
-function expand(per: PerRef, footprints?: Map<string, Footprint>) {
-  for (const e of per.values()) {
+function expand(per: PerRef, footprints?: Map<string, Footprint>, rows?: Map<string, PartRow>) {
+  for (const [ref, e] of per) {
+    // Ein anderer Wert ist ein anderes Teil: Die alte Bestellnummer würde weiter das alte bestellen
+    const row = rows?.get(ref), to = e.get('value'), body = e.get('footprint')
+    const other = typeof to === 'string' && !!row?.value.trim() && !sameMeaning(ref, row.value, to) && !(row.mpn && row.mpn.toUpperCase().startsWith(to.toUpperCase())), size = typeof body === 'string' && !!row?.footprint && !/^LCSC:/i.test(body) && !sameFp(row.footprint, body)
+    if (row && (other || size) && !e.has('lcsc') && !e.has('mpn') && (row.lcsc || row.mpn)) { e.set('lcsc', ''); e.set('mpn', ''); e.set('manufacturer', '') }
     const fp = e.get('footprint'), code = typeof fp === 'string' ? /^LCSC:(C\d+)$/i.exec(fp)?.[1]?.toUpperCase() : undefined
     if (!code) continue
     if (!e.has('lcsc')) e.set('lcsc', code)
@@ -254,7 +259,7 @@ export function planFieldEdits(board: Board, edits: FieldEdit[], footprints?: Ma
       const m = per.get(ref) ?? new Map(); m.set(field, n.v); per.set(ref, m)
     }
   }
-  expand(per, footprints)
+  expand(per, footprints, rows)
   let nl: Netlist | null | undefined
   for (const [ref, m] of per) {
     const row = rows.get(ref)!

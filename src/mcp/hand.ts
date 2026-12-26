@@ -15,6 +15,7 @@ import { reroute } from '../core/edit/route/reroute'
 import { applyOutline, circleShape, curvesOf, cutShapes, frameShapes, polyShapes, rectPoints, type CutSpec, type OutlinePoint } from '../core/edit/outlineShapes'
 import { addMountingHole, SCREWS, type ScrewSize } from '../core/edit/mountingHoles'
 import { checkLayout, segSeg } from '../core/edit/copper'
+import { netCurrents } from '../core/current/ampacity'
 import { ipc2221Width } from '../core/checks'
 import { isGround } from '../core/netNames'
 import { netRules, rulesOf, type NetClass } from '../core/rules'
@@ -262,6 +263,13 @@ export function addHoleTool(s: Session, a: HoleArgs) {
 }
 
 // ---------- Netze ----------
+const currentsByName = (b: Board) => new Map([...netCurrents(b)].map(([n, c]) => [b.nets[n], c.current]))
+/** Ströme, die ein Netz vorher hatte und durch eine Änderung der Klassen verloren hat, am Netz selbst eintragen */
+export function keepCurrents(b: Board, was: Map<string, number>, nets: string[]): Board {
+  const now = currentsByName(b)
+  for (const n of nets) { const a = was.get(n); if (a !== undefined && now.get(n) === undefined) b = setNetCurrentTool(b, { net: n, current: a }).board }
+  return b
+}
 export interface NetRuleArgs { rules: { nets: string[]; current?: number; width?: number; clearance?: number; via_drill?: number; via_diameter?: number; name?: string; inner_clearance?: number; pair_gap?: number; pair_skew?: number; pour?: string[]; color?: string; remove?: boolean }[]; dry_run?: boolean }
 export function setNetRulesTool(s: Session, a: NetRuleArgs) {
   return whole(s, a.dry_run, () => {
@@ -288,7 +296,7 @@ export function setNetRulesTool(s: Session, a: NetRuleArgs) {
           const res = setDiffPairTool(b, { name: r.name ?? old?.name ?? (stem || hits[0]), p: hits[0], n: hits[1], gap: r.pair_gap, width: r.width, skew: r.pair_skew }); s.board = res.board
           out.push(`Paar ${hits.join(' / ')}${r.pair_gap ? `, Spalt ${de(r.pair_gap)} mm` : ''}`)
         }
-        const area = (r.pour ?? []).length > 0
+        const area = (r.pour ?? []).length > 0, amps = currentsByName(b)
         let width = pair ? undefined : r.width
         if (r.current !== undefined) {
           for (const h of hits) s.board = setNetCurrentTool(s.need(), { net: h, current: r.current }).board
@@ -304,6 +312,8 @@ export function setNetRulesTool(s: Session, a: NetRuleArgs) {
           const q = rulesOf(s.need()), i = q.classes.findIndex(c => c.name === name); s.board = { ...s.need(), rules: { ...q, classes: [q.classes[i], ...q.classes.filter((_, x) => x !== i)] } }
           out.push(`${name}: ${[width !== undefined && `Breite ${de(width)} mm`, r.clearance !== undefined && `Abstand ${de(r.clearance)} mm`].filter(Boolean).join(', ') || 'angelegt'}`)
         }
+        // Eine neue Klasse nimmt das Netz aus der alten: Der Strom, der dort stand, gilt weiter – sonst prüfte ihn danach niemand mehr
+        if (r.current === undefined) s.board = keepCurrents(s.need(), amps, hits)
         if (r.current !== undefined) out.push(`${hits.join(', ')}: ${de(r.current)} A`)
         for (const l of r.pour ?? []) for (const h of hits) { const layer = s.layer(l), i = s.need().nets.indexOf(h); if ((s.need().pours ?? []).some(p => p.layer === layer && p.net === i)) continue; const taken = (s.need().pours ?? []).find(p => p.layer === layer && p.outline === s.need().outline[0]); if (taken) notes.push(`${layer} trägt schon eine Fläche für ${s.netName(taken.net)}; ${h} füllt nur, was frei bleibt. Teilflächen mit add_pour points.`); s.board = addPlanes(s.need(), [{ layer, net: h }]); out.push(`${h}: Fläche auf ${layer}`) }
         const thin = s.need().tracks.filter(t => hits.some(h => s.need().nets[t.net] === h) && t.w < (netRules(s.need())[t.net]?.width ?? 0) - 1e-6)

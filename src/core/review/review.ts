@@ -20,6 +20,8 @@ import { limitRules } from './power'
 import { strapRules } from './strapping'
 import { splitWaived, type Waived } from './waivers'
 import { diodeRules } from './diodes'
+import { regRow, vrefOf } from '../sim/models'
+import { parseHenry } from '../circuit/values'
 import { wiringRules } from './wiring'
 import { chipReview } from './chipReview'
 export { REVIEW_BLIND, REVIEW_BLIND_TITLE, type BlindSpot } from './blind'
@@ -214,6 +216,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
     if (sum === undefined || !v) { open.push({ what: `Pull-up an ${name(n)}`, why: sum === undefined ? 'Widerstandswert nicht lesbar' : 'Busspannung nicht bekannt', ref: up[0].f.ref }); continue }
     const min = v > 2 ? (v - 0.4) / 0.003 : 0.8 * v / 0.002, who = up.map(r => r.f.ref)
     if (sum < min * 0.98) add('warn', 'i2c-pullup', `${who.join(' ∥ ')}: Pull-up ${fmtR(sum)} an ${name(n)} zu klein`, `Bei ${de(v)} V dürfen es${up.length > 1 ? ' zusammen' : ''} nicht weniger als ${fmtR(min)} sein, sonst kann ein Teilnehmer den Pegel nicht sicher auf Low ziehen.`, src, who, up[0].f.at)
+    else if (sum > 60000) add('warn', 'i2c-pullup', `${who.join(' ∥ ')}: Pull-up ${fmtR(sum)} an ${name(n)} zu groß`, `Die Anstiegszeit 0,85 · R · C darf bei 100 kHz höchstens 1 µs betragen. Mit ${fmtR(sum)} bleiben nur ${Math.round(1e-6 / (0.8473 * sum) * 1e12)} pF, schon zwei Bausteine mit kurzer Leitung haben mehr (geschätzt 20 pF). Üblich sind 2,2–10 kΩ.`, src, who, up[0].f.at)
     else if (sum > 20000) add('info', 'i2c-pullup', `${who.join(' ∥ ')}: Pull-up ${fmtR(sum)} an ${name(n)} ist hochohmig`, `Die Anstiegszeit 0,85 · R · C darf bei 100 kHz 1 µs betragen, das erlaubt hier rund ${Math.round(1e-6 / (0.8473 * sum) * 1e12)} pF Buskapazität. Für 400 kHz sind 2,2–4,7 kΩ üblich.`, src, who, up[0].f.at)
   }
 
@@ -421,10 +424,22 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
     }
     const g = regulatorNets(board, p.f, isGnd); if (!g) continue
     const nm = g.out === undefined ? undefined : volts.get(g.out)?.sources.find(q => q.kind === 'name' && !q.doubt)?.v
-    if (g.v && nm && nm > 0 && Math.abs(g.v - nm) > Math.max(0.25, 0.1 * nm)) add('warn', 'reg-type', `${p.f.ref} (${p.f.value}) liefert ${de(g.v, 2)} V, das Netz heißt ${name(g.out!)}`, `Nach Typ bzw. Rückkopplungsteiler kommen ${de(g.v, 2)} V aus dem Regler, der Netzname verspricht ${de(nm, 2)} V. Falsche Ausführung des Reglers, falscher Teiler oder ein alter Netzname. Alle Teile an diesem Netz hängen davon ab.`, 'Typbezeichnung des Reglers (Spannungskennzeichen) bzw. Vref · (1 + Ro/Ru), verglichen mit dem Netznamen', [p.f.ref], p.f.at)
+    if (g.v && nm && nm > 0 && Math.abs(g.v - nm) > Math.max(0.25, 0.1 * nm)) add(regulatorOut(p.f.value) !== undefined || vrefOf(p.f.value)?.trust === 'datenblatt' ? 'error' : 'warn', 'reg-type', `${p.f.ref} (${p.f.value}) liefert ${de(g.v, 2)} V, das Netz heißt ${name(g.out!)}`, `Nach Typ bzw. Rückkopplungsteiler kommen ${de(g.v, 2)} V aus dem Regler, der Netzname verspricht ${de(nm, 2)} V. Falsche Ausführung des Reglers, falscher Teiler oder ein alter Netzname. Alle Teile an diesem Netz hängen davon ab.`, 'Typbezeichnung des Reglers (Spannungskennzeichen) bzw. Vref · (1 + Ro/Ru), verglichen mit dem Netznamen', [p.f.ref], p.f.at)
+    // Drossel des Abwärtswandlers: Welligkeit aus Ein- und Ausgang, Schaltfrequenz und Wert
+    const row = regRow(p.f.value), coil = g.topo === 'buck' && row?.fsw && g.sw !== undefined ? parts.find(q => q.kind === 'L' && !q.f.dnp && q.nets.includes(g.sw!) && q.nets.includes(g.out!)) : undefined, ind = coil && parseHenry(coil.f.value), vi = g.inp === undefined ? undefined : volt(g.inp), vo = g.v ?? nm, most = findSeed(p.f.value)?.ioutMax
+    if (coil && ind && vi && vo && most && vi > vo) {
+      const swing = vo * (1 - vo / vi) / (row!.fsw! * ind)
+      if (swing > most) add('warn', 'coil-value', `${coil.f.ref}: ${coil.f.value} ist für ${p.f.ref} zu klein`, `Der Drosselstrom schwankt damit um ${de(swing)} A, der Regler (${p.f.value}) liefert höchstens ${de(most)} A. Üblich sind 20 bis 40 % davon. Der Wandler läuft in die Strombegrenzung.`, 'Welligkeit = Uaus · (1 − Uaus/Uein) / (f · L); Schaltfrequenz aus der Reglertabelle, Richtwert', [coil.f.ref, p.f.ref], coil.f.at)
+    }
     // nur ein als „EN" bezeichneter Anschluss: /EN, ON/OFF und SHDN haben je nach Typ den umgekehrten Pegel
     const en = p.f.pads.find(x => x.net && isGnd(x.net) && /^(EN|ENABLE)$/.test(rolesOf.get(p)!.get(x.num) ?? ''))
     if (en && !/~/.test(pinName.get(`${p.f.ref}.${en.num}`) ?? '')) add('warn', 'reg-type', `${p.f.ref} (${p.f.value}): EN liegt an Masse`, `Der Freigabe-Eingang (Pin ${en.num}) hängt fest an ${name(en.net)}. Bei fast allen Reglern heißt das: dauernd ausgeschaltet, am Ausgang liegt keine Spannung. EN an den Eingang legen oder im Datenblatt nachsehen, ob der Pin bei diesem Typ mit Low einschaltet.`, 'Datenblatt des Reglers, Beschreibung des Pins EN', [p.f.ref], en.at)
+  }
+  // Modul im Wert und Modul des Footprints: Ein ESP32-C3 passt nicht auf den Platz eines S3, die Pins liegen anders
+  const family = (t: string) => /ESP32-?(S2|S3|C2|C3|C5|C6|H2|P4)/i.exec(t)?.[1].toUpperCase() ?? (/ESP32/i.test(t) ? 'ESP32' : /ESP-?(?:8266|12|07)/i.test(t) ? 'ESP8266' : undefined)
+  for (const p of parts) if (!p.f.dnp && /^(U|IC|M|MOD)\d/i.test(p.f.ref)) {
+    const want = family(p.f.value), have = family(p.f.props.FootprintId ?? '') ?? family(p.f.lib)
+    if (want && have && want !== have) add('error', 'module-body', `${p.f.ref}: ${p.f.value} passt nicht auf den Footprint für ${have === 'ESP32' || have === 'ESP8266' ? have : 'ESP32-' + have}`, `Footprint ${p.f.props.FootprintId ?? p.f.lib}. Die Module haben verschiedene Anschlüsse. Modul neu auswählen, nicht nur den Wert ändern.`, 'Typbezeichnung im Wert gegen Footprint-Namen', [p.f.ref], p.f.at)
   }
   // LED und Diode: Kathode und Anode nur nach Pinname oder Padname, nie nach Padnummer
   for (const p of parts) {
@@ -556,6 +571,8 @@ export const RULE_INFO: Record<string, [checked: string, limit: string]> = {
   'reset-pull': ['Fester Pegel an Reset- und Enable-Leitungen', 'ein Widerstand an der Leitung oder ein eingebauter Pull-up'],
   'power-pin': ['Masse- und Versorgungspins der Bausteine', 'Masse an 0 V, Versorgung an Plus, beide angeschlossen'],
   'reg-type': ['Ausgangsspannung laut Typ bzw. Teiler gegen den Netznamen, Freigabe-Eingang', 'höchstens 10 % Abweichung; EN nicht an Masse'],
+  'coil-value': ['Drossel des Abwärtswandlers: Schwankung des Stroms', 'höchstens der größte Ausgangsstrom des Reglers'],
+  'module-body': ['Funkmodul: Typ im Wert gegen den Typ des Footprints', 'dieselbe Bauform'],
   'diode-polarity': ['Anode und Kathode der LEDs und Dioden an bekannten Spannungen', 'LED nicht in Sperrrichtung, Diode nicht über der Versorgung'],
   'relay-diode': ['Freilaufdiode an Relaisspulen und anderen geschalteten Lasten', 'eine Diode parallel zur Spule, Kathode an Plus'],
   'reg-swapped': ['Ein- und Ausgang der Linearregler und Abwärtswandler nach Pinnamen', 'Ausgang nicht höher als der Eingang'],
