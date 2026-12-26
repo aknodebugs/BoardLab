@@ -1947,7 +1947,7 @@ export class Session {
     // Dateien, die sich schreiben ließen, sind noch keine bestellbare Platine: Das Urteil steht als Erstes in der Antwort
     const rel = this.release(a.qty), stop = pkg.order.items.filter(i => i.level === 'stop'), rest = pkg.order.items.filter(i => i.level !== 'stop' && i.level !== 'ok')
     return {
-      ok: pkg.ok && !stop.length && rel.verdict === 'bestellfertig', verdict: rel.verdict, ...(stop.length || rel.verdict !== 'bestellfertig' ? { do_not_order: `Die Dateien sind geschrieben, die Platine ist so aber nicht bestellfertig: ${[...new Set([...rel.blockers.map(g => `${g.title}: ${g.detail}`), ...rel.todo, ...stop.map(i => i.title)])].slice(0, 6).join('; ')}.` } : {}), folder: dir, zip, project: proj, files: pkg.files.length, blockers: pkg.blockers,
+      ok: pkg.ok && !stop.length && rel.verdict === 'bestellfertig', verdict: rel.verdict, ...(stop.length || rel.verdict !== 'bestellfertig' ? { do_not_order: `Die Dateien sind geschrieben, die Platine ist so aber nicht bestellfertig: ${[...new Set([...rel.blockers.map(g => `${g.title}: ${g.detail}`), ...rel.todo, ...stop.map(i => i.title)])].slice(0, 6).join('; ')}.` } : {}), folder: dir, zip, project: proj, files: pkg.files.length, ...(rel.taken.length ? { accepted_not_solved: rel.taken } : {}), blockers: pkg.blockers,
       ...(pkg.refilled ? { refilled: 'Die Füllung der Kupferflächen war veraltet oder fehlte. Die Dateien und das gespeicherte Projekt enthalten die neue, die hier offene Platine noch die alte.' } : {}),
       checks_failed: pkg.checks.filter(c => !c.ok).map(c => `${c.file}: ${c.detail}`),
       order: { level: pkg.order.level, items: [...stop, ...rest].slice(0, 8).map(i => `${i.title}: ${i.detail}`) },

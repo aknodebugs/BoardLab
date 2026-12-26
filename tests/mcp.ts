@@ -321,6 +321,12 @@ console.log('Eingelesene Platine ohne Schaltplan')
   ok(s.check.shorts === 0 && [...before].every(([ref, n]) => now.get(ref) === n), 'sync_to_board lässt die vorhandenen Bauteile an ihren Netzen')
   const fab = await call('export_fab')
   ok(fab.ok === false && /Regelprüfung/.test(fab.do_not_order) && existsSync(fab.zip), 'export_fab mit offenen Verbindungen: Dateien ja, ok nein – ' + fab.do_not_order)
+  {
+    // Hingenommenes gehört auch in die Antwort des Exports; im Bericht steht es schon
+    ok(!('accepted_not_solved' in fab), 'export_fab ohne Freigaben: nichts hingenommen')
+    const ways = (await call('release_check')).how_to_close ?? {}
+    if (ways.risk) { await call('accept_warning', { action: 'accept', keys: ['risk'], reason: 'im Test hingenommen' }); const x = await call('export_fab'); ok(x.accepted_not_solved?.length > 0 && x.accepted_not_solved.every((p: { reason: string }) => /im Test/.test(p.reason)), `export_fab nennt ${x.accepted_not_solved?.length} hingenommene Punkte`) } else ok(false, 'Beispielplatine hat keinen Punkt zum Hinnehmen: ' + Object.keys(ways).join())
+  }
   ok(/liegt schon auf der Platine/.test((await call('schematic_add_part', { symbol: 'Device:R', ref: 'R2' })).warning), 'ein ausdrücklich genannter Bezeichner der Platine wird angenommen, mit Hinweis')
 }
 console.log('Bahnen entfernen')
