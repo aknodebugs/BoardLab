@@ -53,7 +53,10 @@ const SAY: Record<string, (string | null)[]> = {
   'bus.abschluss': ['CAN, Abschluss zuschaltbar', 'CAN am Ende der Leitung', 'CAN in der Mitte des Busses'],
   'bus.trennung': ['CAN, gemeinsame Masse', 'CAN galvanisch getrennt'],
   'lader.zellen': ['Ladegerät für eine Li-Ion-Zelle', 'Ladegerät für 3 Zellen', 'Ladegerät für LiFePO4'],
-  umgebung: ['fürs Wohnzimmer', 'für den Garten', 'für den Schaltschrank'],
+  umgebung: ['fürs Wohnzimmer', 'für den Garten', 'für den Schaltschrank', 'fest im Auto verbaut'],
+  'akku.art': ['Motor mit Akku, eine Li-Ion-Zelle', 'Motor mit 2S Akku', 'Motor mit 12 V Akku', 'Motor mit 24 V Akku'],
+  'led.laenge': ['WS2812 mit 60 LEDs pro Meter, 1 m', 'WS2812 mit 60 LEDs pro Meter, 2 m', 'WS2812 mit 60 LEDs pro Meter, 5 m', 'WS2812 mit 60 LEDs pro Meter, 10 m'],
+  'led.einspeisung': ['WS2812, 600 LEDs, Einspeisung alle 2 m', 'WS2812, 600 LEDs, Helligkeit begrenzen'],
   'usb.daten': ['ESP8266, über USB programmieren', 'ESP8266 mit externem Adapter'],
   befestigung: ['Platine zum Verschrauben', 'auf Hutschiene', 'ohne Löcher'],
   bestueckung: ['Bestückung vom Fertiger', 'von Hand löten']

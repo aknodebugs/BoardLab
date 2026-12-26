@@ -434,7 +434,7 @@ console.log('Ehrlichkeit: fehlt im Baukasten, Versorgungsplatine, Abdeckung')
   for (const [t, want] of hit) ok(miss(t).includes(want), `fehlt im Baukasten erkannt: „${t}" → ${want} (${miss(t).join(', ') || '–'})`)
   // Ein anderer Mikrocontroller ist kein „fehlt"-Satz mehr: Das Feld mcu trägt ihn (Katalog), die Prüfung hält den Plan an
   // und nennt die echte Auswahl – so lässt sich die Sperre mit einer Antwort auflösen, statt für immer im Text zu stecken
-  for (const [t, id] of [['STM32-Entwicklungsboard, USB-C', 'stm32'], ['Steuerung mit Arduino Nano und 2 Relais', 'arduino'], ['ATtiny85 Blinker', 'attiny']] as const) {
+  for (const [t, id] of [['STM32F4-Entwicklungsboard, USB-C', 'stm32'], ['Steuerung mit Arduino Nano und 2 Relais', 'arduino'], ['ATtiny85 Blinker', 'attiny']] as const) {
     const pr = parseRequirements(t), blk = planDesign(pr.req).blocking
     ok(pr.req.mcu === id && pr.known.includes('mcu') && !pr.req.missing?.length && blk.some(b => b.startsWith('Mikrocontroller ') && /Verfügbar: ESP32-S3/.test(b)), `anderer Controller erkannt und ehrlich blockiert: „${t}" → ${pr.req.mcu} (${blk.map(b => b.slice(0, 40)).join(' | ') || '–'})`)
     ok(openQuestions(pr.req, pr.known).some(q => q.field === 'mcuAlt' && q.options.includes('ESP32-S3 stattdessen') && q.options.includes('Ohne Mikrocontroller')), `… mit Rückfrage und echten Alternativen: „${t}"`)
@@ -620,8 +620,8 @@ console.log('Ehrlichkeit: fehlt im Baukasten, Versorgungsplatine, Abdeckung')
   ok(!P('Relaisplatine für Arduino Uno, 12 V').known.includes('mcu'), 'Zielgerät „für Arduino" entscheidet den Mikrocontroller nicht (wird gefragt)')
   // der Controller auf der Platine steht jetzt im Feld mcu (Katalog) und hält über die Prüfung an, nicht mehr als „fehlt"-Satz
   const mcuOf = (t: string) => P(t).req.mcu
-  ok(mcuOf('Platine mit Raspberry Pi Pico und 2 LEDs') === 'pico' && mcuOf('Programmieradapter für ATmega328') === 'atmega328' && mcuOf('Platine mit STM32 und 2 LEDs') === 'stm32' && lbl('Platine mit Raspberry Pi und 2 Relais') === 'Raspberry Pi' && lbl('HAT für den Raspberry Pi mit 2 Relais') === 'Aufsteckplatine (Shield, HAT)'
-    && !planDesign(P('Platine mit Raspberry Pi Pico und 2 LEDs').req).blocking.some(b => b.startsWith('Mikrocontroller ')) && planDesign(P('Platine mit STM32 und 2 LEDs').req).blocking.some(b => b.startsWith('Mikrocontroller ')),
+  ok(mcuOf('Platine mit Raspberry Pi Pico und 2 LEDs') === 'pico' && mcuOf('Programmieradapter für ATmega328') === 'atmega328' && mcuOf('Platine mit STM32F4 und 2 LEDs') === 'stm32' && lbl('Platine mit Raspberry Pi und 2 Relais') === 'Raspberry Pi' && lbl('HAT für den Raspberry Pi mit 2 Relais') === 'Aufsteckplatine (Shield, HAT)'
+    && !planDesign(P('Platine mit Raspberry Pi Pico und 2 LEDs').req).blocking.some(b => b.startsWith('Mikrocontroller ')) && planDesign(P('Platine mit STM32F4 und 2 LEDs').req).blocking.some(b => b.startsWith('Mikrocontroller ')),
     `Gegenprobe: Controller auf der Platine steht im Feld mcu (Pico baubar, STM32 hält an), Raspberry Pi als Steuerung und Aufsteckplatine halten an (${[mcuOf('Platine mit Raspberry Pi Pico und 2 LEDs'), mcuOf('Programmieradapter für ATmega328'), lbl('Platine mit Raspberry Pi und 2 Relais'), lbl('HAT für den Raspberry Pi mit 2 Relais')].join(' / ')})`)
   ok(!P('Die Platine hat für jeden Kanal ein Relais, ESP32, 12 V').req.missing, 'Gegenprobe: „hat für" als Verb ist keine Aufsteckplatine')
 }
@@ -647,7 +647,7 @@ console.log('Dimmer, Schaltseite, PWM, Controller-Wahl und eigene Antworten')
   const dblk = planDesign(d.req).blocking
   ok(dblk.length === 2 && !dblk.some(b => b.startsWith('Mikrocontroller ')) && dblk.some(b => b.startsWith('Laststrom 8 A')) && dblk.some(b => b.startsWith('Plus schalten')), `ehrlich blockiert: 8 A, High-Side – der ESP8266 selbst ist baubar (${dblk.map(b => b.slice(0, 24)).join(' | ')})`)
   // derselbe Auftrag mit einem Controller, den es weiterhin nicht gibt: drei Sperren, Ersatzfrage mit der echten Auswahl
-  const ds = P(T.replace('esp8266', 'stm32'))
+  const ds = P(T.replace('esp8266', 'stm32f4'))
   const sq = openQuestions(ds.req, ds.known), sblk = planDesign(ds.req).blocking
   ok(ds.req.mcu === 'stm32' && sq.map(q => q.field).join() === 'mcuAlt,switchSideAlt' && sblk.length === 3 && sblk.some(b => b.startsWith('Mikrocontroller STM32') && /Verfügbar: ESP32-S3, .*ESP8266.*ATmega328P/.test(b)),
     `nicht baubarer Controller (STM32): ehrlich blockiert, Auswahl nennt die echten Bausteine (${sblk.map(b => b.slice(0, 24)).join(' | ')})`)
@@ -680,7 +680,7 @@ console.log('Dimmer, Schaltseite, PWM, Controller-Wahl und eigene Antworten')
   // Antworten: Controller wählbar, eigene Antwort wird gelesen, Unverständliches ehrlich gemeldet
   const a1 = applyAnswerEx(ds.req, 'mcuAlt', 'ESP32-S3 stattdessen')
   ok(a1.understood && a1.req.mcu === 'esp32s3' && a1.req.mcuWish === 'stm32', 'Ersatzfrage: „ESP32-S3 stattdessen" übernommen, der Wunsch STM32 bleibt vermerkt')
-  const a2 = applyAnswerEx(ds.req, 'mcuAlt', 'STM32')
+  const a2 = applyAnswerEx(ds.req, 'mcuAlt', 'STM32F4')
   ok(!a2.understood && a2.req.mcu === 'stm32' && /STM32 gibt es im Baukasten noch nicht.*ESP32-S3/.test(a2.note ?? ''), `eigene Antwort „STM32": nicht still ersetzt, ehrlich gemeldet (${a2.note})`)
   const a2b = applyAnswerEx(ds.req, 'mcuAlt', 'ESP8266'), a2c = applyAnswerEx(ds.req, 'mcuAlt', 'Raspberry Pi Pico W stattdessen')
   ok(a2b.understood && a2b.req.mcu === 'esp8266' && a2b.req.mcuWish === 'stm32' && a2c.understood && a2c.req.mcu === 'picow', 'eigene Antwort „ESP8266" und die Auswahl „Raspberry Pi Pico W stattdessen" werden übernommen')
@@ -689,7 +689,7 @@ console.log('Dimmer, Schaltseite, PWM, Controller-Wahl und eigene Antworten')
   const a4 = applyAnswerEx(ds.req, 'mcuAlt', 'nimm halt irgendwas')
   ok(!a4.understood && a4.req.mcu === 'stm32' && /kenne ich nicht als Mikrocontroller/.test(a4.note ?? ''), 'unverständliche Antwort: nichts geändert, mit Begründung')
   const noMcu = P('Platine mit 2 Relais, 24 V')
-  const a5 = applyAnswerEx(noMcu.req, 'mcu', 'stm32')
+  const a5 = applyAnswerEx(noMcu.req, 'mcu', 'stm32f4')
   ok(a5.understood && a5.req.mcu === 'stm32' && /noch nicht/.test(a5.note ?? '') && openQuestions(a5.req, [...noMcu.known, 'mcu']).some(q => q.field === 'mcuAlt'), 'Frage nach dem Mikrocontroller, eigene Antwort „stm32": übernommen als Wunsch, danach Ersatzfrage statt stillem ESP32-S3')
   const a6 = applyAnswerEx(noMcu.req, 'mcu', 'esp8266')
   ok(a6.understood && a6.req.mcu === 'esp8266' && !a6.note && !openQuestions(a6.req, [...noMcu.known, 'mcu']).some(q => q.field === 'mcuAlt'), 'eigene Antwort „esp8266": baubar, ohne Ersatzfrage')
@@ -836,7 +836,7 @@ console.log('Nachtrag: Controller, eigene Antworten, Ausgänge, Motorstrom, Tast
   ok(A('nimm den esp 8266').req.mcu === 'esp8266' && A('kein esp32 sondern esp8266').req.mcu === 'esp8266' && A('kein esp32, lieber esp 8266').req.mcu === 'esp8266' && A('Pico').req.mcu === 'pico' && A('pico w').req.mcu === 'picow' && A('esp 32 c3').req.mcu === 'esp32c3',
     'eigene Antworten: „nimm den esp 8266", „kein esp32 sondern esp8266", „Pico", „pico w", „esp 32 c3" werden richtig gelesen')
   ok(!A('kein esp32').understood && !A('blabla').understood, '„kein esp32" und Unverständliches gelten als nicht verstanden (keine stille Vorgabe)')
-  const stm = R('steuerung mit stm32 und 2 relais 24V').req, keep = applyAnswerEx(stm, 'mcuAlt', 'Bei STM32 bleiben (nicht baubar)')
+  const stm = R('steuerung mit stm32f4 und 2 relais 24V').req, keep = applyAnswerEx(stm, 'mcuAlt', 'Bei STM32 bleiben (nicht baubar)')
   ok(/bleibst bei|wird nichts gebaut/.test(keep.note ?? '') && applyAnswerEx(stm, 'mcuAlt', 'ESP8266 stattdessen').req.mcu === 'esp8266', '„Bei STM32 bleiben": klare Auskunft; „ESP8266 stattdessen" wechselt')
   // Schaltseite aus eigener Antwort
   const lamp = R('esp32 schaltet 4 lampen je 2 A, 12 V').req, S = (ans: string) => applyAnswerEx(lamp, 'switchSide', ans).req.switchSide

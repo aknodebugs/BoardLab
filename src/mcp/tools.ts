@@ -16,6 +16,7 @@ import { afterStep } from './stages'
 import { fit } from './fit'
 import { registerFormAsk, type FormAsk } from './askForm'
 import { MCU_IDS } from '../core/design/controllers'
+import { FN_KINDS } from '../core/design/functions'
 import type { DesignQuestion } from '../core/design/questions'
 
 export interface ToolHooks {
@@ -253,12 +254,13 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
   const reqShape = (t = 'wie bei plan_design') => z.record(z.string(), z.unknown()).optional().describe(t)
   const answersShape = z.record(z.string(), z.string()).optional().describe('Antworten des Nutzers im Wortlaut: field → Antwort, z. B. {"mcuAlt": "ESP32-S3 stattdessen"}; bleiben für diesen Wunsch gemerkt')
   const dropShape = z.array(z.string()).optional().describe('fehlende Bausteine, ohne die der Nutzer ausdrücklich bauen will, z. B. ["Display"]')
+  const fnsShape = z.array(z.object({ kind: z.enum(FN_KINDS), name: z.string().optional(), count: z.number().optional(), volts: z.number().optional(), amps: z.number().optional() })).optional().describe('jede Funktion des Wunsches, auch Unbaubares (other)')
   const notesShape = z.array(z.object({ quote: z.string(), as: z.enum(['umgesetzt', 'geht_nicht', 'unwichtig']), block: z.string().optional().describe('Baustein aus blocks'), reason: z.string() })).optional().describe('je Eintrag aus coverage.unassigned eine Zuordnung; unwichtig sieht der Nutzer bei den Annahmen')
   const approval = z.enum(['confirmed', 'decide']).optional().describe('nur nach Aussage des Nutzers: confirmed = hat die Annahmen gesehen und zugestimmt, decide = sagte „entscheide selbst"')
   /** eigenständig hat text: '' keine Sonderbedeutung – die App sagt damit, dass sie selbst schon gefragt hat */
   const own = <T extends { text?: string }>(a: T): T => { if (hooks.live || a.text !== '') return a; const { text: _, ...rest } = a; return rest as T }
-  tool('plan_design', 'Neuen Entwurf planen, ändert nichts: aus dem Satz des Nutzers Bausteine, Ströme, Größe und Entscheidungen bestimmen. open_questions und assumptions gehören dem Nutzer vorgelegt, ready false = noch nicht bauen; coverage sagt, was vom Wunsch umgesetzt, angenommen und offen ist, mit Weg von Hand.',
-    { text: z.string().optional().describe('der Satz des Nutzers, unverändert'), requirements: reqShape(reqText), answers: answersShape, drop_missing: dropShape, wish_notes: notesShape, approval, detail: z.boolean().optional().describe('true = Entscheidungen mit Begründung und Risiken') }, a => s.planDesign(own(a)), true)
+  tool('plan_design', 'Neuen Entwurf planen, ändert nichts. Den Wunsch zuerst selbst in functions zerlegen; geprüft wird gegen diese Liste (main_missing). open_questions und assumptions gehören dem Nutzer vorgelegt, ready false = noch nicht bauen; coverage sagt, was vom Wunsch umgesetzt, angenommen und offen ist, mit Weg von Hand.',
+    { text: z.string().optional().describe('der Satz des Nutzers, unverändert'), functions: fnsShape, requirements: reqShape(reqText), answers: answersShape, drop_missing: dropShape, wish_notes: notesShape, approval, detail: z.boolean().optional().describe('true = Entscheidungen mit Begründung und Risiken') }, a => s.planDesign(own(a)), true)
   tool('suggest_design', 'Passende Ergänzungen zum Wunsch vorschlagen (Schutz, Messung, Taster, Busschutz …), je mit Grund, Nutzen und Mehrkosten je Platine. pick/drop übernimmt die Auswahl und liefert die ergänzten Anforderungen für plan_design; ändert das Projekt nicht.',
     { text: z.string().optional(), requirements: reqShape(), answers: answersShape, pick: z.array(z.string()).optional().describe('ids, die dazukommen sollen (Voraussetzungen kommen mit)'), drop: z.array(z.string()).optional().describe('ids, die weg sollen – auch ausdrücklich gewünschte') }, a => s.suggestDesign(a), true)
   tool('build_design', 'Den freigegebenen Entwurf bauen: Schaltplan, Platine, Platzierung, Flächen, Netzklassen, Verlegen. Ersetzt das offene Projekt; ohne Angaben gilt der letzte plan_design. Lehnt ab, solange Pflichtfragen offen oder die Annahmen nicht freigegeben sind (approval). Bis etwa eine Minute.',

@@ -167,7 +167,7 @@ const T: [string, Want][] = [
   ['Raspberry Pi Pico 2 Relais, 12 V', { q: 'mcu' }],
   ['NodeMCU ESP32 mit 2 Relais, USB', { mcu: 'esp32wroom32' }],
   ['Wemos D1 mini, USB', { mcu: 'esp8266' }],
-  ['STM32 an 24 V, 2 Relais', { mcu: 'stm32', q: 'mcuAlt' }],
+  ['STM32F4 an 24 V, 2 Relais', { mcu: 'stm32', q: 'mcuAlt' }],
   ['kein ESP32 sondern ESP8266, USB', { mcu: 'esp8266' }],
   ['ohne Mikrocontroller, 2 LEDs, USB', { mcu: 'none', led: 2 }],
   ['2 Relais an 24 V', { q: 'mcu' }],

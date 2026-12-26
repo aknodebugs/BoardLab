@@ -39,7 +39,7 @@ const WISHES: [string, string][] = [
   ['USB-Hub mit 4 Ports', 'offen'],
   ['6 Servos am Pico, 5 V', 'motor.servo'],
   ['CAN-Knoten fürs Auto mit ESP32', 'power'],
-  ['STM32 Board mit USB-C, CAN und 2 LEDs', 'mcuAlt'],
+  ['STM32F4 Board mit USB-C, CAN und 2 LEDs', 'mcuAlt'],
   // den STM32F103 gibt es als Baustein, den F407 nicht
   ['mach mal was mit nem stm32f103 und nem display', 'anzeige.typ'], ['mach mal was mit nem stm32f407 und nem display', 'mcuAlt'],
   ['RFID Leser für die haustür', 'rfid.aktion'],
@@ -116,12 +116,12 @@ ok(true, 'durchgespielt')
 }
 
 console.log('Gewünschter Controller wird nie still ersetzt')
-for (const t of ['STM32 mit USB-C', 'stm32 blackpill mit 2 leds usb', 'Platine mit STM32F407 und CAN, 12 V, entscheide selbst', 'mach was mit nem STM32G431, usb, mir egal was, entscheide du']) {
+for (const t of ['STM32F4 mit USB-C', 'stm32 blackpill mit 2 leds usb', 'Platine mit STM32F407 und CAN, 12 V, entscheide selbst', 'mach was mit nem STM32G431, usb, mir egal was, entscheide du']) {
   const s = new Session(), p = plan(s, t), e = refused(s, { approval: 'decide' })
   ok(p.requirements.mcu === 'stm32' && p.open_questions.some(q => q.field === 'mcuAlt') && /Nicht gebaut/.test(e), `„${t}": bleibt STM32, fragt, baut nicht – auch nicht mit „entscheide selbst"`)
 }
 {
-  const s = new Session(), t = 'STM32 mit USB-C'; plan(s, t)
+  const s = new Session(), t = 'STM32F4 mit USB-C'; plan(s, t)
   const x = plan(s, t, { mcuAlt: 'egal' })
   ok(x.requirements.mcu === 'stm32' && !x.ready, '„egal" zum Controller: kein stiller Ersatz')
   const y = plan(s, t, { mcuAlt: 'ESP32-C3 stattdessen' })
@@ -140,7 +140,7 @@ console.log('„Entscheide selbst"')
 console.log('Annahmen und Freigabe')
 {
   const t = 'ESP32-C3 mit einer LED, USB-C', s = new Session(), p = plan(s, t)
-  ok(!p.ready && !p.open_questions.length && p.assumptions!.length >= 5 && /build_design mit approval "confirmed"/.test(p.next), 'einfacher Wunsch: keine Frage, nur die Annahmen zur Freigabe')
+  ok(!p.ready && !p.open_questions.length && p.assumptions!.length >= 2 && /Üblich: Stückzahl: 5; Platine/.test(p.assumptions!.at(-1)!.text) && /build_design mit approval "confirmed"/.test(p.next), 'einfacher Wunsch: keine Frage, nur die Annahmen zur Freigabe')
   const e = refused(s, {})
   ok(/Annahmen sind noch nicht freigegeben/.test(e) && /im Chat/.test(e) && !/ask_user/.test(e), 'build_design ohne Freigabe: lehnt ab, nennt die Annahmen und fragt im Chat')
   ok(refused(s, { approval: 'confirmed' }) === '', 'nach der Freigabe wird gebaut')
