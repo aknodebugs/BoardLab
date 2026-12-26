@@ -68,7 +68,7 @@ export class Leaving {
   /** zuletzt versorgter Stand; gilt nur, bis das nächste Projekt da ist */
   private safe: Board | null = null
   private asking = false
-  constructor(private p: Ports, /** so lange darf die Ablage brauchen */ private ms = 8000) {}
+  constructor(private p: Ports, /** so lange darf die Ablage brauchen */ private ms = 5000) {}
   private open() { const b = this.p.dirty(); return b && !this.p.same(b, this.safe) ? b : null }
 
   /** Seit leave ist nichts Neues dazugekommen */
@@ -90,6 +90,8 @@ export class Leaving {
       this.safe = null
       // fresh: eben erst festgestellt, dass es hängt, also gleich fragen
       let trouble: Trouble = '', fresh = false
+      // Hat die Ablage schon einmal nicht geantwortet, nur noch kurz probieren
+      const ms = () => trouble === 'ablage' ? Math.min(1000, this.ms) : this.ms
       for (;;) {
         // Strg+S und gleich weiter: Das Speichern hat Vorrang vor der Frage
         if (asks && !fresh && this.open()) { const ok = await p.settle(); if (!ok) trouble = 'haengt'; else if (trouble === 'haengt') trouble = '' }
@@ -105,18 +107,19 @@ export class Leaving {
           b = this.open()
         }
         if (b) {
-          try { await within(rule === 'parken' ? p.park(b) : p.shelve(b, asks || UNWANTED.includes(way), way), this.ms); this.safe = b } catch (e) {
+          try { await within(rule === 'parken' ? p.park(b) : p.shelve(b, asks || UNWANTED.includes(way), way), ms()); this.safe = b } catch (e) {
             if (!asks) { p.failed(way, b, e); return null }
             // schon gesagt, dass es verloren geht, und trotzdem gewollt
             if (trouble === 'ablage') { this.safe = b; continue }
-            trouble = 'ablage'; continue
+            // gleich fragen: Hängt auch das Speichern, ginge es sonst im Kreis
+            trouble = 'ablage'; fresh = true; continue
           }
           continue
         }
         // Geht das nicht, sperrt die Ablage selbst den Platz (backupStore.ts); nur wo niemand gefragt wurde, bleibt es dann beim Alten
-        if (!KEEPS.includes(way)) try { await within(p.aside(way), this.ms) } catch (e) { if (!asks) { p.failed(way, null, e); return null } }
+        if (!KEEPS.includes(way)) try { await within(p.aside(way), ms()) } catch (e) { if (!asks) { p.failed(way, null, e); return null } }
         // Bleibt der alte Stand liegen, wird er höchstens noch einmal angeboten
-        if (this.safe && rule !== 'parken') await within(p.clear(), this.ms).catch(() => undefined)
+        if (this.safe && rule !== 'parken') await within(p.clear(), ms()).catch(() => undefined)
         // Während des Wartens kann jemand weitergearbeitet haben
         if (!this.open()) return left(way)
       }

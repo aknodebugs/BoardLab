@@ -34,6 +34,8 @@ type Tool = 'select' | 'wire' | 'label' | 'power' | 'nc'
 /** Bauteil aus der Bibliothek, das am Mauszeiger hängt. */
 export interface PlacingSymbol { id: string; def: LibSymbol; footprint: string }
 
+/** Neue Größe: Masseflächen wachsen mit und werden gleich neu gefüllt, wie über Claude (session.ts, setBoardSize) */
+const resized = (b: Board, w: number, h: number) => { const n = setBoardRect(b, w, h); if (!n.pours?.length) return n; try { return refillZones(n).board } catch { return n } }
 const EMPTY = emptySchematic()
 /** Bildschirmpunkte je mm bei 100 % (96 dpi) */
 const REAL = 96 / 25.4
@@ -720,7 +722,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
           : <div className="list checks">{nl.nets.map((n, i) => n.pins.length > 1 ? <div key={i} className={i === hotNet ? 'item on' : 'item'} {...clickRow(() => setHot(i === hotNet ? '' : n.name))} title={n.pins.map(p => p.ref + '.' + p.num).join(', ')}><span>{n.name}</span><em>{n.pins.length} Pins</em></div> : null)}</div>}
 
         <h3 data-help="sch-sync">Platine</h3>
-        {rect && <label className="field"><span>Größe (B × H)</span><span className="pair">{num(W, w => onChange(setBoardRect(board, w, H)))}{num(H, h => onChange(setBoardRect(board, W, h)))}<em>mm</em></span></label>}
+        {rect && <label className="field"><span>Größe (B × H)</span><span className="pair">{num(W, w => onChange(resized(board, w, H)))}{num(H, h => onChange(resized(board, W, h)))}<em>mm</em></span></label>}
         <button className="primary wide" disabled={busy || !nl.parts.length} onClick={apply} data-help="sch-eco">{busy ? 'Lade Footprints …' : 'Mit der Platine abgleichen …'}</button>
         {eco ? <div className="advice" data-help="sch-eco">
           <b>{eco.plan.changes.length} Änderung{eco.plan.changes.length === 1 ? '' : 'en'} – auswählen, was übernommen wird</b>

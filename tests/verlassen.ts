@@ -63,6 +63,7 @@ const run = async () => {
     d = stuckDesk('save'); r = await ends(d.l.leave(way)); ok(r !== 'nie' && !!r && d.files.join() === 'Meins', `${way}: gespeichert, der hängende Sicherungsordner hält nicht auf`)
     d = stuckDesk(); d.clean = d.open; r = await ends(d.l.leave(way)); ok(r !== 'nie' && !!r && !d.asked.length, `${way}: nichts ungespeichert, es geht einfach weiter`)
   }
+  for (const way of ['fenster', 'demo'] as Way[]) { d = stuckDesk('save', 'drop', 'drop'); d.hang = 1; d.back = 99; const r = await ends(d.l.leave(way)); ok(r !== 'nie' && !!r && d.asked.join() === ',haengt,ablage', `${way}: Datei und Sicherungsordner hängen beide. Nach drei Fragen ist man draußen`) }
   d = stuckDesk(); const kept = await ends(d.l.leave('claude')); ok(kept === null && d.failed === 1 && d.open === mine, 'claude: Hängt die Ablage, wird das Projekt nicht ersetzt')
   d = stuckDesk(); Object.assign(d.ports, { known: never }); d.clean = d.open; ok(!!await ends(d.l.leave('fenster')) && await ends(d.l.leave('fenster')) !== 'nie', 'Sicherungen lassen sich nicht einmal lesen: Schließen geht trotzdem')
 
