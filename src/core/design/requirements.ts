@@ -3,7 +3,7 @@
 // danach coerceRequirements) oder der Stichwort-Parser hier als Rückfall – kleine lokale Modelle liefern nicht immer
 // sauberes JSON. Was nicht sicher erkannt ist, fragt der Ablauf über openQuestions nach, statt still zu raten.
 
-import { stripIn } from './pixels'
+import { pixelByVolts, stripIn } from './pixels'
 import { availableControllers, availableText, controllerById, controllerFromValue, controllerShort, controllerSpec, COUNTED_PART, DEFAULT_MCU, findController, isAvailable, MCU_IDS, MCU_NONE as NO_MCU, PICO_2_WHAT } from './controllers'
 import { REV_PARALLEL, revpolMaxAmps } from './entry'
 import { DRV8871, driverTemp, motorDriver, motorRunAmps } from './modules'
@@ -645,7 +645,8 @@ const LFP_TEXT = 'LiFePO4-Zelle: Der Laderegler im Baukasten lädt bis 4,2 V (Li
 export function parseRequirements(text: string): { req: Requirements; known: string[] } {
   // Tippfehler in Fachwörtern vorab geradeziehen; der Satz des Nutzers bleibt als summary unverändert
   // Pufferbatterie der Uhr gleich lang ausblenden (die Stellen in raw und t müssen zueinander passen, siehe CAN)
-  const typed = fixTypos(text.trim()).text, raw = plainUnits(countOrder(typed)), t = raw.toLowerCase().replace(BACKUP_CELL, m => ' '.repeat(m.length))
+  // „netzteil 5v,60 pro meter,10m": Komma ohne Leerzeichen ist eine Aufzählung, keine Kommazahl
+  const typed = fixTypos(text.trim()).text.replace(/([a-zäöüß%)]),(?=\d)/gi, '$1, '), raw = plainUnits(countOrder(typed)), t = raw.toLowerCase().replace(BACKUP_CELL, m => ' '.repeat(m.length))
   const r = defaultRequirements(text.trim())
   const known = new Set<string>()
   const f = new Set<Feature>()
@@ -706,7 +707,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // „Lauflicht", „Blinklicht" sind Anzeigen aus LEDs, keine geschaltete Last („Licht schalten", „Rücklicht" bleiben Lasten)
   // „Tageslicht", „Pflicht", „geschützt", „die LEDs sollen leuchten" sind ebenfalls keine Last
   // Ein adressierbarer Streifen hängt an der Datenleitung, nicht an einem Schalter
-  const pixels = present(t, PIXEL_KEY), strip = (s: string) => pixels ? s.replace(/(?:led[- ]?)?(?:streifen|strips?|bänder|band)\b/g, m => ' '.repeat(m.length)) : s
+  const pixels = present(t, PIXEL_KEY) || pixelByVolts(t), strip = (s: string) => pixels ? s.replace(/(?:led[- ]?)?(?:streifen|strips?|bänder|band)\b/g, m => ' '.repeat(m.length)) : s
   const noShow = (s: string) => strip(s).replace(new RegExp(SHOW_LIGHT, 'g'), m => ' '.repeat(m.length)).replace(NOT_A_LOAD, m => ' '.repeat(m.length))
   const tl = noShow(sideless(t)), tcl = noShow(sideless(tc))
   // „Lichtsteuerung", „Beleuchtung" sind Lasten, zählen aber nicht als eigene Art neben den genannten Lampen
@@ -1019,6 +1020,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   if (ign) { r.counts.input = Math.min(INPUT_MAX, (x.has('inputs') ? r.counts.input ?? 1 : 0) + 1); x.add('inputs'); r.inputKind ??= 'signal'; known.add('counts.input'); known.add('inputKind') }
   // Sensoren, Anzeige, Speicherkarte und LED-Streifen aus dem Baukasten
   for (const [k, re] of BUILT) if (present(t, re)) x.add(k)
+  if (pixels) x.add('pixel')
   if (x.has('sd') && !sdFits(r.mcu)) { x.delete('sd'); if (r.mcu !== NO_MCU) lack(`SD-Karte: Am ${controllerShort(r.mcu)} liegen die SPI-Pins fest und sind schon belegt – der Kartenhalter geht mit ESP32 oder Raspberry Pi Pico.`) }
   if (x.has('pixel')) {
     const m = /(?<![\wäöüß.,])(\d{1,4})\s*(?:x\s*|×\s*|stück\s*)?(?:adressierbare\w*\s+|digitale\w*\s+)?(?:rgbw?-?\s*)?(?:leds?\b|ws28\d\d|sk68\d\d|neopixel)/.exec(t) ?? /(?:ws28\d\d\w?|sk68\d\d\w?|neopixel\w*)[^,;.\d]{0,20}?(\d{1,4})\s*(?:stück|leds?\b|pixel)/.exec(t)
@@ -1352,6 +1354,13 @@ export function applyAnswerEx(req: Requirements, field: string, answer: string):
       // zu viele Motoren meldet die Prüfung selbst; bei LEDs und Lasten nicht still kürzen
       else if (kind !== 'motor' && n > COUNT_MAX) { r.counts[kind] = COUNT_MAX; r.missing = [...new Set([...(req.missing ?? []), countCapText(n, kind === 'led' ? 'Status-LEDs' : 'Lastausgänge', COUNT_MAX)])] }
       else r.counts[kind] = n
+      break
+    }
+    case 'counts.button': case 'counts.input': {
+      const key = field === 'counts.button' ? 'button' : 'input', x: Extra = key === 'button' ? 'button' : 'inputs', max = key === 'button' ? BUTTON_MAX : INPUT_MAX, m = new RegExp(`(?:^|[^\\w.,])${NUM}(?![.,]\\d)`).exec(t), n = m ? toNum(m[1]) : /^(?:kein|null|nein|none)/.test(t) ? 0 : NaN
+      if (!Number.isFinite(n) || n > COUNT_READ) { fail(`In „${a.slice(0, 60)}" steht keine Anzahl, mit der ich etwas anfangen kann.`); break }
+      r.extras = [...(req.extras ?? []).filter(e => e !== x), ...(n ? [x] : [])]; r.counts[key] = Math.min(n, max)
+      if (n > max) r.missing = [...new Set([...(req.missing ?? []), countCapText(n, key === 'button' ? 'Taster' : 'Eingänge', max)])]
       break
     }
     case 'rails': r.rails = [...t.matchAll(/(\d+(?:[.,]\d+)?)/g)].map(m => num(m[1])).filter(x => x > 0 && x <= 24); break
