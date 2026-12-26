@@ -3,6 +3,22 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.10.0 (in Arbeit)
+
+### Claude arbeitet in deinem Fenster
+- **Einfach im Claude-Chat schreiben:** BoardLab geht von selbst auf, und du siehst die Platine beim Bauen, Anordnen und Verlegen wachsen. Ist schon ein Projekt offen, nimmt Strg+Z jeden Schritt von Claude zurück.
+- **Du entscheidest:** Ist schon ein Projekt offen, fragt BoardLab vorher. „Eigene Kopie“ lässt es unberührt, „Mitarbeit beenden“ geht jederzeit. Danach schreibt Claude nicht mehr in deine Datei.
+- **Deine Änderung gilt:** Änderst du etwas, während Claude rechnet, bleibt sie. Sein Ergebnis liegt als Zwischenstand bereit.
+- **„Dreh dieses Bauteil“:** Claude weiß, was du ausgewählt hast.
+- **Nichts geht unter:** Tritt ein anderes Projekt an die Stelle eines nicht gespeicherten, liegt das bisherige auf der Startseite zum Zurückholen bereit.
+- **Gehäuse aus dem Chat:** Claude kann das Gehäuse einstellen, prüfen, als Bild zeigen und als 3MF, STL oder STEP ausgeben.
+- **Kürzere Werkzeugliste** für Claude, um gut ein Drittel. Einzelheiten holt er bei Bedarf nach.
+
+### Außerdem
+- **Gehäuse als STEP** speichern, zum Beispiel für Fusion 360. Rundungen sind darin ebene Facetten.
+- Strg+R lädt BoardLab nicht mehr neu; dabei ging das offene Projekt verloren.
+- Die Wärmerechnung im Gehäuse brach bei Schlitzen oder Lüfter manchmal ab.
+
 ## 0.9.0 (in Arbeit)
 
 ### Vom Wunsch zur Platine
