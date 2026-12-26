@@ -23,12 +23,13 @@ const de = (v: number) => String(Math.round(v * 100) / 100).replace('.', ',')
 const DRIVER_OUT = /^([AB]?OUT[AB12]?\d?|[AB][1-4]?OUT|O[1-4]|M[12][AB]|[AB]O[12])$/
 const DRIVER_IN = /^(VM\d?|VMOT|VBB\d?|VS|PVDD|VCC2|VCC)$/
 
-export function feedCurrents(c: LimitCtx): FeedCurrents {
+/** full: bei gemeinsamer Stromklasse den vollen Klassenstrom nehmen (zum Auslegen) statt der sicheren Untergrenze (zum Beanstanden) */
+export function feedCurrents(c: LimitCtx, full = false): FeedCurrents {
   const open: FeedCurrents['open'] = [], loads = new Map<number, { a: number; name: string }[]>(), edges = new Map<number, { to: number; k: number }[]>()
   // Die Stromklassen vom Bau („Strom 0,5 A") fassen Netze in halben Ampere zusammen und nennen den größten Strom darin. Für das einzelne Netz
   // ist nur die Untergrenze sicher, sonst zählten zwei Lüfter mit 0,3 A als 1 A
   const cur = netCurrents(c.board), shared = (c.board.rules?.classes ?? []).filter(k => k.nets.length > 1).flatMap(k => { const m = /^Strom (\d+(?:,\d)?) A/.exec(k.name); return m ? [{ nets: new Set(k.nets.map(netLeaf)), low: Math.max(0.3, parseFloat(m[1].replace(',', '.')) - 0.5) }] : [] })
-  const least = (n: number): number | undefined => { const a = cur.get(n); return a?.from !== 'class' ? a?.current : Math.min(a.current, shared.find(k => k.nets.has(netLeaf(c.name(n))))?.low ?? Infinity) }
+  const least = (n: number): number | undefined => { const a = cur.get(n); return full || a?.from !== 'class' ? a?.current : Math.min(a.current, shared.find(k => k.nets.has(netLeaf(c.name(n))))?.low ?? Infinity) }
   const plus = (n: number) => !c.gnd(n) && (c.v(n) ?? 0) > 0, conns = (n: number) => c.on(n).map(x => x.f).filter(f => isConnector(f))
   const edge = (from: number, to: number, k = 1) => { const l = edges.get(from); if (l) l.push({ to, k }); else edges.set(from, [{ to, k }]) }
   const put = (rail: number, net: number, a: number) => { const l = loads.get(rail) ?? []; if (!l.length) loads.set(rail, l); l.push({ a, name: c.name(net) }) }
