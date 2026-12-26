@@ -17,7 +17,7 @@ export interface PartData {
   // --- thermisch ---
   rthJA?: number   // K/W Sperrschicht → Umgebung (frei stehend bzw. Standard-Testplatine)
   rthJC?: number   // K/W Sperrschicht → Gehäuse/Kühlfahne
-  rthJB?: number   // K/W Sperrschicht → Platine, höchstens: nennt das Blatt nur RθJA auf einer Platine, steht dieser hier (er enthält den Weg durch die Platine und ist deshalb größer)
+  rthJB?: number   // K/W Sperrschicht → Platine, Weg über die Beine ohne die Platine. Nennt das Blatt nur RθJA, darf dieser hier nicht stehen (er enthält die Platine, die eigens gerechnet wird), sondern der Wert eines Bausteins im gleichen Gehäuse
   tjMax?: number   // °C
   pTyp?: number    // W typische Eigenverlustleistung (Module, Controller)
   // --- MOSFET ---
@@ -197,7 +197,7 @@ const SEEDS: Seed[] = [
   { mpn: 'TPS5430', re: /TPS5430(?!\d)/, cls: 'switcher', desc: 'Abwärtswandler 3 A', vinMax: 36, ioutMax: 3, efficiency: 0.88, tjMax: 150 },
   { mpn: 'TPS54302', re: /TPS54302(?!\d)/, cls: 'switcher', desc: 'Synchroner Abwärtswandler 3 A', vinMax: 28, ioutMax: 3, efficiency: 0.88, tjMax: 125 },
   { mpn: 'LMR33630', re: /LMR3363/, cls: 'switcher', desc: 'Synchroner Abwärtswandler 3 A', vinMax: 36, ioutMax: 3, efficiency: 0.9, tjMax: 150 },
-  { mpn: 'AP63203', re: /AP6320[0-5]/, cls: 'switcher', desc: 'Synchroner Abwärtswandler 2 A, SOT-23-6', vinMax: 32, ioutMax: 2, efficiency: 0.9, rthJA: 89, rthJB: 89, tjMax: 125, note: 'RθJA 89 K/W auf einseitiger Platine mit kleinsten Pads, RθJC 39 K/W (Diodes DS41326 Rev. 3-2, S. 4)' },
+  { mpn: 'AP63203', re: /AP6320[0-5]/, cls: 'switcher', desc: 'Synchroner Abwärtswandler 2 A, SOT-23-6', vinMax: 32, ioutMax: 2, efficiency: 0.9, rthJA: 89, rthJB: 35, tjMax: 125, note: 'RθJA 89 K/W auf einseitiger Platine mit kleinsten Pads, RθJC 39 K/W (Diodes DS41326 Rev. 3-2, S. 4). RθJB nennt das Blatt nicht: 35 K/W vom TPS54302 im gleichen Gehäuse (TI SLVSDG6C, Thermal Information)' },
   { mpn: 'SY8089', re: /SY8089/, cls: 'switcher', desc: 'Synchroner Abwärtswandler 2 A, SOT-23-5', vinMax: 5.5, ioutMax: 2, efficiency: 0.9, tjMax: 150 },
   { mpn: 'XL4015', re: /XL4015/, cls: 'switcher', desc: 'Abwärtswandler 5 A, TO-263', vinMax: 36, ioutMax: 5, efficiency: 0.9, tjMax: 125 },
   { mpn: 'XL1509', re: /XL1509/, cls: 'switcher', desc: 'Abwärtswandler 2 A, SO-8', vinMax: 40, ioutMax: 2, efficiency: 0.85, tjMax: 125 },

@@ -1,11 +1,13 @@
 // Prüfungen am Gehäuse. Jede Prüfung liefert ok/Warnung/Fehler – oder „konnte nicht prüfen", wenn die Rechnung selbst
 // scheitert (dann ist das Ergebnis unbekannt, nicht schlecht).
-import type { Manifold } from 'manifold-3d'
+import type { CrossSection, Manifold } from 'manifold-3d'
 import type { Board, Vec2 } from '../model'
 import { arcPoints, distToSegment, padOutline, pointInPoly } from '../geom'
 import { boxCorners, distToBox, pcbScrew, type PartBox } from './derive'
+import { wallBody } from './fit'
 import { FANS, INSERT_EXTRA, SCREWS } from './tables'
-import type { CaseBuild, CaseMesh, CasePart } from './build'
+import { FACE_LABEL, type CaseFace } from './types'
+import { cutDepth, leaveAt, textCS, ventCS, type CaseBuild, type CaseMesh, type CasePart } from './build'
 
 export type CheckLevel = 'ok' | 'warn' | 'error' | 'unknown'
 /** origin: woher Grenzwert und Verfahren der Prüfung kommen */
@@ -25,6 +27,11 @@ export const CHECK_ORIGIN: Record<string, string> = {
   head: 'Kopfdurchmesser nach ISO 4762 plus 0,3 mm; Kupfer der Außenlagen einschließlich Flächen',
   screw: 'Normlängen ISO 4762; Einschraubtiefe laut Einsatz bzw. Richtwert 2 × d bei gewindeformenden Schrauben',
   open: 'gerechnet: Querschnitt des Steckers in der Wand gegen den Ausschnitt',
+  breach: 'gerechnet an Schnitten durch die Körper: Lücken in der Wand außerhalb der gewollten Öffnungen',
+  access: 'gerechnet; 8 mm Rücksprung und 25 mm freier Platz vor der Öffnung sind Richtwerte – am eigenen Stecker nachmessen',
+  limits: 'Vergleich der Angaben mit dem gebauten Gehäuse; übliche Grenzen für FDM-Druck sind Startwerte',
+  vents: 'gerechnet; Steg zwischen Schlitzen mindestens 0,8 mm (zwei Linien), Startwert',
+  text: 'gerechnet: Umriss der Schrift gegen die Fläche',
 }
 
 /** Mindestmaße für FDM (Startwerte): Wand 1,2 mm (≈ 3 Linien), Boden/Decke 0,8 mm (4 Schichten) */
@@ -286,19 +293,112 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
     if (off.length) res.push({ level: 'warn', detail: `ausgeschaltet: ${off.map(x => x.ref).join(', ')} – Stecker an der Kante ohne Öffnung` , refs: off.map(x => x.ref) })
     return res.length ? res : { level: 'ok', detail: 'keine Stecker an der Kante' }
   })
+
+  // 8. Wand nur dort offen, wo sie es soll
+  run('breach', 'Wand ungewollt offen', () => wallBreach(b, fmt))
+  // 9. Stecker von außen erreichbar
+  run('access', 'Stecker von außen erreichbar', () => {
+    const res: Omit<CaseCheck, 'id' | 'title'>[] = [], on = d.openings.filter(x => x.on && x.kind === 'side' && x.n && x.t && x.width)
+    const outer = new w.CrossSection(b.outer.map(l => l.map(p => [p.x, p.y] as [number, number])), 'EvenOdd')
+    for (const o of on) {
+      const deep = (o.recess ?? 0) - (o.pocket?.depth ?? 0)
+      if (deep > 8) res.push({ level: 'warn', detail: `${o.ref} sitzt ${fmt(deep, 1)} mm hinter der Außenseite der Wand: Ein Stecker reicht dort kaum hin, die Öffnung führt ins Leere. Stecker an den Rand setzen, dünnere Wand oder Grundriss „Kontur“ wählen.`, refs: [o.ref] })
+      const from = cutDepth(o, Math.max(o.width!, o.pocket?.w ?? 0), b.outer), wide = Math.max(o.width!, o.pocket?.w ?? 0)
+      const lane = new w.CrossSection([[[from, -wide / 2], [from + 25, -wide / 2], [from + 25, wide / 2], [from, wide / 2]]]).rotate(Math.atan2(o.n!.y, o.n!.x) * 180 / Math.PI).translate([o.c.x, o.c.y]).intersect(outer)
+      if (lane.area() < 0.5) continue
+      const pts = lane.toPolygons().flat(), free = Math.max(0, Math.min(...pts.map(p => (p[0] - o.c.x) * o.n!.x + (p[1] - o.c.y) * o.n!.y)) - from)
+      const side = pts.map(p => (p[0] - o.c.x) * o.t!.x + (p[1] - o.c.y) * o.t!.y), lap = Math.max(...side) - Math.min(...side)
+      res.push({ level: 'warn', detail: free < 0.5 ? `${o.ref}: Die Nachbarwand oder eine Säule steht ${fmt(lap, 1)} mm breit vor der Öffnung. Stecker weiter von der Ecke wegsetzen.` : `${o.ref}: Vor der Öffnung sind nur ${fmt(free, 0)} mm frei, dann kommt die Gegenseite des Gehäuses.`, refs: [o.ref] })
+    }
+    return res.length ? res : { level: 'ok', detail: on.length ? `${on.length} ${on.length === 1 ? 'Öffnung' : 'Öffnungen'}: Stecker nah an der Außenseite, davor frei` : 'keine Seitenöffnungen' }
+  })
+  // 10. Angaben, die so nicht gebaut werden oder unüblich sind
+  run('limits', 'Maße sinnvoll', () => {
+    const s = b.s, warn: string[] = []
+    if (Math.abs(s.split - L.split) > 0.05) warn.push(`Trennfuge bei ${fmt(s.split)} mm geht nicht (möglich ${fmt(L.floorTop + 2)} bis ${fmt(L.lidInner - 1)} mm), verwendet werden ${fmt(L.split)} mm`)
+    if (s.wall > 5) warn.push(`Wand ${fmt(s.wall)} mm ist ungewöhnlich dick: viel Material, Stecker sitzen tief`)
+    if (s.floor > 6 || s.top > 6) warn.push(`Boden ${fmt(s.floor)} mm, Deckel ${fmt(s.top)} mm: ungewöhnlich dick`)
+    if (s.clearance < 0.2) warn.push(`Spiel zwischen Platine und Wand nur ${fmt(s.clearance)} mm: Gedruckte Maße streuen mehr, die Platine klemmt oder passt nicht hinein (üblich 0,3 bis 0,5 mm)`)
+    return warn.length ? warn.map(detail => ({ level: 'warn', detail })) : { level: 'ok', detail: 'alle Angaben wie eingestellt gebaut, übliche Größenordnung' }
+  })
+  // 11. Schlitze und eigene Schrift passen auf ihre Fläche
+  const half = (f: CaseFace) => { const { w: bw, d: bd } = wallBody(b.faces).size, bh = b.size.h; return f === 'top' || f === 'bottom' ? [bw / 2, bd / 2] : f === 'front' || f === 'back' ? [bw / 2, bh / 2] : [bd / 2, bh / 2] }
+  if (b.s.ventsOn && b.s.vents.length) run('vents', 'Lüftungsschlitze passen', () => {
+    const res: Omit<CaseCheck, 'id' | 'title'>[] = []
+    for (const v of b.s.vents) {
+      const at = `${v.n} ${v.n === 1 ? 'Schlitz' : 'Schlitze'} zu ${fmt(v.l, 1)} × ${fmt(v.w, 1)} mm (${FACE_LABEL[v.face]})`, cs = ventCS(w, v)
+      if (!cs) { res.push({ level: 'warn', detail: `${at}: länger als breit angeben, so entsteht kein Schlitz.` }); continue }
+      const q = cs.bounds(), [hu, hv] = half(v.face), over = Math.max(v.u + q.max[0] - hu, -(v.u + q.min[0]) - hu, v.v + q.max[1] - hv, -(v.v + q.min[1]) - hv)
+      if (over > 1e-6) res.push({ level: 'error', detail: `${at}: ragen ${fmt(over, 1)} mm über die Fläche ${fmt(2 * hu, 0)} × ${fmt(2 * hv, 0)} mm hinaus und zerschneiden das Gehäuse. Weniger, kürzer oder verschieben.` })
+      if (v.n > 1 && v.pitch - v.w < 0.8) res.push({ level: 'error', detail: `${at}: Zwischen den Schlitzen bleibt ${v.pitch - v.w > 0 ? `nur ein Steg von ${fmt(v.pitch - v.w)} mm` : 'kein Steg'}. Mittenabstand mindestens ${fmt(v.w + 0.8, 1)} mm.` })
+    }
+    return res.length ? res : { level: 'ok', detail: 'alle Schlitze liegen auf ihrer Fläche, Stege ≥ 0,8 mm' }
+  })
+  if (b.s.texts.length) run('text', 'Eigene Schrift passt', () => {
+    const res: Omit<CaseCheck, 'id' | 'title'>[] = []
+    for (const t of b.s.texts) {
+      const cs = textCS(w, t)
+      if (!cs) continue
+      const q = cs.rotate(t.rot).bounds(), [hu, hv] = half(t.face), over = Math.max(t.u + q.max[0] - hu, -(t.u + q.min[0]) - hu, t.v + q.max[1] - hv, -(t.v + q.min[1]) - hv)
+      if (over > 1e-6) res.push({ level: 'warn', detail: `„${t.text.length > 40 ? t.text.slice(0, 40) + ' …' : t.text}“ ist ${fmt(q.max[0] - q.min[0], 0)} mm breit und ${fmt(q.max[1] - q.min[1], 0)} mm hoch, die Fläche ${FACE_LABEL[t.face]} hat ${fmt(2 * hu, 0)} × ${fmt(2 * hv, 0)} mm: Die Schrift ist abgeschnitten. Kleiner stellen, kürzen oder verschieben.` })
+    }
+    return res.length ? res : { level: 'ok', detail: 'jede Schrift liegt ganz auf ihrer Fläche' }
+  })
   return out
+}
+
+/**
+ * Lücken der Außenwand auf mehreren Höhen: Wandring minus Material. Was von innen nach außen durchgeht und nicht zu einer gewollten
+ * Öffnung gehört, ist ein Fehler. Die gewollten Bereiche kommen aus den Einstellungen, nicht aus dem Ausschnitt selbst.
+ */
+function wallBreach(b: CaseBuild, fmt: (v: number, n?: number) => string): Omit<CaseCheck, 'id' | 'title'> {
+  const { CrossSection: CS } = b.wasm, L = b.derived.levels, cs = (ls: Vec2[][]) => new CS(ls.map(l => l.map(p => [p.x, p.y] as [number, number])), 'EvenOdd')
+  const cavity = cs(b.cavity), outer = cs(b.outer), ring = outer.subtract(cavity)
+  if (ring.isEmpty()) return { level: 'unknown', detail: 'konnte nicht prüfen: keine Wand gefunden' }
+  const allowed: { z0: number; z1: number; c: CrossSection }[] = []
+  const strip = (c: Vec2, n: Vec2, a: number, e: number, w0: number) => new CS([[[a, -w0 / 2], [e, -w0 / 2], [e, w0 / 2], [a, w0 / 2]]]).rotate(Math.atan2(n.y, n.x) * 180 / Math.PI).translate([c.x, c.y])
+  const M = 0.4
+  for (const o of b.derived.openings) if (o.on && o.kind === 'side' && o.n && o.t && o.width) {
+    const wide = Math.max(o.width, o.pocket?.w ?? 0), high = o.pocket ? (o.pocket.h - (o.z1 - o.z0)) / 2 : 0
+    // eigene Wand: Mitte bis Außenseite; an schräger Wand seitlich höchstens um die halbe Breite weiter
+    const end = leaveAt(o.c, o.n, b.outer), tilt = [-1, 1].map(k => leaveAt({ x: o.c.x + o.t!.x * k * wide / 2.02, y: o.c.y + o.t!.y * k * wide / 2.02 }, o.n!, b.outer) - end).filter(v => v < wide / 2 + 0.2)
+    allowed.push({ z0: o.z0 - Math.max(0, high) - M, z1: o.z1 + Math.max(0, high) + M, c: strip(o.c, o.n, 0, end + Math.max(0, ...tilt) + M, wide + 2 * M) })
+  }
+  // Schlitze, Lüfter, eigene Schrift: Rechteck auf der Fläche, durch die Wanddicke
+  const onFace = (f: CaseFace, u0: number, u1: number, v0: number, v1: number) => {
+    if (f === 'top' || f === 'bottom') return
+    const q = b.faces[f], n = { x: q.n[0], y: q.n[1] }, m = (u0 + u1) / 2
+    allowed.push({ z0: q.o[2] + v0 - M, z1: q.o[2] + v1 + M, c: strip({ x: q.o[0] + q.u[0] * m, y: q.o[1] + q.u[1] * m }, n, -b.s.wall - 2, 2, u1 - u0 + 2 * M) })
+  }
+  if (b.s.ventsOn) for (const v of b.s.vents) { const q = ventCS(b.wasm, v)?.bounds(); if (q) onFace(v.face, v.u + q.min[0], v.u + q.max[0], v.v + q.min[1], v.v + q.max[1]) }
+  if (b.s.fan?.on) { const f = b.s.fan, r = f.size / 2 + 1; onFace(f.face, f.u - r, f.u + r, f.v - r, f.v + r) }
+  for (const t of b.s.texts) { const q = textCS(b.wasm, t)?.rotate(t.rot).bounds(); if (q && t.mode === 'engraved' && t.depth >= b.s.wall - 0.3) onFace(t.face, t.u + q.min[0], t.u + q.max[0], t.v + q.min[1], t.v + q.max[1]) }
+  // Fenster der Schnapphaken: 9 mm breit in der Unterschale, dicht unter der Trennfuge
+  const snap: [number, number] | undefined = b.s.lid === 'snap' ? [L.split - b.lip.h, L.split - b.lip.h + 2] : undefined
+  const levels = new Set<number>()
+  for (let z = L.floorTop + 0.4; z < L.lidInner - 0.2; z += Math.max(1, (L.lidInner - L.floorTop) / 16)) levels.add(z)
+  for (const o of allowed) if ((o.z0 + o.z1) / 2 > L.floorTop + 0.2 && (o.z0 + o.z1) / 2 < L.lidInner - 0.2) levels.add((o.z0 + o.z1) / 2)
+  // Lücken unter 0,7 mm Breite (Spiel im Falz, Trennfuge) zählen nicht
+  const inside = cavity.offset(-0.2, 'Miter', 2), outside = outer.offset(5, 'Miter', 2).subtract(outer.offset(0.2, 'Miter', 2))
+  let worst: { len: number; z: number; at: [number, number] } | undefined
+  for (const z of levels) {
+    if (snap && z > snap[0] - 0.2 && z < snap[1] + 0.2) continue
+    let gap = ring.subtract(b.solids.base.slice(z)).subtract(b.solids.lid.slice(z))
+    for (const a of allowed) if (z >= a.z0 && z <= a.z1) gap = gap.subtract(a.c)
+    for (const g of gap.offset(-0.35, 'Miter', 2).offset(0.35, 'Miter', 2).decompose()) {
+      const wide = g.offset(0.6, 'Miter', 2)
+      if (wide.intersect(inside).area() < 0.05 || wide.intersect(outside).area() < 0.05) continue
+      const q = g.bounds(), len = Math.hypot(q.max[0] - q.min[0], q.max[1] - q.min[1])
+      if (len > (worst?.len ?? 0)) worst = { len, z, at: [(q.max[0] + q.min[0]) / 2, (q.max[1] + q.min[1]) / 2] }
+    }
+  }
+  return worst ? { level: 'error', detail: `Die Wand ist bei x ${fmt(worst.at[0], 0)}, y ${fmt(-worst.at[1], 0)} mm (Platine) auf etwa ${fmt(worst.len, 0)} mm offen, obwohl dort keine Öffnung vorgesehen ist.` }
+    : { level: 'ok', detail: `ringsum geschlossen bis auf die gewollten Öffnungen (${levels.size} Schnitte)` }
 }
 
 /** Anzeigename eines Befestigungslochs: Bezeichner oder Lage auf der Platine */
 export const holeName = (h: { ref?: string; at: Vec2 }) => h.ref ?? `Loch bei ${h.at.x.toLocaleString('de-DE', { maximumFractionDigits: 1 })} | ${(-h.at.y).toLocaleString('de-DE', { maximumFractionDigits: 1 })}`
 
-/** Abstand von c längs n bis zur ersten Stelle außerhalb der Konturen (hier: Außenseite der Wand) */
-function leaveAt(c: Vec2, n: Vec2, loops: Vec2[][]): number {
-  const inside = (t: number) => loops.some(l => pointInPoly(c.x + n.x * t, c.y + n.y * t, l))
-  let t = 0
-  for (; t < 200 && inside(t); t += 0.05);
-  return t
-}
 /** Polygon auf die Seite f(p) ≥ 0 beschneiden (Sutherland-Hodgman, eine Halbebene) */
 function clipHalf(poly: Vec2[], f: (p: Vec2) => number): Vec2[] {
   const out: Vec2[] = []

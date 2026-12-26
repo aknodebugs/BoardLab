@@ -22,6 +22,14 @@ const tools = (await c.listTools()).tools as unknown as Tool[], names = new Set(
 
 console.log('Liste')
 ok(list.length < 45_000, `${tools.length} Werkzeuge, ${list.length} Zeichen (höchstens 45 000)`)
+// Fassung im Fenster-Assistenten, dazu ein Programm ohne Formulare (ask_user ist dort aus)
+const other = async (hooks: Parameters<typeof registerTools>[2], caps: object) => {
+  const sv = new McpServer({ name: 'p', version: '1' }), cl = new Client({ name: 'p', version: '1' }, { capabilities: caps }), [x, y] = InMemoryTransport.createLinkedPair()
+  registerTools(sv, new Session(), hooks); await Promise.all([sv.connect(x), cl.connect(y)])
+  return { tools: (await cl.listTools()).tools as unknown as Tool[], help: async (tool: string) => { const r = await cl.callTool({ name: 'tool_help', arguments: { tool } }) as { isError?: boolean; content: { text?: string }[] }; return { error: !!r.isError, text: r.content[0]?.text ?? '' } } }
+}
+const live = await other({ live: true, ask: async () => '', knowledge: async () => [] }, {}), plain = await other({ feedback: true, form: async () => undefined }, {})
+ok(JSON.stringify(live.tools).length < 45_000 && live.tools.length > 60, `im Fenster: ${live.tools.length} Werkzeuge, ${JSON.stringify(live.tools).length} Zeichen (höchstens 45 000)`)
 ok(!list.includes('¦'), 'kein Trennzeichen in der Liste')
 ok(short('Breite¦ in mm, Standard 80') === 'Breite' && full('Breite¦ in mm, Standard 80') === 'Breite in mm, Standard 80' && full('kurz¦¦ganz anders') === 'ganz anders' && short('¦nur Hilfe') === '', 'kurz und ausführlich aus einem Text')
 const lost = tools.filter(t => /"(maximum|minimum|pattern|\$schema)"/.test(JSON.stringify(t)))
@@ -35,7 +43,9 @@ const says: [string, RegExp][] = [
   ['accept_warning', /Nur freigeben, wenn der Nutzer.*hinnimmt; Fehler lassen sich nie freigeben/], ['accept_warning', /Begründung des Nutzers, Pflicht/], ['save_project', /nie überschrieben/], ['save_project', /nur, wenn der Nutzer es will/], ['export_fab', /nur, wenn der Nutzer das will/],
   ['export_fab', /Bestellt nichts; vorher release_check/], ['release_check', /nicht geprüft ist\. Ohne „bestellfertig" hier nie „fertig"/], ['sim_analyze', /unknown ist nicht geprüft und nie „in Ordnung"/], ['stress_test', /oder nicht geprüft/], ['list_capabilities', /nichts anbieten, was hier fehlt/],
   ['plan_design', /open_questions und assumptions dem Nutzer vorlegen, ready false = noch nicht bauen/], ['build_design', /nur nach Aussage des Nutzers/], ['build_design', /Lehnt ab, solange Pflichtfragen offen/], ['build_design', /Ersetzt das offene Projekt/], ['new_project', /ersetzt das offene Projekt/],
-  ['auto_place', /Entfernt Leiterbahnen/], ['ask_user', /Abbruch ist keine Zustimmung/], ['datasheet_import', /automatisch gelesen – bitte prüfen/], ['calc_impedance', /offene Fragen dem Nutzer stellen/], ['price_compare', /Richtwert/], ['enclosure', /trotz Fehlern schreiben, nur wenn der Nutzer es will/], ['enclosure', /fremde Datei ersetzen, nur wenn der Nutzer es will/], ['sim_run', /Kein Ersatz für Messung/]
+  ['auto_place', /Entfernt Leiterbahnen/], ['ask_user', /Abbruch ist keine Zustimmung/], ['datasheet_import', /automatisch gelesen – bitte prüfen/], ['calc_impedance', /offene Fragen dem Nutzer stellen/], ['price_compare', /Richtwert/], ['enclosure', /trotz Fehlern schreiben, nur wenn der Nutzer es will/], ['enclosure', /fremde Datei ersetzen, nur wenn der Nutzer es will/], ['sim_run', /Kein Ersatz für Messung/],
+  ['add_track', /[Ww]eicht nichts aus, danach check_layout/], ['thermal_compare', /nicht die Sperrschicht/], ['thermal_compare', /ersetzt die bisherigen/], ['sim_run', /series_ohm.{0,60}geschätzt/], ['sim_analyze', /series_ohm.{0,60}geschätzt/], ['check_fab_package', /board_defects.{0,20}Mängel der Platine/],
+  ...['schematic_apply', 'place_parts', 'set_outline', 'add_hole', 'set_net_rules', 'reroute_nets'].map((n): [string, RegExp] => [n, /"dry_run":\{[^}]*nichts ändern/])
 ]
 const gone = says.filter(([n, re]) => !re.test(JSON.stringify(one(n)).replaceAll('\\"', '"'))).map(([n, re]) => `${n}: ${re.source}`)
 ok(!gone.length, `${says.length - gone.length} von ${says.length} Hinweisen vorhanden${gone.length ? ', es fehlt ' + gone.join('; ') : ''}`)
@@ -47,6 +57,10 @@ const every = await Promise.all([...tools.map(t => t.name), ...Object.keys(REPLA
 ok(every.every(x => !x.r.error && x.r.json.text.length > 20 && !x.r.text.includes('¦')), `… für alle ${every.length} Namen, auch die ersetzten`)
 ok(every.filter(x => REPLACED[x.n]).every(x => x.r.json.use_instead === REPLACED[x.n]) && Object.values(REPLACED).every(n => names.has(n)), 'bei ersetzten steht der neue Name')
 ok(['settings.wall (Zahl ab 0.4 bis 10)', 'texts[].size (Zahl ab 2 bis 60)', 'fan.dir (out | in)'].every(x => every.find(y => y.n === 'enclosure')!.r.json.arguments.some((z: string) => z.startsWith(x))), 'auch zusammengefasste Felder einzeln, mit Grenzen')
+const off = await plain.help('ask_user')
+ok(!plain.tools.some(t => t.name === 'ask_user') && off.error && /ask_user.*kann dieses Programm nicht.*im Chat fragen/.test(off.text) && !/ask_user/.test((await plain.help('quatsch')).text), 'ask_user ohne Formulare: tool_help sagt, warum es fehlt: ' + off.text.slice(0, 140))
+const cc = JSON.stringify(every.find(x => x.n === 'connector_check')!.r.json.text), hl = JSON.stringify(every.find(x => x.n === 'hot_loop')!.r.json.text)
+ok(!/Regler|determinable/.test(cc) && /je Pin Netz und Funktion/.test(cc) && /Je Regler/.test(hl) && /determinable/.test(hl), 'connector_check beschreibt Stecker, hot_loop Regler')
 ok(/gibt es nicht\. Vorhanden: .*view_board/.test((await call('tool_help', { tool: 'quatsch' })).text), 'unbekannter Name: Liste der vorhandenen')
 const w = await call('new_project', { name: 'x', width: 1 })
 ok(w.error && /Nichts geändert/.test(w.text) && /Erwartet: width \(Zahl ab 3 bis 1500\): Breite in mm/.test(w.text) && /tool_help/.test(w.text), 'falsche Angabe: Meldung erklärt sie: ' + w.text.slice(0, 160))

@@ -31,7 +31,7 @@ import { connPinDefault, type ConnPinCfg } from '../circuit/build'
 import { SCHOTTKY } from '../sim/models'
 import { cleanLoss } from './partPower'
 import type { Basis, Input } from '../calc/basis'
-import { VF_LO, IQ_UNKNOWN, buckSwitchLoss, coilLoss, dcdcOf, diodeVf, etaAt, fetConduction, fetSwitching, gateTimes, iqOf, lossFields, rdsHot, type LossData } from './losses'
+import { VF_LO, IQ_UNKNOWN, buckSwitchLoss, coilLoss, dcdcOf, diodeVf, etaAt, icLoss, fetConduction, fetSwitching, gateTimes, iqOf, lossFields, rdsHot, type LossData } from './losses'
 
 export type PowerHow = 'simulation' | 'berechnet' | 'typisch' | 'offen'
 /** Wie aus einem Strom (A) die Leistung wird: W = p0 + v·I + r·I²; kind nennt den Hauptanteil. Für die Eingabe in Ampere. */
@@ -610,6 +610,13 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
           if (dcr && o.il !== undefined) { const p = coilLoss(o.il, dcr / 1000); ext += p; split.push(`${cv.coil.ref} ${fmtW(p)}`) }
           else { limits.push(`Der Verlust der Spule ${cv.coil.ref} steckt mit im Wert, weil ihr Gleichstromwiderstand fehlt.`); inputs.push(dcrAsk(cv.coil)) }
           lo = cv.kind === 'buck' && row?.vsat && vIn ? Math.min(lo, 0.8 * buckSwitchLoss(vIn, vOut, s.i, row.vsat, row.iq ?? 0)) : dcr ? Math.max(0, lo - ext) : 0.5 * Math.max(0, lo - ext)
+        }
+        // Verlust des Bausteins allein aus dem Datenblatt: genauer als der ganze Wirkungsgrad, in dem die Spule steckt
+        const alone = !mine && row && vIn ? icLoss(row, vIn, vOut, s.i) : undefined
+        if (alone !== undefined) return {
+          w: alone, how: 'berechnet', note: `Baustein allein laut Datenblatt ${de(alone / s.i, 3)} W je Ampere bei ${de(vIn!)} V Eingang · ${fmtA(s.i)} (Vorgabe für ${netName(s.net)}); Spule und Kondensatoren getrennt`,
+          amp: { kind: 'vi', v: alone / s.i, what: 'Verlust des Bausteins allein laut Datenblatt' }, current: s.i, currentNet: s.net, supply,
+          basis: { method: 'Verlust des Bausteins aus der Strom-Temperatur-Kurve', lo: 0.8 * alone, hi: Math.max(1.2 * alone, all), inputs: inputs.filter(x => !/^DCR|Gleichstromwiderstand/.test(x.name)), limits: ['Gemessen vom Hersteller im Dauerbetrieb bei 2 A; bei kleinerem Strom liegt der Verlust eher darunter.'] }
         }
         const w = Math.max(lo, all - ext)
         return {

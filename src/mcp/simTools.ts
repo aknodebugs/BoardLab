@@ -6,7 +6,7 @@ import type { Session } from './session'
 import { simAnalyze, type SimAnalyzeArgs, type SimFaultArgs, type SimMcArgs } from './sim'
 
 const common = {
-  sources: z.array(z.object({ net: z.string(), volts: z.number(), series_ohm: z.number().min(0).optional().describe('¦Standard 0,05 (geschätzt)') })).optional().describe('Einspeisungen¦; sonst aus Netznamen und Steckern angenommen'),
+  sources: z.array(z.object({ net: z.string(), volts: z.number(), series_ohm: z.number().min(0).optional().describe('Standard 0,05 (geschätzt)') })).optional().describe('▸Einspeisungen {net, volts, series_ohm (Standard 0,05 geschätzt)}¦; sonst aus Netznamen und Steckern angenommen'),
   loads: z.array(z.object({ net: z.string(), ohm: z.number().positive().optional(), amp: z.number().positive().optional().describe('¦A') })).optional().describe('Lasten für nicht simulierte ICs'),
   closed: z.array(z.string()).optional().describe('geschlossene Taster und Schalter'),
   pots_percent: z.record(z.string(), z.number().min(0).max(100)).optional().describe('¦Potentiometer → Stellung, Standard 50'),
