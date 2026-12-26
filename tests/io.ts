@@ -50,6 +50,7 @@ console.log('4. Drehgeber und Schrittmotor')
     ok(['10', '11', '12'].every((p, i) => net(b, 'U.' + p) === (STEPPERS[t].modes[i] ? '+3V3' : 'GND')), `${t}: ${STEPPERS[t].step}`)
   }
   ok(plan('ESP32 mit Schrittmotor NEMA17 über USB-C').blocking.some(x => /Schrittmotor/.test(x)) && plan('Schrittmotor 3 A, 24 V, ESP32').blocking.some(x => /externer Treiber/.test(x)) && plan('Schrittmotor mit TMC2209, 36 V, ESP32').blocking.some(x => /28 V/.test(x)), 'USB, 3 A und TMC2209 an 36 V: abgesagt')
+  { const s = new Session(), c = (s.planDesign({ text: 'CNC mit ESP32-S3, 3 Schrittmotoren NEMA17 mit DRV8825 1,5 A, 24 V, Not-Aus und 3 Endschaltern', approval: 'decide', detail: true } as never) as unknown as { coverage: { open: string[] } }).coverage; ok(!c.open.length, `CNC: jeder Teil des Wunsches zugeordnet ${c.open.join('; ')}`) }
   const p = plan('ESP32-S3 mit 2 Schrittmotoren NEMA17, 24 V'); ok(p.blocks.filter(b => b.block.id === 'stepper').length === 2 && p.blocks.filter(b => /^loadcap|Pufferkondensator .* Motortreiber/.test(b.block.title)).length === 2, 'zwei Motoren: je Modul ein Pufferkondensator')
 }
 

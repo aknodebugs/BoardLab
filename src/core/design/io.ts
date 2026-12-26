@@ -323,7 +323,7 @@ export function planIo(c: IoCtx): number {
         c.add(stepperBlock(type), `Schrittmotor ${k}`, { VMOT: c.IN, STEP: `STEP${k}`, DIR: `DIR${k}`, ST_A1: `ST${k}_A1`, ST_A2: `ST${k}_A2`, ST_B1: `ST${k}_B1`, ST_B2: `ST${k}_B2` })
         const buffer = loadCapFor(c.inMax); if (buffer) c.add({ ...loadCapBlock(buffer), title: `Pufferkondensator ${buffer.value} am Motortreiber` }, `Puffer direkt am Treiber ${k}: Ohne ihn zerstören Überschwinger das Modul`, { V_LOAD: c.IN })
         else c.warn(`Schrittmotor: Für ${de(c.inMax)} V fehlt ein passender Pufferkondensator – mindestens 47 µF direkt an VMOT ergänzen.`)
-        c.add(c.connector(`j_st${k}`, `Schrittmotor ${k}`, 'terminal', [`ST${k}_A1`, `ST${k}_A2`, `ST${k}_B1`, `ST${k}_B2`], ['Pin 1 und 2 = Spule A, Pin 3 und 4 = Spule B. Spulen mit dem Ohmmeter suchen; dreht der Motor falsch, eine Spule umpolen.'], want), `Klemme für Schrittmotor ${k}`)
+        c.add(c.connector(`j_st${k}`, `Schrittmotor ${k}`, 'terminal', [`ST${k}_A2`, `ST${k}_A1`, `ST${k}_B1`, `ST${k}_B2`], ['Pin 1 und 2 = Spule A, Pin 3 und 4 = Spule B. Spulen mit dem Ohmmeter suchen; dreht der Motor falsch, eine Spule umpolen.'], want), `Klemme für Schrittmotor ${k}`)
         c.signals.push({ signal: `STEP${k}`, why: `Schrittmotor ${k}: jeder Impuls ein Mikroschritt`, need: 'out' }, { signal: `DIR${k}`, why: `Schrittmotor ${k}: Drehrichtung`, need: 'out' })
         for (const o of ['A1', 'A2', 'B1', 'B2']) c.currents[`ST${k}_${o}`] = want
       }
