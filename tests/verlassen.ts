@@ -55,6 +55,17 @@ const run = async () => {
   d = new Desk(); await d.l.leave('claude'); d.l.now('claude'); await null; ok(d.shelf.filter(x => x === 'Meins').length === 1, 'schon versorgt: nicht doppelt')
   d = new Desk(); await d.l.leave('claude'); d.l.now('claude'); await d.l.leave('claude'); ok(d.shelf.filter(x => x === 'Meins').length === 2, 'wieder offen und wieder verlassen: Es zählt von vorn')
 
+  // Der Ordner für Sicherungen hängt: Nichts kommt zurück, heraus muss man trotzdem
+  const never = () => new Promise<void>(() => undefined), stuckDesk = (...a: Answer[]) => { const x = new Desk(); x.answers = a; Object.assign(x.ports, { shelve: never, park: never, aside: never, clear: never }); x.l = new Leaving(x.ports, 20); return x }
+  const ends = <T>(p: Promise<T>) => Promise.race([p, new Promise<'nie'>(r => setTimeout(() => r('nie'), 1500))])
+  for (const way of ['fenster', 'demo', 'neu'] as Way[]) {
+    d = stuckDesk('drop', 'drop'); let r = await ends(d.l.leave(way)); ok(r !== 'nie' && !!r && d.asked.join() === ',ablage', `${way}: Der Sicherungsordner hängt. Es wird gesagt, und mit „Änderungen verwerfen" geht es weiter`)
+    d = stuckDesk('save'); r = await ends(d.l.leave(way)); ok(r !== 'nie' && !!r && d.files.join() === 'Meins', `${way}: gespeichert, der hängende Sicherungsordner hält nicht auf`)
+    d = stuckDesk(); d.clean = d.open; r = await ends(d.l.leave(way)); ok(r !== 'nie' && !!r && !d.asked.length, `${way}: nichts ungespeichert, es geht einfach weiter`)
+  }
+  d = stuckDesk(); const kept = await ends(d.l.leave('claude')); ok(kept === null && d.failed === 1 && d.open === mine, 'claude: Hängt die Ablage, wird das Projekt nicht ersetzt')
+  d = stuckDesk(); Object.assign(d.ports, { known: never }); d.clean = d.open; ok(!!await ends(d.l.leave('fenster')) && await ends(d.l.leave('fenster')) !== 'nie', 'Sicherungen lassen sich nicht einmal lesen: Schließen geht trotzdem')
+
   console.log('Im Programm')
   const app = readFileSync('src/renderer/src/App.tsx', 'utf8')
   for (const way of Object.keys(WAYS)) ok(new RegExp(`'${way}'`).test(app), `App.tsx geht den Weg „${way}"`)

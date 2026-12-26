@@ -634,6 +634,8 @@ kbd { display: inline-block; min-width: 18px; text-align: center; padding: 1px 6
 .dlgcols { display: flex; gap: 18px; align-items: center; margin: 10px 0; }
 .dlgbtns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 /* Verlegen im Hintergrund: Fortschritt; erscheint erst nach kurzer Zeit, sperrt aber sofort (kurze Rechnungen flackern nicht) */
+/* Die Frage nach Ungespeichertem steht vor allem anderen, auch vor Hilfe und Befehlspalette */
+.dlgback.leaveask { z-index: 1000; }
 .dlgback.routejob { background: var(--scrim); animation: routejob-in .15s ease-out .35s both; }
 @keyframes routejob-in { from { opacity: 0; } to { opacity: 1; } }
 .routejob .dlg { width: 460px; }

@@ -45,7 +45,7 @@ import type { PlacingSymbol } from './schematicView'
 import { emptyBoard } from '@core/schematic/toBoard'
 import { NewProjectDialog } from './layerDialog'
 import { LeaveDialog } from './leaveDialog'
-import { Leaving, type Answer, type Left, type Ports, type Trouble, type Way } from './verlassen'
+import { Leaving, within, type Answer, type Left, type Ports, type Trouble, type Way } from './verlassen'
 import { lastCalcTab, type CalcPreset, type CalcTab } from './calcTab'
 import { ViewPanel } from './viewPanel'
 import { ThermalPanel } from './thermalPanel'
@@ -1263,8 +1263,8 @@ export function App() {
     if (!await leaving.leave('fenster')) return false
     // Tutorial läuft: Das eigene Projekt liegt in seinem Platz, der nächste Start bietet es an
     const st = tourStash.current
-    if (st?.parked) try { await backupWriteStrict(st.board.name, projectText(st.board), 'parked') } catch { if (!window.confirm(`„${st.board.name}“ ließ sich nicht sichern: BoardLab kann den Ordner für Sicherungen nicht beschreiben.\n\nTrotzdem schließen? Die Änderungen sind dann weg.`)) return false }
-    if (!dirtyBoard.current) await ports.current!.clear()
+    if (st?.parked) try { await within(backupWriteStrict(st.board.name, projectText(st.board), 'parked'), 8000) } catch { if (!window.confirm(`„${st.board.name}“ ließ sich nicht sichern: BoardLab kann den Ordner für Sicherungen nicht beschreiben.\n\nTrotzdem schließen? Die Änderungen sind dann weg.`)) return false }
+    if (!dirtyBoard.current) await within(ports.current!.clear(), 3000).catch(() => undefined)
     gone.current = true; return true
   }), [leaving, projectText])
   /** Warum Claude oder der Assistent das offene Projekt nicht ersetzen durfte */

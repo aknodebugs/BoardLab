@@ -59,11 +59,16 @@ export interface Ports {
   failed(way: Way, b: Board | null, e: unknown): void
 }
 
+/** Wartet höchstens ms: Hängt der Ordner für Sicherungen, gilt das wie „ging nicht", sonst käme man nie mehr aus dem Projekt */
+export function within<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise((yes, no) => { const t = setTimeout(() => no(new Error('Der Ordner für Sicherungen antwortet nicht.')), ms); p.then(v => { clearTimeout(t); yes(v) }, e => { clearTimeout(t); no(e) }) })
+}
+
 export class Leaving {
   /** zuletzt versorgter Stand; gilt nur, bis das nächste Projekt da ist */
   private safe: Board | null = null
   private asking = false
-  constructor(private p: Ports) {}
+  constructor(private p: Ports, /** so lange darf die Ablage brauchen */ private ms = 8000) {}
   private open() { const b = this.p.dirty(); return b && !this.p.same(b, this.safe) ? b : null }
 
   /** Seit leave ist nichts Neues dazugekommen */
@@ -80,7 +85,9 @@ export class Leaving {
     const asks = rule === 'fragen'
     if (asks) { if (this.asking) return null; this.asking = true }
     try {
-      await p.known(); this.safe = null
+      // Nur beim Schließen geht es auch ohne: Dort wird nichts überschrieben
+      if (way === 'fenster') await within(p.known(), this.ms).catch(() => undefined); else await p.known()
+      this.safe = null
       // fresh: eben erst festgestellt, dass es hängt, also gleich fragen
       let trouble: Trouble = '', fresh = false
       for (;;) {
@@ -98,7 +105,7 @@ export class Leaving {
           b = this.open()
         }
         if (b) {
-          try { await (rule === 'parken' ? p.park(b) : p.shelve(b, asks || UNWANTED.includes(way), way)); this.safe = b } catch (e) {
+          try { await within(rule === 'parken' ? p.park(b) : p.shelve(b, asks || UNWANTED.includes(way), way), this.ms); this.safe = b } catch (e) {
             if (!asks) { p.failed(way, b, e); return null }
             // schon gesagt, dass es verloren geht, und trotzdem gewollt
             if (trouble === 'ablage') { this.safe = b; continue }
@@ -107,8 +114,9 @@ export class Leaving {
           continue
         }
         // Geht das nicht, sperrt die Ablage selbst den Platz (backupStore.ts); nur wo niemand gefragt wurde, bleibt es dann beim Alten
-        if (!KEEPS.includes(way)) try { await p.aside(way) } catch (e) { if (!asks) { p.failed(way, null, e); return null } }
-        if (this.safe && rule !== 'parken') await p.clear()
+        if (!KEEPS.includes(way)) try { await within(p.aside(way), this.ms) } catch (e) { if (!asks) { p.failed(way, null, e); return null } }
+        // Bleibt der alte Stand liegen, wird er höchstens noch einmal angeboten
+        if (this.safe && rule !== 'parken') await within(p.clear(), this.ms).catch(() => undefined)
         // Während des Wartens kann jemand weitergearbeitet haben
         if (!this.open()) return left(way)
       }
