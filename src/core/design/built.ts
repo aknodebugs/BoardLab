@@ -8,12 +8,12 @@ import { netCurrents } from '../current/ampacity'
 import { GND_RE } from '../netNames'
 import { controllerById } from './controllers'
 import { isConnector as isPlug } from './place'
-import { countOrder } from './countOrder'
+import { countOrder, readOrder } from './countOrder'
+import { KIND, THINGS } from './spread'
 import { PIXEL_KEY, stripOuts, withoutStripOuts } from './pixels'
 import { motorsNamed, rotorsOf } from './esc'
 import { IO_IDS, IO_NAMES, IO_NET, ioCount, withoutIo, type IoId } from './io'
-import type { Requirements } from './requirements'
-
+import { fixTypos, type Requirements } from './requirements'
 /** Relais gibt es im Plan nur, wenn ein Baustein eins mitbringt. Sonst steht der Kontakt schon vor dem Bau als offen da und ist keine Überraschung. */
 export const relayPlanned = (blocks: readonly { block: { parts: readonly { key: string; symbol: string }[] } }[]): number => blocks.reduce((n, b) => n + b.block.parts.filter(p => /^Relay:/i.test(p.symbol)).length, 0)
 
@@ -152,13 +152,17 @@ export function strayCount(text: string, r: Requirements): { n: number; quote: s
   const f = new Set(r.features), x = new Set(r.extras ?? []), c = r.counts
   const max = Math.max(1, f.has('load') ? c.load : 0, f.has('motor') ? c.motor : 0, f.has('led') ? c.led : 0, x.has('button') ? c.button ?? 1 : 0, x.has('inputs') ? c.input ?? 0 : 0, x.has('pixel') ? c.strip ?? 1 : 0, ...IO_IDS.map(id => ioCount(r, id)))
   if (r.missing?.length) return undefined
-  const t = countOrder(text).split(/\s+/).map(w => w.replace(/^[„"'(]+|[.,;:!?"“”')]+$/g, ''))
+  const read = readOrder(fixTypos(text).text), boxes = read.marks.map(m => (m.noun ?? '').toLowerCase()).filter(Boolean)
+  // auch kleinere Zahlen, wenn sie in keiner geplanten Menge aufgehen („8 Relais und 5 Lichtschranken")
+  const plan = new Set([c.load, c.motor, c.led, c.button, c.input, c.strip, ...IO_IDS.map(id => ioCount(r, id))])
+  const t = read.text.split(/\s+/).map(w => w.replace(/^[„"'(]+|[.,;:!?"“”')]+$/g, ''))
   for (let i = 0; i < t.length; i++) {
     const n = WORDS[t[i].toLowerCase()] ?? (/^\d{1,2}x?$/.test(t[i]) ? parseInt(t[i], 10) : NaN), next = (t[i + 1] ?? '').toLowerCase(), prev = (t[i - 1] ?? '').toLowerCase()
-    if (!(n > max && n <= 32) || n === c.pixel || n * (c.strip ?? 1) === c.pixel || n === r.esc || n === r.qty || n === r.board.layers || n === r.board.holes?.n) continue
+    if (!(n > max && n <= 32) && !(n >= 2 && n <= max && !plan.has(n) && !new RegExp(KIND, 'i').test(next) && THINGS.test(next.replace(/[^a-zäöüß-]/g, ''))) || boxes.some(b => next.startsWith(b)) || n === c.pixel || n * (c.strip ?? 1) === c.pixel || n === r.esc || n === r.qty && /stück|stk|platinen|boards|exemplare|mal(?![a-z])/i.test(text) || n === r.board.layers && /lag(?:en|ig)|layer/i.test(text) || n === r.board.holes?.n && /loch|löch|bohr|schraub/i.test(text)) continue
     if (UNIT.test(next) || !/^[a-zäöüß]/.test(next) || STOP.test(next)) continue
+    if (/^(?:v(?:dc|ac|\/)|bar(?![a-z]))|zellen?$|batterien?$|akkus?$/.test(next)) continue
     // Maße, Zeiten, Versionen, Zellen, Adern und Typnummern sind keine Anzahl von Bauteilen
-    if (/^(?:mal|pol|adr|adern?|bit|zell|phas|lagig|jahr|monat|woche|tag|stund|minut|sekund|prozent|euro|€|platinen|boards|stufen|polig|leiter|draht|personen|zimmer|etagen|zoll|grad|fach|port|kbit|mbit|baud|jahre|uhr|bohr|löch|loch|schraub|prüf|testpunkt|leds?\b)/.test(next) || /^(?:version|v|bis|typ|raspberry|pico|usb|esp|modell|nr|nummer|-|–|x|×)$/.test(prev)) continue
+    if (/^(?:mal|pol|adr|adern?|bit|zell|phas|lagig|jahr|monat|woche|tag|stund|minut|sekund|prozent|euro|€|platinen|boards|stufen|polig|leiter|draht|personen|zimmer|etagen|zoll|grad|fach|port|kbit|mbit|baud|jahre|uhr|bohr|löch|loch|schraub|prüf|testpunkt|leds?\b)/.test(next) || /^(?:version|v|bis|typ|raspberry|pico|usb|esp|modell|nr|nummer|-|–|x|×)$/.test(prev) && !(prev === 'v' && /^\d/.test(t[i - 2] ?? ''))) continue
     return { n, quote: `${t[i]} ${t[i + 1]}` }
   }
   return undefined
@@ -168,7 +172,9 @@ export function settledBy(fields: Iterable<string>): Set<WantKey> {
   const out = new Set<WantKey>()
   for (const k of fields) {
     if (k === 'counts.strip' || /^exit\.fehlt.*Streifen/.test(k)) out.add('pixel')
-    if (k === 'aendern' || k === 'anzahl') for (const x of ['load', 'motor', 'esc', 'led', 'button', 'input'] as const) out.add(x)
+    if (/^anzahl\.(?:pixel|strip)$/.test(k)) { out.add('pixel'); continue }
+    if (/^anzahl\.(?:load|input|button|motor|led)$/.test(k)) { out.add(k.slice(7) as WantKey); continue }
+    if (k === 'aendern' || /^anzahl(?:\.|$)/.test(k)) for (const x of ['load', 'motor', 'esc', 'led', 'button', 'input'] as const) out.add(x)
     else if (/^counts\./.test(k)) out.add(k.slice(7) as WantKey)
     else if (/^(?:relais\.(?:aufgabe|last)|exit\.last)/.test(k)) out.add('load')
     else if (/^(?:drohne\.motor|exit\.motor)/.test(k)) { out.add('motor'); out.add('load') }
