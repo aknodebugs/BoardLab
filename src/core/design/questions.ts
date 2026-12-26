@@ -9,12 +9,14 @@ import { ARM_WIDTH, MOTOR_PLAY, motorSize } from './frame'
 import { availableControllers, controllerById, controllerShort, controllerSpec, isAvailable, MCU_NONE } from './controllers'
 import type { Want } from './built'
 import { fpArea, planDesign, type DesignPlan } from './plan'
-import { applyAnswerEx, blockQuestion, climateProbe, coverage, controllerInText, checkRequirements, LIMITS, RELAY_STD_A, sharedLoadLimit, missingLabel, normalizeRequirements, openQuestions, PLUG_ONLY, plugAsked, sensorWishes, type Extra, type Feature, type Question, type Requirements } from './requirements'
+import { parseRequirements, applyAnswerEx, blockQuestion, climateProbe, coverage, controllerInText, checkRequirements, LIMITS, RELAY_STD_A, sharedLoadLimit, missingLabel, normalizeRequirements, openQuestions, PLUG_ONLY, plugAsked, sensorWishes, type Extra, type Feature, type Question, type Requirements } from './requirements'
 import { mixedLoads } from './relay'
 import { escCount, motorsNamed } from './esc'
 import { DRV8871 } from './modules'
 import { SENSE_MAX_A } from './sense'
 import { PIXEL_MA } from './modules'
+import { answerDoubt, applyCounts, doubts, overCap, planned, type Doubt } from './doubts'
+import { settledBy } from './built'
 import { ledsFor, pixelByVolts, plainStripAmps, stripIn, stripOuts } from './pixels'
 import { saidIn } from './said'
 
@@ -435,7 +437,7 @@ function dress(q: Question, req: Requirements, text: string): DesignQuestion {
       return mk('Bestimmt Schalter, Leiterbahnen und Klemmen.', /schafft/.test(q.question) ? q.options[0] : q.options.find(o => /^bis 1 A/.test(o)) ?? q.options[0])
     }
     case 'switchSide': case 'switchSideAlt': return mk('Muss zur Verdrahtung der Last passen: gemeinsames Plus oder gemeinsame Masse.', q.options[0], ['Lasten hängen gemeinsam an Plus (übliche LED-Streifen, Relais, Ventile)', 'Lasten hängen an gemeinsamer Masse (z. B. Fahrzeug)'])
-    case 'counts.led': case 'counts.load': case 'counts.motor': return mk('Die Zahl bestimmt Pins und Platz.', q.options[Math.min(1, q.options.length - 1)])
+    case 'counts.led': case 'counts.load': case 'counts.motor': return mk('Die Zahl bestimmt Pins und Platz.', q.options[/gelesen: \d/.test(q.question) ? 0 : Math.min(1, q.options.length - 1)])
     case 'motorVoltage': return mk('Der Treiber arbeitet von 2,7 bis 10,8 V.', q.options.find(o => o.startsWith('6 V')) ?? q.options[0])
     case 'cells': return mk('In Reihe verdoppelt sich die Spannung – das entscheidet über Regler und Lader.', '', [], true)
     case 'acSupply': return mk('Auf die Platine kommt nur Gleichspannung.', q.options[0])
@@ -503,7 +505,13 @@ export function catalogAnswer(req: Requirements, field: string, answer: string):
   if (field === 'anzahl') {
     const a = low(answer), k = COUNT_KINDS.find(([, re]) => re.test(a)), n = Number(/\d+/.exec(a)?.[0])
     if (/nichts|lassen|egal/.test(a)) return { req, understood: true }
-    return k && n > 0 ? { req: normalizeRequirements(k[2](n)(req)), understood: true } : { req, understood: false, note: 'Bitte Zahl und Art nennen, zum Beispiel „4 Eingänge".' }
+    return k && n > 0 ? { req: normalizeRequirements(overCap(k[2](n)(req))), understood: true } : { req, understood: false, note: 'Bitte Zahl und Art nennen, zum Beispiel „4 Eingänge".' }
+  }
+  if (field.startsWith('anzahl.')) {
+    const d = doubts(req.summary, req).find(x => x.field === field); if (!d) return { req, understood: true }   // schon geklärt
+    if (leavesOpen(answer)) return { req: normalizeRequirements(applyCounts(req, d.options[0].set)), understood: true }
+    const set = answerDoubt(d, answer)
+    return set ? { req: normalizeRequirements(applyCounts(req, set)), understood: true } : { req, understood: false, note: `Bitte Zahl und Art nennen, zum Beispiel „${d.options[0].text}".` }
   }
   if (field === 'offen') {
     if (stop) return { req, understood: true, note: 'Der Entwurf wird beendet, gebaut wird nichts.' }
@@ -555,6 +563,8 @@ export const unknownQuestion = (what: string[]): DesignQuestion => ({
   options: ['ohne das bauen, von Hand ergänzen', STOP.text], suggest: 'ohne das bauen, von Hand ergänzen', effects: ['steht als „nicht umgesetzt" im Ergebnis, mit dem Weg von Hand', 'es wird nichts gebaut']
 })
 /** „fehlt im Baukasten"-Punkt, den die Antwort auf diese Frage klärt (Stichwort) */
+/** Zahl oder Verteilung mit zwei Lesarten: Pflichtfrage mit Vorschlag */
+export const doubtQuestion = (d: Doubt): DesignQuestion => ({ field: d.field, question: d.question, options: d.options.map(o => o.text), prio: 1, why: d.why, suggest: d.options[0].text, effects: d.options.map(() => '') })
 export const solvedBy = (field: string): string | undefined => findQ(field)?.solves
 /** Welche Auswahl eine Antwort in freien Worten trifft (für Tests); undefined = nicht eindeutig */
 export const optionFor = (field: string, answer: string): string | undefined => { const q = findQ(field); return q && pick(q, answer)?.text }
@@ -610,7 +620,8 @@ const rank = (f: string) => { const i = RANK.findIndex(r => f === r || f.startsW
  * geblieben, auto = „entscheide selbst": Dann gelten die Vorschläge auch für Pflichtfragen (außer must) und stehen als Annahme da.
  */
 export function briefing(req0: Requirements, known0: string[], text: string, answers: ReadonlyMap<string, string> = new Map(), o: { kept?: string[]; auto?: boolean; /** Widersprüche zwischen Satz und Funktionsliste */ ask?: readonly DesignQuestion[]; /** Fragen, die sich erübrigen */ skip?: readonly string[] } = {}): Briefing {
-  let req = req0
+  let req = req0, own: Requirements | undefined
+  const read = () => own ??= parseRequirements(text).req
   const cata = () => catalog(text, req).filter(q => !o.skip?.includes(q.field))
   const known = [...known0], effective = new Map(answers), assumptions: Assumption[] = [], dropped: string[] = []
   const asked = (f: string) => answers.has(f) || !!o.kept?.includes(f)
@@ -621,6 +632,10 @@ export function briefing(req0: Requirements, known0: string[], text: string, ans
     for (const q of o.ask ?? []) if (!effective.has(q.field)) add(q)
     // Grundfragen zuerst: Ihre Fassung hat mehr Antworten („Bei STM32 bleiben") als die zur Sperre
     for (const q of openQuestions(req, known)) add(dress(q, req, text))
+    const settled = settledBy([...effective.keys()].filter(k => !k.startsWith('auto:')))
+    // weicht eine Anzahl vom gelesenen Satz ab, hat sie schon jemand bewusst gesetzt
+    const set = (d: Doubt) => d.options.some(o => (['load', 'input', 'button', 'motor', 'led'] as const).some(c => c in o.set && d.field !== 'anzahl.je' && planned(req, c) !== planned(read(), c)))
+    for (const d of doubts(text, req)) if (!set(d) && !effective.has(d.field) && !(settled as Set<string>).has(d.field.slice(7)) && !effective.has('aendern') && !out.some(q => q.field === `counts.${d.field.slice(7)}`)) add(doubtQuestion(d))
     for (const b of plan.blocking) if (!cat.some(q => q.solves && req.missing?.includes(b) && missingLabel(b) === q.solves)) add(exitQuestion(req, b))
     add(railQuestion(req)); if (!plan.blocking.length) add(sizeQuestion(req, plan))
     // die Motorfragen der Drohne und ein schon gesperrter Motor: nicht doppelt fragen
@@ -681,7 +696,7 @@ export function fixedAssumptions(req: Requirements, known: string[], plan: Desig
   if (x.has('estop')) out.push({ field: 'estop', text: 'Not-Aus: Öffner, einkanalig, keine zertifizierte Sicherheitsfunktion; nach dem Entriegeln muss die Firmware den Neustart verhindern' })
   if (x.has('pixel')) {
     const s = stripIn(req.summary), o = stripOuts(req.summary), a = ledsFor(req.counts) * PIXEL_MA / 1000
-    out.push({ field: 'led.zahl', text: `${req.counts.strip ? `${req.counts.strip} LED-Streifen an eigenen Datenausgängen` : 'LED-Streifen'}: ${req.counts.pixel ? `${req.counts.pixel} LEDs${req.counts.strip ? ' zusammen' : ''}${o?.guessed ? ` (${o.per} je Streifen, „je" vermutet)` : ''}` : `Zahl nicht genannt, gerechnet mit 30 LEDs${req.counts.strip ? ' je Streifen' : ''}`}${s?.total ? ` (${s.strips > 1 ? `${s.strips} × ` : ''}${de(s.len!)} m mit ${s.per} je Meter${s.guessed ? ', „je Meter" vermutet' : ''})` : ''}, bei vollem Weiß rund ${de(a)} A an 5 V (${PIXEL_MA} mA je LED, Richtwert)${req.pixelCurrent !== undefined && a > req.pixelCurrent ? `; über die Platine höchstens ${de(req.pixelCurrent)} A` : ''}` })
+    out.push({ field: 'led.zahl', text: `${req.counts.strip ? `${req.counts.strip} LED-Streifen an eigenen Datenausgängen` : 'LED-Streifen'}: ${req.counts.pixel ? `${req.counts.pixel} LEDs${req.counts.strip ? ' zusammen' : ''}${o?.guessed ? ` (${o.per} je Streifen, „je" vermutet)` : ''}` : `Zahl nicht genannt, gerechnet mit 30 LEDs${req.counts.strip ? ' je Streifen' : ''}`}${s?.total ? ` (${s.lens ? s.lens.map(de).join(' + ') : `${s.strips > 1 ? `${s.strips} × ` : ''}${de(s.len!)}`} m mit ${s.per} je Meter${s.guessed ? ', „je Meter" vermutet' : ''}${s.eachGuessed ? ', Länge je Streifen vermutet' : ''})` : ''}, bei vollem Weiß rund ${de(a)} A an 5 V (${PIXEL_MA} mA je LED, Richtwert)${req.pixelCurrent !== undefined && a > req.pixelCurrent ? `; über die Platine höchstens ${de(req.pixelCurrent)} A` : ''}` })
   }
   if (x.has('pixel') && pixelByVolts(req.summary) && !/ws28|sk68|neopixel|adress|digital/i.test(req.summary)) out.push({ field: 'led.art', text: 'LED-Streifen: adressierbar (WS2812B oder gleich), weil 5 V und LEDs je Meter genannt sind; einfarbige Streifen haben meist 12 oder 24 V und brauchen einen Schaltausgang' })
   const probe = effective.has('sensor.fuehler') || effective.has('anzeige.fuehler') || effective.has('sensor.platz')

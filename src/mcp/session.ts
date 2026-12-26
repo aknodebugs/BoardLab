@@ -19,6 +19,7 @@ import { decisionText, planDesign, sizeNote, type DesignPlan } from '../core/des
 import { DT_MAX, GATE_DRIVER, HIGHSIDE_PWM_VMAX, HIGHSIDE_VMAX, HIGHSIDE_VMIN, highSideDesign, highSideMaxAmps, PFET, pfetRth } from '../core/design/loads'
 import { applySuggestions, fmtCost, resolvePick, suggest } from '../core/design/suggest'
 import { ASK_MAX, briefing, catalogAnswer, fixedAssumptions, orderAssumptions, openFromAnswers, knownAfter, leavesOpen, stopped, runtimeText, suggestionFor, unknownQuestion, countQuestion, wantsFromAnswers, solvedBy, wantsAuto, type Assumption, type Briefing, type DesignQuestion } from '../core/design/questions'
+import { doubts } from '../core/design/doubts'
 import { countsInText, deviations, isSoft, relayPlanned, settledBy, strayCount, wantsOf, wishDeviations } from '../core/design/built'
 import { fullCoverage, wishAssumptions, wishItems, type FullCoverage } from '../core/design/wish'
 import { CHOSE, fnsText, mainGaps, readFns, unusedFields, type Fn, type Gap } from '../core/design/functions'
@@ -1624,7 +1625,8 @@ export class Session {
     const strange = b.more || dec.answers.has('offen') ? [] : wishItems(wish, b.req, planDesign(b.req), b.effective).filter(i => i.unknown).map(i => i.what)
     if (strange.length && !dec.auto) { if (b.questions.length < ASK_MAX) b.questions.push(unknownQuestion(strange)); else b.more++ }
     // eine Zahl, die größer ist als alles Geplante: Sonst wird still zu wenig gebaut
-    const found = dec.answers.has('anzahl') ? undefined : strayCount(wish, b.req)
+    // „je Regal zwei Sprinkler" fragt schon das Netz aus doubts.ts
+    const all = dec.answers.has('anzahl') ? undefined : strayCount(wish, b.req), found = all && doubts(wish, b.req).some(d => d.quote.includes(all.quote)) ? undefined : all
     // „8 Taster" → „mit 4 bauen": Die Zahl ist schon entschieden und steht als bewusste Abweichung da
     const stray = found && [...dec.answers.keys()].some(k => k.startsWith(`exit.fehlt.${found.n} `)) ? undefined : found
     if (stray && !dec.auto) { const q = countQuestion(stray.n, stray.quote); if (b.questions.length < ASK_MAX) b.questions.unshift(q); else b.more++ }
@@ -1829,6 +1831,8 @@ export class Session {
     // Strom oder Spannung aus dem Wunsch, die nichts erfüllt: sperrt – außer der Nutzer hat dazu selbst etwas anderes entschieden
     const own = brief ? [...brief.effective.keys()].filter(k => !brief.assumptions.some(x => x.field === k)) : []
     if (!strict) for (const u of cov.unmet ?? []) if (!own.some(k => CHOSE[u.unit].test(k))) want.push({ key: 'named', id: u.text })
+    // „entscheide selbst": Eine Zahl mit zwei Lesarten ist gebaut, aber nicht bestätigt – das hält „bestellfertig" auf
+    if (brief) for (const x of brief.assumptions) if (/^anzahl(?:\.|$)/.test(x.field) && !own.includes(x.field)) want.push({ key: 'named', id: `Menge nicht bestätigt: ${x.text}` })
     const gaps = strict && !got?.fns ? [] : this.gaps(cov, plan, got?.fns, got?.said ?? new Map(), got?.dropped ?? []); for (const g of gaps) want.push({ key: g.chosen ? 'weaker' : 'missing', id: g.what })
     for (const t of hazards(plan, cov.open)) want.push({ key: 'risk', id: t })
     const wrong = deviations(this.need(), want).filter(w => w.key !== 'missing' && !isSoft(w)), lack = gaps.filter(g => !g.chosen)

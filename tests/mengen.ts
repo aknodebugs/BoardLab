@@ -1,12 +1,13 @@
 // Mengen in Alltagssätzen: Was jemand zählt oder mit „je", „pro", „und" verteilt, muss als diese Zahl im Entwurf ankommen.
 //   npx tsx tests/mengen.ts
+// Teil D entstand vor der zweiten Reparatur, E stammt aus einer unabhängigen Prüfung, F und ASK prüfen das Sicherheitsnetz (doubts.ts).
 // Teil A entstand, bevor der Code gelesen war, und wird nicht an das Ergebnis angepasst; Teil B entstand danach, Teil C mit Sätzen,
 // die beim Ausprobieren der ersten Lösung noch falsch gelesen wurden.
 
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Board } from '../src/core/model'
-import { builtFacts, countsInText, deviations, strayCount, wantsOf } from '../src/core/design/built'
+import { builtFacts, countsInText, deviations, strayCount, wantsOf, wishDeviations } from '../src/core/design/built'
 import { planDesign } from '../src/core/design/plan'
 import { coverage, parseRequirements, type Requirements } from '../src/core/design/requirements'
 import { STRIP_MAX } from '../src/core/design/pixels'
@@ -79,6 +80,182 @@ const C: [string, Want][] = [
   ['Pumpe über Relais schalten, 12 V ESP32, Taster', { load: 1, button: 1 }]
 ]
 
+/** Runde 2: vor der Reparatur geschrieben, ohne den Code oder die Sätze der Gegenprüfung dazu anzusehen */
+const D: [string, Want][] = [
+  ['Rollosteuerung ESP32 24 V: 3 Rollos, pro Rollo 2 Relais, 2 Taster und 1 Endschalter', { load: 6, button: 6, input: 3 }],
+  ['ESP32 12 V für 4 Gewächshausbeete, jedes Beet bekommt ein Ventil und einen Taster', { load: 4, button: 4 }],
+  ['2 Garagentore an 24 V, ESP32, für jedes Tor zwei Relais und zwei Endschalter', { load: 4, input: 4 }],
+  ['Es gibt drei Zimmer, in jedem Zimmer sollen 2 Lampen geschaltet werden, 24 V, ESP32', { load: 6 }],
+  ['5 V ESP32 WS2812B: drei Regalböden, je Regalboden ein Streifen mit 40 LEDs', { strips: 3, leds: 120, load: 0 }],
+  ['Neopixel an ESP32, 5 V Netzteil, 2 Stück, jeweils 72 LEDs', { strips: 2, leds: 144 }],
+  ['WS2812B Streifen 2 Stück à 90 LEDs, 5 V, ESP32', { strips: 2, leds: 180 }],
+  ['ESP32 5 V, WS2812B Streifen mit 50, 70 und 90 LEDs', { strips: 3, leds: 210 }],
+  ['ESP32 mit 5 V, zwei WS2812B Streifen, einer 2 m und einer 3 m lang, 60 LEDs pro Meter', { strips: 2, leds: 300 }],
+  ['drei Streifen WS2812B zu je 2 Metern mit 30 LEDs pro Meter, ESP32, 5 V', { strips: 3, leds: 180 }],
+  ['4 x 1 m WS2812B mit 60 LEDs/m, 5 V 20 A, ESP32', { strips: 4, leds: 240 }],
+  ['WS2812B 5 V ESP32, zwei Streifen mit insgesamt 100 LEDs', { strips: 2, leds: 100 }],
+  ['ein WS2812B-Streifen mit 5 m und 60 LEDs/m, 5 V, ESP32', { strips: 1, leds: 300 }],
+  ['ESP32 24 V, 4fach Relais und 6fach Eingang', { load: 4, input: 6 }],
+  ['ESP32 24 V, vierfach-Relaismodul, zweifach-Taster', { load: 4, button: 2 }],
+  ['6 mal Eingang, 3 mal Relais, 24 V, ESP32', { input: 6, load: 3 }],
+  ['Eingänge: acht Stück, Ausgänge: vier Stück, 24 V, ESP32', { input: 8, load: 4 }],
+  ['12 V ESP32, 3 Lüfter, Pumpe, Heizung', { load: 5 }],
+  ['12 V ESP32, Pumpe, Lüfter, 2 Ventile und eine Lampe', { load: 5 }],
+  ['24 V ESP32, 2 Relais und ein weiteres Relais als Reserve', { load: 3 }],
+  ['24 V ESP32, 5 Ventile, dazu 2 Reserveausgänge', { load: 7 }],
+  ['ESP32 24 V, 6 Eingänge plus 2 Reserve-Eingänge, 1 Relais', { input: 8, load: 1 }],
+  ['3 DC-Motoren 6 V mit jeweils einem Endschalter, ESP32, USB-C', { motor: 3, input: 3 }],
+  ['Zwei DC-Motoren 12 V, jeder Motor hat 2 Endschalter, ESP32', { motor: 2, input: 4 }],
+  ['ESP32 24 V, 2 Pumpen, pro Pumpe ein Taster und eine Status-LED', { load: 2, button: 2, led: 2 }],
+  ['ESP32 24 V, 4 Relais, zu jedem Relais ein Taster', { load: 4, button: 4 }],
+  ['ESP32 24 V, 4 Ventile, jedes mit eigener LED', { load: 4, led: 4 }],
+  ['12 V, ESP32: sechs Magnetventile, je Ventil 300 mA', { load: 6 }],
+  ['12 V, ESP32, 4 Relais, je 2 davon für Licht und Heizung', { load: 4 }],
+  ['24 V ESP32, 8 Eingänge, davon 4 für Endschalter', { input: 8 }],
+  ['24 V ESP32, insgesamt 6 Relais, 4 für Licht und 2 für Lüfter', { load: 6 }],
+  ['ESP32 24 V, zwei Gruppen mit je 3 Relais', { load: 6 }],
+  ['ESP32 24 V, 2x4 Relais und 2x4 Eingänge', { load: 8, input: 8 }],
+  ['ESP32 an 12 V, ein Dutzend Eingänge und ein halbes Dutzend Relais', { input: 12, load: 6 }],
+  ['ESP32 an 12 V mit einem Paar Relais und drei Tastern', { load: 2, button: 3 }],
+  ['ESP32 an 24 V, Relais (6 Stück), Taster (2 Stück)', { load: 6, button: 2 }],
+  ['ESP32 24 V, beide Tore brauchen je 1 Relais und 2 Endschalter', { load: 2, input: 4 }],
+  ['Aquarium 12 V ESP32: Pumpe, Heizung, Licht, je mit Taster', { load: 3, button: 3 }],
+  ['24 V ESP32 Bewässerung mit sieben Ventilen und einer Pumpe', { load: 8 }],
+  ['ESP32-C3 12 V, 2 Kanal Dimmer für LED-Streifen, pro Kanal ein Taster', { load: 2, button: 2 }],
+  ['ESP32 24 V: 3 Förderbänder mit je 1 Relais, 2 Lichtschranken-Eingängen und 1 Taster', { load: 3, input: 6, button: 3 }],
+  ['ESP32 24 V, vier Relais für vier Lampen', { load: 4 }],
+  ['ESP32 12 V, 3 Pumpen mit 1 A und 2 Ventile mit 0,5 A', { load: 5 }],
+  ['Ampel mit rot, gelb und grün, 24 V Lampen, ESP32, 3 Ausgänge', { load: 3 }],
+  ['Terrarium ESP32 12 V: 2 Lampen, 1 Heizmatte, 1 Nebler, 2 Lüfter', { load: 6 }],
+  ['ESP32 24 V, pro Etage 2 Relais, 3 Etagen', { load: 6 }]
+]
+
+/** Sätze einer unabhängigen Prüfung samt ihren Erwartungen */
+const E: [string, Want][] = [
+  ['brauch ne platine mit esp32 und 12v für 3 pumpen und 2 ventiele', { load: 5 }],
+  ['ESP32 24V, hätte gern sechs Relays und 4 Tatser', { load: 6, button: 4 }],
+  ['2 WS2812 Streifen, je 5 m mit 60 LEDs/m, 5V Netzteil, ESP32', { strips: 2, leds: 600, load: 0 }],
+  ['3x ws2812b strip a 1m (60 leds pro meter) an esp32, 5v', { strips: 3, leds: 180, load: 0 }],
+  ['ESP32 5V, 4 LED-Streifen WS2812B mit 30, 40, 50 und 60 LEDs', { strips: 4, leds: 180, load: 0 }],
+  ['Ein Streifen WS2812B 2 Meter lang, 144 LEDs pro Meter, ESP32, 5 V Netzteil', { strips: 1, leds: 288, load: 0 }],
+  ['24V ESP32: 2 Relais für Licht, 1 Relais für die Pumpe und 3 Taster', { load: 3, button: 3 }],
+  ['Ich möchte 4 Rolläden steuern, je Rolladen 2 Relais und 2 Taster, ESP32, 24 V', { load: 8, button: 8 }],
+  ['je 3 Relais und Eingänge, ESP32 an 24V', { load: 3, input: 3 }],
+  ['ESP32, 12 V, ein paar Taster (4) und 2 Lüfter', { button: 4, load: 2 }],
+  ['Aquariumsteuerung 12V mit ESP32: 1 Heizstab, 2 Pumpen, 1 Lüfter, 1 Taster, 2 Schwimmerschalter', { load: 4, button: 1, input: 2 }],
+  ['8-Kanal Relaiskarte mit ESP32, 24 V', { load: 8 }],
+  ['8fach Relais und 8fach Eingang, ESP32, 24V', { load: 8, input: 8 }],
+  ['zwei dutzend Taster? nein, 6 Taster reichen, ESP32 USB-C', { button: 6 }],
+  ['ESP32 mit 2 DC Motoren (12V, 1A) und pro Motor 2 Endschalter', { motor: 2, input: 4 }],
+  ['24 V, ESP32, drei Magnetventile à 0,5 A, zwei Pumpen à 1 A', { load: 5 }],
+  ['ESP32 mit 12 V: Lüfter 4 Stk, Taster 1 Stk', { load: 4, button: 1 }],
+  ['ESP32-C3 5V, zwei Neopixel Stränge mit zusammen 200 LEDs', { strips: 2, leds: 200, load: 0 }],
+  ['WS2812B-Streifen, 3 Stück, jeder 100 LEDs lang, ESP32, 5 V 10 A', { strips: 3, leds: 300, load: 0 }],
+  ['Fußbodenheizung: 6 Heizkreise mit je einem Stellventil 24 V, ESP32', { load: 6 }],
+  ['für 2 Tore je einen Motor (12 V, 1 A) und je zwei Endschalter, ESP32', { motor: 2, input: 4 }],
+  ['ESP32 24V 4 Relais, davon 2 für Licht und 2 für Lüfter', { load: 4 }],
+  ['ESP32, 24 V, mindestens 5 Eingänge und maximal 3 Relais', { input: 5, load: 3 }],
+  ['einen Taster, einen Lüfter und nen WS2812B Streifen mit 50 LEDs, ESP32 an 5 V', { button: 1, load: 1, strips: 1, leds: 50 }],
+  ['vier mal WS2812B mit je 1,5 m à 60 LED/m, 5V, ESP32', { strips: 4, leds: 360, load: 0 }],
+  ['Hochbeet: 12V, ESP32, Pumpe, 2 Ventile und 3 Status LEDs', { load: 3, led: 3 }],
+  ['ESP32 12 V, 2-Kanal-Relais plus Taster je Kanal', { load: 2, button: 2 }],
+  ['Garagentor: 2 Endschalter, 1 Taster, 1 Relais, 24V, ESP32', { input: 2, button: 1, load: 1 }],
+  ['ESP32 24V, 3 Pumpen und zusätzlich noch 1 Reserve-Ausgang', { load: 4 }],
+  ['12 V, ESP32: zehn Eingänge, zwo Relais', { input: 10, load: 2 }],
+  ['5V ESP32 WS2812B Matrix 8x32 und 2 Taster', { strips: 1, leds: 256, button: 2, load: 0 }],
+  ['ESP32 an 24V mit 2x4 Relais', { load: 8 }],
+  ['LED-Controller mit ESP32, 2 WS2812B Streifen mit 5 m und 60 LEDs/m, 5 V Netzteil', { strips: 2, leds: 600, load: 0 }],
+  ['3 WS2812B Streifen, jeder mit 100 LEDs, ESP32, 5 V', { strips: 3, leds: 300, load: 0 }],
+  ['4x WS2812B mit je 50 LEDs, ESP32, 5 V 20 A', { strips: 4, leds: 200, load: 0 }],
+  ['2 DC Motoren mit je 2 Endschaltern, ESP32, 12 V', { motor: 2, input: 4 }]
+]
+
+/** Zweiter Satz eigener Sätze, geschrieben als das Netz schon stand, vor dem ersten Lauf damit */
+const F: [string, Want][] = [
+  ['ESP32 24 V: 5 Türen, pro Tür ein Magnetventil und ein Türkontakt', { load: 5, input: 5 }],
+  ['Für jede der 3 Boxen brauche ich 2 Lüfter und einen Taster, 12 V, ESP32', { load: 6, button: 3 }],
+  ['12 V ESP32, je 3 Pumpen und 3 Ventile', { load: 6 }],
+  ['24 V ESP32, 2 Schaltschränke mit jeweils 3 Relais', { load: 6 }],
+  ['ESP32 5 V, WS2812B: 4 Bahnen zu je 30 LEDs', { strips: 4, leds: 120 }],
+  ['2 Lichterketten WS2812B mit 50 und 80 LEDs, 5 V, ESP32', { strips: 2, leds: 130 }],
+  ['ESP32 12 V, Relais 2x, Taster 3x', { load: 2, button: 3 }],
+  ['24 V, ESP32, sechs Eingänge, davon zwei für Endschalter, und vier Relais', { input: 6, load: 4 }],
+  ['ESP32 24 V, vier Kanäle, jeder Kanal 2 A', { load: 4 }],
+  ['WS2812B 3 x 100 LEDs, ESP32, 5 V', { strips: 3, leds: 300 }],
+  ['ESP32 12 V, ein Lüfter pro Schrank, 3 Schränke', { load: 3 }],
+  ['24 V ESP32 mit 7 Eingängen und 5 Lampen à 10 W', { input: 7, load: 5 }],
+  ['12 V, ESP32: Pumpe 1, Pumpe 2, Pumpe 3 und ein Taster', { load: 3, button: 1 }],
+  ['2 Etagen, 3 Ventile je Etage, 24 V, ESP32', { load: 6 }]
+]
+/** Dritter Satz eigener Sätze, nach dem Netz und vor dem ersten Lauf damit geschrieben: 12 von 20 lasen sich auf Anhieb richtig */
+const G: [string, Want][] = [
+  ['Hühnerstall 12 V mit ESP32: 2 Klappen, jede Klappe hat ein Relais und 2 Endschalter', { load: 2, input: 4 }],
+  ['An jedem der 4 Tische zwei Lampen, 24 V, ESP32', { load: 8 }],
+  ['ESP32 24 V, zwei Pumpen sowie je Pumpe ein Schwimmerschalter', { load: 2, input: 2 }],
+  ['ESP32 5 V 20 A, 3 WS2812B-Streifen, insgesamt 6 m, 60 LEDs/m', { strips: 3, leds: 360 }],
+  ['24 V, ESP32, 3 Zonen mit je 2 Ventilen plus eine Hauptpumpe', { load: 7 }],
+  ['12 V ESP32: Lüfter (3 Stück), Pumpe (1 Stück), Taster (2 Stück)', { load: 4, button: 2 }],
+  ['ESP32 24 V mit acht Eingängen und acht Ausgängen', { input: 8, load: 8 }],
+  ['Pro Beet 1 Ventil, insgesamt 6 Beete, 12 V, ESP32', { load: 6 }],
+  ['ESP32 24 V: 2 Motoren 1 A, je Motor ein Endschalter links und einer rechts', { motor: 2, input: 4 }],
+  ['24 V ESP32: vier Relais und noch zwei Relais extra', { load: 6 }],
+  ['ESP32 12 V, zwei Doppelrelais', { load: 4 }],
+  ['ESP32 12 V, 3er-Taster und 2 Relais', { button: 3, load: 2 }],
+  ['24 V ESP32, für 5 Heizkörper jeweils ein Stellventil, dazu 1 Pumpe', { load: 6 }],
+  ['ESP32 USB-C mit 2 Tastern und je Taster einer LED', { button: 2, led: 2 }],
+  ['ESP32 24 V, 10 Lampen in 2 Gruppen', { load: 10 }],
+  ['12 V, ESP32, 2-mal 4 Relais', { load: 8 }],
+  ['6 Ventile 24 V, jeweils 0,5 A, 6 Eingänge, ESP32', { load: 6, input: 6 }],
+  ['ESP32 5 V, zwei Ringe WS2812B mit 24 LEDs', { strips: 2, leds: 48 }]
+]
+/** Vierter Satz, ebenso vor dem ersten Lauf geschrieben: 8 von 15 auf Anhieb richtig, 5 still falsch, danach repariert */
+const H: [string, Want][] = [
+  ['Schaltkasten 24 V mit ESP32: 2 Reihen à 4 Relais', { load: 8 }],
+  ['ESP32 12 V, 3 Aquarien, jeweils Pumpe und Heizstab schalten', { load: 6 }],
+  ['24 V, ESP32, Relais: 4, Taster: 3, Eingänge: 2', { load: 4, button: 3, input: 2 }],
+  ['ESP32 5 V: 2 Regale, jedes Regal 1,5 m WS2812B mit 60 LEDs pro Meter', { strips: 2, leds: 180 }],
+  ['ESP32 24 V, pro Ventil ein Endschalter, es sind 5 Ventile', { load: 5, input: 5 }],
+  ['ESP32 24 V, 4 Eingänge zu je 24 V und 4 Relais zu je 2 A', { input: 4, load: 4 }],
+  ['24 V ESP32, dreimal Relais, zweimal Taster', { load: 3, button: 2 }],
+  ['ESP32 mit 12 V, 6 Lüfter à 0,2 A und pro Lüfter eine LED', { load: 6, led: 6 }],
+  ['ESP32 24 V, 3 Pumpen, zu jeder Pumpe gehört ein Taster und ein Schwimmerschalter', { load: 3, button: 3, input: 3 }],
+  ['ESP32 12 V für 2 Zelte: je Zelt 1 Lüfter, 1 Lampe und 1 Pumpe', { load: 6 }],
+  ['24 V ESP32, 5 Ausgänge, 1 davon als Reserve', { load: 5 }],
+]
+/** Fünfter Satz: die ersten Fehler einer weiteren Blindprobe und 14 neue Sätze, davon 8 auf Anhieb richtig, 2 gefragt, 4 still falsch */
+const I: [string, Want][] = [
+  ['ESP32 24 V, Eingänge 4, Ausgänge 6', { input: 4, load: 6 }],
+  ['5 V ESP32, WS2812B Streifen links 1 m und rechts 2 m, 60 LEDs/m', { strips: 2, leds: 180 }],
+  ['ESP32 5 V, zwei gleiche WS2812B Streifen, jeweils 2,5 m, 30 LEDs pro Meter', { strips: 2, leds: 150 }],
+  ['24 V, ESP32, Ventile (4) und Endschalter (4)', { load: 4, input: 4 }],
+  ['ESP32 12 V, 4 Bienenstöcke mit jeweils einer Heizmatte und einem Lüfter', { load: 8 }],
+  ['24 V ESP32: 3 Pumpen, 3 Taster, 3 Endschalter', { load: 3, button: 3, input: 3 }],
+  ['Carport 12 V ESP32, zwei Lampen je Stellplatz, drei Stellplätze', { load: 6 }],
+  ['5 V ESP32, WS2812B, 6 Buchstaben mit je 12 LEDs', { leds: 72 }],
+  ['ESP32 24 V, ein Relais je Phase, 3 Phasen', { load: 3 }],
+  ['ESP32 12 V, 5 Lüfter, einer davon als Reserve, 2 Taster', { load: 5, button: 2 }],
+  ['ESP32 24 V, 3 Tore, pro Tor Relais und Endschalter', { load: 3, input: 3 }],
+  ['ESP32 USB-C, 4 Tasten und 4 LEDs, dazu 2 Relais', { button: 4, led: 4, load: 2 }],
+  ['5 V 10 A ESP32, drei WS2812B Streifen: 40, 60 und 80 LEDs', { strips: 3, leds: 180 }],
+  ['ESP32 24 V, 2 Hebebühnen, jeweils 2 Relais, 3 Endschalter und 1 Taster', { load: 4, input: 6, button: 2 }]
+]
+/** Mehrdeutig oder unvollständig: Hier muss eine Mengenfrage kommen, nie still eine Zahl */
+const ASK: string[] = [
+  '24 V ESP32, je Zimmer 2 Relais und ein Taster',
+  '12 V ESP32, für jede Pflanze eine Pumpe',
+  '3 Fenster mit je 2 Relais, 2 Taster, ESP32, 24 V',
+  'ESP32 5 V, 3 WS2812B-Streifen mit 30 und 60 LEDs',
+  'ESP32 24 V, 6 Relais und 4 Lichtschranken',
+  'ESP32 24 V, 8 Relais, je Relais 2 Dingsbums',
+  '24 V ESP32, pro Maschine 1 Relais, 2 Eingänge',
+  'ESP32 12 V, mehrere Relais und 2 Taster',
+  'ESP32 12 V, 2 Pumpen, 3 Ventile, je 1 Taster',
+  'ESP32 24 V, 3 Regale, an jedem Regal zwei Sprinkler',
+  'ESP32 5 V, 5 WS2812B Streifen, zwei mit 30 LEDs, drei mit 60 LEDs',
+  'ESP32 12 V, ein paar Relais und ein Taster',
+  'ESP32 24 V, 4 Endschalter und 3 Eingänge'
+]
+
 let fails = 0, checks = 0
 const ok = (c: boolean, m: string) => { checks++; if (!c) { console.log(' FEHLER ' + m); fails++ } }
 /** Mehr als baubar: Der Plan hält an und nennt die gewünschte Zahl. Auch dann ist sie richtig gelesen. */
@@ -90,13 +267,41 @@ function got(r: Requirements): Required<Want> {
     motor: f.has('motor') ? r.counts.motor : 0, led: f.has('led') ? r.counts.led : 0, strips: capped(r, /^\d+ LED-Streifen/) ?? (x.has('pixel') ? r.counts.strip ?? 1 : 0), leds: x.has('pixel') ? r.counts.pixel ?? 0 : 0, env: x.has('env')
   }
 }
-for (const [part, list] of [['A', A], ['B', B], ['C', C]] as const) for (const [text, want] of list) {
+for (const [part, list] of [['A', A], ['B', B], ['C', C], ['D', D], ['E', E], ['F', F], ['G', G], ['H', H], ['I', I]] as const) for (const [text, want] of list) {
   const r = parseRequirements(text).req, g = got(r)
   const bad = (Object.keys(want) as (keyof Want)[]).filter(k => g[k] !== want[k]).map(k => `${k} ${g[k]} statt ${want[k]}`)
   ok(!bad.length, `${part}: „${text}": ${bad.join(', ')}`)
   // Was in den Plan geht, wird dort auch gebaut – oder der Plan hält an und sagt es
   const p = planDesign(r), n = (re: RegExp) => p.blocks.filter(b => re.test(b.block.id)).length
   if (!p.blocking.length) ok(n(/^(?:lowside|highside|relay)$/) === g.load && n(/^ledstrip/) === g.strips && n(/^input/) === g.input && n(/^button/) === g.button, `${part}: Plan weicht ab: „${text}"`)
+}
+
+// ---------- Sicherheitsnetz: Zahlen und „je", die nicht aufgehen ----------
+const ask = (text: string, more: object = {}, s = new Session()) => s.planDesign({ text, ...more } as never) as unknown as { open_questions: { field: string; question: string; suggest?: string; options: string[] }[]; more_questions?: number; requirements: Requirements; assumptions?: { field?: string; text: string }[] }
+const countsAsked = (text: string) => ask(text).open_questions.filter(q => /^(?:anzahl|counts)(?:\.|$)/.test(q.field))
+for (const t of ASK) { const q = countsAsked(t); ok(q.length > 0 && q.every(x => !!x.suggest), `gefragt mit Vorschlag: „${t}"`) }
+// Gegenprobe: eindeutige Sätze bekommen keine Mengenfrage. Hier lässt der Satz wirklich zwei Lesarten zu, oder die Frage gab es schon vorher:
+const MAY = /beide Tore/
+for (const list of [A, B, C, D, E, F, G, H, I]) for (const [t] of list) if (!MAY.test(t)) { const q = countsAsked(t); ok(!q.some(x => x.field.startsWith('anzahl')), `keine überflüssige Mengenfrage: „${t}": ${q.map(x => x.question).join(' ')}`) }
+{
+  const t = '24 V ESP32, je Zimmer 2 Relais und ein Taster', by = (a: string) => got(ask(t, { answers: { 'anzahl.mal': a } }).requirements)
+  for (const [a, load, button] of [['3-mal: 6 Lastausgänge, 3 Taster', 6, 3], ['5', 10, 5], ['4-mal', 8, 4], ['vier', 8, 4], ['6 Relais und 2 Taster', 6, 2]] as const) { const g = by(a); ok(g.load === load && g.button === button, `Antwort „${a}": ${g.load} Ausgänge, ${g.button} Taster`) }
+  ok(!ask(t, { answers: { 'anzahl.mal': '3-mal' } }).open_questions.some(q => q.field.startsWith('anzahl')), 'beantwortet: nicht noch einmal gefragt')
+  const some = ask('ESP32 12 V, 2 Relais und Pumpe').open_questions.find(q => q.field === 'counts.load')
+  ok(!some || some.suggest === '3', `ungezählter Posten: Vorschlag ist die gelesene Zahl (${some?.suggest})`)
+  ok(!countsAsked('12 V ESP32 fürs Wohnmobil: 5 Lampen, Wasserpumpe, Lüfter, 3 Taster').length, 'Einzelposten in der Aufzählung: gezählt ohne Frage')
+  const w = '3 Fenster mit je 2 Relais, 2 Taster, ESP32, 24 V'
+  ok(got(ask(w, { answers: { 'anzahl.button': '4' } }).requirements).button === 4 && got(ask(w, { answers: { 'anzahl.button': '2 Taster' } }).requirements).button === 2, 'eigene Zahl und Vorschlag wirken')
+  const p = 'ESP32 5 V, 3 WS2812B-Streifen mit 30 und 60 LEDs'
+  ok(got(ask(p, { answers: { 'anzahl.pixel': '150' } }).requirements).leds === 150, 'LED-Summe als Antwort')
+  ok(ask('ESP32, 2 WS2812B Streifen mit 5 m und 60 LEDs/m, 5 V 30 A Netzteil', { approval: 'decide' }).assumptions!.some(x => /600 LEDs.*Länge je Streifen vermutet/.test(x.text)), 'Länge ohne „je": als Annahme sichtbar')
+}
+{
+  // „entscheide selbst": gebaut wird mit dem Vorschlag, „bestellfertig" bleibt gesperrt
+  const lock = (text: string) => { const s = new Session(); s.buildDesign({ text, approval: 'decide', route: false } as never); return (wishDeviations((s as unknown as { board: Board }).board) ?? []).filter(d => /Menge nicht bestätigt/.test(d.text)) }
+  ok(lock('24 V ESP32, je Zimmer 2 Relais und ein Taster').length === 1, 'entscheide selbst: unklare Menge sperrt nach dem Bau')
+  ok(lock('ESP32 24 V, 6 Relais und 4 Lichtschranken').length === 1, 'entscheide selbst: nicht zugeordnete Zahl sperrt nach dem Bau')
+  ok(!lock('ESP32 24 V, 2 Relais und 2 Taster').length, 'klare Menge sperrt nicht')
 }
 
 // ---------- mehrere Streifen: gebaut, beschriftet, nachgezählt ----------
@@ -148,5 +353,5 @@ for (const text of ['ESP32 mit Temperatursensor über I²C, USB-C', 'ESP32-C3 mi
   ok(c.open_questions.some(q => q.field === 'counts.strip'), 'Liste und Satz nennen verschiedene Zahlen: Rückfrage')
 }
 
-console.log(fails ? `\n${fails} von ${checks} FEHLER` : `\nMengen: ${checks} Prüfungen in Ordnung (${A.length + B.length + C.length} Sätze)`)
+console.log(fails ? `\n${fails} von ${checks} FEHLER` : `\nMengen: ${checks} Prüfungen in Ordnung (${[A, B, C, D, E, F, G, H, I].flat().length} Sätze)`)
 process.exit(fails ? 1 : 0)

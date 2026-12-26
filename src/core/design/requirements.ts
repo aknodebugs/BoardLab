@@ -11,6 +11,7 @@ import { DRV8871, driverTemp, motorDriver, motorRunAmps } from './modules'
 import { ESC_MAX } from './esc'
 import { F_PWM, highSideDesign, highSideMaxAmps, lowsideFet, lowsideMax, NFETS } from './loads'
 import { countOrder } from './countOrder'
+import { spare } from './spread'
 import { RELAY_MAX_A } from './relay'
 import { surgeVolts } from './extras'
 import { ANA_KEY, type NtcR, IO_IDS, IO_MAX, IO_NAMES, ioCount, ioPins, readIo, STEPPERS, type AnaRange, type IoId, type StepperType } from './io'
@@ -285,7 +286,7 @@ const WORDS: Record<string, number> = { ein: 1, eine: 1, einen: 1, einem: 1, ein
 const NUM = `(\\d+(?!\\d)|(?:${Object.keys(WORDS).join('|')})(?=[^a-zäöüß]|-?kanal|-?fach|er[\\s-]))`
 const toNum = (s: string) => /^\d+$/.test(s) ? parseInt(s, 10) : WORDS[s.toLowerCase()] ?? NaN
 /** Höchstzahlen je Art – wie bei applyAnswer; was darüber liegt, ist eher eine verlesene Zahl als ein Wunsch. */
-const COUNT_MAX = 16
+export const COUNT_MAX = 16
 /** Zahlen darüber sind verlesen (Jahreszahl, Typnummer), keine Anzahl; dazwischen (über COUNT_MAX) meldet der Parser „zu viele", statt still zu kürzen. */
 const COUNT_READ = 99
 /** Eine Zahl mit Einheit dahinter ist eine Größe, keine Anzahl („12 V Motor", „24V Relais", „2 A Last", „1,5 A"). */
@@ -599,6 +600,7 @@ const AMP_SUM_BEFORE = /(?:zusammen|insgesamt|gesamt[a-zäöüß]*|total|summe)[
 const AMP_SUM_AFTER = /^\s*(?:zusammen|insgesamt|gesamt|total|in\s+summe|für\s+alle)/
 /** Stichwörter der Versorgung für Ströme („24 V 3 A Netzteil") – „Eingänge" gehören nicht dazu. */
 const AMP_SUPPLY = /netzteil|netzgerät|labornetz\w*|versorg\w*|(?:ein)?speisung|gespeist|eingang(?![a-zäöüß])|supply|\binput\b|adapter|trafo|akku|batterie|battery|hutschiene|bordnetz|buchse|\busb|stromquelle/g
+const DIGIT: Record<string, number> = { zwei: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, acht: 8, zehn: 10, zwölf: 12 }
 /** Summe der Lasten aus gezählten Posten; „4 Relais für 4 Pumpen" sind dieselben Ausgänge, „2 Relais und 3 Ventile" sind fünf. */
 function loadCount(t: string, hits: CountHit[], how: { word: boolean; unsure?: boolean }): number {
   const sumOf = hits.find(h => /^(?:lastausg|lastschalter)/.test(h.key))
@@ -750,7 +752,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   const noAnalog = (s: string) => s.replace(new RegExp(ANALOG_KEY, 'g'), m => ' '.repeat(m.length))
   const outLoad = present(noAnalog(tl), '(?:schalt|leistungs)ausg[aä]ng\\w*|schalt-?aktor\\w*|relaisaktor\\w*') || (!!countBefore(noAnalog(tcl), OUT_KEY) && present(noAnalog(tl), OUT_KEY))
   // „8 Kanäle, 24 V, je Kanal 500 mA": Kanäle mit Strom sind Lastausgänge
-  const ampChannels = !!countBefore(noAnalog(tcl), 'kan[aä]le?n?\\b') && /(?:je|pro|per)\s+(?:kanal|channel)[^,;.]{0,20}?\d\s*m?a(?![a-zäöüß])|\d\s*m?a\s+(?:je|pro|per)\s+(?:kanal|channel)/.test(tl)
+  const ampChannels = !!countBefore(noAnalog(tcl), 'kan[aä]le?n?\\b') && /(?:jede[rnm]?|je|pro|per)\s+(?:kanal|channel)[^,;.]{0,20}?\d\s*m?a(?![a-zäöüß])|\d\s*m?a\s+(?:je|pro|per)\s+(?:kanal|channel)/.test(tl)
   const relayOnly = /relais|relay/.test(t) && !/ventil|valve|pump|l[üu]fter|fan|heiz|heater|streifen|strip|solenoid/.test(t)
   if (present(tl, LOAD_KEY) || present(tl, 'lichtsteuerung\w*|beleuchtung\w*') || present(tl, DIMMER_KEY) || outLoad || ampChannels) {
     f.add('load')
@@ -787,16 +789,21 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     if (!n && span) { r.counts.load = Number(span[1]); known.add('counts.load') }
     const extra = hits.length ? [...tl.matchAll(new RegExp(LOAD_KEY, 'g'))].filter(m => !generic(m[0]) && !(coilOf && ownCoil(m)) && !/(?:^|\s)für\s+(?:(?:den|die|das|ein|eine|einen)\s+)?$/.test(tl.slice(Math.max(0, m.index! - 12), m.index)) && !hits.some(h => m.index! < h.end && m.index! + m[0].length > h.at)
       && (/(?:^|[^\wäöüß])(?:und|sowie|and|plus)\s+$/.test(tl.slice(Math.max(0, m.index! - 8), m.index)) && hits.some(h => h.end <= m.index! && m.index! - h.end < 16) || hits.some(h => h.at >= m.index! && /^[a-zäöüß]*\s+(?:und|sowie|and|plus)\s+$/.test(tl.slice(m.index! + m[0].length, h.at)))
-        || /relais|relay/.test(m[0]) && alone(m) && hits.every(h => !/relais|relay/.test(h.key)))) : []
-    if (extra.length) { r.counts.load += extra.length; known.delete('counts.load') }
-    if (extra.length || how.unsure || (!n && new RegExp(SOME + LOAD_KEY).test(tcl))) { known.delete('counts.load'); known.add('ask:counts.load') }
+        || alone(m) && (/relais|relay/.test(m[0]) || !/steuer|regel|streifen|schütz/.test(m[0])) && hits.every(h => !/relais|relay/.test(h.key)))) : []
+    // „3 Pumpen und 1 Reserve-Ausgang"
+    const free = hits.length ? spare(tcl, 'aus') : 0
+    if (free) { r.counts.load += free }
+    // „5 Lampen, Wasserpumpe, Lüfter": lauter eigene Posten in der Einzahl, da ist nichts offen
+    const plain = extra.every(m => alone(m) && !/relais|relay|ventile|pumpen|lampen|leuchten|magnete/.test(m[0]))
+    if (extra.length) { r.counts.load += extra.length; if (!plain) known.delete('counts.load') }
+    if (extra.length && !plain || how.unsure || (!n && new RegExp(SOME + LOAD_KEY).test(tcl))) { known.delete('counts.load'); known.add('ask:counts.load') }
     // Relaisspulen ziehen typisch 30–150 mA: dann ist die Stromfrage überflüssig
     if (relayOnly) { r.loadCurrent = 0.2; known.add('loadCurrent') }
   }
   // Status-LEDs: ohne LED-Streifen und ohne Betriebs-LED (die ist die Ergänzung pwrled, keine Status-LED am GPIO)
   const noLed = (s: string) => s.replace(/led[- ]?(streifen|strips?|leisten?|b[äa]nder|band|strahler|lampen?|leuchten?|spots?|birnen?|kan[aä]l\w*|dimmer\w*|str[aä]ng\w*|treiber\w*|beleuchtung\w*|controller\w*|(?:an)?steuer\w*|regler\w*|platine\w*|projekt\w*)/g, '').replace(PWRLED_RE, ' ')
   // „WS2812 mit 30 LEDs": Das sind die LEDs des Streifens, keine Status-LEDs
-  const pixLess = (s: string) => pixels ? withoutStripOuts(s).replace(/\d+\s*(?:x\s*)?(?:rgbw?[- ]?)?leds?(?![a-zäöüß])/, m => ' '.repeat(m.length)) : s
+  const pixLess = (s: string) => pixels ? withoutStripOuts(s).replace(/(?:ws28\d\d\w?|sk68\d\d\w?|neopixel)[\s-]*leds?(?![a-zäöüß])/g, m => ' '.repeat(m.length)).replace(/\d+\s*(?:x\s*)?(?:rgbw?[- ]?)?leds?(?![a-zäöüß])/, m => ' '.repeat(m.length)).replace(/(?<!\d)(?:1[7-9]|[2-9]\d|\d{3,})\s*leds?(?![a-zäöüß])/g, m => ' '.repeat(m.length)) : s
   const leds = pixLess(noLed(t)), ledsC = pixLess(noLed(tc))
   // Lauflicht/Blinklicht ohne das Wort „LED": trotzdem ein LED-Wunsch – die Anzahl steht dann nicht fest und wird nachgefragt
   const show = present(t, SHOW_LIGHT)
@@ -1045,7 +1052,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     x.add('inputs')
     if (/\bsps\b|(?:12|24)\s*-?\s*v(?:olt)?[\s-]*(?:digital)?eing|eingäng\w*\s+(?:für\s+|mit\s+)?(?:12|24)\s*-?\s*v|optokoppler|galvanisch|näherungs|initiator|lichtschrank/.test(ti)) { r.inputKind = 'signal'; known.add('inputKind') }
     else if (/trocken\w*\s+(?:kontakt|eingäng)|potential?freie?\w*\s+(?:kontakt|eingäng|endschalter)|reed/.test(ti)) { r.inputKind = 'dry'; known.add('inputKind') }
-    const n = countBefore(tci, IN_KEY)
+    const base = countBefore(tci, IN_KEY), free = spare(tci, 'ein'), n = base && base !== free ? base + free : base
     if (n) { r.counts.input = Math.min(n, INPUT_MAX); known.add('counts.input') }
     if (n && n > INPUT_MAX) r.missing = [...(r.missing ?? []), countCapText(n, 'Eingänge', INPUT_MAX)]
   }
@@ -1070,8 +1077,9 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   if (pixels) x.add('pixel')
   if (x.has('sd') && !sdFits(r.mcu)) { x.delete('sd'); if (r.mcu !== NO_MCU) lack(`SD-Karte: Am ${controllerShort(r.mcu)} liegen die SPI-Pins fest und sind schon belegt – der Kartenhalter geht mit ESP32 oder Raspberry Pi Pico.`) }
   if (x.has('pixel')) {
-    const m = /(?<![\wäöüß.,])(\d{1,4})\s*(?:x\s*|×\s*|stück\s*)?(?:adressierbare\w*\s+|digitale\w*\s+)?(?:rgbw?-?\s*)?(?:leds?\b|ws28\d\d|sk68\d\d|neopixel)/.exec(t) ?? /(?:ws28\d\d\w?|sk68\d\d\w?|neopixel\w*)[^,;.\d]{0,20}?(\d{1,4})\s*(?:stück|leds?\b|pixel)/.exec(t)
-    const strip = stripIn(t), outs = stripOuts(t)
+    const m = /(?<![\wäöüß.,])(\d{1,4})\s*(?:x\s*|×\s*|stück\s*)?(?:adressierbare\w*\s+|digitale\w*\s+)?(?:rgbw?-?\s*)?(?:leds?\b|(?:ws28\d\d\w?|sk68\d\d\w?|neopixel\w*)(?![\s-]*(?:led[\s-]*)?(?:streifen|strip|band|bänder|str[aä]ng|ring|matri|panel|kette)))/.exec(tc.replace(/(?<![a-zäöüß])(?:zwei|drei|vier|fünf|sechs|acht|zehn|zwölf)(?=\s)/g, w => String(DIGIT[w]))) ?? /(?:ws28\d\d\w?|sk68\d\d\w?|neopixel\w*)[^,;.\d]{0,20}?(\d{1,4})\s*(?:stück|leds?\b|pixel)/.exec(t)
+    const strip = stripIn(t), outs = stripOuts(t), grid = /(?<![\w.,])(\d{1,2})\s*[x×]\s*(\d{1,2})(?!\s*(?:mm|cm|\d|[x×]))/.exec(t)
+    if (strip?.lens && !outs) { r.counts.strip = strip.strips; known.add('counts.strip') }
     if (outs) {
       r.counts.strip = outs.n; known.add('counts.strip')
       if (outs.n > STRIP_MAX) lack(countCapText(outs.n, 'LED-Streifen', STRIP_MAX))
@@ -1079,6 +1087,8 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     if (outs?.total && !strip) { r.counts.pixel = Math.min(outs.total, 5000); known.add('counts.pixel') }
     else if (outs?.per && !strip) { r.counts.pixel = Math.min(outs.per * outs.n, 5000); known.add('counts.pixel') }
     else if (strip) { if (strip.total) { r.counts.pixel = Math.min(strip.total, 5000); known.add('counts.pixel') } else delete r.counts.pixel }
+    // „Matrix 8x32"
+    else if (/matri|panel/.test(t) && grid) { r.counts.pixel = Math.min(Number(grid[1]) * Number(grid[2]) * (outs?.n ?? 1), 5000); known.add('counts.pixel') }
     else if (m && +m[1] > 0) { r.counts.pixel = Math.min(+m[1], 5000); known.add('counts.pixel') }
     // „WS2812B-Streifen, 5 A": Ein einzelner Strom ohne Last, Motor oder Netzteil davor ist der des Streifens
     const amps = f.has('load') || f.has('motor') || x.has('isense') ? [] : [...t.matchAll(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s*-?\s*(m?)a(?:mp\w*)?(?![a-zäöüß])/g)].filter(m => !/(?:sicherung\w*|ladestrom|netzteil)[^,;.]{0,12}$/.test(t.slice(Math.max(0, m.index! - 24), m.index)) && !/^\s*-?\s*(?:netzteil|versorgung|sicherung)/.test(t.slice(m.index! + m[0].length)))
@@ -1428,7 +1438,7 @@ export function applyAnswerEx(req: Requirements, field: string, answer: string):
 }
 
 /** Satz für eine gekappte Anzahl („6 Taster") – steht unter „fehlt im Baukasten", damit der Plan anhält statt still zu kürzen. */
-const countCapText = (n: number, what: string, max: number) => `${n} ${what}: Der Baukasten setzt höchstens ${max} ${what} – gebaut würden ${max} statt ${n}. Die Anzahl ändern oder ausdrücklich mit ${max} weiterbauen.`
+export const countCapText = (n: number, what: string, max: number) => `${n} ${what}: Der Baukasten setzt höchstens ${max} ${what} – gebaut würden ${max} statt ${n}. Die Anzahl ändern oder ausdrücklich mit ${max} weiterbauen.`
 /** Bleibt der Nutzer bewusst bei etwas, das der Baukasten nicht bauen kann („Bei STM32 bleiben (nicht baubar)", „Nein, es muss Plus sein (nicht baubar)")? */
 export const keepsUnbuildable = (answer: string): boolean => /^bei\s.*bleiben|nicht baubar/i.test(answer.trim())
 const replyYes = (t: string) => /^(?:ja|yes|j\b|y\b|ok|gern|bitte)|bereitstellen|einbauen/.test(t) && !/^(?:nein|no\b|nicht|kein)/.test(t)
