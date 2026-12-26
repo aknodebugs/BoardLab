@@ -45,6 +45,7 @@ export const SAID: Record<string, P[]> = {
   'bus.abschluss': [/abschluss\w*[^.;,]{0,12}schaltbar|abschluss\w* per (?:jumper|lötbrücke)/, /am ende (?:der|des) (?:bus|leitung)\w*|mit abschluss\w*/, /in der mitte (?:der|des) (?:bus|leitung)\w*|ohne abschluss\w*/],
   'bus.trennung': [/gemeinsame\w* masse/, /(?:\bcan\b|\bbus|rs-?485)\w*[^.;,]{0,25}(?:galvanisch|isoliert)\w*|(?:galvanisch getrennt|isoliert)\w* (?:can|bus|rs-?485)\w*/],
   'lader.zellen': [/(?<![\d,.])(?:1|eine|einzelne)\s+(?:li-?ion-?\s?)?(?:zelle|18650)\w*|\b1s\b/, /\b[2-9]s\b|(?<![\d,.])(?:[2-9]|zwei|drei|vier|mehrere)\s+(?:li-?ion-?\s?|18650-?\s?)?(?:zellen|akkus|18650)\w*/, /lifepo\w*/],
+  'regler.waerme': [/(?:frei an der luft|offen aufgebaut|ohne gehäuse)/, /(?:strom |last )?nur kurz\w*|kurzzeitig\w*|(?:strom|last)spitzen?/, /im (?:geschlossenen |engen |kleinen )?gehäuse|warme[rn]? umgebung/],
   umgebung: [/wohnzimmer\w*|innenraum\w*|drinnen|\bbüro\b|schlafzimmer\w*/, /garten\w*|gewächshaus\w*|balkon\w*|feuchtraum\w*|badezimmer\w*/, /schaltschrank\w*/, /(?:im|fürs?|ins) (?:auto|kfz|fahrzeug|wohnmobil|camper)\b|bordnetz\w*/],
   'akku.art': [/(?<![\d,.])(?:1|eine|einzelne)\s+(?:li-?ion-?\s?|lipo-?\s?)?(?:zelle|18650)\w*|\b1s\b/, /\b2s\b/, /(?<![\d,.])12\s?-?\s?v[\s-]*(?:akku|batterie)\w*|\b[34]s\b|bleiakku\w*/, /(?<![\d,.])24\s?-?\s?v[\s-]*(?:akku|batterie)\w*|\b6s\b/],
   'led.laenge': [/(?<![\d,.])1\s?m(?:eter)?\b/, /(?<![\d,.])2\s?m(?:eter)?\b/, /(?<![\d,.])5\s?m(?:eter)?\b/, /(?<![\d,.])10\s?m(?:eter)?\b/],
