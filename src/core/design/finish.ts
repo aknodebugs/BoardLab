@@ -42,7 +42,7 @@ export function pinText(board: Board, net: number, volts = netVoltages(board)): 
   if (n === 'DI_COM') return 'COM'
   // Anschlüsse aus io.ts: Wort statt Netzname
   if (n === 'ESTOP_IN') return 'NOT-AUS'
-  if (n === 'ANA_3V3') return '+3,3V'
+  if (n === 'ANA_3V3') return '+3V' // hinter PTC und Schottky-Diode bleiben rund 3 V, siehe io.ts
   if ((m = /^AIN(\d+)_X$/.exec(n))) return `ANA${m[1]}`
   if ((m = /^NTC(\d+)_X$/.exec(n))) return `NTC${m[1]}`
   if ((m = /^ST(\d+)_([AB])([12])$/.exec(n))) return `MOT${m[1]} ${m[2]}${m[3]}`

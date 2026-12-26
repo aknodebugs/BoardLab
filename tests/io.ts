@@ -91,7 +91,7 @@ console.log('7. Aufdruck')
   const b = finishBoard(s.board!, { date: '2026-12-26' }).board, all = b.texts.filter(t => /SilkS$/.test(t.layer)).map(t => t.text), near = (w: string, ref: Footprint, num: string) => { const p = ref.pads.find(x => x.num === num)!; return b.texts.some(t => t.text === w && t.layer === 'F.SilkS' && Math.hypot(t.at.x - p.at.x, t.at.y - p.at.y) < 7 && ref.pads.every(q => Math.hypot(t.at.x - q.at.x, t.at.y - q.at.y) >= Math.hypot(t.at.x - p.at.x, t.at.y - p.at.y) - 0.01)) }
   const mods = b.footprints.filter(f => /^Modul /.test(f.value))
   ok(mods.length === 2 && mods.every(m => near('EN', m, '9') && near('VMOT', m, '8') && near('GND', m, '1')) && all.filter(t => t === 'DRV8825').length === 2, `Steckplatz: EN, VMOT, GND am Stift, Modulname (${mods.length} Plätze)`)
-  ok(['NOT-AUS', 'NTC1', 'ANA1', '+3,3V', 'MOT1 A1', 'MOT2 B2'].every(w => all.includes(w)) && !all.some(t => /_/.test(t)), `Klemmen in Worten: ${['NOT-AUS', 'NTC1', 'ANA1', '+3,3V', 'MOT1 A1', 'MOT2 B2'].filter(w => !all.includes(w)).join(', ') || 'alle da'} ${all.filter(t => /_/.test(t)).join()}`)
+  ok(['NOT-AUS', 'NTC1', 'ANA1', '+3V', 'MOT1 A1', 'MOT2 B2'].every(w => all.includes(w)) && !all.some(t => /_/.test(t)), `Klemmen in Worten: ${['NOT-AUS', 'NTC1', 'ANA1', '+3V', 'MOT1 A1', 'MOT2 B2'].filter(w => !all.includes(w)).join(', ') || 'alle da'} ${all.filter(t => /_/.test(t)).join()}`)
 }
 
 console.log('8. Wortlaut')
