@@ -13,7 +13,7 @@ import { notesOf, settle, sounder, unheard, type Unheard } from './unheard'
 import type { Board } from '../model'
 
 export type WishState = 'umgesetzt' | 'angenommen' | 'offen'
-export interface WishItem { what: string; state: WishState; why?: string; hand?: string; /** gehört zu keinem Baustein: Pflichtfrage */ unknown?: boolean; /** nur ein Wort, das niemand ausgewertet hat – oft Ort oder Zweck */ word?: boolean; /** was dieser Satzteil auf der Platine bräuchte */ needs?: string; /** Ortsangabe */ place?: boolean; /** genannter Strom (A) oder genannte Spannung (V), die nichts auf der Platine erfüllt: sperrt die Freigabe */ unmet?: 'A' | 'V' }
+export interface WishItem { what: string; state: WishState; why?: string; hand?: string; /** gehört zu keinem Baustein: Pflichtfrage */ unknown?: boolean; /** nur ein Wort, das niemand ausgewertet hat – oft Ort oder Zweck */ word?: boolean; /** was dieser Satzteil auf der Platine bräuchte */ needs?: string; /** Ortsangabe */ place?: boolean; /** eingehaltene Verneinung („ohne Display") */ kept?: boolean; /** genannter Strom (A) oder genannte Spannung (V), die nichts auf der Platine erfüllt: sperrt die Freigabe */ unmet?: 'A' | 'V' }
 interface Ctx { t: string; req: Requirements; plan: DesignPlan; board?: Board; answers: ReadonlyMap<string, string> }
 type Verdict = Omit<WishItem, 'what'>
 interface Concept { re: RegExp; what: string; /** ohne diesen Punkt fehlt der Zweck der Platine: Pflichtfrage */ unknown?: boolean; check: (c: Ctx) => Verdict | undefined }
@@ -38,7 +38,13 @@ const CONCEPTS: Concept[] = [
   { re: /beschriftung\w*|beschriftet\w*|aufdruck\w*|\blogo\b|version\s*\d+(?:[.,]\d+)?/g, what: 'Beschriftung', check: c => onBoard(c.board).texts ? taken('Texte sind auf der Platine – Wortlaut prüfen') : open('noch kein Text auf der Platine', 'Im BoardLab-Fenster Text auf die Lage F.SilkS setzen.') },
   { re: /tiefentlad\w*|unterspannungsabschalt\w*|schutzschaltung\w*|zellenschutz\w*|\bbms\b|dw01\w*/g, what: 'Tiefentladeschutz', check: c => has(c, 'bat_guard') ? yes('Zellenschutz DW01A') : open('kein Zellenschutz im Plan', 'Zelle mit eingebauter Schutzschaltung verwenden.') },
   { re: /strom-?mess\w*|strom\s+messen|\bina\d{3}\w*|energiemess\w*|leistungsmess\w*|stromsensor\w*/g, what: 'Strommessung', check: c => has(c, 'isense') ? yes('Messwiderstand und Messbaustein in der Versorgung') : open('nicht vorgesehen (nur bei Versorgung über die Klemme)', 'INA219 mit Messwiderstand in die Plusleitung setzen und an SDA/SCL legen, oder ein fertiges INA219-Modul am I²C-Stecker verwenden.') },
-  { re: /\bpotis?\b|potentiometer\w*|potenziometer\w*|drehregler\w*|drehknopf\w*/g, what: 'Potentiometer', check: () => open('Analogeingang dafür fehlt im Baukasten', 'Poti (10 kΩ) zwischen 3,3 V und GND, Schleifer mit 100 nF an einen freien ADC-Pin. ' + PART) },
+  { re: /not-?\s?(?:aus|halt|stopp?)(?![a-zäöüß])|e-?stop\b|emergency[- ]stop|pilztaster\w*|not-?taster\w*/g, what: 'Not-Aus-Eingang', check: c => has(c, 'estop') ? yes('eigener Eingang') : open('fehlt im Baukasten', 'Der Not-Aus gehört in die Versorgung der Antriebe und muss sie ohne Firmware trennen (Schütz oder Sicherheitsrelais außen); zusätzlich ein Eingang als Meldung an den Controller.') },
+  { re: /ohne\s+(?:zu\s+|eigene?s?\s+)?(?:programmier\w*|firmware|software|coden|code\b)|nichts\s+programmier\w*|nicht\s+programmier\w*/g, what: 'Betrieb ohne Programmieren', check: c => c.req.mcu === 'none' ? yes('kein Controller auf der Platine') : open('der Controller tut ohne eigene Firmware nichts', 'Schaltung ohne Controller planen (requirements mcu none) oder dem Nutzer sagen, dass eine Firmware aufgespielt werden muss.') },
+  { re: /(?:temperatur\w*\s+(?:mit|über|per)\s+(?:einem\s+)?)?(?:\bntc\b(?:[\s-]*\d+\s?k\w*)?|thermistor\w*|\bpt-?\s?1000?\b|kaltleiter\w*|heißleiter\w*)/g, what: 'NTC-Eingang', check: c => has(c, 'ntc_in') ? yes('Spannungsteiler am ADC-Pin') : open('fehlt im Baukasten', 'NTC mit 10 kΩ als Teiler zwischen 3,3 V und GND, 100 nF, an einen ADC-Pin. ' + PART) },
+  { re: /drehgeber\w*|encoder\w*|inkrementalgeber\w*/g, what: 'Drehgeber', check: c => has(c, 'encoder') ? yes('Eingänge A und B') : open('fehlt im Baukasten', 'Zwei Eingänge mit 10 kΩ Pull-up und 10 nF, dazu ein Tastereingang. ' + PART) },
+  { re: /(?:pc-?)?lüfter\w*[^.;,]{0,14}(?:4|vier)[- ]?(?:pol|pin)\w*|(?:4|vier)[- ]?(?:pol|pin)\w*[^.;,]{0,14}lüfter\w*/g, what: '4-poliger Lüfteranschluss mit PWM und Tacho', check: c => has(c, 'fan4') ? yes() : open('fehlt im Baukasten; ein Lastausgang taktet nur die Versorgung', 'Vierpolige Stiftleiste: Masse, 12 V, Tacho mit Pull-up, PWM 25 kHz über Open-Drain. ' + PART) },
+  { re: /zündung\w*|klemme\s?15|\bkl\.?\s?15\b/g, what: 'Zündungseingang', check: c => has(c, 'input') ? yes('über einen Schalteingang') : open('kein Eingang eingeplant', 'requirements extras inputs, counts.input 1: ein Eingang für 12-V-Signale.') },
+  { re: /\bpotis?\b|potentiometer\w*|potenziometer\w*|dreh-?(?:regler|kn[oö]pf)\w*|schieberegler\w*/g, what: 'Potentiometer-Eingang', check: c => has(c, 'ana_in') ? yes('Analogeingang') : has(c, 'encoder') ? yes('Drehgeber') : open('Analogeingang dafür fehlt im Baukasten', 'Poti (10 kΩ) zwischen 3,3 V und GND, Schleifer mit 100 nF an einen freien ADC-Pin. ' + PART) },
   { re: /\b(?:mikro|modellbau)?-?servos?\b|servomotor\w*/g, what: 'Servo-Anschlüsse', check: () => open('fehlen im Baukasten', 'Je Servo eine 3-polige Stiftleiste (Signal, 5 V, GND) und ausreichend 5-V-Strom vorsehen. ' + PART) },
   { re: /usb-?\s?hub\w*/g, what: 'USB-Hub', unknown: true, check: () => open('Hub-Baustein fehlt im Baukasten', 'Hub-IC (z. B. USB2514B) mit Quarz und Buchsen nach Datenblatt setzen, Datenleitungen als Paar (set_net_rules). ' + PART) },
   { re: /\buhr\b|uhrzeit\w*|echtzeituhr\w*|\brtc\b|ds3231|zeitstempel\w*/g, what: 'Uhrzeit', check: c => c.answers.has('anzeige.uhrzeit') && (has(c, 'i2c') || c.req.features.includes('wifi')) || c.req.features.includes('wifi') ? taken('aus dem Netz über WLAN oder Uhrenmodul am I²C-Stecker (Firmware)') : has(c, 'i2c') ? taken('Uhrenmodul am I²C-Stecker') : open('keine Zeitquelle eingeplant', 'Uhrenmodul (DS3231) am I²C-Stecker oder Zeit über WLAN.') },
@@ -46,7 +52,7 @@ const CONCEPTS: Concept[] = [
   { re: /hutschiene\w*/g, what: 'Hutschiene', check: () => open('Halter und Gehäusemaß sind nicht ausgelegt', 'Platinenmaß an das Hutschienengehäuse anpassen (set_outline), Klemmen an die langen Kanten.') },
   { re: /wasserdicht\w*|wetterfest\w*|\bip\s?[56]\d\b|im freien|draußen|außenbereich\w*|outdoor/g, what: 'Einsatz draußen', check: () => open('Feuchteschutz ist Sache des Gehäuses', 'Dichtes Gehäuse und Schutzlack vorsehen, Temperaturbereich der Bauteile prüfen.') },
   { re: /(?:potential|potenzial)frei\w*|galvanisch\w*\s+getrennt\w*|galvanische\s+trennung/g, what: 'Galvanische Trennung', check: c => has(c, 'relay') ? yes('Relaiskontakte auf der Platine') : c.req.extras?.includes('inputs') ? taken('nur die Eingänge haben Optokoppler – Abstände auf der Platine prüfen') : open('nicht vorgesehen', 'Ausgänge über externe Relais trennen; Bus: isolierten Transceiver setzen. ' + PART) },
-  { re: /drehzahl\w*[^.;,]{0,18}(?:nach|abhängig|regel|steuer|einstell)\w*|(?:regel|steuer|einstell)\w*[^.;,]{0,18}drehzahl\w*/g, what: 'Drehzahl stellen', check: c => c.req.features.includes('motor') || c.req.pwm ? taken('über PWM in der Firmware') : open('kein PWM-fähiger Ausgang vorgesehen', 'plan_design mit requirements pwm true.') },
+  { re: /drehzahl\w*[^.;,]{0,18}(?:nach|abhängig|regel|steuer|einstell|(?:mit|über|per)(?=\s+(?:dem\s+|einem\s+)?(?:poti|dreh|handy)))\w*|(?:regel|steuer|einstell)\w*[^.;,]{0,18}drehzahl\w*/g, what: 'Drehzahl stellen', check: c => c.req.features.includes('motor') || c.req.pwm ? taken('über PWM in der Firmware') : open('kein PWM-fähiger Ausgang vorgesehen', 'plan_design mit requirements pwm true.') },
   { re: /drehzahl\w*/g, what: 'Drehzahl', check: c => c.req.features.includes('motor') || c.req.pwm ? taken('über PWM in der Firmware') : has(c, 'signal') ? yes('Signaleingang') : open('kein Eingang und kein Ausgang dafür', 'Signaleingang ergänzen (suggest_design, pick "signal").') },
   { re: /\bfliegen\b|flugfähig\w*|\bfliegt\b/g, what: 'Flugfähigkeit', check: () => open('Schub, Gewicht und Regelung kann BoardLab nicht nachweisen', 'Schub der Motoren gegen Gesamtgewicht rechnen (Richtwert: mindestens doppelter Schub), Firmware mit Lageregelung verwenden.') },
   { re: /\bservice-?life|laufzeit\w*|(?:\d+|ein(?:e|en)?|zwei|drei|halbes?)\s+(?:jahre?n?|monate?n?|wochen?|tage?n?)\b(?:\s+(?:laufen|halten|durchhalten|betrieb))?/g, what: 'Laufzeit', check: () => taken('nur geschätzt (runtime), am Muster messen') },
@@ -112,6 +118,7 @@ function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
     if (r.railCurrent && a > r.railCurrent && r.mcu === 'none') return miss('A', `gebaut für höchstens ${String(r.railCurrent).replace('.', ',')} A`, 'Regler durch einen stärkeren ersetzen, Leiterbahnen und Klemme anpassen.')
     if (near(r.pixelCurrent, a) && has(c, 'ledstrip')) return yes('Strom des LED-Streifens')
     if (near(r.senseCurrent, a) && r.extras?.includes('isense')) return a <= SENSE_MAX_A ? yes('Strom durch die Messung') : miss('A', `der Messwiderstand trägt ${SENSE_MAX_A} A`, 'Kleineren Messwiderstand mit mehr Leistung und stärkere Klemmen von Hand einsetzen.')
+    if (r.features.includes('load') && r.counts.load > 1 && r.relayAmps === undefined && a < (r.loadCurrent ?? 0.5)) return yes(`Lastausgang, ausgelegt für ${String(r.loadCurrent ?? 0.5).replace('.', ',')} A`)
     if (/sicherung|fuse|ladestrom|netzteil|versorgung/.test(around)) return taken('Angabe zur Versorgung – mit net_currents vergleichen')
     return miss('A', 'keinem Ausgang und keiner Schiene zugeordnet', HAND)
   }
@@ -129,6 +136,12 @@ const UNIT = /(?<![a-wyzäöüß\d.,-]|[a-zäöüß]x)(-?\d+(?:[.,]\d+)?)\s*-?\s
 const COUNTED = /(?<![\wäöüß.,-])(\d{1,3}|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn)\s*x?\s+([A-Za-zÄÖÜäöüß][\wÄÖÜäöüß-]{2,})/g
 const TYPE = /(?<![\w-])([A-Z]{2,}[A-Z0-9]*-?\d{2,}[A-Z0-9-]*)(?![\w-])/g
 
+/** Steckerarten: im Wunsch, Bezeichnung, an den Bauteilen des Plans */
+const PLUGS: [RegExp, string, RegExp][] = [
+  [/\busb[- ]?(?:typ[- ]?|type[- ]?)?c\b|\btyp(?:e)?-c\b/g, 'USB-C-Buchse', /USB_C|Type-?C/i], [/\bmicro-?\s?usb\b|\busb[- ]micro\b/g, 'Micro-USB-Buchse', /USB_Micro|RaspberryPi_Pico/i], [/\bmini-?\s?usb\b/g, 'Mini-USB-Buchse', /USB_Mini/i], [/\busb-?a\b/g, 'USB-A-Buchse', /USB_A/i],
+  [/hohl(?:stecker|buchse)\w*|\bdc-?\s?buchse\w*|barrel/g, 'DC-Hohlbuchse', /Barrel/i], [/\bjst\b/g, 'JST-Stecker', /JST/i], [/\bxt-?[369]0\b/g, 'XT-Stecker', /AMASS|XT[369]0/i], [/schraub(?:klemm|anschl)\w*/g, 'Schraubklemme', /TerminalBlock|Screw_Terminal/i],
+  [/feder(?:kraft)?klemm\w*|\bwago\b/g, 'Federklemme', /WAGO|Spring|PTSA/i], [/(?:stift|buchsen)leiste\w*|pinheader|pin-?leiste\w*/g, 'Stiftleiste', /PinHeader|PinSocket|Conn_/i], [/klinken?(?:buchse|stecker)\w*/g, 'Klinkenbuchse', /Jack_3|Audio/i]
+]
 const CORE = /^(?:usb(?:-?c)?|i2c|spi|uart|can|rs-?485|wlan|wifi|ble|gnd|pwm|tvs|m[2-6]|ip\d\d)$/i
 /** Versteht der Parser das Wort (Funktion, Ergänzung, „fehlt im Baukasten") oder eine Geräteart? Dann zählt coverage() es schon. */
 function known(word: string): boolean {
@@ -158,6 +171,13 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
     if (negated(a)) continue
     const v = k.check(c)
     if (v) add({ what: k.what, ...v, ...(k.unknown && v.state === 'offen' ? { unknown: true } : {}) })
+  }
+  // genannte Steckerart gegen die gebaute
+  const parts = plan.blocks.flatMap(b => b.block.parts.map(p => `${p.footprint} ${p.symbol} ${p.value}`)).join(' ')
+  for (const [re, what, built] of PLUGS) for (const m of c.t.matchAll(re)) if (!negated(m.index!) && free(m.index!, m.index! + m[0].length) && !built.test(parts)) {
+    taken2.push([m.index!, m.index! + m[0].length])
+    const got = PLUGS.filter(p => p[1] !== what && p[2].test(parts) && (/USB/.test(what) === /USB/.test(p[1]))).map(p => p[1])
+    add({ what, ...open(`gebaut ist ${got.join(', ') || 'keine'}`, /USB-C/.test(what) && req.mcu.startsWith('pico') ? 'Das Pico-Modul bringt Micro-USB mit. Einen anderen Controller mit eigener USB-C-Buchse wählen (ESP32-S3) oder ein Pico-kompatibles Modul mit USB-C einsetzen.' : `Stecker tauschen: ${PART}`) })
   }
   for (const m of c.t.matchAll(PARTS)) {
     const a = m.index!, b = a + m[0].length, w = m[0]
@@ -201,6 +221,7 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
   // alles Übrige: Was niemand gehört hat, steht mit Zitat da (unheard.ts)
   const heard = unheard(text, req, plan, answers, taken2, w => DEVICES.some(d => d.re.test(w)))
   for (const u of heard.open) out.push({ what: u.quote, ...open('nicht zugeordnet', 'Den Nutzer fragen, ob das auf die Platine gehört.'), word: true, ...(u.needs ? { needs: u.needs } : {}) })
+  for (const k of heard.kept) out.push({ what: k, ...taken('eingehalten'), kept: true })
   for (const p of heard.soft) out.push({ what: p, ...taken('nur als Beschreibung gelesen'), place: true })
   return out
 }
@@ -208,7 +229,7 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
 /** Was der Nutzer bei den Annahmen sehen muss: als unwichtig Eingestuftes, fremde Zuordnungen und Ortsangaben */
 export function wishAssumptions(text: string, req: Requirements, plan: DesignPlan, answers: ReadonlyMap<string, string>): { field: string; text: string }[] {
   const items = wishItems(text, req, plan, answers), { settled } = settle(items.filter(i => i.word).map(i => ({ quote: i.what, ...(i.needs ? { needs: i.needs } : {}) })), notesOf(answers), plan), at = items.filter(i => i.place).map(i => `„${i.what}"`)
-  return [...settled.map(n => ({ field: 'wunsch', text: `„${n.quote}" im Wunsch: ${n.as === 'unwichtig' ? 'ohne Bedeutung für die Platine' : n.as === 'geht_nicht' ? 'geht nicht' : 'umgesetzt laut Assistent'} (${n.reason})` })), ...(at.length ? [{ field: 'wunsch', text: `Nur als Ort, Zweck oder Eigenschaft gelesen, nicht gebaut: ${at.join(', ')}` }] : [])]
+  return [...settled.map(n => ({ field: 'wunsch', text: `„${n.quote}" im Wunsch: ${n.as === 'unwichtig' ? 'ohne Bedeutung für die Platine' : n.as === 'geht_nicht' ? 'geht nicht' : 'umgesetzt laut Assistent'} (${n.reason})` })), ...(at.length ? [{ field: 'wunsch', text: `Nur als Ort, Zweck oder Eigenschaft gelesen, nicht gebaut: ${at.join(', ')}` }] : []), ...(items.some(i => i.kept) ? [{ field: 'wunsch', text: `Weggelassen wie gewünscht: ${items.filter(i => i.kept).map(i => `„${i.what}"`).join(', ')}` }] : [])]
 }
 
 /** Akku im Spiel – auch einer an der Eingangsklemme (Bleiakku, mehrzelliger LiPo) */
@@ -243,7 +264,7 @@ export function fullCoverage(req: Requirements, plan: DesignPlan, dropped: strin
   const done = [...base.done], open = [...base.open], assumed: string[] = []
   const hand: { what: string; how: string }[] = base.open.map(o => { const what = o.replace(/\s*\(.*$/, ''); return { what, how: /^Mikrocontroller/.test(what) ? 'Mit new_project beginnen und den Controller aus der vollen Bibliothek mit schematic_apply setzen (Beschaltung nach Datenblatt).' : /^Sensor/.test(what) ? 'place_block "i2c" für ein Fühlermodul oder suggest_design mit pick ["i2c"].' : handFor(what) } })
   for (const i of items) {
-    if (i.word || i.place) continue
+    if (i.word || i.place || i.kept) continue
     const line = i.why ? `${i.what} (${i.why})` : i.what
     if (i.state === 'umgesetzt') { if (!done.includes(line)) done.push(line) } else if (i.state === 'angenommen') assumed.push(line)
     else if (!open.some(o => o.startsWith(i.what))) { open.push(line); hand.push({ what: i.what, how: i.hand ?? PART }) }

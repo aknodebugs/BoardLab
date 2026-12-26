@@ -774,10 +774,10 @@ if (lauf1) {
   // Seit es den ESP8266 als Baustein gibt (Arbeitspaket B), läuft der Ablauf „Controller nicht baubar" mit dem STM32;
   // der Auftrag des Nutzers mit dem ESP8266 (T8) wird darunter mit dem gewünschten Controller gebaut.
   const T8 = 'pwm dimmer per esp8266, 4 unabhängige kanäle, max 6A pro strang. eine gemeinsame masse, 12V dc'
-  const T = T8.replace('esp8266', 'stm32').replace('6A', '8A') // 8 A: über der Grenze des Lastschalters (6,5 A)
+  const T = T8.replace('esp8266', 'stm32f4').replace('6A', '8A') // 8 A: über der Grenze des Lastschalters (6,5 A)
   let mcuAsks = 0
   const r = await runFast(T, (q, o, c) => c ? 'Ohne Ergänzungen'
-    : /Für den gewünschten Mikrocontroller/.test(q) ? (mcuAsks++ ? 'ESP32-S3 stattdessen' : 'STM32')
+    : /Für den gewünschten Mikrocontroller/.test(q) ? (mcuAsks++ ? 'ESP32-S3 stattdessen' : 'STM32F4')
     : /Soll ich stattdessen Minus schalten/.test(q) ? 'Ja, Minus schalten (Low-Side)'
     : /schafft der (?:Low|High)-Side-Schalter/.test(q) ? 'bis 3 A'
     : /So bauen/.test(q) ? 'So bauen' : o[0])

@@ -184,7 +184,7 @@ console.log('Entwurf über MCP: Sperren, Rückfragen und Antworten')
   // gingen verloren. Jetzt: plan_design nennt Sperren und Rückfragen zuerst, Antworten wirken und bleiben gemerkt.
   // Seit es den ESP8266 als Baustein gibt (Arbeitspaket B), prüft dieser Ablauf die Controller-Sperre mit dem STM32, den es weiterhin nicht gibt;
   // der Auftrag des Nutzers mit dem ESP8266 steht darunter als T8.
-  const T = 'pwm dimmer per stm32, 4 unabhängige kanäle, max 6A pro strang. eine gemeinsame masse, 12V dc'
+  const T = 'pwm dimmer per stm32f4, 4 unabhängige kanäle, max 6A pro strang. eine gemeinsame masse, 12V dc'
   const T8 = 'pwm dimmer per esp8266, 4 unabhängige kanäle, max 6A pro strang. eine gemeinsame masse, 12V dc'
   ok(tools.some(t => t.name === 'list_capabilities'), 'Werkzeug list_capabilities vorhanden')
   const cap = await call('list_capabilities')
@@ -194,21 +194,21 @@ console.log('Entwurf über MCP: Sperren, Rückfragen und Antworten')
   const c8 = await call('list_capabilities', { controller: 'esp8266' })
   ok(c8.id === 'esp8266' && c8.pins.some((p: string) => /^GPIO4: frei – .*PWM/.test(p)) && c8.pins.some((p: string) => /^ADC: frei – ADC/.test(p)) && c8.pins.some((p: string) => /^GPIO15: fest – Startart/.test(p)) && /UART0/.test(c8.programming) && c8.can === false,
     `list_capabilities mit controller: Pinbelegung des ESP8266 mit Fähigkeiten (${c8.pins.length} Pins)`)
-  ok(/gibt es im Baukasten nicht/.test(await fails('list_capabilities', { controller: 'stm32' })), 'list_capabilities mit nicht baubarem Controller: klare Meldung')
+  ok(/gibt es im Baukasten nicht/.test(await fails('list_capabilities', { controller: 'stm32f4' })), 'list_capabilities mit nicht baubarem Controller: klare Meldung')
   const lb = await call('list_blocks')
   ok(JSON.stringify(lb).length < 6000 && lb.length >= 15 && lb.every((b: { id: string; ports: unknown[]; notes?: unknown }) => b.id && Array.isArray(b.ports) && b.notes === undefined) && (await call('list_blocks', { id: 'lowside' }))[0].notes.length > 0,
     `list_blocks kompakt (${JSON.stringify(lb).length} Zeichen, ${lb.length} Bausteine); ein Baustein ausführlich über id`)
   const p1 = await call('plan_design', { text: T })
   const keys = Object.keys(p1)
   // seit Arbeitspaket C sind High-Side und 6 A baubar: Es bleibt nur die Sperre zum Controller (STM32)
-  ok(p1.buildable === false && p1.blocking.length === 1 && keys.indexOf('blocking') < 3 && keys.indexOf('open_questions') < 4 && keys.indexOf('next') < keys.indexOf('requirements') && /NICHT baubar/.test(p1.next),
+  ok(p1.buildable === false && p1.blocking.length === 1 && keys.indexOf('blocking') < 3 && keys.indexOf('open_questions') < 5 && keys.indexOf('next') < keys.indexOf('requirements') && /NICHT baubar/.test(p1.next),
     `plan_design: buildable/blocking/open_questions/next stehen vorn (${keys.slice(0, 5).join(', ')})`)
   const fields = p1.open_questions.map((q: { field: string }) => q.field).sort().join()
   ok(fields === 'mcuAlt' && p1.requirements.mcu === 'stm32' && p1.requirements.loadCurrent === 6 && p1.requirements.switchSide === 'high' && p1.requirements.pwm === true, `Rückfrage nur zur Sperre, die bleibt (${fields}); Anforderungen vollständig`)
   const e1 = await fails('build_design', {})
   ok(/Nicht gebaut/.test(e1) && /im Chat/.test(e1) && !/ask_user/.test(e1) && /field "mcuAlt"/.test(e1) && /Verfügbare Controller: ESP32-S3, .*ESP8266.*ATmega328P, STM32F103\./.test(e1) && !/ATtiny|Arduino|RP2350|nRF/.test(e1), 'build_design am blockierten Plan: klare Meldung mit Rückfragen und echter Controllerliste, keine erfundene Auswahl; ask_user wird nicht genannt, weil es hier nicht angemeldet ist')
   // eigene Antwort des Nutzers, die nicht baubar ist: ehrlich nicht übernommen
-  const p2 = await call('plan_design', { text: T, answers: { mcuAlt: 'STM32' } })
+  const p2 = await call('plan_design', { text: T, answers: { mcuAlt: 'STM32F4' } })
   ok(p2.buildable === false && p2.answers_not_understood?.[0]?.field === 'mcuAlt' && /noch nicht/.test(p2.answers_not_understood[0].why) && p2.requirements.mcu === 'stm32', 'Antwort „STM32": nicht still ersetzt, als nicht übernommen gemeldet (mit Grund)')
   // ein Modell darf den Controller nicht still über requirements austauschen
   const p2b = await call('plan_design', { text: T, requirements: { mcu: 'esp32s3' } })
@@ -237,7 +237,7 @@ console.log('Entwurf über MCP: Sperren, Rückfragen und Antworten')
   const { Session } = await import('../src/mcp/session')
   const s = new Session()
   s.planDesign({ text: T })
-  const r1 = s.recordAnswer({ question: 'Welche Mikrocontroller-Variante?', answer: 'STM32' })
+  const r1 = s.recordAnswer({ question: 'Welche Mikrocontroller-Variante?', answer: 'STM32F4' })
   ok(/nicht übernommen/.test(r1) && /noch nicht/.test(r1), `ask_user „STM32": dem Modell wird gesagt, dass das die Sperre nicht löst (${r1.slice(0, 70)} …)`)
   const r2 = s.recordAnswer({ field: 'mcuAlt', answer: 'ESP32-S3 stattdessen' })
   const after = s.planDesign({ text: T }) as unknown as { buildable: boolean; blocking: string[]; requirements: { mcu: string; switchSide?: string } }
@@ -270,19 +270,19 @@ console.log('Rückfragen, eigene Antworten und Neustart der Sitzung (Nachtrag)')
   const { Session } = await import('../src/mcp/session')
   // (ask_user selbst gibt es nur mit Oberfläche – geprüft wird, was es von der Sitzung bekommt: Frage und alle Vorschläge)
   const sA = new Session()
-  const pA = sA.planDesign({ text: 'Platine mit STM32, 2 Tastern und USB' }) as unknown as { buildable: boolean; open_questions: { field: string; question: string; options: string[] }[] }
+  const pA = sA.planDesign({ text: 'Platine mit STM32F4, 2 Tastern und USB' }) as unknown as { buildable: boolean; open_questions: { field: string; question: string; options: string[] }[] }
   const qm = pA.open_questions.find(q => q.field === 'mcuAlt' || q.field === 'mcu')
   ok(!pA.buildable && !!qm && qm.options.length > 6 && sA.questionFor(qm.field)?.options.length === qm.options.length, `Controller-Frage mit ${qm?.options.length} Vorschlägen kommt vollständig bei ask_user an (questionFor)`)
   // „Bei STM32 bleiben (nicht baubar)": keine Schleife – klare Auskunft, dass damit Schluss ist
   const keep = qm?.options.find(o => /bleiben/i.test(o)) ?? 'Bei STM32 bleiben (nicht baubar)'
   const rk = sA.recordAnswer({ field: qm!.field, question: qm!.question, answer: keep })
-  const again = sA.planDesign({ text: 'Platine mit STM32, 2 Tastern und USB' }) as unknown as { buildable: boolean; open_questions: { field: string }[]; next: string }
+  const again = sA.planDesign({ text: 'Platine mit STM32F4, 2 Tastern und USB' }) as unknown as { buildable: boolean; open_questions: { field: string }[]; next: string }
   ok(/bleibt bei seiner Wahl/.test(rk) && !again.buildable && !again.open_questions.some(q => q.field === qm!.field), 'Antwort „bleiben": als Entscheidung gemerkt, dieselbe Frage kommt nicht noch einmal')
   let eK = ''; try { sA.buildDesign({}) } catch (e) { eK = (e as Error).message }
   ok(/Nicht gebaut|nicht gebaut|bleibt/.test(eK) && !sA.board?.footprints.length, 'build_design danach: gebaut wird nichts, mit Begründung')
   // requirements ohne text umgehen die Sperre nicht: Der Wunsch des letzten plan_design gilt weiter
   const sB = new Session()
-  const pB = sB.planDesign({ text: 'Platine mit STM32, 2 Tastern und USB' }) as unknown as { requirements: Record<string, unknown> }
+  const pB = sB.planDesign({ text: 'Platine mit STM32F4, 2 Tastern und USB' }) as unknown as { requirements: Record<string, unknown> }
   let eB = ''; try { sB.buildDesign({ requirements: { ...pB.requirements, mcu: 'esp32s3' } } as never) } catch (e) { eB = (e as Error).message }
   ok(/Nicht gebaut/.test(eB), 'build_design mit requirements ohne text und stillschweigend getauschtem Controller: nicht gebaut')
   // Neustart des Arbeits-Threads (Anhalten/Abbrechen): die neue Sitzung übernimmt Wunsch und Antworten

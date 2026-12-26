@@ -5,7 +5,7 @@
 //   Layout     wie gut ist angeordnet und verlegt (quality.ts)?
 //   Bestellung kann der Fertiger die Teile bestücken?
 import type { Board } from '../model'
-import { scoreDesign, withRefs, type DesignScore, type ScoreGate } from '../design/score'
+import { MAIN_GATE, scoreDesign, withRefs, type DesignScore, type ScoreGate } from '../design/score'
 import type { ViaFlowInput } from '../current/ampacity'
 import type { OrderLevel, OrderResult } from '../export/order'
 import { designReview } from '../review/review'
@@ -52,7 +52,8 @@ const IN_GATES = new Set(['connections', 'rules', 'outline', 'data', 'review', '
 export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const score = scoreDesign(board, { qty: o.qty, switchLoss: o.switchLoss, flows: o.flows, order: o.order }), q = o.layout ?? layoutQuality(board, { emc: score.emc ?? null }), order = score.order
   const task: ReleaseTask = !o.task ? { state: 'unbekannt', open: [], text: 'Kein Auftrag hinterlegt – ob alles Gewünschte auf der Platine ist, ist nicht geprüft.' } : { state: o.task.complete ? 'erfüllt' : 'offen', open: o.task.open, text: o.task.text }
-  const blockers = score.gates.filter(g => !g.ok), unchecked = score.gates.filter(g => g.ok && g.checked === false)
+  // fehlt eine Hauptfunktion, steht das vor allem anderen: Kein Layout macht die Platine dann brauchbar
+  const blockers = score.gates.filter(g => !g.ok).sort((a, b) => +(b.title === MAIN_GATE) - +(a.title === MAIN_GATE)), unchecked = score.gates.filter(g => g.ok && g.checked === false)
   // Schaltungsfehler der Entwurfsprüfung sperren auch dann, wenn die Ampel sie schon nennt – einmal aufgeführt
   const wrong = designReview(board).filter(f => f.severity === 'error' && f.rule !== 'pinout')
   if (wrong.length && !blockers.some(g => g.title === 'Bestellampel ohne Sperre')) blockers.push({ ok: false, title: 'Schaltung ohne Fehler', detail: wrong.slice(0, 3).map(f => withRefs(f.title, f.refs).slice(0, -1)).join(', ') })
@@ -90,7 +91,7 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
     'Funktion der fertigen Platine (Firmware, Funkreichweite, EMV-Messung)'
   ]
   const head = verdict === 'bestellfertig' ? 'Bestellfertig, soweit prüfbar' : verdict === 'fast fertig' ? 'Fast fertig' : 'Nicht fertig'
-  const why = blockers.length ? `${blockers[0].title}: ${blockers[0].detail}` : todo[0], more = blockers.length ? blockers.length - 1 + todo.length : todo.length - 1
+  const why = blockers.length ? blockers[0].title === MAIN_GATE ? `auf der Platine fehlt: ${blockers[0].detail}` : `${blockers[0].title}: ${blockers[0].detail}` : todo[0], more = blockers.length ? blockers.length - 1 + todo.length : todo.length - 1
   return {
     verdict, text: `${head}${why ? ` – ${why}${more > 0 ? ` (und ${more} ${more === 1 ? 'weiterer Punkt' : 'weitere Punkte'})` : ''}` : ''}.`.replace(/\.\.$/, '.'),
     task, blockers, layout: { ...q, ok: layoutOk }, order: { level: order.level, stops }, todo, confirm, notChecked: [...new Set(notChecked)], stress, score

@@ -5,6 +5,8 @@
 // Punkte gibt es nur für Geprüftes: Was nicht zu prüfen war oder abbrach, zählt 0 und steht in `coverage` – nie als
 // geschenkte Punkte. Eine verletzte Sperre halbiert die Gesamtzahl, damit die Zahl allein nie gut aussieht.
 import { wishDeviations } from './built'
+/** Titel der Sperre für fehlende Hauptfunktionen; das Urteil (release.ts) macht daraus einen Satz */
+export const MAIN_GATE = 'Alle Hauptfunktionen gebaut'
 import { isPin, type Board } from '../model'
 import { runDrc, DRC_LABEL, type DrcKind, type Violation } from '../drc'
 import { checkLayout } from '../edit/copper'
@@ -200,7 +202,9 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   // Ist gebaut, was gewünscht war? An der Platine gezählt, nicht am Plan (nur bei Platinen aus einem Wunsch)
   const wrong = wishDeviations(board)
   if (wrong) {
-    gates.push({ ok: !wrong.length, title: 'Platine entspricht dem Wunsch', detail: wrong.length ? list(wrong.map(w => w.text), 4) : 'Anzahl, Schnittstellen und Ströme am Ergebnis nachgezählt' })
+    const lack = wrong.filter(w => w.key === 'missing'), other = wrong.filter(w => w.key !== 'missing')
+    if (lack.length) gates.push({ ok: false, title: MAIN_GATE, detail: list(lack.map(w => w.text.replace(/^Es fehlt: /, '')), 6) })
+    gates.push({ ok: !other.length, title: 'Platine entspricht dem Wunsch', detail: other.length ? list(other.map(w => w.text), 4) : 'Anzahl, Schnittstellen und Ströme am Ergebnis nachgezählt' })
     for (const w of wrong) hint(100, `Anders gebaut als gewünscht – ${w.text}. Mit plan_design neu planen oder von Hand ergänzen.`)
   }
 

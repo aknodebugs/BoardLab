@@ -3,6 +3,7 @@
 // danach coerceRequirements) oder der Stichwort-Parser hier als Rückfall – kleine lokale Modelle liefern nicht immer
 // sauberes JSON. Was nicht sicher erkannt ist, fragt der Ablauf über openQuestions nach, statt still zu raten.
 
+import { stripIn } from './pixels'
 import { availableControllers, availableText, controllerById, controllerFromValue, controllerShort, controllerSpec, COUNTED_PART, DEFAULT_MCU, findController, isAvailable, MCU_IDS, MCU_NONE as NO_MCU, PICO_2_WHAT } from './controllers'
 import { REV_PARALLEL, revpolMaxAmps } from './entry'
 import { DRV8871, driverTemp, motorDriver, motorRunAmps } from './modules'
@@ -509,7 +510,7 @@ function missingIn(t: string): { found: string[]; skipped: string[] } {
 /** Dimmer und PWM-Lastausgänge („PWM-Dimmer", „dimmbar", „4 PWM-Kanäle", „6 A pro Strang") – Lasten, auch ohne Relais oder Lampe im Text. */
 const DIMMER_KEY = '\\bdimm\\w*|\\bpwm[- ]?(?:kan[aä]l\\w*|ausg[aä]ng\\w*|outputs?|channels?|treiber\\w*|steller\\w*|endstufe\\w*)|(?:pro|je)\\s+str[aä]ng\\b|led[- ]?str[aä]ng\\w*|(?:low|high)[- ]?side|\\brgbw?[- ]?(?:controller|steuerung|treiber|dimmer)\\w*|mosfet[- ]?(?:ausg[aä]ng\\w*|schalter|kan[aä]l\\w*)'
 /** PWM gewünscht: gedimmt oder geregelt statt nur geschaltet (nicht „PWM-Frequenz" eines Reglers allein – das Wort PWM oder Dimmen muss dastehen). */
-const PWM_KEY = '\\bpwm\\b|\\bpwm-|\\bdimm\\w*|pulsweiten\\w*|drehzahl\\s+(?:nach|abhängig|regel|steuer|einstell)\\w*|stufenlos\\w*'
+const PWM_KEY = '\\bpwm\\b|\\bpwm-|\\bdimm\\w*|pulsweiten\\w*|drehzahl\\s+(?:nach|abhängig|regel|steuer|einstell|(?:mit|über|per)\\s+(?:dem\\s+|einem\\s+)?(?:poti|dreh|handy))\\w*|stufenlos\\w*'
 /** Plus schalten: High-Side, P-Kanal, „gemeinsame Masse" der Lasten, „schalte den Plus". */
 const HIGH_SIDE = 'high[- ]?side|\\bp[- ]?(?:kanal|channel|ch\\b|fet|mos\\w*)|plus[- ]?(?:schalt\\w*|geschalt\\w*|seitig\\w*)|(?:schalt\\w*|geschaltet\\w*)\\s+(?:ich\\s+|wir\\s+|man\\s+)?(?:den\\s+|das\\s+|die\\s+)?plus\\b|plus\\s+(?:wird\\s+|soll\\s+)?(?:ge)?schalt\\w*|gemeinsame[rnms]?\\s+(?:masse|minus|gnd|ground)|(?:masse|minus|gnd|ground)\\s+(?:ist\\s+|sind\\s+)?gemeinsam|common[- ]?(?:ground|gnd|cathode)|gemeinsame[rnms]?\\s+kathode'
 /** Minus schalten: Low-Side, N-Kanal, „gemeinsames Plus" der Lasten, „schalte Masse". */
@@ -701,7 +702,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // Lasten: Relais, Ventile, LED-Streifen … – alles, was ein Lastschalter gegen Masse schaltet
   // Jedes Stichwort mit Wortanfang: sonst träfe „loads" in „uploads", „last" in „Palast", „fan" in „infant"
   // Zusammensetzungen sind erlaubt, wo das Wort eindeutig ist („Dosierpumpe", „Gehäuselüfter", „Schützspule", „Ankerlicht")
-  const LOAD_KEY = '(?:[a-zäöüß]*relais|\\b(?:relay|lastausg[aä]ng\\w*|lastschalter|last(en)?\\b|loads?\\b|valves?\\b|solenoids?\\b|fans?\\b|pumps?\\b|led[- ]?strips?\\b|heaters?\\b|lamps?\\b)|[a-zäöüß]*(?:ventil\\w*|l[üu]fter\\w*|pumpen?\\b|spulen?\\b|schütz\\w*|schuetz\\w*|summer\\b|strahler\\b|leuchten?\\b|heiz\\w*|lampen?\\b|sirenen?\\b|hupen?\\b|blitzlampen?\\b|(?:ver)?nebler\\b|elektromagnete?n?\\b|magneten?\\b|buzzer\\b|licht(?:er)?\\b|t[üu]r[öo]ffner\\w*)|led[- ]?(?:streifen|leisten?|b[äa]nder|band)\\b|leuchtstreifen)'
+  const LOAD_KEY = '(?:[a-zäöüß]*relais|led[- ]?kan[aä]le?n?\\b|\\b(?:relay|lastausg[aä]ng\\w*|lastschalter|last(en)?\\b|loads?\\b|valves?\\b|solenoids?\\b|fans?\\b|pumps?\\b|led[- ]?strips?\\b|heaters?\\b|lamps?\\b)|[a-zäöüß]*(?:ventil\\w*|l[üu]fter\\w*|pumpen?\\b|spulen?\\b|schütz\\w*|schuetz\\w*|summer\\b|strahler\\b|leuchten?\\b|heiz\\w*|lampen?\\b|sirenen?\\b|hupen?\\b|blitzlampen?\\b|(?:ver)?nebler\\b|elektromagnete?n?\\b|magneten?\\b|buzzer\\b|licht(?:er)?\\b|t[üu]r[öo]ffner\\w*)|led[- ]?(?:streifen|leisten?|b[äa]nder|band)\\b|(?:leucht|licht)-?(?:streifen|b[äa]nder|band|leisten?))'
   // „Lauflicht", „Blinklicht" sind Anzeigen aus LEDs, keine geschaltete Last („Licht schalten", „Rücklicht" bleiben Lasten)
   // „Tageslicht", „Pflicht", „geschützt", „die LEDs sollen leuchten" sind ebenfalls keine Last
   // Ein adressierbarer Streifen hängt an der Datenleitung, nicht an einem Schalter
@@ -733,7 +734,14 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     // „1 Lastausgang für eine Pumpe": das Sammelwort (Lastausgang, Last, load) ist keine zweite Last neben der benannten
     const kindSet = new Set([...tl.matchAll(new RegExp(LOAD_KEY, 'g'))].filter(m => !(coilOf && ownCoil(m))).map(m => m[0]))
     const generic = (k: string) => /^(?:lastausg|lastschalter|last(?:en)?$|loads?$)/.test(k)
-    const kinds = [...kindSet].some(k => !generic(k)) ? [...kindSet].filter(k => !generic(k)).length : kindSet.size
+    // Eine Last, zwei Namen („Werkstattlampe: LED-Streifen", „Lüftersteuerung … Lüfter", „Lampe … mit Relais") ist ein Ausgang. Eigene Art ist
+    // nur, was angereiht dasteht („und", „dazu", Komma) und nicht schon da war; ein Relais schaltet die genannte Last.
+    const kindHits = [...tl.matchAll(new RegExp(LOAD_KEY, 'g'))].filter(m => !(coilOf && ownCoil(m)) && !generic(m[0])), seenKinds = new Set<string>(), others = kindHits.some(m => !/relais|relay|schütz/.test(m[0]))
+    for (const m of kindHits) {
+      const linked = /(?:^|[^\wäöüß])(?:und|sowie|and|plus|dazu|außerdem|noch|auch|sowohl|als)\s+[^,;.:]{0,28}$|[,+&]\s*[^,;.:]{0,28}$/.test(tl.slice(Math.max(0, m.index! - 40), m.index))
+      if (!seenKinds.size || linked && !(others && /relais|relay/.test(m[0]) && !/(?:und|sowie|plus|dazu)\s+(?:ein\w*\s+)?$/.test(tl.slice(Math.max(0, m.index! - 14), m.index)))) if (![...seenKinds].some(s => s.includes(m[0]) || m[0].includes(s))) seenKinds.add(m[0])
+    }
+    const kinds = seenKinds.size || kindSet.size
     // „für die Heizung mit einem Relais": Das Relais schaltet die Heizung, das ist ein Ausgang
     const viaRelay = n === 1 && hits.length > 0 && hits.every(h => /relais|relay/.test(h.key))
     r.counts.load = n && !(n === 1 && kinds > 1 && !viaRelay) ? n : Math.max(1, Math.min(kinds, COUNT_MAX))
@@ -750,7 +758,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     if (relayOnly) { r.loadCurrent = 0.2; known.add('loadCurrent') }
   }
   // Status-LEDs: ohne LED-Streifen und ohne Betriebs-LED (die ist die Ergänzung pwrled, keine Status-LED am GPIO)
-  const noLed = (s: string) => s.replace(/led[- ]?(streifen|strips?|leisten?|b[äa]nder|band|strahler|lampen?|leuchten?|spots?|birnen?|dimmer\w*|str[aä]ng\w*|treiber\w*|beleuchtung\w*)/g, '').replace(PWRLED_RE, ' ')
+  const noLed = (s: string) => s.replace(/led[- ]?(streifen|strips?|leisten?|b[äa]nder|band|strahler|lampen?|leuchten?|spots?|birnen?|kan[aä]l\w*|dimmer\w*|str[aä]ng\w*|treiber\w*|beleuchtung\w*)/g, '').replace(PWRLED_RE, ' ')
   // „WS2812 mit 30 LEDs": Das sind die LEDs des Streifens, keine Status-LEDs
   const pixLess = (s: string) => pixels ? s.replace(/\d+\s*(?:x\s*)?(?:rgbw?[- ]?)?leds?(?![a-zäöüß])/, m => ' '.repeat(m.length)) : s
   const leds = pixLess(noLed(t)), ledsC = pixLess(noLed(tc))
@@ -849,6 +857,8 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     const ctx = t.slice(Math.max(0, a - 25), b + 25)
     const dp = nearest(t, POWER_CUE, a, b), dm = nearest(tNoAc, MOTOR_CUE, a, b)
     const pre = t.slice(Math.max(0, a - 48), a), post = t.slice(b, b + 24)
+    // „Solarpanel 6 V, LiPo-Akku": Die Platine läuft am Akku, das Panel lädt ihn
+    if ((/solar[a-zäöü]*\s+(?:mit\s+)?$/.test(pre) || /^\s*-?\s*solar/.test(post)) && BATTERY_RE.test(t)) continue
     // „von 12 V", „aus 12 V", „an 12 V", „12 V Eingang", „12 V auf 5 V": der Eingang – zählt wie ein nahes Versorgungs-Stichwort
     // (ein unmittelbar danebenstehendes „Netzteil 24 V" bleibt näher)
     // „9 V DC", „12 V Gleichspannung": eine Versorgungsangabe – außer es ist die Bauart des Verbrauchers („12-V-DC-Motor")
@@ -930,7 +940,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     // „Sirene 12 V und Akkupufferung": 12 V gehören der Last, über den Akku steht nichts da – fragen
     const [ps, pe] = clauseOf(t, pick.at, pick.at), loadOnly = battery && loadVolts.some(x => x.at === pick.at) && !BATTERY_RE.test(t.slice(ps, pe))
     if (pick.top && !vRange && pick.dp >= 0 && r.power.source === 'dc') known.add('ask:vmin:' + vin); else if (!loadOnly) known.add('power')
-  } else if (battery) { r.power = range('battery', 3.7); known.add('power') }
+  } else if (battery) { r.power = range('battery', 3.7); known.add('power') }   // welcher Akku gemeint ist, fragt akku.art (questions.ts)
   else if (usbPower || usb) { r.power = range('usb', 5); known.add('power') }
   if (/lifepo|\blfp\b/.test(t) && r.power.source === 'battery') lack(LFP_TEXT)
   // Last mit anderer Spannung als der Eingang: merken, die Prüfung sagt es offen (die Lastklemmen führen die Eingangsspannung)
@@ -984,13 +994,15 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     if (n && n > BUTTON_MAX) r.missing = [...(r.missing ?? []), countCapText(n, 'Taster', BUTTON_MAX)]
   }
   // Frequenz messen – nicht „Taktfrequenz 240 MHz", „CPU-Takt", „PWM-Frequenz" oder ein „Frequenzumrichter"
-  if (present(t.replace(NOT_MEASURED_FREQ, ' '), 'frequenz\\w*|frequency|signaleingang|signal-?eingang|drehzahl\\w*|\\btacho\\w*|impulszähl\\w*|pulse?\\s+counter|pulszähl\\w*')) x.add('signal')
+  if (present(t.replace(NOT_MEASURED_FREQ, ' ').replace(/(?:einstell|regel|steuer|stell)\w*[^.;,]{0,20}drehzahl\w*/g, ' '), 'frequenz\\w*|frequency|signaleingang|signal-?eingang|drehzahl\\w*(?![^.;]{0,40}(?:\\bpoti|potentiom|potenziom|dreh(?:knopf|regler)|regler|einstell|regel|steuer|handy|\\bnach\\s|per\\s|vorgeb))|\\btacho\\w*|impulszähl\\w*|pulse?\\s+counter|pulszähl\\w*')) x.add('signal')
   // „Verstärker" ohne Audio-Zusammenhang (der steht unter MISSING): Vorverstärker für kleine Signale. Ein „LNA" oder
   // „HF-Verstärker" bei HF ist diese Stufe nicht (sie reicht nur bis einige MHz) – der Vorschlag nennt dann den HF-Verstärker
   const tAmp = hfContext(t) ? t.replace(LNA_WORDS, ' ') : t
   if (present(tAmp, 'vorverstärk\\w*|preamp\\w*|\\blna\\b|schwache\\s+signale|kleine\\s+signale|(?<![a-zäöüß])verstärker\\w*|amplifier') && !miss.some(m => m.startsWith('Audio'))) x.add('preamp')
   if (present(t, '\\bsma\\b|\\bbnc\\b|koax\\w*|coax\\w*')) x.add('sma')
   const IN_KEY = 'optokoppler\\w*|digital-?eingäng\\w*|digitaleingäng\\w*|schalteingäng\\w*|sps-?eingäng\\w*|(?:24|12)\\s*-?\\s*v\\s*-?\\s*eingäng\\w*|(?<!analog-?)eingäng(?:e|en)\\b|endschalter\\w*|näherungsschalter\\w*|initiatoren|digital\\s+inputs?|\\binputs\\b'
+  // „Zündung soll erkannt werden": ein Eingang für das geschaltete Bordnetz
+  const ign = present(t, 'zündung\\w*|\\bklemme\\s?15\\b|\\bkl\\.?\\s?15\\b') ? 1 : 0
   // analoge Eingänge (0–10 V, 4–20 mA) sind keine Optokoppler-Eingänge – sie stehen unter „fehlt im Baukasten"
   const ti = t.replace(ANALOG_IN, ' '), tci = tc.replace(ANALOG_IN, ' ')
   if (present(ti, IN_KEY)) {
@@ -1001,12 +1013,18 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     if (n) { r.counts.input = Math.min(n, INPUT_MAX); known.add('counts.input') }
     if (n && n > INPUT_MAX) r.missing = [...(r.missing ?? []), countCapText(n, 'Eingänge', INPUT_MAX)]
   }
+  // einzelne Meldekontakte („Schwimmerschalter", „Reedkontakt an der Tür"): je ein trockener Eingang
+  const DRY = 'schwimmer(?:schalter)?s?\\b|reed\\w*|magnetkontakt\\w*|(?:tür|fenster)kontakt\\w*'
+  if (present(t, DRY)) { const n = countBefore(tc, DRY) || 1; r.counts.input = Math.min(INPUT_MAX, (x.has('inputs') && !/eingäng/.test(t) ? r.counts.input ?? 0 : 0) + n); if (/eingäng/.test(t) && x.has('inputs')) r.counts.input = Math.max(r.counts.input, countBefore(tci, IN_KEY) || 1); x.add('inputs'); r.inputKind ??= 'dry'; known.add('counts.input'); known.add('inputKind') }
+  if (ign) { r.counts.input = Math.min(INPUT_MAX, (x.has('inputs') ? r.counts.input ?? 1 : 0) + 1); x.add('inputs'); r.inputKind ??= 'signal'; known.add('counts.input'); known.add('inputKind') }
   // Sensoren, Anzeige, Speicherkarte und LED-Streifen aus dem Baukasten
   for (const [k, re] of BUILT) if (present(t, re)) x.add(k)
   if (x.has('sd') && !sdFits(r.mcu)) { x.delete('sd'); if (r.mcu !== NO_MCU) lack(`SD-Karte: Am ${controllerShort(r.mcu)} liegen die SPI-Pins fest und sind schon belegt – der Kartenhalter geht mit ESP32 oder Raspberry Pi Pico.`) }
   if (x.has('pixel')) {
     const m = /(?<![\wäöüß.,])(\d{1,4})\s*(?:x\s*|×\s*|stück\s*)?(?:adressierbare\w*\s+|digitale\w*\s+)?(?:rgbw?-?\s*)?(?:leds?\b|ws28\d\d|sk68\d\d|neopixel)/.exec(t) ?? /(?:ws28\d\d\w?|sk68\d\d\w?|neopixel\w*)[^,;.\d]{0,20}?(\d{1,4})\s*(?:stück|leds?\b|pixel)/.exec(t)
-    if (m && +m[1] > 0) { r.counts.pixel = Math.min(+m[1], 2000); known.add('counts.pixel') }
+    const strip = stripIn(t)
+    if (strip) { if (strip.total) { r.counts.pixel = Math.min(strip.total, 5000); known.add('counts.pixel') } else delete r.counts.pixel }
+    else if (m && +m[1] > 0) { r.counts.pixel = Math.min(+m[1], 5000); known.add('counts.pixel') }
     // „WS2812B-Streifen, 5 A": Ein einzelner Strom ohne Last, Motor oder Netzteil davor ist der des Streifens
     const amps = f.has('load') || f.has('motor') || x.has('isense') ? [] : [...t.matchAll(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s*-?\s*(m?)a(?:mp\w*)?(?![a-zäöüß])/g)].filter(m => !/(?:sicherung\w*|ladestrom|netzteil)[^,;.]{0,12}$/.test(t.slice(Math.max(0, m.index! - 24), m.index)) && !/^\s*-?\s*(?:netzteil|versorgung|sicherung)/.test(t.slice(m.index! + m[0].length)))
     if (amps.length === 1) { r.pixelCurrent = r2(num(amps[0][1]) / (amps[0][2] ? 1000 : 1)); known.add('pixelCurrent') }

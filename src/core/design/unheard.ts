@@ -10,16 +10,16 @@ export type NoteAs = 'umgesetzt' | 'geht_nicht' | 'unwichtig'
 /** Zuordnung eines Eintrags: umgesetzt durch einen Baustein des Plans, nicht möglich oder ohne Bedeutung für die Platine */
 export interface WishNote { quote: string; as: NoteAs; block?: string; reason: string }
 export interface Unheard { quote: string; /** was es auf der Platine bräuchte, wenn das bekannt ist */ needs?: string; /** warum eine Zuordnung abgelehnt wurde */ rejected?: string }
-export interface Heard { open: Unheard[]; /** Ort, Zweck, Gerätename oder Beiwort: steht bei den Annahmen, sperrt aber nichts */ soft: string[] }
+export interface Heard { open: Unheard[]; /** Ort, Zweck, Gerätename oder Beiwort: steht bei den Annahmen, sperrt aber nichts */ soft: string[]; /** eingehaltene Verneinungen */ kept: string[] }
 
 const words = (s: string) => new Set(s.split(/\s+/).filter(Boolean))
 /** Wörter ohne eigene Forderung: Artikel, Fürwörter, Verhältnis-, Binde- und Hilfswörter, Höflichkeit, Bitten, allgemeine Eigenschaften */
 const EMPTY = words(`
-der die das dem den des ein eine einen einem einer eines nen ne nem ner n s und oder aber sondern sowie bzw beziehungsweise plus mit ohne für fürs von vom zu zum zur in im ins an am ans auf aufs aus bei beim über übers unter durch gegen um nach vor hinter neben
+der die das dem den des ein eine einen einem einer eines nen ne nem ner n s und oder aber sondern sowie bzw beziehungsweise plus mit für fürs von vom zu zum zur in im ins an am ans auf aufs aus bei beim über übers unter durch gegen um nach vor hinter neben
 zwischen seit bis pro per je jeweils jede jeder jedes jeden jedem alle alles allem beide beiden mehrere mehreren einige paar wenige viele viel mehr weniger mindestens höchstens maximal max min minimal etwa ca circa rund ungefähr genau nur noch schon auch sogar
 ich du er sie es wir ihr man mir mich dir dich ihm ihn ihnen uns euch mein meine meinen meinem meiner meines dein deine deinen deinem unser unsere unseren unserem unserer sein seine seinen seinem seiner ihre ihren ihrem ihrer sich
 dieser diese dieses diesen diesem jener welche welcher welches welchen was wer wie wo wann warum wieso womit wofür dafür damit davon dazu daran darauf darin darüber dabei daneben dahinter davor dadurch daher deshalb deswegen also denn weil da dass das ob wenn falls sobald solange während bevor
-nachdem sonst dann danach dort hier hin her immer nie manchmal oft gleich gleichzeitig direkt einfach mal eben halt wohl vielleicht eventuell möglichst bitte danke hallo hi hey moin servus grüezi gerne gern sehr ganz ziemlich etwas bisschen bissl ja nein nicht kein keine keinen keinem keiner
+nachdem sonst dann danach dort hier hin her immer manchmal oft gleich gleichzeitig direkt einfach mal eben halt wohl vielleicht eventuell möglichst bitte danke hallo hi hey moin servus grüezi gerne gern sehr ganz ziemlich etwas bisschen bissl ja 
 ist sind war wäre wären sei bin bist habe hab hat haben hast hätte hätten hätt wird werden wurde würde würden will wollen wollte möchte möchten mag kann kannst können könnte könntest könnten könnt soll sollen sollte sollten muss müssen müsste darf dürfen lässt lassen lass geht gehen ginge gibt geben gib
 kommt kommen kommst bekommen bekommt kriegen kriegt krieg brauche brauch braucht brauchen bräuchte bräucht benötige benötigt benötigen suche wünsche wünsch hätt bauen bau baue baust gebaut erstelle erstell erstellen mach mache machst machen macht gemacht entwirf entwerfen entwickle entwickeln
 plane planen konstruiere designe zeichne basteln bastle basteln schaffen helfen hilf zeig nimm nehmen genommen verwenden verwendet benutzen nutzen nutze setzen setze steht stehen sitzt sitzen liegt liegen hängt hängen bleibt bleiben passt passen funktioniert funktionieren arbeiten arbeitet
@@ -28,18 +28,20 @@ wissen weiß weiss glaube denke finde heißt sagen sagt entscheide entscheiden s
 platine platinen leiterplatte leiterplatten board boards pcb schaltung schaltungen elektronik gerät geräte gerätes ding dings teil teile sache kasten kästchen box gehäuse projekt projekts entwurf prototyp version lösung system anlage modul module aufbau bausatz variante
 steuerung steuergerät steuern steuert gesteuert ansteuern ansteuerung angesteuert regelung controller mikrocontroller mikrokontroller prozessor chip firmware software programm code betrieb funktion funktionen sensor sensoren fühler messgerät stecker klemme klemmen buchse kabel
 schraubklemme schraubklemmen strang stränge masse minus gnd leitung leitungen draht drähte last lasten verbraucher verbrauchern low high spannung strom stromversorgung versorgung netzteil steckernetzteil netzgerät ausgang ausgänge ausgängen eingang eingänge eingängen kanal kanäle kanälen anschluss anschlüsse anschlüssen schnittstelle bus signal signale pin pins gpio hardware
-smd tht seite seiten lage lagen layer lagig fertiger jlcpcb jlc bestellen löten bestückt mm cm grad prozent stück stk volt ampere watt ohm bereich wert werte größe
+ seite seiten lage lagen layer lagig jlcpcb jlc mm cm grad prozent stück stk volt ampere watt ohm bereich wert werte größe
 klein kleine kleinen kleiner kleines kleinem groß große großen großer großes winzig winzige winzigen kompakt kompakte kompakten günstig günstige günstigen billig einfache einfachen einfacher einfaches simpel simple gut gute guten guter gutes schön schöne schönen neu neue neuen neuer neues alt alte alten alter altes
-eigene eigenen eigener eigenes passend passende passenden normale normalen normal übliche üblich üblichen robust robuste zuverlässig zuverlässige sauber saubere hochwertig professionell verschieden verschiedene verschiedenen unabhängig unabhängige unabhängigen getrennt getrennte getrennten einzeln einzelne einzelnen gemeinsam gemeinsame zusätzlich zusätzliche zusätzlichen
-erste ersten zweite zweiten dritte dritten letzte weitere weiteren weiterer andere anderen anderer anderes insgesamt zusammen separat separate reserve ideal super toll cool nice schick praktisch wichtig aktuell ständig dauernd dauerhaft kurz lang lange langen langem schnell schnelle langsam sicher sichere
-null eins zwei zwo drei vier fünf sechs sieben acht neun zehn elf zwölf dutzend fach zweifach vierfach achtfach doppelt halb hälfte
-a and the with for of to on my i want need please make build that this it is can should would like from by at or one two three four board controlled control controls using use small simple which when if some via no not without each
+eigene eigenen eigener eigenes passend passende passenden normale normalen normal übliche üblich üblichen sauber saubere hochwertig professionell verschieden verschiedene verschiedenen einzeln einzelne einzelnen gemeinsam gemeinsame zusätzlich zusätzliche zusätzlichen
+erste ersten zweite zweiten dritte dritten letzte weitere weiteren weiterer andere anderen anderer anderes insgesamt zusammen ideal super toll cool nice schick praktisch wichtig aktuell kurz lang lange langen langem 
+null eins zwei zwo drei vier fünf sechs sieben acht neun zehn elf zwölf dutzend fach zweifach vierfach achtfach halb hälfte
+a and the with for of to on my i want need please make build that this it is can should would like from by at or one two three four board controlled control controls using use small simple which when if some via each
 hoch runter rauf auf ab an aus ein zu weg los rein raus zurück vorwärts rückwärts links rechts oben unten rum herum
 schalten schaltet schalte geschaltet schaltbar einschalten ausschalten einschaltet ausschaltet eingeschaltet ausgeschaltet anschalten angeschaltet umschalten bedienen bedienbar bedient bedienung fahren fährt öffnen schließen öffnet schließt starten startet stoppen stoppt drehen dreht bewegen
 zieht ziehen gezogen verträgt vertragen aushalten hält halten maximalstrom dauerstrom nennstrom anlaufstrom spitzenstrom
-guten machbar regeln regelt ergebnis ergebnisse als deko dekoration anhand möglichkeit programmieren abend schönen schönes baut erzeugen erzeugt messwert messwerte tag grüß grüße mini fragen fragt zahl zahlen problem probleme problemen
+guten machbar regeln regelt ergebnis ergebnisse als deko dekoration anhand möglichkeit abend schönen schönes baut erzeugen erzeugt messwert messwerte meter metern tag grüß grüße mini fragen fragt zahl zahlen problem probleme problemen
 misst messen gemessen miss vorhanden dran steuerbar angehen angeht fuer ueber hausen dahin daheim
 dazu außerdem ebenfalls zb usw etc evtl ggf inkl inklusive samt eigentlich nämlich überhaupt halbwegs mindest soviel`)
+/** Eigenschaften mit möglicher technischer Bedeutung, die BoardLab nicht prüft: stehen sichtbar bei den Annahmen */
+const SOFT = words('anlöten lötpads smd tht löten bestückt robust robuste zuverlässig zuverlässige unabhängig unabhängige unabhängigen getrennt getrennte getrennten separat separate reserve ständig dauernd dauerhaft schnell schnelle langsam sicher sichere doppelt fertiger bestellen')
 /** Orte, Dinge des Alltags und Personen: sagen, wo oder wofür, nicht was auf die Platine soll */
 const PLACES = /^(?:haus|wohnung|wohn|schlaf|kinder|bade|arbeits|gäste|hobby)?(?:zimmers?|haus(?:es)?|häuser|wohnung|küche|bad|keller|werkstatt|garten|balkon|terrasse|büro|raum|räume|garage|carport|schuppen|stall|hühnerstall|gewächshaus|flur|dach|dachboden|hof|labor|schule|verein|firma|serverschrank|schaltschrank|schrank|regal|wand|decke|boden|tisch|bett|sofa|auto|kfz|wohnmobil|camper|wohnwagen|boot|fahrrad|roller|anhänger|modellbahn|modelleisenbahn|aquarium|terrarium|teich|pool|kühlschranks?|kühltruhe|gefriertruhe|gefrierschrank|gefrierfach|tiefkühler|backofen|herd|waschmaschine|trockner|spülmaschine|kaffeemaschine|heizkeller|briefkasten|fenster|tür|tor|haustür|garagentor|schloss|klappe|zuluftklappe|deckel|treppe|treppenhaus|bienenstock|weinkeller|sauna|kamin|kind(?:er|ern)?|frau|mann|freund(?:in|e)?|mutter|vater|mama|papa|eltern|oma|opa|sohn|tochter|bruder|schwester|nachbar(?:n|in)?|chef|kollegen?|hause|grill|klassenzimmer|gartenhaus|hund(?:e|es)?|katze(?:n)?|hühner|bienen|pflanzen?|blumen|tomaten|beet(?:e|en)?|rasen|computer|pc|rechner|laptop|drucker|werkbank|weihnachten|geburtstag|sommer|winter|urlaub|raspberry|arduino|home|assistant)s?$/
 
@@ -64,7 +66,7 @@ const RULES: Rule[] = [
   { re: /temperatur\w*|(?:zu|wie|so|sehr|ob|wird)\s+(?:warm|kalt|heiß|kühl)\w*|(?:warm|kalt|heiß)\s+(?:wird|ist)|überhitz\w*|frost\w*|thermometer\w*|thermostat\w*|hitze\w*|abkühl\w*|erhitz\w*/, needs: 'Temperaturfühler (extras env auf der Platine oder features i2c für einen Fühler am Kabel)', ok: c => F(c, 'env', 'i2c') },
   { re: /boden-?feuchte?\w*|(?:luft-?)?feuchte\w*|feuchtigkeit\w*|(?:zu|ist|wird)\s+(?:trocken|feucht|nass)\w*|trocken (?:ist|wird)|schimmel\w*/, needs: 'Feuchtefühler (extras env oder features i2c)', ok: c => F(c, 'env', 'i2c') },
   { re: /luftdruck\w*|wetterdaten|wetterstation\w*/, needs: 'Klimasensor (extras env)', ok: c => F(c, 'env', 'i2c') },
-  { re: /luftqualität\w*|\bco2\w*|\bgas(?!se)\w*|(?<!b)rauch\w*|feinstaub\w*|\bph\b(?:-wert)?/, needs: 'passender Sensor, zum Beispiel als Modul am I²C-Stecker (features i2c)', ok: () => false },
+  { re: /luftqualität\w*|\bco2\w*|\bgas(?:sensor|melder|alarm|warn|leck)?\w{0,2}\b|(?<!b)rauch\w*|feinstaub\w*|\bph\b(?:-wert)?/, needs: 'passender Sensor, zum Beispiel als Modul am I²C-Stecker (features i2c)', ok: () => false },
   { re: /\bpiep\w*|\bpieps\w*|\bsumm(?:t|en|er|ern)\b|buzzer\w*|\btön\w*|\bton\b|akustisch\w*|klingel\w*|\bhup\w*|sirene\w*|alarmton\w*|\bhören\b|geräusch macht|lärm machen/, needs: 'Tongeber: Summer an einem Lastausgang (features load, counts.load)', ok: sounder },
   { re: /\balarm\w*|warnt?\b|warn(?:en|ung|ungen|signal)\w*|bescheid (?:geben|gibt|sagt|sagen)|meld(?:en|et|ung|ungen)\b|benachrichtig\w*/, needs: 'Meldeweg: Handy (features wifi), Tongeber oder LED', ok: c => F(c, 'wifi', 'led', 'load') },
   { re: /blink\w*|leuchtet|aufleucht\w*|\blämpchen\w*|kontrolllampe\w*|kontrollleuchte\w*|statusanzeige\w*|\blicht zeigt/, needs: 'Melde-LED (features led, counts.led)', ok: c => F(c, 'led', 'pixel') },
@@ -79,7 +81,7 @@ const RULES: Rule[] = [
   { re: /geschwindigkeit\w*[^.;,]{0,14}(?:einstell|regel|steuer|änder)\w*/, needs: 'PWM-fähiger Ausgang (requirements pwm true)', ok: c => !!c.req.pwm || F(c, 'motor') },
   { re: /entfernung\w*|abstand\w*|\bdistanz\w*|gewicht\w*|\bwieg(?:en|t)\b|\bwaage\w*|klatsch\w*|\bsprach\w*|geruch\w*|lautstärke\w*/, needs: 'passender Sensor (fehlt im Baukasten)', ok: () => false },
   { re: /whats-?app|telegram|push-?\w*|e-?mail\w*|\bsms\b|nachricht\w*|unterwegs|aus der ferne|fernzugriff|ferngesteuert|fernsteuer\w*|übers? (?:handy|internet|netz|wlan)\b|aufs handy|per (?:handy|app|wlan)|ins (?:netz|internet)\b(?:\s+stell\w*)?|im browser|webseite\w*|weboberfläche\w*|\bmqtt|fernbedien\w*|\b(?:ver)?schick(?:en|t|st)?\b|\bsende[nt]?\b|übertr[aä]g\w*|\bfunkt\b|home assistant|alexa|cloud/, needs: 'Funk (features wifi)', ok: radio },
-  { re: /batterie\w*|akku\w*|\blipos?\b|kabellos\w*|netzunabhängig\w*|stromausf\w*|strom (?:aus)?f[aä]ll\w*(?: aus)?|\busv\b|\bmobil\w*/, needs: 'Akkuversorgung (power.source battery)', ok: c => c.req.power.source === 'battery' || /\d\s?s\b|\d\s?-?v[\s-]{0,3}(?:li\S*\s?)?(?:akku|batterie)|blei\w*|\bagm\b|autobatterie|bordnetz|12-?\s?v-?\s?(?:akku|batterie)/.test(c.t) && c.req.power.source === 'dc' },
+  { re: /batterie\w*|akku\w*|\blipos?\b|kabellos\w*|netzunabhängig\w*|stromausf\w*|strom (?:aus)?f[aä]ll\w*(?: aus)?|\busv\b|\bmobil\w*/, needs: 'Akkuversorgung (power.source battery)', ok: c => c.req.power.source === 'battery' || c.req.power.source === 'dc' && c.answers.has('akku.art') || /\d\s?s\b|(?:akku|batterie)\w*\s+(?:mit\s+)?\d+\s?-?v|\d\s?-?v[\s-]{0,3}(?:li\S*\s?)?(?:akku|batterie)|blei\w*|\bagm\b|autobatterie|bordnetz|12-?\s?v-?\s?(?:akku|batterie)/.test(c.t) && c.req.power.source === 'dc' },
   { re: /auflad\w*|\bladen\b|geladen|\blädt\b|ladefunktion\w*|laderegler\w*/, needs: 'Laderegler (features lipo)', ok: c => F(c, 'lipo') },
   { re: /\bum \d{1,2}(?::\d\d)? uhr|uhrzeit\w*|zeitplan\w*|zeitschaltuhr\w*|morgens|abends|nachts|täglich|wochentag\w*|(?:ein|zwei|drei|vier|\d+\s?)mal (?:am|pro|in der|die) (?:tag|woche|stunde)|sonntags|jeden (?:tag|morgen|abend)/, needs: 'Uhrzeit aus dem Netz (features wifi) oder Uhrenmodul (features i2c)', ok: c => F(c, 'wifi', 'i2c') },
   { re: /(?:nach|für|alle|jede[nr]?)\s+(?:\d+|ein(?:er|e|en)?|zwei|drei|fünf|zehn|halbe\w*|paar)?\s*(?:sekunden?|minuten?|stunden?|std|min|sek|tagen?|tage|wochen?|monate?n?|jahre?n?)\b|verzöger\w*|\btimer\w*|zeitgesteuert\w*|zeitschalt\w*|regelmäßig\w*|automatisch\w*/, needs: 'Controller für den Ablauf', ok: c => c.req.mcu !== 'none' },
@@ -120,16 +122,26 @@ const place = (w: string): boolean => PLACES.test(w) || PLACES.test(w.replace(/(
 /** taken: Stellen, die ein Erkenner in wish.ts schon mit eigenem Ergebnis führt (Zahlen, Typen, Begriffe); device: Wort der Geräteart */
 export function unheard(text: string, req: Requirements, plan: DesignPlan, answers: ReadonlyMap<string, string>, taken: readonly [number, number][], device: (w: string) => boolean): Heard {
   const t = text.toLowerCase(), c: C = { t, req, plan, answers }, used: [number, number][] = [...taken], miss: { a: number; b: number; needs?: string }[] = [], soft: string[] = [], maybe: { a: number; b: number; word: string }[] = []
-  /** Namen der geplanten Bausteine: „Verpolschutz", „Buck" */
-  const titles = plan.blocks.map(b => `${b.block.id} ${b.block.title}`).join(' ').toLowerCase()
   /** Groß- und Kleinschreibung benutzt? Sonst zählt als Ding, was hinter Artikel oder Verhältniswort steht */
   const mixed = /[A-ZÄÖÜ][a-zäöüß]{2,}/.test(text.slice(1))
   /** Der Wunsch nennt mindestens eine Aufgabe, die gebaut wird – Versorgung, Akku und Funk allein sind keine */
   const task = F(c, 'load', 'motor', 'pixel', 'led', 'can', 'rs485', 'env', 'oled', 'sd', 'inputs', 'button', 'rfid', 'isense', 'usb-serial') || !!req.esc
   const hit = (l: readonly [number, number][], a: number, b: number) => l.some(([x, y]) => a < y && b > x)
   const negated = (a: number) => /(?<![a-zäöüß])(?:ohne|kein\w*|nicht|statt|nie|weder|noch)\s+(?:[\wäöüß-]+\s+)?$/.test(t.slice(Math.max(0, a - 26), a))
+  /** Namen der geplanten Bausteine: „Verpolschutz", „Buck" */
+  const titles = plan.blocks.map(b => `${b.block.id} ${b.block.title}`).join(' ').toLowerCase()
   // was eine geltende Antwort schon aufgenommen hat
   for (const f of answers.keys()) if (SAID[f]) for (const s of saidIn(f, text)) { const a = t.indexOf(s.quote); if (a >= 0) used.push([a, a + s.quote.length]) }
+  // Verneinungen führen: Was der Nutzer ausschließt, darf nicht im Plan stehen
+  const kept: string[] = []
+  for (const m of t.matchAll(/(?<![a-zäöüß])(ohne|kein(?:e[nrms]?)?|without|no)\s+(?:(?:ein|zusätzlich|eigen|extra|weiter|extern)[a-zäöü]*\s+)?([a-zäöüß][\wäöüß-]*)/g)) {
+    const a = m.index!, b = a + m[0].length, w = m[2], r = reads(w)
+    if (hit(used, a, b)) continue
+    const names = [...r.f, ...r.x].filter(k => !(k === 'load' && /relais|relay/.test(w))), mcu = /^(?:mikro-?controller|microcontroller|controller|prozessor|esp\w*|arduino)/.test(w), cell = /akku|batterie|lipo/.test(w)
+    const there = names.some(k => F(c, k)) || mcu && req.mcu !== 'none' || cell && req.power.source === 'battery' || /relais|relay/.test(w) && block(c, /^relay$/) || !names.length && w.length >= 6 && titles.split(/[^a-zäöüß0-9-]+/).includes(w)
+    used.push([a, b])
+    if (there) miss.push({ a, b, needs: 'weglassen, im Plan steht es trotzdem' }); else if (names.length || r.m.length || mcu || cell || !empty(w) && !place(w)) kept.push(text.slice(a, b))
+  }
   for (const r of RULES) for (const m of t.matchAll(new RegExp(r.re.source, 'g'))) {
     // „Abgastemperatur": das ganze Wort zitieren
     let a = m.index!; const b = a + m[0].length
@@ -139,7 +151,10 @@ export function unheard(text: string, req: Requirements, plan: DesignPlan, answe
   }
   for (const m of text.matchAll(/[A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß0-9]*(?:-[A-Za-zÄÖÜäöüß0-9]+)*/g)) {
     const a = m.index!, b = a + m[0].length, w = m[0].toLowerCase()
-    if (hit(used, a, b) || empty(w) || /(?<![a-zäöüß])(?:ohne|kein\w*)\s+(?:[\wäöüß-]+\s+)?$/.test(t.slice(Math.max(0, a - 26), a)) || w.split('-').every(x => empty(x) || /^\d+[a-z]{0,2}$/.test(x))) continue
+    if (/^(?:nicht|nie|nein|ohne|without|no|kein\w*)$/.test(w) || w === 'not' && /\b(?:the|with|and)\b/.test(t)) continue
+    if (/^leds?$/.test(w)) continue   // führt die Regel oben
+    if (SOFT.has(w) && !hit(used, a, b)) { soft.push(m[0]); continue }
+    if (hit(used, a, b) || empty(w) || /(?<![a-zäöüß])(?:ohne|kein\w*)\s+(?:[\wäöüß-]+\s+)?$/.test(t.slice(Math.max(0, a - 26), a)) || !/^not-|-(?:aus|halt)$/.test(w) && w.split('-').every(x => empty(x) || /^\d+[a-z]{0,2}$/.test(x))) continue
     const inside = w.split('-').filter(x => !empty(x)), ok = (x: string): boolean => {
       if (empty(x) || place(x) || device(x) || x.length >= 4 && titles.includes(x)) return true
       const r = reads(x), served = (k: string) => F(c, k) || (k === 'motor' || k === 'load') && (out(c) || F(c, 'motor') || !!req.esc)
@@ -175,7 +190,7 @@ export function unheard(text: string, req: Requirements, plan: DesignPlan, answe
     while (i + 1 < miss.length && (!needs || !miss[i + 1].needs || needs === miss[i + 1].needs) && /^[^.;,:!?]{0,24}$/.test(text.slice(b, miss[i + 1].a))) { b = Math.max(b, miss[++i].b); needs ??= miss[i].needs }
     const quote = text.slice(a, b).trim(); if (!open.some(o => o.quote === quote)) open.push({ quote, ...(needs ? { needs } : {}) })
   }
-  return { open, soft: [...new Set(soft)] }
+  return { open, soft: [...new Set(soft)], kept: [...new Set(kept)] }
 }
 
 // ---------- Zuordnungen des Assistenten ----------
