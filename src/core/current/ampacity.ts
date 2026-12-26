@@ -24,6 +24,8 @@ export const TIGHT = 1.25
 export { JLC_HOLE_PLATING as VIA_PLATING } from '../rules'
 /** Abstand in mm, bis zu dem Vias eines Netzes als ein Verbund (Via-Feld) gelten */
 export const VIA_GROUP = 2.5
+/** Via unmittelbar vor einem Buchsenpad: höchstens so weit von der Padmitte (mm) */
+const USB_NEAR = 1.6
 /**
  * So weit um eine Stelle zählen Vias eines Verbunds zusammen, in mm (Richtwert). Zwischen zwei Lagen wechselt der Strom nicht
  * gleichmäßig über das ganze Feld: Mit dem Flächenwiderstand Rs beider Lagen und Vias vom Widerstand R im Abstand p klingt er
@@ -165,7 +167,7 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
       if (a > cap + 1e-9) n.weakVias.push(i)
       return
     }
-    if (cap >= n.current - 1e-9) return
+    if (cap >= n.current - 1e-9 || surgeOnly(board, v)) return
     n.viaRisk.push(i)
     if (!group) group = viaGroups(board)
     const g = group[i]
@@ -202,6 +204,16 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
   return [...out.values()].sort((a, b) => rank[a.level] - rank[b.level] || b.current - a.current || a.net - b.net)
 }
 
+/** Via, hinter dem auf einer Lage nur das Pad eines Überspannungsschutzes hängt: Es führt keinen Betriebsstrom, nur kurze Entladungen */
+function surgeOnly(board: Board, v: Board['vias'][number]): boolean {
+  const near = (p: Vec2) => Math.hypot(p.x - v.at.x, p.y - v.at.y) <= v.d / 2
+  return board.copperLayers.some(l => {
+    const t = board.tracks.filter(t => t.net === v.net && t.layer === l && (near(t.a) || near(t.b))); if (!t.length) return false
+    return t.every(t => { const e = near(t.a) ? t.b : t.a; return board.footprints.some(f => SURGE.test(`${f.value} ${f.lib}`) && f.pads.some(p => p.net === v.net && Math.hypot(p.at.x - e.x, p.at.y - e.y) < 0.1)) }) && !board.zones.some(z => z.net === v.net && z.layer === l && z.polys.some(q => pointInPoly(v.at.x, v.at.y, q)))
+  })
+}
+const SURGE = /TVS|ESD|SMAJ|SMBJ|USBLC|SRV05|PRTR/i
+
 /** Verbund-Nummer je Via: Vias desselben Netzes, deren Mitten über Ketten von höchstens VIA_GROUP mm verbunden sind. */
 export function viaGroups(board: Board): Int32Array {
   const n = board.vias.length, par = new Int32Array(n)
@@ -218,6 +230,11 @@ export function viaGroups(board: Board): Int32Array {
       if (Math.hypot(board.vias[k].at.x - v.at.x, board.vias[k].at.y - v.at.y) <= VIA_GROUP) { const a = find(i), b = find(k); if (a !== b) par[a] = b }
     }
   })
+  // USB-C: VBUS liegt doppelt in der Buchse, im Stecker sind die Kontakte verbunden. Vias unmittelbar vor diesen Pads teilen sich den Strom
+  for (const f of board.footprints) if (/USB/i.test(f.lib)) {
+    const at = new Map<number, number>()
+    board.vias.forEach((v, i) => { if (!f.pads.some(p => p.type === 'smd' && p.net > 0 && p.net === v.net && Math.hypot(p.at.x - v.at.x, p.at.y - v.at.y) <= USB_NEAR)) return; const k = at.get(v.net); if (k === undefined) at.set(v.net, i); else { const a = find(i), b = find(k); if (a !== b) par[a] = b } })
+  }
   for (let i = 0; i < n; i++) par[i] = find(i)
   return par
 }
