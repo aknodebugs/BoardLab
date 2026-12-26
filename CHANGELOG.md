@@ -10,9 +10,16 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Du entscheidest:** Ist schon ein Projekt offen, fragt BoardLab vorher. „Eigene Kopie“ lässt es unberührt, „Mitarbeit beenden“ geht jederzeit. Danach schreibt Claude nicht mehr in deine Datei.
 - **Deine Änderung gilt:** Änderst du etwas, während Claude rechnet, bleibt sie. Sein Ergebnis liegt als Zwischenstand bereit.
 - **„Dreh dieses Bauteil“:** Claude weiß, was du ausgewählt hast.
-- **Nichts geht unter:** Tritt ein anderes Projekt an die Stelle eines nicht gespeicherten, liegt das bisherige auf der Startseite zum Zurückholen bereit.
+- **Claude fragt noch einmal**, bevor er dein Projekt durch ein anderes ersetzt. Bevor er zum ersten Mal in deine Datei speichert, hebt BoardLab die alte Fassung auf.
 - **Gehäuse aus dem Chat:** Claude kann das Gehäuse einstellen, prüfen, als Bild zeigen und als 3MF, STL oder STEP ausgeben.
 - **Kürzere Werkzeugliste** für Claude, um gut ein Drittel. Einzelheiten holt er bei Bedarf nach.
+
+### Deine Arbeit ist besser geschützt
+- **BoardLab fragt** vor dem Schließen und vor jedem anderen Projekt, ob gespeichert werden soll. Auch die Demo-Platine ersetzt nichts mehr ohne Frage.
+- **Ablage:** Was du nicht speicherst, liegt dort zum Zurückholen, jederzeit über den Knopf neben „Öffnen“. Neu ist auch „Projekt schließen“.
+- **Schließen wartet**, bis alles gespeichert ist, auch auf langsamen Netzlaufwerken.
+- **Strg+S** speichert auch, während du in einem Eingabefeld stehst, und warnt immer, wenn ein anderes Programm die Datei geändert hat.
+- **Fällt die Sicherung aus**, sagt BoardLab es.
 
 ### Außerdem
 - **Gehäuse als STEP** speichern, zum Beispiel für Fusion 360. Rundungen sind darin ebene Facetten.
