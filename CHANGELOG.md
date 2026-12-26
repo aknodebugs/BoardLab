@@ -37,7 +37,7 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 
 - **Urteil nach Änderungen:** Änderst du eine fertige Platine, prüft BoardLab neu, ob alles zusammenpasst. Löcher oder Bauteile neben der Platine, Unterschiede zwischen Schaltplan und Platine und eine falsche Reglerspannung sperren die Bestellung. Nicht bestückte Teile, ungeprüfte Bestellnummern und Stecker mitten auf der Platine bestätigst du mit Begründung.
 - **Warnungen zählen mit:** Eine Warnung der Entwurfsprüfung, die auf einen Fehler hindeutet, hält „bestellfertig“ auf, bis du sie behebst oder freigibst. Ratschläge und knappe Reserven stehen weiter nur bei den Befunden.
-- **Neue Regeln:** zu kleine Drossel am Abwärtswandler, zu große I²C-Pull-ups, überlastete Freilaufdiode, Funkmodul auf dem falschen Footprint.
+- **Falsche Werte und Typen:** Die Prüfung erkennt vertauschte P- und N-Kanal-MOSFETs, falsche Einstellwiderstände an Ladern, Reglern und Motortreibern, ungeeignete Freilaufdioden, zu kleine oder fehlende Kondensatoren, überlastete Optokoppler, falschen Busabschluss und Funkmodule auf dem falschen Footprint. Jeder Befund nennt Bauteil, Istwert und Sollbereich.
 
 ### Mit Claude arbeiten
 - **Nichts geht verloren:** Änderst du die Platine, während der Assistent rechnet, gilt deine Änderung, und er meldet es. Baut er währenddessen ein neues Projekt, holt Strg+Z deinen Stand zurück. Wechselt Claude außerhalb der App das Projekt, hebt BoardLab die letzten acht ungespeicherten Stände auf.
